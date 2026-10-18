@@ -1,5 +1,6 @@
 #include <stdio.h>
+#include "../hw/platform.h"
 
 void platformInit(void) {
-    printf("Platform: STM32F401\n");
+    printf("Platform: " PLATFORM_ID "\n");
 }

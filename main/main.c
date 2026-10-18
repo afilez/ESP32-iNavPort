@@ -16,14 +16,14 @@
 
 void app_main(void) {
     uartInit();
-    bridgeInit();
+    bridgeMspToCrsfInitialize();
     mspSensorInit();
     ibusInit();
 
     while (1) {
-        bridgeProcess();
+        bridgeMspToCrsfProcess();
 
-        if (bridgeHasValidAirspeed()) {
+        if (bridgeHasValidReading()) {
             float airspeedKmh = bridgeGetAirspeedKmh();
             printf("Airspeed: %.2f km/h\n", airspeedKmh);
         } else {

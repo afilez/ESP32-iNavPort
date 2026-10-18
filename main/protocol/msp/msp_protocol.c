@@ -160,7 +160,7 @@ void mspProcessByte(uint8_t byte) {
             s_packet.version = 0;
             memcpy(s_packet.payload, s_inbuf + 2, s_packet.dataSize);
             s_state = MSP_STATE_COMMAND_RECEIVED;
-            while (s_offset < MSP_PORT_INBUF_SIZE);
+            break;
         } else {
             s_state = MSP_STATE_IDLE;
         }

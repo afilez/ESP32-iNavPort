@@ -1,0 +1,29 @@
+# ESP-IDF build output
+esp32c6/build/
+idf_build/
+
+# STM32 build output
+stm32f401/build/
+
+# IDE files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# IDE generated files (STM32CubeIDE, Eclipse)
+*.elf
+*.map
+*.bin
+*.hex
+*.out
+*.exe
+
+# Library files (STM32 HAL)
+*.a
+*.so
+
+# OS files
+.DS_Store
+Thumbs.db

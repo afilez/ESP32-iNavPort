@@ -5,6 +5,7 @@
  */
 
 #include <stdio.h>
+#include "../hw/platform.h"
 
 void platformInit(void) {
     /* Platform-specific init (e.g., crystal setup, PLL config) */

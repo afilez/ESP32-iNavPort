@@ -1,25 +1,30 @@
 /*
- * UART Configuration for ESP32-C6.
+ * UART Configuration for sensor converter.
  *
- * UART0 (GPIO16/17 fixed): MSP sensor at 57600 bps
- * UART1 (GPIO8/9 configurable): CRSF/IBUS telemetry at 420000 bps
+ * UART0: MSP sensor at 57600 bps
+ * UART1: CRSF/IBUS telemetry port
  */
 
 #pragma once
 
-#include "driver/uart.h"
+#include <stdint.h>
 
-#define UART_PORT_MSP   UART_NUM_0
-#define UART_PORT_CRSF  UART_NUM_1
+/* Port selection */
+#define UART_PORT_MSP      0
+#define UART_PORT_CRSF     1
+#define UART_PORT_IBUS     1
 
-#define UART_PIN_MSP_TX     16
-#define UART_PIN_MSP_RX     17
+/* Physical pin assignments (ESP32-C6) */
+#define UART_PIN_MSP_TX    16
+#define UART_PIN_MSP_RX    17
+#define UART_PIN_CRSF_TX   8
+#define UART_PIN_CRSF_RX   9
 
-#define UART_PIN_CRSF_TX    8
-#define UART_PIN_CRSF_RX    9
+/* Baud rates */
+#define UART_BAUD_MSP      57600
+#define UART_BAUD_CRSF     420000
+#define UART_BAUD_IBUS     115200
 
-#define UART_BAUD_MSP       57600
-#define UART_BAUD_CRSF      420000
-
-#define UART_BUF_MSP_SIZE   256
-#define UART_BUF_CRSF_SIZE  2048
+/* RX buffer sizes */
+#define UART_BUF_MSP_SIZE  256
+#define UART_BUF_CRSF_SIZE 2048
