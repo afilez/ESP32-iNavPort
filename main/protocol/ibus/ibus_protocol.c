@@ -4,6 +4,9 @@
 #include <string.h>
 #include <stddef.h>
 
+/* Declare platform uart write function (provided by uart_manager). */
+extern int  uartWriteIBUS(const uint8_t *data, int len);
+
 #define IBUS_MAX_ADDR          16
 
 static const uint8_t  IBUS_TYPE_SPEED    = 0x7e;
@@ -27,7 +30,7 @@ static void sendIbusTelemetry2(uint8_t addr, uint16_t val) {
     uint16_t chk = ibusChecksum(packet, 4);
     packet[4] = chk & 0xFF;
     packet[5] = (chk >> 8) & 0xFF;
-    uartWriteCRSF(packet, 6);
+    uartWriteIBUS(packet, 6);
 }
 
 bool ibusInit(void) {

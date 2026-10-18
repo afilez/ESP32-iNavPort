@@ -9,6 +9,7 @@
 
 static bool s_mspInit = false;
 static bool s_crsfInit = false;
+static bool s_ibusInit = false;
 
 bool uartInit(void) {
     s_mspInit = false;
@@ -42,6 +43,8 @@ bool uartInit(void) {
     if (uart_driver_install(UART_NUM_1, 2048, 0, 0, NULL, 0) != ESP_OK) return false;
     s_crsfInit = true;
 
+    s_ibusInit = true;
+
     return true;
 }
 
@@ -71,5 +74,17 @@ uart_port_t uartGetMSP(void) {
 }
 
 uart_port_t uartGetCRSF(void) {
+    return UART_NUM_1;
+}
+
+int uartWriteIBUS(const uint8_t *data, int len) {
+    return uart_write_bytes(UART_NUM_1, data, len);
+}
+
+int uartReadIBUS(uint8_t *buf, int timeoutMs) {
+    return uart_read_bytes(UART_NUM_1, buf, 2048, pdMS_TO_TICKS(timeoutMs));
+}
+
+uart_port_t uartGetIBUS(void) {
     return UART_NUM_1;
 }
