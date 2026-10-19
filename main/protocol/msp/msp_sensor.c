@@ -8,6 +8,7 @@
 #include "msp_sensor.h"
 #include "msp_protocol.h"
 #include <string.h>
+#include <math.h>
 
 typedef struct {
     int32_t diffPressurePa;
@@ -31,9 +32,8 @@ void mspSensorProcess(void) {
 
     if (packet->cmd == MSP2_SENSOR_AIRSPEED) {
         if (packet->dataSize >= sizeof(mspSensorAirspeedMessage_t)) {
-            mspSensorAirspeedMessage_t *data = (mspSensorAirspeedMessage_t *)packet->payload;
-            s_sensorData.diffPressurePa = data->diffPressurePa;
-            s_sensorData.temperatureK = data->temperatureK;
+            memcpy(&s_sensorData.diffPressurePa, packet->payload, sizeof(int32_t));
+            memcpy(&s_sensorData.temperatureK, packet->payload + sizeof(int32_t), sizeof(int32_t));
             s_sensorData.valid = true;
             s_sensorData.lastUpdateMs = 0;
             mspPacketReset();

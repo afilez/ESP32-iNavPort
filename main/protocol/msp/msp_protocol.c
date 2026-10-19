@@ -7,6 +7,7 @@
 
 #include "msp_protocol.h"
 #include "string.h"
+#include <stdio.h>
 
 static mspState_t s_state = MSP_STATE_IDLE;
 static mspPacket_t s_packet;
@@ -213,6 +214,10 @@ void mspProcessByte(uint8_t byte) {
         s_state = MSP_STATE_IDLE;
         break;
     }
+}
+
+mspState_t mspGetState(void) {
+    return s_state;
 }
 
 const mspPacket_t* mspGetPacket(void) {

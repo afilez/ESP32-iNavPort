@@ -97,3 +97,6 @@ uint8_t mspCrc8DvbS2(uint8_t crc, const uint8_t *data, int len);
 
 /* XOR checksum for MSPv1 */
 uint8_t mspChecksumXor(const uint8_t *data, int len);
+
+/* Internal state access for testing */
+mspState_t mspGetState(void);

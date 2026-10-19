@@ -1,0 +1,37 @@
+ceedling:
+  :parallel:
+    :workers: 4
+    :stdout: true
+    :verbose: false
+
+project:
+  :test_file_full_glob: test/spec/test_*.c
+
+test:
+  :source:
+    - test/spec
+  :include:
+    - main/protocol/msp
+    - main/protocol/crsf
+    - main/protocol/ibus
+    - main/bridge
+    - hw
+    - test/spec
+
+  :defines:
+    - TEST_MODE
+
+cmock:
+  :mock_prefix: mock_
+  :mock_name_generator: '%s_mock'
+  :enforce_strict_ordering: true
+  :plugins:
+    - ignore
+    - callback
+  :verbosity: 2
+  :strength: strong
+
+clean:
+  :additional_clean_dir_files:
+    - build/test/output/*
+    - build/test/details/*

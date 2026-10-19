@@ -41,7 +41,7 @@ bool ibusInit(void) {
 }
 
 void ibusProcess(void) {
-    if (bridgeHasValidAirspeed()) {
+    if (bridgeHasValidReading()) {
         float speed = bridgeGetAirspeedKmh();
         uint16_t speed16 = (uint16_t)(speed * 10.0f);
         sendIbusTelemetry2(0x0F, speed16);
@@ -54,7 +54,7 @@ void ibusUpdateAirspeed(float airspeedKmh, float airspeedMps) {
 }
 
 bool ibusHasValidReading(void) {
-    return bridgeHasValidAirspeed();
+    return bridgeHasValidReading();
 }
 
 float ibusGetAirspeedKmh(void) {

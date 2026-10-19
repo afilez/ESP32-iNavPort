@@ -1,4 +1,5 @@
 #include "crsf_protocol.h"
+#include <string.h>
 
 static crsfRcChannelsPacked_t s_packedChannels;
 static crsfFrame_t s_frame;
@@ -23,6 +24,8 @@ uint8_t crsfFrameCRC(uint8_t *buf, int len) {
 }
 
 void crsfProcessByte(uint8_t byte) {
+    crsfFrame_t *frame = &s_frame;
+    
     if (s_framePosition == 0) {
         if (byte == CRSF_SYNC_BYTE) {
             s_framePosition = 1;
@@ -30,38 +33,39 @@ void crsfProcessByte(uint8_t byte) {
         return;
     }
 
-    const int fullFrameLength = s_framePosition < 3 ? 5 : s_frame.length + CRSF_FRAME_LENGTH_NON_PAYLOAD;
+    if (s_framePosition == 1) {
+        /* Received address */
+        frame->address = byte;
+        s_framePosition++;
+        return;
+    }
 
-    crsfFrame_t *frame = &s_frame;
+    if (s_framePosition == 2) {
+        /* Received frameLength */
+        frame->length = byte;
+        s_framePosition++;
+        if (frame->length < CRSF_FRAME_LENGTH_TYPE_CRC) {
+            goto reset;
+        }
+        return;
+    }
 
-    if (s_framePosition < fullFrameLength) {
-        switch (s_framePosition) {
-        case 1:
-            frame->length = byte;
-            break;
-        case 2:
+    /* s_framePosition >= 3: type, payload, CRC */
+    if (s_framePosition <= s_frame.length + 2) {
+        if (s_framePosition == 3) { /* type field */
             frame->type = byte;
-            if (frame->length < CRSF_FRAME_LENGTH_TYPE_CRC) {
-                goto reset;
-            }
-            break;
-        default:
-            if (s_framePosition <= frame->length + 1) {
+        } else { /* payload and CRC fields */
+            int payloadByteIndex = s_framePosition - 3 - 1;
+            if (payloadByteIndex < frame->length - 2) {
                 frame->payload[s_payloadPosition++] = byte;
             }
-            break;
         }
-
         s_framePosition++;
-
-        if (s_framePosition == fullFrameLength) {
-            uint8_t receivedCRC = byte;
-            s_frame.length = frame->length;
-            s_frame.address = frame->address;
+        if (s_framePosition > s_frame.length + 2) {
             s_frameDone = true;
             s_framePosition = 0;
-            return;
         }
+        return;
     }
 
 reset:
