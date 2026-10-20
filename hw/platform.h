@@ -32,3 +32,6 @@ void platformInit(void);
 
 /* Delay for at least `ms` milliseconds (bare-metal targets without RTOS). */
 void platformDelayMs(uint32_t ms);
+
+/* Monotonic millisecond counter, wraps at 2^32. */
+uint32_t platformMillis(void);

@@ -45,6 +45,7 @@ type and polls measurements. Host tool:
 ```bash
 python3 tools/ibus_host/main.py --port /dev/ttyUSB0
 python3 tools/ibus_host/main.py --port /dev/ttyUSB0 --once --json
+python3 tools/ibus_host/main.py --help   # full parameter reference
 ```
 
 `tools/ibus_host/` implements discovery, type request, measurement polling,

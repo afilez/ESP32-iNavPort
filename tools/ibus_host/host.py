@@ -29,8 +29,11 @@ class Stats:
 class IbusMaster:
     def __init__(self, port: str, baud: int = 115200, timeout_ms: int = 30) -> None:
         self.ser = serial.Serial(port, baud, timeout=0)
-        self.ser.dtr = False
-        self.ser.rts = False
+        try:
+            self.ser.dtr = False
+            self.ser.rts = False
+        except (OSError, serial.SerialException):
+            pass
         self.timeout_ms = timeout_ms
         self.parser = FrameParser()
         self.stats = Stats()

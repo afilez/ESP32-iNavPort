@@ -10,6 +10,10 @@ void platformInit(void) {
     /* Already called in system_stm32f4xx.c */
 }
 
+uint32_t platformMillis(void) {
+    return s_uptimeTick;
+}
+
 void platformDelayMs(uint32_t ms) {
     volatile uint32_t start = s_uptimeTick;
     while ((s_uptimeTick - start) < ms) {

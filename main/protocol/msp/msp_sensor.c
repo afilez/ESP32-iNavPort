@@ -7,6 +7,7 @@
 
 #include "msp_sensor.h"
 #include "msp_protocol.h"
+#include "platform.h"
 #include <string.h>
 #include <math.h>
 
@@ -30,14 +31,14 @@ typedef struct {
 
 static mspSensorData_t s_sensorData;
 
-static void updateZeroCalibration(float diffPressurePa, uint32_t timeMs) {
+static void updateZeroCalibration(float diffPressurePa, uint32_t nowMs) {
     if (s_sensorData.calibrated) {
         return;
     }
 
     if (!s_sensorData.calibrating) {
         s_sensorData.calibrating = true;
-        s_sensorData.calibrationStartMs = timeMs;
+        s_sensorData.calibrationStartMs = nowMs;
         s_sensorData.calibrationSamples = 0;
         s_sensorData.calibrationMean = 0.0f;
         s_sensorData.calibrationM2 = 0.0f;
@@ -48,7 +49,7 @@ static void updateZeroCalibration(float diffPressurePa, uint32_t timeMs) {
     s_sensorData.calibrationMean += delta / (float)s_sensorData.calibrationSamples;
     s_sensorData.calibrationM2 += delta * (diffPressurePa - s_sensorData.calibrationMean);
 
-    if ((uint32_t)(timeMs - s_sensorData.calibrationStartMs) <= PITOT_CALIBRATION_WINDOW_MS) {
+    if ((uint32_t)(nowMs - s_sensorData.calibrationStartMs) <= PITOT_CALIBRATION_WINDOW_MS) {
         return;
     }
 
@@ -57,7 +58,7 @@ static void updateZeroCalibration(float diffPressurePa, uint32_t timeMs) {
         : 0.0f;
 
     if (sqrtf(variance) > PITOT_CALIBRATION_STDDEV_PA) {
-        s_sensorData.calibrationStartMs = timeMs;
+        s_sensorData.calibrationStartMs = nowMs;
         s_sensorData.calibrationSamples = 0;
         s_sensorData.calibrationMean = 0.0f;
         s_sensorData.calibrationM2 = 0.0f;
@@ -84,19 +85,14 @@ void mspSensorProcess(void) {
         mspSensorAirspeedMessage_t message;
         memcpy(&message, packet->payload, sizeof(message));
 
-        if (s_sensorData.valid &&
-            (uint32_t)(message.timeMs - s_sensorData.lastUpdateMs) > PITOT_STREAM_TIMEOUT_MS) {
-            s_sensorData.calibrated = false;
-            s_sensorData.calibrating = false;
-            s_sensorData.pressureZero = 0.0f;
-        }
+        uint32_t nowMs = platformMillis();
 
         s_sensorData.diffPressurePa = message.diffPressurePa;
         s_sensorData.temperatureCentiC = message.temperature;
-        s_sensorData.lastUpdateMs = message.timeMs;
+        s_sensorData.lastUpdateMs = nowMs;
         s_sensorData.valid = true;
 
-        updateZeroCalibration(message.diffPressurePa, message.timeMs);
+        updateZeroCalibration(message.diffPressurePa, nowMs);
     }
     mspPacketReset();
 }
@@ -110,7 +106,10 @@ int16_t mspSensorGetTemperature(void) {
 }
 
 bool mspSensorIsValid(void) {
-    return s_sensorData.valid;
+    if (!s_sensorData.valid) {
+        return false;
+    }
+    return (uint32_t)(platformMillis() - s_sensorData.lastUpdateMs) <= PITOT_STREAM_TIMEOUT_MS;
 }
 
 bool mspSensorIsCalibrated(void) {
@@ -122,7 +121,10 @@ float mspSensorGetPressureZero(void) {
 }
 
 uint32_t mspSensorGetAgeMs(void) {
-    return 0;
+    if (!s_sensorData.valid) {
+        return 0;
+    }
+    return (uint32_t)(platformMillis() - s_sensorData.lastUpdateMs);
 }
 
 float mspSensorCalculateAirspeedCms(int32_t pressurePa, float scale) {

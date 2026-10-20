@@ -20,11 +20,14 @@ MSP (MultiWii Serial Protocol) 解析器，支持 v1、v2 native、v2 over v1。
   `src/main/msp/msp_protocol_v2_sensor_msg.h` of the iNav 6.0 tree listed in
   the root `AGENTS.md` REFERENCE SOURCES.
 
-## PITOT ZERO CALIBRATION (ported from iNav)
+## PITOT ZERO CALIBRATION (iNav-compatible)
 - 从第一帧有效 `0x1F06` 开始计时，窗口 4000 ms（iNav `CALIBRATING_PITOT_TIME_MS`）
-- 时间基准用报文自带的 `timeMs` 字段，不依赖平台时钟
+- 时间基准为本地单调时钟 `platformMillis()`，不使用报文自带的 `timeMs`
+  （传感器重启会让 `timeMs` 归零，不能用来判断链路存活）
 - 零点 = 窗口内样本均值；样本标准差须 ≤ `101325 * 0.00001 Pa`（约 1.01 Pa），超限则重启窗口
-- 空速包间隔 > 500 ms（iNav `MSP_PITOT_TIMEOUT_MS`）视为流中断，重新校准
+- 校准完成后零点冻结；**流中断不重新校准**
+- 空速包间隔 > 500 ms 只让 `mspSensorIsValid()` 返回 false（数据过期），
+  校准状态与零点保留；恢复后直接使用原零点
 - 校准完成前桥接层不输出空速
 
 ## STRUCTURE

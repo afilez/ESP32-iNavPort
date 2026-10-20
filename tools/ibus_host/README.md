@@ -22,10 +22,14 @@ python3 tools/ibus_host/main.py --port /dev/ttyUSB0 --once --json
 Example:
 
 ```
+ibus_host: port=/dev/ttyUSB0 baud=115200 timeout=30ms period=10ms scope=scan 1..15
 scan: addr=01 type=0x7E (SPE) size=2
 [03:49:48.036] addr=01 SPE=1 km/h raw=0100
 stats: sent=17 recv=3 timeout=14 invalid=0 unsolicited=0
 ```
+
+`--help` prints the full parameter reference, protocol notes, examples and exit
+codes. The first stderr line always shows the active parameters.
 
 The 14 timeouts are the scanned addresses 2..15 that did not respond.
 
