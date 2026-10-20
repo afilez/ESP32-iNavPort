@@ -1,16 +1,16 @@
 cmake_minimum_required(VERSION 3.16)
 
-# STM32F401 standalone build (requires: arm-none-eabi-gcc, CMSIS, STM32F4 HAL)
-# Usage: mkdir -p stm32f401/build && cd stm32f401/build && \
-#   cmake -DCMAKE_C_COMPILER=arm-none-eabi-gcc -DTARGET_DIR=/path/to/STM32Cube_F4 ..
-project(sensor_converter_stm32 C)
+# STM32F401 standalone bare-metal build (requires arm-none-eabi-gcc)
+set(CMAKE_TOOLCHAIN_FILE "${CMAKE_CURRENT_SOURCE_DIR}/toolchain.cmake")
+project(sensor_converter_stm32 C ASM)
+
+add_compile_definitions(TARGET_STM32F401)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-# MCU flags (ARM Cortex-M4, hard float)
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -ffunction-sections -fdata-sections")
-set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -specs=nano.specs -Wl,--gc-sections")
+# Remove ASM compile definitions — ARM assembler doesn't understand --defspec
+set(CMAKE_ASM_COMPILE_OBJECT "<CMAKE_ASM_COMPILER> <INCLUDES> <FLAGS> -o <OBJECT> -c <SOURCE>")
 
 # Project root (parent of stm32f401/)
 set(PROJECT_ROOT "${CMAKE_SOURCE_DIR}/..")
@@ -21,7 +21,7 @@ set(STM32_STARTUP_SRCS
     "${CMAKE_CURRENT_SOURCE_DIR}/system_stm32f4xx.c"
 )
 
-# Shared application sources (all non-platform-specific)
+# Shared application sources
 set(SHARED_APPL_SRCS
     "${PROJECT_ROOT}/main/main.c"
     "${PROJECT_ROOT}/main/uart/uart_manager.c"
@@ -36,57 +36,39 @@ set(SHARED_APPL_SRCS
 set(STM32_PLATFORM_SRCS
     "${PROJECT_ROOT}/stm32f401/hal_uart.c"
     "${PROJECT_ROOT}/stm32f401/platform.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/syscalls.c"
 )
 
-# All source files combined
 set(ALL_SRCS
     ${STM32_STARTUP_SRCS}
     ${SHARED_APPL_SRCS}
     ${STM32_PLATFORM_SRCS}
 )
 
-# Include directories
 include_directories(
     "${PROJECT_ROOT}/main"
     "${PROJECT_ROOT}/hw"
     "${PROJECT_ROOT}/stm32f401"
 )
 
-if(TARGET_DIR)
-    include_directories(
-        "${TARGET_DIR}/CMSIS/Include"
-        "${TARGET_DIR}/CMSIS/Device/ST/STM32F4xx/Include"
-        "${TARGET_DIR}/Drivers/STM32F4xx_HAL_Driver/Inc"
-        "${TARGET_DIR}/Drivers/STM32F4xx_HAL_Driver/Inc/Legacy"
-    )
-    
-    # Add HAL source files directly (no need for separate library)
-    file(GLOB_RECURSE HAL_SRCS "${TARGET_DIR}/Drivers/STM32F4xx_HAL_Driver/Src/*.c")
-    
-    list(APPEND ALL_SRCS ${HAL_SRCS})
-endif()
-
-# Add executable target
 add_executable(sensor_converter.elf ${ALL_SRCS})
 
-# Linker script
-set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -T${CMAKE_CURRENT_SOURCE_DIR}/linker.ld -Wl,-Map=sensor_converter.map")
+# Explicit linker settings for executable
+set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -specs=nosys.specs -Wl,--gc-sections -Wl,-Map=sensor_converter.map")
+target_link_libraries(sensor_converter.elf PRIVATE m)
 
-# Build output formats
+# Override object linking dependencies to include linker script
+set_source_files_properties(${ALL_SRCS} PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/linker.ld")
+
+# Build output formats (HEX, BIN, size report)
 add_custom_command(TARGET sensor_converter.elf POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} -O ihex $<TARGET_FILE:sensor_converter.elf> sensor_converter.hex
     COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:sensor_converter.elf> sensor_converter.bin
-    COMMAND ${CMAKE_SIZE} sensor_converter.elf
+    COMMAND arm-none-eabi-size --format=berkeley $<TARGET_FILE:sensor_converter.elf>
     COMMENT "Generating HEX, BIN, and size report"
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
 
-message(STATUS "STM32F401 build configured:")
-message(STATUS "  Startup files: ${STM32_STARTUP_SRCS}")
-message(STATUS "  Platform sources: ${STM32_PLATFORM_SRCS}")
+message(STATUS "STM32F401 bare-metal build configured:")
 message(STATUS "  MCU: STM32F401 (Cortex-M4, hard float)")
-
-if(TARGET_DIR)
-    message(STATUS "  HAL sources: ${HAL_SRCS} (${HAL_SRCS_COUNT} files)")
-else()
-    message(STATUS "  WARNING: Set TARGET_DIR for STM32Cube HAL")
-endif()
+message(STATUS "  Startup: ${STM32_STARTUP_SRCS}")

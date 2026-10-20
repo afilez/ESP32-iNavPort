@@ -107,7 +107,7 @@ void mspProcessByte(uint8_t byte) {
         break;
 
     case MSP_STATE_HEADER_X:
-        if (byte == '<') {
+        if (byte == '<' || byte == '>') {
             s_offset = 0;
             s_checksum2 = 0;
             s_packet.version = 2;

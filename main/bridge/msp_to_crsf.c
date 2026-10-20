@@ -47,15 +47,14 @@ bool bridgeMspToCrsfInitialize(void) {
 }
 
 static void updateAirspeedData(void) {
-    if (!mspSensorIsValid()) {
+    if (!mspSensorIsValid() || !mspSensorIsCalibrated()) {
         s_sensorValid = false;
         return;
     }
 
-    int32_t diffPressurePa = mspSensorGetDiffPressure();
+    float dp = fabsf(mspSensorGetDiffPressure() - mspSensorGetPressureZero());
     s_sensorValid = true;
 
-    float dp = diffPressurePa / 10000.0f;
     float rho = 1.225f;
 
     if (dp <= 0.0f) {

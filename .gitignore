@@ -1,6 +1,7 @@
 # ESP-IDF build output
-esp32c6/build/
-idf_build/
+build/
+sdkconfig
+sdkconfig.old
 
 # STM32 build output
 stm32f401/build/
@@ -27,3 +28,11 @@ stm32f401/build/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Local caches and in-tree CMake artifacts
+.cache/
+stm32f401/cmake_install.cmake

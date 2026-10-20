@@ -1,30 +1,18 @@
 /*
- * UART Configuration for sensor converter.
+ * UART buffers and legacy baud constants.
  *
- * UART0: MSP sensor at 57600 bps
- * UART1: CRSF/IBUS telemetry port
+ * Port numbers, pins and protocol bindings live in target_config.h.
+ * Protocol drivers use the uart_manager accessors, which map to the
+ * port bound by the selected TARGET.
  */
 
 #pragma once
 
 #include <stdint.h>
 
-/* Port selection */
-#define UART_PORT_MSP      0
-#define UART_PORT_CRSF     1
-#define UART_PORT_IBUS     1
-
-/* Physical pin assignments (ESP32-C6) */
-#define UART_PIN_MSP_TX    16
-#define UART_PIN_MSP_RX    17
-#define UART_PIN_CRSF_TX   8
-#define UART_PIN_CRSF_RX   9
-
-/* Baud rates */
-#define UART_BAUD_MSP      57600
-#define UART_BAUD_CRSF     420000
-#define UART_BAUD_IBUS     115200
-
-/* RX buffer sizes */
+/* MSP frame working buffer, also used as the RX buffer of port 0. */
 #define UART_BUF_MSP_SIZE  256
+/* CRSF maximum frame is 64 bytes; keep a generous RX buffer for port 1. */
 #define UART_BUF_CRSF_SIZE 2048
+/* iBUS requests are 4 bytes; keep room for a short burst. */
+#define UART_BUF_IBUS_SIZE 64

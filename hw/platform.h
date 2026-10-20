@@ -7,6 +7,9 @@
 
 #pragma once
 
+#include <stdint.h>
+#include "platform_def.h"
+
 #ifndef TARGET_PLATFORM
 #define TARGET_PLATFORM "esp32c6"
 #endif
@@ -20,3 +23,12 @@
 #else
 #error "Unsupported target platform. Define TARGET_ESP32C6 or TARGET_STM32F401"
 #endif
+
+/*
+ * Platform init function — must be provided by the platform target.
+ * Called once at startup after bridge/uart init.
+ */
+void platformInit(void);
+
+/* Delay for at least `ms` milliseconds (bare-metal targets without RTOS). */
+void platformDelayMs(uint32_t ms);

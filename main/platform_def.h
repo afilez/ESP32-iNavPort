@@ -7,11 +7,19 @@
 
 #pragma once
 
-#ifdef CONFIG_TARGET_STM32F401
-#define TARGET_STM32F401
+#if defined(ESP_PLATFORM)
+#include "sdkconfig.h"
+#endif
 
-#elif defined(CONFIG_TARGET_ESP32C6)
+#if defined(TARGET_STM32F401) || defined(CONFIG_TARGET_STM32F401)
+#ifndef TARGET_STM32F401
+#define TARGET_STM32F401
+#endif
+
+#elif defined(CONFIG_TARGET_ESP32C6) || defined(CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS)
+#ifndef TARGET_ESP32C6
 #define TARGET_ESP32C6
+#endif
 
 #endif /* CONFIG_TARGET_* */
 

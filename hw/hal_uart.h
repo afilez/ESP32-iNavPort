@@ -2,8 +2,11 @@
  * UART Hardware Abstraction Layer
  *
  * Abstracts UART operations across ESP32-C6 (ESP-IDF) and
- * STM32F401 (HAL) platforms. Protocol code uses this layer
+ * STM32F401 (bare-metal) platforms. Protocol code uses this layer
  * instead of platform-specific drivers.
+ *
+ * Types are prefixed with hal_ because ESP-IDF's driver/uart.h already
+ * defines uart_config_t and UART_NUM_x.
  */
 
 #pragma once
@@ -24,15 +27,16 @@ typedef struct {
     uint32_t pin_rx;
     uint32_t pin_rts;
     uint32_t pin_cts;
-} uart_config_t;
+} hal_uart_config_t;
 
 typedef enum {
-    UART_NUM_0 = 0,
-    UART_NUM_1 = 1,
-    UART_NUM_MAX
-} uart_num_t;
+    HAL_UART_NUM_0 = 0,
+    HAL_UART_NUM_1 = 1,
+    HAL_UART_NUM_2 = 2,
+    HAL_UART_NUM_MAX
+} hal_uart_num_t;
 
-bool halUartCreate(uart_num_t num, const uart_config_t *cfg);
-int  halUartWrite(uart_num_t num, const uint8_t *data, size_t len);
-int  halUartRead(uart_num_t num, uint8_t *buf, size_t bufLen, int timeoutMs);
-void halUartDeinit(uart_num_t num);
+bool halUartCreate(hal_uart_num_t num, const hal_uart_config_t *cfg);
+int  halUartWrite(hal_uart_num_t num, const uint8_t *data, size_t len);
+int  halUartRead(hal_uart_num_t num, uint8_t *buf, size_t bufLen, int timeoutMs);
+void halUartDeinit(hal_uart_num_t num);

@@ -1,38 +1,168 @@
-# UART Hardware Design
+# Serial Port Architecture
 
-ESP32-C6 has three UART controllers. This document explains the selection decision.
+## Purpose
 
-## Available UARTs
+Sensor Converter is a three-way protocol bridge:
 
-| | HP UART 0 | HP UART 1 | LP UART 0 |
+- **Two sensor inputs**: airspeed sensor, and an external sensor / ESC telemetry chain
+- **One receiver output**: telemetry downlink
+
+Ports are resources, not protocol identities. Any protocol driver may be bound to
+any port at build time.
+
+## Design rules
+
+1. Ports are numbered resources (0..2) with a role (sensor input / receiver output)
+   and a capability profile.
+2. Protocol binding is a **build-time (TARGET) decision**. There is no runtime
+   protocol switching.
+3. The protocol set is **open**. Protocols listed in this document are known
+   instances, not an exhaustive list.
+4. A binding is valid only if the port capability satisfies the link requirements
+   (baud rate, buffering/DMA, half-duplex or inverted signalling, available pins).
+5. Console output is a **debug build option**, not a business port allocation.
+
+## Known protocol instances (not exhaustive)
+
+| Link | Known protocols | Notes |
+|---|---|---|
+| Airspeed sensor | MSP | Fixed for this sensor; current firmware uses 115200 8N1 |
+| Sensor / ESC chain | IBUS, CRSF, ESC_SENSOR | Voltage telemetry is already implemented for these three |
+| Sensor chain (vendor buses) | FlySky IBUS sensor chain (voltage sensor and optical tachometer on the same chain), JETI EXBUS voltage sensor | Additional vendor protocols may be added as drivers |
+| Receiver output | CRSF, IBUS | The CRSF telemetry list has no airspeed; other readings can substitute. SBUS2 and JETI EXBUS are candidates for future support |
+
+This table records current knowledge. It does not restrict future protocol support.
+
+## Port model
+
+```
+Port    = { index, role, capability, binding }
+Binding = { protocol_driver, baud, pins, mode }
+```
+
+- `role`: sensor input or receiver output.
+- `capability`: platform description (max baud, FIFO size, DMA, half-duplex
+  support, fixed pins, owning core).
+- `binding`: build-time configuration.
+
+The bridge core routes data by role, not by protocol name. Protocol drivers
+declare their requirements; the build configuration is validated against the
+port capability.
+
+## TARGET instances
+
+A TARGET instance fixes the platform and the protocol bound to each link. The
+first implemented instance is selected with
+`CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS` (default in `sdkconfig.defaults`).
+
+### ESP32C6_LP_MSP_0_IBUS
+
+| Link | Protocol | Pins | Direction |
 |---|---|---|---|
-| Baud rate | up to 5 Mbps | up to 5 Mbps | limited (see below) |
-| FIFO | 128 bytes | 128 bytes | 8 bytes |
-| Flow control | RTS/CTS | RTS/CTS | none |
-| IrDA / RS485 | supported | supported | not supported |
-| GPIO mapping | fixed (16/17) | GPIO matrix, configurable | fixed pins (silicon-definied) |
-| CPU host | HP RISC-V core | HP RISC-V core | LP RISC-V core / HP via LP driver |
-| Deep-sleep wake | no | no | yes |
+| LP UART | MSP airspeed sensor | RX GPIO4, TX GPIO5 (unused) | receive only |
+| UART0 | iBUS sensor bus | TX GPIO16, RX GPIO17 | request/response |
 
-## LP UART Limitations
+- Both links run 115200 8N1.
+- The PC is the iBUS master: it discovers addresses, requests the sensor type
+  and polls measurements; the device answers. Host tool: `tools/ibus_host/`.
+- The device answers address 1 (first position in the chain; address 0 is
+  reserved for the receiver's internal voltage) with type 0x7E (SPE, 2 bytes,
+  km/h).
+- Airspeed sensor TX goes to GPIO4; sensor GND must be common with board GND.
+- UART0 goes to a CH341 USB-UART bridge: C6 GPIO16 (TX) to CH341 RXD, CH341 TXD
+  to C6 GPIO17 (RX).
+- Console output is routed to USB Serial/JTAG, so UART0 is free for IBUS.
+- The LP UART is read by the LP core: the LP program copies received bytes into
+  an LP SRAM ring buffer, and the HP core drains it through `uartReadMSP()`.
+- GPIO4/GPIO5 are MTMS/MTDI strapping pins; they are sampled at reset, so the
+  sensor idle level and any external pull must match the board's strapping
+  requirement (see the board schematic and Datasheet Section 2.3.5).
 
-The LP UART is designed for ultra-low-power operation, not general-purpose serial I/O.
+### iBUS sensor semantics
 
-1. **Tiny 8-byte FIFO** — HP UARTs have 128-byte FIFO buffers. LP UART only 8 bytes.
-   For continuous data streaming (CRSF at 420000bps, ~42k chars/sec) this is insufficient.
-2. **Fixed pins** — LP UART pins are hardcoded in silicon, configurable only through LP IO MUX.
-   No LP GPIO matrix available.
-3. **Baud-rate divider bug** (fixed in ESP-IDF 5.4+ / 6.0+ as of March 2025):
-   When the baud rate requires a secondary divider (`LP_UART_SCLK_DIV_NUM > 0`),
-   the divider value is silently ignored, producing `expected_baud * (div+1)`.
-   For example, requesting 2400bps yields 4800bps.
-4. **LP CPU ownership** — The LP UART is owned by the low-power RISC-V core.
-   Using it from the HP side requires the LP UART device driver (`lp_core_uart.h`)
-   which adds ULP programming overhead.
+- Address 1 is the first position in the chain; address 0 is reserved for the
+  receiver's internal voltage. Addresses are assigned by chain position, not
+  chosen freely.
+- Type 0x7E (SPE) carries 2 bytes in km/h; EdgeTX maps this id to ASPD
+  (airspeed).
+- Discover `0x8X` -> echo the 4-byte request. Type `0x9X` -> 6-byte reply
+  `[0x06, 0x90|addr, type, size, chk]`. Measurement `0xA0|addr` -> 6-byte reply
+  `[0x06, 0xA0|addr, lo, hi, chk]`.
+- Checksum is `0xFFFF - sum(preceding bytes)`, little endian.
+- The receiver polls about every 7-8 ms. The device answers on the 2 ms main
+  loop tick. Half-duplex turnaround (~712 us) is not implemented; this instance
+  uses separate TX/RX wires.
 
-## Selection
+## Platform resources
 
-**UART0** (fixed GPIO16/17) — MSP airspeed sensor at 57600bps.
-**UART1** (configurable via GPIO matrix) — CRSF/IBUS telemetry at 420000bps.
+| Platform | Serial resources |
+|---|---|
+| ESP32-C6 | HP UART0, HP UART1, LP UART |
+| STM32F401 / F411 | USART1, USART2, USART6 |
 
-LP UART is unsuitable for this application. All serial I/O uses HP UART only.
+### ESP32-C6 capability profile
+
+| Property | HP UART | LP UART |
+|---|---|---|
+| Pins | GPIO matrix, any usable GPIO | fixed: RX=GPIO4, TX=GPIO5, RTS=GPIO2, CTS=GPIO3 |
+| FIFO | 128 x 8 bit TX/RX | 32 x 8 bit TX/RX |
+| GDMA | supported | not supported |
+| Clock sources | APB / XTAL / RC_FAST | XTAL_D2 / LP_FAST_CLK |
+| RS485 / IrDA | supported | not supported |
+| Driver | `uart_driver_install()` | `ulp/lp_core` `lp_core_uart` (LP-core driver) |
+| Deep-sleep wake | no | yes |
+
+References: ESP32-C6 Datasheet v1.5 Table 2-3/2-6/2-7, Section 2.3.5, Section 3;
+ESP32-C6 TRM v1.2 Table 7.11-1/7.13-1, Sections 7.7.1-7.7.2, Table 27.2-1.
+
+The LP UART is usable as the third port, but its capability differs from the HP
+UARTs. A link assigned to it must fit its baud/FIFO/pin/driver constraints.
+
+### STM32F401 / F411
+
+USART1/2/6 are symmetric. USART6 shares PA11/PA12 with USB OTG FS
+(USART6 AF8, USB AF10); on packages that expose PC6/PC7, USART6 can use those
+pins instead. If PA11/PA12 are the only option, USB and USART6 are mutually
+exclusive: the choice must be made at build time, or arbitrated at startup from a
+VBUS/ID detect signal.
+
+## Pin facts (chip level)
+
+| Item | Fact |
+|---|---|
+| UART0 | IO MUX default TX=GPIO16, RX=GPIO17; also routable via GPIO matrix |
+| UART1 | no IO MUX pins; GPIO matrix only |
+| LP UART | LP IO MUX: RX=GPIO4, TX=GPIO5, RTS=GPIO2, CTS=GPIO3; `LP_AON_GPIO_MUX_SEL` defaults to 0, so these pads are normal GPIO unless LP IO MUX is selected |
+| GPIO4/5 | MTMS/MTDI, strapping pins (SDIO sampling/driving clock edge at reset) |
+| GPIO6/7 | MTCK/MTDO, no strapping role |
+| QFN32 in-package flash | SPI0/1 pins are not routed out; the GPIO24-30 flash assignment applies to off-package flash variants |
+
+Board-level pin maps (which GPIO is broken out where) are board-specific and must
+be taken from the board schematic.
+
+## Console
+
+Console output is a debug-only build option (`none | usb_cdc | swo | uart(...)`).
+It is not part of the port table and must not consume a business port in release
+builds.
+
+## Current implementation status
+
+This section describes status, not design:
+
+- `uart_manager.c` initializes the ports and protocols named by the selected
+  TARGET. The previous two-port layout remains available as `TARGET_ESP32C6`.
+- `ESP32C6_LP_MSP_0_IBUS` is implemented: LP core program reads LP UART, HP
+  core drains an LP SRAM ring buffer.
+- Console is on USB Serial/JTAG for this instance; UART0 carries IBUS.
+- The PC-side iBUS master tool is implemented (`tools/ibus_host/`); the device
+  answers discovery, type and measurement requests at address 1.
+- `ESP32C6_LP_MSP_0_IBUS` is verified on hardware: the LP UART receives valid
+  MSP airspeed frames and UART0 answers the PC master (type 0x7E, live values,
+  zero checksum errors).
+
+Remaining gaps against the port model:
+
+- The STM32 HAL implements USART1/USART2 only; USART6 is not implemented.
+- On STM32, USART2 still carries console output (`_write`), so it collides with
+  a business port.

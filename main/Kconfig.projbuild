@@ -1,0 +1,19 @@
+menu "Sensor Converter"
+
+    choice TARGET_INSTANCE
+        prompt "Target instance"
+        default TARGET_ESP32C6_LP_MSP_0_IBUS
+        help
+            A TARGET instance fixes the platform and the protocol bound to
+            each serial port at build time. The binding is never changed at
+            runtime.
+
+        config TARGET_ESP32C6_LP_MSP_0_IBUS
+            bool "ESP32-C6: LP UART = MSP airspeed input, UART0 = IBUS output"
+
+        config TARGET_ESP32C6
+            bool "ESP32-C6: generic (UART0 = MSP, UART1 = CRSF/IBUS)"
+
+    endchoice
+
+endmenu

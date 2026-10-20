@@ -1,160 +1,205 @@
 /**
   ******************************************************************************
   * @file      startup_stm32f401xc.s
-  * @brief     STM32F401xC/STM32F401ce CMSIS startup file
+  * @brief     CMSIS startup for STM32F401xC (bare-metal, no CubeMX deps)
   ******************************************************************************
   */
-  
-  .syntax unified
-  .cpu cortex-m4
-  .fpu vpfd
-  .thumb
 
-/* Stack top position */
-  .global __StackTop
-  .set    __StackTop, 0x20010000
+.syntax unified
+.cpu cortex-m4
+.fpu fpv4-sp-d16
+.thumb
 
-/* Heap start (after stack) */
-  .global __HeapBase
-  .set    __HeapBase, 0x2000E000
-  .global __HeapEnd
-  .set    __HeapEnd, __HeapBase
+/* Stack top – 64K end of RAM */
+  .equ  __StackTop, 0x20010000
 
-/* 向量表 */
-  .section .isr_vector, "a"
-  .align  2
-  .globl __Vectors
-__Vectors:
-  .long   __StackTop
-  .long   Reset_Handler
-  .long   NMI_Handler
-  .long   HardFault_Handler
-  .long   MemManage_Handler
-  .long   BusFault_Handler
-  .long   UsageFault_Handler
-  .long   0
-  .long   0
-  .long   0
-  .long   0
-  .long   SVC_Handler
-  .long   DebugMon_Handler
-  .long   0
-  .long   PendSV_Handler
-  .long   SysTick_Handler
-
-/* Interrupt vector entries */
-  .weak NMI_Handler
+.section .text.Reset_Handler
   .thumb_func
-NMI_Handler:
-  B .
-
-  .weak HardFault_Handler
-  .thumb_func
-HardFault_Handler:
-  B .
-
-  .weak MemManage_Handler
-  .thumb_func
-MemManage_Handler:
-  B .
-
-  .weak BusFault_Handler
-  .thumb_func
-BusFault_Handler:
-  B .
-
-  .weak UsageFault_Handler
-  .thumb_func
-UsageFault_Handler:
-  B .
-
-  .weak SVC_Handler
-  .thumb_func
-SVC_Handler:
-  B .
-
-  .weak DebugMon_Handler
-  .thumb_func
-DebugMon_Handler:
-  B .
-
-  .weak PendSV_Handler
-  .thumb_func
-PendSV_Handler:
-  B .
-
-  .weak SysTick_Handler
-  .thumb_func
-SysTick_Handler:
-  B .
-
-  /* Default handler for unused interrupts */
-  .weak Default_Handler
-  .thumb_func
-Default_Handler:
-  B .
-
-  /* Reset Handler */
-  .section .text.Reset_Handler
-  .weak Reset_Handler
-  .type Reset_Handler, %function
+  .globl Reset_Handler
 Reset_Handler:
-  /* Copy .data section from Flash to RAM */
-  ldr   r0, =__DATA_LOAD__
-  ldr   r1, =__data_start__
-  ldr   r2, =__data_end__
-  b     LoopCopyDataInit
+  /* Zero .bss */
+  ldr r0, =__bss_start__
+  ldr r1, =__bss_end__
+  clz r2, r0           /* branch-if-zero */
+  movs r3, #0
 
-CopyDataInitBlock:
-  ldr   r3, [r0]
-  str   r3, [r1]
-  adds  r0, r0, #4
-  adds  r1, r1, #4
+ZeroLoop:
+  cmp r1, r0
+  bhs ZeroDone
+  str r3, [r0]
+  adds r0, r0, #4
+  b ZeroLoop
 
-LoopCopyDataInit:
-  cmp   r2, r1
-  blo   CopyDataInitBlock
+ZeroDone:
+  /* Copy .data from Flash → RAM */
+  ldr r0, =__etext
+  ldr r1, =__data_start__
+  ldr r2, =__data_end__
+  ldr r3, [r0]       /* scratch */
+  adds r0, r0, #0    /* ensure non-zero for cbz */
 
-  /* Zero .bss section */
-  ldr   r2, =__bss_start__
-  ldr   r3, =__bss_end__
-  movs  r1, #0
-  b     LoopFillZerobss
+DataLoop:
+  cmp r1, r2
+  bhs DataDone
+  ldr r4, [r0]       /* load from flash */
+  str r4, [r1]       /* store to ram */
+  adds r0, r0, #4
+  adds r1, r1, #4
+  b DataLoop
 
-FillZerobssBlock:
-  str   r1, [r2]
-  adds  r2, r2, #4
-
-LoopFillZerobss:
-  cmp   r2, r3
-  blo   FillZerobss
+DataDone:
+  /* Set vector table offset register */
+  ldr r0, =0xE000E000
+  ldr r3, =__Vectors
+  str r3, [r0, #0x08]
 
   /* Call main */
-  bl    main
-  b     LoopForever
+  bl  main
+  b   .
 
-  .size Reset_Handler, .-Reset_Handler
+   .size Reset_Handler, .-Reset_Handler
 
-LoopForever:
-  B LoopForever
+/* Bare-metal system call stubs */
+.thumb_func
+.globl _exit
+_exit:
+   b .
+.thumb_func
+.globl __exit
+__exit:
+   b .
+.thumb_func
+.globl sbrk
+sbrk:
+   /* stub: return current heap pointer on error */
+   ldr r0, =__end__
+   bx lr
 
-/* Data section load addresses */
-  .section .init
-  .globl __data_load_addr
-  .word __DATA_LOAD__
-  .globl __data_start__
-  .word __data_start__
-  .globl __data_end__
-  .word __data_end__
+/* Interrupt vector table */
+  .section .isr_vector,"a"
+  .align 2
+  .globl __Vectors
+__Vectors:
+  .word __StackTop
+  .word Reset_Handler
+  .word NMI_Handler
+  .word HardFault_Handler
+  .word MemManage_Handler
+  .word BusFault_Handler
+  .word UsageFault_Handler
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word SVC_Handler
+  .word DebugMon_Handler
+  .word 0
+  .word PendSV_Handler
+  .word SysTick_Handler
 
+  /* IRQ0 – 76 entries for STM32F401xC */
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+  .word 0
+
+  .weak NMI_Handler
+  .weak HardFault_Handler
+  .weak MemManage_Handler
+  .weak BusFault_Handler
+  .weak UsageFault_Handler
+  .weak SVC_Handler
+  .weak DebugMon_Handler
+  .weak PendSV_Handler
+  .weak SysTick_Handler
+
+  .weak Default_Handler
+
+/* Default handler */
+  .thumb_func
+Default_Handler:
+  b .
+
+/* .data load-address, start, end – defined by linker */
   .section .data
+
+  .globl __data_start__
+  .globl __data_end__
 __data_start__:
-  .skip 0
+  .byte 0
 __data_end__:
 
-  .section .bss
+  .globl __bss_start__
 __bss_start__:
-  .skip 0
+  .word 0
+
+  .globl __bss_end__
 __bss_end__:
+  .word 0
+
+/* Flash-load address for .data */
+  .section .text
+__data_load__:
+  .word 0
 
   .end
