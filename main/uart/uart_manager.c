@@ -43,13 +43,13 @@ bool uartInit(void)
     s_port0Init = false;
     s_port1Init = false;
 
-    if (!initUartPort(0, TARGET_PORT0_BAUD, TARGET_PORT0_TX, TARGET_PORT0_RX, UART_BUF_MSP_SIZE)) {
+    if (!initUartPort(0, TARGET_PORT0_BAUD, TARGET_PORT0_TX, TARGET_PORT0_RX, TARGET_PORT0_RX_BUF)) {
         return false;
     }
     s_port0Init = true;
 
 #if TARGET_PORT1_ENABLE
-    if (!initUartPort(1, TARGET_PORT1_BAUD, TARGET_PORT1_TX, TARGET_PORT1_RX, UART_BUF_CRSF_SIZE)) {
+    if (!initUartPort(1, TARGET_PORT1_BAUD, TARGET_PORT1_TX, TARGET_PORT1_RX, TARGET_PORT1_RX_BUF)) {
         return false;
     }
     s_port1Init = true;
@@ -84,7 +84,7 @@ int uartWriteMSP(const uint8_t *data, int len)
 #endif
 }
 
-int uartWriteCRSF(const uint8_t *data, int len)
+int uartWriteCRSFReceiver(const uint8_t *data, int len)
 {
 #if TARGET_CRSF_PORT >= 0
     return uart_write_bytes((uart_port_t)TARGET_CRSF_PORT, data, len);
@@ -95,10 +95,32 @@ int uartWriteCRSF(const uint8_t *data, int len)
 #endif
 }
 
+int uartWriteCRSFEsc(const uint8_t *data, int len)
+{
+#if TARGET_CRSF_ESC_PORT >= 0
+    return uart_write_bytes((uart_port_t)TARGET_CRSF_ESC_PORT, data, len);
+#else
+    (void)data;
+    (void)len;
+    return 0;
+#endif
+}
+
+int uartWriteCRSF(const uint8_t *data, int len)
+{
+    return uartWriteCRSFReceiver(data, len);
+}
+
 int uartWriteIBUS(const uint8_t *data, int len)
 {
 #if TARGET_IBUS_PORT >= 0
-    return uart_write_bytes((uart_port_t)TARGET_IBUS_PORT, data, len);
+    int written = uart_write_bytes((uart_port_t)TARGET_IBUS_PORT, data, len);
+    if (written > 0) {
+        /* Wait until the frame is on the wire before the caller inspects RX:
+         * on a single-wire bus those bytes come back as a local echo. */
+        (void)uart_wait_tx_done((uart_port_t)TARGET_IBUS_PORT, pdMS_TO_TICKS(50));
+    }
+    return written;
 #else
     (void)data;
     (void)len;
@@ -120,16 +142,35 @@ int uartReadMSP(uint8_t *buf, int timeoutMs)
 #endif
 }
 
-int uartReadCRSF(uint8_t *buf, int timeoutMs)
+int uartReadCRSFReceiver(uint8_t *buf, int maxLen, int timeoutMs)
 {
 #if TARGET_CRSF_PORT >= 0
     return uart_read_bytes((uart_port_t)TARGET_CRSF_PORT, buf,
-                           UART_BUF_CRSF_SIZE, pdMS_TO_TICKS(timeoutMs));
+                           (uint32_t)maxLen, pdMS_TO_TICKS(timeoutMs));
 #else
     (void)buf;
+    (void)maxLen;
     (void)timeoutMs;
     return 0;
 #endif
+}
+
+int uartReadCRSFEsc(uint8_t *buf, int maxLen, int timeoutMs)
+{
+#if TARGET_CRSF_ESC_PORT >= 0
+    return uart_read_bytes((uart_port_t)TARGET_CRSF_ESC_PORT, buf,
+                           (uint32_t)maxLen, pdMS_TO_TICKS(timeoutMs));
+#else
+    (void)buf;
+    (void)maxLen;
+    (void)timeoutMs;
+    return 0;
+#endif
+}
+
+int uartReadCRSF(uint8_t *buf, int timeoutMs)
+{
+    return uartReadCRSFReceiver(buf, UART_BUF_CRSF_SIZE, timeoutMs);
 }
 
 int uartReadIBUS(uint8_t *buf, int timeoutMs)
@@ -144,8 +185,22 @@ int uartReadIBUS(uint8_t *buf, int timeoutMs)
 #endif
 }
 
+int uartReadIBUSExact(uint8_t *buf, int len, int timeoutMs)
+{
+#if TARGET_IBUS_PORT >= 0
+    return uart_read_bytes((uart_port_t)TARGET_IBUS_PORT, buf, (uint32_t)len,
+                           pdMS_TO_TICKS(timeoutMs));
+#else
+    (void)buf;
+    (void)len;
+    (void)timeoutMs;
+    return 0;
+#endif
+}
+
 int uartGetMSP(void)  { return TARGET_MSP_PORT; }
 int uartGetCRSF(void) { return TARGET_CRSF_PORT; }
+int uartGetCRSFEsc(void) { return TARGET_CRSF_ESC_PORT; }
 int uartGetIBUS(void) { return TARGET_IBUS_PORT; }
 
 #elif defined(TARGET_STM32F401)
@@ -211,7 +266,7 @@ int uartWriteMSP(const uint8_t *data, int len)
 #endif
 }
 
-int uartWriteCRSF(const uint8_t *data, int len)
+int uartWriteCRSFReceiver(const uint8_t *data, int len)
 {
 #if TARGET_CRSF_PORT >= 0
     return halUartWrite((hal_uart_num_t)TARGET_CRSF_PORT, data, (size_t)len);
@@ -220,6 +275,22 @@ int uartWriteCRSF(const uint8_t *data, int len)
     (void)len;
     return 0;
 #endif
+}
+
+int uartWriteCRSFEsc(const uint8_t *data, int len)
+{
+#if TARGET_CRSF_ESC_PORT >= 0
+    return halUartWrite((hal_uart_num_t)TARGET_CRSF_ESC_PORT, data, (size_t)len);
+#else
+    (void)data;
+    (void)len;
+    return 0;
+#endif
+}
+
+int uartWriteCRSF(const uint8_t *data, int len)
+{
+    return uartWriteCRSFReceiver(data, len);
 }
 
 int uartWriteIBUS(const uint8_t *data, int len)
@@ -244,15 +315,33 @@ int uartReadMSP(uint8_t *buf, int timeoutMs)
 #endif
 }
 
-int uartReadCRSF(uint8_t *buf, int timeoutMs)
+int uartReadCRSFReceiver(uint8_t *buf, int maxLen, int timeoutMs)
 {
 #if TARGET_CRSF_PORT >= 0
-    return halUartRead((hal_uart_num_t)TARGET_CRSF_PORT, buf, UART_BUF_CRSF_SIZE, timeoutMs);
+    return halUartRead((hal_uart_num_t)TARGET_CRSF_PORT, buf, (size_t)maxLen, timeoutMs);
 #else
     (void)buf;
+    (void)maxLen;
     (void)timeoutMs;
     return 0;
 #endif
+}
+
+int uartReadCRSFEsc(uint8_t *buf, int maxLen, int timeoutMs)
+{
+#if TARGET_CRSF_ESC_PORT >= 0
+    return halUartRead((hal_uart_num_t)TARGET_CRSF_ESC_PORT, buf, (size_t)maxLen, timeoutMs);
+#else
+    (void)buf;
+    (void)maxLen;
+    (void)timeoutMs;
+    return 0;
+#endif
+}
+
+int uartReadCRSF(uint8_t *buf, int timeoutMs)
+{
+    return uartReadCRSFReceiver(buf, UART_BUF_CRSF_SIZE, timeoutMs);
 }
 
 int uartReadIBUS(uint8_t *buf, int timeoutMs)
@@ -266,8 +355,21 @@ int uartReadIBUS(uint8_t *buf, int timeoutMs)
 #endif
 }
 
+int uartReadIBUSExact(uint8_t *buf, int len, int timeoutMs)
+{
+#if TARGET_IBUS_PORT >= 0
+    return halUartRead((hal_uart_num_t)TARGET_IBUS_PORT, buf, (size_t)len, timeoutMs);
+#else
+    (void)buf;
+    (void)len;
+    (void)timeoutMs;
+    return 0;
+#endif
+}
+
 int uartGetMSP(void)  { return TARGET_MSP_PORT; }
 int uartGetCRSF(void) { return TARGET_CRSF_PORT; }
+int uartGetCRSFEsc(void) { return TARGET_CRSF_ESC_PORT; }
 int uartGetIBUS(void) { return TARGET_IBUS_PORT; }
 
 #endif /* TARGET_* */
