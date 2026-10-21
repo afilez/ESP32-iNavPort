@@ -24,10 +24,12 @@ sensor_converter/              # 项目根
 | 应用入口 | `main/main.c` | ESP-IDF `app_main()`, CRTF 循环 |
 | 协议解析 | `main/protocol/` | msp/, crsf/, ibus/ 各自状态机 |
 | 数据桥接 | `main/bridge/` | 按端口角色路由与转换，不绑定协议名 |
+| 通道抽象/输出 | `main/rc/` | 协议源 → `rcChannels_t` → 9 PWM/ARM/failsafe |
 | UART管理 | `main/uart/uart_manager.*` | 平台条件编译 |
 | TARGET 绑定 | `main/target_config.h`, `main/Kconfig.projbuild` | 端口/协议/引脚/波特率 |
 | LP UART | `esp32c6/lp_uart_msp.*`, `esp32c6/lp_core/` | LP core 程序 + 共享环形缓冲 |
 | IBUS 上位机 | `tools/ibus_host/` | 主机扫描/轮询，协议见 `ibus_protocol.py` |
+| CRSF 上位机 | `tools/crsf_host/` | 发送 0x16 通道帧，解析 0x0A 空速遥测 |
 | 平台抽象 | `hw/` | hal_uart.h (接口), platform.h (宏) |
 | 平台实现 | `esp32c6/`, `stm32f401/` | HAL 实现分离 |
 
@@ -83,6 +85,8 @@ esp32c6/hal_uart.c (ESP-IDF)  ←  STM32F401/hal_uart.c (STM32 HAL)
 - 端口是资源（0..2），只有角色（传感器输入/接收机输出）与能力画像
 - 协议是独立驱动模块，绑定属构建期（TARGET）配置；运行期不切换
 - TARGET 名编码平台与绑定；当前实例 `ESP32C6_LP_MSP_0_IBUS`：LP UART = MSP 空速输入（仅收，GPIO4），UART0 = IBUS 传感器总线（GPIO16/17，PC 主问、设备答）
+- M1 目标 `ESP32C6_LP_MSP_CRSF2_PWM`：LP UART = MSP 空速输入（RX GPIO4，TX 关闭），UART0 = 接收机 CRSF（420000，GPIO16/17），UART1 = 电调 CRSF（420000，GPIO6/7），9 路 PWM 50 Hz（LEDC GPIO0/1/2/3/5/14，MCPWM GPIO18/19/20）
+- 新目标 `ESP32C6_LP_MSP_CRSF_IBUS_PWM`：LP UART = MSP 空速输入（RX GPIO4，TX 关闭），UART0 = 接收机 CRSF（420000，GPIO16/17），UART1 = 电调 IBUS 主站链（115200，GPIO6/7），9 路 PWM 50 Hz 引脚同上
 - 绑定需通过能力校验（波特率/FIFO/DMA/半双工/引脚）
 - 控制台仅 debug 构建存在，不占业务端口；本实例控制台走 USB Serial/JTAG
 - 协议集合开放，已实现项只是当前实例
@@ -105,7 +109,10 @@ esp32c6/hal_uart.c (ESP-IDF)  ←  STM32F401/hal_uart.c (STM32 HAL)
 | 空速/气压 MSP 驱动 | `src/main/drivers/pitotmeter/pitotmeter_msp.c`, `src/main/drivers/barometer/barometer_msp.c` |
 
 ## KNOWN ISSUES
-- iBUS 半双工单线所需的收发切换延时（实测约 712 µs）未实现；本实例 TX/RX 分离，不冲突
+- iBUS 单线本地回显已在软件层过滤（发送后按长度读回并丢弃）；712 µs 收发切换延时仍未实现，本实例 TX/RX 分离，不冲突
+- `ESP32C6_LP_MSP_CRSF2_PWM` 已实现 CRSF 0x16 多端口解析/CRC/通道解包与 0x0A 空速遥测，上位机可读到 ASPD；通道到 9 路 PWM、ARM/failsafe 已实现（`main/rc/`），尚未接入 ESC 0x08/0x0C/0x0D 遥测
+- CRSF 上位机链路使用 CH340 420k 时偶发 CRC 错误；合法帧仍解码，统计见 `tools/crsf_host` 输出
+- `ESP32C6_LP_MSP_CRSF_IBUS_PWM` 的 IBUS 主站已实现地址扫描/类型/测量与链式多帧收集，但尚未在真实富斯电调链上验证；IBUS 数据尚未映射到 CRSF 遥测；CRSF 通道到 9 路 PWM 已实现（`main/rc/rc_output.c`），9 路 PWM 波形已用示波器验证
 - 本实例 console 已移至 USB Serial/JTAG；STM32 仍由 `_write()` 占用 USART2（业务口）
 - LP core 程序当前占满 8192 字节预留区，扩大 LP 程序需同步增大 `CONFIG_ULP_COPROC_RESERVE_MEM`
 - RX 采用 10ms 轮询 + 每字节后立即消费完成帧（`mspRxPump()`）；改为中断/DMA 时必须保留“完成即消费”语义，否则会吞掉下一帧的 `$`

@@ -51,6 +51,62 @@ python3 tools/ibus_host/main.py --help   # full parameter reference
 `tools/ibus_host/` implements discovery, type request, measurement polling,
 checksum validation and per-address statistics.
 
+### ESP32C6_LP_MSP_CRSF2_PWM (CRSF airspeed path)
+
+| Link | Protocol | Pins | Direction |
+|---|---|---|---|
+| LP UART | MSP airspeed sensor | RX GPIO4, TX disabled | receive only |
+| UART0 | Receiver CRSF | TX GPIO16, RX GPIO17 | full duplex |
+| UART1 | ESC CRSF | TX GPIO6, RX GPIO7 | full duplex |
+| PWM 0..8 | Actuator output | GPIO0,1,2,3,5,14,18,19,20 | 50 Hz, 1000-2000 us |
+
+The target binds all three UARTs and the PWM HAL (LEDC channels 0..5, MCPWM
+channels 6..8). All outputs start at `TARGET_PWM_SAFE_US` (throttle zero).
+The CRSF receive path validates 0x16 channel frames and sends 0x0A airspeed
+telemetry at 10 Hz; the PC host tool reads ASPD:
+
+```bash
+python3 tools/crsf_host/main.py --port /dev/ttyUSB0
+python3 tools/crsf_host/main.py --port /dev/ttyUSB0 --once
+python3 tools/crsf_host/main.py --self-test
+```
+
+Channel-to-PWM mapping and ARM/failsafe are implemented in `main/rc/`; ESC
+telemetry is still pending. The 9 PWM outputs were verified with an
+oscilloscope (50 Hz, 1000-2000 us). Select the target in `menuconfig`; see
+`docs/crsf_pwm_target_design.md`.
+
+### ESP32C6_LP_MSP_CRSF_IBUS_PWM
+
+| Link | Protocol | Pins | Direction |
+|---|---|---|---|
+| LP UART | MSP airspeed sensor | RX GPIO4, TX disabled | receive only |
+| UART0 | Receiver CRSF | TX GPIO16, RX GPIO17 | full duplex, 420000 |
+| UART1 | ESC IBUS chain | TX GPIO6, RX GPIO7 | full duplex master, 115200 |
+| PWM 0..8 | Actuator output | GPIO0,1,2,3,5,14,18,19,20 | 50 Hz, 1000-2000 us |
+
+| PWM | GPIO | Source channel | Notes |
+|---|---|---|---|
+| PWM0 | GPIO0 | CRSF 1 | LEDC |
+| PWM1 | GPIO1 | CRSF 2 | LEDC |
+| PWM2 | GPIO2 | CRSF 3 | throttle, gated by ARM |
+| PWM3 | GPIO3 | CRSF 4 | LEDC |
+| PWM4 | GPIO5 | CRSF 6 | LEDC; LP UART TX disabled |
+| PWM5 | GPIO14 | CRSF 7 | LEDC |
+| PWM6 | GPIO18 | CRSF 8 | MCPWM |
+| PWM7 | GPIO19 | CRSF 9 | MCPWM |
+| PWM8 | GPIO20 | CRSF 10 | MCPWM |
+
+CRSF channel 5 is ARM and has no PWM output. Reserved board pins: GPIO8
+(WS2812), GPIO9 (BOOT), GPIO15 (LED), GPIO13 (USB D+); GPIO21/22/23 are spare.
+
+The bridge is the upstream IBUS master: it discovers addresses 1..15, requests
+sensor type and measurements, and stores frames from any address because a
+chain sensor can aggregate downstream sensors. The 9 PWM outputs and MSP
+airspeed path are retained from the CRSF+PWM target. The IBUS master is
+covered by a simulated chain test; an actual ESC chain still needs bench
+verification.
+
 ### iBUS device semantics
 
 The device implements the FlySky iBUS sensor side (Cleanflight/Betaflight
@@ -111,6 +167,23 @@ openocd -f interface/cmsis-dap.cfg -f target/stm32f4x.cfg \
 - MSP airspeed input on the LP UART: valid reading (about 4.5 km/h at rest).
 - iBUS host sees address 1, type 0x7E, live SPE values, zero checksum errors.
 - STM32F401 build remains green.
+
+`ESP32C6_LP_MSP_CRSF2_PWM` CRSF path verified on hardware:
+
+- CRSF host sends 0x16 at 50 Hz and receives 0x0A at 10 Hz over UART0.
+- ASPD follows the MSP airspeed reading (0.6-4.3 km/h at rest).
+- `--once` exits 0 after the first ASPD frame. The CH340 link can show occasional CRC errors at 420k; valid ASPD frames still decode and the host counts bad frames.
+
+`ESP32C6_LP_MSP_CRSF_IBUS_PWM`:
+
+- Builds and boots; CRSF airspeed path works on hardware.
+- IBUS master state machine passes a simulated chain test (address 1 reports a
+  downstream address-2 voltage sensor; both values are collected).
+- Channel-to-PWM mapping, ARM gating and failsafe are implemented in
+  `main/rc/rc_output.c`; the mapping/ARM/failsafe policy is unit-tested.
+- 9 PWM outputs verified with an oscilloscope: 50 Hz, 1000-2000 us.
+- Actual FlySky ESC/sensor chain and ESC-to-CRSF telemetry forwarding still
+  need bench work.
 
 ## Platform
 - Default: ESP32-C6

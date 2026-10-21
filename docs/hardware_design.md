@@ -78,6 +78,37 @@ first implemented instance is selected with
   sensor idle level and any external pull must match the board's strapping
   requirement (see the board schematic and Datasheet Section 2.3.5).
 
+### ESP32C6_LP_MSP_CRSF_IBUS_PWM
+
+| Link | Protocol | Pins | Direction |
+|---|---|---|---|
+| LP UART | MSP airspeed sensor | RX GPIO4, TX disabled | receive only |
+| UART0 | Receiver CRSF | TX GPIO16, RX GPIO17 | full duplex, 420000 |
+| UART1 | ESC IBUS chain | TX GPIO6, RX GPIO7 | full duplex master, 115200 |
+| PWM 0..8 | Actuator output | GPIO0,1,2,3,5,14,18,19,20 | 50 Hz |
+
+| PWM | GPIO | Source channel |
+|---|---|---|
+| PWM0 | GPIO0 | CRSF 1 |
+| PWM1 | GPIO1 | CRSF 2 |
+| PWM2 | GPIO2 | CRSF 3 (throttle) |
+| PWM3 | GPIO3 | CRSF 4 |
+| PWM4 | GPIO5 | CRSF 6 |
+| PWM5 | GPIO14 | CRSF 7 |
+| PWM6 | GPIO18 | CRSF 8 |
+| PWM7 | GPIO19 | CRSF 9 |
+| PWM8 | GPIO20 | CRSF 10 |
+
+CRSF channel 5 is the ARM switch, not an output. GPIO8 (WS2812), GPIO9
+(BOOT), GPIO15 (LED), GPIO13 (USB D+) are reserved; GPIO21/22/23 are spare.
+
+- The bridge is the upstream IBUS master; it scans addresses 1..15 and stores
+  type/measurement frames from any address because chain sensors aggregate
+  downstream sensors.
+- 9 PWM and the MSP airspeed path are retained from the CRSF+PWM target.
+- CRSF channel-to-PWM mapping, ARM gating and failsafe are implemented.
+- IBUS data forwarding to CRSF telemetry is not implemented yet.
+
 ### iBUS sensor semantics
 
 - Address 1 is the first position in the chain; address 0 is reserved for the
