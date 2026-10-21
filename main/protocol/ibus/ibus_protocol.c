@@ -16,8 +16,18 @@
 #define IBUS_REQUEST_LEN  4
 #define IBUS_RESPONSE_LEN 6
 
+/* Time to wait for the local echo of a just-sent frame. */
+#define IBUS_ECHO_TIMEOUT_MS 1
+
 static uint8_t s_rxBuf[IBUS_REQUEST_LEN];
 static uint8_t s_rxLen;
+
+/* Bytes read while filtering a local echo that are not part of it.  They are
+ * parsed on the next ibusProcess() call, outside this call stack. */
+static uint8_t s_pending[UART_BUF_IBUS_SIZE];
+static int s_pendingLen;
+
+static void ibusRxByte(uint8_t byte);
 
 static uint16_t ibusChecksum(const uint8_t *buf, size_t len)
 {
@@ -31,6 +41,23 @@ static uint16_t ibusChecksum(const uint8_t *buf, size_t len)
 static void sendFrame(const uint8_t *frame, size_t len)
 {
     uartWriteIBUS(frame, (int)len);
+
+    /* A single-wire bus loops the frame back into RX.  Read exactly the bytes
+     * just sent: a matching prefix is the echo and is dropped.  Anything else
+     * is real traffic (e.g. the next poll) and is queued for the parser, so a
+     * full-duplex build does not lose the request that follows the response. */
+    uint8_t echo[IBUS_RESPONSE_LEN];
+    int n = uartReadIBUSExact(echo, (int)len, IBUS_ECHO_TIMEOUT_MS);
+    if (n == (int)len && memcmp(echo, frame, len) == 0) {
+        return;
+    }
+    if (n > 0) {
+        if (n > (int)sizeof(s_pending) - s_pendingLen) {
+            n = (int)sizeof(s_pending) - s_pendingLen;
+        }
+        memcpy(s_pending + s_pendingLen, echo, (size_t)n);
+        s_pendingLen += n;
+    }
 }
 
 static void sendTypeResponse(void)
@@ -133,7 +160,9 @@ static void ibusRxByte(uint8_t byte)
 bool ibusInit(void)
 {
     s_rxLen = 0;
+    s_pendingLen = 0;
     memset(s_rxBuf, 0, sizeof(s_rxBuf));
+    memset(s_pending, 0, sizeof(s_pending));
     return true;
 }
 
@@ -141,6 +170,16 @@ void ibusProcess(void)
 {
     uint8_t buf[UART_BUF_IBUS_SIZE];
     int len;
+
+    if (s_pendingLen > 0) {
+        uint8_t pending[UART_BUF_IBUS_SIZE];
+        int n = s_pendingLen;
+        memcpy(pending, s_pending, (size_t)n);
+        s_pendingLen = 0;
+        for (int i = 0; i < n; i++) {
+            ibusRxByte(pending[i]);
+        }
+    }
 
     while ((len = uartReadIBUS(buf, 0)) > 0) {
         for (int i = 0; i < len; i++) {
