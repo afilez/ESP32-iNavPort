@@ -9,6 +9,7 @@ include_directories(
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp
     ${CMAKE_SOURCE_DIR}/../main/protocol/crsf
     ${CMAKE_SOURCE_DIR}/../main/protocol/ibus
+    ${CMAKE_SOURCE_DIR}/../main/rc
     ${CMAKE_SOURCE_DIR}/../main/bridge
     ${CMAKE_SOURCE_DIR}/../hw
     ${CMAKE_SOURCE_DIR}/vendor/unity/src
@@ -28,3 +29,19 @@ add_executable(sensor_converter_tests
 
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DTEST_MODE")
 target_link_libraries(sensor_converter_tests -lm)
+
+add_executable(ibus_master_tests
+    spec/test_ibus_master.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_master.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(ibus_master_tests PRIVATE TEST_MODE)
+target_link_libraries(ibus_master_tests -lm)
+
+add_executable(rc_output_tests
+    spec/test_rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(rc_output_tests PRIVATE CONFIG_TARGET_ESP32C6_LP_MSP_CRSF_IBUS_PWM=1)
+target_link_libraries(rc_output_tests -lm)

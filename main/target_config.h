@@ -14,6 +14,8 @@
 #include "sdkconfig.h"
 #endif
 
+#include "uart/uart_config.h"
+
 #if defined(CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS)
 
 /* ESP32-C6, first instance:
@@ -25,16 +27,129 @@
 #define TARGET_PORT0_BAUD       115200
 #define TARGET_PORT0_TX         16
 #define TARGET_PORT0_RX         17
+#define TARGET_PORT0_RX_BUF     UART_BUF_MSP_SIZE
 #define TARGET_PORT1_ENABLE     0
+#define TARGET_PORT1_RX_BUF     UART_BUF_CRSF_SIZE
 
 #define TARGET_MSP_PORT         (-1)      /* MSP input lives on the LP UART */
 #define TARGET_CRSF_PORT        (-1)
+#define TARGET_CRSF_ESC_PORT    (-1)
 #define TARGET_IBUS_PORT        0
+#define TARGET_IBUS_MASTER      0
+#define TARGET_RC_SOURCE_CRSF   0
 
 #define TARGET_LP_UART          1
 #define TARGET_LP_UART_BAUD     115200
 #define TARGET_LP_UART_TX       5         /* fixed LP IO MUX pad, unused here */
 #define TARGET_LP_UART_RX       4         /* fixed LP IO MUX pad, sensor TX */
+
+#elif defined(CONFIG_TARGET_ESP32C6_LP_MSP_CRSF2_PWM)
+
+/* ESP32-C6 CRSF + MSP + PWM target:
+ *   LP UART  <- MSP airspeed (RX GPIO4, TX disabled)
+ *   UART0    <-> receiver CRSF (420000, GPIO16 TX / GPIO17 RX)
+ *   UART1    <-> ESC CRSF      (420000, GPIO6 TX / GPIO7 RX)
+ *   LEDC 0..5 -> PWM0..5 (GPIO0,1,2,3,5,14)
+ *   MCPWM 0..2 -> PWM6..8 (GPIO18,19,20)
+ */
+#define TARGET_NAME             "ESP32C6_LP_MSP_CRSF2_PWM"
+
+#define TARGET_PORT0_BAUD       420000
+#define TARGET_PORT0_TX         16
+#define TARGET_PORT0_RX         17
+#define TARGET_PORT0_RX_BUF     UART_BUF_CRSF_SIZE
+#define TARGET_PORT1_ENABLE     1
+#define TARGET_PORT1_BAUD       420000
+#define TARGET_PORT1_TX         6
+#define TARGET_PORT1_RX         7
+#define TARGET_PORT1_RX_BUF     UART_BUF_CRSF_SIZE
+
+#define TARGET_MSP_PORT         (-1)      /* MSP input lives on the LP UART */
+#define TARGET_CRSF_PORT        0         /* receiver link */
+#define TARGET_CRSF_ESC_PORT    1         /* ESC telemetry link */
+#define TARGET_CRSF_TELEMETRY   1
+#define TARGET_IBUS_PORT        (-1)
+#define TARGET_IBUS_MASTER      0
+#define TARGET_RC_SOURCE_CRSF   1
+#define TARGET_RC_FAILSAFE_MS   100
+#define TARGET_PWM_FAILSAFE_US  1500
+
+#define TARGET_LP_UART          1
+#define TARGET_LP_UART_BAUD     115200
+#define TARGET_LP_UART_TX       (-1)      /* RX-only; GPIO5 is PWM4 */
+#define TARGET_LP_UART_RX       4
+
+#define TARGET_PWM_CHANNELS     9
+#define TARGET_PWM_FREQ_HZ      50
+#define TARGET_PWM_MIN_US       1000
+#define TARGET_PWM_MAX_US       2000
+
+#define TARGET_ARM_CHANNEL      5         /* 1-based CRSF channel */
+#define TARGET_ARM_THRESHOLD_US 1500
+#define TARGET_THROTTLE_CHANNEL 3         /* 1-based CRSF channel */
+
+/* Build-time ESC type. 0 = unidirectional (zero 1000 us),
+ * 1 = bidirectional (zero/neutral 1500 us). */
+#define TARGET_ESC_BIDIRECTIONAL 0
+#define TARGET_THROTTLE_ZERO_US  (TARGET_ESC_BIDIRECTIONAL ? 1500 : 1000)
+#define TARGET_PWM_SAFE_US       TARGET_THROTTLE_ZERO_US
+
+/* PWM index -> 1-based CRSF channel; channel 5 is ARM, not an output. */
+#define TARGET_PWM_CHANNEL_MAP   { 1, 2, 3, 4, 6, 7, 8, 9, 10 }
+/* LEDC 0..5 then MCPWM 0..2; all on the 2.54 mm header. */
+#define TARGET_PWM_PINS          { 0, 1, 2, 3, 5, 14, 18, 19, 20 }
+
+#elif defined(CONFIG_TARGET_ESP32C6_LP_MSP_CRSF_IBUS_PWM)
+
+/* ESP32-C6 CRSF receiver + IBUS ESC master + MSP airspeed + 9 PWM:
+ *   LP UART  <- MSP airspeed (RX GPIO4, TX disabled)
+ *   UART0    <-> receiver CRSF (420000, GPIO16 TX / GPIO17 RX)
+ *   UART1    <-> IBUS ESC chain (115200, GPIO6 TX / GPIO7 RX)
+ *   LEDC 0..5 -> PWM0..5 (GPIO0,1,2,3,5,14)
+ *   MCPWM 0..2 -> PWM6..8 (GPIO18,19,20)
+ */
+#define TARGET_NAME             "ESP32C6_LP_MSP_CRSF_IBUS_PWM"
+
+#define TARGET_PORT0_BAUD       420000
+#define TARGET_PORT0_TX         16
+#define TARGET_PORT0_RX         17
+#define TARGET_PORT0_RX_BUF     UART_BUF_CRSF_SIZE
+#define TARGET_PORT1_ENABLE     1
+#define TARGET_PORT1_BAUD       115200
+#define TARGET_PORT1_TX         6
+#define TARGET_PORT1_RX         7
+#define TARGET_PORT1_RX_BUF     256
+
+#define TARGET_MSP_PORT         (-1)      /* MSP input lives on the LP UART */
+#define TARGET_CRSF_PORT        0         /* receiver link */
+#define TARGET_CRSF_ESC_PORT    (-1)      /* ESC link is IBUS, not CRSF */
+#define TARGET_CRSF_TELEMETRY   1
+#define TARGET_IBUS_PORT        1         /* ESC IBUS master link */
+#define TARGET_IBUS_MASTER      1
+#define TARGET_RC_SOURCE_CRSF   1
+#define TARGET_RC_FAILSAFE_MS   100
+#define TARGET_PWM_FAILSAFE_US  1500
+
+#define TARGET_LP_UART          1
+#define TARGET_LP_UART_BAUD     115200
+#define TARGET_LP_UART_TX       (-1)      /* RX-only; GPIO5 is PWM4 */
+#define TARGET_LP_UART_RX       4
+
+#define TARGET_PWM_CHANNELS     9
+#define TARGET_PWM_FREQ_HZ      50
+#define TARGET_PWM_MIN_US       1000
+#define TARGET_PWM_MAX_US       2000
+
+#define TARGET_ARM_CHANNEL      5
+#define TARGET_ARM_THRESHOLD_US 1500
+#define TARGET_THROTTLE_CHANNEL 3
+
+#define TARGET_ESC_BIDIRECTIONAL 0
+#define TARGET_THROTTLE_ZERO_US  (TARGET_ESC_BIDIRECTIONAL ? 1500 : 1000)
+#define TARGET_PWM_SAFE_US       TARGET_THROTTLE_ZERO_US
+
+#define TARGET_PWM_CHANNEL_MAP   { 1, 2, 3, 4, 6, 7, 8, 9, 10 }
+#define TARGET_PWM_PINS          { 0, 1, 2, 3, 5, 14, 18, 19, 20 }
 
 #elif defined(CONFIG_TARGET_ESP32C6)
 
@@ -46,14 +161,19 @@
 #define TARGET_PORT0_BAUD       115200
 #define TARGET_PORT0_TX         16
 #define TARGET_PORT0_RX         17
+#define TARGET_PORT0_RX_BUF     UART_BUF_MSP_SIZE
 #define TARGET_PORT1_ENABLE     1
 #define TARGET_PORT1_BAUD       420000
 #define TARGET_PORT1_TX         8
 #define TARGET_PORT1_RX         9
+#define TARGET_PORT1_RX_BUF     UART_BUF_CRSF_SIZE
 
 #define TARGET_MSP_PORT         0
 #define TARGET_CRSF_PORT        1
+#define TARGET_CRSF_ESC_PORT    (-1)
 #define TARGET_IBUS_PORT        1
+#define TARGET_IBUS_MASTER      0
+#define TARGET_RC_SOURCE_CRSF   0
 
 #define TARGET_LP_UART          0
 
@@ -65,14 +185,19 @@
 #define TARGET_PORT0_BAUD       115200
 #define TARGET_PORT0_TX         9         /* PA9  */
 #define TARGET_PORT0_RX         10        /* PA10 */
+#define TARGET_PORT0_RX_BUF     UART_BUF_MSP_SIZE
 #define TARGET_PORT1_ENABLE     1
 #define TARGET_PORT1_BAUD       420000
 #define TARGET_PORT1_TX         2         /* PA2  */
 #define TARGET_PORT1_RX         3         /* PA3  */
+#define TARGET_PORT1_RX_BUF     UART_BUF_CRSF_SIZE
 
 #define TARGET_MSP_PORT         0
 #define TARGET_CRSF_PORT        1
+#define TARGET_CRSF_ESC_PORT    (-1)
 #define TARGET_IBUS_PORT        1
+#define TARGET_IBUS_MASTER      0
+#define TARGET_RC_SOURCE_CRSF   0
 
 #define TARGET_LP_UART          0
 

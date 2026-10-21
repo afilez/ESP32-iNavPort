@@ -11,6 +11,12 @@ menu "Sensor Converter"
         config TARGET_ESP32C6_LP_MSP_0_IBUS
             bool "ESP32-C6: LP UART = MSP airspeed input, UART0 = IBUS output"
 
+        config TARGET_ESP32C6_LP_MSP_CRSF2_PWM
+            bool "ESP32-C6: LP MSP airspeed + 2x CRSF + 9 PWM"
+
+        config TARGET_ESP32C6_LP_MSP_CRSF_IBUS_PWM
+            bool "ESP32-C6: LP MSP airspeed + CRSF receiver + IBUS ESC + 9 PWM"
+
         config TARGET_ESP32C6
             bool "ESP32-C6: generic (UART0 = MSP, UART1 = CRSF/IBUS)"
 

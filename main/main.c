@@ -6,10 +6,14 @@
 #include "uart/uart_config.h"
 #include "target_config.h"
 #include "bridge/msp_to_crsf.h"
+#include "bridge/crsf_bridge.h"
 #include "protocol/msp/msp_protocol.h"
 #include "protocol/msp/msp_sensor.h"
 #include "protocol/crsf/crsf_protocol.h"
 #include "protocol/ibus/ibus_protocol.h"
+#include "protocol/ibus/ibus_master.h"
+#include "rc/rc_source.h"
+#include "rc/rc_output.h"
 #include "../hw/platform.h"
 
 #include <stdio.h>
@@ -20,8 +24,7 @@ extern volatile uint32_t SystemCoreClock;
 #endif
 
 /* Keep the loop well inside the iBUS receiver's ~7 ms poll window. */
-#define MSP_RX_POLL_MS        2
-#define STATUS_INTERVAL_TICKS 500
+#define MSP_RX_POLL_MS 2
 
 static void mspRxPump(void) {
     uint8_t buf[UART_BUF_MSP_SIZE];
@@ -46,25 +49,42 @@ void app_main(void) {
         printf("UART init failed\n");
     }
     printf("TARGET: %s\n", TARGET_NAME);
+#if TARGET_RC_SOURCE_CRSF
+    rcSourceInit();
+#endif
+#if defined(TARGET_PWM_CHANNELS)
+    if (!rcOutputInit()) {
+        printf("PWM init failed\n");
+    }
+#endif
     bridgeMspToCrsfInitialize();
     mspSensorInit();
+#if TARGET_IBUS_MASTER
+    ibusMasterInit();
+#else
     ibusInit();
+#endif
+#if defined(TARGET_CRSF_TELEMETRY)
+    crsfBridgeInit();
+#endif
 
-    uint32_t statusTicks = 0;
     while (1) {
         mspRxPump();
         bridgeMspToCrsfProcess();
+#if TARGET_RC_SOURCE_CRSF
+        rcSourceProcess();
+#endif
+#if defined(TARGET_PWM_CHANNELS)
+        rcOutputProcess(rcSourceGetChannels());
+#endif
+#if defined(TARGET_CRSF_TELEMETRY)
+        crsfBridgeProcess();
+#endif
+#if TARGET_IBUS_MASTER
+        ibusMasterProcess();
+#else
         ibusProcess();
-
-        if (++statusTicks >= STATUS_INTERVAL_TICKS) {
-            statusTicks = 0;
-            if (bridgeHasValidReading()) {
-                printf("Airspeed: %.2f km/h\n", bridgeGetAirspeedKmh());
-            } else {
-                printf("No valid sensor data\n");
-            }
-        }
-
+#endif
         vTaskDelay(pdMS_TO_TICKS(MSP_RX_POLL_MS));
     }
 }
@@ -81,21 +101,10 @@ int main(void) {
 
     platformInit();   /* prints via printf → redirects to SWD UART pins */
 
-    uint32_t statusTicks = 0;
     while (1) {
         mspRxPump();
         bridgeMspToCrsfProcess();
         ibusProcess();
-
-        if (++statusTicks >= STATUS_INTERVAL_TICKS) {
-            statusTicks = 0;
-            if (bridgeHasValidReading()) {
-                printf("Airspeed: %.2f km/h\n", bridgeGetAirspeedKmh());
-            } else {
-                printf("No valid sensor data\n");
-            }
-        }
-
         platformDelayMs(MSP_RX_POLL_MS);
     }
 }
