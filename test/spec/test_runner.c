@@ -12,6 +12,7 @@ static uint8_t s_uartWriteIBUS_buf[256];
 static int s_uartWriteIBUS_len = 0;
 static uint8_t g_s_inbuf[MSP_PORT_INBUF_SIZE];
 static uint16_t g_s_offset = 0;
+static crsfParser_t s_crsfParser;
 
 int uartWriteIBUS(const uint8_t *data, int len) {
     s_uartWriteIBUS_len = len;
@@ -22,9 +23,26 @@ int uartWriteCRSF(const uint8_t *data, int len) {
     return len;
 }
 
+uint32_t platformMillis(void) {
+    return 0;
+}
+
+int uartReadIBUS(uint8_t *buf, int timeoutMs) {
+    (void)buf;
+    (void)timeoutMs;
+    return 0;
+}
+
+int uartReadIBUSExact(uint8_t *buf, int len, int timeoutMs) {
+    (void)buf;
+    (void)len;
+    (void)timeoutMs;
+    return 0;
+}
+
 void setUp(void) {
     mspPacketReset();
-    crsfFrameReset();
+    crsfParserInit(&s_crsfParser, CRSF_ADDRESS_FLIGHT_CONTROLLER);
     bridgeMspToCrsfInitialize();
     memset(s_uartWriteIBUS_buf, 0, sizeof(s_uartWriteIBUS_buf));
     s_uartWriteIBUS_len = 0;
@@ -32,7 +50,7 @@ void setUp(void) {
 
 void tearDown(void) {
     mspPacketReset();
-    crsfFrameReset();
+    crsfParserInit(&s_crsfParser, CRSF_ADDRESS_FLIGHT_CONTROLLER);
 }
 
 /* MSP Protocol Tests */
@@ -78,18 +96,17 @@ void test_msp_crc8_dvb_s2(void) {
 
 void test_msp_sensor_parse_valid(void) {
     mspSensorAirspeedMessage_t sensorData;
-    uint8_t payloadBytes[8];
+    uint8_t payloadBytes[sizeof(sensorData)];
 
     memset(&sensorData, 0, sizeof(sensorData));
-    sensorData.diffPressurePa = 10000000;
-    sensorData.temperatureK = 298157;
+    sensorData.diffPressurePa = 100.0f;
+    sensorData.temperature = 2981;
 
-    /* Cast struct to raw bytes for MSP protocol frame */
-    memcpy(payloadBytes, &sensorData, 8);
+    memcpy(payloadBytes, &sensorData, sizeof(sensorData));
 
-    /* Build and process MSPv2 native frame: $ X < flags cmdLo cmdHi sizeLo sizeHi payload CRC */
-    uint8_t crc = mspCrc8DvbS2(0, (const uint8_t[]){0x00, 0x06, 0x1F, 0x08, 0x00}, 5);
-    for (int i = 0; i < 8; i++) crc = mspCrc8DvbS2(crc, &payloadBytes[i], 1);
+    uint8_t size = (uint8_t)sizeof(sensorData);
+    uint8_t crc = mspCrc8DvbS2(0, (const uint8_t[]){0x00, 0x06, 0x1F, size, 0x00}, 5);
+    for (size_t i = 0; i < sizeof(sensorData); i++) crc = mspCrc8DvbS2(crc, &payloadBytes[i], 1);
 
     mspProcessByte('$');
     mspProcessByte('X');
@@ -97,15 +114,15 @@ void test_msp_sensor_parse_valid(void) {
     mspProcessByte(0); /* flags */
     mspProcessByte(6); /* cmd lo */
     mspProcessByte(31); /* cmd hi */
-    mspProcessByte(8); /* size lo */
+    mspProcessByte(size); /* size lo */
     mspProcessByte(0); /* size hi */
-    for (int i = 0; i < 8; i++) mspProcessByte(payloadBytes[i]);
+    for (size_t i = 0; i < sizeof(sensorData); i++) mspProcessByte(payloadBytes[i]);
     mspProcessByte(crc);
 
     mspSensorInit();
     mspSensorProcess();
     TEST_ASSERT_TRUE(mspSensorIsValid());
-    TEST_ASSERT_EQUAL_INT32(10000000, mspSensorGetDiffPressure());
+    TEST_ASSERT_EQUAL_FLOAT(100.0f, mspSensorGetDiffPressure());
 }
 
 void test_msp_sensor_parse_invalid(void) {
@@ -116,51 +133,70 @@ void test_msp_sensor_parse_invalid(void) {
 }
 
 /* CRSF Protocol Tests */
-void test_crsf_crc8(void) {
-    uint8_t buf[3];
-    uint8_t crc;
-
-    buf[0] = 0x01;
-    buf[1] = 0x00;
-    crc = crsfFrameCRC(buf, 2);
-    TEST_ASSERT_NOT_EQUAL(0, crc);
-
-    buf[0] = 0xC8;
-    buf[1] = 0x16;
-    buf[2] = 0x00;
-    crc = crsfFrameCRC(buf, 3);
-    TEST_ASSERT_NOT_EQUAL(0, crc);
-
-    buf[0] = 0;
-    buf[1] = 0;
-    buf[2] = 0;
-    crc = crsfFrameCRC(buf, 3);
-    TEST_ASSERT_EQUAL(0, crc);
+static bool feedCrsfFrame(const uint8_t *frame, int len) {
+    bool done = false;
+    for (int i = 0; i < len; i++) {
+        done = crsfParserProcessByte(&s_crsfParser, frame[i]);
+    }
+    return done;
 }
 
-void test_crsf_parse_frame(void) {
-    crsfFrame_t *frame;
+void test_crsf_crc8(void) {
+    TEST_ASSERT_EQUAL_UINT8(0xD3, crsfCrc8((const uint8_t[]){0x16}, 1));
+    TEST_ASSERT_EQUAL_UINT8(0xDD, crsfCrc8((const uint8_t[]){0x0A, 0x00, 0x7B}, 3));
+}
 
-    /* CRSF frame structure:
-     * sync(1) + address(1) + frameLength(1) + type(1) + payload(N) + CRC(1)
-     * frameLength = type(1) + payload(N) + CRC(1) */
-    crsfFrameReset();
+void test_crsf_parse_channels(void) {
+    const uint8_t payload[CRSF_FRAMETYPE_RC_CHANNELS_PAYLOAD_SIZE] = {
+        172, 96, 9, 125, 120, 69, 56, 38, 82, 148, 187,
+        164, 158, 56, 248, 194, 39, 190, 241, 145, 175, 124
+    };
+    const uint16_t expected[CRSF_MAX_CHANNEL] = {
+        172, 300, 500, 700, 900, 1100, 1300, 1500,
+        1700, 1811, 992, 993, 994, 995, 996, 997
+    };
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+    int len = crsfBuildFrame(CRSF_ADDRESS_FLIGHT_CONTROLLER,
+                             CRSF_FRAMETYPE_RC_CHANNELS_PACKED,
+                             payload, sizeof(payload), frame, sizeof(frame));
 
-    /* Minimal frame with 1-byte payload: frameLength=3 */
-    uint8_t crc = crsfFrameCRC((uint8_t[]){2, 0x01}, 2);
+    TEST_ASSERT_EQUAL_INT(26, len);
+    TEST_ASSERT_TRUE(feedCrsfFrame(frame, len));
+    TEST_ASSERT_TRUE(crsfParserFrameDone(&s_crsfParser));
+    TEST_ASSERT_TRUE(crsfParserGetFrame(&s_crsfParser)->valid);
+    TEST_ASSERT_TRUE(crsfParserHasChannels(&s_crsfParser));
 
-    /* Send: sync + addr + len=3 + type + payload + CRC */
-    crsfProcessByte(0xC8);   /* sync byte */
-    crsfProcessByte(0x00);   /* address */
-    crsfProcessByte(3);      /* frameLength = 3 (type 1 + payload 1 + CRC 1) */
-    crsfProcessByte(2);      /* type = FRAMETYPE_GPS */
-    crsfProcessByte(0x01);   /* payload byte */
-    crsfProcessByte(crc);    /* CRC byte (last, position 6) */
+    const uint16_t *channels = crsfParserGetChannels(&s_crsfParser);
+    for (int i = 0; i < CRSF_MAX_CHANNEL; i++) {
+        TEST_ASSERT_EQUAL_UINT16(expected[i], channels[i]);
+    }
+}
 
-    TEST_ASSERT_TRUE(crsfFrameDone());
-    frame = (crsfFrame_t *)crsfGetFrame();
-    TEST_ASSERT_EQUAL_UINT8(2, frame->type);
-    TEST_ASSERT_EQUAL_UINT8(0x01, frame->payload[0]);
+void test_crsf_rejects_bad_crc(void) {
+    const uint8_t payload[CRSF_FRAMETYPE_RC_CHANNELS_PAYLOAD_SIZE] = {0};
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+    int len = crsfBuildFrame(CRSF_ADDRESS_FLIGHT_CONTROLLER,
+                             CRSF_FRAMETYPE_RC_CHANNELS_PACKED,
+                             payload, sizeof(payload), frame, sizeof(frame));
+
+    frame[len - 1] ^= 0xFF;
+    TEST_ASSERT_FALSE(feedCrsfFrame(frame, len));
+    TEST_ASSERT_FALSE(crsfParserFrameDone(&s_crsfParser));
+    TEST_ASSERT_FALSE(crsfParserHasChannels(&s_crsfParser));
+}
+
+void test_crsf_build_airspeed(void) {
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+    int len = crsfBuildAirspeedFrame(CRSF_ADDRESS_FLIGHT_CONTROLLER,
+                                     12.3f, frame, sizeof(frame));
+
+    TEST_ASSERT_EQUAL_INT(6, len);
+    TEST_ASSERT_EQUAL_UINT8(CRSF_ADDRESS_FLIGHT_CONTROLLER, frame[0]);
+    TEST_ASSERT_EQUAL_UINT8(4, frame[1]);
+    TEST_ASSERT_EQUAL_UINT8(CRSF_FRAMETYPE_AIRSPEED, frame[2]);
+    TEST_ASSERT_EQUAL_UINT8(0x00, frame[3]);
+    TEST_ASSERT_EQUAL_UINT8(0x7B, frame[4]);
+    TEST_ASSERT_EQUAL_UINT8(crsfCrc8(&frame[2], 3), frame[5]);
 }
 
 /* IBUS Protocol Tests */
@@ -208,7 +244,9 @@ int main(void) {
     RUN_TEST(test_msp_sensor_parse_invalid);
 
     RUN_TEST(test_crsf_crc8);
-    RUN_TEST(test_crsf_parse_frame);
+    RUN_TEST(test_crsf_parse_channels);
+    RUN_TEST(test_crsf_rejects_bad_crc);
+    RUN_TEST(test_crsf_build_airspeed);
 
     RUN_TEST(test_ibus_checksum);
     RUN_TEST(test_ibus_init);

@@ -3,23 +3,23 @@
  *
  * Based on iNav 6.0 sources:
  *   src/main/rx/crsf.h
- *   src/main/telemetry/crsf.h
+ *   src/main/telemetry/crsf.c
  *
- * CRSF (Crossfire Protocol) is used for communication with
- * ELRS receivers. Supports both RX (receiving RC channels)
- * and telemetry TX (sending data back to transmitter).
+ * The parser is per-port: each CRSF link owns one crsfParser_t.  Frames are
+ * validated with CRC8/DVB-S2 over Type + Payload before they are exposed.
  */
 
 #pragma once
 
-#include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #define CRSF_BAUDRATE           420000
 #define CRSF_SYNC_BYTE          0xC8
 #define CRSF_FRAME_SIZE_MAX     64
-#define CRSF_PAYLOAD_SIZE_MAX   (CRSF_FRAME_SIZE_MAX - 6)
-#define CRSF_MAX_CHANNEL        17
+#define CRSF_PAYLOAD_SIZE_MAX   (CRSF_FRAME_SIZE_MAX - 4)
+#define CRSF_MAX_CHANNEL        16
 
 /* CRSF Address definitions */
 typedef enum {
@@ -40,6 +40,9 @@ typedef enum {
     CRSF_FRAMETYPE_VARIO_SENSOR = 0x07,
     CRSF_FRAMETYPE_BATTERY_SENSOR = 0x08,
     CRSF_FRAMETYPE_BAROVARIO_SENSOR = 0x09,
+    CRSF_FRAMETYPE_AIRSPEED = 0x0A,
+    CRSF_FRAMETYPE_RPM = 0x0C,
+    CRSF_FRAMETYPE_TEMPERATURE = 0x0D,
     CRSF_FRAMETYPE_LINK_STATISTICS = 0x14,
     CRSF_FRAMETYPE_RC_CHANNELS_PACKED = 0x16,
     CRSF_FRAMETYPE_ATTITUDE = 0x1E,
@@ -51,7 +54,6 @@ typedef enum {
     CRSF_FRAMETYPE_MSP_WRITE = 0x7C
 } crsfFrameType_t;
 
-/* Frame payload sizes */
 #define CRSF_FRAMETYPE_RC_CHANNELS_PAYLOAD_SIZE 22
 #define CRSF_FRAME_LENGTH_ADDRESS 1
 #define CRSF_FRAME_LENGTH_FRAMELENGTH 1
@@ -61,54 +63,40 @@ typedef enum {
 #define CRSF_FRAME_LENGTH_EXT_TYPE_CRC 4
 #define CRSF_FRAME_LENGTH_NON_PAYLOAD 4
 
-/* RC Channel packed payload structure (22 bytes) */
-/* 16 channels x 11 bits = 22 bytes (LSB first) */
-typedef struct __attribute__((packed)) {
-    uint16_t chan0   : 11;
-    uint16_t chan1   : 11;
-    uint16_t chan2   : 11;
-    uint16_t chan3   : 11;
-    uint16_t chan4   : 11;
-    uint16_t chan5   : 11;
-    uint16_t chan6   : 11;
-    uint16_t chan7   : 11;
-    uint16_t chan8   : 11;
-    uint16_t chan9   : 11;
-    uint16_t chan10  : 11;
-    uint16_t chan11  : 11;
-    uint16_t chan12  : 11;
-    uint16_t chan13  : 11;
-    uint16_t chan14  : 11;
-    uint16_t chan15  : 11;
-    uint8_t rc_crc;  /* CRC of payload */
-} crsfRcChannelsPacked_t;
-
-#define CRSF_RC_CHANNELS_PAYLOAD_WITH_CRC_SIZE 23
-
-/* CRSF frame buffer structure */
 typedef struct {
     uint8_t address;
     uint8_t length;
     uint8_t type;
     uint8_t payload[CRSF_PAYLOAD_SIZE_MAX];
+    uint8_t payloadLength;
     uint8_t crc;
     bool valid;
 } crsfFrame_t;
 
-/* Process a received CRSF byte (state machine) */
-void crsfProcessByte(uint8_t byte);
+typedef struct {
+    crsfFrame_t frame;
+    uint16_t channels[CRSF_MAX_CHANNEL];
+    uint8_t framePosition;
+    uint8_t payloadPosition;
+    bool frameDone;
+    bool haveChannels;
+    uint8_t linkQuality;
+    uint8_t rssi;
+    int8_t snr;
+    uint8_t expectedAddress;
+} crsfParser_t;
 
-/* Get the latest parsed CRSF frame */
-const crsfFrame_t* crsfGetFrame(void);
+void crsfParserInit(crsfParser_t *parser, uint8_t expectedAddress);
+bool crsfParserProcessByte(crsfParser_t *parser, uint8_t byte);
+bool crsfParserFrameDone(const crsfParser_t *parser);
+const crsfFrame_t *crsfParserGetFrame(const crsfParser_t *parser);
+const uint16_t *crsfParserGetChannels(const crsfParser_t *parser);
+bool crsfParserHasChannels(const crsfParser_t *parser);
+uint8_t crsfParserGetLinkQuality(const crsfParser_t *parser);
+void crsfParserClearFrame(crsfParser_t *parser);
 
-/* Reset internal state */
-void crsfFrameReset(void);
-
-/* Read raw RC channel value (0-16) */
-uint16_t crsfReadChannel(uint8_t chan);
-
-/* Check if frame done and valid */
-bool crsfFrameDone(void);
-
-/* Get CRC8 for CRSF frame */
-uint8_t crsfFrameCRC(uint8_t *buf, int len);
+uint8_t crsfCrc8(const uint8_t *data, size_t len);
+int crsfBuildFrame(uint8_t address, uint8_t type, const uint8_t *payload,
+                   uint8_t payloadLength, uint8_t *out, size_t outSize);
+int crsfBuildAirspeedFrame(uint8_t address, float airspeedKmh,
+                           uint8_t *out, size_t outSize);
