@@ -14,6 +14,10 @@ FlySky iBUS 两套角色：
 ibus/
 ├── ibus_protocol.h  # 从站命令/地址/类型常量 + API
 ├── ibus_protocol.c  # 从站请求解析 + 应答帧生成
+├── ibus_slave.h     # IBUS2 接收机从站：16 通道 + 遥测测量集
+├── ibus_slave.c     # 32 字节伺服帧/4 字节请求解析，立即应答
+├── ibus_esc.h       # IBUS2 电调主站：电压读取 API
+├── ibus_esc.c       # 7 ms 伺服帧、地址扫描、EXTV 轮询
 ├── ibus_master.h    # 主站传感器描述与查询 API
 ├── ibus_master.c    # 主站地址扫描、类型/测量轮询、链式多帧收集
 └── ibus_api.h       # 旧 API 头（未被引用，待合并）
@@ -28,6 +32,8 @@ ibus/
 | 字节流解析 | `ibus_protocol.c` (`ibusRxByte`) |
 | 主站入口 | `ibus_master.c` (`ibusMasterProcess`) |
 | 主站结果 | `ibusMasterGetSensor()` / `ibusMasterGetValue()` |
+| IBUS2 从站 | `ibus_slave.c` (`ibusSlaveProcess`, `ibusSlaveGetChannels`) |
+| IBUS2 电调主站 | `ibus_esc.c` (`ibusEscProcess`, `ibusEscGetVoltage`) |
 
 ## CONVENTIONS (IBUS 特有)
 | Pattern | Rule | Example |
@@ -63,14 +69,38 @@ ibus/
 - 当前仅收集数据，尚未把 IBUS 电压/电流/RPM/温度映射到 CRSF 0x08/0x0C/0x0D。
 - 单测：模拟“地址 1 的 RPM 传感器同时报告地址 2 电压传感器”，两个值均被收集。
 
+## IBUS2 SLAVE + ESC MASTER (`ESP32C6_LP_MSP_IBUS2_PWM`)
+
+- `ibus_slave.*`：UART0 接收机从站。解析 32 字节 `0x20 0x40` 伺服帧与 4 字节
+  遥测请求；校验和后暴露 16 通道。通道 1..14 为 `uint16`，通道 15/16 取前六个
+  通道高字节的高半字节（iNav `ibus.c:171-178`）；17/18 不解析（`rcChannels_t`
+  只有 16 槽）。
+- 应答：发现 `0x8X` 回显 4 字节；类型 `0x9X`、测量 `0xA0|addr` 回 6 字节。
+  地址 1 = EXTV 电压（0.01 V，无效 `0x8000`），地址 2 = SPE 空速（km/h，无效
+  `0`）。**收到有效请求立即在同一调用内写应答，无固定 500 µs 延时**；16 通道
+  模式下遥测窗口更紧，固定延时会被下一帧挤掉。
+- `ibus_esc.*`：UART1 电调主站，115200。每 7 ms 发 32 字节伺服帧；帧后 3 ms
+  再发请求，请求超时 4 ms；扫描地址 1..15 找 EXTV（type 0x03），发现后每
+  100 ms 轮询；电压 500 ms 未更新视为无效；发起交换前要求总线空闲 300 µs。
+  disarmed 时油门通道强制 `TARGET_THROTTLE_ZERO_US`；无有效通道时发 failsafe
+  帧（油门 1000、ARM 1000、其余 1500）。
+- 接收机 SERVO 与 SENSOR 经两枚 1N4148 或到 UART0 RX；UART0 TX（开漏）只驱动
+  SENSOR；UART1 只接电调。本地回显按应答长度过滤，不能吞掉紧随的下一请求。
+- `main/bridge/ibus_telemetry.*` 把 ESC 电压与 MSP 空速写入从站测量集；这是唯一
+  连接两条 IBUS 链路与 MSP 的模块。
+
 ## VERIFIED
 - 从站硬件验证：PC 上位机扫描到 addr=1、type=0x7E、size=2，测量值随 MSP 空速变化，
   校验错误为 0（`tools/ibus_host/`）。
 - 主站：模拟链式多传感器单测通过；真实富斯电调/传感器链尚未验证。
+- IBUS2：目标构建通过（bin 0x375d0）；`ibus_slave_tests` 14 项、`ibus_esc_tests`
+  15 项、`ibus_dual_endpoint_tests` 5 项全过。硬件台架尚未验证。
 
 ## KNOWN ISSUES
 - 半双工单线的本地回显已过滤；712 µs 收发切换延时仍未实现。当前实例 TX/RX
   分离（全双工），不冲突；改单线时必须确认主机释放时序。
+- IBUS2 的 SENSOR 总线是开漏单线，从站依赖回显过滤；实际接收机请求/应答时序、
+  二极管或波形、真实电调链均待台架验证。
 - iNav 与 Betaflight/EdgeTX 的类型表在 0x0B 之后不一致；0x7E 三边一致。
 - 主站未接入真实链；若实际传感器把多个传感器的类型/计数打包在**同一地址的单帧**内，
   需要抓取真实帧后扩展解析。

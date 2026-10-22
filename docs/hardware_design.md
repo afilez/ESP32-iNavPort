@@ -109,6 +109,61 @@ CRSF channel 5 is the ARM switch, not an output. GPIO8 (WS2812), GPIO9
 - CRSF channel-to-PWM mapping, ARM gating and failsafe are implemented.
 - IBUS data forwarding to CRSF telemetry is not implemented yet.
 
+### ESP32C6_LP_MSP_IBUS2_PWM
+
+| Link | Protocol | Pins | Direction |
+|---|---|---|---|
+| LP UART | MSP airspeed sensor | RX GPIO4, TX disabled | receive only |
+| UART0 | Receiver IBUS slave | TX GPIO16 (open drain, SENSOR only), RX GPIO17 (SERVO + SENSOR, diode-OR) | receive both; transmit SENSOR |
+| UART1 | ESC IBUS master | TX GPIO6, RX GPIO7 (open drain) | half-duplex, 115200 |
+| PWM 0..8 | Actuator output | GPIO0,1,2,3,5,14,18,19,20 | 50 Hz |
+
+| PWM | GPIO | Source channel | Notes |
+|---|---|---|---|
+| PWM0 | GPIO0 | IBUS 1 | LEDC |
+| PWM1 | GPIO1 | IBUS 2 | LEDC |
+| PWM2 | GPIO2 | IBUS 3 | throttle, gated by ARM |
+| PWM3 | GPIO3 | IBUS 4 | LEDC |
+| PWM4 | GPIO5 | IBUS 6 | LEDC; LP UART TX disabled |
+| PWM5 | GPIO14 | IBUS 7 | LEDC |
+| PWM6 | GPIO18 | IBUS 8 | MCPWM |
+| PWM7 | GPIO19 | IBUS 9 | MCPWM |
+| PWM8 | GPIO20 | IBUS 10 | MCPWM |
+
+IBUS channel 5 is the ARM switch and has no PWM output. GPIO8 (WS2812),
+GPIO9 (BOOT), GPIO15 (LED), GPIO13 (USB D+) are reserved; GPIO21/22/23 are
+spare.
+
+#### Receiver wiring (architecture A)
+
+The receiver exposes SERVO and SENSOR as physically separate ports. Both feed
+UART0 RX through a 1N4148 active-low OR:
+
+```text
+receiver SERVO TX  ----|>|----+
+                       D1     |
+                              +---- ESP32-C6 GPIO17 (UART0 RX)
+receiver SENSOR TX ----|>|----+
+                       D2     |
+                       10 kΩ pull-up to 3.3 V at the GPIO17 node
+```
+
+- Diode anode at the GPIO17 node, cathode at each source TX. Either source can
+  pull the node low; the pull-up restores idle high.
+- UART0 TX (GPIO16) is open drain and drives **only** the SENSOR bus.
+- UART1 (GPIO6/7) is the ESC-only link; its TX is open drain and the bus needs
+  its own 10 kΩ pull-up.
+- Pull up to **3.3 V only, never 5 V**. All devices share a common ground.
+- Do not connect a push-pull TX directly to either shared bus.
+- SERVO carries the 32-byte IA6B channel frames; SENSOR carries the 4-byte
+  telemetry requests and the slave responses.
+
+Why: the two receiver outputs cannot be observed on one PC serial port at the
+same time. The user's scope observation after connecting the C6 showed
+additional low pulses beyond discovery-only traffic, so both streams can
+coexist on the UART0 RX node. This project has not performed its own
+simultaneous dual-channel capture; the waveform and timing remain bench items.
+
 ### iBUS sensor semantics
 
 - Address 1 is the first position in the chain; address 0 is reserved for the
@@ -191,6 +246,11 @@ This section describes status, not design:
 - `ESP32C6_LP_MSP_0_IBUS` is verified on hardware: the LP UART receives valid
   MSP airspeed frames and UART0 answers the PC master (type 0x7E, live values,
   zero checksum errors).
+- `ESP32C6_LP_MSP_IBUS2_PWM` is implemented in software: receiver slave, ESC
+  master, IBUS telemetry policy and IBUS channel source are in place. The
+  target builds and its host tests pass, but the receiver wiring, real ESC
+  chain, diode-OR waveform and failsafe behaviour are **not yet verified on
+  hardware**.
 
 Remaining gaps against the port model:
 

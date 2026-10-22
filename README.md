@@ -107,6 +107,72 @@ airspeed path are retained from the CRSF+PWM target. The IBUS master is
 covered by a simulated chain test; an actual ESC chain still needs bench
 verification.
 
+### ESP32C6_LP_MSP_IBUS2_PWM
+
+IBUS receiver slave + IBUS ESC master + MSP airspeed + 9 PWM.
+
+| Link | Protocol | Pins | Direction |
+|---|---|---|---|
+| LP UART | MSP airspeed sensor | RX GPIO4, TX disabled | receive only |
+| UART0 | Receiver IBUS slave | TX GPIO16 (open drain, SENSOR only), RX GPIO17 (SERVO + SENSOR, diode-OR) | receive both; transmit SENSOR |
+| UART1 | ESC IBUS master | TX GPIO6, RX GPIO7 (open drain) | half-duplex, 115200 |
+| PWM 0..8 | Actuator output | GPIO0,1,2,3,5,14,18,19,20 | 50 Hz, 1000-2000 us |
+
+| PWM | GPIO | Source channel | Notes |
+|---|---|---|---|
+| PWM0 | GPIO0 | IBUS 1 | LEDC |
+| PWM1 | GPIO1 | IBUS 2 | LEDC |
+| PWM2 | GPIO2 | IBUS 3 | throttle, gated by ARM |
+| PWM3 | GPIO3 | IBUS 4 | LEDC |
+| PWM4 | GPIO5 | IBUS 6 | LEDC; LP UART TX disabled |
+| PWM5 | GPIO14 | IBUS 7 | LEDC |
+| PWM6 | GPIO18 | IBUS 8 | MCPWM |
+| PWM7 | GPIO19 | IBUS 9 | MCPWM |
+| PWM8 | GPIO20 | IBUS 10 | MCPWM |
+
+IBUS channel 5 is the ARM switch and has no PWM output. GPIO8 (WS2812),
+GPIO9 (BOOT), GPIO15 (LED), GPIO13 (USB D+) are reserved; GPIO21/22/23 are
+spare.
+
+The receiver's SERVO and SENSOR ports are physically separate. Wire both into
+UART0 RX through two 1N4148 diodes (active-low OR), and pull the RX node to
+3.3 V through 10 kOhm:
+
+```text
+receiver SERVO TX  ----|>|----+
+                       D1     |
+                              +---- ESP32-C6 GPIO17 (UART0 RX)
+receiver SENSOR TX ----|>|----+
+                       D2     |
+                       10 kOhm pull-up to 3.3 V at the GPIO17 node
+```
+
+Diode anode at the GPIO17 node, cathode at each source TX. UART0 TX (GPIO16,
+open drain) drives only the SENSOR bus. UART1 is ESC-only. Pull up to 3.3 V,
+never 5 V, and keep a common ground. Do not connect a push-pull TX to either
+bus.
+
+Build and flash:
+
+```bash
+. $IDF_PATH/export.sh
+idf.py set-target esp32c6
+idf.py menuconfig     # Component config -> Sensor Converter -> Target instance
+idf.py build
+idf.py -p /dev/ttyACM0 flash monitor
+```
+
+The read-only monitor classifies receiver frames without writing to the bus:
+
+```bash
+python3 tools/ibus_host/monitor.py --port /dev/ttyUSB0 --duration 5
+```
+
+Status: builds and passes host tests (including a dual-endpoint receiver/ESC
+test); **not verified on hardware**. Receiver SERVO/SENSOR timing, real ESC
+chain, diode-OR waveform and failsafe behaviour are pending bench work. See
+`docs/ibus_master_slave_target_design.md`.
+
 ### iBUS device semantics
 
 The device implements the FlySky iBUS sensor side (Cleanflight/Betaflight
@@ -184,6 +250,18 @@ openocd -f interface/cmsis-dap.cfg -f target/stm32f4x.cfg \
 - 9 PWM outputs verified with an oscilloscope: 50 Hz, 1000-2000 us.
 - Actual FlySky ESC/sensor chain and ESC-to-CRSF telemetry forwarding still
   need bench work.
+
+`ESP32C6_LP_MSP_IBUS2_PWM`:
+
+- Builds with a temporary sdkconfig (`sensor_converter.bin` 0x375d0, 226768
+  bytes); the legacy CRSF+IBUS target still builds.
+- 7 host test executables pass, including `ibus_dual_endpoint_tests` (5 tests)
+  which links the production slave/ESC/telemetry/RC modules and the fake UART.
+- The dual-endpoint test defines only `CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM=1`,
+  not `TEST_MODE`.
+- **Not verified on hardware.** Receiver 14/16-channel timing, the real ESC
+  chain, the diode-OR waveform and failsafe behaviour are pending bench work.
+  No oscilloscope capture of this target's PWM outputs has been made.
 
 ## Platform
 - Default: ESP32-C6
