@@ -69,6 +69,56 @@ const rcChannels_t *rcSourceGetChannels(void)
     return &s_channels;
 }
 
+#elif defined(TARGET_RC_SOURCE_IBUS) && TARGET_RC_SOURCE_IBUS
+
+#include "protocol/ibus/ibus_slave.h"
+
+#include <string.h>
+
+static rcChannels_t s_channels;
+
+static uint16_t clampToUs(uint16_t raw)
+{
+    if (raw < RC_CHANNEL_MIN_US) {
+        return RC_CHANNEL_MIN_US;
+    }
+    if (raw > RC_CHANNEL_MAX_US) {
+        return RC_CHANNEL_MAX_US;
+    }
+    return raw;
+}
+
+bool rcSourceInit(void)
+{
+    memset(&s_channels, 0, sizeof(s_channels));
+    s_channels.count = IBUS_SLAVE_CHANNEL_COUNT;
+    s_channels.valid = false;
+    s_channels.linkQuality = 0;
+    return true;
+}
+
+void rcSourceProcess(void)
+{
+    const ibusSlaveChannels_t *slave = ibusSlaveGetChannels();
+
+    if (slave == NULL || !slave->valid) {
+        return;
+    }
+
+    for (uint8_t i = 0; i < IBUS_SLAVE_CHANNEL_COUNT; i++) {
+        s_channels.us[i] = clampToUs(slave->raw[i]);
+    }
+    s_channels.valid = true;
+    s_channels.lastUpdateMs = slave->lastUpdateMs;
+    s_channels.linkQuality = 0;
+    s_channels.count = IBUS_SLAVE_CHANNEL_COUNT;
+}
+
+const rcChannels_t *rcSourceGetChannels(void)
+{
+    return &s_channels;
+}
+
 #else
 
 static rcChannels_t s_empty;

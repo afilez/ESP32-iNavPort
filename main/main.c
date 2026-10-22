@@ -12,6 +12,9 @@
 #include "protocol/crsf/crsf_protocol.h"
 #include "protocol/ibus/ibus_protocol.h"
 #include "protocol/ibus/ibus_master.h"
+#include "protocol/ibus/ibus_slave.h"
+#include "protocol/ibus/ibus_esc.h"
+#include "bridge/ibus_telemetry.h"
 #include "rc/rc_source.h"
 #include "rc/rc_output.h"
 #include "../hw/platform.h"
@@ -25,6 +28,11 @@ extern volatile uint32_t SystemCoreClock;
 
 /* Keep the loop well inside the iBUS receiver's ~7 ms poll window. */
 #define MSP_RX_POLL_MS 2
+
+/* Targets with tighter IBUS deadlines override the default loop tick. */
+#ifndef TARGET_LOOP_TICK_MS
+#define TARGET_LOOP_TICK_MS MSP_RX_POLL_MS
+#endif
 
 static void mspRxPump(void) {
     uint8_t buf[UART_BUF_MSP_SIZE];
@@ -49,7 +57,7 @@ void app_main(void) {
         printf("UART init failed\n");
     }
     printf("TARGET: %s\n", TARGET_NAME);
-#if TARGET_RC_SOURCE_CRSF
+#if TARGET_RC_SOURCE_CRSF || (defined(TARGET_RC_SOURCE_IBUS) && TARGET_RC_SOURCE_IBUS)
     rcSourceInit();
 #endif
 #if defined(TARGET_PWM_CHANNELS)
@@ -59,7 +67,11 @@ void app_main(void) {
 #endif
     bridgeMspToCrsfInitialize();
     mspSensorInit();
-#if TARGET_IBUS_MASTER
+#if defined(TARGET_RC_SOURCE_IBUS) && TARGET_RC_SOURCE_IBUS
+    ibusSlaveInit();
+    ibusEscInit();
+    ibusTelemetryInit();
+#elif TARGET_IBUS_MASTER
     ibusMasterInit();
 #else
     ibusInit();
@@ -71,21 +83,28 @@ void app_main(void) {
     while (1) {
         mspRxPump();
         bridgeMspToCrsfProcess();
-#if TARGET_RC_SOURCE_CRSF
+#if defined(TARGET_RC_SOURCE_IBUS) && TARGET_RC_SOURCE_IBUS
+        ibusSlaveProcess();
+#endif
+#if TARGET_RC_SOURCE_CRSF || (defined(TARGET_RC_SOURCE_IBUS) && TARGET_RC_SOURCE_IBUS)
         rcSourceProcess();
 #endif
 #if defined(TARGET_PWM_CHANNELS)
         rcOutputProcess(rcSourceGetChannels());
+#endif
+#if defined(TARGET_RC_SOURCE_IBUS) && TARGET_RC_SOURCE_IBUS
+        ibusEscProcess(rcSourceGetChannels(), rcOutputIsArmed());
+        ibusTelemetryProcess();
 #endif
 #if defined(TARGET_CRSF_TELEMETRY)
         crsfBridgeProcess();
 #endif
 #if TARGET_IBUS_MASTER
         ibusMasterProcess();
-#else
+#elif !(defined(TARGET_RC_SOURCE_IBUS) && TARGET_RC_SOURCE_IBUS)
         ibusProcess();
 #endif
-        vTaskDelay(pdMS_TO_TICKS(MSP_RX_POLL_MS));
+        vTaskDelay(pdMS_TO_TICKS(TARGET_LOOP_TICK_MS));
     }
 }
 

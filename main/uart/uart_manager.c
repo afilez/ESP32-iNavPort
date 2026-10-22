@@ -12,14 +12,35 @@
 #ifdef TARGET_ESP32C6
 
 #include "driver/uart.h"
+#include "driver/gpio.h"
+#include "esp_log.h"
+#include "esp_private/gpio.h"
 #if TARGET_LP_UART
 #include "lp_uart_msp.h"
 #endif
 
+/* Legacy targets do not define these; the defaults keep their UART setup
+ * identical (no TX ring buffer, push-pull TX). */
+#ifndef TARGET_PORT0_TX_BUF
+#define TARGET_PORT0_TX_BUF 0
+#endif
+#ifndef TARGET_PORT1_TX_BUF
+#define TARGET_PORT1_TX_BUF 0
+#endif
+#ifndef TARGET_PORT0_OPEN_DRAIN
+#define TARGET_PORT0_OPEN_DRAIN 0
+#endif
+#ifndef TARGET_PORT1_OPEN_DRAIN
+#define TARGET_PORT1_OPEN_DRAIN 0
+#endif
+
+static const char *TAG = "uart_manager";
+
 static bool s_port0Init;
 static bool s_port1Init;
 
-static bool initUartPort(int num, uint32_t baud, int pinTx, int pinRx, int rxBufSize)
+static bool initUartPort(int num, uint32_t baud, int pinTx, int pinRx, int rxBufSize,
+                         int txBufSize, bool openDrain)
 {
     uart_config_t cfg = {
         .baud_rate = (int)baud,
@@ -34,7 +55,23 @@ static bool initUartPort(int num, uint32_t baud, int pinTx, int pinRx, int rxBuf
     if (uart_param_config((uart_port_t)num, &cfg) != ESP_OK) return false;
     if (uart_set_pin((uart_port_t)num, pinTx, pinRx,
                      UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE) != ESP_OK) return false;
-    if (uart_driver_install((uart_port_t)num, rxBufSize, 0, 0, NULL, 0) != ESP_OK) return false;
+    if (uart_driver_install((uart_port_t)num, rxBufSize, txBufSize, 0, NULL, 0) != ESP_OK) return false;
+
+    if (pinRx >= 0) {
+        /* Open-drain buses already have the external 10 kOhm pull-up.  Keep
+         * RX high-impedance so the C6 does not add a second pull-up and fight
+         * the bus idle level.  Legacy push-pull targets keep the old pull-up. */
+        gpio_pull_mode_t pull = openDrain ? GPIO_FLOATING : GPIO_PULLUP_ONLY;
+        (void)gpio_set_pull_mode((gpio_num_t)pinRx, pull);
+    }
+    if (openDrain && pinTx >= 0) {
+        (void)gpio_set_pull_mode((gpio_num_t)pinTx, GPIO_FLOATING);
+        esp_err_t err = gpio_od_enable((gpio_num_t)pinTx);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "port %d: open-drain on TX GPIO%d failed: %s",
+                     num, pinTx, esp_err_to_name(err));
+        }
+    }
     return true;
 }
 
@@ -43,13 +80,15 @@ bool uartInit(void)
     s_port0Init = false;
     s_port1Init = false;
 
-    if (!initUartPort(0, TARGET_PORT0_BAUD, TARGET_PORT0_TX, TARGET_PORT0_RX, TARGET_PORT0_RX_BUF)) {
+    if (!initUartPort(0, TARGET_PORT0_BAUD, TARGET_PORT0_TX, TARGET_PORT0_RX, TARGET_PORT0_RX_BUF,
+                      TARGET_PORT0_TX_BUF, TARGET_PORT0_OPEN_DRAIN != 0)) {
         return false;
     }
     s_port0Init = true;
 
 #if TARGET_PORT1_ENABLE
-    if (!initUartPort(1, TARGET_PORT1_BAUD, TARGET_PORT1_TX, TARGET_PORT1_RX, TARGET_PORT1_RX_BUF)) {
+    if (!initUartPort(1, TARGET_PORT1_BAUD, TARGET_PORT1_TX, TARGET_PORT1_RX, TARGET_PORT1_RX_BUF,
+                      TARGET_PORT1_TX_BUF, TARGET_PORT1_OPEN_DRAIN != 0)) {
         return false;
     }
     s_port1Init = true;
@@ -128,6 +167,12 @@ int uartWriteIBUS(const uint8_t *data, int len)
 #endif
 }
 
+int uartWriteIBUSPort(int port, const uint8_t *data, int len)
+{
+    if (port != 0 && port != 1) return 0;
+    return uart_write_bytes((uart_port_t)port, data, len);
+}
+
 int uartReadMSP(uint8_t *buf, int timeoutMs)
 {
 #if TARGET_MSP_PORT >= 0
@@ -196,6 +241,13 @@ int uartReadIBUSExact(uint8_t *buf, int len, int timeoutMs)
     (void)timeoutMs;
     return 0;
 #endif
+}
+
+int uartReadIBUSPort(int port, uint8_t *buf, int maxLen, int timeoutMs)
+{
+    if (port != 0 && port != 1) return 0;
+    return uart_read_bytes((uart_port_t)port, buf, (uint32_t)maxLen,
+                           pdMS_TO_TICKS(timeoutMs));
 }
 
 int uartGetMSP(void)  { return TARGET_MSP_PORT; }
@@ -304,6 +356,12 @@ int uartWriteIBUS(const uint8_t *data, int len)
 #endif
 }
 
+int uartWriteIBUSPort(int port, const uint8_t *data, int len)
+{
+    if (port != 0 && port != 1) return 0;
+    return halUartWrite((hal_uart_num_t)port, data, (size_t)len);
+}
+
 int uartReadMSP(uint8_t *buf, int timeoutMs)
 {
 #if TARGET_MSP_PORT >= 0
@@ -365,6 +423,12 @@ int uartReadIBUSExact(uint8_t *buf, int len, int timeoutMs)
     (void)timeoutMs;
     return 0;
 #endif
+}
+
+int uartReadIBUSPort(int port, uint8_t *buf, int maxLen, int timeoutMs)
+{
+    if (port != 0 && port != 1) return 0;
+    return halUartRead((hal_uart_num_t)port, buf, (size_t)maxLen, timeoutMs);
 }
 
 int uartGetMSP(void)  { return TARGET_MSP_PORT; }

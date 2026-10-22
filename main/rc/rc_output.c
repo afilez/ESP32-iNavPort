@@ -94,9 +94,15 @@ void rcOutputProcess(const rcChannels_t *channels)
     }
 }
 
+bool rcOutputIsArmed(void)
+{
+    return s_armed;
+}
+
 #else
 
 bool rcOutputInit(void) { return true; }
 void rcOutputProcess(const rcChannels_t *channels) { (void)channels; }
+bool rcOutputIsArmed(void) { return false; }
 
 #endif

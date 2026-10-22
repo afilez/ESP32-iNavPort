@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 # Use CMAKE_SOURCE_DIR to locate platform-specific sources at project root level
-if(CONFIG_TARGET_ESP32C6 OR CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS OR CONFIG_TARGET_ESP32C6_LP_MSP_CRSF2_PWM OR CONFIG_TARGET_ESP32C6_LP_MSP_CRSF_IBUS_PWM)
+if(CONFIG_TARGET_ESP32C6 OR CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS OR CONFIG_TARGET_ESP32C6_LP_MSP_CRSF2_PWM OR CONFIG_TARGET_ESP32C6_LP_MSP_CRSF_IBUS_PWM OR CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM)
     file(GLOB_RECURSE PLATFORM_SOURCES "${CMAKE_SOURCE_DIR}/esp32c6/*.c")
     list(FILTER PLATFORM_SOURCES EXCLUDE REGEX "/lp_core/")
     set(PLATFORM_INCLUDE_DIRS "${CMAKE_SOURCE_DIR}/esp32c6")
@@ -14,11 +14,14 @@ else()
     set(PLATFORM_INCLUDE_DIRS "${CMAKE_SOURCE_DIR}/esp32c6")
 endif()
 
-if((CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS OR CONFIG_TARGET_ESP32C6_LP_MSP_CRSF2_PWM OR CONFIG_TARGET_ESP32C6_LP_MSP_CRSF_IBUS_PWM) AND NOT (CONFIG_ULP_COPROC_ENABLED AND CONFIG_ULP_COPROC_TYPE_LP_CORE))
+if((CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS OR CONFIG_TARGET_ESP32C6_LP_MSP_CRSF2_PWM OR CONFIG_TARGET_ESP32C6_LP_MSP_CRSF_IBUS_PWM OR CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM) AND NOT (CONFIG_ULP_COPROC_ENABLED AND CONFIG_ULP_COPROC_TYPE_LP_CORE))
     message(FATAL_ERROR "LP MSP targets require CONFIG_ULP_COPROC_ENABLED and CONFIG_ULP_COPROC_TYPE_LP_CORE")
 endif()
 
-if(NOT (CONFIG_ULP_COPROC_ENABLED AND CONFIG_ULP_COPROC_TYPE_LP_CORE))
+# The generic ESP32C6 target binds no LP UART (TARGET_LP_UART 0), so it must
+# not compile the LP MSP driver even when ULP is enabled globally.
+if(NOT (CONFIG_ULP_COPROC_ENABLED AND CONFIG_ULP_COPROC_TYPE_LP_CORE)
+   OR CONFIG_TARGET_ESP32C6)
     list(FILTER PLATFORM_SOURCES EXCLUDE REGEX "/lp_uart_msp\\.c$")
 endif()
 
@@ -33,12 +36,15 @@ idf_component_register(
         "protocol/crsf/crsf_protocol.c"
         "protocol/ibus/ibus_protocol.c"
         "protocol/ibus/ibus_master.c"
+        "protocol/ibus/ibus_slave.c"
+        "protocol/ibus/ibus_esc.c"
+        "bridge/ibus_telemetry.c"
         "pwm/pwm_output.c"
         "rc/rc_source.c"
         "rc/rc_output.c"
         ${PLATFORM_SOURCES}
     INCLUDE_DIRS "." "../hw" "${PLATFORM_INCLUDE_DIRS}"
-    REQUIRES driver ulp esp_driver_ledc esp_driver_mcpwm
+    REQUIRES driver ulp esp_driver_ledc esp_driver_mcpwm esp_timer
 )
 
 if(CONFIG_ULP_COPROC_ENABLED AND CONFIG_ULP_COPROC_TYPE_LP_CORE)

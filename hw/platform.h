@@ -35,3 +35,9 @@ void platformDelayMs(uint32_t ms);
 
 /* Monotonic millisecond counter, wraps at 2^32. */
 uint32_t platformMillis(void);
+
+/* Monotonic microsecond counter, wraps at 2^32 (about 71 minutes).
+ * Compare two samples with unsigned subtraction:
+ *   (uint32_t)(nowUs - startUs) >= intervalUs
+ * A direct `nowUs > deadlineUs` comparison is not wrap-safe. */
+uint32_t platformMicros(void);
