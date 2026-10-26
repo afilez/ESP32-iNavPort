@@ -68,6 +68,10 @@ __attribute__((weak)) const position_t *positionGet(void);
 #define MSP_FC_INAV_BATTERY_CONFIG_SIZE  29
 #define MSP_FC_ARMING_CONFIG_SIZE         2
 #define MSP_FC_BOARD_ALIGNMENT_SIZE       6
+#define MSP_FC_SENSOR_ALIGNMENT_SIZE      4
+#define MSP_FC_ADVANCED_CONFIG_SIZE       9
+#define MSP_FC_VTX_CONFIG_SIZE            1
+#define MSP_FC_CURRENT_METER_CONFIG_SIZE  7
 #define MSP_FC_SENSOR_CONFIG_SIZE         6
 #define MSP_FC_RATE_PROFILE_SIZE         15
 #define MSP_FC_SAFEHOME_SIZE             10
@@ -82,6 +86,12 @@ __attribute__((weak)) const position_t *positionGet(void);
 #define MSP_FC_OUTPUT_MAPPING_COUNT TARGET_PWM_CHANNELS
 #else
 #define MSP_FC_OUTPUT_MAPPING_COUNT 0
+#endif
+
+#if defined(TARGET_PWM_FREQ_HZ)
+#define MSP_FC_SERVO_PWM_RATE TARGET_PWM_FREQ_HZ
+#else
+#define MSP_FC_SERVO_PWM_RATE 0
 #endif
 
 /* iNav rxSerialReceiverType_e (iNav/6.0/src/main/rx/rx.h:70-83). */
@@ -676,7 +686,11 @@ static void writeAttitude(uint8_t *reply)
 
     putI16(&reply[0], roll / 10);
     putI16(&reply[2], pitch / 10);
-    putI16(&reply[4], yaw / 10);
+    yaw %= 36000;
+    if (yaw < 0) {
+        yaw += 36000;
+    }
+    putI16(&reply[4], yaw / 100);
 }
 
 static void writeUid(uint8_t *reply)
@@ -1608,6 +1622,62 @@ static void writeBoardAlignment(uint8_t *reply)
 }
 
 /*
+ * MSP_SENSOR_ALIGNMENT (126), 4 bytes
+ * (iNav/7.1/src/main/fc/fc_msp.c:1206-1219): gyro, acc, mag and opflow
+ * alignment. This firmware has no sensor-alignment setting, so all four
+ * report zero.
+ */
+static void writeSensorAlignment(uint8_t *reply)
+{
+    memset(reply, 0, MSP_FC_SENSOR_ALIGNMENT_SIZE);
+}
+
+/*
+ * MSP_ADVANCED_CONFIG (90), 9 bytes
+ * (iNav/7.1/src/main/fc/fc_msp.c:1221-1229): gyroSyncDenominator(1),
+ * pidProcessDenom(1), useUnsyncedPwm(1), motorPwmProtocol(1),
+ * motorPwmRate(u16), servoPwmRate(u16), trailing(1).
+ * There is no motor output, so motorPwmProtocol and motorPwmRate are 0.
+ * servoPwmRate is the PWM output rate, the compile-time
+ * TARGET_PWM_FREQ_HZ (main/target_config.h:62) applied by
+ * main/pwm/pwm_output.c:118.
+ */
+static void writeAdvancedConfig(uint8_t *reply)
+{
+    reply[0] = 1;
+    reply[1] = 1;
+    reply[2] = 1;
+    reply[3] = 0;
+    putU16(&reply[4], 0);
+    putU16(&reply[6], (uint16_t)MSP_FC_SERVO_PWM_RATE);
+    reply[8] = 0;
+}
+
+/*
+ * MSP_VTX_CONFIG (88), one byte
+ * (iNav/7.1/src/main/fc/fc_msp.c:1438-1467, !USE_VTX_CONTROL branch).
+ * The Configurator reads device_type and stops at VTX.DEV_UNKNOWN
+ * (js/msp/MSPHelper.js; js/vtx.js), which is 0xFF
+ * (iNav/7.1/src/main/drivers/vtx_common.h:63). This board has no VTX, so the
+ * reply is exactly that one byte: extra fields would desynchronise the client.
+ */
+static void writeVtxConfig(uint8_t *reply)
+{
+    reply[0] = 0xFF;
+}
+
+/*
+ * MSP_CURRENT_METER_CONFIG (40), 7 bytes
+ * (iNav/7.1/src/main/fc/fc_msp.c:998-1003): scale(u16), offset(u16),
+ * type(1), capacity(u16). This board has no current sensor, so every field
+ * is zero.
+ */
+static void writeCurrentMeterConfig(uint8_t *reply)
+{
+    memset(reply, 0, MSP_FC_CURRENT_METER_CONFIG_SIZE);
+}
+
+/*
  * MSP_SENSOR_CONFIG (96), 6 bytes (iNav/6.0/src/main/fc/fc_msp.c:1283-1308):
  * acc, baro, mag, pitot, rangefinder and optical-flow hardware ids.
  * TARGET_FC_GY87 probes the GY-87 IMU/baro/mag at runtime, so autodetect is
@@ -2064,6 +2134,14 @@ static const mspFcCommand_t s_commands[] = {
      NULL, writeBoardAlignment, NULL},
     {MSP_FC_SET_BOARD_ALIGNMENT, "MSP_SET_BOARD_ALIGNMENT", 0, NULL, NULL,
      handleBoardAlignmentSet},
+    {MSP_FC_CURRENT_METER_CONFIG, "MSP_CURRENT_METER_CONFIG",
+     MSP_FC_CURRENT_METER_CONFIG_SIZE, NULL, writeCurrentMeterConfig, NULL},
+    {MSP_FC_VTX_CONFIG, "MSP_VTX_CONFIG", MSP_FC_VTX_CONFIG_SIZE, NULL,
+     writeVtxConfig, NULL},
+    {MSP_FC_ADVANCED_CONFIG, "MSP_ADVANCED_CONFIG", MSP_FC_ADVANCED_CONFIG_SIZE,
+     NULL, writeAdvancedConfig, NULL},
+    {MSP_FC_SENSOR_ALIGNMENT, "MSP_SENSOR_ALIGNMENT",
+     MSP_FC_SENSOR_ALIGNMENT_SIZE, NULL, writeSensorAlignment, NULL},
     {MSP_FC_MIXER, "MSP_MIXER", 1, NULL, writeMixer, NULL},
     {MSP_FC_SET_MIXER, "MSP_SET_MIXER", 0, NULL, NULL, handleMixerSet},
     {MSP_FC_RX_CONFIG, "MSP_RX_CONFIG", MSP_FC_RX_CONFIG_SIZE, NULL,

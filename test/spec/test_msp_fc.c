@@ -347,7 +347,7 @@ static void test_attitude_zero_when_never_valid(void)
 
 static void test_attitude_conversion(void)
 {
-    const uint8_t expected[] = {0x9C, 0xFF, 0x84, 0x03, 0x7B, 0x00};
+    const uint8_t expected[] = {0x9C, 0xFF, 0x84, 0x03, 0x0C, 0x00};
 
     s_attitudeHookEnabled = true;
     s_attitudeValid = true;
@@ -357,11 +357,34 @@ static void test_attitude_conversion(void)
     expectReply(108, expected, 6);
 }
 
-static void test_attitude_keeps_last_when_invalid(void)
+static void test_attitude_yaw_is_whole_degrees(void)
 {
-    const uint8_t expected[] = {0x9C, 0xFF, 0x84, 0x03, 0x7B, 0x00};
+    const uint8_t positive[] = {0, 0, 0, 0, 43, 0};
+    const uint8_t negative[] = {0, 0, 0, 0, 0x5E, 0x01};
 
     s_attitudeHookEnabled = true;
+    s_attitudeValid = true;
+    s_rollCdeg = 0;
+    s_pitchCdeg = 0;
+
+    s_yawCdeg = 4370;
+    expectReply(108, positive, 6);
+
+    s_yawCdeg = -1000;
+    expectReply(108, negative, 6);
+}
+
+static void test_attitude_keeps_last_when_invalid(void)
+{
+    const uint8_t expected[] = {0x9C, 0xFF, 0x84, 0x03, 0x0C, 0x00};
+
+    s_attitudeHookEnabled = true;
+    s_attitudeValid = true;
+    s_rollCdeg = -1000;
+    s_pitchCdeg = 9000;
+    s_yawCdeg = 1234;
+    expectReply(108, expected, 6);
+
     s_attitudeValid = false;
     s_rollCdeg = 5000;
     s_pitchCdeg = 5000;
@@ -1796,6 +1819,34 @@ static void test_set_board_alignment_validates(void)
     TEST_ASSERT_FALSE(runAccepted(39, payload, 5));
 }
 
+static void test_sensor_alignment_payload(void)
+{
+    const uint8_t expected[4] = {0};
+
+    expectReply(MSP_FC_SENSOR_ALIGNMENT, expected, (int)sizeof(expected));
+}
+
+static void test_advanced_config_payload(void)
+{
+    const uint8_t expected[] = {1, 1, 1, 0, 0, 0, 50, 0, 0};
+
+    expectReply(MSP_FC_ADVANCED_CONFIG, expected, (int)sizeof(expected));
+}
+
+static void test_vtx_config_payload(void)
+{
+    const uint8_t expected[] = {0xFF};
+
+    expectReply(MSP_FC_VTX_CONFIG, expected, (int)sizeof(expected));
+}
+
+static void test_current_meter_config_payload(void)
+{
+    const uint8_t expected[7] = {0};
+
+    expectReply(MSP_FC_CURRENT_METER_CONFIG, expected, (int)sizeof(expected));
+}
+
 static void test_sensor_config_payload(void)
 {
     const uint8_t expected[] = {1, 1, 1, 6, 0, 0};
@@ -2070,6 +2121,27 @@ static void test_configurator_connect_sequence_answers(void)
     }
 }
 
+static void test_configuration_page_chain_answers(void)
+{
+    /* tabs/configuration.js sends this as a serial chain: each reply must
+     * arrive before the next request, and load_html runs only after the last.
+     */
+    const uint16_t sequence[] = {
+        MSP_FC_FEATURE,
+        MSP_FC_SENSOR_ALIGNMENT,
+        MSP_FC_ADVANCED_CONFIG,
+        MSP_FC_VTX_CONFIG,
+        MSP_FC_BOARD_ALIGNMENT,
+        MSP_FC_CURRENT_METER_CONFIG,
+        MSP2_INAV_MISC,
+    };
+    const int lengths[] = {4, 4, 9, 1, 6, 7, 41};
+
+    for (size_t i = 0; i < sizeof(sequence) / sizeof(sequence[0]); i++) {
+        TEST_ASSERT_EQUAL_INT(lengths[i], assertConnectReply(sequence[i]));
+    }
+}
+
 static void test_sensor_status_payload(void)
 {
     /* 1 + 8 bytes, iNav fc_msp.c:408-418. IMU ok, baro ok, mag absent, and a
@@ -2197,6 +2269,7 @@ int main(void)
     RUN_TEST(test_set_name_rejects_overlong_payload);
     RUN_TEST(test_dataflash_summary_payload);
     RUN_TEST(test_configurator_connect_sequence_answers);
+    RUN_TEST(test_configuration_page_chain_answers);
     RUN_TEST(test_sensor_status_payload);
     RUN_TEST(test_sensor_status_wrong_id_is_error);
     RUN_TEST(test_sensor_status_absent_imu);
@@ -2221,6 +2294,7 @@ int main(void)
     RUN_TEST(test_analog_vbat_clamped);
     RUN_TEST(test_attitude_zero_when_never_valid);
     RUN_TEST(test_attitude_conversion);
+    RUN_TEST(test_attitude_yaw_is_whole_degrees);
     RUN_TEST(test_attitude_keeps_last_when_invalid);
     RUN_TEST(test_uid_default_zero);
     RUN_TEST(test_uid_values_little_endian);
@@ -2290,6 +2364,10 @@ int main(void)
     RUN_TEST(test_arming_config_payload);
     RUN_TEST(test_set_arming_config_validates);
     RUN_TEST(test_board_alignment_payload);
+    RUN_TEST(test_sensor_alignment_payload);
+    RUN_TEST(test_advanced_config_payload);
+    RUN_TEST(test_vtx_config_payload);
+    RUN_TEST(test_current_meter_config_payload);
     RUN_TEST(test_set_board_alignment_validates);
     RUN_TEST(test_sensor_config_payload);
     RUN_TEST(test_set_sensor_config_validates);

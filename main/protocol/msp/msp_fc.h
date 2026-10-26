@@ -51,12 +51,16 @@ bool mspFcHandle(const mspPacket_t *request, uint8_t *reply, int replySize,
  */
 #define MSP_FC_BOARD_ALIGNMENT      38  /* iNav msp_protocol.h:133 */
 #define MSP_FC_SET_BOARD_ALIGNMENT  39  /* iNav msp_protocol.h:134 */
+#define MSP_FC_CURRENT_METER_CONFIG 40  /* iNav msp_protocol.h:136 */
 #define MSP_FC_RX_CONFIG            44  /* iNav msp_protocol.h:142 */
 #define MSP_FC_SET_RX_CONFIG        45  /* iNav msp_protocol.h:143 */
 #define MSP_FC_ARMING_CONFIG        61  /* iNav msp_protocol.h:166 */
 #define MSP_FC_SET_ARMING_CONFIG    62  /* iNav msp_protocol.h:167 */
+#define MSP_FC_VTX_CONFIG           88  /* iNav msp_protocol.h:201 */
+#define MSP_FC_ADVANCED_CONFIG      90  /* iNav msp_protocol.h:205 */
 #define MSP_FC_SENSOR_CONFIG        96  /* iNav msp_protocol.h:214 */
 #define MSP_FC_SET_SENSOR_CONFIG    97  /* iNav msp_protocol.h:215 */
+#define MSP_FC_SENSOR_ALIGNMENT    126  /* iNav msp_protocol.h:261 */
 #define MSP_FC_RAW_GPS             106  /* iNav msp_protocol.h:243 */
 #define MSP_FC_COMP_GPS            107  /* iNav msp_protocol.h:244 */
 #define MSP_FC_ALTITUDE            109  /* iNav msp_protocol.h:246 */
