@@ -142,7 +142,7 @@ __attribute__((weak)) const position_t *positionGet(void);
 #define MSP_FC_API_PROTOCOL  0
 #define MSP_FC_API_MAJOR     2
 #define MSP_FC_API_MINOR     5
-#define MSP_FC_VERSION_MAJOR 6
+#define MSP_FC_VERSION_MAJOR 8
 #define MSP_FC_VERSION_MINOR 0
 #define MSP_FC_VERSION_PATCH 0
 #define MSP_FC_HW_REVISION   1
@@ -184,6 +184,11 @@ __attribute__((weak)) const position_t *positionGet(void);
 #define MSP_FC_MIXER_PLATFORM_AIRPLANE 1
 #define MSP_FC_INAV_MIXER_SIZE 9
 #define MSP_FC_STATUS_EX_SIZE 16
+#define MSP_FC_NAME_SIZE 1
+#define MSP_FC_DATAFLASH_SUMMARY_SIZE 13
+
+/* iNav MAX_NAME_LENGTH (iNav 7.1.0-RC1 src/main/fc/config.h:30). */
+#define MSP_FC_MAX_NAME_LENGTH 16
 
 #define MSP_FC_SIZE_DYNAMIC (-1)
 
@@ -345,6 +350,25 @@ static void writeBuildInfo(uint8_t *reply)
     memcpy(reply, s_buildDate, sizeof(s_buildDate));
     memcpy(&reply[11], s_buildTime, sizeof(s_buildTime));
     memcpy(&reply[19], s_buildHash, sizeof(s_buildHash));
+}
+
+static void writeName(uint8_t *reply)
+{
+    /* iNav 7.1.0-RC1 fc_msp.c:1512-1520 streams systemConfig()->craftName.
+     * There is no craft-name parameter here, so reply with an empty
+     * NUL-terminated string instead of inventing a name. */
+    reply[0] = '\0';
+}
+
+static void writeDataflashSummary(uint8_t *reply)
+{
+    /* iNav 7.1.0-RC1 fc_msp.c:312-324 takes the !USE_FLASHFS branch on a
+     * board without flash: flags 0 (not ready), then zero sectors,
+     * totalSize and usedSize. */
+    reply[0] = 0;
+    putU32(&reply[1], 0);
+    putU32(&reply[5], 0);
+    putU32(&reply[9], 0);
 }
 
 static bool imuAvailable(void)
@@ -790,6 +814,20 @@ static int handleEepromWrite(const mspPacket_t *request, uint8_t *reply,
     (void)reply;
     (void)replySize;
     return mspFcSaveConfig() ? 0 : -1;
+}
+
+static int handleSetName(const mspPacket_t *request, uint8_t *reply,
+                         int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize > MSP_FC_MAX_NAME_LENGTH) {
+        return -1;
+    }
+    /* iNav 7.1.0-RC1 fc_msp.c:3107-3114 writes systemConfig()->craftName.
+     * This firmware has no craft-name parameter, so the request is validated
+     * and ACKed but the name is not persisted. */
+    return 0;
 }
 
 /*
@@ -1827,6 +1865,10 @@ static const mspFcCommand_t s_commands[] = {
     {MSP_FC_VERSION, "MSP_FC_VERSION", 3, NULL, writeFcVersion, NULL},
     {MSP_FC_BOARD_INFO, "MSP_BOARD_INFO", 6, NULL, writeBoardInfo, NULL},
     {MSP_FC_BUILD_INFO, "MSP_BUILD_INFO", 26, NULL, writeBuildInfo, NULL},
+    {MSP_FC_NAME, "MSP_NAME", MSP_FC_NAME_SIZE, NULL, writeName, NULL},
+    {MSP_FC_SET_NAME, "MSP_SET_NAME", 0, NULL, NULL, handleSetName},
+    {MSP_FC_DATAFLASH_SUMMARY, "MSP_DATAFLASH_SUMMARY",
+     MSP_FC_DATAFLASH_SUMMARY_SIZE, NULL, writeDataflashSummary, NULL},
     {MSP_FC_BATTERY_CONFIG, "MSP_BATTERY_CONFIG", 0, NULL, writeEmpty, NULL},
     {MSP_FC_SET_BATTERY_CONFIG, "MSP_SET_BATTERY_CONFIG", 0, NULL, NULL,
      handleBatteryConfigSetLegacy},

@@ -16,9 +16,12 @@ Line numbers refer to the iNav 6.0 tree named in the root `AGENTS.md`
 |---|---|---|---|
 | `MSP_API_VERSION` | 1 | `src/main/fc/fc_msp.c:352-356` | None: protocol 0, API 2.5 |
 | `MSP_FC_VARIANT` | 2 | `src/main/fc/fc_msp.c:358-360`, `src/main/msp/msp_protocol.h:70` (`INAV_IDENTIFIER`) | None: four bytes `INAV`, no NUL |
-| `MSP_FC_VERSION` | 3 | `src/main/fc/fc_msp.c:362-366` | Same layout; the version values are project-defined (6.0.0) |
+| `MSP_FC_VERSION` | 3 | `src/main/fc/fc_msp.c:362-366` | Same layout; the version values are project-defined (8.0.0) |
 | `MSP_BOARD_INFO` | 4 | `src/main/fc/fc_msp.c:368-395` | 6 bytes only (board name + hardware revision); iNav appends the OSD flag, communication capabilities and the target name |
 | `MSP_BUILD_INFO` | 5 | `src/main/fc/fc_msp.c:402-406` | Same 26-byte layout (11-byte date, 8-byte time, 7-byte revision); the values are build-time constants |
+| `MSP_NAME` | 10 | `src/main/fc/fc_msp.c:1512-1520`, `src/main/msp/msp_protocol.h:104` | One NUL byte: this firmware has no craft-name parameter, so the name is empty rather than invented |
+| `MSP_SET_NAME` | 11 | `src/main/fc/fc_msp.c:3107-3114`, `src/main/msp/msp_protocol.h:105` | Validates `dataSize <= 16` and ACKs; the name is not persisted |
+| `MSP_DATAFLASH_SUMMARY` | 70 | `src/main/fc/fc_msp.c:312-324`, `src/main/msp/msp_protocol.h:174` | 13 bytes; the board has no dataflash, so flags are 0 and all three sizes are zero |
 | `MSP_MODE_RANGES` | 34 | `src/main/fc/fc_msp.c:734-743` | Only configured slots are emitted (4 bytes each); iNav always emits all `MAX_MODE_ACTIVATION_CONDITION_COUNT` slots |
 | `MSP_SET_MODE_RANGE` | 35 | `src/main/fc/fc_msp.c:1829-1852` | 4-byte request (permanent id, aux, start, end); iNav uses 5 bytes with a leading slot index |
 | `MSP_MIXER` | 42 | `src/main/fc/fc_msp.c:1005-1007` | Sends 24 (custom airplane) instead of iNav's fallback 3 (quad X) |
@@ -34,11 +37,11 @@ Line numbers refer to the iNav 6.0 tree named in the root `AGENTS.md`
 | `MSP_UID` | 160 | `src/main/fc/fc_msp.c:968-973` | Same 3 x `uint32` |
 | `MSP_EEPROM_WRITE` | 250 | `src/main/fc/fc_msp.c:2496-2503` | Writes the parameter store through the storage hook; iNav also refuses the request while armed |
 
-The reported `MSP_FC_VERSION` is a compatibility claim, currently 6.0.0 because
-that is the inclusive lower bound of the range the Configurator accepts; the
-layouts implemented here were taken from a tree labelled 6.0 but actually iNav
-7.1.0-RC1, so a mismatch on any page should be diffed against the version the
-client claims to speak.
+The reported `MSP_FC_VERSION` is a compatibility claim, currently 8.0.0 because
+that is the inclusive lower bound of the range iNav Configurator 8.0.1 accepts
+(`>= 8.0.0 && < 9.0.0`); the layouts implemented here were taken from a tree
+labelled 6.0 but actually iNav 7.1.0-RC1, so a mismatch on any page should be
+diffed against the version the client claims to speak.
 
 ## 1. Purpose
 
@@ -70,6 +73,9 @@ Commands in V1 (payload bytes, no framing):
 | `MSP_FC_VERSION` | 3 | 3 | version major, minor, patch |
 | `MSP_BOARD_INFO` | 4 | 6 | 4-character board name, `uint16` hardware revision |
 | `MSP_BUILD_INFO` | 5 | 26 | 11-character date, 8-character time, 7-character revision |
+| `MSP_NAME` | 10 | 1 | single NUL byte (empty craft name) |
+| `MSP_SET_NAME` | 11 | 0 (ACK) | request: up to 16 name bytes, validated but not persisted |
+| `MSP_DATAFLASH_SUMMARY` | 70 | 13 | flags `uint8` 0, sectors/totalSize/usedSize `uint32` 0 |
 | `MSP_MODE_RANGES` | 34 | 4 per used slot | permanent id, aux index, start step, end step |
 | `MSP_SET_MODE_RANGE` | 35 | 0 (ACK) | request: permanent id, aux index, start step, end step |
 | `MSP_MIXER` | 42 | 1 | mixer id 24 (custom airplane) |
@@ -131,6 +137,12 @@ Commands in V1 (payload bytes, no framing):
   `serializeBoxNamesReply()`.
 - A missing IMU or attitude sample is not an error: the handler still replies,
   with zeros, as iNav does when a sensor is absent.
+- `MSP_NAME` replies one NUL byte because no craft-name parameter exists; the
+  Configurator's `readString()` then sees `""` and skips assigning the name.
+- `MSP_SET_NAME` accepts 0..16 payload bytes and returns an empty ACK; it does
+  not persist the value because there is no craft-name parameter.
+- `MSP_DATAFLASH_SUMMARY` mirrors iNav's `!USE_FLASHFS` branch: flags 0 and
+  zero sectors, total size and used size.
 - Unknown command: `*replyLen = 0` and return `false`; the transport sends a
   short error or nothing.
 - No allocation; reply buffer is caller-owned.
@@ -170,6 +182,14 @@ Commands in V1 (payload bytes, no framing):
 - `MSP_BOXIDS`: permanent ids in `boxId_e` order; index N matches bit N of the
   status mask.
 - Id 117 (`MSP_PIDNAMES`) is not answered with the box names.
+- `MSP_NAME`: exactly one NUL byte.
+- `MSP_DATAFLASH_SUMMARY`: exactly 13 zero bytes.
+- `MSP_SET_NAME`: 16-byte and empty payloads ACK; 17 bytes are rejected with
+  `*replyLen == 0` and no reply write.
+- Configurator connect chain: `MSP_API_VERSION`, `MSP_FC_VARIANT`,
+  `MSP_FC_VERSION`, `MSP_NAME`, `MSP_BUILD_INFO`, `MSP_BOARD_INFO`, `MSP_UID`,
+  `MSP_BOXIDS` and `MSP_DATAFLASH_SUMMARY` are each fed through
+  `mspProcessByte()` and every one produces a `$X>` reply.
 - Reply buffer of 2 bytes does not overflow.
 - Failing input: `replySize == 0` returns `false` and writes nothing.
 - Failing input: a command id outside the table (for example 109) leaves

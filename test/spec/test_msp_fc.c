@@ -233,7 +233,7 @@ static void test_fc_variant(void)
 
 static void test_fc_version(void)
 {
-    const uint8_t expected[] = {6, 0, 0};
+    const uint8_t expected[] = {8, 0, 0};
     expectReply(3, expected, 3);
 }
 
@@ -1901,6 +1901,120 @@ static void test_comp_gps_without_position_is_zero(void)
     expectReply(107, expected, (int)sizeof(expected));
 }
 
+static void test_name_payload(void)
+{
+    /* iNav 7.1.0-RC1 fc_msp.c:1512-1520 streams the craft name. This firmware
+     * has no craft-name parameter, so it reports an empty NUL-terminated name. */
+    const uint8_t expected[] = {0x00};
+
+    expectReply(MSP_FC_NAME, expected, (int)sizeof(expected));
+}
+
+static void test_set_name_accepts_valid_payload(void)
+{
+    uint8_t name[16];
+
+    memset(name, 'A', sizeof(name));
+
+    /* iNav 7.1.0-RC1 fc_msp.c:3107-3114 accepts dataSize <= MAX_NAME_LENGTH
+     * (16, fc/config.h:30). The value is not persisted here; there is no
+     * craft-name parameter. */
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_NAME, name, (int)sizeof(name)));
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_NAME, NULL, 0));
+}
+
+static void test_set_name_rejects_overlong_payload(void)
+{
+    uint8_t name[17];
+    uint8_t reply[8];
+    int replyLen = -1;
+
+    memset(name, 'A', sizeof(name));
+    memset(reply, 0xAA, sizeof(reply));
+
+    TEST_ASSERT_FALSE(runCommand(MSP_FC_SET_NAME, name, (int)sizeof(name),
+                                 reply, (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[0]);
+}
+
+static void test_dataflash_summary_payload(void)
+{
+    /* iNav 7.1.0-RC1 fc_msp.c:312-324, !USE_FLASHFS branch: one flags byte
+     * (0 = not ready) followed by zero sectors, totalSize and usedSize. */
+    const uint8_t expected[13] = {0};
+
+    expectReply(MSP_FC_DATAFLASH_SUMMARY, expected, (int)sizeof(expected));
+}
+
+static void feedConnectRequest(uint16_t cmd)
+{
+    uint8_t header[5] = {
+        0,
+        (uint8_t)(cmd & 0xFF),
+        (uint8_t)(cmd >> 8),
+        0,
+        0,
+    };
+
+    mspPacketReset();
+    mspProcessByte('$');
+    mspProcessByte('X');
+    mspProcessByte('<');
+    for (size_t i = 0; i < sizeof(header); i++) {
+        mspProcessByte(header[i]);
+    }
+    mspProcessByte(mspCrc8DvbS2(0, header, (int)sizeof(header)));
+    TEST_ASSERT_EQUAL(MSP_STATE_COMMAND_RECEIVED, mspGetState());
+}
+
+static void assertConnectReply(uint16_t cmd)
+{
+    uint8_t reply[MSP_PORT_OUTBUF_SIZE];
+    uint8_t frame[MSP_PORT_OUTBUF_SIZE];
+    mspPacket_t out;
+    int replyLen = -1;
+    int frameLen;
+
+    feedConnectRequest(cmd);
+
+    TEST_ASSERT_TRUE(mspFcHandle(mspGetPacket(), reply, (int)sizeof(reply),
+                                 &replyLen));
+    memset(&out, 0, sizeof(out));
+    out.cmd = cmd;
+    out.dataSize = (uint16_t)replyLen;
+    memcpy(out.payload, reply, (size_t)replyLen);
+
+    frameLen = mspEncodePacket(&out, frame, (int)sizeof(frame));
+    TEST_ASSERT_GREATER_THAN(0, frameLen);
+    TEST_ASSERT_EQUAL_CHAR('$', frame[0]);
+    TEST_ASSERT_EQUAL_CHAR('X', frame[1]);
+    TEST_ASSERT_EQUAL_CHAR('>', frame[2]);
+    mspPacketReset();
+}
+
+static void test_configurator_connect_sequence_answers(void)
+{
+    /* iNav Configurator 8.0.1 serial_backend.js sends MSP_NAME and only runs
+     * onValidFirmware() from its callback; that callback then issues the rest
+     * of this list. Every request must produce a "$X>" reply. */
+    const uint16_t sequence[] = {
+        1,    /* MSP_API_VERSION */
+        2,    /* MSP_FC_VARIANT */
+        3,    /* MSP_FC_VERSION */
+        MSP_FC_NAME,
+        5,    /* MSP_BUILD_INFO */
+        4,    /* MSP_BOARD_INFO */
+        160,  /* MSP_UID */
+        119,  /* MSP_BOXIDS */
+        MSP_FC_DATAFLASH_SUMMARY,
+    };
+
+    for (size_t i = 0; i < sizeof(sequence) / sizeof(sequence[0]); i++) {
+        assertConnectReply(sequence[i]);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1909,6 +2023,11 @@ int main(void)
     RUN_TEST(test_fc_version);
     RUN_TEST(test_board_info);
     RUN_TEST(test_build_info);
+    RUN_TEST(test_name_payload);
+    RUN_TEST(test_set_name_accepts_valid_payload);
+    RUN_TEST(test_set_name_rejects_overlong_payload);
+    RUN_TEST(test_dataflash_summary_payload);
+    RUN_TEST(test_configurator_connect_sequence_answers);
     RUN_TEST(test_status_with_imu);
     RUN_TEST(test_status_without_imu);
     RUN_TEST(test_status_flags);

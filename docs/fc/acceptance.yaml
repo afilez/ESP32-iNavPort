@@ -1,9 +1,9 @@
 # Acceptance ledger for docs/fc/03-interface-and-acceptance.md §2.
 #
 # Source counts (from that document, counted mechanically on 2026-10-23):
-#   G-F1a 9, G-F1b 2, V0 6, V1 9, V2 5, V3 5, V4 9, V5 8 = 53 checkpoints.
-# The source document defines 53 acceptance rows: the original 48 items, with
-# V1-1, V1-2, V4-4 and V4-6 each split into an algorithm half (`a`) and a
+#   G-F1a 9, G-F1b 2, V0 6, V1 11, V2 5, V3 5, V4 9, V5 8 = 55 checkpoints.
+# The source document defines 55 acceptance rows: the original 48 items, with
+# V1-1, V1-2, V1-7, V4-4 and V4-6 each split into an algorithm half (`a`) and a
 # hardware half (`b`), plus V1-1c for the mounting-matrix check. A split adds
 # one row, it does not delete or relax a criterion.
 # §3 of the same document is a different table: 39 commit-sized checkpoint
@@ -333,12 +333,34 @@ checkpoints:
     phase: V1
     track: attitude
     group: V1
-    criterion: "no `float`/`double` in math and attitude; no libm symbols"
+    criterion: "C6 only: no `float`/`double` in math and attitude; no libm symbols. S3 uses a separate float baseline (D18)"
     required: [BLD, UT]
     status: {BLD: pass, UT: pass}
     blocked: false
-    note: "check_fixed scans main/math, main/attitude, main/control and main/nav; M1/M2/M3/M4 tests are green."
+    note: "check_fixed scans main/math, main/attitude, main/control and main/nav; M1/M2/M3/M4 tests are green. C6 scope only: S3 is exempt by D18."
     evidence: [docs/fc/evidence/M1/M1-record.md, docs/fc/evidence/F1/F1a-record.md]
+  - id: V1-7a
+    phase: V1
+    track: attitude
+    group: V1
+    criterion: "gyro filtering + dynamic notch: 64-point Q15 FFT finds at least 2 of the 3 peaks within +-1 bin of the float reference; the notch centre update does not wind up"
+    required: [UT, SIL]
+    status: {UT: missing, SIL: missing}
+    blocked: false
+    applicable: true
+    applicable_reason: "IMU is fitted; the Q15 FFT and notch chain is not implemented yet, so the evidence is missing rather than blocked"
+    evidence: []
+  - id: V1-7b
+    phase: V1
+    track: attitude
+    group: V1
+    criterion: "on-target: single FFT step <= 20 us, gyro-cycle budget <= 3%; the notch centre follows a synthetic tone without sustained oscillation"
+    required: [HIL]
+    status: {HIL: missing}
+    blocked: false
+    applicable: true
+    applicable_reason: "C6 board is available; the feature is not implemented yet"
+    evidence: []
 
   - id: V2-1
     phase: V2

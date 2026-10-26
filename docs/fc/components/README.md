@@ -107,6 +107,7 @@ The main session never implements a component (see §5).
 | M2 | `m2-quaternion.md` | L2 | V1 | `main/attitude/quat.c/.h` | 1 |
 | M3 | `m3-mahony.md` | L2 | V1 | `main/attitude/mahony.c/.h` | 1 |
 | M4 | `m4-attitude-service.md` | L3 | V1 | `main/attitude/attitude.c/.h` | 1 |
+| M5 | `m5-gyro-analysis.md` | L2 | V1 | `main/attitude/gyro_analysis.c/.h`, `main/math/fft_q15.c/.h` | 2 (a/b) |
 | P1 | `p1-msp-fc.md` | L4 | V1 | `main/protocol/msp/msp_fc.c/.h` | 1 |
 | P2 | `p2-console-router.md` | L2 | V0 | `main/cli/console.c/.h` | 1 |
 | P3 | `p3-bridge-base.md` | L2 | V0 | `main/bridge/*` (existing) | 1 |
@@ -132,8 +133,8 @@ The main session never implements a component (see §5).
 | T4 | `t4-float-reference.md` | L4 | V1/V5 | `test/sil/*_ref.c` | 1 |
 | H7 | `h7-inav-hitl.md` | L3/L4 | V4 | `main/hil/hil.c/.h`, `main/attitude/attitude.c`, `main/sensors/sensor_bus.c`, `main/control/control.c`, `main/control/mixer.c/.h`, `main/rc/rc_output.c`, `main/pwm/pwm_output.c`, `main/protocol/msp/msp_fc.c`, `main/cli/console.c`, `main/fc_log.h`, `hw/hal_console.h`, `esp32c6/hal_console.c`, `main/CMakeLists.txt` | 1 |
 
-Total: 43 components, 48 development sessions (43 + F1 +2, O3 +1, N5 +1,
-N2 +1), plus 1 integration session. No component is left to an implicit
+Total: 44 components, 50 development sessions (44 + F1 +2, O3 +1, N5 +1,
+N2 +1, M5 +1), plus 1 integration session. No component is left to an implicit
 main-session implementation.
 F1 is a foundation: it is the only fixed-point implementation, and no other
 component may call libfixmath directly.
@@ -147,7 +148,7 @@ component may call libfixmath directly.
 | 0 | F1 | G-F1: numerical and performance gate, `04-foundation-bootstrap.md` |
 | 1 | B1, B2, T1, T2 | L0: headers and stubs compile, every stub test runs |
 | 2 | M1, H1, H2, H4, H5, H6, C1, O1, O2, N1, N3, N4 | L1: component tests |
-| 3 | M2, M3, S1, S2, S3, C2, O3, O4, N2 | L2: composite tests and bridge regression |
+| 3 | M2, M3, M5, S1, S2, S3, C2, O3, O4, N2 | L2: composite tests and bridge regression |
 | 4 | M4, S4, C3, C4, O5 | L3: service acceptance and HIL |
 | 5 | P1, N5, N6, P4 | L4: Configurator and SIL |
 | 6 | integration | L5: V0-V5 acceptance |
@@ -198,6 +199,7 @@ Consequences for this index:
 | O3 | 2 | O3a MANUAL parity, O3b STAB/NAV |
 | N5 | 2 | N5a state machine, N5b RTH/loiter |
 | N2 | 2 | N2a version poll, N2b CFG sequence |
+| M5 | 2 | M5a FFT core, M5b analysis/notch |
 | all others | 1 | — |
 
 Every other component is one segment. The authoritative list is §10 of each

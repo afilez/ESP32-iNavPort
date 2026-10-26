@@ -31,6 +31,7 @@ that must not be re-litigated during generation.
 | M2 | `main/attitude/quat.h` | `quatIdentity`, `quatNormalize`, `quatRotate`, `quatIntegrate`, `quatToEuler` | L2 |
 | M3 | `main/attitude/mahony.h` | `mahonyInit`, `mahonyUpdate`, `mahonyReset` | L2 |
 | M4 | `main/attitude/attitude.h` | `attitudeInit`, `attitudeUpdate`, `attitudeGetSnapshot`, `attitudeApplyCalibration` | L3 |
+| M5 | `main/attitude/gyro_analysis.h` | `gyroAnalysisInit`, `gyroAnalysisPush`, `gyroAnalysisStep`, `gyroAnalysisGetPeaks`, `gyroAnalysisApply` | L2 |
 | P1 | `main/protocol/msp/msp_fc.h` | `mspFcHandle` | L4 |
 | P2 | `main/cli/console.h` | `consoleInit`, `consoleProcess`, `consoleWrite` | L2 |
 | P3 | `main/bridge/*` | existing bridge entry points | L2 |
@@ -83,9 +84,9 @@ Evidence types: `UT` unit test output, `HIL` bench capture, `SCOPE`
 oscilloscope, `CFG` Configurator, `SIL` simulation report, `LOG` flight log,
 `BLD` build output.
 
-The matrix has 53 rows: the original 48 items, with V1-1, V1-2, V4-4 and V4-6
-each split into an `a` (algorithm) and a `b` (hardware) half, plus V1-1c for
-the mounting-matrix check. Section 3 below is a different table of 39
+The matrix has 55 rows: the original 48 items, with V1-1, V1-2, V1-7, V4-4 and
+V4-6 each split into an `a` (algorithm) and a `b` (hardware) half, plus V1-1c
+for the mounting-matrix check. Section 3 below is a different table of 39
 commit-sized rows and is not this count.
 
 Absolute levelling is never an acceptance gate. Mounting orientation is the
@@ -137,7 +138,13 @@ angle; see "Acceptance tracks are independent" below.
 | V1-3 | SIL vs float: peak < 5 deg, RMS < 2 deg | SIL, UT |
 | V1-4 | attitude task CPU < 10% at 500 Hz | HIL |
 | V1-5 | Configurator shows correct orientation for 10 min | CFG |
-| V1-6 | no `float`/`double` in math and attitude; no libm symbols | BLD, UT |
+| V1-6 | **C6 only**: no `float`/`double` in math and attitude; no libm symbols. S3 keeps a separate float baseline (D18) | BLD, UT |
+| V1-7a | gyro filtering + dynamic notch: 64-point Q15 FFT finds at least 2 of the 3 peaks within +-1 bin of the float reference; the notch centre update does not wind up | UT, SIL |
+| V1-7b | on-target: single FFT step <= 20 us, gyro-cycle budget <= 3%; the notch centre follows a synthetic tone without sustained oscillation | HIL |
+
+V1-7 belongs to the `attitude` track and is accepted at the attitude stage,
+before any control loop consumes the filtered rate. The `a` half is host/SIL
+work and never waits on the `b` half.
 
 ### V2
 
@@ -293,7 +300,7 @@ existing checkpoint ids unchanged.
 | V1.1 | F1a, F1b, F1c, M1 | V1-3 (reference), V1-6 |
 | V1.2 | M2 | V1-3 |
 | V1.3 | M3 | V1-3 |
-| V1.4 | M4 | V1-4 |
+| V1.4 | M4, M5 | V1-4, V1-7a, V1-7b |
 | V1.5 | P1 | V1-5 |
 | V1.6 | T3, T4 | V1-1a, V1-1b, V1-1c, V1-2a, V1-2b, V1-3 |
 | V2.1 | C1 | V2-2, V2-3 |
@@ -344,6 +351,8 @@ existing checkpoint ids unchanged.
 | D12 | MIT with clean-room rules | repository licence today | yes |
 | D13 | Bridge is a subset of the flight controller | capability superset, instance subset | yes |
 | D14 | Transcendental functions from libfixmath (MIT), vendored | do not reimplement proven math; Q15/Q30 adapters are the only hand-written layer | yes |
+| D18 | Acceptance is split by platform: V1-6 applies to C6 only; S3 uses a float baseline | S3 has an FPU and C6 does not, so one numeric gate cannot cover both; keeping V1-6 on C6 preserves the fixed-point proof where it matters | yes |
+| D19 | The gyro FFT and dynamic notch run in fixed point on C6 (Q15 first, Q31 fallback) | C6 has no FPU; iNav's CMSIS-DSP float path is not portable, and V1-7 is a C6 acceptance item | yes |
 
 ### 4.1 Provenance gate (blocking)
 

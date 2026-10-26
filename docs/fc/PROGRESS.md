@@ -1,14 +1,14 @@
 # Acceptance Progress (generated)
 
-Generated: 2026-10-26T22:09:00Z
+Generated: 2026-10-26T23:11:27Z
 Ledger: `docs/fc/acceptance.yaml`
 
-- Checkpoints: 53
-- Applicable: 49
+- Checkpoints: 55
+- Applicable: 51
 - Not applicable: 4
 - Blocked: 10
-- Strict: 33/49 (67.3%)
-- Achievable: 33/39 (84.6%)
+- Strict: 33/51 (64.7%)
+- Achievable: 33/41 (80.5%)
 
 Split checkpoints: an `a` half is judged on its own host/SIL evidence; a `b`
 half is hardware-only and excluded from the achievable denominator.
@@ -23,7 +23,7 @@ each of them, so the track columns do not sum to the ledger total.
 |---|---|---|---|---|---|---|
 | foundation | 13 | 15 | 1 | 86.7% | 13/14 | 92.9% |
 | manual | 4 | 7 | 1 | 57.1% | 4/6 | 66.7% |
-| attitude | 8 | 15 | 5 | 53.3% | 8/10 | 80.0% |
+| attitude | 8 | 17 | 5 | 47.1% | 8/12 | 66.7% |
 | navigation | 4 | 6 | 2 | 66.7% | 4/4 | 100.0% |
 | config | 4 | 5 | 0 | 80.0% | 4/5 | 80.0% |
 | integration | 0 | 2 | 1 | 0.0% | 0/1 | 0.0% |
@@ -34,7 +34,7 @@ each of them, so the track columns do not sum to the ledger total.
 |---|---|---|---|---|---|---|---|
 | F1 | 11 | 11 | 0 | 100.0% | 11/11 | 100.0% | 0 |
 | V0 | 2 | 5 | 1 | 40.0% | 2/4 | 50.0% | 1 |
-| V1 | 4 | 9 | 0 | 44.4% | 4/5 | 80.0% | 4 |
+| V1 | 4 | 11 | 0 | 36.4% | 4/7 | 57.1% | 4 |
 | V2 | 4 | 5 | 0 | 80.0% | 4/5 | 80.0% | 0 |
 | V3 | 3 | 4 | 1 | 75.0% | 3/3 | 100.0% | 1 |
 | V4 | 5 | 9 | 0 | 55.6% | 5/7 | 71.4% | 2 |
@@ -44,11 +44,11 @@ each of them, so the track columns do not sum to the ledger total.
 
 | Type | Pass | Required | N/A | Missing | Fail | Pass % |
 |---|---|---|---|---|---|---|
-| UT | 25 | 26 | 3 | 1 | 0 | 96.2% |
-| HIL | 8 | 17 | 4 | 9 | 0 | 47.1% |
+| UT | 25 | 27 | 3 | 2 | 0 | 92.6% |
+| HIL | 8 | 18 | 4 | 10 | 0 | 44.4% |
 | SCOPE | 0 | 2 | 0 | 2 | 0 | 0.0% |
 | CFG | 0 | 1 | 0 | 1 | 0 | 0.0% |
-| SIL | 8 | 9 | 0 | 1 | 0 | 88.9% |
+| SIL | 8 | 10 | 0 | 2 | 0 | 80.0% |
 | LOG | 0 | 3 | 0 | 3 | 0 | 0.0% |
 | BLD | 4 | 4 | 0 | 0 | 0 | 100.0% |
 
@@ -59,7 +59,7 @@ each of them, so the track columns do not sum to the ledger total.
 | G-F1a | 9 | 9 | 0 | 100.0% | 9/9 | 100.0% | 0 |
 | G-F1b | 2 | 2 | 0 | 100.0% | 2/2 | 100.0% | 0 |
 | V0 | 2 | 5 | 1 | 40.0% | 2/4 | 50.0% | 1 |
-| V1 | 4 | 9 | 0 | 44.4% | 4/5 | 80.0% | 4 |
+| V1 | 4 | 11 | 0 | 36.4% | 4/7 | 57.1% | 4 |
 | V2 | 4 | 5 | 0 | 80.0% | 4/5 | 80.0% | 0 |
 | V3 | 3 | 4 | 1 | 75.0% | 3/3 | 100.0% | 1 |
 | V4 | 5 | 9 | 0 | 55.6% | 5/7 | 71.4% | 2 |

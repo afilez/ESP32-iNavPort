@@ -27,6 +27,11 @@ bool mspFcHandle(const mspPacket_t *request, uint8_t *reply, int replySize,
 #define MSP_FC_MAX_SERVO_CHANNELS 12
 #define MSP_FC_MOTOR_COUNT        8
 
+/* Connect-sequence commands (iNav 7.1.0-RC1 msp_protocol.h definitions). */
+#define MSP_FC_NAME                 10  /* iNav msp_protocol.h:104 */
+#define MSP_FC_SET_NAME             11  /* iNav msp_protocol.h:105 */
+#define MSP_FC_DATAFLASH_SUMMARY    70  /* iNav msp_protocol.h:174 */
+
 /* Commands added for the Configurator pages that read the board config. */
 #define MSP_FC_FEATURE                   36  /* iNav msp_protocol.h:130 */
 #define MSP_FC_SET_MIXER                 43  /* iNav msp_protocol.h:140 */
