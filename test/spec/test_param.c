@@ -404,18 +404,18 @@ static void test_mode_activation_parameters(void)
     TEST_ASSERT_EQUAL_INT32(48, v);
 
     TEST_ASSERT_TRUE(paramGet("mode_activation_2_box", &v));
-    TEST_ASSERT_EQUAL_INT32(1, v);
+    TEST_ASSERT_EQUAL_INT32(255, v);
     TEST_ASSERT_TRUE(paramGet("mode_activation_2_aux", &v));
-    TEST_ASSERT_EQUAL_INT32(2, v);
+    TEST_ASSERT_EQUAL_INT32(0, v);
     TEST_ASSERT_TRUE(paramGet("mode_activation_2_start", &v));
-    TEST_ASSERT_EQUAL_INT32(16, v);
+    TEST_ASSERT_EQUAL_INT32(0, v);
     TEST_ASSERT_TRUE(paramGet("mode_activation_2_end", &v));
-    TEST_ASSERT_EQUAL_INT32(32, v);
+    TEST_ASSERT_EQUAL_INT32(0, v);
 
     TEST_ASSERT_TRUE(paramGet("mode_activation_3_box", &v));
-    TEST_ASSERT_EQUAL_INT32(10, v);
+    TEST_ASSERT_EQUAL_INT32(255, v);
     TEST_ASSERT_TRUE(paramGet("mode_activation_4_box", &v));
-    TEST_ASSERT_EQUAL_INT32(28, v);
+    TEST_ASSERT_EQUAL_INT32(255, v);
     TEST_ASSERT_TRUE(paramGet("mode_activation_5_box", &v));
     TEST_ASSERT_EQUAL_INT32(255, v);
 

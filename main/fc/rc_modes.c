@@ -5,6 +5,12 @@
  * updateActivatedModes) and src/main/fc/rc_modes.h (table representation).
  * The condition table is flat and parameter-backed; the derived output mode
  * and NAV priority are project additions documented in rc-modes.md section 4.
+ *
+ * Manual-first contract: the attitude loop is not validated yet, so mode
+ * derivation must return OUTPUT_MODE_MANUAL unless an attitude or NAV box is
+ * explicitly active.  A table that merely leaves every attitude box inactive
+ * is not enough; rcModesDeriveOutputMode() guards on the box mask itself so
+ * power-on with the default table can never reach STAB.
  */
 #include "fc/rc_modes.h"
 
@@ -43,9 +49,9 @@ static const rcModesBoxDef_t s_boxes[RC_MODES_BOX_COUNT] = {
 static const modeActivationCondition_t s_defaultConditions
     [MAX_MODE_ACTIVATION_CONDITION_COUNT] = {
         {BOXARM,        0, {24, 48}},
-        {BOXANGLE,      2, {16, 32}},
-        {BOXNAVRTH,     2, {32, 48}},
-        {BOXNAVWP,      2, {32, 48}},
+        {BOXID_NONE,    0, {0, 0}},
+        {BOXID_NONE,    0, {0, 0}},
+        {BOXID_NONE,    0, {0, 0}},
         {BOXID_NONE,    0, {0, 0}},
         {BOXID_NONE,    0, {0, 0}},
         {BOXID_NONE,    0, {0, 0}},
@@ -360,6 +366,13 @@ boxId_e rcModesSelectedNavBox(void)
 
 outputMode_t rcModesDeriveOutputMode(bool navValid)
 {
+    uint32_t activeMask = s_boxMask &
+                          ~((uint32_t)((1u << BOXARM) |
+                                       (1u << BOXKILLSWITCH)));
+
+    if (activeMask == 0) {
+        return OUTPUT_MODE_MANUAL;
+    }
     if (IS_RC_MODE_ACTIVE(BOXKILLSWITCH)) {
         return OUTPUT_MODE_MANUAL;
     }

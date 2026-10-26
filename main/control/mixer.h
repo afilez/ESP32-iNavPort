@@ -46,3 +46,6 @@ typedef struct {
 void mixerInit(mixerChannel_t *table, uint8_t count);
 void mixerApply(const controlSetpoint_t *ctl, uint16_t outUs[],
                 uint8_t channelCount);
+
+/* Source bound to output index, or MIXER_SRC_NONE when out of range. */
+mixerSource_t mixerGetSource(uint8_t index);

@@ -82,11 +82,17 @@ const paramDefault_t g_paramDefaults[] = {
     { "pid_yaw_i",     PARAM_DEF_Q16, 6554,  INT32_MIN, INT32_MAX, "-" },
     { "pid_yaw_d",     PARAM_DEF_Q16, 0,     INT32_MIN, INT32_MAX, "-" },
     { "pid_yaw_ff",    PARAM_DEF_Q16, 0,     INT32_MIN, INT32_MAX, "-" },
+    /*
+     * The five outputs are distinct axes so a centred RC frame reaches five
+     * centred pulses: roll, pitch, throttle, yaw, then an unused output.
+     * Keeping roll and pitch on separate outputs is what makes the manual
+     * passthrough observable per axis.
+     */
     MIX_CHANNEL(0, 1,  500, 0, 0, 1500)
-    MIX_CHANNEL(1, 1, -500, 0, 0, 1500)
+    MIX_CHANNEL(1, 2,  500, 0, 0, 1500)
     MIX_CHANNEL(2, 4, 1000, 0, 0, 1000)
-    MIX_CHANNEL(3, 2,  500, 0, 0, 1500)
-    MIX_CHANNEL(4, 3,  500, 0, 0, 1500)
+    MIX_CHANNEL(3, 3,  500, 0, 0, 1500)
+    MIX_CHANNEL(4, 0,    0, 0, 0, 1500)
     MIX_CHANNEL(5, 0,    0, 0, 0, 1500)
     MIX_CHANNEL(6, 0,    0, 0, 0, 1500)
     MIX_CHANNEL(7, 0,    0, 0, 0, 1500)
@@ -148,15 +154,16 @@ const paramDefault_t g_paramDefaults[] = {
     { "imu_axis_sign",  PARAM_DEF_I32, 0,  0, 7,   "-" },
     /*
      * RC mode activation table (iNav rc_modes).  permanentId 255 marks an
-     * unused slot; aux 0 is channel 5.  Steps are 25 us from 900 us, so the
-     * defaults keep the bench behaviour: ARM on channel 5 at 1500 us and up,
-     * ANGLE on channel 7 1300..1700 us, RTH/WP on channel 7 1700 us and up.
+     * unused slot; aux 0 is channel 5.  Steps are 25 us from 900 us.  The
+     * manual-first default binds ARM only: no attitude or nav box is active
+     * at power-on, so the output layer stays in MANUAL until a condition is
+     * configured explicitly.
      */
     { "mode_operator",  PARAM_DEF_U8,  0,  0, 1,   "-" },
     MODE_CONDITION(1,  0,   0, 24, 48)
-    MODE_CONDITION(2,  1,   2, 16, 32)
-    MODE_CONDITION(3,  10,  2, 32, 48)
-    MODE_CONDITION(4,  28,  2, 32, 48)
+    MODE_CONDITION(2,  255, 0, 0,  0)
+    MODE_CONDITION(3,  255, 0, 0,  0)
+    MODE_CONDITION(4,  255, 0, 0,  0)
     MODE_CONDITION(5,  255, 0, 0,  0)
     MODE_CONDITION(6,  255, 0, 0,  0)
     MODE_CONDITION(7,  255, 0, 0,  0)

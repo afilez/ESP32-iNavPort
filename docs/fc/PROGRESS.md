@@ -1,6 +1,6 @@
 # Acceptance Progress (generated)
 
-Generated: 2026-10-26T16:49:21Z
+Generated: 2026-10-26T17:32:50Z
 Ledger: `docs/fc/acceptance.yaml`
 
 - Checkpoints: 53

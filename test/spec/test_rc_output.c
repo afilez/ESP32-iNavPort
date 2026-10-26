@@ -385,10 +385,47 @@ void test_armed_applies_mixer_and_disarmed_zeroes_throttle(void)
     processManual(&channels);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
     assertPulse(0, 2000);
-    assertPulse(1, 1000);
+    assertPulse(1, 2000);
     assertPulse(FC_THROTTLE_INDEX, 1600);
     assertPulse(3, 2000);
-    assertPulse(4, 2000);
+    assertPulse(4, 1500);
+}
+
+void test_default_mixer_maps_distinct_axes(void)
+{
+    rcChannels_t channels;
+    uint16_t disarmed[FC_PWM_CHANNELS];
+
+    makeChannels(&channels, 1000, 1500);
+    channels.us[0] = 1800;
+    channels.us[1] = 1200;
+    channels.us[2] = 1700;
+    channels.us[3] = 1600;
+    processManual(&channels);
+
+    assertPulse(0, 1800);
+    assertPulse(1, 1200);
+    assertPulse(2, FC_THROTTLE_ZERO_US);
+    assertPulse(3, 1600);
+    assertPulse(4, 1500);
+
+    for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
+        disarmed[i] = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL) / 65536ULL);
+    }
+
+    channels.us[4] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    assertPulse(2, 1700);
+    for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
+        uint16_t armedUs = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL) / 65536ULL);
+
+        if (i == FC_THROTTLE_INDEX) {
+            TEST_ASSERT_UINT16_WITHIN(1, 1700, armedUs);
+        } else {
+            TEST_ASSERT_EQUAL_UINT16(disarmed[i], armedUs);
+        }
+    }
 }
 
 void test_stab_invalid_setpoint_falls_back_to_manual(void)
@@ -408,7 +445,7 @@ void test_stab_invalid_setpoint_falls_back_to_manual(void)
 
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB);
     assertPulse(0, 2000);
-    assertPulse(1, 1000);
+    assertPulse(1, 1500);
     assertPulse(FC_THROTTLE_INDEX, 1500);
 
     ctl.valid = false;
@@ -511,12 +548,12 @@ void test_stab_output_is_clamped_to_pulse_range(void)
 
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB);
     assertPulse(0, 2000);
-    assertPulse(1, 1000);
+    assertPulse(1, 1500);
 
     ctl.rollDeg = -90 << 16;
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB);
     assertPulse(0, 1000);
-    assertPulse(1, 2000);
+    assertPulse(1, 1500);
 }
 
 void test_manual_and_stab_equivalent_inputs_have_no_servo_jump(void)
@@ -539,7 +576,7 @@ void test_manual_and_stab_equivalent_inputs_have_no_servo_jump(void)
         manualPulses[i] = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL) / 65536ULL);
     }
     assertPulse(0, 2000);
-    assertPulse(1, 1000);
+    assertPulse(1, 1500);
 
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB);
     for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
@@ -691,6 +728,7 @@ int main(void)
     RUN_TEST(test_stale_or_lost_link_enters_failsafe_and_requires_rearm);
     RUN_TEST(test_manual_setpoint_maps_sticks);
     RUN_TEST(test_armed_applies_mixer_and_disarmed_zeroes_throttle);
+    RUN_TEST(test_default_mixer_maps_distinct_axes);
     RUN_TEST(test_stab_invalid_setpoint_falls_back_to_manual);
     RUN_TEST(test_no_imu_manual_arms_and_passes_sticks);
     RUN_TEST(test_no_imu_stab_without_attitude_falls_back_to_manual);

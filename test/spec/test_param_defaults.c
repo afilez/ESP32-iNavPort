@@ -2,6 +2,7 @@
 #include "param_defaults.h"
 
 #include <limits.h>
+#include <stdio.h>
 #include <string.h>
 
 void setUp(void)
@@ -140,13 +141,13 @@ static void test_mixer_default_table(void)
         { "mix_0_src",     1 },
         { "mix_0_rate",    32768000 },
         { "mix_0_neutral", 1500 },
-        { "mix_1_src",     1 },
-        { "mix_1_rate",    -32768000 },
+        { "mix_1_src",     2 },
+        { "mix_1_rate",    32768000 },
         { "mix_2_src",     4 },
         { "mix_2_rate",    65536000 },
         { "mix_2_neutral", 1000 },
-        { "mix_3_src",     2 },
-        { "mix_4_src",     3 },
+        { "mix_3_src",     3 },
+        { "mix_4_src",     0 },
         { "mix_5_src",     0 },
         { "mix_8_neutral", 1500 },
     };
@@ -295,10 +296,6 @@ static void test_mode_activation_default_table(void)
     const paramDefault_t *armAux = findDefault("mode_activation_1_aux");
     const paramDefault_t *armStart = findDefault("mode_activation_1_start");
     const paramDefault_t *armEnd = findDefault("mode_activation_1_end");
-    const paramDefault_t *angleBox = findDefault("mode_activation_2_box");
-    const paramDefault_t *rthBox = findDefault("mode_activation_3_box");
-    const paramDefault_t *wpBox = findDefault("mode_activation_4_box");
-    const paramDefault_t *unused = findDefault("mode_activation_12_box");
 
     TEST_ASSERT_NOT_NULL(operator);
     TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, operator->type);
@@ -318,14 +315,26 @@ static void test_mode_activation_default_table(void)
     TEST_ASSERT_NOT_NULL(armEnd);
     TEST_ASSERT_EQUAL_INT32(48, armEnd->defaultValue);
 
-    TEST_ASSERT_NOT_NULL(angleBox);
-    TEST_ASSERT_EQUAL_INT32(1, angleBox->defaultValue);
-    TEST_ASSERT_NOT_NULL(rthBox);
-    TEST_ASSERT_EQUAL_INT32(10, rthBox->defaultValue);
-    TEST_ASSERT_NOT_NULL(wpBox);
-    TEST_ASSERT_EQUAL_INT32(28, wpBox->defaultValue);
-    TEST_ASSERT_NOT_NULL(unused);
-    TEST_ASSERT_EQUAL_INT32(255, unused->defaultValue);
+    for (int slot = 2; slot <= 12; slot++) {
+        char name[32];
+
+        snprintf(name, sizeof(name), "mode_activation_%d_box", slot);
+        const paramDefault_t *unused = findDefault(name);
+        TEST_ASSERT_NOT_NULL(unused);
+        TEST_ASSERT_EQUAL_INT32(255, unused->defaultValue);
+
+        snprintf(name, sizeof(name), "mode_activation_%d_aux", slot);
+        TEST_ASSERT_NOT_NULL(findDefault(name));
+        TEST_ASSERT_EQUAL_INT32(0, findDefault(name)->defaultValue);
+
+        snprintf(name, sizeof(name), "mode_activation_%d_start", slot);
+        TEST_ASSERT_NOT_NULL(findDefault(name));
+        TEST_ASSERT_EQUAL_INT32(0, findDefault(name)->defaultValue);
+
+        snprintf(name, sizeof(name), "mode_activation_%d_end", slot);
+        TEST_ASSERT_NOT_NULL(findDefault(name));
+        TEST_ASSERT_EQUAL_INT32(0, findDefault(name)->defaultValue);
+    }
 }
 
 int main(void)

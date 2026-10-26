@@ -24,6 +24,8 @@ runtime parameter storage and the derived output mode are local additions.
 | `aux` CLI grammar | `inav-6.0/src/main/fc/cli.c:712-753`, range parsing `:627-646` | same `aux <index> <permanentId> <auxChannel> <start> <end>`; `start`/`end` accept 900..2100 us or 0..48 steps; `aux operator` is a project extension |
 | `MSP_MODE_RANGES` (34) | `inav-6.0/src/main/fc/fc_msp.c:734-743` | same 4-byte records `{permanentId, auxChannelIndex, startStep, endStep}`; unused slots are omitted |
 | `MSP_SET_MODE_RANGE` (35) | `inav-6.0/src/main/fc/fc_msp.c:1829-1848` | 4-byte write without the iNav slot-index byte; the target slot is the first existing condition for that box, else the first unused slot; bounds are validated locally |
+| default mode activation table | `inav-6.0/src/main/fc/rc_modes.h` (table shape) | the project default binds only `BOXARM` on aux 0; every other slot is `BOXID_NONE`, so power-on cannot select an attitude mode |
+| manual-first derivation guard | project addition (no iNav symbol) | `rcModesDeriveOutputMode()` returns `OUTPUT_MODE_MANUAL` when only `BOXARM`/`BOXKILLSWITCH` are set, independently of the stored table values |
 
 ## 1. Purpose
 
@@ -140,11 +142,23 @@ The flight mode is a project choice, not an iNav symbol:
 
 | Priority | Condition | Result |
 |---|---|---|
-| 1 | `BOXKILLSWITCH` active | `OUTPUT_MODE_MANUAL`; O3 also forces disarm |
-| 2 | a NAV box active and `navValid` | `OUTPUT_MODE_NAV` |
-| 3 | `BOXANGLE` or `BOXHORIZON` active | `OUTPUT_MODE_STAB` |
-| 4 | `BOXMANUAL` active | `OUTPUT_MODE_MANUAL` |
-| 5 | otherwise | `OUTPUT_MODE_MANUAL` |
+| 1 | only `BOXARM` and/or `BOXKILLSWITCH` active, or no box active | `OUTPUT_MODE_MANUAL` |
+| 2 | `BOXKILLSWITCH` active | `OUTPUT_MODE_MANUAL`; O3 also forces disarm |
+| 3 | a NAV box active and `navValid` | `OUTPUT_MODE_NAV` |
+| 4 | `BOXANGLE` or `BOXHORIZON` active | `OUTPUT_MODE_STAB` |
+| 5 | `BOXMANUAL` active | `OUTPUT_MODE_MANUAL` |
+| 6 | otherwise | `OUTPUT_MODE_MANUAL` |
+
+### 4.1 Manual-first contract
+
+Power-on is MANUAL. The attitude loop has not been validated, so RC ->
+mixer -> PWM must be a direct passthrough by default. Attitude and NAV modes
+are opt-in: they are reachable only through an activation condition that the
+operator configured explicitly. A default table that merely happens to leave
+ANGLE inactive is not the guarantee; `rcModesDeriveOutputMode()` additionally
+returns MANUAL whenever the active mask contains nothing except `BOXARM` and
+`BOXKILLSWITCH`. Re-enabling ANGLE/HORIZON/NAV in the compiled table is
+therefore not sufficient to put an unvalidated PID on the outputs.
 
 NAV box priority is RTH, then WP, then POSHOLD, then ALTHOLD. `navSetMode()` is
 driven from the selected box: `NAV_RTH`, `NAV_WP`, `NAV_LOITER` for POSHOLD and
@@ -156,15 +170,15 @@ O3 consumes `BOXARM` only. Arming requires an inactive-to-active edge; a
 failsafe clears the edge state and requires a low ARM frame. `BOXKILLSWITCH`
 forces disarm immediately. Throttle gating and failsafe pulses are unchanged.
 
-The compiled defaults reproduce the previous bench behaviour:
+The compiled defaults are manual-first:
 
 | Slot | Box | Aux | Start | End | Meaning |
 |---|---|---|---|---|---|
 | 1 | `BOXARM` | 0 (channel 5) | 24 (1500 us) | 48 (2100 us) | arm above 1500 us |
-| 2 | `BOXANGLE` | 2 (channel 7) | 16 (1300 us) | 32 (1700 us) | STAB band |
-| 3 | `BOXNAVRTH` | 2 (channel 7) | 32 (1700 us) | 48 (2100 us) | NAV RTH band |
-| 4 | `BOXNAVWP` | 2 (channel 7) | 32 (1700 us) | 48 (2100 us) | NAV WP band |
-| 5..12 | `BOXID_NONE` | 0 | 0 | 0 | unused |
+| 2..12 | `BOXID_NONE` | 0 | 0 | 0 | unused; no attitude or NAV mode |
+
+Nothing except ARM is active out of the box, and the derivation guard keeps
+MANUAL even if an unused slot is later given a range without an attitude box.
 
 ## 5. Error handling
 

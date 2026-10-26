@@ -527,9 +527,6 @@ static void test_mode_ranges_default_payload(void)
 {
     const uint8_t expected[] = {
         0, 0, 24, 48,
-        1, 2, 16, 32,
-        10, 2, 32, 48,
-        28, 2, 32, 48,
     };
 
     expectReply(34, expected, (int)sizeof(expected));
@@ -542,9 +539,6 @@ static void test_set_mode_range_writes_slot(void)
     int replyLen = -1;
     const uint8_t expected[] = {
         0, 0, 24, 48,
-        1, 2, 16, 32,
-        10, 2, 32, 48,
-        28, 2, 32, 48,
         12, 3, 10, 20,
     };
 

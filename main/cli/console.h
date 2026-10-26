@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "control/setpoint.h"
+
 typedef bool (*consoleCmdFn)(int argc, char **argv);
 
 /* Console routing state. Exactly one value applies at a time. */
@@ -27,3 +29,7 @@ bool consolePromptPending(void);
 
 /* Number of console errors (bad MSP frame, failed write) since init. */
 uint32_t consoleErrorCount(void);
+
+/* Latest derived flight mode and validity, supplied by the control loop. */
+void consoleSetModeStatus(outputMode_t mode, bool navValid,
+                          bool attitudeValid);

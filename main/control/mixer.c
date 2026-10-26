@@ -184,8 +184,7 @@ void mixerInit(mixerChannel_t *table, uint8_t count)
 }
 
 void mixerApply(const controlSetpoint_t *ctl, uint16_t outUs[],
-                uint8_t channelCount)
-{
+                uint8_t channelCount){
     q16_t axes[4] = {0, 0, 0, 0};
     uint8_t i;
 
@@ -234,4 +233,12 @@ void mixerApply(const controlSetpoint_t *ctl, uint16_t outUs[],
 
         outUs[i] = mixerPulse(&s_table[i], axis);
     }
+}
+
+mixerSource_t mixerGetSource(uint8_t index)
+{
+    if (index >= s_count) {
+        return MIXER_SRC_NONE;
+    }
+    return s_table[index].src;
 }

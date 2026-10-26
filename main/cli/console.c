@@ -29,6 +29,10 @@
  */
 extern uint16_t waypointCount(void) __attribute__((weak));
 
+/* Host console targets do not link the output layer. */
+extern bool rcOutputIsArmed(void) __attribute__((weak));
+extern bool rcOutputRearmRequired(void) __attribute__((weak));
+
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,6 +100,9 @@ static bool s_promptRedraw;
 static bool s_resetRequested;
 static uint32_t s_lastByteMs;
 static uint32_t s_errors;
+static outputMode_t s_modeOutputMode = OUTPUT_MODE_MANUAL;
+static bool s_modeNavValid;
+static bool s_modeAttitudeValid;
 
 /* P2b streaming dump/diff state (contract section 4.8). */
 static bool s_dumpActive;
@@ -124,6 +131,7 @@ static bool cmdRx(int argc, char **argv);
 #endif
 static bool cmdCalib(int argc, char **argv);
 static bool cmdAux(int argc, char **argv);
+static bool cmdMode(int argc, char **argv);
 #ifndef CONSOLE_NO_SENSOR_TASKS
 static bool cmdSensors(int argc, char **argv);
 static bool cmdTasks(int argc, char **argv);
@@ -177,6 +185,8 @@ static const consoleCmdDef_t s_defaultCommands[] = {
     { "map", cmdStub, " - configure rc channel order\r\n\t[<map>]" },
     { "memory", cmdStub, " - view memory usage" },
     { "mmix", cmdStub, " - custom motor mixer" },
+    { "mode", cmdMode,
+      " - show output mode, validity, arm and active modes" },
     { "motor", cmdStub, " - get/set motor\r\n\t<index> [<value>]" },
     { "msc", cmdStub, " - switch into msc mode" },
     { "play_sound", cmdStub, "\r\n\t[<index>]\r\n" },
@@ -990,6 +1000,93 @@ static bool cmdAux(int argc, char **argv)
     return true;
 }
 
+static const char *outputModeName(outputMode_t mode)
+{
+    switch (mode) {
+    case OUTPUT_MODE_STAB:
+        return "STAB";
+    case OUTPUT_MODE_NAV:
+        return "NAV";
+    case OUTPUT_MODE_MANUAL:
+    default:
+        return "MANUAL";
+    }
+}
+
+static bool cmdMode(int argc, char **argv)
+{
+    char line[128];
+    bool haveActiveBox = false;
+    bool armed = (rcOutputIsArmed != NULL) && rcOutputIsArmed();
+    bool rearm = (rcOutputRearmRequired != NULL) && rcOutputRearmRequired();
+    int n;
+
+    (void)argc;
+    (void)argv;
+
+    n = snprintf(line, sizeof(line), "output_mode %s\r\n",
+                 outputModeName(s_modeOutputMode));
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+    n = snprintf(line, sizeof(line), "nav_valid %u\r\n",
+                 s_modeNavValid ? 1u : 0u);
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+    n = snprintf(line, sizeof(line), "attitude_valid %u\r\n",
+                 s_modeAttitudeValid ? 1u : 0u);
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+    n = snprintf(line, sizeof(line), "armed %u\r\n", armed ? 1u : 0u);
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+    n = snprintf(line, sizeof(line), "rearm_required %u\r\n", rearm ? 1u : 0u);
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+
+    writeStr("active_boxes ");
+    for (uint8_t box = 0; box < RC_MODES_BOX_COUNT; box++) {
+        if (!IS_RC_MODE_ACTIVE((boxId_e)box)) {
+            continue;
+        }
+        if (haveActiveBox) {
+            writeStr(",");
+        }
+        writeStr(rcModesBoxName((boxId_e)box));
+        haveActiveBox = true;
+    }
+    if (!haveActiveBox) {
+        writeStr("none");
+    }
+    writeStr("\r\n");
+
+    for (uint8_t i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
+        modeActivationCondition_t condition;
+
+        if (!rcModesGetCondition(i, &condition) ||
+            (unsigned)condition.modeId >= RC_MODES_BOX_COUNT ||
+            !IS_RANGE_USABLE(&condition.range) ||
+            !isRangeActive(condition.auxChannelIndex, &condition.range)) {
+            continue;
+        }
+        n = snprintf(line, sizeof(line), "aux %u %s %u %u %u\r\n",
+                     (unsigned)i, rcModesBoxName(condition.modeId),
+                     (unsigned)condition.auxChannelIndex,
+                     (unsigned)MODE_STEP_TO_CHANNEL_VALUE(
+                         condition.range.startStep),
+                     (unsigned)MODE_STEP_TO_CHANNEL_VALUE(
+                         condition.range.endStep));
+        if (n > 0 && n < (int)sizeof(line)) {
+            writeStr(line);
+        }
+    }
+    return true;
+}
+
 static char *trimTrailingSpaces(char *text)
 {
     size_t len = strlen(text);
@@ -1683,6 +1780,14 @@ uint32_t consoleErrorCount(void)
     return s_errors;
 }
 
+void consoleSetModeStatus(outputMode_t mode, bool navValid,
+                          bool attitudeValid)
+{
+    s_modeOutputMode = mode;
+    s_modeNavValid = navValid;
+    s_modeAttitudeValid = attitudeValid;
+}
+
 bool consoleInit(void)
 {
     s_cmdCount = 0;
@@ -1695,6 +1800,9 @@ bool consoleInit(void)
     s_resetRequested = false;
     s_lastByteMs = 0;
     s_errors = 0;
+    s_modeOutputMode = OUTPUT_MODE_MANUAL;
+    s_modeNavValid = false;
+    s_modeAttitudeValid = false;
     s_dumpActive = false;
     s_dumpIsDiff = false;
     s_dumpShowDefaults = false;

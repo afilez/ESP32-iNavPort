@@ -12,6 +12,7 @@
 
 #include "bridge/fc_bridge.h"
 #include "cli/console.h"
+#include "control/setpoint.h"
 #include "hal_console.h"
 #include "rc/rc_channels.h"
 #include "telemetry/crsf_telem.h"
@@ -31,6 +32,14 @@ bool consoleInit(void)
 
 void consoleProcess(void)
 {
+}
+
+void consoleSetModeStatus(outputMode_t mode, bool navValid,
+                          bool attitudeValid)
+{
+    (void)mode;
+    (void)navValid;
+    (void)attitudeValid;
 }
 
 void fcLogWrite(const char *text)

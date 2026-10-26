@@ -97,19 +97,15 @@ static void test_default_conditions(void)
     TEST_ASSERT_EQUAL_UINT8(24, condition.range.startStep);
     TEST_ASSERT_EQUAL_UINT8(48, condition.range.endStep);
 
-    TEST_ASSERT_TRUE(rcModesGetCondition(1, &condition));
-    TEST_ASSERT_EQUAL(BOXANGLE, condition.modeId);
-    TEST_ASSERT_EQUAL_UINT8(2, condition.auxChannelIndex);
-    TEST_ASSERT_EQUAL_UINT8(16, condition.range.startStep);
-    TEST_ASSERT_EQUAL_UINT8(32, condition.range.endStep);
-
-    TEST_ASSERT_TRUE(rcModesGetCondition(2, &condition));
-    TEST_ASSERT_EQUAL(BOXNAVRTH, condition.modeId);
-    TEST_ASSERT_TRUE(rcModesGetCondition(3, &condition));
-    TEST_ASSERT_EQUAL(BOXNAVWP, condition.modeId);
-    TEST_ASSERT_TRUE(rcModesGetCondition(4, &condition));
-    TEST_ASSERT_EQUAL(BOXID_NONE, condition.modeId);
-    TEST_ASSERT_EQUAL_UINT8(4, rcModesUsedConditionCount());
+    for (uint8_t slot = 1; slot < MAX_MODE_ACTIVATION_CONDITION_COUNT;
+         slot++) {
+        TEST_ASSERT_TRUE(rcModesGetCondition(slot, &condition));
+        TEST_ASSERT_EQUAL(BOXID_NONE, condition.modeId);
+        TEST_ASSERT_EQUAL_UINT8(0, condition.auxChannelIndex);
+        TEST_ASSERT_EQUAL_UINT8(0, condition.range.startStep);
+        TEST_ASSERT_EQUAL_UINT8(0, condition.range.endStep);
+    }
+    TEST_ASSERT_EQUAL_UINT8(1, rcModesUsedConditionCount());
 }
 
 static void test_range_boundaries(void)
@@ -242,6 +238,47 @@ static void test_mode_priority(void)
     TEST_ASSERT_EQUAL(OUTPUT_MODE_STAB, rcModesDeriveOutputMode(false));
 }
 
+static void test_manual_first_with_only_arm(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXARM, 0, 24, 48);
+    setAux(0, 2000);
+    updateActivatedModes();
+
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXARM));
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(true));
+}
+
+static void test_manual_first_with_nothing_active(void)
+{
+    clearAllConditions();
+    updateActivatedModes();
+
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(true));
+}
+
+static void test_angle_selects_stab_with_valid_attitude(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXANGLE, 0, 16, 32);
+    setAux(0, 1500);
+    updateActivatedModes();
+
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXANGLE));
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_STAB, rcModesDeriveOutputMode(false));
+}
+
+static void test_nav_box_selects_nav_only_when_valid(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXNAVRTH, 0, 0, 48);
+    setAux(0, 1500);
+    updateActivatedModes();
+
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_NAV, rcModesDeriveOutputMode(true));
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(false));
+}
+
 static void test_condition_clear(void)
 {
     modeActivationCondition_t condition;
@@ -252,7 +289,7 @@ static void test_condition_clear(void)
     TEST_ASSERT_EQUAL_UINT8(0, condition.auxChannelIndex);
     TEST_ASSERT_EQUAL_UINT8(0, condition.range.startStep);
     TEST_ASSERT_EQUAL_UINT8(0, condition.range.endStep);
-    TEST_ASSERT_EQUAL_UINT8(3, rcModesUsedConditionCount());
+    TEST_ASSERT_EQUAL_UINT8(0, rcModesUsedConditionCount());
 }
 
 int main(void)
@@ -266,6 +303,10 @@ int main(void)
     RUN_TEST(test_nav_priority);
     RUN_TEST(test_nav_without_valid_solution);
     RUN_TEST(test_mode_priority);
+    RUN_TEST(test_manual_first_with_only_arm);
+    RUN_TEST(test_manual_first_with_nothing_active);
+    RUN_TEST(test_angle_selects_stab_with_valid_attitude);
+    RUN_TEST(test_nav_box_selects_nav_only_when_valid);
     RUN_TEST(test_condition_clear);
     return UNITY_END();
 }

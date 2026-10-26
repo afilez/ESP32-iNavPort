@@ -335,6 +335,8 @@ static void controlSlot(void *arg)
     }
     rcModesUpdateActivated(rc);
     fcApplyModeSwitch(s_navOutputValid);
+    consoleSetModeStatus(controlGetMode(), s_navOutputValid,
+                         attitudePtr != NULL && attitudePtr->valid);
     controlProcess(rc, attitudePtr, &verdict, dtUs);
     fcStatusLedService(calibGetState(), verdict.state);
 #if defined(SIL_HOST)

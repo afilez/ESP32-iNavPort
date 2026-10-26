@@ -3,6 +3,7 @@
 #include "console.h"
 #include "fake_storage.h"
 #include "fc_console_stub.h"
+#include "fc/rc_modes.h"
 #include "msp_protocol.h"
 #include "protocol/ibus/ibus_slave.h"
 #include "rx/rx.h"
@@ -168,6 +169,7 @@ static const struct {
     { "map", " - configure rc channel order\r\n\t[<map>]" },
     { "memory", " - view memory usage" },
     { "mmix", " - custom motor mixer" },
+    { "mode", " - show output mode, validity, arm and active modes" },
     { "motor", " - get/set motor\r\n\t<index> [<value>]" },
     { "msc", " - switch into msc mode" },
     { "play_sound", "\r\n\t[<index>]\r\n" },
@@ -608,6 +610,52 @@ static void test_status_command(void)
     expectedAppend("System load: 0, cycle time: 0, PID rate: 0, RX rate: 0, "
                    "System rate: 0\r\n");
     expectedAppend("Arming disabled flags:\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_mode_command_reports_fields(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("mode\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("mode\r\n");
+    expectedAppend("output_mode MANUAL\r\n");
+    expectedAppend("nav_valid 0\r\n");
+    expectedAppend("attitude_valid 0\r\n");
+    expectedAppend("armed 0\r\n");
+    expectedAppend("rearm_required 0\r\n");
+    expectedAppend("active_boxes none\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_mode_command_reports_active_arm_and_status(void)
+{
+    rxStubSetState(RX_PROVIDER_NONE, 0, 0, true, 100, 0, 6);
+    rxStubSetChannel(4, 2000);
+    updateActivatedModes();
+    consoleSetModeStatus(OUTPUT_MODE_STAB, true, true);
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("mode\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("mode\r\n");
+    expectedAppend("output_mode STAB\r\n");
+    expectedAppend("nav_valid 1\r\n");
+    expectedAppend("attitude_valid 1\r\n");
+    expectedAppend("armed 0\r\n");
+    expectedAppend("rearm_required 0\r\n");
+    expectedAppend("active_boxes ARM\r\n");
+    expectedAppend("aux 0 ARM 0 1500 2100\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -1091,10 +1139,7 @@ static void test_aux_lists_twelve_conditions(void)
     expectedReset();
     expectedAppend("aux\r\n");
     expectedAppend("aux 0 0 0 1500 2100\r\n");
-    expectedAppend("aux 1 1 2 1300 1700\r\n");
-    expectedAppend("aux 2 10 2 1700 2100\r\n");
-    expectedAppend("aux 3 28 2 1700 2100\r\n");
-    for (int i = 4; i < 12; i++) {
+    for (int i = 1; i < 12; i++) {
         char line[32];
 
         snprintf(line, sizeof(line), "aux %d 255 0 900 900\r\n", i);
@@ -1119,10 +1164,7 @@ static void test_aux_writes_condition(void)
     expectedReset();
     expectedAppend("aux\r\n");
     expectedAppend("aux 0 12 1 1000 1200\r\n");
-    expectedAppend("aux 1 1 2 1300 1700\r\n");
-    expectedAppend("aux 2 10 2 1700 2100\r\n");
-    expectedAppend("aux 3 28 2 1700 2100\r\n");
-    for (int i = 4; i < 12; i++) {
+    for (int i = 1; i < 12; i++) {
         char line[32];
 
         snprintf(line, sizeof(line), "aux %d 255 0 900 900\r\n", i);
@@ -1152,10 +1194,7 @@ static void test_aux_invalid_argument_clears_slot(void)
     expectedReset();
     expectedAppend("aux\r\n");
     expectedAppend("aux 0 255 0 900 900\r\n");
-    expectedAppend("aux 1 1 2 1300 1700\r\n");
-    expectedAppend("aux 2 10 2 1700 2100\r\n");
-    expectedAppend("aux 3 28 2 1700 2100\r\n");
-    for (int i = 4; i < 12; i++) {
+    for (int i = 1; i < 12; i++) {
         char line[32];
 
         snprintf(line, sizeof(line), "aux %d 255 0 900 900\r\n", i);
@@ -1985,6 +2024,8 @@ int main(void)
     RUN_TEST(test_help_lists_all_commands_in_order);
     RUN_TEST(test_version_command);
     RUN_TEST(test_status_command);
+    RUN_TEST(test_mode_command_reports_fields);
+    RUN_TEST(test_mode_command_reports_active_arm_and_status);
     RUN_TEST(test_pid_lists_all_axes);
     RUN_TEST(test_pid_lists_one_axis);
     RUN_TEST(test_pid_rejects_unknown_axis);

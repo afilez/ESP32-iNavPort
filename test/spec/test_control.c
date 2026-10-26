@@ -31,10 +31,10 @@
 
 #define FC_PWM_CHANNELS     5
 #define FC_ROLL_INDEX       0
-#define FC_ROLL_LEFT_INDEX  1
+#define FC_PITCH_INDEX      1
 #define FC_THROTTLE_INDEX   2
-#define FC_PITCH_INDEX      3
-#define FC_YAW_INDEX        4
+#define FC_YAW_INDEX        3
+#define FC_UNUSED_INDEX     4
 #define FC_ARM_CHANNEL      5
 #define FC_THROTTLE_CHANNEL 3
 #define FC_FAILSAFE_US      1500
@@ -175,10 +175,10 @@ static void test_manual_passes_rc_to_output_layer(void)
     processControl(&channels, NULL, &verdict, CONTROL_DT_US);
 
     TEST_ASSERT_EQUAL_UINT16(2000, pulseUs(FC_ROLL_INDEX));
-    TEST_ASSERT_EQUAL_UINT16(1000, pulseUs(FC_ROLL_LEFT_INDEX));
-    TEST_ASSERT_EQUAL_UINT16(1600, pulseUs(FC_THROTTLE_INDEX));
     TEST_ASSERT_EQUAL_UINT16(2000, pulseUs(FC_PITCH_INDEX));
+    TEST_ASSERT_EQUAL_UINT16(1600, pulseUs(FC_THROTTLE_INDEX));
     TEST_ASSERT_EQUAL_UINT16(2000, pulseUs(FC_YAW_INDEX));
+    TEST_ASSERT_EQUAL_UINT16(1500, pulseUs(FC_UNUSED_INDEX));
 }
 
 /* STAB with level attitude and centred sticks holds every surface at neutral. */
@@ -199,11 +199,11 @@ static void test_stab_level_holds_surfaces_near_neutral(void)
     }
 
     TEST_ASSERT_EQUAL_UINT16(FC_FAILSAFE_US, pulseUs(FC_ROLL_INDEX));
-    TEST_ASSERT_EQUAL_UINT16(FC_FAILSAFE_US, pulseUs(FC_ROLL_LEFT_INDEX));
+    TEST_ASSERT_EQUAL_UINT16(FC_FAILSAFE_US, pulseUs(FC_PITCH_INDEX));
     TEST_ASSERT_EQUAL_UINT16(FC_THROTTLE_ZERO_US,
                              pulseUs(FC_THROTTLE_INDEX));
-    TEST_ASSERT_EQUAL_UINT16(FC_FAILSAFE_US, pulseUs(FC_PITCH_INDEX));
     TEST_ASSERT_EQUAL_UINT16(FC_FAILSAFE_US, pulseUs(FC_YAW_INDEX));
+    TEST_ASSERT_EQUAL_UINT16(FC_FAILSAFE_US, pulseUs(FC_UNUSED_INDEX));
 }
 
 /* A positive roll stick must roll right and saturate at the angle limit. */
@@ -222,15 +222,15 @@ static void test_stab_roll_command_sign_and_saturation(void)
     controlSetMode(OUTPUT_MODE_STAB);
     processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
     TEST_ASSERT_TRUE(pulseUs(FC_ROLL_INDEX) > FC_FAILSAFE_US);
-    TEST_ASSERT_TRUE(pulseUs(FC_ROLL_LEFT_INDEX) < FC_FAILSAFE_US);
+    TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US, pulseUs(FC_PITCH_INDEX));
 
     for (int i = 0; i < 400; i++) {
         processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
     }
 
-    /* roll limit 45 deg over the mixer's 60 deg normalisation: +-375 us. */
+    /* roll limit 45 deg over the mixer's 60 deg normalisation: +375 us. */
     TEST_ASSERT_UINT16_WITHIN(2, 1875, pulseUs(FC_ROLL_INDEX));
-    TEST_ASSERT_UINT16_WITHIN(2, 1125, pulseUs(FC_ROLL_LEFT_INDEX));
+    TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US, pulseUs(FC_PITCH_INDEX));
 }
 
 /* STAB without an attitude snapshot falls back to manual, never failsafe. */
@@ -458,7 +458,7 @@ static void test_nav_setpoint_reaches_mixer(void)
 
     TEST_ASSERT_EQUAL_INT(OUTPUT_MODE_NAV, controlGetMode());
     TEST_ASSERT_TRUE(pulseUs(FC_ROLL_INDEX) > FC_FAILSAFE_US);
-    TEST_ASSERT_TRUE(pulseUs(FC_ROLL_LEFT_INDEX) < FC_FAILSAFE_US);
+    TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US, pulseUs(FC_PITCH_INDEX));
 }
 
 /* NAV pitch and throttle commands change the corresponding outputs. */
@@ -514,7 +514,7 @@ static void test_stale_nav_setpoint_falls_back_to_manual(void)
 
     TEST_ASSERT_EQUAL_INT(OUTPUT_MODE_MANUAL, controlGetMode());
     TEST_ASSERT_EQUAL_UINT16(2000, pulseUs(FC_ROLL_INDEX));
-    TEST_ASSERT_EQUAL_UINT16(1000, pulseUs(FC_ROLL_LEFT_INDEX));
+    TEST_ASSERT_EQUAL_UINT16(1500, pulseUs(FC_PITCH_INDEX));
     TEST_ASSERT_EQUAL_UINT16(1600, pulseUs(FC_THROTTLE_INDEX));
 }
 

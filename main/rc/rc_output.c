@@ -94,7 +94,11 @@ void rcOutputBuildManualSetpoint(const rcChannels_t *rc, controlSetpoint_t *out)
 #define RC_OUTPUT_MIXER 0
 #endif
 
+#define RC_OUTPUT_AXIS_CHANNELS 4
+
+#if !RC_OUTPUT_MIXER
 static const uint8_t s_channelMap[TARGET_PWM_CHANNELS] = TARGET_PWM_CHANNEL_MAP;
+#endif
 
 static bool s_initialized;
 static bool s_armed;
@@ -129,6 +133,7 @@ static uint16_t rcOutputClampUs(uint16_t pulseUs)
     return pulseUs;
 }
 
+#if !RC_OUTPUT_MIXER
 static int rcOutputIndexForChannel(uint8_t channel)
 {
     for (uint8_t i = 0; i < TARGET_PWM_CHANNELS; i++) {
@@ -137,6 +142,21 @@ static int rcOutputIndexForChannel(uint8_t channel)
         }
     }
     return -1;
+}
+#endif
+
+static int rcOutputThrottleIndex(void)
+{
+#if RC_OUTPUT_MIXER
+    for (uint8_t i = 0; i < TARGET_PWM_CHANNELS; i++) {
+        if (mixerGetSource(i) == MIXER_SRC_THROTTLE) {
+            return (int)i;
+        }
+    }
+    return -1;
+#else
+    return rcOutputIndexForChannel(TARGET_THROTTLE_CHANNEL);
+#endif
 }
 
 static bool rcOutputChannelValid(const rcChannels_t *rc, uint8_t channel)
@@ -169,11 +189,19 @@ static bool rcOutputLinkValid(const rcChannels_t *rc)
     if (!rcOutputChannelValid(rc, TARGET_THROTTLE_CHANNEL)) {
         return false;
     }
+#if RC_OUTPUT_MIXER
+    for (uint8_t channel = 1; channel <= RC_OUTPUT_AXIS_CHANNELS; channel++) {
+        if (!rcOutputChannelValid(rc, channel)) {
+            return false;
+        }
+    }
+#else
     for (uint8_t i = 0; i < TARGET_PWM_CHANNELS; i++) {
         if (!rcOutputChannelValid(rc, s_channelMap[i])) {
             return false;
         }
     }
+#endif
     return true;
 }
 
@@ -185,7 +213,7 @@ static void rcOutputWriteFailsafe(void)
         pwmOutputSetChannelUs(i, rcOutputClampUs(TARGET_PWM_FAILSAFE_US));
     }
 
-    throttleIndex = rcOutputIndexForChannel(TARGET_THROTTLE_CHANNEL);
+    throttleIndex = rcOutputThrottleIndex();
     if (throttleIndex >= 0) {
         pwmOutputSetChannelUs((uint8_t)throttleIndex,
                               rcOutputClampUs(TARGET_THROTTLE_ZERO_US));
@@ -312,7 +340,7 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
 #endif
 
     if (!s_armed) {
-        int throttleIndex = rcOutputIndexForChannel(TARGET_THROTTLE_CHANNEL);
+        int throttleIndex = rcOutputThrottleIndex();
         if (throttleIndex >= 0) {
             pulses[throttleIndex] = TARGET_THROTTLE_ZERO_US;
         }
@@ -328,6 +356,11 @@ bool rcOutputIsArmed(void)
     return s_armed;
 }
 
+bool rcOutputRearmRequired(void)
+{
+    return s_rearmRequired;
+}
+
 #else
 
 bool rcOutputInit(void) { return true; }
@@ -339,6 +372,7 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
     (void)mode;
 }
 bool rcOutputIsArmed(void) { return false; }
+bool rcOutputRearmRequired(void) { return false; }
 void rcOutputSetFailsafeRequest(const failsafeRequest_t *request)
 {
     (void)request;

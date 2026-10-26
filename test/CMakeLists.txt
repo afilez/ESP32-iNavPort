@@ -753,7 +753,7 @@ target_link_libraries(sil_core PUBLIC fixmath_host m)
 
 add_executable(sil_runner ${SIL_DIR}/sil_runner.c)
 target_include_directories(sil_runner PRIVATE ${SIL_DIR})
-target_link_libraries(sil_runner PRIVATE sil_core)
+target_link_libraries(sil_runner PRIVATE -Wl,--whole-archive sil_core -Wl,--no-whole-archive)
 
 add_executable(sil_self_test
     ${SIL_DIR}/sil_self_test.c
@@ -766,7 +766,7 @@ target_include_directories(sil_self_test PRIVATE
 target_compile_definitions(sil_self_test PRIVATE
     "SIL_SCENARIO_DIR=\"${SIL_SCENARIO_DIR}\""
 )
-target_link_libraries(sil_self_test PRIVATE sil_core)
+target_link_libraries(sil_self_test PRIVATE -Wl,--whole-archive sil_core -Wl,--no-whole-archive)
 
 add_custom_target(sil_check
     COMMAND ${CMAKE_COMMAND} -E echo "Run tools/sil_run.sh to execute the SIL scenarios"
