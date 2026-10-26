@@ -16,7 +16,7 @@ Line numbers refer to the iNav 6.0 tree named in the root `AGENTS.md`
 |---|---|---|---|
 | `MSP_API_VERSION` | 1 | `src/main/fc/fc_msp.c:352-356` | None: protocol 0, API 2.5 |
 | `MSP_FC_VARIANT` | 2 | `src/main/fc/fc_msp.c:358-360`, `src/main/msp/msp_protocol.h:70` (`INAV_IDENTIFIER`) | None: four bytes `INAV`, no NUL |
-| `MSP_FC_VERSION` | 3 | `src/main/fc/fc_msp.c:362-366` | Same layout; the version values are project-defined (7.0.0) |
+| `MSP_FC_VERSION` | 3 | `src/main/fc/fc_msp.c:362-366` | Same layout; the version values are project-defined (8.0.0) |
 | `MSP_BOARD_INFO` | 4 | `src/main/fc/fc_msp.c:368-395` | 6 bytes only (board name + hardware revision); iNav appends the OSD flag, communication capabilities and the target name |
 | `MSP_BUILD_INFO` | 5 | `src/main/fc/fc_msp.c:402-406` | Same 26-byte layout (11-byte date, 8-byte time, 7-byte revision); the values are build-time constants |
 | `MSP_MODE_RANGES` | 34 | `src/main/fc/fc_msp.c:734-743` | Only configured slots are emitted (4 bytes each); iNav always emits all `MAX_MODE_ACTIVATION_CONDITION_COUNT` slots |
@@ -34,9 +34,11 @@ Line numbers refer to the iNav 6.0 tree named in the root `AGENTS.md`
 | `MSP_UID` | 160 | `src/main/fc/fc_msp.c:968-973` | Same 3 x `uint32` |
 | `MSP_EEPROM_WRITE` | 250 | `src/main/fc/fc_msp.c:2496-2503` | Writes the parameter store through the storage hook; iNav also refuses the request while armed |
 
-The reported `MSP_FC_VERSION` (7.0.0) is inside the range the iNav Configurator
+The reported `MSP_FC_VERSION` (8.0.0) is inside the range the iNav Configurator
 accepts: the identifier and version exist so the Configurator accepts the board,
-and they are a compatibility claim, not a release number of this firmware.
+and they are a compatibility claim, not a release number of this firmware. The
+reference source tree available locally is iNav 7.1.0-RC1, so the 8.0.0 claim is
+a compatibility claim made ahead of having 8.0 sources to diff against.
 
 ## 1. Purpose
 

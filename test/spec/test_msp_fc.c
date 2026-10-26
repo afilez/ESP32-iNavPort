@@ -233,7 +233,7 @@ static void test_fc_variant(void)
 
 static void test_fc_version(void)
 {
-    const uint8_t expected[] = {7, 0, 0};
+    const uint8_t expected[] = {8, 0, 0};
     expectReply(3, expected, 3);
 }
 
