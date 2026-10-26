@@ -48,7 +48,7 @@ extern uint8_t pwmOutputGetPulses(uint16_t *out, uint8_t maxChannels)
 #define P2_FW_NAME     "INAV"
 #endif
 #ifndef P2_FW_VERSION
-#define P2_FW_VERSION  "0.1.0"
+#define P2_FW_VERSION  "7.0.0"
 #endif
 #ifndef P2_BUILD_DATE
 #define P2_BUILD_DATE  "2026-01-01"

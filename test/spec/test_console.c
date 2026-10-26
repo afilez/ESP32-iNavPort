@@ -408,7 +408,7 @@ static void expectedAppendDefaultSetLine(const char *name, int32_t value)
 static void expectedAppendDumpHeader(void)
 {
     expectedAppend("\r\n# version\r\n");
-    expectedAppend("# INAV/TEST 0.1.0 2026-01-01 / 00:00:00 (test)\r\n");
+    expectedAppend("# INAV/TEST 7.0.0 2026-01-01 / 00:00:00 (test)\r\n");
     expectedAppend("# GCC-test\r\n");
     expectedAppend("\r\n# master\r\n");
 }
@@ -613,7 +613,7 @@ static void test_version_command(void)
 
     expectedReset();
     expectedAppend("version\r\n");
-    expectedAppend("# INAV/TEST 0.1.0 2026-01-01 / 00:00:00 (test)\r\n");
+    expectedAppend("# INAV/TEST 7.0.0 2026-01-01 / 00:00:00 (test)\r\n");
     expectedAppend("# GCC-test\r\n");
     expectedAppend(s_prompt);
     assertExpected();
@@ -629,7 +629,7 @@ static void test_status_command(void)
 
     expectedReset();
     expectedAppend("status\r\n");
-    expectedAppend("INAV/TEST 0.1.0 2026-01-01 / 00:00:00 (test)\r\n");
+    expectedAppend("INAV/TEST 7.0.0 2026-01-01 / 00:00:00 (test)\r\n");
     expectedAppend("GCC-test\r\n");
     expectedAppend("System Uptime: 0 seconds\r\n");
     expectedAppend("System load: 0, cycle time: 0, PID rate: 0, RX rate: 0, "

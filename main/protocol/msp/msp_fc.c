@@ -142,8 +142,8 @@ __attribute__((weak)) const position_t *positionGet(void);
 #define MSP_FC_API_PROTOCOL  0
 #define MSP_FC_API_MAJOR     2
 #define MSP_FC_API_MINOR     5
-#define MSP_FC_VERSION_MAJOR 0
-#define MSP_FC_VERSION_MINOR 1
+#define MSP_FC_VERSION_MAJOR 7
+#define MSP_FC_VERSION_MINOR 0
 #define MSP_FC_VERSION_PATCH 0
 #define MSP_FC_HW_REVISION   1
 
