@@ -5,6 +5,10 @@ Produced: `main/fc_main.c` (banner only)
 Build: none in this copy (FC image is built and flashed at merge)
 Tests: host syntax + banner probe, `ctest` 51/51
 
+Identity note: the firmware identity was later corrected to `INAV` (the value
+iNav Configurator keys on, `iNav/6.0/src/main/build/version.h:21`). The banner
+lines below show the current value.
+
 ## Format
 
 Printed once from `fcMain()` immediately after `halConsoleInit()`, before the
@@ -14,7 +18,7 @@ scheduler starts. One console write of at most three lines, through
 ```text
 TARGET: FC_GY87
 RESET: poweron (1)
-FW: SINV/FC_GY87 0.1.0 built Oct 23 2026
+FW: INAV/FC_GY87 0.1.0 built Oct 23 2026
 ```
 
 - `TARGET` is `TARGET_NAME`, unchanged from `main/target_config.h`.
@@ -71,19 +75,19 @@ Raw values 1, 9, 0, 16, 255 produced:
 ```text
 TARGET: FC_GY87
 RESET: poweron (1)
-FW: SINV/FC_GY87 0.1.0 built Oct 23 2026
+FW: INAV/FC_GY87 0.1.0 built Oct 23 2026
 TARGET: FC_GY87
 RESET: brownout (9)
-FW: SINV/FC_GY87 0.1.0 built Oct 23 2026
+FW: INAV/FC_GY87 0.1.0 built Oct 23 2026
 TARGET: FC_GY87
 RESET: unknown (0)
-FW: SINV/FC_GY87 0.1.0 built Oct 23 2026
+FW: INAV/FC_GY87 0.1.0 built Oct 23 2026
 TARGET: FC_GY87
 RESET: 16
-FW: SINV/FC_GY87 0.1.0 built Oct 23 2026
+FW: INAV/FC_GY87 0.1.0 built Oct 23 2026
 TARGET: FC_GY87
 RESET: 255
-FW: SINV/FC_GY87 0.1.0 built Oct 23 2026
+FW: INAV/FC_GY87 0.1.0 built Oct 23 2026
 ```
 
 Firmware branch syntax: `gcc -std=c11 -Wall -Wextra -Werror -fsyntax-only

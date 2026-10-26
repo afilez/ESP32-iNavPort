@@ -73,7 +73,7 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
 
 #define FC_BANNER_SIZE       192
 /* Same identity fields as the CLI `version` command (P2_FW_NAME/version). */
-#define FC_BANNER_FW_NAME    "SINV"
+#define FC_BANNER_FW_NAME    "INAV"
 #define FC_BANNER_FW_VERSION "0.1.0"
 
 #define FC_CLIMB_TO_PITCH_Q16  ((q16_t)3277)

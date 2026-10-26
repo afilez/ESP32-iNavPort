@@ -178,7 +178,7 @@ checkpoints:
     required: [BLD, HIL]
     status: {BLD: pass, HIL: pass}
     blocked: false
-    note: "2026-10-23 HIL banner: TARGET: FC_GY87, RESET: usb (11), FW: SINV/FC_GY87 0.1.0 built Oct 23 2026. boot-banner.md records the banner format and host probe; B1-record.md records the build matrix and menuconfig half; hil-2026-10-23.md records the board capture."
+    note: "2026-10-23 HIL banner: TARGET: FC_GY87, RESET: usb (11), FW: INAV/FC_GY87 0.1.0 built Oct 23 2026. boot-banner.md records the banner format and host probe; B1-record.md records the build matrix and menuconfig half; hil-2026-10-23.md records the board capture."
     evidence: [docs/fc/evidence/B1/boot-banner.md, docs/fc/evidence/B1/B1-record.md, docs/fc/evidence/baseline/boot.log, docs/fc/evidence/integration/hil-2026-10-23.md]
   - id: V0-2
     phase: V0

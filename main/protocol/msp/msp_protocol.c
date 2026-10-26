@@ -58,7 +58,10 @@ static void mspRestartFromIdle(uint8_t byte) {
 }
 
 int mspEncodePacket(mspPacket_t *packet, uint8_t *buf, int bufSize) {
-    if (bufSize < 6) {
+    /* '$' + 'X' + direction + flags + cmd (2) + size (2) + payload + crc */
+    const int frameSize = 3 + MSP_HEADER_V2_SIZE + (int)packet->dataSize + 1;
+
+    if (bufSize < frameSize) {
         return 0;
     }
 
@@ -76,11 +79,13 @@ int mspEncodePacket(mspPacket_t *packet, uint8_t *buf, int bufSize) {
         crc = mspCrc8DvbS2(crc, &packet->payload[i], 1);
     }
 
-    /* Build MSPv2 native frame */
+    /* Build MSPv2 native frame.  The direction byte is '>' for a reply: iNav
+     * writes '>' unless the result is an error, and MSP_DIRECTION_REPLY is
+     * what a host filters on (iNav/6.0/src/main/msp/msp_serial.c:304). */
     int pos = 0;
     buf[pos++] = '$';  /* magic */
     buf[pos++] = 'X';  /* v2 native */
-    buf[pos++] = '<';  /* direction */
+    buf[pos++] = '>';  /* direction: controller -> host */
     buf[pos++] = flags;
     buf[pos++] = cmd & 0xFF;
     buf[pos++] = (cmd >> 8) & 0xFF;

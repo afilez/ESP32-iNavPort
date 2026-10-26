@@ -1,7 +1,11 @@
 # GY-87 auxiliary bus investigation (2026-10-23)
 
 Board: ESP32-C6, `TARGET FC_GY87`, I2C0 on SDA GPIO20 / SCL GPIO19, 400 kHz.
-Firmware: `SINV/FC_GY87 0.1.0 built Oct 23 2026`.
+Firmware: `INAV/FC_GY87 0.1.0 built Oct 23 2026`.
+
+Identity note: the identity was later corrected to `INAV`
+(`iNav/6.0/src/main/build/version.h:21`); the string above shows the current
+value.
 
 All captures below are literal serial output. The device sends CRLF line
 endings; the code blocks preserve the text with the CRLF characters shown as

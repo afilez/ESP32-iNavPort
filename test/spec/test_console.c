@@ -408,7 +408,7 @@ static void expectedAppendDefaultSetLine(const char *name, int32_t value)
 static void expectedAppendDumpHeader(void)
 {
     expectedAppend("\r\n# version\r\n");
-    expectedAppend("# SINV/TEST 0.1.0 2026-01-01 / 00:00:00 (test)\r\n");
+    expectedAppend("# INAV/TEST 0.1.0 2026-01-01 / 00:00:00 (test)\r\n");
     expectedAppend("# GCC-test\r\n");
     expectedAppend("\r\n# master\r\n");
 }
@@ -613,7 +613,7 @@ static void test_version_command(void)
 
     expectedReset();
     expectedAppend("version\r\n");
-    expectedAppend("# SINV/TEST 0.1.0 2026-01-01 / 00:00:00 (test)\r\n");
+    expectedAppend("# INAV/TEST 0.1.0 2026-01-01 / 00:00:00 (test)\r\n");
     expectedAppend("# GCC-test\r\n");
     expectedAppend(s_prompt);
     assertExpected();
@@ -629,7 +629,7 @@ static void test_status_command(void)
 
     expectedReset();
     expectedAppend("status\r\n");
-    expectedAppend("SINV/TEST 0.1.0 2026-01-01 / 00:00:00 (test)\r\n");
+    expectedAppend("INAV/TEST 0.1.0 2026-01-01 / 00:00:00 (test)\r\n");
     expectedAppend("GCC-test\r\n");
     expectedAppend("System Uptime: 0 seconds\r\n");
     expectedAppend("System load: 0, cycle time: 0, PID rate: 0, RX rate: 0, "
@@ -1586,8 +1586,14 @@ static void test_msp_v1_reply_unchanged(void)
     TEST_ASSERT_EQUAL_UINT32(0, consoleErrorCount());
 }
 
-static void test_msp_v2_reply_unchanged(void)
+static void test_msp_v2_request_replies_in_v2(void)
 {
+    /* A '$X<' request is answered with '$X>' even when the command id fits in
+     * 8 bits: iNav replies with the request's framing version
+     * (iNav/6.0/src/main/msp/msp_serial.c:304,412-416). */
+    static const uint8_t expected[] = {
+        '$', 'X', '>', 0x00, 0x01, 0x00, 0x03, 0x00, 0x00, 0x02, 0x05, 0xA6
+    };
     uint8_t frame[16];
     const uint8_t header[5] = {0x00, 0x01, 0x00, 0x00, 0x00};
     int pos = 0;
@@ -1602,12 +1608,53 @@ static void test_msp_v2_reply_unchanged(void)
     feedBytes(frame, pos);
     processAll();
 
-    TEST_ASSERT_EQUAL_INT((int)sizeof(s_apiVersionReply),
-                          fcConsoleStubCaptureLen());
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(s_apiVersionReply,
-                                 fcConsoleStubCapture(),
-                                 sizeof(s_apiVersionReply));
+    TEST_ASSERT_EQUAL_INT((int)sizeof(expected), fcConsoleStubCaptureLen());
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, fcConsoleStubCapture(),
+                                 sizeof(expected));
     TEST_ASSERT_EQUAL(CONSOLE_MODE_IDLE, consoleMode());
+}
+
+static void test_msp_v2_command_reply_reparses(void)
+{
+    const uint8_t header[5] = {0x00, 0x02, 0x20, 0x00, 0x00};
+    uint8_t request[16];
+    const uint8_t *reply;
+    int replyLen;
+    uint8_t crc = 0;
+    int pos = 0;
+
+    request[pos++] = '$';
+    request[pos++] = 'X';
+    request[pos++] = '<';
+    memcpy(&request[pos], header, sizeof(header));
+    pos += (int)sizeof(header);
+    request[pos++] = mspCrc8DvbS2(0, header, (int)sizeof(header));
+
+    feedBytes(request, pos);
+    processAll();
+
+    reply = fcConsoleStubCapture();
+    replyLen = fcConsoleStubCaptureLen();
+    TEST_ASSERT_GREATER_THAN(9, replyLen);
+    TEST_ASSERT_EQUAL_HEX8('$', reply[0]);
+    TEST_ASSERT_EQUAL_HEX8('X', reply[1]);
+    TEST_ASSERT_EQUAL_HEX8('>', reply[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x02, reply[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x20, reply[5]);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)(replyLen - 9), reply[6]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[7]);
+    crc = mspCrc8DvbS2(crc, &reply[3], 5);
+    crc = mspCrc8DvbS2(crc, &reply[8], replyLen - 9);
+    TEST_ASSERT_EQUAL_HEX8(crc, reply[replyLen - 1]);
+
+    mspPacketReset();
+    for (int i = 0; i < replyLen; i++) {
+        mspProcessByte(reply[i]);
+    }
+    TEST_ASSERT_EQUAL(MSP_STATE_COMMAND_RECEIVED, mspGetState());
+    TEST_ASSERT_EQUAL_UINT8(2, mspGetPacket()->version);
+    TEST_ASSERT_EQUAL_UINT16(0x2002, mspGetPacket()->cmd);
+    mspPacketReset();
 }
 
 static void test_msp_then_pending_cli_entry(void)
@@ -2284,7 +2331,8 @@ int main(void)
     RUN_TEST(test_stub_map_reply);
     RUN_TEST(test_line_overflow_is_ignored);
     RUN_TEST(test_msp_v1_reply_unchanged);
-    RUN_TEST(test_msp_v2_reply_unchanged);
+    RUN_TEST(test_msp_v2_request_replies_in_v2);
+    RUN_TEST(test_msp_v2_command_reply_reparses);
     RUN_TEST(test_msp_then_pending_cli_entry);
     RUN_TEST(test_short_write_drops_reply_once);
     RUN_TEST(test_command_table_limit);

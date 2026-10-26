@@ -187,7 +187,9 @@ __attribute__((weak)) const position_t *positionGet(void);
 
 #define MSP_FC_SIZE_DYNAMIC (-1)
 
-static const char s_fcVariant[4] = {'S', 'I', 'N', 'V'};
+/* iNav family identifier; Configurator keys on these four bytes
+ * (iNav/6.0/src/main/build/version.h:21, FC_FIRMWARE_NAME). */
+static const char s_fcVariant[4] = {'I', 'N', 'A', 'V'};
 static const char s_boardName[4] = {'G', 'Y', '8', '7'};
 static const char s_buildDate[11] = "Oct 22 2026";
 static const char s_buildTime[8] = "15:00:00";

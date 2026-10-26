@@ -223,8 +223,12 @@ static void test_api_version(void)
 
 static void test_fc_variant(void)
 {
-    const uint8_t expected[] = {'S', 'I', 'N', 'V'};
+    /* iNav Configurator keys on this exact 4-byte family identifier
+     * (iNav/6.0/src/main/build/version.h:21). */
+    const uint8_t expected[] = {'I', 'N', 'A', 'V'};
+
     expectReply(2, expected, 4);
+    TEST_ASSERT_EQUAL_INT(0, memcmp(expected, "INAV", 4));
 }
 
 static void test_fc_version(void)

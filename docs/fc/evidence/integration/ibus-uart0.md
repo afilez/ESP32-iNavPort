@@ -5,6 +5,10 @@ Firmware: `build_fc/sensor_converter.bin` (0x59740, `CONFIG_TARGET_FC_GY87`)
 Base revision: `e8a348b` (task copy `r39-rx-diag`)
 Date: 2026-10-23
 
+Identity note: the identity was later corrected to `INAV`
+(`iNav/6.0/src/main/build/version.h:21`); the banner lines below show the
+current value.
+
 ## What was made observable
 
 `rx` prints the selected provider, the resolved port view, the published
@@ -41,7 +45,7 @@ edit.
 
 ```
 status
-SINV/FC_GY87 0.1.0 2026-01-01 / 00:00:00 (test)
+INAV/FC_GY87 0.1.0 2026-01-01 / 00:00:00 (test)
 GCC-test
 System Uptime: 14 seconds
 System load: 0, cycle time: 0, PID rate: 0, RX rate: 0, System rate: 0
@@ -195,7 +199,7 @@ proves the samples come from a fresh boot:
 
 ```
 status
-SINV/FC_GY87 0.1.0 2026-01-01 / 00:00:00 (test)
+INAV/FC_GY87 0.1.0 2026-01-01 / 00:00:00 (test)
 GCC-test
 System Uptime: 3 seconds
 System load: 0, cycle time: 0, PID rate: 0, RX rate: 0, System rate: 0

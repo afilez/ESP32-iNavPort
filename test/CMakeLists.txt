@@ -50,6 +50,14 @@ add_executable(sensor_converter_tests
 target_link_libraries(sensor_converter_tests -lm)
 add_test(NAME sensor_converter_tests COMMAND sensor_converter_tests)
 
+add_executable(msp_protocol_v2_tests
+    spec/test_msp_protocol_v2.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_link_libraries(msp_protocol_v2_tests -lm)
+add_test(NAME msp_protocol_v2_tests COMMAND msp_protocol_v2_tests)
+
 add_executable(msp_sensor_tests
     spec/test_msp_sensor.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c

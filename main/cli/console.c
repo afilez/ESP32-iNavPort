@@ -45,7 +45,7 @@ extern uint8_t pwmOutputGetPulses(uint16_t *out, uint8_t maxChannels)
 #include <string.h>
 
 #ifndef P2_FW_NAME
-#define P2_FW_NAME     "SINV"
+#define P2_FW_NAME     "INAV"
 #endif
 #ifndef P2_FW_VERSION
 #define P2_FW_VERSION  "0.1.0"
@@ -1801,7 +1801,10 @@ static void handleMsp(void)
     if (!mspFcHandle(packet, reply, sizeof(reply), &replyLen)) {
         return;
     }
-    if (packet->cmd > 0xFF) {
+    /* Reply with the framing the request used: iNav answers in the version it
+     * parsed the request from, not the version implied by the command id
+     * (iNav/6.0/src/main/msp/msp_serial.c:410-416). */
+    if (packet->version == 2) {
         mspPacket_t out = { .cmd = packet->cmd, .dataSize = (uint16_t)replyLen };
         memcpy(out.payload, reply, (size_t)replyLen);
         int n = mspEncodePacket(&out, frame, sizeof(frame));

@@ -120,7 +120,7 @@ CLI, the Configurator or a ground station can observe.
 | M2 quaternion | `quat_t` | `fpQuaternion_t { q0..q3 }` (`common/quaternion.h:28-31`) | NOT_APPLICABLE | field spelling `w/x/y/z` | no |
 | M3 Mahony | `mahonyState_t`, `mahonyUpdate` | `imuConfig_t.dcm_kp_acc/dcm_ki_acc` (`flight/imu.h:47-58`) | NOT_APPLICABLE | gain names never reach a parameter | no |
 | M4 attitude service | `attitudeSnapshot_t` | `attitudeEulerAngles_t.values.roll/pitch/yaw` (`flight/imu.h:31-41`) | INVENTED | `rollCentideg`, `pitchCentideg`, `yawCentideg`, type name | no |
-| P1 MSP FC | `mspFcHandle` + 5 message layouts | `mspFcProcessOutCommand` (`fc/fc_msp.c:349`) | INVENTED | `SINV` variant, `MSP_ATTITUDE` yaw unit, partial `MSP_STATUS`/`MSP_RAW_IMU` layouts | **yes** |
+| P1 MSP FC | `mspFcHandle` + 5 message layouts | `mspFcProcessOutCommand` (`fc/fc_msp.c:349`) | INVENTED | `MSP_ATTITUDE` yaw unit, partial `MSP_STATUS`/`MSP_RAW_IMU` layouts (variant aligned to `INAV` on 2026-10-27) | **yes** |
 | P2 console router | `console*`, CLI grammar, 58 commands | `fc/cli.c` | **PROVENANCED** | — (see §3.9 for the gaps it still leaves) | no |
 | P3 bridge base | `rcChannels_t` | `rcChannel_t` (`rx/rx.h:171-175`) | INVENTED | `us[16]`, `count`, `valid`, `lastUpdateMs` | no |
 | P4 CRSF telemetry | `crsfBuild*Frame` | `crsfFrameAttitude` / `crsfFrameGps` (`telemetry/crsf.c:318,211`) | INVENTED | both function names; 0x1E payload documented in 0.1 deg | no |
@@ -199,7 +199,7 @@ declares "0.1 deg (MSP)" for all three angles, but iNav sends yaw on
 | Project symbol (doc:line) | iNav symbol (path:line) | Differs | Smallest alignment | Breaking change? |
 |---|---|---|---|---|
 | `mspFcHandle` (`p1:25-26`) | `mspFcProcessOutCommand` (`fc/fc_msp.c:349`) | name only | optional rename; keep as alias | no |
-| `MSP_FC_VARIANT` payload `"SINV"` (`p1:34`) | `INAV_IDENTIFIER` = `"INAV"` (`msp/msp_protocol.h:70`), emitted at `fc/fc_msp.c:358-360` | **value**, not name: a 4-character firmware family identifier | emit `"INAV"`; if project identity is required, add a separate `MSP2_INAV_*` or `MSP_BOARD_INFO` string instead | **yes** — a stock Configurator keys on this |
+| `MSP_FC_VARIANT` payload `"INAV"` (`p1:34`) | `INAV_IDENTIFIER` = `"INAV"` (`msp/msp_protocol.h:70`), emitted at `fc/fc_msp.c:358-360` | aligned since 2026-10-27 (a 4-character firmware family identifier) | none | no — a stock Configurator keys on this and now accepts it |
 | `MSP_ATTITUDE` yaw range `0..3599` (`p1:48`) | `attitude.values.yaw` is 0..3599 but the payload is `DECIDEGREES_TO_DEGREES(...)` = `yaw / 10` (`fc/fc_msp.c:612-616`) | **unit**: iNav ships yaw in whole degrees on this message; project ships 0.1 deg | divide yaw by 10 as iNav does, and correct `p1:48` + `02:49` + `v1-attitude.md:144` | **yes** — yaw reads 10x |
 | `MSP_ATTITUDE` roll/pitch (`p1:46-47`) | `sbufWriteU16(attitude.values.roll/pitch)` (`fc/fc_msp.c:613-614`), 0.1 deg | aligned | none | no |
 | `MSP_STATUS` payload "cycle time, sensor mask, mode flags" (`p1:35`) | cycleTime u16, i2c error count u16, sensor status u16, 4-byte box flags, profile u8 (`fc/fc_msp.c:429-442`) | **field set**: two fields omitted and the flag width unspecified | quote the five fields in order | **yes** — layout cannot be implemented byte-exactly from this |
@@ -512,7 +512,7 @@ two real spellings: `MW_NAV_STATE_*` for telemetry (`navigation.h:487-505`) and
 | Message | Payload defined in the doc? | iNav quoted? | Finding |
 |---|---|---|---|
 | `MSP_API_VERSION` | yes, 0 / 2.5 | no, but correct (`msp_protocol.h:59-62`) | cite the lines |
-| `MSP_FC_VARIANT` | yes, `SINV` | no | **wrong value**; iNav `INAV` (`msp_protocol.h:70`) |
+| `MSP_FC_VARIANT` | yes, `INAV` | n/a (aligned) | correct; iNav `INAV` (`msp_protocol.h:70`) |
 | `MSP_STATUS` | partial ("cycle time, sensor mask, mode flags") | no | **field set incomplete** (`fc_msp.c:429-442`) |
 | `MSP_RAW_IMU` | partial ("accel, gyro, mag") | no | **units unspecified** (`fc_msp.c:473-488`) |
 | `MSP_ATTITUDE` | yes, 0.1 deg for all three | no | **yaw unit wrong** (`fc_msp.c:612-616`) |
@@ -658,7 +658,7 @@ only, internal.
 | # | Sev | Owning document | Symbol / decision | Fix |
 |---|---|---|---|---|
 | 1 | 1 | `components/README.md` | template §1 (`README.md:18-32`) | add `## 0. Provenance` (text in §5.1) |
-| 2 | 1 | `components/p1-msp-fc.md` | `MSP_FC_VARIANT = "SINV"` (`p1:34`) | emit `"INAV"` (`msp/msp_protocol.h:70`) |
+| 2 | 1 | `components/p1-msp-fc.md` | `MSP_FC_VARIANT = "INAV"` (`p1:34`) | done 2026-10-27: emits `"INAV"` (`msp/msp_protocol.h:70`) |
 | 3 | 1 | `components/p1-msp-fc.md`, `02-coordinate-and-units.md`, `v1-attitude.md` | `MSP_ATTITUDE` yaw range (`p1:48`, `02:49`, `v1:144`) | yaw in whole degrees (`fc/fc_msp.c:612-616`) |
 | 4 | 1 | `components/p1-msp-fc.md` | `MSP_STATUS` / `MSP_RAW_IMU` payloads (`p1:35-36`) | quote the iNav field order and units (`fc/fc_msp.c:429-442`, `:473-488`) |
 | 5 | 1 | `components/p1-msp-fc.md` | missing `MSP_MODE_RANGES`, `MSP_SERVO_CONFIGURATIONS`, `MSP2_PID`, `MSP2_COMMON_SETTING*` | add the five messages with quoted layouts |

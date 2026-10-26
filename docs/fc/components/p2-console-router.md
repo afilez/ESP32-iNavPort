@@ -385,7 +385,7 @@ followed by the prompt.
 Build macros (overridable by the test build):
 
 ```c
-#define P2_FW_NAME     "SINV"
+#define P2_FW_NAME     "INAV"
 #define P2_FW_VERSION  "0.1.0"
 #define P2_BUILD_DATE  "2026-01-01"
 #define P2_BUILD_TIME  "00:00:00"
@@ -397,7 +397,7 @@ Build macros (overridable by the test build):
 `version` writes exactly:
 
 ```text
-# SINV/<P2_TARGET_NAME> 0.1.0 <P2_BUILD_DATE> / <P2_BUILD_TIME> (<P2_GIT_REV>)\r\n
+# INAV/<P2_TARGET_NAME> 0.1.0 <P2_BUILD_DATE> / <P2_BUILD_TIME> (<P2_GIT_REV>)\r\n
 # GCC-<P2_COMPILER>\r\n
 ```
 
@@ -406,7 +406,7 @@ Format sources: `cli.c:3926-3936`.
 `status` writes the deterministic V1 subset, with exactly these lines:
 
 ```text
-SINV/<P2_TARGET_NAME> 0.1.0 <P2_BUILD_DATE> / <P2_BUILD_TIME> (<P2_GIT_REV>)\r\n
+INAV/<P2_TARGET_NAME> 0.1.0 <P2_BUILD_DATE> / <P2_BUILD_TIME> (<P2_GIT_REV>)\r\n
 GCC-<P2_COMPILER>\r\n
 System Uptime: <platformMillis()/1000> seconds\r\n
 System load: 0, cycle time: 0, PID rate: 0, RX rate: 0, System rate: 0\r\n
@@ -486,7 +486,7 @@ Exact `dump` skeleton:
 
 ```text
 \r\n# version\r\n
-# SINV/<P2_TARGET_NAME> 0.1.0 <P2_BUILD_DATE> / <P2_BUILD_TIME> (<P2_GIT_REV>)\r\n
+# INAV/<P2_TARGET_NAME> 0.1.0 <P2_BUILD_DATE> / <P2_BUILD_TIME> (<P2_GIT_REV>)\r\n
 # GCC-<P2_COMPILER>\r\n
 \r\n# master\r\n
 set <name> = <value>\r\n
@@ -661,8 +661,8 @@ row byte-exact.
 | Command | Input | Exact expected bytes |
 |---|---|---|
 | `help` | `help\r\n` | golden `p2_help.txt` + `P`; golden is the concatenation of all Appendix A names and Appendix B suffixes |
-| `version` | `version\r\n` | `# SINV/TEST 0.1.0 2026-01-01 / 00:00:00 (test)\r\n# GCC-test\r\n` + `P` |
-| `status` | `status\r\n` | `SINV/TEST 0.1.0 2026-01-01 / 00:00:00 (test)\r\nGCC-test\r\nSystem Uptime: 0 seconds\r\nSystem load: 0, cycle time: 0, PID rate: 0, RX rate: 0, System rate: 0\r\nArming disabled flags:\r\n` + `P` |
+| `version` | `version\r\n` | `# INAV/TEST 0.1.0 2026-01-01 / 00:00:00 (test)\r\n# GCC-test\r\n` + `P` |
+| `status` | `status\r\n` | `INAV/TEST 0.1.0 2026-01-01 / 00:00:00 (test)\r\nGCC-test\r\nSystem Uptime: 0 seconds\r\nSystem load: 0, cycle time: 0, PID rate: 0, RX rate: 0, System rate: 0\r\nArming disabled flags:\r\n` + `P` |
 | `exit` | `exit\r\n` | `\r\nLeaving CLI mode, unsaved changes lost.\r\n\r\nRebooting`; mode `IDLE`; no prompt |
 
 The test build defines `P2_TARGET_NAME "TEST"`, `P2_BUILD_*`, and the fake clock
@@ -792,7 +792,7 @@ new strings are from §5 and the facts file.
 | Current old string / behaviour | Required new string / behaviour |
 |---|---|
 | `"help\r\nversion\r\nstatus\r\n#  enter CLI, exit  leave CLI\r\n"` hardcoded in `cmdHelp` | Remove the hardcoded list. `help` iterates the 65-entry table and prints `<name><help suffix>\r\n` (§5.1) |
-| `"SINV 0.1.0\r\n"` | `"# SINV/<P2_TARGET_NAME> 0.1.0 <P2_BUILD_DATE> / <P2_BUILD_TIME> (<P2_GIT_REV>)\r\n# GCC-<P2_COMPILER>\r\n"` (§5.2) |
+| `"INAV 0.1.0\r\n"` | `"# INAV/<P2_TARGET_NAME> 0.1.0 <P2_BUILD_DATE> / <P2_BUILD_TIME> (<P2_GIT_REV>)\r\n# GCC-<P2_COMPILER>\r\n"` (§5.2) |
 | `"console errors %lu\r\n"` | `status` writes the five-line iNav subset in §5.2; no `console errors` line |
 | `"\r\nCLI\r\n# "` on the `#` command | Entry is the byte `#` + 100 ms quiet; output `\r\nEntering CLI Mode, type 'exit' to return, or 'help'\r\n` then `\r\n# ` (§4.2) |
 | `"\r\nleaving CLI\r\n"` | `"\r\nLeaving CLI mode, unsaved changes lost.\r\n\r\nRebooting"` (§4.5) |
