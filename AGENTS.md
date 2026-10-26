@@ -22,6 +22,13 @@ Verified with `esptool.py flash_id` on 2026-10-27; do not quote the bare
 | SRAM (app usable) | **441.5 KiB** | `0x40800000-0x4086E610`; the last 70.5 KiB serves the 2nd-stage bootloader; IRAM and DRAM share the pool |
 | SRAM (LP) | 8 KiB reserved + ~8 KiB free | `CONFIG_ULP_COPROC_RESERVE_MEM=8192` is already full |
 | MMU | flash-mapping only, 256 entries, 32 KiB page | `CONFIG_MMU_PAGE_SIZE=0x8000` gives an 8 MiB window; no paging/swap/PSRAM |
+| Serial ports | 3 HP UART + 1 LP UART | HP FIFO 128 B, LP FIFO 16 B; UART0 is console by default but is freed by `CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG` |
+| UART invert | supported on HP and LP | `uart_set_line_inverse()` with `UART_SIGNAL_RXD_INV` / `UART_SIGNAL_TXD_INV`; SBUS needs no external inverter |
+
+Planned but not active: **ESP32-S3FH4R2 SuperMini**. See
+`docs/esp32s3_supermini_platform.md`. Do not add `esp32s3/`, a new `TARGET_*`
+or a Kconfig choice until the board is on the bench and the C6 target passes its
+own acceptance gate.
 
 ## STRUCTURE (non-obvious only)
 ```
