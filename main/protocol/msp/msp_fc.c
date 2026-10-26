@@ -187,6 +187,16 @@ __attribute__((weak)) const position_t *positionGet(void);
 #define MSP_FC_NAME_SIZE 1
 #define MSP_FC_DATAFLASH_SUMMARY_SIZE 13
 
+/* MSP_BOARD_INFO fields before the target name: identifier(4) +
+ * hardwareRevision(2) + osdUsed(1) + commCapabilities(1) + nameLength(1).
+ * The target name itself is TARGET_NAME without its NUL. */
+#define MSP_FC_BOARD_INFO_BASE_SIZE 9
+
+/* iNav/7.1/src/main/build/version.h:28-34: BUILD_DATE_LENGTH 11 +
+ * BUILD_TIME_LENGTH 8 + GIT_SHORT_REVISION_LENGTH 8. */
+#define MSP_FC_BUILD_HASH_SIZE  8
+#define MSP_FC_BUILD_INFO_SIZE  27
+
 /* iNav MAX_NAME_LENGTH (iNav 7.1.0-RC1 src/main/fc/config.h:30). */
 #define MSP_FC_MAX_NAME_LENGTH 16
 
@@ -198,7 +208,7 @@ static const char s_fcVariant[4] = {'I', 'N', 'A', 'V'};
 static const char s_boardName[4] = {'G', 'Y', '8', '7'};
 static const char s_buildDate[11] = "Oct 22 2026";
 static const char s_buildTime[8] = "15:00:00";
-static const char s_buildHash[7] = "local01";
+static const char s_buildHash[MSP_FC_BUILD_HASH_SIZE] = "local000";
 
 static int32_t s_lastRollCdeg;
 static int32_t s_lastPitchCdeg;
@@ -339,10 +349,25 @@ static void writeFcVersion(uint8_t *reply)
     reply[2] = MSP_FC_VERSION_PATCH;
 }
 
+static int boardInfoLength(void)
+{
+    return MSP_FC_BOARD_INFO_BASE_SIZE + (int)(sizeof(TARGET_NAME) - 1);
+}
+
 static void writeBoardInfo(uint8_t *reply)
 {
+    /* iNav/7.1/src/main/fc/fc_msp.c:368 (the checkout is the iNav/6.0
+     * directory) streams boardIdentifier, hardwareRevision, osdUsed,
+     * commCapabilities, targetNameLength and targetName. Configurator 8.0.1
+     * reads the trailing fields for any firmware newer than 4.1.0, so a short
+     * reply aborts its connect chain. */
     memcpy(reply, s_boardName, sizeof(s_boardName));
     putU16(&reply[4], MSP_FC_HW_REVISION);
+    reply[6] = 0;    /* osdUsed: no OSD hardware on this board */
+    reply[7] = 0x01; /* commCapabilities: VCP (USB Serial/JTAG), no softserial */
+    reply[8] = (uint8_t)(sizeof(TARGET_NAME) - 1);
+    memcpy(&reply[MSP_FC_BOARD_INFO_BASE_SIZE], TARGET_NAME,
+           sizeof(TARGET_NAME) - 1);
 }
 
 static void writeBuildInfo(uint8_t *reply)
@@ -1852,6 +1877,12 @@ static int sizeBoxIds(const mspPacket_t *request)
     return RC_MODES_BOX_COUNT;
 }
 
+static int sizeBoardInfo(const mspPacket_t *request)
+{
+    (void)request;
+    return boardInfoLength();
+}
+
 static int sizePidBank(const mspPacket_t *request)
 {
     (void)request;
@@ -1863,8 +1894,10 @@ static const mspFcCommand_t s_commands[] = {
     {MSP_FC_API_VERSION, "MSP_API_VERSION", 3, NULL, writeApiVersion, NULL},
     {MSP_FC_VARIANT, "MSP_FC_VARIANT", 4, NULL, writeVariant, NULL},
     {MSP_FC_VERSION, "MSP_FC_VERSION", 3, NULL, writeFcVersion, NULL},
-    {MSP_FC_BOARD_INFO, "MSP_BOARD_INFO", 6, NULL, writeBoardInfo, NULL},
-    {MSP_FC_BUILD_INFO, "MSP_BUILD_INFO", 26, NULL, writeBuildInfo, NULL},
+    {MSP_FC_BOARD_INFO, "MSP_BOARD_INFO", MSP_FC_SIZE_DYNAMIC, sizeBoardInfo,
+     writeBoardInfo, NULL},
+    {MSP_FC_BUILD_INFO, "MSP_BUILD_INFO", MSP_FC_BUILD_INFO_SIZE, NULL,
+     writeBuildInfo, NULL},
     {MSP_FC_NAME, "MSP_NAME", MSP_FC_NAME_SIZE, NULL, writeName, NULL},
     {MSP_FC_SET_NAME, "MSP_SET_NAME", 0, NULL, NULL, handleSetName},
     {MSP_FC_DATAFLASH_SUMMARY, "MSP_DATAFLASH_SUMMARY",

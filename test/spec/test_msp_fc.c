@@ -239,14 +239,29 @@ static void test_fc_version(void)
 
 static void test_board_info(void)
 {
-    const uint8_t expected[] = {'G', 'Y', '8', '7', 0x01, 0x00};
-    expectReply(4, expected, 6);
+    /* iNav/7.1/src/main/fc/fc_msp.c:368 (checked out in iNav/6.0) writes
+     * identifier(4) + hardwareRevision(u16) + osdUsed(u8) +
+     * commCapabilities(u8) + targetNameLength(u8) + targetName. Configurator
+     * 8.0.1 reads those trailing fields for any firmware newer than 4.1.0,
+     * so the short 6-byte reply used to abort the connect chain. */
+    const uint8_t expected[] = {
+        'G', 'Y', '8', '7',
+        0x01, 0x00,                          /* hardware revision 1 */
+        0x00,                                /* osdUsed: no OSD hardware */
+        0x01,                                /* commCapabilities: VCP only */
+        0x07,                                /* target name length */
+        'F', 'C', '_', 'G', 'Y', '8', '7',   /* TARGET_NAME */
+    };
+
+    expectReply(4, expected, 16);
 }
 
 static void test_build_info(void)
 {
-    const uint8_t expected[] = "Oct 22 2026" "15:00:00" "local01";
-    expectReply(5, expected, 26);
+    /* iNav/7.1/src/main/build/version.h:28-34 sizes the parts as 11 + 8 + 8
+     * (BUILD_DATE_LENGTH, BUILD_TIME_LENGTH, GIT_SHORT_REVISION_LENGTH). */
+    const uint8_t expected[] = "Oct 22 2026" "15:00:00" "local000";
+    expectReply(5, expected, 27);
 }
 
 static void test_status_with_imu(void)
@@ -1968,7 +1983,7 @@ static void feedConnectRequest(uint16_t cmd)
     TEST_ASSERT_EQUAL(MSP_STATE_COMMAND_RECEIVED, mspGetState());
 }
 
-static void assertConnectReply(uint16_t cmd)
+static int assertConnectReply(uint16_t cmd)
 {
     uint8_t reply[MSP_PORT_OUTBUF_SIZE];
     uint8_t frame[MSP_PORT_OUTBUF_SIZE];
@@ -1991,6 +2006,7 @@ static void assertConnectReply(uint16_t cmd)
     TEST_ASSERT_EQUAL_CHAR('X', frame[1]);
     TEST_ASSERT_EQUAL_CHAR('>', frame[2]);
     mspPacketReset();
+    return replyLen;
 }
 
 static void test_configurator_connect_sequence_answers(void)
@@ -2011,7 +2027,12 @@ static void test_configurator_connect_sequence_answers(void)
     };
 
     for (size_t i = 0; i < sizeof(sequence) / sizeof(sequence[0]); i++) {
-        assertConnectReply(sequence[i]);
+        int replyLen = assertConnectReply(sequence[i]);
+
+        /* Configurator 8.0.1 reads past byte 6 for firmware > 4.1.0. */
+        if (sequence[i] == 4) {
+            TEST_ASSERT_EQUAL_INT(16, replyLen);
+        }
     }
 }
 
