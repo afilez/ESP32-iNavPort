@@ -495,11 +495,11 @@ checkpoints:
     required: [HIL]
     status: {HIL: missing}
     blocked: true
-    reason: "no RC source available for the FC target; the IA10B receiver was only used on the IBUS2 bridge target"
+    reason: "the receiver link is live (IBUS on UART0), but the ARM switch was at 1000 us for the whole 2026-10-26 capture, so the arming edge and throttle-follow-while-armed have not been sampled"
     applicable: true
-    applicable_reason: "an RC receiver is required for the hardware-only half; the FC target had none on the 2026-10-23 bench"
-    note: "Hardware-only half of the original V4-4. The manual-rc PASS/FAIL table is empty: the hardware attempt ran the IBUS2 image, not FC_GY87, and no CRSF source was available for the FC target. Excluded from the achievable denominator as a `b` half."
-    evidence: [docs/fc/evidence/integration/manual-rc.md, docs/fc/evidence/T3/manual-no-imu.md]
+    applicable_reason: "an RC receiver is required for the hardware-only half; the FC target has one on UART0"
+    note: "Status corrected 2026-10-26: the earlier reason claimed no RC source existed for the FC target, which is no longer true. IBUS frames are decoded on UART0 (ibus_bytes climbs, 16 channels valid) and MSP_RC agrees with rx. What is still missing is an observation with the ARM switch toggled: disarmed PWM2 must stay at 1000 us, armed PWM2 must follow the throttle stick, and the other four outputs must not change. Toggling the mode switch away from its neutral band is part of the same measurement."
+    evidence: [docs/fc/evidence/integration/ibus-uart0.md, docs/fc/evidence/integration/manual-passthrough.md, docs/fc/evidence/T3/manual-no-imu.md]
   - id: V4-5
     phase: V4
     track: manual
@@ -529,13 +529,12 @@ checkpoints:
     group: V4
     criterion: "passthrough and MANUAL mixer equality on a live RC receiver (optional HIL evidence)"
     required: [HIL]
-    status: {HIL: missing}
-    blocked: true
-    reason: "no RC source available for the FC target; the IA10B receiver was only used on the IBUS2 bridge target"
+    status: {HIL: pass}
+    blocked: false
     applicable: true
-    applicable_reason: "an RC receiver is required for the hardware-only half; the FC target had none on the 2026-10-23 bench"
-    note: "Hardware-only half of the original V4-6. IBUS2 rows 3-6 are functional observations without an FC MANUAL run. Excluded from the achievable denominator as a `b` half."
-    evidence: [docs/fc/evidence/integration/ibus2-hardware.md, docs/fc/evidence/O3/O3-record.md]
+    applicable_reason: "an RC receiver is required for the hardware-only half; the FC target has one on UART0"
+    note: "2026-10-26: IBUS receiver on UART0 at 115200 with default parameters. mode reported MANUAL and active_boxes none. MSP_RC ch0..4 = 1507 1521 1000 1448 1000 and MSP_SERVO PWM0..4 = 1507 1521 1000 1449 1500, so every stick value appears on exactly one output with no PID contribution and the unused channel holds neutral. The 1 us delta on PWM3 is mixer rounding. This does not cover the ARM edge or a full stick sweep, which stay in V4-4b."
+    evidence: [docs/fc/evidence/integration/manual-passthrough.md, docs/fc/evidence/integration/ibus-uart0.md, docs/fc/evidence/O3/O3-record.md]
   - id: V4-7
     phase: V4
     track: integration
