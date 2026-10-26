@@ -1,14 +1,14 @@
 # Acceptance Progress (generated)
 
-Generated: 2026-10-26T23:11:27Z
+Generated: 2026-10-26T23:36:35Z
 Ledger: `docs/fc/acceptance.yaml`
 
-- Checkpoints: 55
-- Applicable: 51
+- Checkpoints: 59
+- Applicable: 55
 - Not applicable: 4
 - Blocked: 10
-- Strict: 33/51 (64.7%)
-- Achievable: 33/41 (80.5%)
+- Strict: 33/55 (60.0%)
+- Achievable: 33/45 (73.3%)
 
 Split checkpoints: an `a` half is judged on its own host/SIL evidence; a `b`
 half is hardware-only and excluded from the achievable denominator.
@@ -24,7 +24,7 @@ each of them, so the track columns do not sum to the ledger total.
 | foundation | 13 | 15 | 1 | 86.7% | 13/14 | 92.9% |
 | manual | 4 | 7 | 1 | 57.1% | 4/6 | 66.7% |
 | attitude | 8 | 17 | 5 | 47.1% | 8/12 | 66.7% |
-| navigation | 4 | 6 | 2 | 66.7% | 4/4 | 100.0% |
+| navigation | 4 | 10 | 2 | 40.0% | 4/8 | 50.0% |
 | config | 4 | 5 | 0 | 80.0% | 4/5 | 80.0% |
 | integration | 0 | 2 | 1 | 0.0% | 0/1 | 0.0% |
 
@@ -39,16 +39,17 @@ each of them, so the track columns do not sum to the ledger total.
 | V3 | 3 | 4 | 1 | 75.0% | 3/3 | 100.0% | 1 |
 | V4 | 5 | 9 | 0 | 55.6% | 5/7 | 71.4% | 2 |
 | V5 | 4 | 6 | 2 | 66.7% | 4/4 | 100.0% | 2 |
+| V6 | 0 | 4 | 0 | 0.0% | 0/4 | 0.0% | 0 |
 
 ## Per evidence type
 
 | Type | Pass | Required | N/A | Missing | Fail | Pass % |
 |---|---|---|---|---|---|---|
-| UT | 25 | 27 | 3 | 2 | 0 | 92.6% |
-| HIL | 8 | 18 | 4 | 10 | 0 | 44.4% |
+| UT | 25 | 28 | 3 | 3 | 0 | 89.3% |
+| HIL | 8 | 19 | 4 | 11 | 0 | 42.1% |
 | SCOPE | 0 | 2 | 0 | 2 | 0 | 0.0% |
 | CFG | 0 | 1 | 0 | 1 | 0 | 0.0% |
-| SIL | 8 | 10 | 0 | 2 | 0 | 80.0% |
+| SIL | 8 | 14 | 0 | 6 | 0 | 57.1% |
 | LOG | 0 | 3 | 0 | 3 | 0 | 0.0% |
 | BLD | 4 | 4 | 0 | 0 | 0 | 100.0% |
 
@@ -64,6 +65,7 @@ each of them, so the track columns do not sum to the ledger total.
 | V3 | 3 | 4 | 1 | 75.0% | 3/3 | 100.0% | 1 |
 | V4 | 5 | 9 | 0 | 55.6% | 5/7 | 71.4% | 2 |
 | V5 | 4 | 6 | 2 | 66.7% | 4/4 | 100.0% | 2 |
+| V6 | 0 | 4 | 0 | 0.0% | 0/4 | 0.0% | 0 |
 
 ## Blocked checkpoints
 

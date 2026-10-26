@@ -74,6 +74,9 @@ __attribute__((weak)) const position_t *positionGet(void);
 #define MSP_FC_ALTITUDE_SIZE             10
 #define MSP_FC_RAW_GPS_SIZE              18
 #define MSP_FC_COMP_GPS_SIZE              5
+#define MSP_FC_SENSOR_STATUS_SIZE         9
+#define MSP_FC_ACTIVEBOXES_SIZE           4
+#define MSP_FC_INAV_STATUS_SIZE          18
 
 #if defined(TARGET_PWM_CHANNELS)
 #define MSP_FC_OUTPUT_MAPPING_COUNT TARGET_PWM_CHANNELS
@@ -155,9 +158,6 @@ __attribute__((weak)) const position_t *positionGet(void);
 #define MSP_FC_FEATURE_TELEMETRY  (1u << 10)
 #define MSP_FC_FEATURE_LED_STRIP  (1u << 16)
 #define MSP_FC_FEATURE_PWM_OUTPUT (1u << 28)
-
-/* MSP_STATUS_EX-only arming flags, iNav runtime_config.h:19. */
-#define MSP_FC_ARMING_FLAG_ARMED 0x0004u
 
 /*
  * iNav setting type codes (iNav/6.0/src/main/fc/settings.h:22-30). Section and
@@ -246,6 +246,27 @@ __attribute__((weak)) uint8_t mspFcSnapshotServo(uint16_t *pulseUs)
 }
 
 __attribute__((weak)) uint32_t mspFcSnapshotStatusFlags(void)
+{
+    return 0;
+}
+
+__attribute__((weak)) bool mspFcSnapshotSensorHealth(mspFcSensorHealth_t *out)
+{
+    (void)out;
+    return false;
+}
+
+__attribute__((weak)) uint16_t mspFcSnapshotCycleTimeUs(void)
+{
+    return 0;
+}
+
+__attribute__((weak)) uint32_t mspFcSnapshotActiveBoxes(void)
+{
+    return 0;
+}
+
+__attribute__((weak)) uint32_t mspFcSnapshotArmingFlags(void)
 {
     return 0;
 }
@@ -432,6 +453,135 @@ static void writeStatusEx(uint8_t *reply)
     putU16(&reply[11], 0);
     putU16(&reply[13], (flags & MSP_FC_FLAG_ARM) ? MSP_FC_ARMING_FLAG_ARMED : 0);
     reply[15] = 0;
+}
+
+/*
+ * MSP_SENSOR_STATUS (151), 9 bytes
+ * (iNav/6.0/src/main/fc/fc_msp.c:408-418): isHardwareHealthy, then the gyro,
+ * accelerometer, compass, barometer, GPS, rangefinder, pitot and optical-flow
+ * hardware status bytes. The Configurator renders 0 as absent, 1 as healthy
+ * and anything else as an error icon (js/serial_backend.js
+ * sensor_status_update_icon).
+ *
+ * The first eight bytes come from the sensor-bus probe results; GPS is the
+ * NMEA solution validity. No rangefinder, pitot-status or optical-flow driver
+ * exists here, so those three report 0. Hardware health is 1 only when the
+ * accgyro part is usable and no probed part ACKed with an unknown id: an
+ * absent optional part (for example a board without a compass) is not a
+ * hardware fault, while a part that answers but cannot be identified is.
+ */
+static uint8_t gpsStatusCode(void)
+{
+    gnssFix_t fix;
+
+    if (gnssGetFix == NULL) {
+        return 0;
+    }
+    memset(&fix, 0, sizeof(fix));
+    return (gnssGetFix(&fix) && fix.valid) ? 1 : 0;
+}
+
+static bool sensorHardwareHealthy(const mspFcSensorHealth_t *health)
+{
+    return health->imuHealthy && !health->wrongIdPresent;
+}
+
+static void writeSensorStatus(uint8_t *reply)
+{
+    mspFcSensorHealth_t health;
+
+    memset(&health, 0, sizeof(health));
+    (void)mspFcSnapshotSensorHealth(&health);
+
+    reply[0] = sensorHardwareHealthy(&health) ? 1 : 0;
+    reply[1] = health.gyro;
+    reply[2] = health.acc;
+    reply[3] = health.mag;
+    reply[4] = health.baro;
+    reply[5] = gpsStatusCode();
+    reply[6] = 0;
+    reply[7] = 0;
+    reply[8] = 0;
+}
+
+/*
+ * iNav packSensorStatus() bitmap (iNav/6.0/src/main/fc/fc_msp_box.c:448-470):
+ * acc bit0, baro bit1, mag bit2, GPS bit3, rangefinder bit4, optical-flow
+ * bit5, pitot bit6, temperature bit7 and hardware-failure bit15. Only the
+ * sensors this firmware has a source for are set; rangefinder, optical flow
+ * and temperature have no driver, so those bits stay clear. The pitot bit
+ * follows the accepted MSP airspeed frame count, the local equivalent of
+ * iNav's "configured and detected" sensors() test.
+ */
+static uint16_t packSensorStatus(const mspFcSensorHealth_t *health)
+{
+    uint16_t status = 0;
+
+    if (health->acc == 1) {
+        status |= 1u << 0;
+    }
+    if (health->baro == 1) {
+        status |= 1u << 1;
+    }
+    if (health->mag == 1) {
+        status |= 1u << 2;
+    }
+    if (gpsStatusCode() == 1) {
+        status |= 1u << 3;
+    }
+    if (mspSensorGetFrameCount() > 0) {
+        status |= 1u << 6;
+    }
+    if (!sensorHardwareHealthy(health)) {
+        status |= 1u << 15;
+    }
+    return status;
+}
+
+/*
+ * MSP2_INAV_STATUS (0x2000), 18 bytes
+ * (iNav/6.0/src/main/fc/fc_msp.c:452-470): cycleTime(u16), i2cErrorCounter
+ * (u16), packSensorStatus()(u16), averageSystemLoad(u16), profile byte,
+ * armingFlags(u32), boxModeFlags and mixerProfile. Configurator 8.0.1 reads
+ * the first 13 bytes positionally and takes the last byte as the mixer
+ * profile (js/msp/MSPHelper.js MSPV2_INAV_STATUS), so the box bitmap may be
+ * any width below that. This firmware has 11 boxes, which fits one u32.
+ *
+ * i2cErrorCounter has no source: hw/hal_i2c.h exposes no error counter.
+ * averageSystemLoad has no source: there is no CPU-load estimator.
+ * This firmware has exactly one control profile, one battery profile and one
+ * mixer profile, so the byte packs 1/1 and the trailing byte is 1 rather than
+ * a fabricated multi-profile index.
+ */
+static void writeInavStatus(uint8_t *reply)
+{
+    mspFcSensorHealth_t health;
+
+    memset(&health, 0, sizeof(health));
+    (void)mspFcSnapshotSensorHealth(&health);
+
+    putU16(&reply[0], mspFcSnapshotCycleTimeUs());
+    putU16(&reply[2], 0);
+    putU16(&reply[4], packSensorStatus(&health));
+    putU16(&reply[6], 0);
+    reply[8] = (uint8_t)((1u << 4) | 1u);
+    putU32(&reply[9], mspFcSnapshotArmingFlags());
+    putU32(&reply[13], mspFcSnapshotActiveBoxes());
+    reply[17] = 1;
+}
+
+/*
+ * MSP_ACTIVEBOXES (113), one u32
+ * (iNav/6.0/src/main/fc/fc_msp.c:420-426). iNav packs bit i for the box at
+ * index i of the MSP_BOXIDS reply (fc_msp_box.c:371-444), and Configurator
+ * 8.0.1 maps bit i back through its AUX_CONFIG list, which is built in the
+ * same MSP_BOXIDS order (js/fc.js isModeBitSet). This firmware replies
+ * BOXIDS in boxId_e order, so mspFcSnapshotActiveBoxes() already carries the
+ * right bit positions.
+ */
+static void writeActiveBoxes(uint8_t *reply)
+{
+    putU32(reply, mspFcSnapshotActiveBoxes());
 }
 
 static void writeServo(uint8_t *reply)
@@ -1929,6 +2079,10 @@ static const mspFcCommand_t s_commands[] = {
     {MSP_FC_SET_SENSOR_CONFIG, "MSP_SET_SENSOR_CONFIG", 0, NULL, NULL,
      handleSensorConfigSet},
     {MSP_FC_STATUS, "MSP_STATUS", 11, NULL, writeStatus, NULL},
+    {MSP_FC_ACTIVEBOXES, "MSP_ACTIVEBOXES", MSP_FC_ACTIVEBOXES_SIZE, NULL,
+     writeActiveBoxes, NULL},
+    {MSP_FC_SENSOR_STATUS, "MSP_SENSOR_STATUS", MSP_FC_SENSOR_STATUS_SIZE, NULL,
+     writeSensorStatus, NULL},
     {MSP_FC_RAW_IMU, "MSP_RAW_IMU", 18, NULL, writeRawImu, NULL},
     {MSP_FC_SERVO, "MSP_SERVO", MSP_FC_SIZE_DYNAMIC, sizeServo, writeServo,
      NULL},
@@ -1966,6 +2120,8 @@ static const mspFcCommand_t s_commands[] = {
     {MSP2_COMMON_PG_LIST, "MSP2_COMMON_PG_LIST", 0, NULL, NULL, handlePgList},
     {MSP2_INAV_ANALOG, "MSP2_INAV_ANALOG", MSP_FC_INAV_ANALOG_SIZE, NULL,
      writeInavAnalog, NULL},
+    {MSP2_INAV_STATUS, "MSP2_INAV_STATUS", MSP_FC_INAV_STATUS_SIZE, NULL,
+     writeInavStatus, NULL},
     {MSP2_INAV_MISC, "MSP2_INAV_MISC", MSP_FC_INAV_MISC_SIZE, NULL,
      writeInavMisc, NULL},
     {MSP2_INAV_SET_MISC, "MSP2_INAV_SET_MISC", 0, NULL, NULL,

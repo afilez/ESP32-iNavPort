@@ -84,10 +84,10 @@ Evidence types: `UT` unit test output, `HIL` bench capture, `SCOPE`
 oscilloscope, `CFG` Configurator, `SIL` simulation report, `LOG` flight log,
 `BLD` build output.
 
-The matrix has 55 rows: the original 48 items, with V1-1, V1-2, V1-7, V4-4 and
+The matrix has 59 rows: the original 48 items, with V1-1, V1-2, V1-7, V4-4 and
 V4-6 each split into an `a` (algorithm) and a `b` (hardware) half, plus V1-1c
-for the mounting-matrix check. Section 3 below is a different table of 39
-commit-sized rows and is not this count.
+for the mounting-matrix check and four V6 landing items. Section 3 below is a
+different table of 43 commit-sized rows and is not this count.
 
 Absolute levelling is never an acceptance gate. Mounting orientation is the
 user's choice (upright, inverted, sideways or tilted) and is expressed by the
@@ -193,6 +193,15 @@ work and never waits on the `b` half.
 | V5-7 | altitude hold +-5 m; baro timeout degrades to zero climb | SIL |
 | V5-8 | flight mission and RTH completed | LOG |
 
+### V6
+
+| Item | Criterion | Evidence |
+|---|---|---|
+| V6-1 | mission action semantics (WP/LOITER/LAND) survive load and dispatch | UT, SIL |
+| V6-2 | descending leg holds the glide-slope height band | SIL |
+| V6-3 | touchdown cuts throttle within one control period, latched until disarm | SIL, HIL |
+| V6-4 | minimum airspeed (pitot or wind estimate) or ground-speed floor violation aborts the approach and climbs away | SIL |
+
 ### Optional peripherals
 
 Acceptance is conditional on the fitted hardware; it is not a development gate.
@@ -273,7 +282,7 @@ Absolute levelling is never required.
 
 ---
 
-## 3. Checkpoint traceability (39 rows)
+## 3. Checkpoint traceability (43 rows)
 
 Each row is a commit-sized unit and a dispatchable segment. The second column
 names the segment(s): one segment = one subagent session
@@ -327,6 +336,10 @@ existing checkpoint ids unchanged.
 | V5.6 | N6 | V5-7 |
 | V5.7 | T3 | V5-4, V5-5, V5-6, V5-7 (SIL) |
 | V5.8 | none (flight) | V5-8 |
+| V6.0 | N4 (extended), N5 | V6-1 |
+| V6.1 | N5, N6 | V6-2 |
+| V6.2 | O5, O3 | V6-3 |
+| V6.3 | O4, N6 | V6-4 |
 
 ---
 
@@ -353,6 +366,8 @@ existing checkpoint ids unchanged.
 | D14 | Transcendental functions from libfixmath (MIT), vendored | do not reimplement proven math; Q15/Q30 adapters are the only hand-written layer | yes |
 | D18 | Acceptance is split by platform: V1-6 applies to C6 only; S3 uses a float baseline | S3 has an FPU and C6 does not, so one numeric gate cannot cover both; keeping V1-6 on C6 preserves the fixed-point proof where it matters | yes |
 | D19 | The gyro FFT and dynamic notch run in fixed point on C6 (Q15 first, Q31 fallback) | C6 has no FPU; iNav's CMSIS-DSP float path is not portable, and V1-7 is a C6 acceptance item | yes |
+| D20 | Landing is staged after basic navigation: V6 owns action semantics, glide slope, flare and go-around | V5's mission model has no action field and its navigation output carries no pitch command or airspeed reference; mixing landing into V5 would invalidate the V5 acceptance that already passed | yes |
+| D21 | The go-around guard has a three-tier airspeed source: pitot, GPS/attitude wind estimate, ground-speed floor | The project already parses a pitot source and the HIL frame carries one; iNav's wind estimator needs only GPS but needs manoeuvring, which a straight approach does not provide | yes |
 
 ### 4.1 Provenance gate (blocking)
 

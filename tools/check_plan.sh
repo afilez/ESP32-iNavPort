@@ -24,9 +24,10 @@ sessions=$(grep -cE '^\| [A-Z][0-9] \| .* \| (1|2 \(a/b\)|3 \(a/b/c\)) \|$' "$CO
     || gap COUNT components "$comps documents but $sessions README index rows"
 
 # §3 commit-sized rows only. The §2 acceptance matrix has a different count
-# (52 after the V1-1/V1-2/V4-4/V4-6 splits) and is checked by tools/progress.sh.
+# (59 after the V1-1/V1-2/V4-4/V4-6 splits and the V6 landing items) and is
+# checked by tools/progress.sh.
 checkpoints=$(grep -c '^| V[0-9]\.[0-9]' "$DOCS/03-interface-and-acceptance.md")
-[ "$checkpoints" -eq 39 ] || gap COUNT checkpoints "expected 39, found $checkpoints"
+[ "$checkpoints" -eq 43 ] || gap COUNT checkpoints "expected 43, found $checkpoints"
 
 for f in "$COMP"/*.md; do
     base=$(basename "$f")

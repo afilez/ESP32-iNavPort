@@ -210,7 +210,7 @@ assembled into the layer above.
 | L2 | Composites | M2, M3, S1, S2, S3, C2, O3 (MANUAL), O4, N2, P2, P3 | composite tests + bridge regression |
 | L3 | Services | M4, S4, C3, C4, O5 | service acceptance + HIL |
 | L4 | Application | P1, N5, N6, P4, T3, T4 | Configurator + SIL mission |
-| L5 | Final assembly | `FC_GY87` integration, bridge regression, HIL, flight | V0-V5 acceptance |
+| L5 | Final assembly | `FC_GY87` integration, bridge regression, HIL, flight | V0-V6 acceptance |
 
 Rules:
 
@@ -300,7 +300,7 @@ session. Dispatch procedure and prompt template:
 | Component assembly | all segments of one component | component test binary | component tests pass |
 | Layer assembly | accepted components + lower-layer stubs | linked test binary | assembly tests pass |
 | Layer acceptance | layer evidence | layer record | §5 gate |
-| Final assembly | all accepted layers | `FC_GY87` image | V0-V5 acceptance |
+| Final assembly | all accepted layers | `FC_GY87` image | V0-V6 acceptance |
 
 Submission rules:
 
@@ -360,7 +360,7 @@ L2-L4 generation may overlap L1-L3 acceptance when their headers are frozen.
 | L2 | composite tests pass; MANUAL bridge regression green |
 | L3 | service tests pass; 500 Hz attitude; calibration residuals; control step |
 | L4 | Configurator parses; SIL mission and RTH pass |
-| L5 | V0-V5 acceptance lists complete with captured evidence; flight test |
+| L5 | V0-V6 acceptance lists complete with captured evidence; flight test |
 
 ---
 
@@ -393,6 +393,7 @@ can be finished before its milestone and held behind the frozen interface.
 | V3 | C3, C4 |
 | V4 | O1-O5 |
 | V5 | N1-N6, P4 |
+| V6 | N4, N5, N6, O3, O4, O5 extended at kickoff; no new component id until then |
 
 This table is the bridge between the parallel plan and the milestone
 acceptance lists.

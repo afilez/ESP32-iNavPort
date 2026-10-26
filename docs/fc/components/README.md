@@ -151,7 +151,7 @@ component may call libfixmath directly.
 | 3 | M2, M3, M5, S1, S2, S3, C2, O3, O4, N2 | L2: composite tests and bridge regression |
 | 4 | M4, S4, C3, C4, O5 | L3: service acceptance and HIL |
 | 5 | P1, N5, N6, P4 | L4: Configurator and SIL |
-| 6 | integration | L5: V0-V5 acceptance |
+| 6 | integration | L5: V0-V6 acceptance |
 
 P2 and P3 are integration shims over existing code; they are accepted with
 their adjacent batch (P2 in batch 2, P3 in batch 3).

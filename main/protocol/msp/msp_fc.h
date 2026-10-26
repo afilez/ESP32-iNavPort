@@ -60,6 +60,8 @@ bool mspFcHandle(const mspPacket_t *request, uint8_t *reply, int replySize,
 #define MSP_FC_RAW_GPS             106  /* iNav msp_protocol.h:243 */
 #define MSP_FC_COMP_GPS            107  /* iNav msp_protocol.h:244 */
 #define MSP_FC_ALTITUDE            109  /* iNav msp_protocol.h:246 */
+#define MSP_FC_ACTIVEBOXES         113  /* iNav msp_protocol.h:249 */
+#define MSP_FC_SENSOR_STATUS       151  /* iNav msp_protocol.h:297 */
 
 /*
  * MultiWii legacy battery ids.  iNav 6.0 REMOVED both: msp_protocol.h defines
@@ -72,6 +74,7 @@ bool mspFcHandle(const mspPacket_t *request, uint8_t *reply, int replySize,
 #define MSP_FC_SET_BATTERY_CONFIG   33
 
 #define MSP2_INAV_ANALOG            0x2002  /* iNav msp_protocol_v2_inav.h:23 */
+#define MSP2_INAV_STATUS            0x2000  /* iNav msp_protocol_v2_inav.h:21 */
 #define MSP2_INAV_MISC              0x2003  /* iNav msp_protocol_v2_inav.h:24 */
 #define MSP2_INAV_SET_MISC          0x2004  /* iNav msp_protocol_v2_inav.h:25 */
 #define MSP2_INAV_BATTERY_CONFIG    0x2005  /* iNav msp_protocol_v2_inav.h:26 */
@@ -99,6 +102,26 @@ uint16_t mspFcCommandIdAt(uint16_t index);
 #define MSP_FC_FLAG_ANGLE   0x00000002u
 #define MSP_FC_FLAG_NAV_RTH 0x00004000u
 
+/* iNav armingFlags bits (iNav/6.0/src/main/fc/runtime_config.h:22-32). */
+#define MSP_FC_ARMING_FLAG_ARMED                 0x00000004u
+#define MSP_FC_ARMING_DISABLED_BOXFAILSAFE       0x00010000u
+#define MSP_FC_ARMING_DISABLED_BOXKILLSWITCH     0x00020000u
+
+/*
+ * Per-sensor health as MSP_SENSOR_STATUS reports it. 0 = absent, 1 = healthy,
+ * 2 = error (ACKed with an unknown id, or detected but init failed). The
+ * Configurator treats every value other than 0 and 1 as an error icon
+ * (js/serial_backend.js sensor_status_update_icon).
+ */
+typedef struct {
+    uint8_t gyro;
+    uint8_t acc;
+    uint8_t mag;
+    uint8_t baro;
+    bool imuHealthy;     /* accgyro part probed, initialised and usable */
+    bool wrongIdPresent; /* any probed part ACKed but no driver claimed it */
+} mspFcSensorHealth_t;
+
 typedef struct {
     uint16_t vbatDeciVolt;  /* 0.1 V */
     uint16_t mahDrawn;      /* mAh */
@@ -125,6 +148,27 @@ uint8_t mspFcSnapshotServo(uint16_t *pulseUs);
 
 /* MSP_STATUS source. Returns the legacy flightModeFlags word. */
 uint32_t mspFcSnapshotStatusFlags(void);
+
+/* MSP_SENSOR_STATUS (151) source. False means every sensor is reported as
+ * absent and the hardware-healthy byte as 0. The strong implementation maps
+ * main/sensors/sensor_bus.c probe results onto the 0/1/2 codes above. */
+bool mspFcSnapshotSensorHealth(mspFcSensorHealth_t *out);
+
+/* MSP2_INAV_STATUS (0x2000) cycle time, microseconds. The strong
+ * implementation returns the main loop period, falling back to the sensor
+ * task period; 0 means no scheduler is linked. */
+uint16_t mspFcSnapshotCycleTimeUs(void);
+
+/* MSP_ACTIVEBOXES (113) and the MSP2_INAV_STATUS box bitmap. Bit i is the
+ * box at index i of the MSP_BOXIDS reply (iNav packBoxModeFlags,
+ * iNav/6.0/src/main/fc/fc_msp_box.c:371-444). This firmware replies BOXIDS in
+ * boxId_e order, so the internal rcModesGetBoxMask() is already in that
+ * order. */
+uint32_t mspFcSnapshotActiveBoxes(void);
+
+/* MSP2_INAV_STATUS armingFlags. The strong implementation reports ARMED plus
+ * the box-driven arming block reasons; 0 means disarmed with no block. */
+uint32_t mspFcSnapshotArmingFlags(void);
 
 /* MSP_ANALOG source. False means every field is reported as zero. */
 bool mspFcSnapshotAnalog(mspFcAnalog_t *out);

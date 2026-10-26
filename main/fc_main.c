@@ -39,6 +39,7 @@
 #include "rx/rx.h"
 #include "sched/scheduler.h"
 #include "sensors/calibration.h"
+#include "sensors/driver_registry.h"
 #include "sensors/sensor_bus.h"
 #include "target_config.h"
 #include "telemetry/crsf_telem.h"
@@ -228,6 +229,120 @@ uint8_t mspFcSnapshotServo(uint16_t *pulseUs)
 uint32_t mspFcSnapshotStatusFlags(void)
 {
     return rcModesGetBoxMask();
+}
+
+/*
+ * Sensor-bus probe results are the only per-part health source here. iNav's
+ * hardwareSensorStatus_e is 0 none, 1 ok, 2 unavailable, 3 unhealthy
+ * (sensors/diagnostics.h); the Configurator treats every non-zero/non-one
+ * value as an error, so the mapping below collapses unavailable and unhealthy
+ * into 2 while keeping 0 for "no ACK at all".
+ */
+static uint8_t mspFcProbeStatusCode(sensorClass_t sensorClass)
+{
+    sensorProbeStatus_t probe;
+
+    if (!sensorBusProbeStatus(sensorClass, &probe, NULL, NULL, NULL, NULL)) {
+        return 0;
+    }
+    switch (probe) {
+    case SENSOR_PROBE_OK:
+        return 1;
+    case SENSOR_PROBE_WRONG_ID:
+    case SENSOR_PROBE_INIT_FAILED:
+        return 2;
+    case SENSOR_PROBE_ABSENT:
+    default:
+        return 0;
+    }
+}
+
+static bool mspFcAnyWrongId(void)
+{
+    for (int sensorClass = 0; sensorClass < (int)SENSOR_CLASS_COUNT;
+         sensorClass++) {
+        sensorProbeStatus_t probe;
+
+        if (sensorBusProbeStatus((sensorClass_t)sensorClass, &probe, NULL, NULL,
+                                 NULL, NULL) &&
+            probe == SENSOR_PROBE_WRONG_ID) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool mspFcSnapshotSensorHealth(mspFcSensorHealth_t *out)
+{
+    if (out == NULL) {
+        return false;
+    }
+    out->gyro = mspFcProbeStatusCode(SENSOR_CLASS_ACCGYRO);
+    /* The parts on this bus read accel and gyro in one burst. */
+    out->acc = out->gyro;
+    out->mag = mspFcProbeStatusCode(SENSOR_CLASS_COMPASS);
+    out->baro = mspFcProbeStatusCode(SENSOR_CLASS_BARO);
+    out->imuHealthy = out->gyro == 1;
+    out->wrongIdPresent = mspFcAnyWrongId();
+    return true;
+}
+
+static bool mspFcTaskIntervalUs(const char *name, uint16_t *outUs)
+{
+    uint32_t count = schedulerTaskCount();
+
+    for (uint32_t i = 0; i < count; i++) {
+        schedulerTaskInfo_t info;
+        uint32_t us;
+
+        if (!schedulerGetTaskInfo(i, &info) || info.name == NULL ||
+            strcmp(info.name, name) != 0) {
+            continue;
+        }
+        us = info.lastIntervalUs;
+        if (us == 0 && info.hz > 0) {
+            us = 1000000u / info.hz;
+        }
+        *outUs = us > UINT16_MAX ? UINT16_MAX : (uint16_t)us;
+        return true;
+    }
+    return false;
+}
+
+uint16_t mspFcSnapshotCycleTimeUs(void)
+{
+    uint16_t us = 0;
+
+    if (mspFcTaskIntervalUs("control+console", &us)) {
+        return us;
+    }
+    if (mspFcTaskIntervalUs("sensor-bus+attitude", &us)) {
+        return us;
+    }
+    return 0;
+}
+
+uint32_t mspFcSnapshotActiveBoxes(void)
+{
+    /* MSP_BOXIDS replies in boxId_e order, so this is already the client's
+     * bit order; see the note in msp_fc.c writeActiveBoxes(). */
+    return rcModesGetBoxMask();
+}
+
+uint32_t mspFcSnapshotArmingFlags(void)
+{
+    uint32_t flags = 0;
+
+    if (rcOutputIsArmed()) {
+        flags |= MSP_FC_ARMING_FLAG_ARMED;
+    }
+    if (IS_RC_MODE_ACTIVE(BOXFAILSAFE)) {
+        flags |= MSP_FC_ARMING_DISABLED_BOXFAILSAFE;
+    }
+    if (IS_RC_MODE_ACTIVE(BOXKILLSWITCH)) {
+        flags |= MSP_FC_ARMING_DISABLED_BOXKILLSWITCH;
+    }
+    return flags;
 }
 
 bool mspFcSaveConfig(void)

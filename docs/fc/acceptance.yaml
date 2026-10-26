@@ -1,13 +1,13 @@
 # Acceptance ledger for docs/fc/03-interface-and-acceptance.md §2.
 #
-# Source counts (from that document, counted mechanically on 2026-10-23):
-#   G-F1a 9, G-F1b 2, V0 6, V1 11, V2 5, V3 5, V4 9, V5 8 = 55 checkpoints.
-# The source document defines 55 acceptance rows: the original 48 items, with
+# Source counts (from that document, counted mechanically on 2026-10-27):
+#   G-F1a 9, G-F1b 2, V0 6, V1 11, V2 5, V3 5, V4 9, V5 8, V6 4 = 59 checkpoints.
+# The source document defines 59 acceptance rows: the original 48 items, with
 # V1-1, V1-2, V1-7, V4-4 and V4-6 each split into an algorithm half (`a`) and a
 # hardware half (`b`), plus V1-1c for the mounting-matrix check. A split adds
 # one row, it does not delete or relax a criterion.
-# §3 of the same document is a different table: 39 commit-sized checkpoint
-# rows (V0.0 ... V5.8, H6 intentionally has no row). 39 is not an acceptance
+# §3 of the same document is a different table: 43 commit-sized checkpoint
+# rows (V0.0 ... V6.3, H6 intentionally has no row). 43 is not an acceptance
 # count and is not compared with this list; tools/check_plan.sh checks it.
 #
 # Status values per evidence type: pass | fail | missing.
@@ -652,3 +652,39 @@ checkpoints:
     blocked: true
     reason: "no flight performed"
     evidence: [docs/fc/evidence/integration/manual-rc.md]
+  - id: V6-1
+    phase: V6
+    track: navigation
+    group: V6
+    criterion: "mission action semantics (WP/LOITER/LAND) survive load and dispatch; a LAND item is not flown as a fly-through waypoint"
+    required: [UT, SIL]
+    status: {UT: missing, SIL: missing}
+    blocked: false
+    applicable: true
+  - id: V6-2
+    phase: V6
+    track: navigation
+    group: V6
+    criterion: "descending leg holds the glide-slope height band"
+    required: [SIL]
+    status: {SIL: missing}
+    blocked: false
+    applicable: true
+  - id: V6-3
+    phase: V6
+    track: navigation
+    group: V6
+    criterion: "touchdown cuts throttle within one control period, latched until disarm"
+    required: [SIL, HIL]
+    status: {SIL: missing, HIL: missing}
+    blocked: false
+    applicable: true
+  - id: V6-4
+    phase: V6
+    track: navigation
+    group: V6
+    criterion: "minimum airspeed (pitot or wind estimate) or ground-speed floor violation aborts the approach and climbs away"
+    required: [SIL]
+    status: {SIL: missing}
+    blocked: false
+    applicable: true

@@ -26,7 +26,7 @@ except ImportError:
     print("progress: PyYAML is required (apt install python3-yaml)", file=sys.stderr)
     sys.exit(3)
 
-PHASES = ["F1", "V0", "V1", "V2", "V3", "V4", "V5"]
+PHASES = ["F1", "V0", "V1", "V2", "V3", "V4", "V5", "V6"]
 TRACKS = ["foundation", "manual", "attitude", "navigation", "config", "integration"]
 STATUSES = {"pass", "missing", "fail"}
 

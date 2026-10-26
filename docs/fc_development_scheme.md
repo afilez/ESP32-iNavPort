@@ -43,7 +43,7 @@ this repository, without a companion computer.
 | Outputs | 5 PWM channels for a conventional fixed wing |
 | Attitude | Fixed-point quaternion + Mahony-style complementary filter |
 | Control | Rate and angle PID, fixed-wing mixer |
-| Navigation | Waypoint navigation, RTH, barometric altitude hold |
+| Navigation | Waypoint navigation, RTH, barometric altitude hold (V5); autonomous GNSS approach and touchdown (V6) |
 | Ground station | iNav Configurator over MSP v1 |
 | Persistence | NVS parameter store |
 | Bridge capability | The FC target runs the existing MSP airspeed input, CRSF receiver, CRSF telemetry and PWM output paths; the IBUS master is not bound because UART1 is GNSS |
@@ -57,6 +57,7 @@ this repository, without a companion computer.
 | Multirotor | The mixer, failsafe and sensor set are fixed-wing specific. |
 | OSD, blackbox, MAVLink | Not required for the definition of done; each is a separate protocol surface. |
 | Full mission upload/management | V5 covers waypoint navigation and RTH only. |
+| Precision approach (ILS-like, differential GNSS) | V6 targets a GNSS waypoint approach with a fixed glide slope and a flare; it does not add ground-based or differential guidance. |
 | Optical flow, lidar, rangefinder | No sensor on the target airframe. |
 | ESC telemetry forwarding | The existing bridge feature remains as-is; the flight controller does not consume it. |
 | IBUS master on `FC_GY87` | iNav has no IBUS master either; it implements IBUS only as a receiver input (`src/main/rx/ibus.c`) and a telemetry provider. The sensor-chain polling in `main/protocol/ibus/ibus_master.c` is a project-specific extension. The code stays for the existing targets, but `FC_GY87` does not bind or initialise it. |
@@ -556,6 +557,7 @@ Implementation-level schemes, one per milestone:
 | V3 | `docs/fc/v3-calibration.md` |
 | V4 | `docs/fc/v4-control.md` |
 | V5 | `docs/fc/v5-navigation.md` |
+| V6 | section below; implementation document written at kickoff |
 
 The sections below are the program-level summary. The linked document is the
 implementation contract: interface signatures, units, work breakdown to file
@@ -1025,12 +1027,62 @@ parameter and the mission runs at fixed throttle.
 
 ---
 
+### V6 — Autonomous touchdown
+
+**Goal:** a GNSS waypoint approach ends on the ground. The last mission item
+carries landing semantics, so the aircraft descends along a glide slope, flares
+and cuts throttle instead of flying past the final waypoint.
+
+**Prerequisites:** V5 accepted (V5-1 through V5-7 at their achievable evidence
+levels); a T3 approach scenario replayed in SIL before any bench attempt.
+
+**Runnable increment:** a three-item mission (waypoint, descending leg, land)
+is loaded through the console, flown in SIL, and ends with the throttle cut at
+touchdown.
+
+**Checkpoints:**
+
+| ID | Increment | Verification | Can stop here |
+|---|---|---|---|
+| V6.0 | `waypoint_t` carries an action (`WP`, `LOITER`, `LAND`); mission load rejects unknown actions | host UT; SIL mission replay | yes |
+| V6.1 | Descending leg tracks a glide slope from leg-entry altitude to flare height | SIL trace: height error against distance | yes |
+| V6.2 | Flare and touchdown: throttle cut latched until disarm | SIL, HIL | yes |
+| V6.3 | Minimum-airspeed guard aborts the approach and commands go-around | SIL | yes |
+
+**Acceptance:**
+
+1. Action semantics survive mission load and dispatch; a `LAND` item is never
+   flown as a fly-through waypoint.
+2. Glide-slope tracking holds the height error inside the band fixed by the V6
+   implementation document over the whole descent leg.
+3. Throttle is cut within one control period of the touchdown criterion and
+   stays cut until disarm.
+4. A minimum-airspeed violation, or a ground-speed floor violation when no
+   airspeed estimate is valid, ends the approach and climbs away instead of
+   continuing to descend.
+
+**Test design:** the approach is replayed from a recorded descent in SIL with
+injected GNSS vertical noise and a barometer drift ramp; touchdown and
+go-around are exercised at the band edges, not only at the nominal case.
+
+**Risks / rollback:** GNSS vertical error and barometer drift disagree near the
+ground. If the two cannot be fused with a bounded error, the approach is
+disabled by parameter and the mission stops at the last waypoint. The
+go-around guard takes airspeed in this order: the pitot source already parsed
+by `msp_sensor.c`, which is also the field the HIL frame carries; the
+GPS-and-attitude wind estimate used by iNav's `wind_estimator.c`, which needs
+no pitot but needs manoeuvring excitation; and a ground-speed floor as the last
+resort. A straight approach provides little excitation, so the wind estimate is
+frozen at leg entry rather than tracked through the descent.
+
+---
+
 ## 7. Dependency graph
 
 ```
 V0 --+--> V1 --+--> V2 --> V3 --+
       |        |                |
-      |        +----------------+--> V4 --> V5
+      |        +----------------+--> V4 --> V5 --> V6
       |                             |
       +-----------------------------+
 ```
@@ -1042,6 +1094,9 @@ V0 --+--> V1 --+--> V2 --> V3 --+
 - V3 depends on V2 for persistence.
 - V4 depends on V1 (attitude), V2 (gains) and V3 (calibration quality).
 - V5 depends on V4 for control setpoints.
+- V6 depends on V5 for position, waypoint legs and altitude hold. It adds
+  airspeed as a required input for the go-around guard, which V5 deliberately
+  leaves out of the control loop.
 
 No milestone may start its *dependent* work before its predecessor's G1-G4
 gates pass. The V2/V1 CLI overlap above is the only exception, and it must not
@@ -1094,3 +1149,8 @@ These are explicitly deferred. None blocks V0 or V1.
   layer with `controlSetpoint_t` and `outputMode_t`. Bridge targets call it
   with `NULL` / `MANUAL`, so their behaviour is unchanged. This was chosen
   over a parallel output module to keep one ARM/failsafe state machine.
+- Phase split (decision B): V5 delivers basic waypoint navigation only.
+  Autonomous touchdown is V6, because it needs an action field on the mission
+  data model (`waypoint_t`), a glide-slope guidance law and an airspeed-referenced
+  go-around guard. None of those are V5 acceptance items, and V5-8 must not be
+  read as evidence of landing capability.

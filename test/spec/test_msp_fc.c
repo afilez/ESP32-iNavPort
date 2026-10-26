@@ -39,6 +39,11 @@ static bool s_hasFix;
 static gnssFix_t s_fix;
 static bool s_hasPosition;
 static position_t s_position;
+static bool s_sensorHealthValid;
+static mspFcSensorHealth_t s_sensorHealth;
+static uint16_t s_cycleTimeUs;
+static uint32_t s_activeBoxes;
+static uint32_t s_armingFlags;
 
 uint32_t platformMillis(void)
 {
@@ -158,6 +163,30 @@ bool mspFcSnapshotPidBank(pidBank_t *out)
     return true;
 }
 
+bool mspFcSnapshotSensorHealth(mspFcSensorHealth_t *out)
+{
+    if (!s_sensorHealthValid) {
+        return false;
+    }
+    *out = s_sensorHealth;
+    return true;
+}
+
+uint16_t mspFcSnapshotCycleTimeUs(void)
+{
+    return s_cycleTimeUs;
+}
+
+uint32_t mspFcSnapshotActiveBoxes(void)
+{
+    return s_activeBoxes;
+}
+
+uint32_t mspFcSnapshotArmingFlags(void)
+{
+    return s_armingFlags;
+}
+
 void setUp(void)
 {
     s_imuAvailable = false;
@@ -187,6 +216,11 @@ void setUp(void)
     memset(&s_fix, 0, sizeof(s_fix));
     s_hasPosition = false;
     memset(&s_position, 0, sizeof(s_position));
+    s_sensorHealthValid = false;
+    memset(&s_sensorHealth, 0, sizeof(s_sensorHealth));
+    s_cycleTimeUs = 0;
+    s_activeBoxes = 0;
+    s_armingFlags = 0;
     mspPacketReset();
     mspSensorInit();
     TEST_ASSERT_TRUE(paramInit());
@@ -2036,6 +2070,120 @@ static void test_configurator_connect_sequence_answers(void)
     }
 }
 
+static void test_sensor_status_payload(void)
+{
+    /* 1 + 8 bytes, iNav fc_msp.c:408-418. IMU ok, baro ok, mag absent, and a
+     * valid GNSS solution; rangefinder, airspeed status and optical flow have
+     * no source and stay 0. */
+    const uint8_t expected[] = {1, 1, 1, 0, 1, 1, 0, 0, 0};
+
+    s_sensorHealthValid = true;
+    s_sensorHealth.gyro = 1;
+    s_sensorHealth.acc = 1;
+    s_sensorHealth.mag = 0;
+    s_sensorHealth.baro = 1;
+    s_sensorHealth.imuHealthy = true;
+    s_sensorHealth.wrongIdPresent = false;
+    s_hasFix = true;
+    memset(&s_fix, 0, sizeof(s_fix));
+    s_fix.valid = true;
+
+    expectReply(MSP_FC_SENSOR_STATUS, expected, (int)sizeof(expected));
+}
+
+static void test_sensor_status_wrong_id_is_error(void)
+{
+    /* A part that ACKs with an unknown id reports 2 and clears hardware
+     * health even though the IMU itself is usable. */
+    const uint8_t expected[] = {0, 1, 1, 2, 1, 0, 0, 0, 0};
+
+    s_sensorHealthValid = true;
+    s_sensorHealth.gyro = 1;
+    s_sensorHealth.acc = 1;
+    s_sensorHealth.mag = 2;
+    s_sensorHealth.baro = 1;
+    s_sensorHealth.imuHealthy = true;
+    s_sensorHealth.wrongIdPresent = true;
+
+    expectReply(MSP_FC_SENSOR_STATUS, expected, (int)sizeof(expected));
+}
+
+static void test_sensor_status_absent_imu(void)
+{
+    const uint8_t expected[] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+
+    expectReply(MSP_FC_SENSOR_STATUS, expected, (int)sizeof(expected));
+}
+
+static void test_inav_status_payload(void)
+{
+    /* 2 + 2 + 2 + 2 + 1 + 4 + 4 + 1 = 18 bytes, iNav fc_msp.c:452-470. */
+    const uint8_t expected[] = {
+        0xA0, 0x0F,                         /* cycle time 4000 us */
+        0x00, 0x00,                         /* no I2C error counter */
+        0x0F, 0x00,                         /* acc, baro, mag, GPS */
+        0x00, 0x00,                         /* no CPU-load estimate */
+        0x11,                               /* battery profile 1, profile 1 */
+        0x04, 0x00, 0x00, 0x00,             /* ARMED */
+        0x05, 0x00, 0x00, 0x00,             /* ARM and HORIZON boxes */
+        0x01                                /* mixer profile 1 */
+    };
+
+    s_sensorHealthValid = true;
+    s_sensorHealth.gyro = 1;
+    s_sensorHealth.acc = 1;
+    s_sensorHealth.mag = 1;
+    s_sensorHealth.baro = 1;
+    s_sensorHealth.imuHealthy = true;
+    s_sensorHealth.wrongIdPresent = false;
+    s_hasFix = true;
+    memset(&s_fix, 0, sizeof(s_fix));
+    s_fix.valid = true;
+    s_cycleTimeUs = 4000;
+    s_activeBoxes = 0x05;
+    s_armingFlags = MSP_FC_ARMING_FLAG_ARMED;
+
+    expectReply(MSP2_INAV_STATUS, expected, (int)sizeof(expected));
+}
+
+static void test_activeboxes_payload(void)
+{
+    const uint8_t expected[] = {0x05, 0x00, 0x00, 0x00};
+
+    s_activeBoxes = 0x05;
+    expectReply(MSP_FC_ACTIVEBOXES, expected, (int)sizeof(expected));
+}
+
+static void test_activeboxes_follow_active_set(void)
+{
+    const uint8_t none[] = {0x00, 0x00, 0x00, 0x00};
+    const uint8_t navRth[] = {0x10, 0x00, 0x00, 0x00};
+
+    s_activeBoxes = 0;
+    expectReply(MSP_FC_ACTIVEBOXES, none, (int)sizeof(none));
+
+    /* NAV RTH is box index 4 in the MSP_BOXIDS reply. */
+    s_activeBoxes = 1u << 4;
+    expectReply(MSP_FC_ACTIVEBOXES, navRth, (int)sizeof(navRth));
+}
+
+static void test_periodic_status_poll_answers(void)
+{
+    /* iNav Configurator 8.0.1 js/periodicStatusUpdater.js polls these four
+     * every cycle. */
+    const uint16_t sequence[] = {
+        MSP_FC_SENSOR_STATUS,
+        MSP2_INAV_STATUS,
+        MSP_FC_ACTIVEBOXES,
+        MSP2_INAV_ANALOG,
+    };
+    const int lengths[] = {9, 18, 4, 24};
+
+    for (size_t i = 0; i < sizeof(sequence) / sizeof(sequence[0]); i++) {
+        TEST_ASSERT_EQUAL_INT(lengths[i], assertConnectReply(sequence[i]));
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -2049,6 +2197,13 @@ int main(void)
     RUN_TEST(test_set_name_rejects_overlong_payload);
     RUN_TEST(test_dataflash_summary_payload);
     RUN_TEST(test_configurator_connect_sequence_answers);
+    RUN_TEST(test_sensor_status_payload);
+    RUN_TEST(test_sensor_status_wrong_id_is_error);
+    RUN_TEST(test_sensor_status_absent_imu);
+    RUN_TEST(test_inav_status_payload);
+    RUN_TEST(test_activeboxes_payload);
+    RUN_TEST(test_activeboxes_follow_active_set);
+    RUN_TEST(test_periodic_status_poll_answers);
     RUN_TEST(test_status_with_imu);
     RUN_TEST(test_status_without_imu);
     RUN_TEST(test_status_flags);
