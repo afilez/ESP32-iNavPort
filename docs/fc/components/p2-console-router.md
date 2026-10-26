@@ -54,8 +54,8 @@ Non-responsibilities:
 | Line buffer data bytes | bytes | 0 | 63 | 1 byte | Appended only while `s_lineLen < 63`; at 63 the byte is ignored silently; the 64th byte of `s_line` is always NUL |
 | Accepted input byte | `uint8`, code | 32 | 126 | 1 | Bytes outside `32..126` are ignored, except `0x04` (Ctrl-D), `0x0C` (Ctrl-L), and `0x7F` (backspace) which have dedicated actions; `0x08` is ignored |
 | `consoleWrite` `len` | `int`, bytes | 0 | `INT_MAX` | 1 byte | `len <= 0` writes nothing and returns 0 |
-| Command table | entries | 0 | 64 | 1 entry | 64-entry capacity, 58 registered. `consoleRegisterCommand` returns false when full; no overwrite |
-| Command table entries used | entries | 0 | 58 | 1 entry | 48 permanent stubs plus 6 deferred names in P2a; P2b replaces the 6 handlers, total stays 58 |
+| Command table | entries | 0 | 72 | 1 entry | 72-entry capacity, 65 registered. `consoleRegisterCommand` returns false when full; no overwrite |
+| Command table entries used | entries | 0 | 65 | 1 entry | 43 permanent stubs plus 22 real handlers, of which 6 are the deferred names P2a stubs and P2b completes; total 65 |
 | CLI entry guard | ms | 100 | 100 | 1 ms | compare with unsigned subtraction; wraparound safe |
 | Prompt | bytes | 4 | 4 | 1 byte | fixed literal `\r\n# ` (`cli.c:601-605`); written directly, not buffered |
 | `get` / `set` name | bytes | 1 | 63 | 1 byte | names longer than 63 bytes cannot be entered |
@@ -127,8 +127,11 @@ exact text that `help` appends after the command name:
 <name><help suffix>\r\n
 ```
 
-Appendix B lists the exact suffix for all 58 commands. This matches the iNav
-`help` format at `cli.c:4402-4418`.
+Appendix B lists the exact suffix for all 65 commands of the full build; a few
+entries are compiled out under `CONSOLE_NO_SENSOR_TASKS`. `MAX_COMMANDS` (72) is a
+hard limit, not a hint: `consoleRegisterCommand()` returns false when the table is
+full and `consoleInit()` then fails. This matches the iNav `help` format at
+`cli.c:4402-4418`.
 
 ### 3.5 C1 parameter backend (P2b only)
 
@@ -577,6 +580,34 @@ Prompt rule:
 - Example error-line wire bytes:
   `### ERROR: Invalid name\r\n\r\n# `.
 
+### 5.10 `aux`
+
+Input grammar is unchanged (slot index plus five numeric arguments, or the
+operator form):
+
+```text
+aux <index 0..11> <permanentId> <auxChannel 0..11> <start> <end>
+aux operator [OR|AND]
+```
+
+The listing prints one line per slot, all 12 slots, then the operator line:
+
+```text
+aux <slot> <permanentId> <auxChannel> <rangeStartUs> <rangeEndUs> <state>
+aux operator OR|AND
+```
+
+- `<state>` is `active` when that slot's aux channel currently lies inside its
+  range and `idle` otherwise. The test is iNav's `isRangeActive`: the low end is
+  inclusive and the high end is exclusive (`startUs <= value < endUs`). A slot
+  with no box assigned or an unusable range is always `idle`.
+- `<slot>` and `<auxChannel>` are 0-based, `<permanentId>` is the box permanent
+  id (255 = none), and the range endpoints are printed in microseconds as
+  `900 + step * 25`.
+- The printed line is **read-only**. The trailing state token makes it seven
+  words wide, so it is not a valid `aux` command and must not be pasted back
+  into the CLI. To change a slot, type the five-argument input grammar above.
+
 ## 6. Resource budget
 
 | Item | Value | Notes |
@@ -586,11 +617,11 @@ Prompt rule:
 | Mode state | 1 B | `consoleMode_t` |
 | Line length | 1 B | `uint8_t s_lineLen` |
 | Last-byte timestamp | 4 B | `uint32_t s_lastByteMs` |
-| Command table | 64 entries max, 58 used | 3 pointers per entry = 12 B on 32-bit, 768 B total |
+| Command table | 72 entries max, 65 used | 3 pointers per entry = 12 B on 32-bit, 864 B total |
 | MSP state | existing | no new buffers |
 | Process stack read | 32 B | unchanged |
 | Dynamic allocation | 0 | forbidden |
-| Latency per byte | < 100 us | dispatch is O(58) pointer/string compare |
+| Latency per byte | < 100 us | dispatch is O(65) pointer/string compare |
 | Latency per `consoleProcess` | < 1 ms | at most 32 bytes; no blocking |
 | `dump`/`diff` | streaming | emit at most 4 parameter lines per `consoleProcess` call; no unbounded loop |
 
@@ -676,7 +707,7 @@ input:  <name>\r\n
 output: ### ERROR: unavailable\r\nP
 ```
 
-The sweep must cover all 48 permanent stub names, not a sample. P2a also
+The sweep must cover all 43 permanent stub names, not a sample. P2a also
 asserts that the six deferred names return the same stub response before P2b
 replaces them. The command table must contain each name exactly once.
 
@@ -721,16 +752,19 @@ One segment = one subagent session. Each segment must write its evidence record.
 Scope:
 
 - Rewrite `main/cli/console.c` / `console.h` for the state machine, 64-byte line
-  editor, prompt state, command table (64 entries), and `help`/`version`/
+  editor, prompt state, command table (72 entries), and `help`/`version`/
   `status`/`exit`.
-- Register all 58 actual iNav commands: 48 permanent stubs plus the six deferred
-  names with the temporary stub handler. P2b replaces those six handlers.
+- Register all 58 iNav-derived commands: 43 permanent stubs plus 15 with real
+  handlers, six of which (`get`, `set`, `dump`, `diff`, `defaults`, `save`) start
+  as temporary stubs in P2a. P2b replaces those six handlers.
 - Keep MSP routing unchanged.
 - Add the host tests T1-T8, T20-T29 and the stub sweep. The `help` golden is
   generated from the table.
 - Do not include C1 headers; no real parameter commands (the six deferred names
   are placeholders).
-- Do not register `board_name`, `board_align`, `boot`, `flash`, `mixer`.
+- Do not register `board_name`, `board_align`, `boot`, `flash`; these four are
+  absent from iNav 6.0 and from the command table. `mixer` is project-specific and
+  IS registered (`cmdMixer`); see Appendix B.
 
 Acceptance: `test_console` passes; no C1 dependency; MSP regression passes.
 
@@ -757,7 +791,7 @@ new strings are from §5 and the facts file.
 
 | Current old string / behaviour | Required new string / behaviour |
 |---|---|
-| `"help\r\nversion\r\nstatus\r\n#  enter CLI, exit  leave CLI\r\n"` hardcoded in `cmdHelp` | Remove the hardcoded list. `help` iterates the 58-entry table and prints `<name><help suffix>\r\n` (§5.1) |
+| `"help\r\nversion\r\nstatus\r\n#  enter CLI, exit  leave CLI\r\n"` hardcoded in `cmdHelp` | Remove the hardcoded list. `help` iterates the 65-entry table and prints `<name><help suffix>\r\n` (§5.1) |
 | `"SINV 0.1.0\r\n"` | `"# SINV/<P2_TARGET_NAME> 0.1.0 <P2_BUILD_DATE> / <P2_BUILD_TIME> (<P2_GIT_REV>)\r\n# GCC-<P2_COMPILER>\r\n"` (§5.2) |
 | `"console errors %lu\r\n"` | `status` writes the five-line iNav subset in §5.2; no `console errors` line |
 | `"\r\nCLI\r\n# "` on the `#` command | Entry is the byte `#` + 100 ms quiet; output `\r\nEntering CLI Mode, type 'exit' to return, or 'help'\r\n` then `\r\n# ` (§4.2) |
@@ -769,18 +803,23 @@ new strings are from §5 and the facts file.
 | `writeStr("# ")` after commands | `writeStr("\r\n# ")`; exactly one prompt per response (§3.3) |
 | `strcmp(argv[0], name)` | Case-insensitive full-name match; no aliases (§4.4) |
 | `#define LINE_MAX 96` | `#define LINE_MAX 64` and a 63-data-byte cap (§4.3) |
-| `#define MAX_COMMANDS 16` | `#define MAX_COMMANDS 64` (58 used) (§6) |
+| `#define MAX_COMMANDS 16` | `#define MAX_COMMANDS 72` (65 used) (§6) |
 | `char s_line[LINE_MAX + 1]` | `char s_line[64]` with `uint8_t s_lineLen` (§4.3) |
 | Backspace accepts `byte == 8 \|\| byte == 127` and no echo | Accept only `0x7F`; echo `"\010 \010"`; ignore `0x08` (§4.3) |
 | `if (strcmp(argv[0], "#") == 0)` enters CLI as a text line | No `#` text command. `#` is handled at byte level before line editing (§4.1) |
 | `s_mspMode` enters on any `$` and leaves only on complete frame | Keep `$M`/`$X` routing, but CLI mode disables MSP until exit (§4.6) |
-| `consoleInit` registers only `help`, `version`, `status` | Register all 58 actual iNav commands; 48 are stubs; absent names are not registered (Appendix A) |
+| `consoleInit` registers only `help`, `version`, `status` | Register all 65 commands: 58 iNav-derived plus 7 project-specific; 43 are `cmdStub` placeholders and 22 have real handlers; names in the "Absent in iNav 6.0" table are not registered, except `mixer` (Appendix A) |
 | `consoleRegisterCommand` help strings `"list commands"`, `"show version"`, `"show status"` | Store the iNav help suffix, e.g. `""` for `help`, `" - show version"` for `version`, `" - show status"` for `status` (§3.4) |
 
 ## Appendix A — Full command matrix
 
 Status values are exactly: `implemented now`, `stub: iNav-style error`,
 `deferred to C1`.
+
+Scope: this matrix covers the 58 iNav-derived commands; the other seven
+registered commands (`calib`, `i2cscan`, `mixer`, `mode`, `pitot`, `rx`,
+`sensors`) have no iNav counterpart and are documented in Appendix B, which is
+the authoritative list of all 65 registered commands.
 
 Convention: the Success and Error columns show the command's own output; append
 the prompt `P = "\r\n# "` unless the row says "no prompt". `—` means the stub
@@ -791,7 +830,7 @@ emits no success output. Error `E` is exactly
 |---|---|---|---|---|---|---|---|
 | `adjrange` | no table grammar (`NULL`) | — | `E` | none in V1 (adjustment model absent) | stub: iNav-style error | P2a | `cli.c:4276` |
 | `assert` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4278` |
-| `aux` | `<index> <permanent mode id> <aux channel> <range start> <range end>` | — | `E` | none in V1 (mode model absent) | stub: iNav-style error | P2a | `cli.c:4280`, `712-753` |
+| `aux` | `<index> <permanent mode id> <aux channel> <range start> <range end>` or `operator [OR\|AND]` | 12 lines `aux <slot> <permanentId> <auxChannel> <startUs> <endUs> <active\|idle>` then `aux operator OR\|AND` (§5.10) | `### ERROR: invalid aux argument, slot cleared\r\n` (§5.10) | `fc/rc_modes.h` activation table | implemented now | P2a | `cli.c:4280`, `712-753` |
 | `batch` | `start \| end` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4282` |
 | `beeper` | `list` or `<+\|->[name]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4285` |
 | `bind_rx` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4289` |
@@ -856,23 +895,27 @@ emits no success output. Error `E` is exactly
 | `board_align` | no match in `src/main`; no `CLI_COMMAND_DEF("board_align", ...)` | not registered; unknown-command error |
 | `boot` | only `bootlog` exists (`cli.c:4292`); no `boot` command | not registered; unknown-command error |
 | `flash` | only `flash_erase`/`flash_info`/`flash_read`/`flash_write`; no bare `flash` | not registered; unknown-command error |
-| `mixer` | only `mmix`/`smix`/`mixer_profile`; no bare `mixer` | not registered; unknown-command error |
+| `mixer` | only `mmix`/`smix`/`mixer_profile`; no bare `mixer` | registered anyway as a project-specific command (` - show per-channel mixer table`); see Appendix B |
 
 ## Appendix B — Exact help suffixes
 
-`help` output is `<command><suffix>\r\n` for each row in Appendix A. The suffix
-below is the exact C string registered with `consoleRegisterCommand`. It is
-built from the iNav `description` and `args` columns in the facts file.
+`help` output is `<command><suffix>\r\n` for every registered command, in
+registration order. The suffix below is the exact C string registered with
+`consoleRegisterCommand`. Rows marked `†` are compiled out when
+`CONSOLE_NO_SENSOR_TASKS` is defined. iNav-derived suffixes are built from the
+iNav `description` and `args` columns in the facts file; the project-specific
+commands carry their own strings.
 
 | Command | Exact `help` suffix |
 |---|---|
 | `adjrange` | `" - configure adjustment ranges"` |
 | `assert` | `" - "` |
-| `aux` | `" - configure modes"` |
+| `aux` | `" - configure modes\r\n\t[<index> <permanentId> <auxChannel> <start> <end>]\r\n\t[operator [OR\|AND]]"` |
 | `batch` | `" - start or end a batch of commands\r\n\tstart \| end"` |
 | `beeper` | `" - turn on/off beeper\r\n\tlist\r\n\t<+\|->[name]"` |
 | `bind_rx` | `" - initiate binding for RX SPI or SRXL2"` |
 | `bootlog` | `" - show boot events"` |
+| `calib` | `" - run sensor calibration\r\n\t[accel\|gyro\|abort\|status]"` |
 | `color` | `" - configure colors"` |
 | `mode_color` | `" - configure mode and special colors"` |
 | `cli_delay` | `" - CLI Delay\r\n\tDelay in ms"` |
@@ -892,11 +935,14 @@ built from the iNav `description` and `args` columns in the facts file.
 | `get` | `" - get variable value\r\n\t[name]"` |
 | `gpspassthrough` | `" - passthrough gps to serial"` |
 | `help` | `""` |
+| `i2cscan` † | `" - scan the I2C bus for devices"` |
 | `led` | `" - configure leds"` |
 | `ledpinpwm` | `" - start/stop PWM on LED pin, 0..100 duty ratio\r\n\t[<value>]\r\n"` |
 | `map` | `" - configure rc channel order\r\n\t[<map>]"` |
 | `memory` | `" - view memory usage"` |
+| `mixer` | `" - show per-channel mixer table"` |
 | `mmix` | `" - custom motor mixer"` |
+| `mode` | `" - show output mode, validity, arm and active modes"` |
 | `motor` | `" - get/set motor\r\n\t<index> [<value>]"` |
 | `msc` | `" - switch into msc mode"` |
 | `play_sound` | `"\r\n\t[<index>]\r\n"` |
@@ -904,21 +950,24 @@ built from the iNav `description` and `args` columns in the facts file.
 | `battery_profile` | `" - change battery profile\r\n\t[<index>]"` |
 | `mixer_profile` | `" - change mixer profile\r\n\t[<index>]"` |
 | `resource` | `" - view currently used resources"` |
+| `rx` † | `" - show receiver provider, link state and channels"` |
 | `rxrange` | `" - configure rx channel ranges"` |
 | `safehome` | `" - safe home list"` |
 | `save` | `" - save and reboot"` |
+| `sensors` † | `" - show sensor status"` |
 | `serial` | `" - configure serial ports"` |
 | `serialpassthrough` | `" - passthrough serial data to port\r\n\t<id> [baud] [mode] : passthrough to serial"` |
 | `servo` | `" - configure servos"` |
 | `logic` | `" - configure logic conditions\r\n\t<rule> <enabled> <activatorId> <operation> <operand A type> <operand A value> <operand B type> <operand B value> <flags>\r\n\treset\r\n"` |
 | `gvar` | `" - configure global variables\r\n\t<gvar> <default> <min> <max>\r\n\treset\r\n"` |
-| `pid` | `" - configurable PID controllers\r\n\t<#> <enabled> <setpoint type> <setpoint value> <measurement type> <measurement value> <P gain> <I gain> <D gain> <FF gain>\r\n\treset\r\n"` |
+| `pid` | `" - show PID controller gains\r\n\t[roll\|pitch\|yaw]"` |
+| `pitot` † | `" - show MSP pitot pressure, temperature, age and counters"` |
 | `osd_custom_elements` | `" - configurable OSD custom elements\r\n\t<#> <part0 type> <part0 value> <part1 type> <part1 value> <part2 type> <part2 value> <visibility type> <visibility value> <text>\r\n"` |
 | `set` | `" - change setting\r\n\t[<name>=<value>]"` |
 | `smix` | `" - servo mixer\r\n\t<rule> <servo> <source> <rate> <speed> <conditionId>\r\n\treset\r\n"` |
 | `sd_info` | `" - sdcard info"` |
 | `status` | `" - show status"` |
-| `tasks` | `" - show task stats"` |
+| `tasks` † | `" - show task stats"` |
 | `temp_sensor` | `" - change temp sensor settings"` |
 | `version` | `" - show version"` |
 | `wp` | `" - waypoint list"` |

@@ -5,9 +5,11 @@
 #include "fc_console_stub.h"
 #include "fc/rc_modes.h"
 #include "msp_protocol.h"
+#include "msp_sensor.h"
 #include "protocol/ibus/ibus_slave.h"
 #include "rx/rx.h"
 #include "calibration.h"
+#include "mixer.h"
 #include "mock_i2c.h"
 #include "nav/waypoint.h"
 #include "param.h"
@@ -98,6 +100,26 @@ uint16_t rxGetChannelValue(uint8_t channel)
     return s_rxChannels.us[channel];
 }
 
+/*
+ * This target does not link the PWM output layer; the console only reads the
+ * last commanded pulses.  The definition here is the test-side seam.
+ */
+static uint16_t s_pwmPulses[MIXER_MAX_CHANNELS];
+
+uint8_t pwmOutputGetPulses(uint16_t *out, uint8_t maxChannels)
+{
+    uint8_t count = 0;
+
+    if (out == NULL) {
+        return 0;
+    }
+    while (count < MIXER_MAX_CHANNELS && count < maxChannels) {
+        out[count] = s_pwmPulses[count];
+        count++;
+    }
+    return count;
+}
+
 
 /*
  * `wp` asks N4 for the waypoint count. This target deliberately does not link
@@ -168,6 +190,7 @@ static const struct {
       " - start/stop PWM on LED pin, 0..100 duty ratio\r\n\t[<value>]\r\n" },
     { "map", " - configure rc channel order\r\n\t[<map>]" },
     { "memory", " - view memory usage" },
+    { "mixer", " - show per-channel mixer table" },
     { "mmix", " - custom motor mixer" },
     { "mode", " - show output mode, validity, arm and active modes" },
     { "motor", " - get/set motor\r\n\t<index> [<value>]" },
@@ -197,6 +220,8 @@ static const struct {
       "<gvar> <default> <min> <max>\r\n\treset\r\n" },
     { "pid",
       " - show PID controller gains\r\n\t[roll|pitch|yaw]" },
+    { "pitot",
+      " - show MSP pitot pressure, temperature, age and counters" },
     { "osd_custom_elements",
       " - configurable OSD custom elements\r\n\t"
       "<#> <part0 type> <part0 value> <part1 type> <part1 value> "
@@ -798,22 +823,28 @@ static void slowConsoleTask(void *arg)
     fcConsoleStubAdvanceMicros(11000U);
 }
 
-static void expectedAppendSensorRow(const char *device, const char *present,
+static void expectedAppendSensorRow(const char *device, const char *part,
+                                    const char *addr, const char *id,
+                                    const char *status, const char *present,
                                     unsigned long errors, const char *age,
                                     const char *data)
 {
-    char line[96];
+    char line[128];
 
-    snprintf(line, sizeof(line), "%-7s %-7s %6lu %7s  %s\r\n", device,
-             present, errors, age, data);
+    snprintf(line, sizeof(line),
+             "%-7s %-10s %-5s %-5s %-11s %-7s %6lu %7s  %s\r\n", device,
+             part, addr, id, status, present, errors, age, data);
     expectedAppend(line);
 }
 
 static void expectedAppendAbsentSensors(void)
 {
-    expectedAppendSensorRow("IMU", "no", 0UL, "-", "absent");
-    expectedAppendSensorRow("baro", "no", 0UL, "-", "absent");
-    expectedAppendSensorRow("mag", "no", 0UL, "-", "absent");
+    expectedAppendSensorRow("IMU", "unknown", "-", "-", "absent", "no", 0UL,
+                            "-", "absent");
+    expectedAppendSensorRow("baro", "unknown", "-", "-", "absent", "no", 0UL,
+                            "-", "absent");
+    expectedAppendSensorRow("mag", "unknown", "-", "-", "absent", "no", 0UL,
+                            "-", "absent");
 }
 
 static void expectedAppendImuSamples(unsigned long samples)
@@ -843,7 +874,7 @@ static void test_sensors_absent_devices(void)
 
     expectedReset();
     expectedAppend("sensors\r\n");
-    expectedAppend("Device  Present  Errors  Age(ms)  Data\r\n");
+    expectedAppend("Device  Part       Addr  Id    Status      Present Errors Age(ms)  Data\r\n");
     expectedAppendAbsentSensors();
     expectedAppendImuSamples(0UL);
     expectedAppendImuSoak(0UL, "no");
@@ -868,11 +899,13 @@ static void test_sensors_present_imu_reports_values_and_age(void)
 
     expectedReset();
     expectedAppend("sensors\r\n");
-    expectedAppend("Device  Present  Errors  Age(ms)  Data\r\n");
-    expectedAppendSensorRow("IMU", "yes", 0UL, "100",
-                            "accel 100 -200 300 gyro 1 2 3");
-    expectedAppendSensorRow("baro", "no", 0UL, "-", "absent");
-    expectedAppendSensorRow("mag", "no", 0UL, "-", "absent");
+    expectedAppend("Device  Part       Addr  Id    Status      Present Errors Age(ms)  Data\r\n");
+    expectedAppendSensorRow("IMU", "MPU6050", "0x68", "0x68", "ok", "yes",
+                            0UL, "100", "accel 100 -200 300 gyro 1 2 3");
+    expectedAppendSensorRow("baro", "unknown", "-", "-", "absent", "no", 0UL,
+                            "-", "absent");
+    expectedAppendSensorRow("mag", "unknown", "-", "-", "absent", "no", 0UL,
+                            "-", "absent");
     expectedAppendImuSamples(1UL);
     expectedAppendImuSoak(0UL, "no");
     expectedAppend(s_prompt);
@@ -900,11 +933,13 @@ static void test_sensors_present_baro_reports_pressure_and_temperature(void)
 
     expectedReset();
     expectedAppend("sensors\r\n");
-    expectedAppend("Device  Present  Errors  Age(ms)  Data\r\n");
-    expectedAppendSensorRow("IMU", "no", 0UL, "-", "absent");
-    expectedAppendSensorRow("baro", "yes", 0UL, "100",
-                            "pressure 69964 Pa temp 1500 cC");
-    expectedAppendSensorRow("mag", "no", 0UL, "-", "absent");
+    expectedAppend("Device  Part       Addr  Id    Status      Present Errors Age(ms)  Data\r\n");
+    expectedAppendSensorRow("IMU", "unknown", "-", "-", "absent", "no", 0UL,
+                            "-", "absent");
+    expectedAppendSensorRow("baro", "BMP180", "0x77", "0x55", "ok", "yes",
+                            0UL, "100", "pressure 69964 Pa temp 1500 cC");
+    expectedAppendSensorRow("mag", "unknown", "-", "-", "absent", "no", 0UL,
+                            "-", "absent");
     expectedAppendImuSamples(0UL);
     expectedAppendImuSoak(0UL, "no");
     expectedAppend(s_prompt);
@@ -927,10 +962,13 @@ static void test_sensors_present_mag_reports_axes(void)
 
     expectedReset();
     expectedAppend("sensors\r\n");
-    expectedAppend("Device  Present  Errors  Age(ms)  Data\r\n");
-    expectedAppendSensorRow("IMU", "no", 0UL, "-", "absent");
-    expectedAppendSensorRow("baro", "no", 0UL, "-", "absent");
-    expectedAppendSensorRow("mag", "yes", 0UL, "100", "mag 16384 -16384 8192");
+    expectedAppend("Device  Part       Addr  Id    Status      Present Errors Age(ms)  Data\r\n");
+    expectedAppendSensorRow("IMU", "unknown", "-", "-", "absent", "no", 0UL,
+                            "-", "absent");
+    expectedAppendSensorRow("baro", "unknown", "-", "-", "absent", "no", 0UL,
+                            "-", "absent");
+    expectedAppendSensorRow("mag", "QMC5883L", "0x0D", "0xFF", "ok", "yes",
+                            0UL, "100", "mag 16384 -16384 8192");
     expectedAppendImuSamples(0UL);
     expectedAppendImuSoak(0UL, "no");
     expectedAppend(s_prompt);
@@ -957,10 +995,13 @@ static void test_sensors_hides_stale_values_after_device_loss(void)
 
     expectedReset();
     expectedAppend("sensors\r\n");
-    expectedAppend("Device  Present  Errors  Age(ms)  Data\r\n");
-    expectedAppendSensorRow("IMU", "no", 1UL, "-", "absent");
-    expectedAppendSensorRow("baro", "no", 0UL, "-", "absent");
-    expectedAppendSensorRow("mag", "no", 0UL, "-", "absent");
+    expectedAppend("Device  Part       Addr  Id    Status      Present Errors Age(ms)  Data\r\n");
+    expectedAppendSensorRow("IMU", "MPU6050", "0x68", "0x68", "ok", "no", 1UL,
+                            "-", "not usable");
+    expectedAppendSensorRow("baro", "unknown", "-", "-", "absent", "no", 0UL,
+                            "-", "absent");
+    expectedAppendSensorRow("mag", "unknown", "-", "-", "absent", "no", 0UL,
+                            "-", "absent");
     expectedAppendImuSamples(1UL);
     expectedAppendImuSoak(0UL, "no");
     expectedAppend(s_prompt);
@@ -986,11 +1027,13 @@ static void test_sensors_reports_imu_sample_count(void)
 
     expectedReset();
     expectedAppend("sensors\r\n");
-    expectedAppend("Device  Present  Errors  Age(ms)  Data\r\n");
-    expectedAppendSensorRow("IMU", "yes", 0UL, "100",
-                            "accel 100 -200 300 gyro 1 2 3");
-    expectedAppendSensorRow("baro", "no", 0UL, "-", "absent");
-    expectedAppendSensorRow("mag", "no", 0UL, "-", "absent");
+    expectedAppend("Device  Part       Addr  Id    Status      Present Errors Age(ms)  Data\r\n");
+    expectedAppendSensorRow("IMU", "MPU6050", "0x68", "0x68", "ok", "yes",
+                            0UL, "100", "accel 100 -200 300 gyro 1 2 3");
+    expectedAppendSensorRow("baro", "unknown", "-", "-", "absent", "no", 0UL,
+                            "-", "absent");
+    expectedAppendSensorRow("mag", "unknown", "-", "-", "absent", "no", 0UL,
+                            "-", "absent");
     expectedAppendImuSamples(3UL);
     expectedAppendImuSoak(0UL, "no");
     expectedAppend(s_prompt);
@@ -1019,11 +1062,13 @@ static void test_sensors_reports_imu_soak_metrics(void)
 
     expectedReset();
     expectedAppend("sensors\r\n");
-    expectedAppend("Device  Present  Errors  Age(ms)  Data\r\n");
-    expectedAppendSensorRow("IMU", "yes", 0UL, "100",
-                            "accel 100 -200 300 gyro 1 2 3");
-    expectedAppendSensorRow("baro", "no", 0UL, "-", "absent");
-    expectedAppendSensorRow("mag", "no", 0UL, "-", "absent");
+    expectedAppend("Device  Part       Addr  Id    Status      Present Errors Age(ms)  Data\r\n");
+    expectedAppendSensorRow("IMU", "MPU6050", "0x68", "0x68", "ok", "yes",
+                            0UL, "100", "accel 100 -200 300 gyro 1 2 3");
+    expectedAppendSensorRow("baro", "unknown", "-", "-", "absent", "no", 0UL,
+                            "-", "absent");
+    expectedAppendSensorRow("mag", "unknown", "-", "-", "absent", "no", 0UL,
+                            "-", "absent");
     expectedAppendImuSamples(10UL);
     expectedAppendImuSoak(10000UL, "yes");
     expectedAppend(s_prompt);
@@ -1138,13 +1183,14 @@ static void test_aux_lists_twelve_conditions(void)
 
     expectedReset();
     expectedAppend("aux\r\n");
-    expectedAppend("aux 0 0 0 1500 2100\r\n");
+    expectedAppend("aux 0 0 0 1500 2100 idle\r\n");
     for (int i = 1; i < 12; i++) {
-        char line[32];
+        char line[48];
 
-        snprintf(line, sizeof(line), "aux %d 255 0 900 900\r\n", i);
+        snprintf(line, sizeof(line), "aux %d 255 0 900 900 idle\r\n", i);
         expectedAppend(line);
     }
+    expectedAppend("aux operator OR\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -1163,13 +1209,14 @@ static void test_aux_writes_condition(void)
 
     expectedReset();
     expectedAppend("aux\r\n");
-    expectedAppend("aux 0 12 1 1000 1200\r\n");
+    expectedAppend("aux 0 12 1 1000 1200 idle\r\n");
     for (int i = 1; i < 12; i++) {
-        char line[32];
+        char line[48];
 
-        snprintf(line, sizeof(line), "aux %d 255 0 900 900\r\n", i);
+        snprintf(line, sizeof(line), "aux %d 255 0 900 900 idle\r\n", i);
         expectedAppend(line);
     }
+    expectedAppend("aux operator OR\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -1193,13 +1240,14 @@ static void test_aux_invalid_argument_clears_slot(void)
     processAll();
     expectedReset();
     expectedAppend("aux\r\n");
-    expectedAppend("aux 0 255 0 900 900\r\n");
+    expectedAppend("aux 0 255 0 900 900 idle\r\n");
     for (int i = 1; i < 12; i++) {
-        char line[32];
+        char line[48];
 
-        snprintf(line, sizeof(line), "aux %d 255 0 900 900\r\n", i);
+        snprintf(line, sizeof(line), "aux %d 255 0 900 900 idle\r\n", i);
         expectedAppend(line);
     }
+    expectedAppend("aux operator OR\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -1228,6 +1276,182 @@ static void test_aux_operator_get_and_set(void)
     expectedReset();
     expectedAppend("aux operator\r\n");
     expectedAppend("aux operator AND\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+#define TEST_Q16_US(us) ((q16_t)((us) * 65536L))
+
+static void test_mixer_lists_nine_channels(void)
+{
+    mixerRule_t table[MIXER_MAX_CHANNELS];
+
+    memset(table, 0, sizeof(table));
+    for (int i = 0; i < (int)MIXER_MAX_CHANNELS; i++) {
+        table[i].src = MIXER_SRC_NONE;
+        table[i].neutral = 1500;
+        s_pwmPulses[i] = 1500;
+    }
+    table[0].src = MIXER_SRC_ROLL;
+    table[0].rate = TEST_Q16_US(500);
+    table[0].neutral = 1500;
+    table[1].src = MIXER_SRC_PITCH;
+    table[1].rate = TEST_Q16_US(500);
+    table[1].neutral = 1500;
+    table[2].src = MIXER_SRC_THROTTLE;
+    table[2].rate = TEST_Q16_US(1000);
+    table[2].neutral = 1000;
+    table[3].src = MIXER_SRC_YAW;
+    table[3].rate = TEST_Q16_US(-500);
+    table[3].offset = TEST_Q16_US(10);
+    table[3].reverse = true;
+    table[3].neutral = 1500;
+
+    s_pwmPulses[0] = 1507;
+    s_pwmPulses[1] = 1521;
+    s_pwmPulses[2] = 1000;
+    s_pwmPulses[3] = 1449;
+
+    mixerInit(table, MIXER_MAX_CHANNELS);
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("mixer\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("mixer\r\n");
+    expectedAppend("mixer 0 ROLL 500 0 0 1500 1507\r\n");
+    expectedAppend("mixer 1 PITCH 500 0 0 1500 1521\r\n");
+    expectedAppend("mixer 2 THROTTLE 1000 0 0 1000 1000\r\n");
+    expectedAppend("mixer 3 YAW -500 10 1 1500 1449\r\n");
+    expectedAppend("mixer 4 NONE 0 0 0 1500 1500\r\n");
+    expectedAppend("mixer 5 NONE 0 0 0 1500 1500\r\n");
+    expectedAppend("mixer 6 NONE 0 0 0 1500 1500\r\n");
+    expectedAppend("mixer 7 NONE 0 0 0 1500 1500\r\n");
+    expectedAppend("mixer 8 NONE 0 0 0 1500 1500\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_aux_marks_active_slot(void)
+{
+    rxStubSetState(RX_PROVIDER_NONE, 0, 0, true, 100, 0, 6);
+    rxStubSetChannel(4, 2000);
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("aux\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("aux\r\n");
+    expectedAppend("aux 0 0 0 1500 2100 active\r\n");
+    for (int i = 1; i < 12; i++) {
+        char line[48];
+
+        snprintf(line, sizeof(line), "aux %d 255 0 900 900 idle\r\n", i);
+        expectedAppend(line);
+    }
+    expectedAppend("aux operator OR\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_mode_reports_active_boxes_by_name(void)
+{
+    modeActivationCondition_t angle = {BOXANGLE, 1, {0, 48}};
+
+    rxStubSetState(RX_PROVIDER_NONE, 0, 0, true, 100, 0, 6);
+    rxStubSetChannel(4, 2000);
+    rxStubSetChannel(5, 1500);
+    TEST_ASSERT_TRUE(rcModesSetCondition(1, &angle));
+    updateActivatedModes();
+    consoleSetModeStatus(OUTPUT_MODE_STAB, false, true);
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("mode\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("mode\r\n");
+    expectedAppend("output_mode STAB\r\n");
+    expectedAppend("nav_valid 0\r\n");
+    expectedAppend("attitude_valid 1\r\n");
+    expectedAppend("armed 0\r\n");
+    expectedAppend("rearm_required 0\r\n");
+    expectedAppend("active_boxes ARM,ANGLE\r\n");
+    expectedAppend("aux 0 ARM 0 1500 2100\r\n");
+    expectedAppend("aux 1 ANGLE 1 900 2100\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void expectedAppendPitotNoFrame(void)
+{
+    expectedAppend("status pitot msp: no-frame age=0ms dp=0mPa temp=0cC "
+                   "cal=0 frames=0 rejected=0 crcErr=0\r\n");
+    expectedAppend("diff_pa 0.0\r\n");
+    expectedAppend("temp_cdeg 0\r\n");
+    expectedAppend("age_ms 0\r\n");
+    expectedAppend("valid 0\r\n");
+    expectedAppend("calibrated 0\r\n");
+    expectedAppend("frames 0\r\n");
+    expectedAppend("rejected 0\r\n");
+    expectedAppend("checksum_errors 0\r\n");
+}
+
+static void test_pitot_reports_air_sensor_state(void)
+{
+    const char *capture;
+    uint32_t frames;
+    uint32_t rejected;
+    uint32_t checksumErrors;
+
+    enterCli();
+    mspProtocolStatsReset();
+    TEST_ASSERT_TRUE(mspSensorInit());
+    fcConsoleStubClearCapture();
+
+    feedText("pitot\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("pitot\r\n");
+    expectedAppendPitotNoFrame();
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    capture = (const char *)fcConsoleStubCapture();
+    TEST_ASSERT_NOT_NULL(strstr(capture, "pitot msp: no-frame"));
+    TEST_ASSERT_NOT_NULL(strstr(capture, "frames"));
+    TEST_ASSERT_NOT_NULL(strstr(capture, "rejected"));
+    TEST_ASSERT_NOT_NULL(strstr(capture, "checksum_errors"));
+    TEST_ASSERT_NOT_NULL(strstr(capture, "crcErr"));
+
+    frames = mspSensorGetFrameCount();
+    rejected = mspSensorGetRejectedFrameCount();
+    checksumErrors = mspSensorGetChecksumErrorCount();
+    TEST_ASSERT_EQUAL_UINT32(0, frames);
+    TEST_ASSERT_EQUAL_UINT32(0, rejected);
+    TEST_ASSERT_EQUAL_UINT32(0, checksumErrors);
+
+    fcConsoleStubClearCapture();
+    feedText("pitot\r\n");
+    processAll();
+
+    TEST_ASSERT_EQUAL_UINT32(frames, mspSensorGetFrameCount());
+    TEST_ASSERT_EQUAL_UINT32(rejected, mspSensorGetRejectedFrameCount());
+    TEST_ASSERT_EQUAL_UINT32(checksumErrors,
+                             mspSensorGetChecksumErrorCount());
+
+    expectedReset();
+    expectedAppend("pitot\r\n");
+    expectedAppendPitotNoFrame();
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -2050,6 +2274,10 @@ int main(void)
     RUN_TEST(test_aux_writes_condition);
     RUN_TEST(test_aux_invalid_argument_clears_slot);
     RUN_TEST(test_aux_operator_get_and_set);
+    RUN_TEST(test_mixer_lists_nine_channels);
+    RUN_TEST(test_aux_marks_active_slot);
+    RUN_TEST(test_mode_reports_active_boxes_by_name);
+    RUN_TEST(test_pitot_reports_air_sensor_state);
     RUN_TEST(test_serial_command_lists_ports);
     RUN_TEST(test_rx_reports_ibus_snapshot);
     RUN_TEST(test_rx_reports_none_provider);

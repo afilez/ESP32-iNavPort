@@ -20,6 +20,23 @@ include_directories(
     ${CMAKE_SOURCE_DIR}/spec/mocks
 )
 
+set(SENSOR_DRIVER_SOURCES
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mpu6050.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/bmp180.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mag.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/driver_registry.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/accgyro_mpu_common.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/accgyro_mpu6050.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/accgyro_mpu6500.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/accgyro_mpu9250.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/accgyro_icm20602.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/compass_qmc5883l.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/compass_hmc5883l.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/compass_ak8963.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/baro_bmp180.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/baro_bmp280.c
+)
+
 add_executable(sensor_converter_tests
     spec/test_runner.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
@@ -32,6 +49,15 @@ add_executable(sensor_converter_tests
 
 target_link_libraries(sensor_converter_tests -lm)
 add_test(NAME sensor_converter_tests COMMAND sensor_converter_tests)
+
+add_executable(msp_sensor_tests
+    spec/test_msp_sensor.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_link_libraries(msp_sensor_tests -lm)
+add_test(NAME msp_sensor_tests COMMAND msp_sensor_tests)
 
 add_executable(ibus_master_tests
     spec/test_ibus_master.c
@@ -250,27 +276,29 @@ add_test(NAME test_param_defaults COMMAND test_param_defaults)
 add_executable(test_mpu6050
     spec/test_mpu6050.c
     spec/mocks/mock_i2c.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/mpu6050.c
+    ${SENSOR_DRIVER_SOURCES}
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_mpu6050 PRIVATE TEST_MODE)
+target_link_libraries(test_mpu6050 fixmath_host m)
 add_test(NAME test_mpu6050 COMMAND test_mpu6050)
 
 add_executable(test_bmp180
     spec/test_bmp180.c
     spec/mocks/mock_i2c.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/bmp180.c
+    ${SENSOR_DRIVER_SOURCES}
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_bmp180 PRIVATE TEST_MODE)
+target_link_libraries(test_bmp180 fixmath_host m)
 add_test(NAME test_bmp180 COMMAND test_bmp180)
 
 add_executable(test_mag
     spec/test_mag.c
     spec/mocks/mock_i2c.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/mag.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/qmc5883l.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/hmc5883l.c
+    ${SENSOR_DRIVER_SOURCES}
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
@@ -307,11 +335,7 @@ add_test(NAME test_calibration COMMAND test_calibration)
 add_executable(test_sensor_bus
     spec/test_sensor_bus.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/sensor_bus.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/mpu6050.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/bmp180.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/mag.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/qmc5883l.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/hmc5883l.c
+    ${SENSOR_DRIVER_SOURCES}
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
@@ -336,6 +360,8 @@ add_executable(test_msp_fc
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
@@ -345,6 +371,7 @@ add_executable(test_msp_fc
 )
 target_include_directories(test_msp_fc PRIVATE
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
+target_link_libraries(test_msp_fc m)
 target_compile_definitions(test_msp_fc PRIVATE CONFIG_TARGET_FC_GY87=1)
 add_test(NAME test_msp_fc COMMAND test_msp_fc)
 
@@ -353,17 +380,14 @@ add_executable(test_console
     spec/fc_console_stub.c
     spec/mocks/fake_storage.c
     ${CMAKE_SOURCE_DIR}/../main/cli/console.c
+    ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/sensor_bus.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/mpu6050.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/bmp180.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/mag.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/qmc5883l.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/hmc5883l.c
+    ${SENSOR_DRIVER_SOURCES}
     ${CMAKE_SOURCE_DIR}/../main/sched/scheduler.c
     spec/mocks/mock_i2c.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
@@ -371,6 +395,8 @@ add_executable(test_console
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
@@ -401,6 +427,7 @@ foreach(port_target ${PORT_CONFIG_TARGETS})
         spec/fc_console_stub.c
         spec/mocks/fake_storage.c
         ${CMAKE_SOURCE_DIR}/../main/cli/console.c
+        ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
         ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
         ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
         ${CMAKE_SOURCE_DIR}/../main/config/param.c
@@ -408,6 +435,8 @@ foreach(port_target ${PORT_CONFIG_TARGETS})
         ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
         ${CMAKE_SOURCE_DIR}/../main/config/storage.c
         ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+        ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
+        ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
         ${CMAKE_SOURCE_DIR}/../main/control/pid.c
         ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
         ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
@@ -476,11 +505,7 @@ add_executable(test_attitude
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/../main/math/attitude_math.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/sensor_bus.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/mpu6050.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/bmp180.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/mag.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/qmc5883l.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/hmc5883l.c
+    ${SENSOR_DRIVER_SOURCES}
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
@@ -703,11 +728,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/../main/sched/scheduler.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/sensor_bus.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/mpu6050.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/bmp180.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/mag.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/qmc5883l.c
-    ${CMAKE_SOURCE_DIR}/../main/sensors/hmc5883l.c
+    ${SENSOR_DRIVER_SOURCES}
     ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/../main/math/attitude_math.c

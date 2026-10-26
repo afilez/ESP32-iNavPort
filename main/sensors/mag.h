@@ -11,7 +11,8 @@ typedef struct {
 typedef enum {
     MAG_NONE = 0,
     MAG_QMC5883L,
-    MAG_HMC5883L
+    MAG_HMC5883L,
+    MAG_AK8963
 } magType_t;
 
 bool magInit(void);

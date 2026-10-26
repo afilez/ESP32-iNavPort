@@ -15,7 +15,7 @@ void tearDown(void)
 
 static void test_count_and_names(void)
 {
-    TEST_ASSERT_EQUAL_INT(142, g_paramDefaultCount);
+    TEST_ASSERT_EQUAL_INT(154, g_paramDefaultCount);
 
     for (int i = 0; i < g_paramDefaultCount; i++) {
         TEST_ASSERT_NOT_NULL(g_paramDefaults[i].name);
@@ -116,6 +116,9 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_STRING("us", p->unit);
             TEST_ASSERT_TRUE(p->defaultValue >= 500);
             TEST_ASSERT_TRUE(p->defaultValue <= 2500);
+        } else if (strncmp(p->name, "failsafe_", 9) == 0) {
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
         } else {
             TEST_FAIL_MESSAGE("unexpected parameter name");
         }
@@ -337,6 +340,42 @@ static void test_mode_activation_default_table(void)
     }
 }
 
+static void test_failsafe_default_table(void)
+{
+    static const struct {
+        const char *name;
+        paramDefaultType_t type;
+        int32_t defaultValue;
+        int32_t min;
+        int32_t max;
+        const char *unit;
+    } expected[] = {
+        { "failsafe_delay",                  PARAM_DEF_U8,  1,    0,    200,   "ds" },
+        { "failsafe_recovery_delay",         PARAM_DEF_U8,  1,    0,    200,   "ds" },
+        { "failsafe_off_delay",              PARAM_DEF_U8,  200,  0,    200,   "ds" },
+        { "failsafe_throttle_low_delay",     PARAM_DEF_I32, 0,    0,    300,   "ds" },
+        { "failsafe_procedure",              PARAM_DEF_U8,  0,    0,    3,     "-" },
+        { "failsafe_stick_threshold",        PARAM_DEF_I32, 50,   0,    500,   "-" },
+        { "failsafe_fw_roll_angle",          PARAM_DEF_I32, -200, -800, 800,   "ddeg" },
+        { "failsafe_fw_pitch_angle",         PARAM_DEF_I32, 100,  -800, 800,   "ddeg" },
+        { "failsafe_fw_yaw_rate",            PARAM_DEF_I32, -45,  -1000, 1000, "dps" },
+        { "failsafe_min_distance",           PARAM_DEF_I32, 0,    0,    65000, "cm" },
+        { "failsafe_min_distance_procedure", PARAM_DEF_U8,  1,    0,    3,     "-" },
+        { "failsafe_mission_delay",          PARAM_DEF_I32, 0,    -1,   600,   "s" },
+    };
+
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+        const paramDefault_t *p = findDefault(expected[i].name);
+
+        TEST_ASSERT_NOT_NULL(p);
+        TEST_ASSERT_EQUAL_INT(expected[i].type, p->type);
+        TEST_ASSERT_EQUAL_INT32(expected[i].defaultValue, p->defaultValue);
+        TEST_ASSERT_EQUAL_INT32(expected[i].min, p->min);
+        TEST_ASSERT_EQUAL_INT32(expected[i].max, p->max);
+        TEST_ASSERT_EQUAL_STRING(expected[i].unit, p->unit);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -351,5 +390,6 @@ int main(void)
     RUN_TEST(test_imu_type_default_table);
     RUN_TEST(test_imu_mount_default_table);
     RUN_TEST(test_mode_activation_default_table);
+    RUN_TEST(test_failsafe_default_table);
     return UNITY_END();
 }

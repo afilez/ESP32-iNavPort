@@ -1,9 +1,14 @@
 /*
  * S4 - Sensor bus implementation.
  *
- * Scheduling uses platformMicros(); drivers use platformMillis() for sample
- * timestamps. No busy-wait and no retry loop: a failed device is retried at
- * most once per second from the next service call.
+ * S4 is the orchestrator: it builds the candidate bus addresses for each class,
+ * runs the driver_registry detect chain, and owns the schedule. Scheduling uses
+ * platformMicros(); drivers use platformMillis() for sample timestamps. No
+ * busy-wait and no retry loop: a failed device is retried at most once per
+ * second from the next service call.
+ *
+ * The public surface in sensor_bus.h is unchanged; the typed device records
+ * (sensor_dev.h) stay private to this file.
  */
 #include "sensor_bus.h"
 
@@ -11,7 +16,10 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "accgyro_mpu_common.h"
 #include "config/param.h"
+#include "driver_registry.h"
+#include "hal_i2c.h"
 #include "platform.h"
 
 /*
@@ -43,6 +51,14 @@ static const uint8_t k_imuAxisPermutations[SENSOR_IMU_PERM_COUNT][SENSOR_IMU_AXE
     { 2u, 1u, 0u },
 };
 
+typedef struct {
+    sensorProbeStatus_t status;
+    uint8_t address;
+    uint8_t whoAmI;
+    bool whoAmIValid;
+    const char *driverName;
+} probeSummary_t;
+
 static sensorHealth_t s_health;
 static bool s_initialized;
 static bool s_initResult;
@@ -53,6 +69,11 @@ static magSample_t s_mag;
 static bool s_haveImu;
 static bool s_haveBaro;
 static bool s_haveMag;
+
+static gyroDev_t s_gyroDev;
+static baroDev_t s_baroDev;
+static magDev_t s_magDev;
+static probeSummary_t s_probeSummary[SENSOR_CLASS_COUNT];
 
 static uint32_t s_imuRetryUs;
 static uint32_t s_baroRetryUs;
@@ -186,6 +207,178 @@ static void imuMountApply(imuSample_t *sample)
     sample->gz = mappedGyro[2];
 }
 
+static busDevice_t busDeviceFor(uint8_t address)
+{
+    busDevice_t bus;
+
+    bus.type = SENSOR_BUS_I2C;
+    bus.instance = SENSOR_I2C_BUS_INSTANCE;
+    bus.address = address;
+    return bus;
+}
+
+static int probeRank(sensorProbeStatus_t status)
+{
+    switch (status) {
+    case SENSOR_PROBE_OK:
+        return 4;
+    case SENSOR_PROBE_INIT_FAILED:
+        return 3;
+    case SENSOR_PROBE_WRONG_ID:
+        return 2;
+    case SENSOR_PROBE_ABSENT:
+    default:
+        return 1;
+    }
+}
+
+static void probeRecord(probeSummary_t *summary, uint8_t address,
+                        const sensorDetectResult_t *result)
+{
+    /*
+     * The chain is only called after halI2cProbe() acknowledged, so an ABSENT
+     * result here means the address ACKed but no detector could read an id.
+     * That is reported as wrong-id, keeping absent for "no ACK at all".
+     */
+    sensorProbeStatus_t effective =
+        (result->status == SENSOR_PROBE_ABSENT) ? SENSOR_PROBE_WRONG_ID
+                                               : result->status;
+
+    if (probeRank(effective) > probeRank(summary->status)) {
+        summary->status = effective;
+        summary->address = address;
+    }
+    if (result->whoAmIValid) {
+        summary->whoAmI = result->whoAmI;
+        summary->whoAmIValid = true;
+    }
+    if (result->driverName != NULL) {
+        summary->driverName = result->driverName;
+    }
+}
+
+static void probeStore(sensorClass_t sensorClass, const probeSummary_t *summary)
+{
+    s_probeSummary[sensorClass] = *summary;
+}
+
+static bool accgyroInitDev(void)
+{
+    size_t count = 0U;
+    const uint8_t *addresses =
+        sensorCandidateAddresses(SENSOR_CLASS_ACCGYRO, &count);
+    probeSummary_t summary = { SENSOR_PROBE_ABSENT, 0U, 0U, false, NULL };
+    imuType_t requested = mpu6050RequestedType();
+
+    if (addresses == NULL) {
+        probeStore(SENSOR_CLASS_ACCGYRO, &summary);
+        return false;
+    }
+
+    for (size_t i = 0; i < count; ++i) {
+        busDevice_t bus;
+        sensorDetectResult_t result;
+
+        if (!halI2cProbe(addresses[i])) {
+            continue;
+        }
+        bus = busDeviceFor(addresses[i]);
+        if (requested == IMU_TYPE_AUTO) {
+            if (sensorDetectAndInitChain(SENSOR_CLASS_ACCGYRO, &bus, &s_gyroDev,
+                                         &result)) {
+                probeRecord(&summary, addresses[i], &result);
+                probeStore(SENSOR_CLASS_ACCGYRO, &summary);
+                return true;
+            }
+        } else if (sensorAccgyroInitForType(&s_gyroDev, &bus, requested,
+                                            &result)) {
+            probeRecord(&summary, addresses[i], &result);
+            probeStore(SENSOR_CLASS_ACCGYRO, &summary);
+            return true;
+        }
+        probeRecord(&summary, addresses[i], &result);
+    }
+
+    probeStore(SENSOR_CLASS_ACCGYRO, &summary);
+    return false;
+}
+
+static bool baroInitDev(void)
+{
+    size_t count = 0U;
+    const uint8_t *addresses = sensorCandidateAddresses(SENSOR_CLASS_BARO, &count);
+    probeSummary_t summary = { SENSOR_PROBE_ABSENT, 0U, 0U, false, NULL };
+
+    if (addresses == NULL) {
+        probeStore(SENSOR_CLASS_BARO, &summary);
+        return false;
+    }
+
+    for (size_t i = 0; i < count; ++i) {
+        busDevice_t bus;
+        sensorDetectResult_t result;
+
+        if (!halI2cProbe(addresses[i])) {
+            continue;
+        }
+        bus = busDeviceFor(addresses[i]);
+        if (sensorDetectAndInitChain(SENSOR_CLASS_BARO, &bus, &s_baroDev,
+                                     &result)) {
+            probeRecord(&summary, addresses[i], &result);
+            probeStore(SENSOR_CLASS_BARO, &summary);
+            return true;
+        }
+        probeRecord(&summary, addresses[i], &result);
+    }
+
+    probeStore(SENSOR_CLASS_BARO, &summary);
+    return false;
+}
+
+static bool magInitDev(void)
+{
+    size_t count = 0U;
+    const uint8_t *addresses =
+        sensorCandidateAddresses(SENSOR_CLASS_COMPASS, &count);
+    probeSummary_t summary = { SENSOR_PROBE_ABSENT, 0U, 0U, false, NULL };
+
+    if (addresses == NULL) {
+        probeStore(SENSOR_CLASS_COMPASS, &summary);
+        return false;
+    }
+
+    /*
+     * An AK8963 at 0x0C is only visible after the MPU aux I2C bus is routed
+     * to the package pins. The MPU part owns INT_PIN_CFG and the compass part
+     * cannot know the MPU address, so the orchestrator - the only owner of
+     * both busDevice_t records - enables the bypass before probing. Without
+     * an IMU there is nothing to enable and the directly addressed compass
+     * parts are still probed below.
+     */
+    if (s_health.imuPresent) {
+        (void)mpuSetI2cBypass(&s_gyroDev.dev.busDev, true);
+    }
+
+    for (size_t i = 0; i < count; ++i) {
+        busDevice_t bus;
+        sensorDetectResult_t result;
+
+        if (!halI2cProbe(addresses[i])) {
+            continue;
+        }
+        bus = busDeviceFor(addresses[i]);
+        if (magDetectAndInit(&s_magDev, &bus, &result)) {
+            probeRecord(&summary, addresses[i], &result);
+            probeStore(SENSOR_CLASS_COMPASS, &summary);
+            return true;
+        }
+        probeRecord(&summary, addresses[i], &result);
+    }
+
+    probeStore(SENSOR_CLASS_COMPASS, &summary);
+    return false;
+}
+
 static void imuService(void)
 {
     uint32_t nowUs = platformMicros();
@@ -195,17 +388,17 @@ static void imuService(void)
         if (!due(nowUs, s_imuRetryUs, SENSOR_BUS_RETRY_US)) {
             return;
         }
-        if (!mpu6050Init()) {
+        if (!accgyroInitDev()) {
             s_health.imuErrors++;
             s_health.imuType = IMU_TYPE_UNKNOWN;
             s_imuRetryUs = nowUs;
             return;
         }
         s_health.imuPresent = true;
-        s_health.imuType = mpu6050DetectedType();
+        s_health.imuType = s_gyroDev.type;
     }
 
-    if (mpu6050Read(&sample)) {
+    if (s_gyroDev.readFn != NULL && s_gyroDev.readFn(&s_gyroDev, &sample)) {
         imuMountApply(&sample);
         s_imu = sample;
         s_haveImu = true;
@@ -230,7 +423,7 @@ static void baroService(void)
         if (!due(nowUs, s_baroRetryUs, SENSOR_BUS_RETRY_US)) {
             return;
         }
-        if (!bmp180Init()) {
+        if (!baroInitDev()) {
             s_health.baroErrors++;
             s_baroRetryUs = nowUs;
             return;
@@ -239,23 +432,24 @@ static void baroService(void)
         s_baroLastStartUs = nowUs - SENSOR_BUS_BARO_PERIOD_US;
     }
 
-    errorsBefore = bmp180ErrorCount();
+    errorsBefore = s_baroDev.dev.errors;
 
     if (due(nowUs, s_baroLastStartUs, SENSOR_BUS_BARO_PERIOD_US)) {
-        if (bmp180StartConversion()) {
+        if (s_baroDev.startFn != NULL && s_baroDev.startFn(&s_baroDev)) {
             s_baroLastStartUs = nowUs;
         }
     }
 
-    if (bmp180Poll(&sample)) {
+    if (s_baroDev.readFn != NULL && s_baroDev.readFn(&s_baroDev, &sample)) {
         s_baro = sample;
         s_haveBaro = true;
         s_health.baroSamples++;
     }
 
-    uint32_t errors = bmp180ErrorCount() - errorsBefore;
+    uint32_t errors = s_baroDev.dev.errors - errorsBefore;
     if (errors != 0U) {
         s_health.baroErrors += errors;
+        s_baroDev.dev.healthy = false;
         s_health.baroPresent = false;
         s_baroRetryUs = nowUs;
     }
@@ -270,7 +464,7 @@ static void magService(void)
         if (!due(nowUs, s_magRetryUs, SENSOR_BUS_RETRY_US)) {
             return;
         }
-        if (!magInit()) {
+        if (!magInitDev()) {
             s_health.magErrors++;
             s_magRetryUs = nowUs;
             return;
@@ -283,7 +477,7 @@ static void magService(void)
         return;
     }
 
-    if (magRead(&sample)) {
+    if (magReadDevice(&s_magDev, &sample)) {
         s_mag = sample;
         s_haveMag = true;
         s_health.magSamples++;
@@ -292,6 +486,7 @@ static void magService(void)
     }
 
     s_health.magErrors++;
+    s_magDev.dev.healthy = false;
     s_health.magPresent = false;
     s_magRetryUs = nowUs;
 }
@@ -305,6 +500,7 @@ bool sensorBusInit(void)
     }
 
     memset(&s_health, 0, sizeof(s_health));
+    memset(s_probeSummary, 0, sizeof(s_probeSummary));
     s_haveImu = false;
     s_haveBaro = false;
     s_haveMag = false;
@@ -312,11 +508,10 @@ bool sensorBusInit(void)
 
     imuMountLoad();
 
-    s_health.imuPresent = mpu6050Init();
-    s_health.imuType = s_health.imuPresent ? mpu6050DetectedType()
-                                           : IMU_TYPE_UNKNOWN;
-    s_health.baroPresent = bmp180Init();
-    s_health.magPresent = magInit();
+    s_health.imuPresent = accgyroInitDev();
+    s_health.imuType = s_health.imuPresent ? s_gyroDev.type : IMU_TYPE_UNKNOWN;
+    s_health.baroPresent = baroInitDev();
+    s_health.magPresent = magInitDev();
 
     nowUs = platformMicros();
     s_imuRetryUs = nowUs;
@@ -429,6 +624,30 @@ bool sensorBusGetStatus(sensorDevice_t device, sensorStatus_t *out)
     }
 }
 
+bool sensorBusProbeStatus(sensorClass_t sensorClass, sensorProbeStatus_t *status,
+                          uint8_t *address, uint8_t *whoAmI, bool *whoAmIValid,
+                          const char **driverName)
+{
+    if (sensorClass < 0 || sensorClass >= SENSOR_CLASS_COUNT || status == NULL) {
+        return false;
+    }
+
+    *status = s_probeSummary[sensorClass].status;
+    if (address != NULL) {
+        *address = s_probeSummary[sensorClass].address;
+    }
+    if (whoAmI != NULL) {
+        *whoAmI = s_probeSummary[sensorClass].whoAmI;
+    }
+    if (whoAmIValid != NULL) {
+        *whoAmIValid = s_probeSummary[sensorClass].whoAmIValid;
+    }
+    if (driverName != NULL) {
+        *driverName = s_probeSummary[sensorClass].driverName;
+    }
+    return true;
+}
+
 #if defined(TEST_MODE)
 void sensorBusTestReset(void)
 {
@@ -436,6 +655,10 @@ void sensorBusTestReset(void)
     memset(&s_imu, 0, sizeof(s_imu));
     memset(&s_baro, 0, sizeof(s_baro));
     memset(&s_mag, 0, sizeof(s_mag));
+    memset(&s_gyroDev, 0, sizeof(s_gyroDev));
+    memset(&s_baroDev, 0, sizeof(s_baroDev));
+    memset(&s_magDev, 0, sizeof(s_magDev));
+    memset(s_probeSummary, 0, sizeof(s_probeSummary));
     s_initialized = false;
     s_initResult = false;
     s_haveImu = false;

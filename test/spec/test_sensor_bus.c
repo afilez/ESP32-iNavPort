@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "driver_registry.h"
 #include "fc_log.h"
 #include "hal_i2c.h"
 #include "param.h"
@@ -27,6 +28,32 @@ static bool s_timeout[128];
 static int s_callsTo[128];
 static uint8_t s_log[MOCK_LOG_MAX];
 static int s_logLen;
+
+typedef struct {
+    uint8_t addr;
+    uint8_t reg;
+    uint8_t len;
+    uint8_t value;
+    bool write;
+} mockEvent_t;
+
+#define MOCK_EVENT_MAX 2048
+
+static mockEvent_t s_events[MOCK_EVENT_MAX];
+static int s_eventLen;
+
+static void recordEvent(uint8_t addr, uint8_t reg, uint8_t len, uint8_t value,
+                        bool write)
+{
+    if (s_eventLen < MOCK_EVENT_MAX) {
+        s_events[s_eventLen].addr = addr;
+        s_events[s_eventLen].reg = reg;
+        s_events[s_eventLen].len = len;
+        s_events[s_eventLen].value = value;
+        s_events[s_eventLen].write = write;
+        s_eventLen++;
+    }
+}
 static int s_tempStarts;
 static int s_pressStarts;
 static uint32_t s_nowUs;
@@ -112,6 +139,8 @@ bool halI2cWrite(uint8_t addr7, const uint8_t *data, size_t len)
         return false;
     }
     uint8_t reg = data[0];
+    recordEvent(addr7, data[0], (uint8_t)(len - 1), len >= 2 ? data[1] : 0U,
+                true);
     for (size_t i = 1; i < len; i++) {
         s_regs[addr7][reg++] = data[i];
     }
@@ -130,6 +159,7 @@ bool halI2cRead(uint8_t addr7, uint8_t reg, uint8_t *data, size_t len)
     if (data == NULL || !usable(addr7)) {
         return false;
     }
+    recordEvent(addr7, reg, (uint8_t)len, 0U, false);
     for (size_t i = 0; i < len; i++) {
         data[i] = s_regs[addr7][(uint8_t)(reg + i)];
     }
@@ -145,6 +175,8 @@ static void mockReset(void)
     memset(s_callsTo, 0, sizeof(s_callsTo));
     memset(s_log, 0, sizeof(s_log));
     s_logLen = 0;
+    memset(s_events, 0, sizeof(s_events));
+    s_eventLen = 0;
     s_tempStarts = 0;
     s_pressStarts = 0;
 }
@@ -245,6 +277,94 @@ static int firstIndex(uint8_t addr)
         }
     }
     return -1;
+}
+
+static int eventReadIndex(uint8_t addr, uint8_t reg, uint8_t len)
+{
+    for (int i = 0; i < s_eventLen; i++) {
+        if (!s_events[i].write && s_events[i].addr == addr &&
+            s_events[i].reg == reg && s_events[i].len == len) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int eventWriteIndex(uint8_t addr, uint8_t reg)
+{
+    for (int i = 0; i < s_eventLen; i++) {
+        if (s_events[i].write && s_events[i].addr == addr &&
+            s_events[i].reg == reg) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int eventWriteValueIndex(uint8_t addr, uint8_t reg, uint8_t value)
+{
+    for (int i = 0; i < s_eventLen; i++) {
+        if (s_events[i].write && s_events[i].addr == addr &&
+            s_events[i].reg == reg && s_events[i].value == value) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int firstEventIndexForAddr(uint8_t addr)
+{
+    for (int i = 0; i < s_eventLen; i++) {
+        if (s_events[i].addr == addr) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void set16le(uint8_t addr, uint8_t reg, uint16_t value)
+{
+    s_regs[addr][reg] = (uint8_t)(value & 0xFF);
+    s_regs[addr][(uint8_t)(reg + 1)] = (uint8_t)(value >> 8);
+}
+
+static void addAk8963(void)
+{
+    s_present[0x0C] = true;
+    s_regs[0x0C][0x00] = 0x48;
+    s_regs[0x0C][0x02] = 0x01;
+    s_regs[0x0C][0x09] = 0x00;
+    s_regs[0x0C][0x10] = 0xB0;
+    s_regs[0x0C][0x11] = 0xB0;
+    s_regs[0x0C][0x12] = 0xB0;
+    set16le(0x0C, 0x03, (uint16_t)100);
+    set16le(0x0C, 0x05, (uint16_t)-200);
+    set16le(0x0C, 0x07, (uint16_t)300);
+}
+
+static void addBmp280(uint8_t addr)
+{
+    s_present[addr] = true;
+    s_regs[addr][0xD0] = 0x58;
+    set16le(addr, 0x88, 27504);
+    set16le(addr, 0x8A, (uint16_t)26435);
+    set16le(addr, 0x8C, (uint16_t)-1000);
+    set16le(addr, 0x8E, 36477);
+    set16le(addr, 0x90, (uint16_t)-10685);
+    set16le(addr, 0x92, 3024);
+    set16le(addr, 0x94, 2855);
+    set16le(addr, 0x96, 140);
+    set16le(addr, 0x98, (uint16_t)-7);
+    set16le(addr, 0x9A, 15500);
+    set16le(addr, 0x9C, (uint16_t)-14600);
+    set16le(addr, 0x9E, 6000);
+    /* adc_P = 415148, adc_T = 519888 (BME280 datasheet reference sample). */
+    s_regs[addr][0xF7] = 0x65;
+    s_regs[addr][0xF8] = 0x5A;
+    s_regs[addr][0xF9] = 0xC0;
+    s_regs[addr][0xFA] = 0x7E;
+    s_regs[addr][0xFB] = 0xED;
+    s_regs[addr][0xFC] = 0x00;
 }
 
 static void test_init_probe_order(void)
@@ -804,6 +924,276 @@ static void test_imu_mount_missing_params_use_identity(void)
     TEST_ASSERT_EQUAL_INT(0, s_paramLogCount);
 }
 
+static void test_mpu9250_detected_and_initialised(void)
+{
+    sensorStatus_t status;
+    sensorProbeStatus_t probe;
+    const char *name = NULL;
+    uint8_t address = 0U;
+    uint8_t whoAmI = 0U;
+    bool whoAmIValid = false;
+    imuSample_t sample;
+
+    addMpuWithId(0x71);
+    setMpuBurst(1, 2, 3, 4, 5, 6, 7);
+
+    TEST_ASSERT_TRUE(sensorBusInit());
+    TEST_ASSERT_EQUAL_INT(IMU_TYPE_MPU9250, sensorBusHealth()->imuType);
+    TEST_ASSERT_TRUE(sensorBusGetStatus(SENSOR_DEVICE_IMU, &status));
+    TEST_ASSERT_EQUAL_STRING("MPU9250", status.imuName);
+    TEST_ASSERT_TRUE(sensorBusProbeStatus(SENSOR_CLASS_ACCGYRO, &probe, &address,
+                                          &whoAmI, &whoAmIValid, &name));
+    TEST_ASSERT_EQUAL_INT(SENSOR_PROBE_OK, probe);
+    TEST_ASSERT_EQUAL_UINT8(0x68, address);
+    TEST_ASSERT_EQUAL_UINT8(0x71, whoAmI);
+    TEST_ASSERT_TRUE(whoAmIValid);
+    TEST_ASSERT_EQUAL_STRING("MPU9250", name);
+
+    /* 9250-specific reset sequence (accgyro_mpu9250.c:78-95). */
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, eventWriteValueIndex(0x68, 0x6B, 0x80));
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, eventWriteIndex(0x68, 0x68));
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, eventWriteValueIndex(0x68, 0x6B, 0x01));
+
+    sensorBusProcess500Hz();
+    TEST_ASSERT_TRUE(sensorBusGetImu(&sample));
+    TEST_ASSERT_EQUAL_INT16(1, sample.ax);
+    TEST_ASSERT_EQUAL_INT16(7, sample.gz);
+}
+
+static void test_accgyro_known_ids_still_detected(void)
+{
+    static const struct {
+        uint8_t id;
+        imuType_t type;
+        const char *name;
+    } k_parts[] = {
+        { 0x68, IMU_TYPE_MPU6050, "MPU6050" },
+        { 0x70, IMU_TYPE_MPU6500, "MPU6500" },
+        { 0x71, IMU_TYPE_MPU9250, "MPU9250" },
+        { 0x12, IMU_TYPE_ICM20602, "ICM20602" },
+    };
+
+    for (size_t i = 0U; i < sizeof(k_parts) / sizeof(k_parts[0]); ++i) {
+        mockReset();
+        sensorBusTestReset();
+        s_nowUs = 1000000U;
+        addMpuWithId(k_parts[i].id);
+
+        TEST_ASSERT_TRUE(sensorBusInit());
+        TEST_ASSERT_EQUAL_INT(k_parts[i].type, sensorBusHealth()->imuType);
+        TEST_ASSERT_EQUAL_STRING(k_parts[i].name,
+                                 imuTypeName(sensorBusHealth()->imuType));
+    }
+}
+
+static void test_ak8963_fuse_rom_asa_and_st2_order(void)
+{
+    sensorProbeStatus_t probe;
+    const char *name = NULL;
+    uint8_t address = 0U;
+    uint8_t whoAmI = 0U;
+    bool whoAmIValid = false;
+    magSample_t mag;
+    int fuse;
+    int data;
+    int armAfter;
+    int bypass;
+    int firstAk;
+
+    addMpu();
+    addAk8963();
+
+    TEST_ASSERT_TRUE(sensorBusInit());
+    TEST_ASSERT_TRUE(sensorBusHealth()->magPresent);
+
+    /* The MPU bypass must be enabled before 0x0C is touched. */
+    bypass = eventWriteValueIndex(0x68, 0x37, 0x02);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, bypass);
+    firstAk = firstEventIndexForAddr(0x0C);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, firstAk);
+    TEST_ASSERT_LESS_THAN_INT(firstAk, bypass);
+
+    /* Fuse ROM access is entered, then the three ASA bytes are read. */
+    fuse = eventReadIndex(0x0C, 0x10, 3);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fuse);
+    TEST_ASSERT_EQUAL_UINT8(0x12,
+                            (uint8_t)(s_events[fuse].reg + s_events[fuse].len - 1));
+    TEST_ASSERT_LESS_THAN_INT(fuse, eventWriteValueIndex(0x0C, 0x0A, 0x0F));
+
+    TEST_ASSERT_TRUE(sensorBusProbeStatus(SENSOR_CLASS_COMPASS, &probe, &address,
+                                          &whoAmI, &whoAmIValid, &name));
+    TEST_ASSERT_EQUAL_INT(SENSOR_PROBE_OK, probe);
+    TEST_ASSERT_EQUAL_UINT8(0x0C, address);
+    TEST_ASSERT_EQUAL_UINT8(0x48, whoAmI);
+    TEST_ASSERT_TRUE(whoAmIValid);
+    TEST_ASSERT_EQUAL_STRING("AK8963", name);
+
+    sensorBusProcess500Hz();
+
+    /* HXL..HZH plus ST2: the burst is 7 bytes and its last register is 0x09,
+     * immediately followed by the re-arm write. */
+    data = eventReadIndex(0x0C, 0x03, 7);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, data);
+    TEST_ASSERT_EQUAL_UINT8(0x09,
+                            (uint8_t)(s_events[data].reg + s_events[data].len - 1));
+    armAfter = -1;
+    for (int i = data + 1; i < s_eventLen; ++i) {
+        if (s_events[i].write && s_events[i].addr == 0x0C &&
+            s_events[i].reg == 0x0A && s_events[i].value == 0x11U) {
+            armAfter = i;
+            break;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(data + 1, armAfter);
+
+    /* ASA 0xB0 -> gain 304; raw (100, -200, 300) with X/Z negated. */
+    TEST_ASSERT_TRUE(sensorBusGetMag(&mag));
+    TEST_ASSERT_EQUAL_INT16(-5797, mag.mx);
+    TEST_ASSERT_EQUAL_INT16(-11643, mag.my);
+    TEST_ASSERT_EQUAL_INT16(-17489, mag.mz);
+}
+
+static void test_ak8963_absent_leaves_imu_ok(void)
+{
+    imuSample_t sample;
+    sensorProbeStatus_t probe;
+    uint8_t address = 0x5AU;
+    uint8_t whoAmI = 0x5AU;
+    bool whoAmIValid = true;
+
+    addMpu();
+    setMpuBurst(11, 22, 33, 0, 44, 55, 66);
+
+    TEST_ASSERT_TRUE(sensorBusInit());
+    TEST_ASSERT_TRUE(sensorBusHealth()->imuPresent);
+    TEST_ASSERT_FALSE(sensorBusHealth()->magPresent);
+    TEST_ASSERT_TRUE(sensorBusProbeStatus(SENSOR_CLASS_COMPASS, &probe, &address,
+                                          &whoAmI, &whoAmIValid, NULL));
+    TEST_ASSERT_EQUAL_INT(SENSOR_PROBE_ABSENT, probe);
+    TEST_ASSERT_EQUAL_UINT8(0, address);
+    TEST_ASSERT_FALSE(whoAmIValid);
+
+    sensorBusProcess500Hz();
+    TEST_ASSERT_TRUE(sensorBusGetImu(&sample));
+    TEST_ASSERT_EQUAL_INT16(11, sample.ax);
+    TEST_ASSERT_EQUAL_UINT32(0, sensorBusHealth()->magSamples);
+}
+
+static void runBmp280SampleAt(uint8_t address)
+{
+    baroSample_t baro;
+    sensorStatus_t status;
+    sensorProbeStatus_t probe;
+    const char *name = NULL;
+    uint8_t probed = 0U;
+    uint8_t whoAmI = 0U;
+    bool whoAmIValid = false;
+
+    addMpu();
+    addBmp280(address);
+
+    TEST_ASSERT_TRUE(sensorBusInit());
+    TEST_ASSERT_TRUE(sensorBusHealth()->baroPresent);
+    TEST_ASSERT_TRUE(sensorBusProbeStatus(SENSOR_CLASS_BARO, &probe, &probed,
+                                          &whoAmI, &whoAmIValid, &name));
+    TEST_ASSERT_EQUAL_INT(SENSOR_PROBE_OK, probe);
+    TEST_ASSERT_EQUAL_UINT8(address, probed);
+    TEST_ASSERT_EQUAL_UINT8(0x58, whoAmI);
+    TEST_ASSERT_TRUE(whoAmIValid);
+    TEST_ASSERT_EQUAL_STRING("BMP280", name);
+
+    sensorBusProcess500Hz();
+    advanceUs(24000);
+    sensorBusProcess500Hz();
+
+    TEST_ASSERT_TRUE(sensorBusGetBaro(&baro));
+    TEST_ASSERT_INT32_WITHIN(1, 100653, baro.pressurePa);
+    TEST_ASSERT_EQUAL_INT16(2508, baro.temperatureCentiC);
+    TEST_ASSERT_TRUE(sensorBusGetStatus(SENSOR_DEVICE_BARO, &status));
+    TEST_ASSERT_TRUE(status.valid);
+    TEST_ASSERT_EQUAL_UINT32(1, status.samples);
+}
+
+static void test_bmp280_at_0x76_compensates(void)
+{
+    runBmp280SampleAt(0x76);
+}
+
+static void test_bmp280_at_0x77_compensates(void)
+{
+    runBmp280SampleAt(0x77);
+}
+
+static void test_bmp280_degenerate_calibration_absent(void)
+{
+    for (int variant = 0; variant < 2; ++variant) {
+        sensorProbeStatus_t probe;
+        const char *name = NULL;
+        uint8_t address = 0U;
+        uint8_t whoAmI = 0U;
+        bool whoAmIValid = false;
+        baroSample_t baro;
+
+        mockReset();
+        sensorBusTestReset();
+        s_nowUs = 1000000U;
+
+        addMpu();
+        s_present[0x76] = true;
+        s_regs[0x76][0xD0] = 0x58;
+        for (unsigned reg = 0x88U; reg <= 0xA1U; ++reg) {
+            s_regs[0x76][reg] = (variant == 0) ? 0x00U : 0xFFU;
+        }
+
+        TEST_ASSERT_TRUE(sensorBusInit());
+        TEST_ASSERT_TRUE(sensorBusHealth()->imuPresent);
+        TEST_ASSERT_FALSE(sensorBusHealth()->baroPresent);
+
+        TEST_ASSERT_TRUE(sensorBusProbeStatus(SENSOR_CLASS_BARO, &probe,
+                                              &address, &whoAmI, &whoAmIValid,
+                                              &name));
+        TEST_ASSERT_NOT_EQUAL(SENSOR_PROBE_OK, probe);
+        TEST_ASSERT_EQUAL_UINT8(0x76, address);
+        TEST_ASSERT_EQUAL_UINT8(0x58, whoAmI);
+        TEST_ASSERT_TRUE(whoAmIValid);
+
+        sensorBusProcess500Hz();
+        TEST_ASSERT_EQUAL_UINT32(0, sensorBusHealth()->baroSamples);
+        TEST_ASSERT_FALSE(sensorBusGetBaro(&baro));
+        TEST_ASSERT_EQUAL_INT(-1, eventReadIndex(0x76, 0xF7, 6));
+        TEST_ASSERT_EQUAL_INT(-1, eventWriteIndex(0x76, 0xF4));
+    }
+}
+
+static void test_bmp280_absent_leaves_imu_and_compass_ok(void)
+{
+    imuSample_t sample;
+    sensorProbeStatus_t probe;
+    uint8_t address = 0x5AU;
+    uint8_t whoAmI = 0x5AU;
+    bool whoAmIValid = true;
+
+    addMpu();
+    setMpuBurst(11, 22, 33, 0, 44, 55, 66);
+    addQmc();
+
+    TEST_ASSERT_TRUE(sensorBusInit());
+    TEST_ASSERT_TRUE(sensorBusHealth()->imuPresent);
+    TEST_ASSERT_TRUE(sensorBusHealth()->magPresent);
+    TEST_ASSERT_FALSE(sensorBusHealth()->baroPresent);
+    TEST_ASSERT_TRUE(sensorBusProbeStatus(SENSOR_CLASS_BARO, &probe, &address,
+                                          &whoAmI, &whoAmIValid, NULL));
+    TEST_ASSERT_EQUAL_INT(SENSOR_PROBE_ABSENT, probe);
+    TEST_ASSERT_EQUAL_UINT8(0, address);
+    TEST_ASSERT_FALSE(whoAmIValid);
+
+    sensorBusProcess500Hz();
+    TEST_ASSERT_TRUE(sensorBusGetImu(&sample));
+    TEST_ASSERT_EQUAL_INT16(11, sample.ax);
+    TEST_ASSERT_EQUAL_UINT32(1, sensorBusHealth()->magSamples);
+    TEST_ASSERT_EQUAL_UINT32(0, sensorBusHealth()->baroSamples);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -833,5 +1223,13 @@ int main(void)
     RUN_TEST(test_imu_mount_invalid_perm_falls_back_to_identity);
     RUN_TEST(test_imu_mount_invalid_sign_falls_back_to_identity);
     RUN_TEST(test_imu_mount_missing_params_use_identity);
+    RUN_TEST(test_mpu9250_detected_and_initialised);
+    RUN_TEST(test_accgyro_known_ids_still_detected);
+    RUN_TEST(test_ak8963_fuse_rom_asa_and_st2_order);
+    RUN_TEST(test_ak8963_absent_leaves_imu_ok);
+    RUN_TEST(test_bmp280_at_0x76_compensates);
+    RUN_TEST(test_bmp280_at_0x77_compensates);
+    RUN_TEST(test_bmp280_degenerate_calibration_absent);
+    RUN_TEST(test_bmp280_absent_leaves_imu_and_compass_ok);
     return UNITY_END();
 }

@@ -279,6 +279,80 @@ static void test_nav_box_selects_nav_only_when_valid(void)
     TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(false));
 }
 
+/*
+ * Pins the exact iNav comparison on the evaluation path that the flight loop
+ * uses: value >= 900 + startStep * 25 and value < 900 + endStep * 25, i.e. the
+ * low end is inclusive and the high end is exclusive.
+ */
+static void test_snapshot_range_boundaries(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXANGLE, 0, 0, 48);
+
+    setAux(0, 899);
+    rcModesUpdateActivated(&s_rx);
+    TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXANGLE));
+
+    setAux(0, 900);
+    rcModesUpdateActivated(&s_rx);
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXANGLE));
+
+    setAux(0, 2099);
+    rcModesUpdateActivated(&s_rx);
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXANGLE));
+
+    setAux(0, 2100);
+    rcModesUpdateActivated(&s_rx);
+    TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXANGLE));
+}
+
+static void test_and_operator_with_three_conditions(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXANGLE, 0, 16, 32);
+    setCondition(1, BOXANGLE, 1, 16, 32);
+    setCondition(2, BOXANGLE, 2, 16, 32);
+    TEST_ASSERT_TRUE(rcModesSetOperator(MODE_OPERATOR_AND));
+
+    setAux(0, 1500);
+    setAux(1, 1500);
+    setAux(2, 1500);
+    updateActivatedModes();
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXANGLE));
+
+    setAux(2, 1000);
+    updateActivatedModes();
+    TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXANGLE));
+
+    TEST_ASSERT_TRUE(rcModesSetOperator(MODE_OPERATOR_OR));
+    updateActivatedModes();
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXANGLE));
+}
+
+/*
+ * iNav does not collapse overlapping ranges into one winner: every condition
+ * for a box is ORed, and several boxes may be active at once.  Priority is a
+ * separate step (rcModesSelectedNavBox / rcModesDeriveOutputMode).
+ */
+static void test_overlapping_ranges_same_box_one_active(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXANGLE, 0, 0, 32);
+    setCondition(1, BOXANGLE, 0, 16, 24);
+
+    setAux(0, 1300);
+    updateActivatedModes();
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXANGLE));
+
+    setAux(0, 1600);
+    updateActivatedModes();
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXANGLE));
+
+    setAux(0, 1750);
+    updateActivatedModes();
+    TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXANGLE));
+}
+
 static void test_condition_clear(void)
 {
     modeActivationCondition_t condition;
@@ -307,6 +381,9 @@ int main(void)
     RUN_TEST(test_manual_first_with_nothing_active);
     RUN_TEST(test_angle_selects_stab_with_valid_attitude);
     RUN_TEST(test_nav_box_selects_nav_only_when_valid);
+    RUN_TEST(test_snapshot_range_boundaries);
+    RUN_TEST(test_and_operator_with_three_conditions);
+    RUN_TEST(test_overlapping_ranges_same_box_one_active);
     RUN_TEST(test_condition_clear);
     return UNITY_END();
 }

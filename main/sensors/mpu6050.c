@@ -1,25 +1,14 @@
+/*
+ * S1 - Legacy IMU entry points, now a thin front end over the accgyro detect
+ * chain. The per-part detect/init/read live in accgyro_mpu6050.c,
+ * accgyro_mpu6500.c, accgyro_mpu9250.c and accgyro_icm20602.c; this file only keeps the public
+ * mpu6050.h contract used by the MSP snapshot, calibration and the host tests.
+ */
 #include "mpu6050.h"
 
+#include "accgyro_mpu_common.h"
+#include "driver_registry.h"
 #include "hal_i2c.h"
-#include "platform.h"
-
-#define MPU_ADDR 0x68
-#define REG_SMPLRT_DIV 0x19
-#define REG_CONFIG 0x1A
-#define REG_GYRO_CONFIG 0x1B
-#define REG_ACCEL_CONFIG 0x1C
-#define REG_ACCEL_XOUT_H 0x3B
-#define REG_INT_PIN_CFG 0x37
-#define REG_PWR_MGMT_1 0x6B
-#define REG_WHO_AM_I 0x75
-
-/*
- * MPU6050 register map 4.6 (RM-MPU-6000A-00): INT_PIN_CFG bit 1 BYPASS_EN
- * connects the auxiliary I2C pins to the host bus while the MPU6050 stays out
- * of I2C master mode. The register resets to 0x00; the other bits only affect
- * the interrupt pin, which this target does not use.
- */
-#define INT_PIN_CFG_BYPASS_EN 0x02
 
 #define IMU_PARAM_NAME "imu_type"
 
@@ -28,34 +17,13 @@
  * alone must still link. The pattern matches main/pwm/pwm_output.c.
  */
 extern bool paramGet(const char *name, int32_t *out) __attribute__((weak));
-extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
 
-static uint32_t s_errors;
+static gyroDev_t s_gyro;
 static bool s_ready;
 static imuType_t s_detected = IMU_TYPE_UNKNOWN;
 static imuProbeStatus_t s_probeStatus = IMU_PROBE_NO_DEVICE;
 
-static bool writeReg(uint8_t reg, uint8_t value)
-{
-    uint8_t buf[2] = { reg, value };
-    return halI2cWrite(MPU_ADDR, buf, sizeof(buf));
-}
-
-static imuType_t typeFromWhoAmI(uint8_t id)
-{
-    switch (id) {
-    case IMU_WHO_AM_I_MPU6050:
-        return IMU_TYPE_MPU6050;
-    case IMU_WHO_AM_I_MPU6500:
-        return IMU_TYPE_MPU6500;
-    case IMU_WHO_AM_I_ICM20602:
-        return IMU_TYPE_ICM20602;
-    default:
-        return IMU_TYPE_UNKNOWN;
-    }
-}
-
-static imuType_t requestedType(void)
+imuType_t mpu6050RequestedType(void)
 {
     int32_t value = 0;
 
@@ -70,116 +38,116 @@ static imuType_t requestedType(void)
         return IMU_TYPE_MPU6500;
     case IMU_TYPE_ICM20602:
         return IMU_TYPE_ICM20602;
+    case IMU_TYPE_MPU9250:
+        return IMU_TYPE_MPU9250;
     default:
         return IMU_TYPE_AUTO;
     }
 }
 
-static bool configure(void)
+static bool knownWhoAmI(uint8_t id)
 {
-    /*
-     * MPU6050 register map 4.2 (RM-MPU-6000A-00), MPU6500 register map 2.1
-     * (RM-MPU-6500A-00) and ICM20602 register map 1.0 (RM-ICM-20602A-00) use
-     * the same addresses and encodings for these five writes. No per-part
-     * difference is implemented.
-     */
-    uint8_t preBypass = 0;
-    uint8_t postBypass = 0;
+    size_t count = 0U;
+    const accgyroDriver_t *table = sensorAccgyroDrivers(&count);
 
-    if (!writeReg(REG_PWR_MGMT_1, 0x01) ||
-        !writeReg(REG_SMPLRT_DIV, 0x00) ||
-        !writeReg(REG_CONFIG, 0x04) ||
-        !writeReg(REG_GYRO_CONFIG, 0x18) ||
-        !writeReg(REG_ACCEL_CONFIG, 0x18)) {
-        return false;
+    for (size_t i = 0; i < count; ++i) {
+        if (table[i].whoAmI == id) {
+            return true;
+        }
     }
+    return false;
+}
 
-    (void)halI2cRead(MPU_ADDR, REG_INT_PIN_CFG, &preBypass, 1);
-    if (!writeReg(REG_INT_PIN_CFG, INT_PIN_CFG_BYPASS_EN)) {
-        return false;
+static bool detectAt(const busDevice_t *bus, imuType_t type,
+                     sensorDetectResult_t *result)
+{
+    if (type == IMU_TYPE_AUTO) {
+        return sensorDetectAndInitChain(SENSOR_CLASS_ACCGYRO, (busDevice_t *)bus,
+                                        &s_gyro, result);
     }
-    (void)halI2cRead(MPU_ADDR, REG_INT_PIN_CFG, &postBypass, 1);
-    if (fcLogPrintf != NULL) {
-        fcLogPrintf("MPU6050 INT_PIN_CFG pre=0x%02X post=0x%02X\n",
-                    (unsigned)preBypass, (unsigned)postBypass);
-    }
-
-    return true;
+    return sensorAccgyroInitForType(&s_gyro, bus, type, result);
 }
 
 bool mpu6050InitForType(imuType_t type)
 {
-    uint8_t id = 0;
-    imuType_t detected;
+    size_t count = 0U;
+    const uint8_t *addresses;
+    bool anyAck = false;
+    bool sawId = false;
+    bool idKnown = false;
 
     s_ready = false;
     s_detected = IMU_TYPE_UNKNOWN;
 
-    if (!halI2cProbe(MPU_ADDR) ||
-        !halI2cRead(MPU_ADDR, REG_WHO_AM_I, &id, 1)) {
+    addresses = sensorCandidateAddresses(SENSOR_CLASS_ACCGYRO, &count);
+    if (addresses == NULL) {
         s_probeStatus = IMU_PROBE_NO_DEVICE;
-        s_errors++;
+        s_gyro.dev.errors++;
         return false;
     }
 
-    detected = typeFromWhoAmI(id);
-    if (detected == IMU_TYPE_UNKNOWN) {
-        s_probeStatus = IMU_PROBE_UNKNOWN_ID;
-        s_errors++;
-        return false;
+    for (size_t i = 0; i < count; ++i) {
+        busDevice_t bus;
+        sensorDetectResult_t result;
+        bool ok;
+
+        if (!halI2cProbe(addresses[i])) {
+            continue;
+        }
+        anyAck = true;
+        bus.type = SENSOR_BUS_I2C;
+        bus.instance = SENSOR_I2C_BUS_INSTANCE;
+        bus.address = addresses[i];
+
+        ok = detectAt(&bus, type, &result);
+        if (result.whoAmIValid) {
+            sawId = true;
+            if (knownWhoAmI(result.whoAmI)) {
+                idKnown = true;
+            }
+        }
+
+        if (result.status == SENSOR_PROBE_INIT_FAILED ||
+            (ok && s_gyro.initFn != NULL && !s_gyro.dev.healthy)) {
+            s_probeStatus = IMU_PROBE_CONFIG_FAILED;
+            s_gyro.dev.errors++;
+            return false;
+        }
+        if (ok && result.status == SENSOR_PROBE_OK) {
+            s_detected = s_gyro.type;
+            s_ready = true;
+            s_probeStatus = IMU_PROBE_OK;
+            return true;
+        }
     }
-    if (type != IMU_TYPE_AUTO && type != detected) {
+
+    if (!anyAck || !sawId) {
+        s_probeStatus = IMU_PROBE_NO_DEVICE;
+    } else if (type != IMU_TYPE_AUTO && idKnown) {
         s_probeStatus = IMU_PROBE_TYPE_MISMATCH;
-        s_errors++;
-        return false;
+    } else {
+        s_probeStatus = IMU_PROBE_UNKNOWN_ID;
     }
-    if (!configure()) {
-        s_probeStatus = IMU_PROBE_CONFIG_FAILED;
-        s_errors++;
-        return false;
-    }
-
-    s_detected = detected;
-    s_probeStatus = IMU_PROBE_OK;
-    s_ready = true;
-    return true;
+    s_gyro.dev.errors++;
+    return false;
 }
 
 bool mpu6050Init(void)
 {
-    return mpu6050InitForType(requestedType());
+    return mpu6050InitForType(mpu6050RequestedType());
 }
 
 bool mpu6050Read(imuSample_t *out)
 {
-    uint8_t buf[14];
-    imuSample_t sample;
-
-    if (out == NULL || !s_ready) {
+    if (out == NULL || !s_ready || s_gyro.readFn == NULL) {
         return false;
     }
-    if (!halI2cRead(MPU_ADDR, REG_ACCEL_XOUT_H, buf, sizeof(buf))) {
-        s_errors++;
-        return false;
-    }
-
-    sample.ax = (int16_t)((buf[0] << 8) | buf[1]);
-    sample.ay = (int16_t)((buf[2] << 8) | buf[3]);
-    sample.az = (int16_t)((buf[4] << 8) | buf[5]);
-    int16_t rawTemp = (int16_t)((buf[6] << 8) | buf[7]);
-    sample.gx = (int16_t)((buf[8] << 8) | buf[9]);
-    sample.gy = (int16_t)((buf[10] << 8) | buf[11]);
-    sample.gz = (int16_t)((buf[12] << 8) | buf[13]);
-    sample.tempCentiC = (int16_t)(((int32_t)rawTemp * 100 + 170) / 340 + 3653);
-    sample.timestampMs = platformMillis();
-
-    *out = sample;
-    return true;
+    return s_gyro.readFn(&s_gyro, out);
 }
 
 uint32_t mpu6050ErrorCount(void)
 {
-    return s_errors;
+    return s_gyro.dev.errors;
 }
 
 imuType_t mpu6050DetectedType(void)
@@ -203,6 +171,8 @@ const char *imuTypeName(imuType_t type)
         return "MPU6500";
     case IMU_TYPE_ICM20602:
         return "ICM20602";
+    case IMU_TYPE_MPU9250:
+        return "MPU9250";
     default:
         return "unknown";
     }

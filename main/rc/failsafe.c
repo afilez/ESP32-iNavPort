@@ -2,13 +2,144 @@
  * O4 - failsafe service.
  *
  * Contract: docs/fc/components/o4-failsafe.md sections 3, 4 and 5.
+ * Configuration layout follows iNav 6.0 src/main/flight/failsafe.h:32-46;
+ * delays are consumed as tenths of a second like iNav
+ * flight/failsafe.c:153-154.
  */
 #include "failsafe.h"
 
 #include <stddef.h>
 
+/* Reduced host targets link this module without the C1 parameter store. */
+extern bool paramGet(const char *name, int32_t *out) __attribute__((weak));
+
+/*
+ * Built-in boot values. They mirror the defaults registered in
+ * main/config/param_defaults.c and are the fallback when paramGet is absent
+ * (or the store has not been initialised).
+ */
+#define FAILSAFE_DEFAULT_THROTTLE_LOW_DELAY 0u
+#define FAILSAFE_DEFAULT_DELAY              1u
+#define FAILSAFE_DEFAULT_RECOVERY_DELAY     1u
+#define FAILSAFE_DEFAULT_OFF_DELAY          200u
+#define FAILSAFE_DEFAULT_PROCEDURE          0u
+#define FAILSAFE_DEFAULT_FW_ROLL_ANGLE      (-200)
+#define FAILSAFE_DEFAULT_FW_PITCH_ANGLE     100
+#define FAILSAFE_DEFAULT_FW_YAW_RATE        (-45)
+#define FAILSAFE_DEFAULT_STICK_THRESHOLD    50u
+#define FAILSAFE_DEFAULT_MIN_DISTANCE       0u
+#define FAILSAFE_DEFAULT_MIN_DISTANCE_PROC  1u
+#define FAILSAFE_DEFAULT_MISSION_DELAY      0
+
+failsafeConfig_t s_failsafeConfig;
+
 static failsafeState_t s_state;
 static uint32_t s_stateSinceMs;
+static bool s_configLoaded;
+
+static bool configGet(const char *name, int32_t *out)
+{
+    if (paramGet == NULL) {
+        return false;
+    }
+    return paramGet(name, out);
+}
+
+static void configLoadU8(const char *name, uint8_t *dst)
+{
+    int32_t value;
+
+    if (configGet(name, &value)) {
+        *dst = (uint8_t)value;
+    }
+}
+
+static void configLoadU16(const char *name, uint16_t *dst)
+{
+    int32_t value;
+
+    if (configGet(name, &value)) {
+        *dst = (uint16_t)value;
+    }
+}
+
+static void configLoadI16(const char *name, int16_t *dst)
+{
+    int32_t value;
+
+    if (configGet(name, &value)) {
+        *dst = (int16_t)value;
+    }
+}
+
+static void failsafeConfigDefaults(void)
+{
+    s_failsafeConfig.failsafe_throttle_low_delay =
+        FAILSAFE_DEFAULT_THROTTLE_LOW_DELAY;
+    s_failsafeConfig.failsafe_delay = FAILSAFE_DEFAULT_DELAY;
+    s_failsafeConfig.failsafe_recovery_delay =
+        FAILSAFE_DEFAULT_RECOVERY_DELAY;
+    s_failsafeConfig.failsafe_off_delay = FAILSAFE_DEFAULT_OFF_DELAY;
+    s_failsafeConfig.failsafe_procedure = FAILSAFE_DEFAULT_PROCEDURE;
+    s_failsafeConfig.failsafe_fw_roll_angle = FAILSAFE_DEFAULT_FW_ROLL_ANGLE;
+    s_failsafeConfig.failsafe_fw_pitch_angle =
+        FAILSAFE_DEFAULT_FW_PITCH_ANGLE;
+    s_failsafeConfig.failsafe_fw_yaw_rate = FAILSAFE_DEFAULT_FW_YAW_RATE;
+    s_failsafeConfig.failsafe_stick_motion_threshold =
+        FAILSAFE_DEFAULT_STICK_THRESHOLD;
+    s_failsafeConfig.failsafe_min_distance = FAILSAFE_DEFAULT_MIN_DISTANCE;
+    s_failsafeConfig.failsafe_min_distance_procedure =
+        FAILSAFE_DEFAULT_MIN_DISTANCE_PROC;
+    s_failsafeConfig.failsafe_mission_delay = FAILSAFE_DEFAULT_MISSION_DELAY;
+}
+
+static void failsafeConfigLoad(void)
+{
+    failsafeConfigDefaults();
+
+    configLoadU16("failsafe_throttle_low_delay",
+                  &s_failsafeConfig.failsafe_throttle_low_delay);
+    configLoadU8("failsafe_delay", &s_failsafeConfig.failsafe_delay);
+    configLoadU8("failsafe_recovery_delay",
+                 &s_failsafeConfig.failsafe_recovery_delay);
+    configLoadU8("failsafe_off_delay", &s_failsafeConfig.failsafe_off_delay);
+    configLoadU8("failsafe_procedure", &s_failsafeConfig.failsafe_procedure);
+    configLoadI16("failsafe_fw_roll_angle",
+                  &s_failsafeConfig.failsafe_fw_roll_angle);
+    configLoadI16("failsafe_fw_pitch_angle",
+                  &s_failsafeConfig.failsafe_fw_pitch_angle);
+    configLoadI16("failsafe_fw_yaw_rate",
+                  &s_failsafeConfig.failsafe_fw_yaw_rate);
+    configLoadU16("failsafe_stick_threshold",
+                  &s_failsafeConfig.failsafe_stick_motion_threshold);
+    configLoadU16("failsafe_min_distance",
+                  &s_failsafeConfig.failsafe_min_distance);
+    configLoadU8("failsafe_min_distance_procedure",
+                 &s_failsafeConfig.failsafe_min_distance_procedure);
+    configLoadI16("failsafe_mission_delay",
+                  &s_failsafeConfig.failsafe_mission_delay);
+
+    s_configLoaded = true;
+}
+
+static void failsafeConfigEnsureLoaded(void)
+{
+    if (!s_configLoaded) {
+        failsafeConfigLoad();
+    }
+}
+
+static uint32_t failsafeDelayMs(void)
+{
+    return (uint32_t)s_failsafeConfig.failsafe_delay *
+           FAILSAFE_MS_PER_DECISECOND;
+}
+
+static uint32_t failsafeRecoveryMs(void)
+{
+    return (uint32_t)s_failsafeConfig.failsafe_recovery_delay *
+           FAILSAFE_MS_PER_DECISECOND;
+}
 
 /*
  * Wrap-safe age in ms. A zero, backwards or non-monotonic timestamp yields 0
@@ -31,9 +162,11 @@ failsafeRequest_t failsafeEvaluate(const rcChannels_t *rc,
 {
     failsafeRequest_t request = { false, false, false };
 
+    failsafeConfigEnsureLoaded();
+
     if (rc == NULL || !rc->valid) {
         request.rcLost = true;
-    } else if (elapsedMs(nowMs, rc->lastUpdateMs) > TARGET_RC_FAILSAFE_MS) {
+    } else if (elapsedMs(nowMs, rc->lastUpdateMs) > failsafeDelayMs()) {
         request.rcLost = true;
     }
 
@@ -59,6 +192,7 @@ bool failsafeRequestActive(const failsafeRequest_t *request)
 
 void failsafeInit(void)
 {
+    failsafeConfigLoad();
     s_state = FAILSAFE_STATE_OK;
     s_stateSinceMs = 0u;
 }
@@ -68,7 +202,7 @@ static bool frameIsFresh(const rcChannels_t *rc, uint32_t nowMs)
     if (rc == NULL || !rc->valid) {
         return false;
     }
-    return elapsedMs(nowMs, rc->lastUpdateMs) <= TARGET_RC_FAILSAFE_MS;
+    return elapsedMs(nowMs, rc->lastUpdateMs) <= failsafeDelayMs();
 }
 
 failsafeVerdict_t failsafeUpdate(const rcChannels_t *rc,
@@ -94,7 +228,7 @@ failsafeVerdict_t failsafeUpdate(const rcChannels_t *rc,
             s_stateSinceMs = nowMs;
             break;
         case FAILSAFE_STATE_LINK_LOST:
-            if (elapsedMs(nowMs, s_stateSinceMs) > FAILSAFE_CONFIRM_MS) {
+            if (elapsedMs(nowMs, s_stateSinceMs) > failsafeDelayMs()) {
                 s_state = FAILSAFE_STATE_FAILSAFE;
             }
             break;
@@ -117,7 +251,7 @@ failsafeVerdict_t failsafeUpdate(const rcChannels_t *rc,
                 s_state = FAILSAFE_STATE_LINK_LOST;
                 s_stateSinceMs = nowMs;
             } else if (elapsedMs(nowMs, s_stateSinceMs) >
-                       FAILSAFE_RECOVERY_MS) {
+                       failsafeRecoveryMs()) {
                 s_state = FAILSAFE_STATE_OK;
             }
             break;

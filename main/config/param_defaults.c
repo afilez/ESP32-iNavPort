@@ -172,6 +172,25 @@ const paramDefault_t g_paramDefaults[] = {
     MODE_CONDITION(10, 255, 0, 0,  0)
     MODE_CONDITION(11, 255, 0, 0,  0)
     MODE_CONDITION(12, 255, 0, 0,  0)
+    /*
+     * O4 failsafe configuration, iNav fc/settings.yaml:784-846 names and
+     * ranges.  The two delay fields use the project boot value of 1 tenth of
+     * a second (100 ms) instead of iNav's 5 so the default link-loss and
+     * recovery behaviour is unchanged; every other field keeps the iNav
+     * default.
+     */
+    { "failsafe_delay",                  PARAM_DEF_U8,  1,    0,   200,  "ds" },
+    { "failsafe_recovery_delay",         PARAM_DEF_U8,  1,    0,   200,  "ds" },
+    { "failsafe_off_delay",              PARAM_DEF_U8,  200,  0,   200,  "ds" },
+    { "failsafe_throttle_low_delay",     PARAM_DEF_I32, 0,    0,   300,  "ds" },
+    { "failsafe_procedure",              PARAM_DEF_U8,  0,    0,   3,    "-" },
+    { "failsafe_stick_threshold",        PARAM_DEF_I32, 50,   0,   500,  "-" },
+    { "failsafe_fw_roll_angle",          PARAM_DEF_I32, -200, -800, 800, "ddeg" },
+    { "failsafe_fw_pitch_angle",         PARAM_DEF_I32, 100,  -800, 800, "ddeg" },
+    { "failsafe_fw_yaw_rate",            PARAM_DEF_I32, -45,  -1000, 1000, "dps" },
+    { "failsafe_min_distance",           PARAM_DEF_I32, 0,    0,   65000, "cm" },
+    { "failsafe_min_distance_procedure", PARAM_DEF_U8,  1,    0,   3,    "-" },
+    { "failsafe_mission_delay",          PARAM_DEF_I32, 0,    -1,  600,  "s" },
 #endif
 };
 

@@ -9,19 +9,23 @@
 
 #include "config/param.h"
 #include "config/port_config.h"
+#include "control/mixer.h"
 #include "fc/rc_modes.h"
 #include "config/storage.h"
 #include "hal_console.h"
 #include "hal_i2c.h"
 #include "nav/waypoint.h"
 #include "platform.h"
+#include "pwm/pwm_output.h"
 #include "sched/scheduler.h"
 #include "sensors/calibration.h"
+#include "sensors/driver_registry.h"
 #include "sensors/sensor_bus.h"
 #include "rx/rx.h"
 #include "../protocol/ibus/ibus_slave.h"
 #include "../protocol/msp/msp_fc.h"
 #include "../protocol/msp/msp_protocol.h"
+#include "../protocol/msp/msp_sensor.h"
 
 /*
  * Some host targets compile this file without linking nav/waypoint.c, so the
@@ -32,6 +36,8 @@ extern uint16_t waypointCount(void) __attribute__((weak));
 /* Host console targets do not link the output layer. */
 extern bool rcOutputIsArmed(void) __attribute__((weak));
 extern bool rcOutputRearmRequired(void) __attribute__((weak));
+extern uint8_t pwmOutputGetPulses(uint16_t *out, uint8_t maxChannels)
+    __attribute__((weak));
 
 #include <stddef.h>
 #include <stdio.h>
@@ -63,7 +69,7 @@ extern bool rcOutputRearmRequired(void) __attribute__((weak));
 
 #define LINE_MAX            64
 #define LINE_DATA_MAX       (LINE_MAX - 1)
-#define MAX_COMMANDS        64
+#define MAX_COMMANDS        72
 #define MAX_ARGS            8
 #define CLI_ENTRY_QUIET_MS  100U
 
@@ -130,7 +136,9 @@ static bool cmdSerial(int argc, char **argv);
 static bool cmdRx(int argc, char **argv);
 #endif
 static bool cmdCalib(int argc, char **argv);
+static bool cmdPitot(int argc, char **argv);
 static bool cmdAux(int argc, char **argv);
+static bool cmdMixer(int argc, char **argv);
 static bool cmdMode(int argc, char **argv);
 #ifndef CONSOLE_NO_SENSOR_TASKS
 static bool cmdSensors(int argc, char **argv);
@@ -184,6 +192,7 @@ static const consoleCmdDef_t s_defaultCommands[] = {
       " - start/stop PWM on LED pin, 0..100 duty ratio\r\n\t[<value>]\r\n" },
     { "map", cmdStub, " - configure rc channel order\r\n\t[<map>]" },
     { "memory", cmdStub, " - view memory usage" },
+    { "mixer", cmdMixer, " - show per-channel mixer table" },
     { "mmix", cmdStub, " - custom motor mixer" },
     { "mode", cmdMode,
       " - show output mode, validity, arm and active modes" },
@@ -219,6 +228,10 @@ static const consoleCmdDef_t s_defaultCommands[] = {
       "<gvar> <default> <min> <max>\r\n\treset\r\n" },
     { "pid", cmdPid,
       " - show PID controller gains\r\n\t[roll|pitch|yaw]" },
+#ifndef CONSOLE_NO_SENSOR_TASKS
+    { "pitot", cmdPitot,
+      " - show MSP pitot pressure, temperature, age and counters" },
+#endif
     { "osd_custom_elements", cmdStub,
       " - configurable OSD custom elements\r\n\t"
       "<#> <part0 type> <part0 value> <part1 type> <part1 value> "
@@ -606,26 +619,66 @@ static void writeSensorData(sensorDevice_t device)
     }
 }
 
+static sensorClass_t sensorDeviceClass(sensorDevice_t device)
+{
+    switch (device) {
+    case SENSOR_DEVICE_IMU:
+        return SENSOR_CLASS_ACCGYRO;
+    case SENSOR_DEVICE_BARO:
+        return SENSOR_CLASS_BARO;
+    case SENSOR_DEVICE_MAG:
+        return SENSOR_CLASS_COMPASS;
+    default:
+        return SENSOR_CLASS_ACCGYRO;
+    }
+}
+
 static void writeSensorRow(sensorDevice_t device)
 {
     sensorStatus_t status;
+    sensorProbeStatus_t probe = SENSOR_PROBE_ABSENT;
+    const char *driverName = NULL;
+    uint8_t address = 0U;
+    uint8_t whoAmI = 0U;
+    bool whoAmIValid = false;
+    char part[16];
+    char addr[8];
+    char id[8];
     char age[12];
-    char line[64];
+    char line[96];
 
     if (!sensorBusGetStatus(device, &status)) {
         return;
+    }
+    (void)sensorBusProbeStatus(sensorDeviceClass(device), &probe, &address,
+                               &whoAmI, &whoAmIValid, &driverName);
+    if (driverName != NULL) {
+        snprintf(part, sizeof(part), "%s", driverName);
+    } else {
+        strcpy(part, "unknown");
+    }
+    if (address != 0U) {
+        snprintf(addr, sizeof(addr), "0x%02X", (unsigned)address);
+    } else {
+        strcpy(addr, "-");
+    }
+    if (whoAmIValid) {
+        snprintf(id, sizeof(id), "0x%02X", (unsigned)whoAmI);
+    } else {
+        strcpy(id, "-");
     }
     if (status.valid) {
         snprintf(age, sizeof(age), "%lu", (unsigned long)status.ageMs);
     } else {
         strcpy(age, "-");
     }
-    snprintf(line, sizeof(line), "%-7s %-7s %6lu %7s  ",
-             sensorDeviceName(device), status.present ? "yes" : "no",
+    snprintf(line, sizeof(line), "%-7s %-10s %-5s %-5s %-11s %-7s %6lu %7s  ",
+             sensorDeviceName(device), part, addr, id,
+             sensorProbeStatusName(probe), status.present ? "yes" : "no",
              (unsigned long)status.errors, age);
     writeStr(line);
     if (!status.present) {
-        writeStr("absent");
+        writeStr(probe == SENSOR_PROBE_ABSENT ? "absent" : "not usable");
     } else if (!status.valid) {
         writeStr("no sample");
     } else {
@@ -682,7 +735,7 @@ static bool cmdSensors(int argc, char **argv)
     (void)argc;
     (void)argv;
 
-    writeStr("Device  Present  Errors  Age(ms)  Data\r\n");
+    writeStr("Device  Part       Addr  Id    Status      Present Errors Age(ms)  Data\r\n");
     for (uint32_t i = 0U; i < SENSOR_DEVICE_COUNT; i++) {
         writeSensorRow((sensorDevice_t)i);
     }
@@ -912,16 +965,21 @@ static bool parseRangeStep(const char *text, uint8_t *step)
 static void writeAuxCondition(uint8_t index,
                               const modeActivationCondition_t *condition)
 {
-    char line[64];
+    char line[80];
     uint8_t permanentId = rcModesBoxPermanentId(condition->modeId);
     uint16_t startUs = (uint16_t)MODE_STEP_TO_CHANNEL_VALUE(
         condition->range.startStep);
     uint16_t endUs = (uint16_t)MODE_STEP_TO_CHANNEL_VALUE(
         condition->range.endStep);
-    int n = snprintf(line, sizeof(line), "aux %u %u %u %u %u\r\n",
+    bool active = (unsigned)condition->modeId < RC_MODES_BOX_COUNT &&
+                  IS_RANGE_USABLE(&condition->range) &&
+                  isRangeActive(condition->auxChannelIndex,
+                                &condition->range);
+    int n = snprintf(line, sizeof(line), "aux %u %u %u %u %u %s\r\n",
                      (unsigned)index, (unsigned)permanentId,
                      (unsigned)condition->auxChannelIndex,
-                     (unsigned)startUs, (unsigned)endUs);
+                     (unsigned)startUs, (unsigned)endUs,
+                     active ? "active" : "idle");
 
     if (n > 0 && n < (int)sizeof(line)) {
         writeStr(line);
@@ -943,6 +1001,8 @@ static bool cmdAux(int argc, char **argv)
                 writeAuxCondition(i, &condition);
             }
         }
+        writeStr(rcModesGetOperator() == MODE_OPERATOR_AND
+                     ? "aux operator AND\r\n" : "aux operator OR\r\n");
         return true;
     }
 
@@ -996,6 +1056,48 @@ static bool cmdAux(int argc, char **argv)
     if (!rcModesSetCondition((uint8_t)index, &condition)) {
         writeStr("### ERROR: invalid aux argument, slot cleared\r\n");
         return false;
+    }
+    return true;
+}
+
+static bool cmdMixer(int argc, char **argv)
+{
+    char line[96];
+    uint16_t pulses[MIXER_MAX_CHANNELS];
+    uint8_t pulseCount = 0;
+    int n;
+
+    (void)argc;
+    (void)argv;
+
+    if (pwmOutputGetPulses != NULL) {
+        pulseCount = pwmOutputGetPulses(pulses, MIXER_MAX_CHANNELS);
+    }
+
+    for (uint8_t i = 0; i < MIXER_MAX_CHANNELS; i++) {
+        mixerRule_t rule;
+        unsigned pulse = 0;
+
+        if (!mixerRuleGet(i, &rule)) {
+            rule.src = MIXER_SRC_NONE;
+            rule.rate = 0;
+            rule.offset = 0;
+            rule.reverse = false;
+            rule.neutral = MIXER_DEFAULT_NEUTRAL_US;
+        }
+        if (i < pulseCount) {
+            pulse = pulses[i];
+        }
+
+        n = snprintf(line, sizeof(line), "mixer %u %s %ld %ld %u %u %u\r\n",
+                     (unsigned)i, mixerSourceName(rule.src),
+                     (long)(rule.rate / Q16_ONE),
+                     (long)(rule.offset / Q16_ONE),
+                     rule.reverse ? 1u : 0u,
+                     (unsigned)rule.neutral, pulse);
+        if (n > 0 && n < (int)sizeof(line)) {
+            writeStr(line);
+        }
     }
     return true;
 }
@@ -1159,6 +1261,9 @@ static bool cmdSet(int argc, char **argv)
     if (!paramSet(p->name, (int32_t)value, &applied)) {
         writeStr("### ERROR: Invalid name\r\n");
         return false;
+    }
+    if (strncmp(p->name, "mix_", 4) == 0) {
+        mixerReload();
     }
     writeStr(p->name);
     writeStr(" set to ");
@@ -1431,6 +1536,43 @@ static bool cmdRx(int argc, char **argv)
                  (unsigned)channels->us[ch]);
         writeStr(line);
     }
+    return true;
+}
+
+static bool cmdPitot(int argc, char **argv)
+{
+    char line[256];
+
+    (void)argc;
+    (void)argv;
+
+    snprintf(line, sizeof(line), "status %s\r\n",
+             mspSensorGetStatusString());
+    writeStr(line);
+    snprintf(line, sizeof(line), "diff_pa %.1f\r\n",
+             (double)mspSensorGetDiffPressure());
+    writeStr(line);
+    snprintf(line, sizeof(line), "temp_cdeg %d\r\n",
+             (int)mspSensorGetTemperature());
+    writeStr(line);
+    snprintf(line, sizeof(line), "age_ms %lu\r\n",
+             (unsigned long)mspSensorGetAgeMs());
+    writeStr(line);
+    snprintf(line, sizeof(line), "valid %u\r\n",
+             mspSensorIsValid() ? 1u : 0u);
+    writeStr(line);
+    snprintf(line, sizeof(line), "calibrated %u\r\n",
+             mspSensorIsCalibrated() ? 1u : 0u);
+    writeStr(line);
+    snprintf(line, sizeof(line), "frames %lu\r\n",
+             (unsigned long)mspSensorGetFrameCount());
+    writeStr(line);
+    snprintf(line, sizeof(line), "rejected %lu\r\n",
+             (unsigned long)mspSensorGetRejectedFrameCount());
+    writeStr(line);
+    snprintf(line, sizeof(line), "checksum_errors %lu\r\n",
+             (unsigned long)mspSensorGetChecksumErrorCount());
+    writeStr(line);
     return true;
 }
 #endif

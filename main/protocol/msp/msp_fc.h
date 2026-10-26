@@ -27,6 +27,68 @@ bool mspFcHandle(const mspPacket_t *request, uint8_t *reply, int replySize,
 #define MSP_FC_MAX_SERVO_CHANNELS 12
 #define MSP_FC_MOTOR_COUNT        8
 
+/* Commands added for the Configurator pages that read the board config. */
+#define MSP_FC_FEATURE                   36  /* iNav msp_protocol.h:130 */
+#define MSP_FC_SET_MIXER                 43  /* iNav msp_protocol.h:140 */
+#define MSP_FC_SERVO_CONFIGURATIONS     120  /* iNav msp_protocol.h:256 */
+#define MSP_FC_STATUS_EX                150  /* iNav msp_protocol.h:296 */
+#define MSP_FC_SET_SERVO_CONFIGURATION  212  /* iNav msp_protocol.h:276 */
+#define MSP2_COMMON_SETTING         0x1003   /* iNav msp_protocol_v2_common.h:20 */
+#define MSP2_COMMON_SET_SETTING     0x1004   /* iNav msp_protocol_v2_common.h:21 */
+#define MSP2_COMMON_SETTING_INFO    0x1007   /* iNav msp_protocol_v2_common.h:26 */
+#define MSP2_COMMON_PG_LIST         0x1008   /* iNav msp_protocol_v2_common.h:27 */
+#define MSP2_INAV_MIXER             0x2010   /* iNav msp_protocol_v2_inav.h:38 */
+
+/*
+ * Configurator page commands (iNav MSP v1 ids unless the name carries MSP2).
+ * Each id cites the iNav 6.0 definition; the payload layout and the firmware
+ * data source are documented at the writer in msp_fc.c.
+ */
+#define MSP_FC_BOARD_ALIGNMENT      38  /* iNav msp_protocol.h:133 */
+#define MSP_FC_SET_BOARD_ALIGNMENT  39  /* iNav msp_protocol.h:134 */
+#define MSP_FC_RX_CONFIG            44  /* iNav msp_protocol.h:142 */
+#define MSP_FC_SET_RX_CONFIG        45  /* iNav msp_protocol.h:143 */
+#define MSP_FC_ARMING_CONFIG        61  /* iNav msp_protocol.h:166 */
+#define MSP_FC_SET_ARMING_CONFIG    62  /* iNav msp_protocol.h:167 */
+#define MSP_FC_SENSOR_CONFIG        96  /* iNav msp_protocol.h:214 */
+#define MSP_FC_SET_SENSOR_CONFIG    97  /* iNav msp_protocol.h:215 */
+#define MSP_FC_RAW_GPS             106  /* iNav msp_protocol.h:243 */
+#define MSP_FC_COMP_GPS            107  /* iNav msp_protocol.h:244 */
+#define MSP_FC_ALTITUDE            109  /* iNav msp_protocol.h:246 */
+
+/*
+ * MultiWii legacy battery ids.  iNav 6.0 REMOVED both: msp_protocol.h defines
+ * no MSP_BATTERY_CONFIG/MSP_SET_BATTERY_CONFIG and fc_msp.c has no handler
+ * (only MSP2_INAV_BATTERY_CONFIG 0x2005 / 0x2006 exist).  They stay registered
+ * with an empty payload because a Configurator may still probe the ids; the
+ * layout is unconfirmed, see the TODO in msp_fc.c.
+ */
+#define MSP_FC_BATTERY_CONFIG       32
+#define MSP_FC_SET_BATTERY_CONFIG   33
+
+#define MSP2_INAV_ANALOG            0x2002  /* iNav msp_protocol_v2_inav.h:23 */
+#define MSP2_INAV_MISC              0x2003  /* iNav msp_protocol_v2_inav.h:24 */
+#define MSP2_INAV_SET_MISC          0x2004  /* iNav msp_protocol_v2_inav.h:25 */
+#define MSP2_INAV_BATTERY_CONFIG    0x2005  /* iNav msp_protocol_v2_inav.h:26 */
+#define MSP2_INAV_SET_BATTERY_CONFIG 0x2006 /* iNav msp_protocol_v2_inav.h:27 */
+#define MSP2_INAV_RATE_PROFILE      0x2007  /* iNav msp_protocol_v2_inav.h:28 */
+#define MSP2_INAV_SET_RATE_PROFILE  0x2008  /* iNav msp_protocol_v2_inav.h:29 */
+#define MSP2_INAV_AIR_SPEED         0x2009  /* iNav msp_protocol_v2_inav.h:30 */
+#define MSP2_INAV_OUTPUT_MAPPING    0x200A  /* iNav msp_protocol_v2_inav.h:31 */
+#define MSP2_INAV_SAFEHOME          0x2038  /* iNav msp_protocol_v2_inav.h:84 */
+#define MSP2_INAV_MISC2             0x203A  /* iNav msp_protocol_v2_inav.h:87 */
+
+/* iNav command name for a registered id, NULL when this handler does not
+ * answer it. INVENTED helper, used by tests and diagnostics. */
+const char *mspFcCommandName(uint16_t cmd);
+
+/* Command-table enumeration. INVENTED helpers (same spirit as
+ * mspFcCommandName): the table is file-scoped, so tests and diagnostics need
+ * these two accessors to check id uniqueness and coverage. */
+#define MSP_FC_COMMAND_NONE 0xFFFFu
+uint16_t mspFcCommandCount(void);
+uint16_t mspFcCommandIdAt(uint16_t index);
+
 /* MSP_STATUS flightModeFlags bits (MultiWii/iNav legacy assignment). */
 #define MSP_FC_FLAG_ARM     0x00000001u
 #define MSP_FC_FLAG_ANGLE   0x00000002u

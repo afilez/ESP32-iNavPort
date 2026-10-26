@@ -13,6 +13,29 @@
 #define T0 1000u
 
 static rcChannels_t s_rc;
+static bool s_fakeParamActive;
+static int32_t s_fakeDelayDs;
+static int32_t s_fakeRecoveryDs;
+
+/*
+ * Stand-in for the C1 store: the reduced failsafe target does not link
+ * param.c, so this strong definition replaces the weak lookup in failsafe.c.
+ */
+bool paramGet(const char *name, int32_t *out)
+{
+    if (!s_fakeParamActive) {
+        return false;
+    }
+    if (strcmp(name, "failsafe_delay") == 0) {
+        *out = s_fakeDelayDs;
+        return true;
+    }
+    if (strcmp(name, "failsafe_recovery_delay") == 0) {
+        *out = s_fakeRecoveryDs;
+        return true;
+    }
+    return false;
+}
 
 static void makeValidFrame(uint32_t nowMs)
 {
@@ -302,6 +325,20 @@ void test_stale_rc_and_stale_imu_together(void)
     TEST_ASSERT_TRUE(request.imuUnhealthy);
 }
 
+void test_configured_delay_is_loaded(void)
+{
+    s_fakeDelayDs = 5;
+    s_fakeRecoveryDs = 5;
+    s_fakeParamActive = true;
+    failsafeInit();
+    makeValidFrame(T0);
+
+    TEST_ASSERT_FALSE(failsafeEvaluate(&s_rc, T0 + 400u, true, T0).rcLost);
+    TEST_ASSERT_TRUE(failsafeEvaluate(&s_rc, T0 + 501u, true, T0).rcLost);
+
+    s_fakeParamActive = false;
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -322,5 +359,6 @@ int main(void)
     RUN_TEST(test_imu_fault_alone_is_advisory);
     RUN_TEST(test_rc_loss_triggers_with_healthy_or_missing_imu);
     RUN_TEST(test_stale_rc_and_stale_imu_together);
+    RUN_TEST(test_configured_delay_is_loaded);
     return UNITY_END();
 }

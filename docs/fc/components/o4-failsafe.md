@@ -5,6 +5,62 @@ Layer: L2
 Milestone: V4
 Depends on: `rc_channels.h`
 
+## 0. Provenance
+
+The fail-safe *configuration* is now modelled on iNav 6.0 rather than invented.
+`failsafeConfig_t` in `main/rc/failsafe.h` mirrors
+`src/main/flight/failsafe.h:32-46` field for field (names, order and units),
+and `failsafeProcedure_e` mirrors `src/main/flight/failsafe.h:119-123`.
+iNav's `PG_REGISTER` storage (`failsafe.c:70`) is replaced by the project
+parameter store; the live instance is `s_failsafeConfig`.
+
+iNav fields are consumed as follows (line numbers read from the 6.0 tree):
+
+| iNav field | Consumed at | Project mapping |
+|---|---|---|
+| `failsafe_delay` | `flight/failsafe.c:153` (`rxDataFailurePeriod`) | RC-loss age gate and `LINK_LOST` confirmation window, tenths of a second |
+| `failsafe_recovery_delay` | `flight/failsafe.c:154` (`rxDataRecoveryPeriod`) | `RECOVERING` window before `OK`, tenths of a second |
+| `failsafe_off_delay` | `flight/failsafe.c:226,240` | stored and persisted; motor-stop timer is not implemented here |
+| `failsafe_throttle_low_delay` | `flight/failsafe.c:391-396,564-567` | stored and persisted; "just disarm" is not implemented here |
+| `failsafe_procedure` | `flight/failsafe.c:163` (`activeProcedure`) | stored and persisted; only `AUTO_LANDING` output is executed |
+| `failsafe_fw_roll_angle` / `failsafe_fw_pitch_angle` / `failsafe_fw_yaw_rate` | `flight/failsafe.c:78-80` defaults | stored and persisted; fixed-wing landing attitude is not implemented here |
+| `failsafe_stick_motion_threshold` | `flight/failsafe.c:320-327` | stored and persisted; stick-motion recovery gate is not implemented here |
+| `failsafe_min_distance` / `failsafe_min_distance_procedure` | `flight/failsafe.c:353-362` | stored and persisted; distance-based procedure selection is not implemented here |
+| `failsafe_mission_delay` | `flight/failsafe.c:336-341` | stored and persisted; WP-mission delay is not implemented here |
+
+`PERIOD_RXDATA_FAILURE = 200 ms` (`flight/failsafe.h:26`) is the fixed iNav
+detector on top of `failsafe_delay`; the project keeps a single configurable
+window instead of that fixed term so the default timing is unchanged.
+
+### 0.1 Parameter set
+
+Registered in `main/config/param_defaults.c` with the iNav names from
+`fc/settings.yaml:784-846` and the ranges declared there. `failsafe_stick_threshold`
+(`fc/settings.yaml:812-816`) is the wire name for the field
+`failsafe_stick_motion_threshold`.
+
+| Parameter | Type | Default | Min | Max | Unit |
+|---|---|---|---|---|---|
+| `failsafe_delay` | U8 | 1 | 0 | 200 | 0.1 s |
+| `failsafe_recovery_delay` | U8 | 1 | 0 | 200 | 0.1 s |
+| `failsafe_off_delay` | U8 | 200 | 0 | 200 | 0.1 s |
+| `failsafe_throttle_low_delay` | I32 | 0 | 0 | 300 | 0.1 s |
+| `failsafe_procedure` | U8 | 0 (LAND) | 0 | 3 | enum |
+| `failsafe_stick_threshold` | I32 | 50 | 0 | 500 | RC delta |
+| `failsafe_fw_roll_angle` | I32 | -200 | -800 | 800 | deci-deg |
+| `failsafe_fw_pitch_angle` | I32 | 100 | -800 | 800 | deci-deg |
+| `failsafe_fw_yaw_rate` | I32 | -45 | -1000 | 1000 | deg/s |
+| `failsafe_min_distance` | I32 | 0 | 0 | 65000 | cm |
+| `failsafe_min_distance_procedure` | U8 | 1 (DROP) | 0 | 3 | enum |
+| `failsafe_mission_delay` | I32 | 0 | -1 | 600 | s |
+
+**Declared deviation.** iNav defaults both delay fields to 5 (0.5 s;
+`fc/settings.yaml:790,795`). This project boots with 1 (0.1 s) so the
+link-loss, confirmation and recovery windows stay at the pre-parameter
+100 ms and the disarmed/armed behaviour is unchanged. Every other default
+matches iNav. The ranges are identical to iNav. Changing the two values in
+the parameter store tunes the new behaviour without a rebuild.
+
 ## 1. Purpose
 
 Aggregate health inputs into one failsafe request. It does not write PWM and

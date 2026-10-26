@@ -16,6 +16,11 @@ static uint8_t s_checksum1;
 static uint8_t s_checksum2;
 static uint8_t s_inbuf[MSP_PORT_INBUF_SIZE];
 
+/* Cumulative link statistics.  Deliberately outside mspPacketReset(): that
+ * function runs once per received frame, so statistics must survive it. */
+static uint32_t s_frameCount;
+static uint32_t s_checksumErrorCount;
+
 uint8_t mspCrc8DvbS2(uint8_t crc, const uint8_t *data, int len) {
     for (int i = 0; i < len; i++) {
         crc ^= data[i];
@@ -38,14 +43,26 @@ uint8_t mspChecksumXor(const uint8_t *data, int len) {
     return checksum;
 }
 
+/* Re-enter the parser with the current byte.  Used where a byte cannot belong
+ * to the frame being parsed (a checksum byte, or a state that already failed)
+ * so that a '$' is not silently swallowed.  iNav only re-arms on '$' from
+ * MSP_IDLE (msp_serial.c:86-94); re-examining a rejected checksum byte is a
+ * strict superset that cannot alter payload data. */
+static void mspRestartFromIdle(uint8_t byte) {
+    s_state = MSP_STATE_IDLE;
+    s_offset = 0;
+    if (byte == '$') {
+        s_state = MSP_STATE_HEADER_START;
+        s_packet.version = 0;
+    }
+}
+
 int mspEncodePacket(mspPacket_t *packet, uint8_t *buf, int bufSize) {
     if (bufSize < 6) {
         return 0;
     }
 
     /* MSPv2 header */
-    uint8_t magic = 'M';
-    uint8_t direction = '>' ;
     uint16_t size = packet->dataSize;
     uint16_t cmd = packet->cmd;
     uint8_t flags = packet->flags;
@@ -91,7 +108,7 @@ void mspProcessByte(uint8_t byte) {
             s_state = MSP_STATE_HEADER_M;
         } else if (byte == 'X') {
             s_state = MSP_STATE_HEADER_X;
-        } else {
+        } else if (byte != '$') {
             s_state = MSP_STATE_IDLE;
         }
         break;
@@ -101,6 +118,9 @@ void mspProcessByte(uint8_t byte) {
             s_offset = 0;
             s_checksum1 = 0;
             s_state = MSP_STATE_HEADER_V1;
+        } else if (byte == '$') {
+            s_state = MSP_STATE_HEADER_START;
+            s_packet.version = 0;
         } else {
             s_state = MSP_STATE_IDLE;
         }
@@ -112,6 +132,9 @@ void mspProcessByte(uint8_t byte) {
             s_checksum2 = 0;
             s_packet.version = 2;
             s_state = MSP_STATE_HEADER_V2_NATIVE;
+        } else if (byte == '$') {
+            s_state = MSP_STATE_HEADER_START;
+            s_packet.version = 0;
         } else {
             s_state = MSP_STATE_IDLE;
         }
@@ -120,26 +143,25 @@ void mspProcessByte(uint8_t byte) {
     case MSP_STATE_HEADER_V1:
         s_inbuf[s_offset++] = byte;
         s_checksum1 ^= byte;
-        if (s_offset >= 2) {
+        if (s_offset >= MSP_HEADER_V1_SIZE) {
             uint8_t size = s_inbuf[0];
-            uint16_t cmd = s_inbuf[1] | (s_inbuf[0] << 8);
+            uint8_t cmd = s_inbuf[1];
 
-            if (cmd == MSP_V2_FRAME_ID && size > 0) {
-                /* MSPv2 over v1 - size already consumed as first byte of v2 header */
-                s_state = MSP_STATE_HEADER_V2_OVER_V1;
-
+            if (size > MSP_PORT_INBUF_SIZE) {
+                s_state = MSP_STATE_IDLE;
+            } else if (cmd == MSP_V2_FRAME_ID &&
+                       size >= (MSP_HEADER_V2_SIZE + 1)) {
+                /* MSPv2 over v1 is not implemented; drop it cleanly instead
+                 * of misparsing it as an 8-bit v1 command. */
+                s_state = MSP_STATE_IDLE;
             } else {
-                /* MSPv1 */
                 s_packet.cmd = cmd;
                 s_packet.flags = 0;
                 s_packet.dataSize = size;
-                if (size > 0) {
-                    s_offset = 0;
-                    s_state = MSP_STATE_PAYLOAD_V1;
-
-                } else {
-                    s_state = MSP_STATE_CHECKSUM_V1;
-                }
+                s_packet.version = 0;
+                s_offset = 0;
+                s_state = size > 0 ? MSP_STATE_PAYLOAD_V1
+                                   : MSP_STATE_CHECKSUM_V1;
             }
         }
         break;
@@ -152,21 +174,19 @@ void mspProcessByte(uint8_t byte) {
         }
         break;
 
-    case MSP_STATE_CHECKSUM_V1: {
-        uint8_t expected = mspChecksumXor(s_inbuf, s_offset + 1);
-        if (byte == expected) {
-            s_packet.cmd = s_inbuf[1] | (s_inbuf[0] << 8);
-            s_packet.dataSize = s_inbuf[0];
-            s_packet.flags = 0;
-            s_packet.version = 0;
-            memcpy(s_packet.payload, s_inbuf + 2, s_packet.dataSize);
+    case MSP_STATE_CHECKSUM_V1:
+        /* iNav XORs the whole v1 header and payload in place and compares the
+         * running checksum (msp_serial.c:134-177); it never recomputes it from
+         * the payload buffer after the header was overwritten. */
+        if (byte == s_checksum1) {
+            memcpy(s_packet.payload, s_inbuf, s_packet.dataSize);
+            s_frameCount++;
             s_state = MSP_STATE_COMMAND_RECEIVED;
-            break;
         } else {
-            s_state = MSP_STATE_IDLE;
+            s_checksumErrorCount++;
+            mspRestartFromIdle(byte);
         }
         break;
-    }
 
     case MSP_STATE_HEADER_V2_NATIVE:
         s_inbuf[s_offset++] = byte;
@@ -198,16 +218,20 @@ void mspProcessByte(uint8_t byte) {
         break;
 
     case MSP_STATE_CHECKSUM_V2_NATIVE:
+        /* iNav covers flags + cmd + size + payload with CRC8-DVB-S2, header
+         * included (msp_serial.c:219-255, crc.c:58-69). */
         if (byte == s_checksum2) {
             memcpy(s_packet.payload, s_inbuf, s_packet.dataSize);
+            s_frameCount++;
             s_state = MSP_STATE_COMMAND_RECEIVED;
         } else {
-            s_state = MSP_STATE_IDLE;
+            s_checksumErrorCount++;
+            mspRestartFromIdle(byte);
         }
         break;
 
     case MSP_STATE_COMMAND_RECEIVED:
-        s_state = MSP_STATE_IDLE;
+        mspRestartFromIdle(byte);
         break;
 
     default:
@@ -231,4 +255,17 @@ void mspPacketReset(void) {
     s_offset = 0;
     s_checksum1 = 0;
     s_checksum2 = 0;
+}
+
+uint32_t mspGetFrameCount(void) {
+    return s_frameCount;
+}
+
+uint32_t mspGetChecksumErrorCount(void) {
+    return s_checksumErrorCount;
+}
+
+void mspProtocolStatsReset(void) {
+    s_frameCount = 0;
+    s_checksumErrorCount = 0;
 }

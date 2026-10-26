@@ -130,8 +130,9 @@ The main session never implements a component (see §5).
 | T2 | `t2-fake-clock.md` | L0 | V0 | `test/spec/mocks/fake_clock.c/.h` | 1 |
 | T3 | `t3-sil-harness.md` | L4 | V1/V5 | `test/sil/*` | 1 |
 | T4 | `t4-float-reference.md` | L4 | V1/V5 | `test/sil/*_ref.c` | 1 |
+| H7 | `h7-inav-hitl.md` | L3/L4 | V4 | `main/hil/hil.c/.h`, `main/attitude/attitude.c`, `main/sensors/sensor_bus.c`, `main/control/control.c`, `main/control/mixer.c/.h`, `main/rc/rc_output.c`, `main/pwm/pwm_output.c`, `main/protocol/msp/msp_fc.c`, `main/cli/console.c`, `main/fc_log.h`, `hw/hal_console.h`, `esp32c6/hal_console.c`, `main/CMakeLists.txt` | 1 |
 
-Total: 42 components, 47 development sessions (42 + F1 +2, O3 +1, N5 +1,
+Total: 43 components, 48 development sessions (43 + F1 +2, O3 +1, N5 +1,
 N2 +1), plus 1 integration session. No component is left to an implicit
 main-session implementation.
 F1 is a foundation: it is the only fixed-point implementation, and no other

@@ -35,7 +35,7 @@ static int indexOf(const char *name)
 
 static void test_count_matches_defaults(void)
 {
-    TEST_ASSERT_EQUAL_INT(142, g_paramDefaultCount);
+    TEST_ASSERT_EQUAL_INT(154, g_paramDefaultCount);
     TEST_ASSERT_EQUAL_INT(g_paramDefaultCount, paramCount());
     TEST_ASSERT_NOT_NULL(paramAt(0));
     TEST_ASSERT_NULL(paramAt(paramCount()));

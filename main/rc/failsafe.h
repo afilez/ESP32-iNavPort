@@ -9,6 +9,11 @@
  * The component document names main/control/failsafe.h; this build keeps the
  * module next to the RC/output layer as required by the integration task, so
  * the public interface below is unchanged.
+ *
+ * Configuration shape follows iNav 6.0 src/main/flight/failsafe.h
+ * (failsafeConfig_t, lines 32-46; failsafeProcedure_e, lines 119-123). The
+ * implementation is project-local: the parameter store replaces iNav's
+ * PG_REGISTER binding and only the AUTO_LANDING procedure is executed.
  */
 #pragma once
 
@@ -25,10 +30,51 @@
 /* Documented IMU age limit, ms (o4-failsafe.md section 3.1). */
 #define FAILSAFE_IMU_TIMEOUT_MS 200u
 
+/* iNav stores its failsafe delays in tenths of a second. */
+#define FAILSAFE_MS_PER_DECISECOND 100u
+
+/*
+ * iNav 6.0 flight/failsafe.h:32-46 field order and names. The project keeps
+ * the same layout so a future Configurator-facing parameter list stays
+ * recognisable. Fields not consumed by this implementation are still stored
+ * and persisted.
+ */
+typedef struct {
+    uint16_t failsafe_throttle_low_delay;       /* tenths of a second */
+    uint8_t failsafe_delay;                     /* tenths of a second */
+    uint8_t failsafe_recovery_delay;            /* tenths of a second */
+    uint8_t failsafe_off_delay;                 /* tenths of a second */
+    uint8_t failsafe_procedure;                 /* failsafeProcedure_e */
+    int16_t failsafe_fw_roll_angle;             /* deci-degrees */
+    int16_t failsafe_fw_pitch_angle;            /* deci-degrees */
+    int16_t failsafe_fw_yaw_rate;               /* degrees per second */
+    uint16_t failsafe_stick_motion_threshold;   /* RC stick motion delta */
+    uint16_t failsafe_min_distance;             /* centimetres; 0 = off */
+    uint8_t failsafe_min_distance_procedure;    /* failsafeProcedure_e */
+    int16_t failsafe_mission_delay;             /* seconds; -1 = never */
+} failsafeConfig_t;
+
+/* iNav 6.0 flight/failsafe.h:119-123. */
+typedef enum {
+    FAILSAFE_PROCEDURE_AUTO_LANDING = 0,
+    FAILSAFE_PROCEDURE_DROP_IT,
+    FAILSAFE_PROCEDURE_RTH,
+    FAILSAFE_PROCEDURE_NONE
+} failsafeProcedure_e;
+
+/*
+ * Live failsafe configuration. failsafeInit() refreshes it from the parameter
+ * store; the built-in values match main/config/param_defaults.c and are used
+ * by reduced host targets that link this module without the store.
+ */
+extern failsafeConfig_t s_failsafeConfig;
+
 /* RC loss is latched by TARGET_RC_FAILSAFE_MS (documented by B1).  LINK_LOST
  * holds safe output while the condition is confirmed; FAILSAFE is the same
  * safe output after the confirmation window, and RECOVERING holds safe output
- * until one fresh valid frame has been seen for the recovery window. */
+ * until one fresh valid frame has been seen for the recovery window.  Both
+ * windows come from s_failsafeConfig; the macros below name the boot values
+ * used by the existing tests and documentation. */
 #define FAILSAFE_CONFIRM_MS  TARGET_RC_FAILSAFE_MS
 #define FAILSAFE_RECOVERY_MS TARGET_RC_FAILSAFE_MS
 
@@ -53,6 +99,7 @@ typedef struct {
 /*
  * Pure evaluation of the documented inputs. NULL inputs are unhealthy.
  * Zero or backwards time produces an age of 0, so it never trips the timeout.
+ * The RC-loss age limit is s_failsafeConfig.failsafe_delay tenths of a second.
  */
 failsafeRequest_t failsafeEvaluate(const rcChannels_t *rc,
                                    uint32_t nowMs,

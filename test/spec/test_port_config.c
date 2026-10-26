@@ -182,7 +182,7 @@ static void test_defaults(void)
 
 static void test_parameter_defaults(void)
 {
-    TEST_ASSERT_EQUAL_INT32(142, paramCount());
+    TEST_ASSERT_EQUAL_INT32(154, paramCount());
     assertParamValue("serial_port_0_function", s_expected.ports[0].function);
     assertParamValue("serial_port_1_function", s_expected.ports[1].function);
     assertParamValue("serial_port_2_function", s_expected.ports[2].function);

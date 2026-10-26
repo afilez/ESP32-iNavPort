@@ -5,6 +5,35 @@ Layer: L3
 Milestone: V4
 Depends on: O1, O2, O3, M4
 
+## 0. Provenance
+
+`outputMode_t { OUTPUT_MODE_MANUAL, OUTPUT_MODE_STAB, OUTPUT_MODE_NAV }`
+(`main/control/setpoint.h:24-28`) has **no iNav counterpart**. iNav does not
+carry an output-mode enum: it activates any number of independent `boxId_e`
+bits and lets each consumer ask whether its box is active.
+
+The iNav mechanism is:
+
+- `boxId_e` enumerates the selectable behaviours
+  (`src/main/fc/rc_modes.h:28-86`), including `BOXARM = 0` (`:29`),
+  `BOXANGLE = 1` (`:30`), `BOXNAVALTHOLD = 3` (`:32`), `BOXNAVRTH = 8`
+  (`:37`), `BOXMANUAL = 10` (`:39`) and `BOXNAVWP = 19` (`:48`).
+- `updateActivatedModes()` evaluates the configured
+  `modeActivationConditions` ranges and fills one activation bitmask
+  (`src/main/fc/rc_modes.c:154-195`); the mask is described as "one bit per
+  mode defined in `boxId_e`" at `rc_modes.c:44`.
+- Consumers query a box through `IS_RC_MODE_ACTIVE()` /
+  `bitArrayGet(rcModeActivationMask, boxId)` (`rc_modes.h:133`,
+  `rc_modes.c:125-128`), not through a single selected mode.
+
+`outputMode_t` is therefore a **declared, deliberate local projection**: the
+project collapses the activated box set into exactly one of MANUAL, STAB or
+NAV for the single output layer. The mapping lives in
+`rcModesDeriveOutputMode()` (`main/fc/rc_modes.c:367-386`): no attitude or NAV
+box means MANUAL, an active `BOXANGLE`/`BOXHORIZON` means STAB, and a valid NAV
+box takes priority for NAV. This is a deviation from iNav, not alignment with
+it; the type and its enumerator values are not claimed as iNav-derived.
+
 ## 1. Purpose
 
 Run the control loop at 100 Hz: rate PID, angle cascade, mode selection, and

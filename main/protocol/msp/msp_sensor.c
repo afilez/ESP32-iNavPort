@@ -8,6 +8,7 @@
 #include "msp_sensor.h"
 #include "msp_protocol.h"
 #include "platform.h"
+#include <stdio.h>
 #include <string.h>
 #include <math.h>
 
@@ -20,6 +21,9 @@ typedef struct {
     int16_t temperatureCentiC;
     bool valid;
     uint32_t lastUpdateMs;
+    uint32_t initMs;
+    uint32_t framesAccepted;
+    uint32_t framesRejected;
     bool calibrated;
     bool calibrating;
     uint32_t calibrationStartMs;
@@ -71,6 +75,7 @@ static void updateZeroCalibration(float diffPressurePa, uint32_t nowMs) {
 
 bool mspSensorInit(void) {
     memset(&s_sensorData, 0, sizeof(s_sensorData));
+    s_sensorData.initMs = platformMillis();
     return true;
 }
 
@@ -80,6 +85,18 @@ void mspSensorProcess(void) {
     }
 
     const mspPacket_t *packet = mspGetPacket();
+    /* iNav only emits sensor data as MSPv2 native frames: the observed sensor
+     * stream is '$X<' with CRC8-DVB-S2 (main/protocol/msp/AGENTS.md) and iNav
+     * dispatches 16-bit sensor ids from the v2 command space
+     * (fc_msp.c:4035-4037).  A v1 frame cannot carry 0x1F06 (8-bit command),
+     * so refuse anything that is not a native v2 frame instead of aliasing a
+     * misparsed v1 command onto the airspeed id. */
+    if (packet->version != 2) {
+        s_sensorData.framesRejected++;
+        mspPacketReset();
+        return;
+    }
+
     if (packet->cmd == MSP2_SENSOR_AIRSPEED &&
         packet->dataSize >= sizeof(mspSensorAirspeedMessage_t)) {
         mspSensorAirspeedMessage_t message;
@@ -91,8 +108,11 @@ void mspSensorProcess(void) {
         s_sensorData.temperatureCentiC = message.temperature;
         s_sensorData.lastUpdateMs = nowMs;
         s_sensorData.valid = true;
+        s_sensorData.framesAccepted++;
 
         updateZeroCalibration(message.diffPressurePa, nowMs);
+    } else {
+        s_sensorData.framesRejected++;
     }
     mspPacketReset();
 }
@@ -121,10 +141,48 @@ float mspSensorGetPressureZero(void) {
 }
 
 uint32_t mspSensorGetAgeMs(void) {
-    if (!s_sensorData.valid) {
-        return 0;
+    uint32_t nowMs = platformMillis();
+    uint32_t referenceMs = s_sensorData.valid ? s_sensorData.lastUpdateMs
+                                              : s_sensorData.initMs;
+    return (uint32_t)(nowMs - referenceMs);
+}
+
+uint32_t mspSensorGetFrameCount(void) {
+    return s_sensorData.framesAccepted;
+}
+
+uint32_t mspSensorGetRejectedFrameCount(void) {
+    return s_sensorData.framesRejected;
+}
+
+uint32_t mspSensorGetChecksumErrorCount(void) {
+    return mspGetChecksumErrorCount();
+}
+
+const char *mspSensorGetStatusString(void) {
+    static char s_status[192];
+    const char *state;
+    uint32_t ageMs = mspSensorGetAgeMs();
+
+    if (mspSensorIsValid()) {
+        state = "valid";
+    } else if (s_sensorData.valid) {
+        state = "stale";
+    } else {
+        state = "no-frame";
     }
-    return (uint32_t)(platformMillis() - s_sensorData.lastUpdateMs);
+
+    (void)snprintf(s_status, sizeof(s_status),
+                   "pitot msp: %s age=%lums dp=%ldmPa temp=%dcC cal=%d "
+                   "frames=%lu rejected=%lu crcErr=%lu",
+                   state, (unsigned long)ageMs,
+                   (long)(s_sensorData.diffPressurePa * 1000.0f),
+                   (int)s_sensorData.temperatureCentiC,
+                   s_sensorData.calibrated ? 1 : 0,
+                   (unsigned long)s_sensorData.framesAccepted,
+                   (unsigned long)s_sensorData.framesRejected,
+                   (unsigned long)mspGetChecksumErrorCount());
+    return s_status;
 }
 
 float mspSensorCalculateAirspeedCms(int32_t pressurePa, float scale) {

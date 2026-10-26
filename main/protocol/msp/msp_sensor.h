@@ -41,8 +41,22 @@ bool mspSensorIsCalibrated(void);
 /* Get the calibrated zero offset (Pa) */
 float mspSensorGetPressureZero(void);
 
-/* Get age of latest sensor reading in milliseconds */
+/* Get age of latest sensor reading in milliseconds.
+ * Before the first reading this is the age since mspSensorInit(); afterwards
+ * it is the age of the last accepted frame.  It never reports a stale 0. */
 uint32_t mspSensorGetAgeMs(void);
+
+/* Number of accepted MSP2_SENSOR_AIRSPEED frames */
+uint32_t mspSensorGetFrameCount(void);
+
+/* Received COMMAND_RECEIVED frames rejected by the airspeed layer */
+uint32_t mspSensorGetRejectedFrameCount(void);
+
+/* Cumulative parser checksum failures (v1 XOR and v2 CRC8-DVB-S2) */
+uint32_t mspSensorGetChecksumErrorCount(void);
+
+/* One-line diagnostic state for a console 'pitot' command to print later */
+const char *mspSensorGetStatusString(void);
 
 /* Calculate airspeed from pressure using Bernoulli equation */
 float mspSensorCalculateAirspeedCms(int32_t pressurePa, float scale);

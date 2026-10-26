@@ -415,6 +415,122 @@ static void test_c1_parameter_override(void)
     TEST_ASSERT_EQUAL_UINT16(1510, out[0]);
 }
 
+/*
+ * Runtime table API.  The table is loaded from the same C1 parameters that
+ * mixerInit(NULL, n) uses, and mixerRuleGet/mixerRuleSet expose one rule to
+ * the MSP layer without that layer touching mixer.c.
+ */
+static void test_table_loads_from_parameters(void)
+{
+    mixerTable_t table;
+
+    TEST_ASSERT_EQUAL_UINT8(MIXER_MAX_CHANNELS, mixerLoadTable(&table));
+    TEST_ASSERT_EQUAL_UINT8(MIXER_MAX_CHANNELS, table.count);
+
+    TEST_ASSERT_EQUAL(MIXER_SRC_ROLL, table.rules[0].src);
+    TEST_ASSERT_EQUAL_INT32(Q16_US(500), table.rules[0].rate);
+    TEST_ASSERT_EQUAL_INT32(0, table.rules[0].offset);
+    TEST_ASSERT_FALSE(table.rules[0].reverse);
+    TEST_ASSERT_EQUAL_UINT16(1500, table.rules[0].neutral);
+
+    TEST_ASSERT_EQUAL(MIXER_SRC_PITCH, table.rules[1].src);
+    TEST_ASSERT_EQUAL(MIXER_SRC_THROTTLE, table.rules[2].src);
+    TEST_ASSERT_EQUAL_INT32(Q16_US(1000), table.rules[2].rate);
+    TEST_ASSERT_EQUAL_UINT16(1000, table.rules[2].neutral);
+    TEST_ASSERT_EQUAL(MIXER_SRC_YAW, table.rules[3].src);
+
+    for (uint8_t i = 4; i < MIXER_MAX_CHANNELS; ++i) {
+        TEST_ASSERT_EQUAL(MIXER_SRC_NONE, table.rules[i].src);
+        TEST_ASSERT_EQUAL_UINT16(MIXER_DEFAULT_NEUTRAL_US,
+                                 table.rules[i].neutral);
+    }
+}
+
+static void test_rule_get_set_roundtrip(void)
+{
+    mixerRule_t rule;
+    mixerRule_t readback;
+    controlSetpoint_t ctl;
+    uint16_t out[1];
+    int32_t value = 0;
+
+    mixerInit(NULL, MIXER_MAX_CHANNELS);
+    TEST_ASSERT_TRUE(mixerRuleGet(0, &rule));
+
+    rule.src = MIXER_SRC_YAW;
+    rule.rate = Q16_US(-300);
+    rule.offset = Q16_US(20);
+    rule.reverse = true;
+    rule.neutral = 1400;
+    TEST_ASSERT_TRUE(mixerRuleSet(0, &rule));
+
+    memset(&readback, 0, sizeof(readback));
+    TEST_ASSERT_TRUE(mixerRuleGet(0, &readback));
+    TEST_ASSERT_EQUAL(MIXER_SRC_YAW, readback.src);
+    TEST_ASSERT_EQUAL_INT32(Q16_US(-300), readback.rate);
+    TEST_ASSERT_EQUAL_INT32(Q16_US(20), readback.offset);
+    TEST_ASSERT_TRUE(readback.reverse);
+    TEST_ASSERT_EQUAL_UINT16(1400, readback.neutral);
+
+    /* The write goes through to C1 so it survives save/reboot. */
+    TEST_ASSERT_TRUE(paramGet("mix_0_src", &value));
+    TEST_ASSERT_EQUAL_INT32((int32_t)MIXER_SRC_YAW, value);
+    TEST_ASSERT_TRUE(paramGet("mix_0_rate", &value));
+    TEST_ASSERT_EQUAL_INT32(Q16_US(-300), value);
+    TEST_ASSERT_TRUE(paramGet("mix_0_offset", &value));
+    TEST_ASSERT_EQUAL_INT32(Q16_US(20), value);
+    TEST_ASSERT_TRUE(paramGet("mix_0_reverse", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+    TEST_ASSERT_TRUE(paramGet("mix_0_neutral", &value));
+    TEST_ASSERT_EQUAL_INT32(1400, value);
+
+    /* negative rate, reversed, then +offset: 1400 + 150 + 20 */
+    manualCtl(&ctl, 0, 0, Q15_HALF, 0);
+    mixerApply(&ctl, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1570, out[0]);
+
+    TEST_ASSERT_FALSE(mixerRuleGet(MIXER_MAX_CHANNELS, &readback));
+    TEST_ASSERT_FALSE(mixerRuleSet(MIXER_MAX_CHANNELS, &rule));
+}
+
+static void test_reload_picks_up_parameter_change(void)
+{
+    controlSetpoint_t ctl;
+    uint16_t out[1];
+    int32_t applied = 0;
+
+    mixerInit(NULL, MIXER_MAX_CHANNELS);
+
+    TEST_ASSERT_TRUE(paramSet("mix_0_rate", Q16_US(100), &applied));
+    mixerReload();
+    manualCtl(&ctl, Q15_FULL, 0, 0, 0);
+    mixerApply(&ctl, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1600, out[0]);
+
+    TEST_ASSERT_TRUE(paramSet("mix_0_neutral", 1600, &applied));
+    mixerReload();
+    manualCtl(&ctl, 0, 0, 0, 0);
+    mixerApply(&ctl, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1600, out[0]);
+}
+
+static void test_channel_count_and_source_names(void)
+{
+    TEST_ASSERT_EQUAL_STRING("NONE", mixerSourceName(MIXER_SRC_NONE));
+    TEST_ASSERT_EQUAL_STRING("ROLL", mixerSourceName(MIXER_SRC_ROLL));
+    TEST_ASSERT_EQUAL_STRING("PITCH", mixerSourceName(MIXER_SRC_PITCH));
+    TEST_ASSERT_EQUAL_STRING("YAW", mixerSourceName(MIXER_SRC_YAW));
+    TEST_ASSERT_EQUAL_STRING("THROTTLE", mixerSourceName(MIXER_SRC_THROTTLE));
+    TEST_ASSERT_EQUAL_STRING("NONE", mixerSourceName((mixerSource_t)99));
+
+    mixerInit(NULL, 5);
+    TEST_ASSERT_EQUAL_UINT8(5, mixerGetChannelCount());
+
+    /* More than MIXER_MAX_CHANNELS is clamped, not overflowed. */
+    mixerInit(NULL, 20);
+    TEST_ASSERT_EQUAL_UINT8(MIXER_MAX_CHANNELS, mixerGetChannelCount());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -431,5 +547,9 @@ int main(void)
     RUN_TEST(test_extreme_values_no_overflow);
     RUN_TEST(test_c1_default_table);
     RUN_TEST(test_c1_parameter_override);
+    RUN_TEST(test_table_loads_from_parameters);
+    RUN_TEST(test_rule_get_set_roundtrip);
+    RUN_TEST(test_reload_picks_up_parameter_change);
+    RUN_TEST(test_channel_count_and_source_names);
     return UNITY_END();
 }

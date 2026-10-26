@@ -100,3 +100,8 @@ uint8_t mspChecksumXor(const uint8_t *data, int len);
 
 /* Internal state access for testing */
 mspState_t mspGetState(void);
+
+/* Link statistics for diagnosis; they outlive mspPacketReset(). */
+uint32_t mspGetFrameCount(void);
+uint32_t mspGetChecksumErrorCount(void);
+void mspProtocolStatsReset(void);
