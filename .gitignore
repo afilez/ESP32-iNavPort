@@ -51,3 +51,4 @@ sdkconfig.ibus2
 # Local agent/tooling state
 .sisyphus/
 .hermes-engine
+.codebase-memory/

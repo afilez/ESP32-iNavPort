@@ -8,6 +8,21 @@
 - 构建: ESP-IDF CMake (ESP32-C6), 独立 CMake (STM32F401/F411)
 - 串口: 3 个业务端口，协议在构建期绑定；当前实现含 MSP 115200、CRSF 420000、IBUS 115200
 
+## HARDWARE LIMITS
+Board on the bench: **ESP32-C6FH4** (QFN32), single HP RISC-V core + LP core, 160 MHz.
+Verified with `esptool.py flash_id` on 2026-10-27; do not quote the bare
+"4 MB / 512 KB" numbers without the qualifiers below.
+
+| Layer | Value | Note |
+|---|---|---|
+| Flash (chip) | 4 MiB in-package | `ESP32-C6FH4`; `Detected flash size: 4MB` |
+| Flash (declared) | 2 MiB | `sdkconfig:608`, stale; the upper 2 MiB is unreachable until raised to `FLASHSIZE_4MB` |
+| Flash (allocated) | 1.0625 MiB | bootloader 32 KiB, table 4 KiB, nvs 24 KiB, phy 4 KiB, factory 1 MiB; `0x110000-0x400000` is free |
+| SRAM (chip) | 512 KiB HP + 16 KiB LP | no PSRAM support |
+| SRAM (app usable) | **441.5 KiB** | `0x40800000-0x4086E610`; the last 70.5 KiB serves the 2nd-stage bootloader; IRAM and DRAM share the pool |
+| SRAM (LP) | 8 KiB reserved + ~8 KiB free | `CONFIG_ULP_COPROC_RESERVE_MEM=8192` is already full |
+| MMU | flash-mapping only, 256 entries, 32 KiB page | `CONFIG_MMU_PAGE_SIZE=0x8000` gives an 8 MiB window; no paging/swap/PSRAM |
+
 ## STRUCTURE (non-obvious only)
 ```
 sensor_converter/              # 项目根
@@ -17,6 +32,17 @@ sensor_converter/              # 项目根
 ├── stm32f401/                 # STM32F401/F411 实现 (裸机/启动代码)
 └── docs/                      # 硬件设计文档
 ```
+
+## CODE NAVIGATION
+查找符号（函数/类型/宏定义）、调用关系、影响面时，**优先使用 `codebase-memory-mcp`**（项目名 `sensor_converter`），而非全仓库 grep：
+- 定义/实现定位 → `search_graph`、`get_code_snippet`
+- 调用方/被调用方、数据流 → `trace_path`
+- 多跳关系与复杂度 → `query_graph`
+- 架构/模块划分 → `get_architecture`
+
+索引由 `index_repository` 在本地生成，产物 `.codebase-memory/` 已 gitignore，不属仓库内容。
+索引默认排除 `docs/`、`tools/`、`third_party/`、`build*/`：查这些目录仍需 `glob`/`grep`。
+索引过期时（大量新提交后）重新执行 `index_repository`。
 
 ## WHERE TO LOOK
 | Task | Location | Comments |
