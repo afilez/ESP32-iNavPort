@@ -23,13 +23,20 @@
 #   - The barometer and the magnetometer are optional. With neither configured,
 #     V0-2 and V3-4 are applicable: false; they stay in the ledger.
 #   - The IMU is fitted and selected by configuration, so IMU-dependent items
-#     stay applicable; they are missing/blocked only for uncaptured evidence.
+#     stay applicable; uncaptured evidence is `missing`, not `blocked`.
 #
 # Split checkpoints: a checkpoint whose criterion mixes a host/simulation
 # property with a bench capture is split into an `a` half (algorithm, UT/SIL)
-# and a `b` half (HIL/SCOPE, hardware only). Only the `b` half may be blocked;
-# the algorithm half never waits on the hardware half. The `b` half is
-# excluded from the achievable denominator.
+# and a `b` half (HIL/SCOPE, hardware only). Only the `b` half may be blocked,
+# and only by an externally unavailable condition; the algorithm half never
+# waits on the hardware half. An uncaptured `b` half is `missing` and stays in
+# the achievable denominator.
+#
+# blocked is reserved for externally unavailable conditions: a flight that has
+# not happened, or hardware that has not arrived. It is not a label for "not
+# captured yet", for a defect under investigation, or for a protocol or device
+# the current runtime configuration does not use. Only blocked items leave the
+# achievable denominator, so a mislabelled blocker inflates that percentage.
 # applicable: false entries still count as ledger rows but are excluded from
 # the strict and achievable denominators and are reported separately as
 # "not applicable". applicable_reason is required when applicable is false.
@@ -210,9 +217,9 @@ checkpoints:
     criterion: "10-minute soak: `sensors` I2C error count stays 0; `tasks` shows 0 overruns for the 500 Hz task; the largest gap between consecutive IMU sample timestamps stays under 3 ms (1.5 x the 2 ms period); the stream stays live (gyro noise non-zero, accel not constant)"
     required: [HIL, UT]
     status: {HIL: missing, UT: pass}
-    blocked: true
-    reason: "soak run pending (10 minutes)"
-    note: "2026-10-23 review: the 10-minute sample count was dropped because a decode counter can pass while timestamps freeze, so it proved neither freshness nor bus stability. The criterion now reads the I2C error count, the 500 Hz task overrun count, the largest IMU timestamp gap and the liveness of the sample values; `sensors` still prints the sample counter for reference. UT covers the error and overrun counter plumbing (test_sensor_bus, test_scheduler); the soak itself is the missing HIL evidence, so this entry stays blocked."
+    blocked: false
+    reason: "the UT half passes; run the 10 minute soak for the HIL half"
+    note: "2026-10-23 review: the 10-minute sample count was dropped because a decode counter can pass while timestamps freeze, so it proved neither freshness nor bus stability. The criterion now reads the I2C error count, the 500 Hz task overrun count, the largest IMU timestamp gap and the liveness of the sample values; `sensors` still prints the sample counter for reference. UT covers the error and overrun counter plumbing (test_sensor_bus, test_scheduler); the soak itself is the missing HIL evidence, so the soak is the outstanding item."
     applicable: true
     applicable_reason: "IMU is fitted and selected by configuration; the 10-minute capture is what is missing"
     evidence: [docs/fc/evidence/S4/S4-record.md]
@@ -254,11 +261,11 @@ checkpoints:
     criterion: "static attitude stability at any mounting angle: roll and pitch peak-to-peak <= 0.5 deg over a 10 s still period"
     required: [HIL]
     status: {HIL: missing}
-    blocked: true
-    reason: "no 10 s still capture exists; the 2026-10-23 run recorded single static readings, not a peak-to-peak series"
+    blocked: false
+    reason: "capture a 10 s stationary series; the 2026-10-23 run recorded single static readings, not a peak-to-peak series"
     applicable: true
     applicable_reason: "IMU is fitted; the 10 s static capture at the fitted mount angle is the hardware-only half"
-    note: "Hardware-only half of the original V1-1. Any mounting angle is valid: the check measures peak-to-peak stability around the resting attitude, so absolute levelling is neither measured nor required. The 2026-10-23 values (roll -9.6 deg, pitch 1.67 deg after imu_axis_perm=1 imu_axis_sign=4) show the pipeline settled at a non-zero reference angle, but they are single readings; no 10 s series was captured, so the HIL evidence is still missing. Excluded from the achievable denominator as a `b` half."
+    note: "Hardware-only half of the original V1-1. Any mounting angle is valid: the check measures peak-to-peak stability around the resting attitude, so absolute levelling is neither measured nor required. The 2026-10-23 values (roll -9.6 deg, pitch 1.67 deg after imu_axis_perm=1 imu_axis_sign=4) show the pipeline settled at a non-zero reference angle, but they are single readings; no 10 s series was captured, so the HIL evidence is still missing. Kept in the achievable denominator; the physical capture is outstanding, not externally blocked."
     evidence: [docs/fc/evidence/M4/M4-record.md, docs/fc/evidence/S1/S1-record.md, docs/fc/evidence/integration/hil-2026-10-23.md]
   - id: V1-1c
     phase: V1
@@ -267,8 +274,8 @@ checkpoints:
     criterion: "mounting matrix correctness: with `imu_axis_perm` / `imu_axis_sign` set, a known board rotation produces the same reported rotation within 2 deg"
     required: [HIL]
     status: {HIL: missing}
-    blocked: true
-    reason: "no rotation capture with a measured angle exists; the 2026-10-23 bench was static only"
+    blocked: false
+    reason: "capture a rotation with a measured angle; the 2026-10-23 bench was static only"
     applicable: true
     applicable_reason: "IMU is fitted and the axis mapping runs on every sample; the measured-angle rotation capture is the hardware-only check"
     note: "The test rotates the board by a measured angle and compares the before/after roll/pitch/yaw delta, so the starting orientation is irrelevant and no levelled reference is needed. `main/sensors/sensor_bus.c` applies the mapping: `imuMountLoad()` reads `imu_axis_perm` / `imu_axis_sign` (line 132) and `imuMountApply()` permutes and negates accel and gyro axes before the attitude pipeline (line 162). The 2026-10-23 mapping changed reported roll from about -98 deg to -9.6 deg, which shows the map is applied; it does not prove a measured-angle delta, so this stays missing."
@@ -290,11 +297,11 @@ checkpoints:
     criterion: "+-90 deg physical rotations return within 3 deg (optional HIL evidence)"
     required: [HIL]
     status: {HIL: missing}
-    blocked: true
-    reason: "no physical +-90 deg rotation capture exists; the 2026-10-23 bench was static"
+    blocked: false
+    reason: "capture a physical +-90 deg rotation; the criterion marks this half optional"
     applicable: true
     applicable_reason: "IMU is fitted; the physical rotation capture is the hardware-only half"
-    note: "Hardware-only half of the original V1-2. The rotation test compares the before/after delta from an arbitrary start orientation, so the board does not have to be level and no absolute reference is used. Excluded from the achievable denominator as a `b` half."
+    note: "Hardware-only half of the original V1-2. The rotation test compares the before/after delta from an arbitrary start orientation, so the board does not have to be level and no absolute reference is used. Kept in the achievable denominator; the physical capture is outstanding, not externally blocked."
     evidence: [docs/fc/evidence/M4/M4-record.md]
   - id: V1-3
     phase: V1
@@ -324,8 +331,8 @@ checkpoints:
     criterion: "Configurator shows correct orientation for 10 min"
     required: [CFG]
     status: {CFG: missing}
-    blocked: true
-    reason: "no IMU and no Configurator session with a live attitude source"
+    blocked: false
+    reason: "connect Configurator once with a live attitude source"
     applicable: true
     applicable_reason: "IMU is fitted and selected by configuration; the Configurator session is what is missing"
     evidence: [docs/fc/evidence/P1/P1-record.md, docs/fc/evidence/integration/console-hil.md]
@@ -430,8 +437,8 @@ checkpoints:
     criterion: "six-face residual < 0.05 g, scale within 2%"
     required: [HIL, UT]
     status: {HIL: missing, UT: pass}
-    blocked: true
-    reason: "no IMU ACK; host algorithm tests only (C3 hardware status)"
+    blocked: false
+    reason: "the selected IMU does not ACK on the bus; this is a defect to investigate, not a missing capture"
     applicable: true
     applicable_reason: "IMU is fitted and selected by configuration; the six-face capture is what is missing (host tests already pass)"
     evidence: [docs/fc/evidence/C3/C3-record.md]
@@ -516,8 +523,8 @@ checkpoints:
     criterion: "ARM and mode switch verified on a live RC receiver (optional HIL evidence)"
     required: [HIL]
     status: {HIL: missing}
-    blocked: true
-    reason: "the receiver link is live (IBUS on UART0), but the ARM switch was at 1000 us for the whole 2026-10-26 capture, so the arming edge and throttle-follow-while-armed have not been sampled"
+    blocked: false
+    reason: "toggle the ARM switch past the arming threshold; the 2026-10-26 capture held 1000 us for the whole run"
     applicable: true
     applicable_reason: "an RC receiver is required for the hardware-only half; the FC target has one on UART0"
     note: "Status corrected 2026-10-26: the earlier reason claimed no RC source existed for the FC target, which is no longer true. IBUS frames are decoded on UART0 (ibus_bytes climbs, 16 channels valid) and MSP_RC agrees with rx. What is still missing is an observation with the ARM switch toggled: disarmed PWM2 must stay at 1000 us, armed PWM2 must follow the throttle stick, and the other four outputs must not change. Toggling the mode switch away from its neutral band is part of the same measurement."

@@ -280,8 +280,9 @@ def render_text(report):
         f"Strict: {totals['strict_passed']}/{totals['applicable']} ({totals['strict_pct']:.1f}%)",
         f"Achievable: {totals['achievable_passed']}/{totals['achievable_denominator']} "
         f"({totals['achievable_pct']:.1f}%)",
-        "Split: an 'a' half is judged on host/SIL evidence; a 'b' half is hardware-only "
-        "and is excluded from the achievable denominator.",
+        "Split: an 'a' half is judged on host/SIL evidence; a 'b' half is a hardware "
+        "capture and leaves the achievable denominator only while it is blocked by "
+        "externally unavailable hardware.",
         "",
         "Per track:",
         f"  {'track':<12} {'pass':>4} {'appl':>4} {'blocked':>7} {'strict':>7} {'achv':>5} {'achv%':>6}",

@@ -225,11 +225,24 @@ fitted.
   items stay applicable; they are `missing`/`blocked` only because the specific
   bench capture has not been recorded yet.
 
-Strict progress is measured over applicable items only; achievable progress
-also excludes applicable items that are waiting on unavailable bench hardware
-or a flight. A split `b` half is excluded from the achievable denominator; its
-`a` half is judged on host/SIL evidence and stays in it. See
-`docs/fc/PROGRESS.md`.
+Strict progress is measured over applicable items only. Achievable progress
+also excludes items blocked by an externally unavailable condition: a flight
+that has not happened, or hardware that has not arrived. A capture that has not
+been taken yet, a defect under investigation, and a protocol or device the
+current configuration does not use are not blockers; they stay in the
+denominator as `missing`. See `docs/fc/PROGRESS.md`.
+
+### Runtime configuration is not a gate
+
+Protocol and device binding is a build-time choice that the runtime may leave
+unused. The current instance binds iBUS as the receiver and selects one IMU;
+the other receiver protocols (SBUS, CRSF input), the CRSF ESC chain and the
+iBUS sensor chain are not exercised by it.
+
+An unexercised protocol or device is recorded as unverified in its component
+document. It creates no acceptance row, it is never `blocked`, and it never
+holds back an item in another track. Binding a protocol later adds its
+acceptance rows in the same change that binds it.
 
 ### Acceptance tracks are independent
 
@@ -240,8 +253,9 @@ progress of another track.
 The same rule applies inside a split checkpoint: a criterion that mixes a
 decidable algorithm property with a physical capture is split into an `a` half
 and a `b` half, and the algorithm half never waits on the hardware half. Only
-the `b` half may be `blocked`. A peripheral that is not configured is
-`applicable: false` (not applicable), not blocked.
+an externally unavailable condition may be `blocked`; an uncaptured `b` half is
+`missing` and stays in the achievable denominator. A peripheral that is not
+configured is `applicable: false` (not applicable), not blocked.
 
 Mounting orientation is never a gate. A controller may be mounted upright,
 inverted, sideways or tilted; every one is a different reference frame, not an
@@ -368,6 +382,7 @@ existing checkpoint ids unchanged.
 | D19 | The gyro FFT and dynamic notch run in fixed point on C6 (Q15 first, Q31 fallback) | C6 has no FPU; iNav's CMSIS-DSP float path is not portable, and V1-7 is a C6 acceptance item | yes |
 | D20 | Landing is staged after basic navigation: V6 owns action semantics, glide slope, flare and go-around | V5's mission model has no action field and its navigation output carries no pitch command or airspeed reference; mixing landing into V5 would invalidate the V5 acceptance that already passed | yes |
 | D21 | The go-around guard has a three-tier airspeed source: pitot, GPS/attitude wind estimate, ground-speed floor | The project already parses a pitot source and the HIL frame carries one; iNav's wind estimator needs only GPS but needs manoeuvring, which a straight approach does not provide | yes |
+| D22 | `blocked` is reserved for externally unavailable conditions (a flight, undelivered hardware); uncaptured evidence, defects under investigation and unused runtime protocols are not blockers | Only blocked items leave the achievable denominator, so a mislabelled blocker inflates progress; the 2026-10 audit reclassified seven labels | yes |
 
 ### 4.1 Provenance gate (blocking)
 

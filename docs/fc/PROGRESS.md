@@ -1,14 +1,14 @@
 # Acceptance Progress (generated)
 
-Generated: 2026-10-26T23:36:35Z
+Generated: 2026-10-26T23:45:07Z
 Ledger: `docs/fc/acceptance.yaml`
 
 - Checkpoints: 59
 - Applicable: 55
 - Not applicable: 4
-- Blocked: 10
+- Blocked: 3
 - Strict: 33/55 (60.0%)
-- Achievable: 33/45 (73.3%)
+- Achievable: 33/52 (63.5%)
 
 Split checkpoints: an `a` half is judged on its own host/SIL evidence; a `b`
 half is hardware-only and excluded from the achievable denominator.
@@ -21,9 +21,9 @@ each of them, so the track columns do not sum to the ledger total.
 
 | Track | Pass | Applicable | Blocked | Strict | Achievable | Achievable % |
 |---|---|---|---|---|---|---|
-| foundation | 13 | 15 | 1 | 86.7% | 13/14 | 92.9% |
-| manual | 4 | 7 | 1 | 57.1% | 4/6 | 66.7% |
-| attitude | 8 | 17 | 5 | 47.1% | 8/12 | 66.7% |
+| foundation | 13 | 15 | 0 | 86.7% | 13/15 | 86.7% |
+| manual | 4 | 7 | 0 | 57.1% | 4/7 | 57.1% |
+| attitude | 8 | 17 | 0 | 47.1% | 8/17 | 47.1% |
 | navigation | 4 | 10 | 2 | 40.0% | 4/8 | 50.0% |
 | config | 4 | 5 | 0 | 80.0% | 4/5 | 80.0% |
 | integration | 0 | 2 | 1 | 0.0% | 0/1 | 0.0% |
@@ -33,11 +33,11 @@ each of them, so the track columns do not sum to the ledger total.
 | Phase | Pass | Applicable | N/A | Strict | Achievable | Achievable % | Blocked |
 |---|---|---|---|---|---|---|---|
 | F1 | 11 | 11 | 0 | 100.0% | 11/11 | 100.0% | 0 |
-| V0 | 2 | 5 | 1 | 40.0% | 2/4 | 50.0% | 1 |
-| V1 | 4 | 11 | 0 | 36.4% | 4/7 | 57.1% | 4 |
+| V0 | 2 | 5 | 1 | 40.0% | 2/5 | 40.0% | 0 |
+| V1 | 4 | 11 | 0 | 36.4% | 4/11 | 36.4% | 0 |
 | V2 | 4 | 5 | 0 | 80.0% | 4/5 | 80.0% | 0 |
-| V3 | 3 | 4 | 1 | 75.0% | 3/3 | 100.0% | 1 |
-| V4 | 5 | 9 | 0 | 55.6% | 5/7 | 71.4% | 2 |
+| V3 | 3 | 4 | 1 | 75.0% | 3/4 | 75.0% | 0 |
+| V4 | 5 | 9 | 0 | 55.6% | 5/8 | 62.5% | 1 |
 | V5 | 4 | 6 | 2 | 66.7% | 4/4 | 100.0% | 2 |
 | V6 | 0 | 4 | 0 | 0.0% | 0/4 | 0.0% | 0 |
 
@@ -59,11 +59,11 @@ each of them, so the track columns do not sum to the ledger total.
 |---|---|---|---|---|---|---|---|
 | G-F1a | 9 | 9 | 0 | 100.0% | 9/9 | 100.0% | 0 |
 | G-F1b | 2 | 2 | 0 | 100.0% | 2/2 | 100.0% | 0 |
-| V0 | 2 | 5 | 1 | 40.0% | 2/4 | 50.0% | 1 |
-| V1 | 4 | 11 | 0 | 36.4% | 4/7 | 57.1% | 4 |
+| V0 | 2 | 5 | 1 | 40.0% | 2/5 | 40.0% | 0 |
+| V1 | 4 | 11 | 0 | 36.4% | 4/11 | 36.4% | 0 |
 | V2 | 4 | 5 | 0 | 80.0% | 4/5 | 80.0% | 0 |
-| V3 | 3 | 4 | 1 | 75.0% | 3/3 | 100.0% | 1 |
-| V4 | 5 | 9 | 0 | 55.6% | 5/7 | 71.4% | 2 |
+| V3 | 3 | 4 | 1 | 75.0% | 3/4 | 75.0% | 0 |
+| V4 | 5 | 9 | 0 | 55.6% | 5/8 | 62.5% | 1 |
 | V5 | 4 | 6 | 2 | 66.7% | 4/4 | 100.0% | 2 |
 | V6 | 0 | 4 | 0 | 0.0% | 0/4 | 0.0% | 0 |
 
@@ -71,13 +71,6 @@ each of them, so the track columns do not sum to the ledger total.
 
 | Checkpoint | Reason |
 |---|---|
-| V0-4 | soak run pending (10 minutes) |
-| V1-1b | no 10 s still capture exists; the 2026-10-23 run recorded single static readings, not a peak-to-peak series |
-| V1-1c | no rotation capture with a measured angle exists; the 2026-10-23 bench was static only |
-| V1-2b | no physical +-90 deg rotation capture exists; the 2026-10-23 bench was static |
-| V1-5 | no IMU and no Configurator session with a live attitude source |
-| V3-2 | no IMU ACK; host algorithm tests only (C3 hardware status) |
-| V4-4b | the receiver link is live (IBUS on UART0), but the ARM switch was at 1000 us for the whole 2026-10-26 capture, so the arming edge and throttle-follow-while-armed have not been sampled |
 | V4-7 | no flight performed |
 | V5-5 | no flight log; SIL rth_return reaches LOITER at 500 cm |
 | V5-8 | no flight performed |
