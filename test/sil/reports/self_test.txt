@@ -1,0 +1,11 @@
+/home/felix/Downloads/sensor_converter/test/sil/sil_self_test.c:126:test_missing_imu_file_is_rejected_before_stepping:PASS
+/home/felix/Downloads/sensor_converter/test/sil/sil_self_test.c:127:test_zero_duration_is_rejected:PASS
+/home/felix/Downloads/sensor_converter/test/sil/sil_self_test.c:128:test_odd_duration_is_rejected:PASS
+/home/felix/Downloads/sensor_converter/test/sil/sil_self_test.c:129:test_waypoint_overflow_is_rejected:PASS
+/home/felix/Downloads/sensor_converter/test/sil/sil_self_test.c:130:test_null_waypoints_with_count_is_rejected:PASS
+/home/felix/Downloads/sensor_converter/test/sil/sil_self_test.c:131:test_waypoint_latitude_out_of_range_is_rejected:PASS
+/home/felix/Downloads/sensor_converter/test/sil/sil_self_test.c:132:test_waypoint_longitude_out_of_range_is_rejected:PASS
+
+-----------------------
+7 Tests 0 Failures 0 Ignored 
+OK

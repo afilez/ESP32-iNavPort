@@ -1,0 +1,241 @@
+/*
+ * H4 GNSS UART transport host tests.
+ *
+ * Contract: docs/fc/components/h4-uart-gnss.md section 7.  The existing
+ * fake_uart mock provides the port-level uartReadIBUSPort/uartWriteIBUSPort
+ * symbols and a deterministic clock.
+ */
+
+#include "unity.h"
+
+#include "fake_uart.h"
+#include "nav/gnss_uart.h"
+#include "uart/uart_config.h"
+
+#include <string.h>
+
+#define RING_SIZE UART_BUF_GNSS_SIZE
+
+static uint8_t s_pattern[600];
+
+static void fillPattern(uint8_t value)
+{
+    for (int i = 0; i < (int)sizeof(s_pattern); i++) {
+        s_pattern[i] = (uint8_t)(value + i);
+    }
+}
+
+void setUp(void)
+{
+    fakeUartReset();
+    fillPattern(1);
+    gnssUartInit(true);
+}
+
+void tearDown(void)
+{
+}
+
+void test_init_binds_and_clears_state(void)
+{
+    TEST_ASSERT_TRUE(gnssUartInit(true));
+    TEST_ASSERT_EQUAL_INT(0, gnssUartAvailable());
+    TEST_ASSERT_EQUAL_UINT32(0, gnssUartOverflowCount());
+}
+
+void test_init_failure_when_uart_not_ready(void)
+{
+    uint8_t buf[16];
+
+    fakeUartQueueRx(GNSS_UART_PORT, s_pattern, 8);
+    TEST_ASSERT_FALSE(gnssUartInit(false));
+    TEST_ASSERT_EQUAL_INT(0, gnssUartAvailable());
+    TEST_ASSERT_EQUAL_INT(0, uartReadGNSS(buf, sizeof(buf), 0));
+    TEST_ASSERT_EQUAL_INT(0, gnssUartPump());
+
+    TEST_ASSERT_TRUE(gnssUartInit(true));
+    TEST_ASSERT_EQUAL_INT(8, uartReadGNSS(buf, sizeof(buf), 0));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(s_pattern, buf, 8);
+}
+
+void test_init_failure_clears_buffered_state(void)
+{
+    uint8_t buf[16];
+
+    fakeUartQueueRx(GNSS_UART_PORT, s_pattern, 16);
+    TEST_ASSERT_EQUAL_INT(16, gnssUartPump());
+    TEST_ASSERT_EQUAL_INT(16, gnssUartAvailable());
+
+    TEST_ASSERT_FALSE(gnssUartInit(false));
+    TEST_ASSERT_EQUAL_INT(0, gnssUartAvailable());
+    TEST_ASSERT_EQUAL_UINT32(0, gnssUartOverflowCount());
+    TEST_ASSERT_EQUAL_INT(0, uartReadGNSS(buf, sizeof(buf), 0));
+}
+
+void test_pump_moves_queued_bytes_into_ring(void)
+{
+    uint8_t buf[16];
+
+    fakeUartQueueRx(GNSS_UART_PORT, s_pattern, 10);
+    TEST_ASSERT_EQUAL_INT(10, gnssUartPump());
+    TEST_ASSERT_EQUAL_INT(10, gnssUartAvailable());
+    TEST_ASSERT_EQUAL_INT(10, uartReadGNSS(buf, sizeof(buf), 0));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(s_pattern, buf, 10);
+}
+
+void test_read_pumps_without_explicit_pump(void)
+{
+    uint8_t buf[16];
+
+    fakeUartQueueRx(GNSS_UART_PORT, s_pattern, 5);
+    TEST_ASSERT_EQUAL_INT(5, uartReadGNSS(buf, sizeof(buf), 0));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(s_pattern, buf, 5);
+}
+
+void test_ring_wraps_across_cycles(void)
+{
+    uint8_t buf[RING_SIZE];
+    uint8_t second[200];
+
+    fillPattern(1);
+    fakeUartQueueRx(GNSS_UART_PORT, s_pattern, 200);
+    TEST_ASSERT_EQUAL_INT(200, gnssUartPump());
+    TEST_ASSERT_EQUAL_INT(200, uartReadGNSS(buf, sizeof(buf), 0));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(s_pattern, buf, 200);
+
+    for (int i = 0; i < (int)sizeof(second); i++) {
+        second[i] = (uint8_t)(0x40 + i);
+    }
+    fakeUartQueueRx(GNSS_UART_PORT, second, sizeof(second));
+    TEST_ASSERT_EQUAL_INT(200, gnssUartPump());
+    TEST_ASSERT_EQUAL_INT(200, uartReadGNSS(buf, sizeof(buf), 0));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(second, buf, 200);
+}
+
+void test_ring_wrap_preserves_straddled_bytes(void)
+{
+    uint8_t buf[RING_SIZE];
+    uint8_t fresh[200];
+
+    fakeUartQueueRx(GNSS_UART_PORT, s_pattern, 100);
+    TEST_ASSERT_EQUAL_INT(100, gnssUartPump());
+    TEST_ASSERT_EQUAL_INT(60, uartReadGNSS(buf, 60, 0));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(s_pattern, buf, 60);
+
+    for (int i = 0; i < (int)sizeof(fresh); i++) {
+        fresh[i] = (uint8_t)(0x80 + i);
+    }
+    fakeUartQueueRx(GNSS_UART_PORT, fresh, sizeof(fresh));
+    TEST_ASSERT_EQUAL_INT(200, gnssUartPump());
+    TEST_ASSERT_EQUAL_INT(240, gnssUartAvailable());
+
+    TEST_ASSERT_EQUAL_INT(40, uartReadGNSS(buf, 40, 0));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(&s_pattern[60], buf, 40);
+    TEST_ASSERT_EQUAL_INT(200, uartReadGNSS(buf, sizeof(buf), 0));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(fresh, buf, 200);
+}
+
+void test_overflow_keeps_oldest_and_counts_newest(void)
+{
+    uint8_t buf[RING_SIZE];
+
+    fillPattern(1);
+    fakeUartQueueRx(GNSS_UART_PORT, s_pattern, 300);
+    TEST_ASSERT_EQUAL_INT(RING_SIZE, gnssUartPump());
+    TEST_ASSERT_EQUAL_INT(RING_SIZE, gnssUartAvailable());
+    TEST_ASSERT_EQUAL_UINT32(300 - RING_SIZE, gnssUartOverflowCount());
+
+    TEST_ASSERT_EQUAL_INT(RING_SIZE, uartReadGNSS(buf, sizeof(buf), 0));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(s_pattern, buf, RING_SIZE);
+    TEST_ASSERT_EQUAL_INT(0, uartReadGNSS(buf, sizeof(buf), 0));
+}
+
+void test_non_positive_max_len_consumes_nothing(void)
+{
+    uint8_t buf[16];
+
+    fakeUartQueueRx(GNSS_UART_PORT, s_pattern, 8);
+    TEST_ASSERT_EQUAL_INT(8, gnssUartPump());
+    TEST_ASSERT_EQUAL_INT(0, uartReadGNSS(buf, 0, 0));
+    TEST_ASSERT_EQUAL_INT(0, uartReadGNSS(buf, -5, 0));
+    TEST_ASSERT_EQUAL_INT(8, gnssUartAvailable());
+}
+
+void test_null_buffer_consumes_nothing(void)
+{
+    fakeUartQueueRx(GNSS_UART_PORT, s_pattern, 8);
+    TEST_ASSERT_EQUAL_INT(8, gnssUartPump());
+    TEST_ASSERT_EQUAL_INT(0, uartReadGNSS(NULL, 8, 0));
+    TEST_ASSERT_EQUAL_INT(8, gnssUartAvailable());
+}
+
+void test_read_clamps_max_len_to_ring(void)
+{
+    uint8_t buf[600];
+
+    fakeUartQueueRx(GNSS_UART_PORT, s_pattern, 300);
+    TEST_ASSERT_EQUAL_INT(RING_SIZE, uartReadGNSS(buf, 4096, 0));
+    TEST_ASSERT_EQUAL_UINT32(300 - RING_SIZE, gnssUartOverflowCount());
+    TEST_ASSERT_EQUAL_INT(0, gnssUartAvailable());
+}
+
+void test_empty_ring_zero_timeout_does_not_block(void)
+{
+    uint8_t buf[16];
+
+    fakeClockSetMs(4242);
+    fakeClockSetUs(4242000u);
+    TEST_ASSERT_EQUAL_INT(0, uartReadGNSS(buf, sizeof(buf), 0));
+    TEST_ASSERT_EQUAL_INT(0, uartReadGNSS(buf, sizeof(buf), -1));
+    TEST_ASSERT_EQUAL_UINT32(4242, fakeClockGetMs());
+    TEST_ASSERT_EQUAL_UINT32(4242000u, fakeClockGetUs());
+}
+
+void test_write_non_positive_len_writes_nothing(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, uartWriteGNSS(s_pattern, 0));
+    TEST_ASSERT_EQUAL_INT(0, uartWriteGNSS(s_pattern, -3));
+    TEST_ASSERT_EQUAL_INT(0, uartWriteGNSS(NULL, 4));
+    TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+}
+
+void test_write_returns_bytes_written(void)
+{
+    uint8_t tx[8];
+
+    TEST_ASSERT_EQUAL_INT(4, uartWriteGNSS(s_pattern, 4));
+    TEST_ASSERT_EQUAL_INT(4, fakeUartTxPending(GNSS_UART_PORT));
+    TEST_ASSERT_EQUAL_INT(4, fakeUartTakeTx(GNSS_UART_PORT, tx, sizeof(tx)));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(s_pattern, tx, 4);
+}
+
+void test_tx_pin_stays_idle_after_init_pump_and_read(void)
+{
+    uint8_t buf[32];
+
+    fakeUartQueueRx(GNSS_UART_PORT, s_pattern, 32);
+    TEST_ASSERT_EQUAL_INT(32, gnssUartPump());
+    TEST_ASSERT_EQUAL_INT(32, uartReadGNSS(buf, sizeof(buf), 0));
+    TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_init_binds_and_clears_state);
+    RUN_TEST(test_init_failure_when_uart_not_ready);
+    RUN_TEST(test_init_failure_clears_buffered_state);
+    RUN_TEST(test_pump_moves_queued_bytes_into_ring);
+    RUN_TEST(test_read_pumps_without_explicit_pump);
+    RUN_TEST(test_ring_wraps_across_cycles);
+    RUN_TEST(test_ring_wrap_preserves_straddled_bytes);
+    RUN_TEST(test_overflow_keeps_oldest_and_counts_newest);
+    RUN_TEST(test_non_positive_max_len_consumes_nothing);
+    RUN_TEST(test_null_buffer_consumes_nothing);
+    RUN_TEST(test_read_clamps_max_len_to_ring);
+    RUN_TEST(test_empty_ring_zero_timeout_does_not_block);
+    RUN_TEST(test_write_non_positive_len_writes_nothing);
+    RUN_TEST(test_write_returns_bytes_written);
+    RUN_TEST(test_tx_pin_stays_idle_after_init_pump_and_read);
+    return UNITY_END();
+}

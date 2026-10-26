@@ -1,0 +1,33 @@
+Executing action: size
+Running ninja in directory /home/felix/Downloads/sensor_converter/build
+Executing "ninja all"...
+[1/14] Performing build step for 'lp_msp'
+ninja: no work to do.
+[2/5] Performing build step for 'bootloader'
+[1/1] cd /home/felix/Downloads/sensor_converter/build/bootloader/esp-idf/esptool_py && /home/felix/.espressif/python_env/idf5.5_py3.10_env/bin/python /home/felix/esp/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 bootloader 0x0 /home/felix/Downloads/sensor_converter/build/bootloader/bootloader.bin
+Bootloader binary size 0x37b0 bytes. 0x4850 bytes (56%) free.
+[3/3] cd /home/felix/Downloads/sensor_converter/build/esp-idf/esptool_py && /home/felix/.espressif/python_env/idf5.5_py3.10_env/bin/python /home/felix/esp/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 partition --type app /home/felix/Downloads/sensor_converter/build/partition_table/partition-table.bin /home/felix/Downloads/sensor_converter/build/sensor_converter.bin
+sensor_converter.bin binary size 0x37500 bytes. Smallest app partition is 0x100000 bytes. 0xc8b00 bytes (78%) free.
+Running ninja in directory /home/felix/Downloads/sensor_converter/build
+Executing "ninja size"...
+[0/1] cd /home/felix/Downloads/sensor_converter/build && /usr/bin/cmake -D "IDF_SIZE_TOOL=/home/felix/.espressif/python_env/idf5.5_py3.10_env/bin/python;-m;esp_idf_size" -D MAP_FILE=/home/felix/Downloads/sensor_converter/build/sensor_converter.map -D OUTPUT_JSON= -P /home/felix/esp/esp-idf/tools/cmake/run_size_tool.cmake
+                            Memory Type Usage Summary                             
+┏━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━┓
+┃ Memory Type/Section ┃ Used [bytes] ┃ Used [%] ┃ Remain [bytes] ┃ Total [bytes] ┃
+┡━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━┩
+│ Flash Code          │       166796 │          │                │               │
+│    .text            │       112316 │          │                │               │
+│    .rodata          │        53988 │          │                │               │
+│    .appdesc         │          256 │          │                │               │
+│    .init_array      │          236 │          │                │               │
+│ DIRAM               │        64746 │    14.32 │         387366 │        452112 │
+│    .text            │        53346 │     11.8 │                │               │
+│    .data            │         6256 │     1.38 │                │               │
+│    .bss             │         5144 │     1.14 │                │               │
+│ LP SRAM             │           68 │     0.83 │           8124 │          8192 │
+│    .force_slow      │           32 │     0.39 │                │               │
+│    .rtc_reserved    │           24 │     0.29 │                │               │
+│    .data            │           12 │     0.15 │                │               │
+└─────────────────────┴──────────────┴──────────┴────────────────┴───────────────┘
+Total image size: 226206 bytes (.bin may be padded larger)
+Note: The reported total sizes may be smaller than those in the technical reference manual due to reserved memory and application configuration. The total flash size available for the application is not included by default, as it cannot be reliably determined due to the presence of other data like the bootloader, partition table, and application partition size.

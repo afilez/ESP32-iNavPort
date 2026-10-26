@@ -1,0 +1,120 @@
+# N5 — Navigation State Machine
+
+Status: draft
+Layer: L4
+Milestone: V5
+Depends on: N3, N4, O5
+
+## 1. Purpose
+
+Turn position and waypoints into a control setpoint. It never writes PWM and
+never changes attitude directly.
+
+## 2. Responsibilities
+
+- States: MANUAL, WP, RTH, LOITER.
+- Follow the waypoint list, advance on arrival, loiter after the last.
+- RTH towards home.
+- Handle GNSS loss and reacquisition.
+- Produce `controlSetpoint_t` for O5.
+
+## 3. Interface
+
+`main/nav/nav.h`:
+
+```c
+typedef enum {
+    NAV_MANUAL, NAV_WP, NAV_RTH, NAV_LOITER
+} navState_t;
+
+bool navInit(void);
+bool navSetMode(navState_t mode);
+navState_t navGetMode(void);
+void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
+               const baroSample_t *baro, controlSetpoint_t *out);
+bool navLoadWaypoints(const waypoint_t *list, uint8_t count);
+```
+
+### 3.1 Numeric ranges
+
+| Parameter | Type | Min | Max | Resolution | Overflow behaviour |
+|---|---|---|---|---|---|
+| `mode` | `navState_t` enum | NAV_MANUAL (0) | NAV_LOITER (3) | one state | TBD: an out-of-range cast is unspecified |
+| `count` | `uint8` waypoints | 0 | 16 (`NAV_MAX_WAYPOINTS`) | 1 waypoint | TBD: counts above 16 are unspecified |
+| `fix->latE7` | `int32` E7 degrees | -900000000 | 900000000 | 1e-7 deg | invalid fix: `out->valid = false`, state holds |
+| `fix->lonE7` | `int32` E7 degrees | -1800000000 | 1800000000 | 1e-7 deg | as the latitude row |
+| `fix->altMm` | `int32` mm | -2147483648 | 2147483647 | 1 mm | invalid fix: output invalid |
+| `fix->speedCms` | `int32` cm/s | 0 | 2147483647 | 1 cm/s | input only; compared against the 3 m/s threshold |
+| `fix->courseCdeg` | `int32` centidegrees | 0 | 35999 | 0.01 deg | input only; wrap normalised by N1 |
+| `fix->timestampMs` | `uint32` ms | 0 | 4294967295 | 1 ms | wraps modulo 2^32 ms (49.7 days) |
+| `att->rollCentideg` | `int32` centidegrees | -18000 | 18000 | 0.01 deg | input only |
+| `att->pitchCentideg` | `int32` centidegrees | -9000 | 9000 | 0.01 deg | input only |
+| `att->yawCentideg` | `int32` centidegrees | 0 | 35999 | 0.01 deg | input only; wrap normalised by M4 |
+| `att->timestampMs` | `uint32` ms | 0 | 4294967295 | 1 ms | wraps modulo 2^32 ms (49.7 days) |
+| `baro->pressurePa` | `int32` Pa | -2147483648 | 2147483647 | 1 Pa | input only; the physical range is S2's contract |
+| `baro->timestampMs` | `uint32` ms | 0 | 4294967295 | 1 ms | wraps modulo 2^32 ms (49.7 days) |
+| `out->rollDeg` | `q16_t` Q16.16 deg | -32768 | 32767.99998 (32768 exclusive) | 1.526e-5 deg | saturates at +-32768 deg |
+| `out->pitchDeg` | `q16_t` Q16.16 deg | -32768 | 32767.99998 (32768 exclusive) | 1.526e-5 deg | saturates at +-32768 deg |
+| `out->yawRateDps` | `q16_t` Q16.16 deg/s | -32768 | 32767.99998 (32768 exclusive) | 1.526e-5 deg/s | saturates at +-32768 deg/s |
+| `out->throttle` | `q16_t` Q16.16 | -32768 | 32767.99998 (32768 exclusive) | 1.526e-5 | saturates at the Q16.16 limits |
+| `out->valid` | `bool` | 0 | 1 | - | no arithmetic; set from fix validity and state |
+
+## 4. Behaviour
+
+- MANUAL: `out->valid = false`, O5 keeps manual control.
+- WP: target the active waypoint; heading command from bearing plus
+  cross-track correction; altitude from N6.
+- Arrival: advance; after the last waypoint, switch to LOITER.
+- RTH: target home; on arrival, LOITER.
+- LOITER: circle at the configured radius.
+- GNSS loss > 1 s: WP -> RTH-hold; if loss persists, LOITER after the timeout.
+- Below 3 m/s, use bearing to the target instead of course over ground.
+- `out->valid` is true only when the fix is valid and the state is not MANUAL.
+
+## 5. Error handling
+
+- Empty waypoint list: WP rejected, stays MANUAL.
+- Invalid fix: state holds, output invalid, O4 may raise `navFault`.
+- Attitude invalid: output invalid.
+- Altitude unavailable: climb command zero.
+
+## 6. Resource budget
+
+| Item | Value |
+|---|---|
+| RAM | state plus waypoint index < 64 B |
+| CPU | < 2% at 10 Hz |
+| Deadline | 100 ms |
+
+## 7. Tests
+
+- `test_nav`: every transition, arrival, last waypoint, RTH, GNSS loss,
+  reacquisition, empty list.
+- SIL: four-waypoint mission, cross-track < 10 m; RTH < 15 m.
+- Timeout behaviour.
+- Failure: `navLoadWaypoints(NULL, 0)` returns false and `navSetMode(NAV_WP)`
+  leaves the state MANUAL with `out->valid = false`.
+- Failure: invalid fix (`fix->valid = false`): state holds, `out->valid = false`,
+  `navFault` may be raised.
+- Failure: GNSS loss past 1 s and past the loss timeout: WP -> RTH-hold ->
+  LOITER with `out->valid = false`; reacquisition recovers.
+
+## 8. Acceptance evidence
+
+Test output, SIL mission/RTH plots, flight log.
+
+## 9. Open questions
+
+| # | Question | Default |
+|---|---|---|
+| 1 | Waypoint radius | 15 m |
+| 2 | Loiter radius and timeout | 50 m, 30 s |
+| 3 | Altitude source in WP | N6 barometric hold |
+| 4 | Out-of-range mode or waypoint count: reject (return false) or clamp | TBD |
+
+## 10. Generation segments
+
+| Seg | Produces | Reads (beyond §3) | Acceptance | Est. lines |
+|---|---|---|---|---|
+| N5a | state machine, MANUAL/WP, arrival, waypoint advance | `position.h`, `waypoint.h`, `setpoint.h` | `test_nav` transitions | 240 |
+| N5b | RTH, LOITER, GNSS loss and timeout, output validity | N5a header, `position.h`, `waypoint.h` | SIL mission and RTH | 260 |

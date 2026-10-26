@@ -1,0 +1,110 @@
+/*
+ * T3 - software-in-the-loop harness.
+ *
+ * Contract: docs/fc/components/t3-sil-harness.md sections 3, 4 and 5.
+ *
+ * The harness runs the production FC loop (fc_main.c) on the host with a fixed
+ * 2 ms fake clock. IMU and barometer samples are injected through the mock I2C
+ * bus, RC frames are supplied by a replay source, and GNSS rows are rendered
+ * as NMEA sentences for the production parser.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "nav/waypoint.h"
+
+typedef struct {
+    const char *name;
+    uint32_t durationMs;
+    const char *imuFile;
+    const char *gnssFile;
+    const char *rcFile;
+    uint8_t waypointCount;
+    const waypoint_t *waypoints;
+    /* V5-3 override; 0 keeps the default 10 m cross-track limit. */
+    int32_t crossTrackLimitCm;
+    /* V5-4: every loaded waypoint must be reached (four-waypoint mission). */
+    bool requireArrival;
+    /* V4-1: require recorded step, overshoot, settling and windup metrics. */
+    bool requireStepMetrics;
+    /* V4-4a: no IMU, ARM gating and aux-table mode derivation assertions. */
+    bool requireManualNoImu;
+} silScenario_t;
+
+typedef enum {
+    SIL_FAIL_NONE = 0,
+    SIL_FAIL_INVALID_SCENARIO,
+    SIL_FAIL_MISSING_FILE,
+    SIL_FAIL_ATTITUDE_SERVICE,
+    SIL_FAIL_OUTPUT_INVALID,
+    SIL_FAIL_PEAK_ATTITUDE,
+    SIL_FAIL_RMS_ATTITUDE,
+    SIL_FAIL_CROSS_TRACK,
+    SIL_FAIL_RTH_DISTANCE,
+    SIL_FAIL_ALTITUDE,
+    SIL_FAIL_GNSS_LOSS,
+    SIL_FAIL_RC_DIRECTION,
+    SIL_FAIL_FAILSAFE_OUTPUT,
+    SIL_FAIL_LEVEL_HOLD,
+    SIL_FAIL_STEP_RESPONSE,
+    SIL_FAIL_WINDUP,
+    SIL_FAIL_WAYPOINT_ARRIVAL,
+    SIL_FAIL_IMU_PRESENT,
+    SIL_FAIL_MANUAL_STICK,
+    SIL_FAIL_MODE_TABLE
+} silFailure_t;
+
+typedef struct {
+    bool passed;
+    silFailure_t failure;
+    const char *failureReason;
+    const char *failureFile;
+
+    int32_t peakAttitudeErrorCdeg;
+    int32_t rmsAttitudeErrorCdeg;
+    int32_t crossTrackMaxCm;
+    int32_t rthDistanceCm;
+    int32_t altitudeErrorMm;
+    uint32_t gnssLossTransitionMs;
+
+    uint32_t steps;
+    uint32_t samples;
+    uint32_t csvRows;
+    uint32_t missingImu;
+    uint32_t missingRc;
+    uint32_t missingGnss;
+
+    int32_t finalMode;
+    int32_t finalNavState;
+    int32_t finalFailsafeState;
+    int32_t finalThrottleUs;
+
+    /* Per-axis step metrics in PWM microseconds; axes are roll, pitch, yaw. */
+    uint32_t stepCount[3];
+    int32_t stepOvershootUs[3];
+    int32_t stepSettleMs[3];
+    int32_t stepPeakUs[3];
+    int32_t stepSteadyUs[3];
+    int32_t windupDriftUs;
+    int32_t windupResidualUs;
+
+    uint8_t waypointsReached;
+
+    /* V4-4a manual/no-IMU assertions. */
+    uint32_t attValidSamples;
+    int32_t disarmedThrottleMaxDevUs;
+    int32_t armedThrottleMaxDevUs;
+    int32_t auxModeManual;
+    int32_t auxModeStab;
+    int32_t auxModeNav;
+    int32_t loopModeManual;
+    int32_t loopModeStab;
+    int32_t loopModeNavBand;
+} silResult_t;
+
+/* Run one scenario. Stepping is rejected before fcMain() when the scenario is
+ * invalid or an input file cannot be opened. One call per process: the
+ * production modules keep static state. */
+bool silRun(const silScenario_t *scenario, silResult_t *result);

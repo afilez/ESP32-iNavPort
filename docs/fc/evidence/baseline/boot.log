@@ -1,0 +1,97 @@
+Executing action: flash
+Running ninja in directory /home/felix/Downloads/sensor_converter/build
+Executing "ninja flash"...
+[1/15] Performing build step for 'lp_msp'
+ninja: no work to do.
+[2/6] cd /home/felix/Downloads/sensor_converter/build/esp-idf/esptool_py && /home/felix/.espressif/python_env/idf5.5_py3.10_env/bin/python /home/felix/esp/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 partition --type app /home/felix/Downloads/sensor_converter/build/partition_table/partition-table.bin /home/felix/Downloads/sensor_converter/build/sensor_converter.bin
+sensor_converter.bin binary size 0x37500 bytes. Smallest app partition is 0x100000 bytes. 0xc8b00 bytes (78%) free.
+[3/6] Performing build step for 'bootloader'
+[1/1] cd /home/felix/Downloads/sensor_converter/build/bootloader/esp-idf/esptool_py && /home/felix/.espressif/python_env/idf5.5_py3.10_env/bin/python /home/felix/esp/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 bootloader 0x0 /home/felix/Downloads/sensor_converter/build/bootloader/bootloader.bin
+Bootloader binary size 0x37b0 bytes. 0x4850 bytes (56%) free.
+[3/4] cd /home/felix/esp/esp-idf/components/esptool_py && /usr/bin/cmake -D IDF_PATH=/home/felix/esp/esp-idf -D "SERIAL_TOOL=/home/felix/.espressif/python_env/idf5.5_py3.10_env/bin/python;;/home/felix/esp/esp-idf/components/esptool_py/esptool/esptool.py;--chip;esp32c6" -D "SERIAL_TOOL_ARGS=--before=default_reset;--after=hard_reset;write_flash;@flash_args" -D WORKING_DIRECTORY=/home/felix/Downloads/sensor_converter/build -P /home/felix/esp/esp-idf/components/esptool_py/run_serial_tool.cmake
+esptool.py --chip esp32c6 -p /dev/ttyACM0 -b 460800 --before=default_reset --after=hard_reset write_flash --flash_mode dio --flash_freq 80m --flash_size 2MB 0x0 bootloader/bootloader.bin 0x10000 sensor_converter.bin 0x8000 partition_table/partition-table.bin
+esptool.py v4.12.0
+Serial port /dev/ttyACM0
+Connecting...
+Chip is ESP32-C6FH4 (QFN32) (revision v0.2)
+Features: Wi-Fi 6, BT 5 (LE), IEEE802.15.4, Single Core + LP Core, 160MHz, Embedded Flash 4MB
+Crystal is 40MHz
+USB mode: USB-Serial/JTAG
+MAC: 7c:0c:5f:ff:fe:d0:82:c8
+BASE MAC: 7c:0c:5f:d0:82:c8
+MAC_EXT: ff:fe
+Uploading stub...
+Running stub...
+Stub running...
+Changing baud rate to 460800
+Changed.
+Configuring flash size...
+Flash will be erased from 0x00000000 to 0x00003fff...
+Flash will be erased from 0x00010000 to 0x00047fff...
+Flash will be erased from 0x00008000 to 0x00008fff...
+SHA digest in image updated
+Compressed 14256 bytes to 10261...
+Writing at 0x00000000... (100 %)
+Wrote 14256 bytes (10261 compressed) at 0x00000000 in 0.1 seconds (effective 1067.7 kbit/s)...
+Hash of data verified.
+Compressed 226560 bytes to 110940...
+Writing at 0x00010000... (14 %)
+Writing at 0x0001c74d... (28 %)
+Writing at 0x0002345a... (42 %)
+Writing at 0x0002ad4a... (57 %)
+Writing at 0x00032c83... (71 %)
+Writing at 0x0003a719... (85 %)
+Writing at 0x00041782... (100 %)
+Wrote 226560 bytes (110940 compressed) at 0x00010000 in 0.8 seconds (effective 2381.0 kbit/s)...
+Hash of data verified.
+Compressed 3072 bytes to 103...
+Writing at 0x00008000... (100 %)
+Wrote 3072 bytes (103 compressed) at 0x00008000 in 0.0 seconds (effective 1081.1 kbit/s)...
+Hash of data verified.
+
+Leaving...
+Hard resetting via RTS pin...
+--- esp-idf-monitor 1.10.0 on /dev/ttyACM0 115200
+--- Standard input is not a TTY, running in non-interactive mode. Reading commands from stdin: reset, flash, flash-all, app-flash, output, log, timestamps, bootloader, send <text>, sleep <seconds>, expect [--timeout <seconds>] <regex>, exit | Quit: 'exit' command, EOF or Ctrl+C
+--- No commands on standard input, watching serial output only...
+Executing action: monitor
+Running idf_monitor in directory /home/felix/Downloads/sensor_converter
+Executing "/home/felix/.espressif/python_env/idf5.5_py3.10_env/bin/python /home/felix/esp/esp-idf/tools/idf_monitor.py -p /dev/ttyACM0 -b 115200 --toolchain-prefix riscv32-esp-elf- --target esp32c6 --revision 0 --decode-panic backtrace /home/felix/Downloads/sensor_converter/build/sensor_converter.elf /home/felix/Downloads/sensor_converter/build/bootloader/bootloader.elf /home/felix/Downloads/sensor_converter/build/esp-idf/main/lp_msp/lp_msp.elf -m '/home/felix/.espressif/python_env/idf5.5_py3.10_env/bin/python' '/home/felix/esp/esp-idf/tools/idf.py' '-p' '/dev/ttyACM0'"...
+ESP-ROM:esp32c6-20220919
+Build:Sep 19 2022
+rst:0x15 (USB_UART_HPSYS),boot:0x68 (SPI_FAST_FLASH_BOOT)
+Saved PC:0x40802f2e
+--- 0x40802f2e: rv_utils_wait_for_intr at /home/felix/esp/esp-idf/components/riscv/include/riscv/rv_utils.h:79(inlined by) esp_cpu_wait_for_intr at /home/felix/esp/esp-idf/components/esp_hw_support/cpu.c:62
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x40875730,len:0x534
+load:0x4086b910,len:0xa3c
+--- 0x4086b910: call_start_cpu0 at /home/felix/esp/esp-idf/components/bootloader/subproject/main/bootloader_start.c:27
+load:0x4086e610,len:0x27e0
+--- 0x4086e610: esp_flash_encryption_enabled at /home/felix/esp/esp-idf/components/bootloader_support/src/flash_encrypt.c:89
+entry 0x4086b910
+--- 0x4086b910: call_start_cpu0 at /home/felix/esp/esp-idf/components/bootloader/subproject/main/bootloader_start.c:27
+[0;32mI (72) cpu_start: Unicore app[0m
+[0;32mI (81) cpu_start: Pro cpu start user code[0m
+[0;32mI (81) cpu_start: cpu freq: 160000000 Hz[0m
+[0;32mI (81) app_init: Application information:[0m
+[0;32mI (81) app_init: Project name:     sensor_converter[0m
+[0;32mI (81) app_init: App version:      e8a348b-dirty[0m
+[0;32mI (82) app_init: Compile time:     Oct 22 2026 15:33:12[0m
+[0;32mI (82) app_init: ELF file SHA256:  220cd2788...[0m
+[0;32mI (82) app_init: ESP-IDF:          v5.5.6[0m
+[0;32mI (82) efuse_init: Min chip rev:     v0.0[0m
+[0;32mI (83) efuse_init: Max chip rev:     v0.99 [0m
+[0;32mI (83) efuse_init: Chip rev:         v0.2[0m
+[0;32mI (83) heap_init: Initializing. RAM available for dynamic allocation:[0m
+[0;32mI (83) heap_init: At 4080FD00 len 0006C910 (434 KiB): RAM[0m
+[0;32mI (84) heap_init: At 4087C610 len 00002F54 (11 KiB): RAM[0m
+[0;32mI (84) heap_init: At 5000202C len 00001FBC (7 KiB): RTCRAM[0m
+[0;32mI (85) spi_flash: detected chip: generic[0m
+[0;32mI (85) spi_flash: flash io: dio[0m
+[0;33mW (85) spi_flash: Detected size(4096k) larger than the size in the binary image header(2048k). Using the size in the binary image header.[0m
+[0;32mI (86) sleep_gpio: Configure to isolate all GPIO pins in sleep state[0m
+[0;32mI (87) sleep_gpio: Enable automatic switching of GPIO sleep configuration[0m
+[0;32mI (88) main_task: Started on CPU0[0m
+[0;32mI (88) main_task: Calling app_main()[0m
+TARGET: ESP32C6_LP_MSP_CRSF_IBUS_PWM

@@ -33,7 +33,7 @@ Alternative: `ESP32C6_CRSF2_MSP_PWM`
 | HP UART0 | Receiver link | CRSF | 420000, full duplex |
 | HP UART1 | ESC / sensor link | CRSF | 420000, full duplex or RX-only |
 | LP UART | Airspeed sensor | MSP | 115200, RX only |
-| PWM 0..8 | Actuator output | — | 50 Hz, 1000–2000 µs |
+| PWM 0..8 | Actuator output | — | 50 Hz, pulse range configurable (default 1000–2000 µs) |
 | Power | 5V / GND / 3.3V | — | — |
 
 CRSF channel 5 is the ARM switch by default. It is consumed as an internal
@@ -120,6 +120,10 @@ Notes:
 - GPIO8/9/15 are reserved for the onboard WS2812, boot button/strapping and LED.
   Using them as PWM sacrifices those functions; GPIO9 in particular can affect
   boot.
+- GPIO8 drives one WS2812 LED and only the LED's DIN pad is routed. DOUT is not
+  routed to any pad or header, so the onboard LED cannot feed an external
+  WS2812 strip; an external strip needs a separate GPIO or a flywire from the
+  LED's DOUT pad.
 - GPIO13 is USB D+; using it as PWM would break the USB Serial/JTAG console and
   flashing path. Do not use it.
 - All 9 PWM outputs are on the 2.54 mm header. GPIO21/22/23 are spare pads and
@@ -240,13 +244,16 @@ for (int i = 0; i < 22 && ch < 16; i++) {
 
 Mapping to PWM:
 
-- CRSF channel value 172..1811 → 1000..2000 µs (confirm endpoints against the
-  receiver/EdgeTX; some systems use 988..2012);
+- CRSF channel value 172..1811 → the active output range (default 1000..2000 µs);
+  confirm endpoints against the receiver/EdgeTX, some systems use 988..2012;
+- the active range is a runtime, validated setting: default 1000..2000 µs,
+  valid 500..2500 µs, see §6;
 - 9 PWM outputs map to CRSF channels 1-4 and 6-10 (1-based), i.e. indices
   0-3 and 5-9;
 - **channel 5 (index 4) is the ARM switch** and is not mapped to PWM;
 - channels 11-16 are unused by default;
-- configurable min/max pulse and channel reverse in `target_config.h`;
+- configurable min/max pulse and channel reverse in `target_config.h`; the
+  min/max pair is the boot default of the runtime range;
 - update the PWM pulse width when a new 0x16 frame is decoded.
 
 ### 4.3 Frame encoder
@@ -314,6 +321,14 @@ telemetry sensors. The 0x0A CRSF frame is the radio-facing path.
 
 ## 6. PWM output
 
+The pulse range is a runtime, validated setting, not a fixed physical band. The
+default is 1000–2000 µs, which suits a 90-degree servo; a 180-degree servo
+typically needs about 500–2500 µs, so the endpoints are an airframe setting
+rather than a property of the protocol or the timer. Accepted values are
+500–2500 µs. The failsafe pulse stays 1500 µs and is clamped into the active
+range. The 50 Hz frame is 20000 µs, so a 2500 µs pulse still fits. The pin map
+in §2.2 is unchanged by the setting.
+
 ### 6.1 HAL
 
 Add a platform-independent PWM interface:
@@ -337,6 +352,9 @@ Platform implementation: `esp32c6/hal_pwm.c`.
 - channels 0..5: LEDC;
 - channels 6..11: MCPWM (3 operators x 2 generators);
 - 50 Hz, 1 µs target resolution;
+- `minPulseUs` / `maxPulseUs` come from the configuration; `halPwmInit`
+  validates `500 <= minPulseUs < maxPulseUs <= 2500`, and the pulse setter
+  clamps to that active pair. The HAL carries no 1000..2000 constant;
 - pins via GPIO matrix;
 - MCPWM driver (`driver/mcpwm_prelude.h` or the IDF component) must be added
   to the build dependencies;
@@ -380,11 +398,16 @@ On failsafe:
   (no auto-rearm);
 - log/telemetry may report the failsafe state later (not required for M1).
 
+Failsafe pulses are inputs to the same clamp as normal output: surfaces centre
+at 1500 µs, and that 1500 µs pulse is clamped into the active range along with
+every other preset, so no failsafe value can exceed the airframe setting.
+
 **Bidirectional ESC**: `TARGET_ESC_BIDIRECTIONAL` is a per-TARGET build-time
 macro. When set to 1, the throttle zero/failsafe/disarmed pulse is 1500 µs
-(neutral), not 1000 µs; the PWM range remains 1000–2000 µs. Confirm the ESC
-endpoints and reverse range on the bench. The receiver's own failsafe, if it
-sends preset channel values, should also use 1500 µs for a bidirectional ESC.
+(neutral), not 1000 µs; the active PWM range is unchanged by the flag and keeps
+its default of 1000–2000 µs. Confirm the ESC endpoints and reverse range on the
+bench. The receiver's own failsafe, if it sends preset channel values, should
+also use 1500 µs for a bidirectional ESC.
 
 ESC link loss only affects telemetry: mark voltage/RPM/temperature stale and
 send zero or the last value according to policy. It must not change PWM.
@@ -476,6 +499,9 @@ change, not a protocol rewrite. Do not add tasks preemptively.
 
 #define TARGET_PWM_CHANNELS        9
 #define TARGET_PWM_FREQ_HZ         50
+/* Boot default of the runtime range; the active range is a validated setting.
+ * Default 1000..2000 us suits a 90-degree servo; valid 500..2500 us covers a
+ * 180-degree servo. */
 #define TARGET_PWM_MIN_US          1000
 #define TARGET_PWM_MAX_US          2000
 
@@ -550,7 +576,8 @@ Hardware tests:
 - CRSF receiver + EdgeTX: channels move, ASPD/RPM/voltage/temp appear;
 - ESC CRSF: voltage/RPM correct; if RPM-in-capacity, normalized on the radio;
 - MSP airspeed: 0x0A tracks the sensor; zero policy unchanged;
-- oscilloscope/servo: 9 PWM outputs, 50 Hz, 1000–2000 µs, correct channel map;
+- oscilloscope/servo: 9 PWM outputs, 50 Hz, inside the active range (default
+  1000–2000 µs, 180-degree case 500–2500 µs), correct channel map;
 - ARM: channel 5 low forces throttle to `TARGET_THROTTLE_ZERO_US`
   (bidirectional target: 1500 µs); high passes throttle; link loss forces
   disarm;
@@ -589,7 +616,7 @@ Hardware tests:
 |---|---|---|
 | M1 | Target skeleton: Kconfig, target_config, UART init, PWM HAL/init, pin map | Builds; 9 PWM smoke test at 50 Hz. Implemented 2026-10-21: both builds green, boot log shows `TARGET: ESP32C6_LP_MSP_CRSF2_PWM` with no UART/PWM init failure; scope check pending. |
 | M2 | CRSF multi-port parser + encoder + host tests | CRC/channels/encode tests pass. Implemented: per-port parser, 0x16 unpack, 0x0A encoder, 14 host tests pass. |
-| M3 | Receiver CRSF → 9 PWM + ARM + failsafe | Implemented in `main/rc/rc_output.c`: map/ARM/failsafe unit tests pass; 9 PWM waveform verified with an oscilloscope (50 Hz, 1000–2000 µs). |
+| M3 | Receiver CRSF → 9 PWM + ARM + failsafe | Implemented in `main/rc/rc_output.c`: map/ARM/failsafe unit tests pass; 9 PWM waveform verified with an oscilloscope (50 Hz at the default 1000–2000 µs range). |
 | M4 | ESC telemetry + MSP airspeed + telemetry TX | EdgeTX shows ASPD/RPM/voltage/temp. Partial: 0x0A ASPD path verified with `tools/crsf_host`; ESC frames pending. |
 | M5 | Hardware soak + docs | Dual-port soak, no loss; docs updated |
 

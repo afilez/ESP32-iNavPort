@@ -1,38 +1,82 @@
+/*
+ * O3 output layer host test.
+ *
+ * Links the real PWM output chain (rc_output -> pwm_output -> hal_pwm) against
+ * the H5 ESP-IDF driver mock, so every assertion observes the pulses that
+ * would reach the LEDC/MCPWM peripherals.
+ *
+ * Contract: docs/fc/components/o3-output-layer.md section 7.
+ */
 #include "unity.h"
-#include "rc_output.h"
+
+#include "config/param.h"
+#include "fc/rc_modes.h"
+#include "hal_pwm.h"
+#include "mock_pwm.h"
 #include "pwm/pwm_output.h"
+#include "rc_output.h"
+#include "rc_channels.h"
+#include "rx/rx.h"
+#include "target_config.h"
 
 #include <stdint.h>
 #include <string.h>
 
-static uint16_t s_pulses[9];
+#define DUTY_AT_50HZ(us) \
+    ((uint32_t)(((uint64_t)(us) * 65536ULL) / 20000ULL))
+
+#define FC_PWM_CHANNELS 5
+#define FC_THROTTLE_INDEX 2
+#define FC_FAILSAFE_US 1500
+#define FC_THROTTLE_ZERO_US 1000
+
 static uint32_t s_nowMs;
+static bool s_firstTest = true;
+static rcChannels_t s_rx;
 
-bool pwmOutputInit(void)
+const rcChannels_t *rxGetChannels(void)
 {
-    memset(s_pulses, 0, sizeof(s_pulses));
-    return true;
+    return &s_rx;
 }
 
-void pwmOutputSetAllUs(uint16_t pulseUs)
+uint16_t rxGetChannelValue(uint8_t channel)
 {
-    for (int i = 0; i < 9; i++) {
-        s_pulses[i] = pulseUs;
+    if (channel >= s_rx.count) {
+        return 0;
     }
+    return s_rx.us[channel];
 }
+static int s_logCount;
 
-void pwmOutputSetChannelUs(uint8_t channel, uint16_t pulseUs)
+void fcLogPrintf(const char *fmt, ...)
 {
-    if (channel < 9) {
-        s_pulses[channel] = pulseUs;
-    }
+    (void)fmt;
+    s_logCount++;
 }
-
-void pwmOutputDeinit(void) {}
 
 uint32_t platformMillis(void)
 {
     return s_nowMs;
+}
+
+static void assertPulse(uint8_t index, uint16_t expectedUs)
+{
+    if (index < 6) {
+        TEST_ASSERT_EQUAL_UINT32(DUTY_AT_50HZ(expectedUs), mockPwmLedcDuty(index));
+    } else {
+        TEST_ASSERT_EQUAL_UINT32(expectedUs, mockPwmMcpwmCompare((uint8_t)(index - 6)));
+    }
+}
+
+static void assertNoPwmConfigured(void)
+{
+    for (uint8_t channel = 0; channel < 6; channel++) {
+        TEST_ASSERT_FALSE(mockPwmConfiguredLedc(channel));
+        TEST_ASSERT_EQUAL_UINT32(0, mockPwmLedcDuty(channel));
+    }
+    for (uint8_t index = 0; index < 3; index++) {
+        TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(index));
+    }
 }
 
 static void makeChannels(rcChannels_t *channels, uint16_t armUs, uint16_t throttleUs)
@@ -42,68 +86,624 @@ static void makeChannels(rcChannels_t *channels, uint16_t armUs, uint16_t thrott
     for (int i = 0; i < RC_CHANNEL_COUNT; i++) {
         channels->us[i] = RC_CHANNEL_CENTER_US;
     }
-    channels->us[4] = armUs;
     channels->us[2] = throttleUs;
+    channels->us[4] = armUs;
     channels->valid = true;
     channels->lastUpdateMs = s_nowMs;
 }
 
+static void processManual(const rcChannels_t *channels)
+{
+    rcOutputProcess(channels, NULL, OUTPUT_MODE_MANUAL);
+}
+
+static void armOutput(rcChannels_t *channels, uint16_t throttleUs)
+{
+    channels->us[2] = throttleUs;
+    channels->us[4] = 1000;
+    channels->lastUpdateMs = s_nowMs;
+    processManual(channels);
+    channels->us[4] = 2000;
+    processManual(channels);
+}
+
+static void assertFailsafePulses(void)
+{
+    for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
+        assertPulse(i, i == FC_THROTTLE_INDEX ? FC_THROTTLE_ZERO_US : FC_FAILSAFE_US);
+    }
+}
+
 void setUp(void)
 {
-    s_nowMs = 0;
-    memset(s_pulses, 0, sizeof(s_pulses));
+    pwmOutputDeinit();
+    mockPwmReset();
+    (void)paramInit();
+    s_nowMs = 1000;
+
+    /* The first test verifies that a process call before init writes nothing. */
+    if (s_firstTest) {
+        s_firstTest = false;
+        return;
+    }
+
+    TEST_ASSERT_TRUE(pwmOutputSetRange(TARGET_PWM_MIN_US, TARGET_PWM_MAX_US));
     TEST_ASSERT_TRUE(rcOutputInit());
 }
 
-void tearDown(void) {}
-
-void test_rc_output_disarmed_and_armed(void)
+void tearDown(void)
 {
-    rcChannels_t channels;
-
-    makeChannels(&channels, 1000, 1600);
-    rcOutputProcess(&channels);
-    TEST_ASSERT_EQUAL_UINT16(1600, channels.us[2]);
-    TEST_ASSERT_EQUAL_UINT16(1000, s_pulses[2]);
-
-    channels.us[4] = 2000;
-    rcOutputProcess(&channels);
-    TEST_ASSERT_EQUAL_UINT16(1600, s_pulses[2]);
 }
 
-void test_rc_output_failsafe_requires_rearm(void)
+void test_no_pwm_write_before_init(void)
+{
+    rcChannels_t channels;
+
+    makeChannels(&channels, 2000, 1600);
+    processManual(&channels);
+
+    assertNoPwmConfigured();
+}
+
+void test_init_failure_returns_false_and_writes_nothing(void)
+{
+    rcChannels_t channels;
+
+    mockPwmFailLedcTimer();
+    TEST_ASSERT_FALSE(rcOutputInit());
+
+    makeChannels(&channels, 2000, 1600);
+    processManual(&channels);
+    assertNoPwmConfigured();
+}
+
+void test_init_and_disarmed_outputs_failsafe_pulses(void)
+{
+    assertFailsafePulses();
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+}
+
+void test_arming_requires_inactive_arm_edge_and_valid_channels(void)
 {
     rcChannels_t channels;
 
     makeChannels(&channels, 1000, 1600);
-    rcOutputProcess(&channels);
-    channels.us[4] = 2000;
-    rcOutputProcess(&channels);
-    TEST_ASSERT_EQUAL_UINT16(1600, s_pulses[2]);
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
 
-    s_nowMs += 200;
-    rcOutputProcess(&channels);
-    TEST_ASSERT_EQUAL_UINT16(1500, s_pulses[0]);
-    TEST_ASSERT_EQUAL_UINT16(1000, s_pulses[2]);
+    channels.us[4] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    assertPulse(FC_THROTTLE_INDEX, 1600);
+
+    channels.us[4] = 1000;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+
+    channels.us[4] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+
+    channels.us[0] = 2300;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertFailsafePulses();
+
+    makeChannels(&channels, 1000, 1600);
+    processManual(&channels);
+    channels.us[4] = 2500;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
+
+    makeChannels(&channels, 1000, 1600);
+    processManual(&channels);
+    channels.us[2] = 2500;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertFailsafePulses();
+}
+
+void test_arm_requires_inactive_before_first_arm(void)
+{
+    rcChannels_t channels;
+
+    makeChannels(&channels, 2000, 1600);
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+
+    channels.us[4] = 1000;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+
+    channels.us[4] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+}
+
+void test_kill_switch_forces_disarm(void)
+{
+    rcChannels_t channels;
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("mode_activation_5_box", 38, &applied));
+    TEST_ASSERT_EQUAL_INT32(38, applied);
+    TEST_ASSERT_TRUE(paramSet("mode_activation_5_aux", 1, &applied));
+    TEST_ASSERT_TRUE(paramSet("mode_activation_5_start", 24, &applied));
+    TEST_ASSERT_TRUE(paramSet("mode_activation_5_end", 48, &applied));
+    TEST_ASSERT_TRUE(rcOutputInit());
+
+    makeChannels(&channels, 1000, 1600);
+    channels.us[5] = 1000;
+    processManual(&channels);
+    channels.us[4] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+
+    channels.us[5] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
+}
+
+void test_mode_activation_arm_aux_moves_switch(void)
+{
+    rcChannels_t channels;
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("mode_activation_1_aux", 1, &applied));
+    TEST_ASSERT_EQUAL_INT32(1, applied);
+    TEST_ASSERT_TRUE(rcOutputInit());
+
+    makeChannels(&channels, 1000, 1600);
+    channels.us[5] = 1000;
+    processManual(&channels);
+    channels.us[4] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
+
+    channels.us[5] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    assertPulse(FC_THROTTLE_INDEX, 1600);
+}
+
+void test_default_arm_condition_ignores_channel_six(void)
+{
+    rcChannels_t channels;
+
+    makeChannels(&channels, 1000, 1600);
+    processManual(&channels);
+    channels.us[5] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+
+    channels.us[4] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+}
+
+void test_stale_or_lost_link_enters_failsafe_and_requires_rearm(void)
+{
+    rcChannels_t channels;
+
+    makeChannels(&channels, 1000, 1600);
+    armOutput(&channels, 1600);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+
+    s_nowMs += TARGET_RC_FAILSAFE_MS + 50;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertFailsafePulses();
 
     channels.lastUpdateMs = s_nowMs;
     channels.us[4] = 2000;
-    rcOutputProcess(&channels);
-    TEST_ASSERT_EQUAL_UINT16(1000, s_pulses[2]);
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
 
     channels.us[4] = 1000;
-    rcOutputProcess(&channels);
-    TEST_ASSERT_EQUAL_UINT16(1000, s_pulses[2]);
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
 
     channels.us[4] = 2000;
-    rcOutputProcess(&channels);
-    TEST_ASSERT_EQUAL_UINT16(1600, s_pulses[2]);
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    assertPulse(FC_THROTTLE_INDEX, 1600);
+
+    channels.valid = false;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertFailsafePulses();
+}
+
+void test_manual_setpoint_maps_sticks(void)
+{
+    rcChannels_t channels;
+    controlSetpoint_t out;
+
+    makeChannels(&channels, 1500, 1500);
+    rcOutputBuildManualSetpoint(&channels, &out);
+    TEST_ASSERT_TRUE(out.axesValid);
+    TEST_ASSERT_TRUE(out.valid);
+    TEST_ASSERT_EQUAL_INT16(0, out.axis[0]);
+    TEST_ASSERT_EQUAL_INT16(0, out.axis[1]);
+    TEST_ASSERT_EQUAL_INT16(0, out.axis[2]);
+    TEST_ASSERT_EQUAL_INT16(16383, out.axis[3]);
+
+    channels.us[0] = 2000;
+    channels.us[1] = 1000;
+    channels.us[3] = 2000;
+    channels.us[2] = 1000;
+    rcOutputBuildManualSetpoint(&channels, &out);
+    TEST_ASSERT_EQUAL_INT16(32767, out.axis[0]);
+    TEST_ASSERT_EQUAL_INT16(-32767, out.axis[1]);
+    TEST_ASSERT_EQUAL_INT16(32767, out.axis[2]);
+    TEST_ASSERT_EQUAL_INT16(0, out.axis[3]);
+
+    channels.us[0] = 1000;
+    channels.us[2] = 2000;
+    rcOutputBuildManualSetpoint(&channels, &out);
+    TEST_ASSERT_EQUAL_INT16(-32767, out.axis[0]);
+    TEST_ASSERT_EQUAL_INT16(32767, out.axis[3]);
+
+    channels.valid = false;
+    rcOutputBuildManualSetpoint(&channels, &out);
+    TEST_ASSERT_FALSE(out.valid);
+
+    memset(&out, 0xFF, sizeof(out));
+    rcOutputBuildManualSetpoint(NULL, &out);
+    TEST_ASSERT_FALSE(out.valid);
+    TEST_ASSERT_FALSE(out.axesValid);
+    TEST_ASSERT_EQUAL_INT16(0, out.axis[0]);
+}
+
+void test_armed_applies_mixer_and_disarmed_zeroes_throttle(void)
+{
+    rcChannels_t channels;
+
+    makeChannels(&channels, 1000, 1600);
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
+        uint16_t expected = (i == FC_THROTTLE_INDEX) ? FC_THROTTLE_ZERO_US : 1500;
+        assertPulse(i, expected);
+    }
+
+    channels.us[0] = 2000;
+    channels.us[1] = 2000;
+    channels.us[3] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
+
+    channels.us[4] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    assertPulse(0, 2000);
+    assertPulse(1, 1000);
+    assertPulse(FC_THROTTLE_INDEX, 1600);
+    assertPulse(3, 2000);
+    assertPulse(4, 2000);
+}
+
+void test_stab_invalid_setpoint_falls_back_to_manual(void)
+{
+    rcChannels_t channels;
+    controlSetpoint_t ctl;
+
+    memset(&ctl, 0, sizeof(ctl));
+    ctl.valid = true;
+    ctl.axesValid = false;
+    ctl.rollDeg = 60 << 16;
+    ctl.axis[3] = 16384;
+
+    makeChannels(&channels, 1000, 1600);
+    armOutput(&channels, 1600);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+
+    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB);
+    assertPulse(0, 2000);
+    assertPulse(1, 1000);
+    assertPulse(FC_THROTTLE_INDEX, 1500);
+
+    ctl.valid = false;
+    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    assertPulse(0, 1500);
+    assertPulse(FC_THROTTLE_INDEX, 1600);
+
+    rcOutputProcess(&channels, NULL, OUTPUT_MODE_STAB);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    assertPulse(0, 1500);
+    assertPulse(FC_THROTTLE_INDEX, 1600);
+}
+
+void test_no_imu_manual_arms_and_passes_sticks(void)
+{
+    rcChannels_t channels;
+    failsafeRequest_t advisory = { false, true, false };
+
+    rcOutputSetFailsafeRequest(&advisory);
+    makeChannels(&channels, 1000, 1600);
+    channels.us[0] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertPulse(0, 2000);
+
+    channels.us[4] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    assertPulse(0, 2000);
+    assertPulse(FC_THROTTLE_INDEX, 1600);
+}
+
+void test_no_imu_stab_without_attitude_falls_back_to_manual(void)
+{
+    rcChannels_t channels;
+    controlSetpoint_t ctl;
+    failsafeRequest_t advisory = { false, true, false };
+
+    rcOutputSetFailsafeRequest(&advisory);
+    memset(&ctl, 0, sizeof(ctl));
+    makeChannels(&channels, 1000, 1600);
+    channels.us[0] = 2000;
+    armOutput(&channels, 1600);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+
+    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    assertPulse(0, 2000);
+    assertPulse(FC_THROTTLE_INDEX, 1600);
+
+    rcOutputProcess(&channels, NULL, OUTPUT_MODE_STAB);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    assertPulse(0, 2000);
+    assertPulse(FC_THROTTLE_INDEX, 1600);
+}
+
+void test_rc_loss_failsafes_with_healthy_imu(void)
+{
+    rcChannels_t channels;
+    failsafeRequest_t lost = { true, false, false };
+
+    makeChannels(&channels, 1000, 1600);
+    armOutput(&channels, 1600);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+
+    rcOutputSetFailsafeRequest(&lost);
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertFailsafePulses();
+}
+
+void test_rc_loss_failsafes_without_imu(void)
+{
+    rcChannels_t channels;
+    failsafeRequest_t lost = { true, true, false };
+
+    makeChannels(&channels, 1000, 1600);
+    armOutput(&channels, 1600);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+
+    rcOutputSetFailsafeRequest(&lost);
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertFailsafePulses();
+}
+
+void test_stab_output_is_clamped_to_pulse_range(void)
+{
+    rcChannels_t channels;
+    controlSetpoint_t ctl;
+
+    memset(&ctl, 0, sizeof(ctl));
+    ctl.valid = true;
+    ctl.axesValid = false;
+    ctl.rollDeg = 90 << 16;
+
+    makeChannels(&channels, 1000, 1600);
+    armOutput(&channels, 1600);
+
+    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB);
+    assertPulse(0, 2000);
+    assertPulse(1, 1000);
+
+    ctl.rollDeg = -90 << 16;
+    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB);
+    assertPulse(0, 1000);
+    assertPulse(1, 2000);
+}
+
+void test_manual_and_stab_equivalent_inputs_have_no_servo_jump(void)
+{
+    rcChannels_t channels;
+    controlSetpoint_t ctl;
+    uint16_t manualPulses[FC_PWM_CHANNELS];
+
+    memset(&ctl, 0, sizeof(ctl));
+    ctl.valid = true;
+    ctl.axesValid = false;
+    ctl.rollDeg = 60 << 16;
+
+    makeChannels(&channels, 1000, 1000);
+    channels.us[0] = 2000;
+    armOutput(&channels, 1000);
+
+    processManual(&channels);
+    for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
+        manualPulses[i] = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL) / 65536ULL);
+    }
+    assertPulse(0, 2000);
+    assertPulse(1, 1000);
+
+    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB);
+    for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
+        uint16_t stabUs = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL) / 65536ULL);
+        TEST_ASSERT_UINT16_WITHIN(1, manualPulses[i], stabUs);
+    }
+}
+
+void test_five_channel_target_binds_only_five_outputs(void)
+{
+    static const int8_t expectedPins[FC_PWM_CHANNELS] = {0, 1, 2, 3, 5};
+
+    TEST_ASSERT_EQUAL_INT(FC_PWM_CHANNELS, TARGET_PWM_CHANNELS);
+    for (uint8_t channel = 0; channel < FC_PWM_CHANNELS; channel++) {
+        TEST_ASSERT_TRUE(mockPwmConfiguredLedc(channel));
+        TEST_ASSERT_EQUAL_INT(expectedPins[channel], mockPwmLedcPin(channel));
+    }
+    TEST_ASSERT_FALSE(mockPwmConfiguredLedc(FC_PWM_CHANNELS));
+    TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(0));
+}
+
+void test_disarmed_failsafe_within_extended_range_is_safe(void)
+{
+    rcChannels_t channels;
+    uint16_t minUs = 0;
+    uint16_t maxUs = 0;
+
+    TEST_ASSERT_TRUE(pwmOutputSetRange(500, 2500));
+    pwmOutputGetRange(&minUs, &maxUs);
+    TEST_ASSERT_EQUAL_UINT16(500, minUs);
+    TEST_ASSERT_EQUAL_UINT16(2500, maxUs);
+
+    makeChannels(&channels, 1000, 1600);
+    channels.valid = false;
+    processManual(&channels);
+
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertFailsafePulses();
+    assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
+}
+
+void test_pwm_output_failsafe_is_clamped_to_narrow_range(void)
+{
+    rcChannels_t channels;
+
+    TEST_ASSERT_TRUE(pwmOutputSetRange(1600, 2000));
+    makeChannels(&channels, 1000, 1600);
+    channels.valid = false;
+    processManual(&channels);
+
+    for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
+        assertPulse(i, 1600);
+    }
+}
+
+void test_stick_deflection_is_clamped_to_configured_max(void)
+{
+    rcChannels_t channels;
+
+    TEST_ASSERT_TRUE(pwmOutputSetRange(1200, 1800));
+
+    makeChannels(&channels, 1000, 1600);
+    channels.us[0] = 2000;
+    armOutput(&channels, 1600);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    assertPulse(0, 1800);
+    TEST_ASSERT_TRUE(mockPwmLedcDuty(0) != DUTY_AT_50HZ(2000));
+
+    channels.us[0] = 1000;
+    processManual(&channels);
+    assertPulse(0, 1200);
+}
+
+void test_pwm_output_init_applies_param_range(void)
+{
+    rcChannels_t channels;
+    uint16_t minUs = 0;
+    uint16_t maxUs = 0;
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("pwm_min_us", 1200, &applied));
+    TEST_ASSERT_TRUE(paramSet("pwm_max_us", 1800, &applied));
+    TEST_ASSERT_TRUE(pwmOutputSetRange(1000, 2000));
+    TEST_ASSERT_TRUE(rcOutputInit());
+
+    pwmOutputGetRange(&minUs, &maxUs);
+    TEST_ASSERT_EQUAL_UINT16(1200, minUs);
+    TEST_ASSERT_EQUAL_UINT16(1800, maxUs);
+
+    makeChannels(&channels, 1000, 1600);
+    channels.valid = false;
+    processManual(&channels);
+    for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
+        assertPulse(i, i == FC_THROTTLE_INDEX ? 1200 : 1500);
+    }
+}
+
+void test_pwm_output_init_falls_back_on_reversed_param_range(void)
+{
+    uint16_t minUs = 0;
+    uint16_t maxUs = 0;
+    int32_t applied = 0;
+    int logsBefore = s_logCount;
+
+    TEST_ASSERT_TRUE(paramSet("pwm_min_us", 1800, &applied));
+    TEST_ASSERT_TRUE(paramSet("pwm_max_us", 1200, &applied));
+    TEST_ASSERT_TRUE(pwmOutputSetRange(1600, 2000));
+    TEST_ASSERT_TRUE(rcOutputInit());
+
+    pwmOutputGetRange(&minUs, &maxUs);
+    TEST_ASSERT_EQUAL_UINT16(1000, minUs);
+    TEST_ASSERT_EQUAL_UINT16(2000, maxUs);
+    TEST_ASSERT_EQUAL_INT(logsBefore + 1, s_logCount);
+
+    TEST_ASSERT_TRUE(rcOutputInit());
+    pwmOutputGetRange(&minUs, &maxUs);
+    TEST_ASSERT_EQUAL_UINT16(1000, minUs);
+    TEST_ASSERT_EQUAL_UINT16(2000, maxUs);
+    TEST_ASSERT_EQUAL_INT(logsBefore + 1, s_logCount);
+}
+
+void test_pwm_output_init_rejects_zero_param_range(void)
+{
+    uint16_t minUs = 0;
+    uint16_t maxUs = 0;
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("pwm_min_us", 0, &applied));
+    TEST_ASSERT_TRUE(paramSet("pwm_max_us", 2000, &applied));
+    TEST_ASSERT_TRUE(pwmOutputSetRange(1200, 1800));
+    TEST_ASSERT_TRUE(rcOutputInit());
+
+    pwmOutputGetRange(&minUs, &maxUs);
+    TEST_ASSERT_EQUAL_UINT16(1000, minUs);
+    TEST_ASSERT_EQUAL_UINT16(2000, maxUs);
 }
 
 int main(void)
 {
     UNITY_BEGIN();
-    RUN_TEST(test_rc_output_disarmed_and_armed);
-    RUN_TEST(test_rc_output_failsafe_requires_rearm);
+    RUN_TEST(test_no_pwm_write_before_init);
+    RUN_TEST(test_init_failure_returns_false_and_writes_nothing);
+    RUN_TEST(test_init_and_disarmed_outputs_failsafe_pulses);
+    RUN_TEST(test_arming_requires_inactive_arm_edge_and_valid_channels);
+    RUN_TEST(test_arm_requires_inactive_before_first_arm);
+    RUN_TEST(test_kill_switch_forces_disarm);
+    RUN_TEST(test_mode_activation_arm_aux_moves_switch);
+    RUN_TEST(test_default_arm_condition_ignores_channel_six);
+    RUN_TEST(test_stale_or_lost_link_enters_failsafe_and_requires_rearm);
+    RUN_TEST(test_manual_setpoint_maps_sticks);
+    RUN_TEST(test_armed_applies_mixer_and_disarmed_zeroes_throttle);
+    RUN_TEST(test_stab_invalid_setpoint_falls_back_to_manual);
+    RUN_TEST(test_no_imu_manual_arms_and_passes_sticks);
+    RUN_TEST(test_no_imu_stab_without_attitude_falls_back_to_manual);
+    RUN_TEST(test_rc_loss_failsafes_with_healthy_imu);
+    RUN_TEST(test_rc_loss_failsafes_without_imu);
+    RUN_TEST(test_stab_output_is_clamped_to_pulse_range);
+    RUN_TEST(test_manual_and_stab_equivalent_inputs_have_no_servo_jump);
+    RUN_TEST(test_five_channel_target_binds_only_five_outputs);
+    RUN_TEST(test_disarmed_failsafe_within_extended_range_is_safe);
+    RUN_TEST(test_pwm_output_failsafe_is_clamped_to_narrow_range);
+    RUN_TEST(test_stick_deflection_is_clamped_to_configured_max);
+    RUN_TEST(test_pwm_output_init_applies_param_range);
+    RUN_TEST(test_pwm_output_init_falls_back_on_reversed_param_range);
+    RUN_TEST(test_pwm_output_init_rejects_zero_param_range);
     return UNITY_END();
 }

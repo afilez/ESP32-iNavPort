@@ -1,0 +1,443 @@
+/*
+ * N1 NMEA parser host tests.
+ *
+ * Contract: docs/fc/components/n1-nmea-parser.md section 7.
+ * Drives the parser both directly (gnssFeedBytes) and through the H4
+ * transport (uartReadGNSS/gnssProcess) with the existing fake UART clock.
+ */
+
+#include "unity.h"
+
+#include "fake_uart.h"
+#include "nav/gnss_uart.h"
+#include "nav/nmea.h"
+
+#include <string.h>
+
+#define SENTENCE_CAP 192U
+
+static uint8_t sentenceChecksum(const char *body)
+{
+    uint8_t sum = 0;
+
+    while (*body != '\0') {
+        sum ^= (uint8_t)*body;
+        body++;
+    }
+    return sum;
+}
+
+static void buildSentence(const char *body, int checksumDelta, bool crlf,
+                          char *out, size_t cap)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    size_t bodyLen = strlen(body);
+    uint8_t sum = (uint8_t)(sentenceChecksum(body) + (uint8_t)checksumDelta);
+    size_t pos = 0;
+
+    TEST_ASSERT_TRUE(bodyLen + 7U <= cap);
+    out[pos++] = '$';
+    memcpy(out + pos, body, bodyLen);
+    pos += bodyLen;
+    out[pos++] = '*';
+    out[pos++] = hex[(sum >> 4) & 0x0FU];
+    out[pos++] = hex[sum & 0x0FU];
+    if (crlf) {
+        out[pos++] = '\r';
+    }
+    out[pos++] = '\n';
+    out[pos] = '\0';
+}
+
+static void feedText(const char *text)
+{
+    (void)gnssFeedBytes((const uint8_t *)text, (int)strlen(text));
+}
+
+static void feedBody(const char *body)
+{
+    char sentence[SENTENCE_CAP];
+
+    buildSentence(body, 0, true, sentence, sizeof(sentence));
+    feedText(sentence);
+}
+
+static void feedBodyLf(const char *body)
+{
+    char sentence[SENTENCE_CAP];
+
+    buildSentence(body, 0, false, sentence, sizeof(sentence));
+    feedText(sentence);
+}
+
+static void feedBodyBadChecksum(const char *body)
+{
+    char sentence[SENTENCE_CAP];
+
+    buildSentence(body, 1, true, sentence, sizeof(sentence));
+    feedText(sentence);
+}
+
+static void fillOverflowSentence(char *out, size_t cap)
+{
+    size_t pos = 0;
+
+    TEST_ASSERT_TRUE(cap > 133U);
+    out[pos++] = '$';
+    while (pos < 130U) {
+        out[pos++] = 'A';
+    }
+    out[pos++] = '\r';
+    out[pos++] = '\n';
+    out[pos] = '\0';
+}
+
+static void assertFix(const char *body, int32_t latE7, int32_t lonE7,
+                      int32_t altMm, uint8_t fixType, uint8_t satellites,
+                      uint16_t hdop, uint32_t utcMs)
+{
+    gnssFix_t fix;
+
+    feedBody(body);
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_TRUE(fix.valid);
+    TEST_ASSERT_EQUAL_INT32(latE7, fix.latE7);
+    TEST_ASSERT_EQUAL_INT32(lonE7, fix.lonE7);
+    TEST_ASSERT_EQUAL_INT32(altMm, fix.altMm);
+    TEST_ASSERT_EQUAL_UINT8(fixType, fix.fixType);
+    TEST_ASSERT_EQUAL_UINT8(satellites, fix.satellites);
+    TEST_ASSERT_EQUAL_UINT16(hdop, fix.hdop);
+    TEST_ASSERT_EQUAL_UINT32(utcMs, fix.utcMsOfDay);
+    TEST_ASSERT_EQUAL_UINT32(1000U, fix.timestampMs);
+}
+
+void setUp(void)
+{
+    fakeUartReset();
+    fakeClockSetMs(1000U);
+    fakeClockSetUs(1000000U);
+    TEST_ASSERT_TRUE(gnssUartInit(true));
+    TEST_ASSERT_TRUE(gnssInit());
+}
+
+void tearDown(void)
+{
+}
+
+void test_valid_gga_publishes_fix(void)
+{
+    assertFix("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,",
+              481173000, 115166667, 545400, 2U, 8U, 90U, 45319000U);
+    TEST_ASSERT_EQUAL_UINT32(0U, gnssChecksumErrors());
+}
+
+void test_valid_rmc_updates_speed_and_course(void)
+{
+    gnssFix_t fix;
+
+    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    feedBody("GPRMC,123520.00,A,4807.038,N,01131.000,E,10.00,90.00,230626,,,A");
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_TRUE(fix.valid);
+    TEST_ASSERT_EQUAL_INT32(481173000, fix.latE7);
+    TEST_ASSERT_EQUAL_INT32(115166667, fix.lonE7);
+    TEST_ASSERT_EQUAL_INT32(514, fix.speedCms);
+    TEST_ASSERT_EQUAL_INT32(9000, fix.courseCdeg);
+    TEST_ASSERT_EQUAL_UINT8(2U, fix.fixType);
+    TEST_ASSERT_EQUAL_UINT32(45320000U, fix.utcMsOfDay);
+}
+
+void test_valid_vtg_uses_knots(void)
+{
+    gnssFix_t fix;
+
+    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    feedBody("GNVTG,90.0,T,,M,10.00,N,18.52,K,A");
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_TRUE(fix.valid);
+    TEST_ASSERT_EQUAL_INT32(514, fix.speedCms);
+    TEST_ASSERT_EQUAL_INT32(9000, fix.courseCdeg);
+    TEST_ASSERT_EQUAL_UINT8(2U, fix.fixType);
+}
+
+void test_vtg_kmh_fallback(void)
+{
+    gnssFix_t fix;
+
+    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    feedBody("GNVTG,90.0,T,,M,,N,18.52,K,A");
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_EQUAL_INT32(514, fix.speedCms);
+    TEST_ASSERT_EQUAL_INT32(9000, fix.courseCdeg);
+}
+
+void test_bad_checksum_is_counted_and_dropped(void)
+{
+    feedBodyBadChecksum(
+        "GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    TEST_ASSERT_EQUAL_UINT32(1U, gnssChecksumErrors());
+    TEST_ASSERT_FALSE(gnssGetFix(NULL));
+}
+
+void test_non_hex_checksum_is_counted_and_dropped(void)
+{
+    char sentence[SENTENCE_CAP];
+    char *star;
+
+    buildSentence("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,",
+                  0, true, sentence, sizeof(sentence));
+    star = strchr(sentence, '*');
+    TEST_ASSERT_NOT_NULL(star);
+    star[1] = 'G';
+    star[2] = 'Z';
+    feedText(sentence);
+    TEST_ASSERT_EQUAL_UINT32(1U, gnssChecksumErrors());
+    TEST_ASSERT_FALSE(gnssGetFix(NULL));
+}
+
+void test_truncated_sentence_is_dropped(void)
+{
+    feedText("$GPGGA,123519,4807.038,N\r\n");
+    TEST_ASSERT_EQUAL_UINT32(0U, gnssChecksumErrors());
+    TEST_ASSERT_FALSE(gnssGetFix(NULL));
+}
+
+void test_lf_terminator_is_accepted(void)
+{
+    gnssFix_t fix;
+
+    feedBodyLf("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_TRUE(fix.valid);
+    TEST_ASSERT_EQUAL_INT32(481173000, fix.latE7);
+}
+
+void test_interleaved_garbage_is_ignored(void)
+{
+    gnssFix_t fix;
+
+    feedText("noise\r\n$GPXYZ,1,2\r\n");
+    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_TRUE(fix.valid);
+}
+
+void test_partial_chunks_are_assembled(void)
+{
+    char sentence[SENTENCE_CAP];
+    gnssFix_t fix;
+    size_t i;
+
+    buildSentence("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,",
+                  0, true, sentence, sizeof(sentence));
+    for (i = 0; i < strlen(sentence); i++) {
+        (void)gnssFeedBytes((const uint8_t *)&sentence[i], 1);
+    }
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_TRUE(fix.valid);
+    TEST_ASSERT_EQUAL_INT32(115166667, fix.lonE7);
+}
+
+void test_empty_required_field_keeps_last_fix(void)
+{
+    gnssFix_t before;
+    gnssFix_t after;
+
+    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    TEST_ASSERT_TRUE(gnssGetFix(&before));
+    feedBody("GPGGA,123520,4807.038,,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    TEST_ASSERT_TRUE(gnssGetFix(&after));
+    TEST_ASSERT_EQUAL_INT32(before.latE7, after.latE7);
+    TEST_ASSERT_EQUAL_INT32(before.lonE7, after.lonE7);
+    TEST_ASSERT_EQUAL_INT32(before.altMm, after.altMm);
+    TEST_ASSERT_EQUAL_UINT32(before.utcMsOfDay, after.utcMsOfDay);
+    TEST_ASSERT_TRUE(after.valid);
+}
+
+void test_short_gga_keeps_last_fix(void)
+{
+    gnssFix_t before;
+    gnssFix_t after;
+
+    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    TEST_ASSERT_TRUE(gnssGetFix(&before));
+    feedBody("GPGGA,123520,4807.038,N");
+    TEST_ASSERT_TRUE(gnssGetFix(&after));
+    TEST_ASSERT_EQUAL_INT32(before.latE7, after.latE7);
+    TEST_ASSERT_EQUAL_UINT32(before.utcMsOfDay, after.utcMsOfDay);
+}
+
+void test_south_west_is_negative(void)
+{
+    assertFix("GPGGA,123519,4807.038,S,01131.000,W,2,08,0.9,545.4,M,46.9,M,,",
+              -481173000, -115166667, 545400, 2U, 8U, 90U, 45319000U);
+}
+
+void test_high_precision_fraction(void)
+{
+    assertFix("GPGGA,123519,4807.0381234,N,01131.0000000,E,2,08,0.9,545.4,M,46.9,M,,",
+              481173021, 115166667, 545400, 2U, 8U, 90U, 45319000U);
+}
+
+void test_e7_rounding_and_carry(void)
+{
+    assertFix("GPGGA,123519,4807.038,N,01131.99999995,E,2,08,0.9,545.4,M,46.9,M,,",
+              481173000, 115333333, 545400, 2U, 8U, 90U, 45319000U);
+}
+
+void test_no_fix_keeps_position_and_reports_invalid(void)
+{
+    gnssFix_t fix;
+
+    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    feedBody("GPGGA,,,,,,0,00,99.99,,,,,,");
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_FALSE(fix.valid);
+    TEST_ASSERT_EQUAL_UINT8(0U, fix.fixType);
+    TEST_ASSERT_EQUAL_INT32(481173000, fix.latE7);
+    TEST_ASSERT_EQUAL_INT32(115166667, fix.lonE7);
+}
+
+void test_rmc_void_clears_fix(void)
+{
+    gnssFix_t fix;
+
+    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    feedBody("GPRMC,123520.00,V,,,,,,,,,230626,,,N");
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_FALSE(fix.valid);
+    TEST_ASSERT_EQUAL_UINT8(0U, fix.fixType);
+}
+
+void test_timeout_invalidates_after_two_seconds(void)
+{
+    gnssFix_t fix;
+
+    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    fakeClockSetMs(3000U);
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_TRUE(fix.valid);
+    fakeClockSetMs(3001U);
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_FALSE(fix.valid);
+    TEST_ASSERT_EQUAL_INT32(481173000, fix.latE7);
+}
+
+void test_multi_sentence_state_is_merged(void)
+{
+    gnssFix_t fix;
+
+    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    feedBody("GPRMC,123520.00,A,4807.039,N,01131.001,E,10.00,90.00,230626,,,A");
+    feedBody("GNVTG,91.5,T,,M,12.00,N,22.22,K,A");
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_TRUE(fix.valid);
+    TEST_ASSERT_EQUAL_UINT8(2U, fix.fixType);
+    TEST_ASSERT_EQUAL_UINT8(8U, fix.satellites);
+    TEST_ASSERT_EQUAL_UINT16(90U, fix.hdop);
+    TEST_ASSERT_EQUAL_INT32(481173167, fix.latE7);
+    TEST_ASSERT_EQUAL_INT32(115166833, fix.lonE7);
+    TEST_ASSERT_EQUAL_INT32(617, fix.speedCms);
+    TEST_ASSERT_EQUAL_INT32(9150, fix.courseCdeg);
+}
+
+void test_latitude_above_ninety_is_rejected(void)
+{
+    gnssFix_t before;
+    gnssFix_t after;
+
+    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    TEST_ASSERT_TRUE(gnssGetFix(&before));
+    feedBody("GPGGA,123520,9107.000,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    TEST_ASSERT_TRUE(gnssGetFix(&after));
+    TEST_ASSERT_EQUAL_INT32(before.latE7, after.latE7);
+    TEST_ASSERT_EQUAL_INT32(before.lonE7, after.lonE7);
+}
+
+void test_longitude_above_one_eighty_is_rejected(void)
+{
+    gnssFix_t before;
+    gnssFix_t after;
+
+    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    TEST_ASSERT_TRUE(gnssGetFix(&before));
+    feedBody("GPGGA,123520,4807.038,N,18131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    TEST_ASSERT_TRUE(gnssGetFix(&after));
+    TEST_ASSERT_EQUAL_INT32(before.latE7, after.latE7);
+    TEST_ASSERT_EQUAL_INT32(before.lonE7, after.lonE7);
+}
+
+void test_unknown_sentence_is_ignored(void)
+{
+    feedBody("GPXYZ,123519,4807.038,N");
+    TEST_ASSERT_EQUAL_UINT32(0U, gnssChecksumErrors());
+    TEST_ASSERT_FALSE(gnssGetFix(NULL));
+}
+
+void test_overlong_sentence_is_dropped_without_overrun(void)
+{
+    char overflow[160];
+    gnssFix_t fix;
+
+    fillOverflowSentence(overflow, sizeof(overflow));
+    feedText(overflow);
+    TEST_ASSERT_EQUAL_UINT32(0U, gnssChecksumErrors());
+    TEST_ASSERT_FALSE(gnssGetFix(NULL));
+
+    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_TRUE(fix.valid);
+}
+
+void test_null_and_empty_feed_are_safe(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, gnssFeedBytes(NULL, 8));
+    TEST_ASSERT_EQUAL_INT(0, gnssFeedBytes((const uint8_t *)"abc", 0));
+    TEST_ASSERT_FALSE(gnssGetFix(NULL));
+}
+
+void test_gnss_process_drains_transport(void)
+{
+    char sentence[SENTENCE_CAP];
+    gnssFix_t fix;
+
+    buildSentence("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,",
+                  0, true, sentence, sizeof(sentence));
+    fakeUartQueueRx(GNSS_UART_PORT, (const uint8_t *)sentence,
+                    (int)strlen(sentence));
+    gnssProcess();
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_TRUE(fix.valid);
+    TEST_ASSERT_EQUAL_INT32(481173000, fix.latE7);
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_valid_gga_publishes_fix);
+    RUN_TEST(test_valid_rmc_updates_speed_and_course);
+    RUN_TEST(test_valid_vtg_uses_knots);
+    RUN_TEST(test_vtg_kmh_fallback);
+    RUN_TEST(test_bad_checksum_is_counted_and_dropped);
+    RUN_TEST(test_non_hex_checksum_is_counted_and_dropped);
+    RUN_TEST(test_truncated_sentence_is_dropped);
+    RUN_TEST(test_lf_terminator_is_accepted);
+    RUN_TEST(test_interleaved_garbage_is_ignored);
+    RUN_TEST(test_partial_chunks_are_assembled);
+    RUN_TEST(test_empty_required_field_keeps_last_fix);
+    RUN_TEST(test_short_gga_keeps_last_fix);
+    RUN_TEST(test_south_west_is_negative);
+    RUN_TEST(test_high_precision_fraction);
+    RUN_TEST(test_e7_rounding_and_carry);
+    RUN_TEST(test_no_fix_keeps_position_and_reports_invalid);
+    RUN_TEST(test_rmc_void_clears_fix);
+    RUN_TEST(test_timeout_invalidates_after_two_seconds);
+    RUN_TEST(test_multi_sentence_state_is_merged);
+    RUN_TEST(test_latitude_above_ninety_is_rejected);
+    RUN_TEST(test_longitude_above_one_eighty_is_rejected);
+    RUN_TEST(test_unknown_sentence_is_ignored);
+    RUN_TEST(test_overlong_sentence_is_dropped_without_overrun);
+    RUN_TEST(test_null_and_empty_feed_are_safe);
+    RUN_TEST(test_gnss_process_drains_transport);
+    return UNITY_END();
+}

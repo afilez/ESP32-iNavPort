@@ -1,0 +1,29 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef bool (*consoleCmdFn)(int argc, char **argv);
+
+/* Console routing state. Exactly one value applies at a time. */
+typedef enum {
+    CONSOLE_MODE_IDLE = 0,      /* text bytes are not CLI commands */
+    CONSOLE_MODE_CLI_PENDING,   /* '#' seen; waiting for 100 ms of quiet */
+    CONSOLE_MODE_CLI,           /* line editor active; MSP disabled */
+    CONSOLE_MODE_MSP            /* receiving one MSP frame */
+} consoleMode_t;
+
+bool consoleInit(void);
+void consoleProcess(void);
+int  consoleWrite(const uint8_t *buf, int len);
+bool consoleRegisterCommand(const char *name, consoleCmdFn fn,
+                            const char *help);
+
+/* Current routing state, for host tests and diagnostics. */
+consoleMode_t consoleMode(void);
+
+/* True while a prompt is waiting to be emitted. */
+bool consolePromptPending(void);
+
+/* Number of console errors (bad MSP frame, failed write) since init. */
+uint32_t consoleErrorCount(void);

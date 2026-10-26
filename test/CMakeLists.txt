@@ -4,19 +4,22 @@ project(sensor_converter_tests LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
+enable_testing()
+
 include_directories(
     ${CMAKE_SOURCE_DIR}/../main
+    ${CMAKE_SOURCE_DIR}/../main/cli
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp
     ${CMAKE_SOURCE_DIR}/../main/protocol/crsf
     ${CMAKE_SOURCE_DIR}/../main/protocol/ibus
     ${CMAKE_SOURCE_DIR}/../main/rc
     ${CMAKE_SOURCE_DIR}/../main/bridge
+    ${CMAKE_SOURCE_DIR}/../main/led
     ${CMAKE_SOURCE_DIR}/../hw
     ${CMAKE_SOURCE_DIR}/vendor/unity/src
     ${CMAKE_SOURCE_DIR}/spec/mocks
 )
 
-file(GLOB TEST_SOURCES "spec/test_*.c")
 add_executable(sensor_converter_tests
     spec/test_runner.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
@@ -28,6 +31,7 @@ add_executable(sensor_converter_tests
 )
 
 target_link_libraries(sensor_converter_tests -lm)
+add_test(NAME sensor_converter_tests COMMAND sensor_converter_tests)
 
 add_executable(ibus_master_tests
     spec/test_ibus_master.c
@@ -36,14 +40,7 @@ add_executable(ibus_master_tests
 )
 target_compile_definitions(ibus_master_tests PRIVATE TEST_MODE)
 target_link_libraries(ibus_master_tests -lm)
-
-add_executable(rc_output_tests
-    spec/test_rc_output.c
-    ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
-    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
-target_compile_definitions(rc_output_tests PRIVATE CONFIG_TARGET_ESP32C6_LP_MSP_CRSF_IBUS_PWM=1)
-target_link_libraries(rc_output_tests -lm)
+add_test(NAME ibus_master_tests COMMAND ibus_master_tests)
 
 add_executable(ibus_slave_tests
     spec/test_ibus_slave.c
@@ -53,6 +50,7 @@ add_executable(ibus_slave_tests
 )
 target_compile_definitions(ibus_slave_tests PRIVATE TEST_MODE)
 target_link_libraries(ibus_slave_tests -lm)
+add_test(NAME ibus_slave_tests COMMAND ibus_slave_tests)
 
 add_executable(ibus_esc_tests
     spec/test_ibus_esc.c
@@ -62,24 +60,714 @@ add_executable(ibus_esc_tests
 )
 target_compile_definitions(ibus_esc_tests PRIVATE TEST_MODE)
 target_link_libraries(ibus_esc_tests -lm)
+add_test(NAME ibus_esc_tests COMMAND ibus_esc_tests)
+
+set(RX_SOURCES
+    ${CMAKE_SOURCE_DIR}/../main/rx/rx.c
+    ${CMAKE_SOURCE_DIR}/../main/rx/rx_crsf.c
+    ${CMAKE_SOURCE_DIR}/../main/rx/rx_ibus.c
+    ${CMAKE_SOURCE_DIR}/../main/rx/rx_sbus.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/crsf/crsf_protocol.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_slave.c
+)
 
 add_executable(rc_source_ibus_tests
     spec/test_rc_source_ibus.c
-    ${CMAKE_SOURCE_DIR}/../main/rc/rc_source.c
+    spec/mocks/fake_uart.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${RX_SOURCES}
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(rc_source_ibus_tests PRIVATE CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM=1)
+target_compile_definitions(rc_source_ibus_tests PRIVATE TEST_MODE CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM=1)
 target_link_libraries(rc_source_ibus_tests -lm)
+add_test(NAME rc_source_ibus_tests COMMAND rc_source_ibus_tests)
+
+add_executable(rc_source_dispatch_tests
+    spec/test_rc_source_dispatch.c
+    spec/mocks/fake_uart.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${RX_SOURCES}
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(rc_source_dispatch_tests PRIVATE TEST_MODE CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM=1)
+target_link_libraries(rc_source_dispatch_tests -lm)
+add_test(NAME rc_source_dispatch_tests COMMAND rc_source_dispatch_tests)
+
+add_executable(test_rx
+    spec/test_rx.c
+    spec/mocks/fake_uart.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${RX_SOURCES}
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_rx PRIVATE TEST_MODE CONFIG_TARGET_ESP32C6_LP_MSP_CRSF2_PWM=1)
+target_link_libraries(test_rx -lm)
+add_test(NAME test_rx COMMAND test_rx)
+
+add_executable(test_rx_ibus
+    spec/test_rx_ibus.c
+    spec/mocks/fake_uart.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${RX_SOURCES}
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_rx_ibus PRIVATE TEST_MODE CONFIG_TARGET_ESP32C6_LP_MSP_CRSF2_PWM=1)
+target_link_libraries(test_rx_ibus -lm)
+add_test(NAME test_rx_ibus COMMAND test_rx_ibus)
+
+add_executable(test_rx_sbus
+    spec/test_rx_sbus.c
+    spec/mocks/fake_uart.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${RX_SOURCES}
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_rx_sbus PRIVATE TEST_MODE CONFIG_TARGET_ESP32C6_LP_MSP_CRSF2_PWM=1)
+target_link_libraries(test_rx_sbus -lm)
+add_test(NAME test_rx_sbus COMMAND test_rx_sbus)
 
 add_executable(ibus_dual_endpoint_tests
     spec/test_ibus_dual_endpoint.c
     spec/mocks/fake_uart.c
-    ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_slave.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_esc.c
     ${CMAKE_SOURCE_DIR}/../main/bridge/ibus_telemetry.c
-    ${CMAKE_SOURCE_DIR}/../main/rc/rc_source.c
+    ${RX_SOURCES}
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(ibus_dual_endpoint_tests PRIVATE CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM=1)
 target_link_libraries(ibus_dual_endpoint_tests -lm)
+add_test(NAME ibus_dual_endpoint_tests COMMAND ibus_dual_endpoint_tests)
+
+include_directories(
+    ${CMAKE_SOURCE_DIR}/../main/math
+    ${CMAKE_SOURCE_DIR}/../main/attitude
+    ${CMAKE_SOURCE_DIR}/../main/control
+    ${CMAKE_SOURCE_DIR}/../main/config
+    ${CMAKE_SOURCE_DIR}/../main/sensors
+    ${CMAKE_SOURCE_DIR}/../main/nav
+    ${CMAKE_SOURCE_DIR}/spec
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath
+)
+
+add_library(fixmath_host STATIC
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
+)
+target_compile_definitions(fixmath_host PRIVATE FIXMATH_NO_CACHE)
+target_include_directories(fixmath_host PUBLIC ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
+
+add_executable(test_units
+    spec/test_units.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_link_libraries(test_units m)
+add_test(NAME test_units COMMAND test_units)
+
+add_executable(test_scheduler
+    spec/test_scheduler.c
+    ${CMAKE_SOURCE_DIR}/../main/sched/scheduler.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_scheduler PRIVATE TEST_MODE)
+target_link_libraries(test_scheduler m)
+add_test(NAME test_scheduler COMMAND test_scheduler)
+
+add_executable(test_fake_clock
+    spec/test_fake_clock.c
+    spec/mocks/fake_clock.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_fake_clock PRIVATE TEST_MODE)
+add_test(NAME test_fake_clock COMMAND test_fake_clock)
+
+add_executable(test_fixed_primitives
+    spec/test_fixed_primitives.c
+    ${CMAKE_SOURCE_DIR}/spec/mocks/float_ref.c
+    ${CMAKE_SOURCE_DIR}/../main/math
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_link_libraries(test_fixed_primitives fixmath_host m)
+add_test(NAME test_fixed_primitives COMMAND test_fixed_primitives)
+
+add_executable(test_fixed_transcendental
+    spec/test_fixed_transcendental.c
+    ${CMAKE_SOURCE_DIR}/spec/mocks/float_ref.c
+    ${CMAKE_SOURCE_DIR}/../main/math
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_link_libraries(test_fixed_transcendental fixmath_host m)
+add_test(NAME test_fixed_transcendental COMMAND test_fixed_transcendental)
+
+add_executable(test_fixed_composition
+    spec/test_fixed_composition.c
+    ${CMAKE_SOURCE_DIR}/spec/mocks/float_ref.c
+    ${CMAKE_SOURCE_DIR}/../main/math
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_link_libraries(test_fixed_composition fixmath_host m)
+add_test(NAME test_fixed_composition COMMAND test_fixed_composition)
+
+add_executable(test_attitude_math
+    spec/test_attitude_math.c
+    ${CMAKE_SOURCE_DIR}/../main/math/attitude_math.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_link_libraries(test_attitude_math fixmath_host m)
+add_test(NAME test_attitude_math COMMAND test_attitude_math)
+
+add_executable(test_fc_log
+    spec/test_fc_log.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+add_test(NAME test_fc_log COMMAND test_fc_log)
+
+add_executable(test_param_defaults
+    spec/test_param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_param_defaults PRIVATE CONFIG_TARGET_FC_GY87=1)
+add_test(NAME test_param_defaults COMMAND test_param_defaults)
+
+add_executable(test_mpu6050
+    spec/test_mpu6050.c
+    spec/mocks/mock_i2c.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mpu6050.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_mpu6050 PRIVATE TEST_MODE)
+add_test(NAME test_mpu6050 COMMAND test_mpu6050)
+
+add_executable(test_bmp180
+    spec/test_bmp180.c
+    spec/mocks/mock_i2c.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/bmp180.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_bmp180 PRIVATE TEST_MODE)
+add_test(NAME test_bmp180 COMMAND test_bmp180)
+
+add_executable(test_mag
+    spec/test_mag.c
+    spec/mocks/mock_i2c.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mag.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/qmc5883l.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/hmc5883l.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_mag PRIVATE TEST_MODE)
+target_link_libraries(test_mag fixmath_host m)
+add_test(NAME test_mag COMMAND test_mag)
+
+add_executable(test_mag_cal
+    spec/test_mag_cal.c
+    spec/mocks/fake_storage.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_link_libraries(test_mag_cal fixmath_host m)
+target_compile_definitions(test_mag_cal PRIVATE CONFIG_TARGET_FC_GY87=1)
+add_test(NAME test_mag_cal COMMAND test_mag_cal)
+
+add_executable(test_calibration
+    spec/test_calibration.c
+    spec/mocks/fake_storage.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_calibration PRIVATE FAKE_STORAGE_EXTERNAL_MILLIS CONFIG_TARGET_FC_GY87=1)
+add_test(NAME test_calibration COMMAND test_calibration)
+
+add_executable(test_sensor_bus
+    spec/test_sensor_bus.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/sensor_bus.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mpu6050.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/bmp180.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mag.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/qmc5883l.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/hmc5883l.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_sensor_bus PRIVATE TEST_MODE)
+target_link_libraries(test_sensor_bus fixmath_host m)
+add_test(NAME test_sensor_bus COMMAND test_sensor_bus)
+
+add_executable(test_rc_modes
+    spec/test_rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_rc_modes PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_link_libraries(test_rc_modes m)
+add_test(NAME test_rc_modes COMMAND test_rc_modes)
+
+add_executable(test_msp_fc
+    spec/test_msp_fc.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_include_directories(test_msp_fc PRIVATE
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
+target_compile_definitions(test_msp_fc PRIVATE CONFIG_TARGET_FC_GY87=1)
+add_test(NAME test_msp_fc COMMAND test_msp_fc)
+
+add_executable(test_console
+    spec/test_console.c
+    spec/fc_console_stub.c
+    spec/mocks/fake_storage.c
+    ${CMAKE_SOURCE_DIR}/../main/cli/console.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/sensor_bus.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mpu6050.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/bmp180.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mag.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/qmc5883l.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/hmc5883l.c
+    ${CMAKE_SOURCE_DIR}/../main/sched/scheduler.c
+    spec/mocks/mock_i2c.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_link_libraries(test_console m)
+target_include_directories(test_console PRIVATE
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
+target_compile_definitions(test_console PRIVATE
+    "P2_TARGET_NAME=\"TEST\""
+    FAKE_STORAGE_EXTERNAL_MILLIS
+    PARAM_DEFAULTS_NO_MIXER
+    CONFIG_TARGET_FC_GY87=1
+    TEST_MODE
+)
+add_test(NAME test_console COMMAND test_console)
+
+set(PORT_CONFIG_TARGETS
+    ESP32C6_LP_MSP_IBUS2_PWM
+    ESP32C6_LP_MSP_CRSF_IBUS_PWM
+    ESP32C6_LP_MSP_CRSF2_PWM
+    ESP32C6_LP_MSP_0_IBUS
+    FC_GY87
+)
+
+foreach(port_target ${PORT_CONFIG_TARGETS})
+    add_executable(test_port_config_${port_target}
+        spec/test_port_config.c
+        spec/fc_console_stub.c
+        spec/mocks/fake_storage.c
+        ${CMAKE_SOURCE_DIR}/../main/cli/console.c
+        ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+        ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
+        ${CMAKE_SOURCE_DIR}/../main/config/param.c
+        ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+        ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+        ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+        ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+        ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+        ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+        ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
+        ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
+        ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
+        ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+    )
+    target_link_libraries(test_port_config_${port_target} m)
+    target_include_directories(test_port_config_${port_target} PRIVATE
+        ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
+    target_compile_definitions(test_port_config_${port_target} PRIVATE
+        CONFIG_TARGET_${port_target}=1
+        FAKE_STORAGE_EXTERNAL_MILLIS
+        CONSOLE_NO_SENSOR_TASKS
+    )
+    add_test(NAME test_port_config_${port_target}
+             COMMAND test_port_config_${port_target})
+endforeach()
+
+add_executable(test_param
+    spec/test_param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_param PRIVATE CONFIG_TARGET_FC_GY87=1)
+add_test(NAME test_param COMMAND test_param)
+
+add_executable(test_status_led
+    spec/test_status_led.c
+    spec/mocks/mock_ws2812.c
+    ${CMAKE_SOURCE_DIR}/../main/led/status_led.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+add_test(NAME test_status_led COMMAND test_status_led)
+
+add_executable(test_quat
+    spec/test_quat.c
+    ${CMAKE_SOURCE_DIR}/spec/mocks/float_ref.c
+    ${CMAKE_SOURCE_DIR}/../main/attitude/quat.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_link_libraries(test_quat fixmath_host m)
+add_test(NAME test_quat COMMAND test_quat)
+
+add_executable(test_mahony
+    spec/test_mahony.c
+    ${CMAKE_SOURCE_DIR}/spec/mocks/float_ref.c
+    ${CMAKE_SOURCE_DIR}/../main/attitude/mahony.c
+    ${CMAKE_SOURCE_DIR}/../main/attitude/quat.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/math/attitude_math.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_link_libraries(test_mahony fixmath_host m)
+add_test(NAME test_mahony COMMAND test_mahony)
+
+add_executable(test_attitude
+    spec/test_attitude.c
+    spec/mocks/mock_i2c.c
+    spec/mocks/fake_clock.c
+    ${CMAKE_SOURCE_DIR}/../main/attitude/attitude.c
+    ${CMAKE_SOURCE_DIR}/../main/attitude/mahony.c
+    ${CMAKE_SOURCE_DIR}/../main/attitude/quat.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/math/attitude_math.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/sensor_bus.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mpu6050.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/bmp180.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mag.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/qmc5883l.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/hmc5883l.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_attitude PRIVATE TEST_MODE FAKE_CLOCK_EXTERNAL_PLATFORM CONFIG_TARGET_FC_GY87=1)
+target_link_libraries(test_attitude fixmath_host m)
+add_test(NAME test_attitude COMMAND test_attitude)
+
+add_executable(test_pid
+    spec/test_pid.c
+    ${CMAKE_SOURCE_DIR}/spec/mocks/float_ref.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_link_libraries(test_pid fixmath_host m)
+add_test(NAME test_pid COMMAND test_pid)
+
+add_executable(test_mixer
+    spec/test_mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_mixer PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_link_libraries(test_mixer fixmath_host m)
+add_test(NAME test_mixer COMMAND test_mixer)
+
+add_executable(test_storage
+    spec/test_storage.c
+    spec/mocks/fake_storage.c
+    ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_storage PRIVATE CONFIG_TARGET_FC_GY87=1)
+add_test(NAME test_storage COMMAND test_storage)
+
+add_executable(test_hal_pwm
+    spec/test_hal_pwm.c
+    spec/mocks/mock_pwm.c
+    ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_include_directories(test_hal_pwm PRIVATE ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
+target_compile_definitions(test_hal_pwm PRIVATE CONFIG_TARGET_ESP32C6_LP_MSP_CRSF2_PWM=1)
+add_test(NAME test_hal_pwm COMMAND test_hal_pwm)
+
+add_executable(test_rc_output
+    spec/test_rc_output.c
+    spec/mocks/mock_pwm.c
+    ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
+    ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_include_directories(test_rc_output PRIVATE ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
+target_compile_definitions(test_rc_output PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_link_libraries(test_rc_output fixmath_host m)
+add_test(NAME test_rc_output COMMAND test_rc_output)
+
+add_executable(test_fc_bridge
+    spec/test_fc_bridge.c
+    ${CMAKE_SOURCE_DIR}/../main/bridge/fc_bridge.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_fc_bridge PRIVATE TEST_MODE)
+add_test(NAME test_fc_bridge COMMAND test_fc_bridge)
+
+add_executable(test_crsf_telem
+    spec/test_crsf_telem.c
+    ${CMAKE_SOURCE_DIR}/../main/telemetry/crsf_telem.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/crsf/crsf_protocol.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+add_test(NAME test_crsf_telem COMMAND test_crsf_telem)
+
+add_executable(test_failsafe
+    spec/test_failsafe.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_failsafe PRIVATE CONFIG_TARGET_FC_GY87=1)
+add_test(NAME test_failsafe COMMAND test_failsafe)
+
+add_executable(test_control
+    spec/test_control.c
+    spec/mocks/mock_pwm.c
+    spec/mocks/fake_clock.c
+    ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
+    ${CMAKE_SOURCE_DIR}/../main/control/control.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_include_directories(test_control PRIVATE ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
+target_compile_definitions(test_control PRIVATE CONFIG_TARGET_FC_GY87=1 TEST_MODE)
+target_link_libraries(test_control fixmath_host m)
+add_test(NAME test_control COMMAND test_control)
+
+add_executable(test_gnss_uart
+    spec/test_gnss_uart.c
+    spec/mocks/fake_uart.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_gnss_uart PRIVATE CONFIG_TARGET_FC_GY87=1)
+add_test(NAME test_gnss_uart COMMAND test_gnss_uart)
+
+add_executable(test_nmea
+    spec/test_nmea.c
+    spec/mocks/fake_uart.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/nmea.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_nmea PRIVATE CONFIG_TARGET_FC_GY87=1)
+add_test(NAME test_nmea COMMAND test_nmea)
+
+add_executable(test_position
+    spec/test_position.c
+    ${CMAKE_SOURCE_DIR}/spec/mocks/float_ref.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/position.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_position PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_link_libraries(test_position fixmath_host m)
+add_test(NAME test_position COMMAND test_position)
+
+add_executable(test_waypoint
+    spec/test_waypoint.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/waypoint.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_waypoint PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_link_libraries(test_waypoint fixmath_host m)
+add_test(NAME test_waypoint COMMAND test_waypoint)
+
+add_executable(test_ubx_cfg
+    spec/test_ubx_cfg.c
+    spec/mocks/fake_uart.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/nmea.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/ubx_cfg.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_ubx_cfg PRIVATE CONFIG_TARGET_FC_GY87=1)
+add_test(NAME test_ubx_cfg COMMAND test_ubx_cfg)
+
+add_executable(test_nav
+    spec/test_nav.c
+    spec/mocks/fake_clock.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/nav.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/waypoint.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/position.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_nav PRIVATE CONFIG_TARGET_FC_GY87=1 TEST_MODE)
+target_link_libraries(test_nav fixmath_host m)
+add_test(NAME test_nav COMMAND test_nav)
+
+add_executable(test_alt_hold
+    spec/test_alt_hold.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/alt_hold.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_alt_hold PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_link_libraries(test_alt_hold fixmath_host m)
+add_test(NAME test_alt_hold COMMAND test_alt_hold)
+
+add_executable(test_float_ref
+    spec/test_float_ref.c
+    spec/mocks/float_ref.c
+    ${CMAKE_SOURCE_DIR}/sil/attitude_ref.c
+    ${CMAKE_SOURCE_DIR}/../main/attitude/mahony.c
+    ${CMAKE_SOURCE_DIR}/../main/attitude/quat.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/math/attitude_math.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/position.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_include_directories(test_float_ref PRIVATE ${CMAKE_SOURCE_DIR}/sil)
+target_compile_definitions(test_float_ref PRIVATE CONFIG_TARGET_FC_GY87=1 UNITY_INCLUDE_DOUBLE)
+target_link_libraries(test_float_ref fixmath_host m)
+add_test(NAME test_float_ref COMMAND test_float_ref)
+
+# T3 SIL harness: separate targets, intentionally not registered with ctest.
+set(SIL_DIR ${CMAKE_SOURCE_DIR}/sil)
+set(SIL_SCENARIO_DIR "${SIL_DIR}/scenarios")
+set(SIL_REPORT_DIR "${SIL_DIR}/reports")
+
+add_library(sil_core STATIC
+    ${SIL_DIR}/sil.c
+    ${SIL_DIR}/sil_input.c
+    ${SIL_DIR}/sil_platform.c
+    ${SIL_DIR}/sil_stubs.c
+    ${SIL_DIR}/sil_scenarios.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_main.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${CMAKE_SOURCE_DIR}/../main/sched/scheduler.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/sensor_bus.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mpu6050.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/bmp180.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mag.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/qmc5883l.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/hmc5883l.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/math/attitude_math.c
+    ${CMAKE_SOURCE_DIR}/../main/attitude/attitude.c
+    ${CMAKE_SOURCE_DIR}/../main/attitude/mahony.c
+    ${CMAKE_SOURCE_DIR}/../main/attitude/quat.c
+    ${CMAKE_SOURCE_DIR}/../main/control/control.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/nav.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/waypoint.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/position.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/nmea.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/ubx_cfg.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/alt_hold.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
+    ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
+    ${CMAKE_SOURCE_DIR}/../main/led/status_led.c
+    ${CMAKE_SOURCE_DIR}/spec/mocks/mock_pwm.c
+    ${CMAKE_SOURCE_DIR}/spec/mocks/mock_ws2812.c
+    ${CMAKE_SOURCE_DIR}/spec/mocks/mock_i2c.c
+    ${CMAKE_SOURCE_DIR}/spec/mocks/fake_storage.c
+)
+target_include_directories(sil_core PRIVATE
+    ${SIL_DIR}
+    ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub
+)
+target_compile_definitions(sil_core PRIVATE
+    CONFIG_TARGET_FC_GY87=1
+    SIL_HOST
+    FAKE_STORAGE_EXTERNAL_MILLIS
+    "SIL_SCENARIO_DIR=\"${SIL_SCENARIO_DIR}\""
+    "SIL_REPORT_DIR=\"${SIL_REPORT_DIR}\""
+)
+target_link_libraries(sil_core PUBLIC fixmath_host m)
+
+add_executable(sil_runner ${SIL_DIR}/sil_runner.c)
+target_include_directories(sil_runner PRIVATE ${SIL_DIR})
+target_link_libraries(sil_runner PRIVATE sil_core)
+
+add_executable(sil_self_test
+    ${SIL_DIR}/sil_self_test.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_include_directories(sil_self_test PRIVATE
+    ${SIL_DIR}
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src
+)
+target_compile_definitions(sil_self_test PRIVATE
+    "SIL_SCENARIO_DIR=\"${SIL_SCENARIO_DIR}\""
+)
+target_link_libraries(sil_self_test PRIVATE sil_core)
+
+add_custom_target(sil_check
+    COMMAND ${CMAKE_COMMAND} -E echo "Run tools/sil_run.sh to execute the SIL scenarios"
+)

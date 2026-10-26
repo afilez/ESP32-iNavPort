@@ -1,0 +1,20 @@
+idf_component_register(
+    SRCS
+        "i2c_probe.c"
+        "hal_i2c_bench.c"
+        "../../../main/sensors/mpu6050.c"
+        "../../../main/sensors/bmp180.c"
+        "../../../main/sensors/qmc5883l.c"
+        "../../../main/sensors/hmc5883l.c"
+        "../../../main/sensors/mag.c"
+        "../../../main/math/fixed.c"
+        "../../../third_party/libfixmath/fix16.c"
+        "../../../third_party/libfixmath/fix16_sqrt.c"
+    INCLUDE_DIRS
+        "../../../main"
+        "../../../main/math"
+        "../../../main/sensors"
+        "../../../hw"
+        "../../../third_party/libfixmath"
+)
+target_compile_definitions(${COMPONENT_LIB} PRIVATE FIXMATH_NO_CACHE)

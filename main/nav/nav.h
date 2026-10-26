@@ -1,0 +1,76 @@
+/*
+ * N5 - navigation state machine.
+ *
+ * Contract: docs/fc/components/n5-nav-fsm.md sections 3, 4 and 5.
+ *
+ * Turns the local position (N3) and the waypoint list (N4) into one
+ * controlSetpoint_t for the control service. It never writes PWM and never
+ * changes the attitude directly.
+ *
+ * States follow section 2 exactly: MANUAL, WP, RTH and LOITER. MANUAL leaves
+ * the control service in charge. WP follows the active waypoint and advances
+ * on arrival; the last waypoint switches to LOITER. RTH targets home (the
+ * local origin, north/east = 0) and switches to LOITER on arrival.
+ *
+ * GNSS loss (a valid fix older than 1 s) moves WP to RTH; when the loss lasts
+ * longer than the loiter timeout the state becomes LOITER. Output is invalid
+ * while no fresh fix or attitude is available. Reacquisition makes the output
+ * valid again in the current state.
+ *
+ * Units: positions and waypoints are centimetres, headings centidegrees,
+ * setpoint angles Q16.16 degrees and rates Q16.16 degrees per second. All
+ * arithmetic is integer; no float or double is used.
+ */
+
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "attitude/attitude.h"
+#include "control/setpoint.h"
+#include "nav/nmea.h"
+#include "nav/waypoint.h"
+#include "sensors/bmp180.h"
+
+#define NAV_WAYPOINT_RADIUS_M  15U
+#define NAV_LOITER_RADIUS_M    50U
+#define NAV_GNSS_LOSS_MS       1000U
+#define NAV_LOITER_TIMEOUT_MS  30000U
+
+typedef enum {
+    NAV_MANUAL,
+    NAV_WP,
+    NAV_RTH,
+    NAV_LOITER
+} navState_t;
+
+bool navInit(void);
+
+/*
+ * Select a state. NAV_WP is rejected while the waypoint list is empty; the
+ * state then stays MANUAL and false is returned. An out-of-range enum is
+ * rejected. RTH and LOITER are accepted without a mission.
+ */
+bool navSetMode(navState_t mode);
+navState_t navGetMode(void);
+
+/*
+ * One 10 Hz navigation step. `fix` may be NULL or invalid; `att` and `baro`
+ * may be NULL. `out` is always written: fields are cleared and `valid` is set
+ * only when the fix and attitude are fresh and the state is not MANUAL.
+ *
+ * The fix is forwarded to N3 so the local position is current. N6 altitude
+ * hold is not implemented in this generation: pitch and climb stay zero and
+ * throttle is the fixed cruise value.
+ */
+void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
+               const baroSample_t *baro, controlSetpoint_t *out);
+
+/*
+ * Replace the mission. NULL is rejected, including NULL with count 0
+ * (section 7). A non-NULL empty list clears the mission. Loading a mission
+ * resets the leg origin to home and puts a WP state back to MANUAL when the
+ * list becomes empty.
+ */
+bool navLoadWaypoints(const waypoint_t *list, uint8_t count);

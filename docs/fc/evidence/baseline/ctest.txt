@@ -1,0 +1,17 @@
+Test project /home/felix/Downloads/sensor_converter/test/build
+    Start 1: test_units
+1/6 Test #1: test_units .......................   Passed    0.00 sec
+    Start 2: test_fixed_primitives
+2/6 Test #2: test_fixed_primitives ............   Passed    0.72 sec
+    Start 3: test_fixed_transcendental
+3/6 Test #3: test_fixed_transcendental ........   Passed    0.62 sec
+    Start 4: test_fixed_composition
+4/6 Test #4: test_fixed_composition ...........   Passed    0.36 sec
+    Start 5: test_fc_log
+5/6 Test #5: test_fc_log ......................   Passed    0.00 sec
+    Start 6: test_param_defaults
+6/6 Test #6: test_param_defaults ..............   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 6
+
+Total Test time (real) =   1.72 sec

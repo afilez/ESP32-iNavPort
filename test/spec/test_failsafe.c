@@ -1,0 +1,326 @@
+/*
+ * O4 failsafe service host test.
+ *
+ * Contract: docs/fc/components/o4-failsafe.md section 7.
+ */
+#include "unity.h"
+
+#include "failsafe.h"
+#include "rc_channels.h"
+
+#include <string.h>
+
+#define T0 1000u
+
+static rcChannels_t s_rc;
+
+static void makeValidFrame(uint32_t nowMs)
+{
+    memset(&s_rc, 0, sizeof(s_rc));
+    s_rc.count = RC_CHANNEL_COUNT;
+    for (uint8_t i = 0; i < RC_CHANNEL_COUNT; i++) {
+        s_rc.us[i] = RC_CHANNEL_CENTER_US;
+    }
+    s_rc.valid = true;
+    s_rc.lastUpdateMs = nowMs;
+}
+
+void setUp(void)
+{
+    makeValidFrame(T0);
+    failsafeInit();
+}
+
+void tearDown(void)
+{
+}
+
+void test_healthy_link_is_ok(void)
+{
+    failsafeRequest_t request = failsafeEvaluate(&s_rc, T0, true, T0);
+    failsafeVerdict_t verdict = failsafeUpdate(&s_rc, T0, true, T0, false);
+
+    TEST_ASSERT_FALSE(request.rcLost);
+    TEST_ASSERT_FALSE(request.imuUnhealthy);
+    TEST_ASSERT_FALSE(request.navFault);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_OK, verdict.state);
+    TEST_ASSERT_FALSE(failsafeRequestActive(&verdict.request));
+}
+
+void test_timeout_boundary_is_strictly_greater(void)
+{
+    failsafeRequest_t request;
+
+    request = failsafeEvaluate(&s_rc, T0 + TARGET_RC_FAILSAFE_MS, true, T0);
+    TEST_ASSERT_FALSE(request.rcLost);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_OK,
+                          failsafeUpdate(&s_rc, T0 + TARGET_RC_FAILSAFE_MS,
+                                         true, T0, false).state);
+
+    request = failsafeEvaluate(&s_rc, T0 + TARGET_RC_FAILSAFE_MS + 1u,
+                               true, T0);
+    TEST_ASSERT_TRUE(request.rcLost);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST,
+                          failsafeUpdate(&s_rc,
+                                         T0 + TARGET_RC_FAILSAFE_MS + 1u,
+                                         true, T0, false).state);
+}
+
+void test_link_lost_confirms_to_failsafe_at_second_threshold(void)
+{
+    uint32_t lostAt = T0 + TARGET_RC_FAILSAFE_MS + 1u;
+
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST,
+                          failsafeUpdate(&s_rc, lostAt, true, T0, false).state);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST,
+                          failsafeUpdate(&s_rc, lostAt + FAILSAFE_CONFIRM_MS,
+                                         true, T0, false).state);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_FAILSAFE,
+                          failsafeUpdate(&s_rc,
+                                         lostAt + FAILSAFE_CONFIRM_MS + 1u,
+                                         true, T0, false).state);
+}
+
+void test_invalid_frame_with_fresh_timestamp_is_lost(void)
+{
+    failsafeRequest_t request;
+
+    s_rc.valid = false;
+    request = failsafeEvaluate(&s_rc, T0, true, T0);
+    TEST_ASSERT_TRUE(request.rcLost);
+}
+
+void test_imu_validity_and_age(void)
+{
+    failsafeRequest_t request;
+
+    request = failsafeEvaluate(&s_rc, T0, false, T0);
+    TEST_ASSERT_TRUE(request.imuUnhealthy);
+
+    request = failsafeEvaluate(&s_rc, T0, true, T0);
+    TEST_ASSERT_FALSE(request.imuUnhealthy);
+
+    request = failsafeEvaluate(&s_rc, T0 + FAILSAFE_IMU_TIMEOUT_MS, true, T0);
+    TEST_ASSERT_FALSE(request.imuUnhealthy);
+
+    request = failsafeEvaluate(&s_rc, T0 + FAILSAFE_IMU_TIMEOUT_MS + 1u,
+                               true, T0);
+    TEST_ASSERT_TRUE(request.imuUnhealthy);
+}
+
+void test_nav_fault_is_forwarded(void)
+{
+    failsafeVerdict_t verdict = failsafeUpdate(&s_rc, T0, true, T0, true);
+
+    TEST_ASSERT_TRUE(verdict.request.navFault);
+    TEST_ASSERT_TRUE(failsafeRequestActive(&verdict.request));
+    TEST_ASSERT_NOT_EQUAL(FAILSAFE_STATE_OK, verdict.state);
+}
+
+void test_null_inputs_are_unhealthy(void)
+{
+    failsafeRequest_t request = failsafeEvaluate(NULL, T0, true, T0);
+
+    TEST_ASSERT_TRUE(request.rcLost);
+    TEST_ASSERT_TRUE(failsafeRequestActive(NULL));
+}
+
+void test_zero_and_backwards_time_do_not_trigger(void)
+{
+    failsafeRequest_t request;
+    failsafeVerdict_t verdict;
+
+    makeValidFrame(0u);
+    request = failsafeEvaluate(&s_rc, 0u, true, 0u);
+    TEST_ASSERT_FALSE(failsafeRequestActive(&request));
+    failsafeInit();
+    verdict = failsafeUpdate(&s_rc, 0u, true, 0u, false);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_OK, verdict.state);
+
+    makeValidFrame(5000u);
+    request = failsafeEvaluate(&s_rc, 1000u, true, 5000u);
+    TEST_ASSERT_FALSE(failsafeRequestActive(&request));
+    failsafeInit();
+    verdict = failsafeUpdate(&s_rc, 1000u, true, 5000u, false);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_OK, verdict.state);
+}
+
+void test_wrap_safe_timeout(void)
+{
+    failsafeRequest_t request;
+
+    makeValidFrame(0xFFFFFFF0u);
+    request = failsafeEvaluate(&s_rc, 0x00000010u, true, 0xFFFFFFF0u);
+    TEST_ASSERT_FALSE(request.rcLost);
+    TEST_ASSERT_FALSE(request.imuUnhealthy);
+
+    request = failsafeEvaluate(&s_rc, 0x00000080u, true, 0xFFFFFFF0u);
+    TEST_ASSERT_TRUE(request.rcLost);
+}
+
+void test_recovery_requires_fresh_frame_and_holds_safe_output(void)
+{
+    failsafeVerdict_t verdict;
+    uint32_t lostAt = T0 + TARGET_RC_FAILSAFE_MS + 1u;
+    uint32_t freshAt = lostAt + 50u;
+
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST,
+                          failsafeUpdate(&s_rc, lostAt, true, T0, false).state);
+
+    /* A fresh valid frame starts recovery, but safe output is held. */
+    s_rc.lastUpdateMs = freshAt;
+    verdict = failsafeUpdate(&s_rc, freshAt, true, freshAt, false);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_RECOVERING, verdict.state);
+    TEST_ASSERT_TRUE(failsafeRequestActive(&verdict.request));
+
+    verdict = failsafeUpdate(&s_rc, freshAt + FAILSAFE_RECOVERY_MS,
+                             true, freshAt + FAILSAFE_RECOVERY_MS, false);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_RECOVERING, verdict.state);
+    TEST_ASSERT_TRUE(failsafeRequestActive(&verdict.request));
+
+    s_rc.lastUpdateMs = freshAt + FAILSAFE_RECOVERY_MS + 1u;
+    verdict = failsafeUpdate(&s_rc, freshAt + FAILSAFE_RECOVERY_MS + 1u,
+                             true, freshAt + FAILSAFE_RECOVERY_MS + 1u, false);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_OK, verdict.state);
+    TEST_ASSERT_FALSE(failsafeRequestActive(&verdict.request));
+}
+
+void test_recovery_does_not_complete_without_fresh_frame(void)
+{
+    failsafeVerdict_t verdict;
+    uint32_t lostAt = T0 + TARGET_RC_FAILSAFE_MS + 1u;
+
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST,
+                          failsafeUpdate(&s_rc, lostAt, true, T0, false).state);
+    s_rc.valid = false;
+    verdict = failsafeUpdate(&s_rc, lostAt + FAILSAFE_RECOVERY_MS + 1u,
+                             true, T0, false);
+    TEST_ASSERT_NOT_EQUAL(FAILSAFE_STATE_OK, verdict.state);
+    TEST_ASSERT_TRUE(failsafeRequestActive(&verdict.request));
+}
+
+void test_no_flapping_at_the_recovery_boundary(void)
+{
+    failsafeVerdict_t verdict;
+    uint32_t lostAt = T0 + TARGET_RC_FAILSAFE_MS + 1u;
+    uint32_t freshAt = lostAt + 10u;
+
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST,
+                          failsafeUpdate(&s_rc, lostAt, true, T0, false).state);
+
+    s_rc.lastUpdateMs = freshAt;
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_RECOVERING,
+                          failsafeUpdate(&s_rc, freshAt, true, freshAt,
+                                         false).state);
+
+    /* The frame goes stale again inside the recovery window: back to lost. */
+    verdict = failsafeUpdate(&s_rc, freshAt + TARGET_RC_FAILSAFE_MS + 1u,
+                             true, freshAt, false);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST, verdict.state);
+
+    s_rc.lastUpdateMs = freshAt + TARGET_RC_FAILSAFE_MS + 2u;
+    verdict = failsafeUpdate(&s_rc, freshAt + TARGET_RC_FAILSAFE_MS + 2u,
+                             true, freshAt, false);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_RECOVERING, verdict.state);
+    TEST_ASSERT_TRUE(failsafeRequestActive(&verdict.request));
+}
+
+void test_disarmed_frame_stays_ok_and_still_failsafes(void)
+{
+    failsafeVerdict_t verdict;
+
+    s_rc.us[4] = 1000u;
+    verdict = failsafeUpdate(&s_rc, T0, true, T0, false);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_OK, verdict.state);
+    TEST_ASSERT_FALSE(failsafeRequestActive(&verdict.request));
+
+    verdict = failsafeUpdate(&s_rc, T0 + TARGET_RC_FAILSAFE_MS + 1u,
+                             true, T0, false);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST, verdict.state);
+    TEST_ASSERT_TRUE(failsafeRequestActive(&verdict.request));
+}
+
+void test_injection_matrix(void)
+{
+    for (uint8_t mask = 0; mask < 8u; mask++) {
+        bool rcLost = (mask & 0x01u) != 0u;
+        bool imuBad = (mask & 0x02u) != 0u;
+        bool navBad = (mask & 0x04u) != 0u;
+        failsafeVerdict_t verdict;
+
+        makeValidFrame(T0);
+        failsafeInit();
+        s_rc.valid = !rcLost;
+        verdict = failsafeUpdate(&s_rc, T0, !imuBad, T0, navBad);
+
+        TEST_ASSERT_EQUAL_INT(rcLost, verdict.request.rcLost);
+        TEST_ASSERT_EQUAL_INT(imuBad, verdict.request.imuUnhealthy);
+        TEST_ASSERT_EQUAL_INT(navBad, verdict.request.navFault);
+        TEST_ASSERT_EQUAL_INT(!(rcLost || navBad),
+                              verdict.state == FAILSAFE_STATE_OK);
+        TEST_ASSERT_EQUAL_INT(rcLost || navBad,
+                              failsafeRequestActive(&verdict.request));
+    }
+}
+
+void test_imu_fault_alone_is_advisory(void)
+{
+    failsafeVerdict_t verdict = failsafeUpdate(&s_rc, T0, false, T0, false);
+
+    TEST_ASSERT_TRUE(verdict.request.imuUnhealthy);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_OK, verdict.state);
+    TEST_ASSERT_FALSE(failsafeRequestActive(&verdict.request));
+}
+
+void test_rc_loss_triggers_with_healthy_or_missing_imu(void)
+{
+    failsafeVerdict_t healthy = failsafeUpdate(
+        &s_rc, T0 + TARGET_RC_FAILSAFE_MS + 1u, true, T0, false);
+    failsafeVerdict_t noImu;
+
+    TEST_ASSERT_TRUE(healthy.request.rcLost);
+    TEST_ASSERT_FALSE(healthy.request.imuUnhealthy);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST, healthy.state);
+    TEST_ASSERT_TRUE(failsafeRequestActive(&healthy.request));
+
+    failsafeInit();
+    noImu = failsafeUpdate(&s_rc, T0 + TARGET_RC_FAILSAFE_MS + 1u,
+                           false, T0, false);
+    TEST_ASSERT_TRUE(noImu.request.rcLost);
+    TEST_ASSERT_TRUE(noImu.request.imuUnhealthy);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST, noImu.state);
+    TEST_ASSERT_TRUE(failsafeRequestActive(&noImu.request));
+}
+
+void test_stale_rc_and_stale_imu_together(void)
+{
+    failsafeRequest_t request = failsafeEvaluate(
+        &s_rc, T0 + FAILSAFE_IMU_TIMEOUT_MS + 1u, true,
+        T0);
+
+    TEST_ASSERT_TRUE(request.rcLost);
+    TEST_ASSERT_TRUE(request.imuUnhealthy);
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_healthy_link_is_ok);
+    RUN_TEST(test_timeout_boundary_is_strictly_greater);
+    RUN_TEST(test_link_lost_confirms_to_failsafe_at_second_threshold);
+    RUN_TEST(test_invalid_frame_with_fresh_timestamp_is_lost);
+    RUN_TEST(test_imu_validity_and_age);
+    RUN_TEST(test_nav_fault_is_forwarded);
+    RUN_TEST(test_null_inputs_are_unhealthy);
+    RUN_TEST(test_zero_and_backwards_time_do_not_trigger);
+    RUN_TEST(test_wrap_safe_timeout);
+    RUN_TEST(test_recovery_requires_fresh_frame_and_holds_safe_output);
+    RUN_TEST(test_recovery_does_not_complete_without_fresh_frame);
+    RUN_TEST(test_no_flapping_at_the_recovery_boundary);
+    RUN_TEST(test_disarmed_frame_stays_ok_and_still_failsafes);
+    RUN_TEST(test_injection_matrix);
+    RUN_TEST(test_imu_fault_alone_is_advisory);
+    RUN_TEST(test_rc_loss_triggers_with_healthy_or_missing_imu);
+    RUN_TEST(test_stale_rc_and_stale_imu_together);
+    return UNITY_END();
+}

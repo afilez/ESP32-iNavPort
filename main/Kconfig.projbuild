@@ -23,6 +23,9 @@ menu "Sensor Converter"
         config TARGET_ESP32C6
             bool "ESP32-C6: generic (UART0 = MSP, UART1 = CRSF/IBUS)"
 
+        config TARGET_FC_GY87
+            bool "ESP32-C6: FC_GY87 (CRSF receiver + GNSS + GY-87 IMU)"
+
     endchoice
 
 endmenu

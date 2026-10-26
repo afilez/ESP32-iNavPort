@@ -16,7 +16,64 @@
 
 #include "uart/uart_config.h"
 
-#if defined(CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS)
+#if defined(CONFIG_TARGET_FC_GY87)
+
+/* ESP32-C6 FC_GY87:
+ *   UART0    <-> receiver CRSF (420000, GPIO16 TX / GPIO17 RX)
+ *   UART1    <-> GNSS          (9600, GPIO6 TX / GPIO7 RX)
+ *   LP UART  <- MSP airspeed   (RX GPIO4, TX disabled)
+ *   I2C0     -> GY-87 IMU      (SDA GPIO20, SCL GPIO19, 400 kHz)
+ *   LEDC 0..4 -> PWM0..4 (GPIO0,1,2,3,5)
+ */
+#define TARGET_NAME             "FC_GY87"
+#define TARGET_PORT0_BAUD       420000
+#define TARGET_PORT0_TX         16
+#define TARGET_PORT0_RX         17
+#define TARGET_PORT0_RX_BUF     UART_BUF_CRSF_SIZE
+
+#define TARGET_PORT1_ENABLE     1
+#define TARGET_PORT1_BAUD       9600
+#define TARGET_PORT1_TX         6
+#define TARGET_PORT1_RX         7
+#define TARGET_PORT1_RX_BUF     UART_BUF_GNSS_SIZE
+
+#define TARGET_MSP_PORT         (-1)
+#define TARGET_CRSF_PORT        0
+#define TARGET_CRSF_ESC_PORT    (-1)
+#define TARGET_CRSF_TELEMETRY   1
+#define TARGET_IBUS_PORT        (-1)
+#define TARGET_IBUS_MASTER      0
+#define TARGET_RC_SOURCE_CRSF   1
+#define TARGET_MANUAL_MIXER     1   /* FC: RC -> axes -> mixer; 0 = passthrough */
+#define TARGET_RC_FAILSAFE_MS   100
+#define TARGET_PWM_FAILSAFE_US  1500
+
+#define TARGET_I2C_PORT         0
+#define TARGET_I2C_SDA          20
+#define TARGET_I2C_SCL          19
+#define TARGET_I2C_HZ           400000
+
+#define TARGET_LP_UART          1
+#define TARGET_LP_UART_BAUD     115200
+#define TARGET_LP_UART_TX       (-1)
+#define TARGET_LP_UART_RX       4
+
+#define TARGET_PWM_CHANNELS     5
+#define TARGET_PWM_FREQ_HZ      50
+#define TARGET_PWM_MIN_US       1000
+#define TARGET_PWM_MAX_US       2000
+#define TARGET_PWM_PINS         { 0, 1, 2, 3, 5 }
+
+#define TARGET_ARM_CHANNEL      5
+#define TARGET_ARM_THRESHOLD_US 1500
+#define TARGET_THROTTLE_CHANNEL 3
+#define TARGET_ESC_BIDIRECTIONAL 0
+#define TARGET_THROTTLE_ZERO_US (TARGET_ESC_BIDIRECTIONAL ? 1500 : 1000)
+#define TARGET_PWM_SAFE_US      TARGET_THROTTLE_ZERO_US
+/* ch5 is ARM and is skipped, as on the existing targets */
+#define TARGET_PWM_CHANNEL_MAP  { 1, 2, 3, 4, 6 }
+
+#elif defined(CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS)
 
 /* ESP32-C6, first instance:
  *   LP UART  <- MSP airspeed sensor (RX only, fixed pads: RX GPIO4)

@@ -30,11 +30,22 @@ set(SHARED_APPL_SRCS
     "${PROJECT_ROOT}/main/protocol/msp/msp_sensor.c"
     "${PROJECT_ROOT}/main/protocol/crsf/crsf_protocol.c"
     "${PROJECT_ROOT}/main/protocol/ibus/ibus_protocol.c"
+    "${PROJECT_ROOT}/main/math/fixed.c"
+    "${PROJECT_ROOT}/main/fc_log.c"
+    "${PROJECT_ROOT}/third_party/libfixmath/fix16.c"
+    "${PROJECT_ROOT}/third_party/libfixmath/fix16_sqrt.c"
+)
+
+set_source_files_properties(
+    "${PROJECT_ROOT}/third_party/libfixmath/fix16.c"
+    "${PROJECT_ROOT}/third_party/libfixmath/fix16_sqrt.c"
+    PROPERTIES COMPILE_DEFINITIONS "FIXMATH_NO_CACHE"
 )
 
 # STM32F401 platform-specific sources
 set(STM32_PLATFORM_SRCS
     "${PROJECT_ROOT}/stm32f401/hal_uart.c"
+    "${PROJECT_ROOT}/stm32f401/fc_log_port.c"
     "${PROJECT_ROOT}/stm32f401/platform.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/syscalls.c"
 )
@@ -47,6 +58,8 @@ set(ALL_SRCS
 
 include_directories(
     "${PROJECT_ROOT}/main"
+    "${PROJECT_ROOT}/main/math"
+    "${PROJECT_ROOT}/third_party/libfixmath"
     "${PROJECT_ROOT}/hw"
     "${PROJECT_ROOT}/stm32f401"
 )

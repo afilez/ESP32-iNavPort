@@ -20,3 +20,14 @@ void platformDelayMs(uint32_t ms) {
         __asm volatile ("wfi");
     }
 }
+
+bool platformPeriodicStart(uint32_t hz, platformPeriodicFn fn, void *arg) {
+    (void)hz;
+    (void)fn;
+    (void)arg;
+    return false;
+}
+
+bool platformPeriodicStop(void) {
+    return false;
+}

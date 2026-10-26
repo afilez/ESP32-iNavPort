@@ -1,0 +1,206 @@
+/*
+ * S.BUS receiver provider tests.
+ *
+ * The frame builder packs 16 eleven-bit channels LSB-first and sets the flags
+ * and end bytes explicitly, so the tests exercise the wire format rather than
+ * the decoder's own helpers.
+ */
+
+#include "unity.h"
+
+#include "config/port_config.h"
+#include "fake_uart.h"
+#include "rx/rx.h"
+
+#include <stdint.h>
+#include <string.h>
+
+#define TEST_PORT 1
+#define SBUS_FRAME_LEN 25
+
+static void packChannels(const uint16_t raw[16], uint8_t flags,
+                         uint8_t endByte, uint8_t *out)
+{
+    uint32_t bit = 0;
+
+    memset(out, 0, SBUS_FRAME_LEN);
+    out[0] = 0x0Fu;
+    for (int ch = 0; ch < 16; ch++) {
+        uint32_t value = (uint32_t)raw[ch] & 0x7FFu;
+
+        for (int b = 0; b < 11; b++) {
+            if ((value & (1u << b)) != 0u) {
+                out[1 + (bit >> 3)] |= (uint8_t)(1u << (bit & 7u));
+            }
+            ++bit;
+        }
+    }
+    out[23] = flags;
+    out[24] = endByte;
+}
+
+static void selectSbus(uint8_t uart, bool invert)
+{
+    portConfig_t cfg;
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.serialRxProvider = PORT_PROVIDER_SBUS;
+    cfg.serialRxUart = uart;
+    cfg.serialRxInvert = invert;
+    cfg.ports[uart].function = PORT_FUNCTION_SERIAL_RX;
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+}
+
+static void fillRaw(uint16_t raw[16], uint16_t value)
+{
+    for (int i = 0; i < 16; i++) {
+        raw[i] = value;
+    }
+}
+
+void setUp(void)
+{
+    fakeUartReset();
+    fakeClockSetMs(0);
+    selectSbus(TEST_PORT, false);
+}
+
+void tearDown(void)
+{
+}
+
+void test_frame_unpacks_eleven_bit_channels(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[SBUS_FRAME_LEN];
+
+    fillRaw(raw, 991u);
+    raw[0] = 172u;
+    raw[1] = 991u;
+    raw[2] = 1811u;
+    raw[3] = 100u;
+    raw[4] = 2000u;
+
+    fakeClockSetMs(700);
+    packChannels(raw, 0x00u, 0x00u, frame);
+    fakeUartQueueRx(TEST_PORT, frame, SBUS_FRAME_LEN);
+    rxProcess();
+
+    const rcChannels_t *channels = rxGetChannels();
+    const rxRuntimeState_t *state = rxGetRuntimeState();
+
+    TEST_ASSERT_TRUE(channels->valid);
+    TEST_ASSERT_EQUAL_UINT8(16, channels->count);
+    TEST_ASSERT_EQUAL_UINT32(700, channels->lastUpdateMs);
+    TEST_ASSERT_EQUAL_UINT8(100, channels->linkQuality);
+    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[1]);
+    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[2]);
+    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[3]);
+    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[4]);
+    TEST_ASSERT_EQUAL_UINT8(16, state->channelCount);
+    TEST_ASSERT_TRUE(state->valid);
+}
+
+void test_all_footer_values_are_accepted(void)
+{
+    static const uint8_t footers[] = {0x00u, 0x04u, 0x14u, 0x24u, 0x34u};
+    uint16_t raw[16];
+    uint8_t frame[SBUS_FRAME_LEN];
+
+    fillRaw(raw, 991u);
+    for (size_t i = 0; i < sizeof(footers) / sizeof(footers[0]); i++) {
+        fakeUartReset();
+        selectSbus(TEST_PORT, false);
+        packChannels(raw, 0x00u, footers[i], frame);
+        fakeUartQueueRx(TEST_PORT, frame, SBUS_FRAME_LEN);
+        rxProcess();
+        TEST_ASSERT_TRUE(rxGetRuntimeState()->valid);
+    }
+}
+
+void test_failsafe_flag_marks_frame_invalid(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[SBUS_FRAME_LEN];
+
+    fillRaw(raw, 1200u);
+    packChannels(raw, 0x04u, 0x04u, frame);
+    fakeUartQueueRx(TEST_PORT, frame, SBUS_FRAME_LEN);
+    rxProcess();
+
+    TEST_ASSERT_FALSE(rxGetRuntimeState()->valid);
+    TEST_ASSERT_FALSE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT8(0, rxGetRuntimeState()->linkQuality);
+    TEST_ASSERT_EQUAL_UINT16(1627, rxGetChannelValue(0u));
+}
+
+void test_frame_lost_flag_keeps_frame_valid(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[SBUS_FRAME_LEN];
+
+    fillRaw(raw, 1300u);
+    packChannels(raw, 0x02u, 0x00u, frame);
+    fakeUartQueueRx(TEST_PORT, frame, SBUS_FRAME_LEN);
+    rxProcess();
+
+    TEST_ASSERT_TRUE(rxGetRuntimeState()->valid);
+    TEST_ASSERT_EQUAL_UINT8(0, rxGetRuntimeState()->linkQuality);
+}
+
+void test_bad_footer_is_ignored(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[SBUS_FRAME_LEN];
+
+    fillRaw(raw, 1000u);
+    packChannels(raw, 0x00u, 0xAAu, frame);
+    fakeUartQueueRx(TEST_PORT, frame, SBUS_FRAME_LEN);
+    rxProcess();
+
+    TEST_ASSERT_FALSE(rxGetRuntimeState()->valid);
+}
+
+void test_leading_noise_is_ignored(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[SBUS_FRAME_LEN];
+    static const uint8_t noise[] = {0xFFu, 0x55u, 0x00u, 0xAAu};
+
+    fillRaw(raw, 1111u);
+    packChannels(raw, 0x00u, 0x00u, frame);
+    fakeUartQueueRx(TEST_PORT, noise, (int)sizeof(noise));
+    fakeUartQueueRx(TEST_PORT, frame, SBUS_FRAME_LEN);
+    rxProcess();
+
+    TEST_ASSERT_TRUE(rxGetRuntimeState()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1573, rxGetChannelValue(0u));
+}
+
+void test_inverted_request_is_rejected(void)
+{
+    portConfig_t cfg;
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.serialRxProvider = PORT_PROVIDER_SBUS;
+    cfg.serialRxUart = TEST_PORT;
+    cfg.serialRxInvert = true;
+    cfg.ports[TEST_PORT].function = PORT_FUNCTION_SERIAL_RX;
+
+    TEST_ASSERT_FALSE(rxApplyConfig(&cfg));
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_frame_unpacks_eleven_bit_channels);
+    RUN_TEST(test_all_footer_values_are_accepted);
+    RUN_TEST(test_failsafe_flag_marks_frame_invalid);
+    RUN_TEST(test_frame_lost_flag_keeps_frame_valid);
+    RUN_TEST(test_bad_footer_is_ignored);
+    RUN_TEST(test_leading_noise_is_ignored);
+    RUN_TEST(test_inverted_request_is_rejected);
+    return UNITY_END();
+}

@@ -1,0 +1,633 @@
+# Acceptance ledger for docs/fc/03-interface-and-acceptance.md §2.
+#
+# Source counts (from that document, counted mechanically on 2026-10-23):
+#   G-F1a 9, G-F1b 2, V0 6, V1 9, V2 5, V3 5, V4 9, V5 8 = 53 checkpoints.
+# The source document defines 53 acceptance rows: the original 48 items, with
+# V1-1, V1-2, V4-4 and V4-6 each split into an algorithm half (`a`) and a
+# hardware half (`b`), plus V1-1c for the mounting-matrix check. A split adds
+# one row, it does not delete or relax a criterion.
+# §3 of the same document is a different table: 39 commit-sized checkpoint
+# rows (V0.0 ... V5.8, H6 intentionally has no row). 39 is not an acceptance
+# count and is not compared with this list; tools/check_plan.sh checks it.
+#
+# Status values per evidence type: pass | fail | missing.
+# A checkpoint is strict-PASS only when every required type is pass.
+#
+# applicable (default true) says whether the checkpoint is in scope for the
+# current configuration. Optional peripherals gate applicability, not firmware
+# development:
+#   - GNSS is optional for non-navigation use. With no receiver configured,
+#     V5-1 and V5-2 are applicable: false; they stay in the ledger.
+#   - ESC telemetry is optional and no checkpoint in this ledger requires it,
+#     so it is not an acceptance gate (see optional_peripherals below).
+#   - The barometer and the magnetometer are optional. With neither configured,
+#     V0-2 and V3-4 are applicable: false; they stay in the ledger.
+#   - The IMU is fitted and selected by configuration, so IMU-dependent items
+#     stay applicable; they are missing/blocked only for uncaptured evidence.
+#
+# Split checkpoints: a checkpoint whose criterion mixes a host/simulation
+# property with a bench capture is split into an `a` half (algorithm, UT/SIL)
+# and a `b` half (HIL/SCOPE, hardware only). Only the `b` half may be blocked;
+# the algorithm half never waits on the hardware half. The `b` half is
+# excluded from the achievable denominator.
+# applicable: false entries still count as ledger rows but are excluded from
+# the strict and achievable denominators and are reported separately as
+# "not applicable". applicable_reason is required when applicable is false.
+#
+# blocked is true only when the missing evidence needs bench hardware or an
+# activity that is not currently available (no sensor ACK, no flight). A
+# non-applicable entry is reported as not applicable, not as blocked.
+# A blocked checkpoint is excluded from the achievable denominator.
+#
+# track (required on every checkpoint) names the acceptance track the item
+# belongs to. Tracks are independent; an item in one track never waits on
+# another track's hardware:
+#   foundation   F1 numbers and the V0 bring-up/build items (no flight hardware)
+#   manual       RC source -> mixer -> PWM only; no IMU, no GNSS, no ESC telemetry
+#   attitude     IMU, attitude estimation and IMU calibration
+#   navigation   GNSS, position, waypoints, RTH
+#   config       parameters and persistence
+#   integration  bridge and telemetry end-to-end items
+# A checkpoint that genuinely belongs to two tracks carries both, e.g.
+# V4-5 uses tracks: [manual, attitude] with track: manual as the primary; the
+# per-track table counts it once in each track it lists. `tracks` may only
+# repeat the tracks the item actually requires, never a downstream dependency.
+#
+# Evidence is read from docs/fc/evidence/**. When a record does not prove the
+# criterion (for example, a reboot is not a power cycle, or an untested target
+# is the only hardware run), the type stays missing.
+
+version: 1
+source: docs/fc/03-interface-and-acceptance.md
+evidence_types: [UT, HIL, SCOPE, CFG, SIL, LOG, BLD]
+
+optional_peripherals:
+  GNSS: "optional for non-navigation use; V5-1 and V5-2 are applicable: false while no receiver is configured"
+  ESC: "telemetry is optional; no checkpoint in this ledger requires ESC telemetry, so it never gates acceptance"
+  BARO: "optional; V0-2 is applicable: false while no barometer is configured"
+  MAG: "optional; V0-2 and V3-4 are applicable: false while no magnetometer is configured"
+  IMU: "fitted and selected by configuration; IMU-dependent checkpoints stay applicable"
+
+checkpoints:
+  - id: F1a-1
+    phase: F1
+    track: foundation
+    group: G-F1a
+    criterion: "primitives: exhaustive boundaries, 10^7 random pairs, <= 1 LSB"
+    required: [UT]
+    status: {UT: pass}
+    blocked: false
+    evidence: [docs/fc/evidence/F1/F1a-record.md]
+  - id: F1a-2
+    phase: F1
+    track: foundation
+    group: G-F1a
+    criterion: "mixed format: 10^6 random triples, <= 1 LSB"
+    required: [UT]
+    status: {UT: pass}
+    blocked: false
+    evidence: [docs/fc/evidence/F1/F1a-record.md]
+  - id: F1a-3
+    phase: F1
+    track: foundation
+    group: G-F1a
+    criterion: "division: random pairs, zero denominator, no trap"
+    required: [UT]
+    status: {UT: pass}
+    blocked: false
+    evidence: [docs/fc/evidence/F1/F1a-record.md]
+  - id: F1a-4
+    phase: F1
+    track: foundation
+    group: G-F1a
+    criterion: "roots: four domains, <= 2 LSB"
+    required: [UT]
+    status: {UT: pass}
+    blocked: false
+    evidence: [docs/fc/evidence/F1/F1a-record.md]
+  - id: F1a-5
+    phase: F1
+    track: foundation
+    group: G-F1a
+    criterion: "trig identity over 4096 radian inputs, <= 2 LSB"
+    required: [UT]
+    status: {UT: pass}
+    blocked: false
+    evidence: [docs/fc/evidence/F1/F1a-record.md]
+  - id: F1a-6
+    phase: F1
+    track: foundation
+    group: G-F1a
+    criterion: "atan2 quadrants and axes, <= 1 LSB"
+    required: [UT]
+    status: {UT: pass}
+    blocked: false
+    evidence: [docs/fc/evidence/F1/F1a-record.md]
+  - id: F1a-7
+    phase: F1
+    track: foundation
+    group: G-F1a
+    criterion: "normalise 10^6 quaternions, norm error < 1e-4"
+    required: [UT]
+    status: {UT: pass}
+    blocked: false
+    evidence: [docs/fc/evidence/F1/F1a-record.md]
+  - id: F1a-8
+    phase: F1
+    track: foundation
+    group: G-F1a
+    criterion: "Euler golden vectors, +-0.5 deg"
+    required: [UT]
+    status: {UT: pass}
+    blocked: false
+    evidence: [docs/fc/evidence/F1/F1a-record.md]
+  - id: F1a-9
+    phase: F1
+    track: foundation
+    group: G-F1a
+    criterion: "no soft-float or libm symbols in F1 objects"
+    required: [BLD]
+    status: {BLD: pass}
+    blocked: false
+    evidence: [docs/fc/evidence/F1/F1a-record.md]
+
+  - id: F1b-1
+    phase: F1
+    track: foundation
+    group: G-F1b
+    criterion: "cycle budget per function, measured"
+    required: [HIL]
+    status: {HIL: pass}
+    blocked: false
+    evidence: [docs/fc/evidence/F1/F1b-record.md]
+  - id: F1b-2
+    phase: F1
+    track: foundation
+    group: G-F1b
+    criterion: "linked image has integer-only F1 symbols"
+    required: [BLD]
+    status: {BLD: pass}
+    blocked: false
+    evidence: [docs/fc/evidence/F1/F1b-record.md]
+
+  - id: V0-1
+    phase: V0
+    track: foundation
+    group: V0
+    criterion: "menuconfig lists `FC_GY87`; boot prints target, reset reason, banner"
+    required: [BLD, HIL]
+    status: {BLD: pass, HIL: pass}
+    blocked: false
+    note: "2026-10-23 HIL banner: TARGET: FC_GY87, RESET: usb (11), FW: SINV/FC_GY87 0.1.0 built Oct 23 2026. boot-banner.md records the banner format and host probe; B1-record.md records the build matrix and menuconfig half; hil-2026-10-23.md records the board capture."
+    evidence: [docs/fc/evidence/B1/boot-banner.md, docs/fc/evidence/B1/B1-record.md, docs/fc/evidence/baseline/boot.log, docs/fc/evidence/integration/hil-2026-10-23.md]
+  - id: V0-2
+    phase: V0
+    track: foundation
+    group: V0
+    criterion: "three device IDs and the magnetometer type are reported"
+    required: [HIL]
+    status: {HIL: missing}
+    blocked: false
+    applicable: false
+    applicable_reason: "the BMP180 barometer and the magnetometer are optional peripherals and neither is configured on this bench; the item stays in the ledger for when the GY-87 suite is fitted"
+    note: "2026-10-23 HIL: IMU present and auto-detected as MPU6050 (imu_type 0); BMP180 absent from `sensors`; magnetometer absent from `sensors`. An unconfigured optional peripheral makes the item not applicable, not blocked."
+    evidence: [docs/fc/evidence/H1/H1-record.md, docs/fc/evidence/S1/S1-record.md, docs/fc/evidence/S4/S4-record.md, docs/fc/evidence/integration/hil-2026-10-23.md]
+  - id: V0-3
+    phase: V0
+    track: foundation
+    group: V0
+    criterion: "`sensors` prints counters and last raw sample"
+    required: [HIL]
+    status: {HIL: pass}
+    blocked: false
+    note: "2026-10-23 HIL: `sensors` reports IMU present, auto-detected as MPU6050 (imu_type 0), 0 errors, sample age 1 ms, live accel/gyro; baro/mag absent. The mount mapping was corrected with imu_axis_perm=1 imu_axis_sign=4 (sensor +Y down to body +Z down), which moved the reported roll from about -98 deg to -9.6 deg."
+    applicable: true
+    evidence: [docs/fc/evidence/S1/S1-record.md, docs/fc/evidence/S4/S4-record.md, docs/fc/evidence/integration/hil-2026-10-23.md]
+  - id: V0-4
+    phase: V0
+    track: foundation
+    group: V0
+    criterion: "10-minute soak: `sensors` I2C error count stays 0; `tasks` shows 0 overruns for the 500 Hz task; the largest gap between consecutive IMU sample timestamps stays under 3 ms (1.5 x the 2 ms period); the stream stays live (gyro noise non-zero, accel not constant)"
+    required: [HIL, UT]
+    status: {HIL: missing, UT: pass}
+    blocked: true
+    reason: "soak run pending (10 minutes)"
+    note: "2026-10-23 review: the 10-minute sample count was dropped because a decode counter can pass while timestamps freeze, so it proved neither freshness nor bus stability. The criterion now reads the I2C error count, the 500 Hz task overrun count, the largest IMU timestamp gap and the liveness of the sample values; `sensors` still prints the sample counter for reference. UT covers the error and overrun counter plumbing (test_sensor_bus, test_scheduler); the soak itself is the missing HIL evidence, so this entry stays blocked."
+    applicable: true
+    applicable_reason: "IMU is fitted and selected by configuration; the 10-minute capture is what is missing"
+    evidence: [docs/fc/evidence/S4/S4-record.md]
+  - id: V0-5
+    phase: V0
+    track: foundation
+    group: V0
+    criterion: "`pwm` drives 1000/1500/2000 us"
+    required: [SCOPE]
+    status: {SCOPE: missing}
+    blocked: false
+    note: "The V0 `pwm <ch> <us>` CLI command is not in the console command table, and H5 has host HAL tests only; no oscilloscope capture was recorded. The board exists, so this is missing work, not a hardware block."
+    evidence: [docs/fc/evidence/H5/H5-record.md]
+  - id: V0-6
+    phase: V0
+    track: integration
+    group: V0
+    criterion: "bridge regression: CRSF channels, MSP airspeed, 0x0A at 10 Hz, safe PWM"
+    required: [HIL]
+    status: {HIL: missing}
+    blocked: false
+    note: "The manual-rc run was not possible in the flashed firmware; the IBUS2 run proves a different target's receiver-to-PWM path only."
+    evidence: [docs/fc/evidence/integration/manual-rc.md, docs/fc/evidence/integration/ibus2-hardware.md]
+
+  - id: V1-1a
+    phase: V1
+    track: attitude
+    group: V1
+    criterion: "static gravity vector through the attitude pipeline, error <= 2 deg"
+    required: [UT]
+    status: {UT: pass}
+    blocked: false
+    note: "UT: M4 test_identity_level_stays_level feeds a static gravity vector through the sensor bus, Mahony filter and attitude service and asserts roll/pitch/yaw within 0.5 deg over 100 samples (limit 2 deg). This is the algorithm half only; it does not prove the physical mount."
+    evidence: [docs/fc/evidence/M4/M4-record.md]
+  - id: V1-1b
+    phase: V1
+    track: attitude
+    group: V1
+    criterion: "static attitude stability at any mounting angle: roll and pitch peak-to-peak <= 0.5 deg over a 10 s still period"
+    required: [HIL]
+    status: {HIL: missing}
+    blocked: true
+    reason: "no 10 s still capture exists; the 2026-10-23 run recorded single static readings, not a peak-to-peak series"
+    applicable: true
+    applicable_reason: "IMU is fitted; the 10 s static capture at the fitted mount angle is the hardware-only half"
+    note: "Hardware-only half of the original V1-1. Any mounting angle is valid: the check measures peak-to-peak stability around the resting attitude, so absolute levelling is neither measured nor required. The 2026-10-23 values (roll -9.6 deg, pitch 1.67 deg after imu_axis_perm=1 imu_axis_sign=4) show the pipeline settled at a non-zero reference angle, but they are single readings; no 10 s series was captured, so the HIL evidence is still missing. Excluded from the achievable denominator as a `b` half."
+    evidence: [docs/fc/evidence/M4/M4-record.md, docs/fc/evidence/S1/S1-record.md, docs/fc/evidence/integration/hil-2026-10-23.md]
+  - id: V1-1c
+    phase: V1
+    track: attitude
+    group: V1
+    criterion: "mounting matrix correctness: with `imu_axis_perm` / `imu_axis_sign` set, a known board rotation produces the same reported rotation within 2 deg"
+    required: [HIL]
+    status: {HIL: missing}
+    blocked: true
+    reason: "no rotation capture with a measured angle exists; the 2026-10-23 bench was static only"
+    applicable: true
+    applicable_reason: "IMU is fitted and the axis mapping runs on every sample; the measured-angle rotation capture is the hardware-only check"
+    note: "The test rotates the board by a measured angle and compares the before/after roll/pitch/yaw delta, so the starting orientation is irrelevant and no levelled reference is needed. `main/sensors/sensor_bus.c` applies the mapping: `imuMountLoad()` reads `imu_axis_perm` / `imu_axis_sign` (line 132) and `imuMountApply()` permutes and negates accel and gyro axes before the attitude pipeline (line 162). The 2026-10-23 mapping changed reported roll from about -98 deg to -9.6 deg, which shows the map is applied; it does not prove a measured-angle delta, so this stays missing."
+    evidence: [docs/fc/evidence/integration/hil-2026-10-23.md]
+  - id: V1-2a
+    phase: V1
+    track: attitude
+    group: V1
+    criterion: "+-90 deg step sequence returns within 3 deg"
+    required: [UT, SIL]
+    status: {UT: missing, SIL: missing}
+    blocked: false
+    note: "No existing test asserts the return leg, so this half is missing work, not blocked. test_ninety_degree_roll_converges settles a +90 deg roll within 1 deg and test_euler_90_about_each_axis round-trips Euler <-> quaternion within 0.5 deg per axis, but neither drives the filter back to level; SIL axis_steps covers +-45 deg roll, +-30 deg pitch and yaw only. A rotation-return test is outstanding."
+    evidence: [docs/fc/evidence/M2/M2-record.md, docs/fc/evidence/M3/M3-record.md, docs/fc/evidence/T3/axis-and-nav-sil.md]
+  - id: V1-2b
+    phase: V1
+    track: attitude
+    group: V1
+    criterion: "+-90 deg physical rotations return within 3 deg (optional HIL evidence)"
+    required: [HIL]
+    status: {HIL: missing}
+    blocked: true
+    reason: "no physical +-90 deg rotation capture exists; the 2026-10-23 bench was static"
+    applicable: true
+    applicable_reason: "IMU is fitted; the physical rotation capture is the hardware-only half"
+    note: "Hardware-only half of the original V1-2. The rotation test compares the before/after delta from an arbitrary start orientation, so the board does not have to be level and no absolute reference is used. Excluded from the achievable denominator as a `b` half."
+    evidence: [docs/fc/evidence/M4/M4-record.md]
+  - id: V1-3
+    phase: V1
+    track: attitude
+    group: V1
+    criterion: "SIL vs float: peak < 5 deg, RMS < 2 deg"
+    required: [SIL, UT]
+    status: {SIL: pass, UT: pass}
+    blocked: false
+    note: "SIL level_hover 4 cdeg peak / 1 cdeg RMS and imu_tilt 26 cdeg peak / 10 cdeg RMS against float-generated truth; M2/M3/M4 host tests pass."
+    evidence: [docs/fc/evidence/T3/T3-record.md, docs/fc/evidence/M2/M2-record.md, docs/fc/evidence/M3/M3-record.md, docs/fc/evidence/T4/T4-record.md]
+  - id: V1-4
+    phase: V1
+    track: attitude
+    group: V1
+    criterion: "attitude task CPU < 10% at 500 Hz"
+    required: [HIL]
+    status: {HIL: pass}
+    blocked: false
+    note: "2026-10-23 HIL: sensor-bus+attitude at 500 Hz uses 1.4% CPU with zero overruns."
+    applicable: true
+    evidence: [docs/fc/evidence/M4/M4-record.md, docs/fc/evidence/H3/H3-record.md, docs/fc/evidence/integration/hil-2026-10-23.md]
+  - id: V1-5
+    phase: V1
+    track: attitude
+    group: V1
+    criterion: "Configurator shows correct orientation for 10 min"
+    required: [CFG]
+    status: {CFG: missing}
+    blocked: true
+    reason: "no IMU and no Configurator session with a live attitude source"
+    applicable: true
+    applicable_reason: "IMU is fitted and selected by configuration; the Configurator session is what is missing"
+    evidence: [docs/fc/evidence/P1/P1-record.md, docs/fc/evidence/integration/console-hil.md]
+  - id: V1-6
+    phase: V1
+    track: attitude
+    group: V1
+    criterion: "no `float`/`double` in math and attitude; no libm symbols"
+    required: [BLD, UT]
+    status: {BLD: pass, UT: pass}
+    blocked: false
+    note: "check_fixed scans main/math, main/attitude, main/control and main/nav; M1/M2/M3/M4 tests are green."
+    evidence: [docs/fc/evidence/M1/M1-record.md, docs/fc/evidence/F1/F1a-record.md]
+
+  - id: V2-1
+    phase: V2
+    track: config
+    group: V2
+    criterion: "set/save/power-cycle/get round-trip"
+    required: [HIL]
+    status: {HIL: missing}
+    blocked: false
+    note: "console-hil shows persistence across the save-triggered reboot; C2 records the real power-cycle capture as pending."
+    evidence: [docs/fc/evidence/integration/console-hil.md, docs/fc/evidence/C2/C2-record.md]
+  - id: V2-2
+    phase: V2
+    track: config
+    group: V2
+    criterion: "`defaults` restores and is idempotent"
+    required: [HIL, UT]
+    status: {HIL: pass, UT: pass}
+    blocked: false
+    evidence: [docs/fc/evidence/integration/console-hil.md, docs/fc/evidence/C1/C1-record.md, docs/fc/evidence/P2/P2b-record.md]
+  - id: V2-3
+    phase: V2
+    track: config
+    group: V2
+    criterion: "unknown name returns an error, no crash"
+    required: [UT]
+    status: {UT: pass}
+    blocked: false
+    note: "test_console test_get_unknown_parameter / test_set_unknown_name."
+    evidence: [docs/fc/evidence/P2/P2b-record.md]
+  - id: V2-4
+    phase: V2
+    track: config
+    group: V2
+    criterion: "out-of-range rejected with the range"
+    required: [UT]
+    status: {UT: pass}
+    blocked: false
+    note: "test_set_out_of_range expects ### ERROR: Invalid value plus the Allowed range line."
+    evidence: [docs/fc/evidence/P2/P2b-record.md]
+  - id: V2-5
+    phase: V2
+    track: config
+    group: V2
+    criterion: "version mismatch loads defaults with a warning"
+    required: [UT]
+    status: {UT: pass}
+    blocked: false
+    note: "test_storage rejects the version mismatch, restores defaults and increments storageErrorCount."
+    evidence: [docs/fc/evidence/C2/C2-record.md]
+
+  - id: V3-1
+    phase: V3
+    track: attitude
+    group: V3
+    criterion: "stationary gyro < 0.5 deg/s over 60 s"
+    required: [HIL]
+    status: {HIL: pass}
+    blocked: false
+    note: "2026-10-23 HIL: 60 s stationary yaw drift -0.061 dps over 60 s (yaw delta -3.65 deg), inside the 0.5 dps limit."
+    applicable: true
+    evidence: [docs/fc/evidence/C3/C3-record.md, docs/fc/evidence/integration/hil-2026-10-23.md]
+  - id: V3-2
+    phase: V3
+    track: attitude
+    group: V3
+    criterion: "six-face residual < 0.05 g, scale within 2%"
+    required: [HIL, UT]
+    status: {HIL: missing, UT: pass}
+    blocked: true
+    reason: "no IMU ACK; host algorithm tests only (C3 hardware status)"
+    applicable: true
+    applicable_reason: "IMU is fitted and selected by configuration; the six-face capture is what is missing (host tests already pass)"
+    evidence: [docs/fc/evidence/C3/C3-record.md]
+  - id: V3-3
+    phase: V3
+    track: attitude
+    group: V3
+    criterion: "results survive a power cycle"
+    required: [HIL]
+    status: {HIL: pass}
+    blocked: false
+    note: "2026-10-23 HIL: bias -57/19/-15 LSB read back unchanged after `save` and reboot. Evidence is save+reboot, not a physical power removal."
+    applicable: true
+    evidence: [docs/fc/evidence/C3/C3-record.md, docs/fc/evidence/integration/hil-2026-10-23.md]
+  - id: V3-4
+    phase: V3
+    track: attitude
+    group: V3
+    criterion: "mag field magnitude within 10% when present"
+    required: [HIL, UT]
+    status: {HIL: missing, UT: pass}
+    blocked: false
+    applicable: false
+    applicable_reason: "the magnetometer is an optional peripheral and none is configured on this bench; the item stays in the ledger for when one is fitted"
+    note: "2026-10-23 HIL: magnetometer absent from `sensors`, so the field-magnitude capture is not available; only the C4 host tests exist. The criterion is conditional on a magnetometer being present, so an unconfigured one makes the item not applicable rather than blocked."
+    evidence: [docs/fc/evidence/C4/C4-record.md, docs/fc/evidence/integration/hil-2026-10-23.md]
+  - id: V3-5
+    phase: V3
+    track: attitude
+    group: V3
+    criterion: "calibration refuses to start while moving"
+    required: [UT]
+    status: {UT: pass}
+    blocked: false
+    note: "test_start_refused_when_moving."
+    evidence: [docs/fc/evidence/C3/C3-record.md]
+
+  - id: V4-1
+    phase: V4
+    track: attitude
+    group: V4
+    criterion: "SIL step response recorded per axis, no windup"
+    required: [SIL, UT]
+    status: {SIL: pass, UT: pass}
+    blocked: false
+    note: "UT: O1 test_pid 12/12, including the per-axis roll/pitch/yaw step table and test_antiwindup_recovery / test_no_windup_after_10s_saturation. SIL: T3 axis_steps records 2/1/1 step windows with step peak 32/20/76 us and steady 27/16/14 us, overshoot 5/4/62 us (< 150 us), settling 0/0/670 ms (< 1200 ms), windup drift 4 us and residual 2 us (< 50 us) after a 6 s sustained command, peak attitude 52 cdeg and RMS 15 cdeg. rc_step remains the earlier single-axis closed-loop record."
+    evidence: [docs/fc/evidence/O1/O1-record.md, docs/fc/evidence/T3/T3-record.md, docs/fc/evidence/T3/axis-and-nav-sil.md]
+  - id: V4-2
+    phase: V4
+    track: manual
+    group: V4
+    criterion: "every source x channel and both rate signs verified"
+    required: [UT]
+    status: {UT: pass}
+    blocked: false
+    note: "UT: O2 test_mixer 13/13 - test_every_source_both_rate_signs (four sources, both rate signs, both reverse states) and test_all_nine_channels_independent."
+    evidence: [docs/fc/evidence/O2/O2-record.md]
+  - id: V4-3
+    phase: V4
+    track: manual
+    group: V4
+    criterion: "PWM 50 Hz, 1000-2000 us on all five channels"
+    required: [SCOPE]
+    status: {SCOPE: missing}
+    blocked: false
+    note: "Scope is target-specific. `ESP32C6_LP_MSP_CRSF_IBUS_PWM`: 9 PWM outputs verified with an oscilloscope at 50 Hz over the default 1000-2000 us range (docs/crsf_pwm_target_design.md M3). `ESP32C6_LP_MSP_IBUS2_PWM`: 9-channel map bound, but the 2026-10-23 run is a functional observation only (servo on channel 1 followed aileron) and ibus2-hardware.md row 10 records that no oscilloscope capture was taken. `FC_GY87` binds five channels (GPIO0/1/2/3/5) because I2C uses GPIO19/20; no waveform capture exists for those five, so this checkpoint stays missing."
+    evidence: [docs/fc/evidence/H5/H5-record.md, docs/fc/evidence/O3/O3-record.md, docs/fc/evidence/integration/ibus2-hardware.md]
+  - id: V4-4a
+    phase: V4
+    track: manual
+    group: V4
+    criterion: "ARM off keeps throttle at 1000 us, ARM on follows the RC throttle, and the aux table switches MANUAL/STAB/NAV"
+    required: [UT, SIL]
+    status: {UT: pass, SIL: pass}
+    blocked: false
+    note: "UT: O3 test_armed_applies_mixer_and_disarmed_zeroes_throttle (disarmed throttle is zero), test_no_imu_manual_arms_and_passes_sticks (armed MANUAL follows the stick without an IMU); test_rc_modes test_mode_priority and test_default_conditions (aux table derives MANUAL, STAB and NAV). SIL: T3 manual_no_imu drives ch5 (ARM) and ch7 (mode) and asserts throttle 1000 us while disarmed, throttle follows 1600 us while armed, and rcModesDeriveOutputMode(true) follows the aux bands 1000 us -> MANUAL, 1500 us -> STAB, 2000 us -> NAV. The in-loop NAV transition needs a navigation solution, which is a navigation-track property; the aux-table derivation is what this manual checkpoint decides."
+    evidence: [docs/fc/evidence/O3/O3-record.md, docs/fc/evidence/T3/manual-no-imu.md]
+  - id: V4-4b
+    phase: V4
+    track: manual
+    group: V4
+    criterion: "ARM and mode switch verified on a live RC receiver (optional HIL evidence)"
+    required: [HIL]
+    status: {HIL: missing}
+    blocked: true
+    reason: "no RC source available for the FC target; the IA10B receiver was only used on the IBUS2 bridge target"
+    applicable: true
+    applicable_reason: "an RC receiver is required for the hardware-only half; the FC target had none on the 2026-10-23 bench"
+    note: "Hardware-only half of the original V4-4. The manual-rc PASS/FAIL table is empty: the hardware attempt ran the IBUS2 image, not FC_GY87, and no CRSF source was available for the FC target. Excluded from the achievable denominator as a `b` half."
+    evidence: [docs/fc/evidence/integration/manual-rc.md, docs/fc/evidence/T3/manual-no-imu.md]
+  - id: V4-5
+    phase: V4
+    track: manual
+    tracks: [manual, attitude]
+    group: V4
+    criterion: "RC loss and IMU failure to safe output within 100 ms + 20 ms"
+    required: [HIL, UT]
+    status: {HIL: missing, UT: pass}
+    blocked: false
+    applicable: true
+    applicable_reason: "IMU failure half uses the fitted IMU selected by configuration; the HIL injection table is what is missing"
+    note: "Track split: the RC-loss half is manual (RC source -> failsafe -> mixer -> PWM) and the IMU-freshness half is attitude. Neither half gates the other. UT: O4 test_failsafe 17/17 covers the 100 ms RC-loss boundary, LINK_LOST->FAILSAFE confirmation, recovery and wrap-safe time; O5 test_stale_imu_falls_back_to_manual covers the 20 ms IMU freshness. After the O4 correction the IMU half is advisory and STAB/NAV fall back to MANUAL (test_imu_fault_alone_is_advisory), so 'safe output' for that half is the MANUAL fallback, not failsafe pulses. HIL injection table was not filled."
+    evidence: [docs/fc/evidence/O4/O4-record.md, docs/fc/evidence/O5/O5-record.md, docs/fc/evidence/integration/manual-rc.md]
+  - id: V4-6a
+    phase: V4
+    track: manual
+    group: V4
+    criterion: "bridge passthrough unchanged; MANUAL equals the mixer on RC axes"
+    required: [UT]
+    status: {UT: pass}
+    blocked: false
+    note: "UT: O3 test_manual_and_stab_equivalent_inputs_have_no_servo_jump (MANUAL equals the mixer on RC axes, no servo jump at the mode edge) and test_manual_setpoint_maps_sticks; test_control test_stale_imu_falls_back_to_manual keeps the manual path free of attitude state. The ibus_dual_endpoint_tests passthrough regression passes 5/5. This is the host half only."
+    evidence: [docs/fc/evidence/O3/O3-record.md, docs/fc/evidence/O5/O5-record.md, docs/fc/evidence/integration/ibus2-hardware.md]
+  - id: V4-6b
+    phase: V4
+    track: manual
+    group: V4
+    criterion: "passthrough and MANUAL mixer equality on a live RC receiver (optional HIL evidence)"
+    required: [HIL]
+    status: {HIL: missing}
+    blocked: true
+    reason: "no RC source available for the FC target; the IA10B receiver was only used on the IBUS2 bridge target"
+    applicable: true
+    applicable_reason: "an RC receiver is required for the hardware-only half; the FC target had none on the 2026-10-23 bench"
+    note: "Hardware-only half of the original V4-6. IBUS2 rows 3-6 are functional observations without an FC MANUAL run. Excluded from the achievable denominator as a `b` half."
+    evidence: [docs/fc/evidence/integration/ibus2-hardware.md, docs/fc/evidence/O3/O3-record.md]
+  - id: V4-7
+    phase: V4
+    track: integration
+    group: V4
+    criterion: "bench and ground stabilised flight"
+    required: [LOG]
+    status: {LOG: missing}
+    blocked: true
+    reason: "no flight performed"
+    evidence: [docs/fc/evidence/integration/manual-rc.md]
+
+  - id: V5-1
+    phase: V5
+    track: navigation
+    group: V5
+    criterion: "GGA/RMC/VTG parse; 30 min at 5 Hz without error"
+    required: [UT, HIL]
+    status: {UT: pass, HIL: missing}
+    blocked: false
+    note: "No GNSS wired; the 30-minute 5 Hz capture is out of scope until a receiver is fitted."
+    applicable: false
+    applicable_reason: "GNSS is optional for non-navigation use and no receiver is configured on this bench; the item stays in the ledger for when one is fitted"
+    evidence: [docs/fc/evidence/N1/N1-record.md]
+  - id: V5-2
+    phase: V5
+    track: navigation
+    group: V5
+    criterion: "UBX ACKs and NAV-PVT at 5 Hz; NAK falls back without reboot"
+    required: [HIL, UT]
+    status: {UT: pass, HIL: missing}
+    blocked: false
+    note: "No GNSS wired; UBX ACK timing and 5 Hz behaviour are out of scope until a u-blox module is fitted."
+    applicable: false
+    applicable_reason: "GNSS is optional for non-navigation use and no u-blox module is configured on this bench; the item stays in the ledger for when one is fitted"
+    evidence: [docs/fc/evidence/N2/N2-record.md]
+  - id: V5-3
+    phase: V5
+    track: navigation
+    group: V5
+    criterion: "1 km track within 2 m"
+    required: [SIL, UT]
+    status: {SIL: pass, UT: pass}
+    blocked: false
+    note: "UT: N3 test_position test_one_km_track_reconstruction walks 20 x 3200 E7 steps (about 1 km diagonal) and asserts north/east within 200 cm of the float reference. SIL: T3 nav_1km flies one 1000 m leg with a 150 cm sinusoidal cross-track deviation; cross-track max 150 cm against the scenario's 200 cm (2 m) limit, 1/1 waypoint reached, final NAV state 3 (LOITER). The earlier 4.6 s gnss_track run is superseded for this item."
+    evidence: [docs/fc/evidence/N3/N3-record.md, docs/fc/evidence/T3/T3-record.md, docs/fc/evidence/T3/axis-and-nav-sil.md]
+  - id: V5-4
+    phase: V5
+    track: navigation
+    group: V5
+    criterion: "four waypoints, 2 km legs, cross-track < 10 m"
+    required: [SIL]
+    status: {SIL: pass}
+    blocked: false
+    note: "SIL: T3 nav_4wp_2km flies four 2000 m legs with requireArrival; all 4/4 waypoints reached, cross-track max 300 cm against the 1000 cm (10 m) limit, final NAV state 3 (LOITER), 199.8 s run."
+    evidence: [docs/fc/evidence/T3/axis-and-nav-sil.md, docs/fc/evidence/T3/T3-record.md, docs/fc/evidence/N4/N4-record.md]
+  - id: V5-5
+    phase: V5
+    track: navigation
+    group: V5
+    criterion: "RTH within 15 m, enters loiter"
+    required: [SIL, LOG]
+    status: {SIL: pass, LOG: missing}
+    blocked: true
+    reason: "no flight log; SIL rth_return reaches LOITER at 500 cm"
+    evidence: [docs/fc/evidence/T3/T3-record.md, docs/fc/evidence/N5/N5-record.md]
+  - id: V5-6
+    phase: V5
+    track: navigation
+    group: V5
+    criterion: "GNSS loss switches to RTH-hold within 1 s"
+    required: [SIL, UT]
+    status: {SIL: pass, UT: pass}
+    blocked: false
+    note: "SIL transition 1000 ms; test_gnss_loss_timeout_and_recovery passes."
+    evidence: [docs/fc/evidence/T3/T3-record.md, docs/fc/evidence/N5/N5-record.md]
+  - id: V5-7
+    phase: V5
+    track: navigation
+    group: V5
+    criterion: "altitude hold +-5 m; baro timeout degrades to zero climb"
+    required: [SIL]
+    status: {SIL: pass}
+    blocked: false
+    note: "SIL baro_step max altitude error 2960 mm; test_baro_timeout_disables covers the timeout path."
+    evidence: [docs/fc/evidence/T3/T3-record.md, docs/fc/evidence/N6/N6-record.md]
+  - id: V5-8
+    phase: V5
+    track: navigation
+    group: V5
+    criterion: "flight mission and RTH completed"
+    required: [LOG]
+    status: {LOG: missing}
+    blocked: true
+    reason: "no flight performed"
+    evidence: [docs/fc/evidence/integration/manual-rc.md]

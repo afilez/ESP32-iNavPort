@@ -16,7 +16,8 @@
 #include "ibus_slave.h"
 #include "pwm/pwm_output.h"
 #include "rc_output.h"
-#include "rc_source.h"
+#include "rx/rx.h"
+#include "target_config.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -91,6 +92,16 @@ void pwmOutputSetChannelUs(uint8_t channel, uint16_t pulseUs)
 
 void pwmOutputDeinit(void)
 {
+}
+
+void pwmOutputGetRange(uint16_t *minUs, uint16_t *maxUs)
+{
+    if (minUs != NULL) {
+        *minUs = TARGET_PWM_MIN_US;
+    }
+    if (maxUs != NULL) {
+        *maxUs = TARGET_PWM_MAX_US;
+    }
 }
 
 bool bridgeHasValidReading(void)
@@ -299,7 +310,7 @@ static void serviceEsc(uint32_t ms)
 
     if (responded) {
         fakeClockSetUs(ms * 1000u + 500u);
-        ibusEscProcess(rcSourceGetChannels(), rcOutputIsArmed());
+        ibusEscProcess(rxGetChannels(), rcOutputIsArmed());
     }
 }
 
@@ -316,9 +327,9 @@ static void tick(uint32_t ms)
     }
 
     ibusSlaveProcess();
-    rcSourceProcess();
-    rcOutputProcess(rcSourceGetChannels());
-    ibusEscProcess(rcSourceGetChannels(), rcOutputIsArmed());
+    rxProcess();
+    rcOutputProcess(rxGetChannels(), NULL, OUTPUT_MODE_MANUAL);
+    ibusEscProcess(rxGetChannels(), rcOutputIsArmed());
     ibusTelemetryProcess();
 
     collectReceiverResponses();
@@ -355,7 +366,7 @@ static void resetSystem(void)
 
     initReceiverChannels();
 
-    TEST_ASSERT_TRUE(rcSourceInit());
+    TEST_ASSERT_TRUE(rxInit());
     TEST_ASSERT_TRUE(rcOutputInit());
     TEST_ASSERT_TRUE(ibusSlaveInit());
     TEST_ASSERT_TRUE(ibusEscInit());

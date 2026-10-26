@@ -1,0 +1,158 @@
+/*
+ * T3 - scenario definitions.
+ *
+ * File names are relative to SIL_SCENARIO_DIR. The generated logs are
+ * deterministic (fixed seed, fixed dt).
+ */
+#include "sil_scenarios.h"
+
+#include <string.h>
+
+#ifndef SIL_SCENARIO_DIR
+#define SIL_SCENARIO_DIR "test/sil/scenarios"
+#endif
+
+#define SIL_PATH(name, kind) SIL_SCENARIO_DIR "/" name "." kind ".csv"
+
+static const waypoint_t s_gnssTrackWaypoints[] = {
+    { 5000, 0, 0 }
+};
+
+static const waypoint_t s_nav1kmWaypoints[] = {
+    { 100000, 0, 0 }
+};
+
+static const waypoint_t s_nav4wpWaypoints[] = {
+    { 200000, 0, 0 },
+    { 200000, 200000, 0 },
+    { 0, 200000, 0 },
+    { 0, 0, 0 }
+};
+
+static const silScenarioEntry_t s_scenarios[] = {
+    {
+        { "manual_no_imu", 2400U,
+          SIL_PATH("manual_no_imu", "imu"),
+          SIL_PATH("manual_no_imu", "gnss"),
+          SIL_PATH("manual_no_imu", "rc"),
+          0U, NULL, 0, false, false, true },
+        true, SIL_FAIL_NONE
+    },
+    {
+        { "level_hover", 3000U,
+          SIL_PATH("level_hover", "imu"),
+          SIL_PATH("level_hover", "gnss"),
+          SIL_PATH("level_hover", "rc"),
+          0U, NULL, 0, false, false },
+        true, SIL_FAIL_NONE
+    },
+    {
+        { "rc_step", 3000U,
+          SIL_PATH("rc_step", "imu"),
+          SIL_PATH("rc_step", "gnss"),
+          SIL_PATH("rc_step", "rc"),
+          0U, NULL, 0, false, false },
+        true, SIL_FAIL_NONE
+    },
+    {
+        { "imu_tilt", 3000U,
+          SIL_PATH("imu_tilt", "imu"),
+          SIL_PATH("imu_tilt", "gnss"),
+          SIL_PATH("imu_tilt", "rc"),
+          0U, NULL, 0, false, false },
+        true, SIL_FAIL_NONE
+    },
+    {
+        { "gnss_track", 4600U,
+          SIL_PATH("gnss_track", "imu"),
+          SIL_PATH("gnss_track", "gnss"),
+          SIL_PATH("gnss_track", "rc"),
+          1U, s_gnssTrackWaypoints, 0, false, false },
+        true, SIL_FAIL_NONE
+    },
+    {
+        { "failsafe_drop", 2500U,
+          SIL_PATH("failsafe_drop", "imu"),
+          SIL_PATH("failsafe_drop", "gnss"),
+          SIL_PATH("failsafe_drop", "rc"),
+          0U, NULL, 0, false, false },
+        true, SIL_FAIL_NONE
+    },
+    {
+        { "baro_step", 3000U,
+          SIL_PATH("baro_step", "imu"),
+          SIL_PATH("baro_step", "gnss"),
+          SIL_PATH("baro_step", "rc"),
+          0U, NULL, 0, false, false },
+        true, SIL_FAIL_NONE
+    },
+    {
+        { "rth_return", 5000U,
+          SIL_PATH("rth_return", "imu"),
+          SIL_PATH("rth_return", "gnss"),
+          SIL_PATH("rth_return", "rc"),
+          0U, NULL, 0, false, false },
+        true, SIL_FAIL_NONE
+    },
+    {
+        { "service_fault", 1500U,
+          SIL_PATH("service_fault", "imu"),
+          SIL_PATH("service_fault", "gnss"),
+          SIL_PATH("service_fault", "rc"),
+          0U, NULL, 0, false, false },
+        false, SIL_FAIL_ATTITUDE_SERVICE
+    },
+    {
+        { "threshold_offset", 2000U,
+          SIL_PATH("threshold_offset", "imu"),
+          SIL_PATH("threshold_offset", "gnss"),
+          SIL_PATH("threshold_offset", "rc"),
+          0U, NULL, 0, false, false },
+        false, SIL_FAIL_PEAK_ATTITUDE
+    },
+    {
+        { "axis_steps", 18500U,
+          SIL_PATH("axis_steps", "imu"),
+          SIL_PATH("axis_steps", "gnss"),
+          SIL_PATH("axis_steps", "rc"),
+          0U, NULL, 0, false, true },
+        true, SIL_FAIL_NONE
+    },
+    {
+        { "nav_1km", 24800U,
+          SIL_PATH("nav_1km", "imu"),
+          SIL_PATH("nav_1km", "gnss"),
+          SIL_PATH("nav_1km", "rc"),
+          1U, s_nav1kmWaypoints, 200, false, false },
+        true, SIL_FAIL_NONE
+    },
+    {
+        { "nav_4wp_2km", 199800U,
+          SIL_PATH("nav_4wp_2km", "imu"),
+          SIL_PATH("nav_4wp_2km", "gnss"),
+          SIL_PATH("nav_4wp_2km", "rc"),
+          4U, s_nav4wpWaypoints, 1000, true, false },
+        true, SIL_FAIL_NONE
+    }
+};
+
+const silScenarioEntry_t *silScenarioTable(size_t *count)
+{
+    if (count != NULL) {
+        *count = sizeof(s_scenarios) / sizeof(s_scenarios[0]);
+    }
+    return s_scenarios;
+}
+
+const silScenarioEntry_t *silScenarioFind(const char *name)
+{
+    if (name == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0; i < sizeof(s_scenarios) / sizeof(s_scenarios[0]); i++) {
+        if (strcmp(s_scenarios[i].scenario.name, name) == 0) {
+            return &s_scenarios[i];
+        }
+    }
+    return NULL;
+}

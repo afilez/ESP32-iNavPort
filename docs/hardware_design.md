@@ -55,6 +55,10 @@ A TARGET instance fixes the platform and the protocol bound to each link. The
 first implemented instance is selected with
 `CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS` (default in `sdkconfig.defaults`).
 
+The board-level pin map (which GPIOs have header pins, which are pads only, and
+the pin budget) is in `docs/crsf_pwm_target_design.md` §2.2 "Board pinout and
+pin budget".
+
 ### ESP32C6_LP_MSP_0_IBUS
 
 | Link | Protocol | Pins | Direction |
@@ -85,7 +89,7 @@ first implemented instance is selected with
 | LP UART | MSP airspeed sensor | RX GPIO4, TX disabled | receive only |
 | UART0 | Receiver CRSF | TX GPIO16, RX GPIO17 | full duplex, 420000 |
 | UART1 | ESC IBUS chain | TX GPIO6, RX GPIO7 | full duplex master, 115200 |
-| PWM 0..8 | Actuator output | GPIO0,1,2,3,5,14,18,19,20 | 50 Hz |
+| PWM 0..8 | Actuator output | GPIO0,1,2,3,5,14,18,19,20 | 50 Hz, pulse range configurable (default 1000–2000 µs) |
 
 | PWM | GPIO | Source channel |
 |---|---|---|
@@ -100,7 +104,11 @@ first implemented instance is selected with
 | PWM8 | GPIO20 | CRSF 10 |
 
 CRSF channel 5 is the ARM switch, not an output. GPIO8 (WS2812), GPIO9
-(BOOT), GPIO15 (LED), GPIO13 (USB D+) are reserved; GPIO21/22/23 are spare.
+(BOOT), GPIO15 (LED), GPIO13 (USB D+) are reserved; GPIO21/22/23 are spare pads
+without header pins. Only the LED's DIN pad is routed to GPIO8; DOUT is not
+routed to any pad or header, so the onboard LED cannot drive an external WS2812
+strip. An external strip needs a separate GPIO or a flywire from the LED's DOUT
+pad.
 
 - The bridge is the upstream IBUS master; it scans addresses 1..15 and stores
   type/measurement frames from any address because chain sensors aggregate
@@ -116,7 +124,7 @@ CRSF channel 5 is the ARM switch, not an output. GPIO8 (WS2812), GPIO9
 | LP UART | MSP airspeed sensor | RX GPIO4, TX disabled | receive only |
 | UART0 | Receiver IBUS slave | TX GPIO16 (open drain, SENSOR only), RX GPIO17 (SERVO + SENSOR, diode-OR) | receive both; transmit SENSOR |
 | UART1 | ESC IBUS master | TX GPIO6, RX GPIO7 (open drain) | half-duplex, 115200 |
-| PWM 0..8 | Actuator output | GPIO0,1,2,3,5,14,18,19,20 | 50 Hz |
+| PWM 0..8 | Actuator output | GPIO0,1,2,3,5,14,18,19,20 | 50 Hz, pulse range configurable (default 1000–2000 µs) |
 
 | PWM | GPIO | Source channel | Notes |
 |---|---|---|---|
@@ -130,9 +138,9 @@ CRSF channel 5 is the ARM switch, not an output. GPIO8 (WS2812), GPIO9
 | PWM7 | GPIO19 | IBUS 9 | MCPWM |
 | PWM8 | GPIO20 | IBUS 10 | MCPWM |
 
-IBUS channel 5 is the ARM switch and has no PWM output. GPIO8 (WS2812),
-GPIO9 (BOOT), GPIO15 (LED), GPIO13 (USB D+) are reserved; GPIO21/22/23 are
-spare.
+IBUS channel 5 is the ARM switch and has no PWM output. GPIO8 (WS2812; only DIN
+is routed, DOUT is not), GPIO9 (BOOT), GPIO15 (LED), GPIO13 (USB D+) are
+reserved; GPIO21/22/23 are spare pads without header pins.
 
 #### Receiver wiring (architecture A)
 
@@ -163,6 +171,16 @@ same time. The user's scope observation after connecting the C6 showed
 additional low pulses beyond discovery-only traffic, so both streams can
 coexist on the UART0 RX node. This project has not performed its own
 simultaneous dual-channel capture; the waveform and timing remain bench items.
+
+#### PWM pulse range (all PWM targets)
+
+The pulse range is a runtime, validated setting, not a fixed physical band. The
+default is 1000–2000 µs, which suits a 90-degree servo; a 180-degree servo
+typically needs about 500–2500 µs, so the endpoints are an airframe setting
+rather than a property of the pin or the timer. Accepted values are
+500–2500 µs. The failsafe pulse stays 1500 µs and is clamped into the active
+range. The 50 Hz frame is 20000 µs, so a 2500 µs pulse still fits. Pin and
+peripheral assignments in the tables above are unchanged by this setting.
 
 ### iBUS sensor semantics
 
@@ -248,9 +266,13 @@ This section describes status, not design:
   zero checksum errors).
 - `ESP32C6_LP_MSP_IBUS2_PWM` is implemented in software: receiver slave, ESC
   master, IBUS telemetry policy and IBUS channel source are in place. The
-  target builds and its host tests pass, but the receiver wiring, real ESC
-  chain, diode-OR waveform and failsafe behaviour are **not yet verified on
-  hardware**.
+  target builds and its host tests pass. A 2026-10-23 bench run with an IA10B
+  receiver on UART0 (IBUS slave) verified the functional path: the receiver
+  displays airspeed (device answers on SENSOR) and a servo on output channel 1
+  follows aileron (SERVO frames decode to a PWM output). Neither observation is
+  a capture. Still **not yet verified on hardware**: the LP UART airspeed live
+  value, the UART1 ESC chain, PWM 50 Hz/pulse timing, failsafe timing, the
+  diode-OR waveform, and the 16-channel frame path.
 
 Remaining gaps against the port model:
 

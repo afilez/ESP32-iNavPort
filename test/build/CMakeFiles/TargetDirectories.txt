@@ -1,3 +1,0 @@
-/home/felix/Downloads/sensor_converter/test/build/CMakeFiles/sensor_converter_tests.dir
-/home/felix/Downloads/sensor_converter/test/build/CMakeFiles/edit_cache.dir
-/home/felix/Downloads/sensor_converter/test/build/CMakeFiles/rebuild_cache.dir

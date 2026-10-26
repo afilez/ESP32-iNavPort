@@ -1,20 +1,135 @@
+/*
+ * O3 - output layer.
+ *
+ * Sanitise the RC frame, run the single ARM/rearm state machine, then either
+ * pass the mapped channels through (bridge targets) or build a manual
+ * setpoint and mix it (FC target). Failsafe replaces every output with the
+ * configured centre pulse and forces the throttle channel to its zero pulse.
+ *
+ * This is the only module that writes PWM.
+ *
+ * Contract: docs/fc/components/o3-output-layer.md sections 3, 4 and 5.
+ */
 #include "rc_output.h"
-
-#include "target_config.h"
-#include "platform.h"
 
 #include <stddef.h>
 
+#include "fc/rc_modes.h"
+#include "pwm/pwm_output.h"
+#include "target_config.h"
+
+#define RC_OUTPUT_MIN_VALID_US  800u
+#define RC_OUTPUT_MAX_VALID_US  2200u
+#define RC_OUTPUT_STICK_HALF_US 500u
+
+static q15_t rcOutputStickToQ15(uint16_t us, uint16_t centre, uint16_t halfRange)
+{
+    int32_t delta = (int32_t)us - (int32_t)centre;
+    int32_t value;
+
+    if (delta < -(int32_t)halfRange) {
+        delta = -(int32_t)halfRange;
+    } else if (delta > (int32_t)halfRange) {
+        delta = (int32_t)halfRange;
+    }
+    value = (delta * 32767) / (int32_t)halfRange;
+    if (value < -32768) {
+        value = -32768;
+    } else if (value > 32767) {
+        value = 32767;
+    }
+    return (q15_t)value;
+}
+
+void rcOutputBuildManualSetpoint(const rcChannels_t *rc, controlSetpoint_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+
+    out->axis[0] = 0;
+    out->axis[1] = 0;
+    out->axis[2] = 0;
+    out->axis[3] = 0;
+    out->rollDeg = 0;
+    out->pitchDeg = 0;
+    out->yawRateDps = 0;
+    out->axesValid = false;
+    out->valid = false;
+
+    if (rc == NULL) {
+        return;
+    }
+
+    if (rc->count >= 1) {
+        out->axis[0] = rcOutputStickToQ15(rc->us[0], RC_CHANNEL_CENTER_US,
+                                          RC_OUTPUT_STICK_HALF_US);
+    }
+    if (rc->count >= 2) {
+        out->axis[1] = rcOutputStickToQ15(rc->us[1], RC_CHANNEL_CENTER_US,
+                                          RC_OUTPUT_STICK_HALF_US);
+    }
+    if (rc->count >= 4) {
+        out->axis[2] = rcOutputStickToQ15(rc->us[3], RC_CHANNEL_CENTER_US,
+                                          RC_OUTPUT_STICK_HALF_US);
+    }
+    if (rc->count >= 3) {
+        out->axis[3] = rcOutputStickToQ15(rc->us[2], RC_CHANNEL_MIN_US,
+                                          (uint16_t)(RC_CHANNEL_MAX_US -
+                                                     RC_CHANNEL_MIN_US));
+    }
+
+    out->axesValid = true;
+    out->valid = rc->valid;
+}
+
 #if defined(TARGET_PWM_CHANNELS)
 
-#include "pwm/pwm_output.h"
+#include "platform.h"
+
+#if defined(TARGET_MANUAL_MIXER) && TARGET_MANUAL_MIXER
+#include "control/mixer.h"
+#define RC_OUTPUT_MIXER 1
+#else
+#define RC_OUTPUT_MIXER 0
+#endif
 
 static const uint8_t s_channelMap[TARGET_PWM_CHANNELS] = TARGET_PWM_CHANNEL_MAP;
+
+static bool s_initialized;
 static bool s_armed;
+static bool s_armPrevious;
 static bool s_rearmRequired;
 static bool s_failsafe;
+static bool s_requestLatched;
+static failsafeRequest_t s_request;
 
-static int pwmIndexForChannel(uint8_t channel)
+void rcOutputSetFailsafeRequest(const failsafeRequest_t *request)
+{
+    if (request == NULL) {
+        s_requestLatched = false;
+        return;
+    }
+    s_request = *request;
+    s_requestLatched = true;
+}
+
+static uint16_t rcOutputClampUs(uint16_t pulseUs)
+{
+    uint16_t minUs;
+    uint16_t maxUs;
+
+    pwmOutputGetRange(&minUs, &maxUs);
+    if (pulseUs < minUs) {
+        return minUs;
+    }
+    if (pulseUs > maxUs) {
+        return maxUs;
+    }
+    return pulseUs;
+}
+
+static int rcOutputIndexForChannel(uint8_t channel)
 {
     for (uint8_t i = 0; i < TARGET_PWM_CHANNELS; i++) {
         if (s_channelMap[i] == channel) {
@@ -24,73 +139,187 @@ static int pwmIndexForChannel(uint8_t channel)
     return -1;
 }
 
-static void setThrottleZero(void)
+static bool rcOutputChannelValid(const rcChannels_t *rc, uint8_t channel)
 {
-    int index = pwmIndexForChannel(TARGET_THROTTLE_CHANNEL);
-    if (index >= 0) {
-        pwmOutputSetChannelUs((uint8_t)index, TARGET_THROTTLE_ZERO_US);
+    uint16_t us;
+
+    if (channel < 1 || channel > rc->count) {
+        return false;
     }
+    us = rc->us[channel - 1];
+    return us >= RC_OUTPUT_MIN_VALID_US && us <= RC_OUTPUT_MAX_VALID_US;
 }
 
-static void enterFailsafe(void)
+static bool rcOutputLinkValid(const rcChannels_t *rc)
 {
-    pwmOutputSetAllUs(TARGET_PWM_FAILSAFE_US);
-    setThrottleZero();
+    failsafeRequest_t local;
+
+    if (rc == NULL || !rc->valid) {
+        return false;
+    }
+
+    local = failsafeEvaluate(rc, platformMillis(), true, 0u);
+    if (local.rcLost) {
+        return false;
+    }
+    if (s_requestLatched &&
+        (s_request.rcLost || s_request.navFault)) {
+        return false;
+    }
+    if (!rcOutputChannelValid(rc, TARGET_THROTTLE_CHANNEL)) {
+        return false;
+    }
+    for (uint8_t i = 0; i < TARGET_PWM_CHANNELS; i++) {
+        if (!rcOutputChannelValid(rc, s_channelMap[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void rcOutputWriteFailsafe(void)
+{
+    int throttleIndex;
+
+    for (uint8_t i = 0; i < TARGET_PWM_CHANNELS; i++) {
+        pwmOutputSetChannelUs(i, rcOutputClampUs(TARGET_PWM_FAILSAFE_US));
+    }
+
+    throttleIndex = rcOutputIndexForChannel(TARGET_THROTTLE_CHANNEL);
+    if (throttleIndex >= 0) {
+        pwmOutputSetChannelUs((uint8_t)throttleIndex,
+                              rcOutputClampUs(TARGET_THROTTLE_ZERO_US));
+    }
+
     s_armed = false;
-    s_rearmRequired = true;
+    s_armPrevious = false;
     s_failsafe = true;
+    s_rearmRequired = true;
 }
 
 bool rcOutputInit(void)
 {
+    s_initialized = false;
+    s_armed = false;
+    s_failsafe = false;
+    s_rearmRequired = false;
+    s_requestLatched = false;
+    s_armPrevious = false;
+    (void)rcModesInit();
+
+#if RC_OUTPUT_MIXER
+    mixerInit(NULL, TARGET_PWM_CHANNELS);
+#endif
+
     if (!pwmOutputInit()) {
         return false;
     }
-    enterFailsafe();
+
+    s_initialized = true;
+    rcOutputWriteFailsafe();
     return true;
 }
 
-void rcOutputProcess(const rcChannels_t *channels)
+void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
+                     outputMode_t mode)
 {
-    uint32_t now = platformMillis();
-    bool linkValid = channels != NULL &&
-                     channels->valid &&
-                     (uint32_t)(now - channels->lastUpdateMs) <= TARGET_RC_FAILSAFE_MS;
+    uint16_t pulses[TARGET_PWM_CHANNELS];
+    bool setpointValid;
 
-    if (!linkValid) {
+    if (!s_initialized) {
+        return;
+    }
+
+    if (mode != OUTPUT_MODE_MANUAL && (ctl == NULL || !ctl->valid)) {
+        mode = OUTPUT_MODE_MANUAL;
+        ctl = NULL;
+    }
+
+    if (mode == OUTPUT_MODE_MANUAL) {
+        setpointValid = ctl == NULL || ctl->valid;
+    } else {
+        setpointValid = ctl != NULL && ctl->valid;
+    }
+
+    if (!rcOutputLinkValid(rc) || !setpointValid) {
         if (!s_failsafe) {
-            enterFailsafe();
+            rcOutputWriteFailsafe();
         }
         return;
     }
 
+#if !RC_OUTPUT_MIXER
+    if (mode != OUTPUT_MODE_MANUAL || ctl != NULL) {
+        if (!s_failsafe) {
+            rcOutputWriteFailsafe();
+        }
+        return;
+    }
+#endif
+
     if (s_failsafe) {
         s_failsafe = false;
         s_armed = false;
+        s_armPrevious = false;
         s_rearmRequired = true;
     }
 
-    uint16_t armUs = channels->us[TARGET_ARM_CHANNEL - 1];
-    if (s_rearmRequired) {
-        if (armUs <= TARGET_ARM_THRESHOLD_US) {
+    rcModesUpdateActivated(rc);
+    if (IS_RC_MODE_ACTIVE(BOXKILLSWITCH)) {
+        s_armed = false;
+        s_rearmRequired = true;
+        s_armPrevious = false;
+    } else {
+        bool armActive = IS_RC_MODE_ACTIVE(BOXARM);
+
+        if (s_rearmRequired) {
+            if (!armActive) {
+                s_rearmRequired = false;
+            }
+            s_armed = false;
+        } else if (armActive && !s_armPrevious) {
+            s_armed = true;
+        } else if (!armActive && s_armPrevious) {
+            s_armed = false;
             s_rearmRequired = false;
         }
-        s_armed = false;
-    } else {
-        s_armed = armUs > TARGET_ARM_THRESHOLD_US;
+        s_armPrevious = armActive;
     }
 
-    int throttleIndex = pwmIndexForChannel(TARGET_THROTTLE_CHANNEL);
+#if RC_OUTPUT_MIXER
+    {
+        controlSetpoint_t manual;
+        controlSetpoint_t gated;
+        const controlSetpoint_t *mixCtl = ctl;
+
+        if (mode == OUTPUT_MODE_MANUAL && mixCtl == NULL) {
+            rcOutputBuildManualSetpoint(rc, &manual);
+            mixCtl = &manual;
+        }
+
+        if (s_armed) {
+            mixerApply(mixCtl, pulses, TARGET_PWM_CHANNELS);
+        } else {
+            gated = *mixCtl;
+            gated.axis[3] = 0;
+            mixerApply(&gated, pulses, TARGET_PWM_CHANNELS);
+        }
+    }
+#else
     for (uint8_t i = 0; i < TARGET_PWM_CHANNELS; i++) {
-        uint8_t channel = s_channelMap[i];
-        uint16_t pulseUs = RC_CHANNEL_CENTER_US;
-        if (channel >= 1 && channel <= channels->count) {
-            pulseUs = channels->us[channel - 1];
+        pulses[i] = rc->us[s_channelMap[i] - 1];
+    }
+#endif
+
+    if (!s_armed) {
+        int throttleIndex = rcOutputIndexForChannel(TARGET_THROTTLE_CHANNEL);
+        if (throttleIndex >= 0) {
+            pulses[throttleIndex] = TARGET_THROTTLE_ZERO_US;
         }
-        if ((int)i == throttleIndex && !s_armed) {
-            pulseUs = TARGET_THROTTLE_ZERO_US;
-        }
-        pwmOutputSetChannelUs(i, pulseUs);
+    }
+
+    for (uint8_t i = 0; i < TARGET_PWM_CHANNELS; i++) {
+        pwmOutputSetChannelUs(i, rcOutputClampUs(pulses[i]));
     }
 }
 
@@ -102,7 +331,17 @@ bool rcOutputIsArmed(void)
 #else
 
 bool rcOutputInit(void) { return true; }
-void rcOutputProcess(const rcChannels_t *channels) { (void)channels; }
+void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
+                     outputMode_t mode)
+{
+    (void)rc;
+    (void)ctl;
+    (void)mode;
+}
 bool rcOutputIsArmed(void) { return false; }
+void rcOutputSetFailsafeRequest(const failsafeRequest_t *request)
+{
+    (void)request;
+}
 
 #endif

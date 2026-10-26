@@ -1,0 +1,171 @@
+/*
+ * iBUS receiver provider tests.
+ *
+ * Frames are assembled byte-by-byte from the IA6B wire format (0x20 0x40,
+ * 14 little-endian channels, channels 15/16 in high nibbles, 16-bit
+ * checksum) so the test owns the encoding instead of reusing the decoder.
+ */
+
+#include "unity.h"
+
+#include "config/port_config.h"
+#include "fake_uart.h"
+#include "protocol/ibus/ibus_slave.h"
+#include "rx/rx.h"
+
+#include <stdint.h>
+#include <string.h>
+
+#define TEST_PORT 0
+#define IBUS_FRAME_LEN 32
+
+static uint16_t checksum(const uint8_t *data, int length)
+{
+    uint16_t value = 0xFFFFu;
+
+    for (int i = 0; i < length; i++) {
+        value = (uint16_t)(value - data[i]);
+    }
+    return value;
+}
+
+static int buildFrame(const uint16_t raw[16], uint8_t *out)
+{
+    memset(out, 0, IBUS_FRAME_LEN);
+    out[0] = IBUS_FRAME_LEN;
+    out[1] = 0x40;
+    for (int i = 0; i < 14; i++) {
+        out[2 + 2 * i] = (uint8_t)(raw[i] & 0xFFu);
+        out[3 + 2 * i] = (uint8_t)((raw[i] >> 8) & 0x0Fu);
+    }
+    out[3] |= (uint8_t)(((raw[14] >> 0) & 0x0Fu) << 4);
+    out[5] |= (uint8_t)(((raw[14] >> 4) & 0x0Fu) << 4);
+    out[7] |= (uint8_t)(((raw[14] >> 8) & 0x0Fu) << 4);
+    out[9] |= (uint8_t)(((raw[15] >> 0) & 0x0Fu) << 4);
+    out[11] |= (uint8_t)(((raw[15] >> 4) & 0x0Fu) << 4);
+    out[13] |= (uint8_t)(((raw[15] >> 8) & 0x0Fu) << 4);
+
+    uint16_t chk = checksum(out, IBUS_FRAME_LEN - 2);
+    out[IBUS_FRAME_LEN - 2] = (uint8_t)(chk & 0xFFu);
+    out[IBUS_FRAME_LEN - 1] = (uint8_t)(chk >> 8);
+    return IBUS_FRAME_LEN;
+}
+
+static void selectIbus(void)
+{
+    portConfig_t cfg;
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.serialRxProvider = PORT_PROVIDER_IBUS;
+    cfg.serialRxUart = TEST_PORT;
+    cfg.ports[TEST_PORT].function = PORT_FUNCTION_SERIAL_RX;
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+}
+
+void setUp(void)
+{
+    fakeUartReset();
+    TEST_ASSERT_TRUE(ibusSlaveInit());
+    fakeClockSetMs(0);
+    selectIbus();
+}
+
+void tearDown(void)
+{
+}
+
+void test_frame_yields_clamped_microseconds(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[IBUS_FRAME_LEN];
+
+    for (int i = 0; i < 16; i++) {
+        raw[i] = 1000u;
+    }
+    raw[0] = 900u;
+    raw[1] = 1100u;
+    raw[2] = 2000u;
+    raw[3] = 2500u;
+    raw[14] = 1057u;
+    raw[15] = 1100u;
+
+    fakeClockSetMs(500);
+    (void)buildFrame(raw, frame);
+    fakeUartQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
+    rxProcess();
+
+    const rcChannels_t *channels = rxGetChannels();
+
+    TEST_ASSERT_TRUE(channels->valid);
+    TEST_ASSERT_EQUAL_UINT8(16, channels->count);
+    TEST_ASSERT_EQUAL_UINT32(500, channels->lastUpdateMs);
+    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1100, channels->us[1]);
+    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[2]);
+    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[3]);
+    TEST_ASSERT_EQUAL_UINT16(1057, channels->us[14]);
+    TEST_ASSERT_EQUAL_UINT16(1100, channels->us[15]);
+    TEST_ASSERT_EQUAL_UINT16(1000, rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT16(2000, rxGetChannelValue(3u));
+}
+
+void test_fragmented_frame_is_reassembled(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[IBUS_FRAME_LEN];
+
+    for (int i = 0; i < 16; i++) {
+        raw[i] = 1234u;
+    }
+    (void)buildFrame(raw, frame);
+    for (int i = 0; i < IBUS_FRAME_LEN; i++) {
+        fakeUartQueueRx(TEST_PORT, &frame[i], 1);
+        rxProcess();
+    }
+
+    TEST_ASSERT_TRUE(rxGetRuntimeState()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1234, rxGetChannelValue(0u));
+}
+
+void test_checksum_error_keeps_previous_frame(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[IBUS_FRAME_LEN];
+    uint8_t broken[IBUS_FRAME_LEN];
+
+    for (int i = 0; i < 16; i++) {
+        raw[i] = 1400u;
+    }
+    fakeClockSetMs(100);
+    (void)buildFrame(raw, frame);
+    fakeUartQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
+    rxProcess();
+
+    (void)buildFrame(raw, broken);
+    broken[2] ^= 0x01u;
+    fakeClockSetMs(200);
+    fakeUartQueueRx(TEST_PORT, broken, IBUS_FRAME_LEN);
+    rxProcess();
+
+    TEST_ASSERT_TRUE(rxGetRuntimeState()->valid);
+    TEST_ASSERT_EQUAL_UINT32(100, rxGetRuntimeState()->lastUpdateMs);
+    TEST_ASSERT_EQUAL_UINT16(1400, rxGetChannelValue(0u));
+}
+
+void test_initial_state_is_invalid_with_sixteen_channels(void)
+{
+    TEST_ASSERT_FALSE(rxGetRuntimeState()->valid);
+    TEST_ASSERT_EQUAL_UINT8(16, rxGetRuntimeState()->channelCount);
+    TEST_ASSERT_EQUAL_UINT16(1000, rxGetChannelValue(0u));
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_frame_yields_clamped_microseconds);
+    RUN_TEST(test_fragmented_frame_is_reassembled);
+    RUN_TEST(test_checksum_error_keeps_previous_frame);
+    RUN_TEST(test_initial_state_is_invalid_with_sixteen_channels);
+    return UNITY_END();
+}

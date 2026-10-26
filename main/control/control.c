@@ -1,0 +1,434 @@
+/*
+ * O5 - control service.
+ *
+ * Mode dispatch:
+ *   MANUAL  rcOutputProcess(rc, NULL, MANUAL); O3 builds the RC axes.
+ *   STAB    stick -> desired angle -> angle P -> rate setpoint -> rate PID
+ *           -> controlSetpoint_t -> rcOutputProcess(STAB).
+ *   NAV     N5 setpoint -> desired angle/rate -> the same angle P and rate
+ *           PID path as STAB -> rcOutputProcess(NAV). A stale or invalid
+ *           N5 setpoint falls back to MANUAL.
+ *
+ * The rate PID is fed the Q15 gyro rates from the latest S4 IMU sample,
+ * converted to deg/s with the MPU6050 full scale. The outer angle loop still
+ * uses the M4 Euler snapshot. A sample older than 20 ms invalidates the loop.
+ * The PID output is the documented degree/degree-per-second command consumed
+ * by the mixer.
+ *
+ * Contract: docs/fc/components/o5-control-service.md sections 3, 4 and 5.
+ */
+#include "control.h"
+
+#include <stddef.h>
+#include <string.h>
+
+#include "config/param.h"
+#include "math/fixed.h"
+#include "pid.h"
+#include "platform.h"
+#include "rc/rc_output.h"
+#include "sensors/sensor_bus.h"
+
+#define CONTROL_DEFAULT_ANGLE_KP_Q16   ((q16_t)(4L << 16))
+#define CONTROL_DEFAULT_ROLL_LIMIT_Q16 ((q16_t)(45L << 16))
+#define CONTROL_DEFAULT_PITCH_LIMIT_Q16 ((q16_t)(30L << 16))
+#define CONTROL_DEFAULT_YAW_LIMIT_Q16  ((q16_t)(100L << 16))
+#define CONTROL_DEFAULT_RATE_LIMIT_Q16 ((q16_t)(200L << 16))
+
+#define CONTROL_DEFAULT_ROLL_P_Q16     ((q16_t)3277)
+#define CONTROL_DEFAULT_ROLL_I_Q16     ((q16_t)6554)
+#define CONTROL_DEFAULT_ROLL_D_Q16     ((q16_t)0)
+#define CONTROL_DEFAULT_ROLL_FF_Q16    ((q16_t)0)
+#define CONTROL_DEFAULT_PITCH_P_Q16    ((q16_t)3277)
+#define CONTROL_DEFAULT_PITCH_I_Q16    ((q16_t)6554)
+#define CONTROL_DEFAULT_PITCH_D_Q16    ((q16_t)0)
+#define CONTROL_DEFAULT_PITCH_FF_Q16   ((q16_t)0)
+#define CONTROL_DEFAULT_YAW_P_Q16      ((q16_t)19661)
+#define CONTROL_DEFAULT_YAW_I_Q16      ((q16_t)6554)
+#define CONTROL_DEFAULT_YAW_D_Q16      ((q16_t)0)
+#define CONTROL_DEFAULT_YAW_FF_Q16     ((q16_t)0)
+
+#define CONTROL_IMU_STALE_MS           20U
+
+static pidTerms_t s_rollTerms;
+static pidTerms_t s_pitchTerms;
+static pidTerms_t s_yawTerms;
+
+static pidState_t s_rollState;
+static pidState_t s_pitchState;
+static pidState_t s_yawState;
+
+static q16_t s_angleKp;
+static q16_t s_rollLimit;
+static q16_t s_pitchLimit;
+static q16_t s_yawRateLimit;
+static q16_t s_rollRateLimit;
+static q16_t s_pitchRateLimit;
+
+static outputMode_t s_mode;
+static bool s_initialized;
+static bool s_armedSeen;
+
+static controlSetpoint_t s_navSetpoint;
+static bool s_navSetpointValid;
+static uint32_t s_navSetpointAgeUs;
+
+static q16_t controlLoadQ16(const char *name, q16_t fallback)
+{
+    int32_t value;
+
+    if (paramGet(name, &value)) {
+        return (q16_t)value;
+    }
+    return fallback;
+}
+
+static q16_t controlLoadPositiveQ16(const char *name, q16_t fallback)
+{
+    q16_t value = controlLoadQ16(name, fallback);
+
+    return value > 0 ? value : fallback;
+}
+
+static void controlConfigurePid(pidState_t *state, pidTerms_t *terms,
+                                q16_t p, q16_t i, q16_t d, q16_t ff)
+{
+    terms->P = p;
+    terms->I = i;
+    terms->D = d;
+    terms->FF = ff;
+    pidStateReset(state);
+}
+
+static void controlResetState(void)
+{
+    pidStateReset(&s_rollState);
+    pidStateReset(&s_pitchState);
+    pidStateReset(&s_yawState);
+}
+
+static q16_t controlCdegToQ16(int32_t cdeg)
+{
+    return (q16_t)(((int64_t)cdeg * Q16_ONE) / 100);
+}
+
+static q16_t controlGyroToQ16(int16_t raw)
+{
+    return (q16_t)(((int64_t)raw * GYRO_FS_DPS * Q16_ONE) / Q15_ONE);
+}
+
+static bool controlImuFresh(const imuSample_t *imu, uint32_t nowMs)
+{
+    return (uint32_t)(nowMs - imu->timestampMs) <= CONTROL_IMU_STALE_MS;
+}
+
+static q16_t controlStickRatio(q15_t axis)
+{
+    q16_t ratio = q16MulQ15(Q16_ONE, axis);
+
+    return q16Clamp(ratio, -Q16_ONE, Q16_ONE);
+}
+
+static q16_t controlStickToAngle(q15_t axis, q16_t limit)
+{
+    return q16Clamp(q16Mul(controlStickRatio(axis), limit), -limit, limit);
+}
+
+static bool controlRcUsable(const rcChannels_t *rc)
+{
+    return rc != NULL && rc->valid && rc->count >= 4U;
+}
+
+bool controlInit(void)
+{
+    q16_t angleKp;
+
+    s_rollLimit = controlLoadPositiveQ16("angle_limit_roll",
+                                         CONTROL_DEFAULT_ROLL_LIMIT_Q16);
+    s_pitchLimit = controlLoadPositiveQ16("angle_limit_pitch",
+                                          CONTROL_DEFAULT_PITCH_LIMIT_Q16);
+    s_yawRateLimit = controlLoadPositiveQ16("yaw_rate_limit",
+                                            CONTROL_DEFAULT_YAW_LIMIT_Q16);
+    s_rollRateLimit = controlLoadPositiveQ16("rate_limit_roll",
+                                             CONTROL_DEFAULT_RATE_LIMIT_Q16);
+    s_pitchRateLimit = controlLoadPositiveQ16("rate_limit_pitch",
+                                              CONTROL_DEFAULT_RATE_LIMIT_Q16);
+
+    angleKp = controlLoadQ16("angle_kp", CONTROL_DEFAULT_ANGLE_KP_Q16);
+    s_angleKp = angleKp > 0 ? angleKp : CONTROL_DEFAULT_ANGLE_KP_Q16;
+
+    controlConfigurePid(&s_rollState, &s_rollTerms,
+                        controlLoadQ16("pid_roll_p", CONTROL_DEFAULT_ROLL_P_Q16),
+                        controlLoadQ16("pid_roll_i", CONTROL_DEFAULT_ROLL_I_Q16),
+                        controlLoadQ16("pid_roll_d", CONTROL_DEFAULT_ROLL_D_Q16),
+                        controlLoadQ16("pid_roll_ff", CONTROL_DEFAULT_ROLL_FF_Q16));
+    controlConfigurePid(&s_pitchState, &s_pitchTerms,
+                        controlLoadQ16("pid_pitch_p", CONTROL_DEFAULT_PITCH_P_Q16),
+                        controlLoadQ16("pid_pitch_i", CONTROL_DEFAULT_PITCH_I_Q16),
+                        controlLoadQ16("pid_pitch_d", CONTROL_DEFAULT_PITCH_D_Q16),
+                        controlLoadQ16("pid_pitch_ff", CONTROL_DEFAULT_PITCH_FF_Q16));
+    controlConfigurePid(&s_yawState, &s_yawTerms,
+                        controlLoadQ16("pid_yaw_p", CONTROL_DEFAULT_YAW_P_Q16),
+                        controlLoadQ16("pid_yaw_i", CONTROL_DEFAULT_YAW_I_Q16),
+                        controlLoadQ16("pid_yaw_d", CONTROL_DEFAULT_YAW_D_Q16),
+                        controlLoadQ16("pid_yaw_ff", CONTROL_DEFAULT_YAW_FF_Q16));
+
+    s_mode = OUTPUT_MODE_MANUAL;
+    s_initialized = true;
+    s_armedSeen = rcOutputIsArmed();
+    s_navSetpointValid = false;
+    s_navSetpointAgeUs = 0U;
+    controlResetState();
+    return true;
+}
+
+void controlSetNavSetpoint(const controlSetpoint_t *setpoint)
+{
+    if (setpoint == NULL) {
+        s_navSetpointValid = false;
+    } else {
+        s_navSetpoint = *setpoint;
+        s_navSetpointValid = setpoint->valid;
+    }
+    s_navSetpointAgeUs = 0U;
+}
+
+static uint32_t controlNavAgeAdd(uint32_t dtUs)
+{
+    if (UINT32_MAX - s_navSetpointAgeUs < dtUs) {
+        return UINT32_MAX;
+    }
+    return s_navSetpointAgeUs + dtUs;
+}
+
+static bool controlNavSetpointFresh(void)
+{
+    return s_navSetpointValid &&
+           s_navSetpointAgeUs <= (CONTROL_NAV_TIMEOUT_MS * 1000U);
+}
+
+void controlSetMode(outputMode_t mode)
+{
+    if (mode != OUTPUT_MODE_MANUAL && mode != OUTPUT_MODE_STAB &&
+        mode != OUTPUT_MODE_NAV) {
+        mode = OUTPUT_MODE_MANUAL;
+    }
+    if (s_mode != mode) {
+        s_mode = mode;
+        controlResetState();
+    }
+}
+
+outputMode_t controlGetMode(void)
+{
+    return s_mode;
+}
+
+static void controlClearSetpoint(controlSetpoint_t *ctl)
+{
+    ctl->axis[0] = 0;
+    ctl->axis[1] = 0;
+    ctl->axis[2] = 0;
+    ctl->axis[3] = 0;
+    ctl->rollDeg = 0;
+    ctl->pitchDeg = 0;
+    ctl->yawRateDps = 0;
+    ctl->axesValid = false;
+    ctl->valid = false;
+}
+
+static q15_t controlClampThrottle(q15_t axis)
+{
+    if (axis < 0) {
+        return 0;
+    }
+    return axis;
+}
+
+static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
+                                   uint32_t dtUs,
+                                   q16_t desiredRoll,
+                                   q16_t desiredPitch,
+                                   q16_t desiredYawRate,
+                                   controlSetpoint_t *ctl)
+{
+    imuSample_t imu;
+    q16_t rollRate;
+    q16_t pitchRate;
+    q16_t yawRate;
+    q16_t rollRateSp;
+    q16_t pitchRateSp;
+    q16_t rollOut;
+    q16_t pitchOut;
+    q16_t yawOut;
+
+    if (!sensorBusGetImu(&imu) || !controlImuFresh(&imu, platformMillis())) {
+        controlResetState();
+        return;
+    }
+
+    rollRate = controlGyroToQ16(imu.gx);
+    pitchRate = controlGyroToQ16(imu.gy);
+    yawRate = controlGyroToQ16(imu.gz);
+
+    rollRateSp = q16Clamp(
+        q16Mul(s_angleKp, desiredRoll - controlCdegToQ16(attitude->rollCentideg)),
+        -s_rollRateLimit, s_rollRateLimit);
+    pitchRateSp = q16Clamp(
+        q16Mul(s_angleKp, desiredPitch - controlCdegToQ16(attitude->pitchCentideg)),
+        -s_pitchRateLimit, s_pitchRateLimit);
+
+    rollOut = pidUpdate(&s_rollState, &s_rollTerms, rollRateSp - rollRate,
+                        rollRate, dtUs);
+    pitchOut = pidUpdate(&s_pitchState, &s_pitchTerms,
+                         pitchRateSp - pitchRate, pitchRate, dtUs);
+    yawOut = pidUpdate(&s_yawState, &s_yawTerms, desiredYawRate - yawRate,
+                       yawRate, dtUs);
+
+    ctl->rollDeg = q16Clamp(rollOut, -s_rollLimit, s_rollLimit);
+    ctl->pitchDeg = q16Clamp(pitchOut, -s_pitchLimit, s_pitchLimit);
+    ctl->yawRateDps = q16Clamp(yawOut, -s_yawRateLimit, s_yawRateLimit);
+    ctl->valid = true;
+}
+
+static void controlBuildStabSetpoint(const rcChannels_t *rc,
+                                     const attitudeSnapshot_t *attitude,
+                                     uint32_t dtUs,
+                                     controlSetpoint_t *ctl)
+{
+    controlSetpoint_t manual;
+    q16_t desiredRoll;
+    q16_t desiredPitch;
+    q16_t desiredYawRate;
+
+    controlClearSetpoint(ctl);
+
+    rcOutputBuildManualSetpoint(rc, &manual);
+    ctl->axis[3] = manual.axis[3];
+
+    if (attitude == NULL || !attitude->valid) {
+        controlResetState();
+        return;
+    }
+
+    desiredRoll = controlStickToAngle(manual.axis[0], s_rollLimit);
+    desiredPitch = controlStickToAngle(manual.axis[1], s_pitchLimit);
+    desiredYawRate = controlStickToAngle(manual.axis[2], s_yawRateLimit);
+
+    controlRunAttitudeLoop(attitude, dtUs, desiredRoll, desiredPitch,
+                           desiredYawRate, ctl);
+}
+
+static void controlBuildNavSetpoint(const attitudeSnapshot_t *attitude,
+                                    uint32_t dtUs,
+                                    controlSetpoint_t *ctl)
+{
+    q16_t desiredRoll;
+    q16_t desiredPitch;
+    q16_t desiredYawRate;
+
+    controlClearSetpoint(ctl);
+
+    if (attitude == NULL || !attitude->valid) {
+        controlResetState();
+        return;
+    }
+
+    ctl->axis[3] = controlClampThrottle(s_navSetpoint.axis[3]);
+    desiredRoll = q16Clamp(s_navSetpoint.rollDeg, -s_rollLimit, s_rollLimit);
+    desiredPitch = q16Clamp(s_navSetpoint.pitchDeg, -s_pitchLimit, s_pitchLimit);
+    desiredYawRate = q16Clamp(s_navSetpoint.yawRateDps, -s_yawRateLimit,
+                              s_yawRateLimit);
+
+    controlRunAttitudeLoop(attitude, dtUs, desiredRoll, desiredPitch,
+                           desiredYawRate, ctl);
+}
+
+void controlProcess(const rcChannels_t *rc,
+                    const attitudeSnapshot_t *attitude,
+                    const failsafeVerdict_t *failsafe,
+                    uint32_t dtUs)
+{
+    controlSetpoint_t ctl;
+    bool armedBefore;
+    bool failsafeActive;
+    bool rcUsable;
+    bool navFresh;
+
+    if (!s_initialized) {
+        return;
+    }
+
+    s_navSetpointAgeUs = controlNavAgeAdd(dtUs);
+    navFresh = controlNavSetpointFresh();
+
+    if (failsafe != NULL) {
+        rcOutputSetFailsafeRequest(&failsafe->request);
+    } else {
+        rcOutputSetFailsafeRequest(NULL);
+    }
+    failsafeActive = failsafe != NULL &&
+                     failsafeRequestActive(&failsafe->request);
+
+    armedBefore = rcOutputIsArmed();
+    if (armedBefore != s_armedSeen) {
+        controlResetState();
+        s_armedSeen = armedBefore;
+    }
+    if (s_mode != OUTPUT_MODE_STAB && s_mode != OUTPUT_MODE_NAV) {
+        controlResetState();
+    }
+
+    rcUsable = controlRcUsable(rc);
+
+    if (failsafeActive) {
+        controlResetState();
+        rcOutputProcess(rc, NULL, s_mode);
+    } else if (s_mode == OUTPUT_MODE_MANUAL) {
+        rcOutputProcess(rc, NULL, OUTPUT_MODE_MANUAL);
+    } else if (!rcUsable) {
+        failsafeRequest_t request = { true, false, false };
+
+        s_mode = OUTPUT_MODE_MANUAL;
+        controlResetState();
+        rcOutputSetFailsafeRequest(&request);
+        rcOutputProcess(rc, NULL, OUTPUT_MODE_MANUAL);
+    } else if (s_mode == OUTPUT_MODE_STAB) {
+        controlBuildStabSetpoint(rc, attitude, dtUs, &ctl);
+        rcOutputProcess(rc, &ctl, OUTPUT_MODE_STAB);
+    } else if (s_mode == OUTPUT_MODE_NAV) {
+        if (!navFresh) {
+            s_mode = OUTPUT_MODE_MANUAL;
+            controlResetState();
+            rcOutputProcess(rc, NULL, OUTPUT_MODE_MANUAL);
+        } else {
+            controlBuildNavSetpoint(attitude, dtUs, &ctl);
+            rcOutputProcess(rc, &ctl, OUTPUT_MODE_NAV);
+        }
+    } else {
+        s_mode = OUTPUT_MODE_MANUAL;
+        controlResetState();
+        rcOutputProcess(rc, NULL, OUTPUT_MODE_MANUAL);
+    }
+
+    {
+        bool armedAfter = rcOutputIsArmed();
+
+        if (armedAfter != armedBefore) {
+            controlResetState();
+        }
+        s_armedSeen = armedAfter;
+    }
+}
+
+bool controlGetPidBank(pidBank_t *out)
+{
+    if (out == NULL || !s_initialized) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    out->pid[PID_ROLL] = s_rollTerms;
+    out->pid[PID_PITCH] = s_pitchTerms;
+    out->pid[PID_YAW] = s_yawTerms;
+    return true;
+}

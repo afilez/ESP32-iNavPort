@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 # Use CMAKE_SOURCE_DIR to locate platform-specific sources at project root level
-if(CONFIG_TARGET_ESP32C6 OR CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS OR CONFIG_TARGET_ESP32C6_LP_MSP_CRSF2_PWM OR CONFIG_TARGET_ESP32C6_LP_MSP_CRSF_IBUS_PWM OR CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM)
+if(CONFIG_TARGET_ESP32C6 OR CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS OR CONFIG_TARGET_ESP32C6_LP_MSP_CRSF2_PWM OR CONFIG_TARGET_ESP32C6_LP_MSP_CRSF_IBUS_PWM OR CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM OR CONFIG_TARGET_FC_GY87)
     file(GLOB_RECURSE PLATFORM_SOURCES "${CMAKE_SOURCE_DIR}/esp32c6/*.c")
     list(FILTER PLATFORM_SOURCES EXCLUDE REGEX "/lp_core/")
     set(PLATFORM_INCLUDE_DIRS "${CMAKE_SOURCE_DIR}/esp32c6")
@@ -19,7 +19,8 @@ if((CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS OR CONFIG_TARGET_ESP32C6_LP_MSP_CRSF2_PW
 endif()
 
 # The generic ESP32C6 target binds no LP UART (TARGET_LP_UART 0), so it must
-# not compile the LP MSP driver even when ULP is enabled globally.
+# not compile the LP MSP driver even when ULP is enabled globally. FC_GY87 does
+# bind the LP UART, so it needs the driver as soon as it initialises UART.
 if(NOT (CONFIG_ULP_COPROC_ENABLED AND CONFIG_ULP_COPROC_TYPE_LP_CORE)
    OR CONFIG_TARGET_ESP32C6)
     list(FILTER PLATFORM_SOURCES EXCLUDE REGEX "/lp_uart_msp\\.c$")
@@ -28,10 +29,47 @@ endif()
 idf_component_register(
     SRCS
         "main.c"
+        "fc_main.c"
         "uart/uart_manager.c"
+        "math/fixed.c"
+        "math/attitude_math.c"
+        "attitude/quat.c"
+        "attitude/mahony.c"
+        "attitude/attitude.c"
+        "control/pid.c"
+        "control/mixer.c"
+        "control/control.c"
+        "sched/scheduler.c"
+        "fc_log.c"
+        "fc/rc_modes.c"
+        "config/param.c"
+        "config/param_defaults.c"
+        "config/port_config.c"
+        "config/storage.c"
+        "sensors/mpu6050.c"
+        "sensors/bmp180.c"
+        "sensors/qmc5883l.c"
+        "sensors/hmc5883l.c"
+        "sensors/mag.c"
+        "sensors/mag_cal.c"
+        "sensors/calibration.c"
+        "sensors/sensor_bus.c"
+        "nav/gnss_uart.c"
+        "nav/nmea.c"
+        "nav/position.c"
+        "nav/waypoint.c"
+        "nav/nav.c"
+        "nav/alt_hold.c"
+        "nav/ubx_cfg.c"
+        "../third_party/libfixmath/fix16.c"
+        "../third_party/libfixmath/fix16_sqrt.c"
         "bridge/msp_to_crsf.c"
         "bridge/crsf_bridge.c"
+        "telemetry/crsf_telem.c"
+        "bridge/fc_bridge.c"
+        "cli/console.c"
         "protocol/msp/msp_protocol.c"
+        "protocol/msp/msp_fc.c"
         "protocol/msp/msp_sensor.c"
         "protocol/crsf/crsf_protocol.c"
         "protocol/ibus/ibus_protocol.c"
@@ -40,11 +78,16 @@ idf_component_register(
         "protocol/ibus/ibus_esc.c"
         "bridge/ibus_telemetry.c"
         "pwm/pwm_output.c"
-        "rc/rc_source.c"
         "rc/rc_output.c"
+        "rc/failsafe.c"
+        "rx/rx.c"
+        "rx/rx_crsf.c"
+        "rx/rx_ibus.c"
+        "rx/rx_sbus.c"
+        "led/status_led.c"
         ${PLATFORM_SOURCES}
-    INCLUDE_DIRS "." "../hw" "${PLATFORM_INCLUDE_DIRS}"
-    REQUIRES driver ulp esp_driver_ledc esp_driver_mcpwm esp_timer
+    INCLUDE_DIRS "." "math" "../hw" "${PLATFORM_INCLUDE_DIRS}"
+    REQUIRES driver ulp esp_driver_ledc esp_driver_mcpwm esp_timer esp_driver_i2c esp_driver_usb_serial_jtag esp_driver_rmt nvs_flash
 )
 
 if(CONFIG_ULP_COPROC_ENABLED AND CONFIG_ULP_COPROC_TYPE_LP_CORE)
@@ -55,3 +98,10 @@ if(CONFIG_ULP_COPROC_ENABLED AND CONFIG_ULP_COPROC_TYPE_LP_CORE)
 endif()
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Werror=all -Wno-error=unused-function -Wno-error=unused-const-variable)
+
+target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_SOURCE_DIR}/third_party/libfixmath")
+set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/third_party/libfixmath/fix16.c"
+    "${CMAKE_SOURCE_DIR}/third_party/libfixmath/fix16_sqrt.c"
+    PROPERTIES COMPILE_DEFINITIONS "FIXMATH_NO_CACHE"
+               COMPILE_OPTIONS "-Wno-error")

@@ -4,6 +4,7 @@ Frame layout: address, length, type, payload, CRC.
 Length counts type + payload + CRC; CRC8/DVB-S2 covers type + payload.
 """
 
+import struct
 from dataclasses import dataclass
 from typing import Iterable, List
 
@@ -16,6 +17,8 @@ CHANNEL_MAX = 1811
 CHANNEL_CENTER = 992
 
 TYPE_AIRSPEED = 0x0A
+TYPE_GPS = 0x02
+TYPE_ATTITUDE = 0x1E
 TYPE_RPM = 0x0C
 TYPE_TEMPERATURE = 0x0D
 TYPE_LINK_STATISTICS = 0x14
@@ -90,6 +93,29 @@ def decode_airspeed(payload: bytes) -> float:
 def build_airspeed(kmh: float) -> bytes:
     value = max(0, min(0xFFFF, int(round(kmh * 10))))
     return build_frame(ADDRESS_FLIGHT_CONTROLLER, TYPE_AIRSPEED, value.to_bytes(2, "big"))
+
+
+def decode_attitude(payload: bytes) -> tuple[float, float, float]:
+    if len(payload) < 6:
+        raise ValueError("attitude payload must be 6 bytes")
+    pitch, roll, yaw = struct.unpack(">hhh", payload[:6])
+    return (roll / 10000.0, pitch / 10000.0, yaw / 10000.0)
+
+
+def decode_position(payload: bytes) -> dict:
+    if len(payload) < 15:
+        raise ValueError("position payload must be 15 bytes")
+    lat_e7, lon_e7, speed, course, altitude, satellites = struct.unpack(
+        ">iiHHHB", payload[:15]
+    )
+    return {
+        "lat": lat_e7 / 1e7,
+        "lon": lon_e7 / 1e7,
+        "altitude_m": altitude - 1000,
+        "speed_kmh": speed / 10.0,
+        "course_deg": course / 100.0,
+        "satellites": satellites,
+    }
 
 
 @dataclass

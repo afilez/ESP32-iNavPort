@@ -21,8 +21,6 @@
 #include "target_config.h"
 #endif
 
-#if defined(TEST_MODE) || (defined(TARGET_RC_SOURCE_IBUS) && TARGET_RC_SOURCE_IBUS)
-
 #include "ibus_protocol.h"
 #include "platform.h"
 #include "uart/uart_manager.h"
@@ -30,7 +28,6 @@
 #include <stddef.h>
 #include <string.h>
 
-#if defined(TEST_MODE)
 #ifndef TARGET_IBUS_SLAVE_PORT
 #define TARGET_IBUS_SLAVE_PORT 0
 #endif
@@ -39,7 +36,6 @@
 #endif
 #ifndef TARGET_IBUS_SLAVE_AIRSPEED_ADDR
 #define TARGET_IBUS_SLAVE_AIRSPEED_ADDR 2
-#endif
 #endif
 
 #define IBUS_SLAVE_SERVO_LEN      32
@@ -70,6 +66,7 @@ static uint8_t s_echoIndex;
 volatile uint32_t ibusSlaveByteCount;
 volatile uint32_t ibusSlaveServoCount;
 volatile uint32_t ibusSlaveRequestCount;
+volatile uint8_t ibusSlaveLastLen;
 
 static uint16_t ibusChecksum(const uint8_t *buf, uint8_t len)
 {
@@ -204,6 +201,8 @@ static void parserByte(uint8_t byte)
 
         uint8_t frameLen = s_rxBuf[0];
 
+        ibusSlaveLastLen = frameLen;
+
         if (frameLen == IBUS_SLAVE_SERVO_LEN) {
             if (s_rxLen >= 2 && s_rxBuf[1] != IBUS_SLAVE_SERVO_HEADER) {
                 consumeFrame(1);
@@ -279,6 +278,7 @@ bool ibusSlaveInit(void)
     ibusSlaveByteCount = 0;
     ibusSlaveServoCount = 0;
     ibusSlaveRequestCount = 0;
+    ibusSlaveLastLen = 0;
     return true;
 }
 
@@ -309,12 +309,3 @@ void ibusSlaveSetMeasurements(uint16_t voltage01V, bool voltageValid,
     s_airspeedKmh = airspeedKmh;
     s_airspeedValid = airspeedValid;
 }
-
-#else
-
-bool ibusSlaveInit(void) { return true; }
-void ibusSlaveProcess(void) {}
-const ibusSlaveChannels_t *ibusSlaveGetChannels(void) { static ibusSlaveChannels_t s; return &s; }
-void ibusSlaveSetMeasurements(uint16_t v, bool vv, uint16_t a, bool av) { (void)v; (void)vv; (void)a; (void)av; }
-
-#endif

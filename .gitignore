@@ -35,4 +35,19 @@ __pycache__/
 
 # Local caches and in-tree CMake artifacts
 .cache/
+test/build/
 stm32f401/cmake_install.cmake
+
+# FC target build artifacts
+build_fc/
+build_ibus2/
+sdkconfig.fc_gy87
+sdkconfig.ibus2
+
+# Parallel task copies (tools/work.sh)
+.work/
+.work-smoke/
+
+# Local agent/tooling state
+.sisyphus/
+.hermes-engine

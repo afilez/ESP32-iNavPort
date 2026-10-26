@@ -1,0 +1,393 @@
+/*
+ * N3 position estimator host tests.
+ *
+ * Contract: docs/fc/components/n3-position.md section 7.
+ * The double reference is test-only; production code is integer-only.
+ */
+
+#include "unity.h"
+
+#include "nav/nmea.h"
+#include "nav/position.h"
+#include "float_ref.h"
+
+#include <math.h>
+#include <string.h>
+
+static uint32_t s_nowMs;
+
+uint32_t platformMillis(void)
+{
+    return s_nowMs;
+}
+
+static void makeFix(gnssFix_t *fix, int32_t latE7, int32_t lonE7,
+                    int32_t altMm, uint32_t timestampMs, bool valid)
+{
+    memset(fix, 0, sizeof(*fix));
+    fix->latE7 = latE7;
+    fix->lonE7 = lonE7;
+    fix->altMm = altMm;
+    fix->fixType = valid ? 3U : 0U;
+    fix->timestampMs = timestampMs;
+    fix->valid = valid;
+}
+
+static double referenceNorthCm(int32_t latE7, int32_t originLatE7)
+{
+    return floatRefNorthM((double)latE7, (double)originLatE7) * 100.0;
+}
+
+static double referenceEastCm(int32_t lonE7, int32_t originLonE7,
+                              int32_t originLatE7)
+{
+    return floatRefEastM((double)lonE7, (double)originLonE7,
+                         (double)originLatE7) * 100.0;
+}
+
+void setUp(void)
+{
+    s_nowMs = 0U;
+    positionInit(NULL);
+}
+
+void tearDown(void)
+{
+}
+
+static void test_known_coordinates_centimetres(void)
+{
+    const int32_t originLat = 480000000;
+    const int32_t originLon = 110000000;
+    gnssFix_t origin;
+    gnssFix_t fix;
+    const position_t *pos;
+
+    makeFix(&origin, originLat, originLon, 500000, 1000U, true);
+    makeFix(&fix, originLat + 100000, originLon + 100000, 500000, 1000U,
+            true);
+    s_nowMs = 1000U;
+    positionInit(&origin);
+    positionUpdate(&fix);
+
+    pos = positionGet();
+    TEST_ASSERT_TRUE(pos->valid);
+    TEST_ASSERT_TRUE(pos->originSet);
+    TEST_ASSERT_INT_WITHIN(
+        100, (int)lround(referenceNorthCm(fix.latE7, originLat)),
+        pos->northCm);
+    TEST_ASSERT_INT_WITHIN(
+        100, (int)lround(referenceEastCm(fix.lonE7, originLon, originLat)),
+        pos->eastCm);
+}
+
+static void test_home_captured_once_and_origin_stays(void)
+{
+    gnssFix_t first;
+    gnssFix_t second;
+    gnssFix_t third;
+    const position_t *pos;
+    int32_t firstNorth;
+
+    makeFix(&first, 100000000, 200000000, 0, 1000U, true);
+    makeFix(&second, 100001000, 200001000, 0, 1100U, true);
+    makeFix(&third, 100002000, 200002000, 0, 1200U, true);
+
+    s_nowMs = 1000U;
+    positionUpdate(&first);
+    pos = positionGet();
+    TEST_ASSERT_TRUE(pos->originSet);
+    TEST_ASSERT_EQUAL_INT32(0, pos->northCm);
+    TEST_ASSERT_EQUAL_INT32(0, pos->eastCm);
+
+    s_nowMs = 1100U;
+    positionUpdate(&second);
+    firstNorth = pos->northCm;
+    TEST_ASSERT_TRUE(firstNorth > 0);
+    TEST_ASSERT_TRUE(pos->eastCm > 0);
+
+    s_nowMs = 1200U;
+    positionUpdate(&third);
+    TEST_ASSERT_TRUE(pos->northCm > firstNorth);
+    TEST_ASSERT_INT_WITHIN(
+        100, (int)lround(referenceNorthCm(third.latE7, first.latE7)),
+        pos->northCm);
+}
+
+static void test_distance_quadrants_and_signs(void)
+{
+    const int32_t signs[4][2] = {
+        {1, 1},
+        {1, -1},
+        {-1, 1},
+        {-1, -1},
+    };
+    unsigned int i;
+
+    for (i = 0; i < 4U; i++) {
+        gnssFix_t origin;
+        gnssFix_t fix;
+        const position_t *pos;
+
+        positionInit(NULL);
+        makeFix(&origin, 0, 0, 0, 1000U, true);
+        makeFix(&fix, signs[i][0] * 500, signs[i][1] * 500, 0, 1100U, true);
+        s_nowMs = 1100U;
+        positionUpdate(&origin);
+        positionUpdate(&fix);
+
+        pos = positionGet();
+        TEST_ASSERT_TRUE(pos->northCm > 0 ? signs[i][0] > 0
+                                          : signs[i][0] < 0);
+        TEST_ASSERT_TRUE(pos->eastCm > 0 ? signs[i][1] > 0
+                                         : signs[i][1] < 0);
+    }
+}
+
+static void test_one_km_track_reconstruction(void)
+{
+    gnssFix_t fix;
+    const position_t *pos;
+    int32_t stepE7 = 3200;
+    int32_t finalLatE7 = 0;
+    int32_t finalLonE7 = 0;
+    int i;
+
+    makeFix(&fix, 0, 0, 0, 1000U, true);
+    s_nowMs = 1000U;
+    positionUpdate(&fix);
+
+    for (i = 1; i <= 20; i++) {
+        finalLatE7 = stepE7 * i;
+        finalLonE7 = stepE7 * i;
+        makeFix(&fix, finalLatE7, finalLonE7, 0, 1000U + (uint32_t)i * 1000U,
+                true);
+        s_nowMs = fix.timestampMs;
+        positionUpdate(&fix);
+    }
+
+    pos = positionGet();
+    TEST_ASSERT_INT_WITHIN(
+        200, (int)lround(referenceNorthCm(finalLatE7, 0)), pos->northCm);
+    TEST_ASSERT_INT_WITHIN(
+        200, (int)lround(referenceEastCm(finalLonE7, 0, 0)), pos->eastCm);
+}
+
+static void test_distance_squared_reference(void)
+{
+    position_t a = {0};
+    position_t b = {0};
+
+    b.northCm = 100;
+    TEST_ASSERT_EQUAL_INT64(10000LL, positionDistanceSqCm(&a, &b));
+
+    b.northCm = 100000;
+    TEST_ASSERT_EQUAL_INT64(10000000000LL, positionDistanceSqCm(&a, &b));
+
+    b.northCm = 10000000;
+    TEST_ASSERT_EQUAL_INT64(100000000000000LL, positionDistanceSqCm(&a, &b));
+
+    a.northCm = 300;
+    a.eastCm = 400;
+    b.northCm = 0;
+    b.eastCm = 0;
+    TEST_ASSERT_EQUAL_INT64(250000LL, positionDistanceSqCm(&a, &b));
+}
+
+static void test_altitude_delta_and_vertical_speed(void)
+{
+    gnssFix_t origin;
+    gnssFix_t climb;
+    const position_t *pos;
+
+    makeFix(&origin, 0, 0, 100000, 1000U, true);
+    makeFix(&climb, 0, 0, 110000, 2000U, true);
+
+    s_nowMs = 1000U;
+    positionUpdate(&origin);
+    s_nowMs = 2000U;
+    positionUpdate(&climb);
+
+    pos = positionGet();
+    TEST_ASSERT_EQUAL_INT32(10000, pos->altMm);
+    TEST_ASSERT_EQUAL_INT32(-10 * 65536, pos->vDown);
+}
+
+static void test_velocity_from_position_delta(void)
+{
+    gnssFix_t origin;
+    gnssFix_t move;
+    const position_t *pos;
+    int expectedNorth;
+
+    makeFix(&origin, 0, 0, 0, 1000U, true);
+    makeFix(&move, 4500, 0, 0, 2000U, true);
+
+    s_nowMs = 1000U;
+    positionUpdate(&origin);
+    s_nowMs = 2000U;
+    positionUpdate(&move);
+
+    pos = positionGet();
+    expectedNorth = (int)lround((double)pos->northCm * 65536.0 / 100.0);
+    TEST_ASSERT_INT_WITHIN(100, expectedNorth, pos->vNorth);
+    TEST_ASSERT_INT_WITHIN(10, 0, pos->vEast);
+}
+
+static void test_gnss_fallback_velocity_and_heading(void)
+{
+    gnssFix_t origin;
+    gnssFix_t move;
+    const position_t *pos;
+
+    makeFix(&origin, 0, 0, 0, 1000U, true);
+    makeFix(&move, 100, 0, 0, 1000U, true);
+    move.speedCms = 1000;
+    move.courseCdeg = 9000;
+
+    s_nowMs = 1000U;
+    positionUpdate(&origin);
+    positionUpdate(&move);
+
+    pos = positionGet();
+    TEST_ASSERT_INT_WITHIN(1000, 0, pos->vNorth);
+    TEST_ASSERT_INT_WITHIN(1000, 655360, pos->vEast);
+    TEST_ASSERT_EQUAL_INT32(1000, pos->groundSpeedCms);
+    TEST_ASSERT_EQUAL_INT32(9000, pos->headingCdeg);
+}
+
+static void test_stale_fix_keeps_position(void)
+{
+    gnssFix_t origin;
+    gnssFix_t stale;
+    const position_t *pos;
+    int32_t north;
+    int32_t east;
+
+    makeFix(&origin, 0, 0, 0, 1000U, true);
+    makeFix(&stale, 1000, 1000, 0, 1000U, true);
+
+    s_nowMs = 1000U;
+    positionUpdate(&origin);
+    pos = positionGet();
+    north = pos->northCm;
+    east = pos->eastCm;
+
+    s_nowMs = 3001U;
+    positionUpdate(&stale);
+    TEST_ASSERT_FALSE(pos->valid);
+    TEST_ASSERT_EQUAL_INT32(north, pos->northCm);
+    TEST_ASSERT_EQUAL_INT32(east, pos->eastCm);
+    TEST_ASSERT_EQUAL_UINT32(2001U, pos->fixAgeMs);
+}
+
+static void test_no_fix_keeps_position(void)
+{
+    gnssFix_t origin;
+    gnssFix_t invalid;
+    const position_t *pos;
+    int32_t north;
+    int32_t east;
+
+    makeFix(&origin, 0, 0, 0, 1000U, true);
+    makeFix(&invalid, 500, 500, 0, 1100U, false);
+
+    s_nowMs = 1000U;
+    positionUpdate(&origin);
+    pos = positionGet();
+    north = pos->northCm;
+    east = pos->eastCm;
+
+    s_nowMs = 1100U;
+    positionUpdate(&invalid);
+    TEST_ASSERT_FALSE(pos->valid);
+    TEST_ASSERT_EQUAL_INT32(north, pos->northCm);
+    TEST_ASSERT_EQUAL_INT32(east, pos->eastCm);
+}
+
+static void test_glitch_rejected(void)
+{
+    gnssFix_t origin;
+    gnssFix_t jump;
+    const position_t *pos;
+
+    makeFix(&origin, 0, 0, 0, 1000U, true);
+    makeFix(&jump, 9000, 0, 0, 1100U, true);
+
+    s_nowMs = 1000U;
+    positionUpdate(&origin);
+    s_nowMs = 1100U;
+    positionUpdate(&jump);
+
+    pos = positionGet();
+    TEST_ASSERT_EQUAL_UINT32(1U, pos->glitchCount);
+    TEST_ASSERT_EQUAL_INT32(0, pos->northCm);
+    TEST_ASSERT_EQUAL_INT32(0, pos->eastCm);
+}
+
+static void test_out_of_range_fix_rejected(void)
+{
+    gnssFix_t origin;
+    gnssFix_t bad;
+    const position_t *pos;
+
+    makeFix(&origin, 0, 0, 0, 1000U, true);
+    makeFix(&bad, 900000001, 0, 0, 1100U, true);
+
+    s_nowMs = 1000U;
+    positionUpdate(&origin);
+    s_nowMs = 1100U;
+    positionUpdate(&bad);
+
+    pos = positionGet();
+    TEST_ASSERT_FALSE(pos->valid);
+    TEST_ASSERT_EQUAL_INT32(0, pos->northCm);
+    TEST_ASSERT_EQUAL_INT32(0, pos->eastCm);
+}
+
+static void test_extreme_coordinates_no_overflow(void)
+{
+    gnssFix_t origin;
+    gnssFix_t opposite;
+    const position_t *pos;
+    position_t a = {0};
+    position_t b = {0};
+
+    makeFix(&origin, 0, -1800000000, 0, 1000U, true);
+    makeFix(&opposite, 0, 1800000000, 0, 1000U, true);
+
+    s_nowMs = 1000U;
+    positionInit(&origin);
+    positionUpdate(&opposite);
+
+    pos = positionGet();
+    TEST_ASSERT_TRUE(pos->valid);
+    TEST_ASSERT_EQUAL_INT32(0, pos->northCm);
+    TEST_ASSERT_EQUAL_INT32(INT32_MAX, pos->eastCm);
+    TEST_ASSERT_EQUAL_UINT32(0U, pos->glitchCount);
+
+    a.northCm = INT32_MAX;
+    a.eastCm = INT32_MAX;
+    b.northCm = INT32_MIN;
+    b.eastCm = INT32_MIN;
+    TEST_ASSERT_EQUAL_INT64(INT64_MAX, positionDistanceSqCm(&a, &b));
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_known_coordinates_centimetres);
+    RUN_TEST(test_home_captured_once_and_origin_stays);
+    RUN_TEST(test_distance_quadrants_and_signs);
+    RUN_TEST(test_one_km_track_reconstruction);
+    RUN_TEST(test_distance_squared_reference);
+    RUN_TEST(test_altitude_delta_and_vertical_speed);
+    RUN_TEST(test_velocity_from_position_delta);
+    RUN_TEST(test_gnss_fallback_velocity_and_heading);
+    RUN_TEST(test_stale_fix_keeps_position);
+    RUN_TEST(test_no_fix_keeps_position);
+    RUN_TEST(test_glitch_rejected);
+    RUN_TEST(test_out_of_range_fix_rejected);
+    RUN_TEST(test_extreme_coordinates_no_overflow);
+    return UNITY_END();
+}

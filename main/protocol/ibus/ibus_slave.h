@@ -13,6 +13,17 @@
 
 #define IBUS_SLAVE_CHANNEL_COUNT 16
 
+/*
+ * Diagnostic counters.  They belong to the slave implementation and are reset
+ * by ibusSlaveInit().  ibusSlaveLastLen is the length byte of the frame
+ * currently at the head of the parser buffer: 32 or 4 for a complete frame,
+ * any other value means the parser is discarding garbage.
+ */
+extern volatile uint32_t ibusSlaveByteCount;
+extern volatile uint32_t ibusSlaveServoCount;
+extern volatile uint32_t ibusSlaveRequestCount;
+extern volatile uint8_t ibusSlaveLastLen;
+
 typedef struct {
     uint16_t raw[IBUS_SLAVE_CHANNEL_COUNT];
     uint8_t count;

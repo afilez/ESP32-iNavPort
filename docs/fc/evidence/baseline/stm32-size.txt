@@ -1,0 +1,2 @@
+   text	   data	    bss	    dec	    hex	filename
+  11476	   2140	    648	  14264	   37b8	stm32f401/build/sensor_converter.elf

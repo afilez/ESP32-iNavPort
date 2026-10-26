@@ -1,0 +1,107 @@
+/*
+ * T3 - host stubs for the hardware entry points of the production FC loop.
+ *
+ * Only plumbing is replaced: console, UART transport and the protocol bridge.
+ * Sensor drivers, attitude, control, navigation, failsafe and PWM all run as
+ * production code.
+ */
+#include "sil_internal.h"
+
+#include <stddef.h>
+#include <string.h>
+
+#include "bridge/fc_bridge.h"
+#include "cli/console.h"
+#include "hal_console.h"
+#include "rc/rc_channels.h"
+#include "telemetry/crsf_telem.h"
+#include "uart/uart_manager.h"
+
+static rcChannels_t s_rc;
+
+bool halConsoleInit(void)
+{
+    return true;
+}
+
+bool consoleInit(void)
+{
+    return true;
+}
+
+void consoleProcess(void)
+{
+}
+
+void fcLogWrite(const char *text)
+{
+    (void)text;
+}
+
+bool fcBridgeInit(void)
+{
+    memset(&s_rc, 0, sizeof(s_rc));
+    return true;
+}
+
+void fcBridgeProcess(void)
+{
+}
+
+const rcChannels_t *fcBridgeGetChannels(void)
+{
+    const silRcRow_t *row = silCurrentRcRow();
+
+    if (row == NULL) {
+        s_rc.valid = false;
+        return &s_rc;
+    }
+    memset(&s_rc, 0, sizeof(s_rc));
+    s_rc.count = row->count;
+    for (uint8_t i = 0; i < row->count && i < RC_CHANNEL_COUNT; i++) {
+        s_rc.us[i] = row->us[i];
+    }
+    s_rc.valid = true;
+    s_rc.lastUpdateMs = silClockStartMs() + row->timeMs;
+    s_rc.linkQuality = 100U;
+    return &s_rc;
+}
+
+bool crsfTelemInit(crsfTelemWriteFn write)
+{
+    return write != NULL;
+}
+
+void crsfTelemProcess(uint32_t nowMs, const attitudeSnapshot_t *att,
+                      const gnssFix_t *fix, bool linkUp)
+{
+    (void)nowMs;
+    (void)att;
+    (void)fix;
+    (void)linkUp;
+}
+
+bool uartInit(void)
+{
+    return true;
+}
+
+int uartWriteCRSFReceiver(const uint8_t *data, int len)
+{
+    (void)data;
+    return (data != NULL && len > 0) ? len : 0;
+}
+
+int uartWriteIBUSPort(int port, const uint8_t *data, int len)
+{
+    (void)port;
+    (void)data;
+    return (data != NULL && len > 0) ? len : 0;
+}
+
+int uartReadIBUSPort(int port, uint8_t *buf, int maxLen, int timeoutMs)
+{
+    (void)port;
+    (void)timeoutMs;
+    return silTakeGnss(buf, maxLen);
+}

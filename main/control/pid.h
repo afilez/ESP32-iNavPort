@@ -1,0 +1,93 @@
+/*
+ * O1 - Q16.16 PID in iNav's shape.
+ *
+ * Provenance:
+ *   pidIndex_e  inav-6.0/src/main/flight/pid.h:58-72
+ *   pidTerms_t  inav-6.0/src/main/flight/pid.h:82-87   (pid8_t, uint16_t -> q16_t)
+ *   pidBank_t   inav-6.0/src/main/flight/pid.h:89-91   (pidBank_t)
+ *   pidState_t  inav-6.0/src/main/flight/pid.c:63-108  (pidState_t, floats -> q16_t)
+ *   wire scale  inav-6.0/src/main/fc/fc_msp.c:716-727  (MSP2_PID, u8, clamped)
+ *
+ * A pidBank_t is the configuration: one pidTerms_t per pidIndex_e item. The
+ * three implemented axes (roll, pitch, yaw) fill PID_ROLL, PID_PITCH and
+ * PID_YAW; every other item stays zero until its controller exists.
+ *
+ * A pidState_t is the runtime state of one axis. It carries no gains and no
+ * limits: the gains come from the caller's pidTerms_t on every update and the
+ * term limit is the module-wide PID_TERM_LIMIT_Q16, which plays the role of
+ * iNav's pidSumLimit. The control service keeps its per-axis authority clamp
+ * on the returned value.
+ *
+ * All arithmetic goes through F1 (`q16Mul`); no floating point and no local
+ * fixed-point primitives. The caller passes the measured rate in deg/s, so the
+ * derivative acts on the measurement and a setpoint step does not kick D.
+ *
+ * Contract: docs/fc/components/o1-pid.md.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "fixed.h"
+
+/* iNav pidIndex_e, same items in the same order. */
+typedef enum {
+    PID_ROLL,
+    PID_PITCH,
+    PID_YAW,
+    PID_POS_Z,
+    PID_POS_XY,
+    PID_VEL_XY,
+    PID_SURFACE,
+    PID_LEVEL,
+    PID_HEADING,
+    PID_VEL_Z,
+    PID_POS_HEADING,
+    PID_ITEM_COUNT
+} pidIndex_e;
+
+/* iNav pid8_t with the uint16 wire range widened to Q16.16. */
+typedef struct {
+    q16_t P, I, D, FF;
+} pidTerms_t;
+
+/* One axis of runtime state. Reset before first use. */
+typedef struct {
+    q16_t integ;           /* I accumulator */
+    q16_t prevError;       /* last error, Q16.16 loop unit */
+    q16_t prevMeasurement; /* last measured rate, deg/s, Q16.16 */
+    q16_t prevDterm;       /* last applied D term, loop unit, Q16.16 */
+    bool  initialised;     /* pidStateReset() has run */
+} pidState_t;
+
+/* iNav pidBank_t: configuration for every pidIndex_e item. */
+typedef struct {
+    pidTerms_t pid[PID_ITEM_COUNT];
+} pidBank_t;
+
+/*
+ * Module-wide term limit, Q16.16. Bounds the D term, the I accumulator and the
+ * returned sum, like iNav's pidSumLimit. 100 equals the largest per-axis
+ * authority in the control service (yaw rate), so no axis loses range; the
+ * service clamps roll and pitch tighter on the returned value.
+ */
+#define PID_TERM_LIMIT_Q16 ((q16_t)(100L << 16))
+
+/* MSP2_PID wire scale: wire = clamp(round(gain * 1000 / 65536), 0, 255). */
+#define PID_WIRE_MAX   255
+#define PID_WIRE_SCALE 1000
+
+void pidStateReset(pidState_t *state);
+
+/*
+ * One update. error is the loop-unit error (deg or deg/s) and rate the measured
+ * rate, both Q16.16. dtUs is clamped to 1..100000 us; dtUs == 0 leaves the
+ * state untouched and returns the P + I part of the output.
+ */
+q16_t pidUpdate(pidState_t *state, const pidTerms_t *terms, q16_t error,
+                q16_t rate, uint32_t dtUs);
+
+/* Q16.16 gain <-> MSP2_PID uint8 wire value; round-trips for every 0..255. */
+uint8_t pidGainToWire(q16_t gain);
+q16_t pidGainFromWire(uint8_t wire);

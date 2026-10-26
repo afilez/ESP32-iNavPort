@@ -58,7 +58,7 @@ checksum validation and per-address statistics.
 | LP UART | MSP airspeed sensor | RX GPIO4, TX disabled | receive only |
 | UART0 | Receiver CRSF | TX GPIO16, RX GPIO17 | full duplex |
 | UART1 | ESC CRSF | TX GPIO6, RX GPIO7 | full duplex |
-| PWM 0..8 | Actuator output | GPIO0,1,2,3,5,14,18,19,20 | 50 Hz, 1000-2000 us |
+| PWM 0..8 | Actuator output | GPIO0,1,2,3,5,14,18,19,20 | 50 Hz, pulse range configurable (default 1000-2000 us) |
 
 The target binds all three UARTs and the PWM HAL (LEDC channels 0..5, MCPWM
 channels 6..8). All outputs start at `TARGET_PWM_SAFE_US` (throttle zero).
@@ -73,8 +73,14 @@ python3 tools/crsf_host/main.py --self-test
 
 Channel-to-PWM mapping and ARM/failsafe are implemented in `main/rc/`; ESC
 telemetry is still pending. The 9 PWM outputs were verified with an
-oscilloscope (50 Hz, 1000-2000 us). Select the target in `menuconfig`; see
-`docs/crsf_pwm_target_design.md`.
+oscilloscope at 50 Hz over the default range. Select the target in
+`menuconfig`; see `docs/crsf_pwm_target_design.md`.
+
+PWM pulse range (all PWM targets below): the endpoints are a runtime setting,
+not a fixed physical band. Accepted values are 500-2500 us; the default is
+1000-2000 us, which is the nominal 90-degree servo band, and a 180-degree servo
+typically uses about 500-2500 us. Failsafe stays at 1500 us and is clamped into
+the active range. The range does not change the pin or timer assignments.
 
 ### ESP32C6_LP_MSP_CRSF_IBUS_PWM
 
@@ -83,7 +89,7 @@ oscilloscope (50 Hz, 1000-2000 us). Select the target in `menuconfig`; see
 | LP UART | MSP airspeed sensor | RX GPIO4, TX disabled | receive only |
 | UART0 | Receiver CRSF | TX GPIO16, RX GPIO17 | full duplex, 420000 |
 | UART1 | ESC IBUS chain | TX GPIO6, RX GPIO7 | full duplex master, 115200 |
-| PWM 0..8 | Actuator output | GPIO0,1,2,3,5,14,18,19,20 | 50 Hz, 1000-2000 us |
+| PWM 0..8 | Actuator output | GPIO0,1,2,3,5,14,18,19,20 | 50 Hz, pulse range configurable (default 1000-2000 us) |
 
 | PWM | GPIO | Source channel | Notes |
 |---|---|---|---|
@@ -99,6 +105,9 @@ oscilloscope (50 Hz, 1000-2000 us). Select the target in `menuconfig`; see
 
 CRSF channel 5 is ARM and has no PWM output. Reserved board pins: GPIO8
 (WS2812), GPIO9 (BOOT), GPIO15 (LED), GPIO13 (USB D+); GPIO21/22/23 are spare.
+The board routes only the LED's DIN pad to GPIO8: DOUT is not routed to any pad
+or header, so the onboard LED cannot drive an external WS2812 strip. An external
+strip needs a separate GPIO or a flywire from the LED's DOUT pad.
 
 The bridge is the upstream IBUS master: it discovers addresses 1..15, requests
 sensor type and measurements, and stores frames from any address because a
@@ -116,7 +125,7 @@ IBUS receiver slave + IBUS ESC master + MSP airspeed + 9 PWM.
 | LP UART | MSP airspeed sensor | RX GPIO4, TX disabled | receive only |
 | UART0 | Receiver IBUS slave | TX GPIO16 (open drain, SENSOR only), RX GPIO17 (SERVO + SENSOR, diode-OR) | receive both; transmit SENSOR |
 | UART1 | ESC IBUS master | TX GPIO6, RX GPIO7 (open drain) | half-duplex, 115200 |
-| PWM 0..8 | Actuator output | GPIO0,1,2,3,5,14,18,19,20 | 50 Hz, 1000-2000 us |
+| PWM 0..8 | Actuator output | GPIO0,1,2,3,5,14,18,19,20 | 50 Hz, pulse range configurable (default 1000-2000 us) |
 
 | PWM | GPIO | Source channel | Notes |
 |---|---|---|---|
@@ -130,9 +139,9 @@ IBUS receiver slave + IBUS ESC master + MSP airspeed + 9 PWM.
 | PWM7 | GPIO19 | IBUS 9 | MCPWM |
 | PWM8 | GPIO20 | IBUS 10 | MCPWM |
 
-IBUS channel 5 is the ARM switch and has no PWM output. GPIO8 (WS2812),
-GPIO9 (BOOT), GPIO15 (LED), GPIO13 (USB D+) are reserved; GPIO21/22/23 are
-spare.
+IBUS channel 5 is the ARM switch and has no PWM output. GPIO8 (WS2812; only its
+DIN is routed, DOUT is not, so it cannot feed an external strip), GPIO9 (BOOT),
+GPIO15 (LED), GPIO13 (USB D+) are reserved; GPIO21/22/23 are spare.
 
 The receiver's SERVO and SENSOR ports are physically separate. Wire both into
 UART0 RX through two 1N4148 diodes (active-low OR), and pull the RX node to
@@ -169,8 +178,11 @@ python3 tools/ibus_host/monitor.py --port /dev/ttyUSB0 --duration 5
 ```
 
 Status: builds and passes host tests (including a dual-endpoint receiver/ESC
-test); **not verified on hardware**. Receiver SERVO/SENSOR timing, real ESC
-chain, diode-OR waveform and failsafe behaviour are pending bench work. See
+test). A 2026-10-23 bench run with an IA10B receiver on UART0 (IBUS slave)
+confirmed the receiver displays airspeed and that the servo on output channel 1
+follows aileron. Still pending: the LP UART airspeed live value, the UART1 ESC
+chain, PWM timing on an oscilloscope and failsafe timing. See
+`docs/fc/evidence/integration/ibus2-hardware.md` and
 `docs/ibus_master_slave_target_design.md`.
 
 ### iBUS device semantics
@@ -247,7 +259,8 @@ openocd -f interface/cmsis-dap.cfg -f target/stm32f4x.cfg \
   downstream address-2 voltage sensor; both values are collected).
 - Channel-to-PWM mapping, ARM gating and failsafe are implemented in
   `main/rc/rc_output.c`; the mapping/ARM/failsafe policy is unit-tested.
-- 9 PWM outputs verified with an oscilloscope: 50 Hz, 1000-2000 us.
+- 9 PWM outputs verified with an oscilloscope: 50 Hz at the default
+  1000-2000 us range.
 - Actual FlySky ESC/sensor chain and ESC-to-CRSF telemetry forwarding still
   need bench work.
 
@@ -259,9 +272,14 @@ openocd -f interface/cmsis-dap.cfg -f target/stm32f4x.cfg \
   which links the production slave/ESC/telemetry/RC modules and the fake UART.
 - The dual-endpoint test defines only `CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM=1`,
   not `TEST_MODE`.
-- **Not verified on hardware.** Receiver 14/16-channel timing, the real ESC
-  chain, the diode-OR waveform and failsafe behaviour are pending bench work.
-  No oscilloscope capture of this target's PWM outputs has been made.
+- Verified on hardware with an IA10B receiver on UART0 (IBUS slave): the
+  receiver shows airspeed, so the device answers on the SENSOR side, and a
+  servo on output channel 1 follows aileron, so the receive/decode/PWM path
+  runs. These are functional observations, not captures.
+- Pending: LP UART airspeed live value, UART1 ESC master and telemetry, PWM
+  50 Hz/pulse timing on an oscilloscope, failsafe timing, the diode-OR
+  waveform, and channels other than channel 1. No oscilloscope capture of this
+  target exists.
 
 ## Platform
 - Default: ESP32-C6

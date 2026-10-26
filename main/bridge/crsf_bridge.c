@@ -7,7 +7,7 @@
 #include "bridge/msp_to_crsf.h"
 #include "platform.h"
 #include "protocol/crsf/crsf_protocol.h"
-#include "rc/rc_source.h"
+#include "rx/rx.h"
 #include "uart/uart_manager.h"
 
 #define CRSF_TELEMETRY_PERIOD_MS 100
@@ -47,7 +47,7 @@ void crsfBridgeProcess(void)
 
     pumpEscParser();
 
-    const rcChannels_t *channels = rcSourceGetChannels();
+    const rcChannels_t *channels = rxGetChannels();
     uint32_t now = platformMillis();
     if (!channels->valid ||
         (uint32_t)(now - channels->lastUpdateMs) > TARGET_RC_FAILSAFE_MS ||

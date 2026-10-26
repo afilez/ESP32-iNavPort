@@ -1,0 +1,129 @@
+/*
+ * RC mode activation table.
+ *
+ * A box is enabled by any (OR) or all (AND) of its activation conditions.
+ * A condition selects an auxiliary channel and a half-open step range; the
+ * step width is 25 us so a range is expressed without floating point.
+ *
+ * Provenance: iNav 6.0 src/main/fc/rc_modes.h (boxId_e, channelRange_t,
+ * modeActivationCondition_t, CHANNEL_RANGE_MIN/MAX/STEP_WIDTH,
+ * MODE_OPERATOR_OR/AND, IS_RC_MODE_ACTIVE) and src/main/fc/rc_modes.c
+ * (isRangeActive, updateActivatedModes).  The public surface matches iNav;
+ * the derived output mode and NAV priority below are project additions.
+ *
+ * Exactly 11 boxes are represented.  The internal boxId_e order is the
+ * BOXNAMES/BOXIDS order and therefore the MSP_STATUS bit order; the permanent
+ * id is the value stored in parameters and sent over MSP_MODE_RANGES.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "control/setpoint.h"
+#include "rc/rc_channels.h"
+
+#define BOXID_NONE 255
+
+typedef enum {
+    BOXARM = 0,
+    BOXANGLE,
+    BOXHORIZON,
+    BOXNAVALTHOLD,
+    BOXNAVRTH,
+    BOXNAVPOSHOLD,
+    BOXMANUAL,
+    BOXFAILSAFE,
+    BOXNAVWP,
+    BOXAIRMODE,
+    BOXKILLSWITCH
+} boxId_e;
+
+#define RC_MODES_BOX_COUNT 11
+
+#define CHANNEL_RANGE_MIN        900
+#define CHANNEL_RANGE_MAX        2100
+#define CHANNEL_RANGE_STEP_WIDTH 25
+
+#define MIN_MODE_RANGE_STEP 0
+#define MAX_MODE_RANGE_STEP 48
+
+#define MODE_STEP_TO_CHANNEL_VALUE(step) \
+    (CHANNEL_RANGE_MIN + CHANNEL_RANGE_STEP_WIDTH * (step))
+#define CHANNEL_VALUE_TO_STEP(value) \
+    (((value) - CHANNEL_RANGE_MIN) / CHANNEL_RANGE_STEP_WIDTH)
+
+#define IS_RANGE_USABLE(range) ((range)->startStep < (range)->endStep)
+
+typedef struct {
+    uint8_t startStep;
+    uint8_t endStep;
+} channelRange_t;
+
+typedef struct {
+    boxId_e         modeId;
+    uint8_t         auxChannelIndex;
+    channelRange_t  range;
+} modeActivationCondition_t;
+
+#define MAX_MODE_ACTIVATION_CONDITION_COUNT 12
+
+typedef enum {
+    MODE_OPERATOR_OR = 0,
+    MODE_OPERATOR_AND = 1
+} modeOperator_e;
+
+/* Reset to the compiled defaults, then load the parameter table. */
+bool rcModesInit(void);
+
+/* Reload operator and conditions from the parameter table. */
+void rcModesLoadConfig(void);
+
+/*
+ * True when the auxiliary channel value lies inside
+ * [900 + startStep * 25, 900 + endStep * 25).  A range with
+ * startStep >= endStep is unusable, and an auxiliary channel beyond the
+ * published channel count is inactive.
+ */
+bool isRangeActive(uint8_t auxChannelIndex, const channelRange_t *range);
+
+/* Evaluate the table against the receiver snapshot and store the box mask. */
+void updateActivatedModes(void);
+
+/* Same evaluation against a frame supplied by the caller (O3 path). */
+void rcModesUpdateActivated(const rcChannels_t *rc);
+
+bool IS_RC_MODE_ACTIVE(boxId_e boxId);
+
+const char *rcModesBoxName(boxId_e boxId);
+uint8_t rcModesBoxPermanentId(boxId_e boxId);
+
+/* Map a wire/parameter permanent id to an internal box. 255 maps to false. */
+bool rcModesBoxFromPermanentId(uint8_t permanentId, boxId_e *out);
+
+bool rcModesGetCondition(uint8_t index, modeActivationCondition_t *out);
+bool rcModesSetCondition(uint8_t index,
+                         const modeActivationCondition_t *condition);
+bool rcModesClearCondition(uint8_t index);
+
+uint8_t rcModesUsedConditionCount(void);
+
+modeOperator_e rcModesGetOperator(void);
+bool rcModesSetOperator(modeOperator_e op);
+
+/* 32-bit mask indexed by boxId_e (11 bits used). */
+uint32_t rcModesGetBoxMask(void);
+
+/*
+ * Selected NAV box by project priority: RTH, WP, POSHOLD, ALTHOLD.  Returns
+ * BOXID_NONE when no NAV box is active.
+ */
+boxId_e rcModesSelectedNavBox(void);
+
+/*
+ * Project mode derivation (not an iNav symbol):
+ * kill switch > NAV > ANGLE/HORIZON > MANUAL.  A NAV box only reaches
+ * OUTPUT_MODE_NAV while a navigation solution is valid; otherwise ANGLE or
+ * HORIZON yields STAB and everything else falls back to MANUAL.
+ */
+outputMode_t rcModesDeriveOutputMode(bool navValid);

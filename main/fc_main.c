@@ -1,0 +1,572 @@
+/*
+ * Minimal FC entry for TARGET_FC_GY87.
+ *
+ * Brings up the USB Serial/JTAG console (CLI + MSP), polls the GY-87 sensor
+ * bus, runs the M4 attitude service and feeds the MSP snapshot hooks. The
+ * 10 Hz housekeeping slot also runs the N5 navigation FSM; its setpoint is
+ * dispatched by the 100 Hz control slot when the NAV flight mode is selected.
+ *
+ * Flight mode comes from the RC mode activation table (fc/rc_modes).  The
+ * project priority is kill switch > NAV (RTH > WP > POSHOLD > ALTHOLD) >
+ * ANGLE/HORIZON > MANUAL.  A NAV box only reaches OUTPUT_MODE_NAV while N5
+ * produces a valid setpoint (fresh fix and attitude); otherwise it falls back
+ * to STAB when ANGLE/HORIZON is active and to MANUAL otherwise.
+ */
+
+#include "attitude/attitude.h"
+#include "bridge/fc_bridge.h"
+#include "cli/console.h"
+#include "config/param.h"
+#include "config/port_config.h"
+#include "control/control.h"
+#include "config/storage.h"
+#include "fc/rc_modes.h"
+#include "fc_log.h"
+#include "hal_console.h"
+#include "hal_i2c.h"
+#include "led/status_led.h"
+#include "nav/alt_hold.h"
+#include "nav/gnss_uart.h"
+#include "nav/nav.h"
+#include "nav/nmea.h"
+#include "nav/position.h"
+#include "nav/ubx_cfg.h"
+#include "platform.h"
+#include "protocol/msp/msp_fc.h"
+#include "pwm/pwm_output.h"
+#include "rc/failsafe.h"
+#include "rc/rc_output.h"
+#include "rx/rx.h"
+#include "sched/scheduler.h"
+#include "sensors/calibration.h"
+#include "sensors/sensor_bus.h"
+#include "target_config.h"
+#include "telemetry/crsf_telem.h"
+#include "uart/uart_manager.h"
+
+#if defined(TARGET_FC_GY87)
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+/*
+ * Host SIL seam (test/sil). SIL_HOST is never defined by a firmware build.
+ * The hooks only observe or configure scenario inputs; they do not change the
+ * loop order or any production decision.
+ */
+#if defined(SIL_HOST)
+void silHostConfigure(void);
+void silHostHousekeeping(void);
+void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
+                      const attitudeSnapshot_t *attitude,
+                      const controlSetpoint_t *navSetpoint, bool navValid,
+                      outputMode_t mode, navState_t navState,
+                      failsafeState_t failsafeState,
+                      const altitudeHold_t *altHold);
+#endif
+#define FC_SENSOR_HZ       500U
+#define FC_CONTROL_HZ      100U
+#define FC_HOUSEKEEPING_HZ 10U
+#define FC_GNSS_CHUNK_SIZE 64U
+
+#define FC_BANNER_SIZE       192
+/* Same identity fields as the CLI `version` command (P2_FW_NAME/version). */
+#define FC_BANNER_FW_NAME    "SINV"
+#define FC_BANNER_FW_VERSION "0.1.0"
+
+#define FC_CLIMB_TO_PITCH_Q16  ((q16_t)3277)
+#define FC_ALT_PITCH_LIMIT_Q16 ((q16_t)(15L << 16))
+
+static imuSample_t s_imu;
+static imuSample_t s_imuRaw;
+static bool s_imuValid;
+static bool s_imuHaveLast;
+static bool s_imuNew;
+static calibState_t s_lastCalibState;
+static uint32_t s_imuLastMs;
+static uint32_t s_controlLastUs;
+static bool s_controlHaveLastUs;
+static controlSetpoint_t s_navSetpoint;
+static bool s_navOutputValid;
+static altitudeHold_t s_altHold;
+static q16_t s_altThrottle;
+
+static q16_t fcClimbToPitch(q16_t climbQ16)
+{
+    int64_t pitch = ((int64_t)climbQ16 * FC_CLIMB_TO_PITCH_Q16) / Q16_ONE;
+
+    if (pitch > FC_ALT_PITCH_LIMIT_Q16) {
+        return FC_ALT_PITCH_LIMIT_Q16;
+    }
+    if (pitch < -FC_ALT_PITCH_LIMIT_Q16) {
+        return -FC_ALT_PITCH_LIMIT_Q16;
+    }
+    return (q16_t)pitch;
+}
+
+static q15_t fcThrottleToQ15(q16_t throttle)
+{
+    if (throttle <= 0) {
+        return 0;
+    }
+    if (throttle >= Q16_ONE) {
+        return (q15_t)(Q15_ONE - 1);
+    }
+    return (q15_t)(throttle >> 1);
+}
+
+static void fcStatusLedInit(void)
+{
+    int32_t value = 0;
+
+    if (paramGet("led_enable", &value)) {
+        statusLedSetEnabled(value != 0);
+    }
+    if (paramGet("led_brightness", &value)) {
+        if (value < 0) {
+            value = 0;
+        } else if (value > UINT8_MAX) {
+            value = UINT8_MAX;
+        }
+        statusLedSetBrightness((uint8_t)value);
+    }
+    if (!statusLedInit()) {
+        FC_LOG_ERROR("Status LED init failed\n");
+        return;
+    }
+    statusLedSetState(STATUS_LED_BOOT);
+    statusLedUpdate();
+}
+
+static void fcStatusLedService(calibState_t calib, failsafeState_t failsafe)
+{
+    statusLedState_t state;
+
+    if (calib == CALIB_GYRO || calib == CALIB_ACCEL || calib == CALIB_MAG) {
+        state = STATUS_LED_CALIBRATING;
+    } else if (failsafe == FAILSAFE_STATE_FAILSAFE) {
+        state = STATUS_LED_FAILSAFE;
+    } else if (rcOutputIsArmed()) {
+        state = STATUS_LED_ARMED;
+    } else {
+        state = STATUS_LED_DISARMED;
+    }
+    statusLedSetState(state);
+    statusLedUpdate();
+}
+
+bool mspFcSnapshotImu(imuSample_t *out)
+{
+    if (!out || !s_imuValid) {
+        return false;
+    }
+    *out = s_imuRaw;
+    return true;
+}
+
+bool mspFcSnapshotAttitude(int32_t *rollCdeg, int32_t *pitchCdeg,
+                           int32_t *yawCdeg, bool *valid)
+{
+    attitudeSnapshot_t snap;
+
+    if (!attitudeGetSnapshot(&snap) || !snap.valid) {
+        if (valid) {
+            *valid = false;
+        }
+        return false;
+    }
+    if (rollCdeg) {
+        *rollCdeg = snap.rollCentideg;
+    }
+    if (pitchCdeg) {
+        *pitchCdeg = snap.pitchCentideg;
+    }
+    if (yawCdeg) {
+        *yawCdeg = snap.yawCentideg;
+    }
+    if (valid) {
+        *valid = true;
+    }
+    return true;
+}
+
+uint8_t mspFcSnapshotRc(uint16_t *us, uint8_t *rssi)
+{
+    const rcChannels_t *rc;
+    uint8_t count;
+
+    if (us == NULL) {
+        return 0;
+    }
+    memset(us, 0, MSP_FC_RC_CHANNELS * sizeof(uint16_t));
+    if (rssi != NULL) {
+        *rssi = 0;
+    }
+    rc = fcBridgeGetChannels();
+    if (rc == NULL || !rc->valid) {
+        return 0;
+    }
+    if ((uint32_t)(platformMillis() - rc->lastUpdateMs) >
+        TARGET_RC_FAILSAFE_MS) {
+        return 0;
+    }
+    count = rc->count > MSP_FC_RC_CHANNELS ? MSP_FC_RC_CHANNELS : rc->count;
+    memcpy(us, rc->us, (size_t)count * sizeof(uint16_t));
+    if (rssi != NULL) {
+        *rssi = rc->linkQuality;
+    }
+    return count;
+}
+
+uint8_t mspFcSnapshotServo(uint16_t *pulseUs)
+{
+    return pwmOutputGetPulses(pulseUs, MSP_FC_MAX_SERVO_CHANNELS);
+}
+
+uint32_t mspFcSnapshotStatusFlags(void)
+{
+    return rcModesGetBoxMask();
+}
+
+bool mspFcSaveConfig(void)
+{
+    return storageSave();
+}
+
+static bool imuPoll(void)
+{
+    imuSample_t sample;
+
+    if (!sensorBusGetImu(&sample)) {
+        return false;
+    }
+    if (s_imuHaveLast && sample.timestampMs == s_imuLastMs) {
+        return false;
+    }
+    s_imuRaw = sample;
+    s_imu = sample;
+    calibApplyImu(calibGetResult(), &s_imu);
+    s_imuNew = true;
+    s_imuValid = true;
+    s_imuHaveLast = true;
+    s_imuLastMs = sample.timestampMs;
+    return true;
+}
+
+static void fcApplyCalibration(void)
+{
+    q16_t gyroBias[3];
+    q16_t accelOffset[3];
+    q15_t accelScale[3];
+
+    if (calibFillAttitude(calibGetResult(), gyroBias, accelOffset, accelScale)) {
+        attitudeApplyCalibration(gyroBias, accelOffset, accelScale);
+    }
+}
+
+static void sensorSlot(void *arg)
+{
+    (void)arg;
+    sensorBusProcess500Hz();
+    (void)imuPoll();
+    attitudeUpdate();
+    fcBridgeProcess();
+}
+
+static void fcApplyModeSwitch(bool navValid)
+{
+    outputMode_t mode = rcModesDeriveOutputMode(navValid);
+    boxId_e navBox = rcModesSelectedNavBox();
+
+    if (mode == OUTPUT_MODE_NAV) {
+        if (navBox == BOXNAVRTH) {
+            (void)navSetMode(NAV_RTH);
+        } else if (navBox == BOXNAVWP) {
+            (void)navSetMode(NAV_WP);
+        } else if (navBox == BOXNAVPOSHOLD || navBox == BOXNAVALTHOLD) {
+            (void)navSetMode(NAV_LOITER);
+        } else {
+            (void)navSetMode(NAV_MANUAL);
+        }
+    } else {
+        (void)navSetMode(NAV_MANUAL);
+    }
+    controlSetMode(mode);
+}
+
+static void controlSlot(void *arg)
+{
+    const rcChannels_t *rc;
+    failsafeVerdict_t verdict;
+    attitudeSnapshot_t attitude;
+    const attitudeSnapshot_t *attitudePtr = NULL;
+    bool navFault = false;
+    outputMode_t mode;
+    uint32_t nowMs;
+    uint32_t nowUs;
+    uint32_t dtUs;
+
+    (void)arg;
+    if (s_imuNew) {
+        calibState_t state;
+
+        s_imuNew = false;
+        calibProcess(&s_imuRaw, NULL);
+        state = calibGetState();
+        if (state == CALIB_DONE && s_lastCalibState != CALIB_DONE) {
+            fcApplyCalibration();
+        }
+        s_lastCalibState = state;
+    }
+    rc = fcBridgeGetChannels();
+    nowUs = platformMicros();
+    nowMs = nowUs / 1000u;
+    dtUs = s_controlHaveLastUs ? (nowUs - s_controlLastUs)
+                               : (1000000U / FC_CONTROL_HZ);
+    s_controlLastUs = nowUs;
+    s_controlHaveLastUs = true;
+    mode = controlGetMode();
+    verdict = failsafeUpdate(rc, nowMs, s_imuValid, s_imuLastMs,
+                             mode == OUTPUT_MODE_NAV && navFault);
+    if (attitudeGetSnapshot(&attitude)) {
+        attitudePtr = &attitude;
+    }
+    rcModesUpdateActivated(rc);
+    fcApplyModeSwitch(s_navOutputValid);
+    controlProcess(rc, attitudePtr, &verdict, dtUs);
+    fcStatusLedService(calibGetState(), verdict.state);
+#if defined(SIL_HOST)
+    silHostTelemetry(nowMs, rc, attitudePtr, &s_navSetpoint, s_navOutputValid,
+                     controlGetMode(), navGetMode(), verdict.state,
+                     &s_altHold);
+#endif
+    consoleProcess();
+}
+
+static bool fcTelemetryLinkUp(uint32_t nowMs)
+{
+    const rcChannels_t *rc = fcBridgeGetChannels();
+
+    return rc != NULL && rc->valid && rc->count > 0U &&
+           (uint32_t)(nowMs - rc->lastUpdateMs) <= TARGET_RC_FAILSAFE_MS;
+}
+
+static void housekeepingSlot(void *arg)
+{
+    uint8_t gnssBuf[FC_GNSS_CHUNK_SIZE];
+    gnssFix_t fix;
+    baroSample_t baro;
+    attitudeSnapshot_t attitude;
+    const baroSample_t *baroPtr = NULL;
+    const attitudeSnapshot_t *attitudePtr = NULL;
+    bool haveFix;
+    int count;
+    uint32_t nowMs;
+
+    (void)arg;
+    while ((count = uartReadGNSS(gnssBuf, (int)sizeof(gnssBuf), 0)) > 0) {
+        (void)gnssUbxFeedBytes(gnssBuf, count);
+        (void)gnssFeedBytes(gnssBuf, count);
+    }
+    gnssUbxProcess();
+    haveFix = gnssGetFix(&fix);
+    if (sensorBusGetBaro(&baro)) {
+        baroPtr = &baro;
+    }
+    if (attitudeGetSnapshot(&attitude)) {
+        attitudePtr = &attitude;
+    }
+    navUpdate(haveFix ? &fix : NULL, attitudePtr, baroPtr, &s_navSetpoint);
+    s_navOutputValid = s_navSetpoint.valid;
+#if defined(SIL_HOST)
+    silHostHousekeeping();
+#endif
+    if (s_navOutputValid) {
+        s_altHold.baseThrottle =
+            (q16_t)((int32_t)s_navSetpoint.axis[3] * 2);
+    }
+    altitudeUpdate(&s_altHold, baroPtr, &s_altThrottle);
+    if (s_navOutputValid) {
+        s_navSetpoint.axis[3] = fcThrottleToQ15(s_altThrottle);
+        if (s_navSetpoint.pitchDeg == 0) {
+            s_navSetpoint.pitchDeg = fcClimbToPitch(s_altHold.climbCmd);
+        }
+    }
+    controlSetNavSetpoint(&s_navSetpoint);
+    sensorBusProcess10Hz();
+
+    nowMs = platformMillis();
+    crsfTelemProcess(nowMs, attitudePtr, haveFix ? &fix : NULL,
+                     fcTelemetryLinkUp(nowMs));
+}
+
+/*
+ * Boot banner, printed once before the scheduler starts.
+ *
+ * Only the console HAL writes it, so it lands on USB Serial/JTAG without a
+ * second driver. The reset reason is the raw halConsoleResetReason() value;
+ * names follow esp_reset_reason_t (ESP-IDF v5.x) and an unmapped value is
+ * printed as a number instead of being guessed. SIL_HOST stubs neither
+ * halConsoleWrite nor halConsoleResetReason, so the banner is firmware-only.
+ *
+ * Output (one line per fact, three lines):
+ *   TARGET: <TARGET_NAME>
+ *   RESET: <name> (<raw>)
+ *   FW: <name>/<TARGET_NAME> <version> built <build date>
+ */
+#if !defined(SIL_HOST)
+static const char *fcResetReasonName(uint32_t reason)
+{
+    switch (reason) {
+    case 0:  return "unknown";      /* ESP_RST_UNKNOWN */
+    case 1:  return "poweron";      /* ESP_RST_POWERON */
+    case 2:  return "external";     /* ESP_RST_EXT */
+    case 3:  return "software";     /* ESP_RST_SW */
+    case 4:  return "panic";        /* ESP_RST_PANIC */
+    case 5:  return "int-wdt";      /* ESP_RST_INT_WDT */
+    case 6:  return "task-wdt";     /* ESP_RST_TASK_WDT */
+    case 7:  return "wdt";          /* ESP_RST_WDT */
+    case 8:  return "deepsleep";    /* ESP_RST_DEEPSLEEP */
+    case 9:  return "brownout";     /* ESP_RST_BROWNOUT */
+    case 10: return "sdio";         /* ESP_RST_SDIO */
+    case 11: return "usb";          /* ESP_RST_USB */
+    case 12: return "jtag";         /* ESP_RST_JTAG */
+    case 13: return "efuse";        /* ESP_RST_EFUSE */
+    case 14: return "pwr-glitch";   /* ESP_RST_PWR_GLITCH */
+    case 15: return "cpu-lockup";   /* ESP_RST_CPU_LOCKUP */
+    default: return NULL;
+    }
+}
+
+static void fcPrintBanner(void)
+{
+    char text[FC_BANNER_SIZE];
+    uint32_t raw = halConsoleResetReason();
+    const char *reason = fcResetReasonName(raw);
+    int n;
+
+    if (reason != NULL) {
+        n = snprintf(text, sizeof(text),
+                     "TARGET: %s\r\nRESET: %s (%lu)\r\n"
+                     "FW: %s/%s %s built %s\r\n",
+                     TARGET_NAME, reason, (unsigned long)raw,
+                     FC_BANNER_FW_NAME, TARGET_NAME, FC_BANNER_FW_VERSION,
+                     __DATE__);
+    } else {
+        n = snprintf(text, sizeof(text),
+                     "TARGET: %s\r\nRESET: %lu\r\n"
+                     "FW: %s/%s %s built %s\r\n",
+                     TARGET_NAME, (unsigned long)raw,
+                     FC_BANNER_FW_NAME, TARGET_NAME, FC_BANNER_FW_VERSION,
+                     __DATE__);
+    }
+    if (n > 0) {
+        int len = n < (int)sizeof(text) ? n : (int)sizeof(text) - 1;
+
+        (void)halConsoleWrite((const uint8_t *)text, len);
+    }
+}
+#endif /* !SIL_HOST */
+
+void fcMain(void)
+{
+    hal_i2c_config_t i2c = {
+        .port = TARGET_I2C_PORT,
+        .sda = TARGET_I2C_SDA,
+        .scl = TARGET_I2C_SCL,
+        .hz = TARGET_I2C_HZ,
+    };
+    portConfig_t portCfg;
+#if !defined(SIL_HOST)
+    char portErr[96] = "";
+    bool portCfgOk;
+#endif
+    bool i2cReady;
+    bool uartReady;
+
+    halConsoleInit();
+#if !defined(SIL_HOST)
+    fcPrintBanner();
+#endif
+    (void)paramInit();
+    (void)storageInit();
+    (void)storageLoad();
+    (void)rcModesInit();
+    fcStatusLedInit();
+
+#if !defined(SIL_HOST)
+    portCfgOk = portConfigResolve(&portCfg, portErr, sizeof(portErr));
+    if (!portCfgOk) {
+        FC_LOG_ERROR("Port config invalid: %s\n", portErr);
+        FC_LOG_ERROR("Using compile-time port defaults\n");
+    }
+    uartSetPortConfig(portCfgOk ? &portCfg : NULL);
+    if (!rxApplyConfig(portCfgOk ? &portCfg : NULL)) {
+        FC_LOG_ERROR("RC source selection unavailable; keeping TARGET default\n");
+    }
+    fcBridgeSetPortConfig(portCfgOk ? &portCfg : NULL);
+#else
+    (void)portCfg;
+#endif
+
+    (void)calibInit();
+    consoleInit();
+
+    uartReady = uartInit();
+    if (!uartReady) {
+        FC_LOG_ERROR("UART init failed\n");
+    }
+    if (!crsfTelemInit(uartWriteCRSFReceiver)) {
+        FC_LOG_ERROR("CRSF telemetry init failed\n");
+    }
+    if (!gnssUartInit(uartReady)) {
+        FC_LOG_ERROR("GNSS UART unavailable\n");
+    }
+    (void)gnssInit();
+    (void)gnssUbxStart();
+    positionInit(NULL);
+    (void)navInit();
+#if defined(SIL_HOST)
+    silHostConfigure();
+#endif
+    altitudeInit(&s_altHold, 0);
+    if (!fcBridgeInit()) {
+        FC_LOG_ERROR("Bridge init failed\n");
+    }
+    failsafeInit();
+    if (!rcOutputInit()) {
+        FC_LOG_ERROR("PWM init failed\n");
+        for (;;) {
+            platformDelayMs(1000U);
+        }
+    }
+    if (!controlInit()) {
+        FC_LOG_ERROR("Control init failed\n");
+    }
+
+    i2cReady = halI2cInit(&i2c);
+    if (i2cReady) {
+        (void)sensorBusInit();
+    }
+    (void)attitudeInit();
+    fcApplyCalibration();
+
+    (void)schedulerRegister("sensor-bus+attitude", FC_SENSOR_HZ, sensorSlot,
+                            NULL);
+    (void)schedulerRegister("control+console", FC_CONTROL_HZ, controlSlot,
+                            NULL);
+    (void)schedulerRegister("housekeeping", FC_HOUSEKEEPING_HZ,
+                            housekeepingSlot, NULL);
+
+    if (!schedulerStart()) {
+        for (;;) {
+            platformDelayMs(1000U);
+        }
+    }
+
+    schedulerRun();
+}
+
+#endif /* TARGET_FC_GY87 */

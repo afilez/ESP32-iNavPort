@@ -1,7 +1,42 @@
+/*
+ * O3 - output layer.
+ *
+ * The only module that writes PWM. It sanitises the RC channel frame, runs
+ * the ARM/rearm state machine, applies failsafe pulses and dispatches the
+ * selected mode:
+ *
+ *   MANUAL, ctl == NULL, TARGET_MANUAL_MIXER == 0   passthrough (bridge)
+ *   MANUAL, ctl == NULL, TARGET_MANUAL_MIXER == 1   RC -> axes -> mixer
+ *   MANUAL, ctl != NULL                             ctl axes -> mixer
+ *   STAB / NAV                                      ctl -> mixer
+ *   STAB / NAV, ctl NULL or invalid                 manual fallback
+ *
+ * An IMU fault is advisory: only a lost RC link or a nav fault failsafes.
+ *
+ * Contract: docs/fc/components/o3-output-layer.md sections 3, 4 and 5.
+ */
 #pragma once
 
+#include <stdbool.h>
+
+#include "control/setpoint.h"
+#include "failsafe.h"
 #include "rc_channels.h"
 
 bool rcOutputInit(void);
-void rcOutputProcess(const rcChannels_t *channels);
+
+void rcOutputProcess(const rcChannels_t *rc,
+                     const controlSetpoint_t *ctl,
+                     outputMode_t mode);
+
+/* O4 override hook: latch the latest failsafe verdict. While latched, the O4
+ * rcLost/imuUnhealthy/navFault fields replace the local link-staleness check
+ * and force failsafe pulses. NULL clears the latch. */
+void rcOutputSetFailsafeRequest(const failsafeRequest_t *request);
+
+/* Pure conversion used by MANUAL on the FC target and reusable by O5. */
+void rcOutputBuildManualSetpoint(const rcChannels_t *rc,
+                                 controlSetpoint_t *out);
+
+/* ARM state exported for consumers such as the ESC frame builder. */
 bool rcOutputIsArmed(void);

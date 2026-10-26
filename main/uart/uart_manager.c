@@ -9,6 +9,13 @@
 #include "target_config.h"
 #include "uart_config.h"
 
+static uartRuntimeConfig_t s_runtimeView;
+
+void uartSetPortConfig(const portConfig_t *cfg)
+{
+    (void)uartRuntimeConfigFromPorts(&s_runtimeView, cfg);
+}
+
 #ifdef TARGET_ESP32C6
 
 #include "driver/uart.h"
@@ -80,23 +87,31 @@ bool uartInit(void)
     s_port0Init = false;
     s_port1Init = false;
 
-    if (!initUartPort(0, TARGET_PORT0_BAUD, TARGET_PORT0_TX, TARGET_PORT0_RX, TARGET_PORT0_RX_BUF,
-                      TARGET_PORT0_TX_BUF, TARGET_PORT0_OPEN_DRAIN != 0)) {
-        return false;
+    if (uartRuntimePortEnabled(&s_runtimeView, 0, true)) {
+        if (!initUartPort(0, uartRuntimePortBaud(&s_runtimeView, 0, TARGET_PORT0_BAUD),
+                          TARGET_PORT0_TX, TARGET_PORT0_RX, TARGET_PORT0_RX_BUF,
+                          TARGET_PORT0_TX_BUF, TARGET_PORT0_OPEN_DRAIN != 0)) {
+            return false;
+        }
+        s_port0Init = true;
     }
-    s_port0Init = true;
 
 #if TARGET_PORT1_ENABLE
-    if (!initUartPort(1, TARGET_PORT1_BAUD, TARGET_PORT1_TX, TARGET_PORT1_RX, TARGET_PORT1_RX_BUF,
-                      TARGET_PORT1_TX_BUF, TARGET_PORT1_OPEN_DRAIN != 0)) {
-        return false;
+    if (uartRuntimePortEnabled(&s_runtimeView, 1, true)) {
+        if (!initUartPort(1, uartRuntimePortBaud(&s_runtimeView, 1, TARGET_PORT1_BAUD),
+                          TARGET_PORT1_TX, TARGET_PORT1_RX, TARGET_PORT1_RX_BUF,
+                          TARGET_PORT1_TX_BUF, TARGET_PORT1_OPEN_DRAIN != 0)) {
+            return false;
+        }
+        s_port1Init = true;
     }
-    s_port1Init = true;
 #endif
 
 #if TARGET_LP_UART
-    if (!lpMspInit()) {
-        return false;
+    if (uartRuntimePortEnabled(&s_runtimeView, 2, true)) {
+        if (!lpMspInit()) {
+            return false;
+        }
     }
 #endif
 
@@ -125,6 +140,12 @@ int uartWriteMSP(const uint8_t *data, int len)
 
 int uartWriteCRSFReceiver(const uint8_t *data, int len)
 {
+    uint8_t port = uartRuntimeSerialRxPort(&s_runtimeView);
+
+    if (uartRuntimeSerialRxIsCrsf(&s_runtimeView) && port <= 1u &&
+        uartRuntimePortEnabled(&s_runtimeView, port, true)) {
+        return uart_write_bytes((uart_port_t)port, data, len);
+    }
 #if TARGET_CRSF_PORT >= 0
     return uart_write_bytes((uart_port_t)TARGET_CRSF_PORT, data, len);
 #else
@@ -189,6 +210,13 @@ int uartReadMSP(uint8_t *buf, int timeoutMs)
 
 int uartReadCRSFReceiver(uint8_t *buf, int maxLen, int timeoutMs)
 {
+    uint8_t port = uartRuntimeSerialRxPort(&s_runtimeView);
+
+    if (uartRuntimeSerialRxIsCrsf(&s_runtimeView) && port <= 1u &&
+        uartRuntimePortEnabled(&s_runtimeView, port, true)) {
+        return uart_read_bytes((uart_port_t)port, buf, (uint32_t)maxLen,
+                               pdMS_TO_TICKS(timeoutMs));
+    }
 #if TARGET_CRSF_PORT >= 0
     return uart_read_bytes((uart_port_t)TARGET_CRSF_PORT, buf,
                            (uint32_t)maxLen, pdMS_TO_TICKS(timeoutMs));
@@ -286,16 +314,24 @@ bool uartInit(void)
     s_port0Init = false;
     s_port1Init = false;
 
-    if (!initHalPort(HAL_UART_NUM_0, TARGET_PORT0_BAUD, TARGET_PORT0_TX, TARGET_PORT0_RX)) {
-        return false;
+    if (uartRuntimePortEnabled(&s_runtimeView, 0, true)) {
+        if (!initHalPort(HAL_UART_NUM_0,
+                         uartRuntimePortBaud(&s_runtimeView, 0, TARGET_PORT0_BAUD),
+                         TARGET_PORT0_TX, TARGET_PORT0_RX)) {
+            return false;
+        }
+        s_port0Init = true;
     }
-    s_port0Init = true;
 
 #if TARGET_PORT1_ENABLE
-    if (!initHalPort(HAL_UART_NUM_1, TARGET_PORT1_BAUD, TARGET_PORT1_TX, TARGET_PORT1_RX)) {
-        return false;
+    if (uartRuntimePortEnabled(&s_runtimeView, 1, true)) {
+        if (!initHalPort(HAL_UART_NUM_1,
+                         uartRuntimePortBaud(&s_runtimeView, 1, TARGET_PORT1_BAUD),
+                         TARGET_PORT1_TX, TARGET_PORT1_RX)) {
+            return false;
+        }
+        s_port1Init = true;
     }
-    s_port1Init = true;
 #endif
 
     return true;
@@ -320,6 +356,12 @@ int uartWriteMSP(const uint8_t *data, int len)
 
 int uartWriteCRSFReceiver(const uint8_t *data, int len)
 {
+    uint8_t port = uartRuntimeSerialRxPort(&s_runtimeView);
+
+    if (uartRuntimeSerialRxIsCrsf(&s_runtimeView) && port <= 1u &&
+        uartRuntimePortEnabled(&s_runtimeView, port, true)) {
+        return halUartWrite((hal_uart_num_t)port, data, (size_t)len);
+    }
 #if TARGET_CRSF_PORT >= 0
     return halUartWrite((hal_uart_num_t)TARGET_CRSF_PORT, data, (size_t)len);
 #else
@@ -375,6 +417,13 @@ int uartReadMSP(uint8_t *buf, int timeoutMs)
 
 int uartReadCRSFReceiver(uint8_t *buf, int maxLen, int timeoutMs)
 {
+    uint8_t port = uartRuntimeSerialRxPort(&s_runtimeView);
+
+    if (uartRuntimeSerialRxIsCrsf(&s_runtimeView) && port <= 1u &&
+        uartRuntimePortEnabled(&s_runtimeView, port, true)) {
+        return halUartRead((hal_uart_num_t)port, buf, (size_t)maxLen,
+                           timeoutMs);
+    }
 #if TARGET_CRSF_PORT >= 0
     return halUartRead((hal_uart_num_t)TARGET_CRSF_PORT, buf, (size_t)maxLen, timeoutMs);
 #else

@@ -4,6 +4,9 @@
 
 #include "uart/uart_manager.h"
 #include "uart/uart_config.h"
+#include "config/param.h"
+#include "config/port_config.h"
+#include "config/storage.h"
 #include "target_config.h"
 #include "bridge/msp_to_crsf.h"
 #include "bridge/crsf_bridge.h"
@@ -15,11 +18,15 @@
 #include "protocol/ibus/ibus_slave.h"
 #include "protocol/ibus/ibus_esc.h"
 #include "bridge/ibus_telemetry.h"
-#include "rc/rc_source.h"
 #include "rc/rc_output.h"
+#include "rx/rx.h"
 #include "../hw/platform.h"
 
 #include <stdio.h>
+
+#if defined(TARGET_FC_GY87)
+void fcMain(void);
+#endif
 
 /* Declaration of SystemCoreClock defined in system_stm32f4xx.c (bare-metal only) */
 #if defined(TARGET_STM32F401)
@@ -53,12 +60,35 @@ static void mspRxPump(void) {
 #  include <freertos/task.h>
 
 void app_main(void) {
+#if defined(TARGET_FC_GY87)
+    fcMain();
+    return;
+#endif
+    {
+        portConfig_t portCfg;
+        char portErr[96] = "";
+        bool portCfgOk;
+
+        (void)paramInit();
+        (void)storageInit();
+        (void)storageLoad();
+
+        portCfgOk = portConfigResolve(&portCfg, portErr, sizeof(portErr));
+        if (!portCfgOk) {
+            printf("Port config invalid: %s\n", portErr);
+            printf("Using compile-time port defaults\n");
+        }
+        uartSetPortConfig(portCfgOk ? &portCfg : NULL);
+        if (!rxApplyConfig(portCfgOk ? &portCfg : NULL)) {
+            printf("RC source selection unavailable; keeping TARGET default\n");
+        }
+    }
     if (!uartInit()) {
         printf("UART init failed\n");
     }
     printf("TARGET: %s\n", TARGET_NAME);
 #if TARGET_RC_SOURCE_CRSF || (defined(TARGET_RC_SOURCE_IBUS) && TARGET_RC_SOURCE_IBUS)
-    rcSourceInit();
+    rxInit();
 #endif
 #if defined(TARGET_PWM_CHANNELS)
     if (!rcOutputInit()) {
@@ -87,13 +117,13 @@ void app_main(void) {
         ibusSlaveProcess();
 #endif
 #if TARGET_RC_SOURCE_CRSF || (defined(TARGET_RC_SOURCE_IBUS) && TARGET_RC_SOURCE_IBUS)
-        rcSourceProcess();
+        rxProcess();
 #endif
 #if defined(TARGET_PWM_CHANNELS)
-        rcOutputProcess(rcSourceGetChannels());
+        rcOutputProcess(rxGetChannels(), NULL, OUTPUT_MODE_MANUAL);
 #endif
 #if defined(TARGET_RC_SOURCE_IBUS) && TARGET_RC_SOURCE_IBUS
-        ibusEscProcess(rcSourceGetChannels(), rcOutputIsArmed());
+        ibusEscProcess(rxGetChannels(), rcOutputIsArmed());
         ibusTelemetryProcess();
 #endif
 #if defined(TARGET_CRSF_TELEMETRY)

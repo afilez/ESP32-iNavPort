@@ -1,0 +1,373 @@
+/*
+ * N5 navigation state machine host tests.
+ *
+ * Contract: docs/fc/components/n5-nav-fsm.md section 7.
+ * Local positions and waypoints are centimetres north/east.
+ */
+
+#include "unity.h"
+
+#include "fake_clock.h"
+#include "nav/nav.h"
+
+#include <string.h>
+
+#define TEST_ORIGIN_TS_MS 0U
+#define TEST_FIX_TS_MS    1000U
+#define TEST_CM_PER_E7_NUM 1000000000LL
+#define TEST_CM_PER_E7_DEN 1111949266LL
+
+static gnssFix_t s_fix;
+
+static int32_t cmToE7(int32_t cm)
+{
+    if (cm >= 0) {
+        return (int32_t)(((int64_t)cm * TEST_CM_PER_E7_NUM +
+                          TEST_CM_PER_E7_DEN / 2) /
+                         TEST_CM_PER_E7_DEN);
+    }
+    return -(int32_t)(((int64_t)(-cm) * TEST_CM_PER_E7_NUM +
+                       TEST_CM_PER_E7_DEN / 2) /
+                      TEST_CM_PER_E7_DEN);
+}
+
+static void makeFix(gnssFix_t *fix, int32_t latE7, int32_t lonE7,
+                    int32_t speedCms, int32_t courseCdeg, uint32_t timestampMs,
+                    bool valid)
+{
+    memset(fix, 0, sizeof(*fix));
+    fix->latE7 = latE7;
+    fix->lonE7 = lonE7;
+    fix->speedCms = speedCms;
+    fix->courseCdeg = courseCdeg;
+    fix->timestampMs = timestampMs;
+    fix->valid = valid;
+    fix->fixType = valid ? 3U : 0U;
+}
+
+static void makeAttitude(attitudeSnapshot_t *att, int32_t yawCdeg, bool valid)
+{
+    memset(att, 0, sizeof(*att));
+    att->yawCentideg = yawCdeg;
+    att->valid = valid;
+}
+
+static waypoint_t makeWaypoint(int32_t northCm, int32_t eastCm)
+{
+    waypoint_t wp;
+
+    memset(&wp, 0, sizeof(wp));
+    wp.latE7 = northCm;
+    wp.lonE7 = eastCm;
+    return wp;
+}
+
+static void setPositionCm(int32_t northCm, int32_t eastCm, int32_t speedCms,
+                          int32_t courseCdeg)
+{
+    gnssFix_t origin;
+
+    makeFix(&origin, 0, 0, 0, 0, TEST_ORIGIN_TS_MS, true);
+    fakeClockReset(TEST_ORIGIN_TS_MS);
+    positionUpdate(&origin);
+
+    makeFix(&s_fix, cmToE7(northCm), cmToE7(eastCm), speedCms, courseCdeg,
+            TEST_FIX_TS_MS, true);
+    fakeClockAdvanceMs(TEST_FIX_TS_MS - TEST_ORIGIN_TS_MS);
+    positionUpdate(&s_fix);
+}
+
+void setUp(void)
+{
+    fakeClockReset(TEST_ORIGIN_TS_MS);
+    memset(&s_fix, 0, sizeof(s_fix));
+    positionInit(NULL);
+    navInit();
+    waypointInit();
+}
+
+void tearDown(void)
+{
+}
+
+static void test_manual_output_is_invalid(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+
+    setPositionCm(0, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+    memset(&out, 0xFF, sizeof(out));
+
+    navUpdate(&s_fix, &att, NULL, &out);
+
+    TEST_ASSERT_EQUAL_INT(NAV_MANUAL, navGetMode());
+    TEST_ASSERT_FALSE(out.valid);
+    TEST_ASSERT_EQUAL_INT(0, out.axis[3]);
+    TEST_ASSERT_FALSE(out.axesValid);
+}
+
+static void test_empty_waypoints_reject_wp(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    waypoint_t dummy = makeWaypoint(0, 0);
+
+    makeAttitude(&att, 0, true);
+
+    TEST_ASSERT_FALSE(navSetMode(NAV_WP));
+    TEST_ASSERT_EQUAL_INT(NAV_MANUAL, navGetMode());
+    TEST_ASSERT_FALSE(navLoadWaypoints(NULL, 0));
+    TEST_ASSERT_FALSE(navSetMode(NAV_WP));
+    TEST_ASSERT_EQUAL_INT(NAV_MANUAL, navGetMode());
+    TEST_ASSERT_TRUE(navLoadWaypoints(&dummy, 0));
+    TEST_ASSERT_EQUAL_UINT16(0U, waypointCount());
+
+    setPositionCm(0, 0, 0, 0);
+    navUpdate(&s_fix, &att, NULL, &out);
+    TEST_ASSERT_FALSE(out.valid);
+}
+
+static void test_heading_error_sign(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    const waypoint_t wp = makeWaypoint(0, 2000);
+
+    setPositionCm(0, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+    TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+
+    navUpdate(&s_fix, &att, NULL, &out);
+
+    TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
+    TEST_ASSERT_TRUE(out.valid);
+    TEST_ASSERT_TRUE(out.rollDeg > 0);
+    TEST_ASSERT_TRUE(out.yawRateDps > 0);
+    TEST_ASSERT_FALSE(out.axesValid);
+}
+
+static void test_waypoint_advance(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    const waypoint_t list[2] = {
+        makeWaypoint(1000, 0),
+        makeWaypoint(2000, 0),
+    };
+
+    setPositionCm(1000, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+    TEST_ASSERT_TRUE(navLoadWaypoints(list, 2U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+
+    navUpdate(&s_fix, &att, NULL, &out);
+
+    TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
+    TEST_ASSERT_EQUAL_UINT16(1U, waypointActiveIndex());
+    TEST_ASSERT_FALSE(waypointHolding());
+    TEST_ASSERT_TRUE(out.valid);
+}
+
+static void test_last_waypoint_switches_to_loiter(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    const waypoint_t wp = makeWaypoint(1000, 0);
+
+    setPositionCm(1000, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+    TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+
+    navUpdate(&s_fix, &att, NULL, &out);
+
+    TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
+    TEST_ASSERT_TRUE(waypointHolding());
+    TEST_ASSERT_TRUE(out.valid);
+}
+
+static void test_cross_track_sign(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t rightOut;
+    controlSetpoint_t leftOut;
+    const waypoint_t wp = makeWaypoint(5000, 0);
+
+    makeAttitude(&att, 0, true);
+    TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+
+    setPositionCm(450, 90, 0, 0);
+    navUpdate(&s_fix, &att, NULL, &rightOut);
+    TEST_ASSERT_TRUE(rightOut.valid);
+    TEST_ASSERT_TRUE(rightOut.rollDeg < 0);
+
+    setPositionCm(450, -90, 0, 0);
+    navUpdate(&s_fix, &att, NULL, &leftOut);
+    TEST_ASSERT_TRUE(leftOut.valid);
+    TEST_ASSERT_TRUE(leftOut.rollDeg > 0);
+}
+
+static void test_turn_limit_and_throttle_clamp(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    const waypoint_t wp = makeWaypoint(5000, 0);
+
+    setPositionCm(0, 0, 0, 0);
+    makeAttitude(&att, 17000, true);
+    TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+
+    navUpdate(&s_fix, &att, NULL, &out);
+
+    TEST_ASSERT_TRUE(out.valid);
+    TEST_ASSERT_EQUAL_INT32(-(30 << 16), out.rollDeg);
+    TEST_ASSERT_EQUAL_INT32(-(45 << 16), out.yawRateDps);
+    TEST_ASSERT_TRUE(out.axis[3] >= 0);
+    TEST_ASSERT_TRUE(out.axis[3] <= 32767);
+}
+
+static void test_rth_entry_and_arrival(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    const waypoint_t wp = makeWaypoint(5000, 0);
+
+    TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
+    makeAttitude(&att, 0, true);
+
+    setPositionCm(0, 3000, 0, 0);
+    TEST_ASSERT_TRUE(navSetMode(NAV_RTH));
+    navUpdate(&s_fix, &att, NULL, &out);
+    TEST_ASSERT_EQUAL_INT(NAV_RTH, navGetMode());
+    TEST_ASSERT_TRUE(out.valid);
+    TEST_ASSERT_TRUE(out.rollDeg < 0);
+
+    setPositionCm(0, 0, 0, 0);
+    navUpdate(&s_fix, &att, NULL, &out);
+    TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
+    TEST_ASSERT_TRUE(out.valid);
+}
+
+static void test_invalid_fix_holds_state_and_invalidates_output(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    const waypoint_t wp = makeWaypoint(5000, 0);
+    gnssFix_t bad = s_fix;
+
+    setPositionCm(0, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+    TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+
+    bad = s_fix;
+    bad.valid = false;
+    navUpdate(&bad, &att, NULL, &out);
+
+    TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
+    TEST_ASSERT_FALSE(out.valid);
+
+    navUpdate(&s_fix, &att, NULL, &out);
+    TEST_ASSERT_TRUE(out.valid);
+}
+
+static void test_invalid_attitude_invalidates_output(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    const waypoint_t wp = makeWaypoint(5000, 0);
+
+    setPositionCm(0, 0, 0, 0);
+    makeAttitude(&att, 0, false);
+    TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+
+    navUpdate(&s_fix, &att, NULL, &out);
+
+    TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
+    TEST_ASSERT_FALSE(out.valid);
+}
+
+static void test_gnss_loss_timeout_and_recovery(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    const waypoint_t wp = makeWaypoint(5000, 0);
+
+    setPositionCm(0, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+    TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+    navUpdate(&s_fix, &att, NULL, &out);
+    TEST_ASSERT_TRUE(out.valid);
+
+    fakeClockAdvanceMs(NAV_GNSS_LOSS_MS + 1U);
+    navUpdate(&s_fix, &att, NULL, &out);
+    TEST_ASSERT_EQUAL_INT(NAV_RTH, navGetMode());
+    TEST_ASSERT_FALSE(out.valid);
+
+    s_fix.valid = false;
+    fakeClockAdvanceMs(NAV_LOITER_TIMEOUT_MS);
+    navUpdate(&s_fix, &att, NULL, &out);
+    TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
+    TEST_ASSERT_FALSE(out.valid);
+
+    makeFix(&s_fix, s_fix.latE7, s_fix.lonE7, 0, 0, fakeClockNowMs(), true);
+    navUpdate(&s_fix, &att, NULL, &out);
+    TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
+    TEST_ASSERT_TRUE(out.valid);
+}
+
+static void test_waypoint_load_rejects_overflow(void)
+{
+    waypoint_t list[NAV_MAX_WAYPOINTS + 1U];
+    unsigned int i;
+
+    for (i = 0; i < NAV_MAX_WAYPOINTS + 1U; i++) {
+        list[i] = makeWaypoint((int32_t)i, 0);
+    }
+
+    TEST_ASSERT_FALSE(navLoadWaypoints(list, (uint8_t)(NAV_MAX_WAYPOINTS + 1U)));
+    TEST_ASSERT_EQUAL_UINT16(0U, waypointCount());
+}
+
+static void test_mode_transitions(void)
+{
+    const waypoint_t wp = makeWaypoint(1000, 0);
+
+    TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_RTH));
+    TEST_ASSERT_EQUAL_INT(NAV_RTH, navGetMode());
+    TEST_ASSERT_TRUE(navSetMode(NAV_LOITER));
+    TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+    TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
+    TEST_ASSERT_TRUE(navSetMode(NAV_MANUAL));
+    TEST_ASSERT_EQUAL_INT(NAV_MANUAL, navGetMode());
+
+    TEST_ASSERT_FALSE(navSetMode((navState_t)99));
+    TEST_ASSERT_EQUAL_INT(NAV_MANUAL, navGetMode());
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_manual_output_is_invalid);
+    RUN_TEST(test_empty_waypoints_reject_wp);
+    RUN_TEST(test_heading_error_sign);
+    RUN_TEST(test_waypoint_advance);
+    RUN_TEST(test_last_waypoint_switches_to_loiter);
+    RUN_TEST(test_cross_track_sign);
+    RUN_TEST(test_turn_limit_and_throttle_clamp);
+    RUN_TEST(test_rth_entry_and_arrival);
+    RUN_TEST(test_invalid_fix_holds_state_and_invalidates_output);
+    RUN_TEST(test_invalid_attitude_invalidates_output);
+    RUN_TEST(test_gnss_loss_timeout_and_recovery);
+    RUN_TEST(test_waypoint_load_rejects_overflow);
+    RUN_TEST(test_mode_transitions);
+    return UNITY_END();
+}

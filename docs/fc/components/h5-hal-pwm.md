@@ -1,0 +1,108 @@
+# H5 — PWM HAL (Existing, Contract Only)
+
+Status: draft
+Layer: L1
+Milestone: V0
+Depends on: B1
+
+## 1. Purpose
+
+Record the contract of the existing `hal_pwm` implementation so the flight
+controller can rely on it without modifying it.
+
+## 2. Responsibilities
+
+Contract (existing behaviour, plus the range setting):
+
+- LEDC channels 0..5 at 50 Hz, 16-bit duty.
+- MCPWM channels 6..8 at 1 MHz tick, 20 ms period.
+- Per-channel pulse width in microseconds, clamped to the active
+  `[minPulseUs, maxPulseUs]` supplied in the configuration. The HAL never
+  assumes 1000..2000 us; that pair is only the default value of the setting.
+- `halPwmInit` / `halPwmSetPulseUs` / `halPwmDeinit`.
+- `halPwmInit` validates the configured range against 500..2500 us.
+
+## 3. Interface
+
+`hw/hal_pwm.h` (existing):
+
+```c
+typedef struct {
+    uint8_t channels;
+    uint32_t frequencyHz;
+    uint16_t minPulseUs;
+    uint16_t maxPulseUs;
+    const int8_t *pins;
+} hal_pwm_config_t;
+
+bool halPwmInit(const hal_pwm_config_t *cfg);
+void halPwmSetPulseUs(uint8_t channel, uint16_t pulseUs);
+void halPwmDeinit(void);
+```
+
+### 3.1 Numeric ranges
+
+| Parameter | Type | Min | Max | Resolution | Overflow behaviour |
+|---|---|---|---|---|---|
+| `channels` | `uint8`, channels | 1 | 12 (9 used here) | 1 channel | 0, or above `HAL_PWM_MAX_CHANNELS` (12), makes `halPwmInit` return `false` |
+| `frequencyHz` | `uint32`, Hz | 1 | 500 | 1 Hz | 0 returns `false`; if `1000000 / frequencyHz < maxPulseUs` the init returns `false` |
+| `minPulseUs` | `uint16`, us | 500 | 2500 | 1 us | Below 500, above 2500, or `minPulseUs >= maxPulseUs` returns `false` |
+| `maxPulseUs` | `uint16`, us | 500 | 2500 | 1 us | Above 2500, or above the `1000000 / frequencyHz` period, returns `false` |
+| `pulseUs` (set) | `uint16`, us | 0 | 65535 | 1 us | Clamped to the active `[minPulseUs, maxPulseUs]`, never rejected |
+| `channel` (set) | `uint8`, index | 0 | 8 | 1 channel | `>= channels`, or a channel with no pin, is a no-op |
+| Frame period (50 Hz) | `uint32`, us | 20000 | 20000 | 1 us | Fixed by `frequencyHz`; LEDC uses 16-bit duty, MCPWM a 1 us tick |
+
+Range rule: the pulse range is a runtime, validated setting, not a fixed
+physical band. The HAL accepts `minPulseUs` / `maxPulseUs` from the
+configuration and validates `500 <= minPulseUs < maxPulseUs <= 2500`; the
+default is 1000..2000 us. A 90-degree servo uses about 1000..2000 us, while a
+180-degree servo typically needs about 500..2500 us, so the endpoints belong to
+the airframe setting rather than to the driver. The failsafe pulse stays
+1500 us and is clamped into the active range by the output layer. The 50 Hz
+frame is 20000 us, so a 2500 us pulse still fits.
+
+## 4. Behaviour
+
+- `FC_GY87` uses channels 0..4 only, all LEDC, pins 0/1/2/3/5.
+- The active range is the `minPulseUs`/`maxPulseUs` pair from the configuration;
+  the HAL does not carry its own 1000..2000 constant.
+- The HAL clamps out-of-range pulses instead of rejecting them.
+- Range validation (500..2500) is part of this contract; the current driver only
+  rejects `minPulseUs > maxPulseUs` and `maxPulseUs > periodUs`.
+- `halPwmDeinit` stops channels and resets pins.
+
+## 5. Error handling
+
+`halPwmInit` returns `false` on invalid config or driver error. Per-channel
+set is a no-op for an uninitialised channel.
+
+## 6. Resource budget
+
+| Item | Value |
+|---|---|
+| RAM | existing static state, ~200 B |
+| Channels used | 5 of 9 |
+
+## 7. Tests
+
+- Existing behaviour covered by scope measurement: 50 Hz at the default
+  1000..2000 us range.
+- `test_rc_output` exercises the output path through `pwm_output`.
+- HIL: all five channels measured.
+- Contract: `halPwmInit` accepts 500/2500 and rejects 499/2501 and 500/2500
+  swapped.
+- Failing input: `halPwmSetPulseUs` with 0 us or 3000 us produces the active
+  minimum / maximum (1000 us / 2000 us with the default range), not a
+  rejection.
+- Failing input: a channel index at or above `channels` is a no-op and leaves the other channels untouched.
+- Failing input: `halPwmInit` with `channels = 0`, `channels = 13`, `pins = NULL`, `frequencyHz = 0`, `minPulseUs > maxPulseUs`, `minPulseUs < 500`, `maxPulseUs > 2500`, or `maxPulseUs > periodUs` returns `false`.
+
+## 8. Acceptance evidence
+
+Scope capture on channels 0..4; existing tests green.
+
+## 9. Open questions
+
+| # | Question | Default |
+|---|---|---|
+| 1 | Whether MCPWM channels are needed on this airframe | no, 5 LEDC channels are enough |

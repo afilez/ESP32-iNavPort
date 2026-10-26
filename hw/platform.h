@@ -7,8 +7,12 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "platform_def.h"
+
+/* Highest periodic rate accepted by platformPeriodicStart(). */
+#define PLATFORM_PERIODIC_MAX_HZ 1000U
 
 #ifndef TARGET_PLATFORM
 #define TARGET_PLATFORM "esp32c6"
@@ -41,3 +45,15 @@ uint32_t platformMillis(void);
  *   (uint32_t)(nowUs - startUs) >= intervalUs
  * A direct `nowUs > deadlineUs` comparison is not wrap-safe. */
 uint32_t platformMicros(void);
+
+typedef void (*platformPeriodicFn)(void *arg);
+
+/* Start the single periodic callback at `hz`. Returns false for hz 0, a rate
+ * above PLATFORM_PERIODIC_MAX_HZ, a NULL callback, an already running timer or
+ * a timer that cannot be created. The callback runs from the platform timer
+ * task and must not block, allocate or print. */
+bool platformPeriodicStart(uint32_t hz, platformPeriodicFn fn, void *arg);
+
+/* Stop the periodic callback. Idempotent; returns true when no timer remains
+ * running. */
+bool platformPeriodicStop(void);
