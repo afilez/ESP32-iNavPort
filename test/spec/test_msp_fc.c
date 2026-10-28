@@ -2551,6 +2551,101 @@ static void test_inav_set_servo_mixer_rejects_invalid(void)
     assertMixerRulesUnchanged(before);
 }
 
+/*
+ * MSP2_INAV_SELECT_MIXER_PROFILE (0x2080) writes
+ * systemConfig.current_mixer_profile_index and persists the systemConfig PG
+ * block through mspFcSaveConfig().  Every mixer consumer resolves its rule
+ * table through that index, so the assertion below is made on the rule set
+ * mixerApply() loads (mixerLoadTable/servoMixerGet() for mixerActiveRules()),
+ * not on the raw index.
+ */
+static void test_select_mixer_profile_switches_apply_path(void)
+{
+    const uint8_t selectProfile1[] = {1};
+    const uint8_t selectProfile0[] = {0};
+    uint8_t reply[16];
+    servoMixer_t rule;
+
+    /* Profile 1 carries one rule that is distinguishable from profile 0's
+     * four factory rules. */
+    mixerProfiles[1].ServoMixers[0].targetChannel = 6;
+    mixerProfiles[1].ServoMixers[0].inputSource = INPUT_STABILIZED_PITCH;
+    mixerProfiles[1].ServoMixers[0].rate = -250;
+
+    TEST_ASSERT_EQUAL_UINT8(4, mixerLoadTable());
+    TEST_ASSERT_TRUE(servoMixerGet(0, &rule));
+    TEST_ASSERT_EQUAL_UINT8(INPUT_STABILIZED_ROLL, rule.inputSource);
+    TEST_ASSERT_EQUAL_INT16(100, rule.rate);
+
+    TEST_ASSERT_EQUAL_INT(0,
+                          runRequest(MSP2_INAV_SELECT_MIXER_PROFILE,
+                                     selectProfile1, sizeof(selectProfile1),
+                                     reply, sizeof(reply)));
+    /* The persistence hook is the firmware's storageSave() entry point. */
+    TEST_ASSERT_EQUAL_INT(1, s_saveCallCount);
+
+    TEST_ASSERT_EQUAL_UINT8(1, mixerLoadTable());
+    TEST_ASSERT_TRUE(servoMixerGet(0, &rule));
+    TEST_ASSERT_EQUAL_UINT8(6, rule.targetChannel);
+    TEST_ASSERT_EQUAL_UINT8(INPUT_STABILIZED_PITCH, rule.inputSource);
+    TEST_ASSERT_EQUAL_INT16(-250, rule.rate);
+
+    /* Switching back leaves profile 1 intact: the tables are independent. */
+    TEST_ASSERT_EQUAL_INT(0,
+                          runRequest(MSP2_INAV_SELECT_MIXER_PROFILE,
+                                     selectProfile0, sizeof(selectProfile0),
+                                     reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(4, mixerLoadTable());
+    TEST_ASSERT_TRUE(servoMixerGet(0, &rule));
+    TEST_ASSERT_EQUAL_UINT8(0, rule.targetChannel);
+    TEST_ASSERT_EQUAL_INT16(100, rule.rate);
+    TEST_ASSERT_EQUAL_UINT8(6, mixerProfiles[1].ServoMixers[0].targetChannel);
+    TEST_ASSERT_EQUAL_INT16(-250, mixerProfiles[1].ServoMixers[0].rate);
+}
+
+static void test_select_mixer_profile_rejects_bad_request(void)
+{
+    const uint8_t twoBytes[] = {1, 0};
+    const uint8_t outOfRange[] = {MAX_MIXER_PROFILE_COUNT};
+    uint8_t reply[16];
+
+    TEST_ASSERT_EQUAL_INT(-1,
+                          runRequest(MSP2_INAV_SELECT_MIXER_PROFILE, NULL, 0,
+                                     reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1,
+                          runRequest(MSP2_INAV_SELECT_MIXER_PROFILE, twoBytes,
+                                     sizeof(twoBytes), reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1,
+                          runRequest(MSP2_INAV_SELECT_MIXER_PROFILE,
+                                     outOfRange, sizeof(outOfRange), reply,
+                                     sizeof(reply)));
+
+    TEST_ASSERT_EQUAL_UINT8(0, systemConfig.current_mixer_profile_index);
+    TEST_ASSERT_EQUAL_INT(0, s_saveCallCount);
+}
+
+static void test_select_mixer_profile_rejects_while_armed(void)
+{
+    const uint8_t selectProfile1[] = {1};
+    uint8_t reply[16];
+
+    s_armingFlags = MSP_FC_ARMING_FLAG_ARMED;
+    TEST_ASSERT_EQUAL_INT(-1,
+                          runRequest(MSP2_INAV_SELECT_MIXER_PROFILE,
+                                     selectProfile1, sizeof(selectProfile1),
+                                     reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(0, systemConfig.current_mixer_profile_index);
+    TEST_ASSERT_EQUAL_INT(0, s_saveCallCount);
+
+    /* A different arming flag is not "armed". */
+    s_armingFlags = MSP_FC_ARMING_DISABLED_BOXFAILSAFE;
+    TEST_ASSERT_EQUAL_INT(0,
+                          runRequest(MSP2_INAV_SELECT_MIXER_PROFILE,
+                                     selectProfile1, sizeof(selectProfile1),
+                                     reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(1, systemConfig.current_mixer_profile_index);
+}
+
 static void test_inav_set_mixer_accepts_only_custom_airplane(void)
 {
     /* payload[8] must equal MSP_FC_SERVO_COUNT, i.e. MAX_SUPPORTED_SERVOS. */
@@ -4937,6 +5032,9 @@ int main(void)
     RUN_TEST(test_inav_set_servo_mixer_round_trip);
     RUN_TEST(test_inav_set_servo_mixer_wire_zero_means_always);
     RUN_TEST(test_inav_set_servo_mixer_rejects_invalid);
+    RUN_TEST(test_select_mixer_profile_switches_apply_path);
+    RUN_TEST(test_select_mixer_profile_rejects_bad_request);
+    RUN_TEST(test_select_mixer_profile_rejects_while_armed);
     RUN_TEST(test_inav_set_mixer_accepts_only_custom_airplane);
     RUN_TEST(test_common_motor_mixer_is_empty);
     RUN_TEST(test_inav_status_profile_byte_is_zero);

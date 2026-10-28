@@ -63,6 +63,7 @@ void mspFcWriteInavMixer(uint8_t *reply);
 #define MSP2_INAV_SET_MIXER         0x2011   /* iNav msp_protocol_v2_inav.h:39 */
 #define MSP2_INAV_SERVO_MIXER       0x2020   /* iNav msp_protocol_v2_inav.h:61 */
 #define MSP2_INAV_SET_SERVO_MIXER   0x2021   /* iNav msp_protocol_v2_inav.h:62 */
+#define MSP2_INAV_SELECT_MIXER_PROFILE 0x2080 /* iNav msp_protocol_v2_inav.h:104 */
 #define MSP2_COMMON_MOTOR_MIXER     0x1005   /* iNav msp_protocol_v2_common.h:23 */
 #define MSP2_COMMON_SET_MOTOR_MIXER 0x1006   /* iNav msp_protocol_v2_common.h:24 */
 

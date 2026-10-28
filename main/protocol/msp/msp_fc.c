@@ -1045,6 +1045,38 @@ static int handleInavServoMixerSet(const mspPacket_t *request, uint8_t *reply,
 }
 
 /*
+ * MSP2_INAV_SELECT_MIXER_PROFILE (0x2080), one byte
+ * (iNav/6.0/src/main/fc/fc_msp.c:3119-3125).
+ * Switches the active mixer profile.  The index lives in the systemConfig PG
+ * block, so no parameter is added.  iNav clamps an out-of-range index to 0;
+ * this firmware rejects it instead, and also refuses the switch while armed
+ * so the active rule set cannot change under a running mixer.
+ * loadCustomServoMixer() reloads the rule copy and mspFcSaveConfig() persists
+ * the block through the target's storage backend.
+ */
+static int handleSelectMixerProfile(const mspPacket_t *request, uint8_t *reply,
+                                    int replySize)
+{
+    uint8_t index;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 1) {
+        return -1;
+    }
+    index = request->payload[0];
+    if (index >= MAX_MIXER_PROFILE_COUNT) {
+        return -1;
+    }
+    if ((mspFcSnapshotArmingFlags() & MSP_FC_ARMING_FLAG_ARMED) != 0) {
+        return -1;
+    }
+    systemConfig.current_mixer_profile_index = index;
+    loadCustomServoMixer();
+    return mspFcSaveConfig() ? 0 : -1;
+}
+
+/*
  * MSP2_INAV_SET_MIXER (0x2011), 9 bytes
  * (iNav/6.0/src/main/fc/fc_msp.c:3005-3019). This firmware has one mixer
  * table, so only the custom-airplane descriptor with nine servos and no
@@ -3830,6 +3862,8 @@ static const mspFcCommand_t s_commands[] = {
      MSP_FC_INAV_SERVO_MIXER_READ_SIZE, NULL, writeInavServoMixer, NULL},
     {MSP2_INAV_SET_SERVO_MIXER, "MSP2_INAV_SET_SERVO_MIXER", 0, NULL, NULL,
      handleInavServoMixerSet},
+    {MSP2_INAV_SELECT_MIXER_PROFILE, "MSP2_INAV_SELECT_MIXER_PROFILE", 0, NULL,
+     NULL, handleSelectMixerProfile},
     {MSP2_COMMON_MOTOR_MIXER, "MSP2_COMMON_MOTOR_MIXER", 0, NULL, writeEmpty,
      NULL},
     {MSP2_COMMON_SET_MOTOR_MIXER, "MSP2_COMMON_SET_MOTOR_MIXER", 0, NULL, NULL,
