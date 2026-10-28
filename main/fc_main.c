@@ -522,6 +522,7 @@ static void controlSlot(void *arg)
         attitudePtr = &attitude;
     }
     rcModesUpdateActivated(rc);
+    logicConditionUpdateTask(nowMs);
     fcApplyModeSwitch(s_navOutputValid);
     processRcAdjustments(rc, nowUs);
     consoleSetModeStatus(controlGetMode(), s_navOutputValid,

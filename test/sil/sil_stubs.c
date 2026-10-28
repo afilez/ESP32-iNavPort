@@ -114,3 +114,17 @@ int uartReadIBUSPort(int port, uint8_t *buf, int maxLen, int timeoutMs)
     (void)timeoutMs;
     return silTakeGnss(buf, maxLen);
 }
+
+uint16_t rxGetChannelValue(uint8_t channel)
+{
+    const rcChannels_t *rc = fcBridgeGetChannels();
+
+    if (rc == NULL || channel >= rc->count) {
+        return 0;
+    }
+    if (rc->us[channel] < RC_CHANNEL_MIN_US ||
+        rc->us[channel] > RC_CHANNEL_MAX_US) {
+        return 0;
+    }
+    return rc->us[channel];
+}

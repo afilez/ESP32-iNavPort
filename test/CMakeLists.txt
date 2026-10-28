@@ -349,6 +349,7 @@ add_test(NAME test_mag COMMAND test_mag)
 
 add_executable(test_mag_cal
     spec/test_mag_cal.c
+    spec/mocks/fake_rx.c
     spec/mocks/fake_storage.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
@@ -369,6 +370,7 @@ add_test(NAME test_mag_cal COMMAND test_mag_cal)
 
 add_executable(test_calibration
     spec/test_calibration.c
+    spec/mocks/fake_rx.c
     spec/mocks/fake_storage.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
@@ -424,6 +426,7 @@ add_test(NAME test_rc_modes COMMAND test_rc_modes)
 
 add_executable(test_msp_fc
     spec/test_msp_fc.c
+    spec/mocks/fake_rx.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
@@ -508,6 +511,7 @@ set(PORT_CONFIG_TARGETS
 foreach(port_target ${PORT_CONFIG_TARGETS})
     add_executable(test_port_config_${port_target}
         spec/test_port_config.c
+        spec/mocks/fake_rx.c
         spec/fc_console_stub.c
         spec/mocks/fake_storage.c
         ${CMAKE_SOURCE_DIR}/../main/cli/console.c
@@ -522,8 +526,8 @@ foreach(port_target ${PORT_CONFIG_TARGETS})
         ${CMAKE_SOURCE_DIR}/../main/config/storage.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
-        ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
-        ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
         ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
         ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
         ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
@@ -658,6 +662,7 @@ add_test(NAME test_pid COMMAND test_pid)
 
 add_executable(test_mixer
     spec/test_mixer.c
+    spec/mocks/fake_rx.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     spec/mocks/stub_control_limits.c
@@ -677,6 +682,7 @@ add_test(NAME test_mixer COMMAND test_mixer)
 
 add_executable(test_storage
     spec/test_storage.c
+    spec/mocks/fake_rx.c
     spec/mocks/fake_storage.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
@@ -694,12 +700,68 @@ add_test(NAME test_storage COMMAND test_storage)
 
 add_executable(test_logic_conditions
     spec/test_logic_conditions.c
+    spec/mocks/fake_clock.c
+    spec/mocks/fake_rx.c
+    spec/mocks/mock_pwm.c
+    spec/mocks/stub_control_limits.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/logic_condition_engine.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+    ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_logic_conditions PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_logic_conditions PRIVATE
+    CONFIG_TARGET_FC_GY87=1 TEST_MODE)
+target_include_directories(test_logic_conditions PRIVATE
+    ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
+target_link_libraries(test_logic_conditions fixmath_host m)
 add_test(NAME test_logic_conditions COMMAND test_logic_conditions)
+
+set(LINK_GUARD_SOURCES
+    spec/mocks/fake_clock.c
+    spec/mocks/mock_pwm.c
+    spec/mocks/stub_control_limits.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/logic_condition_engine.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+    ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+add_executable(link_guard_probe EXCLUDE_FROM_ALL
+    spec/test_link_guard.c
+    ${LINK_GUARD_SOURCES})
+target_compile_definitions(link_guard_probe PRIVATE
+    CONFIG_TARGET_FC_GY87=1 TEST_MODE)
+target_include_directories(link_guard_probe PRIVATE
+    ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
+target_link_libraries(link_guard_probe fixmath_host m)
+add_test(NAME test_link_guard
+         COMMAND ${CMAKE_COMMAND} -DPROBE=link_guard_probe
+                 -P ${CMAKE_SOURCE_DIR}/spec/run_link_guard.cmake)
 
 add_executable(test_hal_pwm
     spec/test_hal_pwm.c
@@ -767,6 +829,7 @@ add_test(NAME test_failsafe COMMAND test_failsafe)
 
 add_executable(test_control
     spec/test_control.c
+    spec/mocks/fake_rx.c
     spec/mocks/mock_pwm.c
     spec/mocks/fake_clock.c
     ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
@@ -1036,6 +1099,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/logic_condition_engine.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
     ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c

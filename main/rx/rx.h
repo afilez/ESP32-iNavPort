@@ -1,19 +1,27 @@
 /*
  * Receiver abstraction.
  *
- * One runtime-selected provider feeds a protocol-neutral channel snapshot.
- * The shape follows iNav 6.0 src/main/rx/rx.h (rxConfig_t, runtime state,
- * provider selected from configuration) but the driver table is local: every
- * provider is linked unconditionally and selected at runtime, so there is no
- * compile-time capability gate.  Wire formats are converted to microseconds
- * by the driver before publication; consumers only see rcChannels_t.
+ * The dispatch shape follows iNav 6.0 src/main/rx/rx.h:153-169 and
+ * src/main/rx/rx.c:183-265: one rxRuntimeConfig_t per receiver instance,
+ * provider init installs rcReadRawFn / rcFrameStatusFn / rcProcessFrameFn,
+ * and serialRxInit() selects the provider with a switch.
+ *
+ * The local iNav fork (/home/felix/Downloads/inav, src/main/rx/rx.c:88-124,
+ * 522-660, 720-780) supplies the two-instance hot-standby policy:
+ * rc_data[MAX_RC_COUNT], per-instance runtime state, rxUpdateCheck(), the
+ * failsafe-channel window and a 200 ms anti-flap guard.
+ *
+ * Deliberate differences, all documented in
+ * docs/fc/components/rx-abstraction.md:
+ *   - the instance-to-UART binding is explicit: the FUNCTION_RX_SERIAL ports
+ *     come from the resolved portConfig_t and are assigned in ascending
+ *     identifier order, never by first-free-port order;
+ *   - the project clock is milliseconds (platformMillis), not microseconds;
+ *   - only the project's provider set is linked, and all of it is always
+ *     linked (selection is a runtime decision).
  *
  * AETR channels occupy indices 0..3.  Auxiliary channel N (0-based) is
  * channel (NON_AUX_CHANNEL_COUNT + N), i.e. aux 0 is channel 4.
- *
- * Provenance: the protocol parsers are reused from main/protocol; this layer
- * only adds the selection/vtable plumbing, mirroring the roles of iNav's
- * rx.c and rx/<provider>.c without copying their implementations.
  */
 
 #pragma once
@@ -24,9 +32,31 @@
 
 #include "config/port_config.h"
 #include "rc/rc_channels.h"
+#include "target_config.h"
+
+#ifndef TARGET_MAX_RC_COUNT
+#ifdef TEST_MODE
+#define TARGET_MAX_RC_COUNT 2
+#else
+#define TARGET_MAX_RC_COUNT 1
+#endif
+#endif
+
+#if TARGET_MAX_RC_COUNT > 2
+#error "TARGET_MAX_RC_COUNT above 2 has no implementation"
+#endif
+
+#define RX_INSTANCE_MAX TARGET_MAX_RC_COUNT
 
 /* AETR occupy channels 0..3; aux index 0 is channel 4. */
 #define NON_AUX_CHANNEL_COUNT 4
+
+/* iNav rc_frame_status_t bits (rx.h:190-196), used by rcFrameStatusFn. */
+#define RX_FRAME_PENDING             0u
+#define RX_FRAME_COMPLETE            (1u << 0)
+#define RX_FRAME_FAILSAFE            (1u << 1)
+#define RX_FRAME_PROCESSING_REQUIRED (1u << 2)
+#define RX_FRAME_DROPPED             (1u << 3)
 
 typedef enum {
     RX_PROVIDER_NONE = 0,
@@ -35,50 +65,103 @@ typedef enum {
     RX_PROVIDER_SBUS
 } rxProvider_e;
 
+/* iNav 6.0 rxReceiverType_e (src/main/rx/rx.h:62-67).  Only SERIAL has a
+ * backend here; NONE idles, and MSP/SIM are persisted for Configurator
+ * parity without pretending to be a serial receiver. */
+typedef enum {
+    RX_TYPE_NONE = 0,
+    RX_TYPE_SERIAL,
+    RX_TYPE_MSP,
+    RX_TYPE_SIM
+} rxReceiverType_e;
+
+/*
+ * Per-instance resolved configuration, the project subset of iNav rxConfig_t
+ * (iNav/6.0/src/main/rx/rx.h:111-147) plus the fork failsafe-channel fields
+ * (local fork rx.h:142-144).  failsafeChannel is 1-based; 0 disables the
+ * window.  The fork stores failsafe_min/max, but this firmware has no
+ * parameters for them and r73 must not add any, so rx.c fills the fork's PG
+ * defaults (both zero) and the window stays inert.
+ */
 typedef struct {
     rxProvider_e provider;
-    uint8_t      uartPort;  /* business UART index: 0 or 1 */
-    uint32_t     baud;      /* effective baud from the resolved port view */
-    bool         invertRx;  /* invert request; rejected for SBUS today */
+    uint8_t      uartPort;
+    uint32_t     baud;
+    bool         invertRx;
+    bool         invertSupported;
+    uint8_t      failsafeChannel;
+    uint16_t     failsafeMinUs;
+    uint16_t     failsafeMaxUs;
 } rxConfig_t;
 
+typedef struct rxRuntimeConfig_s rxRuntimeConfig_t;
+
+typedef uint16_t (*rcReadRawDataFnPtr)(const rxRuntimeConfig_t *rxRuntimeConfig,
+                                       uint8_t chan);
+typedef uint8_t (*rcFrameStatusFnPtr)(rxRuntimeConfig_t *rxRuntimeConfig);
+typedef bool (*rcProcessFrameFnPtr)(const rxRuntimeConfig_t *rxRuntimeConfig);
+typedef uint8_t (*rcGetLinkQualityFnPtr)(const rxRuntimeConfig_t *rxRuntimeConfig);
+
+/*
+ * Runtime state of one receiver instance.  The first five members mirror
+ * iNav rxRuntimeConfig_t; instanceIndex mirrors the fork's
+ * protocolInstanceIndex.  The binding fields are the explicit replacement for
+ * the reference's first-free-port lookup, and frameData points at the
+ * protocol's static per-instance decoder state.
+ */
+struct rxRuntimeConfig_s {
+    uint8_t              channelCount;
+    uint32_t             rxSignalTimeoutMs;
+    rcReadRawDataFnPtr   rcReadRawFn;
+    rcFrameStatusFnPtr   rcFrameStatusFn;
+    rcProcessFrameFnPtr  rcProcessFrameFn;
+    rcGetLinkQualityFnPtr rcGetLinkQualityFn;
+    uint8_t              instanceIndex;
+    rxProvider_e         provider;
+    uint8_t              uartPort;
+    uint32_t             baud;
+    void                *frameData;
+};
+
 typedef struct {
-    rxProvider_e provider;  /* selected provider, NONE when idle */
-    uint8_t      uartPort;  /* business UART index: 0 or 1 */
-    uint32_t     baud;      /* effective baud of uartPort */
+    rxProvider_e provider;
+    uint8_t      uartPort;
+    uint32_t     baud;
     uint8_t      channelCount;
     bool         valid;
     uint32_t     lastUpdateMs;
     uint8_t      linkQuality;
+    uint8_t      activeInstance;
 } rxRuntimeState_t;
 
-/*
- * Provider driver.  process() drains the provider's UART and updates its
- * parser state; read() converts that state into the canonical snapshot.
- * Both run from rxProcess(); read() alone is called after selection so a
- * freshly selected driver publishes a valid (if not yet receiving) snapshot.
- */
-typedef struct {
-    const char *name;
-    bool (*init)(const rxConfig_t *cfg);
-    void (*process)(void);
-    void (*read)(rcChannels_t *out);
-} rxDriver_t;
+extern rxRuntimeConfig_t rxRuntimeConfig;
+#if RX_INSTANCE_MAX > 1
+extern rxRuntimeConfig_t rxRuntimeConfig_2;
+#endif
 
 /*
- * Install the runtime port view and select a provider.  A NULL view restores
- * the compiled TARGET binding.  A view with an unknown provider, a UART above
- * 1 (port 2 is the receive-only LP UART) or an SBUS request with invertRx set
- * is rejected: the compiled binding is restored and false is returned.  The
- * reason is logged through the shared logging facility.
+ * Install the runtime port view.  A NULL view restores the compiled TARGET
+ * binding.  No hardware is touched: rxInit() opens the runtime serial ports.
+ * The primary instance uses the lowest FUNCTION_RX_SERIAL port and
+ * serialrx_provider.  The back-up instance exists only when receiver2Type is
+ * non-zero, a second FUNCTION_RX_SERIAL port exists and
+ * serialRxProviderRx2 is a known provider.  An invalid primary view keeps the
+ * previous view and returns false; an invalid back-up leaves the primary
+ * running.
  */
 bool rxApplyConfig(const portConfig_t *cfg);
 
-/* (Re)initialise the selected provider; false when the receiver stays idle. */
+/* (Re)initialise the configured instances; false when no receiver is usable. */
 bool rxInit(void);
 
-/* Poll the selected provider and refresh the published snapshot. */
+/* Poll every open instance, then select and publish the active one. */
 void rxProcess(void);
+
+/* iNav serialRxInit(): provider switch that installs the runtime callbacks. */
+bool serialRxInit(const rxConfig_t *cfg, rxRuntimeConfig_t *runtime);
+
+/* iNav-style frame-status poll for every open instance (millisecond clock). */
+bool rxUpdateCheck(uint32_t nowMs);
 
 /* Canonical snapshot; never NULL. */
 const rcChannels_t *rxGetChannels(void);
