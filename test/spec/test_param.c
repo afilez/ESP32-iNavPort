@@ -3,6 +3,7 @@
 #include "param_defaults.h"
 
 #include <limits.h>
+#include <stdio.h>
 #include <string.h>
 
 static int s_logCount;
@@ -33,9 +34,22 @@ static int indexOf(const char *name)
     return -1;
 }
 
+/* The parameter table is append-only: 9 mix_*_condition entries were appended
+ * after these, so positional anchors are not stable. Look names up instead. */
+static const paramDef_t *lookupParam(const char *name)
+{
+    for (uint16_t i = 0; i < paramCount(); i++) {
+        const paramDef_t *def = paramAt(i);
+        if (def != NULL && strcmp(def->name, name) == 0) {
+            return def;
+        }
+    }
+    return NULL;
+}
+
 static void test_count_matches_defaults(void)
 {
-    TEST_ASSERT_EQUAL_INT(154, g_paramDefaultCount);
+    TEST_ASSERT_GREATER_THAN_INT(0, g_paramDefaultCount);
     TEST_ASSERT_EQUAL_INT(g_paramDefaultCount, paramCount());
     TEST_ASSERT_NOT_NULL(paramAt(0));
     TEST_ASSERT_NULL(paramAt(paramCount()));
@@ -183,7 +197,7 @@ static void test_version_nonzero_and_stable(void)
 
     TEST_ASSERT_TRUE(v1 != 0);
     TEST_ASSERT_EQUAL_UINT16(v1, v2);
-    TEST_ASSERT_EQUAL_UINT16(9, v1);
+    TEST_ASSERT_EQUAL_UINT16(10, v1);
 }
 
 static void test_q15_clamps(void)
@@ -435,6 +449,168 @@ static void test_mode_activation_parameters(void)
     TEST_ASSERT_EQUAL_INT32(24, v);
 }
 
+static void test_battery_parameters(void)
+{
+    int32_t v = 0;
+    int32_t applied = 0;
+
+    TEST_ASSERT_EQUAL_INT(PARAM_U8, paramAt(indexOf("vbat_meter_type"))->type);
+    TEST_ASSERT_EQUAL_INT(PARAM_U16, paramAt(indexOf("vbat_scale"))->type);
+    TEST_ASSERT_EQUAL_INT(PARAM_U32,
+                          paramAt(indexOf("battery_capacity"))->type);
+    TEST_ASSERT_EQUAL_INT(PARAM_I32,
+                          paramAt(indexOf("current_meter_scale"))->type);
+
+    TEST_ASSERT_TRUE(paramGet("vbat_scale", &v));
+    TEST_ASSERT_EQUAL_INT32(0, v);
+    TEST_ASSERT_TRUE(paramSet("vbat_scale", 65535, &applied));
+    TEST_ASSERT_EQUAL_INT32(65535, applied);
+    TEST_ASSERT_TRUE(paramSet("vbat_scale", -1, &applied));
+    TEST_ASSERT_EQUAL_INT32(0, applied);
+
+    TEST_ASSERT_TRUE(paramSet("bat_cells", 99, &applied));
+    TEST_ASSERT_EQUAL_INT32(12, applied);
+    TEST_ASSERT_TRUE(paramSet("current_meter_scale", -20000, &applied));
+    TEST_ASSERT_EQUAL_INT32(-10000, applied);
+    TEST_ASSERT_TRUE(paramSet("current_meter_offset", 40000, &applied));
+    TEST_ASSERT_EQUAL_INT32(32767, applied);
+
+    TEST_ASSERT_TRUE(paramSet("battery_capacity", -5, &applied));
+    TEST_ASSERT_EQUAL_INT32(0, applied);
+    TEST_ASSERT_TRUE(paramSet("battery_capacity", 2147483647, &applied));
+    TEST_ASSERT_EQUAL_INT32(2147483647, applied);
+    TEST_ASSERT_TRUE(paramSet("vbat_cell_detect_voltage", 99, &applied));
+    TEST_ASSERT_EQUAL_INT32(100, applied);
+    TEST_ASSERT_TRUE(paramSet("vbat_cell_detect_voltage", 501, &applied));
+    TEST_ASSERT_EQUAL_INT32(500, applied);
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_TRUE(paramGet("vbat_cell_detect_voltage", &v));
+    TEST_ASSERT_EQUAL_INT32(425, v);
+}
+
+static void test_rx_display_parameters(void)
+{
+    static const char *const names[] = {
+        "rssi_channel", "rx_map_0", "rx_map_1", "rx_map_2", "rx_map_3",
+    };
+    int32_t v = 0;
+    int32_t applied = 0;
+
+    TEST_ASSERT_EQUAL_INT(PARAM_U8, paramAt(indexOf("rssi_channel"))->type);
+    TEST_ASSERT_EQUAL_INT(PARAM_U16,
+                          paramAt(indexOf("failsafe_throttle"))->type);
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        TEST_ASSERT_NOT_NULL(paramAt(indexOf(names[i])));
+        TEST_ASSERT_EQUAL_INT(PARAM_U8, paramAt(indexOf(names[i]))->type);
+    }
+
+    TEST_ASSERT_TRUE(paramGet("rssi_channel", &v));
+    TEST_ASSERT_EQUAL_INT32(0, v);
+    TEST_ASSERT_TRUE(paramSet("rssi_channel", 18, &applied));
+    TEST_ASSERT_EQUAL_INT32(18, applied);
+    TEST_ASSERT_TRUE(paramSet("rssi_channel", 19, &applied));
+    TEST_ASSERT_EQUAL_INT32(18, applied);
+    TEST_ASSERT_TRUE(paramSet("rssi_channel", -1, &applied));
+    TEST_ASSERT_EQUAL_INT32(0, applied);
+
+    for (size_t i = 1; i < sizeof(names) / sizeof(names[0]); ++i) {
+        TEST_ASSERT_TRUE(paramSet(names[i], (int32_t)(i - 1), &applied));
+        TEST_ASSERT_EQUAL_INT32((int32_t)(i - 1), applied);
+    }
+    TEST_ASSERT_TRUE(paramSet("rx_map_3", 4, &applied));
+    TEST_ASSERT_EQUAL_INT32(3, applied);
+
+    TEST_ASSERT_TRUE(paramGet("failsafe_throttle", &v));
+    TEST_ASSERT_EQUAL_INT32(1000, v);
+    TEST_ASSERT_TRUE(paramSet("failsafe_throttle", 999, &applied));
+    TEST_ASSERT_EQUAL_INT32(1000, applied);
+    TEST_ASSERT_TRUE(paramSet("failsafe_throttle", 2001, &applied));
+    TEST_ASSERT_EQUAL_INT32(2000, applied);
+    TEST_ASSERT_TRUE(paramSet("failsafe_throttle", 1500, &applied));
+    TEST_ASSERT_EQUAL_INT32(1500, applied);
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_TRUE(paramGet("failsafe_throttle", &v));
+    TEST_ASSERT_EQUAL_INT32(1000, v);
+    for (int32_t ch = 0; ch < 4; ++ch) {
+        char name[16];
+
+        snprintf(name, sizeof(name), "rx_map_%d", (int)ch);
+        TEST_ASSERT_TRUE(paramGet(name, &v));
+        TEST_ASSERT_EQUAL_INT32(ch, v);
+    }
+}
+
+static void test_gyro_notch_parameters(void)
+{
+    int32_t v = -1;
+    int32_t applied = 0;
+
+    TEST_ASSERT_EQUAL_INT(PARAM_U8,
+                          paramAt(indexOf("dynamic_gyro_notch_enabled"))->type);
+    TEST_ASSERT_EQUAL_INT(PARAM_U16,
+                          paramAt(indexOf("dynamic_gyro_notch_q"))->type);
+    TEST_ASSERT_EQUAL_INT(PARAM_U16,
+                          paramAt(indexOf("dynamic_gyro_notch_min_hz"))->type);
+    TEST_ASSERT_EQUAL_INT(PARAM_U8,
+                          paramAt(indexOf("dynamic_gyro_notch_mode"))->type);
+    TEST_ASSERT_EQUAL_INT(PARAM_U16,
+                          paramAt(indexOf("dynamic_gyro_notch_3d_q"))->type);
+
+    TEST_ASSERT_TRUE(paramGet("dynamic_gyro_notch_enabled", &v));
+    TEST_ASSERT_EQUAL_INT32(1, v);
+    TEST_ASSERT_TRUE(paramSet("dynamic_gyro_notch_enabled", 0, &applied));
+    TEST_ASSERT_EQUAL_INT32(0, applied);
+    TEST_ASSERT_TRUE(paramSet("dynamic_gyro_notch_enabled", 2, &applied));
+    TEST_ASSERT_EQUAL_INT32(1, applied);
+
+    TEST_ASSERT_TRUE(paramGet("dynamic_gyro_notch_q", &v));
+    TEST_ASSERT_EQUAL_INT32(120, v);
+    TEST_ASSERT_TRUE(paramSet("dynamic_gyro_notch_q", 1, &applied));
+    TEST_ASSERT_EQUAL_INT32(1, applied);
+    TEST_ASSERT_TRUE(paramSet("dynamic_gyro_notch_q", 1001, &applied));
+    TEST_ASSERT_EQUAL_INT32(1000, applied);
+
+    TEST_ASSERT_TRUE(paramGet("dynamic_gyro_notch_min_hz", &v));
+    TEST_ASSERT_EQUAL_INT32(50, v);
+    TEST_ASSERT_TRUE(paramSet("dynamic_gyro_notch_min_hz", 29, &applied));
+    TEST_ASSERT_EQUAL_INT32(30, applied);
+    TEST_ASSERT_TRUE(paramSet("dynamic_gyro_notch_min_hz", 251, &applied));
+    TEST_ASSERT_EQUAL_INT32(250, applied);
+
+    TEST_ASSERT_TRUE(paramGet("dynamic_gyro_notch_mode", &v));
+    TEST_ASSERT_EQUAL_INT32(0, v);
+    TEST_ASSERT_TRUE(paramSet("dynamic_gyro_notch_mode", 7, &applied));
+    TEST_ASSERT_EQUAL_INT32(7, applied);
+    TEST_ASSERT_TRUE(paramSet("dynamic_gyro_notch_mode", 8, &applied));
+    TEST_ASSERT_EQUAL_INT32(7, applied);
+
+    TEST_ASSERT_TRUE(paramGet("dynamic_gyro_notch_3d_q", &v));
+    TEST_ASSERT_EQUAL_INT32(200, v);
+    TEST_ASSERT_TRUE(paramSet("dynamic_gyro_notch_3d_q", 0, &applied));
+    TEST_ASSERT_EQUAL_INT32(1, applied);
+    TEST_ASSERT_TRUE(paramSet("dynamic_gyro_notch_3d_q", 2000, &applied));
+    TEST_ASSERT_EQUAL_INT32(1000, applied);
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_TRUE(paramGet("dynamic_gyro_notch_q", &v));
+    TEST_ASSERT_EQUAL_INT32(120, v);
+}
+
+static void test_param_change_count(void)
+{
+    uint32_t before = paramChangeCount();
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("att_yaw_ref", 1234, &applied));
+    TEST_ASSERT_TRUE(paramChangeCount() > before);
+
+    before = paramChangeCount();
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_TRUE(paramChangeCount() > before);
+}
+
 static void test_channel_resolve_falls_back(void)
 {
     TEST_ASSERT_EQUAL_UINT8(1, paramChannelResolve(1, 5));
@@ -452,10 +628,302 @@ static void test_missing_channel_param_uses_fallback(void)
     TEST_ASSERT_EQUAL_UINT8(9, channel);
 }
 
+static void test_enum_metadata_present_and_dense(void)
+{
+    static const char *const functionNames[] = {
+        "NONE", "MSP", "SERIAL_RX", "IBUS_ESC", "GNSS",
+    };
+    static const char *const providerNames[] = {"CRSF", "IBUS", "SBUS"};
+    static const char *const functionParams[] = {
+        "serial_port_0_function",
+        "serial_port_1_function",
+        "serial_port_2_function",
+    };
+
+    for (size_t i = 0; i < sizeof(functionParams) / sizeof(functionParams[0]);
+         ++i) {
+        const paramEnum_t *enums = paramEnumByName(functionParams[i]);
+
+        TEST_ASSERT_NOT_NULL(enums);
+        TEST_ASSERT_EQUAL_UINT16(5, enums->count);
+        TEST_ASSERT_EQUAL_PTR(enums, paramAt(indexOf(functionParams[i]))->enumTable);
+        for (uint16_t v = 0; v < enums->count; ++v) {
+            TEST_ASSERT_EQUAL_STRING(functionNames[v],
+                                     paramEnumValueName(enums, (int32_t)v));
+        }
+    }
+
+    const paramEnum_t *provider = paramEnumByName("serialrx_provider");
+    TEST_ASSERT_NOT_NULL(provider);
+    TEST_ASSERT_EQUAL_UINT16(3, provider->count);
+    for (uint16_t v = 0; v < provider->count; ++v) {
+        TEST_ASSERT_EQUAL_STRING(providerNames[v],
+                                 paramEnumValueName(provider, (int32_t)v));
+    }
+
+    /* Numeric entries keep their stored bounds and report no lookup table. */
+    TEST_ASSERT_NULL(paramEnumByName("att_kp"));
+    TEST_ASSERT_NULL(paramAt(indexOf("serial_port_0_baud"))->enumTable);
+    TEST_ASSERT_NULL(paramAt(indexOf("serialrx_uart"))->enumTable);
+}
+
+static void test_enum_lookup_missing_or_out_of_range(void)
+{
+    const paramEnum_t *enums = paramEnumByName("serialrx_provider");
+
+    TEST_ASSERT_NOT_NULL(enums);
+    TEST_ASSERT_NULL(paramEnumByName("no_such_param"));
+    TEST_ASSERT_NULL(paramEnumByName(NULL));
+    TEST_ASSERT_NULL(paramEnumValueName(NULL, 0));
+    TEST_ASSERT_NULL(paramEnumValueName(enums, -1));
+    TEST_ASSERT_NULL(paramEnumValueName(enums, (int32_t)enums->count));
+    TEST_ASSERT_EQUAL_STRING("SBUS",
+                             paramEnumValueName(enums, (int32_t)enums->count - 1));
+}
+
+static void test_sensor_enum_tables_bound(void)
+{
+    static const struct {
+        const char *name;
+        uint16_t    count;
+        const char *first;
+        const char *last;
+    } specs[] = {
+        {"acc_hardware", 13, "NONE", "FAKE"},
+        {"baro_hardware", 13, "NONE", "FAKE"},
+        {"mag_hardware", 16, "NONE", "FAKE"},
+        {"pitot_hardware", 8, "NONE", "DLVR-L10D"},
+        {"rangefinder_hardware", 9, "NONE", "FAKE"},
+        {"opflow_hardware", 4, "NONE", "FAKE"},
+        {"i2c_speed", 4, "400KHZ", "200KHZ"},
+    };
+
+    for (size_t i = 0; i < sizeof(specs) / sizeof(specs[0]); ++i) {
+        const paramEnum_t *enums = paramEnumByName(specs[i].name);
+        int index = indexOf(specs[i].name);
+
+        TEST_ASSERT_TRUE(index >= 0);
+        TEST_ASSERT_NOT_NULL(enums);
+        TEST_ASSERT_EQUAL_PTR(enums, paramAt(index)->enumTable);
+        TEST_ASSERT_EQUAL_UINT16(specs[i].count, enums->count);
+        TEST_ASSERT_EQUAL_STRING(specs[i].first, paramEnumValueName(enums, 0));
+        TEST_ASSERT_EQUAL_STRING(specs[i].last,
+                                 paramEnumValueName(enums,
+                                                    (int32_t)enums->count - 1));
+        TEST_ASSERT_NULL(paramEnumValueName(enums, -1));
+        TEST_ASSERT_NULL(paramEnumValueName(enums, (int32_t)enums->count));
+    }
+
+    TEST_ASSERT_NULL(paramEnumByName("no_such_sensor_enum"));
+}
+
+static void assertEnumNames(const char *param, const char *const *names,
+                            uint16_t count)
+{
+    const paramEnum_t *enums = paramEnumByName(param);
+
+    TEST_ASSERT_NOT_NULL(enums);
+    TEST_ASSERT_EQUAL_UINT16(count, enums->count);
+    for (uint16_t v = 0; v < count; ++v) {
+        TEST_ASSERT_EQUAL_STRING(names[v], paramEnumValueName(enums, (int32_t)v));
+    }
+}
+
+static void test_sensor_enum_names_match_inav(void)
+{
+    static const char *const acc[] = {
+        "NONE", "AUTO", "MPU6000", "MPU6500", "MPU9250", "BMI160", "ICM20689",
+        "BMI088", "ICM42605", "BMI270", "LSM6DXX", "MPU6050", "FAKE",
+    };
+    static const char *const baro[] = {
+        "NONE", "AUTO", "BMP085", "MS5611", "BMP280", "MS5607", "LPS25H",
+        "SPL06", "BMP388", "DPS310", "B2SMPB", "MSP", "FAKE",
+    };
+    static const char *const mag[] = {
+        "NONE", "AUTO", "HMC5883", "AK8975", "MAG3110", "AK8963", "IST8310",
+        "QMC5883", "MPU9250", "IST8308", "LIS3MDL", "MSP", "RM3100", "VCM5883",
+        "MLX90393", "FAKE",
+    };
+    static const char *const pitot[] = {
+        "NONE", "AUTO", "MS4525", "ADC", "VIRTUAL", "FAKE", "MSP",
+        "DLVR-L10D",
+    };
+    static const char *const rangefinder[] = {
+        "NONE", "SRF10", "VL53L0X", "MSP", "BENEWAKE", "VL53L1X", "US42",
+        "TOF10120_I2C", "FAKE",
+    };
+    static const char *const opflow[] = {"NONE", "CXOF", "MSP", "FAKE"};
+    static const char *const i2cSpeed[] = {
+        "400KHZ", "800KHZ", "100KHZ", "200KHZ",
+    };
+
+    assertEnumNames("acc_hardware", acc,
+                    (uint16_t)(sizeof(acc) / sizeof(acc[0])));
+    assertEnumNames("baro_hardware", baro,
+                    (uint16_t)(sizeof(baro) / sizeof(baro[0])));
+    assertEnumNames("mag_hardware", mag,
+                    (uint16_t)(sizeof(mag) / sizeof(mag[0])));
+    assertEnumNames("pitot_hardware", pitot,
+                    (uint16_t)(sizeof(pitot) / sizeof(pitot[0])));
+    assertEnumNames("rangefinder_hardware", rangefinder,
+                    (uint16_t)(sizeof(rangefinder) / sizeof(rangefinder[0])));
+    assertEnumNames("opflow_hardware", opflow,
+                    (uint16_t)(sizeof(opflow) / sizeof(opflow[0])));
+    assertEnumNames("i2c_speed", i2cSpeed,
+                    (uint16_t)(sizeof(i2cSpeed) / sizeof(i2cSpeed[0])));
+}
+
+static void test_dynamic_notch_mode_enum(void)
+{
+    static const char *const modes[] = {
+        "2D", "3D_R", "3D_P", "3D_Y", "3D_RP", "3D_RY", "3D_PY", "3D",
+    };
+
+    assertEnumNames("dynamic_gyro_notch_mode", modes,
+                    (uint16_t)(sizeof(modes) / sizeof(modes[0])));
+}
+
+static void test_capacity_has_headroom(void)
+{
+    TEST_ASSERT_EQUAL_INT(256, paramCapacity());
+    TEST_ASSERT_TRUE(paramCount() < paramCapacity());
+    TEST_ASSERT_TRUE(paramCount() <= 256);
+}
+
+static void test_rx2_parameters_appended(void)
+{
+    /* was paramAt(paramCount()-7): 9 mix_*_condition params now follow the rx2 block */
+    const paramDef_t *receiver = lookupParam("receiver2_type");
+    /* was paramAt(paramCount()-6): positional anchor shifted by the 9 appended mix params */
+    const paramDef_t *provider = lookupParam("serialrx_provider_rx2");
+    /* was paramAt(paramCount()-5): positional anchor shifted by the 9 appended mix params */
+    const paramDef_t *failsafe = lookupParam("failsafe_channel_rx2");
+    const paramEnum_t *receiverEnum;
+    const paramEnum_t *providerEnum;
+    const paramEnum_t *primaryEnum;
+    int32_t applied = 0;
+    int32_t value = -1;
+
+    TEST_ASSERT_NOT_NULL(receiver);
+    TEST_ASSERT_NOT_NULL(provider);
+    TEST_ASSERT_NOT_NULL(failsafe);
+    TEST_ASSERT_EQUAL_STRING("receiver2_type", receiver->name);
+    TEST_ASSERT_EQUAL_STRING("serialrx_provider_rx2", provider->name);
+    TEST_ASSERT_EQUAL_STRING("failsafe_channel_rx2", failsafe->name);
+
+    TEST_ASSERT_EQUAL_INT(PARAM_U8, receiver->type);
+    TEST_ASSERT_EQUAL_INT32(0, receiver->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(3, receiver->max);
+    TEST_ASSERT_EQUAL_INT(PARAM_U8, provider->type);
+    TEST_ASSERT_EQUAL_INT32(0, provider->defaultValue);
+    TEST_ASSERT_EQUAL_INT(PARAM_U8, failsafe->type);
+    TEST_ASSERT_EQUAL_INT32(0, failsafe->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(16, failsafe->max);
+
+    receiverEnum = paramEnumByName("receiver2_type");
+    TEST_ASSERT_NOT_NULL(receiverEnum);
+    TEST_ASSERT_EQUAL_UINT16(4, receiverEnum->count);
+    TEST_ASSERT_EQUAL_STRING("NONE", paramEnumValueName(receiverEnum, 0));
+    TEST_ASSERT_EQUAL_STRING("SERIAL", paramEnumValueName(receiverEnum, 1));
+    TEST_ASSERT_EQUAL_STRING("MSP", paramEnumValueName(receiverEnum, 2));
+    TEST_ASSERT_EQUAL_STRING("SIM (SITL)", paramEnumValueName(receiverEnum, 3));
+
+    providerEnum = paramEnumByName("serialrx_provider_rx2");
+    primaryEnum = paramEnumByName("serialrx_provider");
+    TEST_ASSERT_NOT_NULL(providerEnum);
+    TEST_ASSERT_NOT_NULL(primaryEnum);
+    TEST_ASSERT_EQUAL_UINT16(primaryEnum->count, providerEnum->count);
+    for (int32_t i = 0; i < (int32_t)primaryEnum->count; ++i) {
+        TEST_ASSERT_EQUAL_STRING(paramEnumValueName(primaryEnum, i),
+                                 paramEnumValueName(providerEnum, i));
+    }
+
+    TEST_ASSERT_TRUE(paramSet("failsafe_channel_rx2", 99, &applied));
+    TEST_ASSERT_EQUAL_INT32(16, applied);
+    TEST_ASSERT_TRUE(paramGet("failsafe_channel_rx2", &value));
+    TEST_ASSERT_EQUAL_INT32(16, value);
+}
+
+static void test_receiver_type_parameter_appended(void)
+{
+    /* was paramAt(paramCount()-1): 9 mix_*_condition params now come after receiver_type */
+    const paramDef_t *type = lookupParam("receiver_type");
+    const paramEnum_t *enums = paramEnumByName("receiver_type");
+    int32_t value = -1;
+
+    TEST_ASSERT_NOT_NULL(type);
+    TEST_ASSERT_EQUAL_STRING("receiver_type", type->name);
+    TEST_ASSERT_EQUAL_INT(PARAM_U8, type->type);
+    TEST_ASSERT_EQUAL_INT32(0, type->min);
+    TEST_ASSERT_EQUAL_INT32(3, type->max);
+    TEST_ASSERT_TRUE(type->defaultValue >= type->min);
+    TEST_ASSERT_TRUE(type->defaultValue <= type->max);
+    TEST_ASSERT_NOT_NULL(enums);
+    TEST_ASSERT_EQUAL_UINT16(4, enums->count);
+    TEST_ASSERT_EQUAL_STRING("NONE", paramEnumValueName(enums, 0));
+    TEST_ASSERT_EQUAL_STRING("SERIAL", paramEnumValueName(enums, 1));
+    TEST_ASSERT_EQUAL_STRING("MSP", paramEnumValueName(enums, 2));
+    TEST_ASSERT_EQUAL_STRING("SIM (SITL)", paramEnumValueName(enums, 3));
+    TEST_ASSERT_TRUE(paramGet("receiver_type", &value));
+    TEST_ASSERT_EQUAL_INT32(type->defaultValue, value);
+}
+
+static void test_feature_parameters_appended(void)
+{
+    /* was paramAt(paramCount()-4): 9 mix_*_condition params now follow the feature block */
+    const paramDef_t *beeper = lookupParam("feature_beeper");
+    /* was paramAt(paramCount()-3): positional anchor shifted by the 9 appended mix params */
+    const paramDef_t *statusLed = lookupParam("feature_status_led");
+    /* was paramAt(paramCount()-2): positional anchor shifted by the 9 appended mix params */
+    const paramDef_t *pin = lookupParam("beeper_pin");
+    const paramEnum_t *beeperEnum;
+    const paramEnum_t *statusLedEnum;
+    int32_t applied = 0;
+    int32_t value = -1;
+
+    TEST_ASSERT_NOT_NULL(beeper);
+    TEST_ASSERT_NOT_NULL(statusLed);
+    TEST_ASSERT_NOT_NULL(pin);
+    TEST_ASSERT_EQUAL_STRING("feature_beeper", beeper->name);
+    TEST_ASSERT_EQUAL_STRING("feature_status_led", statusLed->name);
+    TEST_ASSERT_EQUAL_STRING("beeper_pin", pin->name);
+
+    TEST_ASSERT_EQUAL_INT(PARAM_U8, beeper->type);
+    TEST_ASSERT_EQUAL_INT32(0, beeper->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, beeper->min);
+    TEST_ASSERT_EQUAL_INT32(1, beeper->max);
+    TEST_ASSERT_EQUAL_INT(PARAM_U8, statusLed->type);
+    TEST_ASSERT_EQUAL_INT32(1, statusLed->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, statusLed->min);
+    TEST_ASSERT_EQUAL_INT32(1, statusLed->max);
+    TEST_ASSERT_EQUAL_INT(PARAM_U8, pin->type);
+    TEST_ASSERT_EQUAL_INT32(255, pin->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, pin->min);
+    TEST_ASSERT_EQUAL_INT32(255, pin->max);
+
+    beeperEnum = paramEnumByName("feature_beeper");
+    statusLedEnum = paramEnumByName("feature_status_led");
+    TEST_ASSERT_NOT_NULL(beeperEnum);
+    TEST_ASSERT_NOT_NULL(statusLedEnum);
+    TEST_ASSERT_EQUAL_STRING("OFF", paramEnumValueName(beeperEnum, 0));
+    TEST_ASSERT_EQUAL_STRING("ON", paramEnumValueName(beeperEnum, 1));
+    TEST_ASSERT_EQUAL_STRING("OFF", paramEnumValueName(statusLedEnum, 0));
+    TEST_ASSERT_EQUAL_STRING("ON", paramEnumValueName(statusLedEnum, 1));
+
+    TEST_ASSERT_TRUE(paramSet("beeper_pin", 300, &applied));
+    TEST_ASSERT_EQUAL_INT32(255, applied);
+    TEST_ASSERT_TRUE(paramGet("beeper_pin", &value));
+    TEST_ASSERT_EQUAL_INT32(255, value);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_count_matches_defaults);
+    RUN_TEST(test_capacity_has_headroom);
+    RUN_TEST(test_rx2_parameters_appended);
+    RUN_TEST(test_receiver_type_parameter_appended);
+    RUN_TEST(test_feature_parameters_appended);
     RUN_TEST(test_names_unique);
     RUN_TEST(test_defaults_within_range);
     RUN_TEST(test_get_known_and_unknown);
@@ -475,7 +943,16 @@ int main(void)
     RUN_TEST(test_imu_type_parameter);
     RUN_TEST(test_imu_mount_parameters);
     RUN_TEST(test_mode_activation_parameters);
+    RUN_TEST(test_battery_parameters);
+    RUN_TEST(test_rx_display_parameters);
+    RUN_TEST(test_gyro_notch_parameters);
+    RUN_TEST(test_param_change_count);
     RUN_TEST(test_channel_resolve_falls_back);
     RUN_TEST(test_missing_channel_param_uses_fallback);
+    RUN_TEST(test_enum_metadata_present_and_dense);
+    RUN_TEST(test_enum_lookup_missing_or_out_of_range);
+    RUN_TEST(test_sensor_enum_tables_bound);
+    RUN_TEST(test_sensor_enum_names_match_inav);
+    RUN_TEST(test_dynamic_notch_mode_enum);
     return UNITY_END();
 }

@@ -14,6 +14,7 @@
 
 #include "mixer.h"
 #include "param.h"
+#include "target_config.h"
 
 #define Q15_HALF    16384
 #define Q15_FULL    32767
@@ -35,6 +36,8 @@ static mixerChannel_t channel(mixerSource_t src, int32_t rateUs,
 {
     mixerChannel_t ch;
 
+    memset(&ch, 0, sizeof(ch));   /* mixerInit copies the struct verbatim; all fields must be defined */
+    ch.conditionId = -1;          /* -1 = always active (mixer.c:141 gates on conditionId >= 0) */
     ch.src = src;
     ch.rate = Q16_US(rateUs);
     ch.offset = Q16_US(offsetUs);
@@ -531,6 +534,96 @@ static void test_channel_count_and_source_names(void)
     TEST_ASSERT_EQUAL_UINT8(MIXER_MAX_CHANNELS, mixerGetChannelCount());
 }
 
+/*
+ * MSP wire-rate mapping. iNav's servo mix rate is a percentage in integer
+ * units where 100 equals one full 500 us deflection; this mixer stores
+ * microseconds in Q16.16. The helper pair is the only place the scale lives.
+ */
+/*
+ * Capability rule (r64): the reported servo/output count is the target's PWM
+ * capability, never the nine-rule mixer table. FC_GY87 exposes five outputs;
+ * the three 9-PWM targets expose nine. A build without the PWM HAL keeps the
+ * legacy nine-slot report.
+ */
+static void test_usable_outputs_follow_target_capability(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(5, MIXER_USABLE_OUTPUTS(5));
+    TEST_ASSERT_EQUAL_UINT8(9, MIXER_USABLE_OUTPUTS(9));
+    TEST_ASSERT_EQUAL_UINT8(TARGET_PWM_CHANNELS,
+                            MIXER_USABLE_OUTPUTS(TARGET_PWM_CHANNELS));
+    TEST_ASSERT_EQUAL_UINT8(MIXER_MAX_CHANNELS, MIXER_USABLE_OUTPUTS(0));
+}
+
+/*
+ * The runtime pool overrides the build-time declaration; the nine-rule table
+ * still caps the reported count because the MSP servo handlers index it.
+ */
+static void test_usable_outputs_follow_runtime_pool(void)
+{
+    mixerSetUsableOutputs(0);
+    TEST_ASSERT_EQUAL_UINT8(5, MIXER_USABLE_OUTPUTS(5));
+
+    mixerSetUsableOutputs(7);
+    TEST_ASSERT_EQUAL_UINT8(7, MIXER_USABLE_OUTPUTS(5));
+    TEST_ASSERT_EQUAL_UINT8(7, MIXER_USABLE_OUTPUTS(0));
+
+    mixerSetUsableOutputs(12);
+    TEST_ASSERT_EQUAL_UINT8(MIXER_MAX_CHANNELS, MIXER_USABLE_OUTPUTS(5));
+
+    mixerSetUsableOutputs(0);
+    TEST_ASSERT_EQUAL_UINT8(MIXER_MAX_CHANNELS, MIXER_USABLE_OUTPUTS(0));
+    TEST_ASSERT_EQUAL_UINT8(5, MIXER_USABLE_OUTPUTS(5));
+}
+
+/*
+ * Nine rules, five usable outputs: the rule table keeps every configured slot
+ * so the MSP mapping stays explicit, while only the usable outputs are
+ * installed for driving.
+ */
+static void test_rule_slots_outlive_usable_outputs(void)
+{
+    mixerTable_t table;
+
+    TEST_ASSERT_EQUAL_UINT8(MIXER_MAX_CHANNELS, mixerLoadTable(&table));
+    TEST_ASSERT_EQUAL_UINT8(9, table.count);
+    TEST_ASSERT_EQUAL_UINT8(5, MIXER_USABLE_OUTPUTS(TARGET_PWM_CHANNELS));
+
+    mixerInit(NULL, MIXER_USABLE_OUTPUTS(TARGET_PWM_CHANNELS));
+    TEST_ASSERT_EQUAL_UINT8(5, mixerGetChannelCount());
+
+    /* The tail rules are still readable from the parameter store. */
+    TEST_ASSERT_EQUAL_UINT8(MIXER_MAX_CHANNELS, mixerLoadTable(&table));
+    TEST_ASSERT_EQUAL(MIXER_SRC_NONE, table.rules[5].src);
+    TEST_ASSERT_EQUAL(MIXER_SRC_NONE, table.rules[8].src);
+}
+
+static void test_msp_rate_mapping(void)
+{
+    q16_t rate = 0;
+
+    TEST_ASSERT_EQUAL_INT16(0, mixerRateToWire(0));
+    TEST_ASSERT_EQUAL_INT16(100, mixerRateToWire(Q16_US(500)));
+    TEST_ASSERT_EQUAL_INT16(200, mixerRateToWire(Q16_US(1000)));
+    TEST_ASSERT_EQUAL_INT16(100, mixerRateToWire(Q16_US(-500)));
+    TEST_ASSERT_EQUAL_INT16(1000, mixerRateToWire(Q16_US(5000)));
+    TEST_ASSERT_EQUAL_INT16(1000, mixerRateToWire(Q16_US(9000)));
+    TEST_ASSERT_EQUAL_INT16(1000, mixerRateToWire(Q16_US(-9000)));
+
+    TEST_ASSERT_TRUE(mixerRateFromWire(0, &rate));
+    TEST_ASSERT_EQUAL_INT32(0, rate);
+    TEST_ASSERT_TRUE(mixerRateFromWire(100, &rate));
+    TEST_ASSERT_EQUAL_INT32(Q16_US(500), rate);
+    TEST_ASSERT_TRUE(mixerRateFromWire(200, &rate));
+    TEST_ASSERT_EQUAL_INT32(Q16_US(1000), rate);
+    TEST_ASSERT_TRUE(mixerRateFromWire(1000, &rate));
+    TEST_ASSERT_EQUAL_INT32(Q16_US(5000), rate);
+
+    /* The wire range is 0..1000; the sign is the reverse flag's job. */
+    TEST_ASSERT_FALSE(mixerRateFromWire(-1, &rate));
+    TEST_ASSERT_FALSE(mixerRateFromWire(1001, &rate));
+    TEST_ASSERT_FALSE(mixerRateFromWire(100, NULL));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -551,5 +644,9 @@ int main(void)
     RUN_TEST(test_rule_get_set_roundtrip);
     RUN_TEST(test_reload_picks_up_parameter_change);
     RUN_TEST(test_channel_count_and_source_names);
+    RUN_TEST(test_usable_outputs_follow_target_capability);
+    RUN_TEST(test_usable_outputs_follow_runtime_pool);
+    RUN_TEST(test_rule_slots_outlive_usable_outputs);
+    RUN_TEST(test_msp_rate_mapping);
     return UNITY_END();
 }

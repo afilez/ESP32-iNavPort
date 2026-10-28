@@ -5,9 +5,17 @@
 
 #include "config/param.h"
 #include "config/pg_registry.h"
+#include "config/port_config.h"
+#include "control/mixer.h"
+#include "fc/logic_conditions.h"
 #include "fc/rc_modes.h"
+#include "led/led_config.h"
+#include "led/led_strip.h"
+#include "mock_ws2812.h"
 #include "nav/nmea.h"
+#include "fc/legacy_config.h"
 #include "nav/position.h"
+#include "sensors/calibration.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -44,6 +52,178 @@ static mspFcSensorHealth_t s_sensorHealth;
 static uint16_t s_cycleTimeUs;
 static uint32_t s_activeBoxes;
 static uint32_t s_armingFlags;
+static mixerRule_t s_mixerRules[MIXER_MAX_CHANNELS];
+static uint8_t s_mixerRuleCount;
+
+static const char *const s_batteryParamNames[] = {
+    "vbat_meter_type",           "vbat_scale",
+    "current_meter_scale",       "current_meter_offset",
+    "current_meter_type",        "bat_voltage_src",
+    "bat_cells",                 "vbat_cell_detect_voltage",
+    "vbat_max_cell_voltage",     "vbat_min_cell_voltage",
+    "vbat_warning_cell_voltage", "battery_capacity",
+    "battery_capacity_warning",  "battery_capacity_critical",
+    "battery_capacity_unit",
+};
+
+#define BATTERY_PARAM_COUNT \
+    ((int)(sizeof(s_batteryParamNames) / sizeof(s_batteryParamNames[0])))
+
+static const char *const s_sensorParamNames[] = {
+    "acc_hardware",        "baro_hardware",    "mag_hardware",
+    "pitot_hardware",      "rangefinder_hardware", "opflow_hardware",
+    "i2c_speed",
+};
+
+#define SENSOR_PARAM_COUNT \
+    ((int)(sizeof(s_sensorParamNames) / sizeof(s_sensorParamNames[0])))
+
+static const char *const s_rxDisplayParamNames[] = {
+    "rssi_channel", "rx_map_0", "rx_map_1", "rx_map_2", "rx_map_3",
+    "failsafe_throttle",
+};
+
+#define RX_DISPLAY_PARAM_COUNT \
+    ((int)(sizeof(s_rxDisplayParamNames) / sizeof(s_rxDisplayParamNames[0])))
+
+static const char *const s_failsafeParamNames[] = {
+    "failsafe_delay",                  "failsafe_off_delay",
+    "failsafe_throttle",               "failsafe_throttle_low_delay",
+    "failsafe_procedure",              "failsafe_recovery_delay",
+    "failsafe_fw_roll_angle",          "failsafe_fw_pitch_angle",
+    "failsafe_fw_yaw_rate",            "failsafe_stick_threshold",
+    "failsafe_min_distance",           "failsafe_min_distance_procedure",
+};
+
+#define FAILSAFE_PARAM_COUNT \
+    ((int)(sizeof(s_failsafeParamNames) / sizeof(s_failsafeParamNames[0])))
+
+#define FAILSAFE_CONFIG_SIZE 20
+
+
+/*
+ * test_msp_fc intentionally does not link main/control/mixer.c, so these
+ * strong doubles stand in for the parameter-backed runtime table. They mirror
+ * the C1 mixer defaults and let the MSP read/write paths round-trip.
+ */
+#define MIX_Q16_US(us) ((q16_t)((us) * 65536L))
+
+static mixerRule_t defaultMixerRule(uint8_t index)
+{
+    mixerRule_t rule;
+
+    rule.src = MIXER_SRC_NONE;
+    rule.rate = 0;
+    rule.offset = 0;
+    rule.reverse = false;
+    rule.neutral = MIXER_DEFAULT_NEUTRAL_US;
+
+    switch (index) {
+    case 0:
+        rule.src = MIXER_SRC_ROLL;
+        rule.rate = MIX_Q16_US(500);
+        break;
+    case 1:
+        rule.src = MIXER_SRC_PITCH;
+        rule.rate = MIX_Q16_US(500);
+        break;
+    case 2:
+        rule.src = MIXER_SRC_THROTTLE;
+        rule.rate = MIX_Q16_US(1000);
+        rule.neutral = 1000;
+        break;
+    case 3:
+        rule.src = MIXER_SRC_YAW;
+        rule.rate = MIX_Q16_US(500);
+        break;
+    default:
+        break;
+    }
+    return rule;
+}
+
+static void resetMixerDoubles(void)
+{
+    for (uint8_t i = 0; i < MIXER_MAX_CHANNELS; i++) {
+        s_mixerRules[i] = defaultMixerRule(i);
+    }
+    s_mixerRuleCount = MIXER_MAX_CHANNELS;
+}
+
+uint8_t mixerLoadTable(mixerTable_t *out)
+{
+    if (out == NULL) {
+        return 0;
+    }
+    for (uint8_t i = 0; i < s_mixerRuleCount; i++) {
+        out->rules[i] = s_mixerRules[i];
+    }
+    out->count = s_mixerRuleCount;
+    return s_mixerRuleCount;
+}
+
+bool mixerRuleGet(uint8_t index, mixerRule_t *out)
+{
+    if (index >= s_mixerRuleCount || out == NULL) {
+        return false;
+    }
+    *out = s_mixerRules[index];
+    return true;
+}
+
+bool mixerRuleSet(uint8_t index, const mixerRule_t *rule)
+{
+    if (index >= s_mixerRuleCount || rule == NULL) {
+        return false;
+    }
+    s_mixerRules[index] = *rule;
+    return true;
+}
+
+static uint8_t s_usableOutputs;
+
+void mixerSetUsableOutputs(uint8_t channels)
+{
+    s_usableOutputs = channels;
+}
+
+uint8_t mixerUsableOutputs(uint8_t declaredChannels)
+{
+    uint8_t channels = s_usableOutputs != 0 ? s_usableOutputs
+                                            : declaredChannels;
+
+    if (channels == 0) {
+        return MIXER_MAX_CHANNELS;
+    }
+    return channels > MIXER_MAX_CHANNELS ? MIXER_MAX_CHANNELS : channels;
+}
+
+/* Same scale as main/control/mixer.c; the real pair is covered by test_mixer. */
+int16_t mixerRateToWire(q16_t rate)
+{
+    int64_t scaled = (int64_t)rate * MIXER_WIRE_RATE_FULL;
+    int64_t denominator = (int64_t)MIXER_FULL_DEFLECTION_US * Q16_ONE;
+    int64_t wire;
+
+    if (scaled < 0) {
+        scaled = -scaled;
+    }
+    wire = (scaled + denominator / 2) / denominator;
+    if (wire > MIXER_WIRE_RATE_MAX) {
+        wire = MIXER_WIRE_RATE_MAX;
+    }
+    return (int16_t)wire;
+}
+
+bool mixerRateFromWire(int16_t wire, q16_t *rate)
+{
+    if (rate == NULL || wire < 0 || wire > MIXER_WIRE_RATE_MAX) {
+        return false;
+    }
+    *rate = (q16_t)((int64_t)wire * MIXER_FULL_DEFLECTION_US * Q16_ONE /
+                    MIXER_WIRE_RATE_FULL);
+    return true;
+}
 
 uint32_t platformMillis(void)
 {
@@ -163,6 +343,15 @@ bool mspFcSnapshotPidBank(pidBank_t *out)
     return true;
 }
 
+bool mspFcStorePidBank(const pidBank_t *bank)
+{
+    if (bank == NULL) {
+        return false;
+    }
+    s_pidBank = *bank;
+    return true;
+}
+
 bool mspFcSnapshotSensorHealth(mspFcSensorHealth_t *out)
 {
     if (!s_sensorHealthValid) {
@@ -189,6 +378,7 @@ uint32_t mspFcSnapshotArmingFlags(void)
 
 void setUp(void)
 {
+    mspLegacyConfigInit();
     s_imuAvailable = false;
     memset(&s_imuSample, 0, sizeof(s_imuSample));
     s_attitudeHookEnabled = false;
@@ -221,10 +411,15 @@ void setUp(void)
     s_cycleTimeUs = 0;
     s_activeBoxes = 0;
     s_armingFlags = 0;
+    resetMixerDoubles();
     mspPacketReset();
     mspSensorInit();
+    logicConditionsInit();
     TEST_ASSERT_TRUE(paramInit());
+    ledConfigInit();
+    mockWs2812Reset();
     TEST_ASSERT_TRUE(rcModesInit());
+    TEST_ASSERT_TRUE(calibInit());
 }
 
 void tearDown(void)
@@ -460,62 +655,62 @@ static void test_rc_sixteen_channels(void)
         0xE8, 0x03, 0xF2, 0x03, 0xFC, 0x03, 0x06, 0x04,
         0x10, 0x04, 0x1A, 0x04, 0x24, 0x04, 0x2E, 0x04,
         0x38, 0x04, 0x42, 0x04, 0x4C, 0x04, 0x56, 0x04,
-        0x60, 0x04, 0x6A, 0x04, 0x74, 0x04, 0x7E, 0x04,
-        0x58};
+        0x60, 0x04, 0x6A, 0x04, 0x74, 0x04, 0x7E, 0x04};
 
     s_rcCount = MSP_FC_RC_CHANNELS;
     for (uint8_t i = 0; i < MSP_FC_RC_CHANNELS; i++) {
         s_rcUs[i] = (uint16_t)(1000 + i * 10);
     }
     s_rcRssi = 88;
-    expectReply(105, expected, 33);
+    expectReply(105, expected, 32);
 }
 
 static void test_rc_absent_is_zero(void)
 {
-    const uint8_t expected[33] = {0};
+    const uint8_t expected[32] = {0};
 
-    expectReply(105, expected, 33);
+    expectReply(105, expected, 32);
 }
 
 static void test_rc_clamps_and_keeps_absent_zero(void)
 {
-    const uint8_t expected[33] = {0xE8, 0x03, 0xD0, 0x07, [32] = 0x05};
+    const uint8_t expected[32] = {0xE8, 0x03, 0xD0, 0x07};
 
     s_rcCount = 3;
     s_rcUs[0] = 900;
     s_rcUs[1] = 2500;
     s_rcUs[2] = 0;
     s_rcRssi = 5;
-    expectReply(105, expected, 33);
+    expectReply(105, expected, 32);
 }
 
 static void test_analog_values(void)
 {
-    const uint8_t expected[] = {0x7B, 0xD7, 0x11, 0x58, 0xD2, 0x04};
+    /* fc_msp.c:652-657: vbat u8, mAh u16, RSSI u16, amps u16 = 7 bytes. */
+    const uint8_t expected[] = {0x7B, 0xD7, 0x11, 0x58, 0x00, 0xD2, 0x04};
 
     s_analogValid = true;
     s_analog.vbatDeciVolt = 123;
     s_analog.mahDrawn = 4567;
     s_analog.rssi = 88;
     s_analog.ampsCentiAmp = 1234;
-    expectReply(110, expected, 6);
+    expectReply(110, expected, 7);
 }
 
 static void test_analog_absent_is_zero(void)
 {
-    const uint8_t expected[6] = {0};
+    const uint8_t expected[7] = {0};
 
-    expectReply(110, expected, 6);
+    expectReply(110, expected, 7);
 }
 
 static void test_analog_vbat_clamped(void)
 {
-    const uint8_t expected[] = {0xFF, 0x00, 0x00, 0x00, 0x00, 0x00};
+    const uint8_t expected[] = {0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 
     s_analogValid = true;
     s_analog.vbatDeciVolt = 300;
-    expectReply(110, expected, 6);
+    expectReply(110, expected, 7);
 }
 
 static void test_uid_default_zero(void)
@@ -652,17 +847,19 @@ static void test_set_mode_range_writes_slot(void)
     uint8_t reply[16];
     int replyLen = -1;
     const uint8_t expected[] = {
-        0, 0, 24, 48,
-        12, 3, 10, 20,
+        0, 0, 24, 48,   /* default slot 0: box 0 (ARM), aux 0, steps 24..48 */
+        12, 3, 10, 20,  /* slot 11: box 12 (MANUAL), aux 3, steps 10..20 */
     };
 
     memset(&request, 0, sizeof(request));
     request.cmd = 35;
-    request.dataSize = 4;
-    request.payload[0] = 12;
-    request.payload[1] = 3;
-    request.payload[2] = 10;
-    request.payload[3] = 20;
+    /* MSP_SET_MODE_RANGE carries an explicit slot byte, so the frame is 5 bytes. */
+    request.dataSize = 5;
+    request.payload[0] = 11;
+    request.payload[1] = 12;
+    request.payload[2] = 3;
+    request.payload[3] = 10;
+    request.payload[4] = 20;
 
     TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
                                  &replyLen));
@@ -789,6 +986,318 @@ static void test_msp2_pid_reply_too_small(void)
                                   &replyLen));
     TEST_ASSERT_EQUAL_INT(0, replyLen);
     TEST_ASSERT_EQUAL_HEX8(0xAA, reply[0]);
+}
+
+static void buildPidWire(uint8_t *wire, uint8_t first)
+{
+    for (int i = 0; i < PID_ITEM_COUNT * 4; i++) {
+        wire[i] = (uint8_t)(first + i);
+    }
+}
+
+static void applyPidWrite(const uint8_t *wire)
+{
+    mspPacket_t request;
+    uint8_t reply[8];
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    memset(reply, 0xAA, sizeof(reply));
+    request.cmd = 0x2031;
+    request.dataSize = (uint16_t)(PID_ITEM_COUNT * 4);
+    memcpy(request.payload, wire, PID_ITEM_COUNT * 4);
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[0]);
+}
+
+static void expectPidReply(const uint8_t *wire)
+{
+    mspPacket_t request;
+    uint8_t reply[64];
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    memset(reply, 0xAA, sizeof(reply));
+    request.cmd = 0x2030;
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(PID_ITEM_COUNT * 4, replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(wire, reply, PID_ITEM_COUNT * 4);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[PID_ITEM_COUNT * 4]);
+}
+
+static void test_msp2_set_pid_write_read_back(void)
+{
+    uint8_t wire[PID_ITEM_COUNT * 4];
+    int32_t value;
+
+    buildPidWire(wire, 1);
+    TEST_ASSERT_EQUAL_INT(0, s_saveCallCount);
+    applyPidWrite(wire);
+    TEST_ASSERT_EQUAL_INT(0, s_saveCallCount);
+    expectPidReply(wire);
+
+    TEST_ASSERT_TRUE(paramGet("pid_roll_p", &value));
+    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(wire[0]), value);
+    TEST_ASSERT_TRUE(paramGet("pid_pitch_i", &value));
+    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(wire[PID_PITCH * 4 + 1]), value);
+    TEST_ASSERT_TRUE(paramGet("pid_yaw_ff", &value));
+    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(wire[PID_YAW * 4 + 3]), value);
+}
+
+static void test_msp2_set_pid_rejects_wrong_length(void)
+{
+    uint8_t wire[PID_ITEM_COUNT * 4];
+    pidBank_t bankBefore;
+    mspPacket_t request;
+    uint8_t reply[64];
+    int replyLen = -1;
+    int32_t before;
+    int32_t after;
+
+    buildPidWire(wire, 1);
+    applyPidWrite(wire);
+    bankBefore = s_pidBank;
+    TEST_ASSERT_TRUE(paramGet("pid_roll_p", &before));
+
+    memset(&request, 0, sizeof(request));
+    memset(reply, 0xAA, sizeof(reply));
+    request.cmd = 0x2031;
+    request.dataSize = (uint16_t)(PID_ITEM_COUNT * 4 - 1);
+    memcpy(request.payload, wire, PID_ITEM_COUNT * 4);
+
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[0]);
+    TEST_ASSERT_EQUAL_MEMORY(&bankBefore, &s_pidBank, sizeof(bankBefore));
+    TEST_ASSERT_TRUE(paramGet("pid_roll_p", &after));
+    TEST_ASSERT_EQUAL_INT32(before, after);
+
+    request.dataSize = (uint16_t)(PID_ITEM_COUNT * 4 + 1);
+    request.payload[PID_ITEM_COUNT * 4] = 0x7F;
+    replyLen = -1;
+    memset(reply, 0xAA, sizeof(reply));
+
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[0]);
+    TEST_ASSERT_EQUAL_MEMORY(&bankBefore, &s_pidBank, sizeof(bankBefore));
+    TEST_ASSERT_TRUE(paramGet("pid_roll_p", &after));
+    TEST_ASSERT_EQUAL_INT32(before, after);
+}
+
+static void test_msp2_set_pid_second_write_updates_every_axis(void)
+{
+    uint8_t first[PID_ITEM_COUNT * 4];
+    uint8_t second[PID_ITEM_COUNT * 4];
+    int32_t value;
+
+    buildPidWire(first, 1);
+    buildPidWire(second, 200);
+    applyPidWrite(first);
+    expectPidReply(first);
+
+    applyPidWrite(second);
+    expectPidReply(second);
+    TEST_ASSERT_TRUE(paramGet("pid_roll_p", &value));
+    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(second[0]), value);
+    TEST_ASSERT_TRUE(paramGet("pid_yaw_ff", &value));
+    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(second[PID_YAW * 4 + 3]), value);
+}
+
+static void test_msp2_set_pid_persists_through_eeprom_write(void)
+{
+    static const char *const names[] = {
+        "pid_roll_p", "pid_roll_i", "pid_roll_d", "pid_roll_ff",
+        "pid_pitch_p", "pid_pitch_i", "pid_pitch_d", "pid_pitch_ff",
+        "pid_yaw_p", "pid_yaw_i", "pid_yaw_d", "pid_yaw_ff",
+    };
+    uint8_t wire[PID_ITEM_COUNT * 4];
+    mspPacket_t request;
+    uint8_t reply[8];
+    int replyLen = -1;
+    int32_t value;
+
+    buildPidWire(wire, 1);
+    applyPidWrite(wire);
+    for (int axis = 0; axis < 3; axis++) {
+        for (int term = 0; term < 4; term++) {
+            TEST_ASSERT_TRUE(paramGet(names[axis * 4 + term], &value));
+            TEST_ASSERT_EQUAL_INT32(
+                pidGainFromWire(wire[axis * 4 + term]), value);
+        }
+    }
+
+    memset(&request, 0, sizeof(request));
+    memset(reply, 0xAA, sizeof(reply));
+    request.cmd = 250;
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_EQUAL_INT(1, s_saveCallCount);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[0]);
+    TEST_ASSERT_TRUE(paramGet("pid_roll_p", &value));
+    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(wire[0]), value);
+}
+
+static bool runCommand(uint16_t cmd, const uint8_t *payload, int payloadLen,
+                       uint8_t *reply, int replySize, int *replyLen);
+static bool runAccepted(uint16_t cmd, const uint8_t *payload, int payloadLen);
+
+static void putWireI16(uint8_t *dst, int16_t value)
+{
+    dst[0] = (uint8_t)((uint16_t)value & 0xFFu);
+    dst[1] = (uint8_t)(((uint16_t)value >> 8) & 0xFFu);
+}
+
+static void putWireU16(uint8_t *dst, uint16_t value)
+{
+    dst[0] = (uint8_t)(value & 0xFFu);
+    dst[1] = (uint8_t)((value >> 8) & 0xFFu);
+}
+
+static void buildCalibrationRequest(uint8_t *payload, const int16_t zero[3],
+                                    const uint16_t gain[3])
+{
+    for (int axis = 0; axis < 3; ++axis) {
+        putWireI16(&payload[axis * 2], zero[axis]);
+        putWireU16(&payload[6 + axis * 2], gain[axis]);
+    }
+}
+
+static void test_calibration_data_defaults(void)
+{
+    const uint8_t expected[27] = {
+        0x3F,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x10, 0x00, 0x10, 0x00, 0x10,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+
+    expectReply(MSP_FC_CALIBRATION_DATA, expected, (int)sizeof(expected));
+}
+
+static void test_calibration_data_write_round_trip(void)
+{
+    const int16_t zero[3] = { -2048, 0, 100 };
+    const uint16_t gain[3] = { 4096, 2048, 1024 };
+    const uint8_t expected[27] = {
+        0x3F,
+        0x00, 0xF8, 0x00, 0x00, 0x64, 0x00,
+        0x00, 0x10, 0x00, 0x08, 0x00, 0x04,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    uint8_t payload[18];
+    int32_t value = 0;
+
+    buildCalibrationRequest(payload, zero, gain);
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_CALIBRATION_DATA, payload,
+                                 (int)sizeof(payload)));
+    TEST_ASSERT_EQUAL_INT(0, s_saveCallCount);
+
+    TEST_ASSERT_TRUE(paramGet("accel_ofs_x", &value));
+    TEST_ASSERT_EQUAL_INT32(-2048, value);
+    TEST_ASSERT_TRUE(paramGet("accel_ofs_z", &value));
+    TEST_ASSERT_EQUAL_INT32(100, value);
+    TEST_ASSERT_TRUE(paramGet("accel_scale_x", &value));
+    TEST_ASSERT_EQUAL_INT32(CALIB_ACCEL_SCALE_UNITY, value);
+    TEST_ASSERT_TRUE(paramGet("accel_scale_y", &value));
+    TEST_ASSERT_EQUAL_INT32(16384, value);
+    TEST_ASSERT_TRUE(paramGet("accel_scale_z", &value));
+    TEST_ASSERT_EQUAL_INT32(8192, value);
+
+    expectReply(MSP_FC_CALIBRATION_DATA, expected, (int)sizeof(expected));
+}
+
+static void test_calibration_data_write_ignores_mag_and_opflow(void)
+{
+    const int16_t zero[3] = { 10, -20, 30 };
+    const uint16_t gain[3] = { 4096, 4096, 4096 };
+    const uint8_t magZero[6] = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 };
+    const uint8_t opflow[2] = { 0x77, 0x88 };
+    const uint8_t magGain[6] = { 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE };
+    uint8_t payload[26];
+    uint8_t reply[27];
+    int replyLen = -1;
+
+    memset(payload, 0, sizeof(payload));
+    buildCalibrationRequest(payload, zero, gain);
+    memcpy(&payload[12], magZero, sizeof(magZero));
+    memcpy(&payload[18], opflow, sizeof(opflow));
+    memcpy(&payload[20], magGain, sizeof(magGain));
+
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_CALIBRATION_DATA, payload,
+                                 (int)sizeof(payload)));
+    TEST_ASSERT_TRUE(runCommand(MSP_FC_CALIBRATION_DATA, NULL, 0, reply,
+                                (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(27, replyLen);
+    for (int i = 13; i < 27; ++i) {
+        TEST_ASSERT_EQUAL_HEX8(0x00, reply[i]);
+    }
+}
+
+static void test_calibration_data_write_rejects_invalid_length(void)
+{
+    const int16_t zero[3] = { 1, 2, 3 };
+    const uint16_t gain[3] = { 4096, 4096, 4096 };
+    uint8_t payload[18];
+    int32_t before = 0;
+    int32_t after = 0;
+
+    buildCalibrationRequest(payload, zero, gain);
+    TEST_ASSERT_TRUE(paramGet("accel_ofs_x", &before));
+
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_CALIBRATION_DATA, payload, 17));
+    TEST_ASSERT_TRUE(paramGet("accel_ofs_x", &after));
+    TEST_ASSERT_EQUAL_INT32(before, after);
+}
+
+static void test_calibration_data_write_rejects_unrepresentable(void)
+{
+    const int16_t gainZero[3] = { 0, 0, 0 };
+    const int16_t gainOk[3] = { 0, 0, 0 };
+    const uint16_t gainTooHigh[3] = { 4097, 4096, 4096 };
+    const uint16_t gainZeroWire[3] = { 0, 4096, 4096 };
+    const uint16_t gainOkWire[3] = { 4096, 4096, 4096 };
+    const int16_t offsetTooHigh[3] = { 2049, 0, 0 };
+    uint8_t payload[18];
+    int32_t before = 0;
+    int32_t after = 0;
+
+    TEST_ASSERT_TRUE(paramGet("accel_ofs_x", &before));
+
+    buildCalibrationRequest(payload, offsetTooHigh, gainOkWire);
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_CALIBRATION_DATA, payload, 18));
+
+    buildCalibrationRequest(payload, gainOk, gainZeroWire);
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_CALIBRATION_DATA, payload, 18));
+
+    buildCalibrationRequest(payload, gainZero, gainTooHigh);
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_CALIBRATION_DATA, payload, 18));
+
+    TEST_ASSERT_TRUE(paramGet("accel_ofs_x", &after));
+    TEST_ASSERT_EQUAL_INT32(before, after);
+}
+
+static void test_set_reboot_acks(void)
+{
+    const uint8_t one[1] = { 0 };
+    const uint8_t two[2] = { 0, 0 };
+
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_REBOOT, NULL, 0));
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_REBOOT, one, (int)sizeof(one)));
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_REBOOT, two, (int)sizeof(two)));
 }
 
 static void test_unknown_command_writes_nothing(void)
@@ -960,6 +1469,190 @@ static int runRequest(uint16_t cmd, const uint8_t *payload, uint16_t payloadLen,
     return replyLen;
 }
 
+static void buildSerialConfigEntry(uint8_t *entry, uint8_t identifier,
+                                   uint32_t mask, uint8_t mspBaud,
+                                   uint8_t gpsBaud, uint8_t telemetryBaud,
+                                   uint8_t peripheralBaud)
+{
+    entry[0] = identifier;
+    entry[1] = (uint8_t)(mask & 0xFFu);
+    entry[2] = (uint8_t)((mask >> 8) & 0xFFu);
+    entry[3] = (uint8_t)((mask >> 16) & 0xFFu);
+    entry[4] = (uint8_t)((mask >> 24) & 0xFFu);
+    entry[5] = mspBaud;
+    entry[6] = gpsBaud;
+    entry[7] = telemetryBaud;
+    entry[8] = peripheralBaud;
+}
+
+static bool handleSerialRequest(uint16_t cmd, const uint8_t *payload,
+                                uint16_t dataSize, uint8_t *reply,
+                                int replySize, int *replyLen)
+{
+    mspPacket_t request;
+
+    memset(&request, 0, sizeof(request));
+    request.cmd = cmd;
+    request.dataSize = dataSize;
+    if (payload != NULL && dataSize > 0) {
+        memcpy(request.payload, payload, dataSize);
+    }
+    return mspFcHandle(&request, reply, replySize, replyLen);
+}
+
+static void test_serial_config_payload(void)
+{
+    const uint8_t expected[] = {
+        0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x01, 0x02, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00,
+        0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x03, 0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00,
+    };
+    uint8_t reply[256];
+    int replyLen = -1;
+
+    TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SERIAL_CONFIG, NULL, 0,
+                                         reply, (int)sizeof(reply),
+                                         &replyLen));
+    TEST_ASSERT_EQUAL_INT((int)sizeof(expected), replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, sizeof(expected));
+}
+
+static void test_serial_config_write_round_trip(void)
+{
+    uint8_t entry[9];
+    uint8_t reply[256];
+    int replyLen = -1;
+    int32_t value = 0;
+
+    buildSerialConfigEntry(entry, 2, 0u, 0, 0, 0, 0);
+    TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
+                                         9, reply, (int)sizeof(reply),
+                                         &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_TRUE(paramGet("serial_port_2_function", &value));
+    TEST_ASSERT_EQUAL_INT32(PORT_FUNCTION_NONE, value);
+
+    buildSerialConfigEntry(entry, 2, 1u << 0, 8, 0, 0, 0);
+    TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
+                                         9, reply, (int)sizeof(reply),
+                                         &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_TRUE(paramGet("serial_port_2_function", &value));
+    TEST_ASSERT_EQUAL_INT32(PORT_FUNCTION_MSP, value);
+    TEST_ASSERT_TRUE(paramGet("serial_port_2_baud", &value));
+    TEST_ASSERT_EQUAL_INT32(115200, value);
+
+    TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SERIAL_CONFIG, NULL, 0,
+                                         reply, (int)sizeof(reply),
+                                         &replyLen));
+    TEST_ASSERT_EQUAL_INT(PORT_CONFIG_PORT_COUNT * 9, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(2, reply[18]);
+    TEST_ASSERT_EQUAL_HEX8(0x01, reply[19]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[20]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[21]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[22]);
+    TEST_ASSERT_EQUAL_HEX8(8, reply[23]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[24]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[25]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[26]);
+    TEST_ASSERT_EQUAL_HEX8(3, reply[27]);
+    TEST_ASSERT_EQUAL_HEX8(0x01, reply[28]);
+    TEST_ASSERT_EQUAL_HEX8(0x08, reply[32]);
+}
+
+static void test_serial_config_write_rejects_invalid_frames(void)
+{
+    uint8_t entry[9];
+    uint8_t reply[256];
+    int replyLen = -1;
+    int32_t before = 0;
+    int32_t after = 0;
+
+    TEST_ASSERT_TRUE(paramGet("serial_port_0_function", &before));
+
+    memset(entry, 0, sizeof(entry));
+    TEST_ASSERT_FALSE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
+                                          8, reply, (int)sizeof(reply),
+                                          &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    buildSerialConfigEntry(entry, PORT_CONFIG_PORT_COUNT, 0u, 0, 0, 0, 0);
+    TEST_ASSERT_FALSE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
+                                          9, reply, (int)sizeof(reply),
+                                          &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    buildSerialConfigEntry(entry, 0, (1u << 0) | (1u << 1), 0, 0, 0, 0);
+    TEST_ASSERT_FALSE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
+                                          9, reply, (int)sizeof(reply),
+                                          &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    buildSerialConfigEntry(entry, 0, 1u << 7, 0, 0, 0, 0);
+    TEST_ASSERT_FALSE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
+                                          9, reply, (int)sizeof(reply),
+                                          &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    buildSerialConfigEntry(entry, 0, 0u, 17, 0, 0, 0);
+    TEST_ASSERT_FALSE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
+                                          9, reply, (int)sizeof(reply),
+                                          &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    buildSerialConfigEntry(entry, 1, 1u << 1, 0, 17, 0, 0);
+    TEST_ASSERT_FALSE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
+                                          9, reply, (int)sizeof(reply),
+                                          &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    TEST_ASSERT_TRUE(paramGet("serial_port_0_function", &after));
+    TEST_ASSERT_EQUAL_INT32(before, after);
+}
+
+static void test_select_setting_profiles(void)
+{
+    mspPacket_t request;
+    uint8_t reply[4];
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    request.cmd = MSP_FC_SELECT_SETTING;
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    request.dataSize = 1;
+    request.payload[0] = 0;
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    request.payload[0] = 1;
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    request.payload[0] = 2;
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    request.payload[0] = 3;
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    request.dataSize = 2;
+    request.payload[0] = 0;
+    request.payload[1] = 0;
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+}
+
 static void test_command_table_names(void)
 {
     TEST_ASSERT_EQUAL_STRING("MSP_API_VERSION", mspFcCommandName(1));
@@ -969,15 +1662,391 @@ static void test_command_table_names(void)
                              mspFcCommandName(MSP2_COMMON_SETTING_INFO));
     TEST_ASSERT_EQUAL_STRING("MSP2_INAV_MIXER",
                              mspFcCommandName(MSP2_INAV_MIXER));
+    TEST_ASSERT_EQUAL_STRING("MSP2_PID", mspFcCommandName(0x2030));
+    TEST_ASSERT_EQUAL_STRING("MSP2_SET_PID", mspFcCommandName(0x2031));
+    TEST_ASSERT_EQUAL_STRING("MSP_RSSI_CONFIG", mspFcCommandName(50));
+    TEST_ASSERT_EQUAL_STRING("MSP_SET_RSSI_CONFIG", mspFcCommandName(51));
+    TEST_ASSERT_EQUAL_STRING("MSP_RX_MAP", mspFcCommandName(64));
+    TEST_ASSERT_EQUAL_STRING("MSP_SET_RX_MAP", mspFcCommandName(65));
+    TEST_ASSERT_EQUAL_STRING("MSP_FAILSAFE_CONFIG", mspFcCommandName(75));
+    TEST_ASSERT_EQUAL_STRING("MSP_SET_FAILSAFE_CONFIG", mspFcCommandName(76));
     TEST_ASSERT_NULL(mspFcCommandName(999));
 }
 
 static void test_feature_config_mask(void)
 {
-    /* iNav MSP_FEATURE (36), fc_msp.c:974 writes one uint32 feature mask. */
+    /* iNav MSP_FEATURE (36), fc_msp.c:974 writes one uint32 feature mask.
+     * Bits 10 (TELEMETRY), 16 (LED_STRIP) and 28 (PWM_OUTPUT) are set. */
     const uint8_t expected[] = {0x00, 0x04, 0x01, 0x10};
 
     expectReply(MSP_FC_FEATURE, expected, (int)sizeof(expected));
+}
+
+static void test_led_feature_bit_follows_parameter(void)
+{
+    mspPacket_t request;
+    uint8_t reply[8];
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    memset(reply, 0xAA, sizeof(reply));
+    request.cmd = MSP_FC_FEATURE;
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(4, replyLen);
+    /* Byte 2 is bits 16..23 of the little-endian mask. */
+    TEST_ASSERT_EQUAL_HEX8(0x01, reply[2] & 0x01);
+
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 0, NULL));
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[2] & 0x01);
+}
+
+static int ledRead(uint16_t cmd, uint8_t *reply, int capacity)
+{
+    mspPacket_t request;
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    request.cmd = cmd;
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, capacity, &replyLen));
+    return replyLen;
+}
+
+static void test_led_colors_default_palette(void)
+{
+    /* MSP_LED_COLORS (46): 16 x {h u16, s u8, v u8}.  The first 14 entries are
+     * iNav's hsv[] table (io/ledstrip.c:81-97); the last two stay zero. */
+    uint8_t reply[80];
+
+    memset(reply, 0xAA, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(64, ledRead(46, reply, (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[1]);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, reply[6]);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, reply[7]);
+    TEST_ASSERT_EQUAL_HEX8(0x4A, reply[52]); /* 330 low byte, DEEP_PINK */
+    TEST_ASSERT_EQUAL_HEX8(0x01, reply[53]);
+    for (int i = 56; i < 64; i++) {
+        TEST_ASSERT_EQUAL_HEX8(0x00, reply[i]);
+    }
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[64]);
+}
+
+static void test_led_strip_config_default_is_512_zero_bytes(void)
+{
+    /* MSP_LED_STRIP_CONFIG (48): 128 legacy uint32 configs, all zero. */
+    mspPacket_t request;
+    uint8_t reply[520];
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    memset(reply, 0xAA, sizeof(reply));
+    request.cmd = 48;
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(512, replyLen);
+    for (int i = 0; i < 512; i++) {
+        TEST_ASSERT_EQUAL_HEX8(0x00, reply[i]);
+    }
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[512]);
+}
+
+static void test_led_strip_modecolor_default_table(void)
+{
+    static const uint8_t expected[LED_CONFIG_MODE_COUNT]
+                                [LED_CONFIG_DIRECTION_COUNT] = {
+        {1, 11, 2, 13, 10, 3}, {5, 11, 3, 13, 10, 3},
+        {10, 11, 4, 13, 10, 3}, {8, 11, 4, 13, 10, 3},
+        {7, 11, 3, 13, 10, 3}, {9, 11, 2, 13, 10, 3},
+    };
+    static const uint8_t special[LED_CONFIG_SPECIAL_COLOR_COUNT] = {
+        6, 10, 1, 0, 0, 2, 3, 6, 1,
+    };
+    uint8_t reply[160];
+
+    TEST_ASSERT_EQUAL_INT(135, ledRead(127, reply, (int)sizeof(reply)));
+    for (uint8_t mode = 0; mode < LED_CONFIG_MODE_COUNT; mode++) {
+        for (uint8_t dir = 0; dir < LED_CONFIG_DIRECTION_COUNT; dir++) {
+            size_t offset = ((size_t)mode * LED_CONFIG_DIRECTION_COUNT + dir) * 3;
+
+            TEST_ASSERT_EQUAL_HEX8(mode, reply[offset]);
+            TEST_ASSERT_EQUAL_HEX8(dir, reply[offset + 1]);
+            TEST_ASSERT_EQUAL_HEX8(expected[mode][dir], reply[offset + 2]);
+        }
+    }
+    for (uint8_t i = 0; i < LED_CONFIG_SPECIAL_COLOR_COUNT; i++) {
+        size_t offset = (LED_CONFIG_MODE_COUNT * LED_CONFIG_DIRECTION_COUNT +
+                         i) * 3;
+
+        TEST_ASSERT_EQUAL_HEX8(LED_CONFIG_SPECIAL_MODE, reply[offset]);
+        TEST_ASSERT_EQUAL_HEX8(i, reply[offset + 1]);
+        TEST_ASSERT_EQUAL_HEX8(special[i], reply[offset + 2]);
+    }
+}
+
+static void test_led_colors_round_trip(void)
+{
+    mspPacket_t request;
+    uint8_t reply[80];
+    uint8_t expected[64];
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    request.cmd = 47;
+    request.dataSize = sizeof(expected);
+    for (uint8_t i = 0; i < LED_CONFIG_COLOR_COUNT; i++) {
+        expected[i * 4] = (uint8_t)(i * 100);
+        expected[i * 4 + 1] = (uint8_t)((i * 100) >> 8);
+        expected[i * 4 + 2] = (uint8_t)(i * 7);
+        expected[i * 4 + 3] = (uint8_t)(255 - i);
+    }
+    memcpy(request.payload, expected, sizeof(expected));
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(64, ledRead(46, reply, (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, 64);
+}
+
+static void test_led_colors_set_rejects_other_lengths(void)
+{
+    mspPacket_t request;
+    uint8_t reply[8];
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    request.cmd = 47;
+
+    request.dataSize = 63;
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+    request.dataSize = 65;
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+}
+
+static void test_led_strip_config_legacy_round_trip(void)
+{
+    const uint32_t legacy = 0x12u | (0x03u << 8) | (0x2Au << 12) |
+                            (0x0Du << 18) | (0x2Bu << 22) | (0x09u << 28);
+    const uint8_t expectedEx[5] = {0x12, 0x03, 0x2A, 0xBD, 0x26};
+    mspPacket_t request;
+    uint8_t reply[700];
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    request.cmd = 49;
+    request.dataSize = 5;
+    request.payload[0] = 7;
+    request.payload[1] = (uint8_t)legacy;
+    request.payload[2] = (uint8_t)(legacy >> 8);
+    request.payload[3] = (uint8_t)(legacy >> 16);
+    request.payload[4] = (uint8_t)(legacy >> 24);
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    TEST_ASSERT_EQUAL_INT(512, ledRead(48, reply, (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY((const uint8_t *)&(uint32_t){legacy},
+                                 &reply[7 * 4], 4);
+
+    TEST_ASSERT_EQUAL_INT(640, ledRead(0x2048, reply, (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expectedEx, &reply[7 * 5], 5);
+}
+
+static void test_led_strip_config_ex_round_trip(void)
+{
+    const uint8_t config[5] = {0x7F, 0x0A, 0x05, 0xF3, 0x8A};
+    const uint32_t expectedLegacy = 0x7Fu | (0x0Au << 8) | (0x05u << 12) |
+                                    (0x03u << 18) | (0x2Fu << 22) |
+                                    (0x02u << 28);
+    mspPacket_t request;
+    uint8_t reply[700];
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    request.cmd = 0x2049;
+    request.dataSize = 6;
+    request.payload[0] = 127;
+    memcpy(&request.payload[1], config, sizeof(config));
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    TEST_ASSERT_EQUAL_INT(640, ledRead(0x2048, reply, (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(config, &reply[127 * 5], 5);
+
+    TEST_ASSERT_EQUAL_INT(512, ledRead(48, reply, (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY((const uint8_t *)&expectedLegacy,
+                                 &reply[127 * 4], 4);
+}
+
+static void test_led_strip_config_ex_default_is_640_zero_bytes(void)
+{
+    mspPacket_t request;
+    uint8_t reply[700];
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    memset(reply, 0xAA, sizeof(reply));
+    request.cmd = 0x2048;
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(640, replyLen);
+    for (int i = 0; i < 640; i++) {
+        TEST_ASSERT_EQUAL_HEX8(0x00, reply[i]);
+    }
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[640]);
+}
+
+static void test_led_strip_config_set_rejects_bad_frame(void)
+{
+    mspPacket_t request;
+    uint8_t reply[8];
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    request.cmd = 49;
+
+    request.dataSize = 5;
+    request.payload[0] = 128;
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+
+    request.payload[0] = 0;
+    request.dataSize = 4;
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+    request.dataSize = 6;
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+}
+
+static void test_led_strip_modecolor_round_trip(void)
+{
+    mspPacket_t request;
+    uint8_t reply[160];
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    request.cmd = 221;
+    request.dataSize = 3;
+
+    request.payload[0] = 0;
+    request.payload[1] = 0;
+    request.payload[2] = 7;
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+
+    request.payload[0] = 5;
+    request.payload[1] = 5;
+    request.payload[2] = 15;
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+
+    request.payload[0] = LED_CONFIG_SPECIAL_MODE;
+    request.payload[1] = 8;
+    request.payload[2] = 14;
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+
+    TEST_ASSERT_EQUAL_INT(135, ledRead(127, reply, (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8(7, reply[2]);
+    TEST_ASSERT_EQUAL_HEX8(15, reply[(5 * 6 + 5) * 3 + 2]);
+    TEST_ASSERT_EQUAL_HEX8(14, reply[(6 * 6 + 8) * 3 + 2]);
+}
+
+static void test_led_strip_modecolor_set_rejects_invalid(void)
+{
+    mspPacket_t request;
+    uint8_t reply[8];
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    request.cmd = 221;
+
+    request.dataSize = 2;
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+    request.dataSize = 4;
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+
+    request.dataSize = 3;
+    request.payload[0] = 0;
+    request.payload[1] = 0;
+    request.payload[2] = 16;
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+
+    request.payload[0] = 7;
+    request.payload[2] = 0;
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+
+    request.payload[0] = 0;
+    request.payload[1] = 6;
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+
+    request.payload[0] = 6;
+    request.payload[1] = 9;
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+}
+
+static void test_led_strip_length_and_feature_round_trip(void)
+{
+    const uint16_t lengths[] = {1, 8, 128};
+    int32_t value = 0;
+
+    for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++) {
+        TEST_ASSERT_TRUE(ledConfigSetStripLength(lengths[i]));
+        TEST_ASSERT_EQUAL_UINT16(lengths[i], ledStripLength());
+        TEST_ASSERT_TRUE(paramGet("ledstrip_length", &value));
+        TEST_ASSERT_EQUAL_INT32(lengths[i], value);
+    }
+    TEST_ASSERT_FALSE(ledConfigSetStripLength(0));
+    TEST_ASSERT_FALSE(ledConfigSetStripLength(129));
+    TEST_ASSERT_EQUAL_UINT16(128, ledStripLength());
+
+    TEST_ASSERT_TRUE(ledConfigSetFeatureEnabled(false));
+    TEST_ASSERT_FALSE(ledConfigFeatureEnabled());
+    TEST_ASSERT_FALSE(ledConfigStripWrite());
+    TEST_ASSERT_FALSE(ledConfigSetStripLength(8));
+    TEST_ASSERT_EQUAL_UINT16(128, ledStripLength());
+
+    TEST_ASSERT_TRUE(ledConfigSetFeatureEnabled(true));
+    TEST_ASSERT_TRUE(ledConfigFeatureEnabled());
+    TEST_ASSERT_EQUAL_UINT16(8, ledStripLength());
+}
+
+static void test_led_strip_config_ex_set_rejects_malformed(void)
+{
+    mspPacket_t request;
+    uint8_t reply[8];
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    request.cmd = 0x2049;
+
+    request.dataSize = 6;
+    request.payload[0] = 128;
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+
+    request.payload[0] = 0;
+    request.dataSize = 5;
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+    request.dataSize = 7;
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
 }
 
 static void test_status_ex_payload(void)
@@ -1020,8 +2089,10 @@ static void test_servo_configurations_payload(void)
     request.cmd = MSP_FC_SERVO_CONFIGURATIONS;
 
     TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply), &replyLen));
-    /* 9 mixer channels * 14 bytes; still inside the MSPv1 length byte. */
-    TEST_ASSERT_EQUAL_INT(9 * 14, replyLen);
+    /* Five usable FC_GY87 outputs * 14 bytes; the nine mixer rule slots are
+     * not advertised as servo configurations. */
+    TEST_ASSERT_EQUAL_INT(TARGET_PWM_CHANNELS * 14, replyLen);
+    TEST_ASSERT_EQUAL_INT(5 * 14, replyLen);
 
     /* Channel 0: neutral 1500, rate 500 us -> 1000..2000, rate +100. */
     const uint8_t channel0[] = {
@@ -1040,6 +2111,50 @@ static void test_servo_configurations_payload(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(channel2, &reply[2 * 14], sizeof(channel2));
     /* Channel 3 is yaw: neutral 1500, rate 500 us -> 1000..2000. */
     TEST_ASSERT_EQUAL_HEX8_ARRAY(channel0, &reply[3 * 14], 6);
+
+    /* Channel 4 is the last usable output on FC_GY87: unused rule, zero
+     * travel, so min/middle/max all sit at the 1500 us neutral. */
+    const uint8_t channel4[] = {
+        0xDC, 0x05, 0xDC, 0x05, 0xDC, 0x05, 0x64, 0x00,
+        0x00, 0xFF, 0x00, 0x00, 0x00, 0x00
+    };
+
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(channel4, &reply[4 * 14], sizeof(channel4));
+}
+
+static void test_servo_configurations_bounded_by_capability(void)
+{
+    uint8_t request[15] = {0};
+    uint8_t reply[192];
+    int32_t value = 0;
+
+    request[1] = 0x00;              /* min 1000 */
+    request[3] = 0xD0;              /* max 2000 */
+    request[4] = 0x07;
+    request[5] = 0xDC;              /* middle 1500 */
+    request[6] = 0x05;
+    request[7] = 100;
+
+    request[0] = TARGET_PWM_CHANNELS - 1;
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP_FC_SET_SERVO_CONFIGURATION, request,
+                                        sizeof(request), reply, sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("mix_4_neutral", &value));
+    TEST_ASSERT_EQUAL_INT(1500, value);
+
+    /* The fifth mixer slot has no usable output on FC_GY87. */
+    TEST_ASSERT_TRUE(paramGet("mix_5_neutral", &value));
+    TEST_ASSERT_EQUAL_INT(1500, value);
+    request[0] = TARGET_PWM_CHANNELS;
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP_FC_SET_SERVO_CONFIGURATION, request,
+                                         sizeof(request), reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("mix_5_neutral", &value));
+    TEST_ASSERT_EQUAL_INT(1500, value);
+
+    request[0] = MIXER_MAX_CHANNELS - 1;
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP_FC_SET_SERVO_CONFIGURATION, request,
+                                         sizeof(request), reply,
+                                         sizeof(reply)));
 }
 
 static void test_set_servo_configuration_writes_mix_params(void)
@@ -1075,8 +2190,9 @@ static void test_set_servo_configuration_writes_mix_params(void)
 
     /* Reading the same slot back must round-trip through the same mapping. */
     memset(reply, 0xAA, sizeof(reply));
-    TEST_ASSERT_EQUAL_INT(9 * 14, runRequest(MSP_FC_SERVO_CONFIGURATIONS, NULL, 0,
-                                             reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(TARGET_PWM_CHANNELS * 14,
+                          runRequest(MSP_FC_SERVO_CONFIGURATIONS, NULL, 0,
+                                     reply, sizeof(reply)));
     const uint8_t channel0[] = {
         0x4C, 0x04, 0x6C, 0x07, 0xDC, 0x05, 0x9C, 0x00,
         0x00, 0xFF, 0x00, 0x00, 0x00, 0x00
@@ -1164,10 +2280,238 @@ static void test_msp2_inav_mixer_payload(void)
         0x00, /* hasFlaps */
         0x18, 0x00, /* appliedMixerPreset 24 (fixed wing) */
         0x00, /* MAX_SUPPORTED_MOTORS: the bridge drives servos only */
-        0x09  /* MAX_SUPPORTED_SERVOS: 9 mixer channels */
+        0x05  /* MAX_SUPPORTED_SERVOS: FC_GY87 has five PWM outputs */
     };
 
+    /* The capability is the target's PWM count, not the nine mixer slots. */
+    TEST_ASSERT_EQUAL_UINT8(TARGET_PWM_CHANNELS, expected[8]);
+    TEST_ASSERT_EQUAL_UINT8(TARGET_PWM_CHANNELS, mspFcServoCount());
     expectReply(MSP2_INAV_MIXER, expected, (int)sizeof(expected));
+}
+
+static void test_msp2_inav_mixer_nine_output_wire_shape(void)
+{
+    /* The three 9-PWM targets (CRSF2, CRSF_IBUS, IBUS2) report nine usable
+     * outputs. The payload writer is the same one the handler calls, so its
+     * 5- and 9-output shapes are both checked here. */
+    const uint8_t expected9[] = {0x00, 0x00, 0x00, 0x01, 0x00,
+                                 0x18, 0x00, 0x00, 0x09};
+    const uint8_t expected5[] = {0x00, 0x00, 0x00, 0x01, 0x00,
+                                 0x18, 0x00, 0x00, 0x05};
+    uint8_t reply[16];
+
+    memset(reply, 0xAA, sizeof(reply));
+    mspFcWriteInavMixer(9, reply);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected9, reply, sizeof(expected9));
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[sizeof(expected9)]);
+
+    memset(reply, 0xAA, sizeof(reply));
+    mspFcWriteInavMixer(5, reply);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected5, reply, sizeof(expected5));
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[sizeof(expected5)]);
+}
+
+static void snapshotMixerRules(mixerRule_t *out)
+{
+    mixerTable_t table;
+
+    TEST_ASSERT_EQUAL_UINT8(MIXER_MAX_CHANNELS, mixerLoadTable(&table));
+    memcpy(out, table.rules, sizeof(table.rules));
+}
+
+static void assertMixerRulesUnchanged(const mixerRule_t *before)
+{
+    mixerTable_t table;
+
+    TEST_ASSERT_EQUAL_UINT8(MIXER_MAX_CHANNELS, mixerLoadTable(&table));
+    TEST_ASSERT_EQUAL_MEMORY(before, table.rules, sizeof(table.rules));
+}
+
+static void test_inav_servo_mixer_default_payload(void)
+{
+    /*
+     * Nine 6-byte rules in output order. Rate 100 is one full 500 us
+     * deflection, so the 500 us defaults read 100 and the 1000 us throttle
+     * default reads 200. Unused channels are a zero-rate roll rule because
+     * MIXER_SRC_NONE has no iNav input source.
+     */
+    const uint8_t expected[] = {
+        0, 0, 0x64, 0x00, 0, 0,
+        1, 1, 0x64, 0x00, 0, 0,
+        2, 3, 0xC8, 0x00, 0, 0,
+        3, 2, 0x64, 0x00, 0, 0,
+        4, 0, 0x00, 0x00, 0, 0,
+        5, 0, 0x00, 0x00, 0, 0,
+        6, 0, 0x00, 0x00, 0, 0,
+        7, 0, 0x00, 0x00, 0, 0,
+        8, 0, 0x00, 0x00, 0, 0
+    };
+
+    expectReply(MSP2_INAV_SERVO_MIXER, expected, (int)sizeof(expected));
+}
+
+static void test_inav_set_servo_mixer_round_trip(void)
+{
+    uint8_t request[] = {
+        0, 2, 0x6A, 0xFF, 0, 0,   /* target 0, yaw, rate -150 -> reverse */
+        3, 0, 0x64, 0x00, 0, 0    /* target 3, roll, rate 100 */
+    };
+    uint8_t reply[64];
+    mixerRule_t rule;
+    mixerRule_t before;
+
+    TEST_ASSERT_TRUE(mixerRuleGet(0, &before));
+    before.offset = MIX_Q16_US(25);
+    TEST_ASSERT_TRUE(mixerRuleSet(0, &before));
+
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_SERVO_MIXER, request,
+                                        sizeof(request), reply,
+                                        sizeof(reply)));
+
+    TEST_ASSERT_TRUE(mixerRuleGet(0, &rule));
+    TEST_ASSERT_EQUAL(MIXER_SRC_YAW, rule.src);
+    TEST_ASSERT_EQUAL_INT32(MIX_Q16_US(750), rule.rate);
+    TEST_ASSERT_TRUE(rule.reverse);
+    TEST_ASSERT_EQUAL_INT32(MIX_Q16_US(25), rule.offset);
+    TEST_ASSERT_EQUAL_UINT16(1500, rule.neutral);
+
+    TEST_ASSERT_TRUE(mixerRuleGet(3, &rule));
+    TEST_ASSERT_EQUAL(MIXER_SRC_ROLL, rule.src);
+    TEST_ASSERT_EQUAL_INT32(MIX_Q16_US(500), rule.rate);
+    TEST_ASSERT_FALSE(rule.reverse);
+    TEST_ASSERT_EQUAL_UINT16(1500, rule.neutral);
+
+    const uint8_t expected[] = {
+        0, 2, 0x6A, 0xFF, 0, 0,
+        1, 1, 0x64, 0x00, 0, 0,
+        2, 3, 0xC8, 0x00, 0, 0,
+        3, 0, 0x64, 0x00, 0, 0,
+        4, 0, 0x00, 0x00, 0, 0,
+        5, 0, 0x00, 0x00, 0, 0,
+        6, 0, 0x00, 0x00, 0, 0,
+        7, 0, 0x00, 0x00, 0, 0,
+        8, 0, 0x00, 0x00, 0, 0
+    };
+
+    expectReply(MSP2_INAV_SERVO_MIXER, expected, (int)sizeof(expected));
+}
+
+static void test_inav_set_servo_mixer_rejects_invalid(void)
+{
+    uint8_t reply[64];
+    mixerRule_t before[MIXER_MAX_CHANNELS];
+    const uint8_t wrongLength[] = {0, 0, 0x64, 0x00, 0};
+    const uint8_t badTarget[] = {9, 0, 0x64, 0x00, 0, 0};
+    const uint8_t badInput[] = {0, 4, 0x64, 0x00, 0, 0};
+    const uint8_t badSpeed[] = {0, 0, 0x64, 0x00, 1, 0};
+    const uint8_t badCondition[] = {0, 0, 0x64, 0x00, 0, 1};
+    const uint8_t oversizedRate[] = {0, 0, 0xE9, 0x03, 0, 0};
+    const uint8_t underSizedRate[] = {0, 0, 0x17, 0xFC, 0, 0};
+    const uint8_t secondInvalid[] = {
+        0, 0, 0x64, 0x00, 0, 0,
+        9, 0, 0x64, 0x00, 0, 0
+    };
+
+    snapshotMixerRules(before);
+
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_SERVO_MIXER, wrongLength,
+                                         sizeof(wrongLength), reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_SERVO_MIXER, badTarget,
+                                         sizeof(badTarget), reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_SERVO_MIXER, badInput,
+                                         sizeof(badInput), reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_SERVO_MIXER, badSpeed,
+                                         sizeof(badSpeed), reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_SERVO_MIXER, badCondition,
+                                         sizeof(badCondition), reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_SERVO_MIXER, oversizedRate,
+                                         sizeof(oversizedRate), reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_SERVO_MIXER, underSizedRate,
+                                         sizeof(underSizedRate), reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_SERVO_MIXER, NULL, 0,
+                                         reply, sizeof(reply)));
+
+    /* A later bad rule must reject the whole request before any write. */
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_SERVO_MIXER, secondInvalid,
+                                         sizeof(secondInvalid), reply,
+                                         sizeof(reply)));
+    assertMixerRulesUnchanged(before);
+}
+
+static void test_inav_set_mixer_accepts_only_custom_airplane(void)
+{
+    uint8_t request[9] = {0, 0, 0, 1, 0, 24, 0, 0, 5};
+    uint8_t reply[16];
+    mixerRule_t before[MIXER_MAX_CHANNELS];
+
+    snapshotMixerRules(before);
+
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_MIXER, request,
+                                        sizeof(request), reply,
+                                        sizeof(reply)));
+
+    request[3] = 0;                 /* platform must be airplane */
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_MIXER, request,
+                                         sizeof(request), reply,
+                                         sizeof(reply)));
+    request[3] = 1;
+    request[5] = 23;                /* preset must be custom airplane */
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_MIXER, request,
+                                         sizeof(request), reply,
+                                         sizeof(reply)));
+    request[5] = 24;
+    request[7] = 1;                 /* fixed wing has no motors */
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_MIXER, request,
+                                         sizeof(request), reply,
+                                         sizeof(reply)));
+    request[7] = 0;
+    request[8] = 4;                 /* fewer servos than the target drives */
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_MIXER, request,
+                                         sizeof(request), reply,
+                                         sizeof(reply)));
+    request[8] = 9;                 /* the 9-PWM count is wrong on FC_GY87 */
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_MIXER, request,
+                                         sizeof(request), reply,
+                                         sizeof(reply)));
+    request[8] = 5;
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_MIXER, request,
+                                         sizeof(request) - 1, reply,
+                                         sizeof(reply)));
+
+    assertMixerRulesUnchanged(before);
+}
+
+static void test_common_motor_mixer_is_empty(void)
+{
+    uint8_t reply[16];
+    const uint8_t motorRule[9] = {0};
+
+    expectReply(MSP2_COMMON_MOTOR_MIXER, NULL, 0);
+
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_COMMON_SET_MOTOR_MIXER, NULL, 0,
+                                        reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SET_MOTOR_MIXER, motorRule,
+                                         sizeof(motorRule), reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SET_MOTOR_MIXER, motorRule,
+                                         1, reply, sizeof(reply)));
+}
+
+static void test_inav_status_profile_byte_is_zero(void)
+{
+    uint8_t reply[32];
+
+    TEST_ASSERT_EQUAL_INT(18,
+                          runRequest(MSP2_INAV_STATUS, NULL, 0, reply,
+                                     sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[8]);
 }
 
 static void test_setting_info_att_kp(void)
@@ -1235,12 +2579,85 @@ static void test_setting_info_u8_value_size(void)
                               (uint16_t)sizeof(payload), reply, sizeof(reply));
 
     TEST_ASSERT_EQUAL_INT(29, replyLen);
-    TEST_ASSERT_EQUAL_HEX8(27, reply[11]); /* PG 27 = led */
-    TEST_ASSERT_EQUAL_HEX8(0x00, reply[12]);
+    TEST_ASSERT_EQUAL_HEX8(0xD4, reply[11]); /* PG 2004 = status_led */
+    TEST_ASSERT_EQUAL_HEX8(0x07, reply[12]);
     TEST_ASSERT_EQUAL_HEX8(0x00, reply[13]); /* VAR_UINT8 */
     TEST_ASSERT_EQUAL_HEX8(0x00, reply[16]); /* min 0 */
     TEST_ASSERT_EQUAL_HEX8(0x01, reply[20]); /* max 1 */
     TEST_ASSERT_EQUAL_HEX8(0x01, reply[28]); /* value 1 */
+}
+
+static void test_setting_info_applied_defaults(void)
+{
+    /* PG_GENERAL_SETTINGS 1019, U8 0..99, direct mode, no value names. */
+    const uint8_t payload[] = "applied_defaults";
+    uint8_t expected[] = {
+        'a', 'p', 'p', 'l', 'i', 'e', 'd', '_',
+        'd', 'e', 'f', 'a', 'u', 'l', 't', 's', 0x00,
+        0xFB, 0x03,             /* PG 1019 */
+        0x00,                   /* VAR_UINT8 */
+        0x00,                   /* MASTER_VALUE */
+        0x00,                   /* MODE_DIRECT */
+        0x00, 0x00, 0x00, 0x00, /* min 0 */
+        0x63, 0x00, 0x00, 0x00, /* max 99 */
+        0x00, 0x00,             /* setting index, patched below */
+        0x00, 0x00,             /* profile 0, count 0 */
+        0x00                    /* value 0 */
+    };
+    uint8_t reply[64];
+    int index = findParamIndexByName("applied_defaults");
+    int replyLen;
+
+    TEST_ASSERT_TRUE(index >= 0);
+    /* The five M5 parameters are appended after applied_defaults, so the
+     * historical index is unchanged. */
+    TEST_ASSERT_EQUAL_INT(154, index);
+    TEST_ASSERT_EQUAL_PTR(pgRegistryFind(1019),
+                          pgRegistryFindByParam("applied_defaults"));
+    expected[30] = (uint8_t)(index & 0xFF);
+    expected[31] = (uint8_t)((index >> 8) & 0xFF);
+    replyLen = runRequest(MSP2_COMMON_SETTING_INFO, payload,
+                          (uint16_t)sizeof(payload), reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT((int)sizeof(expected), replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, (int)sizeof(expected));
+}
+
+static void test_setting_read_applied_defaults(void)
+{
+    const uint8_t payload[] = "applied_defaults";
+    const uint8_t expected[] = {0x00};
+
+    expectReplyWithPayload(MSP2_COMMON_SETTING, payload,
+                           (uint16_t)sizeof(payload), expected,
+                           (int)sizeof(expected));
+}
+
+static void test_setting_write_applied_defaults_range(void)
+{
+    uint8_t payload[sizeof("applied_defaults") + 1];
+    uint8_t reply[8];
+    int32_t value = -1;
+
+    memset(payload, 0, sizeof(payload));
+    memcpy(payload, "applied_defaults", sizeof("applied_defaults"));
+    payload[sizeof("applied_defaults")] = 42;
+
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_COMMON_SET_SETTING, payload,
+                                        sizeof(payload), reply, sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("applied_defaults", &value));
+    TEST_ASSERT_EQUAL_INT32(42, value);
+
+    payload[sizeof("applied_defaults")] = 100;
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SET_SETTING, payload,
+                                         sizeof(payload), reply, sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("applied_defaults", &value));
+    TEST_ASSERT_EQUAL_INT32(42, value);
+
+    payload[sizeof("applied_defaults")] = 99;
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_COMMON_SET_SETTING, payload,
+                                        sizeof(payload), reply, sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("applied_defaults", &value));
+    TEST_ASSERT_EQUAL_INT32(99, value);
 }
 
 static void test_setting_read_u8(void)
@@ -1339,33 +2756,118 @@ static void test_setting_write_rejects_out_of_range(void)
                                          sizeof(reply)));
 }
 
-static void test_pg_list_all_groups(void)
+static void test_setting_info_lookup_table(void)
 {
+    /*
+     * fc_msp.c:3428-3500: a MODE_LOOKUP setting sends min 0, max valueCount-1,
+     * then every NUL-terminated value name before the value itself.
+     */
+    const uint8_t payload[] = "serialrx_provider";
+    static const uint8_t expected[] = {
+        's', 'e', 'r', 'i', 'a', 'l', 'r', 'x', '_',
+        'p', 'r', 'o', 'v', 'i', 'd', 'e', 'r', 0x00,
+        0x18, 0x00,             /* PG 24 = PG_RX_CONFIG */
+        0x00,                   /* VAR_UINT8 */
+        0x00,                   /* MASTER_VALUE */
+        0x40,                   /* MODE_LOOKUP */
+        0x00, 0x00, 0x00, 0x00, /* min 0 */
+        0x02, 0x00, 0x00, 0x00, /* max 2 (three values) */
+        0x00, 0x00,             /* setting index, patched below */
+        0x00, 0x00,             /* profile 0, count 0 */
+        'C', 'R', 'S', 'F', 0x00,
+        'I', 'B', 'U', 'S', 0x00,
+        'S', 'B', 'U', 'S', 0x00,
+        0x00                    /* value CRSF (0) */
+    };
     uint8_t reply[128];
+    int index = findParamIndexByName("serialrx_provider");
     int replyLen;
-    int index = findParamIndexByName("mix_0_src");
-    int end = findParamIndexByName("mix_8_neutral");
-    int found = -1;
 
     TEST_ASSERT_TRUE(index >= 0);
-    TEST_ASSERT_TRUE(end >= 0);
+    replyLen = runRequest(MSP2_COMMON_SETTING_INFO, payload,
+                          (uint16_t)sizeof(payload), reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT((int)sizeof(expected), replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, 31);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)(index & 0xFF), reply[31]);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)((index >> 8) & 0xFF), reply[32]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&expected[33], &reply[33],
+                                 sizeof(expected) - 33);
+
+    /* The value-name list must not be written past a short reply buffer. */
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SETTING_INFO, payload,
+                                         (uint16_t)sizeof(payload), reply,
+                                         (int)sizeof(expected) - 1));
+}
+
+static void test_setting_write_lookup_round_trip(void)
+{
+    const paramEnum_t *enums = paramEnumByName("serialrx_provider");
+    uint8_t payload[sizeof("serialrx_provider") + 1];
+    uint8_t reply[8];
+    int32_t value = 0;
+
+    TEST_ASSERT_NOT_NULL(enums);
+    TEST_ASSERT_EQUAL_UINT16(3, enums->count);
+
+    memset(payload, 0, sizeof(payload));
+    memcpy(payload, "serialrx_provider", sizeof("serialrx_provider"));
+    payload[sizeof("serialrx_provider")] = 2; /* SBUS */
+
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_COMMON_SET_SETTING, payload,
+                                        sizeof(payload), reply, sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("serialrx_provider", &value));
+    TEST_ASSERT_EQUAL_INT32(2, value);
+
+    {
+        const uint8_t read[] = "serialrx_provider";
+        const uint8_t expected[] = {0x02};
+
+        expectReplyWithPayload(MSP2_COMMON_SETTING, read,
+                               (uint16_t)sizeof(read), expected,
+                               (int)sizeof(expected));
+    }
+}
+
+static void test_setting_write_rejects_out_of_range_lookup(void)
+{
+    uint8_t payload[sizeof("serialrx_provider") + 1];
+    uint8_t reply[8];
+    int32_t value = -1;
+
+    memset(payload, 0, sizeof(payload));
+    memcpy(payload, "serialrx_provider", sizeof("serialrx_provider"));
+    payload[sizeof("serialrx_provider")] = 3;
+
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SET_SETTING, payload,
+                                         sizeof(payload), reply, sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("serialrx_provider", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+
+    payload[sizeof("serialrx_provider")] = 255;
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SET_SETTING, payload,
+                                         sizeof(payload), reply, sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("serialrx_provider", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+}
+
+static void test_pg_list_all_groups(void)
+{
+    uint8_t reply[256];
+    int replyLen;
+
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 15 of the 17 registered groups own parameters; the feature and servo
-     * groups own none, so PG_LIST is 15 * 6 bytes. */
-    TEST_ASSERT_EQUAL_INT(15 * 6, replyLen);
+    /* 24 broadcastable groups: servo and logic_conditions own no parameters,
+     * and the mixer's 54 parameters are non-contiguous, so PG_LIST is
+     * 24 * 6 bytes. */
+    TEST_ASSERT_EQUAL_INT(24 * 6, replyLen);
 
     for (int off = 0; off + 6 <= replyLen; off += 6) {
         uint16_t id = (uint16_t)(reply[off] | (reply[off + 1] << 8));
 
-        if (id == 20) {
-            found = off;
-        }
+        /* mixer (20) cannot be advertised: its parameters are split between
+         * the early mix_<n>_src..neutral block and mix_<n>_condition. */
+        TEST_ASSERT_TRUE(id != 20);
     }
-    TEST_ASSERT_TRUE(found >= 0);
-    TEST_ASSERT_EQUAL_HEX8((uint8_t)(index & 0xFF), reply[found + 2]);
-    TEST_ASSERT_EQUAL_HEX8((uint8_t)((index >> 8) & 0xFF), reply[found + 3]);
-    TEST_ASSERT_EQUAL_HEX8((uint8_t)(end & 0xFF), reply[found + 4]);
-    TEST_ASSERT_EQUAL_HEX8((uint8_t)((end >> 8) & 0xFF), reply[found + 5]);
 }
 
 static void test_pg_list_single_group(void)
@@ -1373,20 +2875,52 @@ static void test_pg_list_single_group(void)
     uint8_t payload[] = {20, 0};
     uint8_t reply[32];
 
-    TEST_ASSERT_EQUAL_INT(6, runRequest(MSP2_COMMON_PG_LIST, payload,
-                                        sizeof(payload), reply, sizeof(reply)));
-    TEST_ASSERT_EQUAL_HEX8(20, reply[0]);
-    TEST_ASSERT_EQUAL_HEX8(0, reply[1]);
-
-    /* Group 19 has no parameters, so nothing is reported for it. */
-    payload[0] = 19;
+    /* id 20 (mixer) is not broadcastable: its 54 params are non-contiguous,
+     * so pgRegistryParamRange() refuses it and PG_LIST emits no entry. */
     TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_COMMON_PG_LIST, payload,
                                         sizeof(payload), reply, sizeof(reply)));
+
+    /* Group 19 owns the three r70 annunciation parameters contiguously. */
+    payload[0] = 19;
+    TEST_ASSERT_EQUAL_INT(6, runRequest(MSP2_COMMON_PG_LIST, payload,
+                                        sizeof(payload), reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8(19, reply[0]);
+    TEST_ASSERT_EQUAL_HEX8(0, reply[1]);
+    /* feature_beeper is paramCount()-13 (index 194): 9 mix_*_condition params
+     * plus receiver_type sit after the feature block. */
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)((paramCount() - 13) & 0xFF), reply[2]);
+    /* beeper_pin is paramCount()-11 (index 196): last of the feature block. */
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)((paramCount() - 11) & 0xFF), reply[4]);
+}
+
+static void test_pg_features_ownership(void)
+{
+    const pgRegistryEntry_t *features = pgRegistryFind(19);
+    const pgRegistryEntry_t *led = pgRegistryFind(27);
+    uint16_t start = 0;
+    uint16_t end = 0;
+
+    TEST_ASSERT_NOT_NULL(features);
+    TEST_ASSERT_NOT_NULL(led);
+    TEST_ASSERT_EQUAL_PTR(features,
+                          pgRegistryFindByParam("feature_beeper"));
+    TEST_ASSERT_EQUAL_PTR(features,
+                          pgRegistryFindByParam("feature_status_led"));
+    TEST_ASSERT_EQUAL_PTR(features, pgRegistryFindByParam("beeper_pin"));
+    TEST_ASSERT_EQUAL_PTR(led, pgRegistryFindByParam("feature_led_strip"));
+
+    TEST_ASSERT_TRUE(pgRegistryParamRange(features, &start, &end));
+    /* feature_beeper is paramCount()-13 (194): the 9 mix_*_condition params
+     * plus receiver_type were appended after the feature block. */
+    TEST_ASSERT_EQUAL_UINT16((uint16_t)(paramCount() - 13), start);
+    /* beeper_pin is paramCount()-11 (196), the end of that same block. */
+    TEST_ASSERT_EQUAL_UINT16((uint16_t)(paramCount() - 11), end);
+    TEST_ASSERT_EQUAL_UINT16(3, pgRegistrySize(features));
 }
 
 static void test_pg_list_ranges_are_self_contained(void)
 {
-    uint8_t reply[128];
+    uint8_t reply[256];
     int replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply,
                               sizeof(reply));
     int covered = 0;
@@ -1408,7 +2942,9 @@ static void test_pg_list_ranges_are_self_contained(void)
             covered++;
         }
     }
-    TEST_ASSERT_EQUAL_INT(paramCount(), covered);
+    /* mixer's 54 params (45 early slots + 9 appended mix_*_condition) are
+     * non-contiguous, so they are not covered by any single PG_LIST span. */
+    TEST_ASSERT_EQUAL_INT(paramCount() - 54, covered);
 }
 
 static void test_pg_registry_covers_every_parameter(void)
@@ -1426,8 +2962,9 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 17 registered groups: 15 own parameters, features and servo own none. */
-    TEST_ASSERT_EQUAL_INT(17, pgRegistryCount());
+    /* 27 registered groups: 25 own parameters, servo and logic_conditions
+     * own none. */
+    TEST_ASSERT_EQUAL_INT(27, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -1450,8 +2987,84 @@ static void test_pg_registry_enumerates_groups(void)
     TEST_ASSERT_TRUE(pgRegistryDescribe(mixerIndex, &id, &name, &size, &version));
     TEST_ASSERT_EQUAL_INT(20, id);
     TEST_ASSERT_EQUAL_STRING("mixer", name);
-    TEST_ASSERT_EQUAL_INT(9 * 5 * 4, size); /* 45 int32 slots */
+    /* 9 mixer rules x 6 int32 fields (src/rate/offset/reverse/neutral and the
+     * appended condition) = 54 slots x 4 bytes = 216. */
+    TEST_ASSERT_EQUAL_INT(9 * 6 * 4, size);
     TEST_ASSERT_TRUE(version >= 1);
+}
+
+static void test_pg_registry_ids_and_versions(void)
+{
+    /*
+     * iNav ids from parameter_group_ids.h:20-63,1003; 0x07D1-0x07D3 are the
+     * local 2001..2003 range outside PG_ID_FIRST..PG_ID_LAST (1..1038).
+     */
+    static const struct {
+        uint16_t id;
+        const char *name;
+    } expected[] = {
+        {1, "failsafe"},     {2, "board_alignment"}, {10, "gyro"},
+        {11, "battery_profiles"},
+        {13, "serial"},      {14, "pid"},            {19, "features"},
+        {20, "mixer"},       {22, "imu"},            {24, "rx"},
+        {27, "led"},         {35, "accelerometer"},  {40, "compass"},
+        {41, "modes"},       {42, "servo"},          {45, "battery_meters"},
+        {1003, "mode_operator"},
+        {1016, "logic_conditions"},
+        {1019, "general_settings"},
+        {2001, "attitude"},  {2002, "pwm"},  {2003, "sensor_hardware"},
+        {2004, "status_led"}, {2011, "rx_display"}, {2012, "gyro_analysis"},
+        {2013, "rx2"},        {2014, "receiver_primary"},
+    };
+
+    TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),
+                          pgRegistryCount());
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i) {
+        const pgRegistryEntry_t *entry = pgRegistryFind(expected[i].id);
+
+        TEST_ASSERT_NOT_NULL(entry);
+        TEST_ASSERT_EQUAL_STRING(expected[i].name, entry->name);
+        TEST_ASSERT_EQUAL_UINT16(1, entry->version);
+    }
+    TEST_ASSERT_NULL(pgRegistryFind(0));
+    TEST_ASSERT_NULL(pgRegistryFind(999));
+}
+
+static void test_battery_param_groups_are_contiguous(void)
+{
+    const pgRegistryEntry_t *meters = pgRegistryFind(45);
+    const pgRegistryEntry_t *profiles = pgRegistryFind(11);
+    uint16_t start = 0;
+    uint16_t end = 0;
+
+    TEST_ASSERT_NOT_NULL(meters);
+    TEST_ASSERT_NOT_NULL(profiles);
+    TEST_ASSERT_EQUAL_STRING("battery_meters", meters->name);
+    TEST_ASSERT_EQUAL_STRING("battery_profiles", profiles->name);
+
+    TEST_ASSERT_EQUAL_PTR(meters, pgRegistryFindByParam("vbat_meter_type"));
+    TEST_ASSERT_EQUAL_PTR(meters, pgRegistryFindByParam("vbat_scale"));
+    TEST_ASSERT_EQUAL_PTR(meters,
+                          pgRegistryFindByParam("current_meter_offset"));
+    TEST_ASSERT_EQUAL_PTR(meters, pgRegistryFindByParam("bat_voltage_src"));
+    TEST_ASSERT_EQUAL_PTR(profiles, pgRegistryFindByParam("bat_cells"));
+    TEST_ASSERT_EQUAL_PTR(profiles,
+                          pgRegistryFindByParam("vbat_cell_detect_voltage"));
+    TEST_ASSERT_EQUAL_PTR(profiles,
+                          pgRegistryFindByParam("battery_capacity_unit"));
+
+    TEST_ASSERT_TRUE(pgRegistryParamRange(meters, &start, &end));
+    TEST_ASSERT_EQUAL_INT(findParamIndexByName("vbat_meter_type"), start);
+    TEST_ASSERT_EQUAL_INT(findParamIndexByName("bat_voltage_src"), end);
+    TEST_ASSERT_EQUAL_UINT16(6, (uint16_t)(end - start + 1));
+
+    TEST_ASSERT_TRUE(pgRegistryParamRange(profiles, &start, &end));
+    TEST_ASSERT_EQUAL_INT(findParamIndexByName("bat_cells"), start);
+    TEST_ASSERT_EQUAL_INT(findParamIndexByName("battery_capacity_unit"), end);
+    TEST_ASSERT_EQUAL_UINT16(9, (uint16_t)(end - start + 1));
+
+    TEST_ASSERT_EQUAL_UINT16(13, pgRegistrySize(meters));
+    TEST_ASSERT_EQUAL_UINT16(22, pgRegistrySize(profiles));
 }
 
 static bool runCommand(uint16_t cmd, const uint8_t *payload, int payloadLen,
@@ -1531,7 +3144,7 @@ static void calibratePitot(void)
 static void test_box_names_use_inav_id(void)
 {
     TEST_ASSERT_EQUAL_STRING("MSP_BOXNAMES", mspFcCommandName(116));
-    TEST_ASSERT_NULL(mspFcCommandName(117));
+    TEST_ASSERT_EQUAL_STRING("MSP_PIDNAMES", mspFcCommandName(117));
 }
 
 static void test_command_ids_are_unique(void)
@@ -1649,11 +3262,20 @@ static void test_set_rx_config_writes_provider(void)
 {
     uint8_t payload[24];
     int32_t provider = -1;
+    int32_t receiverType = -1;
 
     buildRxConfigPayload(payload);
+    payload[23] = 0;
     TEST_ASSERT_TRUE(runAccepted(45, payload, (int)sizeof(payload)));
     TEST_ASSERT_TRUE(paramGet("serialrx_provider", &provider));
     TEST_ASSERT_EQUAL_INT(1, provider);
+    TEST_ASSERT_TRUE(paramGet("receiver_type", &receiverType));
+    TEST_ASSERT_EQUAL_INT(0, receiverType);
+
+    payload[23] = 1;
+    TEST_ASSERT_TRUE(runAccepted(45, payload, (int)sizeof(payload)));
+    TEST_ASSERT_TRUE(paramGet("receiver_type", &receiverType));
+    TEST_ASSERT_EQUAL_INT(1, receiverType);
 }
 
 static void test_set_rx_config_rejects_invalid_frames(void)
@@ -1672,13 +3294,73 @@ static void test_set_rx_config_rejects_invalid_frames(void)
     TEST_ASSERT_FALSE(runAccepted(45, payload, (int)sizeof(payload)));
 }
 
-static void test_battery_config_legacy_is_empty(void)
+static void snapshotBatteryParams(int32_t *values)
 {
-    TEST_ASSERT_EQUAL_STRING("MSP_BATTERY_CONFIG", mspFcCommandName(32));
-    TEST_ASSERT_EQUAL_STRING("MSP_SET_BATTERY_CONFIG", mspFcCommandName(33));
-    expectReply(32, NULL, 0);
-    TEST_ASSERT_TRUE(runAccepted(33, NULL, 0));
-    TEST_ASSERT_FALSE(runAccepted(33, (const uint8_t *)"\x01", 1));
+    for (int i = 0; i < BATTERY_PARAM_COUNT; i++) {
+        TEST_ASSERT_TRUE(paramGet(s_batteryParamNames[i], &values[i]));
+    }
+}
+
+static void assertBatteryParamsUnchanged(const int32_t *before)
+{
+    int32_t now = 0;
+
+    for (int i = 0; i < BATTERY_PARAM_COUNT; i++) {
+        TEST_ASSERT_TRUE(paramGet(s_batteryParamNames[i], &now));
+        TEST_ASSERT_EQUAL_INT32(before[i], now);
+    }
+}
+
+static void buildBatteryConfigPayload(uint8_t *payload)
+{
+    memset(payload, 0, 29);
+    payload[0] = 0xB8;
+    payload[1] = 0x0B;  /* vbat_scale 3000 */
+    payload[2] = 1;     /* SAG_COMP */
+    payload[3] = 4;     /* cells */
+    payload[4] = 0xAE;
+    payload[5] = 0x01;  /* cellDetect 430 */
+    payload[6] = 0x54;
+    payload[7] = 0x01;  /* cellMin 340 */
+    payload[8] = 0xA9;
+    payload[9] = 0x01;  /* cellMax 425 */
+    payload[10] = 0x68;
+    payload[11] = 0x01; /* cellWarning 360 */
+    payload[12] = 0x0C;
+    payload[13] = 0xFE; /* current offset -500 */
+    payload[14] = 0x90;
+    payload[15] = 0x01; /* current scale 400 */
+    payload[16] = 0x88;
+    payload[17] = 0x13; /* capacity 5000 */
+    payload[20] = 0xA0;
+    payload[21] = 0x0F; /* warning 4000 */
+    payload[24] = 0xB8;
+    payload[25] = 0x0B; /* critical 3000 */
+    payload[28] = 1;    /* MWH */
+}
+
+static void test_battery_config_legacy_is_unregistered(void)
+{
+    uint8_t reply[16];
+    int replyLen = -1;
+    const uint8_t expected32[] = {'$', 'M', '!', 0x00, 0x20, 0x20};
+    const uint8_t expected33[] = {'$', 'M', '!', 0x00, 0x21, 0x21};
+
+    TEST_ASSERT_NULL(mspFcCommandName(32));
+    TEST_ASSERT_NULL(mspFcCommandName(33));
+    TEST_ASSERT_FALSE(runCommand(32, NULL, 0, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_FALSE(runCommand(33, NULL, 0, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    TEST_ASSERT_EQUAL_INT(6, mspEncodeErrorPacket(32, 0, reply,
+                                                  (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected32, reply, 6);
+    TEST_ASSERT_EQUAL_INT(6, mspEncodeErrorPacket(33, 0, reply,
+                                                  (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected33, reply, 6);
 }
 
 static void test_inav_misc_payload(void)
@@ -1695,6 +3377,14 @@ static void test_inav_misc_payload(void)
     expected[8] = 0xDC;
     expected[9] = 0x05;
     expected[10] = 0x04;
+    expected[20] = 0xA9;
+    expected[21] = 0x01; /* cellDetect 425 */
+    expected[22] = 0x4A;
+    expected[23] = 0x01; /* cellMin 330 */
+    expected[24] = 0xA4;
+    expected[25] = 0x01; /* cellMax 420 */
+    expected[26] = 0x5E;
+    expected[27] = 0x01; /* cellWarning 350 */
 
     expectReply(0x2003, expected, (int)sizeof(expected));
 }
@@ -1708,22 +3398,54 @@ static void buildInavMiscPayload(uint8_t *payload)
     payload[7] = 0x04;
 }
 
+static void buildInavMiscBatteryPayload(uint8_t *payload)
+{
+    uint8_t battery[29];
+
+    buildBatteryConfigPayload(battery);
+    buildInavMiscPayload(payload);
+    memcpy(&payload[16], &battery[0], 12);
+    memcpy(&payload[28], &battery[16], 12);
+    payload[40] = battery[28];
+}
+
 static void test_set_inav_misc_persists_throttle_range(void)
 {
     uint8_t payload[41];
+    uint8_t battery[29];
     int32_t value = 0;
 
-    buildInavMiscPayload(payload);
+    buildInavMiscBatteryPayload(payload);
     TEST_ASSERT_TRUE(runAccepted(0x2004, payload, (int)sizeof(payload)));
     TEST_ASSERT_TRUE(paramGet("pwm_max_us", &value));
     TEST_ASSERT_EQUAL_INT(1850, value);
     TEST_ASSERT_TRUE(paramGet("pwm_min_us", &value));
     TEST_ASSERT_EQUAL_INT(1100, value);
+
+    TEST_ASSERT_TRUE(paramGet("vbat_scale", &value));
+    TEST_ASSERT_EQUAL_INT(3000, value);
+    TEST_ASSERT_TRUE(paramGet("bat_voltage_src", &value));
+    TEST_ASSERT_EQUAL_INT(1, value);
+    TEST_ASSERT_TRUE(paramGet("bat_cells", &value));
+    TEST_ASSERT_EQUAL_INT(4, value);
+    TEST_ASSERT_TRUE(paramGet("battery_capacity", &value));
+    TEST_ASSERT_EQUAL_INT(5000, value);
+    TEST_ASSERT_TRUE(paramGet("battery_capacity_unit", &value));
+    TEST_ASSERT_EQUAL_INT(1, value);
+
+    buildBatteryConfigPayload(battery);
+    battery[12] = 0; /* MSP2_INAV_MISC carries no current calibration */
+    battery[13] = 0;
+    battery[14] = 0;
+    battery[15] = 0;
+    expectReply(0x2005, battery, (int)sizeof(battery));
 }
 
 static void test_set_inav_misc_rejects_invalid_frames(void)
 {
     uint8_t payload[41];
+    uint8_t valid[41];
+    int32_t before[BATTERY_PARAM_COUNT];
 
     buildInavMiscPayload(payload);
     TEST_ASSERT_FALSE(runAccepted(0x2004, payload, 40));
@@ -1737,17 +3459,24 @@ static void test_set_inav_misc_rejects_invalid_frames(void)
     payload[7] = 0x00;
     TEST_ASSERT_FALSE(runAccepted(0x2004, payload, 41));
 
-    buildInavMiscPayload(payload);
+    buildInavMiscBatteryPayload(valid);
+    TEST_ASSERT_TRUE(runAccepted(0x2004, valid, (int)sizeof(valid)));
+    snapshotBatteryParams(before);
+
+    buildInavMiscBatteryPayload(payload);
     payload[18] = 2;
     TEST_ASSERT_FALSE(runAccepted(0x2004, payload, 41));
+    assertBatteryParamsUnchanged(before);
 
-    buildInavMiscPayload(payload);
+    buildInavMiscBatteryPayload(payload);
     payload[40] = 2;
     TEST_ASSERT_FALSE(runAccepted(0x2004, payload, 41));
+    assertBatteryParamsUnchanged(before);
 
     buildInavMiscPayload(payload);
     payload[13] = 19;
     TEST_ASSERT_FALSE(runAccepted(0x2004, payload, 41));
+    assertBatteryParamsUnchanged(before);
 }
 
 static void test_inav_misc2_payload(void)
@@ -1766,25 +3495,122 @@ static void test_inav_misc2_payload(void)
 
 static void test_inav_battery_config_payload(void)
 {
-    const uint8_t expected[29] = {0};
+    uint8_t expected[29];
+
+    memset(expected, 0, sizeof(expected));
+    expected[4] = 0xA9;
+    expected[5] = 0x01; /* cellDetect 425 */
+    expected[6] = 0x4A;
+    expected[7] = 0x01; /* cellMin 330 */
+    expected[8] = 0xA4;
+    expected[9] = 0x01; /* cellMax 420 */
+    expected[10] = 0x5E;
+    expected[11] = 0x01; /* cellWarning 350 */
 
     expectReply(0x2005, expected, (int)sizeof(expected));
 }
 
-static void test_set_inav_battery_config_validates(void)
+static void test_set_inav_battery_config_persists(void)
 {
     uint8_t payload[29];
+    int32_t value = 0;
 
-    memset(payload, 0, sizeof(payload));
+    buildBatteryConfigPayload(payload);
     TEST_ASSERT_TRUE(runAccepted(0x2006, payload, (int)sizeof(payload)));
+    expectReply(0x2005, payload, (int)sizeof(payload));
+
+    TEST_ASSERT_TRUE(paramGet("vbat_scale", &value));
+    TEST_ASSERT_EQUAL_INT(3000, value);
+    TEST_ASSERT_TRUE(paramGet("bat_voltage_src", &value));
+    TEST_ASSERT_EQUAL_INT(1, value);
+    TEST_ASSERT_TRUE(paramGet("bat_cells", &value));
+    TEST_ASSERT_EQUAL_INT(4, value);
+    TEST_ASSERT_TRUE(paramGet("vbat_cell_detect_voltage", &value));
+    TEST_ASSERT_EQUAL_INT(430, value);
+    TEST_ASSERT_TRUE(paramGet("vbat_min_cell_voltage", &value));
+    TEST_ASSERT_EQUAL_INT(340, value);
+    TEST_ASSERT_TRUE(paramGet("vbat_max_cell_voltage", &value));
+    TEST_ASSERT_EQUAL_INT(425, value);
+    TEST_ASSERT_TRUE(paramGet("vbat_warning_cell_voltage", &value));
+    TEST_ASSERT_EQUAL_INT(360, value);
+    TEST_ASSERT_TRUE(paramGet("current_meter_offset", &value));
+    TEST_ASSERT_EQUAL_INT(-500, value);
+    TEST_ASSERT_TRUE(paramGet("current_meter_scale", &value));
+    TEST_ASSERT_EQUAL_INT(400, value);
+    TEST_ASSERT_TRUE(paramGet("battery_capacity", &value));
+    TEST_ASSERT_EQUAL_INT(5000, value);
+    TEST_ASSERT_TRUE(paramGet("battery_capacity_warning", &value));
+    TEST_ASSERT_EQUAL_INT(4000, value);
+    TEST_ASSERT_TRUE(paramGet("battery_capacity_critical", &value));
+    TEST_ASSERT_EQUAL_INT(3000, value);
+    TEST_ASSERT_TRUE(paramGet("battery_capacity_unit", &value));
+    TEST_ASSERT_EQUAL_INT(1, value);
+}
+
+static void test_set_inav_battery_config_rejects_without_change(void)
+{
+    uint8_t payload[29];
+    int32_t before[BATTERY_PARAM_COUNT];
+
+    buildBatteryConfigPayload(payload);
+    TEST_ASSERT_TRUE(runAccepted(0x2006, payload, (int)sizeof(payload)));
+    snapshotBatteryParams(before);
+
     TEST_ASSERT_FALSE(runAccepted(0x2006, payload, 28));
+    assertBatteryParamsUnchanged(before);
 
     payload[2] = 2;
     TEST_ASSERT_FALSE(runAccepted(0x2006, payload, (int)sizeof(payload)));
+    assertBatteryParamsUnchanged(before);
+
+    payload[2] = 0xFF;
+    TEST_ASSERT_FALSE(runAccepted(0x2006, payload, (int)sizeof(payload)));
+    assertBatteryParamsUnchanged(before);
 
     payload[2] = 1;
     payload[28] = 2;
     TEST_ASSERT_FALSE(runAccepted(0x2006, payload, (int)sizeof(payload)));
+    assertBatteryParamsUnchanged(before);
+
+    payload[28] = 0xFF;
+    TEST_ASSERT_FALSE(runAccepted(0x2006, payload, (int)sizeof(payload)));
+    assertBatteryParamsUnchanged(before);
+}
+
+static void test_select_battery_profile_accepts_indexes(void)
+{
+    uint8_t index;
+
+    for (index = 0; index <= 2; index++) {
+        TEST_ASSERT_TRUE(runAccepted(0x2018, &index, 1));
+    }
+    index = 3;
+    TEST_ASSERT_FALSE(runAccepted(0x2018, &index, 1));
+    index = 0;
+    TEST_ASSERT_FALSE(runAccepted(0x2018, &index, 0));
+    TEST_ASSERT_FALSE(runAccepted(0x2018, &index, 2));
+}
+
+static void test_current_meter_config_round_trip(void)
+{
+    uint8_t payload[7] = {0x90, 0x01, 0x0C, 0xFE, 0x02, 0xDC, 0x05};
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_CURRENT_METER_CONFIG, payload,
+                                 (int)sizeof(payload)));
+    expectReply(MSP_FC_CURRENT_METER_CONFIG, payload, (int)sizeof(payload));
+
+    TEST_ASSERT_TRUE(paramGet("current_meter_scale", &value));
+    TEST_ASSERT_EQUAL_INT(400, value);
+    TEST_ASSERT_TRUE(paramGet("current_meter_offset", &value));
+    TEST_ASSERT_EQUAL_INT(-500, value);
+    TEST_ASSERT_TRUE(paramGet("current_meter_type", &value));
+    TEST_ASSERT_EQUAL_INT(2, value);
+    TEST_ASSERT_TRUE(paramGet("battery_capacity", &value));
+    TEST_ASSERT_EQUAL_INT(1500, value);
+
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_CURRENT_METER_CONFIG, payload, 6));
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_CURRENT_METER_CONFIG, payload, 8));
 }
 
 static void test_arming_config_payload(void)
@@ -1847,11 +3673,56 @@ static void test_current_meter_config_payload(void)
     expectReply(MSP_FC_CURRENT_METER_CONFIG, expected, (int)sizeof(expected));
 }
 
+static void snapshotSensorParams(int32_t *values)
+{
+    for (int i = 0; i < SENSOR_PARAM_COUNT; i++) {
+        TEST_ASSERT_TRUE(paramGet(s_sensorParamNames[i], &values[i]));
+    }
+}
+
+static void assertSensorParamsUnchanged(const int32_t *before)
+{
+    int32_t now = 0;
+
+    for (int i = 0; i < SENSOR_PARAM_COUNT; i++) {
+        TEST_ASSERT_TRUE(paramGet(s_sensorParamNames[i], &now));
+        TEST_ASSERT_EQUAL_INT32(before[i], now);
+    }
+}
+
 static void test_sensor_config_payload(void)
 {
     const uint8_t expected[] = {1, 1, 1, 6, 0, 0};
 
     expectReply(96, expected, (int)sizeof(expected));
+}
+
+static void test_sensor_config_reads_parameters(void)
+{
+    const uint8_t expected[] = {11, 2, 7, 6, 0, 0};
+
+    TEST_ASSERT_TRUE(paramSet("acc_hardware", 11, NULL));
+    TEST_ASSERT_TRUE(paramSet("baro_hardware", 2, NULL));
+    TEST_ASSERT_TRUE(paramSet("mag_hardware", 7, NULL));
+    TEST_ASSERT_TRUE(paramSet("i2c_speed", 3, NULL));
+    expectReply(96, expected, (int)sizeof(expected));
+}
+
+static void test_set_sensor_config_persists(void)
+{
+    const uint8_t payload[6] = {11, 2, 7, 6, 0, 0};
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(runAccepted(97, payload, (int)sizeof(payload)));
+    TEST_ASSERT_TRUE(paramGet("acc_hardware", &value));
+    TEST_ASSERT_EQUAL_INT32(11, value);
+    TEST_ASSERT_TRUE(paramGet("baro_hardware", &value));
+    TEST_ASSERT_EQUAL_INT32(2, value);
+    TEST_ASSERT_TRUE(paramGet("mag_hardware", &value));
+    TEST_ASSERT_EQUAL_INT32(7, value);
+    TEST_ASSERT_TRUE(paramGet("pitot_hardware", &value));
+    TEST_ASSERT_EQUAL_INT32(6, value);
+    expectReply(96, payload, (int)sizeof(payload));
 }
 
 static void test_set_sensor_config_validates(void)
@@ -1860,6 +3731,309 @@ static void test_set_sensor_config_validates(void)
 
     TEST_ASSERT_TRUE(runAccepted(97, payload, (int)sizeof(payload)));
     TEST_ASSERT_FALSE(runAccepted(97, payload, 5));
+}
+
+static void test_set_sensor_config_rejects_unsupported_ids(void)
+{
+    static const uint8_t k_bad[][6] = {
+        {12, 1, 1, 6, 0, 0}, /* acc: ACC_FAKE is not driven */
+        {1, 3, 1, 6, 0, 0},  /* baro: no MS5611 driver */
+        {1, 1, 5, 6, 0, 0},  /* mag: no AK8963 selection path */
+        {1, 1, 1, 2, 0, 0},  /* pitot: no MS4525 driver */
+        {1, 1, 1, 6, 1, 0},  /* rangefinder: no driver */
+        {1, 1, 1, 6, 0, 1},  /* opflow: no driver */
+    };
+    int32_t before[SENSOR_PARAM_COUNT];
+
+    snapshotSensorParams(before);
+    for (size_t i = 0; i < sizeof(k_bad) / sizeof(k_bad[0]); ++i) {
+        TEST_ASSERT_FALSE(runAccepted(97, k_bad[i], 6));
+        assertSensorParamsUnchanged(before);
+    }
+}
+
+static void test_sensor_params_registered(void)
+{
+    const pgRegistryEntry_t *group = pgRegistryFind(2003);
+    uint16_t start = 0;
+    uint16_t end = 0;
+
+    TEST_ASSERT_NOT_NULL(group);
+    TEST_ASSERT_EQUAL_STRING("sensor_hardware", group->name);
+    for (int i = 0; i < SENSOR_PARAM_COUNT; i++) {
+        TEST_ASSERT_EQUAL_PTR(group,
+                              pgRegistryFindByParam(s_sensorParamNames[i]));
+    }
+    TEST_ASSERT_TRUE(pgRegistryParamRange(group, &start, &end));
+    TEST_ASSERT_EQUAL_INT(SENSOR_PARAM_COUNT, (int)(end - start) + 1);
+}
+
+static void snapshotParamNames(const char *const *names, int count,
+                               int32_t *values)
+{
+    for (int i = 0; i < count; i++) {
+        TEST_ASSERT_TRUE(paramGet(names[i], &values[i]));
+    }
+}
+
+static void assertParamNamesUnchanged(const char *const *names, int count,
+                                      const int32_t *before)
+{
+    int32_t now = 0;
+
+    for (int i = 0; i < count; i++) {
+        TEST_ASSERT_TRUE(paramGet(names[i], &now));
+        TEST_ASSERT_EQUAL_INT32(before[i], now);
+    }
+}
+
+static void buildFailsafeFrame(uint8_t *frame)
+{
+    memset(frame, 0, FAILSAFE_CONFIG_SIZE);
+    frame[0] = 5;
+    frame[1] = 100;
+    putWireU16(&frame[2], 1500);
+    frame[4] = 0;
+    putWireU16(&frame[5], 10);
+    frame[7] = 2;
+    frame[8] = 3;
+    putWireI16(&frame[9], -100);
+    putWireI16(&frame[11], 50);
+    putWireI16(&frame[13], 25);
+    putWireU16(&frame[15], 60);
+    putWireU16(&frame[17], 1234);
+    frame[19] = 2;
+}
+
+static void test_rssi_config_default(void)
+{
+    const uint8_t expected[] = {0};
+
+    expectReply(MSP_FC_RSSI_CONFIG, expected, (int)sizeof(expected));
+}
+
+static void test_set_rssi_config_persists(void)
+{
+    const uint8_t channel18[] = {18};
+    const uint8_t channel19[] = {19};
+    const uint8_t twoBytes[] = {5, 0};
+    const uint8_t expected[] = {18};
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_RSSI_CONFIG, channel18,
+                                 (int)sizeof(channel18)));
+    expectReply(MSP_FC_RSSI_CONFIG, expected, (int)sizeof(expected));
+    TEST_ASSERT_TRUE(paramGet("rssi_channel", &value));
+    TEST_ASSERT_EQUAL_INT32(18, value);
+
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_RSSI_CONFIG, channel19,
+                                  (int)sizeof(channel19)));
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_RSSI_CONFIG, twoBytes,
+                                  (int)sizeof(twoBytes)));
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_RSSI_CONFIG, NULL, 0));
+    TEST_ASSERT_TRUE(paramGet("rssi_channel", &value));
+    TEST_ASSERT_EQUAL_INT32(18, value);
+}
+
+static void test_rx_map_default(void)
+{
+    const uint8_t expected[] = {0, 1, 2, 3};
+
+    expectReply(MSP_FC_RX_MAP, expected, (int)sizeof(expected));
+}
+
+static void test_set_rx_map_round_trip(void)
+{
+    const uint8_t reverse[] = {3, 2, 1, 0};
+    const uint8_t invalid[] = {3, 2, 1, 4};
+    const uint8_t shortFrame[] = {3, 2, 1};
+    const uint8_t longFrame[] = {3, 2, 1, 0, 0};
+    const char *const names[] = {"rx_map_0", "rx_map_1", "rx_map_2", "rx_map_3"};
+    int32_t before[4];
+    int32_t value = 0;
+
+    snapshotParamNames(names, 4, before);
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_RX_MAP, reverse,
+                                 (int)sizeof(reverse)));
+    expectReply(MSP_FC_RX_MAP, reverse, (int)sizeof(reverse));
+    for (int i = 0; i < 4; i++) {
+        TEST_ASSERT_TRUE(paramGet(names[i], &value));
+        TEST_ASSERT_EQUAL_INT32(reverse[i], value);
+    }
+
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_RX_MAP, invalid,
+                                  (int)sizeof(invalid)));
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_RX_MAP, shortFrame,
+                                  (int)sizeof(shortFrame)));
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_RX_MAP, longFrame,
+                                  (int)sizeof(longFrame)));
+    for (int i = 0; i < 4; i++) {
+        TEST_ASSERT_TRUE(paramGet(names[i], &value));
+        TEST_ASSERT_EQUAL_INT32(reverse[i], value);
+    }
+}
+
+static void test_failsafe_config_default(void)
+{
+    const uint8_t expected[] = {
+        0x01, 0xC8,             /* delay 1, off delay 200 */
+        0xE8, 0x03,             /* throttle 1000 */
+        0x00,                   /* was kill switch */
+        0x00, 0x00,             /* throttle low delay 0 */
+        0x00,                   /* procedure */
+        0x01,                   /* recovery delay 1 */
+        0x38, 0xFF,             /* fw roll angle -200 */
+        0x64, 0x00,             /* fw pitch angle 100 */
+        0xD3, 0xFF,             /* fw yaw rate -45 */
+        0x32, 0x00,             /* stick threshold 50 */
+        0x00, 0x00,             /* min distance 0 */
+        0x01,                   /* min distance procedure */
+    };
+
+    expectReply(MSP_FC_FAILSAFE_CONFIG, expected, (int)sizeof(expected));
+}
+
+static void test_set_failsafe_config_round_trip(void)
+{
+    uint8_t frame[FAILSAFE_CONFIG_SIZE];
+    int32_t value = 0;
+
+    buildFailsafeFrame(frame);
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_FAILSAFE_CONFIG, frame,
+                                 (int)sizeof(frame)));
+    expectReply(MSP_FC_FAILSAFE_CONFIG, frame, (int)sizeof(frame));
+
+    TEST_ASSERT_TRUE(paramGet("failsafe_delay", &value));
+    TEST_ASSERT_EQUAL_INT32(5, value);
+    TEST_ASSERT_TRUE(paramGet("failsafe_off_delay", &value));
+    TEST_ASSERT_EQUAL_INT32(100, value);
+    TEST_ASSERT_TRUE(paramGet("failsafe_throttle", &value));
+    TEST_ASSERT_EQUAL_INT32(1500, value);
+    TEST_ASSERT_TRUE(paramGet("failsafe_throttle_low_delay", &value));
+    TEST_ASSERT_EQUAL_INT32(10, value);
+    TEST_ASSERT_TRUE(paramGet("failsafe_procedure", &value));
+    TEST_ASSERT_EQUAL_INT32(2, value);
+    TEST_ASSERT_TRUE(paramGet("failsafe_recovery_delay", &value));
+    TEST_ASSERT_EQUAL_INT32(3, value);
+    TEST_ASSERT_TRUE(paramGet("failsafe_fw_roll_angle", &value));
+    TEST_ASSERT_EQUAL_INT32(-100, value);
+    TEST_ASSERT_TRUE(paramGet("failsafe_fw_pitch_angle", &value));
+    TEST_ASSERT_EQUAL_INT32(50, value);
+    TEST_ASSERT_TRUE(paramGet("failsafe_fw_yaw_rate", &value));
+    TEST_ASSERT_EQUAL_INT32(25, value);
+    TEST_ASSERT_TRUE(paramGet("failsafe_stick_threshold", &value));
+    TEST_ASSERT_EQUAL_INT32(60, value);
+    TEST_ASSERT_TRUE(paramGet("failsafe_min_distance", &value));
+    TEST_ASSERT_EQUAL_INT32(1234, value);
+    TEST_ASSERT_TRUE(paramGet("failsafe_min_distance_procedure", &value));
+    TEST_ASSERT_EQUAL_INT32(2, value);
+}
+
+static void expectRejectedFailsafe(const uint8_t *frame, int length,
+                                   const int32_t *before)
+{
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_FAILSAFE_CONFIG, frame, length));
+    assertParamNamesUnchanged(s_failsafeParamNames, FAILSAFE_PARAM_COUNT,
+                              before);
+}
+
+static void test_set_failsafe_config_rejects_without_change(void)
+{
+    uint8_t base[FAILSAFE_CONFIG_SIZE];
+    uint8_t bad[FAILSAFE_CONFIG_SIZE];
+    int32_t before[FAILSAFE_PARAM_COUNT];
+
+    buildFailsafeFrame(base);
+    snapshotParamNames(s_failsafeParamNames, FAILSAFE_PARAM_COUNT, before);
+
+    expectRejectedFailsafe(base, 19, before);
+    expectRejectedFailsafe(base, 21, before);
+    expectRejectedFailsafe(NULL, 0, before);
+
+    memcpy(bad, base, sizeof(bad));
+    bad[0] = 201;
+    expectRejectedFailsafe(bad, (int)sizeof(bad), before);
+
+    memcpy(bad, base, sizeof(bad));
+    bad[1] = 201;
+    expectRejectedFailsafe(bad, (int)sizeof(bad), before);
+
+    memcpy(bad, base, sizeof(bad));
+    putWireU16(&bad[2], 999);
+    expectRejectedFailsafe(bad, (int)sizeof(bad), before);
+
+    memcpy(bad, base, sizeof(bad));
+    putWireU16(&bad[2], 2001);
+    expectRejectedFailsafe(bad, (int)sizeof(bad), before);
+
+    memcpy(bad, base, sizeof(bad));
+    putWireU16(&bad[5], 301);
+    expectRejectedFailsafe(bad, (int)sizeof(bad), before);
+
+    memcpy(bad, base, sizeof(bad));
+    bad[7] = 4;
+    expectRejectedFailsafe(bad, (int)sizeof(bad), before);
+
+    memcpy(bad, base, sizeof(bad));
+    bad[8] = 201;
+    expectRejectedFailsafe(bad, (int)sizeof(bad), before);
+
+    memcpy(bad, base, sizeof(bad));
+    putWireI16(&bad[9], 801);
+    expectRejectedFailsafe(bad, (int)sizeof(bad), before);
+
+    memcpy(bad, base, sizeof(bad));
+    putWireI16(&bad[11], -801);
+    expectRejectedFailsafe(bad, (int)sizeof(bad), before);
+
+    memcpy(bad, base, sizeof(bad));
+    putWireI16(&bad[13], 1001);
+    expectRejectedFailsafe(bad, (int)sizeof(bad), before);
+
+    memcpy(bad, base, sizeof(bad));
+    putWireU16(&bad[15], 501);
+    expectRejectedFailsafe(bad, (int)sizeof(bad), before);
+
+    memcpy(bad, base, sizeof(bad));
+    putWireU16(&bad[17], 65001);
+    expectRejectedFailsafe(bad, (int)sizeof(bad), before);
+
+    memcpy(bad, base, sizeof(bad));
+    bad[19] = 4;
+    expectRejectedFailsafe(bad, (int)sizeof(bad), before);
+}
+
+static void test_rx_display_group_registered(void)
+{
+    const pgRegistryEntry_t *group = pgRegistryFind(2011);
+    const pgRegistryEntry_t *failsafeGroup = pgRegistryFind(1);
+    const pgRegistryEntry_t *rxGroup = pgRegistryFind(24);
+    uint16_t start = 0;
+    uint16_t end = 0;
+
+    TEST_ASSERT_NOT_NULL(group);
+    TEST_ASSERT_EQUAL_STRING("rx_display", group->name);
+    for (int i = 0; i < RX_DISPLAY_PARAM_COUNT; i++) {
+        TEST_ASSERT_EQUAL_PTR(group,
+                              pgRegistryFindByParam(s_rxDisplayParamNames[i]));
+    }
+    TEST_ASSERT_TRUE(pgRegistryParamRange(group, &start, &end));
+    TEST_ASSERT_EQUAL_INT(RX_DISPLAY_PARAM_COUNT, (int)(end - start) + 1);
+
+    TEST_ASSERT_NOT_NULL(failsafeGroup);
+    TEST_ASSERT_EQUAL_PTR(failsafeGroup,
+                          pgRegistryFindByParam("failsafe_delay"));
+    TEST_ASSERT_EQUAL_PTR(failsafeGroup,
+                          pgRegistryFindByParam("failsafe_fw_roll_angle"));
+    TEST_ASSERT_EQUAL_PTR(failsafeGroup,
+                          pgRegistryFindByParam("failsafe_mission_delay"));
+    TEST_ASSERT_TRUE(pgRegistryParamRange(failsafeGroup, &start, &end));
+    TEST_ASSERT_EQUAL_INT(12, (int)(end - start) + 1);
+
+    TEST_ASSERT_NOT_NULL(rxGroup);
+    TEST_ASSERT_EQUAL_PTR(rxGroup,
+                          pgRegistryFindByParam("serialrx_provider"));
+    TEST_ASSERT_EQUAL_PTR(rxGroup, pgRegistryFindByParam("serialrx_uart"));
 }
 
 static void test_rate_profile_payload(void)
@@ -1883,6 +4057,173 @@ static void test_output_mapping_payload(void)
 
     memset(expected, 0x08, sizeof(expected));
     expectReply(0x200A, expected, (int)sizeof(expected));
+}
+
+/*
+ * Mixer-page load path (r55): the Configurator 8.x mixer page requests these
+ * three commands. All three must answer without the transport error frame.
+ */
+static void test_mixer_page_command_names(void)
+{
+    TEST_ASSERT_EQUAL_STRING("MSP2_INAV_TIMER_OUTPUT_MODE",
+                             mspFcCommandName(0x200E));
+    TEST_ASSERT_EQUAL_STRING("MSP2_INAV_OUTPUT_MAPPING_EXT2",
+                             mspFcCommandName(0x210D));
+    TEST_ASSERT_EQUAL_STRING("MSP2_INAV_LOGIC_CONDITIONS_SINGLE",
+                             mspFcCommandName(0x203B));
+    TEST_ASSERT_EQUAL_STRING("MSP2_INAV_SET_LOGIC_CONDITIONS",
+                             mspFcCommandName(0x2023));
+    TEST_ASSERT_EQUAL_STRING("MSP2_INAV_LOGIC_CONDITIONS_STATUS",
+                             mspFcCommandName(0x2026));
+}
+
+static void test_mixer_page_timer_output_mode_is_empty_ack(void)
+{
+    const uint8_t timerIndex[1] = {0};
+    const uint8_t tooLong[2] = {0, 0};
+    uint8_t reply[8];
+    int replyLen = -1;
+
+    memset(reply, 0xAA, sizeof(reply));
+    TEST_ASSERT_TRUE(runCommand(0x200E, NULL, 0, reply, (int)sizeof(reply),
+                                &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[0]);
+
+    /* No hardware timer exists, so every timer index is out of range. */
+    TEST_ASSERT_FALSE(runCommand(0x200E, timerIndex, 1, reply,
+                                 (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[0]);
+    TEST_ASSERT_FALSE(runCommand(0x200E, tooLong, 2, reply,
+                                 (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+}
+
+static void test_mixer_page_output_mapping_ext2_is_empty_ack(void)
+{
+    const uint8_t oneByte[1] = {0};
+    uint8_t reply[8];
+    int replyLen = -1;
+
+    memset(reply, 0xAA, sizeof(reply));
+    TEST_ASSERT_TRUE(runCommand(0x210D, NULL, 0, reply, (int)sizeof(reply),
+                                &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[0]);
+
+    TEST_ASSERT_FALSE(runCommand(0x210D, oneByte, 1, reply,
+                                 (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+}
+
+static void test_mixer_page_logic_condition_single(void)
+{
+    static const uint8_t defaultRecord[14] = {
+        0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    const uint8_t indexZero[1] = {0};
+    const uint8_t indexLast[1] = {MAX_LOGIC_CONDITIONS - 1};
+    const uint8_t indexOutOfRange[1] = {MAX_LOGIC_CONDITIONS};
+    const uint8_t twoBytes[2] = {0, 0};
+    uint8_t reply[16];
+    int replyLen = -1;
+
+    memset(reply, 0xAA, sizeof(reply));
+    TEST_ASSERT_TRUE(runCommand(0x203B, indexZero, 1, reply,
+                                (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(14, replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(defaultRecord, reply, 14);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[14]);
+
+    memset(reply, 0xAA, sizeof(reply));
+    TEST_ASSERT_TRUE(runCommand(0x203B, indexLast, 1, reply,
+                                (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(14, replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(defaultRecord, reply, 14);
+
+    memset(reply, 0xAA, sizeof(reply));
+    TEST_ASSERT_FALSE(runCommand(0x203B, indexOutOfRange, 1, reply,
+                                 (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[0]);
+    TEST_ASSERT_FALSE(runCommand(0x203B, NULL, 0, reply,
+                                 (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_FALSE(runCommand(0x203B, twoBytes, 2, reply,
+                                 (int)sizeof(reply), &replyLen));
+}
+
+static void test_logic_conditions_set_round_trip(void)
+{
+    static const uint8_t record[14] = {
+        0x01, 0x02, 0x03, 0x04, 0x44, 0x33, 0x22,
+        0x11, 0x05, 0xFE, 0xFF, 0xFF, 0xFF, 0x06,
+    };
+    static const uint8_t defaultRecord[14] = {
+        0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    uint8_t payload[15];
+    const uint8_t indexFive[1] = {5};
+    const uint8_t indexTen[1] = {10};
+    uint8_t reply[16];
+    int replyLen = -1;
+
+    payload[0] = 9;
+    memcpy(&payload[1], record, sizeof(record));
+    memset(reply, 0xAA, sizeof(reply));
+    TEST_ASSERT_TRUE(runCommand(0x2023, payload, (int)sizeof(payload), reply,
+                                (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[0]);
+
+    memset(reply, 0xAA, sizeof(reply));
+    TEST_ASSERT_TRUE(runCommand(0x203B, payload, 1, reply, (int)sizeof(reply),
+                                &replyLen));
+    TEST_ASSERT_EQUAL_INT(14, replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(record, reply, 14);
+
+    TEST_ASSERT_TRUE(runCommand(0x203B, indexTen, 1, reply,
+                                (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(defaultRecord, reply, 14);
+
+    TEST_ASSERT_FALSE(runCommand(0x2023, payload, (int)sizeof(payload) - 1,
+                                 reply, (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_TRUE(runCommand(0x203B, indexFive, 1, reply,
+                                (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(defaultRecord, reply, 14);
+
+    payload[0] = MAX_LOGIC_CONDITIONS;
+    TEST_ASSERT_FALSE(runCommand(0x2023, payload, (int)sizeof(payload), reply,
+                                 (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    payload[0] = 5;
+    TEST_ASSERT_FALSE(runCommand(0x2023, payload, (int)sizeof(payload) + 1,
+                                 reply, (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_FALSE(runCommand(0x2023, NULL, 0, reply, (int)sizeof(reply),
+                                 &replyLen));
+}
+
+static void test_logic_conditions_status_is_256_zero_bytes(void)
+{
+    uint8_t reply[256];
+    int replyLen = -1;
+
+    memset(reply, 0xAA, sizeof(reply));
+    TEST_ASSERT_TRUE(runCommand(0x2026, NULL, 0, reply, (int)sizeof(reply),
+                                &replyLen));
+    TEST_ASSERT_EQUAL_INT(256, replyLen);
+    for (int i = 0; i < 256; i++) {
+        TEST_ASSERT_EQUAL_HEX8(0x00, reply[i]);
+    }
+
+    memset(reply, 0xAA, sizeof(reply));
+    TEST_ASSERT_FALSE(runCommand(0x2026, NULL, 0, reply,
+                                 (int)sizeof(reply) - 1, &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
 }
 
 static void test_safehome_payload(void)
@@ -2195,10 +4536,10 @@ static void test_inav_status_payload(void)
         0x00, 0x00,                         /* no I2C error counter */
         0x0F, 0x00,                         /* acc, baro, mag, GPS */
         0x00, 0x00,                         /* no CPU-load estimate */
-        0x11,                               /* battery profile 1, profile 1 */
+        0x00,                               /* control profile 0, battery profile 0 */
         0x04, 0x00, 0x00, 0x00,             /* ARMED */
         0x05, 0x00, 0x00, 0x00,             /* ARM and HORIZON boxes */
-        0x01                                /* mixer profile 1 */
+        0x00                                /* mixer profile 0 */
     };
 
     s_sensorHealthValid = true;
@@ -2313,25 +4654,61 @@ int main(void)
     RUN_TEST(test_msp2_pid_item_order);
     RUN_TEST(test_msp2_pid_clamps_gain_above_255);
     RUN_TEST(test_msp2_pid_reply_too_small);
+    RUN_TEST(test_msp2_set_pid_write_read_back);
+    RUN_TEST(test_msp2_set_pid_rejects_wrong_length);
+    RUN_TEST(test_msp2_set_pid_second_write_updates_every_axis);
+    RUN_TEST(test_msp2_set_pid_persists_through_eeprom_write);
     RUN_TEST(test_unknown_command_writes_nothing);
     RUN_TEST(test_reply_size_zero);
     RUN_TEST(test_attitude_reply_size_two);
     RUN_TEST(test_eeprom_write_calls_hook_once);
     RUN_TEST(test_eeprom_write_failure_returns_false);
     RUN_TEST(test_eeprom_write_ignores_payload);
+    RUN_TEST(test_calibration_data_defaults);
+    RUN_TEST(test_calibration_data_write_round_trip);
+    RUN_TEST(test_calibration_data_write_ignores_mag_and_opflow);
+    RUN_TEST(test_calibration_data_write_rejects_invalid_length);
+    RUN_TEST(test_calibration_data_write_rejects_unrepresentable);
+    RUN_TEST(test_set_reboot_acks);
     RUN_TEST(test_command_table_names);
     RUN_TEST(test_feature_config_mask);
+    RUN_TEST(test_led_feature_bit_follows_parameter);
+    RUN_TEST(test_led_colors_default_palette);
+    RUN_TEST(test_led_strip_config_default_is_512_zero_bytes);
+    RUN_TEST(test_led_strip_modecolor_default_table);
+    RUN_TEST(test_led_strip_config_ex_default_is_640_zero_bytes);
+    RUN_TEST(test_led_colors_round_trip);
+    RUN_TEST(test_led_colors_set_rejects_other_lengths);
+    RUN_TEST(test_led_strip_config_legacy_round_trip);
+    RUN_TEST(test_led_strip_config_set_rejects_bad_frame);
+    RUN_TEST(test_led_strip_config_ex_round_trip);
+    RUN_TEST(test_led_strip_config_ex_set_rejects_malformed);
+    RUN_TEST(test_led_strip_modecolor_round_trip);
+    RUN_TEST(test_led_strip_modecolor_set_rejects_invalid);
+    RUN_TEST(test_led_strip_length_and_feature_round_trip);
     RUN_TEST(test_status_ex_payload);
     RUN_TEST(test_status_ex_disarmed);
     RUN_TEST(test_servo_configurations_payload);
+    RUN_TEST(test_servo_configurations_bounded_by_capability);
     RUN_TEST(test_set_servo_configuration_writes_mix_params);
     RUN_TEST(test_set_servo_configuration_rejects_bad_frames);
     RUN_TEST(test_set_mixer_accepts_fixed_wing_index);
     RUN_TEST(test_set_mixer_rejects_unknown_index);
     RUN_TEST(test_msp2_inav_mixer_payload);
+    RUN_TEST(test_msp2_inav_mixer_nine_output_wire_shape);
+    RUN_TEST(test_inav_servo_mixer_default_payload);
+    RUN_TEST(test_inav_set_servo_mixer_round_trip);
+    RUN_TEST(test_inav_set_servo_mixer_rejects_invalid);
+    RUN_TEST(test_inav_set_mixer_accepts_only_custom_airplane);
+    RUN_TEST(test_common_motor_mixer_is_empty);
+    RUN_TEST(test_inav_status_profile_byte_is_zero);
     RUN_TEST(test_setting_info_att_kp);
     RUN_TEST(test_setting_info_pwm_min_us);
     RUN_TEST(test_setting_info_u8_value_size);
+    RUN_TEST(test_setting_info_applied_defaults);
+    RUN_TEST(test_setting_read_applied_defaults);
+    RUN_TEST(test_setting_write_applied_defaults_range);
+    RUN_TEST(test_setting_info_lookup_table);
     RUN_TEST(test_setting_info_rejects_unknown_name);
     RUN_TEST(test_setting_read_by_name);
     RUN_TEST(test_setting_read_u8);
@@ -2339,11 +4716,20 @@ int main(void)
     RUN_TEST(test_setting_read_rejects_bad_request);
     RUN_TEST(test_setting_write);
     RUN_TEST(test_setting_write_rejects_out_of_range);
+    RUN_TEST(test_setting_write_lookup_round_trip);
+    RUN_TEST(test_setting_write_rejects_out_of_range_lookup);
+    RUN_TEST(test_serial_config_payload);
+    RUN_TEST(test_serial_config_write_round_trip);
+    RUN_TEST(test_serial_config_write_rejects_invalid_frames);
+    RUN_TEST(test_select_setting_profiles);
     RUN_TEST(test_pg_list_all_groups);
     RUN_TEST(test_pg_list_single_group);
+    RUN_TEST(test_pg_features_ownership);
     RUN_TEST(test_pg_list_ranges_are_self_contained);
     RUN_TEST(test_pg_registry_covers_every_parameter);
     RUN_TEST(test_pg_registry_enumerates_groups);
+    RUN_TEST(test_pg_registry_ids_and_versions);
+    RUN_TEST(test_battery_param_groups_are_contiguous);
     RUN_TEST(test_box_names_use_inav_id);
     RUN_TEST(test_command_ids_are_unique);
     RUN_TEST(test_inav_analog_payload);
@@ -2354,13 +4740,15 @@ int main(void)
     RUN_TEST(test_rx_config_payload);
     RUN_TEST(test_set_rx_config_writes_provider);
     RUN_TEST(test_set_rx_config_rejects_invalid_frames);
-    RUN_TEST(test_battery_config_legacy_is_empty);
+    RUN_TEST(test_battery_config_legacy_is_unregistered);
     RUN_TEST(test_inav_misc_payload);
     RUN_TEST(test_set_inav_misc_persists_throttle_range);
     RUN_TEST(test_set_inav_misc_rejects_invalid_frames);
     RUN_TEST(test_inav_misc2_payload);
     RUN_TEST(test_inav_battery_config_payload);
-    RUN_TEST(test_set_inav_battery_config_validates);
+    RUN_TEST(test_set_inav_battery_config_persists);
+    RUN_TEST(test_set_inav_battery_config_rejects_without_change);
+    RUN_TEST(test_select_battery_profile_accepts_indexes);
     RUN_TEST(test_arming_config_payload);
     RUN_TEST(test_set_arming_config_validates);
     RUN_TEST(test_board_alignment_payload);
@@ -2368,12 +4756,31 @@ int main(void)
     RUN_TEST(test_advanced_config_payload);
     RUN_TEST(test_vtx_config_payload);
     RUN_TEST(test_current_meter_config_payload);
+    RUN_TEST(test_current_meter_config_round_trip);
     RUN_TEST(test_set_board_alignment_validates);
     RUN_TEST(test_sensor_config_payload);
+    RUN_TEST(test_sensor_config_reads_parameters);
+    RUN_TEST(test_set_sensor_config_persists);
     RUN_TEST(test_set_sensor_config_validates);
+    RUN_TEST(test_set_sensor_config_rejects_unsupported_ids);
+    RUN_TEST(test_rssi_config_default);
+    RUN_TEST(test_set_rssi_config_persists);
+    RUN_TEST(test_rx_map_default);
+    RUN_TEST(test_set_rx_map_round_trip);
+    RUN_TEST(test_failsafe_config_default);
+    RUN_TEST(test_set_failsafe_config_round_trip);
+    RUN_TEST(test_set_failsafe_config_rejects_without_change);
+    RUN_TEST(test_rx_display_group_registered);
+    RUN_TEST(test_sensor_params_registered);
     RUN_TEST(test_rate_profile_payload);
     RUN_TEST(test_set_rate_profile_validates);
     RUN_TEST(test_output_mapping_payload);
+    RUN_TEST(test_mixer_page_command_names);
+    RUN_TEST(test_mixer_page_timer_output_mode_is_empty_ack);
+    RUN_TEST(test_mixer_page_output_mapping_ext2_is_empty_ack);
+    RUN_TEST(test_mixer_page_logic_condition_single);
+    RUN_TEST(test_logic_conditions_set_round_trip);
+    RUN_TEST(test_logic_conditions_status_is_256_zero_bytes);
     RUN_TEST(test_safehome_payload);
     RUN_TEST(test_altitude_payload);
     RUN_TEST(test_altitude_without_position_is_zero);
