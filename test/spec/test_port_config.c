@@ -1071,16 +1071,38 @@ static void test_pin_resource_capture_uses_live_config(void)
     TEST_ASSERT_TRUE(usage.statusLedEnabled);
 }
 
-static void test_msp_servo_count_follows_runtime_pool(void)
+/*
+ * The MSP servo count is the logical MAX_SUPPORTED_SERVOS (16), decoupled from
+ * the runtime PWM pool: the pin pool only decides how many outputs the mixer
+ * writes, never how many servo slots MSP reports.
+ */
+static void test_msp_servo_count_is_logical_maximum(void)
+{
+    const uint8_t pool[] = { 8, 11, 0 };
+
+    for (size_t i = 0; i < sizeof(pool) / sizeof(pool[0]); i++) {
+        mixerSetUsableOutputs(pool[i]);
+        TEST_ASSERT_EQUAL_UINT8(MAX_SUPPORTED_SERVOS, mspFcServoCount());
+    }
+}
+
+/*
+ * mixerUsableOutputs() keeps its physical meaning: the runtime pool overrides
+ * the build-time declaration, 0 falls back to the declaration, and 0 declared
+ * means "no usable output".  The old "fall back to nine rule slots" behaviour
+ * is gone.
+ */
+static void test_usable_outputs_follow_runtime_pool(void)
 {
     mixerSetUsableOutputs(8);
-    TEST_ASSERT_EQUAL_UINT8(8, mspFcServoCount());
-
-    mixerSetUsableOutputs(11);
-    TEST_ASSERT_EQUAL_UINT8(MIXER_MAX_CHANNELS, mspFcServoCount());
+    TEST_ASSERT_EQUAL_UINT8(8, mixerUsableOutputs(5));
 
     mixerSetUsableOutputs(0);
-    TEST_ASSERT_EQUAL_UINT8(TARGET_PWM_CHANNELS, mspFcServoCount());
+    TEST_ASSERT_EQUAL_UINT8(5, mixerUsableOutputs(5));
+
+    TEST_ASSERT_EQUAL_UINT8(0, mixerUsableOutputs(0));
+
+    mixerSetUsableOutputs(0);
 }
 #endif
 
@@ -1118,7 +1140,8 @@ int main(void)
     RUN_TEST(test_pin_resource_pool_progression);
     RUN_TEST(test_pin_resource_beeper_and_led_availability);
     RUN_TEST(test_pin_resource_capture_uses_live_config);
-    RUN_TEST(test_msp_servo_count_follows_runtime_pool);
+    RUN_TEST(test_msp_servo_count_is_logical_maximum);
+    RUN_TEST(test_usable_outputs_follow_runtime_pool);
 #endif
     return UNITY_END();
 }

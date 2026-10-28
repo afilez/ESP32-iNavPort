@@ -381,6 +381,8 @@ add_executable(test_calibration
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+    spec/mocks/stub_control_limits.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
@@ -453,6 +455,8 @@ add_executable(test_console
     spec/mocks/fake_storage.c
     ${CMAKE_SOURCE_DIR}/../main/cli/console.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+    spec/mocks/stub_control_limits.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
@@ -505,6 +509,8 @@ foreach(port_target ${PORT_CONFIG_TARGETS})
         spec/mocks/fake_storage.c
         ${CMAKE_SOURCE_DIR}/../main/cli/console.c
         ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+        ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+        spec/mocks/stub_control_limits.c
         ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
         ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
         ${CMAKE_SOURCE_DIR}/../main/config/param.c
@@ -649,8 +655,12 @@ add_test(NAME test_pid COMMAND test_pid)
 add_executable(test_mixer
     spec/test_mixer.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+    spec/mocks/stub_control_limits.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     # mixer.c calls logicConditionGetValue()/legacy config accessors; link them.
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c

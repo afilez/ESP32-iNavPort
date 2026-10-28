@@ -4,6 +4,7 @@
 
 #include "uart/uart_manager.h"
 #include "uart/uart_config.h"
+#include "beep/feature_config.h"
 #include "config/param.h"
 #include "config/port_config.h"
 #include "config/storage.h"
@@ -24,7 +25,7 @@
 
 #include <stdio.h>
 
-#if defined(TARGET_FC_GY87)
+#if defined(TARGET_FC_APP)
 void fcMain(void);
 #endif
 
@@ -60,7 +61,7 @@ static void mspRxPump(void) {
 #  include <freertos/task.h>
 
 void app_main(void) {
-#if defined(TARGET_FC_GY87)
+#if defined(TARGET_FC_APP)
     fcMain();
     return;
 #endif
@@ -72,6 +73,7 @@ void app_main(void) {
         (void)paramInit();
         (void)storageInit();
         (void)storageLoad();
+        (void)featureConfigInit();
 
         portCfgOk = portConfigResolve(&portCfg, portErr, sizeof(portErr));
         if (!portCfgOk) {
@@ -120,7 +122,8 @@ void app_main(void) {
         rxProcess();
 #endif
 #if defined(TARGET_PWM_CHANNELS)
-        rcOutputProcess(rxGetChannels(), NULL, OUTPUT_MODE_MANUAL);
+        rcOutputProcess(rxGetChannels(), NULL, OUTPUT_MODE_MANUAL,
+                        TARGET_LOOP_TICK_MS * 1000u);
 #endif
 #if defined(TARGET_RC_SOURCE_IBUS) && TARGET_RC_SOURCE_IBUS
         ibusEscProcess(rxGetChannels(), rcOutputIsArmed());

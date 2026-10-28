@@ -10,6 +10,7 @@
 #include "unity.h"
 
 #include "config/param.h"
+#include "config/pg.h"
 #include "fc/rc_modes.h"
 #include "hal_pwm.h"
 #include "mock_pwm.h"
@@ -101,7 +102,7 @@ static void makeChannels(rcChannels_t *channels, uint16_t armUs, uint16_t thrott
 
 static void processManual(const rcChannels_t *channels)
 {
-    rcOutputProcess(channels, NULL, OUTPUT_MODE_MANUAL);
+    rcOutputProcess(channels, NULL, OUTPUT_MODE_MANUAL, 10000u);
 }
 
 static void armOutput(rcChannels_t *channels, uint16_t throttleUs)
@@ -126,6 +127,7 @@ void setUp(void)
     pwmOutputDeinit();
     mockPwmReset();
     (void)paramInit();
+    pgResetAll();
     s_nowMs = 1000;
 
     /* The first test verifies that a process call before init writes nothing. */
@@ -450,18 +452,18 @@ void test_stab_invalid_setpoint_falls_back_to_manual(void)
     armOutput(&channels, 1600);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
-    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB);
+    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB, 10000u);
     assertPulse(0, 2000);
     assertPulse(1, 1500);
     assertPulse(FC_THROTTLE_INDEX, 1500);
 
     ctl.valid = false;
-    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB);
+    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB, 10000u);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
     assertPulse(0, 1500);
     assertPulse(FC_THROTTLE_INDEX, 1600);
 
-    rcOutputProcess(&channels, NULL, OUTPUT_MODE_STAB);
+    rcOutputProcess(&channels, NULL, OUTPUT_MODE_STAB, 10000u);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
     assertPulse(0, 1500);
     assertPulse(FC_THROTTLE_INDEX, 1600);
@@ -499,12 +501,12 @@ void test_no_imu_stab_without_attitude_falls_back_to_manual(void)
     armOutput(&channels, 1600);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
-    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB);
+    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB, 10000u);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
     assertPulse(0, 2000);
     assertPulse(FC_THROTTLE_INDEX, 1600);
 
-    rcOutputProcess(&channels, NULL, OUTPUT_MODE_STAB);
+    rcOutputProcess(&channels, NULL, OUTPUT_MODE_STAB, 10000u);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
     assertPulse(0, 2000);
     assertPulse(FC_THROTTLE_INDEX, 1600);
@@ -553,12 +555,12 @@ void test_stab_output_is_clamped_to_pulse_range(void)
     makeChannels(&channels, 1000, 1600);
     armOutput(&channels, 1600);
 
-    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB);
+    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB, 10000u);
     assertPulse(0, 2000);
     assertPulse(1, 1500);
 
     ctl.rollDeg = -90 << 16;
-    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB);
+    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB, 10000u);
     assertPulse(0, 1000);
     assertPulse(1, 1500);
 }
@@ -585,7 +587,7 @@ void test_manual_and_stab_equivalent_inputs_have_no_servo_jump(void)
     assertPulse(0, 2000);
     assertPulse(1, 1500);
 
-    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB);
+    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB, 10000u);
     for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
         uint16_t stabUs = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL) / 65536ULL);
         TEST_ASSERT_UINT16_WITHIN(1, manualPulses[i], stabUs);

@@ -99,6 +99,56 @@ int mspEncodePacket(mspPacket_t *packet, uint8_t *buf, int bufSize) {
     return pos;
 }
 
+int mspEncodeErrorPacket(uint16_t cmd, uint8_t version, uint8_t *buf,
+                         int bufSize) {
+    int pos = 0;
+
+    if (buf == NULL) {
+        return 0;
+    }
+
+    if (version == 2) {
+        /* '$' 'X' '!' flags(0) cmd(2 LE) size(0) CRC over flags..size */
+        uint8_t header[MSP_HEADER_V2_SIZE];
+        const int frameSize = 3 + MSP_HEADER_V2_SIZE + 1;
+
+        if (bufSize < frameSize) {
+            return 0;
+        }
+        header[0] = 0;
+        header[1] = (uint8_t)(cmd & 0xFFu);
+        header[2] = (uint8_t)(cmd >> 8);
+        header[3] = 0;
+        header[4] = 0;
+
+        buf[pos++] = '$';
+        buf[pos++] = 'X';
+        buf[pos++] = '!';
+        memcpy(&buf[pos], header, sizeof(header));
+        pos += (int)sizeof(header);
+        buf[pos++] = mspCrc8DvbS2(0, header, (int)sizeof(header));
+        return pos;
+    }
+
+    /* '$' 'M' '!' size(0) cmd, XOR checksum over size + cmd only, i.e. the
+     * same byte range iNav starts at V1_CHECKSUM_STARTPOS
+     * (msp_serial.c:304-320). */
+    {
+        const int frameSize = 3 + MSP_HEADER_V1_SIZE + 1;
+
+        if (bufSize < frameSize) {
+            return 0;
+        }
+        buf[pos++] = '$';
+        buf[pos++] = 'M';
+        buf[pos++] = '!';
+        buf[pos++] = 0;
+        buf[pos++] = (uint8_t)(cmd & 0xFFu);
+        buf[pos++] = mspChecksumXor(&buf[3], MSP_HEADER_V1_SIZE);
+        return pos;
+    }
+}
+
 void mspProcessByte(uint8_t byte) {
     switch (s_state) {
     case MSP_STATE_IDLE:
@@ -152,10 +202,13 @@ void mspProcessByte(uint8_t byte) {
             uint8_t size = s_inbuf[0];
             uint8_t cmd = s_inbuf[1];
 
-            if (size > MSP_PORT_INBUF_SIZE) {
-                s_state = MSP_STATE_IDLE;
-            } else if (cmd == MSP_V2_FRAME_ID &&
-                       size >= (MSP_HEADER_V2_SIZE + 1)) {
+            /* A v1 length byte is at most 255 and MSP_PORT_INBUF_SIZE is 512,
+             * so the payload always fits; the old runtime guard became a
+             * constant-true comparison when the buffer grew. */
+            _Static_assert(MSP_PORT_INBUF_SIZE > 255,
+                           "MSPv1 length byte must always fit the payload");
+            if (cmd == MSP_V2_FRAME_ID &&
+                size >= (MSP_HEADER_V2_SIZE + 1)) {
                 /* MSPv2 over v1 is not implemented; drop it cleanly instead
                  * of misparsing it as an 8-bit v1 command. */
                 s_state = MSP_STATE_IDLE;

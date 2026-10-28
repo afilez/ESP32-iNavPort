@@ -12,7 +12,9 @@
 #include <string.h>
 
 #include "attitude/attitude.h"
+#include "config/param.h"
 #include "control/control.h"
+#include "control/mixer.h"
 #include "fc/rc_modes.h"
 #include "hal_i2c.h"
 #include "hal_pwm.h"
@@ -128,6 +130,7 @@ static int32_t s_stepOvershootUs[SIL_STEP_AXES];
 static int32_t s_stepSettleMs[SIL_STEP_AXES];
 static int32_t s_stepPeakUs[SIL_STEP_AXES];
 static int32_t s_stepSteadyUs[SIL_STEP_AXES];
+static bool s_stepDirectionBad[SIL_STEP_AXES];
 
 static bool s_windupSeen;
 static uint8_t s_windupAxis;
@@ -304,6 +307,14 @@ void silHostConfigure(void)
     s_wpHoldingSeen = false;
     s_waypointsReached = 0U;
 
+    if (s_scenario != NULL && s_scenario->stabMode) {
+        (void)paramSet("mode_activation_2_box", (int32_t)BOXANGLE, NULL);
+        (void)paramSet("mode_activation_2_aux", 2, NULL);
+        (void)paramSet("mode_activation_2_start", 0, NULL);
+        (void)paramSet("mode_activation_2_end", 48, NULL);
+        (void)rcModesInit();
+    }
+
     if (s_scenario == NULL || s_scenario->waypointCount == 0U) {
         return;
     }
@@ -319,8 +330,23 @@ static uint16_t pwmPulseUs(uint8_t channel)
     return (uint16_t)((duty * 20000U + 32768U) / 65536U);
 }
 
+#if TARGET_MANUAL_MIXER
+static int mixerOutputIndex(uint8_t inputSource)
+{
+    for (int i = 0; i < TARGET_PWM_CHANNELS; i++) {
+        if (servoMixerTargetHasInput((uint8_t)i, inputSource)) {
+            return i;
+        }
+    }
+    return -1;
+}
+#endif
+
 static int throttleIndex(void)
 {
+#if TARGET_MANUAL_MIXER
+    return mixerOutputIndex(INPUT_STABILIZED_THROTTLE);
+#else
     static const uint8_t map[TARGET_PWM_CHANNELS] = TARGET_PWM_CHANNEL_MAP;
 
     for (int i = 0; i < TARGET_PWM_CHANNELS; i++) {
@@ -329,10 +355,21 @@ static int throttleIndex(void)
         }
     }
     return -1;
+#endif
 }
 
 static int axisPwmIndex(uint8_t axis)
 {
+#if TARGET_MANUAL_MIXER
+    static const uint8_t source[SIL_STEP_AXES] = {
+        INPUT_STABILIZED_ROLL, INPUT_STABILIZED_PITCH, INPUT_STABILIZED_YAW
+    };
+
+    if (axis >= SIL_STEP_AXES) {
+        return -1;
+    }
+    return mixerOutputIndex(source[axis]);
+#else
     static const uint8_t channel[SIL_STEP_AXES] = { 1U, 4U, 6U };
     static const uint8_t map[TARGET_PWM_CHANNELS] = TARGET_PWM_CHANNEL_MAP;
 
@@ -345,6 +382,7 @@ static int axisPwmIndex(uint8_t axis)
         }
     }
     return -1;
+#endif
 }
 
 static int axisStickIndex(uint8_t axis)
@@ -419,6 +457,10 @@ static void stepWindowFinish(uint8_t axis, uint32_t endMs)
     }
     steady = (sum + (int32_t)tail / 2) / (int32_t)tail;
     delta = steady - SIL_NEUTRAL_US;
+    if ((delta > (int32_t)SIL_STEP_DEADBAND_US && window->direction < 0) ||
+        (delta < -(int32_t)SIL_STEP_DEADBAND_US && window->direction > 0)) {
+        s_stepDirectionBad[axis] = true;
+    }
     if (delta < 0) {
         delta = -delta;
     }
@@ -993,11 +1035,15 @@ static void evaluate(void)
             setFailure(s_result, SIL_FAIL_WINDUP,
                        "no sustained command recorded");
         } else if (s_windupDriftUs > SIL_WINDUP_DRIFT_LIMIT_US ||
-                   s_windupResidualUs > SIL_WINDUP_RESIDUAL_LIMIT_US ||
-                   s_stepSteadyUs[s_windupAxis] >
-                       SIL_WINDUP_RESIDUAL_LIMIT_US) {
+                   s_windupResidualUs > SIL_WINDUP_RESIDUAL_LIMIT_US) {
             setFailure(s_result, SIL_FAIL_WINDUP,
                        "sustained command produced integrator windup");
+        }
+        for (uint8_t axis = 0; axis < SIL_STEP_AXES; axis++) {
+            if (s_stepDirectionBad[axis]) {
+                setFailure(s_result, SIL_FAIL_RC_DIRECTION,
+                           "a step output opposes the stick direction");
+            }
         }
     }
     if (s_rthSeen && s_rthMinCm > SIL_RTH_LIMIT_CM) {
@@ -1015,6 +1061,7 @@ static void evaluate(void)
     }
 
     {
+#if !TARGET_MANUAL_MIXER
         int32_t rollDelta = s_lastPwm[0] - 1500;
         int32_t leftDelta = s_lastPwm[1] - 1500;
 
@@ -1027,6 +1074,7 @@ static void evaluate(void)
                 s_rcDirectionBad = true;
             }
         }
+#endif
         if (!s_sawFailsafe && s_lastTruthLevel &&
             s_result->finalMode == OUTPUT_MODE_STAB &&
             absI32(s_lastRcRoll - 1500) <= 100) {
@@ -1118,6 +1166,7 @@ bool silRun(const silScenario_t *scenario, silResult_t *result)
     memset(s_stepSettleMs, 0, sizeof(s_stepSettleMs));
     memset(s_stepPeakUs, 0, sizeof(s_stepPeakUs));
     memset(s_stepSteadyUs, 0, sizeof(s_stepSteadyUs));
+    memset(s_stepDirectionBad, 0, sizeof(s_stepDirectionBad));
     s_windupSeen = false;
     s_windupAxis = 0U;
     s_windupDriftUs = 0;

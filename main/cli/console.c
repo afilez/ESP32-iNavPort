@@ -192,7 +192,9 @@ static const consoleCmdDef_t s_defaultCommands[] = {
       " - start/stop PWM on LED pin, 0..100 duty ratio\r\n\t[<value>]\r\n" },
     { "map", cmdStub, " - configure rc channel order\r\n\t[<map>]" },
     { "memory", cmdStub, " - view memory usage" },
-    { "mixer", cmdMixer, " - show per-channel mixer table" },
+    { "mixer", cmdMixer,
+      " - show the 16-servo mixer table\r\n\t"
+      "<target> <source> <rate> <speed> <condition> <pulse>" },
     { "mmix", cmdStub, " - custom motor mixer" },
     { "mode", cmdMode,
       " - show output mode, validity, arm and active modes" },
@@ -840,8 +842,36 @@ static void writeParamValue(const paramDef_t *p, int32_t value, bool full)
 static void writeParamRange(const paramDef_t *p)
 {
     char text[96];
-    int n = snprintf(text, sizeof(text), "Allowed range: %d - %u\r\n",
-                     (int)p->min, (unsigned)p->max);
+    int n;
+
+    /*
+     * iNav CLI prints names for MODE_LOOKUP and the numeric window otherwise
+     * (iNav/6.0/src/main/fc/cli.c:534-556).  The separator is a comma followed
+     * by one space, with no trailing comma.
+     */
+    if (p->enumTable != NULL && p->enumTable->count > 0) {
+        bool printed = false;
+
+        writeStr("Allowed values:");
+        for (uint16_t i = 0; i < p->enumTable->count; ++i) {
+            const char *name = paramEnumValueName(p->enumTable, (int32_t)i);
+
+            if (name == NULL) {
+                continue;
+            }
+            if (printed) {
+                writeStr(",");
+            }
+            writeStr(" ");
+            writeStr(name);
+            printed = true;
+        }
+        writeStr("\r\n");
+        return;
+    }
+
+    n = snprintf(text, sizeof(text), "Allowed range: %d - %u\r\n",
+                 (int)p->min, (unsigned)p->max);
 
     if (n > 0 && n < (int)sizeof(text)) {
         writeStr(text);
@@ -941,6 +971,30 @@ static bool parseNumeric(const char *text, long long *out)
     }
     *out = value;
     return true;
+}
+
+/*
+ * iNav CLI accepts either a number or a lookup-table name for MODE_LOOKUP
+ * settings (iNav/6.0/src/main/fc/cli.c:3620-3640, sl_strcasecmp).  The local
+ * parameter table already owns the names, so resolve through it instead of
+ * duplicating a per-setting parser.
+ */
+static bool parseEnumValue(const paramDef_t *p, const char *text,
+                           long long *out)
+{
+    const paramEnum_t *enums = paramEnumByName(p->name);
+
+    if (enums == NULL || enums->values == NULL) {
+        return false;
+    }
+    for (uint16_t i = 0; i < enums->count; ++i) {
+        if (enums->values[i] != NULL &&
+            asciiEqualsIgnoreCase(enums->values[i], text)) {
+            *out = (long long)i;
+            return true;
+        }
+    }
+    return false;
 }
 
 static bool parseRangeStep(const char *text, uint8_t *step)
@@ -1063,7 +1117,7 @@ static bool cmdAux(int argc, char **argv)
 static bool cmdMixer(int argc, char **argv)
 {
     char line[96];
-    uint16_t pulses[MIXER_MAX_CHANNELS];
+    uint16_t pulses[MAX_SUPPORTED_SERVOS];
     uint8_t pulseCount = 0;
     int n;
 
@@ -1071,30 +1125,31 @@ static bool cmdMixer(int argc, char **argv)
     (void)argv;
 
     if (pwmOutputGetPulses != NULL) {
-        pulseCount = pwmOutputGetPulses(pulses, MIXER_MAX_CHANNELS);
+        pulseCount = pwmOutputGetPulses(pulses, MAX_SUPPORTED_SERVOS);
     }
 
-    for (uint8_t i = 0; i < MIXER_MAX_CHANNELS; i++) {
-        mixerRule_t rule;
-        unsigned pulse = 0;
+    /*
+     * Fixed 16 rows (MAX_SUPPORTED_SERVOS), never the effective rule count, so
+     * an empty table still prints one row per rule slot with default fields.
+     * "pulse" is the measured output when the PWM layer reports one, otherwise
+     * the servo slot's midpoint from servoParams[].
+     */
+    for (uint8_t i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
+        servoMixer_t rule;
+        uint8_t target;
+        unsigned pulse;
 
-        if (!mixerRuleGet(i, &rule)) {
-            rule.src = MIXER_SRC_NONE;
-            rule.rate = 0;
-            rule.offset = 0;
-            rule.reverse = false;
-            rule.neutral = MIXER_DEFAULT_NEUTRAL_US;
-        }
-        if (i < pulseCount) {
-            pulse = pulses[i];
-        }
+        memset(&rule, 0, sizeof(rule));
+        rule.conditionId = -1;
+        (void)servoMixerGet(i, &rule);
+        target = rule.targetChannel < MAX_SUPPORTED_SERVOS ? rule.targetChannel
+                                                           : 0;
+        pulse = i < pulseCount ? pulses[i] : (unsigned)servoParams[target].middle;
 
-        n = snprintf(line, sizeof(line), "mixer %u %s %ld %ld %u %u %u\r\n",
-                     (unsigned)i, mixerSourceName(rule.src),
-                     (long)(rule.rate / Q16_ONE),
-                     (long)(rule.offset / Q16_ONE),
-                     rule.reverse ? 1u : 0u,
-                     (unsigned)rule.neutral, pulse);
+        n = snprintf(line, sizeof(line), "mixer %u %s %ld %u %d %u\r\n",
+                     (unsigned)target, inputSourceName(rule.inputSource),
+                     (long)rule.rate, (unsigned)rule.speed,
+                     (int)rule.conditionId, pulse);
         if (n > 0 && n < (int)sizeof(line)) {
             writeStr(line);
         }
@@ -1251,8 +1306,20 @@ static bool cmdSet(int argc, char **argv)
         writeStr("### ERROR: Invalid name\r\n");
         return false;
     }
-    if (!parseNumeric(valueText, &value) ||
-        value < (long long)p->min || value > (long long)p->max) {
+    if (strncmp(p->name, "serial_port_", 12) == 0) {
+        writeStr("### ERROR: ");
+        writeStr(p->name);
+        writeStr(" is read-only, use 'serial'\r\n");
+        return false;
+    }
+    if (!parseNumeric(valueText, &value) &&
+        !parseEnumValue(p, valueText, &value)) {
+        writeStr("### ERROR: Invalid value. ");
+        writeParamRange(p);
+        writeStr("\r\n");
+        return false;
+    }
+    if (value < (long long)p->min || value > (long long)p->max) {
         writeStr("### ERROR: Invalid value. ");
         writeParamRange(p);
         writeStr("\r\n");
@@ -1263,7 +1330,7 @@ static bool cmdSet(int argc, char **argv)
         return false;
     }
     if (strncmp(p->name, "mix_", 4) == 0) {
-        mixerReload();
+        loadCustomServoMixer();
     }
     writeStr(p->name);
     writeStr(" set to ");
@@ -1392,7 +1459,10 @@ static bool cmdSave(int argc, char **argv)
     (void)argc;
     (void)argv;
 
-    if (!storageSave()) {
+    /* iNav's `save` commits immediately.  storageSave() is debounced for
+     * periodic/disarm saves; using it here can return success without writing
+     * and then this function reboots, silently discarding the CLI changes. */
+    if (!storageSaveForce()) {
         ++s_errors;
         writeStr(CLI_UNAVAILABLE);
         return false;
@@ -1409,11 +1479,17 @@ static void writeSerialError(const char *text)
     writeStr("\r\n");
 }
 
+static bool cmdSerialBad(const char *text)
+{
+    writeSerialError(text);
+    return false;
+}
+
 static bool cmdSerial(int argc, char **argv)
 {
     portConfig_t cfg;
     char err[96];
-    char line[64];
+    char line[96];
 
     if (argc <= 1) {
         if (!portConfigResolve(&cfg, err, sizeof(err))) {
@@ -1430,9 +1506,8 @@ static bool cmdSerial(int argc, char **argv)
         return true;
     }
 
-    if (argc != 3) {
-        writeSerialError("Parse error");
-        return false;
+    if (argc < 3 || argc > 7) {
+        return cmdSerialBad("Parse error");
     }
 
     long long portValue = -1;
@@ -1443,16 +1518,71 @@ static bool cmdSerial(int argc, char **argv)
         writeStr("\r\n");
         return false;
     }
-
-    portFunction_t fn;
-    if (!portFunctionFromName(argv[2], &fn)) {
-        writeStr("### ERROR: Invalid function ");
-        writeStr(argv[2]);
-        writeStr("\r\n");
-        return false;
+    if (portValue >= PORT_CONFIG_RUNTIME_PORT_COUNT) {
+        return cmdSerialBad("Port 3 is fixed by the TARGET");
     }
 
-    if (!portConfigSetFunction((uint8_t)portValue, fn, err, sizeof(err))) {
+    serialConfig_t candidate;
+    uint8_t port = (uint8_t)portValue;
+    uint32_t mask;
+
+    if (!portConfigGetSerialConfig(&candidate)) {
+        return cmdSerialBad("Serial configuration unavailable");
+    }
+
+    const char *maskText = argv[2];
+    if (maskText[0] == '+' || maskText[0] == '-') {
+        long long bit = -1;
+
+        if (!parseNumeric(&maskText[1], &bit) || bit < 0 || bit > 31) {
+            return cmdSerialBad("Parse error");
+        }
+        mask = candidate.portConfigs[port].functionMask;
+        if (maskText[0] == '+') {
+            mask |= (uint32_t)1u << (uint32_t)bit;
+        } else {
+            mask &= ~((uint32_t)1u << (uint32_t)bit);
+        }
+    } else {
+        char *endp = NULL;
+        unsigned long parsed = strtoul(maskText, &endp, 0);
+
+        if (endp == maskText || *endp != '\0') {
+            return cmdSerialBad("Invalid/unknown mask");
+        }
+        mask = (uint32_t)parsed;
+    }
+
+    if ((mask & ~SERIAL_FUNCTION_KNOWN_MASK) != 0u) {
+        return cmdSerialBad("Invalid/unknown mask");
+    }
+    {
+        uint32_t primary = mask & SERIAL_FUNCTION_PRIMARY_MASK;
+
+        if ((primary & (primary - 1u)) != 0u) {
+            return cmdSerialBad("Invalid mask: multiple primary functions");
+        }
+    }
+
+    for (int i = 3; i < argc; ++i) {
+        long long rate = -1;
+        uint8_t index;
+
+        if (!parseNumeric(argv[i], &rate) || rate < 0) {
+            return cmdSerialBad("Parse error");
+        }
+        index = serialBaudIndex((uint32_t)rate);
+        if (index == SERIAL_BAUD_AUTO && rate != 0) {
+            writeStr("### ERROR: Baud ");
+            writeStr(argv[i]);
+            writeStr(" not in table\r\n");
+            return false;
+        }
+        candidate.portConfigs[port].baudIndex[(uint8_t)(i - 3)] = index;
+    }
+
+    candidate.portConfigs[port].functionMask = mask;
+    if (!portConfigApplySerialConfig(&candidate, err, sizeof(err))) {
         writeSerialError(err);
         return false;
     }
@@ -1799,6 +1929,16 @@ static void handleMsp(void)
     int replyLen = 0;
 
     if (!mspFcHandle(packet, reply, sizeof(reply), &replyLen)) {
+        /* iNav never stays silent on a rejected command: it sends the same
+         * header version with '!' in the direction byte and an empty payload
+         * (iNav/6.0/src/main/msp/msp_serial.c:300-340).  Silence makes the
+         * Configurator wait for its reply timeout and retry the unsupported
+         * command forever. */
+        int errLen = mspEncodeErrorPacket(packet->cmd, packet->version, frame,
+                                          sizeof(frame));
+        if (errLen > 0) {
+            (void)consoleWrite(frame, errLen);
+        }
         return;
     }
     /* Reply with the framing the request used: iNav answers in the version it

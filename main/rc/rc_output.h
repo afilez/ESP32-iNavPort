@@ -25,9 +25,13 @@
 
 bool rcOutputInit(void);
 
+/*
+ * dtUs is the measured loop period; it drives the servo mixer speed limiter.
+ */
 void rcOutputProcess(const rcChannels_t *rc,
                      const controlSetpoint_t *ctl,
-                     outputMode_t mode);
+                     outputMode_t mode,
+                     uint32_t dtUs);
 
 /* O4 override hook: latch the latest failsafe verdict. While latched, the O4
  * rcLost/imuUnhealthy/navFault fields replace the local link-staleness check
@@ -40,3 +44,13 @@ void rcOutputBuildManualSetpoint(const rcChannels_t *rc,
 
 /* ARM state exported for consumers such as the ESC frame builder. */
 bool rcOutputIsArmed(void);
+
+/* PWM pool size installed at init from the target pin-resource table. */
+uint8_t rcOutputCount(void);
+
+/*
+ * Recompute the pool after a committed serial/feature change.  Refused (false,
+ * no HAL touch) while not initialised or while armed, so a live remap cannot
+ * happen with outputs active.  Resets every output to the safe pulse.
+ */
+bool rcOutputReconfigurePwm(void);

@@ -4,6 +4,7 @@
 #include "target_config.h"
 
 #include "config/param.h"
+#include "config/pg.h"
 #include "config/pg_registry.h"
 #include "config/port_config.h"
 #include "control/mixer.h"
@@ -52,8 +53,6 @@ static mspFcSensorHealth_t s_sensorHealth;
 static uint16_t s_cycleTimeUs;
 static uint32_t s_activeBoxes;
 static uint32_t s_armingFlags;
-static mixerRule_t s_mixerRules[MIXER_MAX_CHANNELS];
-static uint8_t s_mixerRuleCount;
 
 static const char *const s_batteryParamNames[] = {
     "vbat_meter_type",           "vbat_scale",
@@ -102,39 +101,47 @@ static const char *const s_failsafeParamNames[] = {
 
 
 /*
- * test_msp_fc intentionally does not link main/control/mixer.c, so these
- * strong doubles stand in for the parameter-backed runtime table. They mirror
- * the C1 mixer defaults and let the MSP read/write paths round-trip.
+ * test_msp_fc intentionally does not link main/control/mixer.c or pg.c, so
+ * these strong doubles stand in for the PG blocks the MSP layer writes:
+ * systemConfig (active mixer profile), mixerProfiles[] and servoParams[].
+ * They mirror pg.c's factory state: profile 0 rules 0..3 drive servos 0..3
+ * from the stabilized axes at rate 100, every other rule slot is zeroed with
+ * conditionId -1, and every servo is {1000, 2000, 1500, 100}.
  */
-#define MIX_Q16_US(us) ((q16_t)((us) * 65536L))
+systemConfig_t systemConfig;
+mixerProfile_t mixerProfiles[MAX_MIXER_PROFILE_COUNT];
+servoParam_t servoParams[MAX_SUPPORTED_SERVOS];
 
-static mixerRule_t defaultMixerRule(uint8_t index)
+static servoMixer_t defaultMixerRule(uint8_t index)
 {
-    mixerRule_t rule;
+    servoMixer_t rule;
 
-    rule.src = MIXER_SRC_NONE;
+    rule.targetChannel = 0;
+    rule.inputSource = INPUT_STABILIZED_ROLL;
     rule.rate = 0;
-    rule.offset = 0;
-    rule.reverse = false;
-    rule.neutral = MIXER_DEFAULT_NEUTRAL_US;
+    rule.speed = 0;
+    rule.conditionId = -1;
 
     switch (index) {
     case 0:
-        rule.src = MIXER_SRC_ROLL;
-        rule.rate = MIX_Q16_US(500);
+        rule.targetChannel = 0;
+        rule.inputSource = INPUT_STABILIZED_ROLL;
+        rule.rate = 100;
         break;
     case 1:
-        rule.src = MIXER_SRC_PITCH;
-        rule.rate = MIX_Q16_US(500);
+        rule.targetChannel = 1;
+        rule.inputSource = INPUT_STABILIZED_PITCH;
+        rule.rate = 100;
         break;
     case 2:
-        rule.src = MIXER_SRC_THROTTLE;
-        rule.rate = MIX_Q16_US(1000);
-        rule.neutral = 1000;
+        rule.targetChannel = 2;
+        rule.inputSource = INPUT_STABILIZED_THROTTLE;
+        rule.rate = 100;
         break;
     case 3:
-        rule.src = MIXER_SRC_YAW;
-        rule.rate = MIX_Q16_US(500);
+        rule.targetChannel = 3;
+        rule.inputSource = INPUT_STABILIZED_YAW;
+        rule.rate = 100;
         break;
     default:
         break;
@@ -144,40 +151,92 @@ static mixerRule_t defaultMixerRule(uint8_t index)
 
 static void resetMixerDoubles(void)
 {
-    for (uint8_t i = 0; i < MIXER_MAX_CHANNELS; i++) {
-        s_mixerRules[i] = defaultMixerRule(i);
+    memset(&systemConfig, 0, sizeof(systemConfig));
+    memset(mixerProfiles, 0, sizeof(mixerProfiles));
+    for (uint8_t profile = 0; profile < MAX_MIXER_PROFILE_COUNT; profile++) {
+        for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
+            mixerProfiles[profile].ServoMixers[i] = defaultMixerRule(i);
+        }
     }
-    s_mixerRuleCount = MIXER_MAX_CHANNELS;
+    memset(mixerProfiles[1].ServoMixers, 0,
+           sizeof(mixerProfiles[1].ServoMixers));
+    for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
+        mixerProfiles[1].ServoMixers[i].conditionId = -1;
+    }
+    for (uint8_t i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
+        servoParams[i].min = 1000;
+        servoParams[i].max = 2000;
+        servoParams[i].middle = 1500;
+        servoParams[i].rate = 100;
+    }
 }
 
-uint8_t mixerLoadTable(mixerTable_t *out)
+uint8_t mixerLoadTable(void)
 {
-    if (out == NULL) {
-        return 0;
+    const servoMixer_t *rules =
+        mixerProfiles[systemConfig.current_mixer_profile_index].ServoMixers;
+    uint8_t count = 0;
+
+    while (count < MAX_SERVO_RULES && rules[count].rate != 0) {
+        ++count;
     }
-    for (uint8_t i = 0; i < s_mixerRuleCount; i++) {
-        out->rules[i] = s_mixerRules[i];
-    }
-    out->count = s_mixerRuleCount;
-    return s_mixerRuleCount;
+    return count;
 }
 
-bool mixerRuleGet(uint8_t index, mixerRule_t *out)
+bool servoMixerGet(uint8_t index, servoMixer_t *out)
 {
-    if (index >= s_mixerRuleCount || out == NULL) {
+    if (index >= MAX_SERVO_RULES || out == NULL) {
         return false;
     }
-    *out = s_mixerRules[index];
+    *out = mixerProfiles[systemConfig.current_mixer_profile_index]
+                .ServoMixers[index];
     return true;
 }
 
-bool mixerRuleSet(uint8_t index, const mixerRule_t *rule)
+bool servoMixerSet(uint8_t index, const servoMixer_t *rule)
 {
-    if (index >= s_mixerRuleCount || rule == NULL) {
+    if (index >= MAX_SERVO_RULES || rule == NULL) {
         return false;
     }
-    s_mixerRules[index] = *rule;
+    if (rule->targetChannel >= MAX_SUPPORTED_SERVOS) {
+        return false;
+    }
+    mixerProfiles[systemConfig.current_mixer_profile_index]
+        .ServoMixers[index] = *rule;
     return true;
+}
+
+void loadCustomServoMixer(void)
+{
+}
+
+bool servoMixerTargetHasInput(uint8_t target, uint8_t inputSource)
+{
+    (void)target;
+    (void)inputSource;
+    return false;
+}
+
+bool servoConditionAllows(int8_t conditionId)
+{
+    /* Mirrors mixer.c: -1 is "always", anything else names a logic condition
+     * that must evaluate true.  Using the real evaluator keeps the condition
+     * regression below meaningful (slot 0 is disabled by default). */
+    if (conditionId < 0) {
+        return true;
+    }
+    return logicConditionGetValue((uint8_t)conditionId) != 0;
+}
+
+const char *inputSourceName(uint8_t inputSource)
+{
+    (void)inputSource;
+    return "NONE";
+}
+
+int8_t rcOutputThrottleIndex(void)
+{
+    return -1;
 }
 
 static uint8_t s_usableOutputs;
@@ -193,9 +252,9 @@ uint8_t mixerUsableOutputs(uint8_t declaredChannels)
                                             : declaredChannels;
 
     if (channels == 0) {
-        return MIXER_MAX_CHANNELS;
+        return 0;
     }
-    return channels > MIXER_MAX_CHANNELS ? MIXER_MAX_CHANNELS : channels;
+    return channels > MAX_SUPPORTED_SERVOS ? MAX_SUPPORTED_SERVOS : channels;
 }
 
 /* Same scale as main/control/mixer.c; the real pair is covered by test_mixer. */
@@ -429,7 +488,9 @@ void tearDown(void)
 static void expectReply(uint16_t cmd, const uint8_t *expected, int expectedLen)
 {
     mspPacket_t request;
-    uint8_t reply[256];
+    /* 512: the 0x2020 dump is 384 bytes and expectReply writes the sentinel
+     * byte right after it. */
+    uint8_t reply[512];
     int replyLen = -1;
 
     memset(&request, 0, sizeof(request));
@@ -2081,7 +2142,7 @@ static void test_status_ex_disarmed(void)
 static void test_servo_configurations_payload(void)
 {
     mspPacket_t request;
-    uint8_t reply[256];
+    uint8_t reply[512];
     int replyLen = -1;
 
     memset(&request, 0, sizeof(request));
@@ -2089,44 +2150,31 @@ static void test_servo_configurations_payload(void)
     request.cmd = MSP_FC_SERVO_CONFIGURATIONS;
 
     TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply), &replyLen));
-    /* Five usable FC_GY87 outputs * 14 bytes; the nine mixer rule slots are
-     * not advertised as servo configurations. */
-    TEST_ASSERT_EQUAL_INT(TARGET_PWM_CHANNELS * 14, replyLen);
-    TEST_ASSERT_EQUAL_INT(5 * 14, replyLen);
+    /* Always MAX_SUPPORTED_SERVOS (16) entries x 14 bytes = 224, whatever the
+     * board's PWM pin count is. */
+    TEST_ASSERT_EQUAL_INT(MAX_SUPPORTED_SERVOS * 14, replyLen);
+    TEST_ASSERT_EQUAL_INT(224, replyLen);
 
-    /* Channel 0: neutral 1500, rate 500 us -> 1000..2000, rate +100. */
-    const uint8_t channel0[] = {
+    /* Every slot is the factory servoParams entry {1000, 2000, 1500, 100}:
+     * min, max, middle, rate, 0, 0, 255 (legacy forwardFromChannel), 0 u32. */
+    const uint8_t expected[] = {
         0xE8, 0x03, 0xD0, 0x07, 0xDC, 0x05, 0x64, 0x00,
         0x00, 0xFF, 0x00, 0x00, 0x00, 0x00
     };
 
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(channel0, reply, sizeof(channel0));
+    for (uint8_t slot = 0; slot < MAX_SUPPORTED_SERVOS; slot++) {
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, &reply[slot * 14],
+                                     sizeof(expected));
+    }
 
-    /* Channel 2 is throttle: neutral 1000, rate 1000 us -> 0..2000. */
-    const uint8_t channel2[] = {
-        0x00, 0x00, 0xD0, 0x07, 0xE8, 0x03, 0x64, 0x00,
-        0x00, 0xFF, 0x00, 0x00, 0x00, 0x00
-    };
-
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(channel2, &reply[2 * 14], sizeof(channel2));
-    /* Channel 3 is yaw: neutral 1500, rate 500 us -> 1000..2000. */
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(channel0, &reply[3 * 14], 6);
-
-    /* Channel 4 is the last usable output on FC_GY87: unused rule, zero
-     * travel, so min/middle/max all sit at the 1500 us neutral. */
-    const uint8_t channel4[] = {
-        0xDC, 0x05, 0xDC, 0x05, 0xDC, 0x05, 0x64, 0x00,
-        0x00, 0xFF, 0x00, 0x00, 0x00, 0x00
-    };
-
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(channel4, &reply[4 * 14], sizeof(channel4));
+    TEST_ASSERT_EQUAL_UINT8(0xFF, reply[9]);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[replyLen]);
 }
 
-static void test_servo_configurations_bounded_by_capability(void)
+static void test_servo_configurations_always_sixteen_slots(void)
 {
     uint8_t request[15] = {0};
-    uint8_t reply[192];
-    int32_t value = 0;
+    uint8_t reply[512];
 
     request[1] = 0x00;              /* min 1000 */
     request[3] = 0xD0;              /* max 2000 */
@@ -2135,33 +2183,27 @@ static void test_servo_configurations_bounded_by_capability(void)
     request[6] = 0x05;
     request[7] = 100;
 
-    request[0] = TARGET_PWM_CHANNELS - 1;
+    /* The last logical servo is writable ... */
+    request[0] = MAX_SUPPORTED_SERVOS - 1;
     TEST_ASSERT_EQUAL_INT(0, runRequest(MSP_FC_SET_SERVO_CONFIGURATION, request,
                                         sizeof(request), reply, sizeof(reply)));
-    TEST_ASSERT_TRUE(paramGet("mix_4_neutral", &value));
-    TEST_ASSERT_EQUAL_INT(1500, value);
+    TEST_ASSERT_EQUAL_INT16(0, servoParams[MAX_SUPPORTED_SERVOS - 1].min);
 
-    /* The fifth mixer slot has no usable output on FC_GY87. */
-    TEST_ASSERT_TRUE(paramGet("mix_5_neutral", &value));
-    TEST_ASSERT_EQUAL_INT(1500, value);
-    request[0] = TARGET_PWM_CHANNELS;
+    /* ... and one past it is not, whether it is a spare pin or a rule slot. */
+    request[0] = MAX_SUPPORTED_SERVOS;
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP_FC_SET_SERVO_CONFIGURATION, request,
                                          sizeof(request), reply,
                                          sizeof(reply)));
-    TEST_ASSERT_TRUE(paramGet("mix_5_neutral", &value));
-    TEST_ASSERT_EQUAL_INT(1500, value);
-
-    request[0] = MIXER_MAX_CHANNELS - 1;
+    request[0] = 20;
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP_FC_SET_SERVO_CONFIGURATION, request,
                                          sizeof(request), reply,
                                          sizeof(reply)));
 }
 
-static void test_set_servo_configuration_writes_mix_params(void)
+static void test_set_servo_configuration_writes_servo_params(void)
 {
     uint8_t request[15] = {0};
-    uint8_t reply[192];
-    int32_t value = 0;
+    uint8_t reply[512];
 
     request[0] = 0;                 /* servo index */
     request[1] = 0x4C;              /* min 1100 */
@@ -2170,7 +2212,7 @@ static void test_set_servo_configuration_writes_mix_params(void)
     request[4] = 0x07;
     request[5] = 0xDC;              /* middle 1500 */
     request[6] = 0x05;
-    request[7] = 0xFF;              /* rate -1 -> reverse */
+    request[7] = 0xFF;              /* rate -1 */
     request[8] = 0;
     request[9] = 0;
     request[10] = 255;
@@ -2181,20 +2223,18 @@ static void test_set_servo_configuration_writes_mix_params(void)
 
     TEST_ASSERT_EQUAL_INT(0, runRequest(MSP_FC_SET_SERVO_CONFIGURATION, request,
                                         sizeof(request), reply, sizeof(reply)));
-    TEST_ASSERT_TRUE(paramGet("mix_0_neutral", &value));
-    TEST_ASSERT_EQUAL_INT(1500, value);
-    TEST_ASSERT_TRUE(paramGet("mix_0_rate", &value));
-    TEST_ASSERT_EQUAL_INT(400 << 16, value);
-    TEST_ASSERT_TRUE(paramGet("mix_0_reverse", &value));
-    TEST_ASSERT_EQUAL_INT(1, value);
+    TEST_ASSERT_EQUAL_INT16(1100, servoParams[0].min);
+    TEST_ASSERT_EQUAL_INT16(1900, servoParams[0].max);
+    TEST_ASSERT_EQUAL_INT16(1500, servoParams[0].middle);
+    TEST_ASSERT_EQUAL_INT8(-1, servoParams[0].rate);
 
-    /* Reading the same slot back must round-trip through the same mapping. */
+    /* Reading the same slot back must round-trip the same 14 bytes. */
     memset(reply, 0xAA, sizeof(reply));
-    TEST_ASSERT_EQUAL_INT(TARGET_PWM_CHANNELS * 14,
+    TEST_ASSERT_EQUAL_INT(MAX_SUPPORTED_SERVOS * 14,
                           runRequest(MSP_FC_SERVO_CONFIGURATIONS, NULL, 0,
                                      reply, sizeof(reply)));
     const uint8_t channel0[] = {
-        0x4C, 0x04, 0x6C, 0x07, 0xDC, 0x05, 0x9C, 0x00,
+        0x4C, 0x04, 0x6C, 0x07, 0xDC, 0x05, 0xFF, 0x00,
         0x00, 0xFF, 0x00, 0x00, 0x00, 0x00
     };
 
@@ -2204,8 +2244,7 @@ static void test_set_servo_configuration_writes_mix_params(void)
 static void test_set_servo_configuration_rejects_bad_frames(void)
 {
     uint8_t request[15] = {0};
-    uint8_t reply[192];
-    int32_t value = 0;
+    uint8_t reply[512];
 
     /* min 0, max 2000, middle 1500: a valid frame used as the baseline. */
     request[1] = 0x00;
@@ -2217,13 +2256,13 @@ static void test_set_servo_configuration_rejects_bad_frames(void)
     TEST_ASSERT_EQUAL_INT(0, runRequest(MSP_FC_SET_SERVO_CONFIGURATION, request,
                                         sizeof(request), reply, sizeof(reply)));
 
-    /* Wrong length. */
+    /* Wrong length: the frame is exactly slot + 14 bytes. */
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP_FC_SET_SERVO_CONFIGURATION, request,
                                          sizeof(request) - 1, reply,
                                          sizeof(reply)));
 
-    /* Servo index outside the 9 mixer channels. */
-    request[0] = 9;
+    /* Servo index outside the 16 logical slots. */
+    request[0] = MAX_SUPPORTED_SERVOS;
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP_FC_SET_SERVO_CONFIGURATION, request,
                                          sizeof(request), reply, sizeof(reply)));
 
@@ -2234,7 +2273,7 @@ static void test_set_servo_configuration_rejects_bad_frames(void)
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP_FC_SET_SERVO_CONFIGURATION, request,
                                          sizeof(request), reply, sizeof(reply)));
 
-    /* Travel wider than the PWM range can express in Q16 microseconds. */
+    /* Travel wider than the PWM range can express. */
     request[3] = 0xFF;
     request[4] = 0xFF;
     request[5] = 0x00;
@@ -2243,10 +2282,10 @@ static void test_set_servo_configuration_rejects_bad_frames(void)
                                          sizeof(request), reply, sizeof(reply)));
 
     /* The rejected writes must not have changed the first slot. */
-    TEST_ASSERT_TRUE(paramGet("mix_0_neutral", &value));
-    TEST_ASSERT_EQUAL_INT(1500, value);
-    TEST_ASSERT_TRUE(paramGet("mix_0_rate", &value));
-    TEST_ASSERT_EQUAL_INT(500 << 16, value);
+    TEST_ASSERT_EQUAL_INT16(0, servoParams[0].min);
+    TEST_ASSERT_EQUAL_INT16(2000, servoParams[0].max);
+    TEST_ASSERT_EQUAL_INT16(1500, servoParams[0].middle);
+    TEST_ASSERT_EQUAL_INT8(100, servoParams[0].rate);
 }
 
 static void test_set_mixer_accepts_fixed_wing_index(void)
@@ -2280,136 +2319,191 @@ static void test_msp2_inav_mixer_payload(void)
         0x00, /* hasFlaps */
         0x18, 0x00, /* appliedMixerPreset 24 (fixed wing) */
         0x00, /* MAX_SUPPORTED_MOTORS: the bridge drives servos only */
-        0x05  /* MAX_SUPPORTED_SERVOS: FC_GY87 has five PWM outputs */
+        0x10  /* MAX_SUPPORTED_SERVOS: the logical 16, not the PWM count */
     };
 
-    /* The capability is the target's PWM count, not the nine mixer slots. */
-    TEST_ASSERT_EQUAL_UINT8(TARGET_PWM_CHANNELS, expected[8]);
-    TEST_ASSERT_EQUAL_UINT8(TARGET_PWM_CHANNELS, mspFcServoCount());
+    TEST_ASSERT_EQUAL_UINT8(MAX_SUPPORTED_SERVOS, expected[8]);
+    TEST_ASSERT_EQUAL_UINT8(MAX_SUPPORTED_SERVOS, mspFcServoCount());
     expectReply(MSP2_INAV_MIXER, expected, (int)sizeof(expected));
 }
 
-static void test_msp2_inav_mixer_nine_output_wire_shape(void)
+static void test_msp2_inav_mixer_logical_servo_count(void)
 {
-    /* The three 9-PWM targets (CRSF2, CRSF_IBUS, IBUS2) report nine usable
-     * outputs. The payload writer is the same one the handler calls, so its
-     * 5- and 9-output shapes are both checked here. */
-    const uint8_t expected9[] = {0x00, 0x00, 0x00, 0x01, 0x00,
-                                 0x18, 0x00, 0x00, 0x09};
-    const uint8_t expected5[] = {0x00, 0x00, 0x00, 0x01, 0x00,
-                                 0x18, 0x00, 0x00, 0x05};
+    /* Every target reports MAX_SUPPORTED_SERVOS (16); the PWM pin count no
+     * longer shrinks the payload. */
+    const uint8_t expected16[] = {0x00, 0x00, 0x00, 0x01, 0x00,
+                                  0x18, 0x00, 0x00, 0x10};
     uint8_t reply[16];
 
     memset(reply, 0xAA, sizeof(reply));
-    mspFcWriteInavMixer(9, reply);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected9, reply, sizeof(expected9));
-    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[sizeof(expected9)]);
-
-    memset(reply, 0xAA, sizeof(reply));
-    mspFcWriteInavMixer(5, reply);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected5, reply, sizeof(expected5));
-    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[sizeof(expected5)]);
+    mspFcWriteInavMixer(reply);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected16, reply, sizeof(expected16));
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[sizeof(expected16)]);
 }
 
-static void snapshotMixerRules(mixerRule_t *out)
+#define SERVO_MIX_RULE_SIZE 6
+#define SERVO_MIX_PROFILE_SIZE (MAX_SERVO_RULES * SERVO_MIX_RULE_SIZE)
+#define SERVO_MIX_DUMP_SIZE \
+    (SERVO_MIX_PROFILE_SIZE * MAX_MIXER_PROFILE_COUNT)
+
+static void snapshotMixerRules(servoMixer_t *out)
 {
-    mixerTable_t table;
-
-    TEST_ASSERT_EQUAL_UINT8(MIXER_MAX_CHANNELS, mixerLoadTable(&table));
-    memcpy(out, table.rules, sizeof(table.rules));
+    for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
+        TEST_ASSERT_TRUE(servoMixerGet(i, &out[i]));
+    }
 }
 
-static void assertMixerRulesUnchanged(const mixerRule_t *before)
+static void assertMixerRulesUnchanged(const servoMixer_t *before)
 {
-    mixerTable_t table;
+    servoMixer_t after[MAX_SERVO_RULES];
 
-    TEST_ASSERT_EQUAL_UINT8(MIXER_MAX_CHANNELS, mixerLoadTable(&table));
-    TEST_ASSERT_EQUAL_MEMORY(before, table.rules, sizeof(table.rules));
+    snapshotMixerRules(after);
+    TEST_ASSERT_EQUAL_MEMORY(before, after, sizeof(after));
 }
 
+/*
+ * 0x2020 dump: active profile first, then the next profile index.  Profile 0
+ * carries the factory rules 0..3, profile 1 is fully zeroed, and both segments
+ * always carry all 32 rule slots.
+ */
 static void test_inav_servo_mixer_default_payload(void)
 {
-    /*
-     * Nine 6-byte rules in output order. Rate 100 is one full 500 us
-     * deflection, so the 500 us defaults read 100 and the 1000 us throttle
-     * default reads 200. Unused channels are a zero-rate roll rule because
-     * MIXER_SRC_NONE has no iNav input source.
-     */
-    const uint8_t expected[] = {
+    const uint8_t head[] = {
         0, 0, 0x64, 0x00, 0, 0,
         1, 1, 0x64, 0x00, 0, 0,
-        2, 3, 0xC8, 0x00, 0, 0,
-        3, 2, 0x64, 0x00, 0, 0,
-        4, 0, 0x00, 0x00, 0, 0,
-        5, 0, 0x00, 0x00, 0, 0,
-        6, 0, 0x00, 0x00, 0, 0,
-        7, 0, 0x00, 0x00, 0, 0,
-        8, 0, 0x00, 0x00, 0, 0
+        2, 3, 0x64, 0x00, 0, 0,
+        3, 2, 0x64, 0x00, 0, 0
     };
+    uint8_t expected[SERVO_MIX_DUMP_SIZE];
+
+    memset(expected, 0, sizeof(expected));
+    memcpy(expected, head, sizeof(head));
+
+    TEST_ASSERT_EQUAL(SERVO_MIX_DUMP_SIZE, 384);
+    TEST_ASSERT_EQUAL_UINT8(0, systemConfig.current_mixer_profile_index);
+    expectReply(MSP2_INAV_SERVO_MIXER, expected, (int)sizeof(expected));
+}
+
+static void test_inav_servo_mixer_dump_active_profile_first(void)
+{
+    const uint8_t head[] = {
+        0, 0, 0x64, 0x00, 0, 0,
+        1, 1, 0x64, 0x00, 0, 0,
+        2, 3, 0x64, 0x00, 0, 0,
+        3, 2, 0x64, 0x00, 0, 0
+    };
+    uint8_t expected[SERVO_MIX_DUMP_SIZE];
+
+    /* Active profile 1 comes first (all zeroed), then profile 0 at +192. */
+    systemConfig.current_mixer_profile_index = 1;
+    memset(expected, 0, sizeof(expected));
+    memcpy(&expected[SERVO_MIX_PROFILE_SIZE], head, sizeof(head));
 
     expectReply(MSP2_INAV_SERVO_MIXER, expected, (int)sizeof(expected));
+    systemConfig.current_mixer_profile_index = 0;
 }
 
 static void test_inav_set_servo_mixer_round_trip(void)
 {
     uint8_t request[] = {
-        0, 2, 0x6A, 0xFF, 0, 0,   /* target 0, yaw, rate -150 -> reverse */
-        3, 0, 0x64, 0x00, 0, 0    /* target 3, roll, rate 100 */
+        0, 2, 0x6A, 0xFF, 0, 0,   /* target 0, yaw, rate -150 */
+        3, 0, 0x64, 0x00, 0, 0    /* rule 1: target 3, roll, rate 100 */
     };
-    uint8_t reply[64];
-    mixerRule_t rule;
-    mixerRule_t before;
-
-    TEST_ASSERT_TRUE(mixerRuleGet(0, &before));
-    before.offset = MIX_Q16_US(25);
-    TEST_ASSERT_TRUE(mixerRuleSet(0, &before));
+    uint8_t reply[512];
+    servoMixer_t rule;
+    int replyLen;
 
     TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_SERVO_MIXER, request,
                                         sizeof(request), reply,
                                         sizeof(reply)));
 
-    TEST_ASSERT_TRUE(mixerRuleGet(0, &rule));
-    TEST_ASSERT_EQUAL(MIXER_SRC_YAW, rule.src);
-    TEST_ASSERT_EQUAL_INT32(MIX_Q16_US(750), rule.rate);
-    TEST_ASSERT_TRUE(rule.reverse);
-    TEST_ASSERT_EQUAL_INT32(MIX_Q16_US(25), rule.offset);
-    TEST_ASSERT_EQUAL_UINT16(1500, rule.neutral);
+    /* entry[0] is targetChannel; the rule index is the frame position. */
+    TEST_ASSERT_TRUE(servoMixerGet(0, &rule));
+    TEST_ASSERT_EQUAL_UINT8(0, rule.targetChannel);
+    TEST_ASSERT_EQUAL_UINT8(INPUT_STABILIZED_YAW, rule.inputSource);
+    TEST_ASSERT_EQUAL_INT16(-150, rule.rate);
+    TEST_ASSERT_EQUAL_UINT8(0, rule.speed);
 
-    TEST_ASSERT_TRUE(mixerRuleGet(3, &rule));
-    TEST_ASSERT_EQUAL(MIXER_SRC_ROLL, rule.src);
-    TEST_ASSERT_EQUAL_INT32(MIX_Q16_US(500), rule.rate);
-    TEST_ASSERT_FALSE(rule.reverse);
-    TEST_ASSERT_EQUAL_UINT16(1500, rule.neutral);
+    TEST_ASSERT_TRUE(servoMixerGet(1, &rule));
+    TEST_ASSERT_EQUAL_UINT8(3, rule.targetChannel);
+    TEST_ASSERT_EQUAL_UINT8(INPUT_STABILIZED_ROLL, rule.inputSource);
+    TEST_ASSERT_EQUAL_INT16(100, rule.rate);
 
-    const uint8_t expected[] = {
+    const uint8_t head[] = {
         0, 2, 0x6A, 0xFF, 0, 0,
-        1, 1, 0x64, 0x00, 0, 0,
-        2, 3, 0xC8, 0x00, 0, 0,
         3, 0, 0x64, 0x00, 0, 0,
-        4, 0, 0x00, 0x00, 0, 0,
-        5, 0, 0x00, 0x00, 0, 0,
-        6, 0, 0x00, 0x00, 0, 0,
-        7, 0, 0x00, 0x00, 0, 0,
-        8, 0, 0x00, 0x00, 0, 0
+        2, 3, 0x64, 0x00, 0, 0,
+        3, 2, 0x64, 0x00, 0, 0
     };
+    uint8_t expected[SERVO_MIX_DUMP_SIZE];
 
-    expectReply(MSP2_INAV_SERVO_MIXER, expected, (int)sizeof(expected));
+    memset(expected, 0, sizeof(expected));
+    memcpy(expected, head, sizeof(head));
+
+    memset(reply, 0xAA, sizeof(reply));
+    replyLen = runRequest(MSP2_INAV_SERVO_MIXER, NULL, 0, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(SERVO_MIX_DUMP_SIZE, replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, (size_t)replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[replyLen]);
+}
+
+/*
+ * Regression: 0x2021 wire 0 means "no condition", so the stored rule must keep
+ * the internal -1 sentinel.  Storing 0 would bind the rule to logic condition
+ * 0, which is disabled by default, and mixerApply() would silently contribute
+ * nothing for it.
+ */
+static void test_inav_set_servo_mixer_wire_zero_means_always(void)
+{
+    const uint8_t request[] = {
+        0, INPUT_STABILIZED_ROLL, 0x64, 0x00, 0, 0
+    };
+    uint8_t reply[512];
+    servoMixer_t rule;
+    logicCondition_t lc;
+    int replyLen;
+
+    /* Precondition: condition 0 really is false on a default device. */
+    TEST_ASSERT_TRUE(logicConditionsGet(0, &lc));
+    TEST_ASSERT_EQUAL_UINT8(0, lc.enabled);
+    TEST_ASSERT_FALSE(servoConditionAllows(0));
+
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_SERVO_MIXER, request,
+                                        sizeof(request), reply,
+                                        sizeof(reply)));
+
+    TEST_ASSERT_TRUE(servoMixerGet(0, &rule));
+    TEST_ASSERT_EQUAL_UINT8(0, rule.targetChannel);
+    TEST_ASSERT_EQUAL_UINT8(INPUT_STABILIZED_ROLL, rule.inputSource);
+    TEST_ASSERT_EQUAL_INT16(100, rule.rate);
+    TEST_ASSERT_EQUAL_UINT8(0, rule.speed);
+    TEST_ASSERT_EQUAL_INT8(-1, rule.conditionId);
+    TEST_ASSERT_TRUE(servoConditionAllows(rule.conditionId));
+
+    /* Read-back still emits wire 0 for the -1 sentinel; both sides switch to
+     * 0xFF together in TODO 11. */
+    memset(reply, 0xAA, sizeof(reply));
+    replyLen = runRequest(MSP2_INAV_SERVO_MIXER, NULL, 0, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(SERVO_MIX_DUMP_SIZE, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0x64, reply[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[5]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[SERVO_MIX_RULE_SIZE + 5]);
 }
 
 static void test_inav_set_servo_mixer_rejects_invalid(void)
 {
     uint8_t reply[64];
-    mixerRule_t before[MIXER_MAX_CHANNELS];
+    servoMixer_t before[MAX_SERVO_RULES];
     const uint8_t wrongLength[] = {0, 0, 0x64, 0x00, 0};
-    const uint8_t badTarget[] = {9, 0, 0x64, 0x00, 0, 0};
-    const uint8_t badInput[] = {0, 4, 0x64, 0x00, 0, 0};
+    const uint8_t badTarget[] = {16, 0, 0x64, 0x00, 0, 0};
+    const uint8_t badInput[] = {0, 39, 0x64, 0x00, 0, 0};
     const uint8_t badSpeed[] = {0, 0, 0x64, 0x00, 1, 0};
     const uint8_t badCondition[] = {0, 0, 0x64, 0x00, 0, 1};
     const uint8_t oversizedRate[] = {0, 0, 0xE9, 0x03, 0, 0};
     const uint8_t underSizedRate[] = {0, 0, 0x17, 0xFC, 0, 0};
     const uint8_t secondInvalid[] = {
         0, 0, 0x64, 0x00, 0, 0,
-        9, 0, 0x64, 0x00, 0, 0
+        16, 0, 0x64, 0x00, 0, 0
     };
 
     snapshotMixerRules(before);
@@ -2447,9 +2541,10 @@ static void test_inav_set_servo_mixer_rejects_invalid(void)
 
 static void test_inav_set_mixer_accepts_only_custom_airplane(void)
 {
-    uint8_t request[9] = {0, 0, 0, 1, 0, 24, 0, 0, 5};
+    /* payload[8] must equal MSP_FC_SERVO_COUNT, i.e. MAX_SUPPORTED_SERVOS. */
+    uint8_t request[9] = {0, 0, 0, 1, 0, 24, 0, 0, MAX_SUPPORTED_SERVOS};
     uint8_t reply[16];
-    mixerRule_t before[MIXER_MAX_CHANNELS];
+    servoMixer_t before[MAX_SERVO_RULES];
 
     snapshotMixerRules(before);
 
@@ -2472,15 +2567,15 @@ static void test_inav_set_mixer_accepts_only_custom_airplane(void)
                                          sizeof(request), reply,
                                          sizeof(reply)));
     request[7] = 0;
-    request[8] = 4;                 /* fewer servos than the target drives */
+    request[8] = 15;                /* one short of the logical servo count */
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_MIXER, request,
                                          sizeof(request), reply,
                                          sizeof(reply)));
-    request[8] = 9;                 /* the 9-PWM count is wrong on FC_GY87 */
+    request[8] = 9;                 /* the old nine-rule count is rejected */
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_MIXER, request,
                                          sizeof(request), reply,
                                          sizeof(reply)));
-    request[8] = 5;
+    request[8] = MAX_SUPPORTED_SERVOS;
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_MIXER, request,
                                          sizeof(request) - 1, reply,
                                          sizeof(reply)));
@@ -4426,10 +4521,15 @@ static int assertConnectReply(uint16_t cmd)
 
     TEST_ASSERT_TRUE(mspFcHandle(mspGetPacket(), reply, (int)sizeof(reply),
                                  &replyLen));
-    memset(&out, 0, sizeof(out));
+    /* This mirrors console.c handleMsp(): the reply is relayed through a stack
+     * mspPacket_t whose payload is MSP_PORT_INBUF_SIZE bytes.  Mark the whole
+     * struct and prove the memcpy stops exactly at replyLen. */
+    TEST_ASSERT_TRUE(replyLen <= (int)sizeof(out.payload));
+    memset(&out, 0xAA, sizeof(out));
     out.cmd = cmd;
     out.dataSize = (uint16_t)replyLen;
     memcpy(out.payload, reply, (size_t)replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, out.payload[replyLen]);
 
     frameLen = mspEncodePacket(&out, frame, (int)sizeof(frame));
     TEST_ASSERT_GREATER_THAN(0, frameLen);
@@ -4438,6 +4538,16 @@ static int assertConnectReply(uint16_t cmd)
     TEST_ASSERT_EQUAL_CHAR('>', frame[2]);
     mspPacketReset();
     return replyLen;
+}
+
+static void test_servo_mixer_dump_survives_console_relay(void)
+{
+    uint32_t frames = mspGetFrameCount();
+    int replyLen = assertConnectReply(MSP2_INAV_SERVO_MIXER);
+
+    /* 2 profiles * 32 rules * 6 bytes, relayed through MSP_PORT_INBUF_SIZE. */
+    TEST_ASSERT_EQUAL_INT(384, replyLen);
+    TEST_ASSERT_EQUAL_UINT32(frames + 1, mspGetFrameCount());
 }
 
 static void test_configurator_connect_sequence_answers(void)
@@ -4614,6 +4724,7 @@ int main(void)
     RUN_TEST(test_set_name_accepts_valid_payload);
     RUN_TEST(test_set_name_rejects_overlong_payload);
     RUN_TEST(test_dataflash_summary_payload);
+    RUN_TEST(test_servo_mixer_dump_survives_console_relay);
     RUN_TEST(test_configurator_connect_sequence_answers);
     RUN_TEST(test_configuration_page_chain_answers);
     RUN_TEST(test_sensor_status_payload);
@@ -4694,15 +4805,17 @@ int main(void)
     RUN_TEST(test_status_ex_payload);
     RUN_TEST(test_status_ex_disarmed);
     RUN_TEST(test_servo_configurations_payload);
-    RUN_TEST(test_servo_configurations_bounded_by_capability);
-    RUN_TEST(test_set_servo_configuration_writes_mix_params);
+    RUN_TEST(test_servo_configurations_always_sixteen_slots);
+    RUN_TEST(test_set_servo_configuration_writes_servo_params);
     RUN_TEST(test_set_servo_configuration_rejects_bad_frames);
     RUN_TEST(test_set_mixer_accepts_fixed_wing_index);
     RUN_TEST(test_set_mixer_rejects_unknown_index);
     RUN_TEST(test_msp2_inav_mixer_payload);
-    RUN_TEST(test_msp2_inav_mixer_nine_output_wire_shape);
+    RUN_TEST(test_msp2_inav_mixer_logical_servo_count);
     RUN_TEST(test_inav_servo_mixer_default_payload);
+    RUN_TEST(test_inav_servo_mixer_dump_active_profile_first);
     RUN_TEST(test_inav_set_servo_mixer_round_trip);
+    RUN_TEST(test_inav_set_servo_mixer_wire_zero_means_always);
     RUN_TEST(test_inav_set_servo_mixer_rejects_invalid);
     RUN_TEST(test_inav_set_mixer_accepts_only_custom_airplane);
     RUN_TEST(test_common_motor_mixer_is_empty);

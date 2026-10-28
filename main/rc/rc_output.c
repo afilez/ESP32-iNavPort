@@ -99,10 +99,11 @@ void rcOutputBuildManualSetpoint(const rcChannels_t *rc, controlSetpoint_t *out)
 #endif
 
 #define RC_OUTPUT_AXIS_CHANNELS 4
+#define RC_OUTPUT_LARGER(a, b) ((a) > (b) ? (a) : (b))
 #define RC_OUTPUT_MAX_OUTPUTS                                                 \
-    ((TARGET_PWM_CHANNELS) > (HAL_PWM_MAX_CHANNELS)                           \
-         ? (TARGET_PWM_CHANNELS)                                              \
-         : (HAL_PWM_MAX_CHANNELS))
+    RC_OUTPUT_LARGER(RC_OUTPUT_LARGER(TARGET_PWM_CHANNELS,                    \
+                                      HAL_PWM_MAX_CHANNELS),                  \
+                     MAX_SUPPORTED_SERVOS)
 
 #if defined(CONFIG_TARGET_ESP32C6_4UART) && CONFIG_TARGET_ESP32C6_4UART
 #define RC_OUTPUT_DYNAMIC_POOL 1
@@ -254,15 +255,10 @@ static int rcOutputIndexForChannel(uint8_t channel)
 }
 #endif
 
-static int rcOutputThrottleIndex(void)
+static int rcOutputThrottleSlot(void)
 {
 #if RC_OUTPUT_MIXER
-    for (uint8_t i = 0; i < s_outputCount; i++) {
-        if (mixerGetSource(i) == MIXER_SRC_THROTTLE) {
-            return (int)i;
-        }
-    }
-    return -1;
+    return rcOutputThrottleIndex();
 #else
     return rcOutputIndexForChannel(TARGET_THROTTLE_CHANNEL);
 #endif
@@ -323,7 +319,7 @@ static void rcOutputWriteFailsafe(void)
         rcOutputWriteChannel(i, rcOutputClampUs(TARGET_PWM_FAILSAFE_US));
     }
 
-    throttleIndex = rcOutputThrottleIndex();
+    throttleIndex = rcOutputThrottleSlot();
     if (throttleIndex >= 0) {
         rcOutputWriteChannel((uint8_t)throttleIndex,
                              rcOutputClampUs(TARGET_THROTTLE_ZERO_US));
@@ -359,7 +355,7 @@ bool rcOutputInit(void)
         mixerSetUsableOutputs(s_outputCount);
     }
 #if RC_OUTPUT_MIXER
-    mixerInit(NULL, s_outputCount);
+    loadCustomServoMixer();
 #endif
 
     s_initialized = true;
@@ -390,7 +386,7 @@ bool rcOutputReconfigurePwm(void)
 }
 
 void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
-                     outputMode_t mode)
+                     outputMode_t mode, uint32_t dtUs)
 {
     uint16_t pulses[RC_OUTPUT_MAX_OUTPUTS];
     bool setpointValid;
@@ -467,13 +463,11 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
         }
 
         if (s_armed) {
-            inputTableBuild(rc, mixCtl);
-            mixerApply(mixCtl, pulses, s_outputCount);
+            mixerApply(rc, mixCtl, pulses, s_outputCount, dtUs);
         } else {
             gated = *mixCtl;
             gated.axis[3] = 0;
-            inputTableBuild(rc, mixCtl);
-            mixerApply(&gated, pulses, s_outputCount);
+            mixerApply(rc, &gated, pulses, s_outputCount, dtUs);
         }
     }
 #else
@@ -483,7 +477,7 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
 #endif
 
     if (!s_armed) {
-        int throttleIndex = rcOutputThrottleIndex();
+        int throttleIndex = rcOutputThrottleSlot();
         if (throttleIndex >= 0) {
             pulses[throttleIndex] = TARGET_THROTTLE_ZERO_US;
         }
@@ -508,11 +502,12 @@ bool rcOutputRearmRequired(void)
 
 bool rcOutputInit(void) { return true; }
 void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
-                     outputMode_t mode)
+                     outputMode_t mode, uint32_t dtUs)
 {
     (void)rc;
     (void)ctl;
     (void)mode;
+    (void)dtUs;
 }
 bool rcOutputIsArmed(void) { return false; }
 bool rcOutputRearmRequired(void) { return false; }

@@ -27,6 +27,20 @@ bool mspFcHandle(const mspPacket_t *request, uint8_t *reply, int replySize,
 #define MSP_FC_MAX_SERVO_CHANNELS 12
 #define MSP_FC_MOTOR_COUNT        8
 
+/*
+ * Logical servo count, always MAX_SUPPORTED_SERVOS (16).  This is iNav's
+ * MAX_SUPPORTED_SERVOS, not the board's physical PWM count, so
+ * MSP2_INAV_MIXER (0x2010) and MSP_SERVO_CONFIGURATIONS (120) keep a fixed
+ * shape on every target.
+ */
+uint8_t mspFcServoCount(void);
+
+/*
+ * Fill the 9-byte MSP2_INAV_MIXER payload (iNav/6.0 fc_msp.c:1493-1501):
+ * zero motors, platformType airplane, preset 24 and MAX_SUPPORTED_SERVOS (16).
+ */
+void mspFcWriteInavMixer(uint8_t *reply);
+
 /* Connect-sequence commands (iNav 7.1.0-RC1 msp_protocol.h definitions). */
 #define MSP_FC_NAME                 10  /* iNav msp_protocol.h:104 */
 #define MSP_FC_SET_NAME             11  /* iNav msp_protocol.h:105 */
@@ -42,7 +56,20 @@ bool mspFcHandle(const mspPacket_t *request, uint8_t *reply, int replySize,
 #define MSP2_COMMON_SET_SETTING     0x1004   /* iNav msp_protocol_v2_common.h:21 */
 #define MSP2_COMMON_SETTING_INFO    0x1007   /* iNav msp_protocol_v2_common.h:26 */
 #define MSP2_COMMON_PG_LIST         0x1008   /* iNav msp_protocol_v2_common.h:27 */
+#define MSP2_COMMON_SERIAL_CONFIG       0x1009 /* iNav msp_protocol_v2_common.h:29 */
+#define MSP2_COMMON_SET_SERIAL_CONFIG   0x100A /* iNav msp_protocol_v2_common.h:30 */
+#define MSP_FC_SELECT_SETTING      210   /* iNav msp_protocol.h:274 */
 #define MSP2_INAV_MIXER             0x2010   /* iNav msp_protocol_v2_inav.h:38 */
+#define MSP2_INAV_SET_MIXER         0x2011   /* iNav msp_protocol_v2_inav.h:39 */
+#define MSP2_INAV_SERVO_MIXER       0x2020   /* iNav msp_protocol_v2_inav.h:61 */
+#define MSP2_INAV_SET_SERVO_MIXER   0x2021   /* iNav msp_protocol_v2_inav.h:62 */
+#define MSP2_COMMON_MOTOR_MIXER     0x1005   /* iNav msp_protocol_v2_common.h:23 */
+#define MSP2_COMMON_SET_MOTOR_MIXER 0x1006   /* iNav msp_protocol_v2_common.h:24 */
+
+/* Calibration and reboot.  iNav names 68 MSP_REBOOT (msp_protocol.h:178). */
+#define MSP_FC_CALIBRATION_DATA     14  /* iNav msp_protocol.h:110 */
+#define MSP_FC_SET_CALIBRATION_DATA 15  /* iNav msp_protocol.h:111 */
+#define MSP_FC_SET_REBOOT           68  /* iNav msp_protocol.h:178 */
 
 /*
  * Configurator page commands (iNav MSP v1 ids unless the name carries MSP2).
@@ -52,10 +79,32 @@ bool mspFcHandle(const mspPacket_t *request, uint8_t *reply, int replySize,
 #define MSP_FC_BOARD_ALIGNMENT      38  /* iNav msp_protocol.h:133 */
 #define MSP_FC_SET_BOARD_ALIGNMENT  39  /* iNav msp_protocol.h:134 */
 #define MSP_FC_CURRENT_METER_CONFIG 40  /* iNav msp_protocol.h:136 */
+#define MSP_FC_SET_CURRENT_METER_CONFIG 41 /* iNav msp_protocol.h:137 */
 #define MSP_FC_RX_CONFIG            44  /* iNav msp_protocol.h:142 */
 #define MSP_FC_SET_RX_CONFIG        45  /* iNav msp_protocol.h:143 */
+#define MSP_FC_RSSI_CONFIG          50  /* iNav msp_protocol.h:148 */
+#define MSP_FC_SET_RSSI_CONFIG      51  /* iNav msp_protocol.h:149 */
+#define MSP_FC_RX_MAP               64  /* iNav msp_protocol.h:169 */
+#define MSP_FC_SET_RX_MAP           65  /* iNav msp_protocol.h:170 */
+#define MSP_FC_FAILSAFE_CONFIG      75  /* iNav msp_protocol.h:181 */
+#define MSP_FC_SET_FAILSAFE_CONFIG  76  /* iNav msp_protocol.h:182 */
 #define MSP_FC_ARMING_CONFIG        61  /* iNav msp_protocol.h:166 */
 #define MSP_FC_SET_ARMING_CONFIG    62  /* iNav msp_protocol.h:167 */
+/*
+ * LED page.  The board has one onboard status WS2812 whose DOUT is not routed
+ * (docs/fc/components/h6-ws2812-status-led.md), so there is no user strip and
+ * the page answers with iNav's empty configuration.  Ids from
+ * iNav/6.0/src/main/msp/msp_protocol.h and msp_protocol_v2_inav.h.
+ */
+#define MSP_FC_LED_COLORS               46  /* iNav msp_protocol.h:145 */
+#define MSP_FC_SET_LED_COLORS           47  /* iNav msp_protocol.h:146 */
+#define MSP_FC_LED_STRIP_CONFIG         48  /* iNav msp_protocol.h:148 */
+#define MSP_FC_SET_LED_STRIP_CONFIG     49  /* iNav msp_protocol.h:149 */
+#define MSP_FC_LED_STRIP_MODECOLOR     127  /* iNav msp_protocol.h:262 */
+#define MSP_FC_SET_LED_STRIP_MODECOLOR 221  /* iNav msp_protocol.h:283 */
+#define MSP2_INAV_LED_STRIP_CONFIG_EX      0x2048 /* msp_protocol_v2_inav.h:92 */
+#define MSP2_INAV_SET_LED_STRIP_CONFIG_EX  0x2049 /* msp_protocol_v2_inav.h:93 */
+
 #define MSP_FC_VTX_CONFIG           88  /* iNav msp_protocol.h:201 */
 #define MSP_FC_ADVANCED_CONFIG      90  /* iNav msp_protocol.h:205 */
 #define MSP_FC_SENSOR_CONFIG        96  /* iNav msp_protocol.h:214 */
@@ -68,14 +117,12 @@ bool mspFcHandle(const mspPacket_t *request, uint8_t *reply, int replySize,
 #define MSP_FC_SENSOR_STATUS       151  /* iNav msp_protocol.h:297 */
 
 /*
- * MultiWii legacy battery ids.  iNav 6.0 REMOVED both: msp_protocol.h defines
- * no MSP_BATTERY_CONFIG/MSP_SET_BATTERY_CONFIG and fc_msp.c has no handler
- * (only MSP2_INAV_BATTERY_CONFIG 0x2005 / 0x2006 exist).  They stay registered
- * with an empty payload because a Configurator may still probe the ids; the
- * layout is unconfirmed, see the TODO in msp_fc.c.
+ * MultiWii legacy battery ids 32/33 are deliberately NOT registered.  iNav 6.0
+ * removed both (msp_protocol.h defines neither and fc_msp.c has no case), so
+ * answering them with an empty ACK only made the Configurator parse a reply
+ * that carries no fields.  With r51 an unregistered id gets the transport's
+ * '!' error frame instead, which the client treats as "unsupported".
  */
-#define MSP_FC_BATTERY_CONFIG       32
-#define MSP_FC_SET_BATTERY_CONFIG   33
 
 #define MSP2_INAV_ANALOG            0x2002  /* iNav msp_protocol_v2_inav.h:23 */
 #define MSP2_INAV_STATUS            0x2000  /* iNav msp_protocol_v2_inav.h:21 */
@@ -87,8 +134,16 @@ bool mspFcHandle(const mspPacket_t *request, uint8_t *reply, int replySize,
 #define MSP2_INAV_SET_RATE_PROFILE  0x2008  /* iNav msp_protocol_v2_inav.h:29 */
 #define MSP2_INAV_AIR_SPEED         0x2009  /* iNav msp_protocol_v2_inav.h:30 */
 #define MSP2_INAV_OUTPUT_MAPPING    0x200A  /* iNav msp_protocol_v2_inav.h:31 */
+#define MSP2_INAV_OUTPUT_MAPPING_EXT2 0x210D /* iNav 8.x; absent from the 6.0 tree */
+#define MSP2_INAV_TIMER_OUTPUT_MODE 0x200E  /* iNav msp_protocol_v2_inav.h:35 */
+#define MSP2_INAV_SELECT_BATTERY_PROFILE 0x2018 /* iNav msp_protocol_v2_inav.h:48 */
 #define MSP2_INAV_SAFEHOME          0x2038  /* iNav msp_protocol_v2_inav.h:84 */
 #define MSP2_INAV_MISC2             0x203A  /* iNav msp_protocol_v2_inav.h:87 */
+#define MSP2_INAV_LOGIC_CONDITIONS_SINGLE 0x203B /* iNav msp_protocol_v2_inav.h:88 */
+/* iNav master msp_protocol_v2_inav.h:65 and :68.  0x2022 is deprecated
+ * upstream (logic_condition.h's comment in fc_msp.c) and is not registered. */
+#define MSP2_INAV_SET_LOGIC_CONDITIONS     0x2023
+#define MSP2_INAV_LOGIC_CONDITIONS_STATUS  0x2026
 
 /* iNav command name for a registered id, NULL when this handler does not
  * answer it. INVENTED helper, used by tests and diagnostics. */
@@ -122,6 +177,7 @@ typedef struct {
     uint8_t acc;
     uint8_t mag;
     uint8_t baro;
+    uint8_t pitot;
     bool imuHealthy;     /* accgyro part probed, initialised and usable */
     bool wrongIdPresent; /* any probed part ACKed but no driver claimed it */
 } mspFcSensorHealth_t;
@@ -190,9 +246,16 @@ uint8_t mspFcSnapshotMotors(uint16_t *pulseUs);
  * Only PID_ROLL, PID_PITCH and PID_YAW are expected to be populated. */
 bool mspFcSnapshotPidBank(pidBank_t *out);
 
+/* MSP2_SET_PID (0x2031) sink. Applies every pidIndex_e row of the parsed bank
+ * to the live PID configuration. The weak default is a no-op that returns true,
+ * so a target without a control service still ACKs the write; a strong
+ * implementation must update all PID_ITEM_COUNT rows. */
+bool mspFcStorePidBank(const pidBank_t *bank);
+
 /* MSP_EEPROM_WRITE (250) persistence hook. Called once per request with no
- * payload. Returns true when the parameters were persisted. The weak default
- * is a no-op that returns true, so targets without a storage backend stay
- * safe. The handler never reboots; the Configurator may reboot after the
- * empty ACK. */
+ * payload. Returns true when the parameters were persisted. The FC build uses
+ * the forced save, so a second request inside the storage debounce window still
+ * reaches the backend. The weak default is a no-op that returns true, so
+ * targets without a storage backend stay safe. The handler never reboots; the
+ * Configurator may reboot after the empty ACK. */
 bool mspFcSaveConfig(void);

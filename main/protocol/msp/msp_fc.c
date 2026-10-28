@@ -18,13 +18,21 @@
 #include <string.h>
 
 #include "config/param.h"
+#include "config/pg.h"
+#include "fc/legacy_config.h"
 #include "config/pg_registry.h"
 #include "config/port_config.h"
+#include "config/port_config_defaults.h"
+#include "control/mixer.h"
+#include "fc/logic_conditions.h"
 #include "fc/rc_modes.h"
+#include "led/led_config.h"
 #include "msp_sensor.h"
 #include "nav/nmea.h"
 #include "nav/position.h"
 #include "platform.h"
+#include "sensors/calibration.h"
+#include "sensors/sensor_bus.h"
 #include "target_config.h"
 
 /*
@@ -35,6 +43,15 @@
  */
 __attribute__((weak)) bool gnssGetFix(gnssFix_t *out);
 __attribute__((weak)) const position_t *positionGet(void);
+
+/*
+ * The port-configuration resolver lives in main/config/port_config.c.  Every
+ * firmware build and test_port_config link it, but the narrow test_msp_fc
+ * binary does not.  The weak reference keeps that binary linkable; a missing
+ * resolver fails the write closed and the caller rolls its parameters back.
+ */
+extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
+    __attribute__((weak));
 
 /* Commands answered by this component (iNav MSP v1 set). */
 #define MSP_FC_API_VERSION   1
@@ -57,12 +74,65 @@ __attribute__((weak)) const position_t *positionGet(void);
 #define MSP_FC_UID           160
 #define MSP_FC_EEPROM_WRITE  250
 #define MSP2_PID             0x2030
+#define MSP2_SET_PID         0x2031
 #define MSP2_PID_TERM_COUNT  4
 
+/* iNav v1 commands that were absent from the local table. */
+#define MSP_FC_INAV_PID            6
+#define MSP_FC_SET_INAV_PID        7
+#define MSP_FC_SONAR              58
+#define MSP_FC_FILTER_CONFIG      92
+#define MSP_FC_SET_FILTER_CONFIG  93
+#define MSP_FC_PID_ADVANCED       94
+#define MSP_FC_SET_PID_ADVANCED   95
+#define MSP_FC_RC_TUNING         111
+#define MSP_FC_SET_RC_TUNING     204
+#define MSP_FC_PIDNAMES          117
+#define MSP_FC_MISC              114
+#define MSP_FC_SET_MISC          207
+#define MSP_FC_3D                124
+#define MSP_FC_SET_3D            217
+#define MSP_FC_RC_DEADBAND       125
+#define MSP_FC_SET_RC_DEADBAND   218
+#define MSP_FC_ADJUSTMENT_RANGES  52
+#define MSP_FC_SET_ADJUSTMENT_RANGE 53
+#define MSP_FC_ACC_TRIM          240
+#define MSP_FC_SET_ACC_TRIM      239
+#define MSP_FC_SET_ADVANCED_CONFIG 91
+#define MSP_FC_SET_VTX_CONFIG      89
+#define MSP2_INAV_GVAR_STATUS    0x2027
+#define MSP2_INAV_PROGRAMMING_PID 0x2028
+#define MSP2_INAV_SET_PROGRAMMING_PID 0x2029
+#define MSP2_INAV_PROGRAMMING_PID_STATUS 0x202A
+#define MSP2_INAV_TEMPERATURES   0x201E
+#define MSP2_INAV_LOGIC_CONDITIONS 0x2022
+#define MSP2_INAV_EZ_TUNE        0x2070
+#define MSP2_INAV_EZ_TUNE_SET    0x2071
+
+#define MSP_FC_MISC_SIZE              22
+#define MSP_FC_3D_SIZE                 6
+#define MSP_FC_RC_DEADBAND_SIZE        5
+#define MSP_FC_INAV_PID_SIZE          15
+#define MSP_FC_PID_ADVANCED_SIZE      17
+#define MSP_FC_FILTER_CONFIG_SIZE     23
+#define MSP_FC_RC_TUNING_SIZE         11
+#define MSP_FC_ADJUSTMENT_SIZE        (MSP_LEGACY_ADJUSTMENT_RANGE_COUNT * 6)
+#define MSP_FC_GVAR_SIZE              (MSP_LEGACY_GVAR_COUNT * 4)
+#define MSP_FC_PROGRAMMING_PID_SIZE   (MSP_LEGACY_PROGRAMMING_PID_COUNT * MSP_LEGACY_PROGRAMMING_PID_SIZE)
+#define MSP_FC_PROGRAMMING_PID_STATUS_SIZE (MSP_LEGACY_PROGRAMMING_PID_COUNT * 4)
+#define MSP_FC_SONAR_SIZE              4
+#define MSP_FC_TEMPERATURES_SIZE      16
+
 /* Payload sizes, each verified against the iNav handler named at the writer. */
+#define MSP_FC_ANALOG_SIZE                7
 #define MSP_FC_INAV_ANALOG_SIZE          24
 #define MSP_FC_AIR_SPEED_SIZE             4
 #define MSP_FC_RX_CONFIG_SIZE            24
+#define MSP_FC_RSSI_CONFIG_SIZE           1
+#define MSP_FC_RX_MAP_SIZE                4
+#define MSP_FC_NON_AUX_CHANNEL_COUNT      4
+#define MSP_FC_FAILSAFE_CONFIG_SIZE      20
+#define MSP_FC_FAILSAFE_PROCEDURE_MAX     3
 #define MSP_FC_INAV_MISC_SIZE            41
 #define MSP_FC_INAV_MISC2_SIZE           10
 #define MSP_FC_INAV_BATTERY_CONFIG_SIZE  29
@@ -75,12 +145,25 @@ __attribute__((weak)) const position_t *positionGet(void);
 #define MSP_FC_SENSOR_CONFIG_SIZE         6
 #define MSP_FC_RATE_PROFILE_SIZE         15
 #define MSP_FC_SAFEHOME_SIZE             10
+#define MSP_FC_LOGIC_CONDITIONS_STATUS_SIZE 256
+#define MSP_FC_LOGIC_CONDITION_SET_SIZE  (1 + LOGIC_CONDITION_WIRE_SIZE)
 #define MSP_FC_ALTITUDE_SIZE             10
 #define MSP_FC_RAW_GPS_SIZE              18
 #define MSP_FC_COMP_GPS_SIZE              5
 #define MSP_FC_SENSOR_STATUS_SIZE         9
 #define MSP_FC_ACTIVEBOXES_SIZE           4
 #define MSP_FC_INAV_STATUS_SIZE          18
+#define MSP_FC_CALIBRATION_DATA_SIZE     27
+
+/* iNav accelerometer gain wire unit: unity is 4096 (fc_msp.c:1358 reads
+ * accGain.raw, acceleration.c:495 stores scale * 4096).  The project scale is
+ * q15 with CALIB_ACCEL_SCALE_UNITY (32767) as unity. */
+#define MSP_FC_ACCEL_GAIN_UNITY 4096
+
+/* iNav accGetCalibrationAxisFlags() returns 0x3F once all six faces are
+ * calibrated (acceleration.c:323-336).  This firmware stores the accelerometer
+ * trim as one group, so the group is either in effect (all six bits) or not. */
+#define MSP_FC_CALIB_AXIS_ALL 0x3F
 
 #if defined(TARGET_PWM_CHANNELS)
 #define MSP_FC_OUTPUT_MAPPING_COUNT TARGET_PWM_CHANNELS
@@ -114,17 +197,6 @@ __attribute__((weak)) const position_t *positionGet(void);
 /* iNav pulse range (iNav/6.0/src/main/rx/rx.h:30-31). */
 #define MSP_FC_PULSE_RANGE_MIN_US 1000
 #define MSP_FC_PULSE_RANGE_MAX_US 2000
-
-/*
- * iNav sensor hardware ids: ACC_AUTODETECT (sensors/acceleration.h:36-37),
- * BARO_AUTODETECT (sensors/barometer.h:25-26), MAG_AUTODETECT
- * (sensors/compass.h:31-32), PITOT_MSP (sensors/pitotmeter.h:33).
- */
-#define MSP_FC_ACC_AUTODETECT 1
-#define MSP_FC_BARO_AUTODETECT 1
-#define MSP_FC_MAG_AUTODETECT 1
-#define MSP_FC_PITOT_MSP      6
-#define MSP_FC_SENSOR_NONE    0
 
 /* iNav TIM_USE_SERVO (iNav/6.0/src/main/drivers/timer.h:118). */
 #define MSP_FC_TIM_USE_SERVO 0x08
@@ -163,7 +235,9 @@ __attribute__((weak)) const position_t *positionGet(void);
 /*
  * Feature bits. Values come from iNav's feature flag enum
  * (iNav/6.0/src/main/fc/config.h:50,56,68); MSP_FEATURE itself reports a
- * single uint32 mask (iNav/6.0/src/main/fc/fc_msp.c:974).
+ * single uint32 mask (iNav/6.0/src/main/fc/fc_msp.c:974).  Bit 16
+ * (FEATURE_LED_STRIP) is reported from the project feature_led_strip
+ * parameter, which replaces iNav's featureConfig bit (config.h:68).
  */
 #define MSP_FC_FEATURE_TELEMETRY  (1u << 10)
 #define MSP_FC_FEATURE_LED_STRIP  (1u << 16)
@@ -179,23 +253,63 @@ __attribute__((weak)) const position_t *positionGet(void);
 #define MSP_SETTING_TYPE_U32    4
 #define MSP_SETTING_SECTION_MASTER 0
 #define MSP_SETTING_MODE_DIRECT    0
+#define MSP_SETTING_MODE_LOOKUP    0x40 /* iNav SETTING_MODE_OFFSET is 6 */
 
 /*
- * Mixer parameters are the servo source. 9 outputs exist as mix_0..mix_8
- * (main/config/param_defaults.c); the mapping below is local because iNav's
- * servo params (min/max/middle/rate) and this firmware's mixer slots
- * (src/rate/offset/reverse/neutral) are different models.
+ * The servo model is iNav's: MAX_SUPPORTED_SERVOS (16) logical servos, each
+ * with min/max/middle/rate in servoParams[], driven by MAX_SERVO_RULES (32)
+ * mix rules per profile.  MSP_SERVO_CONFIGURATIONS always reports all 16.
  */
-#define MSP_FC_SERVO_CONFIG_COUNT 9
 #define MSP_FC_SERVO_CONFIG_SIZE  14
-#define MSP_FC_SERVO_RATE_FULL    100
 #define MSP_FC_SERVO_FORWARD_UNUSED 255
 #define MSP_FC_SERVO_TRAVEL_MAX_US  2000
 #define MSP_FC_MIXER_PLATFORM_AIRPLANE 1
 #define MSP_FC_INAV_MIXER_SIZE 9
+#define MSP_FC_EZ_TUNE_SIZE 11
+
+/*
+ * MSP2_INAV_SERVO_MIXER (0x2020) is iNav's two-profile dump
+ * (fc_msp.c:517-543): active profile first, then nextMixerProfileIndex, each
+ * MAX_SERVO_RULES * 6 bytes -> 384 bytes total.  MSP2_INAV_SET_SERVO_MIXER
+ * (0x2021) carries one profile worth of rules, 32 * 6 = 192 bytes.
+ */
+#define MSP_FC_INAV_SERVO_MIXER_RULES          32
+#define MSP_FC_INAV_SERVO_MIXER_RULE_SIZE      6
+#define MSP_FC_INAV_SERVO_MIXER_PROFILE_COUNT  2
+#define MSP_FC_INAV_SERVO_MIXER_READ_SIZE \
+    (MSP_FC_INAV_SERVO_MIXER_RULES * MSP_FC_INAV_SERVO_MIXER_RULE_SIZE * \
+     MSP_FC_INAV_SERVO_MIXER_PROFILE_COUNT)
+#define MSP_FC_INAV_SERVO_MIXER_SET_MAX \
+    (MSP_FC_INAV_SERVO_MIXER_RULES * MSP_FC_INAV_SERVO_MIXER_RULE_SIZE)
 #define MSP_FC_STATUS_EX_SIZE 16
 #define MSP_FC_NAME_SIZE 1
 #define MSP_FC_DATAFLASH_SUMMARY_SIZE 13
+
+/*
+ * iNav LED strip model (iNav/6.0/src/main/io/ledstrip.h:24-30).  The counts and
+ * wire sizes come from led/led_config.h so the MSP layout and the persisted
+ * block cannot drift apart.
+ */
+#define MSP_FC_LED_MAX_STRIP_LENGTH     LED_CONFIG_MAX_STRIP_LENGTH
+#define MSP_FC_LED_CONFIGURABLE_COLORS  LED_CONFIG_COLOR_COUNT
+#define MSP_FC_LED_MODE_COUNT           LED_CONFIG_MODE_COUNT
+#define MSP_FC_LED_DIRECTION_COUNT      LED_CONFIG_DIRECTION_COUNT
+#define MSP_FC_LED_SPECIAL_COLOR_COUNT  LED_CONFIG_SPECIAL_COLOR_COUNT
+#define MSP_FC_LED_SPECIAL_MODE         LED_CONFIG_SPECIAL_MODE
+
+#define MSP_FC_LED_COLOR_SIZE  LED_CONFIG_COLOR_SIZE
+#define MSP_FC_LED_CONFIG_SIZE LED_CONFIG_LEGACY_SIZE
+#define MSP_FC_LED_CONFIG_EX_SIZE LED_CONFIG_EX_SIZE
+
+#define MSP_FC_LED_COLORS_SIZE \
+    (MSP_FC_LED_CONFIGURABLE_COLORS * MSP_FC_LED_COLOR_SIZE)
+#define MSP_FC_LED_STRIP_CONFIG_SIZE \
+    (MSP_FC_LED_MAX_STRIP_LENGTH * MSP_FC_LED_CONFIG_SIZE)
+#define MSP_FC_LED_STRIP_CONFIG_EX_SIZE \
+    (MSP_FC_LED_MAX_STRIP_LENGTH * MSP_FC_LED_CONFIG_EX_SIZE)
+#define MSP_FC_LED_STRIP_MODECOLOR_SIZE \
+    ((MSP_FC_LED_MODE_COUNT * MSP_FC_LED_DIRECTION_COUNT + \
+      MSP_FC_LED_SPECIAL_COLOR_COUNT) * 3)
 
 /* MSP_BOARD_INFO fields before the target name: identifier(4) +
  * hardwareRevision(2) + osdUsed(1) + commCapabilities(1) + nameLength(1).
@@ -326,10 +440,44 @@ static uint16_t readU16(const uint8_t *src)
     return (uint16_t)(src[0] | (src[1] << 8));
 }
 
+static int16_t readI16(const uint8_t *src)
+{
+    return (int16_t)readU16(src);
+}
+
 static uint32_t readU32(const uint8_t *src)
 {
     return (uint32_t)src[0] | ((uint32_t)src[1] << 8) |
            ((uint32_t)src[2] << 16) | ((uint32_t)src[3] << 24);
+}
+
+/*
+ * Logical servo count, not the target's physical PWM count: iNav reports
+ * MAX_SUPPORTED_SERVOS for both MSP2_INAV_MIXER and MSP_SERVO_CONFIGURATIONS
+ * regardless of how many outputs the board wires.  mixerSetUsableOutputs()
+ * therefore no longer influences this value.
+ */
+#define MSP_FC_SERVO_COUNT ((uint8_t)MAX_SUPPORTED_SERVOS)
+
+uint8_t mspFcServoCount(void)
+{
+    return MSP_FC_SERVO_COUNT;
+}
+
+/*
+ * Write one parameter and prove the value paramSet() applied is what paramGet()
+ * then reports.  Battery frames are validated as a whole before the first call,
+ * so a false here can only mean the table lost an entry.
+ */
+static bool setParameterValue(const char *name, int32_t value)
+{
+    int32_t applied = 0;
+    int32_t stored = 0;
+
+    if (!paramSet(name, value, &applied)) {
+        return false;
+    }
+    return paramGet(name, &stored) && stored == applied;
 }
 
 static void putI16(uint8_t *dst, int32_t value)
@@ -493,7 +641,11 @@ static uint8_t gpsStatusCode(void)
 
 static bool sensorHardwareHealthy(const mspFcSensorHealth_t *health)
 {
-    return health->imuHealthy && !health->wrongIdPresent;
+    /* iNav isHardwareHealthy() fails for UNAVAILABLE (2) as well as
+     * UNHEALTHY, and a requested-but-missing part reports 2. */
+    return health->imuHealthy && !health->wrongIdPresent &&
+           health->acc != 2 && health->baro != 2 && health->mag != 2 &&
+           health->pitot != 2;
 }
 
 static void writeSensorStatus(uint8_t *reply)
@@ -510,7 +662,7 @@ static void writeSensorStatus(uint8_t *reply)
     reply[4] = health.baro;
     reply[5] = gpsStatusCode();
     reply[6] = 0;
-    reply[7] = 0;
+    reply[7] = health.pitot;
     reply[8] = 0;
 }
 
@@ -539,7 +691,7 @@ static uint16_t packSensorStatus(const mspFcSensorHealth_t *health)
     if (gpsStatusCode() == 1) {
         status |= 1u << 3;
     }
-    if (mspSensorGetFrameCount() > 0) {
+    if (health->pitot == 1) {
         status |= 1u << 6;
     }
     if (!sensorHardwareHealthy(health)) {
@@ -559,9 +711,9 @@ static uint16_t packSensorStatus(const mspFcSensorHealth_t *health)
  *
  * i2cErrorCounter has no source: hw/hal_i2c.h exposes no error counter.
  * averageSystemLoad has no source: there is no CPU-load estimator.
- * This firmware has exactly one control profile, one battery profile and one
- * mixer profile, so the byte packs 1/1 and the trailing byte is 1 rather than
- * a fabricated multi-profile index.
+ * The Configurator takes the low nibble as a 0-based control-profile index and
+ * the high nibble as a 0-based battery-profile index. This firmware has one of
+ * each, so both nibbles are 0; the trailing mixer-profile byte is unchanged.
  */
 static void writeInavStatus(uint8_t *reply)
 {
@@ -574,10 +726,10 @@ static void writeInavStatus(uint8_t *reply)
     putU16(&reply[2], 0);
     putU16(&reply[4], packSensorStatus(&health));
     putU16(&reply[6], 0);
-    reply[8] = (uint8_t)((1u << 4) | 1u);
+    reply[8] = 0;
     putU32(&reply[9], mspFcSnapshotArmingFlags());
     putU32(&reply[13], mspFcSnapshotActiveBoxes());
-    reply[17] = 1;
+    reply[17] = 0;
 }
 
 /*
@@ -616,6 +768,7 @@ static void writeRc(uint8_t *reply)
 
     memset(us, 0, sizeof(us));
     count = mspFcSnapshotRc(us, &rssi);
+    (void)rssi;
     if (count > MSP_FC_RC_CHANNELS) {
         count = MSP_FC_RC_CHANNELS;
     }
@@ -631,7 +784,6 @@ static void writeRc(uint8_t *reply)
         }
         putU16(&reply[i * 2], value);
     }
-    reply[MSP_FC_RC_CHANNELS * 2] = rssi;
 }
 
 static void writeAnalog(uint8_t *reply)
@@ -644,8 +796,9 @@ static void writeAnalog(uint8_t *reply)
                    ? (uint8_t)MSP_FC_ANALOG_MAX_VBAT
                    : (uint8_t)analog.vbatDeciVolt;
     putU16(&reply[1], analog.mahDrawn);
-    reply[3] = analog.rssi;
-    putU16(&reply[4], analog.ampsCentiAmp);
+    /* iNav writes RSSI as uint16 (fc_msp.c:655), so every later field moves. */
+    putU16(&reply[3], analog.rssi);
+    putU16(&reply[5], analog.ampsCentiAmp);
 }
 
 static void writeRawImu(uint8_t *reply)
@@ -727,12 +880,13 @@ static void writeMixer(uint8_t *reply)
  * The bridge implements one fixed-wing mixer, so the compile-time masks and
  * the local mixer index are the only sources of truth. FEATURE_GPS,
  * FEATURE_VBAT and FEATURE_CURRENT_METER stay clear: the GNSS binding and the
- * analog hooks are runtime choices and have no compile-time source here. The
- * LED strip is always compiled (main/led/status_led.c is unconditional).
+ * analog hooks are runtime choices and have no compile-time source here.
+ * FEATURE_LED_STRIP is not compile-time either; writeFeature() adds it from
+ * the feature_led_strip parameter.
  */
 static uint32_t compileTimeFeatureMask(void)
 {
-    uint32_t mask = MSP_FC_FEATURE_LED_STRIP;
+    uint32_t mask = 0;
 
 #if defined(TARGET_PWM_CHANNELS) && (TARGET_PWM_CHANNELS > 0)
     mask |= MSP_FC_FEATURE_PWM_OUTPUT;
@@ -746,7 +900,12 @@ static uint32_t compileTimeFeatureMask(void)
 
 static void writeFeature(uint8_t *reply)
 {
-    putU32(reply, compileTimeFeatureMask());
+    uint32_t mask = compileTimeFeatureMask();
+
+    if (ledConfigFeatureEnabled()) {
+        mask |= MSP_FC_FEATURE_LED_STRIP;
+    }
+    putU32(reply, mask);
 }
 
 /*
@@ -755,7 +914,7 @@ static void writeFeature(uint8_t *reply)
  * appliedMixerPreset(u16), MAX_SUPPORTED_MOTORS, MAX_SUPPORTED_SERVOS.
  * The bridge drives servos rather than motors, so the motor count is zero.
  */
-static void writeInavMixer(uint8_t *reply)
+void mspFcWriteInavMixer(uint8_t *reply)
 {
     reply[0] = 0;
     reply[1] = 0;
@@ -764,7 +923,149 @@ static void writeInavMixer(uint8_t *reply)
     reply[4] = 0;
     putU16(&reply[5], MSP_FC_MIXER_CUSTOM_AIRPLANE);
     reply[7] = 0;
-    reply[8] = MSP_FC_SERVO_CONFIG_COUNT;
+    reply[8] = MAX_SUPPORTED_SERVOS;
+}
+
+static void writeInavMixer(uint8_t *reply)
+{
+    mspFcWriteInavMixer(reply);
+}
+
+static uint8_t mixerProfileIndex(uint8_t offset)
+{
+    uint8_t active = systemConfig.current_mixer_profile_index;
+
+    if (active >= MAX_MIXER_PROFILE_COUNT) {
+        active = 0;
+    }
+    return (uint8_t)((active + offset) % MAX_MIXER_PROFILE_COUNT);
+}
+
+/*
+ * MSP2_INAV_SERVO_MIXER (0x2020), 2 * 32 * 6 = 384 bytes
+ * (iNav/6.0/src/main/flight/servos.h:107-115 and fc_msp.c:517-543): each
+ * profile is emitted rule by rule with targetChannel, inputSource, the signed
+ * rate -1000..1000, speed and conditionId; the active profile comes first,
+ * then the next profile index, exactly like iNav's nextMixerProfileIndex.
+ * Every one of the 32 rule slots is dumped, so the frame size never depends on
+ * the effective rule count.
+ */
+static void writeInavServoMixer(uint8_t *reply)
+{
+    for (uint8_t segment = 0; segment < MSP_FC_INAV_SERVO_MIXER_PROFILE_COUNT;
+         segment++) {
+        uint8_t profile = mixerProfileIndex(segment);
+        uint8_t base = (uint8_t)(segment * MSP_FC_INAV_SERVO_MIXER_RULES *
+                                 MSP_FC_INAV_SERVO_MIXER_RULE_SIZE);
+
+        for (uint8_t i = 0; i < MSP_FC_INAV_SERVO_MIXER_RULES; i++) {
+            const servoMixer_t *rule = &mixerProfiles[profile].ServoMixers[i];
+            uint8_t *entry =
+                &reply[base + i * MSP_FC_INAV_SERVO_MIXER_RULE_SIZE];
+
+            entry[0] = rule->targetChannel;
+            entry[1] = rule->inputSource;
+            putI16(&entry[2], rule->rate);
+            entry[4] = rule->speed;
+            /* The internal "always" sentinel is -1 and reads back as wire 0,
+             * matching the SET side above.  TODO 11 switches both to 0xFF. */
+            entry[5] = rule->conditionId < 0 ? 0u
+                                             : (uint8_t)rule->conditionId;
+        }
+    }
+}
+
+/*
+ * MSP2_INAV_SET_SERVO_MIXER (0x2021): one or more 6-byte rules, in the same
+ * layout as the read.  entry[0] is the servoMixer_t.targetChannel (below
+ * MAX_SUPPORTED_SERVOS, 16); the rule index is the frame position, because
+ * this command carries no index of its own.  The whole request is validated
+ * before the first servoMixerSet(), so a later bad rule applies nothing.
+ */
+static int handleInavServoMixerSet(const mspPacket_t *request, uint8_t *reply,
+                                   int replySize)
+{
+    servoMixer_t rules[MSP_FC_INAV_SERVO_MIXER_RULES];
+    uint8_t ruleCount;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize == 0 ||
+        request->dataSize % MSP_FC_INAV_SERVO_MIXER_RULE_SIZE != 0 ||
+        request->dataSize > MSP_FC_INAV_SERVO_MIXER_SET_MAX) {
+        return -1;
+    }
+    ruleCount = (uint8_t)(request->dataSize /
+                          MSP_FC_INAV_SERVO_MIXER_RULE_SIZE);
+
+    for (uint8_t n = 0; n < ruleCount; n++) {
+        const uint8_t *entry =
+            &request->payload[n * MSP_FC_INAV_SERVO_MIXER_RULE_SIZE];
+        uint8_t target = entry[0];
+        int16_t wire = (int16_t)readU16(&entry[2]);
+        uint8_t speed = entry[4];
+        int8_t condition = (int8_t)entry[5];
+
+        if (target >= MAX_SUPPORTED_SERVOS ||
+            entry[1] >= INPUT_SOURCE_COUNT ||
+            speed != 0 || condition != 0 ||
+            wire < -MIXER_WIRE_RATE_MAX || wire > MIXER_WIRE_RATE_MAX) {
+            return -1;
+        }
+        rules[n].targetChannel = target;
+        rules[n].inputSource = entry[1];
+        rules[n].rate = wire;
+        rules[n].speed = speed;
+        /* Wire 0 means "no condition" in this build, and the internal
+         * sentinel for that is -1: storing 0 would bind the rule to logic
+         * condition 0, which is disabled by default, so mixerApply() would
+         * contribute nothing and the rule would be silently dead.
+         * TODO 11 moves the sentinel to 0xFF to match iNav and relaxes the
+         * rejection range; both sides must change together. */
+        rules[n].conditionId = -1;
+    }
+
+    for (uint8_t n = 0; n < ruleCount; n++) {
+        if (!servoMixerSet(n, &rules[n])) {
+            return -1;
+        }
+    }
+    loadCustomServoMixer();
+    return 0;
+}
+
+/*
+ * MSP2_INAV_SET_MIXER (0x2011), 9 bytes
+ * (iNav/6.0/src/main/fc/fc_msp.c:3005-3019). This firmware has one mixer
+ * table, so only the custom-airplane descriptor with nine servos and no
+ * motors is accepted; a valid request is acknowledged without changing state.
+ */
+static int handleInavMixerConfigSet(const mspPacket_t *request, uint8_t *reply,
+                                    int replySize)
+{
+    const uint8_t *payload = request->payload;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_INAV_MIXER_SIZE) {
+        return -1;
+    }
+    if (payload[3] != MSP_FC_MIXER_PLATFORM_AIRPLANE ||
+        readU16(&payload[5]) != MSP_FC_MIXER_CUSTOM_AIRPLANE ||
+        payload[7] != 0 ||
+        payload[8] != MSP_FC_SERVO_COUNT) {
+        return -1;
+    }
+    return 0;
+}
+
+/* A fixed-wing mixer has no motor rules, so only an empty request is valid. */
+static int handleCommonMotorMixerSet(const mspPacket_t *request, uint8_t *reply,
+                                     int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    return request->dataSize == 0 ? 0 : -1;
 }
 
 static void writeBoxNames(uint8_t *reply)
@@ -811,48 +1112,29 @@ static bool applyModeRange(const mspPacket_t *request)
 {
     modeActivationCondition_t condition;
     boxId_e box;
-    int slot = -1;
+    uint8_t slot;
 
-    if (request->dataSize != 4) {
+    if (request->dataSize != 5) {
         return false;
     }
-    if (!rcModesBoxFromPermanentId(request->payload[0], &box)) {
+    slot = request->payload[0];
+    if (slot >= MAX_MODE_ACTIVATION_CONDITION_COUNT) {
         return false;
     }
-    if (request->payload[1] >= MAX_MODE_ACTIVATION_CONDITION_COUNT ||
-        request->payload[2] > MAX_MODE_RANGE_STEP ||
-        request->payload[3] > MAX_MODE_RANGE_STEP) {
+    if (!rcModesBoxFromPermanentId(request->payload[1], &box)) {
         return false;
     }
-
-    for (uint8_t i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
-        modeActivationCondition_t current;
-
-        if (rcModesGetCondition(i, &current) && current.modeId == box) {
-            slot = (int)i;
-            break;
-        }
-    }
-    if (slot < 0) {
-        for (uint8_t i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
-            modeActivationCondition_t current;
-
-            if (rcModesGetCondition(i, &current) &&
-                current.modeId == BOXID_NONE) {
-                slot = (int)i;
-                break;
-            }
-        }
-    }
-    if (slot < 0) {
+    if (request->payload[2] >= MSP_FC_RC_CHANNELS ||
+        request->payload[3] > MAX_MODE_RANGE_STEP ||
+        request->payload[4] > MAX_MODE_RANGE_STEP) {
         return false;
     }
 
     condition.modeId = box;
-    condition.auxChannelIndex = request->payload[1];
-    condition.range.startStep = request->payload[2];
-    condition.range.endStep = request->payload[3];
-    return rcModesSetCondition((uint8_t)slot, &condition);
+    condition.auxChannelIndex = request->payload[2];
+    condition.range.startStep = request->payload[3];
+    condition.range.endStep = request->payload[4];
+    return rcModesSetCondition(slot, &condition);
 }
 
 static void writePidBank(uint8_t *reply)
@@ -871,116 +1153,86 @@ static void writePidBank(uint8_t *reply)
 }
 
 /*
- * Mixer slot projection. The parameter table stores the travel as Q16
- * microseconds and the direction as a separate reverse flag; iNav's servo
- * params store min/max/middle endpoints plus a signed rate percentage.
+ * Persisted parameter names for the axes that ship in this build. iNav stores
+ * the whole pidBank_t in one PG; this tree persists the implemented axes as
+ * separate pid_<axis>_<term> parameters (param_defaults.c), so only these rows
+ * survive a reboot. The remaining pidIndex_e items are still applied to the
+ * live bank by MSP2_SET_PID.
  */
-typedef struct {
-    int32_t rateQ16;
-    int32_t reverse;
-    int32_t neutral;
-} mspFcMixSlot_t;
+static const struct {
+    pidIndex_e index;
+    const char *name[MSP2_PID_TERM_COUNT]; /* P, I, D, FF */
+} s_pidParamNames[] = {
+    {PID_ROLL, {"pid_roll_p", "pid_roll_i", "pid_roll_d", "pid_roll_ff"}},
+    {PID_PITCH, {"pid_pitch_p", "pid_pitch_i", "pid_pitch_d", "pid_pitch_ff"}},
+    {PID_YAW, {"pid_yaw_p", "pid_yaw_i", "pid_yaw_d", "pid_yaw_ff"}},
+};
 
-static void buildMixParamName(char *out, size_t outLen, uint8_t channel,
-                              const char *field)
+/*
+ * MSP2_SET_PID (0x2031): PID_ITEM_COUNT rows of { P, I, D, FF } as u8 in
+ * pidIndex_e order (iNav/6.0/src/main/fc/fc_msp.c:1815-1827,
+ * iNav/6.0/src/main/msp/msp_protocol_v2_inav.h:74). The wire value becomes
+ * Q16.16 through pidGainFromWire(), the O1 scale documented in
+ * docs/fc/components/o1-pid.md section 3.1; no second scale is invented.
+ *
+ * A wrong payload length is rejected before anything is written, matching the
+ * iNav handler's dataSize test. MSP_EEPROM_WRITE stays the only save command:
+ * the pid_<axis>_<term> parameters updated here are serialised by storageSave().
+ */
+static int handlePidWrite(const mspPacket_t *request, uint8_t *reply,
+                          int replySize)
 {
-    static const char prefix[] = "mix_";
-    size_t pos = 0;
+    pidBank_t bank;
+    size_t offset = 0;
 
-    if (outLen == 0) {
-        return;
+    (void)reply;
+    (void)replySize;
+    if ((int)request->dataSize != PID_ITEM_COUNT * MSP2_PID_TERM_COUNT) {
+        return -1;
     }
-    for (size_t i = 0; i + 1 < sizeof(prefix) && pos + 1 < outLen; i++) {
-        out[pos++] = prefix[i];
-    }
-    if (pos + 1 < outLen) {
-        out[pos++] = (char)('0' + (channel % 10));
-    }
-    if (pos + 1 < outLen) {
-        out[pos++] = '_';
-    }
-    for (size_t i = 0; field[i] != '\0' && pos + 1 < outLen; i++) {
-        out[pos++] = field[i];
-    }
-    out[pos] = '\0';
-}
 
-static bool readMixParam(uint8_t channel, const char *field, int32_t *out)
-{
-    char name[16];
-
-    buildMixParamName(name, sizeof(name), channel, field);
-    return paramGet(name, out);
-}
-
-static bool writeMixParam(uint8_t channel, const char *field, int32_t value)
-{
-    char name[16];
-
-    buildMixParamName(name, sizeof(name), channel, field);
-    return paramSet(name, value, NULL);
-}
-
-static bool readMixSlot(uint8_t channel, mspFcMixSlot_t *out)
-{
-    memset(out, 0, sizeof(*out));
-    if (!readMixParam(channel, "neutral", &out->neutral)) {
-        return false;
+    memset(&bank, 0, sizeof(bank));
+    for (int i = 0; i < PID_ITEM_COUNT; i++) {
+        bank.pid[i].P = pidGainFromWire(request->payload[offset++]);
+        bank.pid[i].I = pidGainFromWire(request->payload[offset++]);
+        bank.pid[i].D = pidGainFromWire(request->payload[offset++]);
+        bank.pid[i].FF = pidGainFromWire(request->payload[offset++]);
     }
-    if (!readMixParam(channel, "rate", &out->rateQ16)) {
-        out->rateQ16 = 0;
-    }
-    if (!readMixParam(channel, "reverse", &out->reverse)) {
-        out->reverse = 0;
-    }
-    return true;
-}
 
-static uint16_t clampPulseUs(int32_t value)
-{
-    if (value < 0) {
-        return 0;
+    for (size_t i = 0;
+         i < sizeof(s_pidParamNames) / sizeof(s_pidParamNames[0]); i++) {
+        const pidTerms_t *terms = &bank.pid[s_pidParamNames[i].index];
+        const q16_t values[MSP2_PID_TERM_COUNT] = {
+            terms->P, terms->I, terms->D, terms->FF
+        };
+
+        for (int term = 0; term < MSP2_PID_TERM_COUNT; term++) {
+            if (!paramSet(s_pidParamNames[i].name[term],
+                          (int32_t)values[term], NULL)) {
+                return -1;
+            }
+        }
     }
-    if (value > UINT16_MAX) {
-        return UINT16_MAX;
-    }
-    return (uint16_t)value;
+
+    return mspFcStorePidBank(&bank) ? 0 : -1;
 }
 
 /*
- * MSP_SERVO_CONFIGURATIONS, 14 bytes per servo
+ * MSP_SERVO_CONFIGURATIONS, 16 entries x 14 bytes
  * (iNav/6.0/src/main/fc/fc_msp.c:494-505): min, max, middle, rate, two unused
- * bytes, the legacy forwardFromChannel byte (255) and a zero u32.
- *
- * 9 * 14 = 126 bytes fits the one-byte MSPv1 length field (< 255), so no v1
- * jumbo header and no v2 framing is needed for this command.
+ * bytes, the legacy forwardFromChannel byte (255) and a zero u32.  The source
+ * is servoParams[], the same array the mixer scales through, so a read-back
+ * always matches what the mixer uses.
  */
 static void writeServoConfigurations(uint8_t *reply)
 {
-    for (uint8_t channel = 0; channel < MSP_FC_SERVO_CONFIG_COUNT; channel++) {
+    for (uint8_t channel = 0; channel < MSP_FC_SERVO_COUNT; channel++) {
         uint8_t *entry = &reply[channel * MSP_FC_SERVO_CONFIG_SIZE];
-        mspFcMixSlot_t slot;
-        int32_t travel;
-        int8_t rate;
 
-        if (!readMixSlot(channel, &slot)) {
-            memset(entry, 0, MSP_FC_SERVO_CONFIG_SIZE);
-            continue;
-        }
-        travel = slot.rateQ16 / 65536;
-        if (travel < 0) {
-            travel = -travel;
-        }
-        if (travel > MSP_FC_SERVO_TRAVEL_MAX_US) {
-            travel = MSP_FC_SERVO_TRAVEL_MAX_US;
-        }
-        rate = (int8_t)(slot.reverse ? -MSP_FC_SERVO_RATE_FULL
-                                     : MSP_FC_SERVO_RATE_FULL);
-
-        putU16(&entry[0], clampPulseUs(slot.neutral - travel));
-        putU16(&entry[2], clampPulseUs(slot.neutral + travel));
-        putU16(&entry[4], clampPulseUs(slot.neutral));
-        entry[6] = (uint8_t)rate;
+        putU16(&entry[0], (uint16_t)servoParams[channel].min);
+        putU16(&entry[2], (uint16_t)servoParams[channel].max);
+        putU16(&entry[4], (uint16_t)servoParams[channel].middle);
+        entry[6] = (uint8_t)servoParams[channel].rate;
         entry[7] = 0;
         entry[8] = 0;
         entry[9] = MSP_FC_SERVO_FORWARD_UNUSED;
@@ -1037,34 +1289,33 @@ static int handleMixerSet(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP_SET_SERVO_CONFIGURATION is 1 + 14 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:2101-2117). The trailing bytes are legacy
- * and ignored there as well. The write path maps the endpoints back onto the
- * mixer slot: middle becomes neutral, max - middle the travel and the sign of
- * the rate the reverse flag.
+ * (iNav/6.0/src/main/fc/fc_msp.c:2101-2117): a slot index followed by the same
+ * 14-byte entry the read emits.  The trailing bytes are legacy and ignored
+ * there as well.  min/max/middle/rate are stored verbatim in servoParams[].
  */
 static int handleServoConfigurationSet(const mspPacket_t *request, uint8_t *reply,
                                        int replySize)
 {
     const uint8_t *payload = request->payload;
     uint8_t channel;
-    uint16_t min;
-    uint16_t max;
-    uint16_t middle;
+    int16_t min;
+    int16_t max;
+    int16_t middle;
     int8_t rate;
     int32_t travel;
 
     (void)reply;
     (void)replySize;
-    if (request->dataSize != 1 + 14) {
+    if (request->dataSize != 1 + MSP_FC_SERVO_CONFIG_SIZE) {
         return -1;
     }
     channel = payload[0];
-    if (channel >= MSP_FC_SERVO_CONFIG_COUNT) {
+    if (channel >= MSP_FC_SERVO_COUNT) {
         return -1;
     }
-    min = readU16(&payload[1]);
-    max = readU16(&payload[3]);
-    middle = readU16(&payload[5]);
+    min = (int16_t)readU16(&payload[1]);
+    max = (int16_t)readU16(&payload[3]);
+    middle = (int16_t)readU16(&payload[5]);
     rate = (int8_t)payload[7];
     if (middle < min || middle > max) {
         return -1;
@@ -1073,11 +1324,10 @@ static int handleServoConfigurationSet(const mspPacket_t *request, uint8_t *repl
     if (travel <= 0 || travel > MSP_FC_SERVO_TRAVEL_MAX_US) {
         return -1;
     }
-    if (!writeMixParam(channel, "neutral", middle) ||
-        !writeMixParam(channel, "rate", travel << 16) ||
-        !writeMixParam(channel, "reverse", rate < 0 ? 1 : 0)) {
-        return -1;
-    }
+    servoParams[channel].min = min;
+    servoParams[channel].max = max;
+    servoParams[channel].middle = middle;
+    servoParams[channel].rate = rate;
     return 0;
 }
 
@@ -1214,6 +1464,11 @@ static int handleSettingRead(const mspPacket_t *request, uint8_t *reply,
  * name, pgId(u16), type, section, mode, min(u32), max(u32), index(u16),
  * profile/count(u8,u8), then the raw value. MASTER_VALUE settings always send
  * two zero profile bytes, so the size is fixed per value type.
+ *
+ * A MODE_LOOKUP setting additionally sends every value name, each
+ * NUL-terminated, between the profile bytes and the value
+ * (fc_msp.c:3479-3484).  Its min is 0 and its max is valueCount-1 because iNav
+ * derives both from the lookup table (settings.c:262-275).
  */
 static int handleSettingInfo(const mspPacket_t *request, uint8_t *reply,
                              int replySize)
@@ -1221,11 +1476,15 @@ static int handleSettingInfo(const mspPacket_t *request, uint8_t *reply,
     int index;
     const paramDef_t *def;
     const pgRegistryEntry_t *group;
+    const paramEnum_t *enums;
     size_t nameLength;
     size_t offset;
     int32_t value = 0;
     int valueSize;
     int length;
+    uint32_t minValue;
+    uint32_t maxValue;
+    uint8_t mode;
 
     if (!settingRequest(request, &index, NULL)) {
         return -1;
@@ -1238,9 +1497,27 @@ static int handleSettingInfo(const mspPacket_t *request, uint8_t *reply,
     if (group == NULL) {
         return -1;
     }
+    enums = def->enumTable;
+    if (enums != NULL && enums->count == 0) {
+        enums = NULL;
+    }
     nameLength = strlen(def->name) + 1;
     valueSize = paramWireSize(def->type);
     length = (int)nameLength + 2 + 1 + 1 + 1 + 4 + 4 + 2 + 2 + valueSize;
+    if (enums != NULL) {
+        for (uint16_t i = 0; i < enums->count; ++i) {
+            const char *valueName = paramEnumValueName(enums, (int32_t)i);
+
+            length += (valueName != NULL) ? (int)strlen(valueName) + 1 : 1;
+        }
+        minValue = 0;
+        maxValue = (uint32_t)(enums->count - 1);
+        mode = MSP_SETTING_MODE_LOOKUP;
+    } else {
+        minValue = (uint32_t)def->min;
+        maxValue = (uint32_t)def->max;
+        mode = MSP_SETTING_MODE_DIRECT;
+    }
     if (length > replySize) {
         return -1;
     }
@@ -1251,15 +1528,26 @@ static int handleSettingInfo(const mspPacket_t *request, uint8_t *reply,
     offset += 2;
     reply[offset++] = paramSettingType(def->type);
     reply[offset++] = MSP_SETTING_SECTION_MASTER;
-    reply[offset++] = MSP_SETTING_MODE_DIRECT;
-    putU32(&reply[offset], (uint32_t)def->min);
+    reply[offset++] = mode;
+    putU32(&reply[offset], minValue);
     offset += 4;
-    putU32(&reply[offset], (uint32_t)def->max);
+    putU32(&reply[offset], maxValue);
     offset += 4;
     putU16(&reply[offset], (uint16_t)index);
     offset += 2;
     reply[offset++] = 0;
     reply[offset++] = 0;
+    if (enums != NULL) {
+        for (uint16_t i = 0; i < enums->count; ++i) {
+            const char *valueName = paramEnumValueName(enums, (int32_t)i);
+
+            if (valueName == NULL) {
+                valueName = "";
+            }
+            memcpy(&reply[offset], valueName, strlen(valueName) + 1);
+            offset += strlen(valueName) + 1;
+        }
+    }
     (void)paramGet(def->name, &value);
     writeWireValue(&reply[offset], value, valueSize);
     offset += (size_t)valueSize;
@@ -1291,6 +1579,9 @@ static int handleSettingWrite(const mspPacket_t *request, uint8_t *reply,
     if (def == NULL) {
         return -1;
     }
+    if (strncmp(def->name, "serial_port_", 12) == 0) {
+        return -1;
+    }
     valueSize = paramWireSize(def->type);
     if ((int)request->dataSize != (int)header + valueSize) {
         return -1;
@@ -1307,6 +1598,16 @@ static int handleSettingWrite(const mspPacket_t *request, uint8_t *reply,
         break;
     }
     if (value < def->min || value > def->max) {
+        return -1;
+    }
+    /*
+     * iNav checks a lookup write against settingGetMax(), which is
+     * valueCount-1 (fc_msp.c:3354-3372, settings.c:270-275), not against the
+     * stored byte range.  The stored range stays 0..255 so an unknown persisted
+     * value can still be diagnosed by portConfigResolve().
+     */
+    if (def->enumTable != NULL &&
+        (value < 0 || value >= (int32_t)def->enumTable->count)) {
         return -1;
     }
     if (!paramSet(def->name, value, &applied)) {
@@ -1369,6 +1670,99 @@ static int handlePgList(const mspPacket_t *request, uint8_t *reply, int replySiz
         offset += 6;
     }
     return total;
+}
+
+/*
+ * MSP2_COMMON_SERIAL_CONFIG (0x1009) / MSP2_COMMON_SET_SERIAL_CONFIG (0x100A).
+ *
+ * iNav/6.0/src/main/fc/fc_msp.c:1055-1066 writes one 9-byte record per port:
+ * identifier u8, functionMask u32, then msp/gps/telemetry/peripheral baud
+ * indices.  The write side is fc_msp.c:2857-2884.  This firmware now owns the
+ * same serialConfig_t table (main/config/port_config.h), so all four slots
+ * round-trip instead of being flattened onto one legacy parameter.
+ */
+#define MSP_FC_SERIAL_PORT_ENTRY_SIZE 9
+#define MSP_FC_SERIAL_CONFIG_SIZE \
+    (PORT_CONFIG_PORT_COUNT * MSP_FC_SERIAL_PORT_ENTRY_SIZE)
+
+static int handleSerialConfigRead(const mspPacket_t *request, uint8_t *reply,
+                                  int replySize)
+{
+    serialConfig_t current;
+
+    (void)request;
+    if (replySize < MSP_FC_SERIAL_CONFIG_SIZE ||
+        !portConfigGetSerialConfig(&current)) {
+        return -1;
+    }
+    for (uint8_t i = 0; i < PORT_CONFIG_PORT_COUNT; ++i) {
+        uint8_t *entry = &reply[i * MSP_FC_SERIAL_PORT_ENTRY_SIZE];
+        const serialPortConfig_t *row = &current.portConfigs[i];
+
+        entry[0] = i;
+        putU32(&entry[1], row->functionMask);
+        memcpy(&entry[5], row->baudIndex, SERIAL_BAUD_SLOT_COUNT);
+    }
+    return MSP_FC_SERIAL_CONFIG_SIZE;
+}
+
+static int handleSerialConfigWrite(const mspPacket_t *request, uint8_t *reply,
+                                   int replySize)
+{
+    serialConfig_t candidate;
+    char err[96];
+    size_t entries;
+
+    (void)reply;
+    (void)replySize;
+
+    if ((request->dataSize % MSP_FC_SERIAL_PORT_ENTRY_SIZE) != 0) {
+        return -1;
+    }
+    entries = request->dataSize / MSP_FC_SERIAL_PORT_ENTRY_SIZE;
+    if (!portConfigGetSerialConfig(&candidate)) {
+        return -1;
+    }
+
+    for (size_t e = 0; e < entries; ++e) {
+        const uint8_t *entry =
+            &request->payload[e * MSP_FC_SERIAL_PORT_ENTRY_SIZE];
+        uint8_t identifier = entry[0];
+
+        if (identifier >= PORT_CONFIG_PORT_COUNT) {
+            return -1;
+        }
+        for (uint8_t b = 0; b < SERIAL_BAUD_SLOT_COUNT; ++b) {
+            if (entry[5 + b] >= serialBaudCount()) {
+                return -1;
+            }
+        }
+        candidate.portConfigs[identifier].functionMask = readU32(&entry[1]);
+        memcpy(candidate.portConfigs[identifier].baudIndex, &entry[5],
+               SERIAL_BAUD_SLOT_COUNT);
+    }
+
+    if (!portConfigApplySerialConfig(&candidate, err, sizeof(err))) {
+        return -1;
+    }
+    return 0;
+}
+
+static int handleSelectSetting(const mspPacket_t *request, uint8_t *reply,
+                               int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize > 1) {
+        return -1;
+    }
+    /* Single-profile firmware: accept every iNav control-profile index and map
+     * it to the one live profile, so a Configurator that remembers profile 2
+     * does not get an error and stall its connect sequence. */
+    if (request->dataSize == 1 && request->payload[0] > 2) {
+        return -1;
+    }
+    return 0;
 }
 
 /*
@@ -1509,17 +1903,89 @@ static void writeRxConfig(uint8_t *reply)
     putU32(&reply[17], 0);
     reply[21] = 0;
     reply[22] = 0;
-    reply[23] = MSP_FC_RX_TYPE_SERIAL;
+    reply[23] = (uint8_t)paramValue("receiver_type", PORT_CFG_DEFAULT_RX_TYPE);
 }
 
 /*
- * MSP2_INAV_MISC (0x2003), 41 bytes (iNav/6.0/src/main/fc/fc_msp.c:808-850).
+ * The battery fields shared by MSP2_INAV_MISC and MSP2_INAV_BATTERY_CONFIG:
+ * voltage scale/source, cell count, the four cell thresholds and the capacity
+ * profile (iNav/6.0/src/main/fc/fc_msp.c:834-856,869-893).  The MISC frame
+ * places them at offsets 16 and 28, the battery frame at 0 and 16.
+ *
+ * The parameters exist so the Configurator page round-trips; the measurement
+ * path still reports zero volts and zero amps because the board has no meter.
+ */
+static void putBatteryVoltage(uint8_t *reply, size_t offset)
+{
+    putU16(&reply[offset], (uint16_t)paramValue("vbat_scale", 0));
+    reply[offset + 2] = (uint8_t)paramValue("bat_voltage_src",
+                                            MSP_FC_BAT_VOLTAGE_RAW);
+    reply[offset + 3] = (uint8_t)paramValue("bat_cells", 0);
+    putU16(&reply[offset + 4],
+           (uint16_t)paramValue("vbat_cell_detect_voltage", 425));
+    putU16(&reply[offset + 6],
+           (uint16_t)paramValue("vbat_min_cell_voltage", 330));
+    putU16(&reply[offset + 8],
+           (uint16_t)paramValue("vbat_max_cell_voltage", 420));
+    putU16(&reply[offset + 10],
+           (uint16_t)paramValue("vbat_warning_cell_voltage", 350));
+}
+
+static void putBatteryCapacity(uint8_t *reply, size_t offset)
+{
+    putU32(&reply[offset], (uint32_t)paramValue("battery_capacity", 0));
+    putU32(&reply[offset + 4],
+           (uint32_t)paramValue("battery_capacity_warning", 0));
+    putU32(&reply[offset + 8],
+           (uint32_t)paramValue("battery_capacity_critical", 0));
+    reply[offset + 12] = (uint8_t)paramValue("battery_capacity_unit",
+                                             MSP_FC_BAT_CAPACITY_MAH);
+}
+
+static bool setBatteryVoltage(const uint8_t *payload, size_t offset)
+{
+    return setParameterValue("vbat_scale", readU16(&payload[offset])) &&
+           setParameterValue("bat_voltage_src", payload[offset + 2]) &&
+           setParameterValue("bat_cells", payload[offset + 3]) &&
+           setParameterValue("vbat_cell_detect_voltage",
+                             readU16(&payload[offset + 4])) &&
+           setParameterValue("vbat_min_cell_voltage",
+                             readU16(&payload[offset + 6])) &&
+           setParameterValue("vbat_max_cell_voltage",
+                             readU16(&payload[offset + 8])) &&
+           setParameterValue("vbat_warning_cell_voltage",
+                             readU16(&payload[offset + 10]));
+}
+
+static bool setBatteryCapacity(const uint8_t *payload, size_t offset)
+{
+    return setParameterValue("battery_capacity",
+                             (int32_t)readU32(&payload[offset])) &&
+           setParameterValue("battery_capacity_warning",
+                             (int32_t)readU32(&payload[offset + 4])) &&
+           setParameterValue("battery_capacity_critical",
+                             (int32_t)readU32(&payload[offset + 8])) &&
+           setParameterValue("battery_capacity_unit", payload[offset + 12]);
+}
+
+static bool batteryFieldsValid(uint8_t voltageSource, uint8_t unit)
+{
+    if (voltageSource != MSP_FC_BAT_VOLTAGE_RAW &&
+        voltageSource != MSP_FC_BAT_VOLTAGE_SAG_COMP) {
+        return false;
+    }
+    return unit == MSP_FC_BAT_CAPACITY_MAH ||
+           unit == MSP_FC_BAT_CAPACITY_MWH;
+}
+
+/*
+ * MSP2_INAV_MISC (0x2003), 41 bytes (iNav/6.0/src/main/fc/fc_msp.c:808-856).
  * midrc is the fixed RC centre. maxthrottle/mincommand project the PWM output
  * range parameters (the throttle endpoints of this fixed-wing mixer).
  * failsafe_throttle is the compiled failsafe pulse. rssi_channel is zero
  * because RSSI comes from the CRSF link quality, not an auxiliary channel.
- * Every battery/compass field has no source (no battery meter, no compass
- * declination parameter) and reports zero.
+ * The battery range at offsets 16..40 comes from the battery parameters and
+ * the magnetometer declination has no source.
  */
 static void writeInavMisc(uint8_t *reply)
 {
@@ -1539,17 +2005,8 @@ static void writeInavMisc(uint8_t *reply)
     reply[12] = 0;
     reply[13] = 0;
     putU16(&reply[14], 0);
-    putU16(&reply[16], 0);
-    reply[18] = 0;
-    reply[19] = 0;
-    putU16(&reply[20], 0);
-    putU16(&reply[22], 0);
-    putU16(&reply[24], 0);
-    putU16(&reply[26], 0);
-    putU32(&reply[28], 0);
-    putU32(&reply[32], 0);
-    putU32(&reply[36], 0);
-    reply[40] = 0;
+    putBatteryVoltage(reply, 16);
+    putBatteryCapacity(reply, 28);
 }
 
 /*
@@ -1588,13 +2045,16 @@ static void writeInavMisc2(uint8_t *reply)
 /*
  * MSP2_INAV_BATTERY_CONFIG (0x2005), 29 bytes
  * (iNav/6.0/src/main/fc/fc_msp.c:869-893).
- * No battery monitor exists, so the meter scale, voltage source, cell count,
- * cell thresholds, current scale/offset and capacity profile all have no
- * source and report zero (the neutral values for a disabled meter).
+ * Reads the one battery profile and the two meter calibration parameters.
+ * There is no voltage or current sensor, so these values are configuration
+ * only and never feed a measurement.
  */
 static void writeInavBatteryConfig(uint8_t *reply)
 {
-    memset(reply, 0, MSP_FC_INAV_BATTERY_CONFIG_SIZE);
+    putBatteryVoltage(reply, 0);
+    putU16(&reply[12], (uint16_t)paramValue("current_meter_offset", 0));
+    putU16(&reply[14], (uint16_t)paramValue("current_meter_scale", 0));
+    putBatteryCapacity(reply, 16);
 }
 
 /*
@@ -1644,13 +2104,60 @@ static void writeSensorAlignment(uint8_t *reply)
  */
 static void writeAdvancedConfig(uint8_t *reply)
 {
-    reply[0] = 1;
-    reply[1] = 1;
-    reply[2] = 1;
-    reply[3] = 0;
-    putU16(&reply[4], 0);
-    putU16(&reply[6], (uint16_t)MSP_FC_SERVO_PWM_RATE);
-    reply[8] = 0;
+    const mspLegacyConfig_t *c = mspLegacyConfigConst();
+
+    memcpy(reply, c->advancedConfig, 9);
+}
+
+static int handleAdvancedConfigSet(const mspPacket_t *request, uint8_t *reply,
+                                   int replySize)
+{
+    mspLegacyConfig_t *c = mspLegacyConfig();
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_ADVANCED_CONFIG_SIZE) {
+        return -1;
+    }
+    memcpy(c->advancedConfig, request->payload,
+           MSP_FC_ADVANCED_CONFIG_SIZE);
+    return 0;
+}
+
+static void writeAccTrim(uint8_t *reply)
+{
+    const mspLegacyConfig_t *c = mspLegacyConfigConst();
+
+    putU16(&reply[0], (uint16_t)c->accTrimPitch);
+    putU16(&reply[2], (uint16_t)c->accTrimRoll);
+}
+
+static int handleAccTrimSet(const mspPacket_t *request, uint8_t *reply,
+                            int replySize)
+{
+    mspLegacyConfig_t *c = mspLegacyConfig();
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 4) {
+        return -1;
+    }
+    c->accTrimPitch = (int16_t)readU16(&request->payload[0]);
+    c->accTrimRoll = (int16_t)readU16(&request->payload[2]);
+    return 0;
+}
+
+/*
+ * MSP_SET_VTX_CONFIG (89): iNav only applies the fields when a VTX device is
+ * present.  This board has none (MSP_VTX_CONFIG reports DEV_UNKNOWN), so a
+ * syntactically valid request is an ACK and nothing is stored.
+ */
+static int handleVtxConfigSet(const mspPacket_t *request, uint8_t *reply,
+                              int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    return request->dataSize >= 2 ? 0 : -1;
 }
 
 /*
@@ -1668,37 +2175,33 @@ static void writeVtxConfig(uint8_t *reply)
 
 /*
  * MSP_CURRENT_METER_CONFIG (40), 7 bytes
- * (iNav/7.1/src/main/fc/fc_msp.c:998-1003): scale(u16), offset(u16),
- * type(1), capacity(u16). This board has no current sensor, so every field
- * is zero.
+ * (iNav/6.0/src/main/fc/fc_msp.c:998-1003): scale(i16), offset(i16),
+ * type(u8), capacity(i16).  The fields come from the meter parameters; the
+ * capacity is the 32-bit battery parameter narrowed to the 16-bit legacy slot
+ * by putI16's clamp.
  */
 static void writeCurrentMeterConfig(uint8_t *reply)
 {
-    memset(reply, 0, MSP_FC_CURRENT_METER_CONFIG_SIZE);
+    putI16(&reply[0], paramValue("current_meter_scale", 0));
+    putI16(&reply[2], paramValue("current_meter_offset", 0));
+    reply[4] = (uint8_t)paramValue("current_meter_type", 0);
+    putI16(&reply[5], paramValue("battery_capacity", 0));
 }
 
 /*
  * MSP_SENSOR_CONFIG (96), 6 bytes (iNav/6.0/src/main/fc/fc_msp.c:1283-1308):
- * acc, baro, mag, pitot, rangefinder and optical-flow hardware ids.
- * TARGET_FC_GY87 probes the GY-87 IMU/baro/mag at runtime, so autodetect is
- * the id that describes it; every other target has no such device and reports
- * NONE. The MSP pitot is the only airspeed source. No rangefinder or
- * optical-flow driver exists, so both report NONE.
+ * acc, baro, mag, pitot, rangefinder and optical-flow hardware ids. Every
+ * field is the C1 parameter of the same class, so the Configurator's Sensors
+ * page round-trips the persisted selection instead of a compile-time guess.
  */
 static void writeSensorConfig(uint8_t *reply)
 {
-#if defined(TARGET_FC_GY87)
-    reply[0] = MSP_FC_ACC_AUTODETECT;
-    reply[1] = MSP_FC_BARO_AUTODETECT;
-    reply[2] = MSP_FC_MAG_AUTODETECT;
-#else
-    reply[0] = MSP_FC_SENSOR_NONE;
-    reply[1] = MSP_FC_SENSOR_NONE;
-    reply[2] = MSP_FC_SENSOR_NONE;
-#endif
-    reply[3] = MSP_FC_PITOT_MSP;
-    reply[4] = MSP_FC_SENSOR_NONE;
-    reply[5] = MSP_FC_SENSOR_NONE;
+    reply[0] = (uint8_t)paramValue("acc_hardware", SENSOR_HARDWARE_AUTODETECT);
+    reply[1] = (uint8_t)paramValue("baro_hardware", SENSOR_HARDWARE_AUTODETECT);
+    reply[2] = (uint8_t)paramValue("mag_hardware", SENSOR_HARDWARE_AUTODETECT);
+    reply[3] = (uint8_t)paramValue("pitot_hardware", SENSOR_PITOT_MSP);
+    reply[4] = (uint8_t)paramValue("rangefinder_hardware", SENSOR_HARDWARE_NONE);
+    reply[5] = (uint8_t)paramValue("opflow_hardware", SENSOR_HARDWARE_NONE);
 }
 
 /*
@@ -1720,13 +2223,15 @@ static void writeRateProfile(uint8_t *reply)
  */
 static void writeOutputMapping(uint8_t *reply)
 {
-#if MSP_FC_OUTPUT_MAPPING_COUNT > 0
     for (uint8_t i = 0; i < MSP_FC_OUTPUT_MAPPING_COUNT; i++) {
         reply[i] = MSP_FC_TIM_USE_SERVO;
     }
-#else
-    (void)reply;
-#endif
+}
+
+static int sizeOutputMapping(const mspPacket_t *request)
+{
+    (void)request;
+    return (int)MSP_FC_OUTPUT_MAPPING_COUNT;
 }
 
 /*
@@ -1750,6 +2255,109 @@ static int handleSafeHome(const mspPacket_t *request, uint8_t *reply,
     memset(reply, 0, MSP_FC_SAFEHOME_SIZE);
     reply[0] = index;
     return MSP_FC_SAFEHOME_SIZE;
+}
+
+/*
+ * MSP2_INAV_TIMER_OUTPUT_MODE (0x200E)
+ * (iNav/6.0/src/main/fc/fc_msp.c:3935-3953). This is the standard result of
+ * iterating zero hardware timers: iNav writes one {timer index u8, output mode
+ * u8} pair per timer and stops, so an empty request is an empty ACK and every
+ * timer index is out of range. PWM outputs here are driven through the platform
+ * HAL and expose no timer model, so the count is zero. Requests longer than one
+ * byte are rejected as iNav does.
+ */
+static int handleTimerOutputMode(const mspPacket_t *request, uint8_t *reply,
+                                 int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    return request->dataSize == 0 ? 0 : -1;
+}
+
+/*
+ * MSP2_INAV_OUTPUT_MAPPING_EXT2 (0x210D)
+ * An iNav 8.x addition that repeats the output mapping with pin labels; the
+ * id is absent from the iNav 6.0 reference tree. This is the standard result of
+ * iterating zero non-PWM timer entries: MSP2_INAV_OUTPUT_MAPPING (0x200A)
+ * already lists all nine local outputs, so there are no extra labels to report
+ * and an empty request is an empty ACK.
+ */
+static int handleOutputMappingExt2(const mspPacket_t *request, uint8_t *reply,
+                                   int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    return request->dataSize == 0 ? 0 : -1;
+}
+
+/*
+ * MSP2_INAV_LOGIC_CONDITIONS_SINGLE (0x203B)
+ * (iNav master fc_msp.c mspFcLogicConditionCommand). iNav reads a one-byte
+ * index and replies with the 14-byte record of that logic condition from the
+ * PG. This firmware has no execution engine, but the records are real
+ * persisted configuration; an out-of-range index is an error.
+ */
+static int handleLogicConditionSingle(const mspPacket_t *request,
+                                      uint8_t *reply, int replySize)
+{
+    logicCondition_t condition;
+
+    if (request->dataSize != 1 ||
+        replySize < (int)LOGIC_CONDITION_WIRE_SIZE) {
+        return -1;
+    }
+    if (!logicConditionsGet(request->payload[0], &condition)) {
+        return -1;
+    }
+    if (logicConditionSerialize(&condition, reply, (size_t)replySize) !=
+        LOGIC_CONDITION_WIRE_SIZE) {
+        return -1;
+    }
+    return (int)LOGIC_CONDITION_WIRE_SIZE;
+}
+
+/*
+ * MSP2_INAV_SET_LOGIC_CONDITIONS (0x2023)
+ * (iNav master fc_msp.c case MSP2_INAV_SET_LOGIC_CONDITIONS). The request is
+ * `index u8` followed by the same 14-byte record; length and index are
+ * validated before the PG is touched, and persistence waits for
+ * MSP_EEPROM_WRITE as in iNav.
+ */
+static int handleLogicConditionSet(const mspPacket_t *request, uint8_t *reply,
+                                   int replySize)
+{
+    logicCondition_t condition;
+    uint8_t index;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_LOGIC_CONDITION_SET_SIZE) {
+        return -1;
+    }
+    index = request->payload[0];
+    if (index >= MAX_LOGIC_CONDITIONS) {
+        return -1;
+    }
+    memset(&condition, 0, sizeof(condition));
+    if (!logicConditionDeserialize(&condition, &request->payload[1],
+                                   LOGIC_CONDITION_WIRE_SIZE)) {
+        return -1;
+    }
+    return logicConditionsSet(index, &condition) ? 0 : -1;
+}
+
+/*
+ * MSP2_INAV_LOGIC_CONDITIONS_STATUS (0x2026)
+ * (iNav master fc_msp.c case MSP2_INAV_LOGIC_CONDITIONS_STATUS). iNav writes
+ * logicConditionGetValue(i) for all 64 records. There is no programming engine
+ * here, so every value is the neutral zero; the length stays the standard
+ * 64 * u32 = 256 bytes.
+ */
+static void writeLogicConditionsStatus(uint8_t *reply)
+{
+    for (uint8_t i = 0; i < logicConditionsCount(); i++) {
+        putU32(&reply[i * 4u], (uint32_t)logicConditionGetValue(i));
+    }
 }
 
 /*
@@ -1895,7 +2503,165 @@ static int handleRxConfigSet(const mspPacket_t *request, uint8_t *reply,
     if (rxMin < MSP_FC_RX_PULSE_MIN_US || rxMax > MSP_FC_RX_PULSE_MAX_US) {
         return -1;
     }
-    return paramSet("serialrx_provider", provider, NULL) ? 0 : -1;
+    if (!paramSet("serialrx_provider", provider, NULL) ||
+        !paramSet("receiver_type", (int32_t)payload[23], NULL)) {
+        return -1;
+    }
+    return 0;
+}
+
+/*
+ * MSP_RSSI_CONFIG (50), one byte
+ * (iNav/6.0/src/main/fc/fc_msp.c:1047-1049): rxConfig()->rssi_channel.
+ * 0 disables channel RSSI; the upper bound is
+ * MAX_SUPPORTED_RC_CHANNEL_COUNT (rx/rx.h:88), i.e. 18 here.
+ */
+static void writeRssiConfig(uint8_t *reply)
+{
+    reply[0] = (uint8_t)paramValue("rssi_channel", 0);
+}
+
+static int handleRssiConfigSet(const mspPacket_t *request, uint8_t *reply,
+                               int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 1 ||
+        request->payload[0] > MSP_FC_MAX_RC_CHANNEL_COUNT) {
+        return -1;
+    }
+    return setParameterValue("rssi_channel", request->payload[0]) ? 0 : -1;
+}
+
+/*
+ * MSP_RX_MAP (64), MAX_MAPPABLE_RX_INPUTS bytes
+ * (iNav/6.0/src/main/fc/fc_msp.c:1052-1053, rx/rx.h:97).  Byte N is the input
+ * mapped to output channel N, 0..NON_AUX_CHANNEL_COUNT-1 (AETR); the
+ * {0,1,2,3} default is the identity map.  The whole frame is range-checked
+ * before the first write, so a rejected request changes nothing.
+ */
+static const char *const s_rxMapParams[MSP_FC_RX_MAP_SIZE] = {
+    "rx_map_0",
+    "rx_map_1",
+    "rx_map_2",
+    "rx_map_3",
+};
+
+static void writeRxMap(uint8_t *reply)
+{
+    for (size_t i = 0; i < MSP_FC_RX_MAP_SIZE; ++i) {
+        reply[i] = (uint8_t)paramValue(s_rxMapParams[i], (int32_t)i);
+    }
+}
+
+static int handleRxMapSet(const mspPacket_t *request, uint8_t *reply,
+                          int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_RX_MAP_SIZE) {
+        return -1;
+    }
+    for (size_t i = 0; i < MSP_FC_RX_MAP_SIZE; ++i) {
+        if (request->payload[i] >= MSP_FC_NON_AUX_CHANNEL_COUNT) {
+            return -1;
+        }
+    }
+    for (size_t i = 0; i < MSP_FC_RX_MAP_SIZE; ++i) {
+        if (!setParameterValue(s_rxMapParams[i], request->payload[i])) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * MSP_FAILSAFE_CONFIG (75), 20 bytes
+ * (iNav/6.0/src/main/fc/fc_msp.c:1031-1045).  The kill-switch byte at offset 4
+ * has no meaning in iNav (it reads and discards it) and reads as 0 here.
+ * Every other field maps onto the existing failsafe_* parameters; only
+ * failsafe_throttle is new (r60), because iNav keeps it in the battery
+ * profile rather than the failsafe group.
+ *
+ * The reply is byte-compatible: fw angles and yaw rate are signed 16-bit
+ * values on the wire, the rest are unsigned.
+ */
+static void writeFailsafeConfig(uint8_t *reply)
+{
+    reply[0] = (uint8_t)paramValue("failsafe_delay", 1);
+    reply[1] = (uint8_t)paramValue("failsafe_off_delay", 200);
+    putU16(&reply[2], (uint16_t)paramValue("failsafe_throttle", 1000));
+    reply[4] = 0;
+    putU16(&reply[5],
+           (uint16_t)paramValue("failsafe_throttle_low_delay", 0));
+    reply[7] = (uint8_t)paramValue("failsafe_procedure", 0);
+    reply[8] = (uint8_t)paramValue("failsafe_recovery_delay", 1);
+    putI16(&reply[9], paramValue("failsafe_fw_roll_angle", -200));
+    putI16(&reply[11], paramValue("failsafe_fw_pitch_angle", 100));
+    putI16(&reply[13], paramValue("failsafe_fw_yaw_rate", -45));
+    putU16(&reply[15], (uint16_t)paramValue("failsafe_stick_threshold", 50));
+    putU16(&reply[17], (uint16_t)paramValue("failsafe_min_distance", 0));
+    reply[19] = (uint8_t)paramValue("failsafe_min_distance_procedure", 1);
+}
+
+static bool valueInRange(int32_t value, int32_t min, int32_t max)
+{
+    return value >= min && value <= max;
+}
+
+/*
+ * iNav's set handler validates the length only; this one also checks every
+ * enum and range against the C1/failsafe_config bounds before the first
+ * parameter write, so a rejected frame leaves all twelve failsafe parameters
+ * unchanged.
+ */
+static bool failsafeConfigValid(const uint8_t *payload)
+{
+    return valueInRange(payload[0], 0, 200) &&
+           valueInRange(payload[1], 0, 200) &&
+           valueInRange(readU16(&payload[2]), MSP_FC_PULSE_RANGE_MIN_US,
+                        MSP_FC_PULSE_RANGE_MAX_US) &&
+           valueInRange(readU16(&payload[5]), 0, 300) &&
+           valueInRange(payload[7], 0, MSP_FC_FAILSAFE_PROCEDURE_MAX) &&
+           valueInRange(payload[8], 0, 200) &&
+           valueInRange(readI16(&payload[9]), -800, 800) &&
+           valueInRange(readI16(&payload[11]), -800, 800) &&
+           valueInRange(readI16(&payload[13]), -1000, 1000) &&
+           valueInRange(readU16(&payload[15]), 0, 500) &&
+           valueInRange(readU16(&payload[17]), 0, 65000) &&
+           valueInRange(payload[19], 0, MSP_FC_FAILSAFE_PROCEDURE_MAX);
+}
+
+static int handleFailsafeConfigSet(const mspPacket_t *request, uint8_t *reply,
+                                   int replySize)
+{
+    const uint8_t *payload = request->payload;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_FAILSAFE_CONFIG_SIZE ||
+        !failsafeConfigValid(payload)) {
+        return -1;
+    }
+    if (!setParameterValue("failsafe_delay", payload[0]) ||
+        !setParameterValue("failsafe_off_delay", payload[1]) ||
+        !setParameterValue("failsafe_throttle", readU16(&payload[2])) ||
+        !setParameterValue("failsafe_throttle_low_delay",
+                           readU16(&payload[5])) ||
+        !setParameterValue("failsafe_procedure", payload[7]) ||
+        !setParameterValue("failsafe_recovery_delay", payload[8]) ||
+        !setParameterValue("failsafe_fw_roll_angle", readI16(&payload[9])) ||
+        !setParameterValue("failsafe_fw_pitch_angle", readI16(&payload[11])) ||
+        !setParameterValue("failsafe_fw_yaw_rate", readI16(&payload[13])) ||
+        !setParameterValue("failsafe_stick_threshold",
+                           readU16(&payload[15])) ||
+        !setParameterValue("failsafe_min_distance",
+                           readU16(&payload[17])) ||
+        !setParameterValue("failsafe_min_distance_procedure",
+                           payload[19])) {
+        return -1;
+    }
+    return 0;
 }
 
 /*
@@ -1906,8 +2672,10 @@ static int handleRxConfigSet(const mspPacket_t *request, uint8_t *reply,
  * than clamped when they would break the range the PWM HAL accepts
  * (500 <= min < max <= 2500, main/pwm/pwm_output.h). iNav rejects an unknown
  * rssi channel, voltage source or capacity unit after reading the frame; those
- * are rejected here too. The remaining fields (failsafe throttle, magnetic
- * declination, meter scales, capacity) have no local parameter.
+ * are rejected here too, before anything is written. The battery range at
+ * offsets 16..40 is the same data MSP2_INAV_BATTERY_CONFIG carries; the
+ * failsafe throttle at offset 8 and the magnetic declination are not written
+ * here (MSP_SET_FAILSAFE_CONFIG owns the former).
  */
 static int handleInavMiscSet(const mspPacket_t *request, uint8_t *reply,
                              int replySize)
@@ -1924,12 +2692,7 @@ static int handleInavMiscSet(const mspPacket_t *request, uint8_t *reply,
     if (payload[13] > MSP_FC_MAX_RC_CHANNEL_COUNT) {
         return -1;
     }
-    if (payload[18] != MSP_FC_BAT_VOLTAGE_RAW &&
-        payload[18] != MSP_FC_BAT_VOLTAGE_SAG_COMP) {
-        return -1;
-    }
-    if (payload[40] != MSP_FC_BAT_CAPACITY_MAH &&
-        payload[40] != MSP_FC_BAT_CAPACITY_MWH) {
+    if (!batteryFieldsValid(payload[18], payload[40])) {
         return -1;
     }
     maxThrottle = readU16(&payload[4]);
@@ -1941,18 +2704,25 @@ static int handleInavMiscSet(const mspPacket_t *request, uint8_t *reply,
     if (minCommand < 500 || minCommand >= maxThrottle) {
         return -1;
     }
-    if (!paramSet("pwm_max_us", maxThrottle, NULL)) {
+    if (!setParameterValue("pwm_max_us", maxThrottle)) {
         return -1;
     }
-    return paramSet("pwm_min_us", minCommand, NULL) ? 0 : -1;
+    if (!setParameterValue("pwm_min_us", minCommand)) {
+        return -1;
+    }
+    if (!setBatteryVoltage(payload, 16)) {
+        return -1;
+    }
+    return setBatteryCapacity(payload, 28) ? 0 : -1;
 }
 
 /*
  * MSP2_INAV_SET_BATTERY_CONFIG (0x2006), 29 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:2050-2086). iNav rejects an unknown voltage
- * source or capacity unit; the same two checks run here. No battery meter
- * configuration exists in this firmware, so a validated frame is acknowledged
- * without changing state.
+ * (iNav/6.0/src/main/fc/fc_msp.c:2050-2086).
+ * iNav rejects an unknown voltage source or capacity unit after assigning the
+ * frame; this firmware validates both first, so a bad frame leaves every
+ * parameter untouched.  The current fields are int16 on the wire even though
+ * they are written as u16 (battery_config_structs.h:48-52).
  */
 static int handleInavBatteryConfigSet(const mspPacket_t *request,
                                       uint8_t *reply, int replySize)
@@ -1964,15 +2734,66 @@ static int handleInavBatteryConfigSet(const mspPacket_t *request,
     if (request->dataSize != MSP_FC_INAV_BATTERY_CONFIG_SIZE) {
         return -1;
     }
-    if (payload[2] != MSP_FC_BAT_VOLTAGE_RAW &&
-        payload[2] != MSP_FC_BAT_VOLTAGE_SAG_COMP) {
+    if (!batteryFieldsValid(payload[2], payload[28])) {
         return -1;
     }
-    if (payload[28] != MSP_FC_BAT_CAPACITY_MAH &&
-        payload[28] != MSP_FC_BAT_CAPACITY_MWH) {
+    if (!setBatteryVoltage(payload, 0)) {
+        return -1;
+    }
+    if (!setParameterValue("current_meter_offset", readI16(&payload[12]))) {
+        return -1;
+    }
+    if (!setParameterValue("current_meter_scale", readI16(&payload[14]))) {
+        return -1;
+    }
+    return setBatteryCapacity(payload, 16) ? 0 : -1;
+}
+
+/*
+ * MSP2_INAV_SELECT_BATTERY_PROFILE (0x2018), one byte
+ * (iNav/6.0/src/main/fc/fc_msp.c:3111-3116).
+ * The firmware stores exactly one battery profile, so every index in the
+ * Configurator's 0..2 range selects that profile and none is persisted.  A
+ * different length or an index above 2 is rejected.
+ */
+static int handleSelectBatteryProfile(const mspPacket_t *request,
+                                      uint8_t *reply, int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 1 || request->payload[0] > 2) {
         return -1;
     }
     return 0;
+}
+
+/*
+ * MSP_SET_CURRENT_METER_CONFIG (41), 7 bytes
+ * (iNav/6.0/src/main/fc/fc_msp.c:2776-2785).
+ * scale/offset/type are the meter parameters; the legacy 16-bit capacity slot
+ * maps onto the 32-bit battery_capacity parameter.
+ */
+static int handleCurrentMeterConfigSet(const mspPacket_t *request,
+                                       uint8_t *reply, int replySize)
+{
+    const uint8_t *payload = request->payload;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_CURRENT_METER_CONFIG_SIZE) {
+        return -1;
+    }
+    if (!setParameterValue("current_meter_scale", readI16(&payload[0]))) {
+        return -1;
+    }
+    if (!setParameterValue("current_meter_offset", readI16(&payload[2]))) {
+        return -1;
+    }
+    if (!setParameterValue("current_meter_type", payload[4])) {
+        return -1;
+    }
+    return setParameterValue("battery_capacity", readI16(&payload[5])) ? 0
+                                                                      : -1;
 }
 
 /*
@@ -2009,19 +2830,142 @@ static int handleBoardAlignmentSet(const mspPacket_t *request, uint8_t *reply,
     return request->dataSize == MSP_FC_BOARD_ALIGNMENT_SIZE ? 0 : -1;
 }
 
+static bool sensorConfigHardwareSupported(const uint8_t *payload)
+{
+    return sensorHardwareAccSupported(payload[0]) &&
+           sensorHardwareBaroSupported(payload[1]) &&
+           sensorHardwareMagSupported(payload[2]) &&
+           sensorHardwarePitotSupported(payload[3]) &&
+           sensorHardwareRangeSupported(payload[4]) &&
+           sensorHardwareOpflowSupported(payload[5]);
+}
+
 /*
  * MSP_SET_SENSOR_CONFIG (97), 6 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:2330-2358). iNav validates the length only
- * and stores the hardware ids; this firmware keeps no hardware-id parameter
- * (the GY-87 devices are detected at runtime), so a validated frame is
- * acknowledged without changing state.
+ * (iNav/6.0/src/main/fc/fc_msp.c:2330-2358). The whole frame is validated
+ * before the first write, so an unsupported id leaves all six parameters
+ * unchanged. Persistence is the C1 table; MSP_EEPROM_WRITE commits it.
  */
 static int handleSensorConfigSet(const mspPacket_t *request, uint8_t *reply,
                                  int replySize)
 {
+    const uint8_t *payload = request->payload;
+
     (void)reply;
     (void)replySize;
-    return request->dataSize == MSP_FC_SENSOR_CONFIG_SIZE ? 0 : -1;
+    if (request->dataSize != MSP_FC_SENSOR_CONFIG_SIZE ||
+        !sensorConfigHardwareSupported(payload)) {
+        return -1;
+    }
+    if (!setParameterValue("acc_hardware", payload[0]) ||
+        !setParameterValue("baro_hardware", payload[1]) ||
+        !setParameterValue("mag_hardware", payload[2]) ||
+        !setParameterValue("pitot_hardware", payload[3]) ||
+        !setParameterValue("rangefinder_hardware", payload[4]) ||
+        !setParameterValue("opflow_hardware", payload[5])) {
+        return -1;
+    }
+    return 0;
+}
+
+/*
+ * MSP_CALIBRATION_DATA (14), 27 bytes
+ * (iNav/6.0/src/main/fc/fc_msp.c:1350-1388):
+ *   u8 axis flags, 3 x i16 accel zero, 3 x u16 accel gain,
+ *   3 x u16 mag zero, u16 opflow scale, 3 x u16 mag gain.
+ *
+ * Unit conversion: the wire accel zero is the raw MPU6050 count at the
+ * configured +-16 g full scale, which is 2048 LSB/g.  calibResult_t stores the
+ * same value as q15 normalised g (one LSB is 16/32768 g = 1/2048 g), so the
+ * conversion is the identity.  The wire gain has unity 4096 and the project
+ * gain has unity 32767, so the mapping is scale = round(wire * 32767 / 4096).
+ *
+ * The magnetometer zero/gain and the optical-flow scale have no source in this
+ * firmware, so they read as zero instead of an invented value.
+ */
+static q15_t accelScaleFromWire(uint16_t wire)
+{
+    return (q15_t)(((int32_t)wire * CALIB_ACCEL_SCALE_UNITY + 2048) / 4096);
+}
+
+static uint16_t accelScaleToWire(q15_t scale)
+{
+    return (uint16_t)(((int32_t)scale * MSP_FC_ACCEL_GAIN_UNITY +
+                       CALIB_ACCEL_SCALE_UNITY / 2) /
+                      CALIB_ACCEL_SCALE_UNITY);
+}
+
+static void writeCalibrationData(uint8_t *reply)
+{
+    const calibResult_t *result = calibGetResult();
+
+    reply[0] = (result->validMask & CALIB_VALID_ACCEL) != 0u
+                   ? MSP_FC_CALIB_AXIS_ALL
+                   : 0u;
+    for (int axis = 0; axis < 3; ++axis) {
+        putU16(&reply[1 + axis * 2], (uint16_t)result->accelOffset[axis]);
+    }
+    for (int axis = 0; axis < 3; ++axis) {
+        putU16(&reply[7 + axis * 2],
+               accelScaleToWire(result->accelScale[axis]));
+    }
+    memset(&reply[13], 0, MSP_FC_CALIBRATION_DATA_SIZE - 13);
+}
+
+/*
+ * MSP_SET_CALIBRATION_DATA (15), >= 18 bytes
+ * (iNav/6.0/src/main/fc/fc_msp.c:2409-2440).  The request starts with the six
+ * accel fields and carries no axis-flag byte.  The mag/opflow fields that may
+ * follow are consumed and ignored because this firmware has no source for
+ * them.  The whole frame is validated before calibSetAccelCalibration() so a
+ * rejected request changes nothing and never saves.
+ */
+static int handleCalibrationDataSet(const mspPacket_t *request, uint8_t *reply,
+                                    int replySize)
+{
+    const uint8_t *payload = request->payload;
+    calibAccelCalibration_t trim;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize < 18) {
+        return -1;
+    }
+
+    for (int axis = 0; axis < 3; ++axis) {
+        int32_t zero = readI16(&payload[axis * 2]);
+
+        if (zero < -CALIB_ACCEL_OFFSET_LIMIT_Q15 ||
+            zero > CALIB_ACCEL_OFFSET_LIMIT_Q15) {
+            return -1;
+        }
+        trim.offset[axis] = (q15_t)zero;
+    }
+
+    for (int axis = 0; axis < 3; ++axis) {
+        uint16_t wire = readU16(&payload[6 + axis * 2]);
+
+        if (wire < 1 || wire > MSP_FC_ACCEL_GAIN_UNITY) {
+            return -1;
+        }
+        trim.scale[axis] = accelScaleFromWire(wire);
+    }
+
+    return calibSetAccelCalibration(&trim) ? 0 : -1;
+}
+
+/*
+ * MSP_SET_REBOOT (68)
+ * (iNav/6.0/src/main/fc/fc_msp.c:1400-1406).  iNav asks the transport for a
+ * reboot after the reply; this platform layer has no reboot hook, so the
+ * request is ACKed and the host must power-cycle or pulse RST.
+ */
+static int handleReboot(const mspPacket_t *request, uint8_t *reply,
+                        int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    return request->dataSize <= 1 ? 0 : -1;
 }
 
 /*
@@ -2039,24 +2983,572 @@ static int handleRateProfileSet(const mspPacket_t *request, uint8_t *reply,
 }
 
 /*
- * MSP_BATTERY_CONFIG (32) and MSP_SET_BATTERY_CONFIG (33) are the MultiWii
- * legacy ids. iNav 6.0 removed both: msp_protocol.h has no definition and
- * fc_msp.c has no case (only MSP2_INAV_BATTERY_CONFIG 0x2005/0x2006 exist).
- * TODO: the payload layout is therefore unconfirmed, so the read answers an
- * empty payload and a write that carries data is rejected. Implement from a
- * source that genuinely defines 32/33 before adding fields.
+ * MSP2_INAV_EZ_TUNE (0x2070) / SET (0x2071), 11 bytes.
+ * iNav 6.0 sends ten bytes (flight/ez_tune.h:29-39); current Configurator also
+ * reads an eleventh "snappiness" byte, so the reply always carries the longer
+ * form. No EZ-tune runtime engine exists here; the bytes are kept only for a
+ * Configurator round-trip and are not applied to PID or filter state.
  */
+static uint8_t s_ezTune[MSP_FC_EZ_TUNE_SIZE];
+
+static void writeEzTune(uint8_t *reply)
+{
+    memcpy(reply, s_ezTune, MSP_FC_EZ_TUNE_SIZE);
+}
+
+static int handleEzTuneSet(const mspPacket_t *request, uint8_t *reply,
+                           int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_EZ_TUNE_SIZE) {
+        return -1;
+    }
+    memcpy(s_ezTune, request->payload, MSP_FC_EZ_TUNE_SIZE);
+    return 0;
+}
+
 static void writeEmpty(uint8_t *reply)
 {
     (void)reply;
 }
 
-static int handleBatteryConfigSetLegacy(const mspPacket_t *request,
-                                        uint8_t *reply, int replySize)
+/*
+ * LED page read commands.  The layouts are iNav's
+ * (iNav/6.0/src/main/fc/fc_msp.c:1070-1125): colours are 16 hsvColor_t,
+ * MSP_LED_STRIP_CONFIG is the legacy uint32 view of all 128 slots,
+ * MSP2_INAV_LED_STRIP_CONFIG_EX is the packed 5-byte ledConfig_t view, and
+ * mode colours are 6 x 6 triples followed by 9 special triples.
+ */
+static void writeLedColors(uint8_t *reply)
+{
+    for (uint8_t i = 0; i < MSP_FC_LED_CONFIGURABLE_COLORS; i++) {
+        const ledHsv_t *color = ledConfigColor(i);
+        uint8_t *p = &reply[i * MSP_FC_LED_COLOR_SIZE];
+
+        putU16(p, color != NULL ? color->h : 0);
+        p[2] = color != NULL ? color->s : 0;
+        p[3] = color != NULL ? color->v : 0;
+    }
+}
+
+static void writeLedStripConfig(uint8_t *reply)
+{
+    for (uint16_t i = 0; i < MSP_FC_LED_MAX_STRIP_LENGTH; i++) {
+        const ledConfig_t *config = ledConfigGet(i);
+
+        putU32(&reply[i * MSP_FC_LED_CONFIG_SIZE],
+               ledConfigEncodeLegacy(config));
+    }
+}
+
+static void writeLedStripConfigEx(uint8_t *reply)
+{
+    for (uint16_t i = 0; i < MSP_FC_LED_MAX_STRIP_LENGTH; i++) {
+        ledConfigEncodeEx(ledConfigGet(i),
+                          &reply[i * MSP_FC_LED_CONFIG_EX_SIZE]);
+    }
+}
+
+static void writeLedStripModeColor(uint8_t *reply)
+{
+    size_t offset = 0;
+
+    for (uint8_t mode = 0; mode < MSP_FC_LED_MODE_COUNT; mode++) {
+        for (uint8_t dir = 0; dir < MSP_FC_LED_DIRECTION_COUNT; dir++) {
+            reply[offset++] = mode;
+            reply[offset++] = dir;
+            reply[offset++] = ledConfigModeColor(mode, dir);
+        }
+    }
+    for (uint8_t i = 0; i < MSP_FC_LED_SPECIAL_COLOR_COUNT; i++) {
+        reply[offset++] = MSP_FC_LED_SPECIAL_MODE;
+        reply[offset++] = i;
+        reply[offset++] = ledConfigSpecialColor(i);
+    }
+}
+
+/*
+ * MSP_SET_LED_COLORS (47): LED_CONFIGURABLE_COLOR_COUNT x 4 bytes
+ * (fc_msp.c:2886-2896).  Any other length is an error.
+ */
+static int handleLedColorsSet(const mspPacket_t *request, uint8_t *reply,
+                              int replySize)
 {
     (void)reply;
     (void)replySize;
-    return request->dataSize == 0 ? 0 : -1;
+    if (request->dataSize != MSP_FC_LED_COLORS_SIZE) {
+        return -1;
+    }
+
+    for (uint8_t i = 0; i < MSP_FC_LED_CONFIGURABLE_COLORS; i++) {
+        const uint8_t *p = &request->payload[i * MSP_FC_LED_COLOR_SIZE];
+        ledHsv_t color;
+
+        color.h = readU16(p);
+        color.s = p[2];
+        color.v = p[3];
+        if (!ledConfigSetColor(i, &color)) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * MSP_SET_LED_STRIP_CONFIG (49): one slot index plus the legacy uint32 config,
+ * so 1 + 4 bytes (fc_msp.c:2898-2919).  iNav rejects an index at or above
+ * LED_MAX_STRIP_LENGTH.
+ */
+static int handleLedStripConfigSet(const mspPacket_t *request, uint8_t *reply,
+                                   int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 1 + MSP_FC_LED_CONFIG_SIZE ||
+        request->payload[0] >= MSP_FC_LED_MAX_STRIP_LENGTH) {
+        return -1;
+    }
+
+    ledConfig_t config;
+    ledConfigDecodeLegacy(&config,
+                          readU32(&request->payload[1]));
+    return ledConfigSet(request->payload[0], &config) ? 0 : -1;
+}
+
+/*
+ * MSP_SET_LED_STRIP_MODECOLOR (221): one {mode, direction, color} triple
+ * (fc_msp.c:2933-2942).  ledConfigSetModeColor() applies the same bounds as
+ * iNav setModeColor() (io/ledstrip.c:1042-1059).
+ */
+static int handleLedStripModeColorSet(const mspPacket_t *request,
+                                      uint8_t *reply, int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 3) {
+        return -1;
+    }
+    return ledConfigSetModeColor(request->payload[0], request->payload[1],
+                                 request->payload[2])
+               ? 0
+               : -1;
+}
+
+/*
+ * MSP2_INAV_SET_LED_STRIP_CONFIG_EX (0x2049): one slot index plus iNav's packed
+ * ledConfig_t, so 1 + 5 bytes (fc_msp.c:2920-2931).
+ */
+static int handleLedStripConfigExSet(const mspPacket_t *request, uint8_t *reply,
+                                     int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 1 + MSP_FC_LED_CONFIG_EX_SIZE ||
+        request->payload[0] >= MSP_FC_LED_MAX_STRIP_LENGTH) {
+        return -1;
+    }
+
+    ledConfig_t config;
+    if (!ledConfigDecodeEx(&config, &request->payload[1])) {
+        return -1;
+    }
+    return ledConfigSet(request->payload[0], &config) ? 0 : -1;
+}
+
+
+/*
+ * Legacy v1 configuration views.  Every value comes from the persisted
+ * mspLegacyConfig_t block; none of these handlers invent a constant.
+ */
+static const char s_pidNames[] =
+    "ROLL;PITCH;YAW;ALT;Pos;PosR;NavR;LEVEL;MAG;VEL;";
+
+static int sizePidNames(const mspPacket_t *request)
+{
+    (void)request;
+    return (int)(sizeof(s_pidNames) - 1u);
+}
+
+static void writePidNames(uint8_t *reply)
+{
+    memcpy(reply, s_pidNames, sizeof(s_pidNames) - 1u);
+}
+
+static void writeMisc(uint8_t *reply)
+{
+    const mspLegacyConfig_t *c = mspLegacyConfigConst();
+
+    putU16(&reply[0], c->midrc);
+    putU16(&reply[2], c->minthrottle);
+    putU16(&reply[4], c->maxthrottle);
+    putU16(&reply[6], c->mincommand);
+    putU16(&reply[8], c->failsafeThrottle);
+    reply[10] = c->gpsType;
+    reply[11] = c->gpsBaudrate;
+    reply[12] = (uint8_t)c->gpsSbas;
+    reply[13] = c->multiwiiCurrentOutput;
+    reply[14] = c->rssiChannel;
+    reply[15] = c->placeholder2;
+    putU16(&reply[16], (uint16_t)c->magDeclination);
+    reply[18] = c->vbatScale;
+    reply[19] = c->vbatMinCellVoltage;
+    reply[20] = c->vbatMaxCellVoltage;
+    reply[21] = c->vbatWarningCellVoltage;
+}
+
+static int handleMiscSet(const mspPacket_t *request, uint8_t *reply,
+                         int replySize)
+{
+    mspLegacyConfig_t *c = mspLegacyConfig();
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_MISC_SIZE) {
+        return -1;
+    }
+    c->midrc = readU16(&request->payload[0]);
+    c->minthrottle = readU16(&request->payload[2]);
+    c->maxthrottle = readU16(&request->payload[4]);
+    c->mincommand = readU16(&request->payload[6]);
+    c->failsafeThrottle = readU16(&request->payload[8]);
+    c->gpsType = request->payload[10];
+    c->gpsBaudrate = request->payload[11];
+    c->gpsSbas = (int8_t)request->payload[12];
+    c->multiwiiCurrentOutput = request->payload[13];
+    c->rssiChannel = request->payload[14];
+    c->placeholder2 = request->payload[15];
+    c->magDeclination = (int16_t)readU16(&request->payload[16]);
+    c->vbatScale = request->payload[18];
+    c->vbatMinCellVoltage = request->payload[19];
+    c->vbatMaxCellVoltage = request->payload[20];
+    c->vbatWarningCellVoltage = request->payload[21];
+    return 0;
+}
+
+static void write3d(uint8_t *reply)
+{
+    const mspLegacyConfig_t *c = mspLegacyConfigConst();
+    putU16(&reply[0], c->deadbandLow);
+    putU16(&reply[2], c->deadbandHigh);
+    putU16(&reply[4], c->neutral);
+}
+
+static int handle3dSet(const mspPacket_t *request, uint8_t *reply,
+                       int replySize)
+{
+    mspLegacyConfig_t *c = mspLegacyConfig();
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_3D_SIZE) {
+        return -1;
+    }
+    c->deadbandLow = readU16(&request->payload[0]);
+    c->deadbandHigh = readU16(&request->payload[2]);
+    c->neutral = readU16(&request->payload[4]);
+    return 0;
+}
+
+static void writeRcDeadband(uint8_t *reply)
+{
+    const mspLegacyConfig_t *c = mspLegacyConfigConst();
+    reply[0] = c->rcDeadband;
+    reply[1] = c->yawDeadband;
+    reply[2] = c->altHoldDeadband;
+    putU16(&reply[3], c->midThrottleDeadband);
+}
+
+static int handleRcDeadbandSet(const mspPacket_t *request, uint8_t *reply,
+                               int replySize)
+{
+    mspLegacyConfig_t *c = mspLegacyConfig();
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_RC_DEADBAND_SIZE) {
+        return -1;
+    }
+    c->rcDeadband = request->payload[0];
+    c->yawDeadband = request->payload[1];
+    c->altHoldDeadband = request->payload[2];
+    c->midThrottleDeadband = readU16(&request->payload[3]);
+    return 0;
+}
+
+static void writeInavPid(uint8_t *reply)
+{
+    const mspLegacyConfig_t *c = mspLegacyConfigConst();
+    reply[0] = c->asynchronousMode;
+    putU16(&reply[1], c->accelerometerTaskFrequency);
+    putU16(&reply[3], c->attitudeTaskFrequency);
+    reply[5] = c->magHoldRateLimit;
+    reply[6] = c->magHoldErrorLpfFrequency;
+    putU16(&reply[7], c->yawJumpPreventionLimit);
+    reply[9] = c->gyroscopeLpf;
+    reply[10] = c->accSoftLpfHz;
+    memset(&reply[11], 0, 4);
+}
+
+static int handleInavPidSet(const mspPacket_t *request, uint8_t *reply,
+                            int replySize)
+{
+    mspLegacyConfig_t *c = mspLegacyConfig();
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_INAV_PID_SIZE) {
+        return -1;
+    }
+    c->asynchronousMode = request->payload[0];
+    c->accelerometerTaskFrequency = readU16(&request->payload[1]);
+    c->attitudeTaskFrequency = readU16(&request->payload[3]);
+    c->magHoldRateLimit = request->payload[5];
+    c->magHoldErrorLpfFrequency = request->payload[6];
+    c->yawJumpPreventionLimit = readU16(&request->payload[7]);
+    c->gyroscopeLpf = request->payload[9];
+    c->accSoftLpfHz = request->payload[10];
+    return 0;
+}
+
+static void writePidAdvanced(uint8_t *reply)
+{
+    const mspLegacyConfig_t *c = mspLegacyConfigConst();
+    putU16(&reply[0], c->rollPitchItermIgnoreRate);
+    putU16(&reply[2], c->yawItermIgnoreRate);
+    putU16(&reply[4], c->yawPLimit);
+    reply[6] = c->deltaMethod;
+    reply[7] = c->vbatPidCompensation;
+    reply[8] = c->setpointRelaxRatio;
+    reply[9] = c->dtermSetpointWeight;
+    putU16(&reply[10], c->pidSumLimit);
+    reply[12] = c->itermThrottleGain;
+    putU16(&reply[13], c->axisAccelerationLimitRollPitch);
+    putU16(&reply[15], c->axisAccelerationLimitYaw);
+}
+
+static int handlePidAdvancedSet(const mspPacket_t *request, uint8_t *reply,
+                                int replySize)
+{
+    mspLegacyConfig_t *c = mspLegacyConfig();
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_PID_ADVANCED_SIZE) {
+        return -1;
+    }
+    c->rollPitchItermIgnoreRate = readU16(&request->payload[0]);
+    c->yawItermIgnoreRate = readU16(&request->payload[2]);
+    c->yawPLimit = readU16(&request->payload[4]);
+    c->deltaMethod = request->payload[6];
+    c->vbatPidCompensation = request->payload[7];
+    c->setpointRelaxRatio = request->payload[8];
+    c->dtermSetpointWeight = request->payload[9];
+    c->pidSumLimit = readU16(&request->payload[10]);
+    c->itermThrottleGain = request->payload[12];
+    c->axisAccelerationLimitRollPitch = readU16(&request->payload[13]);
+    c->axisAccelerationLimitYaw = readU16(&request->payload[15]);
+    return 0;
+}
+
+static void writeFilterConfig(uint8_t *reply)
+{
+    const mspLegacyConfig_t *c = mspLegacyConfigConst();
+    reply[0] = c->gyroSoftLpfHz;
+    putU16(&reply[1], c->dtermLpfHz);
+    putU16(&reply[3], c->yawLpfHz);
+    putU16(&reply[5], c->gyroNotchHz1);
+    putU16(&reply[7], c->gyroNotchCutoff1);
+    putU16(&reply[9], c->dtermNotchHz);
+    putU16(&reply[11], c->dtermNotchCutoff);
+    putU16(&reply[13], c->gyroNotchHz2);
+    putU16(&reply[15], c->gyroNotchCutoff2);
+    putU16(&reply[17], c->accNotchHz);
+    putU16(&reply[19], c->accNotchCutoff);
+    putU16(&reply[21], c->gyroStage2LowpassHz);
+}
+
+static int handleFilterConfigSet(const mspPacket_t *request, uint8_t *reply,
+                                 int replySize)
+{
+    mspLegacyConfig_t *c = mspLegacyConfig();
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_FILTER_CONFIG_SIZE) {
+        return -1;
+    }
+    c->gyroSoftLpfHz = request->payload[0];
+    c->dtermLpfHz = readU16(&request->payload[1]);
+    c->yawLpfHz = readU16(&request->payload[3]);
+    c->gyroNotchHz1 = readU16(&request->payload[5]);
+    c->gyroNotchCutoff1 = readU16(&request->payload[7]);
+    c->dtermNotchHz = readU16(&request->payload[9]);
+    c->dtermNotchCutoff = readU16(&request->payload[11]);
+    c->gyroNotchHz2 = readU16(&request->payload[13]);
+    c->gyroNotchCutoff2 = readU16(&request->payload[15]);
+    c->accNotchHz = readU16(&request->payload[17]);
+    c->accNotchCutoff = readU16(&request->payload[19]);
+    c->gyroStage2LowpassHz = readU16(&request->payload[21]);
+    return 0;
+}
+
+static void writeRcTuning(uint8_t *reply)
+{
+    const mspLegacyConfig_t *c = mspLegacyConfigConst();
+    reply[0] = c->rcRate8;
+    reply[1] = c->rcExpo8;
+    reply[2] = c->rates[0];
+    reply[3] = c->rates[1];
+    reply[4] = c->rates[2];
+    reply[5] = c->throttleDynPid;
+    reply[6] = c->throttleRcMid8;
+    reply[7] = c->throttleRcExpo8;
+    putU16(&reply[8], c->throttlePaBreakpoint);
+    reply[10] = c->rcYawExpo8;
+}
+
+static int handleRcTuningSet(const mspPacket_t *request, uint8_t *reply,
+                             int replySize)
+{
+    mspLegacyConfig_t *c = mspLegacyConfig();
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_RC_TUNING_SIZE) {
+        return -1;
+    }
+    c->rcRate8 = request->payload[0];
+    c->rcExpo8 = request->payload[1];
+    c->rates[0] = request->payload[2];
+    c->rates[1] = request->payload[3];
+    c->rates[2] = request->payload[4];
+    c->throttleDynPid = request->payload[5];
+    c->throttleRcMid8 = request->payload[6];
+    c->throttleRcExpo8 = request->payload[7];
+    c->throttlePaBreakpoint = readU16(&request->payload[8]);
+    c->rcYawExpo8 = request->payload[10];
+    return 0;
+}
+
+static void writeAdjustmentRanges(uint8_t *reply)
+{
+    const mspLegacyConfig_t *c = mspLegacyConfigConst();
+    for (uint8_t i = 0; i < MSP_LEGACY_ADJUSTMENT_RANGE_COUNT; i++) {
+        uint8_t *p = &reply[i * 6u];
+        p[0] = c->adjustments[i].adjustmentIndex;
+        p[1] = c->adjustments[i].auxChannelIndex;
+        p[2] = c->adjustments[i].startStep;
+        p[3] = c->adjustments[i].endStep;
+        p[4] = c->adjustments[i].adjustmentFunction;
+        p[5] = c->adjustments[i].auxSwitchChannelIndex;
+    }
+}
+
+static int handleAdjustmentRangeSet(const mspPacket_t *request, uint8_t *reply,
+                                    int replySize)
+{
+    mspLegacyConfig_t *c = mspLegacyConfig();
+    uint8_t index;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 7) {
+        return -1;
+    }
+    index = request->payload[0];
+    if (index >= MSP_LEGACY_ADJUSTMENT_RANGE_COUNT) {
+        return -1;
+    }
+    c->adjustments[index].adjustmentIndex = request->payload[1];
+    c->adjustments[index].auxChannelIndex = request->payload[2];
+    c->adjustments[index].startStep = request->payload[3];
+    c->adjustments[index].endStep = request->payload[4];
+    c->adjustments[index].adjustmentFunction = request->payload[5];
+    c->adjustments[index].auxSwitchChannelIndex = request->payload[6];
+    return 0;
+}
+
+static void writeGvarStatus(uint8_t *reply)
+{
+    const mspLegacyConfig_t *c = mspLegacyConfigConst();
+    for (uint8_t i = 0; i < MSP_LEGACY_GVAR_COUNT; i++) {
+        putU32(&reply[i * 4u], (uint32_t)c->globalVariables[i]);
+    }
+}
+
+static void writeProgrammingPid(uint8_t *reply)
+{
+    const mspLegacyConfig_t *c = mspLegacyConfigConst();
+    for (uint8_t i = 0; i < MSP_LEGACY_PROGRAMMING_PID_COUNT; i++) {
+        const mspLegacyProgrammingPid_t *p = &c->programmingPids[i];
+        uint8_t *o = &reply[i * MSP_LEGACY_PROGRAMMING_PID_SIZE];
+        o[0] = (uint8_t)p->enabled;
+        o[1] = (uint8_t)p->setpointType;
+        putU32(&o[2], (uint32_t)p->setpointValue);
+        o[6] = (uint8_t)p->measurementType;
+        putU32(&o[7], (uint32_t)p->measurementValue);
+        putU16(&o[11], (uint16_t)p->gainP);
+        putU16(&o[13], (uint16_t)p->gainI);
+        putU16(&o[15], (uint16_t)p->gainD);
+        putU16(&o[17], (uint16_t)p->gainFF);
+    }
+}
+
+static int handleProgrammingPidSet(const mspPacket_t *request, uint8_t *reply,
+                                   int replySize)
+{
+    mspLegacyConfig_t *c = mspLegacyConfig();
+    mspLegacyProgrammingPid_t *p;
+    uint8_t index;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 1 + MSP_LEGACY_PROGRAMMING_PID_SIZE) {
+        return -1;
+    }
+    index = request->payload[0];
+    if (index >= MSP_LEGACY_PROGRAMMING_PID_COUNT) {
+        return -1;
+    }
+    p = &c->programmingPids[index];
+    p->enabled = (int8_t)request->payload[1];
+    p->setpointType = (int8_t)request->payload[2];
+    p->setpointValue = (int32_t)readU32(&request->payload[3]);
+    p->measurementType = (int8_t)request->payload[7];
+    p->measurementValue = (int32_t)readU32(&request->payload[8]);
+    p->gainP = (int16_t)readU16(&request->payload[12]);
+    p->gainI = (int16_t)readU16(&request->payload[14]);
+    p->gainD = (int16_t)readU16(&request->payload[16]);
+    p->gainFF = (int16_t)readU16(&request->payload[18]);
+    return 0;
+}
+
+static void writeProgrammingPidStatus(uint8_t *reply)
+{
+    memset(reply, 0, MSP_FC_PROGRAMMING_PID_STATUS_SIZE);
+}
+
+static void writeSonar(uint8_t *reply)
+{
+    putU32(reply, 0);
+}
+
+static void writeTemperatures(uint8_t *reply)
+{
+    memset(reply, 0, MSP_FC_TEMPERATURES_SIZE);
+}
+
+static int sizeLogicConditions(const mspPacket_t *request)
+{
+    (void)request;
+    return (int)logicConditionsCount() * (int)LOGIC_CONDITION_WIRE_SIZE;
+}
+
+static void writeLogicConditions(uint8_t *reply)
+{
+    for (uint8_t i = 0; i < logicConditionsCount(); i++) {
+        logicCondition_t condition;
+
+        if (logicConditionsGet(i, &condition)) {
+            (void)logicConditionSerialize(
+                &condition, &reply[i * LOGIC_CONDITION_WIRE_SIZE],
+                LOGIC_CONDITION_WIRE_SIZE);
+        }
+    }
 }
 
 typedef int (*mspFcSizeFn)(const mspPacket_t *request);
@@ -2083,6 +3575,12 @@ static int sizeServo(const mspPacket_t *request)
 {
     (void)request;
     return (int)servoCount() * 2;
+}
+
+static int sizeServoConfigurations(const mspPacket_t *request)
+{
+    (void)request;
+    return (int)mspFcServoCount() * MSP_FC_SERVO_CONFIG_SIZE;
 }
 
 static int sizeBoxNames(const mspPacket_t *request)
@@ -2122,9 +3620,6 @@ static const mspFcCommand_t s_commands[] = {
     {MSP_FC_SET_NAME, "MSP_SET_NAME", 0, NULL, NULL, handleSetName},
     {MSP_FC_DATAFLASH_SUMMARY, "MSP_DATAFLASH_SUMMARY",
      MSP_FC_DATAFLASH_SUMMARY_SIZE, NULL, writeDataflashSummary, NULL},
-    {MSP_FC_BATTERY_CONFIG, "MSP_BATTERY_CONFIG", 0, NULL, writeEmpty, NULL},
-    {MSP_FC_SET_BATTERY_CONFIG, "MSP_SET_BATTERY_CONFIG", 0, NULL, NULL,
-     handleBatteryConfigSetLegacy},
     {MSP_FC_MODE_RANGES, "MSP_MODE_RANGES", MSP_FC_SIZE_DYNAMIC,
      sizeModeRanges, writeModeRanges, NULL},
     {MSP_FC_SET_MODE_RANGE, "MSP_SET_MODE_RANGE", 0, NULL, NULL,
@@ -2134,12 +3629,33 @@ static const mspFcCommand_t s_commands[] = {
      NULL, writeBoardAlignment, NULL},
     {MSP_FC_SET_BOARD_ALIGNMENT, "MSP_SET_BOARD_ALIGNMENT", 0, NULL, NULL,
      handleBoardAlignmentSet},
-    {MSP_FC_CURRENT_METER_CONFIG, "MSP_CURRENT_METER_CONFIG",
-     MSP_FC_CURRENT_METER_CONFIG_SIZE, NULL, writeCurrentMeterConfig, NULL},
     {MSP_FC_VTX_CONFIG, "MSP_VTX_CONFIG", MSP_FC_VTX_CONFIG_SIZE, NULL,
      writeVtxConfig, NULL},
+    {MSP_FC_LED_COLORS, "MSP_LED_COLORS", MSP_FC_LED_COLORS_SIZE, NULL,
+     writeLedColors, NULL},
+    {MSP_FC_SET_LED_COLORS, "MSP_SET_LED_COLORS", 0, NULL, NULL,
+     handleLedColorsSet},
+    {MSP_FC_LED_STRIP_CONFIG, "MSP_LED_STRIP_CONFIG", MSP_FC_LED_STRIP_CONFIG_SIZE,
+     NULL, writeLedStripConfig, NULL},
+    {MSP_FC_SET_LED_STRIP_CONFIG, "MSP_SET_LED_STRIP_CONFIG", 0, NULL, NULL,
+     handleLedStripConfigSet},
+    {MSP_FC_LED_STRIP_MODECOLOR, "MSP_LED_STRIP_MODECOLOR",
+     MSP_FC_LED_STRIP_MODECOLOR_SIZE, NULL, writeLedStripModeColor, NULL},
+    {MSP_FC_SET_LED_STRIP_MODECOLOR, "MSP_SET_LED_STRIP_MODECOLOR", 0, NULL,
+     NULL, handleLedStripModeColorSet},
+    {MSP2_INAV_LED_STRIP_CONFIG_EX, "MSP2_INAV_LED_STRIP_CONFIG_EX",
+     MSP_FC_LED_STRIP_CONFIG_EX_SIZE, NULL, writeLedStripConfigEx, NULL},
+    {MSP2_INAV_SET_LED_STRIP_CONFIG_EX, "MSP2_INAV_SET_LED_STRIP_CONFIG_EX", 0,
+     NULL, NULL, handleLedStripConfigExSet},
     {MSP_FC_ADVANCED_CONFIG, "MSP_ADVANCED_CONFIG", MSP_FC_ADVANCED_CONFIG_SIZE,
      NULL, writeAdvancedConfig, NULL},
+    {MSP_FC_SET_ADVANCED_CONFIG, "MSP_SET_ADVANCED_CONFIG", 0, NULL, NULL,
+     handleAdvancedConfigSet},
+    {MSP_FC_SET_VTX_CONFIG, "MSP_SET_VTX_CONFIG", 0, NULL, NULL,
+     handleVtxConfigSet},
+    {MSP_FC_ACC_TRIM, "MSP_ACC_TRIM", 4, NULL, writeAccTrim, NULL},
+    {MSP_FC_SET_ACC_TRIM, "MSP_SET_ACC_TRIM", 0, NULL, NULL,
+     handleAccTrimSet},
     {MSP_FC_SENSOR_ALIGNMENT, "MSP_SENSOR_ALIGNMENT",
      MSP_FC_SENSOR_ALIGNMENT_SIZE, NULL, writeSensorAlignment, NULL},
     {MSP_FC_MIXER, "MSP_MIXER", 1, NULL, writeMixer, NULL},
@@ -2148,6 +3664,16 @@ static const mspFcCommand_t s_commands[] = {
      writeRxConfig, NULL},
     {MSP_FC_SET_RX_CONFIG, "MSP_SET_RX_CONFIG", 0, NULL, NULL,
      handleRxConfigSet},
+    {MSP_FC_RSSI_CONFIG, "MSP_RSSI_CONFIG", MSP_FC_RSSI_CONFIG_SIZE, NULL,
+     writeRssiConfig, NULL},
+    {MSP_FC_SET_RSSI_CONFIG, "MSP_SET_RSSI_CONFIG", 0, NULL, NULL,
+     handleRssiConfigSet},
+    {MSP_FC_RX_MAP, "MSP_RX_MAP", MSP_FC_RX_MAP_SIZE, NULL, writeRxMap, NULL},
+    {MSP_FC_SET_RX_MAP, "MSP_SET_RX_MAP", 0, NULL, NULL, handleRxMapSet},
+    {MSP_FC_FAILSAFE_CONFIG, "MSP_FAILSAFE_CONFIG",
+     MSP_FC_FAILSAFE_CONFIG_SIZE, NULL, writeFailsafeConfig, NULL},
+    {MSP_FC_SET_FAILSAFE_CONFIG, "MSP_SET_FAILSAFE_CONFIG", 0, NULL, NULL,
+     handleFailsafeConfigSet},
     {MSP_FC_ARMING_CONFIG, "MSP_ARMING_CONFIG", MSP_FC_ARMING_CONFIG_SIZE, NULL,
      writeArmingConfig, NULL},
     {MSP_FC_SET_ARMING_CONFIG, "MSP_SET_ARMING_CONFIG", 0, NULL, NULL,
@@ -2166,7 +3692,7 @@ static const mspFcCommand_t s_commands[] = {
      NULL},
     {MSP_FC_MOTOR, "MSP_MOTOR", MSP_FC_MOTOR_COUNT * 2, NULL, writeMotor,
      NULL},
-    {MSP_FC_RC, "MSP_RC", MSP_FC_RC_CHANNELS * 2 + 1, NULL, writeRc, NULL},
+    {MSP_FC_RC, "MSP_RC", MSP_FC_RC_CHANNELS * 2, NULL, writeRc, NULL},
     {MSP_FC_RAW_GPS, "MSP_RAW_GPS", MSP_FC_RAW_GPS_SIZE, NULL, writeRawGps,
      NULL},
     {MSP_FC_COMP_GPS, "MSP_COMP_GPS", MSP_FC_COMP_GPS_SIZE, NULL, writeCompGps,
@@ -2174,19 +3700,24 @@ static const mspFcCommand_t s_commands[] = {
     {MSP_FC_ATTITUDE, "MSP_ATTITUDE", 6, NULL, writeAttitude, NULL},
     {MSP_FC_ALTITUDE, "MSP_ALTITUDE", MSP_FC_ALTITUDE_SIZE, NULL,
      writeAltitude, NULL},
-    {MSP_FC_ANALOG, "MSP_ANALOG", 6, NULL, writeAnalog, NULL},
+    {MSP_FC_ANALOG, "MSP_ANALOG", MSP_FC_ANALOG_SIZE, NULL, writeAnalog, NULL},
     {MSP_FC_BOXNAMES, "MSP_BOXNAMES", MSP_FC_SIZE_DYNAMIC, sizeBoxNames,
      writeBoxNames, NULL},
     {MSP_FC_BOXIDS, "MSP_BOXIDS", MSP_FC_SIZE_DYNAMIC, sizeBoxIds, writeBoxIds,
      NULL},
     {MSP_FC_SERVO_CONFIGURATIONS, "MSP_SERVO_CONFIGURATIONS",
-     MSP_FC_SERVO_CONFIG_COUNT * MSP_FC_SERVO_CONFIG_SIZE, NULL,
-     writeServoConfigurations, NULL},
+     MSP_FC_SIZE_DYNAMIC, sizeServoConfigurations, writeServoConfigurations,
+     NULL},
     {MSP_FC_STATUS_EX, "MSP_STATUS_EX", MSP_FC_STATUS_EX_SIZE, NULL,
      writeStatusEx, NULL},
     {MSP_FC_UID, "MSP_UID", 12, NULL, writeUid, NULL},
     {MSP_FC_SET_SERVO_CONFIGURATION, "MSP_SET_SERVO_CONFIGURATION", 0, NULL,
      NULL, handleServoConfigurationSet},
+    {MSP_FC_CALIBRATION_DATA, "MSP_CALIBRATION_DATA",
+     MSP_FC_CALIBRATION_DATA_SIZE, NULL, writeCalibrationData, NULL},
+    {MSP_FC_SET_CALIBRATION_DATA, "MSP_SET_CALIBRATION_DATA", 0, NULL, NULL,
+     handleCalibrationDataSet},
+    {MSP_FC_SET_REBOOT, "MSP_SET_REBOOT", 0, NULL, NULL, handleReboot},
     {MSP_FC_EEPROM_WRITE, "MSP_EEPROM_WRITE", 0, NULL, NULL,
      handleEepromWrite},
     {MSP2_COMMON_SETTING, "MSP2_COMMON_SETTING", 0, NULL, NULL,
@@ -2196,6 +3727,12 @@ static const mspFcCommand_t s_commands[] = {
     {MSP2_COMMON_SETTING_INFO, "MSP2_COMMON_SETTING_INFO", 0, NULL, NULL,
      handleSettingInfo},
     {MSP2_COMMON_PG_LIST, "MSP2_COMMON_PG_LIST", 0, NULL, NULL, handlePgList},
+    {MSP2_COMMON_SERIAL_CONFIG, "MSP2_COMMON_SERIAL_CONFIG", 0, NULL, NULL,
+     handleSerialConfigRead},
+    {MSP2_COMMON_SET_SERIAL_CONFIG, "MSP2_COMMON_SET_SERIAL_CONFIG", 0, NULL,
+     NULL, handleSerialConfigWrite},
+    {MSP_FC_SELECT_SETTING, "MSP_SELECT_SETTING", 0, NULL, NULL,
+     handleSelectSetting},
     {MSP2_INAV_ANALOG, "MSP2_INAV_ANALOG", MSP_FC_INAV_ANALOG_SIZE, NULL,
      writeInavAnalog, NULL},
     {MSP2_INAV_STATUS, "MSP2_INAV_STATUS", MSP_FC_INAV_STATUS_SIZE, NULL,
@@ -2208,6 +3745,12 @@ static const mspFcCommand_t s_commands[] = {
      MSP_FC_INAV_BATTERY_CONFIG_SIZE, NULL, writeInavBatteryConfig, NULL},
     {MSP2_INAV_SET_BATTERY_CONFIG, "MSP2_INAV_SET_BATTERY_CONFIG", 0, NULL,
      NULL, handleInavBatteryConfigSet},
+    {MSP2_INAV_SELECT_BATTERY_PROFILE, "MSP2_INAV_SELECT_BATTERY_PROFILE", 0,
+     NULL, NULL, handleSelectBatteryProfile},
+    {MSP_FC_CURRENT_METER_CONFIG, "MSP_CURRENT_METER_CONFIG",
+     MSP_FC_CURRENT_METER_CONFIG_SIZE, NULL, writeCurrentMeterConfig, NULL},
+    {MSP_FC_SET_CURRENT_METER_CONFIG, "MSP_SET_CURRENT_METER_CONFIG", 0, NULL,
+     NULL, handleCurrentMeterConfigSet},
     {MSP2_INAV_RATE_PROFILE, "MSP2_INAV_RATE_PROFILE", MSP_FC_RATE_PROFILE_SIZE,
      NULL, writeRateProfile, NULL},
     {MSP2_INAV_SET_RATE_PROFILE, "MSP2_INAV_SET_RATE_PROFILE", 0, NULL, NULL,
@@ -2215,14 +3758,83 @@ static const mspFcCommand_t s_commands[] = {
     {MSP2_INAV_AIR_SPEED, "MSP2_INAV_AIR_SPEED", MSP_FC_AIR_SPEED_SIZE, NULL,
      writeAirSpeed, NULL},
     {MSP2_INAV_OUTPUT_MAPPING, "MSP2_INAV_OUTPUT_MAPPING",
-     MSP_FC_OUTPUT_MAPPING_COUNT, NULL, writeOutputMapping, NULL},
+     MSP_FC_SIZE_DYNAMIC, sizeOutputMapping, writeOutputMapping, NULL},
+    {MSP2_INAV_OUTPUT_MAPPING_EXT2, "MSP2_INAV_OUTPUT_MAPPING_EXT2", 0, NULL,
+     NULL, handleOutputMappingExt2},
+    {MSP2_INAV_TIMER_OUTPUT_MODE, "MSP2_INAV_TIMER_OUTPUT_MODE", 0, NULL, NULL,
+     handleTimerOutputMode},
     {MSP2_INAV_MIXER, "MSP2_INAV_MIXER", MSP_FC_INAV_MIXER_SIZE, NULL,
      writeInavMixer, NULL},
+    {MSP2_INAV_SET_MIXER, "MSP2_INAV_SET_MIXER", 0, NULL, NULL,
+     handleInavMixerConfigSet},
+    {MSP2_INAV_SERVO_MIXER, "MSP2_INAV_SERVO_MIXER",
+     MSP_FC_INAV_SERVO_MIXER_READ_SIZE, NULL, writeInavServoMixer, NULL},
+    {MSP2_INAV_SET_SERVO_MIXER, "MSP2_INAV_SET_SERVO_MIXER", 0, NULL, NULL,
+     handleInavServoMixerSet},
+    {MSP2_COMMON_MOTOR_MIXER, "MSP2_COMMON_MOTOR_MIXER", 0, NULL, writeEmpty,
+     NULL},
+    {MSP2_COMMON_SET_MOTOR_MIXER, "MSP2_COMMON_SET_MOTOR_MIXER", 0, NULL, NULL,
+     handleCommonMotorMixerSet},
     {MSP2_PID, "MSP2_PID", MSP_FC_SIZE_DYNAMIC, sizePidBank, writePidBank,
      NULL},
+    {MSP2_SET_PID, "MSP2_SET_PID", 0, NULL, NULL, handlePidWrite},
     {MSP2_INAV_SAFEHOME, "MSP2_INAV_SAFEHOME", 0, NULL, NULL, handleSafeHome},
+    {MSP2_INAV_LOGIC_CONDITIONS_SINGLE, "MSP2_INAV_LOGIC_CONDITIONS_SINGLE", 0,
+     NULL, NULL, handleLogicConditionSingle},
+    {MSP2_INAV_SET_LOGIC_CONDITIONS, "MSP2_INAV_SET_LOGIC_CONDITIONS", 0, NULL,
+     NULL, handleLogicConditionSet},
+    {MSP2_INAV_LOGIC_CONDITIONS_STATUS, "MSP2_INAV_LOGIC_CONDITIONS_STATUS",
+     MSP_FC_LOGIC_CONDITIONS_STATUS_SIZE, NULL, writeLogicConditionsStatus,
+     NULL},
     {MSP2_INAV_MISC2, "MSP2_INAV_MISC2", MSP_FC_INAV_MISC2_SIZE, NULL,
      writeInavMisc2, NULL},
+    {MSP_FC_PIDNAMES, "MSP_PIDNAMES", MSP_FC_SIZE_DYNAMIC, sizePidNames,
+     writePidNames, NULL},
+    {MSP_FC_MISC, "MSP_MISC", MSP_FC_MISC_SIZE, NULL, writeMisc, NULL},
+    {MSP_FC_SET_MISC, "MSP_SET_MISC", 0, NULL, NULL, handleMiscSet},
+    {MSP_FC_3D, "MSP_3D", MSP_FC_3D_SIZE, NULL, write3d, NULL},
+    {MSP_FC_SET_3D, "MSP_SET_3D", 0, NULL, NULL, handle3dSet},
+    {MSP_FC_RC_DEADBAND, "MSP_RC_DEADBAND", MSP_FC_RC_DEADBAND_SIZE, NULL,
+     writeRcDeadband, NULL},
+    {MSP_FC_SET_RC_DEADBAND, "MSP_SET_RC_DEADBAND", 0, NULL, NULL,
+     handleRcDeadbandSet},
+    {MSP_FC_INAV_PID, "MSP_INAV_PID", MSP_FC_INAV_PID_SIZE, NULL,
+     writeInavPid, NULL},
+    {MSP_FC_SET_INAV_PID, "MSP_SET_INAV_PID", 0, NULL, NULL,
+     handleInavPidSet},
+    {MSP_FC_PID_ADVANCED, "MSP_PID_ADVANCED", MSP_FC_PID_ADVANCED_SIZE, NULL,
+     writePidAdvanced, NULL},
+    {MSP_FC_SET_PID_ADVANCED, "MSP_SET_PID_ADVANCED", 0, NULL, NULL,
+     handlePidAdvancedSet},
+    {MSP_FC_FILTER_CONFIG, "MSP_FILTER_CONFIG", MSP_FC_FILTER_CONFIG_SIZE,
+     NULL, writeFilterConfig, NULL},
+    {MSP_FC_SET_FILTER_CONFIG, "MSP_SET_FILTER_CONFIG", 0, NULL, NULL,
+     handleFilterConfigSet},
+    {MSP_FC_RC_TUNING, "MSP_RC_TUNING", MSP_FC_RC_TUNING_SIZE, NULL,
+     writeRcTuning, NULL},
+    {MSP_FC_SET_RC_TUNING, "MSP_SET_RC_TUNING", 0, NULL, NULL,
+     handleRcTuningSet},
+    {MSP_FC_ADJUSTMENT_RANGES, "MSP_ADJUSTMENT_RANGES", MSP_FC_ADJUSTMENT_SIZE,
+     NULL, writeAdjustmentRanges, NULL},
+    {MSP_FC_SET_ADJUSTMENT_RANGE, "MSP_SET_ADJUSTMENT_RANGE", 0, NULL, NULL,
+     handleAdjustmentRangeSet},
+    {MSP2_INAV_LOGIC_CONDITIONS, "MSP2_INAV_LOGIC_CONDITIONS",
+     MSP_FC_SIZE_DYNAMIC, sizeLogicConditions, writeLogicConditions, NULL},
+    {MSP2_INAV_GVAR_STATUS, "MSP2_INAV_GVAR_STATUS", MSP_FC_GVAR_SIZE, NULL,
+     writeGvarStatus, NULL},
+    {MSP2_INAV_PROGRAMMING_PID, "MSP2_INAV_PROGRAMMING_PID",
+     MSP_FC_PROGRAMMING_PID_SIZE, NULL, writeProgrammingPid, NULL},
+    {MSP2_INAV_SET_PROGRAMMING_PID, "MSP2_INAV_SET_PROGRAMMING_PID", 0, NULL,
+     NULL, handleProgrammingPidSet},
+    {MSP2_INAV_PROGRAMMING_PID_STATUS, "MSP2_INAV_PROGRAMMING_PID_STATUS",
+     MSP_FC_PROGRAMMING_PID_STATUS_SIZE, NULL, writeProgrammingPidStatus, NULL},
+    {MSP_FC_SONAR, "MSP_SONAR", MSP_FC_SONAR_SIZE, NULL, writeSonar, NULL},
+    {MSP2_INAV_TEMPERATURES, "MSP2_INAV_TEMPERATURES",
+     MSP_FC_TEMPERATURES_SIZE, NULL, writeTemperatures, NULL},
+    {MSP2_INAV_EZ_TUNE, "MSP2_INAV_EZ_TUNE", MSP_FC_EZ_TUNE_SIZE, NULL,
+     writeEzTune, NULL},
+    {MSP2_INAV_EZ_TUNE_SET, "MSP2_INAV_EZ_TUNE_SET", 0, NULL, NULL,
+     handleEzTuneSet},
 };
 
 static const mspFcCommand_t *findCommand(uint16_t cmd)
@@ -2300,4 +3912,10 @@ __attribute__((weak)) bool mspFcSnapshotPidBank(pidBank_t *out)
 {
     (void)out;
     return false;
+}
+
+__attribute__((weak)) bool mspFcStorePidBank(const pidBank_t *bank)
+{
+    (void)bank;
+    return true;
 }

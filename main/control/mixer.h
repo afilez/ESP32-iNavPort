@@ -1,25 +1,18 @@
 /*
- * O2 - per-channel free mixer.
+ * O2 - iNav servo mixer.
  *
- * Each output channel selects one control axis and maps it through a signed
- * rate (microseconds at full deflection, Q16.16), an offset (Q16.16 us), an
- * optional reverse flag and a neutral pulse width. The result is clamped to
- * 1000..2000 us.
+ * Provenance: iNav 6.0 src/main/flight/servos.c:385-410 (accumulate every rule
+ * into servo[targetChannel], then scale the sum per output through
+ * servoParams[]), servos.c:206-220 (rule iteration stops at the first rate ==
+ * 0), servos.c:142-143 (scaleMax/scaleMin = travel / 500) and
+ * src/main/common/filter.c:183-194 (rateLimitFilterApply4, the per-rule speed
+ * limiter).
  *
- * Provenance: iNav 6.0 src/main/flight/servos.h servoMixer_t carries one
- * inputSource and rate per rule, and src/main/flight/servos.c
- * loadCustomServoMixer() copies the parameter group into the runtime array
- * currentServoMixer/servoRuleCount that the mixer reads. This project keeps
- * that runtime shape (mixerTable_t) and adds offset, reverse and neutral
- * because every rule targets its own PWM channel instead of accumulating into
- * a shared servo.
- *
- * The mixer holds one table. mixerInit(table, count) copies the supplied
- * table; mixerInit(NULL, count) loads the C1 parameters mix_<n>_src,
- * mix_<n>_rate, mix_<n>_offset, mix_<n>_reverse and mix_<n>_neutral, whose
- * defaults live in param_defaults.c. mixerReload() re-reads them after a
- * runtime parameter change. A missing parameter leaves that field at its safe
- * neutral value, so the C1 defaults are the only default store.
+ * The rules live in mixerProfiles[systemConfig.current_mixer_profile_index],
+ * seeded by main/config/pg.c; servoParams[] owns min/max/middle/rate per output
+ * (TARGET_PWM_MIN_US..TARGET_PWM_MAX_US, middle 1500). Rules read the shared
+ * input table built by main/fc/input_table.c, whose units are the iNav mixer
+ * units: +-500 for the stabilized and RC slots, +-1000 for GVAR.
  *
  * Contract: docs/fc/components/o2-mixer.md sections 3, 4 and 5.
  */
@@ -28,10 +21,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "fixed.h"
-#include "setpoint.h"
+#include "control/setpoint.h"
+#include "math/fixed.h"
+#include "rc/rc_channels.h"
 
-#define MIXER_MAX_CHANNELS        9u
 #define MIXER_MIN_US              1000u
 #define MIXER_MAX_US              2000u
 #define MIXER_DEFAULT_NEUTRAL_US  1500u
@@ -39,94 +32,35 @@
 /*
  * Usable PWM outputs.  The value follows the runtime pin-resource pool: the
  * output layer installs it with mixerSetUsableOutputs(); until then the
- * build-time declaration is used, and 0 keeps the legacy nine-slot report.
+ * build-time declaration is used.  0 means "no usable output".
  *
- * MIXER_MAX_CHANNELS is the rule-table size, not an output count: nine C1
- * rules back the MSP servo-configuration handlers, which index that table
- * with this count, so a larger PWM pool is reported clamped here.
+ * MAX_SUPPORTED_SERVOS (16) is the logical ceiling: every rule targetChannel
+ * and every servoParams[] slot lives below it.  MAX_SERVO_RULES (32) is the
+ * rule-table size only.
  */
 uint8_t mixerUsableOutputs(uint8_t declaredChannels);
 void mixerSetUsableOutputs(uint8_t channels);
 #define MIXER_USABLE_OUTPUTS(pwmChannels) mixerUsableOutputs(pwmChannels)
 
-#define MIXER_ANGLE_LIMIT_DEG     60
-#define MIXER_YAW_RATE_LIMIT_DPS  200
-
-/*
- * MSP2_INAV_SERVO_MIXER wire rate. iNav's servo mixer applies
- * (input * rate) / 100, where an input swing of 500 us is one full
- * deflection, so rate 100 is exactly the 500 us half-range. The wire range
- * is -1000..1000; the sign carries the direction.
- */
+/* Rate 100 is one full 500 us deflection; the wire range is -1000..1000. */
 #define MIXER_FULL_DEFLECTION_US  500
 #define MIXER_WIRE_RATE_FULL      100
 #define MIXER_WIRE_RATE_MAX       1000
 
-typedef enum {
-    MIXER_SRC_NONE, MIXER_SRC_ROLL, MIXER_SRC_PITCH,
-    MIXER_SRC_YAW, MIXER_SRC_THROTTLE
-} mixerSource_t;
-
-/* One rule; field order follows the mix_<n>_* parameter order. */
-typedef struct {
-    mixerSource_t src;
-    q16_t rate;
-    q16_t offset;
-    bool  reverse;
-    uint16_t neutral;
-    int8_t conditionId;
-} mixerRule_t;
-
-/* Previous name of one stored rule; kept for existing callers. */
-typedef mixerRule_t mixerChannel_t;
-
-/* Runtime copy of the rules, loaded once instead of per mixerApply() call. */
-typedef struct {
-    mixerRule_t rules[MIXER_MAX_CHANNELS];
-    uint8_t     count;
-} mixerTable_t;
-
-/* Copy the parameter-backed rules into out and return the installed count. */
-uint8_t mixerLoadTable(mixerTable_t *out);
-
-void mixerInit(mixerRule_t *table, uint8_t count);
-
-/* Re-read the parameter-backed rules, keeping the current channel count. */
-void mixerReload(void);
-
-void mixerApply(const controlSetpoint_t *ctl, uint16_t outUs[],
-                uint8_t channelCount);
-
-/* Source bound to output index, or MIXER_SRC_NONE when out of range. */
-mixerSource_t mixerGetSource(uint8_t index);
-
-uint8_t mixerGetChannelCount(void);
-
-/* Read or write one rule; the write goes through to the C1 parameters. */
-bool mixerRuleGet(uint8_t index, mixerRule_t *out);
-bool mixerRuleSet(uint8_t index, const mixerRule_t *rule);
-
-/* Q16.16 microseconds -> non-negative iNav wire magnitude, clamped to 1000. */
-int16_t mixerRateToWire(q16_t rate);
-
-/* Non-negative iNav wire magnitude 0..1000 -> Q16.16 microseconds. */
-bool mixerRateFromWire(int16_t wire, q16_t *rate);
-
-/* "NONE", "ROLL", "PITCH", "YAW" or "THROTTLE"; unknown ids render "NONE". */
-const char *mixerSourceName(mixerSource_t src);
-
 /*
- * PG_MIXER_PROFILE payload.  Provenance: iNav 6.0
- * src/main/flight/servos.h:107-131 (servoMixer_t, servoParam_t,
- * MAX_SUPPORTED_SERVOS, MAX_SERVO_RULES) and src/main/flight/mixer_profile.h
- * (mixerConfig_t, mixerProfile_t).  iNav stores the motor mixers alongside the
- * servo rules; this firmware drives servos only, so mixerProfile_t keeps just
- * the servo section.  The field order and widths are the project's PG block
- * contract.
+ * Provenance: iNav 6.0 src/main/flight/servos.h:107-131 (servoMixer_t,
+ * servoParam_t, MAX_SUPPORTED_SERVOS, MAX_SERVO_RULES) and
+ * src/main/flight/mixer_profile.h (mixerConfig_t, mixerProfile_t).  iNav stores
+ * the motor mixers alongside the servo rules; this firmware drives servos
+ * only, so mixerProfile_t keeps just the servo section.  The field order and
+ * widths are the project's PG block contract.
  */
 #define MAX_SUPPORTED_SERVOS 16
 #define MAX_SERVO_RULES      (2 * MAX_SUPPORTED_SERVOS)
 #define MAX_MIXER_PROFILE_COUNT 2
+
+_Static_assert(MAX_SERVO_RULES == 2 * MAX_SUPPORTED_SERVOS,
+               "MAX_SERVO_RULES is two rules per output");
 
 /* iNav flight/mixer.h:37-45; the stored platform value is this enum index. */
 typedef enum {
@@ -224,3 +158,51 @@ _Static_assert(sizeof(mixerProfile_t) == 200,
 
 extern mixerProfile_t mixerProfiles[MAX_MIXER_PROFILE_COUNT];
 extern servoParam_t servoParams[MAX_SUPPORTED_SERVOS];
+
+/*
+ * Effective rule count of the active profile: the index of the first rule with
+ * rate == 0, i.e. the iNav servoRuleCount equivalent (servos.c:206-220).
+ */
+uint8_t mixerLoadTable(void);
+
+/* Reset the per-rule speed limiter state (iNav loadCustomServoMixer). */
+void loadCustomServoMixer(void);
+
+/* One rule of the active profile; false when ruleIndex >= MAX_SERVO_RULES. */
+bool servoMixerGet(uint8_t ruleIndex, servoMixer_t *out);
+
+/*
+ * Write one rule of the active profile.  Rejects ruleIndex >= MAX_SERVO_RULES
+ * and targetChannel >= MAX_SUPPORTED_SERVOS (16, the logical servo ceiling).
+ */
+bool servoMixerSet(uint8_t ruleIndex, const servoMixer_t *in);
+
+/* True when an effective rule drives target from inputSource. */
+bool servoMixerTargetHasInput(uint8_t target, uint8_t inputSource);
+
+/* -1 is "always true"; otherwise logic condition conditionId must be set. */
+bool servoConditionAllows(int8_t conditionId);
+
+/* Name of one inputSource_e value; unknown ids render "NONE". */
+const char *inputSourceName(uint8_t inputSource);
+
+/*
+ * First target channel fed by INPUT_RC_THROTTLE or INPUT_STABILIZED_THROTTLE,
+ * or -1 when the active profile has no throttle rule.
+ */
+int8_t rcOutputThrottleIndex(void);
+
+/*
+ * Accumulate every effective rule into a 16-slot servo[] sum, scale each slot
+ * through servoParams[] and write the first count pulses.  inputTableBuild() is
+ * called internally, so rc and ctl follow its NULL semantics.  dtUs drives the
+ * per-rule speed limiter (0 keeps the previous limited value).
+ */
+void mixerApply(const rcChannels_t *rc, const controlSetpoint_t *ctl,
+                uint16_t outUs[], uint8_t count, uint32_t dtUs);
+
+/* Q16.16 microseconds -> non-negative iNav wire magnitude, clamped to 1000. */
+int16_t mixerRateToWire(q16_t rate);
+
+/* Non-negative iNav wire magnitude 0..1000 -> Q16.16 microseconds. */
+bool mixerRateFromWire(int16_t wire, q16_t *rate);

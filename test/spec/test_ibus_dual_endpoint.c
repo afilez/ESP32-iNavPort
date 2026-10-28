@@ -328,7 +328,7 @@ static void tick(uint32_t ms)
 
     ibusSlaveProcess();
     rxProcess();
-    rcOutputProcess(rxGetChannels(), NULL, OUTPUT_MODE_MANUAL);
+    rcOutputProcess(rxGetChannels(), NULL, OUTPUT_MODE_MANUAL, 1000u);
     ibusEscProcess(rxGetChannels(), rcOutputIsArmed());
     ibusTelemetryProcess();
 

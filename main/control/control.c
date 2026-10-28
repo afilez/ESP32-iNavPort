@@ -409,32 +409,32 @@ void controlProcess(const rcChannels_t *rc,
 
     if (failsafeActive) {
         controlResetState();
-        rcOutputProcess(rc, NULL, s_mode);
+        rcOutputProcess(rc, NULL, s_mode, dtUs);
     } else if (s_mode == OUTPUT_MODE_MANUAL) {
-        rcOutputProcess(rc, NULL, OUTPUT_MODE_MANUAL);
+        rcOutputProcess(rc, NULL, OUTPUT_MODE_MANUAL, dtUs);
     } else if (!rcUsable) {
         failsafeRequest_t request = { true, false, false };
 
         s_mode = OUTPUT_MODE_MANUAL;
         controlResetState();
         rcOutputSetFailsafeRequest(&request);
-        rcOutputProcess(rc, NULL, OUTPUT_MODE_MANUAL);
+        rcOutputProcess(rc, NULL, OUTPUT_MODE_MANUAL, dtUs);
     } else if (s_mode == OUTPUT_MODE_STAB) {
         controlBuildStabSetpoint(rc, attitude, dtUs, &ctl);
-        rcOutputProcess(rc, &ctl, OUTPUT_MODE_STAB);
+        rcOutputProcess(rc, &ctl, OUTPUT_MODE_STAB, dtUs);
     } else if (s_mode == OUTPUT_MODE_NAV) {
         if (!navFresh) {
             s_mode = OUTPUT_MODE_MANUAL;
             controlResetState();
-            rcOutputProcess(rc, NULL, OUTPUT_MODE_MANUAL);
+            rcOutputProcess(rc, NULL, OUTPUT_MODE_MANUAL, dtUs);
         } else {
             controlBuildNavSetpoint(attitude, dtUs, &ctl);
-            rcOutputProcess(rc, &ctl, OUTPUT_MODE_NAV);
+            rcOutputProcess(rc, &ctl, OUTPUT_MODE_NAV, dtUs);
         }
     } else {
         s_mode = OUTPUT_MODE_MANUAL;
         controlResetState();
-        rcOutputProcess(rc, NULL, OUTPUT_MODE_MANUAL);
+        rcOutputProcess(rc, NULL, OUTPUT_MODE_MANUAL, dtUs);
     }
 
     {

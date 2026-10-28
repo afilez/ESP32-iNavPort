@@ -1,323 +1,350 @@
 /*
- * O2 - per-channel free mixer.
+ * O2 - iNav servo mixer.
  *
- * Formula per channel:
- *   effectiveRate = reverse ? -rate : rate
- *   outUs = clamp(neutral + effectiveRate * axis + offset, 1000, 2000)
+ * Provenance: iNav 6.0 src/main/flight/servos.c:385-410, 206-220, 142-143 and
+ * src/main/common/filter.c:183-194.
  *
- * All Q16.16 products and the normalization divides go through F1. Offset is
- * added in Q16.16, then the pulse is rounded once to whole microseconds before
- * the clamp. MIXER_SRC_NONE ignores rate and offset and outputs neutral.
- *
- * The rules are copied from C1 once, by mixerInit() or mixerReload(); the
- * per-frame mixerApply() path only reads the runtime table, matching iNav 6.0
- * src/main/flight/servos.c, where loadCustomServoMixer() fills currentServoMixer
- * and the 100 Hz loop reads only that array.
+ * Per frame:
+ *   1. inputTableBuild(rc, ctl) rebuilds the shared input table.
+ *   2. Every effective rule (up to the first rate == 0) adds
+ *      inputLimited * rate / 100 into servo[targetChannel], where inputLimited
+ *      is the rule's own speed-limited input.
+ *   3. Each of the 16 slots is scaled once:
+ *        v      = servo[i] * servoParams[i].rate / 100
+ *        scaled = v * (max - middle) / 500    when v > 0
+ *        scaled = v * (middle - min) / 500    when v <= 0
+ *        out    = constrain(middle + scaled, min, max)
+ *      The two divisors 500 are iNav's scaleMax/scaleMin denominators
+ *      (servos.c:142-143); keeping the travel in the numerator reproduces the
+ *      float form exactly in integer arithmetic, without the 1/100 truncation
+ *      that a pre-divided scale factor would add.
  *
  * Contract: docs/fc/components/o2-mixer.md sections 3, 4 and 5.
  */
-#include "mixer.h"
+#include "control/mixer.h"
 
 #include <stddef.h>
 
-#include "config/param.h"
+#include "config/pg.h"
+#include "fc/input_table.h"
+#include "fc/logic_conditions.h"
 
-static const char *const s_srcNames[MIXER_MAX_CHANNELS] = {
-    "mix_0_src", "mix_1_src", "mix_2_src",
-    "mix_3_src", "mix_4_src", "mix_5_src",
-    "mix_6_src", "mix_7_src", "mix_8_src"
-};
+static uint8_t s_usableOutputs;
 
-static const char *const s_rateNames[MIXER_MAX_CHANNELS] = {
-    "mix_0_rate", "mix_1_rate", "mix_2_rate",
-    "mix_3_rate", "mix_4_rate", "mix_5_rate",
-    "mix_6_rate", "mix_7_rate", "mix_8_rate"
-};
+/* One Q16-free microsecond state per rule index (iNav servoSpeedLimitFilter). */
+static int32_t s_rateLimit[MAX_SERVO_RULES];
 
-static const char *const s_offsetNames[MIXER_MAX_CHANNELS] = {
-    "mix_0_offset", "mix_1_offset", "mix_2_offset",
-    "mix_3_offset", "mix_4_offset", "mix_5_offset",
-    "mix_6_offset", "mix_7_offset", "mix_8_offset"
-};
-
-static const char *const s_reverseNames[MIXER_MAX_CHANNELS] = {
-    "mix_0_reverse", "mix_1_reverse", "mix_2_reverse",
-    "mix_3_reverse", "mix_4_reverse", "mix_5_reverse",
-    "mix_6_reverse", "mix_7_reverse", "mix_8_reverse"
-};
-
-static const char *const s_neutralNames[MIXER_MAX_CHANNELS] = {
-    "mix_0_neutral", "mix_1_neutral", "mix_2_neutral",
-    "mix_3_neutral", "mix_4_neutral", "mix_5_neutral",
-    "mix_6_neutral", "mix_7_neutral", "mix_8_neutral"
-};
-
-static mixerTable_t s_mixer;
-
-static q16_t s_angleLimitQ16 = MIXER_ANGLE_LIMIT_DEG * Q16_ONE;
-static q16_t s_yawLimitQ16 = MIXER_YAW_RATE_LIMIT_DPS * Q16_ONE;
-
-static uint16_t mixerClampNeutral(uint16_t neutral)
+void mixerSetUsableOutputs(uint8_t channels)
 {
-    if (neutral < MIXER_MIN_US) {
-        return MIXER_MIN_US;
-    }
-    if (neutral > MIXER_MAX_US) {
-        return MIXER_MAX_US;
-    }
-    return neutral;
+    s_usableOutputs = channels;
 }
 
-static uint16_t mixerClampPulse(int64_t us)
+uint8_t mixerUsableOutputs(uint8_t declaredChannels)
 {
-    if (us < (int64_t)MIXER_MIN_US) {
-        return MIXER_MIN_US;
-    }
-    if (us > (int64_t)MIXER_MAX_US) {
-        return MIXER_MAX_US;
-    }
-    return (uint16_t)us;
-}
+    uint8_t channels = s_usableOutputs != 0 ? s_usableOutputs
+                                            : declaredChannels;
 
-static q16_t mixerAxisFromQ15(q15_t axis)
-{
-    return q16MulQ15(Q16_ONE, axis);
-}
-
-static q16_t mixerThrottleAxis(q15_t axis)
-{
-    q16_t value = mixerAxisFromQ15(axis);
-
-    if (value < 0) {
+    if (channels == 0) {
         return 0;
     }
-    if (value > Q16_ONE) {
-        return Q16_ONE;
+    return channels > MAX_SUPPORTED_SERVOS ? MAX_SUPPORTED_SERVOS : channels;
+}
+
+static const servoMixer_t *mixerActiveRules(void)
+{
+    uint8_t profile = systemConfig.current_mixer_profile_index;
+
+    if (profile >= MAX_MIXER_PROFILE_COUNT) {
+        profile = 0;
+    }
+    return mixerProfiles[profile].ServoMixers;
+}
+
+uint8_t mixerLoadTable(void)
+{
+    const servoMixer_t *rules = mixerActiveRules();
+    uint8_t count = 0;
+
+    while (count < MAX_SERVO_RULES && rules[count].rate != 0) {
+        ++count;
+    }
+    return count;
+}
+
+void loadCustomServoMixer(void)
+{
+    for (uint8_t i = 0; i < MAX_SERVO_RULES; ++i) {
+        s_rateLimit[i] = 0;
+    }
+}
+
+bool servoMixerGet(uint8_t ruleIndex, servoMixer_t *out)
+{
+    if (ruleIndex >= MAX_SERVO_RULES || out == NULL) {
+        return false;
+    }
+    *out = mixerActiveRules()[ruleIndex];
+    return true;
+}
+
+bool servoMixerSet(uint8_t ruleIndex, const servoMixer_t *in)
+{
+    if (ruleIndex >= MAX_SERVO_RULES || in == NULL) {
+        return false;
+    }
+    if (in->targetChannel >= MAX_SUPPORTED_SERVOS) {
+        return false;
+    }
+
+    uint8_t profile = systemConfig.current_mixer_profile_index;
+
+    if (profile >= MAX_MIXER_PROFILE_COUNT) {
+        profile = 0;
+    }
+    mixerProfiles[profile].ServoMixers[ruleIndex] = *in;
+    return true;
+}
+
+bool servoMixerTargetHasInput(uint8_t target, uint8_t inputSource)
+{
+    const servoMixer_t *rules = mixerActiveRules();
+    uint8_t count = mixerLoadTable();
+
+    for (uint8_t i = 0; i < count; ++i) {
+        if (rules[i].targetChannel == target &&
+            rules[i].inputSource == inputSource) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool servoConditionAllows(int8_t conditionId)
+{
+    if (conditionId < 0) {
+        return true;
+    }
+    return logicConditionGetValue((uint8_t)conditionId) != 0;
+}
+
+static int32_t mixerConstrain(int32_t value, int32_t low, int32_t high)
+{
+    if (value < low) {
+        return low;
+    }
+    if (value > high) {
+        return high;
     }
     return value;
 }
 
-static uint16_t mixerNeutralPulse(const mixerRule_t *rule)
+/*
+ * iNav rateLimitFilterApply4 (common/filter.c:183-194): a symmetric slope limit
+ * of speed * 10 us/s, applied to the raw input of one rule.  speed == 0 is the
+ * pass-through branch; dtUs == 0 keeps the previous state.
+ */
+static int32_t mixerLimitRate(uint8_t ruleIndex, int32_t target, uint8_t speed,
+                              uint32_t dtUs)
 {
-    return mixerClampNeutral(rule->neutral);
-}
+    int32_t previous = s_rateLimit[ruleIndex];
+    int32_t out;
 
-static uint16_t mixerPulse(const mixerRule_t *rule, q16_t axis)
-{
-    uint16_t neutral;
-    int64_t delta;
-    int64_t totalQ16;
-    int64_t magnitude;
-    int64_t us;
-
-    if (rule->src == MIXER_SRC_NONE || rule->src > MIXER_SRC_THROTTLE) {
-        return mixerNeutralPulse(rule);
-    }
-
-    neutral = mixerNeutralPulse(rule);
-    delta = q16Mul(rule->rate, axis);
-    if (rule->reverse) {
-        delta = -delta;
-    }
-
-    totalQ16 = ((int64_t)neutral << 16) + delta + rule->offset;
-    if (totalQ16 >= 0) {
-        us = (totalQ16 + 0x8000) >> 16;
+    if (speed == 0) {
+        out = target;
+    } else if (dtUs == 0) {
+        out = previous;
     } else {
-        magnitude = -totalQ16;
-        us = -((magnitude + 0x8000) >> 16);
+        int64_t maxDeltaUs =
+            (int64_t)speed * 10 * (int64_t)dtUs / 1000000;
+
+        out = mixerConstrain(target, previous - (int32_t)maxDeltaUs,
+                             previous + (int32_t)maxDeltaUs);
     }
 
-    return mixerClampPulse(us);
+    s_rateLimit[ruleIndex] = out;
+    return out;
 }
 
-static void mixerResetRule(mixerRule_t *rule)
+void mixerApply(const rcChannels_t *rc, const controlSetpoint_t *ctl,
+                uint16_t outUs[], uint8_t count, uint32_t dtUs)
 {
-    rule->src = MIXER_SRC_NONE;
-    rule->rate = 0;
-    rule->offset = 0;
-    rule->reverse = false;
-    rule->neutral = MIXER_DEFAULT_NEUTRAL_US;
-}
-
-static void mixerLoadRule(uint8_t index, mixerRule_t *rule)
-{
-    int32_t value;
-
-    mixerResetRule(rule);
-
-    if (paramGet(s_srcNames[index], &value) &&
-        value >= (int32_t)MIXER_SRC_NONE &&
-        value <= (int32_t)MIXER_SRC_THROTTLE) {
-        rule->src = (mixerSource_t)value;
-    }
-    if (paramGet(s_rateNames[index], &value)) {
-        rule->rate = value;
-    }
-    if (paramGet(s_offsetNames[index], &value)) {
-        rule->offset = value;
-    }
-    if (paramGet(s_reverseNames[index], &value)) {
-        rule->reverse = (value != 0);
-    }
-    if (paramGet(s_neutralNames[index], &value)) {
-        rule->neutral = (uint16_t)value;
-    }
-}
-
-static void mixerStoreRule(uint8_t index, const mixerRule_t *rule)
-{
-    (void)paramSet(s_srcNames[index], (int32_t)rule->src, NULL);
-    (void)paramSet(s_rateNames[index], (int32_t)rule->rate, NULL);
-    (void)paramSet(s_offsetNames[index], (int32_t)rule->offset, NULL);
-    (void)paramSet(s_reverseNames[index], rule->reverse ? 1 : 0, NULL);
-    (void)paramSet(s_neutralNames[index], (int32_t)rule->neutral, NULL);
-}
-
-uint8_t mixerLoadTable(mixerTable_t *out)
-{
-    uint8_t i;
-
-    if (out == NULL) {
-        return 0;
-    }
-
-    for (i = 0; i < MIXER_MAX_CHANNELS; ++i) {
-        mixerLoadRule(i, &out->rules[i]);
-    }
-    out->count = MIXER_MAX_CHANNELS;
-    return out->count;
-}
-
-void mixerInit(mixerRule_t *table, uint8_t count)
-{
-    uint8_t i;
-
-    if (count > MIXER_MAX_CHANNELS) {
-        count = MIXER_MAX_CHANNELS;
-    }
-
-    for (i = 0; i < count; ++i) {
-        if (table != NULL) {
-            s_mixer.rules[i] = table[i];
-        } else {
-            mixerLoadRule(i, &s_mixer.rules[i]);
-        }
-    }
-
-    for (i = count; i < MIXER_MAX_CHANNELS; ++i) {
-        mixerResetRule(&s_mixer.rules[i]);
-    }
-
-    s_mixer.count = count;
-}
-
-void mixerReload(void)
-{
-    uint8_t count = s_mixer.count;
-
-    mixerInit(NULL, count != 0u ? count : MIXER_MAX_CHANNELS);
-}
-
-void mixerApply(const controlSetpoint_t *ctl, uint16_t outUs[],
-                uint8_t channelCount)
-{
-    q16_t axes[4] = {0, 0, 0, 0};
-    uint8_t i;
+    int32_t servo[MAX_SUPPORTED_SERVOS] = { 0 };
+    const servoMixer_t *rules;
+    uint8_t ruleCount;
+    uint8_t outputs;
 
     if (outUs == NULL) {
         return;
     }
 
-    if (ctl != NULL) {
-        if (ctl->axesValid) {
-            axes[0] = mixerAxisFromQ15(ctl->axis[0]);
-            axes[1] = mixerAxisFromQ15(ctl->axis[1]);
-            axes[2] = mixerAxisFromQ15(ctl->axis[2]);
-        } else {
-            axes[0] = q16Div(ctl->rollDeg, s_angleLimitQ16);
-            axes[1] = q16Div(ctl->pitchDeg, s_angleLimitQ16);
-            axes[2] = q16Div(ctl->yawRateDps, s_yawLimitQ16);
-        }
-        axes[3] = mixerThrottleAxis(ctl->axis[3]);
-    }
+    inputTableBuild(rc, ctl);
+    rules = mixerActiveRules();
+    ruleCount = mixerLoadTable();
 
-    for (i = 0; i < channelCount; ++i) {
-        q16_t axis = 0;
+    for (uint8_t i = 0; i < ruleCount; ++i) {
+        const servoMixer_t *rule = &rules[i];
+        int16_t value = 0;
+        int32_t limited;
 
-        if (i >= s_mixer.count) {
-            outUs[i] = MIXER_DEFAULT_NEUTRAL_US;
+        if (rule->targetChannel >= MAX_SUPPORTED_SERVOS) {
             continue;
         }
-
-        switch (s_mixer.rules[i].src) {
-        case MIXER_SRC_ROLL:
-            axis = axes[0];
-            break;
-        case MIXER_SRC_PITCH:
-            axis = axes[1];
-            break;
-        case MIXER_SRC_YAW:
-            axis = axes[2];
-            break;
-        case MIXER_SRC_THROTTLE:
-            axis = axes[3];
-            break;
-        case MIXER_SRC_NONE:
-        default:
-            break;
+        if (servoConditionAllows(rule->conditionId) &&
+            !inputTableGet(rule->inputSource, &value)) {
+            value = 0;
         }
+        limited = mixerLimitRate(i, value, rule->speed, dtUs);
+        servo[rule->targetChannel] += limited * rule->rate / 100;
+    }
 
-        outUs[i] = mixerPulse(&s_mixer.rules[i], axis);
+    outputs = count > MAX_SUPPORTED_SERVOS ? MAX_SUPPORTED_SERVOS : count;
+    for (uint8_t i = 0; i < MAX_SUPPORTED_SERVOS; ++i) {
+        const servoParam_t *param = &servoParams[i];
+        int64_t value = (int64_t)servo[i] * param->rate / 100;
+        int64_t scaled;
+        int32_t pulse;
+
+        if (value > 0) {
+            scaled = value * (param->max - param->middle) /
+                     MIXER_FULL_DEFLECTION_US;
+        } else {
+            scaled = value * (param->middle - param->min) /
+                     MIXER_FULL_DEFLECTION_US;
+        }
+        pulse = mixerConstrain((int32_t)(param->middle + scaled), param->min,
+                               param->max);
+        if (i < outputs) {
+            outUs[i] = (uint16_t)pulse;
+        }
     }
 }
 
-mixerSource_t mixerGetSource(uint8_t index)
+int8_t rcOutputThrottleIndex(void)
 {
-    if (index >= s_mixer.count) {
-        return MIXER_SRC_NONE;
+    const servoMixer_t *rules = mixerActiveRules();
+    uint8_t count = mixerLoadTable();
+
+    for (uint8_t i = 0; i < count; ++i) {
+        if (rules[i].inputSource == INPUT_RC_THROTTLE ||
+            rules[i].inputSource == INPUT_STABILIZED_THROTTLE) {
+            return (int8_t)rules[i].targetChannel;
+        }
     }
-    return s_mixer.rules[index].src;
+    return -1;
 }
 
-uint8_t mixerGetChannelCount(void)
+const char *inputSourceName(uint8_t inputSource)
 {
-    return s_mixer.count;
-}
-
-bool mixerRuleGet(uint8_t index, mixerRule_t *out)
-{
-    if (index >= s_mixer.count || out == NULL) {
-        return false;
-    }
-    *out = s_mixer.rules[index];
-    return true;
-}
-
-bool mixerRuleSet(uint8_t index, const mixerRule_t *rule)
-{
-    if (index >= s_mixer.count || rule == NULL) {
-        return false;
-    }
-
-    s_mixer.rules[index] = *rule;
-    mixerStoreRule(index, rule);
-    return true;
-}
-
-const char *mixerSourceName(mixerSource_t src)
-{
-    switch (src) {
-    case MIXER_SRC_ROLL:
+    switch (inputSource) {
+    case INPUT_STABILIZED_ROLL:
         return "ROLL";
-    case MIXER_SRC_PITCH:
+    case INPUT_STABILIZED_PITCH:
         return "PITCH";
-    case MIXER_SRC_YAW:
+    case INPUT_STABILIZED_YAW:
         return "YAW";
-    case MIXER_SRC_THROTTLE:
+    case INPUT_STABILIZED_THROTTLE:
         return "THROTTLE";
-    case MIXER_SRC_NONE:
+    case INPUT_RC_ROLL:
+        return "RC_ROLL";
+    case INPUT_RC_PITCH:
+        return "RC_PITCH";
+    case INPUT_RC_YAW:
+        return "RC_YAW";
+    case INPUT_RC_THROTTLE:
+        return "RC_THROTTLE";
+    case INPUT_RC_CH5:
+        return "RC_CH5";
+    case INPUT_RC_CH6:
+        return "RC_CH6";
+    case INPUT_RC_CH7:
+        return "RC_CH7";
+    case INPUT_RC_CH8:
+        return "RC_CH8";
+    case INPUT_GIMBAL_PITCH:
+        return "GIMBAL_PITCH";
+    case INPUT_GIMBAL_ROLL:
+        return "GIMBAL_ROLL";
+    case INPUT_FEATURE_FLAPS:
+        return "FLAPS";
+    case INPUT_RC_CH9:
+        return "RC_CH9";
+    case INPUT_RC_CH10:
+        return "RC_CH10";
+    case INPUT_RC_CH11:
+        return "RC_CH11";
+    case INPUT_RC_CH12:
+        return "RC_CH12";
+    case INPUT_RC_CH13:
+        return "RC_CH13";
+    case INPUT_RC_CH14:
+        return "RC_CH14";
+    case INPUT_RC_CH15:
+        return "RC_CH15";
+    case INPUT_RC_CH16:
+        return "RC_CH16";
+    case INPUT_STABILIZED_ROLL_PLUS:
+        return "ROLL+";
+    case INPUT_STABILIZED_ROLL_MINUS:
+        return "ROLL-";
+    case INPUT_STABILIZED_PITCH_PLUS:
+        return "PITCH+";
+    case INPUT_STABILIZED_PITCH_MINUS:
+        return "PITCH-";
+    case INPUT_STABILIZED_YAW_PLUS:
+        return "YAW+";
+    case INPUT_STABILIZED_YAW_MINUS:
+        return "YAW-";
+    case INPUT_MAX:
+        return "MAX";
+    case INPUT_GVAR_0:
+        return "GVAR0";
+    case INPUT_GVAR_1:
+        return "GVAR1";
+    case INPUT_GVAR_2:
+        return "GVAR2";
+    case INPUT_GVAR_3:
+        return "GVAR3";
+    case INPUT_GVAR_4:
+        return "GVAR4";
+    case INPUT_GVAR_5:
+        return "GVAR5";
+    case INPUT_GVAR_6:
+        return "GVAR6";
+    case INPUT_GVAR_7:
+        return "GVAR7";
+    case INPUT_MIXER_TRANSITION:
+        return "MIXER_TRANSITION";
     default:
         return "NONE";
     }
+}
+
+int16_t mixerRateToWire(q16_t rate)
+{
+    int64_t scaled;
+    int64_t denominator = (int64_t)MIXER_FULL_DEFLECTION_US * Q16_ONE;
+    int64_t wire;
+
+    scaled = (int64_t)rate * MIXER_WIRE_RATE_FULL;
+    if (scaled < 0) {
+        scaled = -scaled;
+    }
+    wire = (scaled + denominator / 2) / denominator;
+    if (wire > MIXER_WIRE_RATE_MAX) {
+        wire = MIXER_WIRE_RATE_MAX;
+    }
+    return (int16_t)wire;
+}
+
+bool mixerRateFromWire(int16_t wire, q16_t *rate)
+{
+    int64_t scaled;
+
+    if (rate == NULL || wire < 0 || wire > MIXER_WIRE_RATE_MAX) {
+        return false;
+    }
+    scaled = (int64_t)wire * MIXER_FULL_DEFLECTION_US * Q16_ONE /
+             MIXER_WIRE_RATE_FULL;
+    *rate = (q16_t)scaled;
+    return true;
 }

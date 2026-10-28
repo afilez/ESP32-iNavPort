@@ -43,8 +43,20 @@
 #define MSP_JUMBO_HEADER_SIZE   2   /* additional header for payload >= 255 */
 #define MSP_V2_EXTRA_SIZE       3   /* v2 fields in v1 packet */
 
-#define MSP_PORT_INBUF_SIZE    192
-#define MSP_PORT_OUTBUF_SIZE   512
+/*
+ * 512 bytes, for two independent reasons:
+ *
+ *  1. Input: MSP2_INAV_SET_SERVO_MIXER (0x2021) carries up to
+ *     MAX_SERVO_RULES * 6 = 192 bytes of payload plus the 8-byte header.
+ *  2. Safety: mspPacket_t.payload IS this array, and the console relays a v2
+ *     reply through a stack mspPacket_t (console.c handleMsp() memcpy into
+ *     out.payload).  MSP2_INAV_SERVO_MIXER (0x2020) now answers with two
+ *     profiles of 32 rules, i.e. 384 bytes; the old 192 would overflow that
+ *     relay struct by 192 bytes.  MSP_PORT_OUTBUF_SIZE only governs the
+ *     reply[]/frame[] scratch buffers, not this struct.
+ */
+#define MSP_PORT_INBUF_SIZE    512
+#define MSP_PORT_OUTBUF_SIZE   1024
 
 /* State machine states */
 typedef enum {
@@ -91,6 +103,16 @@ void mspPacketReset(void);
 
 /* Encode MSP packet into bytes (for sending response) */
 int mspEncodePacket(mspPacket_t *packet, uint8_t *buf, int bufSize);
+
+/* Encode an MSP error reply for a rejected request.  iNav answers a failed
+ * command with the same header version as the request, the direction byte
+ * '!' instead of '>' and an empty payload
+ * (iNav/6.0/src/main/msp/msp_serial.c:300-340).  version is the request
+ * packet version (0 = MSPv1, 2 = MSPv2 native); any other value is treated as
+ * v1.  Returns the number of bytes written, or 0 when bufSize is too small.
+ * Never allocates; the caller owns buf. */
+int mspEncodeErrorPacket(uint16_t cmd, uint8_t version, uint8_t *buf,
+                         int bufSize);
 
 /* CRC8 DVB-S2 implementation */
 uint8_t mspCrc8DvbS2(uint8_t crc, const uint8_t *data, int len);
