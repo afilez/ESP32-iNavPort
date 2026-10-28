@@ -18,8 +18,10 @@
 #include "config/param.h"
 #include "config/pg.h"
 #include "control/control.h"
+#include "fc/controlrate_profile.h"
 #include "fake_clock.h"
 #include "hal_pwm.h"
+#include "math/rc_curves.h"
 #include "mock_pwm.h"
 #include "rc/failsafe.h"
 #include "rc/rc_channels.h"
@@ -309,7 +311,11 @@ static void test_stab_pitch_step_direction_and_saturation(void)
     TEST_ASSERT_TRUE(pulseUs(FC_PITCH_INDEX) < FC_FAILSAFE_US);
 }
 
-/* Positive yaw stick produces a positive yaw command up to the rate limit. */
+/*
+ * iNav negates the yaw stick (fc_core.c:395), so a positive yaw channel drives
+ * a negative rate target.  The magnitude is unchanged: 100 dps (the PID axis
+ * clamp) over the mixer's 200 dps normalisation is 250 us.
+ */
 static void test_stab_yaw_step_direction_and_saturation(void)
 {
     rcChannels_t channels;
@@ -326,26 +332,25 @@ static void test_stab_yaw_step_direction_and_saturation(void)
     controlSetMode(OUTPUT_MODE_STAB);
     processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
     first = pulseUs(FC_YAW_INDEX);
-    TEST_ASSERT_TRUE(first > FC_FAILSAFE_US);
+    TEST_ASSERT_TRUE(first < FC_FAILSAFE_US);
     TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US, pulseUs(FC_ROLL_INDEX));
     TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US, pulseUs(FC_PITCH_INDEX));
 
     for (int i = 0; i < 10; i++) {
         processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
     }
-    TEST_ASSERT_TRUE(pulseUs(FC_YAW_INDEX) > first);
+    TEST_ASSERT_TRUE(pulseUs(FC_YAW_INDEX) < first);
 
     for (int i = 0; i < 800; i++) {
         processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
     }
-    /* yaw rate limit 100 dps over the mixer's 200 dps normalisation: +250 us. */
-    TEST_ASSERT_UINT16_WITHIN(2, 1750, pulseUs(FC_YAW_INDEX));
+    TEST_ASSERT_UINT16_WITHIN(2, 1250, pulseUs(FC_YAW_INDEX));
 
     channels.us[3] = 1000;
     for (int i = 0; i < 800; i++) {
         processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
     }
-    TEST_ASSERT_TRUE(pulseUs(FC_YAW_INDEX) < FC_FAILSAFE_US);
+    TEST_ASSERT_TRUE(pulseUs(FC_YAW_INDEX) > FC_FAILSAFE_US);
 }
 
 /* The pitch axis uses its own 30 deg authority for anti-windup. */
@@ -1009,6 +1014,172 @@ static void test_pid_bank_null_is_rejected(void)
     TEST_ASSERT_EQUAL_MEMORY(&before, &after, sizeof(before));
 }
 
+/*
+ * rcLookup fixture exported from a host build of iNav 6.0's own
+ * src/main/fc/rc_curves.c (commit 4695d6a92cee5d3e1fcdc8f784db7b69570d4de3,
+ * rcLookup at line 56) compiled verbatim against stub headers that only
+ * declare the throttle-curve dependencies, then queried for
+ * expo in {0, 50, 100} x x in {0, +-125, +-250, +-375, +-500}.
+ */
+static const int16_t s_rcLookupFixture[3][9] = {
+    {0, 125, 250, 375, 500, -125, -250, -375, -500},
+    {0, 66, 156, 293, 500, -66, -156, -293, -500},
+    {0, 8, 62, 211, 500, -8, -62, -211, -500},
+};
+
+static void test_rc_lookup_matches_inav_fixture(void)
+{
+    const int16_t xs[9] = {0, 125, 250, 375, 500, -125, -250, -375, -500};
+    const uint8_t expos[3] = {0, 50, 100};
+
+    for (int e = 0; e < 3; e++) {
+        for (int i = 0; i < 9; i++) {
+            TEST_ASSERT_EQUAL_INT16(s_rcLookupFixture[e][i],
+                                    rcLookup(xs[i], expos[e]));
+        }
+    }
+    TEST_ASSERT_EQUAL_INT16(250, rcLookup(250, 0));
+}
+
+/*
+ * The three-point contract must hold for every expo, including the shipped
+ * stabilized default of 70: only intermediate points may move.
+ */
+static void test_rc_lookup_three_point_contract(void)
+{
+    for (int expo = 0; expo <= 100; expo++) {
+        TEST_ASSERT_EQUAL_INT16(0, rcLookup(0, (uint8_t)expo));
+        TEST_ASSERT_EQUAL_INT16(500, rcLookup(500, (uint8_t)expo));
+        TEST_ASSERT_EQUAL_INT16(-500, rcLookup(-500, (uint8_t)expo));
+    }
+    TEST_ASSERT_EQUAL_INT16(500, rcLookup(500, 70));
+    TEST_ASSERT_EQUAL_INT16(-500, rcLookup(-500, 70));
+    TEST_ASSERT_EQUAL_INT16(0, rcLookup(0, 70));
+}
+
+static void test_rc_deadband_and_range_helpers(void)
+{
+    TEST_ASSERT_EQUAL_INT32(0, scaleRange(250, 0, 500, -500, 500));
+    TEST_ASSERT_EQUAL_INT32(500, scaleRange(500, 0, 500, 0, 500));
+    TEST_ASSERT_EQUAL_INT32(-500, scaleRange(-500, -500, 0, -500, 0));
+
+    TEST_ASSERT_EQUAL_INT32(20, applyDeadbandRescaled(20, 0, -500, 500));
+    TEST_ASSERT_EQUAL_INT32(0, applyDeadbandRescaled(20, 30, -500, 500));
+    TEST_ASSERT_EQUAL_INT32(0, applyDeadbandRescaled(-20, 30, -500, 500));
+    TEST_ASSERT_EQUAL_INT32(74, applyDeadbandRescaled(100, 30, -500, 500));
+    TEST_ASSERT_EQUAL_INT32(-75, applyDeadbandRescaled(-100, 30, -500, 500));
+    TEST_ASSERT_EQUAL_INT32(500, applyDeadbandRescaled(500, 30, -500, 500));
+
+    TEST_ASSERT_EQUAL_INT32(0, scaleRangef((q16_t)(250 << 16), 0,
+                                           (q16_t)(500 << 16),
+                                           (q16_t)(-500 << 16),
+                                           (q16_t)(500 << 16)));
+}
+
+static void test_get_axis_rc_command(void)
+{
+    TEST_ASSERT_EQUAL_INT16(0, getAxisRcCommand(1500, 70, 0));
+    TEST_ASSERT_EQUAL_INT16(500, getAxisRcCommand(2000, 0, 0));
+    TEST_ASSERT_EQUAL_INT16(-500, getAxisRcCommand(1000, 0, 0));
+    TEST_ASSERT_EQUAL_INT16(500, getAxisRcCommand(2300, 70, 0));
+    TEST_ASSERT_EQUAL_INT16(-500, getAxisRcCommand(700, 70, 0));
+    TEST_ASSERT_EQUAL_INT16(156, getAxisRcCommand(1750, 50, 0));
+    TEST_ASSERT_EQUAL_INT16(0, getAxisRcCommand(1520, 0, 30));
+    TEST_ASSERT_EQUAL_INT16(74, getAxisRcCommand(1600, 0, 30));
+}
+
+/* The three cases that separate truncation from round-half-to-even. */
+static void test_pid_rc_command_to_angle_truncates(void)
+{
+    TEST_ASSERT_EQUAL_INT16(1, pidRcCommandToAngle(1, 500));
+    TEST_ASSERT_EQUAL_INT16(0, pidRcCommandToAngle(1, 450));
+    TEST_ASSERT_EQUAL_INT16(0, pidRcCommandToAngle(-1, 450));
+
+    TEST_ASSERT_EQUAL_INT16(300, pidRcCommandToAngle(250, 600));
+    TEST_ASSERT_EQUAL_INT16(-300, pidRcCommandToAngle(-250, 600));
+    TEST_ASSERT_EQUAL_INT16(450, pidRcCommandToAngle(600, 450));
+    TEST_ASSERT_EQUAL_INT16(-450, pidRcCommandToAngle(-600, 450));
+    TEST_ASSERT_EQUAL_INT16(0, pidRcCommandToAngle(0, 450));
+}
+
+static void test_set_control_rate_profile_switches_live_copy(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(70, controlRateProfileActive()->stabilized.rcExpo8);
+
+    controlRateProfiles[1].stabilized.rcExpo8 = 0;
+    controlRateProfiles[1].stabilized.rcYawExpo8 = 0;
+    setControlRateProfile(1);
+    TEST_ASSERT_EQUAL_UINT8(0, controlRateProfileActive()->stabilized.rcExpo8);
+    TEST_ASSERT_EQUAL_UINT8(0, controlRateProfileActive()->stabilized.rcYawExpo8);
+
+    setControlRateProfile(MAX_CONTROL_RATE_PROFILE_COUNT);
+    TEST_ASSERT_EQUAL_UINT8(0, controlRateProfileActive()->stabilized.rcExpo8);
+
+    setControlRateProfile(0);
+    TEST_ASSERT_EQUAL_UINT8(70, controlRateProfileActive()->stabilized.rcExpo8);
+}
+
+/*
+ * A mid-stick yaw step must shrink when the active profile raises the yaw
+ * expo: the transient is P-only, so the first output tracks the stick command
+ * before the integrator winds to the axis clamp.
+ */
+static void test_stab_yaw_follows_active_yaw_expo(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+    attitudeSnapshot_t attitude;
+    uint16_t steep;
+    uint16_t shallow;
+
+    makeChannels(&channels, 1000, 1000);
+    makeInactiveVerdict(&verdict);
+    makeLevelAttitude(&attitude);
+    armManual(&channels, &verdict);
+    channels.us[3] = 1750;
+
+    controlSetMode(OUTPUT_MODE_STAB);
+    processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+    steep = pulseUs(FC_YAW_INDEX);
+
+    controlSetMode(OUTPUT_MODE_MANUAL);
+    controlSetMode(OUTPUT_MODE_STAB);
+    controlRateProfiles[1].stabilized.rcYawExpo8 = 100;
+    setControlRateProfile(1);
+    processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+    shallow = pulseUs(FC_YAW_INDEX);
+
+    TEST_ASSERT_TRUE(steep < FC_FAILSAFE_US);
+    TEST_ASSERT_TRUE(shallow < FC_FAILSAFE_US);
+    TEST_ASSERT_TRUE(shallow > steep);
+
+    controlSetMode(OUTPUT_MODE_MANUAL);
+    setControlRateProfile(0);
+}
+
+/* A three-channel frame stays in the manual branch and never reads us[3]. */
+static void test_stab_short_frame_does_not_read_sticks(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+    attitudeSnapshot_t attitude;
+
+    makeChannels(&channels, 1000, 1000);
+    makeInactiveVerdict(&verdict);
+    makeLevelAttitude(&attitude);
+    armManual(&channels, &verdict);
+
+    channels.us[0] = 2000;
+    controlSetMode(OUTPUT_MODE_STAB);
+    processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+    TEST_ASSERT_TRUE(pulseUs(FC_ROLL_INDEX) > FC_FAILSAFE_US);
+
+    channels.count = 3;
+    processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+    TEST_ASSERT_EQUAL_INT(OUTPUT_MODE_MANUAL, controlGetMode());
+    assertFailsafePulses();
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1042,5 +1213,13 @@ int main(void)
     RUN_TEST(test_pid_bank_change_clears_stale_integrator);
     RUN_TEST(test_pid_bank_unchanged_keeps_integrator);
     RUN_TEST(test_pid_bank_null_is_rejected);
+    RUN_TEST(test_rc_lookup_matches_inav_fixture);
+    RUN_TEST(test_rc_lookup_three_point_contract);
+    RUN_TEST(test_rc_deadband_and_range_helpers);
+    RUN_TEST(test_get_axis_rc_command);
+    RUN_TEST(test_pid_rc_command_to_angle_truncates);
+    RUN_TEST(test_set_control_rate_profile_switches_live_copy);
+    RUN_TEST(test_stab_yaw_follows_active_yaw_expo);
+    RUN_TEST(test_stab_short_frame_does_not_read_sticks);
     return UNITY_END();
 }

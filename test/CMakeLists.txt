@@ -388,6 +388,7 @@ add_executable(test_calibration
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
@@ -434,6 +435,7 @@ add_executable(test_msp_fc
     spec/mocks/mock_ws2812.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
@@ -475,6 +477,7 @@ add_executable(test_console
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
@@ -524,6 +527,7 @@ foreach(port_target ${PORT_CONFIG_TARGETS})
         ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
         ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
         ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
+        ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
         ${CMAKE_SOURCE_DIR}/../main/control/pid.c
         ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
         ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
@@ -718,6 +722,8 @@ add_executable(test_rc_output
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/control/control.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
+    ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
@@ -770,6 +776,8 @@ add_executable(test_control
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/control/control.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
+    ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
@@ -798,6 +806,8 @@ add_executable(test_input_table
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/control/control.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
+    ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
@@ -928,6 +938,8 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/attitude/quat.c
     ${CMAKE_SOURCE_DIR}/../main/math/fft_q15.c
     ${CMAKE_SOURCE_DIR}/../main/control/control.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
+    ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c

@@ -19,6 +19,7 @@
 
 #include "config/param.h"
 #include "config/pg.h"
+#include "fc/controlrate_profile.h"
 #include "fc/legacy_config.h"
 #include "config/pg_registry.h"
 #include "config/port_config.h"
@@ -144,6 +145,15 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_CURRENT_METER_CONFIG_SIZE  7
 #define MSP_FC_SENSOR_CONFIG_SIZE         6
 #define MSP_FC_RATE_PROFILE_SIZE         15
+/*
+ * Rate wire limits from iNav 6.0 src/main/fc/settings.yaml: roll/pitch
+ * ROLL_PITCH_RATE_MIN/MAX = 4/180, yaw yaw_rate min/max = 1/180.  fc_msp.c
+ * applies them on every write.
+ */
+#define MSP_FC_RATE_ROLL_PITCH_MIN       4
+#define MSP_FC_RATE_ROLL_PITCH_MAX       180
+#define MSP_FC_RATE_YAW_MIN              1
+#define MSP_FC_RATE_YAW_MAX              180
 #define MSP_FC_SAFEHOME_SIZE             10
 #define MSP_FC_LOGIC_CONDITIONS_STATUS_SIZE 256
 #define MSP_FC_LOGIC_CONDITION_SET_SIZE  (1 + LOGIC_CONDITION_WIRE_SIZE)
@@ -2204,15 +2214,35 @@ static void writeSensorConfig(uint8_t *reply)
     reply[5] = (uint8_t)paramValue("opflow_hardware", SENSOR_HARDWARE_NONE);
 }
 
+static uint8_t mspClampU8(uint8_t value, uint8_t low, uint8_t high)
+{
+    return value < low ? low : (value > high ? high : value);
+}
+
 /*
  * MSP2_INAV_RATE_PROFILE (0x2007), 15 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:694-715).
- * The control law uses fixed limits (main/control/setpoint.h); no expo or rate
- * profile is stored, so every field reports zero.
+ * (iNav/6.0/src/main/fc/fc_msp.c:694-714).  dynPID_on_YAW and
+ * fixedWingTauMs are not on the wire in iNav either: the Configurator edits
+ * them through MSP2_COMMON_SETTING.
  */
 static void writeRateProfile(uint8_t *reply)
 {
-    memset(reply, 0, MSP_FC_RATE_PROFILE_SIZE);
+    const controlRateConfig_t *profile = controlRateProfileActive();
+
+    reply[0] = profile->throttle.rcMid8;
+    reply[1] = profile->throttle.rcExpo8;
+    reply[2] = profile->throttle.dynPID;
+    putU16(&reply[3], profile->throttle.pa_breakpoint);
+    reply[5] = profile->stabilized.rcExpo8;
+    reply[6] = profile->stabilized.rcYawExpo8;
+    reply[7] = profile->stabilized.rates[0];
+    reply[8] = profile->stabilized.rates[1];
+    reply[9] = profile->stabilized.rates[2];
+    reply[10] = profile->manual.rcExpo8;
+    reply[11] = profile->manual.rcYawExpo8;
+    reply[12] = profile->manual.rates[0];
+    reply[13] = profile->manual.rates[1];
+    reply[14] = profile->manual.rates[2];
 }
 
 /*
@@ -2970,16 +3000,55 @@ static int handleReboot(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP2_INAV_SET_RATE_PROFILE (0x2008), 15 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:1899-1938). iNav pushes the rates through
- * constrain(); this firmware stores no rate profile (the control law uses
- * fixed limits), so a validated frame is acknowledged without changing state.
+ * (iNav/6.0/src/main/fc/fc_msp.c:1899-1938).  Writes the active profile and
+ * reloads the control-law copy, the role iNav gives its
+ * currentControlRateProfile pointer.
  */
 static int handleRateProfileSet(const mspPacket_t *request, uint8_t *reply,
                                 int replySize)
 {
+    uint8_t index = systemConfig.current_profile_index;
+    controlRateConfig_t *profile;
+
     (void)reply;
     (void)replySize;
-    return request->dataSize == MSP_FC_RATE_PROFILE_SIZE ? 0 : -1;
+    if (request->dataSize != MSP_FC_RATE_PROFILE_SIZE ||
+        index >= MAX_CONTROL_RATE_PROFILE_COUNT) {
+        return -1;
+    }
+    profile = &controlRateProfiles[index];
+
+    profile->throttle.rcMid8 = request->payload[0];
+    profile->throttle.rcExpo8 = request->payload[1];
+    profile->throttle.dynPID = request->payload[2];
+    profile->throttle.pa_breakpoint = readU16(&request->payload[3]);
+    profile->stabilized.rcExpo8 = request->payload[5];
+    profile->stabilized.rcYawExpo8 = request->payload[6];
+    for (uint8_t axis = 0; axis < 3; axis++) {
+        uint8_t rate = request->payload[7 + axis];
+
+        profile->stabilized.rates[axis] =
+            (axis == 2)
+                ? (uint8_t)mspClampU8(rate, MSP_FC_RATE_YAW_MIN,
+                                      MSP_FC_RATE_YAW_MAX)
+                : (uint8_t)mspClampU8(rate, MSP_FC_RATE_ROLL_PITCH_MIN,
+                                      MSP_FC_RATE_ROLL_PITCH_MAX);
+    }
+    profile->manual.rcExpo8 = request->payload[10];
+    profile->manual.rcYawExpo8 = request->payload[11];
+    for (uint8_t axis = 0; axis < 3; axis++) {
+        uint8_t rate = request->payload[12 + axis];
+
+        profile->manual.rates[axis] =
+            (axis == 2)
+                ? (uint8_t)mspClampU8(rate, MSP_FC_RATE_YAW_MIN,
+                                      MSP_FC_RATE_YAW_MAX)
+                : (uint8_t)mspClampU8(rate, MSP_FC_RATE_ROLL_PITCH_MIN,
+                                      MSP_FC_RATE_ROLL_PITCH_MAX);
+    }
+
+    setControlRateProfile(index);
+    return 0;
 }
 
 /*
@@ -3387,40 +3456,60 @@ static int handleFilterConfigSet(const mspPacket_t *request, uint8_t *reply,
     return 0;
 }
 
+/*
+ * MSP_RC_TUNING (111), 11 bytes (iNav/6.0/src/main/fc/fc_msp.c:681-692).
+ * Byte 0 is iNav's retired rcRate8 and always reads 100; the rest projects the
+ * active control-rate profile.
+ */
 static void writeRcTuning(uint8_t *reply)
 {
-    const mspLegacyConfig_t *c = mspLegacyConfigConst();
-    reply[0] = c->rcRate8;
-    reply[1] = c->rcExpo8;
-    reply[2] = c->rates[0];
-    reply[3] = c->rates[1];
-    reply[4] = c->rates[2];
-    reply[5] = c->throttleDynPid;
-    reply[6] = c->throttleRcMid8;
-    reply[7] = c->throttleRcExpo8;
-    putU16(&reply[8], c->throttlePaBreakpoint);
-    reply[10] = c->rcYawExpo8;
+    const controlRateConfig_t *profile = controlRateProfileActive();
+
+    reply[0] = 100;
+    reply[1] = profile->stabilized.rcExpo8;
+    reply[2] = profile->stabilized.rates[0];
+    reply[3] = profile->stabilized.rates[1];
+    reply[4] = profile->stabilized.rates[2];
+    reply[5] = profile->throttle.dynPID;
+    reply[6] = profile->throttle.rcMid8;
+    reply[7] = profile->throttle.rcExpo8;
+    putU16(&reply[8], profile->throttle.pa_breakpoint);
+    reply[10] = profile->stabilized.rcYawExpo8;
 }
 
 static int handleRcTuningSet(const mspPacket_t *request, uint8_t *reply,
                              int replySize)
 {
-    mspLegacyConfig_t *c = mspLegacyConfig();
+    uint8_t index = systemConfig.current_profile_index;
+    controlRateConfig_t *profile;
+
     (void)reply;
     (void)replySize;
-    if (request->dataSize != MSP_FC_RC_TUNING_SIZE) {
+    if (request->dataSize != MSP_FC_RC_TUNING_SIZE ||
+        index >= MAX_CONTROL_RATE_PROFILE_COUNT) {
         return -1;
     }
-    c->rcRate8 = request->payload[0];
-    c->rcExpo8 = request->payload[1];
-    c->rates[0] = request->payload[2];
-    c->rates[1] = request->payload[3];
-    c->rates[2] = request->payload[4];
-    c->throttleDynPid = request->payload[5];
-    c->throttleRcMid8 = request->payload[6];
-    c->throttleRcExpo8 = request->payload[7];
-    c->throttlePaBreakpoint = readU16(&request->payload[8]);
-    c->rcYawExpo8 = request->payload[10];
+    profile = &controlRateProfiles[index];
+
+    /* request->payload[0] is rcRate8: retired in iNav 6.0, ignored by design. */
+    profile->stabilized.rcExpo8 = request->payload[1];
+    for (uint8_t axis = 0; axis < 3; axis++) {
+        uint8_t rate = request->payload[2 + axis];
+
+        profile->stabilized.rates[axis] =
+            (axis == 2)
+                ? (uint8_t)mspClampU8(rate, MSP_FC_RATE_YAW_MIN,
+                                      MSP_FC_RATE_YAW_MAX)
+                : (uint8_t)mspClampU8(rate, MSP_FC_RATE_ROLL_PITCH_MIN,
+                                      MSP_FC_RATE_ROLL_PITCH_MAX);
+    }
+    profile->throttle.dynPID = request->payload[5];
+    profile->throttle.rcMid8 = request->payload[6];
+    profile->throttle.rcExpo8 = request->payload[7];
+    profile->throttle.pa_breakpoint = readU16(&request->payload[8]);
+    profile->stabilized.rcYawExpo8 = request->payload[10];
+
+    setControlRateProfile(index);
     return 0;
 }
 

@@ -103,6 +103,14 @@ uint8_t pidGainToWire(q16_t gain);
 q16_t pidGainFromWire(uint8_t wire);
 
 /*
+ * iNav pidRcCommandToAngle() (inav-6.0/src/main/flight/pid.c:405-409) as an
+ * integer map: stick is +-500, maxInclination is decidegrees, the result is
+ * decidegrees. The single expression truncates toward zero, which is what the
+ * plan fixes for maxIncl=500/stick=1 -> 1 and maxIncl=450/stick=+-1 -> 0.
+ */
+int16_t pidRcCommandToAngle(int16_t stick, int16_t maxInclination);
+
+/*
  * PG_PID_PROFILE payload: the gains for one profile plus the attitude and
  * fixed-wing limits that belong to it.  Field order and widths follow the
  * project's PG block contract, not iNav's pidProfile_t (which also carries the

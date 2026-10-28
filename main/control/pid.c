@@ -19,16 +19,21 @@
 #define PID_DT_MAX_US 100000u
 #define PID_US_PER_S 1000000L
 
-/* Clamp an intermediate term to the module limit. */
-static q16_t pidClampTerm(int64_t value)
+/* Clamp an intermediate term to the axis limit. */
+static q16_t pidClampTerm(int64_t value, q16_t limit)
 {
-    if (value > PID_TERM_LIMIT_Q16) {
-        return PID_TERM_LIMIT_Q16;
+    if (value > limit) {
+        return limit;
     }
-    if (value < -PID_TERM_LIMIT_Q16) {
-        return (q16_t)-PID_TERM_LIMIT_Q16;
+    if (value < -limit) {
+        return (q16_t)-limit;
     }
     return (q16_t)value;
+}
+
+static q16_t pidLimit(const pidState_t *state)
+{
+    return state->limit > 0 ? state->limit : PID_TERM_LIMIT_Q16;
 }
 
 /* dt in Q16.16 seconds, computed once per update. */
@@ -49,6 +54,14 @@ void pidStateReset(pidState_t *state)
     state->initialised = true;
 }
 
+void pidStateSetLimit(pidState_t *state, q16_t limit)
+{
+    if (state == NULL) {
+        return;
+    }
+    state->limit = (limit > 0 && limit <= PID_TERM_LIMIT_Q16) ? limit : 0;
+}
+
 q16_t pidUpdate(pidState_t *state, const pidTerms_t *terms, q16_t error,
                 q16_t rate, uint32_t dtUs)
 {
@@ -58,6 +71,7 @@ q16_t pidUpdate(pidState_t *state, const pidTerms_t *terms, q16_t error,
     int64_t iStep;
     int64_t preOut;
     q16_t dt;
+    q16_t limit;
 
     if (state == NULL || terms == NULL) {
         return 0;
@@ -65,6 +79,7 @@ q16_t pidUpdate(pidState_t *state, const pidTerms_t *terms, q16_t error,
     if (!state->initialised) {
         pidStateReset(state);
     }
+    limit = pidLimit(state);
 
     pTerm = q16Mul(terms->P, error);
     dTerm = -(int64_t)q16Mul(terms->D, rate);
@@ -75,7 +90,7 @@ q16_t pidUpdate(pidState_t *state, const pidTerms_t *terms, q16_t error,
      * return value is the P + I part of the output, clamped.
      */
     if (dtUs == 0) {
-        return pidClampTerm(pTerm + state->integ);
+        return pidClampTerm(pTerm + state->integ, limit);
     }
 
     if (dtUs > PID_DT_MAX_US) {
@@ -91,18 +106,18 @@ q16_t pidUpdate(pidState_t *state, const pidTerms_t *terms, q16_t error,
     preOut = pTerm + state->integ + dTerm + ffTerm;
 
     /* Conditional integration: do not push further into saturation. */
-    if (!((preOut >= PID_TERM_LIMIT_Q16 && iStep > 0) ||
-          (preOut <= -PID_TERM_LIMIT_Q16 && iStep < 0))) {
-        state->integ = pidClampTerm((int64_t)state->integ + iStep);
+    if (!((preOut >= limit && iStep > 0) ||
+          (preOut <= -limit && iStep < 0))) {
+        state->integ = pidClampTerm((int64_t)state->integ + iStep, limit);
     } else {
-        state->integ = pidClampTerm(state->integ);
+        state->integ = pidClampTerm(state->integ, limit);
     }
 
     state->prevError = error;
     state->prevMeasurement = rate;
     state->prevDterm = (q16_t)dTerm;
 
-    return pidClampTerm(pTerm + state->integ + dTerm + ffTerm);
+    return pidClampTerm(pTerm + state->integ + dTerm + ffTerm, limit);
 }
 
 uint8_t pidGainToWire(q16_t gain)
@@ -126,4 +141,14 @@ q16_t pidGainFromWire(uint8_t wire)
     }
     return (q16_t)(((int64_t)wire * Q16_ONE + (PID_WIRE_SCALE / 2)) /
                    PID_WIRE_SCALE);
+}
+
+int16_t pidRcCommandToAngle(int16_t stick, int16_t maxInclination)
+{
+    if (stick < -500) {
+        stick = -500;
+    } else if (stick > 500) {
+        stick = 500;
+    }
+    return (int16_t)(((int32_t)stick * (int32_t)maxInclination) / 500);
 }

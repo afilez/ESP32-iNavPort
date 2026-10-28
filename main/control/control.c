@@ -25,8 +25,10 @@
 #include <string.h>
 
 #include "config/param.h"
+#include "config/pg.h"
 #include "fc/controlrate_profile.h"
 #include "math/fixed.h"
+#include "math/rc_curves.h"
 #include "pid.h"
 #include "platform.h"
 #include "rc/rc_output.h"
@@ -121,21 +123,15 @@ static bool controlImuFresh(const imuSample_t *imu, uint32_t nowMs)
     return (uint32_t)(nowMs - imu->timestampMs) <= CONTROL_IMU_STALE_MS;
 }
 
-static q16_t controlStickRatio(q15_t axis)
-{
-    q16_t ratio = q16MulQ15(Q16_ONE, axis);
-
-    return q16Clamp(ratio, -Q16_ONE, Q16_ONE);
-}
-
-static q16_t controlStickToAngle(q15_t axis, q16_t limit)
-{
-    return q16Clamp(q16Mul(controlStickRatio(axis), limit), -limit, limit);
-}
-
 static bool controlRcUsable(const rcChannels_t *rc)
 {
     return rc != NULL && rc->valid && rc->count >= 4U;
+}
+
+/* Q16.16 degrees -> decidegrees, the unit pidRcCommandToAngle() consumes. */
+static int16_t controlQ16DegToDecideg(q16_t degrees)
+{
+    return (int16_t)(((int64_t)degrees * 10) / Q16_ONE);
 }
 
 void controlGetLimits(q16_t *rollDeg, q16_t *pitchDeg, q16_t *yawRateDps)
@@ -167,6 +163,7 @@ bool controlInit(void)
     q16_t pitchLimit;
     q16_t yawRateLimit;
 
+    setControlRateProfile(systemConfig.current_profile_index);
     controlGetLimits(&rollLimit, &pitchLimit, &yawRateLimit);
     s_rollLimit = rollLimit > 0 ? rollLimit : CONTROL_DEFAULT_ROLL_LIMIT_Q16;
     s_pitchLimit = pitchLimit > 0 ? pitchLimit : CONTROL_DEFAULT_PITCH_LIMIT_Q16;
@@ -323,6 +320,9 @@ static void controlBuildStabSetpoint(const rcChannels_t *rc,
                                      controlSetpoint_t *ctl)
 {
     controlSetpoint_t manual;
+    const controlRateConfig_t *rateProfile = controlRateProfileActive();
+    int16_t cmd;
+    int16_t angleDecideg;
     q16_t desiredRoll;
     q16_t desiredPitch;
     q16_t desiredYawRate;
@@ -337,9 +337,38 @@ static void controlBuildStabSetpoint(const rcChannels_t *rc,
         return;
     }
 
-    desiredRoll = controlStickToAngle(manual.axis[0], s_rollLimit);
-    desiredPitch = controlStickToAngle(manual.axis[1], s_pitchLimit);
-    desiredYawRate = controlStickToAngle(manual.axis[2], s_yawRateLimit);
+    /*
+     * A frame shorter than four channels cannot carry AETR sticks; the
+     * setpoint stays invalid and the output layer falls back to the manual
+     * path instead of reading rc->us[] out of range.
+     */
+    if (rc == NULL || rc->count < 4U) {
+        return;
+    }
+
+    /*
+     * iNav fc_core.c:393-395 with the AETR wire order of this tree
+     * (us[0] roll, us[1] pitch, us[3] yaw).  Deadband is fixed at 0 this round:
+     * this tree has no rcControlsConfig, so no parameter is added.  Yaw keeps
+     * iNav's negative sign.
+     */
+    cmd = getAxisRcCommand((int16_t)rc->us[0],
+                           rateProfile->stabilized.rcExpo8, 0);
+    angleDecideg = pidRcCommandToAngle(cmd,
+                                       controlQ16DegToDecideg(s_rollLimit));
+    desiredRoll = (q16_t)angleDecideg * Q16_ONE / 10;
+
+    cmd = getAxisRcCommand((int16_t)rc->us[1],
+                           rateProfile->stabilized.rcExpo8, 0);
+    angleDecideg = pidRcCommandToAngle(cmd,
+                                       controlQ16DegToDecideg(s_pitchLimit));
+    desiredPitch = (q16_t)angleDecideg * Q16_ONE / 10;
+
+    cmd = -getAxisRcCommand((int16_t)rc->us[3],
+                            rateProfile->stabilized.rcYawExpo8, 0);
+    desiredYawRate =
+        (q16_t)pidRcCommandToAngle(cmd, (int16_t)(s_yawRateLimit / Q16_ONE)) *
+        Q16_ONE;
 
     controlRunAttitudeLoop(attitude, dtUs, desiredRoll, desiredPitch,
                            desiredYawRate, ctl);

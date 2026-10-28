@@ -6,8 +6,9 @@
  * at misc.  Field order and widths are the project's PG block contract; the
  * int16 alignment rounds 19 -> 20 bytes.
  *
- * No behaviour lives here yet: TODO 2 adds math/rc_curves.c and
- * fc/controlrate_profile.c, and config/pg.c owns reset and storage.
+ * config/pg.c owns the storage instance, reset and migration.  The live copy
+ * the control law reads is owned by fc/controlrate_profile.c, which mirrors
+ * iNav's currentControlRateProfile pointer without sharing the PG state.
  */
 #pragma once
 
@@ -47,3 +48,13 @@ _Static_assert(sizeof(controlRateConfig_t) == 20,
                "controlRateConfig_t must match the PG block width table");
 
 extern controlRateConfig_t controlRateProfiles[MAX_CONTROL_RATE_PROFILE_COUNT];
+
+/*
+ * iNav fc/controlrate_profile.c setControlRateProfile().  Copies
+ * controlRateProfiles[index] into the live control-law copy; an out-of-range
+ * index is ignored, so a corrupt stored index cannot select a missing profile.
+ */
+void setControlRateProfile(uint8_t index);
+
+/* Live copy read by the control law (expo and rates). Never NULL. */
+const controlRateConfig_t *controlRateProfileActive(void);

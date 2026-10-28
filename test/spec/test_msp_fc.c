@@ -8,6 +8,7 @@
 #include "config/pg_registry.h"
 #include "config/port_config.h"
 #include "control/mixer.h"
+#include "fc/controlrate_profile.h"
 #include "fc/logic_conditions.h"
 #include "fc/rc_modes.h"
 #include "led/led_config.h"
@@ -111,6 +112,32 @@ static const char *const s_failsafeParamNames[] = {
 systemConfig_t systemConfig;
 mixerProfile_t mixerProfiles[MAX_MIXER_PROFILE_COUNT];
 servoParam_t servoParams[MAX_SUPPORTED_SERVOS];
+controlRateConfig_t controlRateProfiles[MAX_CONTROL_RATE_PROFILE_COUNT];
+
+/*
+ * Factory values for the rate-profile double, mirroring config/pg.c
+ * controlRateProfilesReset(): throttle 50/0/0/1500/1500, stabilized 70/20 and
+ * rates 20, manual 35/20 and rates 100, camera angle 0.
+ */
+static void resetControlRateProfiles(void)
+{
+    for (uint8_t i = 0; i < MAX_CONTROL_RATE_PROFILE_COUNT; i++) {
+        memset(&controlRateProfiles[i], 0, sizeof(controlRateProfiles[i]));
+        controlRateProfiles[i].throttle.rcMid8 = 50;
+        controlRateProfiles[i].throttle.pa_breakpoint = 1500;
+        controlRateProfiles[i].throttle.fixedWingTauMs = 1500;
+        controlRateProfiles[i].stabilized.rcExpo8 = 70;
+        controlRateProfiles[i].stabilized.rcYawExpo8 = 20;
+        controlRateProfiles[i].stabilized.rates[0] = 20;
+        controlRateProfiles[i].stabilized.rates[1] = 20;
+        controlRateProfiles[i].stabilized.rates[2] = 20;
+        controlRateProfiles[i].manual.rcExpo8 = 35;
+        controlRateProfiles[i].manual.rcYawExpo8 = 20;
+        controlRateProfiles[i].manual.rates[0] = 100;
+        controlRateProfiles[i].manual.rates[1] = 100;
+        controlRateProfiles[i].manual.rates[2] = 100;
+    }
+}
 
 static servoMixer_t defaultMixerRule(uint8_t index)
 {
@@ -471,6 +498,8 @@ void setUp(void)
     s_activeBoxes = 0;
     s_armingFlags = 0;
     resetMixerDoubles();
+    resetControlRateProfiles();
+    setControlRateProfile(0);
     mspPacketReset();
     mspSensorInit();
     logicConditionsInit();
@@ -4136,19 +4165,127 @@ static void test_rx_display_group_registered(void)
     TEST_ASSERT_EQUAL_PTR(rxGroup, pgRegistryFindByParam("serialrx_uart"));
 }
 
+/*
+ * 0x2007 projects every wire-visible field of the active profile, in iNav's
+ * order (fc_msp.c:694-714).  dynPID_on_YAW and fixedWingTauMs are absent from
+ * the wire in iNav too.
+ */
 static void test_rate_profile_payload(void)
 {
-    const uint8_t expected[15] = {0};
+    const uint8_t expected[15] = {
+        55,          /* throttle.rcMid8 */
+        7,           /* throttle.rcExpo8 */
+        23,          /* throttle.dynPID */
+        0x34, 0x12,  /* throttle.pa_breakpoint 0x1234 */
+        71,          /* stabilized.rcExpo8 */
+        21,          /* stabilized.rcYawExpo8 */
+        31, 32, 33,  /* stabilized.rates R/P/Y */
+        41,          /* manual.rcExpo8 */
+        42,          /* manual.rcYawExpo8 */
+        51, 52, 53,  /* manual.rates R/P/Y */
+    };
+
+    controlRateProfiles[0].throttle.rcMid8 = 55;
+    controlRateProfiles[0].throttle.rcExpo8 = 7;
+    controlRateProfiles[0].throttle.dynPID = 23;
+    controlRateProfiles[0].throttle.pa_breakpoint = 0x1234;
+    controlRateProfiles[0].stabilized.rcExpo8 = 71;
+    controlRateProfiles[0].stabilized.rcYawExpo8 = 21;
+    controlRateProfiles[0].stabilized.rates[0] = 31;
+    controlRateProfiles[0].stabilized.rates[1] = 32;
+    controlRateProfiles[0].stabilized.rates[2] = 33;
+    controlRateProfiles[0].manual.rcExpo8 = 41;
+    controlRateProfiles[0].manual.rcYawExpo8 = 42;
+    controlRateProfiles[0].manual.rates[0] = 51;
+    controlRateProfiles[0].manual.rates[1] = 52;
+    controlRateProfiles[0].manual.rates[2] = 53;
+    setControlRateProfile(0);
 
     expectReply(0x2007, expected, (int)sizeof(expected));
 }
 
-static void test_set_rate_profile_validates(void)
+/* Every in-range field of the 15-byte frame survives the write and read back. */
+static void test_set_rate_profile_round_trip(void)
 {
-    const uint8_t payload[15] = {0};
+    const uint8_t payload[15] = {
+        60, 9, 24, 0x2C, 0x01, 66, 26, 36, 46, 56, 46, 27, 96, 76, 86,
+    };
 
     TEST_ASSERT_TRUE(runAccepted(0x2008, payload, (int)sizeof(payload)));
     TEST_ASSERT_FALSE(runAccepted(0x2008, payload, 14));
+
+    expectReply(0x2007, payload, (int)sizeof(payload));
+}
+
+/* Writes land on systemConfig.current_profile_index, never on a fixed slot. */
+static void test_set_rate_profile_follows_active_profile(void)
+{
+    const uint8_t payload[15] = {
+        61, 11, 25, 0x10, 0x27, 68, 28, 38, 48, 58, 48, 29, 98, 78, 88,
+    };
+
+    systemConfig.current_profile_index = 1;
+    TEST_ASSERT_TRUE(runAccepted(0x2008, payload, (int)sizeof(payload)));
+
+    TEST_ASSERT_EQUAL_UINT8(61, controlRateProfiles[1].throttle.rcMid8);
+    TEST_ASSERT_EQUAL_UINT8(68, controlRateProfiles[1].stabilized.rcExpo8);
+    TEST_ASSERT_EQUAL_UINT8(38, controlRateProfiles[1].stabilized.rates[0]);
+    TEST_ASSERT_EQUAL_UINT8(88, controlRateProfiles[1].manual.rates[2]);
+    TEST_ASSERT_EQUAL_UINT8(50, controlRateProfiles[0].throttle.rcMid8);
+    TEST_ASSERT_EQUAL_UINT8(70, controlRateProfiles[0].stabilized.rcExpo8);
+    TEST_ASSERT_EQUAL_UINT8(20, controlRateProfiles[0].stabilized.rates[0]);
+    TEST_ASSERT_EQUAL_UINT8(100, controlRateProfiles[0].manual.rates[2]);
+    expectReply(0x2007, payload, (int)sizeof(payload));
+
+    systemConfig.current_profile_index = 0;
+}
+
+/* iNav clamps the wire rates on write: 4..180 roll/pitch, 1..180 yaw. */
+static void test_set_rate_profile_clamps_rates(void)
+{
+    const uint8_t payload[15] = {
+        50, 0, 0, 0xDC, 0x05, 70, 20, 0, 0, 0, 35, 20, 0, 0, 0,
+    };
+
+    TEST_ASSERT_TRUE(runAccepted(0x2008, payload, (int)sizeof(payload)));
+    TEST_ASSERT_EQUAL_UINT8(4, controlRateProfiles[0].stabilized.rates[0]);
+    TEST_ASSERT_EQUAL_UINT8(4, controlRateProfiles[0].stabilized.rates[1]);
+    TEST_ASSERT_EQUAL_UINT8(1, controlRateProfiles[0].stabilized.rates[2]);
+    TEST_ASSERT_EQUAL_UINT8(4, controlRateProfiles[0].manual.rates[0]);
+    TEST_ASSERT_EQUAL_UINT8(1, controlRateProfiles[0].manual.rates[2]);
+}
+
+/* MSP_RC_TUNING projects the same profile; byte 0 is iNav's retired rcRate8. */
+static void test_rc_tuning_projects_rate_profile(void)
+{
+    const uint8_t expected[11] = {
+        100, 70, 20, 20, 20, 0, 50, 0, 0xDC, 0x05, 20,
+    };
+
+    expectReply(111, expected, (int)sizeof(expected));
+}
+
+static void test_set_rc_tuning_projects_and_ignores_rc_rate8(void)
+{
+    const uint8_t payload[11] = {
+        77, 43, 45, 46, 47, 13, 62, 6, 0x10, 0x27, 31,
+    };
+    uint8_t expected[11];
+
+    TEST_ASSERT_TRUE(runAccepted(204, payload, (int)sizeof(payload)));
+    TEST_ASSERT_EQUAL_UINT8(43, controlRateProfiles[0].stabilized.rcExpo8);
+    TEST_ASSERT_EQUAL_UINT8(45, controlRateProfiles[0].stabilized.rates[0]);
+    TEST_ASSERT_EQUAL_UINT8(47, controlRateProfiles[0].stabilized.rates[2]);
+    TEST_ASSERT_EQUAL_UINT8(13, controlRateProfiles[0].throttle.dynPID);
+    TEST_ASSERT_EQUAL_UINT8(62, controlRateProfiles[0].throttle.rcMid8);
+    TEST_ASSERT_EQUAL_UINT8(6, controlRateProfiles[0].throttle.rcExpo8);
+    TEST_ASSERT_EQUAL_UINT16(0x2710,
+                             controlRateProfiles[0].throttle.pa_breakpoint);
+    TEST_ASSERT_EQUAL_UINT8(31, controlRateProfiles[0].stabilized.rcYawExpo8);
+
+    expected[0] = 100;
+    memcpy(&expected[1], &payload[1], sizeof(expected) - 1);
+    expectReply(111, expected, (int)sizeof(expected));
 }
 
 static void test_output_mapping_payload(void)
@@ -4891,7 +5028,11 @@ int main(void)
     RUN_TEST(test_rx_display_group_registered);
     RUN_TEST(test_sensor_params_registered);
     RUN_TEST(test_rate_profile_payload);
-    RUN_TEST(test_set_rate_profile_validates);
+    RUN_TEST(test_set_rate_profile_round_trip);
+    RUN_TEST(test_set_rate_profile_follows_active_profile);
+    RUN_TEST(test_set_rate_profile_clamps_rates);
+    RUN_TEST(test_rc_tuning_projects_rate_profile);
+    RUN_TEST(test_set_rc_tuning_projects_and_ignores_rc_rate8);
     RUN_TEST(test_output_mapping_payload);
     RUN_TEST(test_mixer_page_command_names);
     RUN_TEST(test_mixer_page_timer_output_mode_is_empty_ack);

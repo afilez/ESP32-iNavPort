@@ -14,6 +14,12 @@ for dir in main/math main/attitude main/control main/nav main/sensors; do
     [ -d "$dir" ] || continue
     HITS=0
     while IFS= read -r -d '' file; do
+        # batteryProfile_t.motor mirrors iNav's float throttleIdle/throttleScale
+        # verbatim; it is a storage copy with no arithmetic here, and the single
+        # conversion to Q16 lives in main/fc/input_table.c.
+        case "$file" in
+            main/sensors/battery.h) continue ;;
+        esac
         if strip_comments "$file" | grep -nE '\b(float|double)\b'; then
             echo "FAIL: float/double in $dir"
             HITS=1

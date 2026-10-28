@@ -370,6 +370,83 @@ static void test_large_dt_no_overflow(void)
                             pidUpdate(&state, &terms, Q16(-32767.0), Q16(-32767.0), 100000));
 }
 
+static void test_per_axis_limit_bounds_output_and_integrator(void)
+{
+    pidState_t state;
+    pidTerms_t terms;
+    const q16_t limit = Q16(30.0);
+
+    memset(&state, 0, sizeof(state));
+    pidTerms(&terms, 0.0, 1.0, 0.0, 0.0);
+    pidStateReset(&state);
+    pidStateSetLimit(&state, limit);
+
+    for (int i = 0; i < 2000; i++) {
+        q16_t out = pidUpdate(&state, &terms, Q16(1.0), 0, 100000);
+
+        TEST_ASSERT_TRUE(out <= limit);
+        TEST_ASSERT_TRUE(state.integ <= limit);
+    }
+    assertNear(toD(state.integ), 30.0, 1e-3, "per-axis integrator clamp");
+}
+
+static void test_per_axis_limit_clamps_both_rails(void)
+{
+    pidState_t state;
+    pidTerms_t terms;
+
+    memset(&state, 0, sizeof(state));
+    pidTerms(&terms, 8.0, 0.0, 0.0, 0.0);
+    pidStateReset(&state);
+    pidStateSetLimit(&state, Q16(30.0));
+
+    TEST_ASSERT_EQUAL_INT32(Q16(30.0),
+                            pidUpdate(&state, &terms, Q16(100.0), 0, 10000));
+    TEST_ASSERT_EQUAL_INT32(-Q16(30.0),
+                            pidUpdate(&state, &terms, Q16(-100.0), 0, 10000));
+}
+
+static void test_reset_preserves_per_axis_limit(void)
+{
+    pidState_t state;
+    pidTerms_t terms;
+
+    memset(&state, 0, sizeof(state));
+    pidTerms(&terms, 8.0, 0.0, 0.0, 0.0);
+    pidStateReset(&state);
+    pidStateSetLimit(&state, Q16(30.0));
+    pidStateReset(&state);
+
+    TEST_ASSERT_EQUAL_INT32(Q16(30.0), state.limit);
+    TEST_ASSERT_EQUAL_INT32(Q16(30.0),
+                            pidUpdate(&state, &terms, Q16(100.0), 0, 10000));
+}
+
+static void test_out_of_range_limit_uses_module_default(void)
+{
+    pidState_t state;
+
+    memset(&state, 0, sizeof(state));
+    pidStateSetLimit(&state, Q16(200.0));
+    TEST_ASSERT_EQUAL_INT32(0, state.limit);
+    pidStateSetLimit(&state, -Q16_ONE);
+    TEST_ASSERT_EQUAL_INT32(0, state.limit);
+}
+
+static void test_per_axis_limit_applies_to_zero_dt_output(void)
+{
+    pidState_t state;
+    pidTerms_t terms;
+
+    memset(&state, 0, sizeof(state));
+    pidTerms(&terms, 8.0, 0.0, 0.0, 0.0);
+    pidStateReset(&state);
+    pidStateSetLimit(&state, Q16(5.0));
+
+    TEST_ASSERT_EQUAL_INT32(Q16(5.0),
+                            pidUpdate(&state, &terms, Q16(100.0), 0, 0));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -387,5 +464,10 @@ int main(void)
     RUN_TEST(test_closed_loop_step_and_overshoot);
     RUN_TEST(test_dt_jitter_steady_state_gain);
     RUN_TEST(test_large_dt_no_overflow);
+    RUN_TEST(test_per_axis_limit_bounds_output_and_integrator);
+    RUN_TEST(test_per_axis_limit_clamps_both_rails);
+    RUN_TEST(test_reset_preserves_per_axis_limit);
+    RUN_TEST(test_out_of_range_limit_uses_module_default);
+    RUN_TEST(test_per_axis_limit_applies_to_zero_dt_output);
     return UNITY_END();
 }
