@@ -980,10 +980,9 @@ static void writeInavServoMixer(uint8_t *reply)
             entry[1] = rule->inputSource;
             putI16(&entry[2], rule->rate);
             entry[4] = rule->speed;
-            /* The internal "always" sentinel is -1 and reads back as wire 0,
-             * matching the SET side above.  TODO 11 switches both to 0xFF. */
-            entry[5] = rule->conditionId < 0 ? 0u
-                                             : (uint8_t)rule->conditionId;
+            /* The internal "always" sentinel is -1 and reads back as wire
+             * 0xFF, matching iNav's signed conditionId round trip. */
+            entry[5] = (uint8_t)(int8_t)rule->conditionId;
         }
     }
 }
@@ -1021,7 +1020,7 @@ static int handleInavServoMixerSet(const mspPacket_t *request, uint8_t *reply,
 
         if (target >= MAX_SUPPORTED_SERVOS ||
             entry[1] >= INPUT_SOURCE_COUNT ||
-            speed != 0 || condition != 0 ||
+            condition < -1 || condition >= (int8_t)MAX_LOGIC_CONDITIONS ||
             wire < -MIXER_WIRE_RATE_MAX || wire > MIXER_WIRE_RATE_MAX) {
             return -1;
         }
@@ -1029,13 +1028,7 @@ static int handleInavServoMixerSet(const mspPacket_t *request, uint8_t *reply,
         rules[n].inputSource = entry[1];
         rules[n].rate = wire;
         rules[n].speed = speed;
-        /* Wire 0 means "no condition" in this build, and the internal
-         * sentinel for that is -1: storing 0 would bind the rule to logic
-         * condition 0, which is disabled by default, so mixerApply() would
-         * contribute nothing and the rule would be silently dead.
-         * TODO 11 moves the sentinel to 0xFF to match iNav and relaxes the
-         * rejection range; both sides must change together. */
-        rules[n].conditionId = -1;
+        rules[n].conditionId = condition;
     }
 
     for (uint8_t n = 0; n < ruleCount; n++) {
@@ -2412,8 +2405,8 @@ static int handleLogicConditionSet(const mspPacket_t *request, uint8_t *reply,
 /*
  * MSP2_INAV_LOGIC_CONDITIONS_STATUS (0x2026)
  * (iNav master fc_msp.c case MSP2_INAV_LOGIC_CONDITIONS_STATUS). iNav writes
- * logicConditionGetValue(i) for all 64 records. There is no programming engine
- * here, so every value is the neutral zero; the length stays the standard
+ * logicConditionGetValue(i) for all 64 records; here that is the per-frame
+ * cache filled by logicConditionUpdateTask(), so the length stays the standard
  * 64 * u32 = 256 bytes.
  */
 static void writeLogicConditionsStatus(uint8_t *reply)

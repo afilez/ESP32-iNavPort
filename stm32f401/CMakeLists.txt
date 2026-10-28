@@ -25,6 +25,10 @@ set(STM32_STARTUP_SRCS
 set(SHARED_APPL_SRCS
     "${PROJECT_ROOT}/main/main.c"
     "${PROJECT_ROOT}/main/uart/uart_manager.c"
+    "${PROJECT_ROOT}/main/uart/serial_port.c"
+    "${PROJECT_ROOT}/main/config/port_config.c"
+    "${PROJECT_ROOT}/main/config/param.c"
+    "${PROJECT_ROOT}/main/config/param_defaults.c"
     "${PROJECT_ROOT}/main/bridge/msp_to_crsf.c"
     "${PROJECT_ROOT}/main/protocol/msp/msp_protocol.c"
     "${PROJECT_ROOT}/main/protocol/msp/msp_sensor.c"

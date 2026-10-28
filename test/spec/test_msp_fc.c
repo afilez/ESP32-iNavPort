@@ -10,6 +10,7 @@
 #include "control/mixer.h"
 #include "fc/controlrate_profile.h"
 #include "fc/logic_conditions.h"
+#include "fc/rc_adjustments.h"
 #include "fc/rc_modes.h"
 #include "led/led_config.h"
 #include "led/led_strip.h"
@@ -116,6 +117,8 @@ batteryMetersConfig_t batteryMetersConfig;
 mixerProfile_t mixerProfiles[MAX_MIXER_PROFILE_COUNT];
 servoParam_t servoParams[MAX_SUPPORTED_SERVOS];
 controlRateConfig_t controlRateProfiles[MAX_CONTROL_RATE_PROFILE_COUNT];
+/* MSP 52/53 project adjustmentRanges[] instead of the legacy block. */
+adjustmentRange_t adjustmentRanges[MAX_ADJUSTMENT_RANGE_COUNT];
 
 /*
  * Factory values for the rate-profile double, mirroring config/pg.c
@@ -2408,6 +2411,14 @@ static void test_msp2_inav_mixer_logical_servo_count(void)
 #define SERVO_MIX_DUMP_SIZE \
     (SERVO_MIX_PROFILE_SIZE * MAX_MIXER_PROFILE_COUNT)
 
+/* Every rule slot whose conditionId is -1 reads back as wire 0xFF. */
+static void expectAllRulesAlways(uint8_t *buf)
+{
+    for (size_t i = 0; i < SERVO_MIX_DUMP_SIZE; i += SERVO_MIX_RULE_SIZE) {
+        buf[i + 5] = 0xFF;
+    }
+}
+
 static void snapshotMixerRules(servoMixer_t *out)
 {
     for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
@@ -2431,14 +2442,15 @@ static void assertMixerRulesUnchanged(const servoMixer_t *before)
 static void test_inav_servo_mixer_default_payload(void)
 {
     const uint8_t head[] = {
-        0, 0, 0x64, 0x00, 0, 0,
-        1, 1, 0x64, 0x00, 0, 0,
-        2, 3, 0x64, 0x00, 0, 0,
-        3, 2, 0x64, 0x00, 0, 0
+        0, 0, 0x64, 0x00, 0, 0xFF,
+        1, 1, 0x64, 0x00, 0, 0xFF,
+        2, 3, 0x64, 0x00, 0, 0xFF,
+        3, 2, 0x64, 0x00, 0, 0xFF
     };
     uint8_t expected[SERVO_MIX_DUMP_SIZE];
 
     memset(expected, 0, sizeof(expected));
+    expectAllRulesAlways(expected);
     memcpy(expected, head, sizeof(head));
 
     TEST_ASSERT_EQUAL(SERVO_MIX_DUMP_SIZE, 384);
@@ -2449,16 +2461,17 @@ static void test_inav_servo_mixer_default_payload(void)
 static void test_inav_servo_mixer_dump_active_profile_first(void)
 {
     const uint8_t head[] = {
-        0, 0, 0x64, 0x00, 0, 0,
-        1, 1, 0x64, 0x00, 0, 0,
-        2, 3, 0x64, 0x00, 0, 0,
-        3, 2, 0x64, 0x00, 0, 0
+        0, 0, 0x64, 0x00, 0, 0xFF,
+        1, 1, 0x64, 0x00, 0, 0xFF,
+        2, 3, 0x64, 0x00, 0, 0xFF,
+        3, 2, 0x64, 0x00, 0, 0xFF
     };
     uint8_t expected[SERVO_MIX_DUMP_SIZE];
 
     /* Active profile 1 comes first (all zeroed), then profile 0 at +192. */
     systemConfig.current_mixer_profile_index = 1;
     memset(expected, 0, sizeof(expected));
+    expectAllRulesAlways(expected);
     memcpy(&expected[SERVO_MIX_PROFILE_SIZE], head, sizeof(head));
 
     expectReply(MSP2_INAV_SERVO_MIXER, expected, (int)sizeof(expected));
@@ -2468,8 +2481,10 @@ static void test_inav_servo_mixer_dump_active_profile_first(void)
 static void test_inav_set_servo_mixer_round_trip(void)
 {
     uint8_t request[] = {
-        0, 2, 0x6A, 0xFF, 0, 0,   /* target 0, yaw, rate -150 */
-        3, 0, 0x64, 0x00, 0, 0    /* rule 1: target 3, roll, rate 100 */
+        0, 2, 0x6A, 0xFF, 42, 3,    /* target 0, yaw, rate -150, speed 42,
+                                     * logic condition 3 */
+        3, 0, 0x64, 0x00, 255, 0xFF /* rule 1: target 3, roll, rate 100,
+                                     * speed 255, always true */
     };
     uint8_t reply[512];
     servoMixer_t rule;
@@ -2484,22 +2499,26 @@ static void test_inav_set_servo_mixer_round_trip(void)
     TEST_ASSERT_EQUAL_UINT8(0, rule.targetChannel);
     TEST_ASSERT_EQUAL_UINT8(INPUT_STABILIZED_YAW, rule.inputSource);
     TEST_ASSERT_EQUAL_INT16(-150, rule.rate);
-    TEST_ASSERT_EQUAL_UINT8(0, rule.speed);
+    TEST_ASSERT_EQUAL_UINT8(42, rule.speed);
+    TEST_ASSERT_EQUAL_INT8(3, rule.conditionId);
 
     TEST_ASSERT_TRUE(servoMixerGet(1, &rule));
     TEST_ASSERT_EQUAL_UINT8(3, rule.targetChannel);
     TEST_ASSERT_EQUAL_UINT8(INPUT_STABILIZED_ROLL, rule.inputSource);
     TEST_ASSERT_EQUAL_INT16(100, rule.rate);
+    TEST_ASSERT_EQUAL_UINT8(255, rule.speed);
+    TEST_ASSERT_EQUAL_INT8(-1, rule.conditionId);
 
     const uint8_t head[] = {
-        0, 2, 0x6A, 0xFF, 0, 0,
-        3, 0, 0x64, 0x00, 0, 0,
-        2, 3, 0x64, 0x00, 0, 0,
-        3, 2, 0x64, 0x00, 0, 0
+        0, 2, 0x6A, 0xFF, 42, 3,
+        3, 0, 0x64, 0x00, 255, 0xFF,
+        2, 3, 0x64, 0x00, 0, 0xFF,
+        3, 2, 0x64, 0x00, 0, 0xFF
     };
     uint8_t expected[SERVO_MIX_DUMP_SIZE];
 
     memset(expected, 0, sizeof(expected));
+    expectAllRulesAlways(expected);
     memcpy(expected, head, sizeof(head));
 
     memset(reply, 0xAA, sizeof(reply));
@@ -2510,15 +2529,16 @@ static void test_inav_set_servo_mixer_round_trip(void)
 }
 
 /*
- * Regression: 0x2021 wire 0 means "no condition", so the stored rule must keep
- * the internal -1 sentinel.  Storing 0 would bind the rule to logic condition
- * 0, which is disabled by default, and mixerApply() would silently contribute
- * nothing for it.
+ * Regression: 0x2021 wire 0 names logic condition 0 and 0xFF is the "always
+ * true" sentinel (-1 internally).  Conflating the two would either bind an
+ * always-true rule to a condition that is disabled by default, or turn wire 0
+ * into "always" and silently drop the condition.
  */
-static void test_inav_set_servo_mixer_wire_zero_means_always(void)
+static void test_inav_set_servo_mixer_condition_wire_mapping(void)
 {
     const uint8_t request[] = {
-        0, INPUT_STABILIZED_ROLL, 0x64, 0x00, 0, 0
+        0, INPUT_STABILIZED_ROLL, 0x64, 0x00, 0, 0x00, /* condition 0 */
+        1, INPUT_STABILIZED_ROLL, 0x64, 0x00, 0, 0xFF  /* always true */
     };
     uint8_t reply[512];
     servoMixer_t rule;
@@ -2529,6 +2549,7 @@ static void test_inav_set_servo_mixer_wire_zero_means_always(void)
     TEST_ASSERT_TRUE(logicConditionsGet(0, &lc));
     TEST_ASSERT_EQUAL_UINT8(0, lc.enabled);
     TEST_ASSERT_FALSE(servoConditionAllows(0));
+    TEST_ASSERT_TRUE(servoConditionAllows(-1));
 
     TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_SERVO_MIXER, request,
                                         sizeof(request), reply,
@@ -2538,18 +2559,21 @@ static void test_inav_set_servo_mixer_wire_zero_means_always(void)
     TEST_ASSERT_EQUAL_UINT8(0, rule.targetChannel);
     TEST_ASSERT_EQUAL_UINT8(INPUT_STABILIZED_ROLL, rule.inputSource);
     TEST_ASSERT_EQUAL_INT16(100, rule.rate);
-    TEST_ASSERT_EQUAL_UINT8(0, rule.speed);
+    TEST_ASSERT_EQUAL_INT8(0, rule.conditionId);
+    TEST_ASSERT_FALSE(servoConditionAllows(rule.conditionId));
+
+    TEST_ASSERT_TRUE(servoMixerGet(1, &rule));
     TEST_ASSERT_EQUAL_INT8(-1, rule.conditionId);
     TEST_ASSERT_TRUE(servoConditionAllows(rule.conditionId));
 
-    /* Read-back still emits wire 0 for the -1 sentinel; both sides switch to
-     * 0xFF together in TODO 11. */
+    /* Read-back emits the wire index for a bound condition and 0xFF for -1. */
     memset(reply, 0xAA, sizeof(reply));
     replyLen = runRequest(MSP2_INAV_SERVO_MIXER, NULL, 0, reply, sizeof(reply));
     TEST_ASSERT_EQUAL_INT(SERVO_MIX_DUMP_SIZE, replyLen);
     TEST_ASSERT_EQUAL_HEX8(0x64, reply[2]);
     TEST_ASSERT_EQUAL_HEX8(0x00, reply[5]);
-    TEST_ASSERT_EQUAL_HEX8(0x00, reply[SERVO_MIX_RULE_SIZE + 5]);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, reply[SERVO_MIX_RULE_SIZE + 5]);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, reply[2 * SERVO_MIX_RULE_SIZE + 5]);
 }
 
 static void test_inav_set_servo_mixer_rejects_invalid(void)
@@ -2559,8 +2583,9 @@ static void test_inav_set_servo_mixer_rejects_invalid(void)
     const uint8_t wrongLength[] = {0, 0, 0x64, 0x00, 0};
     const uint8_t badTarget[] = {16, 0, 0x64, 0x00, 0, 0};
     const uint8_t badInput[] = {0, 39, 0x64, 0x00, 0, 0};
-    const uint8_t badSpeed[] = {0, 0, 0x64, 0x00, 1, 0};
-    const uint8_t badCondition[] = {0, 0, 0x64, 0x00, 0, 1};
+    const uint8_t conditionTooHigh[] = {0, 0, 0x64, 0x00, 0, 64};
+    const uint8_t conditionMinus2[] = {0, 0, 0x64, 0x00, 0, 0xFE};
+    const uint8_t conditionMin128[] = {0, 0, 0x64, 0x00, 0, 0x80};
     const uint8_t oversizedRate[] = {0, 0, 0xE9, 0x03, 0, 0};
     const uint8_t underSizedRate[] = {0, 0, 0x17, 0xFC, 0, 0};
     const uint8_t secondInvalid[] = {
@@ -2579,11 +2604,17 @@ static void test_inav_set_servo_mixer_rejects_invalid(void)
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_SERVO_MIXER, badInput,
                                          sizeof(badInput), reply,
                                          sizeof(reply)));
-    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_SERVO_MIXER, badSpeed,
-                                         sizeof(badSpeed), reply,
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_SERVO_MIXER,
+                                         conditionTooHigh,
+                                         sizeof(conditionTooHigh), reply,
                                          sizeof(reply)));
-    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_SERVO_MIXER, badCondition,
-                                         sizeof(badCondition), reply,
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_SERVO_MIXER,
+                                         conditionMinus2,
+                                         sizeof(conditionMinus2), reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_SERVO_MIXER,
+                                         conditionMin128,
+                                         sizeof(conditionMin128), reply,
                                          sizeof(reply)));
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_SERVO_MIXER, oversizedRate,
                                          sizeof(oversizedRate), reply,
@@ -2613,8 +2644,9 @@ static void test_select_mixer_profile_switches_apply_path(void)
 {
     const uint8_t selectProfile1[] = {1};
     const uint8_t selectProfile0[] = {0};
-    uint8_t reply[16];
+    uint8_t reply[512];
     servoMixer_t rule;
+    int dumpLen;
 
     /* Profile 1 carries one rule that is distinguishable from profile 0's
      * four factory rules. */
@@ -2639,6 +2671,19 @@ static void test_select_mixer_profile_switches_apply_path(void)
     TEST_ASSERT_EQUAL_UINT8(6, rule.targetChannel);
     TEST_ASSERT_EQUAL_UINT8(INPUT_STABILIZED_PITCH, rule.inputSource);
     TEST_ASSERT_EQUAL_INT16(-250, rule.rate);
+
+    /* The 0x2020 dump confirms the select at the wire level: the chosen
+     * profile is the first segment, the other profile the second. */
+    dumpLen = runRequest(MSP2_INAV_SERVO_MIXER, NULL, 0, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(SERVO_MIX_DUMP_SIZE, dumpLen);
+    TEST_ASSERT_EQUAL_HEX8(6, reply[0]);
+    TEST_ASSERT_EQUAL_HEX8(INPUT_STABILIZED_PITCH, reply[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x06, reply[2]);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, reply[3]);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, reply[5]);
+    TEST_ASSERT_EQUAL_HEX8(0, reply[SERVO_MIX_PROFILE_SIZE]);
+    TEST_ASSERT_EQUAL_HEX8(INPUT_STABILIZED_ROLL,
+                           reply[SERVO_MIX_PROFILE_SIZE + 1]);
 
     /* Switching back leaves profile 1 intact: the tables are independent. */
     TEST_ASSERT_EQUAL_INT(0,
@@ -3836,6 +3881,46 @@ static void test_select_battery_profile_accepts_indexes(void)
     index = 0;
     TEST_ASSERT_FALSE(runAccepted(0x2018, &index, 0));
     TEST_ASSERT_FALSE(runAccepted(0x2018, &index, 2));
+}
+
+/*
+ * 0x2018 is a selector, so its read-back is the capacity triple that
+ * MSP2_INAV_BATTERY_CONFIG (0x2005) projects from the active profile.
+ */
+static void test_select_battery_profile_projects_active_capacity(void)
+{
+    const uint8_t select1 = 1;
+    uint8_t reply[64];
+    int replyLen;
+
+    batteryProfiles[0].capacity.value = 5000;
+    batteryProfiles[0].capacity.warning = 4000;
+    batteryProfiles[0].capacity.critical = 3000;
+    batteryProfiles[0].capacity.unit = 0;
+    batteryProfiles[1].capacity.value = 0x11223344;
+    batteryProfiles[1].capacity.warning = 0x55667788;
+    batteryProfiles[1].capacity.critical = 0x99AABBCC;
+    batteryProfiles[1].capacity.unit = 1;
+
+    TEST_ASSERT_TRUE(runAccepted(0x2018, &select1, 1));
+    TEST_ASSERT_EQUAL_UINT8(1, systemConfig.current_battery_profile_index);
+    TEST_ASSERT_EQUAL_INT(1, s_saveCallCount);
+
+    replyLen = runRequest(0x2005, NULL, 0, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(29, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0x44, reply[16]);
+    TEST_ASSERT_EQUAL_HEX8(0x33, reply[17]);
+    TEST_ASSERT_EQUAL_HEX8(0x22, reply[18]);
+    TEST_ASSERT_EQUAL_HEX8(0x11, reply[19]);
+    TEST_ASSERT_EQUAL_HEX8(0x88, reply[20]);
+    TEST_ASSERT_EQUAL_HEX8(0x77, reply[21]);
+    TEST_ASSERT_EQUAL_HEX8(0x66, reply[22]);
+    TEST_ASSERT_EQUAL_HEX8(0x55, reply[23]);
+    TEST_ASSERT_EQUAL_HEX8(0xCC, reply[24]);
+    TEST_ASSERT_EQUAL_HEX8(0xBB, reply[25]);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[26]);
+    TEST_ASSERT_EQUAL_HEX8(0x99, reply[27]);
+    TEST_ASSERT_EQUAL_HEX8(1, reply[28]);
 }
 
 static void test_current_meter_config_round_trip(void)
@@ -5065,7 +5150,7 @@ int main(void)
     RUN_TEST(test_inav_servo_mixer_default_payload);
     RUN_TEST(test_inav_servo_mixer_dump_active_profile_first);
     RUN_TEST(test_inav_set_servo_mixer_round_trip);
-    RUN_TEST(test_inav_set_servo_mixer_wire_zero_means_always);
+    RUN_TEST(test_inav_set_servo_mixer_condition_wire_mapping);
     RUN_TEST(test_inav_set_servo_mixer_rejects_invalid);
     RUN_TEST(test_select_mixer_profile_switches_apply_path);
     RUN_TEST(test_select_mixer_profile_rejects_bad_request);
@@ -5120,6 +5205,7 @@ int main(void)
     RUN_TEST(test_set_inav_battery_config_persists);
     RUN_TEST(test_set_inav_battery_config_rejects_without_change);
     RUN_TEST(test_select_battery_profile_accepts_indexes);
+    RUN_TEST(test_select_battery_profile_projects_active_capacity);
     RUN_TEST(test_arming_config_payload);
     RUN_TEST(test_set_arming_config_validates);
     RUN_TEST(test_board_alignment_payload);
