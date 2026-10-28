@@ -14,16 +14,20 @@
  */
 
 #include "attitude/attitude.h"
+#include "beep/feature_config.h"
 #include "bridge/fc_bridge.h"
 #include "cli/console.h"
 #include "config/param.h"
 #include "config/port_config.h"
 #include "control/control.h"
 #include "config/storage.h"
+#include "fc/legacy_config.h"
+#include "fc/logic_conditions.h"
 #include "fc/rc_modes.h"
 #include "fc_log.h"
 #include "hal_console.h"
 #include "hal_i2c.h"
+#include "led/led_config.h"
 #include "led/status_led.h"
 #include "nav/alt_hold.h"
 #include "nav/gnss_uart.h"
@@ -33,6 +37,7 @@
 #include "nav/ubx_cfg.h"
 #include "platform.h"
 #include "protocol/msp/msp_fc.h"
+#include "protocol/msp/msp_sensor.h"
 #include "pwm/pwm_output.h"
 #include "rc/failsafe.h"
 #include "rc/rc_output.h"
@@ -43,9 +48,10 @@
 #include "sensors/sensor_bus.h"
 #include "target_config.h"
 #include "telemetry/crsf_telem.h"
+#include "uart/serial_port.h"
 #include "uart/uart_manager.h"
 
-#if defined(TARGET_FC_GY87)
+#if defined(TARGET_FC_APP)
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -231,12 +237,34 @@ uint32_t mspFcSnapshotStatusFlags(void)
     return rcModesGetBoxMask();
 }
 
+static const char *sensorHardwareParamName(sensorClass_t sensorClass)
+{
+    switch (sensorClass) {
+    case SENSOR_CLASS_ACCGYRO:
+        return "acc_hardware";
+    case SENSOR_CLASS_BARO:
+        return "baro_hardware";
+    case SENSOR_CLASS_COMPASS:
+        return "mag_hardware";
+    default:
+        return NULL;
+    }
+}
+
+static bool sensorHardwareConfigured(sensorClass_t sensorClass)
+{
+    const char *name = sensorHardwareParamName(sensorClass);
+    int32_t value = 0;
+
+    return name != NULL && paramGet(name, &value) && value != 0;
+}
+
 /*
- * Sensor-bus probe results are the only per-part health source here. iNav's
- * hardwareSensorStatus_e is 0 none, 1 ok, 2 unavailable, 3 unhealthy
- * (sensors/diagnostics.h); the Configurator treats every non-zero/non-one
- * value as an error, so the mapping below collapses unavailable and unhealthy
- * into 2 while keeping 0 for "no ACK at all".
+ * iNav hardwareSensorStatus_e (sensors/diagnostics.h:11-15):
+ *   0 none, 1 ok, 2 selected but not detected, 3 detected but unhealthy.
+ * The Configurator renders >1 as the red error icon.  A hardware id of NONE
+ * must therefore stay 0 even when no device was detected, while AUTO or a
+ * concrete id that did not detect is 2.
  */
 static uint8_t mspFcProbeStatusCode(sensorClass_t sensorClass)
 {
@@ -253,7 +281,7 @@ static uint8_t mspFcProbeStatusCode(sensorClass_t sensorClass)
         return 2;
     case SENSOR_PROBE_ABSENT:
     default:
-        return 0;
+        return sensorHardwareConfigured(sensorClass) ? 2 : 0;
     }
 }
 
@@ -263,13 +291,28 @@ static bool mspFcAnyWrongId(void)
          sensorClass++) {
         sensorProbeStatus_t probe;
 
-        if (sensorBusProbeStatus((sensorClass_t)sensorClass, &probe, NULL, NULL,
-                                 NULL, NULL) &&
+        if (sensorHardwareConfigured((sensorClass_t)sensorClass) &&
+            sensorBusProbeStatus((sensorClass_t)sensorClass, &probe, NULL,
+                                 NULL, NULL, NULL) &&
             probe == SENSOR_PROBE_WRONG_ID) {
             return true;
         }
     }
     return false;
+}
+
+static uint8_t mspFcPitotStatusCode(void)
+{
+#if defined(SIL_HOST)
+    return 0;
+#else
+    int32_t hardware = 0;
+
+    if (!paramGet("pitot_hardware", &hardware) || hardware == 0) {
+        return 0;
+    }
+    return mspSensorGetFrameCount() > 0 ? 1 : 2;
+#endif
 }
 
 bool mspFcSnapshotSensorHealth(mspFcSensorHealth_t *out)
@@ -282,7 +325,9 @@ bool mspFcSnapshotSensorHealth(mspFcSensorHealth_t *out)
     out->acc = out->gyro;
     out->mag = mspFcProbeStatusCode(SENSOR_CLASS_COMPASS);
     out->baro = mspFcProbeStatusCode(SENSOR_CLASS_BARO);
-    out->imuHealthy = out->gyro == 1;
+    out->pitot = mspFcPitotStatusCode();
+    out->imuHealthy = out->gyro == 1 ||
+                       !sensorHardwareConfigured(SENSOR_CLASS_ACCGYRO);
     out->wrongIdPresent = mspFcAnyWrongId();
     return true;
 }
@@ -347,7 +392,24 @@ uint32_t mspFcSnapshotArmingFlags(void)
 
 bool mspFcSaveConfig(void)
 {
-    return storageSave();
+    /* The Configurator can save twice inside one debounce window; the second
+     * ACK must not lie, so the MSP save bypasses the debounce.  Periodic and
+     * disarm saves keep it. */
+    return storageSaveForce();
+}
+
+bool mspFcStorePidBank(const pidBank_t *bank)
+{
+    if (!controlStorePidProfile(bank)) {
+        return false;
+    }
+    controlLoadPidProfile();
+    return true;
+}
+
+bool mspFcSnapshotPidBank(pidBank_t *bank)
+{
+    return controlSnapshotPidProfile(bank);
 }
 
 static bool imuPoll(void)
@@ -383,6 +445,16 @@ static void fcApplyCalibration(void)
 
 static void sensorSlot(void *arg)
 {
+#if !defined(SIL_HOST)
+    uint8_t pitotBytes[UART_BUF_MSP_SIZE];
+    int pitotCount;
+
+    while ((pitotCount = uartReadMSP(pitotBytes, 0)) > 0) {
+        for (int i = 0; i < pitotCount; i++) {
+            mspSensorFeedByte(pitotBytes[i]);
+        }
+    }
+#endif
     (void)arg;
     sensorBusProcess500Hz();
     (void)imuPoll();
@@ -513,6 +585,8 @@ static void housekeepingSlot(void *arg)
     }
     controlSetNavSetpoint(&s_navSetpoint);
     sensorBusProcess10Hz();
+    featureConfigService(rcOutputIsArmed());
+    (void)ledConfigStripWrite();
 
     nowMs = platformMillis();
     crsfTelemProcess(nowMs, attitudePtr, haveFix ? &fix : NULL,
@@ -608,10 +682,17 @@ void fcMain(void)
     fcPrintBanner();
 #endif
     (void)paramInit();
+    mspLegacyConfigInit();
+    portConfigInit();
     (void)storageInit();
+    logicConditionsInit();
     (void)storageLoad();
+    if (!featureConfigInit()) {
+        FC_LOG_ERROR("Feature configuration is not applied\n");
+    }
     (void)rcModesInit();
     fcStatusLedInit();
+    (void)ledConfigApplyStrip();
 
 #if !defined(SIL_HOST)
     portCfgOk = portConfigResolve(&portCfg, portErr, sizeof(portErr));
@@ -620,6 +701,7 @@ void fcMain(void)
         FC_LOG_ERROR("Using compile-time port defaults\n");
     }
     uartSetPortConfig(portCfgOk ? &portCfg : NULL);
+    serialInit();
     if (!rxApplyConfig(portCfgOk ? &portCfg : NULL)) {
         FC_LOG_ERROR("RC source selection unavailable; keeping TARGET default\n");
     }
@@ -638,6 +720,11 @@ void fcMain(void)
     if (!crsfTelemInit(uartWriteCRSFReceiver)) {
         FC_LOG_ERROR("CRSF telemetry init failed\n");
     }
+#if !defined(SIL_HOST)
+    if (!rxInit()) {
+        FC_LOG_ERROR("Receiver unavailable\n");
+    }
+#endif
     if (!gnssUartInit(uartReady)) {
         FC_LOG_ERROR("GNSS UART unavailable\n");
     }
@@ -663,8 +750,16 @@ void fcMain(void)
         FC_LOG_ERROR("Control init failed\n");
     }
 
+#if !defined(SIL_HOST)
+    (void)mspSensorInit();
+#endif
     i2cReady = halI2cInit(&i2c);
     if (i2cReady) {
+        /* iNav initialises the sensors once, after the parts have finished
+         * their power-on reset.  Without this settle time an MPU6050 that is
+         * not yet answering would stay absent until the next reboot; the
+         * runtime must not re-scan the bus to compensate. */
+        platformDelayMs(100U);
         (void)sensorBusInit();
     }
     (void)attitudeInit();
@@ -686,4 +781,4 @@ void fcMain(void)
     schedulerRun();
 }
 
-#endif /* TARGET_FC_GY87 */
+#endif /* TARGET_FC_APP */

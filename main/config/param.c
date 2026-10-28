@@ -506,13 +506,24 @@ bool paramSetFromStorage(const char *name, int32_t value)
 }
 
 /*
- * Frozen legacy mirrors.  TODO 3 (mix_*), TODO 5 (pid_*), TODO 7
+ * Frozen legacy mirrors.  TODO 5 froze pid_*; TODO 3 (mix_*), TODO 7
  * (mode_activation_*) and TODO 8 (battery_capacity*, current_meter_*,
  * bat_voltage_src) append their names here once the PG blocks are the only
- * writers.  The sentinel keeps the table a valid array while it is empty.
+ * writers.
  */
 static const char *const s_deprecatedParams[] = {
-    NULL,
+    "pid_roll_p",
+    "pid_roll_i",
+    "pid_roll_d",
+    "pid_roll_ff",
+    "pid_pitch_p",
+    "pid_pitch_i",
+    "pid_pitch_d",
+    "pid_pitch_ff",
+    "pid_yaw_p",
+    "pid_yaw_i",
+    "pid_yaw_d",
+    "pid_yaw_ff",
 };
 
 bool paramIsDeprecated(const char *name)

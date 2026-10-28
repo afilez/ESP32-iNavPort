@@ -29,12 +29,19 @@
 #include "fc/controlrate_profile.h"
 #include "math/fixed.h"
 #include "math/rc_curves.h"
+#include "mixer.h"
 #include "pid.h"
 #include "platform.h"
 #include "rc/rc_output.h"
 #include "sensors/sensor_bus.h"
 
 #define CONTROL_IMU_STALE_MS           20U
+
+/* iNav flight/pid.c:977 cos(80 deg) threshold and :993/:996 turn limits. */
+#define CONTROL_TURN_MIN_COS_TILT_Q16  ((q16_t)11380)
+#define CONTROL_TURN_MAX_BANK_Q16      ((q16_t)(60L << 16))
+#define CONTROL_TURN_MIN_AIRSPEED_CMSS 300
+#define CONTROL_TURN_MAX_AIRSPEED_CMSS 6000
 
 static pidTerms_t s_rollTerms;
 static pidTerms_t s_pitchTerms;
@@ -134,24 +141,33 @@ static int16_t controlQ16DegToDecideg(q16_t degrees)
     return (int16_t)(((int64_t)degrees * 10) / Q16_ONE);
 }
 
+static uint8_t controlActivePidProfileIndex(void)
+{
+    uint8_t index = systemConfig.current_profile_index;
+
+    return index < MAX_PID_PROFILE_COUNT ? index : 0;
+}
+
 void controlGetLimits(q16_t *rollDeg, q16_t *pitchDeg, q16_t *yawRateDps)
 {
     /*
-     * TODO 2-4: profile 0 is the only populated copy; TODO 5 switches these
-     * reads to the active profile.  max_angle_inclination is decidegrees;
-     * stabilized.rates[FD_YAW] (index 2) is 10 dps per unit, matching iNav
-     * pidRcCommandToRate().
+     * The active copies are the only source.  max_angle_inclination is
+     * decidegrees; stabilized.rates[FD_YAW] (index 2) is 10 dps per unit,
+     * matching iNav pidRcCommandToRate().
      */
+    const pidProfile_t *profile = &pidProfiles[controlActivePidProfileIndex()];
+
     if (rollDeg != NULL) {
-        *rollDeg =
-            (q16_t)((int32_t)pidProfiles[0].max_angle_inclination[0] * Q16_ONE / 10);
+        *rollDeg = (q16_t)((int32_t)profile->max_angle_inclination[0] *
+                           Q16_ONE / 10);
     }
     if (pitchDeg != NULL) {
-        *pitchDeg =
-            (q16_t)((int32_t)pidProfiles[0].max_angle_inclination[1] * Q16_ONE / 10);
+        *pitchDeg = (q16_t)((int32_t)profile->max_angle_inclination[1] *
+                            Q16_ONE / 10);
     }
     if (yawRateDps != NULL) {
-        *yawRateDps = (q16_t)((int32_t)controlRateProfiles[0].stabilized.rates[2] *
+        *yawRateDps = (q16_t)((int32_t)controlRateProfileActive()
+                                  ->stabilized.rates[2] *
                               10 * Q16_ONE);
     }
 }
@@ -159,15 +175,7 @@ void controlGetLimits(q16_t *rollDeg, q16_t *pitchDeg, q16_t *yawRateDps)
 bool controlInit(void)
 {
     q16_t angleKp;
-    q16_t rollLimit;
-    q16_t pitchLimit;
-    q16_t yawRateLimit;
 
-    setControlRateProfile(systemConfig.current_profile_index);
-    controlGetLimits(&rollLimit, &pitchLimit, &yawRateLimit);
-    s_rollLimit = rollLimit > 0 ? rollLimit : CONTROL_DEFAULT_ROLL_LIMIT_Q16;
-    s_pitchLimit = pitchLimit > 0 ? pitchLimit : CONTROL_DEFAULT_PITCH_LIMIT_Q16;
-    s_yawRateLimit = yawRateLimit > 0 ? yawRateLimit : CONTROL_DEFAULT_YAW_LIMIT_Q16;
     s_rollRateLimit = controlLoadPositiveQ16("rate_limit_roll",
                                              CONTROL_DEFAULT_RATE_LIMIT_Q16);
     s_pitchRateLimit = controlLoadPositiveQ16("rate_limit_pitch",
@@ -176,32 +184,19 @@ bool controlInit(void)
     angleKp = controlLoadQ16("angle_kp", CONTROL_DEFAULT_ANGLE_KP_Q16);
     s_angleKp = angleKp > 0 ? angleKp : CONTROL_DEFAULT_ANGLE_KP_Q16;
 
-    controlConfigurePid(&s_rollState, &s_rollTerms,
-                        controlLoadQ16("pid_roll_p", CONTROL_DEFAULT_ROLL_P_Q16),
-                        controlLoadQ16("pid_roll_i", CONTROL_DEFAULT_ROLL_I_Q16),
-                        controlLoadQ16("pid_roll_d", CONTROL_DEFAULT_ROLL_D_Q16),
-                        controlLoadQ16("pid_roll_ff", CONTROL_DEFAULT_ROLL_FF_Q16));
-    controlConfigurePid(&s_pitchState, &s_pitchTerms,
-                        controlLoadQ16("pid_pitch_p", CONTROL_DEFAULT_PITCH_P_Q16),
-                        controlLoadQ16("pid_pitch_i", CONTROL_DEFAULT_PITCH_I_Q16),
-                        controlLoadQ16("pid_pitch_d", CONTROL_DEFAULT_PITCH_D_Q16),
-                        controlLoadQ16("pid_pitch_ff", CONTROL_DEFAULT_PITCH_FF_Q16));
-    controlConfigurePid(&s_yawState, &s_yawTerms,
-                        controlLoadQ16("pid_yaw_p", CONTROL_DEFAULT_YAW_P_Q16),
-                        controlLoadQ16("pid_yaw_i", CONTROL_DEFAULT_YAW_I_Q16),
-                        controlLoadQ16("pid_yaw_d", CONTROL_DEFAULT_YAW_D_Q16),
-                        controlLoadQ16("pid_yaw_ff", CONTROL_DEFAULT_YAW_FF_Q16));
-
-    pidStateSetLimit(&s_rollState, s_rollLimit);
-    pidStateSetLimit(&s_pitchState, s_pitchLimit);
-    pidStateSetLimit(&s_yawState, s_yawRateLimit);
-
     s_mode = OUTPUT_MODE_MANUAL;
     s_initialized = true;
     s_armedSeen = rcOutputIsArmed();
     s_navSetpointValid = false;
     s_navSetpointAgeUs = 0U;
     controlResetState();
+
+    /*
+     * The boot path reuses the runtime switch so the gain cache and the
+     * authority limits come from the active copies exactly like a profile
+     * change, keeping controlLoadPidProfile() at its three call sites.
+     */
+    setConfigProfile(controlActivePidProfileIndex());
     return true;
 }
 
@@ -314,6 +309,80 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
     ctl->valid = true;
 }
 
+/*
+ * iNav pidTurnAssistant() (flight/pid.c:971-1010) reduced to the fixed-wing
+ * yaw term.  iNav additionally gates on the TURN_ASSISTANT box; this firmware
+ * has no such box, so STAB plus an airplane platform is the whole trigger.
+ *
+ * The tilt gate uses the measured attitude snapshot (calculateCosTiltAngle),
+ * while the pitch factor uses the desired pitch (pid.c:997 cos_approx of
+ * pitchAngleTarget).  They must not share a source.
+ */
+static void controlApplyCoordinatedTurn(const attitudeSnapshot_t *attitude,
+                                        q16_t desiredRoll,
+                                        q16_t desiredPitch,
+                                        q16_t *desiredYawRate)
+{
+    uint8_t mixerIndex = systemConfig.current_mixer_profile_index;
+    const pidProfile_t *profile;
+    q15_t sr;
+    q15_t cr;
+    q15_t sp;
+    q15_t cp;
+    q15_t sBank;
+    q15_t cBank;
+    q15_t sPitch;
+    q15_t cPitch;
+    q16_t cosTilt;
+    q16_t maxBank;
+    q16_t bank;
+    q16_t tanBank;
+    q16_t turnRad;
+    q16_t cosPitch;
+    int32_t airspeed;
+
+    if (mixerIndex >= MAX_MIXER_PROFILE_COUNT) {
+        mixerIndex = 0;
+    }
+    if (mixerProfiles[mixerIndex].mixer_config.platformType !=
+        PLATFORM_AIRPLANE) {
+        return;
+    }
+
+    radSinCos(cdegToRad(attitude->rollCentideg), &sr, &cr);
+    radSinCos(cdegToRad(attitude->pitchCentideg), &sp, &cp);
+    (void)sr;
+    (void)sp;
+    cosTilt = q16Mul((q16_t)cr << 1, (q16_t)cp << 1);
+    if (cosTilt < CONTROL_TURN_MIN_COS_TILT_Q16) {
+        return;
+    }
+
+    profile = &pidProfiles[controlActivePidProfileIndex()];
+    airspeed = profile->fixedWingReferenceAirspeed;
+    if (airspeed < CONTROL_TURN_MIN_AIRSPEED_CMSS) {
+        airspeed = CONTROL_TURN_MIN_AIRSPEED_CMSS;
+    } else if (airspeed > CONTROL_TURN_MAX_AIRSPEED_CMSS) {
+        airspeed = CONTROL_TURN_MAX_AIRSPEED_CMSS;
+    }
+
+    maxBank = (q16_t)((int32_t)profile->max_angle_inclination[0] * Q16_ONE / 10);
+    if (maxBank > CONTROL_TURN_MAX_BANK_Q16) {
+        maxBank = CONTROL_TURN_MAX_BANK_Q16;
+    }
+    bank = q16Clamp(desiredRoll, -maxBank, maxBank);
+    radSinCos(q16Mul(bank, DEG_TO_RAD_Q16), &sBank, &cBank);
+    tanBank = q16Div((q16_t)sBank << 1, (q16_t)cBank << 1);
+    turnRad = q16Mul(GRAVITY_CMSS_Q16, tanBank) / airspeed;
+
+    radSinCos(q16Mul(desiredPitch, DEG_TO_RAD_Q16), &sPitch, &cPitch);
+    (void)sPitch;
+    cosPitch = (q16_t)cPitch << 1;
+
+    *desiredYawRate +=
+        q16Mul(-q16Mul(turnRad, RAD_TO_DEG_Q16), cosPitch);
+}
+
 static void controlBuildStabSetpoint(const rcChannels_t *rc,
                                      const attitudeSnapshot_t *attitude,
                                      uint32_t dtUs,
@@ -369,6 +438,11 @@ static void controlBuildStabSetpoint(const rcChannels_t *rc,
     desiredYawRate =
         (q16_t)pidRcCommandToAngle(cmd, (int16_t)(s_yawRateLimit / Q16_ONE)) *
         Q16_ONE;
+
+    if (s_mode == OUTPUT_MODE_STAB) {
+        controlApplyCoordinatedTurn(attitude, desiredRoll, desiredPitch,
+                                    &desiredYawRate);
+    }
 
     controlRunAttitudeLoop(attitude, dtUs, desiredRoll, desiredPitch,
                            desiredYawRate, ctl);
@@ -497,4 +571,87 @@ bool controlSetPidBank(const pidBank_t *bank)
     controlApplyPidTerms(&s_pitchState, &s_pitchTerms, &bank->pid[PID_PITCH]);
     controlApplyPidTerms(&s_yawState, &s_yawTerms, &bank->pid[PID_YAW]);
     return true;
+}
+
+static void controlRefreshLimits(void)
+{
+    q16_t rollLimit;
+    q16_t pitchLimit;
+    q16_t yawRateLimit;
+
+    controlGetLimits(&rollLimit, &pitchLimit, &yawRateLimit);
+    s_rollLimit = rollLimit > 0 ? rollLimit : CONTROL_DEFAULT_ROLL_LIMIT_Q16;
+    s_pitchLimit = pitchLimit > 0 ? pitchLimit : CONTROL_DEFAULT_PITCH_LIMIT_Q16;
+    s_yawRateLimit =
+        yawRateLimit > 0 ? yawRateLimit : CONTROL_DEFAULT_YAW_LIMIT_Q16;
+
+    pidStateSetLimit(&s_rollState, s_rollLimit);
+    pidStateSetLimit(&s_pitchState, s_pitchLimit);
+    pidStateSetLimit(&s_yawState, s_yawRateLimit);
+}
+
+bool controlSnapshotPidProfile(pidBank_t *out)
+{
+    const pidProfile_t *profile = &pidProfiles[controlActivePidProfileIndex()];
+
+    if (out == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    out->pid[PID_ROLL] = (pidTerms_t){
+        profile->pid[PID_ROLL][0], profile->pid[PID_ROLL][1],
+        profile->pid[PID_ROLL][2], profile->pid[PID_ROLL][3]
+    };
+    out->pid[PID_PITCH] = (pidTerms_t){
+        profile->pid[PID_PITCH][0], profile->pid[PID_PITCH][1],
+        profile->pid[PID_PITCH][2], profile->pid[PID_PITCH][3]
+    };
+    out->pid[PID_YAW] = (pidTerms_t){
+        profile->pid[PID_YAW][0], profile->pid[PID_YAW][1],
+        profile->pid[PID_YAW][2], profile->pid[PID_YAW][3]
+    };
+    return true;
+}
+
+bool controlStorePidProfile(const pidBank_t *bank)
+{
+    pidProfile_t *profile;
+
+    if (bank == NULL) {
+        return false;
+    }
+    profile = &pidProfiles[controlActivePidProfileIndex()];
+    for (uint8_t axis = 0; axis < 3U; axis++) {
+        profile->pid[axis][0] = bank->pid[axis].P;
+        profile->pid[axis][1] = bank->pid[axis].I;
+        profile->pid[axis][2] = bank->pid[axis].D;
+        profile->pid[axis][3] = bank->pid[axis].FF;
+    }
+    return true;
+}
+
+void controlLoadPidProfile(void)
+{
+    pidBank_t bank;
+
+    (void)controlSnapshotPidProfile(&bank);
+    (void)controlSetPidBank(&bank);
+    /* TODO 9: processRcAdjustments() must call this after writing gains. */
+}
+
+void setConfigProfile(uint8_t index)
+{
+    if (index >= MAX_PROFILE_COUNT) {
+        return;
+    }
+    pgActivateProfile(index);
+    /*
+     * iNav takes the rate profile from batteryProfile_t.controlRateProfile, but
+     * nothing in this tree writes that field (all copies stay 0), so it cannot
+     * follow the PID profile yet.  Fall back to the config profile index, which
+     * is what the battery-profile default (0) would select anyway at boot.
+     */
+    setControlRateProfile(index);
+    controlLoadPidProfile();
+    controlRefreshLimits();
 }

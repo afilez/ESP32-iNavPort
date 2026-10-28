@@ -1123,7 +1123,7 @@ static void expectPidReply(const uint8_t *wire)
 static void test_msp2_set_pid_write_read_back(void)
 {
     uint8_t wire[PID_ITEM_COUNT * 4];
-    int32_t value;
+    int32_t frozen;
 
     buildPidWire(wire, 1);
     TEST_ASSERT_EQUAL_INT(0, s_saveCallCount);
@@ -1131,12 +1131,15 @@ static void test_msp2_set_pid_write_read_back(void)
     TEST_ASSERT_EQUAL_INT(0, s_saveCallCount);
     expectPidReply(wire);
 
-    TEST_ASSERT_TRUE(paramGet("pid_roll_p", &value));
-    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(wire[0]), value);
-    TEST_ASSERT_TRUE(paramGet("pid_pitch_i", &value));
-    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(wire[PID_PITCH * 4 + 1]), value);
-    TEST_ASSERT_TRUE(paramGet("pid_yaw_ff", &value));
-    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(wire[PID_YAW * 4 + 3]), value);
+    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(wire[0]),
+                            s_pidBank.pid[PID_ROLL].P);
+    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(wire[PID_PITCH * 4 + 1]),
+                            s_pidBank.pid[PID_PITCH].I);
+    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(wire[PID_YAW * 4 + 3]),
+                            s_pidBank.pid[PID_YAW].FF);
+
+    TEST_ASSERT_TRUE(paramGet("pid_roll_p", &frozen));
+    TEST_ASSERT_EQUAL_INT32(3277, frozen);
 }
 
 static void test_msp2_set_pid_rejects_wrong_length(void)
@@ -1146,13 +1149,10 @@ static void test_msp2_set_pid_rejects_wrong_length(void)
     mspPacket_t request;
     uint8_t reply[64];
     int replyLen = -1;
-    int32_t before;
-    int32_t after;
 
     buildPidWire(wire, 1);
     applyPidWrite(wire);
     bankBefore = s_pidBank;
-    TEST_ASSERT_TRUE(paramGet("pid_roll_p", &before));
 
     memset(&request, 0, sizeof(request));
     memset(reply, 0xAA, sizeof(reply));
@@ -1165,8 +1165,6 @@ static void test_msp2_set_pid_rejects_wrong_length(void)
     TEST_ASSERT_EQUAL_INT(0, replyLen);
     TEST_ASSERT_EQUAL_HEX8(0xAA, reply[0]);
     TEST_ASSERT_EQUAL_MEMORY(&bankBefore, &s_pidBank, sizeof(bankBefore));
-    TEST_ASSERT_TRUE(paramGet("pid_roll_p", &after));
-    TEST_ASSERT_EQUAL_INT32(before, after);
 
     request.dataSize = (uint16_t)(PID_ITEM_COUNT * 4 + 1);
     request.payload[PID_ITEM_COUNT * 4] = 0x7F;
@@ -1178,15 +1176,12 @@ static void test_msp2_set_pid_rejects_wrong_length(void)
     TEST_ASSERT_EQUAL_INT(0, replyLen);
     TEST_ASSERT_EQUAL_HEX8(0xAA, reply[0]);
     TEST_ASSERT_EQUAL_MEMORY(&bankBefore, &s_pidBank, sizeof(bankBefore));
-    TEST_ASSERT_TRUE(paramGet("pid_roll_p", &after));
-    TEST_ASSERT_EQUAL_INT32(before, after);
 }
 
 static void test_msp2_set_pid_second_write_updates_every_axis(void)
 {
     uint8_t first[PID_ITEM_COUNT * 4];
     uint8_t second[PID_ITEM_COUNT * 4];
-    int32_t value;
 
     buildPidWire(first, 1);
     buildPidWire(second, 200);
@@ -1195,34 +1190,23 @@ static void test_msp2_set_pid_second_write_updates_every_axis(void)
 
     applyPidWrite(second);
     expectPidReply(second);
-    TEST_ASSERT_TRUE(paramGet("pid_roll_p", &value));
-    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(second[0]), value);
-    TEST_ASSERT_TRUE(paramGet("pid_yaw_ff", &value));
-    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(second[PID_YAW * 4 + 3]), value);
+    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(second[0]),
+                            s_pidBank.pid[PID_ROLL].P);
+    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(second[PID_YAW * 4 + 3]),
+                            s_pidBank.pid[PID_YAW].FF);
 }
 
 static void test_msp2_set_pid_persists_through_eeprom_write(void)
 {
-    static const char *const names[] = {
-        "pid_roll_p", "pid_roll_i", "pid_roll_d", "pid_roll_ff",
-        "pid_pitch_p", "pid_pitch_i", "pid_pitch_d", "pid_pitch_ff",
-        "pid_yaw_p", "pid_yaw_i", "pid_yaw_d", "pid_yaw_ff",
-    };
     uint8_t wire[PID_ITEM_COUNT * 4];
+    pidBank_t expected;
     mspPacket_t request;
     uint8_t reply[8];
     int replyLen = -1;
-    int32_t value;
 
     buildPidWire(wire, 1);
     applyPidWrite(wire);
-    for (int axis = 0; axis < 3; axis++) {
-        for (int term = 0; term < 4; term++) {
-            TEST_ASSERT_TRUE(paramGet(names[axis * 4 + term], &value));
-            TEST_ASSERT_EQUAL_INT32(
-                pidGainFromWire(wire[axis * 4 + term]), value);
-        }
-    }
+    expected = s_pidBank;
 
     memset(&request, 0, sizeof(request));
     memset(reply, 0xAA, sizeof(reply));
@@ -1233,8 +1217,7 @@ static void test_msp2_set_pid_persists_through_eeprom_write(void)
     TEST_ASSERT_EQUAL_INT(0, replyLen);
     TEST_ASSERT_EQUAL_INT(1, s_saveCallCount);
     TEST_ASSERT_EQUAL_HEX8(0xAA, reply[0]);
-    TEST_ASSERT_TRUE(paramGet("pid_roll_p", &value));
-    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(wire[0]), value);
+    TEST_ASSERT_EQUAL_MEMORY(&expected, &s_pidBank, sizeof(expected));
 }
 
 static bool runCommand(uint16_t cmd, const uint8_t *payload, int payloadLen,

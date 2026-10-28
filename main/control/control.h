@@ -49,9 +49,29 @@
 bool controlInit(void);
 
 /*
+ * iNav setConfigProfile(): activate the PID profile, switch the live control
+ * rate profile to the same index and reload the control-law gain cache.
+ * Out-of-range indexes are ignored so a corrupt stored index cannot select a
+ * profile that does not exist.
+ *
+ * main/fc/controlrate_profile.c keeps a private copy of the rate profile, so
+ * the rate switch has to happen here even though both arrays are PG blocks.
+ */
+void setConfigProfile(uint8_t index);
+
+/*
+ * The single PG -> gain-cache converter.  Copies pidProfiles[active] into a
+ * pidBank_t and applies it through controlSetPidBank().  controlSetPidBank()
+ * never reads the PG itself, so every writer of pidProfiles[] must call this
+ * afterwards: setConfigProfile(), mspFcStorePidBank() and (TODO 9)
+ * processRcAdjustments().
+ */
+void controlLoadPidProfile(void);
+
+/*
  * Attitude and yaw-rate authority in Q16.16: roll/pitch in degrees, yaw in
- * degrees per second.  TODO 2-4 read profile 0 directly; TODO 5 switches to the
- * active profile copy.  A NULL out parameter is ignored.
+ * degrees per second.  Read from the active pidProfile and control-rate
+ * profile.  A NULL out parameter is ignored.
  */
 void controlGetLimits(q16_t *rollDeg, q16_t *pitchDeg, q16_t *yawRateDps);
 
@@ -103,3 +123,13 @@ bool controlGetPidBank(pidBank_t *out);
  * bank untouched.
  */
 bool controlSetPidBank(const pidBank_t *bank);
+
+/*
+ * MSP2_PID projection of pidProfiles[active].  Snapshot copies the three
+ * implemented axes out of the active profile; store writes only those axes of
+ * the active profile and never touches pidProfiles[0] unless it is active.
+ * Neither function changes the live gain cache: store callers follow up with
+ * controlLoadPidProfile().
+ */
+bool controlSnapshotPidProfile(pidBank_t *out);
+bool controlStorePidProfile(const pidBank_t *bank);

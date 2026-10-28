@@ -18,6 +18,7 @@
 #include "config/param.h"
 #include "config/pg.h"
 #include "control/control.h"
+#include "control/mixer.h"
 #include "fc/controlrate_profile.h"
 #include "fake_clock.h"
 #include "hal_pwm.h"
@@ -1180,6 +1181,199 @@ static void test_stab_short_frame_does_not_read_sticks(void)
     assertFailsafePulses();
 }
 
+/*
+ * Fixed-wing coordinated turn fixture: yaw P of 1.0 so the first step's rate
+ * command reaches the mixer unchanged, 60 deg roll authority so a 1750 us
+ * stick is exactly 30 deg, and no expo so the stick map is linear.
+ */
+static void setupCoordinatedTurnProfile(void)
+{
+    pidProfiles[0].pid[PID_YAW][0] = (int32_t)Q16_ONE;
+    pidProfiles[0].pid[PID_YAW][1] = 0;
+    pidProfiles[0].pid[PID_YAW][2] = 0;
+    pidProfiles[0].pid[PID_YAW][3] = 0;
+    pidProfiles[0].max_angle_inclination[0] = 600;
+    controlRateProfiles[0].stabilized.rcExpo8 = 0;
+    controlRateProfiles[0].stabilized.rcYawExpo8 = 0;
+    setConfigProfile(0);
+}
+
+/* bank 30 deg, airspeed 1500 cm/s, level pitch -> -21.64 deg/s (iNav). */
+static void test_coordinated_turn_matches_inav_sample(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+    attitudeSnapshot_t attitude;
+
+    makeChannels(&channels, 1000, 1000);
+    makeInactiveVerdict(&verdict);
+    makeLevelAttitude(&attitude);
+    armManual(&channels, &verdict);
+    setupCoordinatedTurnProfile();
+
+    channels.us[0] = 1750;
+    controlSetMode(OUTPUT_MODE_STAB);
+    processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+
+    /* -21.64 dps over the 200 dps normalisation is 54 us below neutral. */
+    TEST_ASSERT_UINT16_WITHIN(2, 1446, pulseUs(FC_YAW_INDEX));
+}
+
+/*
+ * The pitch factor must come from the desired pitch, not the measured one:
+ * level attitude (measured pitch 0) with a 30 deg pitch target changes the
+ * yaw term by cos(30), so the pulse is 7 us higher than the level-pitch case.
+ */
+static void test_coordinated_turn_uses_desired_pitch_factor(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+    attitudeSnapshot_t attitude;
+
+    makeChannels(&channels, 1000, 1000);
+    makeInactiveVerdict(&verdict);
+    makeLevelAttitude(&attitude);
+    armManual(&channels, &verdict);
+    setupCoordinatedTurnProfile();
+
+    channels.us[0] = 1750;
+    channels.us[1] = 2000;
+    controlSetMode(OUTPUT_MODE_STAB);
+    processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+
+    /* -21.64 * cos(30) = -18.74 dps -> 47 us below neutral. */
+    TEST_ASSERT_UINT16_WITHIN(2, 1453, pulseUs(FC_YAW_INDEX));
+}
+
+/* cosTilt below 0.173648 (85 deg of measured roll) disables the turn term. */
+static void test_coordinated_turn_skips_at_steep_tilt(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+    attitudeSnapshot_t attitude;
+
+    makeChannels(&channels, 1000, 1000);
+    makeInactiveVerdict(&verdict);
+    makeLevelAttitude(&attitude);
+    attitude.rollCentideg = 8500;
+    armManual(&channels, &verdict);
+    setupCoordinatedTurnProfile();
+
+    channels.us[0] = 2000;
+    controlSetMode(OUTPUT_MODE_STAB);
+    processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+
+    TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US, pulseUs(FC_YAW_INDEX));
+}
+
+/* A multirotor platform never gets the fixed-wing turn term. */
+static void test_coordinated_turn_requires_airplane_platform(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+    attitudeSnapshot_t attitude;
+
+    makeChannels(&channels, 1000, 1000);
+    makeInactiveVerdict(&verdict);
+    makeLevelAttitude(&attitude);
+    armManual(&channels, &verdict);
+    setupCoordinatedTurnProfile();
+    mixerProfiles[0].mixer_config.platformType = PLATFORM_MULTIROTOR;
+
+    channels.us[0] = 2000;
+    controlSetMode(OUTPUT_MODE_STAB);
+    processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+
+    TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US, pulseUs(FC_YAW_INDEX));
+}
+
+/* NAV shares the attitude loop but never gets the STAB turn term. */
+static void test_coordinated_turn_requires_stab_mode(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+    attitudeSnapshot_t attitude;
+    controlSetpoint_t nav = makeNavSetpoint((q16_t)(60L << 16), 0, 0, 0);
+
+    makeChannels(&channels, 1000, 1000);
+    makeInactiveVerdict(&verdict);
+    makeLevelAttitude(&attitude);
+    armManual(&channels, &verdict);
+    setupCoordinatedTurnProfile();
+
+    controlSetMode(OUTPUT_MODE_NAV);
+    controlSetNavSetpoint(&nav);
+    processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+
+    TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US, pulseUs(FC_YAW_INDEX));
+}
+
+/* setConfigProfile(2) reloads gains and limits from copy 2, leaving copy 0. */
+static void test_set_config_profile_loads_active_pid_and_limits(void)
+{
+    pidProfile_t saved0 = pidProfiles[0];
+    q16_t rollDeg;
+    q16_t pitchDeg;
+    q16_t yawRateDps;
+    pidBank_t bank;
+
+    pidProfiles[2].pid[PID_ROLL][0] = 40000;
+    pidProfiles[2].pid[PID_PITCH][1] = 5000;
+    pidProfiles[2].pid[PID_YAW][2] = 6000;
+    pidProfiles[2].max_angle_inclination[0] = 600;
+    pidProfiles[2].max_angle_inclination[1] = 200;
+    controlRateProfiles[2].stabilized.rates[2] = 30;
+
+    setConfigProfile(2);
+
+    controlGetLimits(&rollDeg, &pitchDeg, &yawRateDps);
+    TEST_ASSERT_EQUAL_INT32(60L << 16, rollDeg);
+    TEST_ASSERT_EQUAL_INT32(20L << 16, pitchDeg);
+    TEST_ASSERT_EQUAL_INT32(300L << 16, yawRateDps);
+    TEST_ASSERT_EQUAL_UINT8(30, controlRateProfileActive()->stabilized.rates[2]);
+
+    TEST_ASSERT_TRUE(controlGetPidBank(&bank));
+    TEST_ASSERT_EQUAL_INT32(40000, bank.pid[PID_ROLL].P);
+    TEST_ASSERT_EQUAL_INT32(5000, bank.pid[PID_PITCH].I);
+    TEST_ASSERT_EQUAL_INT32(6000, bank.pid[PID_YAW].D);
+    TEST_ASSERT_EQUAL_MEMORY(&saved0, &pidProfiles[0], sizeof(saved0));
+
+    setConfigProfile(0);
+    controlGetLimits(&rollDeg, &pitchDeg, &yawRateDps);
+    TEST_ASSERT_EQUAL_INT32(45L << 16, rollDeg);
+    TEST_ASSERT_EQUAL_INT32(30L << 16, pitchDeg);
+}
+
+/* A PID-profile store writes only the active copy. */
+static void test_store_pid_profile_only_touches_active_copy(void)
+{
+    pidProfile_t saved0 = pidProfiles[0];
+    pidBank_t bank;
+    pidBank_t snap;
+
+    setConfigProfile(2);
+
+    memset(&bank, 0, sizeof(bank));
+    bank.pid[PID_ROLL] = (pidTerms_t){ 111, 222, 333, 444 };
+    bank.pid[PID_PITCH] = (pidTerms_t){ 555, 666, 777, 888 };
+    bank.pid[PID_YAW] = (pidTerms_t){ 999, 1000, 1001, 1002 };
+
+    TEST_ASSERT_TRUE(controlStorePidProfile(&bank));
+    TEST_ASSERT_EQUAL_MEMORY(&saved0, &pidProfiles[0], sizeof(saved0));
+    TEST_ASSERT_EQUAL_INT32(111, pidProfiles[2].pid[PID_ROLL][0]);
+    TEST_ASSERT_EQUAL_INT32(1002, pidProfiles[2].pid[PID_YAW][3]);
+
+    TEST_ASSERT_TRUE(controlSnapshotPidProfile(&snap));
+    TEST_ASSERT_EQUAL_INT32(666, snap.pid[PID_PITCH].I);
+
+    controlLoadPidProfile();
+    TEST_ASSERT_TRUE(controlGetPidBank(&snap));
+    TEST_ASSERT_EQUAL_INT32(333, snap.pid[PID_ROLL].D);
+    TEST_ASSERT_EQUAL_INT32(1001, snap.pid[PID_YAW].D);
+
+    setConfigProfile(0);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1221,5 +1415,12 @@ int main(void)
     RUN_TEST(test_set_control_rate_profile_switches_live_copy);
     RUN_TEST(test_stab_yaw_follows_active_yaw_expo);
     RUN_TEST(test_stab_short_frame_does_not_read_sticks);
+    RUN_TEST(test_coordinated_turn_matches_inav_sample);
+    RUN_TEST(test_coordinated_turn_uses_desired_pitch_factor);
+    RUN_TEST(test_coordinated_turn_skips_at_steep_tilt);
+    RUN_TEST(test_coordinated_turn_requires_airplane_platform);
+    RUN_TEST(test_coordinated_turn_requires_stab_mode);
+    RUN_TEST(test_set_config_profile_loads_active_pid_and_limits);
+    RUN_TEST(test_store_pid_profile_only_touches_active_copy);
     return UNITY_END();
 }

@@ -25,6 +25,13 @@
 /* Physical angle resolution. */
 #define CDEG_PER_DEG 100L
 
+/*
+ * Standard gravity in cm/s^2, Q16.16, used by the fixed-wing coordinated turn
+ * (iNav flight/pid.c:997 GRAVITY_CMSS).  iNav uses 980.665f; truncating to
+ * 981 cm/s^2 is a 0.03 % difference, inside the turn-rate tolerance.
+ */
+#define GRAVITY_CMSS_Q16 (981L << 16)
+
 /* Full-scale ranges of the fixed sensor set, compile-time. */
 #ifndef GYRO_FS_DPS
 #define GYRO_FS_DPS 2000L

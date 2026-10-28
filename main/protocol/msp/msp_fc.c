@@ -1163,22 +1163,6 @@ static void writePidBank(uint8_t *reply)
 }
 
 /*
- * Persisted parameter names for the axes that ship in this build. iNav stores
- * the whole pidBank_t in one PG; this tree persists the implemented axes as
- * separate pid_<axis>_<term> parameters (param_defaults.c), so only these rows
- * survive a reboot. The remaining pidIndex_e items are still applied to the
- * live bank by MSP2_SET_PID.
- */
-static const struct {
-    pidIndex_e index;
-    const char *name[MSP2_PID_TERM_COUNT]; /* P, I, D, FF */
-} s_pidParamNames[] = {
-    {PID_ROLL, {"pid_roll_p", "pid_roll_i", "pid_roll_d", "pid_roll_ff"}},
-    {PID_PITCH, {"pid_pitch_p", "pid_pitch_i", "pid_pitch_d", "pid_pitch_ff"}},
-    {PID_YAW, {"pid_yaw_p", "pid_yaw_i", "pid_yaw_d", "pid_yaw_ff"}},
-};
-
-/*
  * MSP2_SET_PID (0x2031): PID_ITEM_COUNT rows of { P, I, D, FF } as u8 in
  * pidIndex_e order (iNav/6.0/src/main/fc/fc_msp.c:1815-1827,
  * iNav/6.0/src/main/msp/msp_protocol_v2_inav.h:74). The wire value becomes
@@ -1186,8 +1170,9 @@ static const struct {
  * docs/fc/components/o1-pid.md section 3.1; no second scale is invented.
  *
  * A wrong payload length is rejected before anything is written, matching the
- * iNav handler's dataSize test. MSP_EEPROM_WRITE stays the only save command:
- * the pid_<axis>_<term> parameters updated here are serialised by storageSave().
+ * iNav handler's dataSize test. Only the active pidProfiles[] copy is written;
+ * the legacy pid_<axis>_<term> parameters are frozen. MSP_EEPROM_WRITE stays
+ * the only save command.
  */
 static int handlePidWrite(const mspPacket_t *request, uint8_t *reply,
                           int replySize)
@@ -1207,21 +1192,6 @@ static int handlePidWrite(const mspPacket_t *request, uint8_t *reply,
         bank.pid[i].I = pidGainFromWire(request->payload[offset++]);
         bank.pid[i].D = pidGainFromWire(request->payload[offset++]);
         bank.pid[i].FF = pidGainFromWire(request->payload[offset++]);
-    }
-
-    for (size_t i = 0;
-         i < sizeof(s_pidParamNames) / sizeof(s_pidParamNames[0]); i++) {
-        const pidTerms_t *terms = &bank.pid[s_pidParamNames[i].index];
-        const q16_t values[MSP2_PID_TERM_COUNT] = {
-            terms->P, terms->I, terms->D, terms->FF
-        };
-
-        for (int term = 0; term < MSP2_PID_TERM_COUNT; term++) {
-            if (!paramSet(s_pidParamNames[i].name[term],
-                          (int32_t)values[term], NULL)) {
-                return -1;
-            }
-        }
     }
 
     return mspFcStorePidBank(&bank) ? 0 : -1;
