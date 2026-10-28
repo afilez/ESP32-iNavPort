@@ -190,6 +190,21 @@ static void test_v16_198_migrates_into_blocks(void)
     TEST_ASSERT_EQUAL_UINT8(BOXARM,
                             (uint8_t)modeActivationConditions[0].modeId);
 
+    /*
+     * A v16 blob has no modeConditions block: the twelve parameters fill slots
+     * 0..11 and the remaining PG slots must stay empty.
+     */
+    for (uint8_t slot = RC_MODES_PARAM_CONDITION_COUNT;
+         slot < MAX_MODE_ACTIVATION_CONDITION_COUNT; slot++) {
+        TEST_ASSERT_EQUAL(BOXID_NONE, modeActivationConditions[slot].modeId);
+        TEST_ASSERT_EQUAL_UINT8(0,
+                                modeActivationConditions[slot].auxChannelIndex);
+        TEST_ASSERT_EQUAL_UINT8(0,
+                                modeActivationConditions[slot].range.startStep);
+        TEST_ASSERT_EQUAL_UINT8(0,
+                                modeActivationConditions[slot].range.endStep);
+    }
+
     TEST_ASSERT_EQUAL_UINT8(42, controlRateProfiles[0].stabilized.rcExpo8);
     TEST_ASSERT_EQUAL_UINT8(20, controlRateProfiles[0].stabilized.rates[0]);
 }

@@ -105,7 +105,8 @@ static void test_default_conditions(void)
         TEST_ASSERT_EQUAL_UINT8(0, condition.range.startStep);
         TEST_ASSERT_EQUAL_UINT8(0, condition.range.endStep);
     }
-    TEST_ASSERT_EQUAL_UINT8(1, rcModesUsedConditionCount());
+    TEST_ASSERT_EQUAL_UINT8(MAX_MODE_ACTIVATION_CONDITION_COUNT,
+                            rcModesUsedConditionCount());
 }
 
 static void test_range_boundaries(void)
@@ -353,6 +354,232 @@ static void test_overlapping_ranges_same_box_one_active(void)
     TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXANGLE));
 }
 
+/*
+ * BOXMANUAL is a pilot override, not a no-op: it must win over ANGLE/HORIZON.
+ * iNav keeps NAV above MANUAL (fc_core.c: navigationRequiresAngleMode()), so a
+ * valid NAV box still selects OUTPUT_MODE_NAV.
+ */
+static void test_manual_box_overrides_angle_and_horizon(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXMANUAL, 0, 0, 48);
+    setCondition(1, BOXANGLE, 1, 0, 48);
+    setCondition(2, BOXHORIZON, 2, 0, 48);
+    setAux(0, 1500);
+    setAux(1, 1500);
+    setAux(2, 1500);
+    updateActivatedModes();
+
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXMANUAL));
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXANGLE));
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXHORIZON));
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(false));
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(true));
+
+    setCondition(3, BOXNAVRTH, 3, 0, 48);
+    setAux(3, 1500);
+    updateActivatedModes();
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_NAV, rcModesDeriveOutputMode(true));
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(false));
+}
+
+static void test_killswitch_overrides_angle_and_horizon(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXKILLSWITCH, 0, 0, 48);
+    setCondition(1, BOXANGLE, 1, 0, 48);
+    setCondition(2, BOXHORIZON, 2, 0, 48);
+    setAux(0, 1500);
+    setAux(1, 1500);
+    setAux(2, 1500);
+    updateActivatedModes();
+
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXKILLSWITCH));
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXANGLE));
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(false));
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(true));
+}
+
+/*
+ * BOXFAILSAFE belongs to the failsafe layer (O4); the derivation must not read
+ * it as an attitude request, and on its own it falls through to MANUAL.
+ */
+static void test_failsafe_box_does_not_select_stab(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXFAILSAFE, 0, 0, 48);
+    setAux(0, 1500);
+    updateActivatedModes();
+
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXFAILSAFE));
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(true));
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(false));
+
+    setCondition(1, BOXARM, 1, 0, 48);
+    setAux(1, 1500);
+    updateActivatedModes();
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(true));
+}
+
+/* An unused slot with a usable range must not contribute any active box. */
+static void test_empty_box_slot_is_inactive(void)
+{
+    clearAllConditions();
+    setCondition(0, (boxId_e)BOXID_NONE, 0, 0, 48);
+    setAux(0, 1500);
+    updateActivatedModes();
+
+    TEST_ASSERT_EQUAL_UINT32(0, rcModesGetBoxMask());
+}
+
+static void test_unusable_range_with_start_above_end(void)
+{
+    channelRange_t reversed = {32, 16};
+
+    setAux(0, 1500);
+    TEST_ASSERT_FALSE(isRangeActive(0, &reversed));
+
+    clearAllConditions();
+    setCondition(0, BOXANGLE, 0, 32, 16);
+    updateActivatedModes();
+    TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXANGLE));
+    TEST_ASSERT_EQUAL_UINT32(0, rcModesGetBoxMask());
+}
+
+/*
+ * An auxiliary index beyond the published channel count is inactive.  The
+ * index must not wrap when it is offset by NON_AUX_CHANNEL_COUNT, otherwise
+ * aux 255 would alias channel 3 and aux 252 would alias channel 0.
+ */
+static void test_aux_index_beyond_channel_count(void)
+{
+    channelRange_t full = {0, 48};
+
+    clearAllConditions();
+    setCondition(0, BOXANGLE, 11, 0, 48);
+    setAux(11, 1500);
+    updateActivatedModes();
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXANGLE));
+
+    /* Published count 4 + 11 = 15, so channel 15 is out of range. */
+    s_rx.count = (uint8_t)(NON_AUX_CHANNEL_COUNT + 11);
+    updateActivatedModes();
+    TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXANGLE));
+
+    clearAllConditions();
+    setCondition(0, BOXANGLE, UINT8_MAX, 0, 48);
+    s_rx.count = RC_CHANNEL_COUNT;
+    s_rx.us[0] = 1500;
+    s_rx.us[3] = 1500;
+    TEST_ASSERT_FALSE(isRangeActive(UINT8_MAX, &full));
+    updateActivatedModes();
+    TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXANGLE));
+
+    setCondition(0, BOXANGLE, 252, 0, 48);
+    TEST_ASSERT_FALSE(isRangeActive(252, &full));
+    updateActivatedModes();
+    TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXANGLE));
+}
+
+/*
+ * CHANNEL_VALUE_TO_STEP truncates to the containing step and clamps to
+ * [0, 48] like iNav's constrain(): 900 -> 0, 2100 -> 48.
+ */
+static void test_channel_value_to_step_rounding(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(0, CHANNEL_VALUE_TO_STEP(900));
+    TEST_ASSERT_EQUAL_UINT8(0, CHANNEL_VALUE_TO_STEP(924));
+    TEST_ASSERT_EQUAL_UINT8(1, CHANNEL_VALUE_TO_STEP(925));
+    TEST_ASSERT_EQUAL_UINT8(47, CHANNEL_VALUE_TO_STEP(2075));
+    TEST_ASSERT_EQUAL_UINT8(47, CHANNEL_VALUE_TO_STEP(2099));
+    TEST_ASSERT_EQUAL_UINT8(48, CHANNEL_VALUE_TO_STEP(2100));
+    TEST_ASSERT_EQUAL_UINT8(0, CHANNEL_VALUE_TO_STEP(0));
+    TEST_ASSERT_EQUAL_UINT8(0, CHANNEL_VALUE_TO_STEP(899));
+    TEST_ASSERT_EQUAL_UINT8(48, CHANNEL_VALUE_TO_STEP(2101));
+}
+
+/*
+ * Power-on with the compiled default table: setUp() ran paramInit() and
+ * rcModesInit(), so this is exactly what the firmware loads with no stored
+ * configuration.  Only ARM is bound and the derivation is MANUAL.
+ */
+static void test_default_table_is_manual_first(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(MAX_MODE_ACTIVATION_CONDITION_COUNT,
+                            rcModesUsedConditionCount());
+
+    /*
+     * The aux index is a channel offset, not a condition slot: setAux() writes
+     * s_rx.us[NON_AUX_CHANNEL_COUNT + aux] and us[] holds RC_CHANNEL_COUNT(16)
+     * entries, so only 0..11 are addressable.  Using
+     * MAX_MODE_ACTIVATION_CONDITION_COUNT(40) here would write us[16..43].
+     */
+    for (uint8_t aux = 0; aux < RC_CHANNEL_COUNT - NON_AUX_CHANNEL_COUNT; aux++) {
+        setAux(aux, 2000);
+    }
+    updateActivatedModes();
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXARM));
+    TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXANGLE));
+    TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXHORIZON));
+    TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXMANUAL));
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(true));
+
+    setAux(0, 1400);
+    updateActivatedModes();
+    TEST_ASSERT_EQUAL_UINT32(0, rcModesGetBoxMask());
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(true));
+}
+
+/* NAV wins over ANGLE/HORIZON only with a valid solution. */
+static void test_nav_over_angle_only_when_valid(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXNAVRTH, 0, 0, 48);
+    setCondition(1, BOXANGLE, 1, 0, 48);
+    setCondition(2, BOXHORIZON, 2, 0, 48);
+    setAux(0, 1500);
+    setAux(1, 1500);
+    setAux(2, 1500);
+    updateActivatedModes();
+
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_NAV, rcModesDeriveOutputMode(true));
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_STAB, rcModesDeriveOutputMode(false));
+
+    setAux(0, 0);
+    updateActivatedModes();
+    TEST_ASSERT_EQUAL(BOXID_NONE, rcModesSelectedNavBox());
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_STAB, rcModesDeriveOutputMode(true));
+}
+
+/*
+ * The operator is global but is applied per box: under AND a half-satisfied
+ * box stays inactive while a fully satisfied box is active.  Unusable rows are
+ * not specified conditions (iNav updateUsedModeActivationConditionFlags).
+ */
+static void test_operator_is_applied_per_box(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXANGLE, 0, 16, 32);
+    setCondition(1, BOXANGLE, 1, 16, 32);
+    setCondition(2, BOXHORIZON, 2, 16, 32);
+    setCondition(3, BOXHORIZON, 3, 16, 32);
+    setCondition(4, BOXANGLE, 4, 0, 0);
+    TEST_ASSERT_TRUE(rcModesSetOperator(MODE_OPERATOR_AND));
+
+    setAux(0, 1500);
+    setAux(1, 1500);
+    setAux(2, 1500);
+    setAux(3, 1000);
+    updateActivatedModes();
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXANGLE));
+    TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXHORIZON));
+
+    TEST_ASSERT_TRUE(rcModesSetOperator(MODE_OPERATOR_OR));
+    updateActivatedModes();
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXANGLE));
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXHORIZON));
+}
+
 static void test_condition_clear(void)
 {
     modeActivationCondition_t condition;
@@ -363,7 +590,8 @@ static void test_condition_clear(void)
     TEST_ASSERT_EQUAL_UINT8(0, condition.auxChannelIndex);
     TEST_ASSERT_EQUAL_UINT8(0, condition.range.startStep);
     TEST_ASSERT_EQUAL_UINT8(0, condition.range.endStep);
-    TEST_ASSERT_EQUAL_UINT8(0, rcModesUsedConditionCount());
+    TEST_ASSERT_EQUAL_UINT8(MAX_MODE_ACTIVATION_CONDITION_COUNT,
+                            rcModesUsedConditionCount());
 }
 
 int main(void)
@@ -384,6 +612,16 @@ int main(void)
     RUN_TEST(test_snapshot_range_boundaries);
     RUN_TEST(test_and_operator_with_three_conditions);
     RUN_TEST(test_overlapping_ranges_same_box_one_active);
+    RUN_TEST(test_manual_box_overrides_angle_and_horizon);
+    RUN_TEST(test_killswitch_overrides_angle_and_horizon);
+    RUN_TEST(test_failsafe_box_does_not_select_stab);
+    RUN_TEST(test_empty_box_slot_is_inactive);
+    RUN_TEST(test_unusable_range_with_start_above_end);
+    RUN_TEST(test_aux_index_beyond_channel_count);
+    RUN_TEST(test_channel_value_to_step_rounding);
+    RUN_TEST(test_default_table_is_manual_first);
+    RUN_TEST(test_nav_over_angle_only_when_valid);
+    RUN_TEST(test_operator_is_applied_per_box);
     RUN_TEST(test_condition_clear);
     return UNITY_END();
 }

@@ -48,7 +48,7 @@ static const rcModesBoxDef_t s_boxes[RC_MODES_BOX_COUNT] = {
 };
 
 static const modeActivationCondition_t s_defaultConditions
-    [MAX_MODE_ACTIVATION_CONDITION_COUNT] = {
+    [RC_MODES_PARAM_CONDITION_COUNT] = {
         {BOXARM,        0, {24, 48}},
         {BOXID_NONE,    0, {0, 0}},
         {BOXID_NONE,    0, {0, 0}},
@@ -64,24 +64,24 @@ static const modeActivationCondition_t s_defaultConditions
 };
 
 modeActivationCondition_t
-    modeActivationConditions[MODE_ACTIVATION_CONDITION_SLOTS];
+    modeActivationConditions[MAX_MODE_ACTIVATION_CONDITION_COUNT];
 static modeOperator_e s_operator = MODE_OPERATOR_OR;
 static uint32_t s_boxMask;
 
 void rcModesResetConditions(void)
 {
     memset(modeActivationConditions, 0, sizeof(modeActivationConditions));
+    /*
+     * Zeroed modeId is BOXARM, not an empty slot: the permanent id of ARM is
+     * 0.  Mark every slot empty first, then install the defaults, so slots
+     * 12..39 read back as BOXID_NONE (the CLI prints permanent id 255) while
+     * MSP still encodes them as {0, 0, 0, 0}.
+     */
+    for (uint8_t i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
+        modeActivationConditions[i].modeId = BOXID_NONE;
+    }
     memcpy(modeActivationConditions, s_defaultConditions,
            sizeof(s_defaultConditions));
-}
-
-static void writeConditionParam(uint8_t index, const char *suffix, int32_t value)
-{
-    char name[RC_MODES_PARAM_NAME_SIZE];
-
-    (void)snprintf(name, sizeof(name), "mode_activation_%u_%s",
-                   (unsigned)(index + 1u), suffix);
-    (void)paramSet(name, value, NULL);
 }
 
 static void loadCondition(uint8_t index)
@@ -106,7 +106,8 @@ static void loadCondition(uint8_t index)
     (void)snprintf(name, sizeof(name), "mode_activation_%u_aux",
                    (unsigned)(index + 1u));
     if (paramGet(name, &value)) {
-        if (value >= 0 && value < MAX_MODE_ACTIVATION_CONDITION_COUNT) {
+        if (value >= 0 &&
+            value < RC_CHANNEL_COUNT - NON_AUX_CHANNEL_COUNT) {
             condition.auxChannelIndex = (uint8_t)value;
         }
     }
@@ -144,7 +145,9 @@ bool rcModesInit(void)
         }
     }
 
-    for (uint8_t i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
+    /* Only the twelve append-only parameters are a load source.  Slots
+     * 12..39 come from the PG block loaded by the caller. */
+    for (uint8_t i = 0; i < RC_MODES_PARAM_CONDITION_COUNT; i++) {
         loadCondition(i);
     }
     return true;
@@ -314,11 +317,6 @@ bool rcModesSetCondition(uint8_t index,
     }
 
     modeActivationConditions[index] = *condition;
-    writeConditionParam(index, "box",
-                        rcModesBoxPermanentId(condition->modeId));
-    writeConditionParam(index, "aux", condition->auxChannelIndex);
-    writeConditionParam(index, "start", condition->range.startStep);
-    writeConditionParam(index, "end", condition->range.endStep);
     return true;
 }
 
@@ -331,14 +329,9 @@ bool rcModesClearCondition(uint8_t index)
 
 uint8_t rcModesUsedConditionCount(void)
 {
-    uint8_t count = 0;
-
-    for (uint8_t i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
-        if ((unsigned)modeActivationConditions[i].modeId < RC_MODES_BOX_COUNT) {
-            count++;
-        }
-    }
-    return count;
+    /* MSP_MODE_RANGES always reports the full iNav table, empty slots
+     * included, so the reply length is fixed at 40 * 4 bytes. */
+    return MAX_MODE_ACTIVATION_CONDITION_COUNT;
 }
 
 modeOperator_e rcModesGetOperator(void)

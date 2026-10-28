@@ -924,9 +924,13 @@ static void test_box_names_and_ids_consistent(void)
 
 static void test_mode_ranges_default_payload(void)
 {
-    const uint8_t expected[] = {
-        0, 0, 24, 48,
-    };
+    /* 40 slots * 4 bytes, all 40 written unconditionally. */
+    uint8_t expected[MAX_MODE_ACTIVATION_CONDITION_COUNT * 4] = {0};
+
+    expected[0] = 0;   /* BOXARM permanent id */
+    expected[1] = 0;   /* aux 0 */
+    expected[2] = 24;  /* 900 + 24*25 = 1500 us */
+    expected[3] = 48;  /* 900 + 48*25 = 2100 us */
 
     expectReply(34, expected, (int)sizeof(expected));
 }
@@ -936,10 +940,12 @@ static void test_set_mode_range_writes_slot(void)
     mspPacket_t request;
     uint8_t reply[16];
     int replyLen = -1;
-    const uint8_t expected[] = {
-        0, 0, 24, 48,   /* default slot 0: box 0 (ARM), aux 0, steps 24..48 */
-        12, 3, 10, 20,  /* slot 11: box 12 (MANUAL), aux 3, steps 10..20 */
-    };
+    uint8_t expected[MAX_MODE_ACTIVATION_CONDITION_COUNT * 4] = {0};
+
+    expected[0] = 0;
+    expected[1] = 0;
+    expected[2] = 24;
+    expected[3] = 48;
 
     memset(&request, 0, sizeof(request));
     request.cmd = 35;
@@ -954,7 +960,45 @@ static void test_set_mode_range_writes_slot(void)
     TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
                                  &replyLen));
     TEST_ASSERT_EQUAL_INT(0, replyLen);
+    expected[44] = 12;  /* slot 11: box 12 (MANUAL), aux 3, steps 10..20 */
+    expected[45] = 3;
+    expected[46] = 10;
+    expected[47] = 20;
     expectReply(34, expected, (int)sizeof(expected));
+
+    /* An all-zero row is the empty-slot encoding and must round-trip. */
+    request.payload[1] = 0;
+    request.payload[2] = 0;
+    request.payload[3] = 0;
+    request.payload[4] = 0;
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    expected[44] = 0;
+    expected[45] = 0;
+    expected[46] = 0;
+    expected[47] = 0;
+    expectReply(34, expected, (int)sizeof(expected));
+
+    /* Slot 39 is the last writable row. */
+    request.payload[0] = 39;
+    request.payload[1] = 1;   /* BOXANGLE */
+    request.payload[2] = 11;
+    request.payload[3] = 1;
+    request.payload[4] = 2;
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    expected[156] = 1;
+    expected[157] = 11;
+    expected[158] = 1;
+    expected[159] = 2;
+    expectReply(34, expected, (int)sizeof(expected));
+
+    /* Slot 40 is out of range. */
+    request.payload[0] = 40;
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
 }
 
 static void test_set_mode_range_rejects_bounds(void)

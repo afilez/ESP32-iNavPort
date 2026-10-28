@@ -72,21 +72,28 @@ typedef struct {
 _Static_assert(sizeof(modeActivationCondition_t) == 8,
                "modeActivationCondition_t must match iNav's 8-byte layout");
 
-#define MAX_MODE_ACTIVATION_CONDITION_COUNT 12
+/*
+ * iNav stores 40 activation conditions (iNav rc_modes.h:91) and the PG block
+ * keeps all forty, so the layout is iNav's 320-byte block.  This is the count
+ * of PG slots and MSP wire entries.
+ */
+#define MAX_MODE_ACTIVATION_CONDITION_COUNT 40
 
 /*
- * iNav stores 40 activation conditions (rc_modes.h:91); this firmware's
- * parameter table owns the first twelve (mode_activation_1..12).  The PG block
- * keeps all forty slots so the persisted layout is iNav's 320-byte block;
- * slots 12..39 stay empty.  MAX_MODE_ACTIVATION_CONDITION_COUNT remains the
- * parameter-backed slot count used by MSP and the CLI.
+ * The append-only parameter table still owns only twelve conditions
+ * (mode_activation_1..12, four fields each).  They are the v16 migration
+ * source; slots 12..39 start empty and may only be written through the PG
+ * array.  This count must never grow.
  */
-#define MODE_ACTIVATION_CONDITION_SLOTS 40
+#define RC_MODES_PARAM_CONDITION_COUNT 12
 
 extern modeActivationCondition_t
-    modeActivationConditions[MODE_ACTIVATION_CONDITION_SLOTS];
+    modeActivationConditions[MAX_MODE_ACTIVATION_CONDITION_COUNT];
 
-/* Zero all 40 slots, then install the compiled defaults into slots 0..11. */
+/*
+ * Zero all 40 slots, then install the compiled defaults into slots 0..11.
+ * The neighbouring slots stay zeroed, i.e. {BOXID_NONE, 0, {0, 0}}.
+ */
 void rcModesResetConditions(void);
 
 typedef enum {

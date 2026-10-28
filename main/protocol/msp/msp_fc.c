@@ -32,6 +32,7 @@
 #include "nav/nmea.h"
 #include "nav/position.h"
 #include "platform.h"
+#include "rx/rx.h"
 #include "sensors/calibration.h"
 #include "sensors/sensor_bus.h"
 #include "target_config.h"
@@ -1138,12 +1139,19 @@ static void writeModeRanges(uint8_t *reply)
 
     for (uint8_t i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
         if (!rcModesGetCondition(i, &condition)) {
-            continue;
+            condition.modeId = BOXID_NONE;
+            condition.auxChannelIndex = 0;
+            condition.range.startStep = 0;
+            condition.range.endStep = 0;
         }
-        if ((unsigned)condition.modeId >= RC_MODES_BOX_COUNT) {
-            continue;
-        }
-        reply[offset++] = rcModesBoxPermanentId(condition.modeId);
+        /*
+         * iNav writes `box ? permanentId : 0` (fc_msp.c:738).  An empty slot
+         * is therefore {0, 0, 0, 0}; BOXARM shares permanent id 0 and is told
+         * apart from empty by IS_RANGE_USABLE (start < end).
+         */
+        reply[offset++] = (unsigned)condition.modeId < RC_MODES_BOX_COUNT
+                              ? rcModesBoxPermanentId(condition.modeId)
+                              : 0;
         reply[offset++] = condition.auxChannelIndex;
         reply[offset++] = condition.range.startStep;
         reply[offset++] = condition.range.endStep;
@@ -1163,10 +1171,17 @@ static bool applyModeRange(const mspPacket_t *request)
     if (slot >= MAX_MODE_ACTIVATION_CONDITION_COUNT) {
         return false;
     }
-    if (!rcModesBoxFromPermanentId(request->payload[1], &box)) {
+    /*
+     * Permanent id 0 with an unusable range is the wire form of an empty slot;
+     * with a usable range it is BOXARM (iNav fc_msp.c:738).
+     */
+    if (request->payload[1] == 0 &&
+        request->payload[3] >= request->payload[4]) {
+        box = BOXID_NONE;
+    } else if (!rcModesBoxFromPermanentId(request->payload[1], &box)) {
         return false;
     }
-    if (request->payload[2] >= MSP_FC_RC_CHANNELS ||
+    if (request->payload[2] >= RC_CHANNEL_COUNT - NON_AUX_CHANNEL_COUNT ||
         request->payload[3] > MAX_MODE_RANGE_STEP ||
         request->payload[4] > MAX_MODE_RANGE_STEP) {
         return false;
@@ -3659,7 +3674,7 @@ typedef struct {
 static int sizeModeRanges(const mspPacket_t *request)
 {
     (void)request;
-    return (int)rcModesUsedConditionCount() * 4;
+    return MAX_MODE_ACTIVATION_CONDITION_COUNT * 4;
 }
 
 static int sizeServo(const mspPacket_t *request)

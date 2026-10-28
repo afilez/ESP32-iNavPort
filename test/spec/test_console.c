@@ -1201,7 +1201,7 @@ static void test_aux_lists_twelve_conditions(void)
     expectedReset();
     expectedAppend("aux\r\n");
     expectedAppend("aux 0 0 0 1500 2100 idle\r\n");
-    for (int i = 1; i < 12; i++) {
+    for (int i = 1; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
         char line[48];
 
         snprintf(line, sizeof(line), "aux %d 255 0 900 900 idle\r\n", i);
@@ -1227,7 +1227,7 @@ static void test_aux_writes_condition(void)
     expectedReset();
     expectedAppend("aux\r\n");
     expectedAppend("aux 0 12 1 1000 1200 idle\r\n");
-    for (int i = 1; i < 12; i++) {
+    for (int i = 1; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
         char line[48];
 
         snprintf(line, sizeof(line), "aux %d 255 0 900 900 idle\r\n", i);
@@ -1258,7 +1258,7 @@ static void test_aux_invalid_argument_clears_slot(void)
     expectedReset();
     expectedAppend("aux\r\n");
     expectedAppend("aux 0 255 0 900 900 idle\r\n");
-    for (int i = 1; i < 12; i++) {
+    for (int i = 1; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
         char line[48];
 
         snprintf(line, sizeof(line), "aux %d 255 0 900 900 idle\r\n", i);
@@ -1387,7 +1387,7 @@ static void test_aux_marks_active_slot(void)
     expectedReset();
     expectedAppend("aux\r\n");
     expectedAppend("aux 0 0 0 1500 2100 active\r\n");
-    for (int i = 1; i < 12; i++) {
+    for (int i = 1; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
         char line[48];
 
         snprintf(line, sizeof(line), "aux %d 255 0 900 900 idle\r\n", i);

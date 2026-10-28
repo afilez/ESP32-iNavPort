@@ -509,8 +509,15 @@ bool paramSetFromStorage(const char *name, int32_t value)
  * Frozen legacy mirrors.  TODO 5 froze pid_*; TODO 3 (mix_*), TODO 7
  * (mode_activation_*) and TODO 8 (battery_capacity*, current_meter_*,
  * bat_voltage_src) append their names here once the PG blocks are the only
- * writers.
+ * writers.  Writes to mode_activation_* are refused now that
+ * modeActivationConditions is the only source.
  */
+#define DEPRECATED_MODE_CONDITION(n) \
+    "mode_activation_" #n "_box",   \
+    "mode_activation_" #n "_aux",   \
+    "mode_activation_" #n "_start", \
+    "mode_activation_" #n "_end",
+
 static const char *const s_deprecatedParams[] = {
     "pid_roll_p",
     "pid_roll_i",
@@ -524,7 +531,21 @@ static const char *const s_deprecatedParams[] = {
     "pid_yaw_i",
     "pid_yaw_d",
     "pid_yaw_ff",
+    DEPRECATED_MODE_CONDITION(1)
+    DEPRECATED_MODE_CONDITION(2)
+    DEPRECATED_MODE_CONDITION(3)
+    DEPRECATED_MODE_CONDITION(4)
+    DEPRECATED_MODE_CONDITION(5)
+    DEPRECATED_MODE_CONDITION(6)
+    DEPRECATED_MODE_CONDITION(7)
+    DEPRECATED_MODE_CONDITION(8)
+    DEPRECATED_MODE_CONDITION(9)
+    DEPRECATED_MODE_CONDITION(10)
+    DEPRECATED_MODE_CONDITION(11)
+    DEPRECATED_MODE_CONDITION(12)
 };
+
+#undef DEPRECATED_MODE_CONDITION
 
 bool paramIsDeprecated(const char *name)
 {

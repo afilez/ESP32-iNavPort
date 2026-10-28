@@ -1085,7 +1085,7 @@ static bool cmdAux(int argc, char **argv)
 
     if (argc != 6 || !parseNumeric(argv[1], &index) ||
         index < 0 || index >= MAX_MODE_ACTIVATION_CONDITION_COUNT) {
-        writeStr("### ERROR: aux expects <index 0..11> <permanentId> "
+        writeStr("### ERROR: aux expects <index 0..39> <permanentId> "
                  "<auxChannel 0..11> <start> <end>\r\n");
         return false;
     }
@@ -1096,7 +1096,7 @@ static bool cmdAux(int argc, char **argv)
                                    &condition.modeId) ||
         !parseNumeric(argv[3], &auxChannel) ||
         auxChannel < 0 ||
-        auxChannel >= MAX_MODE_ACTIVATION_CONDITION_COUNT ||
+        auxChannel >= RC_CHANNEL_COUNT - NON_AUX_CHANNEL_COUNT ||
         !parseRangeStep(argv[4], &startStep) ||
         !parseRangeStep(argv[5], &endStep)) {
         (void)rcModesClearCondition((uint8_t)index);
