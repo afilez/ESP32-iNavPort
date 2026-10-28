@@ -23,6 +23,19 @@ typedef enum {
     PARAM_Q15
 } paramType_t;
 
+/*
+ * Lookup metadata for an enum-valued parameter, i.e. iNav's MODE_LOOKUP
+ * (iNav/6.0/src/main/fc/settings.h:43-45).  Value N is named by values[N], so
+ * the valid range is 0..count-1 and min/max are derived instead of stored; this
+ * is exactly how iNav's settings.yaml `tables:` and settingGetMin()/GetMax()
+ * work (settings.c:262-275).  The names are local because the value sets are
+ * local; see docs/fc/components/c1-param-table.md section 10.
+ */
+typedef struct {
+    const char *const *values; /* value N -> name */
+    uint16_t           count;  /* number of valid values; 0 = no lookup */
+} paramEnum_t;
+
 typedef struct {
     const char *name;
     paramType_t type;
@@ -31,6 +44,7 @@ typedef struct {
     int32_t     max;
     int32_t     defaultValue;
     const char *unit;
+    const paramEnum_t *enumTable; /* NULL for a numeric (MODE_DIRECT) value */
 } paramDef_t;
 
 #define PARAM_CHANNEL_MIN 1
@@ -39,10 +53,28 @@ typedef struct {
 bool paramInit(void);
 bool paramGet(const char *name, int32_t *out);
 bool paramSet(const char *name, int32_t in, int32_t *applied);
+
+/*
+ * storage.c writes persisted values through this entry point so the C2 layer
+ * never depends on the CLI/MSP deprecation policy.  Clamping is unchanged.
+ */
+bool paramSetFromStorage(const char *name, int32_t value);
+
+/*
+ * True when the name is a frozen legacy mirror that later TODOs replace with a
+ * PG-owned value (mix_*, pid_*, mode_activation_*, battery/current-meter
+ * groups).  The list is empty in this stage, so every name is writable.
+ */
+bool paramIsDeprecated(const char *name);
 bool paramDefaults(void);
 int  paramCount(void);
+int  paramCapacity(void);
 const paramDef_t *paramAt(int index);
 uint16_t paramVersion(void);
+
+/* Monotonic count of value writes (paramSet/paramDefaults).  Owners that cache
+ * parameter values compare it to detect a runtime configuration change. */
+uint32_t paramChangeCount(void);
 
 /*
  * Resolve a configured 1-based RC channel.  `value` is returned when it lies
@@ -57,3 +89,15 @@ uint8_t paramChannelResolve(int32_t value, uint8_t fallback);
  * `fallback` and returns false.
  */
 bool paramGetChannel(const char *name, uint8_t fallback, uint8_t *out);
+
+/*
+ * Lookup metadata for `name`.  Returns NULL when the name is unknown, when the
+ * table is not initialised, or when the entry has no enum table.
+ */
+const paramEnum_t *paramEnumByName(const char *name);
+
+/*
+ * Name of `value` in `enums`.  Returns NULL for a NULL/empty table or for a
+ * value outside 0..count-1; an unnamed slot also returns NULL.
+ */
+const char *paramEnumValueName(const paramEnum_t *enums, int32_t value);

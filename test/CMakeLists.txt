@@ -354,10 +354,12 @@ add_executable(test_mag_cal
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
@@ -372,6 +374,7 @@ add_executable(test_calibration
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
@@ -463,6 +466,7 @@ add_executable(test_console
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
@@ -507,6 +511,7 @@ foreach(port_target ${PORT_CONFIG_TARGETS})
         ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
         ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
         ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
         ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
         ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
@@ -660,12 +665,14 @@ add_executable(test_storage
     spec/test_storage.c
     spec/mocks/fake_storage.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_storage PRIVATE CONFIG_TARGET_FC_GY87=1)
@@ -893,6 +900,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
@@ -939,3 +947,34 @@ target_link_libraries(sil_self_test PRIVATE -Wl,--whole-archive sil_core -Wl,--n
 add_custom_target(sil_check
     COMMAND ${CMAKE_COMMAND} -E echo "Run tools/sil_run.sh to execute the SIL scenarios"
 )
+
+add_executable(test_pg
+    spec/test_pg.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_pg PRIVATE CONFIG_TARGET_FC_GY87=1)
+add_test(NAME test_pg COMMAND test_pg)
+
+add_executable(test_storage_v17
+    spec/test_storage_v17.c
+    spec/mocks/fake_storage.c
+    ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_storage_v17 PRIVATE CONFIG_TARGET_FC_GY87=1)
+add_test(NAME test_storage_v17 COMMAND test_storage_v17)

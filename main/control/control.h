@@ -7,10 +7,9 @@
  *
  * Contract: docs/fc/components/o5-control-service.md sections 3, 4 and 5.
  *
- * Integration extension: the component document shows controlProcess(void).
- * The 100 Hz slot supplies its inputs through the documented setpoint path, so
- * this build uses controlProcess(rc, attitude, failsafe, dtUs). The setpoint
- * type and the mode API are unchanged.
+ * The 100 Hz slot supplies the RC frame, the M4 attitude snapshot and the O4
+ * failsafe verdict through controlProcess(rc, attitude, failsafe, dtUs). The
+ * setpoint type and the mode API are unchanged.
  */
 #pragma once
 
@@ -22,6 +21,30 @@
 #include "rc/failsafe.h"
 #include "rc/rc_channels.h"
 #include "setpoint.h"
+
+/*
+ * Reset defaults shared by the control service and config/pg.c, which uses them
+ * as the pidProfiles factory values.  Q16.16, matching pidTerms_t and the axis
+ * authority the mixer applies.
+ */
+#define CONTROL_DEFAULT_ANGLE_KP_Q16   ((q16_t)(4L << 16))
+#define CONTROL_DEFAULT_ROLL_LIMIT_Q16 ((q16_t)(45L << 16))
+#define CONTROL_DEFAULT_PITCH_LIMIT_Q16 ((q16_t)(30L << 16))
+#define CONTROL_DEFAULT_YAW_LIMIT_Q16  ((q16_t)(100L << 16))
+#define CONTROL_DEFAULT_RATE_LIMIT_Q16 ((q16_t)(200L << 16))
+
+#define CONTROL_DEFAULT_ROLL_P_Q16     ((q16_t)3277)
+#define CONTROL_DEFAULT_ROLL_I_Q16     ((q16_t)6554)
+#define CONTROL_DEFAULT_ROLL_D_Q16     ((q16_t)0)
+#define CONTROL_DEFAULT_ROLL_FF_Q16    ((q16_t)0)
+#define CONTROL_DEFAULT_PITCH_P_Q16    ((q16_t)3277)
+#define CONTROL_DEFAULT_PITCH_I_Q16    ((q16_t)6554)
+#define CONTROL_DEFAULT_PITCH_D_Q16    ((q16_t)0)
+#define CONTROL_DEFAULT_PITCH_FF_Q16   ((q16_t)0)
+#define CONTROL_DEFAULT_YAW_P_Q16      ((q16_t)19661)
+#define CONTROL_DEFAULT_YAW_I_Q16      ((q16_t)6554)
+#define CONTROL_DEFAULT_YAW_D_Q16      ((q16_t)0)
+#define CONTROL_DEFAULT_YAW_FF_Q16     ((q16_t)0)
 
 bool controlInit(void);
 
@@ -49,8 +72,27 @@ void controlSetMode(outputMode_t mode);
 outputMode_t controlGetMode(void);
 
 /*
- * Copy the configured gain bank for MSP2_PID. Only PID_ROLL, PID_PITCH and
- * PID_YAW are populated; every other pidIndex_e item stays zero. Returns false
- * before controlInit().
+ * Copy the live gain bank for MSP2_PID. The whole PID_ITEM_COUNT array is
+ * written: PID_ROLL, PID_PITCH and PID_YAW carry the gains in use, every other
+ * pidIndex_e item stays zero because the service has no controller for it.
+ * Returns false before controlInit().
  */
 bool controlGetPidBank(pidBank_t *out);
+
+/*
+ * Replace the live gains from `bank`. Only PID_ROLL, PID_PITCH and PID_YAW are
+ * used; the remaining pidIndex_e items are ignored, so a full-bank write from
+ * MSP2_SET_PID cannot enable an axis the service does not run.
+ *
+ * The values are Q16.16 and are applied as-is: the caller converts the
+ * MSP2_SET_PID wire byte through pidGainFromWire(), so no second gain scale is
+ * invented here. An axis whose terms differ from the live values is
+ * reconfigured through the same path as controlInit(), which resets that axis'
+ * runtime state: a stale integral term must not contradict the new gains. An
+ * axis whose terms are unchanged keeps its runtime state, so rewriting the same
+ * bank does not disturb the running loop.
+ *
+ * Returns false for a NULL bank or before controlInit(), and leaves the live
+ * bank untouched.
+ */
+bool controlSetPidBank(const pidBank_t *bank);

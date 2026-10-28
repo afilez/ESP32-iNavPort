@@ -7,8 +7,8 @@
 
 #include <stddef.h>
 
-#define PARAM_MAX_ENTRIES 160
-#define PARAM_TABLE_VERSION 9u
+#define PARAM_MAX_ENTRIES 256
+#define PARAM_TABLE_VERSION 10u
 
 /*
  * The table itself is the authority on stored bounds; the logger is optional so
@@ -29,6 +29,205 @@ static paramDef_t s_table[PARAM_MAX_ENTRIES];
 static bool s_channelFallbackLogged[PARAM_MAX_ENTRIES];
 static int s_count;
 static bool s_initialized;
+static uint32_t s_changeCount;
+
+/*
+ * Enum value tables, in the iNav lookup-table shape: value N is named by
+ * values[N] and the valid range is 0..count-1 (settings.c:262-275).  The
+ * spellings mirror the runtime authorities portFunctionName() and
+ * portProviderName() in main/config/port_config.c; test_console pins that
+ * equality.  iNav has no per-port function setting (it configures ports with a
+ * function bitmask, io/serial.h:31-60) and its serial_rx table orders the
+ * provider names differently (settings.yaml:27), so both value sets are local;
+ * see docs/fc/components/c1-param-table.md section 10.
+ */
+static const char *const s_portFunctionNames[] = {
+    "NONE",
+    "MSP",
+    "SERIAL_RX",
+    "IBUS_ESC",
+    "GNSS",
+};
+
+static const char *const s_portProviderNames[] = {
+    "CRSF",
+    "IBUS",
+    "SBUS",
+};
+
+static const paramEnum_t s_portFunctionEnum = {
+    s_portFunctionNames,
+    (uint16_t)(sizeof(s_portFunctionNames) / sizeof(s_portFunctionNames[0])),
+};
+
+static const paramEnum_t s_portProviderEnum = {
+    s_portProviderNames,
+    (uint16_t)(sizeof(s_portProviderNames) / sizeof(s_portProviderNames[0])),
+};
+
+/*
+ * Sensor hardware lookups, copied from iNav's settings.yaml tables
+ * (iNav/6.0/src/main/fc/settings.yaml:6-22) and the sensor enums they name:
+ * accelerationSensor_e (sensors/acceleration.h:35-49), baroSensor_e
+ * (sensors/barometer.h:24-37), magSensor_e (sensors/compass.h:29-46),
+ * pitotSensor_e (sensors/pitotmeter.h:31-40) and rangefinderType_e
+ * (sensors/rangefinder.h:24-34).  i2c_speed is iNav's I2CSpeed index, not a
+ * frequency: 0 = 400 kHz (drivers/bus_i2c.h:31-34).
+ *
+ * Index N is the stored parameter value.  The stored min/max stay 0..255 in
+ * param_defaults.c; only the MSP2/CLI surfaces treat count-1 as the bound, the
+ * same split the port tables above use.
+ *
+ * Guarded like the parameter block itself: param_defaults.c omits these seven
+ * entries under PARAM_DEFAULTS_NO_MIXER (the reduced console fixture), and a
+ * binding for an absent parameter makes paramInit() fail.
+ */
+#ifndef PARAM_DEFAULTS_NO_MIXER
+/*
+ * receiver_type table of the local iNav fork (settings.yaml:25-28).  Only
+ * NONE and SERIAL select a receiver instance in this firmware; MSP and
+ * SIM (SITL) are stored for fork parity and leave the instance idle.
+ */
+static const char *const s_receiverTypeNames[] = {
+    "NONE",
+    "SERIAL",
+    "MSP",
+    "SIM (SITL)",
+};
+
+static const paramEnum_t s_receiverTypeEnum = {
+    s_receiverTypeNames,
+    (uint16_t)(sizeof(s_receiverTypeNames) / sizeof(s_receiverTypeNames[0])),
+};
+
+static const char *const s_accHardwareNames[] = {
+    "NONE", "AUTO", "MPU6000", "MPU6500", "MPU9250", "BMI160", "ICM20689",
+    "BMI088", "ICM42605", "BMI270", "LSM6DXX", "MPU6050", "FAKE",
+};
+
+static const char *const s_baroHardwareNames[] = {
+    "NONE", "AUTO", "BMP085", "MS5611", "BMP280", "MS5607", "LPS25H",
+    "SPL06", "BMP388", "DPS310", "B2SMPB", "MSP", "FAKE",
+};
+
+static const char *const s_magHardwareNames[] = {
+    "NONE", "AUTO", "HMC5883", "AK8975", "MAG3110", "AK8963", "IST8310",
+    "QMC5883", "MPU9250", "IST8308", "LIS3MDL", "MSP", "RM3100", "VCM5883",
+    "MLX90393", "FAKE",
+};
+
+static const char *const s_pitotHardwareNames[] = {
+    "NONE", "AUTO", "MS4525", "ADC", "VIRTUAL", "FAKE", "MSP", "DLVR-L10D",
+};
+
+static const char *const s_rangefinderHardwareNames[] = {
+    "NONE", "SRF10", "VL53L0X", "MSP", "BENEWAKE", "VL53L1X", "US42",
+    "TOF10120_I2C", "FAKE",
+};
+
+static const char *const s_opflowHardwareNames[] = {
+    "NONE", "CXOF", "MSP", "FAKE",
+};
+
+static const char *const s_i2cSpeedNames[] = {
+    "400KHZ", "800KHZ", "100KHZ", "200KHZ",
+};
+
+static const paramEnum_t s_accHardwareEnum = {
+    s_accHardwareNames,
+    (uint16_t)(sizeof(s_accHardwareNames) / sizeof(s_accHardwareNames[0])),
+};
+
+static const paramEnum_t s_baroHardwareEnum = {
+    s_baroHardwareNames,
+    (uint16_t)(sizeof(s_baroHardwareNames) / sizeof(s_baroHardwareNames[0])),
+};
+
+static const paramEnum_t s_magHardwareEnum = {
+    s_magHardwareNames,
+    (uint16_t)(sizeof(s_magHardwareNames) / sizeof(s_magHardwareNames[0])),
+};
+
+static const paramEnum_t s_pitotHardwareEnum = {
+    s_pitotHardwareNames,
+    (uint16_t)(sizeof(s_pitotHardwareNames)
+               / sizeof(s_pitotHardwareNames[0])),
+};
+
+static const paramEnum_t s_rangefinderHardwareEnum = {
+    s_rangefinderHardwareNames,
+    (uint16_t)(sizeof(s_rangefinderHardwareNames)
+               / sizeof(s_rangefinderHardwareNames[0])),
+};
+
+static const paramEnum_t s_opflowHardwareEnum = {
+    s_opflowHardwareNames,
+    (uint16_t)(sizeof(s_opflowHardwareNames)
+               / sizeof(s_opflowHardwareNames[0])),
+};
+
+static const paramEnum_t s_i2cSpeedEnum = {
+    s_i2cSpeedNames,
+    (uint16_t)(sizeof(s_i2cSpeedNames) / sizeof(s_i2cSpeedNames[0])),
+};
+
+/*
+ * iNav 6.0 dynamic_gyro_notch_mode table, values verbatim
+ * (src/main/fc/settings.yaml:184-186).  Index 0 is the default 2D mode.
+ */
+static const char *const s_dynamicNotchModeNames[] = {
+    "2D", "3D_R", "3D_P", "3D_Y", "3D_RP", "3D_RY", "3D_PY", "3D",
+};
+
+static const paramEnum_t s_dynamicNotchModeEnum = {
+    s_dynamicNotchModeNames,
+    (uint16_t)(sizeof(s_dynamicNotchModeNames)
+               / sizeof(s_dynamicNotchModeNames[0])),
+};
+
+static const char *const s_offOnNames[] = {
+    "OFF", "ON",
+};
+
+static const paramEnum_t s_offOnEnum = {
+    s_offOnNames,
+    (uint16_t)(sizeof(s_offOnNames) / sizeof(s_offOnNames[0])),
+};
+#endif
+
+/*
+ * Enum metadata is bound by parameter name; the value, bounds and default stay
+ * in param_defaults.c, so the two tables cannot disagree about a value.
+ * paramInit() refuses a binding whose parameter is absent, so a typo fails at
+ * startup instead of silently dropping the metadata.
+ */
+typedef struct {
+    const char *name;
+    const paramEnum_t *enums;
+} paramEnumBinding_t;
+
+static const paramEnumBinding_t s_enumBindings[] = {
+    {"serial_port_0_function", &s_portFunctionEnum},
+    {"serial_port_1_function", &s_portFunctionEnum},
+    {"serial_port_2_function", &s_portFunctionEnum},
+    {"serialrx_provider", &s_portProviderEnum},
+#ifndef PARAM_DEFAULTS_NO_MIXER
+    {"receiver_type", &s_receiverTypeEnum},
+    {"receiver2_type", &s_receiverTypeEnum},
+    {"serialrx_provider_rx2", &s_portProviderEnum},
+    {"acc_hardware", &s_accHardwareEnum},
+    {"baro_hardware", &s_baroHardwareEnum},
+    {"mag_hardware", &s_magHardwareEnum},
+    {"pitot_hardware", &s_pitotHardwareEnum},
+    {"rangefinder_hardware", &s_rangefinderHardwareEnum},
+    {"opflow_hardware", &s_opflowHardwareEnum},
+    {"i2c_speed", &s_i2cSpeedEnum},
+    {"dynamic_gyro_notch_mode", &s_dynamicNotchModeEnum},
+    {"ledstrip_visual_beeper", &s_offOnEnum},
+    {"feature_beeper", &s_offOnEnum},
+    {"feature_status_led", &s_offOnEnum},
+#endif
+};
 
 static char lowerAscii(char c)
 {
@@ -64,6 +263,12 @@ static bool mapDefaultType(paramDefaultType_t in, paramType_t *out)
         return true;
     case PARAM_DEF_U8:
         *out = PARAM_U8;
+        return true;
+    case PARAM_DEF_U16:
+        *out = PARAM_U16;
+        return true;
+    case PARAM_DEF_U32:
+        *out = PARAM_U32;
         return true;
     default:
         return false;
@@ -182,12 +387,35 @@ static int findIndex(const char *name)
     return -1;
 }
 
+static const paramEnum_t *enumBinding(const char *name)
+{
+    for (size_t i = 0; i < sizeof(s_enumBindings) / sizeof(s_enumBindings[0]);
+         ++i) {
+        if (nameEquals(s_enumBindings[i].name, name)) {
+            return s_enumBindings[i].enums;
+        }
+    }
+    return NULL;
+}
+
+static bool enumBindingsResolve(void)
+{
+    for (size_t i = 0; i < sizeof(s_enumBindings) / sizeof(s_enumBindings[0]);
+         ++i) {
+        if (findIndex(s_enumBindings[i].name) < 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool paramInit(void)
 {
-    paramType_t types[PARAM_MAX_ENTRIES];
+    static paramType_t s_types[PARAM_MAX_ENTRIES];
 
     s_count = 0;
     s_initialized = false;
+    s_changeCount = 0;
     for (int i = 0; i < PARAM_MAX_ENTRIES; ++i) {
         s_channelFallbackLogged[i] = false;
     }
@@ -202,7 +430,7 @@ bool paramInit(void)
         if (d->name == NULL || d->name[0] == '\0') {
             return false;
         }
-        if (!mapDefaultType(d->type, &types[i])) {
+        if (!mapDefaultType(d->type, &s_types[i])) {
             return false;
         }
         for (int j = 0; j < i; ++j) {
@@ -216,16 +444,20 @@ bool paramInit(void)
         const paramDefault_t *d = &g_paramDefaults[i];
 
         s_table[i].name = d->name;
-        s_table[i].type = types[i];
-        s_table[i].value = valuePointer(&s_storage[i], types[i]);
+        s_table[i].type = s_types[i];
+        s_table[i].value = valuePointer(&s_storage[i], s_types[i]);
         s_table[i].min = d->min;
         s_table[i].max = d->max;
         s_table[i].defaultValue = d->defaultValue;
         s_table[i].unit = d->unit;
+        s_table[i].enumTable = enumBinding(d->name);
         storeValue(i, clampForEntry(&s_table[i], d->defaultValue));
     }
 
     s_count = g_paramDefaultCount;
+    if (!enumBindingsResolve()) {
+        return false;
+    }
     s_initialized = true;
     return true;
 }
@@ -260,11 +492,42 @@ bool paramSet(const char *name, int32_t in, int32_t *applied)
 
     int32_t v = clampForEntry(&s_table[index], in);
     storeValue(index, v);
+    s_changeCount++;
 
     if (applied != NULL) {
         *applied = v;
     }
     return true;
+}
+
+bool paramSetFromStorage(const char *name, int32_t value)
+{
+    return paramSet(name, value, NULL);
+}
+
+/*
+ * Frozen legacy mirrors.  TODO 3 (mix_*), TODO 5 (pid_*), TODO 7
+ * (mode_activation_*) and TODO 8 (battery_capacity*, current_meter_*,
+ * bat_voltage_src) append their names here once the PG blocks are the only
+ * writers.  The sentinel keeps the table a valid array while it is empty.
+ */
+static const char *const s_deprecatedParams[] = {
+    NULL,
+};
+
+bool paramIsDeprecated(const char *name)
+{
+    if (name == NULL) {
+        return false;
+    }
+    for (size_t i = 0;
+         i < sizeof(s_deprecatedParams) / sizeof(s_deprecatedParams[0]); ++i) {
+        if (s_deprecatedParams[i] != NULL &&
+            nameEquals(name, s_deprecatedParams[i])) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool paramDefaults(void)
@@ -276,12 +539,18 @@ bool paramDefaults(void)
     for (int i = 0; i < s_count; ++i) {
         storeValue(i, clampForEntry(&s_table[i], s_table[i].defaultValue));
     }
+    s_changeCount++;
     return true;
 }
 
 int paramCount(void)
 {
     return s_initialized ? s_count : 0;
+}
+
+int paramCapacity(void)
+{
+    return PARAM_MAX_ENTRIES;
 }
 
 const paramDef_t *paramAt(int index)
@@ -295,6 +564,11 @@ const paramDef_t *paramAt(int index)
 uint16_t paramVersion(void)
 {
     return PARAM_TABLE_VERSION;
+}
+
+uint32_t paramChangeCount(void)
+{
+    return s_changeCount;
 }
 
 uint8_t paramChannelResolve(int32_t value, uint8_t fallback)
@@ -337,4 +611,29 @@ bool paramGetChannel(const char *name, uint8_t fallback, uint8_t *out)
         *out = resolved;
     }
     return true;
+}
+
+const paramEnum_t *paramEnumByName(const char *name)
+{
+    int index;
+
+    if (!s_initialized || name == NULL) {
+        return NULL;
+    }
+    index = findIndex(name);
+    if (index < 0) {
+        return NULL;
+    }
+    return s_table[index].enumTable;
+}
+
+const char *paramEnumValueName(const paramEnum_t *enums, int32_t value)
+{
+    if (enums == NULL || enums->values == NULL || enums->count == 0) {
+        return NULL;
+    }
+    if (value < 0 || value >= (int32_t)enums->count) {
+        return NULL;
+    }
+    return enums->values[value];
 }

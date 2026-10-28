@@ -36,45 +36,132 @@
  *    1 failsafe        PG_FAILSAFE_CONFIG                   parameter_group_ids.h:20
  *    2 board_alignment PG_BOARD_ALIGNMENT                   parameter_group_ids.h:21
  *   10 gyro            PG_GYRO_CONFIG                      parameter_group_ids.h:29
+ *   11 battery_profiles PG_BATTERY_PROFILES                parameter_group_ids.h:30
+ *   12 control_rate_profiles PG_CONTROL_RATE_PROFILES      parameter_group_ids.h:31
  *   13 serial          PG_SERIAL_CONFIG                     parameter_group_ids.h:32
  *   14 pid             PG_PID_PROFILE                      parameter_group_ids.h:33
- *   19 features        PG_FEATURE_CONFIG                   parameter_group_ids.h:38 (no C1 params)
+ *   18 system          PG_SYSTEM_CONFIG                    parameter_group_ids.h:37
+ *   19 features        PG_FEATURE_CONFIG                   parameter_group_ids.h:38
  *   20 mixer           PG_MIXER_PROFILE                    parameter_group_ids.h:39
  *   22 imu             PG_IMU_CONFIG                       parameter_group_ids.h:41
  *   24 rx              PG_RX_CONFIG                        parameter_group_ids.h:43
  *   27 led             PG_LED_STRIP_CONFIG                 parameter_group_ids.h:46
  *   35 accelerometer   PG_ACCELEROMETER_CONFIG             parameter_group_ids.h:54
+ *   37 adjustment_ranges PG_ADJUSTMENT_RANGE_CONFIG        parameter_group_ids.h:57
  *   40 compass         PG_COMPASS_CONFIG                   parameter_group_ids.h:60
  *   41 modes           PG_MODE_ACTIVATION_PROFILE          parameter_group_ids.h:61
  *   42 servo           PG_SERVO_PARAMS                     parameter_group_ids.h:63 (no C1 params)
+ *   45 battery_meters  PG_BATTERY_METERS_CONFIG            parameter_group_ids.h:66
  * 1003 mode_operator   PG_MODE_ACTIVATION_OPERATOR_CONFIG  parameter_group_ids.h:93
- * 2001 attitude        INVENTED: attitude gains have no iNav PG
- * 2002 pwm             INVENTED: pulse range has no iNav PG
+ * 1016 logic_conditions PG_LOGIC_CONDITIONS             parameter_group_ids.h:106 (no C1 params)
+ * 1019 general_settings PG_GENERAL_SETTINGS                 parameter_group_ids.h:109
+ *   2001 attitude        INVENTED: attitude gains have no iNav PG
+ *   2002 pwm             INVENTED: pulse range has no iNav PG
+ *   2004 status_led      INVENTED: H6's led_enable/led_brightness block is
+ *                      not iNav PG_LED_STRIP_CONFIG data; PG 27 owns the
+ *                      ledstrip_* strip configuration appended by r65b.
+ *   2003 sensor_hardware INVENTED: iNav's PG_ACCELEROMETER_CONFIG (35) and
+ *                      PG_COMPASS_CONFIG (40) already own accel_* and mag_*
+ *                      parameters earlier in the table.  Registering
+ *                      acc_hardware/mag_hardware there would split those
+ *                      groups into two runs, and pgRegistryParamRange()
+ *                      refuses a split group, so the whole sensor-hardware
+ *                      block uses one local group instead.
+ *   2011 rx_display      INVENTED: iNav owns rssi_channel and rcmap in
+ *                      PG_RX_CONFIG and failsafe_throttle in the battery
+ *                      profile, but this firmware appends them as one
+ *                      receiver-page block; listing the five names exactly
+ *                      keeps PG 1 (failsafe_) and PG 24 (serialrx_) intact.
+ *   2012 gyro_analysis   INVENTED: iNav owns dynamic_gyro_notch_* in
+ *                      PG_GYRO_CONFIG (10), but the parameters are appended
+ *                      after the receiver block; adding them to group 10 would
+ *                      split its gyro_bias_* run and pgRegistryParamRange()
+ *                      refuses a split group, so the appended block gets its
+ *                      own local id.
+ *   2013 rx2              INVENTED: local iNav PG_RX2_CONFIG (129) owns far
+ *                      more fields than this firmware ports.  The three
+ *                      appended settings are a contiguous run after the LED
+ *                      block, so they get one local id; the exact names win
+ *                      over PG 24's serialrx_ prefix and PG 1's failsafe_
+ *                      prefix, and PG 24 keeps its own broad prefix.
  *
  * Prefix ownership follows iNav's setting -> PG mapping where a counterpart
  * exists: serialrx_* is PG_RX_CONFIG (settings.yaml:608,673-687), mode_operator
  * is PG_MODE_ACTIVATION_OPERATOR_CONFIG (settings.yaml:3736), and imu_axis_*
  * is the local board mounting map, i.e. PG_BOARD_ALIGNMENT
  * (settings.yaml:871-890).
+ *
+ * A prefix field may list several comma-separated prefixes when a group's
+ * settings share no single prefix.  The two battery groups need that: iNav
+ * groups them by struct field, not by name, so all fifteen names are listed
+ * explicitly (settings.yaml:897-1040).
+ *
+ * Ownership is resolved in one place: the longest matching token wins.  The
+ * rx_display group (r60) lists failsafe_throttle by exact name, so PG 1 lists
+ * its twelve settings exactly as well; otherwise "failsafe_throttle" would
+ * also prefix-match failsafe_throttle_low_delay and steal it from PG 1.  Size
+ * and range use the same resolution, so a group can never advertise an index
+ * owned by another group.
  */
 static const pgRegistryEntry_t s_groups[] = {
-    {1,    PG_REGISTRY_VERSION_LAYOUT, "failsafe",        "failsafe_"},
+    {1,    PG_REGISTRY_VERSION_LAYOUT, "failsafe",
+     "failsafe_delay,failsafe_recovery_delay,failsafe_off_delay,"
+     "failsafe_throttle_low_delay,failsafe_procedure,"
+     "failsafe_stick_threshold,failsafe_fw_roll_angle,"
+     "failsafe_fw_pitch_angle,failsafe_fw_yaw_rate,failsafe_min_distance,"
+     "failsafe_min_distance_procedure,failsafe_mission_delay"},
     {2,    PG_REGISTRY_VERSION_LAYOUT, "board_alignment", "imu_axis_"},
     {10,   PG_REGISTRY_VERSION_LAYOUT, "gyro",            "gyro_"},
+    {11,   PG_REGISTRY_VERSION_LAYOUT, "battery_profiles",
+     "bat_cells,vbat_cell_detect_voltage,vbat_max_cell_voltage,"
+     "vbat_min_cell_voltage,vbat_warning_cell_voltage,battery_capacity,"
+     "battery_capacity_warning,battery_capacity_critical,battery_capacity_unit"},
+    {12,   PG_REGISTRY_VERSION_LAYOUT, "control_rate_profiles", NULL},
     {13,   PG_REGISTRY_VERSION_LAYOUT, "serial",          "serial_port_"},
     {14,   PG_REGISTRY_VERSION_LAYOUT, "pid",             "pid_"},
-    {19,   PG_REGISTRY_VERSION_LAYOUT, "features",        NULL},
+    {18,   PG_REGISTRY_VERSION_LAYOUT, "system_config",   NULL},
+    {19,   PG_REGISTRY_VERSION_LAYOUT, "features",
+     "feature_beeper,feature_status_led,beeper_pin"},
     {20,   PG_REGISTRY_VERSION_LAYOUT, "mixer",           "mix_"},
     {22,   PG_REGISTRY_VERSION_LAYOUT, "imu",             "imu_type"},
     {24,   PG_REGISTRY_VERSION_LAYOUT, "rx",              "serialrx_"},
-    {27,   PG_REGISTRY_VERSION_LAYOUT, "led",             "led_"},
+    {27,   PG_REGISTRY_VERSION_LAYOUT, "led",
+     "ledstrip_,feature_led_strip"},
     {35,   PG_REGISTRY_VERSION_LAYOUT, "accelerometer",   "accel_"},
-    {40,   PG_REGISTRY_VERSION_LAYOUT, "compass",         "mag_"},
+    {37,   PG_REGISTRY_VERSION_LAYOUT, "adjustment_ranges", NULL},
+    {40,   PG_REGISTRY_VERSION_LAYOUT, "compass",
+     "mag_ofs_x,mag_ofs_y,mag_ofs_z,mag_scale_x,mag_scale_y,mag_scale_z,"
+     "mag_axis_perm,mag_axis_sign"},
     {41,   PG_REGISTRY_VERSION_LAYOUT, "modes",           "mode_activation_"},
     {42,   PG_REGISTRY_VERSION_LAYOUT, "servo",           NULL},
+    {45,   PG_REGISTRY_VERSION_LAYOUT, "battery_meters",
+     "vbat_meter_type,vbat_scale,current_meter_scale,current_meter_offset,"
+     "current_meter_type,bat_voltage_src"},
     {1003, PG_REGISTRY_VERSION_LAYOUT, "mode_operator",   "mode_operator"},
+    {1016, PG_REGISTRY_VERSION_LAYOUT, "logic_conditions", NULL},
+    {1019, PG_REGISTRY_VERSION_LAYOUT, "general_settings", "applied_defaults"},
     {2001, PG_REGISTRY_VERSION_LAYOUT, "attitude",        "att_"},
     {2002, PG_REGISTRY_VERSION_LAYOUT, "pwm",             "pwm_"},
+    {2003, PG_REGISTRY_VERSION_LAYOUT, "sensor_hardware",
+     "acc_hardware,baro_hardware,mag_hardware,pitot_hardware,"
+     "rangefinder_hardware,opflow_hardware,i2c_speed"},
+    {2004, PG_REGISTRY_VERSION_LAYOUT, "status_led",     "led_"},
+    {2011, PG_REGISTRY_VERSION_LAYOUT, "rx_display",
+     "rssi_channel,rx_map_0,rx_map_1,rx_map_2,rx_map_3,"
+     "failsafe_throttle"},
+    {2012, PG_REGISTRY_VERSION_LAYOUT, "gyro_analysis",
+     "dynamic_gyro_notch_enabled,dynamic_gyro_notch_q,"
+     "dynamic_gyro_notch_min_hz,dynamic_gyro_notch_mode,"
+     "dynamic_gyro_notch_3d_q"},
+    {2013, PG_REGISTRY_VERSION_LAYOUT, "rx2",
+     "receiver2_type,serialrx_provider_rx2,failsafe_channel_rx2"},
+    /*
+     * iNav owns receiver_type in PG_RX_CONFIG (24).  It is appended after the
+     * r70 feature block so old parameter indexes stay valid; a non-contiguous
+     * range cannot belong to PG 24, so the primary receiver type gets its own
+     * local group with the exact setting name.
+     */
+    {2014, PG_REGISTRY_VERSION_LAYOUT, "receiver_primary", "receiver_type"},
 };
 
 static int groupCount(void)
@@ -82,15 +169,33 @@ static int groupCount(void)
     return (int)(sizeof(s_groups) / sizeof(s_groups[0]));
 }
 
-static bool nameHasPrefix(const char *name, const char *prefix)
+/*
+ * A prefix list is one or more prefixes separated by commas; a plain single
+ * prefix (every pre-r50 entry) is a one-token list and behaves as before.
+ * The longest matching token wins, not the first group: PG 1 and PG 2011
+ * both need that so failsafe_throttle stays out of the broader failsafe set.
+ */
+static size_t prefixMatchLength(const char *name, const char *prefixList)
 {
-    size_t length;
+    const char *token = prefixList;
+    size_t best = 0;
 
-    if (name == NULL || prefix == NULL) {
-        return false;
+    if (name == NULL || prefixList == NULL) {
+        return 0;
     }
-    length = strlen(prefix);
-    return strncmp(name, prefix, length) == 0;
+    while (*token != '\0') {
+        const char *comma = strchr(token, ',');
+        size_t length = comma != NULL ? (size_t)(comma - token) : strlen(token);
+
+        if (length > best && strncmp(name, token, length) == 0) {
+            best = length;
+        }
+        if (comma == NULL) {
+            break;
+        }
+        token = comma + 1;
+    }
+    return best;
 }
 
 static uint16_t paramStorageSize(paramType_t type)
@@ -135,12 +240,24 @@ const pgRegistryEntry_t *pgRegistryFind(uint16_t id)
 
 const pgRegistryEntry_t *pgRegistryFindByParam(const char *paramName)
 {
+    const pgRegistryEntry_t *best = NULL;
+    size_t bestLength = 0;
+
     for (int i = 0; i < groupCount(); i++) {
-        if (nameHasPrefix(paramName, s_groups[i].paramPrefix)) {
-            return &s_groups[i];
+        size_t length =
+            prefixMatchLength(paramName, s_groups[i].paramPrefix);
+
+        if (length > bestLength) {
+            bestLength = length;
+            best = &s_groups[i];
         }
     }
-    return NULL;
+    return best;
+}
+
+static bool paramOwnedBy(const pgRegistryEntry_t *entry, const char *name)
+{
+    return entry != NULL && pgRegistryFindByParam(name) == entry;
 }
 
 uint16_t pgRegistrySize(const pgRegistryEntry_t *entry)
@@ -153,7 +270,7 @@ uint16_t pgRegistrySize(const pgRegistryEntry_t *entry)
     for (int i = 0; i < paramCount(); i++) {
         const paramDef_t *def = paramAt(i);
 
-        if (def != NULL && nameHasPrefix(def->name, entry->paramPrefix)) {
+        if (def != NULL && paramOwnedBy(entry, def->name)) {
             size = (uint16_t)(size + paramStorageSize(def->type));
         }
     }
@@ -195,7 +312,7 @@ bool pgRegistryParamRange(const pgRegistryEntry_t *entry, uint16_t *start,
     for (int i = 0; i < paramCount(); i++) {
         const paramDef_t *def = paramAt(i);
 
-        if (def == NULL || !nameHasPrefix(def->name, entry->paramPrefix)) {
+        if (def == NULL || !paramOwnedBy(entry, def->name)) {
             continue;
         }
         if (first < 0) {

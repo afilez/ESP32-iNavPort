@@ -50,8 +50,11 @@ typedef enum {
 
 #define MODE_STEP_TO_CHANNEL_VALUE(step) \
     (CHANNEL_RANGE_MIN + CHANNEL_RANGE_STEP_WIDTH * (step))
+/* iNav's constrain(): values outside the window clamp to the endpoint steps. */
 #define CHANNEL_VALUE_TO_STEP(value) \
-    (((value) - CHANNEL_RANGE_MIN) / CHANNEL_RANGE_STEP_WIDTH)
+    (((value) <= CHANNEL_RANGE_MIN) ? MIN_MODE_RANGE_STEP : \
+     (((value) >= CHANNEL_RANGE_MAX) ? MAX_MODE_RANGE_STEP : \
+      (((value) - CHANNEL_RANGE_MIN) / CHANNEL_RANGE_STEP_WIDTH)))
 
 #define IS_RANGE_USABLE(range) ((range)->startStep < (range)->endStep)
 
@@ -66,7 +69,25 @@ typedef struct {
     channelRange_t  range;
 } modeActivationCondition_t;
 
+_Static_assert(sizeof(modeActivationCondition_t) == 8,
+               "modeActivationCondition_t must match iNav's 8-byte layout");
+
 #define MAX_MODE_ACTIVATION_CONDITION_COUNT 12
+
+/*
+ * iNav stores 40 activation conditions (rc_modes.h:91); this firmware's
+ * parameter table owns the first twelve (mode_activation_1..12).  The PG block
+ * keeps all forty slots so the persisted layout is iNav's 320-byte block;
+ * slots 12..39 stay empty.  MAX_MODE_ACTIVATION_CONDITION_COUNT remains the
+ * parameter-backed slot count used by MSP and the CLI.
+ */
+#define MODE_ACTIVATION_CONDITION_SLOTS 40
+
+extern modeActivationCondition_t
+    modeActivationConditions[MODE_ACTIVATION_CONDITION_SLOTS];
+
+/* Zero all 40 slots, then install the compiled defaults into slots 0..11. */
+void rcModesResetConditions(void);
 
 typedef enum {
     MODE_OPERATOR_OR = 0,

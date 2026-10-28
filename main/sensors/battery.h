@@ -1,0 +1,69 @@
+/*
+ * PG_BATTERY_PROFILES and PG_BATTERY_METERS_CONFIG payloads.
+ *
+ * Provenance: iNav 6.0 src/main/sensors/battery_config_structs.h
+ * (batteryProfile_t, batteryMetersConfig_t).  The ADC voltage section
+ * (USE_ADC) and USE_POWER_LIMITS are not ported, so the stored structs are the
+ * reduced shapes from the project's PG block width table.
+ *
+ * current.type and voltageSource are iNav enums; the wire layout needs four
+ * bytes for each, so they are stored as uint32_t here.  The trailing byte of
+ * batteryMetersConfig_t is implicit struct padding, not a field.
+ */
+#pragma once
+
+#include <stdint.h>
+
+#define MAX_BATTERY_PROFILE_COUNT 3
+
+typedef struct {
+    struct {
+        uint32_t value;
+        uint32_t warning;
+        uint32_t critical;
+        uint8_t unit;
+    } capacity;
+
+    uint8_t controlRateProfile;
+
+    struct {
+        float throttleIdle;
+        float throttleScale;
+    } motor;
+
+    uint16_t failsafe_throttle;
+
+    /* iNav 6.0 battery_config_structs.h: nav.fw, in declaration order
+     * (cruise_throttle, min_throttle, max_throttle, pitch_to_throttle,
+     * launch_idle_throttle, launch_throttle) = 11 bytes, padded to 12. */
+    struct {
+        uint16_t cruise_throttle;
+        uint16_t min_throttle;
+        uint16_t max_throttle;
+        uint8_t pitch_to_throttle;
+        uint16_t launch_idle_throttle;
+        uint16_t launch_throttle;
+    } nav;
+} batteryProfile_t;
+
+typedef struct {
+    struct {
+        int16_t scale;
+        int16_t offset;
+        uint32_t type;
+    } current;
+
+    uint32_t voltageSource;
+    uint32_t cruise_power;
+    uint16_t idle_power;
+    uint8_t rth_energy_margin;
+    float throttle_compensation_weight;
+} batteryMetersConfig_t;
+
+_Static_assert(sizeof(batteryProfile_t) == 44,
+               "batteryProfile_t must match the PG block width table");
+_Static_assert(sizeof(batteryMetersConfig_t) == 24,
+               "batteryMetersConfig_t must match the PG block width table");
+
+extern batteryProfile_t batteryProfiles[MAX_BATTERY_PROFILE_COUNT];
+extern batteryMetersConfig_t batteryMetersConfig;

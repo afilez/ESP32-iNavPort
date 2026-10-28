@@ -12,11 +12,12 @@
  * three implemented axes (roll, pitch, yaw) fill PID_ROLL, PID_PITCH and
  * PID_YAW; every other item stays zero until its controller exists.
  *
- * A pidState_t is the runtime state of one axis. It carries no gains and no
- * limits: the gains come from the caller's pidTerms_t on every update and the
- * term limit is the module-wide PID_TERM_LIMIT_Q16, which plays the role of
- * iNav's pidSumLimit. The control service keeps its per-axis authority clamp
- * on the returned value.
+ * A pidState_t is the runtime state of one axis. It carries no gains: the
+ * gains come from the caller's pidTerms_t on every update. The output and
+ * integrator limit defaults to the module-wide PID_TERM_LIMIT_Q16, which plays
+ * the role of iNav's pidSumLimit; pidStateSetLimit() lowers it to the caller's
+ * per-axis authority so conditional integration stops at the clamp the
+ * consumer actually applies. A zero limit means the module default.
  *
  * All arithmetic goes through F1 (`q16Mul`); no floating point and no local
  * fixed-point primitives. The caller passes the measured rate in deg/s, so the
@@ -58,6 +59,7 @@ typedef struct {
     q16_t prevError;       /* last error, Q16.16 loop unit */
     q16_t prevMeasurement; /* last measured rate, deg/s, Q16.16 */
     q16_t prevDterm;       /* last applied D term, loop unit, Q16.16 */
+    q16_t limit;           /* per-axis clamp, Q16.16; 0 = PID_TERM_LIMIT_Q16 */
     bool  initialised;     /* pidStateReset() has run */
 } pidState_t;
 
@@ -81,6 +83,14 @@ typedef struct {
 void pidStateReset(pidState_t *state);
 
 /*
+ * Set the output and integrator clamp for one axis. The value is Q16.16 and is
+ * accepted only in (0, PID_TERM_LIMIT_Q16]; anything else restores the module
+ * default. pidStateReset() keeps the configured limit so a mode change does
+ * not silently widen the axis authority.
+ */
+void pidStateSetLimit(pidState_t *state, q16_t limit);
+
+/*
  * One update. error is the loop-unit error (deg or deg/s) and rate the measured
  * rate, both Q16.16. dtUs is clamped to 1..100000 us; dtUs == 0 leaves the
  * state untouched and returns the P + I part of the output.
@@ -91,3 +101,29 @@ q16_t pidUpdate(pidState_t *state, const pidTerms_t *terms, q16_t error,
 /* Q16.16 gain <-> MSP2_PID uint8 wire value; round-trips for every 0..255. */
 uint8_t pidGainToWire(q16_t gain);
 q16_t pidGainFromWire(uint8_t wire);
+
+/*
+ * PG_PID_PROFILE payload: the gains for one profile plus the attitude and
+ * fixed-wing limits that belong to it.  Field order and widths follow the
+ * project's PG block contract, not iNav's pidProfile_t (which also carries the
+ * motor-control and filter sections this firmware does not port).
+ *
+ *   pid[axis][term]      axis = PID_ROLL/PID_PITCH/PID_YAW, term = P/I/D/FF,
+ *                        Q16.16 so the gains move between control.c and the
+ *                        profile without a second scale.
+ *   max_angle_inclination  roll and pitch, decidegrees.
+ *   fixedWingReferenceAirspeed  cm/s.
+ */
+#define MAX_PID_PROFILE_COUNT 3
+
+typedef struct {
+    int32_t pid[3][4];
+    int16_t max_angle_inclination[2];
+    int16_t fixedWingReferenceAirspeed;
+} pidProfile_t;
+
+/* int32 alignment rounds 54 -> 56; the PG wire layout is that padded size. */
+_Static_assert(sizeof(pidProfile_t) == 56,
+               "pidProfile_t must match the PG block width table");
+
+extern pidProfile_t pidProfiles[MAX_PID_PROFILE_COUNT];

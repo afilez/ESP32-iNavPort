@@ -7,10 +7,11 @@
  * and NAV priority are project additions documented in rc-modes.md section 4.
  *
  * Manual-first contract: the attitude loop is not validated yet, so mode
- * derivation must return OUTPUT_MODE_MANUAL unless an attitude or NAV box is
- * explicitly active.  A table that merely leaves every attitude box inactive
- * is not enough; rcModesDeriveOutputMode() guards on the box mask itself so
- * power-on with the default table can never reach STAB.
+ * derivation must return OUTPUT_MODE_MANUAL unless an attitude box or a valid
+ * NAV box is explicitly active.  A table that merely leaves every attitude box
+ * inactive is not enough; rcModesDeriveOutputMode() only returns STAB when
+ * ANGLE or HORIZON is active, so power-on with the default table can never
+ * reach STAB.
  */
 #include "fc/rc_modes.h"
 
@@ -62,10 +63,17 @@ static const modeActivationCondition_t s_defaultConditions
         {BOXID_NONE,    0, {0, 0}},
 };
 
-static modeActivationCondition_t s_conditions
-    [MAX_MODE_ACTIVATION_CONDITION_COUNT];
+modeActivationCondition_t
+    modeActivationConditions[MODE_ACTIVATION_CONDITION_SLOTS];
 static modeOperator_e s_operator = MODE_OPERATOR_OR;
 static uint32_t s_boxMask;
+
+void rcModesResetConditions(void)
+{
+    memset(modeActivationConditions, 0, sizeof(modeActivationConditions));
+    memcpy(modeActivationConditions, s_defaultConditions,
+           sizeof(s_defaultConditions));
+}
 
 static void writeConditionParam(uint8_t index, const char *suffix, int32_t value)
 {
@@ -119,14 +127,14 @@ static void loadCondition(uint8_t index)
         }
     }
 
-    s_conditions[index] = condition;
+    modeActivationConditions[index] = condition;
 }
 
 bool rcModesInit(void)
 {
     int32_t value;
 
-    memcpy(s_conditions, s_defaultConditions, sizeof(s_conditions));
+    rcModesResetConditions();
     s_operator = MODE_OPERATOR_OR;
     s_boxMask = 0;
 
@@ -179,7 +187,7 @@ bool rcModesBoxFromPermanentId(uint8_t permanentId, boxId_e *out)
 static bool rangeActiveInSnapshot(const rcChannels_t *rc, uint8_t auxChannelIndex,
                                   const channelRange_t *range)
 {
-    uint8_t channel;
+    unsigned channel;
     uint16_t startUs;
     uint16_t endUs;
 
@@ -190,7 +198,8 @@ static bool rangeActiveInSnapshot(const rcChannels_t *rc, uint8_t auxChannelInde
         return false;
     }
 
-    channel = (uint8_t)(auxChannelIndex + NON_AUX_CHANNEL_COUNT);
+    /* Unsigned: an aux index near UINT8_MAX must not wrap into a low channel. */
+    channel = (unsigned)auxChannelIndex + NON_AUX_CHANNEL_COUNT;
     if (channel >= rc->count) {
         return false;
     }
@@ -203,7 +212,7 @@ static bool rangeActiveInSnapshot(const rcChannels_t *rc, uint8_t auxChannelInde
 bool isRangeActive(uint8_t auxChannelIndex, const channelRange_t *range)
 {
     const rcChannels_t *rc;
-    uint8_t channel;
+    unsigned channel;
     uint16_t value;
     uint16_t startUs;
     uint16_t endUs;
@@ -215,7 +224,7 @@ bool isRangeActive(uint8_t auxChannelIndex, const channelRange_t *range)
     }
 
     rc = rxGetChannels();
-    channel = (uint8_t)(auxChannelIndex + NON_AUX_CHANNEL_COUNT);
+    channel = (unsigned)auxChannelIndex + NON_AUX_CHANNEL_COUNT;
     if (rc == NULL || channel >= rc->count) {
         return false;
     }
@@ -233,7 +242,7 @@ static void updateMaskFromSnapshot(const rcChannels_t *rc)
     uint32_t mask = 0;
 
     for (uint8_t i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
-        const modeActivationCondition_t *condition = &s_conditions[i];
+        const modeActivationCondition_t *condition = &modeActivationConditions[i];
         unsigned box = (unsigned)condition->modeId;
 
         if (box >= RC_MODES_BOX_COUNT) {
@@ -293,7 +302,7 @@ bool rcModesGetCondition(uint8_t index, modeActivationCondition_t *out)
     if (index >= MAX_MODE_ACTIVATION_CONDITION_COUNT || out == NULL) {
         return false;
     }
-    *out = s_conditions[index];
+    *out = modeActivationConditions[index];
     return true;
 }
 
@@ -304,7 +313,7 @@ bool rcModesSetCondition(uint8_t index,
         return false;
     }
 
-    s_conditions[index] = *condition;
+    modeActivationConditions[index] = *condition;
     writeConditionParam(index, "box",
                         rcModesBoxPermanentId(condition->modeId));
     writeConditionParam(index, "aux", condition->auxChannelIndex);
@@ -325,7 +334,7 @@ uint8_t rcModesUsedConditionCount(void)
     uint8_t count = 0;
 
     for (uint8_t i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
-        if ((unsigned)s_conditions[i].modeId < RC_MODES_BOX_COUNT) {
+        if ((unsigned)modeActivationConditions[i].modeId < RC_MODES_BOX_COUNT) {
             count++;
         }
     }
@@ -366,18 +375,22 @@ boxId_e rcModesSelectedNavBox(void)
 
 outputMode_t rcModesDeriveOutputMode(bool navValid)
 {
-    uint32_t activeMask = s_boxMask &
-                          ~((uint32_t)((1u << BOXARM) |
-                                       (1u << BOXKILLSWITCH)));
-
-    if (activeMask == 0) {
-        return OUTPUT_MODE_MANUAL;
-    }
     if (IS_RC_MODE_ACTIVE(BOXKILLSWITCH)) {
         return OUTPUT_MODE_MANUAL;
     }
+    /*
+     * iNav keeps navigation above MANUAL: fc_core.c only uses manual
+     * passthrough while navigationRequiresAngleMode() is false.
+     */
     if (navValid && rcModesSelectedNavBox() != BOXID_NONE) {
         return OUTPUT_MODE_NAV;
+    }
+    /*
+     * Pilot override over the attitude modes.  Every other combination falls
+     * through to MANUAL, so ARM, FAILSAFE and AIR MODE never select STAB.
+     */
+    if (IS_RC_MODE_ACTIVE(BOXMANUAL)) {
+        return OUTPUT_MODE_MANUAL;
     }
     if (IS_RC_MODE_ACTIVE(BOXANGLE) || IS_RC_MODE_ACTIVE(BOXHORIZON)) {
         return OUTPUT_MODE_STAB;

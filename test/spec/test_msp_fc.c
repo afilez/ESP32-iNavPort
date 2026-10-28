@@ -2962,9 +2962,9 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 27 registered groups: 25 own parameters, servo and logic_conditions
-     * own none. */
-    TEST_ASSERT_EQUAL_INT(27, pgRegistryCount());
+    /* 30 registered groups: 25 own parameters, servo, logic_conditions,
+     * control_rate_profiles, system_config and adjustment_ranges own none. */
+    TEST_ASSERT_EQUAL_INT(30, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -3005,9 +3005,14 @@ static void test_pg_registry_ids_and_versions(void)
     } expected[] = {
         {1, "failsafe"},     {2, "board_alignment"}, {10, "gyro"},
         {11, "battery_profiles"},
-        {13, "serial"},      {14, "pid"},            {19, "features"},
+        {12, "control_rate_profiles"},
+        {13, "serial"},      {14, "pid"},
+        {18, "system_config"},
+        {19, "features"},
         {20, "mixer"},       {22, "imu"},            {24, "rx"},
-        {27, "led"},         {35, "accelerometer"},  {40, "compass"},
+        {27, "led"},         {35, "accelerometer"},
+        {37, "adjustment_ranges"},
+        {40, "compass"},
         {41, "modes"},       {42, "servo"},          {45, "battery_meters"},
         {1003, "mode_operator"},
         {1016, "logic_conditions"},

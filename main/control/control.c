@@ -13,7 +13,9 @@
  * converted to deg/s with the MPU6050 full scale. The outer angle loop still
  * uses the M4 Euler snapshot. A sample older than 20 ms invalidates the loop.
  * The PID output is the documented degree/degree-per-second command consumed
- * by the mixer.
+ * by the mixer. Each PID instance carries the same per-axis authority the
+ * mixer applies (roll 45, pitch 30, yaw 100), so conditional integration stops
+ * at that clamp instead of the module-wide 100.
  *
  * Contract: docs/fc/components/o5-control-service.md sections 3, 4 and 5.
  */
@@ -28,25 +30,6 @@
 #include "platform.h"
 #include "rc/rc_output.h"
 #include "sensors/sensor_bus.h"
-
-#define CONTROL_DEFAULT_ANGLE_KP_Q16   ((q16_t)(4L << 16))
-#define CONTROL_DEFAULT_ROLL_LIMIT_Q16 ((q16_t)(45L << 16))
-#define CONTROL_DEFAULT_PITCH_LIMIT_Q16 ((q16_t)(30L << 16))
-#define CONTROL_DEFAULT_YAW_LIMIT_Q16  ((q16_t)(100L << 16))
-#define CONTROL_DEFAULT_RATE_LIMIT_Q16 ((q16_t)(200L << 16))
-
-#define CONTROL_DEFAULT_ROLL_P_Q16     ((q16_t)3277)
-#define CONTROL_DEFAULT_ROLL_I_Q16     ((q16_t)6554)
-#define CONTROL_DEFAULT_ROLL_D_Q16     ((q16_t)0)
-#define CONTROL_DEFAULT_ROLL_FF_Q16    ((q16_t)0)
-#define CONTROL_DEFAULT_PITCH_P_Q16    ((q16_t)3277)
-#define CONTROL_DEFAULT_PITCH_I_Q16    ((q16_t)6554)
-#define CONTROL_DEFAULT_PITCH_D_Q16    ((q16_t)0)
-#define CONTROL_DEFAULT_PITCH_FF_Q16   ((q16_t)0)
-#define CONTROL_DEFAULT_YAW_P_Q16      ((q16_t)19661)
-#define CONTROL_DEFAULT_YAW_I_Q16      ((q16_t)6554)
-#define CONTROL_DEFAULT_YAW_D_Q16      ((q16_t)0)
-#define CONTROL_DEFAULT_YAW_FF_Q16     ((q16_t)0)
 
 #define CONTROL_IMU_STALE_MS           20U
 
@@ -98,6 +81,21 @@ static void controlConfigurePid(pidState_t *state, pidTerms_t *terms,
     terms->D = d;
     terms->FF = ff;
     pidStateReset(state);
+}
+
+static bool controlTermsEqual(const pidTerms_t *a, const pidTerms_t *b)
+{
+    return a->P == b->P && a->I == b->I && a->D == b->D && a->FF == b->FF;
+}
+
+static void controlApplyPidTerms(pidState_t *state, pidTerms_t *terms,
+                                 const pidTerms_t *requested)
+{
+    if (controlTermsEqual(terms, requested)) {
+        return;
+    }
+    controlConfigurePid(state, terms, requested->P, requested->I,
+                        requested->D, requested->FF);
 }
 
 static void controlResetState(void)
@@ -172,6 +170,10 @@ bool controlInit(void)
                         controlLoadQ16("pid_yaw_i", CONTROL_DEFAULT_YAW_I_Q16),
                         controlLoadQ16("pid_yaw_d", CONTROL_DEFAULT_YAW_D_Q16),
                         controlLoadQ16("pid_yaw_ff", CONTROL_DEFAULT_YAW_FF_Q16));
+
+    pidStateSetLimit(&s_rollState, s_rollLimit);
+    pidStateSetLimit(&s_pitchState, s_pitchLimit);
+    pidStateSetLimit(&s_yawState, s_yawRateLimit);
 
     s_mode = OUTPUT_MODE_MANUAL;
     s_initialized = true;
@@ -430,5 +432,16 @@ bool controlGetPidBank(pidBank_t *out)
     out->pid[PID_ROLL] = s_rollTerms;
     out->pid[PID_PITCH] = s_pitchTerms;
     out->pid[PID_YAW] = s_yawTerms;
+    return true;
+}
+
+bool controlSetPidBank(const pidBank_t *bank)
+{
+    if (bank == NULL || !s_initialized) {
+        return false;
+    }
+    controlApplyPidTerms(&s_rollState, &s_rollTerms, &bank->pid[PID_ROLL]);
+    controlApplyPidTerms(&s_pitchState, &s_pitchTerms, &bank->pid[PID_PITCH]);
+    controlApplyPidTerms(&s_yawState, &s_yawTerms, &bank->pid[PID_YAW]);
     return true;
 }

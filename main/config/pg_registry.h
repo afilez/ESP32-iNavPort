@@ -29,8 +29,8 @@ typedef struct {
     uint16_t id;          /* stable PG id reported on the wire */
     uint16_t version;     /* layout version of the group, 1 = first layout */
     const char *name;     /* group name, for diagnostics and PG enumeration */
-    const char *paramPrefix; /* owned parameter-name prefix, NULL = values
-                              * live outside the C1 table */
+    const char *paramPrefix; /* owned parameter-name prefixes, comma separated,
+                              * NULL = values live outside the C1 table */
 } pgRegistryEntry_t;
 
 /* Registry size and indexed access. Entries are ordered by ascending id. */
@@ -39,7 +39,9 @@ const pgRegistryEntry_t *pgRegistryAt(int index);
 
 const pgRegistryEntry_t *pgRegistryFind(uint16_t id);
 
-/* Group that owns `paramName`, or NULL when no prefix covers it. */
+/* Group that owns `paramName`, or NULL when no prefix covers it.  The longest
+ * matching token wins, so a group can list a full name to claim exactly that
+ * parameter ahead of another group's shorter, broader prefix. */
 const pgRegistryEntry_t *pgRegistryFindByParam(const char *paramName);
 
 /*
@@ -57,6 +59,11 @@ uint16_t pgRegistrySize(const pgRegistryEntry_t *entry);
  * First and last parameter-table index owned by the group. False when the
  * group has no parameters, the table is not initialised, or the group's
  * parameters are not one contiguous run.
+ *
+ * A group may own several prefixes, listed comma separated in
+ * pgRegistryEntry_t::paramPrefix; a single prefix is still a one-token list.
+ * The prefixes may be disjoint, but every parameter they match must still form
+ * one run in the table.
  *
  * Both indexes are absolute setting indexes: they count positions in the
  * single ordered table exposed by paramAt()/paramCount(), which is the same

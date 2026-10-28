@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 # Use CMAKE_SOURCE_DIR to locate platform-specific sources at project root level
-if(CONFIG_TARGET_ESP32C6 OR CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS OR CONFIG_TARGET_ESP32C6_LP_MSP_CRSF2_PWM OR CONFIG_TARGET_ESP32C6_LP_MSP_CRSF_IBUS_PWM OR CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM OR CONFIG_TARGET_FC_GY87)
+if(CONFIG_TARGET_ESP32C6 OR CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS OR CONFIG_TARGET_ESP32C6_LP_MSP_CRSF2_PWM OR CONFIG_TARGET_ESP32C6_LP_MSP_CRSF_IBUS_PWM OR CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM OR CONFIG_TARGET_ESP32C6_4UART OR CONFIG_TARGET_FC_GY87)
     file(GLOB_RECURSE PLATFORM_SOURCES "${CMAKE_SOURCE_DIR}/esp32c6/*.c")
     list(FILTER PLATFORM_SOURCES EXCLUDE REGEX "/lp_core/")
     set(PLATFORM_INCLUDE_DIRS "${CMAKE_SOURCE_DIR}/esp32c6")
@@ -31,19 +31,25 @@ idf_component_register(
         "main.c"
         "fc_main.c"
         "uart/uart_manager.c"
+        "uart/serial_port.c"
         "math/fixed.c"
+        "math/fft_q15.c"
         "math/attitude_math.c"
         "attitude/quat.c"
         "attitude/mahony.c"
         "attitude/attitude.c"
+        "attitude/gyro_analysis.c"
         "control/pid.c"
         "control/mixer.c"
         "control/control.c"
         "sched/scheduler.c"
         "fc_log.c"
+        "fc/logic_conditions.c"
+        "fc/legacy_config.c"
         "fc/rc_modes.c"
         "config/param.c"
         "config/param_defaults.c"
+        "config/pg.c"
         "config/pg_registry.c"
         "config/port_config.c"
         "config/storage.c"
@@ -86,6 +92,7 @@ idf_component_register(
         "protocol/ibus/ibus_master.c"
         "protocol/ibus/ibus_slave.c"
         "protocol/ibus/ibus_esc.c"
+        "protocol/sbus/sbus.c"
         "bridge/ibus_telemetry.c"
         "pwm/pwm_output.c"
         "rc/rc_output.c"
@@ -95,6 +102,9 @@ idf_component_register(
         "rx/rx_ibus.c"
         "rx/rx_sbus.c"
         "led/status_led.c"
+        "led/led_strip.c"
+        "led/led_config.c"
+        "beep/feature_config.c"
         ${PLATFORM_SOURCES}
     INCLUDE_DIRS "." "math" "../hw" "${PLATFORM_INCLUDE_DIRS}"
     REQUIRES driver ulp esp_driver_ledc esp_driver_mcpwm esp_timer esp_driver_i2c esp_driver_usb_serial_jtag esp_driver_rmt nvs_flash
