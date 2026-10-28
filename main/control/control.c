@@ -25,6 +25,7 @@
 #include <string.h>
 
 #include "config/param.h"
+#include "fc/controlrate_profile.h"
 #include "math/fixed.h"
 #include "pid.h"
 #include "platform.h"
@@ -137,16 +138,39 @@ static bool controlRcUsable(const rcChannels_t *rc)
     return rc != NULL && rc->valid && rc->count >= 4U;
 }
 
+void controlGetLimits(q16_t *rollDeg, q16_t *pitchDeg, q16_t *yawRateDps)
+{
+    /*
+     * TODO 2-4: profile 0 is the only populated copy; TODO 5 switches these
+     * reads to the active profile.  max_angle_inclination is decidegrees;
+     * stabilized.rates[FD_YAW] (index 2) is 10 dps per unit, matching iNav
+     * pidRcCommandToRate().
+     */
+    if (rollDeg != NULL) {
+        *rollDeg =
+            (q16_t)((int32_t)pidProfiles[0].max_angle_inclination[0] * Q16_ONE / 10);
+    }
+    if (pitchDeg != NULL) {
+        *pitchDeg =
+            (q16_t)((int32_t)pidProfiles[0].max_angle_inclination[1] * Q16_ONE / 10);
+    }
+    if (yawRateDps != NULL) {
+        *yawRateDps = (q16_t)((int32_t)controlRateProfiles[0].stabilized.rates[2] *
+                              10 * Q16_ONE);
+    }
+}
+
 bool controlInit(void)
 {
     q16_t angleKp;
+    q16_t rollLimit;
+    q16_t pitchLimit;
+    q16_t yawRateLimit;
 
-    s_rollLimit = controlLoadPositiveQ16("angle_limit_roll",
-                                         CONTROL_DEFAULT_ROLL_LIMIT_Q16);
-    s_pitchLimit = controlLoadPositiveQ16("angle_limit_pitch",
-                                          CONTROL_DEFAULT_PITCH_LIMIT_Q16);
-    s_yawRateLimit = controlLoadPositiveQ16("yaw_rate_limit",
-                                            CONTROL_DEFAULT_YAW_LIMIT_Q16);
+    controlGetLimits(&rollLimit, &pitchLimit, &yawRateLimit);
+    s_rollLimit = rollLimit > 0 ? rollLimit : CONTROL_DEFAULT_ROLL_LIMIT_Q16;
+    s_pitchLimit = pitchLimit > 0 ? pitchLimit : CONTROL_DEFAULT_PITCH_LIMIT_Q16;
+    s_yawRateLimit = yawRateLimit > 0 ? yawRateLimit : CONTROL_DEFAULT_YAW_LIMIT_Q16;
     s_rollRateLimit = controlLoadPositiveQ16("rate_limit_roll",
                                              CONTROL_DEFAULT_RATE_LIMIT_Q16);
     s_pitchRateLimit = controlLoadPositiveQ16("rate_limit_pitch",

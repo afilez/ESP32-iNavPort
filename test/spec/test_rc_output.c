@@ -17,6 +17,7 @@
 #include "rc_output.h"
 #include "rc_channels.h"
 #include "rx/rx.h"
+#include "sensors/sensor_bus.h"
 #include "target_config.h"
 
 #include <stdint.h>
@@ -57,6 +58,12 @@ void fcLogPrintf(const char *fmt, ...)
 uint32_t platformMillis(void)
 {
     return s_nowMs;
+}
+
+bool sensorBusGetImu(imuSample_t *out)
+{
+    (void)out;
+    return false;
 }
 
 static void assertPulse(uint8_t index, uint16_t expectedUs)
@@ -598,6 +605,30 @@ void test_five_channel_target_binds_only_five_outputs(void)
     TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(0));
 }
 
+void test_output_count_and_no_remap_while_armed(void)
+{
+    rcChannels_t channels;
+
+    TEST_ASSERT_EQUAL_UINT8(FC_PWM_CHANNELS, rcOutputCount());
+    TEST_ASSERT_TRUE(rcOutputReconfigurePwm());
+    TEST_ASSERT_EQUAL_UINT8(FC_PWM_CHANNELS, rcOutputCount());
+
+    makeChannels(&channels, 1000, 1600);
+    processManual(&channels);
+    channels.us[4] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+
+    TEST_ASSERT_FALSE(rcOutputReconfigurePwm());
+    TEST_ASSERT_EQUAL_UINT8(FC_PWM_CHANNELS, rcOutputCount());
+
+    channels.us[4] = 1000;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_TRUE(rcOutputReconfigurePwm());
+    TEST_ASSERT_EQUAL_UINT8(FC_PWM_CHANNELS, rcOutputCount());
+}
+
 void test_disarmed_failsafe_within_extended_range_is_safe(void)
 {
     rcChannels_t channels;
@@ -737,6 +768,7 @@ int main(void)
     RUN_TEST(test_stab_output_is_clamped_to_pulse_range);
     RUN_TEST(test_manual_and_stab_equivalent_inputs_have_no_servo_jump);
     RUN_TEST(test_five_channel_target_binds_only_five_outputs);
+    RUN_TEST(test_output_count_and_no_remap_while_armed);
     RUN_TEST(test_disarmed_failsafe_within_extended_range_is_safe);
     RUN_TEST(test_pwm_output_failsafe_is_clamped_to_narrow_range);
     RUN_TEST(test_stick_deflection_is_clamped_to_configured_max);

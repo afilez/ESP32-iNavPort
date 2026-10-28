@@ -13,8 +13,13 @@
 #include "rc_output.h"
 
 #include <stddef.h>
+#include <string.h>
 
+#include "config/port_config.h"
+#include "control/mixer.h"
+#include "fc/input_table.h"
 #include "fc/rc_modes.h"
+#include "hal_pwm.h"
 #include "pwm/pwm_output.h"
 #include "target_config.h"
 
@@ -88,17 +93,45 @@ void rcOutputBuildManualSetpoint(const rcChannels_t *rc, controlSetpoint_t *out)
 #include "platform.h"
 
 #if defined(TARGET_MANUAL_MIXER) && TARGET_MANUAL_MIXER
-#include "control/mixer.h"
 #define RC_OUTPUT_MIXER 1
 #else
 #define RC_OUTPUT_MIXER 0
 #endif
 
 #define RC_OUTPUT_AXIS_CHANNELS 4
+#define RC_OUTPUT_MAX_OUTPUTS                                                 \
+    ((TARGET_PWM_CHANNELS) > (HAL_PWM_MAX_CHANNELS)                           \
+         ? (TARGET_PWM_CHANNELS)                                              \
+         : (HAL_PWM_MAX_CHANNELS))
 
-#if !RC_OUTPUT_MIXER
-static const uint8_t s_channelMap[TARGET_PWM_CHANNELS] = TARGET_PWM_CHANNEL_MAP;
+#if defined(CONFIG_TARGET_ESP32C6_4UART) && CONFIG_TARGET_ESP32C6_4UART
+#define RC_OUTPUT_DYNAMIC_POOL 1
+#else
+#define RC_OUTPUT_DYNAMIC_POOL 0
 #endif
+
+_Static_assert(PIN_RESOURCE_MAX_OUTPUTS == HAL_PWM_MAX_CHANNELS,
+               "pin-resource capacity must match the PWM HAL");
+_Static_assert(TARGET_PWM_CHANNEL_MAP_COUNT <= RC_OUTPUT_MAX_OUTPUTS,
+               "channel map exceeds the output array");
+
+/* Host fixtures that link rc_output without config/port_config.c still get the
+ * build-time pin list instead of a link failure. */
+extern void pinResourceCaptureUsage(pinResourceUsage_t *usage)
+    __attribute__((weak));
+extern uint8_t pinResourcePwmPins(const pinResourceUsage_t *usage,
+                                  int8_t *pins, uint8_t maxPins)
+    __attribute__((weak));
+extern void mixerSetUsableOutputs(uint8_t channels) __attribute__((weak));
+
+static const int8_t s_buildPins[TARGET_PWM_CHANNELS] = TARGET_PWM_PINS;
+#if !RC_OUTPUT_MIXER
+static const uint8_t s_channelMap[RC_OUTPUT_MAX_OUTPUTS] =
+    TARGET_PWM_CHANNEL_MAP;
+#endif
+
+static uint8_t s_outputCount;
+static bool s_poolOwned;
 
 static bool s_initialized;
 static bool s_armed;
@@ -133,10 +166,86 @@ static uint16_t rcOutputClampUs(uint16_t pulseUs)
     return pulseUs;
 }
 
+static bool rcOutputMatchesBuildPool(const int8_t *pins, uint8_t count)
+{
+    if (count != TARGET_PWM_CHANNELS) {
+        return false;
+    }
+    return memcmp(pins, s_buildPins, TARGET_PWM_CHANNELS) == 0;
+}
+
+static bool rcOutputApplyPool(void)
+{
+    pinResourceUsage_t usage;
+    int8_t pins[HAL_PWM_MAX_CHANNELS];
+    uint8_t count;
+
+    if (pinResourceCaptureUsage == NULL || pinResourcePwmPins == NULL) {
+        count = TARGET_PWM_CHANNELS;
+        memcpy(pins, s_buildPins, count);
+    } else {
+        pinResourceCaptureUsage(&usage);
+        count = pinResourcePwmPins(&usage, pins, HAL_PWM_MAX_CHANNELS);
+    }
+    if (count == 0 || count > TARGET_PWM_CHANNEL_MAP_COUNT) {
+        return false;
+    }
+
+    if (rcOutputMatchesBuildPool(pins, count)) {
+        if (s_poolOwned) {
+            pwmOutputDeinit();
+            if (!pwmOutputInit()) {
+                return false;
+            }
+        }
+    }
+#if RC_OUTPUT_DYNAMIC_POOL
+    else {
+        uint16_t minUs = 0;
+        uint16_t maxUs = 0;
+        hal_pwm_config_t config;
+
+        pwmOutputGetRange(&minUs, &maxUs);
+        config.channels = count;
+        config.frequencyHz = TARGET_PWM_FREQ_HZ;
+        config.minPulseUs = minUs;
+        config.maxPulseUs = maxUs;
+        config.pins = pins;
+        if (!halPwmInit(&config)) {
+            return false;
+        }
+    }
+#else
+    else {
+        /* A build without reclaimable pins can only use its declared list. */
+        return false;
+    }
+#endif
+
+    s_outputCount = count;
+    s_poolOwned = !rcOutputMatchesBuildPool(pins, count);
+    return true;
+}
+
+static void rcOutputWriteChannel(uint8_t channel, uint16_t pulseUs)
+{
+    if (channel >= s_outputCount) {
+        return;
+    }
+    if (channel < TARGET_PWM_CHANNELS) {
+        pwmOutputSetChannelUs(channel, pulseUs);
+    }
+#if RC_OUTPUT_DYNAMIC_POOL
+    else {
+        halPwmSetPulseUs(channel, pulseUs);
+    }
+#endif
+}
+
 #if !RC_OUTPUT_MIXER
 static int rcOutputIndexForChannel(uint8_t channel)
 {
-    for (uint8_t i = 0; i < TARGET_PWM_CHANNELS; i++) {
+    for (uint8_t i = 0; i < s_outputCount; i++) {
         if (s_channelMap[i] == channel) {
             return (int)i;
         }
@@ -148,7 +257,7 @@ static int rcOutputIndexForChannel(uint8_t channel)
 static int rcOutputThrottleIndex(void)
 {
 #if RC_OUTPUT_MIXER
-    for (uint8_t i = 0; i < TARGET_PWM_CHANNELS; i++) {
+    for (uint8_t i = 0; i < s_outputCount; i++) {
         if (mixerGetSource(i) == MIXER_SRC_THROTTLE) {
             return (int)i;
         }
@@ -196,8 +305,9 @@ static bool rcOutputLinkValid(const rcChannels_t *rc)
         }
     }
 #else
-    for (uint8_t i = 0; i < TARGET_PWM_CHANNELS; i++) {
-        if (!rcOutputChannelValid(rc, s_channelMap[i])) {
+    for (uint8_t i = 0; i < s_outputCount; i++) {
+        if (s_channelMap[i] == 0 ||
+            !rcOutputChannelValid(rc, s_channelMap[i])) {
             return false;
         }
     }
@@ -209,14 +319,14 @@ static void rcOutputWriteFailsafe(void)
 {
     int throttleIndex;
 
-    for (uint8_t i = 0; i < TARGET_PWM_CHANNELS; i++) {
-        pwmOutputSetChannelUs(i, rcOutputClampUs(TARGET_PWM_FAILSAFE_US));
+    for (uint8_t i = 0; i < s_outputCount; i++) {
+        rcOutputWriteChannel(i, rcOutputClampUs(TARGET_PWM_FAILSAFE_US));
     }
 
     throttleIndex = rcOutputThrottleIndex();
     if (throttleIndex >= 0) {
-        pwmOutputSetChannelUs((uint8_t)throttleIndex,
-                              rcOutputClampUs(TARGET_THROTTLE_ZERO_US));
+        rcOutputWriteChannel((uint8_t)throttleIndex,
+                             rcOutputClampUs(TARGET_THROTTLE_ZERO_US));
     }
 
     s_armed = false;
@@ -233,25 +343,56 @@ bool rcOutputInit(void)
     s_rearmRequired = false;
     s_requestLatched = false;
     s_armPrevious = false;
+    s_outputCount = 0;
+    s_poolOwned = false;
     (void)rcModesInit();
-
-#if RC_OUTPUT_MIXER
-    mixerInit(NULL, TARGET_PWM_CHANNELS);
-#endif
 
     if (!pwmOutputInit()) {
         return false;
     }
+    if (!rcOutputApplyPool()) {
+        pwmOutputDeinit();
+        return false;
+    }
+
+    if (mixerSetUsableOutputs != NULL) {
+        mixerSetUsableOutputs(s_outputCount);
+    }
+#if RC_OUTPUT_MIXER
+    mixerInit(NULL, s_outputCount);
+#endif
 
     s_initialized = true;
     rcOutputWriteFailsafe();
     return true;
 }
 
+uint8_t rcOutputCount(void)
+{
+    return s_outputCount;
+}
+
+bool rcOutputReconfigurePwm(void)
+{
+    if (!s_initialized || s_armed) {
+        return false;
+    }
+    if (!rcOutputApplyPool()) {
+        return false;
+    }
+    if (mixerSetUsableOutputs != NULL) {
+        mixerSetUsableOutputs(s_outputCount);
+    }
+    for (uint8_t i = 0; i < s_outputCount; i++) {
+        rcOutputWriteChannel(i, rcOutputClampUs(TARGET_PWM_SAFE_US));
+    }
+    return true;
+}
+
 void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
                      outputMode_t mode)
 {
-    uint16_t pulses[TARGET_PWM_CHANNELS];
+    uint16_t pulses[RC_OUTPUT_MAX_OUTPUTS];
     bool setpointValid;
 
     if (!s_initialized) {
@@ -326,15 +467,17 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
         }
 
         if (s_armed) {
-            mixerApply(mixCtl, pulses, TARGET_PWM_CHANNELS);
+            inputTableBuild(rc, mixCtl);
+            mixerApply(mixCtl, pulses, s_outputCount);
         } else {
             gated = *mixCtl;
             gated.axis[3] = 0;
-            mixerApply(&gated, pulses, TARGET_PWM_CHANNELS);
+            inputTableBuild(rc, mixCtl);
+            mixerApply(&gated, pulses, s_outputCount);
         }
     }
 #else
-    for (uint8_t i = 0; i < TARGET_PWM_CHANNELS; i++) {
+    for (uint8_t i = 0; i < s_outputCount; i++) {
         pulses[i] = rc->us[s_channelMap[i] - 1];
     }
 #endif
@@ -346,8 +489,8 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
         }
     }
 
-    for (uint8_t i = 0; i < TARGET_PWM_CHANNELS; i++) {
-        pwmOutputSetChannelUs(i, rcOutputClampUs(pulses[i]));
+    for (uint8_t i = 0; i < s_outputCount; i++) {
+        rcOutputWriteChannel(i, rcOutputClampUs(pulses[i]));
     }
 }
 
@@ -373,6 +516,8 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
 }
 bool rcOutputIsArmed(void) { return false; }
 bool rcOutputRearmRequired(void) { return false; }
+uint8_t rcOutputCount(void) { return 0; }
+bool rcOutputReconfigurePwm(void) { return false; }
 void rcOutputSetFailsafeRequest(const failsafeRequest_t *request)
 {
     (void)request;

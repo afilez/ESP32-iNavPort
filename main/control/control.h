@@ -49,6 +49,13 @@
 bool controlInit(void);
 
 /*
+ * Attitude and yaw-rate authority in Q16.16: roll/pitch in degrees, yaw in
+ * degrees per second.  TODO 2-4 read profile 0 directly; TODO 5 switches to the
+ * active profile copy.  A NULL out parameter is ignored.
+ */
+void controlGetLimits(q16_t *rollDeg, q16_t *pitchDeg, q16_t *yawRateDps);
+
+/*
  * Hand the N5 navigation setpoint to the control service. The 10 Hz nav slot
  * calls this after every navUpdate. The setpoint is used only in NAV mode;
  * rollDeg/pitchDeg are desired angles, yawRateDps is a desired rate and the
