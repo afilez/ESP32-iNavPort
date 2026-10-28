@@ -12,9 +12,8 @@
  * the received microsecond frame in this tree's AETR order, never from the
  * iNav RPYT index order.
  *
- * inputTableBuild() is called by rc_output.c immediately before mixerApply().
- * TODO 3 moves the call inside mixerApply() and removes the external calls; the
- * signature stays stable.
+ * inputTableBuild() is called by mixerApply() at the start of every frame; no
+ * caller pre-fills the table.
  */
 #pragma once
 

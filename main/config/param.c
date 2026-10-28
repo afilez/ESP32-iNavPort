@@ -543,6 +543,14 @@ static const char *const s_deprecatedParams[] = {
     DEPRECATED_MODE_CONDITION(10)
     DEPRECATED_MODE_CONDITION(11)
     DEPRECATED_MODE_CONDITION(12)
+    "battery_capacity",
+    "battery_capacity_warning",
+    "battery_capacity_critical",
+    "battery_capacity_unit",
+    "current_meter_scale",
+    "current_meter_offset",
+    "current_meter_type",
+    "bat_voltage_src",
 };
 
 #undef DEPRECATED_MODE_CONDITION

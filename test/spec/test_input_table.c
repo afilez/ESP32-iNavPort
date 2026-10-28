@@ -13,11 +13,13 @@
 
 #include "control/control.h"
 #include "control/pid.h"
+#include "config/pg.h"
 #include "fc/controlrate_profile.h"
 #include "fc/input_table.h"
 #include "fc/legacy_config.h"
 #include "math/fixed.h"
 #include "rc/rc_channels.h"
+#include "sensors/battery.h"
 #include "sensors/sensor_bus.h"
 
 #define DEG_Q16(deg)  ((q16_t)((int32_t)(deg) * Q16_ONE))
@@ -61,6 +63,9 @@ void setUp(void)
     pidProfiles[0].max_angle_inclination[0] = 450;
     pidProfiles[0].max_angle_inclination[1] = 300;
     controlRateProfiles[0].stabilized.rates[2] = 20;
+
+    systemConfig.current_battery_profile_index = 0;
+    batteryProfiles[0].motor.throttleScale = 1.0f;
 
     mspLegacyConfigInit();
 }

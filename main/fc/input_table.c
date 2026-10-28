@@ -14,9 +14,11 @@
 
 #include <stddef.h>
 
+#include "config/pg.h"
 #include "control/control.h"
 #include "fc/legacy_config.h"
 #include "math/fixed.h"
+#include "sensors/battery.h"
 
 #define INPUT_RC_HALF_US  500
 #define INPUT_MAX_VALUE   500
@@ -49,10 +51,31 @@ static int16_t inputAngleToDomain(q16_t value, q16_t limit)
     return (int16_t)(((int64_t)value * INPUT_SCALE_UNIT + (limit >> 1)) / limit);
 }
 
+/*
+ * iNav 6.0 flight/mixer.c:594-606 scales the throttle command around the idle
+ * baseline: (cmd - throttleRangeMin) * scale + throttleRangeMin, where
+ * throttleRangeMin = mincommand + (maxthrottle - mincommand) * throttleIdle/100.
+ * This tree has no motor output and no motorConfig, so the baseline is fixed at
+ * TARGET_THROTTLE_ZERO_US (1000 us), i.e. the throttleIdle = 0 case.  The 15 %
+ * idle semantic is a recorded deviation, not implemented.
+ *
+ * The float -> Q16 conversion happens here and only here; the profile keeps the
+ * iNav float field so batteryProfile_t stays 44 bytes.
+ */
 static int16_t inputThrottleToDomain(q15_t axis)
 {
-    int32_t throttle =
-        ((int32_t)axis * INPUT_THROTTLE_UNIT + Q15_ONE / 2) >> 15;
+    uint8_t index = systemConfig.current_battery_profile_index;
+    int32_t throttle;
+    int32_t scaleQ16;
+
+    if (index >= MAX_BATTERY_PROFILE_COUNT) {
+        index = 0;
+    }
+
+    throttle = ((int32_t)axis * INPUT_THROTTLE_UNIT + Q15_ONE / 2) >> 15;
+    scaleQ16 =
+        (int32_t)(batteryProfiles[index].motor.throttleScale * 65536.0f + 0.5f);
+    throttle = (throttle * scaleQ16) >> 16;
 
     return (int16_t)(throttle - INPUT_SCALE_UNIT);
 }

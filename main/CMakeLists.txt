@@ -73,6 +73,7 @@ idf_component_register(
         "sensors/mag_cal.c"
         "sensors/calibration.c"
         "sensors/sensor_bus.c"
+        "sensors/battery.c"
         "nav/gnss_uart.c"
         "nav/nmea.c"
         "nav/position.c"

@@ -12,6 +12,7 @@
  */
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define MAX_BATTERY_PROFILE_COUNT 3
@@ -67,3 +68,17 @@ _Static_assert(sizeof(batteryMetersConfig_t) == 24,
 
 extern batteryProfile_t batteryProfiles[MAX_BATTERY_PROFILE_COUNT];
 extern batteryMetersConfig_t batteryMetersConfig;
+
+/*
+ * iNav 6.0 src/main/sensors/battery.h:66,78 predicates, reduced to the sources
+ * this board can have.  USE_ADC is not ported, so the only selectable sources
+ * are "none" and the ESC telemetry link: voltageSource 0 is the unconfigured
+ * value (BAT_VOLTAGE_RAW) and current.type 0 is CURRENT_SENSOR_NONE.
+ */
+bool isBatteryVoltageConfigured(void);
+bool isAmperageConfigured(void);
+
+/* NULL for an index outside [0, MAX_BATTERY_PROFILE_COUNT). */
+const batteryProfile_t *batteryProfileGet(uint8_t index);
+/* The active profile; a corrupt index falls back to profile 0. */
+const batteryProfile_t *currentBatteryProfile(void);

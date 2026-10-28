@@ -823,6 +823,39 @@ target_compile_definitions(test_input_table PRIVATE CONFIG_TARGET_FC_GY87=1 TEST
 target_link_libraries(test_input_table fixmath_host m)
 add_test(NAME test_input_table COMMAND test_input_table)
 
+add_executable(test_battery
+    spec/test_battery.c
+    spec/mocks/fake_storage.c
+    spec/mocks/fake_rx.c
+    spec/mocks/stub_control_limits.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/battery.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
+    ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_include_directories(test_battery PRIVATE
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
+target_link_libraries(test_battery fixmath_host m)
+target_compile_definitions(test_battery PRIVATE CONFIG_TARGET_FC_GY87=1)
+add_test(NAME test_battery COMMAND test_battery)
+
 add_executable(test_gnss_uart
     spec/test_gnss_uart.c
     spec/mocks/fake_uart.c

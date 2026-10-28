@@ -33,6 +33,7 @@
 #include "nav/position.h"
 #include "platform.h"
 #include "rx/rx.h"
+#include "sensors/battery.h"
 #include "sensors/calibration.h"
 #include "sensors/sensor_bus.h"
 #include "target_config.h"
@@ -1939,14 +1940,22 @@ static void writeRxConfig(uint8_t *reply)
  * profile (iNav/6.0/src/main/fc/fc_msp.c:834-856,869-893).  The MISC frame
  * places them at offsets 16 and 28, the battery frame at 0 and 16.
  *
- * The parameters exist so the Configurator page round-trips; the measurement
- * path still reports zero volts and zero amps because the board has no meter.
+ * The voltage source and the capacity triple live in the PG blocks; the scale,
+ * cell count and cell thresholds stay ordinary parameters because iNav keeps
+ * them behind USE_ADC, which this tree does not port.  The measurement path
+ * still reports zero volts and zero amps because the board has no meter.
  */
+static uint8_t currentBatteryProfileIndex(void)
+{
+    uint8_t index = systemConfig.current_battery_profile_index;
+
+    return index < MAX_BATTERY_PROFILE_COUNT ? index : 0;
+}
+
 static void putBatteryVoltage(uint8_t *reply, size_t offset)
 {
     putU16(&reply[offset], (uint16_t)paramValue("vbat_scale", 0));
-    reply[offset + 2] = (uint8_t)paramValue("bat_voltage_src",
-                                            MSP_FC_BAT_VOLTAGE_RAW);
+    reply[offset + 2] = (uint8_t)batteryMetersConfig.voltageSource;
     reply[offset + 3] = (uint8_t)paramValue("bat_cells", 0);
     putU16(&reply[offset + 4],
            (uint16_t)paramValue("vbat_cell_detect_voltage", 425));
@@ -1960,39 +1969,43 @@ static void putBatteryVoltage(uint8_t *reply, size_t offset)
 
 static void putBatteryCapacity(uint8_t *reply, size_t offset)
 {
-    putU32(&reply[offset], (uint32_t)paramValue("battery_capacity", 0));
-    putU32(&reply[offset + 4],
-           (uint32_t)paramValue("battery_capacity_warning", 0));
-    putU32(&reply[offset + 8],
-           (uint32_t)paramValue("battery_capacity_critical", 0));
-    reply[offset + 12] = (uint8_t)paramValue("battery_capacity_unit",
-                                             MSP_FC_BAT_CAPACITY_MAH);
+    const batteryProfile_t *profile =
+        &batteryProfiles[currentBatteryProfileIndex()];
+
+    putU32(&reply[offset], profile->capacity.value);
+    putU32(&reply[offset + 4], profile->capacity.warning);
+    putU32(&reply[offset + 8], profile->capacity.critical);
+    reply[offset + 12] = profile->capacity.unit;
 }
 
 static bool setBatteryVoltage(const uint8_t *payload, size_t offset)
 {
-    return setParameterValue("vbat_scale", readU16(&payload[offset])) &&
-           setParameterValue("bat_voltage_src", payload[offset + 2]) &&
-           setParameterValue("bat_cells", payload[offset + 3]) &&
-           setParameterValue("vbat_cell_detect_voltage",
-                             readU16(&payload[offset + 4])) &&
-           setParameterValue("vbat_min_cell_voltage",
-                             readU16(&payload[offset + 6])) &&
-           setParameterValue("vbat_max_cell_voltage",
-                             readU16(&payload[offset + 8])) &&
-           setParameterValue("vbat_warning_cell_voltage",
-                             readU16(&payload[offset + 10]));
+    if (!setParameterValue("vbat_scale", readU16(&payload[offset])) ||
+        !setParameterValue("bat_cells", payload[offset + 3]) ||
+        !setParameterValue("vbat_cell_detect_voltage",
+                           readU16(&payload[offset + 4])) ||
+        !setParameterValue("vbat_min_cell_voltage",
+                           readU16(&payload[offset + 6])) ||
+        !setParameterValue("vbat_max_cell_voltage",
+                           readU16(&payload[offset + 8])) ||
+        !setParameterValue("vbat_warning_cell_voltage",
+                           readU16(&payload[offset + 10]))) {
+        return false;
+    }
+    batteryMetersConfig.voltageSource = payload[offset + 2];
+    return true;
 }
 
 static bool setBatteryCapacity(const uint8_t *payload, size_t offset)
 {
-    return setParameterValue("battery_capacity",
-                             (int32_t)readU32(&payload[offset])) &&
-           setParameterValue("battery_capacity_warning",
-                             (int32_t)readU32(&payload[offset + 4])) &&
-           setParameterValue("battery_capacity_critical",
-                             (int32_t)readU32(&payload[offset + 8])) &&
-           setParameterValue("battery_capacity_unit", payload[offset + 12]);
+    batteryProfile_t *profile =
+        &batteryProfiles[currentBatteryProfileIndex()];
+
+    profile->capacity.value = readU32(&payload[offset]);
+    profile->capacity.warning = readU32(&payload[offset + 4]);
+    profile->capacity.critical = readU32(&payload[offset + 8]);
+    profile->capacity.unit = payload[offset + 12];
+    return true;
 }
 
 static bool batteryFieldsValid(uint8_t voltageSource, uint8_t unit)
@@ -2072,15 +2085,15 @@ static void writeInavMisc2(uint8_t *reply)
 /*
  * MSP2_INAV_BATTERY_CONFIG (0x2005), 29 bytes
  * (iNav/6.0/src/main/fc/fc_msp.c:869-893).
- * Reads the one battery profile and the two meter calibration parameters.
- * There is no voltage or current sensor, so these values are configuration
- * only and never feed a measurement.
+ * Reads the active battery profile and batteryMetersConfig.  There is no
+ * voltage or current sensor, so these values are configuration only and never
+ * feed a measurement.
  */
 static void writeInavBatteryConfig(uint8_t *reply)
 {
     putBatteryVoltage(reply, 0);
-    putU16(&reply[12], (uint16_t)paramValue("current_meter_offset", 0));
-    putU16(&reply[14], (uint16_t)paramValue("current_meter_scale", 0));
+    putU16(&reply[12], (uint16_t)batteryMetersConfig.current.offset);
+    putU16(&reply[14], (uint16_t)batteryMetersConfig.current.scale);
     putBatteryCapacity(reply, 16);
 }
 
@@ -2203,16 +2216,18 @@ static void writeVtxConfig(uint8_t *reply)
 /*
  * MSP_CURRENT_METER_CONFIG (40), 7 bytes
  * (iNav/6.0/src/main/fc/fc_msp.c:998-1003): scale(i16), offset(i16),
- * type(u8), capacity(i16).  The fields come from the meter parameters; the
- * capacity is the 32-bit battery parameter narrowed to the 16-bit legacy slot
- * by putI16's clamp.
+ * type(u8), capacity(i16).  The meter fields come from batteryMetersConfig;
+ * the capacity is the active profile's 32-bit value narrowed to the 16-bit
+ * legacy slot by putI16's clamp.
  */
 static void writeCurrentMeterConfig(uint8_t *reply)
 {
-    putI16(&reply[0], paramValue("current_meter_scale", 0));
-    putI16(&reply[2], paramValue("current_meter_offset", 0));
-    reply[4] = (uint8_t)paramValue("current_meter_type", 0);
-    putI16(&reply[5], paramValue("battery_capacity", 0));
+    putI16(&reply[0], batteryMetersConfig.current.scale);
+    putI16(&reply[2], batteryMetersConfig.current.offset);
+    reply[4] = (uint8_t)batteryMetersConfig.current.type;
+    putI16(&reply[5],
+           (int32_t)batteryProfiles[currentBatteryProfileIndex()]
+               .capacity.value);
 }
 
 /*
@@ -2787,38 +2802,40 @@ static int handleInavBatteryConfigSet(const mspPacket_t *request,
     if (!setBatteryVoltage(payload, 0)) {
         return -1;
     }
-    if (!setParameterValue("current_meter_offset", readI16(&payload[12]))) {
-        return -1;
-    }
-    if (!setParameterValue("current_meter_scale", readI16(&payload[14]))) {
-        return -1;
-    }
+    batteryMetersConfig.current.offset = readI16(&payload[12]);
+    batteryMetersConfig.current.scale = readI16(&payload[14]);
     return setBatteryCapacity(payload, 16) ? 0 : -1;
 }
 
 /*
  * MSP2_INAV_SELECT_BATTERY_PROFILE (0x2018), one byte
- * (iNav/6.0/src/main/fc/fc_msp.c:3111-3116).
- * The firmware stores exactly one battery profile, so every index in the
- * Configurator's 0..2 range selects that profile and none is persisted.  A
- * different length or an index above 2 is rejected.
+ * (iNav/6.0/src/main/fc/fc_msp.c:3111-3116).  The selected index lives in the
+ * systemConfig PG block and is persisted immediately; an out-of-range index or
+ * a different length is rejected.
  */
 static int handleSelectBatteryProfile(const mspPacket_t *request,
                                       uint8_t *reply, int replySize)
 {
+    uint8_t index;
+
     (void)reply;
     (void)replySize;
-    if (request->dataSize != 1 || request->payload[0] > 2) {
+    if (request->dataSize != 1) {
         return -1;
     }
-    return 0;
+    index = request->payload[0];
+    if (index >= MAX_BATTERY_PROFILE_COUNT) {
+        return -1;
+    }
+    systemConfig.current_battery_profile_index = index;
+    return mspFcSaveConfig() ? 0 : -1;
 }
 
 /*
  * MSP_SET_CURRENT_METER_CONFIG (41), 7 bytes
  * (iNav/6.0/src/main/fc/fc_msp.c:2776-2785).
- * scale/offset/type are the meter parameters; the legacy 16-bit capacity slot
- * maps onto the 32-bit battery_capacity parameter.
+ * scale/offset/type go to batteryMetersConfig.current; the legacy 16-bit
+ * capacity slot maps onto the active profile's 32-bit capacity value.
  */
 static int handleCurrentMeterConfigSet(const mspPacket_t *request,
                                        uint8_t *reply, int replySize)
@@ -2830,17 +2847,12 @@ static int handleCurrentMeterConfigSet(const mspPacket_t *request,
     if (request->dataSize != MSP_FC_CURRENT_METER_CONFIG_SIZE) {
         return -1;
     }
-    if (!setParameterValue("current_meter_scale", readI16(&payload[0]))) {
-        return -1;
-    }
-    if (!setParameterValue("current_meter_offset", readI16(&payload[2]))) {
-        return -1;
-    }
-    if (!setParameterValue("current_meter_type", payload[4])) {
-        return -1;
-    }
-    return setParameterValue("battery_capacity", readI16(&payload[5])) ? 0
-                                                                      : -1;
+    batteryMetersConfig.current.scale = readI16(&payload[0]);
+    batteryMetersConfig.current.offset = readI16(&payload[2]);
+    batteryMetersConfig.current.type = payload[4];
+    batteryProfiles[currentBatteryProfileIndex()].capacity.value =
+        (uint32_t)(int32_t)readI16(&payload[5]);
+    return 0;
 }
 
 /*

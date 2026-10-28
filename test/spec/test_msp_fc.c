@@ -17,6 +17,7 @@
 #include "nav/nmea.h"
 #include "fc/legacy_config.h"
 #include "nav/position.h"
+#include "sensors/battery.h"
 #include "sensors/calibration.h"
 
 #include <stdint.h>
@@ -110,6 +111,8 @@ static const char *const s_failsafeParamNames[] = {
  * conditionId -1, and every servo is {1000, 2000, 1500, 100}.
  */
 systemConfig_t systemConfig;
+batteryProfile_t batteryProfiles[MAX_BATTERY_PROFILE_COUNT];
+batteryMetersConfig_t batteryMetersConfig;
 mixerProfile_t mixerProfiles[MAX_MIXER_PROFILE_COUNT];
 servoParam_t servoParams[MAX_SUPPORTED_SERVOS];
 controlRateConfig_t controlRateProfiles[MAX_CONTROL_RATE_PROFILE_COUNT];
@@ -504,6 +507,9 @@ void setUp(void)
     mspSensorInit();
     logicConditionsInit();
     TEST_ASSERT_TRUE(paramInit());
+    memset(&systemConfig, 0, sizeof(systemConfig));
+    memset(batteryProfiles, 0, sizeof(batteryProfiles));
+    memset(&batteryMetersConfig, 0, sizeof(batteryMetersConfig));
     ledConfigInit();
     mockWs2812Reset();
     TEST_ASSERT_TRUE(rcModesInit());
@@ -3675,14 +3681,11 @@ static void test_set_inav_misc_persists_throttle_range(void)
 
     TEST_ASSERT_TRUE(paramGet("vbat_scale", &value));
     TEST_ASSERT_EQUAL_INT(3000, value);
-    TEST_ASSERT_TRUE(paramGet("bat_voltage_src", &value));
-    TEST_ASSERT_EQUAL_INT(1, value);
+    TEST_ASSERT_EQUAL_UINT32(1, batteryMetersConfig.voltageSource);
     TEST_ASSERT_TRUE(paramGet("bat_cells", &value));
     TEST_ASSERT_EQUAL_INT(4, value);
-    TEST_ASSERT_TRUE(paramGet("battery_capacity", &value));
-    TEST_ASSERT_EQUAL_INT(5000, value);
-    TEST_ASSERT_TRUE(paramGet("battery_capacity_unit", &value));
-    TEST_ASSERT_EQUAL_INT(1, value);
+    TEST_ASSERT_EQUAL_UINT32(5000, batteryProfiles[0].capacity.value);
+    TEST_ASSERT_EQUAL_UINT8(1, batteryProfiles[0].capacity.unit);
 
     buildBatteryConfigPayload(battery);
     battery[12] = 0; /* MSP2_INAV_MISC carries no current calibration */
@@ -3772,8 +3775,7 @@ static void test_set_inav_battery_config_persists(void)
 
     TEST_ASSERT_TRUE(paramGet("vbat_scale", &value));
     TEST_ASSERT_EQUAL_INT(3000, value);
-    TEST_ASSERT_TRUE(paramGet("bat_voltage_src", &value));
-    TEST_ASSERT_EQUAL_INT(1, value);
+    TEST_ASSERT_EQUAL_UINT32(1, batteryMetersConfig.voltageSource);
     TEST_ASSERT_TRUE(paramGet("bat_cells", &value));
     TEST_ASSERT_EQUAL_INT(4, value);
     TEST_ASSERT_TRUE(paramGet("vbat_cell_detect_voltage", &value));
@@ -3784,18 +3786,12 @@ static void test_set_inav_battery_config_persists(void)
     TEST_ASSERT_EQUAL_INT(425, value);
     TEST_ASSERT_TRUE(paramGet("vbat_warning_cell_voltage", &value));
     TEST_ASSERT_EQUAL_INT(360, value);
-    TEST_ASSERT_TRUE(paramGet("current_meter_offset", &value));
-    TEST_ASSERT_EQUAL_INT(-500, value);
-    TEST_ASSERT_TRUE(paramGet("current_meter_scale", &value));
-    TEST_ASSERT_EQUAL_INT(400, value);
-    TEST_ASSERT_TRUE(paramGet("battery_capacity", &value));
-    TEST_ASSERT_EQUAL_INT(5000, value);
-    TEST_ASSERT_TRUE(paramGet("battery_capacity_warning", &value));
-    TEST_ASSERT_EQUAL_INT(4000, value);
-    TEST_ASSERT_TRUE(paramGet("battery_capacity_critical", &value));
-    TEST_ASSERT_EQUAL_INT(3000, value);
-    TEST_ASSERT_TRUE(paramGet("battery_capacity_unit", &value));
-    TEST_ASSERT_EQUAL_INT(1, value);
+    TEST_ASSERT_EQUAL_INT16(-500, batteryMetersConfig.current.offset);
+    TEST_ASSERT_EQUAL_INT16(400, batteryMetersConfig.current.scale);
+    TEST_ASSERT_EQUAL_UINT32(5000, batteryProfiles[0].capacity.value);
+    TEST_ASSERT_EQUAL_UINT32(4000, batteryProfiles[0].capacity.warning);
+    TEST_ASSERT_EQUAL_UINT32(3000, batteryProfiles[0].capacity.critical);
+    TEST_ASSERT_EQUAL_UINT8(1, batteryProfiles[0].capacity.unit);
 }
 
 static void test_set_inav_battery_config_rejects_without_change(void)
@@ -3845,20 +3841,15 @@ static void test_select_battery_profile_accepts_indexes(void)
 static void test_current_meter_config_round_trip(void)
 {
     uint8_t payload[7] = {0x90, 0x01, 0x0C, 0xFE, 0x02, 0xDC, 0x05};
-    int32_t value = 0;
 
     TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_CURRENT_METER_CONFIG, payload,
                                  (int)sizeof(payload)));
     expectReply(MSP_FC_CURRENT_METER_CONFIG, payload, (int)sizeof(payload));
 
-    TEST_ASSERT_TRUE(paramGet("current_meter_scale", &value));
-    TEST_ASSERT_EQUAL_INT(400, value);
-    TEST_ASSERT_TRUE(paramGet("current_meter_offset", &value));
-    TEST_ASSERT_EQUAL_INT(-500, value);
-    TEST_ASSERT_TRUE(paramGet("current_meter_type", &value));
-    TEST_ASSERT_EQUAL_INT(2, value);
-    TEST_ASSERT_TRUE(paramGet("battery_capacity", &value));
-    TEST_ASSERT_EQUAL_INT(1500, value);
+    TEST_ASSERT_EQUAL_INT16(400, batteryMetersConfig.current.scale);
+    TEST_ASSERT_EQUAL_INT16(-500, batteryMetersConfig.current.offset);
+    TEST_ASSERT_EQUAL_UINT32(2, batteryMetersConfig.current.type);
+    TEST_ASSERT_EQUAL_UINT32(1500, batteryProfiles[0].capacity.value);
 
     TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_CURRENT_METER_CONFIG, payload, 6));
     TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_CURRENT_METER_CONFIG, payload, 8));
