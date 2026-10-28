@@ -74,7 +74,12 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
                       failsafeState_t failsafeState,
                       const altitudeHold_t *altHold);
 #endif
-#define FC_SENSOR_HZ       500U
+/*
+ * 250 Hz is the IMU sampling rate on this board.  The GY-87 IMU is I2C-only, so
+ * one 14-byte burst costs ~360 us of bus time; at 500 Hz that alone was a fifth
+ * of the frame budget.  A fixed-wing attitude loop does not need more.
+ */
+#define FC_SENSOR_HZ       250U
 #define FC_CONTROL_HZ      100U
 #define FC_HOUSEKEEPING_HZ 10U
 #define FC_GNSS_CHUNK_SIZE 64U
@@ -445,9 +450,9 @@ static void fcApplyCalibration(void)
 }
 
 /*
- * 500 Hz slot.  Only the IMU read and the attitude update need this rate; the
- * MSP airspeed poll and the bridge pump are not sensor work and were moved to
- * controlSlot() so the I2C wait is not multiplied by the sensor frequency.
+ * IMU slot (FC_SENSOR_HZ).  Only the IMU read and the attitude update need this
+ * rate; the MSP airspeed poll and the bridge pump are not sensor work and were
+ * moved to controlSlot() so the I2C wait is not multiplied by the sensor rate.
  */
 static void sensorSlot(void *arg)
 {
