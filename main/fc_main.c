@@ -444,23 +444,17 @@ static void fcApplyCalibration(void)
     }
 }
 
+/*
+ * 500 Hz slot.  Only the IMU read and the attitude update need this rate; the
+ * MSP airspeed poll and the bridge pump are not sensor work and were moved to
+ * controlSlot() so the I2C wait is not multiplied by the sensor frequency.
+ */
 static void sensorSlot(void *arg)
 {
-#if !defined(SIL_HOST)
-    uint8_t pitotBytes[UART_BUF_MSP_SIZE];
-    int pitotCount;
-
-    while ((pitotCount = uartReadMSP(pitotBytes, 0)) > 0) {
-        for (int i = 0; i < pitotCount; i++) {
-            mspSensorFeedByte(pitotBytes[i]);
-        }
-    }
-#endif
     (void)arg;
     sensorBusProcess500Hz();
     (void)imuPoll();
     attitudeUpdate();
-    fcBridgeProcess();
 }
 
 static void fcApplyModeSwitch(bool navValid)
@@ -497,6 +491,19 @@ static void controlSlot(void *arg)
     uint32_t dtUs;
 
     (void)arg;
+#if !defined(SIL_HOST)
+    {
+        uint8_t pitotBytes[UART_BUF_MSP_SIZE];
+        int pitotCount;
+
+        while ((pitotCount = uartReadMSP(pitotBytes, 0)) > 0) {
+            for (int i = 0; i < pitotCount; i++) {
+                mspSensorFeedByte(pitotBytes[i]);
+            }
+        }
+    }
+#endif
+    fcBridgeProcess();
     if (s_imuNew) {
         calibState_t state;
 
