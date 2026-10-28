@@ -23,6 +23,7 @@
 #include "config/storage.h"
 #include "fc/legacy_config.h"
 #include "fc/logic_conditions.h"
+#include "fc/rc_adjustments.h"
 #include "fc/rc_modes.h"
 #include "fc_log.h"
 #include "hal_console.h"
@@ -522,6 +523,7 @@ static void controlSlot(void *arg)
     }
     rcModesUpdateActivated(rc);
     fcApplyModeSwitch(s_navOutputValid);
+    processRcAdjustments(rc, nowUs);
     consoleSetModeStatus(controlGetMode(), s_navOutputValid,
                          attitudePtr != NULL && attitudePtr->valid);
     controlProcess(rc, attitudePtr, &verdict, dtUs);

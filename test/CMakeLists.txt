@@ -856,6 +856,48 @@ target_link_libraries(test_battery fixmath_host m)
 target_compile_definitions(test_battery PRIVATE CONFIG_TARGET_FC_GY87=1)
 add_test(NAME test_battery COMMAND test_battery)
 
+add_executable(test_adjustments
+    spec/test_adjustments.c
+    spec/mocks/fake_rx.c
+    spec/mocks/fake_clock.c
+    spec/mocks/fake_storage.c
+    spec/mocks/mock_pwm.c
+    ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_adjustments.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+    ${CMAKE_SOURCE_DIR}/../main/control/control.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
+    ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_include_directories(test_adjustments PRIVATE
+    ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
+target_link_libraries(test_adjustments fixmath_host m)
+target_compile_definitions(test_adjustments PRIVATE
+    CONFIG_TARGET_FC_GY87=1 FAKE_STORAGE_EXTERNAL_MILLIS TEST_MODE)
+add_test(NAME test_adjustments COMMAND test_adjustments)
+
 add_executable(test_gnss_uart
     spec/test_gnss_uart.c
     spec/mocks/fake_uart.c
@@ -976,6 +1018,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_adjustments.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c

@@ -26,6 +26,7 @@
 #include "config/port_config_defaults.h"
 #include "control/mixer.h"
 #include "fc/logic_conditions.h"
+#include "fc/rc_adjustments.h"
 #include "fc/rc_modes.h"
 #include "led/led_config.h"
 #include "msp_sensor.h"
@@ -3544,22 +3545,20 @@ static int handleRcTuningSet(const mspPacket_t *request, uint8_t *reply,
 
 static void writeAdjustmentRanges(uint8_t *reply)
 {
-    const mspLegacyConfig_t *c = mspLegacyConfigConst();
-    for (uint8_t i = 0; i < MSP_LEGACY_ADJUSTMENT_RANGE_COUNT; i++) {
+    for (uint8_t i = 0; i < MAX_ADJUSTMENT_RANGE_COUNT; i++) {
         uint8_t *p = &reply[i * 6u];
-        p[0] = c->adjustments[i].adjustmentIndex;
-        p[1] = c->adjustments[i].auxChannelIndex;
-        p[2] = c->adjustments[i].startStep;
-        p[3] = c->adjustments[i].endStep;
-        p[4] = c->adjustments[i].adjustmentFunction;
-        p[5] = c->adjustments[i].auxSwitchChannelIndex;
+        p[0] = adjustmentRanges[i].adjustmentConfigIndex;
+        p[1] = adjustmentRanges[i].auxChannelIndex;
+        p[2] = adjustmentRanges[i].range_startStep;
+        p[3] = adjustmentRanges[i].range_endStep;
+        p[4] = adjustmentRanges[i].adjustmentFunction;
+        p[5] = adjustmentRanges[i].auxSwitchChannelIndex;
     }
 }
 
 static int handleAdjustmentRangeSet(const mspPacket_t *request, uint8_t *reply,
                                     int replySize)
 {
-    mspLegacyConfig_t *c = mspLegacyConfig();
     uint8_t index;
 
     (void)reply;
@@ -3568,15 +3567,15 @@ static int handleAdjustmentRangeSet(const mspPacket_t *request, uint8_t *reply,
         return -1;
     }
     index = request->payload[0];
-    if (index >= MSP_LEGACY_ADJUSTMENT_RANGE_COUNT) {
+    if (index >= MAX_ADJUSTMENT_RANGE_COUNT) {
         return -1;
     }
-    c->adjustments[index].adjustmentIndex = request->payload[1];
-    c->adjustments[index].auxChannelIndex = request->payload[2];
-    c->adjustments[index].startStep = request->payload[3];
-    c->adjustments[index].endStep = request->payload[4];
-    c->adjustments[index].adjustmentFunction = request->payload[5];
-    c->adjustments[index].auxSwitchChannelIndex = request->payload[6];
+    adjustmentRanges[index].adjustmentConfigIndex = request->payload[1];
+    adjustmentRanges[index].auxChannelIndex = request->payload[2];
+    adjustmentRanges[index].range_startStep = request->payload[3];
+    adjustmentRanges[index].range_endStep = request->payload[4];
+    adjustmentRanges[index].adjustmentFunction = request->payload[5];
+    adjustmentRanges[index].auxSwitchChannelIndex = request->payload[6];
     return 0;
 }
 

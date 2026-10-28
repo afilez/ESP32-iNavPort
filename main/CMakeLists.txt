@@ -49,6 +49,7 @@ idf_component_register(
         "fc/controlrate_profile.c"
         "fc/input_table.c"
         "fc/legacy_config.c"
+        "fc/rc_adjustments.c"
         "fc/rc_modes.c"
         "config/param.c"
         "config/param_defaults.c"
