@@ -170,6 +170,12 @@ extern servoParam_t servoParams[MAX_SUPPORTED_SERVOS];
  */
 uint8_t mixerLoadTable(void);
 
+/* Effective motor rule count of the active motor profile: the index of the
+ * first rule with throttle == 0 (iNav's mmix terminal test).  The PWM output
+ * count is motors + servos, clamped to the target's slot pool; the pool is a
+ * capacity, not a channel count. */
+uint8_t motorMixerRuleCount(void);
+
 /* Reset the per-rule speed limiter state (iNav loadCustomServoMixer). */
 void loadCustomServoMixer(void);
 

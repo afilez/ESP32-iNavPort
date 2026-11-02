@@ -625,9 +625,13 @@ void test_output_count_and_no_remap_while_armed(void)
 {
     rcChannels_t channels;
 
-    TEST_ASSERT_EQUAL_UINT8(FC_PWM_CHANNELS, rcOutputCount());
+    /* the pool is the capacity; the driven count is the mixer result */
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)(motorMixerRuleCount() + mixerLoadTable()),
+                            rcOutputCount());
+    TEST_ASSERT_TRUE(rcOutputCount() <= FC_PWM_CHANNELS);
     TEST_ASSERT_TRUE(rcOutputReconfigurePwm());
-    TEST_ASSERT_EQUAL_UINT8(FC_PWM_CHANNELS, rcOutputCount());
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)(motorMixerRuleCount() + mixerLoadTable()),
+                            rcOutputCount());
 
     makeChannels(&channels, 1000, 1600);
     processManual(&channels);
@@ -636,13 +640,15 @@ void test_output_count_and_no_remap_while_armed(void)
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     TEST_ASSERT_FALSE(rcOutputReconfigurePwm());
-    TEST_ASSERT_EQUAL_UINT8(FC_PWM_CHANNELS, rcOutputCount());
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)(motorMixerRuleCount() + mixerLoadTable()),
+                            rcOutputCount());
 
     channels.us[4] = 1000;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
     TEST_ASSERT_TRUE(rcOutputReconfigurePwm());
-    TEST_ASSERT_EQUAL_UINT8(FC_PWM_CHANNELS, rcOutputCount());
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)(motorMixerRuleCount() + mixerLoadTable()),
+                            rcOutputCount());
 }
 
 void test_disarmed_failsafe_within_extended_range_is_safe(void)

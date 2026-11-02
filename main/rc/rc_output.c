@@ -426,7 +426,15 @@ bool rcOutputInit(void)
 
 uint8_t rcOutputCount(void)
 {
+#if RC_OUTPUT_MIXER
+    uint8_t wanted = motorMixerRuleCount() + mixerLoadTable();
+
+    /* The slot pool is the capacity (target pins); the number of driven
+     * outputs is whatever the mixer profile defines, which may be fewer. */
+    return wanted < s_outputCount ? wanted : s_outputCount;
+#else
     return s_outputCount;
+#endif
 }
 
 bool rcOutputReconfigurePwm(void)

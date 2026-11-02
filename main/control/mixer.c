@@ -79,6 +79,17 @@ uint8_t mixerLoadTable(void)
     return count;
 }
 
+uint8_t motorMixerRuleCount(void)
+{
+    uint8_t count = 0;
+
+    while (count < MAX_SUPPORTED_MOTORS &&
+           motorProfile.mixer[count].throttle != 0) {
+        ++count;
+    }
+    return count;
+}
+
 void loadCustomServoMixer(void)
 {
     for (uint8_t i = 0; i < MAX_SERVO_RULES; ++i) {
