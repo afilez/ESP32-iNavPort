@@ -5,12 +5,13 @@
 #if defined(TARGET_CRSF_TELEMETRY)
 
 #include "bridge/msp_to_crsf.h"
+#include "protocol/msp/msp_sensor.h"
 #include "platform.h"
 #include "protocol/crsf/crsf_protocol.h"
 #include "rx/rx.h"
 #include "uart/uart_manager.h"
 
-#define CRSF_TELEMETRY_PERIOD_MS 100
+#define CRSF_TELEMETRY_PERIOD_MS 50
 #define CRSF_RX_CHUNK_SIZE       64
 
 static crsfParser_t s_escParser;
@@ -51,7 +52,10 @@ void crsfBridgeProcess(void)
     uint32_t now = platformMillis();
     if (!channels->valid ||
         (uint32_t)(now - channels->lastUpdateMs) > TARGET_RC_FAILSAFE_MS ||
-        !bridgeHasValidReading()) {
+        mspSensorGetFrameCount() == 0u) {
+        /* Keep sending once the airspeed source has produced at least one
+         * frame: a momentary invalid/zero reading must not silence the frame,
+         * otherwise the handset reports the airspeed sensor as lost. */
         return;
     }
 
