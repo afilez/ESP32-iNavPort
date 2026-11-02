@@ -158,6 +158,7 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP2_ADSB_VEHICLE_LIST       0x2090
 #define MSP2_BETAFLIGHT_BIND         0x3000
 #define MSP2_COMMON_SET_RADAR_POS    0x100B
+#define MSP2_INAV_SET_TIMER_OUTPUT_MODE 0x200F
 #define MSP_FC_SET_SENSOR_ALIGNMENT   220
 
 
@@ -3724,6 +3725,19 @@ static void writeAdsbVehicleList(uint8_t *reply)
     memset(reply, 0, 10);
 }
 
+/*
+ * MSP2_INAV_SET_TIMER_OUTPUT_MODE (0x200F), iNav fc_msp.c:4130-4147: with no
+ * timer model every index is out of range, so INAV returns an error.
+ */
+static int handleSetTimerOutputMode(const mspPacket_t *request, uint8_t *reply,
+                                    int replySize)
+{
+    (void)request;
+    (void)reply;
+    (void)replySize;
+    return -1;
+}
+
 /* iNav fc_msp.c:1596-1607: timer id then the low byte of the usage flags. */
 static int sizeOutputMappingExt(const mspPacket_t *request)
 {
@@ -4981,6 +4995,8 @@ static const mspFcCommand_t s_commands[] = {
      MSP_FC_SIZE_DYNAMIC, sizeOutputMappingExt2, writeOutputMappingExt2, NULL},
     {MSP2_INAV_TIMER_OUTPUT_MODE, "MSP2_INAV_TIMER_OUTPUT_MODE", 0, NULL, NULL,
      handleTimerOutputMode},
+    {MSP2_INAV_SET_TIMER_OUTPUT_MODE, "MSP2_INAV_SET_TIMER_OUTPUT_MODE", 0,
+     NULL, NULL, handleSetTimerOutputMode},
     {MSP2_INAV_MIXER, "MSP2_INAV_MIXER", MSP_FC_INAV_MIXER_SIZE, NULL,
      writeInavMixer, NULL},
     {MSP2_INAV_SET_MIXER, "MSP2_INAV_SET_MIXER", 0, NULL, NULL,
