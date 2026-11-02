@@ -1087,6 +1087,28 @@ static void writeParamValue(const paramDef_t *p, int32_t value, bool full)
     char text[64];
     int n;
 
+    /*
+     * iNav prints the lookup name for MODE_LOOKUP and never the raw index
+     * (cli.c:490-503).  dump/get/set therefore all show "BMP085", not "2".
+     */
+    if (p->enumTable != NULL && p->enumTable->count > 0) {
+        const char *name = paramEnumValueName(p->enumTable, value);
+
+        if (name != NULL) {
+            writeStr(name);
+        } else {
+            n = snprintf(text, sizeof(text), "%d", (int)value);
+            writeStr("### ERROR: VALUE ");
+            if (n > 0 && n < (int)sizeof(text)) {
+                writeStr(text);
+            }
+            writeStr(" OUT OF RANGE FOR ");
+            writeStr(p->name);
+            writeStr("\r\n");
+        }
+        return;
+    }
+
     switch (p->type) {
     case PARAM_U8:
         n = snprintf(text, sizeof(text), "%u", (unsigned)(uint8_t)value);

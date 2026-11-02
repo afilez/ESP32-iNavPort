@@ -4,6 +4,7 @@
 #include "fake_storage.h"
 #include "fc_console_stub.h"
 #include "config/pg.h"
+#include "config/param.h"
 #include "control/control.h"
 #include "fc/controlrate_profile.h"
 #include "fc/legacy_config.h"
@@ -387,26 +388,69 @@ static void processExtra(int count)
     }
 }
 
+static const paramDef_t *findExpectedParam(const char *name)
+{
+    for (int i = 0; i < paramCount(); ++i) {
+        const paramDef_t *p = paramAt(i);
+
+        if (p != NULL && p->name != NULL && strcmp(p->name, name) == 0) {
+            return p;
+        }
+    }
+    return NULL;
+}
+
 static void expectedAppendParamLine(const char *name, int32_t value)
 {
+    const paramDef_t *p = findExpectedParam(name);
     char line[64];
 
+    /* MODE_LOOKUP prints the name, exactly like iNav cli.c printValuePointer. */
+    if (p != NULL && p->enumTable != NULL && p->enumTable->count > 0) {
+        const char *lookup = paramEnumValueName(p->enumTable, value);
+
+        if (lookup != NULL) {
+            snprintf(line, sizeof(line), "%s = %s\r\n", name, lookup);
+            expectedAppend(line);
+            return;
+        }
+    }
     snprintf(line, sizeof(line), "%s = %d\r\n", name, (int)value);
     expectedAppend(line);
 }
 
 static void expectedAppendSetLine(const char *name, int32_t value)
 {
+    const paramDef_t *p = findExpectedParam(name);
     char line[64];
 
+    if (p != NULL && p->enumTable != NULL && p->enumTable->count > 0) {
+        const char *lookup = paramEnumValueName(p->enumTable, value);
+
+        if (lookup != NULL) {
+            snprintf(line, sizeof(line), "set %s = %s\r\n", name, lookup);
+            expectedAppend(line);
+            return;
+        }
+    }
     snprintf(line, sizeof(line), "set %s = %d\r\n", name, (int)value);
     expectedAppend(line);
 }
 
 static void expectedAppendDefaultSetLine(const char *name, int32_t value)
 {
+    const paramDef_t *p = findExpectedParam(name);
     char line[64];
 
+    if (p != NULL && p->enumTable != NULL && p->enumTable->count > 0) {
+        const char *lookup = paramEnumValueName(p->enumTable, value);
+
+        if (lookup != NULL) {
+            snprintf(line, sizeof(line), "#set %s = %s\r\n", name, lookup);
+            expectedAppend(line);
+            return;
+        }
+    }
     snprintf(line, sizeof(line), "#set %s = %d\r\n", name, (int)value);
     expectedAppend(line);
 }
@@ -2866,7 +2910,7 @@ static void test_set_enum_name(void)
 
     expectedReset();
     expectedAppend("set serialrx_provider=IBUS\r\n");
-    expectedAppend("serialrx_provider set to 1");
+    expectedAppend("serialrx_provider set to IBUS");
     expectedAppend(s_prompt);
     assertExpected();
 
@@ -3180,13 +3224,13 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("att_ki = 1311 -2147483648 2147483647\r\n");
     expectedAppend("att_accel_lpf = 7282 -2147483648 2147483647\r\n");
     expectedAppend("att_yaw_ref = 0 -18000 18000\r\n");
-    expectedAppend("serial_port_0_function = 2 0 255\r\n");
-    expectedAppend("serial_port_1_function = 4 0 255\r\n");
-    expectedAppend("serial_port_2_function = 0 0 255\r\n");
+    expectedAppend("serial_port_0_function = SERIAL_RX\r\n");
+    expectedAppend("serial_port_1_function = GNSS\r\n");
+    expectedAppend("serial_port_2_function = NONE\r\n");
     expectedAppend("serial_port_0_baud = 420000 0 10000000\r\n");
     expectedAppend("serial_port_1_baud = 9600 0 10000000\r\n");
     expectedAppend("serial_port_2_baud = 0 0 10000000\r\n");
-    expectedAppend("serialrx_provider = 0 0 255\r\n");
+    expectedAppend("serialrx_provider = CRSF\r\n");
     expectedAppend("serialrx_uart = 0 0 255\r\n");
     expectedAppend("feature_led_strip = 1 0 1\r\n");
     expectedAppend("feature_beeper = 0 0 1\r\n");
@@ -3194,19 +3238,19 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("align_board_roll = 0 -1800 3600\r\n");
     expectedAppend("align_board_pitch = 0 -1800 3600\r\n");
     expectedAppend("align_board_yaw = 0 -1800 3600\r\n");
-    expectedAppend("align_mag = 0 0 8\r\n");
+    expectedAppend("align_mag = DEFAULT\r\n");
     expectedAppend("align_mag_roll = 0 -1800 3600\r\n");
     expectedAppend("align_mag_pitch = 0 -1800 3600\r\n");
     expectedAppend("align_mag_yaw = 0 -1800 3600\r\n");
-    expectedAppend("gps_provider = 0 0 4\r\n");
-    expectedAppend("gps_sbas_mode = 6 0 6\r\n");
+    expectedAppend("gps_provider = UBLOX\r\n");
+    expectedAppend("gps_sbas_mode = NONE\r\n");
     expectedAppend("gps_auto_config = 1 0 1\r\n");
     expectedAppend("gps_auto_baud = 1 0 1\r\n");
     expectedAppend("gps_ublox_use_galileo = 0 0 1\r\n");
     expectedAppend("gps_ublox_use_beidou = 0 0 1\r\n");
     expectedAppend("gps_ublox_use_glonass = 0 0 1\r\n");
     expectedAppend("gps_ublox_nav_hz = 10 5 200\r\n");
-    expectedAppend("motor_pwm_protocol = 0 0 6\r\n");
+    expectedAppend("motor_pwm_protocol = STANDARD\r\n");
     expectedAppend("motor_pwm_rate = 16000 50 32000\r\n");
     expectedAppend("servo_pwm_rate = 50 50 498\r\n");
     expectedAppend("min_command = 1000 0 2000\r\n");

@@ -671,6 +671,7 @@ static void controlSlot(void *arg)
                      controlGetMode(), navGetMode(), verdict.state,
                      &s_altHold);
 #endif
+    consoleProcess();
 }
 
 static bool fcTelemetryLinkUp(uint32_t nowMs)
@@ -777,7 +778,6 @@ static void housekeepingSlot(void *arg)
     controlSetNavSetpoint(&s_navSetpoint);
     featureConfigService(rcOutputIsArmed());
 
-    consoleProcess();
     nowMs = platformMillis();
     ledEffectTick(nowMs);
     statusLedTick(nowMs);
