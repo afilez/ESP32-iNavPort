@@ -5608,6 +5608,50 @@ static void test_servo_mix_rules_dump_and_set(void)
                                              (reply[5 * 8 + 3] << 8)));
 }
 
+
+static void test_absent_subsystems_report_zero_blocks(void)
+{
+    uint8_t reply[64];
+    uint8_t wp = 3;
+    int replyLen;
+
+    replyLen = runRequest(0x4F, NULL, 0, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(11, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0, reply[10]);
+
+    replyLen = runRequest(0x50, NULL, 0, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(4, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0, reply[3]);
+
+    replyLen = runRequest(0x201A, NULL, 0, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(10, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0, reply[9]);
+
+    replyLen = runRequest(0x54, NULL, 0, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(1, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0, reply[0]);
+
+    replyLen = runRequest(0x0C, NULL, 0, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(13, replyLen);
+
+    replyLen = runRequest(0x15, NULL, 0, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(21, replyLen);
+
+    replyLen = runRequest(0x17, NULL, 0, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(12, replyLen);
+
+    replyLen = runRequest(0x10, NULL, 0, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    replyLen = runRequest(0x76, NULL, 0, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(-1, replyLen);
+
+    replyLen = runRequest(0x76, &wp, 1, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(21, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(3, reply[0]);
+    TEST_ASSERT_EQUAL_HEX8(0, reply[20]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -5717,6 +5761,7 @@ int main(void)
     RUN_TEST(test_inav_set_servo_mixer_condition_wire_mapping);
     RUN_TEST(test_voltage_meter_config_round_trip);
     RUN_TEST(test_servo_mix_rules_dump_and_set);
+    RUN_TEST(test_absent_subsystems_report_zero_blocks);
     RUN_TEST(test_inav_set_servo_mixer_rejects_invalid);
     RUN_TEST(test_select_mixer_profile_switches_apply_path);
     RUN_TEST(test_select_mixer_profile_rejects_bad_request);

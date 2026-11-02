@@ -134,6 +134,16 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_VOLTAGE_METER_CONFIG      56
 #define MSP_FC_SET_VOLTAGE_METER_CONFIG  57
 #define MSP_FC_SERVO_MIX_RULE_WIRE_SIZE   8
+#define MSP_FC_NAV_POSHOLD             12
+#define MSP_FC_POSITION_ESTIMATION_CONFIG 16
+#define MSP_FC_RTH_AND_LAND_CONFIG     21
+#define MSP_FC_FW_CONFIG               23
+#define MSP_FC_SDCARD_SUMMARY          79
+#define MSP_FC_BLACKBOX_CONFIG         80
+#define MSP_FC_OSD_CONFIG              84
+#define MSP_FC_WP                     118
+#define MSP2_BLACKBOX_CONFIG          0x201A
+
 
 #define MSP2_INAV_GVAR_STATUS    0x2027
 #define MSP2_INAV_PROGRAMMING_PID 0x2028
@@ -3522,6 +3532,66 @@ static void writeVoltageMeterConfig(uint8_t *reply)
     reply[3] = (uint8_t)(cellWarn / 10);
 }
 
+/*
+ * The next group has no counterpart subsystem in this firmware.  INAV answers
+ * them unconditionally (only QSPI_BOOT_LOADER removes the case), so each one
+ * keeps its wire size and reports zeros, which is the "not supported" value
+ * the INAV protocol already uses for these blocks.
+ */
+static void writeSdCardSummary(uint8_t *reply)
+{
+    memset(reply, 0, 11);
+}
+
+static void writeBlackboxConfig(uint8_t *reply)
+{
+    memset(reply, 0, 4);
+}
+
+static void writeInavBlackboxConfig(uint8_t *reply)
+{
+    memset(reply, 0, 10);
+}
+
+static void writeOsdConfig(uint8_t *reply)
+{
+    reply[0] = 0; /* OSD_DRIVER_NONE */
+}
+
+static void writeNavPoshold(uint8_t *reply)
+{
+    memset(reply, 0, 13);
+}
+
+static void writeRthAndLandConfig(uint8_t *reply)
+{
+    memset(reply, 0, 21);
+}
+
+static void writeFwConfig(uint8_t *reply)
+{
+    memset(reply, 0, 12);
+}
+
+/* USE_GPS is off, so INAV emits no bytes for this command at all. */
+static void writeNothing(uint8_t *reply)
+{
+    (void)reply;
+}
+
+/* iNav fc_msp.c:1802-1816 echoes the requested waypoint number. */
+static int handleWaypoint(const mspPacket_t *request, uint8_t *reply,
+                          int replySize)
+{
+    (void)replySize;
+    if (request->dataSize < 1) {
+        return -1;
+    }
+    memset(reply, 0, 21);
+    reply[0] = request->payload[0];
+    return 21;
+}
+
 static int handleSetVoltageMeterConfig(const mspPacket_t *request,
                                        uint8_t *reply, int replySize)
 {
@@ -4848,6 +4918,20 @@ static const mspFcCommand_t s_commands[] = {
      writeVoltageMeterConfig, NULL},
     {MSP_FC_SET_VOLTAGE_METER_CONFIG, "MSP_SET_VOLTAGE_METER_CONFIG", 0, NULL,
      NULL, handleSetVoltageMeterConfig},
+    {MSP_FC_SDCARD_SUMMARY, "MSP_SDCARD_SUMMARY", 11, NULL, writeSdCardSummary,
+     NULL},
+    {MSP_FC_BLACKBOX_CONFIG, "MSP_BLACKBOX_CONFIG", 4, NULL,
+     writeBlackboxConfig, NULL},
+    {MSP2_BLACKBOX_CONFIG, "MSP2_BLACKBOX_CONFIG", 10, NULL,
+     writeInavBlackboxConfig, NULL},
+    {MSP_FC_OSD_CONFIG, "MSP_OSD_CONFIG", 1, NULL, writeOsdConfig, NULL},
+    {MSP_FC_NAV_POSHOLD, "MSP_NAV_POSHOLD", 13, NULL, writeNavPoshold, NULL},
+    {MSP_FC_RTH_AND_LAND_CONFIG, "MSP_RTH_AND_LAND_CONFIG", 21, NULL,
+     writeRthAndLandConfig, NULL},
+    {MSP_FC_FW_CONFIG, "MSP_FW_CONFIG", 12, NULL, writeFwConfig, NULL},
+    {MSP_FC_POSITION_ESTIMATION_CONFIG, "MSP_POSITION_ESTIMATION_CONFIG", 0,
+     NULL, writeNothing, NULL},
+    {MSP_FC_WP, "MSP_WP", 0, NULL, NULL, handleWaypoint},
 };
 
 static const mspFcCommand_t *findCommand(uint16_t cmd)
