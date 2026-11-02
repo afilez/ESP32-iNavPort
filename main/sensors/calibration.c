@@ -356,10 +356,7 @@ static void completeMagCalibration(void)
     calibResult_t next = s_result;
 
     if (!magCalibFinish(&magCalib)) {
-        magCalibAbort();
-        s_state = CALIB_ERROR;
-        s_progress = 0;
-        s_reason = "mag calibration failed";
+        /* Not enough coverage yet; keep collecting until CALIB_TIMEOUT_MS. */
         return;
     }
 
@@ -656,6 +653,8 @@ void calibProcess(const imuSample_t *imu, const magSample_t *mag)
         processGyro(imu);
     } else if (s_state == CALIB_ACCEL) {
         processAccel(imu);
+    } else if (s_state == CALIB_MAG) {
+        completeMagCalibration();
     }
 }
 

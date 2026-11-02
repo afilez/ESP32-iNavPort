@@ -3253,7 +3253,12 @@ static int handleAccCalibration(const mspPacket_t *request, uint8_t *reply,
     if (request->dataSize != 0) {
         return -1;
     }
-    return calibStart(CALIB_ACCEL) ? 0 : -1;
+    if (calibStart(CALIB_ACCEL)) {
+        return 0;
+    }
+    /* iNav ignores a second start while a run is active; the configurator
+     * re-sends the command every two seconds while it polls the face mask. */
+    return strcmp(calibLastReason(), "busy") == 0 ? 0 : -1;
 }
 
 /*
@@ -3270,7 +3275,10 @@ static int handleMagCalibration(const mspPacket_t *request, uint8_t *reply,
     if (request->dataSize > 1) {
         return -1;
     }
-    return calibStart(CALIB_MAG) ? 0 : -1;
+    if (calibStart(CALIB_MAG)) {
+        return 0;
+    }
+    return strcmp(calibLastReason(), "busy") == 0 ? 0 : -1;
 }
 
 /*
