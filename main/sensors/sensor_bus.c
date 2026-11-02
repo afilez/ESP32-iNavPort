@@ -958,11 +958,9 @@ void sensorBusProcess500Hz(void)
 
 void sensorBusProcess10Hz(void)
 {
-    if (!s_initialized) {
-        return;
-    }
-
-    baroService();
+    /* Retired: baroService() only advances a conversion that the 250 Hz slot
+     * already polls inside its 5-27 ms read window
+     * (docs/fc/sensor-sampling-loop-decoupling.md section 2 and decision 2). */
 }
 
 bool sensorBusGetImu(imuSample_t *out)

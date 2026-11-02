@@ -352,28 +352,44 @@ static void test_failed_attitude_build_does_not_disturb_airspeed(void)
                                   sizeof(expectedAirspeed));
 }
 
-static void test_service_rotates_at_ten_hertz(void)
+static void test_service_rotates_three_slots_at_ten_hertz(void)
 {
+    /* iNav spreads three frame types over CRSF_CYCLETIME_US 100 ms, so one
+     * slot is due every 33 ms (integer division). */
     TEST_ASSERT_TRUE(crsfTelemInit(fakeSink));
 
-    crsfTelemProcess(0u, &s_att, &s_fix, true);
+    crsfTelemProcess(0u, &s_att, &s_fix, true, 12.3f);
     TEST_ASSERT_EQUAL_INT(1, s_frameCount);
     TEST_ASSERT_EQUAL_HEX8(CRSF_FRAMETYPE_ATTITUDE, s_frames[0][2]);
 
-    crsfTelemProcess(50u, &s_att, &s_fix, true);
-    crsfTelemProcess(99u, &s_att, &s_fix, true);
+    crsfTelemProcess(32u, &s_att, &s_fix, true, 12.3f);
     TEST_ASSERT_EQUAL_INT(1, s_frameCount);
 
-    crsfTelemProcess(100u, &s_att, &s_fix, true);
+    crsfTelemProcess(33u, &s_att, &s_fix, true, 12.3f);
     TEST_ASSERT_EQUAL_INT(2, s_frameCount);
     TEST_ASSERT_EQUAL_HEX8(CRSF_FRAMETYPE_GPS, s_frames[1][2]);
 
-    crsfTelemProcess(100u, &s_att, &s_fix, true);
-    TEST_ASSERT_EQUAL_INT(2, s_frameCount);
-
-    crsfTelemProcess(200u, &s_att, &s_fix, true);
+    crsfTelemProcess(66u, &s_att, &s_fix, true, 12.3f);
     TEST_ASSERT_EQUAL_INT(3, s_frameCount);
-    TEST_ASSERT_EQUAL_HEX8(CRSF_FRAMETYPE_ATTITUDE, s_frames[2][2]);
+    TEST_ASSERT_EQUAL_HEX8(CRSF_FRAMETYPE_AIRSPEED, s_frames[2][2]);
+
+    crsfTelemProcess(99u, &s_att, &s_fix, true, 12.3f);
+    TEST_ASSERT_EQUAL_INT(4, s_frameCount);
+    TEST_ASSERT_EQUAL_HEX8(CRSF_FRAMETYPE_ATTITUDE, s_frames[3][2]);
+}
+
+static void test_airspeed_slot_is_not_gated_on_zero(void)
+{
+    TEST_ASSERT_TRUE(crsfTelemInit(fakeSink));
+
+    crsfTelemProcess(0u, &s_att, &s_fix, true, 12.3f);
+    crsfTelemProcess(33u, &s_att, &s_fix, true, 12.3f);
+    crsfTelemProcess(66u, &s_att, &s_fix, true, 0.0f);
+
+    TEST_ASSERT_EQUAL_INT(3, s_frameCount);
+    TEST_ASSERT_EQUAL_HEX8(CRSF_FRAMETYPE_AIRSPEED, s_frames[2][2]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, s_frames[2][3]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, s_frames[2][4]);
 }
 
 static void test_service_drops_frame_when_port_is_busy(void)
@@ -381,15 +397,15 @@ static void test_service_drops_frame_when_port_is_busy(void)
     TEST_ASSERT_TRUE(crsfTelemInit(fakeSink));
     s_sinkBusy = true;
 
-    crsfTelemProcess(0u, &s_att, &s_fix, true);
+    crsfTelemProcess(0u, &s_att, &s_fix, true, 12.3f);
     TEST_ASSERT_EQUAL_INT(1, s_writeAttempts);
     TEST_ASSERT_EQUAL_INT(0, s_frameCount);
 
-    crsfTelemProcess(50u, &s_att, &s_fix, true);
+    crsfTelemProcess(32u, &s_att, &s_fix, true, 12.3f);
     TEST_ASSERT_EQUAL_INT(1, s_writeAttempts);
 
     s_sinkBusy = false;
-    crsfTelemProcess(100u, &s_att, &s_fix, true);
+    crsfTelemProcess(33u, &s_att, &s_fix, true, 12.3f);
     TEST_ASSERT_EQUAL_INT(2, s_writeAttempts);
     TEST_ASSERT_EQUAL_INT(1, s_frameCount);
     TEST_ASSERT_EQUAL_HEX8(CRSF_FRAMETYPE_GPS, s_frames[0][2]);
@@ -399,22 +415,24 @@ static void test_service_requires_link_and_valid_sources(void)
 {
     TEST_ASSERT_TRUE(crsfTelemInit(fakeSink));
 
-    crsfTelemProcess(0u, &s_att, &s_fix, false);
+    crsfTelemProcess(0u, &s_att, &s_fix, false, 12.3f);
     TEST_ASSERT_EQUAL_INT(0, s_writeAttempts);
 
-    crsfTelemProcess(0u, &s_att, &s_fix, true);
+    crsfTelemProcess(0u, &s_att, &s_fix, true, 12.3f);
     TEST_ASSERT_EQUAL_INT(1, s_writeAttempts);
 
     s_att.valid = false;
-    crsfTelemProcess(100u, &s_att, &s_fix, true);
+    crsfTelemProcess(33u, &s_att, &s_fix, true, 12.3f);
     TEST_ASSERT_EQUAL_INT(2, s_writeAttempts);
+    TEST_ASSERT_EQUAL_HEX8(CRSF_FRAMETYPE_GPS, s_frames[1][2]);
 
     s_fix.valid = false;
-    crsfTelemProcess(200u, &s_att, &s_fix, true);
-    TEST_ASSERT_EQUAL_INT(2, s_writeAttempts);
+    crsfTelemProcess(66u, &s_att, &s_fix, true, 12.3f);
+    TEST_ASSERT_EQUAL_INT(3, s_writeAttempts);
+    TEST_ASSERT_EQUAL_HEX8(CRSF_FRAMETYPE_AIRSPEED, s_frames[2][2]);
 
-    crsfTelemProcess(300u, &s_att, &s_fix, true);
-    TEST_ASSERT_EQUAL_INT(2, s_writeAttempts);
+    crsfTelemProcess(99u, &s_att, &s_fix, true, 12.3f);
+    TEST_ASSERT_EQUAL_INT(3, s_writeAttempts);
 }
 
 static void test_init_rejects_null_sink(void)
@@ -437,7 +455,8 @@ int main(void)
     RUN_TEST(test_attitude_boundary_values);
     RUN_TEST(test_position_boundary_values);
     RUN_TEST(test_failed_attitude_build_does_not_disturb_airspeed);
-    RUN_TEST(test_service_rotates_at_ten_hertz);
+    RUN_TEST(test_service_rotates_three_slots_at_ten_hertz);
+    RUN_TEST(test_airspeed_slot_is_not_gated_on_zero);
     RUN_TEST(test_service_drops_frame_when_port_is_busy);
     RUN_TEST(test_service_requires_link_and_valid_sources);
     RUN_TEST(test_init_rejects_null_sink);

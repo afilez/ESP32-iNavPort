@@ -90,13 +90,19 @@ bool crsfTelemInit(crsfTelemWriteFn write)
     return write != NULL;
 }
 
+float bridgeGetAirspeedKmh(void)
+{
+    return 0.0f;
+}
+
 void crsfTelemProcess(uint32_t nowMs, const attitudeSnapshot_t *att,
-                      const gnssFix_t *fix, bool linkUp)
+                      const gnssFix_t *fix, bool linkUp, float airspeedKmh)
 {
     (void)nowMs;
     (void)att;
     (void)fix;
     (void)linkUp;
+    (void)airspeedKmh;
 }
 
 bool uartInit(void)

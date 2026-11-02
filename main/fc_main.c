@@ -16,6 +16,7 @@
 #include "attitude/attitude.h"
 #include "beep/feature_config.h"
 #include "bridge/fc_bridge.h"
+#include "bridge/msp_to_crsf.h"
 #include "cli/console.h"
 #include "config/param.h"
 #include "config/port_config.h"
@@ -86,6 +87,9 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
 #define FC_SENSOR_HZ       250U
 #define FC_CONTROL_HZ      100U
 #define FC_HOUSEKEEPING_HZ 10U
+#define FC_TELEMETRY_HZ    100U
+#define FC_ATTITUDE_HZ     250U /* matches the I2C sample rate */ /* iNav TASK_TELEMETRY checks at 500 Hz; 100 Hz is
+                                 * enough for the 33 ms slot spacing */
 
 /*
  * Delay between a console save/defaults/EEPROM-write and the reboot. The
@@ -418,7 +422,7 @@ uint16_t mspFcSnapshotCycleTimeUs(void)
     if (mspFcTaskIntervalUs("control+console", &us)) {
         return us;
     }
-    if (mspFcTaskIntervalUs("sensor-bus+attitude", &us)) {
+    if (mspFcTaskIntervalUs("sensor-bus", &us)) {
         return us;
     }
     return 0;
@@ -513,6 +517,12 @@ static void sensorSlot(void *arg)
     attitudeUpdate();
 }
 
+/*
+ * Attitude integration is pure math on the last published sample
+ * (attitudeUpdate() returns early when the timestamp did not change), so it can
+ * run above the I2C rate without adding bus traffic
+ * (docs/fc/sensor-sampling-loop-decoupling.md section 5.3).
+ */
 
 /*
  * led_config.c reaches the WS2812 driver through weak hooks so host fixtures
@@ -661,7 +671,6 @@ static void controlSlot(void *arg)
                      controlGetMode(), navGetMode(), verdict.state,
                      &s_altHold);
 #endif
-    consoleProcess();
 }
 
 static bool fcTelemetryLinkUp(uint32_t nowMs)
@@ -698,6 +707,28 @@ static void fcServiceResetRequest(void)
     }
     consoleResetComplete();
     platformReboot();
+}
+
+/*
+ * CRSF telemetry scheduler tick.  iNav (telemetry/crsf.c:498-566) spreads the
+ * frame types over CRSF_CYCLETIME_US on its own; this slot only has to check
+ * often enough for the 33 ms slot spacing, and it must not sit on the
+ * housekeeping rate or every frame would be 100 ms apart.
+ */
+static void telemetrySlot(void *arg)
+{
+    attitudeSnapshot_t attitude;
+    const attitudeSnapshot_t *attitudePtr = NULL;
+    gnssFix_t fix;
+    uint32_t nowMs = platformMillis();
+    bool haveFix = gnssGetFix(&fix);
+
+    (void)arg;
+    if (attitudeGetSnapshot(&attitude)) {
+        attitudePtr = &attitude;
+    }
+    crsfTelemProcess(nowMs, attitudePtr, haveFix ? &fix : NULL,
+                     fcTelemetryLinkUp(nowMs), bridgeGetAirspeedKmh());
 }
 
 static void housekeepingSlot(void *arg)
@@ -744,14 +775,12 @@ static void housekeepingSlot(void *arg)
         }
     }
     controlSetNavSetpoint(&s_navSetpoint);
-    sensorBusProcess10Hz();
     featureConfigService(rcOutputIsArmed());
 
+    consoleProcess();
     nowMs = platformMillis();
     ledEffectTick(nowMs);
     statusLedTick(nowMs);
-    crsfTelemProcess(nowMs, attitudePtr, haveFix ? &fix : NULL,
-                     fcTelemetryLinkUp(nowMs));
     fcServiceResetRequest();
 }
 
@@ -933,10 +962,10 @@ void fcMain(void)
     (void)attitudeInit();
     fcApplyCalibration();
 
-    (void)schedulerRegister("sensor-bus+attitude", FC_SENSOR_HZ, sensorSlot,
+    (void)schedulerRegister("sensor-bus", FC_SENSOR_HZ, sensorSlot,
                             NULL);
-    (void)schedulerRegister("control+console", FC_CONTROL_HZ, controlSlot,
-                            NULL);
+    (void)schedulerRegister("control", FC_CONTROL_HZ, controlSlot, NULL);
+    (void)schedulerRegister("telemetry", FC_TELEMETRY_HZ, telemetrySlot, NULL);
     (void)schedulerRegister("housekeeping", FC_HOUSEKEEPING_HZ,
                             housekeepingSlot, NULL);
 

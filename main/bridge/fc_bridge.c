@@ -202,13 +202,13 @@ bool fcBridgeInit(void)
                       sizeof(s_defaultEndpoints[0])));
     }
 
-    if (fcBridgeFindRolePort(&s_portConfig, FC_BRIDGE_ROLE_SENSOR, &port)) {
-        endpoints[count].role = FC_BRIDGE_ROLE_SENSOR;
-        endpoints[count].port = port;
-        endpoints[count].readChannels = NULL;
-        endpoints[count].process = fcBridgeSensorProcess;
-        ++count;
-    }
+    /*
+     * The MSP sensor role is intentionally not registered: on this target the
+     * LP UART bytes are consumed by controlSlot(), which feeds the dedicated
+     * MSPv2 sensor parser and calls bridgeMspToCrsfProcess().  Registering the
+     * endpoint as well made two readers race for the same ring buffer, so a
+     * frame could be split between them.
+     */
     if (fcBridgeFindRolePort(&s_portConfig, FC_BRIDGE_ROLE_CHANNELS, &port)) {
         endpoints[count].role = FC_BRIDGE_ROLE_CHANNELS;
         endpoints[count].port = port;

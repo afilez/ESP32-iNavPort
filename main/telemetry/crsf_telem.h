@@ -16,7 +16,7 @@
 #include "attitude/attitude.h"
 #include "nav/nmea.h"
 
-#define CRSF_TELEMETRY_PERIOD_MS 100U
+#define CRSF_TELEMETRY_PERIOD_MS 100U /* iNav CRSF_CYCLETIME_US 100000 */
 
 typedef int (*crsfTelemWriteFn)(const uint8_t *data, int len);
 
@@ -29,8 +29,8 @@ int crsfBuildPositionFrame(const gnssFix_t *fix, uint8_t *buf, int bufSize);
 /* Install the single-shot TX sink.  Returns false for a NULL sink. */
 bool crsfTelemInit(crsfTelemWriteFn write);
 
-/* Emit one frame per CRSF_TELEMETRY_PERIOD_MS, alternating attitude and
- * position.  Drops the frame when the link is down, the source is invalid,
- * or the sink does not accept the whole frame. */
+/* iNav schedule model (telemetry/crsf.c:498-566): the frame types are spread
+ * evenly over CRSF_TELEMETRY_PERIOD_MS, so each type repeats at 10 Hz and the
+ * airspeed slot is not gated on the MSP pitot validity. */
 void crsfTelemProcess(uint32_t nowMs, const attitudeSnapshot_t *att,
-                      const gnssFix_t *fix, bool linkUp);
+                      const gnssFix_t *fix, bool linkUp, float airspeedKmh);

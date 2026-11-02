@@ -11,7 +11,11 @@ static crsfTelemWriteFn s_write;
 static uint32_t s_lastMs;
 static bool s_haveLast;
 static bool s_initialized;
-static uint8_t s_nextFrame;
+static uint8_t s_scheduleIndex;
+
+/* iNav crsf.c:410-422, 503-521: one slot per registered frame type, sent in
+ * turn at CRSF_TELEMETRY_PERIOD_MS / count. */
+#define CRSF_SCHEDULE_COUNT 3U
 
 static void writeBe16(uint8_t *out, uint16_t value)
 {
@@ -130,36 +134,45 @@ bool crsfTelemInit(crsfTelemWriteFn write)
     s_write = write;
     s_lastMs = 0;
     s_haveLast = false;
-    s_nextFrame = 0;
+    s_scheduleIndex = 0;
     s_initialized = true;
     return true;
 }
 
 void crsfTelemProcess(uint32_t nowMs, const attitudeSnapshot_t *att,
-                      const gnssFix_t *fix, bool linkUp)
+                      const gnssFix_t *fix, bool linkUp, float airspeedKmh)
 {
     uint8_t frame[CRSF_FRAME_SIZE_MAX];
-    int len;
+    uint32_t periodMs;
+    int len = 0;
 
     if (!s_initialized || !linkUp) {
         return;
     }
-    if (s_haveLast &&
-        (uint32_t)(nowMs - s_lastMs) < CRSF_TELEMETRY_PERIOD_MS) {
+
+    periodMs = CRSF_TELEMETRY_PERIOD_MS / CRSF_SCHEDULE_COUNT;
+    if (s_haveLast && (uint32_t)(nowMs - s_lastMs) < periodMs) {
         return;
     }
 
     s_lastMs = nowMs;
     s_haveLast = true;
 
-    if (s_nextFrame == 0) {
+    switch (s_scheduleIndex) {
+    case 0:
         len = crsfBuildAttitudeFrame(att, frame, (int)sizeof(frame));
-    } else {
+        break;
+    case 1:
         len = crsfBuildPositionFrame(fix, frame, (int)sizeof(frame));
+        break;
+    default:
+        len = crsfBuildAirspeedFrame(CRSF_ADDRESS_FLIGHT_CONTROLLER,
+                                     airspeedKmh, frame, sizeof(frame));
+        break;
     }
-    s_nextFrame = (uint8_t)((s_nextFrame + 1U) % 2U);
+    s_scheduleIndex = (uint8_t)((s_scheduleIndex + 1U) % CRSF_SCHEDULE_COUNT);
 
     if (len > 0) {
-        (void)s_write(frame, len);
+        (void)s_write(frame, (int)len);
     }
 }
