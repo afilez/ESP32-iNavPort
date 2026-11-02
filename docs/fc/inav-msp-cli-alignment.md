@@ -34,9 +34,9 @@ inav/src/main/msp/msp_protocol_v2_sensor.h
 | 侧 | 提取方式 | 数量 |
 |---|---|---|
 | iNav | `settings.yaml` 的 `groups[].members[].name` 唯一名 | **683** |
-| 本固件 | `g_paramDefaults[]` 字面量 158 + `MIX_CHANNEL` 9×5=45 + `MODE_CONDITION` 12×4=48 | **251** |
+| 本固件 | `g_paramDefaults[]` 字面量 162 + `MIX_CHANNEL` 9×5=45 + `MODE_CONDITION` 12×4=48 | **255** |
 
-交集 90，iNav 独有 593，本固件独有 **161**。
+交集 93，iNav 独有 590，本固件独有 **162**。
 
 ### 1.3 CLI 命令
 
@@ -167,8 +167,8 @@ iNav 独有    : 593
 | `mix_N_src/rate/offset/reverse/neutral`（N=0..8） | 45 | iNav 由 `mmix` 命令承载（`cli.c:4835`） |
 | `mode_activation_N_box/aux/start/end`（N=1..12） | 48 | iNav 由 `aux` 命令承载（`cli.c:4762`） |
 | `mix_N_condition`（N=0..8） | 9 | iNav 由 `smix` 第 6 字段 conditionId 承载（`cli.c:4875-4877`） |
-| 其余 | 59 | 逐条见 §3.2 |
-| **合计** | **161** | |
+| 其余 | 60 | 逐条见 §3.2 |
+| **合计** | **162** | |
 
 ### 3.2 其余 59 条 + mix_condition 9 条（共 68 条）逐条判定
 
@@ -193,14 +193,26 @@ iNav 独有    : 593
 | `gyro_bias_x/y/z` | 无 | 本固件特有 | iNav 无该运行时偏置参数 |
 | `imu_type` | `acc_hardware` | 部分对应 | iNav 无 `gyro_hardware` 参数 |
 | `pwm_min_us` / `pwm_max_us` / `max_throttle` | 无 | 本固件特有 | iNav 无同名参数 |
+| `angle_kp` | `mc_p_level` / `fw_p_level` | 本固件特有 | 角度环 P 增益，iNav 按平台拆分 |
 
-**未判定条数：0。** 161 条全部归入 §3.1 的类别。
+**未判定条数：0。** 162 条全部归入 §3.1 的类别。
 
-### 3.3 iNav 独有 593 条
+### 3.3 iNav 独有 590 条的判定
 
-未按功能强行分组（分组带主观性）。判定方法：对每条在 `settings.yaml` 中查 `PG_*` 归属，再对照本固件是否具备该子系统。已知集中区域包括导航/航点、OSD、黑匣子、AHRS 高级滤波、传感器校准事件、电池配置档、舵机高级混控。
+按“本固件是否存在该功能”逐组判定，判据是 iNav `settings.yaml` 的 `condition`
+字段与本仓库是否有对应运行时结构/调用。
 
----
+| 分类 | 条数 | 处理 |
+|---|---|---|
+| 带 `condition` 且本固件无该功能 | 83 | iNav 关闭该 FEATURE 时参数不注册，本固件不加即一致 |
+| 无 `condition`，属本固件不存在的子系统 | 约 300 | `PG_NAV_CONFIG` 98、`PG_OSD_CONFIG` 98、`PG_BLACKBOX`4、`PG_GIMBAL`7、`PG_GPS`3、`PG_OPFLOW`2、`PG_LOG`2、`PG_PINIOBOX`4、`PG_HEADTRACKER`4、`PG_LIGHTS`3、`PG_RPM_FILTER`4、`PG_PID_AUTOTUNE`3、`PG_POWER_LIMITS`3、`PG_SMARTPORT`2、`PG_RANGEFINDER`1、OSD 相关 7 |
+| 无 `condition`，属本固件已有子系统 | 约 207 | GYRO 23、PID 89、RX 20、RX2 20、BATTERY 19、IMU 10、EZ_TUNE 10、COMPASS 9 等，均为 iNav 的平台拆分命名（`mc_*`/`fw_*`），已在 §3.2 归入“实现差异” |
+
+**关键核对**：全仓库扫描 `paramGet`/`paramSet`/`paramSetChecked` 的字符串参数名，
+与参数表比对，只有 **`angle_kp`** 一个被代码引用却不在表中（`main/control/control.c:187`、
+`main/cli/console.c:600`），已补入表尾。其余 590 条没有任何运行时消费者。
+
+参数表因此从 254 条增至 **255** 条；`PARAM_MAX_ENTRIES`（256）仍够用，存储布局不变。
 
 ## 4. CLI 命令
 
@@ -305,6 +317,6 @@ sed -n '/s_defaultCommands\[\]/,/^};/p' main/cli/console.c \
 ## 7. 状态
 
 - MSP：dispatch 215 中已实现 174，缺 41（全部为 FEATURE 宏命令）；另有本固件独有 4 条。
-- CLI 参数：683 中名字命中 90，本固件独有 161（全部已判定归属），iNav 独有 593（未逐条判定）。
+- CLI 参数：683 中名字命中 93，本固件独有 162（全部已判定归属），iNav 独有 590（按功能逐组判定，见 §3.3）。
 - CLI 命令：69 中已实现 60，缺 9（全部为功能/硬件开关命令）；本固件独有 10。
 - 已修复 4 项（§5），其余为未实现功能，未做取舍。
