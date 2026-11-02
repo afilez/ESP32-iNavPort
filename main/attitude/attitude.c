@@ -10,6 +10,7 @@
 #include <limits.h>
 #include <stddef.h>
 
+#include "gyro_analysis.h"
 #include "mahony.h"
 #include "platform.h"
 #include "units.h"
@@ -42,6 +43,38 @@ static q15_t s_gyroBias[3];
 static q15_t s_accelOffset[3];
 static q15_t s_accelScale[3];
 
+/*
+ * Board alignment (align_board_roll/pitch/yaw, deci-degrees).
+ *
+ * The rotation is built once from the three parameters and applied as
+ * v' = R^T v, exactly like iNav's rotationMatrixRotateVector() on the matrix
+ * produced by rotationMatrixFromAngles() (inav-6.0 common/maths.c:226-252,
+ * sensors/boardalignment.c:99-108).  R is the ZYX euler matrix, so
+ * align_board_roll = 900 maps (x, y, z) to (x, z, -y): a board physically
+ * rolled +90 degrees against the airframe reports the same vector as a level
+ * board.  Angles are deci-degrees, converted to rad_t through
+ * cdegToRad(angle * 10); sin/cos come from radSinCos(), later products from
+ * q15Mul().  No floating point is involved.
+ *
+ * The imu_axis_perm/imu_axis_sign map (sensor_bus.c imuMountLoad()) is a
+ * separate 90-degree perm/sign layer applied to the chip axes before this
+ * rotation; the driver never applies either layer, so a board mounted at
+ * 90 degrees is corrected exactly once.
+ */
+static q15_t s_boardRot[9];
+static bool s_boardRotIdentity = true;
+
+static bool s_gyroFilterEnabled;
+static bool s_gyroFilterConfigured;
+static gyroNotchConfig_t s_gyroFilterCfg;
+static uint32_t s_gyroParamChange;
+static uint32_t s_gyroRetunes;
+
+#define ATTITUDE_NOTCH_ENABLED_DEFAULT 1
+#define ATTITUDE_NOTCH_Q_DEFAULT       120
+#define ATTITUDE_NOTCH_MIN_HZ_DEFAULT  50
+#define ATTITUDE_NOTCH_MODE_DEFAULT    0
+
 static q15_t satQ15(int64_t v)
 {
     if (v > INT16_MAX) {
@@ -51,6 +84,81 @@ static q15_t satQ15(int64_t v)
         return INT16_MIN;
     }
     return (q15_t)v;
+}
+
+static q15_t q15RoundDiv(int64_t v)
+{
+    int64_t q = (v >= 0) ? ((v + 0x4000) >> 15)
+                         : -(((-v) + 0x4000) >> 15);
+
+    return satQ15(q);
+}
+
+static void boardRotationLoad(void)
+{
+    int32_t roll = 0;
+    int32_t pitch = 0;
+    int32_t yaw = 0;
+    q15_t sr = 0;
+    q15_t cr = 0;
+    q15_t sp = 0;
+    q15_t cp = 0;
+    q15_t sy = 0;
+    q15_t cy = 0;
+    q15_t sinzcosx;
+    q15_t coszsinx;
+    q15_t sinzsinx;
+    q15_t coszcosx;
+
+    if (!paramGet("align_board_roll", &roll) ||
+        !paramGet("align_board_pitch", &pitch) ||
+        !paramGet("align_board_yaw", &yaw)) {
+        roll = 0;
+        pitch = 0;
+        yaw = 0;
+    }
+
+    if (roll == 0 && pitch == 0 && yaw == 0) {
+        s_boardRotIdentity = true;
+        return;
+    }
+
+    radSinCos(cdegToRad(roll * 10), &sr, &cr);
+    radSinCos(cdegToRad(pitch * 10), &sp, &cp);
+    radSinCos(cdegToRad(yaw * 10), &sy, &cy);
+
+    sinzcosx = q15Mul(sy, cr);
+    coszsinx = q15Mul(cy, sr);
+    sinzsinx = q15Mul(sy, sr);
+    coszcosx = q15Mul(cy, cr);
+
+    /* Transpose of iNav's rotationMatrixFromAngles() matrix. */
+    s_boardRot[0] = q15Mul(cy, cp);
+    s_boardRot[1] = q15Mac(sinzcosx, coszsinx, sp);
+    s_boardRot[2] = satQ15((int64_t)sinzsinx -
+                           (int64_t)q15Mul(coszcosx, sp));
+    s_boardRot[3] = satQ15(-(int64_t)q15Mul(cp, sy));
+    s_boardRot[4] = satQ15((int64_t)coszcosx -
+                           (int64_t)q15Mul(sinzsinx, sp));
+    s_boardRot[5] = q15Mac(coszsinx, sinzcosx, sp);
+    s_boardRot[6] = sp;
+    s_boardRot[7] = satQ15(-(int64_t)q15Mul(sr, cp));
+    s_boardRot[8] = q15Mul(cp, cr);
+    s_boardRotIdentity = false;
+}
+
+static void boardRotationApply(q15_t v[3])
+{
+    int64_t x = v[0];
+    int64_t y = v[1];
+    int64_t z = v[2];
+
+    v[0] = q15RoundDiv(s_boardRot[0] * x + s_boardRot[1] * y +
+                       s_boardRot[2] * z);
+    v[1] = q15RoundDiv(s_boardRot[3] * x + s_boardRot[4] * y +
+                       s_boardRot[5] * z);
+    v[2] = q15RoundDiv(s_boardRot[6] * x + s_boardRot[7] * y +
+                       s_boardRot[8] * z);
 }
 
 static q15_t physicalToQ15(q16_t value, int32_t fullScale)
@@ -72,6 +180,102 @@ static int32_t paramOrDefault(const char *name, int32_t fallback)
         return value;
     }
     return fallback;
+}
+
+static q15_t gyroRawToDps(q15_t raw)
+{
+    int64_t scaled = (int64_t)raw * GYRO_RATE_Q15_SCALE;
+    int64_t dps;
+
+    if (scaled >= 0) {
+        dps = (scaled + Q15_ONE / 2) / Q15_ONE;
+    } else {
+        dps = (scaled - Q15_ONE / 2) / Q15_ONE;
+    }
+    return satQ15(dps);
+}
+
+static q15_t gyroDpsToRaw(q15_t dps)
+{
+    int64_t scaled = (int64_t)dps * Q15_ONE;
+    int64_t raw;
+
+    if (scaled >= 0) {
+        raw = (scaled + GYRO_RATE_Q15_SCALE / 2) / GYRO_RATE_Q15_SCALE;
+    } else {
+        raw = (scaled - GYRO_RATE_Q15_SCALE / 2) / GYRO_RATE_Q15_SCALE;
+    }
+    return satQ15(raw);
+}
+
+static bool gyroFilterConfigEquals(const gyroNotchConfig_t *a,
+                                   const gyroNotchConfig_t *b)
+{
+    return a->enabled == b->enabled && a->is3d == b->is3d &&
+           a->minHz == b->minHz && a->maxHz == b->maxHz &&
+           a->notchQ == b->notchQ && a->peakCount == b->peakCount;
+}
+
+static gyroNotchConfig_t gyroFilterConfigFromParams(void)
+{
+    gyroNotchConfig_t cfg;
+
+    cfg.enabled = paramOrDefault("dynamic_gyro_notch_enabled",
+                                 ATTITUDE_NOTCH_ENABLED_DEFAULT) != 0;
+    cfg.is3d = paramOrDefault("dynamic_gyro_notch_mode",
+                              ATTITUDE_NOTCH_MODE_DEFAULT) != 0;
+    cfg.minHz = (uint16_t)paramOrDefault("dynamic_gyro_notch_min_hz",
+                                         ATTITUDE_NOTCH_MIN_HZ_DEFAULT);
+    cfg.maxHz = (uint16_t)GYRO_ANALYSIS_MAX_HZ;
+    cfg.notchQ = (uint16_t)paramOrDefault("dynamic_gyro_notch_q",
+                                          ATTITUDE_NOTCH_Q_DEFAULT);
+    cfg.peakCount = GYRO_NOTCH_PEAK_COUNT;
+    return cfg;
+}
+
+static void gyroFilterApply(bool force)
+{
+    gyroNotchConfig_t cfg = gyroFilterConfigFromParams();
+
+    if (!force && s_gyroFilterConfigured &&
+        gyroFilterConfigEquals(&cfg, &s_gyroFilterCfg)) {
+        return;
+    }
+
+    /*
+     * gyroAnalysisConfigure() cannot retune the Q of already-tuned biquads, so
+     * a configuration change resets the analysis state before applying the new
+     * values.  The Mahony state and published quaternion are untouched.
+     */
+    if (!force && s_gyroFilterConfigured) {
+        gyroAnalysisReset();
+        s_gyroRetunes++;
+    }
+
+    if (gyroAnalysisConfigure(&cfg)) {
+        s_gyroFilterCfg = cfg;
+        s_gyroFilterEnabled = cfg.enabled;
+    } else {
+        s_gyroFilterEnabled = false;
+    }
+    s_gyroFilterConfigured = true;
+}
+
+static void gyroFilterProcess(q15_t gyro[3])
+{
+    q15_t dps[3];
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        dps[i] = gyroRawToDps(gyro[i]);
+    }
+    for (i = 0; i < 3; i++) {
+        gyroAnalysisPush((uint8_t)i, dps[i]);
+    }
+    gyroAnalysisStep();
+    for (i = 0; i < 3; i++) {
+        gyro[i] = gyroDpsToRaw(gyroAnalysisApply((uint8_t)i, dps[i]));
+    }
 }
 
 static void publishSnapshot(void)
@@ -104,6 +308,11 @@ static void prepareSample(const imuSample_t *in, q15_t gyro[3],
         accel[i] = q15Mul(satQ15((int64_t)accelRaw[i] - s_accelOffset[i]),
                           s_accelScale[i]);
     }
+
+    if (!s_boardRotIdentity) {
+        boardRotationApply(gyro);
+        boardRotationApply(accel);
+    }
 }
 
 bool attitudeInit(void)
@@ -132,6 +341,14 @@ bool attitudeInit(void)
     mahonyInit(&s_mahony, kp, ki, accelLpf);
     quatIdentity(&s_q);
     s_lastUpdateUs = platformMicros();
+
+    s_gyroFilterEnabled = false;
+    s_gyroFilterConfigured = false;
+    s_gyroRetunes = 0;
+    gyroAnalysisInit();
+    gyroFilterApply(true);
+    boardRotationLoad();
+    s_gyroParamChange = paramChangeCount();
 
     s_initialized = true;
 
@@ -178,7 +395,18 @@ void attitudeUpdate(void)
         dtUs = ATTITUDE_DEFAULT_DT_US;
     }
 
+    uint32_t paramChange = paramChangeCount();
+    if (paramChange != s_gyroParamChange) {
+        s_gyroParamChange = paramChange;
+        gyroFilterApply(false);
+        boardRotationLoad();
+    }
+
     prepareSample(&sample, gyro, accel);
+    if (s_gyroFilterEnabled) {
+        gyroFilterProcess(gyro);
+    }
+
     s_haveSample = true;
     s_lastGoodMs = sample.timestampMs;
     mahonyUpdate(&s_mahony, gyro, accel, dtUs, &s_q);
@@ -219,6 +447,11 @@ bool attitudeGetSnapshot(attitudeSnapshot_t *out)
 uint32_t attitudeMissedDeadlines(void)
 {
     return s_missedDeadlines;
+}
+
+uint32_t attitudeGyroFilterRetunes(void)
+{
+    return s_gyroRetunes;
 }
 
 void attitudeApplyCalibration(const q16_t gyroBias[3],

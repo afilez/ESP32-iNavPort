@@ -1,7 +1,7 @@
 # 内核模型：输入 → 状态 → 控制 → 混控 → 输出
 
 状态：**提案，未批准**
-日期：2026-10-28
+日期：2026-10-28（2026-10-30 按 250 Hz IMU 槽实例修正 §1 调度表）
 范围：只描述内核——`main/` 下的数据流、状态所有权、层间契约。
 不描述 CLI 与 MSP；两者是内核的投影。
 配套：`config-surface-policy.md` 为 Phase 2（内核定稿后的投影规则）。
@@ -26,17 +26,21 @@ CLI 与 MSP 的不兼容是**内核缺状态的表现**，不是接口问题：
 
 ## 1. 实测数据流
 
-调度只有三档，频率写死在 `main/fc_main.c:76-78`：
+调度三档，频率写死在 `main/fc_main.c:82-84`（`0d839d4` 把 IMU 槽降到 250 Hz，
+`49199c7` 把空速轮询与 bridge pump 移到控制槽）：
 
 | 槽 | 频率 | 内容（`fc_main.c`） | 产出 |
 |---|---|---|---|
-| `sensor-bus+attitude` | 500 Hz | `sensorBusProcess500Hz` → `imuPoll` → `attitudeUpdate` → `fcBridgeProcess`（:455-459） | IMU 样本、姿态、`fc_bridge.s_channels` 副本 |
-| `control+console` | 100 Hz | `fcBridgeGetChannels` → `failsafeUpdate` → `attitudeGetSnapshot` → `rcModesUpdateActivated` → `fcApplyModeSwitch` → `controlProcess` → `consoleProcess`（:482-531） | 模式、控制设定值、PWM 脉冲 |
-| `housekeeping` | 10 Hz | GNSS → `navUpdate` → `altitudeUpdate` → `controlSetNavSetpoint` → `crsfTelemProcess` → `sensorBusProcess10Hz`（:541-598） | 导航设定值、遥测 |
+| `sensor-bus+attitude` | 250 Hz | `sensorBusProcess500Hz` → `imuPoll` → `attitudeUpdate`（:457-463） | IMU 样本、姿态 |
+| `control+console` | 100 Hz | 空速 MSP 泵 → `fcBridgeProcess` → 校准 → `fcBridgeGetChannels` → `failsafeUpdate` → `attitudeGetSnapshot` → `rcModesUpdateActivated` → `fcApplyModeSwitch` → `controlProcess` → `consoleProcess`（:488-552） | 模式、控制设定值、PWM 脉冲、`fc_bridge.s_channels` 副本 |
+| `housekeeping` | 10 Hz | GNSS → `navUpdate` → `altitudeUpdate` → `controlSetNavSetpoint` → `crsfTelemProcess` → `sensorBusProcess10Hz`（:562-611） | 导航设定值、遥测 |
+
+采样率与环频率的解耦结论见 `sensor-sampling-loop-decoupling.md`。接口名
+`sensorBusProcess500Hz()` 是历史名，实际频率由槽决定。
 
 三条链路的关键点：
 
-- **RC 的快照有两份**：`rx.c` 的 `s_channels`（真源）与 `fc_bridge.c` 的 `s_channels`（500 Hz 拷贝，`fc_bridge.c:177-180`）。
+- **RC 的快照有两份**：`rx.c` 的 `s_channels`（真源）与 `fc_bridge.c` 的 `s_channels`（100 Hz 拷贝，`fc_bridge.c:177-180`）。
 - **跨频率传递只有两处显式新鲜度契约**：IMU 样本 20 ms（`control.c` 头注释）、NAV 设定值 `controlNavSetpointFresh()`（`control.c:382-384`）。其余全靠"上一个槽跑过了"。
 - **空速不在控制环内**：`msp_sensor` → `bridge/msp_to_crsf.c` → 遥测。控制链、混控、逻辑条件都读不到它。
 
@@ -46,7 +50,7 @@ CLI 与 MSP 的不兼容是**内核缺状态的表现**，不是接口问题：
 
 | 状态 | 唯一真源 | 副本 / 影子 | 同步方式 | 风险 |
 |---|---|---|---|---|
-| RC 通道 | `rx.c s_channels` | `fc_bridge.c s_channels`（500 Hz 拷贝） | `fcBridgeProcess` 按 `lastUpdateMs` 择优 | 诊断路径（CLI `isRangeActive`）读 `rx` 直连，控制路径读 bridge，两者可短暂不一致 |
+| RC 通道 | `rx.c s_channels` | `fc_bridge.c s_channels`（100 Hz 拷贝） | `fcBridgeProcess` 按 `lastUpdateMs` 择优 | 诊断路径（CLI `isRangeActive`）读 `rx` 直连，控制路径读 bridge，两者可短暂不一致 |
 | 混控规则 | 参数表（持久） | `mixer.c s_mixer`（运行时） | 两条写路径：MSP 直写两份（`mixerRuleSet` → `s_mixer` + `paramSet`）；CLI 写参数后 `mixerReload()`（`console.c:1329-1331`） | **同一状态两个写入口，一致性靠人工保证**（裁定见 §8 Q5） |
 | 模式 | `rc_modes.c s_boxMask` | `control.c s_mode` | 每周期 `fcApplyModeSwitch` 派生后缓存 | 派生源与消费点之间隔一档调度 |
 | armed | `rc_output.c s_armed` | `control.c s_armedSeen` | 变化时 `controlResetState()` | 只读影子，风险低 |

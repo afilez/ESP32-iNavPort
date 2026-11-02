@@ -14,7 +14,9 @@
 
 #include "config/param.h"
 #include "config/pg.h"
+#include "fc/input_table.h"
 #include "mixer.h"
+#include "pwm/output_slot.h"
 
 _Static_assert(MAX_SERVO_RULES == 2 * MAX_SUPPORTED_SERVOS,
                "MAX_SERVO_RULES must stay two rules per output");
@@ -23,13 +25,21 @@ _Static_assert(MAX_SERVO_RULES == 32, "MAX_SERVO_RULES must stay 32");
 #define Q15_HALF    16384
 #define Q15_FULL    32767
 #define Q16_US(v)   ((q16_t)((v) * 65536L))
+#define MILLI_TO_Q16(v) ((int32_t)(((int64_t)(v) * 65536L) / 1000L))
 
 void setUp(void)
 {
+    /* These fixtures exercise the mixer/output algorithm; pin the slot table to
+     * all-servo so the cases do not depend on a TARGET's motor/servo split. */
+    for (uint8_t i = 0; i < outputSlotCount(); i++) {
+        outputSlotTestSetDomain(i, OUTPUT_DOMAIN_SERVO);
+    }
+
     TEST_ASSERT_TRUE(paramInit());
     pgResetAll();
     loadCustomServoMixer();
     mixerSetUsableOutputs(0);
+    mixerResetDisarmedMotors();
 }
 
 void tearDown(void)
@@ -397,6 +407,185 @@ static void test_msp_rate_mapping(void)
     TEST_ASSERT_FALSE(mixerRateFromWire(100, NULL));
 }
 
+static void setMotorMix(uint8_t index, int32_t throttleMilli,
+                        int32_t rollMilli, int32_t pitchMilli,
+                        int32_t yawMilli)
+{
+    motorMixer_t entry;
+
+    entry.throttle = MILLI_TO_Q16(throttleMilli);
+    entry.roll = MILLI_TO_Q16(rollMilli);
+    entry.pitch = MILLI_TO_Q16(pitchMilli);
+    entry.yaw = MILLI_TO_Q16(yawMilli);
+    TEST_ASSERT_TRUE(motorMixerSet(index, &entry));
+}
+
+static void setStabilizedInputs(int16_t throttle, int16_t roll, int16_t pitch,
+                                int16_t yaw)
+{
+    input[INPUT_STABILIZED_THROTTLE] = throttle;
+    input[INPUT_STABILIZED_ROLL] = roll;
+    input[INPUT_STABILIZED_PITCH] = pitch;
+    input[INPUT_STABILIZED_YAW] = yaw;
+}
+
+static void test_motor_mixer_accessors(void)
+{
+    motorMixer_t in;
+    motorMixer_t out;
+
+    TEST_ASSERT_EQUAL_UINT32(16, sizeof(motorMixer_t));
+    in.throttle = Q16_US(1);
+    in.roll = Q16_US(-1);
+    in.pitch = Q16_US(2);
+    in.yaw = Q16_US(-2);
+    TEST_ASSERT_TRUE(motorMixerSet(3, &in));
+    TEST_ASSERT_TRUE(motorMixerGet(3, &out));
+    TEST_ASSERT_EQUAL_INT32(in.throttle, out.throttle);
+    TEST_ASSERT_EQUAL_INT32(in.roll, out.roll);
+    TEST_ASSERT_EQUAL_INT32(in.pitch, out.pitch);
+    TEST_ASSERT_EQUAL_INT32(in.yaw, out.yaw);
+    TEST_ASSERT_FALSE(motorMixerGet(MAX_SUPPORTED_MOTORS, &out));
+    TEST_ASSERT_FALSE(motorMixerSet(MAX_SUPPORTED_MOTORS, &in));
+    TEST_ASSERT_FALSE(motorMixerGet(0, NULL));
+    TEST_ASSERT_FALSE(motorMixerSet(0, NULL));
+}
+
+static void test_mmix_throttle_endpoints(void)
+{
+    uint16_t out[1];
+
+    setMotorMix(0, 1000, 0, 0, 0);
+    setStabilizedInputs(-500, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1000, out[0]);
+
+    setStabilizedInputs(0, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1425, out[0]);
+
+    setStabilizedInputs(500, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1850, out[0]);
+}
+
+static void test_mmix_narrowed_window(void)
+{
+    uint16_t out[2];
+
+    /* rpyMix = +-1000 us, throttleRange = 850 us: mixRangeQ16 > 1.0. */
+    setMotorMix(0, 1000, 0, 2000, 0);
+    setMotorMix(1, 1000, 0, -2000, 0);
+    setStabilizedInputs(0, 0, 500, 0);
+    mmixApply(false, out, 2);
+    TEST_ASSERT_EQUAL_UINT16(1850, out[0]);
+    TEST_ASSERT_EQUAL_UINT16(1000, out[1]);
+}
+
+static void test_mmix_widened_window_uses_new_throttle_min(void)
+{
+    uint16_t out[2];
+
+    /* rpyMix = +-250 us, range 500 <= 850: widened branch. */
+    setMotorMix(0, 1000, 0, 500, 0);
+    setMotorMix(1, 1000, 0, -500, 0);
+    setStabilizedInputs(500, 0, 500, 0);
+    mmixApply(false, out, 2);
+    TEST_ASSERT_EQUAL_UINT16(1850, out[0]);
+    TEST_ASSERT_EQUAL_UINT16(1565, out[1]);
+}
+
+static void test_mmix_zero_throttle_uses_min_command(void)
+{
+    uint16_t out[1];
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("min_command", 1100, &applied));
+    setMotorMix(0, 0, 0, 0, 0);
+    setStabilizedInputs(500, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1100, out[0]);
+}
+
+static void test_mmix_corrupt_range_falls_back(void)
+{
+    uint16_t out[1];
+
+    TEST_ASSERT_TRUE(paramSetFromStorage("max_throttle", 1800));
+    TEST_ASSERT_TRUE(paramSetFromStorage("min_command", 1900));
+    setMotorMix(0, 1000, 0, 0, 0);
+
+    setStabilizedInputs(-500, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1000, out[0]);
+
+    setStabilizedInputs(500, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1850, out[0]);
+}
+
+static void test_min_command_equal_max_throttle_rejected(void)
+{
+    const char *reason = NULL;
+    int32_t applied = 0;
+
+    TEST_ASSERT_FALSE(paramSetChecked("min_command", 1850, &applied, &reason));
+    TEST_ASSERT_EQUAL_STRING("min_command must be below max_throttle", reason);
+    TEST_ASSERT_TRUE(paramGet("min_command", &applied));
+    TEST_ASSERT_EQUAL_INT32(1000, applied);
+}
+
+static void test_failsafe_keeps_motor_slot_at_min_command(void)
+{
+    uint16_t motorUs[MAX_SUPPORTED_MOTORS];
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("motor_pwm_rate", 400, &applied));
+    outputSlotTestSetDomain(0, OUTPUT_DOMAIN_MOTOR);
+    setMotorMix(0, 1000, 0, 0, 0);
+    setStabilizedInputs(500, 0, 0, 0);
+
+    mmixApply(true, motorUs, MAX_SUPPORTED_MOTORS);
+    mixerApplyDisarmedOverride(false, motorUs, 1);
+    for (uint8_t slot = 0; slot < outputSlotCount(); ++slot) {
+        if (outputSlotDomain(slot) == OUTPUT_DOMAIN_MOTOR) {
+            TEST_ASSERT_EQUAL_UINT16(1000, motorUs[slot]);
+        }
+    }
+    outputSlotTestSetDomain(0, OUTPUT_DOMAIN_SERVO);
+}
+
+static void test_motor_disarmed_override_and_cache(void)
+{
+    uint16_t out[1] = { 1234 };
+    uint16_t cached[2] = { 0 };
+    uint16_t values[2] = { 1100, 1200 };
+    int32_t *slot = motorDisarmedMutable(0);
+
+    TEST_ASSERT_NOT_NULL(slot);
+    *slot = 1800;
+    mixerApplyDisarmedOverride(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1800, out[0]);
+
+    mixerSetMotorOutputs(out, 1);
+    TEST_ASSERT_EQUAL_UINT8(1, mixerGetMotorOutputs(cached, 2));
+    TEST_ASSERT_EQUAL_UINT16(1800, cached[0]);
+
+    out[0] = 1234;
+    mixerApplyDisarmedOverride(true, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1234, out[0]);
+    TEST_ASSERT_EQUAL_INT32(1000, *motorDisarmedMutable(0));
+
+    TEST_ASSERT_NULL(motorDisarmedMutable(MAX_SUPPORTED_MOTORS));
+
+    mixerSetMotorOutputs(values, 2);
+    TEST_ASSERT_EQUAL_UINT8(2, mixerGetMotorOutputs(cached, 2));
+    TEST_ASSERT_EQUAL_UINT16(1100, cached[0]);
+    TEST_ASSERT_EQUAL_UINT16(1200, cached[1]);
+    TEST_ASSERT_EQUAL_UINT8(1, mixerGetMotorOutputs(cached, 1));
+    TEST_ASSERT_EQUAL_UINT16(1100, cached[0]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -414,5 +603,14 @@ int main(void)
     RUN_TEST(test_usable_outputs);
     RUN_TEST(test_apply_writes_only_requested_outputs);
     RUN_TEST(test_msp_rate_mapping);
+    RUN_TEST(test_motor_mixer_accessors);
+    RUN_TEST(test_mmix_throttle_endpoints);
+    RUN_TEST(test_mmix_narrowed_window);
+    RUN_TEST(test_mmix_widened_window_uses_new_throttle_min);
+    RUN_TEST(test_mmix_zero_throttle_uses_min_command);
+    RUN_TEST(test_mmix_corrupt_range_falls_back);
+    RUN_TEST(test_min_command_equal_max_throttle_rejected);
+    RUN_TEST(test_failsafe_keeps_motor_slot_at_min_command);
+    RUN_TEST(test_motor_disarmed_override_and_cache);
     return UNITY_END();
 }

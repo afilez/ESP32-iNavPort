@@ -1,10 +1,12 @@
 /*
- * CRSF receiver provider.
+ * CRSF receiver instance.
  *
- * Reuses the per-port CRSF parser in main/protocol/crsf: CRC8/DVB-S2 and the
- * 11-bit channel unpack stay there.  This file only drains the configured
- * UART, notes 0x16 channel frames, and maps the 172..1811 raw range onto the
- * canonical 1000..2000 us band.
+ * Follows iNav 6.0 src/main/rx/crsf.c:129-235: crsfRxInit() installs the
+ * runtime callbacks and each instance owns its protocol state.  The local
+ * fork keeps one crsf_rx_data_t per rxRuntimeConfig (src/main/rx/crsf.c:
+ * 55,275-365); this port does the same with a static array indexed by
+ * runtime->instanceIndex.  The CRC8/DVB-S2 and 11-bit unpack stay in
+ * main/protocol/crsf.
  */
 
 #include "rx/rx.h"
@@ -13,16 +15,33 @@
 #include "protocol/crsf/crsf_protocol.h"
 #include "uart/uart_manager.h"
 
+#include <string.h>
+
 #define RX_CRSF_READ_CHUNK 64
 #define RX_CRSF_RAW_MIN    172u
 #define RX_CRSF_RAW_MAX    1811u
 #define RX_CRSF_RAW_SPAN   (RX_CRSF_RAW_MAX - RX_CRSF_RAW_MIN)
 #define RX_CRSF_US_SPAN    (RC_CHANNEL_MAX_US - RC_CHANNEL_MIN_US)
 
-static crsfParser_t s_parser;
-static uint8_t s_uart;
-static bool s_haveFrame;
-static uint32_t s_lastFrameMs;
+typedef struct {
+    crsfParser_t parser;
+    uint8_t      uart;
+    bool         frameReady;
+    bool         haveFrame;
+    uint32_t     lastFrameMs;
+} rx_crsf_data_t;
+
+static rx_crsf_data_t s_data[RX_INSTANCE_MAX];
+
+static rx_crsf_data_t *dataFor(const rxRuntimeConfig_t *runtime)
+{
+    uint8_t instance = runtime->instanceIndex;
+
+    if (instance >= RX_INSTANCE_MAX) {
+        instance = 0u;
+    }
+    return &s_data[instance];
+}
 
 static uint16_t rawToUs(uint16_t raw)
 {
@@ -39,54 +58,93 @@ static uint16_t rawToUs(uint16_t raw)
     return (uint16_t)(RC_CHANNEL_MIN_US + scaled);
 }
 
-static bool crsfInit(const rxConfig_t *cfg)
+static bool crsfProcess(const rxRuntimeConfig_t *runtime)
 {
-    if (cfg == NULL) {
-        return false;
-    }
-    s_uart = cfg->uartPort;
-    s_haveFrame = false;
-    s_lastFrameMs = 0;
-    crsfParserInit(&s_parser, CRSF_ADDRESS_FLIGHT_CONTROLLER);
-    return true;
-}
-
-static void crsfProcess(void)
-{
+    rx_crsf_data_t *data = (rx_crsf_data_t *)runtime->frameData;
     uint8_t buffer[RX_CRSF_READ_CHUNK];
     int len;
 
-    while ((len = uartReadPort(s_uart, buffer, (int)sizeof(buffer), 0)) > 0) {
+    if (data == NULL) {
+        return false;
+    }
+
+    while ((len = uartReadPort(runtime->uartPort, buffer, (int)sizeof(buffer),
+                               0)) > 0) {
         for (int i = 0; i < len; i++) {
-            if (!crsfParserProcessByte(&s_parser, buffer[i])) {
+            if (!crsfParserProcessByte(&data->parser, buffer[i])) {
                 continue;
             }
-            if (crsfParserGetFrame(&s_parser)->type ==
+            if (crsfParserGetFrame(&data->parser)->type ==
                 CRSF_FRAMETYPE_RC_CHANNELS_PACKED) {
-                s_haveFrame = true;
-                s_lastFrameMs = platformMillis();
+                data->frameReady = true;
+                data->haveFrame = true;
+                data->lastFrameMs = platformMillis();
             }
-            crsfParserClearFrame(&s_parser);
+            crsfParserClearFrame(&data->parser);
         }
     }
+    return true;
 }
 
-static void crsfRead(rcChannels_t *out)
+static uint16_t crsfReadRawRC(const rxRuntimeConfig_t *runtime, uint8_t chan)
 {
-    const uint16_t *raw = crsfParserGetChannels(&s_parser);
+    const rx_crsf_data_t *data = (const rx_crsf_data_t *)runtime->frameData;
+    const uint16_t *raw;
 
-    for (uint8_t ch = 0; ch < RC_CHANNEL_COUNT; ch++) {
-        out->us[ch] = rawToUs(raw[ch]);
+    if (data == NULL || chan >= RC_CHANNEL_COUNT) {
+        return RC_CHANNEL_MIN_US;
     }
-    out->count = RC_CHANNEL_COUNT;
-    out->valid = s_haveFrame;
-    out->lastUpdateMs = s_lastFrameMs;
-    out->linkQuality = crsfParserGetLinkQuality(&s_parser);
+    raw = crsfParserGetChannels(&data->parser);
+    return rawToUs(raw[chan]);
 }
 
-const rxDriver_t rxCrsfDriver = {
-    .name = "CRSF",
-    .init = crsfInit,
-    .process = crsfProcess,
-    .read = crsfRead,
-};
+static uint8_t crsfFrameStatus(rxRuntimeConfig_t *runtime)
+{
+    rx_crsf_data_t *data = (rx_crsf_data_t *)runtime->frameData;
+    uint32_t nowMs;
+
+    if (data == NULL) {
+        return RX_FRAME_PENDING;
+    }
+    if (data->frameReady) {
+        data->frameReady = false;
+        return RX_FRAME_COMPLETE;
+    }
+    nowMs = platformMillis();
+    if (data->haveFrame &&
+        (uint32_t)(nowMs - data->lastFrameMs) > runtime->rxSignalTimeoutMs) {
+        return RX_FRAME_FAILSAFE;
+    }
+    return RX_FRAME_PENDING;
+}
+
+static uint8_t crsfGetLinkQuality(const rxRuntimeConfig_t *runtime)
+{
+    const rx_crsf_data_t *data = (const rx_crsf_data_t *)runtime->frameData;
+
+    if (data == NULL) {
+        return 0u;
+    }
+    return crsfParserGetLinkQuality(&data->parser);
+}
+
+bool crsfRxInit(const rxConfig_t *cfg, rxRuntimeConfig_t *runtime)
+{
+    rx_crsf_data_t *data;
+
+    if (cfg == NULL || runtime == NULL) {
+        return false;
+    }
+    data = dataFor(runtime);
+    memset(data, 0, sizeof(*data));
+    data->uart = cfg->uartPort;
+    crsfParserInit(&data->parser, CRSF_ADDRESS_FLIGHT_CONTROLLER);
+
+    runtime->frameData = data;
+    runtime->channelCount = RC_CHANNEL_COUNT;
+    runtime->rcReadRawFn = crsfReadRawRC;
+    runtime->rcFrameStatusFn = crsfFrameStatus;
+    runtime->rcProcessFrameFn = crsfProcess;
+    runtime->rcGetLinkQualityFn = crsfGetLinkQuality;
+    return true;
+}

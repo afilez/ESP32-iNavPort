@@ -26,8 +26,16 @@
 #include <stddef.h>
 
 #include "config/pg.h"
+#include "config/param.h"
 #include "fc/input_table.h"
 #include "fc/logic_conditions.h"
+#include "pwm/output_slot.h"
+
+/* The logger is optional in the reduced host targets; keep the link valid. */
+extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
+
+#define MMIX_MIXER_SCALE 1 /* iNav mixerScale: no reversible-motor feature */
+#define MMIX_Q16_ONE     Q16_ONE
 
 static uint8_t s_usableOutputs;
 
@@ -95,6 +103,11 @@ bool servoMixerSet(uint8_t ruleIndex, const servoMixer_t *in)
     if (in->targetChannel >= MAX_SUPPORTED_SERVOS) {
         return false;
     }
+    /*
+     * targetChannel is a logical servo index, not a physical slot: servo k is
+     * driven on the k-th SERVO slot (rc_output.c builds that map), so it must
+     * not be validated against the slot table's domain.
+     */
 
     uint8_t profile = systemConfig.current_mixer_profile_index;
 
@@ -102,6 +115,24 @@ bool servoMixerSet(uint8_t ruleIndex, const servoMixer_t *in)
         profile = 0;
     }
     mixerProfiles[profile].ServoMixers[ruleIndex] = *in;
+    return true;
+}
+
+bool motorMixerGet(uint8_t index, motorMixer_t *out)
+{
+    if (index >= MAX_SUPPORTED_MOTORS || out == NULL) {
+        return false;
+    }
+    *out = motorProfile.mixer[index];
+    return true;
+}
+
+bool motorMixerSet(uint8_t index, const motorMixer_t *in)
+{
+    if (index >= MAX_SUPPORTED_MOTORS || in == NULL) {
+        return false;
+    }
+    motorProfile.mixer[index] = *in;
     return true;
 }
 
@@ -165,6 +196,23 @@ static int32_t mixerLimitRate(uint8_t ruleIndex, int32_t target, uint8_t speed,
     return out;
 }
 
+static uint16_t s_servoOutputs[MAX_SUPPORTED_SERVOS];
+static uint8_t s_servoOutputCount;
+
+uint8_t mixerGetServoOutputs(uint16_t *out, uint8_t maxSlots)
+{
+    uint8_t count;
+
+    if (out == NULL) {
+        return 0;
+    }
+    count = s_servoOutputCount > maxSlots ? maxSlots : s_servoOutputCount;
+    for (uint8_t i = 0; i < count; ++i) {
+        out[i] = s_servoOutputs[i];
+    }
+    return count;
+}
+
 void mixerApply(const rcChannels_t *rc, const controlSetpoint_t *ctl,
                 uint16_t outUs[], uint8_t count, uint32_t dtUs)
 {
@@ -213,10 +261,274 @@ void mixerApply(const rcChannels_t *rc, const controlSetpoint_t *ctl,
         }
         pulse = mixerConstrain((int32_t)(param->middle + scaled), param->min,
                                param->max);
+        s_servoOutputs[i] = (uint16_t)pulse;
         if (i < outputs) {
             outUs[i] = (uint16_t)pulse;
         }
     }
+    s_servoOutputCount = MAX_SUPPORTED_SERVOS;
+}
+
+static uint16_t mmixMotorZeroUs(void)
+{
+    int32_t value = 0;
+
+    (void)paramGet("min_command", &value);
+    return (uint16_t)value;
+}
+
+static bool mmixReadRange(int32_t *minUs, int32_t *maxUs)
+{
+    int32_t low = 0;
+    int32_t high = 0;
+
+    (void)paramGet("min_command", &low);
+    (void)paramGet("max_throttle", &high);
+    if (high <= low) {
+        return false;
+    }
+    *minUs = low;
+    *maxUs = high;
+    return true;
+}
+
+static int32_t motorYawMultiplier(void)
+{
+    uint8_t profile = systemConfig.current_mixer_profile_index;
+
+    if (profile >= MAX_MIXER_PROFILE_COUNT) {
+        profile = 0;
+    }
+    return mixerProfiles[profile].mixer_config.motorDirectionInverted ? -1 : 1;
+}
+
+void mixerConfigParamsStore(void)
+{
+    uint8_t profile = systemConfig.current_mixer_profile_index;
+    int32_t value = 0;
+
+    if (profile >= MAX_MIXER_PROFILE_COUNT) {
+        profile = 0;
+    }
+    if (paramGet("motor_direction_inverted", &value)) {
+        mixerProfiles[profile].mixer_config.motorDirectionInverted =
+            (int8_t)(value != 0 ? 1 : 0);
+    }
+}
+
+void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMotors)
+{
+    static bool s_corruptRangeLogged;
+    int32_t throttleMinX;
+    int32_t throttleMaxX;
+    int32_t throttleRange;
+    int32_t throttleCommand;
+    int32_t rpyMix[MAX_SUPPORTED_MOTORS];
+    int32_t rpyMixMax = 0;
+    int32_t rpyMixMin = 0;
+    int32_t rpyMixRange;
+    int32_t mixRangeQ16;
+    int32_t halfRange;
+    int32_t halfClip;
+    int32_t throttleMin;
+    int32_t throttleMax;
+    int32_t t;
+    int32_t roll;
+    int32_t pitch;
+    int32_t yaw;
+    uint8_t count;
+    const int32_t yawMultiplier = motorYawMultiplier();
+
+    if (motorUs == NULL) {
+        return;
+    }
+
+    if (!mmixReadRange(&throttleMinX, &throttleMaxX)) {
+        if (!s_corruptRangeLogged && fcLogPrintf != NULL) {
+            s_corruptRangeLogged = true;
+            fcLogPrintf("mixer: invalid min_command/max_throttle, "
+                        "using 1000..1850 us\n");
+        }
+        throttleMinX = 1000;
+        throttleMaxX = 1850;
+    }
+    throttleRange = throttleMaxX - throttleMinX;
+
+    /*
+     * input[INPUT_STABILIZED_THROTTLE] is -500..+500
+     * (input_table.c inputThrottleToDomain).  iNav mixes in microseconds,
+     * so map the stick onto min_command..max_throttle here.
+     */
+    t = input[INPUT_STABILIZED_THROTTLE];
+    throttleCommand = throttleMinX + ((t + 500) * throttleRange) / 1000;
+
+    roll = input[INPUT_STABILIZED_ROLL];
+    pitch = input[INPUT_STABILIZED_PITCH];
+    yaw = input[INPUT_STABILIZED_YAW];
+
+    count = maxMotors > MAX_SUPPORTED_MOTORS ? MAX_SUPPORTED_MOTORS
+                                             : maxMotors;
+
+    /*
+     * iNav mixer.c:531-546 keeps the mix in microseconds with mixerScale = 1
+     * and folds motorYawMultiplier into the minus sign (no reversible-motor
+     * feature in this tree).
+     */
+    for (uint8_t i = 0; i < count; ++i) {
+        const motorMixer_t *m = &motorProfile.mixer[i];
+        int32_t value = (int32_t)(((int64_t)pitch * m->pitch +
+                                   (int64_t)roll * m->roll -
+                                   (int64_t)yaw * m->yaw * yawMultiplier) /
+                                  MMIX_Q16_ONE) *
+                        MMIX_MIXER_SCALE;
+
+        rpyMix[i] = value;
+        if (value > rpyMixMax) {
+            rpyMixMax = value;
+        }
+        if (value < rpyMixMin) {
+            rpyMixMin = value;
+        }
+    }
+
+    /* iNav mixer.c:548: max - min, never max(|rpyMix[i]|). */
+    rpyMixRange = rpyMixMax - rpyMixMin;
+
+    /*
+     * Q16.16 ratio: 65536 == 1.0.  A 100-based integer percentage would
+     * truncate 1.009 to 1.00 and skip normalisation (iNav compares floats).
+     */
+    mixRangeQ16 = (int32_t)(((int64_t)rpyMixRange * MMIX_Q16_ONE) /
+                            throttleRange);
+    halfRange = throttleRange / 2;
+    halfClip = ((throttleRange * 33) / 100) / 2;
+
+    if (mixRangeQ16 > MMIX_Q16_ONE) {
+        for (uint8_t i = 0; i < count; ++i) {
+            rpyMix[i] = (int32_t)(((int64_t)rpyMix[i] * MMIX_Q16_ONE) /
+                                  mixRangeQ16);
+        }
+        /* iNav reassigns throttleMin first, then derives throttleMax. */
+        throttleMin = throttleMinX + halfRange - halfClip;
+        throttleMax = throttleMin + halfRange + halfClip;
+    } else {
+        /* Same ordering: the MAX(...) second term uses the NEW throttleMin. */
+        int32_t narrowed = throttleMinX + rpyMixRange / 2;
+        int32_t clipped = throttleMinX + halfRange - halfClip;
+        int32_t fromMax = throttleMaxX - rpyMixRange / 2;
+        int32_t fromMin = 0;
+
+        throttleMin = narrowed < clipped ? narrowed : clipped;
+        fromMin = throttleMin + halfRange + halfClip;
+        throttleMax = fromMax > fromMin ? fromMax : fromMin;
+    }
+
+    for (uint8_t i = 0; i < count; ++i) {
+        int32_t throttleScaled =
+            (int32_t)(((int64_t)throttleCommand *
+                       motorProfile.mixer[i].throttle) /
+                      MMIX_Q16_ONE);
+        int32_t motor = rpyMix[i] +
+                        mixerConstrain(throttleScaled, throttleMin,
+                                       throttleMax);
+
+        /*
+         * iNav mixer.c:632-636.  The two bounds coincide in this tree
+         * because throttleRangeMin == min_command (no throttle_idle); the
+         * branch is kept so a future idle parameter only changes one side.
+         */
+        if (failsafeActive) {
+            motor = mixerConstrain(motor, throttleMinX, throttleMaxX);
+        } else {
+            motor = mixerConstrain(motor, throttleMinX, throttleMaxX);
+        }
+        if (motorProfile.mixer[i].throttle <= 0) {
+            motor = throttleMinX;
+        }
+        motorUs[i] = (uint16_t)mixerConstrain(motor, 0, 65535);
+    }
+}
+
+static bool s_motorDisarmedReady;
+static int32_t s_motorDisarmed[MAX_SUPPORTED_MOTORS];
+static uint16_t s_motorOutputs[MAX_SUPPORTED_MOTORS];
+static uint8_t s_motorOutputCount;
+
+static void motorDisarmedEnsure(void)
+{
+    if (s_motorDisarmedReady) {
+        return;
+    }
+    mixerResetDisarmedMotors();
+}
+
+int32_t *motorDisarmedMutable(uint8_t index)
+{
+    if (index >= MAX_SUPPORTED_MOTORS) {
+        return NULL;
+    }
+    motorDisarmedEnsure();
+    return &s_motorDisarmed[index];
+}
+
+void mixerResetDisarmedMotors(void)
+{
+    int32_t zero = (int32_t)mmixMotorZeroUs();
+
+    for (uint8_t i = 0; i < MAX_SUPPORTED_MOTORS; ++i) {
+        s_motorDisarmed[i] = zero;
+    }
+    s_motorDisarmedReady = true;
+}
+
+void mixerApplyDisarmedOverride(bool armed, uint16_t *motorUs,
+                                uint8_t maxMotors)
+{
+    uint8_t count;
+
+    motorDisarmedEnsure();
+    if (armed) {
+        /* Arming clears the disarmed table back to min_command. */
+        mixerResetDisarmedMotors();
+        return;
+    }
+    if (motorUs == NULL) {
+        return;
+    }
+    count = maxMotors > MAX_SUPPORTED_MOTORS ? MAX_SUPPORTED_MOTORS
+                                             : maxMotors;
+    for (uint8_t i = 0; i < count; ++i) {
+        motorUs[i] = (uint16_t)mixerConstrain(s_motorDisarmed[i], 0, 65535);
+    }
+}
+
+uint8_t mixerGetMotorOutputs(uint16_t *out, uint8_t maxSlots)
+{
+    uint8_t count;
+
+    if (out == NULL) {
+        return 0;
+    }
+    count = s_motorOutputCount > maxSlots ? maxSlots : s_motorOutputCount;
+    for (uint8_t i = 0; i < count; ++i) {
+        out[i] = s_motorOutputs[i];
+    }
+    return count;
+}
+
+void mixerSetMotorOutputs(const uint16_t *motorUs, uint8_t count)
+{
+    if (motorUs == NULL || count == 0) {
+        s_motorOutputCount = 0;
+        return;
+    }
+    if (count > MAX_SUPPORTED_MOTORS) {
+        count = MAX_SUPPORTED_MOTORS;
+    }
+    for (uint8_t i = 0; i < count; ++i) {
+        s_motorOutputs[i] = motorUs[i];
+    }
+    s_motorOutputCount = count;
 }
 
 int8_t rcOutputThrottleIndex(void)

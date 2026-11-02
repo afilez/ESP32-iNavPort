@@ -29,10 +29,16 @@
  * compiled LED, serial and rx2 defaults (the serial block is rebuilt from the
  * legacy mirrors, the rx2 values stay at their defaults). */
 
-/* Version 17 keeps that version-16 payload byte-identical as its legacy
- * segment and appends the nine PG blocks; the payload sizes are defined by
- * STORAGE_V17_PAYLOAD_MAX below. */
-#define STORAGE_VERSION              17u
+/* Version 20 appends six rate-dynamics bytes to the PG 12 record (20 -> 26
+ * bytes per control-rate profile).  The container, every other block and the
+ * legacy segment are unchanged, so a version 19 blob loads through the same
+ * reader: PG 12 accepts its 60-byte record and only the new bytes take factory
+ * defaults.  Versions older than 19 carry no block region and are discarded
+ * wholesale, exactly as before. */
+#define STORAGE_VERSION              20u
+#define STORAGE_VERSION_V19          19u
+#define STORAGE_VERSION_V18          18u
+#define STORAGE_VERSION_V17          17u
 #define STORAGE_VERSION_V16          16u
 #define STORAGE_VERSION_LEGACY_CONFIG 15u
 #define STORAGE_VERSION_PRE_LEGACY   14u
@@ -94,14 +100,17 @@ bool storageErase(void);
     ((size_t)(params) * 4u + LOGIC_CONDITION_BLOB_SIZE + LED_CONFIG_BLOB_SIZE)
 
 /*
- * Version 17 wraps the v16 payload as a legacy segment and appends the nine PG
- * blocks: a 2-byte legacyLen, the legacy bytes, a 4-byte CRC of that segment,
+ * Version 19 wraps the v16 payload as a legacy segment and appends the fourteen
+ * PG blocks: a 2-byte legacyLen, the legacy bytes, a 4-byte CRC of that segment,
  * then one {id u8, ver u8, len u16, crc32 u32} + data per block.
  */
 #define STORAGE_MAX_PARAMS 256u
-#define STORAGE_V17_PAYLOAD_MAX                                               \
+/* One 8-byte header per PG block; the count also sizes s_pgBlocks[]. */
+#define STORAGE_PG_BLOCK_COUNT 14u
+#define STORAGE_PG_HEADER_SIZE 8u
+#define STORAGE_V20_PAYLOAD_MAX                                               \
     (2u + STORAGE_V16_BLOB_LENGTH(STORAGE_MAX_PARAMS) + 4u +                   \
-     PG_BLOCK_BLOB_SIZE_TOTAL + 9u * 8u)
+     PG_BLOCK_BLOB_SIZE_TOTAL + STORAGE_PG_BLOCK_COUNT * STORAGE_PG_HEADER_SIZE)
 
 /* CRC32 of the current parameter payload. */
 uint32_t storageCrc(void);
@@ -109,7 +118,8 @@ uint32_t storageCrc(void);
 /* Number of rejected loads and failed backend operations since storageInit(). */
 uint32_t storageErrorCount(void);
 
-/* v17 blocks reset because their header, length or CRC failed since init. */
+/* v19 blocks reset because their header, length or CRC failed since init, or a
+ * blob older than v19 was discarded. */
 uint16_t storageBlockResetCount(void);
 
 /*

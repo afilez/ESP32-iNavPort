@@ -23,8 +23,15 @@ typedef struct __attribute__((packed)) {
 /* Initialize MSP sensor interface */
 bool mspSensorInit(void);
 
-/* Process incoming MSP packets */
+/* Process incoming MSP packets from the shared parser. */
 void mspSensorProcess(void);
+
+/*
+ * Feed one byte from a dedicated sensor UART.  This parser is independent of
+ * the console/config MSP parser so the LP UART airspeed stream cannot
+ * interleave with a USB MSP request.
+ */
+void mspSensorFeedByte(uint8_t byte);
 
 /* Get differential pressure from latest reading (Pa) */
 float mspSensorGetDiffPressure(void);

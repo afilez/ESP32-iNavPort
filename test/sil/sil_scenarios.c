@@ -115,7 +115,7 @@ static const silScenarioEntry_t s_scenarios[] = {
           SIL_PATH("axis_steps", "imu"),
           SIL_PATH("axis_steps", "gnss"),
           SIL_PATH("axis_steps", "rc"),
-          0U, NULL, 0, false, true },
+          0U, NULL, 0, false, true, false, true },
         true, SIL_FAIL_NONE
     },
     {

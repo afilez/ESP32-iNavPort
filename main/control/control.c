@@ -51,6 +51,8 @@ static pidState_t s_rollState;
 static pidState_t s_pitchState;
 static pidState_t s_yawState;
 
+static controlPidDebug_t s_pidDebug;
+
 static q16_t s_angleKp;
 static q16_t s_rollLimit;
 static q16_t s_pitchLimit;
@@ -113,6 +115,7 @@ static void controlResetState(void)
     pidStateReset(&s_rollState);
     pidStateReset(&s_pitchState);
     pidStateReset(&s_yawState);
+    s_pidDebug.valid = false;
 }
 
 static q16_t controlCdegToQ16(int32_t cdeg)
@@ -242,6 +245,15 @@ outputMode_t controlGetMode(void)
     return s_mode;
 }
 
+bool controlGetPidDebug(controlPidDebug_t *out)
+{
+    if (out == NULL || !s_initialized) {
+        return false;
+    }
+    *out = s_pidDebug;
+    return s_pidDebug.valid;
+}
+
 static void controlClearSetpoint(controlSetpoint_t *ctl)
 {
     ctl->axis[0] = 0;
@@ -302,6 +314,20 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
                          pitchRateSp - pitchRate, pitchRate, dtUs);
     yawOut = pidUpdate(&s_yawState, &s_yawTerms, desiredYawRate - yawRate,
                        yawRate, dtUs);
+
+    s_pidDebug.roll.rateSp = rollRateSp;
+    s_pidDebug.roll.rateMeasured = rollRate;
+    s_pidDebug.roll.output = rollOut;
+    s_pidDebug.roll.integ = s_rollState.integ;
+    s_pidDebug.pitch.rateSp = pitchRateSp;
+    s_pidDebug.pitch.rateMeasured = pitchRate;
+    s_pidDebug.pitch.output = pitchOut;
+    s_pidDebug.pitch.integ = s_pitchState.integ;
+    s_pidDebug.yaw.rateSp = desiredYawRate;
+    s_pidDebug.yaw.rateMeasured = yawRate;
+    s_pidDebug.yaw.output = yawOut;
+    s_pidDebug.yaw.integ = s_yawState.integ;
+    s_pidDebug.valid = true;
 
     ctl->rollDeg = q16Clamp(rollOut, -s_rollLimit, s_rollLimit);
     ctl->pitchDeg = q16Clamp(pitchOut, -s_pitchLimit, s_pitchLimit);
@@ -628,6 +654,12 @@ bool controlStorePidProfile(const pidBank_t *bank)
         profile->pid[axis][3] = bank->pid[axis].FF;
     }
     return true;
+}
+
+void controlResetPidProfile(void)
+{
+    pidProfileResetActive(controlActivePidProfileIndex());
+    controlLoadPidProfile();
 }
 
 void controlLoadPidProfile(void)

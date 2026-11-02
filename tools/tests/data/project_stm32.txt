@@ -1,0 +1,25 @@
+# Project CLI configuration for STM32F401 (host fixture, no hardware)
+resource MOTOR 1 B00
+resource MOTOR 2 B01
+timer B00 AF2
+timer B01 AF2
+dma pin B00 0
+timer_output_mode B00 MOTORS
+set pid_roll_p = 3277
+set pid_roll_i = 6554
+set pid_pitch_p = 3277
+set pid_yaw_p = 19661
+set serialrx_provider = 0
+set failsafe_delay = 10
+set failsafe_procedure = 2
+set feature_led_strip = 0
+aux 0 0 0 1500 2100
+aux 1 1 1 1300 1700
+set mix_0_src = 1
+set mix_0_rate = 32768000
+set mix_0_offset = 0
+set mix_0_reverse = 0
+set mix_0_neutral = 1500
+serial 0 64 115200 57600 0 115200
+serial 1 1 115200 57600 0 115200
+save

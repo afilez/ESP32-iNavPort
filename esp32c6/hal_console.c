@@ -27,10 +27,29 @@ int halConsoleRead(uint8_t *buf, int maxLen)
 
 int halConsoleWrite(const uint8_t *buf, int len)
 {
+    int written = 0;
+
     if (buf == NULL || len <= 0 || !s_ready) {
         return 0;
     }
-    return (int)usb_serial_jtag_write_bytes(buf, (size_t)len, pdMS_TO_TICKS(5));
+    /* USB Serial/JTAG accepts a bounded amount per call.  MSP replies such as
+     * MSP2_INAV_LOGIC_CONDITIONS are larger than that ring, so drain the whole
+     * frame instead of silently reporting only the first chunk. */
+    while (written < len) {
+        size_t chunk = (size_t)(len - written);
+        int n;
+
+        if (chunk > 64u) {
+            chunk = 64u;
+        }
+        n = (int)usb_serial_jtag_write_bytes(buf + written, chunk,
+                                             pdMS_TO_TICKS(20));
+        if (n <= 0) {
+            break;
+        }
+        written += n;
+    }
+    return written;
 }
 
 uint32_t halConsoleResetReason(void)

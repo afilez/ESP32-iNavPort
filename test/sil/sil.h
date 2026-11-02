@@ -31,6 +31,8 @@ typedef struct {
     bool requireStepMetrics;
     /* V4-4a: no IMU, ARM gating and aux-table mode derivation assertions. */
     bool requireManualNoImu;
+    /* Bind ANGLE to a free aux condition so the loop runs in STAB. */
+    bool stabMode;
 } silScenario_t;
 
 typedef enum {

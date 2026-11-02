@@ -22,6 +22,8 @@ axis mixing and stabilised mixing, and owns ARM, rearm and failsafe output.
 - Clamp every output to the active PWM range (default 1000..2000 us, valid
   500..2500 us).
 - Keep one ARM/failsafe state machine for the whole program.
+- Report the target's usable output count (`TARGET_PWM_CHANNELS`) to MSP: the
+  nine mixer rule slots are not an output count (see §4).
 
 ## 3. Interface
 
@@ -87,6 +89,20 @@ Mode dispatch:
   1500 us failsafe pulse is clamped into the active range, and so is every
   other preset; a narrow range therefore never emits a pulse outside it.
 - Only this module calls `pwmOutputSetChannelUs`.
+- Output capability (r64/r69): the driven channel count is
+  `rcOutputCount()`, installed at init from the target pin-resource table
+  (`config/port_config.c`). Targets without a table keep
+  `TARGET_PWM_CHANNELS` as before (5 on FC_GY87, 9 on the CRSF/IBUS PWM
+  builds). The four-UART target starts at its six baseline pins and grows to
+  the 12-output C6 ceiling as UART/I2C/WS2812 resources are released; see
+  `b1-target-binding.md`. `mixerInit()` receives the same count, so the
+  mixer's nine rule slots are never mistaken for nine outputs. The MSP servo
+  report is `MIXER_USABLE_OUTPUTS`, which follows the installed pool but is
+  clamped to the nine-rule C1 table (`o2-mixer.md` §4.2).
+- Reconfiguration: a committed serial configuration asks the output layer to
+  recompute the pool. While armed the request is refused and the HAL is not
+  touched; while disarmed the pool is reinstalled and every output returns to
+  the safe pulse. A build with no reclaimable table never remaps.
 
 ## 5. Error handling
 
@@ -106,7 +122,8 @@ Mode dispatch:
 
 ## 7. Tests
 
-- `test_rc_output` (existing): passthrough unchanged, ARM, failsafe.
+- `test_rc_output` (existing): passthrough unchanged, ARM, failsafe, output
+  count follows the installed pool, no remap while armed.
 - `test_output_manual`: RC axes at centre, full deflection both signs, ARM
   off throttle zero, mode switch without a servo jump.
 - `test_output_stab`: STAB applies the mixer; invalid setpoint fails safe.
@@ -123,6 +140,13 @@ Mode dispatch:
 ## 8. Acceptance evidence
 
 Existing tests green, parity table, scope capture in MANUAL and STAB.
+
+r64 capability evidence: `FC_GY87` drives and reports 5 outputs
+(`MSP2_INAV_MIXER` byte 8 = 5, `MSP_SERVO_CONFIGURATIONS` = 70 bytes); the three
+9-PWM targets drive and report 9 (byte 8 = 9, 126 bytes). `test_mixer` and
+`test_msp_fc` assert both shapes; the 5-output path is the compiled FC_GY87 test
+binary, and the 9-channel wire shape goes through the same writer
+(`mspFcWriteInavMixer()`).
 
 ## 9. Open questions
 

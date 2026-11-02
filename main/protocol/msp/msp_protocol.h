@@ -44,16 +44,21 @@
 #define MSP_V2_EXTRA_SIZE       3   /* v2 fields in v1 packet */
 
 /*
- * 512 bytes, for two independent reasons:
+ * Input buffer: 512 bytes.  MSP2_INAV_SET_SERVO_MIXER (0x2021) carries up to
+ * MAX_SERVO_RULES * 6 = 192 bytes of payload plus the 8-byte header, and a
+ * v2 frame is rejected above this limit by the parser.
  *
- *  1. Input: MSP2_INAV_SET_SERVO_MIXER (0x2021) carries up to
- *     MAX_SERVO_RULES * 6 = 192 bytes of payload plus the 8-byte header.
- *  2. Safety: mspPacket_t.payload IS this array, and the console relays a v2
- *     reply through a stack mspPacket_t (console.c handleMsp() memcpy into
- *     out.payload).  MSP2_INAV_SERVO_MIXER (0x2020) now answers with two
- *     profiles of 32 rules, i.e. 384 bytes; the old 192 would overflow that
- *     relay struct by 192 bytes.  MSP_PORT_OUTBUF_SIZE only governs the
- *     reply[]/frame[] scratch buffers, not this struct.
+ * Output buffer: 1024 bytes.  mspPacket_t.payload is the outbound relay
+ * buffer as well as the inbound payload store: console.c handleMsp() copies
+ * the handler reply into a stack mspPacket_t and encodes it from there.  It
+ * must therefore hold the largest reply the handler can produce, not the
+ * largest request.  That is MSP2_INAV_LOGIC_CONDITIONS (0x2022, 64 x 14 =
+ * 896 bytes), followed by MSP2_INAV_LED_STRIP_CONFIG_EX (0x2048, 128 x 5 =
+ * 640 bytes) and MSP_LED_STRIP_CONFIG (0x0030, 128 x 4 = 512 bytes).  Sizing
+ * this array by MSP_PORT_INBUF_SIZE truncated the relay: the frame header
+ * written into the overlapping frame[] scratch buffer replaced the payload
+ * tail, so the transmitted CRC no longer matched and the Configurator
+ * dropped the 640/896-byte replies.
  */
 #define MSP_PORT_INBUF_SIZE    512
 #define MSP_PORT_OUTBUF_SIZE   1024
@@ -81,9 +86,12 @@ typedef struct {
     uint8_t    flags;       /* MSP flags (direction, don't reply, etc) */
     uint16_t   cmd;         /* Command code */
     uint16_t   dataSize;    /* Payload size */
-    uint8_t    payload[MSP_PORT_INBUF_SIZE]; /* Payload buffer */
+    uint8_t    payload[MSP_PORT_OUTBUF_SIZE]; /* Inbound payload + outbound relay */
     uint8_t    version;     /* 0=MSPv1, 1=MSPv2 over v1, 2=MSPv2 native */
 } mspPacket_t;
+
+_Static_assert(sizeof(((mspPacket_t *)0)->payload) >= MSP_PORT_OUTBUF_SIZE,
+               "mspPacket_t.payload must hold any accepted outbound reply");
 
 /* MSP response types */
 typedef enum {

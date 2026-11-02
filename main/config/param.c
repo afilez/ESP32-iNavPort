@@ -8,7 +8,7 @@
 #include <stddef.h>
 
 #define PARAM_MAX_ENTRIES 256
-#define PARAM_TABLE_VERSION 10u
+#define PARAM_TABLE_VERSION 12u
 
 /*
  * The table itself is the authority on stored bounds; the logger is optional so
@@ -196,6 +196,61 @@ static const paramEnum_t s_offOnEnum = {
 #endif
 
 /*
+ * motor_pwm_protocol follows the settings.yaml:31-32 *lookup table* order,
+ * not iNav's C enum in flight/mixer.h: STANDARD=0, ONESHOT125=1, MULTISHOT=2,
+ * BRUSHED=3, DSHOT150=4, DSHOT300=5, DSHOT600=6.  The table lives outside the
+ * PARAM_DEFAULTS_NO_MIXER guard because the parameter is appended outside it.
+ */
+static const char *const s_motorPwmProtocolNames[] = {
+    "STANDARD", "ONESHOT125", "MULTISHOT", "BRUSHED",
+    "DSHOT150", "DSHOT300", "DSHOT600",
+};
+
+static const paramEnum_t s_motorPwmProtocolEnum = {
+    s_motorPwmProtocolNames,
+    (uint16_t)(sizeof(s_motorPwmProtocolNames)
+               / sizeof(s_motorPwmProtocolNames[0])),
+};
+
+/*
+ * iNav settings.yaml tables, index N is the stored parameter value.
+ *
+ * align_mag: settings.yaml:2-3, the same order as sensorAlignment_e.
+ * gps_provider: settings.yaml:46-47.  iNav's C enum (io/gps.h:35-41) orders
+ * FAKE before NMEA (FAKE=3, NMEA=4); the settings table and the stored value
+ * here are UBLOX=0, UBLOX7=1, MSP=2, NMEA=3, FAKE=4, which is what the
+ * Configurator expects.
+ * gps_sbas_mode: settings.yaml:49-50, identical to io/gps.h:44-52.
+ */
+static const char *const s_alignMagNames[] = {
+    "DEFAULT", "CW0", "CW90", "CW180", "CW270",
+    "CW0FLIP", "CW90FLIP", "CW180FLIP", "CW270FLIP",
+};
+
+static const paramEnum_t s_alignMagEnum = {
+    s_alignMagNames,
+    (uint16_t)(sizeof(s_alignMagNames) / sizeof(s_alignMagNames[0])),
+};
+
+static const char *const s_gpsProviderNames[] = {
+    "UBLOX", "UBLOX7", "MSP", "NMEA", "FAKE",
+};
+
+static const paramEnum_t s_gpsProviderEnum = {
+    s_gpsProviderNames,
+    (uint16_t)(sizeof(s_gpsProviderNames) / sizeof(s_gpsProviderNames[0])),
+};
+
+static const char *const s_gpsSbasModeNames[] = {
+    "AUTO", "EGNOS", "WAAS", "MSAS", "GAGAN", "SPAN", "NONE",
+};
+
+static const paramEnum_t s_gpsSbasModeEnum = {
+    s_gpsSbasModeNames,
+    (uint16_t)(sizeof(s_gpsSbasModeNames) / sizeof(s_gpsSbasModeNames[0])),
+};
+
+/*
  * Enum metadata is bound by parameter name; the value, bounds and default stay
  * in param_defaults.c, so the two tables cannot disagree about a value.
  * paramInit() refuses a binding whose parameter is absent, so a typo fails at
@@ -227,6 +282,10 @@ static const paramEnumBinding_t s_enumBindings[] = {
     {"feature_beeper", &s_offOnEnum},
     {"feature_status_led", &s_offOnEnum},
 #endif
+    {"motor_pwm_protocol", &s_motorPwmProtocolEnum},
+    {"align_mag", &s_alignMagEnum},
+    {"gps_provider", &s_gpsProviderEnum},
+    {"gps_sbas_mode", &s_gpsSbasModeEnum},
 };
 
 static char lowerAscii(char c)
@@ -409,6 +468,73 @@ static bool enumBindingsResolve(void)
     return true;
 }
 
+/*
+ * Per-parameter value rules consulted by paramSetChecked().  The table grows by
+ * rows only; callers never change.  paramSetFromStorage() bypasses it so a dump
+ * restore may pass through a temporarily inverted min_command/max_throttle pair.
+ */
+typedef bool (*paramValueCheck_t)(int32_t in, const char **reason);
+
+static bool checkMinCommand(int32_t in, const char **reason)
+{
+    int32_t maxThrottle = 0;
+
+    if (!paramGet("max_throttle", &maxThrottle)) {
+        return true;
+    }
+    if (in >= maxThrottle) {
+        if (reason != NULL) {
+            *reason = "min_command must be below max_throttle";
+        }
+        return false;
+    }
+    return true;
+}
+
+static bool checkMaxThrottle(int32_t in, const char **reason)
+{
+    int32_t minCommand = 0;
+
+    if (!paramGet("min_command", &minCommand)) {
+        return true;
+    }
+    if (minCommand >= in) {
+        if (reason != NULL) {
+            *reason = "min_command must be below max_throttle";
+        }
+        return false;
+    }
+    return true;
+}
+
+/*
+ * gps_provider values MSP (2) and FAKE (4) have no parser in this tree; the
+ * CLI `set` and MSP2_COMMON_SET_SETTING both go through paramSetChecked(), so
+ * rejecting them here keeps the two front ends in agreement.
+ */
+#define GPS_PROVIDER_MSP 2
+#define GPS_PROVIDER_FAKE 4
+
+static bool checkGpsProvider(int32_t in, const char **reason)
+{
+    if (in == GPS_PROVIDER_MSP || in == GPS_PROVIDER_FAKE) {
+        if (reason != NULL) {
+            *reason = "gps_provider MSP/FAKE not supported";
+        }
+        return false;
+    }
+    return true;
+}
+
+static const struct {
+    const char *name;
+    paramValueCheck_t check;
+} s_paramChecks[] = {
+    {"min_command", checkMinCommand},
+    {"max_throttle", checkMaxThrottle},
+    {"gps_provider", checkGpsProvider},
+};
+
 bool paramInit(void)
 {
     static paramType_t s_types[PARAM_MAX_ENTRIES];
@@ -479,7 +605,7 @@ bool paramGet(const char *name, int32_t *out)
     return true;
 }
 
-bool paramSet(const char *name, int32_t in, int32_t *applied)
+static bool storeParam(const char *name, int32_t in, int32_t *applied)
 {
     if (!s_initialized || name == NULL) {
         return false;
@@ -500,9 +626,33 @@ bool paramSet(const char *name, int32_t in, int32_t *applied)
     return true;
 }
 
+bool paramSet(const char *name, int32_t in, int32_t *applied)
+{
+    return storeParam(name, in, applied);
+}
+
+bool paramSetChecked(const char *name, int32_t in, int32_t *applied,
+                     const char **reason)
+{
+    if (reason != NULL) {
+        *reason = NULL;
+    }
+    if (!s_initialized || name == NULL || findIndex(name) < 0) {
+        return false;
+    }
+    for (size_t i = 0; i < sizeof(s_paramChecks) / sizeof(s_paramChecks[0]);
+         ++i) {
+        if (nameEquals(s_paramChecks[i].name, name) &&
+            !s_paramChecks[i].check(in, reason)) {
+            return false;
+        }
+    }
+    return paramSet(name, in, applied);
+}
+
 bool paramSetFromStorage(const char *name, int32_t value)
 {
-    return paramSet(name, value, NULL);
+    return storeParam(name, value, NULL);
 }
 
 /*

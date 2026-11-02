@@ -58,6 +58,14 @@ typedef struct {
     uint8_t validMask;
 } calibResult_t;
 
+/* Accelerometer trim as the MSP_CALIBRATION_DATA mapping carries it: the offset
+ * is normalised q15 g and the scale is the q15 ratio with CALIB_ACCEL_SCALE_UNITY
+ * as unity. */
+typedef struct {
+    q15_t offset[3];
+    q15_t scale[3];
+} calibAccelCalibration_t;
+
 /* Reset the state machine, reload C1 values and validate them.  Returns false
  * when a parameter is missing or a stored group is out of range; the affected
  * group still falls back to identity and calibRejectCount() is incremented for
@@ -65,7 +73,9 @@ typedef struct {
 bool calibInit(void);
 
 /* Start one calibration.  GYRO and ACCEL require the last sample seen by
- * calibProcess() to be stationary.  MAG is owned by C4 and is refused. */
+ * calibProcess() to be stationary.  MAG requires at least one magnetometer
+ * sample and runs C4's magCalibStart/Sample/Finish/StoreParams; C3 owns the
+ * state machine, C4 owns the sphere fit. */
 bool calibStart(calibState_t kind);
 
 /* Abort the active run.  The previous result and its validMask are kept. */
@@ -85,6 +95,12 @@ const calibResult_t *calibGetResult(void);
  * ranges before writing. */
 bool calibLoadParams(calibResult_t *out);
 bool calibStoreParams(const calibResult_t *r);
+
+/* Set the live accelerometer trim.  Both arrays are validated against the C1
+ * ranges before anything changes; on success the result and the C1 parameters
+ * both carry the trim (RAM only, no persistence).  Returns false for NULL or
+ * an unrepresentable value. */
+bool calibSetAccelCalibration(const calibAccelCalibration_t *in);
 
 /* Correct a raw sample in place using a result.  Null-safe. */
 void calibApplyImu(const calibResult_t *r, imuSample_t *inout);

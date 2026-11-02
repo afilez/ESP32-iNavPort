@@ -6,23 +6,19 @@
  *   4  uint16 version
  *   6  uint16 payload length in bytes
  *   8  uint32 CRC32 of the payload
- *  12  payload (version 17):
+ *  12  payload (version 19):
  *        u16 legacyLen, the legacy segment below, u32 CRC of that segment,
- *        then nine PG blocks as {id u8, ver u8, len u16, crc32 u32} + data
+ *        then fourteen PG blocks as {id u8, ver u8, len u16, crc32 u32} + data
  *
  * The legacy segment is the version 16 payload: one int32 per parameter in
  * table order, the 64 logic-condition records (14 bytes each, index order),
  * the 750-byte r65b LED strip block, the 32-byte serialConfig block and the
  * 12-byte r73 rx2 block, then the 336-byte legacy MSP config block.
  *
- * Version 14 payloads always carry all five blocks: the current 194-value
- * parameter table, the logic-condition records, the LED block, the serial
- * block and the rx2 block.  Version 13 carries the first four, version 12
- * carries the parameter/logic/LED blocks, version 11 the older 188-value block
- * followed by the logic block, version 10 the 177-value block.  Version 9
- * payloads carry parameter values only.  Older payloads load as a prefix of
- * the current table, so the appended parameters keep their compiled defaults
- * and the blocks that postdate the blob reset.
+ * Version 19 accepts only version 19.  Versions 9..18 are discarded wholesale:
+ * the parameters, PG blocks and the receiver input block all reset to factory
+ * defaults and the discard is counted in the error and block-reset counters.
+ * There is deliberately no migration path.
  *
  * The parameter payload uses a fixed four-byte signed value per entry.  C1
  * stores every supported type in an int32-sized slot and exposes it through
@@ -49,16 +45,14 @@
 #define STORAGE_BLOB_MAX       8192u
 #define STORAGE_PAYLOAD_MAX    (STORAGE_BLOB_MAX - STORAGE_HEADER_SIZE)
 #define STORAGE_DEBOUNCE_MS    1000u
-#define STORAGE_PG_BLOCK_COUNT 9u
-#define STORAGE_PG_HEADER_SIZE 8u
 #define STORAGE_PG_WIRE_BYTES                                                 \
     (PG_BLOCK_BLOB_SIZE_TOTAL + STORAGE_PG_BLOCK_COUNT * STORAGE_PG_HEADER_SIZE)
 #define STORAGE_BLOCK_VER      1u
 
-_Static_assert(STORAGE_HEADER_SIZE + STORAGE_V17_PAYLOAD_MAX <= STORAGE_BLOB_MAX,
-               "v17 payload exceeds blob");
-_Static_assert(STORAGE_PG_WIRE_BYTES == 1427u,
-               "nine PG blocks must occupy 1355 + 9*8 bytes");
+_Static_assert(STORAGE_HEADER_SIZE + STORAGE_V20_PAYLOAD_MAX <= STORAGE_BLOB_MAX,
+               "v20 payload exceeds blob");
+_Static_assert(STORAGE_PG_WIRE_BYTES == 1779u,
+               "fourteen PG blocks must occupy 1667 + 14*8 bytes");
 
 static uint8_t s_blob[STORAGE_BLOB_MAX];
 static bool s_initialized;
@@ -130,29 +124,40 @@ static uint16_t paramPayloadLength(void)
 typedef struct {
     uint8_t  id;
     uint16_t size;
+    uint16_t legacySize;   /* pre-v20 width a v19 blob may still carry, else 0 */
     size_t (*blob)(uint8_t *out, size_t capacity);
     bool (*load)(const uint8_t *in, size_t length);
     void (*reset)(void);
 } storagePgBlock_t;
 
 static const storagePgBlock_t s_pgBlocks[STORAGE_PG_BLOCK_COUNT] = {
-    {11, BATTERY_PROFILES_BLOB_SIZE, batteryProfilesStorageBlob,
+    {2, BOARD_ALIGNMENT_BLOB_SIZE, 0, boardAlignmentStorageBlob,
+     boardAlignmentStorageLoad, boardAlignmentReset},
+    {4, MOTOR_MIXER_BLOB_SIZE, 0, motorProfileStorageBlob,
+     motorProfileStorageLoad, motorProfileReset},
+    {11, BATTERY_PROFILES_BLOB_SIZE, 0, batteryProfilesStorageBlob,
      batteryProfilesStorageLoad, batteryProfilesReset},
-    {12, CONTROL_RATE_PROFILES_BLOB_SIZE, controlRateProfilesStorageBlob,
+    {12, CONTROL_RATE_PROFILES_BLOB_SIZE, 60u, controlRateProfilesStorageBlob,
      controlRateProfilesStorageLoad, controlRateProfilesReset},
-    {14, PID_PROFILES_BLOB_SIZE, pidProfilesStorageBlob, pidProfilesStorageLoad,
+    {14, PID_PROFILES_BLOB_SIZE, 0, pidProfilesStorageBlob, pidProfilesStorageLoad,
      pidProfilesReset},
-    {18, SYSTEM_CONFIG_BLOB_SIZE, systemConfigStorageBlob,
+    {18, SYSTEM_CONFIG_BLOB_SIZE, 0, systemConfigStorageBlob,
      systemConfigStorageLoad, systemConfigReset},
-    {20, MIXER_PROFILES_BLOB_SIZE, mixerProfilesStorageBlob,
+    {20, MIXER_PROFILES_BLOB_SIZE, 0, mixerProfilesStorageBlob,
      mixerProfilesStorageLoad, mixerProfilesReset},
-    {37, ADJUSTMENT_RANGES_BLOB_SIZE, adjustmentRangesStorageBlob,
+    {30, GPS_CONFIG_BLOB_SIZE, 0, gpsConfigStorageBlob, gpsConfigStorageLoad,
+     gpsConfigReset},
+    {37, ADJUSTMENT_RANGES_BLOB_SIZE, 0, adjustmentRangesStorageBlob,
      adjustmentRangesStorageLoad, adjustmentRangesReset},
-    {41, MODE_CONDITIONS_BLOB_SIZE, modeConditionsStorageBlob,
+    {40, COMPASS_CONFIG_BLOB_SIZE, 0, compassConfigStorageBlob,
+     compassConfigStorageLoad, compassConfigReset},
+    {41, MODE_CONDITIONS_BLOB_SIZE, 0, modeConditionsStorageBlob,
      modeConditionsStorageLoad, modeConditionsReset},
-    {42, SERVO_PARAMS_BLOB_SIZE, servoParamsStorageBlob, servoParamsStorageLoad,
+    {42, SERVO_PARAMS_BLOB_SIZE, 0, servoParamsStorageBlob, servoParamsStorageLoad,
      servoParamsReset},
-    {45, BATTERY_METERS_BLOB_SIZE, batteryMetersStorageBlob,
+    {44, RX_INPUT_CONFIG_BLOB_SIZE, 0, rxInputConfigStorageBlob,
+     rxInputConfigStorageLoad, rxInputConfigReset},
+    {45, BATTERY_METERS_BLOB_SIZE, 0, batteryMetersStorageBlob,
      batteryMetersStorageLoad, batteryMetersReset},
 };
 
@@ -309,7 +314,7 @@ typedef struct {
     bool hasLegacyBlock;
 } legacyLayout_t;
 
-/* Version-specific layout rules for the legacy (version < 17) segment. */
+/* Layout rules for the version-18 legacy segment, which is a v16 payload. */
 static bool decodeLegacyLayout(uint16_t version, uint16_t storedLength,
                                uint16_t expectedParams, legacyLayout_t *layout)
 {
@@ -536,7 +541,8 @@ static int storagePgBlockIndex(uint8_t id)
  * still succeeds and storageBlockResetCount() advances.  Structural damage
  * (truncated header, duplicate or unknown id) rejects the whole blob.
  */
-static bool loadPGBlockRegion(const uint8_t *in, size_t length)
+static bool loadPGBlockRegion(const uint8_t *in, size_t length,
+                              uint16_t version)
 {
     bool seen[STORAGE_PG_BLOCK_COUNT] = {false};
     size_t offset = 0;
@@ -562,7 +568,11 @@ static bool loadPGBlockRegion(const uint8_t *in, size_t length)
         seen[index] = true;
         block = &s_pgBlocks[index];
 
-        if (blockLength != block->size ||
+        bool widthOk = blockLength == block->size ||
+            (version == STORAGE_VERSION_V19 && block->legacySize != 0 &&
+             blockLength == block->legacySize);
+
+        if (!widthOk ||
             crc32(in + offset + STORAGE_PG_HEADER_SIZE, blockLength) !=
                 blockCrc) {
             block->reset();
@@ -644,7 +654,13 @@ bool storageLoad(void)
         return rejectLoad();
     }
 
-    if (version == STORAGE_VERSION) {
+    if (version != STORAGE_VERSION && version != STORAGE_VERSION_V19) {
+        /* No migration: a pre-v19 blob is discarded wholesale. */
+        ++s_blockResetCount;
+        return rejectLoad();
+    }
+
+    {
         uint16_t legacyLength;
         uint32_t legacyCrc;
         legacyLayout_t layout;
@@ -671,28 +687,12 @@ bool storageLoad(void)
 
         pgResetAll();
         if (!loadPGBlockRegion(payload + 2u + legacyLength + 4u,
-                               (size_t)storedLength - 2u - legacyLength - 4u)) {
+                               (size_t)storedLength - 2u - legacyLength - 4u,
+                               version)) {
             return rejectLoad();
         }
         return true;
     }
-
-    legacyLayout_t layout;
-
-    if (!decodeLegacyLayout(version, storedLength, expectedParams, &layout)) {
-        return rejectLoad();
-    }
-    if (crc32(payload, storedLength) != storedCrc) {
-        return rejectLoad();
-    }
-    if (!applyLegacyPayload(payload, &layout)) {
-        return rejectLoad();
-    }
-    pgResetAll();
-    /* Version < 17 has no control-rate block; profile 0 carries the persisted
-     * MSP_RC_TUNING values across the format change. */
-    controlRateProfilesImportLegacy();
-    return true;
 }
 
 static bool storageWrite(bool force)

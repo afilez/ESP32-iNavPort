@@ -24,7 +24,7 @@ bool mspFcHandle(const mspPacket_t *request, uint8_t *reply, int replySize,
                  int *replyLen);
 
 #define MSP_FC_RC_CHANNELS        16
-#define MSP_FC_MAX_SERVO_CHANNELS 12
+#define MSP_FC_MAX_SERVO_CHANNELS 16
 #define MSP_FC_MOTOR_COUNT        8
 
 /*
@@ -48,8 +48,12 @@ void mspFcWriteInavMixer(uint8_t *reply);
 
 /* Commands added for the Configurator pages that read the board config. */
 #define MSP_FC_FEATURE                   36  /* iNav msp_protocol.h:130 */
+#define MSP_FC_SET_FEATURE               37  /* iNav msp_protocol.h:131 */
 #define MSP_FC_SET_MIXER                 43  /* iNav msp_protocol.h:140 */
 #define MSP_FC_SERVO_CONFIGURATIONS     120  /* iNav msp_protocol.h:256 */
+#define MSP_FC_SET_MOTOR                214  /* iNav msp_protocol.h:272 */
+#define MSP_FC_GPSSTATISTICS            166  /* iNav msp_protocol.h:295 */
+#define MSP_FC_SET_RESET_CURR_PID       219  /* iNav msp_protocol.h:276 */
 #define MSP_FC_STATUS_EX                150  /* iNav msp_protocol.h:296 */
 #define MSP_FC_SET_SERVO_CONFIGURATION  212  /* iNav msp_protocol.h:276 */
 #define MSP2_COMMON_SETTING         0x1003   /* iNav msp_protocol_v2_common.h:20 */
@@ -106,6 +110,8 @@ void mspFcWriteInavMixer(uint8_t *reply);
 #define MSP2_INAV_LED_STRIP_CONFIG_EX      0x2048 /* msp_protocol_v2_inav.h:92 */
 #define MSP2_INAV_SET_LED_STRIP_CONFIG_EX  0x2049 /* msp_protocol_v2_inav.h:93 */
 
+#define MSP_FC_MISC                114  /* iNav msp_protocol.h:250 */
+#define MSP_FC_SET_MISC            207  /* iNav msp_protocol.h:271 */
 #define MSP_FC_VTX_CONFIG           88  /* iNav msp_protocol.h:201 */
 #define MSP_FC_ADVANCED_CONFIG      90  /* iNav msp_protocol.h:205 */
 #define MSP_FC_SENSOR_CONFIG        96  /* iNav msp_protocol.h:214 */
@@ -138,6 +144,12 @@ void mspFcWriteInavMixer(uint8_t *reply);
 #define MSP2_INAV_OUTPUT_MAPPING_EXT2 0x210D /* iNav 8.x; absent from the 6.0 tree */
 #define MSP2_INAV_TIMER_OUTPUT_MODE 0x200E  /* iNav msp_protocol_v2_inav.h:35 */
 #define MSP2_INAV_SELECT_BATTERY_PROFILE 0x2018 /* iNav msp_protocol_v2_inav.h:48 */
+#define MSP2_INAV_DEBUG             0x2019  /* iNav msp_protocol_v2_inav.h:49 */
+#define MSP2_INAV_RATE_DYNAMICS     0x2060  /* iNav msp_protocol_v2_inav.h:102 */
+#define MSP2_INAV_SET_RATE_DYNAMICS 0x2061  /* iNav msp_protocol_v2_inav.h:103 */
+#define MSP2_INAV_SERVO_CONFIG      0x2200  /* iNav msp_protocol_v2_inav.h:116 */
+#define MSP2_INAV_SET_SERVO_CONFIG  0x2201  /* iNav msp_protocol_v2_inav.h:117 */
+#define MSP2_INAV_SET_TIMER_OUTPUT_MODE 0x200F /* iNav msp_protocol_v2_inav.h:36 */
 #define MSP2_INAV_SAFEHOME          0x2038  /* iNav msp_protocol_v2_inav.h:84 */
 #define MSP2_INAV_MISC2             0x203A  /* iNav msp_protocol_v2_inav.h:87 */
 #define MSP2_INAV_LOGIC_CONDITIONS_SINGLE 0x203B /* iNav msp_protocol_v2_inav.h:88 */
@@ -257,6 +269,12 @@ bool mspFcStorePidBank(const pidBank_t *bank);
  * payload. Returns true when the parameters were persisted. The FC build uses
  * the forced save, so a second request inside the storage debounce window still
  * reaches the backend. The weak default is a no-op that returns true, so
- * targets without a storage backend stay safe. The handler never reboots; the
- * Configurator may reboot after the empty ACK. */
+ * targets without a storage backend stay safe. */
 bool mspFcSaveConfig(void);
+
+/* True after a successful MSP_EEPROM_WRITE. The handler only requests the
+ * reboot: the caller must write the empty ACK first and reboot afterwards,
+ * otherwise the reply is cut off and the Configurator reports a failed save.
+ * Cleared by mspFcRebootPendingClear() once the reboot is performed. */
+bool mspFcRebootPending(void);
+void mspFcRebootPendingClear(void);

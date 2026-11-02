@@ -42,6 +42,15 @@ void consoleSetModeStatus(outputMode_t mode, bool navValid,
     (void)attitudeValid;
 }
 
+bool consoleResetRequested(void)
+{
+    return false;
+}
+
+void consoleResetComplete(void)
+{
+}
+
 void fcLogWrite(const char *text)
 {
     (void)text;

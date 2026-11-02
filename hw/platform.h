@@ -37,6 +37,11 @@ void platformInit(void);
 /* Delay for at least `ms` milliseconds (bare-metal targets without RTOS). */
 void platformDelayMs(uint32_t ms);
 
+/* Restart the controller. Never returns on targets with a reset controller
+ * (ESP32-C6 esp_restart(), STM32 AIRCR SYSRESETREQ). Host test backends only
+ * record that a reboot was requested so tests can observe the call. */
+void platformReboot(void);
+
 /* Monotonic millisecond counter, wraps at 2^32. */
 uint32_t platformMillis(void);
 
@@ -57,3 +62,9 @@ bool platformPeriodicStart(uint32_t hz, platformPeriodicFn fn, void *arg);
 /* Stop the periodic callback. Idempotent; returns true when no timer remains
  * running. */
 bool platformPeriodicStop(void);
+
+/* Diagnostics for the dedicated periodic task. Writes the minimum free stack
+ * (high-water mark left, in bytes) and the task priority. Both outputs are
+ * optional and left untouched when NULL. Returns false when the task is not
+ * running or the backend has no FreeRTOS task (the host mock returns false). */
+bool platformPeriodicTaskInfo(uint32_t *stackFreeBytes, uint32_t *priority);

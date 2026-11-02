@@ -1,12 +1,12 @@
 # SENSOR CONVERTER — 三向协议桥（2 路传感器输入 + 1 路接收机输出）
 
 ## OVERVIEW
-三向协议桥：两路传感器输入（空速计、外接传感器/电调数传链）与一路接收机遥测输出。端口与协议解耦，协议在构建期绑定；协议集合开放，不限于已实现项。双平台: ESP32-C6 (ESP-IDF) / STM32F401/F411 (bare-metal)。
+三向协议桥：两路传感器输入（空速计、外接传感器/电调数传链）与一路接收机遥测输出。端口与协议解耦，协议在运行时配置；协议集合开放，不限于已实现项。双平台: ESP32-C6 (ESP-IDF) / STM32F401/F411 (bare-metal)。
 
 ## KEY STACKS
 - C11, FreeRTOS (ESP32-C6), ARM Cortex-M4 (STM32F401/F411)
 - 构建: ESP-IDF CMake (ESP32-C6), 独立 CMake (STM32F401/F411)
-- 串口: 3 个业务端口，协议在构建期绑定；当前实现含 MSP 115200、CRSF 420000、IBUS 115200
+- 串口: 3 个 UART 资源（2 HP + 1 LP），协议运行时配置；当前实现含 MSP、CRSF、IBUS、SBUS
 
 ## HARDWARE LIMITS
 Board on the bench: **ESP32-C6FH4** (QFN32), single HP RISC-V core + LP core, 160 MHz.
@@ -22,7 +22,7 @@ Verified with `esptool.py flash_id` on 2026-10-27; do not quote the bare
 | SRAM (app usable) | **441.5 KiB** | `0x40800000-0x4086E610`; the last 70.5 KiB serves the 2nd-stage bootloader; IRAM and DRAM share the pool |
 | SRAM (LP) | 8 KiB reserved + ~8 KiB free | `CONFIG_ULP_COPROC_RESERVE_MEM=8192` is already full |
 | MMU | flash-mapping only, 256 entries, 32 KiB page | `CONFIG_MMU_PAGE_SIZE=0x8000` gives an 8 MiB window; no paging/swap/PSRAM |
-| Serial ports | 3 HP UART + 1 LP UART | HP FIFO 128 B, LP FIFO 16 B; UART0 is console by default but is freed by `CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG` |
+| Serial ports | 2 HP UART + 1 LP UART | HP FIFO 128 B, LP FIFO 16 B; UART0 is console by default but is freed by `CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG` |
 | UART invert | supported on HP and LP | `uart_set_line_inverse()` with `UART_SIGNAL_RXD_INV` / `UART_SIGNAL_TXD_INV`; SBUS needs no external inverter |
 
 Planned but not active: **ESP32-S3FH4R2 SuperMini**. See
@@ -116,7 +116,7 @@ esp32c6/hal_uart.c (ESP-IDF)  ←  STM32F401/hal_uart.c (STM32 HAL)
 
 ## PORT MODEL
 - 端口是资源（0..2），只有角色（传感器输入/接收机输出）与能力画像
-- 协议是独立驱动模块，绑定属构建期（TARGET）配置；运行期不切换
+- 协议是独立驱动模块；TARGET 只提供引脚、能力与默认绑定，协议绑定在运行时配置
 - TARGET 名编码平台与绑定；当前实例 `ESP32C6_LP_MSP_0_IBUS`：LP UART = MSP 空速输入（仅收，GPIO4），UART0 = IBUS 传感器总线（GPIO16/17，PC 主问、设备答）
 - M1 目标 `ESP32C6_LP_MSP_CRSF2_PWM`：LP UART = MSP 空速输入（RX GPIO4，TX 关闭），UART0 = 接收机 CRSF（420000，GPIO16/17），UART1 = 电调 CRSF（420000，GPIO6/7），9 路 PWM 50 Hz（LEDC GPIO0/1/2/3/5/14，MCPWM GPIO18/19/20）
 - 新目标 `ESP32C6_LP_MSP_CRSF_IBUS_PWM`：LP UART = MSP 空速输入（RX GPIO4，TX 关闭），UART0 = 接收机 CRSF（420000，GPIO16/17），UART1 = 电调 IBUS 主站链（115200，GPIO6/7），9 路 PWM 50 Hz 引脚同上
@@ -125,6 +125,9 @@ esp32c6/hal_uart.c (ESP-IDF)  ←  STM32F401/hal_uart.c (STM32 HAL)
 - 绑定需通过能力校验（波特率/FIFO/DMA/半双工/引脚）
 - 控制台仅 debug 构建存在，不占业务端口；本实例控制台走 USB Serial/JTAG
 - 协议集合开放，已实现项只是当前实例
+- 串口配置的持久化形态是 iNav 6.0 `serialConfig_t`：每端口一个 functionMask + 4 个波特率索引（msp/gps/telemetry/peripheral，0=AUTO），由 `main/config/port_config.c` 拥有；`serial_port_N_*` 六个旧参数只是只读镜像，写入被 CLI 与 MSP 拒绝
+- `main/uart/serial_port.c` 是运行时 usage 表（identifier/function/handle）：`serialOpen`/`serialClose` 按需打开，`uart_manager` 提供平台 `serialPlatformOpen/Close`；RX 在 `rxInit()` 打开 FUNCTION_RX_SERIAL，CRSF 420000、SBUS 100000 8E2 + RX 反相、IBUS 115200
+- `serial` CLI 只改 RAM；`save` 才落盘。LP 端口 3 由 TARGET 固定为 MSP，只读
 - 详见 `docs/hardware_design.md`
 
 ## CRITICAL RULES
@@ -156,3 +159,5 @@ esp32c6/hal_uart.c (ESP-IDF)  ←  STM32F401/hal_uart.c (STM32 HAL)
 - RX 采用 10ms 轮询 + 每字节后立即消费完成帧（`mspRxPump()`）；改为中断/DMA 时必须保留“完成即消费”语义，否则会吞掉下一帧的 `$`
 - CRC 函数 (`mspCrc8DvbS2`, `crcsfFrameCRC`, `calculate_crc`) 在各模块重复 — 应提取到 `hw/` 工具
 - `ibus_api.h` 与 `ibus_protocol.h` 部分函数重复 — 考虑合并
+- storage v13 在 r65b LED 块之后追加 32 字节串口块；v9-v12 blob 载入时从六个旧参数一次性重建该块，串口块损坏只重置串口块（不回滚参数/逻辑/LED）
+- 串口块与运行时绑定尚未在硬件台架验证；SBUS 反相依赖 C6 的 HP/LP 线路反相能力

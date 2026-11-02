@@ -15,11 +15,13 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "config/param.h"
 #include "config/port_config.h"
 #include "control/mixer.h"
 #include "fc/input_table.h"
 #include "fc/rc_modes.h"
 #include "hal_pwm.h"
+#include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
 #include "target_config.h"
 
@@ -105,11 +107,7 @@ void rcOutputBuildManualSetpoint(const rcChannels_t *rc, controlSetpoint_t *out)
                                       HAL_PWM_MAX_CHANNELS),                  \
                      MAX_SUPPORTED_SERVOS)
 
-#if defined(CONFIG_TARGET_ESP32C6_4UART) && CONFIG_TARGET_ESP32C6_4UART
-#define RC_OUTPUT_DYNAMIC_POOL 1
-#else
 #define RC_OUTPUT_DYNAMIC_POOL 0
-#endif
 
 _Static_assert(PIN_RESOURCE_MAX_OUTPUTS == HAL_PWM_MAX_CHANNELS,
                "pin-resource capacity must match the PWM HAL");
@@ -125,13 +123,36 @@ extern uint8_t pinResourcePwmPins(const pinResourceUsage_t *usage,
     __attribute__((weak));
 extern void mixerSetUsableOutputs(uint8_t channels) __attribute__((weak));
 
-static const int8_t s_buildPins[TARGET_PWM_CHANNELS] = TARGET_PWM_PINS;
+static uint8_t rcOutputBuildPins(int8_t *pins, uint8_t maxPins)
+{
+    uint8_t count = outputSlotCount();
+
+    if (count > maxPins) {
+        count = maxPins;
+    }
+    for (uint8_t i = 0; i < count; i++) {
+        pins[i] = outputSlotPin(i);
+    }
+    return count;
+}
+
 #if !RC_OUTPUT_MIXER
-static const uint8_t s_channelMap[RC_OUTPUT_MAX_OUTPUTS] =
+/*
+ * Output slot -> app-visible channel.  The receiver input map and rxrange are
+ * already applied once when rx.c publishes the channels, so this table must
+ * stay the TARGET's positional map; applying rxInputConfig.channelMap here
+ * again would remap twice and defeat the "skip the ARM channel" layout.
+ */
+static const uint8_t s_outputSlots[RC_OUTPUT_MAX_OUTPUTS] =
     TARGET_PWM_CHANNEL_MAP;
 #endif
 
 static uint8_t s_outputCount;
+/* Physical slots that carry servo pulses, in slot order.  A TARGET may put a
+ * motor slot before, between or after the servo slots, so the mixer output k
+ * belongs to s_servoSlots[k], not to slot k. */
+static uint8_t s_servoSlots[RC_OUTPUT_MAX_OUTPUTS];
+static uint8_t s_servoSlotCount;
 static bool s_poolOwned;
 
 static bool s_initialized;
@@ -169,10 +190,26 @@ static uint16_t rcOutputClampUs(uint16_t pulseUs)
 
 static bool rcOutputMatchesBuildPool(const int8_t *pins, uint8_t count)
 {
-    if (count != TARGET_PWM_CHANNELS) {
+    int8_t buildPins[HAL_PWM_MAX_CHANNELS];
+    uint8_t buildCount = rcOutputBuildPins(buildPins, HAL_PWM_MAX_CHANNELS);
+
+    if (count != buildCount) {
         return false;
     }
-    return memcmp(pins, s_buildPins, TARGET_PWM_CHANNELS) == 0;
+    return memcmp(pins, buildPins, count) == 0;
+}
+
+static void rcOutputBuildServoMap(void)
+{
+    uint8_t count = 0;
+
+    for (uint8_t slot = 0;
+         slot < s_outputCount && count < RC_OUTPUT_MAX_OUTPUTS; ++slot) {
+        if (outputSlotDomain(slot) != OUTPUT_DOMAIN_MOTOR) {
+            s_servoSlots[count++] = slot;
+        }
+    }
+    s_servoSlotCount = count;
 }
 
 static bool rcOutputApplyPool(void)
@@ -182,13 +219,13 @@ static bool rcOutputApplyPool(void)
     uint8_t count;
 
     if (pinResourceCaptureUsage == NULL || pinResourcePwmPins == NULL) {
-        count = TARGET_PWM_CHANNELS;
-        memcpy(pins, s_buildPins, count);
+        count = rcOutputBuildPins(pins, HAL_PWM_MAX_CHANNELS);
     } else {
         pinResourceCaptureUsage(&usage);
         count = pinResourcePwmPins(&usage, pins, HAL_PWM_MAX_CHANNELS);
     }
-    if (count == 0 || count > TARGET_PWM_CHANNEL_MAP_COUNT) {
+    if (count == 0 || count > TARGET_PWM_CHANNEL_MAP_COUNT ||
+        count > HAL_PWM_MAX_CHANNELS) {
         return false;
     }
 
@@ -204,14 +241,19 @@ static bool rcOutputApplyPool(void)
     else {
         uint16_t minUs = 0;
         uint16_t maxUs = 0;
+        hal_pwm_output_t outputs[HAL_PWM_MAX_CHANNELS];
         hal_pwm_config_t config;
+
+        for (uint8_t i = 0; i < count; i++) {
+            outputs[i].pin = pins[i];
+            outputs[i].frequencyHz = pwmOutputResolveFrequency(i);
+        }
 
         pwmOutputGetRange(&minUs, &maxUs);
         config.channels = count;
-        config.frequencyHz = TARGET_PWM_FREQ_HZ;
         config.minPulseUs = minUs;
         config.maxPulseUs = maxUs;
-        config.pins = pins;
+        config.outputs = outputs;
         if (!halPwmInit(&config)) {
             return false;
         }
@@ -225,6 +267,7 @@ static bool rcOutputApplyPool(void)
 
     s_outputCount = count;
     s_poolOwned = !rcOutputMatchesBuildPool(pins, count);
+    rcOutputBuildServoMap();
     return true;
 }
 
@@ -247,7 +290,7 @@ static void rcOutputWriteChannel(uint8_t channel, uint16_t pulseUs)
 static int rcOutputIndexForChannel(uint8_t channel)
 {
     for (uint8_t i = 0; i < s_outputCount; i++) {
-        if (s_channelMap[i] == channel) {
+        if (s_outputSlots[i] == channel) {
             return (int)i;
         }
     }
@@ -302,8 +345,8 @@ static bool rcOutputLinkValid(const rcChannels_t *rc)
     }
 #else
     for (uint8_t i = 0; i < s_outputCount; i++) {
-        if (s_channelMap[i] == 0 ||
-            !rcOutputChannelValid(rc, s_channelMap[i])) {
+        if (s_outputSlots[i] == 0 ||
+            !rcOutputChannelValid(rc, s_outputSlots[i])) {
             return false;
         }
     }
@@ -311,18 +354,36 @@ static bool rcOutputLinkValid(const rcChannels_t *rc)
     return true;
 }
 
+static uint16_t rcOutputMotorZeroUs(void)
+{
+    int32_t value = 0;
+
+    (void)paramGet("min_command", &value);
+    return (uint16_t)value;
+}
+
 static void rcOutputWriteFailsafe(void)
 {
     int throttleIndex;
 
     for (uint8_t i = 0; i < s_outputCount; i++) {
-        rcOutputWriteChannel(i, rcOutputClampUs(TARGET_PWM_FAILSAFE_US));
+        if (outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR) {
+            /* A motor slot never sees the servo failsafe centre pulse. */
+            rcOutputWriteChannel(i, rcOutputMotorZeroUs());
+        } else {
+            rcOutputWriteChannel(i, rcOutputClampUs(TARGET_PWM_FAILSAFE_US));
+        }
     }
 
     throttleIndex = rcOutputThrottleSlot();
-    if (throttleIndex >= 0) {
-        rcOutputWriteChannel((uint8_t)throttleIndex,
-                             rcOutputClampUs(TARGET_THROTTLE_ZERO_US));
+    if (throttleIndex >= 0 &&
+        outputSlotDomain((uint8_t)throttleIndex) != OUTPUT_DOMAIN_MOTOR) {
+        for (uint8_t k = 0; k < s_servoSlotCount; k++) {
+            if (s_servoSlots[k] == (uint8_t)throttleIndex) {
+                rcOutputWriteChannel(s_servoSlots[k],
+                                     rcOutputClampUs(TARGET_THROTTLE_ZERO_US));
+            }
+        }
     }
 
     s_armed = false;
@@ -341,7 +402,6 @@ bool rcOutputInit(void)
     s_armPrevious = false;
     s_outputCount = 0;
     s_poolOwned = false;
-    (void)rcModesInit();
 
     if (!pwmOutputInit()) {
         return false;
@@ -352,10 +412,11 @@ bool rcOutputInit(void)
     }
 
     if (mixerSetUsableOutputs != NULL) {
-        mixerSetUsableOutputs(s_outputCount);
+        mixerSetUsableOutputs(s_servoSlotCount);
     }
 #if RC_OUTPUT_MIXER
     loadCustomServoMixer();
+    mixerResetDisarmedMotors();
 #endif
 
     s_initialized = true;
@@ -377,10 +438,14 @@ bool rcOutputReconfigurePwm(void)
         return false;
     }
     if (mixerSetUsableOutputs != NULL) {
-        mixerSetUsableOutputs(s_outputCount);
+        mixerSetUsableOutputs(s_servoSlotCount);
     }
     for (uint8_t i = 0; i < s_outputCount; i++) {
-        rcOutputWriteChannel(i, rcOutputClampUs(TARGET_PWM_SAFE_US));
+        if (outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR) {
+            rcOutputWriteChannel(i, rcOutputMotorZeroUs());
+        } else {
+            rcOutputWriteChannel(i, rcOutputClampUs(TARGET_PWM_SAFE_US));
+        }
     }
     return true;
 }
@@ -472,19 +537,24 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
     }
 #else
     for (uint8_t i = 0; i < s_outputCount; i++) {
-        pulses[i] = rc->us[s_channelMap[i] - 1];
+        pulses[i] = rc->us[s_outputSlots[i] - 1];
     }
 #endif
 
     if (!s_armed) {
         int throttleIndex = rcOutputThrottleSlot();
-        if (throttleIndex >= 0) {
-            pulses[throttleIndex] = TARGET_THROTTLE_ZERO_US;
+        if (throttleIndex >= 0 &&
+            outputSlotDomain((uint8_t)throttleIndex) != OUTPUT_DOMAIN_MOTOR) {
+            for (uint8_t k = 0; k < s_servoSlotCount; k++) {
+                if (s_servoSlots[k] == (uint8_t)throttleIndex) {
+                    pulses[k] = TARGET_THROTTLE_ZERO_US;
+                }
+            }
         }
     }
 
-    for (uint8_t i = 0; i < s_outputCount; i++) {
-        rcOutputWriteChannel(i, rcOutputClampUs(pulses[i]));
+    for (uint8_t k = 0; k < s_servoSlotCount; k++) {
+        rcOutputWriteChannel(s_servoSlots[k], rcOutputClampUs(pulses[k]));
     }
 }
 

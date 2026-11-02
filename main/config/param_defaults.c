@@ -40,8 +40,9 @@ const paramDefault_t g_paramDefaults[] = {
     /*
      * C4 magnetometer calibration and mounting, O5 rate PID gains and the
      * mixer table.  The host console fixture defines PARAM_DEFAULTS_NO_MIXER
-     * and pins its expected "get" listing to the four attitude entries, so
-     * every later module addition shares that guard.
+     * and pins its expected "get" listing to the four attitude entries plus the
+     * serial-port block below, so every later module addition shares that
+     * guard.
      *
      * mag_axis_perm selects one of the six axis permutations (0..5); the
      * default 0 is the identity permutation.  mag_axis_sign bit i negates
@@ -97,10 +98,16 @@ const paramDefault_t g_paramDefaults[] = {
     MIX_CHANNEL(6, 0,    0, 0, 0, 1500)
     MIX_CHANNEL(7, 0,    0, 0, 0, 1500)
     MIX_CHANNEL(8, 0,    0, 0, 0, 1500)
+#endif
     /*
      * Runtime serial-port configuration.  The build-time TARGET supplies the
      * defaults through port_config_defaults.h; 0 baud means auto and resolves
      * back to the target rate.
+     *
+     * This block is deliberately outside PARAM_DEFAULTS_NO_MIXER: it is port
+     * configuration, not mixer data, and the host console fixture needs the
+     * enum-valued entries to exercise the `Allowed values:` path.  The guard is
+     * re-opened below so the remaining entries stay out of that fixture.
      */
     { "serial_port_0_function", PARAM_DEF_U8, PORT_CFG_PORT0_FUNCTION, 0, 255, "-" },
     { "serial_port_1_function", PARAM_DEF_U8, PORT_CFG_PORT1_FUNCTION, 0, 255, "-" },
@@ -110,6 +117,7 @@ const paramDefault_t g_paramDefaults[] = {
     { "serial_port_2_baud", PARAM_DEF_I32, PORT_CFG_PORT2_BAUD, 0, 10000000, "bps" },
     { "serialrx_provider", PARAM_DEF_U8, PORT_CFG_SERIALRX_PROVIDER, 0, 255, "-" },
     { "serialrx_uart", PARAM_DEF_U8, PORT_CFG_SERIALRX_UART, 0, 255, "-" },
+#ifndef PARAM_DEFAULTS_NO_MIXER
     /*
      * Runtime PWM pulse range in microseconds.  The stored range is wider
      * than the valid 500..2500 window on purpose: pwmOutputSetRange() rejects
@@ -191,6 +199,275 @@ const paramDefault_t g_paramDefaults[] = {
     { "failsafe_min_distance",           PARAM_DEF_I32, 0,    0,   65000, "cm" },
     { "failsafe_min_distance_procedure", PARAM_DEF_U8,  1,    0,   3,    "-" },
     { "failsafe_mission_delay",          PARAM_DEF_I32, 0,    -1,  600,  "s" },
+    /*
+     * iNav Configurator boot probe.  PG_GENERAL_SETTINGS 1019
+     * (parameter_group_ids.h:109); settings.yaml:1512-1519 declares it U8
+     * 0..99, default 0.  Appended so the previous table stays a prefix of the
+     * stored blob (see paramVersion()).
+     */
+    { "applied_defaults", PARAM_DEF_U8, 0, 0, 99, "-" },
+    /*
+     * Battery configuration (r50).  Two iNav parameter groups are appended as
+     * two contiguous runs so pgRegistryParamRange() can advertise each one:
+     * PG_BATTERY_METERS_CONFIG 45 first, then PG_BATTERY_PROFILES 11
+     * (iNav/6.0/src/main/fc/settings.yaml:897-1040,
+     * src/main/config/parameter_group_ids.h:30,66).
+     *
+     * Only the meter selection and the calibration/threshold values are
+     * stored.  The board has no voltage or current sensor, so the measurement
+     * path keeps reporting zero; these parameters exist so the Configurator's
+     * battery page round-trips instead of writing into nothing.
+     *
+     * Appended after applied_defaults so the stored blob stays a prefix and
+     * paramVersion() stays 9.
+     */
+    { "vbat_meter_type",        PARAM_DEF_U8,  0, 0,     2,          "-" },
+    { "vbat_scale",             PARAM_DEF_U16, 0, 0,     65535,      "-" },
+    { "current_meter_scale",    PARAM_DEF_I32, 0, -10000, 10000,     "-" },
+    { "current_meter_offset",   PARAM_DEF_I32, 0, -32768, 32767,     "mV" },
+    { "current_meter_type",     PARAM_DEF_U8,  0, 0,     2,          "-" },
+    { "bat_voltage_src",        PARAM_DEF_U8,  0, 0,     1,          "-" },
+    { "bat_cells",              PARAM_DEF_U8,  0, 0,     12,         "-" },
+    { "vbat_cell_detect_voltage", PARAM_DEF_U16, 425, 100, 500,      "0.01V" },
+    { "vbat_max_cell_voltage",  PARAM_DEF_U16, 420, 100, 500,        "0.01V" },
+    { "vbat_min_cell_voltage",  PARAM_DEF_U16, 330, 100, 500,        "0.01V" },
+    { "vbat_warning_cell_voltage", PARAM_DEF_U16, 350, 100, 500,     "0.01V" },
+    { "battery_capacity",       PARAM_DEF_U32, 0, 0, 2147483647,      "-" },
+    { "battery_capacity_warning", PARAM_DEF_U32, 0, 0, 2147483647,    "-" },
+    { "battery_capacity_critical", PARAM_DEF_U32, 0, 0, 2147483647,   "-" },
+    { "battery_capacity_unit",  PARAM_DEF_U8,  0, 0,     1,          "-" },
+    /*
+     * Sensor hardware selection (r52).  The Configurator's Sensors page polls
+     * these through MSP2_COMMON_SETTING_INFO; the ids are iNav's
+     * accelerationSensor_e, baroSensor_e, magSensor_e and pitotSensor_e
+     * (iNav/6.0/src/main/sensors/acceleration.h:35-49, barometer.h:24-37,
+     * compass.h:29-46, pitotmeter.h:31-40).  i2c_speed is iNav's I2CSpeed
+     * index (iNav/6.0/src/main/drivers/bus_i2c.h:31-34), not a raw Hz value:
+     * 0 = 400 kHz, 1 = 800 kHz, 2 = 100 kHz, 3 = 200 kHz.
+     *
+     * Appended as one contiguous block after the battery parameters, so the
+     * previous table stays a prefix of the stored blob and paramVersion()
+     * stays 9.
+     */
+    { "acc_hardware",         PARAM_DEF_U8, 1, 0, 255, "-" },
+    { "baro_hardware",        PARAM_DEF_U8, 1, 0, 255, "-" },
+    { "mag_hardware",         PARAM_DEF_U8, 1, 0, 255, "-" },
+    { "pitot_hardware",       PARAM_DEF_U8, 6, 0, 255, "-" },
+    { "rangefinder_hardware", PARAM_DEF_U8, 0, 0, 255, "-" },
+    { "opflow_hardware",      PARAM_DEF_U8, 0, 0, 255, "-" },
+    { "i2c_speed",            PARAM_DEF_U8, 0, 0, 3,   "-" },
+    /*
+     * Receiver-page configuration (r60).  The first five entries mirror
+     * iNav's RX_CONFIG: rssi_channel 0..MAX_SUPPORTED_RC_CHANNEL_COUNT with
+     * 0 = disabled (rx/rx.h:88, settings.yaml:634-638) and rcmap, whose
+     * MAX_MAPPABLE_RX_INPUTS is 4 (rx.h:97); each byte selects the input
+     * mapped to an output channel and the AETR default is {0,1,2,3}.
+     * failsafe_throttle is iNav's battery-profile value, PWM_RANGE_MIN..MAX
+     * (settings.yaml:1050-1057) and is new here; it shares the failsafe_
+     * prefix with PG 1 but is owned by the local rx_display group 2011 by
+     * exact name (pg_registry.c).
+     *
+     * Appended after i2c_speed, one contiguous run, so the earlier table
+     * stays a prefix and the blob gains six values (storage version 11).
+     */
+    { "rssi_channel",     PARAM_DEF_U8,  0,    0,    18,   "-" },
+    { "rx_map_0",         PARAM_DEF_U8,  0,    0,    3,    "-" },
+    { "rx_map_1",         PARAM_DEF_U8,  1,    0,    3,    "-" },
+    { "rx_map_2",         PARAM_DEF_U8,  2,    0,    3,    "-" },
+    { "rx_map_3",         PARAM_DEF_U8,  3,    0,    3,    "-" },
+    { "failsafe_throttle", PARAM_DEF_U16, 1000, 1000, 2000, "us" },
+    /*
+     * M5 dynamic gyro notch (r63).  Names, defaults and bounds are iNav 6.0
+     * src/main/fc/settings.yaml:272-304:
+     *   dynamic_gyro_notch_enabled  bool  ON
+     *   dynamic_gyro_notch_q        U16   120 1..1000   (Q * 100)
+     *   dynamic_gyro_notch_min_hz   U16   50  30..250
+     *   dynamic_gyro_notch_mode     2D|3D_* (lookup table, see param.c)
+     *   dynamic_gyro_notch_3d_q     U16   200 1..1000   (Q * 100)
+     *
+     * iNav derives the upper analysis frequency from the FFT sampling rate
+     * instead of storing a setting, so maxHz stays GYRO_ANALYSIS_MAX_HZ and
+     * peakCount stays GYRO_NOTCH_PEAK_COUNT.  The secondary 3D notch is not
+     * implemented yet (m5-gyro-analysis.md section 9), so the mode and 3D Q
+     * values are stored for iNav/Configurator parity but have no runtime
+     * effect in this milestone.
+     *
+     * Appended after failsafe_throttle, inside the existing mixer guard, so
+     * the reduced console fixture keeps its pinned listing.
+     */
+    { "dynamic_gyro_notch_enabled", PARAM_DEF_U8,  1,   0,   1,    "-" },
+    { "dynamic_gyro_notch_q",       PARAM_DEF_U16, 120, 1,   1000, "-" },
+    { "dynamic_gyro_notch_min_hz",  PARAM_DEF_U16, 50,  30,  250,  "Hz" },
+    { "dynamic_gyro_notch_mode",    PARAM_DEF_U8,  0,   0,   7,    "-" },
+    { "dynamic_gyro_notch_3d_q",    PARAM_DEF_U16, 200, 1,   1000, "-" },
+    /*
+     * LED strip scalars (r65b).  ledstrip_length is a project extension: iNav
+     * 6.0 keeps the length compile-time at LED_MAX_STRIP_LENGTH and only
+     * exposes ledstrip_visual_beeper for PG_LED_STRIP_CONFIG
+     * (src/main/fc/settings.yaml:3101-3108).  The 128 ledConfig records, 16 HSV
+     * colours and 45 mode-colour indexes live in the C2 LED block
+     * (main/led/led_config.c), not in this table.
+     *
+     * feature_led_strip replaces the iNav featureConfig bit 16
+     * (src/main/fc/config.h:68) and is also read by the reduced console
+     * fixture's `feature` tests, so it stays outside PARAM_DEFAULTS_NO_MIXER at
+     * its original position; the other two scalars remain guarded.
+     */
+#endif
+    { "feature_led_strip",      PARAM_DEF_U8,  1,   0,   1,   "-" },
+#ifndef PARAM_DEFAULTS_NO_MIXER
+    { "ledstrip_length",        PARAM_DEF_U8,  1,   1,   128, "-" },
+    { "ledstrip_visual_beeper", PARAM_DEF_U8,  0,   0,   1,   "-" },
+    /*
+     * Back-up serial receiver instance (r73), PG 2013 rx2.  The three names
+     * and the receiver_type / serial_rx value tables come from the local iNav
+     * fork (src/main/fc/settings.yaml:25,808-935).  Only the fork fields this
+     * firmware can honour are appended: the UART binding is not a setting
+     * because the back-up instance is resolved from the serial usage table
+     * (a second FUNCTION_RX_SERIAL port), and serialrx_inverted_rx2 is left
+     * out because the protocol rate and frame format are provider-fixed.
+     *
+     * receiver2_type: 0 NONE (disabled), 1 SERIAL (enabled), 2 MSP and
+     * 3 SIM (SITL) are stored for fork parity but leave the back-up instance
+     * idle.  serialrx_provider_rx2 reuses the serial_rx table of
+     * serialrx_provider.  failsafe_channel_rx2 is a 1-based channel index,
+     * 0 = disabled.
+     *
+     * Appended last, inside the existing mixer guard, so every earlier index
+     * stays stable (append-only rule) and the reduced console fixture keeps
+     * its pinned listing.  C2 stores the values twice: inside the parameter
+     * payload and again in the 12-byte rx2 block (storage version 14).
+     */
+    { "receiver2_type",        PARAM_DEF_U8, 0, 0,  3,  "-" },
+    { "serialrx_provider_rx2", PARAM_DEF_U8, 0, 0,  255, "-" },
+    { "failsafe_channel_rx2",  PARAM_DEF_U8, 0, 0,  16, "-" },
+    /*
+     * Annunciation features (r70).  These are explicit PROJECT EXTENSIONS:
+     * iNav 6.0 keeps the beeper and the indicator LED as TARGET features, not
+     * runtime featureConfig bits.  featureConfig_e (src/main/fc/config.h:40-71)
+     * has FEATURE_LED_STRIP (bit 16) but no FEATURE_BEEPER and no
+     * FEATURE_STATUS_LED, and each target owns the pins through BEEPER /
+     * BEEPER_PIN plus TIM_USE_BEEPER (for example
+     * src/main/target/MATEKF405TE/target.h:32, target.c:43) and through LED0
+     * (src/main/target/AIKONF4/target.h:26).  Promoting both to configuration
+     * features lets the firmware hand their pins back to the PWM pool.
+     *
+     * feature_beeper: 0 disables the beeper and releases beeper_pin.  1 owns
+     * beeper_pin, but the current board has no beeper, so enabling while
+     * beeper_pin is 255 is reported as an error instead of a silent ACK.
+     * beeper_pin: 255 = unbound.  feature_status_led: the discrete indicator
+     * LED on the target's status-LED pin, not the
+     * WS2812 pixel-0 path owned by led_enable/feature_led_strip.
+     *
+     * Appended last, inside the existing mixer guard, so every earlier index
+     * stays stable (append-only rule).  Storage v15 stores these three a second
+     * time in a 12-byte block so a corrupt block resets only the three values.
+     * beeper_pin stays guarded; the two feature flags sit outside the guard at
+     * their original position so the reduced console fixture's `feature` tests
+     * can reach them, and the firmware order is unchanged.
+     */
+#endif
+    { "feature_beeper",     PARAM_DEF_U8, 0,   0, 1,   "-" },
+    { "feature_status_led", PARAM_DEF_U8, 1,   0, 1,   "-" },
+#ifndef PARAM_DEFAULTS_NO_MIXER
+    { "beeper_pin",         PARAM_DEF_U8, 255, 0, 255, "-" },
+    /*
+     * iNav 6.0 PG_RX_CONFIG.receiver_type (src/main/rx/rx.h:112,
+     * src/main/fc/settings.yaml:24,608-616).  Appended last for a safe
+     * parameter-prefix migration: old storage blobs keep every earlier index.
+     * NONE=0, SERIAL=1, MSP=2, SIM=3; only SERIAL has a serial backend here.
+     * The default is target-derived, like iNav's DEFAULT_RX_TYPE.
+     */
+    { "receiver_type",      PARAM_DEF_U8, PORT_CFG_DEFAULT_RX_TYPE, 0, 3, "-" },
+    /*
+     * iNav servoMixer_t.conditionId per mixer rule.  -1 means "always"; a
+     * value 0..63 names a logic condition that must evaluate true for the rule
+     * to act.  Appended as one block after receiver_type so every earlier index
+     * stays stable for parameter-prefix migration of old storage blobs.
+     */
+    { "mix_0_condition", PARAM_DEF_I32, -1, -1, 63, "-" },
+    { "mix_1_condition", PARAM_DEF_I32, -1, -1, 63, "-" },
+    { "mix_2_condition", PARAM_DEF_I32, -1, -1, 63, "-" },
+    { "mix_3_condition", PARAM_DEF_I32, -1, -1, 63, "-" },
+    { "mix_4_condition", PARAM_DEF_I32, -1, -1, 63, "-" },
+    { "mix_5_condition", PARAM_DEF_I32, -1, -1, 63, "-" },
+    { "mix_6_condition", PARAM_DEF_I32, -1, -1, 63, "-" },
+    { "mix_7_condition", PARAM_DEF_I32, -1, -1, 63, "-" },
+    { "mix_8_condition", PARAM_DEF_I32, -1, -1, 63, "-" },
+    /*
+     * iNav 8.0 settings.yaml:1380 PG_MIXER_PROFILE member (bool, OFF by
+     * default).  Stored in mixerProfiles[].mixer_config.motorDirectionInverted,
+     * the byte that used to be the explicit pad, so the PG 20 wire size and the
+     * v20 storage layout are unchanged.
+     */
+    { "motor_direction_inverted", PARAM_DEF_U8, 0, 0, 1, "-" },
+#endif
+    /*
+     * iNav PG_BOARD_ALIGNMENT (settings.yaml:875-892), PG_COMPASS_CONFIG
+     * (:492-497, :555-572) and PG_GPS_CONFIG (:1615-1670).  Appended after the
+     * mixer guard so every earlier index stays stable; the six alignment angles
+     * are in 0.1 degree.  gps_dyn_model, gps_min_sats and gps_auto_baud_max are
+     * deliberately absent because this tree has no consumer for them.
+     */
+    { "align_board_roll",  PARAM_DEF_I32, 0,  -1800, 3600, "cdeg" },
+    { "align_board_pitch", PARAM_DEF_I32, 0,  -1800, 3600, "cdeg" },
+    { "align_board_yaw",   PARAM_DEF_I32, 0,  -1800, 3600, "cdeg" },
+    { "align_mag",         PARAM_DEF_U8,  0,  0, 8, "-" },
+    { "align_mag_roll",    PARAM_DEF_I32, 0,  -1800, 3600, "cdeg" },
+    { "align_mag_pitch",   PARAM_DEF_I32, 0,  -1800, 3600, "cdeg" },
+    { "align_mag_yaw",     PARAM_DEF_I32, 0,  -1800, 3600, "cdeg" },
+    { "gps_provider",      PARAM_DEF_U8,  0,  0, 4, "-" },
+    { "gps_sbas_mode",     PARAM_DEF_U8,  6,  0, 6, "-" },
+    { "gps_auto_config",   PARAM_DEF_U8,  1,  0, 1, "-" },
+    { "gps_auto_baud",     PARAM_DEF_U8,  1,  0, 1, "-" },
+    { "gps_ublox_use_galileo", PARAM_DEF_U8, 0, 0, 1, "-" },
+    { "gps_ublox_use_beidou",  PARAM_DEF_U8, 0, 0, 1, "-" },
+    { "gps_ublox_use_glonass", PARAM_DEF_U8, 0, 0, 1, "-" },
+    { "gps_ublox_nav_hz",  PARAM_DEF_U8,  10, 5, 200, "-" },
+    /*
+     * Output/PWM block (iNav 6.0 settings.yaml:753-776, 1239-1245).  Appended
+     * at the tail and outside the mixer guard so the reduced console fixture
+     * (PARAM_DEFAULTS_NO_MIXER) still sees them.  motor_pwm_protocol defaults
+     * to STANDARD here, a deliberate deviation from iNav's ONESHOT125: this
+     * firmware only implements STANDARD, see docs/fc/requirements-output-feature.md.
+     * Values follow the settings.yaml:31-32 table order, so DSHOT600 is 6.
+     */
+    { "motor_pwm_protocol", PARAM_DEF_U8,  0,     0,     6,     "-" },
+    { "motor_pwm_rate",     PARAM_DEF_U16, 16000, 50,    32000, "Hz" },
+    { "servo_pwm_rate",     PARAM_DEF_U16, 50,    50,    498,   "Hz" },
+    { "min_command",        PARAM_DEF_U16, 1000,  0,     2000,  "us" },
+    { "max_throttle",       PARAM_DEF_U16, 1850,  1000,  2000,  "us" },
+#ifndef PARAM_DEFAULTS_NO_MIXER
+    /*
+     * iNav 8.0 settings.yaml PG_CONTROL_RATE_PROFILES (settings.yaml:1493-1645).
+     * These are the CLI names of the active control-rate profile; the PG 12
+     * record is the persisted copy and controlrate_profile.c keeps the two in
+     * step.  Ranges and defaults are the iNav ones (ROLL_PITCH_RATE 4..180,
+     * MANUAL_RATE 0..100, rate dynamics 25..175 / 10..95 / 0..95).
+     */
+    { "thr_mid",             PARAM_DEF_I32, 50,    0,    100,   "-" },
+    { "thr_expo",            PARAM_DEF_I32, 0,     0,    100,   "-" },
+    { "tpa_rate",            PARAM_DEF_I32, 0,     0,    100,   "-" },
+    { "tpa_breakpoint",      PARAM_DEF_I32, 1500,  1000, 2000,  "us" },
+    { "tpa_on_yaw",          PARAM_DEF_I32, 0,     0,    1,     "-" },
+    { "fw_tpa_time_constant", PARAM_DEF_I32, 1500, 0,    5000,  "ms" },
+    { "rc_expo",             PARAM_DEF_I32, 70,    0,    100,   "-" },
+    { "rc_yaw_expo",         PARAM_DEF_I32, 20,    0,    100,   "-" },
+    { "roll_rate",           PARAM_DEF_I32, 20,    4,    180,   "deg/s" },
+    { "pitch_rate",          PARAM_DEF_I32, 20,    4,    180,   "deg/s" },
+    { "yaw_rate",            PARAM_DEF_I32, 20,    1,    180,   "deg/s" },
+    { "manual_rc_expo",      PARAM_DEF_I32, 35,    0,    100,   "-" },
+    { "manual_rc_yaw_expo",  PARAM_DEF_I32, 20,    0,    100,   "-" },
+    { "manual_roll_rate",    PARAM_DEF_I32, 100,   0,    100,   "-" },
+    { "manual_pitch_rate",   PARAM_DEF_I32, 100,   0,    100,   "-" },
+    { "manual_yaw_rate",     PARAM_DEF_I32, 100,   0,    100,   "-" },
+    { "fpv_mix_degrees",     PARAM_DEF_I32, 0,     0,    50,    "deg" },
+    { "rate_dynamics_center_sensitivity", PARAM_DEF_I32, 100, 25, 175, "-" },
+    { "rate_dynamics_end_sensitivity",    PARAM_DEF_I32, 100, 25, 175, "-" },
+    { "rate_dynamics_center_correction",  PARAM_DEF_I32, 10,  10, 95,  "-" },
+    { "rate_dynamics_end_correction",     PARAM_DEF_I32, 10,  10, 95,  "-" },
+    { "rate_dynamics_center_weight",      PARAM_DEF_I32, 0,   0,  95,  "-" },
+    { "rate_dynamics_end_weight",         PARAM_DEF_I32, 0,   0,  95,  "-" },
 #endif
 };
 

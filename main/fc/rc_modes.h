@@ -134,6 +134,16 @@ bool rcModesSetCondition(uint8_t index,
                          const modeActivationCondition_t *condition);
 bool rcModesClearCondition(uint8_t index);
 
+/* Mirror one `mode_activation_<n>_<field>` parameter write into the PG table. */
+bool rcModesApplyParam(const char *name);
+
+/*
+ * True when the slot still holds the table installed by rcModesResetConditions():
+ * the compiled defaults for slots 0..11 and an empty slot for 12..39.  The CLI
+ * uses it to leave default conditions out of `diff`.
+ */
+bool rcModesConditionIsDefault(uint8_t index);
+
 uint8_t rcModesUsedConditionCount(void);
 
 modeOperator_e rcModesGetOperator(void);

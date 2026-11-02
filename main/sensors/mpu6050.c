@@ -1,8 +1,13 @@
 /*
- * S1 - Legacy IMU entry points, now a thin front end over the accgyro detect
- * chain. The per-part detect/init/read live in accgyro_mpu6050.c,
- * accgyro_mpu6500.c, accgyro_mpu9250.c and accgyro_icm20602.c; this file only keeps the public
- * mpu6050.h contract used by the MSP snapshot, calibration and the host tests.
+ * S1 - MPU-family public entry points.
+ *
+ * Probe, detect, status and the 14-byte read live here. The per-part register
+ * sequences are the single shared implementation in
+ * accgyro_mpu_common.c:mpuPartInit(), called both from these entry points and
+ * from the sensor-bus registry chain, so the two paths cannot diverge. That
+ * implementation follows iNav accgyro_mpu6050.c:63-113,
+ * accgyro_mpu6500.c:77-109 (which also serves the ICM20602) and
+ * accgyro_mpu9250.c:78-95.
  */
 #include "mpu6050.h"
 
@@ -12,10 +17,6 @@
 
 #define IMU_PARAM_NAME "imu_type"
 
-/*
- * C1 is an optional link dependency: test targets that compile this driver
- * alone must still link. The pattern matches main/pwm/pwm_output.c.
- */
 extern bool paramGet(const char *name, int32_t *out) __attribute__((weak));
 
 static gyroDev_t s_gyro;
@@ -45,27 +46,21 @@ imuType_t mpu6050RequestedType(void)
     }
 }
 
-static bool knownWhoAmI(uint8_t id)
+static imuType_t typeFromWhoAmI(uint8_t id)
 {
-    size_t count = 0U;
-    const accgyroDriver_t *table = sensorAccgyroDrivers(&count);
-
-    for (size_t i = 0; i < count; ++i) {
-        if (table[i].whoAmI == id) {
-            return true;
-        }
+    switch (id) {
+    case IMU_WHO_AM_I_MPU6050:
+        return IMU_TYPE_MPU6050;
+    case IMU_WHO_AM_I_MPU6500:
+        return IMU_TYPE_MPU6500;
+    case IMU_WHO_AM_I_MPU9250:
+    case 0x73U: /* MPU9255 shares the MPU9250 driver; iNav accgyro_mpu.h:22-24. */
+        return IMU_TYPE_MPU9250;
+    case IMU_WHO_AM_I_ICM20602:
+        return IMU_TYPE_ICM20602;
+    default:
+        return IMU_TYPE_UNKNOWN;
     }
-    return false;
-}
-
-static bool detectAt(const busDevice_t *bus, imuType_t type,
-                     sensorDetectResult_t *result)
-{
-    if (type == IMU_TYPE_AUTO) {
-        return sensorDetectAndInitChain(SENSOR_CLASS_ACCGYRO, (busDevice_t *)bus,
-                                        &s_gyro, result);
-    }
-    return sensorAccgyroInitForType(&s_gyro, bus, type, result);
 }
 
 bool mpu6050InitForType(imuType_t type)
@@ -88,8 +83,8 @@ bool mpu6050InitForType(imuType_t type)
 
     for (size_t i = 0; i < count; ++i) {
         busDevice_t bus;
-        sensorDetectResult_t result;
-        bool ok;
+        uint8_t whoAmI = 0U;
+        imuType_t detected;
 
         if (!halI2cProbe(addresses[i])) {
             continue;
@@ -99,26 +94,42 @@ bool mpu6050InitForType(imuType_t type)
         bus.instance = SENSOR_I2C_BUS_INSTANCE;
         bus.address = addresses[i];
 
-        ok = detectAt(&bus, type, &result);
-        if (result.whoAmIValid) {
-            sawId = true;
-            if (knownWhoAmI(result.whoAmI)) {
-                idKnown = true;
-            }
+        if (!mpuWhoAmIRead(&bus, &whoAmI)) {
+            continue;
+        }
+        sawId = true;
+        detected = typeFromWhoAmI(whoAmI);
+        if (detected != IMU_TYPE_UNKNOWN) {
+            idKnown = true;
         }
 
-        if (result.status == SENSOR_PROBE_INIT_FAILED ||
-            (ok && s_gyro.initFn != NULL && !s_gyro.dev.healthy)) {
+        if (type != IMU_TYPE_AUTO && detected != type) {
+            if (detected != IMU_TYPE_UNKNOWN) {
+                s_probeStatus = IMU_PROBE_TYPE_MISMATCH;
+            }
+            continue;
+        }
+        if (detected == IMU_TYPE_UNKNOWN) {
+            continue;
+        }
+
+        s_gyro.dev.busDev = bus;
+        s_gyro.dev.whoAmI = whoAmI;
+        s_gyro.dev.whoAmIValid = true;
+        s_gyro.type = detected;
+
+        if (!mpuPartInit(&bus, detected)) {
             s_probeStatus = IMU_PROBE_CONFIG_FAILED;
+            s_gyro.dev.healthy = false;
             s_gyro.dev.errors++;
             return false;
         }
-        if (ok && result.status == SENSOR_PROBE_OK) {
-            s_detected = s_gyro.type;
-            s_ready = true;
-            s_probeStatus = IMU_PROBE_OK;
-            return true;
-        }
+
+        s_gyro.dev.healthy = true;
+        s_detected = detected;
+        s_ready = true;
+        s_probeStatus = IMU_PROBE_OK;
+        return true;
     }
 
     if (!anyAck || !sawId) {
@@ -139,10 +150,14 @@ bool mpu6050Init(void)
 
 bool mpu6050Read(imuSample_t *out)
 {
-    if (out == NULL || !s_ready || s_gyro.readFn == NULL) {
+    if (out == NULL || !s_ready) {
         return false;
     }
-    return s_gyro.readFn(&s_gyro, out);
+    if (!mpuReadSample(&s_gyro.dev.busDev, out)) {
+        s_gyro.dev.errors++;
+        return false;
+    }
+    return true;
 }
 
 uint32_t mpu6050ErrorCount(void)

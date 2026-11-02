@@ -71,12 +71,46 @@ const sensorHealth_t *sensorBusHealth(void);
 - Bus access order is fixed to keep worst-case timing predictable.
 - A failed device is not retried more than once per second.
 
+### 4.1 Hardware selection
+
+`acc_hardware`, `baro_hardware` and `mag_hardware` are read once in
+`sensorBusInit()` and drive the probe:
+
+| Parameter value | Effect |
+|---|---|
+| 0 | the class is skipped: no probe, no bus traffic, and the service does not retry |
+| 1 | the existing detect chain runs (AUTODETECT) |
+| supported part id | only that part is probed; for the accelerometer a set id overrides `imu_type` |
+| anything else | the class is treated as a configuration error, reported as `wrong-id` in the probe summary with a log line |
+
+Supported ids are the same set the MSP validation accepts (see
+`main/sensors/sensor_bus.h`): acc 2/3/4/11 (MPU6000, MPU6500, MPU9250,
+MPU6050), baro 2 (BMP180/BMP085), mag 2/7 (HMC5883, QMC5883). The BMP180 path
+calls `bmp180BaroDetect()`/`bmp180BaroInit()` directly; a forced compass type is
+selected by `magDetectAndInitType()`, which reports `SENSOR_PROBE_ABSENT` for an
+address that cannot carry the requested part without touching the bus.
+
+### 4.2 I2C speed
+
+`i2c_speed` is an index, not a frequency. After the three probe chains finish,
+`sensorBusInit()` calls `halI2cSetSpeed()` once with the mapped rate: index 0 =
+400 kHz, 1 = 800 kHz, 2 = 100 kHz, 3 = 200 kHz. It runs last because the part
+drivers switch the clock themselves while initialising, so the configured rate
+is then the rate the sample reads use. A rejected switch is logged and does not
+abort the sensors that are already up.
+
 ## 5. Error handling
 
 - Individual device failure marks it absent but does not stop the others.
 - IMU absent means attitude cannot run; the attitude service reports invalid.
 - Barometer absent means altitude hold degrades (N6).
 - Magnetometer absent means yaw is gyro-only.
+- An unsupported hardware id is an explicit error: the class stays absent,
+  `sensorBusProbeStatus()` reports `SENSOR_PROBE_WRONG_ID` and one
+  `sensor: <name>=<id> unsupported` line is logged. A valid id selecting a part
+  that is not fitted reports `absent`, not an error.
+- A failed `halI2cSetSpeed()` is logged once and leaves the bus on the previous
+  rate; the other classes keep running.
 
 ## 6. Resource budget
 
@@ -98,6 +132,12 @@ const sensorHealth_t *sensorBusHealth(void);
   matching `*Errors` counter and keeps the last sample; two failures inside one
   second produce exactly one retry; a counter at `UINT32_MAX` increments to 0
   without a trap.
+- Hardware selection: all three parameters at 0 produce no bus access at all
+  and an absent class; a forced acc/baro/mag id selects that part while an
+  autodetect-only part at the same address is rejected; an unsupported id
+  reports `wrong-id` without blocking the other classes.
+- I2C speed: indices 0..3 issue exactly one `halI2cSetSpeed()` call each with
+  400000, 800000, 100000 and 200000 Hz.
 - HIL: 10-minute run, sample count within 1%.
 
 ## 8. Acceptance evidence

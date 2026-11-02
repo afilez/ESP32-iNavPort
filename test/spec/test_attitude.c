@@ -11,14 +11,21 @@
 
 #include "attitude.h"
 #include "fake_clock.h"
+#include "fixed.h"
+#include "gyro_analysis.h"
+#include "mahony.h"
 #include "mocks/mock_i2c.h"
 #include "param.h"
 #include "sensor_bus.h"
+#include "sensors/accgyro_mpu_common.h"
+#include "units.h"
 
 void sensorBusTestReset(void);
 
 #define ACCEL_LEVEL_RAW 2048
 #define DT_US 2000U
+
+#define FAKE_CLOCK_ORIGIN_MS 1000U
 
 static uint32_t s_usAdvance;
 
@@ -98,7 +105,7 @@ void setUp(void)
     mockI2cReset();
     mockI2cSetDevice(0x68, true);
     mockI2cSetRegister(0x68, 0x75, 0x68);
-    fakeClockReset(1000U);
+    fakeClockReset(FAKE_CLOCK_ORIGIN_MS);
     s_usAdvance = 0;
     (void)paramInit();
     sensorBusTestReset();
@@ -210,7 +217,9 @@ static void test_deadline_overrun_counts_once_and_publishes(void)
     TEST_ASSERT_EQUAL_UINT32(before + 1, attitudeMissedDeadlines());
     TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
     TEST_ASSERT_TRUE(snap.valid);
-    TEST_ASSERT_EQUAL_UINT32(1000, snap.timestampMs);
+    /* sensorBusInit() spent the MPU6050 150 ms settle before this sample. */
+    TEST_ASSERT_EQUAL_UINT32(FAKE_CLOCK_ORIGIN_MS + MPU6050_RESET_SETTLE_MS,
+                             snap.timestampMs);
 }
 
 static void test_unchanged_sample_skips_integration_and_deadline(void)
@@ -265,6 +274,180 @@ static void test_seqlock_snapshot_is_never_internally_torn(void)
     }
 }
 
+#define TONE_STEPS 800
+#define TONE_MEASURE_STEPS 120
+#define TONE_AMPLITUDE 2500
+#define TONE_PI 3.14159265358979323846
+#define TONE_SAMPLE_HZ 500.0
+
+static int16_t toneSample(int n)
+{
+    double t = (double)n / TONE_SAMPLE_HZ;
+    double value = TONE_AMPLITUDE * sin(2.0 * TONE_PI * 62.5 * t) +
+                   TONE_AMPLITUDE * sin(2.0 * TONE_PI * 93.75 * t) +
+                   TONE_AMPLITUDE * sin(2.0 * TONE_PI * 31.25 * t);
+
+    return (int16_t)lround(value);
+}
+
+static int32_t currentRoll(void)
+{
+    attitudeSnapshot_t snap;
+
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    return snap.rollCentideg;
+}
+
+static void runTone(int steps, int32_t *minRoll, int32_t *maxRoll)
+{
+    int32_t min = INT32_MAX;
+    int32_t max = INT32_MIN;
+
+    for (int i = 0; i < steps; i++) {
+        setBurst(0, 0, ACCEL_LEVEL_RAW, toneSample(i), 0, 0);
+        step(DT_US);
+        if (i >= steps - TONE_MEASURE_STEPS) {
+            int32_t roll = currentRoll();
+
+            if (roll < min) {
+                min = roll;
+            }
+            if (roll > max) {
+                max = roll;
+            }
+        }
+    }
+    *minRoll = min;
+    *maxRoll = max;
+}
+
+static void test_gyro_filter_default_is_enabled_and_zero_input_is_level(void)
+{
+    attitudeSnapshot_t snap;
+    int32_t enabled = 0;
+
+    TEST_ASSERT_TRUE(paramGet("dynamic_gyro_notch_enabled", &enabled));
+    TEST_ASSERT_EQUAL_INT32(1, enabled);
+
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+    TEST_ASSERT_EQUAL_UINT32(0, attitudeGyroFilterRetunes());
+
+    for (int i = 0; i < 200; i++) {
+        step(DT_US);
+    }
+
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_TRUE(snap.valid);
+    TEST_ASSERT_INT32_WITHIN(50, 0, snap.rollCentideg);
+    TEST_ASSERT_INT32_WITHIN(50, 0, snap.pitchCentideg);
+    TEST_ASSERT_INT32_WITHIN(50, 0, snap.yawCentideg);
+    TEST_ASSERT_EQUAL_UINT32(0, attitudeMissedDeadlines());
+    TEST_ASSERT_EQUAL_UINT32(0, attitudeGyroFilterRetunes());
+}
+
+static void test_disabled_gyro_filter_is_bit_exact_bypass(void)
+{
+    mahonyState_t ref;
+    quat_t refQ;
+    q15_t refGyro[3];
+    q15_t refAccel[3];
+    attitudeSnapshot_t snap;
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("dynamic_gyro_notch_enabled", 0, &applied));
+    TEST_ASSERT_EQUAL_INT32(0, applied);
+
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+
+    mahonyInit(&ref, 32768, 1311, 7282);
+    quatIdentity(&refQ);
+    refAccel[0] = 0;
+    refAccel[1] = 0;
+    refAccel[2] = q15Mul(ACCEL_LEVEL_RAW, 32767);
+
+    for (int i = 0; i < 300; i++) {
+        int16_t gx = (int16_t)(((i * 37) % 2001) - 1000);
+        int16_t gy = (int16_t)(((i * 53) % 1601) - 800);
+        int16_t gz = (int16_t)(((i * 29) % 1201) - 600);
+
+        setBurst(0, 0, ACCEL_LEVEL_RAW, gx, gy, gz);
+        step(DT_US);
+
+        refGyro[0] = gx;
+        refGyro[1] = gy;
+        refGyro[2] = gz;
+        mahonyUpdate(&ref, refGyro, refAccel, DT_US, &refQ);
+        quatNormalize(&refQ);
+
+        TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+        TEST_ASSERT_EQUAL_INT32(refQ.w, snap.q.w);
+        TEST_ASSERT_EQUAL_INT32(refQ.x, snap.q.x);
+        TEST_ASSERT_EQUAL_INT32(refQ.y, snap.q.y);
+        TEST_ASSERT_EQUAL_INT32(refQ.z, snap.q.z);
+    }
+
+    TEST_ASSERT_EQUAL_UINT32(0, attitudeGyroFilterRetunes());
+}
+
+static void test_tone_is_attenuated_through_attitude_update(void)
+{
+    int32_t minRoll;
+    int32_t maxRoll;
+    int32_t disabledRange;
+    int32_t enabledRange;
+    int32_t applied = 0;
+    uint16_t centres[GYRO_NOTCH_PEAK_COUNT];
+
+    TEST_ASSERT_TRUE(paramSet("dynamic_gyro_notch_enabled", 0, &applied));
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+    runTone(TONE_STEPS, &minRoll, &maxRoll);
+    disabledRange = maxRoll - minRoll;
+
+    sensorBusTestReset();
+    TEST_ASSERT_TRUE(paramSet("dynamic_gyro_notch_enabled", 1, &applied));
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+    runTone(TONE_STEPS, &minRoll, &maxRoll);
+    enabledRange = maxRoll - minRoll;
+
+    TEST_ASSERT_TRUE(disabledRange > 0);
+    TEST_ASSERT_TRUE(enabledRange * 2 < disabledRange);
+
+    TEST_ASSERT_TRUE(gyroAnalysisGetCentres(0, centres));
+    TEST_ASSERT_UINT16_WITHIN(16, 125, centres[0]);
+    TEST_ASSERT_UINT16_WITHIN(16, 250, centres[1]);
+    TEST_ASSERT_UINT16_WITHIN(16, 375, centres[2]);
+}
+
+static void test_config_change_retunes_without_attitude_discontinuity(void)
+{
+    attitudeSnapshot_t before;
+    attitudeSnapshot_t after;
+    int32_t applied = 0;
+
+    setBurst(0, ACCEL_LEVEL_RAW, 0, 0, 0, 0);
+    startBus();
+    for (int i = 0; i < 1000; i++) {
+        step(DT_US);
+    }
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&before));
+    TEST_ASSERT_EQUAL_UINT32(0, attitudeGyroFilterRetunes());
+
+    TEST_ASSERT_TRUE(paramSet("dynamic_gyro_notch_q", 800, &applied));
+    TEST_ASSERT_EQUAL_INT32(800, applied);
+    setBurst(0, ACCEL_LEVEL_RAW, 0, 0, 0, 0);
+    step(DT_US);
+
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&after));
+    TEST_ASSERT_EQUAL_UINT32(1, attitudeGyroFilterRetunes());
+    TEST_ASSERT_INT32_WITHIN(100, before.rollCentideg, after.rollCentideg);
+    TEST_ASSERT_INT32_WITHIN(100, before.pitchCentideg, after.pitchCentideg);
+    TEST_ASSERT_INT32_WITHIN(100, before.yawCentideg, after.yawCentideg);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -275,5 +458,9 @@ int main(void)
     RUN_TEST(test_deadline_overrun_counts_once_and_publishes);
     RUN_TEST(test_unchanged_sample_skips_integration_and_deadline);
     RUN_TEST(test_seqlock_snapshot_is_never_internally_torn);
+    RUN_TEST(test_gyro_filter_default_is_enabled_and_zero_input_is_level);
+    RUN_TEST(test_disabled_gyro_filter_is_bit_exact_bypass);
+    RUN_TEST(test_tone_is_attenuated_through_attitude_update);
+    RUN_TEST(test_config_change_retunes_without_attitude_discontinuity);
     return UNITY_END();
 }

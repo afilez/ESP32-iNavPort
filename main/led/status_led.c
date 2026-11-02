@@ -1,46 +1,76 @@
 #include "status_led.h"
 
-#include "hal_ws2812.h"
+#include "hal_gpio_led.h"
 
-typedef struct {
-    uint8_t r;
-    uint8_t g;
-    uint8_t b;
-} statusLedRgb_t;
-
-static const statusLedRgb_t s_stateColours[STATUS_LED_STATE_COUNT] = {
-    [STATUS_LED_BOOT] = {0, 0, 255},
-    [STATUS_LED_DISARMED] = {0, 255, 0},
-    [STATUS_LED_ARMED] = {255, 0, 0},
-    [STATUS_LED_FAILSAFE] = {255, 255, 0},
-    [STATUS_LED_CALIBRATING] = {0, 255, 255},
-    [STATUS_LED_NO_FIX] = {255, 0, 255},
-    [STATUS_LED_ERROR] = {255, 255, 255},
-};
+#define STATUS_LED_BOOT_MS          200u
+#define STATUS_LED_BLINK_HALF_MS    100u
+#define STATUS_LED_SLOW_HALF_MS     500u
+#define STATUS_LED_PULSE_MS         100u
+#define STATUS_LED_PULSE_GAP_MS     500u
+#define STATUS_LED_PULSE_STEP_MS    (STATUS_LED_PULSE_MS + STATUS_LED_PULSE_GAP_MS)
+#define STATUS_LED_NO_FIX_PULSES    2u
+#define STATUS_LED_ERROR_PULSES     3u
 
 static statusLedState_t s_state = STATUS_LED_BOOT;
-static uint8_t s_brightness = 255;
+static uint8_t s_brightness = 255u;
 static bool s_enabled = true;
-static bool s_initialized = false;
-static bool s_writtenValid = false;
-static uint8_t s_writtenGrb[3];
+static int8_t s_pin = -1;
+static bool s_initialized;
+static bool s_levelValid;
+static bool s_levelOn;
 
-static uint8_t scaleChannel(uint8_t channel, uint8_t brightness)
+static statusLedState_t s_patternState = STATUS_LED_STATE_COUNT;
+static uint32_t s_patternSinceMs;
+static bool s_patternValid;
+
+static bool pulseBurst(uint32_t elapsed, uint32_t pulses)
 {
-    uint16_t scaled = (uint16_t)channel * (uint16_t)brightness;
+    uint32_t period = pulses * STATUS_LED_PULSE_STEP_MS;
+    uint32_t phase = elapsed % period;
 
-    return (uint8_t)((scaled + 127u) / 255u);
+    return (phase % STATUS_LED_PULSE_STEP_MS) < STATUS_LED_PULSE_MS;
 }
 
-bool statusLedInit(void)
+static bool patternLevel(statusLedState_t state, uint32_t elapsed)
 {
-    if (!halWs2812Init(STATUS_LED_GPIO)) {
-        s_initialized = false;
+    switch (state) {
+    case STATUS_LED_BOOT:
+        return elapsed < STATUS_LED_BOOT_MS;
+    case STATUS_LED_DISARMED:
+        return false;
+    case STATUS_LED_ARMED:
+        return true;
+    case STATUS_LED_FAILSAFE:
+        return (elapsed % (2u * STATUS_LED_BLINK_HALF_MS)) <
+               STATUS_LED_BLINK_HALF_MS;
+    case STATUS_LED_CALIBRATING:
+        return (elapsed % (2u * STATUS_LED_SLOW_HALF_MS)) <
+               STATUS_LED_SLOW_HALF_MS;
+    case STATUS_LED_NO_FIX:
+        return pulseBurst(elapsed, STATUS_LED_NO_FIX_PULSES);
+    case STATUS_LED_ERROR:
+        return pulseBurst(elapsed, STATUS_LED_ERROR_PULSES);
+    case STATUS_LED_STATE_COUNT:
+    default:
+        return false;
+    }
+}
+
+bool statusLedInit(int8_t pin)
+{
+    s_pin = pin;
+    s_initialized = false;
+    s_levelValid = false;
+    s_patternValid = false;
+
+    if (!halGpioLedInit(pin)) {
+        if (pin < 0) {
+            s_enabled = false;
+        }
         return false;
     }
 
     s_initialized = true;
-    s_writtenValid = false;
     return true;
 }
 
@@ -63,35 +93,36 @@ void statusLedSetEnabled(bool enabled)
     s_enabled = enabled;
 }
 
-void statusLedUpdate(void)
+void statusLedTick(uint32_t nowMs)
 {
-    uint8_t r = 0;
-    uint8_t g = 0;
-    uint8_t b = 0;
+    bool on = false;
+    uint32_t elapsed;
 
     if (!s_initialized) {
+        if (s_pin < 0 || !halGpioLedInit(s_pin)) {
+            return;
+        }
+        s_initialized = true;
+        s_levelValid = false;
+        s_patternValid = false;
+    }
+
+    if (!s_patternValid || s_patternState != s_state) {
+        s_patternState = s_state;
+        s_patternSinceMs = nowMs;
+        s_patternValid = true;
+    }
+
+    elapsed = nowMs - s_patternSinceMs;
+    if (s_enabled && s_brightness != 0u) {
+        on = patternLevel(s_state, elapsed);
+    }
+
+    if (s_levelValid && s_levelOn == on) {
         return;
     }
 
-    if (s_enabled) {
-        const statusLedRgb_t *colour = &s_stateColours[s_state];
-
-        r = scaleChannel(colour->r, s_brightness);
-        g = scaleChannel(colour->g, s_brightness);
-        b = scaleChannel(colour->b, s_brightness);
-    }
-
-    if (s_writtenValid && s_writtenGrb[0] == r && s_writtenGrb[1] == g &&
-        s_writtenGrb[2] == b) {
-        return;
-    }
-
-    if (!halWs2812WriteGrb(r, g, b)) {
-        return;
-    }
-
-    s_writtenGrb[0] = r;
-    s_writtenGrb[1] = g;
-    s_writtenGrb[2] = b;
-    s_writtenValid = true;
+    halGpioLedWrite(on);
+    s_levelOn = on;
+    s_levelValid = true;
 }

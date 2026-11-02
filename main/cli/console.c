@@ -7,17 +7,28 @@
 
 #include "console.h"
 
+#include "config/feature_map.h"
 #include "config/param.h"
+#include "config/pg.h"
 #include "config/port_config.h"
+#include "control/control.h"
 #include "control/mixer.h"
+#include "fc/controlrate_profile.h"
+#include "fc/legacy_config.h"
+#include "fc/logic_conditions.h"
+#include "fc/rc_adjustments.h"
 #include "fc/rc_modes.h"
 #include "config/storage.h"
 #include "hal_console.h"
 #include "hal_i2c.h"
+#include "led/led_config.h"
+#include "led/led_effect.h"
 #include "nav/waypoint.h"
 #include "platform.h"
+#include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
 #include "sched/scheduler.h"
+#include "sensors/battery.h"
 #include "sensors/calibration.h"
 #include "sensors/driver_registry.h"
 #include "sensors/sensor_bus.h"
@@ -36,8 +47,6 @@ extern uint16_t waypointCount(void) __attribute__((weak));
 /* Host console targets do not link the output layer. */
 extern bool rcOutputIsArmed(void) __attribute__((weak));
 extern bool rcOutputRearmRequired(void) __attribute__((weak));
-extern uint8_t pwmOutputGetPulses(uint16_t *out, uint8_t maxChannels)
-    __attribute__((weak));
 
 #include <stddef.h>
 #include <stdio.h>
@@ -70,7 +79,7 @@ extern uint8_t pwmOutputGetPulses(uint16_t *out, uint8_t maxChannels)
 #define LINE_MAX            64
 #define LINE_DATA_MAX       (LINE_MAX - 1)
 #define MAX_COMMANDS        72
-#define MAX_ARGS            8
+#define MAX_ARGS            16
 #define CLI_ENTRY_QUIET_MS  100U
 
 #define CLI_BANNER \
@@ -111,11 +120,38 @@ static bool s_modeNavValid;
 static bool s_modeAttitudeValid;
 
 /* P2b streaming dump/diff state (contract section 4.8). */
+typedef enum {
+    DUMP_BLOCK_VERSION = 0,
+    DUMP_BLOCK_MASTER,
+    DUMP_BLOCK_PROFILE,
+    DUMP_BLOCK_RATEPROFILE,
+    DUMP_BLOCK_MIXER_PROFILE,
+    DUMP_BLOCK_SERIAL,
+    DUMP_BLOCK_AUX,
+    DUMP_BLOCK_MAP,
+    DUMP_BLOCK_RXRANGE,
+    DUMP_BLOCK_LOGIC,
+    DUMP_BLOCK_GVAR,
+    DUMP_BLOCK_ADJRANGE,
+    DUMP_BLOCK_SMIX,
+    DUMP_BLOCK_SERVO,
+    DUMP_BLOCK_SET,
+    DUMP_BLOCK_SAVE,
+    DUMP_BLOCK_COUNT
+} dumpBlock_t;
+
+typedef enum {
+    DUMP_STEP_WROTE = 0,
+    DUMP_STEP_DONE,
+    DUMP_STEP_PAUSED
+} dumpStep_t;
+
 static bool s_dumpActive;
 static bool s_dumpIsDiff;
 static bool s_dumpShowDefaults;
+static uint8_t s_dumpBlock;
 static unsigned s_dumpIndex;
-static uint8_t s_dumpStage;
+static bool s_dumpBlockStarted;
 
 static bool cmdHelp(int argc, char **argv);
 static bool cmdVersion(int argc, char **argv);
@@ -123,32 +159,51 @@ static bool cmdStatus(int argc, char **argv);
 static bool cmdPid(int argc, char **argv);
 static bool cmdWp(int argc, char **argv);
 static bool asciiEqualsIgnoreCase(const char *a, const char *b);
+static void writeSerialError(const char *text);
 static bool cmdExit(int argc, char **argv);
 static bool cmdStub(int argc, char **argv);
 static bool cmdGet(int argc, char **argv);
+static bool cmdFeature(int argc, char **argv);
+static bool cmdLed(int argc, char **argv);
+static bool cmdColor(int argc, char **argv);
 static bool cmdSet(int argc, char **argv);
 static bool cmdDump(int argc, char **argv);
 static bool cmdDiff(int argc, char **argv);
 static bool cmdDefaults(int argc, char **argv);
 static bool cmdSave(int argc, char **argv);
 static bool cmdSerial(int argc, char **argv);
+static bool cmdResource(int argc, char **argv);
 #ifndef CONSOLE_NO_SENSOR_TASKS
 static bool cmdRx(int argc, char **argv);
 #endif
 static bool cmdCalib(int argc, char **argv);
 static bool cmdPitot(int argc, char **argv);
 static bool cmdAux(int argc, char **argv);
+static bool cmdLogic(int argc, char **argv);
+static bool cmdGvar(int argc, char **argv);
+static bool cmdAdjRange(int argc, char **argv);
+static bool cmdProfile(int argc, char **argv);
+static bool cmdRateProfile(int argc, char **argv);
+static bool cmdBatteryProfile(int argc, char **argv);
+static bool cmdMixerProfile(int argc, char **argv);
+static bool cmdSmix(int argc, char **argv);
+static bool cmdServo(int argc, char **argv);
+static bool cmdMap(int argc, char **argv);
+static bool cmdRxRange(int argc, char **argv);
 static bool cmdMixer(int argc, char **argv);
+static bool cmdMotorMix(int argc, char **argv);
+static bool cmdMotor(int argc, char **argv);
 static bool cmdMode(int argc, char **argv);
 #ifndef CONSOLE_NO_SENSOR_TASKS
 static bool cmdSensors(int argc, char **argv);
 static bool cmdTasks(int argc, char **argv);
 static bool cmdI2cScan(int argc, char **argv);
+static bool cmdI2cRead(int argc, char **argv);
 #endif
 static void handleMsp(void);
 
 static const consoleCmdDef_t s_defaultCommands[] = {
-    { "adjrange", cmdStub, " - configure adjustment ranges" },
+    { "adjrange", cmdAdjRange, " - configure adjustment ranges" },
     { "assert", cmdStub, " - " },
     { "aux", cmdAux,
       " - configure modes\r\n\t"
@@ -159,8 +214,8 @@ static const consoleCmdDef_t s_defaultCommands[] = {
     { "bind_rx", cmdStub, " - initiate binding for RX SPI or SRXL2" },
     { "bootlog", cmdStub, " - show boot events" },
     { "calib", cmdCalib,
-      " - run sensor calibration\r\n\t[accel|gyro|abort|status]" },
-    { "color", cmdStub, " - configure colors" },
+      " - run sensor calibration\r\n\t[accel|gyro|mag|abort|status]" },
+    { "color", cmdColor, " - configure colors" },
     { "mode_color", cmdStub, " - configure mode and special colors" },
     { "cli_delay", cmdStub, " - CLI Delay\r\n\tDelay in ms" },
     { "defaults", cmdDefaults, " - reset to defaults and reboot" },
@@ -173,7 +228,7 @@ static const consoleCmdDef_t s_defaultCommands[] = {
       "[master|battery_profile|profile|rates|all] {showdefaults}" },
     { "eleres_bind", cmdStub, "" },
     { "exit", cmdExit, "" },
-    { "feature", cmdStub, " - configure features\r\n\tlist\r\n\t<+|->[name]" },
+    { "feature", cmdFeature, " - configure features\r\n\tlist\r\n\t<+|->[name]" },
     { "blackbox", cmdStub,
       " - configure blackbox fields\r\n\tlist\r\n\t<+|->[name]" },
     { "flash_erase", cmdStub, " - erase flash chip" },
@@ -185,31 +240,39 @@ static const consoleCmdDef_t s_defaultCommands[] = {
     { "gpspassthrough", cmdStub, " - passthrough gps to serial" },
     { "help", cmdHelp, "" },
 #ifndef CONSOLE_NO_SENSOR_TASKS
+    { "i2cread", cmdI2cRead,
+      " - read I2C registers (project extension; no iNav counterpart)\r\n\t"
+      "<addr> <reg> [len]" },
     { "i2cscan", cmdI2cScan, " - scan the I2C bus for devices" },
 #endif
-    { "led", cmdStub, " - configure leds" },
+    { "led", cmdLed, " - configure leds" },
     { "ledpinpwm", cmdStub,
       " - start/stop PWM on LED pin, 0..100 duty ratio\r\n\t[<value>]\r\n" },
-    { "map", cmdStub, " - configure rc channel order\r\n\t[<map>]" },
+    { "map", cmdMap, " - configure rc channel order\r\n\t[<map>]" },
     { "memory", cmdStub, " - view memory usage" },
     { "mixer", cmdMixer,
       " - show the 16-servo mixer table\r\n\t"
-      "<target> <source> <rate> <speed> <condition> <pulse>" },
-    { "mmix", cmdStub, " - custom motor mixer" },
+      "<target> <source> <rate> <speed> <condition>" },
+    { "mmix", cmdMotorMix, " - custom motor mixer" },
     { "mode", cmdMode,
       " - show output mode, validity, arm and active modes" },
-    { "motor", cmdStub, " - get/set motor\r\n\t<index> [<value>]" },
+    { "motor", cmdMotor, " - get/set motor\r\n\t<index> [<value>]" },
     { "msc", cmdStub, " - switch into msc mode" },
     { "play_sound", cmdStub, "\r\n\t[<index>]\r\n" },
-    { "profile", cmdStub, " - change profile\r\n\t[<index>]" },
-    { "battery_profile", cmdStub, " - change battery profile\r\n\t[<index>]" },
-    { "mixer_profile", cmdStub, " - change mixer profile\r\n\t[<index>]" },
-    { "resource", cmdStub, " - view currently used resources" },
+    { "profile", cmdProfile, " - change profile\r\n\t[<index>]" },
+    { "battery_profile", cmdBatteryProfile,
+      " - change battery profile\r\n\t[<index>]" },
+    { "mixer_profile", cmdMixerProfile,
+      " - change mixer profile\r\n\t[<index>]" },
+    { "rateprofile", cmdRateProfile,
+      " - change rate profile\r\n\t[<index>]" },
+    { "resource", cmdResource,
+      " - list GPIO pin ownership\r\n\t[<pin>]" },
 #ifndef CONSOLE_NO_SENSOR_TASKS
     { "rx", cmdRx,
       " - show receiver provider, link state and channels" },
 #endif
-    { "rxrange", cmdStub, " - configure rx channel ranges" },
+    { "rxrange", cmdRxRange, " - configure rx channel ranges" },
     { "safehome", cmdStub, " - safe home list" },
     { "save", cmdSave, " - save and reboot" },
 #ifndef CONSOLE_NO_SENSOR_TASKS
@@ -219,17 +282,19 @@ static const consoleCmdDef_t s_defaultCommands[] = {
     { "serialpassthrough", cmdStub,
       " - passthrough serial data to port\r\n\t"
       "<id> [baud] [mode] : passthrough to serial" },
-    { "servo", cmdStub, " - configure servos" },
-    { "logic", cmdStub,
+    { "servo", cmdServo,
+      " - configure servo output travel\r\n\t"
+      "<index> <min> <max> <middle> <rate>\r\n\treset" },
+    { "logic", cmdLogic,
       " - configure logic conditions\r\n\t"
       "<rule> <enabled> <activatorId> <operation> <operand A type> "
       "<operand A value> <operand B type> <operand B value> <flags>\r\n"
       "\treset\r\n" },
-    { "gvar", cmdStub,
+    { "gvar", cmdGvar,
       " - configure global variables\r\n\t"
-      "<gvar> <default> <min> <max>\r\n\treset\r\n" },
+      "[<index> <value>]\r\n\treset" },
     { "pid", cmdPid,
-      " - show PID controller gains\r\n\t[roll|pitch|yaw]" },
+      " - show PID gains and live runtime state\r\n\t[roll|pitch|yaw]" },
 #ifndef CONSOLE_NO_SENSOR_TASKS
     { "pitot", cmdPitot,
       " - show MSP pitot pressure, temperature, age and counters" },
@@ -240,7 +305,7 @@ static const consoleCmdDef_t s_defaultCommands[] = {
       "<part2 type> <part2 value> <visibility type> <visibility value> "
       "<text>\r\n" },
     { "set", cmdSet, " - change setting\r\n\t[<name>=<value>]" },
-    { "smix", cmdStub,
+    { "smix", cmdSmix,
       " - servo mixer\r\n\t"
       "<rule> <servo> <source> <rate> <speed> <conditionId>\r\n\treset\r\n" },
     { "sd_info", cmdStub, " - sdcard info" },
@@ -327,9 +392,42 @@ static bool cmdVersion(int argc, char **argv)
     return true;
 }
 
+static bool schedulerTaskRateHz(const char *name, unsigned long *hz)
+{
+    uint32_t count = schedulerTaskCount();
+
+    for (uint32_t i = 0U; i < count; i++) {
+        schedulerTaskInfo_t info;
+
+        if (!schedulerGetTaskInfo(i, &info) || info.name == NULL ||
+            strcmp(info.name, name) != 0) {
+            continue;
+        }
+        *hz = (unsigned long)info.hz;
+        return true;
+    }
+    return false;
+}
+
+static void formatSchedulerRate(char *out, size_t size, const char *taskName)
+{
+    unsigned long hz;
+
+    if (schedulerTaskRateHz(taskName, &hz)) {
+        snprintf(out, size, "%lu", hz);
+    } else {
+        snprintf(out, size, "n/a");
+    }
+}
+
 static bool cmdStatus(int argc, char **argv)
 {
     char text[128];
+    char cycle[8];
+    char pidRate[8];
+    char rxRate[8];
+    char systemRate[8];
+    uint16_t cycleUs = mspFcSnapshotCycleTimeUs();
 
     (void)argc;
     (void)argv;
@@ -337,8 +435,25 @@ static bool cmdStatus(int argc, char **argv)
     snprintf(text, sizeof(text), "System Uptime: %lu seconds\r\n",
              (unsigned long)(platformMillis() / 1000U));
     writeStr(text);
-    writeStr("System load: 0, cycle time: 0, PID rate: 0, RX rate: 0, "
-             "System rate: 0\r\n");
+
+    /*
+     * The control loop carries both PID processing and the RX bridge pass, so
+     * all three rates come from that one registered slot; a missing slot has
+     * no measurement and prints n/a.  System load has no estimator in this
+     * firmware (see the G2 note in fc-full-alignment/learnings.md).
+     */
+    if (cycleUs != 0U) {
+        snprintf(cycle, sizeof(cycle), "%u", (unsigned)cycleUs);
+    } else {
+        snprintf(cycle, sizeof(cycle), "n/a");
+    }
+    formatSchedulerRate(pidRate, sizeof(pidRate), "control+console");
+    formatSchedulerRate(rxRate, sizeof(rxRate), "control+console");
+    formatSchedulerRate(systemRate, sizeof(systemRate), "control+console");
+    snprintf(text, sizeof(text),
+             "System load: n/a, cycle time: %s, PID rate: %s, RX rate: %s, "
+             "System rate: %s\r\n", cycle, pidRate, rxRate, systemRate);
+    writeStr(text);
     writeStr("Arming disabled flags:\r\n");
     return true;
 }
@@ -354,6 +469,56 @@ static const char *const s_pidGainNames[PID_AXIS_COUNT][3] = {
     { "pid_pitch_kp", "pid_pitch_ki", "pid_pitch_kd" },
     { "pid_yaw_kp", "pid_yaw_ki", "pid_yaw_kd" }
 };
+
+/* Q16.16 -> "-12.50": integer-only split, truncating the fraction to 2 digits. */
+static void writeQ16(char *out, size_t size, q16_t value)
+{
+    long raw = (long)value;
+    bool negative = raw < 0;
+    unsigned long magnitude = negative ? 0UL - (unsigned long)raw
+                                       : (unsigned long)raw;
+    unsigned long whole = magnitude >> 16;
+    unsigned long frac = ((magnitude & 0xFFFFUL) * 100UL) >> 16;
+
+    snprintf(out, size, "%s%lu.%02lu", negative ? "-" : "", whole, frac);
+}
+
+static void writePidAxisDebug(const char *name, const controlPidAxisDebug_t *axis)
+{
+    char sp[16];
+    char meas[16];
+    char output[16];
+    char integ[16];
+    char line[128];
+    int n;
+
+    writeQ16(sp, sizeof(sp), axis->rateSp);
+    writeQ16(meas, sizeof(meas), axis->rateMeasured);
+    writeQ16(output, sizeof(output), axis->output);
+    writeQ16(integ, sizeof(integ), axis->integ);
+    n = snprintf(line, sizeof(line), "%-6s sp=%s meas=%s out=%s integ=%s\r\n",
+                 name, sp, meas, output, integ);
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+}
+
+static void writePidLiveState(int first, int last)
+{
+    controlPidDebug_t debug;
+    const controlPidAxisDebug_t *axes[PID_AXIS_COUNT];
+
+    if (!controlGetPidDebug(&debug) || !debug.valid) {
+        writeStr("pid: invalid\r\n");
+        return;
+    }
+    axes[0] = &debug.roll;
+    axes[1] = &debug.pitch;
+    axes[2] = &debug.yaw;
+    for (int axis = first; axis <= last; ++axis) {
+        writePidAxisDebug(s_pidAxisNames[axis], axes[axis]);
+    }
+}
 
 /*
  * Control falls back to these values when a pid_* parameter is absent
@@ -434,6 +599,7 @@ static bool cmdPid(int argc, char **argv)
             }
         }
     }
+    writePidLiveState(first, last);
     return true;
 }
 
@@ -460,6 +626,7 @@ static void leaveCli(void)
     s_line[0] = '\0';
     s_promptPending = false;
     s_promptRedraw = false;
+    /* iNav reboots on `exit` and Ctrl-D as well (cli.c:3252-3269). */
     s_resetRequested = true;
 }
 
@@ -545,11 +712,23 @@ static bool cmdCalib(int argc, char **argv)
         return false;
     }
 
+    if (asciiEqualsIgnoreCase(arg, "mag")) {
+        if (calibStart(CALIB_MAG)) {
+            writeStr("Calibration started: mag\r\n");
+            return true;
+        }
+        writeStr("### ERROR: Calibration refused: ");
+        writeStr(calibLastReason());
+        writeStr("\r\n");
+        return false;
+    }
+
     if (asciiEqualsIgnoreCase(arg, "abort")) {
         calibState_t state = calibGetState();
 
         calibAbort();
-        if (state == CALIB_GYRO || state == CALIB_ACCEL) {
+        if (state == CALIB_GYRO || state == CALIB_ACCEL ||
+            state == CALIB_MAG) {
             writeStr("Calibration aborted\r\n");
         } else {
             writeStr("Calibration not running\r\n");
@@ -730,6 +909,85 @@ static bool cmdI2cScan(int argc, char **argv)
     return true;
 }
 
+/*
+ * Project extension (no iNav counterpart): read one or more registers from a
+ * 7-bit I2C address. The number is hexadecimal when prefixed 0x, decimal
+ * otherwise; a leading sign is rejected so "-1" cannot wrap into the range.
+ */
+static bool parseI2cNumber(const char *text, unsigned long *out)
+{
+    const char *digits = text;
+    char *end = NULL;
+    int base = 10;
+    unsigned long value;
+
+    if (text == NULL || text[0] == '\0') {
+        return false;
+    }
+    if (text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
+        base = 16;
+        digits = text + 2;
+        if (digits[0] == '\0') {
+            return false;
+        }
+    }
+    for (const char *p = digits; *p != '\0'; ++p) {
+        bool hexDigit = (*p >= '0' && *p <= '9') ||
+                        (*p >= 'a' && *p <= 'f') ||
+                        (*p >= 'A' && *p <= 'F');
+
+        if (base == 16 ? !hexDigit : (*p < '0' || *p > '9')) {
+            return false;
+        }
+    }
+    value = strtoul(digits, &end, base);
+    if (end == digits || *end != '\0') {
+        return false;
+    }
+    *out = value;
+    return true;
+}
+
+static bool cmdI2cRead(int argc, char **argv)
+{
+    char line[64];
+    uint8_t data[16];
+    unsigned long addr;
+    unsigned long reg;
+    unsigned long len = 1UL;
+
+    if (argc < 3 || argc > 4) {
+        writeStr("Usage: i2cread <addr> <reg> [len]\r\n");
+        return false;
+    }
+    if (!parseI2cNumber(argv[1], &addr) || addr > 0x7FUL) {
+        writeStr("### ERROR: i2cread address must be 0x00..0x7F\r\n");
+        return false;
+    }
+    if (!parseI2cNumber(argv[2], &reg) || reg > 0xFFUL) {
+        writeStr("### ERROR: i2cread register must be 0x00..0xFF\r\n");
+        return false;
+    }
+    if (argc == 4 &&
+        (!parseI2cNumber(argv[3], &len) || len < 1UL || len > sizeof(data))) {
+        writeStr("### ERROR: i2cread length must be 1..16\r\n");
+        return false;
+    }
+
+    if (!halI2cRead((uint8_t)addr, (uint8_t)reg, data, (size_t)len)) {
+        snprintf(line, sizeof(line), "i2cread: 0x%02X [0x%02X] failed\r\n",
+                 (unsigned)addr, (unsigned)reg);
+        writeStr(line);
+        return false;
+    }
+    for (unsigned long i = 0UL; i < len; ++i) {
+        snprintf(line, sizeof(line), "i2cread: 0x%02X [0x%02X] = 0x%02X\r\n",
+                 (unsigned)addr, (unsigned)(reg + i), (unsigned)data[i]);
+        writeStr(line);
+    }
+    return true;
+}
+
 static bool cmdSensors(int argc, char **argv)
 {
     sensorStatus_t status;
@@ -788,6 +1046,22 @@ static bool cmdTasks(int argc, char **argv)
                      (unsigned long)(permille % 10U));
         if (n > 0 && n < (int)sizeof(line)) {
             writeStr(line);
+        }
+    }
+
+    {
+        uint32_t stackFreeBytes;
+        uint32_t priority;
+
+        if (platformPeriodicTaskInfo(&stackFreeBytes, &priority)) {
+            int n = snprintf(line, sizeof(line),
+                             "%-20s stack free: %lu B  priority: %lu\r\n",
+                             "sched_periodic",
+                             (unsigned long)stackFreeBytes,
+                             (unsigned long)priority);
+            if (n > 0 && n < (int)sizeof(line)) {
+                writeStr(line);
+            }
         }
     }
     return true;
@@ -929,6 +1203,94 @@ static bool cmdGet(int argc, char **argv)
     return printParamsContaining(filter);
 }
 
+/*
+ * Supported feature names in print order.  LED_STRIP owns the iNav mask bit;
+ * BEEPER and STATUS_LED are CLI-only project extensions with no iNav bit and
+ * are read and written through their own parameters
+ * (docs/fc/inav-cli-compat.md).
+ */
+typedef struct {
+    const char *name;
+    uint32_t mask;
+    const char *param;
+} featureNameDef_t;
+
+static const featureNameDef_t s_featureNames[] = {
+    { "LED_STRIP", FEATURE_LED_STRIP, NULL },
+    { "STATUS_LED", 0, "feature_status_led" },
+    { "BEEPER", 0, "feature_beeper" },
+};
+
+#define FEATURE_NAME_COUNT \
+    (sizeof(s_featureNames) / sizeof(s_featureNames[0]))
+
+static bool featureNameEnabled(const featureNameDef_t *feature)
+{
+    int32_t value = 0;
+
+    if (feature->param == NULL) {
+        return (featureCurrentMask() & feature->mask) != 0;
+    }
+    return paramGet(feature->param, &value) && value != 0;
+}
+
+static bool featureNameSet(const featureNameDef_t *feature, bool enabled)
+{
+    uint32_t mask;
+
+    if (feature->param != NULL) {
+        return paramSet(feature->param, enabled ? 1 : 0, NULL);
+    }
+    mask = featureCurrentMask();
+    mask = enabled ? (mask | feature->mask) : (mask & ~feature->mask);
+    return featureApplyMask(mask);
+}
+
+static void writeFeatureList(const char *label, bool enabledOnly)
+{
+    writeStr(label);
+    for (size_t i = 0; i < FEATURE_NAME_COUNT; ++i) {
+        if (enabledOnly && !featureNameEnabled(&s_featureNames[i])) {
+            continue;
+        }
+        writeStr(" ");
+        writeStr(s_featureNames[i].name);
+    }
+    writeStr("\r\n");
+}
+
+static bool cmdFeature(int argc, char **argv)
+{
+    const char *name;
+    bool enable = true;
+
+    if (argc <= 1) {
+        writeFeatureList("Enabled:", true);
+        return true;
+    }
+    if (asciiEqualsIgnoreCase(argv[1], "list")) {
+        writeFeatureList("Available:", false);
+        return true;
+    }
+
+    name = argv[1];
+    if (*name == '+') {
+        ++name;
+    } else if (*name == '-') {
+        enable = false;
+        ++name;
+    }
+
+    for (size_t i = 0; i < FEATURE_NAME_COUNT; ++i) {
+        if (asciiEqualsIgnoreCase(name, s_featureNames[i].name)) {
+            return featureNameSet(&s_featureNames[i], enable);
+        }
+    }
+
+    writeStr("### ERROR: Invalid name\r\n");
+    return false;
+}
+
 static void writeCurrentSettings(bool full)
 {
     int count = paramCount();
@@ -970,6 +1332,93 @@ static bool parseNumeric(const char *text, long long *out)
         return false;
     }
     *out = value;
+    return true;
+}
+
+static void writeLedConfigLine(uint16_t index)
+{
+    const ledConfig_t *config = ledConfigGet(index);
+    char serialized[32];
+    char line[64];
+
+    ledEffectGenerateConfig(config, serialized, sizeof(serialized));
+    (void)snprintf(line, sizeof(line), "led %u %s\r\n", (unsigned)index,
+                   serialized);
+    writeStr(line);
+}
+
+static bool cmdLed(int argc, char **argv)
+{
+    long long index;
+
+    if (argc <= 1) {
+        for (uint16_t i = 0; i < LED_CONFIG_MAX_STRIP_LENGTH; ++i) {
+            writeLedConfigLine(i);
+        }
+        return true;
+    }
+
+    if (!parseNumeric(argv[1], &index) || index < 0 ||
+        index >= (long long)LED_CONFIG_MAX_STRIP_LENGTH) {
+        writeStr("### ERROR: led index 0..127\r\n");
+        return false;
+    }
+
+    if (argc == 2) {
+        writeLedConfigLine((uint16_t)index);
+        return true;
+    }
+    if (argc != 3) {
+        writeStr("### ERROR: led expects <index> <x>,<y>:<dirs>:<funcs>"
+                 ":<color>\r\n");
+        return false;
+    }
+    if (!ledEffectParseConfig((uint16_t)index, argv[2])) {
+        writeStr("### ERROR: Invalid LED config\r\n");
+        return false;
+    }
+    return true;
+}
+
+static void writeColorLine(uint8_t index)
+{
+    const ledHsv_t *color = ledConfigColor(index);
+    char line[48];
+
+    if (color == NULL) {
+        return;
+    }
+    (void)snprintf(line, sizeof(line), "color %u %d,%u,%u\r\n",
+                   (unsigned)index, (int)color->h, (unsigned)color->s,
+                   (unsigned)color->v);
+    writeStr(line);
+}
+
+static bool cmdColor(int argc, char **argv)
+{
+    long long index;
+
+    if (argc <= 1) {
+        for (uint8_t i = 0; i < LED_CONFIG_COLOR_COUNT; ++i) {
+            writeColorLine(i);
+        }
+        return true;
+    }
+
+    if (!parseNumeric(argv[1], &index) || index < 0 ||
+        index >= (long long)LED_CONFIG_COLOR_COUNT) {
+        writeStr("### ERROR: color index 0..15\r\n");
+        return false;
+    }
+
+    if (argc == 2) {
+        writeColorLine((uint8_t)index);
+        return true;
+    }
+    if (argc != 3 || !ledEffectParseColor((uint8_t)index, argv[2])) {
+        writeStr("### ERROR: Invalid color\r\n");
+        return false;
+    }
     return true;
 }
 
@@ -1025,16 +1474,12 @@ static void writeAuxCondition(uint8_t index,
         condition->range.startStep);
     uint16_t endUs = (uint16_t)MODE_STEP_TO_CHANNEL_VALUE(
         condition->range.endStep);
-    bool active = (unsigned)condition->modeId < RC_MODES_BOX_COUNT &&
-                  IS_RANGE_USABLE(&condition->range) &&
-                  isRangeActive(condition->auxChannelIndex,
-                                &condition->range);
-    int n = snprintf(line, sizeof(line), "aux %u %u %u %u %u %s\r\n",
-                     (unsigned)index, (unsigned)permanentId,
-                     (unsigned)condition->auxChannelIndex,
-                     (unsigned)startUs, (unsigned)endUs,
-                     active ? "active" : "idle");
+    int n;
 
+    n = snprintf(line, sizeof(line), "aux %u %u %u %u %u\r\n",
+                 (unsigned)index, (unsigned)permanentId,
+                 (unsigned)condition->auxChannelIndex,
+                 (unsigned)startUs, (unsigned)endUs);
     if (n > 0 && n < (int)sizeof(line)) {
         writeStr(line);
     }
@@ -1055,8 +1500,6 @@ static bool cmdAux(int argc, char **argv)
                 writeAuxCondition(i, &condition);
             }
         }
-        writeStr(rcModesGetOperator() == MODE_OPERATOR_AND
-                     ? "aux operator AND\r\n" : "aux operator OR\r\n");
         return true;
     }
 
@@ -1083,7 +1526,15 @@ static bool cmdAux(int argc, char **argv)
         return false;
     }
 
-    if (argc != 6 || !parseNumeric(argv[1], &index) ||
+    /*
+     * Older dump output appended the runtime state word; accept and ignore it
+     * so those saved line sets still load.
+     */
+    bool hasLegacyState = argc == 7 &&
+                          (asciiEqualsIgnoreCase(argv[6], "idle") ||
+                           asciiEqualsIgnoreCase(argv[6], "active"));
+    if ((argc != 6 && !hasLegacyState) ||
+        !parseNumeric(argv[1], &index) ||
         index < 0 || index >= MAX_MODE_ACTIVATION_CONDITION_COUNT) {
         writeStr("### ERROR: aux expects <index 0..39> <permanentId> "
                  "<auxChannel 0..11> <start> <end>\r\n");
@@ -1117,44 +1568,950 @@ static bool cmdAux(int argc, char **argv)
 static bool cmdMixer(int argc, char **argv)
 {
     char line[96];
-    uint16_t pulses[MAX_SUPPORTED_SERVOS];
-    uint8_t pulseCount = 0;
     int n;
 
     (void)argc;
     (void)argv;
 
-    if (pwmOutputGetPulses != NULL) {
-        pulseCount = pwmOutputGetPulses(pulses, MAX_SUPPORTED_SERVOS);
-    }
-
     /*
-     * Fixed 16 rows (MAX_SUPPORTED_SERVOS), never the effective rule count, so
-     * an empty table still prints one row per rule slot with default fields.
-     * "pulse" is the measured output when the PWM layer reports one, otherwise
-     * the servo slot's midpoint from servoParams[].
+     * iNav stops the servo mixer dump at the first rule whose rate is zero
+     * (cli.c:1951-1957), so an empty table prints the header only.
      */
-    for (uint8_t i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
+    for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
         servoMixer_t rule;
-        uint8_t target;
-        unsigned pulse;
 
         memset(&rule, 0, sizeof(rule));
         rule.conditionId = -1;
         (void)servoMixerGet(i, &rule);
-        target = rule.targetChannel < MAX_SUPPORTED_SERVOS ? rule.targetChannel
-                                                           : 0;
-        pulse = i < pulseCount ? pulses[i] : (unsigned)servoParams[target].middle;
-
-        n = snprintf(line, sizeof(line), "mixer %u %s %ld %u %d %u\r\n",
-                     (unsigned)target, inputSourceName(rule.inputSource),
-                     (long)rule.rate, (unsigned)rule.speed,
-                     (int)rule.conditionId, pulse);
+        if (rule.rate == 0) {
+            break;
+        }
+        n = snprintf(line, sizeof(line), "mixer %u %s %ld %u %d\r\n",
+                     (unsigned)rule.targetChannel,
+                     inputSourceName(rule.inputSource), (long)rule.rate,
+                     (unsigned)rule.speed, (int)rule.conditionId);
         if (n > 0 && n < (int)sizeof(line)) {
             writeStr(line);
         }
     }
     return true;
+}
+
+/*
+ * mmix unit chain (see docs/fc/PLAN-full-alignment.md):
+ *   CLI thousandths -> storage  q16 = milli * 65536 / 1000
+ *   storage -> CLI              milli = q16 * 1000 / 65536
+ *   storage -> MSP wire         wire = clamp(q16 * 1000 / 65536 + 2000, 0, 4000)
+ * "mmix 0 1500 0 0 0" stores 98304, reads back 1500 and encodes wire 3500.
+ */
+#define CLI_MMIX_VALUE_MAX 2000
+#define CLI_MMIX_ERROR                                                         \
+    "### ERROR: mmix expects <index 0..11> <throttle> <roll> <pitch> <yaw> "   \
+    "(-2000..2000)\r\n"
+#define CLI_MOTOR_ERROR                                                        \
+    "### ERROR: motor expects <index 0..11> [<value 1000..2000>]\r\n"
+
+static int32_t mmixMilliToQ16(int32_t milli)
+{
+    return (int32_t)(((int64_t)milli * Q16_ONE) / 1000);
+}
+
+static int32_t mmixQ16ToMilli(int32_t value)
+{
+    return (int32_t)(((int64_t)value * 1000) / Q16_ONE);
+}
+
+static void printMotorMixTable(void)
+{
+    char line[96];
+
+    for (uint8_t i = 0; i < MAX_SUPPORTED_MOTORS; i++) {
+        motorMixer_t entry;
+        int n;
+
+        if (!motorMixerGet(i, &entry)) {
+            continue;
+        }
+        n = snprintf(line, sizeof(line), "mmix %u %ld %ld %ld %ld\r\n",
+                     (unsigned)i, (long)mmixQ16ToMilli(entry.throttle),
+                     (long)mmixQ16ToMilli(entry.roll),
+                     (long)mmixQ16ToMilli(entry.pitch),
+                     (long)mmixQ16ToMilli(entry.yaw));
+        if (n > 0 && n < (int)sizeof(line)) {
+            writeStr(line);
+        }
+    }
+}
+
+static bool cmdMotorMix(int argc, char **argv)
+{
+    if (argc == 1) {
+        printMotorMixTable();
+        return true;
+    }
+
+    if (argc == 2 && asciiEqualsIgnoreCase(argv[1], "reset")) {
+        for (uint8_t i = 0; i < MAX_SUPPORTED_MOTORS; i++) {
+            motorMixer_t entry;
+
+            if (motorMixerGet(i, &entry)) {
+                entry.throttle = 0;
+                (void)motorMixerSet(i, &entry);
+            }
+        }
+        return true;
+    }
+
+    if (argc == 6) {
+        long long indexValue;
+        long long throttleValue;
+        long long rollValue;
+        long long pitchValue;
+        long long yawValue;
+        motorMixer_t entry;
+
+        if (parseNumeric(argv[1], &indexValue) &&
+            parseNumeric(argv[2], &throttleValue) &&
+            parseNumeric(argv[3], &rollValue) &&
+            parseNumeric(argv[4], &pitchValue) &&
+            parseNumeric(argv[5], &yawValue) &&
+            indexValue >= 0 && indexValue < MAX_SUPPORTED_MOTORS &&
+            throttleValue >= -CLI_MMIX_VALUE_MAX &&
+            throttleValue <= CLI_MMIX_VALUE_MAX &&
+            rollValue >= -CLI_MMIX_VALUE_MAX &&
+            rollValue <= CLI_MMIX_VALUE_MAX &&
+            pitchValue >= -CLI_MMIX_VALUE_MAX &&
+            pitchValue <= CLI_MMIX_VALUE_MAX &&
+            yawValue >= -CLI_MMIX_VALUE_MAX &&
+            yawValue <= CLI_MMIX_VALUE_MAX &&
+            motorMixerGet((uint8_t)indexValue, &entry)) {
+            entry.throttle = mmixMilliToQ16((int32_t)throttleValue);
+            entry.roll = mmixMilliToQ16((int32_t)rollValue);
+            entry.pitch = mmixMilliToQ16((int32_t)pitchValue);
+            entry.yaw = mmixMilliToQ16((int32_t)yawValue);
+            if (motorMixerSet((uint8_t)indexValue, &entry)) {
+                printMotorMixTable();
+                return true;
+            }
+        }
+    }
+
+    writeStr(CLI_MMIX_ERROR);
+    return false;
+}
+
+static bool cmdMotor(int argc, char **argv)
+{
+    char line[64];
+    long long indexValue;
+    long long motorValue;
+    int32_t *slot;
+    int n;
+
+    if ((argc != 2 && argc != 3) || !parseNumeric(argv[1], &indexValue) ||
+        indexValue < 0 || indexValue >= MAX_SUPPORTED_MOTORS) {
+        writeStr(CLI_MOTOR_ERROR);
+        return false;
+    }
+
+    slot = motorDisarmedMutable((uint8_t)indexValue);
+    if (slot == NULL) {
+        writeStr(CLI_MOTOR_ERROR);
+        return false;
+    }
+
+    if (argc == 3) {
+        if (!parseNumeric(argv[2], &motorValue) ||
+            motorValue < (long long)MIXER_MIN_US ||
+            motorValue > (long long)MIXER_MAX_US) {
+            writeStr(CLI_MOTOR_ERROR);
+            return false;
+        }
+        *slot = (int32_t)motorValue;
+    }
+
+    n = snprintf(line, sizeof(line), "motor %lld: %d\r\n", indexValue,
+                 (int)*slot);
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+    return true;
+}
+
+/*
+ * Same bounds the MSP2_INAV_SET_SERVO_MIXER handler enforces
+ * (main/protocol/msp/msp_fc.c handleInavServoMixerSet): target < the logical
+ * servo ceiling, input < INPUT_SOURCE_COUNT, the signed wire rate within
+ * +-MIXER_WIRE_RATE_MAX and conditionId -1..MAX_LOGIC_CONDITIONS-1.  Wire 0xFF
+ * is the same value as -1, so both spellings are accepted.
+ */
+#define CLI_SMIX_ERROR                                                        \
+    "### ERROR: smix expects <rule 0..31> <servo 0..15> <source 0..38> "     \
+    "<rate -1000..1000> <speed 0..255> <condition -1..63>\r\n"
+
+static bool parseSmixCondition(long long value, int8_t *out)
+{
+    if (value == 0xFF) {
+        value = -1;
+    }
+    if (value < -1 || value >= (long long)MAX_LOGIC_CONDITIONS) {
+        return false;
+    }
+    *out = (int8_t)value;
+    return true;
+}
+
+static bool cmdSmix(int argc, char **argv)
+{
+    char line[96];
+
+    if (argc == 1) {
+        uint8_t count = mixerLoadTable();
+
+        for (uint8_t i = 0; i < count; i++) {
+            servoMixer_t rule;
+            int n;
+
+            if (!servoMixerGet(i, &rule)) {
+                continue;
+            }
+            n = snprintf(line, sizeof(line), "smix %d %d %d %d %d %d\r\n",
+                         (int)i, (int)rule.targetChannel,
+                         (int)rule.inputSource, (int)rule.rate,
+                         (int)rule.speed, (int)rule.conditionId);
+            if (n > 0 && n < (int)sizeof(line)) {
+                writeStr(line);
+            }
+        }
+        return true;
+    }
+
+    if (argc == 2 && asciiEqualsIgnoreCase(argv[1], "reset")) {
+        servoMixer_t zeroed;
+
+        memset(&zeroed, 0, sizeof(zeroed));
+        for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
+            (void)servoMixerSet(i, &zeroed);
+        }
+        loadCustomServoMixer();
+        return true;
+    }
+
+    if (argc == 7) {
+        long long ruleValue;
+        long long targetValue;
+        long long inputValue;
+        long long rateValue;
+        long long speedValue;
+        long long conditionValue;
+        servoMixer_t rule;
+
+        if (parseNumeric(argv[1], &ruleValue) &&
+            parseNumeric(argv[2], &targetValue) &&
+            parseNumeric(argv[3], &inputValue) &&
+            parseNumeric(argv[4], &rateValue) &&
+            parseNumeric(argv[5], &speedValue) &&
+            parseNumeric(argv[6], &conditionValue) &&
+            ruleValue >= 0 && ruleValue < MAX_SERVO_RULES &&
+            targetValue >= 0 && targetValue < MAX_SUPPORTED_SERVOS &&
+            inputValue >= 0 && inputValue < INPUT_SOURCE_COUNT &&
+            rateValue >= -MIXER_WIRE_RATE_MAX &&
+            rateValue <= MIXER_WIRE_RATE_MAX &&
+            speedValue >= 0 && speedValue <= UINT8_MAX &&
+            parseSmixCondition(conditionValue, &rule.conditionId)) {
+            rule.targetChannel = (uint8_t)targetValue;
+            rule.inputSource = (uint8_t)inputValue;
+            rule.rate = (int16_t)rateValue;
+            rule.speed = (uint8_t)speedValue;
+            if (servoMixerSet((uint8_t)ruleValue, &rule)) {
+                loadCustomServoMixer();
+                return true;
+            }
+        }
+    }
+
+    writeStr(CLI_SMIX_ERROR);
+    return false;
+}
+
+/*
+ * iNav cliServo() bounds (cli.c:1934-1943): min/max inside the servo output
+ * range, middle inside min..max and the trim rate inside +-125.
+ */
+#define CLI_SERVO_MIN_US   500
+#define CLI_SERVO_MAX_US   2500
+#define CLI_SERVO_RATE_MAX 125
+#define CLI_SERVO_ERROR                                                       \
+    "### ERROR: servo expects <index 0..15> <min> <max> <middle> "            \
+    "<rate -125..125>\r\n"
+
+static bool cmdServo(int argc, char **argv)
+{
+    char line[96];
+
+    if (argc == 1) {
+        for (uint8_t i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
+            int n = snprintf(line, sizeof(line), "servo %u %d %d %d %d\r\n",
+                             (unsigned)i, (int)servoParams[i].min,
+                             (int)servoParams[i].max,
+                             (int)servoParams[i].middle,
+                             (int)servoParams[i].rate);
+            if (n > 0 && n < (int)sizeof(line)) {
+                writeStr(line);
+            }
+        }
+        return true;
+    }
+
+    if (argc == 2 && asciiEqualsIgnoreCase(argv[1], "reset")) {
+        servoParamsReset();
+        return true;
+    }
+
+    if (argc == 6) {
+        long long indexValue;
+        long long minValue;
+        long long maxValue;
+        long long middleValue;
+        long long rateValue;
+
+        if (parseNumeric(argv[1], &indexValue) &&
+            parseNumeric(argv[2], &minValue) &&
+            parseNumeric(argv[3], &maxValue) &&
+            parseNumeric(argv[4], &middleValue) &&
+            parseNumeric(argv[5], &rateValue) &&
+            indexValue >= 0 && indexValue < MAX_SUPPORTED_SERVOS &&
+            minValue >= CLI_SERVO_MIN_US &&
+            minValue <= CLI_SERVO_MAX_US &&
+            maxValue >= CLI_SERVO_MIN_US &&
+            maxValue <= CLI_SERVO_MAX_US &&
+            middleValue >= minValue && middleValue <= maxValue &&
+            rateValue >= -CLI_SERVO_RATE_MAX &&
+            rateValue <= CLI_SERVO_RATE_MAX) {
+            servoParam_t *param = &servoParams[(uint8_t)indexValue];
+
+            param->min = (int16_t)minValue;
+            param->max = (int16_t)maxValue;
+            param->middle = (int16_t)middleValue;
+            param->rate = (int8_t)rateValue;
+            return true;
+        }
+    }
+
+    writeStr(CLI_SERVO_ERROR);
+    return false;
+}
+
+/*
+ * Receiver map vocabulary, in app-visible order: AETR1234.  The map string is
+ * indexed by physical receiver channel and names the function on that channel,
+ * matching iNav's printMap()/parseRcChannels() convention.
+ */
+static const char s_mapVocab[] = "AETR1234";
+
+#define CLI_MAP_USAGE "map <7-char-or-8-char string>\r\n"
+#define CLI_MAP_ERROR                                                        \
+    "### ERROR: map expects a 4-8 character AETR1234 permutation\r\n"
+#define CLI_RXRANGE_ERROR                                                    \
+    "### ERROR: rxrange expects <channel 0..15> <min> <max>\r\n"
+
+static bool mapStringIsDefault(void)
+{
+    for (uint8_t i = 0; i < RX_MAP_COUNT; i++) {
+        if (rxInputConfig.channelMap[i] != (uint8_t)(i + 1u)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool rxRangeChannelIsDefault(uint8_t channel)
+{
+    return rxInputConfig.rxrangeMin[channel] == 1000u &&
+           rxInputConfig.rxrangeMax[channel] == 2000u;
+}
+
+static bool rxRangeIsDefault(void)
+{
+    for (uint8_t i = 0; i < RX_RANGE_CHANNEL_COUNT; i++) {
+        if (!rxRangeChannelIsDefault(i)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool mapStringFromConfig(char *out, size_t capacity)
+{
+    bool placed[RX_MAP_COUNT] = {false};
+
+    if (out == NULL || capacity < (size_t)RX_MAP_COUNT + 1u) {
+        return false;
+    }
+
+    memset(out, 0, (size_t)RX_MAP_COUNT + 1u);
+    for (uint8_t i = 0; i < RX_MAP_COUNT; i++) {
+        uint8_t slot = rxInputConfig.channelMap[i];
+
+        if (slot >= 1u && slot <= RX_MAP_COUNT) {
+            out[slot - 1u] = s_mapVocab[i];
+            placed[slot - 1u] = true;
+        }
+    }
+
+    uint8_t next = 0;
+    for (uint8_t slot = 0; slot < RX_MAP_COUNT; slot++) {
+        if (placed[slot]) {
+            continue;
+        }
+        while (next < RX_MAP_COUNT &&
+               memchr(out, s_mapVocab[next], RX_MAP_COUNT) != NULL) {
+            ++next;
+        }
+        if (next >= RX_MAP_COUNT) {
+            return false;
+        }
+        out[slot] = s_mapVocab[next++];
+    }
+    out[RX_MAP_COUNT] = '\0';
+    return true;
+}
+
+/*
+ * Build the re-importable "map <string>\r\n" line.  Single source for both the
+ * standalone `map` read-back and the `dump` block so they cannot disagree.
+ */
+static bool formatMapString(char *out, size_t capacity)
+{
+    char map[RX_MAP_COUNT + 1u];
+    int n;
+
+    if (out == NULL || capacity == 0u ||
+        !mapStringFromConfig(map, sizeof(map))) {
+        return false;
+    }
+    n = snprintf(out, capacity, "map %s\r\n", map);
+    return n > 0 && (size_t)n < capacity;
+}
+
+static bool parseMapString(const char *text, uint8_t map[RX_MAP_COUNT])
+{
+    bool usedLogical[RX_MAP_COUNT] = {false};
+    size_t length;
+
+    if (text == NULL) {
+        return false;
+    }
+    length = strlen(text);
+    if (length < 4u || length > RX_MAP_COUNT) {
+        return false;
+    }
+
+    for (size_t pos = 0; pos < length; pos++) {
+        char c = text[pos];
+        const char *found;
+
+        if (c >= 'a' && c <= 'z') {
+            c = (char)(c - 'a' + 'A');
+        }
+        found = strchr(s_mapVocab, c);
+        size_t logical;
+
+        if (found == NULL) {
+            return false;
+        }
+        logical = (size_t)(found - s_mapVocab);
+        if (usedLogical[logical]) {
+            return false;
+        }
+        usedLogical[logical] = true;
+        map[logical] = (uint8_t)(pos + 1u);
+    }
+
+    uint8_t next = (uint8_t)(length + 1u);
+    for (uint8_t logical = 0; logical < RX_MAP_COUNT; logical++) {
+        if (!usedLogical[logical]) {
+            map[logical] = next++;
+        }
+    }
+    return true;
+}
+
+static bool cmdMap(int argc, char **argv)
+{
+    if (argc == 1) {
+        char line[32];
+
+        if (formatMapString(line, sizeof(line))) {
+            writeStr(line);
+        }
+        return true;
+    }
+    if (argc == 2) {
+        uint8_t map[RX_MAP_COUNT];
+
+        if (parseMapString(argv[1], map)) {
+            memcpy(rxInputConfig.channelMap, map, sizeof(map));
+            return true;
+        }
+    }
+    writeStr(CLI_MAP_ERROR);
+    return false;
+}
+
+static bool cmdRxRange(int argc, char **argv)
+{
+    if (argc == 1) {
+        char line[64];
+
+        for (uint8_t i = 0; i < RX_RANGE_CHANNEL_COUNT; i++) {
+            if (rxRangeChannelIsDefault(i)) {
+                continue;
+            }
+            int n = snprintf(line, sizeof(line), "rxrange %u %u %u\r\n",
+                             (unsigned)i,
+                             (unsigned)rxInputConfig.rxrangeMin[i],
+                             (unsigned)rxInputConfig.rxrangeMax[i]);
+            if (n > 0 && n < (int)sizeof(line)) {
+                writeStr(line);
+            }
+        }
+        return true;
+    }
+    if (argc == 2 && asciiEqualsIgnoreCase(argv[1], "reset")) {
+        for (uint8_t i = 0; i < RX_RANGE_CHANNEL_COUNT; i++) {
+            rxInputConfig.rxrangeMin[i] = 1000u;
+            rxInputConfig.rxrangeMax[i] = 2000u;
+        }
+        return true;
+    }
+    if (argc == 4) {
+        long long channel;
+        long long minUs;
+        long long maxUs;
+
+        if (parseNumeric(argv[1], &channel) &&
+            parseNumeric(argv[2], &minUs) &&
+            parseNumeric(argv[3], &maxUs) &&
+            channel >= 0 && channel < (long long)RX_RANGE_CHANNEL_COUNT &&
+            minUs >= 1000 && maxUs <= 2000 && minUs < maxUs) {
+            rxInputConfig.rxrangeMin[channel] = (uint16_t)minUs;
+            rxInputConfig.rxrangeMax[channel] = (uint16_t)maxUs;
+            return true;
+        }
+    }
+    writeStr(CLI_RXRANGE_ERROR);
+    return false;
+}
+
+/*
+ * Logic-condition records mirror the 14-byte MSP2_INAV_SET_LOGIC_CONDITIONS
+ * payload field order (main/protocol/msp/msp_fc.c handleLogicConditionSet):
+ * enabled, activatorId, operation, A.type, A.value, B.type, B.value, flags.
+ * Operand types are the six values logic_condition_engine.c understands
+ * (VALUE 0 .. GVAR 5); every other operation is rejected by
+ * logicConditionOperationSupported().
+ */
+#define CLI_LOGIC_OPERAND_TYPE_COUNT 6
+#define CLI_LOGIC_ERROR                                                       \
+    "### ERROR: logic expects <rule 0..63> <enabled 0|1> <activator -1..63> " \
+    "<operation> <aType 0..5> <aValue> <bType 0..5> <bValue> "                \
+    "<flags 0..255>\r\n"
+
+static bool logicConditionIsDefault(const logicCondition_t *condition)
+{
+    return condition->enabled == 0 &&
+           condition->activatorId == -1 &&
+           condition->operation == 0 &&
+           condition->operandA.type == 0 &&
+           condition->operandA.value == 0 &&
+           condition->operandB.type == 0 &&
+           condition->operandB.value == 0 &&
+           condition->flags == 0;
+}
+
+/* Index of the last non-default rule plus one; 0 when every rule is default. */
+static unsigned logicConditionsLastNonDefault(void)
+{
+    for (unsigned i = MAX_LOGIC_CONDITIONS; i > 0; --i) {
+        logicCondition_t condition;
+
+        if (logicConditionsGet((uint8_t)(i - 1), &condition) &&
+            !logicConditionIsDefault(&condition)) {
+            return i;
+        }
+    }
+    return 0;
+}
+
+static bool logicConditionsHaveNonDefault(void)
+{
+    return logicConditionsLastNonDefault() > 0;
+}
+
+static void writeLogicCondition(uint8_t index,
+                                const logicCondition_t *condition)
+{
+    char line[96];
+    int n = snprintf(line, sizeof(line),
+                     "logic %u %u %d %u %u %ld %u %ld %u\r\n",
+                     (unsigned)index, (unsigned)condition->enabled,
+                     (int)condition->activatorId,
+                     (unsigned)condition->operation,
+                     (unsigned)condition->operandA.type,
+                     (long)condition->operandA.value,
+                     (unsigned)condition->operandB.type,
+                     (long)condition->operandB.value,
+                     (unsigned)condition->flags);
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+}
+
+static bool cmdLogic(int argc, char **argv)
+{
+    if (argc == 1) {
+        unsigned last = logicConditionsLastNonDefault();
+
+        for (unsigned i = 0; i < last; ++i) {
+            logicCondition_t condition;
+
+            if (logicConditionsGet((uint8_t)i, &condition) &&
+                !logicConditionIsDefault(&condition)) {
+                writeLogicCondition((uint8_t)i, &condition);
+            }
+        }
+        return true;
+    }
+
+    if (argc == 2 && asciiEqualsIgnoreCase(argv[1], "reset")) {
+        logicConditionsInit();
+        return true;
+    }
+
+    if (argc == 10) {
+        long long rule;
+        long long enabled;
+        long long activator;
+        long long operation;
+        long long aType;
+        long long aValue;
+        long long bType;
+        long long bValue;
+        long long flags;
+        logicCondition_t condition;
+
+        if (parseNumeric(argv[1], &rule) &&
+            parseNumeric(argv[2], &enabled) &&
+            parseNumeric(argv[3], &activator) &&
+            parseNumeric(argv[4], &operation) &&
+            parseNumeric(argv[5], &aType) &&
+            parseNumeric(argv[6], &aValue) &&
+            parseNumeric(argv[7], &bType) &&
+            parseNumeric(argv[8], &bValue) &&
+            parseNumeric(argv[9], &flags) &&
+            rule >= 0 && rule < MAX_LOGIC_CONDITIONS &&
+            (enabled == 0 || enabled == 1) &&
+            activator >= -1 && activator < MAX_LOGIC_CONDITIONS &&
+            operation >= 0 && operation <= UINT8_MAX &&
+            logicConditionOperationSupported((uint8_t)operation) &&
+            aType >= 0 && aType < CLI_LOGIC_OPERAND_TYPE_COUNT &&
+            aValue >= INT32_MIN && aValue <= INT32_MAX &&
+            bType >= 0 && bType < CLI_LOGIC_OPERAND_TYPE_COUNT &&
+            bValue >= INT32_MIN && bValue <= INT32_MAX &&
+            flags >= 0 && flags <= UINT8_MAX) {
+            memset(&condition, 0, sizeof(condition));
+            condition.enabled = (uint8_t)enabled;
+            condition.activatorId = (int8_t)activator;
+            condition.operation = (uint8_t)operation;
+            condition.operandA.type = (uint8_t)aType;
+            condition.operandA.value = (int32_t)aValue;
+            condition.operandB.type = (uint8_t)bType;
+            condition.operandB.value = (int32_t)bValue;
+            condition.flags = (uint8_t)flags;
+            if (logicConditionsSet((uint8_t)rule, &condition)) {
+                return true;
+            }
+        }
+    }
+
+    writeStr(CLI_LOGIC_ERROR);
+    return false;
+}
+
+/* Same +-1000 clamp logic_condition_engine.c gvarWrite() applies. */
+#define CLI_GVAR_LIMIT 1000
+#define CLI_GVAR_ERROR \
+    "### ERROR: gvar expects <index 0..7> <value -1000..1000>\r\n"
+
+static bool cmdGvar(int argc, char **argv)
+{
+    char line[64];
+
+    if (argc == 1) {
+        for (uint8_t i = 0; i < MSP_LEGACY_GVAR_COUNT; ++i) {
+            int n = snprintf(line, sizeof(line), "gvar %u %ld\r\n",
+                             (unsigned)i,
+                             (long)mspLegacyConfig()->globalVariables[i]);
+            if (n > 0 && n < (int)sizeof(line)) {
+                writeStr(line);
+            }
+        }
+        return true;
+    }
+
+    if (argc == 2 && asciiEqualsIgnoreCase(argv[1], "reset")) {
+        for (uint8_t i = 0; i < MSP_LEGACY_GVAR_COUNT; ++i) {
+            mspLegacyConfig()->globalVariables[i] = 0;
+        }
+        return true;
+    }
+
+    if (argc == 3) {
+        long long index;
+        long long value;
+
+        if (parseNumeric(argv[1], &index) &&
+            parseNumeric(argv[2], &value) &&
+            index >= 0 && index < MSP_LEGACY_GVAR_COUNT &&
+            value >= INT32_MIN && value <= INT32_MAX) {
+            if (value > CLI_GVAR_LIMIT) {
+                value = CLI_GVAR_LIMIT;
+            } else if (value < -CLI_GVAR_LIMIT) {
+                value = -CLI_GVAR_LIMIT;
+            }
+            mspLegacyConfig()->globalVariables[index] = (int32_t)value;
+            return true;
+        }
+    }
+
+    writeStr(CLI_GVAR_ERROR);
+    return false;
+}
+
+/*
+ * Only the five fields this CLI projects are compared, so a slot holding a
+ * non-zero auxChannelIndex (MSP-only today) is not mistaken for an empty one.
+ */
+static bool adjustmentRangeIsEmpty(const adjustmentRange_t *range)
+{
+    return range->adjustmentConfigIndex == 0 &&
+           range->auxChannelIndex == 0 &&
+           range->range_startStep == 0 &&
+           range->range_endStep == 0 &&
+           range->adjustmentFunction == 0 &&
+           range->auxSwitchChannelIndex == 0;
+}
+
+static bool adjustmentRangesHaveNonEmpty(void)
+{
+    for (uint8_t i = 0; i < MAX_ADJUSTMENT_RANGE_COUNT; ++i) {
+        if (!adjustmentRangeIsEmpty(&adjustmentRanges[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The implemented adjustmentFunction_e ids; the executor ignores any other. */
+static bool adjustmentFunctionSupported(uint8_t function)
+{
+    switch (function) {
+    case ADJUSTMENT_NONE:
+    case ADJUSTMENT_RC_EXPO:
+    case ADJUSTMENT_PITCH_ROLL_P:
+    case ADJUSTMENT_PITCH_ROLL_I:
+    case ADJUSTMENT_PITCH_ROLL_D:
+    case ADJUSTMENT_YAW_P:
+    case ADJUSTMENT_YAW_I:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static void writeAdjustmentRange(uint8_t index,
+                                 const adjustmentRange_t *range)
+{
+    char line[80];
+    int n = snprintf(line, sizeof(line), "adjrange %u %u %u %u %u %u\r\n",
+                     (unsigned)index,
+                     (unsigned)MODE_STEP_TO_CHANNEL_VALUE(
+                         range->range_startStep),
+                     (unsigned)MODE_STEP_TO_CHANNEL_VALUE(
+                         range->range_endStep),
+                     (unsigned)range->adjustmentConfigIndex,
+                     (unsigned)range->adjustmentFunction,
+                     (unsigned)range->auxSwitchChannelIndex);
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+}
+
+#define CLI_ADJRANGE_ERROR                                                    \
+    "### ERROR: adjrange expects <index 0..19> <rangeStart> <rangeEnd> "      \
+    "<adjustmentConfigIndex 0..3> <adjustmentFunction> "                      \
+    "<auxSwitchChannelIndex>\r\n"
+
+static bool cmdAdjRange(int argc, char **argv)
+{
+    if (argc == 1) {
+        for (uint8_t i = 0; i < MAX_ADJUSTMENT_RANGE_COUNT; ++i) {
+            if (!adjustmentRangeIsEmpty(&adjustmentRanges[i])) {
+                writeAdjustmentRange(i, &adjustmentRanges[i]);
+            }
+        }
+        return true;
+    }
+
+    if (argc == 2 && asciiEqualsIgnoreCase(argv[1], "reset")) {
+        adjustmentRangesReset();
+        return true;
+    }
+
+    if (argc == 7) {
+        long long index;
+        uint8_t startStep;
+        uint8_t endStep;
+        long long configIndex;
+        long long function;
+        long long switchChannel;
+
+        if (parseNumeric(argv[1], &index) &&
+            parseRangeStep(argv[2], &startStep) &&
+            parseRangeStep(argv[3], &endStep) &&
+            parseNumeric(argv[4], &configIndex) &&
+            parseNumeric(argv[5], &function) &&
+            parseNumeric(argv[6], &switchChannel) &&
+            index >= 0 && index < MAX_ADJUSTMENT_RANGE_COUNT &&
+            configIndex >= 0 &&
+            configIndex < MAX_SIMULTANEOUS_ADJUSTMENT_COUNT &&
+            function >= 0 && function <= UINT8_MAX &&
+            adjustmentFunctionSupported((uint8_t)function) &&
+            switchChannel >= 0 &&
+            switchChannel < RC_CHANNEL_COUNT - NON_AUX_CHANNEL_COUNT) {
+            adjustmentRange_t *range = &adjustmentRanges[index];
+
+            /* auxChannelIndex is not part of the CLI line; leave it intact. */
+            range->adjustmentConfigIndex = (uint8_t)configIndex;
+            range->range_startStep = startStep;
+            range->range_endStep = endStep;
+            range->adjustmentFunction = (uint8_t)function;
+            range->auxSwitchChannelIndex = (uint8_t)switchChannel;
+            return true;
+        }
+    }
+
+    writeStr(CLI_ADJRANGE_ERROR);
+    return false;
+}
+
+#define CLI_PROFILE_ERROR \
+    "### ERROR: profile expects <index 0..2>\r\n"
+#define CLI_RATEPROFILE_ERROR \
+    "### ERROR: rateprofile expects <index 0..2>\r\n"
+#define CLI_MIXER_PROFILE_ERROR \
+    "### ERROR: mixer_profile expects <index 0..1>\r\n"
+
+static bool cmdProfile(int argc, char **argv)
+{
+    char line[32];
+
+    if (argc == 1) {
+        snprintf(line, sizeof(line), "profile %u\r\n",
+                 (unsigned)systemConfig.current_profile_index);
+        writeStr(line);
+        return true;
+    }
+    if (argc == 2) {
+        long long index;
+
+        if (parseNumeric(argv[1], &index) &&
+            index >= 0 && index < MAX_PROFILE_COUNT) {
+            setConfigProfile((uint8_t)index);
+            return true;
+        }
+    }
+    writeStr(CLI_PROFILE_ERROR);
+    return false;
+}
+
+static bool cmdRateProfile(int argc, char **argv)
+{
+    char line[32];
+
+    if (argc == 1) {
+        snprintf(line, sizeof(line), "rateprofile %u\r\n",
+                 (unsigned)controlRateProfileIndex());
+        writeStr(line);
+        return true;
+    }
+    if (argc == 2) {
+        long long index;
+
+        if (parseNumeric(argv[1], &index) &&
+            index >= 0 && index < MAX_CONTROL_RATE_PROFILE_COUNT) {
+            setControlRateProfile((uint8_t)index);
+            return true;
+        }
+    }
+    writeStr(CLI_RATEPROFILE_ERROR);
+    return false;
+}
+
+/*
+ * No battery-profile setter exists outside the MSP handler, so this command
+ * validates the index and reports the live one without writing state.
+ */
+static bool cmdBatteryProfile(int argc, char **argv)
+{
+    char line[80];
+
+    if (argc == 1) {
+        snprintf(line, sizeof(line), "battery_profile %u\r\n",
+                 (unsigned)systemConfig.current_battery_profile_index);
+        writeStr(line);
+        return true;
+    }
+    if (argc == 2) {
+        long long index;
+
+        if (parseNumeric(argv[1], &index) &&
+            index >= 0 && index < MAX_BATTERY_PROFILE_COUNT) {
+            snprintf(line, sizeof(line),
+                     "### ERROR: battery_profile read-only, current %u\r\n",
+                     (unsigned)systemConfig.current_battery_profile_index);
+            writeStr(line);
+            return false;
+        }
+    }
+    writeStr("### ERROR: battery_profile expects <index 0..2>\r\n");
+    return false;
+}
+
+/* Mirrors MSP2_INAV_SELECT_MIXER_PROFILE: switch the index and reload. */
+static bool cmdMixerProfile(int argc, char **argv)
+{
+    char line[32];
+
+    if (argc == 1) {
+        snprintf(line, sizeof(line), "mixer_profile %u\r\n",
+                 (unsigned)systemConfig.current_mixer_profile_index);
+        writeStr(line);
+        return true;
+    }
+    if (argc == 2) {
+        long long index;
+
+        if (parseNumeric(argv[1], &index) &&
+            index >= 0 && index < MAX_MIXER_PROFILE_COUNT) {
+            systemConfig.current_mixer_profile_index = (uint8_t)index;
+            loadCustomServoMixer();
+            return true;
+        }
+    }
+    writeStr(CLI_MIXER_PROFILE_ERROR);
+    return false;
 }
 
 static const char *outputModeName(outputMode_t mode)
@@ -1264,6 +2621,7 @@ static bool cmdSet(int argc, char **argv)
     const paramDef_t *p;
     long long value;
     int32_t applied = 0;
+    const char *reason = NULL;
 
     if (argc <= 1) {
         writeCurrentSettings(false);
@@ -1325,12 +2683,28 @@ static bool cmdSet(int argc, char **argv)
         writeStr("\r\n");
         return false;
     }
-    if (!paramSet(p->name, (int32_t)value, &applied)) {
-        writeStr("### ERROR: Invalid name\r\n");
+    if (!paramSetChecked(p->name, (int32_t)value, &applied, &reason)) {
+        if (reason != NULL) {
+            writeStr("### ERROR: ");
+            writeStr(reason);
+            writeStr("\r\n");
+        } else {
+            writeStr("### ERROR: Invalid name\r\n");
+        }
         return false;
     }
     if (strncmp(p->name, "mix_", 4) == 0) {
         loadCustomServoMixer();
+    }
+    if (strcmp(p->name, "motor_direction_inverted") == 0) {
+        mixerConfigParamsStore();
+    }
+    if (strncmp(p->name, "mode_activation_", 16) == 0) {
+        (void)rcModesApplyParam(p->name);
+    }
+    if (controlRateProfileParamIsRate(p->name)) {
+        controlRateProfileParamsStore(controlRateProfileIndex());
+        setControlRateProfile(controlRateProfileIndex());
     }
     writeStr(p->name);
     writeStr(" set to ");
@@ -1338,12 +2712,522 @@ static bool cmdSet(int argc, char **argv)
     return true;
 }
 
+static int32_t dumpParamOrDefault(const char *name, int32_t fallback)
+{
+    int32_t value = fallback;
+
+    (void)paramGet(name, &value);
+    return value;
+}
+
+/* True when the resolved serial table equals this TARGET's defaults. */
+static bool serialConfigIsDefault(void)
+{
+    portConfig_t live;
+    portConfig_t defaults;
+    char err[96];
+
+    if (!portConfigResolve(&live, err, sizeof(err))) {
+        return false;
+    }
+    portConfigDefaults(&defaults);
+    for (uint8_t i = 0; i < PORT_CONFIG_PORT_COUNT; i++) {
+        if (live.ports[i].functionMask != defaults.ports[i].functionMask ||
+            live.ports[i].baud != defaults.ports[i].baud) {
+            return false;
+        }
+    }
+    return live.serialRxProvider == defaults.serialRxProvider &&
+           live.serialRxUart == defaults.serialRxUart;
+}
+
+static bool auxConditionDumpable(uint8_t index,
+                                 const modeActivationCondition_t *condition)
+{
+    if ((unsigned)condition->modeId >= RC_MODES_BOX_COUNT ||
+        !IS_RANGE_USABLE(&condition->range)) {
+        return false;
+    }
+    if (s_dumpIsDiff && rcModesConditionIsDefault(index)) {
+        return false;
+    }
+    return true;
+}
+
+static bool auxDumpHasLines(void)
+{
+    modeActivationCondition_t condition;
+
+    for (uint8_t i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
+        if (rcModesGetCondition(i, &condition) &&
+            auxConditionDumpable(i, &condition)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Mirrors servoParamsReset() in main/config/pg.c. */
+static bool servoParamIsDefault(const servoParam_t *param)
+{
+    int32_t minUs = dumpParamOrDefault("pwm_min_us", MIXER_MIN_US);
+    int32_t maxUs = dumpParamOrDefault("pwm_max_us", MIXER_MAX_US);
+
+    return param->min == (int16_t)minUs &&
+           param->max == (int16_t)maxUs &&
+           param->middle == (int16_t)MIXER_DEFAULT_NEUTRAL_US &&
+           param->rate == 100;
+}
+
+static bool servoDumpHasLines(void)
+{
+    for (uint8_t i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
+        if (!servoParamIsDefault(&servoParams[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static dumpStep_t dumpNextVersion(int *lines)
+{
+    if (s_dumpBlockStarted) {
+        return DUMP_STEP_DONE;
+    }
+    if (*lines + 3 > 4) {
+        return DUMP_STEP_PAUSED;
+    }
+    writeStr("\r\n# version\r\n");
+    writeVersion("# ");
+    s_dumpBlockStarted = true;
+    *lines += 3;
+    return DUMP_STEP_WROTE;
+}
+
+static dumpStep_t dumpNextMaster(int *lines)
+{
+    if (s_dumpBlockStarted) {
+        return DUMP_STEP_DONE;
+    }
+    writeStr("\r\n# master\r\n");
+    s_dumpBlockStarted = true;
+    *lines += 1;
+    return DUMP_STEP_WROTE;
+}
+
+static dumpStep_t dumpNextProfile(int *lines)
+{
+    char line[32];
+
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff && systemConfig.current_profile_index == 0) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# profile\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (s_dumpIndex >= 1) {
+        return DUMP_STEP_DONE;
+    }
+    snprintf(line, sizeof(line), "profile %u\r\n",
+             (unsigned)systemConfig.current_profile_index);
+    writeStr(line);
+    ++s_dumpIndex;
+    *lines += 1;
+    return DUMP_STEP_WROTE;
+}
+
+static dumpStep_t dumpNextRateProfile(int *lines)
+{
+    char line[32];
+
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff && controlRateProfileIndex() == 0) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# rateprofile\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (s_dumpIndex >= 1) {
+        return DUMP_STEP_DONE;
+    }
+    snprintf(line, sizeof(line), "rateprofile %u\r\n",
+             (unsigned)controlRateProfileIndex());
+    writeStr(line);
+    ++s_dumpIndex;
+    *lines += 1;
+    return DUMP_STEP_WROTE;
+}
+
+static dumpStep_t dumpNextMixerProfile(int *lines)
+{
+    char line[32];
+
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff && systemConfig.current_mixer_profile_index == 0) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# mixer_profile\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (s_dumpIndex >= 1) {
+        return DUMP_STEP_DONE;
+    }
+    snprintf(line, sizeof(line), "mixer_profile %u\r\n",
+             (unsigned)systemConfig.current_mixer_profile_index);
+    writeStr(line);
+    ++s_dumpIndex;
+    *lines += 1;
+    return DUMP_STEP_WROTE;
+}
+
+static dumpStep_t dumpNextSerial(int *lines)
+{
+    char line[96];
+    char err[96];
+    portConfig_t cfg;
+
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff && serialConfigIsDefault()) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# serial\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (s_dumpIndex >= PORT_CONFIG_RUNTIME_PORT_COUNT) {
+        return DUMP_STEP_DONE;
+    }
+    if (!portConfigResolve(&cfg, err, sizeof(err))) {
+        s_dumpIndex = PORT_CONFIG_RUNTIME_PORT_COUNT;
+        writeSerialError(err);
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (portConfigDescribe(&cfg, (uint8_t)s_dumpIndex, line, sizeof(line))) {
+        writeStr("serial ");
+        writeStr(line);
+        writeStr("\r\n");
+        *lines += 1;
+    }
+    ++s_dumpIndex;
+    return DUMP_STEP_WROTE;
+}
+
+static dumpStep_t dumpNextAux(int *lines)
+{
+    modeActivationCondition_t condition;
+
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff && !auxDumpHasLines()) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# aux\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    while (s_dumpIndex < MAX_MODE_ACTIVATION_CONDITION_COUNT) {
+        uint8_t index = (uint8_t)s_dumpIndex;
+
+        ++s_dumpIndex;
+        if (!rcModesGetCondition(index, &condition) ||
+            !auxConditionDumpable(index, &condition)) {
+            continue;
+        }
+        writeAuxCondition(index, &condition);
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    return DUMP_STEP_DONE;
+}
+
+static dumpStep_t dumpNextMap(int *lines)
+{
+    char line[32];
+
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff && mapStringIsDefault()) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# map\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (s_dumpIndex >= 1) {
+        return DUMP_STEP_DONE;
+    }
+    if (formatMapString(line, sizeof(line))) {
+        writeStr(line);
+        *lines += 1;
+    }
+    ++s_dumpIndex;
+    return DUMP_STEP_WROTE;
+}
+
+static dumpStep_t dumpNextRxRange(int *lines)
+{
+    char line[64];
+
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff && rxRangeIsDefault()) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# rxrange\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    while (s_dumpIndex < RX_RANGE_CHANNEL_COUNT) {
+        uint8_t channel = (uint8_t)s_dumpIndex;
+        int n;
+
+        ++s_dumpIndex;
+        if (s_dumpIsDiff && rxRangeChannelIsDefault(channel)) {
+            continue;
+        }
+        n = snprintf(line, sizeof(line), "rxrange %u %u %u\r\n",
+                     (unsigned)channel,
+                     (unsigned)rxInputConfig.rxrangeMin[channel],
+                     (unsigned)rxInputConfig.rxrangeMax[channel]);
+        if (n > 0 && n < (int)sizeof(line)) {
+            writeStr(line);
+            *lines += 1;
+        }
+        return DUMP_STEP_WROTE;
+    }
+    return DUMP_STEP_DONE;
+}
+
+static dumpStep_t dumpNextLogic(int *lines)
+{
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff && !logicConditionsHaveNonDefault()) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# logic\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    while (s_dumpIndex < logicConditionsLastNonDefault()) {
+        uint8_t index = (uint8_t)s_dumpIndex;
+        logicCondition_t condition;
+
+        ++s_dumpIndex;
+        if (!logicConditionsGet(index, &condition) ||
+            logicConditionIsDefault(&condition)) {
+            continue;
+        }
+        writeLogicCondition(index, &condition);
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    return DUMP_STEP_DONE;
+}
+
+static dumpStep_t dumpNextGvar(int *lines)
+{
+    char line[64];
+
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff) {
+            bool allZero = true;
+
+            for (uint8_t i = 0; i < MSP_LEGACY_GVAR_COUNT; ++i) {
+                if (mspLegacyConfig()->globalVariables[i] != 0) {
+                    allZero = false;
+                    break;
+                }
+            }
+            if (allZero) {
+                return DUMP_STEP_DONE;
+            }
+        }
+        writeStr("\r\n# gvar\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (s_dumpIndex >= MSP_LEGACY_GVAR_COUNT) {
+        return DUMP_STEP_DONE;
+    }
+    snprintf(line, sizeof(line), "gvar %u %ld\r\n", (unsigned)s_dumpIndex,
+             (long)mspLegacyConfig()->globalVariables[s_dumpIndex]);
+    writeStr(line);
+    ++s_dumpIndex;
+    *lines += 1;
+    return DUMP_STEP_WROTE;
+}
+
+static dumpStep_t dumpNextAdjRange(int *lines)
+{
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff && !adjustmentRangesHaveNonEmpty()) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# adjrange\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    while (s_dumpIndex < MAX_ADJUSTMENT_RANGE_COUNT) {
+        uint8_t index = (uint8_t)s_dumpIndex;
+
+        ++s_dumpIndex;
+        if (adjustmentRangeIsEmpty(&adjustmentRanges[index])) {
+            continue;
+        }
+        writeAdjustmentRange(index, &adjustmentRanges[index]);
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    return DUMP_STEP_DONE;
+}
+
+static dumpStep_t dumpNextSmix(int *lines)
+{
+    char line[96];
+    servoMixer_t rule;
+    int n;
+
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff && mixerLoadTable() == 0) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# smix\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (s_dumpIndex >= mixerLoadTable() ||
+        !servoMixerGet((uint8_t)s_dumpIndex, &rule)) {
+        return DUMP_STEP_DONE;
+    }
+    n = snprintf(line, sizeof(line), "smix %u %u %u %d %u %d\r\n",
+                 (unsigned)s_dumpIndex, (unsigned)rule.targetChannel,
+                 (unsigned)rule.inputSource, (int)rule.rate,
+                 (unsigned)rule.speed, (int)rule.conditionId);
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+        *lines += 1;
+    }
+    ++s_dumpIndex;
+    return DUMP_STEP_WROTE;
+}
+
+static dumpStep_t dumpNextServo(int *lines)
+{
+    char line[96];
+
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff && !servoDumpHasLines()) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# servo\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    while (s_dumpIndex < MAX_SUPPORTED_SERVOS) {
+        uint8_t index = (uint8_t)s_dumpIndex;
+        int n;
+
+        ++s_dumpIndex;
+        if (s_dumpIsDiff && servoParamIsDefault(&servoParams[index])) {
+            continue;
+        }
+        n = snprintf(line, sizeof(line), "servo %u %d %d %d %d\r\n",
+                     (unsigned)index, (int)servoParams[index].min,
+                     (int)servoParams[index].max,
+                     (int)servoParams[index].middle,
+                     (int)servoParams[index].rate);
+        if (n > 0 && n < (int)sizeof(line)) {
+            writeStr(line);
+            *lines += 1;
+            return DUMP_STEP_WROTE;
+        }
+    }
+    return DUMP_STEP_DONE;
+}
+
+static dumpStep_t dumpNextSet(int *lines)
+{
+    while (s_dumpIndex < (unsigned)paramCount()) {
+        const paramDef_t *p = paramAt((int)s_dumpIndex);
+        bool equalsDefault;
+        int need;
+        int32_t value = 0;
+
+        if (p == NULL || p->name == NULL ||
+            strncmp(p->name, "serial_port_", 12) == 0) {
+            ++s_dumpIndex;
+            continue;
+        }
+        equalsDefault = paramEqualsDefault(p);
+        if (s_dumpIsDiff && equalsDefault) {
+            ++s_dumpIndex;
+            continue;
+        }
+        need = (s_dumpShowDefaults && !equalsDefault) ? 2 : 1;
+        if (*lines + need > 4) {
+            return DUMP_STEP_PAUSED;
+        }
+        if (!paramGet(p->name, &value)) {
+            ++s_dumpIndex;
+            continue;
+        }
+        if (s_dumpShowDefaults && !equalsDefault) {
+            writeStr("#set ");
+            writeStr(p->name);
+            writeStr(" = ");
+            writeParamValue(p, p->defaultValue, false);
+            writeStr("\r\n");
+        }
+        writeStr("set ");
+        writeStr(p->name);
+        writeStr(" = ");
+        writeParamValue(p, value, false);
+        writeStr("\r\n");
+        *lines += need;
+        ++s_dumpIndex;
+        return DUMP_STEP_WROTE;
+    }
+    return DUMP_STEP_DONE;
+}
+
+static dumpStep_t dumpNextSave(int *lines)
+{
+    if (s_dumpBlockStarted) {
+        return DUMP_STEP_DONE;
+    }
+    if (*lines + 3 > 4) {
+        return DUMP_STEP_PAUSED;
+    }
+    writeStr("\r\n# save configuration\r\nsave\r\n");
+    s_dumpBlockStarted = true;
+    *lines += 3;
+    return DUMP_STEP_WROTE;
+}
+
 static bool startDump(bool isDiff, int argc, char **argv)
 {
     bool showDefaults = false;
 
     for (int i = 1; i < argc; ++i) {
-        if (asciiEqualsIgnoreCase(argv[i], "master")) {
+        if (asciiEqualsIgnoreCase(argv[i], "master") ||
+            asciiEqualsIgnoreCase(argv[i], "profile") ||
+            asciiEqualsIgnoreCase(argv[i], "rates") ||
+            asciiEqualsIgnoreCase(argv[i], "battery_profile") ||
+            asciiEqualsIgnoreCase(argv[i], "all")) {
             continue;
         }
         if (asciiEqualsIgnoreCase(argv[i], "showdefaults")) {
@@ -1357,8 +3241,9 @@ static bool startDump(bool isDiff, int argc, char **argv)
     s_dumpActive = true;
     s_dumpIsDiff = isDiff;
     s_dumpShowDefaults = showDefaults;
+    s_dumpBlock = (uint8_t)DUMP_BLOCK_VERSION;
     s_dumpIndex = 0;
-    s_dumpStage = 0;
+    s_dumpBlockStarted = false;
     return true;
 }
 
@@ -1377,65 +3262,74 @@ static void serviceDump(void)
     int lines = 0;
 
     while (s_dumpActive && lines < 4) {
-        if (s_dumpStage == 0) {
-            writeStr("\r\n# version\r\n");
-            writeVersion("# ");
-            lines += 3;
-            s_dumpStage = 1;
-        } else if (s_dumpStage == 1) {
-            writeStr("\r\n# master\r\n");
-            lines += 1;
-            s_dumpStage = 2;
-        } else if (s_dumpStage == 2) {
-            const paramDef_t *p;
-            bool equalsDefault;
-            int need;
-            int32_t value = 0;
+        dumpStep_t step;
 
-            if (s_dumpIndex >= (unsigned)paramCount()) {
-                s_dumpStage = 3;
-                continue;
-            }
-            p = paramAt((int)s_dumpIndex);
-            if (p == NULL || p->name == NULL) {
-                ++s_dumpIndex;
-                continue;
-            }
-            equalsDefault = paramEqualsDefault(p);
-            if (s_dumpIsDiff && equalsDefault) {
-                ++s_dumpIndex;
-                continue;
-            }
-            need = (s_dumpShowDefaults && !equalsDefault) ? 2 : 1;
-            if (lines + need > 4) {
+        switch ((dumpBlock_t)s_dumpBlock) {
+        case DUMP_BLOCK_VERSION:
+            step = dumpNextVersion(&lines);
+            break;
+        case DUMP_BLOCK_MASTER:
+            step = dumpNextMaster(&lines);
+            break;
+        case DUMP_BLOCK_PROFILE:
+            step = dumpNextProfile(&lines);
+            break;
+        case DUMP_BLOCK_RATEPROFILE:
+            step = dumpNextRateProfile(&lines);
+            break;
+        case DUMP_BLOCK_MIXER_PROFILE:
+            step = dumpNextMixerProfile(&lines);
+            break;
+        case DUMP_BLOCK_SERIAL:
+            step = dumpNextSerial(&lines);
+            break;
+        case DUMP_BLOCK_AUX:
+            step = dumpNextAux(&lines);
+            break;
+        case DUMP_BLOCK_MAP:
+            step = dumpNextMap(&lines);
+            break;
+        case DUMP_BLOCK_RXRANGE:
+            step = dumpNextRxRange(&lines);
+            break;
+        case DUMP_BLOCK_LOGIC:
+            step = dumpNextLogic(&lines);
+            break;
+        case DUMP_BLOCK_GVAR:
+            step = dumpNextGvar(&lines);
+            break;
+        case DUMP_BLOCK_ADJRANGE:
+            step = dumpNextAdjRange(&lines);
+            break;
+        case DUMP_BLOCK_SMIX:
+            step = dumpNextSmix(&lines);
+            break;
+        case DUMP_BLOCK_SERVO:
+            step = dumpNextServo(&lines);
+            break;
+        case DUMP_BLOCK_SET:
+            step = dumpNextSet(&lines);
+            break;
+        case DUMP_BLOCK_SAVE:
+            step = dumpNextSave(&lines);
+            break;
+        default:
+            step = DUMP_STEP_DONE;
+            break;
+        }
+
+        if (step == DUMP_STEP_PAUSED) {
+            break;
+        }
+        if (step == DUMP_STEP_DONE) {
+            if ((dumpBlock_t)s_dumpBlock == DUMP_BLOCK_SAVE) {
+                s_dumpActive = false;
+                s_promptPending = true;
                 break;
             }
-            if (!paramGet(p->name, &value)) {
-                ++s_dumpIndex;
-                continue;
-            }
-            if (s_dumpShowDefaults && !equalsDefault) {
-                writeStr("#set ");
-                writeStr(p->name);
-                writeStr(" = ");
-                writeParamValue(p, p->defaultValue, false);
-                writeStr("\r\n");
-            }
-            writeStr("set ");
-            writeStr(p->name);
-            writeStr(" = ");
-            writeParamValue(p, value, false);
-            writeStr("\r\n");
-            lines += need;
-            ++s_dumpIndex;
-        } else {
-            if (lines + 3 > 4) {
-                break;
-            }
-            writeStr("\r\n# save configuration\r\nsave\r\n");
-            lines += 3;
-            s_dumpActive = false;
-            s_promptPending = true;
+            ++s_dumpBlock;
+            s_dumpIndex = 0;
+            s_dumpBlockStarted = false;
         }
     }
 }
@@ -1444,10 +3338,29 @@ static bool cmdDefaults(int argc, char **argv)
 {
     bool noreboot = (argc > 1 && asciiEqualsIgnoreCase(argv[1], "noreboot"));
 
+    /*
+     * iNav cliDefaults() is resetEEPROM(), which resets every parameter group
+     * and then writes the result.  Resetting only the parameter table would
+     * leave every PG block (rate profiles, servo travel, mixer, LED, modes,
+     * serial) at its old value and persist that drift; the reset order follows
+     * storageLoad()'s reject path, with pgResetAll() last because it seeds
+     * servo/mixer from the parameters.
+     */
     (void)paramDefaults();
+    logicConditionsInit();
+    ledConfigInit();
+    mspLegacyConfigInit();
+    portConfigInit();
+    pgResetAll();
     writeStr("Resetting to defaults");
     if (noreboot) {
         return true;
+    }
+    if (!storageSaveForce()) {
+        ++s_errors;
+        writeStr("\r\n");
+        writeStr(CLI_UNAVAILABLE);
+        return false;
     }
     writeStr("\r\nRebooting");
     leaveCli();
@@ -1477,6 +3390,197 @@ static void writeSerialError(const char *text)
     writeStr("### ERROR: ");
     writeStr(text);
     writeStr("\r\n");
+}
+
+/*
+ * `resource` - read-only GPIO ownership listing.
+ *
+ * iNav prints its IO resource table (fc/cli.c:cliResource).  Not every target
+ * here carries a pin table (targetPinResources() returns NULL for
+ * ESP32C6_FC_GY87), so the listing is rebuilt on every call from the TARGET
+ * bindings plus the live serialConfig and beeper state.  It is compile-time
+ * state, so it is deliberately absent from dump/diff.
+ */
+#define RESOURCE_NAME_MAX  24
+#define RESOURCE_LINE_MAX  96
+
+#ifdef TARGET_GPIO_COUNT
+#define RESOURCE_PIN_COUNT TARGET_GPIO_COUNT
+#elif defined(TARGET_ESP32C6)
+#define RESOURCE_PIN_COUNT 31
+#else
+#define RESOURCE_PIN_COUNT 16
+#endif
+
+typedef struct {
+    char owner[RESOURCE_NAME_MAX];
+    char resource[RESOURCE_NAME_MAX];
+    int index;
+    bool claimed;
+    bool conflict;
+} resourceClaim_t;
+
+static void resourceAddClaim(resourceClaim_t *claim, const char *owner,
+                             int index, const char *resource)
+{
+    if (!claim->claimed) {
+        (void)snprintf(claim->owner, sizeof(claim->owner), "%s", owner);
+        (void)snprintf(claim->resource, sizeof(claim->resource), "%s",
+                       resource);
+        claim->index = index;
+        claim->claimed = true;
+        return;
+    }
+    claim->conflict = true;
+}
+
+static void resourceAddUartClaim(resourceClaim_t *claim, uint8_t port, bool tx)
+{
+    /* iNav resource indices are 1-based, so UART0 is SERIAL1. */
+    resourceAddClaim(claim, "SERIAL", (int)port + 1, tx ? "UART TX" : "UART RX");
+}
+
+static void resourceClaimPin(int pin, resourceClaim_t *claim)
+{
+    memset(claim, 0, sizeof(*claim));
+
+    for (uint8_t i = 0; i < outputSlotCount(); ++i) {
+        if (outputSlotPin(i) == pin) {
+            const char *owner =
+                outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR ? "MOTOR" : "SERVO";
+            resourceAddClaim(claim, owner, (int)i + 1, "OUT");
+        }
+    }
+
+#ifdef TARGET_PORT0_TX
+    if (pin == TARGET_PORT0_TX) {
+        resourceAddUartClaim(claim, 0, true);
+    }
+#endif
+#ifdef TARGET_PORT0_RX
+    if (pin == TARGET_PORT0_RX) {
+        resourceAddUartClaim(claim, 0, false);
+    }
+#endif
+#ifdef TARGET_PORT1_TX
+    if (pin == TARGET_PORT1_TX) {
+        resourceAddUartClaim(claim, 1, true);
+    }
+#endif
+#ifdef TARGET_PORT1_RX
+    if (pin == TARGET_PORT1_RX) {
+        resourceAddUartClaim(claim, 1, false);
+    }
+#endif
+#ifdef TARGET_PORT2_TX
+    if (pin == TARGET_PORT2_TX) {
+        resourceAddUartClaim(claim, 2, true);
+    }
+#endif
+#ifdef TARGET_PORT2_RX
+    if (pin == TARGET_PORT2_RX) {
+        resourceAddUartClaim(claim, 2, false);
+    }
+#endif
+
+#ifdef TARGET_I2C_SDA
+    if (pin == TARGET_I2C_SDA) {
+        resourceAddClaim(claim, "I2C", 1, "SDA");
+    }
+#endif
+#ifdef TARGET_I2C_SCL
+    if (pin == TARGET_I2C_SCL) {
+        resourceAddClaim(claim, "I2C", 1, "SCL");
+    }
+#endif
+
+#ifdef TARGET_LP_UART_TX
+    if (TARGET_LP_UART_TX >= 0 && pin == TARGET_LP_UART_TX) {
+        resourceAddClaim(claim, "SERIAL", 4, "UART TX");
+    }
+#endif
+#ifdef TARGET_LP_UART_RX
+    if (TARGET_LP_UART_RX >= 0 && pin == TARGET_LP_UART_RX) {
+        resourceAddClaim(claim, "SERIAL", 4, "UART RX");
+    }
+#endif
+
+#ifdef TARGET_STATUS_LED_GPIO
+    if (pin == TARGET_STATUS_LED_GPIO) {
+        resourceAddClaim(claim, "STATUS LED", 0, "");
+    }
+#endif
+#ifdef TARGET_LED_STRIP_GPIO
+    if (pin == TARGET_LED_STRIP_GPIO) {
+        resourceAddClaim(claim, "LED STRIP", 0, "");
+    }
+#endif
+
+    {
+        int32_t beeperEnabled = 0;
+        int32_t beeperPin = 255;
+
+        if (paramGet("feature_beeper", &beeperEnabled) &&
+            beeperEnabled != 0 &&
+            paramGet("beeper_pin", &beeperPin) &&
+            beeperPin >= 0 && beeperPin <= 254 && pin == (int)beeperPin) {
+            resourceAddClaim(claim, "BEEPER", 1, "OUT");
+        }
+    }
+}
+
+/* iNav fc/cli.c:cliResource picks the form with "if (index > 0)":
+ * "%c%02d: %s%d %s" for an indexed resource and "%c%02d: %s %s" otherwise
+ * (only FREE reaches that path, with an empty resource name).  Owner and
+ * index share a single "%s%d" conversion, so the missing space between them
+ * is structural rather than a formatting accident. */
+static void resourceWritePin(int pin)
+{
+    resourceClaim_t claim;
+    char line[RESOURCE_LINE_MAX];
+    const char *owner;
+    const char *resource;
+    const char *conflict;
+
+    resourceClaimPin(pin, &claim);
+    owner = claim.claimed ? claim.owner : "FREE";
+    resource = claim.claimed ? claim.resource : "";
+    conflict = claim.conflict ? " !CONFLICT" : "";
+
+    if (claim.index > 0) {
+        (void)snprintf(line, sizeof(line), "A%02d: %s%d %s%s\r\n", pin,
+                       owner, claim.index, resource, conflict);
+    } else {
+        (void)snprintf(line, sizeof(line), "A%02d: %s %s%s\r\n", pin,
+                       owner, resource, conflict);
+    }
+    writeStr(line);
+}
+
+static bool cmdResource(int argc, char **argv)
+{
+    if (argc == 2 && !asciiEqualsIgnoreCase(argv[1], "list")) {
+        long long pin = -1;
+
+        if (!parseNumeric(argv[1], &pin) || pin < 0 ||
+            pin >= RESOURCE_PIN_COUNT) {
+            writeStr("### ERROR: resource expects a pin number\r\n");
+            return false;
+        }
+        resourceWritePin((int)pin);
+        return true;
+    }
+
+    if (argc > 2) {
+        writeStr("### ERROR: resource expects a pin number\r\n");
+        return false;
+    }
+
+    writeStr("IO:\r\n----------------------\r\n");
+    for (int pin = 0; pin < RESOURCE_PIN_COUNT; ++pin) {
+        resourceWritePin(pin);
+    }
+    return true;
 }
 
 static bool cmdSerialBad(const char *text)
@@ -1933,7 +4037,8 @@ static void handleMsp(void)
          * header version with '!' in the direction byte and an empty payload
          * (iNav/6.0/src/main/msp/msp_serial.c:300-340).  Silence makes the
          * Configurator wait for its reply timeout and retry the unsupported
-         * command forever. */
+         * command forever. The error payload is empty by construction, so the
+         * v1 length byte can never truncate it. */
         int errLen = mspEncodeErrorPacket(packet->cmd, packet->version, frame,
                                           sizeof(frame));
         if (errLen > 0) {
@@ -1941,10 +4046,11 @@ static void handleMsp(void)
         }
         return;
     }
-    /* Reply with the framing the request used: iNav answers in the version it
-     * parsed the request from, not the version implied by the command id
+    /* Reply with the framing the request used, except for a payload above the
+     * v1 limit: a uint8_t cannot carry that size, so iNav switches to a v2
+     * frame even when the request arrived as v1
      * (iNav/6.0/src/main/msp/msp_serial.c:410-416). */
-    if (packet->version == 2) {
+    if (packet->version == 2 || replyLen > 255) {
         mspPacket_t out = { .cmd = packet->cmd, .dataSize = (uint16_t)replyLen };
         memcpy(out.payload, reply, (size_t)replyLen);
         int n = mspEncodePacket(&out, frame, sizeof(frame));
@@ -2065,6 +4171,17 @@ uint32_t consoleErrorCount(void)
     return s_errors;
 }
 
+bool consoleResetRequested(void)
+{
+    return s_resetRequested || mspFcRebootPending();
+}
+
+void consoleResetComplete(void)
+{
+    s_resetRequested = false;
+    mspFcRebootPendingClear();
+}
+
 void consoleSetModeStatus(outputMode_t mode, bool navValid,
                           bool attitudeValid)
 {
@@ -2083,6 +4200,7 @@ bool consoleInit(void)
     s_promptPending = false;
     s_promptRedraw = false;
     s_resetRequested = false;
+    mspFcRebootPendingClear();
     s_lastByteMs = 0;
     s_errors = 0;
     s_modeOutputMode = OUTPUT_MODE_MANUAL;
@@ -2091,8 +4209,9 @@ bool consoleInit(void)
     s_dumpActive = false;
     s_dumpIsDiff = false;
     s_dumpShowDefaults = false;
+    s_dumpBlock = (uint8_t)DUMP_BLOCK_VERSION;
     s_dumpIndex = 0;
-    s_dumpStage = 0;
+    s_dumpBlockStarted = false;
     mspPacketReset();
 
     for (size_t i = 0; i < sizeof(s_defaultCommands) / sizeof(s_defaultCommands[0]);

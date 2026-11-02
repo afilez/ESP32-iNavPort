@@ -6,7 +6,27 @@
 #include "hal_i2c.h"
 #include "platform.h"
 
-extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
+/* iNav driver constants: accgyro_mpu6500.c:79-108, accgyro_mpu9250.c:78-95. */
+#define MPU6500_RESET_DELAY_MS 100U
+#define MPU6500_STEP_DELAY_MS 15U
+#define MPU6500_FINAL_DELAY_MS 100U
+#define MPU9250_RESET_DELAY_MS 100U
+
+#define MPU_PWR_RESET 0x80U
+/* accgyro_mpu6050.c:85 MPU_CLK_SEL_PLLGYROZ. */
+#define MPU6050_PWR_CLK_PLL_Z 0x03U
+/* accgyro_mpu6500.c:90 / accgyro_mpu9250.c INV_CLK_PLL. */
+#define MPU6500_PWR_CLK_PLL 0x01U
+
+/* iNav mpuGyroConfigs: GYRO_LPF_20HZ at 500 Hz -> DLPF 0x04, divider 1. */
+#define MPU_DLPF_20HZ 0x04U
+#define MPU_SAMPLE_RATE_HZ 500U
+/* accgyro_mpu.h:150-153, 170-173: full scale +-2000 dps and +-16 g. */
+#define MPU_GYRO_FS_2000DPS 0x18U
+#define MPU_ACCEL_FS_16G 0x18U
+/* accgyro_mpu.h:111 MPU_RA_SIGNAL_PATH_RESET, accgyro_mpu6500.c:85 value. */
+#define MPU_SIGNAL_PATH_RESET 0x68U
+#define MPU_SIGNAL_PATH_ALL 0x07U
 
 /*
  * Host test binaries that link the part drivers without a platform timer do
@@ -64,30 +84,133 @@ bool mpuSetI2cBypass(const busDevice_t *bus, bool enable)
     return mpuRegisterWrite(bus, MPU_REG_INT_PIN_CFG, cfg);
 }
 
-bool mpuConfigure(const busDevice_t *bus)
+static uint8_t sampleRateDivider(uint8_t dlpfCfg)
 {
-    uint8_t preBypass = 0U;
-    uint8_t postBypass = 0U;
+    uint32_t outputHz = ((dlpfCfg & 0x07U) == 0x07U) ? 8000U : 1000U;
 
-    if (!mpuRegisterWrite(bus, MPU_REG_PWR_MGMT_1, 0x01U) ||
-        !mpuRegisterWrite(bus, MPU_REG_SMPLRT_DIV, 0x00U) ||
-        !mpuRegisterWrite(bus, MPU_REG_CONFIG, 0x04U) ||
-        !mpuRegisterWrite(bus, MPU_REG_GYRO_CONFIG, 0x18U) ||
-        !mpuRegisterWrite(bus, MPU_REG_ACCEL_CONFIG, 0x18U)) {
+    if (outputHz <= MPU_SAMPLE_RATE_HZ) {
+        return 0U;
+    }
+    return (uint8_t)(outputHz / MPU_SAMPLE_RATE_HZ - 1U);
+}
+
+static bool finishPartInit(bool ok)
+{
+    if (!halI2cSetSpeed(MPU_FAST_SPEED_HZ)) {
+        return false;
+    }
+    return ok;
+}
+
+static bool initMpu6050Device(const busDevice_t *bus)
+{
+    uint8_t divider = sampleRateDivider(MPU_DLPF_20HZ);
+
+    if (!halI2cSetSpeed(MPU_INIT_SPEED_HZ) ||
+        !mpuRegisterWrite(bus, MPU_REG_PWR_MGMT_1, MPU_PWR_RESET)) {
+        return finishPartInit(false);
+    }
+    platformDelayMs(MPU6050_RESET_SETTLE_MS);
+    if (!mpuRegisterWrite(bus, MPU_REG_PWR_MGMT_1, MPU6050_PWR_CLK_PLL_Z) ||
+        !mpuRegisterWrite(bus, MPU_REG_SMPLRT_DIV, divider) ||
+        !mpuRegisterWrite(bus, MPU_REG_CONFIG, MPU_DLPF_20HZ) ||
+        !mpuRegisterWrite(bus, MPU_REG_GYRO_CONFIG, MPU_GYRO_FS_2000DPS) ||
+        !mpuRegisterWrite(bus, MPU_REG_ACCEL_CONFIG, MPU_ACCEL_FS_16G) ||
+        !mpuRegisterWrite(bus, MPU_REG_INT_PIN_CFG, MPU_INT_PIN_CFG_BYPASS_EN)) {
+        return finishPartInit(false);
+    }
+    return finishPartInit(true);
+}
+
+/* iNav serves the MPU6500 and the ICM20602 with the same sequence
+ * (accgyro_mpu6500.c:105-145); the type still selects a distinct entry point
+ * so an ICM20602-only register change has a seam. */
+static bool initMpu6500Family(const busDevice_t *bus, uint8_t clock)
+{
+    uint8_t divider = sampleRateDivider(MPU_DLPF_20HZ);
+
+    if (!halI2cSetSpeed(MPU_INIT_SPEED_HZ) ||
+        !mpuRegisterWrite(bus, MPU_REG_PWR_MGMT_1, MPU_PWR_RESET)) {
+        return finishPartInit(false);
+    }
+    platformDelayMs(MPU6500_RESET_DELAY_MS);
+    if (!mpuRegisterWrite(bus, MPU_SIGNAL_PATH_RESET, MPU_SIGNAL_PATH_ALL)) {
+        return finishPartInit(false);
+    }
+    platformDelayMs(MPU6500_RESET_DELAY_MS);
+    if (!mpuRegisterWrite(bus, MPU_REG_PWR_MGMT_1, 0x00U)) {
+        return finishPartInit(false);
+    }
+    platformDelayMs(MPU6500_RESET_DELAY_MS);
+    if (!mpuRegisterWrite(bus, MPU_REG_PWR_MGMT_1, clock)) {
+        return finishPartInit(false);
+    }
+    platformDelayMs(MPU6500_STEP_DELAY_MS);
+    if (!mpuRegisterWrite(bus, MPU_REG_GYRO_CONFIG, MPU_GYRO_FS_2000DPS)) {
+        return finishPartInit(false);
+    }
+    platformDelayMs(MPU6500_STEP_DELAY_MS);
+    if (!mpuRegisterWrite(bus, MPU_REG_ACCEL_CONFIG, MPU_ACCEL_FS_16G)) {
+        return finishPartInit(false);
+    }
+    platformDelayMs(MPU6500_STEP_DELAY_MS);
+    if (!mpuRegisterWrite(bus, MPU_REG_CONFIG, MPU_DLPF_20HZ)) {
+        return finishPartInit(false);
+    }
+    platformDelayMs(MPU6500_STEP_DELAY_MS);
+    if (!mpuRegisterWrite(bus, MPU_REG_SMPLRT_DIV, divider)) {
+        return finishPartInit(false);
+    }
+    platformDelayMs(MPU6500_FINAL_DELAY_MS);
+    return finishPartInit(true);
+}
+
+static bool initMpu9250Device(const busDevice_t *bus)
+{
+    uint8_t divider = sampleRateDivider(MPU_DLPF_20HZ);
+
+    if (!halI2cSetSpeed(MPU_INIT_SPEED_HZ) ||
+        !mpuRegisterWrite(bus, MPU_REG_PWR_MGMT_1, MPU_PWR_RESET)) {
+        return finishPartInit(false);
+    }
+    platformDelayMs(MPU9250_RESET_DELAY_MS);
+    if (!mpuRegisterWrite(bus, MPU_SIGNAL_PATH_RESET, MPU_SIGNAL_PATH_ALL)) {
+        return finishPartInit(false);
+    }
+    platformDelayMs(MPU9250_RESET_DELAY_MS);
+    if (!mpuRegisterWrite(bus, MPU_REG_PWR_MGMT_1, 0x00U)) {
+        return finishPartInit(false);
+    }
+    platformDelayMs(MPU9250_RESET_DELAY_MS);
+    if (!mpuRegisterWrite(bus, MPU_REG_PWR_MGMT_1, MPU6500_PWR_CLK_PLL) ||
+        !mpuRegisterWrite(bus, MPU_REG_SMPLRT_DIV, divider) ||
+        !mpuRegisterWrite(bus, MPU_REG_CONFIG, MPU_DLPF_20HZ) ||
+        !mpuRegisterWrite(bus, MPU_REG_GYRO_CONFIG, MPU_GYRO_FS_2000DPS) ||
+        !mpuRegisterWrite(bus, MPU_REG_ACCEL_CONFIG, MPU_ACCEL_FS_16G) ||
+        !mpuRegisterWrite(bus, MPU_REG_INT_PIN_CFG, MPU_INT_PIN_CFG_BYPASS_EN)) {
+        return finishPartInit(false);
+    }
+    return finishPartInit(true);
+}
+
+bool mpuPartInit(const busDevice_t *bus, imuType_t type)
+{
+    if (bus == NULL || bus->type != SENSOR_BUS_I2C) {
         return false;
     }
 
-    (void)mpuRegisterRead(bus, MPU_REG_INT_PIN_CFG, &preBypass, 1U);
-    if (!mpuRegisterWrite(bus, MPU_REG_INT_PIN_CFG, MPU_INT_PIN_CFG_BYPASS_EN)) {
+    switch (type) {
+    case IMU_TYPE_MPU6050:
+        return initMpu6050Device(bus);
+    case IMU_TYPE_MPU6500:
+        return initMpu6500Family(bus, MPU6500_PWR_CLK_PLL);
+    case IMU_TYPE_ICM20602:
+        return initMpu6500Family(bus, MPU6500_PWR_CLK_PLL);
+    case IMU_TYPE_MPU9250:
+        return initMpu9250Device(bus);
+    default:
         return false;
     }
-    (void)mpuRegisterRead(bus, MPU_REG_INT_PIN_CFG, &postBypass, 1U);
-    if (fcLogPrintf != NULL) {
-        fcLogPrintf("MPU6050 INT_PIN_CFG pre=0x%02X post=0x%02X\n",
-                    (unsigned)preBypass, (unsigned)postBypass);
-    }
-
-    return true;
 }
 
 bool mpuReadSample(const busDevice_t *bus, imuSample_t *out)

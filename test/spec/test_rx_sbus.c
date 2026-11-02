@@ -10,6 +10,7 @@
 
 #include "config/port_config.h"
 #include "fake_uart.h"
+#include "mock_serial_platform.h"
 #include "rx/rx.h"
 
 #include <stdint.h>
@@ -17,6 +18,22 @@
 
 #define TEST_PORT 1
 #define SBUS_FRAME_LEN 25
+
+static int32_t s_paramReceiver2Type;
+static int32_t s_paramProviderRx2 = PORT_PROVIDER_SBUS;
+
+bool paramGet(const char *name, int32_t *value)
+{
+    if (strcmp(name, "receiver2_type") == 0) {
+        *value = s_paramReceiver2Type;
+        return true;
+    }
+    if (strcmp(name, "serialrx_provider_rx2") == 0) {
+        *value = s_paramProviderRx2;
+        return true;
+    }
+    return false;
+}
 
 static void packChannels(const uint16_t raw[16], uint8_t flags,
                          uint8_t endByte, uint8_t *out)
@@ -48,6 +65,24 @@ static void selectSbus(uint8_t uart, bool invert)
     cfg.serialRxUart = uart;
     cfg.serialRxInvert = invert;
     cfg.ports[uart].function = PORT_FUNCTION_SERIAL_RX;
+    cfg.ports[uart].invertSupported = true;
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+}
+
+static void selectDualSbus(uint8_t primaryPort, uint8_t backupPort)
+{
+    portConfig_t cfg;
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.serialRxProvider = PORT_PROVIDER_SBUS;
+    cfg.serialRxUart = primaryPort;
+    cfg.ports[primaryPort].function = PORT_FUNCTION_SERIAL_RX;
+    cfg.ports[primaryPort].invertSupported = true;
+    cfg.ports[backupPort].function = PORT_FUNCTION_SERIAL_RX;
+    cfg.ports[backupPort].invertSupported = true;
+    s_paramReceiver2Type = 1;
+    s_paramProviderRx2 = PORT_PROVIDER_SBUS;
     TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
     TEST_ASSERT_TRUE(rxInit());
 }
@@ -62,7 +97,10 @@ static void fillRaw(uint16_t raw[16], uint16_t value)
 void setUp(void)
 {
     fakeUartReset();
+    mockSerialPlatformReset();
     fakeClockSetMs(0);
+    s_paramReceiver2Type = 0;
+    s_paramProviderRx2 = PORT_PROVIDER_SBUS;
     selectSbus(TEST_PORT, false);
 }
 
@@ -192,6 +230,42 @@ void test_inverted_request_is_rejected(void)
     TEST_ASSERT_FALSE(rxApplyConfig(&cfg));
 }
 
+void test_two_sbus_instances_have_independent_decoders(void)
+{
+    uint16_t rawLow[16];
+    uint16_t rawHigh[16];
+    uint8_t frame[SBUS_FRAME_LEN];
+
+    selectDualSbus(0u, 1u);
+
+    fillRaw(rawLow, 172u);
+    fillRaw(rawHigh, 1811u);
+
+    fakeClockSetMs(0u);
+    packChannels(rawLow, 0x00u, 0x00u, frame);
+    fakeUartQueueRx(0u, frame, SBUS_FRAME_LEN);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1000, rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT8(0u, rxGetRuntimeState()->activeInstance);
+
+    fakeClockSetMs(250u);
+    packChannels(rawHigh, 0x00u, 0x00u, frame);
+    fakeUartQueueRx(1u, frame, SBUS_FRAME_LEN);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(2000, rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT8(1u, rxGetRuntimeState()->activeInstance);
+
+    fakeClockSetMs(300u);
+    packChannels(rawLow, 0x00u, 0x00u, frame);
+    fakeUartQueueRx(0u, frame, SBUS_FRAME_LEN);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1000, rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT8(0u, rxGetRuntimeState()->activeInstance);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -202,5 +276,6 @@ int main(void)
     RUN_TEST(test_bad_footer_is_ignored);
     RUN_TEST(test_leading_noise_is_ignored);
     RUN_TEST(test_inverted_request_is_rejected);
+    RUN_TEST(test_two_sbus_instances_have_independent_decoders);
     return UNITY_END();
 }

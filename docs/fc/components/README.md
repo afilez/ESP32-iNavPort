@@ -97,6 +97,7 @@ The main session never implements a component (see §5).
 | H4 | `h4-uart-gnss.md` | L1 | V0 | `main/uart/uart_manager.c/.h`, `main/uart/uart_config.h` | 1 |
 | R1 | `rx-abstraction.md` | L2 | V0 | `main/rx/*` | 1 |
 | R2 | `rc-modes.md` | L2 | V4 | `main/fc/rc_modes.c/.h` | 1 |
+| R3 | `rx-sbus.md` | L1 | V0 | `main/protocol/sbus/sbus.c/.h` | 1 |
 | H5 | `h5-hal-pwm.md` | L1 | V0 | `hw/hal_pwm.h`, `esp32c6/hal_pwm.c` (existing) | 1 |
 | H6 | `h6-ws2812-status-led.md` | L1 | V0 | `hw/hal_ws2812.h`, `esp32c6/hal_ws2812.c`, `main/led/status_led.c/.h` | 1 |
 | S1 | `s1-mpu6050.md` | L2 | V0 | `main/sensors/mpu6050.c/.h` | 1 |
@@ -133,7 +134,7 @@ The main session never implements a component (see §5).
 | T4 | `t4-float-reference.md` | L4 | V1/V5 | `test/sil/*_ref.c` | 1 |
 | H7 | `h7-inav-hitl.md` | L3/L4 | V4 | `main/hil/hil.c/.h`, `main/attitude/attitude.c`, `main/sensors/sensor_bus.c`, `main/control/control.c`, `main/control/mixer.c/.h`, `main/rc/rc_output.c`, `main/pwm/pwm_output.c`, `main/protocol/msp/msp_fc.c`, `main/cli/console.c`, `main/fc_log.h`, `hw/hal_console.h`, `esp32c6/hal_console.c`, `main/CMakeLists.txt` | 1 |
 
-Total: 44 components, 50 development sessions (44 + F1 +2, O3 +1, N5 +1,
+Total: 45 components, 51 development sessions (45 + F1 +2, O3 +1, N5 +1,
 N2 +1, M5 +1), plus 1 integration session. No component is left to an implicit
 main-session implementation.
 F1 is a foundation: it is the only fixed-point implementation, and no other

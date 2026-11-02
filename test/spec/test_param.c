@@ -197,7 +197,7 @@ static void test_version_nonzero_and_stable(void)
 
     TEST_ASSERT_TRUE(v1 != 0);
     TEST_ASSERT_EQUAL_UINT16(v1, v2);
-    TEST_ASSERT_EQUAL_UINT16(10, v1);
+    TEST_ASSERT_EQUAL_UINT16(12, v1);
 }
 
 static void test_q15_clamps(void)
@@ -916,6 +916,75 @@ static void test_feature_parameters_appended(void)
     TEST_ASSERT_EQUAL_INT32(255, value);
 }
 
+static void test_motor_control_parameters(void)
+{
+    const paramDef_t *protocol = lookupParam("motor_pwm_protocol");
+    const paramDef_t *motorRate = lookupParam("motor_pwm_rate");
+    const paramDef_t *servoRate = lookupParam("servo_pwm_rate");
+    const paramDef_t *minCommand = lookupParam("min_command");
+    const paramDef_t *maxThrottle = lookupParam("max_throttle");
+    const paramEnum_t *enums = paramEnumByName("motor_pwm_protocol");
+    const char *reason = NULL;
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    TEST_ASSERT_NOT_NULL(protocol);
+    TEST_ASSERT_NOT_NULL(motorRate);
+    TEST_ASSERT_NOT_NULL(servoRate);
+    TEST_ASSERT_NOT_NULL(minCommand);
+    TEST_ASSERT_NOT_NULL(maxThrottle);
+    TEST_ASSERT_EQUAL_INT32(0, protocol->min);
+    TEST_ASSERT_EQUAL_INT32(6, protocol->max);
+    TEST_ASSERT_EQUAL_INT32(0, protocol->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(50, motorRate->min);
+    TEST_ASSERT_EQUAL_INT32(32000, motorRate->max);
+    TEST_ASSERT_EQUAL_INT32(16000, motorRate->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(50, servoRate->min);
+    TEST_ASSERT_EQUAL_INT32(498, servoRate->max);
+    TEST_ASSERT_EQUAL_INT32(50, servoRate->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, minCommand->min);
+    TEST_ASSERT_EQUAL_INT32(2000, minCommand->max);
+    TEST_ASSERT_EQUAL_INT32(1000, minCommand->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(1000, maxThrottle->min);
+    TEST_ASSERT_EQUAL_INT32(2000, maxThrottle->max);
+    TEST_ASSERT_EQUAL_INT32(1850, maxThrottle->defaultValue);
+    TEST_ASSERT_TRUE(paramGet("max_throttle", &value));
+    TEST_ASSERT_EQUAL_INT32(1850, value);
+
+    TEST_ASSERT_NOT_NULL(enums);
+    TEST_ASSERT_EQUAL_UINT16(7, enums->count);
+    TEST_ASSERT_EQUAL_STRING("STANDARD", paramEnumValueName(enums, 0));
+    TEST_ASSERT_EQUAL_STRING("ONESHOT125", paramEnumValueName(enums, 1));
+    TEST_ASSERT_EQUAL_STRING("MULTISHOT", paramEnumValueName(enums, 2));
+    TEST_ASSERT_EQUAL_STRING("BRUSHED", paramEnumValueName(enums, 3));
+    TEST_ASSERT_EQUAL_STRING("DSHOT150", paramEnumValueName(enums, 4));
+    TEST_ASSERT_EQUAL_STRING("DSHOT300", paramEnumValueName(enums, 5));
+    TEST_ASSERT_EQUAL_STRING("DSHOT600", paramEnumValueName(enums, 6));
+
+    /* The restore path bypasses the cross-field rule: an intermediate inverted
+     * pair must be accepted in dump-file order. */
+    TEST_ASSERT_TRUE(paramSetFromStorage("min_command", 1900));
+    TEST_ASSERT_TRUE(paramGet("min_command", &value));
+    TEST_ASSERT_EQUAL_INT32(1900, value);
+    TEST_ASSERT_FALSE(paramSetChecked("min_command", 1950, &applied, &reason));
+    TEST_ASSERT_EQUAL_STRING("min_command must be below max_throttle", reason);
+
+    /* Equality is inverted as well. */
+    reason = NULL;
+    TEST_ASSERT_FALSE(paramSetChecked("min_command", 1850, &applied, &reason));
+    TEST_ASSERT_EQUAL_STRING("min_command must be below max_throttle", reason);
+    TEST_ASSERT_FALSE(paramSetChecked("max_throttle", 1700, &applied, &reason));
+    TEST_ASSERT_EQUAL_STRING("min_command must be below max_throttle", reason);
+
+    /* Fixing the pair through the storage path unblocks checked writes. */
+    TEST_ASSERT_TRUE(paramSetFromStorage("max_throttle", 2000));
+    TEST_ASSERT_TRUE(paramSetChecked("min_command", 1200, &applied, &reason));
+    TEST_ASSERT_EQUAL_INT32(1200, applied);
+    reason = NULL;
+    TEST_ASSERT_FALSE(paramSetChecked("nope", 1, &applied, &reason));
+    TEST_ASSERT_NULL(reason);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -954,5 +1023,6 @@ int main(void)
     RUN_TEST(test_sensor_enum_tables_bound);
     RUN_TEST(test_sensor_enum_names_match_inav);
     RUN_TEST(test_dynamic_notch_mode_enum);
+    RUN_TEST(test_motor_control_parameters);
     return UNITY_END();
 }

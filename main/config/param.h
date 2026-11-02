@@ -55,8 +55,17 @@ bool paramGet(const char *name, int32_t *out);
 bool paramSet(const char *name, int32_t in, int32_t *applied);
 
 /*
+ * Existence + cross-field validation.  Range clamping stays in paramSet().
+ * Returns false for an unknown name or a violated per-parameter rule; `reason`
+ * is then a static string (NULL when the name is simply unknown).
+ */
+bool paramSetChecked(const char *name, int32_t in, int32_t *applied,
+                     const char **reason);
+
+/*
  * storage.c writes persisted values through this entry point so the C2 layer
- * never depends on the CLI/MSP deprecation policy.  Clamping is unchanged.
+ * never depends on the CLI/MSP deprecation policy.  Clamping is unchanged and
+ * the paramSetChecked() rules are bypassed, so restore order cannot be rejected.
  */
 bool paramSetFromStorage(const char *name, int32_t value);
 

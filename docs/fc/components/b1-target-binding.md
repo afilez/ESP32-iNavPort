@@ -125,7 +125,9 @@ FC_GY87 pin budget:
 
 ## 4. Behaviour
 
-- All values are compile-time; runtime code only reads them.
+- All TARGET values are compile-time; protocol assignment is runtime. The
+  target supplies only pins, baud defaults, capabilities and the default
+  function.
 - `TARGET_PWM_CHANNEL_MAP` exists because `main/rc/rc_output.c` is compiled
   unconditionally and uses it for the MANUAL path.
 - `TARGET_IBUS_MASTER 0` and `TARGET_IBUS_PORT (-1)` keep the IBUS master out
@@ -184,26 +186,44 @@ grep showing the explicit mapping.
 from the existing binding macros. It adds no target values and does not change
 any macro in this document.
 
-Logical port mapping: 0 = UART0, 1 = UART1, 2 = LP UART.
+Logical port mapping:
 
-| Target | port0 | port1 | port2 | provider | serialrx_uart |
-|---|---|---|---|---|---|
-| `ESP32C6_LP_MSP_IBUS2_PWM` | SERIAL_RX/IBUS 115200 | IBUS_ESC/IBUS 115200 | MSP 115200 | IBUS | 0 |
-| `ESP32C6_LP_MSP_CRSF_IBUS_PWM` | SERIAL_RX/CRSF 420000 | IBUS_ESC/IBUS 115200 | MSP 115200 | CRSF | 0 |
-| `ESP32C6_LP_MSP_CRSF2_PWM` | SERIAL_RX/CRSF 420000 | SERIAL_RX/CRSF 420000 | MSP 115200 | CRSF | 0 |
-| `ESP32C6_LP_MSP_0_IBUS` | SERIAL_RX/IBUS 115200 | NONE 0 | MSP 115200 | IBUS | 0 |
-| `FC_GY87` | SERIAL_RX/CRSF 420000 | GNSS 9600 | MSP 115200 | CRSF | 0 |
+| Port | Resource | Runtime assignable |
+|---|---|---|
+| 0 | HP UART0 | yes (`serial_port_0_*`) |
+| 1 | HP UART1 | yes (`serial_port_1_*`) |
+| 2 | HP UART2 | no on C6; disabled by every current target |
+| 3 | LP UART | no; fixed by the TARGET |
+
+`PORT_CONFIG_PORT_COUNT` is 4 and `PORT_CONFIG_RUNTIME_PORT_COUNT` is 3. Port 3
+has no C1 parameter, so it does not take part in the duplicate-function check
+and `serial` writes to it are rejected as target-fixed.
+
+ESP32-C6 exposes two HP UART controllers plus the LP UART
+(`SOC_UART_HP_NUM == 2`). Every current target keeps logical port 2 disabled
+(`TARGET_PORT2_ENABLE` 0, unassigned pins). A four-UART board attempt
+enabled it at TX GPIO2 / RX GPIO3 and asserted in `lp_uart_ll_set_source_clk`
+because numeric port 2 aliases the LP UART controller used by the port-3 MSP
+path. It must not be described as a third HP UART.
+
+| Target | port0 | port1 | port2 | port3 | provider | serialrx_uart |
+|---|---|---|---|---|---|---|
+| `ESP32C6_LP_MSP_IBUS2_PWM` | SERIAL_RX/IBUS 115200 | IBUS_ESC/IBUS 115200 | NONE 0 | MSP 115200 | IBUS | 0 |
+| `ESP32C6_LP_MSP_CRSF_IBUS_PWM` | SERIAL_RX/CRSF 420000 | IBUS_ESC/IBUS 115200 | NONE 0 | MSP 115200 | CRSF | 0 |
+| `ESP32C6_LP_MSP_CRSF2_PWM` | SERIAL_RX/CRSF 420000 | SERIAL_RX/CRSF 420000 | NONE 0 | MSP 115200 | CRSF | 0 |
+| `ESP32C6_LP_MSP_0_IBUS` | SERIAL_RX/IBUS 115200 | NONE 0 | NONE 0 | MSP 115200 | IBUS | 0 |
+| `FC_GY87` | SERIAL_RX/CRSF 420000 | GNSS 9600 | NONE 0 | MSP 115200 | CRSF | 0 |
 
 Derivation rules:
 
-- port 0 function from `TARGET_MSP_PORT`, `TARGET_IBUS_SLAVE_PORT`,
+- otherwise port 0 function from `TARGET_MSP_PORT`, `TARGET_IBUS_SLAVE_PORT`,
   `TARGET_CRSF_ESC_PORT`, `TARGET_CRSF_PORT` or a non-master
   `TARGET_IBUS_PORT`;
-- port 1 function from `TARGET_MSP_PORT`, `TARGET_CRSF_ESC_PORT` /
-  `TARGET_CRSF_PORT`, `TARGET_IBUS_ESC_PORT` / `TARGET_IBUS_PORT`, otherwise
-  GNSS when `TARGET_PORT1_ENABLE` is set;
-- port 2 is MSP when `TARGET_LP_UART` is enabled and `TARGET_MSP_PORT` is
-  negative, or when `TARGET_MSP_PORT` is 2;
+- port 1 function as before, otherwise GNSS when `TARGET_PORT1_ENABLE` is set;
+- port 2 is disabled on every current C6 target; the slot remains in the
+  model for hardware with a third HP UART, and defaults to NONE here;
+- port 3 is MSP when `TARGET_LP_UART` is enabled and `TARGET_MSP_PORT` is
+  negative; otherwise NONE. There is no generic LP protocol binding;
 - receiver provider from `TARGET_RC_SOURCE_IBUS` / `TARGET_RC_SOURCE_CRSF`,
   falling back to the port 0 provider for the IBUS-slave-only target;
 - `serialrx_uart` is the first port whose function is SERIAL_RX.
@@ -211,7 +231,124 @@ Derivation rules:
 `ESP32C6_LP_MSP_CRSF2_PWM` intentionally carries SERIAL_RX on both HP UARTs
 (receiver and ESC). NONE may repeat; the only other allowed repeat is that
 build-time `TARGET_CRSF_ESC_PORT` SERIAL_RX pair. Every other duplicate
-function is rejected.
+function is rejected; port 3 is excluded because it is target-fixed.
 
-These defaults are persisted as C1 parameters and are not applied to
-`uart_manager`/`rc_source` yet. That wiring is step 2.
+Every port advertises line-inversion capability on ESP32-C6. The resolved view
+carries per-port `rxInvert`/`txInvert` plus the frame format: SBUS selects
+8E2 (the 100000 baud rate comes from the port binding), every other provider
+keeps 8N1. `uart_manager` applies the view at
+init time (HP ports through `uart_set_line_inverse()` and the LP UART through
+its `conf0` register before the LP core starts).
+
+## Runtime serial binding (r72)
+
+The persisted shape is the iNav 6.0 `serialConfig_t`
+(`src/main/io/serial.h:123-135`): per port a `functionMask` plus four baud
+indices (msp, gps, telemetry, peripheral). `main/config/port_config.c` owns the
+live table, validates the whole table atomically and writes the legacy
+`serial_port_N_function` / `serial_port_N_baud` parameters as read-only mirrors.
+Port 3 stays TARGET-fixed as MSP and is never writable. Baud rates come only
+from iNav `baudRates[]` (`src/main/io/serial.c:104-105`); CRSF/SBUS use the
+provider-fixed rates 420000/100000, IBUS 115200. `serial` CLI edits RAM only;
+`save` persists. Storage v13 appends the 32-byte serial block after the LED
+block (`docs/fc/components/c2-storage.md`).
+
+## Runtime pin-resource reclaim (r69)
+
+`main/config/port_config.c` carries a small per-target pin-resource table and
+the PWM-pool computation. It is a project-shaped adapter of iNav's IO ownership
+(`src/main/drivers/io.c`: `IOInit(io, resourceOwner_e, resourceType_e)` plus the
+`TIM_USE_PWM`/`TIM_USE_SERVO` flags in `src/main/drivers/timer.h`), not an iNav
+public type.
+
+| Pin | Owner | Reclaimable as PWM |
+|---|---|---|
+| 5 / 9 / 14 / 18 / 19 / 20 | PWM | baseline |
+| 8 | WS2812 | yes, while `feature_led_strip` is off |
+| 6 / 7 | I2C0 SDA / SCL | yes, while the I2C bus is not initialised |
+| 0 / 1 | UART1 TX / RX | yes, while port 1 `functionMask` is 0 |
+
+| 16 / 17 | UART0 TX / RX | yes, while port 0 `functionMask` is 0 |
+| 4 | LP UART RX (MSP) | no, target-fixed |
+| 15 | status LED | yes, while `feature_status_led` is off (r70) |
+| 9 | BOOT strapping | no, but GPIO9 is already PWM1 after boot |
+| 13 | USB D+ | no |
+
+The pool is computed at boot and after a committed serial configuration
+(`commit()` in `port_config.c` calls the output layer's recompute hook). The
+output layer refuses the remap while armed. Reclaim priority after the
+baseline is WS2812, I2C, UART1, UART2, UART0; the C6 PWM peripheral drives at
+most 12 outputs (6 LEDC + 6 MCPWM generators), so the lowest-priority pins stay
+unassigned when every resource is free.
+
+Counts on this target (host tests cover the pure table computation):
+
+| Configuration | Pool |
+|---|---|
+| UART0 bound, UART1/UART2 unbound, I2C idle, strip on, status LED on (default) | 12 |
+| previous + status LED off | 13 candidates, capped to 12 (GPIO15 is the last reclaimable entry and stays unassigned at the cap) |
+| all UARTs bound, I2C initialised, strip on, status LED on | 6 |
+| previous + status LED off | 7 (GPIO15 included) |
+| previous + strip off | 8 |
+| previous + I2C idle | 10 |
+
+| previous + UART1 unbound | 14 candidates, capped to 12 |
+| every resource free, strip off, status LED off | 16 candidates, capped to 12 |
+
+The achievable count is still bounded by the C6 PWM peripheral: 12 outputs
+(6 LEDC + 6 MCPWM generators). Adding GPIO15 to the reclaimable set raises the
+candidate count in configurations below that cap; it does not raise the
+achievable maximum. A beeper bound to a baseline PWM pin (for example
+`beeper_pin 5`) removes that pin from the pool while `feature_beeper` is on; a
+spare pin such as GPIO21 does not change the PWM pool. `beeper_pin` is 255
+(unbound) on this board because no beeper is fitted.
+
+`TARGET_PWM_CHANNEL_MAP` in the four-UART block carries twelve entries so the
+passthrough path can drive the reclaimed pool; the tail continues the
+"skip the ARM channel" rule. The 6/7/8/9/10/12 list in the task row is not
+reproducible from this table: the real progression is 6, 7, 9, 11 and the
+12-output default (8 and 10 need a half-port resource, which this model does
+not have). No pin was invented to force those numbers. Host tests only; bus
+timing and the real PWM/MCPWM pin waveforms remain HIL-pending.
+
+## Runtime annunciation features (r70, project extension)
+
+`feature_beeper`, `beeper_pin` and `feature_status_led` are **project
+extensions**, not iNav settings. iNav 6.0 keeps both resources as TARGET
+features: `featureConfig_e` (`src/main/fc/config.h:40-71`) has
+`FEATURE_LED_STRIP` (bit 16) but no `FEATURE_BEEPER` or `FEATURE_STATUS_LED`,
+and each target owns the pins with `BEEPER` / `BEEPER_PIN` plus
+`TIM_USE_BEEPER` (for example `src/main/target/MATEKF405TE/target.h:32` and
+`target.c:43`) and with `LED0` (`src/main/target/AIKONF4/target.h:26`). This
+project promotes them to runtime configuration features so the pins can return
+to the PWM pool.
+
+`TARGET_STATUS_LED_GPIO` is 15 and `TARGET_BEEPER_GPIO` is -1 on the
+GY-87 bench board. The indicator LED is the discrete GPIO15 LED, not the WS2812
+pixel-0 path (see `h6-ws2812-status-led.md`). The escape hatch is deliberately
+absent: there is no beeper pin on this board, so instead of inventing one the
+parameter defaults to 255 and enabling the feature without a pin is a reported
+error.
+
+Ownership rules:
+
+- `feature_status_led` on owns GPIO15; off returns it to the pool below the
+  12-output cap.
+- `feature_beeper` off (or `beeper_pin` 255) claims nothing. On with a pin
+  claims that pin; the pin must not be owned by an active UART/I2C/WS2812/
+  status LED resource.
+- Both changes are applied at boot and at save (`storageSave*` calls the
+  feature owner), never live while armed. `featureConfigService()` restores the
+  parameters to the applied state while armed so a `set` cannot take effect;
+  a disarmed `save` recomputes the pool through `rcOutputReconfigurePwm()`.
+- `feature_status_led` is independent of `led_enable` / `feature_led_strip`;
+  the LED strip block keeps its own path. Since H1 the runtime state indicator
+  is the plain-GPIO status LED on GPIO15, not a WS2812 pixel (see
+  `h6-ws2812-status-led.md`).
+
+CLI/MSP expose the state through the existing parameter surface
+(`set feature_beeper`, `set beeper_pin`, `set feature_status_led`, and
+`MSP2_COMMON_SETTING`); there is no `feature` CLI command. Tests:
+`test_features` (defaults, armed rejection, unbound beeper error, beeper pin
+ownership, GPIO15 reclaim), `test_storage` (v15 block), `test_param*` (types/defaults/enums) and
+`test_msp_fc` (PG 19 ownership/ranges). Host tests only; HIL pending.

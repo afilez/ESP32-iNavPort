@@ -36,6 +36,11 @@ typedef struct {
     uint8_t validMask;
 } calibResult_t;
 
+typedef struct {
+    q15_t offset[3];
+    q15_t scale[3];
+} calibAccelCalibration_t;
+
 bool calibInit(void);
 bool calibStart(calibState_t kind);
 void calibAbort(void);
@@ -75,6 +80,31 @@ Magnetometer values use the configured QMC5883L range of +-2 gauss (`S3`).
 - Results are written to the parameter group only on `CALIB_DONE`.
 - A 60 s timeout aborts and keeps the previous valid result.
 - `calibProcess` runs in housekeeping, never in the 500 Hz callback.
+- `calibSetAccelCalibration()` validates both arrays against the C1 ranges
+  (offset +-2048, scale 1..32767) before changing anything. On success it sets
+  the live `calibResult_t`, keeps `CALIB_VALID_ACCEL` and writes the
+  `accel_ofs_*`/`accel_scale_*` parameters through `calibStoreParams()`; it
+  never saves. The IMU path (`calibApplyImu(calibGetResult(), ...)`) uses the
+  new trim immediately; the attitude service's cached copy is refreshed at the
+  next boot or calibration completion.
+
+### 4.1 MSP calibration mapping
+
+`MSP_CALIBRATION_DATA` (14) and `MSP_SET_CALIBRATION_DATA` (15) are handled in
+`main/protocol/msp/msp_fc.c` and use `calibGetResult()` /
+`calibSetAccelCalibration()`.
+
+| MSP field | Wire type | Project field | Conversion |
+|---|---|---|---|
+| axis flags (read only) | `uint8` | `validMask & CALIB_VALID_ACCEL` | `0x3F` when the accel group is in effect, else `0`; the project stores the trim as one group, not six face bits |
+| accel zero | `int16` | `accelOffset[3]` q15 g | identity: 1 wire LSB is 1/2048 g, the same as the q15 LSB at the +-16 g scale |
+| accel gain | `uint16` | `accelScale[3]` q15 ratio | `scale = round(wire * 32767 / 4096)`; inverse `wire = round(scale * 4096 / 32767)` |
+| mag zero, mag gain, opflow scale | `uint16` | none | reads zero, writes ignored |
+
+The write requires at least 18 bytes (the six accel fields, no flag byte) and
+rejects a zero outside +-2048 or a gain outside 1..4096 before touching the
+result; iNav's optional mag/opflow tail is consumed and ignored. Persistence is
+the C1/C2 path: the write changes RAM only and `MSP_EEPROM_WRITE` saves it.
 
 ## 5. Error handling
 
@@ -95,6 +125,10 @@ Magnetometer values use the configured QMC5883L range of +-2 gauss (`S3`).
 - `test_calib`: synthetic six-face data with known bias and scale.
 - Refusal when moving; timeout; abort.
 - Persistence: result survives a simulated power cycle.
+- MSP mapping: an 18-byte `MSP_SET_CALIBRATION_DATA` reaches
+  `calibGetResult()` and the C1 parameters, `calibApplyImu()` uses the new
+  offset/scale, `MSP_CALIBRATION_DATA` reads the same values back, and the trim
+  survives `storageSaveForce()` + `storageLoad()` + `calibInit()`.
 - Failure: `calibStart(CALIB_GYRO)` with one axis at 2.5 dps returns `false`,
   the state stays `CALIB_IDLE` and the previous result is unchanged.
 - Failure: fewer than 200 samples on one face aborts with `CALIB_ERROR` and

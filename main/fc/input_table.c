@@ -52,15 +52,18 @@ static int16_t inputAngleToDomain(q16_t value, q16_t limit)
 }
 
 /*
- * iNav 6.0 flight/mixer.c:594-606 scales the throttle command around the idle
- * baseline: (cmd - throttleRangeMin) * scale + throttleRangeMin, where
- * throttleRangeMin = mincommand + (maxthrottle - mincommand) * throttleIdle/100.
- * This tree has no motor output and no motorConfig, so the baseline is fixed at
- * TARGET_THROTTLE_ZERO_US (1000 us), i.e. the throttleIdle = 0 case.  The 15 %
- * idle semantic is a recorded deviation, not implemented.
+ * The throttle slot is published in the mixer input domain: -500..+500.
+ * mmixApply() maps it onto min_command..max_throttle in microseconds, so this
+ * function must not assume a fixed TARGET_THROTTLE_ZERO_US baseline.
  *
- * The float -> Q16 conversion happens here and only here; the profile keeps the
- * iNav float field so batteryProfile_t stays 44 bytes.
+ * Deviation from iNav: the battery profile's motor.throttleScale is applied
+ * here, around zero in the input domain, whereas iNav applies it around
+ * throttleRangeMin in the microsecond domain (flight/mixer.c:600-610).  The
+ * two agree at throttleScale = 1.0.  The 15 % throttle_idle semantic is not
+ * implemented (no idle parameter); see the F2 deviation record.
+ *
+ * The float -> Q16 conversion happens here and only here; the profile keeps
+ * the iNav float field so batteryProfile_t stays 44 bytes.
  */
 static int16_t inputThrottleToDomain(q15_t axis)
 {

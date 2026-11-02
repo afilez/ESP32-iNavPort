@@ -1,32 +1,25 @@
 /*
- * Onboard WS2812 status LED.
+ * Discrete single-colour status LED.
  *
- * Maps a runtime flight-controller state to one RGB colour, scaled by a
- * brightness setting. Exactly one LED on the board's LED DIN pin; there is
- * no strip length, chaining or animation support.
+ * One plain GPIO output, on or off; there is no colour and no dimming. A
+ * runtime flight-controller state selects one of seven time patterns, driven
+ * by a caller-supplied millisecond clock:
  *
- * Colour table (full brightness):
- *   BOOT         blue      0,   0, 255
- *   DISARMED     green     0, 255,   0
- *   ARMED        red     255,   0,   0
- *   FAILSAFE     yellow  255, 255,   0
- *   CALIBRATING  cyan      0, 255, 255
- *   NO_FIX       magenta 255,   0, 255
- *   ERROR        white   255, 255, 255
+ *   BOOT         200 ms on, then off
+ *   DISARMED     off
+ *   ARMED        steady on
+ *   FAILSAFE     100 ms on / 100 ms off
+ *   CALIBRATING  500 ms on / 500 ms off
+ *   NO_FIX       two 100 ms pulses, 500 ms off between pulses
+ *   ERROR        three 100 ms pulses, 500 ms off between pulses
  *
- * Integer arithmetic only, no heap allocation. `statusLedUpdate()` is meant
- * to be called from a low-rate task and only writes when the GRB value
- * changes.
+ * The caller owns the time base so the host tests can inject milliseconds.
  */
 
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
-
-#ifndef STATUS_LED_GPIO
-#define STATUS_LED_GPIO 8
-#endif
 
 typedef enum {
     STATUS_LED_BOOT = 0,
@@ -39,20 +32,25 @@ typedef enum {
     STATUS_LED_STATE_COUNT
 } statusLedState_t;
 
-/* Initialise the LED backend. On failure every later call is a no-op until
- * a successful retry. The LED is not written here; call statusLedUpdate(). */
-bool statusLedInit(void);
+/* Initialise the GPIO backend for `pin`. A negative pin means the target has
+ * no status LED: the call returns false and permanently disables every write.
+ * A backend failure for a non-negative pin leaves the LED dark but is retried
+ * by statusLedTick(), so a transient init error is not sticky. The LED is not
+ * written here; the first statusLedTick() drives it. */
+bool statusLedInit(int8_t pin);
 
-/* Select the state whose colour is shown at the next update. Out-of-range
- * values are ignored. */
+/* Select the pattern. Out-of-range values are ignored. */
 void statusLedSetState(statusLedState_t state);
 
-/* Global brightness 0..255; scales each RGB channel. */
+/* Boolean threshold for a single-colour part: 0 turns the LED off, any
+ * non-zero value restores the pattern. */
 void statusLedSetBrightness(uint8_t brightness);
 
-/* Disabled forces the LED off (0,0,0) at the next update. */
+/* Disabled forces the LED off regardless of the pattern. */
 void statusLedSetEnabled(bool enabled);
 
-/* Push the current colour to the LED when it differs from the last written
- * value. No-op before a successful init. */
-void statusLedUpdate(void);
+/* Advance the pattern to `nowMs` on the caller's millisecond clock. Writes the
+ * GPIO only when the desired on/off level differs from the last one written,
+ * so a 10 Hz call site does not rewrite the pin. No-op before a successful
+ * init. */
+void statusLedTick(uint32_t nowMs);

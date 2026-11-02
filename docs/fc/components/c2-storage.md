@@ -15,7 +15,7 @@ failure path.
 - Serialize the table into a versioned, CRC-protected blob.
 - Save to NVS on C6 and to a file on the host.
 - Load, validate and apply.
-- Debounce repeated saves.
+- Debounce repeated saves, with an explicit forced save for the MSP command.
 - Erase.
 
 ## 3. Interface
@@ -26,19 +26,31 @@ failure path.
 bool storageInit(void);
 bool storageLoad(void);
 bool storageSave(void);
+bool storageSaveForce(void);
 bool storageErase(void);
 uint32_t storageCrc(void);
+size_t logicConditionsStorageBlob(uint8_t *out, size_t capacity);
+bool logicConditionsStorageLoad(const uint8_t *in, size_t length);
 ```
+
+`logicConditionsStorageBlob()` writes `LOGIC_CONDITION_BLOB_SIZE` (64 × 14)
+bytes from PG 1016 and returns that count, or 0 when the buffer is too small or
+a record cannot be read. `logicConditionsStorageLoad()` accepts exactly that
+length and resets the PG to defaults on any mismatch.
+
+`storageSaveForce()` writes unconditionally; `storageSave()` keeps the 1 s
+debounce.
 
 ### 3.1 Numeric ranges
 
 | Parameter | Type | Min | Max | Resolution | Overflow behaviour |
 |---|---|---|---|---|---|
-| Blob `version` | `uint16` | 0 | 65535 | 1 | a version other than the current one loads defaults and logs; no truncation or migration |
+| Blob `version` | `uint16` | 0 | 65535 | 1 | 12 is current; 11 (188 parameter values plus the logic block), 10 (177 values plus logic) and 9 (parameters only) still load; any other version loads defaults and logs; no truncation |
 | Blob `payload length` | `uint16` bytes | 0 | TBD | 1 byte | TBD: bounded by the < 4 KB blob buffer, but the exact payload cap is not stated (§9); a longer length is rejected as corrupt |
 | Blob `crc32` | `uint32` | 0 | 4294967295 | 1 | a mismatch with the payload rejects the blob and defaults apply |
 | `storageCrc` return | `uint32` | 0 | 4294967295 | 1 | no arithmetic beyond the CRC, so the full `uint32` range is returned |
-| Save debounce window | `uint32` ms | 1000 | 1000 | 1 ms | fixed 1 s constant; two saves inside the window produce one write, no wrap |
+| Save debounce window | `uint32` ms | 1000 | 1000 | 1 ms | fixed 1 s constant; two `storageSave()` calls inside the window produce one write, no wrap |
+| `storageSaveForce()` | `bool` | 0 | 1 | 1 | bypasses the debounce window on every call; it still fails on a serialisation or backend error and then leaves the previous blob |
 | `storageInit`/`storageLoad`/`storageSave`/`storageErase` return | `bool` | 0 | 1 | 1 | 0 reports failure (for example an NVS write failure); the RAM values are kept (§5) |
 
 ## 4. Behaviour
@@ -51,13 +63,74 @@ offset  size  field
 4       2     version
 6       2     payload length
 8       4     crc32 of payload
-12      N     payload (parameter values in table order)
+12      N     payload
 ```
+
+Version 12 payload:
+
+```
+offset            size                     field
+0                 191 * 4                  parameter values in table order
+191 * 4           64 * 14                  logic-condition records, index order
+191 * 4 + 896     128 * 5                  LED strip configs, index order
++ 640             16 * 4                   LED HSV colours
++ 704             6 * 6                    LED mode-colour indexes
++ 740             9                        LED special-colour indexes
++ 749             1                        LED visual-beeper byte
+```
+
+The LED block is `LED_CONFIG_BLOB_SIZE` = 750 bytes, so a version-12 payload is
+2410 bytes. Version 11 has the older 188-value parameter block plus the same
+logic block and no LED block:
+
+```
+offset            size                     field
+0                 188 * 4                  parameter values in table order
+188 * 4           64 * 14                  logic-condition records, index order
+```
+
+Version 10 payload carries the same logic block after the older 177-value
+parameter block, so its values are a prefix of the current table:
+
+```
+offset            size                     field
+0                 177 * 4                  parameter values in table order
+177 * 4           64 * 14                  logic-condition records, index order
+```
+
+Version 9 payload carries only the parameter values (a prefix of the current
+table, no logic block). Each logic-condition record is the 14-byte iNav wire
+layout (enabled u8, activatorId i8, operation u8, operandA.type u8,
+operandA.value u32 LE, operandB.type u8, operandB.value u32 LE, flags u8).
+The CRC covers the parameter values and the logic block.
 
 - NVS namespace `fc`, key `params`.
 - Load validates magic, length, version and CRC before applying.
-- Version mismatch loads defaults and logs; no migration in V2.
-- Save is explicit or on clean disarm; repeated saves within 1 s are debounced.
+- Version 12 requires exactly `191 * 4 + 64 * 14 + 750` bytes and restores the
+  three blocks in order; a truncated or padded payload is rejected before any
+  value is applied.
+- Version 11 carries the full 188-value parameter payload plus the full logic
+  block; any other length is rejected, so a truncated v11 blob never applies a
+  partial table.
+- Version 10 carries exactly the 177-value block plus the full logic block
+  (the r56 format). It loads by applying the compiled defaults, overwriting the
+  177 stored values and restoring the logic records; the six r60 parameters
+  therefore keep their defaults. A v10 payload with no logic block, a shorter
+  prefix or a truncated block is rejected.
+- Version 9 carries parameter values only and keeps the parameter-prefix rule;
+  every logic condition resets to its default (`enabled 0`, `activatorId -1`,
+  operands 0, `flags 0`).
+- Any other version loads defaults and logs; migrations are 9/10/11 -> 12 and
+  older payloads keep their compiled LED defaults. Save always writes
+  version 12.
+- Save is explicit or on clean disarm; repeated `storageSave()` calls within
+  1 s are debounced.
+- `storageSaveForce()` always writes, even inside the window. The MSP save hook
+  (`mspFcSaveConfig()`, `main/fc_main.c`) uses it, because the Configurator can
+  send `MSP_EEPROM_WRITE` twice quickly and the second ACK must not be a lie
+  while the first write is still inside 1 s. `storageSaveForce()` updates the
+  debounce timestamp like a normal save, so the following periodic save still
+  waits its window.
 - Host backend uses a file path from a test define.
 
 ## 5. Error handling
@@ -78,7 +151,22 @@ offset  size  field
 
 - `test_storage`: round-trip every type; CRC corruption; truncated blob;
   version mismatch; magic mismatch.
-- Debounce: two saves in 100 ms produce one write.
+- `test_storage` (r56/r60): version 11 writes `version 11`, the exact
+  `paramCount * 4 + 64 * 14` payload and round-trips a logic record together
+  with a parameter.
+- `test_storage` (r60): a hand-built version-10 blob (the first 177 values
+  followed by the moved logic block) loads its 177 values and the logic record,
+  while `rssi_channel`, `rx_map_0..3` and `failsafe_throttle` keep their
+  defaults; a version-10 blob without the logic block is rejected.
+- `test_storage` (r56): a version-9 blob with the parameter block only loads
+  its parameters and leaves every condition at the default (`activatorId -1`).
+- `test_storage` (r56): the same deserialise/set path the 0x2023 handler uses,
+  followed by save, init, load and read-back, returns the record byte-exact.
+- `test_logic_conditions`: defaults, bounds and the 14-byte wire order.
+- Debounce: two `storageSave()` calls in 100 ms produce one write.
+- Forced save: two `storageSaveForce()` calls 100 ms apart produce two writes
+  and the reloaded value is the second one; the normal save still debounces
+  after a forced save.
 - HIL: power cycle after `save`.
 - Failure: a corrupted blob (one flipped payload byte, CRC mismatch) applies
   defaults; no corrupted value reaches the table.
@@ -98,17 +186,55 @@ Test output and a power-cycle capture showing the saved value.
 | 1 | Whether to keep two slots for atomic updates | no in V2; NVS handles power loss |
 | 2 | Exact maximum blob payload length inside the < 4 KB buffer (header included); the §3.1 `payload length` max stays TBD | TBD; the blob buffer budget bounds it |
 
-## 10. Prefix blob load and capacity (C5)
+## 10. Prefix blob load and capacity
 
-`STORAGE_MAX_PARAMS` was raised from 80 to 96 to match the 83-entry C1 table.
-The blob version stays 4.
+`STORAGE_MAX_PARAMS` is 192, matching the C1 table capacity (191 entries);
+`PARAM_MAX_ENTRIES` was raised with it. The blob version is 12.
 
-A stored payload shorter than the current table is accepted when its length is
-a non-zero multiple of four and does not exceed the table payload. Load applies
-`paramDefaults()` first and then overwrites only the entries present in the
-blob, so a parameter added after the blob was written receives its compiled
-default without rewriting the user's existing values. Lengths above the table,
-non-multiple-of-four lengths, and magic/version/CRC mismatches still reject the
-blob and fall back to defaults. Covered by
-`test_storage.test_prefix_blob_keeps_stored_values` and
-`test_port_config_*`.
+A version-9 stored payload shorter than the current table is accepted when its
+length is a non-zero multiple of four and does not exceed the table payload.
+Load applies `paramDefaults()` and `logicConditionsInit()` first and then
+overwrites only the parameter entries present in the blob, so a parameter added
+after the blob was written receives its compiled default without rewriting the
+user's existing values. Lengths above the table, non-multiple-of-four lengths,
+and magic/version/CRC mismatches still reject the blob and fall back to
+defaults.
+
+Version 10 is the only older layout that carries a logic block: its payload is
+exactly `177 * 4 + 64 * 14` bytes. Load uses the first 177 values as the prefix
+and the block at offset `177 * 4`, so `rssi_channel`, `rx_map_0..3` and
+`failsafe_throttle` (the r60 append) receive their compiled defaults. A v10
+payload of any other length is rejected; the previous "parameter-only v10"
+prefix rule is gone because no writer ever produced that shape. Version 11
+requires the full current payload plus block. Covered by
+`test_storage.test_prefix_blob_keeps_stored_values`,
+`test_storage.test_v9_blob_defaults_logic_conditions`,
+`test_storage.test_v10_blob_loads_with_new_defaults`,
+`test_storage.test_v10_blob_without_logic_block_rejected` and
+`test_port_config_*` (which converts a v11 save into a v9 prefix blob).
+
+## 11. Version 12 LED block (r65b)
+
+The LED block is appended after the logic-condition block by
+`ledConfigStorageBlob()` / `ledConfigStorageLoad()` (`main/led/led_config.c`).
+It mirrors `PG_LED_STRIP_CONFIG` (`iNav/6.0/src/main/io/ledstrip.h:151-157`):
+128 packed 5-byte `ledConfig_t` records, 16 `hsvColor_t` (h u16, s u8, v u8),
+six mode-colour rows of six direction indexes, nine special-colour indexes and
+the visual-beeper byte. The packed record layout is the gcc 40-bit layout used
+by iNav (`0..7` position, `8..15` function, `16..23` overlay, `24..27` colour,
+`28..33` direction, `34..39` params), independent of this compiler's bitfield
+rules because encode/decode is explicit.
+
+Exact-length validation: `ledConfigStorageLoad()` accepts only
+`LED_CONFIG_BLOB_SIZE` (750) bytes and resets every array to the
+`pgResetFn_ledStripConfig()` defaults on any mismatch. Version 11, 10 and 9
+payloads do not carry the block; the loader calls `ledConfigInit()` after the
+parameter and logic stages, so those entries keep their compiled defaults.
+The visual-beeper byte is applied through `paramSet("ledstrip_visual_beeper")`,
+so the C1 scalar stays the single runtime source of truth.
+
+Tests: `test_storage.test_v12_led_block_round_trip` (config fields, colour,
+mode colour, special colour and beeper survive save/load),
+`test_storage.test_v11_blob_resets_led_block`,
+`test_storage.test_truncated_led_block_rejected` and the existing v10/v9
+legacy-load tests.

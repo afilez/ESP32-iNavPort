@@ -1,22 +1,24 @@
 /*
- * Host tests for the H6 status LED state -> GRB mapping.
+ * Host tests for the discrete status LED: GPIO plumbing, enable/brightness
+ * threshold and the seven time patterns with an injected millisecond clock.
  *
- * The WS2812 HAL is mocked by test/spec/mocks/mock_ws2812.c so this binary
- * links only main/led/status_led.c; the ESP-IDF RMT backend is not part of it.
+ * The GPIO HAL is mocked by test/spec/mocks/mock_gpio_led.c so this binary
+ * links only main/led/status_led.c; no ESP-IDF driver is part of it.
  */
 
 #include "unity.h"
 
-#include "hal_ws2812.h"
-#include "mock_ws2812.h"
+#include "mock_gpio_led.h"
 #include "status_led.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 
+#define TEST_LED_PIN 15
+
 void setUp(void)
 {
-    mockWs2812Reset();
+    mockGpioLedReset();
 }
 
 void tearDown(void)
@@ -25,205 +27,322 @@ void tearDown(void)
 
 static void initWithDefaults(void)
 {
-    TEST_ASSERT_TRUE(statusLedInit());
+    TEST_ASSERT_TRUE(statusLedInit(TEST_LED_PIN));
     statusLedSetBrightness(255);
     statusLedSetEnabled(true);
-    statusLedSetState(STATUS_LED_BOOT);
+    statusLedSetState(STATUS_LED_ARMED);
 }
 
-static void assertGrb(uint8_t r, uint8_t g, uint8_t b)
+static void tickAt(uint32_t ms)
 {
-    uint8_t grb[3];
-
-    mockWs2812LastGrb(grb);
-    TEST_ASSERT_EQUAL_UINT8(r, grb[0]);
-    TEST_ASSERT_EQUAL_UINT8(g, grb[1]);
-    TEST_ASSERT_EQUAL_UINT8(b, grb[2]);
+    statusLedTick(ms);
 }
 
 void test_init_passes_status_led_gpio_to_hal(void)
 {
-    TEST_ASSERT_TRUE(statusLedInit());
-    TEST_ASSERT_EQUAL_INT(1, mockWs2812InitCalls());
-    TEST_ASSERT_EQUAL_UINT8(STATUS_LED_GPIO, mockWs2812InitGpio());
-    TEST_ASSERT_EQUAL_INT(0, mockWs2812WriteCalls());
+    TEST_ASSERT_TRUE(statusLedInit(TEST_LED_PIN));
+    TEST_ASSERT_EQUAL_INT(1, mockGpioLedInitCalls());
+    TEST_ASSERT_EQUAL_INT(TEST_LED_PIN, mockGpioLedInitPin());
+    TEST_ASSERT_EQUAL_INT(0, mockGpioLedWriteCalls());
 }
 
-void test_init_failure_disables_writes(void)
+void test_init_without_pin_disables(void)
 {
-    mockWs2812SetInitResult(false);
-
-    TEST_ASSERT_FALSE(statusLedInit());
-    TEST_ASSERT_EQUAL_INT(1, mockWs2812InitCalls());
+    TEST_ASSERT_FALSE(statusLedInit(-1));
+    TEST_ASSERT_EQUAL_INT(0, mockGpioLedWriteCalls());
 
     statusLedSetState(STATUS_LED_ARMED);
     statusLedSetBrightness(255);
     statusLedSetEnabled(true);
-    statusLedUpdate();
+    tickAt(0);
+    tickAt(100);
+    tickAt(1000);
 
-    TEST_ASSERT_EQUAL_INT(0, mockWs2812WriteCalls());
+    TEST_ASSERT_EQUAL_INT(0, mockGpioLedWriteCalls());
+    TEST_ASSERT_EQUAL_INT(1, mockGpioLedInitCalls());
 }
 
-void test_state_colour_table(void)
+void test_init_failure_disables_writes(void)
 {
-    static const uint8_t expected[STATUS_LED_STATE_COUNT][3] = {
-        [STATUS_LED_BOOT] = {0, 0, 255},
-        [STATUS_LED_DISARMED] = {0, 255, 0},
-        [STATUS_LED_ARMED] = {255, 0, 0},
-        [STATUS_LED_FAILSAFE] = {255, 255, 0},
-        [STATUS_LED_CALIBRATING] = {0, 255, 255},
-        [STATUS_LED_NO_FIX] = {255, 0, 255},
-        [STATUS_LED_ERROR] = {255, 255, 255},
-    };
+    mockGpioLedSetInitResult(false);
 
-    initWithDefaults();
+    TEST_ASSERT_FALSE(statusLedInit(TEST_LED_PIN));
+    TEST_ASSERT_EQUAL_INT(1, mockGpioLedInitCalls());
 
-    for (int state = 0; state < STATUS_LED_STATE_COUNT; state++) {
-        statusLedSetState((statusLedState_t)state);
-        statusLedUpdate();
-        assertGrb(expected[state][0], expected[state][1],
-                  expected[state][2]);
-    }
+    statusLedSetState(STATUS_LED_ARMED);
+    tickAt(0);
 
-    TEST_ASSERT_EQUAL_INT(STATUS_LED_STATE_COUNT, mockWs2812WriteCalls());
+    TEST_ASSERT_EQUAL_INT(0, mockGpioLedWriteCalls());
 }
 
-void test_brightness_scales_rgb(void)
+void test_brightness_is_boolean_threshold(void)
 {
     initWithDefaults();
-    statusLedSetState(STATUS_LED_ERROR);
-
-    statusLedSetBrightness(255);
-    statusLedUpdate();
-    assertGrb(255, 255, 255);
-
-    statusLedSetBrightness(128);
-    statusLedUpdate();
-    assertGrb(128, 128, 128);
 
     statusLedSetBrightness(0);
-    statusLedUpdate();
-    assertGrb(0, 0, 0);
+    tickAt(0);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
 
-    TEST_ASSERT_EQUAL_INT(3, mockWs2812WriteCalls());
-}
+    statusLedSetBrightness(1);
+    tickAt(100);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
 
-void test_brightness_255_saturates_without_overflow(void)
-{
-    initWithDefaults();
-    statusLedSetState(STATUS_LED_ERROR);
     statusLedSetBrightness(255);
-    statusLedUpdate();
+    tickAt(200);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
 
-    assertGrb(255, 255, 255);
+    TEST_ASSERT_EQUAL_INT(2, mockGpioLedWriteCalls());
 }
 
 void test_disabled_forces_led_off(void)
 {
     initWithDefaults();
-    statusLedSetState(STATUS_LED_ARMED);
 
-    statusLedUpdate();
-    assertGrb(255, 0, 0);
+    tickAt(0);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
 
     statusLedSetEnabled(false);
-    statusLedUpdate();
-    assertGrb(0, 0, 0);
+    tickAt(100);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
 
-    TEST_ASSERT_EQUAL_INT(2, mockWs2812WriteCalls());
+    tickAt(200);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
+
+    TEST_ASSERT_EQUAL_INT(2, mockGpioLedWriteCalls());
 }
 
-void test_unchanged_colour_is_not_rewritten(void)
+void test_unchanged_tick_does_not_rewrite(void)
 {
     initWithDefaults();
-    statusLedSetState(STATUS_LED_ARMED);
 
-    statusLedUpdate();
-    statusLedUpdate();
+    tickAt(0);
+    tickAt(100);
+    tickAt(150);
     statusLedSetState(STATUS_LED_ARMED);
-    statusLedUpdate();
     statusLedSetBrightness(255);
     statusLedSetEnabled(true);
-    statusLedUpdate();
+    tickAt(200);
 
-    TEST_ASSERT_EQUAL_INT(1, mockWs2812WriteCalls());
+    TEST_ASSERT_EQUAL_INT(1, mockGpioLedWriteCalls());
 }
 
-void test_changed_state_and_brightness_rewrite(void)
+void test_changed_state_rewrites(void)
 {
     initWithDefaults();
+
     statusLedSetState(STATUS_LED_DISARMED);
-    statusLedUpdate();
-    assertGrb(0, 255, 0);
+    tickAt(0);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
 
     statusLedSetState(STATUS_LED_ARMED);
-    statusLedUpdate();
-    assertGrb(255, 0, 0);
+    tickAt(100);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
 
-    statusLedSetBrightness(128);
-    statusLedUpdate();
-    assertGrb(128, 0, 0);
-
-    TEST_ASSERT_EQUAL_INT(3, mockWs2812WriteCalls());
+    TEST_ASSERT_EQUAL_INT(2, mockGpioLedWriteCalls());
 }
 
 void test_invalid_state_is_ignored(void)
 {
     initWithDefaults();
-    statusLedSetState(STATUS_LED_ARMED);
-    statusLedUpdate();
-    assertGrb(255, 0, 0);
+
+    tickAt(0);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
 
     statusLedSetState((statusLedState_t)STATUS_LED_STATE_COUNT);
-    statusLedUpdate();
-    assertGrb(255, 0, 0);
-
+    tickAt(100);
     statusLedSetState((statusLedState_t)255);
-    statusLedUpdate();
-    assertGrb(255, 0, 0);
+    tickAt(200);
 
-    TEST_ASSERT_EQUAL_INT(1, mockWs2812WriteCalls());
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+    TEST_ASSERT_EQUAL_INT(1, mockGpioLedWriteCalls());
 }
 
-void test_update_before_init_is_noop(void)
+void test_tick_before_init_is_noop(void)
 {
     statusLedSetState(STATUS_LED_ARMED);
-    statusLedUpdate();
+    tickAt(0);
 
-    TEST_ASSERT_EQUAL_INT(0, mockWs2812WriteCalls());
+    TEST_ASSERT_EQUAL_INT(0, mockGpioLedInitCalls());
+    TEST_ASSERT_EQUAL_INT(0, mockGpioLedWriteCalls());
 }
 
-void test_failed_write_is_retried(void)
+void test_failed_init_is_retried(void)
 {
-    initWithDefaults();
+    mockGpioLedSetInitResult(false);
+    TEST_ASSERT_FALSE(statusLedInit(TEST_LED_PIN));
+    TEST_ASSERT_EQUAL_INT(1, mockGpioLedInitCalls());
+
+    tickAt(0);
+    TEST_ASSERT_EQUAL_INT(2, mockGpioLedInitCalls());
+    TEST_ASSERT_EQUAL_INT(0, mockGpioLedWriteCalls());
+
+    statusLedSetState(STATUS_LED_ARMED);
+    mockGpioLedSetInitResult(true);
+    tickAt(100);
+
+    TEST_ASSERT_EQUAL_INT(3, mockGpioLedInitCalls());
+    TEST_ASSERT_EQUAL_INT(1, mockGpioLedWriteCalls());
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+}
+
+void test_pattern_boot_200ms_then_off(void)
+{
+    TEST_ASSERT_TRUE(statusLedInit(TEST_LED_PIN));
+    statusLedSetState(STATUS_LED_BOOT);
+
+    tickAt(0);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+
+    tickAt(100);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+
+    tickAt(200);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
+
+    tickAt(5000);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
+    TEST_ASSERT_EQUAL_INT(2, mockGpioLedWriteCalls());
+}
+
+void test_pattern_disarmed_is_off(void)
+{
+    TEST_ASSERT_TRUE(statusLedInit(TEST_LED_PIN));
+    statusLedSetState(STATUS_LED_DISARMED);
+
+    tickAt(0);
+    tickAt(100);
+    tickAt(5000);
+
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
+    TEST_ASSERT_EQUAL_INT(1, mockGpioLedWriteCalls());
+}
+
+void test_pattern_armed_is_steady_on(void)
+{
+    TEST_ASSERT_TRUE(statusLedInit(TEST_LED_PIN));
     statusLedSetState(STATUS_LED_ARMED);
 
-    mockWs2812SetWriteResult(false);
-    statusLedUpdate();
-    TEST_ASSERT_EQUAL_INT(1, mockWs2812WriteCalls());
+    tickAt(0);
+    tickAt(1000);
+    tickAt(9000);
 
-    mockWs2812SetWriteResult(true);
-    statusLedUpdate();
-    TEST_ASSERT_EQUAL_INT(2, mockWs2812WriteCalls());
-    assertGrb(255, 0, 0);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+    TEST_ASSERT_EQUAL_INT(1, mockGpioLedWriteCalls());
+}
 
-    statusLedUpdate();
-    TEST_ASSERT_EQUAL_INT(2, mockWs2812WriteCalls());
+void test_pattern_failsafe_100ms_blink(void)
+{
+    TEST_ASSERT_TRUE(statusLedInit(TEST_LED_PIN));
+    statusLedSetState(STATUS_LED_FAILSAFE);
+
+    tickAt(0);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+    tickAt(100);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
+    tickAt(200);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+    tickAt(300);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
+}
+
+void test_pattern_calibrating_500ms_blink(void)
+{
+    TEST_ASSERT_TRUE(statusLedInit(TEST_LED_PIN));
+    statusLedSetState(STATUS_LED_CALIBRATING);
+
+    tickAt(0);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+    tickAt(499);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+    tickAt(500);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
+    tickAt(999);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
+    tickAt(1000);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+}
+
+void test_pattern_no_fix_two_pulses(void)
+{
+    TEST_ASSERT_TRUE(statusLedInit(TEST_LED_PIN));
+    statusLedSetState(STATUS_LED_NO_FIX);
+
+    tickAt(0);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+    tickAt(100);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
+    tickAt(599);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
+    tickAt(600);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+    tickAt(700);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
+    tickAt(1199);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
+    tickAt(1200);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+}
+
+void test_pattern_error_three_pulses(void)
+{
+    TEST_ASSERT_TRUE(statusLedInit(TEST_LED_PIN));
+    statusLedSetState(STATUS_LED_ERROR);
+
+    tickAt(0);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+    tickAt(100);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
+    tickAt(600);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+    tickAt(700);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
+    tickAt(1200);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+    tickAt(1300);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
+    tickAt(1799);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
+    tickAt(1800);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+}
+
+void test_pattern_restarts_on_state_change(void)
+{
+    TEST_ASSERT_TRUE(statusLedInit(TEST_LED_PIN));
+
+    statusLedSetState(STATUS_LED_CALIBRATING);
+    tickAt(0);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+    tickAt(900);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
+
+    statusLedSetState(STATUS_LED_FAILSAFE);
+    tickAt(1000);
+    TEST_ASSERT_TRUE(mockGpioLedLevel());
+    tickAt(1100);
+    TEST_ASSERT_FALSE(mockGpioLedLevel());
 }
 
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_init_passes_status_led_gpio_to_hal);
+    RUN_TEST(test_init_without_pin_disables);
     RUN_TEST(test_init_failure_disables_writes);
-    RUN_TEST(test_state_colour_table);
-    RUN_TEST(test_brightness_scales_rgb);
-    RUN_TEST(test_brightness_255_saturates_without_overflow);
+    RUN_TEST(test_brightness_is_boolean_threshold);
     RUN_TEST(test_disabled_forces_led_off);
-    RUN_TEST(test_unchanged_colour_is_not_rewritten);
-    RUN_TEST(test_changed_state_and_brightness_rewrite);
+    RUN_TEST(test_unchanged_tick_does_not_rewrite);
+    RUN_TEST(test_changed_state_rewrites);
     RUN_TEST(test_invalid_state_is_ignored);
-    RUN_TEST(test_update_before_init_is_noop);
-    RUN_TEST(test_failed_write_is_retried);
+    RUN_TEST(test_tick_before_init_is_noop);
+    RUN_TEST(test_failed_init_is_retried);
+    RUN_TEST(test_pattern_boot_200ms_then_off);
+    RUN_TEST(test_pattern_disarmed_is_off);
+    RUN_TEST(test_pattern_armed_is_steady_on);
+    RUN_TEST(test_pattern_failsafe_100ms_blink);
+    RUN_TEST(test_pattern_calibrating_500ms_blink);
+    RUN_TEST(test_pattern_no_fix_two_pulses);
+    RUN_TEST(test_pattern_error_three_pulses);
+    RUN_TEST(test_pattern_restarts_on_state_change);
     return UNITY_END();
 }

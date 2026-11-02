@@ -21,6 +21,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "control/motor_mixer.h"
 #include "control/setpoint.h"
 #include "math/fixed.h"
 #include "rc/rc_channels.h"
@@ -136,7 +137,7 @@ typedef struct {
     uint8_t platformType;
     uint8_t hasFlaps;
     uint8_t PIDProfileLinking;
-    uint8_t reserved; /* explicit pad: the PG wire layout is 8 bytes */
+    int8_t motorDirectionInverted; /* iNav mixer_profile.h:13; 0 or 1 */
     uint16_t appliedMixerPreset;
     uint16_t switchTransitionTimer;
 } mixerConfig_t;
@@ -157,6 +158,10 @@ _Static_assert(sizeof(mixerProfile_t) == 200,
                "mixerProfile_t must match the PG block width table");
 
 extern mixerProfile_t mixerProfiles[MAX_MIXER_PROFILE_COUNT];
+
+/* Copy the `motor_direction_inverted` parameter into the active mixer
+ * profile.  The parameter is authoritative; MSP 0x2011 writes both. */
+void mixerConfigParamsStore(void);
 extern servoParam_t servoParams[MAX_SUPPORTED_SERVOS];
 
 /*
@@ -180,6 +185,14 @@ bool servoMixerSet(uint8_t ruleIndex, const servoMixer_t *in);
 /* True when an effective rule drives target from inputSource. */
 bool servoMixerTargetHasInput(uint8_t target, uint8_t inputSource);
 
+/*
+ * Motor mixer accessors, mirroring servoMixerGet/Set.  The table is
+ * motorProfile.mixer[] (Q16.16 coefficients); the index range is
+ * MAX_SUPPORTED_MOTORS (12), not MAX_SUPPORTED_SERVOS.
+ */
+bool motorMixerGet(uint8_t index, motorMixer_t *out);
+bool motorMixerSet(uint8_t index, const motorMixer_t *in);
+
 /* -1 is "always true"; otherwise logic condition conditionId must be set. */
 bool servoConditionAllows(int8_t conditionId);
 
@@ -200,6 +213,42 @@ int8_t rcOutputThrottleIndex(void);
  */
 void mixerApply(const rcChannels_t *rc, const controlSetpoint_t *ctl,
                 uint16_t outUs[], uint8_t count, uint32_t dtUs);
+
+/*
+ * Cached servo pulses written by the same mixerApply() pass that drives the
+ * servo slots: one entry per MAX_SUPPORTED_SERVOS slot, unused slots already
+ * scaled to servoParams[i].middle.  Returns the number of cached entries
+ * (<= maxSlots).  Never re-runs the scaling, so the per-rule speed limiter
+ * state advances only once per control pass.
+ */
+uint8_t mixerGetServoOutputs(uint16_t *out, uint8_t maxSlots);
+
+/*
+ * Multirotor motor mixer (iNav 6.0 flight/mixer.c:600-655, integer port).
+ * Reads input[INPUT_STABILIZED_THROTTLE/ROLL/PITCH/YAW] and
+ * motorProfile.mixer[]; writes one microsecond command per motor index.
+ * failsafeActive is supplied by the caller (controlSlot).  The function has
+ * no per-call state: repeated calls with the same inputs give the same
+ * outputs.
+ */
+void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMotors);
+
+/*
+ * iNav motor_disarmed[]: one microsecond value per motor index, applied
+ * while disarmed and reset to min_command on the armed branch.  The CLI and
+ * MSP write through motorDisarmedMutable(); NULL when index >= 12.
+ */
+int32_t *motorDisarmedMutable(uint8_t index);
+void mixerResetDisarmedMotors(void);
+void mixerApplyDisarmedOverride(bool armed, uint16_t *motorUs,
+                                uint8_t maxMotors);
+
+/*
+ * Cached motor commands written by the same control pass that drives the
+ * motor slots.  Returns the number of cached entries (<= maxSlots).
+ */
+uint8_t mixerGetMotorOutputs(uint16_t *out, uint8_t maxSlots);
+void mixerSetMotorOutputs(const uint16_t *motorUs, uint8_t count);
 
 /* Q16.16 microseconds -> non-negative iNav wire magnitude, clamped to 1000. */
 int16_t mixerRateToWire(q16_t rate);

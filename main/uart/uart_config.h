@@ -6,7 +6,7 @@
  * port bound by the selected TARGET.
  *
  * The runtime view below is a pure, allocation-free projection of
- * portConfig_t onto the three logical UARTs.  uart_manager applies it at
+ * portConfig_t onto the four logical UARTs.  uart_manager applies it at
  * init time; helpers are inline so host tests can exercise the exact
  * decision logic without a platform UART.
  */
@@ -17,6 +17,7 @@
 #include <stdint.h>
 
 #include "config/port_config.h"
+#include "hal_uart.h"
 
 /* MSP frame working buffer, also used as the RX buffer of port 0. */
 #define UART_BUF_MSP_SIZE  256
@@ -27,13 +28,48 @@
 /* GNSS: NMEA sentences are up to 82 bytes; UBX frames can be longer. */
 #define UART_BUF_GNSS_SIZE 256
 
-/* Logical UARTs: 0 = UART0, 1 = UART1, 2 = LP UART. */
+/*
+ * Logical UARTs: 0 = UART0, 1 = UART1, 2 = UART2, 3 = LP UART.
+ * ESP32-C6 provides two HP UARTs, so port 2 stays disabled there.
+ */
 #define UART_PORT_COUNT PORT_CONFIG_PORT_COUNT
+#define UART_PORT_LP    3u
 #define UART_PORT_NONE  0xFFu
 
 typedef struct {
-    bool     enabled;
-    uint32_t baud;
+    uint8_t dataBits;
+    uint8_t parity;
+    uint8_t stopBits;
+} uartFrameFormat_t;
+
+/*
+ * SBUS is the only supported wire format that is not 8N1.  The HAL maps the
+ * parity/stop values onto the platform UART configuration.
+ */
+static inline uartFrameFormat_t uartFrameFormatForProvider(
+    portProvider_t provider)
+{
+    uartFrameFormat_t format = {
+        (uint8_t)HAL_UART_DATA_BITS_8,
+        (uint8_t)HAL_UART_PARITY_NONE,
+        (uint8_t)HAL_UART_STOP_BITS_1,
+    };
+
+    if (provider == PORT_PROVIDER_SBUS) {
+        format.parity = (uint8_t)HAL_UART_PARITY_EVEN;
+        format.stopBits = (uint8_t)HAL_UART_STOP_BITS_2;
+    }
+    return format;
+}
+
+typedef struct {
+    bool             enabled;
+    portFunction_t   function;
+    uint32_t         baud;
+    bool             rxInvert;
+    bool             txInvert;
+    bool             invertSupported;
+    uartFrameFormat_t frame;
 } uartPortState_t;
 
 /* Zero-initialised means "no resolved view": use the compiled TARGET. */
@@ -56,7 +92,12 @@ static inline void uartRuntimeConfigReset(uartRuntimeConfig_t *view)
     view->serialRxPort = UART_PORT_NONE;
     for (i = 0; i < UART_PORT_COUNT; ++i) {
         view->port[i].enabled = false;
+        view->port[i].function = PORT_FUNCTION_NONE;
         view->port[i].baud = 0;
+        view->port[i].rxInvert = false;
+        view->port[i].txInvert = false;
+        view->port[i].invertSupported = false;
+        view->port[i].frame = uartFrameFormatForProvider(PORT_PROVIDER_CRSF);
     }
 }
 
@@ -77,7 +118,13 @@ static inline bool uartRuntimeConfigFromPorts(uartRuntimeConfig_t *view,
     for (i = 0; i < UART_PORT_COUNT; ++i) {
         view->port[i].enabled =
             ports->ports[i].function != PORT_FUNCTION_NONE;
+        view->port[i].function = ports->ports[i].function;
         view->port[i].baud = ports->ports[i].baud;
+        view->port[i].rxInvert = ports->ports[i].rxInvert;
+        view->port[i].txInvert = ports->ports[i].txInvert;
+        view->port[i].invertSupported = ports->ports[i].invertSupported;
+        view->port[i].frame =
+            uartFrameFormatForProvider(ports->ports[i].provider);
     }
     view->serialRxProvider = ports->serialRxProvider;
     view->serialRxPort = ports->serialRxUart;
@@ -96,6 +143,15 @@ static inline bool uartRuntimePortEnabled(const uartRuntimeConfig_t *view,
 }
 
 /* Resolved baud; 0 means auto and keeps the compiled rate. */
+static inline portFunction_t uartRuntimePortFunction(
+    const uartRuntimeConfig_t *view, uint8_t port)
+{
+    if (view == NULL || !view->configured || port >= UART_PORT_COUNT) {
+        return PORT_FUNCTION_NONE;
+    }
+    return view->port[port].function;
+}
+
 static inline uint32_t uartRuntimePortBaud(const uartRuntimeConfig_t *view,
                                            uint8_t port, uint32_t fallback)
 {
@@ -103,6 +159,33 @@ static inline uint32_t uartRuntimePortBaud(const uartRuntimeConfig_t *view,
         return fallback;
     }
     return view->port[port].baud != 0u ? view->port[port].baud : fallback;
+}
+
+static inline bool uartRuntimePortRxInvert(const uartRuntimeConfig_t *view,
+                                           uint8_t port, bool fallback)
+{
+    if (view == NULL || !view->configured || port >= UART_PORT_COUNT) {
+        return fallback;
+    }
+    return view->port[port].rxInvert;
+}
+
+static inline bool uartRuntimePortTxInvert(const uartRuntimeConfig_t *view,
+                                           uint8_t port, bool fallback)
+{
+    if (view == NULL || !view->configured || port >= UART_PORT_COUNT) {
+        return fallback;
+    }
+    return view->port[port].txInvert;
+}
+
+static inline uartFrameFormat_t uartRuntimePortFrameFormat(
+    const uartRuntimeConfig_t *view, uint8_t port, uartFrameFormat_t fallback)
+{
+    if (view == NULL || !view->configured || port >= UART_PORT_COUNT) {
+        return fallback;
+    }
+    return view->port[port].frame;
 }
 
 /* Receiver link port; UART_PORT_NONE keeps the compiled TARGET_*_PORT. */

@@ -7,6 +7,7 @@
  * PWM sink and the MSP airspeed bridge getters.
  */
 
+#include "fc/rc_modes.h"
 #include "unity.h"
 
 #include "fake_uart.h"
@@ -367,6 +368,9 @@ static void resetSystem(void)
     initReceiverChannels();
 
     TEST_ASSERT_TRUE(rxInit());
+    /* rcOutputInit no longer reloads the mode table; the firmware loads it once
+     * at boot before storageLoad(). */
+    TEST_ASSERT_TRUE(rcModesInit());
     TEST_ASSERT_TRUE(rcOutputInit());
     TEST_ASSERT_TRUE(ibusSlaveInit());
     TEST_ASSERT_TRUE(ibusEscInit());

@@ -218,3 +218,48 @@ The receiver provider selection and the `rxInit` binding are described in
 `docs/fc/evidence/S1/rx-abstraction.md`). The pin budget is in
 `docs/crsf_pwm_target_design.md` §2.2. The worktree and gate process that
 produced the host and bench evidence is `docs/fc/workflow-parallel.md`.
+
+## 7. Host-side TCP bridge for the Configurator
+
+The desktop Configurator talks to the board over TCP `192.168.64.18:3001` and
+reconnects on tab switches and request timeouts. `tools/tcp_serial_bridge.py`
+multiplexes those TCP sessions onto one USB-Serial/JTAG handle:
+
+```bash
+python3 tools/tcp_serial_bridge.py \
+  --device /dev/ttyACM0 --baud 115200 \
+  --listen-port 3001 --bind 0.0.0.0 \
+  --log /tmp/msp_bridge.log
+```
+
+Those are the defaults, so `python3 tools/tcp_serial_bridge.py` is equivalent.
+The device is the ESP32-C6 console (CLI and MSP on USB-Serial/JTAG), not one of
+the three business UARTs in §1. Every connected client receives every serial
+byte from one reader thread; client writes are serialized with a lock, so
+several Configurator sessions can share the link. A client disconnect removes
+only that client. The log is append-only, one line per direction with a
+millisecond timestamp and the raw bytes in hex (`->` host to board, `<-` board
+to host), which keeps MSP captures usable.
+
+### 7.1 Why the serial port is opened once
+
+Opening the USB-Serial/JTAG CDC-ACM device toggles DTR/RTS, and the ESP32-C6
+treats that transition as a reset request: every open costs one reboot, visible
+as a fresh `rst:0x15 (USB_UART_HPSYS)` boot banner. A bridge that opens the port
+per TCP client therefore resets the board on every Configurator reconnect, and
+the reconnect appears as a disconnect loop. This bridge opens the port once at
+startup with `dsrdtr=False` and `rtscts=False`, then explicitly deasserts
+`dtr` and `rts`; connect and disconnect of a TCP client never touch the serial
+device.
+
+The limit is explicit rather than hidden: pyserial does deassert both lines
+during `open()`, but it does so after the tty is activated, so the observed
+reset pulse still occurs once per open. The bridge's own startup therefore may
+reset the board once and logs that boot banner; nothing downstream of the
+single open does. On a pseudo-terminal the modem-control ioctls are rejected,
+and the bridge logs that instead of failing, which allows a PTY smoke test.
+
+Verification (2026-10-27, ESP32-C6 on USB-Serial/JTAG): five consecutive TCP
+connect/disconnect cycles each answered `$M<\x00\x01\x01` (MSP_API_VERSION)
+with `$M>\x03\x01\x00\x02\x05\x05` (protocol 0, API 2.5); no `ESP-ROM`,
+`cpu_start` or `app_main` line appeared in the log during those reconnects.

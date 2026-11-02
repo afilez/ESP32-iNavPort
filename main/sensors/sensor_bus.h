@@ -20,6 +20,86 @@
 #include "mag.h"
 #include "mpu6050.h"
 
+/*
+ * Sensor hardware-id values shared by the MSP sensor-config handlers and the
+ * probe path. They are iNav 6.0's sensor-type enums: acceleration.h:35-49,
+ * barometer.h:24-37 (BARO_BMP085 is the BMP180 register-map id), compass.h:29-46,
+ * pitotmeter.h:31-40. The I2C speed order is iNav's deliberately compatible
+ * index, drivers/bus_i2c.h:31-34.
+ *
+ * Only the ids this firmware can drive are accepted; these predicates are the
+ * single authority, so MSP validation and `sensorBusInit()` cannot disagree.
+ */
+#define SENSOR_HARDWARE_NONE       0
+#define SENSOR_HARDWARE_AUTODETECT 1
+
+#define SENSOR_ACC_MPU6000  2
+#define SENSOR_ACC_MPU6500  3
+#define SENSOR_ACC_MPU9250  4
+#define SENSOR_ACC_MPU6050 11
+
+#define SENSOR_BARO_BMP180 2
+
+#define SENSOR_MAG_HMC5883 2
+#define SENSOR_MAG_QMC5883 7
+
+#define SENSOR_PITOT_MSP 6
+
+#define SENSOR_I2C_SPEED_400KHZ 0
+#define SENSOR_I2C_SPEED_800KHZ 1
+#define SENSOR_I2C_SPEED_100KHZ 2
+#define SENSOR_I2C_SPEED_200KHZ 3
+
+static inline bool sensorHardwareAccSupported(uint8_t id)
+{
+    return id == SENSOR_HARDWARE_NONE || id == SENSOR_HARDWARE_AUTODETECT ||
+           id == SENSOR_ACC_MPU6000 || id == SENSOR_ACC_MPU6050 ||
+           id == SENSOR_ACC_MPU6500 || id == SENSOR_ACC_MPU9250;
+}
+
+static inline bool sensorHardwareBaroSupported(uint8_t id)
+{
+    return id == SENSOR_HARDWARE_NONE || id == SENSOR_HARDWARE_AUTODETECT ||
+           id == SENSOR_BARO_BMP180;
+}
+
+static inline bool sensorHardwareMagSupported(uint8_t id)
+{
+    return id == SENSOR_HARDWARE_NONE || id == SENSOR_HARDWARE_AUTODETECT ||
+           id == SENSOR_MAG_HMC5883 || id == SENSOR_MAG_QMC5883;
+}
+
+static inline bool sensorHardwarePitotSupported(uint8_t id)
+{
+    return id == SENSOR_HARDWARE_NONE || id == SENSOR_HARDWARE_AUTODETECT ||
+           id == SENSOR_PITOT_MSP;
+}
+
+static inline bool sensorHardwareRangeSupported(uint8_t id)
+{
+    return id == SENSOR_HARDWARE_NONE;
+}
+
+static inline bool sensorHardwareOpflowSupported(uint8_t id)
+{
+    return id == SENSOR_HARDWARE_NONE;
+}
+
+static inline uint32_t sensorHardwareI2cSpeedHz(uint8_t index)
+{
+    switch (index) {
+    case SENSOR_I2C_SPEED_800KHZ:
+        return 800000U;
+    case SENSOR_I2C_SPEED_100KHZ:
+        return 100000U;
+    case SENSOR_I2C_SPEED_200KHZ:
+        return 200000U;
+    case SENSOR_I2C_SPEED_400KHZ:
+    default:
+        return 400000U;
+    }
+}
+
 typedef struct {
     uint32_t imuSamples;
     uint32_t imuErrors;
@@ -81,6 +161,11 @@ void sensorBusProcess10Hz(void);
 bool sensorBusGetImu(imuSample_t *out);
 bool sensorBusGetBaro(baroSample_t *out);
 bool sensorBusGetMag(magSample_t *out);
+
+/* Copy the raw chip-frame magnetometer sample, before calibration and before
+ * any alignment.  The C3/C4 calibration state machine consumes this form;
+ * sensorBusGetMag() is the calibrated and aligned airframe sample. */
+bool sensorBusGetMagRaw(magSample_t *out);
 
 /* Never NULL; the returned storage is owned by the bus. */
 const sensorHealth_t *sensorBusHealth(void);

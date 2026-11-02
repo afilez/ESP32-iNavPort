@@ -131,6 +131,13 @@ void platformInit(void)
 {
 }
 
+void platformReboot(void)
+{
+    /* The SIL harness must not terminate the scenario; a reboot request ends
+     * the simulated run at the next scheduler stop check. */
+    schedulerStop();
+}
+
 void platformDelayMs(uint32_t ms)
 {
     for (uint32_t i = 0U; i < ms; i++) {

@@ -18,6 +18,7 @@
 #include "nav/nmea.h"
 #include "fc/legacy_config.h"
 #include "nav/position.h"
+#include "pwm/output_slot.h"
 #include "sensors/battery.h"
 #include "sensors/calibration.h"
 
@@ -115,6 +116,7 @@ systemConfig_t systemConfig;
 batteryProfile_t batteryProfiles[MAX_BATTERY_PROFILE_COUNT];
 batteryMetersConfig_t batteryMetersConfig;
 mixerProfile_t mixerProfiles[MAX_MIXER_PROFILE_COUNT];
+motorProfile_t motorProfile;
 servoParam_t servoParams[MAX_SUPPORTED_SERVOS];
 controlRateConfig_t controlRateProfiles[MAX_CONTROL_RATE_PROFILE_COUNT];
 /* MSP 52/53 project adjustmentRanges[] instead of the legacy block. */
@@ -185,6 +187,7 @@ static servoMixer_t defaultMixerRule(uint8_t index)
 static void resetMixerDoubles(void)
 {
     memset(&systemConfig, 0, sizeof(systemConfig));
+    memset(&motorProfile, 0, sizeof(motorProfile));
     memset(mixerProfiles, 0, sizeof(mixerProfiles));
     for (uint8_t profile = 0; profile < MAX_MIXER_PROFILE_COUNT; profile++) {
         for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
@@ -409,15 +412,38 @@ bool mspFcSnapshotUid(uint32_t uid[3])
     return true;
 }
 
+static int32_t s_motorDisarmed[12];
+static uint8_t s_pidResetCount;
+
+int32_t *motorDisarmedMutable(uint8_t index)
+{
+    if (index >= 12u) {
+        return NULL;
+    }
+    return &s_motorDisarmed[index];
+}
+
+void controlResetPidProfile(void)
+{
+    ++s_pidResetCount;
+}
+
 uint8_t mspFcSnapshotMotors(uint16_t *pulseUs)
 {
     uint8_t count = s_motorCount > MSP_FC_MOTOR_COUNT ? MSP_FC_MOTOR_COUNT
                                                      : s_motorCount;
+    int32_t minCommand = 0;
 
+    if (!paramGet("min_command", &minCommand)) {
+        minCommand = 1000;
+    }
     if (pulseUs != NULL) {
         memcpy(pulseUs, s_motorUs, (size_t)count * sizeof(uint16_t));
+        for (uint8_t i = count; i < MSP_FC_MOTOR_COUNT; i++) {
+            pulseUs[i] = (uint16_t)minCommand;
+        }
     }
-    return s_motorCount;
+    return MSP_FC_MOTOR_COUNT;
 }
 
 bool mspFcSaveConfig(void)
@@ -594,16 +620,20 @@ static void test_build_info(void)
 
 static void test_status_with_imu(void)
 {
-    const uint8_t expected[] = {0xD0, 0x07, 0x00, 0x00, 0x01, 0x00,
-                                0x00, 0x00, 0x00, 0x00, 0x00};
+    /* cycle time is the measured scheduler interval, profile byte the live
+     * systemConfig index (iNav fc_msp.c:434-442). */
+    const uint8_t expected[] = {0xD2, 0x04, 0x00, 0x00, 0x01, 0x00,
+                                0x00, 0x00, 0x00, 0x00, 0x02};
 
     s_imuAvailable = true;
+    s_cycleTimeUs = 1234;
+    systemConfig.current_profile_index = 2;
     expectReply(101, expected, 11);
 }
 
 static void test_status_without_imu(void)
 {
-    const uint8_t expected[] = {0xD0, 0x07, 0x00, 0x00, 0x00, 0x00,
+    const uint8_t expected[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                 0x00, 0x00, 0x00, 0x00, 0x00};
 
     expectReply(101, expected, 11);
@@ -688,7 +718,7 @@ static void test_attitude_keeps_last_when_invalid(void)
 
 static void test_status_flags(void)
 {
-    const uint8_t expected[] = {0xD0, 0x07, 0x00, 0x00, 0x01, 0x00,
+    const uint8_t expected[] = {0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
                                 0x01, 0x40, 0x00, 0x00, 0x00};
 
     s_imuAvailable = true;
@@ -698,8 +728,13 @@ static void test_status_flags(void)
 
 static void test_servo_five_channels(void)
 {
-    const uint8_t expected[] = {0xE8, 0x03, 0xDC, 0x05, 0xD0, 0x07,
-                                0xD2, 0x04, 0xF1, 0x06};
+    /* 16 slots * u16; slots the mixer did not drive read servoParams.middle
+     * (1500), never 0 (iNav flight/servos.c:357-416). */
+    const uint8_t expected[] = {
+        0xE8, 0x03, 0xDC, 0x05, 0xD0, 0x07, 0xD2, 0x04,
+        0xF1, 0x06, 0xDC, 0x05, 0xDC, 0x05, 0xDC, 0x05,
+        0xDC, 0x05, 0xDC, 0x05, 0xDC, 0x05, 0xDC, 0x05,
+        0xDC, 0x05, 0xDC, 0x05, 0xDC, 0x05, 0xDC, 0x05};
 
     s_servoCount = 5;
     s_servoUs[0] = 1000;
@@ -707,28 +742,33 @@ static void test_servo_five_channels(void)
     s_servoUs[2] = 2000;
     s_servoUs[3] = 1234;
     s_servoUs[4] = 1777;
-    expectReply(103, expected, 10);
+    expectReply(103, expected, (int)sizeof(expected));
 }
 
-static void test_servo_absent_is_empty(void)
+static void test_servo_absent_is_all_middle(void)
 {
-    const uint8_t expected[] = {0xAA};
+    const uint8_t expected[] = {
+        0xDC, 0x05, 0xDC, 0x05, 0xDC, 0x05, 0xDC, 0x05,
+        0xDC, 0x05, 0xDC, 0x05, 0xDC, 0x05, 0xDC, 0x05,
+        0xDC, 0x05, 0xDC, 0x05, 0xDC, 0x05, 0xDC, 0x05,
+        0xDC, 0x05, 0xDC, 0x05, 0xDC, 0x05, 0xDC, 0x05};
 
-    expectReply(103, expected, 0);
+    expectReply(103, expected, (int)sizeof(expected));
 }
 
 static void test_servo_count_clamped(void)
 {
-    const uint8_t expected[] = {0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03,
-                                0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03,
-                                0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03,
-                                0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03};
+    const uint8_t expected[] = {
+        0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03,
+        0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03,
+        0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03,
+        0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03};
 
     for (uint8_t i = 0; i < MSP_FC_MAX_SERVO_CHANNELS; i++) {
         s_servoUs[i] = 1000;
     }
     s_servoCount = 200;
-    expectReply(103, expected, 24);
+    expectReply(103, expected, (int)sizeof(expected));
 }
 
 static void test_servo_reply_too_small(void)
@@ -831,17 +871,39 @@ static void test_uid_values_little_endian(void)
     expectReply(160, expected, 12);
 }
 
-static void test_motor_absent_is_zero(void)
+static void test_motor_absent_is_min_command(void)
 {
-    const uint8_t expected[MSP_FC_MOTOR_COUNT * 2] = {0};
+    /* Unconfigured motors report min_command, not 0 (iNav motorZeroCommand). */
+    const uint8_t expected[MSP_FC_MOTOR_COUNT * 2] = {
+        0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03,
+        0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03};
 
     expectReply(104, expected, MSP_FC_MOTOR_COUNT * 2);
 }
 
+static void test_motor_reports_configured_output(void)
+{
+    const uint8_t expected[MSP_FC_MOTOR_COUNT * 2] = {
+        0x08, 0x07, /* motor 0: 1800 us */
+        0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03,
+        0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03};
+    int32_t applied = 0;
+
+    /* The motor domain needs the 400 Hz motor rate before the slot flips;
+     * the slot cache itself is what MSP_MOTOR serialises. */
+    TEST_ASSERT_TRUE(paramSet("motor_pwm_rate", 400, &applied));
+    outputSlotTestSetDomain(0, OUTPUT_DOMAIN_MOTOR);
+    s_motorCount = 1;
+    s_motorUs[0] = 1800;
+    expectReply(104, expected, MSP_FC_MOTOR_COUNT * 2);
+    outputSlotTestSetDomain(0, OUTPUT_DOMAIN_MOTOR);
+}
+
 static void test_motor_outputs_padded_to_eight(void)
 {
-    const uint8_t expected[MSP_FC_MOTOR_COUNT * 2] = {0xE8, 0x03, 0xDC, 0x05,
-                                                      0xD0, 0x07};
+    const uint8_t expected[MSP_FC_MOTOR_COUNT * 2] = {
+        0xE8, 0x03, 0xDC, 0x05, 0xD0, 0x07, 0xE8, 0x03,
+        0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03, 0xE8, 0x03};
 
     s_motorCount = 3;
     s_motorUs[0] = 1000;
@@ -863,9 +925,11 @@ static void test_motor_count_clamped(void)
     expectReply(104, expected, MSP_FC_MOTOR_COUNT * 2);
 }
 
-static void test_mixer_custom_airplane(void)
+static void test_mixer_reads_three(void)
 {
-    const uint8_t expected[] = {24};
+    /* iNav writes the constant 3 (fc_msp.c:1005-1007); 24 is the internal
+     * fixed-wing preset and must not appear on this wire. */
+    const uint8_t expected[] = {3};
 
     expectReply(42, expected, 1);
 }
@@ -1426,6 +1490,16 @@ static void test_set_reboot_acks(void)
     TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_REBOOT, two, (int)sizeof(two)));
 }
 
+static void test_eeprom_write_requests_reboot_after_save(void)
+{
+    mspFcRebootPendingClear();
+    TEST_ASSERT_FALSE(mspFcRebootPending());
+    TEST_ASSERT_TRUE(runAccepted(250, NULL, 0));
+    TEST_ASSERT_TRUE(mspFcRebootPending());
+    mspFcRebootPendingClear();
+    TEST_ASSERT_FALSE(mspFcRebootPending());
+}
+
 static void test_unknown_command_writes_nothing(void)
 {
     mspPacket_t request;
@@ -1830,6 +1904,47 @@ static void test_led_feature_bit_follows_parameter(void)
     TEST_ASSERT_EQUAL_HEX8(0x00, reply[2] & 0x01);
 }
 
+static void test_set_feature_clear_then_set(void)
+{
+    uint8_t payload[4] = {0};
+    uint8_t reply[8];
+    int32_t value = -1;
+
+    /* Bit 16 (LED_STRIP) present: only the mask-representable parameter turns
+     * on; the two CLI-only extensions have no iNav bit and must survive. */
+    TEST_ASSERT_TRUE(paramSet("feature_beeper", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("feature_status_led", 0, NULL));
+    payload[2] = 0x01;
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP_FC_SET_FEATURE, payload, 4, reply,
+                                        sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("feature_led_strip", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+    TEST_ASSERT_TRUE(paramGet("feature_status_led", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_TRUE(paramGet("feature_beeper", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+
+    /* A mask without the bit proves clear-then-set, not incremental. */
+    payload[2] = 0x00;
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP_FC_SET_FEATURE, payload, 4, reply,
+                                        sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("feature_led_strip", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+
+    /* An unknown bit is reported and discarded without failing the request. */
+    payload[0] = 0x01;
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP_FC_SET_FEATURE, payload, 4, reply,
+                                        sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("feature_led_strip", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP_FC_SET_FEATURE, payload, 1, reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP_FC_SET_FEATURE, payload, 3, reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_EQUAL_STRING("MSP_SET_FEATURE", mspFcCommandName(37));
+}
+
 static int ledRead(uint16_t cmd, uint8_t *reply, int capacity)
 {
     mspPacket_t request;
@@ -2179,17 +2294,19 @@ static void test_status_ex_payload(void)
 {
     /* 2 + 2 + 2 + 4 + 1 + 2 + 2 + 1 = 16 bytes, fc_msp.c:428-449. */
     const uint8_t expected[] = {
-        0xD0, 0x07,             /* cycle time 2000 */
+        0xA0, 0x0F,             /* cycle time 4000 us */
         0x00, 0x00,             /* I2C error count */
         0x01, 0x00,             /* sensor status: accelerometer */
         0x01, 0x00, 0x00, 0x00, /* box mode flags: ARM */
-        0x00,                   /* config profile */
+        0x01,                   /* config profile 1 */
         0x00, 0x00,             /* average system load */
         0x04, 0x00,             /* arming flags: ARMED (1 << 2) */
         0x00                    /* accelerometer calibration axis flags */
     };
 
     s_imuAvailable = true;
+    s_cycleTimeUs = 4000;
+    systemConfig.current_profile_index = 1;
     s_statusFlags = MSP_FC_FLAG_ARM;
     expectReply(MSP_FC_STATUS_EX, expected, (int)sizeof(expected));
 }
@@ -2197,7 +2314,7 @@ static void test_status_ex_payload(void)
 static void test_status_ex_disarmed(void)
 {
     const uint8_t expected[] = {
-        0xD0, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
     };
 
@@ -2362,14 +2479,16 @@ static void test_set_mixer_accepts_fixed_wing_index(void)
                                         sizeof(reply)));
 }
 
-static void test_set_mixer_rejects_unknown_index(void)
+static void test_set_mixer_ignores_value(void)
 {
-    uint8_t request = 3; /* QuadX: no fixed-wing table entry in this firmware */
+    uint8_t request = 3; /* iNav reads and ignores this byte */
     uint8_t reply[8];
 
-    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP_FC_SET_MIXER, &request, 1, reply,
-                                         sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP_FC_SET_MIXER, &request, 1, reply,
+                                        sizeof(reply)));
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP_FC_SET_MIXER, &request, 0, reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP_FC_SET_MIXER, &request, 4, reply,
                                          sizeof(reply)));
 }
 
@@ -2383,10 +2502,17 @@ static void test_msp2_inav_mixer_payload(void)
         0x01, /* PLATFORM_AIRPLANE, flight/mixer.h:39 */
         0x00, /* hasFlaps */
         0x18, 0x00, /* appliedMixerPreset 24 (fixed wing) */
-        0x00, /* MAX_SUPPORTED_MOTORS: the bridge drives servos only */
+        0x01, /* motor slots in the TARGET slot table (GPIO0) */
         0x10  /* MAX_SUPPORTED_SERVOS: the logical 16, not the PWM count */
     };
 
+    systemConfig.current_mixer_profile_index = 0;
+    mixerProfiles[0].mixer_config.platformType = 1;
+    mixerProfiles[0].mixer_config.motorDirectionInverted = 0;
+    mixerProfiles[0].mixer_config.appliedMixerPreset = 24;
+    mixerProfiles[0].mixer_config.hasFlaps = 0;
+
+    TEST_ASSERT_EQUAL_UINT8(1, expected[7]);
     TEST_ASSERT_EQUAL_UINT8(MAX_SUPPORTED_SERVOS, expected[8]);
     TEST_ASSERT_EQUAL_UINT8(MAX_SUPPORTED_SERVOS, mspFcServoCount());
     expectReply(MSP2_INAV_MIXER, expected, (int)sizeof(expected));
@@ -2397,9 +2523,14 @@ static void test_msp2_inav_mixer_logical_servo_count(void)
     /* Every target reports MAX_SUPPORTED_SERVOS (16); the PWM pin count no
      * longer shrinks the payload. */
     const uint8_t expected16[] = {0x00, 0x00, 0x00, 0x01, 0x00,
-                                  0x18, 0x00, 0x00, 0x10};
+                                  0x18, 0x00, 0x01, 0x10};
     uint8_t reply[16];
 
+    systemConfig.current_mixer_profile_index = 0;
+    mixerProfiles[0].mixer_config.platformType = 1;
+    mixerProfiles[0].mixer_config.motorDirectionInverted = 0;
+    mixerProfiles[0].mixer_config.appliedMixerPreset = 24;
+    mixerProfiles[0].mixer_config.hasFlaps = 0;
     memset(reply, 0xAA, sizeof(reply));
     mspFcWriteInavMixer(reply);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(expected16, reply, sizeof(expected16));
@@ -2744,40 +2875,49 @@ static void test_select_mixer_profile_rejects_while_armed(void)
 static void test_inav_set_mixer_accepts_only_custom_airplane(void)
 {
     /* payload[8] must equal MSP_FC_SERVO_COUNT, i.e. MAX_SUPPORTED_SERVOS. */
-    uint8_t request[9] = {0, 0, 0, 1, 0, 24, 0, 0, MAX_SUPPORTED_SERVOS};
+    uint8_t request[9] = {1, 0, 0, 1, 0, 24, 0, 0, MAX_SUPPORTED_SERVOS};
     uint8_t reply[16];
     servoMixer_t before[MAX_SERVO_RULES];
+    int32_t param = 0;
 
+    systemConfig.current_mixer_profile_index = 0;
+    mixerProfiles[0].mixer_config.platformType = 1;
+    mixerProfiles[0].mixer_config.motorDirectionInverted = 0;
+    mixerProfiles[0].mixer_config.appliedMixerPreset = 24;
     snapshotMixerRules(before);
 
     TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_MIXER, request,
                                         sizeof(request), reply,
                                         sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT8(1, mixerProfiles[0].mixer_config.motorDirectionInverted);
+    TEST_ASSERT_TRUE(paramGet("motor_direction_inverted", &param));
+    TEST_ASSERT_EQUAL_INT32(1, param);
 
-    request[3] = 0;                 /* platform must be airplane */
+    /* motorstopOnLow has no local field: a non-zero request is refused. */
+    request[2] = 1;
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_MIXER, request,
+                                         sizeof(request), reply,
+                                         sizeof(reply)));
+    request[2] = 0;
+
+    request[3] = 0;                 /* platform is fixed by the TARGET */
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_MIXER, request,
                                          sizeof(request), reply,
                                          sizeof(reply)));
     request[3] = 1;
-    request[5] = 23;                /* preset must be custom airplane */
-    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_MIXER, request,
-                                         sizeof(request), reply,
-                                         sizeof(reply)));
+
+    /* iNav 8.0 writes appliedMixerPreset and ignores the two counts. */
+    request[5] = 23;
+    request[7] = 1;
+    request[8] = 9;
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_MIXER, request,
+                                        sizeof(request), reply,
+                                        sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT16(23, mixerProfiles[0].mixer_config.appliedMixerPreset);
     request[5] = 24;
-    request[7] = 1;                 /* fixed wing has no motors */
-    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_MIXER, request,
-                                         sizeof(request), reply,
-                                         sizeof(reply)));
     request[7] = 0;
-    request[8] = 15;                /* one short of the logical servo count */
-    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_MIXER, request,
-                                         sizeof(request), reply,
-                                         sizeof(reply)));
-    request[8] = 9;                 /* the old nine-rule count is rejected */
-    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_MIXER, request,
-                                         sizeof(request), reply,
-                                         sizeof(reply)));
     request[8] = MAX_SUPPORTED_SERVOS;
+
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_MIXER, request,
                                          sizeof(request) - 1, reply,
                                          sizeof(reply)));
@@ -2785,27 +2925,63 @@ static void test_inav_set_mixer_accepts_only_custom_airplane(void)
     assertMixerRulesUnchanged(before);
 }
 
-static void test_common_motor_mixer_is_empty(void)
+static void test_common_motor_mixer_round_trip(void)
 {
-    uint8_t reply[16];
-    const uint8_t motorRule[9] = {0};
+    uint8_t reply[256];
+    uint8_t motorRule[9] = {0};
 
-    expectReply(MSP2_COMMON_MOTOR_MIXER, NULL, 0);
+    /* 12 motors * 4 axes * u16, twice (iNav fc_msp.c:584-598).  The second
+     * segment stays zero because this firmware stores one motor profile. */
+    memset(reply, 0xAA, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(192,
+                          runRequest(MSP2_COMMON_MOTOR_MIXER, NULL, 0, reply,
+                                     sizeof(reply)));
+    for (size_t i = 96; i < 192; i++) {
+        TEST_ASSERT_EQUAL_HEX8(0x00, reply[i]);
+    }
+    /* A zero Q16.16 coefficient encodes to iNav's neutral 2000. */
+    TEST_ASSERT_EQUAL_HEX16(2000, (uint16_t)(reply[0] | (reply[1] << 8)));
 
-    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_COMMON_SET_MOTOR_MIXER, NULL, 0,
-                                        reply, sizeof(reply)));
+    /* One motor per request: u8 index + 4 * u16, mmix 1500 -> wire 3500. */
+    motorRule[0] = 0;
+    putWireU16(&motorRule[1], 3500);
+    putWireU16(&motorRule[3], 2500);
+    putWireU16(&motorRule[5], 3000);
+    putWireU16(&motorRule[7], 2000);
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_COMMON_SET_MOTOR_MIXER, motorRule,
+                                        sizeof(motorRule), reply,
+                                        sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT32(98304, motorProfile.mixer[0].throttle);
+    TEST_ASSERT_EQUAL_INT32((2500 - 2000) * 65536 / 1000,
+                            motorProfile.mixer[0].roll);
+    TEST_ASSERT_EQUAL_INT32((3000 - 2000) * 65536 / 1000,
+                            motorProfile.mixer[0].pitch);
+    TEST_ASSERT_EQUAL_INT32(0, motorProfile.mixer[0].yaw);
+
+    memset(reply, 0xAA, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(192,
+                          runRequest(MSP2_COMMON_MOTOR_MIXER, NULL, 0, reply,
+                                     sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX16(3500, (uint16_t)(reply[0] | (reply[1] << 8)));
+    TEST_ASSERT_EQUAL_HEX16(2500, (uint16_t)(reply[2] | (reply[3] << 8)));
+
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SET_MOTOR_MIXER, NULL, 0,
+                                         reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SET_MOTOR_MIXER, motorRule,
+                                         8, reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SET_MOTOR_MIXER, motorRule,
+                                         10, reply, sizeof(reply)));
+    motorRule[0] = MAX_SUPPORTED_MOTORS;
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SET_MOTOR_MIXER, motorRule,
                                          sizeof(motorRule), reply,
                                          sizeof(reply)));
-    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SET_MOTOR_MIXER, motorRule,
-                                         1, reply, sizeof(reply)));
 }
 
 static void test_inav_status_profile_byte_is_zero(void)
 {
     uint8_t reply[32];
 
-    TEST_ASSERT_EQUAL_INT(18,
+    TEST_ASSERT_EQUAL_INT(22,
                           runRequest(MSP2_INAV_STATUS, NULL, 0, reply,
                                      sizeof(reply)));
     TEST_ASSERT_EQUAL_HEX8(0x00, reply[8]);
@@ -3153,10 +3329,10 @@ static void test_pg_list_all_groups(void)
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 24 broadcastable groups: servo and logic_conditions own no parameters,
+    /* 29 broadcastable groups: servo and logic_conditions own no parameters,
      * and the mixer's 54 parameters are non-contiguous, so PG_LIST is
-     * 24 * 6 bytes. */
-    TEST_ASSERT_EQUAL_INT(24 * 6, replyLen);
+     * 29 * 6 bytes. */
+    TEST_ASSERT_EQUAL_INT(29 * 6, replyLen);
 
     for (int off = 0; off + 6 <= replyLen; off += 6) {
         uint16_t id = (uint16_t)(reply[off] | (reply[off + 1] << 8));
@@ -3183,11 +3359,10 @@ static void test_pg_list_single_group(void)
                                         sizeof(payload), reply, sizeof(reply)));
     TEST_ASSERT_EQUAL_HEX8(19, reply[0]);
     TEST_ASSERT_EQUAL_HEX8(0, reply[1]);
-    /* feature_beeper is paramCount()-13 (index 194): 9 mix_*_condition params
-     * plus receiver_type sit after the feature block. */
-    TEST_ASSERT_EQUAL_HEX8((uint8_t)((paramCount() - 13) & 0xFF), reply[2]);
-    /* beeper_pin is paramCount()-11 (index 196): last of the feature block. */
-    TEST_ASSERT_EQUAL_HEX8((uint8_t)((paramCount() - 11) & 0xFF), reply[4]);
+    TEST_ASSERT_EQUAL_HEX8(
+        (uint8_t)(findParamIndexByName("feature_beeper") & 0xFF), reply[2]);
+    TEST_ASSERT_EQUAL_HEX8(
+        (uint8_t)(findParamIndexByName("beeper_pin") & 0xFF), reply[4]);
 }
 
 static void test_pg_features_ownership(void)
@@ -3207,11 +3382,9 @@ static void test_pg_features_ownership(void)
     TEST_ASSERT_EQUAL_PTR(led, pgRegistryFindByParam("feature_led_strip"));
 
     TEST_ASSERT_TRUE(pgRegistryParamRange(features, &start, &end));
-    /* feature_beeper is paramCount()-13 (194): the 9 mix_*_condition params
-     * plus receiver_type were appended after the feature block. */
-    TEST_ASSERT_EQUAL_UINT16((uint16_t)(paramCount() - 13), start);
-    /* beeper_pin is paramCount()-11 (196), the end of that same block. */
-    TEST_ASSERT_EQUAL_UINT16((uint16_t)(paramCount() - 11), end);
+    TEST_ASSERT_EQUAL_UINT16((uint16_t)findParamIndexByName("feature_beeper"),
+                             start);
+    TEST_ASSERT_EQUAL_UINT16((uint16_t)findParamIndexByName("beeper_pin"), end);
     TEST_ASSERT_EQUAL_UINT16(3, pgRegistrySize(features));
 }
 
@@ -3239,9 +3412,10 @@ static void test_pg_list_ranges_are_self_contained(void)
             covered++;
         }
     }
-    /* mixer's 54 params (45 early slots + 9 appended mix_*_condition) are
-     * non-contiguous, so they are not covered by any single PG_LIST span. */
-    TEST_ASSERT_EQUAL_INT(paramCount() - 54, covered);
+    /* mixer's 55 params (45 early slots + 9 appended mix_*_condition + the
+     * motor_direction_inverted setting) are non-contiguous, so they are not
+     * covered by any single PG_LIST span. */
+    TEST_ASSERT_EQUAL_INT(paramCount() - 55, covered);
 }
 
 static void test_pg_registry_covers_every_parameter(void)
@@ -3259,9 +3433,10 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 30 registered groups: 25 own parameters, servo, logic_conditions,
-     * control_rate_profiles, system_config and adjustment_ranges own none. */
-    TEST_ASSERT_EQUAL_INT(30, pgRegistryCount());
+    /* 35 registered groups: 29 own parameters, servo, rx_range,
+     * logic_conditions, control_rate_profiles, system_config and
+     * adjustment_ranges own none. */
+    TEST_ASSERT_EQUAL_INT(35, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -3284,9 +3459,9 @@ static void test_pg_registry_enumerates_groups(void)
     TEST_ASSERT_TRUE(pgRegistryDescribe(mixerIndex, &id, &name, &size, &version));
     TEST_ASSERT_EQUAL_INT(20, id);
     TEST_ASSERT_EQUAL_STRING("mixer", name);
-    /* 9 mixer rules x 6 int32 fields (src/rate/offset/reverse/neutral and the
-     * appended condition) = 54 slots x 4 bytes = 216. */
-    TEST_ASSERT_EQUAL_INT(9 * 6 * 4, size);
+    /* 9 mixer rules x 6 int32 fields = 54 slots x 4 bytes, plus the one-byte
+     * motor_direction_inverted setting = 217. */
+    TEST_ASSERT_EQUAL_INT(9 * 6 * 4 + 1, size);
     TEST_ASSERT_TRUE(version >= 1);
 }
 
@@ -3307,16 +3482,19 @@ static void test_pg_registry_ids_and_versions(void)
         {18, "system_config"},
         {19, "features"},
         {20, "mixer"},       {22, "imu"},            {24, "rx"},
-        {27, "led"},         {35, "accelerometer"},
+        {27, "led"},         {30, "gps"},            {35, "accelerometer"},
         {37, "adjustment_ranges"},
         {40, "compass"},
-        {41, "modes"},       {42, "servo"},          {45, "battery_meters"},
+        {41, "modes"},       {42, "servo"},          {44, "rx_range"},
+        {45, "battery_meters"},
         {1003, "mode_operator"},
         {1016, "logic_conditions"},
         {1019, "general_settings"},
         {2001, "attitude"},  {2002, "pwm"},  {2003, "sensor_hardware"},
         {2004, "status_led"}, {2011, "rx_display"}, {2012, "gyro_analysis"},
         {2013, "rx2"},        {2014, "receiver_primary"},
+        {2015, "board_alignment_angles"}, {2016, "compass_alignment"},
+        {2017, "motor_control"},
     };
 
     TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),
@@ -3967,9 +4145,20 @@ static void test_board_alignment_payload(void)
 static void test_set_board_alignment_validates(void)
 {
     const uint8_t payload[6] = {0};
+    const uint8_t written[6] = {0x84, 0x03, 0x00, 0x00, 0x2C, 0x01};
+    int32_t value = 0;
 
     TEST_ASSERT_TRUE(runAccepted(39, payload, (int)sizeof(payload)));
     TEST_ASSERT_FALSE(runAccepted(39, payload, 5));
+
+    TEST_ASSERT_TRUE(runAccepted(39, written, (int)sizeof(written)));
+    expectReply(38, written, (int)sizeof(written));
+    TEST_ASSERT_TRUE(paramGet("align_board_roll", &value));
+    TEST_ASSERT_EQUAL_INT(900, value);
+    TEST_ASSERT_TRUE(paramGet("align_board_pitch", &value));
+    TEST_ASSERT_EQUAL_INT(0, value);
+    TEST_ASSERT_TRUE(paramGet("align_board_yaw", &value));
+    TEST_ASSERT_EQUAL_INT(300, value);
 }
 
 static void test_sensor_alignment_payload(void)
@@ -3981,9 +4170,31 @@ static void test_sensor_alignment_payload(void)
 
 static void test_advanced_config_payload(void)
 {
-    const uint8_t expected[] = {1, 1, 1, 0, 0, 0, 50, 0, 0};
+    /* [3]=motor_pwm_protocol (0 STANDARD), [4..5]=motor_pwm_rate (16000,
+     * 0x3E80), [6..7]=servo_pwm_rate (50), [8]=0 (iNav fc_msp.c:1221-1229). */
+    const uint8_t expected[] = {1, 1, 1, 0, 0x80, 0x3E, 0x32, 0x00, 0};
 
     expectReply(MSP_FC_ADVANCED_CONFIG, expected, (int)sizeof(expected));
+}
+
+static void test_advanced_config_write_updates_parameters(void)
+{
+    uint8_t request[9] = {1, 1, 1, 2, 0x10, 0x27, 0x4A, 0x01, 0};
+    uint8_t reply[8];
+    int32_t value = 0;
+
+    TEST_ASSERT_EQUAL_INT(0, runRequest(91, request,
+                                        sizeof(request), reply,
+                                        sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("motor_pwm_protocol", &value));
+    TEST_ASSERT_EQUAL_INT32(2, value);
+    TEST_ASSERT_TRUE(paramGet("motor_pwm_rate", &value));
+    TEST_ASSERT_EQUAL_INT32(10000, value);
+    TEST_ASSERT_TRUE(paramGet("servo_pwm_rate", &value));
+    TEST_ASSERT_EQUAL_INT32(330, value);
+
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(91, request, 8,
+                                         reply, sizeof(reply)));
 }
 
 static void test_vtx_config_payload(void)
@@ -4490,7 +4701,9 @@ static void test_output_mapping_payload(void)
 {
     uint8_t expected[TARGET_PWM_CHANNELS];
 
+    /* Slot 0 is the TARGET's motor slot; the rest are servo slots. */
     memset(expected, 0x08, sizeof(expected));
+    expected[0] = 0x04;
     expectReply(0x200A, expected, (int)sizeof(expected));
 }
 
@@ -4535,21 +4748,156 @@ static void test_mixer_page_timer_output_mode_is_empty_ack(void)
     TEST_ASSERT_EQUAL_INT(0, replyLen);
 }
 
-static void test_mixer_page_output_mapping_ext2_is_empty_ack(void)
+static void test_mixer_page_output_mapping_ext2_records(void)
 {
     const uint8_t oneByte[1] = {0};
-    uint8_t reply[8];
+    uint8_t reply[64];
     int replyLen = -1;
 
+    /* Six bytes per output: timer id, usage flags (u32), pin label.  Every
+     * local output is a servo-class channel and carries no pin label. */
     memset(reply, 0xAA, sizeof(reply));
     TEST_ASSERT_TRUE(runCommand(0x210D, NULL, 0, reply, (int)sizeof(reply),
                                 &replyLen));
-    TEST_ASSERT_EQUAL_INT(0, replyLen);
-    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[0]);
+    TEST_ASSERT_TRUE(replyLen > 0);
+    TEST_ASSERT_EQUAL_INT(0, replyLen % 6);
+    for (int i = 0; i < replyLen / 6; i++) {
+        const uint8_t *entry = &reply[(size_t)i * 6];
 
-    TEST_ASSERT_FALSE(runCommand(0x210D, oneByte, 1, reply,
+        TEST_ASSERT_EQUAL_HEX8((uint8_t)i, entry[0]);
+        TEST_ASSERT_EQUAL_HEX32(i == 0 ? 0x04u /* TIM_USE_MOTOR */
+                                       : 0x08u /* TIM_USE_SERVO */,
+                                (uint32_t)entry[1] |
+                                    ((uint32_t)entry[2] << 8) |
+                                    ((uint32_t)entry[3] << 16) |
+                                    ((uint32_t)entry[4] << 24));
+        TEST_ASSERT_EQUAL_HEX8(0, entry[5]);
+    }
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[replyLen]);
+
+    /* iNav's EXT2 loop ignores the request payload, so a stray byte still
+     * produces the same output table. */
+    TEST_ASSERT_TRUE(runCommand(0x210D, oneByte, 1, reply,
+                                (int)sizeof(reply), &replyLen));
+}
+
+static void test_inav_servo_config_records(void)
+{
+    uint8_t reply[16 * 7];
+    int replyLen;
+
+    servoParams[0].min = 1000;
+    servoParams[0].max = 2000;
+    servoParams[0].middle = 1500;
+    servoParams[0].rate = 90;
+
+    replyLen = runRequest(MSP2_INAV_SERVO_CONFIG, NULL, 0, reply,
+                          (int)sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(16 * 7, replyLen);
+    TEST_ASSERT_EQUAL_UINT8(0xE8, reply[0]);
+    TEST_ASSERT_EQUAL_UINT8(0x03, reply[1]);
+    TEST_ASSERT_EQUAL_UINT8(0xD0, reply[2]);
+    TEST_ASSERT_EQUAL_UINT8(0x07, reply[3]);
+    TEST_ASSERT_EQUAL_UINT8(0xDC, reply[4]);
+    TEST_ASSERT_EQUAL_UINT8(0x05, reply[5]);
+    TEST_ASSERT_EQUAL_UINT8(90, reply[6]);
+}
+
+static void test_inav_servo_config_set_round_trip(void)
+{
+    const uint8_t write[8] = {3, 0xB0, 0x04, 0x70, 0x06, 0x10, 0x07, 42};
+    uint8_t reply[112];
+    int replyLen = -1;
+
+    TEST_ASSERT_TRUE(runCommand(MSP2_INAV_SET_SERVO_CONFIG, write,
+                                (int)sizeof(write), reply, (int)sizeof(reply),
+                                &replyLen));
+    TEST_ASSERT_EQUAL_INT16(1200, servoParams[3].min);
+    TEST_ASSERT_EQUAL_INT16(1648, servoParams[3].max);
+    TEST_ASSERT_EQUAL_INT16(1808, servoParams[3].middle);
+    TEST_ASSERT_EQUAL_INT8(42, servoParams[3].rate);
+
+    replyLen = runRequest(MSP2_INAV_SERVO_CONFIG, NULL, 0, reply,
+                          (int)sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(16 * 7, replyLen);
+    TEST_ASSERT_EQUAL_UINT8(0xB0, reply[3 * 7 + 0]);
+    TEST_ASSERT_EQUAL_UINT8(42, reply[3 * 7 + 6]);
+
+    /* An out-of-range index is an error and changes nothing. */
+    {
+        const uint8_t bad[8] = {16, 0, 0, 0, 0, 0, 0, 0};
+
+        TEST_ASSERT_FALSE(runCommand(MSP2_INAV_SET_SERVO_CONFIG, bad,
+                                     (int)sizeof(bad), reply,
+                                     (int)sizeof(reply), &replyLen));
+    }
+}
+
+static void test_inav_rate_dynamics_round_trip(void)
+{
+    const uint8_t written[6] = {120, 130, 20, 30, 40, 50};
+    const uint8_t expected[6] = {120, 130, 20, 30, 40, 50};
+    uint8_t reply[8];
+    int replyLen = -1;
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(runCommand(MSP2_INAV_SET_RATE_DYNAMICS, written, 6, reply,
+                                (int)sizeof(reply), &replyLen));
+    expectReply(MSP2_INAV_RATE_DYNAMICS, expected, (int)sizeof(expected));
+
+    /* The same six values are the CLI parameters of the active profile. */
+    TEST_ASSERT_TRUE(paramGet("rate_dynamics_center_sensitivity", &value));
+    TEST_ASSERT_EQUAL_INT32(120, value);
+    TEST_ASSERT_TRUE(paramGet("rate_dynamics_end_weight", &value));
+    TEST_ASSERT_EQUAL_INT32(50, value);
+
+    /* A short request is rejected and leaves the values alone. */
+    TEST_ASSERT_FALSE(runCommand(MSP2_INAV_SET_RATE_DYNAMICS, written, 5, reply,
                                  (int)sizeof(reply), &replyLen));
-    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    expectReply(MSP2_INAV_RATE_DYNAMICS, expected, (int)sizeof(expected));
+}
+
+static void test_gps_statistics_payload(void)
+{
+    const uint8_t expected[20] = {0};
+
+    expectReply(MSP_FC_GPSSTATISTICS, expected, (int)sizeof(expected));
+}
+
+static void test_set_motor_writes_disarmed_slots(void)
+{
+    const uint8_t write[16] = {
+        0x10, 0x06, 0x20, 0x06, 0x30, 0x06, 0x40, 0x06,
+        0x50, 0x06, 0x60, 0x06, 0x70, 0x06, 0x80, 0x06,
+    };
+    uint8_t reply[8];
+    int replyLen = -1;
+
+    TEST_ASSERT_TRUE(runCommand(MSP_FC_SET_MOTOR, write, (int)sizeof(write),
+                                reply, (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT32(1552, *motorDisarmedMutable(0));
+    TEST_ASSERT_EQUAL_INT32(1664, *motorDisarmedMutable(7));
+
+    TEST_ASSERT_FALSE(runCommand(MSP_FC_SET_MOTOR, write, 15, reply,
+                                 (int)sizeof(reply), &replyLen));
+}
+
+static void test_reset_current_pid_requests_profile_reset(void)
+{
+    uint8_t reply[8];
+    int replyLen = -1;
+
+    TEST_ASSERT_EQUAL_UINT8(0, s_pidResetCount);
+    TEST_ASSERT_TRUE(runCommand(MSP_FC_SET_RESET_CURR_PID, NULL, 0, reply,
+                                (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_UINT8(1, s_pidResetCount);
+}
+
+static void test_inav_debug_payload(void)
+{
+    const uint8_t expected[32] = {0};
+
+    expectReply(MSP2_INAV_DEBUG, expected, (int)sizeof(expected));
 }
 
 static void test_mixer_page_logic_condition_single(void)
@@ -4779,11 +5127,9 @@ static void test_comp_gps_without_position_is_zero(void)
 
 static void test_name_payload(void)
 {
-    /* iNav 7.1.0-RC1 fc_msp.c:1512-1520 streams the craft name. This firmware
-     * has no craft-name parameter, so it reports an empty NUL-terminated name. */
-    const uint8_t expected[] = {0x00};
-
-    expectReply(MSP_FC_NAME, expected, (int)sizeof(expected));
+    /* iNav 8.0 fc_msp.c:1512-1520 streams craftName byte by byte.  This
+     * firmware has no craft-name parameter, so the stream is empty. */
+    expectReply(MSP_FC_NAME, NULL, 0);
 }
 
 static void test_set_name_accepts_valid_payload(void)
@@ -4980,7 +5326,8 @@ static void test_sensor_status_absent_imu(void)
 
 static void test_inav_status_payload(void)
 {
-    /* 2 + 2 + 2 + 2 + 1 + 4 + 4 + 1 = 18 bytes, iNav fc_msp.c:452-470. */
+    /* 2 + 2 + 2 + 2 + 1 + 4 + 8 + 1 = 22 bytes (iNav 8.0 fc_msp.c:452-470;
+     * boxBitmask_t is two u32 once CHECKBOX_ITEM_COUNT exceeds 32). */
     const uint8_t expected[] = {
         0xA0, 0x0F,                         /* cycle time 4000 us */
         0x00, 0x00,                         /* no I2C error counter */
@@ -4989,6 +5336,7 @@ static void test_inav_status_payload(void)
         0x00,                               /* control profile 0, battery profile 0 */
         0x04, 0x00, 0x00, 0x00,             /* ARMED */
         0x05, 0x00, 0x00, 0x00,             /* ARM and HORIZON boxes */
+        0x00, 0x00, 0x00, 0x00,             /* upper box word */
         0x00                                /* mixer profile 0 */
     };
 
@@ -5011,7 +5359,7 @@ static void test_inav_status_payload(void)
 
 static void test_activeboxes_payload(void)
 {
-    const uint8_t expected[] = {0x05, 0x00, 0x00, 0x00};
+    const uint8_t expected[] = {0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 
     s_activeBoxes = 0x05;
     expectReply(MSP_FC_ACTIVEBOXES, expected, (int)sizeof(expected));
@@ -5019,8 +5367,9 @@ static void test_activeboxes_payload(void)
 
 static void test_activeboxes_follow_active_set(void)
 {
-    const uint8_t none[] = {0x00, 0x00, 0x00, 0x00};
-    const uint8_t navRth[] = {0x10, 0x00, 0x00, 0x00};
+    const uint8_t none[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    const uint8_t navRth[] = {0x10, 0x00, 0x00, 0x00,
+                              0x00, 0x00, 0x00, 0x00};
 
     s_activeBoxes = 0;
     expectReply(MSP_FC_ACTIVEBOXES, none, (int)sizeof(none));
@@ -5040,11 +5389,58 @@ static void test_periodic_status_poll_answers(void)
         MSP_FC_ACTIVEBOXES,
         MSP2_INAV_ANALOG,
     };
-    const int lengths[] = {9, 18, 4, 24};
+    const int lengths[] = {9, 22, 8, 24};
 
     for (size_t i = 0; i < sizeof(sequence) / sizeof(sequence[0]); i++) {
         TEST_ASSERT_EQUAL_INT(lengths[i], assertConnectReply(sequence[i]));
     }
+}
+
+static void test_misc_round_trip_through_parameters(void)
+{
+    uint8_t payload[22];
+    uint8_t reply[32];
+    int32_t value = 0;
+
+    memset(payload, 0, sizeof(payload));
+    payload[4] = 1900 & 0xFF;
+    payload[5] = (1900 >> 8) & 0xFF;
+    payload[6] = 1100 & 0xFF;
+    payload[7] = (1100 >> 8) & 0xFF;
+
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP_FC_SET_MISC, payload,
+                                        sizeof(payload), reply, sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("min_command", &value));
+    TEST_ASSERT_EQUAL_INT32(1100, value);
+    TEST_ASSERT_TRUE(paramGet("max_throttle", &value));
+    TEST_ASSERT_EQUAL_INT32(1900, value);
+
+    TEST_ASSERT_EQUAL_INT(22, runRequest(MSP_FC_MISC, NULL, 0, reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT16(1900,
+                            (uint16_t)(reply[4] | ((uint16_t)reply[5] << 8)));
+    TEST_ASSERT_EQUAL_UINT16(1100,
+                            (uint16_t)(reply[6] | ((uint16_t)reply[7] << 8)));
+}
+
+static void test_misc_set_rejects_inverted_throttle_pair(void)
+{
+    uint8_t payload[22];
+    uint8_t reply[32];
+    int32_t value = 0;
+
+    memset(payload, 0, sizeof(payload));
+    payload[4] = 1500 & 0xFF;
+    payload[5] = (1500 >> 8) & 0xFF;
+    payload[6] = 1600 & 0xFF;
+    payload[7] = (1600 >> 8) & 0xFF;
+
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP_FC_SET_MISC, payload,
+                                         sizeof(payload), reply, sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("min_command", &value));
+    TEST_ASSERT_EQUAL_INT32(1000, value);
+    TEST_ASSERT_TRUE(paramGet("max_throttle", &value));
+    TEST_ASSERT_EQUAL_INT32(1850, value);
 }
 
 int main(void)
@@ -5075,7 +5471,7 @@ int main(void)
     RUN_TEST(test_raw_imu_with_snapshot);
     RUN_TEST(test_raw_imu_without_snapshot);
     RUN_TEST(test_servo_five_channels);
-    RUN_TEST(test_servo_absent_is_empty);
+    RUN_TEST(test_servo_absent_is_all_middle);
     RUN_TEST(test_servo_count_clamped);
     RUN_TEST(test_servo_reply_too_small);
     RUN_TEST(test_rc_sixteen_channels);
@@ -5090,10 +5486,11 @@ int main(void)
     RUN_TEST(test_attitude_keeps_last_when_invalid);
     RUN_TEST(test_uid_default_zero);
     RUN_TEST(test_uid_values_little_endian);
-    RUN_TEST(test_motor_absent_is_zero);
+    RUN_TEST(test_motor_absent_is_min_command);
+    RUN_TEST(test_motor_reports_configured_output);
     RUN_TEST(test_motor_outputs_padded_to_eight);
     RUN_TEST(test_motor_count_clamped);
-    RUN_TEST(test_mixer_custom_airplane);
+    RUN_TEST(test_mixer_reads_three);
     RUN_TEST(test_box_names);
     RUN_TEST(test_box_ids_match_names_order);
     RUN_TEST(test_box_names_include_supported_boxes);
@@ -5121,8 +5518,10 @@ int main(void)
     RUN_TEST(test_calibration_data_write_rejects_invalid_length);
     RUN_TEST(test_calibration_data_write_rejects_unrepresentable);
     RUN_TEST(test_set_reboot_acks);
+    RUN_TEST(test_eeprom_write_requests_reboot_after_save);
     RUN_TEST(test_command_table_names);
     RUN_TEST(test_feature_config_mask);
+    RUN_TEST(test_set_feature_clear_then_set);
     RUN_TEST(test_led_feature_bit_follows_parameter);
     RUN_TEST(test_led_colors_default_palette);
     RUN_TEST(test_led_strip_config_default_is_512_zero_bytes);
@@ -5144,7 +5543,7 @@ int main(void)
     RUN_TEST(test_set_servo_configuration_writes_servo_params);
     RUN_TEST(test_set_servo_configuration_rejects_bad_frames);
     RUN_TEST(test_set_mixer_accepts_fixed_wing_index);
-    RUN_TEST(test_set_mixer_rejects_unknown_index);
+    RUN_TEST(test_set_mixer_ignores_value);
     RUN_TEST(test_msp2_inav_mixer_payload);
     RUN_TEST(test_msp2_inav_mixer_logical_servo_count);
     RUN_TEST(test_inav_servo_mixer_default_payload);
@@ -5156,7 +5555,7 @@ int main(void)
     RUN_TEST(test_select_mixer_profile_rejects_bad_request);
     RUN_TEST(test_select_mixer_profile_rejects_while_armed);
     RUN_TEST(test_inav_set_mixer_accepts_only_custom_airplane);
-    RUN_TEST(test_common_motor_mixer_is_empty);
+    RUN_TEST(test_common_motor_mixer_round_trip);
     RUN_TEST(test_inav_status_profile_byte_is_zero);
     RUN_TEST(test_setting_info_att_kp);
     RUN_TEST(test_setting_info_pwm_min_us);
@@ -5211,6 +5610,7 @@ int main(void)
     RUN_TEST(test_board_alignment_payload);
     RUN_TEST(test_sensor_alignment_payload);
     RUN_TEST(test_advanced_config_payload);
+    RUN_TEST(test_advanced_config_write_updates_parameters);
     RUN_TEST(test_vtx_config_payload);
     RUN_TEST(test_current_meter_config_payload);
     RUN_TEST(test_current_meter_config_round_trip);
@@ -5238,7 +5638,14 @@ int main(void)
     RUN_TEST(test_output_mapping_payload);
     RUN_TEST(test_mixer_page_command_names);
     RUN_TEST(test_mixer_page_timer_output_mode_is_empty_ack);
-    RUN_TEST(test_mixer_page_output_mapping_ext2_is_empty_ack);
+    RUN_TEST(test_mixer_page_output_mapping_ext2_records);
+    RUN_TEST(test_inav_servo_config_records);
+    RUN_TEST(test_inav_servo_config_set_round_trip);
+    RUN_TEST(test_inav_rate_dynamics_round_trip);
+    RUN_TEST(test_gps_statistics_payload);
+    RUN_TEST(test_set_motor_writes_disarmed_slots);
+    RUN_TEST(test_reset_current_pid_requests_profile_reset);
+    RUN_TEST(test_inav_debug_payload);
     RUN_TEST(test_mixer_page_logic_condition_single);
     RUN_TEST(test_logic_conditions_set_round_trip);
     RUN_TEST(test_logic_conditions_status_is_256_zero_bytes);
@@ -5249,5 +5656,7 @@ int main(void)
     RUN_TEST(test_raw_gps_without_fix_is_zero);
     RUN_TEST(test_comp_gps_payload);
     RUN_TEST(test_comp_gps_without_position_is_zero);
+    RUN_TEST(test_misc_round_trip_through_parameters);
+    RUN_TEST(test_misc_set_rejects_inverted_throttle_pair);
     return UNITY_END();
 }

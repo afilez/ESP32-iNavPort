@@ -3,12 +3,17 @@
 #include <stddef.h>
 
 #include "hal_pwm.h"
+#include "pwm/output_slot.h"
 #include "target_config.h"
 
 #define PWM_OUTPUT_RANGE_MIN_US 500u
 #define PWM_OUTPUT_RANGE_MAX_US 2500u
 #define PWM_OUTPUT_FALLBACK_MIN_US 1000u
 #define PWM_OUTPUT_FALLBACK_MAX_US 2000u
+#define PWM_OUTPUT_SERVO_FALLBACK_HZ 50u
+#define PWM_OUTPUT_MOTOR_FALLBACK_HZ 400u
+/* iNav drivers/pwm_output.c:574-577: PWM_TYPE_STANDARD is fixed at 400 Hz. */
+#define PWM_OUTPUT_MOTOR_STANDARD_HZ 400u
 
 /*
  * C1 and the logger are optional link dependencies: the PWM unit test target
@@ -63,10 +68,59 @@ void pwmOutputGetRange(uint16_t *minUs, uint16_t *maxUs)
 
 #if defined(TARGET_PWM_CHANNELS)
 
-static const int8_t s_pins[TARGET_PWM_CHANNELS] = TARGET_PWM_PINS;
 static uint16_t s_pulseUs[TARGET_PWM_CHANNELS];
 static bool s_initialized;
 static bool s_rangeFallbackLogged;
+static bool s_protocolRefused[TARGET_PWM_CHANNELS];
+static bool s_protocolLogged[TARGET_PWM_CHANNELS];
+
+static uint16_t resolveDomainRate(const char *name, uint16_t fallbackHz)
+{
+    int32_t value = 0;
+
+    if (paramGet == NULL || !paramGet(name, &value) ||
+        value <= 0 || value > (int32_t)UINT16_MAX) {
+        return fallbackHz;
+    }
+    return (uint16_t)value;
+}
+
+uint8_t pwmOutputResolveProtocol(uint8_t slot)
+{
+    uint8_t protocol = outputSlotProtocol(slot);
+    int32_t value = 0;
+
+    if (protocol != 0) {
+        return protocol;
+    }
+    if (outputSlotDomain(slot) != OUTPUT_DOMAIN_MOTOR) {
+        return 0;
+    }
+    if (paramGet == NULL || !paramGet("motor_pwm_protocol", &value) ||
+        value <= 0 || value > (int32_t)UINT8_MAX) {
+        return 0;
+    }
+    return (uint8_t)value;
+}
+
+uint16_t pwmOutputResolveFrequency(uint8_t slot)
+{
+    uint16_t slotHz = outputSlotFrequencyHz(slot);
+
+    if (slotHz != 0) {
+        return slotHz;
+    }
+    if (outputSlotDomain(slot) == OUTPUT_DOMAIN_MOTOR) {
+        /*
+         * iNav drivers/pwm_output.c:574-577 fixes PWM_TYPE_STANDARD at 400 Hz;
+         * motor_pwm_rate applies only to PWM_TYPE_BRUSHED, which this firmware
+         * does not implement.  Using the parameter here would run a STANDARD
+         * ESC at 16000 Hz.
+         */
+        return PWM_OUTPUT_MOTOR_STANDARD_HZ;
+    }
+    return resolveDomainRate("servo_pwm_rate", PWM_OUTPUT_SERVO_FALLBACK_HZ);
+}
 
 static bool readParamRange(uint16_t *minUs, uint16_t *maxUs)
 {
@@ -113,13 +167,37 @@ static void applyParamRange(void)
 
 static bool startHal(void)
 {
-    hal_pwm_config_t config = {
-        .channels = TARGET_PWM_CHANNELS,
-        .frequencyHz = TARGET_PWM_FREQ_HZ,
-        .minPulseUs = s_rangeMinUs,
-        .maxPulseUs = s_rangeMaxUs,
-        .pins = s_pins,
-    };
+    hal_pwm_output_t outputs[TARGET_PWM_CHANNELS];
+    hal_pwm_config_t config;
+    uint8_t count = outputSlotCount();
+
+    if (count > TARGET_PWM_CHANNELS) {
+        count = TARGET_PWM_CHANNELS;
+    }
+    for (uint8_t i = 0; i < TARGET_PWM_CHANNELS; i++) {
+        s_protocolRefused[i] = false;
+    }
+    for (uint8_t i = 0; i < count; i++) {
+        uint8_t protocol = pwmOutputResolveProtocol(i);
+
+        s_protocolRefused[i] = protocol != 0;
+        outputs[i].frequencyHz = pwmOutputResolveFrequency(i);
+        if (s_protocolRefused[i]) {
+            outputs[i].pin = -1;
+            if (!s_protocolLogged[i] && fcLogPrintf != NULL) {
+                s_protocolLogged[i] = true;
+                fcLogPrintf("pwm: motor protocol %u unsupported on slot %u\n",
+                            (unsigned)protocol, (unsigned)i);
+            }
+        } else {
+            outputs[i].pin = outputSlotPin(i);
+        }
+    }
+
+    config.channels = count;
+    config.minPulseUs = s_rangeMinUs;
+    config.maxPulseUs = s_rangeMaxUs;
+    config.outputs = outputs;
 
     if (!halPwmInit(&config)) {
         s_initialized = false;
@@ -142,7 +220,7 @@ bool pwmOutputSetRange(uint16_t minUs, uint16_t maxUs)
     s_rangeMaxUs = maxUs;
 
     if (s_initialized) {
-        for (uint8_t ch = 0; ch < TARGET_PWM_CHANNELS; ch++) {
+        for (uint8_t ch = 0; ch < outputSlotCount(); ch++) {
             s_pulseUs[ch] = clampToRange(s_pulseUs[ch]);
         }
         if (!startHal()) {
@@ -150,7 +228,7 @@ bool pwmOutputSetRange(uint16_t minUs, uint16_t maxUs)
             s_rangeMaxUs = previousMaxUs;
             return false;
         }
-        for (uint8_t ch = 0; ch < TARGET_PWM_CHANNELS; ch++) {
+        for (uint8_t ch = 0; ch < outputSlotCount(); ch++) {
             halPwmSetPulseUs(ch, s_pulseUs[ch]);
         }
     }
@@ -170,18 +248,26 @@ bool pwmOutputInit(void)
 
 void pwmOutputSetAllUs(uint16_t pulseUs)
 {
-    for (uint8_t ch = 0; ch < TARGET_PWM_CHANNELS; ch++) {
+    for (uint8_t ch = 0; ch < outputSlotCount(); ch++) {
         pwmOutputSetChannelUs(ch, pulseUs);
     }
 }
 
 void pwmOutputSetChannelUs(uint8_t channel, uint16_t pulseUs)
 {
+    if (channel < TARGET_PWM_CHANNELS && s_protocolRefused[channel]) {
+        return;
+    }
     pulseUs = clampToRange(pulseUs);
     if (channel < TARGET_PWM_CHANNELS) {
         s_pulseUs[channel] = pulseUs;
     }
     halPwmSetPulseUs(channel, pulseUs);
+}
+
+void pwmOutputSetSlotUs(uint8_t slot, uint16_t pulseUs)
+{
+    pwmOutputSetChannelUs(slot, pulseUs);
 }
 
 void pwmOutputDeinit(void)
@@ -197,7 +283,7 @@ uint8_t pwmOutputGetPulses(uint16_t *out, uint8_t maxChannels)
     if (out == NULL) {
         return 0;
     }
-    while (count < TARGET_PWM_CHANNELS && count < maxChannels) {
+    while (count < outputSlotCount() && count < maxChannels) {
         out[count] = s_pulseUs[count];
         count++;
     }
@@ -223,6 +309,13 @@ void pwmOutputSetChannelUs(uint8_t channel, uint16_t pulseUs)
     (void)channel;
     (void)pulseUs;
 }
+void pwmOutputSetSlotUs(uint8_t slot, uint16_t pulseUs)
+{
+    (void)slot;
+    (void)pulseUs;
+}
+uint8_t pwmOutputResolveProtocol(uint8_t slot) { (void)slot; return 0; }
+uint16_t pwmOutputResolveFrequency(uint8_t slot) { (void)slot; return 0; }
 void pwmOutputDeinit(void) {}
 uint8_t pwmOutputGetPulses(uint16_t *out, uint8_t maxChannels)
 {

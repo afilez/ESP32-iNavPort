@@ -10,6 +10,8 @@
 
 #include "config/port_config.h"
 #include "fake_uart.h"
+#include "mock_serial_platform.h"
+#include "uart/serial_port.h"
 #include "protocol/crsf/crsf_protocol.h"
 #include "rx/rx.h"
 
@@ -17,6 +19,32 @@
 #include <string.h>
 
 #define TEST_CHANNEL_COUNT 16
+
+static int32_t s_paramReceiverType = RX_TYPE_SERIAL;
+static int32_t s_paramReceiver2Type;
+static int32_t s_paramProviderRx2 = PORT_PROVIDER_CRSF;
+static int32_t s_paramFailsafeChannel;
+
+bool paramGet(const char *name, int32_t *value)
+{
+    if (strcmp(name, "receiver_type") == 0) {
+        *value = s_paramReceiverType;
+        return true;
+    }
+    if (strcmp(name, "receiver2_type") == 0) {
+        *value = s_paramReceiver2Type;
+        return true;
+    }
+    if (strcmp(name, "serialrx_provider_rx2") == 0) {
+        *value = s_paramProviderRx2;
+        return true;
+    }
+    if (strcmp(name, "failsafe_channel_rx2") == 0) {
+        *value = s_paramFailsafeChannel;
+        return true;
+    }
+    return false;
+}
 
 static void makePortConfig(portConfig_t *cfg, portProvider_t provider,
                            uint8_t uart, bool invert)
@@ -27,6 +55,48 @@ static void makePortConfig(portConfig_t *cfg, portProvider_t provider,
     cfg->serialRxInvert = invert;
     cfg->ports[uart].function = PORT_FUNCTION_SERIAL_RX;
     cfg->ports[uart].provider = provider;
+    cfg->ports[uart].invertSupported = true;
+}
+
+static void makeDualPortConfig(portConfig_t *cfg, portProvider_t primary,
+                               uint8_t primaryPort, portProvider_t backup,
+                               uint8_t backupPort, uint8_t receiver2Type,
+                               uint8_t failsafeChannel)
+{
+    memset(cfg, 0, sizeof(*cfg));
+    cfg->serialRxProvider = primary;
+    cfg->serialRxUart = primaryPort;
+    cfg->ports[primaryPort].function = PORT_FUNCTION_SERIAL_RX;
+    cfg->ports[primaryPort].provider = primary;
+    cfg->ports[primaryPort].invertSupported = true;
+    cfg->ports[backupPort].function = PORT_FUNCTION_SERIAL_RX;
+    cfg->ports[backupPort].provider = backup;
+    cfg->ports[backupPort].invertSupported = true;
+    s_paramReceiver2Type = (int32_t)receiver2Type;
+    s_paramProviderRx2 = (int32_t)backup;
+    s_paramFailsafeChannel = (int32_t)failsafeChannel;
+}
+
+static int buildCrsfChannelFrame(const uint16_t raw[TEST_CHANNEL_COUNT],
+                                 uint8_t *out);
+
+static void fillRaw(uint16_t raw[TEST_CHANNEL_COUNT], uint16_t value)
+{
+    for (int channel = 0; channel < TEST_CHANNEL_COUNT; channel++) {
+        raw[channel] = value;
+    }
+}
+
+static void queueCrsfFrame(uint8_t port, uint16_t value)
+{
+    uint16_t raw[TEST_CHANNEL_COUNT];
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+    int length;
+
+    fillRaw(raw, value);
+    length = buildCrsfChannelFrame(raw, frame);
+    TEST_ASSERT_GREATER_THAN_INT(0, length);
+    fakeUartQueueRx(port, frame, length);
 }
 
 static int buildCrsfChannelFrame(const uint16_t raw[TEST_CHANNEL_COUNT],
@@ -64,7 +134,13 @@ static void selectProvider(portProvider_t provider, uint8_t uart)
 void setUp(void)
 {
     fakeUartReset();
+    mockSerialPlatformReset();
+    serialInit();
     fakeClockSetMs(0);
+    s_paramReceiverType = RX_TYPE_SERIAL;
+    s_paramReceiver2Type = 0;
+    s_paramProviderRx2 = PORT_PROVIDER_CRSF;
+    s_paramFailsafeChannel = 0;
     TEST_ASSERT_TRUE(rxApplyConfig(NULL));
     TEST_ASSERT_TRUE(rxInit());
 }
@@ -91,6 +167,19 @@ void test_all_providers_are_accepted_on_both_business_ports(void)
     }
 }
 
+void test_receiver_type_none_keeps_the_serial_backend_idle(void)
+{
+    portConfig_t cfg;
+
+    s_paramReceiverType = RX_TYPE_NONE;
+    makePortConfig(&cfg, PORT_PROVIDER_IBUS, 0u, false);
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+    TEST_ASSERT_EQUAL_UINT8(RX_PROVIDER_NONE, rxGetRuntimeState()->provider);
+    TEST_ASSERT_EQUAL_UINT8(0u, rxGetRuntimeState()->channelCount);
+    TEST_ASSERT_FALSE(rxGetRuntimeState()->valid);
+}
+
 void test_invalid_provider_is_rejected(void)
 {
     portConfig_t cfg;
@@ -107,12 +196,95 @@ void test_lp_uart_port_is_rejected(void)
     TEST_ASSERT_FALSE(rxApplyConfig(&cfg));
 }
 
-void test_sbus_inversion_request_is_rejected(void)
+void test_sbus_inversion_requires_platform_support(void)
 {
     portConfig_t cfg;
 
     makePortConfig(&cfg, PORT_PROVIDER_SBUS, 0u, true);
+    cfg.ports[0].invertSupported = false;
     TEST_ASSERT_FALSE(rxApplyConfig(&cfg));
+
+    makePortConfig(&cfg, PORT_PROVIDER_SBUS, 0u, false);
+    cfg.ports[0].invertSupported = false;
+    TEST_ASSERT_FALSE(rxApplyConfig(&cfg));
+}
+
+void test_sbus_opens_inverted_8e2_at_100000(void)
+{
+    portConfig_t cfg;
+    uartFrameFormat_t frame;
+
+    makePortConfig(&cfg, PORT_PROVIDER_SBUS, 1u, false);
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(1u));
+    TEST_ASSERT_EQUAL_UINT32(100000u, mockSerialPlatformBaud(1u));
+    TEST_ASSERT_TRUE(mockSerialPlatformRxInvert(1u));
+    frame = mockSerialPlatformFrame(1u);
+    TEST_ASSERT_EQUAL_UINT8(HAL_UART_PARITY_EVEN, frame.parity);
+    TEST_ASSERT_EQUAL_UINT8(HAL_UART_STOP_BITS_2, frame.stopBits);
+}
+
+void test_crsf_and_ibus_open_at_provider_baud(void)
+{
+    portConfig_t cfg;
+
+    makePortConfig(&cfg, PORT_PROVIDER_CRSF, 0u, false);
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+    TEST_ASSERT_EQUAL_UINT32(420000u, mockSerialPlatformBaud(0u));
+    TEST_ASSERT_FALSE(mockSerialPlatformIsOpen(1u));
+
+    makePortConfig(&cfg, PORT_PROVIDER_IBUS, 1u, false);
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+    TEST_ASSERT_FALSE(mockSerialPlatformIsOpen(0u));
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(1u));
+    TEST_ASSERT_EQUAL_UINT32(115200u, mockSerialPlatformBaud(1u));
+}
+
+void test_provider_swap_same_port_then_other_port(void)
+{
+    portConfig_t cfg;
+
+    makePortConfig(&cfg, PORT_PROVIDER_CRSF, 0u, false);
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(0u));
+    TEST_ASSERT_EQUAL_UINT32(420000u, mockSerialPlatformBaud(0u));
+
+    makePortConfig(&cfg, PORT_PROVIDER_SBUS, 0u, false);
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(0u));
+    TEST_ASSERT_EQUAL_UINT32(100000u, mockSerialPlatformBaud(0u));
+    TEST_ASSERT_TRUE(mockSerialPlatformRxInvert(0u));
+
+    makePortConfig(&cfg, PORT_PROVIDER_IBUS, 1u, false);
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+    TEST_ASSERT_FALSE(mockSerialPlatformIsOpen(0u));
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(1u));
+    TEST_ASSERT_EQUAL_UINT32(115200u, mockSerialPlatformBaud(1u));
+}
+
+void test_rx_port_occupied_by_msp_is_refused(void)
+{
+    portConfig_t cfg;
+    uartFrameFormat_t frame = { HAL_UART_DATA_BITS_8, HAL_UART_PARITY_NONE,
+                                HAL_UART_STOP_BITS_1 };
+
+    TEST_ASSERT_TRUE(serialOpen(1u, PORT_FUNCTION_MSP, 115200u, frame, false,
+                                false, NULL));
+    makePortConfig(&cfg, PORT_PROVIDER_CRSF, 1u, false);
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_FALSE(rxInit());
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, serialFindUsage(1u)->function);
+
+    serialClose(1u);
+    TEST_ASSERT_TRUE(rxInit());
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX,
+                          serialFindUsage(1u)->function);
 }
 
 void test_crsf_frame_unpacks_sixteen_channels(void)
@@ -224,17 +396,170 @@ void test_aux_index_maps_past_aetr(void)
     TEST_ASSERT_EQUAL_UINT8(4, NON_AUX_CHANNEL_COUNT);
 }
 
+void test_two_crsf_instances_bind_by_ascending_port_and_take_over(void)
+{
+    portConfig_t cfg;
+
+    makeDualPortConfig(&cfg, PORT_PROVIDER_CRSF, 0u, PORT_PROVIDER_CRSF, 1u,
+                       1u, 0u);
+    cfg.serialRxUart = 1u;
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(0u));
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(1u));
+    TEST_ASSERT_EQUAL_UINT32(420000u, mockSerialPlatformBaud(0u));
+    TEST_ASSERT_EQUAL_UINT32(420000u, mockSerialPlatformBaud(1u));
+    TEST_ASSERT_EQUAL_UINT8(0u, rxGetRuntimeState()->activeInstance);
+
+    fakeClockSetMs(0u);
+    queueCrsfFrame(0u, 172u);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1000u, rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT8(0u, rxGetRuntimeState()->activeInstance);
+
+    fakeClockSetMs(100u);
+    queueCrsfFrame(1u, 1811u);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1000u, rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT8(0u, rxGetRuntimeState()->activeInstance);
+
+    fakeClockSetMs(150u);
+    queueCrsfFrame(1u, 1811u);
+    rxProcess();
+    TEST_ASSERT_FALSE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1000u, rxGetChannelValue(0u));
+
+    fakeClockSetMs(250u);
+    queueCrsfFrame(1u, 1811u);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(2000u, rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT8(1u, rxGetRuntimeState()->activeInstance);
+
+    fakeClockSetMs(300u);
+    queueCrsfFrame(0u, 172u);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1000u, rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT8(0u, rxGetRuntimeState()->activeInstance);
+
+    fakeClockSetMs(550u);
+    queueCrsfFrame(1u, 1811u);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(2000u, rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT8(1u, rxGetRuntimeState()->activeInstance);
+}
+
+void test_receiver2_type_gates_the_second_instance(void)
+{
+    portConfig_t cfg;
+
+    makeDualPortConfig(&cfg, PORT_PROVIDER_CRSF, 0u, PORT_PROVIDER_CRSF, 1u,
+                       0u, 0u);
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(0u));
+    TEST_ASSERT_FALSE(mockSerialPlatformIsOpen(1u));
+
+    s_paramReceiver2Type = 1;
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(0u));
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(1u));
+}
+
+void test_backup_requires_a_second_serial_rx_port(void)
+{
+    portConfig_t cfg;
+
+    makePortConfig(&cfg, PORT_PROVIDER_CRSF, 0u, false);
+    s_paramReceiver2Type = 1;
+    s_paramProviderRx2 = PORT_PROVIDER_CRSF;
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(0u));
+    TEST_ASSERT_FALSE(mockSerialPlatformIsOpen(1u));
+}
+
+void test_backup_provider_controls_rate_and_frame(void)
+{
+    portConfig_t cfg;
+    uartFrameFormat_t frame;
+
+    makeDualPortConfig(&cfg, PORT_PROVIDER_CRSF, 0u, PORT_PROVIDER_SBUS, 1u,
+                       1u, 0u);
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(0u));
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(1u));
+    TEST_ASSERT_EQUAL_UINT32(420000u, mockSerialPlatformBaud(0u));
+    TEST_ASSERT_FALSE(mockSerialPlatformRxInvert(0u));
+    TEST_ASSERT_EQUAL_UINT32(100000u, mockSerialPlatformBaud(1u));
+    TEST_ASSERT_TRUE(mockSerialPlatformRxInvert(1u));
+    frame = mockSerialPlatformFrame(1u);
+    TEST_ASSERT_EQUAL_UINT8(HAL_UART_PARITY_EVEN, frame.parity);
+    TEST_ASSERT_EQUAL_UINT8(HAL_UART_STOP_BITS_2, frame.stopBits);
+}
+
+void test_invalid_backup_provider_keeps_primary_running(void)
+{
+    portConfig_t cfg;
+
+    makeDualPortConfig(&cfg, PORT_PROVIDER_CRSF, 0u, PORT_PROVIDER_CRSF, 1u,
+                       1u, 0u);
+    s_paramProviderRx2 = PORT_PROVIDER_COUNT;
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(0u));
+    TEST_ASSERT_FALSE(mockSerialPlatformIsOpen(1u));
+}
+
+void test_failsafe_channel_default_window_keeps_backup_eligible(void)
+{
+    portConfig_t cfg;
+
+    makeDualPortConfig(&cfg, PORT_PROVIDER_CRSF, 0u, PORT_PROVIDER_CRSF, 1u,
+                       1u, 1u);
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+
+    fakeClockSetMs(0u);
+    queueCrsfFrame(0u, 172u);
+    rxProcess();
+
+    fakeClockSetMs(250u);
+    queueCrsfFrame(1u, 1811u);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(2000u, rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT8(1u, rxGetRuntimeState()->activeInstance);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_all_providers_are_accepted_on_both_business_ports);
+    RUN_TEST(test_receiver_type_none_keeps_the_serial_backend_idle);
     RUN_TEST(test_invalid_provider_is_rejected);
     RUN_TEST(test_lp_uart_port_is_rejected);
-    RUN_TEST(test_sbus_inversion_request_is_rejected);
+    RUN_TEST(test_sbus_inversion_requires_platform_support);
+    RUN_TEST(test_sbus_opens_inverted_8e2_at_100000);
+    RUN_TEST(test_provider_swap_same_port_then_other_port);
+    RUN_TEST(test_rx_port_occupied_by_msp_is_refused);
+    RUN_TEST(test_crsf_and_ibus_open_at_provider_baud);
     RUN_TEST(test_crsf_frame_unpacks_sixteen_channels);
     RUN_TEST(test_crsf_link_statistics_sets_quality);
     RUN_TEST(test_channel_value_clamps_and_reports_missing_channels);
     RUN_TEST(test_provider_switch_replaces_decoder_at_runtime);
     RUN_TEST(test_aux_index_maps_past_aetr);
+    RUN_TEST(test_two_crsf_instances_bind_by_ascending_port_and_take_over);
+    RUN_TEST(test_receiver2_type_gates_the_second_instance);
+    RUN_TEST(test_backup_requires_a_second_serial_rx_port);
+    RUN_TEST(test_backup_provider_controls_rate_and_frame);
+    RUN_TEST(test_invalid_backup_provider_keeps_primary_running);
+    RUN_TEST(test_failsafe_channel_default_window_keeps_backup_eligible);
     return UNITY_END();
 }

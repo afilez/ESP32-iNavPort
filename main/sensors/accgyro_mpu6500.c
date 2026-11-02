@@ -28,7 +28,8 @@ bool mpu6500GyroDetect(gyroDev_t *gyro)
 
 bool mpu6500GyroInit(gyroDev_t *gyro)
 {
-    if (gyro == NULL || !mpuConfigure(&gyro->dev.busDev)) {
+    if (gyro == NULL ||
+        !mpuPartInit(&gyro->dev.busDev, IMU_TYPE_MPU6500)) {
         return false;
     }
     gyro->dev.healthy = true;

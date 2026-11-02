@@ -28,7 +28,8 @@ bool icm20602GyroDetect(gyroDev_t *gyro)
 
 bool icm20602GyroInit(gyroDev_t *gyro)
 {
-    if (gyro == NULL || !mpuConfigure(&gyro->dev.busDev)) {
+    if (gyro == NULL ||
+        !mpuPartInit(&gyro->dev.busDev, IMU_TYPE_ICM20602)) {
         return false;
     }
     gyro->dev.healthy = true;

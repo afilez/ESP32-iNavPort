@@ -80,16 +80,56 @@
 #if defined(TARGET_MSP_PORT) && (TARGET_MSP_PORT == 2)
 #define PORT_CFG_PORT2_FUNCTION PORT_FUNCTION_MSP
 #define PORT_CFG_PORT2_IS_SERIAL_RX 0
-#elif PORT_CFG_LP_MSP
-#define PORT_CFG_PORT2_FUNCTION PORT_FUNCTION_MSP
+#elif (defined(TARGET_CRSF_ESC_PORT) && (TARGET_CRSF_ESC_PORT == 2)) || \
+      (defined(TARGET_CRSF_PORT) && (TARGET_CRSF_PORT == 2))
+#define PORT_CFG_PORT2_FUNCTION PORT_FUNCTION_SERIAL_RX
+#define PORT_CFG_PORT2_IS_SERIAL_RX 1
+#elif (defined(TARGET_IBUS_ESC_PORT) && (TARGET_IBUS_ESC_PORT == 2)) || \
+      (defined(TARGET_IBUS_PORT) && (TARGET_IBUS_PORT == 2))
+#define PORT_CFG_PORT2_FUNCTION PORT_FUNCTION_IBUS_ESC
+#define PORT_CFG_PORT2_IS_SERIAL_RX 0
+#elif defined(TARGET_PORT2_ENABLE) && TARGET_PORT2_ENABLE
+#define PORT_CFG_PORT2_FUNCTION PORT_FUNCTION_GNSS
 #define PORT_CFG_PORT2_IS_SERIAL_RX 0
 #else
 #define PORT_CFG_PORT2_FUNCTION PORT_FUNCTION_NONE
 #define PORT_CFG_PORT2_IS_SERIAL_RX 0
 #endif
 
+#if (defined(TARGET_CRSF_PORT) && (TARGET_CRSF_PORT == 2)) || \
+    (defined(TARGET_CRSF_ESC_PORT) && (TARGET_CRSF_ESC_PORT == 2))
 #define PORT_CFG_PORT2_PROVIDER PORT_PROVIDER_CRSF
 #define PORT_CFG_PORT2_PROVIDER_IS_IBUS 0
+#elif (defined(TARGET_IBUS_ESC_PORT) && (TARGET_IBUS_ESC_PORT == 2)) || \
+      (defined(TARGET_IBUS_PORT) && (TARGET_IBUS_PORT == 2))
+#define PORT_CFG_PORT2_PROVIDER PORT_PROVIDER_IBUS
+#define PORT_CFG_PORT2_PROVIDER_IS_IBUS 1
+#else
+#define PORT_CFG_PORT2_PROVIDER PORT_PROVIDER_CRSF
+#define PORT_CFG_PORT2_PROVIDER_IS_IBUS 0
+#endif
+
+/*
+ * Logical port 3 is the LP UART.  Every current target still binds it to the
+ * MSP airspeed byte path; there is no generic LP protocol binding.
+ */
+#if PORT_CFG_LP_MSP
+#define PORT_CFG_PORT3_FUNCTION PORT_FUNCTION_MSP
+#define PORT_CFG_PORT3_BAUD TARGET_LP_UART_BAUD
+#else
+#define PORT_CFG_PORT3_FUNCTION PORT_FUNCTION_NONE
+#define PORT_CFG_PORT3_BAUD 0
+#endif
+
+#define PORT_CFG_PORT3_PROVIDER PORT_PROVIDER_CRSF
+#define PORT_CFG_PORT3_PROVIDER_IS_IBUS 0
+
+/* HP and LP UARTs both expose RX/TX line inversion on ESP32-C6. */
+#if defined(TARGET_ESP32C6)
+#define PORT_CFG_INVERT_SUPPORTED 1
+#else
+#define PORT_CFG_INVERT_SUPPORTED 0
+#endif
 
 #if defined(TARGET_RC_SOURCE_IBUS) && TARGET_RC_SOURCE_IBUS
 #define PORT_CFG_SERIALRX_PROVIDER PORT_PROVIDER_IBUS
@@ -109,6 +149,19 @@
 #define PORT_CFG_SERIALRX_UART 0
 #endif
 
+/*
+ * iNav targets choose DEFAULT_RX_TYPE; this TARGET has SERIAL only when a
+ * runtime port is bound to FUNCTION_RX_SERIAL.  Keep the value in the same
+ * place as the other target-derived receiver defaults so a target without an
+ * RX port does not claim a phantom serial receiver.
+ */
+#if PORT_CFG_PORT0_IS_SERIAL_RX || PORT_CFG_PORT1_IS_SERIAL_RX || \
+    PORT_CFG_PORT2_IS_SERIAL_RX
+#define PORT_CFG_DEFAULT_RX_TYPE 1 /* RX_TYPE_SERIAL */
+#else
+#define PORT_CFG_DEFAULT_RX_TYPE 0 /* RX_TYPE_NONE */
+#endif
+
 #define PORT_CFG_PORT0_BAUD TARGET_PORT0_BAUD
 
 #if defined(TARGET_PORT1_ENABLE) && TARGET_PORT1_ENABLE
@@ -117,8 +170,8 @@
 #define PORT_CFG_PORT1_BAUD 0
 #endif
 
-#if PORT_CFG_LP_MSP
-#define PORT_CFG_PORT2_BAUD TARGET_LP_UART_BAUD
+#if defined(TARGET_PORT2_ENABLE) && TARGET_PORT2_ENABLE
+#define PORT_CFG_PORT2_BAUD TARGET_PORT2_BAUD
 #else
 #define PORT_CFG_PORT2_BAUD 0
 #endif

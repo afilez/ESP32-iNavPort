@@ -81,6 +81,15 @@ static void test_factory_defaults(void)
 
     TEST_ASSERT_EQUAL_UINT8(0, adjustmentRanges[0].adjustmentFunction);
     TEST_ASSERT_EQUAL_UINT8(0, systemConfig.current_profile_index);
+
+    for (uint8_t i = 0; i < RX_MAP_COUNT; i++) {
+        TEST_ASSERT_EQUAL_UINT8((uint8_t)(i + 1u),
+                                rxInputConfig.channelMap[i]);
+    }
+    for (uint8_t i = 0; i < RX_RANGE_CHANNEL_COUNT; i++) {
+        TEST_ASSERT_EQUAL_UINT16(1000, rxInputConfig.rxrangeMin[i]);
+        TEST_ASSERT_EQUAL_UINT16(2000, rxInputConfig.rxrangeMax[i]);
+    }
 }
 
 static void test_blob_sizes(void)
@@ -90,7 +99,7 @@ static void test_blob_sizes(void)
                              mixerProfilesStorageBlob(s_blob, sizeof(s_blob)));
     TEST_ASSERT_EQUAL_UINT32(168u,
                              pidProfilesStorageBlob(s_blob, sizeof(s_blob)));
-    TEST_ASSERT_EQUAL_UINT32(60u, controlRateProfilesStorageBlob(
+    TEST_ASSERT_EQUAL_UINT32(78u, controlRateProfilesStorageBlob(
                                       s_blob, sizeof(s_blob)));
     TEST_ASSERT_EQUAL_UINT32(132u,
                              batteryProfilesStorageBlob(s_blob, sizeof(s_blob)));
@@ -102,10 +111,94 @@ static void test_blob_sizes(void)
                              servoParamsStorageBlob(s_blob, sizeof(s_blob)));
     TEST_ASSERT_EQUAL_UINT32(120u, adjustmentRangesStorageBlob(
                                        s_blob, sizeof(s_blob)));
+    TEST_ASSERT_EQUAL_UINT32(72u,
+                             rxInputConfigStorageBlob(s_blob, sizeof(s_blob)));
+    TEST_ASSERT_EQUAL_UINT32(192u,
+                             motorProfileStorageBlob(s_blob, sizeof(s_blob)));
+    TEST_ASSERT_EQUAL_UINT32(6u,
+                             boardAlignmentStorageBlob(s_blob, sizeof(s_blob)));
+    TEST_ASSERT_EQUAL_UINT32(8u,
+                             compassConfigStorageBlob(s_blob, sizeof(s_blob)));
+    TEST_ASSERT_EQUAL_UINT32(16u,
+                             gpsConfigStorageBlob(s_blob, sizeof(s_blob)));
 
-    TEST_ASSERT_EQUAL_UINT32(1355u, PG_BLOCK_BLOB_SIZE_TOTAL);
-    TEST_ASSERT_EQUAL_UINT32(1427u,
-                             PG_BLOCK_BLOB_SIZE_TOTAL + 9u * 8u);
+    TEST_ASSERT_EQUAL_UINT32(1667u, PG_BLOCK_BLOB_SIZE_TOTAL);
+    TEST_ASSERT_EQUAL_UINT32(1779u,
+                             PG_BLOCK_BLOB_SIZE_TOTAL + 14u * 8u);
+}
+
+static void test_v19_blocks_round_trip(void)
+{
+    int32_t applied = 0;
+    int32_t value = 0;
+    const paramEnum_t *alignMag = paramEnumByName("align_mag");
+    const paramEnum_t *provider = paramEnumByName("gps_provider");
+    const paramEnum_t *sbas = paramEnumByName("gps_sbas_mode");
+
+    TEST_ASSERT_EQUAL_UINT32(16u, sizeof(motorMixer_t));
+    TEST_ASSERT_EQUAL_UINT32(192u, sizeof(motorProfile_t));
+    TEST_ASSERT_EQUAL_UINT32(6u, sizeof(boardAlignment_t));
+    TEST_ASSERT_EQUAL_UINT32(8u, sizeof(compassConfig_t));
+    TEST_ASSERT_EQUAL_UINT32(16u, sizeof(gpsConfig_t));
+
+    motorProfile.mixer[11].throttle = 65536;
+    TEST_ASSERT_EQUAL_UINT32(
+        192u, motorProfileStorageBlob(s_blob, sizeof(s_blob)));
+    motorProfileReset();
+    TEST_ASSERT_EQUAL_INT32(0, motorProfile.mixer[11].throttle);
+    TEST_ASSERT_TRUE(motorProfileStorageLoad(s_blob, 192u));
+    TEST_ASSERT_EQUAL_INT32(65536, motorProfile.mixer[11].throttle);
+
+    TEST_ASSERT_TRUE(paramSet("align_board_roll", 900, &applied));
+    TEST_ASSERT_EQUAL_INT32(900, applied);
+    TEST_ASSERT_EQUAL_UINT32(
+        6u, boardAlignmentStorageBlob(s_blob, sizeof(s_blob)));
+    TEST_ASSERT_EQUAL_INT16(900, (int16_t)(s_blob[0] | (s_blob[1] << 8)));
+    TEST_ASSERT_TRUE(paramSet("align_board_roll", 0, NULL));
+    TEST_ASSERT_TRUE(boardAlignmentStorageLoad(s_blob, 6u));
+    TEST_ASSERT_TRUE(paramGet("align_board_roll", &value));
+    TEST_ASSERT_EQUAL_INT32(900, value);
+
+    TEST_ASSERT_TRUE(paramSet("align_mag", 2, NULL));
+    TEST_ASSERT_TRUE(paramSet("align_mag_roll", 900, NULL));
+    TEST_ASSERT_EQUAL_UINT32(
+        8u, compassConfigStorageBlob(s_blob, sizeof(s_blob)));
+    TEST_ASSERT_EQUAL_UINT8(2u, s_blob[0]);
+    TEST_ASSERT_TRUE(paramSet("align_mag", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("align_mag_roll", 0, NULL));
+    TEST_ASSERT_TRUE(compassConfigStorageLoad(s_blob, 8u));
+    TEST_ASSERT_TRUE(paramGet("align_mag", &value));
+    TEST_ASSERT_EQUAL_INT32(2, value);
+    TEST_ASSERT_TRUE(paramGet("align_mag_roll", &value));
+    TEST_ASSERT_EQUAL_INT32(900, value);
+
+    gpsConfigReset();
+    TEST_ASSERT_EQUAL_UINT8(0, gpsConfig.provider);
+    TEST_ASSERT_EQUAL_UINT8(6, gpsConfig.sbasMode);
+    TEST_ASSERT_EQUAL_UINT8(1, gpsConfig.autoConfig);
+    TEST_ASSERT_EQUAL_UINT8(1, gpsConfig.autoBaud);
+    TEST_ASSERT_EQUAL_UINT8(10, gpsConfig.navHz);
+
+    TEST_ASSERT_TRUE(paramSet("gps_provider", 3, NULL));
+    TEST_ASSERT_TRUE(paramSet("gps_sbas_mode", 2, NULL));
+    TEST_ASSERT_EQUAL_UINT32(
+        16u, gpsConfigStorageBlob(s_blob, sizeof(s_blob)));
+    TEST_ASSERT_EQUAL_UINT8(3u, s_blob[0]);
+    TEST_ASSERT_EQUAL_UINT8(2u, s_blob[1]);
+    TEST_ASSERT_TRUE(paramSet("gps_provider", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("gps_sbas_mode", 6, NULL));
+    TEST_ASSERT_TRUE(gpsConfigStorageLoad(s_blob, 16u));
+    TEST_ASSERT_TRUE(paramGet("gps_provider", &value));
+    TEST_ASSERT_EQUAL_INT32(3, value);
+    TEST_ASSERT_TRUE(paramGet("gps_sbas_mode", &value));
+    TEST_ASSERT_EQUAL_INT32(2, value);
+
+    TEST_ASSERT_NOT_NULL(alignMag);
+    TEST_ASSERT_EQUAL_STRING("CW90", paramEnumValueName(alignMag, 2));
+    TEST_ASSERT_NOT_NULL(provider);
+    TEST_ASSERT_EQUAL_STRING("NMEA", paramEnumValueName(provider, 3));
+    TEST_ASSERT_NOT_NULL(sbas);
+    TEST_ASSERT_EQUAL_STRING("NONE", paramEnumValueName(sbas, 6));
 }
 
 static void test_blob_round_trips(void)
@@ -136,9 +229,9 @@ static void test_blob_round_trips(void)
 
     controlRateProfiles[1].stabilized.rates[2] = 42;
     TEST_ASSERT_EQUAL_UINT32(
-        60u, controlRateProfilesStorageBlob(s_blob, sizeof(s_blob)));
+        78u, controlRateProfilesStorageBlob(s_blob, sizeof(s_blob)));
     controlRateProfilesReset();
-    TEST_ASSERT_TRUE(controlRateProfilesStorageLoad(s_blob, 60u));
+    TEST_ASSERT_TRUE(controlRateProfilesStorageLoad(s_blob, 78u));
     TEST_ASSERT_EQUAL_UINT8(42, controlRateProfiles[1].stabilized.rates[2]);
 
     batteryProfiles[2].capacity.value = 4321;
@@ -178,6 +271,39 @@ static void test_blob_round_trips(void)
     adjustmentRangesReset();
     TEST_ASSERT_TRUE(adjustmentRangesStorageLoad(s_blob, 120u));
     TEST_ASSERT_EQUAL_UINT8(30, adjustmentRanges[7].range_endStep);
+
+    rxInputConfig.channelMap[0] = 4;
+    rxInputConfig.rxrangeMin[3] = 1100;
+    rxInputConfig.rxrangeMax[3] = 1900;
+    TEST_ASSERT_EQUAL_UINT32(
+        72u, rxInputConfigStorageBlob(s_blob, sizeof(s_blob)));
+    rxInputConfigReset();
+    TEST_ASSERT_EQUAL_UINT8(1, rxInputConfig.channelMap[0]);
+    TEST_ASSERT_TRUE(rxInputConfigStorageLoad(s_blob, 72u));
+    TEST_ASSERT_EQUAL_UINT8(4, rxInputConfig.channelMap[0]);
+    TEST_ASSERT_EQUAL_UINT16(1100, rxInputConfig.rxrangeMin[3]);
+    TEST_ASSERT_EQUAL_UINT16(1900, rxInputConfig.rxrangeMax[3]);
+}
+
+static void test_control_rate_profiles_v19_width_migrates(void)
+{
+    uint8_t legacy[3 * 20];
+
+    memset(legacy, 0, sizeof(legacy));
+    legacy[0] = 55;          /* profile 0 thr_mid */
+    legacy[10] = 21;         /* profile 0 stabilized roll rate */
+    legacy[20 + 0] = 77;     /* profile 1 thr_mid */
+
+    controlRateProfilesReset();
+    TEST_ASSERT_TRUE(controlRateProfilesStorageLoad(legacy, sizeof(legacy)));
+    TEST_ASSERT_EQUAL_UINT8(55, controlRateProfiles[0].throttle.rcMid8);
+    TEST_ASSERT_EQUAL_UINT8(21, controlRateProfiles[0].stabilized.rates[0]);
+    TEST_ASSERT_EQUAL_UINT8(77, controlRateProfiles[1].throttle.rcMid8);
+    /* The six new bytes did not exist in v19, so they take the factory value. */
+    TEST_ASSERT_EQUAL_UINT8(
+        100, controlRateProfiles[0].rateDynamics.sensitivityCenter);
+    TEST_ASSERT_EQUAL_UINT8(10,
+                            controlRateProfiles[2].rateDynamics.correctionEnd);
 }
 
 static void test_load_rejects_wrong_length(void)
@@ -232,7 +358,9 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_factory_defaults);
     RUN_TEST(test_blob_sizes);
+    RUN_TEST(test_v19_blocks_round_trip);
     RUN_TEST(test_blob_round_trips);
+    RUN_TEST(test_control_rate_profiles_v19_width_migrates);
     RUN_TEST(test_load_rejects_wrong_length);
     RUN_TEST(test_profile_activation);
     RUN_TEST(test_bad_block_resets_only_itself);

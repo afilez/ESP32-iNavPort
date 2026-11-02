@@ -4,8 +4,8 @@
  * A TARGET name encodes the platform and the protocol-to-link assignment.
  * Bindings are fixed at build time; runtime code only reads these macros.
  *
- * Port numbers are logical: 0 = first HP UART, 1 = second HP UART.
- * -1 means the protocol is not bound on this target.
+ * Port numbers are logical: 0 = HP UART0, 1 = HP UART1, 2 = HP UART2,
+ * 3 = LP UART.  -1 means the protocol is not bound on this target.
  */
 
 #pragma once
@@ -14,6 +14,7 @@
 #include "sdkconfig.h"
 #endif
 
+#include "pwm/output_slot.h"
 #include "uart/uart_config.h"
 
 #if defined(CONFIG_TARGET_FC_GY87)
@@ -58,11 +59,18 @@
 #define TARGET_LP_UART_TX       (-1)
 #define TARGET_LP_UART_RX       4
 
-#define TARGET_PWM_CHANNELS     5
-#define TARGET_PWM_FREQ_HZ      50
+#define TARGET_OUTPUT_SLOTS { \
+    { 0, OUTPUT_DOMAIN_MOTOR, 0, 0 }, \
+    { 1, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 2, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 3, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 5, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+}
+#define TARGET_OUTPUT_SLOT_COUNT 5
+#define TARGET_MOTOR_OUTPUT_COUNT 1
+#define TARGET_PWM_CHANNELS     TARGET_OUTPUT_SLOT_COUNT
 #define TARGET_PWM_MIN_US       1000
 #define TARGET_PWM_MAX_US       2000
-#define TARGET_PWM_PINS         { 0, 1, 2, 3, 5 }
 
 #define TARGET_ARM_CHANNEL      5
 #define TARGET_ARM_THRESHOLD_US 1500
@@ -72,6 +80,10 @@
 #define TARGET_PWM_SAFE_US      TARGET_THROTTLE_ZERO_US
 /* ch5 is ARM and is skipped, as on the existing targets */
 #define TARGET_PWM_CHANNEL_MAP  { 1, 2, 3, 4, 6 }
+
+/* GPIO8 drives the WS2812 DIN net (strip); GPIO15 is the discrete status LED. */
+#define TARGET_LED_STRIP_GPIO   8
+#define TARGET_STATUS_LED_GPIO  15
 
 #elif defined(CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS)
 
@@ -138,8 +150,20 @@
 #define TARGET_LP_UART_TX       (-1)      /* RX-only; GPIO5 is PWM4 */
 #define TARGET_LP_UART_RX       4
 
-#define TARGET_PWM_CHANNELS     9
-#define TARGET_PWM_FREQ_HZ      50
+/* LEDC 0..5 then MCPWM 0..2; all on the 2.54 mm header. */
+#define TARGET_OUTPUT_SLOTS { \
+    { 0,  OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 1,  OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 2,  OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 3,  OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 5,  OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 14, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 18, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 19, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 20, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+}
+#define TARGET_OUTPUT_SLOT_COUNT 9
+#define TARGET_PWM_CHANNELS     TARGET_OUTPUT_SLOT_COUNT
 #define TARGET_PWM_MIN_US       1000
 #define TARGET_PWM_MAX_US       2000
 
@@ -155,8 +179,6 @@
 
 /* PWM index -> 1-based CRSF channel; channel 5 is ARM, not an output. */
 #define TARGET_PWM_CHANNEL_MAP   { 1, 2, 3, 4, 6, 7, 8, 9, 10 }
-/* LEDC 0..5 then MCPWM 0..2; all on the 2.54 mm header. */
-#define TARGET_PWM_PINS          { 0, 1, 2, 3, 5, 14, 18, 19, 20 }
 
 #elif defined(CONFIG_TARGET_ESP32C6_LP_MSP_CRSF_IBUS_PWM)
 
@@ -195,8 +217,20 @@
 #define TARGET_LP_UART_TX       (-1)      /* RX-only; GPIO5 is PWM4 */
 #define TARGET_LP_UART_RX       4
 
-#define TARGET_PWM_CHANNELS     9
-#define TARGET_PWM_FREQ_HZ      50
+/* LEDC 0..5 then MCPWM 0..2; all on the 2.54 mm header. */
+#define TARGET_OUTPUT_SLOTS { \
+    { 0,  OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 1,  OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 2,  OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 3,  OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 5,  OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 14, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 18, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 19, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 20, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+}
+#define TARGET_OUTPUT_SLOT_COUNT 9
+#define TARGET_PWM_CHANNELS     TARGET_OUTPUT_SLOT_COUNT
 #define TARGET_PWM_MIN_US       1000
 #define TARGET_PWM_MAX_US       2000
 
@@ -209,7 +243,6 @@
 #define TARGET_PWM_SAFE_US       TARGET_THROTTLE_ZERO_US
 
 #define TARGET_PWM_CHANNEL_MAP   { 1, 2, 3, 4, 6, 7, 8, 9, 10 }
-#define TARGET_PWM_PINS          { 0, 1, 2, 3, 5, 14, 18, 19, 20 }
 
 #elif defined(CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM)
 
@@ -268,8 +301,20 @@
 #define TARGET_LP_UART_TX       (-1)      /* RX-only; GPIO5 is PWM4 */
 #define TARGET_LP_UART_RX       4
 
-#define TARGET_PWM_CHANNELS     9
-#define TARGET_PWM_FREQ_HZ      50
+/* LEDC 0..5 then MCPWM 0..2; all on the 2.54 mm header. */
+#define TARGET_OUTPUT_SLOTS { \
+    { 0,  OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 1,  OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 2,  OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 3,  OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 5,  OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 14, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 18, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 19, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 20, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+}
+#define TARGET_OUTPUT_SLOT_COUNT 9
+#define TARGET_PWM_CHANNELS     TARGET_OUTPUT_SLOT_COUNT
 #define TARGET_PWM_MIN_US       1000
 #define TARGET_PWM_MAX_US       2000
 #define TARGET_ARM_CHANNEL      5
@@ -279,7 +324,6 @@
 #define TARGET_THROTTLE_ZERO_US  (TARGET_ESC_BIDIRECTIONAL ? 1500 : 1000)
 #define TARGET_PWM_SAFE_US       TARGET_THROTTLE_ZERO_US
 #define TARGET_PWM_CHANNEL_MAP   { 1, 2, 3, 4, 6, 7, 8, 9, 10 }
-#define TARGET_PWM_PINS          { 0, 1, 2, 3, 5, 14, 18, 19, 20 }
 
 #elif defined(CONFIG_TARGET_ESP32C6)
 
@@ -337,4 +381,42 @@
 
 #error "No TARGET selected (define CONFIG_TARGET_* or TARGET_STM32F401)"
 
+#endif
+
+/*
+ * Third HP UART (logical port 2) defaults.  No target enables it: ESP32-C6
+ * has two HP UART controllers (SOC_UART_HP_NUM == 2), and the third serial
+ * controller is the LP UART (logical port 3).
+ * The pins are unassigned; a target that enables the port must also set them.
+ */
+#ifndef TARGET_PORT2_ENABLE
+#define TARGET_PORT2_ENABLE     0
+#endif
+#ifndef TARGET_PORT2_BAUD
+#define TARGET_PORT2_BAUD       115200
+#endif
+#ifndef TARGET_PORT2_TX
+#define TARGET_PORT2_TX         (-1)
+#endif
+#ifndef TARGET_PORT2_RX
+#define TARGET_PORT2_RX         (-1)
+#endif
+#ifndef TARGET_PORT2_RX_BUF
+#define TARGET_PORT2_RX_BUF     UART_BUF_MSP_SIZE
+#endif
+#ifndef TARGET_PORT2_TX_BUF
+#define TARGET_PORT2_TX_BUF     0
+#endif
+#ifndef TARGET_PORT2_OPEN_DRAIN
+#define TARGET_PORT2_OPEN_DRAIN 0
+#endif
+
+/*
+ * Number of entries in TARGET_PWM_CHANNEL_MAP.  It equals the build-time PWM
+ * count; no target grows its output pool at runtime.
+ */
+#ifdef TARGET_PWM_CHANNELS
+#ifndef TARGET_PWM_CHANNEL_MAP_COUNT
+#define TARGET_PWM_CHANNEL_MAP_COUNT TARGET_PWM_CHANNELS
+#endif
 #endif

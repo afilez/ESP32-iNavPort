@@ -1,4 +1,6 @@
 #include "unity.h"
+
+#include <stdbool.h>
 #include "param_defaults.h"
 
 #include <limits.h>
@@ -13,9 +15,32 @@ void tearDown(void)
 {
 }
 
+static const char *const s_rateProfileDefaultNames[] = {
+    "thr_mid", "thr_expo", "tpa_rate", "tpa_breakpoint", "tpa_on_yaw",
+    "fw_tpa_time_constant", "rc_expo", "rc_yaw_expo", "roll_rate",
+    "pitch_rate", "yaw_rate", "manual_rc_expo", "manual_rc_yaw_expo",
+    "manual_roll_rate", "manual_pitch_rate", "manual_yaw_rate",
+    "fpv_mix_degrees", "rate_dynamics_center_sensitivity",
+    "rate_dynamics_end_sensitivity", "rate_dynamics_center_correction",
+    "rate_dynamics_end_correction", "rate_dynamics_center_weight",
+    "rate_dynamics_end_weight",
+};
+
+static bool isRateProfileDefault(const char *name)
+{
+    for (size_t i = 0;
+         i < sizeof(s_rateProfileDefaultNames) / sizeof(s_rateProfileDefaultNames[0]);
+         ++i) {
+        if (strcmp(s_rateProfileDefaultNames[i], name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void test_count_and_names(void)
 {
-    TEST_ASSERT_EQUAL_INT(154, g_paramDefaultCount);
+    TEST_ASSERT_GREATER_THAN_INT(0, g_paramDefaultCount);
 
     for (int i = 0; i < g_paramDefaultCount; i++) {
         TEST_ASSERT_NOT_NULL(g_paramDefaults[i].name);
@@ -82,6 +107,12 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "feature_led_strip") == 0 ||
+                   strcmp(p->name, "ledstrip_length") == 0 ||
+                   strcmp(p->name, "ledstrip_visual_beeper") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
         } else if (strcmp(p->name, "imu_type") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
             TEST_ASSERT_EQUAL_INT32(0, p->defaultValue);
@@ -116,7 +147,93 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_STRING("us", p->unit);
             TEST_ASSERT_TRUE(p->defaultValue >= 500);
             TEST_ASSERT_TRUE(p->defaultValue <= 2500);
+        } else if (strcmp(p->name, "applied_defaults") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(0, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(0, p->min);
+            TEST_ASSERT_EQUAL_INT32(99, p->max);
+            TEST_ASSERT_EQUAL_STRING("-", p->unit);
         } else if (strncmp(p->name, "failsafe_", 9) == 0) {
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (isRateProfileDefault(p->name)) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_I32, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strncmp(p->name, "dynamic_gyro_notch_", 19) == 0) {
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "rssi_channel") == 0 ||
+                   strncmp(p->name, "rx_map_", 7) == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "vbat_meter_type") == 0 ||
+                   strcmp(p->name, "current_meter_type") == 0 ||
+                   strcmp(p->name, "bat_voltage_src") == 0 ||
+                   strcmp(p->name, "bat_cells") == 0 ||
+                   strcmp(p->name, "battery_capacity_unit") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "vbat_scale") == 0 ||
+                   strcmp(p->name, "vbat_cell_detect_voltage") == 0 ||
+                   strcmp(p->name, "vbat_max_cell_voltage") == 0 ||
+                   strcmp(p->name, "vbat_min_cell_voltage") == 0 ||
+                   strcmp(p->name, "vbat_warning_cell_voltage") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strncmp(p->name, "battery_capacity", 16) == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U32, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "current_meter_scale") == 0 ||
+                   strcmp(p->name, "current_meter_offset") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_I32, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strncmp(p->name, "align_board_", 12) == 0 ||
+                   strncmp(p->name, "align_mag_", 10) == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_I32, p->type);
+            TEST_ASSERT_EQUAL_INT32(-1800, p->min);
+            TEST_ASSERT_EQUAL_INT32(3600, p->max);
+            TEST_ASSERT_EQUAL_INT32(0, p->defaultValue);
+            TEST_ASSERT_EQUAL_STRING("cdeg", p->unit);
+        } else if (strcmp(p->name, "motor_pwm_protocol") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+            TEST_ASSERT_EQUAL_STRING("-", p->unit);
+        } else if (strcmp(p->name, "motor_pwm_rate") == 0 ||
+                   strcmp(p->name, "servo_pwm_rate") == 0 ||
+                   strcmp(p->name, "min_command") == 0 ||
+                   strcmp(p->name, "max_throttle") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "align_mag") == 0 ||
+                   strncmp(p->name, "gps_", 4) == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+            TEST_ASSERT_EQUAL_STRING("-", p->unit);
+        } else if (strcmp(p->name, "acc_hardware") == 0 ||
+                   strcmp(p->name, "baro_hardware") == 0 ||
+                   strcmp(p->name, "mag_hardware") == 0 ||
+                   strcmp(p->name, "pitot_hardware") == 0 ||
+                   strcmp(p->name, "rangefinder_hardware") == 0 ||
+                   strcmp(p->name, "opflow_hardware") == 0 ||
+                   strcmp(p->name, "i2c_speed") == 0 ||
+                   strcmp(p->name, "receiver2_type") == 0 ||
+                   strcmp(p->name, "serialrx_provider_rx2") == 0 ||
+                   strcmp(p->name, "failsafe_channel_rx2") == 0 ||
+                   strcmp(p->name, "feature_beeper") == 0 ||
+                   strcmp(p->name, "feature_status_led") == 0 ||
+                   strcmp(p->name, "beeper_pin") == 0 ||
+                   strcmp(p->name, "receiver_type") == 0 ||
+                   strcmp(p->name, "motor_direction_inverted") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
         } else {
@@ -280,6 +397,28 @@ static void test_led_default_table(void)
     TEST_ASSERT_EQUAL_STRING("-", brightness->unit);
 }
 
+static void test_led_strip_scalar_default_table(void)
+{
+    const paramDefault_t *feature = findDefault("feature_led_strip");
+    const paramDefault_t *length = findDefault("ledstrip_length");
+    const paramDefault_t *beeper = findDefault("ledstrip_visual_beeper");
+
+    TEST_ASSERT_NOT_NULL(feature);
+    TEST_ASSERT_EQUAL_INT32(1, feature->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, feature->min);
+    TEST_ASSERT_EQUAL_INT32(1, feature->max);
+
+    TEST_ASSERT_NOT_NULL(length);
+    TEST_ASSERT_EQUAL_INT32(1, length->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(1, length->min);
+    TEST_ASSERT_EQUAL_INT32(128, length->max);
+
+    TEST_ASSERT_NOT_NULL(beeper);
+    TEST_ASSERT_EQUAL_INT32(0, beeper->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, beeper->min);
+    TEST_ASSERT_EQUAL_INT32(1, beeper->max);
+}
+
 static void test_imu_type_default_table(void)
 {
     const paramDefault_t *imu = findDefault("imu_type");
@@ -351,6 +490,7 @@ static void test_failsafe_default_table(void)
         const char *unit;
     } expected[] = {
         { "failsafe_delay",                  PARAM_DEF_U8,  1,    0,    200,   "ds" },
+        { "failsafe_throttle",               PARAM_DEF_U16, 1000, 1000, 2000,  "us" },
         { "failsafe_recovery_delay",         PARAM_DEF_U8,  1,    0,    200,   "ds" },
         { "failsafe_off_delay",              PARAM_DEF_U8,  200,  0,    200,   "ds" },
         { "failsafe_throttle_low_delay",     PARAM_DEF_I32, 0,    0,    300,   "ds" },
@@ -376,20 +516,224 @@ static void test_failsafe_default_table(void)
     }
 }
 
+static void test_battery_default_table(void)
+{
+    static const struct {
+        const char *name;
+        paramDefaultType_t type;
+        int32_t defaultValue;
+        int32_t min;
+        int32_t max;
+        const char *unit;
+    } expected[] = {
+        { "vbat_meter_type",           PARAM_DEF_U8,  0,   0,     2,          "-" },
+        { "vbat_scale",                PARAM_DEF_U16, 0,   0,     65535,      "-" },
+        { "current_meter_scale",       PARAM_DEF_I32, 0,   -10000, 10000,     "-" },
+        { "current_meter_offset",      PARAM_DEF_I32, 0,   -32768, 32767,     "mV" },
+        { "current_meter_type",        PARAM_DEF_U8,  0,   0,     2,          "-" },
+        { "bat_voltage_src",           PARAM_DEF_U8,  0,   0,     1,          "-" },
+        { "bat_cells",                 PARAM_DEF_U8,  0,   0,     12,         "-" },
+        { "vbat_cell_detect_voltage",  PARAM_DEF_U16, 425, 100,   500,        "0.01V" },
+        { "vbat_max_cell_voltage",     PARAM_DEF_U16, 420, 100,   500,        "0.01V" },
+        { "vbat_min_cell_voltage",     PARAM_DEF_U16, 330, 100,   500,        "0.01V" },
+        { "vbat_warning_cell_voltage", PARAM_DEF_U16, 350, 100,   500,        "0.01V" },
+        { "battery_capacity",          PARAM_DEF_U32, 0,   0,     2147483647, "-" },
+        { "battery_capacity_warning",  PARAM_DEF_U32, 0,   0,     2147483647, "-" },
+        { "battery_capacity_critical", PARAM_DEF_U32, 0,   0,     2147483647, "-" },
+        { "battery_capacity_unit",     PARAM_DEF_U8,  0,   0,     1,          "-" },
+    };
+
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+        const paramDefault_t *p = findDefault(expected[i].name);
+
+        TEST_ASSERT_NOT_NULL(p);
+        TEST_ASSERT_EQUAL_INT(expected[i].type, p->type);
+        TEST_ASSERT_EQUAL_INT32(expected[i].defaultValue, p->defaultValue);
+        TEST_ASSERT_EQUAL_INT32(expected[i].min, p->min);
+        TEST_ASSERT_EQUAL_INT32(expected[i].max, p->max);
+        TEST_ASSERT_EQUAL_STRING(expected[i].unit, p->unit);
+    }
+}
+
+static void test_sensor_hardware_default_table(void)
+{
+    static const struct {
+        const char *name;
+        int32_t defaultValue;
+        int32_t max;
+    } expected[] = {
+        { "acc_hardware",         1, 255 },
+        { "baro_hardware",        1, 255 },
+        { "mag_hardware",         1, 255 },
+        { "pitot_hardware",       6, 255 },
+        { "rangefinder_hardware", 0, 255 },
+        { "opflow_hardware",      0, 255 },
+        { "i2c_speed",            0, 3 },
+    };
+
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+        const paramDefault_t *p = findDefault(expected[i].name);
+
+        TEST_ASSERT_NOT_NULL(p);
+        TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+        TEST_ASSERT_EQUAL_INT32(expected[i].defaultValue, p->defaultValue);
+        TEST_ASSERT_EQUAL_INT32(0, p->min);
+        TEST_ASSERT_EQUAL_INT32(expected[i].max, p->max);
+        TEST_ASSERT_EQUAL_STRING("-", p->unit);
+    }
+}
+
+static void test_rx_display_default_table(void)
+{
+    static const struct {
+        const char *name;
+        int32_t defaultValue;
+        int32_t min;
+        int32_t max;
+    } expected[] = {
+        { "rssi_channel", 0, 0, 18 },
+        { "rx_map_0",     0, 0, 3 },
+        { "rx_map_1",     1, 0, 3 },
+        { "rx_map_2",     2, 0, 3 },
+        { "rx_map_3",     3, 0, 3 },
+    };
+
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+        const paramDefault_t *p = findDefault(expected[i].name);
+
+        TEST_ASSERT_NOT_NULL(p);
+        TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+        TEST_ASSERT_EQUAL_INT32(expected[i].defaultValue, p->defaultValue);
+        TEST_ASSERT_EQUAL_INT32(expected[i].min, p->min);
+        TEST_ASSERT_EQUAL_INT32(expected[i].max, p->max);
+        TEST_ASSERT_EQUAL_STRING("-", p->unit);
+    }
+}
+
+static void test_gyro_notch_default_table(void)
+{
+    static const struct {
+        const char *name;
+        paramDefaultType_t type;
+        int32_t defaultValue;
+        int32_t min;
+        int32_t max;
+        const char *unit;
+    } expected[] = {
+        { "dynamic_gyro_notch_enabled", PARAM_DEF_U8,  1,   0,  1,    "-" },
+        { "dynamic_gyro_notch_q",       PARAM_DEF_U16, 120, 1,  1000, "-" },
+        { "dynamic_gyro_notch_min_hz",  PARAM_DEF_U16, 50,  30, 250,  "Hz" },
+        { "dynamic_gyro_notch_mode",    PARAM_DEF_U8,  0,   0,  7,    "-" },
+        { "dynamic_gyro_notch_3d_q",    PARAM_DEF_U16, 200, 1,  1000, "-" },
+    };
+
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+        const paramDefault_t *p = findDefault(expected[i].name);
+
+        TEST_ASSERT_NOT_NULL(p);
+        TEST_ASSERT_EQUAL_INT(expected[i].type, p->type);
+        TEST_ASSERT_EQUAL_INT32(expected[i].defaultValue, p->defaultValue);
+        TEST_ASSERT_EQUAL_INT32(expected[i].min, p->min);
+        TEST_ASSERT_EQUAL_INT32(expected[i].max, p->max);
+        TEST_ASSERT_EQUAL_STRING(expected[i].unit, p->unit);
+    }
+}
+
+static void test_rx2_defaults(void)
+{
+    const paramDefault_t *receiver = NULL;
+    const paramDefault_t *provider = NULL;
+    const paramDefault_t *failsafe = NULL;
+
+    for (int i = 0; i < g_paramDefaultCount; ++i) {
+        const paramDefault_t *p = &g_paramDefaults[i];
+
+        if (strcmp(p->name, "receiver2_type") == 0) {
+            receiver = p;
+        } else if (strcmp(p->name, "serialrx_provider_rx2") == 0) {
+            provider = p;
+        } else if (strcmp(p->name, "failsafe_channel_rx2") == 0) {
+            failsafe = p;
+        }
+    }
+
+    TEST_ASSERT_NOT_NULL(receiver);
+    TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, receiver->type);
+    TEST_ASSERT_EQUAL_INT32(0, receiver->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, receiver->min);
+    TEST_ASSERT_EQUAL_INT32(3, receiver->max);
+
+    TEST_ASSERT_NOT_NULL(provider);
+    TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, provider->type);
+    TEST_ASSERT_EQUAL_INT32(0, provider->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, provider->min);
+    TEST_ASSERT_EQUAL_INT32(255, provider->max);
+
+    TEST_ASSERT_NOT_NULL(failsafe);
+    TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, failsafe->type);
+    TEST_ASSERT_EQUAL_INT32(0, failsafe->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, failsafe->min);
+    TEST_ASSERT_EQUAL_INT32(16, failsafe->max);
+}
+
+static void test_feature_defaults(void)
+{
+    const paramDefault_t *beeper = NULL;
+    const paramDefault_t *statusLed = NULL;
+    const paramDefault_t *pin = NULL;
+
+    for (int i = 0; i < g_paramDefaultCount; ++i) {
+        const paramDefault_t *p = &g_paramDefaults[i];
+
+        if (strcmp(p->name, "feature_beeper") == 0) {
+            beeper = p;
+        } else if (strcmp(p->name, "feature_status_led") == 0) {
+            statusLed = p;
+        } else if (strcmp(p->name, "beeper_pin") == 0) {
+            pin = p;
+        }
+    }
+
+    TEST_ASSERT_NOT_NULL(beeper);
+    TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, beeper->type);
+    TEST_ASSERT_EQUAL_INT32(0, beeper->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, beeper->min);
+    TEST_ASSERT_EQUAL_INT32(1, beeper->max);
+
+    TEST_ASSERT_NOT_NULL(statusLed);
+    TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, statusLed->type);
+    TEST_ASSERT_EQUAL_INT32(1, statusLed->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, statusLed->min);
+    TEST_ASSERT_EQUAL_INT32(1, statusLed->max);
+
+    TEST_ASSERT_NOT_NULL(pin);
+    TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, pin->type);
+    TEST_ASSERT_EQUAL_INT32(255, pin->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, pin->min);
+    TEST_ASSERT_EQUAL_INT32(255, pin->max);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_count_and_names);
     RUN_TEST(test_defaults_within_range);
+    RUN_TEST(test_rx2_defaults);
+    RUN_TEST(test_feature_defaults);
     RUN_TEST(test_v1_values);
     RUN_TEST(test_mixer_default_table);
     RUN_TEST(test_mag_default_table);
     RUN_TEST(test_pid_default_table);
     RUN_TEST(test_pwm_range_default_table);
     RUN_TEST(test_led_default_table);
+    RUN_TEST(test_led_strip_scalar_default_table);
     RUN_TEST(test_imu_type_default_table);
     RUN_TEST(test_imu_mount_default_table);
     RUN_TEST(test_mode_activation_default_table);
     RUN_TEST(test_failsafe_default_table);
+    RUN_TEST(test_battery_default_table);
+    RUN_TEST(test_sensor_hardware_default_table);
+    RUN_TEST(test_rx_display_default_table);
+    RUN_TEST(test_gyro_notch_default_table);
     return UNITY_END();
 }

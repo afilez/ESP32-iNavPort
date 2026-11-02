@@ -54,47 +54,79 @@ Types live in `main/control/setpoint.h`; service functions in
 
 ```c
 typedef struct {
-    q16_t rollDeg;
-    q16_t pitchDeg;
-    q16_t yawRateDps;
-    q16_t throttle;
+    q15_t axis[4];      /* roll, pitch, yaw, throttle; MANUAL path */
+    q16_t rollDeg;      /* desired roll, Q16.16 deg */
+    q16_t pitchDeg;     /* desired pitch, Q16.16 deg */
+    q16_t yawRateDps;   /* desired yaw rate, Q16.16 deg/s */
+    bool  axesValid;    /* true: use axis[]; false: use the angle fields */
     bool  valid;
 } controlSetpoint_t;
 
 bool controlInit(void);
-void controlProcess(void);                  /* 100 Hz */
+void controlProcess(const rcChannels_t *rc,
+                    const attitudeSnapshot_t *attitude,
+                    const failsafeVerdict_t *failsafe,
+                    uint32_t dtUs);          /* 100 Hz */
 void controlSetMode(outputMode_t mode);
 outputMode_t controlGetMode(void);
 ```
+
+The integration build passes the RC frame, the M4 attitude snapshot and the O4
+failsafe verdict into the 100 Hz slot; any of the three may be NULL. `dtUs` is
+the elapsed time from the scheduler and is forwarded unchanged to the PID.
 
 ### 3.1 Numeric ranges
 
 | Parameter | Type | Min | Max | Resolution | Overflow behaviour |
 |---|---|---|---|---|---|
-| `rollDeg` | `q16_t`, Q16.16 deg | -45 | 45 | 1.5e-5 deg | Clamped to the angle limit (§5) |
-| `pitchDeg` | `q16_t`, Q16.16 deg | -30 | 30 | 1.5e-5 deg | Clamped to the angle limit (§5) |
-| `yawRateDps` | `q16_t`, Q16.16 dps | -100 | 100 | 1.5e-5 dps | Clamped to the yaw rate limit |
-| `throttle` | `q16_t`, Q16.16 ratio | 0 | 1 (exclusive) | 1.5e-5 | Clamped to [0, 1) |
-| `controlProcess` period | `uint32`, ms | 10 | 10 | 1 ms | Overrun is a §6 budget violation; the call never blocks |
+| `rollDeg` | `q16_t`, Q16.16 deg | -45 | 45 | 1.5e-5 deg | Clamped to `angle_limit_roll` |
+| `pitchDeg` | `q16_t`, Q16.16 deg | -30 | 30 | 1.5e-5 deg | Clamped to `angle_limit_pitch` |
+| `yawRateDps` | `q16_t`, Q16.16 dps | -100 | 100 | 1.5e-5 dps | Clamped to `yaw_rate_limit` |
+| `axis[3]` throttle | `q15_t`, normalized | 0 | 32767 | 3.1e-5 | Negative values clamped to 0; the mixer clamps above 1.0 |
+| `dtUs` | `uint32`, us | 0 | 4294967295 | 1 us | PID clamps 0 to "hold" and >100000 us to 100 ms |
+| `controlProcess` period | 10 ms nominal | 10 | 10 | 1 ms | Overrun is a §6 budget violation; the call never blocks |
 
 ## 4. Behaviour
 
 - MANUAL: passes the RC channels to the output layer with `ctl = NULL`.
 - STAB:
-  - stick roll/pitch -> desired angles;
-  - angle error -> rate setpoint;
-  - rate error -> PID output;
+  - stick roll/pitch -> desired angle, clamped to `angle_limit_roll` (45 deg
+    default) and `angle_limit_pitch` (30 deg default);
+  - stick yaw -> desired rate, clamped to `yaw_rate_limit` (100 dps default);
+  - angle error * `angle_kp` -> rate setpoint, clamped to
+    `rate_limit_roll` / `rate_limit_pitch` (200 dps default);
+  - rate error -> PID output; D acts on the measured rate;
   - throttle from the stick.
-- NAV: setpoint comes from N5.
+- NAV: the N5 setpoint supplies the same desired angle/rate fields; a NULL,
+  invalid or older-than-`CONTROL_NAV_TIMEOUT_MS` setpoint falls back to MANUAL.
 - Yaw: rate damping only; no heading hold in V4.
-- Integrators reset when leaving STAB or disarming.
+- Units: the outer loop uses `rollCentideg`/`pitchCentideg` converted to Q16.16
+  degrees; the rate PID uses the Q15 gyro sample scaled by
+  `GYRO_FS_DPS` (2000 dps) to Q16.16 deg/s. No float is used.
+- Saturation: desired angle/rate, rate setpoint and PID output are each clamped.
+  `pidStateSetLimit()` gives every axis its own output/integrator limit
+  (roll 45, pitch 30, yaw 100), so conditional integration stops at the same
+  clamp the mixer receives and a saturated command cannot charge the integrator
+  to the module-wide 100.
+- Integrators reset on entering or leaving STAB/NAV, on disarm, on failsafe, on
+  invalid attitude or a stale IMU, and when `controlSetPidBank()` changes an
+  axis' gains. `controlSetMode()` resets only on an actual mode change, so a
+  repeated identical mode call does not disturb a running loop.
 - The service never writes PWM.
 
 ## 5. Error handling
 
-- Invalid attitude: `ctl->valid = false`; the output layer fails safe.
-- Invalid RC: mode falls back to MANUAL; output layer fails safe.
-- Angle limit parameter clamps the desired angle.
+- Invalid attitude (`attitude == NULL` or `valid == false`): `ctl->valid =
+  false`, the PID state is reset and the output layer uses the manual path for
+  that frame. No stale STAB setpoint is applied.
+- Stale IMU (no sample or older than 20 ms): the same manual fallback; the
+  outer loop does not use an old Euler angle with a fresh gyro.
+- Invalid RC (NULL, `valid == false` or fewer than four channels): the mode
+  falls back to MANUAL, a failsafe request is latched and the output layer emits
+  the failsafe pulses.
+- Failsafe request active: the PID state is reset, `ctl` is NULL and the output
+  layer emits the failsafe pulses; no PID output reaches the mixer.
+- Angle/rate limit parameters clamp the desired angle and yaw rate.
 
 ## 6. Resource budget
 
@@ -107,16 +139,32 @@ outputMode_t controlGetMode(void);
 ## 7. Tests
 
 - `test_control`: mode dispatch, cascade math, integrator reset.
-- Failing input: a `controlSetpoint_t` with `valid == false` stays invalid and the
-  output layer fails safe without a stale setpoint.
-- Failing input: invalid RC channels force the mode back to MANUAL and a fail-safe
-  request instead of a stale STAB setpoint.
-- SIL: step response per axis.
+- Step response and direction per axis: positive roll stick -> positive roll
+  pulse, positive pitch stick -> positive pitch pulse, positive yaw stick ->
+  positive yaw pulse; the other two surfaces stay at neutral.
+- Saturation: roll at 45 deg / 60 deg mixer normalisation (+375 us), pitch at
+  30 deg (+250 us), yaw at 100 dps (+250 us).
+- Anti-windup: after a 4 s saturated roll command, reversing the stick leaves
+  the rail within 1 s and crosses neutral within 2 s; the pitch axis does the
+  same with its 30 deg authority.
+- Mode switch: switching STAB -> MANUAL applies the sticks immediately, never
+  the last STAB command; re-entering STAB with centred sticks is neutral.
+- Invalid attitude: a wound STAB loop drops to the manual stick value and the
+  integrator is cleared before the next valid frame.
+- Failsafe: failsafe pulses are held and the PID state is cleared, so the next
+  arm starts neutral.
+- `test_pid`: per-axis limit clamps both rails and the integrator, survives
+  `pidStateReset`, rejects an out-of-range limit and applies to a zero-dt update.
+- SIL: `axis_steps` binds ANGLE to a free aux condition, runs in STAB and records
+  roll/pitch/yaw step, overshoot, settling and direction metrics. The replay is
+  open loop (the gyro trace is pre-recorded), so the anti-windup proof is the
+  host test above, not the SIL windup metric.
 - HIL: stick to surface direction, then bench flight.
 
 ## 8. Acceptance evidence
 
-SIL step-response table, HIL direction check, bench flight log.
+SIL `axis_steps` report (`test/sil/reports/axis_steps.txt`), host test output,
+HIL direction check, bench flight log.
 
 ## 9. Open questions
 

@@ -1,9 +1,13 @@
 # ESP32-S3 SuperMini — Planned Second Platform
 
-Status: **planned, not started**. Do not add `esp32s3/`, a `TARGET_*` macro or a
-Kconfig choice until (a) the board is on the bench and (b) the C6 target has
-reached its own acceptance gate. This document records the decisions taken while
-the hardware is still absent, so the port does not re-litigate them later.
+Status: **platform bring-up, board in hand (2026-10-28)**. Confirmed on the
+bench: ESP32-S3 QFN56 rev v0.2, 4 MiB quad flash (XMC), **2 MiB quad PSRAM**
+(init OK under a quad configuration, GPIO33-37 therefore free), 40 MHz crystal,
+native USB-Serial/JTAG console, WS2812 on GPIO48 off-header, 13 named GPIO on
+the headers (§1.1). Still open: the strap pads, the TX/RX die pins, and the C6
+target's own acceptance gate. Do not add `esp32s3/`, a `TARGET_*` macro or a
+Kconfig choice until those are settled. This document records the decisions
+taken so the port does not re-litigate them later.
 
 Reference for every capability claim below: ESP-IDF v5.5.6 headers under
 `/home/felix/esp/esp-idf`, checked 2026-10-27.
@@ -12,10 +16,13 @@ Reference for every capability claim below: ESP-IDF v5.5.6 headers under
 
 | Item | Value | Source / status |
 |---|---|---|
-| Chip | ESP32-S3FH4R2 (QFN56) | seller marking; confirm with `esptool.py flash_id` |
-| Flash | 4 MiB, in-package | FH4 suffix |
-| PSRAM | 2 MiB, in-package | R2 suffix |
-| Header | 2 x 9 P | board photo; confirm on the bench |
+| Chip | ESP32-S3, QFN56, **revision v0.2** | `esptool.py flash_id`, 2026-10-28 |
+| Flash | 4 MiB, in-package, **XMC**, quad data lines (eFuse) | `flash_id`; "Embedded Flash 4MB (XMC)" |
+| PSRAM | 2 MiB, in-package, 3.3 V ("AP_3v3"), **quad mode verified** | `flash_id` feature line + probe build 2026-10-28: quad init succeeded, `esp_psram_get_size()` = 2 097 152, largest block 2 064 384 |
+| Crystal | 40 MHz | `flash_id` |
+| Console bus | USB-Serial/JTAG (native, no bridge chip) | `flash_id` "USB mode"; `lsusb` 303a:1001 |
+| Bench unit MAC | 1c:29:04:c7:8d:34 | `flash_id` |
+| Header | 2 x 9 P | measured, see §1.1 |
 | Cores | 2 x Xtensa LX7, 240 MHz | `SOC_CPU_CORES_NUM=2` |
 | HP SRAM | 512 KiB | datasheet |
 | LP SRAM | 16 KiB RTC | datasheet |
@@ -26,7 +33,90 @@ Reference for every capability claim below: ESP-IDF v5.5.6 headers under
 | USB | OTG + USB Serial/JTAG, separate controllers | `SOC_USB_OTG_SUPPORTED`, `SOC_USB_SERIAL_JTAG_SUPPORTED` |
 
 `FH4R2P` is not an Espressif part number. The standard part is **FH4R2**; the
-trailing P is a seller convention for "with PSRAM".
+trailing P is a seller convention for "with PSRAM". The probe above is
+consistent with FH4R2 (4 MiB flash + 2 MiB PSRAM in package). `flash_id` alone
+cannot report the PSRAM data-line count, so quad-vs-octal was settled
+empirically instead — the part is quad, see §7 item 2.
+
+## 1.1 Header pinout (physical inspection, 2026-10-28)
+
+Orientation: USB-C port facing up (away from the viewer), i.e. the header runs
+vertically on each side of the board. Both columns are numbered top to bottom.
+
+| Position | Left header | Right header |
+|---|---|---|
+| 1 | TX | 5V |
+| 2 | RX | GND |
+| 3 | GPIO1 | 3.3V |
+| 4 | GPIO2 | GPIO13 |
+| 5 | GPIO3 | GPIO12 |
+| 6 | GPIO4 | GPIO11 |
+| 7 | GPIO5 | GPIO10 |
+| 8 | GPIO6 | GPIO9 |
+| 9 | GPIO7 | GPIO8 |
+
+Counts:
+
+- Named GPIO on the headers: **13** (`GPIO1`..`GPIO13`); the left column is
+  ascending 1..7, the right column descending 13..8 below the power pins.
+- `TX` / `RX` are UART0 pins; the die pin numbers are **not yet verified**. The
+  ESP32-S3 datasheet places the default U0TXD on GPIO43 and U0RXD on GPIO44, but
+  whether this board's silkscreened `TX`/`RX` pads are those two pads has not
+  been measured and must not be assumed. Treat them as unavailable until a
+  pin-mux check settles it.
+- Power pins exposed: 5V, GND and 3.3V, exactly **one pad each** — there is a
+  single GND pad on the whole board, so every external device must share that
+  one ground node.
+
+Unconfirmed and deliberately not asserted here: which pad or button drives the
+BOOT strap. PSRAM is settled — quad, so GPIO33-37 are **not** consumed (an octal
+part fails to initialise under a quad configuration, whereas this board reported
+the full 2 MiB). See §7 item 2.
+
+Onboard WS2812: data input is **GPIO48** (user-confirmed, 2026-10-28). GPIO48 is
+not broken out to either header, so the LED costs no header GPIO and no pin
+budget; it is also unavailable for external use without a flywire to the LED
+pad. Only the LED's DIN is relevant — the board does not expose its DOUT.
+
+## 1.2 Back-side pads (spare, not used)
+
+Recorded 2026-10-28 from the reverse side of the board, USB port facing up. This
+view is **mirrored** relative to §1.1: the left 2.54 mm header column seen from
+the back is the front-right column, so it starts at 5V.
+
+Three columns of solder pads sit inboard of the headers. Order is top to bottom;
+the commas in the user's description mark physical gaps, so the rows below are
+**order only** and must not be read as an even pitch.
+
+| Order | Leftmost column | Middle-left column | Right column (starts at TX) |
+|---|---|---|---|
+| 1 | 34 | 38 | 48 |
+| 2 | 33 | 37 | 47 |
+| 3 | 21 | 36 | 46 |
+| 4 | 18 | 35 | 45 |
+| 5 | 17 | | 42 |
+| 6 | 16 | | 41 |
+| 7 | 15 | | 40 |
+| 8 | 14 | | 39 |
+
+These pads are solder-only (no 2.54 mm header) and are **not** part of the pin
+budget in §3; the user's intent is to keep them as a memory of what is reachable,
+not to use them.
+
+Datasheet context for the numbers above (reference, **not measured on this
+board**):
+
+- 39-42 are the JTAG pads (MTCK/MTDO/MTDI/MTMS).
+- 45 and 46 are strapping pads.
+- 48 drives the onboard WS2812 (§1.1).
+- 43/44 do not appear in any column; the front `TX`/`RX` header pins are the
+  only candidates, which is consistent with U0TXD=43 / U0RXD=44 but remains
+  unverified.
+- 22-32 do not appear: 22-25 do not exist on the S3, 26-32 are the flash/PSRAM
+  SPI lines.
+- 33/34 are listed because PSRAM is quad; on an octal part they would be taken
+  (§7 item 2).
+- 19/20 are not listed here; they are the native USB D-/D+ pair.
 
 ## 2. Differences that change the architecture
 
@@ -52,15 +142,29 @@ trailing P is a seller convention for "with PSRAM".
 
 The current instance needs 3 UART x 2 = 6 pins, I2C = 2, PWM = 9, total 17.
 
-A 2 x 9 P header loses 2-4 pins to power and ground, leaving roughly 14-16 GPIO.
-With the digital side consuming 8 (three UARTs plus I2C), at most 6-8 remain for
-PWM. Therefore one of these must hold:
+Measured header (§1.1): **13 named GPIO** plus `TX`/`RX` of unconfirmed die
+pins. The earlier 14-16 estimate was optimistic — power/ground cost 5 pads out
+of the 18, not 2-4.
 
-- keep at most 7 PWM channels on this board, or
+| Budget | Available | After 3 UART + I2C | Left for PWM |
+|---|---|---|---|
+| Named GPIO only | 13 | 5 | **5** |
+| Named GPIO + TX/RX released to business use | 15 | 7 | **7** |
+
+Both rows are short of the 9 PWM channels the C6 targets drive, so at least one
+of these must hold:
+
+- cap the S3 target at 5-7 PWM channels, or
 - generate servo PWM outside the MCU (SBUS decoder board), or
 - use a board with more exposed pins (DevKitC-1 class).
 
-This is a board-level constraint, not a firmware one.
+This is a board-level constraint, not a firmware one. Release of `TX`/`RX` is
+conditional on moving the console to USB Serial/JTAG *and* on those pads not
+being needed for download mode.
+
+The back-side solder pads in §1.2 are deliberately excluded from this budget.
+Soldering 20 more signals would close the PWM gap on paper, but it is not the
+planned path and the pad pitch is unmeasured.
 
 ## 4. UART line inversion (correction of a previous claim)
 
@@ -111,15 +215,38 @@ OTG is an auxiliary bus, not a flight link.
 
 ## 7. Gate for starting the port
 
-1. Board in hand; `esptool.py flash_id` confirms die, flash size and revision.
-2. A minimal IDF build confirms `esp_psram_get_size()` = 2 MiB and whether PSRAM
-   is quad or octal (the latter claims GPIO33-37).
-3. Header pinout measured: usable GPIO count, RGB LED pin, PSRAM pin usage.
-4. The C6 target has passed its own acceptance gate; porting must not split
-   attention.
+| # | Item | State |
+|---|---|---|
+| 1 | Board in hand; `esptool.py flash_id` confirms die, flash size and revision | **DONE** 2026-10-28: S3 QFN56 rev v0.2, 4 MiB XMC quad flash, 2 MiB PSRAM, 40 MHz, USB-Serial/JTAG |
+| 2 | A minimal IDF build confirms `esp_psram_get_size()` = 2 MiB and whether PSRAM is quad or octal (the latter claims GPIO33-37) | **DONE** 2026-10-28: quad config initialised, 2 097 152 bytes reported, largest block 2 064 384 → **quad PSRAM, GPIO33-37 free** |
+| 3 | Header pinout measured: usable GPIO count, RGB LED pin, PSRAM pin usage | **PARTIAL** — 13 named GPIO counted (§1.1); WS2812 on GPIO48 (not on a header, no budget cost); PSRAM usage settled by item 2; strap pads still unknown |
+| 4 | The C6 target has passed its own acceptance gate; porting must not split attention | **OPEN** — per `AGENTS.md` the IBUS2 target still has bench items outstanding |
 
 ## 8. Out of scope in this revision
 
 No code, no `esp32s3/` directory, no `TARGET_*` macro, no Kconfig entry, no
-`sdkconfig` change and no partition-table change. The only artefacts are this
-document and the C6 hardware-limit additions in `AGENTS.md`.
+`sdkconfig` change and no partition-table change. The only artefact of this
+bring-up phase is this document; `AGENTS.md` is deliberately left untouched
+until the remaining gate items are measured, so the agent context never carries
+a half-filled platform record.
+
+## 9. Bench notes (2026-10-28)
+
+Observed while closing gate items 1-2. These are workflow facts, not decisions.
+
+- **Flashing needs a physical reset afterwards.** Any host-initiated reset on the
+  native USB-Serial/JTAG drops the chip into download mode
+  (`rst:0x15 (USB_UART_CHIP_RESET)`, `boot:0x23 (DOWNLOAD(USB/UART0))`). Neither
+  esptool's hard-reset sequence nor pyserial DTR/RTS pulses brought the app back
+  up; pressing the board's RST key did. Expect "flash, then press RST".
+- **Do not hold RTS high when reading the console.** RTS maps to EN on this
+  peripheral; opening the port with RTS asserted parks the chip in reset and
+  nothing is printed. Open with `dtr=False, rts=False`.
+- **xtensa toolchain is a separate install.** The host only had the RISC-V
+  toolchain for the C6; S3 needs `idf_tools.py install xtensa-esp-elf`. After
+  install, `idf_tools.py export` still did not add the xtensa path on this host,
+  so builds prepended
+  `$IDF_TOOLS_PATH/tools/xtensa-esp-elf/esp-14.2.0_20260121/xtensa-esp-elf/bin`
+  to `PATH` manually.
+- The probe project that produced the PSRAM numbers was a throwaway tree under
+  `/tmp/opencode/s3_probe` (not in this repository) and is not part of the port.

@@ -13,8 +13,13 @@ magnetometer. All three are supported behind one interface.
 
 ## 2. Responsibilities
 
-- Probe QMC5883L at 0x0D by ACK and id 0xFF.
-- Probe HMC5883L at 0x1E, `ID_A` (0x0A) == 0x48.
+- Probe QMC5883L at 0x0D: soft reset (`CTRL2` 0x80), 30 ms, id 0xFF, then
+  `CTRL1` must read 0x00 (standby) before the part is claimed
+  (`compass_qmc5883l.c:104-137`). Initialization writes 0x0B = 0x01 and
+  `CTRL1` = 0x1D (continuous, 200 Hz, OSR512, +-8 G).
+- Probe HMC5883L at 0x1E, `ID_A` (0x0A) == 'H' (`compass_hmc5883l.c:214-231`).
+  Initialization writes `CONF_A` 0x78 (8 samples, 75 Hz), `CONF_B` 0x20
+  (+-1.3 G) and mode 0, with 5/5/100 ms settles.
 - Probe AK8963 at 0x0C, `WHO_AM_I` (0x00) == 0x48. The address is only
   reachable after the MPU enables `INT_PIN_CFG.I2C_BYPASS_EN`; the sensor bus
   does that before probing, because the compass driver does not own the MPU
@@ -62,8 +67,10 @@ uint32_t magErrorCount(void);
 - Probe order: QMC5883L (0x0D), HMC5883L (0x1E), then AK8963 (0x0C). The
   AK8963 is last because it depends on the MPU bypass and must not outrank a
   directly addressed part.
-- QMC5883L: set OSR/range/ODR in `CTRL1`, continuous mode in `CTRL2`.
-- HMC5883L: config A/B and mode registers for continuous measurement.
+- QMC5883L: 0x0B = 0x01, then OSR/range/ODR/mode in `CTRL1` (0x1D).
+- HMC5883L: config A 0x78, config B 0x20, mode 0x00.
+- The QMC/HMC drivers are owned by `mag.c`; `hmc5883l.c` and `qmc5883l.c`
+  keep the same register semantics for the standalone API.
 - Output is normalized to Q15 using the configured range; no hard-iron
   correction here (C4 owns calibration).
 - Axis mapping matches `02-coordinate-and-units.md`.
@@ -85,12 +92,17 @@ uint32_t magErrorCount(void);
 ## 7. Tests
 
 - `test_mag`: mock ACK maps for 0x0D, 0x1E and neither.
-- `test_sensor_bus`: AK8963 at 0x0C reads the Fuse ROM block, applies ASA
+- `test_sensor_bus`: the QMC init sequence (reset 0x80, 0x0B = 0x01,
+  `CTRL1` = 0x1D) and the HMC sequence (0x78 / 0x20 / 0x00) are asserted from
+  the mock event log. AK8963 at 0x0C reads the Fuse ROM block, applies ASA
   0xB0, reads the 7-byte data frame ending at ST2 and re-arms the next
   conversion; the transaction order (bypass write, Fuse ROM read, data burst,
   re-arm) is asserted from the mock log. A missing AK8963 leaves the IMU
   running and the compass absent.
 - Burst decode for both register layouts.
+- Declared deviations: the read path does not poll the QMC `STATUS` DRDY bit
+  and the HMC probe reads once after the bus ACK instead of iNav's 200 x 10 ms
+  retry loop; both are host-fixture constraints, not register differences.
 - Failure: NACK returns `false` and does not change the type.
 - Failing input: NACK at 0x0D while 0x1E ACKs selects `MAG_HMC5883L`; the failed probe does not abort init.
 - Failing input: NACK at both 0x0D and 0x1E leaves `magInit` false, `magGetType` at `MAG_NONE`, and `magRead` false.

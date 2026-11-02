@@ -8,18 +8,27 @@
 #include <stdint.h>
 
 #define DUTY_AT_50HZ(us) \
-    ((uint32_t)(((uint64_t)(us) * 65536ULL) / 20000ULL))
+    ((uint32_t)(((uint64_t)(us) * 16384ULL) / 20000ULL))
+
+/* Production formula: duty = pulseUs * 16384 / (1000000 / frequencyHz). */
+#define DUTY_AT(freq, us) \
+    ((uint32_t)(((uint64_t)(us) * 16384ULL) / (1000000ULL / (freq))))
+
+static hal_pwm_output_t s_outputs[9];
 
 static hal_pwm_config_t makeConfig(void)
 {
     static const int8_t pins[9] = {0, 1, 2, 3, 5, 14, 18, 19, 20};
-    hal_pwm_config_t config = {
-        .channels = 9,
-        .frequencyHz = 50,
-        .minPulseUs = 1000,
-        .maxPulseUs = 2000,
-        .pins = pins,
-    };
+    hal_pwm_config_t config;
+
+    for (uint8_t i = 0; i < 9; i++) {
+        s_outputs[i].pin = pins[i];
+        s_outputs[i].frequencyHz = 50;
+    }
+    config.channels = 9;
+    config.minPulseUs = 1000;
+    config.maxPulseUs = 2000;
+    config.outputs = s_outputs;
     return config;
 }
 
@@ -40,7 +49,7 @@ void test_init_rejects_invalid_config(void)
     TEST_ASSERT_FALSE(halPwmInit(NULL));
 
     config = makeConfig();
-    config.pins = NULL;
+    config.outputs = NULL;
     TEST_ASSERT_FALSE(halPwmInit(&config));
 
     config = makeConfig();
@@ -52,15 +61,15 @@ void test_init_rejects_invalid_config(void)
     TEST_ASSERT_FALSE(halPwmInit(&config));
 
     config = makeConfig();
-    config.frequencyHz = 0;
+    s_outputs[0].frequencyHz = 0;
     TEST_ASSERT_FALSE(halPwmInit(&config));
 
     config = makeConfig();
-    config.frequencyHz = 501;
+    s_outputs[0].frequencyHz = 501;
     TEST_ASSERT_FALSE(halPwmInit(&config));
 
     config = makeConfig();
-    config.frequencyHz = 1000;
+    s_outputs[0].frequencyHz = 1000;
     TEST_ASSERT_FALSE(halPwmInit(&config));
 
     config = makeConfig();
@@ -131,14 +140,18 @@ void test_set_ignores_channel_outside_config(void)
 
 void test_set_ignores_channel_without_pin(void)
 {
-    int8_t pins[9] = {0, 1, 2, 3, -1, 14, 18, 19, 20};
-    hal_pwm_config_t config = {
-        .channels = 9,
-        .frequencyHz = 50,
-        .minPulseUs = 1000,
-        .maxPulseUs = 2000,
-        .pins = pins,
-    };
+    static const int8_t pins[9] = {0, 1, 2, 3, -1, 14, 18, 19, 20};
+    hal_pwm_output_t outputs[9];
+    hal_pwm_config_t config;
+
+    for (uint8_t i = 0; i < 9; i++) {
+        outputs[i].pin = pins[i];
+        outputs[i].frequencyHz = 50;
+    }
+    config.channels = 9;
+    config.minPulseUs = 1000;
+    config.maxPulseUs = 2000;
+    config.outputs = outputs;
 
     TEST_ASSERT_TRUE(halPwmInit(&config));
     TEST_ASSERT_FALSE(mockPwmConfiguredLedc(4));
@@ -316,6 +329,161 @@ void test_pwm_output_50hz_frame_accepts_2500(void)
     TEST_ASSERT_TRUE(pwmOutputSetRange(1000, 2000));
 }
 
+void test_duty_mapping_follows_configured_frequency(void)
+{
+    static const uint16_t pulsesUs[3] = {1000, 1500, 2000};
+
+    hal_pwm_config_t config50 = makeConfig();
+    TEST_ASSERT_TRUE(halPwmInit(&config50));
+    for (uint8_t i = 0; i < 3; i++) {
+        halPwmSetPulseUs(0, pulsesUs[i]);
+        TEST_ASSERT_EQUAL_UINT32(DUTY_AT(50, pulsesUs[i]), mockPwmLedcDuty(0));
+    }
+
+    halPwmDeinit();
+
+    hal_pwm_config_t config400 = makeConfig();
+    for (uint8_t i = 0; i < 9; i++) {
+        s_outputs[i].frequencyHz = 400;
+    }
+    TEST_ASSERT_TRUE(halPwmInit(&config400));
+    for (uint8_t i = 0; i < 3; i++) {
+        halPwmSetPulseUs(0, pulsesUs[i]);
+        TEST_ASSERT_EQUAL_UINT32(DUTY_AT(400, pulsesUs[i]), mockPwmLedcDuty(0));
+    }
+}
+
+static hal_pwm_config_t makeGroupConfig(const int8_t *pins,
+                                        const uint16_t *frequencies,
+                                        uint8_t channels, uint16_t minUs,
+                                        uint16_t maxUs)
+{
+    static hal_pwm_output_t outputs[HAL_PWM_MAX_CHANNELS];
+    hal_pwm_config_t config;
+
+    for (uint8_t i = 0; i < channels; i++) {
+        outputs[i].pin = pins[i];
+        outputs[i].frequencyHz = frequencies[i];
+    }
+    config.channels = channels;
+    config.minPulseUs = minUs;
+    config.maxPulseUs = maxUs;
+    config.outputs = outputs;
+    return config;
+}
+
+void test_ledc_grouping_uses_one_timer_per_distinct_frequency(void)
+{
+    static const int8_t pins[6] = {0, 1, 2, 3, 5, 14};
+    static const uint16_t frequencies[6] = {50, 50, 50, 50, 400, 400};
+    hal_pwm_config_t config = makeGroupConfig(pins, frequencies, 6, 1000, 2000);
+    int timer50;
+    int timer400;
+    uint8_t resolution;
+
+    TEST_ASSERT_TRUE(halPwmInit(&config));
+
+    timer50 = mockPwmLedcTimerIndex(0);
+    timer400 = mockPwmLedcTimerIndex(4);
+    TEST_ASSERT_TRUE(timer50 >= 0 && timer50 < MOCK_PWM_LEDC_TIMERS);
+    TEST_ASSERT_TRUE(timer400 >= 0 && timer400 < MOCK_PWM_LEDC_TIMERS);
+    TEST_ASSERT_TRUE(timer50 != timer400);
+    TEST_ASSERT_EQUAL_INT(timer50, mockPwmLedcTimerIndex(1));
+    TEST_ASSERT_EQUAL_INT(timer50, mockPwmLedcTimerIndex(2));
+    TEST_ASSERT_EQUAL_INT(timer50, mockPwmLedcTimerIndex(3));
+    TEST_ASSERT_EQUAL_INT(timer400, mockPwmLedcTimerIndex(5));
+
+    TEST_ASSERT_TRUE(mockPwmLedcTimerConfigured((uint8_t)timer50));
+    TEST_ASSERT_TRUE(mockPwmLedcTimerConfigured((uint8_t)timer400));
+    TEST_ASSERT_EQUAL_UINT32(50, mockPwmLedcFrequency((uint8_t)timer50));
+    TEST_ASSERT_EQUAL_UINT32(400, mockPwmLedcFrequency((uint8_t)timer400));
+
+    resolution = mockPwmLedcResolution((uint8_t)timer50);
+    TEST_ASSERT_TRUE(resolution >= 1 && resolution <= 14);
+    TEST_ASSERT_TRUE(((uint64_t)50 << resolution) <= 80000000ULL);
+    if (resolution < 14) {
+        TEST_ASSERT_TRUE(((uint64_t)50 << (resolution + 1)) > 80000000ULL);
+    }
+    resolution = mockPwmLedcResolution((uint8_t)timer400);
+    TEST_ASSERT_TRUE(resolution >= 1 && resolution <= 14);
+    TEST_ASSERT_TRUE(((uint64_t)400 << resolution) <= 80000000ULL);
+
+    halPwmSetPulseUs(0, 1500);
+    halPwmSetPulseUs(3, 1500);
+    halPwmSetPulseUs(4, 1500);
+    halPwmSetPulseUs(5, 1500);
+    TEST_ASSERT_EQUAL_UINT32(DUTY_AT(50, 1500), mockPwmLedcDuty(0));
+    TEST_ASSERT_EQUAL_UINT32(DUTY_AT(50, 1500), mockPwmLedcDuty(3));
+    TEST_ASSERT_EQUAL_UINT32(DUTY_AT(400, 1500), mockPwmLedcDuty(4));
+    TEST_ASSERT_EQUAL_UINT32(DUTY_AT(400, 1500), mockPwmLedcDuty(5));
+}
+
+void test_ledc_grouping_rejects_a_fifth_frequency(void)
+{
+    static const int8_t pins[6] = {0, 1, 2, 3, 5, 14};
+    static const uint16_t frequencies[6] = {50, 100, 200, 250, 400, 500};
+    hal_pwm_config_t config = makeGroupConfig(pins, frequencies, 6, 400, 500);
+
+    TEST_ASSERT_FALSE(halPwmInit(&config));
+    for (uint8_t channel = 0; channel < 6; channel++) {
+        TEST_ASSERT_FALSE(mockPwmConfiguredLedc(channel));
+    }
+}
+
+void test_mcpwm_grouping_shares_operator_period_within_fixed_mapping(void)
+{
+    static const int8_t pins[12] = {0, 1, 2, 3, 5, 14, 18, 19, 20, 21, 22, 23};
+    static const uint16_t frequencies[12] = {50, 50, 50, 50, 50, 50,
+                                             50, 200, 400, 50, 200, 400};
+    hal_pwm_config_t config = makeGroupConfig(pins, frequencies, 12, 1000, 2000);
+
+    TEST_ASSERT_TRUE(halPwmInit(&config));
+
+    TEST_ASSERT_EQUAL_INT(21, mockPwmMcpwmPin(3));
+    TEST_ASSERT_EQUAL_INT(22, mockPwmMcpwmPin(4));
+    TEST_ASSERT_EQUAL_INT(23, mockPwmMcpwmPin(5));
+
+    TEST_ASSERT_TRUE(mockPwmMcpwmTimerIndex(0) >= 0);
+    TEST_ASSERT_EQUAL_INT(mockPwmMcpwmTimerIndex(0),
+                          mockPwmMcpwmTimerIndex(3));
+    TEST_ASSERT_EQUAL_INT(mockPwmMcpwmTimerIndex(1),
+                          mockPwmMcpwmTimerIndex(4));
+    TEST_ASSERT_EQUAL_INT(mockPwmMcpwmTimerIndex(2),
+                          mockPwmMcpwmTimerIndex(5));
+    TEST_ASSERT_TRUE(mockPwmMcpwmTimerIndex(0) != mockPwmMcpwmTimerIndex(1));
+    TEST_ASSERT_TRUE(mockPwmMcpwmTimerIndex(0) != mockPwmMcpwmTimerIndex(2));
+    TEST_ASSERT_TRUE(mockPwmMcpwmTimerIndex(1) != mockPwmMcpwmTimerIndex(2));
+
+    TEST_ASSERT_EQUAL_UINT32(20000, mockPwmMcpwmPeriodTicks(0));
+    TEST_ASSERT_EQUAL_UINT32(20000, mockPwmMcpwmPeriodTicks(3));
+    TEST_ASSERT_EQUAL_UINT32(5000, mockPwmMcpwmPeriodTicks(1));
+    TEST_ASSERT_EQUAL_UINT32(5000, mockPwmMcpwmPeriodTicks(4));
+    TEST_ASSERT_EQUAL_UINT32(2500, mockPwmMcpwmPeriodTicks(2));
+    TEST_ASSERT_EQUAL_UINT32(2500, mockPwmMcpwmPeriodTicks(5));
+
+    halPwmSetPulseUs(9, 1500);
+    TEST_ASSERT_EQUAL_UINT32(1500, mockPwmMcpwmCompare(3));
+    TEST_ASSERT_EQUAL_UINT32(1000, mockPwmMcpwmCompare(0));
+    halPwmSetPulseUs(11, 1500);
+    TEST_ASSERT_EQUAL_UINT32(1500, mockPwmMcpwmCompare(5));
+}
+
+void test_mcpwm_grouping_rejects_conflicting_operator_frequency(void)
+{
+    static const int8_t pins[12] = {0, 1, 2, 3, 5, 14, 18, 19, 20, 21, 22, 23};
+    static const uint16_t frequencies[12] = {50, 50, 50, 50, 50, 50,
+                                             50, 50, 50, 400, 50, 50};
+    hal_pwm_config_t config = makeGroupConfig(pins, frequencies, 12, 1000, 2000);
+
+    TEST_ASSERT_FALSE(halPwmInit(&config));
+    for (uint8_t channel = 0; channel < 6; channel++) {
+        TEST_ASSERT_FALSE(mockPwmConfiguredLedc(channel));
+    }
+    for (uint8_t index = 0; index < 6; index++) {
+        TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(index));
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -333,5 +501,10 @@ int main(void)
     RUN_TEST(test_pwm_output_set_range_rejects_invalid_and_keeps_previous);
     RUN_TEST(test_pwm_output_set_range_500_2500_clamps_low_and_high);
     RUN_TEST(test_pwm_output_50hz_frame_accepts_2500);
+    RUN_TEST(test_duty_mapping_follows_configured_frequency);
+    RUN_TEST(test_ledc_grouping_uses_one_timer_per_distinct_frequency);
+    RUN_TEST(test_ledc_grouping_rejects_a_fifth_frequency);
+    RUN_TEST(test_mcpwm_grouping_shares_operator_period_within_fixed_mapping);
+    RUN_TEST(test_mcpwm_grouping_rejects_conflicting_operator_frequency);
     return UNITY_END();
 }

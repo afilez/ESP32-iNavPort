@@ -35,6 +35,17 @@ typedef struct {
 
 static mspSensorData_t s_sensorData;
 
+static struct {
+    uint8_t state;
+    uint8_t header[5];
+    uint8_t headerLen;
+    uint8_t payload[MSP_PORT_INBUF_SIZE];
+    uint16_t payloadLen;
+    uint8_t crc;
+    uint16_t cmd;
+    uint16_t size;
+} s_lpParser;
+
 static void updateZeroCalibration(float diffPressurePa, uint32_t nowMs) {
     if (s_sensorData.calibrated) {
         return;
@@ -79,6 +90,88 @@ bool mspSensorInit(void) {
     return true;
 }
 
+static void acceptAirspeed(const uint8_t *payload, uint16_t size)
+{
+    if (size < sizeof(mspSensorAirspeedMessage_t)) {
+        s_sensorData.framesRejected++;
+        return;
+    }
+
+    mspSensorAirspeedMessage_t message;
+    memcpy(&message, payload, sizeof(message));
+
+    uint32_t nowMs = platformMillis();
+
+    s_sensorData.diffPressurePa = message.diffPressurePa;
+    s_sensorData.temperatureCentiC = message.temperature;
+    s_sensorData.lastUpdateMs = nowMs;
+    s_sensorData.valid = true;
+    s_sensorData.framesAccepted++;
+
+    updateZeroCalibration(message.diffPressurePa, nowMs);
+}
+
+void mspSensorFeedByte(uint8_t byte)
+{
+    switch (s_lpParser.state) {
+    case 0:
+        if (byte == '$') {
+            s_lpParser.state = 1;
+        }
+        break;
+    case 1:
+        s_lpParser.state = byte == 'X' ? 2 : (byte == '$' ? 1 : 0);
+        break;
+    case 2:
+        if (byte == '<') {
+            s_lpParser.headerLen = 0;
+            s_lpParser.crc = 0;
+            s_lpParser.state = 3;
+        } else {
+            s_lpParser.state = byte == '$' ? 1 : 0;
+        }
+        break;
+    case 3:
+        s_lpParser.header[s_lpParser.headerLen++] = byte;
+        s_lpParser.crc = mspCrc8DvbS2(s_lpParser.crc, &byte, 1);
+        if (s_lpParser.headerLen == 5) {
+            s_lpParser.cmd = (uint16_t)(s_lpParser.header[1] |
+                                        ((uint16_t)s_lpParser.header[2] << 8));
+            s_lpParser.size = (uint16_t)(s_lpParser.header[3] |
+                                         ((uint16_t)s_lpParser.header[4] << 8));
+            if (s_lpParser.size > MSP_PORT_INBUF_SIZE) {
+                s_lpParser.state = 0;
+            } else if (s_lpParser.size == 0) {
+                s_lpParser.state = 5;
+            } else {
+                s_lpParser.payloadLen = 0;
+                s_lpParser.state = 4;
+            }
+        }
+        break;
+    case 4:
+        s_lpParser.payload[s_lpParser.payloadLen++] = byte;
+        s_lpParser.crc = mspCrc8DvbS2(s_lpParser.crc, &byte, 1);
+        if (s_lpParser.payloadLen == s_lpParser.size) {
+            s_lpParser.state = 5;
+        }
+        break;
+    case 5:
+        if (byte == s_lpParser.crc) {
+            if (s_lpParser.cmd == MSP2_SENSOR_AIRSPEED) {
+                acceptAirspeed(s_lpParser.payload, s_lpParser.size);
+            } else {
+                s_sensorData.framesRejected++;
+            }
+        }
+        s_lpParser.state = 0;
+        break;
+    default:
+        s_lpParser.state = 0;
+        break;
+    }
+}
+
 void mspSensorProcess(void) {
     if (mspGetState() != MSP_STATE_COMMAND_RECEIVED) {
         return;
@@ -97,20 +190,8 @@ void mspSensorProcess(void) {
         return;
     }
 
-    if (packet->cmd == MSP2_SENSOR_AIRSPEED &&
-        packet->dataSize >= sizeof(mspSensorAirspeedMessage_t)) {
-        mspSensorAirspeedMessage_t message;
-        memcpy(&message, packet->payload, sizeof(message));
-
-        uint32_t nowMs = platformMillis();
-
-        s_sensorData.diffPressurePa = message.diffPressurePa;
-        s_sensorData.temperatureCentiC = message.temperature;
-        s_sensorData.lastUpdateMs = nowMs;
-        s_sensorData.valid = true;
-        s_sensorData.framesAccepted++;
-
-        updateZeroCalibration(message.diffPressurePa, nowMs);
+    if (packet->cmd == MSP2_SENSOR_AIRSPEED) {
+        acceptAirspeed(packet->payload, packet->dataSize);
     } else {
         s_sensorData.framesRejected++;
     }

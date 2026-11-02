@@ -9,6 +9,7 @@
  * that reaches the PWM mock, so a stored value that never reaches the live PID
  * cache would fail.
  */
+#include "pwm/output_slot.h"
 #include "unity.h"
 
 #include <stdint.h>
@@ -68,8 +69,8 @@ bool sensorBusGetImu(imuSample_t *out)
 
 static uint16_t pulseUs(uint8_t index)
 {
-    return (uint16_t)((mockPwmLedcDuty(index) * 20000ULL + 32768ULL) /
-                      65536ULL);
+    return (uint16_t)((mockPwmLedcDuty(index) * 20000ULL + 16383ULL) /
+                      16384ULL);
 }
 
 static void setGyroRaw(int16_t gx, int16_t gy, int16_t gz)
@@ -107,6 +108,11 @@ static void configureRange(uint8_t index, uint8_t slot, uint8_t auxChannel,
 
 void setUp(void)
 {
+    /* Algorithm fixture: pin the slot table to all-servo. */
+    for (uint8_t i = 0; i < outputSlotCount(); i++) {
+        outputSlotTestSetDomain(i, OUTPUT_DOMAIN_SERVO);
+    }
+
     fakeStorageReset();
     TEST_ASSERT_TRUE(paramInit());
     pgResetAll();
@@ -395,9 +401,9 @@ static uint32_t crc32(const uint8_t *data, size_t len)
 }
 
 /*
- * Re-label a freshly saved v17 blob as v16.  The legacy segment already holds
+ * Re-label a freshly saved v19 blob as v16.  The legacy segment already holds
  * the current parameter count, so only the version word and the CRC change;
- * this exercises the real v16 decode/apply path in storage.c.
+ * this exercises the v19 discard path in storage.c.
  */
 static void storeAsV16(uint8_t *blob, size_t len)
 {
@@ -414,21 +420,18 @@ static void storeAsV16(uint8_t *blob, size_t len)
     TEST_ASSERT_TRUE(halStorageWrite(blob, BLOB_HEADER_SIZE + legacyLen));
 }
 
-static void test_v16_load_migrates_all_twenty_ranges(void)
+static void test_v16_blob_is_discarded(void)
 {
     /* storage.c caps one blob at 8192 bytes; this fixture needs far less. */
     static uint8_t blob[8192];
-    mspLegacyAdjustmentRange_t expected[MSP_LEGACY_ADJUSTMENT_RANGE_COUNT];
     size_t len = 0;
 
     for (uint8_t i = 0; i < MSP_LEGACY_ADJUSTMENT_RANGE_COUNT; i++) {
-        expected[i].adjustmentIndex = (uint8_t)(i % MAX_SIMULTANEOUS_ADJUSTMENT_COUNT);
-        expected[i].auxChannelIndex = (uint8_t)(i % 12u);
-        expected[i].startStep = i;
-        expected[i].endStep = (uint8_t)(i + 1u);
-        expected[i].adjustmentFunction = (uint8_t)ADJUSTMENT_YAW_P;
-        expected[i].auxSwitchChannelIndex = (uint8_t)(i % 3u);
-        mspLegacyConfig()->adjustments[i] = expected[i];
+        mspLegacyConfig()->adjustments[i].auxChannelIndex = (uint8_t)(i % 12u);
+        mspLegacyConfig()->adjustments[i].startStep = i;
+        mspLegacyConfig()->adjustments[i].endStep = (uint8_t)(i + 1u);
+        mspLegacyConfig()->adjustments[i].adjustmentFunction =
+            (uint8_t)ADJUSTMENT_YAW_P;
     }
 
     TEST_ASSERT_TRUE(storageInit());
@@ -437,31 +440,24 @@ static void test_v16_load_migrates_all_twenty_ranges(void)
     TEST_ASSERT_TRUE(len > BLOB_HEADER_SIZE);
     storeAsV16(blob, len);
 
-    /* A fresh boot: factory legacy values, then the v16 blob is the only
-     * source of the twenty ranges. */
     mspLegacyConfigInit();
     pgResetAll();
     for (uint8_t i = 0; i < MAX_ADJUSTMENT_RANGE_COUNT; i++) {
         TEST_ASSERT_EQUAL_UINT8(0, adjustmentRanges[i].auxChannelIndex);
     }
 
-    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_FALSE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(1, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(1, storageBlockResetCount());
 
     for (uint8_t i = 0; i < MAX_ADJUSTMENT_RANGE_COUNT; i++) {
-        TEST_ASSERT_EQUAL_UINT8(expected[i].adjustmentIndex,
-                                adjustmentRanges[i].adjustmentConfigIndex);
-        TEST_ASSERT_EQUAL_UINT8(expected[i].auxChannelIndex,
-                                adjustmentRanges[i].auxChannelIndex);
-        TEST_ASSERT_EQUAL_UINT8(expected[i].startStep,
-                                adjustmentRanges[i].range_startStep);
-        TEST_ASSERT_EQUAL_UINT8(expected[i].endStep,
-                                adjustmentRanges[i].range_endStep);
-        TEST_ASSERT_EQUAL_UINT8(expected[i].adjustmentFunction,
-                                adjustmentRanges[i].adjustmentFunction);
-        TEST_ASSERT_EQUAL_UINT8(expected[i].auxSwitchChannelIndex,
-                                adjustmentRanges[i].auxSwitchChannelIndex);
+        TEST_ASSERT_EQUAL_UINT8(0, adjustmentRanges[i].auxChannelIndex);
+        TEST_ASSERT_EQUAL_UINT8(0, adjustmentRanges[i].range_startStep);
+        TEST_ASSERT_EQUAL_UINT8(0, adjustmentRanges[i].range_endStep);
+        TEST_ASSERT_EQUAL_UINT8(0, adjustmentRanges[i].adjustmentFunction);
     }
 }
+
 
 /* MSP 52/53 project adjustmentRanges[]; the frozen legacy block is untouched. */
 static void test_msp_adjustment_range_round_trip(void)
@@ -528,7 +524,7 @@ int main(void)
     RUN_TEST(test_four_slots_and_limits_of_the_scan);
     RUN_TEST(test_inactive_window_does_not_step);
     RUN_TEST(test_yaw_p_adjustment_changes_control_output);
-    RUN_TEST(test_v16_load_migrates_all_twenty_ranges);
+    RUN_TEST(test_v16_blob_is_discarded);
     RUN_TEST(test_msp_adjustment_range_round_trip);
     return UNITY_END();
 }

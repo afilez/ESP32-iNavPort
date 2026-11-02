@@ -3,6 +3,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-bool lpMspInit(void);
+bool lpMspInit(bool rxInvert, bool txInvert);
 void lpMspDeinit(void);
 int  lpMspRead(uint8_t *buf, int maxLen, int timeoutMs);

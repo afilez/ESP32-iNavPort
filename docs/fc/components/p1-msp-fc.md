@@ -27,15 +27,64 @@ Line numbers refer to the iNav 6.0 tree named in the root `AGENTS.md`
 | `MSP_MIXER` | 42 | `src/main/fc/fc_msp.c:1005-1007` | Sends 24 (custom airplane) instead of iNav's fallback 3 (quad X) |
 | `MSP_STATUS` | 101 | `src/main/fc/fc_msp.c:429-449`, `src/main/fc/fc_msp_box.c:448-467` | Same 11-byte layout; `i2cErrorCount` is always 0 and `sensorStatus` sets only bit 0 (accelerometer present) |
 | `MSP_RAW_IMU` | 102 | `src/main/fc/fc_msp.c:473-488` | Same order and wire scale; accel is converted from the +-16 g raw counts to 1 g = 512 and gyro from +-2000 dps raw counts to deg/s; the magnetometer is always zero |
-| `MSP_SERVO` | 103 | `src/main/fc/fc_msp.c:491-493` | Length follows the outputs present (max 12); iNav sends a fixed `MAX_SUPPORTED_SERVOS` array |
-| `MSP_MOTOR` | 104 | `src/main/fc/fc_msp.c:600-604` | Same 8 x `uint16` |
-| `MSP_RC` | 105 | `src/main/fc/fc_msp.c:606-610` | 16 x `uint16` plus a trailing RSSI byte; iNav sends `channelCount` channels and no RSSI |
+| `MSP_SERVO` | 103 | `src/main/fc/fc_msp.c:491-493` | Length follows the live output count (`TARGET_PWM_CHANNELS`, max 12); iNav sends a fixed `MAX_SUPPORTED_SERVOS` array |
+| `MSP_MOTOR` | 104 | `src/main/fc/fc_msp.c:600-604` | Same 8 x `uint16`; a fixed-wing mixer has no motors, so every slot is zero |
+| `MSP_SERVO_CONFIGURATIONS` | 120 | `src/main/fc/fc_msp.c:494-505` | 14 bytes per usable output (5 on FC_GY87, 9 on the 9-PWM targets); iNav always sends `MAX_SUPPORTED_SERVOS` entries |
+| `MSP_SET_SERVO_CONFIGURATION` | 212 | `src/main/fc/fc_msp.c:2101-2117` | 1 + 14 bytes; the channel must be below the target's usable output count |
+| `MSP_RC` | 105 | `src/main/fc/fc_msp.c:606-610` | 16 x `uint16`, 32 bytes; iNav sends `channelCount` channels and no RSSI. The earlier 33-byte form made Configurator compute 16.5 channels and throw a DataView bounds error |
 | `MSP_ATTITUDE` | 108 | `src/main/fc/fc_msp.c:612-616` | Same 6 bytes; roll/pitch are 0.1 deg, yaw is whole degrees (iNav `DECIDEGREES_TO_DEGREES(attitude.values.yaw)`) |
-| `MSP_ANALOG` | 110 | `src/main/fc/fc_msp.c:652-657` | 6 bytes (vbat `uint8`, mAh `uint16`, RSSI `uint8`, amps `uint16`); iNav sends RSSI as `uint16`, so its reply is 7 bytes |
+| `MSP_ANALOG` | 110 | `src/main/fc/fc_msp.c:652-657` | Same 7 bytes: vbat `uint8`, mAh `uint16`, RSSI `uint16`, amps `int16` |
 | `MSP_BOXNAMES` | 116 | `src/main/fc/fc_msp.c:757-761`, `src/main/fc/fc_msp_box.c:139-166` | Same encoding: every name is followed by `;` and there is no NUL byte; the box set is fixed at build time. `msp_protocol.h:252` defines 116; 117 is `MSP_PIDNAMES` (`msp_protocol.h:253`) and is not answered |
 | `MSP_BOXIDS` | 119 | `src/main/fc/fc_msp.c:763-765`, `src/main/fc/fc_msp_box.c:168-177` | Same: one `uint8` permanent id per box, in the same order as the names and the status bits |
 | `MSP_UID` | 160 | `src/main/fc/fc_msp.c:968-973` | Same 3 x `uint32` |
-| `MSP_EEPROM_WRITE` | 250 | `src/main/fc/fc_msp.c:2496-2503` | Writes the parameter store through the storage hook; iNav also refuses the request while armed |
+| `MSP_CALIBRATION_DATA` | 14 | `src/main/fc/fc_msp.c:1350-1388`, `src/main/msp/msp_protocol.h:110` | Same 27-byte layout; the accel zero/gain come from C3, while the mag zero/gain and the opflow scale have no source and read zero |
+| `MSP_SET_CALIBRATION_DATA` | 15 | `src/main/fc/fc_msp.c:2409-2440`, `src/main/msp/msp_protocol.h:111` | Accepts >= 18 bytes, validates the six accel fields and ignores the mag/opflow fields; no save, `MSP_EEPROM_WRITE` persists |
+| `MSP_SET_REBOOT` | 68 | `src/main/fc/fc_msp.c:1400-1406`, `src/main/msp/msp_protocol.h:178` | ACK only: this platform layer has no reboot hook, so the host must power-cycle or pulse RST |
+| `MSP_EEPROM_WRITE` | 250 | `src/main/fc/fc_msp.c:2496-2503` | Writes the parameter store through the forced storage hook; iNav also refuses the request while armed |
+| `MSP_SELECT_SETTING` | 210 | `src/main/fc/fc_msp.c:1769-1774`, `src/main/msp/msp_protocol.h:274` | Only profile 0 exists; any other index or a payload longer than one byte is rejected, and a valid request returns an empty ACK |
+| `MSP_CURRENT_METER_CONFIG` | 40 | `src/main/fc/fc_msp.c:998-1003`, `src/main/msp/msp_protocol.h:136` | 7 bytes: scale i16, offset i16, type u8, capacity i16; read from the meter and battery parameters, not from a sensor |
+| `MSP_SET_CURRENT_METER_CONFIG` | 41 | `src/main/fc/fc_msp.c:2776-2785`, `src/main/msp/msp_protocol.h:137` | Same 7-byte request; writes scale/offset/type and maps the 16-bit capacity onto `battery_capacity` |
+| `MSP_SENSOR_CONFIG` | 96 | `src/main/fc/fc_msp.c:1283-1308`, `src/main/msp/msp_protocol.h:214` | Same 6-byte order; every byte is the sensor-hardware parameter of that class, so the reply is not a compile-time constant |
+| `MSP_SET_SENSOR_CONFIG` | 97 | `src/main/fc/fc_msp.c:2330-2358`, `src/main/msp/msp_protocol.h:215` | Same 6-byte request; validates every id before writing, then persists all six through `paramSet` |
+| `MSP_RX_CONFIG` | 44 | `src/main/fc/fc_msp.c:1009-1028` | 24 bytes; byte 0 is `serialrx_provider`, byte 23 is iNav `receiverType` (`0..3`). `maxcheck/mincheck` use iNav defaults, and `rx_min_usec`/`rx_max_usec` report the accepted band |
+| `MSP_SET_RX_CONFIG` | 45 | `src/main/fc/fc_msp.c:2794-2818` | 24 bytes; writes `serialrx_provider` and `receiver_type` together. The pulse/stick fields are validated but have no local parameter store |
+| `MSP_RSSI_CONFIG` | 50 | `src/main/fc/fc_msp.c:1047-1049`, `src/main/msp/msp_protocol.h:148` | One byte `rssi_channel` from the parameter; 0 disables channel RSSI |
+| `MSP_SET_RSSI_CONFIG` | 51 | `src/main/fc/fc_msp.c:2838-2846`, `src/main/msp/msp_protocol.h:149` | One-byte request 0..18 (`MAX_SUPPORTED_RC_CHANNEL_COUNT`, `rx/rx.h:88`); persisted through `paramSet` |
+| `MSP_RX_MAP` | 64 | `src/main/fc/fc_msp.c:1051-1053`, `src/main/msp/msp_protocol.h:169` | Four bytes, `rx_map_0..3`; the AETR default is `00 01 02 03` |
+| `MSP_SET_RX_MAP` | 65 | `src/main/fc/fc_msp.c:2848-2855`, `src/main/msp/msp_protocol.h:170` | Exactly four bytes, each 0..3; validated as a whole before writing |
+| `MSP_FAILSAFE_CONFIG` | 75 | `src/main/fc/fc_msp.c:1031-1045`, `src/main/msp/msp_protocol.h:181` | 20-byte iNav layout mapped to the `failsafe_*` parameters plus `failsafe_throttle` |
+| `MSP_SET_FAILSAFE_CONFIG` | 76 | `src/main/fc/fc_msp.c:2819-2836`, `src/main/msp/msp_protocol.h:182` | 20-byte request; every enum and range is validated before the first write |
+| `MSP2_INAV_MISC` | 0x2003 | `src/main/fc/fc_msp.c:808-856`, `src/main/msp/msp_protocol_v2_inav.h:24` | 41 bytes; the battery range at 16..40 comes from the battery parameters, the measured voltage/current stay zero |
+| `MSP2_INAV_SET_MISC` | 0x2004 | `src/main/fc/fc_msp.c:1986-2048`, `src/main/msp/msp_protocol_v2_inav.h:25` | Validates rssi channel, voltage source, capacity unit and PWM range before writing; the battery range is persisted through the C1 table |
+| `MSP2_INAV_BATTERY_CONFIG` | 0x2005 | `src/main/fc/fc_msp.c:869-893`, `src/main/msp/msp_protocol_v2_inav.h:26` | 29 bytes from the single battery profile and the meter parameters |
+| `MSP2_INAV_SET_BATTERY_CONFIG` | 0x2006 | `src/main/fc/fc_msp.c:2050-2086`, `src/main/msp/msp_protocol_v2_inav.h:27` | 29-byte request; validates length, voltage source 0/1 and capacity unit 0/1 before touching any parameter |
+| `MSP2_INAV_SELECT_BATTERY_PROFILE` | 0x2018 | `src/main/fc/fc_msp.c:3111-3116`, `src/main/msp/msp_protocol_v2_inav.h:48` | One-byte index 0..2 ACKed; every index selects the one profile and nothing is stored |
+| `MSP_BATTERY_CONFIG` / `MSP_SET_BATTERY_CONFIG` | 32 / 33 | no iNav 6.0 handler | Not registered. iNav 6.0 removed both ids, so an unregistered request gets the transport error frame instead of an empty ACK |
+| `MSP_FEATURE` | 36 | `src/main/fc/fc_msp.c:974-975`, `src/main/fc/config.h:50-68` | One `uint32` mask; bit 16 `FEATURE_LED_STRIP` follows the `feature_led_strip` parameter (project extension, default ON) |
+| `MSP_LED_COLORS` | 46 | `src/main/fc/fc_msp.c:1070-1077`, `src/main/io/ledstrip.h:25` | 16 × `{h u16, s u8, v u8}` = 64 bytes from `led_config.c`; defaults are iNav's 14-colour palette plus two black entries |
+| `MSP_SET_LED_COLORS` | 47 | `src/main/fc/fc_msp.c:2886-2896` | Exactly 64 bytes; all 16 colours are stored |
+| `MSP_LED_STRIP_CONFIG` | 48 | `src/main/fc/fc_msp.c:1079-1097`, `src/main/io/ledstrip.h:24` | 128 × legacy `uint32` = 512 bytes serialised from the stored fields; all-zero default |
+| `MSP_SET_LED_STRIP_CONFIG` | 49 | `src/main/fc/fc_msp.c:2898-2919` | 5-byte request (index u8 + legacy `uint32`); index < 128; fields are stored |
+| `MSP_LED_STRIP_MODECOLOR` | 127 | `src/main/fc/fc_msp.c:1107-1125`, `src/main/io/ledstrip.h:26-30` | 45 triples = 135 bytes: 6 modes × 6 directions, then 9 special colours, read from `led_config.c` |
+| `MSP_SET_LED_STRIP_MODECOLOR` | 221 | `src/main/fc/fc_msp.c:2933-2942`, `src/main/io/ledstrip.c:1042-1059` | 3-byte `{mode, direction, color}` validated like `setModeColor()` and stored |
+| `MSP2_INAV_LED_STRIP_CONFIG_EX` | 0x2048 | `src/main/fc/fc_msp.c:1099-1105`, `src/main/msp/msp_protocol_v2_inav.h:92` | 128 packed 5-byte `ledConfig_t` records = 640 bytes, serialised from the stored fields |
+| `MSP2_INAV_SET_LED_STRIP_CONFIG_EX` | 0x2049 | `src/main/fc/fc_msp.c:2920-2931`, `src/main/msp/msp_protocol_v2_inav.h:93` | 6-byte request (index u8 + packed 5-byte `ledConfig_t`); index < 128; fields are stored |
+| `MSP2_COMMON_SERIAL_CONFIG` | 0x1009 | `src/main/fc/fc_msp.c:1055-1066`, `src/main/msp/msp_protocol_v2_common.h:29` | 27 bytes: three 9-byte records for identifiers 0..2, built from `serial_port_N_function`/`serial_port_N_baud` |
+| `MSP2_COMMON_SET_SERIAL_CONFIG` | 0x100A | `src/main/fc/fc_msp.c:2857-2884`, `src/main/msp/msp_protocol_v2_common.h:30` | 9 bytes per entry; requires one supported function bit per port and validates the whole request before writing |
+| `MSP2_PID` | 0x2030 | `src/main/fc/fc_msp.c:716-727`, `src/main/msp/msp_protocol_v2_inav.h:73` | Same 44-byte `PID_ITEM_COUNT × {P,I,D,FF}` u8 layout; the source is the live bank through `mspFcSnapshotPidBank` |
+| `MSP2_SET_PID` | 0x2031 | `src/main/fc/fc_msp.c:1815-1827`, `src/main/msp/msp_protocol_v2_inav.h:74` | Same request layout and `dataSize` check; the sink is `mspFcStorePidBank`, which applies the live axes and persists only the `pid_<axis>_<term>` parameters |
+| `MSP2_INAV_SERVO_MIXER` | 0x2020 | `src/main/fc/fc_msp.c:517-535`, `src/main/flight/servos.h:107-115` | Nine 6-byte rules in output order; rate is scaled to 100 units per 500 us and direction is carried by its sign; there is no second mixer profile |
+| `MSP2_INAV_SET_SERVO_MIXER` | 0x2021 | `src/main/fc/fc_msp.c:2135-2152` | Requests are 6-byte rules without iNav's leading rule index; `targetChannel` selects the rule; offset and neutral are preserved and reverse comes from the rate sign |
+| `MSP2_INAV_MIXER` | 0x2010 | `src/main/fc/fc_msp.c:1493-1501` | 9 bytes; byte 8 is `MAX_SUPPORTED_SERVOS` and reports the target's usable PWM outputs (5 or 9), not the nine mixer rule slots |
+| `MSP2_INAV_SET_MIXER` | 0x2011 | `src/main/fc/fc_msp.c:3005-3019` | Validates platform 1 (airplane), preset 24 (custom airplane), 0 motors and the same capability-derived servo count, then ACKs without changing the single table |
+| `MSP2_COMMON_MOTOR_MIXER` | 0x1005 | `src/main/fc/fc_msp.c:584-596` | Empty payload: a fixed wing has no motor rules |
+| `MSP2_COMMON_SET_MOTOR_MIXER` | 0x1006 | `src/main/fc/fc_msp.c:2183-2192` | Accepts only an empty payload; any rule bytes are rejected |
+| `MSP2_INAV_TIMER_OUTPUT_MODE` | 0x200E | `src/main/fc/fc_msp.c:3935-3953`, `src/main/msp/msp_protocol_v2_inav.h:35` | Empty request ACKs with no pairs: iNav's loop over zero hardware timers emits nothing, which is the standard zero-timer result; a one-byte timer index is rejected |
+| `MSP2_INAV_OUTPUT_MAPPING_EXT2` | 0x210D | absent from the 6.0 tree (iNav 8.x addition) | Empty ACK: the standard zero-length result of iterating zero non-PWM timer entries; `MSP2_INAV_OUTPUT_MAPPING` (0x200A) already carries the complete per-target output mapping (5 or 9 entries) |
+| `MSP2_INAV_LOGIC_CONDITIONS_SINGLE` | 0x203B | iNav master `fc_msp.c` `mspFcLogicConditionCommand`, `msp_protocol_v2_inav.h:88` | One-byte index 0..63 returns that PG record (14 bytes); index >= 64 is an error |
+| `MSP2_INAV_SET_LOGIC_CONDITIONS` | 0x2023 | iNav master `fc_msp.c` case `MSP2_INAV_SET_LOGIC_CONDITIONS`, `msp_protocol_v2_inav.h:65` | 15-byte request (index u8 + 14-byte record) writes the PG; invalid length or index is an error; `MSP_EEPROM_WRITE` persists |
+| `MSP2_INAV_LOGIC_CONDITIONS_STATUS` | 0x2026 | iNav master `fc_msp.c` case `MSP2_INAV_LOGIC_CONDITIONS_STATUS`, `msp_protocol_v2_inav.h:68` | 64 × u32 condition values (256 bytes); all zero because there is no programming engine |
+| `MSP2_INAV_LOGIC_CONDITIONS` | 0x2022 | deprecated upstream | Not registered; the request receives the transport error frame |
 
 The reported `MSP_FC_VERSION` is a compatibility claim, currently 8.0.0 because
 that is the inclusive lower bound of the range iNav Configurator 8.0.1 accepts
@@ -79,17 +128,60 @@ Commands in V1 (payload bytes, no framing):
 | `MSP_MODE_RANGES` | 34 | 4 per used slot | permanent id, aux index, start step, end step |
 | `MSP_SET_MODE_RANGE` | 35 | 0 (ACK) | request: permanent id, aux index, start step, end step |
 | `MSP_MIXER` | 42 | 1 | mixer id 24 (custom airplane) |
+| `MSP_FEATURE` | 36 | 4 | feature mask `uint32`; bit 16 follows `feature_led_strip` (default ON) |
+| `MSP_LED_COLORS` | 46 | 64 | 16 × `{h u16, s u8, v u8}` from `led_config.c` |
+| `MSP_SET_LED_COLORS` | 47 | 0 (ACK) | request: exactly 64 bytes, stored |
+| `MSP_LED_STRIP_CONFIG` | 48 | 512 | 128 × legacy `uint32`; zero until a slot is written |
+| `MSP_SET_LED_STRIP_CONFIG` | 49 | 0 (ACK) | request: index u8 0..127 + legacy `uint32` (5 bytes), stored |
+| `MSP_LED_STRIP_MODECOLOR` | 127 | 135 | 45 × `{mode u8, direction u8, color u8}` from `led_config.c` |
+| `MSP_SET_LED_STRIP_MODECOLOR` | 221 | 0 (ACK) | request: 3 bytes `{mode, direction, color}`, validated and stored |
+| `MSP2_INAV_LED_STRIP_CONFIG_EX` | 0x2048 | 640 | 128 packed 5-byte `ledConfig_t` records |
+| `MSP2_INAV_SET_LED_STRIP_CONFIG_EX` | 0x2049 | 0 (ACK) | request: index u8 0..127 + packed 5-byte `ledConfig_t` (6 bytes), stored |
 | `MSP_STATUS` | 101 | 11 | see §3.1 and §4 |
 | `MSP_RAW_IMU` | 102 | 18 | 9 x `int16`: accel X, Y, Z, gyro X, Y, Z, mag X, Y, Z |
 | `MSP_SERVO` | 103 | 2 per output | pulse width, microseconds |
 | `MSP_MOTOR` | 104 | 16 | 8 x `uint16` pulse width |
 | `MSP_RC` | 105 | 33 | 16 x `uint16` microseconds, then RSSI `uint8` |
 | `MSP_ATTITUDE` | 108 | 6 | roll, pitch in 0.1 deg; yaw in whole degrees |
-| `MSP_ANALOG` | 110 | 6 | vbat `uint8` 0.1 V, mAh `uint16`, RSSI `uint8`, amps `uint16` 0.01 A |
+| `MSP_ANALOG` | 110 | 7 | vbat `uint8` 0.1 V, mAh `uint16`, RSSI `uint16`, amps `int16` 0.01 A |
 | `MSP_BOXNAMES` | 116 | `sum(strlen(name) + 1)` | active box names, each followed by `;` |
 | `MSP_BOXIDS` | 119 | 11 | one permanent id per active box |
 | `MSP_UID` | 160 | 12 | 3 x `uint32` |
-| `MSP_EEPROM_WRITE` | 250 | 0 (ACK) | persists the parameter store |
+| `MSP_CALIBRATION_DATA` | 14 | 27 | axis flags u8, 3 x accel zero i16, 3 x accel gain u16, 3 x mag zero u16, opflow scale u16, 3 x mag gain u16 |
+| `MSP_SET_CALIBRATION_DATA` | 15 | 0 (ACK) | request: >= 18 bytes (3 x accel zero i16, 3 x accel gain u16, then the ignored mag/opflow fields) |
+| `MSP_SET_REBOOT` | 68 | 0 (ACK) | request: 0 or 1 byte; the host must reset the board itself |
+| `MSP_EEPROM_WRITE` | 250 | 0 (ACK) | persists the parameter store through the forced save |
+| `MSP_SELECT_SETTING` | 210 | 0 (ACK) | request: 0 or 1 byte; profile 0 only |
+| `MSP_CURRENT_METER_CONFIG` | 40 | 7 | scale i16, offset i16, type u8, capacity i16 |
+| `MSP_SET_CURRENT_METER_CONFIG` | 41 | 0 (ACK) | request: scale i16, offset i16, type u8, capacity i16 |
+| `MSP_RSSI_CONFIG` | 50 | 1 | `rssi_channel` u8; 0 = disabled |
+| `MSP_SET_RSSI_CONFIG` | 51 | 0 (ACK) | request: one byte 0..18 |
+| `MSP_RX_MAP` | 64 | 4 | `rx_map_0..3`, each 0..3; AETR by default |
+| `MSP_SET_RX_MAP` | 65 | 0 (ACK) | request: exactly 4 bytes, each 0..3 |
+| `MSP_FAILSAFE_CONFIG` | 75 | 20 | see §4 for the field order |
+| `MSP_SET_FAILSAFE_CONFIG` | 76 | 0 (ACK) | request: the same 20-byte layout, validated as a whole |
+| `MSP2_INAV_MISC` | 0x2003 | 41 | throttle/GPS/RSSI fields, then the battery range at 16..40 |
+| `MSP2_INAV_SET_MISC` | 0x2004 | 0 (ACK) | request: 41 bytes, validated as a whole before writing |
+| `MSP2_INAV_BATTERY_CONFIG` | 0x2005 | 29 | vbatscale u16, source u8, cells u8, four cell thresholds u16, current offset/scale u16, three capacities u32, unit u8 |
+| `MSP2_INAV_SET_BATTERY_CONFIG` | 0x2006 | 0 (ACK) | request: the 29-byte layout above, validated as a whole |
+| `MSP2_INAV_SELECT_BATTERY_PROFILE` | 0x2018 | 0 (ACK) | request: one-byte index 0..2 |
+| `MSP2_COMMON_SERIAL_CONFIG` | 0x1009 | 27 | 3 x {identifier u8, functionMask u32 LE, msp/gps/telemetry/peripheral baud index u8} |
+| `MSP2_COMMON_SET_SERIAL_CONFIG` | 0x100A | 0 (ACK) | request: 9 bytes per port; validates every record before writing |
+| `MSP2_PID` | 0x2030 | 44 | 11 × {P, I, D, FF} u8, `pidIndex_e` order |
+| `MSP2_SET_PID` | 0x2031 | 0 (ACK) | request: 44 × u8 as above; applies the live axes, persists the implemented ones |
+| `MSP2_INAV_SERVO_MIXER` | 0x2020 | 54 | 9 × {targetChannel i8, inputSource i8, rate i16 LE, speed u8, conditionId i8} |
+| `MSP2_INAV_SET_SERVO_MIXER` | 0x2021 | 0 (ACK) | request: 1..9 × 6-byte rule in the same layout; validated as a whole before writing |
+| `MSP_SERVO_CONFIGURATIONS` | 120 | 14 per usable output | 70 bytes on FC_GY87, 126 on the 9-PWM targets; min, max, middle, rate, two unused bytes, legacy 255, zero `u32` |
+| `MSP_SET_SERVO_CONFIGURATION` | 212 | 0 (ACK) | request: channel `u8` + the 14-byte record above; channel must be below the usable output count |
+| `MSP2_INAV_MIXER` | 0x2010 | 9 | `motorDirectionInverted u8`, padding, `motorstopOnLow u8`, `platformType u8`, `hasFlaps u8`, `appliedMixerPreset u16`, motor count u8, servo count u8 |
+| `MSP2_INAV_SET_MIXER` | 0x2011 | 0 (ACK) | request: 9-byte mixer descriptor; platform 1, preset 24, 0 motors, the target's servo count (5 or 9) |
+| `MSP2_COMMON_MOTOR_MIXER` | 0x1005 | 0 | no motor rules on a fixed wing |
+| `MSP2_COMMON_SET_MOTOR_MIXER` | 0x1006 | 0 (ACK) | request must be empty |
+| `MSP2_INAV_TIMER_OUTPUT_MODE` | 0x200E | 0 (ACK) | request: empty; zero hardware timers -> no pairs; a one-byte timer index is rejected |
+| `MSP2_INAV_OUTPUT_MAPPING_EXT2` | 0x210D | 0 (ACK) | request: empty; zero non-PWM timer entries -> no extra labels |
+| `MSP2_INAV_LOGIC_CONDITIONS_SINGLE` | 0x203B | 14 | request: index u8 0..63; `{enabled u8, activatorId i8, operation u8, A.type u8, A.value u32 LE, B.type u8, B.value u32 LE, flags u8}` from PG 1016 |
+| `MSP2_INAV_SET_LOGIC_CONDITIONS` | 0x2023 | 0 (ACK) | request: index u8 + the 14-byte record above; validated as a whole before writing |
+| `MSP2_INAV_LOGIC_CONDITIONS_STATUS` | 0x2026 | 256 | 64 × u32 condition values, all zero without an execution engine |
 
 `MSP_STATUS` layout, in order: `uint16 cycleTime`, `uint16 i2cErrorCount`,
 `uint16 sensorStatus`, `uint32 modeFlags`, `uint8 currentProfile`.
@@ -107,6 +199,81 @@ Commands in V1 (payload bytes, no framing):
 | `MSP_RAW_IMU` accel | `int16`, 1 g = 512 | -16384 | 16384 | 4 raw LSB per wire LSB | Source is +-16 g (2048 LSB/g); saturates at `INT16_MIN`/`INT16_MAX` |
 | `MSP_RAW_IMU` gyro | `int16`, deg/s | -2000 | 2000 | 16.384 raw LSB per deg/s | Source is +-2000 dps (32768 counts); saturates at `INT16_MIN`/`INT16_MAX` |
 | `MSP_RAW_IMU` mag | `int16` | 0 | 0 | - | No magnetometer in the sample; always zero |
+| `MSP_CALIBRATION_DATA` accel zero | `int16`, raw count | -2048 | 2048 | 1 LSB = 1/2048 g | C3 stores the same unit as q15 normalised g, so the mapping is the identity; a write outside the range is rejected |
+| `MSP_CALIBRATION_DATA` accel gain | `uint16`, unity 4096 | 1 | 4096 | 1 wire LSB = 8 q15 units | mapped to `accelScale` q15 (unity 32767); wire 0 and values above 4096 are rejected |
+| `MSP_CALIBRATION_DATA` mag zero/gain, opflow | `uint16` | 0 | 0 | - | no source in this firmware; reads zero and a write is ignored |
+
+### 3.2 Reported output capability (r64)
+
+The servo/output counts are capability-derived, not literals:
+
+| Target | `TARGET_PWM_CHANNELS` | Reported servos | `MSP_SERVO_CONFIGURATIONS` |
+|---|---|---|---|
+| `FC_GY87` | 5 | 5 | 70 bytes (5 × 14) |
+| `ESP32C6_LP_MSP_CRSF2_PWM` | 9 | 9 | 126 bytes (9 × 14) |
+| `ESP32C6_LP_MSP_CRSF_IBUS_PWM` | 9 | 9 | 126 bytes (9 × 14) |
+| `ESP32C6_LP_MSP_IBUS2_PWM` | 9 | 9 | 126 bytes (9 × 14) |
+| targets without the PWM HAL | undefined | 9 (legacy) | 126 bytes |
+
+- `mspFcServoCount()` returns
+  `MIXER_USABLE_OUTPUTS(TARGET_PWM_CHANNELS)` (`main/control/mixer.h`), and both
+  `MSP2_INAV_MIXER` byte 8 (`MAX_SUPPORTED_SERVOS`) and
+  `MSP_SERVO_CONFIGURATIONS` use it. iNav derives both from
+  `MAX_SUPPORTED_SERVOS` (`fc_msp.c:494-505`, `:1501`), so the two must agree.
+- The nine `mix_0..mix_8` rule slots are not an output count. The rule table
+  stays nine entries on every target, so no configured mixer rule is dropped:
+  `MSP2_INAV_SERVO_MIXER` still emits all nine rows while `MSP2_INAV_MIXER`
+  reports only the usable outputs (9 rules, 5 outputs on FC_GY87).
+- `MSP_SET_SERVO_CONFIGURATION` accepts channels `0..count-1` only, and
+  `MSP2_INAV_SET_MIXER` validates byte 8 against the same count, so a
+  Configurator round-trip of the read value is accepted.
+- `MSP_SERVO` length follows the live outputs (`pwmOutputGetPulses()` is
+  already bounded by `TARGET_PWM_CHANNELS`). `MSP_MOTOR` keeps its fixed eight
+  zero slots because the fixed-wing mixer has no motors, and `MSP_RC` reports
+  receiver channels, which are unrelated to output capability.
+
+### 3.3 LED page
+
+The LED page reads and writes the configuration held by
+`main/led/led_config.c`: 128 iNav `ledConfig_t` records, 16 HSV colours, 45
+mode-colour indexes and the visual-beeper flag. Values survive through the
+version-12 LED block in `storage.c`; they are not part of the C1 table. The
+counts are iNav's (`io/ledstrip.h:24-30`):
+
+| Item | Count | Bytes each | Reply bytes |
+|---|---|---|---|
+| configurable colours | 16 | 4 (`h u16`, `s u8`, `v u8`) | 64 |
+| strip slots | 128 | 4 (legacy packed `uint32`) | 512 |
+| mode colours | 6 × 6 | 3 (`mode`, `direction`, `color`) | 108 |
+| special colours | 9 | 3 (`LED_SPECIAL`, index, `color`) | 27 |
+| mode-colour total | 45 triples | 3 | 135 |
+
+Strip slots default to zero. Colours and mode colours default to
+`pgResetFn_ledStripConfig()` (`io/ledstrip.c:112-158`): the first 14 HSV
+entries are iNav's palette and the two remaining slots are black. The writes
+are validated and stored in RAM (`MSP_EEPROM_WRITE` persists them):
+
+- `MSP_SET_LED_COLORS` (47) requires exactly 64 bytes.
+- `MSP_SET_LED_STRIP_CONFIG` (49) requires 5 bytes with `index < 128`.
+- `MSP2_INAV_SET_LED_STRIP_CONFIG_EX` (0x2049) requires 6 bytes: `index < 128`
+  plus iNav's packed `ledConfig_t` (8+8+8+4+6+6 bit fields = 5 bytes).
+- `MSP_SET_LED_STRIP_MODECOLOR` (221) requires one 3-byte triple and applies
+  `setModeColor()`'s bounds: `color < 16`; for `mode < 6` the index is a
+  direction (`< 6`), for `mode == 6` (`LED_SPECIAL`) it is a special-colour
+  index (`< 9`), and any other mode index is rejected.
+
+`MSP2_INAV_LED_STRIP_CONFIG_EX` (0x2048) replies with all 128 × 5-byte records
+(640 bytes), matching iNav's raw `ledConfig_t` serialisation. The project has no
+LED effect engine that paints pixels from these records; the feature flag gates
+the driver through `ledConfigStripWrite()`, and `ledstrip_length` re-inits the
+driver through `ledConfigSetStripLength()`.
+
+### 3.4 Transport limit
+
+`MSP_PORT_OUTBUF_SIZE` is 768 bytes, so both `MSP_LED_STRIP_CONFIG` (512-byte
+payload) and `MSP2_INAV_LED_STRIP_CONFIG_EX` (640-byte payload) fit with the
+header and checksum. The MSPv1 length byte cannot represent either size, so
+both are MSPv2-only replies.
 
 ## 4. Behaviour
 
@@ -143,6 +310,243 @@ Commands in V1 (payload bytes, no framing):
   not persist the value because there is no craft-name parameter.
 - `MSP_DATAFLASH_SUMMARY` mirrors iNav's `!USE_FLASHFS` branch: flags 0 and
   zero sectors, total size and used size.
+- `MSP2_PID` / `MSP2_SET_PID` are wired to the control service through the weak
+  hooks in `msp_fc.c`. The production strong implementations live in
+  `main/fc_main.c`:
+  `mspFcSnapshotPidBank()` returns `controlGetPidBank()` and
+  `mspFcStorePidBank()` returns `controlSetPidBank()`. The weak defaults stay
+  untouched, so a target without a control service still answers 44 zero bytes
+  and ACKs the write.
+- `MSP2_SET_PID` applies the whole parsed bank to the control service, which
+  updates the three axes it runs (`PID_ROLL`, `PID_PITCH`, `PID_YAW`) and
+  ignores the other eight `pidIndex_e` items. An axis whose terms changed has
+  its runtime state reset, so the ACK means the gains are live before the reply
+  is sent. The wire bank carries 11 axes, but only 3 are live control axes and
+  only those 3 persist: the storage layer serialises `pid_roll_*`,
+  `pid_pitch_*` and `pid_yaw_*`, so the remaining 8 are lost on reboot until
+  their controllers and parameters exist. `MSP_EEPROM_WRITE` remains the only
+  save command; `MSP2_SET_PID` does not persist by itself.
+- `MSP_CALIBRATION_DATA` (14) reads the C3 result. The axis-flag byte is `0x3F`
+  while the accelerometer group is loaded and in effect and `0` otherwise:
+  iNav sets the six face bits individually (`accGetCalibrationAxisFlags`,
+  `acceleration.c:323-336`), but C3 stores the accel trim as one group.
+  Accel zero is `calibResult_t::accelOffset` and accel gain is
+  `calibResult_t::accelScale`; the mag zero/gain and the opflow scale read
+  zero because this firmware has no source for them.
+- Calibration unit conversion: iNav's `accZero.raw` is the raw count at the
+  configured +-16 g scale, i.e. 2048 LSB/g, and C3's `accelOffset` is q15
+  normalised g with the same 1/2048 g LSB, so the zero maps one to one.
+  iNav's `accGain.raw` has unity 4096 (`acceleration.c:495`) and C3's
+  `accelScale` has unity 32767, so the gain maps as
+  `scale = round(wire * 32767 / 4096)` and
+  `wire = round(scale * 4096 / 32767)`.
+- `MSP_SET_CALIBRATION_DATA` (15) requires at least 18 bytes and validates the
+  whole frame before calling `calibSetAccelCalibration()`: every zero must be
+  within +-2048 and every gain within 1..4096. A rejected frame changes
+  nothing. The mag/opflow bytes that may follow (dataSize >= 20/22 in iNav) are
+  consumed and ignored. The write updates the live C3 result and the C1
+  parameters but never saves; `MSP_EEPROM_WRITE` (250) commits them.
+- `MSP_SET_REBOOT` (68) accepts 0 or 1 payload bytes and returns an empty ACK.
+  There is no platform reboot hook in this layer, so the ACK does not reset the
+  board; the host must power-cycle or pulse RST. Saves must be completed with
+  `MSP_EEPROM_WRITE` before that.
+- `MSP_EEPROM_WRITE` (250) uses the forced save, so a second request inside
+  the 1 s storage debounce window still reaches the backend and its ACK is
+  truthful. Periodic and disarm saves keep the debounce.
+- `MSP2_PID` reads the same live bank, so a write is visible in the readback
+  immediately. Axes without a controller read as zero.
+- `MSP2_COMMON_SERIAL_CONFIG` returns three 9-byte records, one per
+  `portConfig` port, with identifiers 0, 1 and 2 (`SERIAL_PORT_USART1..3`,
+  `io/serial.h:90-104`). A record is `identifier u8`, `functionMask u32` little
+  endian, then `msp_baudrateIndex`, `gps_baudrateIndex`,
+  `telemetry_baudrateIndex` and `peripheral_baudrateIndex` as u8
+  (`fc_msp.c:1055-1066`). The FC_GY87 defaults therefore read
+  `00 40 00 00 00 00 00 00 00 | 01 02 00 00 00 00 04 00 00 |
+  02 01 00 00 00 08 00 00 00`.
+- Function mask mapping, one bit per port because this firmware has one
+  function per port:
+
+  | `portFunction_t` | iNav `serialPortFunction_e` | Mask |
+  |---|---|---|
+  | `PORT_FUNCTION_NONE` | `FUNCTION_NONE` | 0 |
+  | `PORT_FUNCTION_MSP` | `FUNCTION_MSP` | `1 << 0` |
+  | `PORT_FUNCTION_GNSS` | `FUNCTION_GPS` | `1 << 1` |
+  | `PORT_FUNCTION_SERIAL_RX` | `FUNCTION_RX_SERIAL` | `1 << 6` |
+  | `PORT_FUNCTION_IBUS_ESC` | `FUNCTION_ESCSERIAL` | `1 << 18` |
+
+  `PORT_FUNCTION_IBUS_ESC` uses `FUNCTION_ESCSERIAL` rather than
+  `FUNCTION_TELEMETRY_IBUS` (`1 << 9`): the port is the IBUS ESC master chain,
+  iNav documents `FUNCTION_ESCSERIAL` as the ESC_SENSOR/SERIALSHOT function,
+  and the Configurator labels bit 18 `ESC`. Bit 9 is a telemetry-only
+  function.
+- The baud index table is Configurator 6.1 `BAUD_RATES_post1_6_3`
+  (`script.js:24259-24273`): 0 AUTO, 1 1200, 2 2400, 3 4800, 4 9600,
+  5 19200, 6 38400, 7 57600, 8 115200, 9 230400, 10 250000, 11 460800,
+  12 921600. Only the slot belonging to the function is filled and the other
+  three are zero: MSP uses the MSP slot, GNSS the GPS slot and IBUS_ESC the
+  peripheral slot. A `PORT_FUNCTION_SERIAL_RX` port reports all four slots as
+  AUTO because the Configurator table has no 420000 and the provider fixes the
+  RX baud. Any project baud without an exact index (420000) reports 0.
+- `MSP2_COMMON_SET_SERIAL_CONFIG` requires `dataSize % 9 == 0` and validates
+  every record before touching a parameter: the identifier must be 0..2, the
+  mask must be 0 or exactly one supported bit (two primary functions or an
+  unsupported bit are rejected), and every baud index must be at most 12.
+  Index 0 stores 0 (AUTO); the matching slot supplies the baud and a
+  `PORT_FUNCTION_SERIAL_RX` port stores 0. After the write the handler calls
+  `portConfigResolve()` on the resulting table. If that fails, every changed
+  `serial_port_N_function`/`serial_port_N_baud` is restored, `serialrx_uart`
+  is restored when it moved, and the request returns an error. The write does
+  not reconfigure a running UART: the new table is applied on the next boot,
+  and `MSP_EEPROM_WRITE` remains the save command.
+- `MSP_SELECT_SETTING` accepts a 0- or 1-byte payload. Profile 0 is the only
+  profile; any other index or a longer payload is rejected. A valid request
+  returns an empty ACK.
+- `MSP2_INAV_BATTERY_CONFIG` reads one battery profile and the meter
+  calibration parameters. The 29 bytes are, in order, `vbat_scale` u16,
+  `bat_voltage_src` u8, `bat_cells` u8, `vbat_cell_detect_voltage`,
+  `vbat_min_cell_voltage`, `vbat_max_cell_voltage`,
+  `vbat_warning_cell_voltage` (four u16), `current_meter_offset` u16,
+  `current_meter_scale` u16, `battery_capacity`, `battery_capacity_warning`,
+  `battery_capacity_critical` (three u32) and `battery_capacity_unit` u8.
+  With the compiled defaults the reply is
+  `00 00 00 00 A9 01 4A 01 A4 01 5E 01 00 00 00 00 00 00 00 00 00 00 00 00
+  00 00 00 00 00`.
+- `MSP2_INAV_SET_BATTERY_CONFIG` checks `dataSize == 29`, `bat_voltage_src`
+  0..1 and `battery_capacity_unit` 0..1 before it writes anything, then persists
+  every field through `paramSet`. A rejected frame leaves all fifteen battery
+  parameters unchanged; the current fields are read as signed 16-bit values to
+  match the iNav struct fields they represent.
+- `MSP2_INAV_MISC` carries the same battery data at offsets 16..40 (no current
+  calibration) and `MSP2_INAV_SET_MISC` updates that range through `paramSet`
+  after the existing rssi/PWM validation. Fields outside the battery range stay
+  unsaved and report zero, as before.
+- Single-profile deviation: `MSP2_INAV_SELECT_BATTERY_PROFILE` accepts a
+  one-byte index 0..2 and ACKs it, but this firmware stores exactly one battery
+  profile, so every index selects that profile and the index is not persisted.
+  The Configurator's profile switcher therefore succeeds without implying
+  profile 2 exists; `MSP2_INAV_STATUS` keeps reporting battery profile 0.
+- `MSP_CURRENT_METER_CONFIG` reports the meter parameters and the 16-bit
+  projection of `battery_capacity` (clamped by the writer).
+  `MSP_SET_CURRENT_METER_CONFIG` writes scale/offset/type and maps the 16-bit
+  capacity field onto `battery_capacity`.
+- `MSP_SENSOR_CONFIG` (96) is six bytes, one per class: `acc`, `baro`, `mag`,
+  `pitot`, `rangefinder`, `opflow`. Each byte is read from the parameter of the
+  same class (`acc_hardware`, `baro_hardware`, `mag_hardware`,
+  `pitot_hardware`, `rangefinder_hardware`, `opflow_hardware`), so the
+  Configurator's Sensors page shows the persisted choice. The compiled
+  defaults give `01 01 01 06 00 00` (autodetect for acc/baro/mag, MSP pitot,
+  none for the two classes without a driver).
+- `MSP_SET_SENSOR_CONFIG` (97) accepts exactly six bytes. The supported ids are
+  acc 0/1/2/3/4/11 (none, autodetect, MPU6000, MPU6500, MPU9250, MPU6050),
+  baro 0/1/2 (none, autodetect, BMP180/BMP085), mag 0/1/2/7 (none, autodetect,
+  HMC5883, QMC5883), pitot 0/1/6 (none, autodetect, MSP) and 0 only for
+  rangefinder and opflow, which have no driver. The whole frame is validated
+  first, so an unsupported id leaves all six parameters unchanged and returns
+  the error frame; a valid frame writes all six and reads back through 96.
+  `MSP_EEPROM_WRITE` (250) remains the save command.
+- `MSP_RSSI_CONFIG` (50) is one byte, iNav's `rxConfig()->rssi_channel`
+  (`fc_msp.c:1047-1049`). `MSP_SET_RSSI_CONFIG` (51) requires exactly one byte
+  in 0..18; 0 disables channel RSSI. The parameter bounds encode the same
+  window, and a rejected frame changes nothing.
+- `MSP_RX_MAP` (64) is `MAX_MAPPABLE_RX_INPUTS` = 4 bytes (`rx/rx.h:97`), read
+  from `rx_map_0..3`. Byte N is the input mapped to output channel N and the
+  compiled AETR default is `00 01 02 03`. `MSP_SET_RX_MAP` (65) requires
+  exactly four bytes, each 0..3, and validates all four before the first
+  `paramSet`; a rejected frame changes nothing.
+- `MSP_FAILSAFE_CONFIG` (75) is the 20-byte iNav layout (`fc_msp.c:1031-1045`):
+  delay u8, off delay u8, throttle u16, was-kill-switch u8 (always 0),
+  throttle low delay u16, procedure u8, recovery delay u8, fw roll angle i16,
+  fw pitch angle i16, fw yaw rate i16, stick motion threshold u16, minimum
+  distance u16, minimum-distance procedure u8. Every field maps to the existing
+  `failsafe_*` parameters; `failsafe_throttle` is new (r60). With compiled
+  defaults the reply is
+  `01 C8 E8 03 00 00 00 00 01 38 FF 64 00 D3 FF 32 00 00 00 01`.
+  `MSP_SET_FAILSAFE_CONFIG` (76) requires exactly 20 bytes and validates the
+  procedure enums (0..3) and every field range (delay/off/recovery 0..200,
+  throttle 1000..2000, low delay 0..300, fw angles +-800, yaw rate +-1000,
+  stick threshold 0..500, minimum distance 0..65000) before mutating anything;
+  a rejected frame leaves all twelve failsafe parameters unchanged. The
+  kill-switch byte is consumed and ignored, matching iNav.
+- Requests 32/33 (`MSP_BATTERY_CONFIG` / `MSP_SET_BATTERY_CONFIG`) are not in
+  the command table any more. The dispatcher returns `false`, the transport
+  answers with the `!` error frame, and `mspFcCommandName()` returns NULL. This
+  stops the Configurator from parsing an empty ACK as a battery payload.
+- The measurement path is untouched: this board has no voltage or current
+  sensor, so `MSP_ANALOG` and `MSP2_INAV_ANALOG` keep reporting zero volts and
+  zero amps. The battery parameters are configuration only.
+- `MSP2_INAV_STATUS` byte 8 is `0x00`: the Configurator reads the low nibble
+  as a 0-based control-profile index and the high nibble as a 0-based
+  battery-profile index, then displays `index + 1`. This firmware has one
+  control and one battery profile, so both indices are 0 and the page loads
+  "profile 1" instead of the non-existent "profile 2". The trailing
+  mixer-profile byte is unchanged.
+- `MSP2_INAV_SERVO_MIXER` emits exactly nine six-byte rule slots in output
+  order from the single `mixerTable_t`, independent of the target's usable
+  output count, so a configured rule is never silently dropped.
+  `targetChannel` is the rule-slot index;
+  `inputSource` 0..3 maps to stabilized roll/pitch/yaw/throttle. A
+  `MIXER_SRC_NONE` rule reads as input 0 with rate 0, i.e. an unused row.
+- Rate scale: iNav's mixer multiplies a 500 us input swing by `rate / 100`,
+  so wire 100 is the project's full 500 us deflection and one wire unit is
+  5 us. The read computes `round(abs(rate_us) * 100 / 500)` and carries
+  direction in the sign; the write inverts it with
+  `rate_us = abs(wire) * 5` in Q16.16.
+- `MSP2_INAV_SET_SERVO_MIXER` takes 1..9 six-byte rules. Every rule must pass
+  `targetChannel 0..8`, `inputSource 0..3`, `speed == 0`, `conditionId == 0`
+  and `|rate| <= 1000`; the whole request is validated before the first
+  `mixerRuleSet()`, so a later bad rule applies nothing. The existing offset
+  and neutral are preserved and negative rate means `reverse = true`.
+- `MSP2_INAV_SET_MIXER` accepts only the single custom-airplane descriptor
+  (`platformType 1`, `appliedMixerPreset 24`, `numberOfMotors 0`,
+  `numberOfServos` equal to the target's usable output count) and ACKs without
+  changing the table, because the firmware has one mixer table and no profile
+  storage. A round-trip of the `MSP2_INAV_MIXER` read value is accepted; the
+  9-PWM count is rejected on a 5-output build and vice versa.
+- `MSP2_COMMON_MOTOR_MIXER` returns an empty payload: a fixed wing has no
+  motor rules. `MSP2_COMMON_SET_MOTOR_MIXER` ACKs only an empty request and
+  rejects any rule bytes.
+- `MSP2_INAV_TIMER_OUTPUT_MODE` (0x200E) answers an empty request with an
+  empty ACK. This is the standard result of iNav's enumeration when the
+  hardware timer count is zero: it emits one `{timer index, output mode}` pair
+  per timer (`fc_msp.c:3935-3953`) and therefore none. This firmware drives PWM
+  through the platform HAL and has no timer table. A one-byte timer index is
+  out of range and returns the transport error frame; longer requests are
+  rejected the same way.
+- `MSP2_INAV_OUTPUT_MAPPING_EXT2` (0x210D) accepts only an empty request and
+  returns an empty ACK. This is the standard zero-length result of iterating
+  zero non-PWM timer entries; `MSP2_INAV_OUTPUT_MAPPING` (0x200A) already lists
+  every servo-class output (5 on FC_GY87, 9 on the 9-PWM targets), so there is
+  no extra pin label to report.
+- Logic-condition PG: `main/fc/logic_conditions.c` holds the static
+  64-entry `logicCondition_t` array, registered as PG 1016
+  `logic_conditions` (`parameter_group_ids.h:106`). Every record defaults to
+  `enabled = 0`, `activatorId = -1`, `operation = 0`, both operands
+  `type = 0, value = 0`, `flags = 0`, exactly iNav's
+  `pgResetFn_logicConditions`. The struct and 14-byte wire order follow iNav
+  master `logic_condition.h:218-229`; `activatorId` is signed and serialised as
+  `0xFF` when it is `-1`.
+- `MSP2_INAV_LOGIC_CONDITIONS_SINGLE` (0x203B) takes a one-byte index. For
+  index 0..63 it serialises that PG record; there is no hardcoded zero record.
+  Index >= 64, an empty request or a request longer than one byte is rejected.
+- `MSP2_INAV_SET_LOGIC_CONDITIONS` (0x2023) takes exactly 15 bytes: the index
+  byte followed by the same 14-byte record. Length and index are validated
+  before the PG is touched, so a rejected request changes nothing. The handler
+  never saves; `MSP_EEPROM_WRITE` (250) persists the block.
+- `MSP2_INAV_LOGIC_CONDITIONS_STATUS` (0x2026) returns the standard 256 bytes,
+  64 × u32. iNav writes `logicConditionGetValue(i)` per record; with no
+  programming engine here every value is the neutral zero. This is not a
+  condition record and does not read the PG.
+- `MSP2_INAV_LOGIC_CONDITIONS` (0x2022) is deprecated upstream and is not
+  registered, so it gets the transport error frame.
+- Remaining mixer-page deviation: this firmware has one mixer profile and no
+  hardware timer model. The 0x200E/0x210D ACKs are the standard zero-count
+  enumerations, not placeholders; 0x203B/0x2023/0x2026 operate on real
+  persisted PG 1016 storage. None of these commands allocates or reads a
+  sensor.
+- LED page commands read the compile-time empty configuration: `MSP_FEATURE`
+  keeps bit 16 clear and 46/48/127 return all-zero payloads of the iNav
+  lengths (64/512/135). The setters validate length, index and mode-colour
+  bounds and then ACK; they never touch `hal_ws2812` or the status LED.
 - Unknown command: `*replyLen = 0` and return `false`; the transport sends a
   short error or nothing.
 - No allocation; reply buffer is caller-owned.
@@ -152,19 +556,37 @@ Commands in V1 (payload bytes, no framing):
 - Small reply buffer: return `false`, write nothing.
 - Invalid snapshot (attitude not valid): `MSP_ATTITUDE` still replies with the
   last values; a missing sample is not an error.
+- Invalid serial-config write: the whole request is validated before any
+  parameter changes. A rejected request applies nothing; a coherent-looking
+  table that `portConfigResolve()` rejects is rolled back before the error
+  reply.
+- Invalid `MSP_SET_CALIBRATION_DATA`: a frame shorter than 18 bytes or an
+  accel zero/gain outside the representable range is rejected as a whole; the
+  calibration result and the C1 parameters are unchanged and nothing is saved.
+- Out-of-range `MSP2_INAV_TIMER_OUTPUT_MODE` timer index,
+  `MSP2_INAV_LOGIC_CONDITIONS_SINGLE` condition index, and
+  `MSP2_INAV_SET_LOGIC_CONDITIONS` index or request length return `false` with
+  `*replyLen == 0`; no PG record is modified and the transport sends the error
+  frame.
 - A handler never calls `printf`.
 
 ## 6. Resource budget
 
 | Item | Value |
 |---|---|
-| Flash | < 3 KB |
-| RAM | none beyond the reply buffer |
+| Flash | < 4 KB |
+| RAM | 1.25 KiB static (64 x 20-byte `logicCondition_t`), plus the reply buffer |
 | Latency | < 100 us per request |
 
 ## 7. Tests
 
 - `test_msp_fc`: byte-exact reply frames for each command.
+- `MSP_CALIBRATION_DATA`: 27 default bytes (`3F` then zero accel zero, gains
+  `00 10` per axis and zero mag/opflow fields); an 18-byte write -> read-back
+  of the accel fields; a 17-byte frame is rejected with no change; a zero
+  outside +-2048 or a gain outside 1..4096 is rejected; mag/opflow write bytes
+  never reach the reply.
+- `MSP_SET_REBOOT`: 0- and 1-byte requests ACK, a 2-byte request is rejected.
 - `MSP_FC_VARIANT`: the four bytes are `I`, `N`, `A`, `V` with no terminator.
 - Attitude conversion: 9000 centideg -> 900 (90.0 deg) for pitch; 1234
   centideg yaw -> 12 whole degrees.
@@ -172,6 +594,9 @@ Commands in V1 (payload bytes, no framing):
   degrees (the wire unit is whole degrees, not 0.1 deg).
 - `MSP_STATUS`: reply length is exactly 11 bytes and cycle time, sensor status,
   mode flags and profile sit at offsets 0, 4, 6 and 10.
+- `MSP_ANALOG`: reply length is exactly 7 bytes; RSSI is the `uint16` at offset
+  3 and amperage the `int16` at offset 5, matching `fc_msp.c:652-657` and
+  Configurator `script.js:24446`.
 - Arm-bit mapping: with the default table and aux 0 at 1500 us,
   `updateActivatedModes()` sets `BOXARM`; the `MSP_STATUS` bit then maps back
   through the `MSP_BOXIDS` index to permanent id 0 (`BOXARM`).
@@ -190,12 +615,120 @@ Commands in V1 (payload bytes, no framing):
   `MSP_FC_VERSION`, `MSP_NAME`, `MSP_BUILD_INFO`, `MSP_BOARD_INFO`, `MSP_UID`,
   `MSP_BOXIDS` and `MSP_DATAFLASH_SUMMARY` are each fed through
   `mspProcessByte()` and every one produces a `$X>` reply.
+- `test_control` covers the strong-hook target: `controlSetPidBank` →
+  `controlGetPidBank` round-trips the live axes, the written gain changes the
+  next control step, a gain change clears that axis' integrator, an unchanged
+  bank keeps it, and a NULL bank is rejected without a change. `test_msp_fc`
+  keeps the wire-level 44-byte read/write and the wrong-length rejection.
+- `MSP2_COMMON_SERIAL_CONFIG`: the FC_GY87 defaults produce exactly
+  `00 40 00 00 00 00 00 00 00 01 02 00 00 00 00 04 00 00
+  02 01 00 00 00 08 00 00 00`. `test_port_config_*` repeats the check for
+  every target from that target's expected defaults.
+- `MSP2_COMMON_SET_SERIAL_CONFIG`: writing port 2 as NONE and then as MSP with
+  baud index 8 reads back as mask `1 << 0` and MSP index 8, and
+  `portConfigResolve()` accepts the table. A request with a wrong length, an
+  unknown identifier, a conflicting mask (`MSP | GPS`), an unsupported bit or
+  baud index 13 is rejected with `*replyLen == 0` and leaves every parameter
+  unchanged.
+- `MSP2_COMMON_SET_SERIAL_CONFIG` rollback: a request that would leave no
+  `SERIAL_RX` port is rejected by `portConfigResolve()` and every changed
+  function/baud parameter is restored. Covered for all five
+  `test_port_config_*` targets.
+- `MSP_SELECT_SETTING`: 0-byte and 1-byte profile-0 requests ACK with
+  `*replyLen == 0`; profile 1 and a 2-byte payload are rejected.
+- Output capability (r64): `MSP2_INAV_MIXER` byte 8 is 5 on FC_GY87 and
+  `MSP_SERVO_CONFIGURATIONS` is 70 bytes, both equal to
+  `MIXER_USABLE_OUTPUTS(TARGET_PWM_CHANNELS)`; the same writer driven with 9
+  produces the 9-PWM wire shape, and `MSP_SET_SERVO_CONFIGURATION` accepts
+  channels 0..4 but rejects channel 5 and slot 8. `mspFcWriteInavMixer()`
+  covers both wire shapes without a second build target.
+- `MSP2_INAV_SERVO_MIXER`: the default nine rules are byte-exact
+  (`00 00 64 00 00 00`, `01 01 64 00 00 00`, `02 03 C8 00 00 00`,
+  `03 02 64 00 00 00`, then five zero-rate rows). A written source/rate/reverse
+  round-trips through `mixerRuleGet()`/`mixerRuleSet()` and the 0x2020 reply
+  while offset and neutral survive.
+- `MSP2_INAV_SET_SERVO_MIXER`: bad target, input source, speed, condition,
+  negative-beyond-range and oversized rate are rejected; a two-rule request
+  whose second rule is invalid leaves the table untouched.
+- `MSP2_INAV_SET_MIXER`: the custom-airplane descriptor ACKs and changes
+  nothing; platform 0, preset 23, one motor, a servo count other than the
+  target's (4 or 9 on FC_GY87) and a short frame are rejected.
+- `MSP2_COMMON_MOTOR_MIXER` is zero bytes; `MSP2_COMMON_SET_MOTOR_MIXER`
+  ACKs an empty payload and rejects one byte or nine bytes.
+- Mixer-page load path: `MSP2_INAV_TIMER_OUTPUT_MODE` (0x200E) and
+  `MSP2_INAV_OUTPUT_MAPPING_EXT2` (0x210D) answer empty requests with
+  `*replyLen == 0` and write nothing, while one-byte and two-byte payloads are
+  rejected.
+- `MSP2_INAV_LOGIC_CONDITIONS_SINGLE` (0x203B): index 0 and index 63 return the
+  default 14-byte record `00 FF 00 00 00 00 00 00 00 00 00 00 00 00`; index 64,
+  an empty payload and a two-byte payload are rejected. `mspFcCommandName()`
+  reports all five command names.
+- `MSP2_INAV_SET_LOGIC_CONDITIONS` (0x2023): a write at index 9 reads back
+  byte-exact through 0x203B and does not touch index 10; a 14- or 16-byte
+  request, index 64 and an empty request are rejected with no PG change.
+- `MSP2_INAV_LOGIC_CONDITIONS_STATUS` (0x2026): exactly 256 zero bytes; a
+  255-byte reply buffer is rejected.
+- `test_logic_conditions`: every one of the 64 defaults has `activatorId == -1`;
+  get/set bounds reject index 64 and NULL; the serialiser emits the iNav byte
+  order including `0xFF` for `-1` and little-endian signed `i32` values.
+- `test_storage`: version 10 round-trips a logic record and every parameter;
+  a version-9 blob loads the parameters and resets all conditions; a
+  0x2023-equivalent write survives save and reload byte-exact.
+- `MSP2_INAV_STATUS` byte 8 is `0x00` (control profile 0, battery profile 0).
+- `MSP2_INAV_BATTERY_CONFIG`: the default reply is the byte-exact 29-byte
+  frame above; a written frame reads back field for field through 0x2005.
+- `MSP2_INAV_SET_BATTERY_CONFIG`: a wrong length, `voltage_source` 2 or 0xFF and
+  `unit` 2 or 0xFF are rejected, and every battery parameter keeps its previous
+  value.
+- `MSP2_INAV_MISC`: the default battery range is byte-exact and a 0x2004 write
+  round-trips into both 0x2005 and the parameters; an invalid battery source or
+  unit leaves all fifteen battery parameters unchanged.
+- `MSP2_INAV_SELECT_BATTERY_PROFILE`: indexes 0, 1 and 2 ACK; 3, an empty
+  payload and a two-byte payload are rejected.
+- `MSP_CURRENT_METER_CONFIG` 40/41: a 7-byte write of scale 400, offset -500,
+  type 2 and capacity 1500 reads back byte for byte and updates the four
+  parameters.
+- `MSP_RSSI_CONFIG` 50/51: the default reply is one zero byte; channel 18 is
+  accepted and reads back; 19, a two-byte frame and an empty frame are rejected
+  with the stored value unchanged.
+- `MSP_RX_MAP` 64/65: the default reply is `00 01 02 03`; the reverse mapping
+  `03 02 01 00` round-trips; a byte above 3 and three-/five-byte frames are
+  rejected with all four parameters unchanged.
+- `MSP_FAILSAFE_CONFIG` 75: the default reply is the 20 bytes shown in §4.
+- `MSP_SET_FAILSAFE_CONFIG` 76: a full 20-byte frame round-trips byte-exact
+  through 75 and updates all twelve parameters; 19/21-byte frames, an empty
+  frame, delay 201, off delay 201, throttle 999/2001, low delay 301, procedure
+  4, recovery delay 201, roll +-801, pitch -801, yaw 1001, stick threshold 501,
+  minimum distance 65001 and minimum-distance procedure 4 are each rejected
+  with no parameter change.
+- `MSP_SENSOR_CONFIG` 96: the default reply is byte-exact
+  `01 01 01 06 00 00`; setting the parameters to 11/2/7/6/0/0 changes the reply
+  to `0B 02 07 06 00 00`.
+- `MSP_SET_SENSOR_CONFIG` 97: a 6-byte frame 11/2/7/6/0/0 persists all six and
+  reads back through 96; a 5-byte frame, acc 12, baro 3, mag 5, pitot 2,
+  rangefinder 1 and opflow 1 are each rejected with every parameter unchanged.
+  The test also pins `pgRegistryFindByParam()` and one contiguous 2003 range for
+  all seven sensor parameters.
+- `MSP_BATTERY_CONFIG` / `MSP_SET_BATTERY_CONFIG`: ids 32/33 are absent from the
+  command table, the dispatcher returns `false`, and the encoded error frames
+  are `$M! 00 20 20` and `$M! 00 21 21`.
 - Reply buffer of 2 bytes does not overflow.
 - Failing input: `replySize == 0` returns `false` and writes nothing.
 - Failing input: a command id outside the table (for example 109) leaves
   `*replyLen == 0` and returns `false`.
 - Failing input: `MSP_RAW_IMU` without a sample returns 18 zero bytes instead of
   rejecting the request.
+
+- LED page read shape: `MSP_FEATURE` replies 4 bytes with bit 16 clear;
+  `MSP_LED_COLORS` is exactly 64 zero bytes, `MSP_LED_STRIP_CONFIG` exactly
+  512 zero bytes and `MSP_LED_STRIP_MODECOLOR` exactly 135 zero bytes, each
+  followed by an unwritten sentinel byte; 0x2048 is an empty ACK.
+- LED page writes: 47 accepts 64 bytes and rejects 63/65; 49 accepts index 127
+  and rejects index 128 and 4/6-byte frames; 221 accepts a mode triple, the
+  last direction with the last colour and `LED_SPECIAL` with the last special
+  index, and rejects 2/4-byte frames, colour 16, mode 7, direction 6 and
+  special index 9; 0x2049 accepts 6 bytes at index 127 and rejects index 128
+  and 5/7-byte frames.
 
 ## 8. Acceptance evidence
 

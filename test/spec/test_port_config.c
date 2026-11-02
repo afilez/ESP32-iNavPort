@@ -22,6 +22,7 @@
 #include "param.h"
 #include "param_defaults.h"
 #include "pg_registry.h"
+#include "pwm/output_slot.h"
 #include "storage.h"
 
 #include <stdint.h>
@@ -41,15 +42,7 @@ typedef struct {
     uint8_t serialRxUart;
 } expectedConfig_t;
 
-#if defined(CONFIG_TARGET_ESP32C6_4UART) && CONFIG_TARGET_ESP32C6_4UART
-static const expectedConfig_t s_expected = {
-    { { PORT_FUNCTION_SERIAL_RX, PORT_PROVIDER_SBUS, SERIAL_FUNCTION_RX_SERIAL, 100000 },
-      { PORT_FUNCTION_NONE, PORT_PROVIDER_CRSF, 0, 0 },
-      { PORT_FUNCTION_NONE, PORT_PROVIDER_CRSF, 0, 0 },
-      { PORT_FUNCTION_MSP, PORT_PROVIDER_CRSF, SERIAL_FUNCTION_MSP, 115200 } },
-    PORT_PROVIDER_SBUS, 0
-};
-#elif defined(CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM) && CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM
+#if defined(CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM) && CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM
 static const expectedConfig_t s_expected = {
     { { PORT_FUNCTION_SERIAL_RX, PORT_PROVIDER_IBUS, SERIAL_FUNCTION_RX_SERIAL, 115200 },
       { PORT_FUNCTION_IBUS_ESC, PORT_PROVIDER_IBUS, SERIAL_FUNCTION_ESCSERIAL, 115200 },
@@ -405,7 +398,7 @@ static void test_storage_round_trip(void)
     TEST_ASSERT_EQUAL_MEMORY(&written, &readBack, sizeof(written));
 }
 
-static void test_storage_v12_migration(void)
+static void test_storage_v12_blob_is_discarded(void)
 {
     uint8_t blob[8192];
     uint8_t v12[8192];
@@ -415,9 +408,12 @@ static void test_storage_v12_migration(void)
     serialConfig_t resolved;
     portFunction_t fn = PORT_FUNCTION_NONE;
 
+    int32_t attKp = 0;
+
     TEST_ASSERT_TRUE(paramSet("serial_port_1_function", PORT_FUNCTION_GNSS,
                               &applied));
     TEST_ASSERT_TRUE(paramSet("serial_port_1_baud", 9600, &applied));
+    TEST_ASSERT_TRUE(paramSet("att_kp", 4321, &applied));
     TEST_ASSERT_TRUE(storageSave());
     TEST_ASSERT_TRUE(halStorageRead(blob, sizeof(blob), &length) > 0);
 
@@ -450,14 +446,20 @@ static void test_storage_v12_migration(void)
     TEST_ASSERT_TRUE(halStorageWrite(v12, v12Length));
 
     TEST_ASSERT_TRUE(paramDefaults());
-    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_FALSE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(1, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(1, storageBlockResetCount());
+    TEST_ASSERT_TRUE(paramGet("att_kp", &attKp));
+    TEST_ASSERT_EQUAL_INT32(32768, attKp);
     TEST_ASSERT_TRUE(portConfigGetSerialConfig(&resolved));
     TEST_ASSERT_TRUE(portFunctionFromMask(
         resolved.portConfigs[1].functionMask, &fn));
-    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_GNSS, fn);
-    TEST_ASSERT_EQUAL_UINT8(serialBaudIndex(9600),
-                            resolved.portConfigs[1]
-                                .baudIndex[SERIAL_BAUD_SLOT_GPS]);
+    {
+        int32_t defaultFunction = 0;
+
+        TEST_ASSERT_TRUE(paramGet("serial_port_1_function", &defaultFunction));
+        TEST_ASSERT_EQUAL_INT((int)defaultFunction, (int)fn);
+    }
 }
 
 static void appendExpectedSerialRows(void)
@@ -829,282 +831,7 @@ static void test_storage_block_size(void)
     TEST_ASSERT_EQUAL_size_t(0u, portConfigStorageBlob(blob, 31u));
 }
 
-#if defined(CONFIG_TARGET_ESP32C6_4UART) && CONFIG_TARGET_ESP32C6_4UART
-static void test_4uart_target_binding(void)
-{
-    static const int8_t pwmPins[TARGET_PWM_CHANNELS] = TARGET_PWM_PINS;
-    serialConfig_t cfg;
-    portConfig_t resolved;
-    char err[96] = "";
 
-    TEST_ASSERT_EQUAL_STRING("ESP32C6_4UART", TARGET_NAME);
-    TEST_ASSERT_EQUAL_INT(2, TARGET_MAX_RC_COUNT);
-    /* C6 has no third HP UART; port 2 must stay disabled so the LP MSP path
-     * on port 3 remains usable. */
-    TEST_ASSERT_EQUAL_INT(0, TARGET_PORT2_ENABLE);
-    TEST_ASSERT_EQUAL_INT(16, TARGET_PORT0_TX);
-    TEST_ASSERT_EQUAL_INT(17, TARGET_PORT0_RX);
-    TEST_ASSERT_EQUAL_INT(0, TARGET_PORT1_TX);
-    TEST_ASSERT_EQUAL_INT(1, TARGET_PORT1_RX);
-    TEST_ASSERT_EQUAL_INT(2, TARGET_PORT2_TX);
-    TEST_ASSERT_EQUAL_INT(3, TARGET_PORT2_RX);
-    TEST_ASSERT_EQUAL_INT(4, TARGET_LP_UART_RX);
-    TEST_ASSERT_EQUAL_INT(-1, TARGET_LP_UART_TX);
-    TEST_ASSERT_EQUAL_INT(6, TARGET_I2C_SDA);
-    TEST_ASSERT_EQUAL_INT(7, TARGET_I2C_SCL);
-    TEST_ASSERT_EQUAL_UINT32(400000u, TARGET_I2C_HZ);
-    TEST_ASSERT_EQUAL_INT(6, TARGET_PWM_CHANNELS);
-    TEST_ASSERT_EQUAL_INT(6, (int)(sizeof(pwmPins) / sizeof(pwmPins[0])));
-    TEST_ASSERT_EQUAL_INT(5, pwmPins[0]);
-    TEST_ASSERT_EQUAL_INT(9, pwmPins[1]);
-    TEST_ASSERT_EQUAL_INT(14, pwmPins[2]);
-    TEST_ASSERT_EQUAL_INT(18, pwmPins[3]);
-    TEST_ASSERT_EQUAL_INT(19, pwmPins[4]);
-    TEST_ASSERT_EQUAL_INT(20, pwmPins[5]);
-
-    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
-    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_RX_SERIAL,
-                             cfg.portConfigs[0].functionMask);
-    for (uint8_t slot = 0; slot < SERIAL_BAUD_SLOT_COUNT; ++slot) {
-        TEST_ASSERT_EQUAL_UINT8(PORT_CONFIG_BAUD_AUTO,
-                                cfg.portConfigs[0].baudIndex[slot]);
-        TEST_ASSERT_EQUAL_UINT8(PORT_CONFIG_BAUD_AUTO,
-                                cfg.portConfigs[1].baudIndex[slot]);
-        TEST_ASSERT_EQUAL_UINT8(PORT_CONFIG_BAUD_AUTO,
-                                cfg.portConfigs[2].baudIndex[slot]);
-    }
-    TEST_ASSERT_EQUAL_UINT32(0u, cfg.portConfigs[1].functionMask);
-    TEST_ASSERT_EQUAL_UINT32(0u, cfg.portConfigs[2].functionMask);
-    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_MSP,
-                             cfg.portConfigs[3].functionMask);
-    TEST_ASSERT_EQUAL_UINT8(serialBaudIndex(115200u),
-                            cfg.portConfigs[3].baudIndex[SERIAL_BAUD_SLOT_MSP]);
-    for (uint8_t slot = 1; slot < SERIAL_BAUD_SLOT_COUNT; ++slot) {
-        TEST_ASSERT_EQUAL_UINT8(PORT_CONFIG_BAUD_AUTO,
-                                cfg.portConfigs[3].baudIndex[slot]);
-    }
-
-    TEST_ASSERT_TRUE(portConfigResolve(&resolved, err, sizeof(err)));
-    TEST_ASSERT_EQUAL_INT(PORT_PROVIDER_SBUS, resolved.serialRxProvider);
-    TEST_ASSERT_EQUAL_UINT8(0u, resolved.serialRxUart);
-    TEST_ASSERT_TRUE(resolved.serialRxInvert);
-}
-#endif
-
-#if defined(CONFIG_TARGET_ESP32C6_4UART) && CONFIG_TARGET_ESP32C6_4UART
-static bool poolHasPin(const int8_t *pins, uint8_t count, int8_t pin)
-{
-    for (uint8_t i = 0; i < count; ++i) {
-        if (pins[i] == pin) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static void test_pin_resource_pool_progression(void)
-{
-    static const int8_t baseline[6] = {5, 9, 14, 18, 19, 20};
-    int8_t pool[16];
-    pinResourceUsage_t usage = {
-        .uartFunctionMask = {SERIAL_FUNCTION_RX_SERIAL,
-                             SERIAL_FUNCTION_MSP,
-                             SERIAL_FUNCTION_GPS,
-                             SERIAL_FUNCTION_MSP},
-        .i2cBound = true,
-        .ledStripEnabled = true,
-        .statusLedEnabled = true,
-        .beeperEnabled = false,
-        .beeperPin = 255,
-    };
-    size_t tableCount = 0;
-    uint8_t count;
-
-    TEST_ASSERT_NOT_NULL(targetPinResources(&tableCount));
-    TEST_ASSERT_EQUAL_UINT32(13u, (uint32_t)tableCount);
-
-    count = pinResourcePwmPins(&usage, pool, sizeof(pool));
-    TEST_ASSERT_EQUAL_UINT8(6, count);
-    for (uint8_t i = 0; i < 6; ++i) {
-        TEST_ASSERT_EQUAL_INT8(baseline[i], pool[i]);
-    }
-
-    usage.ledStripEnabled = false;
-    count = pinResourcePwmPins(&usage, pool, sizeof(pool));
-    TEST_ASSERT_EQUAL_UINT8(7, count);
-    TEST_ASSERT_TRUE(poolHasPin(pool, count, 8));
-    TEST_ASSERT_FALSE(poolHasPin(pool, count, 6));
-
-    usage.i2cBound = false;
-    count = pinResourcePwmPins(&usage, pool, sizeof(pool));
-    TEST_ASSERT_EQUAL_UINT8(9, count);
-    TEST_ASSERT_TRUE(poolHasPin(pool, count, 6));
-    TEST_ASSERT_TRUE(poolHasPin(pool, count, 7));
-    TEST_ASSERT_FALSE(poolHasPin(pool, count, 0));
-
-    usage.uartFunctionMask[2] = 0;
-    count = pinResourcePwmPins(&usage, pool, sizeof(pool));
-    TEST_ASSERT_EQUAL_UINT8(11, count);
-    TEST_ASSERT_TRUE(poolHasPin(pool, count, 2));
-    TEST_ASSERT_TRUE(poolHasPin(pool, count, 3));
-    TEST_ASSERT_FALSE(poolHasPin(pool, count, 0));
-
-    usage.uartFunctionMask[1] = 0;
-    count = pinResourcePwmPins(&usage, pool, sizeof(pool));
-    TEST_ASSERT_EQUAL_UINT8(13, count);
-    TEST_ASSERT_TRUE(poolHasPin(pool, count, 0));
-    TEST_ASSERT_TRUE(poolHasPin(pool, count, 1));
-    TEST_ASSERT_FALSE(poolHasPin(pool, count, 16));
-
-    usage.uartFunctionMask[0] = 0;
-    count = pinResourcePwmPins(&usage, pool, sizeof(pool));
-    TEST_ASSERT_EQUAL_UINT8(15, count);
-    TEST_ASSERT_TRUE(poolHasPin(pool, count, 16));
-    TEST_ASSERT_TRUE(poolHasPin(pool, count, 17));
-
-    /* The PWM peripheral caps the pool; the lowest-priority pins stay out. */
-    usage.ledStripEnabled = true;
-    count = pinResourcePwmPins(&usage, pool, PIN_RESOURCE_MAX_OUTPUTS);
-    TEST_ASSERT_EQUAL_UINT8(PIN_RESOURCE_MAX_OUTPUTS, count);
-
-    /* With every UART bound there is headroom, so the indicator LED pin
-     * appears only while feature_status_led is off. */
-    usage = (pinResourceUsage_t){
-        .uartFunctionMask = {SERIAL_FUNCTION_RX_SERIAL, SERIAL_FUNCTION_MSP,
-                             SERIAL_FUNCTION_GPS, SERIAL_FUNCTION_MSP},
-        .i2cBound = true,
-        .ledStripEnabled = true,
-        .statusLedEnabled = true,
-        .beeperEnabled = false,
-        .beeperPin = 255,
-    };
-    count = pinResourcePwmPins(&usage, pool, sizeof(pool));
-    TEST_ASSERT_EQUAL_UINT8(6, count);
-    TEST_ASSERT_FALSE(poolHasPin(pool, count, 15));
-
-    usage.statusLedEnabled = false;
-    count = pinResourcePwmPins(&usage, pool, sizeof(pool));
-    TEST_ASSERT_EQUAL_UINT8(7, count);
-    TEST_ASSERT_TRUE(poolHasPin(pool, count, 15));
-
-    usage.statusLedEnabled = true;
-    usage.beeperEnabled = true;
-    usage.beeperPin = 5;
-    count = pinResourcePwmPins(&usage, pool, sizeof(pool));
-    TEST_ASSERT_EQUAL_UINT8(5, count);
-    TEST_ASSERT_FALSE(poolHasPin(pool, count, 5));
-}
-
-static void test_pin_resource_beeper_and_led_availability(void)
-{
-    pinResourceUsage_t usage = {
-        .uartFunctionMask = {SERIAL_FUNCTION_RX_SERIAL, 0u, 0u,
-                             SERIAL_FUNCTION_MSP},
-        .i2cBound = false,
-        .ledStripEnabled = true,
-        .statusLedEnabled = true,
-        .beeperEnabled = false,
-        .beeperPin = 255,
-    };
-
-    TEST_ASSERT_FALSE(pinResourcePinAvailable(&usage, 255));
-    TEST_ASSERT_FALSE(pinResourcePinAvailable(&usage, 16));
-    TEST_ASSERT_FALSE(pinResourcePinAvailable(&usage, 15));
-    TEST_ASSERT_FALSE(pinResourcePinAvailable(&usage, 8));
-
-    usage.statusLedEnabled = false;
-    TEST_ASSERT_TRUE(pinResourcePinAvailable(&usage, 15));
-    TEST_ASSERT_TRUE(pinResourcePinAvailable(&usage, 6));
-    TEST_ASSERT_TRUE(pinResourcePinAvailable(&usage, 21));
-
-    usage.uartFunctionMask[0] = 0u;
-    TEST_ASSERT_TRUE(pinResourcePinAvailable(&usage, 16));
-}
-
-static void test_pin_resource_capture_uses_live_config(void)
-{
-    int8_t pool[16];
-    pinResourceUsage_t usage;
-    uint8_t count;
-    int32_t applied = 0;
-
-    portConfigInit();
-    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, &applied));
-    pinResourceCaptureUsage(&usage);
-    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_RX_SERIAL,
-                             usage.uartFunctionMask[0]);
-    TEST_ASSERT_EQUAL_UINT32(0u, usage.uartFunctionMask[1]);
-    TEST_ASSERT_EQUAL_UINT32(0u, usage.uartFunctionMask[2]);
-    TEST_ASSERT_FALSE(usage.i2cBound);
-    TEST_ASSERT_TRUE(usage.ledStripEnabled);
-    TEST_ASSERT_TRUE(usage.statusLedEnabled);
-    TEST_ASSERT_FALSE(usage.beeperEnabled);
-    TEST_ASSERT_EQUAL_INT16(255, usage.beeperPin);
-
-    /* Default binding: UART0 owns 16/17, UART1/2 and I2C return their pins,
-     * the strip keeps GPIO8. */
-    count = pinResourcePwmPins(&usage, pool, PIN_RESOURCE_MAX_OUTPUTS);
-    TEST_ASSERT_EQUAL_UINT8(12, count);
-    TEST_ASSERT_TRUE(poolHasPin(pool, count, 0));
-    TEST_ASSERT_TRUE(poolHasPin(pool, count, 1));
-    TEST_ASSERT_TRUE(poolHasPin(pool, count, 2));
-    TEST_ASSERT_TRUE(poolHasPin(pool, count, 3));
-    TEST_ASSERT_TRUE(poolHasPin(pool, count, 6));
-    TEST_ASSERT_TRUE(poolHasPin(pool, count, 7));
-    TEST_ASSERT_FALSE(poolHasPin(pool, count, 8));
-    TEST_ASSERT_FALSE(poolHasPin(pool, count, 16));
-
-    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 0, &applied));
-    pinResourceCaptureUsage(&usage);
-    TEST_ASSERT_FALSE(usage.ledStripEnabled);
-    count = pinResourcePwmPins(&usage, pool, sizeof(pool));
-    TEST_ASSERT_EQUAL_UINT8(13, count);
-    TEST_ASSERT_TRUE(poolHasPin(pool, count, 8));
-
-    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, &applied));
-
-    TEST_ASSERT_TRUE(paramSet("feature_status_led", 0, &applied));
-    pinResourceCaptureUsage(&usage);
-    TEST_ASSERT_FALSE(usage.statusLedEnabled);
-    TEST_ASSERT_TRUE(paramSet("feature_status_led", 1, &applied));
-    pinResourceCaptureUsage(&usage);
-    TEST_ASSERT_TRUE(usage.statusLedEnabled);
-}
-
-/*
- * The MSP servo count is the logical MAX_SUPPORTED_SERVOS (16), decoupled from
- * the runtime PWM pool: the pin pool only decides how many outputs the mixer
- * writes, never how many servo slots MSP reports.
- */
-static void test_msp_servo_count_is_logical_maximum(void)
-{
-    const uint8_t pool[] = { 8, 11, 0 };
-
-    for (size_t i = 0; i < sizeof(pool) / sizeof(pool[0]); i++) {
-        mixerSetUsableOutputs(pool[i]);
-        TEST_ASSERT_EQUAL_UINT8(MAX_SUPPORTED_SERVOS, mspFcServoCount());
-    }
-}
-
-/*
- * mixerUsableOutputs() keeps its physical meaning: the runtime pool overrides
- * the build-time declaration, 0 falls back to the declaration, and 0 declared
- * means "no usable output".  The old "fall back to nine rule slots" behaviour
- * is gone.
- */
-static void test_usable_outputs_follow_runtime_pool(void)
-{
-    mixerSetUsableOutputs(8);
-    TEST_ASSERT_EQUAL_UINT8(8, mixerUsableOutputs(5));
-
-    mixerSetUsableOutputs(0);
-    TEST_ASSERT_EQUAL_UINT8(5, mixerUsableOutputs(5));
-
-    TEST_ASSERT_EQUAL_UINT8(0, mixerUsableOutputs(0));
-
-    mixerSetUsableOutputs(0);
-}
-#endif
 
 int main(void)
 {
@@ -1121,7 +848,7 @@ int main(void)
     RUN_TEST(test_escs_erial_uses_ibus_provider);
     RUN_TEST(test_describe_uses_rates);
     RUN_TEST(test_storage_round_trip);
-    RUN_TEST(test_storage_v12_migration);
+    RUN_TEST(test_storage_v12_blob_is_discarded);
     RUN_TEST(test_cli_serial_output);
     RUN_TEST(test_cli_serial_set_and_save);
     RUN_TEST(test_cli_serial_rejects_invalid_input);
@@ -1135,13 +862,5 @@ int main(void)
     RUN_TEST(test_port_map_has_four_ports);
     RUN_TEST(test_sbus_frame_is_8e2);
     RUN_TEST(test_storage_block_size);
-#if defined(CONFIG_TARGET_ESP32C6_4UART) && CONFIG_TARGET_ESP32C6_4UART
-    RUN_TEST(test_4uart_target_binding);
-    RUN_TEST(test_pin_resource_pool_progression);
-    RUN_TEST(test_pin_resource_beeper_and_led_availability);
-    RUN_TEST(test_pin_resource_capture_uses_live_config);
-    RUN_TEST(test_msp_servo_count_is_logical_maximum);
-    RUN_TEST(test_usable_outputs_follow_runtime_pool);
-#endif
     return UNITY_END();
 }

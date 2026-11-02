@@ -7,6 +7,8 @@
 
 #include "nav/ubx_cfg.h"
 
+#include "config/param.h"
+#include "fc_log.h"
 #include "nav/gnss_uart.h"
 #include "platform.h"
 
@@ -25,10 +27,12 @@
 #define UBX_ID_CFG_PRT 0x00U
 #define UBX_ID_CFG_MSG 0x01U
 #define UBX_ID_CFG_RATE 0x08U
+#define UBX_ID_CFG_SBAS 0x32U
+#define UBX_ID_CFG_GNSS 0x3EU
 #define UBX_ID_CFG_NAV5 0x24U
 
 #define UBX_MAX_PAYLOAD 128U
-#define UBX_TX_MAX (6U + 40U + 2U)
+#define UBX_TX_MAX (6U + UBX_MAX_PAYLOAD + 2U)
 #define UBX_VER_SW_LEN 30U
 #define UBX_STEP_TIMEOUT_MS 200U
 #define UBX_MAX_RETRIES 3U
@@ -38,17 +42,46 @@
 #define UBX_PRT_MODE_8N1 0x000008D0UL
 #define UBX_PRT_BAUD_9600 9600UL
 #define UBX_PRT_PROTO_UBX_NMEA 0x0003U
-#define UBX_RATE_5HZ_MS 200U
+#define UBX_RATE_MIN_HZ 5U
+#define UBX_RATE_MAX_HZ 200U
+#define UBX_RATE_NAV_CYCLES 1U
+#define UBX_RATE_TIME_REF_GPS 1U
 #define UBX_NAV5_DYN_AIRBORNE_2G 7U
 #define UBX_MSG_NMEA_CLASS 0xF0U
 #define UBX_MSG_GGA_ID 0x00U
 #define UBX_MSG_RMC_ID 0x04U
 #define UBX_MSG_RATE_ON 1U
 
+#define UBX_SBAS_MODE_DISABLED 2U
+#define UBX_SBAS_MODE_ENABLED 3U
+#define UBX_SBAS_USAGE 3U
+#define UBX_SBAS_MAX_CHANNELS 3U
+#define UBX_SBAS_NONE 6U
+#define UBX_SBAS_MODE_COUNT 7U
+#define UBX_SBAS_PRN_BIT(prn) (1UL << ((prn) - 120))
+
+#define UBX_GNSS_MSG_VER 0U
+#define UBX_GNSS_TRK_CH_HW_UNSET 0U
+#define UBX_GNSS_TRK_CH_USE_HW_MAX 0xFFU
+#define UBX_GNSS_BLOCK_COUNT 7U
+#define UBX_GNSS_BLOCK_LEN 8U
+#define UBX_GNSS_ENABLE 0x00000001UL
+#define UBX_GNSS_SIG_CFG_L1 0x00010000UL
+#define UBX_GNSS_ID_GPS 0U
+#define UBX_GNSS_ID_SBAS 1U
+#define UBX_GNSS_ID_GALILEO 2U
+#define UBX_GNSS_ID_BEIDOU 3U
+#define UBX_GNSS_ID_IMES 4U
+#define UBX_GNSS_ID_QZSS 5U
+#define UBX_GNSS_ID_GLONASS 6U
+#define UBX_GNSS_RES_TRK_CH 4U
+
 typedef enum {
     UBX_STEP_MON_VER = 0,
     UBX_STEP_CFG_PRT,
     UBX_STEP_CFG_RATE,
+    UBX_STEP_CFG_SBAS,
+    UBX_STEP_CFG_GNSS,
     UBX_STEP_CFG_NAV5,
     UBX_STEP_CFG_MSG_GGA,
     UBX_STEP_CFG_MSG_RMC,
@@ -93,12 +126,23 @@ static const uint8_t s_cfgPrtPayload[] = {
     0x00U, 0x00U, 0x00U, 0x00U
 };
 
-static const uint8_t s_cfgRatePayload[] = {
-    (uint8_t)(UBX_RATE_5HZ_MS & 0xFFU),
-    (uint8_t)((UBX_RATE_5HZ_MS >> 8) & 0xFFU),
-    0x01U, 0x00U,
-    0x01U, 0x00U
+/*
+ * iNav configureSBAS() scan masks (gps_ublox.c:64-72), indexed by
+ * gps_sbas_mode: AUTO, EGNOS, WAAS, MSAS, GAGAN, SPAN, NONE.
+ */
+static const uint32_t s_sbasScanMode1[UBX_SBAS_MODE_COUNT] = {
+    0x00000000UL,
+    UBX_SBAS_PRN_BIT(121) | UBX_SBAS_PRN_BIT(123) | UBX_SBAS_PRN_BIT(126) |
+        UBX_SBAS_PRN_BIT(136) | UBX_SBAS_PRN_BIT(150),
+    UBX_SBAS_PRN_BIT(131) | UBX_SBAS_PRN_BIT(133) | UBX_SBAS_PRN_BIT(135) |
+        UBX_SBAS_PRN_BIT(138),
+    UBX_SBAS_PRN_BIT(129) | UBX_SBAS_PRN_BIT(137) | UBX_SBAS_PRN_BIT(139),
+    UBX_SBAS_PRN_BIT(127) | UBX_SBAS_PRN_BIT(128) | UBX_SBAS_PRN_BIT(132),
+    UBX_SBAS_PRN_BIT(122),
+    0x00000000UL,
 };
+
+static uint8_t s_stepPayload[UBX_MAX_PAYLOAD];
 
 static const uint8_t s_cfgNav5Payload[36] = {
     0x01U, 0x00U,
@@ -271,6 +315,110 @@ static void rxByte(uint8_t value)
     }
 }
 
+uint16_t ubxCfgBuildRate(uint8_t *out, uint16_t navHz)
+{
+    uint16_t measRate;
+
+    if (out == NULL) {
+        return 0U;
+    }
+    if (navHz < UBX_RATE_MIN_HZ) {
+        navHz = UBX_RATE_MIN_HZ;
+    } else if (navHz > UBX_RATE_MAX_HZ) {
+        navHz = UBX_RATE_MAX_HZ;
+    }
+    measRate = (uint16_t)(1000U / navHz);
+
+    out[0] = (uint8_t)(measRate & 0xFFU);
+    out[1] = (uint8_t)((measRate >> 8) & 0xFFU);
+    out[2] = UBX_RATE_NAV_CYCLES;
+    out[3] = 0U;
+    out[4] = UBX_RATE_TIME_REF_GPS;
+    out[5] = 0U;
+    return 6U;
+}
+
+/*
+ * u-blox CFG-SBAS payload order: mode, usage, maxSBAS, scanmode2, scanmode1
+ * (uint32 little endian, UBX-13003221).  usage, maxSBAS and scanmode2 use
+ * iNav's configureSBAS() values; only the mode and scanmask follow the
+ * gps_sbas_mode parameter.
+ */
+uint16_t ubxCfgBuildSbas(uint8_t *out, uint8_t mode)
+{
+    uint8_t index = mode < UBX_SBAS_MODE_COUNT ? mode : UBX_SBAS_NONE;
+    uint32_t scan = s_sbasScanMode1[index];
+
+    if (out == NULL) {
+        return 0U;
+    }
+    out[0] = index == UBX_SBAS_NONE ? UBX_SBAS_MODE_DISABLED
+                                    : UBX_SBAS_MODE_ENABLED;
+    out[1] = UBX_SBAS_USAGE;
+    out[2] = UBX_SBAS_MAX_CHANNELS;
+    out[3] = 0U;
+    out[4] = (uint8_t)(scan & 0xFFU);
+    out[5] = (uint8_t)((scan >> 8) & 0xFFU);
+    out[6] = (uint8_t)((scan >> 16) & 0xFFU);
+    out[7] = (uint8_t)((scan >> 24) & 0xFFU);
+    return 8U;
+}
+
+/*
+ * CFG-GNSS config block (UBX-13003221): gnssId, resTrkCh, maxTrkCh, reserved1,
+ * flags (uint32 little endian).  Bit 0 enables the constellation; the signal
+ * mask at bits 16..23 selects L1.
+ */
+static uint16_t gnssBlock(uint8_t *out, uint8_t id, uint8_t resTrkCh,
+                          uint8_t maxTrkCh, bool enable)
+{
+    uint32_t flags = UBX_GNSS_SIG_CFG_L1 |
+                     (enable ? UBX_GNSS_ENABLE : 0U);
+
+    out[0] = id;
+    out[1] = resTrkCh;
+    out[2] = maxTrkCh;
+    out[3] = 0U;
+    out[4] = (uint8_t)(flags & 0xFFU);
+    out[5] = (uint8_t)((flags >> 8) & 0xFFU);
+    out[6] = (uint8_t)((flags >> 16) & 0xFFU);
+    out[7] = (uint8_t)((flags >> 24) & 0xFFU);
+    return UBX_GNSS_BLOCK_LEN;
+}
+
+uint16_t ubxCfgBuildGnss(uint8_t *out, bool galileo, bool beidou,
+                         bool glonass)
+{
+    uint16_t pos = 0U;
+
+    if (out == NULL) {
+        return 0U;
+    }
+    out[pos++] = UBX_GNSS_MSG_VER;
+    out[pos++] = UBX_GNSS_TRK_CH_HW_UNSET;
+    out[pos++] = UBX_GNSS_TRK_CH_USE_HW_MAX;
+    out[pos++] = UBX_GNSS_BLOCK_COUNT;
+
+    pos = (uint16_t)(pos + gnssBlock(&out[pos], UBX_GNSS_ID_GPS, 8U, 16U,
+                                     true));
+    pos = (uint16_t)(pos + gnssBlock(&out[pos], UBX_GNSS_ID_SBAS, 1U, 3U,
+                                     true));
+    pos = (uint16_t)(pos + gnssBlock(&out[pos], UBX_GNSS_ID_GALILEO,
+                                     galileo ? UBX_GNSS_RES_TRK_CH : 0U, 8U,
+                                     galileo));
+    pos = (uint16_t)(pos + gnssBlock(&out[pos], UBX_GNSS_ID_BEIDOU,
+                                     beidou ? UBX_GNSS_RES_TRK_CH : 0U, 8U,
+                                     beidou));
+    pos = (uint16_t)(pos + gnssBlock(&out[pos], UBX_GNSS_ID_IMES, 0U, 8U,
+                                     false));
+    pos = (uint16_t)(pos + gnssBlock(&out[pos], UBX_GNSS_ID_QZSS, 0U, 3U,
+                                     true));
+    pos = (uint16_t)(pos + gnssBlock(&out[pos], UBX_GNSS_ID_GLONASS,
+                                     glonass ? UBX_GNSS_RES_TRK_CH : 0U, 8U,
+                                     glonass));
+    return pos;
+}
+
 static uint8_t stepClass(ubxStep_t step)
 {
     switch (step) {
@@ -278,6 +426,8 @@ static uint8_t stepClass(ubxStep_t step)
         return UBX_CLASS_MON;
     case UBX_STEP_CFG_PRT:
     case UBX_STEP_CFG_RATE:
+    case UBX_STEP_CFG_SBAS:
+    case UBX_STEP_CFG_GNSS:
     case UBX_STEP_CFG_NAV5:
     case UBX_STEP_CFG_MSG_GGA:
     case UBX_STEP_CFG_MSG_RMC:
@@ -296,6 +446,10 @@ static uint8_t stepId(ubxStep_t step)
         return UBX_ID_CFG_PRT;
     case UBX_STEP_CFG_RATE:
         return UBX_ID_CFG_RATE;
+    case UBX_STEP_CFG_SBAS:
+        return UBX_ID_CFG_SBAS;
+    case UBX_STEP_CFG_GNSS:
+        return UBX_ID_CFG_GNSS;
     case UBX_STEP_CFG_NAV5:
         return UBX_ID_CFG_NAV5;
     case UBX_STEP_CFG_MSG_GGA:
@@ -312,9 +466,32 @@ static const uint8_t *stepPayload(ubxStep_t step, uint16_t *len)
     case UBX_STEP_CFG_PRT:
         *len = (uint16_t)sizeof(s_cfgPrtPayload);
         return s_cfgPrtPayload;
-    case UBX_STEP_CFG_RATE:
-        *len = (uint16_t)sizeof(s_cfgRatePayload);
-        return s_cfgRatePayload;
+    case UBX_STEP_CFG_RATE: {
+        int32_t navHz = 10;
+
+        (void)paramGet("gps_ublox_nav_hz", &navHz);
+        *len = ubxCfgBuildRate(s_stepPayload, (uint16_t)navHz);
+        return s_stepPayload;
+    }
+    case UBX_STEP_CFG_SBAS: {
+        int32_t mode = (int32_t)UBX_SBAS_NONE;
+
+        (void)paramGet("gps_sbas_mode", &mode);
+        *len = ubxCfgBuildSbas(s_stepPayload, (uint8_t)mode);
+        return s_stepPayload;
+    }
+    case UBX_STEP_CFG_GNSS: {
+        int32_t galileo = 0;
+        int32_t beidou = 0;
+        int32_t glonass = 0;
+
+        (void)paramGet("gps_ublox_use_galileo", &galileo);
+        (void)paramGet("gps_ublox_use_beidou", &beidou);
+        (void)paramGet("gps_ublox_use_glonass", &glonass);
+        *len = ubxCfgBuildGnss(s_stepPayload, galileo != 0, beidou != 0,
+                               glonass != 0);
+        return s_stepPayload;
+    }
     case UBX_STEP_CFG_NAV5:
         *len = (uint16_t)sizeof(s_cfgNav5Payload);
         return s_cfgNav5Payload;
@@ -403,6 +580,12 @@ static void advanceStep(void)
         s_step = UBX_STEP_CFG_RATE;
         break;
     case UBX_STEP_CFG_RATE:
+        s_step = UBX_STEP_CFG_SBAS;
+        break;
+    case UBX_STEP_CFG_SBAS:
+        s_step = UBX_STEP_CFG_GNSS;
+        break;
+    case UBX_STEP_CFG_GNSS:
         s_step = UBX_STEP_CFG_NAV5;
         break;
     case UBX_STEP_CFG_NAV5:
@@ -455,6 +638,30 @@ static void handleEvent(void)
     }
 }
 
+/* Autobaud notice latch: one log while enabled, never per call. */
+static bool s_autoBaudLogged;
+
+bool gnssUbxInitFromParams(void)
+{
+    int32_t autoBaud = 0;
+    int32_t autoConfig = 1;
+
+    if (paramGet("gps_auto_baud", &autoBaud)) {
+        if (autoBaud == 0) {
+            s_autoBaudLogged = false;
+        } else if (!s_autoBaudLogged) {
+            s_autoBaudLogged = true;
+            FC_LOG_INFO("gps: autobaud not implemented, using the port baud\n");
+        }
+    }
+
+    if (paramGet("gps_auto_config", &autoConfig) && autoConfig == 0) {
+        gnssUbxAbort();
+        return false;
+    }
+    return gnssUbxStart();
+}
+
 bool gnssUbxStart(void)
 {
     rxReset();
@@ -472,11 +679,7 @@ void gnssUbxProcess(void)
 {
     uint32_t elapsed;
 
-    if (!s_active ||
-        (s_step != UBX_STEP_MON_VER && s_step != UBX_STEP_CFG_PRT &&
-         s_step != UBX_STEP_CFG_RATE && s_step != UBX_STEP_CFG_NAV5 &&
-         s_step != UBX_STEP_CFG_MSG_GGA &&
-         s_step != UBX_STEP_CFG_MSG_RMC)) {
+    if (!s_active || s_step >= UBX_STEP_DONE) {
         return;
     }
 

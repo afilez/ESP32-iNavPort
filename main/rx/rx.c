@@ -1,44 +1,133 @@
 /*
- * Receiver provider dispatch.
+ * Receiver provider dispatch and two-instance hot standby.
  *
- * The driver table is static and every provider is linked: selection is a
- * runtime decision driven by rxConfig_t, never a compile-time capability.
- * A rejected configuration restores the compiled TARGET binding so a bad
- * parameter blob cannot leave the vehicle without a receiver.
+ * serialRxInit() and rxRuntimeConfig follow iNav 6.0
+ * (iNav/6.0/src/main/rx/rx.c:183-265): the provider is selected by a switch
+ * and its init installs rcReadRawFn / rcFrameStatusFn / rcProcessFrameFn on
+ * the runtime.  rxUpdateCheck() and the selection loop follow the local fork
+ * (/home/felix/Downloads/inav src/main/rx/rx.c:522-660, 720-780): one
+ * rxRuntimeConfig_t per instance, a failsafe-channel window and a 200 ms
+ * anti-flap guard before a lower-priority instance may take over.
+ *
+ * The fork looks up a free serial port inside each protocol init.  Here the
+ * instance-to-UART binding is explicit: rxApplyConfig() collects every
+ * PORT_FUNCTION_SERIAL_RX port from the resolved portConfig_t and assigns
+ * instance 0 to the lowest identifier, instance 1 to the next one.
  */
 
 #include "rx/rx.h"
 
+#include "config/pg.h"
 #include "config/port_config_defaults.h"
 #include "fc_log.h"
+#include "platform.h"
+#include "uart/serial_port.h"
+#include "uart/uart_config.h"
 
 #include <string.h>
 
-extern const rxDriver_t rxCrsfDriver;
-extern const rxDriver_t rxIbusDriver;
-extern const rxDriver_t rxSbusDriver;
+bool crsfRxInit(const rxConfig_t *cfg, rxRuntimeConfig_t *runtime);
+bool ibusRxInit(const rxConfig_t *cfg, rxRuntimeConfig_t *runtime);
+bool sbusRxInit(const rxConfig_t *cfg, rxRuntimeConfig_t *runtime);
 
-#define RX_UART_PORT_MAX 1u
+extern bool paramGet(const char *name, int32_t *value) __attribute__((weak));
+/* Host fixtures that link rx.c without config/pg.c keep the raw channels. */
+extern const rxInputConfig_t *rxInputConfigGet(void) __attribute__((weak));
+
+static int32_t readRxParam(const char *name, int32_t fallback)
+{
+    int32_t value = fallback;
+
+    if (paramGet != NULL) {
+        (void)paramGet(name, &value);
+    }
+    return value;
+}
+
+/* iNav selects rxConfig()->receiverType before touching a provider. */
+static rxReceiverType_e readReceiverType(void)
+{
+    int32_t value = readRxParam("receiver_type", PORT_CFG_DEFAULT_RX_TYPE);
+
+    if (value < RX_TYPE_NONE || value > RX_TYPE_SIM) {
+        return RX_TYPE_NONE;
+    }
+    return (rxReceiverType_e)value;
+}
+
+#if RX_INSTANCE_MAX > 1
+static int32_t readRx2Param(const char *name, int32_t fallback)
+{
+    return readRxParam(name, fallback);
+}
+#endif
+
+#define RX_UART_PORT_MAX          1u
+#define RX_SIGNAL_TIMEOUT_MS      100u
+#define RX_ANTI_FLAP_MS           200u
+#define RX_FAILSAFE_WINDOW_MIN_US 0u
+#define RX_FAILSAFE_WINDOW_MAX_US 0u
+
+typedef struct {
+    bool     rxDataProcessingRequired;
+    bool     auxiliaryProcessingRequired;
+    bool     rxSignalReceived;
+    bool     rxFlightChannelsValid;
+    uint32_t rxNextUpdateAtMs;
+    uint32_t needRxSignalBefore;
+    uint32_t lastUpdateMs;
+} multi_rx_data_t;
+
+rxRuntimeConfig_t rxRuntimeConfig;
+#if RX_INSTANCE_MAX > 1
+rxRuntimeConfig_t rxRuntimeConfig_2;
+#endif
 
 static rcChannels_t s_channels;
 static rxRuntimeState_t s_state;
-static rxConfig_t s_config;
-static const rxDriver_t *s_driver;
+static rxConfig_t s_config[RX_INSTANCE_MAX];
+static uint8_t s_configCount;
 static bool s_configured;
 
-static const rxDriver_t *driverFor(rxProvider_e provider)
+static bool s_opened[RX_INSTANCE_MAX];
+static uint8_t s_openPort[RX_INSTANCE_MAX];
+static rxProvider_e s_openProvider[RX_INSTANCE_MAX];
+static uint32_t s_openBaud[RX_INSTANCE_MAX];
+static bool s_openInvert[RX_INSTANCE_MAX];
+
+static multi_rx_data_t s_rcData[RX_INSTANCE_MAX];
+static int8_t s_activeInstance = -1;
+static uint8_t s_lastActivateRx = 0xFFu;
+static uint32_t s_lastActivateMs;
+
+static rxRuntimeConfig_t *runtimeAt(uint8_t instance)
 {
-    switch (provider) {
-    case RX_PROVIDER_CRSF:
-        return &rxCrsfDriver;
-    case RX_PROVIDER_IBUS:
-        return &rxIbusDriver;
-    case RX_PROVIDER_SBUS:
-        return &rxSbusDriver;
-    case RX_PROVIDER_NONE:
-    default:
-        return NULL;
+#if RX_INSTANCE_MAX > 1
+    if (instance == 1u) {
+        return &rxRuntimeConfig_2;
     }
+#endif
+    (void)instance;
+    return &rxRuntimeConfig;
+}
+
+static uint16_t nullReadRawRC(const rxRuntimeConfig_t *runtime, uint8_t chan)
+{
+    (void)runtime;
+    (void)chan;
+    return 0u;
+}
+
+static uint8_t nullFrameStatus(rxRuntimeConfig_t *runtime)
+{
+    (void)runtime;
+    return RX_FRAME_PENDING;
+}
+
+static uint8_t nullGetLinkQuality(const rxRuntimeConfig_t *runtime)
+{
+    (void)runtime;
+    return 0u;
 }
 
 static bool providerFromPort(portProvider_t provider, rxProvider_e *out)
@@ -58,24 +147,30 @@ static bool providerFromPort(portProvider_t provider, rxProvider_e *out)
     }
 }
 
-static uint32_t compiledBaud(uint8_t uartPort)
+static portProvider_t portFromProvider(rxProvider_e provider)
 {
-    switch (uartPort) {
-    case 0:
-        return PORT_CFG_PORT0_BAUD;
-    case 1:
-        return PORT_CFG_PORT1_BAUD;
+    switch (provider) {
+    case RX_PROVIDER_IBUS:
+        return PORT_PROVIDER_IBUS;
+    case RX_PROVIDER_SBUS:
+        return PORT_PROVIDER_SBUS;
+    case RX_PROVIDER_CRSF:
     default:
-        return 0u;
+        return PORT_PROVIDER_CRSF;
     }
 }
 
-static void compiledDefaults(rxConfig_t *out)
+static uint32_t providerBaud(rxProvider_e provider)
 {
-    (void)providerFromPort(PORT_CFG_SERIALRX_PROVIDER, &out->provider);
-    out->uartPort = (uint8_t)PORT_CFG_SERIALRX_UART;
-    out->baud = compiledBaud(out->uartPort);
-    out->invertRx = false;
+    switch (provider) {
+    case RX_PROVIDER_CRSF:
+        return 420000u;
+    case RX_PROVIDER_SBUS:
+        return 100000u;
+    case RX_PROVIDER_IBUS:
+    default:
+        return 115200u;
+    }
 }
 
 static bool validateConfig(const rxConfig_t *cfg, const char **reason)
@@ -89,116 +184,570 @@ static bool validateConfig(const rxConfig_t *cfg, const char **reason)
         *reason = "receiver UART above port 1 (port 2 is the LP UART)";
         return false;
     }
-    if (cfg->provider == RX_PROVIDER_SBUS && cfg->invertRx) {
-        *reason = "SBUS inversion is not supported by the HAL; "
-                  "an external inverter is required";
+    if (cfg->provider == RX_PROVIDER_SBUS && cfg->invertRx &&
+        !cfg->invertSupported) {
+        *reason = "SBUS inversion is not supported by this platform";
         return false;
     }
     return true;
+}
+
+static uint8_t collectRxPorts(const portConfig_t *cfg, uint8_t *ports)
+{
+    uint8_t count = 0;
+
+    for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
+        if (cfg->ports[port].function != PORT_FUNCTION_SERIAL_RX) {
+            continue;
+        }
+        if (count < RX_INSTANCE_MAX) {
+            ports[count++] = port;
+        }
+    }
+    if (count == 0u && cfg->serialRxUart < PORT_CONFIG_PORT_COUNT) {
+        ports[count++] = cfg->serialRxUart;
+    }
+    return count;
+}
+
+static void fillInstanceConfig(rxConfig_t *out, const portConfig_t *cfg,
+                               uint8_t port, portProvider_t provider)
+{
+    memset(out, 0, sizeof(*out));
+    (void)providerFromPort(provider, &out->provider);
+    out->uartPort = port;
+    out->invertSupported = cfg->ports[port].invertSupported;
+    out->invertRx = out->provider == RX_PROVIDER_SBUS;
+    out->baud = providerBaud(out->provider);
+    out->failsafeMinUs = RX_FAILSAFE_WINDOW_MIN_US;
+    out->failsafeMaxUs = RX_FAILSAFE_WINDOW_MAX_US;
 }
 
 static bool configFromPort(const portConfig_t *cfg, rxConfig_t *out,
-                           const char **reason)
+                           uint8_t *outCount, const char **reason)
 {
-    if (!providerFromPort(cfg->serialRxProvider, &out->provider)) {
-        *reason = "serialrx_provider is not a receiver protocol";
+    uint8_t ports[RX_INSTANCE_MAX];
+    uint8_t portCount = collectRxPorts(cfg, ports);
+    uint8_t count = 1u;
+
+    memset(out, 0, sizeof(rxConfig_t) * RX_INSTANCE_MAX);
+    if (readReceiverType() != RX_TYPE_SERIAL) {
+        *outCount = 0u;
+        return true;
+    }
+    if (portCount == 0u) {
+        *reason = "no FUNCTION_RX_SERIAL port";
         return false;
     }
-    out->uartPort = cfg->serialRxUart;
-    out->invertRx = cfg->serialRxInvert;
-    out->baud = 0u;
-    if (!validateConfig(out, reason)) {
+
+    fillInstanceConfig(&out[0], cfg, ports[0], cfg->serialRxProvider);
+    if (!validateConfig(&out[0], reason)) {
         return false;
     }
-    out->baud = cfg->ports[out->uartPort].baud;
+
+#if RX_INSTANCE_MAX > 1
+    if (readRx2Param("receiver2_type", 0) != 0 && portCount > 1u) {
+        rxConfig_t backup;
+        portProvider_t backupProvider = (portProvider_t)readRx2Param(
+            "serialrx_provider_rx2", PORT_PROVIDER_CRSF);
+        int32_t failsafeChannel = readRx2Param("failsafe_channel_rx2", 0);
+
+        if (failsafeChannel < 0 || failsafeChannel > RC_CHANNEL_COUNT) {
+            failsafeChannel = 0;
+        }
+        fillInstanceConfig(&backup, cfg, ports[1], backupProvider);
+        backup.failsafeChannel = (uint8_t)failsafeChannel;
+        if (validateConfig(&backup, reason)) {
+            out[1] = backup;
+            count = 2u;
+        } else {
+            FC_LOG_ERROR("RX2 config rejected: %s; running single RX\n",
+                         *reason);
+            *reason = NULL;
+        }
+    }
+#endif
+
+    *outCount = count;
     return true;
 }
 
-static void clearChannels(void)
+static void compiledDefaults(rxConfig_t *out, uint8_t *outCount)
 {
-    memset(&s_channels, 0, sizeof(s_channels));
-    s_channels.count = 0;
+    memset(out, 0, sizeof(rxConfig_t) * RX_INSTANCE_MAX);
+    if (readReceiverType() != RX_TYPE_SERIAL) {
+        *outCount = 0u;
+        return;
+    }
+    (void)providerFromPort(PORT_CFG_SERIALRX_PROVIDER, &out[0].provider);
+    out[0].uartPort = (uint8_t)PORT_CFG_SERIALRX_UART;
+    out[0].invertRx = out[0].provider == RX_PROVIDER_SBUS;
+    out[0].invertSupported = PORT_CFG_INVERT_SUPPORTED != 0;
+    out[0].baud = providerBaud(out[0].provider);
+    out[0].failsafeMinUs = RX_FAILSAFE_WINDOW_MIN_US;
+    out[0].failsafeMaxUs = RX_FAILSAFE_WINDOW_MAX_US;
+    *outCount = 1u;
+}
+
+bool serialRxInit(const rxConfig_t *cfg, rxRuntimeConfig_t *runtime)
+{
+    bool enabled;
+
+    if (cfg == NULL || runtime == NULL) {
+        return false;
+    }
+
+    runtime->channelCount = 0u;
+    runtime->rcReadRawFn = nullReadRawRC;
+    runtime->rcFrameStatusFn = nullFrameStatus;
+    runtime->rcProcessFrameFn = NULL;
+    runtime->rcGetLinkQualityFn = nullGetLinkQuality;
+    runtime->provider = cfg->provider;
+    runtime->uartPort = cfg->uartPort;
+    runtime->baud = cfg->baud;
+
+    switch (cfg->provider) {
+    case RX_PROVIDER_CRSF:
+        enabled = crsfRxInit(cfg, runtime);
+        break;
+    case RX_PROVIDER_IBUS:
+        enabled = ibusRxInit(cfg, runtime);
+        break;
+    case RX_PROVIDER_SBUS:
+        enabled = sbusRxInit(cfg, runtime);
+        break;
+    case RX_PROVIDER_NONE:
+    default:
+        enabled = false;
+        break;
+    }
+
+    if (!enabled) {
+        runtime->channelCount = 0u;
+        runtime->rcReadRawFn = nullReadRawRC;
+        runtime->rcFrameStatusFn = nullFrameStatus;
+        runtime->rcProcessFrameFn = NULL;
+        runtime->rcGetLinkQualityFn = nullGetLinkQuality;
+    }
+    return enabled;
+}
+
+static uint8_t instanceLinkQuality(uint8_t instance)
+{
+    rxRuntimeConfig_t *runtime = runtimeAt(instance);
+
+    if (runtime->rcGetLinkQualityFn == NULL) {
+        return 0u;
+    }
+    return runtime->rcGetLinkQualityFn(runtime);
+}
+
+static uint16_t applyRxRange(uint16_t us, uint16_t minUs, uint16_t maxUs)
+{
+    int32_t scaled;
+
+    if (us == 0u || maxUs <= minUs) {
+        return us;
+    }
+    if (us < RC_CHANNEL_MIN_US) {
+        us = RC_CHANNEL_MIN_US;
+    } else if (us > RC_CHANNEL_MAX_US) {
+        us = RC_CHANNEL_MAX_US;
+    }
+    scaled = ((int32_t)us - (int32_t)minUs) *
+                 (RC_CHANNEL_MAX_US - RC_CHANNEL_MIN_US) /
+                 ((int32_t)maxUs - (int32_t)minUs) +
+             RC_CHANNEL_MIN_US;
+    if (scaled < RC_CHANNEL_MIN_US) {
+        return RC_CHANNEL_MIN_US;
+    }
+    if (scaled > RC_CHANNEL_MAX_US) {
+        return RC_CHANNEL_MAX_US;
+    }
+    return (uint16_t)scaled;
+}
+
+/*
+ * The single boundary where raw receiver pulses become app-visible channels.
+ * The map selects the physical channel feeding each of the first eight
+ * positions and the range calibrates the first sixteen positions; every
+ * consumer reads the result through rxGetChannels().
+ */
+static void publishAppChannels(const uint16_t *raw, uint8_t count, bool valid,
+                               uint32_t lastUpdateMs, uint8_t linkQuality)
+{
+    const rxInputConfig_t *cfg =
+        rxInputConfigGet != NULL ? rxInputConfigGet() : NULL;
+    uint16_t mapped[RC_CHANNEL_COUNT];
+    uint8_t i;
+
+    memset(mapped, 0, sizeof(mapped));
+    for (i = 0; i < count; ++i) {
+        mapped[i] = raw[i];
+    }
+
+    if (cfg != NULL) {
+        for (i = 0; i < RX_MAP_COUNT && i < count; ++i) {
+            uint8_t source = cfg->channelMap[i];
+
+            if (source >= 1u && source <= count) {
+                mapped[i] = raw[source - 1u];
+            }
+        }
+        for (i = 0; i < RX_RANGE_CHANNEL_COUNT && i < count; ++i) {
+            mapped[i] = applyRxRange(mapped[i], cfg->rxrangeMin[i],
+                                     cfg->rxrangeMax[i]);
+        }
+    }
+
+    memset(s_channels.us, 0, sizeof(s_channels.us));
+    for (i = 0; i < count; ++i) {
+        s_channels.us[i] = mapped[i];
+    }
+    s_channels.count = count;
+    s_channels.valid = valid;
+    s_channels.lastUpdateMs = lastUpdateMs;
+    s_channels.linkQuality = linkQuality;
+}
+
+static void publishInitial(uint8_t instance)
+{
+    rxRuntimeConfig_t *runtime = runtimeAt(instance);
+    uint8_t count = runtime->channelCount;
+
+    if (count > RC_CHANNEL_COUNT) {
+        count = RC_CHANNEL_COUNT;
+    }
+    {
+        uint16_t raw[RC_CHANNEL_COUNT];
+
+        memset(raw, 0, sizeof(raw));
+        for (uint8_t channel = 0; channel < count; ++channel) {
+            raw[channel] = runtime->rcReadRawFn(runtime, channel);
+        }
+        publishAppChannels(raw, count, false, 0u,
+                           instanceLinkQuality(instance));
+    }
+}
+
+static void publishStaging(const uint16_t *staging, uint8_t count, bool valid,
+                           uint32_t lastUpdateMs, uint8_t instance)
+{
+    if (count > RC_CHANNEL_COUNT) {
+        count = RC_CHANNEL_COUNT;
+    }
+    publishAppChannels(staging, count, valid, lastUpdateMs,
+                       instanceLinkQuality(instance));
+}
+
+static void publishInstance(uint8_t instance, bool valid, uint32_t lastUpdateMs)
+{
+    rxRuntimeConfig_t *runtime = runtimeAt(instance);
+    uint16_t staging[RC_CHANNEL_COUNT];
+    uint8_t count = runtime->channelCount;
+
+    if (count > RC_CHANNEL_COUNT) {
+        count = RC_CHANNEL_COUNT;
+    }
+    for (uint8_t channel = 0; channel < count; ++channel) {
+        staging[channel] = runtime->rcReadRawFn(runtime, channel);
+    }
+    publishStaging(staging, count, valid, lastUpdateMs, instance);
 }
 
 static void syncState(void)
 {
-    s_state.provider = s_config.provider;
-    s_state.uartPort = s_config.uartPort;
-    s_state.baud = s_config.baud;
+    bool haveActive = s_activeInstance >= 0;
+    uint8_t selected = haveActive ? (uint8_t)s_activeInstance : 0u;
+
+    s_state.provider = haveActive ? s_config[selected].provider
+                                  : RX_PROVIDER_NONE;
+    s_state.uartPort = haveActive ? s_config[selected].uartPort : 0u;
+    s_state.baud = haveActive ? s_config[selected].baud : 0u;
     s_state.channelCount = s_channels.count;
     s_state.valid = s_channels.valid;
     s_state.lastUpdateMs = s_channels.lastUpdateMs;
     s_state.linkQuality = s_channels.linkQuality;
+    s_state.activeInstance =
+        s_activeInstance >= 0 ? (uint8_t)s_activeInstance : 0u;
 }
 
-static void selectProvider(void)
+static bool windowMatches(const rxConfig_t *cfg, const uint16_t *staging)
 {
-    const rxDriver_t *driver;
+    uint8_t channel;
 
-    s_driver = NULL;
-    clearChannels();
+    if (cfg->failsafeChannel == 0u) {
+        return false;
+    }
+    channel = (uint8_t)(cfg->failsafeChannel - 1u);
+    if (channel >= RC_CHANNEL_COUNT) {
+        return false;
+    }
+    return staging[channel] > cfg->failsafeMinUs &&
+           staging[channel] < cfg->failsafeMaxUs;
+}
 
-    driver = driverFor(s_config.provider);
-    if (driver == NULL || driver->init == NULL || !driver->init(&s_config)) {
-        syncState();
-        return;
+bool rxUpdateCheck(uint32_t nowMs)
+{
+    bool anyComplete = false;
+
+    for (uint8_t instance = 0; instance < RX_INSTANCE_MAX; ++instance) {
+        if (instance >= s_configCount) {
+            break;
+        }
+        rxRuntimeConfig_t *runtime = runtimeAt(instance);
+        multi_rx_data_t *data = &s_rcData[instance];
+        uint8_t status;
+
+        if (!s_opened[instance] || runtime->rcFrameStatusFn == NULL) {
+            continue;
+        }
+
+        if (data->rxSignalReceived && nowMs > data->needRxSignalBefore) {
+            data->rxSignalReceived = false;
+        }
+
+        status = runtime->rcFrameStatusFn(runtime);
+        if ((status & RX_FRAME_COMPLETE) != 0u) {
+            data->rxSignalReceived = (status & RX_FRAME_FAILSAFE) == 0u;
+            data->needRxSignalBefore = nowMs + runtime->rxSignalTimeoutMs;
+            data->rxDataProcessingRequired = true;
+            data->lastUpdateMs = nowMs;
+            anyComplete = true;
+        } else if ((status & RX_FRAME_FAILSAFE) != 0u &&
+                   data->rxSignalReceived) {
+            data->rxSignalReceived = false;
+        }
+        if ((status & RX_FRAME_PROCESSING_REQUIRED) != 0u) {
+            data->auxiliaryProcessingRequired = true;
+        }
+    }
+    return anyComplete;
+}
+
+static void calculateChannels(uint32_t nowMs)
+{
+    uint16_t staging[RC_CHANNEL_COUNT];
+    bool anyValid = false;
+    int8_t failsafeData = -1;
+    bool systemValid = false;
+
+    for (uint8_t instance = 0; instance < RX_INSTANCE_MAX; ++instance) {
+        if (instance >= s_configCount) {
+            break;
+        }
+        multi_rx_data_t *data = &s_rcData[instance];
+        rxRuntimeConfig_t *runtime = runtimeAt(instance);
+        uint8_t count;
+
+        if (!data->rxDataProcessingRequired) {
+            continue;
+        }
+        data->rxDataProcessingRequired = false;
+        data->rxNextUpdateAtMs = nowMs + runtime->rxSignalTimeoutMs;
+        data->rxFlightChannelsValid = true;
+
+        if (!data->rxSignalReceived || !s_opened[instance]) {
+            data->rxFlightChannelsValid = false;
+            failsafeData = (int8_t)instance;
+            continue;
+        }
+
+        count = runtime->channelCount;
+        if (count > RC_CHANNEL_COUNT) {
+            count = RC_CHANNEL_COUNT;
+        }
+        for (uint8_t channel = 0; channel < count; ++channel) {
+            staging[channel] = runtime->rcReadRawFn(runtime, channel);
+        }
+
+        if (windowMatches(&s_config[instance], staging)) {
+            data->rxFlightChannelsValid = false;
+            continue;
+        }
+        if (instance > s_lastActivateRx &&
+            (uint32_t)(nowMs - s_lastActivateMs) < RX_ANTI_FLAP_MS) {
+            data->rxFlightChannelsValid = false;
+            continue;
+        }
+
+        s_lastActivateRx = instance;
+        s_lastActivateMs = nowMs;
+        s_activeInstance = (int8_t)instance;
+        publishStaging(staging, count, true, data->lastUpdateMs, instance);
+        anyValid = true;
+        break;
     }
 
-    s_driver = driver;
-    s_channels.count = RC_CHANNEL_COUNT;
-    if (driver->read != NULL) {
-        driver->read(&s_channels);
+    if (anyValid) {
+        s_channels.valid = true;
+    } else {
+        for (uint8_t instance = 0; instance < RX_INSTANCE_MAX; ++instance) {
+        if (instance >= s_configCount) {
+            break;
+        }
+            if (s_rcData[instance].rxSignalReceived &&
+                s_rcData[instance].rxFlightChannelsValid &&
+                s_opened[instance]) {
+                systemValid = true;
+            }
+        }
+        if (failsafeData >= 0 && !systemValid) {
+            publishInstance((uint8_t)failsafeData, false,
+                            s_rcData[failsafeData].lastUpdateMs);
+        }
+        s_channels.valid = systemValid;
     }
-    syncState();
+
+    if (s_activeInstance >= 0) {
+        s_channels.linkQuality = instanceLinkQuality((uint8_t)s_activeInstance);
+    }
 }
 
 bool rxApplyConfig(const portConfig_t *cfg)
 {
-    rxConfig_t next;
+    rxConfig_t next[RX_INSTANCE_MAX];
+    uint8_t count = 0u;
     const char *reason = NULL;
-    bool accepted;
 
     if (cfg == NULL) {
-        compiledDefaults(&next);
-        accepted = true;
-    } else if (configFromPort(cfg, &next, &reason)) {
-        accepted = true;
-    } else {
-        FC_LOG_ERROR("RX config rejected: %s; keeping TARGET default\n",
+        compiledDefaults(next, &count);
+    } else if (!configFromPort(cfg, next, &count, &reason)) {
+        FC_LOG_ERROR("RX config rejected: %s; keeping previous view\n",
                      reason);
-        compiledDefaults(&next);
-        accepted = false;
+        return false;
     }
 
-    s_config = next;
+    memcpy(s_config, next, sizeof(s_config));
+    s_configCount = count;
     s_configured = true;
-    if (s_driver != NULL || accepted) {
-        selectProvider();
+    return true;
+}
+
+static bool openInstance(uint8_t instance)
+{
+    rxRuntimeConfig_t *runtime = runtimeAt(instance);
+    const rxConfig_t *cfg = &s_config[instance];
+    uartFrameFormat_t frame;
+
+    for (uint8_t other = 0; other < RX_INSTANCE_MAX; ++other) {
+        if (other != instance && s_opened[other] &&
+            s_openPort[other] == cfg->uartPort) {
+            serialClose(s_openPort[other]);
+            s_opened[other] = false;
+        }
     }
-    return accepted;
+
+    frame = uartFrameFormatForProvider(portFromProvider(cfg->provider));
+    if (!serialOpen(cfg->uartPort, PORT_FUNCTION_SERIAL_RX, cfg->baud, frame,
+                    cfg->invertRx, false, NULL)) {
+        return false;
+    }
+
+    memset(runtime, 0, sizeof(*runtime));
+    runtime->instanceIndex = instance;
+    runtime->rxSignalTimeoutMs = RX_SIGNAL_TIMEOUT_MS;
+    if (!serialRxInit(cfg, runtime)) {
+        serialClose(cfg->uartPort);
+        return false;
+    }
+
+    s_opened[instance] = true;
+    s_openPort[instance] = cfg->uartPort;
+    s_openProvider[instance] = cfg->provider;
+    s_openBaud[instance] = cfg->baud;
+    s_openInvert[instance] = cfg->invertRx;
+    return true;
+}
+
+static void closeStaleInstances(void)
+{
+    for (uint8_t instance = 0; instance < RX_INSTANCE_MAX; ++instance) {
+        bool changed;
+
+        if (!s_opened[instance]) {
+            continue;
+        }
+        changed = instance >= s_configCount ||
+                  s_openPort[instance] != s_config[instance].uartPort ||
+                  s_openProvider[instance] != s_config[instance].provider ||
+                  s_openBaud[instance] != s_config[instance].baud ||
+                  s_openInvert[instance] != s_config[instance].invertRx;
+        if (changed) {
+            serialClose(s_openPort[instance]);
+            s_opened[instance] = false;
+        }
+    }
 }
 
 bool rxInit(void)
 {
+    bool anyOpened = false;
+
     if (!s_configured) {
-        compiledDefaults(&s_config);
+        compiledDefaults(s_config, &s_configCount);
         s_configured = true;
     }
-    selectProvider();
-    return s_driver != NULL;
+
+    closeStaleInstances();
+
+    for (uint8_t instance = 0; instance < RX_INSTANCE_MAX; ++instance) {
+        if (instance >= s_configCount) {
+            break;
+        }
+        if (!openInstance(instance)) {
+            FC_LOG_ERROR("RX port %u open failed\n",
+                         (unsigned)s_config[instance].uartPort);
+            continue;
+        }
+        anyOpened = true;
+    }
+
+    memset(s_rcData, 0, sizeof(s_rcData));
+    s_lastActivateRx = 0xFFu;
+    s_lastActivateMs = 0u;
+    s_activeInstance = -1;
+    for (uint8_t instance = 0; instance < RX_INSTANCE_MAX; ++instance) {
+        if (instance >= s_configCount) {
+            break;
+        }
+        if (s_opened[instance]) {
+            s_activeInstance = (int8_t)instance;
+            break;
+        }
+    }
+
+    if (s_activeInstance >= 0) {
+        publishInitial((uint8_t)s_activeInstance);
+    } else {
+        memset(&s_channels, 0, sizeof(s_channels));
+    }
+    syncState();
+    /* RX_TYPE_NONE is a valid configuration, not a failed driver open. */
+    return anyOpened || s_configCount == 0u;
 }
 
 void rxProcess(void)
 {
-    if (s_driver == NULL) {
+    uint32_t nowMs = platformMillis();
+
+    if (s_configCount == 0u) {
         return;
     }
-    if (s_driver->process != NULL) {
-        s_driver->process();
+
+    for (uint8_t instance = 0; instance < RX_INSTANCE_MAX; ++instance) {
+        if (instance >= s_configCount) {
+            break;
+        }
+        rxRuntimeConfig_t *runtime = runtimeAt(instance);
+
+        if (s_opened[instance] && runtime->rcProcessFrameFn != NULL) {
+            (void)runtime->rcProcessFrameFn(runtime);
+        }
     }
-    if (s_driver->read != NULL) {
-        s_driver->read(&s_channels);
-    }
+
+    (void)rxUpdateCheck(nowMs);
+    calculateChannels(nowMs);
     syncState();
 }
 

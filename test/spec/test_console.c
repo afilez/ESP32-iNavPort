@@ -3,9 +3,17 @@
 #include "console.h"
 #include "fake_storage.h"
 #include "fc_console_stub.h"
+#include "config/pg.h"
+#include "control/control.h"
+#include "fc/controlrate_profile.h"
+#include "fc/legacy_config.h"
+#include "fc/logic_conditions.h"
+#include "fc/rc_adjustments.h"
 #include "fc/rc_modes.h"
+#include "led/led_config.h"
 #include "msp_protocol.h"
 #include "msp_sensor.h"
+#include "protocol/msp/msp_fc.h"
 #include "protocol/ibus/ibus_slave.h"
 #include "rx/rx.h"
 #include "calibration.h"
@@ -13,6 +21,7 @@
 #include "mock_i2c.h"
 #include "nav/waypoint.h"
 #include "param.h"
+#include "pwm/output_slot.h"
 #include "port_config.h"
 #include "sched/scheduler.h"
 #include "sensors/sensor_bus.h"
@@ -102,27 +111,6 @@ uint16_t rxGetChannelValue(uint8_t channel)
 }
 
 /*
- * This target does not link the PWM output layer; the console only reads the
- * last commanded pulses.  The definition here is the test-side seam.
- */
-static uint16_t s_pwmPulses[MAX_SUPPORTED_SERVOS];
-
-uint8_t pwmOutputGetPulses(uint16_t *out, uint8_t maxChannels)
-{
-    uint8_t count = 0;
-
-    if (out == NULL) {
-        return 0;
-    }
-    while (count < MAX_SUPPORTED_SERVOS && count < maxChannels) {
-        out[count] = s_pwmPulses[count];
-        count++;
-    }
-    return count;
-}
-
-
-/*
  * `wp` asks N4 for the waypoint count. This target deliberately does not link
  * nav/waypoint.c, so the empty waypoint list is provided here.
  */
@@ -161,7 +149,7 @@ static const struct {
     { "beeper", " - turn on/off beeper\r\n\tlist\r\n\t<+|->[name]" },
     { "bind_rx", " - initiate binding for RX SPI or SRXL2" },
     { "bootlog", " - show boot events" },
-    { "calib", " - run sensor calibration\r\n\t[accel|gyro|abort|status]" },
+    { "calib", " - run sensor calibration\r\n\t[accel|gyro|mag|abort|status]" },
     { "color", " - configure colors" },
     { "mode_color", " - configure mode and special colors" },
     { "cli_delay", " - CLI Delay\r\n\tDelay in ms" },
@@ -185,6 +173,9 @@ static const struct {
     { "get", " - get variable value\r\n\t[name]" },
     { "gpspassthrough", " - passthrough gps to serial" },
     { "help", "" },
+    { "i2cread",
+      " - read I2C registers (project extension; no iNav counterpart)\r\n\t"
+      "<addr> <reg> [len]" },
     { "i2cscan", " - scan the I2C bus for devices" },
     { "led", " - configure leds" },
     { "ledpinpwm",
@@ -192,7 +183,7 @@ static const struct {
     { "map", " - configure rc channel order\r\n\t[<map>]" },
     { "memory", " - view memory usage" },
     { "mixer", " - show the 16-servo mixer table\r\n\t"
-               "<target> <source> <rate> <speed> <condition> <pulse>" },
+               "<target> <source> <rate> <speed> <condition>" },
     { "mmix", " - custom motor mixer" },
     { "mode", " - show output mode, validity, arm and active modes" },
     { "motor", " - get/set motor\r\n\t<index> [<value>]" },
@@ -201,7 +192,8 @@ static const struct {
     { "profile", " - change profile\r\n\t[<index>]" },
     { "battery_profile", " - change battery profile\r\n\t[<index>]" },
     { "mixer_profile", " - change mixer profile\r\n\t[<index>]" },
-    { "resource", " - view currently used resources" },
+    { "rateprofile", " - change rate profile\r\n\t[<index>]" },
+    { "resource", " - list GPIO pin ownership\r\n\t[<pin>]" },
     { "rx", " - show receiver provider, link state and channels" },
     { "rxrange", " - configure rx channel ranges" },
     { "safehome", " - safe home list" },
@@ -211,7 +203,9 @@ static const struct {
     { "serialpassthrough",
       " - passthrough serial data to port\r\n\t"
       "<id> [baud] [mode] : passthrough to serial" },
-    { "servo", " - configure servos" },
+    { "servo",
+      " - configure servo output travel\r\n\t"
+      "<index> <min> <max> <middle> <rate>\r\n\treset" },
     { "logic",
       " - configure logic conditions\r\n\t"
       "<rule> <enabled> <activatorId> <operation> <operand A type> "
@@ -219,9 +213,9 @@ static const struct {
       "\treset\r\n" },
     { "gvar",
       " - configure global variables\r\n\t"
-      "<gvar> <default> <min> <max>\r\n\treset\r\n" },
+      "[<index> <value>]\r\n\treset" },
     { "pid",
-      " - show PID controller gains\r\n\t[roll|pitch|yaw]" },
+      " - show PID gains and live runtime state\r\n\t[roll|pitch|yaw]" },
     { "pitot",
       " - show MSP pitot pressure, temperature, age and counters" },
     { "osd_custom_elements",
@@ -248,14 +242,14 @@ static const struct {
 };
 
 static const char *const s_stubNames[] = {
-    "adjrange", "assert", "batch", "beeper", "bind_rx", "bootlog",
-    "color", "mode_color", "cli_delay", "dfu", "eleres_bind", "feature",
+    "assert", "batch", "beeper", "bind_rx", "bootlog",
+    "mode_color", "cli_delay", "dfu", "eleres_bind",
     "blackbox", "flash_erase", "flash_info", "flash_read", "flash_write",
-    "fwapproach", "gpspassthrough", "led", "ledpinpwm", "map", "memory",
-    "mmix", "motor", "msc", "play_sound", "profile", "battery_profile",
-    "mixer_profile", "resource", "rxrange", "safehome",
-    "serialpassthrough", "servo", "logic", "gvar",
-    "osd_custom_elements", "smix", "sd_info", "temp_sensor",
+    "fwapproach", "gpspassthrough", "ledpinpwm", "memory",
+    "msc", "play_sound",
+    "safehome",
+    "serialpassthrough",
+    "osd_custom_elements", "sd_info", "temp_sensor",
     "osd_layout", "timer_output_mode"
 };
 
@@ -301,8 +295,18 @@ void setUp(void)
     TEST_ASSERT_TRUE(paramInit());
     TEST_ASSERT_TRUE(storageInit());
     TEST_ASSERT_TRUE(storageLoad());
+    logicConditionsInit();
+    for (uint8_t i = 0; i < MSP_LEGACY_GVAR_COUNT; i++) {
+        mspLegacyConfig()->globalVariables[i] = 0;
+    }
+    for (uint8_t i = 0; i < MAX_ADJUSTMENT_RANGE_COUNT; i++) {
+        memset(&adjustmentRanges[i], 0, sizeof(adjustmentRanges[i]));
+    }
+    setConfigProfile(0);
+    setControlRateProfile(0);
     (void)calibInit();
     TEST_ASSERT_TRUE(consoleInit());
+    mixerResetDisarmedMotors();
 }
 
 void tearDown(void)
@@ -426,14 +430,113 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("att_ki", 1311);
     expectedAppendSetLine("att_accel_lpf", 7282);
     expectedAppendSetLine("att_yaw_ref", 0);
-    expectedAppendSetLine("serial_port_0_function", 2);
-    expectedAppendSetLine("serial_port_1_function", 4);
-    expectedAppendSetLine("serial_port_2_function", 0);
-    expectedAppendSetLine("serial_port_0_baud", 420000);
-    expectedAppendSetLine("serial_port_1_baud", 9600);
-    expectedAppendSetLine("serial_port_2_baud", 0);
     expectedAppendSetLine("serialrx_provider", 0);
     expectedAppendSetLine("serialrx_uart", 0);
+    expectedAppendSetLine("feature_led_strip", 1);
+    expectedAppendSetLine("feature_beeper", 0);
+    expectedAppendSetLine("feature_status_led", 1);
+    expectedAppendSetLine("align_board_roll", 0);
+    expectedAppendSetLine("align_board_pitch", 0);
+    expectedAppendSetLine("align_board_yaw", 0);
+    expectedAppendSetLine("align_mag", 0);
+    expectedAppendSetLine("align_mag_roll", 0);
+    expectedAppendSetLine("align_mag_pitch", 0);
+    expectedAppendSetLine("align_mag_yaw", 0);
+    expectedAppendSetLine("gps_provider", 0);
+    expectedAppendSetLine("gps_sbas_mode", 6);
+    expectedAppendSetLine("gps_auto_config", 1);
+    expectedAppendSetLine("gps_auto_baud", 1);
+    expectedAppendSetLine("gps_ublox_use_galileo", 0);
+    expectedAppendSetLine("gps_ublox_use_beidou", 0);
+    expectedAppendSetLine("gps_ublox_use_glonass", 0);
+    expectedAppendSetLine("gps_ublox_nav_hz", 10);
+    expectedAppendSetLine("motor_pwm_protocol", 0);
+    expectedAppendSetLine("motor_pwm_rate", 16000);
+    expectedAppendSetLine("servo_pwm_rate", 50);
+    expectedAppendSetLine("min_command", 1000);
+    expectedAppendSetLine("max_throttle", 1850);
+}
+
+/*
+ * serial, aux, smix and servo blocks in dump order.  The serial describe text
+ * is read back from the live table because the TARGET fixes the rates; the
+ * servo rows use the live defaults so a PWM-range default change does not hide
+ * behind this helper.
+ */
+static void expectedAppendDumpSmixRows(void)
+{
+    expectedAppend("smix 0 0 0 100 0 -1\r\n");
+    expectedAppend("smix 1 1 1 100 0 -1\r\n");
+    expectedAppend("smix 2 2 3 100 0 -1\r\n");
+    expectedAppend("smix 3 3 2 100 0 -1\r\n");
+}
+
+static void expectedAppendDumpBlocks(void)
+{
+    portConfig_t cfg;
+    char err[96];
+    char line[96];
+
+    expectedAppend("\r\n# profile\r\n");
+    snprintf(line, sizeof(line), "profile %u\r\n",
+             (unsigned)systemConfig.current_profile_index);
+    expectedAppend(line);
+
+    expectedAppend("\r\n# rateprofile\r\n");
+    snprintf(line, sizeof(line), "rateprofile %u\r\n",
+             (unsigned)controlRateProfileIndex());
+    expectedAppend(line);
+
+    expectedAppend("\r\n# mixer_profile\r\n");
+    snprintf(line, sizeof(line), "mixer_profile %u\r\n",
+             (unsigned)systemConfig.current_mixer_profile_index);
+    expectedAppend(line);
+
+    expectedAppend("\r\n# serial\r\n");
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    for (uint8_t port = 0; port < PORT_CONFIG_RUNTIME_PORT_COUNT; port++) {
+        TEST_ASSERT_TRUE(portConfigDescribe(&cfg, port, line, sizeof(line)));
+        expectedAppend("serial ");
+        expectedAppend(line);
+        expectedAppend("\r\n");
+    }
+
+    expectedAppend("\r\n# aux\r\n");
+    expectedAppend("aux 0 0 0 1500 2100\r\n");
+
+    expectedAppend("\r\n# map\r\n");
+    expectedAppend("map AETR1234\r\n");
+
+    expectedAppend("\r\n# rxrange\r\n");
+    for (uint8_t i = 0; i < RX_RANGE_CHANNEL_COUNT; i++) {
+        snprintf(line, sizeof(line), "rxrange %u %u %u\r\n", (unsigned)i,
+                 (unsigned)rxInputConfig.rxrangeMin[i],
+                 (unsigned)rxInputConfig.rxrangeMax[i]);
+        expectedAppend(line);
+    }
+
+    expectedAppend("\r\n# logic\r\n");
+
+    expectedAppend("\r\n# gvar\r\n");
+    for (uint8_t i = 0; i < MSP_LEGACY_GVAR_COUNT; i++) {
+        snprintf(line, sizeof(line), "gvar %u %ld\r\n", (unsigned)i,
+                 (long)mspLegacyConfig()->globalVariables[i]);
+        expectedAppend(line);
+    }
+
+    expectedAppend("\r\n# adjrange\r\n");
+
+    expectedAppend("\r\n# smix\r\n");
+    expectedAppendDumpSmixRows();
+
+    expectedAppend("\r\n# servo\r\n");
+    for (uint8_t i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
+        snprintf(line, sizeof(line), "servo %u %d %d %d %d\r\n",
+                 (unsigned)i, (int)servoParams[i].min,
+                 (int)servoParams[i].max, (int)servoParams[i].middle,
+                 (int)servoParams[i].rate);
+        expectedAppend(line);
+    }
 }
 
 static void expectedAppendGetRange(const char *min, const char *max)
@@ -649,8 +752,41 @@ static void test_status_command(void)
     expectedAppend("INAV/TEST 8.0.0 2026-01-01 / 00:00:00 (test)\r\n");
     expectedAppend("GCC-test\r\n");
     expectedAppend("System Uptime: 0 seconds\r\n");
-    expectedAppend("System load: 0, cycle time: 0, PID rate: 0, RX rate: 0, "
-                   "System rate: 0\r\n");
+    expectedAppend("System load: n/a, cycle time: n/a, PID rate: n/a, "
+                   "RX rate: n/a, System rate: n/a\r\n");
+    expectedAppend("Arming disabled flags:\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void statusNoopTask(void *arg)
+{
+    (void)arg;
+}
+
+/*
+ * The rates come from the registered scheduler slots, never from literals.
+ * test_console links the weak mspFcSnapshotCycleTimeUs() stub, so the measured
+ * cycle time has no source here and must print n/a instead of 0.
+ */
+static void test_status_reports_registered_rates(void)
+{
+    TEST_ASSERT_TRUE(schedulerRegister("control+console", 100U,
+                                       statusNoopTask, NULL));
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("status\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("status\r\n");
+    expectedAppend("INAV/TEST 8.0.0 2026-01-01 / 00:00:00 (test)\r\n");
+    expectedAppend("GCC-test\r\n");
+    expectedAppend("System Uptime: 0 seconds\r\n");
+    expectedAppend("System load: n/a, cycle time: n/a, PID rate: 100, "
+                   "RX rate: 100, System rate: 100\r\n");
     expectedAppend("Arming disabled flags:\r\n");
     expectedAppend(s_prompt);
     assertExpected();
@@ -716,6 +852,7 @@ static void test_pid_lists_all_axes(void)
     expectedAppend("roll     3277   6554      0\r\n");
     expectedAppend("pitch    3277   6554      0\r\n");
     expectedAppend("yaw     19661   6554      0\r\n");
+    expectedAppend("pid: invalid\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -731,6 +868,7 @@ static void test_pid_lists_one_axis(void)
     expectedReset();
     expectedAppend("pid yaw\r\n");
     expectedAppend("yaw     19661   6554      0\r\n");
+    expectedAppend("pid: invalid\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -1117,6 +1255,36 @@ static void test_i2cscan_lists_acknowledging_addresses(void)
     assertExpected();
 }
 
+static void test_i2cread_parses_args_and_rejects_bad_length(void)
+{
+    mockI2cSetDevice(0x2CU, true);
+    mockI2cSetRegister(0x2CU, 0x75U, 0x98U);
+    mockI2cSetRegister(0x2CU, 0x76U, 0x12U);
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("i2cread 0x2C 0x75 2\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("i2cread 0x2C 0x75 2\r\n");
+    expectedAppend("i2cread: 0x2C [0x75] = 0x98\r\n");
+    expectedAppend("i2cread: 0x2C [0x76] = 0x12\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("i2cread 0x2C 0x75 17\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("i2cread 0x2C 0x75 17\r\n");
+    expectedAppend("### ERROR: i2cread length must be 1..16\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
 static void test_tasks_reports_stats_and_cpu_estimate(void)
 {
     TEST_ASSERT_TRUE(schedulerRegister("slow", 100U, slowConsoleTask, NULL));
@@ -1200,14 +1368,13 @@ static void test_aux_lists_twelve_conditions(void)
 
     expectedReset();
     expectedAppend("aux\r\n");
-    expectedAppend("aux 0 0 0 1500 2100 idle\r\n");
+    expectedAppend("aux 0 0 0 1500 2100\r\n");
     for (int i = 1; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
         char line[48];
 
-        snprintf(line, sizeof(line), "aux %d 255 0 900 900 idle\r\n", i);
+        snprintf(line, sizeof(line), "aux %d 255 0 900 900\r\n", i);
         expectedAppend(line);
     }
-    expectedAppend("aux operator OR\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -1226,16 +1393,42 @@ static void test_aux_writes_condition(void)
 
     expectedReset();
     expectedAppend("aux\r\n");
-    expectedAppend("aux 0 12 1 1000 1200 idle\r\n");
+    expectedAppend("aux 0 12 1 1000 1200\r\n");
     for (int i = 1; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
         char line[48];
 
-        snprintf(line, sizeof(line), "aux %d 255 0 900 900 idle\r\n", i);
+        snprintf(line, sizeof(line), "aux %d 255 0 900 900\r\n", i);
         expectedAppend(line);
     }
-    expectedAppend("aux operator OR\r\n");
     expectedAppend(s_prompt);
     assertExpected();
+}
+
+static void test_aux_accepts_legacy_state_suffix(void)
+{
+    modeActivationCondition_t condition;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("aux 2 12 1 1000 1200 active\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("aux 2 12 1 1000 1200 active\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_TRUE(rcModesGetCondition(2, &condition));
+
+    fcConsoleStubClearCapture();
+    feedText("aux 3 12 1 1000 1200 idle\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("aux 3 12 1 1000 1200 idle\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_TRUE(rcModesGetCondition(3, &condition));
 }
 
 static void test_aux_invalid_argument_clears_slot(void)
@@ -1257,14 +1450,13 @@ static void test_aux_invalid_argument_clears_slot(void)
     processAll();
     expectedReset();
     expectedAppend("aux\r\n");
-    expectedAppend("aux 0 255 0 900 900 idle\r\n");
+    expectedAppend("aux 0 255 0 900 900\r\n");
     for (int i = 1; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
         char line[48];
 
-        snprintf(line, sizeof(line), "aux %d 255 0 900 900 idle\r\n", i);
+        snprintf(line, sizeof(line), "aux %d 255 0 900 900\r\n", i);
         expectedAppend(line);
     }
-    expectedAppend("aux operator OR\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -1308,17 +1500,9 @@ static void test_mixer_lists_sixteen_rows(void)
         { 5, INPUT_GVAR_0, -10, 0, 3 },
     };
 
-    for (uint8_t i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
-        s_pwmPulses[i] = 1500;
-    }
     for (uint8_t i = 0; i < 6; i++) {
         TEST_ASSERT_TRUE(servoMixerSet(i, &rules[i]));
     }
-
-    s_pwmPulses[0] = 1507;
-    s_pwmPulses[1] = 1521;
-    s_pwmPulses[2] = 1000;
-    s_pwmPulses[3] = 1449;
 
     enterCli();
     fcConsoleStubClearCapture();
@@ -1328,35 +1512,27 @@ static void test_mixer_lists_sixteen_rows(void)
 
     expectedReset();
     expectedAppend("mixer\r\n");
-    expectedAppend("mixer 0 ROLL 50 0 -1 1507\r\n");
-    expectedAppend("mixer 1 PITCH -25 0 -1 1521\r\n");
-    expectedAppend("mixer 2 THROTTLE 100 0 -1 1000\r\n");
-    expectedAppend("mixer 3 YAW 300 0 -1 1449\r\n");
-    expectedAppend("mixer 4 RC_CH5 75 5 0 1500\r\n");
-    expectedAppend("mixer 5 GVAR0 -10 0 3 1500\r\n");
-    /* Rows 6..15 are the still-zeroed rule slots: target 0, stabilized roll,
-     * rate 0, speed 0, condition -1 ("always"), midpoint 1500. */
-    for (int i = 6; i < (int)MAX_SUPPORTED_SERVOS; i++) {
-        expectedAppend("mixer 0 ROLL 0 0 -1 1500\r\n");
-    }
+    expectedAppend("mixer 0 ROLL 50 0 -1\r\n");
+    expectedAppend("mixer 1 PITCH -25 0 -1\r\n");
+    expectedAppend("mixer 2 THROTTLE 100 0 -1\r\n");
+    expectedAppend("mixer 3 YAW 300 0 -1\r\n");
+    expectedAppend("mixer 4 RC_CH5 75 5 0\r\n");
+    expectedAppend("mixer 5 GVAR0 -10 0 3\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
 
 /*
- * PARAM_DEFAULTS_NO_MIXER leaves the rule table empty, but the command must
- * still print one row per logical servo slot with default fields.
+ * PARAM_DEFAULTS_NO_MIXER leaves the rule table empty, so the dump stops at
+ * the first rate == 0 rule (iNav cli.c:1951-1957) and prints only the header.
  */
-static void test_mixer_empty_table_still_prints_sixteen_rows(void)
+static void test_mixer_empty_table_prints_nothing(void)
 {
     servoMixer_t zeroed = { 0, INPUT_STABILIZED_ROLL, 0, 0, -1 };
 
     for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
         TEST_ASSERT_TRUE(servoMixerSet(i, &zeroed));
     }
-    for (uint8_t i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
-        s_pwmPulses[i] = 1500;
-    }
 
     enterCli();
     fcConsoleStubClearCapture();
@@ -1366,11 +1542,154 @@ static void test_mixer_empty_table_still_prints_sixteen_rows(void)
 
     expectedReset();
     expectedAppend("mixer\r\n");
-    for (int i = 0; i < (int)MAX_SUPPORTED_SERVOS; i++) {
-        expectedAppend("mixer 0 ROLL 0 0 -1 1500\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_mmix_round_trip_unit_chain(void)
+{
+    motorMixer_t entry;
+    char line[32];
+    int32_t milli;
+    int32_t wire;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    expectedReset();
+    feedText("mmix 0 1500 0 0 0\r\n");
+    processAll();
+    expectedAppend("mmix 0 1500 0 0 0\r\n");
+    expectedAppend("mmix 0 1500 0 0 0\r\n");
+    for (int i = 1; i < (int)MAX_SUPPORTED_MOTORS; i++) {
+        snprintf(line, sizeof(line), "mmix %d 0 0 0 0\r\n", i);
+        expectedAppend(line);
     }
     expectedAppend(s_prompt);
     assertExpected();
+
+    TEST_ASSERT_TRUE(motorMixerGet(0, &entry));
+    TEST_ASSERT_EQUAL_INT32(98304, entry.throttle);
+    milli = (int32_t)(((int64_t)entry.throttle * 1000) / 65536);
+    TEST_ASSERT_EQUAL_INT32(1500, milli);
+    wire = milli + 2000;
+    TEST_ASSERT_EQUAL_INT32(3500, wire);
+    TEST_ASSERT_EQUAL_INT32(4000, 2000 + 2000);
+    TEST_ASSERT_EQUAL_INT32(0, -2000 + 2000);
+    TEST_ASSERT_EQUAL_INT32(98304,
+        (int32_t)(((int64_t)(wire - 2000) * 65536) / 1000));
+
+    fcConsoleStubClearCapture();
+    feedText("mmix\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("mmix\r\n");
+    expectedAppend("mmix 0 1500 0 0 0\r\n");
+    for (int i = 1; i < (int)MAX_SUPPORTED_MOTORS; i++) {
+        snprintf(line, sizeof(line), "mmix %d 0 0 0 0\r\n", i);
+        expectedAppend(line);
+    }
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_mmix_reset_clears_throttle_only(void)
+{
+    motorMixer_t entry;
+
+    entry.throttle = 98304;
+    entry.roll = 32768;
+    entry.pitch = -32768;
+    entry.yaw = 16384;
+    for (uint8_t i = 0; i < MAX_SUPPORTED_MOTORS; i++) {
+        TEST_ASSERT_TRUE(motorMixerSet(i, &entry));
+    }
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    expectedReset();
+    feedText("mmix reset\r\n");
+    processAll();
+    expectedAppend("mmix reset\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    for (uint8_t i = 0; i < MAX_SUPPORTED_MOTORS; i++) {
+        TEST_ASSERT_TRUE(motorMixerGet(i, &entry));
+        TEST_ASSERT_EQUAL_INT32(0, entry.throttle);
+        TEST_ASSERT_EQUAL_INT32(32768, entry.roll);
+        TEST_ASSERT_EQUAL_INT32(-32768, entry.pitch);
+        TEST_ASSERT_EQUAL_INT32(16384, entry.yaw);
+    }
+}
+
+static void test_mmix_rejects_out_of_range(void)
+{
+    static const char *const inputs[] = {
+        "mmix 12 0 0 0 0\r\n",
+        "mmix 0 2001 0 0 0\r\n",
+        "mmix 0 0 -2001 0 0\r\n",
+        "mmix 0 0 0 0 x\r\n",
+    };
+    static const char *const error =
+        "### ERROR: mmix expects <index 0..11> <throttle> <roll> <pitch> "
+        "<yaw> (-2000..2000)\r\n";
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    expectedReset();
+    for (size_t i = 0; i < sizeof(inputs) / sizeof(inputs[0]); i++) {
+        feedText(inputs[i]);
+        processAll();
+        expectedAppend(inputs[i]);
+        expectedAppend(error);
+        expectedAppend(s_prompt);
+    }
+    assertExpected();
+}
+
+static void test_motor_sets_and_reads_back(void)
+{
+    static const char *const error =
+        "### ERROR: motor expects <index 0..11> [<value 1000..2000>]\r\n";
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    expectedReset();
+
+    feedText("motor 0 1800\r\n");
+    processAll();
+    expectedAppend("motor 0 1800\r\n");
+    expectedAppend("motor 0: 1800\r\n");
+    expectedAppend(s_prompt);
+
+    feedText("motor 0\r\n");
+    processAll();
+    expectedAppend("motor 0\r\n");
+    expectedAppend("motor 0: 1800\r\n");
+    expectedAppend(s_prompt);
+
+    feedText("motor 12 1800\r\n");
+    processAll();
+    expectedAppend("motor 12 1800\r\n");
+    expectedAppend(error);
+    expectedAppend(s_prompt);
+
+    feedText("motor 0 999\r\n");
+    processAll();
+    expectedAppend("motor 0 999\r\n");
+    expectedAppend(error);
+    expectedAppend(s_prompt);
+
+    feedText("motor\r\n");
+    processAll();
+    expectedAppend("motor\r\n");
+    expectedAppend(error);
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    TEST_ASSERT_NOT_NULL(motorDisarmedMutable(0));
+    TEST_ASSERT_EQUAL_INT32(1800, *motorDisarmedMutable(0));
 }
 
 static void test_aux_marks_active_slot(void)
@@ -1386,14 +1705,13 @@ static void test_aux_marks_active_slot(void)
 
     expectedReset();
     expectedAppend("aux\r\n");
-    expectedAppend("aux 0 0 0 1500 2100 active\r\n");
+    expectedAppend("aux 0 0 0 1500 2100\r\n");
     for (int i = 1; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
         char line[48];
 
-        snprintf(line, sizeof(line), "aux %d 255 0 900 900 idle\r\n", i);
+        snprintf(line, sizeof(line), "aux %d 255 0 900 900\r\n", i);
         expectedAppend(line);
     }
-    expectedAppend("aux operator OR\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -1512,6 +1830,109 @@ static void test_serial_command_lists_ports(void)
     assertExpected();
 }
 
+static void test_resource_lists_pins(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("resource\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("resource\r\n");
+    expectedAppend("IO:\r\n");
+    expectedAppend("----------------------\r\n");
+    expectedAppend("A00: MOTOR1 OUT\r\n");
+    expectedAppend("A01: SERVO2 OUT\r\n");
+    expectedAppend("A02: SERVO3 OUT\r\n");
+    expectedAppend("A03: SERVO4 OUT\r\n");
+    expectedAppend("A04: SERIAL4 UART RX\r\n");
+    expectedAppend("A05: SERVO5 OUT\r\n");
+    expectedAppend("A06: SERIAL2 UART TX\r\n");
+    expectedAppend("A07: SERIAL2 UART RX\r\n");
+    expectedAppend("A08: LED STRIP \r\n");
+    expectedAppend("A09: FREE \r\n");
+    expectedAppend("A10: FREE \r\n");
+    expectedAppend("A11: FREE \r\n");
+    expectedAppend("A12: FREE \r\n");
+    expectedAppend("A13: FREE \r\n");
+    expectedAppend("A14: FREE \r\n");
+    expectedAppend("A15: STATUS LED \r\n");
+    expectedAppend("A16: SERIAL1 UART TX\r\n");
+    expectedAppend("A17: SERIAL1 UART RX\r\n");
+    expectedAppend("A18: FREE \r\n");
+    expectedAppend("A19: I2C1 SCL\r\n");
+    expectedAppend("A20: I2C1 SDA\r\n");
+    expectedAppend("A21: FREE \r\n");
+    expectedAppend("A22: FREE \r\n");
+    expectedAppend("A23: FREE \r\n");
+    expectedAppend("A24: FREE \r\n");
+    expectedAppend("A25: FREE \r\n");
+    expectedAppend("A26: FREE \r\n");
+    expectedAppend("A27: FREE \r\n");
+    expectedAppend("A28: FREE \r\n");
+    expectedAppend("A29: FREE \r\n");
+    expectedAppend("A30: FREE \r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_resource_motor_domain(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    outputSlotTestSetDomain(0, OUTPUT_DOMAIN_MOTOR);
+    feedText("resource 0\r\n");
+    processAll();
+    outputSlotTestSetDomain(0, OUTPUT_DOMAIN_SERVO);
+
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "A00: MOTOR1 OUT\r\n"));
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "A00: SERVO1 OUT\r\n"));
+}
+
+static void test_resource_single_pin(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("resource 16\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("resource 16\r\n");
+    expectedAppend("A16: SERIAL1 UART TX\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_resource_invalid_argument(void)
+{
+    enterCli();
+
+    fcConsoleStubClearCapture();
+    feedText("resource nope\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("resource nope\r\n");
+    expectedAppend("### ERROR: resource expects a pin number\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("resource 31\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("resource 31\r\n");
+    expectedAppend("### ERROR: resource expects a pin number\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
 static void test_rx_reports_ibus_snapshot(void)
 {
     rxStubSetState(RX_PROVIDER_IBUS, 0, 115200, true, 0, 77, 2);
@@ -1569,19 +1990,157 @@ static void test_rx_reports_none_provider(void)
     assertExpected();
 }
 
-static void test_stub_map_reply(void)
+static void test_map_print_parse_round_trip(void)
 {
     enterCli();
     fcConsoleStubClearCapture();
 
-    feedText("map\r\n");
+    feedText("map AETR2134\r\n");
     processAll();
 
     expectedReset();
-    expectedAppend("map\r\n");
-    expectedAppend("### ERROR: unavailable\r\n");
+    expectedAppend("map AETR2134\r\n");
     expectedAppend(s_prompt);
     assertExpected();
+    TEST_ASSERT_EQUAL_UINT8(1, rxInputConfig.channelMap[0]);
+    TEST_ASSERT_EQUAL_UINT8(2, rxInputConfig.channelMap[1]);
+    TEST_ASSERT_EQUAL_UINT8(3, rxInputConfig.channelMap[2]);
+    TEST_ASSERT_EQUAL_UINT8(4, rxInputConfig.channelMap[3]);
+    TEST_ASSERT_EQUAL_UINT8(6, rxInputConfig.channelMap[4]);
+    TEST_ASSERT_EQUAL_UINT8(5, rxInputConfig.channelMap[5]);
+    TEST_ASSERT_EQUAL_UINT8(7, rxInputConfig.channelMap[6]);
+    TEST_ASSERT_EQUAL_UINT8(8, rxInputConfig.channelMap[7]);
+
+    fcConsoleStubClearCapture();
+    feedText("map\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("map\r\n");
+    expectedAppend("map AETR2134\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("dump\r\n");
+    processAll();
+    processExtra(48);
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "map AETR2134\r\n"));
+}
+
+static void test_map_usage_and_rejects(void)
+{
+    enterCli();
+
+    fcConsoleStubClearCapture();
+    feedText("map\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("map\r\n");
+    expectedAppend("map AETR1234\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("map AETR1234\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT8(1, rxInputConfig.channelMap[0]);
+
+    fcConsoleStubClearCapture();
+    feedText("map AETR1134\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "### ERROR: map expects"));
+    TEST_ASSERT_EQUAL_UINT8(1, rxInputConfig.channelMap[0]);
+
+    fcConsoleStubClearCapture();
+    feedText("map AETRX234\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "### ERROR: map expects"));
+}
+
+static void test_rxrange_write_print_and_reset(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("rxrange 2 1100 1900\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("rxrange 2 1100 1900\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_UINT16(1100, rxInputConfig.rxrangeMin[2]);
+    TEST_ASSERT_EQUAL_UINT16(1900, rxInputConfig.rxrangeMax[2]);
+
+    fcConsoleStubClearCapture();
+    feedText("rxrange\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("rxrange\r\n");
+    expectedAppend("rxrange 2 1100 1900\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("rxrange reset\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT16(1000, rxInputConfig.rxrangeMin[2]);
+    TEST_ASSERT_EQUAL_UINT16(2000, rxInputConfig.rxrangeMax[2]);
+}
+
+static void test_rxrange_rejects_invalid_entries(void)
+{
+    static const char *const bad[] = {
+        "rxrange 16 1000 2000",
+        "rxrange -1 1000 2000",
+        "rxrange 0 999 2000",
+        "rxrange 0 1000 2001",
+        "rxrange 0 1500 1500",
+        "rxrange 0 1600 1500",
+    };
+
+    enterCli();
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        char command[48];
+
+        snprintf(command, sizeof(command), "%s\r\n", bad[i]);
+        fcConsoleStubClearCapture();
+        feedText(command);
+        processAll();
+        TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                    "### ERROR: rxrange expects"));
+        TEST_ASSERT_EQUAL_UINT16(1000, rxInputConfig.rxrangeMin[0]);
+        TEST_ASSERT_EQUAL_UINT16(2000, rxInputConfig.rxrangeMax[0]);
+    }
+}
+
+static void test_diff_skips_default_map_and_rxrange(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+    feedText("diff\r\n");
+    processAll();
+    processExtra(48);
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "# map\r\n"));
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "# rxrange\r\n"));
+
+    rxInputConfig.channelMap[0] = 2;
+    rxInputConfig.channelMap[1] = 1;
+    rxInputConfig.rxrangeMin[0] = 1100;
+    rxInputConfig.rxrangeMax[0] = 1900;
+
+    fcConsoleStubClearCapture();
+    feedText("diff\r\n");
+    processAll();
+    processExtra(48);
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(), "# map\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "# rxrange\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "rxrange 0 1100 1900\r\n"));
 }
 
 static void test_line_overflow_is_ignored(void)
@@ -1694,6 +2253,79 @@ static void test_msp_v2_command_reply_reparses(void)
     TEST_ASSERT_EQUAL_UINT8(2, mspGetPacket()->version);
     TEST_ASSERT_EQUAL_UINT16(0x2002, mspGetPacket()->cmd);
     mspPacketReset();
+}
+
+static void test_msp_oversized_v1_reply_switches_to_v2(void)
+{
+    /* MSP_LED_STRIP_CONFIG is 128 * 4 = 512 bytes. A v1 length byte would
+     * truncate it to 0, so the reply must switch to a '$X>' frame even though
+     * the request arrived as '$M<' (iNav msp_serial.c:410-416). */
+    static const uint8_t request[] = {
+        '$', 'M', '<', 0x00, MSP_FC_LED_STRIP_CONFIG, MSP_FC_LED_STRIP_CONFIG
+    };
+    const uint8_t *reply;
+    int replyLen;
+    uint8_t crc = 0;
+
+    feedBytes(request, (int)sizeof(request));
+    processAll();
+
+    reply = fcConsoleStubCapture();
+    replyLen = fcConsoleStubCaptureLen();
+    TEST_ASSERT_EQUAL_INT(3 + 5 + 512 + 1, replyLen);
+    TEST_ASSERT_EQUAL_HEX8('$', reply[0]);
+    TEST_ASSERT_EQUAL_HEX8('X', reply[1]);
+    TEST_ASSERT_EQUAL_HEX8('>', reply[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[3]);
+    TEST_ASSERT_EQUAL_HEX8(MSP_FC_LED_STRIP_CONFIG, reply[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[5]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[6]);
+    TEST_ASSERT_EQUAL_HEX8(0x02, reply[7]);
+    crc = mspCrc8DvbS2(crc, &reply[3], 5);
+    crc = mspCrc8DvbS2(crc, &reply[8], 512);
+    TEST_ASSERT_EQUAL_HEX8(crc, reply[replyLen - 1]);
+}
+
+static void test_msp_led_strip_config_ex_reply_crc(void)
+{
+    /* 128 x 5 = 640 bytes, the largest reply the Configurator reads on the
+     * LED page.  Regression: the reply relay packet was sized for inputs, so
+     * the frame header written into the overlapping scratch buffer replaced
+     * payload bytes 518..525 and the transmitted CRC failed. */
+    const uint8_t header[5] = {0x00, 0x48, 0x20, 0x00, 0x00};
+    uint8_t request[16];
+    const uint8_t *reply;
+    int replyLen;
+    int pos = 0;
+    uint8_t crc = 0;
+
+    request[pos++] = '$';
+    request[pos++] = 'X';
+    request[pos++] = '<';
+    memcpy(&request[pos], header, sizeof(header));
+    pos += (int)sizeof(header);
+    request[pos++] = mspCrc8DvbS2(0, header, (int)sizeof(header));
+
+    feedBytes(request, pos);
+    processAll();
+
+    reply = fcConsoleStubCapture();
+    replyLen = fcConsoleStubCaptureLen();
+    TEST_ASSERT_EQUAL_INT(3 + 5 + 640 + 1, replyLen);
+    TEST_ASSERT_EQUAL_HEX8('$', reply[0]);
+    TEST_ASSERT_EQUAL_HEX8('X', reply[1]);
+    TEST_ASSERT_EQUAL_HEX8('>', reply[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[3]);
+    TEST_ASSERT_EQUAL_HEX8(0x48, reply[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x20, reply[5]);
+    TEST_ASSERT_EQUAL_HEX8(640 & 0xFF, reply[6]);
+    TEST_ASSERT_EQUAL_HEX8(640 >> 8, reply[7]);
+    for (int i = 512; i < 640; i++) {
+        TEST_ASSERT_EQUAL_HEX8(0x00, reply[8 + i]);
+    }
+    crc = mspCrc8DvbS2(crc, &reply[3], 5);
+    crc = mspCrc8DvbS2(crc, &reply[8], 640);
+    TEST_ASSERT_EQUAL_HEX8(crc, reply[replyLen - 1]);
 }
 
 static void test_msp_error_frame_v1_bytes(void)
@@ -2019,6 +2651,10 @@ static void test_get_substring_match(void)
     expectedAppend("get yaw\r\n");
     expectedAppendParamLine("att_yaw_ref", 0);
     expectedAppendGetRange("-18000", "18000");
+    expectedAppendParamLine("align_board_yaw", 0);
+    expectedAppendGetRange("-1800", "3600");
+    expectedAppendParamLine("align_mag_yaw", 0);
+    expectedAppendGetRange("-1800", "3600");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -2093,6 +2729,52 @@ static void test_get_all_parameters(void)
     expectedAppendGetValues("CRSF, IBUS, SBUS");
     expectedAppendParamLine("serialrx_uart", 0);
     expectedAppendGetRange("0", "255");
+    expectedAppendParamLine("feature_led_strip", 1);
+    expectedAppendGetRange("0", "1");
+    expectedAppendParamLine("feature_beeper", 0);
+    expectedAppendGetRange("0", "1");
+    expectedAppendParamLine("feature_status_led", 1);
+    expectedAppendGetRange("0", "1");
+    expectedAppendParamLine("align_board_roll", 0);
+    expectedAppendGetRange("-1800", "3600");
+    expectedAppendParamLine("align_board_pitch", 0);
+    expectedAppendGetRange("-1800", "3600");
+    expectedAppendParamLine("align_board_yaw", 0);
+    expectedAppendGetRange("-1800", "3600");
+    expectedAppendParamLine("align_mag", 0);
+    expectedAppendGetValues("DEFAULT, CW0, CW90, CW180, CW270, CW0FLIP, CW90FLIP, CW180FLIP, CW270FLIP");
+    expectedAppendParamLine("align_mag_roll", 0);
+    expectedAppendGetRange("-1800", "3600");
+    expectedAppendParamLine("align_mag_pitch", 0);
+    expectedAppendGetRange("-1800", "3600");
+    expectedAppendParamLine("align_mag_yaw", 0);
+    expectedAppendGetRange("-1800", "3600");
+    expectedAppendParamLine("gps_provider", 0);
+    expectedAppendGetValues("UBLOX, UBLOX7, MSP, NMEA, FAKE");
+    expectedAppendParamLine("gps_sbas_mode", 6);
+    expectedAppendGetValues("AUTO, EGNOS, WAAS, MSAS, GAGAN, SPAN, NONE");
+    expectedAppendParamLine("gps_auto_config", 1);
+    expectedAppendGetRange("0", "1");
+    expectedAppendParamLine("gps_auto_baud", 1);
+    expectedAppendGetRange("0", "1");
+    expectedAppendParamLine("gps_ublox_use_galileo", 0);
+    expectedAppendGetRange("0", "1");
+    expectedAppendParamLine("gps_ublox_use_beidou", 0);
+    expectedAppendGetRange("0", "1");
+    expectedAppendParamLine("gps_ublox_use_glonass", 0);
+    expectedAppendGetRange("0", "1");
+    expectedAppendParamLine("gps_ublox_nav_hz", 10);
+    expectedAppendGetRange("5", "200");
+    expectedAppendParamLine("motor_pwm_protocol", 0);
+    expectedAppendGetValues("STANDARD, ONESHOT125, MULTISHOT, BRUSHED, DSHOT150, DSHOT300, DSHOT600");
+    expectedAppendParamLine("motor_pwm_rate", 16000);
+    expectedAppendGetRange("50", "32000");
+    expectedAppendParamLine("servo_pwm_rate", 50);
+    expectedAppendGetRange("50", "498");
+    expectedAppendParamLine("min_command", 1000);
+    expectedAppendGetRange("0", "2000");
+    expectedAppendParamLine("max_throttle", 1850);
+    expectedAppendGetRange("1000", "2000");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -2164,6 +2846,10 @@ static void test_set_no_equals_behaves_like_get(void)
     expectedAppend("set yaw\r\n");
     expectedAppendParamLine("att_yaw_ref", 0);
     expectedAppendGetRange("-18000", "18000");
+    expectedAppendParamLine("align_board_yaw", 0);
+    expectedAppendGetRange("-1800", "3600");
+    expectedAppendParamLine("align_mag_yaw", 0);
+    expectedAppendGetRange("-1800", "3600");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -2224,6 +2910,211 @@ static void test_set_unknown_name(void)
     assertExpected();
 }
 
+static void test_feature_list_names(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("feature list\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("feature list\r\n");
+    expectedAppend("Available: LED_STRIP STATUS_LED BEEPER\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_feature_prints_enabled_names(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("feature\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("feature\r\n");
+    expectedAppend("Enabled: LED_STRIP STATUS_LED\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_feature_toggle_led_strip(void)
+{
+    int32_t value = -1;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("feature -LED_STRIP\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("feature -LED_STRIP\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_TRUE(paramGet("feature_led_strip", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+
+    fcConsoleStubClearCapture();
+    feedText("feature\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("feature\r\n");
+    expectedAppend("Enabled: STATUS_LED\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("feature +LED_STRIP\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("feature +LED_STRIP\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_TRUE(paramGet("feature_led_strip", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+}
+
+static void test_feature_prints_empty_enabled_list(void)
+{
+    enterCli();
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("feature_status_led", 0, NULL));
+    fcConsoleStubClearCapture();
+
+    feedText("feature\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("feature\r\n");
+    expectedAppend("Enabled:\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_feature_plus_beeper_keeps_extensions(void)
+{
+    int32_t value = -1;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("feature +BEEPER\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("feature +BEEPER\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_TRUE(paramGet("feature_beeper", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+    TEST_ASSERT_TRUE(paramGet("feature_led_strip", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+    TEST_ASSERT_TRUE(paramGet("feature_status_led", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+}
+
+static void test_led_color_round_trip(void)
+{
+    const ledHsv_t *color;
+    const ledConfig_t *config;
+    ledConfig_t copy;
+    const char *capture;
+    const char *line;
+    char printed[32];
+    char command[64];
+    size_t length = 0;
+
+    ledConfigInit();
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("color 0 0,0,255\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("color 0 0,0,255\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    color = ledConfigColor(0);
+    TEST_ASSERT_NOT_NULL(color);
+    TEST_ASSERT_EQUAL_UINT16(0, color->h);
+    TEST_ASSERT_EQUAL_UINT8(0, color->s);
+    TEST_ASSERT_EQUAL_UINT8(255, color->v);
+
+    fcConsoleStubClearCapture();
+    feedText("led 0 0,0::C:0\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("led 0 0,0::C:0\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    config = ledConfigGet(0);
+    TEST_ASSERT_NOT_NULL(config);
+    copy = *config;
+
+    fcConsoleStubClearCapture();
+    feedText("led 0\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("led 0\r\n");
+    expectedAppend("led 0 0,0::C:0\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    capture = (const char *)fcConsoleStubCapture();
+    line = strstr(capture, "led 0 ");
+    TEST_ASSERT_NOT_NULL(line);
+    line += 6;
+    while (line[length] != '\r' && line[length] != '\0' &&
+           length + 1u < sizeof(printed)) {
+        printed[length] = line[length];
+        length++;
+    }
+    printed[length] = '\0';
+    TEST_ASSERT_EQUAL_STRING("0,0::C:0", printed);
+
+    (void)snprintf(command, sizeof(command), "led 1 %s\r\n", printed);
+    fcConsoleStubClearCapture();
+    feedText(command);
+    processAll();
+
+    config = ledConfigGet(1);
+    TEST_ASSERT_NOT_NULL(config);
+    TEST_ASSERT_EQUAL_MEMORY(&copy, config, sizeof(copy));
+}
+
+static void test_feature_unknown_name_changes_nothing(void)
+{
+    int32_t value = -1;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("feature +NOPE\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("feature +NOPE\r\n");
+    expectedAppend("### ERROR: Invalid name\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_TRUE(paramGet("feature_led_strip", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+    TEST_ASSERT_TRUE(paramGet("feature_status_led", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+    TEST_ASSERT_TRUE(paramGet("feature_beeper", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+}
+
 static void test_set_without_argument_lists_settings(void)
 {
     enterCli();
@@ -2247,6 +3138,29 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("serial_port_2_baud", 0);
     expectedAppendParamLine("serialrx_provider", 0);
     expectedAppendParamLine("serialrx_uart", 0);
+    expectedAppendParamLine("feature_led_strip", 1);
+    expectedAppendParamLine("feature_beeper", 0);
+    expectedAppendParamLine("feature_status_led", 1);
+    expectedAppendParamLine("align_board_roll", 0);
+    expectedAppendParamLine("align_board_pitch", 0);
+    expectedAppendParamLine("align_board_yaw", 0);
+    expectedAppendParamLine("align_mag", 0);
+    expectedAppendParamLine("align_mag_roll", 0);
+    expectedAppendParamLine("align_mag_pitch", 0);
+    expectedAppendParamLine("align_mag_yaw", 0);
+    expectedAppendParamLine("gps_provider", 0);
+    expectedAppendParamLine("gps_sbas_mode", 6);
+    expectedAppendParamLine("gps_auto_config", 1);
+    expectedAppendParamLine("gps_auto_baud", 1);
+    expectedAppendParamLine("gps_ublox_use_galileo", 0);
+    expectedAppendParamLine("gps_ublox_use_beidou", 0);
+    expectedAppendParamLine("gps_ublox_use_glonass", 0);
+    expectedAppendParamLine("gps_ublox_nav_hz", 10);
+    expectedAppendParamLine("motor_pwm_protocol", 0);
+    expectedAppendParamLine("motor_pwm_rate", 16000);
+    expectedAppendParamLine("servo_pwm_rate", 50);
+    expectedAppendParamLine("min_command", 1000);
+    expectedAppendParamLine("max_throttle", 1850);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -2274,8 +3188,420 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("serial_port_2_baud = 0 0 10000000\r\n");
     expectedAppend("serialrx_provider = 0 0 255\r\n");
     expectedAppend("serialrx_uart = 0 0 255\r\n");
+    expectedAppend("feature_led_strip = 1 0 1\r\n");
+    expectedAppend("feature_beeper = 0 0 1\r\n");
+    expectedAppend("feature_status_led = 1 0 1\r\n");
+    expectedAppend("align_board_roll = 0 -1800 3600\r\n");
+    expectedAppend("align_board_pitch = 0 -1800 3600\r\n");
+    expectedAppend("align_board_yaw = 0 -1800 3600\r\n");
+    expectedAppend("align_mag = 0 0 8\r\n");
+    expectedAppend("align_mag_roll = 0 -1800 3600\r\n");
+    expectedAppend("align_mag_pitch = 0 -1800 3600\r\n");
+    expectedAppend("align_mag_yaw = 0 -1800 3600\r\n");
+    expectedAppend("gps_provider = 0 0 4\r\n");
+    expectedAppend("gps_sbas_mode = 6 0 6\r\n");
+    expectedAppend("gps_auto_config = 1 0 1\r\n");
+    expectedAppend("gps_auto_baud = 1 0 1\r\n");
+    expectedAppend("gps_ublox_use_galileo = 0 0 1\r\n");
+    expectedAppend("gps_ublox_use_beidou = 0 0 1\r\n");
+    expectedAppend("gps_ublox_use_glonass = 0 0 1\r\n");
+    expectedAppend("gps_ublox_nav_hz = 10 5 200\r\n");
+    expectedAppend("motor_pwm_protocol = 0 0 6\r\n");
+    expectedAppend("motor_pwm_rate = 16000 50 32000\r\n");
+    expectedAppend("servo_pwm_rate = 50 50 498\r\n");
+    expectedAppend("min_command = 1000 0 2000\r\n");
+    expectedAppend("max_throttle = 1850 1000 2000\r\n");
     expectedAppend(s_prompt);
     assertExpected();
+}
+
+static void test_smix_writes_and_lists_effective_rules(void)
+{
+    servoMixer_t zeroed = { 0, 0, 0, 0, -1 };
+    servoMixer_t rule;
+
+    for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
+        TEST_ASSERT_TRUE(servoMixerSet(i, &zeroed));
+    }
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    expectedReset();
+    feedText("smix 0 1 4 50 0 -1\r\n");
+    processAll();
+    expectedAppend("smix 0 1 4 50 0 -1\r\n");
+    expectedAppend(s_prompt);
+
+    feedText("smix 1 2 7 120 3 5\r\n");
+    processAll();
+    expectedAppend("smix 1 2 7 120 3 5\r\n");
+    expectedAppend(s_prompt);
+
+    feedText("smix\r\n");
+    processAll();
+    expectedAppend("smix\r\n");
+    expectedAppend("smix 0 1 4 50 0 -1\r\n");
+    expectedAppend("smix 1 2 7 120 3 5\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    TEST_ASSERT_TRUE(servoMixerGet(0, &rule));
+    TEST_ASSERT_EQUAL_UINT8(1, rule.targetChannel);
+    TEST_ASSERT_EQUAL_UINT8(4, rule.inputSource);
+    TEST_ASSERT_EQUAL_INT16(50, rule.rate);
+    TEST_ASSERT_EQUAL_UINT8(0, rule.speed);
+    TEST_ASSERT_EQUAL_INT8(-1, rule.conditionId);
+    TEST_ASSERT_EQUAL_UINT8(2, mixerLoadTable());
+}
+
+static void test_smix_rejects_invalid_rules(void)
+{
+    static const char *const smixError =
+        "### ERROR: smix expects <rule 0..31> <servo 0..15> <source 0..38> "
+        "<rate -1000..1000> <speed 0..255> <condition -1..63>\r\n";
+    static const char *const inputs[] = {
+        "smix 32 0 0 0 0 -1\r\n",
+        "smix 0 16 0 0 0 -1\r\n",
+        "smix 0 0 39 0 0 -1\r\n",
+        "smix 0 0 0 0 0 64\r\n",
+        "smix 0 0 0 0 0 -2\r\n",
+        "smix 0 0 0 1001 0 -1\r\n",
+    };
+    servoMixer_t zeroed = { 0, 0, 0, 0, -1 };
+
+    for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
+        TEST_ASSERT_TRUE(servoMixerSet(i, &zeroed));
+    }
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    expectedReset();
+    for (size_t i = 0; i < sizeof(inputs) / sizeof(inputs[0]); i++) {
+        feedText(inputs[i]);
+        processAll();
+        expectedAppend(inputs[i]);
+        expectedAppend(smixError);
+        expectedAppend(s_prompt);
+    }
+    assertExpected();
+    TEST_ASSERT_EQUAL_UINT8(0, mixerLoadTable());
+}
+
+static void test_smix_reset_clears_rules(void)
+{
+    servoMixer_t rule = { 1, INPUT_RC_ROLL, 50, 0, -1 };
+
+    TEST_ASSERT_TRUE(servoMixerSet(0, &rule));
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("smix reset\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("smix reset\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_UINT8(0, mixerLoadTable());
+}
+
+static void test_servo_lists_sixteen_slots(void)
+{
+    char line[64];
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("servo\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("servo\r\n");
+    for (uint8_t i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
+        snprintf(line, sizeof(line), "servo %u %d %d %d %d\r\n",
+                 (unsigned)i, (int)servoParams[i].min,
+                 (int)servoParams[i].max, (int)servoParams[i].middle,
+                 (int)servoParams[i].rate);
+        expectedAppend(line);
+    }
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_servo_writes_slot_and_reset_restores_defaults(void)
+{
+    servoParam_t defaults[MAX_SUPPORTED_SERVOS];
+
+    memcpy(defaults, servoParams, sizeof(defaults));
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("servo 1 1200 1800 1400 90\r\n");
+    processAll();
+
+    TEST_ASSERT_EQUAL_INT16(1200, servoParams[1].min);
+    TEST_ASSERT_EQUAL_INT16(1800, servoParams[1].max);
+    TEST_ASSERT_EQUAL_INT16(1400, servoParams[1].middle);
+    TEST_ASSERT_EQUAL_INT8(90, servoParams[1].rate);
+
+    fcConsoleStubClearCapture();
+    feedText("servo reset\r\n");
+    processAll();
+
+    for (uint8_t i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
+        TEST_ASSERT_EQUAL_INT16(defaults[i].min, servoParams[i].min);
+        TEST_ASSERT_EQUAL_INT16(defaults[i].max, servoParams[i].max);
+        TEST_ASSERT_EQUAL_INT16(defaults[i].middle, servoParams[i].middle);
+        TEST_ASSERT_EQUAL_INT8(defaults[i].rate, servoParams[i].rate);
+    }
+}
+
+static void test_servo_rejects_invalid_slots(void)
+{
+    static const char *const servoError =
+        "### ERROR: servo expects <index 0..15> <min> <max> <middle> "
+        "<rate -125..125>\r\n";
+    static const char *const inputs[] = {
+        "servo 16 1000 2000 1500 100\r\n",
+        "servo 0 400 2000 1500 100\r\n",
+        "servo 0 1000 2600 1500 100\r\n",
+        "servo 0 1600 2000 1500 100\r\n",
+        "servo 0 1000 2000 2100 100\r\n",
+        "servo 0 1000 2000 1500 126\r\n",
+        "servo 0 1000 2000 1500 -126\r\n",
+    };
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    expectedReset();
+    for (size_t i = 0; i < sizeof(inputs) / sizeof(inputs[0]); i++) {
+        feedText(inputs[i]);
+        processAll();
+        expectedAppend(inputs[i]);
+        expectedAppend(servoError);
+        expectedAppend(s_prompt);
+    }
+    assertExpected();
+}
+
+static void test_logic_gvar_adjrange_commands(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("logic 3 1 2 7 1 4 0 9 1\r\n");
+    feedText("gvar 0 2000\r\n");
+    feedText("adjrange 5 1300 1700 2 18 3\r\n");
+    processAll();
+
+    fcConsoleStubClearCapture();
+    feedText("logic\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("logic\r\n");
+    expectedAppend("logic 3 1 2 7 1 4 0 9 1\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("gvar\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("gvar\r\n");
+    for (uint8_t i = 0; i < MSP_LEGACY_GVAR_COUNT; i++) {
+        char line[48];
+
+        snprintf(line, sizeof(line), "gvar %u %ld\r\n", (unsigned)i,
+                 i == 0 ? 1000L
+                        : (long)mspLegacyConfig()->globalVariables[i]);
+        expectedAppend(line);
+    }
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("adjrange\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("adjrange\r\n");
+    expectedAppend("adjrange 5 1300 1700 2 18 3\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("logic 3 1 2 25 0 0 0 0 0\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("logic 3 1 2 25 0 0 0 0 0\r\n");
+    expectedAppend("### ERROR: logic expects <rule 0..63> <enabled 0|1> "
+                   "<activator -1..63> <operation> <aType 0..5> <aValue> "
+                   "<bType 0..5> <bValue> <flags 0..255>\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_dump_round_trip_restores_blocks(void)
+{
+    static char captured[4096];
+    servoParam_t servoBefore;
+    servoMixer_t rule;
+    modeActivationCondition_t condition;
+    serialConfig_t serial;
+    boxId_e box;
+    int capturedLen;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("smix 0 1 4 50 0 -1\r\n");
+    feedText("smix 1 2 7 120 3 5\r\n");
+    feedText("servo 1 1200 1800 1400 90\r\n");
+    feedText("aux 1 12 2 1000 1200\r\n");
+    feedText("serial 2 0x1 115200 0 0 0\r\n");
+    feedText("logic 2 1 0 7 5 3 0 42 1\r\n");
+    feedText("gvar 3 -250\r\n");
+    feedText("adjrange 4 1300 1700 2 18 3\r\n");
+    feedText("profile 1\r\n");
+    feedText("rateprofile 2\r\n");
+    processAll();
+
+    servoBefore = servoParams[1];
+
+    fcConsoleStubClearCapture();
+    feedText("dump\r\n");
+    processAll();
+    processExtra(40);
+
+    capturedLen = fcConsoleStubCaptureLen();
+    TEST_ASSERT_GREATER_THAN(0, capturedLen);
+    TEST_ASSERT_LESS_THAN_INT((int)sizeof(captured), capturedLen);
+    memcpy(captured, fcConsoleStubCapture(), (size_t)capturedLen);
+    captured[capturedLen] = '\0';
+
+    {
+        servoMixer_t zeroed = { 0, 0, 0, 0, -1 };
+
+        for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
+            TEST_ASSERT_TRUE(servoMixerSet(i, &zeroed));
+        }
+        servoParamsReset();
+        rcModesResetConditions();
+        portConfigInit();
+        logicConditionsInit();
+        for (uint8_t i = 0; i < MSP_LEGACY_GVAR_COUNT; i++) {
+            mspLegacyConfig()->globalVariables[i] = 0;
+        }
+        for (uint8_t i = 0; i < MAX_ADJUSTMENT_RANGE_COUNT; i++) {
+            memset(&adjustmentRanges[i], 0, sizeof(adjustmentRanges[i]));
+        }
+        setConfigProfile(0);
+        setControlRateProfile(0);
+    }
+    TEST_ASSERT_EQUAL_UINT8(0, mixerLoadTable());
+
+    fcConsoleStubClearCapture();
+    {
+        const char *p = captured;
+
+        while (*p != '\0') {
+            const char *eol = strchr(p, '\n');
+            const char *start = p;
+            char line[128];
+            size_t len;
+
+            if (eol == NULL) {
+                break;
+            }
+            len = (size_t)(eol - start);
+            if (len > 0 && start[len - 1] == '\r') {
+                len--;
+            }
+            p = eol + 1;
+            if (len >= sizeof(line)) {
+                continue;
+            }
+            memcpy(line, start, len);
+            line[len] = '\0';
+            if (strncmp(line, "serial ", 7) != 0 &&
+                strncmp(line, "aux ", 4) != 0 &&
+                strncmp(line, "smix ", 5) != 0 &&
+                strncmp(line, "servo ", 6) != 0 &&
+                strncmp(line, "logic ", 6) != 0 &&
+                strncmp(line, "gvar ", 5) != 0 &&
+                strncmp(line, "adjrange ", 9) != 0 &&
+                strncmp(line, "profile ", 8) != 0 &&
+                strncmp(line, "rateprofile ", 12) != 0 &&
+                strncmp(line, "mixer_profile ", 14) != 0) {
+                continue;
+            }
+            feedText(line);
+            feedText("\r\n");
+            processAll();
+        }
+    }
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "### ERROR"));
+
+    TEST_ASSERT_TRUE(servoMixerGet(0, &rule));
+    TEST_ASSERT_EQUAL_UINT8(1, rule.targetChannel);
+    TEST_ASSERT_EQUAL_UINT8(4, rule.inputSource);
+    TEST_ASSERT_EQUAL_INT16(50, rule.rate);
+    TEST_ASSERT_EQUAL_INT8(-1, rule.conditionId);
+    TEST_ASSERT_TRUE(servoMixerGet(1, &rule));
+    TEST_ASSERT_EQUAL_UINT8(2, rule.targetChannel);
+    TEST_ASSERT_EQUAL_UINT8(7, rule.inputSource);
+    TEST_ASSERT_EQUAL_INT16(120, rule.rate);
+    TEST_ASSERT_EQUAL_UINT8(3, rule.speed);
+    TEST_ASSERT_EQUAL_INT8(5, rule.conditionId);
+
+    TEST_ASSERT_EQUAL_INT16(servoBefore.min, servoParams[1].min);
+    TEST_ASSERT_EQUAL_INT16(servoBefore.max, servoParams[1].max);
+    TEST_ASSERT_EQUAL_INT16(servoBefore.middle, servoParams[1].middle);
+    TEST_ASSERT_EQUAL_INT8(servoBefore.rate, servoParams[1].rate);
+
+    TEST_ASSERT_TRUE(rcModesGetCondition(1, &condition));
+    TEST_ASSERT_TRUE(rcModesBoxFromPermanentId(12, &box));
+    TEST_ASSERT_EQUAL_INT((int)box, (int)condition.modeId);
+    TEST_ASSERT_EQUAL_UINT8(2, condition.auxChannelIndex);
+    TEST_ASSERT_EQUAL_UINT8(4, condition.range.startStep);
+    TEST_ASSERT_EQUAL_UINT8(12, condition.range.endStep);
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&serial));
+    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_MSP,
+                             serial.portConfigs[2].functionMask);
+    TEST_ASSERT_EQUAL_UINT8(serialBaudIndex(115200),
+                            serial.portConfigs[2]
+                                .baudIndex[SERIAL_BAUD_SLOT_MSP]);
+
+    {
+        logicCondition_t logic;
+
+        TEST_ASSERT_TRUE(logicConditionsGet(2, &logic));
+        TEST_ASSERT_EQUAL_UINT8(1, logic.enabled);
+        TEST_ASSERT_EQUAL_INT8(0, logic.activatorId);
+        TEST_ASSERT_EQUAL_UINT8(7, logic.operation);
+        TEST_ASSERT_EQUAL_UINT8(5, logic.operandA.type);
+        TEST_ASSERT_EQUAL_INT32(3, logic.operandA.value);
+        TEST_ASSERT_EQUAL_UINT8(0, logic.operandB.type);
+        TEST_ASSERT_EQUAL_INT32(42, logic.operandB.value);
+        TEST_ASSERT_EQUAL_UINT8(1, logic.flags);
+    }
+    TEST_ASSERT_EQUAL_INT32(-250, mspLegacyConfig()->globalVariables[3]);
+
+    TEST_ASSERT_EQUAL_UINT8(2, adjustmentRanges[4].adjustmentConfigIndex);
+    TEST_ASSERT_EQUAL_UINT8(16, adjustmentRanges[4].range_startStep);
+    TEST_ASSERT_EQUAL_UINT8(32, adjustmentRanges[4].range_endStep);
+    TEST_ASSERT_EQUAL_UINT8(18, adjustmentRanges[4].adjustmentFunction);
+    TEST_ASSERT_EQUAL_UINT8(3, adjustmentRanges[4].auxSwitchChannelIndex);
+    TEST_ASSERT_EQUAL_UINT8(0, adjustmentRanges[4].auxChannelIndex);
+
+    TEST_ASSERT_EQUAL_UINT8(1, systemConfig.current_profile_index);
+    TEST_ASSERT_EQUAL_UINT8(2, controlRateProfileIndex());
 }
 
 static void test_dump_master_skeleton(void)
@@ -2285,11 +3611,12 @@ static void test_dump_master_skeleton(void)
 
     feedText("dump\r\n");
     processAll();
-    processExtra(6);
+    processExtra(40);
 
     expectedReset();
     expectedAppend("dump\r\n");
     expectedAppendDumpHeader();
+    expectedAppendDumpBlocks();
     expectedAppendDumpDefaults();
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
@@ -2307,39 +3634,85 @@ static void test_dump_showdefaults_marks_changed_values(void)
 
     feedText("dump showdefaults\r\n");
     processAll();
-    processExtra(8);
+    processExtra(40);
 
     expectedReset();
     expectedAppend("dump showdefaults\r\n");
     expectedAppendDumpHeader();
+    expectedAppendDumpBlocks();
     expectedAppendSetLine("att_kp", 32768);
     expectedAppendSetLine("att_ki", 1311);
     expectedAppendSetLine("att_accel_lpf", 7282);
     expectedAppendDefaultSetLine("att_yaw_ref", 0);
     expectedAppendSetLine("att_yaw_ref", 1234);
-    expectedAppendSetLine("serial_port_0_function", 2);
-    expectedAppendSetLine("serial_port_1_function", 4);
-    expectedAppendSetLine("serial_port_2_function", 0);
-    expectedAppendSetLine("serial_port_0_baud", 420000);
-    expectedAppendSetLine("serial_port_1_baud", 9600);
-    expectedAppendSetLine("serial_port_2_baud", 0);
     expectedAppendSetLine("serialrx_provider", 0);
     expectedAppendSetLine("serialrx_uart", 0);
+    expectedAppendSetLine("feature_led_strip", 1);
+    expectedAppendSetLine("feature_beeper", 0);
+    expectedAppendSetLine("feature_status_led", 1);
+    expectedAppendSetLine("align_board_roll", 0);
+    expectedAppendSetLine("align_board_pitch", 0);
+    expectedAppendSetLine("align_board_yaw", 0);
+    expectedAppendSetLine("align_mag", 0);
+    expectedAppendSetLine("align_mag_roll", 0);
+    expectedAppendSetLine("align_mag_pitch", 0);
+    expectedAppendSetLine("align_mag_yaw", 0);
+    expectedAppendSetLine("gps_provider", 0);
+    expectedAppendSetLine("gps_sbas_mode", 6);
+    expectedAppendSetLine("gps_auto_config", 1);
+    expectedAppendSetLine("gps_auto_baud", 1);
+    expectedAppendSetLine("gps_ublox_use_galileo", 0);
+    expectedAppendSetLine("gps_ublox_use_beidou", 0);
+    expectedAppendSetLine("gps_ublox_use_glonass", 0);
+    expectedAppendSetLine("gps_ublox_nav_hz", 10);
+    expectedAppendSetLine("motor_pwm_protocol", 0);
+    expectedAppendSetLine("motor_pwm_rate", 16000);
+    expectedAppendSetLine("servo_pwm_rate", 50);
+    expectedAppendSetLine("min_command", 1000);
+    expectedAppendSetLine("max_throttle", 1850);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();
 }
 
-static void test_dump_unsupported_scope(void)
+static void test_dump_scope_selectors_accepted(void)
+{
+    static const char *const selectors[] = {
+        "master", "profile", "rates", "battery_profile", "all"
+    };
+
+    enterCli();
+
+    for (size_t i = 0; i < sizeof(selectors) / sizeof(selectors[0]); i++) {
+        char command[48];
+
+        snprintf(command, sizeof(command), "dump %s\r\n", selectors[i]);
+        fcConsoleStubClearCapture();
+        feedText(command);
+        processAll();
+        processExtra(40);
+
+        expectedReset();
+        expectedAppend(command);
+        expectedAppendDumpHeader();
+        expectedAppendDumpBlocks();
+        expectedAppendDumpDefaults();
+        expectedAppendDumpTail();
+        expectedAppend(s_prompt);
+        assertExpected();
+    }
+}
+
+static void test_dump_unknown_scope_rejected(void)
 {
     enterCli();
     fcConsoleStubClearCapture();
 
-    feedText("dump all\r\n");
+    feedText("dump nope\r\n");
     processAll();
 
     expectedReset();
-    expectedAppend("dump all\r\n");
+    expectedAppend("dump nope\r\n");
     expectedAppend("### ERROR: unavailable\r\n");
     expectedAppend(s_prompt);
     assertExpected();
@@ -2357,6 +3730,8 @@ static void test_diff_without_changes(void)
     expectedReset();
     expectedAppend("diff\r\n");
     expectedAppendDumpHeader();
+    expectedAppend("\r\n# smix\r\n");
+    expectedAppendDumpSmixRows();
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();
@@ -2376,6 +3751,8 @@ static void test_diff_lists_only_changed_values(void)
     expectedReset();
     expectedAppend("diff\r\n");
     expectedAppendDumpHeader();
+    expectedAppend("\r\n# smix\r\n");
+    expectedAppendDumpSmixRows();
     expectedAppendSetLine("att_ki", 99);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
@@ -2396,6 +3773,8 @@ static void test_diff_showdefaults_marks_changed_values(void)
     expectedReset();
     expectedAppend("diff showdefaults\r\n");
     expectedAppendDumpHeader();
+    expectedAppend("\r\n# smix\r\n");
+    expectedAppendDumpSmixRows();
     expectedAppendDefaultSetLine("att_ki", 1311);
     expectedAppendSetLine("att_ki", 99);
     expectedAppendDumpTail();
@@ -2403,16 +3782,44 @@ static void test_diff_showdefaults_marks_changed_values(void)
     assertExpected();
 }
 
-static void test_diff_unsupported_scope(void)
+static void test_diff_scope_selectors_accepted(void)
+{
+    static const char *const selectors[] = {
+        "master", "profile", "rates", "battery_profile", "all"
+    };
+
+    enterCli();
+
+    for (size_t i = 0; i < sizeof(selectors) / sizeof(selectors[0]); i++) {
+        char command[48];
+
+        snprintf(command, sizeof(command), "diff %s\r\n", selectors[i]);
+        fcConsoleStubClearCapture();
+        feedText(command);
+        processAll();
+        processExtra(6);
+
+        expectedReset();
+        expectedAppend(command);
+        expectedAppendDumpHeader();
+        expectedAppend("\r\n# smix\r\n");
+        expectedAppendDumpSmixRows();
+        expectedAppendDumpTail();
+        expectedAppend(s_prompt);
+        assertExpected();
+    }
+}
+
+static void test_diff_unknown_scope_rejected(void)
 {
     enterCli();
     fcConsoleStubClearCapture();
 
-    feedText("diff all\r\n");
+    feedText("diff nope\r\n");
     processAll();
 
     expectedReset();
-    expectedAppend("diff all\r\n");
+    expectedAppend("diff nope\r\n");
     expectedAppend("### ERROR: unavailable\r\n");
     expectedAppend(s_prompt);
     assertExpected();
@@ -2439,6 +3846,8 @@ static void test_defaults_resets_and_requests_reboot(void)
 
     TEST_ASSERT_TRUE(paramGet("att_yaw_ref", &value));
     TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_EQUAL_INT(1, fakeStorageWriteCount());
+    TEST_ASSERT_TRUE(consoleResetRequested());
 }
 
 static void test_defaults_noreboot_stays_in_cli(void)
@@ -2462,6 +3871,8 @@ static void test_defaults_noreboot_stays_in_cli(void)
 
     TEST_ASSERT_TRUE(paramGet("att_yaw_ref", &value));
     TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_EQUAL_INT(0, fakeStorageWriteCount());
+    TEST_ASSERT_FALSE(consoleResetRequested());
 }
 
 static void test_save_persists_and_requests_reboot(void)
@@ -2482,6 +3893,7 @@ static void test_save_persists_and_requests_reboot(void)
     TEST_ASSERT_FALSE(consolePromptPending());
     TEST_ASSERT_EQUAL_INT(1, fakeStorageWriteCount());
     TEST_ASSERT_GREATER_THAN(0, (int)fakeStorageLength());
+    TEST_ASSERT_TRUE(consoleResetRequested());
 }
 
 static void test_save_forces_after_recent_auto_save(void)
@@ -2521,6 +3933,86 @@ static void test_save_failure_reports_error_and_stays_in_cli(void)
     TEST_ASSERT_EQUAL(CONSOLE_MODE_CLI, consoleMode());
     TEST_ASSERT_EQUAL_UINT32(1, consoleErrorCount());
     TEST_ASSERT_EQUAL_INT(0, fakeStorageWriteCount());
+    TEST_ASSERT_FALSE(consoleResetRequested());
+}
+
+static void test_set_rejects_inverted_throttle_pair(void)
+{
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(paramSet("max_throttle", 1850, NULL));
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("set min_command = 1850\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("set min_command = 1850\r\n");
+    expectedAppend("### ERROR: min_command must be below max_throttle\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    TEST_ASSERT_TRUE(paramGet("min_command", &value));
+    TEST_ASSERT_EQUAL_INT32(1000, value);
+}
+
+static void test_set_throttle_pair_restore_then_fix(void)
+{
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(paramSetFromStorage("min_command", 1900));
+    TEST_ASSERT_TRUE(paramGet("min_command", &value));
+    TEST_ASSERT_EQUAL_INT32(1900, value);
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("set min_command = 1950\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set min_command = 1950\r\n");
+    expectedAppend("### ERROR: min_command must be below max_throttle\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_TRUE(paramGet("min_command", &value));
+    TEST_ASSERT_EQUAL_INT32(1900, value);
+
+    fcConsoleStubClearCapture();
+    feedText("set max_throttle = 2000\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set max_throttle = 2000\r\n");
+    expectedAppend("max_throttle set to 2000");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("set min_command = 1200\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set min_command = 1200\r\n");
+    expectedAppend("min_command set to 1200");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_TRUE(paramGet("min_command", &value));
+    TEST_ASSERT_EQUAL_INT32(1200, value);
+}
+
+static void test_set_min_command_range_still_rejects(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("set min_command = 2001\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("set min_command = 2001\r\n");
+    expectedAppend("### ERROR: Invalid value. ");
+    expectedAppend("Allowed range: 0 - 2000\r\n\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
 }
 
 int main(void)
@@ -2536,6 +4028,7 @@ int main(void)
     RUN_TEST(test_help_lists_all_commands_in_order);
     RUN_TEST(test_version_command);
     RUN_TEST(test_status_command);
+    RUN_TEST(test_status_reports_registered_rates);
     RUN_TEST(test_mode_command_reports_fields);
     RUN_TEST(test_mode_command_reports_active_arm_and_status);
     RUN_TEST(test_pid_lists_all_axes);
@@ -2550,6 +4043,7 @@ int main(void)
     RUN_TEST(test_sensors_reports_imu_sample_count);
     RUN_TEST(test_sensors_reports_imu_soak_metrics);
     RUN_TEST(test_i2cscan_lists_acknowledging_addresses);
+    RUN_TEST(test_i2cread_parses_args_and_rejects_bad_length);
     RUN_TEST(test_tasks_reports_stats_and_cpu_estimate);
     RUN_TEST(test_exit_command);
     RUN_TEST(test_stub_sweep);
@@ -2560,21 +4054,42 @@ int main(void)
     RUN_TEST(test_unknown_command);
     RUN_TEST(test_aux_lists_twelve_conditions);
     RUN_TEST(test_aux_writes_condition);
+    RUN_TEST(test_aux_accepts_legacy_state_suffix);
     RUN_TEST(test_aux_invalid_argument_clears_slot);
     RUN_TEST(test_aux_operator_get_and_set);
     RUN_TEST(test_mixer_lists_sixteen_rows);
-    RUN_TEST(test_mixer_empty_table_still_prints_sixteen_rows);
+    RUN_TEST(test_mixer_empty_table_prints_nothing);
+    RUN_TEST(test_mmix_round_trip_unit_chain);
+    RUN_TEST(test_mmix_reset_clears_throttle_only);
+    RUN_TEST(test_mmix_rejects_out_of_range);
+    RUN_TEST(test_motor_sets_and_reads_back);
     RUN_TEST(test_aux_marks_active_slot);
+    RUN_TEST(test_smix_writes_and_lists_effective_rules);
+    RUN_TEST(test_smix_rejects_invalid_rules);
+    RUN_TEST(test_smix_reset_clears_rules);
+    RUN_TEST(test_servo_lists_sixteen_slots);
+    RUN_TEST(test_servo_writes_slot_and_reset_restores_defaults);
+    RUN_TEST(test_servo_rejects_invalid_slots);
     RUN_TEST(test_mode_reports_active_boxes_by_name);
     RUN_TEST(test_pitot_reports_air_sensor_state);
     RUN_TEST(test_serial_command_lists_ports);
+    RUN_TEST(test_resource_lists_pins);
+    RUN_TEST(test_resource_motor_domain);
+    RUN_TEST(test_resource_single_pin);
+    RUN_TEST(test_resource_invalid_argument);
     RUN_TEST(test_rx_reports_ibus_snapshot);
     RUN_TEST(test_rx_reports_none_provider);
-    RUN_TEST(test_stub_map_reply);
+    RUN_TEST(test_map_print_parse_round_trip);
+    RUN_TEST(test_map_usage_and_rejects);
+    RUN_TEST(test_rxrange_write_print_and_reset);
+    RUN_TEST(test_rxrange_rejects_invalid_entries);
+    RUN_TEST(test_diff_skips_default_map_and_rxrange);
     RUN_TEST(test_line_overflow_is_ignored);
     RUN_TEST(test_msp_v1_reply_unchanged);
     RUN_TEST(test_msp_v2_request_replies_in_v2);
     RUN_TEST(test_msp_v2_command_reply_reparses);
+    RUN_TEST(test_msp_oversized_v1_reply_switches_to_v2);
+    RUN_TEST(test_msp_led_strip_config_ex_reply_crc);
     RUN_TEST(test_msp_error_frame_v1_bytes);
     RUN_TEST(test_msp_error_frame_v2_bytes);
     RUN_TEST(test_msp_error_frame_small_buffer_writes_nothing);
@@ -2601,19 +4116,32 @@ int main(void)
     RUN_TEST(test_set_enum_name);
     RUN_TEST(test_set_out_of_range);
     RUN_TEST(test_set_unknown_name);
+    RUN_TEST(test_feature_list_names);
+    RUN_TEST(test_feature_prints_enabled_names);
+    RUN_TEST(test_feature_toggle_led_strip);
+    RUN_TEST(test_feature_prints_empty_enabled_list);
+    RUN_TEST(test_feature_plus_beeper_keeps_extensions);
+    RUN_TEST(test_feature_unknown_name_changes_nothing);
+    RUN_TEST(test_led_color_round_trip);
     RUN_TEST(test_set_without_argument_lists_settings);
     RUN_TEST(test_set_star_lists_full_values);
-    RUN_TEST(test_dump_master_skeleton);
+    RUN_TEST(test_logic_gvar_adjrange_commands);
+    RUN_TEST(test_dump_round_trip_restores_blocks);    RUN_TEST(test_dump_master_skeleton);
     RUN_TEST(test_dump_showdefaults_marks_changed_values);
-    RUN_TEST(test_dump_unsupported_scope);
+    RUN_TEST(test_dump_scope_selectors_accepted);
+    RUN_TEST(test_dump_unknown_scope_rejected);
     RUN_TEST(test_diff_without_changes);
     RUN_TEST(test_diff_lists_only_changed_values);
     RUN_TEST(test_diff_showdefaults_marks_changed_values);
-    RUN_TEST(test_diff_unsupported_scope);
+    RUN_TEST(test_diff_scope_selectors_accepted);
+    RUN_TEST(test_diff_unknown_scope_rejected);
     RUN_TEST(test_defaults_resets_and_requests_reboot);
     RUN_TEST(test_defaults_noreboot_stays_in_cli);
     RUN_TEST(test_save_persists_and_requests_reboot);
     RUN_TEST(test_save_forces_after_recent_auto_save);
     RUN_TEST(test_save_failure_reports_error_and_stays_in_cli);
+    RUN_TEST(test_set_rejects_inverted_throttle_pair);
+    RUN_TEST(test_set_throttle_pair_restore_then_fix);
+    RUN_TEST(test_set_min_command_range_still_rejects);
     return UNITY_END();
 }

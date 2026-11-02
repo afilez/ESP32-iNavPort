@@ -116,6 +116,9 @@ failsafeVerdict_t failsafeUpdate(const rcChannels_t *rc,
                                  uint32_t imuTimestampMs,
                                  bool navFault);
 
+/* Last state latched by failsafeUpdate(); OK before the first update. */
+failsafeState_t failsafeGetState(void);
+
 /* True when the request asks the output layer to fail safe: RC lost or a
  * navigation fault. IMU health is advisory only. */
 bool failsafeRequestActive(const failsafeRequest_t *request);

@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "config/param.h"
+#include "mag_cal.h"
 #include "platform.h"
 
 #define CALIB_AXES 3
@@ -55,6 +56,10 @@ static const char *s_reason = "idle";
 
 static bool s_haveImu;
 static imuSample_t s_lastImu;
+
+static bool s_haveMag;
+static uint32_t s_lastMagMs;
+static uint16_t s_magSamples;
 
 static int64_t s_gyroSum[CALIB_AXES];
 static uint16_t s_gyroCount;
@@ -104,7 +109,8 @@ static void identityResult(calibResult_t *r)
 
 static bool activeState(void)
 {
-    return s_state == CALIB_GYRO || s_state == CALIB_ACCEL;
+    return s_state == CALIB_GYRO || s_state == CALIB_ACCEL ||
+           s_state == CALIB_MAG;
 }
 
 static void resetRun(void)
@@ -115,6 +121,7 @@ static void resetRun(void)
     memset(s_faceCount, 0, sizeof(s_faceCount));
     s_face = 0;
     s_progress = 0;
+    s_magSamples = 0;
 }
 
 static void resetGyroWindow(void)
@@ -343,6 +350,67 @@ static void processAccel(const imuSample_t *s)
     s_reason = "done";
 }
 
+static void completeMagCalibration(void)
+{
+    magCalib_t magCalib;
+    calibResult_t next = s_result;
+
+    if (!magCalibFinish(&magCalib)) {
+        magCalibAbort();
+        s_state = CALIB_ERROR;
+        s_progress = 0;
+        s_reason = "mag calibration failed";
+        return;
+    }
+
+    for (int axis = 0; axis < CALIB_AXES; ++axis) {
+        next.magOffset[axis] = magCalib.offset[axis];
+    }
+    for (int i = 0; i < CALIB_AXES * CALIB_AXES; ++i) {
+        next.magMatrix[i] = magCalib.matrix[i];
+    }
+    next.validMask |= CALIB_VALID_MAG;
+
+    if (!magCalibStoreParams(&magCalib)) {
+        s_state = CALIB_ERROR;
+        s_reason = "parameter store failed";
+        return;
+    }
+
+    s_result = next;
+    s_state = CALIB_DONE;
+    s_progress = 100U;
+    s_reason = "done";
+}
+
+/* Feed one distinct raw chip-frame magnetometer sample to C4's sphere fit.
+ * C3 owns the state machine; mag_cal.c owns the fit and its own sample
+ * buffer, so there is no second calibration state here. */
+static void feedMagSample(const magSample_t *mag)
+{
+    if (s_haveMag && mag->timestampMs == s_lastMagMs) {
+        return;
+    }
+
+    s_lastMagMs = mag->timestampMs;
+    s_haveMag = true;
+
+    if (s_state != CALIB_MAG) {
+        return;
+    }
+
+    magCalibSample(mag);
+    if (s_magSamples < MAG_CAL_SAMPLES) {
+        ++s_magSamples;
+    }
+    s_progress = (uint8_t)(((uint32_t)s_magSamples * 100U) /
+                           MAG_CAL_SAMPLES);
+
+    if (s_magSamples >= MAG_CAL_SAMPLES) {
+        completeMagCalibration();
+    }
+}
+
 bool calibLoadParams(calibResult_t *out)
 {
     calibResult_t tmp;
@@ -455,6 +523,39 @@ bool calibStoreParams(const calibResult_t *r)
     return ok;
 }
 
+bool calibSetAccelCalibration(const calibAccelCalibration_t *in)
+{
+    calibResult_t next;
+
+    if (in == NULL) {
+        return false;
+    }
+
+    for (int axis = 0; axis < CALIB_AXES; ++axis) {
+        if (in->offset[axis] < -CALIB_ACCEL_OFFSET_LIMIT_Q15 ||
+            in->offset[axis] > CALIB_ACCEL_OFFSET_LIMIT_Q15) {
+            return false;
+        }
+        if (in->scale[axis] < 1) {
+            return false;
+        }
+    }
+
+    next = s_result;
+    for (int axis = 0; axis < CALIB_AXES; ++axis) {
+        next.accelOffset[axis] = in->offset[axis];
+        next.accelScale[axis] = in->scale[axis];
+    }
+    next.validMask |= CALIB_VALID_ACCEL;
+
+    if (!calibStoreParams(&next)) {
+        return false;
+    }
+
+    s_result = next;
+    return true;
+}
+
 bool calibInit(void)
 {
     identityResult(&s_result);
@@ -465,20 +566,31 @@ bool calibInit(void)
     s_reason = "idle";
     s_haveImu = false;
     memset(&s_lastImu, 0, sizeof(s_lastImu));
+    s_haveMag = false;
+    s_lastMagMs = 0U;
     resetRun();
     resetGyroWindow();
+    (void)magCalibInit();
     return calibLoadParams(&s_result);
 }
 
 bool calibStart(calibState_t kind)
 {
-    if (activeState() || s_state == CALIB_MAG) {
+    if (activeState()) {
         s_reason = "busy";
         return false;
     }
     if (kind == CALIB_MAG) {
-        s_reason = "mag calibration is C4";
-        return false;
+        if (!s_haveMag) {
+            s_reason = "no mag sample";
+            return false;
+        }
+        resetRun();
+        magCalibStart();
+        s_state = CALIB_MAG;
+        s_startMs = platformMillis();
+        s_reason = "running";
+        return true;
     }
     if (kind != CALIB_GYRO && kind != CALIB_ACCEL) {
         s_reason = "invalid calibration";
@@ -506,6 +618,9 @@ void calibAbort(void)
         s_reason = "not running";
         return;
     }
+    if (s_state == CALIB_MAG) {
+        magCalibAbort();
+    }
     resetRun();
     s_state = CALIB_IDLE;
     s_reason = "aborted";
@@ -513,21 +628,24 @@ void calibAbort(void)
 
 void calibProcess(const imuSample_t *imu, const magSample_t *mag)
 {
-    (void)mag;
-
-    if (imu == NULL) {
-        return;
+    if (mag != NULL) {
+        feedMagSample(mag);
     }
 
-    s_lastImu = *imu;
-    s_haveImu = true;
-    pushGyroWindow(imu);
+    if (imu != NULL) {
+        s_lastImu = *imu;
+        s_haveImu = true;
+        pushGyroWindow(imu);
+    }
 
     if (!activeState()) {
         return;
     }
 
     if ((uint32_t)(platformMillis() - s_startMs) > CALIB_TIMEOUT_MS) {
+        if (s_state == CALIB_MAG) {
+            magCalibAbort();
+        }
         s_state = CALIB_ERROR;
         s_progress = 0;
         s_reason = "timeout";
@@ -536,7 +654,7 @@ void calibProcess(const imuSample_t *imu, const magSample_t *mag)
 
     if (s_state == CALIB_GYRO) {
         processGyro(imu);
-    } else {
+    } else if (s_state == CALIB_ACCEL) {
         processAccel(imu);
     }
 }

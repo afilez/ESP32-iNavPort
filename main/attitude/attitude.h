@@ -43,6 +43,10 @@ bool attitudeGetSnapshot(attitudeSnapshot_t *out);
 /* Number of updates whose measured duration exceeded the 2 ms deadline. */
 uint32_t attitudeMissedDeadlines(void);
 
+/* Number of times a runtime parameter change retuned the M5 gyro notch.  A
+ * retune resets only the analysis state, never the attitude quaternion. */
+uint32_t attitudeGyroFilterRetunes(void);
+
 /* Apply calibration results once before the loop starts. Gyro bias is Q16.16
  * dps, accel offset is Q16.16 g, accel scale is Q15 (1.0 ~= 32767). */
 void attitudeApplyCalibration(const q16_t gyroBias[3],

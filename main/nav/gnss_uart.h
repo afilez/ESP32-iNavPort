@@ -21,6 +21,39 @@
 #define GNSS_UART_PORT 1
 
 /*
+ * gps_provider values exactly as stored by the parameter table and published
+ * by iNav's settings.yaml table gps_provider:
+ *   UBLOX, UBLOX7, MSP, NMEA, FAKE -> 0..4.
+ *
+ * iNav's C enum (io/gps.h:35-41) orders FAKE before NMEA (FAKE=3, NMEA=4);
+ * the table order is the one persisted here, so this enum mirrors the table.
+ */
+typedef enum {
+    GPS_PROVIDER_UBLOX = 0,
+    GPS_PROVIDER_UBLOX7 = 1,
+    GPS_PROVIDER_MSP = 2,
+    GPS_PROVIDER_NMEA = 3,
+    GPS_PROVIDER_FAKE = 4
+} gpsProvider_e;
+
+/*
+ * Select the parser for the GNSS byte stream.
+ *
+ * Returns true when the received bytes should be handed to gnssFeedBytes()
+ * (the NMEA parser): NMEA, UBLOX and UBLOX7 all return true.  There is no
+ * UBX navigation parser in this tree, so a UBX provider logs
+ * "gps: UBX parser not implemented" once per stream and still feeds NMEA.
+ *
+ * MSP and FAKE have no parser at all: they return false and the caller drops
+ * the bytes.  Writes to gps_provider for those values are rejected by the
+ * parameter layer, so this is only reachable through a stale stored blob.
+ *
+ * The notice latch resets when the stream enters or leaves the UBX provider
+ * family, never per byte and not on UBLOX <-> UBLOX7.
+ */
+bool gnssParserSelect(gpsProvider_e provider);
+
+/*
  * Initialise the transport after the UART manager has brought up the ports.
  *
  * uartReady is the result of uartInit(); the transport refuses to become

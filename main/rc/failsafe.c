@@ -205,6 +205,11 @@ static bool frameIsFresh(const rcChannels_t *rc, uint32_t nowMs)
     return elapsedMs(nowMs, rc->lastUpdateMs) <= failsafeDelayMs();
 }
 
+failsafeState_t failsafeGetState(void)
+{
+    return s_state;
+}
+
 failsafeVerdict_t failsafeUpdate(const rcChannels_t *rc,
                                  uint32_t nowMs,
                                  bool imuValid,

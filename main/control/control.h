@@ -68,12 +68,40 @@ void setConfigProfile(uint8_t index);
  */
 void controlLoadPidProfile(void);
 
+/* MSP_SET_RESET_CURR_PID (219): reset the active PID profile only, then reload
+ * the live gains. */
+void controlResetPidProfile(void);
+
 /*
  * Attitude and yaw-rate authority in Q16.16: roll/pitch in degrees, yaw in
  * degrees per second.  Read from the active pidProfile and control-rate
  * profile.  A NULL out parameter is ignored.
  */
 void controlGetLimits(q16_t *rollDeg, q16_t *pitchDeg, q16_t *yawRateDps);
+
+/*
+ * Live runtime snapshot of one rate PID axis, Q16.16.  rateSp and rateMeasured
+ * are deg/s, output is the PID sum clamped downstream by the axis authority and
+ * integ is the I accumulator carried in pidState_t.  Read-only: the CLI uses it
+ * to watch integral wind-up on the bench.
+ */
+typedef struct {
+    q16_t rateSp;
+    q16_t rateMeasured;
+    q16_t output;
+    q16_t integ;
+} controlPidAxisDebug_t;
+
+typedef struct {
+    controlPidAxisDebug_t roll;
+    controlPidAxisDebug_t pitch;
+    controlPidAxisDebug_t yaw;
+    bool valid; /* controlRunAttitudeLoop() has run since the last reset */
+} controlPidDebug_t;
+
+/* Returns false for a NULL out or before controlInit(); *out is only written
+ * when out is non-NULL. */
+bool controlGetPidDebug(controlPidDebug_t *out);
 
 /*
  * Hand the N5 navigation setpoint to the control service. The 10 Hz nav slot

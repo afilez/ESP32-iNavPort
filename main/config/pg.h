@@ -1,16 +1,15 @@
 /*
  * P0 parameter-group state and block storage API.
  *
- * The nine PG blocks below are the configuration state that a later storage
- * revision persists.  This stage defines the state instances, the fixed-width
- * wire blobs and the factory reset; it does not touch storage.c, param.c or
- * MSP.
+ * The fourteen PG blocks below are the configuration state that storage v19
+ * persists.  This stage defines the state instances, the fixed-width wire
+ * blobs and the factory reset; it does not touch storage.c, param.c or MSP.
  *
  * Provenance: iNav 6.0 src/main/config/parameter_group.h (PG_DECLARE /
  * PG_DECLARE_ARRAY and the reset hook) and the pg ids in
  * src/main/config/parameter_group_ids.h.  iNav keys blocks by a PG id inside
  * the blob header; here the blob functions are called directly and the caller
- * owns the header (storage v17 in stage B).
+ * owns the header (storage v19 in stage B).
  *
  * Every reset starts with memset so struct padding is deterministic and the
  * blob is reproducible.
@@ -20,6 +19,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+#include "control/motor_mixer.h"
 
 #define MAX_PROFILE_COUNT 3
 
@@ -35,24 +36,113 @@ _Static_assert(sizeof(systemConfig_t) == 3,
 extern systemConfig_t systemConfig;
 
 /*
+ * Receiver input map and per-channel range, persisted as PG 44
+ * (iNav PG_RX_CHANNEL_RANGE_CONFIG; see pg_registry.c).
+ *
+ * channelMap maps the app-visible channel position to the 1-based physical
+ * receiver channel: channelMap[0] feeds roll, [1] pitch, [2] throttle, [3] yaw,
+ * [4..7] aux 1..4.  The factory map is the identity {1..8}.
+ *
+ * rxrangeMin/Max calibrate the raw pulse window of channel i onto the canonical
+ * 1000..2000 us domain.  The factory values are the identity window.
+ *
+ * The name is deliberately rxInputConfig_t, not rxConfig_t: main/rx/rx.h owns a
+ * resolved runtime struct with the latter name.
+ */
+#define RX_MAP_COUNT            8u   /* iNav RX_MAP_CHANNELS */
+#define RX_RANGE_CHANNEL_COUNT  16u
+
+typedef struct {
+    uint8_t  channelMap[RX_MAP_COUNT];
+    uint16_t rxrangeMin[RX_RANGE_CHANNEL_COUNT];
+    uint16_t rxrangeMax[RX_RANGE_CHANNEL_COUNT];
+} rxInputConfig_t;
+
+_Static_assert(sizeof(rxInputConfig_t) == 72u,
+               "rxInputConfig_t must match the PG block width table");
+
+extern rxInputConfig_t rxInputConfig;
+
+/*
+ * Storage v19 blocks.  board_alignment (id 2), compass_config (id 40) and
+ * gps_config (id 30) duplicate values that also exist as parameters; the
+ * parameters are authoritative and the block is only their persisted wire
+ * form, synced by the hand-written StorageBlob/StorageLoad pairs in pg.c.
+ *
+ * compassConfig_t has one byte of internal padding after alignMag (offsets 0,
+ * 2, 4, 6).  compassConfigReset() memsets first so that pad byte and the blob
+ * are deterministic.
+ */
+typedef struct {
+    int16_t rollDeciDegrees;
+    int16_t pitchDeciDegrees;
+    int16_t yawDeciDegrees;
+} boardAlignment_t;
+
+_Static_assert(sizeof(boardAlignment_t) == 6u,
+               "boardAlignment_t must match the PG block width table");
+
+typedef struct {
+    uint8_t alignMag;
+    int16_t rollDeciDegrees;
+    int16_t pitchDeciDegrees;
+    int16_t yawDeciDegrees;
+} compassConfig_t;
+
+_Static_assert(sizeof(compassConfig_t) == 8u,
+               "compassConfig_t must match the PG block width table");
+
+/*
+ * Eight-field subset of iNav's gpsConfig_t (io/gps.h:94-106); dynModel,
+ * gpsMinSats and autoBaudMax are deliberately omitted because this tree has no
+ * consumer for them.  The trailing reserved bytes keep the block at 16 bytes.
+ */
+typedef struct {
+    uint8_t provider;
+    uint8_t sbasMode;
+    uint8_t autoConfig;
+    uint8_t autoBaud;
+    uint8_t ubloxGalileo;
+    uint8_t ubloxBeidou;
+    uint8_t ubloxGlonass;
+    uint8_t navHz;
+    uint8_t reserved[8];
+} gpsConfig_t;
+
+_Static_assert(sizeof(gpsConfig_t) == 16u,
+               "gpsConfig_t must match the PG block width table");
+
+extern motorProfile_t motorProfile;
+extern boardAlignment_t boardAlignment;
+extern compassConfig_t compassConfig;
+extern gpsConfig_t gpsConfig;
+
+/*
  * Fixed blob sizes.  They are the sum of the array element widths, so they do
- * not depend on TARGET_*: 3 + 400 + 168 + 60 + 132 + 24 + 320 + 128 + 120.
+ * not depend on TARGET_*:
+ * 3 + 400 + 168 + 78 + 132 + 24 + 320 + 128 + 120 + 72
+ * + 192 + 6 + 8 + 16.
  */
 #define SYSTEM_CONFIG_BLOB_SIZE             3u
 #define MIXER_PROFILES_BLOB_SIZE            400u
 #define PID_PROFILES_BLOB_SIZE              168u
-#define CONTROL_RATE_PROFILES_BLOB_SIZE     60u
+#define CONTROL_RATE_PROFILES_BLOB_SIZE     78u
 #define BATTERY_PROFILES_BLOB_SIZE          132u
 #define BATTERY_METERS_BLOB_SIZE            24u
 #define MODE_CONDITIONS_BLOB_SIZE           320u
 #define SERVO_PARAMS_BLOB_SIZE              128u
 #define ADJUSTMENT_RANGES_BLOB_SIZE         120u
+#define RX_INPUT_CONFIG_BLOB_SIZE            72u
+#define MOTOR_MIXER_BLOB_SIZE               192u
+#define BOARD_ALIGNMENT_BLOB_SIZE             6u
+#define COMPASS_CONFIG_BLOB_SIZE              8u
+#define GPS_CONFIG_BLOB_SIZE                 16u
 
-#define PG_BLOCK_BLOB_SIZE_TOTAL            1355u
+#define PG_BLOCK_BLOB_SIZE_TOTAL            1667u
 
 /*
- * Payload total above; the storage v17 container adds one 8-byte header per
- * block, so the nine blocks occupy 1355 + 9 * 8 = 1427 bytes on the wire.
+ * Payload total above; the storage v19 container adds one 8-byte header per
+ * block, so the fourteen blocks occupy 1649 + 14 * 8 = 1761 bytes on the wire.
  */
 
 /* Wire encoding is memcpy of the padded instance; 0 means "no room". */
@@ -71,6 +161,10 @@ void pidProfilesReset(void);
 size_t controlRateProfilesStorageBlob(uint8_t *out, size_t capacity);
 bool controlRateProfilesStorageLoad(const uint8_t *in, size_t length);
 void controlRateProfilesReset(void);
+
+/* Reset only one PID profile to the compiled defaults (MSP_SET_RESET_CURR_PID,
+ * iNav PG_RESET_CURRENT(pidProfile)). */
+void pidProfileResetActive(uint8_t index);
 
 /* v16 -> v17 migration only: carry the persisted MSP_RC_TUNING scalars into
  * profile 0.  Never call this on a factory-default device, where the iNav
@@ -96,6 +190,27 @@ void servoParamsReset(void);
 size_t adjustmentRangesStorageBlob(uint8_t *out, size_t capacity);
 bool adjustmentRangesStorageLoad(const uint8_t *in, size_t length);
 void adjustmentRangesReset(void);
+
+size_t rxInputConfigStorageBlob(uint8_t *out, size_t capacity);
+bool rxInputConfigStorageLoad(const uint8_t *in, size_t length);
+void rxInputConfigReset(void);
+const rxInputConfig_t *rxInputConfigGet(void);
+
+size_t motorProfileStorageBlob(uint8_t *out, size_t capacity);
+bool motorProfileStorageLoad(const uint8_t *in, size_t length);
+void motorProfileReset(void);
+
+size_t boardAlignmentStorageBlob(uint8_t *out, size_t capacity);
+bool boardAlignmentStorageLoad(const uint8_t *in, size_t length);
+void boardAlignmentReset(void);
+
+size_t compassConfigStorageBlob(uint8_t *out, size_t capacity);
+bool compassConfigStorageLoad(const uint8_t *in, size_t length);
+void compassConfigReset(void);
+
+size_t gpsConfigStorageBlob(uint8_t *out, size_t capacity);
+bool gpsConfigStorageLoad(const uint8_t *in, size_t length);
+void gpsConfigReset(void);
 
 /* Every block back to factory defaults, in the block order above. */
 void pgResetAll(void);

@@ -1,14 +1,19 @@
 /*
- * S.BUS receiver provider.
+ * S.BUS receiver instance.
+ *
+ * Follows iNav 6.0 src/main/rx/sbus.c:226-310: sbusInit() installs the
+ * runtime callbacks and the decoder state lives with the instance.  The local
+ * fork keeps one sbus_runtime_internal_t per rxRuntimeConfig
+ * (src/main/rx/sbus.c:226-306); this port uses a static array indexed by
+ * runtime->instanceIndex, so two S.BUS receivers decode independently.
  *
  * 25-byte frames: 0x0F sync, 22 bytes holding 16 eleven-bit channels packed
  * LSB-first, a flags byte and a footer byte from the accepted set (0x00,
  * 0x04, 0x14, 0x24, 0x34).  Flags bit 1 is frame lost and bit 2 is the
  * receiver failsafe; a failsafe frame is published but not marked valid.
  *
- * Physical layer is 100000 baud, 8E2 and inverted.  The HAL cannot invert a
- * UART, so a caller that requests inversion (rxConfig_t.invertRx) is rejected
- * by rxApplyConfig and an external inverter is required.
+ * Physical layer is 100000 baud, 8E2 and inverted.  rxApplyConfig() rejects a
+ * request when the resolved port reports invertSupported == false.
  */
 
 #include "rx/rx.h"
@@ -33,15 +38,29 @@
 #define RX_SBUS_RAW_SPAN (RX_SBUS_RAW_MAX - RX_SBUS_RAW_MIN)
 #define RX_SBUS_US_SPAN  (RC_CHANNEL_MAX_US - RC_CHANNEL_MIN_US)
 
-static uint8_t s_uart;
-static uint8_t s_buffer[RX_SBUS_FRAME_SIZE];
-static uint8_t s_length;
+typedef struct {
+    uint8_t  uart;
+    uint8_t  buffer[RX_SBUS_FRAME_SIZE];
+    uint8_t  length;
+    uint16_t decoded[RC_CHANNEL_COUNT];
+    bool     haveFrame;
+    bool     frameReady;
+    bool     failsafe;
+    bool     frameLost;
+    uint32_t lastFrameMs;
+} rx_sbus_data_t;
 
-static uint16_t s_decoded[RC_CHANNEL_COUNT];
-static bool s_haveFrame;
-static bool s_failsafe;
-static bool s_frameLost;
-static uint32_t s_lastFrameMs;
+static rx_sbus_data_t s_data[RX_INSTANCE_MAX];
+
+static rx_sbus_data_t *dataFor(const rxRuntimeConfig_t *runtime)
+{
+    uint8_t instance = runtime->instanceIndex;
+
+    if (instance >= RX_INSTANCE_MAX) {
+        instance = 0u;
+    }
+    return &s_data[instance];
+}
 
 static uint16_t rawToUs(uint16_t raw)
 {
@@ -64,7 +83,7 @@ static bool endByteValid(uint8_t endByte)
            endByte == 0x24u || endByte == 0x34u;
 }
 
-static void decodeFrame(const uint8_t *frame)
+static void decodeFrame(rx_sbus_data_t *data, const uint8_t *frame)
 {
     uint32_t accumulator = 0;
     int bits = 0;
@@ -75,80 +94,121 @@ static void decodeFrame(const uint8_t *frame)
         accumulator |= (uint32_t)frame[i] << bits;
         bits += 8;
         while (bits >= 11 && channel < RC_CHANNEL_COUNT) {
-            s_decoded[channel++] = rawToUs((uint16_t)(accumulator & 0x7FFu));
+            data->decoded[channel++] = rawToUs((uint16_t)(accumulator & 0x7FFu));
             accumulator >>= 11;
             bits -= 11;
         }
     }
     while (channel < RC_CHANNEL_COUNT) {
-        s_decoded[channel++] = RC_CHANNEL_MIN_US;
+        data->decoded[channel++] = RC_CHANNEL_MIN_US;
     }
 
-    s_failsafe = (flags & RX_SBUS_FLAG_FAILSAFE) != 0u;
-    s_frameLost = (flags & RX_SBUS_FLAG_FRAME_LOST) != 0u;
-    s_haveFrame = true;
-    s_lastFrameMs = platformMillis();
+    data->failsafe = (flags & RX_SBUS_FLAG_FAILSAFE) != 0u;
+    data->frameLost = (flags & RX_SBUS_FLAG_FRAME_LOST) != 0u;
+    data->haveFrame = true;
+    data->frameReady = true;
+    data->lastFrameMs = platformMillis();
 }
 
-static bool sbusInit(const rxConfig_t *cfg)
+static bool sbusProcess(const rxRuntimeConfig_t *runtime)
 {
-    if (cfg == NULL) {
-        return false;
-    }
-    s_uart = cfg->uartPort;
-    s_length = 0;
-    s_haveFrame = false;
-    s_failsafe = false;
-    s_frameLost = false;
-    s_lastFrameMs = 0;
-    memset(s_decoded, 0, sizeof(s_decoded));
-    return true;
-}
-
-static void sbusProcess(void)
-{
+    rx_sbus_data_t *data = (rx_sbus_data_t *)runtime->frameData;
     uint8_t buffer[RX_SBUS_FRAME_SIZE];
     int len;
 
-    while ((len = uartReadPort(s_uart, buffer, (int)sizeof(buffer), 0)) > 0) {
+    if (data == NULL) {
+        return false;
+    }
+
+    while ((len = uartReadPort(runtime->uartPort, buffer, (int)sizeof(buffer),
+                               0)) > 0) {
         for (int i = 0; i < len; i++) {
             uint8_t byte = buffer[i];
 
-            if (s_length == 0u && byte != RX_SBUS_SYNC_BYTE) {
+            if (data->length == 0u && byte != RX_SBUS_SYNC_BYTE) {
                 continue;
             }
-            if (s_length >= RX_SBUS_FRAME_SIZE) {
-                s_length = 0;
-                continue;
-            }
-
-            s_buffer[s_length++] = byte;
-            if (s_length < RX_SBUS_FRAME_SIZE) {
+            if (data->length >= RX_SBUS_FRAME_SIZE) {
+                data->length = 0u;
                 continue;
             }
 
-            s_length = 0;
-            if (!endByteValid(s_buffer[RX_SBUS_END_INDEX])) {
+            data->buffer[data->length++] = byte;
+            if (data->length < RX_SBUS_FRAME_SIZE) {
                 continue;
             }
-            decodeFrame(s_buffer);
+
+            data->length = 0u;
+            if (!endByteValid(data->buffer[RX_SBUS_END_INDEX])) {
+                continue;
+            }
+            decodeFrame(data, data->buffer);
         }
     }
+    return true;
 }
 
-static void sbusRead(rcChannels_t *out)
+static uint16_t sbusReadRawRC(const rxRuntimeConfig_t *runtime, uint8_t chan)
 {
-    memcpy(out->us, s_decoded, sizeof(out->us));
-    out->count = RC_CHANNEL_COUNT;
-    out->valid = s_haveFrame && !s_failsafe;
-    out->lastUpdateMs = s_lastFrameMs;
-    out->linkQuality =
-        (s_haveFrame && !s_frameLost && !s_failsafe) ? 100u : 0u;
+    const rx_sbus_data_t *data = (const rx_sbus_data_t *)runtime->frameData;
+
+    if (data == NULL || chan >= RC_CHANNEL_COUNT) {
+        return RC_CHANNEL_MIN_US;
+    }
+    return data->decoded[chan];
 }
 
-const rxDriver_t rxSbusDriver = {
-    .name = "SBUS",
-    .init = sbusInit,
-    .process = sbusProcess,
-    .read = sbusRead,
-};
+static uint8_t sbusFrameStatus(rxRuntimeConfig_t *runtime)
+{
+    rx_sbus_data_t *data = (rx_sbus_data_t *)runtime->frameData;
+    uint32_t nowMs;
+
+    if (data == NULL) {
+        return RX_FRAME_PENDING;
+    }
+    if (data->frameReady) {
+        data->frameReady = false;
+        return RX_FRAME_COMPLETE |
+               (data->failsafe ? RX_FRAME_FAILSAFE : RX_FRAME_PENDING);
+    }
+    nowMs = platformMillis();
+    if (data->haveFrame &&
+        (uint32_t)(nowMs - data->lastFrameMs) > runtime->rxSignalTimeoutMs) {
+        return RX_FRAME_FAILSAFE;
+    }
+    return RX_FRAME_PENDING;
+}
+
+static uint8_t sbusGetLinkQuality(const rxRuntimeConfig_t *runtime)
+{
+    const rx_sbus_data_t *data = (const rx_sbus_data_t *)runtime->frameData;
+
+    if (data == NULL || !data->haveFrame || data->frameLost ||
+        data->failsafe) {
+        return 0u;
+    }
+    return 100u;
+}
+
+bool sbusRxInit(const rxConfig_t *cfg, rxRuntimeConfig_t *runtime)
+{
+    rx_sbus_data_t *data;
+
+    if (cfg == NULL || runtime == NULL) {
+        return false;
+    }
+    data = dataFor(runtime);
+    memset(data, 0, sizeof(*data));
+    data->uart = cfg->uartPort;
+    for (uint8_t channel = 0; channel < RC_CHANNEL_COUNT; ++channel) {
+        data->decoded[channel] = RC_CHANNEL_MIN_US;
+    }
+
+    runtime->frameData = data;
+    runtime->channelCount = RC_CHANNEL_COUNT;
+    runtime->rcReadRawFn = sbusReadRawRC;
+    runtime->rcFrameStatusFn = sbusFrameStatus;
+    runtime->rcProcessFrameFn = sbusProcess;
+    runtime->rcGetLinkQualityFn = sbusGetLinkQuality;
+    return true;
+}

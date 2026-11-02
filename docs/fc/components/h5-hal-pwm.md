@@ -27,12 +27,18 @@ Contract (existing behaviour, plus the range setting):
 `hw/hal_pwm.h` (existing):
 
 ```c
+#define HAL_PWM_MAX_CHANNELS 12
+
 typedef struct {
-    uint8_t channels;
-    uint32_t frequencyHz;
+    int8_t pin;           /* -1 = unused channel */
+    uint16_t frequencyHz;
+} hal_pwm_output_t;
+
+typedef struct {
+    uint8_t channels;     /* number of valid entries in outputs */
     uint16_t minPulseUs;
     uint16_t maxPulseUs;
-    const int8_t *pins;
+    const hal_pwm_output_t *outputs;
 } hal_pwm_config_t;
 
 bool halPwmInit(const hal_pwm_config_t *cfg);
@@ -45,7 +51,9 @@ void halPwmDeinit(void);
 | Parameter | Type | Min | Max | Resolution | Overflow behaviour |
 |---|---|---|---|---|---|
 | `channels` | `uint8`, channels | 1 | 12 (9 used here) | 1 channel | 0, or above `HAL_PWM_MAX_CHANNELS` (12), makes `halPwmInit` return `false` |
-| `frequencyHz` | `uint32`, Hz | 1 | 500 | 1 Hz | 0 returns `false`; if `1000000 / frequencyHz < maxPulseUs` the init returns `false` |
+| `outputs` | `const hal_pwm_output_t *` | — | — | 1 slot | `NULL` returns `false`; each slot carries one pin and its frequency |
+| `outputs[i].frequencyHz` | `uint16`, Hz | 1 | 500 | 1 Hz | 0 returns `false`; if `1000000 / frequencyHz < maxPulseUs` the init returns `false`. All LEDC slots must share one frequency and all MCPWM slots another (intermediate grouping; a mismatch is rejected) |
+| `outputs[i].pin` | `int8`, GPIO | -1 | — | 1 pin | `-1` marks an unused channel; its frequency is ignored |
 | `minPulseUs` | `uint16`, us | 500 | 2500 | 1 us | Below 500, above 2500, or `minPulseUs >= maxPulseUs` returns `false` |
 | `maxPulseUs` | `uint16`, us | 500 | 2500 | 1 us | Above 2500, or above the `1000000 / frequencyHz` period, returns `false` |
 | `pulseUs` (set) | `uint16`, us | 0 | 65535 | 1 us | Clamped to the active `[minPulseUs, maxPulseUs]`, never rejected |
@@ -95,7 +103,7 @@ set is a no-op for an uninitialised channel.
   minimum / maximum (1000 us / 2000 us with the default range), not a
   rejection.
 - Failing input: a channel index at or above `channels` is a no-op and leaves the other channels untouched.
-- Failing input: `halPwmInit` with `channels = 0`, `channels = 13`, `pins = NULL`, `frequencyHz = 0`, `minPulseUs > maxPulseUs`, `minPulseUs < 500`, `maxPulseUs > 2500`, or `maxPulseUs > periodUs` returns `false`.
+- Failing input: `halPwmInit` with `channels = 0`, `channels = 13`, `outputs = NULL`, `outputs[i].frequencyHz = 0`, `minPulseUs > maxPulseUs`, `minPulseUs < 500`, `maxPulseUs > 2500`, or `maxPulseUs > periodUs` returns `false`.
 
 ## 8. Acceptance evidence
 

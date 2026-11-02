@@ -8,14 +8,14 @@ Sensor Converter is a three-way protocol bridge:
 - **One receiver output**: telemetry downlink
 
 Ports are resources, not protocol identities. Any protocol driver may be bound to
-any port at build time.
+any port at runtime.
 
 ## Design rules
 
-1. Ports are numbered resources (0..2) with a role (sensor input / receiver output)
-   and a capability profile.
-2. Protocol binding is a **build-time (TARGET) decision**. There is no runtime
-   protocol switching.
+1. Ports are numbered resources (0..3) with a role (sensor input / receiver
+   output) and a capability profile.
+2. The target fixes physical pins and electrical capabilities; the protocol
+   function on a port is **runtime configuration**.
 3. The protocol set is **open**. Protocols listed in this document are known
    instances, not an exhaustive list.
 4. A binding is valid only if the port capability satisfies the link requirements
@@ -43,7 +43,7 @@ Binding = { protocol_driver, baud, pins, mode }
 - `role`: sensor input or receiver output.
 - `capability`: platform description (max baud, FIFO size, DMA, half-duplex
   support, fixed pins, owning core).
-- `binding`: build-time configuration.
+- `binding`: runtime configuration; the TARGET supplies the default.
 
 The bridge core routes data by role, not by protocol name. Protocol drivers
 declare their requirements; the build configuration is validated against the
@@ -51,8 +51,9 @@ port capability.
 
 ## TARGET instances
 
-A TARGET instance fixes the platform and the protocol bound to each link. The
-first implemented instance is selected with
+A TARGET instance fixes the platform and the default pins/capabilities for each
+link; the protocol function is assigned at runtime. The first implemented
+instance is selected with
 `CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS` (default in `sdkconfig.defaults`).
 
 The board-level pin map (which GPIOs have header pins, which are pads only, and
@@ -103,12 +104,14 @@ pin budget".
 | PWM7 | GPIO19 | CRSF 9 |
 | PWM8 | GPIO20 | CRSF 10 |
 
-CRSF channel 5 is the ARM switch, not an output. GPIO8 (WS2812), GPIO9
+CRSF channel 5 is the ARM switch, not an output. GPIO8 (WS2812 DIN), GPIO9
 (BOOT), GPIO15 (LED), GPIO13 (USB D+) are reserved; GPIO21/22/23 are spare pads
-without header pins. Only the LED's DIN pad is routed to GPIO8; DOUT is not
-routed to any pad or header, so the onboard LED cannot drive an external WS2812
-strip. An external strip needs a separate GPIO or a flywire from the LED's DOUT
-pad.
+without header pins. GPIO8 is on the right header next to GPIO9 and carries the
+WS2812 DIN net: the onboard LED is one pixel on that net. An external WS2812
+strip can share the same DIN net in parallel and needs no separate GPIO; DATA
+and GND are shared and a 5 V strip may need level shifting. Only DOUT is not
+routed, which blocks chaining an external strip through the onboard LED, not
+driving one. A one-LED strip is a valid configuration.
 
 - The bridge is the upstream IBUS master; it scans addresses 1..15 and stores
   type/measurement frames from any address because chain sensors aggregate
@@ -138,9 +141,11 @@ pad.
 | PWM7 | GPIO19 | IBUS 9 | MCPWM |
 | PWM8 | GPIO20 | IBUS 10 | MCPWM |
 
-IBUS channel 5 is the ARM switch and has no PWM output. GPIO8 (WS2812; only DIN
-is routed, DOUT is not), GPIO9 (BOOT), GPIO15 (LED), GPIO13 (USB D+) are
-reserved; GPIO21/22/23 are spare pads without header pins.
+IBUS channel 5 is the ARM switch and has no PWM output. GPIO8 (WS2812 DIN, on
+the right header; an external strip can share the DIN net in parallel), GPIO9
+(BOOT), GPIO15 (LED), GPIO13 (USB D+) are reserved; GPIO21/22/23 are spare pads
+without header pins. DOUT is not routed, so a strip cannot be chained through
+the onboard LED; this does not block driving a strip from GPIO8.
 
 #### Receiver wiring (architecture A)
 
@@ -201,8 +206,32 @@ peripheral assignments in the tables above are unchanged by this setting.
 
 | Platform | Serial resources |
 |---|---|
-| ESP32-C6 | HP UART0, HP UART1, LP UART |
+| ESP32-C6 | HP UART0, HP UART1, LP UART (`SOC_UART_HP_NUM = 2`) |
 | STM32F401 / F411 | USART1, USART2, USART6 |
+
+### Logical UART port model
+
+`portConfig_t`, `uartRuntimeConfig_t` and `uart_manager` expose four logical
+UART resources:
+
+| Logical port | Resource | Notes |
+|---|---|---|
+| 0 | HP UART0 | runtime-assignable |
+| 1 | HP UART1 | runtime-assignable |
+| 2 | HP UART2 (logical) | **disabled on every C6 target**; the C6 has only two HP UART controllers. Enabling it aliases the LP UART controller and asserts in `lp_uart_ll_set_source_clk`, so `TARGET_PORT2_ENABLE` is 0 |
+| 3 | LP UART | target-fixed, still the MSP airspeed RX byte path |
+
+ESP-IDF maps the numeric `UART_NUM_2` to the LP UART controller on the C6.
+Enabling logical port 2 therefore collides with the port-3 LP MSP path; the
+bench boot asserted in `lp_uart_ll_set_source_clk`. `TARGET_PORT2_ENABLE` is 0
+for every C6 target.
+
+All four ports expose RX/TX line inversion. HP ports apply
+`uart_set_line_inverse()`; the LP UART applies the same `conf0` inversion bits
+through `lp_uart_msp` before the LP core starts, so no external inverter is
+needed for an inverted LP link. The frame format is part of the resolved view:
+SBUS selects 8E2 (baud comes from the port binding), every other current
+provider stays 8N1.
 
 ### ESP32-C6 capability profile
 
@@ -213,14 +242,16 @@ peripheral assignments in the tables above are unchanged by this setting.
 | GDMA | supported | not supported |
 | Clock sources | APB / XTAL / RC_FAST | XTAL_D2 / LP_FAST_CLK |
 | RS485 / IrDA | supported | not supported |
+| RX/TX line inversion | `uart_set_line_inverse()` | `conf0` RXD_INV/TXD_INV bits |
 | Driver | `uart_driver_install()` | `ulp/lp_core` `lp_core_uart` (LP-core driver) |
 | Deep-sleep wake | no | yes |
 
 References: ESP32-C6 Datasheet v1.5 Table 2-3/2-6/2-7, Section 2.3.5, Section 3;
 ESP32-C6 TRM v1.2 Table 7.11-1/7.13-1, Sections 7.7.1-7.7.2, Table 27.2-1.
 
-The LP UART is usable as the third port, but its capability differs from the HP
-UARTs. A link assigned to it must fit its baud/FIFO/pin/driver constraints.
+The LP UART is logical port 3, but its capability differs from the HP UARTs. A
+link assigned to it must fit its baud/FIFO/pin/driver constraints; the current
+targets keep it on MSP airspeed RX.
 
 ### STM32F401 / F411
 
@@ -254,8 +285,10 @@ builds.
 
 This section describes status, not design:
 
-- `uart_manager.c` initializes the ports and protocols named by the selected
-  TARGET. The previous two-port layout remains available as `TARGET_ESP32C6`.
+- `uart_manager.c` initializes the four-port view and the protocols named by
+  the selected TARGET. The previous two-port layout remains available as
+  `TARGET_ESP32C6`; logical port 2 stays disabled there and on every current
+  target.
 - `ESP32C6_LP_MSP_0_IBUS` is implemented: LP core program reads LP UART, HP
   core drains an LP SRAM ring buffer.
 - Console is on USB Serial/JTAG for this instance; UART0 carries IBUS.
@@ -279,3 +312,16 @@ Remaining gaps against the port model:
 - The STM32 HAL implements USART1/USART2 only; USART6 is not implemented.
 - On STM32, USART2 still carries console output (`_write`), so it collides with
   a business port.
+
+## Runtime serial configuration (r72)
+
+Each physical port is a resource; its function and baud slots are runtime
+configuration owned by `serialConfig_t` (`main/config/port_config.h`), not
+compile-time protocol macros. The six `serial_port_N_*` parameters are
+read-only mirrors for `get`/`dump`/MSP settings. Port 3 (LP UART) is
+TARGET-fixed as the MSP airspeed input. Opens go through
+`main/uart/serial_port.c` and the platform `serialPlatformOpen/Close`
+(`uart_manager`); the LP path always uses `lpMspInit`/`lpMspRead`, never
+`uart_driver_install`. CLI edits are RAM-only until `save`. Storage v13 appends
+a 32-byte serial block after the LED block; v12 and older blobs rebuild it from
+the legacy mirrors once, and a corrupt serial block resets only that block.

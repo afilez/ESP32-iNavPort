@@ -16,6 +16,7 @@ static int s_captureLen;
 static int s_writeLimit = -1;
 static uint32_t s_resetReason;
 static uint32_t s_millis;
+static uint32_t s_rebootCount;
 
 void fcConsoleStubReset(void)
 {
@@ -27,6 +28,12 @@ void fcConsoleStubReset(void)
     s_writeLimit = -1;
     s_resetReason = 0;
     s_millis = 0;
+    s_rebootCount = 0;
+}
+
+uint32_t fcConsoleStubRebootCount(void)
+{
+    return s_rebootCount;
 }
 
 void fcConsoleStubFeed(const void *data, int len)
@@ -107,9 +114,21 @@ bool platformPeriodicStop(void)
     return true;
 }
 
+bool platformPeriodicTaskInfo(uint32_t *stackFreeBytes, uint32_t *priority)
+{
+    (void)stackFreeBytes;
+    (void)priority;
+    return false;
+}
+
 void platformDelayMs(uint32_t ms)
 {
     (void)ms;
+}
+
+void platformReboot(void)
+{
+    s_rebootCount++;
 }
 
 bool halConsoleInit(void)

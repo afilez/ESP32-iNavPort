@@ -17,9 +17,11 @@
 #include <string.h>
 
 #include "accgyro_mpu_common.h"
+#include "baro_bmp180.h"
 #include "config/param.h"
 #include "driver_registry.h"
 #include "hal_i2c.h"
+#include "mag_cal.h"
 #include "platform.h"
 
 /*
@@ -31,7 +33,6 @@ extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
 
 #define SENSOR_BUS_BARO_PERIOD_US 100000U
 #define SENSOR_BUS_MAG_PERIOD_US 20000U
-#define SENSOR_BUS_RETRY_US 1000000U
 #define SENSOR_BUS_IMU_FROZEN_SAMPLES 10U
 
 #define SENSOR_IMU_AXES 3
@@ -63,21 +64,56 @@ static sensorHealth_t s_health;
 static bool s_initialized;
 static bool s_initResult;
 
+/*
+ * Hardware selection from the C1 table, loaded once in sensorBusInit() so the
+ * retry path in the services does not re-read the table.
+ */
+static uint8_t s_accHardware;
+static uint8_t s_baroHardware;
+static uint8_t s_magHardware;
+static bool s_imuDisabled;
+static bool s_baroDisabled;
+static bool s_magDisabled;
+
 static imuSample_t s_imu;
 static baroSample_t s_baro;
 static magSample_t s_mag;
+static magSample_t s_magRaw;
 static bool s_haveImu;
 static bool s_haveBaro;
 static bool s_haveMag;
+static bool s_haveMagRaw;
+
+/*
+ * Magnetometer pipeline state.  A raw driver sample (already in the iNav chip
+ * convention) is calibrated, then rotated into the airframe at the single
+ * place the published sample is produced, magService().
+ *
+ * Order and override follow iNav sensors/compass.c:465-486:
+ *   - align_mag (90-degree steps) then the board rotation when the compass is
+ *     on board;
+ *   - when any of align_mag_roll/pitch/yaw is non-zero the compass is treated
+ *     as externally mounted: only that continuous rotation is applied and both
+ *     align_mag and the board alignment are ignored, never stacked.
+ * align_mag follows iNav's sensorAlignment_e table (settings.yaml:2-3);
+ * 0 = DEFAULT adds nothing because the chip-to-body map already lives in the
+ * C4 mag_axis_perm/mag_axis_sign layer.
+ */
+static magCalib_t s_magCalib;
+static bool s_magCalibIdentity = true;
+static int32_t s_magAlignSteps;
+static bool s_magExternalMount;
+static q15_t s_magExternalRot[9];
+static bool s_magExternalRotIdentity = true;
+static q15_t s_magBoardRot[9];
+static bool s_magBoardRotIdentity = true;
+static uint32_t s_magConfigChange;
 
 static gyroDev_t s_gyroDev;
 static baroDev_t s_baroDev;
 static magDev_t s_magDev;
 static probeSummary_t s_probeSummary[SENSOR_CLASS_COUNT];
 
-static uint32_t s_imuRetryUs;
-static uint32_t s_baroRetryUs;
-static uint32_t s_magRetryUs;
 static uint32_t s_baroLastStartUs;
 static uint32_t s_magLastUs;
 
@@ -207,6 +243,228 @@ static void imuMountApply(imuSample_t *sample)
     sample->gz = mappedGyro[2];
 }
 
+static q15_t magSatQ15(int64_t v)
+{
+    if (v > INT16_MAX) {
+        return INT16_MAX;
+    }
+    if (v < INT16_MIN) {
+        return INT16_MIN;
+    }
+    return (q15_t)v;
+}
+
+static q15_t magRoundQ15(int64_t v)
+{
+    int64_t q = (v >= 0) ? ((v + 0x4000) >> 15)
+                         : -(((-v) + 0x4000) >> 15);
+
+    return magSatQ15(q);
+}
+
+/*
+ * Same rotation convention as main/attitude/attitude.c: R is iNav's ZYX euler
+ * matrix from rotationMatrixFromAngles() (common/maths.c:226-252) and the
+ * matrix stored here is its transpose, so v' = M v equals iNav's
+ * rotationMatrixRotateVector().  Deci-degrees become rad_t through
+ * cdegToRad(angle * 10); all arithmetic stays in Q15.
+ */
+static void magRotationBuild(q15_t m[9], bool *identity, int32_t roll,
+                             int32_t pitch, int32_t yaw)
+{
+    q15_t sr;
+    q15_t cr;
+    q15_t sp;
+    q15_t cp;
+    q15_t sy;
+    q15_t cy;
+    q15_t sinzcosx;
+    q15_t coszsinx;
+    q15_t sinzsinx;
+    q15_t coszcosx;
+
+    if (roll == 0 && pitch == 0 && yaw == 0) {
+        *identity = true;
+        return;
+    }
+
+    radSinCos(cdegToRad(roll * 10), &sr, &cr);
+    radSinCos(cdegToRad(pitch * 10), &sp, &cp);
+    radSinCos(cdegToRad(yaw * 10), &sy, &cy);
+
+    sinzcosx = q15Mul(sy, cr);
+    coszsinx = q15Mul(cy, sr);
+    sinzsinx = q15Mul(sy, sr);
+    coszcosx = q15Mul(cy, cr);
+
+    m[0] = q15Mul(cy, cp);
+    m[1] = q15Mac(sinzcosx, coszsinx, sp);
+    m[2] = magSatQ15((int64_t)sinzsinx - (int64_t)q15Mul(coszcosx, sp));
+    m[3] = magSatQ15(-(int64_t)q15Mul(cp, sy));
+    m[4] = magSatQ15((int64_t)coszcosx - (int64_t)q15Mul(sinzsinx, sp));
+    m[5] = q15Mac(coszsinx, sinzcosx, sp);
+    m[6] = sp;
+    m[7] = magSatQ15(-(int64_t)q15Mul(sr, cp));
+    m[8] = q15Mul(cp, cr);
+    *identity = false;
+}
+
+static void magRotationApply(const q15_t m[9], int16_t v[3])
+{
+    int64_t x = v[0];
+    int64_t y = v[1];
+    int64_t z = v[2];
+
+    v[0] = magRoundQ15(m[0] * x + m[1] * y + m[2] * z);
+    v[1] = magRoundQ15(m[3] * x + m[4] * y + m[5] * z);
+    v[2] = magRoundQ15(m[6] * x + m[7] * y + m[8] * z);
+}
+
+/* iNav applySensorAlignment() (sensors/boardalignment.c:112-150). */
+static void magApplyAlignSteps(int32_t align, int16_t v[3])
+{
+    int16_t x = v[0];
+    int16_t y = v[1];
+    int16_t z = v[2];
+
+    switch (align) {
+    case 2: /* CW90 */
+        v[0] = y;
+        v[1] = imuMapValue(x, true);
+        v[2] = z;
+        break;
+    case 3: /* CW180 */
+        v[0] = imuMapValue(x, true);
+        v[1] = imuMapValue(y, true);
+        v[2] = z;
+        break;
+    case 4: /* CW270 */
+        v[0] = imuMapValue(y, true);
+        v[1] = x;
+        v[2] = z;
+        break;
+    case 5: /* CW0FLIP */
+        v[0] = imuMapValue(x, true);
+        v[1] = y;
+        v[2] = imuMapValue(z, true);
+        break;
+    case 6: /* CW90FLIP */
+        v[0] = y;
+        v[1] = x;
+        v[2] = imuMapValue(z, true);
+        break;
+    case 7: /* CW180FLIP */
+        v[0] = x;
+        v[1] = imuMapValue(y, true);
+        v[2] = imuMapValue(z, true);
+        break;
+    case 8: /* CW270FLIP */
+        v[0] = imuMapValue(y, true);
+        v[1] = imuMapValue(x, true);
+        v[2] = imuMapValue(z, true);
+        break;
+    case 0: /* DEFAULT */
+    case 1: /* CW0 */
+    default:
+        break;
+    }
+}
+
+static bool magCalibIsIdentity(const magCalib_t *c)
+{
+    for (int axis = 0; axis < 3; ++axis) {
+        if (c->offset[axis] != 0) {
+            return false;
+        }
+    }
+    for (int row = 0; row < 3; ++row) {
+        for (int col = 0; col < 3; ++col) {
+            q15_t expected = (row == col) ? 32767 : 0;
+
+            if (c->matrix[row * 3 + col] != expected) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static void magPipelineLoad(void)
+{
+    magCalib_t calib;
+    int32_t align = 0;
+    int32_t roll = 0;
+    int32_t pitch = 0;
+    int32_t yaw = 0;
+
+    memset(&calib, 0, sizeof(calib));
+    for (int axis = 0; axis < 3; ++axis) {
+        calib.matrix[axis * 3 + axis] = 32767;
+    }
+    calib.valid = true;
+    /* magCalibLoadParams() only assigns on success, so the identity default
+     * above survives a missing parameter table. */
+    (void)magCalibLoadParams(&calib);
+    s_magCalib = calib;
+    s_magCalibIdentity = magCalibIsIdentity(&calib);
+
+    (void)paramGet("align_mag", &align);
+    s_magAlignSteps = align;
+
+    if (!paramGet("align_mag_roll", &roll) ||
+        !paramGet("align_mag_pitch", &pitch) ||
+        !paramGet("align_mag_yaw", &yaw)) {
+        roll = 0;
+        pitch = 0;
+        yaw = 0;
+    }
+    s_magExternalMount = roll != 0 || pitch != 0 || yaw != 0;
+    if (s_magExternalMount) {
+        magRotationBuild(s_magExternalRot, &s_magExternalRotIdentity,
+                         roll, pitch, yaw);
+    } else {
+        s_magExternalRotIdentity = true;
+    }
+
+    if (!paramGet("align_board_roll", &roll) ||
+        !paramGet("align_board_pitch", &pitch) ||
+        !paramGet("align_board_yaw", &yaw)) {
+        roll = 0;
+        pitch = 0;
+        yaw = 0;
+    }
+    magRotationBuild(s_magBoardRot, &s_magBoardRotIdentity, roll, pitch, yaw);
+}
+
+static void magPipelineApply(const magSample_t *raw, magSample_t *out)
+{
+    int16_t v[3];
+
+    *out = *raw;
+    if (!s_magCalibIdentity) {
+        magCalibApply(&s_magCalib, out);
+    }
+
+    v[0] = out->mx;
+    v[1] = out->my;
+    v[2] = out->mz;
+
+    if (s_magExternalMount) {
+        if (!s_magExternalRotIdentity) {
+            magRotationApply(s_magExternalRot, v);
+        }
+    } else {
+        magApplyAlignSteps(s_magAlignSteps, v);
+        if (!s_magBoardRotIdentity) {
+            magRotationApply(s_magBoardRot, v);
+        }
+    }
+
+    out->mx = v[0];
+    out->my = v[1];
+    out->mz = v[2];
+}
+
 static busDevice_t busDeviceFor(uint8_t address)
 {
     busDevice_t bus;
@@ -262,13 +520,69 @@ static void probeStore(sensorClass_t sensorClass, const probeSummary_t *summary)
     s_probeSummary[sensorClass] = *summary;
 }
 
+static uint8_t hardwareParam(const char *name, uint8_t fallback)
+{
+    int32_t value = fallback;
+
+    if (!paramGet(name, &value) || value < 0 || value > (int32_t)UINT8_MAX) {
+        return fallback;
+    }
+    return (uint8_t)value;
+}
+
+/*
+ * An id outside the supported set is a configuration error, not a missing
+ * device: record it as a probe failure so `sensors` prints the row as
+ * not usable instead of reporting the class as merely absent.
+ */
+static bool hardwareUnsupported(sensorClass_t sensorClass, const char *name,
+                                uint8_t hardware)
+{
+    probeSummary_t summary = { SENSOR_PROBE_WRONG_ID, 0U, 0U, false, NULL };
+
+    (void)name;
+    (void)hardware;
+    probeStore(sensorClass, &summary);
+    return false;
+}
+
+static imuType_t accHardwareType(uint8_t hardware)
+{
+    switch (hardware) {
+    case SENSOR_ACC_MPU6000:
+    case SENSOR_ACC_MPU6050:
+        return IMU_TYPE_MPU6050;
+    case SENSOR_ACC_MPU6500:
+        return IMU_TYPE_MPU6500;
+    case SENSOR_ACC_MPU9250:
+        return IMU_TYPE_MPU9250;
+    default:
+        return IMU_TYPE_UNKNOWN;
+    }
+}
+
 static bool accgyroInitDev(void)
 {
     size_t count = 0U;
     const uint8_t *addresses =
         sensorCandidateAddresses(SENSOR_CLASS_ACCGYRO, &count);
     probeSummary_t summary = { SENSOR_PROBE_ABSENT, 0U, 0U, false, NULL };
-    imuType_t requested = mpu6050RequestedType();
+    imuType_t requested;
+
+    if (s_accHardware == SENSOR_HARDWARE_NONE) {
+        probeStore(SENSOR_CLASS_ACCGYRO, &summary);
+        return false;
+    }
+    if (!sensorHardwareAccSupported(s_accHardware)) {
+        return hardwareUnsupported(SENSOR_CLASS_ACCGYRO, "acc_hardware",
+                                   s_accHardware);
+    }
+    /* acc_hardware is the sole selector, as in iNav.  imu_type is a legacy
+     * local parameter and must not override AUTO; only a non-AUTO
+     * acc_hardware narrows the detector chain. */
+    requested = (s_accHardware == SENSOR_HARDWARE_AUTODETECT)
+                    ? IMU_TYPE_AUTO
+                    : accHardwareType(s_accHardware);
 
     if (addresses == NULL) {
         probeStore(SENSOR_CLASS_ACCGYRO, &summary);
@@ -303,11 +617,51 @@ static bool accgyroInitDev(void)
     return false;
 }
 
+static bool baroInitBmp180(uint8_t address, probeSummary_t *summary)
+{
+    busDevice_t bus = busDeviceFor(address);
+    sensorDetectResult_t result = { SENSOR_PROBE_ABSENT, 0U, false, NULL };
+
+    sensorDevSetBus(&s_baroDev.dev, &bus);
+    s_baroDev.dev.healthy = false;
+    if (!bmp180BaroDetect(&s_baroDev)) {
+        result.status = s_baroDev.dev.whoAmIValid ? SENSOR_PROBE_WRONG_ID
+                                                 : SENSOR_PROBE_ABSENT;
+        result.whoAmI = s_baroDev.dev.whoAmI;
+        result.whoAmIValid = s_baroDev.dev.whoAmIValid;
+        probeRecord(summary, address, &result);
+        return false;
+    }
+    if (!bmp180BaroInit(&s_baroDev)) {
+        result.status = SENSOR_PROBE_INIT_FAILED;
+        result.whoAmI = s_baroDev.dev.whoAmI;
+        result.whoAmIValid = s_baroDev.dev.whoAmIValid;
+        probeRecord(summary, address, &result);
+        return false;
+    }
+
+    result.status = SENSOR_PROBE_OK;
+    result.whoAmI = s_baroDev.dev.whoAmI;
+    result.whoAmIValid = s_baroDev.dev.whoAmIValid;
+    result.driverName = "BMP180";
+    probeRecord(summary, address, &result);
+    return true;
+}
+
 static bool baroInitDev(void)
 {
     size_t count = 0U;
     const uint8_t *addresses = sensorCandidateAddresses(SENSOR_CLASS_BARO, &count);
     probeSummary_t summary = { SENSOR_PROBE_ABSENT, 0U, 0U, false, NULL };
+
+    if (s_baroHardware == SENSOR_HARDWARE_NONE) {
+        probeStore(SENSOR_CLASS_BARO, &summary);
+        return false;
+    }
+    if (!sensorHardwareBaroSupported(s_baroHardware)) {
+        return hardwareUnsupported(SENSOR_CLASS_BARO, "baro_hardware",
+                                   s_baroHardware);
+    }
 
     if (addresses == NULL) {
         probeStore(SENSOR_CLASS_BARO, &summary);
@@ -322,6 +676,13 @@ static bool baroInitDev(void)
             continue;
         }
         bus = busDeviceFor(addresses[i]);
+        if (s_baroHardware == SENSOR_BARO_BMP180) {
+            if (baroInitBmp180(addresses[i], &summary)) {
+                probeStore(SENSOR_CLASS_BARO, &summary);
+                return true;
+            }
+            continue;
+        }
         if (sensorDetectAndInitChain(SENSOR_CLASS_BARO, &bus, &s_baroDev,
                                      &result)) {
             probeRecord(&summary, addresses[i], &result);
@@ -335,12 +696,38 @@ static bool baroInitDev(void)
     return false;
 }
 
+/*
+ * A forced compass id has one directly addressed part (mag.c QMC_ADDR 0x0D and
+ * HMC_ADDR 0x1E), so the other candidates are skipped instead of relying on the
+ * part detectors rejecting a foreign id.
+ */
+static uint8_t magHardwareAddress(uint8_t hardware)
+{
+    switch (hardware) {
+    case SENSOR_MAG_QMC5883:
+        return 0x0DU;
+    case SENSOR_MAG_HMC5883:
+        return 0x1EU;
+    default:
+        return 0U;
+    }
+}
+
 static bool magInitDev(void)
 {
     size_t count = 0U;
     const uint8_t *addresses =
         sensorCandidateAddresses(SENSOR_CLASS_COMPASS, &count);
     probeSummary_t summary = { SENSOR_PROBE_ABSENT, 0U, 0U, false, NULL };
+
+    if (s_magHardware == SENSOR_HARDWARE_NONE) {
+        probeStore(SENSOR_CLASS_COMPASS, &summary);
+        return false;
+    }
+    if (!sensorHardwareMagSupported(s_magHardware)) {
+        return hardwareUnsupported(SENSOR_CLASS_COMPASS, "mag_hardware",
+                                   s_magHardware);
+    }
 
     if (addresses == NULL) {
         probeStore(SENSOR_CLASS_COMPASS, &summary);
@@ -363,6 +750,10 @@ static bool magInitDev(void)
         busDevice_t bus;
         sensorDetectResult_t result;
 
+        if (s_magHardware != SENSOR_HARDWARE_AUTODETECT &&
+            addresses[i] != magHardwareAddress(s_magHardware)) {
+            continue;
+        }
         if (!halI2cProbe(addresses[i])) {
             continue;
         }
@@ -384,18 +775,11 @@ static void imuService(void)
     uint32_t nowUs = platformMicros();
     imuSample_t sample;
 
-    if (!s_health.imuPresent) {
-        if (!due(nowUs, s_imuRetryUs, SENSOR_BUS_RETRY_US)) {
-            return;
-        }
-        if (!accgyroInitDev()) {
-            s_health.imuErrors++;
-            s_health.imuType = IMU_TYPE_UNKNOWN;
-            s_imuRetryUs = nowUs;
-            return;
-        }
-        s_health.imuPresent = true;
-        s_health.imuType = s_gyroDev.type;
+    /* iNav probes the IMU once at boot.  A failed read must not re-run the
+     * address scan or the detector chain; the next scheduled read may recover
+     * the same part, and a replacement part requires a reboot. */
+    if (!s_health.imuPresent || s_imuDisabled) {
+        return;
     }
 
     if (s_gyroDev.readFn != NULL && s_gyroDev.readFn(&s_gyroDev, &sample)) {
@@ -408,9 +792,7 @@ static void imuService(void)
     }
 
     s_health.imuErrors++;
-    s_health.imuPresent = false;
-    s_health.imuType = IMU_TYPE_UNKNOWN;
-    s_imuRetryUs = nowUs;
+    s_haveImu = false;
 }
 
 static void baroService(void)
@@ -419,17 +801,8 @@ static void baroService(void)
     baroSample_t sample;
     uint32_t errorsBefore;
 
-    if (!s_health.baroPresent) {
-        if (!due(nowUs, s_baroRetryUs, SENSOR_BUS_RETRY_US)) {
-            return;
-        }
-        if (!baroInitDev()) {
-            s_health.baroErrors++;
-            s_baroRetryUs = nowUs;
-            return;
-        }
-        s_health.baroPresent = true;
-        s_baroLastStartUs = nowUs - SENSOR_BUS_BARO_PERIOD_US;
+    if (!s_health.baroPresent || s_baroDisabled) {
+        return;
     }
 
     errorsBefore = s_baroDev.dev.errors;
@@ -450,8 +823,7 @@ static void baroService(void)
     if (errors != 0U) {
         s_health.baroErrors += errors;
         s_baroDev.dev.healthy = false;
-        s_health.baroPresent = false;
-        s_baroRetryUs = nowUs;
+        s_haveBaro = false;
     }
 }
 
@@ -460,17 +832,8 @@ static void magService(void)
     uint32_t nowUs = platformMicros();
     magSample_t sample;
 
-    if (!s_health.magPresent) {
-        if (!due(nowUs, s_magRetryUs, SENSOR_BUS_RETRY_US)) {
-            return;
-        }
-        if (!magInitDev()) {
-            s_health.magErrors++;
-            s_magRetryUs = nowUs;
-            return;
-        }
-        s_health.magPresent = true;
-        s_magLastUs = nowUs - SENSOR_BUS_MAG_PERIOD_US;
+    if (!s_health.magPresent || s_magDisabled) {
+        return;
     }
 
     if (!due(nowUs, s_magLastUs, SENSOR_BUS_MAG_PERIOD_US)) {
@@ -478,7 +841,16 @@ static void magService(void)
     }
 
     if (magReadDevice(&s_magDev, &sample)) {
-        s_mag = sample;
+        uint32_t paramChange = paramChangeCount();
+
+        if (paramChange != s_magConfigChange) {
+            s_magConfigChange = paramChange;
+            magPipelineLoad();
+        }
+
+        s_magRaw = sample;
+        s_haveMagRaw = true;
+        magPipelineApply(&sample, &s_mag);
         s_haveMag = true;
         s_health.magSamples++;
         s_magLastUs = nowUs;
@@ -487,8 +859,8 @@ static void magService(void)
 
     s_health.magErrors++;
     s_magDev.dev.healthy = false;
-    s_health.magPresent = false;
-    s_magRetryUs = nowUs;
+    s_haveMag = false;
+    s_haveMagRaw = false;
 }
 
 bool sensorBusInit(void)
@@ -504,19 +876,65 @@ bool sensorBusInit(void)
     s_haveImu = false;
     s_haveBaro = false;
     s_haveMag = false;
+    s_haveMagRaw = false;
     imuSoakReset();
 
     imuMountLoad();
+    magPipelineLoad();
+    s_magConfigChange = paramChangeCount();
+    s_accHardware = hardwareParam("acc_hardware", SENSOR_HARDWARE_AUTODETECT);
+    s_baroHardware = hardwareParam("baro_hardware", SENSOR_HARDWARE_AUTODETECT);
+    s_magHardware = hardwareParam("mag_hardware", SENSOR_HARDWARE_AUTODETECT);
+    s_imuDisabled = s_accHardware == SENSOR_HARDWARE_NONE;
+    s_baroDisabled = s_baroHardware == SENSOR_HARDWARE_NONE;
+    s_magDisabled = s_magHardware == SENSOR_HARDWARE_NONE;
 
-    s_health.imuPresent = accgyroInitDev();
+    /*
+     * IMU detection is a boot-time step, not a runtime service.  The part can
+     * still be in its power-on reset when the I2C bus is first usable, so give
+     * it a bounded settle window (20 x 100 ms) and then commit to the result.
+     * Once the scheduler runs, a missing IMU stays missing until reboot.
+     */
+    s_health.imuPresent = false;
+    for (uint8_t attempt = 0; attempt < 20U; attempt++) {
+        sensorProbeStatus_t probe = SENSOR_PROBE_ABSENT;
+
+        if (accgyroInitDev()) {
+            s_health.imuPresent = true;
+            break;
+        }
+        /* Only a truly silent bus is worth waiting for.  An answer with a
+         * wrong id, a failed init or an unsupported forced type is final. */
+        (void)sensorBusProbeStatus(SENSOR_CLASS_ACCGYRO, &probe, NULL, NULL,
+                                   NULL, NULL);
+        if (probe != SENSOR_PROBE_ABSENT) {
+            break;
+        }
+        if (attempt + 1U < 20U) {
+            platformDelayMs(100U);
+        }
+    }
     s_health.imuType = s_health.imuPresent ? s_gyroDev.type : IMU_TYPE_UNKNOWN;
     s_health.baroPresent = baroInitDev();
     s_health.magPresent = magInitDev();
 
+    /*
+     * Applies once, after the probe chain: the part drivers switch the clock
+     * themselves while initialising, so setting the configured rate last is
+     * what the sample reads actually run at. A failed switch is logged and
+     * does not abort the sensors that are already up.
+     */
+    {
+        uint8_t i2cSpeed = hardwareParam("i2c_speed", SENSOR_I2C_SPEED_400KHZ);
+        uint32_t i2cHz = sensorHardwareI2cSpeedHz(i2cSpeed);
+
+        if (!halI2cSetSpeed(i2cHz) && fcLogPrintf != NULL) {
+            fcLogPrintf("sensor: i2c_speed=%u (%lu Hz) not applied\n",
+                        (unsigned)i2cSpeed, (unsigned long)i2cHz);
+        }
+    }
+
     nowUs = platformMicros();
-    s_imuRetryUs = nowUs;
-    s_baroRetryUs = nowUs;
-    s_magRetryUs = nowUs;
     s_baroLastStartUs = nowUs - SENSOR_BUS_BARO_PERIOD_US;
     s_magLastUs = nowUs - SENSOR_BUS_MAG_PERIOD_US;
 
@@ -570,6 +988,15 @@ bool sensorBusGetMag(magSample_t *out)
         return false;
     }
     *out = s_mag;
+    return true;
+}
+
+bool sensorBusGetMagRaw(magSample_t *out)
+{
+    if (out == NULL || !s_health.magPresent || !s_haveMagRaw) {
+        return false;
+    }
+    *out = s_magRaw;
     return true;
 }
 
@@ -665,9 +1092,6 @@ void sensorBusTestReset(void)
     s_haveBaro = false;
     s_haveMag = false;
     s_health.imuType = IMU_TYPE_UNKNOWN;
-    s_imuRetryUs = 0;
-    s_baroRetryUs = 0;
-    s_magRetryUs = 0;
     s_baroLastStartUs = 0;
     s_magLastUs = 0;
     s_imuPerm[0] = 0u;
@@ -675,6 +1099,12 @@ void sensorBusTestReset(void)
     s_imuPerm[2] = 2u;
     s_imuSign = 0u;
     s_imuMountWarned = false;
+    s_accHardware = SENSOR_HARDWARE_AUTODETECT;
+    s_baroHardware = SENSOR_HARDWARE_AUTODETECT;
+    s_magHardware = SENSOR_HARDWARE_AUTODETECT;
+    s_imuDisabled = false;
+    s_baroDisabled = false;
+    s_magDisabled = false;
     imuSoakReset();
 }
 #endif

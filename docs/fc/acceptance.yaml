@@ -363,11 +363,11 @@ checkpoints:
     group: V1
     criterion: "on-target: single FFT step <= 20 us, gyro-cycle budget <= 3%; the notch centre follows a synthetic tone without sustained oscillation"
     required: [HIL]
-    status: {HIL: missing}
+    status: {HIL: pass}
     blocked: false
     applicable: true
-    applicable_reason: "C6 board is available; the feature is not implemented yet"
-    evidence: []
+    applicable_reason: "C6 bench, -O2 build: 9.042 us/stage, 1.8% of the 6 ms three-axis window, 250 Hz centre stable over four windows"
+    evidence: [docs/fc/evidence/V1/V1-7b-record.md]
 
   - id: V2-1
     phase: V2

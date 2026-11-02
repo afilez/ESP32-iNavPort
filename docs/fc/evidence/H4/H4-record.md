@@ -147,3 +147,29 @@ BUILD_EXIT=0
   N1 must call `uartReadGNSS()` to drain it. This is expected until N1 lands.
 
 Next: component complete.
+
+---
+
+## 2026-11-02 bench record — FC full-alignment H4 (`feature` command)
+
+This directory holds two records: the original GNSS UART transport record above
+and the full-alignment H4 task below (the two plans reuse the H4 id).
+
+Board: ESP32-C6FH4 on `/dev/ttyACM1`
+Firmware: `FW: INAV/FC_GY87 8.0.0 built Nov  2 2026`
+Flash: `idf.py -D SDKCONFIG=sdkconfig.fc_gy87 -B build_fc flash`
+Date: 2026-11-02
+
+Command: CLI entered with a leading `#`; `feature list`, then `feature`.
+
+Output:
+
+```text
+# feature list
+Available: LED_STRIP STATUS_LED BEEPER
+# feature
+Enabled: LED_STRIP STATUS_LED
+```
+
+Verdict: (b) met. `feature list` prints exactly the three supported names and
+`feature` reports the two enabled ones.

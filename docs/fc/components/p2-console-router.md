@@ -915,7 +915,7 @@ commands carry their own strings.
 | `beeper` | `" - turn on/off beeper\r\n\tlist\r\n\t<+\|->[name]"` |
 | `bind_rx` | `" - initiate binding for RX SPI or SRXL2"` |
 | `bootlog` | `" - show boot events"` |
-| `calib` | `" - run sensor calibration\r\n\t[accel\|gyro\|abort\|status]"` |
+| `calib` | `" - run sensor calibration\r\n\t[accel\|gyro\|mag\|abort\|status]"` |
 | `color` | `" - configure colors"` |
 | `mode_color` | `" - configure mode and special colors"` |
 | `cli_delay` | `" - CLI Delay\r\n\tDelay in ms"` |
@@ -973,3 +973,22 @@ commands carry their own strings.
 | `wp` | `" - waypoint list"` |
 | `osd_layout` | `" - get or set the layout of OSD items\r\n\t[<layout> [<item> [<col> <row> [<visible>]]]]"` |
 | `timer_output_mode` | `" - get or set the outputmode for a given timer.\r\n\t[<timer> [<AUTO\|MOTORS\|SERVOS>]]"` |
+
+## `serial` runtime rows (r72)
+
+Listing: `serial <port> <mask> <mspBaud> <gpsBaud> <telemetryBaud>
+<peripheralBaud>` with rates, including the LP port 3. Set:
+`serial <port> <mask> [<msp> <gps> <telemetry> <peripheral>]`, plus iNav-style
+`+<bit>` / `-<bit>` on the mask. The whole table is validated before commit, so
+an invalid row leaves both RAM and the legacy mirrors unchanged. Errors use the
+existing `### ERROR:` prefix: parse error, invalid port ID, port 3 fixed,
+invalid/unknown mask, duplicate primary function, incompatible share, baud not
+in table. There is no success ACK; changes stay in RAM until `save`. `set
+serial_port_*` is rejected as read-only and must use `serial`.
+
+The r71 host importer (`tools/inav_import.py`) emits exactly this row:
+`serial <port> <mask> <msp> <gps> <telemetry> <peripheral>` with decimal mask
+and table baud rates. It emits no inversion field because this CLI has none;
+inversion is fixed by the RX provider. Port 3 is never written: a matching
+fixed-MSP line is reported and skipped, any other port-3 line is rejected.
+See `docs/fc/inav-cli-compat.md` section 3.3 for the full map.

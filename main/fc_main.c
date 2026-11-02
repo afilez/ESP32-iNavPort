@@ -20,6 +20,7 @@
 #include "config/param.h"
 #include "config/port_config.h"
 #include "control/control.h"
+#include "control/mixer.h"
 #include "config/storage.h"
 #include "fc/legacy_config.h"
 #include "fc/logic_conditions.h"
@@ -29,6 +30,7 @@
 #include "hal_console.h"
 #include "hal_i2c.h"
 #include "led/led_config.h"
+#include "led/led_effect.h"
 #include "led/status_led.h"
 #include "nav/alt_hold.h"
 #include "nav/gnss_uart.h"
@@ -39,6 +41,7 @@
 #include "platform.h"
 #include "protocol/msp/msp_fc.h"
 #include "protocol/msp/msp_sensor.h"
+#include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
 #include "rc/failsafe.h"
 #include "rc/rc_output.h"
@@ -82,6 +85,17 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
 #define FC_SENSOR_HZ       250U
 #define FC_CONTROL_HZ      100U
 #define FC_HOUSEKEEPING_HZ 10U
+
+/*
+ * Delay between a console save/defaults/EEPROM-write and the reboot. The
+ * reply is written inside consoleProcess() through the bounded-blocking USB
+ * Serial/JTAG path, so the frame is fully queued when this slot runs; the
+ * delay keeps the last bytes on the wire before esp_restart().
+ */
+#define FC_RESET_DELAY_MS 300U
+
+static bool s_resetSeen;
+static uint32_t s_resetSeenMs;
 #define FC_GNSS_CHUNK_SIZE 64U
 
 #define FC_BANNER_SIZE       192
@@ -145,12 +159,16 @@ static void fcStatusLedInit(void)
         }
         statusLedSetBrightness((uint8_t)value);
     }
-    if (!statusLedInit()) {
+#if defined(TARGET_STATUS_LED_GPIO)
+    if (!statusLedInit(TARGET_STATUS_LED_GPIO)) {
+#else
+    if (!statusLedInit(-1)) {
+#endif
         FC_LOG_ERROR("Status LED init failed\n");
         return;
     }
     statusLedSetState(STATUS_LED_BOOT);
-    statusLedUpdate();
+    statusLedTick(platformMillis());
 }
 
 static void fcStatusLedService(calibState_t calib, failsafeState_t failsafe)
@@ -167,7 +185,6 @@ static void fcStatusLedService(calibState_t calib, failsafeState_t failsafe)
         state = STATUS_LED_DISARMED;
     }
     statusLedSetState(state);
-    statusLedUpdate();
 }
 
 bool mspFcSnapshotImu(imuSample_t *out)
@@ -235,7 +252,32 @@ uint8_t mspFcSnapshotRc(uint16_t *us, uint8_t *rssi)
 
 uint8_t mspFcSnapshotServo(uint16_t *pulseUs)
 {
-    return pwmOutputGetPulses(pulseUs, MSP_FC_MAX_SERVO_CHANNELS);
+    return mixerGetServoOutputs(pulseUs, MSP_FC_MAX_SERVO_CHANNELS);
+}
+
+/*
+ * MSP_MOTOR reports the cached control-pass outputs, padding every motor the
+ * target does not drive with min_command (iNav motorZeroCommand) instead of 0,
+ * so an unconfigured slot reads as "at idle".  The wire stays
+ * MSP_FC_MOTOR_COUNT (8); MSP2_INAV_MIXER advertises MAX_SUPPORTED_MOTORS.
+ */
+uint8_t mspFcSnapshotMotors(uint16_t *pulseUs)
+{
+    int32_t minCommand = 0;
+    uint8_t count;
+
+    if (pulseUs == NULL) {
+        return 0;
+    }
+    count = mixerGetMotorOutputs(pulseUs, MSP_FC_MOTOR_COUNT);
+    if (!paramGet("min_command", &minCommand) || minCommand < 0 ||
+        minCommand > (int32_t)UINT16_MAX) {
+        minCommand = 1000;
+    }
+    for (uint8_t i = count; i < MSP_FC_MOTOR_COUNT; i++) {
+        pulseUs[i] = (uint16_t)minCommand;
+    }
+    return MSP_FC_MOTOR_COUNT;
 }
 
 uint32_t mspFcSnapshotStatusFlags(void)
@@ -263,6 +305,14 @@ static bool sensorHardwareConfigured(sensorClass_t sensorClass)
     int32_t value = 0;
 
     return name != NULL && paramGet(name, &value) && value != 0;
+}
+
+static gpsProvider_e fcGpsProvider(void)
+{
+    int32_t value = (int32_t)GPS_PROVIDER_UBLOX;
+
+    (void)paramGet("gps_provider", &value);
+    return (gpsProvider_e)value;
 }
 
 /*
@@ -483,6 +533,46 @@ static void fcApplyModeSwitch(bool navValid)
     controlSetMode(mode);
 }
 
+/*
+ * Motor pass of the control slot.  Motor i drives the i-th slot whose domain
+ * is OUTPUT_DOMAIN_MOTOR, in slot-table order.  mmixApply() computes all
+ * MAX_SUPPORTED_MOTORS entries; only the slots present on this target are
+ * written.  The disarmed override runs after mmixApply and also clears the
+ * table on the armed branch.
+ */
+static void controlMotorOutputs(bool failsafeActive)
+{
+    static bool s_motorSlotCountLogged;
+    uint8_t motorSlots[MAX_SUPPORTED_MOTORS];
+    uint16_t motorUs[MAX_SUPPORTED_MOTORS];
+    uint8_t motorCount = 0;
+    uint8_t slotCount = outputSlotCount();
+
+    for (uint8_t slot = 0;
+         slot < slotCount && motorCount < MAX_SUPPORTED_MOTORS; ++slot) {
+        if (outputSlotDomain(slot) == OUTPUT_DOMAIN_MOTOR) {
+            motorSlots[motorCount++] = slot;
+        }
+    }
+    if (motorCount < MAX_SUPPORTED_MOTORS && !s_motorSlotCountLogged) {
+        s_motorSlotCountLogged = true;
+        fcLogPrintf("mixer: %u motor slot(s), %u entry(ies) not written\n",
+                    (unsigned)motorCount,
+                    (unsigned)(MAX_SUPPORTED_MOTORS - motorCount));
+    }
+    if (motorCount == 0) {
+        mixerSetMotorOutputs(NULL, 0);
+        return;
+    }
+
+    mmixApply(failsafeActive, motorUs, MAX_SUPPORTED_MOTORS);
+    mixerApplyDisarmedOverride(rcOutputIsArmed(), motorUs, motorCount);
+    for (uint8_t i = 0; i < motorCount; ++i) {
+        pwmOutputSetSlotUs(motorSlots[i], motorUs[i]);
+    }
+    mixerSetMotorOutputs(motorUs, motorCount);
+}
+
 static void controlSlot(void *arg)
 {
     const rcChannels_t *rc;
@@ -509,16 +599,24 @@ static void controlSlot(void *arg)
     }
 #endif
     fcBridgeProcess();
-    if (s_imuNew) {
-        calibState_t state;
+    {
+        magSample_t magRaw;
+        const magSample_t *magPtr = sensorBusGetMagRaw(&magRaw) ? &magRaw
+                                                                 : NULL;
 
-        s_imuNew = false;
-        calibProcess(&s_imuRaw, NULL);
-        state = calibGetState();
-        if (state == CALIB_DONE && s_lastCalibState != CALIB_DONE) {
-            fcApplyCalibration();
+        if (s_imuNew) {
+            calibState_t state;
+
+            s_imuNew = false;
+            calibProcess(&s_imuRaw, magPtr);
+            state = calibGetState();
+            if (state == CALIB_DONE && s_lastCalibState != CALIB_DONE) {
+                fcApplyCalibration();
+            }
+            s_lastCalibState = state;
+        } else {
+            calibProcess(NULL, magPtr);
         }
-        s_lastCalibState = state;
     }
     rc = fcBridgeGetChannels();
     nowUs = platformMicros();
@@ -540,6 +638,7 @@ static void controlSlot(void *arg)
     consoleSetModeStatus(controlGetMode(), s_navOutputValid,
                          attitudePtr != NULL && attitudePtr->valid);
     controlProcess(rc, attitudePtr, &verdict, dtUs);
+    controlMotorOutputs(failsafeRequestActive(&verdict.request));
     fcStatusLedService(calibGetState(), verdict.state);
 #if defined(SIL_HOST)
     silHostTelemetry(nowMs, rc, attitudePtr, &s_navSetpoint, s_navOutputValid,
@@ -557,6 +656,34 @@ static bool fcTelemetryLinkUp(uint32_t nowMs)
            (uint32_t)(nowMs - rc->lastUpdateMs) <= TARGET_RC_FAILSAFE_MS;
 }
 
+/*
+ * Reboot once a console save/defaults/EEPROM-write has been pending for
+ * FC_RESET_DELAY_MS. consoleProcess() runs in the control slot and has
+ * returned before this slot executes (both slots share the scheduler task),
+ * so the reply is already written. The flag is cleared only here, immediately
+ * before the reset it authorises.
+ */
+static void fcServiceResetRequest(void)
+{
+    uint32_t nowMs;
+
+    if (!consoleResetRequested()) {
+        s_resetSeen = false;
+        return;
+    }
+    nowMs = platformMillis();
+    if (!s_resetSeen) {
+        s_resetSeen = true;
+        s_resetSeenMs = nowMs;
+        return;
+    }
+    if ((uint32_t)(nowMs - s_resetSeenMs) < FC_RESET_DELAY_MS) {
+        return;
+    }
+    consoleResetComplete();
+    platformReboot();
+}
+
 static void housekeepingSlot(void *arg)
 {
     uint8_t gnssBuf[FC_GNSS_CHUNK_SIZE];
@@ -572,7 +699,9 @@ static void housekeepingSlot(void *arg)
     (void)arg;
     while ((count = uartReadGNSS(gnssBuf, (int)sizeof(gnssBuf), 0)) > 0) {
         (void)gnssUbxFeedBytes(gnssBuf, count);
-        (void)gnssFeedBytes(gnssBuf, count);
+        if (gnssParserSelect(fcGpsProvider())) {
+            (void)gnssFeedBytes(gnssBuf, count);
+        }
     }
     gnssUbxProcess();
     haveFix = gnssGetFix(&fix);
@@ -601,11 +730,13 @@ static void housekeepingSlot(void *arg)
     controlSetNavSetpoint(&s_navSetpoint);
     sensorBusProcess10Hz();
     featureConfigService(rcOutputIsArmed());
-    (void)ledConfigStripWrite();
 
     nowMs = platformMillis();
+    ledEffectTick(nowMs);
+    statusLedTick(nowMs);
     crsfTelemProcess(nowMs, attitudePtr, haveFix ? &fix : NULL,
                      fcTelemetryLinkUp(nowMs));
+    fcServiceResetRequest();
 }
 
 /*
@@ -701,13 +832,19 @@ void fcMain(void)
     portConfigInit();
     (void)storageInit();
     logicConditionsInit();
+    (void)rcModesInit();
     (void)storageLoad();
     if (!featureConfigInit()) {
         FC_LOG_ERROR("Feature configuration is not applied\n");
     }
-    (void)rcModesInit();
     fcStatusLedInit();
+#if defined(TARGET_LED_STRIP_GPIO)
+    ledConfigSetStripPin(TARGET_LED_STRIP_GPIO);
+#else
+    ledConfigSetStripPin(8);
+#endif
     (void)ledConfigApplyStrip();
+    ledEffectInit();
 
 #if !defined(SIL_HOST)
     portCfgOk = portConfigResolve(&portCfg, portErr, sizeof(portErr));
@@ -744,7 +881,7 @@ void fcMain(void)
         FC_LOG_ERROR("GNSS UART unavailable\n");
     }
     (void)gnssInit();
-    (void)gnssUbxStart();
+    (void)gnssUbxInitFromParams();
     positionInit(NULL);
     (void)navInit();
 #if defined(SIL_HOST)

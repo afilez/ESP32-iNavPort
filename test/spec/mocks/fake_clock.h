@@ -30,6 +30,10 @@ void fakeClockAdvanceUs(uint32_t us);
 uint32_t fakeClockNowMs(void);
 uint32_t fakeClockNowUs(void);
 
+/* Number of platformReboot() calls since fakeClockReset(). The host backend
+ * records the request instead of exiting. */
+uint32_t fakeClockRebootCount(void);
+
 /*
  * Invoke the callback registered through platformPeriodicStart() `steps`
  * times, advancing by `stepUs` before each call.  steps <= 0, stepUs == 0,

@@ -8,13 +8,19 @@
 
 #include "unity.h"
 
+#include "config/param.h"
 #include "fake_uart.h"
+#include "fc_log.h"
 #include "nav/gnss_uart.h"
 #include "nav/nmea.h"
 #include "nav/ubx_cfg.h"
 
 #include <stdint.h>
 #include <string.h>
+
+extern char g_fcLogLast[256];
+extern unsigned g_fcLogCount;
+void fcLogResetCapture(void);
 
 static const uint8_t s_monVerPoll[] = {
     0xB5, 0x62, 0x0A, 0x04, 0x00, 0x00, 0x0E, 0x34
@@ -35,9 +41,10 @@ static const uint8_t s_cfgPrt[] = {
     0x9E, 0x95
 };
 
+/* Default gps_ublox_nav_hz = 10 -> measRate 100 ms. */
 static const uint8_t s_cfgRate[] = {
     0xB5, 0x62, 0x06, 0x08, 0x06, 0x00,
-    0xC8, 0x00, 0x01, 0x00, 0x01, 0x00, 0xDE, 0x6A
+    0x64, 0x00, 0x01, 0x00, 0x01, 0x00, 0x7A, 0x12
 };
 
 static const uint8_t s_cfgNav5[] = {
@@ -64,36 +71,9 @@ static const uint8_t s_ackPrt[] = {
 static const uint8_t s_ackRate[] = {
     0xB5, 0x62, 0x05, 0x01, 0x02, 0x00, 0x06, 0x08, 0x16, 0x3F
 };
-static const uint8_t s_ackNav5[] = {
-    0xB5, 0x62, 0x05, 0x01, 0x02, 0x00, 0x06, 0x24, 0x32, 0x5B
-};
-static const uint8_t s_ackGga[] = {
-    0xB5, 0x62, 0x05, 0x01, 0x02, 0x00, 0x06, 0x01, 0x0F, 0x38
-};
-static const uint8_t s_ackRmc[] = {
-    0xB5, 0x62, 0x05, 0x01, 0x02, 0x00, 0x06, 0x01, 0x0F, 0x38
-};
-static const uint8_t s_nakPrt[] = {
-    0xB5, 0x62, 0x05, 0x00, 0x02, 0x00, 0x06, 0x00, 0x0D, 0x32
-};
-static const uint8_t s_nakRate[] = {
-    0xB5, 0x62, 0x05, 0x00, 0x02, 0x00, 0x06, 0x08, 0x15, 0x3A
-};
-static const uint8_t s_nakNav5[] = {
-    0xB5, 0x62, 0x05, 0x00, 0x02, 0x00, 0x06, 0x24, 0x31, 0x56
-};
-static const uint8_t s_nakGga[] = {
-    0xB5, 0x62, 0x05, 0x00, 0x02, 0x00, 0x06, 0x01, 0x0E, 0x33
-};
-static const uint8_t s_nakRmc[] = {
-    0xB5, 0x62, 0x05, 0x00, 0x02, 0x00, 0x06, 0x01, 0x0E, 0x33
-};
-
-static const uint8_t *const s_acks[5] = {
-    s_ackPrt, s_ackRate, s_ackNav5, s_ackGga, s_ackRmc
-};
-static const uint8_t *const s_naks[5] = {
-    s_nakPrt, s_nakRate, s_nakNav5, s_nakGga, s_nakRmc
+/* CFG step order after MON-VER: PRT, RATE, SBAS, GNSS, NAV5, GGA, RMC. */
+static const uint8_t s_cfgStepIds[7] = {
+    0x00U, 0x08U, 0x32U, 0x3EU, 0x24U, 0x01U, 0x01U
 };
 
 static void advanceMs(uint32_t ms)
@@ -121,6 +101,57 @@ static void assertTx(const uint8_t *expected, int len)
 
     TEST_ASSERT_EQUAL_INT(len, got);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, buf, (size_t)len);
+}
+
+#define TX_CAPTURE_MAX 1024
+
+typedef struct {
+    uint8_t data[TX_CAPTURE_MAX];
+    int len;
+} txCapture_t;
+
+static void captureTx(txCapture_t *cap)
+{
+    int got;
+
+    while (cap->len < (int)sizeof(cap->data) &&
+           (got = fakeUartTakeTx(GNSS_UART_PORT, &cap->data[cap->len],
+                                 (int)sizeof(cap->data) - cap->len)) > 0) {
+        cap->len += got;
+    }
+}
+
+static const uint8_t *findFrame(const uint8_t *buf, int len, uint8_t cls,
+                                uint8_t id, uint16_t *payloadLen)
+{
+    int pos = 0;
+
+    while (pos + 8 <= len) {
+        uint16_t plen;
+
+        if (buf[pos] != 0xB5U || buf[pos + 1] != 0x62U) {
+            pos++;
+            continue;
+        }
+        plen = (uint16_t)buf[pos + 4] | (uint16_t)((uint16_t)buf[pos + 5] << 8);
+        if (pos + 6 + (int)plen + 2 > len) {
+            break;
+        }
+        if (buf[pos + 2] == cls && buf[pos + 3] == id) {
+            if (payloadLen != NULL) {
+                *payloadLen = plen;
+            }
+            return &buf[pos + 6];
+        }
+        pos += 6 + (int)plen + 2;
+    }
+    return NULL;
+}
+
+static uint32_t readU32Le(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
 static int makeFrame(uint8_t cls, uint8_t id, const uint8_t *payload,
@@ -158,11 +189,22 @@ static int makeFrame(uint8_t cls, uint8_t id, const uint8_t *payload,
     return pos;
 }
 
+static void feedStepReply(uint8_t cfgIndex, bool ack)
+{
+    uint8_t payload[2] = {0x06U, s_cfgStepIds[cfgIndex]};
+    uint8_t frame[16];
+    int len = makeFrame(0x05U, ack ? 0x01U : 0x00U, payload, 2U, frame);
+
+    feedBytes(frame, len);
+}
+
 static void resetModule(void)
 {
     gnssUbxAbort();
     fakeUartReset();
+    fcLogResetCapture();
     fakeClockSetMs(1000U);
+    TEST_ASSERT_TRUE(paramInit());
     TEST_ASSERT_TRUE(gnssUartInit(true));
     TEST_ASSERT_TRUE(gnssInit());
 }
@@ -176,7 +218,7 @@ static void reachStep(int target)
         if (p == 0) {
             feedBytes(s_verResponse, (int)sizeof(s_verResponse));
         } else {
-            feedBytes(s_acks[p - 1], 10);
+            feedStepReply(p - 1, true);
         }
         gnssUbxProcess();
         if ((p + 1) < target) {
@@ -184,6 +226,27 @@ static void reachStep(int target)
             gnssUbxProcess();
             drainTx();
         }
+    }
+}
+
+static void runFullSequence(txCapture_t *cap)
+{
+    int i;
+
+    cap->len = 0;
+    TEST_ASSERT_TRUE(gnssUbxInitFromParams());
+    gnssUbxProcess();
+    captureTx(cap);
+
+    feedBytes(s_verResponse, (int)sizeof(s_verResponse));
+    gnssUbxProcess();
+
+    for (i = 0; i < 7; i++) {
+        advanceMs(20U);
+        gnssUbxProcess();
+        captureTx(cap);
+        feedStepReply((uint8_t)i, true);
+        gnssUbxProcess();
     }
 }
 
@@ -246,7 +309,7 @@ void test_cfg_rate_vector(void)
 
 void test_cfg_nav5_vector(void)
 {
-    reachStep(3);
+    reachStep(5);
     advanceMs(20U);
     gnssUbxProcess();
     assertTx(s_cfgNav5, (int)sizeof(s_cfgNav5));
@@ -254,12 +317,12 @@ void test_cfg_nav5_vector(void)
 
 void test_cfg_msg_vectors(void)
 {
-    reachStep(4);
+    reachStep(6);
     advanceMs(20U);
     gnssUbxProcess();
     assertTx(s_cfgMsgGga, (int)sizeof(s_cfgMsgGga));
 
-    feedBytes(s_ackGga, 10);
+    feedStepReply(5U, true);
     gnssUbxProcess();
     advanceMs(20U);
     gnssUbxProcess();
@@ -268,11 +331,11 @@ void test_cfg_msg_vectors(void)
 
 void test_full_ack_sequence_configures(void)
 {
-    reachStep(5);
+    reachStep(7);
     advanceMs(20U);
     gnssUbxProcess();
     drainTx();
-    feedBytes(s_ackRmc, 10);
+    feedStepReply(6U, true);
     gnssUbxProcess();
     TEST_ASSERT_TRUE(gnssUbxIsConfigured());
     TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
@@ -284,13 +347,13 @@ void test_full_ack_sequence_configures(void)
 
 void test_nak_at_each_step_aborts(void)
 {
-    for (int target = 1; target <= 5; target++) {
+    for (int target = 1; target <= 7; target++) {
         resetModule();
         reachStep(target);
         advanceMs(20U);
         gnssUbxProcess();
         drainTx();
-        feedBytes(s_naks[target - 1], 10);
+        feedStepReply((uint8_t)(target - 1), false);
         gnssUbxProcess();
         TEST_ASSERT_FALSE(gnssUbxIsConfigured());
         advanceMs(1000U);
@@ -532,6 +595,185 @@ void test_fourth_timeout_keeps_nmea_running(void)
     TEST_ASSERT_EQUAL_INT32(481173000, fix.latE7);
 }
 
+void test_auto_config_disabled_emits_no_ubx(void)
+{
+    txCapture_t cap;
+
+    TEST_ASSERT_TRUE(paramSet("gps_auto_config", 0, NULL));
+    TEST_ASSERT_FALSE(gnssUbxInitFromParams());
+
+    cap.len = 0;
+    for (int i = 0; i < 4; i++) {
+        advanceMs(250U);
+        gnssUbxProcess();
+    }
+    captureTx(&cap);
+
+    TEST_ASSERT_EQUAL_INT(0, cap.len);
+    TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+}
+
+void test_auto_config_enabled_emits_all_steps(void)
+{
+    txCapture_t cap;
+    uint16_t plen = 0;
+
+    runFullSequence(&cap);
+    TEST_ASSERT_NOT_NULL(findFrame(cap.data, cap.len, 0x0AU, 0x04U, &plen));
+    TEST_ASSERT_NOT_NULL(findFrame(cap.data, cap.len, 0x06U, 0x00U, &plen));
+    TEST_ASSERT_NOT_NULL(findFrame(cap.data, cap.len, 0x06U, 0x08U, &plen));
+    TEST_ASSERT_NOT_NULL(findFrame(cap.data, cap.len, 0x06U, 0x32U, &plen));
+    TEST_ASSERT_NOT_NULL(findFrame(cap.data, cap.len, 0x06U, 0x3EU, &plen));
+    TEST_ASSERT_NOT_NULL(findFrame(cap.data, cap.len, 0x06U, 0x24U, &plen));
+    TEST_ASSERT_NOT_NULL(findFrame(cap.data, cap.len, 0x06U, 0x01U, &plen));
+}
+
+void test_nav_hz_sets_meas_rate(void)
+{
+    static const uint8_t expected5[] = {
+        0xC8, 0x00, 0x01, 0x00, 0x01, 0x00
+    };
+    uint8_t payload[6];
+    txCapture_t cap;
+    uint16_t plen = 0;
+    const uint8_t *frame;
+
+    TEST_ASSERT_EQUAL_UINT16(6U, ubxCfgBuildRate(payload, 5U));
+    TEST_ASSERT_EQUAL_UINT8(200U, payload[0]);
+    TEST_ASSERT_EQUAL_UINT8(0U, payload[1]);
+
+    TEST_ASSERT_EQUAL_UINT16(6U, ubxCfgBuildRate(payload, 10U));
+    TEST_ASSERT_EQUAL_UINT8(100U, payload[0]);
+
+    /* Out-of-range values clamp instead of dividing by zero or below 5 ms. */
+    TEST_ASSERT_EQUAL_UINT16(6U, ubxCfgBuildRate(payload, 0U));
+    TEST_ASSERT_EQUAL_UINT8(200U, payload[0]);
+    TEST_ASSERT_EQUAL_UINT16(6U, ubxCfgBuildRate(payload, 300U));
+    TEST_ASSERT_EQUAL_UINT8(5U, payload[0]);
+
+    TEST_ASSERT_TRUE(paramSet("gps_ublox_nav_hz", 5, NULL));
+    runFullSequence(&cap);
+    frame = findFrame(cap.data, cap.len, 0x06U, 0x08U, &plen);
+    TEST_ASSERT_NOT_NULL(frame);
+    TEST_ASSERT_EQUAL_UINT16(6U, plen);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected5, frame, sizeof(expected5));
+}
+
+void test_sbas_mode_reflects_in_payload(void)
+{
+    static const uint8_t expectedWaas[] = {
+        0x03, 0x03, 0x03, 0x00, 0x00, 0xA8, 0x04, 0x00
+    };
+    uint8_t payload[8];
+    txCapture_t cap;
+    uint16_t plen = 0;
+    const uint8_t *frame;
+
+    TEST_ASSERT_EQUAL_UINT16(8U, ubxCfgBuildSbas(payload, 2U));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expectedWaas, payload, sizeof(expectedWaas));
+
+    TEST_ASSERT_EQUAL_UINT16(8U, ubxCfgBuildSbas(payload, 6U));
+    TEST_ASSERT_EQUAL_UINT8(2U, payload[0]);
+    TEST_ASSERT_EQUAL_UINT8(0U, payload[4]);
+
+    TEST_ASSERT_TRUE(paramSet("gps_sbas_mode", 2, NULL));
+    runFullSequence(&cap);
+    frame = findFrame(cap.data, cap.len, 0x06U, 0x32U, &plen);
+    TEST_ASSERT_NOT_NULL(frame);
+    TEST_ASSERT_EQUAL_UINT16(8U, plen);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expectedWaas, frame, sizeof(expectedWaas));
+}
+
+void test_constellation_params_set_cfg_gnss_bits(void)
+{
+    uint8_t payload[60];
+    txCapture_t cap;
+    uint16_t plen = 0;
+    const uint8_t *frame;
+
+    TEST_ASSERT_EQUAL_UINT16(60U, ubxCfgBuildGnss(payload, false, false, false));
+    TEST_ASSERT_EQUAL_UINT8(7U, payload[3]);
+    TEST_ASSERT_EQUAL_UINT32(0x00010000UL, readU32Le(&payload[24]));
+    TEST_ASSERT_EQUAL_UINT32(0x00010000UL, readU32Le(&payload[32]));
+    TEST_ASSERT_EQUAL_UINT32(0x00010000UL, readU32Le(&payload[56]));
+
+    TEST_ASSERT_EQUAL_UINT16(60U, ubxCfgBuildGnss(payload, true, false, false));
+    TEST_ASSERT_EQUAL_UINT32(0x00010001UL, readU32Le(&payload[24]));
+    TEST_ASSERT_EQUAL_UINT32(0x00010000UL, readU32Le(&payload[32]));
+
+    TEST_ASSERT_EQUAL_UINT16(60U, ubxCfgBuildGnss(payload, false, true, false));
+    TEST_ASSERT_EQUAL_UINT32(0x00010001UL, readU32Le(&payload[32]));
+
+    TEST_ASSERT_EQUAL_UINT16(60U, ubxCfgBuildGnss(payload, false, false, true));
+    TEST_ASSERT_EQUAL_UINT32(0x00010001UL, readU32Le(&payload[56]));
+
+    TEST_ASSERT_TRUE(paramSet("gps_ublox_use_galileo", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("gps_ublox_use_beidou", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("gps_ublox_use_glonass", 1, NULL));
+    runFullSequence(&cap);
+    frame = findFrame(cap.data, cap.len, 0x06U, 0x3EU, &plen);
+    TEST_ASSERT_NOT_NULL(frame);
+    TEST_ASSERT_EQUAL_UINT16(60U, plen);
+    TEST_ASSERT_EQUAL_UINT32(0x00010001UL, readU32Le(&frame[24]));
+    TEST_ASSERT_EQUAL_UINT32(0x00010001UL, readU32Le(&frame[32]));
+    TEST_ASSERT_EQUAL_UINT32(0x00010001UL, readU32Le(&frame[56]));
+}
+
+void test_auto_baud_notice_is_once(void)
+{
+    TEST_ASSERT_TRUE(paramSet("gps_auto_baud", 0, NULL));
+    (void)gnssUbxInitFromParams();
+
+    fcLogResetCapture();
+    TEST_ASSERT_TRUE(paramSet("gps_auto_baud", 1, NULL));
+    (void)gnssUbxInitFromParams();
+    (void)gnssUbxInitFromParams();
+    TEST_ASSERT_EQUAL_UINT(1U, g_fcLogCount);
+    TEST_ASSERT_EQUAL_STRING("gps: autobaud not implemented, using the port baud\n",
+                             g_fcLogLast);
+
+    TEST_ASSERT_TRUE(paramSet("gps_auto_baud", 0, NULL));
+    fcLogResetCapture();
+    (void)gnssUbxInitFromParams();
+    (void)gnssUbxInitFromParams();
+    TEST_ASSERT_EQUAL_UINT(0U, g_fcLogCount);
+}
+
+void test_provider_selection_is_latched(void)
+{
+    fcLogResetCapture();
+    TEST_ASSERT_TRUE(gnssParserSelect(GPS_PROVIDER_NMEA));
+    TEST_ASSERT_EQUAL_UINT(0U, g_fcLogCount);
+
+    TEST_ASSERT_TRUE(gnssParserSelect(GPS_PROVIDER_UBLOX));
+    TEST_ASSERT_EQUAL_UINT(1U, g_fcLogCount);
+    TEST_ASSERT_EQUAL_STRING("gps: UBX parser not implemented\n", g_fcLogLast);
+
+    TEST_ASSERT_TRUE(gnssParserSelect(GPS_PROVIDER_UBLOX7));
+    TEST_ASSERT_EQUAL_UINT(1U, g_fcLogCount);
+
+    TEST_ASSERT_FALSE(gnssParserSelect(GPS_PROVIDER_MSP));
+    TEST_ASSERT_FALSE(gnssParserSelect(GPS_PROVIDER_FAKE));
+}
+
+void test_gps_provider_rejects_msp_and_fake(void)
+{
+    int32_t applied = 0;
+    const char *reason = NULL;
+
+    TEST_ASSERT_FALSE(paramSetChecked("gps_provider", 2, &applied, &reason));
+    TEST_ASSERT_EQUAL_STRING("gps_provider MSP/FAKE not supported", reason);
+
+    reason = NULL;
+    TEST_ASSERT_FALSE(paramSetChecked("gps_provider", 4, &applied, &reason));
+    TEST_ASSERT_EQUAL_STRING("gps_provider MSP/FAKE not supported", reason);
+
+    reason = NULL;
+    TEST_ASSERT_TRUE(paramSetChecked("gps_provider", 3, &applied, &reason));
+    TEST_ASSERT_EQUAL_INT(3, applied);
+    TEST_ASSERT_NULL(reason);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -554,5 +796,13 @@ int main(void)
     RUN_TEST(test_non_hex_version_aborts);
     RUN_TEST(test_abort_mid_step_returns_to_nmea);
     RUN_TEST(test_fourth_timeout_keeps_nmea_running);
+    RUN_TEST(test_auto_config_disabled_emits_no_ubx);
+    RUN_TEST(test_auto_config_enabled_emits_all_steps);
+    RUN_TEST(test_nav_hz_sets_meas_rate);
+    RUN_TEST(test_sbas_mode_reflects_in_payload);
+    RUN_TEST(test_constellation_params_set_cfg_gnss_bits);
+    RUN_TEST(test_auto_baud_notice_is_once);
+    RUN_TEST(test_provider_selection_is_latched);
+    RUN_TEST(test_gps_provider_rejects_msp_and_fake);
     return UNITY_END();
 }

@@ -46,12 +46,18 @@
  *   22 imu             PG_IMU_CONFIG                       parameter_group_ids.h:41
  *   24 rx              PG_RX_CONFIG                        parameter_group_ids.h:43
  *   27 led             PG_LED_STRIP_CONFIG                 parameter_group_ids.h:46
+ *   30 gps             PG_GPS_CONFIG                       parameter_group_ids.h:49
  *   35 accelerometer   PG_ACCELEROMETER_CONFIG             parameter_group_ids.h:54
  *   37 adjustment_ranges PG_ADJUSTMENT_RANGE_CONFIG        parameter_group_ids.h:57
  *   40 compass         PG_COMPASS_CONFIG                   parameter_group_ids.h:60
  *   41 modes           PG_MODE_ACTIVATION_PROFILE          parameter_group_ids.h:61
  *   42 servo           PG_SERVO_PARAMS                     parameter_group_ids.h:63 (no C1 params)
+ *   44 rx_range        PG_RX_CHANNEL_RANGE_CONFIG          parameter_group_ids.h:65 (no C1 params)
  *   45 battery_meters  PG_BATTERY_METERS_CONFIG            parameter_group_ids.h:66
+ *
+ * rx_range owns the v18 receiver input block (channelMap and rxrangeMin/Max).
+ * It is block-only: the map/rxrange values are not in the C1 parameter table,
+ * so the entry has no prefix and adds no setting indexes.
  * 1003 mode_operator   PG_MODE_ACTIVATION_OPERATOR_CONFIG  parameter_group_ids.h:93
  * 1016 logic_conditions PG_LOGIC_CONDITIONS             parameter_group_ids.h:106 (no C1 params)
  * 1019 general_settings PG_GENERAL_SETTINGS                 parameter_group_ids.h:109
@@ -116,17 +122,26 @@ static const pgRegistryEntry_t s_groups[] = {
      "bat_cells,vbat_cell_detect_voltage,vbat_max_cell_voltage,"
      "vbat_min_cell_voltage,vbat_warning_cell_voltage,battery_capacity,"
      "battery_capacity_warning,battery_capacity_critical,battery_capacity_unit"},
-    {12,   PG_REGISTRY_VERSION_LAYOUT, "control_rate_profiles", NULL},
+    {12,   PG_REGISTRY_VERSION_LAYOUT, "control_rate_profiles",
+     "thr_mid,thr_expo,tpa_rate,tpa_breakpoint,tpa_on_yaw,"
+     "fw_tpa_time_constant,rc_expo,rc_yaw_expo,roll_rate,pitch_rate,yaw_rate,"
+     "manual_rc_expo,manual_rc_yaw_expo,manual_roll_rate,manual_pitch_rate,"
+     "manual_yaw_rate,fpv_mix_degrees,rate_dynamics_center_sensitivity,"
+     "rate_dynamics_end_sensitivity,rate_dynamics_center_correction,"
+     "rate_dynamics_end_correction,rate_dynamics_center_weight,"
+     "rate_dynamics_end_weight"},
     {13,   PG_REGISTRY_VERSION_LAYOUT, "serial",          "serial_port_"},
     {14,   PG_REGISTRY_VERSION_LAYOUT, "pid",             "pid_"},
     {18,   PG_REGISTRY_VERSION_LAYOUT, "system_config",   NULL},
     {19,   PG_REGISTRY_VERSION_LAYOUT, "features",
      "feature_beeper,feature_status_led,beeper_pin"},
-    {20,   PG_REGISTRY_VERSION_LAYOUT, "mixer",           "mix_"},
+    {20,   PG_REGISTRY_VERSION_LAYOUT, "mixer",
+     "mix_,motor_direction_inverted"},
     {22,   PG_REGISTRY_VERSION_LAYOUT, "imu",             "imu_type"},
     {24,   PG_REGISTRY_VERSION_LAYOUT, "rx",              "serialrx_"},
     {27,   PG_REGISTRY_VERSION_LAYOUT, "led",
      "ledstrip_,feature_led_strip"},
+    {30,   PG_REGISTRY_VERSION_LAYOUT, "gps",             "gps_"},
     {35,   PG_REGISTRY_VERSION_LAYOUT, "accelerometer",   "accel_"},
     {37,   PG_REGISTRY_VERSION_LAYOUT, "adjustment_ranges", NULL},
     {40,   PG_REGISTRY_VERSION_LAYOUT, "compass",
@@ -134,6 +149,7 @@ static const pgRegistryEntry_t s_groups[] = {
      "mag_axis_perm,mag_axis_sign"},
     {41,   PG_REGISTRY_VERSION_LAYOUT, "modes",           "mode_activation_"},
     {42,   PG_REGISTRY_VERSION_LAYOUT, "servo",           NULL},
+    {44,   PG_REGISTRY_VERSION_LAYOUT, "rx_range",        NULL},
     {45,   PG_REGISTRY_VERSION_LAYOUT, "battery_meters",
      "vbat_meter_type,vbat_scale,current_meter_scale,current_meter_offset,"
      "current_meter_type,bat_voltage_src"},
@@ -162,6 +178,18 @@ static const pgRegistryEntry_t s_groups[] = {
      * local group with the exact setting name.
      */
     {2014, PG_REGISTRY_VERSION_LAYOUT, "receiver_primary", "receiver_type"},
+    /*
+     * Storage id 2 is the board-alignment block and storage id 40 is the
+     * compass-config block, but registry ids 2 and 40 already own the
+     * mid-table imu_axis_ and mag_* parameters.  The appended alignment
+     * parameters form one tail run, so they take fresh INVENTED ids instead.
+     */
+    {2015, PG_REGISTRY_VERSION_LAYOUT, "board_alignment_angles", "align_board_"},
+    {2016, PG_REGISTRY_VERSION_LAYOUT, "compass_alignment", "align_mag"},
+    /* Appended output/PWM parameters form one tail run; PG 42 (servo) has no
+     * C1 parameters and would split this block. */
+    {2017, PG_REGISTRY_VERSION_LAYOUT, "motor_control",
+     "motor_pwm_,servo_pwm_,min_command,max_throttle"},
 };
 
 static int groupCount(void)

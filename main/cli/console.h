@@ -33,3 +33,11 @@ uint32_t consoleErrorCount(void);
 /* Latest derived flight mode and validity, supplied by the control loop. */
 void consoleSetModeStatus(outputMode_t mode, bool navValid,
                           bool attitudeValid);
+
+/* True when `save`, `defaults` or MSP_EEPROM_WRITE asked for a reboot. The
+ * main loop must let the reply reach the host before calling
+ * consoleResetComplete() and platformReboot(). */
+bool consoleResetRequested(void);
+
+/* Clear the pending request after the reboot has been performed. */
+void consoleResetComplete(void);

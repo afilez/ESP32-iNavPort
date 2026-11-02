@@ -1,0 +1,37 @@
+# Project CLI configuration for ESP32C6_4UART (host fixture, no hardware)
+set pid_roll_p = 3277
+set pid_roll_i = 6554
+set pid_roll_d = 0
+set pid_roll_ff = 0
+set pid_pitch_p = 3277
+set pid_pitch_i = 6554
+set pid_yaw_p = 19661
+set pid_yaw_i = 6554
+set serialrx_provider = 2
+set failsafe_delay = 10
+set failsafe_recovery_delay = 5
+set failsafe_procedure = 2
+set feature_led_strip = 1
+set rx_map_0 = 0
+set rx_map_1 = 1
+set rx_map_2 = 2
+set rx_map_3 = 3
+aux 0 0 0 1500 2100
+aux 1 1 1 1300 1700
+aux operator OR
+set mix_0_src = 1
+set mix_0_rate = 32768000
+set mix_0_offset = 0
+set mix_0_reverse = 0
+set mix_0_neutral = 1500
+set mix_1_src = 2
+set mix_1_rate = 32768000
+set mix_1_offset = 0
+set mix_1_reverse = 0
+set mix_1_neutral = 1500
+serial 0 64 115200 57600 0 115200
+serial 1 1 115200 57600 0 115200
+serial 2 0 0 0 0 0
+serial 3 0x1 115200 0 0 0
+logic 0 1 -1 0 0 0 0 0 0
+save

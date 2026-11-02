@@ -358,38 +358,6 @@ static void test_storage_crc_tracks_values(void)
     TEST_ASSERT_EQUAL_UINT32(initial, restored);
 }
 
-static void test_prefix_blob_keeps_stored_values(void)
-{
-    uint8_t blob[BLOB_MAX];
-    size_t length = 0;
-    int32_t applied = 0;
-    int32_t value = 0;
-    const uint16_t oldPayload = 2u * 4u;
-
-    TEST_ASSERT_TRUE(paramSet("att_kp", 111, &applied));
-    TEST_ASSERT_TRUE(paramSet("att_ki", 222, &applied));
-    TEST_ASSERT_TRUE(storageSave());
-
-    length = readStored(blob, sizeof(blob));
-    TEST_ASSERT_TRUE(length > BLOB_HEADER_SIZE + oldPayload);
-    writeU16(blob + 4, STORAGE_VERSION_PARAMS_ONLY);
-    writeU16(blob + 6, oldPayload);
-    writeU32(blob + 12, 111);
-    writeU32(blob + 16, 222);
-    writeU32(blob + 8, crc32(blob + BLOB_HEADER_SIZE, oldPayload));
-    writeStored(blob, BLOB_HEADER_SIZE + oldPayload);
-
-    TEST_ASSERT_TRUE(paramDefaults());
-    TEST_ASSERT_TRUE(storageLoad());
-    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
-    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(111, value);
-    TEST_ASSERT_TRUE(paramGet("att_ki", &value));
-    TEST_ASSERT_EQUAL_INT32(222, value);
-    TEST_ASSERT_TRUE(paramGet("att_accel_lpf", &value));
-    TEST_ASSERT_EQUAL_INT32(7282, value);
-}
-
 static void test_pwm_range_round_trip(void)
 {
     int32_t applied = 0;
@@ -441,7 +409,7 @@ static void test_v11_blob_carries_logic_conditions(void)
                      LOGIC_CONDITION_BLOB_SIZE + LED_CONFIG_BLOB_SIZE +
                      STORAGE_SERIAL_BLOCK_SIZE + STORAGE_RX2_BLOCK_SIZE +
                      MSP_LEGACY_CONFIG_BLOB_SIZE + 4u +
-                     PG_BLOCK_BLOB_SIZE_TOTAL + 9u * 8u;
+                     PG_BLOCK_BLOB_SIZE_TOTAL + 14u * 8u;
     TEST_ASSERT_EQUAL_size_t(expectedLength, length);
     TEST_ASSERT_EQUAL_UINT16(STORAGE_VERSION, (uint16_t)(blob[4] | (blob[5] << 8)));
     TEST_ASSERT_EQUAL_UINT16((uint16_t)(expectedLength - BLOB_HEADER_SIZE),
@@ -456,73 +424,6 @@ static void test_v11_blob_carries_logic_conditions(void)
     TEST_ASSERT_TRUE(logicConditionsGet(12, &readBack));
     TEST_ASSERT_EQUAL_MEMORY(&written, &readBack, sizeof(written));
     TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
-}
-
-static void test_v10_blob_loads_with_new_defaults(void)
-{
-    uint8_t blob[BLOB_MAX];
-    uint8_t v10[BLOB_MAX];
-    size_t length = 0;
-    const size_t v10Payload = 177u * 4u;
-    const size_t blockOffset = LEGACY_OFFSET + (size_t)paramCount() * 4u;
-    int32_t applied = 0;
-    int32_t value = 0;
-    logicCondition_t written;
-    logicCondition_t readBack;
-
-    memset(&written, 0, sizeof(written));
-    written.enabled = 1;
-    written.activatorId = 7;
-    written.operation = 3;
-    written.operandA.type = 1;
-    written.operandA.value = 4242;
-    written.flags = 0x01;
-
-    TEST_ASSERT_TRUE(paramSet("att_kp", 2468, &applied));
-    TEST_ASSERT_TRUE(logicConditionsSet(30, &written));
-    TEST_ASSERT_TRUE(storageSave());
-    TEST_ASSERT_EQUAL_INT(g_paramDefaultCount, paramCount());
-
-    length = readStored(blob, sizeof(blob));
-    TEST_ASSERT_EQUAL_size_t(
-        blockOffset + LOGIC_CONDITION_BLOB_SIZE + LED_CONFIG_BLOB_SIZE +
-            STORAGE_SERIAL_BLOCK_SIZE + STORAGE_RX2_BLOCK_SIZE +
-            MSP_LEGACY_CONFIG_BLOB_SIZE + 4u +
-            PG_BLOCK_BLOB_SIZE_TOTAL + 9u * 8u,
-        length);
-
-    memcpy(v10, blob, BLOB_HEADER_SIZE);
-    memcpy(v10 + BLOB_HEADER_SIZE, blob + LEGACY_OFFSET, v10Payload);
-    memmove(v10 + BLOB_HEADER_SIZE + v10Payload, blob + blockOffset,
-            LOGIC_CONDITION_BLOB_SIZE);
-    writeU16(v10 + 4, STORAGE_VERSION_LOGIC_BLOCK);
-    writeU16(v10 + 6, (uint16_t)(v10Payload + LOGIC_CONDITION_BLOB_SIZE));
-    writeU32(v10 + 8, crc32(v10 + BLOB_HEADER_SIZE,
-                           v10Payload + LOGIC_CONDITION_BLOB_SIZE));
-    writeStored(v10, BLOB_HEADER_SIZE + v10Payload + LOGIC_CONDITION_BLOB_SIZE);
-
-    TEST_ASSERT_TRUE(paramDefaults());
-    logicConditionsInit();
-    TEST_ASSERT_TRUE(storageLoad());
-    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
-
-    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(2468, value);
-    TEST_ASSERT_TRUE(logicConditionsGet(30, &readBack));
-    TEST_ASSERT_EQUAL_MEMORY(&written, &readBack, sizeof(written));
-
-    TEST_ASSERT_TRUE(paramGet("rssi_channel", &value));
-    TEST_ASSERT_EQUAL_INT32(0, value);
-    TEST_ASSERT_TRUE(paramGet("rx_map_0", &value));
-    TEST_ASSERT_EQUAL_INT32(0, value);
-    TEST_ASSERT_TRUE(paramGet("rx_map_1", &value));
-    TEST_ASSERT_EQUAL_INT32(1, value);
-    TEST_ASSERT_TRUE(paramGet("rx_map_2", &value));
-    TEST_ASSERT_EQUAL_INT32(2, value);
-    TEST_ASSERT_TRUE(paramGet("rx_map_3", &value));
-    TEST_ASSERT_EQUAL_INT32(3, value);
-    TEST_ASSERT_TRUE(paramGet("failsafe_throttle", &value));
-    TEST_ASSERT_EQUAL_INT32(1000, value);
 }
 
 static void test_v12_led_block_round_trip(void)
@@ -557,7 +458,7 @@ static void test_v12_led_block_round_trip(void)
                                  STORAGE_SERIAL_BLOCK_SIZE +
                                  STORAGE_RX2_BLOCK_SIZE +
                                  MSP_LEGACY_CONFIG_BLOB_SIZE +
-                                 4u + PG_BLOCK_BLOB_SIZE_TOTAL + 9u * 8u,
+                                 4u + PG_BLOCK_BLOB_SIZE_TOTAL + 14u * 8u,
                              length);
 
     ledConfigInit();
@@ -582,38 +483,6 @@ static void test_v12_led_block_round_trip(void)
     TEST_ASSERT_TRUE(ledConfigVisualBeeper());
 
     (void)readBack;
-}
-
-static void test_v11_blob_resets_led_block(void)
-{
-    uint8_t blob[BLOB_MAX];
-    size_t length = 0;
-    size_t v11Length;
-    ledConfig_t config;
-
-    memset(&config, 0, sizeof(config));
-    config.position = 0x55;
-    TEST_ASSERT_TRUE(ledConfigSet(11, &config));
-    TEST_ASSERT_TRUE(storageSave());
-
-    length = readStored(blob, sizeof(blob));
-    v11Length = BLOB_HEADER_SIZE + STORAGE_V11_PARAM_COUNT * 4u +
-                LOGIC_CONDITION_BLOB_SIZE;
-    TEST_ASSERT_TRUE(length > v11Length);
-    memmove(blob + BLOB_HEADER_SIZE, blob + LEGACY_OFFSET,
-            (size_t)STORAGE_V11_PARAM_COUNT * 4u);
-    memmove(blob + BLOB_HEADER_SIZE + STORAGE_V11_PARAM_COUNT * 4u,
-            blob + LEGACY_OFFSET + (size_t)paramCount() * 4u,
-            LOGIC_CONDITION_BLOB_SIZE);
-    writeU16(blob + 4, STORAGE_VERSION_LED_PARAMS);
-    writeU16(blob + 6, (uint16_t)(v11Length - BLOB_HEADER_SIZE));
-    writeU32(blob + 8, crc32(blob + BLOB_HEADER_SIZE,
-                             v11Length - BLOB_HEADER_SIZE));
-    writeStored(blob, v11Length);
-
-    TEST_ASSERT_TRUE(storageLoad());
-    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
-    TEST_ASSERT_EQUAL_UINT16(0, ledConfigGet(11)->position);
 }
 
 static void test_truncated_led_block_rejected(void)
@@ -654,47 +523,6 @@ static void test_v10_blob_without_logic_block_rejected(void)
     assertDefaults();
 }
 
-static void test_v9_blob_defaults_logic_conditions(void)
-{
-    uint8_t blob[BLOB_MAX];
-    size_t length = 0;
-    size_t paramPayload;
-    int32_t applied = 0;
-    int32_t value = 0;
-    logicCondition_t condition;
-    logicCondition_t readBack;
-
-    memset(&condition, 0, sizeof(condition));
-    condition.enabled = 1;
-    condition.activatorId = 3;
-    condition.operation = 1;
-    condition.operandA.value = 555;
-    TEST_ASSERT_TRUE(logicConditionsSet(4, &condition));
-
-    TEST_ASSERT_TRUE(paramSet("att_kp", 777, &applied));
-    TEST_ASSERT_TRUE(storageSave());
-
-    length = readStored(blob, sizeof(blob));
-    paramPayload = (size_t)paramCount() * 4u;
-    TEST_ASSERT_TRUE(length > BLOB_HEADER_SIZE + paramPayload);
-    memmove(blob + BLOB_HEADER_SIZE, blob + LEGACY_OFFSET, paramPayload);
-    writeU16(blob + 4, STORAGE_VERSION_PARAMS_ONLY);
-    writeU16(blob + 6, (uint16_t)paramPayload);
-    writeU32(blob + 8, crc32(blob + BLOB_HEADER_SIZE, paramPayload));
-    writeStored(blob, BLOB_HEADER_SIZE + paramPayload);
-
-    TEST_ASSERT_TRUE(storageLoad());
-    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
-    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(777, value);
-
-    TEST_ASSERT_TRUE(logicConditionsGet(4, &readBack));
-    TEST_ASSERT_EQUAL_UINT8(0, readBack.enabled);
-    TEST_ASSERT_EQUAL_INT8(-1, readBack.activatorId);
-    TEST_ASSERT_EQUAL_UINT8(0, readBack.operation);
-    TEST_ASSERT_EQUAL_INT32(0, readBack.operandA.value);
-}
-
 /*
  * The 0x2023 handler validates `index` and the 14-byte record and then calls
  * exactly these two functions; this chain proves the write survives a save and
@@ -726,48 +554,6 @@ static void test_msp_write_then_save_load_read_back(void)
     TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
 }
 
-static void test_v12_blob_migrates_serial_block_from_legacy_params(void)
-{
-    uint8_t blob[BLOB_MAX];
-    uint8_t v12[BLOB_MAX];
-    size_t length = 0;
-    size_t v12Length;
-    int32_t applied = 0;
-    serialConfig_t resolved;
-    portFunction_t fn = PORT_FUNCTION_NONE;
-
-    TEST_ASSERT_TRUE(paramSet("serial_port_1_function", PORT_FUNCTION_GNSS,
-                              &applied));
-    TEST_ASSERT_TRUE(paramSet("serial_port_1_baud", 9600, &applied));
-    TEST_ASSERT_TRUE(storageSave());
-    length = readStored(blob, sizeof(blob));
-
-    v12Length = BLOB_HEADER_SIZE + STORAGE_V12_PARAM_COUNT * 4u +
-                LOGIC_CONDITION_BLOB_SIZE + LED_CONFIG_BLOB_SIZE;
-    memcpy(v12, blob, BLOB_HEADER_SIZE);
-    memcpy(v12 + BLOB_HEADER_SIZE, blob + LEGACY_OFFSET,
-           STORAGE_V12_PARAM_COUNT * 4u);
-    memmove(v12 + BLOB_HEADER_SIZE + STORAGE_V12_PARAM_COUNT * 4u,
-            blob + LEGACY_OFFSET + (size_t)paramCount() * 4u,
-            LOGIC_CONDITION_BLOB_SIZE + LED_CONFIG_BLOB_SIZE);
-    writeU16(v12 + 4, STORAGE_VERSION_SERIAL_BLOCK);
-    writeU16(v12 + 6, (uint16_t)(v12Length - BLOB_HEADER_SIZE));
-    writeU32(v12 + 8, crc32(v12 + BLOB_HEADER_SIZE,
-                            v12Length - BLOB_HEADER_SIZE));
-    writeStored(v12, v12Length);
-
-    TEST_ASSERT_TRUE(paramDefaults());
-    TEST_ASSERT_TRUE(storageLoad());
-    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
-    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&resolved));
-    TEST_ASSERT_TRUE(portFunctionFromMask(
-        resolved.portConfigs[1].functionMask, &fn));
-    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_GNSS, fn);
-    TEST_ASSERT_EQUAL_UINT8(serialBaudIndex(9600),
-                            resolved.portConfigs[1]
-                                .baudIndex[SERIAL_BAUD_SLOT_GPS]);
-}
-
 static void test_corrupt_serial_block_keeps_params_and_led(void)
 {
     uint8_t blob[BLOB_MAX];
@@ -791,7 +577,7 @@ static void test_corrupt_serial_block_keeps_params_and_led(void)
     TEST_ASSERT_EQUAL_size_t(serialOffset + STORAGE_SERIAL_BLOCK_SIZE +
                                  STORAGE_RX2_BLOCK_SIZE +
                                  MSP_LEGACY_CONFIG_BLOB_SIZE +
-                                 4u + PG_BLOCK_BLOB_SIZE_TOTAL + 9u * 8u,
+                                 4u + PG_BLOCK_BLOB_SIZE_TOTAL + 14u * 8u,
                              length);
 
     writeU32(blob + serialOffset, 0xFFFFFFFFu);
@@ -820,60 +606,6 @@ static void test_corrupt_serial_block_keeps_params_and_led(void)
     TEST_ASSERT_TRUE(portFunctionFromMask(
         resolved.portConfigs[0].functionMask, &fn));
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, fn);
-}
-
-static void test_v13_blob_keeps_rx2_defaults(void)
-{
-    uint8_t blob[BLOB_MAX];
-    uint8_t v13[BLOB_MAX];
-    size_t length;
-    size_t v13Length;
-    int32_t applied = 0;
-    int32_t value = 0;
-
-    TEST_ASSERT_TRUE(paramSet("att_kp", 2468, &applied));
-    TEST_ASSERT_TRUE(paramSet("receiver2_type", 1, &applied));
-    TEST_ASSERT_TRUE(paramSet("serialrx_provider_rx2", 2, &applied));
-    TEST_ASSERT_TRUE(paramSet("failsafe_channel_rx2", 5, &applied));
-    TEST_ASSERT_TRUE(storageSave());
-
-    length = readStored(blob, sizeof(blob));
-    TEST_ASSERT_EQUAL_size_t(
-        BLOB_HEADER_SIZE + 2u + (size_t)paramCount() * 4u +
-            LOGIC_CONDITION_BLOB_SIZE + LED_CONFIG_BLOB_SIZE +
-            STORAGE_SERIAL_BLOCK_SIZE + STORAGE_RX2_BLOCK_SIZE +
-            MSP_LEGACY_CONFIG_BLOB_SIZE + 4u +
-            PG_BLOCK_BLOB_SIZE_TOTAL + 9u * 8u,
-        length);
-
-    v13Length = BLOB_HEADER_SIZE + STORAGE_V13_PARAM_COUNT * 4u +
-                LOGIC_CONDITION_BLOB_SIZE + LED_CONFIG_BLOB_SIZE +
-                STORAGE_SERIAL_BLOCK_SIZE;
-    memcpy(v13, blob, BLOB_HEADER_SIZE);
-    memcpy(v13 + BLOB_HEADER_SIZE, blob + LEGACY_OFFSET,
-           STORAGE_V13_PARAM_COUNT * 4u);
-    memmove(v13 + BLOB_HEADER_SIZE + STORAGE_V13_PARAM_COUNT * 4u,
-            blob + LEGACY_OFFSET + (size_t)paramCount() * 4u,
-            LOGIC_CONDITION_BLOB_SIZE + LED_CONFIG_BLOB_SIZE +
-                STORAGE_SERIAL_BLOCK_SIZE);
-    writeU16(v13 + 4, STORAGE_VERSION_RX2_PARAMS);
-    writeU16(v13 + 6, (uint16_t)(v13Length - BLOB_HEADER_SIZE));
-    writeU32(v13 + 8,
-             crc32(v13 + BLOB_HEADER_SIZE, v13Length - BLOB_HEADER_SIZE));
-    writeStored(v13, v13Length);
-
-    TEST_ASSERT_TRUE(paramDefaults());
-    TEST_ASSERT_TRUE(storageLoad());
-    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
-
-    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(2468, value);
-    TEST_ASSERT_TRUE(paramGet("receiver2_type", &value));
-    TEST_ASSERT_EQUAL_INT32(0, value);
-    TEST_ASSERT_TRUE(paramGet("serialrx_provider_rx2", &value));
-    TEST_ASSERT_EQUAL_INT32(0, value);
-    TEST_ASSERT_TRUE(paramGet("failsafe_channel_rx2", &value));
-    TEST_ASSERT_EQUAL_INT32(0, value);
 }
 
 static void test_rx2_block_round_trip(void)
@@ -916,19 +648,13 @@ int main(void)
     RUN_TEST(test_debounce_two_saves_in_window);
     RUN_TEST(test_force_save_ignores_debounce);
     RUN_TEST(test_storage_crc_tracks_values);
-    RUN_TEST(test_prefix_blob_keeps_stored_values);
     RUN_TEST(test_pwm_range_round_trip);
     RUN_TEST(test_v12_led_block_round_trip);
-    RUN_TEST(test_v12_blob_migrates_serial_block_from_legacy_params);
-    RUN_TEST(test_v13_blob_keeps_rx2_defaults);
     RUN_TEST(test_rx2_block_round_trip);
     RUN_TEST(test_corrupt_serial_block_keeps_params_and_led);
-    RUN_TEST(test_v11_blob_resets_led_block);
     RUN_TEST(test_truncated_led_block_rejected);
     RUN_TEST(test_v11_blob_carries_logic_conditions);
-    RUN_TEST(test_v10_blob_loads_with_new_defaults);
     RUN_TEST(test_v10_blob_without_logic_block_rejected);
-    RUN_TEST(test_v9_blob_defaults_logic_conditions);
     RUN_TEST(test_msp_write_then_save_load_read_back);
     return UNITY_END();
 }

@@ -96,3 +96,27 @@ Object/symbol checks:
   `uartInit()`, so no GNSS driver runs in this milestone.
 
 Next: component complete (build matrix green); hardware bring-up pending.
+
+---
+
+## 2026-11-02 bench record — scheduler high-water
+
+Board: ESP32-C6FH4 on `/dev/ttyACM1`
+Firmware: `FW: INAV/FC_GY87 8.0.0 built Nov  2 2026`
+Flash: `idf.py -D SDKCONFIG=sdkconfig.fc_gy87 -B build_fc flash`
+Date: 2026-11-02
+
+Command: CLI entered with a leading `#`; `tasks`.
+
+Output:
+
+```text
+Task                 Rate  Runs      Overruns  Int(us)  CPU%
+sensor-bus+attitude   250       525         0      8000  19.6%
+control+console       100       361         0      7301  4.2%
+housekeeping           10        36         0     99985  0.3%
+sched_periodic       stack free: 6004 B  priority: 5
+```
+
+Verdict: (b) met. Stack high-water 8192 - 6004 = 2188 B = 26.7 % used, below
+the 70 % budget; `sched_periodic` runs at priority 5.

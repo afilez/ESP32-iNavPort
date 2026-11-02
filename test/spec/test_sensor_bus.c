@@ -14,6 +14,7 @@
 #include "driver_registry.h"
 #include "fc_log.h"
 #include "hal_i2c.h"
+#include "mocks/fake_clock.h"
 #include "param.h"
 #include "sensor_bus.h"
 
@@ -35,10 +36,12 @@ typedef struct {
     uint8_t len;
     uint8_t value;
     bool write;
+    uint32_t speed;
 } mockEvent_t;
 
 #define MOCK_EVENT_MAX 2048
 
+static uint32_t s_currentSpeed = 400000U;
 static mockEvent_t s_events[MOCK_EVENT_MAX];
 static int s_eventLen;
 
@@ -51,17 +54,31 @@ static void recordEvent(uint8_t addr, uint8_t reg, uint8_t len, uint8_t value,
         s_events[s_eventLen].len = len;
         s_events[s_eventLen].value = value;
         s_events[s_eventLen].write = write;
+        s_events[s_eventLen].speed = write ? s_currentSpeed : 0U;
         s_eventLen++;
     }
 }
 static int s_tempStarts;
 static int s_pressStarts;
-static uint32_t s_nowUs;
+
+#define MOCK_SPEED_MAX 16
+static uint32_t s_speeds[MOCK_SPEED_MAX];
+static int s_speedLen;
+static uint8_t s_failReg;
+static int s_failRegCount;
 
 static int32_t s_paramPerm;
 static int32_t s_paramSign;
+static int32_t s_paramAccHardware = 1;
+static int32_t s_paramBaroHardware = 1;
+static int32_t s_paramMagHardware = 1;
+static int32_t s_paramPitotHardware = 6;
+static int32_t s_paramRangeHardware = 0;
+static int32_t s_paramOpflowHardware = 0;
+static int32_t s_paramI2cSpeed = 0;
 static bool s_paramPresent = true;
 static int s_paramLogCount;
+static int s_hardwareLogCount;
 
 bool paramGet(const char *name, int32_t *out)
 {
@@ -80,7 +97,63 @@ bool paramGet(const char *name, int32_t *out)
         }
         return true;
     }
+    if (strcmp(name, "acc_hardware") == 0) {
+        if (out != NULL) {
+            *out = s_paramAccHardware;
+        }
+        return true;
+    }
+    if (strcmp(name, "baro_hardware") == 0) {
+        if (out != NULL) {
+            *out = s_paramBaroHardware;
+        }
+        return true;
+    }
+    if (strcmp(name, "mag_hardware") == 0) {
+        if (out != NULL) {
+            *out = s_paramMagHardware;
+        }
+        return true;
+    }
+    if (strcmp(name, "pitot_hardware") == 0) {
+        if (out != NULL) {
+            *out = s_paramPitotHardware;
+        }
+        return true;
+    }
+    if (strcmp(name, "rangefinder_hardware") == 0) {
+        if (out != NULL) {
+            *out = s_paramRangeHardware;
+        }
+        return true;
+    }
+    if (strcmp(name, "opflow_hardware") == 0) {
+        if (out != NULL) {
+            *out = s_paramOpflowHardware;
+        }
+        return true;
+    }
+    if (strcmp(name, "i2c_speed") == 0) {
+        if (out != NULL) {
+            *out = s_paramI2cSpeed;
+        }
+        return true;
+    }
     return false;
+}
+
+bool paramSet(const char *name, int32_t in, int32_t *applied)
+{
+    (void)name;
+    if (applied != NULL) {
+        *applied = in;
+    }
+    return false;
+}
+
+uint32_t paramChangeCount(void)
+{
+    return 0U;
 }
 
 void fcLogPrintf(const char *fmt, ...)
@@ -88,16 +161,19 @@ void fcLogPrintf(const char *fmt, ...)
     if (fmt != NULL && strstr(fmt, "IMU mount") != NULL) {
         s_paramLogCount++;
     }
+    if (fmt != NULL && strstr(fmt, "unsupported") != NULL) {
+        s_hardwareLogCount++;
+    }
 }
 
 uint32_t platformMicros(void)
 {
-    return s_nowUs;
+    return fakeClockNowUs();
 }
 
 uint32_t platformMillis(void)
 {
-    return s_nowUs / 1000U;
+    return fakeClockNowMs();
 }
 
 static void record(uint8_t addr)
@@ -128,6 +204,18 @@ bool halI2cInit(const hal_i2c_config_t *cfg)
     return cfg != NULL;
 }
 
+bool halI2cSetSpeed(uint32_t hz)
+{
+    if (hz == 0U) {
+        return false;
+    }
+    if (s_speedLen < MOCK_SPEED_MAX) {
+        s_speeds[s_speedLen++] = hz;
+    }
+    s_currentSpeed = hz;
+    return true;
+}
+
 bool halI2cProbe(uint8_t addr7)
 {
     return usable(addr7);
@@ -136,6 +224,10 @@ bool halI2cProbe(uint8_t addr7)
 bool halI2cWrite(uint8_t addr7, const uint8_t *data, size_t len)
 {
     if (len == 0 || data == NULL || !usable(addr7)) {
+        return false;
+    }
+    if (s_failRegCount > 0 && data[0] == s_failReg) {
+        s_failRegCount--;
         return false;
     }
     uint8_t reg = data[0];
@@ -179,17 +271,30 @@ static void mockReset(void)
     s_eventLen = 0;
     s_tempStarts = 0;
     s_pressStarts = 0;
+    memset(s_speeds, 0, sizeof(s_speeds));
+    s_speedLen = 0;
+    s_currentSpeed = 400000U;
+    s_failReg = 0U;
+    s_failRegCount = 0;
 }
 
 void setUp(void)
 {
     mockReset();
     sensorBusTestReset();
-    s_nowUs = 1000000U;
+    fakeClockReset(1000U);
     s_paramPerm = 0;
     s_paramSign = 0;
+    s_paramAccHardware = 1;
+    s_paramBaroHardware = 1;
+    s_paramMagHardware = 1;
+    s_paramPitotHardware = 6;
+    s_paramRangeHardware = 0;
+    s_paramOpflowHardware = 0;
+    s_paramI2cSpeed = 0;
     s_paramPresent = true;
     s_paramLogCount = 0;
+    s_hardwareLogCount = 0;
 }
 
 void tearDown(void)
@@ -266,7 +371,13 @@ static void addQmc(void)
 
 static void advanceUs(uint32_t deltaUs)
 {
-    s_nowUs += deltaUs;
+    fakeClockAdvanceUs(deltaUs);
+}
+
+static void failRegisterWrite(uint8_t reg, int count)
+{
+    s_failReg = reg;
+    s_failRegCount = count;
 }
 
 static int firstIndex(uint8_t addr)
@@ -483,13 +594,13 @@ static void test_imu_sample_freshness(void)
     TEST_ASSERT_EQUAL_INT16(32767, first.az);
     TEST_ASSERT_EQUAL_INT16(-32768, first.gx);
     TEST_ASSERT_EQUAL_INT16(32767, first.gy);
-    TEST_ASSERT_EQUAL_UINT32(1000, first.timestampMs);
+    TEST_ASSERT_EQUAL_UINT32(1150, first.timestampMs);
 
     advanceUs(2000);
     sensorBusProcess500Hz();
     imuSample_t second;
     TEST_ASSERT_TRUE(sensorBusGetImu(&second));
-    TEST_ASSERT_EQUAL_UINT32(1002, second.timestampMs);
+    TEST_ASSERT_EQUAL_UINT32(1152, second.timestampMs);
     TEST_ASSERT_EQUAL_UINT32(2, sensorBusHealth()->imuSamples);
 }
 
@@ -569,7 +680,7 @@ static void test_imu_frozen_after_ten_identical_samples(void)
     TEST_ASSERT_FALSE(status.frozen);
 }
 
-static void test_imu_failure_health_and_retry(void)
+static void test_imu_failure_keeps_driver_and_recovers(void)
 {
     addMpu();
     setMpuBurst(1, 2, 3, 4, 5, 6, 7);
@@ -593,8 +704,9 @@ static void test_imu_failure_health_and_retry(void)
     sensorBusProcess500Hz();
 
     const sensorHealth_t *health = sensorBusHealth();
-    TEST_ASSERT_FALSE(health->imuPresent);
-    TEST_ASSERT_EQUAL_INT(IMU_TYPE_UNKNOWN, health->imuType);
+    /* iNav keeps the detected part; a failed read is not a re-probe. */
+    TEST_ASSERT_TRUE(health->imuPresent);
+    TEST_ASSERT_EQUAL_INT(IMU_TYPE_MPU6050, health->imuType);
     TEST_ASSERT_EQUAL_UINT32(1, health->imuErrors);
     TEST_ASSERT_FALSE(sensorBusGetImu(&held));
     TEST_ASSERT_EQUAL_INT16(777, held.ax);
@@ -603,7 +715,7 @@ static void test_imu_failure_health_and_retry(void)
     int calls = s_callsTo[0x68];
     advanceUs(500000);
     sensorBusProcess500Hz();
-    TEST_ASSERT_EQUAL_INT(calls, s_callsTo[0x68]);
+    TEST_ASSERT_EQUAL_INT(calls + 1, s_callsTo[0x68]);
 
     s_timeout[0x68] = false;
     advanceUs(600000);
@@ -611,13 +723,13 @@ static void test_imu_failure_health_and_retry(void)
 
     TEST_ASSERT_TRUE(health->imuPresent);
     TEST_ASSERT_EQUAL_UINT32(2, health->imuSamples);
-    TEST_ASSERT_GREATER_THAN_INT(calls, s_callsTo[0x68]);
+    TEST_ASSERT_EQUAL_INT(calls + 2, s_callsTo[0x68]);
     imuSample_t recovered;
     TEST_ASSERT_TRUE(sensorBusGetImu(&recovered));
     TEST_ASSERT_EQUAL_INT16(1, recovered.ax);
 }
 
-static void test_baro_failure_increments_errors(void)
+static void test_baro_failure_keeps_driver_and_reports_errors(void)
 {
     addMpu();
     addBmp();
@@ -631,14 +743,14 @@ static void test_baro_failure_increments_errors(void)
     sensorBusProcess500Hz();
 
     const sensorHealth_t *health = sensorBusHealth();
-    TEST_ASSERT_FALSE(health->baroPresent);
+    TEST_ASSERT_TRUE(health->baroPresent);
     TEST_ASSERT_GREATER_OR_EQUAL_UINT32(1, health->baroErrors);
     baroSample_t baro;
     TEST_ASSERT_FALSE(sensorBusGetBaro(&baro));
     TEST_ASSERT_TRUE(health->imuPresent);
 }
 
-static void test_mag_failure_increments_errors(void)
+static void test_mag_failure_keeps_driver_and_reports_errors(void)
 {
     addMpu();
     addQmc();
@@ -651,7 +763,7 @@ static void test_mag_failure_increments_errors(void)
     sensorBusProcess500Hz();
 
     const sensorHealth_t *health = sensorBusHealth();
-    TEST_ASSERT_FALSE(health->magPresent);
+    TEST_ASSERT_TRUE(health->magPresent);
     TEST_ASSERT_EQUAL_UINT32(1, health->magErrors);
     magSample_t mag;
     TEST_ASSERT_FALSE(sensorBusGetMag(&mag));
@@ -797,7 +909,7 @@ static void test_imu_mount_identity_is_noop(void)
     TEST_ASSERT_EQUAL_INT16(444, out.gx);
     TEST_ASSERT_EQUAL_INT16(555, out.gy);
     TEST_ASSERT_EQUAL_INT16(666, out.gz);
-    TEST_ASSERT_EQUAL_UINT32(1000, out.timestampMs);
+    TEST_ASSERT_EQUAL_UINT32(1150, out.timestampMs);
 }
 
 static void test_imu_mount_axis_permutations(void)
@@ -810,7 +922,7 @@ static void test_imu_mount_axis_permutations(void)
 
         mockReset();
         sensorBusTestReset();
-        s_nowUs = 1000000U;
+        fakeClockReset(1000U);
         initMountedSample(perm, 0, accel[0], accel[1], accel[2],
                           gyro[0], gyro[1], gyro[2]);
         TEST_ASSERT_TRUE(sensorBusGetImu(&out));
@@ -821,7 +933,7 @@ static void test_imu_mount_axis_permutations(void)
         TEST_ASSERT_EQUAL_INT16(gyro[k_expectedPerm[perm][0]], out.gx);
         TEST_ASSERT_EQUAL_INT16(gyro[k_expectedPerm[perm][1]], out.gy);
         TEST_ASSERT_EQUAL_INT16(gyro[k_expectedPerm[perm][2]], out.gz);
-        TEST_ASSERT_EQUAL_UINT32(1000, out.timestampMs);
+        TEST_ASSERT_EQUAL_UINT32(1150, out.timestampMs);
     }
 }
 
@@ -835,7 +947,7 @@ static void test_imu_mount_sign_bits(void)
 
         mockReset();
         sensorBusTestReset();
-        s_nowUs = 1000000U;
+        fakeClockReset(1000U);
         initMountedSample(0, sign, accel[0], accel[1], accel[2],
                           gyro[0], gyro[1], gyro[2]);
         TEST_ASSERT_TRUE(sensorBusGetImu(&out));
@@ -976,7 +1088,7 @@ static void test_accgyro_known_ids_still_detected(void)
     for (size_t i = 0U; i < sizeof(k_parts) / sizeof(k_parts[0]); ++i) {
         mockReset();
         sensorBusTestReset();
-        s_nowUs = 1000000U;
+        fakeClockReset(1000U);
         addMpuWithId(k_parts[i].id);
 
         TEST_ASSERT_TRUE(sensorBusInit());
@@ -1136,7 +1248,7 @@ static void test_bmp280_degenerate_calibration_absent(void)
 
         mockReset();
         sensorBusTestReset();
-        s_nowUs = 1000000U;
+        fakeClockReset(1000U);
 
         addMpu();
         s_present[0x76] = true;
@@ -1194,6 +1306,392 @@ static void test_bmp280_absent_leaves_imu_and_compass_ok(void)
     TEST_ASSERT_EQUAL_UINT32(0, sensorBusHealth()->baroSamples);
 }
 
+
+static void test_mpu6050_init_uses_150ms_and_speed_switch(void)
+{
+    uint32_t start;
+
+    addMpu();
+    start = fakeClockNowMs();
+    TEST_ASSERT_TRUE(mpu6050InitForType(IMU_TYPE_MPU6050));
+
+    TEST_ASSERT_EQUAL_UINT32(150U, fakeClockNowMs() - start);
+    TEST_ASSERT_EQUAL_INT(2, s_speedLen);
+    TEST_ASSERT_EQUAL_UINT32(400000U, s_speeds[0]);
+    TEST_ASSERT_EQUAL_UINT32(400000U, s_speeds[1]);
+
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, eventWriteValueIndex(0x68, 0x6B, 0x80));
+    TEST_ASSERT_EQUAL_UINT8(1U, s_regs[0x68][0x19]);
+    TEST_ASSERT_EQUAL_UINT8(0x04U, s_regs[0x68][0x1A]);
+    TEST_ASSERT_EQUAL_INT(-1, eventWriteIndex(0x68, 0x68));
+}
+
+static void test_mpu6500_init_uses_signal_path_sequence(void)
+{
+    uint32_t start;
+
+    addMpuWithId(0x70);
+    start = fakeClockNowMs();
+    TEST_ASSERT_TRUE(mpu6050InitForType(IMU_TYPE_MPU6500));
+
+    TEST_ASSERT_EQUAL_UINT32(460U, fakeClockNowMs() - start);
+    TEST_ASSERT_EQUAL_UINT8(0x07U, s_regs[0x68][0x68]);
+    TEST_ASSERT_EQUAL_UINT8(0x01U, s_regs[0x68][0x6B]);
+    TEST_ASSERT_EQUAL_UINT8(1U, s_regs[0x68][0x19]);
+    TEST_ASSERT_EQUAL_INT(2, s_speedLen);
+    TEST_ASSERT_EQUAL_UINT32(400000U, s_speeds[1]);
+}
+
+static void test_icm20602_init_uses_signal_path_sequence(void)
+{
+    uint32_t start;
+
+    addMpuWithId(0x12);
+    start = fakeClockNowMs();
+    TEST_ASSERT_TRUE(mpu6050InitForType(IMU_TYPE_ICM20602));
+
+    TEST_ASSERT_EQUAL_UINT32(460U, fakeClockNowMs() - start);
+    TEST_ASSERT_EQUAL_UINT8(0x07U, s_regs[0x68][0x68]);
+    TEST_ASSERT_EQUAL_UINT8(0x01U, s_regs[0x68][0x6B]);
+    TEST_ASSERT_EQUAL_INT(2, s_speedLen);
+}
+
+static void test_mpu6050_write_failure_reports_config_failed(void)
+{
+    uint32_t before = mpu6050ErrorCount();
+
+    addMpu();
+    failRegisterWrite(0x1A, 1);
+    TEST_ASSERT_FALSE(mpu6050InitForType(IMU_TYPE_MPU6050));
+    TEST_ASSERT_EQUAL_INT(IMU_PROBE_CONFIG_FAILED, mpu6050ProbeStatus());
+    TEST_ASSERT_EQUAL_UINT32(before + 1, mpu6050ErrorCount());
+    TEST_ASSERT_EQUAL_UINT32(400000U, s_speeds[s_speedLen - 1]);
+}
+
+static void test_sensor_bus_init_mpu6050_reset_at_init_speed(void)
+{
+    int reset;
+    int clock;
+    int divider;
+    int dlpf;
+    int gyroFs;
+    int accelFs;
+    int bypass;
+
+    addMpu();
+    TEST_ASSERT_TRUE(sensorBusInit());
+
+    reset = eventWriteValueIndex(0x68, 0x6B, 0x80U);
+    clock = eventWriteValueIndex(0x68, 0x6B, 0x03U);
+    divider = eventWriteValueIndex(0x68, 0x19, 1U);
+    dlpf = eventWriteValueIndex(0x68, 0x1A, 0x04U);
+    gyroFs = eventWriteValueIndex(0x68, 0x1B, 0x18U);
+    accelFs = eventWriteValueIndex(0x68, 0x1C, 0x18U);
+    bypass = eventWriteValueIndex(0x68, 0x37, 0x02U);
+
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, reset);
+    TEST_ASSERT_GREATER_THAN_INT(reset, clock);
+    TEST_ASSERT_GREATER_THAN_INT(clock, divider);
+    TEST_ASSERT_GREATER_THAN_INT(divider, dlpf);
+    TEST_ASSERT_GREATER_THAN_INT(dlpf, gyroFs);
+    TEST_ASSERT_GREATER_THAN_INT(gyroFs, accelFs);
+    TEST_ASSERT_GREATER_THAN_INT(accelFs, bypass);
+
+    /* Every write before the switch runs at the initialization clock. */
+    TEST_ASSERT_EQUAL_UINT32(400000U, s_events[reset].speed);
+    TEST_ASSERT_EQUAL_UINT32(400000U, s_events[accelFs].speed);
+
+    TEST_ASSERT_EQUAL_INT(3, s_speedLen);
+    TEST_ASSERT_EQUAL_UINT32(400000U, s_speeds[0]);
+    TEST_ASSERT_EQUAL_UINT32(400000U, s_speeds[1]);
+    TEST_ASSERT_EQUAL_UINT32(400000U, s_speeds[2]);
+    TEST_ASSERT_EQUAL_UINT32(400000U, s_currentSpeed);
+
+    /* 20 Hz DLPF at 500 Hz gives divider 1; no signal-path reset. */
+    TEST_ASSERT_EQUAL_UINT8(1U, s_regs[0x68][0x19]);
+    TEST_ASSERT_EQUAL_INT(-1, eventWriteIndex(0x68, 0x68));
+    TEST_ASSERT_TRUE(sensorBusHealth()->imuPresent);
+    TEST_ASSERT_EQUAL_INT(IMU_TYPE_MPU6050, sensorBusHealth()->imuType);
+}
+
+static void test_sensor_bus_init_mpu6050_spends_150ms_settle(void)
+{
+    uint32_t start;
+
+    addMpu();
+    start = fakeClockNowMs();
+    TEST_ASSERT_TRUE(sensorBusInit());
+
+    TEST_ASSERT_EQUAL_UINT32(150U, fakeClockNowMs() - start);
+}
+
+static void test_sensor_bus_init_mpu6500_signal_path_sequence(void)
+{
+    uint32_t start;
+    int reset;
+    int signalPath;
+    int clock;
+    int dlpf;
+    int divider;
+
+    addMpuWithId(0x70);
+    start = fakeClockNowMs();
+    TEST_ASSERT_TRUE(sensorBusInit());
+
+    reset = eventWriteValueIndex(0x68, 0x6B, 0x80U);
+    signalPath = eventWriteValueIndex(0x68, 0x68, 0x07U);
+    clock = eventWriteValueIndex(0x68, 0x6B, 0x01U);
+    dlpf = eventWriteValueIndex(0x68, 0x1A, 0x04U);
+    divider = eventWriteValueIndex(0x68, 0x19, 1U);
+
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, reset);
+    TEST_ASSERT_GREATER_THAN_INT(reset, signalPath);
+    TEST_ASSERT_GREATER_THAN_INT(signalPath, clock);
+    TEST_ASSERT_GREATER_THAN_INT(clock, dlpf);
+    TEST_ASSERT_GREATER_THAN_INT(dlpf, divider);
+
+    TEST_ASSERT_EQUAL_UINT32(400000U, s_events[reset].speed);
+    TEST_ASSERT_EQUAL_UINT32(460U, fakeClockNowMs() - start);
+    TEST_ASSERT_EQUAL_INT(3, s_speedLen);
+    TEST_ASSERT_EQUAL_UINT32(400000U, s_currentSpeed);
+    TEST_ASSERT_EQUAL_INT(IMU_TYPE_MPU6500, sensorBusHealth()->imuType);
+}
+
+static void test_sensor_bus_init_part_sequences_differ(void)
+{
+    addMpu();
+    TEST_ASSERT_TRUE(sensorBusInit());
+    TEST_ASSERT_EQUAL_INT(-1, eventWriteIndex(0x68, 0x68));
+    TEST_ASSERT_EQUAL_UINT8(0x03U, s_regs[0x68][0x6B]);
+    TEST_ASSERT_EQUAL_INT(3, s_speedLen);
+
+    mockReset();
+    sensorBusTestReset();
+    fakeClockReset(1000U);
+
+    addMpuWithId(0x70);
+    TEST_ASSERT_TRUE(sensorBusInit());
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, eventWriteValueIndex(0x68, 0x68, 0x07U));
+    TEST_ASSERT_EQUAL_UINT8(0x01U, s_regs[0x68][0x6B]);
+    TEST_ASSERT_EQUAL_INT(3, s_speedLen);
+}
+
+static void test_sensor_bus_init_nack_restores_fast_clock(void)
+{
+    addMpu();
+    failRegisterWrite(0x1A, 1);
+    TEST_ASSERT_FALSE(sensorBusInit());
+    TEST_ASSERT_FALSE(sensorBusHealth()->imuPresent);
+    TEST_ASSERT_EQUAL_INT(3, s_speedLen);
+    TEST_ASSERT_EQUAL_UINT32(400000U, s_speeds[0]);
+    TEST_ASSERT_EQUAL_UINT32(400000U, s_speeds[1]);
+    TEST_ASSERT_EQUAL_UINT32(400000U, s_speeds[2]);
+    TEST_ASSERT_EQUAL_UINT32(400000U, s_currentSpeed);
+
+    mockReset();
+    sensorBusTestReset();
+    fakeClockReset(1000U);
+
+    addMpu();
+    failRegisterWrite(0x6B, 1);
+    TEST_ASSERT_FALSE(sensorBusInit());
+    TEST_ASSERT_EQUAL_INT(3, s_speedLen);
+    TEST_ASSERT_EQUAL_UINT32(400000U, s_currentSpeed);
+}
+
+static void test_qmc_init_follows_inav_sequence(void)
+{
+    sensorProbeStatus_t probe;
+    const char *name = NULL;
+    uint8_t address = 0U;
+    uint8_t whoAmI = 0U;
+    bool whoAmIValid = false;
+
+    addMpu();
+    addQmc();
+    TEST_ASSERT_TRUE(sensorBusInit());
+
+    TEST_ASSERT_TRUE(sensorBusProbeStatus(SENSOR_CLASS_COMPASS, &probe,
+                                          &address, &whoAmI, &whoAmIValid,
+                                          &name));
+    TEST_ASSERT_EQUAL_INT(SENSOR_PROBE_OK, probe);
+    TEST_ASSERT_EQUAL_STRING("QMC5883L", name);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0,
+        eventWriteValueIndex(0x0D, 0x0A, 0x80U));
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0,
+        eventWriteValueIndex(0x0D, 0x0B, 0x01U));
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0,
+        eventWriteValueIndex(0x0D, 0x09, 0x1DU));
+}
+
+static void test_hmc_init_follows_inav_sequence(void)
+{
+    sensorProbeStatus_t probe;
+    const char *name = NULL;
+    uint8_t address = 0U;
+    uint8_t whoAmI = 0U;
+    bool whoAmIValid = false;
+
+    addMpu();
+    s_present[0x1E] = true;
+    s_regs[0x1E][0x0A] = 'H';
+    TEST_ASSERT_TRUE(sensorBusInit());
+
+    TEST_ASSERT_TRUE(sensorBusProbeStatus(SENSOR_CLASS_COMPASS, &probe,
+                                          &address, &whoAmI, &whoAmIValid,
+                                          &name));
+    TEST_ASSERT_EQUAL_INT(SENSOR_PROBE_OK, probe);
+    TEST_ASSERT_EQUAL_STRING("HMC5883L", name);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0,
+        eventWriteValueIndex(0x1E, 0x00, 0x78U));
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0,
+        eventWriteValueIndex(0x1E, 0x01, 0x20U));
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0,
+        eventWriteValueIndex(0x1E, 0x02, 0x00U));
+}
+
+static void test_bmp180_wrong_id_leaves_baro_absent(void)
+{
+    addMpu();
+    s_present[0x77] = true;
+    s_regs[0x77][0xD0] = 0x56U;
+
+    TEST_ASSERT_TRUE(sensorBusInit());
+    TEST_ASSERT_TRUE(sensorBusHealth()->imuPresent);
+    TEST_ASSERT_FALSE(sensorBusHealth()->baroPresent);
+    TEST_ASSERT_EQUAL_INT(-1, eventReadIndex(0x77, 0xF7, 6));
+}
+
+
+static void test_hardware_none_skips_classes(void)
+{
+    s_paramAccHardware = 0;
+    s_paramBaroHardware = 0;
+    s_paramMagHardware = 0;
+    addMpu();
+    addBmp();
+    addQmc();
+
+    TEST_ASSERT_FALSE(sensorBusInit());
+    TEST_ASSERT_FALSE(sensorBusHealth()->imuPresent);
+    TEST_ASSERT_FALSE(sensorBusHealth()->baroPresent);
+    TEST_ASSERT_FALSE(sensorBusHealth()->magPresent);
+    TEST_ASSERT_EQUAL_INT(0, s_logLen);
+
+    sensorBusProcess500Hz();
+    TEST_ASSERT_EQUAL_UINT32(0, sensorBusHealth()->imuErrors);
+    TEST_ASSERT_EQUAL_UINT32(0, sensorBusHealth()->baroErrors);
+    TEST_ASSERT_EQUAL_UINT32(0, sensorBusHealth()->magErrors);
+    /* i2c_speed is still applied once. */
+    TEST_ASSERT_EQUAL_INT(1, s_speedLen);
+    TEST_ASSERT_EQUAL_UINT32(400000U, s_speeds[0]);
+}
+
+static void test_forced_acc_hardware_selects_part(void)
+{
+    addMpuWithId(0x70);
+    s_paramAccHardware = 11; /* ACC_MPU6050 */
+
+    TEST_ASSERT_FALSE(sensorBusInit());
+    TEST_ASSERT_FALSE(sensorBusHealth()->imuPresent);
+
+    sensorBusTestReset();
+    s_paramAccHardware = 3; /* ACC_MPU6500 */
+    TEST_ASSERT_TRUE(sensorBusInit());
+    TEST_ASSERT_EQUAL_INT(IMU_TYPE_MPU6500, sensorBusHealth()->imuType);
+}
+
+static void test_forced_baro_hardware_selects_bmp180(void)
+{
+    sensorProbeStatus_t probe;
+    const char *name = NULL;
+
+    addBmp();
+    s_paramBaroHardware = 2; /* BARO_BMP085 (BMP180 register map) */
+
+    TEST_ASSERT_TRUE(sensorBusInit());
+    TEST_ASSERT_TRUE(sensorBusHealth()->baroPresent);
+    TEST_ASSERT_TRUE(sensorBusProbeStatus(SENSOR_CLASS_BARO, &probe, NULL,
+                                          NULL, NULL, &name));
+    TEST_ASSERT_EQUAL_INT(SENSOR_PROBE_OK, probe);
+    TEST_ASSERT_EQUAL_STRING("BMP180", name);
+
+    sensorBusTestReset();
+    mockReset();
+    fakeClockReset(1000U);
+    addBmp280(0x77);
+    TEST_ASSERT_FALSE(sensorBusInit());
+    TEST_ASSERT_FALSE(sensorBusHealth()->baroPresent);
+}
+
+static void test_forced_mag_hardware_selects_part(void)
+{
+    sensorProbeStatus_t probe;
+    const char *name = NULL;
+
+    addMpu();
+    addQmc();
+    s_paramMagHardware = 2; /* MAG_HMC5883 */
+
+    TEST_ASSERT_TRUE(sensorBusInit());
+    TEST_ASSERT_TRUE(sensorBusHealth()->imuPresent);
+    TEST_ASSERT_FALSE(sensorBusHealth()->magPresent);
+
+    s_present[0x1E] = true;
+    s_regs[0x1E][0x0A] = 'H';
+    sensorBusTestReset();
+    TEST_ASSERT_TRUE(sensorBusInit());
+    TEST_ASSERT_TRUE(sensorBusHealth()->magPresent);
+    TEST_ASSERT_TRUE(sensorBusProbeStatus(SENSOR_CLASS_COMPASS, &probe, NULL,
+                                          NULL, NULL, &name));
+    TEST_ASSERT_EQUAL_INT(SENSOR_PROBE_OK, probe);
+    TEST_ASSERT_EQUAL_STRING("HMC5883L", name);
+}
+
+static void test_unsupported_hardware_reports_error(void)
+{
+    sensorProbeStatus_t probe = SENSOR_PROBE_OK;
+
+    s_paramAccHardware = 12; /* ACC_FAKE: no driver */
+    addBmp();
+    addQmc();
+
+    TEST_ASSERT_TRUE(sensorBusInit());
+    TEST_ASSERT_FALSE(sensorBusHealth()->imuPresent);
+    TEST_ASSERT_TRUE(sensorBusHealth()->baroPresent);
+    TEST_ASSERT_TRUE(sensorBusHealth()->magPresent);
+    TEST_ASSERT_TRUE(sensorBusProbeStatus(SENSOR_CLASS_ACCGYRO, &probe, NULL,
+                                          NULL, NULL, NULL));
+    TEST_ASSERT_EQUAL_INT(SENSOR_PROBE_WRONG_ID, probe);
+    TEST_ASSERT_EQUAL_INT(0, s_hardwareLogCount);
+    TEST_ASSERT_EQUAL_INT(0, s_callsTo[0x68]);
+}
+
+static void test_i2c_speed_maps_index_to_hal(void)
+{
+    static const struct {
+        int32_t index;
+        uint32_t hz;
+    } k_speeds[] = {
+        {0, 400000U},
+        {1, 800000U},
+        {2, 100000U},
+        {3, 200000U},
+    };
+
+    for (size_t i = 0U; i < sizeof(k_speeds) / sizeof(k_speeds[0]); ++i) {
+        mockReset();
+        sensorBusTestReset();
+        fakeClockReset(1000U);
+        s_paramI2cSpeed = k_speeds[i].index;
+
+        TEST_ASSERT_FALSE(sensorBusInit());
+        TEST_ASSERT_EQUAL_INT(1, s_speedLen);
+        TEST_ASSERT_EQUAL_UINT32(k_speeds[i].hz, s_speeds[0]);
+        TEST_ASSERT_EQUAL_UINT32(k_speeds[i].hz, s_currentSpeed);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1205,9 +1703,9 @@ int main(void)
     RUN_TEST(test_imu_max_gap_ignores_failed_reads);
     RUN_TEST(test_imu_max_gap_records_10ms_gap);
     RUN_TEST(test_imu_frozen_after_ten_identical_samples);
-    RUN_TEST(test_imu_failure_health_and_retry);
-    RUN_TEST(test_baro_failure_increments_errors);
-    RUN_TEST(test_mag_failure_increments_errors);
+    RUN_TEST(test_imu_failure_keeps_driver_and_recovers);
+    RUN_TEST(test_baro_failure_keeps_driver_and_reports_errors);
+    RUN_TEST(test_mag_failure_keeps_driver_and_reports_errors);
     RUN_TEST(test_no_double_init);
     RUN_TEST(test_counters_wrap);
     RUN_TEST(test_imu_status_sample_count_tracks_valid_reads);
@@ -1231,5 +1729,23 @@ int main(void)
     RUN_TEST(test_bmp280_at_0x77_compensates);
     RUN_TEST(test_bmp280_degenerate_calibration_absent);
     RUN_TEST(test_bmp280_absent_leaves_imu_and_compass_ok);
+    RUN_TEST(test_mpu6050_init_uses_150ms_and_speed_switch);
+    RUN_TEST(test_mpu6500_init_uses_signal_path_sequence);
+    RUN_TEST(test_icm20602_init_uses_signal_path_sequence);
+    RUN_TEST(test_mpu6050_write_failure_reports_config_failed);
+    RUN_TEST(test_sensor_bus_init_mpu6050_reset_at_init_speed);
+    RUN_TEST(test_sensor_bus_init_mpu6050_spends_150ms_settle);
+    RUN_TEST(test_sensor_bus_init_mpu6500_signal_path_sequence);
+    RUN_TEST(test_sensor_bus_init_part_sequences_differ);
+    RUN_TEST(test_sensor_bus_init_nack_restores_fast_clock);
+    RUN_TEST(test_qmc_init_follows_inav_sequence);
+    RUN_TEST(test_hmc_init_follows_inav_sequence);
+    RUN_TEST(test_bmp180_wrong_id_leaves_baro_absent);
+    RUN_TEST(test_hardware_none_skips_classes);
+    RUN_TEST(test_forced_acc_hardware_selects_part);
+    RUN_TEST(test_forced_baro_hardware_selects_bmp180);
+    RUN_TEST(test_forced_mag_hardware_selects_part);
+    RUN_TEST(test_unsupported_hardware_reports_error);
+    RUN_TEST(test_i2c_speed_maps_index_to_hal);
     return UNITY_END();
 }

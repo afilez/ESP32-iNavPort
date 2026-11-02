@@ -14,6 +14,7 @@
 #include "fc/rc_modes.h"
 #include "hal_pwm.h"
 #include "mock_pwm.h"
+#include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
 #include "rc_output.h"
 #include "rc_channels.h"
@@ -25,7 +26,7 @@
 #include <string.h>
 
 #define DUTY_AT_50HZ(us) \
-    ((uint32_t)(((uint64_t)(us) * 65536ULL) / 20000ULL))
+    ((uint32_t)(((uint64_t)(us) * 16384ULL) / 20000ULL))
 
 #define FC_PWM_CHANNELS 5
 #define FC_THROTTLE_INDEX 2
@@ -124,6 +125,12 @@ static void assertFailsafePulses(void)
 
 void setUp(void)
 {
+    /* These fixtures exercise the mixer/output algorithm; pin the slot table to
+     * all-servo so the cases do not depend on a TARGET's motor/servo split. */
+    for (uint8_t i = 0; i < outputSlotCount(); i++) {
+        outputSlotTestSetDomain(i, OUTPUT_DOMAIN_SERVO);
+    }
+
     pwmOutputDeinit();
     mockPwmReset();
     (void)paramInit();
@@ -243,6 +250,9 @@ void test_kill_switch_forces_disarm(void)
     TEST_ASSERT_TRUE(paramSet("mode_activation_5_aux", 1, &applied));
     TEST_ASSERT_TRUE(paramSet("mode_activation_5_start", 24, &applied));
     TEST_ASSERT_TRUE(paramSet("mode_activation_5_end", 48, &applied));
+    /* rcOutputInit no longer reloads the table; the firmware loads it once at
+     * boot, so a raw parameter write needs an explicit reload here. */
+    TEST_ASSERT_TRUE(rcModesInit());
     TEST_ASSERT_TRUE(rcOutputInit());
 
     makeChannels(&channels, 1000, 1600);
@@ -265,6 +275,7 @@ void test_mode_activation_arm_aux_moves_switch(void)
 
     TEST_ASSERT_TRUE(paramSet("mode_activation_1_aux", 1, &applied));
     TEST_ASSERT_EQUAL_INT32(1, applied);
+    TEST_ASSERT_TRUE(rcModesInit());
     TEST_ASSERT_TRUE(rcOutputInit());
 
     makeChannels(&channels, 1000, 1600);
@@ -419,7 +430,7 @@ void test_default_mixer_maps_distinct_axes(void)
     assertPulse(4, 1500);
 
     for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
-        disarmed[i] = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL) / 65536ULL);
+        disarmed[i] = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL + 16383ULL) / 16384ULL);
     }
 
     channels.us[4] = 2000;
@@ -427,7 +438,7 @@ void test_default_mixer_maps_distinct_axes(void)
     TEST_ASSERT_TRUE(rcOutputIsArmed());
     assertPulse(2, 1700);
     for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
-        uint16_t armedUs = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL) / 65536ULL);
+        uint16_t armedUs = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL + 16383ULL) / 16384ULL);
 
         if (i == FC_THROTTLE_INDEX) {
             TEST_ASSERT_UINT16_WITHIN(1, 1700, armedUs);
@@ -582,14 +593,14 @@ void test_manual_and_stab_equivalent_inputs_have_no_servo_jump(void)
 
     processManual(&channels);
     for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
-        manualPulses[i] = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL) / 65536ULL);
+        manualPulses[i] = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL + 16383ULL) / 16384ULL);
     }
     assertPulse(0, 2000);
     assertPulse(1, 1500);
 
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB, 10000u);
     for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
-        uint16_t stabUs = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL) / 65536ULL);
+        uint16_t stabUs = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL + 16383ULL) / 16384ULL);
         TEST_ASSERT_UINT16_WITHIN(1, manualPulses[i], stabUs);
     }
 }
@@ -747,6 +758,62 @@ void test_pwm_output_init_rejects_zero_param_range(void)
     TEST_ASSERT_EQUAL_UINT16(2000, maxUs);
 }
 
+static void test_pwm_output_init_applies_servo_rate_parameter(void)
+{
+    int32_t applied = 0;
+    int timer;
+
+    TEST_ASSERT_TRUE(paramSet("servo_pwm_rate", 330, &applied));
+    TEST_ASSERT_TRUE(rcOutputInit());
+
+    timer = mockPwmLedcTimerIndex(0);
+    TEST_ASSERT_TRUE(timer >= 0);
+    TEST_ASSERT_EQUAL_UINT32(330, mockPwmLedcFrequency((uint8_t)timer));
+}
+
+static void test_pwm_output_init_applies_motor_rate_parameter(void)
+{
+    int32_t applied = 0;
+    int motorTimer;
+    int servoTimer;
+
+    /* 16000 Hz has a 62 us period, so set the motor rate before the domain
+     * flip; halPwmInit rejects a 2000 us pulse range at that frequency. */
+    TEST_ASSERT_TRUE(paramSet("motor_pwm_rate", 400, &applied));
+    outputSlotTestSetDomain(0, OUTPUT_DOMAIN_MOTOR);
+    TEST_ASSERT_TRUE(rcOutputInit());
+
+    motorTimer = mockPwmLedcTimerIndex(0);
+    servoTimer = mockPwmLedcTimerIndex(1);
+    TEST_ASSERT_TRUE(motorTimer >= 0);
+    TEST_ASSERT_TRUE(servoTimer >= 0);
+    TEST_ASSERT_EQUAL_UINT32(400, mockPwmLedcFrequency((uint8_t)motorTimer));
+    TEST_ASSERT_EQUAL_UINT32(50, mockPwmLedcFrequency((uint8_t)servoTimer));
+
+    outputSlotTestSetDomain(0, OUTPUT_DOMAIN_SERVO);
+}
+
+static void test_pwm_output_refuses_non_standard_motor_protocol(void)
+{
+    int32_t applied = 0;
+    int logsBefore = s_logCount;
+
+    TEST_ASSERT_TRUE(paramSet("motor_pwm_rate", 400, &applied));
+    TEST_ASSERT_TRUE(paramSet("motor_pwm_protocol", 6, &applied));
+    outputSlotTestSetDomain(0, OUTPUT_DOMAIN_MOTOR);
+    TEST_ASSERT_EQUAL_UINT8(6, pwmOutputResolveProtocol(0));
+    TEST_ASSERT_TRUE(rcOutputInit());
+
+    TEST_ASSERT_FALSE(mockPwmConfiguredLedc(0));
+    TEST_ASSERT_EQUAL_INT(logsBefore + 1, s_logCount);
+
+    pwmOutputSetSlotUs(0, 1500);
+    TEST_ASSERT_FALSE(mockPwmConfiguredLedc(0));
+    TEST_ASSERT_EQUAL_UINT32(0, mockPwmLedcDuty(0));
+
+    outputSlotTestSetDomain(0, OUTPUT_DOMAIN_SERVO);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -777,5 +844,8 @@ int main(void)
     RUN_TEST(test_pwm_output_init_applies_param_range);
     RUN_TEST(test_pwm_output_init_falls_back_on_reversed_param_range);
     RUN_TEST(test_pwm_output_init_rejects_zero_param_range);
+    RUN_TEST(test_pwm_output_init_applies_servo_rate_parameter);
+    RUN_TEST(test_pwm_output_init_applies_motor_rate_parameter);
+    RUN_TEST(test_pwm_output_refuses_non_standard_motor_protocol);
     return UNITY_END();
 }

@@ -309,6 +309,29 @@ bool rcModesGetCondition(uint8_t index, modeActivationCondition_t *out)
     return true;
 }
 
+static void storeConditionParams(uint8_t index,
+                                 const modeActivationCondition_t *condition)
+{
+    char name[RC_MODES_PARAM_NAME_SIZE];
+
+    (void)snprintf(name, sizeof(name), "mode_activation_%u_box",
+                   (unsigned)(index + 1u));
+    (void)paramSet(name,
+                   condition->modeId == BOXID_NONE
+                       ? (int32_t)BOXID_NONE
+                       : (int32_t)rcModesBoxPermanentId(condition->modeId),
+                   NULL);
+    (void)snprintf(name, sizeof(name), "mode_activation_%u_aux",
+                   (unsigned)(index + 1u));
+    (void)paramSet(name, (int32_t)condition->auxChannelIndex, NULL);
+    (void)snprintf(name, sizeof(name), "mode_activation_%u_start",
+                   (unsigned)(index + 1u));
+    (void)paramSet(name, (int32_t)condition->range.startStep, NULL);
+    (void)snprintf(name, sizeof(name), "mode_activation_%u_end",
+                   (unsigned)(index + 1u));
+    (void)paramSet(name, (int32_t)condition->range.endStep, NULL);
+}
+
 bool rcModesSetCondition(uint8_t index,
                          const modeActivationCondition_t *condition)
 {
@@ -317,6 +340,65 @@ bool rcModesSetCondition(uint8_t index,
     }
 
     modeActivationConditions[index] = *condition;
+    if (index < RC_MODES_PARAM_CONDITION_COUNT) {
+        storeConditionParams(index, &modeActivationConditions[index]);
+    }
+    return true;
+}
+
+/*
+ * Apply one `set mode_activation_<n>_<field>` write to the PG table.  The
+ * parameter is a mirror; without this the CLI edit would only change the
+ * value that a later boot would ignore.
+ */
+bool rcModesApplyParam(const char *name)
+{
+    static const char prefix[] = "mode_activation_";
+    const char *cursor;
+    unsigned slot = 0;
+    const char *field;
+    int32_t value;
+
+    if (name == NULL || strncmp(name, prefix, sizeof(prefix) - 1) != 0) {
+        return false;
+    }
+    cursor = name + sizeof(prefix) - 1;
+    if (*cursor < '1' || *cursor > '9') {
+        return false;
+    }
+    while (*cursor >= '0' && *cursor <= '9') {
+        slot = slot * 10u + (unsigned)(*cursor - '0');
+        cursor++;
+    }
+    if (slot == 0 || slot > RC_MODES_PARAM_CONDITION_COUNT || *cursor != '_') {
+        return false;
+    }
+    field = cursor + 1;
+    if (!paramGet(name, &value)) {
+        return false;
+    }
+
+    modeActivationCondition_t *condition = &modeActivationConditions[slot - 1];
+    boxId_e box;
+
+    if (strcmp(field, "box") == 0) {
+        if (value == BOXID_NONE) {
+            condition->modeId = BOXID_NONE;
+        } else if (value >= 0 && value <= UINT8_MAX &&
+                   rcModesBoxFromPermanentId((uint8_t)value, &box)) {
+            condition->modeId = box;
+        } else {
+            return false;
+        }
+    } else if (strcmp(field, "aux") == 0) {
+        condition->auxChannelIndex = (uint8_t)value;
+    } else if (strcmp(field, "start") == 0) {
+        condition->range.startStep = (uint8_t)value;
+    } else if (strcmp(field, "end") == 0) {
+        condition->range.endStep = (uint8_t)value;
+    } else {
+        return false;
+    }
     return true;
 }
 
@@ -325,6 +407,19 @@ bool rcModesClearCondition(uint8_t index)
     modeActivationCondition_t condition = {BOXID_NONE, 0, {0, 0}};
 
     return rcModesSetCondition(index, &condition);
+}
+
+bool rcModesConditionIsDefault(uint8_t index)
+{
+    static const modeActivationCondition_t empty = {BOXID_NONE, 0, {0, 0}};
+    const modeActivationCondition_t *def;
+
+    if (index >= MAX_MODE_ACTIVATION_CONDITION_COUNT) {
+        return false;
+    }
+    def = index < RC_MODES_PARAM_CONDITION_COUNT ? &s_defaultConditions[index]
+                                                 : &empty;
+    return memcmp(def, &modeActivationConditions[index], sizeof(*def)) == 0;
 }
 
 uint8_t rcModesUsedConditionCount(void)

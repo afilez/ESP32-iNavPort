@@ -15,9 +15,29 @@
 #include "ulp_lp_core.h"
 #include "lp_msp.h"
 
+#include "hal/uart_ll.h"
+#include "hal/uart_types.h"
+#include "soc/lp_uart_struct.h"
+#include "soc/uart_struct.h"
+
 static bool s_started;
 
-bool lpMspInit(void)
+static void lpMspApplyInvert(bool rxInvert, bool txInvert)
+{
+    uint32_t mask = 0;
+
+    if (rxInvert) {
+        mask |= UART_SIGNAL_RXD_INV;
+    }
+    if (txInvert) {
+        mask |= UART_SIGNAL_TXD_INV;
+    }
+    if (mask != 0) {
+        uart_ll_inverse_signal((uart_dev_t *)&LP_UART, mask);
+    }
+}
+
+bool lpMspInit(bool rxInvert, bool txInvert)
 {
     if (s_started) {
         return true;
@@ -33,6 +53,8 @@ bool lpMspInit(void)
     if (lp_core_uart_init(&cfg) != ESP_OK) {
         return false;
     }
+
+    lpMspApplyInvert(rxInvert, txInvert);
 
     extern const uint8_t lp_msp_bin_start[] asm("_binary_lp_msp_bin_start");
     extern const uint8_t lp_msp_bin_end[] asm("_binary_lp_msp_bin_end");

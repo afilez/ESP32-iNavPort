@@ -9,6 +9,7 @@ static uint64_t s_nowUsTotal;
 static platformPeriodicFn s_periodicFn;
 static void *s_periodicArg;
 static bool s_periodicRunning;
+static uint32_t s_rebootCount;
 
 void fakeClockReset(uint32_t startMs)
 {
@@ -16,6 +17,12 @@ void fakeClockReset(uint32_t startMs)
     s_periodicRunning = false;
     s_periodicFn = NULL;
     s_periodicArg = NULL;
+    s_rebootCount = 0;
+}
+
+uint32_t fakeClockRebootCount(void)
+{
+    return s_rebootCount;
 }
 
 void fakeClockAdvanceMs(uint32_t ms)
@@ -82,5 +89,29 @@ bool platformPeriodicStop(void)
     s_periodicFn = NULL;
     s_periodicArg = NULL;
     return true;
+}
+
+bool platformPeriodicTaskInfo(uint32_t *stackFreeBytes, uint32_t *priority)
+{
+    (void)stackFreeBytes;
+    (void)priority;
+    return false;
+}
+
+void platformReboot(void)
+{
+    s_rebootCount++;
+}
+#endif
+
+#if defined(TEST_MODE)
+/*
+ * Host builds model platformDelayMs as clock advance so a driver's bounded
+ * settle time is visible to the test and costs no wall time. Firmware links
+ * the platform implementation instead.
+ */
+void platformDelayMs(uint32_t ms)
+{
+    fakeClockAdvanceMs(ms);
 }
 #endif

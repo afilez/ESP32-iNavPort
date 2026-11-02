@@ -12,6 +12,7 @@
 
 #include "calibration.h"
 #include "fake_storage.h"
+#include "msp_fc.h"
 #include "param.h"
 #include "storage.h"
 
@@ -357,6 +358,133 @@ static void test_start_without_sample_is_refused(void)
     TEST_ASSERT_EQUAL_STRING("no imu sample", calibLastReason());
 }
 
+static void putWireI16(uint8_t *dst, int16_t value)
+{
+    dst[0] = (uint8_t)((uint16_t)value & 0xFFu);
+    dst[1] = (uint8_t)(((uint16_t)value >> 8) & 0xFFu);
+}
+
+static void putWireU16(uint8_t *dst, uint16_t value)
+{
+    dst[0] = (uint8_t)(value & 0xFFu);
+    dst[1] = (uint8_t)((value >> 8) & 0xFFu);
+}
+
+static void buildMspCalibrationRequest(uint8_t *payload, const int16_t zero[3],
+                                       const uint16_t gain[3])
+{
+    for (int axis = 0; axis < 3; ++axis) {
+        putWireI16(&payload[axis * 2], zero[axis]);
+        putWireU16(&payload[6 + axis * 2], gain[axis]);
+    }
+}
+
+static void runMspCalibrationWrite(const uint8_t *payload, int payloadLen)
+{
+    mspPacket_t request;
+    uint8_t reply[8];
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    memset(reply, 0xAA, sizeof(reply));
+    request.cmd = MSP_FC_SET_CALIBRATION_DATA;
+    request.dataSize = (uint16_t)payloadLen;
+    memcpy(request.payload, payload, (size_t)payloadLen);
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[0]);
+}
+
+static int runMspCalibrationRead(uint8_t *reply, int replySize)
+{
+    mspPacket_t request;
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    request.cmd = MSP_FC_CALIBRATION_DATA;
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, replySize, &replyLen));
+    return replyLen;
+}
+
+static void test_msp_write_reaches_calibration_api(void)
+{
+    const int16_t zero[3] = { -300, 0, 125 };
+    const uint16_t gain[3] = { 4096, 2048, 1024 };
+    const uint8_t expected[27] = {
+        0x3F,
+        0xD4, 0xFE, 0x00, 0x00, 0x7D, 0x00,
+        0x00, 0x10, 0x00, 0x08, 0x00, 0x04,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    uint8_t payload[18];
+    uint8_t reply[27];
+    const calibResult_t *result;
+    imuSample_t sample = { 0 };
+
+    buildMspCalibrationRequest(payload, zero, gain);
+    runMspCalibrationWrite(payload, (int)sizeof(payload));
+
+    result = calibGetResult();
+    TEST_ASSERT_EQUAL_INT16(-300, result->accelOffset[0]);
+    TEST_ASSERT_EQUAL_INT16(0, result->accelOffset[1]);
+    TEST_ASSERT_EQUAL_INT16(125, result->accelOffset[2]);
+    TEST_ASSERT_EQUAL_INT16(CALIB_ACCEL_SCALE_UNITY, result->accelScale[0]);
+    TEST_ASSERT_EQUAL_INT16(16384, result->accelScale[1]);
+    TEST_ASSERT_EQUAL_INT16(8192, result->accelScale[2]);
+    TEST_ASSERT_TRUE((result->validMask & CALIB_VALID_ACCEL) != 0u);
+
+    sample.ax = 0;
+    sample.az = 0;
+    calibApplyImu(result, &sample);
+    TEST_ASSERT_EQUAL_INT16(300, sample.ax);
+    TEST_ASSERT_EQUAL_INT16(-31, sample.az);
+
+    TEST_ASSERT_EQUAL_INT(27, runMspCalibrationRead(reply, (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, sizeof(expected));
+}
+
+static void test_msp_calibration_survives_save_and_reload(void)
+{
+    const int16_t zero[3] = { 2048, -2048, 7 };
+    const uint16_t gain[3] = { 4096, 1, 2048 };
+    const uint8_t expected[27] = {
+        0x3F,
+        0x00, 0x08, 0x00, 0xF8, 0x07, 0x00,
+        0x00, 0x10, 0x01, 0x00, 0x00, 0x08,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    uint8_t payload[18];
+    uint8_t reply[27];
+    const calibResult_t *result;
+
+    buildMspCalibrationRequest(payload, zero, gain);
+    runMspCalibrationWrite(payload, (int)sizeof(payload));
+    TEST_ASSERT_EQUAL_INT(27, runMspCalibrationRead(reply, (int)sizeof(reply)));
+    TEST_ASSERT_TRUE(storageSaveForce());
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_TRUE(calibInit());
+
+    result = calibGetResult();
+    TEST_ASSERT_EQUAL_INT16(2048, result->accelOffset[0]);
+    TEST_ASSERT_EQUAL_INT16(-2048, result->accelOffset[1]);
+    TEST_ASSERT_EQUAL_INT16(7, result->accelOffset[2]);
+    TEST_ASSERT_EQUAL_INT16(CALIB_ACCEL_SCALE_UNITY, result->accelScale[0]);
+    TEST_ASSERT_EQUAL_INT16(8, result->accelScale[1]);
+    TEST_ASSERT_EQUAL_INT16(16384, result->accelScale[2]);
+
+    TEST_ASSERT_EQUAL_INT(27, runMspCalibrationRead(reply, (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, sizeof(expected));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -372,5 +500,7 @@ int main(void)
     RUN_TEST(test_result_survives_simulated_power_cycle);
     RUN_TEST(test_invalid_stored_gyro_bias_is_rejected);
     RUN_TEST(test_start_without_sample_is_refused);
+    RUN_TEST(test_msp_write_reaches_calibration_api);
+    RUN_TEST(test_msp_calibration_survives_save_and_reload);
     return UNITY_END();
 }

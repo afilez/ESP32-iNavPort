@@ -11,9 +11,26 @@ typedef enum {
 
 typedef enum {
     LEDC_TIMER_0 = 0,
+    LEDC_TIMER_1,
+    LEDC_TIMER_2,
+    LEDC_TIMER_3,
 } ledc_timer_t;
 
 typedef enum {
+    LEDC_TIMER_1_BIT = 1,
+    LEDC_TIMER_2_BIT = 2,
+    LEDC_TIMER_3_BIT = 3,
+    LEDC_TIMER_4_BIT = 4,
+    LEDC_TIMER_5_BIT = 5,
+    LEDC_TIMER_6_BIT = 6,
+    LEDC_TIMER_7_BIT = 7,
+    LEDC_TIMER_8_BIT = 8,
+    LEDC_TIMER_9_BIT = 9,
+    LEDC_TIMER_10_BIT = 10,
+    LEDC_TIMER_11_BIT = 11,
+    LEDC_TIMER_12_BIT = 12,
+    LEDC_TIMER_13_BIT = 13,
+    LEDC_TIMER_14_BIT = 14,
     LEDC_TIMER_16_BIT = 16,
 } ledc_timer_bit_t;
 

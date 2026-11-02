@@ -9,6 +9,7 @@
  *
  * Contract: docs/fc/components/o5-control-service.md section 7.
  */
+#include "pwm/output_slot.h"
 #include "unity.h"
 
 #include <stdint.h>
@@ -31,7 +32,7 @@
 #include "target_config.h"
 
 #define DUTY_AT_50HZ(us) \
-    ((uint32_t)(((uint64_t)(us) * 65536ULL) / 20000ULL))
+    ((uint32_t)(((uint64_t)(us) * 16384ULL) / 20000ULL))
 
 #define FC_PWM_CHANNELS     5
 #define FC_ROLL_INDEX       0
@@ -59,8 +60,8 @@ bool sensorBusGetImu(imuSample_t *out)
 
 static uint16_t pulseUs(uint8_t index)
 {
-    return (uint16_t)((mockPwmLedcDuty(index) * 20000ULL + 32768ULL) /
-                      65536ULL);
+    return (uint16_t)((mockPwmLedcDuty(index) * 20000ULL + 16383ULL) /
+                      16384ULL);
 }
 
 static void setGyroRaw(int16_t gx, int16_t gy, int16_t gz)
@@ -144,6 +145,12 @@ static void assertFailsafePulses(void)
 
 void setUp(void)
 {
+    /* These fixtures exercise the mixer/output algorithm; pin the slot table to
+     * all-servo so the cases do not depend on a TARGET's motor/servo split. */
+    for (uint8_t i = 0; i < outputSlotCount(); i++) {
+        outputSlotTestSetDomain(i, OUTPUT_DOMAIN_SERVO);
+    }
+
     halPwmDeinit();
     mockPwmReset();
     (void)paramInit();

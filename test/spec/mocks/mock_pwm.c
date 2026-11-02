@@ -14,11 +14,20 @@ typedef struct {
 static bool s_ledcConfigured[MOCK_PWM_LEDC_CHANNELS];
 static int s_ledcPin[MOCK_PWM_LEDC_CHANNELS];
 static uint32_t s_ledcDuty[MOCK_PWM_LEDC_CHANNELS];
+static int s_ledcTimerOfChannel[MOCK_PWM_LEDC_CHANNELS];
+
+static bool s_ledcTimerConfigured[MOCK_PWM_LEDC_TIMERS];
+static uint32_t s_ledcFrequency[MOCK_PWM_LEDC_TIMERS];
+static uint8_t s_ledcResolution[MOCK_PWM_LEDC_TIMERS];
 
 static bool s_mcpwmConfigured[MOCK_PWM_MCPWM_CHANNELS];
 static int s_mcpwmPin[MOCK_PWM_MCPWM_CHANNELS];
 static uint32_t s_mcpwmCompare[MOCK_PWM_MCPWM_CHANNELS];
+static int s_mcpwmOperatorOfChannel[MOCK_PWM_MCPWM_CHANNELS];
+
 static bool s_mcpwmRunning[MOCK_PWM_MCPWM_CHANNELS];
+static uint32_t s_mcpwmPeriodOfTimer[MOCK_PWM_MCPWM_CHANNELS];
+static int s_mcpwmTimerOfOperator[MOCK_PWM_MCPWM_OPERATORS];
 
 static mock_obj_t s_timers[MOCK_PWM_MCPWM_CHANNELS];
 static mock_obj_t s_operators[MOCK_PWM_MCPWM_CHANNELS];
@@ -60,10 +69,17 @@ void mockPwmReset(void)
     memset(s_ledcConfigured, 0, sizeof(s_ledcConfigured));
     memset(s_ledcPin, 0, sizeof(s_ledcPin));
     memset(s_ledcDuty, 0, sizeof(s_ledcDuty));
+    memset(s_ledcTimerOfChannel, 0xFF, sizeof(s_ledcTimerOfChannel));
+    memset(s_ledcTimerConfigured, 0, sizeof(s_ledcTimerConfigured));
+    memset(s_ledcFrequency, 0, sizeof(s_ledcFrequency));
+    memset(s_ledcResolution, 0, sizeof(s_ledcResolution));
     memset(s_mcpwmConfigured, 0, sizeof(s_mcpwmConfigured));
     memset(s_mcpwmPin, 0, sizeof(s_mcpwmPin));
     memset(s_mcpwmCompare, 0, sizeof(s_mcpwmCompare));
+    memset(s_mcpwmOperatorOfChannel, 0xFF, sizeof(s_mcpwmOperatorOfChannel));
     memset(s_mcpwmRunning, 0, sizeof(s_mcpwmRunning));
+    memset(s_mcpwmPeriodOfTimer, 0, sizeof(s_mcpwmPeriodOfTimer));
+    memset(s_mcpwmTimerOfOperator, 0xFF, sizeof(s_mcpwmTimerOfOperator));
     memset(s_timers, 0, sizeof(s_timers));
     memset(s_operators, 0, sizeof(s_operators));
     memset(s_comparators, 0, sizeof(s_comparators));
@@ -109,6 +125,26 @@ uint32_t mockPwmLedcDuty(uint8_t channel)
     return channel < MOCK_PWM_LEDC_CHANNELS ? s_ledcDuty[channel] : 0;
 }
 
+int mockPwmLedcTimerIndex(uint8_t channel)
+{
+    return channel < MOCK_PWM_LEDC_CHANNELS ? s_ledcTimerOfChannel[channel] : -1;
+}
+
+bool mockPwmLedcTimerConfigured(uint8_t timer)
+{
+    return timer < MOCK_PWM_LEDC_TIMERS && s_ledcTimerConfigured[timer];
+}
+
+uint32_t mockPwmLedcFrequency(uint8_t timer)
+{
+    return mockPwmLedcTimerConfigured(timer) ? s_ledcFrequency[timer] : 0;
+}
+
+uint8_t mockPwmLedcResolution(uint8_t timer)
+{
+    return mockPwmLedcTimerConfigured(timer) ? s_ledcResolution[timer] : 0;
+}
+
 bool mockPwmConfiguredMcpwm(uint8_t index)
 {
     return index < MOCK_PWM_MCPWM_CHANNELS && s_mcpwmConfigured[index];
@@ -126,7 +162,40 @@ uint32_t mockPwmMcpwmCompare(uint8_t index)
 
 bool mockPwmMcpwmRunning(uint8_t index)
 {
-    return index < MOCK_PWM_MCPWM_CHANNELS && s_mcpwmRunning[index];
+    int operatorIndex;
+    int timerIndex;
+
+    if (index >= MOCK_PWM_MCPWM_CHANNELS) {
+        return false;
+    }
+    operatorIndex = s_mcpwmOperatorOfChannel[index];
+    if (operatorIndex < 0 || operatorIndex >= MOCK_PWM_MCPWM_OPERATORS) {
+        return false;
+    }
+    timerIndex = s_mcpwmTimerOfOperator[operatorIndex];
+    return timerIndex >= 0 && s_mcpwmRunning[timerIndex];
+}
+
+int mockPwmMcpwmTimerIndex(uint8_t index)
+{
+    return index < MOCK_PWM_MCPWM_CHANNELS ? s_mcpwmOperatorOfChannel[index]
+                                           : -1;
+}
+
+uint32_t mockPwmMcpwmPeriodTicks(uint8_t index)
+{
+    int operatorIndex;
+    int timerIndex;
+
+    if (index >= MOCK_PWM_MCPWM_CHANNELS) {
+        return 0;
+    }
+    operatorIndex = s_mcpwmOperatorOfChannel[index];
+    if (operatorIndex < 0 || operatorIndex >= MOCK_PWM_MCPWM_OPERATORS) {
+        return 0;
+    }
+    timerIndex = s_mcpwmTimerOfOperator[operatorIndex];
+    return timerIndex >= 0 ? s_mcpwmPeriodOfTimer[timerIndex] : 0;
 }
 
 int mockPwmLedcStops(void)
@@ -155,8 +224,17 @@ esp_err_t gpio_reset_pin(gpio_num_t pin)
 
 esp_err_t ledc_timer_config(const ledc_timer_config_t *config)
 {
-    (void)config;
-    return s_failLedcTimer ? ESP_FAIL : ESP_OK;
+    if (s_failLedcTimer) {
+        return ESP_FAIL;
+    }
+    if (config->timer_num >= 0 && config->timer_num < MOCK_PWM_LEDC_TIMERS) {
+        uint8_t timer = (uint8_t)config->timer_num;
+
+        s_ledcTimerConfigured[timer] = true;
+        s_ledcFrequency[timer] = config->freq_hz;
+        s_ledcResolution[timer] = (uint8_t)config->duty_resolution;
+    }
+    return ESP_OK;
 }
 
 esp_err_t ledc_channel_config(const ledc_channel_config_t *config)
@@ -169,6 +247,7 @@ esp_err_t ledc_channel_config(const ledc_channel_config_t *config)
         s_ledcConfigured[channel] = true;
         s_ledcPin[channel] = config->gpio_num;
         s_ledcDuty[channel] = config->duty;
+        s_ledcTimerOfChannel[channel] = (int)config->timer_sel;
     }
     return ESP_OK;
 }
@@ -204,7 +283,6 @@ esp_err_t ledc_stop(ledc_mode_t speed_mode, ledc_channel_t channel, uint32_t idl
 esp_err_t mcpwm_new_timer(const mcpwm_timer_config_t *config,
                           mcpwm_timer_handle_t *ret_timer)
 {
-    (void)config;
     if (s_failMcpwm && !s_failMcpwmUsed) {
         s_failMcpwmUsed = true;
         return ESP_FAIL;
@@ -214,6 +292,7 @@ esp_err_t mcpwm_new_timer(const mcpwm_timer_config_t *config,
         return ESP_FAIL;
     }
     object->index = (uint8_t)(object - s_timers);
+    s_mcpwmPeriodOfTimer[object->index] = config->period_ticks;
     *ret_timer = object;
     return ESP_OK;
 }
@@ -279,9 +358,33 @@ esp_err_t mcpwm_del_operator(mcpwm_oper_handle_t oper)
 esp_err_t mcpwm_operator_connect_timer(mcpwm_oper_handle_t oper,
                                        mcpwm_timer_handle_t timer)
 {
-    (void)oper;
-    (void)timer;
+    int operatorIndex = objectIndex(s_operators, MOCK_PWM_MCPWM_CHANNELS, oper);
+    int timerIndex = objectIndex(s_timers, MOCK_PWM_MCPWM_CHANNELS, timer);
+
+    if (operatorIndex >= 0 && operatorIndex < MOCK_PWM_MCPWM_OPERATORS &&
+        timerIndex >= 0) {
+        s_mcpwmTimerOfOperator[operatorIndex] = timerIndex;
+    }
     return ESP_OK;
+}
+
+/*
+ * The generator/comparator slot inside an operator is derived from the
+ * objects currently alive on that operator (not from a monotonic counter), so
+ * a deinit/re-init cycle maps back onto channel indices 0..5.
+ */
+static uint8_t objectSlotOfOperator(const mock_obj_t *objects,
+                                    uint8_t operatorIndex)
+{
+    uint8_t slot = 0;
+
+    for (int i = 0; i < MOCK_PWM_MCPWM_CHANNELS; i++) {
+        if (objects[i].used &&
+            objects[i].index % MOCK_PWM_MCPWM_OPERATORS == operatorIndex) {
+            slot++;
+        }
+    }
+    return slot;
 }
 
 esp_err_t mcpwm_new_comparator(mcpwm_oper_handle_t oper,
@@ -289,12 +392,26 @@ esp_err_t mcpwm_new_comparator(mcpwm_oper_handle_t oper,
                                mcpwm_cmpr_handle_t *ret_cmpr)
 {
     (void)config;
-    mock_obj_t *object = freeObject(s_comparators, MOCK_PWM_MCPWM_CHANNELS);
+    int operatorIndex = objectIndex(s_operators, MOCK_PWM_MCPWM_CHANNELS, oper);
+    uint8_t channel = 0;
+    mock_obj_t *object;
+
+    if (operatorIndex >= 0 && operatorIndex < MOCK_PWM_MCPWM_OPERATORS) {
+        uint8_t slot = objectSlotOfOperator(s_comparators,
+                                            (uint8_t)operatorIndex);
+
+        channel = (uint8_t)(slot * MOCK_PWM_MCPWM_OPERATORS +
+                            (uint8_t)operatorIndex);
+        channel = channel < MOCK_PWM_MCPWM_CHANNELS ? channel : 0;
+    }
+    object = freeObject(s_comparators, MOCK_PWM_MCPWM_CHANNELS);
     if (object == NULL) {
         return ESP_FAIL;
     }
-    int index = objectIndex(s_operators, MOCK_PWM_MCPWM_CHANNELS, oper);
-    object->index = index >= 0 ? (uint8_t)index : 0;
+    object->index = channel;
+    if (operatorIndex >= 0 && operatorIndex < MOCK_PWM_MCPWM_OPERATORS) {
+        s_mcpwmOperatorOfChannel[channel] = operatorIndex;
+    }
     *ret_cmpr = object;
     return ESP_OK;
 }
@@ -323,14 +440,28 @@ esp_err_t mcpwm_new_generator(mcpwm_oper_handle_t oper,
                               const mcpwm_generator_config_t *config,
                               mcpwm_gen_handle_t *ret_gen)
 {
-    mock_obj_t *object = freeObject(s_generators, MOCK_PWM_MCPWM_CHANNELS);
+    int operatorIndex = objectIndex(s_operators, MOCK_PWM_MCPWM_CHANNELS, oper);
+    uint8_t channel = 0;
+    mock_obj_t *object;
+
+    if (operatorIndex >= 0 && operatorIndex < MOCK_PWM_MCPWM_OPERATORS) {
+        uint8_t slot = objectSlotOfOperator(s_generators,
+                                            (uint8_t)operatorIndex);
+
+        channel = (uint8_t)(slot * MOCK_PWM_MCPWM_OPERATORS +
+                            (uint8_t)operatorIndex);
+        channel = channel < MOCK_PWM_MCPWM_CHANNELS ? channel : 0;
+    }
+    object = freeObject(s_generators, MOCK_PWM_MCPWM_CHANNELS);
     if (object == NULL) {
         return ESP_FAIL;
     }
-    int index = objectIndex(s_operators, MOCK_PWM_MCPWM_CHANNELS, oper);
-    object->index = index >= 0 ? (uint8_t)index : 0;
-    s_mcpwmConfigured[object->index] = true;
-    s_mcpwmPin[object->index] = config->gen_gpio_num;
+    object->index = channel;
+    if (operatorIndex >= 0 && operatorIndex < MOCK_PWM_MCPWM_OPERATORS) {
+        s_mcpwmOperatorOfChannel[channel] = operatorIndex;
+        s_mcpwmConfigured[channel] = true;
+        s_mcpwmPin[channel] = config->gen_gpio_num;
+    }
     *ret_gen = object;
     return ESP_OK;
 }

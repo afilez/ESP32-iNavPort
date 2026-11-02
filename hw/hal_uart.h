@@ -17,12 +17,21 @@
 
 typedef void *uart_handle_t;
 
+/* Numeric values shared with uart_config.h; the HAL maps them per platform. */
+#define HAL_UART_DATA_BITS_8 8u
+#define HAL_UART_PARITY_NONE 0u
+#define HAL_UART_PARITY_EVEN 1u
+#define HAL_UART_STOP_BITS_1 1u
+#define HAL_UART_STOP_BITS_2 2u
+
 typedef struct {
     uint32_t baud_rate;
     uint32_t data_bits;
     uint32_t parity;
     uint32_t stop_bits;
     uint32_t flow_control;
+    bool     rx_invert;
+    bool     tx_invert;
     uint32_t pin_tx;
     uint32_t pin_rx;
     uint32_t pin_rts;

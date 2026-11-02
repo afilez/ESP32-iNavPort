@@ -1,7 +1,7 @@
 /*
  * P0 parameter-group state instances and block storage.
  *
- * The state definitions live here so the nine blocks exist before the modules
+ * The state definitions live here so the fourteen blocks exist before the modules
  * that consume them are ported; the extern declarations live in the owning
  * header.  modeActivationConditions is the one exception: rc_modes.c already
  * owned the activation table, so it stays there and this file only provides
@@ -14,6 +14,7 @@
 #include "config/pg.h"
 
 #include <stdio.h>
+#include <stddef.h>
 #include <string.h>
 
 #include "config/param.h"
@@ -34,6 +35,11 @@ batteryProfile_t batteryProfiles[MAX_BATTERY_PROFILE_COUNT];
 batteryMetersConfig_t batteryMetersConfig;
 servoParam_t servoParams[MAX_SUPPORTED_SERVOS];
 adjustmentRange_t adjustmentRanges[MAX_ADJUSTMENT_RANGE_COUNT];
+rxInputConfig_t rxInputConfig;
+motorProfile_t motorProfile;
+boardAlignment_t boardAlignment;
+compassConfig_t compassConfig;
+gpsConfig_t gpsConfig;
 
 _Static_assert(SYSTEM_CONFIG_BLOB_SIZE == sizeof(systemConfig),
                "SYSTEM_CONFIG_BLOB_SIZE must follow systemConfig_t");
@@ -53,6 +59,16 @@ _Static_assert(SERVO_PARAMS_BLOB_SIZE == sizeof(servoParams),
                "SERVO_PARAMS_BLOB_SIZE must follow servoParams");
 _Static_assert(ADJUSTMENT_RANGES_BLOB_SIZE == sizeof(adjustmentRanges),
                "ADJUSTMENT_RANGES_BLOB_SIZE must follow adjustmentRanges");
+_Static_assert(RX_INPUT_CONFIG_BLOB_SIZE == sizeof(rxInputConfig),
+               "RX_INPUT_CONFIG_BLOB_SIZE must follow rxInputConfig");
+_Static_assert(MOTOR_MIXER_BLOB_SIZE == sizeof(motorProfile),
+               "MOTOR_MIXER_BLOB_SIZE must follow motorProfile");
+_Static_assert(BOARD_ALIGNMENT_BLOB_SIZE == sizeof(boardAlignment),
+               "BOARD_ALIGNMENT_BLOB_SIZE must follow boardAlignment");
+_Static_assert(COMPASS_CONFIG_BLOB_SIZE == sizeof(compassConfig),
+               "COMPASS_CONFIG_BLOB_SIZE must follow compassConfig");
+_Static_assert(GPS_CONFIG_BLOB_SIZE == sizeof(gpsConfig),
+               "GPS_CONFIG_BLOB_SIZE must follow gpsConfig");
 _Static_assert(MAX_ADJUSTMENT_RANGE_COUNT == MSP_LEGACY_ADJUSTMENT_RANGE_COUNT,
                "the legacy adjustment block seeds one range per PG slot");
 
@@ -92,41 +108,63 @@ void systemConfigReset(void)
     memset(&systemConfig, 0, sizeof(systemConfig));
 }
 
-void pidProfilesReset(void)
+static void pidProfileSetDefaults(pidProfile_t *profile)
 {
-    for (uint8_t i = 0; i < MAX_PID_PROFILE_COUNT; i++) {
-        memset(&pidProfiles[i], 0, sizeof(pidProfiles[i]));
+    memset(profile, 0, sizeof(*profile));
 
-        pidProfiles[i].pid[PID_ROLL][PID_TERM_P] = CONTROL_DEFAULT_ROLL_P_Q16;
-        pidProfiles[i].pid[PID_ROLL][PID_TERM_I] = CONTROL_DEFAULT_ROLL_I_Q16;
-        pidProfiles[i].pid[PID_ROLL][PID_TERM_D] = CONTROL_DEFAULT_ROLL_D_Q16;
-        pidProfiles[i].pid[PID_ROLL][PID_TERM_FF] = CONTROL_DEFAULT_ROLL_FF_Q16;
-        pidProfiles[i].pid[PID_PITCH][PID_TERM_P] = CONTROL_DEFAULT_PITCH_P_Q16;
-        pidProfiles[i].pid[PID_PITCH][PID_TERM_I] = CONTROL_DEFAULT_PITCH_I_Q16;
-        pidProfiles[i].pid[PID_PITCH][PID_TERM_D] = CONTROL_DEFAULT_PITCH_D_Q16;
-        pidProfiles[i].pid[PID_PITCH][PID_TERM_FF] =
-            CONTROL_DEFAULT_PITCH_FF_Q16;
-        pidProfiles[i].pid[PID_YAW][PID_TERM_P] = CONTROL_DEFAULT_YAW_P_Q16;
-        pidProfiles[i].pid[PID_YAW][PID_TERM_I] = CONTROL_DEFAULT_YAW_I_Q16;
-        pidProfiles[i].pid[PID_YAW][PID_TERM_D] = CONTROL_DEFAULT_YAW_D_Q16;
-        pidProfiles[i].pid[PID_YAW][PID_TERM_FF] = CONTROL_DEFAULT_YAW_FF_Q16;
+    profile->pid[PID_ROLL][PID_TERM_P] = CONTROL_DEFAULT_ROLL_P_Q16;
+    profile->pid[PID_ROLL][PID_TERM_I] = CONTROL_DEFAULT_ROLL_I_Q16;
+    profile->pid[PID_ROLL][PID_TERM_D] = CONTROL_DEFAULT_ROLL_D_Q16;
+    profile->pid[PID_ROLL][PID_TERM_FF] = CONTROL_DEFAULT_ROLL_FF_Q16;
+    profile->pid[PID_PITCH][PID_TERM_P] = CONTROL_DEFAULT_PITCH_P_Q16;
+    profile->pid[PID_PITCH][PID_TERM_I] = CONTROL_DEFAULT_PITCH_I_Q16;
+    profile->pid[PID_PITCH][PID_TERM_D] = CONTROL_DEFAULT_PITCH_D_Q16;
+    profile->pid[PID_PITCH][PID_TERM_FF] = CONTROL_DEFAULT_PITCH_FF_Q16;
+    profile->pid[PID_YAW][PID_TERM_P] = CONTROL_DEFAULT_YAW_P_Q16;
+    profile->pid[PID_YAW][PID_TERM_I] = CONTROL_DEFAULT_YAW_I_Q16;
+    profile->pid[PID_YAW][PID_TERM_D] = CONTROL_DEFAULT_YAW_D_Q16;
+    profile->pid[PID_YAW][PID_TERM_FF] = CONTROL_DEFAULT_YAW_FF_Q16;
 
-        pidProfiles[i].max_angle_inclination[0] =
-            (int16_t)((CONTROL_DEFAULT_ROLL_LIMIT_Q16 >> 16) * 10);
-        pidProfiles[i].max_angle_inclination[1] =
-            (int16_t)((CONTROL_DEFAULT_PITCH_LIMIT_Q16 >> 16) * 10);
-        pidProfiles[i].fixedWingReferenceAirspeed = 1500;
-    }
+    profile->max_angle_inclination[0] =
+        (int16_t)((CONTROL_DEFAULT_ROLL_LIMIT_Q16 >> 16) * 10);
+    profile->max_angle_inclination[1] =
+        (int16_t)((CONTROL_DEFAULT_PITCH_LIMIT_Q16 >> 16) * 10);
+    profile->fixedWingReferenceAirspeed = 1500;
+}
 
+static void pidProfileApplyLegacyParams(pidProfile_t *profile, bool onlyFirst)
+{
     for (size_t i = 0; i < sizeof(s_pidParamMap) / sizeof(s_pidParamMap[0]);
          ++i) {
         int32_t value;
 
-        if (paramGet(s_pidParamMap[i].name, &value)) {
+        if (!paramGet(s_pidParamMap[i].name, &value)) {
+            continue;
+        }
+        if (onlyFirst) {
             pidProfiles[0].pid[s_pidParamMap[i].axis][s_pidParamMap[i].term] =
                 value;
+        } else {
+            profile->pid[s_pidParamMap[i].axis][s_pidParamMap[i].term] = value;
         }
     }
+}
+
+void pidProfilesReset(void)
+{
+    for (uint8_t i = 0; i < MAX_PID_PROFILE_COUNT; i++) {
+        pidProfileSetDefaults(&pidProfiles[i]);
+    }
+    pidProfileApplyLegacyParams(NULL, true);
+}
+
+void pidProfileResetActive(uint8_t index)
+{
+    if (index >= MAX_PID_PROFILE_COUNT) {
+        return;
+    }
+    pidProfileSetDefaults(&pidProfiles[index]);
+    pidProfileApplyLegacyParams(&pidProfiles[index], false);
 }
 
 /*
@@ -289,6 +327,13 @@ void controlRateProfilesReset(void)
         controlRateProfiles[i].manual.rates[2] = 100;
 
         controlRateProfiles[i].misc.fpvCamAngleDegrees = 0;
+
+        controlRateProfiles[i].rateDynamics.sensitivityCenter = 100;
+        controlRateProfiles[i].rateDynamics.sensitivityEnd = 100;
+        controlRateProfiles[i].rateDynamics.correctionCenter = 10;
+        controlRateProfiles[i].rateDynamics.correctionEnd = 10;
+        controlRateProfiles[i].rateDynamics.weightCenter = 0;
+        controlRateProfiles[i].rateDynamics.weightEnd = 0;
     }
 }
 
@@ -391,6 +436,183 @@ void adjustmentRangesReset(void)
     }
 }
 
+void rxInputConfigReset(void)
+{
+    memset(&rxInputConfig, 0, sizeof(rxInputConfig));
+
+    for (uint8_t i = 0; i < RX_MAP_COUNT; i++) {
+        rxInputConfig.channelMap[i] = (uint8_t)(i + 1u);
+    }
+    for (uint8_t i = 0; i < RX_RANGE_CHANNEL_COUNT; i++) {
+        rxInputConfig.rxrangeMin[i] = 1000u;
+        rxInputConfig.rxrangeMax[i] = 2000u;
+    }
+}
+
+const rxInputConfig_t *rxInputConfigGet(void)
+{
+    return &rxInputConfig;
+}
+
+/*
+ * The four v19 blocks below are hand-written rather than DEFINE_PG_BLOCK:
+ * board_alignment, compass_config and gps_config duplicate parameter values,
+ * and the parameters are authoritative.  Reset installs the literal parameter
+ * defaults (it may run before paramInit()); StorageBlob copies the live
+ * parameter values into the block before the memcpy; StorageLoad memcpys in
+ * and then pushes each field through paramSetFromStorage().
+ */
+void motorProfileReset(void)
+{
+    memset(&motorProfile, 0, sizeof(motorProfile));
+}
+
+size_t motorProfileStorageBlob(uint8_t *out, size_t capacity)
+{
+    if (out == NULL || capacity < MOTOR_MIXER_BLOB_SIZE) {
+        return 0;
+    }
+    memcpy(out, &motorProfile, MOTOR_MIXER_BLOB_SIZE);
+    return MOTOR_MIXER_BLOB_SIZE;
+}
+
+bool motorProfileStorageLoad(const uint8_t *in, size_t length)
+{
+    if (in == NULL || length != MOTOR_MIXER_BLOB_SIZE) {
+        motorProfileReset();
+        return false;
+    }
+    memcpy(&motorProfile, in, MOTOR_MIXER_BLOB_SIZE);
+    return true;
+}
+
+void boardAlignmentReset(void)
+{
+    memset(&boardAlignment, 0, sizeof(boardAlignment));
+}
+
+size_t boardAlignmentStorageBlob(uint8_t *out, size_t capacity)
+{
+    if (out == NULL || capacity < BOARD_ALIGNMENT_BLOB_SIZE) {
+        return 0;
+    }
+    boardAlignment.rollDeciDegrees =
+        (int16_t)paramOrDefault("align_board_roll", 0);
+    boardAlignment.pitchDeciDegrees =
+        (int16_t)paramOrDefault("align_board_pitch", 0);
+    boardAlignment.yawDeciDegrees =
+        (int16_t)paramOrDefault("align_board_yaw", 0);
+    memcpy(out, &boardAlignment, BOARD_ALIGNMENT_BLOB_SIZE);
+    return BOARD_ALIGNMENT_BLOB_SIZE;
+}
+
+bool boardAlignmentStorageLoad(const uint8_t *in, size_t length)
+{
+    if (in == NULL || length != BOARD_ALIGNMENT_BLOB_SIZE) {
+        boardAlignmentReset();
+        return false;
+    }
+    memcpy(&boardAlignment, in, BOARD_ALIGNMENT_BLOB_SIZE);
+    (void)paramSetFromStorage("align_board_roll",
+                              boardAlignment.rollDeciDegrees);
+    (void)paramSetFromStorage("align_board_pitch",
+                              boardAlignment.pitchDeciDegrees);
+    (void)paramSetFromStorage("align_board_yaw",
+                              boardAlignment.yawDeciDegrees);
+    return true;
+}
+
+void compassConfigReset(void)
+{
+    memset(&compassConfig, 0, sizeof(compassConfig));
+}
+
+size_t compassConfigStorageBlob(uint8_t *out, size_t capacity)
+{
+    if (out == NULL || capacity < COMPASS_CONFIG_BLOB_SIZE) {
+        return 0;
+    }
+    compassConfig.alignMag = (uint8_t)paramOrDefault("align_mag", 0);
+    compassConfig.rollDeciDegrees =
+        (int16_t)paramOrDefault("align_mag_roll", 0);
+    compassConfig.pitchDeciDegrees =
+        (int16_t)paramOrDefault("align_mag_pitch", 0);
+    compassConfig.yawDeciDegrees =
+        (int16_t)paramOrDefault("align_mag_yaw", 0);
+    memcpy(out, &compassConfig, COMPASS_CONFIG_BLOB_SIZE);
+    return COMPASS_CONFIG_BLOB_SIZE;
+}
+
+bool compassConfigStorageLoad(const uint8_t *in, size_t length)
+{
+    if (in == NULL || length != COMPASS_CONFIG_BLOB_SIZE) {
+        compassConfigReset();
+        return false;
+    }
+    memcpy(&compassConfig, in, COMPASS_CONFIG_BLOB_SIZE);
+    (void)paramSetFromStorage("align_mag", compassConfig.alignMag);
+    (void)paramSetFromStorage("align_mag_roll",
+                              compassConfig.rollDeciDegrees);
+    (void)paramSetFromStorage("align_mag_pitch",
+                              compassConfig.pitchDeciDegrees);
+    (void)paramSetFromStorage("align_mag_yaw",
+                              compassConfig.yawDeciDegrees);
+    return true;
+}
+
+void gpsConfigReset(void)
+{
+    memset(&gpsConfig, 0, sizeof(gpsConfig));
+    gpsConfig.provider = 0;     /* UBLOX */
+    gpsConfig.sbasMode = 6;     /* NONE */
+    gpsConfig.autoConfig = 1;
+    gpsConfig.autoBaud = 1;
+    gpsConfig.ubloxGalileo = 0;
+    gpsConfig.ubloxBeidou = 0;
+    gpsConfig.ubloxGlonass = 0;
+    gpsConfig.navHz = 10;
+}
+
+size_t gpsConfigStorageBlob(uint8_t *out, size_t capacity)
+{
+    if (out == NULL || capacity < GPS_CONFIG_BLOB_SIZE) {
+        return 0;
+    }
+    gpsConfig.provider = (uint8_t)paramOrDefault("gps_provider", 0);
+    gpsConfig.sbasMode = (uint8_t)paramOrDefault("gps_sbas_mode", 6);
+    gpsConfig.autoConfig = (uint8_t)paramOrDefault("gps_auto_config", 1);
+    gpsConfig.autoBaud = (uint8_t)paramOrDefault("gps_auto_baud", 1);
+    gpsConfig.ubloxGalileo =
+        (uint8_t)paramOrDefault("gps_ublox_use_galileo", 0);
+    gpsConfig.ubloxBeidou =
+        (uint8_t)paramOrDefault("gps_ublox_use_beidou", 0);
+    gpsConfig.ubloxGlonass =
+        (uint8_t)paramOrDefault("gps_ublox_use_glonass", 0);
+    gpsConfig.navHz = (uint8_t)paramOrDefault("gps_ublox_nav_hz", 10);
+    memcpy(out, &gpsConfig, GPS_CONFIG_BLOB_SIZE);
+    return GPS_CONFIG_BLOB_SIZE;
+}
+
+bool gpsConfigStorageLoad(const uint8_t *in, size_t length)
+{
+    if (in == NULL || length != GPS_CONFIG_BLOB_SIZE) {
+        gpsConfigReset();
+        return false;
+    }
+    memcpy(&gpsConfig, in, GPS_CONFIG_BLOB_SIZE);
+    (void)paramSetFromStorage("gps_provider", gpsConfig.provider);
+    (void)paramSetFromStorage("gps_sbas_mode", gpsConfig.sbasMode);
+    (void)paramSetFromStorage("gps_auto_config", gpsConfig.autoConfig);
+    (void)paramSetFromStorage("gps_auto_baud", gpsConfig.autoBaud);
+    (void)paramSetFromStorage("gps_ublox_use_galileo",
+                              gpsConfig.ubloxGalileo);
+    (void)paramSetFromStorage("gps_ublox_use_beidou", gpsConfig.ubloxBeidou);
+    (void)paramSetFromStorage("gps_ublox_use_glonass",
+                              gpsConfig.ubloxGlonass);
+    (void)paramSetFromStorage("gps_ublox_nav_hz", gpsConfig.navHz);
+    return true;
+}
+
 #define DEFINE_PG_BLOCK(name, instance, blobSize)                            \
     size_t name##StorageBlob(uint8_t *out, size_t capacity)                  \
     {                                                                        \
@@ -414,8 +636,47 @@ void adjustmentRangesReset(void)
 DEFINE_PG_BLOCK(systemConfig, systemConfig, SYSTEM_CONFIG_BLOB_SIZE)
 DEFINE_PG_BLOCK(mixerProfiles, mixerProfiles, MIXER_PROFILES_BLOB_SIZE)
 DEFINE_PG_BLOCK(pidProfiles, pidProfiles, PID_PROFILES_BLOB_SIZE)
-DEFINE_PG_BLOCK(controlRateProfiles, controlRateProfiles,
-                CONTROL_RATE_PROFILES_BLOB_SIZE)
+/*
+ * PG 12 changed width in storage v20: the v19 wire record was the 20-byte
+ * controlRateConfig_t without rate dynamics.  The loader accepts both widths so
+ * a v19 blob keeps every rate setting and only the new bytes take their factory
+ * defaults.
+ */
+#define CONTROL_RATE_PROFILE_LEGACY_SIZE 20u
+
+size_t controlRateProfilesStorageBlob(uint8_t *out, size_t capacity)
+{
+    if (out == NULL || capacity < CONTROL_RATE_PROFILES_BLOB_SIZE) {
+        return 0;
+    }
+    memcpy(out, controlRateProfiles, CONTROL_RATE_PROFILES_BLOB_SIZE);
+    return CONTROL_RATE_PROFILES_BLOB_SIZE;
+}
+
+bool controlRateProfilesStorageLoad(const uint8_t *in, size_t length)
+{
+    if (in == NULL) {
+        controlRateProfilesReset();
+        return false;
+    }
+    if (length == CONTROL_RATE_PROFILES_BLOB_SIZE) {
+        memcpy(controlRateProfiles, in, length);
+        return true;
+    }
+    if (length == MAX_CONTROL_RATE_PROFILE_COUNT * CONTROL_RATE_PROFILE_LEGACY_SIZE) {
+        const size_t legacyBytes = offsetof(controlRateConfig_t, rateDynamics);
+
+        controlRateProfilesReset();
+        for (uint8_t i = 0; i < MAX_CONTROL_RATE_PROFILE_COUNT; i++) {
+            memcpy(&controlRateProfiles[i],
+                   in + (size_t)i * CONTROL_RATE_PROFILE_LEGACY_SIZE,
+                   legacyBytes);
+        }
+        return true;
+    }
+    controlRateProfilesReset();
+    return false;
+}
 DEFINE_PG_BLOCK(batteryProfiles, batteryProfiles, BATTERY_PROFILES_BLOB_SIZE)
 DEFINE_PG_BLOCK(batteryMeters, batteryMetersConfig, BATTERY_METERS_BLOB_SIZE)
 DEFINE_PG_BLOCK(modeConditions, modeActivationConditions,
@@ -423,6 +684,7 @@ DEFINE_PG_BLOCK(modeConditions, modeActivationConditions,
 DEFINE_PG_BLOCK(servoParams, servoParams, SERVO_PARAMS_BLOB_SIZE)
 DEFINE_PG_BLOCK(adjustmentRanges, adjustmentRanges,
                 ADJUSTMENT_RANGES_BLOB_SIZE)
+DEFINE_PG_BLOCK(rxInputConfig, rxInputConfig, RX_INPUT_CONFIG_BLOB_SIZE)
 
 void pgResetAll(void)
 {
@@ -436,6 +698,11 @@ void pgResetAll(void)
     batteryMetersReset();
     modeConditionsReset();
     adjustmentRangesReset();
+    rxInputConfigReset();
+    motorProfileReset();
+    boardAlignmentReset();
+    compassConfigReset();
+    gpsConfigReset();
 }
 
 void pgActivateProfile(uint8_t index)

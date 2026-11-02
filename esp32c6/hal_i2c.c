@@ -48,6 +48,25 @@ bool halI2cInit(const hal_i2c_config_t *cfg)
     return true;
 }
 
+bool halI2cSetSpeed(uint32_t hz)
+{
+    if (!s_ready || hz == 0U) {
+        return false;
+    }
+    if (hz == s_hz) {
+        return true;
+    }
+
+    for (uint8_t addr = 0U; addr < 128U; ++addr) {
+        if (s_dev[addr] != NULL) {
+            (void)i2c_master_bus_rm_device(s_dev[addr]);
+            s_dev[addr] = NULL;
+        }
+    }
+    s_hz = hz;
+    return true;
+}
+
 bool halI2cProbe(uint8_t addr7)
 {
     if (!s_ready || addr7 > 0x7F) {

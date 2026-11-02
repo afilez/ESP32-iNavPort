@@ -188,6 +188,7 @@ add_executable(ibus_dual_endpoint_tests
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
@@ -357,6 +358,7 @@ add_executable(test_mag_cal
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
@@ -373,6 +375,8 @@ add_executable(test_calibration
     spec/mocks/fake_rx.c
     spec/mocks/fake_storage.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
@@ -389,6 +393,7 @@ add_executable(test_calibration
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
@@ -405,6 +410,7 @@ add_executable(test_sensor_bus
     spec/test_sensor_bus.c
     spec/mocks/fake_clock.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/sensor_bus.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
     ${SENSOR_DRIVER_SOURCES}
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
@@ -430,13 +436,16 @@ add_executable(test_msp_fc
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_strip.c
     spec/mocks/mock_ws2812.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
@@ -451,7 +460,7 @@ add_executable(test_msp_fc
 target_include_directories(test_msp_fc PRIVATE
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
 target_link_libraries(test_msp_fc m)
-target_compile_definitions(test_msp_fc PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_msp_fc PRIVATE CONFIG_TARGET_FC_GY87=1 OUTPUT_SLOT_TEST_HOOKS)
 add_test(NAME test_msp_fc COMMAND test_msp_fc)
 
 add_executable(test_console
@@ -464,6 +473,7 @@ add_executable(test_console
     spec/mocks/stub_control_limits.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
@@ -471,12 +481,15 @@ add_executable(test_console
     ${SENSOR_DRIVER_SOURCES}
     ${CMAKE_SOURCE_DIR}/../main/sched/scheduler.c
     spec/mocks/mock_i2c.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
+    ${CMAKE_SOURCE_DIR}/../main/led/led_effect.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
@@ -496,11 +509,11 @@ target_compile_definitions(test_console PRIVATE
     PARAM_DEFAULTS_NO_MIXER
     CONFIG_TARGET_FC_GY87=1
     TEST_MODE
+    OUTPUT_SLOT_TEST_HOOKS
 )
 add_test(NAME test_console COMMAND test_console)
 
 set(PORT_CONFIG_TARGETS
-    ESP32C6_4UART
     ESP32C6_LP_MSP_IBUS2_PWM
     ESP32C6_LP_MSP_CRSF_IBUS_PWM
     ESP32C6_LP_MSP_CRSF2_PWM
@@ -515,17 +528,22 @@ foreach(port_target ${PORT_CONFIG_TARGETS})
         spec/fc_console_stub.c
         spec/mocks/fake_storage.c
         ${CMAKE_SOURCE_DIR}/../main/cli/console.c
+        ${CMAKE_SOURCE_DIR}/../main/sched/scheduler.c
         ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
         ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
         spec/mocks/stub_control_limits.c
         ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
         ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
+        ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
+        ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
         ${CMAKE_SOURCE_DIR}/../main/config/param.c
         ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
         ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+        ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
         ${CMAKE_SOURCE_DIR}/../main/config/storage.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
+    ${CMAKE_SOURCE_DIR}/../main/led/led_effect.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
         ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
@@ -554,6 +572,7 @@ endforeach()
 add_executable(test_serial_config
     spec/test_serial_config.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
@@ -584,15 +603,16 @@ add_executable(test_features
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/beep/feature_config.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_features PRIVATE CONFIG_TARGET_ESP32C6_4UART=1)
+target_compile_definitions(test_features PRIVATE CONFIG_TARGET_FC_GY87=1)
 add_test(NAME test_features COMMAND test_features)
 
 add_executable(test_status_led
     spec/test_status_led.c
-    spec/mocks/mock_ws2812.c
+    spec/mocks/mock_gpio_led.c
     ${CMAKE_SOURCE_DIR}/../main/led/status_led.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
@@ -602,9 +622,12 @@ add_executable(test_led_strip
     spec/test_led_strip.c
     spec/mocks/mock_ws2812.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_strip.c
+    ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
+    ${CMAKE_SOURCE_DIR}/../main/led/led_effect.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_options(test_led_strip PRIVATE -Wall -Wextra -Werror)
+target_compile_definitions(test_led_strip PRIVATE CONFIG_TARGET_FC_GY87=1)
 add_test(NAME test_led_strip COMMAND test_led_strip)
 
 add_executable(test_quat
@@ -641,6 +664,7 @@ add_executable(test_attitude
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/../main/math/attitude_math.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/sensor_bus.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
     ${SENSOR_DRIVER_SOURCES}
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
@@ -671,12 +695,14 @@ add_executable(test_mixer
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     # mixer.c calls logicConditionGetValue()/legacy config accessors; link them.
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_mixer PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_mixer PRIVATE CONFIG_TARGET_FC_GY87=1 OUTPUT_SLOT_TEST_HOOKS)
 target_link_libraries(test_mixer fixmath_host m)
 add_test(NAME test_mixer COMMAND test_mixer)
 
@@ -687,6 +713,7 @@ add_executable(test_storage
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
@@ -708,9 +735,11 @@ add_executable(test_logic_conditions
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_condition_engine.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
@@ -737,6 +766,7 @@ set(LINK_GUARD_SOURCES
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_condition_engine.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
@@ -768,6 +798,7 @@ add_executable(test_hal_pwm
     spec/mocks/mock_pwm.c
     ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_include_directories(test_hal_pwm PRIVATE ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
@@ -790,6 +821,7 @@ add_executable(test_rc_output
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     # mixer.c calls logicConditionGetValue()/legacy config accessors; link them.
@@ -799,7 +831,7 @@ add_executable(test_rc_output
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_include_directories(test_rc_output PRIVATE ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
-target_compile_definitions(test_rc_output PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_rc_output PRIVATE CONFIG_TARGET_FC_GY87=1 OUTPUT_SLOT_TEST_HOOKS)
 target_link_libraries(test_rc_output fixmath_host m)
 add_test(NAME test_rc_output COMMAND test_rc_output)
 
@@ -834,6 +866,7 @@ add_executable(test_control
     spec/mocks/fake_clock.c
     ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
@@ -853,7 +886,7 @@ add_executable(test_control
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_include_directories(test_control PRIVATE ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
-target_compile_definitions(test_control PRIVATE CONFIG_TARGET_FC_GY87=1 TEST_MODE)
+target_compile_definitions(test_control PRIVATE CONFIG_TARGET_FC_GY87=1 TEST_MODE OUTPUT_SLOT_TEST_HOOKS)
 target_link_libraries(test_control fixmath_host m)
 add_test(NAME test_control COMMAND test_control)
 
@@ -864,6 +897,7 @@ add_executable(test_input_table
     spec/mocks/mock_pwm.c
     ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
@@ -893,6 +927,7 @@ add_executable(test_battery
     spec/mocks/stub_control_limits.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/battery.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
@@ -900,11 +935,13 @@ add_executable(test_battery
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
@@ -939,14 +976,17 @@ add_executable(test_adjustments
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
@@ -958,13 +998,16 @@ target_include_directories(test_adjustments PRIVATE
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
 target_link_libraries(test_adjustments fixmath_host m)
 target_compile_definitions(test_adjustments PRIVATE
-    CONFIG_TARGET_FC_GY87=1 FAKE_STORAGE_EXTERNAL_MILLIS TEST_MODE)
+    CONFIG_TARGET_FC_GY87=1 FAKE_STORAGE_EXTERNAL_MILLIS TEST_MODE
+    OUTPUT_SLOT_TEST_HOOKS)
 add_test(NAME test_adjustments COMMAND test_adjustments)
 
 add_executable(test_gnss_uart
     spec/test_gnss_uart.c
     spec/mocks/fake_uart.c
+    spec/fc_log_stub.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_gnss_uart PRIVATE CONFIG_TARGET_FC_GY87=1)
@@ -973,8 +1016,10 @@ add_test(NAME test_gnss_uart COMMAND test_gnss_uart)
 add_executable(test_nmea
     spec/test_nmea.c
     spec/mocks/fake_uart.c
+    spec/fc_log_stub.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nmea.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_nmea PRIVATE CONFIG_TARGET_FC_GY87=1)
@@ -1004,9 +1049,13 @@ add_test(NAME test_waypoint COMMAND test_waypoint)
 add_executable(test_ubx_cfg
     spec/test_ubx_cfg.c
     spec/mocks/fake_uart.c
+    spec/fc_log_stub.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nmea.c
     ${CMAKE_SOURCE_DIR}/../main/nav/ubx_cfg.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_ubx_cfg PRIVATE CONFIG_TARGET_FC_GY87=1)
@@ -1068,6 +1117,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/sensors/sensor_bus.c
     ${SENSOR_DRIVER_SOURCES}
     ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/../main/math/attitude_math.c
     ${CMAKE_SOURCE_DIR}/../main/attitude/attitude.c
@@ -1098,15 +1148,18 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
+    ${CMAKE_SOURCE_DIR}/../main/led/led_effect.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_condition_engine.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
     ${CMAKE_SOURCE_DIR}/../main/led/status_led.c
     ${CMAKE_SOURCE_DIR}/../main/beep/feature_config.c
     ${CMAKE_SOURCE_DIR}/spec/mocks/mock_pwm.c
     ${CMAKE_SOURCE_DIR}/spec/mocks/mock_ws2812.c
+    ${CMAKE_SOURCE_DIR}/spec/mocks/mock_gpio_led.c
     ${CMAKE_SOURCE_DIR}/spec/mocks/mock_i2c.c
     ${CMAKE_SOURCE_DIR}/spec/mocks/fake_storage.c
 )
@@ -1166,6 +1219,7 @@ add_executable(test_storage_v17
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c

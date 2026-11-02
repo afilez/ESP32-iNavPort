@@ -9,6 +9,7 @@
 
 #include "nav/gnss_uart.h"
 
+#include "fc_log.h"
 #include "target_config.h"
 #include "uart/uart_config.h"
 #include "uart/uart_manager.h"
@@ -137,4 +138,37 @@ int gnssUartAvailable(void)
 uint32_t gnssUartOverflowCount(void)
 {
     return s_overflow;
+}
+
+/* Notice latch: one log per UBX stream, never per byte. */
+static gpsProvider_e s_parserProvider = GPS_PROVIDER_UBLOX;
+static bool s_ubxNoticeLogged;
+
+bool gnssParserSelect(gpsProvider_e provider)
+{
+    bool ubx = provider == GPS_PROVIDER_UBLOX ||
+               provider == GPS_PROVIDER_UBLOX7;
+    bool wasUbx = s_parserProvider == GPS_PROVIDER_UBLOX ||
+                  s_parserProvider == GPS_PROVIDER_UBLOX7;
+
+    if (!ubx || !wasUbx) {
+        s_ubxNoticeLogged = false;
+    }
+    s_parserProvider = provider;
+
+    switch (provider) {
+    case GPS_PROVIDER_NMEA:
+        return true;
+    case GPS_PROVIDER_UBLOX:
+    case GPS_PROVIDER_UBLOX7:
+        if (!s_ubxNoticeLogged) {
+            s_ubxNoticeLogged = true;
+            FC_LOG_INFO("gps: UBX parser not implemented\n");
+        }
+        return true;
+    case GPS_PROVIDER_MSP:
+    case GPS_PROVIDER_FAKE:
+    default:
+        return false;
+    }
 }
