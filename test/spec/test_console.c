@@ -1118,10 +1118,10 @@ static void test_sensors_present_baro_reports_pressure_and_temperature(void)
 
     TEST_ASSERT_TRUE(sensorBusInit());
     sensorBusProcess500Hz();
-    fcConsoleStubAdvanceMillis(6U);
+    sensorBusProcess500Hz();
     sensorBusProcess500Hz();
     setBaroPressureRaw();
-    fcConsoleStubAdvanceMillis(5U);
+    sensorBusProcess500Hz();
     sensorBusProcess500Hz();
 
     enterCli();
@@ -1135,7 +1135,7 @@ static void test_sensors_present_baro_reports_pressure_and_temperature(void)
     expectedAppend("Device  Part       Addr  Id    Status      Present Errors Age(ms)  Data\r\n");
     expectedAppendSensorRow("IMU", "unknown", "-", "-", "absent", "no", 0UL,
                             "-", "absent");
-    expectedAppendSensorRow("baro", "BMP180", "0x77", "0x55", "ok", "yes",
+    expectedAppendSensorRow("baro", "BMP085", "0x77", "0x55", "ok", "yes",
                             0UL, "100", "pressure 69964 Pa temp 1500 cC");
     expectedAppendSensorRow("mag", "unknown", "-", "-", "absent", "no", 0UL,
                             "-", "absent");

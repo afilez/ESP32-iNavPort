@@ -49,7 +49,7 @@ static const compassDriver_t s_compassDrivers[] = {
 
 static const baroDriver_t s_baroDrivers[] = {
     { "BMP280", bmp280BaroDetect },
-    { "BMP180", bmp180BaroDetect },
+    { "BMP085", bmp180BaroDetect },
 };
 
 /*

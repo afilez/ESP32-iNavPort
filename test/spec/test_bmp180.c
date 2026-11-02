@@ -77,12 +77,12 @@ static void test_datasheet_cycle(void)
     setTempRaw(27898);
 
     TEST_ASSERT_TRUE(bmp180StartConversion());
-    s_nowMs += 2;
+    /* delay counter: 1 skipped poll, then the temperature read starts the
+     * pressure conversion, 1 more skipped poll, then the sample. */
     TEST_ASSERT_FALSE(bmp180Poll(&sample));
-    s_nowMs += 4;
     TEST_ASSERT_FALSE(bmp180Poll(&sample));
     setPressRaw((uint32_t)23843 << 8);
-    s_nowMs += 5;
+    TEST_ASSERT_FALSE(bmp180Poll(&sample));
     TEST_ASSERT_TRUE(bmp180Poll(&sample));
 
     TEST_ASSERT_INT32_WITHIN(1, 69964, sample.pressurePa);
@@ -98,20 +98,20 @@ static void test_second_cycle_uses_oss2(void)
     setTempRaw(27898);
 
     TEST_ASSERT_TRUE(bmp180StartConversion());
-    s_nowMs += 5;
+    TEST_ASSERT_FALSE(bmp180Poll(&sample));
     TEST_ASSERT_FALSE(bmp180Poll(&sample));
     setPressRaw((uint32_t)23843 << 8);
-    s_nowMs += 5;
+    TEST_ASSERT_FALSE(bmp180Poll(&sample));
     TEST_ASSERT_TRUE(bmp180Poll(&sample));
 
     setTempRaw(27898);
     TEST_ASSERT_TRUE(bmp180StartConversion());
-    s_nowMs += 5;
+    TEST_ASSERT_FALSE(bmp180Poll(&sample));
     TEST_ASSERT_FALSE(bmp180Poll(&sample));
     setPressRaw((uint32_t)23843 << 6);
-    s_nowMs += 8;
     TEST_ASSERT_FALSE(bmp180Poll(&sample));
-    s_nowMs += 7;
+    TEST_ASSERT_FALSE(bmp180Poll(&sample));
+    TEST_ASSERT_FALSE(bmp180Poll(&sample));
     TEST_ASSERT_TRUE(bmp180Poll(&sample));
 }
 
@@ -123,11 +123,10 @@ static void test_early_poll_emits_nothing(void)
     setTempRaw(27898);
 
     TEST_ASSERT_TRUE(bmp180StartConversion());
-    s_nowMs += 1;
     TEST_ASSERT_FALSE(bmp180Poll(&sample));
 }
 
-static void test_abandon_after_timeout(void)
+static void test_i2c_failure_counts_error_and_recovers(void)
 {
     baroSample_t sample;
     setCalibration();
@@ -136,7 +135,8 @@ static void test_abandon_after_timeout(void)
     uint32_t before = bmp180ErrorCount();
 
     TEST_ASSERT_TRUE(bmp180StartConversion());
-    s_nowMs += 10;
+    mockI2cFailNext(0x77, 1);
+    TEST_ASSERT_FALSE(bmp180Poll(&sample));
     TEST_ASSERT_FALSE(bmp180Poll(&sample));
     TEST_ASSERT_EQUAL_UINT32(before + 1, bmp180ErrorCount());
 
@@ -157,7 +157,7 @@ int main(void)
     RUN_TEST(test_datasheet_cycle);
     RUN_TEST(test_second_cycle_uses_oss2);
     RUN_TEST(test_early_poll_emits_nothing);
-    RUN_TEST(test_abandon_after_timeout);
+    RUN_TEST(test_i2c_failure_counts_error_and_recovers);
     RUN_TEST(test_probe_nack_fails_init);
     return UNITY_END();
 }

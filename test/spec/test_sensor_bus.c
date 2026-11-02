@@ -539,11 +539,13 @@ static void test_missing_device_does_not_block_others(void)
     TEST_ASSERT_TRUE(health->baroPresent);
     TEST_ASSERT_FALSE(health->magPresent);
 
+    /* BMP085: one skipped poll, temperature read + pressure start, one skipped
+     * poll, then the sample. */
     sensorBusProcess500Hz();
-    advanceUs(6000);
+    sensorBusProcess500Hz();
     sensorBusProcess500Hz();
     setPressRaw();
-    advanceUs(5000);
+    sensorBusProcess500Hz();
     sensorBusProcess500Hz();
 
     baroSample_t baro;
@@ -735,11 +737,12 @@ static void test_baro_failure_keeps_driver_and_reports_errors(void)
     addBmp();
     TEST_ASSERT_TRUE(sensorBusInit());
     sensorBusProcess500Hz();
-    advanceUs(6000);
+    sensorBusProcess500Hz();
     sensorBusProcess500Hz();
 
     s_timeout[0x77] = true;
-    advanceUs(5000);
+    sensorBusProcess500Hz();
+    sensorBusProcess500Hz();
     sensorBusProcess500Hz();
 
     const sensorHealth_t *health = sensorBusHealth();
