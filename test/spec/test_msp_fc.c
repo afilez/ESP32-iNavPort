@@ -3347,10 +3347,10 @@ static void test_pg_list_all_groups(void)
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 31 broadcastable groups: servo and logic_conditions own no parameters,
+    /* 32 broadcastable groups: servo and logic_conditions own no parameters,
      * and the mixer's 54 parameters are non-contiguous, so PG_LIST is
      * 31 * 6 bytes. */
-    TEST_ASSERT_EQUAL_INT(31 * 6, replyLen);
+    TEST_ASSERT_EQUAL_INT(32 * 6, replyLen);
 
     for (int off = 0; off + 6 <= replyLen; off += 6) {
         uint16_t id = (uint16_t)(reply[off] | (reply[off + 1] << 8));
@@ -3451,10 +3451,10 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 36 registered groups: 30 own parameters, servo, rx_range,
+    /* 38 registered groups: 32 own parameters, servo, rx_range,
      * logic_conditions, control_rate_profiles, system_config and
      * adjustment_ranges own none. */
-    TEST_ASSERT_EQUAL_INT(37, pgRegistryCount());
+    TEST_ASSERT_EQUAL_INT(38, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -3515,6 +3515,7 @@ static void test_pg_registry_ids_and_versions(void)
         {2015, "board_alignment_angles"}, {2016, "compass_alignment"},
         {2017, "motor_control"},
         {2018, "gyro_loop_time"},
+        {2019, "angle_control"},
     };
 
     TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),

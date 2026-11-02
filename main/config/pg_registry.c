@@ -198,6 +198,7 @@ static const pgRegistryEntry_t s_groups[] = {
      * receiver_primary and the alignment groups above.
      */
     {2018, PG_REGISTRY_VERSION_LAYOUT, "gyro_loop_time",  "looptime"},
+    {2019, PG_REGISTRY_VERSION_LAYOUT, "angle_control",    "angle_"},
 };
 
 static int groupCount(void)

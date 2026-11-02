@@ -505,6 +505,7 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("looptime", 500);
     expectedAppendSetLine("tz_offset", 0);
     expectedAppendSetLine("tz_automatic_dst", 0);
+    expectedAppendSetLine("angle_kp", 262144);
 }
 
 /*
@@ -902,6 +903,7 @@ static void test_pid_lists_all_axes(void)
     expectedAppend("roll     3277   6554      0\r\n");
     expectedAppend("pitch    3277   6554      0\r\n");
     expectedAppend("yaw     19661   6554      0\r\n");
+    expectedAppend("angle_kp 262144\r\n");
     expectedAppend("pid: invalid\r\n");
     expectedAppend(s_prompt);
     assertExpected();
@@ -2831,6 +2833,8 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("-720", "840");
     expectedAppendParamLine("tz_automatic_dst", 0);
     expectedAppendGetRange("0", "2");
+    expectedAppendParamLine("angle_kp", 262144);
+    expectedAppendGetRange("0", "2147483647");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3220,6 +3224,7 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("looptime", 500);
     expectedAppendParamLine("tz_offset", 0);
     expectedAppendParamLine("tz_automatic_dst", 0);
+    expectedAppendParamLine("angle_kp", 262144);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3273,6 +3278,7 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("looptime = 500 0 9000\r\n");
     expectedAppend("tz_offset = 0 -720 840\r\n");
     expectedAppend("tz_automatic_dst = 0 0 2\r\n");
+    expectedAppend("angle_kp = 262144 0 2147483647\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3735,6 +3741,7 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("looptime", 500);
     expectedAppendSetLine("tz_offset", 0);
     expectedAppendSetLine("tz_automatic_dst", 0);
+    expectedAppendSetLine("angle_kp", 262144);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();

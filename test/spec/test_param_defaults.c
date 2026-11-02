@@ -245,6 +245,10 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "angle_kp") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_Q16, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
         } else {
             TEST_FAIL_MESSAGE("unexpected parameter name");
         }

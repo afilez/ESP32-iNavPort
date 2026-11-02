@@ -478,6 +478,10 @@ const paramDefault_t g_paramDefaults[] = {
     { "looptime",            PARAM_DEF_U16, 500,   0,     9000,  "us" },
     { "tz_offset",           PARAM_DEF_I32, 0,     -720,  840,   "min" },
     { "tz_automatic_dst",    PARAM_DEF_U8,  0,     0,     2,     "-" },
+    /* Read by main/control/control.c but never present in the table, so the
+     * angle loop always fell back to its compiled default.  iNav has no
+     * same-named setting; the level gain lives in mc_p_level/fw_p_level. */
+    { "angle_kp",            PARAM_DEF_Q16, 262144, 0,   INT32_MAX, "-" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));
