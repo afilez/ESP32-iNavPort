@@ -12,6 +12,7 @@
  *     with the 5/5/100 ms settles (compass_hmc5883l.c:196-211).
  */
 #include "mag.h"
+#include "compass_qmc5883p.h"
 
 #include "compass_ak8963.h"
 #include "driver_registry.h"
@@ -163,6 +164,8 @@ static const char *typeDriverName(magType_t type)
         return "HMC5883L";
     case MAG_AK8963:
         return "AK8963";
+    case MAG_QMC5883P:
+        return "QMC5883P";
     default:
         return NULL;
     }
@@ -197,6 +200,9 @@ bool magDetectAndInit(magDev_t *mag, busDevice_t *bus,
         break;
     case 0x0CU:
         detected = ak8963MagDetect(mag);
+        break;
+    case QMC5883P_ADDRESS:
+        detected = qmc5883pMagDetect(mag);
         break;
     default:
         return false;

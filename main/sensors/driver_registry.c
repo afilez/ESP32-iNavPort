@@ -13,6 +13,7 @@
 #include "baro_bmp180.h"
 #include "baro_bmp280.h"
 #include "compass_ak8963.h"
+#include "compass_qmc5883p.h"
 #include "compass_hmc5883l.h"
 #include "compass_qmc5883l.h"
 
@@ -45,6 +46,7 @@ static const compassDriver_t s_compassDrivers[] = {
     { "QMC5883L", qmc5883lMagDetect },
     { "HMC5883L", hmc5883lMagDetect },
     { "AK8963", ak8963MagDetect },
+    { "QMC5883P", qmc5883pMagDetect },
 };
 
 static const baroDriver_t s_baroDrivers[] = {
@@ -68,7 +70,9 @@ static const baroDriver_t s_baroDrivers[] = {
  */
 static const uint8_t s_accgyroAddresses[] = { 0x68U, 0x69U };
 static const uint8_t s_baroAddresses[] = { 0x77U, 0x76U };
-static const uint8_t s_compassAddresses[] = { 0x0DU, 0x1EU, 0x0CU };
+/* 0x2C: QST QMC5883P (chip id 0x80). Not an iNav part; added as an extra
+ * autodetect candidate so the bench board's magnetometer is reachable. */
+static const uint8_t s_compassAddresses[] = { 0x0DU, 0x1EU, 0x0CU, QMC5883P_ADDRESS };
 
 void sensorDevSetBus(sensorDev_t *dev, const busDevice_t *bus)
 {

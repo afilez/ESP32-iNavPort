@@ -32,6 +32,7 @@ set(SENSOR_DRIVER_SOURCES
     ${CMAKE_SOURCE_DIR}/../main/sensors/accgyro_mpu9250.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/accgyro_icm20602.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/compass_qmc5883l.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/compass_qmc5883p.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/compass_hmc5883l.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/compass_ak8963.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/baro_bmp180.c

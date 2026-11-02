@@ -1,14 +1,21 @@
 #include "unity.h"
 #include "mag.h"
+#include "compass_qmc5883p.h"
 #include "mocks/mock_i2c.h"
 
 #include <stdint.h>
+#include <string.h>
 
 static uint32_t s_nowMs;
 
 uint32_t platformMillis(void)
 {
     return s_nowMs;
+}
+
+void platformDelayMs(uint32_t ms)
+{
+    (void)ms;
 }
 
 void setUp(void)
@@ -43,6 +50,65 @@ static void setQmcData(int16_t x, int16_t y, int16_t z)
     mockI2cSetRegister(0x0D, 0x03, (uint8_t)((uint16_t)y >> 8));
     mockI2cSetRegister(0x0D, 0x04, (uint8_t)((uint16_t)z & 0xFF));
     mockI2cSetRegister(0x0D, 0x05, (uint8_t)((uint16_t)z >> 8));
+}
+
+static void setQmc5883pDevice(void)
+{
+    mockI2cSetDevice(0x2C, true);
+    mockI2cSetRegister(0x2C, 0x00, 0x80);
+}
+
+static void setQmc5883pData(int16_t x, int16_t y, int16_t z)
+{
+    mockI2cSetRegister(0x2C, 0x09, 0x01); /* DRDY */
+    mockI2cSetRegister(0x2C, 0x01, (uint8_t)((uint16_t)x & 0xFF));
+    mockI2cSetRegister(0x2C, 0x02, (uint8_t)((uint16_t)x >> 8));
+    mockI2cSetRegister(0x2C, 0x03, (uint8_t)((uint16_t)y & 0xFF));
+    mockI2cSetRegister(0x2C, 0x04, (uint8_t)((uint16_t)y >> 8));
+    mockI2cSetRegister(0x2C, 0x05, (uint8_t)((uint16_t)z & 0xFF));
+    mockI2cSetRegister(0x2C, 0x06, (uint8_t)((uint16_t)z >> 8));
+}
+
+static void test_qmc5883p_detect_init_and_read(void)
+{
+    magDev_t mag;
+    int16_t x = 0;
+    int16_t y = 0;
+    int16_t z = 0;
+
+    setQmc5883pDevice();
+    memset(&mag, 0, sizeof(mag));
+    mag.dev.busDev.address = 0x2C;
+
+    TEST_ASSERT_TRUE(qmc5883pMagDetect(&mag));
+    TEST_ASSERT_EQUAL(MAG_QMC5883P, mag.type);
+    TEST_ASSERT_EQUAL_UINT8(0x80, mag.dev.whoAmI);
+    TEST_ASSERT_EQUAL_UINT32(100, mag.dev.sampleRateHz);
+    TEST_ASSERT_TRUE(qmc5883pMagInit(&mag));
+    TEST_ASSERT_TRUE(mag.dev.healthy);
+
+    setQmc5883pData(15000, -15000, 0);
+    TEST_ASSERT_TRUE(qmc5883pMagRead(&mag, &x, &y, &z));
+    TEST_ASSERT_INT16_WITHIN(2, 32767, x);
+    TEST_ASSERT_INT16_WITHIN(2, -32768, y);
+    TEST_ASSERT_INT16_WITHIN(2, 0, z);
+
+    /* DRDY clear: the part has no new conversion, the read must not repeat
+     * the stale registers. */
+    mockI2cSetRegister(0x2C, 0x09, 0x00);
+    TEST_ASSERT_FALSE(qmc5883pMagRead(&mag, &x, &y, &z));
+}
+
+static void test_qmc5883p_rejects_other_id(void)
+{
+    magDev_t mag;
+
+    mockI2cSetDevice(0x2C, true);
+    mockI2cSetRegister(0x2C, 0x00, 0xFF);
+    memset(&mag, 0, sizeof(mag));
+    mag.dev.busDev.address = 0x2C;
+
+    TEST_ASSERT_FALSE(qmc5883pMagDetect(&mag));
 }
 
 static void setHmcData(int16_t x, int16_t z, int16_t y)
@@ -141,6 +207,8 @@ static void test_read_failure_keeps_sample_and_type(void)
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_qmc5883p_detect_init_and_read);
+    RUN_TEST(test_qmc5883p_rejects_other_id);
     RUN_TEST(test_qmc_detected_and_decoded);
     RUN_TEST(test_hmc_fallback);
     RUN_TEST(test_raw_axes_keep_chip_z_sign);

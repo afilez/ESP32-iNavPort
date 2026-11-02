@@ -68,6 +68,7 @@ idf_component_register(
         "sensors/accgyro_mpu9250.c"
         "sensors/accgyro_icm20602.c"
         "sensors/compass_qmc5883l.c"
+        "sensors/compass_qmc5883p.c"
         "sensors/compass_hmc5883l.c"
         "sensors/compass_ak8963.c"
         "sensors/baro_bmp180.c"
