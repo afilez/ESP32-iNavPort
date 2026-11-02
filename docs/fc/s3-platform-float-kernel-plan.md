@@ -217,9 +217,14 @@ bringup 的 `app_main` 最小路径：`platformInit` → console → `storageIni
 ### 3.3.2 统一数字侧布局（PCB 阶段，不阻塞 P0.1/P0.2）
 
 面向 PCB 器件面，USB 口在上方，数字侧在左方，针序自上而下。C6 为 10P、
-S3 为 9P。不再存在 4 UART 配置：两平台都只有 3 个 UART，全部按双工占用 6P。C6 的第三个 UART
-是 LP UART，S3 的第三个是 HP UART2，两者在布局中用途等同。I2C 固定占用
-第 7、8P，第 9P 固定为高索引 PWM。C6 多出的第 10P 未分配。
+S3 为 9P。两平台都只有 3 个 UART，全部按双工占用 6P；协议不写进布局，任何
+端口都可以在运行时绑成接收机、遥测或传感器链。针位分组按
+**UART0 → UART1 → I2C → UART2/LP UART → 高索引 PWM** 排列，便于记忆。
+
+I2C 固定占第 5、6P，不再落在第 7、8P：C6 的 LP UART 只能走 GPIO4/GPIO5
+（LP IO MUX pad），而 GPIO4/5 正是第 7、8 针，若把 I2C 放在那里，LP UART
+就没有合法引脚。交换后 I2C 走 GPIO2/3（普通 GPIO 矩阵脚），LP/UART2 落在
+GPIO4/5，两者都能成立。
 
 | 针位 | C6 (10P) | S3 (9P) |
 |---|---|---|
@@ -227,12 +232,31 @@ S3 为 9P。不再存在 4 UART 配置：两平台都只有 3 个 UART，全部�
 | 2 | UART0 RX | UART0 RX |
 | 3 | UART1 TX | UART1 TX |
 | 4 | UART1 RX | UART1 RX |
-| 5 | LP UART TX | UART2 TX |
-| 6 | LP UART RX | UART2 RX |
-| 7 | I2C SCL | I2C SCL |
-| 8 | I2C SDA | I2C SDA |
+| 5 | I2C SCL | I2C SCL |
+| 6 | I2C SDA | I2C SDA |
+| 7 | LP UART TX | UART2 TX |
+| 8 | LP UART RX | UART2 RX |
 | 9 | 高索引 PWM | 高索引 PWM |
 | 10 | 未分配 | —（9P 结束） |
+
+板上 GPIO 是固定的，因此针位到 GPIO 的映射也固定（C6 左列 GPIO0..7，
+S3 左列 GPIO1..7）：
+
+| 针位 | C6 GPIO | S3 GPIO |
+|---|---|---|
+| 1 | 16 | TX（die pin 未验证） |
+| 2 | 17 | RX（die pin 未验证） |
+| 3 | 0 | 1 |
+| 4 | 1 | 2 |
+| 5 | 2 | 3 |
+| 6 | 3 | 4 |
+| 7 | 4 | 5 |
+| 8 | 5 | 6 |
+| 9 | 6 | 7 |
+| 10 | 7 | — |
+
+S3 的 `TX`/`RX` 丝印脚在 pin-mux 实测之前不可用；若实测不成立，UART0 只能
+移到 GPIO1/2，第 3..9 针整体顺移，PWM 预算随之减少。
 
 能力差异必须写进绑定校验，不能因为“用途等同”就当成同一能力：
 
@@ -251,10 +275,10 @@ S3 为 9P。不再存在 4 UART 配置：两平台都只有 3 个 UART，全部�
 
 资源规则：
 
-- 第 7、8 针固定 I2C，不随任一 UART 的单/双工状态变化。
+- 第 5、6 针固定 I2C，不随任一 UART 的单/双工状态变化。
 - 第 9 针固定为**高编号 PWM 索引**（输出层最后几路），不得占用低编号主输出。
-- C6 的第 5、6 针改为 LP UART 双工后，原先占用 GPIO5 的 PWM 必须重排到
-  其他引脚；不得同时把 GPIO5 配成 LP UART TX 和 PWM。
+- C6 的第 7、8 针（GPIO4/5）改为 LP UART 双工后，原先占用 GPIO5 的 PWM
+  必须重排到其他引脚；不得同时把 GPIO5 配成 LP UART RX 和 PWM。
 - `TARGET_LP_UART`：C6 保持 1；S3 为 0（无 LP UART 外设）。
 - C6 的 `TARGET_PORT2_ENABLE` 保持 0（HP UART2 不存在）；第三个 UART 由
   LP 驱动路径管理。S3 的 `TARGET_PORT2_ENABLE=1`，绑定 UART2。
