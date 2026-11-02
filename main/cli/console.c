@@ -183,6 +183,9 @@ static bool cmdLogic(int argc, char **argv);
 static bool cmdGvar(int argc, char **argv);
 static bool cmdAdjRange(int argc, char **argv);
 static bool cmdProfile(int argc, char **argv);
+static bool cmdControlProfile(int argc, char **argv);
+static bool cmdShowDebug(int argc, char **argv);
+static bool cmdTestDelay(int argc, char **argv);
 static bool cmdRateProfile(int argc, char **argv);
 static bool cmdBatteryProfile(int argc, char **argv);
 static bool cmdMixerProfile(int argc, char **argv);
@@ -218,6 +221,8 @@ static const consoleCmdDef_t s_defaultCommands[] = {
     { "color", cmdColor, " - configure colors" },
     { "mode_color", cmdStub, " - configure mode and special colors" },
     { "cli_delay", cmdStub, " - CLI Delay\r\n\tDelay in ms" },
+    { "control_profile", cmdControlProfile,
+      " - change control profile\r\n\t[<index>]" },
     { "defaults", cmdDefaults, " - reset to defaults and reboot" },
     { "dfu", cmdStub, " - DFU mode on reboot" },
     { "diff", cmdDiff,
@@ -308,11 +313,13 @@ static const consoleCmdDef_t s_defaultCommands[] = {
     { "smix", cmdSmix,
       " - servo mixer\r\n\t"
       "<rule> <servo> <source> <rate> <speed> <conditionId>\r\n\treset\r\n" },
+    { "showdebug", cmdShowDebug, " - Show debug fields." },
     { "sd_info", cmdStub, " - sdcard info" },
     { "status", cmdStatus, " - show status" },
 #ifndef CONSOLE_NO_SENSOR_TASKS
     { "tasks", cmdTasks, " - show task stats" },
 #endif
+    { "test_delay", cmdTestDelay, " - delay test\r\n\t<ms>" },
     { "temp_sensor", cmdStub, " - change temp sensor settings" },
     { "version", cmdVersion, " - show version" },
     { "wp", cmdWp, " - waypoint list" },
@@ -2456,6 +2463,66 @@ static bool cmdProfile(int argc, char **argv)
     }
     writeStr(CLI_PROFILE_ERROR);
     return false;
+}
+
+/*
+ * iNav cliControlProfile (cli.c:3519-3532): the index is 1-based and selects
+ * the profile that binds both PID and rate settings, then echoes it back.
+ */
+static bool cmdControlProfile(int argc, char **argv)
+{
+    char line[32];
+
+    if (argc == 1) {
+        snprintf(line, sizeof(line), "control_profile %u\r\n",
+                 (unsigned)(systemConfig.current_profile_index + 1));
+        writeStr(line);
+        return true;
+    }
+    if (argc == 2) {
+        long long index;
+
+        if (parseNumeric(argv[1], &index) &&
+            index >= 1 && index <= MAX_PROFILE_COUNT) {
+            setConfigProfile((uint8_t)(index - 1));
+            if (index - 1 < MAX_CONTROL_RATE_PROFILE_COUNT) {
+                setControlRateProfile((uint8_t)(index - 1));
+            }
+            return true;
+        }
+    }
+    writeStr(CLI_PROFILE_ERROR);
+    return false;
+}
+
+/* iNav cliCmdDebug (cli.c:4609-4620) in its DEBUG_NONE branch. */
+static bool cmdShowDebug(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    writeStr("Debug mode is disabled\r\n");
+    return true;
+}
+
+/* iNav cliTestDelay (cli.c:4192): delay then print the elapsed time. */
+static bool cmdTestDelay(int argc, char **argv)
+{
+    char line[64];
+    long long ms;
+    uint32_t start;
+    uint32_t elapsed;
+
+    if (argc != 2 || !parseNumeric(argv[1], &ms) || ms < 0 || ms > 10000) {
+        writeStr("Usage: test_delay <ms>  (max 10000ms)\r\n");
+        return false;
+    }
+    start = platformMicros();
+    platformDelayMs((uint32_t)ms);
+    elapsed = platformMicros() - start;
+    snprintf(line, sizeof(line), "delay %lldms -> %luus\r\n", ms,
+             (unsigned long)elapsed);
+    writeStr(line);
+    return true;
 }
 
 static bool cmdRateProfile(int argc, char **argv)
