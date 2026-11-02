@@ -28,7 +28,7 @@
 #define DUTY_AT_50HZ(us) \
     ((uint32_t)(((uint64_t)(us) * 16384ULL) / 20000ULL))
 
-#define FC_PWM_CHANNELS 5
+#define FC_PWM_CHANNELS 7
 #define FC_THROTTLE_INDEX 2
 #define FC_FAILSAFE_US 1500
 #define FC_THROTTLE_ZERO_US 1000
@@ -605,17 +605,20 @@ void test_manual_and_stab_equivalent_inputs_have_no_servo_jump(void)
     }
 }
 
-void test_five_channel_target_binds_only_five_outputs(void)
+void test_seven_channel_target_binds_all_outputs(void)
 {
-    static const int8_t expectedPins[FC_PWM_CHANNELS] = {0, 1, 2, 3, 5};
+    /* slots 0..5 are LEDC, slot 6 falls on MCPWM channel 0 */
+    static const int8_t expectedPins[6] = {20, 19, 18, 14, 9, 6};
 
     TEST_ASSERT_EQUAL_INT(FC_PWM_CHANNELS, TARGET_PWM_CHANNELS);
-    for (uint8_t channel = 0; channel < FC_PWM_CHANNELS; channel++) {
+    TEST_ASSERT_EQUAL_INT(7, FC_PWM_CHANNELS);
+    for (uint8_t channel = 0; channel < 6; channel++) {
         TEST_ASSERT_TRUE(mockPwmConfiguredLedc(channel));
         TEST_ASSERT_EQUAL_INT(expectedPins[channel], mockPwmLedcPin(channel));
     }
-    TEST_ASSERT_FALSE(mockPwmConfiguredLedc(FC_PWM_CHANNELS));
-    TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(0));
+    TEST_ASSERT_FALSE(mockPwmConfiguredLedc(6));
+    TEST_ASSERT_TRUE(mockPwmConfiguredMcpwm(0));
+    TEST_ASSERT_FALSE(mockPwmConfiguredLedc(7));
 }
 
 void test_output_count_and_no_remap_while_armed(void)
@@ -836,7 +839,7 @@ int main(void)
     RUN_TEST(test_rc_loss_failsafes_without_imu);
     RUN_TEST(test_stab_output_is_clamped_to_pulse_range);
     RUN_TEST(test_manual_and_stab_equivalent_inputs_have_no_servo_jump);
-    RUN_TEST(test_five_channel_target_binds_only_five_outputs);
+    RUN_TEST(test_seven_channel_target_binds_all_outputs);
     RUN_TEST(test_output_count_and_no_remap_while_armed);
     RUN_TEST(test_disarmed_failsafe_within_extended_range_is_safe);
     RUN_TEST(test_pwm_output_failsafe_is_clamped_to_narrow_range);

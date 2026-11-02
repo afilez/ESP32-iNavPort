@@ -19,12 +19,17 @@
 
 #if defined(CONFIG_TARGET_FC_GY87)
 
-/* ESP32-C6 FC_GY87:
- *   UART0    <-> receiver CRSF (420000, GPIO16 TX / GPIO17 RX)
- *   UART1    <-> GNSS          (9600, GPIO6 TX / GPIO7 RX)
- *   LP UART  <- MSP airspeed   (RX GPIO4, TX disabled)
- *   I2C0     -> GY-87 IMU      (SDA GPIO20, SCL GPIO19, 400 kHz)
- *   LEDC 0..4 -> PWM0..4 (GPIO0,1,2,3,5)
+/* ESP32-C6 FC_GY87, unified header layout (docs/fc/s3-platform-float-kernel-plan.md
+ * §3.3.2): USB up, component side to the viewer, digital column top to bottom.
+ *   pin 1/2  UART0 TX/RX   GPIO16 / GPIO17
+ *   pin 3/4  UART1 TX/RX   GPIO0  / GPIO1
+ *   pin 5/6  I2C SCL/SDA   GPIO2  / GPIO3   (400 kHz)
+ *   pin 7/8  LP UART TX/RX GPIO4  / GPIO5
+ *   pin 9    high-index PWM GPIO6
+ *   pin 10   high-index PWM GPIO7
+ *   right    PWM0..4        GPIO20, 19, 18, 14, 9
+ *   WS2812   GPIO8, status LED GPIO15
+ * Protocol is not part of the layout: any UART role is bound at runtime.
  */
 #define TARGET_NAME             "FC_GY87"
 #define TARGET_PORT0_BAUD       420000
@@ -34,8 +39,8 @@
 
 #define TARGET_PORT1_ENABLE     1
 #define TARGET_PORT1_BAUD       9600
-#define TARGET_PORT1_TX         6
-#define TARGET_PORT1_RX         7
+#define TARGET_PORT1_TX         0
+#define TARGET_PORT1_RX         1
 #define TARGET_PORT1_RX_BUF     UART_BUF_GNSS_SIZE
 
 #define TARGET_MSP_PORT         (-1)
@@ -50,23 +55,25 @@
 #define TARGET_PWM_FAILSAFE_US  1500
 
 #define TARGET_I2C_PORT         0
-#define TARGET_I2C_SDA          20
-#define TARGET_I2C_SCL          19
+#define TARGET_I2C_SDA          3
+#define TARGET_I2C_SCL          2
 #define TARGET_I2C_HZ           400000
 
 #define TARGET_LP_UART          1
 #define TARGET_LP_UART_BAUD     115200
-#define TARGET_LP_UART_TX       (-1)
-#define TARGET_LP_UART_RX       4
+#define TARGET_LP_UART_TX       4
+#define TARGET_LP_UART_RX       5
 
 #define TARGET_OUTPUT_SLOTS { \
-    { 0, OUTPUT_DOMAIN_MOTOR, 0, 0 }, \
-    { 1, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
-    { 2, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
-    { 3, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
-    { 5, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 20, OUTPUT_DOMAIN_MOTOR, 0, 0 }, \
+    { 19, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 18, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    { 14, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    {  9, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    {  6, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    {  7, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
 }
-#define TARGET_OUTPUT_SLOT_COUNT 5
+#define TARGET_OUTPUT_SLOT_COUNT 7
 #define TARGET_MOTOR_OUTPUT_COUNT 1
 #define TARGET_PWM_CHANNELS     TARGET_OUTPUT_SLOT_COUNT
 #define TARGET_PWM_MIN_US       1000
@@ -79,7 +86,7 @@
 #define TARGET_THROTTLE_ZERO_US (TARGET_ESC_BIDIRECTIONAL ? 1500 : 1000)
 #define TARGET_PWM_SAFE_US      TARGET_THROTTLE_ZERO_US
 /* ch5 is ARM and is skipped, as on the existing targets */
-#define TARGET_PWM_CHANNEL_MAP  { 1, 2, 3, 4, 6 }
+#define TARGET_PWM_CHANNEL_MAP  { 1, 2, 3, 4, 6, 7, 8 }
 
 /* GPIO8 drives the WS2812 DIN net (strip); GPIO15 is the discrete status LED. */
 #define TARGET_LED_STRIP_GPIO   8

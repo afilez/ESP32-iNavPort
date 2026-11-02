@@ -1886,27 +1886,27 @@ static void test_resource_lists_pins(void)
     expectedAppend("resource\r\n");
     expectedAppend("IO:\r\n");
     expectedAppend("----------------------\r\n");
-    expectedAppend("A00: MOTOR1 OUT\r\n");
-    expectedAppend("A01: SERVO2 OUT\r\n");
-    expectedAppend("A02: SERVO3 OUT\r\n");
-    expectedAppend("A03: SERVO4 OUT\r\n");
-    expectedAppend("A04: SERIAL4 UART RX\r\n");
-    expectedAppend("A05: SERVO5 OUT\r\n");
-    expectedAppend("A06: SERIAL2 UART TX\r\n");
-    expectedAppend("A07: SERIAL2 UART RX\r\n");
+    expectedAppend("A00: SERIAL2 UART TX\r\n");
+    expectedAppend("A01: SERIAL2 UART RX\r\n");
+    expectedAppend("A02: I2C1 SCL\r\n");
+    expectedAppend("A03: I2C1 SDA\r\n");
+    expectedAppend("A04: SERIAL4 UART TX\r\n");
+    expectedAppend("A05: SERIAL4 UART RX\r\n");
+    expectedAppend("A06: SERVO6 OUT\r\n");
+    expectedAppend("A07: SERVO7 OUT\r\n");
     expectedAppend("A08: LED STRIP \r\n");
-    expectedAppend("A09: FREE \r\n");
+    expectedAppend("A09: SERVO5 OUT\r\n");
     expectedAppend("A10: FREE \r\n");
     expectedAppend("A11: FREE \r\n");
     expectedAppend("A12: FREE \r\n");
     expectedAppend("A13: FREE \r\n");
-    expectedAppend("A14: FREE \r\n");
+    expectedAppend("A14: SERVO4 OUT\r\n");
     expectedAppend("A15: STATUS LED \r\n");
     expectedAppend("A16: SERIAL1 UART TX\r\n");
     expectedAppend("A17: SERIAL1 UART RX\r\n");
-    expectedAppend("A18: FREE \r\n");
-    expectedAppend("A19: I2C1 SCL\r\n");
-    expectedAppend("A20: I2C1 SDA\r\n");
+    expectedAppend("A18: SERVO3 OUT\r\n");
+    expectedAppend("A19: SERVO2 OUT\r\n");
+    expectedAppend("A20: MOTOR1 OUT\r\n");
     expectedAppend("A21: FREE \r\n");
     expectedAppend("A22: FREE \r\n");
     expectedAppend("A23: FREE \r\n");
@@ -1927,14 +1927,14 @@ static void test_resource_motor_domain(void)
     fcConsoleStubClearCapture();
 
     outputSlotTestSetDomain(0, OUTPUT_DOMAIN_MOTOR);
-    feedText("resource 0\r\n");
+    feedText("resource 20\r\n");
     processAll();
     outputSlotTestSetDomain(0, OUTPUT_DOMAIN_SERVO);
 
     TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
-                                "A00: MOTOR1 OUT\r\n"));
+                                "A20: MOTOR1 OUT\r\n"));
     TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
-                            "A00: SERVO1 OUT\r\n"));
+                            "A20: SERVO1 OUT\r\n"));
 }
 
 static void test_resource_single_pin(void)
