@@ -499,6 +499,9 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("servo_pwm_rate", 50);
     expectedAppendSetLine("min_command", 1000);
     expectedAppendSetLine("max_throttle", 1850);
+    expectedAppendSetLine("looptime", 500);
+    expectedAppendSetLine("tz_offset", 0);
+    expectedAppendSetLine("tz_automatic_dst", 0);
 }
 
 /*
@@ -2417,11 +2420,11 @@ static void test_msp_error_frame_small_buffer_writes_nothing(void)
 
 static void test_msp_v1_unknown_command_gets_error_frame(void)
 {
-    /* Id 0x00FE (MSP_DEBUG) is not in the command table. Silence here made the
+    /* Id 0x00F8 is not in the command table. Silence here made the
      * Configurator wait for its reply timeout and retry the request every few
      * seconds. */
-    static const uint8_t request[] = {'$', 'M', '<', 0x00, 0xFE, 0xFE};
-    static const uint8_t expected[] = {'$', 'M', '!', 0x00, 0xFE, 0xFE};
+    static const uint8_t request[] = {'$', 'M', '<', 0x00, 0xF8, 0xF8};
+    static const uint8_t expected[] = {'$', 'M', '!', 0x00, 0xF8, 0xF8};
 
     feedBytes(request, (int)sizeof(request));
     processAll();
@@ -2434,12 +2437,12 @@ static void test_msp_v1_unknown_command_gets_error_frame(void)
 
 static void test_msp_v2_unknown_command_gets_error_frame(void)
 {
-    /* 0x00FE is not in the command table; the request was v2, so the error
+    /* 0x00F8 is not in the command table; the request was v2, so the error
      * reply must be v2 as well. */
     static const uint8_t expected[] = {
-        '$', 'X', '!', 0x00, 0xFE, 0x00, 0x00, 0x00, 0xA7
+        '$', 'X', '!', 0x00, 0xF8, 0x00, 0x00, 0x00, 0xEC
     };
-    const uint8_t header[5] = {0x00, 0xFE, 0x00, 0x00, 0x00};
+    const uint8_t header[5] = {0x00, 0xF8, 0x00, 0x00, 0x00};
     uint8_t request[16];
     int pos = 0;
 
@@ -2819,6 +2822,12 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("0", "2000");
     expectedAppendParamLine("max_throttle", 1850);
     expectedAppendGetRange("1000", "2000");
+    expectedAppendParamLine("looptime", 500);
+    expectedAppendGetRange("0", "9000");
+    expectedAppendParamLine("tz_offset", 0);
+    expectedAppendGetRange("-720", "840");
+    expectedAppendParamLine("tz_automatic_dst", 0);
+    expectedAppendGetRange("0", "2");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3205,6 +3214,9 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("servo_pwm_rate", 50);
     expectedAppendParamLine("min_command", 1000);
     expectedAppendParamLine("max_throttle", 1850);
+    expectedAppendParamLine("looptime", 500);
+    expectedAppendParamLine("tz_offset", 0);
+    expectedAppendParamLine("tz_automatic_dst", 0);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3255,6 +3267,9 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("servo_pwm_rate = 50 50 498\r\n");
     expectedAppend("min_command = 1000 0 2000\r\n");
     expectedAppend("max_throttle = 1850 1000 2000\r\n");
+    expectedAppend("looptime = 500 0 9000\r\n");
+    expectedAppend("tz_offset = 0 -720 840\r\n");
+    expectedAppend("tz_automatic_dst = 0 0 2\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3714,6 +3729,9 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("servo_pwm_rate", 50);
     expectedAppendSetLine("min_command", 1000);
     expectedAppendSetLine("max_throttle", 1850);
+    expectedAppendSetLine("looptime", 500);
+    expectedAppendSetLine("tz_offset", 0);
+    expectedAppendSetLine("tz_automatic_dst", 0);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();

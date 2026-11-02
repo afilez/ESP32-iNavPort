@@ -218,6 +218,14 @@ static void test_v1_values(void)
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
             TEST_ASSERT_EQUAL_STRING("-", p->unit);
+        } else if (strcmp(p->name, "looptime") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "tz_offset") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_I32, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
         } else if (strcmp(p->name, "acc_hardware") == 0 ||
                    strcmp(p->name, "baro_hardware") == 0 ||
                    strcmp(p->name, "mag_hardware") == 0 ||
@@ -232,7 +240,8 @@ static void test_v1_values(void)
                    strcmp(p->name, "feature_status_led") == 0 ||
                    strcmp(p->name, "beeper_pin") == 0 ||
                    strcmp(p->name, "receiver_type") == 0 ||
-                   strcmp(p->name, "motor_direction_inverted") == 0) {
+                   strcmp(p->name, "motor_direction_inverted") == 0 ||
+                   strcmp(p->name, "tz_automatic_dst") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);

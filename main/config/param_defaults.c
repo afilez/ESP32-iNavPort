@@ -471,6 +471,13 @@ const paramDefault_t g_paramDefaults[] = {
     { "rate_dynamics_center_weight",      PARAM_DEF_I32, 0,   0,  95,  "-" },
     { "rate_dynamics_end_weight",         PARAM_DEF_I32, 0,   0,  95,  "-" },
 #endif
+
+    /* iNav settings.yaml looptime / tz_offset / tz_automatic_dst.  Appended at
+     * the end so an older storage blob stays a strict prefix of the value
+     * array (storage.c storedParamCount()). */
+    { "looptime",            PARAM_DEF_U16, 500,   0,     9000,  "us" },
+    { "tz_offset",           PARAM_DEF_I32, 0,     -720,  840,   "min" },
+    { "tz_automatic_dst",    PARAM_DEF_U8,  0,     0,     2,     "-" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

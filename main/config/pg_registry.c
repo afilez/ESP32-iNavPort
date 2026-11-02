@@ -154,6 +154,7 @@ static const pgRegistryEntry_t s_groups[] = {
      "vbat_meter_type,vbat_scale,current_meter_scale,current_meter_offset,"
      "current_meter_type,bat_voltage_src"},
     {1003, PG_REGISTRY_VERSION_LAYOUT, "mode_operator",   "mode_operator"},
+    {1011, PG_REGISTRY_VERSION_LAYOUT, "time",            "tz_offset,tz_automatic_dst"},
     {1016, PG_REGISTRY_VERSION_LAYOUT, "logic_conditions", NULL},
     {1019, PG_REGISTRY_VERSION_LAYOUT, "general_settings", "applied_defaults"},
     {2001, PG_REGISTRY_VERSION_LAYOUT, "attitude",        "att_"},
@@ -190,6 +191,13 @@ static const pgRegistryEntry_t s_groups[] = {
      * C1 parameters and would split this block. */
     {2017, PG_REGISTRY_VERSION_LAYOUT, "motor_control",
      "motor_pwm_,servo_pwm_,min_command,max_throttle"},
+    /*
+     * iNav owns looptime in PG_GYRO_CONFIG (10), but that block sits mid-table
+     * while looptime is appended at the tail, so the group would be split and
+     * could not advertise a range.  The tail run gets a local id, like
+     * receiver_primary and the alignment groups above.
+     */
+    {2018, PG_REGISTRY_VERSION_LAYOUT, "gyro_loop_time",  "looptime"},
 };
 
 static int groupCount(void)

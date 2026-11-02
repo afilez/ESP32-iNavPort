@@ -447,6 +447,19 @@ uint8_t mspFcSnapshotMotors(uint16_t *pulseUs)
     return MSP_FC_MOTOR_COUNT;
 }
 
+/*
+ * The fixture supplies the PG blocks directly, so pg.c is not linked and
+ * MSP_RESET_CONF's reset sequence needs the one symbol it owns.
+ */
+void pgResetAll(void)
+{
+}
+
+bool storageSaveForce(void)
+{
+    return true;
+}
+
 bool mspFcSaveConfig(void)
 {
     s_saveCallCount++;
@@ -3325,10 +3338,10 @@ static void test_pg_list_all_groups(void)
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 29 broadcastable groups: servo and logic_conditions own no parameters,
+    /* 31 broadcastable groups: servo and logic_conditions own no parameters,
      * and the mixer's 54 parameters are non-contiguous, so PG_LIST is
-     * 29 * 6 bytes. */
-    TEST_ASSERT_EQUAL_INT(29 * 6, replyLen);
+     * 31 * 6 bytes. */
+    TEST_ASSERT_EQUAL_INT(31 * 6, replyLen);
 
     for (int off = 0; off + 6 <= replyLen; off += 6) {
         uint16_t id = (uint16_t)(reply[off] | (reply[off + 1] << 8));
@@ -3429,10 +3442,10 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 35 registered groups: 29 own parameters, servo, rx_range,
+    /* 36 registered groups: 30 own parameters, servo, rx_range,
      * logic_conditions, control_rate_profiles, system_config and
      * adjustment_ranges own none. */
-    TEST_ASSERT_EQUAL_INT(35, pgRegistryCount());
+    TEST_ASSERT_EQUAL_INT(37, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -3484,6 +3497,7 @@ static void test_pg_registry_ids_and_versions(void)
         {41, "modes"},       {42, "servo"},          {44, "rx_range"},
         {45, "battery_meters"},
         {1003, "mode_operator"},
+        {1011, "time"},
         {1016, "logic_conditions"},
         {1019, "general_settings"},
         {2001, "attitude"},  {2002, "pwm"},  {2003, "sensor_hardware"},
@@ -3491,6 +3505,7 @@ static void test_pg_registry_ids_and_versions(void)
         {2013, "rx2"},        {2014, "receiver_primary"},
         {2015, "board_alignment_angles"}, {2016, "compass_alignment"},
         {2017, "motor_control"},
+        {2018, "gyro_loop_time"},
     };
 
     TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),

@@ -27,6 +27,7 @@
 #include "config/pg_registry.h"
 #include "config/port_config.h"
 #include "config/port_config_defaults.h"
+#include "config/storage.h"
 #include "control/control.h"
 #include "control/mixer.h"
 #include "fc/hil.h"
@@ -118,6 +119,16 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_SET_ACC_TRIM      239
 #define MSP_FC_SET_ADVANCED_CONFIG 91
 #define MSP_FC_SET_VTX_CONFIG      89
+/* iNav v1/v2 commands that were absent from the local table. */
+#define MSP_FC_LOOP_TIME           73
+#define MSP_FC_SET_LOOP_TIME       74
+#define MSP_FC_RESET_CONF         208
+#define MSP_FC_SET_HEAD           211
+#define MSP_FC_RTC                246
+#define MSP_FC_SET_RTC            247
+#define MSP_FC_DEBUG              254
+#define MSP2_COMMON_TZ           0x1001
+#define MSP2_COMMON_SET_TZ       0x1002
 #define MSP2_INAV_GVAR_STATUS    0x2027
 #define MSP2_INAV_PROGRAMMING_PID 0x2028
 #define MSP2_INAV_SET_PROGRAMMING_PID 0x2029
@@ -3314,6 +3325,115 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
     return MSP_FC_SIMULATOR_REPLY_SIZE;
 }
 
+/* iNav fc_msp.c:689-691 writes gyroConfig()->looptime. */
+static void writeLoopTime(uint8_t *reply)
+{
+    int32_t looptime = 0;
+
+    (void)paramGet("looptime", &looptime);
+    putU16(reply, (uint16_t)looptime);
+}
+
+static int handleSetLoopTime(const mspPacket_t *request, uint8_t *reply,
+                             int replySize)
+{
+    int32_t applied;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 2) {
+        return -1;
+    }
+    return paramSet("looptime", readLeU16(request->payload), &applied) ? 0 : -1;
+}
+
+/* iNav fc_msp.c:1465-1477 reports zero when no RTC answered rtcGet(). */
+static void writeRtc(uint8_t *reply)
+{
+    putU32(&reply[0], 0u);
+    putU16(&reply[4], 0u);
+}
+
+static int handleSetRtc(const mspPacket_t *request, uint8_t *reply,
+                        int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    return request->dataSize == 6 ? 0 : -1;
+}
+
+/* iNav fc_msp.c:991-998 emits four raw debug words; none are wired here. */
+static void writeDebugWords(uint8_t *reply)
+{
+    for (int i = 0; i < 4; ++i) {
+        putU16(&reply[i * 2], 0u);
+    }
+}
+
+/* iNav fc_msp.c:1521-1524: tz_offset (i16) then tz_automatic_dst (u8). */
+static void writeTimeZone(uint8_t *reply)
+{
+    int32_t offset = 0;
+    int32_t dst = 0;
+
+    (void)paramGet("tz_offset", &offset);
+    (void)paramGet("tz_automatic_dst", &dst);
+    putU16(&reply[0], (uint16_t)(int16_t)offset);
+    reply[2] = (uint8_t)dst;
+}
+
+static int handleSetTimeZone(const mspPacket_t *request, uint8_t *reply,
+                             int replySize)
+{
+    int32_t applied;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 2 && request->dataSize != 3) {
+        return -1;
+    }
+    if (!paramSet("tz_offset", (int16_t)readLeU16(request->payload), &applied)) {
+        return -1;
+    }
+    if (request->dataSize == 3 &&
+        !paramSet("tz_automatic_dst", request->payload[2], &applied)) {
+        return -1;
+    }
+    return 0;
+}
+
+/*
+ * iNav fc_msp.c:2580-2589 refuses while armed, otherwise resetEEPROM() +
+ * writeEEPROM() + readEEPROM().  The reset order matches cmdDefaults() in
+ * main/cli/console.c so PG blocks do not keep stale values.
+ */
+static int handleResetConf(const mspPacket_t *request, uint8_t *reply,
+                           int replySize)
+{
+    (void)request;
+    (void)reply;
+    (void)replySize;
+    if (rcOutputIsArmed != NULL && rcOutputIsArmed()) {
+        return -1;
+    }
+    (void)paramDefaults();
+    logicConditionsInit();
+    ledConfigInit();
+    mspLegacyConfigInit();
+    portConfigInit();
+    pgResetAll();
+    return storageSaveForce() ? 0 : -1;
+}
+
+/* iNav fc_msp.c:1856-1861: heading hold target; no navigation here. */
+static int handleSetHead(const mspPacket_t *request, uint8_t *reply,
+                         int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    return request->dataSize == 2 ? 0 : -1;
+}
+
 static int handleSetRawRc(const mspPacket_t *request, uint8_t *reply,
                           int replySize)
 {
@@ -4598,6 +4718,17 @@ static const mspFcCommand_t s_commands[] = {
      writeEzTune, NULL},
     {MSP2_INAV_EZ_TUNE_SET, "MSP2_INAV_EZ_TUNE_SET", 0, NULL, NULL,
      handleEzTuneSet},
+    {MSP_FC_LOOP_TIME, "MSP_LOOP_TIME", 2, NULL, writeLoopTime, NULL},
+    {MSP_FC_SET_LOOP_TIME, "MSP_SET_LOOP_TIME", 0, NULL, NULL,
+     handleSetLoopTime},
+    {MSP_FC_RTC, "MSP_RTC", 6, NULL, writeRtc, NULL},
+    {MSP_FC_SET_RTC, "MSP_SET_RTC", 0, NULL, NULL, handleSetRtc},
+    {MSP_FC_DEBUG, "MSP_DEBUG", 8, NULL, writeDebugWords, NULL},
+    {MSP2_COMMON_TZ, "MSP2_COMMON_TZ", 3, NULL, writeTimeZone, NULL},
+    {MSP2_COMMON_SET_TZ, "MSP2_COMMON_SET_TZ", 0, NULL, NULL,
+     handleSetTimeZone},
+    {MSP_FC_RESET_CONF, "MSP_RESET_CONF", 0, NULL, NULL, handleResetConf},
+    {MSP_FC_SET_HEAD, "MSP_SET_HEAD", 0, NULL, NULL, handleSetHead},
 };
 
 static const mspFcCommand_t *findCommand(uint16_t cmd)

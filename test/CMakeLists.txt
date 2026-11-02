@@ -558,7 +558,7 @@ foreach(port_target ${PORT_CONFIG_TARGETS})
         ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
         ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
         ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
-        ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
         ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
         ${CMAKE_SOURCE_DIR}/../main/control/pid.c
         ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
