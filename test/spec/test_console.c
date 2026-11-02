@@ -1890,8 +1890,8 @@ static void test_resource_lists_pins(void)
     expectedAppend("A01: SERIAL2 UART RX\r\n");
     expectedAppend("A02: I2C1 SCL\r\n");
     expectedAppend("A03: I2C1 SDA\r\n");
-    expectedAppend("A04: SERIAL4 UART TX\r\n");
-    expectedAppend("A05: SERIAL4 UART RX\r\n");
+    expectedAppend("A04: SERIAL3 UART TX\r\n");
+    expectedAppend("A05: SERIAL3 UART RX\r\n");
     expectedAppend("A06: SERVO6 OUT\r\n");
     expectedAppend("A07: SERVO7 OUT\r\n");
     expectedAppend("A08: LED STRIP \r\n");

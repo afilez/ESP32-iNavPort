@@ -12,6 +12,8 @@
 
 #include "msp_fc.h"
 
+#include "uart/uart_config.h"
+
 #include <limits.h>
 #include <math.h>
 #include <stddef.h>
@@ -1877,7 +1879,7 @@ static int handlePgList(const mspPacket_t *request, uint8_t *reply, int replySiz
  */
 #define MSP_FC_SERIAL_PORT_ENTRY_SIZE 9
 #define MSP_FC_SERIAL_CONFIG_SIZE \
-    (PORT_CONFIG_PORT_COUNT * MSP_FC_SERIAL_PORT_ENTRY_SIZE)
+    (PORT_CONFIG_RUNTIME_PORT_COUNT * MSP_FC_SERIAL_PORT_ENTRY_SIZE)
 
 static int handleSerialConfigRead(const mspPacket_t *request, uint8_t *reply,
                                   int replySize)
@@ -1889,9 +1891,14 @@ static int handleSerialConfigRead(const mspPacket_t *request, uint8_t *reply,
         !portConfigGetSerialConfig(&current)) {
         return -1;
     }
-    for (uint8_t i = 0; i < PORT_CONFIG_PORT_COUNT; ++i) {
+    for (uint8_t i = 0; i < PORT_CONFIG_RUNTIME_PORT_COUNT; ++i) {
         uint8_t *entry = &reply[i * MSP_FC_SERIAL_PORT_ENTRY_SIZE];
-        const serialPortConfig_t *row = &current.portConfigs[i];
+        /* The third visible port is the LP controller, which lives on the
+         * internal port 3; the numbering stays contiguous for the client. */
+        uint8_t internal = (i + 1U == PORT_CONFIG_RUNTIME_PORT_COUNT)
+                               ? UART_PORT_LP
+                               : i;
+        const serialPortConfig_t *row = &current.portConfigs[internal];
 
         entry[0] = i;
         putU32(&entry[1], row->functionMask);
@@ -1925,6 +1932,9 @@ static int handleSerialConfigWrite(const mspPacket_t *request, uint8_t *reply,
 
         if (identifier >= PORT_CONFIG_PORT_COUNT) {
             return -1;
+        }
+        if (identifier + 1U == PORT_CONFIG_RUNTIME_PORT_COUNT) {
+            identifier = UART_PORT_LP;
         }
         for (uint8_t b = 0; b < SERIAL_BAUD_SLOT_COUNT; ++b) {
             if (entry[5 + b] >= serialBaudCount()) {

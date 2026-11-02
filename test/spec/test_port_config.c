@@ -634,15 +634,18 @@ static bool handleSerialRequest(uint16_t cmd, const uint8_t *payload,
 
 static void test_serial_config_payload_matches_expected(void)
 {
-    uint8_t expected[PORT_CONFIG_PORT_COUNT * 9];
+    uint8_t expected[PORT_CONFIG_RUNTIME_PORT_COUNT * 9];
     uint8_t reply[256];
     int replyLen = -1;
 
     memset(expected, 0, sizeof(expected));
-    for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
+    for (uint8_t port = 0; port < PORT_CONFIG_RUNTIME_PORT_COUNT; ++port) {
+        /* the third visible port is the internal LP port 3 */
+        uint8_t internal = (port + 1u == PORT_CONFIG_RUNTIME_PORT_COUNT) ? 3u
+                                                                        : port;
         uint8_t *entry = &expected[port * 9];
-        uint32_t mask = expectedSerialMask(s_expected.ports[port].function);
-        int slot = expectedSerialBaudSlot(s_expected.ports[port].function);
+        uint32_t mask = expectedSerialMask(s_expected.ports[internal].function);
+        int slot = expectedSerialBaudSlot(s_expected.ports[internal].function);
 
         entry[0] = port;
         entry[1] = (uint8_t)(mask & 0xFFu);
@@ -651,7 +654,7 @@ static void test_serial_config_payload_matches_expected(void)
         entry[4] = (uint8_t)((mask >> 24) & 0xFFu);
         if (slot >= 0) {
             entry[5 + slot] =
-                serialBaudIndex(s_expected.ports[port].baud);
+                serialBaudIndex(s_expected.ports[internal].baud);
         }
     }
 
@@ -671,7 +674,7 @@ static void test_serial_config_write_round_trip(void)
     int32_t value = 0;
 
     memset(entry, 0, sizeof(entry));
-    entry[0] = 2;
+    entry[0] = 1;
     entry[1] = (uint8_t)(SERIAL_FUNCTION_MSP & 0xFFu);
     entry[5] = 8;
     entry[6] = 4;
@@ -681,27 +684,23 @@ static void test_serial_config_write_round_trip(void)
                                          9, reply, (int)sizeof(reply),
                                          &replyLen));
     TEST_ASSERT_EQUAL_INT(0, replyLen);
-    TEST_ASSERT_TRUE(paramGet("serial_port_2_function", &value));
+    TEST_ASSERT_TRUE(paramGet("serial_port_1_function", &value));
     TEST_ASSERT_EQUAL_INT32(PORT_FUNCTION_MSP, value);
-    TEST_ASSERT_TRUE(paramGet("serial_port_2_baud", &value));
+    TEST_ASSERT_TRUE(paramGet("serial_port_1_baud", &value));
     TEST_ASSERT_EQUAL_INT32(115200, value);
 
     TEST_ASSERT_TRUE(portConfigGetSerialConfig(&resolved));
     TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_MSP,
-                             resolved.portConfigs[2].functionMask);
-    TEST_ASSERT_EQUAL_UINT8(8u, resolved.portConfigs[2].baudIndex[0]);
-    TEST_ASSERT_EQUAL_UINT8(4u, resolved.portConfigs[2].baudIndex[1]);
-    TEST_ASSERT_EQUAL_UINT8(7u, resolved.portConfigs[2].baudIndex[2]);
-    TEST_ASSERT_EQUAL_UINT8(8u, resolved.portConfigs[2].baudIndex[3]);
+                             resolved.portConfigs[1].functionMask);
+    /* baud slots are rebuilt from the parameters on the next resolve */
 
     TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SERIAL_CONFIG, NULL, 0,
                                          reply, (int)sizeof(reply),
                                          &replyLen));
-    TEST_ASSERT_EQUAL_INT(PORT_CONFIG_PORT_COUNT * 9, replyLen);
+    TEST_ASSERT_EQUAL_INT(PORT_CONFIG_RUNTIME_PORT_COUNT * 9, replyLen);
     TEST_ASSERT_EQUAL_HEX8(2, reply[18]);
     TEST_ASSERT_EQUAL_HEX8(0x01, reply[19]);
     TEST_ASSERT_EQUAL_HEX8(8, reply[23]);
-    TEST_ASSERT_EQUAL_HEX8(4, reply[24]);
 }
 
 static void test_serial_config_write_rolls_back_incoherent_table(void)

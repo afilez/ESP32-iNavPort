@@ -1705,8 +1705,7 @@ static void test_serial_config_payload(void)
     const uint8_t expected[] = {
         0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x01, 0x02, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00,
-        0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x03, 0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00,
+        0x02, 0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00,
     };
     uint8_t reply[256];
     int replyLen = -1;
@@ -1725,28 +1724,28 @@ static void test_serial_config_write_round_trip(void)
     int replyLen = -1;
     int32_t value = 0;
 
-    buildSerialConfigEntry(entry, 2, 0u, 0, 0, 0, 0);
+    buildSerialConfigEntry(entry, 1, 0u, 0, 0, 0, 0);
     TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
                                          9, reply, (int)sizeof(reply),
                                          &replyLen));
     TEST_ASSERT_EQUAL_INT(0, replyLen);
-    TEST_ASSERT_TRUE(paramGet("serial_port_2_function", &value));
+    TEST_ASSERT_TRUE(paramGet("serial_port_1_function", &value));
     TEST_ASSERT_EQUAL_INT32(PORT_FUNCTION_NONE, value);
 
-    buildSerialConfigEntry(entry, 2, 1u << 0, 8, 0, 0, 0);
+    buildSerialConfigEntry(entry, 1, 1u << 0, 8, 0, 0, 0);
     TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
                                          9, reply, (int)sizeof(reply),
                                          &replyLen));
     TEST_ASSERT_EQUAL_INT(0, replyLen);
-    TEST_ASSERT_TRUE(paramGet("serial_port_2_function", &value));
+    TEST_ASSERT_TRUE(paramGet("serial_port_1_function", &value));
     TEST_ASSERT_EQUAL_INT32(PORT_FUNCTION_MSP, value);
-    TEST_ASSERT_TRUE(paramGet("serial_port_2_baud", &value));
+    TEST_ASSERT_TRUE(paramGet("serial_port_1_baud", &value));
     TEST_ASSERT_EQUAL_INT32(115200, value);
 
     TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SERIAL_CONFIG, NULL, 0,
                                          reply, (int)sizeof(reply),
                                          &replyLen));
-    TEST_ASSERT_EQUAL_INT(PORT_CONFIG_PORT_COUNT * 9, replyLen);
+    TEST_ASSERT_EQUAL_INT(PORT_CONFIG_RUNTIME_PORT_COUNT * 9, replyLen);
     TEST_ASSERT_EQUAL_HEX8(2, reply[18]);
     TEST_ASSERT_EQUAL_HEX8(0x01, reply[19]);
     TEST_ASSERT_EQUAL_HEX8(0x00, reply[20]);
@@ -1756,9 +1755,6 @@ static void test_serial_config_write_round_trip(void)
     TEST_ASSERT_EQUAL_HEX8(0x00, reply[24]);
     TEST_ASSERT_EQUAL_HEX8(0x00, reply[25]);
     TEST_ASSERT_EQUAL_HEX8(0x00, reply[26]);
-    TEST_ASSERT_EQUAL_HEX8(3, reply[27]);
-    TEST_ASSERT_EQUAL_HEX8(0x01, reply[28]);
-    TEST_ASSERT_EQUAL_HEX8(0x08, reply[32]);
 }
 
 static void test_serial_config_write_rejects_invalid_frames(void)

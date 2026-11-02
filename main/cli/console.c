@@ -3524,12 +3524,12 @@ static void resourceClaimPin(int pin, resourceClaim_t *claim)
 
 #ifdef TARGET_LP_UART_TX
     if (TARGET_LP_UART_TX >= 0 && pin == TARGET_LP_UART_TX) {
-        resourceAddClaim(claim, "SERIAL", 4, "UART TX");
+        resourceAddClaim(claim, "SERIAL", 3, "UART TX");
     }
 #endif
 #ifdef TARGET_LP_UART_RX
     if (TARGET_LP_UART_RX >= 0 && pin == TARGET_LP_UART_RX) {
-        resourceAddClaim(claim, "SERIAL", 4, "UART RX");
+        resourceAddClaim(claim, "SERIAL", 3, "UART RX");
     }
 #endif
 
