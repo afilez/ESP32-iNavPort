@@ -664,6 +664,23 @@ calibState_t calibGetState(void)
     return s_state;
 }
 
+uint8_t calibAccelFaceMask(void)
+{
+    uint8_t face = 0;
+
+    if (s_state == CALIB_ACCEL) {
+        while (face < CALIB_ACCEL_FACES &&
+               s_faceCount[face] >= CALIB_ACCEL_SAMPLES_PER_FACE) {
+            ++face;
+        }
+        return (uint8_t)((1u << face) - 1u);
+    }
+    if ((s_result.validMask & CALIB_VALID_ACCEL) != 0u) {
+        return (uint8_t)((1u << CALIB_ACCEL_FACES) - 1u);
+    }
+    return 0u;
+}
+
 uint8_t calibGetProgress(void)
 {
     return s_progress;

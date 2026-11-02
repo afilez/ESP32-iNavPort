@@ -96,7 +96,7 @@ bool bmp180BaroInit(baroDev_t *baro)
 
 bool bmp180BaroStart(baroDev_t *baro)
 {
-    if (baro == NULL || !baro->dev.healthy || s_state != BMP_IDLE) {
+    if (baro == NULL || s_state != BMP_IDLE) {
         return false;
     }
     if (!startMeasurement(baro, BMP_CMD_TEMP)) {

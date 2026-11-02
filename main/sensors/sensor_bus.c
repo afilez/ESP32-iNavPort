@@ -643,7 +643,7 @@ static bool baroInitBmp180(uint8_t address, probeSummary_t *summary)
     result.status = SENSOR_PROBE_OK;
     result.whoAmI = s_baroDev.dev.whoAmI;
     result.whoAmIValid = s_baroDev.dev.whoAmIValid;
-    result.driverName = "BMP180";
+    result.driverName = "BMP085";
     probeRecord(summary, address, &result);
     return true;
 }
@@ -821,9 +821,10 @@ static void baroService(void)
 
     uint32_t errors = s_baroDev.dev.errors - errorsBefore;
     if (errors != 0U) {
+        /* Count the error but keep the device usable: the driver abandons the
+         * in-flight conversion and returns to idle, so the next start retries.
+         * Latching healthy = false here stopped every later start. */
         s_health.baroErrors += errors;
-        s_baroDev.dev.healthy = false;
-        s_haveBaro = false;
     }
 }
 

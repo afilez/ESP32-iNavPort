@@ -1614,7 +1614,7 @@ static void test_forced_baro_hardware_selects_bmp180(void)
     TEST_ASSERT_TRUE(sensorBusProbeStatus(SENSOR_CLASS_BARO, &probe, NULL,
                                           NULL, NULL, &name));
     TEST_ASSERT_EQUAL_INT(SENSOR_PROBE_OK, probe);
-    TEST_ASSERT_EQUAL_STRING("BMP180", name);
+    TEST_ASSERT_EQUAL_STRING("BMP085", name);
 
     sensorBusTestReset();
     mockReset();

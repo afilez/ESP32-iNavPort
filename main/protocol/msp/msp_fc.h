@@ -74,6 +74,8 @@ void mspFcWriteInavMixer(uint8_t *reply);
 /* Calibration and reboot.  iNav names 68 MSP_REBOOT (msp_protocol.h:178). */
 #define MSP_FC_CALIBRATION_DATA     14  /* iNav msp_protocol.h:110 */
 #define MSP_FC_SET_CALIBRATION_DATA 15  /* iNav msp_protocol.h:111 */
+#define MSP_FC_ACC_CALIBRATION     205  /* iNav msp_protocol.h:296 */
+#define MSP_FC_MAG_CALIBRATION     206  /* iNav msp_protocol.h:297 */
 #define MSP_FC_SET_REBOOT           68  /* iNav msp_protocol.h:178 */
 
 /*

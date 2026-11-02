@@ -3186,9 +3186,7 @@ static void writeCalibrationData(uint8_t *reply)
 {
     const calibResult_t *result = calibGetResult();
 
-    reply[0] = (result->validMask & CALIB_VALID_ACCEL) != 0u
-                   ? MSP_FC_CALIB_AXIS_ALL
-                   : 0u;
+    reply[0] = calibAccelFaceMask();
     for (int axis = 0; axis < 3; ++axis) {
         putU16(&reply[1 + axis * 2], (uint16_t)result->accelOffset[axis]);
     }
@@ -3239,6 +3237,40 @@ static int handleCalibrationDataSet(const mspPacket_t *request, uint8_t *reply,
     }
 
     return calibSetAccelCalibration(&trim) ? 0 : -1;
+}
+
+/*
+ * MSP_ACC_CALIBRATION (205), no payload
+ * (iNav fc_msp.c:4237-4240): start the six-face accelerometer calibration and
+ * ACK immediately; the Configurator polls MSP_CALIBRATION_DATA for the face
+ * bitmap while the state machine collects the samples.
+ */
+static int handleAccCalibration(const mspPacket_t *request, uint8_t *reply,
+                                int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 0) {
+        return -1;
+    }
+    return calibStart(CALIB_ACCEL) ? 0 : -1;
+}
+
+/*
+ * MSP_MAG_CALIBRATION (206), no payload
+ * (iNav fc_msp.c:4242-4245): the configurator sends one byte (the timeout, 120
+ * in iNav) but the value is not used here; the state machine runs until the
+ * sphere fit completes or CALIB_TIMEOUT_MS elapses.
+ */
+static int handleMagCalibration(const mspPacket_t *request, uint8_t *reply,
+                                int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize > 1) {
+        return -1;
+    }
+    return calibStart(CALIB_MAG) ? 0 : -1;
 }
 
 /*
@@ -4217,6 +4249,10 @@ static const mspFcCommand_t s_commands[] = {
      MSP_FC_CALIBRATION_DATA_SIZE, NULL, writeCalibrationData, NULL},
     {MSP_FC_SET_CALIBRATION_DATA, "MSP_SET_CALIBRATION_DATA", 0, NULL, NULL,
      handleCalibrationDataSet},
+    {MSP_FC_ACC_CALIBRATION, "MSP_ACC_CALIBRATION", 0, NULL, NULL,
+     handleAccCalibration},
+    {MSP_FC_MAG_CALIBRATION, "MSP_MAG_CALIBRATION", 0, NULL, NULL,
+     handleMagCalibration},
     {MSP_FC_SET_REBOOT, "MSP_SET_REBOOT", 0, NULL, NULL, handleReboot},
     {MSP_FC_EEPROM_WRITE, "MSP_EEPROM_WRITE", 0, NULL, NULL,
      handleEepromWrite},
