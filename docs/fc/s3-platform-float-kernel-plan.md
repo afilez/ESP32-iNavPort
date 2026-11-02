@@ -292,6 +292,30 @@ C6 的 GPIO 映射沿用 `docs/hardware_design.md` 与
 `docs/crsf_pwm_target_design.md` §2.2，本方案不重复。S3 的 GPIO 在实施时按
 本布局落到 `target_config.h`，本文不预填。
 
+### 3.3.3 PWM 引脚预算
+
+右列 10P 去掉三根电源（5V/GND/3.3V），再去掉固定的状态 LED（GPIO15）与
+WS2812（GPIO8），固定可作 PWM 的是 **GPIO20 / 19 / 18 / 14 / 9，共 5 路**，
+按低索引主输出使用。左列第 9、10 针（GPIO6 / GPIO7）作**高索引 PWM**，共
+2 路。
+
+| 条件 | PWM 路数 | 增减 |
+|---|---|---|
+| 默认：LED + 灯带 + LP 双工 | **7** | 右 5 + 左 2 |
+| 禁用状态 LED 与灯带 | **9** | + GPIO15 + GPIO8 |
+| 再叠加 MSP 单工（LP TX 关闭，释放 GPIO4） | **10** | + GPIO4 |
+
+约束（互斥关系，绑定校验必须拒绝同时占用）：
+
+- GPIO15 作 PWM 时不再驱动状态 LED；GPIO8 作 PWM 时不再驱动 WS2812。
+- GPIO4 作 PWM 要求 LP UART 只收（`TARGET_LP_UART_TX = -1`），否则与 LP TX 冲突。
+- 左侧 GPIO6/7 只作高索引 PWM，不得占用低编号主输出；低索引固定来自右列。
+- 7 路是默认上限，9/10 路属于“关闭指示”与“单工”取舍后的扩展，不是默认配置。
+
+代码侧影响：默认 7 路需要把 `TARGET_OUTPUT_SLOT_COUNT` 从 5 扩到 7，
+槽表为 `GPIO20/19/18/14/9`（低索引，含电机）+ `GPIO6/7`（高索引）；扩到
+9/10 时再按上表追加 `GPIO15/8/4`，并同时取消对应的 LED/灯带绑定。
+
 C6 第 10P 与另一面 PWM 未分配，暂不定义。
 
 ### 3.4 sdkconfig
