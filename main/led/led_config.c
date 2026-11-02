@@ -2,6 +2,7 @@
 
 #include "config/param.h"
 
+#include <stdio.h>
 #include <string.h>
 
 /*
@@ -12,6 +13,7 @@
 extern bool ledStripInit(uint8_t gpio, uint16_t length)
     __attribute__((weak));
 extern uint16_t ledStripLength(void) __attribute__((weak));
+extern bool ledStripReady(void) __attribute__((weak));
 extern bool ledStripWrite(void) __attribute__((weak));
 extern bool ledStripSetPixel(uint16_t index, uint8_t r, uint8_t g, uint8_t b)
     __attribute__((weak));
@@ -69,15 +71,19 @@ void ledConfigSetStripPin(int8_t pin)
 
 uint16_t ledConfigStripLength(void)
 {
-    int32_t length = paramValue("ledstrip_length", 1);
+    const ledConfig_t empty = {0};
+    uint16_t count = 0;
 
-    if (length < 1) {
-        return 1;
+    /*
+     * iNav io/ledstrip.c updateLedCount(): the strip ends at the first all-zero
+     * ledConfig_t.  The length is a property of the configuration, not a
+     * separate setting.
+     */
+    while (count < LED_CONFIG_MAX_STRIP_LENGTH &&
+           memcmp(&s_configs[count], &empty, sizeof(empty)) != 0) {
+        count++;
     }
-    if (length > (int32_t)LED_CONFIG_MAX_STRIP_LENGTH) {
-        return LED_CONFIG_MAX_STRIP_LENGTH;
-    }
-    return (uint16_t)length;
+    return count == 0u ? 1u : count;
 }
 
 bool ledConfigFeatureEnabled(void)
@@ -92,8 +98,19 @@ static bool stripIsArmed(void)
 
 bool ledConfigApplyStrip(void)
 {
+    static bool s_logged;
     uint16_t length = ledConfigStripLength();
+    bool ok;
 
+    (void)paramSet("ledstrip_length", (int32_t)length, NULL);
+    if (!s_logged) {
+        s_logged = true;
+        printf("led: apply len=%u feat=%d pin=%d armed=%d ready=%d initfn=%d lenfn=%d\n",
+               (unsigned)length, (int)ledConfigFeatureEnabled(),
+               (int)s_stripPin, (int)stripIsArmed(),
+               (int)(ledStripReady != NULL && ledStripReady()),
+               (int)(ledStripInit != NULL), (int)(ledStripLength != NULL));
+    }
     if (!ledConfigFeatureEnabled() || ledStripInit == NULL ||
         ledStripLength == NULL) {
         return false;
@@ -101,21 +118,13 @@ bool ledConfigApplyStrip(void)
     if (stripIsArmed()) {
         return true;
     }
-    if (ledStripLength() == length) {
+    if (ledStripReady != NULL && ledStripReady() &&
+        ledStripLength() == length) {
         return true;
     }
-    return ledStripInit((uint8_t)s_stripPin, length);
-}
-
-bool ledConfigSetStripLength(uint16_t length)
-{
-    if (length < 1u || length > LED_CONFIG_MAX_STRIP_LENGTH) {
-        return false;
-    }
-    if (!paramSet("ledstrip_length", (int32_t)length, NULL)) {
-        return false;
-    }
-    return ledConfigApplyStrip();
+    ok = ledStripInit((uint8_t)s_stripPin, length);
+    printf("led: strip init -> %d\n", ok ? 1 : 0);
+    return ok;
 }
 
 bool ledConfigSetFeatureEnabled(bool enabled)
@@ -138,20 +147,64 @@ bool ledConfigSetVisualBeeper(bool enabled)
 
 void ledConfigHsvToRgb(const ledHsv_t *hsv, uint8_t *r, uint8_t *g, uint8_t *b)
 {
-    uint32_t h = hsv->h % 360u;
-    uint32_t region = h / 60u;
-    uint32_t remainder = h % 60u;
-    uint8_t p = (uint8_t)((hsv->v * (255u - hsv->s)) / 255u);
-    uint8_t q = (uint8_t)((hsv->v * (255u - ((hsv->s * remainder) / 60u))) / 255u);
-    uint8_t t = (uint8_t)((hsv->v * (255u - ((hsv->s * (60u - remainder)) / 60u))) / 255u);
+    /*
+     * iNav common/colorconversion.c hsvToRgb24(): `s` is inverted saturation
+     * (sat = 255 - s), so s == 0 is fully saturated and s == 255 is grey/white.
+     * Using the usual HSV convention swapped green and white.
+     */
+    uint16_t val;
+    uint16_t sat;
+    uint32_t base;
+    uint16_t hue;
 
-    switch (region) {
-    case 0:  *r = hsv->v; *g = t;       *b = p;       break;
-    case 1:  *r = q;      *g = hsv->v; *b = p;       break;
-    case 2:  *r = p;      *g = hsv->v; *b = t;       break;
-    case 3:  *r = p;      *g = q;      *b = hsv->v;  break;
-    case 4:  *r = t;      *g = p;      *b = hsv->v;  break;
-    default: *r = hsv->v; *g = p;      *b = q;       break;
+    if (hsv == NULL || r == NULL || g == NULL || b == NULL) {
+        return;
+    }
+
+    val = hsv->v;
+    sat = (uint16_t)(255u - hsv->s);
+    hue = (uint16_t)(hsv->h % 360u);
+
+    if (sat == 0u) {
+        *r = (uint8_t)val;
+        *g = (uint8_t)val;
+        *b = (uint8_t)val;
+        return;
+    }
+
+    base = ((255u - sat) * val) >> 8;
+
+    switch (hue / 60u) {
+    case 0:
+        *r = (uint8_t)val;
+        *g = (uint8_t)((((val - base) * hue) / 60u) + base);
+        *b = (uint8_t)base;
+        break;
+    case 1:
+        *r = (uint8_t)((((val - base) * (60u - (hue % 60u))) / 60u) + base);
+        *g = (uint8_t)val;
+        *b = (uint8_t)base;
+        break;
+    case 2:
+        *r = (uint8_t)base;
+        *g = (uint8_t)val;
+        *b = (uint8_t)((((val - base) * (hue % 60u)) / 60u) + base);
+        break;
+    case 3:
+        *r = (uint8_t)base;
+        *g = (uint8_t)((((val - base) * (60u - (hue % 60u))) / 60u) + base);
+        *b = (uint8_t)val;
+        break;
+    case 4:
+        *r = (uint8_t)((((val - base) * (hue % 60u)) / 60u) + base);
+        *g = (uint8_t)base;
+        *b = (uint8_t)val;
+        break;
+    default:
+        *r = (uint8_t)val;
+        *g = (uint8_t)base;
+        *b = (uint8_t)((((val - base) * (60u - (hue % 60u))) / 60u) + base);
+        break;
     }
 }
 
@@ -223,6 +276,9 @@ bool ledConfigSet(uint16_t index, const ledConfig_t *config)
         return false;
     }
     s_configs[index] = sanitize(config);
+    /* Keep the legacy parameter in step; the configuration is the only source
+     * of the length (iNav updateLedCount). */
+    (void)paramSet("ledstrip_length", (int32_t)ledConfigStripLength(), NULL);
     return true;
 }
 

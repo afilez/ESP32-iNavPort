@@ -2241,30 +2241,29 @@ static void test_led_strip_modecolor_set_rejects_invalid(void)
                                   &replyLen));
 }
 
-static void test_led_strip_length_and_feature_round_trip(void)
+static void test_led_strip_length_derives_from_config(void)
 {
-    const uint16_t lengths[] = {1, 8, 128};
+    ledConfig_t config;
     int32_t value = 0;
 
-    for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++) {
-        TEST_ASSERT_TRUE(ledConfigSetStripLength(lengths[i]));
-        TEST_ASSERT_EQUAL_UINT16(lengths[i], ledStripLength());
-        TEST_ASSERT_TRUE(paramGet("ledstrip_length", &value));
-        TEST_ASSERT_EQUAL_INT32(lengths[i], value);
+    /* iNav updateLedCount(): the strip ends at the first all-zero entry. */
+    memset(&config, 0, sizeof(config));
+    config.function = 1;
+    for (uint16_t i = 0; i < 8; i++) {
+        TEST_ASSERT_TRUE(ledConfigSet(i, &config));
     }
-    TEST_ASSERT_FALSE(ledConfigSetStripLength(0));
-    TEST_ASSERT_FALSE(ledConfigSetStripLength(129));
-    TEST_ASSERT_EQUAL_UINT16(128, ledStripLength());
+    TEST_ASSERT_EQUAL_UINT16(8, ledConfigStripLength());
+    TEST_ASSERT_TRUE(paramGet("ledstrip_length", &value));
+    TEST_ASSERT_EQUAL_INT32(8, value);
+
+    memset(&config, 0, sizeof(config));
+    TEST_ASSERT_TRUE(ledConfigSet(5, &config));
+    TEST_ASSERT_EQUAL_UINT16(5, ledConfigStripLength());
 
     TEST_ASSERT_TRUE(ledConfigSetFeatureEnabled(false));
     TEST_ASSERT_FALSE(ledConfigFeatureEnabled());
-    TEST_ASSERT_FALSE(ledConfigStripWrite());
-    TEST_ASSERT_FALSE(ledConfigSetStripLength(8));
-    TEST_ASSERT_EQUAL_UINT16(128, ledStripLength());
-
     TEST_ASSERT_TRUE(ledConfigSetFeatureEnabled(true));
     TEST_ASSERT_TRUE(ledConfigFeatureEnabled());
-    TEST_ASSERT_EQUAL_UINT16(8, ledStripLength());
 }
 
 static void test_led_strip_config_ex_set_rejects_malformed(void)
@@ -5535,7 +5534,7 @@ int main(void)
     RUN_TEST(test_led_strip_config_ex_set_rejects_malformed);
     RUN_TEST(test_led_strip_modecolor_round_trip);
     RUN_TEST(test_led_strip_modecolor_set_rejects_invalid);
-    RUN_TEST(test_led_strip_length_and_feature_round_trip);
+    RUN_TEST(test_led_strip_length_derives_from_config);
     RUN_TEST(test_status_ex_payload);
     RUN_TEST(test_status_ex_disarmed);
     RUN_TEST(test_servo_configurations_payload);

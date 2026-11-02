@@ -15,6 +15,8 @@
 
 #include "hal_ws2812.h"
 
+#include <stdio.h>
+
 #include "driver/rmt_encoder.h"
 #include "driver/rmt_tx.h"
 
@@ -82,9 +84,15 @@ bool halWs2812Init(uint8_t gpio)
     channelConfig.mem_block_symbols = WS2812_MEM_BLOCK_SYMBOLS;
     channelConfig.trans_queue_depth = 1;
 
-    if (rmt_new_tx_channel(&channelConfig, &s_txChannel) != ESP_OK) {
-        s_txChannel = NULL;
-        return false;
+    {
+        esp_err_t err = rmt_new_tx_channel(&channelConfig, &s_txChannel);
+
+        if (err != ESP_OK) {
+            s_txChannel = NULL;
+            printf("ws2812: rmt_new_tx_channel(gpio %u) failed: %s\n",
+                   (unsigned)gpio, esp_err_to_name(err));
+            return false;
+        }
     }
 
     static const rmt_copy_encoder_config_t encoderConfig;
@@ -94,12 +102,17 @@ bool halWs2812Init(uint8_t gpio)
         return false;
     }
 
-    if (rmt_enable(s_txChannel) != ESP_OK) {
-        rmt_del_encoder(s_copyEncoder);
-        rmt_del_channel(s_txChannel);
-        s_copyEncoder = NULL;
-        s_txChannel = NULL;
-        return false;
+    {
+        esp_err_t err = rmt_enable(s_txChannel);
+
+        if (err != ESP_OK) {
+            printf("ws2812: rmt_enable failed: %s\n", esp_err_to_name(err));
+            rmt_del_encoder(s_copyEncoder);
+            rmt_del_channel(s_txChannel);
+            s_copyEncoder = NULL;
+            s_txChannel = NULL;
+            return false;
+        }
     }
 
     s_gpio = gpio;
@@ -129,13 +142,29 @@ bool halWs2812WriteFrame(const uint8_t *grb, uint16_t count)
     symbolCount++;
 
     transmitConfig.loop_count = 0;
-    if (rmt_transmit(s_txChannel, s_copyEncoder, s_symbols,
-                     symbolCount * sizeof(rmt_symbol_word_t),
-                     &transmitConfig) != ESP_OK) {
-        return false;
-    }
+    {
+        static bool s_txErrorLogged;
+        esp_err_t err = rmt_transmit(s_txChannel, s_copyEncoder, s_symbols,
+                                     symbolCount * sizeof(rmt_symbol_word_t),
+                                     &transmitConfig);
 
-    return rmt_tx_wait_all_done(s_txChannel, txTimeoutMs(count)) == ESP_OK;
+        if (err != ESP_OK) {
+            if (!s_txErrorLogged) {
+                s_txErrorLogged = true;
+                printf("ws2812: rmt_transmit failed: %s\n", esp_err_to_name(err));
+            }
+            return false;
+        }
+        err = rmt_tx_wait_all_done(s_txChannel, txTimeoutMs(count));
+        if (err != ESP_OK) {
+            if (!s_txErrorLogged) {
+                s_txErrorLogged = true;
+                printf("ws2812: tx timeout: %s\n", esp_err_to_name(err));
+            }
+            return false;
+        }
+    }
+    return true;
 }
 
 bool halWs2812WriteGrb(uint8_t r, uint8_t g, uint8_t b)

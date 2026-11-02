@@ -301,7 +301,9 @@ const paramDefault_t g_paramDefaults[] = {
     { "dynamic_gyro_notch_mode",    PARAM_DEF_U8,  0,   0,   7,    "-" },
     { "dynamic_gyro_notch_3d_q",    PARAM_DEF_U16, 200, 1,   1000, "-" },
     /*
-     * LED strip scalars (r65b).  ledstrip_length is a project extension: iNav
+     * LED strip scalars (r65b).  ledstrip_length is a read-only mirror: the
+     * length is derived from the LED configuration (iNav updateLedCount), and
+     * the value is kept here only so an older blob still has its slot.  iNav
      * 6.0 keeps the length compile-time at LED_MAX_STRIP_LENGTH and only
      * exposes ledstrip_visual_beeper for PG_LED_STRIP_CONFIG
      * (src/main/fc/settings.yaml:3101-3108).  The 128 ledConfig records, 16 HSV

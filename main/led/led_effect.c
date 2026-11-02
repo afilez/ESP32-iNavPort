@@ -455,7 +455,7 @@ static void applyOverlayExact(uint8_t overlay, const ledHsv_t *color)
     for (uint16_t i = 0; i < s_count; i++) {
         const ledConfig_t *config = ledConfigGet(i);
 
-        if (config != NULL && (config->overlay & 0xFFu) == (1u << overlay)) {
+        if (config != NULL && (config->overlay & (1u << overlay)) != 0u) {
             setPixelHsv(i, color);
         }
     }
@@ -852,26 +852,40 @@ static void applyWarningLayer(bool updateNow, uint32_t nowMs)
 
 static void applyIndicatorLayer(bool updateNow, uint32_t nowMs)
 {
-    static const uint32_t modeMask =
-        ((uint32_t)1u << BOXANGLE) | ((uint32_t)1u << BOXHORIZON) |
-        ((uint32_t)1u << BOXNAVALTHOLD) | ((uint32_t)1u << BOXNAVRTH) |
-        ((uint32_t)1u << BOXNAVPOSHOLD) | ((uint32_t)1u << BOXNAVWP);
+    static bool s_flash;
+    static const ledHsv_t orange = {30u, 0u, 255u};
+    const rcChannels_t *rc = fcBridgeGetChannels != NULL
+                                 ? fcBridgeGetChannels()
+                                 : NULL;
+    bool receiving = rc != NULL && rc->valid;
 
+    /*
+     * iNav io/ledstrip.c:674-704: the indicator flashes whenever a receiver
+     * signal is present (faster with roll input) and, on airplanes, lights the
+     * half of the strip the roll command points at.
+     */
     if (updateNow) {
-        if ((boxMask() & modeMask) != 0u) {
-            s_indicatorFlash = !s_indicatorFlash;
-            scheduleNext(LED_TIM_INDICATOR, nowMs, 100u);
+        if (receiving) {
+            int roll = rc->count > 0 ? (int)rc->us[0] - 1500 : 0;
+            int scale = (roll < 0 ? -roll : roll) + 50;
+
+            if (scale < 50) {
+                scale = 50;
+            }
+            scheduleNext(LED_TIM_INDICATOR, nowMs,
+                         (uint32_t)(2500 / scale));
+            s_flash = !s_flash;
         } else {
-            s_indicatorFlash = false;
             scheduleNext(LED_TIM_INDICATOR, nowMs, 200u);
+            s_flash = false;
         }
     }
 
-    if (s_indicatorFlash) {
-        ledHsv_t orange = {30u, 0u, 255u};
-
-        applyOverlayExact(LED_OL_INDICATOR, &orange);
+    if (!s_flash) {
+        return;
     }
+
+    applyOverlayExact(LED_OL_INDICATOR, &orange);
 }
 
 static void updateLedCounts(void)

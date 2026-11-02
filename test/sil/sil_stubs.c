@@ -137,3 +137,30 @@ uint16_t rxGetChannelValue(uint8_t channel)
     }
     return rc->us[channel];
 }
+
+/*
+ * WS2812 driver hooks.  led_config.c references them weakly; fc_main.c takes
+ * their address strongly so the firmware links led_strip.o.  The SIL build has
+ * no RMT backend, so it resolves them here.
+ */
+bool ledStripInit(uint8_t gpio, uint16_t length)
+{
+    (void)gpio;
+    (void)length;
+    return false;
+}
+
+uint16_t ledStripLength(void)
+{
+    return 1u;
+}
+
+bool ledStripWrite(void)
+{
+    return false;
+}
+
+bool ledStripReady(void)
+{
+    return false;
+}

@@ -1771,7 +1771,8 @@ static int handleSettingWrite(const mspPacket_t *request, uint8_t *reply,
     if (def == NULL) {
         return -1;
     }
-    if (strncmp(def->name, "serial_port_", 12) == 0) {
+    if (strncmp(def->name, "serial_port_", 12) == 0 ||
+        strcmp(def->name, "ledstrip_length") == 0) {
         return -1;
     }
     valueSize = paramWireSize(def->type);

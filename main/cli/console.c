@@ -2670,6 +2670,11 @@ static bool cmdSet(int argc, char **argv)
         writeStr(" is read-only, use 'serial'\r\n");
         return false;
     }
+    if (strcmp(p->name, "ledstrip_length") == 0) {
+        writeStr("### ERROR: ledstrip_length is derived from the LED "
+                 "configuration\r\n");
+        return false;
+    }
     if (!parseNumeric(valueText, &value) &&
         !parseEnumValue(p, valueText, &value)) {
         writeStr("### ERROR: Invalid value. ");
@@ -3168,7 +3173,8 @@ static dumpStep_t dumpNextSet(int *lines)
         int32_t value = 0;
 
         if (p == NULL || p->name == NULL ||
-            strncmp(p->name, "serial_port_", 12) == 0) {
+            strncmp(p->name, "serial_port_", 12) == 0 ||
+            strcmp(p->name, "ledstrip_length") == 0) {
             ++s_dumpIndex;
             continue;
         }

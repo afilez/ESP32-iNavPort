@@ -74,14 +74,13 @@ typedef struct {
 void ledConfigInit(void);
 
 /*
- * C1-backed scalar accessors.  ledstrip_length is a project extension
+ * C1-backed scalar accessors.  ledstrip_length is a read-only mirror derived from the configuration
  * (Betaflight name, iNav 6.0 keeps the length compile-time); feature_led_strip
  * replaces iNav's featureConfig bit 16; ledstrip_visual_beeper is the only
  * PG_LED_STRIP_CONFIG setting iNav 6.0 still exposes
  * (src/main/fc/settings.yaml:3101-3108).
  */
 uint16_t ledConfigStripLength(void);
-bool ledConfigSetStripLength(uint16_t length);
 bool ledConfigFeatureEnabled(void);
 bool ledConfigSetFeatureEnabled(bool enabled);
 bool ledConfigVisualBeeper(void);
@@ -93,6 +92,7 @@ bool ledConfigSetVisualBeeper(bool enabled);
  * Must be called before ledConfigApplyStrip() runs.
  */
 void ledConfigSetStripPin(int8_t pin);
+
 
 /*
  * Re-init the driver to the stored length when the feature is enabled.  Does

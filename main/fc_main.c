@@ -30,6 +30,7 @@
 #include "hal_console.h"
 #include "hal_i2c.h"
 #include "led/led_config.h"
+#include "led/led_strip.h"
 #include "led/led_effect.h"
 #include "led/status_led.h"
 #include "nav/alt_hold.h"
@@ -511,6 +512,21 @@ static void sensorSlot(void *arg)
     (void)imuPoll();
     attitudeUpdate();
 }
+
+
+/*
+ * led_config.c reaches the WS2812 driver through weak hooks so host fixtures
+ * can omit it.  A weak reference does not pull a static-library member into the
+ * link, which left every hook NULL in the firmware; this strong reference does.
+ */
+static const struct {
+    bool (*init)(uint8_t, uint16_t);
+    uint16_t (*length)(void);
+    bool (*write)(void);
+    bool (*ready)(void);
+} s_ledStripHooks __attribute__((used)) = {
+    ledStripInit, ledStripLength, ledStripWrite, ledStripReady,
+};
 
 static void fcApplyModeSwitch(bool navValid)
 {

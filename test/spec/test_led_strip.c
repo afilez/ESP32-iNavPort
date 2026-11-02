@@ -242,9 +242,10 @@ static void test_effect_repaints_at_5hz_and_skips_identical_frames(void)
     TEST_ASSERT_TRUE(ledConfigSetColor(0, &white));
     TEST_ASSERT_TRUE(ledStripInit(8, 4));
 
+    /* iNav inverts saturation: s == 0 is fully saturated red. */
     ledEffectTick(0);
     TEST_ASSERT_EQUAL_INT(1, mockWs2812FrameCalls());
-    assertPixel(0, 255, 255, 255);
+    assertPixel(0, 0, 255, 0);
 
     ledEffectTick(100);
     TEST_ASSERT_EQUAL_INT(1, mockWs2812FrameCalls());
@@ -260,9 +261,10 @@ static void test_effect_repaints_at_5hz_and_skips_identical_frames(void)
     ledEffectTick(300);
     TEST_ASSERT_EQUAL_INT(1, mockWs2812FrameCalls());
 
+    /* s == 255 is grey/white. */
     ledEffectTick(400);
     TEST_ASSERT_EQUAL_INT(2, mockWs2812FrameCalls());
-    assertPixel(0, 0, 255, 0);
+    assertPixel(0, 255, 255, 255);
 }
 
 int main(void)

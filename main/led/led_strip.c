@@ -29,6 +29,11 @@ uint16_t ledStripLength(void)
     return s_length;
 }
 
+bool ledStripReady(void)
+{
+    return s_initialized;
+}
+
 bool ledStripSetPixel(uint16_t index, uint8_t r, uint8_t g, uint8_t b)
 {
     if (index >= s_length) {

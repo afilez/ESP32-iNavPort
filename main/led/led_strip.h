@@ -21,6 +21,9 @@ bool ledStripInit(uint8_t gpio, uint16_t length);
 /* Active strip length; 1 before the first successful init. */
 uint16_t ledStripLength(void);
 
+/* True after a successful ledStripInit(). */
+bool ledStripReady(void);
+
 /* Store one pixel in the frame buffer. `index` must be below the active
  * length; out-of-range indexes return false. */
 bool ledStripSetPixel(uint16_t index, uint8_t r, uint8_t g, uint8_t b);
