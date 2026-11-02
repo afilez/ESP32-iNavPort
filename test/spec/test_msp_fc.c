@@ -460,6 +460,15 @@ bool storageSaveForce(void)
     return true;
 }
 
+/* The fixture does not link sensor_bus.c; the MSP path only needs the
+ * parameter write and the cache refresh is exercised on hardware. */
+bool sensorBusSetMagAlign(int32_t align)
+{
+    int32_t applied = 0;
+
+    return paramSet("align_mag", align, &applied);
+}
+
 bool mspFcSaveConfig(void)
 {
     s_saveCallCount++;

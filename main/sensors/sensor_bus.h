@@ -167,6 +167,10 @@ bool sensorBusGetMag(magSample_t *out);
  * sensorBusGetMag() is the calibrated and aligned airframe sample. */
 bool sensorBusGetMagRaw(magSample_t *out);
 
+/* Persist align_mag and refresh the cached calibration step count.
+ * Returns false for an out-of-range value or an uninitialised table. */
+bool sensorBusSetMagAlign(int32_t align);
+
 /* Never NULL; the returned storage is owned by the bus. */
 const sensorHealth_t *sensorBusHealth(void);
 

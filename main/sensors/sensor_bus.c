@@ -437,6 +437,22 @@ static void magPipelineLoad(void)
     magRotationBuild(s_magBoardRot, &s_magBoardRotIdentity, roll, pitch, yaw);
 }
 
+/*
+ * Runtime updates of align_mag (MSP_SET_SENSOR_ALIGNMENT).  The pipeline reads
+ * the parameter once during init, so the cached step count must be refreshed
+ * here as well; otherwise the request would persist but never take effect.
+ */
+bool sensorBusSetMagAlign(int32_t align)
+{
+    int32_t applied = 0;
+
+    if (!paramSet("align_mag", align, &applied)) {
+        return false;
+    }
+    s_magAlignSteps = applied;
+    return true;
+}
+
 static void magPipelineApply(const magSample_t *raw, magSample_t *out)
 {
     int16_t v[3];

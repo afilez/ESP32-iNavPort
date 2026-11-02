@@ -143,6 +143,24 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_OSD_CONFIG              84
 #define MSP_FC_WP                     118
 #define MSP2_BLACKBOX_CONFIG          0x201A
+#define MSP_FC_SET_NAV_POSHOLD         13
+#define MSP_FC_SET_POSITION_ESTIMATION_CONFIG 17
+#define MSP_FC_WP_GETINFO              20
+#define MSP_FC_SET_RTH_AND_LAND_CONFIG 22
+#define MSP_FC_SET_FW_CONFIG           24
+#define MSP_FC_SET_TX_INFO            186
+#define MSP_FC_TX_INFO                187
+#define MSP_FC_SET_WP                 209
+#define MSP2_INAV_OPTICAL_FLOW       0x2001
+#define MSP2_INAV_MC_BRAKING         0x200B
+#define MSP2_INAV_SET_MC_BRAKING     0x200C
+#define MSP2_INAV_OUTPUT_MAPPING_EXT 0x200D
+#define MSP2_ADSB_VEHICLE_LIST       0x2090
+#define MSP2_BETAFLIGHT_BIND         0x3000
+#define MSP2_COMMON_SET_RADAR_POS    0x100B
+#define MSP_FC_SET_SENSOR_ALIGNMENT   220
+
+
 
 
 #define MSP2_INAV_GVAR_STATUS    0x2027
@@ -440,6 +458,9 @@ __attribute__((weak)) bool mspFcSnapshotImu(imuSample_t *out)
  * armed flag is a weak reference and reads as "not armed" when absent.
  */
 extern bool rcOutputIsArmed(void) __attribute__((weak));
+
+/* Narrow test binaries link msp_fc.c without sensor_bus.c. */
+extern bool sensorBusSetMagAlign(int32_t align) __attribute__((weak));
 
 __attribute__((weak)) bool mspFcSnapshotAttitude(int32_t *rollCdeg,
                                                  int32_t *pitchCdeg,
@@ -3579,6 +3600,148 @@ static void writeNothing(uint8_t *reply)
     (void)reply;
 }
 
+/*
+ * The SET counterparts below carry navigation configuration that this
+ * firmware does not have.  INAV validates the payload length before touching
+ * navConfig, so the same length check is kept and a valid request is ACKed
+ * without storing anything.
+ */
+static int handleSetNavPoshold(const mspPacket_t *request, uint8_t *reply,
+                               int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    return request->dataSize == 13 ? 0 : -1;
+}
+
+static int handleSetRthAndLandConfig(const mspPacket_t *request,
+                                     uint8_t *reply, int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    return request->dataSize == 21 ? 0 : -1;
+}
+
+static int handleSetFwConfig(const mspPacket_t *request, uint8_t *reply,
+                             int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    return request->dataSize == 12 ? 0 : -1;
+}
+
+/* USE_GPS is off: INAV wraps the whole body, so any length is accepted. */
+static int handleSetPositionEstimation(const mspPacket_t *request,
+                                       uint8_t *reply, int replySize)
+{
+    (void)request;
+    (void)reply;
+    (void)replySize;
+    return 0;
+}
+
+static int handleSetWp(const mspPacket_t *request, uint8_t *reply,
+                       int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    return request->dataSize == 21 ? 0 : -1;
+}
+
+static int handleSetRadarPos(const mspPacket_t *request, uint8_t *reply,
+                             int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    return request->dataSize == 19 ? 0 : -1;
+}
+
+/* iNav fc_msp.c:3217-3231 returns ERROR when MR braking is compiled out. */
+static int handleSetMcBraking(const mspPacket_t *request, uint8_t *reply,
+                              int replySize)
+{
+    (void)request;
+    (void)reply;
+    (void)replySize;
+    return -1;
+}
+
+/* iNav fc_msp.c:3419-3423 refuses the bind when the receiver is not serial. */
+static int handleBetaflightBind(const mspPacket_t *request, uint8_t *reply,
+                                int replySize)
+{
+    (void)request;
+    (void)reply;
+    (void)replySize;
+    return -1;
+}
+
+/*
+ * MSP_SET_SENSOR_ALIGNMENT (iNav fc_msp.c:2325-2341): the first two bytes
+ * (gyro and accelerometer alignment) are read and ignored, the third is the
+ * magnetometer alignment, the fourth is the optical-flow alignment.
+ */
+static int handleSetSensorAlignment(const mspPacket_t *request, uint8_t *reply,
+                                    int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 4 || sensorBusSetMagAlign == NULL) {
+        return -1;
+    }
+    return sensorBusSetMagAlign(request->payload[2]) ? 0 : -1;
+}
+
+static void writeWpGetInfo(uint8_t *reply)
+{
+    reply[0] = 0;
+    reply[1] = 15; /* NAV_MAX_WAYPOINTS */
+    reply[2] = 0;  /* no mission */
+    reply[3] = 0;
+}
+
+static void writeTxInfo(uint8_t *reply)
+{
+    reply[0] = 0; /* no RSSI source configured */
+    reply[1] = 0; /* no RTC date/time */
+}
+
+static int handleSetTxInfo(const mspPacket_t *request, uint8_t *reply,
+                           int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    return request->dataSize >= 1 ? 0 : -1;
+}
+
+static void writeOpticalFlow(uint8_t *reply)
+{
+    memset(reply, 0, 9);
+}
+
+static void writeAdsbVehicleList(uint8_t *reply)
+{
+    memset(reply, 0, 10);
+}
+
+/* iNav fc_msp.c:1596-1607: timer id then the low byte of the usage flags. */
+static int sizeOutputMappingExt(const mspPacket_t *request)
+{
+    (void)request;
+    return (int)MSP_FC_OUTPUT_MAPPING_COUNT * 2;
+}
+
+static void writeOutputMappingExt(uint8_t *reply)
+{
+    for (uint8_t i = 0; i < MSP_FC_OUTPUT_MAPPING_COUNT; i++) {
+        uint8_t *entry = &reply[(size_t)i * 2];
+
+        entry[0] = i;
+        entry[1] = (uint8_t)(outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR
+                                 ? MSP_FC_TIM_USE_MOTOR : MSP_FC_TIM_USE_SERVO);
+    }
+}
+
 /* iNav fc_msp.c:1802-1816 echoes the requested waypoint number. */
 static int handleWaypoint(const mspPacket_t *request, uint8_t *reply,
                           int replySize)
@@ -4932,6 +5095,34 @@ static const mspFcCommand_t s_commands[] = {
     {MSP_FC_POSITION_ESTIMATION_CONFIG, "MSP_POSITION_ESTIMATION_CONFIG", 0,
      NULL, writeNothing, NULL},
     {MSP_FC_WP, "MSP_WP", 0, NULL, NULL, handleWaypoint},
+    {MSP_FC_SET_NAV_POSHOLD, "MSP_SET_NAV_POSHOLD", 0, NULL, NULL,
+     handleSetNavPoshold},
+    {MSP_FC_SET_RTH_AND_LAND_CONFIG, "MSP_SET_RTH_AND_LAND_CONFIG", 0, NULL,
+     NULL, handleSetRthAndLandConfig},
+    {MSP_FC_SET_FW_CONFIG, "MSP_SET_FW_CONFIG", 0, NULL, NULL,
+     handleSetFwConfig},
+    {MSP_FC_SET_POSITION_ESTIMATION_CONFIG,
+     "MSP_SET_POSITION_ESTIMATION_CONFIG", 0, NULL, NULL,
+     handleSetPositionEstimation},
+    {MSP_FC_SET_WP, "MSP_SET_WP", 0, NULL, NULL, handleSetWp},
+    {MSP2_COMMON_SET_RADAR_POS, "MSP2_COMMON_SET_RADAR_POS", 0, NULL, NULL,
+     handleSetRadarPos},
+    {MSP2_INAV_SET_MC_BRAKING, "MSP2_INAV_SET_MC_BRAKING", 0, NULL, NULL,
+     handleSetMcBraking},
+    {MSP2_BETAFLIGHT_BIND, "MSP2_BETAFLIGHT_BIND", 0, NULL, NULL,
+     handleBetaflightBind},
+    {MSP_FC_WP_GETINFO, "MSP_WP_GETINFO", 4, NULL, writeWpGetInfo, NULL},
+    {MSP_FC_TX_INFO, "MSP_TX_INFO", 2, NULL, writeTxInfo, NULL},
+    {MSP_FC_SET_TX_INFO, "MSP_SET_TX_INFO", 0, NULL, NULL, handleSetTxInfo},
+    {MSP2_INAV_OPTICAL_FLOW, "MSP2_INAV_OPTICAL_FLOW", 9, NULL,
+     writeOpticalFlow, NULL},
+    {MSP2_INAV_MC_BRAKING, "MSP2_INAV_MC_BRAKING", 0, NULL, writeNothing, NULL},
+    {MSP2_ADSB_VEHICLE_LIST, "MSP2_ADSB_VEHICLE_LIST", 10, NULL,
+     writeAdsbVehicleList, NULL},
+    {MSP2_INAV_OUTPUT_MAPPING_EXT, "MSP2_INAV_OUTPUT_MAPPING_EXT",
+     MSP_FC_SIZE_DYNAMIC, sizeOutputMappingExt, writeOutputMappingExt, NULL},
+    {MSP_FC_SET_SENSOR_ALIGNMENT, "MSP_SET_SENSOR_ALIGNMENT", 0, NULL, NULL,
+     handleSetSensorAlignment},
 };
 
 static const mspFcCommand_t *findCommand(uint16_t cmd)
