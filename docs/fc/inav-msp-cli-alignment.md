@@ -16,7 +16,7 @@
 |---|---|---|
 | **dispatch（主）** | iNav 源码中 `case MSP*:` 的命令号集合，即实际能被处理的命令 | **215** |
 | header | 4 个头文件 `#define MSP* <id>` 的并集，含协议常量、保留位、已定义但不分发的 27 条 | 242 |
-| 本固件 | `main/protocol/msp/msp_fc.c` 的 `s_commands[]` 表条目 | **139** |
+| 本固件 | `main/protocol/msp/msp_fc.c` 的 `s_commands[]` 表条目 | **178** |
 
 header 口径的文件清单：
 
@@ -54,87 +54,60 @@ inav/src/main/msp/msp_protocol_v2_sensor.h
 ```
 iNav dispatch      : 215
 iNav header        : 242
-本固件             : 139
-缺（dispatch 口径） :  80
-缺（header 口径）   : 105
+本固件             : 178
+缺（dispatch 口径） :  41
+缺（header 口径）   :  66
 本固件独有          :   4
 ```
 
-### 2.1 缺失 80 条（dispatch 口径，完整清单）
+### 2.1 缺失 41 条：全部被 iNav 的 FEATURE 宏包住
 
-```
-0x000C MSP_NAV_POSHOLD              0x004F MSP_SDCARD_SUMMARY
-0x000D MSP_SET_NAV_POSHOLD          0x0050 MSP_BLACKBOX_CONFIG
-0x0010 MSP_POSITION_ESTIMATION_CONFIG  0x0054 MSP_OSD_CONFIG
-0x0011 MSP_SET_POSITION_ESTIMATION_CONFIG 0x0055 MSP_SET_OSD_CONFIG
-0x0012 MSP_WP_MISSION_LOAD          0x0057 MSP_OSD_CHAR_WRITE
-0x0013 MSP_WP_MISSION_SAVE          0x0076 MSP_WP
-0x0014 MSP_WP_GETINFO               0x0079 MSP_NAV_STATUS
-0x0015 MSP_RTH_AND_LAND_CONFIG      0x0082 MSP_BATTERY_STATE
-0x0016 MSP_SET_RTH_AND_LAND_CONFIG  0x00A4 MSP_GPSSVINFO
-0x0017 MSP_FW_CONFIG                0x00BA MSP_SET_TX_INFO
-0x0018 MSP_SET_FW_CONFIG            0x00BB MSP_TX_INFO
-0x0038 MSP_VOLTAGE_METER_CONFIG     0x00C9 MSP_SET_RAW_GPS
-0x0039 MSP_SET_VOLTAGE_METER_CONFIG 0x00D0 MSP_RESET_CONF
-0x0047 MSP_DATAFLASH_READ           0x00D1 MSP_SET_WP
-0x0048 MSP_DATAFLASH_ERASE          0x00D3 MSP_SET_HEAD
-0x0049 MSP_LOOP_TIME                0x00DC MSP_SET_SENSOR_ALIGNMENT
-0x004A MSP_SET_LOOP_TIME            0x00F1 MSP_SERVO_MIX_RULES
-0x00F2 MSP_SET_SERVO_MIX_RULE       0x00F6 MSP_RTC
-0x00F7 MSP_SET_RTC                  0x00FE MSP_DEBUG
-0x1001 MSP2_COMMON_TZ               0x1002 MSP2_COMMON_SET_TZ
-0x100B MSP2_COMMON_SET_RADAR_POS    0x1F01 MSP2_SENSOR_RANGEFINDER
-0x1F02 MSP2_SENSOR_OPTIC_FLOW       0x1F03 MSP2_SENSOR_GPS
-0x1F04 MSP2_SENSOR_COMPASS          0x1F05 MSP2_SENSOR_BAROMETER
-0x1F06 MSP2_SENSOR_AIRSPEED         0x1F07 MSP2_SENSOR_HEADTRACKER
-0x2001 MSP2_INAV_OPTICAL_FLOW       0x200B MSP2_INAV_MC_BRAKING
-0x200C MSP2_INAV_SET_MC_BRAKING     0x200D MSP2_INAV_OUTPUT_MAPPING_EXT
-0x200F MSP2_INAV_SET_TIMER_OUTPUT_MODE  0x2012 MSP2_INAV_OSD_LAYOUTS
-0x2013 MSP2_INAV_OSD_SET_LAYOUT_ITEM 0x2014 MSP2_INAV_OSD_ALARMS
-0x2015 MSP2_INAV_OSD_SET_ALARMS     0x2016 MSP2_INAV_OSD_PREFERENCES
-0x2017 MSP2_INAV_OSD_SET_PREFERENCES 0x201A MSP2_BLACKBOX_CONFIG
-0x201B MSP2_SET_BLACKBOX_CONFIG     0x201C MSP2_INAV_TEMP_SENSOR_CONFIG
-0x201D MSP2_INAV_SET_TEMP_SENSOR_CONFIG 0x2032 MSP2_INAV_OPFLOW_CALIBRATION
-0x2033 MSP2_INAV_FWUPDT_PREPARE     0x2034 MSP2_INAV_FWUPDT_STORE
-0x2035 MSP2_INAV_FWUPDT_EXEC        0x2036 MSP2_INAV_FWUPDT_ROLLBACK_PREPARE
-0x2037 MSP2_INAV_FWUPDT_ROLLBACK_EXEC 0x2039 MSP2_INAV_SET_SAFEHOME
-0x2040 MSP2_INAV_ESC_RPM            0x2041 MSP2_INAV_ESC_TELEM
-0x204A MSP2_INAV_FW_APPROACH        0x204B MSP2_INAV_SET_FW_APPROACH
-0x2050 MSP2_INAV_GPS_UBLOX_COMMAND  0x2090 MSP2_ADSB_VEHICLE_LIST
-0x2100 MSP2_INAV_CUSTOM_OSD_ELEMENTS 0x2101 MSP2_INAV_CUSTOM_OSD_ELEMENT
-0x2102 MSP2_INAV_SET_CUSTOM_OSD_ELEMENTS 0x3000 MSP2_BETAFLIGHT_BIND
-```
+判据：iNav 关闭该 FEATURE 时，`case` 整个消失，命令落到 `default` 返回“未处理”，
+上层回 UNSUPPORTED。本固件没有对应子系统，保持不注册即与该构建一致。
 
-按功能粗分（不重叠，合计 80）：
-
-| 分组 | 条数 | 命令号 |
+| 命令 | iNav 条件宏 | 本固件 |
 |---|---|---|
-| 导航 / 航点 / 固定翼 | 12 | 0x0C,0x0D,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x76,0x79,0xD1 |
-| OSD | 12 | 0x54,0x55,0x57,0x2012,0x2013,0x2014,0x2015,0x2016,0x2017,0x2100,0x2101,0x2102 |
-| 黑匣子 / SD | 6 | 0x47,0x48,0x4F,0x50,0x201A,0x201B |
-| 固件更新 | 5 | 0x2033,0x2034,0x2035,0x2036,0x2037 |
-| 传感器数据注入 | 7 | 0x1F01..0x1F07 |
-| GPS / 光流 / 测距 | 5 | 0xA4,0xC9,0x2001,0x2032,0x2050 |
-| 配置 / 状态 / 杂项 | 33 | 其余 |
+| `MSP_WP_MISSION_LOAD` / `_SAVE` (0x0012/0x0013) | `NAV_NON_VOLATILE_WAYPOINT_STORAGE` | 无导航 |
+| `MSP_DATAFLASH_READ` / `_ERASE` (0x0047/0x0048) | `USE_FLASHFS` | 无 FlashFS |
+| `MSP_SET_OSD_CONFIG` (0x0055) | `USE_OSD` | 无 OSD |
+| `MSP_OSD_CHAR_WRITE` (0x0057) | `USE_OSD` | 无 OSD |
+| `MSP_NAV_STATUS` (0x0079) | `USE_GPS` | 无 GPS / 导航 |
+| `MSP_BATTERY_STATE` (0x0082) | `USE_DJI_HD_OSD` 或 `USE_MSP_DISPLAYPORT` | 无图传 OSD |
+| `MSP_GPSSVINFO` (0x00A4) | `USE_GPS` | 无 GPS |
+| `MSP_SET_RAW_GPS` (0x00C9) | `USE_GPS` | 无 GPS |
+| `MSP2_SENSOR_RANGEFINDER` … `HEADTRACKER` (0x1F01..0x1F07) | 各自 `USE_*_MSP` | 无外部 MSP 传感器链 |
+| `MSP2_INAV_OSD_LAYOUTS` … `_SET_PREFERENCES` (0x2012..0x2017) | `USE_OSD` | 无 OSD |
+| `MSP2_SET_BLACKBOX_CONFIG` (0x201B) | `USE_BLACKBOX` | 无黑匣子 |
+| `MSP2_INAV_TEMP_SENSOR_CONFIG` / `_SET_` (0x201C/0x201D) | `USE_TEMPERATURE_SENSOR` | 无温度传感器 |
+| `MSP2_INAV_OPFLOW_CALIBRATION` (0x2032) | `USE_OPFLOW` | 无光流 |
+| `MSP2_INAV_FWUPDT_*` (0x2033..0x2037) | `MSP_FIRMWARE_UPDATE` | 无该更新通道 |
+| `MSP2_INAV_SET_SAFEHOME` (0x2039) | `USE_SAFE_HOME` | 无 safe home |
+| `MSP2_INAV_ESC_RPM` / `_TELEM` (0x2040/0x2041) | `USE_ESC_SENSOR` | 无 iNav ESC sensor 框架 |
+| `MSP2_INAV_FW_APPROACH` / `_SET_` (0x204A/0x204B) | `USE_FW_AUTOLAND` | 无固定翼自动着陆 |
+| `MSP2_INAV_GPS_UBLOX_COMMAND` (0x2050) | `USE_GPS_PROTO_UBLOX` | 无 GPS |
+| `MSP2_INAV_CUSTOM_OSD_ELEMENTS` / `_ELEMENT` / `_SET_` (0x2100..0x2102) | `USE_PROGRAMMING_FRAMEWORK` + `USE_OSD` | 无 OSD / 编程框架 |
 
-### 2.2 header 有定义但 iNav 不分发（27 条）
+### 2.2 header 有定义但 iNav 不分发（25 条，本固件均未实现）
 
 ```
-0x0000 MSP_PROTOCOL_VERSION          0x0036 MSP_CF_SERIAL_CONFIG
-0x0037 MSP_SET_CF_SERIAL_CONFIG      0x0051 MSP_SET_BLACKBOX_CONFIG
-0x0052 MSP_TRANSPONDER_CONFIG        0x0053 MSP_SET_TRANSPONDER_CONFIG
-0x0056 MSP_OSD_CHAR_READ             0x0062 MSP_SPECIAL_PARAMETERS
-0x0063 MSP_SET_SPECIAL_PARAMETERS    0x007A MSP_NAV_CONFIG
-0x0089 MSP_VTXTABLE_BAND             0x008A MSP_VTXTABLE_POWERLEVEL
-0x00B4 MSP_OSD_VIDEO_CONFIG          0x00B5 MSP_SET_OSD_VIDEO_CONFIG
-0x00B6 MSP_DISPLAYPORT               0x00CB MSP_SET_BOX
-0x00D7 MSP_SET_NAV_CONFIG            0x00EF MSP_SET_ACC_TRIM
-0x00F0 MSP_ACC_TRIM                  0x00F5 MSP_SET_PASSTHROUGH
-0x00FB MSP_RESERVE_1                 0x00FC MSP_RESERVE_2
-0x00FD MSP_DEBUGMSG                  0x00FF MSP_V2_FRAME
-0x100C MSP2_COMMON_SET_RADAR_ITD     0x2024 MSP2_INAV_GLOBAL_FUNCTIONS
-0x2025 MSP2_INAV_SET_GLOBAL_FUNCTIONS
+0x0000 MSP_PROTOCOL_VERSION        0x00D7 MSP_SET_NAV_CONFIG
+0x0036 MSP_CF_SERIAL_CONFIG        0x00F5 MSP_SET_PASSTHROUGH
+0x0037 MSP_SET_CF_SERIAL_CONFIG    0x00FB MSP_RESERVE_1
+0x0051 MSP_SET_BLACKBOX_CONFIG     0x00FC MSP_RESERVE_2
+0x0052 MSP_TRANSPONDER_CONFIG      0x00FD MSP_DEBUGMSG
+0x0053 MSP_SET_TRANSPONDER_CONFIG  0x00FF MSP_V2_FRAME
+0x0056 MSP_OSD_CHAR_READ           0x100C MSP2_COMMON_SET_RADAR_ITD
+0x0062 MSP_SPECIAL_PARAMETERS      0x2024 MSP2_INAV_GLOBAL_FUNCTIONS
+0x0063 MSP_SET_SPECIAL_PARAMETERS  0x2025 MSP2_INAV_SET_GLOBAL_FUNCTIONS
+0x007A MSP_NAV_CONFIG              0x0089 MSP_VTXTABLE_BAND
+0x008A MSP_VTXTABLE_POWERLEVEL     0x00B4 MSP_OSD_VIDEO_CONFIG
+0x00B5 MSP_SET_OSD_VIDEO_CONFIG    0x00B6 MSP_DISPLAYPORT
+0x00CB MSP_SET_BOX
 ```
+
+这 25 条加上 §2.1 的 41 条，等于 header 口径的 66 条差额。
+`0x00EF`/`0x00F0`（`MSP_SET_ACC_TRIM`/`MSP_ACC_TRIM`）也属于“iNav 定义但不分发”，
+但本固件实现了它们，所以计入 §2.3 而不是这里。
 
 ### 2.3 本固件独有 4 条
 
@@ -145,7 +118,22 @@ iNav header        : 242
 | `0x00EF` | `MSP_SET_ACC_TRIM` | 有定义、不分发 |
 | `0x00F0` | `MSP_ACC_TRIM` | 有定义、不分发 |
 
-### 2.4 已实现命令的宽度核对
+### 2.4 新增 39 条的返回策略
+
+39 条 = §2.1 之外的所有无条件命令（仅被 `QSPI_BOOT_LOADER` 包裹，普通构建存在）。
+
+| 策略 | 命令 | 行为 |
+|---|---|---|
+| 读真实配置 | `MSP_LOOP_TIME`、`MSP_RTC`、`MSP2_COMMON_TZ`、`MSP_VOLTAGE_METER_CONFIG`、`MSP_SERVO_MIX_RULES` | 从参数表/混控表取值 |
+| 写真实配置 | `MSP_SET_LOOP_TIME`、`MSP_SET_RTC`、`MSP2_COMMON_SET_TZ`、`MSP_SET_VOLTAGE_METER_CONFIG`、`MSP_SET_SERVO_MIX_RULE`、`MSP_SET_SENSOR_ALIGNMENT` | 写参数并由 `sensorBusSetMagAlign()` 刷新缓存 |
+| 有长度校验、无存储 | `MSP_SET_NAV_POSHOLD`、`MSP_SET_RTH_AND_LAND_CONFIG`、`MSP_SET_FW_CONFIG`、`MSP_SET_WP`、`MSP2_COMMON_SET_RADAR_POS` | 长度不符回 ERROR，符合则 ACK |
+| 固定尺寸零块 | `MSP_SDCARD_SUMMARY`(11)、`MSP_BLACKBOX_CONFIG`(4)、`MSP2_BLACKBOX_CONFIG`(10)、`MSP_OSD_CONFIG`(1)、`MSP_NAV_POSHOLD`(13)、`MSP_RTH_AND_LAND_CONFIG`(21)、`MSP_FW_CONFIG`(12)、`MSP_WP_GETINFO`(4)、`MSP_TX_INFO`(2)、`MSP2_INAV_OPTICAL_FLOW`(9)、`MSP2_ADSB_VEHICLE_LIST`(10)、`MSP_DEBUG`(8) | 按 iNav 线宽返回 0 |
+| 空 payload | `MSP_POSITION_ESTIMATION_CONFIG`、`MSP2_INAV_MC_BRAKING` | iNav 在功能关闭时 0 字节 |
+| 错误 | `MSP2_INAV_SET_MC_BRAKING`、`MSP2_BETAFLIGHT_BIND`、`MSP2_INAV_SET_TIMER_OUTPUT_MODE` | iNav 在对应功能关闭/条件不满足时回 ERROR |
+| 重置 | `MSP_RESET_CONF` | armed 时 ERROR，否则重置参数/PG 并保存 |
+| 其他 | `MSP_SET_HEAD`、`MSP_SET_TX_INFO`、`MSP_WP`、`MSP2_INAV_OUTPUT_MAPPING_EXT`、`MSP2_INAV_SET_TIMER_OUTPUT_MODE` | 读请求号/本地输出槽 |
+
+### 2.5 宽度核对（已实现命令的抽样）
 
 核对方式：本固件取 `s_commands[]` 的 size 字段；iNav 数对应 `case` 里 `sbufWrite*` 的总宽度。
 
@@ -159,8 +147,6 @@ iNav header        : 242
 | MSP_RC | `channelCount×2`（动态） | `MSP_FC_RC_CHANNELS×2`=32 | 数值对齐，依据不同 |
 | MSP_MOTOR | 16（U16×8） | 16 | 对齐 |
 | MSP_SIMULATOR | 424（`TMSPSimulatorFromINAV`） | 424 | 对齐 |
-
-其余 131 条尚未逐条核对，方法同上。
 
 ---
 
@@ -220,21 +206,23 @@ iNav 独有    : 593
 
 ```
 iNav       : 69
-本固件      : 67
-共有        : 57
-iNav 独有   : 12
+本固件      : 70
+共有        : 60
+iNav 独有   :  9
 本固件独有   : 10
 ```
 
-缺失 12 条：
+### 4.1 缺失 9 条：全部由 iNav 的功能/硬件开关包住
 
-```
-control_profile  dfu_mode  flash_test  gpssats  qspi_flash_dump
-qspi_flash_erase qspi_flash_info qspi_flash_program qspi_flash_test
-showdebug  softpwm  test_delay
-```
+| 命令 | iNav 条件宏 | 本固件 |
+|---|---|---|
+| `flash_test` | `USE_FLASHFS` | 无 FlashFS |
+| `qspi_flash_test` / `_info` / `_program` / `_dump` / `_erase` | `USE_FLASH_M25P16_QSPI` | ESP32-C6 无 QSPI NOR 控制器 |
+| `dfu_mode` | `QSPI_BOOT_LOADER` | 硬件不一致（STM32 专属） |
+| `gpssats` | `USE_GPS` + `USE_GPS_PROTO_UBLOX` | 无 GPS |
+| `softpwm` | `USE_SOFT_PWM` | 无软 PWM 子系统 |
 
-本固件独有 10 条：
+### 4.2 本固件独有 10 条
 
 | 命令 | iNav 对应 | 判定 |
 |---|---|---|
@@ -243,11 +231,19 @@ showdebug  softpwm  test_delay
 | `i2cscan` | 无 | 本固件调试命令，保留 |
 | `pitot` | 无 | 本固件调试命令，保留 |
 | `sensors` | 无 | 本固件调试命令，保留 |
-| `rx` | 无 | 本固件调试命令（`console.c:3741` 打印链路状态），保留 |
+| `rx` | 无 | 本固件调试命令（`console.c` 打印链路状态），保留 |
 | `mixer` | `mmix` | 异名 |
 | `mode` | `aux` | 异名 |
-| `profile` | `control_profile` | 异名（iNav 将 PID/rate 合并） |
+| `profile` | `control_profile` | 异名（本固件另有 `control_profile` 后两者并存） |
 | `rateprofile` | `control_profile` | 异名（同上） |
+
+### 4.3 本轮新增的 3 条
+
+| 命令 | 实现依据 |
+|---|---|
+| `control_profile` | iNav `cli.c:3519-3532`，1-based，切 PID+rate 并回显 |
+| `showdebug` | iNav `cli.c:4609-4620` 的 `DEBUG_NONE` 分支 |
+| `test_delay` | iNav `cli.c:4192`，延时并打印实际耗时 |
 
 ---
 
@@ -308,7 +304,7 @@ sed -n '/s_defaultCommands\[\]/,/^};/p' main/cli/console.c \
 
 ## 7. 状态
 
-- MSP：dispatch 215 中已实现 135，缺 80；另有本固件独有 4 条。
+- MSP：dispatch 215 中已实现 174，缺 41（全部为 FEATURE 宏命令）；另有本固件独有 4 条。
 - CLI 参数：683 中名字命中 90，本固件独有 161（全部已判定归属），iNav 独有 593（未逐条判定）。
-- CLI 命令：69 中已实现 57，缺 12；本固件独有 10。
+- CLI 命令：69 中已实现 60，缺 9（全部为功能/硬件开关命令）；本固件独有 10。
 - 已修复 4 项（§5），其余为未实现功能，未做取舍。
