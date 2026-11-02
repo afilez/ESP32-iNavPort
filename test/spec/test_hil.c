@@ -1,0 +1,133 @@
+#include "unity.h"
+
+#include <string.h>
+
+#include "fc/hil.h"
+#include "fake_clock.h"
+
+void setUp(void)
+{
+    fakeClockReset(1000);
+    hilInit();
+}
+
+void tearDown(void)
+{
+}
+
+void testHilStartsInactive(void)
+{
+    imuSample_t imu = { 0 };
+
+    TEST_ASSERT_FALSE(hilIsActive());
+    TEST_ASSERT_FALSE(hilGetImu(&imu));
+}
+
+void testImuRoundTripWhileActive(void)
+{
+    imuSample_t in = { 100, -200, 16384, 65, -66, 7, 2500, 0 };
+    imuSample_t out = { 0 };
+
+    TEST_ASSERT_TRUE(hilSetActive(true));
+    hilInjectImu(&in);
+    TEST_ASSERT_TRUE(hilGetImu(&out));
+    TEST_ASSERT_EQUAL_INT16(in.ax, out.ax);
+    TEST_ASSERT_EQUAL_INT16(in.ay, out.ay);
+    TEST_ASSERT_EQUAL_INT16(in.az, out.az);
+    TEST_ASSERT_EQUAL_INT16(in.gx, out.gx);
+    TEST_ASSERT_EQUAL_INT16(in.gy, out.gy);
+    TEST_ASSERT_EQUAL_INT16(in.gz, out.gz);
+    TEST_ASSERT_EQUAL_UINT32(1000, out.timestampMs);
+}
+
+void testImuRejectedWhenInactive(void)
+{
+    imuSample_t in = { 1, 2, 3, 4, 5, 6, 2500, 0 };
+    imuSample_t out = { 0 };
+
+    hilInjectImu(&in);
+    TEST_ASSERT_FALSE(hilGetImu(&out));
+}
+
+void testImuExpiresAfterTimeout(void)
+{
+    imuSample_t in = { 1, 2, 3, 4, 5, 6, 2500, 0 };
+    imuSample_t out = { 0 };
+
+    hilSetActive(true);
+    hilInjectImu(&in);
+    fakeClockAdvanceMs(HIL_SAMPLE_TIMEOUT_MS);
+    TEST_ASSERT_TRUE(hilGetImu(&out));
+    fakeClockAdvanceMs(1);
+    TEST_ASSERT_FALSE(hilGetImu(&out));
+}
+
+void testLeavingHilClearsSamples(void)
+{
+    imuSample_t in = { 1, 2, 3, 4, 5, 6, 2500, 0 };
+    imuSample_t out = { 0 };
+
+    hilSetActive(true);
+    hilInjectImu(&in);
+    TEST_ASSERT_FALSE(hilSetActive(false));
+    TEST_ASSERT_TRUE(hilSetActive(true));
+    TEST_ASSERT_FALSE(hilGetImu(&out));
+}
+
+void testBaroAndMagRoundTrip(void)
+{
+    baroSample_t baroIn = { 101325, 2500, 0 };
+    baroSample_t baroOut = { 0 };
+    magSample_t magIn = { 100, -200, 300, 0 };
+    magSample_t magOut = { 0 };
+
+    hilSetActive(true);
+    hilInjectBaro(&baroIn);
+    hilInjectMag(&magIn);
+    TEST_ASSERT_TRUE(hilGetBaro(&baroOut));
+    TEST_ASSERT_TRUE(hilGetMag(&magOut));
+    TEST_ASSERT_EQUAL_INT32(101325, baroOut.pressurePa);
+    TEST_ASSERT_EQUAL_INT16(100, magOut.mx);
+    TEST_ASSERT_EQUAL_INT16(-200, magOut.my);
+    TEST_ASSERT_EQUAL_INT16(300, magOut.mz);
+}
+
+void testRcRoundTrip(void)
+{
+    uint16_t in[HIL_RC_CHANNELS] = { 1500, 1600, 1400, 1500, 1000, 2000, 0 };
+    uint16_t out[HIL_RC_CHANNELS] = { 0 };
+    uint8_t count = 0;
+
+    hilSetActive(true);
+    hilInjectRc(in, 6, fakeClockNowMs());
+    TEST_ASSERT_TRUE(hilGetRc(out, &count));
+    TEST_ASSERT_EQUAL_UINT8(6, count);
+    TEST_ASSERT_EQUAL_UINT16(1500, out[0]);
+    TEST_ASSERT_EQUAL_UINT16(2000, out[5]);
+}
+
+void testRcExpiresAfterTimeout(void)
+{
+    uint16_t in[HIL_RC_CHANNELS] = { 1500 };
+    uint16_t out[HIL_RC_CHANNELS] = { 0 };
+    uint8_t count = 0;
+
+    hilSetActive(true);
+    hilInjectRc(in, 1, fakeClockNowMs());
+    fakeClockAdvanceMs(HIL_SAMPLE_TIMEOUT_MS + 1);
+    TEST_ASSERT_FALSE(hilGetRc(out, &count));
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(testHilStartsInactive);
+    RUN_TEST(testImuRoundTripWhileActive);
+    RUN_TEST(testImuRejectedWhenInactive);
+    RUN_TEST(testImuExpiresAfterTimeout);
+    RUN_TEST(testLeavingHilClearsSamples);
+    RUN_TEST(testBaroAndMagRoundTrip);
+    RUN_TEST(testRcRoundTrip);
+    RUN_TEST(testRcExpiresAfterTimeout);
+    return UNITY_END();
+}

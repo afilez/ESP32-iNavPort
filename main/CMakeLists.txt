@@ -45,6 +45,7 @@ idf_component_register(
         "control/control.c"
         "sched/scheduler.c"
         "fc_log.c"
+        "fc/hil.c"
         "fc/logic_conditions.c"
         "fc/logic_condition_engine.c"
         "fc/controlrate_profile.c"

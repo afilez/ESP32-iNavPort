@@ -29,6 +29,7 @@
 #include "config/port_config_defaults.h"
 #include "control/control.h"
 #include "control/mixer.h"
+#include "fc/hil.h"
 #include "fc/logic_conditions.h"
 #include "fc/rc_adjustments.h"
 #include "fc/rc_modes.h"
@@ -38,6 +39,7 @@
 #include "nav/position.h"
 #include "platform.h"
 #include "pwm/output_slot.h"
+#include "rc/rc_output.h"
 #include "rx/rx.h"
 #include "sensors/battery.h"
 #include "sensors/calibration.h"
@@ -73,6 +75,15 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_MIXER         42
 #define MSP_FC_STATUS        101
 #define MSP_FC_RAW_IMU       102
+#define MSP_FC_SET_RAW_RC    200
+#define MSP_FC_SIMULATOR     0x201F
+
+/* iNav runtime_config.h:179-197 simulator flags. */
+#define MSP_FC_SIMULATOR_VERSION 2
+#define MSP_FC_HITL_ENABLE       (1u << 0)
+#define MSP_FC_HITL_USE_IMU      (1u << 3)
+#define MSP_FC_SIMULATOR_OSD_SIZE 400u
+#define MSP_FC_SIMULATOR_REPLY_SIZE 424u
 #define MSP_FC_SERVO         103
 #define MSP_FC_MOTOR         104
 #define MSP_FC_RC            105
@@ -396,6 +407,12 @@ __attribute__((weak)) bool mspFcSnapshotImu(imuSample_t *out)
     (void)out;
     return false;
 }
+
+/*
+ * The output service is not linked into every narrow test binary, so the
+ * armed flag is a weak reference and reads as "not armed" when absent.
+ */
+extern bool rcOutputIsArmed(void) __attribute__((weak));
 
 __attribute__((weak)) bool mspFcSnapshotAttitude(int32_t *rollCdeg,
                                                  int32_t *pitchCdeg,
@@ -3143,6 +3160,179 @@ static bool sensorConfigHardwareSupported(const uint8_t *payload)
  * before the first write, so an unsupported id leaves all six parameters
  * unchanged. Persistence is the C1 table; MSP_EEPROM_WRITE commits it.
  */
+
+/*
+ * MSP_SIMULATOR (0x201F), iNav fc_msp.c:3941-4060 HITL path.
+ *
+ * Request: [version u8][flags u8], then when flags carries HITL_ENABLE and
+ * the packet is long enough: GPS block (24 B, skipped), attitude (6 B, skipped
+ * when HITL_USE_IMU is set), acceleration (3 x int16, 1G = 1000), angular
+ * rate (3 x int16, 1 DPS = 16), barometric pressure (uint32 Pa) and
+ * magnetometer (3 x int16).  The reply echoes version and flags.
+ */
+static uint16_t readLeU16(const uint8_t *src)
+{
+    return (uint16_t)(src[0] | ((uint16_t)src[1] << 8));
+}
+
+static uint32_t readLeU32(const uint8_t *src)
+{
+    return (uint32_t)src[0] | ((uint32_t)src[1] << 8) |
+           ((uint32_t)src[2] << 16) | ((uint32_t)src[3] << 24);
+}
+
+/* 1G -> MPU6050 LSB: the HITL value is thousandths of a g. */
+static int16_t hitlAccToLsb(uint16_t value)
+{
+    int32_t scaled = ((int32_t)(int16_t)value * 16384) / 1000;
+
+    if (scaled > INT16_MAX) {
+        scaled = INT16_MAX;
+    } else if (scaled < INT16_MIN) {
+        scaled = INT16_MIN;
+    }
+    return (int16_t)scaled;
+}
+
+/* 1 DPS -> MPU6050 LSB: the HITL value is sixteenths of a degree per second
+ * and the chip reports 65.5 LSB/dps, i.e. 131/32. */
+static int16_t hitlGyroToLsb(uint16_t value)
+{
+    int32_t scaled = ((int32_t)(int16_t)value * 131) / 32;
+
+    if (scaled > INT16_MAX) {
+        scaled = INT16_MAX;
+    } else if (scaled < INT16_MIN) {
+        scaled = INT16_MIN;
+    }
+    return (int16_t)scaled;
+}
+
+/*
+ * MSP_SIMULATOR (0x201F).
+ *
+ * Request  = TMSPSimulatorToINAV, 58 bytes packed (inav fc_msp.c:3941-4085).
+ * Response = TMSPSimulatorFromINAV, 424 bytes packed (fc_msp.c:4089-4112 and
+ * mspWriteSimulatorOSD at 3697).  The X-Plane plugin rejects any other
+ * length as "unsupported firmware" (INAV-X-Plane-HITL main.cpp:65).
+ */
+static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
+                           int replySize)
+{
+    const uint8_t *p = request->payload;
+    uint16_t size = request->dataSize;
+    uint8_t flags;
+    uint16_t offset;
+    bool active;
+    int32_t rollCdeg = 0, pitchCdeg = 0, yawCdeg = 0;
+    bool attValid = false;
+    int16_t roll = 0, pitch = 0, yaw = 0;
+    int16_t throttle = -500;
+    uint8_t status;
+
+    if (size < 2 || replySize < MSP_FC_SIMULATOR_REPLY_SIZE) {
+        return -1;
+    }
+    if (p[0] != MSP_FC_SIMULATOR_VERSION) {
+        return -1;
+    }
+    flags = p[1];
+    active = (flags & MSP_FC_HITL_ENABLE) != 0;
+    (void)hilSetActive(active);
+
+    if (active && size >= 14) {
+        offset = 2 + 24;
+        if (!(flags & MSP_FC_HITL_USE_IMU)) {
+            offset += 6;
+        }
+        if ((uint32_t)offset + 16u <= size) {
+            imuSample_t imu;
+            baroSample_t baro;
+            magSample_t mag;
+
+            imu.ax = hitlAccToLsb(readLeU16(&p[offset]));
+            imu.ay = hitlAccToLsb(readLeU16(&p[offset + 2]));
+            imu.az = hitlAccToLsb(readLeU16(&p[offset + 4]));
+            imu.gx = hitlGyroToLsb(readLeU16(&p[offset + 6]));
+            imu.gy = hitlGyroToLsb(readLeU16(&p[offset + 8]));
+            imu.gz = hitlGyroToLsb(readLeU16(&p[offset + 10]));
+            imu.tempCentiC = 2500;
+            imu.timestampMs = 0;
+            hilInjectImu(&imu);
+
+            baro.pressurePa = (int32_t)readLeU32(&p[offset + 12]);
+            baro.temperatureCentiC = 2500;
+            baro.timestampMs = 0;
+            hilInjectBaro(&baro);
+
+            if ((uint32_t)offset + 22u <= size) {
+                mag.mx = (int16_t)readLeU16(&p[offset + 16]);
+                mag.my = (int16_t)readLeU16(&p[offset + 18]);
+                mag.mz = (int16_t)readLeU16(&p[offset + 20]);
+                mag.timestampMs = 0;
+                hilInjectMag(&mag);
+            }
+        }
+    }
+
+    (void)mspFcSnapshotAttitude(&rollCdeg, &pitchCdeg, &yawCdeg, &attValid);
+    if (attValid) {
+        roll = (int16_t)(rollCdeg / 10);
+        pitch = (int16_t)(pitchCdeg / 10);
+        yaw = (int16_t)(yawCdeg / 10);
+    }
+    if (rcOutputIsArmed != NULL && rcOutputIsArmed()) {
+        throttle = (int16_t)((int32_t)rxGetChannelValue(2) - 1500);
+        if (throttle < -500) {
+            throttle = -500;
+        } else if (throttle > 500) {
+            throttle = 500;
+        }
+    }
+
+    /* bit7 must report an airplane: INAV-X-Plane-HITL disconnects with
+     * "unsupported aircraft type" when it is clear (main.cpp:77-84). */
+    status = (uint8_t)(0x80u /* airplane */ |
+                      ((rcOutputIsArmed != NULL && rcOutputIsArmed()) ? 0x40u : 0u) |
+                      0x20u /* no OSD */ | 0x10u /* OSD unsupported */);
+
+    putU16(&reply[0], (uint16_t)roll);
+    putU16(&reply[2], (uint16_t)pitch);
+    putU16(&reply[4], (uint16_t)yaw);
+    putU16(&reply[6], (uint16_t)throttle);
+    reply[8] = status;
+    putU32(&reply[9], 0u);
+    putU16(&reply[13], (uint16_t)roll);
+    putU16(&reply[15], (uint16_t)pitch);
+    putU16(&reply[17], (uint16_t)yaw);
+    reply[19] = 255u;              /* new-format signature */
+    reply[20] = 16u;               /* osdRows */
+    reply[21] = 30u;               /* osdCols */
+    reply[22] = 0u;                /* osdRow */
+    reply[23] = 0u;                /* osdCol */
+    memset(&reply[24], 0, MSP_FC_SIMULATOR_OSD_SIZE);
+    return MSP_FC_SIMULATOR_REPLY_SIZE;
+}
+
+static int handleSetRawRc(const mspPacket_t *request, uint8_t *reply,
+                          int replySize)
+{
+    uint16_t frame[HIL_RC_CHANNELS];
+    uint8_t count = (uint8_t)(request->dataSize / 2);
+
+    (void)reply;
+    (void)replySize;
+    if (count == 0 || count > HIL_RC_CHANNELS ||
+        (request->dataSize & 1u) != 0) {
+        return -1;
+    }
+    for (uint8_t i = 0; i < count; ++i) {
+        frame[i] = readLeU16(&request->payload[i * 2]);
+    }
+    hilInjectRc(frame, count, platformMillis());
+    return 0;
+}
+
 static int handleSensorConfigSet(const mspPacket_t *request, uint8_t *reply,
                                  int replySize)
 {
@@ -4237,6 +4427,9 @@ static const mspFcCommand_t s_commands[] = {
     {MSP_FC_SENSOR_STATUS, "MSP_SENSOR_STATUS", MSP_FC_SENSOR_STATUS_SIZE, NULL,
      writeSensorStatus, NULL},
     {MSP_FC_RAW_IMU, "MSP_RAW_IMU", 18, NULL, writeRawImu, NULL},
+    {MSP_FC_SIMULATOR, "MSP_SIMULATOR", MSP_FC_SIZE_DYNAMIC, NULL, NULL,
+     handleSimulator},
+    {MSP_FC_SET_RAW_RC, "MSP_SET_RAW_RC", 0, NULL, NULL, handleSetRawRc},
     {MSP_FC_SERVO, "MSP_SERVO", MSP_FC_SIZE_DYNAMIC, sizeServo, writeServo,
      NULL},
     {MSP_FC_MOTOR, "MSP_MOTOR", MSP_FC_MOTOR_COUNT * 2, NULL, writeMotor,

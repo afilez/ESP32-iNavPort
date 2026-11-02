@@ -19,6 +19,7 @@
 
 #include "config/pg.h"
 #include "config/port_config_defaults.h"
+#include "fc/hil.h"
 #include "fc_log.h"
 #include "platform.h"
 #include "uart/serial_port.h"
@@ -528,9 +529,15 @@ bool rxUpdateCheck(uint32_t nowMs)
 static void calculateChannels(uint32_t nowMs)
 {
     uint16_t staging[RC_CHANNEL_COUNT];
+    uint8_t hilCount;
     bool anyValid = false;
     int8_t failsafeData = -1;
     bool systemValid = false;
+
+    if (hilIsActive() && hilGetRc(staging, &hilCount)) {
+        publishAppChannels(staging, hilCount, true, nowMs, 100);
+        return;
+    }
 
     for (uint8_t instance = 0; instance < RX_INSTANCE_MAX; ++instance) {
         if (instance >= s_configCount) {

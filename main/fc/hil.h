@@ -1,0 +1,50 @@
+/*
+ * HIL (hardware in the loop) injection.
+ *
+ * X-Plane 12 and other simulators drive the flight controller through
+ * MSP_SIMULATOR (0x201F).  While HIL is active the sensor bus and the
+ * receiver publish the injected samples instead of reading hardware, so the
+ * whole production control path (attitude, control, mixer, outputs) runs
+ * unchanged against simulated physics.
+ *
+ * Units are the ones the project already uses on the hardware paths:
+ *   - IMU:  imuSample_t, raw sensor LSB in the body frame
+ *   - baro: baroSample_t, pressure in Pa
+ *   - mag:  magSample_t, raw chip-frame LSB
+ *   - RC:   microseconds, 1000..2000
+ *
+ * Injected samples go stale after HIL_SAMPLE_TIMEOUT_MS; the bus then reports
+ * no data and the failsafe path engages, exactly as with a real sensor that
+ * stopped answering.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "sensors/bmp180.h"
+#include "sensors/mag.h"
+#include "sensors/mpu6050.h"
+
+#define HIL_RC_CHANNELS         16
+#define HIL_SAMPLE_TIMEOUT_MS  200U
+
+/* Clear every injected sample and leave HIL inactive. */
+void hilInit(void);
+
+/* Enter or leave HIL.  Leaving clears the injected samples so a later entry
+ * never starts on stale physics. Returns the new state. */
+bool hilSetActive(bool active);
+bool hilIsActive(void);
+
+void hilInjectImu(const imuSample_t *sample);
+bool hilGetImu(imuSample_t *out);
+
+void hilInjectBaro(const baroSample_t *sample);
+bool hilGetBaro(baroSample_t *out);
+
+void hilInjectMag(const magSample_t *sample);
+bool hilGetMag(magSample_t *out);
+
+void hilInjectRc(const uint16_t *us, uint8_t count, uint32_t nowMs);
+bool hilGetRc(uint16_t *us, uint8_t *count);

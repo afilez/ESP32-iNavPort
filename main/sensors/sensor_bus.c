@@ -21,6 +21,7 @@
 #include "config/param.h"
 #include "driver_registry.h"
 #include "hal_i2c.h"
+#include "fc/hil.h"
 #include "mag_cal.h"
 #include "platform.h"
 
@@ -965,6 +966,9 @@ void sensorBusProcess10Hz(void)
 
 bool sensorBusGetImu(imuSample_t *out)
 {
+    if (hilIsActive() && hilGetImu(out)) {
+        return true;
+    }
     if (out == NULL || !s_health.imuPresent || !s_haveImu) {
         return false;
     }
@@ -974,6 +978,9 @@ bool sensorBusGetImu(imuSample_t *out)
 
 bool sensorBusGetBaro(baroSample_t *out)
 {
+    if (hilIsActive() && hilGetBaro(out)) {
+        return true;
+    }
     if (out == NULL || !s_health.baroPresent || !s_haveBaro) {
         return false;
     }
@@ -983,6 +990,9 @@ bool sensorBusGetBaro(baroSample_t *out)
 
 bool sensorBusGetMag(magSample_t *out)
 {
+    if (hilIsActive() && hilGetMag(out)) {
+        return true;
+    }
     if (out == NULL || !s_health.magPresent || !s_haveMag) {
         return false;
     }
@@ -992,6 +1002,9 @@ bool sensorBusGetMag(magSample_t *out)
 
 bool sensorBusGetMagRaw(magSample_t *out)
 {
+    if (hilIsActive() && hilGetMag(out)) {
+        return true;
+    }
     if (out == NULL || !s_health.magPresent || !s_haveMagRaw) {
         return false;
     }

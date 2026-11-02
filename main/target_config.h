@@ -61,8 +61,8 @@
 
 #define TARGET_LP_UART          1
 #define TARGET_LP_UART_BAUD     115200
-#define TARGET_LP_UART_TX       4
-#define TARGET_LP_UART_RX       5
+#define TARGET_LP_UART_TX       5         /* C6 LP UART only accepts the default TX pad */
+#define TARGET_LP_UART_RX       4         /* C6 LP UART only accepts the default RX pad */
 
 #define TARGET_OUTPUT_SLOTS { \
     { 20, OUTPUT_DOMAIN_MOTOR, 0, 0 }, \

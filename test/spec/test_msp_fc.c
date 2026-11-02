@@ -9,6 +9,7 @@
 #include "config/port_config.h"
 #include "control/mixer.h"
 #include "fc/controlrate_profile.h"
+#include "fc/hil.h"
 #include "fc/logic_conditions.h"
 #include "fc/rc_adjustments.h"
 #include "fc/rc_modes.h"
@@ -5438,6 +5439,98 @@ static void test_misc_set_rejects_inverted_throttle_pair(void)
     TEST_ASSERT_EQUAL_INT32(1850, value);
 }
 
+
+static void test_simulator_enables_hil(void)
+{
+    mspPacket_t request;
+    uint8_t reply[512];
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    memset(reply, 0xAA, sizeof(reply));
+    request.cmd = 0x201F;
+    request.dataSize = 2;
+    request.payload[0] = 2;
+    request.payload[1] = 0x09;
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(424, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(255, reply[19]);
+    TEST_ASSERT_TRUE(hilIsActive());
+    hilSetActive(false);
+}
+
+static void test_simulator_injects_physics(void)
+{
+    mspPacket_t request;
+    uint8_t reply[512];
+    int replyLen = -1;
+    imuSample_t imu;
+    baroSample_t baro;
+    magSample_t mag;
+    uint8_t *p;
+
+    memset(&request, 0, sizeof(request));
+    memset(reply, 0xAA, sizeof(reply));
+    request.cmd = 0x201F;
+    request.dataSize = 2 + 24 + 6 + 6 + 4 + 6;
+    p = request.payload;
+    p[0] = 2;
+    p[1] = 0x09;
+    p += 2 + 24;
+    p[0] = 0xE8; p[1] = 0x03;  /* acc x  = 1000 -> 1 g */
+    p[2] = 0; p[3] = 0;        /* acc y  = 0 */
+    p[4] = 0; p[5] = 0;        /* acc z  = 0 */
+    p[6] = 0x10; p[7] = 0x00;  /* gyro x = 16 -> 1 dps */
+    p[8] = 0; p[9] = 0;
+    p[10] = 0; p[11] = 0;
+    p += 12;
+    p[0] = 0xCD; p[1] = 0x8B; p[2] = 0x01; p[3] = 0x00; /* 101325 Pa */
+    p += 4;
+    p[0] = 0x64; p[1] = 0x00;
+    p[2] = 0xC8; p[3] = 0x00;
+    p[4] = 0x2C; p[5] = 0x01;
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_TRUE(hilGetImu(&imu));
+    TEST_ASSERT_EQUAL_INT16(16384, imu.ax);
+    TEST_ASSERT_EQUAL_INT16(0, imu.ay);
+    TEST_ASSERT_EQUAL_INT16(65, imu.gx);
+    TEST_ASSERT_TRUE(hilGetBaro(&baro));
+    TEST_ASSERT_EQUAL_INT32(101325, baro.pressurePa);
+    TEST_ASSERT_TRUE(hilGetMag(&mag));
+    TEST_ASSERT_EQUAL_INT16(100, mag.mx);
+    TEST_ASSERT_EQUAL_INT16(200, mag.my);
+    TEST_ASSERT_EQUAL_INT16(300, mag.mz);
+    hilSetActive(false);
+}
+
+static void test_set_raw_rc_injects_channels(void)
+{
+    mspPacket_t request;
+    uint8_t reply[512];
+    int replyLen = -1;
+    uint16_t us[HIL_RC_CHANNELS] = { 1500, 1600, 1400, 1500, 1000, 2000 };
+    uint16_t out[HIL_RC_CHANNELS];
+    uint8_t count = 0;
+
+    hilSetActive(true);
+    memset(&request, 0, sizeof(request));
+    request.cmd = 200;
+    request.dataSize = 12;
+    for (uint8_t i = 0; i < 6; ++i) {
+        request.payload[i * 2] = (uint8_t)(us[i] & 0xFF);
+        request.payload[i * 2 + 1] = (uint8_t)(us[i] >> 8);
+    }
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_TRUE(hilGetRc(out, &count));
+    TEST_ASSERT_EQUAL_UINT8(6, count);
+    TEST_ASSERT_EQUAL_UINT16(1500, out[0]);
+    TEST_ASSERT_EQUAL_UINT16(2000, out[5]);
+    hilSetActive(false);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -5653,5 +5746,8 @@ int main(void)
     RUN_TEST(test_comp_gps_without_position_is_zero);
     RUN_TEST(test_misc_round_trip_through_parameters);
     RUN_TEST(test_misc_set_rejects_inverted_throttle_pair);
+    RUN_TEST(test_simulator_enables_hil);
+    RUN_TEST(test_simulator_injects_physics);
+    RUN_TEST(test_set_raw_rc_injects_channels);
     return UNITY_END();
 }

@@ -22,6 +22,7 @@ include_directories(
 )
 
 set(SENSOR_DRIVER_SOURCES
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/mpu6050.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/bmp180.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/mag.c
@@ -107,6 +108,7 @@ target_compile_options(sbus_parser_tests PRIVATE -Wall -Wextra -Werror)
 add_test(NAME sbus_parser_tests COMMAND sbus_parser_tests)
 
 set(RX_SOURCES
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/rx/rx.c
     ${CMAKE_SOURCE_DIR}/../main/rx/rx_crsf.c
     ${CMAKE_SOURCE_DIR}/../main/rx/rx_ibus.c
@@ -396,6 +398,7 @@ add_executable(test_calibration
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
@@ -411,6 +414,7 @@ add_executable(test_sensor_bus
     spec/test_sensor_bus.c
     spec/mocks/fake_clock.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/sensor_bus.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
     ${SENSOR_DRIVER_SOURCES}
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
@@ -434,6 +438,7 @@ add_test(NAME test_rc_modes COMMAND test_rc_modes)
 add_executable(test_msp_fc
     spec/test_msp_fc.c
     spec/mocks/fake_rx.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
@@ -448,6 +453,7 @@ add_executable(test_msp_fc
     ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
@@ -479,6 +485,7 @@ add_executable(test_console
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/sensor_bus.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${SENSOR_DRIVER_SOURCES}
     ${CMAKE_SOURCE_DIR}/../main/sched/scheduler.c
     spec/mocks/mock_i2c.c
@@ -494,6 +501,7 @@ add_executable(test_console
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
@@ -548,6 +556,7 @@ foreach(port_target ${PORT_CONFIG_TARGETS})
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
         ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+        ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
         ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
         ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
         ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
@@ -665,6 +674,7 @@ add_executable(test_attitude
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/../main/math/attitude_math.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/sensor_bus.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
     ${SENSOR_DRIVER_SOURCES}
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
@@ -946,6 +956,7 @@ add_executable(test_battery
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
@@ -989,6 +1000,7 @@ add_executable(test_adjustments
     ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
@@ -1116,6 +1128,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/../main/sched/scheduler.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/sensor_bus.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${SENSOR_DRIVER_SOURCES}
     ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
@@ -1229,3 +1242,14 @@ add_executable(test_storage_v17
 )
 target_compile_definitions(test_storage_v17 PRIVATE CONFIG_TARGET_FC_GY87=1)
 add_test(NAME test_storage_v17 COMMAND test_storage_v17)
+
+add_executable(test_hil
+    spec/test_hil.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
+    spec/mocks/fake_clock.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_hil PRIVATE TEST_MODE)
+target_link_libraries(test_hil m)
+target_compile_options(test_hil PRIVATE -Wall -Wextra -Werror)
+add_test(NAME test_hil COMMAND test_hil)
