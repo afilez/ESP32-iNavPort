@@ -129,6 +129,12 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_DEBUG              254
 #define MSP2_COMMON_TZ           0x1001
 #define MSP2_COMMON_SET_TZ       0x1002
+#define MSP_FC_SERVO_MIX_RULES    241
+#define MSP_FC_SET_SERVO_MIX_RULE 242
+#define MSP_FC_VOLTAGE_METER_CONFIG      56
+#define MSP_FC_SET_VOLTAGE_METER_CONFIG  57
+#define MSP_FC_SERVO_MIX_RULE_WIRE_SIZE   8
+
 #define MSP2_INAV_GVAR_STATUS    0x2027
 #define MSP2_INAV_PROGRAMMING_PID 0x2028
 #define MSP2_INAV_SET_PROGRAMMING_PID 0x2029
@@ -3434,6 +3440,110 @@ static int handleSetHead(const mspPacket_t *request, uint8_t *reply,
     return request->dataSize == 2 ? 0 : -1;
 }
 
+/*
+ * MSP_SERVO_MIX_RULES (0xF1), iNav fc_msp.c:521-531: targetChannel,
+ * inputSource, rate (u16), speed, then the two legacy bytes 0/100 and the
+ * unused box byte.  The active profile is dumped; all 32 slots are emitted.
+ */
+static void writeServoMixRules(uint8_t *reply)
+{
+    uint8_t profile = mixerProfileIndex(0);
+
+    for (uint8_t i = 0; i < MSP_FC_INAV_SERVO_MIXER_RULES; i++) {
+        const servoMixer_t *rule = &mixerProfiles[profile].ServoMixers[i];
+        uint8_t *entry = &reply[i * MSP_FC_SERVO_MIX_RULE_WIRE_SIZE];
+
+        entry[0] = rule->targetChannel;
+        entry[1] = rule->inputSource;
+        putU16(&entry[2], (uint16_t)rule->rate);
+        entry[4] = rule->speed;
+        entry[5] = 0;
+        entry[6] = 100;
+        entry[7] = 0;
+    }
+}
+
+/*
+ * MSP_SET_SERVO_MIX_RULE (0xF2), iNav fc_msp.c:2229-2241: index, rule fields,
+ * a u16 min/max pair and a box byte that iNav reads and ignores.
+ */
+static int handleSetServoMixRule(const mspPacket_t *request, uint8_t *reply,
+                                 int replySize)
+{
+    servoMixer_t rule;
+    const uint8_t *p = request->payload;
+    uint8_t index;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 9) {
+        return -1;
+    }
+    index = p[0];
+    if (index >= MSP_FC_INAV_SERVO_MIXER_RULES) {
+        return -1;
+    }
+    rule.targetChannel = p[1];
+    rule.inputSource = p[2];
+    rule.rate = (int16_t)readU16(&p[3]);
+    rule.speed = p[5];
+    rule.conditionId = -1;
+    if (rule.targetChannel >= MAX_SUPPORTED_SERVOS ||
+        rule.inputSource >= INPUT_SOURCE_COUNT ||
+        rule.rate < -MIXER_WIRE_RATE_MAX || rule.rate > MIXER_WIRE_RATE_MAX) {
+        return -1;
+    }
+    if (!servoMixerSet(index, &rule)) {
+        return -1;
+    }
+    loadCustomServoMixer();
+    return 0;
+}
+
+/*
+ * MSP_VOLTAGE_METER_CONFIG (0x38), iNav fc_msp.c:1022-1034.  iNav divides the
+ * internal 0.01 V values by ten for the wire; the local parameters already use
+ * 0.01 V units, so the same division produces the 0.1 V wire value.
+ */
+static void writeVoltageMeterConfig(uint8_t *reply)
+{
+    int32_t scale = 0;
+    int32_t cellMin = 0;
+    int32_t cellMax = 0;
+    int32_t cellWarn = 0;
+
+    (void)paramGet("vbat_scale", &scale);
+    (void)paramGet("vbat_min_cell_voltage", &cellMin);
+    (void)paramGet("vbat_max_cell_voltage", &cellMax);
+    (void)paramGet("vbat_warning_cell_voltage", &cellWarn);
+    reply[0] = (uint8_t)(scale / 10);
+    reply[1] = (uint8_t)(cellMin / 10);
+    reply[2] = (uint8_t)(cellMax / 10);
+    reply[3] = (uint8_t)(cellWarn / 10);
+}
+
+static int handleSetVoltageMeterConfig(const mspPacket_t *request,
+                                       uint8_t *reply, int replySize)
+{
+    int32_t applied;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 4) {
+        return -1;
+    }
+    if (!paramSet("vbat_scale", (int32_t)request->payload[0] * 10, &applied) ||
+        !paramSet("vbat_min_cell_voltage",
+                  (int32_t)request->payload[1] * 10, &applied) ||
+        !paramSet("vbat_max_cell_voltage",
+                  (int32_t)request->payload[2] * 10, &applied) ||
+        !paramSet("vbat_warning_cell_voltage",
+                  (int32_t)request->payload[3] * 10, &applied)) {
+        return -1;
+    }
+    return 0;
+}
+
 static int handleSetRawRc(const mspPacket_t *request, uint8_t *reply,
                           int replySize)
 {
@@ -4729,6 +4839,15 @@ static const mspFcCommand_t s_commands[] = {
      handleSetTimeZone},
     {MSP_FC_RESET_CONF, "MSP_RESET_CONF", 0, NULL, NULL, handleResetConf},
     {MSP_FC_SET_HEAD, "MSP_SET_HEAD", 0, NULL, NULL, handleSetHead},
+    {MSP_FC_SERVO_MIX_RULES, "MSP_SERVO_MIX_RULES",
+     (int16_t)(MSP_FC_INAV_SERVO_MIXER_RULES * MSP_FC_SERVO_MIX_RULE_WIRE_SIZE),
+     NULL, writeServoMixRules, NULL},
+    {MSP_FC_SET_SERVO_MIX_RULE, "MSP_SET_SERVO_MIX_RULE", 0, NULL, NULL,
+     handleSetServoMixRule},
+    {MSP_FC_VOLTAGE_METER_CONFIG, "MSP_VOLTAGE_METER_CONFIG", 4, NULL,
+     writeVoltageMeterConfig, NULL},
+    {MSP_FC_SET_VOLTAGE_METER_CONFIG, "MSP_SET_VOLTAGE_METER_CONFIG", 0, NULL,
+     NULL, handleSetVoltageMeterConfig},
 };
 
 static const mspFcCommand_t *findCommand(uint16_t cmd)

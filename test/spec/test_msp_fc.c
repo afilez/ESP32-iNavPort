@@ -5546,6 +5546,68 @@ static void test_set_raw_rc_injects_channels(void)
     hilSetActive(false);
 }
 
+
+static void test_voltage_meter_config_round_trip(void)
+{
+    uint8_t reply[8];
+    uint8_t payload[4] = {11, 33, 42, 35};
+    int32_t value = 0;
+    int replyLen;
+
+    replyLen = runRequest(0x39, payload, sizeof(payload), reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_TRUE(paramGet("vbat_scale", &value));
+    TEST_ASSERT_EQUAL_INT32(110, value);
+    TEST_ASSERT_TRUE(paramGet("vbat_min_cell_voltage", &value));
+    TEST_ASSERT_EQUAL_INT32(330, value);
+    TEST_ASSERT_TRUE(paramGet("vbat_max_cell_voltage", &value));
+    TEST_ASSERT_EQUAL_INT32(420, value);
+    TEST_ASSERT_TRUE(paramGet("vbat_warning_cell_voltage", &value));
+    TEST_ASSERT_EQUAL_INT32(350, value);
+
+    memset(reply, 0xAA, sizeof(reply));
+    replyLen = runRequest(0x38, NULL, 0, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(4, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(11, reply[0]);
+    TEST_ASSERT_EQUAL_HEX8(33, reply[1]);
+    TEST_ASSERT_EQUAL_HEX8(42, reply[2]);
+    TEST_ASSERT_EQUAL_HEX8(35, reply[3]);
+}
+
+static void test_servo_mix_rules_dump_and_set(void)
+{
+    uint8_t reply[300];
+    uint8_t payload[9];
+    int replyLen;
+
+    replyLen = runRequest(0xF1, NULL, 0, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(32 * 8, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0, reply[0]);
+    TEST_ASSERT_EQUAL_HEX8(0, reply[1]);
+    TEST_ASSERT_EQUAL_UINT16(100, (uint16_t)(reply[2] | (reply[3] << 8)));
+    TEST_ASSERT_EQUAL_HEX8(0, reply[4]);
+    TEST_ASSERT_EQUAL_HEX8(100, reply[6]);
+
+    payload[0] = 5;
+    payload[1] = 2;
+    payload[2] = 1;
+    payload[3] = 0x2C;
+    payload[4] = 0x01;
+    payload[5] = 0;
+    payload[6] = 0;
+    payload[7] = 0;
+    payload[8] = 0;
+    TEST_ASSERT_EQUAL_INT(0, runRequest(0xF2, payload, sizeof(payload), reply,
+                                       sizeof(reply)));
+
+    replyLen = runRequest(0xF1, NULL, 0, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(32 * 8, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(2, reply[5 * 8 + 0]);
+    TEST_ASSERT_EQUAL_HEX8(1, reply[5 * 8 + 1]);
+    TEST_ASSERT_EQUAL_UINT16(300, (uint16_t)(reply[5 * 8 + 2] |
+                                             (reply[5 * 8 + 3] << 8)));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -5653,6 +5715,8 @@ int main(void)
     RUN_TEST(test_inav_servo_mixer_dump_active_profile_first);
     RUN_TEST(test_inav_set_servo_mixer_round_trip);
     RUN_TEST(test_inav_set_servo_mixer_condition_wire_mapping);
+    RUN_TEST(test_voltage_meter_config_round_trip);
+    RUN_TEST(test_servo_mix_rules_dump_and_set);
     RUN_TEST(test_inav_set_servo_mixer_rejects_invalid);
     RUN_TEST(test_select_mixer_profile_switches_apply_path);
     RUN_TEST(test_select_mixer_profile_rejects_bad_request);
