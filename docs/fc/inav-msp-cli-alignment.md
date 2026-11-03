@@ -34,9 +34,9 @@ inav/src/main/msp/msp_protocol_v2_sensor.h
 | 侧 | 提取方式 | 数量 |
 |---|---|---|
 | iNav | `settings.yaml` 的 `groups[].members[].name` 唯一名 | **683** |
-| 本固件 | `g_paramDefaults[]` 字面量 162 + `MIX_CHANNEL` 9×5=45 + `MODE_CONDITION` 12×4=48 | **255** |
+| 本固件 | `g_paramDefaults[]` 字面量 163 + `MIX_CHANNEL` 9×5=45 + `MODE_CONDITION` 12×4=48 | **256** |
 
-交集 93，iNav 独有 590，本固件独有 **162**。
+交集 93，iNav 独有 590，本固件独有 **163**。
 
 ### 1.3 CLI 命令
 
@@ -119,10 +119,29 @@ iNav header        : 242
 | 布局 | `item_pos[4][159]`，默认值取自 `pgResetFn_osdLayoutsConfig` |
 | 渲染 | 有数据源的元素绘制真实值（高度/空速/姿态/航向/油门/RSSI/计时），无数据源保持空白 |
 | MSP | `MSP_OSD_CONFIG`(332 B)、`MSP_SET_OSD_CONFIG`、`MSP2_INAV_OSD_LAYOUTS`、`MSP2_INAV_OSD_SET_LAYOUT_ITEM`、`MSP2_INAV_OSD_ALARMS`(28 B)/`_SET_`(24 B)、`MSP2_INAV_OSD_PREFERENCES`(9 B)/`_SET_` |
-| HIL | status 清掉 bit5/bit4，`MSP_SIMULATOR` 按 iNav `mspWriteSimulatorOSD` 的 RLE 发送，光标跨请求推进 |
+| HIL | status bit5 取自 `feature(FEATURE_OSD)`，bit4 取自 OSD 链路能力；`MSP_SIMULATOR` 按 iNav `mspWriteSimulatorOSD` 的 RLE 发送，光标跨请求推进 |
 
 板级实测：`MSP_OSD_CONFIG` 回 332 B（首字节 1 = MAX7456）；`MSP_SIMULATOR` 回 424 B，
 status `0x80`，`255/16/30/0/0` 后是 `00 05 20 30 6d` 等 RLE 段。
+
+### 2.4.1 feature 机制
+
+iNav 的 feature 是运行时 uint32 掩码（`fc/config.h`），由 `MSP_FEATURE`/`MSP_SET_FEATURE`
+和 CLI `feature` 读写。本固件曾把它实现成“编译期能力 + 单参数镜像”，导致
+`MSP_FEATURE` 报告的是构建开关、`SET_FEATURE` 只能清一个位。
+
+现在：
+
+| 项 | 实现 |
+|---|---|
+| 真源 | 参数 `feature_mask`（U32），位号与 iNav 一致（OSD = 1<<29） |
+| 默认 | `FEATURE_LOCAL_DEFAULT` = OSD / PWM_OUTPUT_ENABLE / LED_STRIP / CURRENT_METER / TELEMETRY / VBAT |
+| 读 | `featureMask()` |
+| 写 | `MSP_SET_FEATURE`（4 B）、CLI `feature +/-NAME`，整体替换 |
+| 查询 | `feature(mask)`，各子系统运行时调用 |
+| 未实现的位 | 照常持久化，消费者不运行（与 iNav 存宿主写入值的行为一致） |
+
+板级实测：掩码 `0x30010C40` → HIL status `0x80`；清 bit29 后 `0x10010C40` → status `0xA0`（bit5=1）；恢复后回到 `0x80`。
 
 ### 2.5 宽度核对（已实现命令的抽样）
 
@@ -158,8 +177,8 @@ iNav 独有    : 593
 | `mix_N_src/rate/offset/reverse/neutral`（N=0..8） | 45 | iNav 由 `mmix` 命令承载（`cli.c:4835`） |
 | `mode_activation_N_box/aux/start/end`（N=1..12） | 48 | iNav 由 `aux` 命令承载（`cli.c:4762`） |
 | `mix_N_condition`（N=0..8） | 9 | iNav 由 `smix` 第 6 字段 conditionId 承载（`cli.c:4875-4877`） |
-| 其余 | 60 | 逐条见 §3.2 |
-| **合计** | **162** | |
+| 其余 | 61 | 逐条见 §3.2 |
+| **合计** | **163** | |
 
 ### 3.2 其余 59 条 + mix_condition 9 条（共 68 条）逐条判定
 
@@ -185,8 +204,9 @@ iNav 独有    : 593
 | `imu_type` | `acc_hardware` | 部分对应 | iNav 无 `gyro_hardware` 参数 |
 | `pwm_min_us` / `pwm_max_us` / `max_throttle` | 无 | 本固件特有 | iNav 无同名参数 |
 | `angle_kp` | `mc_p_level` / `fw_p_level` | 本固件特有 | 角度环 P 增益，iNav 按平台拆分 |
+| `feature_mask` | `PG_FEATURE_CONFIG.enabledFeatures` | 协议替代 | iNav 存 PG 位掩码，本固件用参数承载同一掩码 |
 
-**未判定条数：0。** 162 条全部归入 §3.1 的类别。
+**未判定条数：0。** 163 条全部归入 §3.1 的类别。
 
 ### 3.3 iNav 独有 590 条的判定
 
