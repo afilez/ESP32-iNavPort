@@ -189,3 +189,40 @@ The Sensors page opens and displays sensor data normally.
 
 No functional expectation was established for these pages, so no result is
 claimed. Treat them as untested, not as passing.
+
+## 2026-11-04 update (firmware `5604e8b`)
+
+Neither entry is closed: per the rule at the top, a page is closed only after
+re-testing the page itself.
+
+### CFG-002 — Mixer rules and Logic Condition 0
+
+Cause: the `mix_N_*` parameter table duplicated the servo mixer and pinned
+`targetChannel` to the rule index. It has been removed; the servo mixer
+(`mixerProfiles`, PG 20, MSP `0x2021`, CLI `smix`) is now the only source.
+A rule-2 write (`target=2`, `input=ROLL`) survived save and reboot over MSP.
+Page re-test pending.
+
+### CFG-011 — OSD page and layout editing
+
+Two defects were fixed:
+
+1. `MSP2_INAV_OSD_LAYOUTS` (`0x2012`) with an empty payload returned an MSP
+   error frame; it now returns `(layoutCount, itemCount)` = `04 9f`.
+2. Layout positions lived only in RAM and `osdInit()` ran after
+   `storageLoad()`, so every `EEPROM SAVED` reverted the layout. The layout is
+   now PG block 57 (storage v21), and the factory table is installed before the
+   load.
+
+Hardware check: item 15 (`OSD_ALTITUDE`) written as `c5 21`, saved, rebooted,
+read back as `c5 21`. Page re-test pending.
+
+Follow-up (2026-11-04, after the page was re-examined): the layout transfers but
+the renderer draws only 14 of 159 declared items. `OSD_ROLL_PIDS`,
+`OSD_PITCH_PIDS`, `OSD_YAW_PIDS` and `OSD_MESSAGES` are declared in the enum
+and can be placed in a layout, yet `renderItem()` has no case for them and no
+data source behind them, so they stay blank forever. The enum itself matches
+iNav 8.0.0 index for index (160 entries, 0 differences); the gap is renderer
+coverage, not the element table.
+
+

@@ -8,7 +8,8 @@ integration tree.
 
 Open Configurator page defects are tracked in
 [`configurator-issues.md`](configurator-issues.md); bench hardware findings in
-[`bench-issues.md`](bench-issues.md).
+[`bench-issues.md`](bench-issues.md). Current fixes, reverted proposals and
+open items are tracked in [`fix-list.md`](fix-list.md).
 
 ## Board
 

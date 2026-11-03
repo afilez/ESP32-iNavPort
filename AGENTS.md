@@ -159,11 +159,16 @@ TARGET 实例名带角色前缀与平台限定：`FC_C6_*` 是飞控固件，`BR
 ## REFERENCE SOURCES
 | Source | Local path |
 |--------|------------|
-| iNav 6.0 (协议移植基准) | `/home/felix/Downloads/inav-6.0` |
+| **iNav 8.0.0（权威基准）** | `/home/felix/Downloads/inav`（`CMakeLists.txt` `project(INAV VERSION 8.0.0)`） |
+| iNav 7.1.0-RC1（旧参考，目录名有误导） | `/home/felix/Downloads/inav-6.0` |
 | MSP v2 sensor 消息结构 | `src/main/msp/msp_protocol_v2_sensor_msg.h` |
 | MSP v2 sensor 命令号 | `src/main/msp/msp_protocol_v2_sensor.h` |
 | MSP sensor 命令分发 | `src/main/fc/fc_msp.c` (`mspProcessSensorCommand`) |
 | 空速/气压 MSP 驱动 | `src/main/drivers/pitotmeter/pitotmeter_msp.c`, `src/main/drivers/barometer/barometer_msp.c` |
+
+> 目录 `inav-6.0` 里的源码实际是 **iNav 7.1.0-RC1**，不是 6.0。
+> 以 iNav 8.0 为基准的对照记录见 `docs/fc/msp-conformance.md`、
+> `docs/fc/surface-matrix.md`、`docs/fc/inav-msp-cli-alignment.md`。
 
 ## KNOWN ISSUES
 - iBUS 单线本地回显已在软件层过滤（发送后按长度读回并丢弃）；712 µs 收发切换延时仍未实现。旧实例 TX/RX 分离，不冲突；IBUS2 的 SENSOR 单线依赖立即应答与回显过滤，实际时序待台架验证
