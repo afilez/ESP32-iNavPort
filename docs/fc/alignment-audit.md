@@ -8,11 +8,10 @@ produces false positives); CLI commands are matched by the string in the
 command table. Local macros are read from `main/protocol/msp/msp_fc.c` and
 `main/protocol/msp/*.h`.
 
-**Evidence level: source-derived, not measured.** Every size and field value
-below is derived from source code. There is no iNav 8.0 wire capture and no
-archived `msp_probe.py sweep` output for either side in this repository, so
-none of these numbers proves wire-level alignment. They identify candidates;
-a capture on both sides is required to confirm or refute each one.
+**Criterion: implementation logic.** This audit compares data model, state
+ownership, call order, defaults and error behaviour against the iNav source.
+Wire captures are not required for that comparison; they would only confirm the
+resulting bytes. Sizes appear only where a different data model produces them.
 
 This document records facts only. It does not decide whether a missing command
 is required; that decision belongs to the feature scope.
@@ -75,20 +74,25 @@ is required; that decision belongs to the feature scope.
 | Telemetry / ESC / approach | 0x2040, 0x2041, 0x204A, 0x204B |
 | Misc configuration | 0x0079, 0x0082, 0x201B, 0x201C, 0x201D, 0x2032, 0x2039, 0x2050 |
 
-## Implementation comparison (selected commands)
+## Implementation logic comparison (selected areas)
 
-Command counts do not imply payload alignment. Only the commands below were
-compared field by field; the remaining table entries are **not** verified.
+The criterion here is the logic, not the reply bytes: data model, where state
+lives, which function owns an update, ordering, defaults and error behaviour.
+Sizes are mentioned only where they follow from a different model.
 
-| Command | iNav 8.0 | Project | Difference |
+| Area | iNav 8.0 logic | Project logic | Logical consequence |
 |---|---|---|---|
-| `MSP2_INAV_MIXER` 0x2010 | motorCount = `MAX_SUPPORTED_MOTORS` (12), servoCount = `MAX_SUPPORTED_SERVOS` (18), `appliedMixerPreset` default -1 (`fc_msp.c:1533-1544`, `settings.yaml:1398`) | motorCount = physical MOTOR slots (1 on `FC_C6_GY87`), servoCount = 16, `appliedMixerPreset` = 24 (`msp_fc.c:1117-1131`, `pg.c:183`) | three field values |
-| `MSP2_COMMON_MOTOR_MIXER` 0x1005 | two segments = active profile + next profile; entry value `(v + 2.0) * 1000` (`fc_msp.c:599-611`) | one `motorProfile` copied into the first segment, second segment zeroed; per-entry encoding matches (`msp_fc.c:1065-1076`) | segment meaning and second segment |
-| `MSP2_COMMON_SET_MOTOR_MIXER` 0x1006 | writes `primaryMotorMixerMutable(index)` of the active profile (`fc_msp.c:2291-2305`) | writes `motorProfile.mixer[index]` (`msp_fc.c:1317-1334`) | storage model |
-| `MSP2_INAV_SERVO_MIXER` 0x2020 / 0x2021 | 36 rules per profile × 2 = 432 B; fields target/input/rate/speed/condition (`servos.h:128-138`, `fc_msp.c:532-560`) | 32 rules per profile × 2 = 384 B (`msp_fc.c:388-396`) | capacity (`MAX_SUPPORTED_SERVOS` 16 vs 18) |
-| `MSP_SERVO_CONFIGURATIONS` | 18 × 14 B = 252 B (`fc_msp.c:501-514`) | 16 × 14 B = 224 B (`msp_fc.c:375`, `1477-1491`) | capacity |
-| `MSP_FEATURE` 0x3E / `MSP_SET_FEATURE` | read 4 B; set clears, sets the bitmap, then calls `rxUpdateRSSISource()` (`fc_msp.c:1012-1014`, `2861-2867`) | read 4 B; set calls `featureApplyMask()` with no RSSI-source update (`msp_fc.c:1081-1098`) | missing side effect |
-| `MSP2_INAV_OSD_LAYOUTS` 0x2012 / `0x2013` | empty → 2 B counts; layout → 2 × `OSD_ITEM_COUNT`; layout + item → 2 B (`fc_msp.c:3874-3896`, `:3143`) | same behaviour (`msp_fc.c:3809-3848`) | none found |
+| Motor profile model | Rules live in `mixerProfiles[profile].MotorMixers` (`flight/mixer_profile.h:25`); `loadPrimaryMotorMixer()` copies the active profile into `currentMixer` (`mixer.c:712-716`) | Rules live in a standalone `motorProfile` PG (`pg.c:40`); `mmixApply()` reads it directly (`mixer.c:330`) | no per-profile motor table; profile switching cannot change motors |
+| Motor count | `computeMotorCount()` scans both profiles and stops at the first index where every profile has `throttle == 0` (`mixer.c:119-140`) | `motorMixerRuleCount()` scans the single table and stops at the first zero (`mixer.c:83-90`) | same stop rule, different source; `MSP2_INAV_MIXER` does not use either (see next row) |
+| `MSP2_INAV_MIXER` motor count | writes the constant `MAX_SUPPORTED_MOTORS` (`fc_msp.c:1541`), because 0x1005 always dumps that many rows | writes the physical MOTOR slot count (`msp_fc.c:1117-1124`) | the field means "rows in 0x1005" in iNav and "wired motors" in the project |
+| 0x1005 segments | first segment = active profile, second = `nextMixerProfileIndex`; zero encodes as `2000` (`fc_msp.c:599-611`) | first segment = the single `motorProfile`; second segment left zero (`msp_fc.c:1065-1076`) | second profile has no meaning in the project |
+| 0x1006 write target | `primaryMotorMixerMutable(index)` of the active profile (`fc_msp.c:2291-2305`) | `motorProfile.mixer[index]` (`msp_fc.c:1317-1334`) | same wire layout, different owner |
+| Servo rule loading | `loadCustomServoMixer()` builds `currentServoMixer[]`, sets `servoRuleCount`, resets each `servoSpeedLimitFilter` entry and stops at `rate == 0` (`servos.c:212-226`) | `loadCustomServoMixer()` only clears `s_rateLimit[]` (`mixer.c:90-96`); `mixerLoadTable()` recomputes the count on every apply (`mixer.c:71-81`) | no cached rule array; rate-limit state is cleared globally instead of per rule |
+| Servo scaling | `servoComputeScalingFactors()` caches `scaleMin/scaleMax` per servo (`servos.c:147-150`), applied in `servoMixer()` (`:440-461`) | computed per apply from `servoParams` (`mixer.c:266-277`) | same formula, different lifetime |
+| Output range | `computeServoCount()` caches `minServoIndex`/`maxServoIndex` once (`firstRun`, `servos.c:152-180`); `writeServos()` writes only that contiguous range (`:267-273`) | no min/max index; every servo slot is written (`rc_output.c:206-216`, `571-573`) | iNav skips leading/trailing unused channels, the project writes them at middle |
+| Unarmed throttle | `servoMixer()` sets `motorConfig()->mincommand` on every target that has a throttle input (`servos.c:467-476`) | `rc_output.c` sets `TARGET_THROTTLE_ZERO_US` on the detected throttle slot only (`rc_output.c:559-565`) | different value source and different target set |
+| Feature storage and set | `featureConfig` bitmask PG (`config/feature.h:22-26`); `featureSet()` edits the bitmap in place; `MSP_SET_FEATURE` clears, sets, then calls `rxUpdateRSSISource()` (`fc_msp.c:2861-2867`) | `feature_mask` parameter read/written through `paramGet/paramSet` on every call (`feature_map.c:74-88`); `featureApplyMask()` has no RSSI side effect (`msp_fc.c:1097-1098`) | state is a parameter, not a PG struct; missing post-set hook |
+| OSD rendering | `osdDrawElement`-style dispatch covers the declared element set | `renderItem()` implements 14 of 159 (`osd.c`) | declared elements are not drawn |
 
 ## CLI commands
 
