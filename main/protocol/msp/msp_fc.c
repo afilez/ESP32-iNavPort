@@ -36,6 +36,7 @@
 #include "fc/rc_modes.h"
 #include "led/led_config.h"
 #include "msp_sensor.h"
+#include "osd/osd.h"
 #include "nav/nmea.h"
 #include "nav/position.h"
 #include "platform.h"
@@ -141,6 +142,11 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_SDCARD_SUMMARY          79
 #define MSP_FC_BLACKBOX_CONFIG         80
 #define MSP_FC_OSD_CONFIG              84
+#define MSP_FC_SET_OSD_CONFIG          85
+#define MSP2_INAV_OSD_LAYOUTS        0x2012
+#define MSP2_INAV_OSD_SET_LAYOUT_ITEM 0x2013
+#define MSP_FC_OSD_CONFIG_SIZE        332
+
 #define MSP_FC_WP                     118
 #define MSP2_BLACKBOX_CONFIG          0x201A
 #define MSP_FC_SET_NAV_POSHOLD         13
@@ -462,6 +468,9 @@ extern bool rcOutputIsArmed(void) __attribute__((weak));
 
 /* Narrow test binaries link msp_fc.c without sensor_bus.c. */
 extern bool sensorBusSetMagAlign(int32_t align) __attribute__((weak));
+extern osdLayoutsConfig_t *osdLayouts(void) __attribute__((weak));
+extern void osdRender(void) __attribute__((weak));
+extern char osdCharAt(uint8_t x, uint8_t y) __attribute__((weak));
 
 __attribute__((weak)) bool mspFcSnapshotAttitude(int32_t *rollCdeg,
                                                  int32_t *pitchCdeg,
@@ -3265,6 +3274,89 @@ static int16_t hitlGyroToLsb(uint16_t value)
  * mspWriteSimulatorOSD at 3697).  The X-Plane plugin rejects any other
  * length as "unsupported firmware" (INAV-X-Plane-HITL main.cpp:65).
  */
+/*
+ * OSD stream for the HITL reply, iNav fc_msp.c mspWriteSimulatorOSD.  The
+ * plugin consumes one frame per request, so the cursor is static and each
+ * call emits at most 80 payload bytes before the terminator.
+ */
+static int writeSimulatorOsd(uint8_t *dst, int room)
+{
+    static uint8_t posX;
+    static uint8_t posY;
+    static uint8_t rowsLeft;
+    int n = 0;
+    int bytesCount = 0;
+
+    if (room < 8) {
+        return 0;
+    }
+    if (osdCharAt == NULL || osdLayouts == NULL) {
+        dst[n++] = 255;
+        dst[n++] = 0;
+        return n;
+    }
+    if (rowsLeft == 0) {
+        osdRender();
+        posX = 0;
+        posY = 0;
+        rowsLeft = OSD_ROWS;
+    }
+    dst[n++] = 255;
+    dst[n++] = OSD_ROWS;
+    dst[n++] = OSD_COLS;
+    dst[n++] = posY;
+    dst[n++] = posX;
+
+    while (bytesCount < 80 && n + 4 < room && rowsLeft > 0) {
+        uint16_t lastChar = (uint8_t)osdCharAt(posX, posY);
+        int count = 0;
+
+        if (lastChar == 0) {
+            lastChar = 32;
+        }
+        while (count < 63) {
+            uint16_t c = (uint8_t)osdCharAt(posX, posY);
+
+            if (c == 0) {
+                c = 32;
+            }
+            if (count > 0 && c != lastChar) {
+                break;
+            }
+            count++;
+            posX++;
+            if (posX == OSD_COLS) {
+                posX = 0;
+                posY++;
+                rowsLeft--;
+                if (posY == OSD_ROWS) {
+                    posY = 0;
+                }
+            }
+            if (rowsLeft == 0) {
+                break;
+            }
+        }
+        if (count > 2) {
+            dst[n++] = 0;
+            dst[n++] = (uint8_t)count;
+            dst[n++] = (uint8_t)lastChar;
+            bytesCount += 3;
+        } else {
+            dst[n++] = (uint8_t)lastChar;
+            if (count == 2) {
+                dst[n++] = (uint8_t)lastChar;
+                bytesCount += 2;
+            } else {
+                bytesCount++;
+            }
+        }
+    }
+    dst[n++] = 0;
+    dst[n++] = 0;
+    return n;
+}
+
 static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
                            int replySize)
 {
@@ -3343,7 +3435,8 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
      * "unsupported aircraft type" when it is clear (main.cpp:77-84). */
     status = (uint8_t)(0x80u /* airplane */ |
                       ((rcOutputIsArmed != NULL && rcOutputIsArmed()) ? 0x40u : 0u) |
-                      0x20u /* no OSD */ | 0x10u /* OSD unsupported */);
+                      ((osdLayouts == NULL) ? 0x20u : 0u) |
+                      ((osdCharAt == NULL) ? 0x10u : 0u));
 
     putU16(&reply[0], (uint16_t)roll);
     putU16(&reply[2], (uint16_t)pitch);
@@ -3354,12 +3447,13 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
     putU16(&reply[13], (uint16_t)roll);
     putU16(&reply[15], (uint16_t)pitch);
     putU16(&reply[17], (uint16_t)yaw);
-    reply[19] = 255u;              /* new-format signature */
-    reply[20] = 16u;               /* osdRows */
-    reply[21] = 30u;               /* osdCols */
-    reply[22] = 0u;                /* osdRow */
-    reply[23] = 0u;                /* osdCol */
-    memset(&reply[24], 0, MSP_FC_SIMULATOR_OSD_SIZE);
+    {
+        int osdLen = writeSimulatorOsd(
+            &reply[19], (int)(MSP_FC_SIMULATOR_REPLY_SIZE - 19));
+
+        memset(&reply[19 + osdLen], 0,
+               (size_t)((int)(MSP_FC_SIMULATOR_REPLY_SIZE - 19) - osdLen));
+    }
     return MSP_FC_SIMULATOR_REPLY_SIZE;
 }
 
@@ -3575,9 +3669,106 @@ static void writeInavBlackboxConfig(uint8_t *reply)
     memset(reply, 0, 10);
 }
 
+static int sizeOsdConfig(const mspPacket_t *request)
+{
+    (void)request;
+    return osdLayouts != NULL ? MSP_FC_OSD_CONFIG_SIZE : 1;
+}
+
 static void writeOsdConfig(uint8_t *reply)
 {
-    reply[0] = 0; /* OSD_DRIVER_NONE */
+    osdLayoutsConfig_t *layouts;
+    int n = 0;
+
+    if (osdLayouts == NULL || (layouts = osdLayouts()) == NULL) {
+        reply[0] = 0; /* OSD_DRIVER_NONE */
+        return;
+    }
+    reply[n++] = 1; /* OSD_DRIVER_MAX7456 */
+    reply[n++] = 0; /* video_system AUTO */
+    reply[n++] = 0; /* units METRIC */
+    reply[n++] = 0; /* rssi_alarm */
+    for (int i = 0; i < 5; ++i) {
+        putU16(&reply[n], 0u); /* capacity warning, time, alt, dist, neg alt */
+        n += 2;
+    }
+    for (uint8_t item = 0; item < OSD_ITEM_COUNT; ++item) {
+        putU16(&reply[n], layouts->item_pos[0][item]);
+        n += 2;
+    }
+}
+
+static int handleSetOsdConfig(const mspPacket_t *request, uint8_t *reply,
+                              int replySize)
+{
+    osdLayoutsConfig_t *layouts;
+    const uint8_t *p = request->payload;
+    const int offset = 4 + 10;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_OSD_CONFIG_SIZE || osdLayouts == NULL ||
+        (layouts = osdLayouts()) == NULL) {
+        return -1;
+    }
+    for (uint8_t item = 0; item < OSD_ITEM_COUNT; ++item) {
+        layouts->item_pos[0][item] = readU16(&p[offset + item * 2]);
+    }
+    return 0;
+}
+
+static int handleOsdLayouts(const mspPacket_t *request, uint8_t *reply,
+                            int replySize)
+{
+    osdLayoutsConfig_t *layouts;
+
+    if (osdLayouts == NULL || (layouts = osdLayouts()) == NULL) {
+        return -1;
+    }
+    if (request->dataSize >= 3) {
+        uint8_t layout = request->payload[0];
+        uint16_t item = readU16(&request->payload[1]);
+
+        if (layout >= OSD_LAYOUT_COUNT || item >= OSD_ITEM_COUNT ||
+            replySize < 2) {
+            return -1;
+        }
+        putU16(reply, layouts->item_pos[layout][item]);
+        return 2;
+    }
+    if (request->dataSize >= 1) {
+        uint8_t layout = request->payload[0];
+
+        if (layout >= OSD_LAYOUT_COUNT ||
+            replySize < OSD_ITEM_COUNT * 2) {
+            return -1;
+        }
+        for (uint8_t item = 0; item < OSD_ITEM_COUNT; ++item) {
+            putU16(&reply[item * 2], layouts->item_pos[layout][item]);
+        }
+        return OSD_ITEM_COUNT * 2;
+    }
+    return -1;
+}
+
+static int handleOsdSetLayoutItem(const mspPacket_t *request, uint8_t *reply,
+                                  int replySize)
+{
+    osdLayoutsConfig_t *layouts;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 4 || osdLayouts == NULL ||
+        (layouts = osdLayouts()) == NULL) {
+        return -1;
+    }
+    if (request->payload[0] >= OSD_LAYOUT_COUNT ||
+        request->payload[1] >= OSD_ITEM_COUNT) {
+        return -1;
+    }
+    layouts->item_pos[request->payload[0]][request->payload[1]] =
+        readU16(&request->payload[2]);
+    return 0;
 }
 
 static void writeNavPoshold(uint8_t *reply)
@@ -5103,7 +5294,14 @@ static const mspFcCommand_t s_commands[] = {
      writeBlackboxConfig, NULL},
     {MSP2_BLACKBOX_CONFIG, "MSP2_BLACKBOX_CONFIG", 10, NULL,
      writeInavBlackboxConfig, NULL},
-    {MSP_FC_OSD_CONFIG, "MSP_OSD_CONFIG", 1, NULL, writeOsdConfig, NULL},
+    {MSP_FC_OSD_CONFIG, "MSP_OSD_CONFIG", MSP_FC_SIZE_DYNAMIC, sizeOsdConfig,
+     writeOsdConfig, NULL},
+    {MSP_FC_SET_OSD_CONFIG, "MSP_SET_OSD_CONFIG", 0, NULL, NULL,
+     handleSetOsdConfig},
+    {MSP2_INAV_OSD_LAYOUTS, "MSP2_INAV_OSD_LAYOUTS", 0, NULL, NULL,
+     handleOsdLayouts},
+    {MSP2_INAV_OSD_SET_LAYOUT_ITEM, "MSP2_INAV_OSD_SET_LAYOUT_ITEM", 0, NULL,
+     NULL, handleOsdSetLayoutItem},
     {MSP_FC_NAV_POSHOLD, "MSP_NAV_POSHOLD", 13, NULL, writeNavPoshold, NULL},
     {MSP_FC_RTH_AND_LAND_CONFIG, "MSP_RTH_AND_LAND_CONFIG", 21, NULL,
      writeRthAndLandConfig, NULL},

@@ -42,6 +42,7 @@
 #include "nav/ubx_cfg.h"
 #include "platform.h"
 #include "protocol/msp/msp_fc.h"
+#include "osd/osd.h"
 #include "protocol/msp/msp_sensor.h"
 #include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
@@ -918,6 +919,8 @@ void fcMain(void)
         FC_LOG_ERROR("CRSF telemetry init failed\n");
     }
 #if !defined(SIL_HOST)
+    osdInit();
+
     if (!rxInit()) {
         FC_LOG_ERROR("Receiver unavailable\n");
     }
