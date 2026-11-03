@@ -1,5 +1,7 @@
 #include "param_defaults.h"
 
+#include "config/feature_map.h"
+
 #include "port_config_defaults.h"
 
 #include <limits.h>
@@ -482,6 +484,9 @@ const paramDefault_t g_paramDefaults[] = {
      * angle loop always fell back to its compiled default.  iNav has no
      * same-named setting; the level gain lives in mc_p_level/fw_p_level. */
     { "angle_kp",            PARAM_DEF_Q16, 262144, 0,   INT32_MAX, "-" },
+    /* iNav PG_FEATURE_CONFIG enabledFeatures, one runtime bitfield. */
+    { "feature_mask",        PARAM_DEF_U32, FEATURE_LOCAL_DEFAULT, 0,
+      INT32_MAX, "-" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

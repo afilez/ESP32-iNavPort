@@ -4,42 +4,89 @@
 
 #include "config/param.h"
 
-extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
+#define FEATURE_MASK_PARAM "feature_mask"
+#define FEATURE_LED_PARAM  "feature_led_strip"
 
-static bool setFlag(const char *name, bool enabled)
-{
-    return paramSet(name, enabled ? 1 : 0, NULL);
-}
-
-static bool readFlag(const char *name)
+static bool readMask(uint32_t *out)
 {
     int32_t value = 0;
 
-    return paramGet(name, &value) && value != 0;
+    if (!paramGet(FEATURE_MASK_PARAM, &value)) {
+        return false;
+    }
+    *out = (uint32_t)value;
+    return true;
 }
 
-uint32_t featureCurrentMask(void)
+static bool writeMask(uint32_t mask)
+{
+    return paramSet(FEATURE_MASK_PARAM, (int32_t)mask, NULL);
+}
+
+bool featureInit(void)
+{
+    uint32_t mask;
+    int32_t led = 0;
+
+    if (readMask(&mask)) {
+        return true;
+    }
+    /* A blob written before the mask existed keeps only the LED flag. */
+    if (paramGet(FEATURE_LED_PARAM, &led) && led != 0) {
+        return writeMask(FEATURE_LOCAL_DEFAULT);
+    }
+    return writeMask(FEATURE_LOCAL_DEFAULT);
+}
+
+bool feature(uint32_t mask)
+{
+    uint32_t current = 0;
+
+    if (!readMask(&current)) {
+        return false;
+    }
+    return (current & mask) != 0;
+}
+
+void featureSet(uint32_t mask)
+{
+    uint32_t current = 0;
+
+    if (readMask(&current)) {
+        (void)writeMask(current | mask);
+    }
+}
+
+void featureClear(uint32_t mask)
+{
+    uint32_t current = 0;
+
+    if (readMask(&current)) {
+        (void)writeMask(current & ~mask);
+    }
+}
+
+void featureClearAll(void)
+{
+    (void)writeMask(0);
+}
+
+uint32_t featureMask(void)
 {
     uint32_t mask = 0;
 
-    if (readFlag("feature_led_strip")) {
-        mask |= FEATURE_LED_STRIP;
-    }
+    (void)readMask(&mask);
     return mask;
 }
 
 bool featureApplyMask(uint32_t mask)
 {
-    uint32_t unknown = mask & ~(uint32_t)FEATURE_LED_STRIP;
-    bool ok = true;
+    bool ok = writeMask(mask);
+    int32_t led = 0;
 
-    /* Only mask-representable parameters are owned by the mask; the CLI-only
-     * project extensions have no iNav bit and must survive the round-trip. */
-    ok = setFlag("feature_led_strip", (mask & FEATURE_LED_STRIP) != 0) && ok;
-
-    if (unknown != 0 && fcLogPrintf != NULL) {
-        fcLogPrintf("feature: ignoring unknown mask bits 0x%08lx\n",
-                    (unsigned long)unknown);
+    if (paramGet(FEATURE_LED_PARAM, &led)) {
+        ok = paramSet(FEATURE_LED_PARAM, (mask & FEATURE_LED_STRIP) ? 1 : 0,
+                      NULL) && ok;
     }
     return ok;
 }

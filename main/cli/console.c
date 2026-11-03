@@ -1245,7 +1245,24 @@ typedef struct {
 } featureNameDef_t;
 
 static const featureNameDef_t s_featureNames[] = {
+    { "RX_PPM", FEATURE_RX_PPM, NULL },
+    { "VBAT", FEATURE_VBAT, NULL },
+    { "GPS", FEATURE_GPS, NULL },
+    { "TELEMETRY", FEATURE_TELEMETRY, NULL },
+    { "CURRENT_METER", FEATURE_CURRENT_METER, NULL },
+    { "REVERSIBLE_MOTORS", FEATURE_REVERSIBLE_MOTORS, NULL },
+    { "RSSI_ADC", FEATURE_RSSI_ADC, NULL },
     { "LED_STRIP", FEATURE_LED_STRIP, NULL },
+    { "DASHBOARD", FEATURE_DASHBOARD, NULL },
+    { "BLACKBOX", FEATURE_BLACKBOX, NULL },
+    { "TRANSPONDER", FEATURE_TRANSPONDER, NULL },
+    { "AIRMODE", FEATURE_AIRMODE, NULL },
+    { "SUPEREXPO_RATES", FEATURE_SUPEREXPO_RATES, NULL },
+    { "VTX", FEATURE_VTX, NULL },
+    { "PWM_OUTPUT_ENABLE", FEATURE_PWM_OUTPUT_ENABLE, NULL },
+    { "OSD", FEATURE_OSD, NULL },
+    { "FW_LAUNCH", FEATURE_FW_LAUNCH, NULL },
+    { "FW_AUTOTRIM", FEATURE_FW_AUTOTRIM, NULL },
     { "STATUS_LED", 0, "feature_status_led" },
     { "BEEPER", 0, "feature_beeper" },
 };
@@ -1258,7 +1275,7 @@ static bool featureNameEnabled(const featureNameDef_t *feature)
     int32_t value = 0;
 
     if (feature->param == NULL) {
-        return (featureCurrentMask() & feature->mask) != 0;
+        return (featureMask() & feature->mask) != 0;
     }
     return paramGet(feature->param, &value) && value != 0;
 }
@@ -1270,7 +1287,7 @@ static bool featureNameSet(const featureNameDef_t *feature, bool enabled)
     if (feature->param != NULL) {
         return paramSet(feature->param, enabled ? 1 : 0, NULL);
     }
-    mask = featureCurrentMask();
+    mask = featureMask();
     mask = enabled ? (mask | feature->mask) : (mask & ~feature->mask);
     return featureApplyMask(mask);
 }

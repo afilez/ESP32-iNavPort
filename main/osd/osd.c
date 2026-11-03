@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "config/feature_map.h"
 #include "platform.h"
 #include "protocol/msp/msp_sensor.h"
 #include "rx/rx.h"
@@ -213,6 +214,11 @@ uint8_t osdGetLayout(void)
 void osdRender(void)
 {
     int32_t rollCdeg;
+
+    if (!feature(FEATURE_OSD)) {
+        gridClear();
+        return;
+    }
     int32_t pitchCdeg;
     int32_t yawCdeg;
     bool attValid;

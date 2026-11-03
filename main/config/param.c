@@ -7,7 +7,7 @@
 
 #include <stddef.h>
 
-#define PARAM_MAX_ENTRIES 256
+#define PARAM_MAX_ENTRIES 320
 #define PARAM_TABLE_VERSION 12u
 
 /*

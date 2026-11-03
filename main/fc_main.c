@@ -19,6 +19,7 @@
 #include "bridge/msp_to_crsf.h"
 #include "cli/console.h"
 #include "config/param.h"
+#include "config/feature_map.h"
 #include "config/port_config.h"
 #include "control/control.h"
 #include "control/mixer.h"
@@ -874,6 +875,7 @@ void fcMain(void)
     fcPrintBanner();
 #endif
     (void)paramInit();
+    (void)featureInit();
     mspLegacyConfigInit();
     portConfigInit();
     (void)storageInit();

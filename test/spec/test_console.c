@@ -506,6 +506,7 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("tz_offset", 0);
     expectedAppendSetLine("tz_automatic_dst", 0);
     expectedAppendSetLine("angle_kp", 262144);
+    expectedAppendSetLine("feature_mask", 805375040);
 }
 
 /*
@@ -2835,6 +2836,8 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("0", "2");
     expectedAppendParamLine("angle_kp", 262144);
     expectedAppendGetRange("0", "2147483647");
+    expectedAppendParamLine("feature_mask", 805375040);
+    expectedAppendGetRange("0", "2147483647");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -2980,7 +2983,10 @@ static void test_feature_list_names(void)
 
     expectedReset();
     expectedAppend("feature list\r\n");
-    expectedAppend("Available: LED_STRIP STATUS_LED BEEPER\r\n");
+    expectedAppend("Available: RX_PPM VBAT GPS TELEMETRY CURRENT_METER "
+                   "REVERSIBLE_MOTORS RSSI_ADC LED_STRIP DASHBOARD BLACKBOX "
+                   "TRANSPONDER AIRMODE SUPEREXPO_RATES VTX PWM_OUTPUT_ENABLE "
+                   "OSD FW_LAUNCH FW_AUTOTRIM STATUS_LED BEEPER\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -2995,7 +3001,8 @@ static void test_feature_prints_enabled_names(void)
 
     expectedReset();
     expectedAppend("feature\r\n");
-    expectedAppend("Enabled: LED_STRIP STATUS_LED\r\n");
+    expectedAppend("Enabled: VBAT TELEMETRY CURRENT_METER LED_STRIP "
+                   "PWM_OUTPUT_ENABLE OSD STATUS_LED\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3023,7 +3030,8 @@ static void test_feature_toggle_led_strip(void)
 
     expectedReset();
     expectedAppend("feature\r\n");
-    expectedAppend("Enabled: STATUS_LED\r\n");
+    expectedAppend("Enabled: VBAT TELEMETRY CURRENT_METER PWM_OUTPUT_ENABLE "
+                   "OSD STATUS_LED\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 
@@ -3042,7 +3050,7 @@ static void test_feature_toggle_led_strip(void)
 static void test_feature_prints_empty_enabled_list(void)
 {
     enterCli();
-    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("feature_mask", 0, NULL));
     TEST_ASSERT_TRUE(paramSet("feature_status_led", 0, NULL));
     fcConsoleStubClearCapture();
 
@@ -3225,6 +3233,7 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("tz_offset", 0);
     expectedAppendParamLine("tz_automatic_dst", 0);
     expectedAppendParamLine("angle_kp", 262144);
+    expectedAppendParamLine("feature_mask", 805375040);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3279,6 +3288,7 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("tz_offset = 0 -720 840\r\n");
     expectedAppend("tz_automatic_dst = 0 0 2\r\n");
     expectedAppend("angle_kp = 262144 0 2147483647\r\n");
+    expectedAppend("feature_mask = 805375040 0 2147483647\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3742,6 +3752,7 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("tz_offset", 0);
     expectedAppendSetLine("tz_automatic_dst", 0);
     expectedAppendSetLine("angle_kp", 262144);
+    expectedAppendSetLine("feature_mask", 805375040);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();

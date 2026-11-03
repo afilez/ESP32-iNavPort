@@ -1127,6 +1127,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/fc_main.c
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/../main/sched/scheduler.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/sensor_bus.c
     ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${SENSOR_DRIVER_SOURCES}

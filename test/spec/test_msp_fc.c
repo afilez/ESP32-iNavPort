@@ -3,6 +3,7 @@
 #include "msp_sensor.h"
 #include "target_config.h"
 
+#include "config/feature_map.h"
 #include "config/param.h"
 #include "config/pg.h"
 #include "config/pg_registry.h"
@@ -1894,9 +1895,9 @@ static void test_command_table_names(void)
 
 static void test_feature_config_mask(void)
 {
-    /* iNav MSP_FEATURE (36), fc_msp.c:974 writes one uint32 feature mask.
-     * Bits 10 (TELEMETRY), 16 (LED_STRIP) and 28 (PWM_OUTPUT) are set. */
-    const uint8_t expected[] = {0x00, 0x04, 0x01, 0x10};
+    /* FEATURE_LOCAL_DEFAULT: OSD(29), PWM_OUTPUT_ENABLE(28), LED_STRIP(16),
+     * CURRENT_METER(11), TELEMETRY(10), VBAT(6). */
+    const uint8_t expected[] = {0x40, 0x0C, 0x01, 0x30};
 
     expectReply(MSP_FC_FEATURE, expected, (int)sizeof(expected));
 }
@@ -1917,7 +1918,7 @@ static void test_led_feature_bit_follows_parameter(void)
     /* Byte 2 is bits 16..23 of the little-endian mask. */
     TEST_ASSERT_EQUAL_HEX8(0x01, reply[2] & 0x01);
 
-    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 0, NULL));
+    TEST_ASSERT_TRUE(featureApplyMask(FEATURE_LOCAL_DEFAULT & ~FEATURE_LED_STRIP));
     TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
                                  &replyLen));
     TEST_ASSERT_EQUAL_HEX8(0x00, reply[2] & 0x01);
@@ -3347,10 +3348,10 @@ static void test_pg_list_all_groups(void)
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 32 broadcastable groups: servo and logic_conditions own no parameters,
+    /* 33 broadcastable groups: servo and logic_conditions own no parameters,
      * and the mixer's 54 parameters are non-contiguous, so PG_LIST is
      * 31 * 6 bytes. */
-    TEST_ASSERT_EQUAL_INT(32 * 6, replyLen);
+    TEST_ASSERT_EQUAL_INT(33 * 6, replyLen);
 
     for (int off = 0; off + 6 <= replyLen; off += 6) {
         uint16_t id = (uint16_t)(reply[off] | (reply[off + 1] << 8));
@@ -3451,10 +3452,10 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 38 registered groups: 32 own parameters, servo, rx_range,
+    /* 39 registered groups: 33 own parameters, servo, rx_range,
      * logic_conditions, control_rate_profiles, system_config and
      * adjustment_ranges own none. */
-    TEST_ASSERT_EQUAL_INT(38, pgRegistryCount());
+    TEST_ASSERT_EQUAL_INT(39, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -3516,6 +3517,7 @@ static void test_pg_registry_ids_and_versions(void)
         {2017, "motor_control"},
         {2018, "gyro_loop_time"},
         {2019, "angle_control"},
+        {2020, "feature_mask"},
     };
 
     TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),

@@ -199,6 +199,7 @@ static const pgRegistryEntry_t s_groups[] = {
      */
     {2018, PG_REGISTRY_VERSION_LAYOUT, "gyro_loop_time",  "looptime"},
     {2019, PG_REGISTRY_VERSION_LAYOUT, "angle_control",    "angle_"},
+    {2020, PG_REGISTRY_VERSION_LAYOUT, "feature_mask",      "feature_mask"},
 };
 
 static int groupCount(void)

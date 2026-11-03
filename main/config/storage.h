@@ -104,7 +104,7 @@ bool storageErase(void);
  * PG blocks: a 2-byte legacyLen, the legacy bytes, a 4-byte CRC of that segment,
  * then one {id u8, ver u8, len u16, crc32 u32} + data per block.
  */
-#define STORAGE_MAX_PARAMS 256u
+#define STORAGE_MAX_PARAMS 320u
 /* One 8-byte header per PG block; the count also sizes s_pgBlocks[]. */
 #define STORAGE_PG_BLOCK_COUNT 14u
 #define STORAGE_PG_HEADER_SIZE 8u

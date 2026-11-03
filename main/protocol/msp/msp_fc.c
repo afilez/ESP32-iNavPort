@@ -353,9 +353,6 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
  * (FEATURE_LED_STRIP) is reported from the project feature_led_strip
  * parameter, which replaces iNav's featureConfig bit (config.h:68).
  */
-#define MSP_FC_FEATURE_TELEMETRY  (1u << 10)
-#define MSP_FC_FEATURE_LED_STRIP  (1u << 16)
-#define MSP_FC_FEATURE_PWM_OUTPUT (1u << 28)
 
 /*
  * iNav setting type codes (iNav/6.0/src/main/fc/settings.h:22-30). Section and
@@ -1078,31 +1075,9 @@ static void writeCommonMotorMixer(uint8_t *reply)
     }
 }
 
-/*
- * The bridge implements one fixed-wing mixer, so the compile-time masks and
- * the local mixer index are the only sources of truth. FEATURE_GPS,
- * FEATURE_VBAT and FEATURE_CURRENT_METER stay clear: the GNSS binding and the
- * analog hooks are runtime choices and have no compile-time source here.
- * FEATURE_LED_STRIP is not compile-time either; writeFeature() adds it from
- * the feature_led_strip parameter.
- */
-static uint32_t compileTimeFeatureMask(void)
-{
-    uint32_t mask = 0;
-
-#if defined(TARGET_PWM_CHANNELS) && (TARGET_PWM_CHANNELS > 0)
-    mask |= MSP_FC_FEATURE_PWM_OUTPUT;
-#endif
-#if (defined(TARGET_CRSF_TELEMETRY) && TARGET_CRSF_TELEMETRY) || \
-    (defined(TARGET_IBUS_PORT) && (TARGET_IBUS_PORT >= 0))
-    mask |= MSP_FC_FEATURE_TELEMETRY;
-#endif
-    return mask;
-}
-
 static void writeFeature(uint8_t *reply)
 {
-    putU32(reply, compileTimeFeatureMask() | featureCurrentMask());
+    putU32(reply, featureMask());
 }
 
 /*
@@ -3443,7 +3418,7 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
      * "unsupported aircraft type" when it is clear (main.cpp:77-84). */
     status = (uint8_t)(0x80u /* airplane */ |
                       ((rcOutputIsArmed != NULL && rcOutputIsArmed()) ? 0x40u : 0u) |
-                      ((osdLayouts == NULL) ? 0x20u : 0u) |
+                      ((feature(FEATURE_OSD) && osdLayouts != NULL) ? 0u : 0x20u) |
                       ((osdCharAt == NULL) ? 0x10u : 0u));
 
     putU16(&reply[0], (uint16_t)roll);
