@@ -69,6 +69,21 @@ is required; that decision belongs to the feature scope.
 | Telemetry / ESC / approach | 0x2040, 0x2041, 0x204A, 0x204B |
 | Misc configuration | 0x0079, 0x0082, 0x201B, 0x201C, 0x201D, 0x2032, 0x2039, 0x2050 |
 
+## Implementation comparison (selected commands)
+
+Command counts do not imply payload alignment. Only the commands below were
+compared field by field; the remaining table entries are **not** verified.
+
+| Command | iNav 8.0 | Project | Difference |
+|---|---|---|---|
+| `MSP2_INAV_MIXER` 0x2010 | motorCount = `MAX_SUPPORTED_MOTORS` (12), servoCount = `MAX_SUPPORTED_SERVOS` (18), `appliedMixerPreset` default -1 (`fc_msp.c:1533-1544`, `settings.yaml:1398`) | motorCount = physical MOTOR slots (1 on `FC_C6_GY87`), servoCount = 16, `appliedMixerPreset` = 24 (`msp_fc.c:1117-1131`, `pg.c:183`) | three field values |
+| `MSP2_COMMON_MOTOR_MIXER` 0x1005 | two segments = active profile + next profile; entry value `(v + 2.0) * 1000` (`fc_msp.c:599-611`) | one `motorProfile` copied into the first segment, second segment zeroed; per-entry encoding matches (`msp_fc.c:1065-1076`) | segment meaning and second segment |
+| `MSP2_COMMON_SET_MOTOR_MIXER` 0x1006 | writes `primaryMotorMixerMutable(index)` of the active profile (`fc_msp.c:2291-2305`) | writes `motorProfile.mixer[index]` (`msp_fc.c:1317-1334`) | storage model |
+| `MSP2_INAV_SERVO_MIXER` 0x2020 / 0x2021 | 36 rules per profile × 2 = 432 B; fields target/input/rate/speed/condition (`servos.h:128-138`, `fc_msp.c:532-560`) | 32 rules per profile × 2 = 384 B (`msp_fc.c:388-396`) | capacity (`MAX_SUPPORTED_SERVOS` 16 vs 18) |
+| `MSP_SERVO_CONFIGURATIONS` | 18 × 14 B = 252 B (`fc_msp.c:501-514`) | 16 × 14 B = 224 B (`msp_fc.c:375`, `1477-1491`) | capacity |
+| `MSP_FEATURE` 0x3E / `MSP_SET_FEATURE` | read 4 B; set clears, sets the bitmap, then calls `rxUpdateRSSISource()` (`fc_msp.c:1012-1014`, `2861-2867`) | read 4 B; set calls `featureApplyMask()` with no RSSI-source update (`msp_fc.c:1081-1098`) | missing side effect |
+| `MSP2_INAV_OSD_LAYOUTS` 0x2012 / `0x2013` | empty → 2 B counts; layout → 2 × `OSD_ITEM_COUNT`; layout + item → 2 B (`fc_msp.c:3874-3896`, `:3143`) | same behaviour (`msp_fc.c:3809-3848`) | none found |
+
 ## CLI commands
 
 | Metric | Value |
