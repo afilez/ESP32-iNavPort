@@ -49,6 +49,24 @@ review. Each would have broken a live path.
 | OPEN-013 | `dump` omits the OSD layout | iNav dumps `osd_layout` (`cli.c:4461`). The project has PG block 57 and MSP 0x2012/0x2013, but `osd_layout` is registered as `cmdStub` (`console.c:329`-ish) and there is no dump block, so a backup cannot restore layouts. |
 | OPEN-014 | `dump` omits battery/control profiles, resources, timer overrides and waypoints | iNav emits `control_profile` (`cli.c:3541`), `battery_profile` (`:3570`), `resources` (`:4389`), timer overrides (`:4392`) and `wp` (`:4455`). The project's `dumpBlock_t` (`console.c:124-141`) has none of these; `cmdWp` exists without a dump block. `beeper` is not listed: the project has no beeper-sound table, and `feature_beeper`/`beeper_pin` are parameters already emitted by `dumpNextSet()`. |
 
+## Alignment debt — software model choices, not hardware limits
+
+These are self-invented structures. No hardware constraint requires any of them.
+Per `HANDOFF-2026-11-02-surface-alignment.md` §1, the declared version's
+contract must match in data model, storage location, naming, ranges, defaults,
+wire bytes, timing and error behaviour; "it works" is not the criterion.
+
+The order matters: each step is a prerequisite for the next, so filling in the
+surface first would produce another invented layer.
+
+| Step | Change | iNav 8.0 reference | Local defect |
+|---|---|---|---|
+| 1 | Move motor rules from the standalone `motorProfile` into `mixerProfiles[].MotorMixers`; update `mmixApply`, CLI `mmix`, MSP 0x1005/0x1006 and the storage blob | `src/main/flight/mixer_profile.h:25` (`MotorMixers[MAX_SUPPORTED_MOTORS]`) | `main/config/pg.c:40`, `main/control/mixer.c:330` |
+| 2 | Replace the `feature_mask` parameter with the `featureConfig` bitmask model; make `feature` and `dump` behave like iNav | `src/main/config/feature.h:22-26`; `src/main/fc/cli.c:3042-3054`, `:4409` | `main/config/feature_map.c:74`; `console.c:2916-2925` |
+| 3 | Add dump blocks: `mmix`, `mixer_config`, `LED`, `color`, `mode_color`, `osd_layout`, `battery_profile`, `control_profile`, `resources`, timer overrides, `wp` | `src/main/fc/cli.c:4372-4461` | `main/cli/console.c:124-141` |
+| 4 | Implement `osd_layout` CLI (currently `cmdStub`) and the missing `renderItem()` cases | `src/main/io/osd.c`, `src/main/fc/cli.c:4461` | `console.c` stub; `main/osd/osd.c` 14/159 |
+| 5 | `appliedMixerPreset = -1`; encode the second 0x1005 segment with `(v + 2.0) * 1000` | `src/main/fc/settings.yaml:1396-1401`; `src/main/fc/fc_msp.c:605-611` | `main/config/pg.c:183`; `main/protocol/msp/msp_fc.c:1065-1076` |
+
 ## Reference correction
 
 | Fact | Value |
