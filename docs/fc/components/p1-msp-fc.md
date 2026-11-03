@@ -29,7 +29,7 @@ Line numbers refer to the iNav 6.0 tree named in the root `AGENTS.md`
 | `MSP_RAW_IMU` | 102 | `src/main/fc/fc_msp.c:473-488` | Same order and wire scale; accel is converted from the +-16 g raw counts to 1 g = 512 and gyro from +-2000 dps raw counts to deg/s; the magnetometer is always zero |
 | `MSP_SERVO` | 103 | `src/main/fc/fc_msp.c:491-493` | Length follows the live output count (`TARGET_PWM_CHANNELS`, max 12); iNav sends a fixed `MAX_SUPPORTED_SERVOS` array |
 | `MSP_MOTOR` | 104 | `src/main/fc/fc_msp.c:600-604` | Same 8 x `uint16`; a fixed-wing mixer has no motors, so every slot is zero |
-| `MSP_SERVO_CONFIGURATIONS` | 120 | `src/main/fc/fc_msp.c:494-505` | 14 bytes per usable output (5 on FC_GY87, 9 on the 9-PWM targets); iNav always sends `MAX_SUPPORTED_SERVOS` entries |
+| `MSP_SERVO_CONFIGURATIONS` | 120 | `src/main/fc/fc_msp.c:494-505` | 14 bytes per usable output (5 on FC_C6_GY87, 9 on the 9-PWM targets); iNav always sends `MAX_SUPPORTED_SERVOS` entries |
 | `MSP_SET_SERVO_CONFIGURATION` | 212 | `src/main/fc/fc_msp.c:2101-2117` | 1 + 14 bytes; the channel must be below the target's usable output count |
 | `MSP_RC` | 105 | `src/main/fc/fc_msp.c:606-610` | 16 x `uint16`, 32 bytes; iNav sends `channelCount` channels and no RSSI. The earlier 33-byte form made Configurator compute 16.5 channels and throw a DataView bounds error |
 | `MSP_ATTITUDE` | 108 | `src/main/fc/fc_msp.c:612-616` | Same 6 bytes; roll/pitch are 0.1 deg, yaw is whole degrees (iNav `DECIDEGREES_TO_DEGREES(attitude.values.yaw)`) |
@@ -171,7 +171,7 @@ Commands in V1 (payload bytes, no framing):
 | `MSP2_SET_PID` | 0x2031 | 0 (ACK) | request: 44 × u8 as above; applies the live axes, persists the implemented ones |
 | `MSP2_INAV_SERVO_MIXER` | 0x2020 | 54 | 9 × {targetChannel i8, inputSource i8, rate i16 LE, speed u8, conditionId i8} |
 | `MSP2_INAV_SET_SERVO_MIXER` | 0x2021 | 0 (ACK) | request: 1..9 × 6-byte rule in the same layout; validated as a whole before writing |
-| `MSP_SERVO_CONFIGURATIONS` | 120 | 14 per usable output | 70 bytes on FC_GY87, 126 on the 9-PWM targets; min, max, middle, rate, two unused bytes, legacy 255, zero `u32` |
+| `MSP_SERVO_CONFIGURATIONS` | 120 | 14 per usable output | 70 bytes on FC_C6_GY87, 126 on the 9-PWM targets; min, max, middle, rate, two unused bytes, legacy 255, zero `u32` |
 | `MSP_SET_SERVO_CONFIGURATION` | 212 | 0 (ACK) | request: channel `u8` + the 14-byte record above; channel must be below the usable output count |
 | `MSP2_INAV_MIXER` | 0x2010 | 9 | `motorDirectionInverted u8`, padding, `motorstopOnLow u8`, `platformType u8`, `hasFlaps u8`, `appliedMixerPreset u16`, motor count u8, servo count u8 |
 | `MSP2_INAV_SET_MIXER` | 0x2011 | 0 (ACK) | request: 9-byte mixer descriptor; platform 1, preset 24, 0 motors, the target's servo count (5 or 9) |
@@ -209,10 +209,10 @@ The servo/output counts are capability-derived, not literals:
 
 | Target | `TARGET_PWM_CHANNELS` | Reported servos | `MSP_SERVO_CONFIGURATIONS` |
 |---|---|---|---|
-| `FC_GY87` | 5 | 5 | 70 bytes (5 × 14) |
-| `ESP32C6_LP_MSP_CRSF2_PWM` | 9 | 9 | 126 bytes (9 × 14) |
-| `ESP32C6_LP_MSP_CRSF_IBUS_PWM` | 9 | 9 | 126 bytes (9 × 14) |
-| `ESP32C6_LP_MSP_IBUS2_PWM` | 9 | 9 | 126 bytes (9 × 14) |
+| `FC_C6_GY87` | 5 | 5 | 70 bytes (5 × 14) |
+| `BRG_C6_LP_MSP_CRSF2_PWM` | 9 | 9 | 126 bytes (9 × 14) |
+| `BRG_C6_LP_MSP_CRSF_IBUS_PWM` | 9 | 9 | 126 bytes (9 × 14) |
+| `BRG_C6_LP_MSP_IBUS2_PWM` | 9 | 9 | 126 bytes (9 × 14) |
 | targets without the PWM HAL | undefined | 9 (legacy) | 126 bytes |
 
 - `mspFcServoCount()` returns
@@ -223,7 +223,7 @@ The servo/output counts are capability-derived, not literals:
 - The nine `mix_0..mix_8` rule slots are not an output count. The rule table
   stays nine entries on every target, so no configured mixer rule is dropped:
   `MSP2_INAV_SERVO_MIXER` still emits all nine rows while `MSP2_INAV_MIXER`
-  reports only the usable outputs (9 rules, 5 outputs on FC_GY87).
+  reports only the usable outputs (9 rules, 5 outputs on FC_C6_GY87).
 - `MSP_SET_SERVO_CONFIGURATION` accepts channels `0..count-1` only, and
   `MSP2_INAV_SET_MIXER` validates byte 8 against the same count, so a
   Configurator round-trip of the read value is accepted.
@@ -360,7 +360,7 @@ both are MSPv2-only replies.
   `io/serial.h:90-104`). A record is `identifier u8`, `functionMask u32` little
   endian, then `msp_baudrateIndex`, `gps_baudrateIndex`,
   `telemetry_baudrateIndex` and `peripheral_baudrateIndex` as u8
-  (`fc_msp.c:1055-1066`). The FC_GY87 defaults therefore read
+  (`fc_msp.c:1055-1066`). The FC_C6_GY87 defaults therefore read
   `00 40 00 00 00 00 00 00 00 | 01 02 00 00 00 00 04 00 00 |
   02 01 00 00 00 08 00 00 00`.
 - Function mask mapping, one bit per port because this firmware has one
@@ -515,7 +515,7 @@ both are MSPv2-only replies.
 - `MSP2_INAV_OUTPUT_MAPPING_EXT2` (0x210D) accepts only an empty request and
   returns an empty ACK. This is the standard zero-length result of iterating
   zero non-PWM timer entries; `MSP2_INAV_OUTPUT_MAPPING` (0x200A) already lists
-  every servo-class output (5 on FC_GY87, 9 on the 9-PWM targets), so there is
+  every servo-class output (5 on FC_C6_GY87, 9 on the 9-PWM targets), so there is
   no extra pin label to report.
 - Logic-condition PG: `main/fc/logic_conditions.c` holds the static
   64-entry `logicCondition_t` array, registered as PG 1016
@@ -620,7 +620,7 @@ both are MSPv2-only replies.
   next control step, a gain change clears that axis' integrator, an unchanged
   bank keeps it, and a NULL bank is rejected without a change. `test_msp_fc`
   keeps the wire-level 44-byte read/write and the wrong-length rejection.
-- `MSP2_COMMON_SERIAL_CONFIG`: the FC_GY87 defaults produce exactly
+- `MSP2_COMMON_SERIAL_CONFIG`: the FC_C6_GY87 defaults produce exactly
   `00 40 00 00 00 00 00 00 00 01 02 00 00 00 00 04 00 00
   02 01 00 00 00 08 00 00 00`. `test_port_config_*` repeats the check for
   every target from that target's expected defaults.
@@ -636,7 +636,7 @@ both are MSPv2-only replies.
   `test_port_config_*` targets.
 - `MSP_SELECT_SETTING`: 0-byte and 1-byte profile-0 requests ACK with
   `*replyLen == 0`; profile 1 and a 2-byte payload are rejected.
-- Output capability (r64): `MSP2_INAV_MIXER` byte 8 is 5 on FC_GY87 and
+- Output capability (r64): `MSP2_INAV_MIXER` byte 8 is 5 on FC_C6_GY87 and
   `MSP_SERVO_CONFIGURATIONS` is 70 bytes, both equal to
   `MIXER_USABLE_OUTPUTS(TARGET_PWM_CHANNELS)`; the same writer driven with 9
   produces the 9-PWM wire shape, and `MSP_SET_SERVO_CONFIGURATION` accepts
@@ -652,7 +652,7 @@ both are MSPv2-only replies.
   whose second rule is invalid leaves the table untouched.
 - `MSP2_INAV_SET_MIXER`: the custom-airplane descriptor ACKs and changes
   nothing; platform 0, preset 23, one motor, a servo count other than the
-  target's (4 or 9 on FC_GY87) and a short frame are rejected.
+  target's (4 or 9 on FC_C6_GY87) and a short frame are rejected.
 - `MSP2_COMMON_MOTOR_MIXER` is zero bytes; `MSP2_COMMON_SET_MOTOR_MIXER`
   ACKs an empty payload and rejects one byte or nine bytes.
 - Mixer-page load path: `MSP2_INAV_TIMER_OUTPUT_MODE` (0x200E) and

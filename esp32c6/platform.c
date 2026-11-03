@@ -21,7 +21,7 @@
  * bytes, not words).
  *
  * 8192 is carried over verbatim from CONFIG_ESP_TIMER_TASK_STACK_SIZE
- * (sdkconfig.fc_gy87:1370), raised from 3584 after 15x
+ * (sdkconfig.fc_c6_gy87:1370), raised from 3584 after 15x
  * `Stack protection fault, task "esp_timer"` panics. The periodic callback
  * can reach this chain:
  *   consoleProcess -> mspFcHandle -> mspFcSaveConfig -> storageSaveForce
@@ -118,7 +118,7 @@ bool platformPeriodicStart(uint32_t hz, platformPeriodicFn fn, void *arg) {
     }
 
     /* Period in ticks, rounded to nearest and clamped to at least one.
-     * At CONFIG_FREERTOS_HZ=1000 (sdkconfig.fc_gy87) the 1000 Hz ceiling is
+     * At CONFIG_FREERTOS_HZ=1000 (sdkconfig.fc_c6_gy87) the 1000 Hz ceiling is
      * exactly one tick and the current 250 Hz base rate is four ticks. */
     ticks = (configTICK_RATE_HZ + hz / 2U) / hz;
     if (ticks == 0U) {

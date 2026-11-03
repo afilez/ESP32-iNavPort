@@ -17,7 +17,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Logical HP UART used by the GNSS receiver on TARGET_FC_GY87. */
+/* Logical HP UART used by the GNSS receiver on TARGET_FC_C6_GY87. */
 #define GNSS_UART_PORT 1
 
 /*
@@ -90,7 +90,7 @@ int uartReadGNSS(uint8_t *buf, int maxLen, int timeoutMs);
  *
  * len <= 0 or a NULL buffer returns 0 and writes nothing.  len is clamped to
  * the ring size, matching the documented 256-byte bound.  Returns bytes
- * written.  The FC_GY87 poll path never calls this, so the TX pin stays idle.
+ * written.  The FC_C6_GY87 poll path never calls this, so the TX pin stays idle.
  */
 int uartWriteGNSS(const uint8_t *data, int len);
 

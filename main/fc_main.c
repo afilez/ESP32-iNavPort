@@ -1,5 +1,5 @@
 /*
- * Minimal FC entry for TARGET_FC_GY87.
+ * Minimal FC entry for TARGET_FC_C6_GY87.
  *
  * Brings up the USB Serial/JTAG console (CLI + MSP), polls the GY-87 sensor
  * bus, runs the M4 attitude service and feeds the MSP snapshot hooks. The

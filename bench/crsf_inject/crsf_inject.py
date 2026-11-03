@@ -346,7 +346,7 @@ examples:
 profiles:
   """ + ", ".join(PROFILE_NAMES) + """
 
-channel map (FC_GY87): 1 roll, 2 pitch, 3 throttle, 4 yaw, 5 ARM,
+channel map (FC_C6_GY87): 1 roll, 2 pitch, 3 throttle, 4 yaw, 5 ARM,
   6 aux/PWM4, 7 mode switch (MANUAL < 1300 <= STAB < 1700 <= NAV)
 
 exit codes:

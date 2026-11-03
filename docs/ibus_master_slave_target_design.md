@@ -30,7 +30,7 @@ downstream failsafe frames.
 Target name:
 
 ```text
-ESP32C6_LP_MSP_IBUS2_PWM
+BRG_C6_LP_MSP_IBUS2_PWM
 ```
 
 `IBUS2` means one IBUS master port plus one IBUS slave port. Existing targets
@@ -53,7 +53,7 @@ receiver's separate SERVO and SENSOR ports required a different front end.
 
 CRSF channel 5 is the ARM switch by default. It is consumed internally and is
 not mapped to PWM. The PWM mapping is unchanged from
-`ESP32C6_LP_MSP_CRSF_IBUS_PWM`.
+`BRG_C6_LP_MSP_CRSF_IBUS_PWM`.
 
 ### 2.1 Single-wire electrical model
 
@@ -399,7 +399,7 @@ A host test uses two serial endpoints:
   responds to EXTV discovery/type/measurement requests.
 
 The implemented test is `ibus_dual_endpoint_tests` (5 tests). It defines only
-`CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM=1`; it does **not** define `TEST_MODE`,
+`CONFIG_TARGET_BRG_C6_LP_MSP_IBUS2_PWM=1`; it does **not** define `TEST_MODE`,
 so the production conditional compilation is exercised. It links the fake UART,
 `ibus_slave`, `ibus_esc`, `ibus_telemetry`, `rc_source` and `rc_output`, and
 mirrors the `main.c` loop order.
@@ -475,10 +475,10 @@ Status: **build- and host-test-verified; hardware bench verification pending.**
 
 | Check | Result |
 |---|---|
-| New target build | `ESP32C6_LP_MSP_IBUS2_PWM` builds with a temporary sdkconfig; `sensor_converter.bin` = 0x375d0 (226768 bytes) |
-| Legacy target build | `ESP32C6_LP_MSP_CRSF_IBUS_PWM` still builds; bin = 0x374f0 |
+| New target build | `BRG_C6_LP_MSP_IBUS2_PWM` builds with a temporary sdkconfig; `sensor_converter.bin` = 0x375d0 (226768 bytes) |
+| Legacy target build | `BRG_C6_LP_MSP_CRSF_IBUS_PWM` still builds; bin = 0x374f0 |
 | Host tests | 7 executables, 0 failures: sensor_converter 14, ibus_master 1, rc_output 2, ibus_slave 14, ibus_esc 15, rc_source_ibus 4, ibus_dual_endpoint 5 |
-| Dual-endpoint test config | Defines `CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM=1` only; no `TEST_MODE` |
+| Dual-endpoint test config | Defines `CONFIG_TARGET_BRG_C6_LP_MSP_IBUS2_PWM=1` only; no `TEST_MODE` |
 
 ### 11.3 Slave response and 16-channel rationale
 

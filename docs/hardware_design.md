@@ -54,13 +54,13 @@ port capability.
 A TARGET instance fixes the platform and the default pins/capabilities for each
 link; the protocol function is assigned at runtime. The first implemented
 instance is selected with
-`CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS` (default in `sdkconfig.defaults`).
+`CONFIG_TARGET_BRG_C6_LP_MSP_0_IBUS` (default in `sdkconfig.defaults`).
 
 The board-level pin map (which GPIOs have header pins, which are pads only, and
 the pin budget) is in `docs/crsf_pwm_target_design.md` §2.2 "Board pinout and
 pin budget".
 
-### ESP32C6_LP_MSP_0_IBUS
+### BRG_C6_LP_MSP_0_IBUS
 
 | Link | Protocol | Pins | Direction |
 |---|---|---|---|
@@ -83,7 +83,7 @@ pin budget".
   sensor idle level and any external pull must match the board's strapping
   requirement (see the board schematic and Datasheet Section 2.3.5).
 
-### ESP32C6_LP_MSP_CRSF_IBUS_PWM
+### BRG_C6_LP_MSP_CRSF_IBUS_PWM
 
 | Link | Protocol | Pins | Direction |
 |---|---|---|---|
@@ -120,7 +120,7 @@ driving one. A one-LED strip is a valid configuration.
 - CRSF channel-to-PWM mapping, ARM gating and failsafe are implemented.
 - IBUS data forwarding to CRSF telemetry is not implemented yet.
 
-### ESP32C6_LP_MSP_IBUS2_PWM
+### BRG_C6_LP_MSP_IBUS2_PWM
 
 | Link | Protocol | Pins | Direction |
 |---|---|---|---|
@@ -289,15 +289,15 @@ This section describes status, not design:
   the selected TARGET. The previous two-port layout remains available as
   `TARGET_ESP32C6`; logical port 2 stays disabled there and on every current
   target.
-- `ESP32C6_LP_MSP_0_IBUS` is implemented: LP core program reads LP UART, HP
+- `BRG_C6_LP_MSP_0_IBUS` is implemented: LP core program reads LP UART, HP
   core drains an LP SRAM ring buffer.
 - Console is on USB Serial/JTAG for this instance; UART0 carries IBUS.
 - The PC-side iBUS master tool is implemented (`tools/ibus_host/`); the device
   answers discovery, type and measurement requests at address 1.
-- `ESP32C6_LP_MSP_0_IBUS` is verified on hardware: the LP UART receives valid
+- `BRG_C6_LP_MSP_0_IBUS` is verified on hardware: the LP UART receives valid
   MSP airspeed frames and UART0 answers the PC master (type 0x7E, live values,
   zero checksum errors).
-- `ESP32C6_LP_MSP_IBUS2_PWM` is implemented in software: receiver slave, ESC
+- `BRG_C6_LP_MSP_IBUS2_PWM` is implemented in software: receiver slave, ESC
   master, IBUS telemetry policy and IBUS channel source are in place. The
   target builds and its host tests pass. A 2026-10-23 bench run with an IA10B
   receiver on UART0 (IBUS slave) verified the functional path: the receiver

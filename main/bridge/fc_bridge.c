@@ -6,7 +6,7 @@
 #include "target_config.h"
 #endif
 
-#if !defined(TEST_MODE) && defined(CONFIG_TARGET_FC_GY87)
+#if !defined(TEST_MODE) && defined(CONFIG_TARGET_FC_C6_GY87)
 
 #include "bridge/crsf_bridge.h"
 #include "bridge/msp_to_crsf.h"
@@ -181,7 +181,7 @@ const rcChannels_t *fcBridgeGetChannels(void)
 
 bool fcBridgeInit(void)
 {
-#if !defined(TEST_MODE) && defined(CONFIG_TARGET_FC_GY87)
+#if !defined(TEST_MODE) && defined(CONFIG_TARGET_FC_C6_GY87)
     bool ok = true;
     fcBridgeEndpoint_t endpoints[3];
     uint8_t count = 0u;

@@ -189,7 +189,7 @@ Before any L-0 change, record in `docs/fc/evidence/baseline/`:
 
 | Item | Source |
 |---|---|
-| `idf.py size` for `ESP32C6_LP_MSP_0_IBUS` | build output |
+| `idf.py size` for `BRG_C6_LP_MSP_0_IBUS` | build output |
 | STM32 size | `arm-none-eabi-size` |
 | host test result | `ctest` summary (3 binaries) |
 | boot log of the current default target | serial capture |

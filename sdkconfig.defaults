@@ -3,8 +3,7 @@ CONFIG_IDF_FIRMWARE_CHIP_ID=0x0166
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
 CONFIG_FREERTOS_HZ=1000
 
-# TARGET instance: LP UART = MSP airspeed input, UART0 = IBUS output
-CONFIG_TARGET_ESP32C6_LP_MSP_0_IBUS=y
+# TARGET instance: select one in menuconfig; there is no built-in default.
 
 # The LP UART RX path is serviced by the LP core (no HP-side uart driver)
 CONFIG_ULP_COPROC_ENABLED=y

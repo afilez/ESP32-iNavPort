@@ -1,6 +1,6 @@
 # CRSF host
 
-PC-side CRSF receiver for the `ESP32C6_LP_MSP_CRSF2_PWM` bridge.
+PC-side CRSF receiver for the `BRG_C6_LP_MSP_CRSF2_PWM` bridge.
 
 The host sends CRSF RC channel frames (`0x16`) to the bridge and decodes the
 bridge's telemetry: airspeed (`0x0A`, ASPD, 0.1 km/h), attitude (`0x1E`,

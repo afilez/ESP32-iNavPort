@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.16)
 set(CMAKE_TOOLCHAIN_FILE "${CMAKE_CURRENT_SOURCE_DIR}/toolchain.cmake")
 project(sensor_converter_stm32 C ASM)
 
-add_compile_definitions(TARGET_STM32F401)
+add_compile_definitions(TARGET_STM32F401 TARGET_BRG_F401_MSP_CRSF)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)

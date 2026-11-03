@@ -24,7 +24,7 @@
 #error "H4 expects UART_BUF_GNSS_SIZE == 256"
 #endif
 
-#if defined(CONFIG_TARGET_FC_GY87) || defined(TARGET_FC_GY87)
+#if defined(CONFIG_TARGET_FC_C6_GY87) || defined(TARGET_FC_C6_GY87)
 #define GNSS_UART_BOUND 1
 #else
 #define GNSS_UART_BOUND 0

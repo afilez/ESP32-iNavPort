@@ -3509,7 +3509,7 @@ static void writeSerialError(const char *text)
  *
  * iNav prints its IO resource table (fc/cli.c:cliResource).  Not every target
  * here carries a pin table (targetPinResources() returns NULL for
- * ESP32C6_FC_GY87), so the listing is rebuilt on every call from the TARGET
+ * FC_C6_GY87), so the listing is rebuilt on every call from the TARGET
  * bindings plus the live serialConfig and beeper state.  It is compile-time
  * state, so it is deliberately absent from dump/diff.
  */

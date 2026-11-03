@@ -286,7 +286,7 @@ Failing-input cases required from these tests:
 - `test_rc_modes` (26 cases), `test_rc_output`, `test_param`, `test_param_defaults`,
   `test_console` and `test_msp_fc` pass under host ctest; the r58 audit run is
   57/57 ctest executables with a warning-free build.
-- `idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_gy87 build` exits 0.
+- `idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_c6_gy87 build` exits 0.
 - Production code, tests and the current component contracts contain no
   reference to the removed single-channel parameters. Historical audit and
   evidence records still name them when describing the defect.

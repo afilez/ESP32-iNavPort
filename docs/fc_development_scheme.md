@@ -60,7 +60,7 @@ this repository, without a companion computer.
 | Precision approach (ILS-like, differential GNSS) | V6 targets a GNSS waypoint approach with a fixed glide slope and a flare; it does not add ground-based or differential guidance. |
 | Optical flow, lidar, rangefinder | No sensor on the target airframe. |
 | ESC telemetry forwarding | The existing bridge feature remains as-is; the flight controller does not consume it. |
-| IBUS master on `FC_GY87` | iNav has no IBUS master either; it implements IBUS only as a receiver input (`src/main/rx/ibus.c`) and a telemetry provider. The sensor-chain polling in `main/protocol/ibus/ibus_master.c` is a project-specific extension. The code stays for the existing targets, but `FC_GY87` does not bind or initialise it. |
+| IBUS master on `FC_C6_GY87` | iNav has no IBUS master either; it implements IBUS only as a receiver input (`src/main/rx/ibus.c`) and a telemetry provider. The sensor-chain polling in `main/protocol/ibus/ibus_master.c` is a project-specific extension. The code stays for the existing targets, but `FC_C6_GY87` does not bind or initialise it. |
 | Runtime protocol switching | Protocol binding is build-time, per the existing port model. |
 | WiFi/BT features | Disabled to free resources and avoid the GPL/binary-blob issue documented in the feasibility study. |
 
@@ -74,7 +74,7 @@ The flight controller is a superset of the bridge, not a peer of it. The
 bridge paths are the bottom layer of the application:
 
 ```
-                     FC_GY87 application
+                     FC_C6_GY87 application
     +-------------------------------------------------------+
     |  nav  ->  control  ->  output (mode select)           |
     |            ^                ^                         |
@@ -101,8 +101,8 @@ Rules already enforced by the project and kept here:
 
 A new TARGET is added; the four existing targets are not modified.
 
-Target name: `FC_GY87` (fixed by project decision). Kconfig symbol
-`CONFIG_TARGET_FC_GY87`.
+Target name: `FC_C6_GY87` (fixed by project decision). Kconfig symbol
+`CONFIG_TARGET_FC_C6_GY87`.
 
 The name deliberately does not encode platform or protocol: the target is the
 GY-87 flight controller. Making the target exist is itself work, because five
@@ -110,10 +110,10 @@ build-time files must agree:
 
 | File | Change |
 |---|---|
-| `main/Kconfig.projbuild` | add `TARGET_FC_GY87` to the `TARGET_INSTANCE` choice |
-| `main/target_config.h` | add the `CONFIG_TARGET_FC_GY87` macro block (ports, pins, PWM) |
-| `main/platform_def.h` | map `CONFIG_TARGET_FC_GY87` to `TARGET_ESP32C6` |
-| `main/CMakeLists.txt` | add `CONFIG_TARGET_FC_GY87` to the ESP32-C6 platform condition and to the source list |
+| `main/Kconfig.projbuild` | add `TARGET_FC_C6_GY87` to the `TARGET_INSTANCE` choice |
+| `main/target_config.h` | add the `CONFIG_TARGET_FC_C6_GY87` macro block (ports, pins, PWM) |
+| `main/platform_def.h` | map `CONFIG_TARGET_FC_C6_GY87` to `TARGET_ESP32C6` |
+| `main/CMakeLists.txt` | add `CONFIG_TARGET_FC_C6_GY87` to the ESP32-C6 platform condition and to the source list |
 | `main/main.c` | add the FC entry branch (see below) |
 
 Without the `platform_def.h` mapping the build still succeeds, but only
@@ -124,7 +124,7 @@ a missing binding, so the explicit mapping is required, not optional.
 **Boot path.** `app_main` currently initialises UART, the protocol bridge,
 IBUS and CRSF telemetry. The flight controller is a superset of that
 application, not a replacement. `fcMain()` in `main/fc_main.c` is called from
-`app_main` under `#if defined(CONFIG_TARGET_FC_GY87)` and runs:
+`app_main` under `#if defined(CONFIG_TARGET_FC_C6_GY87)` and runs:
 
 ```
 uartInit()                    // CRSF UART0, GNSS UART1, LP MSP
@@ -299,7 +299,7 @@ The flight controller is not built beside the bridge; it reuses what already
 exists and adds only the missing edges. Each row is a fact from the current
 tree.
 
-| Existing module | Current behaviour | `FC_GY87` use |
+| Existing module | Current behaviour | `FC_C6_GY87` use |
 |---|---|---|
 | `main/rc/rc_channels.h` | `rcChannels_t`: 16 channels in us, `valid`, `lastUpdateMs`, `linkQuality` | reused as the only RC input type |
 | `main/rc/rc_source.c` | CRSF 0x16 to us, `rcSourceGetChannels()` | reused unchanged (`TARGET_RC_SOURCE_CRSF 1`) |
@@ -308,14 +308,14 @@ tree.
 | `main/rc/rc_output.c` | channel passthrough via `TARGET_PWM_CHANNEL_MAP`, ARM on channel 5 | **evolved into the single output layer** (MANUAL passthrough + STAB/NAV mixer) |
 | `main/protocol/msp/msp_protocol.c` | full MSP v1/v2 parse, encode, CRC8 | reused as the Configurator transport |
 | `main/protocol/msp/msp_sensor.c` | airspeed sensor, float API | kept for telemetry only |
-| `main/protocol/ibus/ibus_master.c` | project-specific sensor-chain master | not bound or initialised on `FC_GY87` |
+| `main/protocol/ibus/ibus_master.c` | project-specific sensor-chain master | not bound or initialised on `FC_C6_GY87` |
 | `main/bridge/msp_to_crsf.c` | airspeed to CRSF 0x0A, 2 ms pump | kept |
 | `main/bridge/crsf_bridge.c` | 100 ms airspeed telemetry | kept; attitude frame added in V5 |
 | `main/uart/uart_manager.c` | port 0 = UART0, port 1 = UART1, protocol-named accessors | GNSS accessors added |
 | `esp32c6/platform.c` | `platformMillis()` from the 1 kHz tick | task/timer start added |
 | `esp32c6/lp_core/msp_rx.c` | 256-byte ring, 8 KB LP reserve | unchanged |
 | `test/CMakeLists.txt` | Unity binaries, no `add_test()` | V0 registers them |
-| `sdkconfig.defaults` | selects `ESP32C6_LP_MSP_0_IBUS` | default unchanged |
+| `sdkconfig.defaults` | selects `BRG_C6_LP_MSP_0_IBUS` | default unchanged |
 
 Consequences the milestones must respect:
 
@@ -342,7 +342,7 @@ Consequences the milestones must respect:
    `esp_driver_i2c`, `esp_driver_usb_serial_jtag` and `esp_timer`
    (IDF v5.5.6).
 6. **The default target does not change.** `sdkconfig.defaults` keeps
-   `ESP32C6_LP_MSP_0_IBUS`; `FC_GY87` is selected in `menuconfig` or through a
+   `BRG_C6_LP_MSP_0_IBUS`; `FC_C6_GY87` is selected in `menuconfig` or through a
    local `sdkconfig`. The existing bridge verification flow stays intact.
 7. **The LP program is not extended.** The 8 KB reserve is already full; the
    FC target consumes the existing ring through `uartReadMSP()` and adds no LP
@@ -350,7 +350,7 @@ Consequences the milestones must respect:
 8. **`uart_manager.c` includes `driver/uart.h` from `main/`,** which violates
    the project rule. This is pre-existing and is not fixed by this program; the
    FC target adds no new violation.
-9. **IBUS master is not bound on `FC_GY87`.** The target sets
+9. **IBUS master is not bound on `FC_C6_GY87`.** The target sets
    `TARGET_IBUS_PORT (-1)` and `TARGET_IBUS_MASTER 0`, and `fcMain()` calls
    neither `ibusMasterInit()` nor `ibusInit()`. iNav has no IBUS master either
    (only `src/main/rx/ibus.c` and the telemetry provider), so this does not
@@ -536,7 +536,7 @@ The program is a sequence of shippable increments, not a single delivery.
   performs a coherent function and can be handed to another person.
 - Any milestone can be the last one. Stopping after V1 yields an attitude
   sensor, after V4 a stabilised aircraft, after V5 a navigation aircraft.
-- Later milestones never break earlier ones: `FC_GY87` is a new binding over
+- Later milestones never break earlier ones: `FC_C6_GY87` is a new binding over
   the same base, the existing bridge targets keep their bindings and
   behaviour, and every increment keeps `idf.py build` and the host tests
   green.
@@ -587,7 +587,7 @@ exposes raw samples on the console.
 
 **Prerequisites:** none.
 
-**Runnable increment:** the board boots as `FC_GY87`, lists all three sensor
+**Runnable increment:** the board boots as `FC_C6_GY87`, lists all three sensor
 addresses, and prints live raw samples from a console command. Nothing flies;
 this is the first snapshot that can be handed to someone else.
 
@@ -643,8 +643,8 @@ this is the first snapshot that can be handed to someone else.
 
 **Acceptance:**
 
-1. `idf.py menuconfig` lists `FC_GY87`; the flashed board prints
-   `TARGET: FC_GY87`, the reset reason and a console banner on the USB
+1. `idf.py menuconfig` lists `FC_C6_GY87`; the flashed board prints
+   `TARGET: FC_C6_GY87`, the reset reason and a console banner on the USB
    Serial/JTAG port.
 2. Startup log shows MPU6050 `WHO_AM_I=0x68`, BMP180 `ID=0x55`, magnetometer
    detected by ACK (0x0D or 0x1E).
@@ -930,7 +930,7 @@ with a failsafe that has been demonstrated on the bench.
    `TARGET_RC_FAILSAFE_MS` + 20 ms.
 5. IMU failure injection: same failsafe within 100 ms.
 6. Bench flight: stabilised manual flight in rate mode, then angle mode.
-7. MANUAL mode on `FC_GY87` produces the same PWM values as the bridge target
+7. MANUAL mode on `FC_C6_GY87` produces the same PWM values as the bridge target
    for the same RC input, so the output-layer change is a no-op for the bridge.
 
 **Test design:** PID tests cover clamping, anti-windup and reset; mixer tests

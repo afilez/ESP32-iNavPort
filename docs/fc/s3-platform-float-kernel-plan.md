@@ -17,7 +17,7 @@ acceptance gate 的结论以 `docs/fc/PLAN-STATUS.md` 为准，本方案不代�
 
 1. **先引入 ESP32-S3 平台支持**（`TARGET_ESP32S3_BRINGUP`）：可构建、可启动、
    console/存储/周期任务可用，不绑定任何板级外设角色。
-2. 平台支持通过后，再加 `TARGET_ESP32S3_FC_GY87`，绑定与 `TARGET_FC_GY87`
+2. 平台支持通过后，再加 `TARGET_ESP32S3_FC_C6_GY87`，绑定与 `TARGET_FC_C6_GY87`
    同一套外设角色（CRSF、GNSS、MSP 空速、GY-87、PWM、状态灯）。
 3. 新增 `main/math_float/`，提供 float 版四元数、Mahony、PID 与滤波原语。
 4. S3 的姿态/PID/控制内部改用 float；对外快照、协议、参数、存储格式保持整数。
@@ -122,14 +122,14 @@ esp32s3/
 `main/CMakeLists.txt` 增加一个互斥分支，现有分支不改：
 
 ```cmake
-if(CONFIG_TARGET_ESP32S3_BRINGUP OR CONFIG_TARGET_ESP32S3_FC_GY87)
+if(CONFIG_TARGET_ESP32S3_BRINGUP OR CONFIG_TARGET_ESP32S3_FC_C6_GY87)
     file(GLOB_RECURSE PLATFORM_SOURCES "${CMAKE_SOURCE_DIR}/esp32s3/*.c")
     set(PLATFORM_INCLUDE_DIRS "${CMAKE_SOURCE_DIR}/esp32s3")
-elseif(CONFIG_TARGET_ESP32C6 OR ...)   # 现有条件保持原样
+elseif(CONFIG_TARGET_BRG_C6_MSP_CRSF OR ...)   # 现有条件保持原样
 ```
 
 `TARGET_ESP32S3_BRINGUP` 不替换任何内核文件，仍编译现有的定点/共享实现；
-只有 `TARGET_ESP32S3_FC_GY87` 才应用下面的内核替换。
+只有 `TARGET_ESP32S3_FC_C6_GY87` 才应用下面的内核替换。
 
 内核文件同样在 S3 分支内替换：
 
@@ -138,7 +138,7 @@ set(CORE_SRCS
     "attitude/quat.c" "attitude/mahony.c" "attitude/attitude.c"
     "control/pid.c" "control/control.c")
 
-if(CONFIG_TARGET_ESP32S3_FC_GY87)
+if(CONFIG_TARGET_ESP32S3_FC_C6_GY87)
     list(REMOVE_ITEM SRCS ${CORE_SRCS})
     list(APPEND SRCS
         "s3/quat_float.c" "s3/mahony_float.c" "s3/attitude_float.c"
@@ -157,11 +157,11 @@ endif()
 config TARGET_ESP32S3_BRINGUP
     bool "ESP32-S3: platform bring-up (console + storage + periodic task)"
 
-config TARGET_ESP32S3_FC_GY87
-    bool "ESP32-S3: FC_GY87 (CRSF receiver + GNSS + MSP airspeed + GY-87 IMU)"
+config TARGET_ESP32S3_FC_C6_GY87
+    bool "ESP32-S3: FC_C6_GY87 (CRSF receiver + GNSS + MSP airspeed + GY-87 IMU)"
 ```
 
-bringup 目标只定义 `TARGET_ESP32S3`，不定义 `TARGET_FC_GY87` / `TARGET_FC_APP`，
+bringup 目标只定义 `TARGET_ESP32S3`，不定义 `TARGET_FC_C6_GY87` / `TARGET_FC_APP`，
 因此不会绑定任何协议或外设角色。
 
 `main/platform_def.h` 增加分支，放在现有 C6 分支之前：
@@ -172,12 +172,12 @@ bringup 目标只定义 `TARGET_ESP32S3`，不定义 `TARGET_FC_GY87` / `TARGET_
 #define TARGET_ESP32S3
 #endif
 
-#elif defined(CONFIG_TARGET_ESP32S3_FC_GY87)
+#elif defined(CONFIG_TARGET_ESP32S3_FC_C6_GY87)
 #ifndef TARGET_ESP32S3
 #define TARGET_ESP32S3
 #endif
-#ifndef TARGET_FC_GY87
-#define TARGET_FC_GY87
+#ifndef TARGET_FC_C6_GY87
+#define TARGET_FC_C6_GY87
 #endif
 #ifndef TARGET_FC_APP
 #define TARGET_FC_APP
@@ -195,8 +195,8 @@ fallback 仍指向 C6，未定义任何 target 时行为不变。
 
 `#error` 列表加入 `TARGET_ESP32S3`。
 
-`main/target_config.h` 增加 `CONFIG_TARGET_ESP32S3_FC_GY87` 分支，字段与
-`CONFIG_TARGET_FC_GY87` 同构。
+`main/target_config.h` 增加 `CONFIG_TARGET_ESP32S3_FC_C6_GY87` 分支，字段与
+`CONFIG_TARGET_FC_C6_GY87` 同构。
 
 ### 3.3.1 平台支持的最小改动面
 
@@ -325,11 +325,11 @@ C6 第 10P 与另一面 PWM 未分配，暂不定义。
 
 ### 3.4 sdkconfig
 
-新增 `sdkconfig.s3_fc_gy87`，与 C6 的 `sdkconfig.fc_gy87` 并列：
+新增 `sdkconfig.s3_fc_gy87`，与 C6 的 `sdkconfig.fc_c6_gy87` 并列：
 
 ```
 CONFIG_IDF_TARGET="esp32s3"
-CONFIG_TARGET_ESP32S3_FC_GY87=y
+CONFIG_TARGET_ESP32S3_FC_C6_GY87=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_FREERTOS_HZ=1000
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
@@ -471,7 +471,7 @@ float 化不会提高精度（最终仍 `lrintf` 到 µs），却会把浮点扩
 
 | 文件 | 改动 | 对 C6 的影响 |
 |---|---|---|
-| `main/CMakeLists.txt` | 新增 `if(CONFIG_TARGET_ESP32S3_FC_GY87)` 分支 | C6 源列表不变 |
+| `main/CMakeLists.txt` | 新增 `if(CONFIG_TARGET_ESP32S3_FC_C6_GY87)` 分支 | C6 源列表不变 |
 | `main/Kconfig.projbuild` | choice 增加一项 | C6 默认项不变 |
 | `main/platform_def.h` | 增加一个 `#elif` | C6 宏不变 |
 | `main/target_config.h` | 增加一个 `#elif` | C6 分支不变 |
@@ -508,7 +508,7 @@ float 化不会提高精度（最终仍 `lrintf` 到 µs），却会把浮点扩
 |---|---|---|
 | P0.1 | S3 平台支持：`esp32s3/` 的 platform/console/storage/fc_log + `TARGET_ESP32S3_BRINGUP` + sdkconfig；共享层 5 处加分支 | bringup 构建、启动、console、NVS、500 Hz 周期任务计数，无 watchdog；C6 回归全过 |
 | P0.2 | 外设 HAL：uart/i2c/pwm/ws2812，用开发板默认引脚，loopback/示波器自检 | 各 HAL 自检通过；仍不绑定业务角色 |
-| P0.3 | FC_GY87 角色绑定 + 定点内核 | 与 C6 功能一致；快照/输出一致；C6 回归全过 |
+| P0.3 | FC_C6_GY87 角色绑定 + 定点内核 | 与 C6 功能一致；快照/输出一致；C6 回归全过 |
 | P1 | `math_float/` 原语 + 主机单测 | 与 fixed 对拍，四元数/角度误差在阈值内；无 double 提升警告 |
 | P2 | 姿态 float（quatf + Mahony） | SIL 姿态对拍；S3 实测单步耗时；C6 回归全过 |
 | P3 | PID/control float | 阶跃响应与 C6 对比；混控输出一致；C6 回归全过 |
@@ -610,7 +610,7 @@ hw/platform.h              # 新增 PLATFORM_ID 分支
 ```bash
 # C6（保持不变）
 . $IDF_PATH/export.sh
-idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_gy87 build
+idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_c6_gy87 build
 
 # S3
 . $IDF_PATH/export.sh

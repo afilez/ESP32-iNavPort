@@ -21,7 +21,7 @@ PWM 行为。
 | `mixerApply(rc, ctl, outUs, count, dtUs)` 对**全部 16 个逻辑槽**求值，只写前 `min(count, 16)` 个脉冲 | `main/control/mixer.h:201-202`；`main/control/mixer.c:168-219`（截断在 `:200`，写入判据 `:216`） |
 | 输出层把物理池装配进混控：`mixerSetUsableOutputs(s_outputCount)` | `main/rc/rc_output.c:354-355`（init）、`:380`（reconfigure） |
 | 查询端 `mixerUsableOutputs(declaredChannels)` / `MIXER_USABLE_OUTPUTS()`：运行时池非 0 时用池，否则用 `declaredChannels`，结果夹到 16 | `main/control/mixer.h:41-43`；`main/control/mixer.c:42-52` |
-| PWM 目标的编译期通道数：FC_GY87 = **5**；`CRSF2` / `CRSF_IBUS` / `IBUS2` = **9**；4UART = **6**（引脚池可在运行时增长到 12） | `main/target_config.h:61,141,198,271,351` |
+| PWM 目标的编译期通道数：FC_C6_GY87 = **5**；`CRSF2` / `CRSF_IBUS` / `IBUS2` = **9**；4UART = **6**（引脚池可在运行时增长到 12） | `main/target_config.h:61,141,198,271,351` |
 | 引脚池上限 12；`PIN_RESOURCE_MAX_OUTPUTS == HAL_PWM_MAX_CHANNELS` | `main/config/port_config.h:180`；`hw/hal_pwm.h:13`；`main/rc/rc_output.c:114-115` |
 | `RC_OUTPUT_MAX_OUTPUTS = max(TARGET_PWM_CHANNELS, HAL_PWM_MAX_CHANNELS, MAX_SUPPORTED_SERVOS)`，当前所有目标均为 **16**，因此未来 SBUS provider 可一次承载全部 16 路 | `main/rc/rc_output.c:103-105` |
 | `TARGET_MANUAL_MIXER == 0` 时走 `s_channelMap` 直通（不经过 `mixerApply`）；9 输出目标未定义该宏，`RC_OUTPUT_MIXER` 为 0 | `main/rc/rc_output.c:95-98,130-131`；`main/target_config.h:47` |
@@ -31,7 +31,7 @@ PWM 行为。
 - **直通**：`pulses[i] = rc->us[s_channelMap[i] - 1]`（`main/rc/rc_output.c:474-476`）。
   9 输出目标（`CRSF2`、`CRSF_IBUS`、`IBUS2`）走这里，通道映射由
   `TARGET_PWM_CHANNEL_MAP` 固定。
-- **混控**：`TARGET_MANUAL_MIXER == 1`（当前仅 FC_GY87）走
+- **混控**：`TARGET_MANUAL_MIXER == 1`（当前仅 FC_C6_GY87）走
   `mixerApply()`，输出数由 `s_outputCount` 决定。
 
 provider 契约只作用于**最终写入**这一步，两条路径共用同一个 sink。
@@ -225,5 +225,5 @@ OK
 ### 4.3 硬件事实（已测，不得扩大表述）
 
 9 路 PWM 在默认 1000–2000 us 范围内为 **50 Hz，已用示波器验证**
-（`README.md` 的 `ESP32C6_LP_MSP_CRSF2_PWM` / `CRSF_IBUS` 段落）。
+（`README.md` 的 `BRG_C6_LP_MSP_CRSF2_PWM` / `CRSF_IBUS` 段落）。
 SBUS provider 的波形尚无任何测量，本规格不声称其可用。

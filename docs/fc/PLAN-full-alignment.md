@@ -2,7 +2,7 @@
 
 Status: **方案，待批准执行**
 Recorded: 2026-10-29
-Target: `ESP32C6_FC_GY87` (primary), STM32F401/F411 (must keep building)
+Target: `FC_C6_GY87` (primary), STM32F401/F411 (must keep building)
 
 ## 1. 范围
 
@@ -154,7 +154,7 @@ uint32_t featureCurrentMask(void);
 
 ### 3.8 LED
 
-- FC_GY87 定义 `TARGET_LED_STRIP_GPIO 8`
+- FC_C6_GY87 定义 `TARGET_LED_STRIP_GPIO 8`
 - `ledConfigSetFeatureEnabled(true)` + `ledConfigApplyStrip()`
 - 纯色：`color` 设置 HSV + `led` 配置像素 mode，或提供等价的单像素直写路径
 - `resource` 显示 `LED STRIP`
@@ -164,7 +164,7 @@ uint32_t featureCurrentMask(void);
 | Phase | 内容 | 关键文件 | 验收 |
 |---|---|---|---|
 | **-1** | **对齐审计（只读，不改代码）**：产出四张全量对照表，每条附 iNav 行号、本树现状、差异、处置 | 无（输出文档） | 四张表覆盖 100% 命令/字段，且每条差异都有 ID 或明确"无差异" |
-| 0 | 调度器迁移到独立 FreeRTOS 任务（显式栈），`esp_timer` 只做 tick 通知 | `esp32c6/platform.c`, `main/sched/scheduler.c`, `sdkconfig.fc_gy87` | 连续 20 次 MSP 保存无 panic；栈高水位 < 70% |
+| 0 | 调度器迁移到独立 FreeRTOS 任务（显式栈），`esp_timer` 只做 tick 通知 | `esp32c6/platform.c`, `main/sched/scheduler.c`, `sdkconfig.fc_c6_gy87` | 连续 20 次 MSP 保存无 panic；栈高水位 < 70% |
 | 1 | 存储 v19 骨架 + 新 PG 块 + 清空策略 | `pg.h/.c`, `storage.h/.c`, `pg_registry.c` | 测试 + 烧录后旧数据清空 |
 | 2 | HAL 分组频率 + 输出槽表 | `hw/hal_pwm.h`, `esp32c6/hal_pwm.c`, `target_config.h` | 50/400 Hz 同板共存；冲突拒绝 |
 | 3 | mmix/motor + 混控分域 | `mixer.c/.h`, `rc_output.c`, `console.c` | `mmix`/`motor` 生效；smix 不受影响 |

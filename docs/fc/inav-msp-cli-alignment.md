@@ -277,9 +277,9 @@ iNav 独有   :  9
 | `MSP_SIMULATOR` 只回 2 字节，插件判 UNSUPPORTED FIRMWARE | `msp_fc.c handleSimulator` | 回 `TMSPSimulatorFromINAV` 424 字节 |
 | 回包 status 缺 airplane 位，插件判 UNSUPPORTED AIRCRAFT TYPE | 同上 | status bit7 置位 |
 | HIL 激活即旁路真实传感器，无注入时锁死 failsafe | `sensor_bus.c` / `rx.c` | 有注入数据才用，否则回退真实传感器/接收机 |
-| `FC_GY87` LP UART TX/RX 写反，LP 口打不开 | `target_config.h:64-65` | 改为 TX=GPIO5 / RX=GPIO4 |
+| `FC_C6_GY87` LP UART TX/RX 写反，LP 口打不开 | `target_config.h:64-65` | 改为 TX=GPIO5 / RX=GPIO4 |
 
-验证：`ctest` 72/72 通过；`idf.py -B build_fc -DSDKCONFIG=sdkconfig.fc_gy87 build` 退出 0。
+验证：`ctest` 72/72 通过；`idf.py -B build_fc -DSDKCONFIG=sdkconfig.fc_c6_gy87 build` 退出 0。
 
 ---
 

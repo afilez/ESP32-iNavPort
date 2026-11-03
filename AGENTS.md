@@ -59,7 +59,7 @@ sensor_converter/              # 项目根
 | 数据桥接 | `main/bridge/` | 按端口角色路由与转换，不绑定协议名 |
 | 通道抽象/输出 | `main/rc/` | 协议源 → `rcChannels_t` → 9 PWM/ARM/failsafe |
 | UART管理 | `main/uart/uart_manager.*` | 平台条件编译 |
-| TARGET 绑定 | `main/target_config.h`, `main/Kconfig.projbuild` | 端口/协议/引脚/波特率 |
+| TARGET 绑定 | `main/target_config.h`, `main/targets/`, `main/Kconfig.projbuild` | 端口/协议/引脚/波特率 |
 | LP UART | `esp32c6/lp_uart_msp.*`, `esp32c6/lp_core/` | LP core 程序 + 共享环形缓冲 |
 | IBUS 上位机 | `tools/ibus_host/` | 主机扫描/轮询，协议见 `ibus_protocol.py` |
 | CRSF 上位机 | `tools/crsf_host/` | 发送 0x16 通道帧，解析 0x0A 空速遥测 |
@@ -114,13 +114,32 @@ esp32c6/hal_uart.c (ESP-IDF)  ←  STM32F401/hal_uart.c (STM32 HAL)
 ```
 `platform_def.h` 自动检测 `CONFIG_TARGET_*` 并 fallback 到 ESP32-C6。
 
+## TARGET NAME MAPPING (2026-11 rename)
+TARGET 实例名带角色前缀与平台限定：`FC_C6_*` 是飞控固件，`BRG_*` 是协议桥，
+`C6` / `F401` 是平台。`docs/fc/evidence/` 下的历史证据文档仍使用旧名，对照如下：
+
+| 旧名 | 新名 |
+|---|---|
+| `FC_GY87` | `FC_C6_GY87` |
+| `ESP32C6_LP_MSP_0_IBUS` | `BRG_C6_LP_MSP_0_IBUS` |
+| `ESP32C6_LP_MSP_CRSF2_PWM` | `BRG_C6_LP_MSP_CRSF2_PWM` |
+| `ESP32C6_LP_MSP_CRSF_IBUS_PWM` | `BRG_C6_LP_MSP_CRSF_IBUS_PWM` |
+| `ESP32C6_LP_MSP_IBUS2_PWM` | `BRG_C6_LP_MSP_IBUS2_PWM` |
+| `ESP32C6`（generic Kconfig 目标） | `BRG_C6_MSP_CRSF` |
+| `STM32F401`（无 Kconfig 目标） | `BRG_F401_MSP_CRSF` |
+
+`TARGET_ESP32C6` 与 `TARGET_STM32F401` 仍是平台宏；STM32 目标选择符是
+`TARGET_BRG_F401_MSP_CRSF`，它蕴含 `TARGET_STM32F401`。配置文件改名：
+`sdkconfig.fc_gy87` -> `sdkconfig.fc_c6_gy87`，`sdkconfig.ibus2` ->
+`sdkconfig.brg_c6_lp_msp_ibus2_pwm`。
+
 ## PORT MODEL
 - 端口是资源（0..2），只有角色（传感器输入/接收机输出）与能力画像
 - 协议是独立驱动模块；TARGET 只提供引脚、能力与默认绑定，协议绑定在运行时配置
-- TARGET 名编码平台与绑定；当前实例 `ESP32C6_LP_MSP_0_IBUS`：LP UART = MSP 空速输入（仅收，GPIO4），UART0 = IBUS 传感器总线（GPIO16/17，PC 主问、设备答）
-- M1 目标 `ESP32C6_LP_MSP_CRSF2_PWM`：LP UART = MSP 空速输入（RX GPIO4，TX 关闭），UART0 = 接收机 CRSF（420000，GPIO16/17），UART1 = 电调 CRSF（420000，GPIO6/7），9 路 PWM 50 Hz（LEDC GPIO0/1/2/3/5/14，MCPWM GPIO18/19/20）
-- 新目标 `ESP32C6_LP_MSP_CRSF_IBUS_PWM`：LP UART = MSP 空速输入（RX GPIO4，TX 关闭），UART0 = 接收机 CRSF（420000，GPIO16/17），UART1 = 电调 IBUS 主站链（115200，GPIO6/7），9 路 PWM 50 Hz 引脚同上
-- 新目标 `ESP32C6_LP_MSP_IBUS2_PWM`：LP UART = MSP 空速输入（RX GPIO4，TX 关闭）；UART0 = IBUS 接收机从站（GPIO16 开漏仅驱动 SENSOR，GPIO17 经两枚 1N4148 二极管或接收 SERVO + SENSOR）；UART1 = IBUS 电调主站（115200，GPIO6/7，开漏）；9 路 PWM 50 Hz 引脚同上
+- TARGET 名编码平台与绑定；当前实例 `BRG_C6_LP_MSP_0_IBUS`：LP UART = MSP 空速输入（仅收，GPIO4），UART0 = IBUS 传感器总线（GPIO16/17，PC 主问、设备答）
+- M1 目标 `BRG_C6_LP_MSP_CRSF2_PWM`：LP UART = MSP 空速输入（RX GPIO4，TX 关闭），UART0 = 接收机 CRSF（420000，GPIO16/17），UART1 = 电调 CRSF（420000，GPIO6/7），9 路 PWM 50 Hz（LEDC GPIO0/1/2/3/5/14，MCPWM GPIO18/19/20）
+- 新目标 `BRG_C6_LP_MSP_CRSF_IBUS_PWM`：LP UART = MSP 空速输入（RX GPIO4，TX 关闭），UART0 = 接收机 CRSF（420000，GPIO16/17），UART1 = 电调 IBUS 主站链（115200，GPIO6/7），9 路 PWM 50 Hz 引脚同上
+- 新目标 `BRG_C6_LP_MSP_IBUS2_PWM`：LP UART = MSP 空速输入（RX GPIO4，TX 关闭）；UART0 = IBUS 接收机从站（GPIO16 开漏仅驱动 SENSOR，GPIO17 经两枚 1N4148 二极管或接收 SERVO + SENSOR）；UART1 = IBUS 电调主站（115200，GPIO6/7，开漏）；9 路 PWM 50 Hz 引脚同上
 - 架构 A（仅设计/实现，待台架验证）：SERVO 与 SENSOR 是接收机两个物理独立端口；GPIO17 节点用 10 kΩ 上拉到 3.3 V（禁止 5 V），共地；开漏 TX 不得上拉高驱动
 - 绑定需通过能力校验（波特率/FIFO/DMA/半双工/引脚）
 - 控制台仅 debug 构建存在，不占业务端口；本实例控制台走 USB Serial/JTAG
@@ -148,10 +167,10 @@ esp32c6/hal_uart.c (ESP-IDF)  ←  STM32F401/hal_uart.c (STM32 HAL)
 
 ## KNOWN ISSUES
 - iBUS 单线本地回显已在软件层过滤（发送后按长度读回并丢弃）；712 µs 收发切换延时仍未实现。旧实例 TX/RX 分离，不冲突；IBUS2 的 SENSOR 单线依赖立即应答与回显过滤，实际时序待台架验证
-- `ESP32C6_LP_MSP_CRSF2_PWM` 已实现 CRSF 0x16 多端口解析/CRC/通道解包与 0x0A 空速遥测，上位机可读到 ASPD；通道到 9 路 PWM、ARM/failsafe 已实现（`main/rc/`），尚未接入 ESC 0x08/0x0C/0x0D 遥测
+- `BRG_C6_LP_MSP_CRSF2_PWM` 已实现 CRSF 0x16 多端口解析/CRC/通道解包与 0x0A 空速遥测，上位机可读到 ASPD；通道到 9 路 PWM、ARM/failsafe 已实现（`main/rc/`），尚未接入 ESC 0x08/0x0C/0x0D 遥测
 - CRSF 上位机链路使用 CH340 420k 时偶发 CRC 错误；合法帧仍解码，统计见 `tools/crsf_host` 输出
-- `ESP32C6_LP_MSP_CRSF_IBUS_PWM` 的 IBUS 主站已实现地址扫描/类型/测量与链式多帧收集，但尚未在真实富斯电调链上验证；IBUS 数据尚未映射到 CRSF 遥测；CRSF 通道到 9 路 PWM 已实现（`main/rc/rc_output.c`），9 路 PWM 波形已用示波器验证
-- `ESP32C6_LP_MSP_IBUS2_PWM` 已实现从站/电调主站/遥测策略/IBUS 通道源，构建通过（bin 0x375d0），7 个主机测试可执行文件全过（含 `ibus_dual_endpoint_tests` 5 项，仅定义新目标宏、不定义 `TEST_MODE`）；硬件台架尚未验证：真实接收机 14/16 通道时序、真实电调链、二极管或波形、failsafe 均待测
+- `BRG_C6_LP_MSP_CRSF_IBUS_PWM` 的 IBUS 主站已实现地址扫描/类型/测量与链式多帧收集，但尚未在真实富斯电调链上验证；IBUS 数据尚未映射到 CRSF 遥测；CRSF 通道到 9 路 PWM 已实现（`main/rc/rc_output.c`），9 路 PWM 波形已用示波器验证
+- `BRG_C6_LP_MSP_IBUS2_PWM` 已实现从站/电调主站/遥测策略/IBUS 通道源，构建通过（bin 0x375d0），7 个主机测试可执行文件全过（含 `ibus_dual_endpoint_tests` 5 项，仅定义新目标宏、不定义 `TEST_MODE`）；硬件台架尚未验证：真实接收机 14/16 通道时序、真实电调链、二极管或波形、failsafe 均待测
 - 架构 A 的选择依据是用户示波器观察（接入 C6 后低脉冲多于纯发现流量），本项目未自行做 SERVO/SENSOR 双通道同时抓取；不得据此声称波形已验证
 - IBUS2 从站解析 16 通道（14 个 uint16 + 通道 15/16 高半字节），17/18 不解析；收到遥测请求立即应答，无固定 500 µs 延时；ESC 调度为 7 ms 帧、3 ms 请求延时、4 ms 请求超时、100 ms 轮询、500 ms 陈旧超时、300 µs RX 空闲门限
 - 本实例 console 已移至 USB Serial/JTAG；STM32 仍由 `_write()` 占用 USART2（业务口）

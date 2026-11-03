@@ -1,6 +1,6 @@
 """Named RC channel profiles shared by the CRSF host and the bench injector.
 
-Channel map used by the FC_GY87 target:
+Channel map used by the FC_C6_GY87 target:
 
     1 roll (aileron), 2 pitch (elevator), 3 throttle, 4 yaw (rudder),
     5 ARM, 6 aux/PWM4, 7 mode switch (MANUAL/STAB/NAV)

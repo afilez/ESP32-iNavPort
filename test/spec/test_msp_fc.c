@@ -622,16 +622,19 @@ static void test_board_info(void)
      * commCapabilities(u8) + targetNameLength(u8) + targetName. Configurator
      * 8.0.1 reads those trailing fields for any firmware newer than 4.1.0,
      * so the short 6-byte reply used to abort the connect chain. */
-    const uint8_t expected[] = {
+    uint8_t expected[9 + sizeof(TARGET_NAME) - 1];
+    const uint8_t prefix[] = {
         'G', 'Y', '8', '7',
         0x01, 0x00,                          /* hardware revision 1 */
         0x00,                                /* osdUsed: no OSD hardware */
         0x01,                                /* commCapabilities: VCP only */
-        0x07,                                /* target name length */
-        'F', 'C', '_', 'G', 'Y', '8', '7',   /* TARGET_NAME */
+        (uint8_t)(sizeof(TARGET_NAME) - 1),  /* target name length */
     };
 
-    expectReply(4, expected, 16);
+    memcpy(expected, prefix, sizeof(prefix));
+    memcpy(expected + sizeof(prefix), TARGET_NAME, sizeof(TARGET_NAME) - 1);
+
+    expectReply(4, expected, (int)sizeof(expected));
 }
 
 static void test_build_info(void)
@@ -5274,9 +5277,10 @@ static void test_configurator_connect_sequence_answers(void)
     for (size_t i = 0; i < sizeof(sequence) / sizeof(sequence[0]); i++) {
         int replyLen = assertConnectReply(sequence[i]);
 
-        /* Configurator 8.0.1 reads past byte 6 for firmware > 4.1.0. */
+        /* Configurator 8.0.1 reads past byte 6 for firmware > 4.1.0;
+         * board info is 4 + 2 + 1 + 1 + 1 bytes plus the target name. */
         if (sequence[i] == 4) {
-            TEST_ASSERT_EQUAL_INT(16, replyLen);
+            TEST_ASSERT_EQUAL_INT(9 + (int)sizeof(TARGET_NAME) - 1, replyLen);
         }
     }
 }

@@ -114,9 +114,14 @@ static bool operandValue(const logicOperand_t *operand, int32_t *out)
             *out = IS_RC_MODE_ACTIVE(BOXFAILSAFE) ? 1 : 0;
             return true;
         case FLIGHT_THROTTLE_POS:
+#ifdef TARGET_THROTTLE_CHANNEL
             *out = (int32_t)rxGetChannelValue(
                 (uint8_t)(TARGET_THROTTLE_CHANNEL - 1));
             return true;
+#else
+            /* This target has no RC throttle channel; the condition is never true. */
+            return false;
+#endif
         default:
             return false;
         }

@@ -1,7 +1,7 @@
 # CLI Compatibility Issues
 
 Recorded: 2026-10-29
-Target: `ESP32C6_FC_GY87`
+Target: `FC_C6_GY87`
 Cause category: **自作聪明** — 未逐字对照 iNav 源码就自行设计输出/校验。
 
 These are deviations from iNav 6.0 (`/home/felix/Downloads/inav-6.0`) found while
@@ -172,7 +172,7 @@ Two defects in that command:
 2. `pulseCount` is `TARGET_PWM_CHANNELS` (5). Rows 5..15 fall back to
    `servoParams[target].middle` (1500), which is not an output anywhere.
 
-Observed on the bench (`ESP32C6_FC_GY87`):
+Observed on the bench (`FC_C6_GY87`):
 
 ```
 mixer 0 ROLL     100 0 -1 1500

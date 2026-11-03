@@ -84,9 +84,9 @@ step "check_plan"
 bash tools/check_plan.sh
 pass
 
-step "IDF build (FC_GY87)"
+step "IDF build (FC_C6_GY87)"
 load_idf
-run_logged "$LOG_DIR/idf-fc.log" idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_gy87 build
+run_logged "$LOG_DIR/idf-fc.log" idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_c6_gy87 build
 pass
 
 step "IDF build (default)"

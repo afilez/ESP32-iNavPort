@@ -2,7 +2,7 @@
 
 Status: **需求收集，未实现**
 Recorded: 2026-10-29
-Target: `ESP32C6_FC_GY87`
+Target: `FC_C6_GY87`
 
 ## 标准对正
 

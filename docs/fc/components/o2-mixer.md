@@ -141,10 +141,10 @@ count. The usable output count is the target's PWM capability:
 
 | Target | `TARGET_PWM_CHANNELS` | Usable outputs | Rule slots |
 |---|---|---|---|
-| `FC_GY87` (LEDC GPIO0/1/2/3/5) | 5 | 5 | 9 |
-| `ESP32C6_LP_MSP_CRSF2_PWM` | 9 | 9 | 9 |
-| `ESP32C6_LP_MSP_CRSF_IBUS_PWM` | 9 | 9 | 9 |
-| `ESP32C6_LP_MSP_IBUS2_PWM` | 9 | 9 | 9 |
+| `FC_C6_GY87` (LEDC GPIO0/1/2/3/5) | 5 | 5 | 9 |
+| `BRG_C6_LP_MSP_CRSF2_PWM` | 9 | 9 | 9 |
+| `BRG_C6_LP_MSP_CRSF_IBUS_PWM` | 9 | 9 | 9 |
+| `BRG_C6_LP_MSP_IBUS2_PWM` | 9 | 9 | 9 |
 | no PWM HAL (bridge/STM32 targets) | undefined | 9 (legacy) | 9 |
 
 Rules:
@@ -154,7 +154,7 @@ Rules:
   5-output target drives five channels and leaves the tail rules unused.
 - The tail rules are never deleted. `mixerLoadTable()` still reads all nine
   parameter-backed slots, and `MSP2_INAV_SERVO_MIXER` (0x2020) reports all nine
-  rows, so the mapping stays explicit (9 rules, 5 outputs on FC_GY87).
+  rows, so the mapping stays explicit (9 rules, 5 outputs on FC_C6_GY87).
 - `MSP2_INAV_MIXER` (0x2010) byte 8 reports the *usable* count
   (`mspFcServoCount()`), not `MIXER_MAX_CHANNELS`; see `p1-msp-fc.md` §3.2.
 
@@ -191,7 +191,7 @@ Rules:
   in `mixerRuleGet()` and in the 0x2020 reply, while offset and neutral keep
   their stored values.
 - Capability: `MIXER_USABLE_OUTPUTS(5) == 5`, `(9) == 9` and `(0) ==
-  MIXER_MAX_CHANNELS`; on FC_GY87 `mixerGetChannelCount()` is 5 after
+  MIXER_MAX_CHANNELS`; on FC_C6_GY87 `mixerGetChannelCount()` is 5 after
   `mixerInit(NULL, MIXER_USABLE_OUTPUTS(TARGET_PWM_CHANNELS))` while
   `mixerLoadTable()` still returns all nine slots, so no configured rule is
   dropped.
@@ -199,7 +199,7 @@ Rules:
 ## 8. Acceptance evidence
 
 Test output and a scope capture of the five outputs at neutral and full
-deflection. r64 adds the capability evidence: FC_GY87 reports five usable
+deflection. r64 adds the capability evidence: FC_C6_GY87 reports five usable
 outputs (MSP2_INAV_MIXER byte 8 = 5, MSP_SERVO_CONFIGURATIONS = 70 bytes) and
 the three 9-PWM targets report nine (byte 8 = 9, 126 bytes); `test_mixer`
 covers the 5/9 derivation and the nine-slot rule table.

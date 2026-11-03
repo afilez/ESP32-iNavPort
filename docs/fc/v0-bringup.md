@@ -16,7 +16,7 @@ is derived from this document.
 
 At the end of V0 the board:
 
-- boots as `FC_GY87`,
+- boots as `FC_C6_GY87`,
 - keeps the existing bridge behaviour (CRSF receive, MSP airspeed, CRSF
   telemetry, safe PWM output),
 - detects MPU6050, BMP180 and the magnetometer on one I2C bus,
@@ -46,7 +46,7 @@ source without the sensor stack.
 
 | Area | Included |
 |---|---|
-| Build | `FC_GY87` Kconfig choice, target macros, platform macro mapping, CMake sources and requirements |
+| Build | `FC_C6_GY87` Kconfig choice, target macros, platform macro mapping, CMake sources and requirements |
 | Boot | `fcMain()` entry that runs the bridge base plus the sensor stack |
 | Console | USB Serial/JTAG text console, line editor, command dispatch |
 | I2C | HAL, bus init at 400 kHz, address probe |
@@ -177,7 +177,7 @@ Rules:
 
 | ID | Change | Files | Verification |
 |---|---|---|---|
-| V0.0 | Build binding and entry | `main/Kconfig.projbuild`, `main/target_config.h`, `main/platform_def.h`, `main/CMakeLists.txt`, `main/main.c`, `main/fc_main.c/.h` | `idf.py build`; `idf.py menuconfig` lists `FC_GY87`; no silent fallback |
+| V0.0 | Build binding and entry | `main/Kconfig.projbuild`, `main/target_config.h`, `main/platform_def.h`, `main/CMakeLists.txt`, `main/main.c`, `main/fc_main.c/.h` | `idf.py build`; `idf.py menuconfig` lists `FC_C6_GY87`; no silent fallback |
 | V0.1 | Boot banner and console router | `main/fc_main.c`, `main/cli/console.c/.h`, `hw/hal_console.h`, `esp32c6/hal_console.c` | flash; serial shows target, reset reason, banner |
 | V0.2 | I2C HAL and probe | `hw/hal_i2c.h`, `esp32c6/hal_i2c.c`, `main/cli/cli.c` | `i2cscan` shows 0x68, 0x77, and 0x0D or 0x1E |
 | V0.3 | MPU6050 | `main/sensors/mpu6050.c/.h`, `test/spec/test_mpu6050.c` | `sensors` shows gyro/accel changing |

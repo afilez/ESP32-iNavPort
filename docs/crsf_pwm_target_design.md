@@ -18,10 +18,10 @@ case where the receiver outputs CRSF only and there is **no flight controller**:
 - send aggregated telemetry back to the receiver, so the radio (EdgeTX) shows
   ASPD, RPM, battery voltage/current and temperature.
 
-The existing verified target `ESP32C6_LP_MSP_0_IBUS` is not modified. This is a
+The existing verified target `BRG_C6_LP_MSP_0_IBUS` is not modified. This is a
 separate build-time TARGET.
 
-Proposed target name: `ESP32C6_LP_MSP_CRSF2_PWM`
+Proposed target name: `BRG_C6_LP_MSP_CRSF2_PWM`
 Alternative: `ESP32C6_CRSF2_MSP_PWM`
 
 ## 2. Target definition
@@ -471,15 +471,15 @@ change, not a protocol rewrite. Do not add tasks preemptively.
 
 `main/Kconfig.projbuild`:
 
-- add `TARGET_ESP32C6_LP_MSP_CRSF2_PWM`;
-- keep `TARGET_ESP32C6_LP_MSP_0_IBUS` as the existing default in
+- add `TARGET_BRG_C6_LP_MSP_CRSF2_PWM`;
+- keep `TARGET_BRG_C6_LP_MSP_0_IBUS` as the existing default in
   `sdkconfig.defaults`; the new target is selected explicitly;
 - `platform_def.h` maps the new Kconfig symbol to `TARGET_ESP32C6`.
 
 `main/target_config.h` (values TBD where marked):
 
 ```c
-#define TARGET_NAME "ESP32C6_LP_MSP_CRSF2_PWM"
+#define TARGET_NAME "BRG_C6_LP_MSP_CRSF2_PWM"
 
 #define TARGET_CRSF_RX_PORT        0
 #define TARGET_CRSF_RX_BAUD        420000
@@ -607,14 +607,14 @@ Hardware tests:
 8. **Telemetry rate**: 10–20 Hz; receiver forwarding; EdgeTX discovery.
 9. **Battery capacity/remaining**: no pack capacity; 0/unknown vs optional
    current integration.
-10. **Target name**: `ESP32C6_LP_MSP_CRSF2_PWM` vs `ESP32C6_CRSF2_MSP_PWM`.
+10. **Target name**: `BRG_C6_LP_MSP_CRSF2_PWM` vs `ESP32C6_CRSF2_MSP_PWM`.
 11. **9 PWM resolution**: 1 µs target; LEDC/MCPWM configuration at 50 Hz.
 
 ## 11. Milestones
 
 | Milestone | Content | Exit criteria |
 |---|---|---|
-| M1 | Target skeleton: Kconfig, target_config, UART init, PWM HAL/init, pin map | Builds; 9 PWM smoke test at 50 Hz. Implemented 2026-10-21: both builds green, boot log shows `TARGET: ESP32C6_LP_MSP_CRSF2_PWM` with no UART/PWM init failure; scope check pending. |
+| M1 | Target skeleton: Kconfig, target_config, UART init, PWM HAL/init, pin map | Builds; 9 PWM smoke test at 50 Hz. Implemented 2026-10-21: both builds green, boot log shows `TARGET: BRG_C6_LP_MSP_CRSF2_PWM` with no UART/PWM init failure; scope check pending. |
 | M2 | CRSF multi-port parser + encoder + host tests | CRC/channels/encode tests pass. Implemented: per-port parser, 0x16 unpack, 0x0A encoder, 14 host tests pass. |
 | M3 | Receiver CRSF → 9 PWM + ARM + failsafe | Implemented in `main/rc/rc_output.c`: map/ARM/failsafe unit tests pass; 9 PWM waveform verified with an oscilloscope (50 Hz at the default 1000–2000 µs range). |
 | M4 | ESC telemetry + MSP airspeed + telemetry TX | EdgeTX shows ASPD/RPM/voltage/temp. Partial: 0x0A ASPD path verified with `tools/crsf_host`; ESC frames pending. |
@@ -624,7 +624,7 @@ Hardware tests:
 
 - The flight-controller scenario (receiver + FC + bridge); CRC/MSP passthrough
   to EdgeTX is not a telemetry solution there.
-- iBUS changes; the verified `ESP32C6_LP_MSP_0_IBUS` target.
+- iBUS changes; the verified `BRG_C6_LP_MSP_0_IBUS` target.
 - GPS, vario, barometer, OSD.
 - Battery capacity estimation with a configured pack capacity.
 - STM32F401 dual-CRSF/PWM implementation.

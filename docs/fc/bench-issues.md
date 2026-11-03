@@ -1,7 +1,7 @@
 # Bench Hardware Issues
 
 Recorded: 2026-10-28
-Target: `ESP32C6_FC_GY87`
+Target: `FC_C6_GY87`
 
 ## Summary
 

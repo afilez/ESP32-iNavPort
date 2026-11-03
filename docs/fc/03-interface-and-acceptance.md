@@ -119,7 +119,7 @@ angle; see "Acceptance tracks are independent" below.
 
 | Item | Criterion | Evidence |
 |---|---|---|
-| V0-1 | menuconfig lists `FC_GY87`; boot prints target, reset reason, banner | BLD, HIL |
+| V0-1 | menuconfig lists `FC_C6_GY87`; boot prints target, reset reason, banner | BLD, HIL |
 | V0-2 | three device IDs and the magnetometer type are reported | HIL |
 | V0-3 | `sensors` prints counters and last raw sample | HIL |
 | V0-4 | 10-minute soak: `sensors` I2C error count stays 0; `tasks` shows 0 overruns for the 500 Hz task; the largest gap between consecutive IMU sample timestamps stays under 3 ms (1.5 x the 2 ms period); the stream stays live (gyro noise non-zero, accel not constant) | HIL, UT |
@@ -362,14 +362,14 @@ existing checkpoint ids unchanged.
 | # | Decision | Rationale | Must not be re-opened without a scheme change |
 |---|---|---|---|
 | D1 | ESP32-C6 only | fixed-point design targets a core without an FPU | yes |
-| D2 | Target name `FC_GY87` | fixed by the project owner | yes |
+| D2 | Target name `FC_C6_GY87` | fixed by the project owner | yes |
 | D3 | GNSS 9600 8N1 NMEA, UBX auto-config | field default; iNav behaviour as reference | yes |
 | D4 | `rc_output.c` evolved into the single output layer | one ARM/failsafe state machine | yes |
 | D15 | FC MANUAL is RC -> axes -> mixer; bridge keeps `NULL` passthrough | one physical layout, no servo jump, bridge behaviour unchanged | yes |
 | D16 | One segment per subagent session, 10k input budget | prevents truncated contracts and cross-session drift | yes |
 | D17 | Provenance rule is binding: every public symbol cites `inav-6.0/<path>:<line>` | iNav-shaped surface with a clean-room implementation (MIT vs GPL); prevents invented names such as `arm_channel` | yes |
-| D5 | IBUS master not bound on `FC_GY87` | iNav has no IBUS master; UART1 is GNSS | yes |
-| D6 | Default target stays `ESP32C6_LP_MSP_0_IBUS` | existing bridge flow untouched | yes |
+| D5 | IBUS master not bound on `FC_C6_GY87` | iNav has no IBUS master; UART1 is GNSS | yes |
+| D6 | Default target stays `BRG_C6_LP_MSP_0_IBUS` | existing bridge flow untouched | yes |
 | D7 | LP program not extended | 8 KB reserve full | yes |
 | D8 | Free per-channel mixer with a default table | airframe change is a parameter change | yes |
 | D9 | Magnetometer auto-enabled when detected | no manual switch question | yes |
@@ -434,7 +434,7 @@ Firmware:
 ```bash
 . $IDF_PATH/export.sh
 idf.py set-target esp32c6
-idf.py menuconfig          # select FC_GY87
+idf.py menuconfig          # select FC_C6_GY87
 idf.py build
 ```
 

@@ -45,8 +45,8 @@ bench/*/build*/
 # FC target build artifacts
 build_fc/
 build_ibus2/
-sdkconfig.fc_gy87
-sdkconfig.ibus2
+sdkconfig.fc_c6_gy87
+sdkconfig.brg_c6_lp_msp_ibus2_pwm
 
 # Parallel task copies (tools/work.sh)
 .work/

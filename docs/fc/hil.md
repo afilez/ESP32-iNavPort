@@ -26,7 +26,7 @@
 | 事实 | 位置 |
 |---|---|
 | `sil_core` 是静态库，把生产模块编进宿主测试；`sil_runner` / `sil_self_test` 以 `--whole-archive` 链接它 | `test/CMakeLists.txt:1059`（`add_library(sil_core STATIC`）、`:1126-1128`、`:1130-1141` |
-| `sil_core` 的编译定义：`CONFIG_TARGET_FC_GY87=1`、`SIL_HOST`、`FAKE_STORAGE_EXTERNAL_MILLIS`、`SIL_SCENARIO_DIR`、`SIL_REPORT_DIR` | `test/CMakeLists.txt:1117-1123` |
+| `sil_core` 的编译定义：`CONFIG_TARGET_FC_C6_GY87=1`、`SIL_HOST`、`FAKE_STORAGE_EXTERNAL_MILLIS`、`SIL_SCENARIO_DIR`、`SIL_REPORT_DIR` | `test/CMakeLists.txt:1117-1123` |
 | 假时钟：时间只在 `platformDelayMs()` 里推进，周期回调由同一 tick 派发 | `test/sil/sil_platform.c:1-10,24-35` |
 | 替换层：`sil_stubs.c`（平台桩）、`spec/mocks/mock_i2c.c`（寄存器级 I2C 假件） | `test/sil/sil_stubs.c`；`test/CMakeLists.txt:1108-1111` |
 | 场景输入是文件 + 固定 2 ms 步进（`imuFile` / `gnssFile` / `rcFile`） | `test/sil/sil.h`；`docs/fc/components/t3-sil-harness.md:19-40` |
@@ -87,7 +87,7 @@
   宿主无法回读被写入的脉冲（除 `pwmOutputGetPulses()` 的进程内缓存）。
 - 故障注入不存在；failsafe 只由 `rc`/IMU/nav 的真实健康度触发。
 - 现有的"宿主接管"靠链接期替换整个平台（`sil_stubs.c` +
-  `CONFIG_TARGET_FC_GY87` + `SIL_HOST`），只适用于 `test/sil/` 的
+  `CONFIG_TARGET_FC_C6_GY87` + `SIL_HOST`），只适用于 `test/sil/` 的
   SIL 二进制，进不了生产固件。
 
 ### 2.2 缺的

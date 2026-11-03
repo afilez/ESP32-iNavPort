@@ -1,6 +1,6 @@
 # Configuration surface matrix — kernel / CLI / MSP
 
-Recorded: 2026-11-02, board `/dev/ttyACM1` (`FW: INAV/FC_GY87 8.0.0`).
+Recorded: 2026-11-02, board `/dev/ttyACM1` (`FW: INAV/FC_C6_GY87 8.0.0`).
 Reference: `/home/felix/Downloads/inav` (iNav 8.0.0).
 
 Status vocabulary: `✓` verified on the bench or by an automated test, `✗`

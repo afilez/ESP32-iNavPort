@@ -2,7 +2,7 @@
 
 Status: **需求收集，未实现**
 Recorded: 2026-10-29
-Target: `ESP32C6_FC_GY87`
+Target: `FC_C6_GY87`
 Reference: `/home/felix/Downloads/inav-6.0/src/main/fc/settings.yaml`
 
 这些项「明显会在本固件中用到」，当前不是缺失就是空壳。本文件只记录需求与
@@ -184,14 +184,14 @@ CFG-RATE 由固定 5 Hz 改为按参数生成。
   实测能保存
 - **`led` CLI 是 `cmdStub`**，板上返回 `### ERROR: unavailable`
 - **没有纯色输出命令**，也没有任何 CLI 入口能设置像素颜色
-- **FC_GY87 没有定义 `TARGET_LED_STRIP_GPIO`**，`resource` 里 GPIO8 显示
+- **FC_C6_GY87 没有定义 `TARGET_LED_STRIP_GPIO`**，`resource` 里 GPIO8 显示
   `FREE`；但 `docs/hardware_design.md:204` 记录 GPIO8 是板载 WS2812 DIN
   （1 像素）
 
 **结论：该功能未实现。** 硬件存在（GPIO8），软件没有接上。
 
 **验收**
-- [ ] FC_GY87 定义灯带引脚（GPIO8），`resource` 显示 `LED STRIP`
+- [ ] FC_C6_GY87 定义灯带引脚（GPIO8），`resource` 显示 `LED STRIP`
 - [ ] `led` 命令存在，能设置纯色并立即刷新（颜色形式在实现前需与需求方确认，
       不得自创）
 - [ ] 板载 LED 能被设为纯白，用于确认接线完整

@@ -7,7 +7,7 @@ Depends on: none (existing code)
 
 ## 1. Purpose
 
-Record the existing bridge behaviour that `FC_GY87` must preserve: MSP
+Record the existing bridge behaviour that `FC_C6_GY87` must preserve: MSP
 airspeed input, CRSF receiver decoding, CRSF airspeed telemetry, and the
 `rcChannels_t` source.
 
@@ -72,7 +72,7 @@ link suppresses telemetry, parser CRC errors are counted by the host tools.
 
 ## 8. Acceptance evidence
 
-Existing test output plus the I1 regression capture from `FC_GY87`.
+Existing test output plus the I1 regression capture from `FC_C6_GY87`.
 
 ## 9. Open questions
 

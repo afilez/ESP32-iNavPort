@@ -71,7 +71,7 @@ frame is 20000 us, so a 2500 us pulse still fits.
 
 ## 4. Behaviour
 
-- `FC_GY87` uses channels 0..4 only, all LEDC, pins 0/1/2/3/5.
+- `FC_C6_GY87` uses channels 0..4 only, all LEDC, pins 0/1/2/3/5.
 - The active range is the `minPulseUs`/`maxPulseUs` pair from the configuration;
   the HAL does not carry its own 1000..2000 constant.
 - The HAL clamps out-of-range pulses instead of rejecting them.

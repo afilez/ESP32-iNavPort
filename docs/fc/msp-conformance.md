@@ -1,7 +1,7 @@
 # MSP conformance matrix — page by page
 
 Recorded: 2026-11-02
-Board: ESP32-C6FH4, `/dev/ttyACM1`, `FW: INAV/FC_GY87 8.0.0 built Nov  2 2026`
+Board: ESP32-C6FH4, `/dev/ttyACM1`, `FW: INAV/FC_C6_GY87 8.0.0 built Nov  2 2026`
 Client basis: iNav Configurator **8.0.1** (`tabs/*.js`, `js/msp/MSPHelper.js`,
 tag `8.0.1`), plus the 6.1.0 bundle installed at `/opt/inav` where a check
 needed a second client generation.
@@ -60,7 +60,7 @@ Basis: `tabs/setup.js` chain (`loadFeatures`, `queryFcStatus`,
 | Setup | 1 | MSP_API_VERSION | 0/3 (fc_msp.c:352) | 0/3 `00 02 05` | match | — |
 | Setup | 2 | MSP_FC_VARIANT | 0/4 (:358) | 0/4 `INAV` | match | — |
 | Setup | 3 | MSP_FC_VERSION | 0/3 (:362) | 0/3 `08 00 00` | match | — |
-| Setup | 4 | MSP_BOARD_INFO | 0/9+name (:368-400) | 0/16 `GY87 0100 00 01 07 "FC_GY87"` | match | iNav 7.1+/8.0 shape (`msp_protocol.h` board info with commCaps + targetName) |
+| Setup | 4 | MSP_BOARD_INFO | 0/9+name (:368-400) | 0/16 `GY87 0100 00 01 07 "FC_C6_GY87"` | match | iNav 7.1+/8.0 shape (`msp_protocol.h` board info with commCaps + targetName) |
 | Setup | 5 | MSP_BUILD_INFO | 0/27 (:402-406) | 0/27 | match | — |
 | Setup | 10 | MSP_NAME | 0/0 (:1471-1478) | 0/1 `00` | length-differs | local always sends one NUL; iNav sends `craftName` bytes (empty default). Client `readString()` accepts both; harmless. local: msp_fc.c:607-613 |
 | Setup | 70 | MSP_DATAFLASH_SUMMARY | 0/13 (:1124-1126) | 0/13 zero | match | hardware: no flash fs; iNav `!USE_FLASHFS` branch |

@@ -1,5 +1,5 @@
 /*
- * Host integration test for the ESP32C6_LP_MSP_IBUS2_PWM dual-IBUS target.
+ * Host integration test for the BRG_C6_LP_MSP_IBUS2_PWM dual-IBUS target.
  *
  * Port 0 emulates the receiver (servo frames + telemetry requests), port 1
  * emulates the ESC/sensor chain.  The main loop order and the target macros

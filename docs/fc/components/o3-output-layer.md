@@ -92,7 +92,7 @@ Mode dispatch:
 - Output capability (r64/r69): the driven channel count is
   `rcOutputCount()`, installed at init from the target pin-resource table
   (`config/port_config.c`). Targets without a table keep
-  `TARGET_PWM_CHANNELS` as before (5 on FC_GY87, 9 on the CRSF/IBUS PWM
+  `TARGET_PWM_CHANNELS` as before (5 on FC_C6_GY87, 9 on the CRSF/IBUS PWM
   builds). The four-UART target starts at its six baseline pins and grows to
   the 12-output C6 ceiling as UART/I2C/WS2812 resources are released; see
   `b1-target-binding.md`. `mixerInit()` receives the same count, so the
@@ -141,10 +141,10 @@ Mode dispatch:
 
 Existing tests green, parity table, scope capture in MANUAL and STAB.
 
-r64 capability evidence: `FC_GY87` drives and reports 5 outputs
+r64 capability evidence: `FC_C6_GY87` drives and reports 5 outputs
 (`MSP2_INAV_MIXER` byte 8 = 5, `MSP_SERVO_CONFIGURATIONS` = 70 bytes); the three
 9-PWM targets drive and report 9 (byte 8 = 9, 126 bytes). `test_mixer` and
-`test_msp_fc` assert both shapes; the 5-output path is the compiled FC_GY87 test
+`test_msp_fc` assert both shapes; the 5-output path is the compiled FC_C6_GY87 test
 binary, and the 9-channel wire shape goes through the same writer
 (`mspFcWriteInavMixer()`).
 

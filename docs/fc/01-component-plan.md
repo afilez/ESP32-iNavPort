@@ -210,7 +210,7 @@ assembled into the layer above.
 | L2 | Composites | M2, M3, S1, S2, S3, C2, O3 (MANUAL), O4, N2, P2, P3 | composite tests + bridge regression |
 | L3 | Services | M4, S4, C3, C4, O5 | service acceptance + HIL |
 | L4 | Application | P1, N5, N6, P4, T3, T4 | Configurator + SIL mission |
-| L5 | Final assembly | `FC_GY87` integration, bridge regression, HIL, flight | V0-V6 acceptance |
+| L5 | Final assembly | `FC_C6_GY87` integration, bridge regression, HIL, flight | V0-V6 acceptance |
 
 Rules:
 
@@ -300,7 +300,7 @@ session. Dispatch procedure and prompt template:
 | Component assembly | all segments of one component | component test binary | component tests pass |
 | Layer assembly | accepted components + lower-layer stubs | linked test binary | assembly tests pass |
 | Layer acceptance | layer evidence | layer record | §5 gate |
-| Final assembly | all accepted layers | `FC_GY87` image | V0-V6 acceptance |
+| Final assembly | all accepted layers | `FC_C6_GY87` image | V0-V6 acceptance |
 
 Submission rules:
 

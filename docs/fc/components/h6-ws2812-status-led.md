@@ -321,7 +321,7 @@ whether the reset contract was applied. Cases:
 ## 12. Indicator LED feature (r70, project extension)
 
 `feature_status_led` (C1 U8, default 1) gates the **discrete indicator LED**
-resource. On `ESP32C6_FC_GY87` that
+resource. On `FC_C6_GY87` that
 resource is GPIO15 (`TARGET_STATUS_LED_GPIO`), which now drives the plain-GPIO
 status LED through `statusLedInit()` / `statusLedTick()`, `led_enable` and
 `led_brightness`. GPIO8 and the r65b strip block are independent; turning

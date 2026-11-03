@@ -99,7 +99,7 @@ control, so an external inverter is required; SBUS is receive-only and has no
 in-band telemetry.
 
 The ESC-chain row applies where the target binds UART1 as an IBUS master
-(`ESP32C6_LP_MSP_CRSF_IBUS_PWM` or `ESP32C6_LP_MSP_IBUS2_PWM`); otherwise leave
+(`BRG_C6_LP_MSP_CRSF_IBUS_PWM` or `BRG_C6_LP_MSP_IBUS2_PWM`); otherwise leave
 UART1 at `NONE`.
 
 ### Profile B — two receivers, telemetry in-band, airspeed
@@ -207,7 +207,7 @@ Two things are hardware or boot-configuration facts, not missing code:
 
 | Profile / variant | Status | Evidence |
 |---|---|---|
-| A — IBUS 115200 + IBUS ESC | bench-verified | `ESP32C6_LP_MSP_IBUS2_PWM`: airspeed reaches the receiver; channel 1 follows aileron |
+| A — IBUS 115200 + IBUS ESC | bench-verified | `BRG_C6_LP_MSP_IBUS2_PWM`: airspeed reaches the receiver; channel 1 follows aileron |
 | A — CRSF 420000 | verified with host injector | `tools/crsf_host` on a CH340 at 420000; occasional CRC errors, valid frames still decode |
 | A — SBUS 100000 inverted | host-test only | `test_rx_sbus`; no hardware capture; external inverter required |
 | B — two receivers | unverified | parameter set only; needs a target that admits a second receiver-class port |

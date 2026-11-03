@@ -2,7 +2,7 @@
 
 Status: **需求收集，未实现**
 Recorded: 2026-10-29
-Target: `ESP32C6_FC_GY87`
+Target: `FC_C6_GY87`
 Reference: `/home/felix/Downloads/inav-6.0/src/main/msp/msp_protocol.h`,
 `src/main/fc/fc_msp.c`
 

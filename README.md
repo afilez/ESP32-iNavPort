@@ -20,7 +20,7 @@ Known protocol instances (not exhaustive):
 A TARGET instance fixes the platform and the protocol bound to each link.
 Selection is a Kconfig choice in `main/Kconfig.projbuild`.
 
-### ESP32C6_LP_MSP_0_IBUS (default)
+### BRG_C6_LP_MSP_0_IBUS (default)
 
 | Link | Protocol | Pins | Direction |
 |---|---|---|---|
@@ -51,7 +51,7 @@ python3 tools/ibus_host/main.py --help   # full parameter reference
 `tools/ibus_host/` implements discovery, type request, measurement polling,
 checksum validation and per-address statistics.
 
-### ESP32C6_LP_MSP_CRSF2_PWM (CRSF airspeed path)
+### BRG_C6_LP_MSP_CRSF2_PWM (CRSF airspeed path)
 
 | Link | Protocol | Pins | Direction |
 |---|---|---|---|
@@ -82,7 +82,7 @@ not a fixed physical band. Accepted values are 500-2500 us; the default is
 typically uses about 500-2500 us. Failsafe stays at 1500 us and is clamped into
 the active range. The range does not change the pin or timer assignments.
 
-### ESP32C6_LP_MSP_CRSF_IBUS_PWM
+### BRG_C6_LP_MSP_CRSF_IBUS_PWM
 
 | Link | Protocol | Pins | Direction |
 |---|---|---|---|
@@ -116,7 +116,7 @@ airspeed path are retained from the CRSF+PWM target. The IBUS master is
 covered by a simulated chain test; an actual ESC chain still needs bench
 verification.
 
-### ESP32C6_LP_MSP_IBUS2_PWM
+### BRG_C6_LP_MSP_IBUS2_PWM
 
 IBUS receiver slave + IBUS ESC master + MSP airspeed + 9 PWM.
 
@@ -208,8 +208,8 @@ idf.py set-target esp32c6
 idf.py build
 ```
 
-`sdkconfig.defaults` selects `ESP32C6_LP_MSP_0_IBUS` and enables the LP core.
-The previous two-port layout is still selectable with `TARGET_ESP32C6`.
+`sdkconfig.defaults` selects `BRG_C6_LP_MSP_0_IBUS` and enables the LP core.
+The previous two-port layout is still selectable as `BRG_C6_MSP_CRSF`.
 
 ### STM32F401
 
@@ -240,19 +240,19 @@ openocd -f interface/cmsis-dap.cfg -f target/stm32f4x.cfg \
 
 ## Status
 
-`ESP32C6_LP_MSP_0_IBUS` verified on hardware:
+`BRG_C6_LP_MSP_0_IBUS` verified on hardware:
 
 - MSP airspeed input on the LP UART: valid reading (about 4.5 km/h at rest).
 - iBUS host sees address 1, type 0x7E, live SPE values, zero checksum errors.
 - STM32F401 build remains green.
 
-`ESP32C6_LP_MSP_CRSF2_PWM` CRSF path verified on hardware:
+`BRG_C6_LP_MSP_CRSF2_PWM` CRSF path verified on hardware:
 
 - CRSF host sends 0x16 at 50 Hz and receives 0x0A at 10 Hz over UART0.
 - ASPD follows the MSP airspeed reading (0.6-4.3 km/h at rest).
 - `--once` exits 0 after the first ASPD frame. The CH340 link can show occasional CRC errors at 420k; valid ASPD frames still decode and the host counts bad frames.
 
-`ESP32C6_LP_MSP_CRSF_IBUS_PWM`:
+`BRG_C6_LP_MSP_CRSF_IBUS_PWM`:
 
 - Builds and boots; CRSF airspeed path works on hardware.
 - IBUS master state machine passes a simulated chain test (address 1 reports a
@@ -264,13 +264,13 @@ openocd -f interface/cmsis-dap.cfg -f target/stm32f4x.cfg \
 - Actual FlySky ESC/sensor chain and ESC-to-CRSF telemetry forwarding still
   need bench work.
 
-`ESP32C6_LP_MSP_IBUS2_PWM`:
+`BRG_C6_LP_MSP_IBUS2_PWM`:
 
 - Builds with a temporary sdkconfig (`sensor_converter.bin` 0x375d0, 226768
   bytes); the legacy CRSF+IBUS target still builds.
 - 7 host test executables pass, including `ibus_dual_endpoint_tests` (5 tests)
   which links the production slave/ESC/telemetry/RC modules and the fake UART.
-- The dual-endpoint test defines only `CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM=1`,
+- The dual-endpoint test defines only `CONFIG_TARGET_BRG_C6_LP_MSP_IBUS2_PWM=1`,
   not `TEST_MODE`.
 - Verified on hardware with an IA10B receiver on UART0 (IBUS slave): the
   receiver shows airspeed, so the device answers on the SENSOR side, and a

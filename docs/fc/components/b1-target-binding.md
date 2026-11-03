@@ -7,15 +7,15 @@ Depends on: none
 
 ## 1. Purpose
 
-Make `FC_GY87` exist as a build-time target: a Kconfig choice, a macro block,
+Make `FC_C6_GY87` exist as a build-time target: a Kconfig choice, a macro block,
 a platform mapping, and CMake conditions. No runtime code.
 
 ## 2. Responsibilities
 
-- Add `TARGET_FC_GY87` to the `TARGET_INSTANCE` choice.
+- Add `TARGET_FC_C6_GY87` to the `TARGET_INSTANCE` choice.
 - Define the target macro block: ports, pins, baud rates, PWM, ARM channel,
   throttle channel, failsafe delay.
-- Map `CONFIG_TARGET_FC_GY87` to `TARGET_ESP32C6` in `platform_def.h`.
+- Map `CONFIG_TARGET_FC_C6_GY87` to `TARGET_ESP32C6` in `platform_def.h`.
 - Add the target to the ESP32-C6 platform condition and source list in
   `main/CMakeLists.txt`.
 - Keep every existing target untouched.
@@ -26,7 +26,7 @@ This component exposes macros only.
 
 ```c
 /* main/target_config.h */
-#define TARGET_NAME             "FC_GY87"
+#define TARGET_NAME             "FC_C6_GY87"
 #define TARGET_PORT0_BAUD       420000
 #define TARGET_PORT0_TX         16
 #define TARGET_PORT0_RX         17
@@ -111,7 +111,7 @@ header pins, so nothing can be plugged into them. GPIO10/11/12 are not present
 on this board at all. The original I2C choice of 21/22 was therefore unusable
 and the binding now uses header pins.
 
-FC_GY87 pin budget:
+FC_C6_GY87 pin budget:
 
 | Function | Pins | Location |
 |---|---|---|
@@ -160,9 +160,9 @@ No runtime cost. Flash impact is the macro block only.
 
 ## 7. Tests
 
-- Build matrix: `FC_GY87` and the four existing targets all build.
+- Build matrix: `FC_C6_GY87` and the four existing targets all build.
 - Static check: `platform_def.h` contains an explicit
-  `CONFIG_TARGET_FC_GY87` branch.
+  `CONFIG_TARGET_FC_C6_GY87` branch.
 - `idf.py menuconfig` lists the target.
 - Capability check: a duplicated pin, an unsupported baud or a PWM map that
   includes the ARM channel fails the build with a named diagnostic.
@@ -208,11 +208,11 @@ path. It must not be described as a third HP UART.
 
 | Target | port0 | port1 | port2 | port3 | provider | serialrx_uart |
 |---|---|---|---|---|---|---|
-| `ESP32C6_LP_MSP_IBUS2_PWM` | SERIAL_RX/IBUS 115200 | IBUS_ESC/IBUS 115200 | NONE 0 | MSP 115200 | IBUS | 0 |
-| `ESP32C6_LP_MSP_CRSF_IBUS_PWM` | SERIAL_RX/CRSF 420000 | IBUS_ESC/IBUS 115200 | NONE 0 | MSP 115200 | CRSF | 0 |
-| `ESP32C6_LP_MSP_CRSF2_PWM` | SERIAL_RX/CRSF 420000 | SERIAL_RX/CRSF 420000 | NONE 0 | MSP 115200 | CRSF | 0 |
-| `ESP32C6_LP_MSP_0_IBUS` | SERIAL_RX/IBUS 115200 | NONE 0 | NONE 0 | MSP 115200 | IBUS | 0 |
-| `FC_GY87` | SERIAL_RX/CRSF 420000 | GNSS 9600 | NONE 0 | MSP 115200 | CRSF | 0 |
+| `BRG_C6_LP_MSP_IBUS2_PWM` | SERIAL_RX/IBUS 115200 | IBUS_ESC/IBUS 115200 | NONE 0 | MSP 115200 | IBUS | 0 |
+| `BRG_C6_LP_MSP_CRSF_IBUS_PWM` | SERIAL_RX/CRSF 420000 | IBUS_ESC/IBUS 115200 | NONE 0 | MSP 115200 | CRSF | 0 |
+| `BRG_C6_LP_MSP_CRSF2_PWM` | SERIAL_RX/CRSF 420000 | SERIAL_RX/CRSF 420000 | NONE 0 | MSP 115200 | CRSF | 0 |
+| `BRG_C6_LP_MSP_0_IBUS` | SERIAL_RX/IBUS 115200 | NONE 0 | NONE 0 | MSP 115200 | IBUS | 0 |
+| `FC_C6_GY87` | SERIAL_RX/CRSF 420000 | GNSS 9600 | NONE 0 | MSP 115200 | CRSF | 0 |
 
 Derivation rules:
 
@@ -228,7 +228,7 @@ Derivation rules:
   falling back to the port 0 provider for the IBUS-slave-only target;
 - `serialrx_uart` is the first port whose function is SERIAL_RX.
 
-`ESP32C6_LP_MSP_CRSF2_PWM` intentionally carries SERIAL_RX on both HP UARTs
+`BRG_C6_LP_MSP_CRSF2_PWM` intentionally carries SERIAL_RX on both HP UARTs
 (receiver and ESC). NONE may repeat; the only other allowed repeat is that
 build-time `TARGET_CRSF_ESC_PORT` SERIAL_RX pair. Every other duplicate
 function is rejected; port 3 is excluded because it is target-fixed.

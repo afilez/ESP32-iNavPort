@@ -51,6 +51,7 @@ add_executable(sensor_converter_tests
 )
 
 target_link_libraries(sensor_converter_tests -lm)
+target_compile_definitions(sensor_converter_tests PRIVATE CONFIG_TARGET_BRG_C6_LP_MSP_CRSF2_PWM=1)
 add_test(NAME sensor_converter_tests COMMAND sensor_converter_tests)
 
 add_executable(msp_protocol_v2_tests
@@ -68,6 +69,7 @@ add_executable(msp_sensor_tests
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_link_libraries(msp_sensor_tests -lm)
+target_compile_definitions(msp_sensor_tests PRIVATE CONFIG_TARGET_BRG_C6_LP_MSP_0_IBUS=1)
 add_test(NAME msp_sensor_tests COMMAND msp_sensor_tests)
 
 add_executable(ibus_master_tests
@@ -77,6 +79,7 @@ add_executable(ibus_master_tests
 )
 target_compile_definitions(ibus_master_tests PRIVATE TEST_MODE)
 target_link_libraries(ibus_master_tests -lm)
+target_compile_definitions(ibus_master_tests PRIVATE CONFIG_TARGET_BRG_C6_LP_MSP_CRSF_IBUS_PWM=1)
 add_test(NAME ibus_master_tests COMMAND ibus_master_tests)
 
 add_executable(ibus_slave_tests
@@ -87,6 +90,7 @@ add_executable(ibus_slave_tests
 )
 target_compile_definitions(ibus_slave_tests PRIVATE TEST_MODE)
 target_link_libraries(ibus_slave_tests -lm)
+target_compile_definitions(ibus_slave_tests PRIVATE CONFIG_TARGET_BRG_C6_LP_MSP_IBUS2_PWM=1)
 add_test(NAME ibus_slave_tests COMMAND ibus_slave_tests)
 
 add_executable(ibus_esc_tests
@@ -97,6 +101,7 @@ add_executable(ibus_esc_tests
 )
 target_compile_definitions(ibus_esc_tests PRIVATE TEST_MODE)
 target_link_libraries(ibus_esc_tests -lm)
+target_compile_definitions(ibus_esc_tests PRIVATE CONFIG_TARGET_BRG_C6_LP_MSP_IBUS2_PWM=1)
 add_test(NAME ibus_esc_tests COMMAND ibus_esc_tests)
 
 add_executable(sbus_parser_tests
@@ -127,7 +132,7 @@ add_executable(rc_source_ibus_tests
     ${RX_SOURCES}
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(rc_source_ibus_tests PRIVATE TEST_MODE CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM=1)
+target_compile_definitions(rc_source_ibus_tests PRIVATE TEST_MODE CONFIG_TARGET_BRG_C6_LP_MSP_IBUS2_PWM=1)
 target_link_libraries(rc_source_ibus_tests -lm)
 add_test(NAME rc_source_ibus_tests COMMAND rc_source_ibus_tests)
 
@@ -139,7 +144,7 @@ add_executable(rc_source_dispatch_tests
     ${RX_SOURCES}
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(rc_source_dispatch_tests PRIVATE TEST_MODE CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM=1)
+target_compile_definitions(rc_source_dispatch_tests PRIVATE TEST_MODE CONFIG_TARGET_BRG_C6_LP_MSP_IBUS2_PWM=1)
 target_link_libraries(rc_source_dispatch_tests -lm)
 add_test(NAME rc_source_dispatch_tests COMMAND rc_source_dispatch_tests)
 
@@ -151,7 +156,7 @@ add_executable(test_rx
     ${RX_SOURCES}
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_rx PRIVATE TEST_MODE CONFIG_TARGET_ESP32C6_LP_MSP_CRSF2_PWM=1)
+target_compile_definitions(test_rx PRIVATE TEST_MODE CONFIG_TARGET_BRG_C6_LP_MSP_CRSF2_PWM=1)
 target_link_libraries(test_rx -lm)
 add_test(NAME test_rx COMMAND test_rx)
 
@@ -163,7 +168,7 @@ add_executable(test_rx_ibus
     ${RX_SOURCES}
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_rx_ibus PRIVATE TEST_MODE CONFIG_TARGET_ESP32C6_LP_MSP_CRSF2_PWM=1)
+target_compile_definitions(test_rx_ibus PRIVATE TEST_MODE CONFIG_TARGET_BRG_C6_LP_MSP_CRSF2_PWM=1)
 target_link_libraries(test_rx_ibus -lm)
 add_test(NAME test_rx_ibus COMMAND test_rx_ibus)
 
@@ -175,7 +180,7 @@ add_executable(test_rx_sbus
     ${RX_SOURCES}
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_rx_sbus PRIVATE TEST_MODE CONFIG_TARGET_ESP32C6_LP_MSP_CRSF2_PWM=1)
+target_compile_definitions(test_rx_sbus PRIVATE TEST_MODE CONFIG_TARGET_BRG_C6_LP_MSP_CRSF2_PWM=1)
 target_link_libraries(test_rx_sbus -lm)
 add_test(NAME test_rx_sbus COMMAND test_rx_sbus)
 
@@ -195,7 +200,7 @@ add_executable(ibus_dual_endpoint_tests
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(ibus_dual_endpoint_tests PRIVATE CONFIG_TARGET_ESP32C6_LP_MSP_IBUS2_PWM=1)
+target_compile_definitions(ibus_dual_endpoint_tests PRIVATE CONFIG_TARGET_BRG_C6_LP_MSP_IBUS2_PWM=1)
 target_link_libraries(ibus_dual_endpoint_tests -lm)
 add_test(NAME ibus_dual_endpoint_tests COMMAND ibus_dual_endpoint_tests)
 
@@ -229,7 +234,7 @@ add_executable(test_scheduler
     ${CMAKE_SOURCE_DIR}/../main/sched/scheduler.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_scheduler PRIVATE TEST_MODE)
+target_compile_definitions(test_scheduler PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_scheduler m)
 add_test(NAME test_scheduler COMMAND test_scheduler)
 
@@ -238,7 +243,7 @@ add_executable(test_fake_clock
     spec/mocks/fake_clock.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_fake_clock PRIVATE TEST_MODE)
+target_compile_definitions(test_fake_clock PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_fake_clock COMMAND test_fake_clock)
 
 add_executable(test_fixed_primitives
@@ -314,7 +319,7 @@ add_executable(test_param_defaults
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_param_defaults PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_param_defaults PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_param_defaults COMMAND test_param_defaults)
 
 add_executable(test_mpu6050
@@ -325,7 +330,7 @@ add_executable(test_mpu6050
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_mpu6050 PRIVATE TEST_MODE)
+target_compile_definitions(test_mpu6050 PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_mpu6050 fixmath_host m)
 add_test(NAME test_mpu6050 COMMAND test_mpu6050)
 
@@ -336,7 +341,7 @@ add_executable(test_bmp180
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_bmp180 PRIVATE TEST_MODE)
+target_compile_definitions(test_bmp180 PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_bmp180 fixmath_host m)
 add_test(NAME test_bmp180 COMMAND test_bmp180)
 
@@ -347,7 +352,7 @@ add_executable(test_mag
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_mag PRIVATE TEST_MODE)
+target_compile_definitions(test_mag PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_mag fixmath_host m)
 add_test(NAME test_mag COMMAND test_mag)
 
@@ -370,7 +375,7 @@ add_executable(test_mag_cal
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_link_libraries(test_mag_cal fixmath_host m)
-target_compile_definitions(test_mag_cal PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_mag_cal PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_mag_cal COMMAND test_mag_cal)
 
 add_executable(test_calibration
@@ -407,7 +412,7 @@ add_executable(test_calibration
 target_include_directories(test_calibration PRIVATE
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
 target_link_libraries(test_calibration fixmath_host m)
-target_compile_definitions(test_calibration PRIVATE FAKE_STORAGE_EXTERNAL_MILLIS CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_calibration PRIVATE FAKE_STORAGE_EXTERNAL_MILLIS CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_calibration COMMAND test_calibration)
 
 add_executable(test_sensor_bus
@@ -420,7 +425,7 @@ add_executable(test_sensor_bus
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_sensor_bus PRIVATE TEST_MODE FAKE_CLOCK_EXTERNAL_PLATFORM)
+target_compile_definitions(test_sensor_bus PRIVATE TEST_MODE FAKE_CLOCK_EXTERNAL_PLATFORM CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_sensor_bus fixmath_host m)
 add_test(NAME test_sensor_bus COMMAND test_sensor_bus)
 
@@ -431,7 +436,7 @@ add_executable(test_rc_modes
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_rc_modes PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_rc_modes PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_rc_modes m)
 add_test(NAME test_rc_modes COMMAND test_rc_modes)
 
@@ -467,7 +472,7 @@ add_executable(test_msp_fc
 target_include_directories(test_msp_fc PRIVATE
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
 target_link_libraries(test_msp_fc m)
-target_compile_definitions(test_msp_fc PRIVATE CONFIG_TARGET_FC_GY87=1 OUTPUT_SLOT_TEST_HOOKS)
+target_compile_definitions(test_msp_fc PRIVATE CONFIG_TARGET_FC_C6_GY87=1 OUTPUT_SLOT_TEST_HOOKS)
 add_test(NAME test_msp_fc COMMAND test_msp_fc)
 
 add_executable(test_console
@@ -516,18 +521,18 @@ target_compile_definitions(test_console PRIVATE
     "P2_TARGET_NAME=\"TEST\""
     FAKE_STORAGE_EXTERNAL_MILLIS
     PARAM_DEFAULTS_NO_MIXER
-    CONFIG_TARGET_FC_GY87=1
+    CONFIG_TARGET_FC_C6_GY87=1
     TEST_MODE
     OUTPUT_SLOT_TEST_HOOKS
 )
 add_test(NAME test_console COMMAND test_console)
 
 set(PORT_CONFIG_TARGETS
-    ESP32C6_LP_MSP_IBUS2_PWM
-    ESP32C6_LP_MSP_CRSF_IBUS_PWM
-    ESP32C6_LP_MSP_CRSF2_PWM
-    ESP32C6_LP_MSP_0_IBUS
-    FC_GY87
+    BRG_C6_LP_MSP_IBUS2_PWM
+    BRG_C6_LP_MSP_CRSF_IBUS_PWM
+    BRG_C6_LP_MSP_CRSF2_PWM
+    BRG_C6_LP_MSP_0_IBUS
+    FC_C6_GY87
 )
 
 foreach(port_target ${PORT_CONFIG_TARGETS})
@@ -587,7 +592,7 @@ add_executable(test_serial_config
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_serial_config PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_serial_config PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_serial_config COMMAND test_serial_config)
 
 add_executable(test_serial_port
@@ -605,7 +610,7 @@ add_executable(test_param
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_param PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_param PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_param COMMAND test_param)
 
 add_executable(test_features
@@ -617,7 +622,7 @@ add_executable(test_features
     ${CMAKE_SOURCE_DIR}/../main/beep/feature_config.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_features PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_features PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_features COMMAND test_features)
 
 add_executable(test_status_led
@@ -637,7 +642,7 @@ add_executable(test_led_strip
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_options(test_led_strip PRIVATE -Wall -Wextra -Werror)
-target_compile_definitions(test_led_strip PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_led_strip PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_led_strip COMMAND test_led_strip)
 
 add_executable(test_quat
@@ -681,7 +686,7 @@ add_executable(test_attitude
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_attitude PRIVATE TEST_MODE FAKE_CLOCK_EXTERNAL_PLATFORM CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_attitude PRIVATE TEST_MODE FAKE_CLOCK_EXTERNAL_PLATFORM CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_attitude fixmath_host m)
 add_test(NAME test_attitude COMMAND test_attitude)
 
@@ -713,7 +718,7 @@ add_executable(test_mixer
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_mixer PRIVATE CONFIG_TARGET_FC_GY87=1 OUTPUT_SLOT_TEST_HOOKS)
+target_compile_definitions(test_mixer PRIVATE CONFIG_TARGET_FC_C6_GY87=1 OUTPUT_SLOT_TEST_HOOKS)
 target_link_libraries(test_mixer fixmath_host m)
 add_test(NAME test_mixer COMMAND test_mixer)
 
@@ -733,7 +738,7 @@ add_executable(test_storage
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_storage PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_storage PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_storage COMMAND test_storage)
 
 add_executable(test_logic_conditions
@@ -763,7 +768,7 @@ add_executable(test_logic_conditions
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_logic_conditions PRIVATE
-    CONFIG_TARGET_FC_GY87=1 TEST_MODE)
+    CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
 target_include_directories(test_logic_conditions PRIVATE
     ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
 target_link_libraries(test_logic_conditions fixmath_host m)
@@ -796,7 +801,7 @@ add_executable(link_guard_probe EXCLUDE_FROM_ALL
     spec/test_link_guard.c
     ${LINK_GUARD_SOURCES})
 target_compile_definitions(link_guard_probe PRIVATE
-    CONFIG_TARGET_FC_GY87=1 TEST_MODE)
+    CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
 target_include_directories(link_guard_probe PRIVATE
     ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
 target_link_libraries(link_guard_probe fixmath_host m)
@@ -813,7 +818,7 @@ add_executable(test_hal_pwm
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_include_directories(test_hal_pwm PRIVATE ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
-target_compile_definitions(test_hal_pwm PRIVATE CONFIG_TARGET_ESP32C6_LP_MSP_CRSF2_PWM=1)
+target_compile_definitions(test_hal_pwm PRIVATE CONFIG_TARGET_BRG_C6_LP_MSP_CRSF2_PWM=1)
 add_test(NAME test_hal_pwm COMMAND test_hal_pwm)
 
 add_executable(test_rc_output
@@ -842,7 +847,7 @@ add_executable(test_rc_output
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_include_directories(test_rc_output PRIVATE ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
-target_compile_definitions(test_rc_output PRIVATE CONFIG_TARGET_FC_GY87=1 OUTPUT_SLOT_TEST_HOOKS)
+target_compile_definitions(test_rc_output PRIVATE CONFIG_TARGET_FC_C6_GY87=1 OUTPUT_SLOT_TEST_HOOKS)
 target_link_libraries(test_rc_output fixmath_host m)
 add_test(NAME test_rc_output COMMAND test_rc_output)
 
@@ -867,7 +872,7 @@ add_executable(test_failsafe
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_failsafe PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_failsafe PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_failsafe COMMAND test_failsafe)
 
 add_executable(test_control
@@ -897,7 +902,7 @@ add_executable(test_control
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_include_directories(test_control PRIVATE ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
-target_compile_definitions(test_control PRIVATE CONFIG_TARGET_FC_GY87=1 TEST_MODE OUTPUT_SLOT_TEST_HOOKS)
+target_compile_definitions(test_control PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE OUTPUT_SLOT_TEST_HOOKS)
 target_link_libraries(test_control fixmath_host m)
 add_test(NAME test_control COMMAND test_control)
 
@@ -927,7 +932,7 @@ add_executable(test_input_table
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_include_directories(test_input_table PRIVATE ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
-target_compile_definitions(test_input_table PRIVATE CONFIG_TARGET_FC_GY87=1 TEST_MODE)
+target_compile_definitions(test_input_table PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
 target_link_libraries(test_input_table fixmath_host m)
 add_test(NAME test_input_table COMMAND test_input_table)
 
@@ -965,7 +970,7 @@ add_executable(test_battery
 target_include_directories(test_battery PRIVATE
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
 target_link_libraries(test_battery fixmath_host m)
-target_compile_definitions(test_battery PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_battery PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_battery COMMAND test_battery)
 
 add_executable(test_adjustments
@@ -1011,7 +1016,7 @@ target_include_directories(test_adjustments PRIVATE
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
 target_link_libraries(test_adjustments fixmath_host m)
 target_compile_definitions(test_adjustments PRIVATE
-    CONFIG_TARGET_FC_GY87=1 FAKE_STORAGE_EXTERNAL_MILLIS TEST_MODE
+    CONFIG_TARGET_FC_C6_GY87=1 FAKE_STORAGE_EXTERNAL_MILLIS TEST_MODE
     OUTPUT_SLOT_TEST_HOOKS)
 add_test(NAME test_adjustments COMMAND test_adjustments)
 
@@ -1023,7 +1028,7 @@ add_executable(test_gnss_uart
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_gnss_uart PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_gnss_uart PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_gnss_uart COMMAND test_gnss_uart)
 
 add_executable(test_nmea
@@ -1035,7 +1040,7 @@ add_executable(test_nmea
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_nmea PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_nmea PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_nmea COMMAND test_nmea)
 
 add_executable(test_position
@@ -1045,7 +1050,7 @@ add_executable(test_position
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_position PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_position PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_position fixmath_host m)
 add_test(NAME test_position COMMAND test_position)
 
@@ -1055,7 +1060,7 @@ add_executable(test_waypoint
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_waypoint PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_waypoint PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_waypoint fixmath_host m)
 add_test(NAME test_waypoint COMMAND test_waypoint)
 
@@ -1071,7 +1076,7 @@ add_executable(test_ubx_cfg
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_ubx_cfg PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_ubx_cfg PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_ubx_cfg COMMAND test_ubx_cfg)
 
 add_executable(test_nav
@@ -1083,7 +1088,7 @@ add_executable(test_nav
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_nav PRIVATE CONFIG_TARGET_FC_GY87=1 TEST_MODE)
+target_compile_definitions(test_nav PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
 target_link_libraries(test_nav fixmath_host m)
 add_test(NAME test_nav COMMAND test_nav)
 
@@ -1093,7 +1098,7 @@ add_executable(test_alt_hold
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_alt_hold PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_alt_hold PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_alt_hold fixmath_host m)
 add_test(NAME test_alt_hold COMMAND test_alt_hold)
 
@@ -1109,7 +1114,7 @@ add_executable(test_float_ref
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_include_directories(test_float_ref PRIVATE ${CMAKE_SOURCE_DIR}/sil)
-target_compile_definitions(test_float_ref PRIVATE CONFIG_TARGET_FC_GY87=1 UNITY_INCLUDE_DOUBLE)
+target_compile_definitions(test_float_ref PRIVATE CONFIG_TARGET_FC_C6_GY87=1 UNITY_INCLUDE_DOUBLE)
 target_link_libraries(test_float_ref fixmath_host m)
 add_test(NAME test_float_ref COMMAND test_float_ref)
 
@@ -1183,7 +1188,7 @@ target_include_directories(sil_core PRIVATE
     ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub
 )
 target_compile_definitions(sil_core PRIVATE
-    CONFIG_TARGET_FC_GY87=1
+    CONFIG_TARGET_FC_C6_GY87=1
     SIL_HOST
     FAKE_STORAGE_EXTERNAL_MILLIS
     "SIL_SCENARIO_DIR=\"${SIL_SCENARIO_DIR}\""
@@ -1222,7 +1227,7 @@ add_executable(test_pg
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_pg PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_pg PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_pg COMMAND test_pg)
 
 add_executable(test_storage_v17
@@ -1241,7 +1246,7 @@ add_executable(test_storage_v17
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_storage_v17 PRIVATE CONFIG_TARGET_FC_GY87=1)
+target_compile_definitions(test_storage_v17 PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_storage_v17 COMMAND test_storage_v17)
 
 add_executable(test_hil
@@ -1250,7 +1255,7 @@ add_executable(test_hil
     spec/mocks/fake_clock.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_hil PRIVATE TEST_MODE)
+target_compile_definitions(test_hil PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_hil m)
 target_compile_options(test_hil PRIVATE -Wall -Wextra -Werror)
 add_test(NAME test_hil COMMAND test_hil)
