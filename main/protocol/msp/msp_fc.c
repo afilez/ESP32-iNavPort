@@ -146,6 +146,13 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP2_INAV_OSD_LAYOUTS        0x2012
 #define MSP2_INAV_OSD_SET_LAYOUT_ITEM 0x2013
 #define MSP_FC_OSD_CONFIG_SIZE        332
+#define MSP_FC_OSD_ALARMS_SIZE         28
+#define MSP_FC_SET_OSD_ALARMS_SIZE     24
+#define MSP_FC_OSD_PREFERENCES_SIZE     9
+#define MSP2_INAV_OSD_ALARMS         0x2014
+#define MSP2_INAV_OSD_SET_ALARMS     0x2015
+#define MSP2_INAV_OSD_PREFERENCES    0x2016
+#define MSP2_INAV_OSD_SET_PREFERENCES 0x2017
 
 #define MSP_FC_WP                     118
 #define MSP2_BLACKBOX_CONFIG          0x201A
@@ -471,6 +478,7 @@ extern bool sensorBusSetMagAlign(int32_t align) __attribute__((weak));
 extern osdLayoutsConfig_t *osdLayouts(void) __attribute__((weak));
 extern void osdRender(void) __attribute__((weak));
 extern char osdCharAt(uint8_t x, uint8_t y) __attribute__((weak));
+extern osdConfig_t *osdConfigGet(void) __attribute__((weak));
 
 __attribute__((weak)) bool mspFcSnapshotAttitude(int32_t *rollCdeg,
                                                  int32_t *pitchCdeg,
@@ -3717,6 +3725,107 @@ static int handleSetOsdConfig(const mspPacket_t *request, uint8_t *reply,
     return 0;
 }
 
+static int sizeOsdAlarms(const mspPacket_t *request)
+{
+    (void)request;
+    return osdConfigGet != NULL ? MSP_FC_OSD_ALARMS_SIZE : -1;
+}
+
+static void writeOsdAlarms(uint8_t *reply)
+{
+    osdConfig_t *cfg = osdConfigGet();
+    int n = 0;
+
+    reply[n++] = cfg->rssi_alarm;
+    putU16(&reply[n], cfg->time_alarm); n += 2;
+    putU16(&reply[n], cfg->alt_alarm); n += 2;
+    putU16(&reply[n], cfg->dist_alarm); n += 2;
+    putU16(&reply[n], cfg->neg_alt_alarm); n += 2;
+    putU16(&reply[n], (uint16_t)cfg->gforce_alarm_milli); n += 2;
+    putU16(&reply[n], (uint16_t)cfg->gforce_axis_alarm_min_milli); n += 2;
+    putU16(&reply[n], (uint16_t)cfg->gforce_axis_alarm_max_milli); n += 2;
+    reply[n++] = cfg->current_alarm;
+    putU16(&reply[n], (uint16_t)cfg->imu_temp_alarm_min); n += 2;
+    putU16(&reply[n], (uint16_t)cfg->imu_temp_alarm_max); n += 2;
+    putU16(&reply[n], (uint16_t)cfg->baro_temp_alarm_min); n += 2;
+    putU16(&reply[n], (uint16_t)cfg->baro_temp_alarm_max); n += 2;
+    putU16(&reply[n], cfg->adsb_distance_warning); n += 2;
+    putU16(&reply[n], cfg->adsb_distance_alert); n += 2;
+}
+
+static int handleSetOsdAlarms(const mspPacket_t *request, uint8_t *reply,
+                              int replySize)
+{
+    osdConfig_t *cfg;
+    const uint8_t *p = request->payload;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_SET_OSD_ALARMS_SIZE ||
+        osdConfigGet == NULL || (cfg = osdConfigGet()) == NULL) {
+        return -1;
+    }
+    cfg->rssi_alarm = p[0];
+    cfg->time_alarm = readU16(&p[1]);
+    cfg->alt_alarm = readU16(&p[3]);
+    cfg->dist_alarm = readU16(&p[5]);
+    cfg->neg_alt_alarm = readU16(&p[7]);
+    cfg->gforce_alarm_milli = (int16_t)readU16(&p[9]);
+    cfg->gforce_axis_alarm_min_milli = (int16_t)readU16(&p[11]);
+    cfg->gforce_axis_alarm_max_milli = (int16_t)readU16(&p[13]);
+    cfg->current_alarm = p[15];
+    cfg->imu_temp_alarm_min = (int16_t)readU16(&p[16]);
+    cfg->imu_temp_alarm_max = (int16_t)readU16(&p[18]);
+    cfg->baro_temp_alarm_min = (int16_t)readU16(&p[20]);
+    cfg->baro_temp_alarm_max = (int16_t)readU16(&p[22]);
+    return 0;
+}
+
+static int sizeOsdPreferences(const mspPacket_t *request)
+{
+    (void)request;
+    return osdConfigGet != NULL ? MSP_FC_OSD_PREFERENCES_SIZE : -1;
+}
+
+static void writeOsdPreferences(uint8_t *reply)
+{
+    osdConfig_t *cfg = osdConfigGet();
+
+    reply[0] = cfg->video_system;
+    reply[1] = cfg->main_voltage_decimals;
+    reply[2] = cfg->ahi_reverse_roll;
+    reply[3] = cfg->crosshairs_style;
+    reply[4] = cfg->left_sidebar_scroll;
+    reply[5] = cfg->right_sidebar_scroll;
+    reply[6] = cfg->sidebar_scroll_arrows;
+    reply[7] = cfg->units;
+    reply[8] = cfg->stats_energy_unit;
+}
+
+static int handleSetOsdPreferences(const mspPacket_t *request, uint8_t *reply,
+                                   int replySize)
+{
+    osdConfig_t *cfg;
+    const uint8_t *p = request->payload;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_OSD_PREFERENCES_SIZE ||
+        osdConfigGet == NULL || (cfg = osdConfigGet()) == NULL) {
+        return -1;
+    }
+    cfg->video_system = p[0];
+    cfg->main_voltage_decimals = p[1];
+    cfg->ahi_reverse_roll = p[2];
+    cfg->crosshairs_style = p[3];
+    cfg->left_sidebar_scroll = p[4];
+    cfg->right_sidebar_scroll = p[5];
+    cfg->sidebar_scroll_arrows = p[6];
+    cfg->units = p[7];
+    cfg->stats_energy_unit = p[8];
+    return 0;
+}
+
 static int handleOsdLayouts(const mspPacket_t *request, uint8_t *reply,
                             int replySize)
 {
@@ -5302,6 +5411,14 @@ static const mspFcCommand_t s_commands[] = {
      handleOsdLayouts},
     {MSP2_INAV_OSD_SET_LAYOUT_ITEM, "MSP2_INAV_OSD_SET_LAYOUT_ITEM", 0, NULL,
      NULL, handleOsdSetLayoutItem},
+    {MSP2_INAV_OSD_ALARMS, "MSP2_INAV_OSD_ALARMS", MSP_FC_SIZE_DYNAMIC,
+     sizeOsdAlarms, writeOsdAlarms, NULL},
+    {MSP2_INAV_OSD_SET_ALARMS, "MSP2_INAV_OSD_SET_ALARMS", 0, NULL, NULL,
+     handleSetOsdAlarms},
+    {MSP2_INAV_OSD_PREFERENCES, "MSP2_INAV_OSD_PREFERENCES", MSP_FC_SIZE_DYNAMIC,
+     sizeOsdPreferences, writeOsdPreferences, NULL},
+    {MSP2_INAV_OSD_SET_PREFERENCES, "MSP2_INAV_OSD_SET_PREFERENCES", 0, NULL,
+     NULL, handleSetOsdPreferences},
     {MSP_FC_NAV_POSHOLD, "MSP_NAV_POSHOLD", 13, NULL, writeNavPoshold, NULL},
     {MSP_FC_RTH_AND_LAND_CONFIG, "MSP_RTH_AND_LAND_CONFIG", 21, NULL,
      writeRthAndLandConfig, NULL},

@@ -196,11 +196,29 @@ typedef struct {
     uint16_t alt_alarm;
     uint16_t dist_alarm;
     uint16_t neg_alt_alarm;
+    int16_t gforce_alarm_milli;
+    int16_t gforce_axis_alarm_min_milli;
+    int16_t gforce_axis_alarm_max_milli;
+    uint8_t current_alarm;
+    int16_t imu_temp_alarm_min;
+    int16_t imu_temp_alarm_max;
+    int16_t baro_temp_alarm_min;
+    int16_t baro_temp_alarm_max;
+    uint16_t adsb_distance_warning;
+    uint16_t adsb_distance_alert;
+    uint8_t main_voltage_decimals;
+    uint8_t ahi_reverse_roll;
+    uint8_t crosshairs_style;
+    uint8_t left_sidebar_scroll;
+    uint8_t right_sidebar_scroll;
+    uint8_t sidebar_scroll_arrows;
+    uint8_t stats_energy_unit;
 } osdConfig_t;
 
 extern osdConfig_t osdConfig;
 
 void osdInit(void);
+osdConfig_t *osdConfigGet(void);
 osdLayoutsConfig_t *osdLayouts(void);
 void osdSetLayout(uint8_t layout);
 uint8_t osdGetLayout(void);

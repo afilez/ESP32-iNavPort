@@ -188,6 +188,11 @@ void osdInit(void)
     gridClear();
 }
 
+osdConfig_t *osdConfigGet(void)
+{
+    return &osdConfig;
+}
+
 osdLayoutsConfig_t *osdLayouts(void)
 {
     return &s_layouts;
