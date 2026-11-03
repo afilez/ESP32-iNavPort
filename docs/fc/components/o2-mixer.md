@@ -95,8 +95,8 @@ The Configurator mixer page exchanges one six-byte rule per output
 write): `targetChannel i8`, `inputSource i8`, `rate i16`, `speed u8`,
 `conditionId i8` (iNav 6.0 `src/main/flight/servos.h:107-115`).
 
-- `targetChannel` is the output index 0..8; the nine rules are emitted in
-  output order.
+- `targetChannel` is the output index 0..15; the 32 rules of each profile are
+  emitted in output order.
 - `inputSource` maps onto the project enum as
   `0 = stabilized roll = MIXER_SRC_ROLL`,
   `1 = stabilized pitch = MIXER_SRC_PITCH`,
@@ -104,7 +104,8 @@ write): `targetChannel i8`, `inputSource i8`, `rate i16`, `speed u8`,
   `3 = stabilized throttle = MIXER_SRC_THROTTLE`.
   `MIXER_SRC_NONE` has no iNav input source; the read emits input 0 with rate
   0, which the Configurator shows as an unused row.
-- `speed` and `conditionId` are always 0. The setter accepts only 0 for both.
+- `speed` accepts 0..255 and `conditionId` accepts -1..63 (`-1` = always,
+  wire `0xFF`).
 
 Rate scale. iNav applies `input * rate / 100`, where a 500 us input swing is
 one full deflection, so wire rate 100 is exactly the project's 500 us half
@@ -128,35 +129,66 @@ absolute rate. A read re-applies `reverse` as the sign of the rate and keeps
 the offset/neutral in the parameter store. The project rule is authoritative;
 the Configurator edits only source and rate through this command.
 
-### 4.2 Usable outputs versus rule slots (r64)
+### 4.2 Rule slots versus usable outputs
 
-The mixer holds `MIXER_MAX_CHANNELS` = 9 rule slots on every target because the
-C1 parameter table defines `mix_0..mix_8`. That is a table size, not an output
-count. The usable output count is the target's PWM capability:
+Each mixer profile holds `MAX_SERVO_RULES` = 32 rule slots
+(`mixer.h:59-60`: `MAX_SUPPORTED_SERVOS` 16, two rules per servo). The slot
+count is a table size, not an output count. The usable output count is the
+target's PWM capability:
 
 ```c
-#define MIXER_USABLE_OUTPUTS(pwmChannels) \
-    ((uint8_t)((pwmChannels) > 0 ? (pwmChannels) : MIXER_MAX_CHANNELS))
+#define MIXER_USABLE_OUTPUTS(pwmChannels) mixerUsableOutputs(pwmChannels)
 ```
 
-| Target | `TARGET_PWM_CHANNELS` | Usable outputs | Rule slots |
+| Target | `TARGET_PWM_CHANNELS` | Usable outputs | Rule slots per profile |
 |---|---|---|---|
-| `FC_C6_GY87` (LEDC GPIO0/1/2/3/5) | 5 | 5 | 9 |
-| `BRG_C6_LP_MSP_CRSF2_PWM` | 9 | 9 | 9 |
-| `BRG_C6_LP_MSP_CRSF_IBUS_PWM` | 9 | 9 | 9 |
-| `BRG_C6_LP_MSP_IBUS2_PWM` | 9 | 9 | 9 |
-| no PWM HAL (bridge/STM32 targets) | undefined | 9 (legacy) | 9 |
+| `FC_C6_GY87` (LEDC GPIO0/1/2/3/5) | 5 | 5 | 32 |
+| `BRG_C6_LP_MSP_CRSF2_PWM` | 9 | 9 | 32 |
+| `BRG_C6_LP_MSP_CRSF_IBUS_PWM` | 9 | 9 | 32 |
+| `BRG_C6_LP_MSP_IBUS2_PWM` | 9 | 9 | 32 |
+| no PWM HAL (bridge/STM32 targets) | undefined | 9 (legacy) | 32 |
 
 Rules:
 
-- `mixerInit(NULL, n)` installs at most `MIXER_MAX_CHANNELS` rules for driving;
-  the output layer passes the usable count (`TARGET_PWM_CHANNELS`), so a
-  5-output target drives five channels and leaves the tail rules unused.
-- The tail rules are never deleted. `mixerLoadTable()` still reads all nine
-  parameter-backed slots, and `MSP2_INAV_SERVO_MIXER` (0x2020) reports all nine
-  rows, so the mapping stays explicit (9 rules, 5 outputs on FC_C6_GY87).
-- `MSP2_INAV_MIXER` (0x2010) byte 8 reports the *usable* count
-  (`mspFcServoCount()`), not `MIXER_MAX_CHANNELS`; see `p1-msp-fc.md` §3.2.
+- `mixerInit(NULL, n)` installs at most `MIXER_USABLE_OUTPUTS(n)` rules for
+  driving; the output layer passes the usable count (`TARGET_PWM_CHANNELS`), so
+  a 5-output target drives five channels and leaves the tail rules unused.
+- The tail rules are never deleted. `mixerLoadTable()` reads all 32 slots of
+  the active profile, and `MSP2_INAV_SERVO_MIXER` (0x2020) reports two profiles
+  of 32 rows each (384 bytes), so the mapping stays explicit.
+- `MSP2_INAV_MIXER` (0x2010) reports `MAX_SUPPORTED_MOTORS` (12) and
+  `MAX_SUPPORTED_SERVOS` (16); `mspFcServoCount()` returns 16
+  (`msp_fc.c:628-633`). See `p1-msp-fc.md` §3.2.
+
+### 4.3 The `mix_*` parameter mirror was removed (5604e8b)
+
+The old model kept two sources for the same table: the PG 20 `mixerProfiles`
+block and a nine-rule `mix_0..mix_8` parameter table. `importMixerFromParams()`
+(`main/config/pg.c:233` before removal) copied the parameters into
+`mixerProfiles[0]` on every `mixerProfilesReset()`, which `pgResetAll()` calls
+during `storageLoad()`.
+
+Mechanism of the symptoms:
+
+1. The parameter macro `MIX_CHANNEL(n, src, rate, offset, reverse, neutral)`
+   stored `targetChannel` implicitly as the rule index: `rule->targetChannel =
+   i`. Rule 2 carried `src = 4` (throttle), so output index 2 — the third
+   output in the 1-based Configurator view — was pinned to throttle.
+2. `pgResetAll()` runs inside `storageLoad()` before `loadPGBlockRegion()`.
+   When the PG 20 block was missing or rejected, `loadPGBlockRegion()` reset
+   the block, and the reset path re-imported `mix_*` over whatever the
+   Configurator had written through MSP `0x2021`.
+3. The Configurator's condition column showed `Logic Condition 0` and reverted
+   after save/reboot. The parameter default for `mix_N_condition` was `-1`
+   (`param_defaults.c` before removal), which reads back as wire `0xFF`, so
+   the page-side display of "0" is **not** explained by the parameter defaults
+   and has no reproduction in this repository; the Configurator element table
+   is not part of this tree.
+
+Fix: `5604e8b` deleted the `mix_*` table and `importMixerFromParams()`. PG 20,
+MSP `0x2021` and CLI `smix` are the only writers. Regression coverage:
+`test/spec/test_msp_fc.c:2685` (wire 0 names logic condition 0, `0xFF` is the
+always sentinel); `ctest` 72/72.
 
 ## 5. Error handling
 
@@ -190,19 +222,19 @@ Rules:
 - MSP read/write round-trip: a written source/rate/reverse appears unchanged
   in `mixerRuleGet()` and in the 0x2020 reply, while offset and neutral keep
   their stored values.
-- Capability: `MIXER_USABLE_OUTPUTS(5) == 5`, `(9) == 9` and `(0) ==
-  MIXER_MAX_CHANNELS`; on FC_C6_GY87 `mixerGetChannelCount()` is 5 after
+- Capability: `MIXER_USABLE_OUTPUTS(5) == 5` and `(9) == 9`; on FC_C6_GY87
+  `mixerGetChannelCount()` is 5 after
   `mixerInit(NULL, MIXER_USABLE_OUTPUTS(TARGET_PWM_CHANNELS))` while
-  `mixerLoadTable()` still returns all nine slots, so no configured rule is
+  `mixerLoadTable()` still returns all 32 slots, so no configured rule is
   dropped.
 
 ## 8. Acceptance evidence
 
 Test output and a scope capture of the five outputs at neutral and full
-deflection. r64 adds the capability evidence: FC_C6_GY87 reports five usable
-outputs (MSP2_INAV_MIXER byte 8 = 5, MSP_SERVO_CONFIGURATIONS = 70 bytes) and
-the three 9-PWM targets report nine (byte 8 = 9, 126 bytes); `test_mixer`
-covers the 5/9 derivation and the nine-slot rule table.
+deflection. `MSP2_INAV_MIXER` byte 8 reports `MAX_SUPPORTED_SERVOS` (16) on
+every target (`msp_fc.c:628-633`); `MSP_SERVO_CONFIGURATIONS` follows the same
+16-slot ceiling. `test_mixer` covers the 5/9 usable-output derivation and the
+32-slot rule table.
 
 ## 9. Open questions
 
