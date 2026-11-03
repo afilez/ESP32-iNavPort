@@ -97,6 +97,7 @@ idf_component_register(
         "protocol/msp/msp_protocol.c"
         "protocol/msp/msp_fc.c"
         "osd/osd.c"
+        "osd/osd_layouts.c"
         "protocol/msp/msp_sensor.c"
         "protocol/crsf/crsf_protocol.c"
         "protocol/ibus/ibus_protocol.c"

@@ -1,7 +1,7 @@
 /*
  * P0 parameter-group state instances and block storage.
  *
- * The state definitions live here so the fourteen blocks exist before the modules
+ * The state definitions live here so the fifteen blocks exist before the modules
  * that consume them are ported; the extern declarations live in the owning
  * header.  modeActivationConditions is the one exception: rc_modes.c already
  * owned the activation table, so it stays there and this file only provides
@@ -25,6 +25,7 @@
 #include "fc/legacy_config.h"
 #include "fc/rc_adjustments.h"
 #include "fc/rc_modes.h"
+#include "osd/osd.h"
 #include "sensors/battery.h"
 
 systemConfig_t systemConfig;
@@ -201,104 +202,9 @@ static void resetMixerFactory(void)
     }
 }
 
-static int16_t clampMiddle(int32_t us)
-{
-    if (us < INT16_MIN) {
-        return INT16_MIN;
-    }
-    if (us > INT16_MAX) {
-        return INT16_MAX;
-    }
-    return (int16_t)us;
-}
-
-static bool readMixParam(uint8_t rule, const char *field, int32_t *out)
-{
-    char name[24];
-
-    (void)snprintf(name, sizeof(name), "mix_%u_%s", (unsigned)rule, field);
-    return paramGet(name, out);
-}
-
-/*
- * The v16 -> v17 migration point for the mixer.  The stored C1 rules are the
- * only carrier of a pre-v17 user table, so they are read here before the first
- * v17 save freezes them.  The conversion is the plan's mix_* table:
- *   src 1..4 -> INPUT_STABILIZED_{ROLL,PITCH,YAW,THROTTLE}
- *   axis rate_us -> wire ((rate_us + 2) / 5), throttle -> ((rate_us + 5) / 10)
- *   reverse negates the wire rate
- *   axis middle = neutral + offset_us, throttle middle = neutral + rate_us/2
- * Returns false without touching anything when the names are absent.
- */
-static bool importMixerFromParams(void)
-{
-    struct {
-        int32_t src;
-        int32_t rate;
-        int32_t offset;
-        int32_t reverse;
-        int32_t neutral;
-        int32_t condition;
-    } record[9];
-    mixerProfile_t imported;
-
-    if (!readMixParam(0, "src", &record[0].src)) {
-        return false;
-    }
-
-    for (uint8_t i = 0; i < 9; i++) {
-        if (!readMixParam(i, "src", &record[i].src) ||
-            !readMixParam(i, "rate", &record[i].rate) ||
-            !readMixParam(i, "offset", &record[i].offset) ||
-            !readMixParam(i, "reverse", &record[i].reverse) ||
-            !readMixParam(i, "neutral", &record[i].neutral) ||
-            !readMixParam(i, "condition", &record[i].condition)) {
-            return false;
-        }
-    }
-
-    memset(&imported, 0, sizeof(imported));
-    imported.mixer_config.platformType = PLATFORM_AIRPLANE;
-    imported.mixer_config.appliedMixerPreset = 24;
-    for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
-        imported.ServoMixers[i].conditionId = -1;
-    }
-
-    for (uint8_t i = 0; i < 9; i++) {
-        const int32_t rateUs = record[i].rate >> 16;
-        servoMixer_t *rule = &imported.ServoMixers[i];
-
-        if (record[i].src <= 0 || record[i].src > 4) {
-            continue;
-        }
-
-        rule->targetChannel = i;
-        rule->inputSource = (uint8_t)(record[i].src - 1);
-        rule->rate = (int16_t)(record[i].src == 4 ? ((rateUs + 5) / 10)
-                                                   : ((rateUs + 2) / 5));
-        if (record[i].reverse != 0) {
-            rule->rate = (int16_t)-rule->rate;
-        }
-        rule->conditionId = (int8_t)record[i].condition;
-
-        if (i < MAX_SUPPORTED_SERVOS) {
-            const int32_t middle =
-                record[i].src == 4
-                    ? record[i].neutral + rateUs / 2
-                    : record[i].neutral + (record[i].offset >> 16);
-
-            servoParams[i].middle = clampMiddle(middle);
-        }
-    }
-
-    mixerProfiles[0] = imported;
-    return true;
-}
-
 void mixerProfilesReset(void)
 {
     resetMixerFactory();
-    (void)importMixerFromParams();
 }
 
 void controlRateProfilesReset(void)
@@ -396,7 +302,7 @@ void batteryMetersReset(void)
 
 void modeConditionsReset(void)
 {
-    rcModesLoadConfig();
+    rcModesResetConditions();
 }
 
 void servoParamsReset(void)
@@ -703,6 +609,7 @@ void pgResetAll(void)
     boardAlignmentReset();
     compassConfigReset();
     gpsConfigReset();
+    osdLayoutsReset();
 }
 
 void pgActivateProfile(uint8_t index)

@@ -96,9 +96,6 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_Q16, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
-        } else if (strncmp(p->name, "mix_", 4) == 0) {
-            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
-            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
         } else if (strncmp(p->name, "serial_port_", 12) == 0) {
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
@@ -245,6 +242,10 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "feature_mask") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U32, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
         } else if (strcmp(p->name, "angle_kp") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_Q16, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
@@ -263,33 +264,6 @@ static const paramDefault_t *findDefault(const char *name)
         }
     }
     return NULL;
-}
-
-static void test_mixer_default_table(void)
-{
-    static const struct {
-        const char *name;
-        int32_t value;
-    } expected[] = {
-        { "mix_0_src",     1 },
-        { "mix_0_rate",    32768000 },
-        { "mix_0_neutral", 1500 },
-        { "mix_1_src",     2 },
-        { "mix_1_rate",    32768000 },
-        { "mix_2_src",     4 },
-        { "mix_2_rate",    65536000 },
-        { "mix_2_neutral", 1000 },
-        { "mix_3_src",     3 },
-        { "mix_4_src",     0 },
-        { "mix_5_src",     0 },
-        { "mix_8_neutral", 1500 },
-    };
-
-    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
-        const paramDefault_t *p = findDefault(expected[i].name);
-        TEST_ASSERT_NOT_NULL(p);
-        TEST_ASSERT_EQUAL_INT32(expected[i].value, p->defaultValue);
-    }
 }
 
 static void test_mag_default_table(void)
@@ -734,7 +708,6 @@ int main(void)
     RUN_TEST(test_rx2_defaults);
     RUN_TEST(test_feature_defaults);
     RUN_TEST(test_v1_values);
-    RUN_TEST(test_mixer_default_table);
     RUN_TEST(test_mag_default_table);
     RUN_TEST(test_pid_default_table);
     RUN_TEST(test_pwm_range_default_table);

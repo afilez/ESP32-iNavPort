@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
-"""TCP <-> serial bridge that holds a single serial handle for its lifetime.
+"""TCP <-> serial bridge that survives a USB unplug and replug.
 
 The ESP32-C6 in this repository exposes its console (CLI + MSP) on the
-USB-Serial/JTAG CDC-ACM device /dev/ttyACM0.  Opening that device asserts and
-then deasserts DTR/RTS, which the chip interprets as a reset request, so every
-open costs one reboot.  A bridge that opens the port per TCP client therefore
-turns each Configurator reconnect into a board reset (disconnect loop).  This
-bridge opens the port exactly once, with DTR/RTS deasserted, and multiplexes
-all TCP clients onto that handle.
+USB-Serial/JTAG CDC-ACM device /dev/ttyACM0, but that name changes when the
+board is replugged (ttyACM0 -> ttyACM1 and back).  Opening the device asserts
+and then deasserts DTR/RTS, which the chip treats as a reset request, so the
+port must not be reopened per TCP client.  This bridge keeps one handle open
+for as long as the device exists, watches the device pattern for a new node
+after an unplug, and resumes forwarding without restarting the process or
+dropping TCP clients.
 
 Usage:
     python3 tools/tcp_serial_bridge.py
     python3 tools/tcp_serial_bridge.py --listen-port 3001 \
-        --device /dev/ttyACM0 --baud 115200 --log /tmp/msp_bridge.log
+        --device '/dev/ttyACM*' --baud 115200 --log /tmp/msp_bridge.log
 """
 
 import argparse
 import datetime
+import glob
+import os
 import signal
 import socket
 import sys
@@ -118,6 +121,8 @@ class Bridge:
         self.decoders = {'->': MspLogDecoder(), '<-': MspLogDecoder()}
         self.log = open(args.log, 'a', encoding='ascii', buffering=1)
         self.serial = None
+        self.device_path = None
+        self.open_error_logged = False
         self.server = None
         self.threads = []
         self.client_seq = 0
@@ -175,9 +180,21 @@ class Bridge:
                 self.remove_client(client)
 
     # -- serial ----------------------------------------------------------
+    def resolve_device(self):
+        """Return the node to open: the last good path if it still exists,
+        otherwise the first match of the --device pattern."""
+        if self.device_path and os.path.exists(self.device_path):
+            return self.device_path
+        matches = sorted(glob.glob(self.args.device))
+        return matches[0] if matches else None
+
     def open_serial(self):
+        path = self.resolve_device()
+        if path is None:
+            return False
+
         ser = serial.Serial(
-            self.args.device,
+            path,
             self.args.baud,
             timeout=0.1,
             dsrdtr=False,
@@ -191,43 +208,58 @@ class Bridge:
         try:
             ser.dtr = False
         except OSError as exc:
-            self.log_event('cannot deassert DTR on %s: %s' % (self.args.device, exc))
+            self.log_event('cannot deassert DTR on %s: %s' % (path, exc))
         try:
             ser.rts = False
         except OSError as exc:
-            self.log_event('cannot deassert RTS on %s: %s' % (self.args.device, exc))
-        self.log_event('serial %s opened once at %d baud (dtr=%s rts=%s)'
-                       % (self.args.device, self.args.baud, ser.dtr, ser.rts))
-        return ser
+            self.log_event('cannot deassert RTS on %s: %s' % (path, exc))
+
+        self.serial = ser
+        self.device_path = path
+        self.open_error_logged = False
+        self.log_event('serial %s opened at %d baud (dtr=%s rts=%s)'
+                       % (path, self.args.baud, ser.dtr, ser.rts))
+        return True
+
+    def close_serial(self, ser):
+        if self.serial is ser:
+            self.serial = None
+        try:
+            ser.close()
+        except (OSError, serial.SerialException):
+            pass
 
     def reader_loop(self):
-        ser = self.serial
-        if ser is None:
-            return
         while not self.stop.is_set():
-            try:
-                waiting = ser.in_waiting
-            except (OSError, serial.SerialException):
-                waiting = 0
-            try:
-                data = ser.read(waiting or 1)
-            except (OSError, serial.SerialException) as exc:
-                # A read error must not kill the process: detach every client
-                # (their sockets are bound to a dead handle) and retry slowly.
-                self.log_event('serial read error: %s; closing clients' % exc)
-                self.close_all_clients()
+            ser = self.serial
+            if ser is None:
+                try:
+                    if self.open_serial():
+                        continue
+                except (OSError, serial.SerialException) as exc:
+                    if not self.open_error_logged:
+                        self.log_event('waiting for %s: %s'
+                                       % (self.args.device, exc))
+                        self.open_error_logged = True
                 if self.stop.wait(1.0):
                     break
                 continue
+
+            try:
+                waiting = ser.in_waiting
+                data = ser.read(waiting or 1)
+            except (OSError, serial.SerialException) as exc:
+                self.log_event('serial %s lost: %s' % (self.device_path, exc))
+                self.close_serial(ser)
+                if self.stop.wait(0.5):
+                    break
+                continue
+
             if data:
                 self.log_frame('<-', data)
                 self.broadcast(data)
 
     def client_loop(self, client):
-        ser = self.serial
-        if ser is None:
-            self.remove_client(client)
-            return
         client.conn.settimeout(0.5)
         try:
             while not self.stop.is_set():
@@ -239,6 +271,11 @@ class Bridge:
                     break
                 if not data:
                     break
+                ser = self.serial
+                if ser is None:
+                    self.log_event('dropping %d bytes: no serial device'
+                                   % len(data))
+                    continue
                 self.log_frame('->', data)
                 try:
                     with self.write_lock:
@@ -246,21 +283,19 @@ class Bridge:
                         ser.flush()
                 except (OSError, serial.SerialException) as exc:
                     self.log_event('serial write error: %s' % exc)
-                    break
+                    self.close_serial(ser)
         finally:
             self.remove_client(client)
 
     # -- lifecycle -------------------------------------------------------
     def run(self):
-        self.serial = self.open_serial()
-
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server.bind((self.args.bind, self.args.listen_port))
         server.listen(8)
         server.settimeout(0.5)
         self.server = server
-        self.log_event('listening on %s:%d -> %s %d baud, log %s'
+        self.log_event('listening on %s:%d, watching %s at %d baud, log %s'
                        % (self.args.bind, self.args.listen_port,
                           self.args.device, self.args.baud, self.args.log))
 
@@ -312,8 +347,9 @@ def parse_args(argv):
                         help='TCP port to listen on (default: 3001)')
     parser.add_argument('--bind', default='0.0.0.0',
                         help='listen address (default: 0.0.0.0)')
-    parser.add_argument('--device', default='/dev/ttyACM0',
-                        help='serial device (default: /dev/ttyACM0)')
+    parser.add_argument('--device', default='/dev/ttyACM*',
+                        help='serial device or glob pattern; re-resolved after '
+                             'an unplug (default: /dev/ttyACM*)')
     parser.add_argument('--baud', type=int, default=115200,
                         help='serial baud rate (default: 115200)')
     parser.add_argument('--log', default='/tmp/msp_bridge.log',

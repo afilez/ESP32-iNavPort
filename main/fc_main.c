@@ -881,6 +881,11 @@ void fcMain(void)
     (void)storageInit();
     logicConditionsInit();
     (void)rcModesInit();
+#if !defined(SIL_HOST)
+    /* Install the factory layout first; storageLoad() then overwrites it with
+     * the persisted block.  The reverse order discarded the saved layout. */
+    osdInit();
+#endif
     (void)storageLoad();
     if (!featureConfigInit()) {
         FC_LOG_ERROR("Feature configuration is not applied\n");
@@ -921,8 +926,6 @@ void fcMain(void)
         FC_LOG_ERROR("CRSF telemetry init failed\n");
     }
 #if !defined(SIL_HOST)
-    osdInit();
-
     if (!rxInit()) {
         FC_LOG_ERROR("Receiver unavailable\n");
     }

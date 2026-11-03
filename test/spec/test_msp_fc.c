@@ -3104,9 +3104,9 @@ static void test_setting_info_applied_defaults(void)
     int replyLen;
 
     TEST_ASSERT_TRUE(index >= 0);
-    /* The five M5 parameters are appended after applied_defaults, so the
-     * historical index is unchanged. */
-    TEST_ASSERT_EQUAL_INT(154, index);
+    /* Removing the mix_* shadow parameters moved every later index down by
+     * 45, so applied_defaults is now 109. */
+    TEST_ASSERT_EQUAL_INT(109, index);
     TEST_ASSERT_EQUAL_PTR(pgRegistryFind(1019),
                           pgRegistryFindByParam("applied_defaults"));
     expected[30] = (uint8_t)(index & 0xFF);
@@ -3351,18 +3351,9 @@ static void test_pg_list_all_groups(void)
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 33 broadcastable groups: servo and logic_conditions own no parameters,
-     * and the mixer's 54 parameters are non-contiguous, so PG_LIST is
-     * 31 * 6 bytes. */
-    TEST_ASSERT_EQUAL_INT(33 * 6, replyLen);
-
-    for (int off = 0; off + 6 <= replyLen; off += 6) {
-        uint16_t id = (uint16_t)(reply[off] | (reply[off + 1] << 8));
-
-        /* mixer (20) cannot be advertised: its parameters are split between
-         * the early mix_<n>_src..neutral block and mix_<n>_condition. */
-        TEST_ASSERT_TRUE(id != 20);
-    }
+    /* 34 broadcastable groups: the mixer now owns only the contiguous
+     * motor_direction_inverted parameter, so it is advertised too. */
+    TEST_ASSERT_EQUAL_INT(34 * 6, replyLen);
 }
 
 static void test_pg_list_single_group(void)
@@ -3370,9 +3361,9 @@ static void test_pg_list_single_group(void)
     uint8_t payload[] = {20, 0};
     uint8_t reply[32];
 
-    /* id 20 (mixer) is not broadcastable: its 54 params are non-contiguous,
-     * so pgRegistryParamRange() refuses it and PG_LIST emits no entry. */
-    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_COMMON_PG_LIST, payload,
+    /* id 20 (mixer) now owns the single contiguous motor_direction_inverted
+     * parameter, so PG_LIST emits one entry. */
+    TEST_ASSERT_EQUAL_INT(6, runRequest(MSP2_COMMON_PG_LIST, payload,
                                         sizeof(payload), reply, sizeof(reply)));
 
     /* Group 19 owns the three r70 annunciation parameters contiguously. */
@@ -3434,10 +3425,9 @@ static void test_pg_list_ranges_are_self_contained(void)
             covered++;
         }
     }
-    /* mixer's 55 params (45 early slots + 9 appended mix_*_condition + the
-     * motor_direction_inverted setting) are non-contiguous, so they are not
-     * covered by any single PG_LIST span. */
-    TEST_ASSERT_EQUAL_INT(paramCount() - 55, covered);
+    /* The mixer's shadow parameters are gone, so every parameter is covered
+     * by exactly one advertised span. */
+    TEST_ASSERT_EQUAL_INT(paramCount(), covered);
 }
 
 static void test_pg_registry_covers_every_parameter(void)
@@ -3481,9 +3471,9 @@ static void test_pg_registry_enumerates_groups(void)
     TEST_ASSERT_TRUE(pgRegistryDescribe(mixerIndex, &id, &name, &size, &version));
     TEST_ASSERT_EQUAL_INT(20, id);
     TEST_ASSERT_EQUAL_STRING("mixer", name);
-    /* 9 mixer rules x 6 int32 fields = 54 slots x 4 bytes, plus the one-byte
-     * motor_direction_inverted setting = 217. */
-    TEST_ASSERT_EQUAL_INT(9 * 6 * 4 + 1, size);
+    /* The servo mixer rules live in the PG block, not in the parameter table;
+     * only the one-byte motor_direction_inverted setting remains here. */
+    TEST_ASSERT_EQUAL_INT(1, size);
     TEST_ASSERT_TRUE(version >= 1);
 }
 

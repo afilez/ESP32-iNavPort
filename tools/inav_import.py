@@ -1650,26 +1650,13 @@ class InavImporter:
 
         for index in sorted(self.cfg.smix):
             rule = self.cfg.smix[index]
-            target = rule.target
-            src = MIXER_SRC[INAV_SOURCE_STABILIZED[rule.source]]
-            rate = rule.rate
-            reverse = 1 if rate < 0 else 0
-            rate_us = abs(rate) * MIX_FULL_DEFLECTION_US // MIX_WIRE_RATE_FULL
-            lines.append(f"set mix_{target}_src = {src}")
-            lines.append(f"set mix_{target}_rate = {rate_us * 65536}")
-            lines.append(f"set mix_{target}_offset = 0")
-            lines.append(f"set mix_{target}_reverse = {reverse}")
-            lines.append(f"set mix_{target}_neutral = {MIX_DEFAULT_NEUTRAL_US}")
-
-        if not self.cfg.smix:
-            for slot in range(MIX_SLOTS):
-                src_name = f"mix_{slot}_src"
-                if src_name not in self.cfg.params:
-                    continue
-                for suffix in ("src", "rate", "offset", "reverse", "neutral"):
-                    name = f"mix_{slot}_{suffix}"
-                    if name in self.cfg.params:
-                        lines.append(f"set {name} = {self.cfg.params[name]}")
+            # The project mixer is the iNav servo mixer: rule index, target
+            # servo, stabilized input, wire rate, speed and condition.  The
+            # old mix_* shadow parameters no longer exist.
+            lines.append(
+                f"smix {index} {rule.target} {rule.source} "
+                f"{rule.rate} {rule.speed} -1"
+            )
 
         for index in sorted(self.cfg.serial):
             rule = self.cfg.serial[index]

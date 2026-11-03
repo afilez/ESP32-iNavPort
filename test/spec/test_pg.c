@@ -13,7 +13,7 @@
 #include <stdint.h>
 #include <string.h>
 
-static uint8_t s_blob[512];
+static uint8_t s_blob[OSD_LAYOUTS_BLOB_SIZE];
 
 void setUp(void)
 {
@@ -121,10 +121,12 @@ static void test_blob_sizes(void)
                              compassConfigStorageBlob(s_blob, sizeof(s_blob)));
     TEST_ASSERT_EQUAL_UINT32(16u,
                              gpsConfigStorageBlob(s_blob, sizeof(s_blob)));
+    TEST_ASSERT_EQUAL_UINT32(1272u,
+                             osdLayoutsStorageBlob(s_blob, sizeof(s_blob)));
 
-    TEST_ASSERT_EQUAL_UINT32(1667u, PG_BLOCK_BLOB_SIZE_TOTAL);
-    TEST_ASSERT_EQUAL_UINT32(1779u,
-                             PG_BLOCK_BLOB_SIZE_TOTAL + 14u * 8u);
+    TEST_ASSERT_EQUAL_UINT32(2939u, PG_BLOCK_BLOB_SIZE_TOTAL);
+    TEST_ASSERT_EQUAL_UINT32(3059u,
+                             PG_BLOCK_BLOB_SIZE_TOTAL + 15u * 8u);
 }
 
 static void test_v19_blocks_round_trip(void)

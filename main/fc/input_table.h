@@ -34,5 +34,7 @@ extern int16_t input[INPUT_SOURCE_COUNT];
  */
 void inputTableBuild(const rcChannels_t *rc, const controlSetpoint_t *ctl);
 
-/* Copy one slot.  Returns false for a NULL out or source >= INPUT_SOURCE_COUNT. */
-bool inputTableGet(uint8_t source, int16_t *out);
+/* Copy one slot.  Returns false for a NULL out or source >= INPUT_SOURCE_COUNT.
+ * Weak so reduced host builds that do not link input_table.c can still call it
+ * after a NULL check (the HIL reply reads the stabilized slots). */
+bool inputTableGet(uint8_t source, int16_t *out) __attribute__((weak));

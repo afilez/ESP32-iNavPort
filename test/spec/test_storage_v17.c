@@ -22,7 +22,7 @@
 
 #define BLOB_HEADER_SIZE 12u
 #define BLOCK_HEADER_SIZE 8u
-#define BLOCK_COUNT 14u
+#define BLOCK_COUNT 15u
 #define BLOCK_WIRE_BYTES (PG_BLOCK_BLOB_SIZE_TOTAL + BLOCK_COUNT * BLOCK_HEADER_SIZE)
 
 static uint8_t s_raw[8192];
@@ -167,7 +167,7 @@ static void test_v19_round_trip_field_by_field(void)
     TEST_ASSERT_TRUE(storageSave());
     length = readStored(s_raw, sizeof(s_raw));
     TEST_ASSERT_EQUAL_UINT16(STORAGE_VERSION, readU16(s_raw + 4));
-    TEST_ASSERT_EQUAL_UINT16(STORAGE_VERSION_V19 + 1u, readU16(s_raw + 4));
+    TEST_ASSERT_EQUAL_UINT16(STORAGE_VERSION, readU16(s_raw + 4));
 
     pgResetAll();
     TEST_ASSERT_EQUAL_UINT8(0, systemConfig.current_profile_index);

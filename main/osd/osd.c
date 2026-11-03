@@ -22,7 +22,6 @@
 
 osdConfig_t osdConfig;
 
-static osdLayoutsConfig_t s_layouts;
 static uint8_t s_layout;
 static char s_grid[OSD_ROWS][OSD_COLS];
 
@@ -88,7 +87,7 @@ static void renderItem(uint8_t item, int32_t rollCdeg, int32_t pitchCdeg,
                        int32_t yawCdeg, bool attValid)
 {
     char buf[24];
-    uint16_t pos = s_layouts.item_pos[s_layout][item];
+    uint16_t pos = osdLayouts()->item_pos[s_layout][item];
     uint8_t x;
     uint8_t y;
 
@@ -166,25 +165,9 @@ static void renderItem(uint8_t item, int32_t rollCdeg, int32_t pitchCdeg,
 
 void osdInit(void)
 {
-    memset(&s_layouts, 0, sizeof(s_layouts));
+    osdLayoutsReset();
     memset(&osdConfig, 0, sizeof(osdConfig));
     s_layout = 0;
-
-    /* Item positions follow INAV pgResetFn_osdLayoutsConfig. */
-    s_layouts.item_pos[0][OSD_ALTITUDE] = OSD_POS(1, 0) | OSD_VISIBLE_FLAG;
-    s_layouts.item_pos[0][OSD_MAIN_BATT_VOLTAGE] = OSD_POS(12, 0) | OSD_VISIBLE_FLAG;
-    s_layouts.item_pos[0][OSD_RSSI_VALUE] = OSD_POS(23, 0) | OSD_VISIBLE_FLAG;
-    s_layouts.item_pos[0][OSD_THROTTLE_POS] = OSD_POS(1, 2) | OSD_VISIBLE_FLAG;
-    s_layouts.item_pos[0][OSD_CURRENT_DRAW] = OSD_POS(2, 3) | OSD_VISIBLE_FLAG;
-    s_layouts.item_pos[0][OSD_MAH_DRAWN] = OSD_POS(1, 4) | OSD_VISIBLE_FLAG;
-    s_layouts.item_pos[0][OSD_ONTIME_FLYTIME] = OSD_POS(23, 11) | OSD_VISIBLE_FLAG;
-    s_layouts.item_pos[0][OSD_ARTIFICIAL_HORIZON] = OSD_POS(8, 6);
-    s_layouts.item_pos[0][OSD_CROSSHAIRS] = OSD_POS(14, 7);
-    s_layouts.item_pos[0][OSD_ATTITUDE_ROLL] = OSD_POS(1, 7);
-    s_layouts.item_pos[0][OSD_ATTITUDE_PITCH] = OSD_POS(1, 8);
-    s_layouts.item_pos[0][OSD_HEADING] = OSD_POS(12, 2);
-    s_layouts.item_pos[0][OSD_AIR_SPEED] = OSD_POS(1, 1);
-    s_layouts.item_pos[0][OSD_FLYMODE] = OSD_POS(20, 2);
 
     gridClear();
 }
@@ -192,11 +175,6 @@ void osdInit(void)
 osdConfig_t *osdConfigGet(void)
 {
     return &osdConfig;
-}
-
-osdLayoutsConfig_t *osdLayouts(void)
-{
-    return &s_layouts;
 }
 
 void osdSetLayout(uint8_t layout)

@@ -80,9 +80,8 @@ class TestInavSample(unittest.TestCase):
         self.assertEqual(smix[0].rate, 100)
         self.assertEqual(smix[1].target, 1)
         self.assertEqual(smix[1].source, 2)
-        self.assertIn("set mix_0_src = 1", self.script)
-        self.assertIn("set mix_0_rate = 32768000", self.script)
-        self.assertIn("set mix_1_src = 3", self.script)
+        self.assertIn("smix 0 0 0 100 0 -1", self.script)
+        self.assertIn("smix 1 1 2 100 0 -1", self.script)
 
     def test_mmix_reported_not_converted(self):
         reasons = [d.reason for d in self.result.skipped if d.category == "mixer"]

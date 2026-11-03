@@ -10,6 +10,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define OSD_LAYOUT_COUNT 4
@@ -220,6 +221,11 @@ extern osdConfig_t osdConfig;
 void osdInit(void);
 osdConfig_t *osdConfigGet(void);
 osdLayoutsConfig_t *osdLayouts(void);
+/* Factory layout, used at init and by every layout reset path. */
+void osdLayoutsReset(void);
+/* PG block 57 wire form: sizeof(osdLayoutsConfig_t) bytes. */
+size_t osdLayoutsStorageBlob(uint8_t *out, size_t capacity);
+bool osdLayoutsStorageLoad(const uint8_t *in, size_t length);
 void osdSetLayout(uint8_t layout);
 uint8_t osdGetLayout(void);
 void osdRender(void);

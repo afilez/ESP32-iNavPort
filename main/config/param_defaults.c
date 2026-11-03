@@ -6,8 +6,6 @@
 
 #include <limits.h>
 
-#define MIX_Q16(us) ((int32_t)((us) * 65536L))
-
 #if defined(TARGET_PWM_MIN_US)
 #define PARAM_PWM_DEFAULT_MIN_US TARGET_PWM_MIN_US
 #else
@@ -19,13 +17,6 @@
 #else
 #define PARAM_PWM_DEFAULT_MAX_US 2000
 #endif
-
-#define MIX_CHANNEL(n, srcValue, rateValue, offsetValue, reverseValue, neutralValue) \
-    { "mix_" #n "_src",     PARAM_DEF_I32, (srcValue),                      0,         4,           "-" }, \
-    { "mix_" #n "_rate",    PARAM_DEF_Q16, MIX_Q16(rateValue),              INT32_MIN, INT32_MAX,   "us" }, \
-    { "mix_" #n "_offset",  PARAM_DEF_Q16, MIX_Q16(offsetValue),            INT32_MIN, INT32_MAX,   "us" }, \
-    { "mix_" #n "_reverse", PARAM_DEF_I32, (reverseValue),                  0,         1,           "-" }, \
-    { "mix_" #n "_neutral", PARAM_DEF_I32, (neutralValue),                  1000,      2000,        "us" },
 
 #define MODE_CONDITION(n, boxValue, auxValue, startValue, endValue) \
     { "mode_activation_" #n "_box",   PARAM_DEF_U8, (boxValue),   0, 255, "-" }, \
@@ -85,21 +76,6 @@ const paramDefault_t g_paramDefaults[] = {
     { "pid_yaw_i",     PARAM_DEF_Q16, 6554,  INT32_MIN, INT32_MAX, "-" },
     { "pid_yaw_d",     PARAM_DEF_Q16, 0,     INT32_MIN, INT32_MAX, "-" },
     { "pid_yaw_ff",    PARAM_DEF_Q16, 0,     INT32_MIN, INT32_MAX, "-" },
-    /*
-     * The five outputs are distinct axes so a centred RC frame reaches five
-     * centred pulses: roll, pitch, throttle, yaw, then an unused output.
-     * Keeping roll and pitch on separate outputs is what makes the manual
-     * passthrough observable per axis.
-     */
-    MIX_CHANNEL(0, 1,  500, 0, 0, 1500)
-    MIX_CHANNEL(1, 2,  500, 0, 0, 1500)
-    MIX_CHANNEL(2, 4, 1000, 0, 0, 1000)
-    MIX_CHANNEL(3, 3,  500, 0, 0, 1500)
-    MIX_CHANNEL(4, 0,    0, 0, 0, 1500)
-    MIX_CHANNEL(5, 0,    0, 0, 0, 1500)
-    MIX_CHANNEL(6, 0,    0, 0, 0, 1500)
-    MIX_CHANNEL(7, 0,    0, 0, 0, 1500)
-    MIX_CHANNEL(8, 0,    0, 0, 0, 1500)
 #endif
     /*
      * Runtime serial-port configuration.  The build-time TARGET supplies the
@@ -389,15 +365,6 @@ const paramDefault_t g_paramDefaults[] = {
      * to act.  Appended as one block after receiver_type so every earlier index
      * stays stable for parameter-prefix migration of old storage blobs.
      */
-    { "mix_0_condition", PARAM_DEF_I32, -1, -1, 63, "-" },
-    { "mix_1_condition", PARAM_DEF_I32, -1, -1, 63, "-" },
-    { "mix_2_condition", PARAM_DEF_I32, -1, -1, 63, "-" },
-    { "mix_3_condition", PARAM_DEF_I32, -1, -1, 63, "-" },
-    { "mix_4_condition", PARAM_DEF_I32, -1, -1, 63, "-" },
-    { "mix_5_condition", PARAM_DEF_I32, -1, -1, 63, "-" },
-    { "mix_6_condition", PARAM_DEF_I32, -1, -1, 63, "-" },
-    { "mix_7_condition", PARAM_DEF_I32, -1, -1, 63, "-" },
-    { "mix_8_condition", PARAM_DEF_I32, -1, -1, 63, "-" },
     /*
      * iNav 8.0 settings.yaml:1380 PG_MIXER_PROFILE member (bool, OFF by
      * default).  Stored in mixerProfiles[].mixer_config.motorDirectionInverted,

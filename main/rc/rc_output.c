@@ -122,6 +122,9 @@ extern uint8_t pinResourcePwmPins(const pinResourceUsage_t *usage,
                                   int8_t *pins, uint8_t maxPins)
     __attribute__((weak));
 extern void mixerSetUsableOutputs(uint8_t channels) __attribute__((weak));
+/* HIL owns the simulator's actuators: iNav fc_core.c:955-968 skips
+ * writeServos/writeMotors while SIMULATOR_MODE_HITL is set. */
+extern bool hilIsActive(void) __attribute__((weak));
 
 static uint8_t rcOutputBuildPins(int8_t *pins, uint8_t maxPins)
 {
@@ -273,6 +276,9 @@ static bool rcOutputApplyPool(void)
 
 static void rcOutputWriteChannel(uint8_t channel, uint16_t pulseUs)
 {
+    if (hilIsActive != NULL && hilIsActive()) {
+        return;
+    }
     if (channel >= s_outputCount) {
         return;
     }

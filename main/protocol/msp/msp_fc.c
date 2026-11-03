@@ -31,6 +31,7 @@
 #include "control/control.h"
 #include "control/mixer.h"
 #include "fc/hil.h"
+#include "fc/input_table.h"
 #include "fc/logic_conditions.h"
 #include "fc/rc_adjustments.h"
 #include "fc/rc_modes.h"
@@ -3340,6 +3341,16 @@ static int writeSimulatorOsd(uint8_t *dst, int room)
     return n;
 }
 
+static int16_t simulatorInput(uint8_t source)
+{
+    int16_t value = 0;
+
+    if (inputTableGet == NULL || !inputTableGet(source, &value)) {
+        return 0;
+    }
+    return value;
+}
+
 static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
                            int replySize)
 {
@@ -3351,7 +3362,6 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
     int32_t rollCdeg = 0, pitchCdeg = 0, yawCdeg = 0;
     bool attValid = false;
     int16_t roll = 0, pitch = 0, yaw = 0;
-    int16_t throttle = -500;
     uint8_t status;
 
     if (size < 2 || replySize < MSP_FC_SIMULATOR_REPLY_SIZE) {
@@ -3405,15 +3415,6 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
         pitch = (int16_t)(pitchCdeg / 10);
         yaw = (int16_t)(yawCdeg / 10);
     }
-    if (rcOutputIsArmed != NULL && rcOutputIsArmed()) {
-        throttle = (int16_t)((int32_t)rxGetChannelValue(2) - 1500);
-        if (throttle < -500) {
-            throttle = -500;
-        } else if (throttle > 500) {
-            throttle = 500;
-        }
-    }
-
     /* bit7 must report an airplane: INAV-X-Plane-HITL disconnects with
      * "unsupported aircraft type" when it is clear (main.cpp:77-84). */
     status = (uint8_t)(0x80u /* airplane */ |
@@ -3421,10 +3422,14 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
                       ((feature(FEATURE_OSD) && osdLayouts != NULL) ? 0u : 0x20u) |
                       ((osdCharAt == NULL) ? 0x10u : 0u));
 
-    putU16(&reply[0], (uint16_t)roll);
-    putU16(&reply[2], (uint16_t)pitch);
-    putU16(&reply[4], (uint16_t)yaw);
-    putU16(&reply[6], (uint16_t)throttle);
+    /* iNav fc_msp.c:3906-3909 sends the stabilized mixer inputs, not the
+     * attitude; the X-Plane plugin feeds them to its virtual receiver. */
+    putU16(&reply[0], (uint16_t)simulatorInput(INPUT_STABILIZED_ROLL));
+    putU16(&reply[2], (uint16_t)simulatorInput(INPUT_STABILIZED_PITCH));
+    putU16(&reply[4], (uint16_t)simulatorInput(INPUT_STABILIZED_YAW));
+    putU16(&reply[6], (uint16_t)((rcOutputIsArmed != NULL && rcOutputIsArmed())
+                                 ? simulatorInput(INPUT_STABILIZED_THROTTLE)
+                                 : -500));
     reply[8] = status;
     putU32(&reply[9], 0u);
     putU16(&reply[13], (uint16_t)roll);
@@ -3808,6 +3813,16 @@ static int handleOsdLayouts(const mspPacket_t *request, uint8_t *reply,
 
     if (osdLayouts == NULL || (layouts = osdLayouts()) == NULL) {
         return -1;
+    }
+    if (request->dataSize == 0) {
+        /* iNav fc_msp.c:3731-3735: an empty request returns the counts, not
+         * the layouts; the client then asks per layout. */
+        if (replySize < 2) {
+            return -1;
+        }
+        reply[0] = OSD_LAYOUT_COUNT;
+        reply[1] = OSD_ITEM_COUNT;
+        return 2;
     }
     if (request->dataSize >= 3) {
         uint8_t layout = request->payload[0];

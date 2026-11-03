@@ -1,7 +1,7 @@
 /*
  * P0 parameter-group state and block storage API.
  *
- * The fourteen PG blocks below are the configuration state that storage v19
+ * The fifteen PG blocks below are the configuration state that storage v21
  * persists.  This stage defines the state instances, the fixed-width wire
  * blobs and the factory reset; it does not touch storage.c, param.c or MSP.
  *
@@ -21,6 +21,7 @@
 #include <stdint.h>
 
 #include "control/motor_mixer.h"
+#include "osd/osd.h"
 
 #define MAX_PROFILE_COUNT 3
 
@@ -138,11 +139,18 @@ extern gpsConfig_t gpsConfig;
 #define COMPASS_CONFIG_BLOB_SIZE              8u
 #define GPS_CONFIG_BLOB_SIZE                 16u
 
-#define PG_BLOCK_BLOB_SIZE_TOTAL            1667u
+/*
+ * iNav PG_OSD_LAYOUTS_CONFIG is 1025, which cannot fit the 1-byte wire id, so
+ * the layout block is persisted under id 57.  57 is unassigned in iNav 6.0
+ * parameter_group_ids.h (the file jumps from 56 to 4095).
+ */
+#define OSD_LAYOUTS_BLOB_SIZE ((uint16_t)sizeof(osdLayoutsConfig_t))
+
+#define PG_BLOCK_BLOB_SIZE_TOTAL            2939u
 
 /*
- * Payload total above; the storage v19 container adds one 8-byte header per
- * block, so the fourteen blocks occupy 1649 + 14 * 8 = 1761 bytes on the wire.
+ * Payload total above; the storage container adds one 8-byte header per block,
+ * so the fifteen blocks occupy 2939 + 15 * 8 = 3059 bytes on the wire.
  */
 
 /* Wire encoding is memcpy of the padded instance; 0 means "no room". */
@@ -211,6 +219,10 @@ void compassConfigReset(void);
 size_t gpsConfigStorageBlob(uint8_t *out, size_t capacity);
 bool gpsConfigStorageLoad(const uint8_t *in, size_t length);
 void gpsConfigReset(void);
+
+size_t osdLayoutsStorageBlob(uint8_t *out, size_t capacity);
+bool osdLayoutsStorageLoad(const uint8_t *in, size_t length);
+void osdLayoutsReset(void);
 
 /* Every block back to factory defaults, in the block order above. */
 void pgResetAll(void);

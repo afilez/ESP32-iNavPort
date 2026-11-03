@@ -6,9 +6,11 @@
  *   4  uint16 version
  *   6  uint16 payload length in bytes
  *   8  uint32 CRC32 of the payload
- *  12  payload (version 19):
+ *  12  payload (version 19+):
  *        u16 legacyLen, the legacy segment below, u32 CRC of that segment,
- *        then fourteen PG blocks as {id u8, ver u8, len u16, crc32 u32} + data
+ *        then fifteen PG blocks as {id u8, ver u8, len u16, crc32 u32} + data
+ *        (version 21 adds the OSD layouts block under id 57; a version 20 blob
+ *        carries fourteen blocks and the absent OSD block resets to factory)
  *
  * The legacy segment is the version 16 payload: one int32 per parameter in
  * table order, the 64 logic-condition records (14 bytes each, index order),
@@ -51,8 +53,10 @@
 
 _Static_assert(STORAGE_HEADER_SIZE + STORAGE_V20_PAYLOAD_MAX <= STORAGE_BLOB_MAX,
                "v20 payload exceeds blob");
-_Static_assert(STORAGE_PG_WIRE_BYTES == 1779u,
-               "fourteen PG blocks must occupy 1667 + 14*8 bytes");
+_Static_assert(STORAGE_HEADER_SIZE + STORAGE_V21_PAYLOAD_MAX <= STORAGE_BLOB_MAX,
+               "v21 payload exceeds blob");
+_Static_assert(STORAGE_PG_WIRE_BYTES == 3059u,
+               "fifteen PG blocks must occupy 2939 + 15*8 bytes");
 
 static uint8_t s_blob[STORAGE_BLOB_MAX];
 static bool s_initialized;
@@ -159,6 +163,10 @@ static const storagePgBlock_t s_pgBlocks[STORAGE_PG_BLOCK_COUNT] = {
      rxInputConfigStorageLoad, rxInputConfigReset},
     {45, BATTERY_METERS_BLOB_SIZE, 0, batteryMetersStorageBlob,
      batteryMetersStorageLoad, batteryMetersReset},
+    /* iNav PG_OSD_LAYOUTS_CONFIG is 1025, which cannot fit the 1-byte wire id;
+     * 57 is unassigned in iNav 6.0 parameter_group_ids.h (56 -> 4095). */
+    {57, OSD_LAYOUTS_BLOB_SIZE, 0, osdLayoutsStorageBlob,
+     osdLayoutsStorageLoad, osdLayoutsReset},
 };
 
 static uint16_t fullPayloadLength(void)
@@ -583,6 +591,17 @@ static bool loadPGBlockRegion(const uint8_t *in, size_t length,
         }
         offset += (size_t)STORAGE_PG_HEADER_SIZE + blockLength;
     }
+
+    /*
+     * A block the blob does not carry (a v20 blob has no OSD layouts block) is
+     * reset to its factory value instead of keeping stale RAM.  A missing block
+     * is not a failure, so s_blockResetCount is not incremented for it.
+     */
+    for (size_t i = 0; i < STORAGE_PG_BLOCK_COUNT; ++i) {
+        if (!seen[i]) {
+            s_pgBlocks[i].reset();
+        }
+    }
     return true;
 }
 
@@ -654,7 +673,9 @@ bool storageLoad(void)
         return rejectLoad();
     }
 
-    if (version != STORAGE_VERSION && version != STORAGE_VERSION_V19) {
+    if (version != STORAGE_VERSION &&
+        version != STORAGE_VERSION_OSD_LAYOUTS &&
+        version != STORAGE_VERSION_V19) {
         /* No migration: a pre-v19 blob is discarded wholesale. */
         ++s_blockResetCount;
         return rejectLoad();

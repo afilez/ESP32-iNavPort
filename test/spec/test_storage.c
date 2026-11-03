@@ -4,6 +4,7 @@
 #include "fc/logic_conditions.h"
 #include "hal_storage.h"
 #include "param.h"
+#include "osd/osd.h"
 #include "param_defaults.h"
 #include "port_config.h"
 #include "storage.h"
@@ -409,7 +410,7 @@ static void test_v11_blob_carries_logic_conditions(void)
                      LOGIC_CONDITION_BLOB_SIZE + LED_CONFIG_BLOB_SIZE +
                      STORAGE_SERIAL_BLOCK_SIZE + STORAGE_RX2_BLOCK_SIZE +
                      MSP_LEGACY_CONFIG_BLOB_SIZE + 4u +
-                     PG_BLOCK_BLOB_SIZE_TOTAL + 14u * 8u;
+                     PG_BLOCK_BLOB_SIZE_TOTAL + STORAGE_PG_BLOCK_COUNT * 8u;
     TEST_ASSERT_EQUAL_size_t(expectedLength, length);
     TEST_ASSERT_EQUAL_UINT16(STORAGE_VERSION, (uint16_t)(blob[4] | (blob[5] << 8)));
     TEST_ASSERT_EQUAL_UINT16((uint16_t)(expectedLength - BLOB_HEADER_SIZE),
@@ -458,7 +459,7 @@ static void test_v12_led_block_round_trip(void)
                                  STORAGE_SERIAL_BLOCK_SIZE +
                                  STORAGE_RX2_BLOCK_SIZE +
                                  MSP_LEGACY_CONFIG_BLOB_SIZE +
-                                 4u + PG_BLOCK_BLOB_SIZE_TOTAL + 14u * 8u,
+                                 4u + PG_BLOCK_BLOB_SIZE_TOTAL + STORAGE_PG_BLOCK_COUNT * 8u,
                              length);
 
     ledConfigInit();
@@ -577,7 +578,7 @@ static void test_corrupt_serial_block_keeps_params_and_led(void)
     TEST_ASSERT_EQUAL_size_t(serialOffset + STORAGE_SERIAL_BLOCK_SIZE +
                                  STORAGE_RX2_BLOCK_SIZE +
                                  MSP_LEGACY_CONFIG_BLOB_SIZE +
-                                 4u + PG_BLOCK_BLOB_SIZE_TOTAL + 14u * 8u,
+                                 4u + PG_BLOCK_BLOB_SIZE_TOTAL + STORAGE_PG_BLOCK_COUNT * 8u,
                              length);
 
     writeU32(blob + serialOffset, 0xFFFFFFFFu);
@@ -631,6 +632,88 @@ static void test_rx2_block_round_trip(void)
     TEST_ASSERT_EQUAL_INT32(5, value);
 }
 
+/*
+ * The OSD layout block (PG 57) must survive save + load: the Configurator write
+ * path saves, reboots, and expects the layout to come back.
+ */
+static void test_osd_layout_round_trip(void)
+{
+    osdLayoutsConfig_t *layouts;
+    int32_t applied = 0;
+
+    layouts = osdLayouts();
+    TEST_ASSERT_NOT_NULL(layouts);
+    layouts->item_pos[0][OSD_ALTITUDE] = OSD_POS(3, 4) | OSD_VISIBLE_FLAG;
+    layouts->item_pos[0][OSD_CROSSHAIRS] = 0;          /* invisible */
+    layouts->item_pos[2][OSD_ALTITUDE] = OSD_POS(7, 9); /* change detection */
+
+    TEST_ASSERT_TRUE(storageSave());
+
+    osdLayoutsReset();
+    TEST_ASSERT_EQUAL_UINT16(OSD_POS(1, 0) | OSD_VISIBLE_FLAG,
+                             osdLayouts()->item_pos[0][OSD_ALTITUDE]);
+
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
+
+    layouts = osdLayouts();
+    TEST_ASSERT_EQUAL_UINT16(OSD_POS(3, 4) | OSD_VISIBLE_FLAG,
+                             layouts->item_pos[0][OSD_ALTITUDE]);
+    TEST_ASSERT_EQUAL_UINT16(0, layouts->item_pos[0][OSD_CROSSHAIRS]);
+    TEST_ASSERT_EQUAL_UINT16(OSD_POS(7, 9), layouts->item_pos[2][OSD_ALTITUDE]);
+}
+
+/*
+ * A version 20 blob carries fourteen PG blocks and no OSD layout.  It must
+ * still load: the other blocks keep their values and the missing layout block
+ * falls back to the factory positions instead of keeping stale RAM.
+ */
+static void test_v20_blob_without_osd_block_loads(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length = 0;
+    size_t v20Length;
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(paramSet("att_kp", 777, &applied));
+    systemConfig.current_profile_index = 2;
+    osdLayouts()->item_pos[0][OSD_ALTITUDE] = OSD_POS(5, 5) | OSD_VISIBLE_FLAG;
+    TEST_ASSERT_TRUE(storageSave());
+    length = readStored(blob, sizeof(blob));
+
+    /* The writer emits blocks in ascending PG id order, so PG 57 is the tail. */
+    v20Length = length - (STORAGE_PG_HEADER_SIZE + OSD_LAYOUTS_BLOB_SIZE);
+    writeU16(blob + 4, STORAGE_VERSION_OSD_LAYOUTS);
+    writeU16(blob + 6, (uint16_t)(v20Length - BLOB_HEADER_SIZE));
+    writeStored(blob, v20Length);
+
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
+
+    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
+    TEST_ASSERT_EQUAL_INT32(777, value);
+    TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_profile_index);
+    TEST_ASSERT_EQUAL_UINT16(OSD_POS(1, 0) | OSD_VISIBLE_FLAG,
+                             osdLayouts()->item_pos[0][OSD_ALTITUDE]);
+}
+
+/* The factory layout is the INAV pgResetFn_osdLayoutsConfig position table. */
+static void test_osd_layout_factory_defaults(void)
+{
+    osdLayouts()->item_pos[0][OSD_ALTITUDE] = 0;
+    osdLayouts()->item_pos[0][OSD_MAIN_BATT_VOLTAGE] = 0;
+    osdLayoutsReset();
+
+    TEST_ASSERT_EQUAL_UINT16(OSD_POS(1, 0) | OSD_VISIBLE_FLAG,
+                             osdLayouts()->item_pos[0][OSD_ALTITUDE]);
+    TEST_ASSERT_EQUAL_UINT16(OSD_POS(12, 0) | OSD_VISIBLE_FLAG,
+                             osdLayouts()->item_pos[0][OSD_MAIN_BATT_VOLTAGE]);
+    TEST_ASSERT_EQUAL_UINT16(0, osdLayouts()->item_pos[0][OSD_GPS_SPEED]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -656,5 +739,8 @@ int main(void)
     RUN_TEST(test_v11_blob_carries_logic_conditions);
     RUN_TEST(test_v10_blob_without_logic_block_rejected);
     RUN_TEST(test_msp_write_then_save_load_read_back);
+    RUN_TEST(test_osd_layout_round_trip);
+    RUN_TEST(test_v20_blob_without_osd_block_loads);
+    RUN_TEST(test_osd_layout_factory_defaults);
     return UNITY_END();
 }

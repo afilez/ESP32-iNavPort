@@ -29,13 +29,17 @@
  * compiled LED, serial and rx2 defaults (the serial block is rebuilt from the
  * legacy mirrors, the rx2 values stay at their defaults). */
 
-/* Version 20 appends six rate-dynamics bytes to the PG 12 record (20 -> 26
+/* Version 21 appends the OSD layouts block (PG id 57, 1272 bytes).  A version
+ * 20 blob still loads: it carries fourteen blocks, the missing OSD block is
+ * reset to the factory layout, and every other block keeps its value.  Version
+ * 20 appends six rate-dynamics bytes to the PG 12 record (20 -> 26
  * bytes per control-rate profile).  The container, every other block and the
  * legacy segment are unchanged, so a version 19 blob loads through the same
  * reader: PG 12 accepts its 60-byte record and only the new bytes take factory
  * defaults.  Versions older than 19 carry no block region and are discarded
  * wholesale, exactly as before. */
-#define STORAGE_VERSION              20u
+#define STORAGE_VERSION              21u
+#define STORAGE_VERSION_OSD_LAYOUTS  20u
 #define STORAGE_VERSION_V19          19u
 #define STORAGE_VERSION_V18          18u
 #define STORAGE_VERSION_V17          17u
@@ -100,15 +104,24 @@ bool storageErase(void);
     ((size_t)(params) * 4u + LOGIC_CONDITION_BLOB_SIZE + LED_CONFIG_BLOB_SIZE)
 
 /*
- * Version 19 wraps the v16 payload as a legacy segment and appends the fourteen
- * PG blocks: a 2-byte legacyLen, the legacy bytes, a 4-byte CRC of that segment,
- * then one {id u8, ver u8, len u16, crc32 u32} + data per block.
+ * Version 19 wraps the v16 payload as a legacy segment and appends the PG
+ * blocks: a 2-byte legacyLen, the legacy bytes, a 4-byte CRC of that segment,
+ * then one {id u8, ver u8, len u16, crc32 u32} + data per block.  Version 20
+ * carried fourteen blocks (1667 bytes in total); version 21 carries fifteen and
+ * adds the OSD layouts block.
  */
 #define STORAGE_MAX_PARAMS 320u
 /* One 8-byte header per PG block; the count also sizes s_pgBlocks[]. */
-#define STORAGE_PG_BLOCK_COUNT 14u
+#define STORAGE_PG_BLOCK_COUNT 15u
 #define STORAGE_PG_HEADER_SIZE 8u
+/* v20 wire shape, frozen so the v20 compatibility bound never moves. */
+#define STORAGE_V20_PG_BLOCK_COUNT 14u
+#define STORAGE_V20_BLOCK_BLOB_TOTAL 1667u
 #define STORAGE_V20_PAYLOAD_MAX                                               \
+    (2u + STORAGE_V16_BLOB_LENGTH(STORAGE_MAX_PARAMS) + 4u +                   \
+     STORAGE_V20_BLOCK_BLOB_TOTAL +                                            \
+     STORAGE_V20_PG_BLOCK_COUNT * STORAGE_PG_HEADER_SIZE)
+#define STORAGE_V21_PAYLOAD_MAX                                               \
     (2u + STORAGE_V16_BLOB_LENGTH(STORAGE_MAX_PARAMS) + 4u +                   \
      PG_BLOCK_BLOB_SIZE_TOTAL + STORAGE_PG_BLOCK_COUNT * STORAGE_PG_HEADER_SIZE)
 

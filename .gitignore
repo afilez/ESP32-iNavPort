@@ -45,8 +45,11 @@ bench/*/build*/
 # FC target build artifacts
 build_fc/
 build_ibus2/
-sdkconfig.fc_c6_gy87
-sdkconfig.brg_c6_lp_msp_ibus2_pwm
+
+# tools/target.sh: one build tree per TARGET, one derived sdkconfig per TARGET
+build-targets/
+sdkconfig.*
+!sdkconfig.defaults
 
 # Parallel task copies (tools/work.sh)
 .work/
