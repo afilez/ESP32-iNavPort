@@ -8,6 +8,12 @@ produces false positives); CLI commands are matched by the string in the
 command table. Local macros are read from `main/protocol/msp/msp_fc.c` and
 `main/protocol/msp/*.h`.
 
+**Evidence level: source-derived, not measured.** Every size and field value
+below is derived from source code. There is no iNav 8.0 wire capture and no
+archived `msp_probe.py sweep` output for either side in this repository, so
+none of these numbers proves wire-level alignment. They identify candidates;
+a capture on both sides is required to confirm or refute each one.
+
 This document records facts only. It does not decide whether a missing command
 is required; that decision belongs to the feature scope.
 
@@ -123,3 +129,6 @@ iNav 7.1 names; iNav 8.0 exposes `control_profile`, `mixer_profile` and
 - Configurator-side behaviour for every missing command.
 - Whether a missing command is needed by this bridge target.
 - Wire lengths for the 34 missing ids; only their absence is established.
+- Actual iNav 8.0 replies: no iNav runtime or SITL capture exists here.
+- Actual local replies: no archived `msp_probe.py sweep` output exists here.
+- Every size in the implementation table is source-derived, not measured.
