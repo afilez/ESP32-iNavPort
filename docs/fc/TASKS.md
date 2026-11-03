@@ -1,9 +1,10 @@
-# Task Board — Parallel Work
+# Task Board (historical)
 
-Workflow: `docs/fc/workflow-parallel.md`
-Tool: `tools/work.sh`
-Claimed files are exclusive. One row = one claim = one task copy at
-`.work/<id>/`.
+The parallel `.work/` workflow (`tools/work.sh`,
+`docs/fc/workflow-parallel.md`) was retired on 2026-11-03 and both files were
+removed. The rows below are kept as an immutable record of completed work; the
+`Status` column is the authoritative field. New work is tracked directly in the
+integration tree.
 
 Open Configurator page defects are tracked in
 [`configurator-issues.md`](configurator-issues.md); bench hardware findings in
@@ -108,13 +109,12 @@ Open Configurator page defects are tracked in
 | MERGED | patch applied and the integration tree passed `tools/verify.sh` |
 | BLOCKED | stopped: failing gate, contract gap, or waiting on a shared file, with the reason in the row |
 
-`tools/work.sh round` processes TODO/IN_REVIEW rows in table order and uses
-`Depends on` to hold a row whose dependency is not MERGED yet. A row moves to
-MERGED only after `tools/work.sh merge` applies the patch and
-`tools/verify.sh` exits 0 in the integration tree; a failed merge is rolled
-back and recorded in `.work/failures.log` without stopping the round. A row
-that is BLOCKED keeps its task copy for inspection. `Round` is the round number
-the row was last processed in; it is informational.
+The retired workflow used `work.sh round` to process TODO/IN_REVIEW rows in
+table order, held a row whose `Depends on` was not MERGED, and moved a row to
+MERGED only after the patch applied and `tools/verify.sh` exited 0. Failed
+merges were rolled back and recorded in the work log. A row left BLOCKED kept
+its task copy for inspection. `Round` is the round number the row was last
+processed in; it is informational.
 
 ## Shared-file queue
 

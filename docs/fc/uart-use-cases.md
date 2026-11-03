@@ -3,7 +3,7 @@
 Status: reference
 Applies to: ESP32-C6 (ESP-IDF) and STM32F401/F411 (bare-metal)
 Related: `docs/fc/components/rx-abstraction.md`,
-`docs/crsf_pwm_target_design.md` §2.2, `docs/fc/workflow-parallel.md`
+`docs/crsf_pwm_target_design.md` §2.2
 
 The firmware has three business UARTs on ESP32-C6 and two on STM32F401/F411.
 Which role each port carries is a deployment choice made from persisted
@@ -216,8 +216,9 @@ Two things are hardware or boot-configuration facts, not missing code:
 The receiver provider selection and the `rxInit` binding are described in
 `docs/fc/components/rx-abstraction.md` (S1 evidence draft:
 `docs/fc/evidence/S1/rx-abstraction.md`). The pin budget is in
-`docs/crsf_pwm_target_design.md` §2.2. The worktree and gate process that
-produced the host and bench evidence is `docs/fc/workflow-parallel.md`.
+`docs/crsf_pwm_target_design.md` §2.2. The parallel worktree and gate process
+that produced the host and bench evidence was retired on 2026-11-03; its
+records remain in the `docs/fc/TASKS.md` history and in git history.
 
 ## 7. Host-side TCP bridge for the Configurator
 

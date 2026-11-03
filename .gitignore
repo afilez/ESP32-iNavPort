@@ -37,6 +37,10 @@ __pycache__/
 .cache/
 test/build/
 stm32f401/cmake_install.cmake
+Testing/
+
+# Standalone bench project build trees
+bench/*/build*/
 
 # FC target build artifacts
 build_fc/
