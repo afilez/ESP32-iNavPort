@@ -16,7 +16,7 @@
 |---|---|---|
 | **dispatch（主）** | iNav 源码中 `case MSP*:` 的命令号集合，即实际能被处理的命令 | **215** |
 | header | 4 个头文件 `#define MSP* <id>` 的并集，含协议常量、保留位、已定义但不分发的 27 条 | 242 |
-| 本固件 | `main/protocol/msp/msp_fc.c` 的 `s_commands[]` 表条目 | **178** |
+| 本固件 | `main/protocol/msp/msp_fc.c` 的 `s_commands[]` 表条目 | **185** |
 
 header 口径的文件清单：
 
@@ -54,29 +54,23 @@ inav/src/main/msp/msp_protocol_v2_sensor.h
 ```
 iNav dispatch      : 215
 iNav header        : 242
-本固件             : 178
-缺（dispatch 口径） :  41
-缺（header 口径）   :  66
+本固件             : 185
+缺（dispatch 口径） :  34
+缺（header 口径）   :  59
 本固件独有          :   4
 ```
 
-### 2.1 缺失 41 条：全部被 iNav 的 FEATURE 宏包住
-
-判据：iNav 关闭该 FEATURE 时，`case` 整个消失，命令落到 `default` 返回“未处理”，
-上层回 UNSUPPORTED。本固件没有对应子系统，保持不注册即与该构建一致。
+### 2.1 缺失 34 条：全部被 iNav 的 FEATURE 宏包住
 
 | 命令 | iNav 条件宏 | 本固件 |
 |---|---|---|
 | `MSP_WP_MISSION_LOAD` / `_SAVE` (0x0012/0x0013) | `NAV_NON_VOLATILE_WAYPOINT_STORAGE` | 无导航 |
 | `MSP_DATAFLASH_READ` / `_ERASE` (0x0047/0x0048) | `USE_FLASHFS` | 无 FlashFS |
-| `MSP_SET_OSD_CONFIG` (0x0055) | `USE_OSD` | 无 OSD |
-| `MSP_OSD_CHAR_WRITE` (0x0057) | `USE_OSD` | 无 OSD |
+| `MSP_OSD_CHAR_WRITE` (0x0057) | `USE_OSD` | 字体写入需要 max7456 字符 ROM，硬件不一致 |
 | `MSP_NAV_STATUS` (0x0079) | `USE_GPS` | 无 GPS / 导航 |
 | `MSP_BATTERY_STATE` (0x0082) | `USE_DJI_HD_OSD` 或 `USE_MSP_DISPLAYPORT` | 无图传 OSD |
-| `MSP_GPSSVINFO` (0x00A4) | `USE_GPS` | 无 GPS |
-| `MSP_SET_RAW_GPS` (0x00C9) | `USE_GPS` | 无 GPS |
-| `MSP2_SENSOR_RANGEFINDER` … `HEADTRACKER` (0x1F01..0x1F07) | 各自 `USE_*_MSP` | 无外部 MSP 传感器链 |
-| `MSP2_INAV_OSD_LAYOUTS` … `_SET_PREFERENCES` (0x2012..0x2017) | `USE_OSD` | 无 OSD |
+| `MSP_GPSSVINFO` (0x00A4) / `MSP_SET_RAW_GPS` (0x00C9) | `USE_GPS` | 无 GPS |
+| `MSP2_SENSOR_*` (0x1F01..0x1F07) | 各自 `USE_*_MSP` | 无外部 MSP 传感器链 |
 | `MSP2_SET_BLACKBOX_CONFIG` (0x201B) | `USE_BLACKBOX` | 无黑匣子 |
 | `MSP2_INAV_TEMP_SENSOR_CONFIG` / `_SET_` (0x201C/0x201D) | `USE_TEMPERATURE_SENSOR` | 无温度传感器 |
 | `MSP2_INAV_OPFLOW_CALIBRATION` (0x2032) | `USE_OPFLOW` | 无光流 |
@@ -85,7 +79,7 @@ iNav header        : 242
 | `MSP2_INAV_ESC_RPM` / `_TELEM` (0x2040/0x2041) | `USE_ESC_SENSOR` | 无 iNav ESC sensor 框架 |
 | `MSP2_INAV_FW_APPROACH` / `_SET_` (0x204A/0x204B) | `USE_FW_AUTOLAND` | 无固定翼自动着陆 |
 | `MSP2_INAV_GPS_UBLOX_COMMAND` (0x2050) | `USE_GPS_PROTO_UBLOX` | 无 GPS |
-| `MSP2_INAV_CUSTOM_OSD_ELEMENTS` / `_ELEMENT` / `_SET_` (0x2100..0x2102) | `USE_PROGRAMMING_FRAMEWORK` + `USE_OSD` | 无 OSD / 编程框架 |
+| `MSP2_INAV_CUSTOM_OSD_ELEMENTS` / `_ELEMENT` / `_SET_` (0x2100..0x2102) | `USE_PROGRAMMING_FRAMEWORK` + `USE_OSD` | 无编程框架 |
 
 ### 2.2 header 有定义但 iNav 不分发（25 条，本固件均未实现）
 
@@ -105,10 +99,6 @@ iNav header        : 242
 0x00CB MSP_SET_BOX
 ```
 
-这 25 条加上 §2.1 的 41 条，等于 header 口径的 66 条差额。
-`0x00EF`/`0x00F0`（`MSP_SET_ACC_TRIM`/`MSP_ACC_TRIM`）也属于“iNav 定义但不分发”，
-但本固件实现了它们，所以计入 §2.3 而不是这里。
-
 ### 2.3 本固件独有 4 条
 
 | 命令号 | 本固件 | iNav 8.0.0 |
@@ -118,24 +108,23 @@ iNav header        : 242
 | `0x00EF` | `MSP_SET_ACC_TRIM` | 有定义、不分发 |
 | `0x00F0` | `MSP_ACC_TRIM` | 有定义、不分发 |
 
-### 2.4 新增 39 条的返回策略
+### 2.4 OSD 子系统（`main/osd/`）
 
-39 条 = §2.1 之外的所有无条件命令（仅被 `QSPI_BOOT_LOADER` 包裹，普通构建存在）。
+板上没有 max7456，但 HIL 插件需要显示 OSD，Configurator 需要读写布局，所以实现了
+一个 max7456 兼容的 16×30 字符网格：
 
-| 策略 | 命令 | 行为 |
-|---|---|---|
-| 读真实配置 | `MSP_LOOP_TIME`、`MSP_RTC`、`MSP2_COMMON_TZ`、`MSP_VOLTAGE_METER_CONFIG`、`MSP_SERVO_MIX_RULES` | 从参数表/混控表取值 |
-| 写真实配置 | `MSP_SET_LOOP_TIME`、`MSP_SET_RTC`、`MSP2_COMMON_SET_TZ`、`MSP_SET_VOLTAGE_METER_CONFIG`、`MSP_SET_SERVO_MIX_RULE`、`MSP_SET_SENSOR_ALIGNMENT` | 写参数并由 `sensorBusSetMagAlign()` 刷新缓存 |
-| 有长度校验、无存储 | `MSP_SET_NAV_POSHOLD`、`MSP_SET_RTH_AND_LAND_CONFIG`、`MSP_SET_FW_CONFIG`、`MSP_SET_WP`、`MSP2_COMMON_SET_RADAR_POS` | 长度不符回 ERROR，符合则 ACK |
-| 固定尺寸零块 | `MSP_SDCARD_SUMMARY`(11)、`MSP_BLACKBOX_CONFIG`(4)、`MSP2_BLACKBOX_CONFIG`(10)、`MSP_OSD_CONFIG`(1)、`MSP_NAV_POSHOLD`(13)、`MSP_RTH_AND_LAND_CONFIG`(21)、`MSP_FW_CONFIG`(12)、`MSP_WP_GETINFO`(4)、`MSP_TX_INFO`(2)、`MSP2_INAV_OPTICAL_FLOW`(9)、`MSP2_ADSB_VEHICLE_LIST`(10)、`MSP_DEBUG`(8) | 按 iNav 线宽返回 0 |
-| 空 payload | `MSP_POSITION_ESTIMATION_CONFIG`、`MSP2_INAV_MC_BRAKING` | iNav 在功能关闭时 0 字节 |
-| 错误 | `MSP2_INAV_SET_MC_BRAKING`、`MSP2_BETAFLIGHT_BIND`、`MSP2_INAV_SET_TIMER_OUTPUT_MODE` | iNav 在对应功能关闭/条件不满足时回 ERROR |
-| 重置 | `MSP_RESET_CONF` | armed 时 ERROR，否则重置参数/PG 并保存 |
-| 其他 | `MSP_SET_HEAD`、`MSP_SET_TX_INFO`、`MSP_WP`、`MSP2_INAV_OUTPUT_MAPPING_EXT`、`MSP2_INAV_SET_TIMER_OUTPUT_MODE` | 读请求号/本地输出槽 |
+| 组件 | 说明 |
+|---|---|
+| 元素枚举 | 159 项，顺序与 iNav `io/osd.h` `osd_items_e` 完全一致 |
+| 布局 | `item_pos[4][159]`，默认值取自 `pgResetFn_osdLayoutsConfig` |
+| 渲染 | 有数据源的元素绘制真实值（高度/空速/姿态/航向/油门/RSSI/计时），无数据源保持空白 |
+| MSP | `MSP_OSD_CONFIG`(332 B)、`MSP_SET_OSD_CONFIG`、`MSP2_INAV_OSD_LAYOUTS`、`MSP2_INAV_OSD_SET_LAYOUT_ITEM`、`MSP2_INAV_OSD_ALARMS`(28 B)/`_SET_`(24 B)、`MSP2_INAV_OSD_PREFERENCES`(9 B)/`_SET_` |
+| HIL | status 清掉 bit5/bit4，`MSP_SIMULATOR` 按 iNav `mspWriteSimulatorOSD` 的 RLE 发送，光标跨请求推进 |
+
+板级实测：`MSP_OSD_CONFIG` 回 332 B（首字节 1 = MAX7456）；`MSP_SIMULATOR` 回 424 B，
+status `0x80`，`255/16/30/0/0` 后是 `00 05 20 30 6d` 等 RLE 段。
 
 ### 2.5 宽度核对（已实现命令的抽样）
-
-核对方式：本固件取 `s_commands[]` 的 size 字段；iNav 数对应 `case` 里 `sbufWrite*` 的总宽度。
 
 | 命令 | iNav | 本固件 | 结论 |
 |---|---|---|---|
@@ -147,6 +136,8 @@ iNav header        : 242
 | MSP_RC | `channelCount×2`（动态） | `MSP_FC_RC_CHANNELS×2`=32 | 数值对齐，依据不同 |
 | MSP_MOTOR | 16（U16×8） | 16 | 对齐 |
 | MSP_SIMULATOR | 424（`TMSPSimulatorFromINAV`） | 424 | 对齐 |
+| MSP_OSD_CONFIG | 332 | 332 | 对齐 |
+| MSP2_INAV_OSD_ALARMS | 28 | 28 | 对齐 |
 
 ---
 
@@ -316,7 +307,7 @@ sed -n '/s_defaultCommands\[\]/,/^};/p' main/cli/console.c \
 
 ## 7. 状态
 
-- MSP：dispatch 215 中已实现 174，缺 41（全部为 FEATURE 宏命令）；另有本固件独有 4 条。
+- MSP：dispatch 215 中已实现 181，缺 34（全部为 FEATURE 宏命令）；另有本固件独有 4 条。
 - CLI 参数：683 中名字命中 93，本固件独有 162（全部已判定归属），iNav 独有 590（按功能逐组判定，见 §3.3）。
 - CLI 命令：69 中已实现 60，缺 9（全部为功能/硬件开关命令）；本固件独有 10。
 - 已修复 4 项（§5），其余为未实现功能，未做取舍。
