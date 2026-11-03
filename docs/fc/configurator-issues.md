@@ -192,16 +192,17 @@ claimed. Treat them as untested, not as passing.
 
 ## 2026-11-04 update (firmware `5604e8b`)
 
-Neither entry is closed: per the rule at the top, a page is closed only after
-re-testing the page itself.
+CFG-011 is still open; its page re-test is not recorded. CFG-002's code path is
+fixed, but its page re-test is also still unrecorded.
 
 ### CFG-002 — Mixer rules and Logic Condition 0
 
 Cause: the `mix_N_*` parameter table duplicated the servo mixer and pinned
-`targetChannel` to the rule index. It has been removed; the servo mixer
-(`mixerProfiles`, PG 20, MSP `0x2021`, CLI `smix`) is now the only source.
-A rule-2 write (`target=2`, `input=ROLL`) survived save and reboot over MSP.
-Page re-test pending.
+`targetChannel` to the rule index. `1124abb` already made the mixer state
+persist and added the 0x2021 condition-wire regression test
+(`test_msp_fc.c:2685`); `5604e8b` removed `mix_*` so PG 20 / MSP `0x2021` / CLI
+`smix` is the only source. A rule-2 write (`target=2`, `input=ROLL`) survived
+save and reboot over MSP. Page re-test pending.
 
 ### CFG-011 — OSD page and layout editing
 

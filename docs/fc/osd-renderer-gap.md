@@ -9,9 +9,11 @@ Target: `FC_C6_GY87`
 The OSD **element table** is a faithful copy of iNav 8.0.0: 160 enum entries,
 zero index differences. The **renderer** is not: `renderItem()` in
 `main/osd/osd.c` implements 14 of the 159 elements. The remaining 145 can be
-placed in a layout and are transmitted to the Configurator, then stay blank
-forever because no case exists. For some of them a data source already exists
-but is never read; for others no accessor exists at all.
+placed in a layout, are transmitted to the Configurator, and are streamed to
+the X-Plane HIL through the MSP_SIMULATOR reply (`writeSimulatorOsd()`,
+`msp_fc.c:3266`, 400-byte OSD segment). They then stay blank forever because no
+case exists. For some of them a data source already exists but is never read;
+for others no accessor exists at all.
 
 This is a port-coverage gap, not a protocol mismatch. Layout editing is
 therefore capable of producing an OSD that looks almost empty.

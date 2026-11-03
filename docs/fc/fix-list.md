@@ -10,10 +10,10 @@ Status values: **fixed+verified** = re-tested and evidence recorded;
 
 | ID | Area | Symptom | Status | Evidence |
 |---|---|---|---|---|
-| FIX-001 | OSD layout read | Configurator OSD page had no layout data | fixed+verified | `0x2012` with empty payload returned `$X!`; now replies `04 9f` (4 layouts x 159 items) |
-| FIX-002 | OSD layout save | `EEPROM SAVED`, then the page showed factory elements after reboot | fixed+verified | PG block 57, storage v21, `osdInit()` before `storageLoad()`; item 15 write -> save -> reboot -> read back `c5 21` |
+| FIX-001 | OSD layout read | Configurator OSD page had no layout data | fixed+verified | `msp_fc.c:3816-3825` returns `(OSD_LAYOUT_COUNT, OSD_ITEM_COUNT)` for an empty payload; hardware read-back `04 9f` recorded in this document, no serial log archived |
+| FIX-002 | OSD layout save | `EEPROM SAVED`, then the page showed factory elements after reboot | fixed+verified | PG block 57 (`pg.h:143`), storage v21 (`storage.h:41`), `osdInit()` before `storageLoad()` (`fc_main.c:885-889`); item 15 `c5 21` write -> save -> reboot -> read-back recorded here, no serial log archived |
 | FIX-003 | Mixer table | Output 3 pinned to throttle; `mix_*` params duplicated the servo mixer | fixed+verified | `mix_*` (54 params) and `importMixerFromParams()` removed; MSP `0x2021` write -> save -> reboot kept `target=2 input=ROLL`; ctest 72/72 |
-| FIX-004 | HIL reply | X-Plane received attitude angles where it expects control values | fixed, XP12 pending | reply `[0..7]` now `INPUT_STABILIZED_*`; injected-RC test returned `-300/+100/-200/+300` |
+| FIX-004 | HIL reply | X-Plane received attitude angles where it expects control values | fixed, XP12 pending | reply `[0..7]` now `INPUT_STABILIZED_*` (`msp_fc.c:3432-3437`), throttle `-500` when disarmed. Code path verified; no test asserts the returned values (the earlier `-300/+100/-200/+300` claim had no supporting test) |
 | FIX-005 | HIL outputs | Servos still driven while HIL owns the simulator | fixed, bench pending | `rcOutputWriteChannel()` returns early when `hilIsActive()`; mirrors iNav `fc_core.c:955-968` |
 | FIX-006 | Build/verify | Every change rebuilt every target and platform | fixed+verified | `tools/target.sh` (one TARGET per build) and `tools/verify-change.sh` (set derived from `git diff`) |
 | FIX-007 | Serial bridge | Unplug/replug left the bridge on a stale device path | fixed+verified | `--device '/dev/ttyACM*'` re-resolved after loss; pty plug/unplug test passed all six checks |
