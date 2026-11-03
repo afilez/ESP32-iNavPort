@@ -179,11 +179,18 @@ Mechanism of the symptoms:
    the block, and the reset path re-imported `mix_*` over whatever the
    Configurator had written through MSP `0x2021`.
 3. The Configurator's condition column showed `Logic Condition 0` and reverted
-   after save/reboot. The parameter default for `mix_N_condition` was `-1`
-   (`param_defaults.c` before removal), which reads back as wire `0xFF`, so
-   the page-side display of "0" is **not** explained by the parameter defaults
-   and has no reproduction in this repository; the Configurator element table
-   is not part of this tree.
+   after save/reboot. This is a **separate defect from the output binding** and
+   is not explained by `mix_*`: the parameter default was `-1`, the factory
+   reset writes `conditionId = -1` on all 32 slots of both profiles
+   (`pg.c:196-202`), the 0x2020 read emits wire `0xFF` for that value
+   (`msp_fc.c:1172-1175`), and the 0x2021 setter accepts `-1..63`
+   (`msp_fc.c:1219-1223`). The PG 20 blob is 400 bytes with a
+   `_Static_assert` against `sizeof(mixerProfiles)` (`pg.c:47-48`), so the
+   field is not truncated on save/load. Firmware-side reproduction is
+   therefore ruled out; the remaining suspect is the Configurator's
+   interpretation of entry[5], and that table is not in this repository.
+   Treat the earlier "mix_* duplication caused Logic Condition 0" note as an
+   unverified attribution.
 
 Fix: `5604e8b` deleted the `mix_*` table and `importMixerFromParams()`. PG 20,
 MSP `0x2021` and CLI `smix` are the only writers. Regression coverage:

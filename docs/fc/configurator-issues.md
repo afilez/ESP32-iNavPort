@@ -197,12 +197,19 @@ fixed, but its page re-test is also still unrecorded.
 
 ### CFG-002 — Mixer rules and Logic Condition 0
 
-Cause: the `mix_N_*` parameter table duplicated the servo mixer and pinned
-`targetChannel` to the rule index. `1124abb` already made the mixer state
-persist and added the 0x2021 condition-wire regression test
-(`test_msp_fc.c:2685`); `5604e8b` removed `mix_*` so PG 20 / MSP `0x2021` / CLI
-`smix` is the only source. A rule-2 write (`target=2`, `input=ROLL`) survived
-save and reboot over MSP. Page re-test pending.
+Two defects were recorded as one. The output-binding defect is fixed: the
+`mix_N_*` table set `targetChannel` to the rule index, and default rule 2
+(`src = 4`, throttle) pinned output index 2. `5604e8b` removed `mix_*` so PG 20
+/ MSP `0x2021` / CLI `smix` is the only source; a rule-2 write (`target=2`,
+`input=ROLL`) survived save and reboot over MSP.
+
+The `Logic Condition 0` display is a separate, still-unresolved item. Firmware
+reproduction is ruled out: factory reset writes `conditionId = -1` on all
+slots (`pg.c:196-202`), 0x2020 reads that back as wire `0xFF`
+(`msp_fc.c:1172-1175`), the setter accepts `-1..63` (`msp_fc.c:1219-1223`), and
+the 400-byte PG 20 blob has a `_Static_assert` against `sizeof(mixerProfiles)`.
+The remaining suspect is the Configurator's interpretation of entry[5], which
+is not in this repository. Page re-test pending.
 
 ### CFG-011 — OSD page and layout editing
 
