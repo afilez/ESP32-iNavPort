@@ -447,6 +447,67 @@ static void test_per_axis_limit_applies_to_zero_dt_output(void)
                             pidUpdate(&state, &terms, Q16(100.0), 0, 0));
 }
 
+/*
+ * iNav flight/pid.c:738-745 applyItermLimiting(): while the limit is active
+ * the accumulator is clamped to the magnitude captured on the last unfrozen
+ * update; while it is inactive that magnitude follows |integ|.
+ */
+static void test_iterm_limit_freezes_at_the_captured_magnitude(void)
+{
+    pidState_t state;
+    pidTerms_t terms;
+    q16_t frozen;
+
+    memset(&state, 0, sizeof(state));
+    pidTerms(&terms, 0.0, 1.0, 0.0, 0.0);
+    pidStateReset(&state);
+
+    for (int i = 0; i < 2; i++) {
+        pidUpdate(&state, &terms, Q16(1.0), 0, 100000);
+    }
+    frozen = state.integ;
+    TEST_ASSERT_TRUE(frozen > 0);
+    TEST_ASSERT_EQUAL_INT32(frozen, state.integLimit);
+
+    pidStateSetItermLimitActive(&state, true);
+    for (int i = 0; i < 5; i++) {
+        pidUpdate(&state, &terms, Q16(4.0), 0, 100000);
+    }
+    TEST_ASSERT_EQUAL_INT32(frozen, state.integ);
+    TEST_ASSERT_EQUAL_INT32(frozen, state.integLimit);
+
+    for (int i = 0; i < 5; i++) {
+        pidUpdate(&state, &terms, Q16(-4.0), 0, 100000);
+    }
+    TEST_ASSERT_EQUAL_INT32(-frozen, state.integ);
+
+    pidStateSetItermLimitActive(&state, false);
+    pidUpdate(&state, &terms, Q16(1.0), 0, 100000);
+    TEST_ASSERT_EQUAL_INT32(state.integ >= 0 ? state.integ : -state.integ,
+                            state.integLimit);
+}
+
+/* Activated before the first step: the frozen magnitude is zero. */
+static void test_iterm_limit_active_before_any_windup_holds_zero(void)
+{
+    pidState_t state;
+    pidTerms_t terms;
+
+    memset(&state, 0, sizeof(state));
+    pidTerms(&terms, 0.0, 1.0, 0.0, 0.0);
+    pidStateReset(&state);
+
+    pidStateSetItermLimitActive(&state, true);
+    for (int i = 0; i < 5; i++) {
+        pidUpdate(&state, &terms, Q16(4.0), 0, 100000);
+    }
+    TEST_ASSERT_EQUAL_INT32(0, state.integ);
+
+    pidStateSetItermLimitActive(&state, false);
+    pidUpdate(&state, &terms, Q16(1.0), 0, 100000);
+    TEST_ASSERT_TRUE(state.integ > 0);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -469,5 +530,7 @@ int main(void)
     RUN_TEST(test_reset_preserves_per_axis_limit);
     RUN_TEST(test_out_of_range_limit_uses_module_default);
     RUN_TEST(test_per_axis_limit_applies_to_zero_dt_output);
+    RUN_TEST(test_iterm_limit_freezes_at_the_captured_magnitude);
+    RUN_TEST(test_iterm_limit_active_before_any_windup_holds_zero);
     return UNITY_END();
 }

@@ -21,7 +21,10 @@
 #include "control/control.h"
 #include "control/mixer.h"
 #include "fc/controlrate_profile.h"
+#include "fc/rc_modes.h"
+#include "fc/runtime_config.h"
 #include "fake_clock.h"
+#include "fake_rx.h"
 #include "hal_pwm.h"
 #include "math/rc_curves.h"
 #include "mock_pwm.h"
@@ -156,6 +159,7 @@ void setUp(void)
     (void)paramInit();
     pgResetAll();
     fakeClockReset(1000U);
+    fakeRxReset();
     memset(&s_imuSample, 0, sizeof(s_imuSample));
     s_imuSample.timestampMs = fakeClockNowMs();
     s_imuSampleValid = true;
@@ -1381,6 +1385,126 @@ static void test_store_pid_profile_only_touches_active_copy(void)
     setConfigProfile(0);
 }
 
+/*
+ * Full anti-windup matrix: three handling types x throttle x stick centre.
+ * Each case seeds an integrator, runs the same state-machine step fc_main runs
+ * (processAntiWindup -> controlSetItermLimitActive), then one attitude tick,
+ * and classifies the result: reset to a single step, frozen at the wound
+ * magnitude, or still growing.
+ */
+typedef enum {
+    AW_EXPECT_RESET,
+    AW_EXPECT_FREEZE,
+    AW_EXPECT_GROW
+} awExpect_t;
+
+typedef struct {
+    airmodeHandlingType_e handling;
+    uint16_t throttleUs;
+    bool centered;
+    bool airmodeActive;
+    bool deactivated;
+    awExpect_t expected;
+} awCase_t;
+
+#define AW_RX_ROLL     0
+#define AW_RX_PITCH    1
+#define AW_RX_THROTTLE 2
+
+static const awCase_t s_awCases[] = {
+    /* STICK_CENTER (fc_core.c:765-783). */
+    {AIRMODE_STICK_CENTER, 800u,  true,  true,  false, AW_EXPECT_FREEZE},
+    {AIRMODE_STICK_CENTER, 800u,  false, true,  false, AW_EXPECT_GROW},
+    {AIRMODE_STICK_CENTER, 800u,  true,  false, false, AW_EXPECT_RESET},
+    {AIRMODE_STICK_CENTER, 1200u, true,  true,  false, AW_EXPECT_GROW},
+    {AIRMODE_STICK_CENTER, 1200u, false, true,  false, AW_EXPECT_GROW},
+    /* STICK_CENTER_ONCE (fc_core.c:784-803). */
+    {AIRMODE_STICK_CENTER_ONCE, 800u,  true,  true,  false, AW_EXPECT_FREEZE},
+    {AIRMODE_STICK_CENTER_ONCE, 800u,  false, true,  false, AW_EXPECT_GROW},
+    {AIRMODE_STICK_CENTER_ONCE, 800u,  true,  true,  true,  AW_EXPECT_GROW},
+    {AIRMODE_STICK_CENTER_ONCE, 800u,  true,  false, false, AW_EXPECT_RESET},
+    {AIRMODE_STICK_CENTER_ONCE, 1200u, false, true,  false, AW_EXPECT_GROW},
+    /* THROTTLE_THRESHOLD (fc_core.c:804-812). */
+    {AIRMODE_THROTTLE_THRESHOLD, 800u,  false, false, false, AW_EXPECT_RESET},
+    {AIRMODE_THROTTLE_THRESHOLD, 800u,  false, true,  false, AW_EXPECT_GROW},
+    {AIRMODE_THROTTLE_THRESHOLD, 1200u, false, false, false, AW_EXPECT_GROW},
+    {AIRMODE_THROTTLE_THRESHOLD, 1200u, false, true,  false, AW_EXPECT_GROW},
+};
+
+static void setAntiWindupRx(uint16_t throttleUs, bool centered)
+{
+    fakeRxSetChannel(AW_RX_THROTTLE, throttleUs);
+    fakeRxSetChannel(AW_RX_ROLL,
+                     centered ? RC_CHANNEL_CENTER_US : 1700u);
+    fakeRxSetChannel(AW_RX_PITCH, RC_CHANNEL_CENTER_US);
+}
+
+static void runAntiWindupCase(const awCase_t *testCase)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+    attitudeSnapshot_t attitude;
+    controlPidDebug_t debug;
+    q16_t stepInteg;
+    q16_t woundInteg;
+    q16_t afterInteg;
+
+    makeChannels(&channels, 1000, 1000);
+    makeInactiveVerdict(&verdict);
+    makeLevelAttitude(&attitude);
+    armManual(&channels, &verdict);
+
+    /* A sustained roll error gives the integrator something to wind. */
+    channels.us[0] = 1700;
+    channels.us[1] = RC_CHANNEL_CENTER_US;
+    channels.us[2] = 1000;
+    channels.us[4] = 2000;
+    controlSetMode(OUTPUT_MODE_STAB);
+
+    rcControlsConfig.airmodeHandlingType = (uint8_t)testCase->handling;
+    stateFlags = MULTIROTOR |
+                 (testCase->airmodeActive ? AIRMODE_ACTIVE : 0u) |
+                 (testCase->deactivated ? ANTI_WINDUP_DEACTIVATED : 0u);
+
+    controlResetPidAccumulators();
+    processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+    TEST_ASSERT_TRUE(controlGetPidDebug(&debug));
+    stepInteg = debug.roll.integ;
+    TEST_ASSERT_TRUE(stepInteg > 0);
+
+    for (int i = 0; i < 20; i++) {
+        processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+    }
+    TEST_ASSERT_TRUE(controlGetPidDebug(&debug));
+    woundInteg = debug.roll.integ;
+    TEST_ASSERT_TRUE(woundInteg > stepInteg);
+
+    setAntiWindupRx(testCase->throttleUs, testCase->centered);
+    processAntiWindup();
+    controlSetItermLimitActive(STATE(ANTI_WINDUP) != 0);
+    processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+    TEST_ASSERT_TRUE(controlGetPidDebug(&debug));
+    afterInteg = debug.roll.integ;
+
+    if (testCase->expected == AW_EXPECT_RESET) {
+        TEST_ASSERT_FALSE(STATE(ANTI_WINDUP));
+        TEST_ASSERT_EQUAL_INT32(stepInteg, afterInteg);
+    } else if (testCase->expected == AW_EXPECT_FREEZE) {
+        TEST_ASSERT_TRUE(STATE(ANTI_WINDUP));
+        TEST_ASSERT_EQUAL_INT32(woundInteg, afterInteg);
+    } else {
+        TEST_ASSERT_FALSE(STATE(ANTI_WINDUP));
+        TEST_ASSERT_EQUAL_INT32(woundInteg + stepInteg, afterInteg);
+    }
+}
+
+static void test_antiwindup_matrix_moves_the_live_integrator(void)
+{
+    for (size_t i = 0; i < sizeof(s_awCases) / sizeof(s_awCases[0]); i++) {
+        runAntiWindupCase(&s_awCases[i]);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1429,5 +1553,6 @@ int main(void)
     RUN_TEST(test_coordinated_turn_requires_stab_mode);
     RUN_TEST(test_set_config_profile_loads_active_pid_and_limits);
     RUN_TEST(test_store_pid_profile_only_touches_active_copy);
+    RUN_TEST(test_antiwindup_matrix_moves_the_live_integrator);
     return UNITY_END();
 }

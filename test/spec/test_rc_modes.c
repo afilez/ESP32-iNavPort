@@ -53,6 +53,23 @@ uint16_t rxGetChannelValue(uint8_t channel)
     return s_rx.us[channel];
 }
 
+/*
+ * Doubles for the two modules test_rc_modes does not link: the control mode
+ * and the PID accumulator reset hook.  rc_modes.c declares both weak.
+ */
+static outputMode_t s_controlMode;
+static int s_pidResetCount;
+
+outputMode_t controlGetMode(void)
+{
+    return s_controlMode;
+}
+
+void controlResetPidAccumulators(void)
+{
+    s_pidResetCount++;
+}
+
 static void setAux(uint8_t auxIndex, uint16_t us)
 {
     s_rx.us[NON_AUX_CHANNEL_COUNT + auxIndex] = us;
@@ -90,6 +107,8 @@ void setUp(void)
     stateFlags = 0;
     s_armed = false;
     s_mincheck = 885u;
+    s_controlMode = OUTPUT_MODE_STAB;
+    s_pidResetCount = 0;
     memset(&rcControlsConfig, 0, sizeof(rcControlsConfig));
     rcControlsConfig.airmodeHandlingType = AIRMODE_STICK_CENTER;
     rcControlsConfig.airmodeThrottleThreshold = 1150u;
@@ -837,6 +856,163 @@ static void test_airmode_multirotor_unknown_handling_disables(void)
     TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
 }
 
+static void setAntiWindupInputs(uint16_t throttle, uint16_t roll,
+                                uint16_t pitch)
+{
+    s_rx.us[2] = throttle;
+    s_rx.us[0] = roll;
+    s_rx.us[1] = pitch;
+}
+
+static void test_antiwindup_stick_center_matrix(void)
+{
+    stateFlags = MULTIROTOR | AIRMODE_ACTIVE;
+    s_armed = true;
+    rcControlsConfig.airmodeHandlingType = AIRMODE_STICK_CENTER;
+
+    /* Low throttle, airmode active, sticks centred: freeze the I term. */
+    setAntiWindupInputs(800, 1500, 1500);
+    processAntiWindup();
+    TEST_ASSERT_TRUE(STATE(ANTI_WINDUP));
+    TEST_ASSERT_EQUAL_INT(0, s_pidResetCount);
+
+    /* Deflected sticks clear the state without resetting. */
+    setAntiWindupInputs(800, 1525, 1500);
+    processAntiWindup();
+    TEST_ASSERT_FALSE(STATE(ANTI_WINDUP));
+    TEST_ASSERT_EQUAL_INT(0, s_pidResetCount);
+
+    /* Low throttle without airmode resets the accumulators. */
+    stateFlags &= ~AIRMODE_ACTIVE;
+    setAntiWindupInputs(800, 1500, 1500);
+    processAntiWindup();
+    TEST_ASSERT_FALSE(STATE(ANTI_WINDUP));
+    TEST_ASSERT_EQUAL_INT(1, s_pidResetCount);
+
+    /* High throttle only clears the state. */
+    stateFlags |= AIRMODE_ACTIVE;
+    setAntiWindupInputs(1200, 1500, 1500);
+    processAntiWindup();
+    TEST_ASSERT_FALSE(STATE(ANTI_WINDUP));
+    TEST_ASSERT_EQUAL_INT(1, s_pidResetCount);
+}
+
+static void test_antiwindup_centered_deadband_bounds(void)
+{
+    stateFlags = MULTIROTOR | AIRMODE_ACTIVE;
+    s_armed = true;
+    rcControlsConfig.airmodeHandlingType = AIRMODE_STICK_CENTER;
+
+    /* 1500 +- 25 is exclusive: 1476 and 1524 are inside. */
+    setAntiWindupInputs(800, 1524, 1476);
+    processAntiWindup();
+    TEST_ASSERT_TRUE(STATE(ANTI_WINDUP));
+
+    setAntiWindupInputs(800, 1525, 1500);
+    processAntiWindup();
+    TEST_ASSERT_FALSE(STATE(ANTI_WINDUP));
+
+    setAntiWindupInputs(800, 1500, 1475);
+    processAntiWindup();
+    TEST_ASSERT_FALSE(STATE(ANTI_WINDUP));
+}
+
+static void test_antiwindup_stick_center_once_latch(void)
+{
+    stateFlags = MULTIROTOR | AIRMODE_ACTIVE;
+    s_armed = true;
+    rcControlsConfig.airmodeHandlingType = AIRMODE_STICK_CENTER_ONCE;
+
+    setAntiWindupInputs(800, 1500, 1500);
+    processAntiWindup();
+    TEST_ASSERT_TRUE(STATE(ANTI_WINDUP));
+    TEST_ASSERT_FALSE(STATE(ANTI_WINDUP_DEACTIVATED));
+
+    /* Centred sticks at high throttle do not set the latch. */
+    setAntiWindupInputs(1200, 1500, 1500);
+    processAntiWindup();
+    TEST_ASSERT_FALSE(STATE(ANTI_WINDUP));
+    TEST_ASSERT_FALSE(STATE(ANTI_WINDUP_DEACTIVATED));
+
+    /* Deflected sticks at high throttle do. */
+    setAntiWindupInputs(1200, 1600, 1500);
+    processAntiWindup();
+    TEST_ASSERT_TRUE(STATE(ANTI_WINDUP_DEACTIVATED));
+
+    /* The latch blocks re-enabling when the sticks come back to centre. */
+    setAntiWindupInputs(800, 1500, 1500);
+    processAntiWindup();
+    TEST_ASSERT_FALSE(STATE(ANTI_WINDUP));
+    TEST_ASSERT_TRUE(STATE(ANTI_WINDUP_DEACTIVATED));
+
+    /* Airmode off still resets on low throttle. */
+    stateFlags &= ~AIRMODE_ACTIVE;
+    s_pidResetCount = 0;
+    processAntiWindup();
+    TEST_ASSERT_FALSE(STATE(ANTI_WINDUP));
+    TEST_ASSERT_EQUAL_INT(1, s_pidResetCount);
+
+    /* Disarm clears the latch. */
+    stateFlags = MULTIROTOR | AIRMODE_ACTIVE;
+    s_armed = false;
+    processAntiWindup();
+    TEST_ASSERT_FALSE(STATE(ANTI_WINDUP_DEACTIVATED));
+}
+
+static void test_antiwindup_throttle_threshold(void)
+{
+    stateFlags = MULTIROTOR | AIRMODE_ACTIVE;
+    s_armed = true;
+    rcControlsConfig.airmodeHandlingType = AIRMODE_THROTTLE_THRESHOLD;
+    setAntiWindupInputs(800, 1600, 1600);
+
+    /* Low throttle with airmode active only clears the state. */
+    processAntiWindup();
+    TEST_ASSERT_FALSE(STATE(ANTI_WINDUP));
+    TEST_ASSERT_EQUAL_INT(0, s_pidResetCount);
+
+    /* Low throttle without airmode resets. */
+    stateFlags &= ~AIRMODE_ACTIVE;
+    processAntiWindup();
+    TEST_ASSERT_EQUAL_INT(1, s_pidResetCount);
+
+    /* High throttle never resets in this handling type. */
+    setAntiWindupInputs(1200, 1600, 1600);
+    processAntiWindup();
+    TEST_ASSERT_EQUAL_INT(1, s_pidResetCount);
+}
+
+static void test_antiwindup_disarmed_and_manual_reset(void)
+{
+    stateFlags = MULTIROTOR | AIRMODE_ACTIVE;
+    s_armed = true;
+    rcControlsConfig.airmodeHandlingType = AIRMODE_STICK_CENTER;
+    setAntiWindupInputs(800, 1500, 1500);
+
+    processAntiWindup();
+    TEST_ASSERT_TRUE(STATE(ANTI_WINDUP));
+
+    /* MANUAL mode clears the state and resets the accumulators. */
+    s_controlMode = OUTPUT_MODE_MANUAL;
+    s_pidResetCount = 0;
+    processAntiWindup();
+    TEST_ASSERT_FALSE(STATE(ANTI_WINDUP));
+    TEST_ASSERT_EQUAL_INT(1, s_pidResetCount);
+
+    /* Re-arm, set the state, then disarm. */
+    s_controlMode = OUTPUT_MODE_STAB;
+    processAntiWindup();
+    TEST_ASSERT_TRUE(STATE(ANTI_WINDUP));
+    stateFlags |= ANTI_WINDUP_DEACTIVATED;
+
+    s_armed = false;
+    s_pidResetCount = 0;
+    processAntiWindup();
+    TEST_ASSERT_FALSE(STATE(ANTI_WINDUP));
+    TEST_ASSERT_FALSE(STATE(ANTI_WINDUP_DEACTIVATED));
+    TEST_ASSERT_EQUAL_INT(1, s_pidResetCount);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -872,5 +1048,10 @@ int main(void)
     RUN_TEST(test_airmode_multirotor_threshold_state_machine);
     RUN_TEST(test_airmode_multirotor_stick_center_uses_switch);
     RUN_TEST(test_airmode_multirotor_unknown_handling_disables);
+    RUN_TEST(test_antiwindup_stick_center_matrix);
+    RUN_TEST(test_antiwindup_centered_deadband_bounds);
+    RUN_TEST(test_antiwindup_stick_center_once_latch);
+    RUN_TEST(test_antiwindup_throttle_threshold);
+    RUN_TEST(test_antiwindup_disarmed_and_manual_reset);
     return UNITY_END();
 }

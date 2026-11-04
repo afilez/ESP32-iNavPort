@@ -245,6 +245,20 @@ outputMode_t controlGetMode(void)
     return s_mode;
 }
 
+void controlResetPidAccumulators(void)
+{
+    pidStateReset(&s_rollState);
+    pidStateReset(&s_pitchState);
+    pidStateReset(&s_yawState);
+}
+
+void controlSetItermLimitActive(bool active)
+{
+    pidStateSetItermLimitActive(&s_rollState, active);
+    pidStateSetItermLimitActive(&s_pitchState, active);
+    pidStateSetItermLimitActive(&s_yawState, active);
+}
+
 bool controlGetPidDebug(controlPidDebug_t *out)
 {
     if (out == NULL || !s_initialized) {

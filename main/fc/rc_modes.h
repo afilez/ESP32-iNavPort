@@ -146,6 +146,15 @@ bool IS_RC_MODE_ACTIVE(boxId_e boxId);
 void processAirmode(void);
 
 /*
+ * iNav fc_core.c:755-812 anti-windup state machine.  Derives STATE(ANTI_WINDUP)
+ * from the handling type, throttle, roll/pitch centre status and
+ * STATE(AIRMODE_ACTIVE), latches STATE(ANTI_WINDUP_DEACTIVATED) for
+ * STICK_CENTER_ONCE, and resets the PID integrators on the same paths iNav
+ * does.  Reads the current control mode through a weak controlGetMode().
+ */
+void processAntiWindup(void);
+
+/*
  * Fixed-wing auto-mode priority (iNav fc/rc_modes.c:122-134):
  * AUTOTUNE > SERVO AUTOTRIM > AUTO LEVEL TRIM.  Returns the box state that
  * wins the priority; any other box, or an inactive chain, returns false.

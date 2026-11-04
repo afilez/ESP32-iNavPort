@@ -29,6 +29,7 @@
 #include "fc/logic_conditions.h"
 #include "fc/rc_adjustments.h"
 #include "fc/rc_modes.h"
+#include "fc/runtime_config.h"
 #include "fc_log.h"
 #include "hal_console.h"
 #include "hal_i2c.h"
@@ -712,6 +713,15 @@ static void controlSlot(void *arg)
     rcModesUpdateActivated(rc);
     logicConditionUpdateTask(nowMs);
     fcApplyModeSwitch(fcNavSolutionValid());
+    /*
+     * iNav fc_core.c:754-812 runs the anti-windup state machine after the
+     * flight-mode update and before the rate loop.  fcApplyModeSwitch() has
+     * just published the current MANUAL/STAB/NAV mode, so processAntiWindup()
+     * sees the same decision, and controlSetItermLimitActive() freezes the
+     * integrator on this tick's attitude loop.
+     */
+    processAntiWindup();
+    controlSetItermLimitActive(STATE(ANTI_WINDUP) != 0);
     processRcAdjustments(rc, nowUs);
     consoleSetModeStatus(controlGetMode(), s_navOutputValid,
                          attitudePtr != NULL && attitudePtr->valid);

@@ -556,3 +556,98 @@ SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
 $ tools/target.sh build FC_C6_GY87
 sensor_converter.bin binary size 0x7f690 bytes (no compiler warnings)
 ```
+
+## [3.3] ANTI_WINDUP state machine and the iTerm limit freeze
+
+**State bits.** `main/fc/runtime_config.h` now declares
+`ANTI_WINDUP = (1 << 5)` and `ANTI_WINDUP_DEACTIVATED = (1 << 25)` at iNav's
+exact positions (`fc/runtime_config.h:123,145`).
+
+**Producer.** `processAntiWindup()` in `main/fc/rc_modes.c`, branch for branch
+from `fc/fc_core.c:754-812`. `throttleIsLow` is the raw THROTTLE channel below
+`rxConfig.mincheck` (`fc/rc_controls.c:114-131`); roll/pitch CENTERED is both
+channels inside `1500 +- AIRMODE_DEADBAND 25`, exclusive
+(`fc/rc_controls.c:69,143-150`). MANUAL is `controlGetMode() ==
+OUTPUT_MODE_MANUAL`.
+
+| Handling | Condition | ANTI_WINDUP | Integrators |
+|---|---|---|---|
+| any | disarmed | clear; DEACTIVATED cleared | reset |
+| any | MANUAL mode | clear | reset |
+| STICK_CENTER | throttle low, AIRMODE_ACTIVE, centred | set | untouched |
+| STICK_CENTER | throttle low, AIRMODE_ACTIVE, deflected | clear | untouched |
+| STICK_CENTER | throttle low, no AIRMODE_ACTIVE | clear | reset |
+| STICK_CENTER | throttle high | clear | untouched |
+| STICK_CENTER_ONCE | low, active, centred, not DEACTIVATED | set | untouched |
+| STICK_CENTER_ONCE | low, active, otherwise | clear | untouched |
+| STICK_CENTER_ONCE | low, no AIRMODE_ACTIVE | clear | reset |
+| STICK_CENTER_ONCE | high, deflected | clear; set DEACTIVATED | untouched |
+| STICK_CENTER_ONCE | high, centred | clear | untouched |
+| THROTTLE_THRESHOLD | any throttle | clear | reset only when low and no AIRMODE_ACTIVE |
+| unknown | armed, not MANUAL | untouched (iNav has no else) | untouched |
+
+`ifMotorstopFeatureEnabled() && !STATE(FIXED_WING_LEGACY)` at
+`fc_core.c:768` is constant false: this firmware has no `FEATURE_MOTOR_STOP`
+bit and none was invented. The AIRMODE_ACTIVE bit still comes from
+`processAirmode()`, so the state machine sees the previous box mask exactly as
+in 3.2.
+
+**Integrator freeze.** `main/control/pid.c` now carries iNav's
+`errorGyroIfLimit` as `pidState_t.integLimit` and `itermLimitActive`
+(`flight/pid.c:91,112,738-745,1087-1096`). `pidUpdate()` adds iStep first, then
+either clamps `integ` to `+-integLimit` while active or sets
+`integLimit = |integ|` while inactive. Activation therefore freezes the
+magnitude captured on the last unfrozen tick; activation before any windup
+freezes at zero. `controlSetItermLimitActive()` applies the flag to roll,
+pitch and yaw; `shouldActivate` (`mixerIsOutputSaturated()`) does not exist in
+this firmware, so the state bit is the only source. `pidStateReset()` now also
+clears the two new fields; `controlResetPidAccumulators()` is the iNav
+`pidResetErrorAccumulators()` equivalent over the three axes.
+
+**Call order.** In `controlSlot()` the calls sit after `fcApplyModeSwitch()`
+(so MANUAL is the same-tick decision) and before `processRcAdjustments()` /
+`controlProcess()`:
+
+```
+processAntiWindup();
+controlSetItermLimitActive(STATE(ANTI_WINDUP) != 0);
+...
+controlProcess(...);
+```
+
+iNav runs the same block after the flight-mode update and before the rate
+loop (`fc_core.c:754-812`), so the freeze applies to the same attitude tick.
+
+**Tests.**
+- `test_pid`: `test_iterm_limit_freezes_at_the_captured_magnitude` (both rails,
+  tracking while inactive), `test_iterm_limit_active_before_any_windup_holds_zero`.
+  RED was `pidState_t has no member named integLimit`.
+- `test_rc_modes`: STICK_CENTER matrix, exact 1475/1476/1524/1525 deadband
+  bounds, STICK_CENTER_ONCE latch sequence and disarm latch clear,
+  THROTTLE_THRESHOLD matrix, MANUAL/disarm reset. Strong doubles for
+  `controlGetMode()` and `controlResetPidAccumulators()`.
+- `test_control`: 14-case matrix (three handling types x throttle low/high x
+  centred/deflected, plus the DEACTIVATED case) driving the real
+  `processAntiWindup()` -> `controlSetItermLimitActive()` -> `controlProcess()`
+  path and classifying the live roll accumulator as reset (one step), frozen
+  (wound magnitude) or growing (wound + one step).
+
+The disarmed reset changes bench behaviour on purpose: STAB no longer winds I
+while disarmed, so SIL `rc_step` pitch pulses settle 1 us lower
+(`windup_drift_us=1`, limit 50).
+
+**Commands (final).**
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 77
+$ tools/sil_run.sh
+SCENARIO axis_steps PASS
+  windup_drift_us=1 windup_residual_us=1
+RESULT axis_steps EXPECTED
+SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
+$ tools/check_deviations.sh
+deviations: OK
+$ tools/target.sh build FC_C6_GY87
+sensor_converter.bin binary size 0x7f970 bytes (no compiler warnings)
+```
+

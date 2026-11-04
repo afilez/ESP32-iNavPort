@@ -32,10 +32,18 @@ extern bool rcOutputIsArmed(void) __attribute__((weak));
 extern uint32_t stateFlags __attribute__((weak));
 extern bool feature(uint32_t mask) __attribute__((weak));
 extern rcControlsConfig_t rcControlsConfig __attribute__((weak));
+extern outputMode_t controlGetMode(void) __attribute__((weak));
+extern void controlResetPidAccumulators(void) __attribute__((weak));
 
 /* iNav THROTTLE channel index (AETR order) and rx.c:72 default. */
 #define AIRMODE_THROTTLE_CHANNEL 2u
 #define AIRMODE_RX_MIN_DEFAULT_US 885u
+
+/* iNav fc/rc_controls.c:69 AIRMODE_DEADBAND and PWM_RANGE_MIDDLE. */
+#define AIRMODE_DEADBAND_US 25u
+#define PWM_RANGE_MIDDLE_US 1500u
+#define ANTI_WINDUP_ROLL_CHANNEL 0u
+#define ANTI_WINDUP_PITCH_CHANNEL 1u
 
 #define RC_MODES_PARAM_NAME_SIZE 40
 
@@ -410,6 +418,121 @@ void processAirmode(void)
         processAirmodeAirplane();
     } else if (STATE(MULTIROTOR)) {
         processAirmodeMultirotor();
+    }
+}
+
+/*
+ * iNav fc/rc_controls.c:111-133 throttleStickIsLow(): the raw THROTTLE
+ * channel below rxConfig.mincheck.  Unlike the airmode threshold read, this
+ * comparison is on the unclamped value.
+ */
+static bool antiWindupThrottleIsLow(void)
+{
+    uint16_t mincheck;
+
+    if (rxGetChannelValue == NULL) {
+        return false;
+    }
+    mincheck = rxConfigMincheck != NULL ? rxConfigMincheck()
+                                        : AIRMODE_RX_MIN_DEFAULT_US;
+    return rxGetChannelValue(AIRMODE_THROTTLE_CHANNEL) < mincheck;
+}
+
+/*
+ * iNav fc/rc_controls.c:143-150 calculateRollPitchCenterStatus(): both sticks
+ * inside 1500 +- AIRMODE_DEADBAND (exclusive bounds).
+ */
+static bool antiWindupRollPitchCentered(void)
+{
+    uint16_t roll;
+    uint16_t pitch;
+
+    if (rxGetChannelValue == NULL) {
+        return false;
+    }
+    roll = rxGetChannelValue(ANTI_WINDUP_ROLL_CHANNEL);
+    pitch = rxGetChannelValue(ANTI_WINDUP_PITCH_CHANNEL);
+    return roll > (PWM_RANGE_MIDDLE_US - AIRMODE_DEADBAND_US) &&
+           roll < (PWM_RANGE_MIDDLE_US + AIRMODE_DEADBAND_US) &&
+           pitch > (PWM_RANGE_MIDDLE_US - AIRMODE_DEADBAND_US) &&
+           pitch < (PWM_RANGE_MIDDLE_US + AIRMODE_DEADBAND_US);
+}
+
+static void antiWindupResetIntegrators(void)
+{
+    if (controlResetPidAccumulators != NULL) {
+        controlResetPidAccumulators();
+    }
+}
+
+void processAntiWindup(void)
+{
+    const rcControlsConfig_t *config = airmodeConfig();
+    const uint8_t handling =
+        config != NULL ? config->airmodeHandlingType
+                       : (uint8_t)AIRMODE_STICK_CENTER;
+    const bool armed = rcOutputIsArmed != NULL && rcOutputIsArmed();
+    const bool manual =
+        controlGetMode != NULL && controlGetMode() == OUTPUT_MODE_MANUAL;
+    const bool throttleIsLow = antiWindupThrottleIsLow();
+    const bool rollPitchCentered = antiWindupRollPitchCentered();
+
+    /* iNav fc_core.c:754-756. */
+    if (!armed) {
+        DISABLE_STATE(ANTI_WINDUP_DEACTIVATED);
+    }
+
+    /* iNav fc_core.c:761-765: MANUAL mode and disarm reset the integrators. */
+    if (manual || !armed) {
+        DISABLE_STATE(ANTI_WINDUP);
+        antiWindupResetIntegrators();
+    } else if (handling == AIRMODE_STICK_CENTER) {
+        /* iNav fc_core.c:766-783. */
+        if (throttleIsLow) {
+            if (STATE(AIRMODE_ACTIVE)) {
+                /*
+                 * iNav also accepts ifMotorstopFeatureEnabled() &&
+                 * !STATE(FIXED_WING_LEGACY) here (fc_core.c:768).  This
+                 * firmware has no FEATURE_MOTOR_STOP bit, so that
+                 * sub-condition is constant false and is not invented.
+                 */
+                if (rollPitchCentered) {
+                    ENABLE_STATE(ANTI_WINDUP);
+                } else {
+                    DISABLE_STATE(ANTI_WINDUP);
+                }
+            } else {
+                DISABLE_STATE(ANTI_WINDUP);
+                antiWindupResetIntegrators();
+            }
+        } else {
+            DISABLE_STATE(ANTI_WINDUP);
+        }
+    } else if (handling == AIRMODE_STICK_CENTER_ONCE) {
+        /* iNav fc_core.c:784-803. */
+        if (throttleIsLow) {
+            if (STATE(AIRMODE_ACTIVE)) {
+                if (rollPitchCentered && !STATE(ANTI_WINDUP_DEACTIVATED)) {
+                    ENABLE_STATE(ANTI_WINDUP);
+                } else {
+                    DISABLE_STATE(ANTI_WINDUP);
+                }
+            } else {
+                DISABLE_STATE(ANTI_WINDUP);
+                antiWindupResetIntegrators();
+            }
+        } else {
+            DISABLE_STATE(ANTI_WINDUP);
+            if (!rollPitchCentered) {
+                ENABLE_STATE(ANTI_WINDUP_DEACTIVATED);
+            }
+        }
+    } else if (handling == AIRMODE_THROTTLE_THRESHOLD) {
+        /* iNav fc_core.c:804-812. */
+        DISABLE_STATE(ANTI_WINDUP);
+        if (throttleIsLow && !STATE(AIRMODE_ACTIVE)) {
+            antiWindupResetIntegrators();
+        }
     }
 }
 

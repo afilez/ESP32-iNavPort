@@ -60,6 +60,8 @@ typedef struct {
     q16_t prevMeasurement; /* last measured rate, deg/s, Q16.16 */
     q16_t prevDterm;       /* last applied D term, loop unit, Q16.16 */
     q16_t limit;           /* per-axis clamp, Q16.16; 0 = PID_TERM_LIMIT_Q16 */
+    q16_t integLimit;      /* frozen |integ| while itermLimitActive */
+    bool  itermLimitActive;/* iNav itermLimitActive (pid.c:1087-1096) */
     bool  initialised;     /* pidStateReset() has run */
 } pidState_t;
 
@@ -89,6 +91,13 @@ void pidStateReset(pidState_t *state);
  * not silently widen the axis authority.
  */
 void pidStateSetLimit(pidState_t *state, q16_t limit);
+
+/*
+ * iNav flight/pid.c:1087-1096 checkItermLimitingActive().  The mixer
+ * saturation term does not exist in this firmware, so the caller passes the
+ * anti-windup state bit.  The flag is consumed by pidUpdate().
+ */
+void pidStateSetItermLimitActive(pidState_t *state, bool active);
 
 /*
  * One update. error is the loop-unit error (deg or deg/s) and rate the measured

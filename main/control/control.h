@@ -127,6 +127,20 @@ void controlSetMode(outputMode_t mode);
 outputMode_t controlGetMode(void);
 
 /*
+ * iNav flight/pid.c:390-398 pidResetErrorAccumulators() over roll, pitch and
+ * yaw.  The anti-windup state machine calls it on the paths where iNav resets
+ * the integrators.
+ */
+void controlResetPidAccumulators(void);
+
+/*
+ * iNav flight/pid.c:1087-1096 checkItermLimitingActive(), without the mixer
+ * saturation term.  Called once per control tick before controlProcess() so
+ * the freeze applies to the attitude loop of the same tick.
+ */
+void controlSetItermLimitActive(bool active);
+
+/*
  * Copy the live gain bank for MSP2_PID. The whole PID_ITEM_COUNT array is
  * written: PID_ROLL, PID_PITCH and PID_YAW carry the gains in use, every other
  * pidIndex_e item stays zero because the service has no controller for it.

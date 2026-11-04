@@ -51,6 +51,8 @@ void pidStateReset(pidState_t *state)
     state->prevError = 0;
     state->prevMeasurement = 0;
     state->prevDterm = 0;
+    state->integLimit = 0;
+    state->itermLimitActive = false;
     state->initialised = true;
 }
 
@@ -60,6 +62,14 @@ void pidStateSetLimit(pidState_t *state, q16_t limit)
         return;
     }
     state->limit = (limit > 0 && limit <= PID_TERM_LIMIT_Q16) ? limit : 0;
+}
+
+void pidStateSetItermLimitActive(pidState_t *state, bool active)
+{
+    if (state == NULL) {
+        return;
+    }
+    state->itermLimitActive = active;
 }
 
 q16_t pidUpdate(pidState_t *state, const pidTerms_t *terms, q16_t error,
@@ -111,6 +121,18 @@ q16_t pidUpdate(pidState_t *state, const pidTerms_t *terms, q16_t error,
         state->integ = pidClampTerm((int64_t)state->integ + iStep, limit);
     } else {
         state->integ = pidClampTerm(state->integ, limit);
+    }
+
+    /*
+     * iNav flight/pid.c:738-745 applyItermLimiting(): while the limit is
+     * active the accumulator may not exceed the magnitude captured on the
+     * last unfrozen update; while it is inactive that magnitude follows |I|.
+     */
+    if (state->itermLimitActive) {
+        state->integ = pidClampTerm(state->integ, state->integLimit);
+    } else {
+        state->integLimit = state->integ < 0 ? (q16_t)-state->integ
+                                             : state->integ;
     }
 
     state->prevError = error;
