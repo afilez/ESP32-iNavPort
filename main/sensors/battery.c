@@ -1,16 +1,32 @@
 /*
  * Battery configuration predicates and the measurement model.
  *
- * Provenance: iNav 6.0 src/main/sensors/battery.c:450-453,521-524 for the
- * predicates; iNav 8.0 sensors/battery.c:265-312,344-447,463-470 and
+ * Provenance: iNav 6.0 src/main/sensors/battery.c:450-453 for the predicates;
+ * iNav 8.0 sensors/battery.c:265-312,344-447,463-470,487-524 and
  * common/filter.c:47-50,93-104 for the model.
  *
- * iNav gates the voltage predicate on FEATURE_VBAT and the amperage predicate
- * on FEATURE_CURRENT_METER; this tree has neither feature bit nor an ADC HAL,
- * so the fixed judgement is the source selection alone.
+ * iNav stores the cell count, the four cell thresholds and the capacity
+ * triple in batteryProfile_t under USE_ADC (battery_config_structs.h:63-137);
+ * that section is not ported, so this tree keeps them in ordinary parameters
+ * and in the battery profile PG block.  Field ownership:
+ *
+ *   batteryProfile_t.cells            -> parameter bat_cells
+ *   batteryProfile_t.voltage.cellDetect  -> parameter vbat_cell_detect_voltage
+ *   batteryProfile_t.voltage.cellMax     -> parameter vbat_max_cell_voltage
+ *   batteryProfile_t.voltage.cellMin     -> parameter vbat_min_cell_voltage
+ *   batteryProfile_t.voltage.cellWarning -> parameter
+ *                                            vbat_warning_cell_voltage
+ *   batteryProfile_t.capacity.value      -> batteryProfiles[].capacity.value
+ *   batteryProfile_t.capacity.warning    -> batteryProfiles[].capacity.warning
+ *   batteryProfile_t.capacity.critical   -> batteryProfiles[].capacity.critical
+ *   batteryMetersConfig_t.capacity_unit -> batteryProfiles[].capacity.unit
+ *                                          (single owner, also the wire field)
+ *   batteryMetersConfig_t.current.*, voltageSource
+ *                                     -> batteryMetersConfig
  */
 #include "sensors/battery.h"
 
+#include "config/feature_map.h"
 #include "config/param.h"
 #include "config/pg.h"
 #include "fc/hil.h"
@@ -21,6 +37,11 @@
 #define VBATT_PRESENT_THRESHOLD 220
 #define VBATT_STABLE_DELAY      40
 #define VBATT_LPF_FREQ          1
+#define VBATT_CELL_FULL_MAX_DIFF 10
+#define VBATT_HYSTERESIS        10
+
+/* iNav sensors/battery_config_structs.h:47-50 */
+#define BAT_CAPACITY_UNIT_MWH   1
 
 /* iNav sensors/esc_sensor.h:42 */
 #define ESC_DATA_MAX_AGE        10
@@ -38,6 +59,36 @@ static float s_vbatFilterState;
 static float s_vbatFilterRc;
 static bool s_stablePending;
 static uint32_t s_stableDetectMs;
+
+/* iNav sensors/battery.c:78-84 */
+static uint8_t s_batteryCellCount;
+static uint16_t s_batteryFullVoltage;
+static uint16_t s_batteryWarningVoltage;
+static uint16_t s_batteryCriticalVoltage;
+static uint32_t s_batteryRemainingCapacity;
+static bool s_batteryUseCapacityThresholds;
+static bool s_batteryFullWhenPluggedIn;
+
+/* iNav sensors/battery.c:91-92 counters are owned by currentMeterUpdate(); no
+ * current meter exists on this board, so both stay zero. */
+static int32_t s_mAhDrawn;
+static int32_t s_mWhDrawn;
+
+static uint8_t readCellsParam(void)
+{
+    int32_t value = 0;
+
+    (void)paramGet("bat_cells", &value);
+    return (uint8_t)value;
+}
+
+static uint16_t readCellVoltageParam(const char *name, uint16_t fallback)
+{
+    int32_t value = (int32_t)fallback;
+
+    (void)paramGet(name, &value);
+    return (uint16_t)value;
+}
 
 /*
  * PT1 low pass, iNav common/filter.c:47-50,93-104.  The returned value is the
@@ -120,6 +171,93 @@ static void updateBatteryVoltage(uint32_t timeDeltaUs, bool justConnected)
     }
 }
 
+/* iNav sensors/battery.c:314-340. */
+static batteryState_e checkBatteryVoltageState(void)
+{
+    uint16_t stateVoltage = getBatteryVoltage();
+
+    switch (s_batteryState) {
+        case BATTERY_OK:
+            if (stateVoltage <= (s_batteryWarningVoltage - VBATT_HYSTERESIS)) {
+                return BATTERY_WARNING;
+            }
+            break;
+        case BATTERY_WARNING:
+            if (stateVoltage <= (s_batteryCriticalVoltage - VBATT_HYSTERESIS)) {
+                return BATTERY_CRITICAL;
+            } else if (stateVoltage >
+                       (s_batteryWarningVoltage + VBATT_HYSTERESIS)) {
+                return BATTERY_OK;
+            }
+            break;
+        case BATTERY_CRITICAL:
+            if (stateVoltage > (s_batteryCriticalVoltage + VBATT_HYSTERESIS)) {
+                return BATTERY_WARNING;
+            }
+            break;
+        default:
+            break;
+    }
+
+    return s_batteryState;
+}
+
+/* iNav sensors/battery.c:343-350. */
+static void checkBatteryCapacityState(void)
+{
+    const batteryProfile_t *profile = currentBatteryProfile();
+
+    if (s_batteryRemainingCapacity == 0) {
+        s_batteryState = BATTERY_CRITICAL;
+    } else if (s_batteryRemainingCapacity <=
+               profile->capacity.warning - profile->capacity.critical) {
+        s_batteryState = BATTERY_WARNING;
+    }
+}
+
+/*
+ * iNav sensors/battery.c:363-392.  The cell count, pack thresholds and the
+ * full-pack flag are computed once, right after the 40 ms stable sample.
+ */
+static void detectBatteryPack(void)
+{
+    const batteryProfile_t *profile = currentBatteryProfile();
+    uint16_t cellDetect =
+        readCellVoltageParam("vbat_cell_detect_voltage", 425);
+    uint16_t cellMax = readCellVoltageParam("vbat_max_cell_voltage", 420);
+    uint16_t cellMin = readCellVoltageParam("vbat_min_cell_voltage", 330);
+    uint16_t cellWarning =
+        readCellVoltageParam("vbat_warning_cell_voltage", 350);
+    uint8_t configuredCells = readCellsParam();
+
+    if (configuredCells > 0) {
+        s_batteryCellCount = configuredCells;
+    } else {
+        s_batteryCellCount = (s_vbat / cellDetect) + 1;
+        /* Assume there are no 7S, 9S and 11S batteries so round up to 8S,
+         * 10S and 12S respectively. */
+        if (s_batteryCellCount == 7 || s_batteryCellCount == 9 ||
+            s_batteryCellCount == 11) {
+            s_batteryCellCount += 1;
+        }
+        if (s_batteryCellCount > 12) {
+            s_batteryCellCount = 12;
+        }
+    }
+
+    s_batteryFullVoltage = (uint16_t)s_batteryCellCount * cellMax;
+    s_batteryWarningVoltage = (uint16_t)s_batteryCellCount * cellWarning;
+    s_batteryCriticalVoltage = (uint16_t)s_batteryCellCount * cellMin;
+
+    s_batteryFullWhenPluggedIn =
+        s_vbat >= (s_batteryFullVoltage -
+                   (uint16_t)s_batteryCellCount * VBATT_CELL_FULL_MAX_DIFF);
+    s_batteryUseCapacityThresholds =
+        isAmperageConfigured() && s_batteryFullWhenPluggedIn &&
+        (profile->capacity.value > 0) && (profile->capacity.warning > 0) &&
+        (profile->capacity.critical > 0);
+}
+
 void batteryInit(void)
 {
     /* iNav battery.c:198-205 clears the state machine; the filter is a
@@ -131,6 +269,10 @@ void batteryInit(void)
     s_vbatFilterRc = 0.0f;
     s_stablePending = false;
     s_stableDetectMs = 0;
+    s_batteryCellCount = 0;
+    s_batteryFullVoltage = 0;
+    s_batteryWarningVoltage = 0;
+    s_batteryCriticalVoltage = 0;
 }
 
 void batteryUpdate(uint32_t timeDeltaUs)
@@ -156,16 +298,44 @@ void batteryUpdate(uint32_t timeDeltaUs)
         }
         s_stablePending = false;
         updateBatteryVoltage(timeDeltaUs, true);
-        return;
+        detectBatteryPack();
+    } else {
+        updateBatteryVoltage(timeDeltaUs, false);
+
+        /* iNav battery.c:373-379: the filter capacitor discharges slowly, so
+         * the absent transition uses the same present threshold. */
+        if (s_batteryState != BATTERY_NOT_PRESENT &&
+            s_vbat <= VBATT_PRESENT_THRESHOLD) {
+            s_batteryState = BATTERY_NOT_PRESENT;
+            s_batteryCellCount = 0;
+            s_batteryWarningVoltage = 0;
+            s_batteryCriticalVoltage = 0;
+        }
     }
 
-    updateBatteryVoltage(timeDeltaUs, false);
+    /* iNav battery.c:405-437.  The beeper calls at battery.c:433-443 are
+     * omitted: this firmware has no beeper subsystem. */
+    if (s_batteryState != BATTERY_NOT_PRESENT) {
+        const batteryProfile_t *profile = currentBatteryProfile();
 
-    /* iNav battery.c:373-379: the filter capacitor discharges slowly, so the
-     * absent transition uses the same present threshold. */
-    if (s_batteryState != BATTERY_NOT_PRESENT &&
-        s_vbat <= VBATT_PRESENT_THRESHOLD) {
-        s_batteryState = BATTERY_NOT_PRESENT;
+        if (profile->capacity.value > 0 && s_batteryFullWhenPluggedIn) {
+            uint32_t capacityDiffBetweenFullAndEmpty =
+                profile->capacity.value - profile->capacity.critical;
+            int32_t drawn = (profile->capacity.unit == BAT_CAPACITY_UNIT_MWH)
+                                ? s_mWhDrawn
+                                : s_mAhDrawn;
+
+            s_batteryRemainingCapacity =
+                (drawn > (int32_t)capacityDiffBetweenFullAndEmpty)
+                    ? 0
+                    : capacityDiffBetweenFullAndEmpty - (uint32_t)drawn;
+        }
+
+        if (s_batteryUseCapacityThresholds) {
+            checkBatteryCapacityState();
+        } else {
+            s_batteryState = checkBatteryVoltageState();
+        }
     }
 }
 
@@ -184,6 +354,36 @@ batteryState_e getBatteryState(void)
     return s_batteryState;
 }
 
+/* iNav sensors/battery.c:487-518. */
+uint8_t getBatteryCellCount(void)
+{
+    return s_batteryCellCount;
+}
+
+uint16_t getBatteryAverageCellVoltage(void)
+{
+    if (s_batteryCellCount > 0) {
+        return getBatteryVoltage() / s_batteryCellCount;
+    }
+    return 0;
+}
+
+uint32_t getBatteryRemainingCapacity(void)
+{
+    return s_batteryRemainingCapacity;
+}
+
+/* iNav sensors/battery.c:440-447. */
+bool batteryWasFullWhenPluggedIn(void)
+{
+    return s_batteryFullWhenPluggedIn;
+}
+
+bool batteryUsesCapacityThresholds(void)
+{
+    return s_batteryUseCapacityThresholds;
+}
+
 bool isBatteryVoltageConfigured(void)
 {
     return batteryMetersConfig.voltageSource != 0u;
@@ -191,7 +391,9 @@ bool isBatteryVoltageConfigured(void)
 
 bool isAmperageConfigured(void)
 {
-    return batteryMetersConfig.current.type != 0u;
+    /* iNav sensors/battery.c:521-524. */
+    return feature(FEATURE_CURRENT_METER) &&
+           batteryMetersConfig.current.type != 0u;
 }
 
 const batteryProfile_t *batteryProfileGet(uint8_t index)

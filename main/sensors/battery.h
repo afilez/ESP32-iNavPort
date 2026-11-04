@@ -70,10 +70,11 @@ extern batteryProfile_t batteryProfiles[MAX_BATTERY_PROFILE_COUNT];
 extern batteryMetersConfig_t batteryMetersConfig;
 
 /*
- * iNav 6.0 src/main/sensors/battery.h:66,78 predicates, reduced to the sources
+ * iNav 8.0 src/main/sensors/battery.h:66,78 predicates, reduced to the sources
  * this board can have.  USE_ADC is not ported, so the only selectable sources
  * are "none" and the ESC telemetry link: voltageSource 0 is the unconfigured
- * value (BAT_VOLTAGE_RAW) and current.type 0 is CURRENT_SENSOR_NONE.
+ * value (BAT_VOLTAGE_RAW) and current.type 0 is CURRENT_SENSOR_NONE.  The
+ * amperage predicate also requires FEATURE_CURRENT_METER (battery.c:521-524).
  */
 bool isBatteryVoltageConfigured(void);
 bool isAmperageConfigured(void);
@@ -103,6 +104,13 @@ uint16_t getBatteryVoltage(void);
 
 /* Present/absent as batteryUpdate() last resolved it. */
 batteryState_e getBatteryState(void);
+
+/* iNav 8.0 battery.c:440-447,487-518; zero while no pack is present. */
+uint8_t getBatteryCellCount(void);
+uint16_t getBatteryAverageCellVoltage(void);
+uint32_t getBatteryRemainingCapacity(void);
+bool batteryWasFullWhenPluggedIn(void);
+bool batteryUsesCapacityThresholds(void);
 
 /* NULL for an index outside [0, MAX_BATTERY_PROFILE_COUNT). */
 const batteryProfile_t *batteryProfileGet(uint8_t index);

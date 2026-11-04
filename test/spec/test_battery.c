@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "config/feature_map.h"
 #include "config/param.h"
 #include "config/pg.h"
 #include "config/storage.h"
@@ -165,6 +166,12 @@ static void test_no_configured_source(void)
     batteryMetersConfig.current.type = 4;  /* CURRENT_SENSOR_ESC */
     TEST_ASSERT_TRUE(isBatteryVoltageConfigured());
     TEST_ASSERT_TRUE(isAmperageConfigured());
+
+    /* iNav battery.c:521-524 also requires FEATURE_CURRENT_METER. */
+    featureClear(FEATURE_CURRENT_METER);
+    TEST_ASSERT_FALSE(isAmperageConfigured());
+    featureSet(FEATURE_CURRENT_METER);
+    TEST_ASSERT_TRUE(isAmperageConfigured());
 }
 
 /*
@@ -184,7 +191,7 @@ static void escTick(uint16_t voltage01V)
  * VBATT_STABLE_DELAY, then assert it settled on a constant source.  Eight
  * ticks cover the filter ramp, the 40 ms stable window and the reset.
  */
-static void bringUp(uint16_t voltage01V)
+static void connectPack(uint16_t voltage01V)
 {
     uint8_t i;
 
@@ -192,7 +199,22 @@ static void bringUp(uint16_t voltage01V)
         escTick(voltage01V);
     }
     TEST_ASSERT_EQUAL_UINT16(voltage01V, getBatteryVoltage());
-    TEST_ASSERT_EQUAL_UINT8(BATTERY_OK, getBatteryState());
+}
+
+static void bringUp(uint16_t voltage01V)
+{
+    connectPack(voltage01V);
+}
+
+/* 200 ticks is far past the PT1 settle time at the 50 Hz task period. */
+static void settle(uint16_t voltage01V)
+{
+    uint8_t i;
+
+    for (i = 0; i < 200; i++) {
+        escTick(voltage01V);
+    }
+    TEST_ASSERT_INT_WITHIN(1, voltage01V, getBatteryVoltage());
 }
 
 /*
@@ -277,7 +299,6 @@ static void test_esc_source_fresh_and_stale(void)
     fakeStorageAdvanceMs(100);
     fakeIbusEscSetVoltage(1260, platformMillis() - 11u);
     batteryUpdate(VBAT_TICK_US);
-    TEST_ASSERT_EQUAL_UINT8(BATTERY_OK, getBatteryState());
     batteryUpdate(VBAT_TICK_US);
     TEST_ASSERT_EQUAL_UINT16(0, getBatteryVoltage());
 
@@ -286,6 +307,175 @@ static void test_esc_source_fresh_and_stale(void)
     }
     TEST_ASSERT_EQUAL_UINT8(BATTERY_NOT_PRESENT, getBatteryState());
     TEST_ASSERT_EQUAL_UINT16(0, getBatteryVoltage());
+}
+
+/*
+ * iNav battery.c:374-382: bat_cells 0 -> (vbat / cellDetect) + 1, 7/9/11
+ * round up to 8/10/12, then MIN(..., 12).  Default cellDetect is 425.
+ */
+static void test_cell_count_from_injected_voltage(void)
+{
+    connectPack(1260);
+    TEST_ASSERT_EQUAL_UINT8(3, getBatteryCellCount());
+    TEST_ASSERT_EQUAL_UINT16(420, getBatteryAverageCellVoltage());
+
+    batteryInit();
+    connectPack(2560);
+    TEST_ASSERT_EQUAL_UINT8(8, getBatteryCellCount());
+
+    batteryInit();
+    connectPack(3400);
+    TEST_ASSERT_EQUAL_UINT8(10, getBatteryCellCount());
+
+    batteryInit();
+    connectPack(4250);
+    TEST_ASSERT_EQUAL_UINT8(12, getBatteryCellCount());
+
+    batteryInit();
+    connectPack(6000);
+    TEST_ASSERT_EQUAL_UINT8(12, getBatteryCellCount());
+}
+
+/* iNav battery.c:373-375: a configured cell count wins over detection. */
+static void test_configured_cell_count_overrides_detection(void)
+{
+    TEST_ASSERT_TRUE(paramSet("bat_cells", 4, NULL));
+
+    bringUp(1260);
+    TEST_ASSERT_EQUAL_UINT8(4, getBatteryCellCount());
+    TEST_ASSERT_EQUAL_UINT16(315, getBatteryAverageCellVoltage());
+}
+
+/*
+ * iNav battery.c:385-390: the pack thresholds are cell count times the
+ * parameter values, not constants.  With cells 3 and warning 400 the warning
+ * threshold is 1200, so 1189 must warn; the default 350 (1050) would not.
+ * With min 300 the critical threshold is 900, so 891 stays in warning; the
+ * default 330 (990) would already be critical.
+ */
+static void test_thresholds_follow_parameters(void)
+{
+    TEST_ASSERT_TRUE(paramSet("bat_cells", 3, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_warning_cell_voltage", 400, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_min_cell_voltage", 300, NULL));
+
+    bringUp(1260);
+    TEST_ASSERT_EQUAL_UINT8(BATTERY_OK, getBatteryState());
+
+    settle(1189);
+    TEST_ASSERT_EQUAL_UINT8(BATTERY_WARNING, getBatteryState());
+
+    settle(891);
+    TEST_ASSERT_EQUAL_UINT8(BATTERY_WARNING, getBatteryState());
+
+    settle(889);
+    TEST_ASSERT_EQUAL_UINT8(BATTERY_CRITICAL, getBatteryState());
+}
+
+/*
+ * iNav battery.c:314-340 hysteresis, VBATT_HYSTERESIS 10: a transition needs
+ * warning - 10 / critical - 10 and a recovery needs warning + 10 /
+ * critical + 10.
+ */
+static void test_voltage_state_hysteresis(void)
+{
+    TEST_ASSERT_TRUE(paramSet("bat_cells", 3, NULL));
+
+    bringUp(1260);
+    TEST_ASSERT_EQUAL_UINT8(BATTERY_OK, getBatteryState());
+
+    settle(1041);
+    TEST_ASSERT_EQUAL_UINT8(BATTERY_OK, getBatteryState());
+
+    settle(1039);
+    TEST_ASSERT_EQUAL_UINT8(BATTERY_WARNING, getBatteryState());
+
+    settle(1059);
+    TEST_ASSERT_EQUAL_UINT8(BATTERY_WARNING, getBatteryState());
+
+    settle(1062);
+    TEST_ASSERT_EQUAL_UINT8(BATTERY_OK, getBatteryState());
+
+    settle(1039);
+    TEST_ASSERT_EQUAL_UINT8(BATTERY_WARNING, getBatteryState());
+
+    settle(981);
+    TEST_ASSERT_EQUAL_UINT8(BATTERY_WARNING, getBatteryState());
+
+    settle(979);
+    TEST_ASSERT_EQUAL_UINT8(BATTERY_CRITICAL, getBatteryState());
+
+    settle(1000);
+    TEST_ASSERT_EQUAL_UINT8(BATTERY_CRITICAL, getBatteryState());
+
+    settle(1002);
+    TEST_ASSERT_EQUAL_UINT8(BATTERY_WARNING, getBatteryState());
+}
+
+/* iNav battery.c:397-403: no pack leaves the cell count at zero. */
+static void test_no_pack_reports_zero_cells(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(0, getBatteryCellCount());
+
+    bringUp(1260);
+    TEST_ASSERT_EQUAL_UINT8(3, getBatteryCellCount());
+
+    settle(0);
+    TEST_ASSERT_EQUAL_UINT8(BATTERY_NOT_PRESENT, getBatteryState());
+    TEST_ASSERT_EQUAL_UINT8(0, getBatteryCellCount());
+    TEST_ASSERT_EQUAL_UINT16(0, getBatteryAverageCellVoltage());
+}
+
+/*
+ * iNav battery.c:390,408-416: capacity thresholds need FEATURE_CURRENT_METER,
+ * a configured current meter, a full pack, and all three capacity values.
+ */
+static void test_capacity_thresholds_require_all_conditions(void)
+{
+    batteryProfiles[0].capacity.value = 3000;
+    batteryProfiles[0].capacity.warning = 2500;
+    batteryProfiles[0].capacity.critical = 2000;
+    batteryProfiles[0].capacity.unit = 0;
+    batteryMetersConfig.current.type = 4; /* CURRENT_SENSOR_ESC */
+
+    bringUp(1260);
+    TEST_ASSERT_TRUE(batteryWasFullWhenPluggedIn());
+    TEST_ASSERT_TRUE(batteryUsesCapacityThresholds());
+    TEST_ASSERT_EQUAL_UINT32(1000, getBatteryRemainingCapacity());
+
+    featureClear(FEATURE_CURRENT_METER);
+    batteryInit();
+    bringUp(1260);
+    TEST_ASSERT_FALSE(batteryUsesCapacityThresholds());
+
+    featureSet(FEATURE_CURRENT_METER);
+    batteryMetersConfig.current.type = 0; /* CURRENT_SENSOR_NONE */
+    batteryInit();
+    bringUp(1260);
+    TEST_ASSERT_FALSE(batteryUsesCapacityThresholds());
+
+    batteryMetersConfig.current.type = 4;
+    batteryInit();
+    bringUp(1200);
+    TEST_ASSERT_FALSE(batteryWasFullWhenPluggedIn());
+    TEST_ASSERT_FALSE(batteryUsesCapacityThresholds());
+
+    batteryInit();
+    batteryProfiles[0].capacity.warning = 0;
+    bringUp(1260);
+    TEST_ASSERT_FALSE(batteryUsesCapacityThresholds());
+
+    batteryProfiles[0].capacity.warning = 2500;
+    batteryProfiles[0].capacity.value = 0;
+    batteryInit();
+    bringUp(1260);
+    TEST_ASSERT_FALSE(batteryUsesCapacityThresholds());
+
+    batteryProfiles[0].capacity.value = 3000;
+    batteryProfiles[0].capacity.critical = 0;
+    batteryInit();
+    bringUp(1260);
+    TEST_ASSERT_FALSE(batteryUsesCapacityThresholds());
 }
 
 int main(void)
@@ -302,5 +492,11 @@ int main(void)
     RUN_TEST(test_hil_vbat_overrides_source_unfiltered);
     RUN_TEST(test_hil_vbat_ignored_without_simulate_flag);
     RUN_TEST(test_esc_source_fresh_and_stale);
+    RUN_TEST(test_cell_count_from_injected_voltage);
+    RUN_TEST(test_configured_cell_count_overrides_detection);
+    RUN_TEST(test_thresholds_follow_parameters);
+    RUN_TEST(test_voltage_state_hysteresis);
+    RUN_TEST(test_no_pack_reports_zero_cells);
+    RUN_TEST(test_capacity_thresholds_require_all_conditions);
     return UNITY_END();
 }
