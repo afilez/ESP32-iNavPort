@@ -510,6 +510,7 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("airmode_type", 0);
     expectedAppendSetLine("airmode_throttle_threshold", 1150);
     expectedAppendSetLine("rx_min_usec", 885);
+    expectedAppendSetLine("servo_autotrim_rotation_limit", 15);
 }
 
 /*
@@ -2850,6 +2851,8 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("1000", "2000");
     expectedAppendParamLine("rx_min_usec", 885);
     expectedAppendGetRange("750", "2250");
+    expectedAppendParamLine("servo_autotrim_rotation_limit", 15);
+    expectedAppendGetRange("1", "60");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3269,6 +3272,7 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("airmode_type", 0);
     expectedAppendParamLine("airmode_throttle_threshold", 1150);
     expectedAppendParamLine("rx_min_usec", 885);
+    expectedAppendParamLine("servo_autotrim_rotation_limit", 15);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3327,6 +3331,7 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("airmode_type = STICK_CENTER\r\n");
     expectedAppend("airmode_throttle_threshold = 1150 1000 2000\r\n");
     expectedAppend("rx_min_usec = 885 750 2250\r\n");
+    expectedAppend("servo_autotrim_rotation_limit = 15 1 60\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3794,6 +3799,7 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("airmode_type", 0);
     expectedAppendSetLine("airmode_throttle_threshold", 1150);
     expectedAppendSetLine("rx_min_usec", 885);
+    expectedAppendSetLine("servo_autotrim_rotation_limit", 15);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();

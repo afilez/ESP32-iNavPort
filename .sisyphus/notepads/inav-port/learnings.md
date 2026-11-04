@@ -719,3 +719,129 @@ SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
 $ tools/target.sh build FC_C6_GY87
 sensor_converter.bin binary size 0x7fd20 bytes (0x802e0 bytes (50%) free)
 ```
+
+## [4.2] Continuous servo autotrim + the feature-gated box list
+
+**Continuous state table** (`processContinuousServoAutotrim`, iNav `flight/servos.c:583-648`):
+
+| State | Input | Action | Next |
+|---|---|---|---|
+| any | `!ARMED` and state == COLLECTING | `storageSaveForce()` once | IDLE |
+| any | `!ARMED`, other | none | unchanged |
+| any | `ARMED` | state := COLLECTING; if `millis() - lastUpdate > 500` run one decision window and `lastUpdate = millis()` | COLLECTING |
+| window | any gate false | only the timer moves | COLLECTING |
+| window | straight, no commanded rotation, level, sticks centred, not MANUAL, GPS heading valid | per ROLL..PITCH, `|I_mixer| > 5` -> `middle += +-5 * rule.rate * servo.rate / 10000`, clamp 1300..1700, reduce the axis accumulator | COLLECTING |
+
+Constants kept apart from the discrete variant: `SERVO_AUTOTRIM_FILTER_CUTOFF 1`,
+`CENTER_MIN/MAX 1300/1700`, `UPDATE_SIZE 5`, `ATTITUDE_LIMIT_CDEC 500`,
+`UPDATE_INTERVAL_MS 500`, `STICK_DEADBAND 10`. The discrete 2000 ms window and
+its backup/restore state machine are untouched. The selector
+(`processServoAutotrim`, servos.c:663-679) is `hilIsActive()` -> return,
+`!STATE(AIRPLANE)` -> return, `feature(FEATURE_FW_AUTOTRIM)` -> continuous, else
+discrete. Continuous is **not** gated by BOXSERVOAUTOTRIM, matching iNav, where
+the box disappears when the feature is on.
+
+**Source mapping**
+
+| iNav | Project |
+|---|---|
+| `imuMeasuredRotationBF` norm (servos.c:595) | `sensorBusGetImu()` raw gyro -> Q16.16 deg/s (`GYRO_FS_DPS`); linear PT1, so deg vs rad cancels in the <= gate |
+| `getTotalRateTarget()` (pid.c:405-408) | `controlGetAutotrimState().rateSp[]` (the three `s_dbg.rateSp` values, deg/s) |
+| `getAxisIterm()` (pid.c:410-413) | `controlGetAutotrimState().iterm[]` + `.limit[]` through `pidItermToMixerUnits()` |
+| `attitude.values.pitch/roll` | `attitudeGetSnapshot()` centidegrees; limit 500 cdeg |
+| `getFixedWingLevelTrim()` | 0: iNav `fw_level_pitch_trim` default (settings.yaml:2445-2450), no owner yet (AUTO LEVEL TRIM not ported) |
+| `areSticksDeflected()` | `getAxisRcCommand()` on AETR us[0]/us[1]/us[3] with the active rate-profile expo; `|cmd| > 10` (rc_controls.h:22) |
+| `isGPSHeadingValid()` (io/gps.c:647-654) | `gnssGetFix()`: `valid && fixType >= 2 && satellites >= 6 && speedCms >= 300`; `fixType >= 2` is position.c:217's own usable-fix test. No `STATE(GPS_FIX)` bit exists in this firmware |
+
+Gates all use available sources; nothing was invented. The missing iNav
+`STATE(GPS_FIX)` state bit is substituted by the existing GNSS fix fields above,
+and the level-trim term uses its iNav default 0.
+
+**Integrator unit conversion (P4 deviation)**. iNav's `errorGyroIf` is a
+component of `axisPID[]`, which `servoMixer()` copies into `input[]` in the
++-500 domain (servos.c:278-297). This project's `pidState_t.integ` is Q16.16 in
+the control-law domain, whose full authority is `pidState_t.limit`
+(roll/pitch degrees, yaw deg/s; set by `controlRefreshLimits()`). The single
+mapping lives in `main/control/pid.c`:
+`pidItermToMixerUnits(integ, limit) = integ * 500 / limit` and its inverse
+`pidMixerUnitsToIterm(units, limit) = units * limit / 500` (Q16.16 throughout).
+`pidReduceErrorAccumulator(state, deltaMixer)` converts the +-5 step back and
+subtracts it from both `integ` and `integLimit` (iNav pid.c:399-403).
+Equivalence: full authority reads 500 in both domains, so a 5-unit step is the
+same 1 % of authority. The two 1 Hz PT1 filters also run in Q16.16
+(`autotrimPt1Apply`, `RC_US = 159155`) because `tools/check_fixed.sh` and the
+`main/control` contract forbid float.
+
+**Active box list** (`main/fc/rc_modes.c`, iNav fc/fc_msp_box.c:118-127,185-290):
+`s_activeBoxes[]` holds the 14 dense `boxId_e` values in table order;
+`boxIsInActiveList()` omits BOXNAVLAUNCH while `FEATURE_FW_LAUNCH` and
+BOXSERVOAUTOTRIM while `FEATURE_FW_AUTOTRIM` (fc_msp_box.c:270-278). The
+predicate's comment pins the future AUTO TUNE/baro/platform gates to tasks 7.1 /
+6.1 / the platform rules. `rcModesRebuildActiveBoxes()` runs from
+`rcModesInit()`, after `storageLoad()` + `mixerUpdateStateFlags()` in
+`fc_main.c` (iNav mspFcInit, fc_msp.c:4253-4255, fc_init.c:582-584), after
+MSP_SET_FEATURE, the CLI `feature` command, and both mixer-platform MSP writers.
+`MSP_BOXNAMES`/`BOXIDS`/sizes and the mask now walk the active list; bit i is
+active index i (`rcModesGetActiveBoxMask`, iNav packBoxModeFlags
+fc_msp_box.c:467-476). `MSP_STATUS` bytes 6..9 use `mspFcSnapshotActiveBoxes()`
+(STATUS_EX already did), and the strong `mspFcSnapshotStatusFlags()` also
+returns the active mask so STATUS_EX stays faithful. `MSP_MODE_RANGES` still
+stores permanent ids; the writer reports an inactive box as an empty row and
+`MSP_SET_MODE_RANGE` rejects it (fc_msp.c:746-751,1903-1921); the dense
+`boxId_e` remains the permanent-id lookup.
+
+**Feature bit 31**: `paramSet` clamps a U32 to its signed [min,max], so
+`FEATURE_FW_AUTOTRIM` (`1u << 31`) was silently dropped by
+`featureSet`/`featureApplyMask`, and storage restore did the same. Added
+`paramSetU32Bits()` (raw bit pattern, PARAM_U32 only); `feature_map.c`'s
+`writeMask()` and the storage U32 restore path use it, so MSP/CLI/SIL and a
+save/load all keep bit 31.
+
+**Parameter**: `servo_autotrim_rotation_limit`, U8, default 15, range 1..60,
+deg/s (iNav settings.yaml:1487-1491, PG_SERVO_CONFIG); appended to
+`g_paramDefaults`, mapped to PG 42 `servo` in `pg_registry.c` (the group was
+empty before), and row 741 in `param_inav_index.c`. Older blobs remain a strict
+prefix, so `STORAGE_VERSION` is unchanged.
+
+**Tests**
+- `test_pid`: `test_iterm_mixer_unit_conversion_is_the_full_scale` (45 deg full
+  authority -> 500; 5 units -> 0.45 deg / 29491 Q16; reduce touches integ and
+  integLimit).
+- `test_rc_modes`: clean -> 14 in order; FW_LAUNCH -> 13 with index 10..12
+  shifted; FW_AUTOTRIM -> 13; both -> 12; active-index mask 12 -> 11 after the
+  launch gate; an active dense box that is not in the active list contributes 0.
+- `test_msp_fc`: BOXNAMES/BOXIDS lengths and ids with either/both features;
+  `MSP_MODE_RANGES` hides and `MSP_SET_MODE_RANGE` rejects permanent id 36 while
+  inactive, accepts it after the feature is off; `MSP_STATUS` bytes 6..9 come
+  from `s_activeBoxes` while `s_statusFlags` is poisoned; PG_LIST count 36 -> 37
+  (PG 42 now broadcastable); param count 97.
+- `test_servo_autotrim`: feature set + box OFF -> continuous +5 us step and
+  `controlReducePidAccumulator(PID_ROLL, +5)`; 1699 -> 1700 and 1301 -> 1300;
+  rotation/stick/attitude/GPS/MANUAL gates each block; feature clear never takes
+  the continuous path; the rotation-limit parameter owns the gate.
+- `test_storage` v22 fixture anchors moved from count-3 to count-4 (new param)
+  and asserts the new default 15.
+
+**RED evidence** (mutation, then restored):
+```
+# CENTER_MAX 1700 -> 1750
+test_continuous_clamps_at_the_center_bounds:FAIL: Expected 1700 Was 1704
+# BOXSERVOAUTOTRIM predicate -> true
+test_active_box_list_drops_servo_autotrim_with_the_feature:FAIL: Expected 13 Was 14
+test_active_box_list_drops_both_gated_boxes:FAIL: Expected 12 Was 13
+test_active_box_mask_drops_an_inactive_box:FAIL: Expected 0 Was 2048
+```
+
+**Commands (final)**
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 78
+$ tools/sil_run.sh
+SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
+$ tools/check_deviations.sh
+deviations: OK
+$ python3 tools/param_inav_index_check.py
+param_inav_index_check: 97 rows, unique, names known to settings.yaml, round-trip clean
+$ tools/target.sh build FC_C6_GY87
+sensor_converter.bin binary size 0x80630 bytes (0x7f9d0 bytes (50%) free)
+```

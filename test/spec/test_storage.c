@@ -866,9 +866,9 @@ static void test_v22_blob_loads_with_rc_controls_defaults(void)
     TEST_ASSERT_TRUE(storageSave());
     length = readStored(blob, sizeof(blob));
 
-    writeLegacyParam(blob, count, count - 3u, 0u);
-    writeLegacyParam(blob, count, count - 2u, 1150u);
-    writeLegacyParam(blob, count, count - 1u, 885u);
+    writeLegacyParam(blob, count, count - 4u, 0u);
+    writeLegacyParam(blob, count, count - 3u, 1150u);
+    writeLegacyParam(blob, count, count - 2u, 885u);
     removePgBlock(blob, &length, 25u);
     writeU16(blob + 4, STORAGE_VERSION_V22);
     writeStored(blob, length);
@@ -888,6 +888,8 @@ static void test_v22_blob_loads_with_rc_controls_defaults(void)
     TEST_ASSERT_EQUAL_INT32(1150, value);
     TEST_ASSERT_TRUE(paramGet("rx_min_usec", &value));
     TEST_ASSERT_EQUAL_INT32(885, value);
+    TEST_ASSERT_TRUE(paramGet("servo_autotrim_rotation_limit", &value));
+    TEST_ASSERT_EQUAL_INT32(15, value);
     TEST_ASSERT_EQUAL_UINT8(0, rcControlsConfig.airmodeHandlingType);
     TEST_ASSERT_EQUAL_UINT16(1150, rcControlsConfig.airmodeThrottleThreshold);
     TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_profile_index);

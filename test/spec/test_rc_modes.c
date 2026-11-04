@@ -485,6 +485,98 @@ static void test_box_mask_bit_is_list_index(void)
 }
 
 /*
+ * iNav fc/fc_msp_box.c:185-290: the runtime activeBoxIds[] follows the
+ * feature gates.  A clean feature mask keeps all 14 boxes in table order.
+ */
+static void test_active_box_list_feature_clean_is_the_full_table(void)
+{
+    for (uint8_t i = 0; i < RC_MODES_BOX_COUNT; i++) {
+        boxId_e box;
+
+        TEST_ASSERT_TRUE(rcModesActiveBoxAt(i, &box));
+        TEST_ASSERT_EQUAL_UINT8(i, (uint8_t)box);
+        TEST_ASSERT_TRUE(rcModesBoxIsActive((boxId_e)i));
+    }
+    TEST_ASSERT_EQUAL_UINT8(RC_MODES_BOX_COUNT, rcModesActiveBoxCount());
+}
+
+/* FEATURE_FW_LAUNCH removes NAV LAUNCH; every later box shifts down one. */
+static void test_active_box_list_drops_nav_launch_with_the_feature(void)
+{
+    boxId_e box;
+
+    TEST_ASSERT_TRUE(featureApplyMask(FEATURE_FW_LAUNCH));
+    rcModesRebuildActiveBoxes();
+
+    TEST_ASSERT_EQUAL_UINT8(13, rcModesActiveBoxCount());
+    TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXNAVLAUNCH));
+    TEST_ASSERT_TRUE(rcModesActiveBoxAt(10, &box));
+    TEST_ASSERT_EQUAL(BOXSERVOAUTOTRIM, box);
+    TEST_ASSERT_TRUE(rcModesActiveBoxAt(11, &box));
+    TEST_ASSERT_EQUAL(BOXAUTOTUNE, box);
+    TEST_ASSERT_TRUE(rcModesActiveBoxAt(12, &box));
+    TEST_ASSERT_EQUAL(BOXAUTOLEVELTRIM, box);
+}
+
+/* FEATURE_FW_AUTOTRIM removes SERVO AUTOTRIM. */
+static void test_active_box_list_drops_servo_autotrim_with_the_feature(void)
+{
+    boxId_e box;
+
+    TEST_ASSERT_TRUE(featureApplyMask(FEATURE_FW_AUTOTRIM));
+    rcModesRebuildActiveBoxes();
+
+    TEST_ASSERT_EQUAL_UINT8(13, rcModesActiveBoxCount());
+    TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXSERVOAUTOTRIM));
+    TEST_ASSERT_TRUE(rcModesActiveBoxAt(11, &box));
+    TEST_ASSERT_EQUAL(BOXAUTOTUNE, box);
+    TEST_ASSERT_TRUE(rcModesActiveBoxAt(12, &box));
+    TEST_ASSERT_EQUAL(BOXAUTOLEVELTRIM, box);
+}
+
+static void test_active_box_list_drops_both_gated_boxes(void)
+{
+    TEST_ASSERT_TRUE(featureApplyMask(FEATURE_FW_LAUNCH | FEATURE_FW_AUTOTRIM));
+    rcModesRebuildActiveBoxes();
+
+    TEST_ASSERT_EQUAL_UINT8(12, rcModesActiveBoxCount());
+    TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXNAVLAUNCH));
+    TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXSERVOAUTOTRIM));
+}
+
+/* Bit i of the wire mask is the box at active index i, not its dense id. */
+static void test_active_box_mask_follows_the_active_index(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXAUTOTUNE, 0, 0, 48);
+    setAux(0, 1500);
+    updateActivatedModes();
+
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXAUTOTUNE));
+    TEST_ASSERT_EQUAL_UINT32(1u << 12, rcModesGetBoxMask());
+    TEST_ASSERT_EQUAL_UINT32(1u << 12, rcModesGetActiveBoxMask());
+
+    TEST_ASSERT_TRUE(featureApplyMask(FEATURE_FW_LAUNCH));
+    rcModesRebuildActiveBoxes();
+    TEST_ASSERT_EQUAL_UINT32(1u << 11, rcModesGetActiveBoxMask());
+}
+
+static void test_active_box_mask_drops_an_inactive_box(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXSERVOAUTOTRIM, 0, 0, 48);
+    setAux(0, 1500);
+    updateActivatedModes();
+
+    TEST_ASSERT_EQUAL_UINT32(1u << 11, rcModesGetActiveBoxMask());
+
+    TEST_ASSERT_TRUE(featureApplyMask(FEATURE_FW_AUTOTRIM));
+    rcModesRebuildActiveBoxes();
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXSERVOAUTOTRIM));
+    TEST_ASSERT_EQUAL_UINT32(0, rcModesGetActiveBoxMask());
+}
+
+/*
  * BOXFAILSAFE belongs to the failsafe layer (O4); the derivation must not read
  * it as an attitude request, and on its own it falls through to MANUAL.
  */
@@ -1033,6 +1125,12 @@ int main(void)
     RUN_TEST(test_overlapping_ranges_same_box_one_active);
     RUN_TEST(test_manual_box_overrides_angle_and_horizon);
     RUN_TEST(test_box_mask_bit_is_list_index);
+    RUN_TEST(test_active_box_list_feature_clean_is_the_full_table);
+    RUN_TEST(test_active_box_list_drops_nav_launch_with_the_feature);
+    RUN_TEST(test_active_box_list_drops_servo_autotrim_with_the_feature);
+    RUN_TEST(test_active_box_list_drops_both_gated_boxes);
+    RUN_TEST(test_active_box_mask_follows_the_active_index);
+    RUN_TEST(test_active_box_mask_drops_an_inactive_box);
     RUN_TEST(test_failsafe_box_does_not_select_stab);
     RUN_TEST(test_empty_box_slot_is_inactive);
     RUN_TEST(test_unusable_range_with_start_above_end);

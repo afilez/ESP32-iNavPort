@@ -268,6 +268,41 @@ bool controlGetPidDebug(controlPidDebug_t *out)
     return s_pidDebug.valid;
 }
 
+bool controlGetAutotrimState(controlAutotrimState_t *out)
+{
+    if (out == NULL || !s_initialized) {
+        return false;
+    }
+    out->rateSp[PID_ROLL] = s_pidDebug.roll.rateSp;
+    out->rateSp[PID_PITCH] = s_pidDebug.pitch.rateSp;
+    out->rateSp[PID_YAW] = s_pidDebug.yaw.rateSp;
+    out->iterm[PID_ROLL] = s_rollState.integ;
+    out->iterm[PID_PITCH] = s_pitchState.integ;
+    out->iterm[PID_YAW] = s_yawState.integ;
+    out->limit[PID_ROLL] = s_rollState.limit;
+    out->limit[PID_PITCH] = s_pitchState.limit;
+    out->limit[PID_YAW] = s_yawState.limit;
+    out->valid = s_pidDebug.valid;
+    return out->valid;
+}
+
+void controlReducePidAccumulator(pidIndex_e axis, int16_t deltaMixerUnits)
+{
+    switch (axis) {
+    case PID_ROLL:
+        pidReduceErrorAccumulator(&s_rollState, deltaMixerUnits);
+        break;
+    case PID_PITCH:
+        pidReduceErrorAccumulator(&s_pitchState, deltaMixerUnits);
+        break;
+    case PID_YAW:
+        pidReduceErrorAccumulator(&s_yawState, deltaMixerUnits);
+        break;
+    default:
+        break;
+    }
+}
+
 static void controlClearSetpoint(controlSetpoint_t *ctl)
 {
     ctl->axis[0] = 0;

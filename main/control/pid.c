@@ -142,6 +142,38 @@ q16_t pidUpdate(pidState_t *state, const pidTerms_t *terms, q16_t error,
     return pidClampTerm(pTerm + state->integ + dTerm + ffTerm, limit);
 }
 
+q16_t pidItermToMixerUnits(q16_t integ, q16_t limit)
+{
+    if (limit <= 0) {
+        return 0;
+    }
+    return (q16_t)(((int64_t)integ * ((int64_t)PID_MIXER_FULL_AUTHORITY *
+                                      Q16_ONE)) /
+                   limit);
+}
+
+q16_t pidMixerUnitsToIterm(q16_t units, q16_t limit)
+{
+    if (limit <= 0) {
+        return 0;
+    }
+    return (q16_t)(((int64_t)units * limit) /
+                   ((int64_t)PID_MIXER_FULL_AUTHORITY * Q16_ONE));
+}
+
+void pidReduceErrorAccumulator(pidState_t *state, int16_t deltaMixerUnits)
+{
+    q16_t loopDelta;
+
+    if (state == NULL) {
+        return;
+    }
+    loopDelta = pidMixerUnitsToIterm((q16_t)deltaMixerUnits * Q16_ONE,
+                                     state->limit);
+    state->integ -= loopDelta;
+    state->integLimit -= loopDelta;
+}
+
 uint8_t pidGainToWire(q16_t gain)
 {
     int64_t scaled;

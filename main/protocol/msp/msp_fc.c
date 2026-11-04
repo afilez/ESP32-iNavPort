@@ -689,8 +689,13 @@ static int boxNamesLength(void)
 {
     int length = 0;
 
-    for (uint8_t i = 0; i < RC_MODES_BOX_COUNT; i++) {
-        length += (int)strlen(rcModesBoxName((boxId_e)i)) + 1;
+    for (uint8_t i = 0; i < rcModesActiveBoxCount(); i++) {
+        boxId_e box;
+
+        if (!rcModesActiveBoxAt(i, &box)) {
+            continue;
+        }
+        length += (int)strlen(rcModesBoxName(box)) + 1;
     }
     return length;
 }
@@ -767,7 +772,7 @@ static void writeStatus(uint8_t *reply)
     putU16(&reply[0], mspFcSnapshotCycleTimeUs());
     putU16(&reply[2], 0);
     putU16(&reply[4], sensorStatus);
-    putU32(&reply[6], mspFcSnapshotStatusFlags());
+    putU32(&reply[6], mspFcSnapshotActiveBoxes());
     reply[10] = systemConfig.current_profile_index;
 }
 
@@ -916,9 +921,9 @@ static void writeInavStatus(uint8_t *reply)
  * (iNav/6.0/src/main/fc/fc_msp.c:420-426). iNav packs bit i for the box at
  * index i of the MSP_BOXIDS reply (fc_msp_box.c:371-444), and Configurator
  * 8.0.1 maps bit i back through its AUX_CONFIG list, which is built in the
- * same MSP_BOXIDS order (js/fc.js isModeBitSet). This firmware replies
- * BOXIDS in boxId_e order, so mspFcSnapshotActiveBoxes() already carries the
- * right bit positions.
+ * same MSP_BOXIDS order (js/fc.js isModeBitSet). Both replies now walk the
+ * runtime active list, so mspFcSnapshotActiveBoxes() carries those bit
+ * positions.
  */
 static void writeActiveBoxes(uint8_t *reply)
 {
@@ -1121,7 +1126,11 @@ static int handleSetFeature(const mspPacket_t *request, uint8_t *reply,
     if (request->dataSize != 4) {
         return -1;
     }
-    return featureApplyMask(readU32(request->payload)) ? 0 : -1;
+    if (!featureApplyMask(readU32(request->payload))) {
+        return -1;
+    }
+    rcModesRebuildActiveBoxes();
+    return 0;
 }
 
 /*
@@ -1264,6 +1273,7 @@ static int handleSelectMixerProfile(const mspPacket_t *request, uint8_t *reply,
     }
     systemConfig.current_mixer_profile_index = index;
     mixerUpdateStateFlags();
+    rcModesRebuildActiveBoxes();
     loadCustomServoMixer();
     return mspFcSaveConfig() ? 0 : -1;
 }
@@ -1301,6 +1311,7 @@ static int handleInavMixerConfigSet(const mspPacket_t *request, uint8_t *reply,
     config->hasFlaps = payload[4];
     config->appliedMixerPreset = readU16(&payload[5]);
     mixerUpdateStateFlags();
+    rcModesRebuildActiveBoxes();
     (void)paramSet("motor_direction_inverted",
                    config->motorDirectionInverted ? 1 : 0, NULL);
     return 0;
@@ -1339,10 +1350,16 @@ static void writeBoxNames(uint8_t *reply)
 {
     size_t offset = 0;
 
-    for (uint8_t i = 0; i < RC_MODES_BOX_COUNT; i++) {
-        const char *name = rcModesBoxName((boxId_e)i);
-        size_t length = strlen(name);
+    for (uint8_t i = 0; i < rcModesActiveBoxCount(); i++) {
+        boxId_e box;
+        const char *name;
+        size_t length;
 
+        if (!rcModesActiveBoxAt(i, &box)) {
+            continue;
+        }
+        name = rcModesBoxName(box);
+        length = strlen(name);
         memcpy(&reply[offset], name, length);
         offset += length;
         reply[offset++] = ';';
@@ -1351,8 +1368,13 @@ static void writeBoxNames(uint8_t *reply)
 
 static void writeBoxIds(uint8_t *reply)
 {
-    for (uint8_t i = 0; i < RC_MODES_BOX_COUNT; i++) {
-        reply[i] = rcModesBoxPermanentId((boxId_e)i);
+    for (uint8_t i = 0; i < rcModesActiveBoxCount(); i++) {
+        boxId_e box;
+
+        if (!rcModesActiveBoxAt(i, &box)) {
+            continue;
+        }
+        reply[i] = rcModesBoxPermanentId(box);
     }
 }
 
@@ -1371,11 +1393,15 @@ static void writeModeRanges(uint8_t *reply)
         /*
          * iNav writes `box ? permanentId : 0` (fc_msp.c:738).  An empty slot
          * is therefore {0, 0, 0, 0}; BOXARM shares permanent id 0 and is told
-         * apart from empty by IS_RANGE_USABLE (start < end).
+         * apart from empty by IS_RANGE_USABLE (start < end).  A box that is
+         * not in the active list is reported as empty, matching the set the
+         * Configurator can see.
          */
-        reply[offset++] = (unsigned)condition.modeId < RC_MODES_BOX_COUNT
-                              ? rcModesBoxPermanentId(condition.modeId)
-                              : 0;
+        reply[offset++] =
+            (unsigned)condition.modeId < RC_MODES_BOX_COUNT &&
+                    rcModesBoxIsActive(condition.modeId)
+                ? rcModesBoxPermanentId(condition.modeId)
+                : 0;
         reply[offset++] = condition.auxChannelIndex;
         reply[offset++] = condition.range.startStep;
         reply[offset++] = condition.range.endStep;
@@ -1402,7 +1428,8 @@ static bool applyModeRange(const mspPacket_t *request)
     if (request->payload[1] == 0 &&
         request->payload[3] >= request->payload[4]) {
         box = BOXID_NONE;
-    } else if (!rcModesBoxFromPermanentId(request->payload[1], &box)) {
+    } else if (!rcModesBoxFromPermanentId(request->payload[1], &box) ||
+               !rcModesBoxIsActive(box)) {
         return false;
     }
     if (request->payload[2] >= RC_CHANNEL_COUNT - NON_AUX_CHANNEL_COUNT ||
@@ -5211,7 +5238,7 @@ static int sizeBoxNames(const mspPacket_t *request)
 static int sizeBoxIds(const mspPacket_t *request)
 {
     (void)request;
-    return RC_MODES_BOX_COUNT;
+    return rcModesActiveBoxCount();
 }
 
 static int sizeBoardInfo(const mspPacket_t *request)

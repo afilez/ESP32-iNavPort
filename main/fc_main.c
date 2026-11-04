@@ -315,7 +315,9 @@ uint8_t mspFcSnapshotMotors(uint16_t *pulseUs)
 
 uint32_t mspFcSnapshotStatusFlags(void)
 {
-    return rcModesGetBoxMask();
+    /* iNav MSP_STATUS/STATUS_EX bytes 6..9 are packBoxModeFlags()
+     * (fc/fc_msp.c:435-443), i.e. the active-list bit positions. */
+    return rcModesGetActiveBoxMask();
 }
 
 static const char *sensorHardwareParamName(sensorClass_t sensorClass)
@@ -458,9 +460,10 @@ uint16_t mspFcSnapshotCycleTimeUs(void)
 
 uint32_t mspFcSnapshotActiveBoxes(void)
 {
-    /* MSP_BOXIDS replies in boxId_e order, so this is already the client's
-     * bit order; see the note in msp_fc.c writeActiveBoxes(). */
-    return rcModesGetBoxMask();
+    /* Bit i is the box at index i of the MSP_BOXIDS reply (iNav
+     * packBoxModeFlags(), fc/fc_msp_box.c:467-476); the reply now walks the
+     * runtime active list, so the mask is built in the same order. */
+    return rcModesGetActiveBoxMask();
 }
 
 uint32_t mspFcSnapshotArmingFlags(void)
@@ -733,7 +736,7 @@ static void controlSlot(void *arg)
      * pulses are this tick's; a new `middle` only reaches the wire on the next
      * tick, one control period later.
      */
-    processServoAutotrimDiscrete(dtUs / 1000U);
+    processServoAutotrim(dtUs / 1000U);
     controlMotorOutputs(failsafeRequestActive(&verdict.request));
     fcStatusLedService(calibGetState(), verdict.state);
 #if defined(SIL_HOST)
@@ -981,6 +984,10 @@ void fcMain(void)
     /* iNav mixerConfigInit(): derive the platform states from the loaded
      * active mixer profile. */
     mixerUpdateStateFlags();
+    /* iNav mspFcInit() runs initActiveBoxIds() after config load
+     * (fc/fc_msp.c:4253-4255); here rcModesInit() ran before storageLoad(), so
+     * rebuild from the persisted feature mask and platform. */
+    rcModesRebuildActiveBoxes();
     if (!featureConfigInit()) {
         FC_LOG_ERROR("Feature configuration is not applied\n");
     }

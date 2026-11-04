@@ -461,6 +461,12 @@ const paramDefault_t g_paramDefaults[] = {
     { "airmode_type",        PARAM_DEF_U8,  0,     0,     2,     "-" },
     { "airmode_throttle_threshold", PARAM_DEF_U16, 1150, 1000, 2000, "us" },
     { "rx_min_usec",         PARAM_DEF_U16, 885,   750,   2250,  "us" },
+    /*
+     * iNav 8.0 PG_SERVO_CONFIG servo_autotrim_rotation_limit
+     * (settings.yaml:1487-1491): total rotation below which the continuous
+     * FW_AUTOTRIM variant may step the servo midpoints, deg/s.
+     */
+    { "servo_autotrim_rotation_limit", PARAM_DEF_U8, 15, 1, 60, "deg/s" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

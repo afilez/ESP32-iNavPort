@@ -644,6 +644,22 @@ bool paramSet(const char *name, int32_t in, int32_t *applied)
     return storeParam(name, in, applied);
 }
 
+bool paramSetU32Bits(const char *name, uint32_t value)
+{
+    int index;
+
+    if (!s_initialized || name == NULL) {
+        return false;
+    }
+    index = findIndex(name);
+    if (index < 0 || s_table[index].type != PARAM_U32) {
+        return false;
+    }
+    s_storage[index].u32 = value;
+    s_changeCount++;
+    return true;
+}
+
 bool paramSetChecked(const char *name, int32_t in, int32_t *applied,
                      const char **reason)
 {
@@ -665,6 +681,11 @@ bool paramSetChecked(const char *name, int32_t in, int32_t *applied,
 
 bool paramSetFromStorage(const char *name, int32_t value)
 {
+    int index = findIndex(name);
+
+    if (index >= 0 && s_table[index].type == PARAM_U32) {
+        return paramSetU32Bits(name, (uint32_t)value);
+    }
     return storeParam(name, value, NULL);
 }
 

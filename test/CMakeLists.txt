@@ -796,6 +796,7 @@ add_executable(test_servo_autotrim
     spec/mocks/fake_storage.c
     spec/mocks/stub_control_limits.c
     ${CMAKE_SOURCE_DIR}/../main/control/servo_autotrim.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
     ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
@@ -805,6 +806,7 @@ add_executable(test_servo_autotrim
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
@@ -813,6 +815,7 @@ add_executable(test_servo_autotrim
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
+    ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )

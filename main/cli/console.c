@@ -1289,7 +1289,11 @@ static bool featureNameSet(const featureNameDef_t *feature, bool enabled)
     }
     mask = featureMask();
     mask = enabled ? (mask | feature->mask) : (mask & ~feature->mask);
-    return featureApplyMask(mask);
+    if (!featureApplyMask(mask)) {
+        return false;
+    }
+    rcModesRebuildActiveBoxes();
+    return true;
 }
 
 static void writeFeatureList(const char *label, bool enabledOnly)

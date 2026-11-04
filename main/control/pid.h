@@ -107,6 +107,31 @@ void pidStateSetItermLimitActive(pidState_t *state, bool active);
 q16_t pidUpdate(pidState_t *state, const pidTerms_t *terms, q16_t error,
                 q16_t rate, uint32_t dtUs);
 
+/*
+ * iNav's mixer input domain is +-500 for the stabilized slots
+ * (flight/servos.c:278-297, main/fc/input_table.c inputAngleToDomain(), which
+ * maps the axis authority onto INPUT_SCALE_UNIT = 500).  iNav's
+ * errorGyroIf/getAxisIterm() already lives in that domain (flight/pid.c:410-413,
+ * 807-819); this project's pidState_t.integ lives in the control-law domain,
+ * where pidState_t.limit is the full authority in degrees (roll/pitch) or
+ * degrees/second (yaw).  The conversion below is the single place that maps one
+ * onto the other, so a 5-unit autotrim step means 1 % of authority in both.
+ */
+#define PID_MIXER_FULL_AUTHORITY 500
+
+/* loop units -> iNav mixer units (+-500 full authority). 0 when limit <= 0. */
+q16_t pidItermToMixerUnits(q16_t integ, q16_t limit);
+
+/* iNav mixer units -> loop units. 0 when limit <= 0. */
+q16_t pidMixerUnitsToIterm(q16_t units, q16_t limit);
+
+/*
+ * iNav flight/pid.c:399-403 pidReduceErrorAccumulators(): subtract the applied
+ * mixer-unit step from the accumulator and from its freeze limit.  No clamp,
+ * matching iNav.
+ */
+void pidReduceErrorAccumulator(pidState_t *state, int16_t deltaMixerUnits);
+
 /* Q16.16 gain <-> MSP2_PID uint8 wire value; round-trips for every 0..255. */
 uint8_t pidGainToWire(q16_t gain);
 q16_t pidGainFromWire(uint8_t wire);

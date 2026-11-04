@@ -102,6 +102,7 @@ static const paramInavIndex_t s_inavIndex[] = {
     {738u, "airmode_type"},
     {739u, "airmode_throttle_threshold"},
     {740u, "rx_min_usec"},
+    {741u, "servo_autotrim_rotation_limit"},
 };
 
 const char *paramNameFromInavIndex(uint16_t index)

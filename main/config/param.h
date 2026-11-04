@@ -55,6 +55,14 @@ bool paramGet(const char *name, int32_t *out);
 bool paramSet(const char *name, int32_t in, int32_t *applied);
 
 /*
+ * Store a uint32 bitfield verbatim.  The signed CLI/MSP path clamps a U32
+ * value to its declared [min,max] range, which cannot represent bit 31; a
+ * bitfield parameter such as feature_mask needs the full 32-bit pattern.
+ * Only accepts a PARAM_U32 entry.
+ */
+bool paramSetU32Bits(const char *name, uint32_t value);
+
+/*
  * Existence + cross-field validation.  Range clamping stays in paramSet().
  * Returns false for an unknown name or a violated per-parameter rule; `reason`
  * is then a static string (NULL when the name is simply unknown).

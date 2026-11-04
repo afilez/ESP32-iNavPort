@@ -220,7 +220,8 @@ uint8_t mspFcSnapshotRc(uint16_t *us, uint8_t *rssi);
  * returns the count; 0 means no outputs. */
 uint8_t mspFcSnapshotServo(uint16_t *pulseUs);
 
-/* MSP_STATUS source. Returns the legacy flightModeFlags word. */
+/* MSP_STATUS / MSP_STATUS_EX source. Returns the box bitmap in the same
+ * active-list index space as MSP_ACTIVEBOXES (iNav packBoxModeFlags). */
 uint32_t mspFcSnapshotStatusFlags(void);
 
 /* MSP_SENSOR_STATUS (151) source. False means every sensor is reported as
@@ -235,9 +236,9 @@ uint16_t mspFcSnapshotCycleTimeUs(void);
 
 /* MSP_ACTIVEBOXES (113) and the MSP2_INAV_STATUS box bitmap. Bit i is the
  * box at index i of the MSP_BOXIDS reply (iNav packBoxModeFlags,
- * iNav/6.0/src/main/fc/fc_msp_box.c:371-444). This firmware replies BOXIDS in
- * boxId_e order, so the internal rcModesGetBoxMask() is already in that
- * order. */
+ * iNav/6.0/src/main/fc/fc_msp_box.c:371-444). The console and the MSP writers
+ * walk the runtime active list, so the strong implementation returns
+ * rcModesGetActiveBoxMask(). */
 uint32_t mspFcSnapshotActiveBoxes(void);
 
 /* MSP2_INAV_STATUS armingFlags. The strong implementation reports ARMED plus

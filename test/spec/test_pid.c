@@ -508,6 +508,37 @@ static void test_iterm_limit_active_before_any_windup_holds_zero(void)
     TEST_ASSERT_TRUE(state.integ > 0);
 }
 
+static void test_iterm_mixer_unit_conversion_is_the_full_scale(void)
+{
+    /*
+     * P4 equivalence: iNav's errorGyroIf is already in the +-500 mixer domain,
+     * this project's integ is in the loop domain whose full authority is
+     * pidState_t.limit.  The same physical output (limit) must therefore read
+     * 500 in the iNav domain, and a 5-unit autotrim step must be 1 % of it.
+     */
+    const q16_t limit = Q16(45.0);
+    const q16_t step = Q16(5.0);
+    pidState_t state;
+
+    TEST_ASSERT_EQUAL_INT32(Q16(500.0), pidItermToMixerUnits(limit, limit));
+    TEST_ASSERT_EQUAL_INT32(Q16(50.0),
+                            pidItermToMixerUnits(limit / 10, limit));
+    /* 5 / 500 of 45 deg = 0.45 deg, Q16.16 truncated like the float cast. */
+    TEST_ASSERT_EQUAL_INT32(29491, pidMixerUnitsToIterm(step, limit));
+
+    pidStateReset(&state);
+    pidStateSetLimit(&state, limit);
+    state.integ = limit;
+    state.integLimit = limit;
+    pidReduceErrorAccumulator(&state, 5);
+    TEST_ASSERT_EQUAL_INT32(limit - 29491, state.integ);
+    TEST_ASSERT_EQUAL_INT32(limit - 29491, state.integLimit);
+
+    /* Zero/negative authority cannot be scaled and must not divide. */
+    TEST_ASSERT_EQUAL_INT32(0, pidItermToMixerUnits(limit, 0));
+    TEST_ASSERT_EQUAL_INT32(0, pidMixerUnitsToIterm(step, 0));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -532,5 +563,6 @@ int main(void)
     RUN_TEST(test_per_axis_limit_applies_to_zero_dt_output);
     RUN_TEST(test_iterm_limit_freezes_at_the_captured_magnitude);
     RUN_TEST(test_iterm_limit_active_before_any_windup_holds_zero);
+    RUN_TEST(test_iterm_mixer_unit_conversion_is_the_full_scale);
     return UNITY_END();
 }

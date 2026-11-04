@@ -70,6 +70,14 @@ static const rcModesBoxDef_t s_boxes[RC_MODES_BOX_COUNT] = {
     {"AUTO LEVEL TRIM", 54},
 };
 
+/*
+ * iNav fc/fc_msp_box.c:118-127 activeBoxIds[] / activeBoxIdCount: the runtime
+ * list every MSP box surface walks.  Entries are dense boxId_e values in table
+ * order; the permanent id stays in s_boxes[].
+ */
+static boxId_e s_activeBoxes[RC_MODES_BOX_COUNT];
+static uint8_t s_activeBoxCount;
+
 static const modeActivationCondition_t s_defaultConditions
     [RC_MODES_PARAM_CONDITION_COUNT] = {
         {BOXARM,        0, {24, 48}},
@@ -173,6 +181,7 @@ bool rcModesInit(void)
     for (uint8_t i = 0; i < RC_MODES_PARAM_CONDITION_COUNT; i++) {
         loadCondition(i);
     }
+    rcModesRebuildActiveBoxes();
     return true;
 }
 
@@ -208,6 +217,85 @@ bool rcModesBoxFromPermanentId(uint8_t permanentId, boxId_e *out)
         }
     }
     return false;
+}
+
+static bool featureIsSet(uint32_t mask)
+{
+    return feature != NULL && feature(mask);
+}
+
+/*
+ * iNav fc/fc_msp_box.c:270-278: NAV LAUNCH is only registered while
+ * FEATURE_FW_LAUNCH is off, and SERVO AUTOTRIM only while FEATURE_FW_AUTOTRIM
+ * is off (with the feature on, the continuous variant runs and the box must
+ * disappear).
+ *
+ * Deliberately not here yet, owned by other tasks:
+ *   - AUTO TUNE behind USE_AUTOTUNE_FIXED_WING (fc_msp_box.c:280-282, task 7.1);
+ *   - AUTO LEVEL TRIM behind sensors(SENSOR_BARO) (fc_msp_box.c:283-285,
+ *     task 6.1);
+ *   - the sensor, STATE and platform gates for the remaining boxes
+ *     (fc_msp_box.c:190-267), owned by the platform rules.
+ * Add them to this single predicate when those tasks land.
+ */
+static bool boxIsInActiveList(boxId_e box)
+{
+    if (box == BOXNAVLAUNCH) {
+        return !featureIsSet(FEATURE_FW_LAUNCH);
+    }
+    if (box == BOXSERVOAUTOTRIM) {
+        return !featureIsSet(FEATURE_FW_AUTOTRIM);
+    }
+    return true;
+}
+
+void rcModesRebuildActiveBoxes(void)
+{
+    s_activeBoxCount = 0;
+    for (uint8_t i = 0; i < RC_MODES_BOX_COUNT; i++) {
+        if (!boxIsInActiveList((boxId_e)i)) {
+            continue;
+        }
+        s_activeBoxes[s_activeBoxCount++] = (boxId_e)i;
+    }
+}
+
+uint8_t rcModesActiveBoxCount(void)
+{
+    return s_activeBoxCount;
+}
+
+bool rcModesActiveBoxAt(uint8_t activeIndex, boxId_e *out)
+{
+    if (activeIndex >= s_activeBoxCount) {
+        return false;
+    }
+    if (out != NULL) {
+        *out = s_activeBoxes[activeIndex];
+    }
+    return true;
+}
+
+bool rcModesBoxIsActive(boxId_e boxId)
+{
+    for (uint8_t i = 0; i < s_activeBoxCount; i++) {
+        if (s_activeBoxes[i] == boxId) {
+            return true;
+        }
+    }
+    return false;
+}
+
+uint32_t rcModesGetActiveBoxMask(void)
+{
+    uint32_t mask = 0;
+
+    for (uint8_t i = 0; i < s_activeBoxCount; i++) {
+        if ((s_boxMask & ((uint32_t)1u << s_activeBoxes[i])) != 0) {
+            mask |= (uint32_t)1u << i;
+        }
+    }
+    return mask;
 }
 
 static bool rangeActiveInSnapshot(const rcChannels_t *rc, uint8_t auxChannelIndex,

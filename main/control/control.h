@@ -104,6 +104,30 @@ typedef struct {
 bool controlGetPidDebug(controlPidDebug_t *out);
 
 /*
+ * P4 continuous servo autotrim source.  The three rate setpoints and the three
+ * integrators are the quantities iNav reads through getTotalRateTarget()
+ * (flight/pid.c:405-408) and getAxisIterm() (flight/pid.c:410-413); `limit` is
+ * the matching pidState_t.limit so the caller can convert the integrator into
+ * iNav's +-500 mixer domain with pidItermToMixerUnits().  Q16.16 throughout.
+ * valid mirrors controlPidDebug_t.valid: false before the attitude loop ran.
+ */
+typedef struct {
+    q16_t rateSp[3];
+    q16_t iterm[3];
+    q16_t limit[3];
+    bool  valid;
+} controlAutotrimState_t;
+
+bool controlGetAutotrimState(controlAutotrimState_t *out);
+
+/*
+ * iNav flight/pid.c:399-403 pidReduceErrorAccumulators() for one axis: the
+ * mixer-unit delta is converted back to this project's loop units and
+ * subtracted from the accumulator and its freeze limit.
+ */
+void controlReducePidAccumulator(pidIndex_e axis, int16_t deltaMixerUnits);
+
+/*
  * Hand the N5 navigation setpoint to the control service. The 10 Hz nav slot
  * calls this after every navUpdate. The setpoint is used only in NAV mode;
  * rollDeg/pitchDeg are desired angles, yawRateDps is a desired rate and the

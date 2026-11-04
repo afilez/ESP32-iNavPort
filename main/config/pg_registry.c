@@ -52,7 +52,7 @@
  *   37 adjustment_ranges PG_ADJUSTMENT_RANGE_CONFIG        parameter_group_ids.h:57
  *   40 compass         PG_COMPASS_CONFIG                   parameter_group_ids.h:60
  *   41 modes           PG_MODE_ACTIVATION_PROFILE          parameter_group_ids.h:61
- *   42 servo           PG_SERVO_PARAMS                     parameter_group_ids.h:63 (no C1 params)
+ *   42 servo           PG_SERVO_PARAMS                     parameter_group_ids.h:63
  *   44 rx_range        PG_RX_CHANNEL_RANGE_CONFIG          parameter_group_ids.h:65 (no C1 params)
  *   45 battery_meters  PG_BATTERY_METERS_CONFIG            parameter_group_ids.h:66
  *
@@ -153,7 +153,8 @@ static const pgRegistryEntry_t s_groups[] = {
      "mag_ofs_x,mag_ofs_y,mag_ofs_z,mag_scale_x,mag_scale_y,mag_scale_z,"
      "mag_axis_perm,mag_axis_sign"},
     {41,   PG_REGISTRY_VERSION_LAYOUT, "modes",           "mode_activation_"},
-    {42,   PG_REGISTRY_VERSION_LAYOUT, "servo",           NULL},
+    {42,   PG_REGISTRY_VERSION_LAYOUT, "servo",
+     "servo_autotrim_rotation_limit"},
     {44,   PG_REGISTRY_VERSION_LAYOUT, "rx_range",        NULL},
     {45,   PG_REGISTRY_VERSION_LAYOUT, "battery_meters",
      "vbat_meter_type,vbat_scale,current_meter_scale,current_meter_offset,"
@@ -192,8 +193,8 @@ static const pgRegistryEntry_t s_groups[] = {
      */
     {2015, PG_REGISTRY_VERSION_LAYOUT, "board_alignment_angles", "align_board_"},
     {2016, PG_REGISTRY_VERSION_LAYOUT, "compass_alignment", "align_mag"},
-    /* Appended output/PWM parameters form one tail run; PG 42 (servo) has no
-     * C1 parameters and would split this block. */
+    /* Appended output/PWM parameters form one tail run; "servo_" does not
+     * prefix-match them, and PG 42 owns only the autotrim rotation limit. */
     {2017, PG_REGISTRY_VERSION_LAYOUT, "motor_control",
      "motor_pwm_,servo_pwm_,min_command,max_throttle"},
     /*

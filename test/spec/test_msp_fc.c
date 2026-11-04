@@ -780,7 +780,9 @@ static void test_status_flags(void)
                                 0x01, 0x40, 0x00, 0x00, 0x00};
 
     s_imuAvailable = true;
-    s_statusFlags = 0x00004001u;
+    /* Bytes 6..9 come from the active-list box word, not the legacy flags. */
+    s_statusFlags = 0xFFFFFFFFu;
+    s_activeBoxes = 0x00004001u;
     expectReply(101, expected, 11);
 }
 
@@ -1056,6 +1058,124 @@ static void test_box_names_and_ids_consistent(void)
     }
     TEST_ASSERT_EQUAL_INT(nameCount, idsLen);
     TEST_ASSERT_EQUAL_HEX8(';', names[namesLen - 1]);
+}
+
+static void test_box_names_drop_nav_launch_with_launch_feature(void)
+{
+    mspPacket_t request;
+    char names[160];
+    int replyLen = -1;
+    int nameCount = 0;
+
+    TEST_ASSERT_TRUE(featureApplyMask(FEATURE_FW_LAUNCH));
+    rcModesRebuildActiveBoxes();
+
+    memset(&request, 0, sizeof(request));
+    memset(names, 0, sizeof(names));
+    request.cmd = 116;
+    TEST_ASSERT_TRUE(mspFcHandle(&request, (uint8_t *)names, (int)sizeof(names),
+                                 &replyLen));
+    names[replyLen] = '\0';
+    TEST_ASSERT_NULL(strstr(names, "NAV LAUNCH"));
+    TEST_ASSERT_NOT_NULL(strstr(names, "SERVO AUTOTRIM"));
+    for (int i = 0; i < replyLen; i++) {
+        if (names[i] == ';') {
+            nameCount++;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(13, nameCount);
+}
+
+static void test_box_ids_shift_after_nav_launch(void)
+{
+    const uint8_t expected[] = {0, 1, 2, 3, 10, 11, 12,
+                                27, 28, 29, 37, 21, 54};
+
+    TEST_ASSERT_TRUE(featureApplyMask(FEATURE_FW_LAUNCH));
+    rcModesRebuildActiveBoxes();
+    expectReply(119, expected, (int)sizeof(expected));
+}
+
+static void test_box_list_drops_servo_autotrim_with_autotrim_feature(void)
+{
+    const uint8_t ids[] = {0, 1, 2, 3, 10, 11, 12, 27, 28, 29, 36, 21, 54};
+    mspPacket_t request;
+    char names[160];
+    int replyLen = -1;
+
+    TEST_ASSERT_TRUE(featureApplyMask(FEATURE_FW_AUTOTRIM));
+    rcModesRebuildActiveBoxes();
+    expectReply(119, ids, (int)sizeof(ids));
+
+    memset(&request, 0, sizeof(request));
+    memset(names, 0, sizeof(names));
+    request.cmd = 116;
+    TEST_ASSERT_TRUE(mspFcHandle(&request, (uint8_t *)names, (int)sizeof(names),
+                                 &replyLen));
+    names[replyLen] = '\0';
+    TEST_ASSERT_NULL(strstr(names, "SERVO AUTOTRIM"));
+    TEST_ASSERT_NOT_NULL(strstr(names, "NAV LAUNCH"));
+}
+
+static void test_box_list_drops_both_gated_boxes(void)
+{
+    const uint8_t ids[] = {0, 1, 2, 3, 10, 11, 12, 27, 28, 29, 21, 54};
+
+    TEST_ASSERT_TRUE(
+        featureApplyMask(FEATURE_FW_LAUNCH | FEATURE_FW_AUTOTRIM));
+    rcModesRebuildActiveBoxes();
+    expectReply(119, ids, (int)sizeof(ids));
+}
+
+static void test_mode_range_rejects_and_hides_an_inactive_box(void)
+{
+    const uint8_t navigatedRow = 20;
+    modeActivationCondition_t condition = {BOXNAVLAUNCH, 2, {8, 16}};
+    mspPacket_t request;
+    uint8_t reply[MAX_MODE_ACTIVATION_CONDITION_COUNT * 4];
+    int replyLen = -1;
+
+    TEST_ASSERT_TRUE(featureApplyMask(FEATURE_FW_LAUNCH));
+    rcModesRebuildActiveBoxes();
+
+    /* A range naming a box that is not in the active list is rejected. */
+    memset(&request, 0, sizeof(request));
+    request.cmd = 35;
+    request.dataSize = 5;
+    request.payload[0] = navigatedRow;
+    request.payload[1] = 36; /* NAV LAUNCH permanent id */
+    request.payload[2] = 2;
+    request.payload[3] = 8;
+    request.payload[4] = 16;
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+
+    /* A stored range for it is reported as an empty row. */
+    TEST_ASSERT_TRUE(rcModesSetCondition(navigatedRow, &condition));
+    memset(&request, 0, sizeof(request));
+    request.cmd = 34;
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(MAX_MODE_ACTIVATION_CONDITION_COUNT * 4, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(0, reply[navigatedRow * 4]);
+
+    /* With the feature off the same id is accepted and reported. */
+    TEST_ASSERT_TRUE(featureApplyMask(0));
+    rcModesRebuildActiveBoxes();
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_HEX8(36, reply[navigatedRow * 4]);
+
+    memset(&request, 0, sizeof(request));
+    request.cmd = 35;
+    request.dataSize = 5;
+    request.payload[0] = navigatedRow;
+    request.payload[1] = 36;
+    request.payload[2] = 2;
+    request.payload[3] = 8;
+    request.payload[4] = 16;
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
 }
 
 static void test_mode_ranges_default_payload(void)
@@ -3531,9 +3651,9 @@ static void test_pg_list_all_groups(void)
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 36 broadcastable groups: PG 25 and the local rx_bounds group add the
-     * three appended settings as two contiguous runs. */
-    TEST_ASSERT_EQUAL_INT(36 * 6, replyLen);
+    /* 37 broadcastable groups: PG 25, the local rx_bounds group and PG 42 now
+     * add their appended settings as contiguous runs. */
+    TEST_ASSERT_EQUAL_INT(37 * 6, replyLen);
 }
 
 static void test_pg_list_single_group(void)
@@ -3625,9 +3745,8 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 41 registered groups: 35 own parameters, servo, rx_range,
-     * logic_conditions, control_rate_profiles, system_config and
-     * adjustment_ranges own none. */
+    /* 41 registered groups: 36 own parameters, rx_range,
+     * logic_conditions, system_config and adjustment_ranges own none. */
     TEST_ASSERT_EQUAL_INT(41, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
@@ -6067,6 +6186,11 @@ int main(void)
     RUN_TEST(test_box_ids_match_names_order);
     RUN_TEST(test_box_names_include_supported_boxes);
     RUN_TEST(test_box_names_and_ids_consistent);
+    RUN_TEST(test_box_names_drop_nav_launch_with_launch_feature);
+    RUN_TEST(test_box_ids_shift_after_nav_launch);
+    RUN_TEST(test_box_list_drops_servo_autotrim_with_autotrim_feature);
+    RUN_TEST(test_box_list_drops_both_gated_boxes);
+    RUN_TEST(test_mode_range_rejects_and_hides_an_inactive_box);
     RUN_TEST(test_mode_ranges_default_payload);
     RUN_TEST(test_set_mode_range_writes_slot);
     RUN_TEST(test_set_mode_range_fixed_wing_boxes_round_trip);

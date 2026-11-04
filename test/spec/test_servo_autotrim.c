@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "config/param.h"
+#include "config/feature_map.h"
 #include "config/pg.h"
 #include "config/storage.h"
 #include "control/control.h"
@@ -25,9 +26,11 @@
 #include "fc/hil.h"
 #include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
+#include "nav/nmea.h"
 #include "pwm/output_slot.h"
 #include "rc/rc_channels.h"
 #include "rx/rx.h"
+#include "sensors/sensor_bus.h"
 
 #define AUTOTRIM_DT_MS   10u
 #define AUTOTRIM_SERVOS  MAX_SUPPORTED_SERVOS
@@ -52,6 +55,64 @@ void controlResetPidAccumulators(void)
 }
 
 static rcChannels_t s_rx;
+
+/*
+ * Continuous-variant doubles: this executable does not link the control
+ * service, the sensor bus, the attitude service or the GNSS parser.
+ */
+static controlAutotrimState_t s_autotrimState;
+static imuSample_t s_imu;
+static bool s_imuValid;
+static attitudeSnapshot_t s_attitude;
+static gnssFix_t s_fix;
+static outputMode_t s_controlMode;
+static int s_reduceCount;
+static pidIndex_e s_reduceAxis;
+static int16_t s_reduceDelta;
+
+bool controlGetAutotrimState(controlAutotrimState_t *out)
+{
+    *out = s_autotrimState;
+    return s_autotrimState.valid;
+}
+
+void controlReducePidAccumulator(pidIndex_e axis, int16_t deltaMixerUnits)
+{
+    s_reduceCount++;
+    s_reduceAxis = axis;
+    s_reduceDelta = deltaMixerUnits;
+}
+
+bool sensorBusGetImu(imuSample_t *out)
+{
+    if (!s_imuValid) {
+        return false;
+    }
+    *out = s_imu;
+    return true;
+}
+
+bool attitudeGetSnapshot(attitudeSnapshot_t *out)
+{
+    *out = s_attitude;
+    return s_attitude.valid;
+}
+
+bool gnssGetFix(gnssFix_t *out)
+{
+    *out = s_fix;
+    return s_fix.valid;
+}
+
+const rcChannels_t *rxGetChannels(void)
+{
+    return &s_rx;
+}
+
+outputMode_t controlGetMode(void)
+{
+    return s_controlMode;
+}
 
 static servoMixer_t rule(uint8_t target, uint8_t input, int16_t rate)
 {
@@ -166,6 +227,20 @@ void setUp(void)
 
     s_armed = false;
     s_pidResetCount = 0;
+    memset(&s_imu, 0, sizeof(s_imu));
+    s_imuValid = true;
+    memset(&s_attitude, 0, sizeof(s_attitude));
+    s_attitude.valid = true;
+    memset(&s_fix, 0, sizeof(s_fix));
+    s_fix.valid = true;
+    s_fix.fixType = 3;
+    s_fix.satellites = 8;
+    s_fix.speedCms = 500;
+    memset(&s_autotrimState, 0, sizeof(s_autotrimState));
+    s_controlMode = OUTPUT_MODE_STAB;
+    s_reduceCount = 0;
+    s_reduceAxis = PID_ROLL;
+    s_reduceDelta = 0;
     hilInit();
     servoAutotrimInit();
     setAutotrimBox(false);
@@ -341,6 +416,180 @@ static void test_hil_active_does_not_change_state(void)
     TEST_ASSERT_EQUAL_INT(0, fakeStorageWriteCount());
 }
 
+static void setFwAutotrimFeature(bool on)
+{
+    uint32_t mask = featureMask();
+
+    mask = on ? (mask | FEATURE_FW_AUTOTRIM) : (mask & ~FEATURE_FW_AUTOTRIM);
+    TEST_ASSERT_TRUE(featureApplyMask(mask));
+    rcModesRebuildActiveBoxes();
+}
+
+static void setContinuousIterm(q16_t roll, q16_t pitch)
+{
+    s_autotrimState.iterm[PID_ROLL] = roll;
+    s_autotrimState.iterm[PID_PITCH] = pitch;
+    s_autotrimState.limit[PID_ROLL] = 45 * Q16_ONE;
+    s_autotrimState.limit[PID_PITCH] = 30 * Q16_ONE;
+    s_autotrimState.valid = true;
+}
+
+static void continuousTick(void)
+{
+    fakeClockAdvanceMs(AUTOTRIM_DT_MS);
+    processServoAutotrim(AUTOTRIM_DT_MS);
+}
+
+/* New 500 ms window: the cadence compares against platformMillis(). */
+static void nextContinuousWindow(void)
+{
+    fakeClockAdvanceMs(501u);
+}
+
+/* FEATURE_FW_AUTOTRIM selects the continuous variant even with the box off. */
+static void test_feature_set_selects_the_continuous_variant(void)
+{
+    servoMixer_t rules[1];
+
+    rules[0] = rule(0, INPUT_STABILIZED_ROLL, 100);
+    install(rules, 1);
+    setFwAutotrimFeature(true);
+    setContinuousIterm(10 * Q16_ONE, 0);
+
+    s_armed = true;
+    continuousTick();
+
+    /* 5 * (rule rate 100/100) * (servo rate 100/100) = 5 us. */
+    TEST_ASSERT_EQUAL_INT16(1505, servoParams[0].middle);
+    TEST_ASSERT_EQUAL_INT(1, s_reduceCount);
+    TEST_ASSERT_EQUAL(PID_ROLL, s_reduceAxis);
+    TEST_ASSERT_EQUAL_INT16(5, s_reduceDelta);
+
+    s_armed = false;
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT(1, fakeStorageWriteCount());
+}
+
+/* The continuous step clamps to iNav's 1300..1700 midpoint window. */
+static void test_continuous_clamps_at_the_center_bounds(void)
+{
+    servoMixer_t rules[1];
+
+    rules[0] = rule(0, INPUT_STABILIZED_ROLL, 100);
+    install(rules, 1);
+    setFwAutotrimFeature(true);
+    setContinuousIterm(10 * Q16_ONE, 0);
+
+    s_armed = true;
+    servoParams[0].middle = 1699;
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT16(1700, servoParams[0].middle);
+
+    nextContinuousWindow();
+    setContinuousIterm(-10 * Q16_ONE, 0);
+    servoParams[0].middle = 1301;
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT16(1300, servoParams[0].middle);
+}
+
+/* Every continuous gate must block the step. */
+static void test_continuous_gates_block_the_step(void)
+{
+    servoMixer_t rules[1];
+
+    rules[0] = rule(0, INPUT_STABILIZED_ROLL, 100);
+    install(rules, 1);
+    setFwAutotrimFeature(true);
+    setContinuousIterm(10 * Q16_ONE, 0);
+    s_armed = true;
+
+    nextContinuousWindow();
+    s_imu.gx = 20000; /* about 1220 dps, above the 15 dps limit */
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT16(1500, servoParams[0].middle);
+    s_imu.gx = 0;
+
+    nextContinuousWindow();
+    s_rx.us[0] = 1700;
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT16(1500, servoParams[0].middle);
+    s_rx.us[0] = RC_CHANNEL_CENTER_US;
+
+    nextContinuousWindow();
+    s_attitude.rollCentideg = 600;
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT16(1500, servoParams[0].middle);
+    s_attitude.rollCentideg = 0;
+
+    nextContinuousWindow();
+    s_autotrimState.rateSp[PID_ROLL] = 20 * Q16_ONE;
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT16(1500, servoParams[0].middle);
+    s_autotrimState.rateSp[PID_ROLL] = 0;
+
+    nextContinuousWindow();
+    s_fix.valid = false;
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT16(1500, servoParams[0].middle);
+    s_fix.valid = true;
+
+    nextContinuousWindow();
+    s_controlMode = OUTPUT_MODE_MANUAL;
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT16(1500, servoParams[0].middle);
+    s_controlMode = OUTPUT_MODE_STAB;
+
+    TEST_ASSERT_EQUAL_INT(0, s_reduceCount);
+}
+
+/* Without the feature the selector never reaches the continuous path. */
+static void test_feature_clear_uses_the_discrete_variant(void)
+{
+    servoMixer_t rules[1];
+
+    rules[0] = rule(0, INPUT_STABILIZED_ROLL, 100);
+    install(rules, 1);
+    setFwAutotrimFeature(false);
+    setContinuousIterm(10 * Q16_ONE, 0);
+    s_armed = true;
+
+    for (unsigned i = 0; i < AUTOTRIM_COLLECT_CALLS; ++i) {
+        continuousTick();
+    }
+    TEST_ASSERT_EQUAL_INT16(1500, servoParams[0].middle);
+    TEST_ASSERT_EQUAL_INT(0, s_reduceCount);
+}
+
+/*
+ * servo_autotrim_rotation_limit (iNav settings.yaml:1487-1491) owns the
+ * straight-flight threshold.
+ */
+static void test_rotation_limit_parameter_owns_the_gate(void)
+{
+    servoMixer_t rules[1];
+
+    rules[0] = rule(0, INPUT_STABILIZED_ROLL, 100);
+    install(rules, 1);
+    setFwAutotrimFeature(true);
+    setContinuousIterm(10 * Q16_ONE, 0);
+    s_armed = true;
+
+    /*
+     * One gyro LSB is 2000/32768 dps; 3280 is about 200 dps, and one 1 Hz PT1
+     * tick at 10 ms passes about 5.9 % of it (about 11.8 dps).
+     */
+    s_imu.gx = 3280;
+    TEST_ASSERT_TRUE(paramSet("servo_autotrim_rotation_limit", 5, NULL));
+    servoAutotrimInit();
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT16(1500, servoParams[0].middle);
+
+    TEST_ASSERT_TRUE(paramSet("servo_autotrim_rotation_limit", 15, NULL));
+    servoAutotrimInit();
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT16(1505, servoParams[0].middle);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -350,5 +599,10 @@ int main(void)
     RUN_TEST(test_disarm_after_window_saves_once_and_reloads);
     RUN_TEST(test_box_deactivated_while_pending_restores_middles);
     RUN_TEST(test_hil_active_does_not_change_state);
+    RUN_TEST(test_feature_set_selects_the_continuous_variant);
+    RUN_TEST(test_continuous_clamps_at_the_center_bounds);
+    RUN_TEST(test_continuous_gates_block_the_step);
+    RUN_TEST(test_feature_clear_uses_the_discrete_variant);
+    RUN_TEST(test_rotation_limit_parameter_owns_the_gate);
     return UNITY_END();
 }

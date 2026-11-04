@@ -20,7 +20,7 @@ static bool readMask(uint32_t *out)
 
 static bool writeMask(uint32_t mask)
 {
-    return paramSet(FEATURE_MASK_PARAM, (int32_t)mask, NULL);
+    return paramSetU32Bits(FEATURE_MASK_PARAM, mask);
 }
 
 bool featureInit(void)

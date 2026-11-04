@@ -164,6 +164,27 @@ bool isFwAutoModeActive(boxId_e mode);
 const char *rcModesBoxName(boxId_e boxId);
 uint8_t rcModesBoxPermanentId(boxId_e boxId);
 
+/*
+ * iNav fc/fc_msp_box.c:118-127,185-290 builds a runtime activeBoxIds[] from the
+ * enabled features and the platform, and every MSP box surface walks that list
+ * while MSP_MODE_RANGES keeps permanent ids.  This project mirrors it: the
+ * dense boxId_e table above stays the permanent-id lookup, and the functions
+ * below expose the current active list in table order.
+ *
+ * Rebuild with rcModesRebuildActiveBoxes().  iNav runs initActiveBoxIds() from
+ * mspFcInit() after config/sensor load (fc/fc_msp.c:4253-4255,
+ * fc/fc_init.c:582-584); this firmware also rebuilds after storageLoad(), after
+ * every feature-mask write and after every mixer-platform write.
+ */
+void rcModesRebuildActiveBoxes(void);
+uint8_t rcModesActiveBoxCount(void);
+bool rcModesActiveBoxAt(uint8_t activeIndex, boxId_e *out);
+bool rcModesBoxIsActive(boxId_e boxId);
+
+/* Bit i is set when the box at active index i is active (iNav
+ * packBoxModeFlags(), fc/fc_msp_box.c:467-476). */
+uint32_t rcModesGetActiveBoxMask(void);
+
 /* Map a wire/parameter permanent id to an internal box. 255 maps to false. */
 bool rcModesBoxFromPermanentId(uint8_t permanentId, boxId_e *out);
 
