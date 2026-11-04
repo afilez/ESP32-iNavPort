@@ -10,7 +10,7 @@ ported and its tests pass, then `implemented`.
 | Item | Deviation | Hardware reason | Equivalence test | Settings groups | Status |
 |---|---|---|---|---|---|
 | P1 | none | - | - | - | pending |
-| P2 | voltage sample read from the existing `analog` snapshot (and the HIL vbat) instead of `getVBatSample()` under `USE_ADC` | no ADC driver/HAL in this firmware | `test_battery` injected-voltage equivalence, task 2.1 | - | pending |
+| P2 | voltage sample comes from the `vbat_meter_type` source switch (ESC telemetry via `ibusEscGetVoltage`, otherwise 0) and the HIL vbat instead of `getVBatSample()` under `USE_ADC`; the 40 ms `VBATT_STABLE_DELAY` is non-blocking (detection instant recorded, filter reset to the fresh sample on the first 50 Hz tick at or after 40 ms) instead of `delay(VBATT_STABLE_DELAY)` | no ADC driver/HAL in this firmware; the battery task must not block the 50 Hz scheduler slot | `test_battery`: `test_pt1_filter_matches_inav_formula`, `test_hil_vbat_overrides_source_unfiltered`, `test_hil_vbat_ignored_without_simulate_flag`, `test_esc_source_fresh_and_stale` | - | pending |
 | P3 | none | - | - | - | pending |
 | P4 | none | - | - | - | pending |
 | P5 | PIFF rate controller and angle outer loop evaluated in fixed point instead of float | fixed-point control contract (`docs/fc/components/o1-pid.md`) | `test_pid` fixed vector vs the float reference, task 5.2 | fw | pending |

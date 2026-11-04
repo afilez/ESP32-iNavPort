@@ -52,6 +52,7 @@
 #include "rc/rc_output.h"
 #include "rx/rx.h"
 #include "sched/scheduler.h"
+#include "sensors/battery.h"
 #include "sensors/calibration.h"
 #include "sensors/driver_registry.h"
 #include "sensors/sensor_bus.h"
@@ -91,6 +92,8 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
 #define FC_CONTROL_HZ      100U
 #define FC_HOUSEKEEPING_HZ 10U
 #define FC_TELEMETRY_HZ    100U
+/* iNav fc_tasks.c:644-649 schedules the battery task at 50 Hz. */
+#define FC_BATTERY_HZ      50U
 #define FC_ATTITUDE_HZ     250U /* matches the I2C sample rate */ /* iNav TASK_TELEMETRY checks at 500 Hz; 100 Hz is
                                  * enough for the 33 ms slot spacing */
 
@@ -123,6 +126,8 @@ static calibState_t s_lastCalibState;
 static uint32_t s_imuLastMs;
 static uint32_t s_controlLastUs;
 static bool s_controlHaveLastUs;
+static uint32_t s_batteryLastUs;
+static bool s_batteryHaveLastUs;
 static controlSetpoint_t s_navSetpoint;
 static bool s_navOutputValid;
 static altitudeHold_t s_altHold;
@@ -208,22 +213,22 @@ bool mspFcSnapshotAnalog(mspFcAnalog_t *out)
 {
     uint8_t vbat;
 
-    /* iNav battery.c:300-303 publishes the simulator vbat only while
-     * SIMULATOR_MODE_HITL is armed AND HITL_SIMULATE_BATTERY is set; the HIL
-     * branch runs first and returns, otherwise the physical source is used.
-     * This firmware has no physical voltage source yet (task 2.1). */
+    /* iNav fc_msp.c:670 publishes getBatteryVoltage() / 10 for MSP_ANALOG, so
+     * the reply carries the filtered model instead of a raw sample.  The HIL
+     * gate from iNav battery.c:300-303 stays first: while the simulator
+     * supplies a battery the deci-volt value is the injected one and the
+     * physical source is not consulted. */
     if (out == NULL) {
         return false;
     }
     memset(out, 0, sizeof(*out));
-    if (!hilIsActive() ||
-        (hilGetSimulatorFlags() & HIL_FLAG_SIMULATE_BATTERY) == 0) {
-        return false;
+    if (hilIsActive() &&
+        (hilGetSimulatorFlags() & HIL_FLAG_SIMULATE_BATTERY) != 0 &&
+        hilGetVbat(&vbat)) {
+        out->vbatDeciVolt = vbat;
+        return true;
     }
-    if (!hilGetVbat(&vbat)) {
-        return false;
-    }
-    out->vbatDeciVolt = vbat;
+    out->vbatDeciVolt = (uint16_t)(getBatteryVoltage() / 10u);
     return true;
 }
 
@@ -715,6 +720,29 @@ static void controlSlot(void *arg)
     consoleProcess();
 }
 
+/*
+ * iNav fc_tasks.c:131-145,378: the battery task is enabled only while
+ * FEATURE_VBAT is set and is handed the elapsed microseconds since the
+ * previous run.  The 50 Hz slot is registered unconditionally, matching iNav's
+ * fixed task table, and the feature gate lives in the callback.
+ */
+static void batterySlot(void *arg)
+{
+    uint32_t nowUs;
+    uint32_t dtUs;
+
+    (void)arg;
+    if (!feature(FEATURE_VBAT)) {
+        return;
+    }
+    nowUs = platformMicros();
+    dtUs = s_batteryHaveLastUs ? (nowUs - s_batteryLastUs)
+                               : (1000000U / FC_BATTERY_HZ);
+    s_batteryLastUs = nowUs;
+    s_batteryHaveLastUs = true;
+    batteryUpdate(dtUs);
+}
+
 static bool fcTelemetryLinkUp(uint32_t nowMs)
 {
     const rcChannels_t *rc = fcBridgeGetChannels();
@@ -1011,10 +1039,12 @@ void fcMain(void)
     }
     (void)attitudeInit();
     fcApplyCalibration();
+    batteryInit();
 
     (void)schedulerRegister("sensor-bus", FC_SENSOR_HZ, sensorSlot,
                             NULL);
     (void)schedulerRegister("control", FC_CONTROL_HZ, controlSlot, NULL);
+    (void)schedulerRegister("battery", FC_BATTERY_HZ, batterySlot, NULL);
     (void)schedulerRegister("telemetry", FC_TELEMETRY_HZ, telemetrySlot, NULL);
     (void)schedulerRegister("housekeeping", FC_HOUSEKEEPING_HZ,
                             housekeepingSlot, NULL);

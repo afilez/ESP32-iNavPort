@@ -1021,6 +1021,7 @@ add_test(NAME test_input_table COMMAND test_input_table)
 add_executable(test_battery
     spec/test_battery.c
     spec/mocks/fake_storage.c
+    spec/mocks/fake_ibus_esc.c
     spec/mocks/fake_rx.c
     spec/mocks/stub_control_limits.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/battery.c
@@ -1236,6 +1237,8 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/sensors/sensor_bus.c
     ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${SENSOR_DRIVER_SOURCES}
+    ${CMAKE_SOURCE_DIR}/../main/sensors/battery.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_esc.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c

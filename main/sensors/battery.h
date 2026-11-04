@@ -78,6 +78,32 @@ extern batteryMetersConfig_t batteryMetersConfig;
 bool isBatteryVoltageConfigured(void);
 bool isAmperageConfigured(void);
 
+/*
+ * iNav 8.0 sensors/battery.h:83-88.  Values and order are the wire/OSD
+ * contract, so the enumerators keep iNav's numbering.
+ */
+typedef enum {
+    BATTERY_OK = 0,
+    BATTERY_WARNING,
+    BATTERY_CRITICAL,
+    BATTERY_NOT_PRESENT
+} batteryState_e;
+
+/* Reset the measurement state; iNav battery.c:198-205. */
+void batteryInit(void);
+
+/*
+ * One battery monitor tick.  iNav fc_tasks.c:644-649 schedules it at 50 Hz;
+ * timeDeltaUs is the elapsed microseconds since the previous call.
+ */
+void batteryUpdate(uint32_t timeDeltaUs);
+
+/* Filtered pack voltage in 0.01 V, zero while no pack is present. */
+uint16_t getBatteryVoltage(void);
+
+/* Present/absent as batteryUpdate() last resolved it. */
+batteryState_e getBatteryState(void);
+
 /* NULL for an index outside [0, MAX_BATTERY_PROFILE_COUNT). */
 const batteryProfile_t *batteryProfileGet(uint8_t index);
 /* The active profile; a corrupt index falls back to profile 0. */
