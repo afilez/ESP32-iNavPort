@@ -313,6 +313,34 @@ static int rcOutputThrottleSlot(void)
 #endif
 }
 
+/*
+ * Index of the throttle servo in pulses[] (the mixer's logical servo list), or
+ * -1.  Under the mixer build rcOutputThrottleSlot() already is that logical
+ * index; the positional (bridge) build returns a physical output slot, which is
+ * matched back to its servo-list position through s_servoSlots[].
+ */
+static int rcOutputThrottleServoIndex(void)
+{
+    int slot = rcOutputThrottleSlot();
+
+    if (slot < 0) {
+        return -1;
+    }
+#if RC_OUTPUT_MIXER
+    if (slot >= (int)s_servoSlotCount) {
+        return -1;
+    }
+    return slot;
+#else
+    for (uint8_t k = 0; k < s_servoSlotCount; k++) {
+        if (s_servoSlots[k] == (uint8_t)slot) {
+            return (int)k;
+        }
+    }
+    return -1;
+#endif
+}
+
 static bool rcOutputChannelValid(const rcChannels_t *rc, uint8_t channel)
 {
     uint16_t us;
@@ -381,15 +409,10 @@ static void rcOutputWriteFailsafe(void)
         }
     }
 
-    throttleIndex = rcOutputThrottleSlot();
-    if (throttleIndex >= 0 &&
-        outputSlotDomain((uint8_t)throttleIndex) != OUTPUT_DOMAIN_MOTOR) {
-        for (uint8_t k = 0; k < s_servoSlotCount; k++) {
-            if (s_servoSlots[k] == (uint8_t)throttleIndex) {
-                rcOutputWriteChannel(s_servoSlots[k],
-                                     rcOutputClampUs(TARGET_THROTTLE_ZERO_US));
-            }
-        }
+    throttleIndex = rcOutputThrottleServoIndex();
+    if (throttleIndex >= 0) {
+        rcOutputWriteChannel(s_servoSlots[throttleIndex],
+                             rcOutputClampUs(TARGET_THROTTLE_ZERO_US));
     }
 
     s_armed = false;
@@ -550,14 +573,10 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
 #endif
 
     if (!s_armed) {
-        int throttleIndex = rcOutputThrottleSlot();
-        if (throttleIndex >= 0 &&
-            outputSlotDomain((uint8_t)throttleIndex) != OUTPUT_DOMAIN_MOTOR) {
-            for (uint8_t k = 0; k < s_servoSlotCount; k++) {
-                if (s_servoSlots[k] == (uint8_t)throttleIndex) {
-                    pulses[k] = TARGET_THROTTLE_ZERO_US;
-                }
-            }
+        int throttleIndex = rcOutputThrottleServoIndex();
+
+        if (throttleIndex >= 0) {
+            pulses[throttleIndex] = TARGET_THROTTLE_ZERO_US;
         }
     }
 

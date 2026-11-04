@@ -29,9 +29,17 @@
     ((uint32_t)(((uint64_t)(us) * 16384ULL) / 20000ULL))
 
 #define FC_PWM_CHANNELS 7
-#define FC_THROTTLE_INDEX 2
+/* FC_C6_GY87: slot 0 is the motor; servo slots 1..6 are roll, pitch, throttle,
+ * yaw, spare, spare.  The mixer names the throttle servo by its logical index
+ * (2), which is physical slot 3. */
+#define FC_MOTOR_INDEX 0
+#define FC_ROLL_INDEX 1
+#define FC_PITCH_INDEX 2
+#define FC_THROTTLE_INDEX 3
+#define FC_YAW_INDEX 4
 #define FC_FAILSAFE_US 1500
 #define FC_THROTTLE_ZERO_US 1000
+#define FC_MOTOR_ZERO_US 1000
 
 static uint32_t s_nowMs;
 static bool s_firstTest = true;
@@ -68,10 +76,19 @@ bool sensorBusGetImu(imuSample_t *out)
     return false;
 }
 
+static uint32_t dutyAtPeriod(uint16_t pulseUs, uint32_t periodUs)
+{
+    return (uint32_t)(((uint64_t)pulseUs * 16384ULL) / periodUs);
+}
+
 static void assertPulse(uint8_t index, uint16_t expectedUs)
 {
     if (index < 6) {
-        TEST_ASSERT_EQUAL_UINT32(DUTY_AT_50HZ(expectedUs), mockPwmLedcDuty(index));
+        uint32_t periodUs =
+            outputSlotDomain(index) == OUTPUT_DOMAIN_MOTOR ? 2500u : 20000u;
+
+        TEST_ASSERT_EQUAL_UINT32(dutyAtPeriod(expectedUs, periodUs),
+                                 mockPwmLedcDuty(index));
     } else {
         TEST_ASSERT_EQUAL_UINT32(expectedUs, mockPwmMcpwmCompare((uint8_t)(index - 6)));
     }
@@ -119,16 +136,34 @@ static void armOutput(rcChannels_t *channels, uint16_t throttleUs)
 static void assertFailsafePulses(void)
 {
     for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
-        assertPulse(i, i == FC_THROTTLE_INDEX ? FC_THROTTLE_ZERO_US : FC_FAILSAFE_US);
+        uint16_t expected;
+
+        if (outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR) {
+            expected = FC_MOTOR_ZERO_US;
+        } else if (i == FC_THROTTLE_INDEX) {
+            expected = FC_THROTTLE_ZERO_US;
+        } else {
+            expected = FC_FAILSAFE_US;
+        }
+        assertPulse(i, expected);
     }
 }
 
 void setUp(void)
 {
-    /* These fixtures exercise the mixer/output algorithm; pin the slot table to
-     * all-servo so the cases do not depend on a TARGET's motor/servo split. */
-    for (uint8_t i = 0; i < outputSlotCount(); i++) {
-        outputSlotTestSetDomain(i, OUTPUT_DOMAIN_SERVO);
+    static uint8_t s_slotDomains[FC_PWM_CHANNELS];
+    static bool s_slotDomainsSaved;
+
+    /* Keep the TARGET's motor/servo split: a motor slot ahead of the servos is
+     * what makes a logical mixer index differ from a physical output slot. */
+    if (!s_slotDomainsSaved) {
+        for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
+            s_slotDomains[i] = outputSlotDomain(i);
+        }
+        s_slotDomainsSaved = true;
+    }
+    for (uint8_t i = 0; i < outputSlotCount() && i < FC_PWM_CHANNELS; i++) {
+        outputSlotTestSetDomain(i, s_slotDomains[i]);
     }
 
     pwmOutputDeinit();
@@ -362,25 +397,35 @@ void test_armed_applies_mixer_and_disarmed_zeroes_throttle(void)
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
     for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
-        uint16_t expected = (i == FC_THROTTLE_INDEX) ? FC_THROTTLE_ZERO_US : 1500;
+        uint16_t expected = FC_FAILSAFE_US;
+
+        if (i == FC_THROTTLE_INDEX || i == FC_MOTOR_INDEX) {
+            expected = FC_MOTOR_ZERO_US;
+        }
         assertPulse(i, expected);
     }
+
+    /* Regression: the throttle override must target physical slot 3; slot 2 is
+     * the pitch servo and must keep its mixer value. */
+    assertPulse(FC_PITCH_INDEX, 1500);
+    assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
 
     channels.us[0] = 2000;
     channels.us[1] = 2000;
     channels.us[3] = 2000;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertPulse(FC_PITCH_INDEX, 2000);
     assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
 
     channels.us[4] = 2000;
     processManual(&channels);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
-    assertPulse(0, 2000);
-    assertPulse(1, 2000);
+    assertPulse(FC_ROLL_INDEX, 2000);
+    assertPulse(FC_PITCH_INDEX, 2000);
     assertPulse(FC_THROTTLE_INDEX, 1600);
-    assertPulse(3, 2000);
-    assertPulse(4, 1500);
+    assertPulse(FC_YAW_INDEX, 2000);
+    assertPulse(5, 1500);
 }
 
 void test_default_mixer_maps_distinct_axes(void)
@@ -395,11 +440,11 @@ void test_default_mixer_maps_distinct_axes(void)
     channels.us[3] = 1600;
     processManual(&channels);
 
-    assertPulse(0, 1800);
-    assertPulse(1, 1200);
-    assertPulse(2, FC_THROTTLE_ZERO_US);
-    assertPulse(3, 1600);
-    assertPulse(4, 1500);
+    assertPulse(FC_ROLL_INDEX, 1800);
+    assertPulse(FC_PITCH_INDEX, 1200);
+    assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
+    assertPulse(FC_YAW_INDEX, 1600);
+    assertPulse(5, 1500);
 
     for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
         disarmed[i] = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL + 16383ULL) / 16384ULL);
@@ -408,7 +453,7 @@ void test_default_mixer_maps_distinct_axes(void)
     channels.us[4] = 2000;
     processManual(&channels);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
-    assertPulse(2, 1700);
+    assertPulse(FC_THROTTLE_INDEX, 1700);
     for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
         uint16_t armedUs = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL + 16383ULL) / 16384ULL);
 
@@ -436,19 +481,19 @@ void test_stab_invalid_setpoint_falls_back_to_manual(void)
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB, 10000u);
-    assertPulse(0, 2000);
-    assertPulse(1, 1500);
+    assertPulse(FC_ROLL_INDEX, 2000);
+    assertPulse(FC_PITCH_INDEX, 1500);
     assertPulse(FC_THROTTLE_INDEX, 1500);
 
     ctl.valid = false;
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB, 10000u);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
-    assertPulse(0, 1500);
+    assertPulse(FC_ROLL_INDEX, 1500);
     assertPulse(FC_THROTTLE_INDEX, 1600);
 
     rcOutputProcess(&channels, NULL, OUTPUT_MODE_STAB, 10000u);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
-    assertPulse(0, 1500);
+    assertPulse(FC_ROLL_INDEX, 1500);
     assertPulse(FC_THROTTLE_INDEX, 1600);
 }
 
@@ -462,12 +507,12 @@ void test_no_imu_manual_arms_and_passes_sticks(void)
     channels.us[0] = 2000;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
-    assertPulse(0, 2000);
+    assertPulse(FC_ROLL_INDEX, 2000);
 
     channels.us[4] = 2000;
     processManual(&channels);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
-    assertPulse(0, 2000);
+    assertPulse(FC_ROLL_INDEX, 2000);
     assertPulse(FC_THROTTLE_INDEX, 1600);
 }
 
@@ -486,12 +531,12 @@ void test_no_imu_stab_without_attitude_falls_back_to_manual(void)
 
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB, 10000u);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
-    assertPulse(0, 2000);
+    assertPulse(FC_ROLL_INDEX, 2000);
     assertPulse(FC_THROTTLE_INDEX, 1600);
 
     rcOutputProcess(&channels, NULL, OUTPUT_MODE_STAB, 10000u);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
-    assertPulse(0, 2000);
+    assertPulse(FC_ROLL_INDEX, 2000);
     assertPulse(FC_THROTTLE_INDEX, 1600);
 }
 
@@ -539,13 +584,13 @@ void test_stab_output_is_clamped_to_pulse_range(void)
     armOutput(&channels, 1600);
 
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB, 10000u);
-    assertPulse(0, 2000);
-    assertPulse(1, 1500);
+    assertPulse(FC_ROLL_INDEX, 2000);
+    assertPulse(FC_PITCH_INDEX, 1500);
 
     ctl.rollDeg = -90 << 16;
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB, 10000u);
-    assertPulse(0, 1000);
-    assertPulse(1, 1500);
+    assertPulse(FC_ROLL_INDEX, 1000);
+    assertPulse(FC_PITCH_INDEX, 1500);
 }
 
 void test_manual_and_stab_equivalent_inputs_have_no_servo_jump(void)
@@ -567,8 +612,8 @@ void test_manual_and_stab_equivalent_inputs_have_no_servo_jump(void)
     for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
         manualPulses[i] = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL + 16383ULL) / 16384ULL);
     }
-    assertPulse(0, 2000);
-    assertPulse(1, 1500);
+    assertPulse(FC_ROLL_INDEX, 2000);
+    assertPulse(FC_PITCH_INDEX, 1500);
 
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB, 10000u);
     for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
@@ -667,12 +712,12 @@ void test_stick_deflection_is_clamped_to_configured_max(void)
     channels.us[0] = 2000;
     armOutput(&channels, 1600);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
-    assertPulse(0, 1800);
-    TEST_ASSERT_TRUE(mockPwmLedcDuty(0) != DUTY_AT_50HZ(2000));
+    assertPulse(FC_ROLL_INDEX, 1800);
+    TEST_ASSERT_TRUE(mockPwmLedcDuty(FC_ROLL_INDEX) != DUTY_AT_50HZ(2000));
 
     channels.us[0] = 1000;
     processManual(&channels);
-    assertPulse(0, 1200);
+    assertPulse(FC_ROLL_INDEX, 1200);
 }
 
 void test_pwm_output_init_applies_param_range(void)
@@ -695,7 +740,13 @@ void test_pwm_output_init_applies_param_range(void)
     channels.valid = false;
     processManual(&channels);
     for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
-        assertPulse(i, i == FC_THROTTLE_INDEX ? 1200 : 1500);
+        uint16_t expected = 1500;
+
+        if (i == FC_THROTTLE_INDEX ||
+            outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR) {
+            expected = 1200;
+        }
+        assertPulse(i, expected);
     }
 }
 
@@ -747,7 +798,7 @@ static void test_pwm_output_init_applies_servo_rate_parameter(void)
     TEST_ASSERT_TRUE(paramSet("servo_pwm_rate", 330, &applied));
     TEST_ASSERT_TRUE(rcOutputInit());
 
-    timer = mockPwmLedcTimerIndex(0);
+    timer = mockPwmLedcTimerIndex(FC_ROLL_INDEX);
     TEST_ASSERT_TRUE(timer >= 0);
     TEST_ASSERT_EQUAL_UINT32(330, mockPwmLedcFrequency((uint8_t)timer));
 }

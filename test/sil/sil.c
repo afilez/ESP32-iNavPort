@@ -522,15 +522,15 @@ static int throttleIndex(void)
 }
 
 /*
- * The failsafe write and the disarm gating zero the output that
- * rcOutputThrottleIndex() names (rc_output.c).  Observe the same output so the
- * check verifies the firmware contract; see the [0.5] notepad entry for the
- * logical/physical index conflation this currently depends on.
+ * rcOutputThrottleIndex() is the mixer's logical servo index; the physical
+ * output is the k-th servo slot on the TARGET.
  */
 static int failsafeThrottleIndex(void)
 {
 #if TARGET_MANUAL_MIXER
-    return (int)rcOutputThrottleIndex();
+    int logical = (int)rcOutputThrottleIndex();
+
+    return logical >= 0 ? servoSlotForTarget((uint8_t)logical) : -1;
 #else
     return throttleIndex();
 #endif
