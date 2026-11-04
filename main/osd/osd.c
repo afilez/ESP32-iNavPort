@@ -16,6 +16,8 @@
 
 #include "config/feature_map.h"
 #include "control/pid.h"
+#include "fc/rc_modes.h"
+#include "rc/failsafe.h"
 #include "platform.h"
 #include "protocol/msp/msp_sensor.h"
 #include "rx/rx.h"
@@ -117,6 +119,40 @@ static void drawArtificialHorizon(int32_t rollCdeg, int32_t pitchCdeg)
             }
         }
     }
+}
+
+/* INAV io/osd.c:2377-2415, reduced to the boxes this firmware implements. */
+static const char *osdFlightModeString(void)
+{
+    uint32_t mask = rcModesGetBoxMask();
+
+    /* INAV io/osd.c:2385 keys "!FS!" on the failsafe state machine, not on
+     * the FAILSAFE RC box (that box only blocks arming, fc_core.c:303-308). */
+    if (failsafeGetState() == FAILSAFE_STATE_FAILSAFE) {
+        return "!FS!";
+    }
+    if (mask & (1u << BOXMANUAL)) {
+        return "MANU";
+    }
+    if (mask & (1u << BOXNAVRTH)) {
+        return "RTH ";
+    }
+    if (mask & (1u << BOXNAVPOSHOLD)) {
+        return "HOLD";
+    }
+    if (mask & (1u << BOXNAVWP)) {
+        return " WP ";
+    }
+    if (mask & (1u << BOXNAVALTHOLD)) {
+        return " AH ";
+    }
+    if (mask & (1u << BOXANGLE)) {
+        return "ANGL";
+    }
+    if (mask & (1u << BOXHORIZON)) {
+        return "HOR ";
+    }
+    return "ACRO";
 }
 
 /* INAV io/osd.c:1508-1560: "ROL" then P/I/D/FF in %3d columns at +4/+8/+12/+16. */
@@ -223,7 +259,7 @@ static void renderItem(uint8_t item, int32_t rollCdeg, int32_t pitchCdeg,
         break;
     }
     case OSD_FLYMODE:
-        putText(x, y, "MANUAL");
+        putText(x, y, osdFlightModeString());
         break;
     case OSD_ATTITUDE_ROLL:
         snprintf(buf, sizeof(buf), "ROLL %4ld", (long)(rollCdeg / 10));

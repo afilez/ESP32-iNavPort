@@ -3346,7 +3346,10 @@ static int writeSimulatorOsd(uint8_t *dst, int room)
     static uint8_t posX;
     static uint8_t posY;
     static uint8_t processedRows;
-    static bool highBank;
+    /* iNav mspWriteSimulatorOSD keeps the bank state local: the plug-in
+     * resets it for every reply, so carrying it across replies desynchronises
+     * the two sides and turns high-bank glyphs into garbage. */
+    bool highBank = false;
     int n = 0;
     int bytesCount = 0;
 
@@ -3363,7 +3366,6 @@ static int writeSimulatorOsd(uint8_t *dst, int room)
         posX = 0;
         posY = 0;
         processedRows = OSD_ROWS;
-        highBank = false;
     }
     dst[n++] = 255;
     dst[n++] = OSD_ROWS;
