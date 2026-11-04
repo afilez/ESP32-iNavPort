@@ -674,6 +674,7 @@ bool storageLoad(void)
     }
 
     if (version != STORAGE_VERSION &&
+        version != STORAGE_VERSION_V21 &&
         version != STORAGE_VERSION_OSD_LAYOUTS &&
         version != STORAGE_VERSION_V19) {
         /* No migration: a pre-v19 blob is discarded wholesale. */

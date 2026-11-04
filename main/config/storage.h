@@ -29,7 +29,13 @@
  * compiled LED, serial and rx2 defaults (the serial block is rebuilt from the
  * legacy mirrors, the rx2 values stay at their defaults). */
 
-/* Version 21 appends the OSD layouts block (PG id 57, 1272 bytes).  A version
+/* Version 22 adds no block: it exists so that the feature items which append a
+ * PG block can extend the format without a second version bump.  Its container
+ * and block set are identical to version 21, so a version 21 blob loads
+ * unchanged, and every writer emits version 22 from now on.  A future item that
+ * changes the layout after version 22 ships must bump the version again.
+ *
+ * Version 21 appends the OSD layouts block (PG id 57, 1272 bytes).  A version
  * 20 blob still loads: it carries fourteen blocks, the missing OSD block is
  * reset to the factory layout, and every other block keeps its value.  Version
  * 20 appends six rate-dynamics bytes to the PG 12 record (20 -> 26
@@ -38,7 +44,8 @@
  * reader: PG 12 accepts its 60-byte record and only the new bytes take factory
  * defaults.  Versions older than 19 carry no block region and are discarded
  * wholesale, exactly as before. */
-#define STORAGE_VERSION              21u
+#define STORAGE_VERSION              22u
+#define STORAGE_VERSION_V21          21u
 #define STORAGE_VERSION_OSD_LAYOUTS  20u
 #define STORAGE_VERSION_V19          19u
 #define STORAGE_VERSION_V18          18u

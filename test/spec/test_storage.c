@@ -700,6 +700,126 @@ static void test_v20_blob_without_osd_block_loads(void)
                              osdLayouts()->item_pos[0][OSD_ALTITUDE]);
 }
 
+/*
+ * A version 21 blob shares the container and the block set with version 22.
+ * It must load without any block being reset: the parameter payload, the
+ * legacy logic block, a PG block carried in a PG record and the OSD layouts
+ * block all keep their values.
+ */
+static void test_v21_blob_loads_unchanged(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length = 0;
+    int32_t applied = 0;
+    int32_t value = 0;
+    logicCondition_t condition;
+    logicCondition_t readBack;
+
+    memset(&condition, 0, sizeof(condition));
+    condition.enabled = 1;
+    condition.activatorId = 4;
+    condition.operation = 14;
+    condition.operandA.type = 2;
+    condition.operandA.value = -1234;
+    condition.operandB.type = 3;
+    condition.operandB.value = 98765;
+    condition.flags = 0x02;
+
+    TEST_ASSERT_TRUE(logicConditionsSet(3, &condition));
+    TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
+    systemConfig.current_profile_index = 2;
+    osdLayouts()->item_pos[0][OSD_ALTITUDE] = OSD_POS(6, 7) | OSD_VISIBLE_FLAG;
+    TEST_ASSERT_TRUE(storageSave());
+
+    length = readStored(blob, sizeof(blob));
+    writeU16(blob + 4, STORAGE_VERSION_V21);
+    writeStored(blob, length);
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    logicConditionsInit();
+    pgResetAll();
+
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
+
+    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
+    TEST_ASSERT_EQUAL_INT32(4242, value);
+    TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_profile_index);
+    TEST_ASSERT_EQUAL_UINT16(OSD_POS(6, 7) | OSD_VISIBLE_FLAG,
+                             osdLayouts()->item_pos[0][OSD_ALTITUDE]);
+    TEST_ASSERT_TRUE(logicConditionsGet(3, &readBack));
+    TEST_ASSERT_EQUAL_MEMORY(&condition, &readBack, sizeof(condition));
+}
+
+/* A version 22 blob with the same blocks loads identically. */
+static void test_v22_blob_loads_identically(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length = 0;
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
+    systemConfig.current_profile_index = 2;
+    osdLayouts()->item_pos[0][OSD_ALTITUDE] = OSD_POS(6, 7) | OSD_VISIBLE_FLAG;
+    TEST_ASSERT_TRUE(storageSave());
+
+    length = readStored(blob, sizeof(blob));
+    TEST_ASSERT_EQUAL_UINT16(22u, readU16(blob + 4));
+    writeU16(blob + 4, STORAGE_VERSION);
+    writeStored(blob, length);
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    pgResetAll();
+
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
+
+    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
+    TEST_ASSERT_EQUAL_INT32(4242, value);
+    TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_profile_index);
+    TEST_ASSERT_EQUAL_UINT16(OSD_POS(6, 7) | OSD_VISIBLE_FLAG,
+                             osdLayouts()->item_pos[0][OSD_ALTITUDE]);
+}
+
+/*
+ * A corrupt block resets only itself: PG 57 is the last block the writer emits,
+ * so a flipped byte in its data fails that block CRC and nothing else.
+ */
+static void test_corrupt_v22_block_resets_only_that_block(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length = 0;
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
+    systemConfig.current_profile_index = 3;
+    osdLayouts()->item_pos[0][OSD_ALTITUDE] = OSD_POS(8, 2) | OSD_VISIBLE_FLAG;
+    TEST_ASSERT_TRUE(storageSave());
+    length = readStored(blob, sizeof(blob));
+
+    blob[length - 1u] ^= 0xFFu;
+    writeStored(blob, length);
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    pgResetAll();
+    TEST_ASSERT_EQUAL_UINT16(OSD_POS(1, 0) | OSD_VISIBLE_FLAG,
+                             osdLayouts()->item_pos[0][OSD_ALTITUDE]);
+
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(1, storageBlockResetCount());
+
+    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
+    TEST_ASSERT_EQUAL_INT32(4242, value);
+    TEST_ASSERT_EQUAL_UINT8(3, systemConfig.current_profile_index);
+    TEST_ASSERT_EQUAL_UINT16(OSD_POS(1, 0) | OSD_VISIBLE_FLAG,
+                             osdLayouts()->item_pos[0][OSD_ALTITUDE]);
+}
+
 /* The factory layout is the INAV pgResetFn_osdLayoutsConfig position table. */
 static void test_osd_layout_factory_defaults(void)
 {
@@ -741,6 +861,9 @@ int main(void)
     RUN_TEST(test_msp_write_then_save_load_read_back);
     RUN_TEST(test_osd_layout_round_trip);
     RUN_TEST(test_v20_blob_without_osd_block_loads);
+    RUN_TEST(test_v21_blob_loads_unchanged);
+    RUN_TEST(test_v22_blob_loads_identically);
+    RUN_TEST(test_corrupt_v22_block_resets_only_that_block);
     RUN_TEST(test_osd_layout_factory_defaults);
     return UNITY_END();
 }
