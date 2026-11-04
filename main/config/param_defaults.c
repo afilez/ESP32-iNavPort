@@ -160,13 +160,11 @@ const paramDefault_t g_paramDefaults[] = {
     MODE_CONDITION(12, 255, 0, 0,  0)
     /*
      * O4 failsafe configuration, iNav fc/settings.yaml:784-846 names and
-     * ranges.  The two delay fields use the project boot value of 1 tenth of
-     * a second (100 ms) instead of iNav's 5 so the default link-loss and
-     * recovery behaviour is unchanged; every other field keeps the iNav
-     * default.
+     * ranges.  Defaults follow the iNav values, including the 5 ds (500 ms)
+     * link-loss and recovery delays.
      */
-    { "failsafe_delay",                  PARAM_DEF_U8,  1,    0,   200,  "ds" },
-    { "failsafe_recovery_delay",         PARAM_DEF_U8,  1,    0,   200,  "ds" },
+    { "failsafe_delay",                  PARAM_DEF_U8,  5,    0,   200,  "ds" },
+    { "failsafe_recovery_delay",         PARAM_DEF_U8,  5,    0,   200,  "ds" },
     { "failsafe_off_delay",              PARAM_DEF_U8,  200,  0,   200,  "ds" },
     { "failsafe_throttle_low_delay",     PARAM_DEF_I32, 0,    0,   300,  "ds" },
     { "failsafe_procedure",              PARAM_DEF_U8,  0,    0,   3,    "-" },
@@ -175,7 +173,7 @@ const paramDefault_t g_paramDefaults[] = {
     { "failsafe_fw_pitch_angle",         PARAM_DEF_I32, 100,  -800, 800, "ddeg" },
     { "failsafe_fw_yaw_rate",            PARAM_DEF_I32, -45,  -1000, 1000, "dps" },
     { "failsafe_min_distance",           PARAM_DEF_I32, 0,    0,   65000, "cm" },
-    { "failsafe_min_distance_procedure", PARAM_DEF_U8,  1,    0,   3,    "-" },
+    { "failsafe_min_distance_procedure", PARAM_DEF_U8,  0,    0,   3,    "-" },
     { "failsafe_mission_delay",          PARAM_DEF_I32, 0,    -1,  600,  "s" },
     /*
      * iNav Configurator boot probe.  PG_GENERAL_SETTINGS 1019
@@ -388,9 +386,9 @@ const paramDefault_t g_paramDefaults[] = {
     { "align_mag_pitch",   PARAM_DEF_I32, 0,  -1800, 3600, "cdeg" },
     { "align_mag_yaw",     PARAM_DEF_I32, 0,  -1800, 3600, "cdeg" },
     { "gps_provider",      PARAM_DEF_U8,  0,  0, 4, "-" },
-    { "gps_sbas_mode",     PARAM_DEF_U8,  6,  0, 6, "-" },
-    { "gps_auto_config",   PARAM_DEF_U8,  1,  0, 1, "-" },
-    { "gps_auto_baud",     PARAM_DEF_U8,  1,  0, 1, "-" },
+    { "gps_sbas_mode",     PARAM_DEF_U8,  0,  0, 6, "-" },
+    { "gps_auto_config",   PARAM_DEF_U8,  0,  0, 1, "-" },
+    { "gps_auto_baud",     PARAM_DEF_U8,  0,  0, 1, "-" },
     { "gps_ublox_use_galileo", PARAM_DEF_U8, 0, 0, 1, "-" },
     { "gps_ublox_use_beidou",  PARAM_DEF_U8, 0, 0, 1, "-" },
     { "gps_ublox_use_glonass", PARAM_DEF_U8, 0, 0, 1, "-" },

@@ -56,14 +56,14 @@ void mspLegacyConfigInit(void)
     s_config.altHoldDeadband = 0;
     s_config.midThrottleDeadband = 0;
 
-    s_config.pidSumLimit = 500;
+    s_config.pidSumLimit = 0;
     s_config.axisAccelerationLimitRollPitch = 0;
     s_config.axisAccelerationLimitYaw = 0;
 
-    s_config.magHoldRateLimit = 80;
+    s_config.magHoldRateLimit = 90;
     s_config.magHoldErrorLpfFrequency = 2;
     s_config.gyroscopeLpf = 0;
-    s_config.accSoftLpfHz = 30;
+    s_config.accSoftLpfHz = 15;
 
     s_config.gyroSoftLpfHz = 0;
     s_config.dtermLpfHz = 0;
@@ -72,7 +72,7 @@ void mspLegacyConfigInit(void)
     s_config.dtermNotchCutoff = 1;
     s_config.gyroNotchCutoff2 = 1;
     s_config.accNotchHz = 0;
-    s_config.accNotchCutoff = 0;
+    s_config.accNotchCutoff = 1;
     s_config.gyroStage2LowpassHz = 0;
 
     s_config.rcRate8 = 100;
