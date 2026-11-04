@@ -179,7 +179,6 @@ uint16_t mspFcCommandIdAt(uint16_t index);
 /* iNav armingFlags bits (iNav/6.0/src/main/fc/runtime_config.h:22-32). */
 #define MSP_FC_ARMING_FLAG_ARMED                 0x00000004u
 #define MSP_FC_ARMING_DISABLED_BOXFAILSAFE       0x00010000u
-#define MSP_FC_ARMING_DISABLED_BOXKILLSWITCH     0x00020000u
 
 /*
  * Per-sensor health as MSP_SENSOR_STATUS reports it. 0 = absent, 1 = healthy,

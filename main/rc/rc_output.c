@@ -469,6 +469,7 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
 {
     uint16_t pulses[RC_OUTPUT_MAX_OUTPUTS];
     bool setpointValid;
+    bool armActive;
 
     if (!s_initialized) {
         return;
@@ -509,26 +510,19 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
     }
 
     rcModesUpdateActivated(rc);
-    if (IS_RC_MODE_ACTIVE(BOXKILLSWITCH)) {
-        s_armed = false;
-        s_rearmRequired = true;
-        s_armPrevious = false;
-    } else {
-        bool armActive = IS_RC_MODE_ACTIVE(BOXARM);
-
-        if (s_rearmRequired) {
-            if (!armActive) {
-                s_rearmRequired = false;
-            }
-            s_armed = false;
-        } else if (armActive && !s_armPrevious) {
-            s_armed = true;
-        } else if (!armActive && s_armPrevious) {
-            s_armed = false;
+    armActive = IS_RC_MODE_ACTIVE(BOXARM);
+    if (s_rearmRequired) {
+        if (!armActive) {
             s_rearmRequired = false;
         }
-        s_armPrevious = armActive;
+        s_armed = false;
+    } else if (armActive && !s_armPrevious) {
+        s_armed = true;
+    } else if (!armActive && s_armPrevious) {
+        s_armed = false;
+        s_rearmRequired = false;
     }
+    s_armPrevious = armActive;
 
 #if RC_OUTPUT_MIXER
     {

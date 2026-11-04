@@ -11,7 +11,7 @@
  * (isRangeActive, updateActivatedModes).  The public surface matches iNav;
  * the derived output mode and NAV priority below are project additions.
  *
- * Exactly 11 boxes are represented.  The internal boxId_e order is the
+ * Exactly 14 boxes are represented.  The internal boxId_e order is the
  * BOXNAMES/BOXIDS order and therefore the MSP_STATUS bit order; the permanent
  * id is the value stored in parameters and sent over MSP_MODE_RANGES.
  */
@@ -36,10 +36,13 @@ typedef enum {
     BOXFAILSAFE,
     BOXNAVWP,
     BOXAIRMODE,
-    BOXKILLSWITCH
+    BOXNAVLAUNCH,
+    BOXSERVOAUTOTRIM,
+    BOXAUTOTUNE,
+    BOXAUTOLEVELTRIM
 } boxId_e;
 
-#define RC_MODES_BOX_COUNT 11
+#define RC_MODES_BOX_COUNT 14
 
 #define CHANNEL_RANGE_MIN        900
 #define CHANNEL_RANGE_MAX        2100
@@ -149,7 +152,7 @@ uint8_t rcModesUsedConditionCount(void);
 modeOperator_e rcModesGetOperator(void);
 bool rcModesSetOperator(modeOperator_e op);
 
-/* 32-bit mask indexed by boxId_e (11 bits used). */
+/* 32-bit mask indexed by boxId_e (14 bits used). */
 uint32_t rcModesGetBoxMask(void);
 
 /*
@@ -160,7 +163,7 @@ boxId_e rcModesSelectedNavBox(void);
 
 /*
  * Project mode derivation (not an iNav symbol):
- * kill switch > NAV > ANGLE/HORIZON > MANUAL.  A NAV box only reaches
+ * NAV > ANGLE/HORIZON > MANUAL.  A NAV box only reaches
  * OUTPUT_MODE_NAV while a navigation solution is valid; otherwise ANGLE or
  * HORIZON yields STAB and everything else falls back to MANUAL.
  */

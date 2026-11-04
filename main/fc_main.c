@@ -443,9 +443,6 @@ uint32_t mspFcSnapshotArmingFlags(void)
     if (IS_RC_MODE_ACTIVE(BOXFAILSAFE)) {
         flags |= MSP_FC_ARMING_DISABLED_BOXFAILSAFE;
     }
-    if (IS_RC_MODE_ACTIVE(BOXKILLSWITCH)) {
-        flags |= MSP_FC_ARMING_DISABLED_BOXKILLSWITCH;
-    }
     return flags;
 }
 

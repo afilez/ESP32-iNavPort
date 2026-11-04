@@ -977,14 +977,16 @@ static void test_box_names(void)
 {
     const uint8_t expected[] =
         "ARM;ANGLE;HORIZON;NAV ALTHOLD;NAV RTH;NAV POSHOLD;MANUAL;"
-        "FAILSAFE;NAV WP;AIR MODE;KILLSWITCH;";
+        "FAILSAFE;NAV WP;AIR MODE;NAV LAUNCH;SERVO AUTOTRIM;AUTO TUNE;"
+        "AUTO LEVEL TRIM;";
 
     expectReply(116, expected, (int)sizeof(expected) - 1);
 }
 
 static void test_box_ids_match_names_order(void)
 {
-    const uint8_t expected[] = {0, 1, 2, 3, 10, 11, 12, 27, 28, 29, 38};
+    const uint8_t expected[] = {0,  1,  2,  3,  10, 11, 12,
+                                27, 28, 29, 36, 37, 21, 54};
 
     expectReply(119, expected, (int)sizeof(expected));
 }
@@ -1004,7 +1006,10 @@ static void test_box_names_include_supported_boxes(void)
     names[replyLen] = '\0';
     TEST_ASSERT_NOT_NULL(strstr(names, "HORIZON"));
     TEST_ASSERT_NOT_NULL(strstr(names, "NAV POSHOLD"));
-    TEST_ASSERT_NOT_NULL(strstr(names, "KILLSWITCH"));
+    TEST_ASSERT_NOT_NULL(strstr(names, "NAV LAUNCH"));
+    TEST_ASSERT_NOT_NULL(strstr(names, "SERVO AUTOTRIM"));
+    TEST_ASSERT_NOT_NULL(strstr(names, "AUTO TUNE"));
+    TEST_ASSERT_NOT_NULL(strstr(names, "AUTO LEVEL TRIM"));
     TEST_ASSERT_NULL(strstr(names, "USER"));
 }
 
@@ -1149,6 +1154,43 @@ static void test_set_mode_range_rejects_bounds(void)
     request.dataSize = 3;
     TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
                                   &replyLen));
+}
+
+static void test_set_mode_range_fixed_wing_boxes_round_trip(void)
+{
+    static const uint8_t permanentIds[] = {36, 37, 21, 54};
+
+    uint8_t expected[MAX_MODE_ACTIVATION_CONDITION_COUNT * 4] = {0};
+
+    expected[2] = 24;
+    expected[3] = 48;
+
+    for (uint8_t i = 0; i < sizeof(permanentIds) / sizeof(permanentIds[0]);
+         i++) {
+        mspPacket_t request;
+        uint8_t reply[MAX_MODE_ACTIVATION_CONDITION_COUNT * 4];
+        int replyLen = -1;
+        uint8_t slot = (uint8_t)(20u + i);
+
+        memset(&request, 0, sizeof(request));
+        request.cmd = 35;
+        request.dataSize = 5;
+        request.payload[0] = slot;
+        request.payload[1] = permanentIds[i];
+        request.payload[2] = 2;
+        request.payload[3] = 8;
+        request.payload[4] = 16;
+
+        TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                     &replyLen));
+        TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+        expected[slot * 4 + 0] = permanentIds[i];
+        expected[slot * 4 + 1] = 2;
+        expected[slot * 4 + 2] = 8;
+        expected[slot * 4 + 3] = 16;
+        expectReply(34, expected, (int)sizeof(expected));
+    }
 }
 
 static void test_msp2_pid_payload_is_44_bytes(void)
@@ -5420,6 +5462,32 @@ static void test_activeboxes_follow_active_set(void)
     expectReply(MSP_FC_ACTIVEBOXES, navRth, (int)sizeof(navRth));
 }
 
+static void test_activeboxes_fixed_wing_bits(void)
+{
+    /* NAV LAUNCH, SERVO AUTOTRIM, AUTO TUNE and AUTO LEVEL TRIM are indices
+     * 10..13 of the BOXIDS reply, so they set bits 10..13. */
+    const uint8_t expected[] = {0x00, 0x3C, 0x00, 0x00,
+                                0x00, 0x00, 0x00, 0x00};
+    const uint8_t status[] = {
+        0xA0, 0x0F,                         /* cycle time 4000 us */
+        0x00, 0x00,                         /* no I2C error counter */
+        0x00, 0x00,                         /* no sensor flags */
+        0x00, 0x00,                         /* no CPU-load estimate */
+        0x00,                               /* control profile 0, battery profile 0 */
+        0x00, 0x00, 0x00, 0x00,             /* not armed */
+        0x00, 0x3C, 0x00, 0x00,             /* fixed-wing boxes */
+        0x00, 0x00, 0x00, 0x00,             /* upper box word */
+        0x00                                /* mixer profile 0 */
+    };
+
+    s_cycleTimeUs = 4000;
+    s_sensorHealthValid = true;
+    s_sensorHealth.imuHealthy = true;
+    s_activeBoxes = 0x3C00u;
+    expectReply(MSP_FC_ACTIVEBOXES, expected, (int)sizeof(expected));
+    expectReply(MSP2_INAV_STATUS, status, (int)sizeof(status));
+}
+
 static void test_periodic_status_poll_answers(void)
 {
     /* iNav Configurator 8.0.1 js/periodicStatusUpdater.js polls these four
@@ -5707,6 +5775,7 @@ int main(void)
     RUN_TEST(test_inav_status_payload);
     RUN_TEST(test_activeboxes_payload);
     RUN_TEST(test_activeboxes_follow_active_set);
+    RUN_TEST(test_activeboxes_fixed_wing_bits);
     RUN_TEST(test_periodic_status_poll_answers);
     RUN_TEST(test_status_with_imu);
     RUN_TEST(test_status_without_imu);
@@ -5740,6 +5809,7 @@ int main(void)
     RUN_TEST(test_box_names_and_ids_consistent);
     RUN_TEST(test_mode_ranges_default_payload);
     RUN_TEST(test_set_mode_range_writes_slot);
+    RUN_TEST(test_set_mode_range_fixed_wing_boxes_round_trip);
     RUN_TEST(test_set_mode_range_rejects_bounds);
     RUN_TEST(test_msp2_pid_payload_is_44_bytes);
     RUN_TEST(test_msp2_pid_item_order);

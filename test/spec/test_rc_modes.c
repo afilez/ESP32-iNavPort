@@ -69,8 +69,17 @@ void tearDown(void)
 {
 }
 
+/*
+ * Strict INAV 8.0 activeBoxIds order: the four fixed-wing boxes follow AIR
+ * MODE.  They are looked up by permanent id so the test compiles against the
+ * table before the enum names exist.
+ */
 static void test_box_table_order(void)
 {
+    boxId_e box;
+
+    TEST_ASSERT_EQUAL_UINT8(14, RC_MODES_BOX_COUNT);
+
     TEST_ASSERT_EQUAL_UINT8(0, rcModesBoxPermanentId(BOXARM));
     TEST_ASSERT_EQUAL_UINT8(1, rcModesBoxPermanentId(BOXANGLE));
     TEST_ASSERT_EQUAL_UINT8(2, rcModesBoxPermanentId(BOXHORIZON));
@@ -81,10 +90,29 @@ static void test_box_table_order(void)
     TEST_ASSERT_EQUAL_UINT8(27, rcModesBoxPermanentId(BOXFAILSAFE));
     TEST_ASSERT_EQUAL_UINT8(28, rcModesBoxPermanentId(BOXNAVWP));
     TEST_ASSERT_EQUAL_UINT8(29, rcModesBoxPermanentId(BOXAIRMODE));
-    TEST_ASSERT_EQUAL_UINT8(38, rcModesBoxPermanentId(BOXKILLSWITCH));
+    TEST_ASSERT_EQUAL_UINT8(36, rcModesBoxPermanentId((boxId_e)10));
+    TEST_ASSERT_EQUAL_UINT8(37, rcModesBoxPermanentId((boxId_e)11));
+    TEST_ASSERT_EQUAL_UINT8(21, rcModesBoxPermanentId((boxId_e)12));
+    TEST_ASSERT_EQUAL_UINT8(54, rcModesBoxPermanentId((boxId_e)13));
+
     TEST_ASSERT_EQUAL_STRING("ARM", rcModesBoxName(BOXARM));
     TEST_ASSERT_EQUAL_STRING("NAV RTH", rcModesBoxName(BOXNAVRTH));
-    TEST_ASSERT_EQUAL_STRING("KILLSWITCH", rcModesBoxName(BOXKILLSWITCH));
+    TEST_ASSERT_EQUAL_STRING("NAV LAUNCH", rcModesBoxName((boxId_e)10));
+    TEST_ASSERT_EQUAL_STRING("SERVO AUTOTRIM", rcModesBoxName((boxId_e)11));
+    TEST_ASSERT_EQUAL_STRING("AUTO TUNE", rcModesBoxName((boxId_e)12));
+    TEST_ASSERT_EQUAL_STRING("AUTO LEVEL TRIM", rcModesBoxName((boxId_e)13));
+
+    TEST_ASSERT_TRUE(rcModesBoxFromPermanentId(36, &box));
+    TEST_ASSERT_EQUAL_UINT8(10, (uint8_t)box);
+    TEST_ASSERT_TRUE(rcModesBoxFromPermanentId(37, &box));
+    TEST_ASSERT_EQUAL_UINT8(11, (uint8_t)box);
+    TEST_ASSERT_TRUE(rcModesBoxFromPermanentId(21, &box));
+    TEST_ASSERT_EQUAL_UINT8(12, (uint8_t)box);
+    TEST_ASSERT_TRUE(rcModesBoxFromPermanentId(54, &box));
+    TEST_ASSERT_EQUAL_UINT8(13, (uint8_t)box);
+
+    /* Permanent id 38 belongs to no box in INAV 8.0. */
+    TEST_ASSERT_FALSE(rcModesBoxFromPermanentId(38, &box));
 }
 
 static void test_default_conditions(void)
@@ -223,20 +251,19 @@ static void test_mode_priority(void)
     updateActivatedModes();
     TEST_ASSERT_EQUAL(OUTPUT_MODE_NAV, rcModesDeriveOutputMode(true));
 
-    setCondition(1, BOXKILLSWITCH, 1, 0, 48);
+    setCondition(1, BOXHORIZON, 1, 0, 48);
     setAux(1, 1500);
     updateActivatedModes();
-    TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(true));
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_NAV, rcModesDeriveOutputMode(true));
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_STAB, rcModesDeriveOutputMode(false));
 
-    setAux(1, 0);
     setAux(0, 0);
     updateActivatedModes();
-    TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(true));
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_STAB, rcModesDeriveOutputMode(true));
 
-    setCondition(2, BOXHORIZON, 2, 0, 48);
-    setAux(2, 1500);
+    setAux(1, 0);
     updateActivatedModes();
-    TEST_ASSERT_EQUAL(OUTPUT_MODE_STAB, rcModesDeriveOutputMode(false));
+    TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(true));
 }
 
 static void test_manual_first_with_only_arm(void)
@@ -383,21 +410,28 @@ static void test_manual_box_overrides_angle_and_horizon(void)
     TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(false));
 }
 
-static void test_killswitch_overrides_angle_and_horizon(void)
+/*
+ * The MSP_STATUS/ACTIVEBOXES bit of a box is its index in the BOXNAMES order,
+ * not its permanent id.  INAV packs bit i for activeBoxIds[i] and the
+ * Configurator reads it back through the same list, so every one of the 14
+ * boxes must map to bit boxId_e.
+ */
+static void test_box_mask_bit_is_list_index(void)
 {
     clearAllConditions();
-    setCondition(0, BOXKILLSWITCH, 0, 0, 48);
-    setCondition(1, BOXANGLE, 1, 0, 48);
-    setCondition(2, BOXHORIZON, 2, 0, 48);
-    setAux(0, 1500);
-    setAux(1, 1500);
-    setAux(2, 1500);
+    for (uint8_t box = 0; box < RC_MODES_BOX_COUNT; box++) {
+        setCondition(box, (boxId_e)box, (uint8_t)(box % 12u), 0, 48);
+        setAux((uint8_t)(box % 12u), 1500);
+    }
     updateActivatedModes();
 
-    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXKILLSWITCH));
-    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXANGLE));
-    TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(false));
-    TEST_ASSERT_EQUAL(OUTPUT_MODE_MANUAL, rcModesDeriveOutputMode(true));
+    TEST_ASSERT_EQUAL_UINT32((1u << RC_MODES_BOX_COUNT) - 1u, rcModesGetBoxMask());
+    for (uint8_t box = 0; box < RC_MODES_BOX_COUNT; box++) {
+        TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE((boxId_e)box));
+    }
+
+    /* The four fixed-wing boxes are bits 10..13, clear of the 32-bit edge. */
+    TEST_ASSERT_EQUAL_UINT32(0x3C00u, rcModesGetBoxMask() & 0x3C00u);
 }
 
 /*
@@ -613,7 +647,7 @@ int main(void)
     RUN_TEST(test_and_operator_with_three_conditions);
     RUN_TEST(test_overlapping_ranges_same_box_one_active);
     RUN_TEST(test_manual_box_overrides_angle_and_horizon);
-    RUN_TEST(test_killswitch_overrides_angle_and_horizon);
+    RUN_TEST(test_box_mask_bit_is_list_index);
     RUN_TEST(test_failsafe_box_does_not_select_stab);
     RUN_TEST(test_empty_box_slot_is_inactive);
     RUN_TEST(test_unusable_range_with_start_above_end);

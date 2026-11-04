@@ -44,7 +44,10 @@ static const rcModesBoxDef_t s_boxes[RC_MODES_BOX_COUNT] = {
     {"FAILSAFE", 27},
     {"NAV WP", 28},
     {"AIR MODE", 29},
-    {"KILLSWITCH", 38},
+    {"NAV LAUNCH", 36},
+    {"SERVO AUTOTRIM", 37},
+    {"AUTO TUNE", 21},
+    {"AUTO LEVEL TRIM", 54},
 };
 
 static const modeActivationCondition_t s_defaultConditions
@@ -463,9 +466,6 @@ boxId_e rcModesSelectedNavBox(void)
 
 outputMode_t rcModesDeriveOutputMode(bool navValid)
 {
-    if (IS_RC_MODE_ACTIVE(BOXKILLSWITCH)) {
-        return OUTPUT_MODE_MANUAL;
-    }
     /*
      * iNav keeps navigation above MANUAL: fc_core.c only uses manual
      * passthrough while navigationRequiresAngleMode() is false.
