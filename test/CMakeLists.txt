@@ -6,6 +6,8 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 
 enable_testing()
 
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+
 include_directories(
     ${CMAKE_SOURCE_DIR}/../main
     ${CMAKE_SOURCE_DIR}/../main/cli
@@ -626,6 +628,17 @@ add_executable(test_param
 )
 target_compile_definitions(test_param PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_param COMMAND test_param)
+
+add_executable(test_param_inav_index
+    spec/test_param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+add_test(NAME test_param_inav_index COMMAND test_param_inav_index)
+
+add_test(NAME param_inav_index_check
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_SOURCE_DIR}/../tools/param_inav_index_check.py)
 
 add_executable(test_features
     spec/test_features.c

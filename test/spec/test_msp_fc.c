@@ -3216,20 +3216,15 @@ static void test_setting_read_u8(void)
                            (int)sizeof(expected));
 }
 
-static void test_setting_info_answers_unknown_name_neutrally(void)
+static void test_setting_info_rejects_unknown_name(void)
 {
     const uint8_t payload[] = "no_such_param";
     uint8_t reply[64];
-    int len;
 
-    /* A name this table does not define gets name + neutral fields and the
-     * 0xFFFF sentinel index, so a Configurator save flow is not aborted. */
-    len = runRequest(MSP2_COMMON_SETTING_INFO, payload,
-                     (uint16_t)sizeof(payload), reply, sizeof(reply));
-    TEST_ASSERT_EQUAL_INT(13 + 1 + 2 + 1 + 1 + 1 + 4 + 4 + 2 + 2 + 1, len);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY("no_such_param", reply, 13);
-    TEST_ASSERT_EQUAL_HEX8(0xFF, reply[27]);
-    TEST_ASSERT_EQUAL_HEX8(0xFF, reply[28]);
+    /* iNav's mspSettingInfoCommand returns MSP_RESULT_ERROR, not a descriptor. */
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SETTING_INFO, payload,
+                                         (uint16_t)sizeof(payload), reply,
+                                         sizeof(reply)));
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SETTING_INFO, NULL, 0,
                                          reply, sizeof(reply)));
 }
@@ -3247,9 +3242,14 @@ static void test_setting_read_by_name(void)
 static void test_setting_read_by_index(void)
 {
     /* The index form starts with a zero byte and then a uint16 index. */
-    const uint8_t payload[] = {0x00, 0x00, 0x00};
-    const uint8_t expected[] = {0x00, 0x80, 0x00, 0x00}; /* att_kp 32768 */
+    const int inavIndex = paramInavIndexForName("applied_defaults");
+    uint8_t payload[3];
+    const uint8_t expected[] = {0x00};
 
+    TEST_ASSERT_TRUE(inavIndex > 0);
+    payload[0] = 0;
+    payload[1] = (uint8_t)(inavIndex & 0xFF);
+    payload[2] = (uint8_t)((inavIndex >> 8) & 0xFF);
     expectReplyWithPayload(MSP2_COMMON_SETTING, payload,
                            (uint16_t)sizeof(payload), expected,
                            (int)sizeof(expected));
@@ -3264,15 +3264,21 @@ static void test_setting_read_rejects_bad_request(void)
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SETTING, unknown,
                                          (uint16_t)sizeof(unknown), reply,
                                          sizeof(reply)));
-    /* Index-addressed reads outside the local table answer one zero byte:
-     * the Configurator addresses settings by iNav's wider global index and
-     * needs a defined value for its save flow. */
-    TEST_ASSERT_EQUAL_INT(1, runRequest(MSP2_COMMON_SETTING, badIndex,
-                                        (uint16_t)sizeof(badIndex), reply,
-                                        sizeof(reply)));
-    TEST_ASSERT_EQUAL_HEX8(0x00, reply[0]);
+    /* An unmapped index is a not-found key, exactly like an unknown name. */
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SETTING, badIndex,
+                                         (uint16_t)sizeof(badIndex), reply,
+                                         sizeof(reply)));
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SETTING, NULL, 0, reply,
                                          sizeof(reply)));
+
+    {
+        uint8_t writePayload[4] = {0x00, 0xFE, 0xFF, 0x01};
+
+        TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SET_SETTING,
+                                            writePayload,
+                                            (uint16_t)sizeof(writePayload),
+                                            reply, sizeof(reply)));
+    }
 }
 
 static void test_setting_write(void)
@@ -5880,7 +5886,7 @@ int main(void)
     RUN_TEST(test_setting_read_applied_defaults);
     RUN_TEST(test_setting_write_applied_defaults_range);
     RUN_TEST(test_setting_info_lookup_table);
-    RUN_TEST(test_setting_info_answers_unknown_name_neutrally);
+    RUN_TEST(test_setting_info_rejects_unknown_name);
     RUN_TEST(test_setting_read_by_name);
     RUN_TEST(test_setting_read_u8);
     RUN_TEST(test_setting_read_by_index);

@@ -123,3 +123,22 @@ int paramInavIndexForName(const char *name)
     }
     return -1;
 }
+
+size_t paramInavIndexCount(void)
+{
+    return sizeof(s_inavIndex) / sizeof(s_inavIndex[0]);
+}
+
+bool paramInavIndexAt(size_t row, uint16_t *index, const char **name)
+{
+    if (row >= paramInavIndexCount()) {
+        return false;
+    }
+    if (index != NULL) {
+        *index = s_inavIndex[row].index;
+    }
+    if (name != NULL) {
+        *name = s_inavIndex[row].name;
+    }
+    return true;
+}

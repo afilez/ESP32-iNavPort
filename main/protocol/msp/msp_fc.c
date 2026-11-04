@@ -1604,22 +1604,16 @@ static bool settingRequest(const mspPacket_t *request, int *index,
     }
     if (payload[0] == 0) {
         uint16_t inavIndex;
+        const char *mapped;
 
         header = 3;
         if (request->dataSize < header) {
             return false;
         }
         inavIndex = readU16(&payload[1]);
-        {
-            const char *mapped = paramNameFromInavIndex(inavIndex);
-
-            if (mapped != NULL) {
-                found = findParamIndex(mapped);
-            } else if ((int)inavIndex < paramCount()) {
-                found = (int)inavIndex;
-            } else {
-                found = -1;
-            }
+        mapped = paramNameFromInavIndex(inavIndex);
+        if (mapped != NULL) {
+            found = findParamIndex(mapped);
         }
     } else {
         while (header < request->dataSize && payload[header] != '\0') {
@@ -1700,24 +1694,6 @@ static int handleSettingRead(const mspPacket_t *request, uint8_t *reply,
     int32_t value = 0;
     int size;
 
-    if (request->dataSize >= 3 && request->payload[0] == 0) {
-        int idx = (int)readU16(&request->payload[1]);
-
-        if (paramNameFromInavIndex((uint16_t)idx) == NULL &&
-            (idx < 0 || idx >= paramCount())) {
-            /*
-             * The Configurator addresses settings by iNav's global index
-             * space, which is wider than this parameter table.  An index that
-             * cannot resolve answers one zero byte: an empty payload leaves
-             * the caller's value undefined, which breaks its save flow.
-             */
-            if (replySize < 1) {
-                return -1;
-            }
-            reply[0] = 0;
-            return 1;
-        }
-    }
     if (!settingRequest(request, &index, NULL)) {
         return -1;
     }
@@ -1761,41 +1737,7 @@ static int handleSettingInfo(const mspPacket_t *request, uint8_t *reply,
     uint8_t mode;
 
     if (!settingRequest(request, &index, NULL)) {
-        /*
-         * A name this table does not define still gets a neutral descriptor:
-         * the Configurator pre-reads optional settings before a save and
-         * aborts the whole flow on an error frame.
-         */
-        if (request->dataSize > 0 && request->payload[0] != 0) {
-            size_t nameLen = 0;
-            size_t o;
-
-            while (nameLen < request->dataSize &&
-                   request->payload[nameLen] != '\0') {
-                nameLen++;
-            }
-            if (nameLen < request->dataSize &&
-                (int)(nameLen + 1 + 2 + 1 + 1 + 1 + 4 + 4 + 2 + 2 + 1) <=
-                    replySize) {
-                memcpy(reply, request->payload, nameLen + 1);
-                o = nameLen + 1;
-                putU16(&reply[o], 0);
-                o += 2;
-                reply[o++] = 0;
-                reply[o++] = 0;
-                reply[o++] = 0;
-                putU32(&reply[o], 0);
-                o += 4;
-                putU32(&reply[o], 0);
-                o += 4;
-                putU16(&reply[o], 0xFFFF);
-                o += 2;
-                reply[o++] = 0;
-                reply[o++] = 0;
-                reply[o++] = 0;
-                return (int)o;
-            }
-        }
+        /* iNav's mspSettingInfoCommand returns error for an unknown setting. */
         return -1;
     }
     def = paramAt(index);
@@ -1891,10 +1833,6 @@ static int handleSettingWrite(const mspPacket_t *request, uint8_t *reply,
     (void)reply;
     (void)replySize;
     if (!settingRequest(request, &index, &header)) {
-        if (request->dataSize >= 3 && request->payload[0] == 0) {
-            /* Unresolvable iNav index: acknowledge without touching state. */
-            return 0;
-        }
         return -1;
     }
     def = paramAt(index);
