@@ -44,6 +44,7 @@ set(SENSOR_DRIVER_SOURCES
 
 add_executable(sensor_converter_tests
     spec/test_runner.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/crsf/crsf_protocol.c
@@ -66,6 +67,7 @@ add_test(NAME msp_protocol_v2_tests COMMAND msp_protocol_v2_tests)
 
 add_executable(msp_sensor_tests
     spec/test_msp_sensor.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c

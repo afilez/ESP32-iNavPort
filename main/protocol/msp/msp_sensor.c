@@ -7,6 +7,7 @@
 
 #include "msp_sensor.h"
 #include "msp_protocol.h"
+#include "fc/hil.h"
 #include "platform.h"
 #include <stdio.h>
 #include <string.h>
@@ -34,6 +35,20 @@ typedef struct {
 } mspSensorData_t;
 
 static mspSensorData_t s_sensorData;
+
+/*
+ * iNav pitotmeter.c:241-242,284-285: while HITL_AIRSPEED is set the simulator
+ * airspeed replaces the sensor estimate.  It is kept apart from the UART frame
+ * fields so a simulator sample is never mistaken for a physical frame and a
+ * UART frame accepted during HIL stays masked.
+ */
+typedef struct {
+    bool have;
+    uint32_t timestampMs;
+    float diffPressurePa;
+} mspHilAirspeed_t;
+
+static mspHilAirspeed_t s_hilAirspeed;
 
 static struct {
     uint8_t state;
@@ -86,8 +101,19 @@ static void updateZeroCalibration(float diffPressurePa, uint32_t nowMs) {
 
 bool mspSensorInit(void) {
     memset(&s_sensorData, 0, sizeof(s_sensorData));
+    memset(&s_hilAirspeed, 0, sizeof(s_hilAirspeed));
     s_sensorData.initMs = platformMillis();
     return true;
+}
+
+static bool hilAirspeedFresh(void) {
+    if (!hilIsActive()) {
+        s_hilAirspeed.have = false;
+        return false;
+    }
+    return s_hilAirspeed.have &&
+           (uint32_t)(platformMillis() - s_hilAirspeed.timestampMs) <=
+               HIL_SAMPLE_TIMEOUT_MS;
 }
 
 static void acceptAirspeed(const uint8_t *payload, uint16_t size)
@@ -199,6 +225,9 @@ void mspSensorProcess(void) {
 }
 
 float mspSensorGetDiffPressure(void) {
+    if (hilAirspeedFresh()) {
+        return s_hilAirspeed.diffPressurePa;
+    }
     return s_sensorData.diffPressurePa;
 }
 
@@ -207,6 +236,9 @@ int16_t mspSensorGetTemperature(void) {
 }
 
 bool mspSensorIsValid(void) {
+    if (hilAirspeedFresh()) {
+        return true;
+    }
     if (!s_sensorData.valid) {
         return false;
     }
@@ -214,10 +246,16 @@ bool mspSensorIsValid(void) {
 }
 
 bool mspSensorIsCalibrated(void) {
+    if (hilAirspeedFresh()) {
+        return true;
+    }
     return s_sensorData.calibrated;
 }
 
 float mspSensorGetPressureZero(void) {
+    if (hilAirspeedFresh()) {
+        return 0.0f;
+    }
     return s_sensorData.pressureZero;
 }
 
@@ -281,19 +319,19 @@ float mspSensorCalculateAirspeedCms(int32_t pressurePa, float scale) {
 
 void mspSensorInjectAirspeedCms(uint16_t airspeedCms) {
     /*
-     * iNav pitotmeter.c:241-242,284-285 turns the simulator airspeed into an
-     * absolute pitot pressure, airSpeed^2 * SSL_AIR_DENSITY / 20000 +
-     * SSL_AIR_PRESSURE, and then overrides pitot.airSpeed with it.
-     * The differential part is airSpeed^2 * rho / 20000 Pa.  The project
-     * stores pressurePa in the domain mspSensorCalculateAirspeedCms() reads,
-     * which is 1e-4 Pa because that function divides its argument by 10000.
-     * Scaling by 10000 gives airSpeed^2 * rho / 2, so
-     * mspSensorCalculateAirspeedCms(stored, 1.0) reproduces airspeedCms.
+     * iNav pitotmeter.c:241-242 converts the simulator airspeed to the same
+     * Bernoulli pressure the sensor produces, then pitotmeter.c:284-285
+     * overrides the estimate with the simulator value.
+     *
+     * diffPressurePa is real Pa: every consumer derives the airspeed with
+     * sqrtf(2 * dp / rho).  The / 10000 inside mspSensorCalculateAirspeedCms()
+     * is an unused legacy quirk (main/protocol/msp/AGENTS.md) and is not the
+     * stored unit.
      */
     const float rho = 1.225f;
-    float pressurePa = (float)airspeedCms * (float)airspeedCms * rho / 2.0f;
+    float speedMps = (float)airspeedCms / 100.0f;
 
-    s_sensorData.diffPressurePa = pressurePa;
-    s_sensorData.lastUpdateMs = platformMillis();
-    s_sensorData.valid = true;
+    s_hilAirspeed.diffPressurePa = speedMps * speedMps * rho / 2.0f;
+    s_hilAirspeed.timestampMs = platformMillis();
+    s_hilAirspeed.have = true;
 }

@@ -31,6 +31,10 @@
 #define HIL_RC_CHANNELS         16
 #define HIL_SAMPLE_TIMEOUT_MS  200U
 
+/* Simulator flags word bit used to gate the simulator battery voltage.
+ * iNav runtime_config.h:186-197 (HITL_SIMULATE_BATTERY = 1 << 1). */
+#define HIL_FLAG_SIMULATE_BATTERY (1u << 1)
+
 /* Clear every injected sample and leave HIL inactive. */
 void hilInit(void);
 

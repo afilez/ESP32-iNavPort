@@ -208,12 +208,18 @@ bool mspFcSnapshotAnalog(mspFcAnalog_t *out)
 {
     uint8_t vbat;
 
-    /* iNav battery.c:300-303 uses simulatorData.vbat (deci-volts) * 10 as mV
-     * while SIMULATOR_MODE_HITL is armed; task 1.2 owns that gating. */
+    /* iNav battery.c:300-303 publishes the simulator vbat only while
+     * SIMULATOR_MODE_HITL is armed AND HITL_SIMULATE_BATTERY is set; the HIL
+     * branch runs first and returns, otherwise the physical source is used.
+     * This firmware has no physical voltage source yet (task 2.1). */
     if (out == NULL) {
         return false;
     }
     memset(out, 0, sizeof(*out));
+    if (!hilIsActive() ||
+        (hilGetSimulatorFlags() & HIL_FLAG_SIMULATE_BATTERY) == 0) {
+        return false;
+    }
     if (!hilGetVbat(&vbat)) {
         return false;
     }

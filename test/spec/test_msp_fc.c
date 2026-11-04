@@ -25,6 +25,7 @@
 #include "sensors/battery.h"
 #include "sensors/calibration.h"
 
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -406,9 +407,12 @@ bool mspFcSnapshotAnalog(mspFcAnalog_t *out)
 {
     uint8_t vbat;
 
-    /* Mirror the production hook in main/fc_main.c: the HIL session owns
-     * vbat while it is active. */
-    if (hilGetVbat(&vbat)) {
+    /* Mirror the production hook in main/fc_main.c: iNav battery.c:300-303
+     * publishes the simulator vbat only under SIMULATOR_MODE_HITL and
+     * HITL_SIMULATE_BATTERY. */
+    if (hilIsActive() &&
+        (hilGetSimulatorFlags() & HIL_FLAG_SIMULATE_BATTERY) != 0 &&
+        hilGetVbat(&vbat)) {
         memset(out, 0, sizeof(*out));
         out->vbatDeciVolt = vbat;
         return true;
@@ -5658,7 +5662,7 @@ static void test_simulator_vbat_reports_analog(void)
     int replyLen = -1;
 
     memset(reply, 0xAA, sizeof(reply));
-    initSimulatorRequest(&request, 0x01 | 0x20,
+    initSimulatorRequest(&request, 0x01 | 0x02 | 0x20,
                          SIMULATOR_BASE_PAYLOAD_SIZE + 1);
     request.payload[SIMULATOR_BASE_PAYLOAD_SIZE] = 126;
 
@@ -5672,6 +5676,33 @@ static void test_simulator_vbat_reports_analog(void)
                                  &replyLen));
     TEST_ASSERT_EQUAL_INT(7, replyLen);
     TEST_ASSERT_EQUAL_UINT8(126, reply[0]);
+    hilSetActive(false);
+}
+
+static void test_simulator_vbat_ignored_without_battery_flag(void)
+{
+    mspPacket_t request;
+    uint8_t reply[512];
+    int replyLen = -1;
+
+    /* iNav battery.c:300-303 arms the simulator voltage only when
+     * SIMULATOR_MODE_HITL && HITL_SIMULATE_BATTERY (1<<1); without it the
+     * simulator field is ignored. */
+    memset(reply, 0xAA, sizeof(reply));
+    initSimulatorRequest(&request, 0x01 | 0x20,
+                         SIMULATOR_BASE_PAYLOAD_SIZE + 1);
+    request.payload[SIMULATOR_BASE_PAYLOAD_SIZE] = 126;
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(424, replyLen);
+
+    memset(&request, 0, sizeof(request));
+    request.cmd = 110;
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(7, replyLen);
+    TEST_ASSERT_EQUAL_UINT8(0, reply[0]);
     hilSetActive(false);
 }
 
@@ -5692,14 +5723,14 @@ static void test_simulator_airspeed_sets_pitot(void)
                                  &replyLen));
     TEST_ASSERT_TRUE(hilGetAirspeed(&airspeed));
     TEST_ASSERT_EQUAL_UINT16(1000, airspeed);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 61.25f, mspSensorGetDiffPressure());
     TEST_ASSERT_FLOAT_WITHIN(1.0f, 1000.0f,
-        mspSensorCalculateAirspeedCms((int32_t)mspSensorGetDiffPressure(), 1.0f));
+        sqrtf(2.0f * mspSensorGetDiffPressure() / 1.225f) * 100.0f);
 
     initSimulatorRequest(&request, 0x01, SIMULATOR_BASE_PAYLOAD_SIZE);
     TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
                                  &replyLen));
-    TEST_ASSERT_FLOAT_WITHIN(1.0f, 1000.0f,
-        mspSensorCalculateAirspeedCms((int32_t)mspSensorGetDiffPressure(), 1.0f));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 61.25f, mspSensorGetDiffPressure());
     hilSetActive(false);
 }
 
@@ -6104,6 +6135,7 @@ int main(void)
     RUN_TEST(test_simulator_enables_hil);
     RUN_TEST(test_simulator_injects_physics);
     RUN_TEST(test_simulator_vbat_reports_analog);
+    RUN_TEST(test_simulator_vbat_ignored_without_battery_flag);
     RUN_TEST(test_simulator_airspeed_sets_pitot);
     RUN_TEST(test_simulator_extended_flags_consume_placeholder);
     RUN_TEST(test_simulator_truncated_tail_is_rejected);

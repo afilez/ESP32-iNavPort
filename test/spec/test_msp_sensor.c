@@ -13,7 +13,9 @@
 #include "unity.h"
 #include "msp_protocol.h"
 #include "msp_sensor.h"
+#include "fc/hil.h"
 
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -115,6 +117,7 @@ void setUp(void) {
     mspPacketReset();
     mspProtocolStatsReset();
     mspSensorInit();
+    hilInit();
 }
 
 void tearDown(void) {
@@ -247,6 +250,52 @@ void test_msp_sensor_status_string_reports_state(void) {
     TEST_ASSERT_NOT_NULL(strstr(status, "stale"));
 }
 
+void test_hil_airspeed_overrides_uart_reading(void) {
+    s_nowMs = 100;
+    feedAirspeedFrame(90.5f, false);
+    mspSensorProcess();
+    TEST_ASSERT_TRUE(mspSensorIsValid());
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 90.5f, mspSensorGetDiffPressure());
+
+    hilSetActive(true);
+    mspSensorInjectAirspeedCms(1000);
+    s_nowMs = 150;
+
+    /* iNav pitotmeter.c:241-242 converts the cm/s simulator airspeed to the
+     * Bernoulli differential pressure in Pa that every consumer feeds to
+     * sqrtf(2 * dp / rho). */
+    TEST_ASSERT_TRUE(mspSensorIsValid());
+    TEST_ASSERT_TRUE(mspSensorIsCalibrated());
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, mspSensorGetPressureZero());
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 61.25f, mspSensorGetDiffPressure());
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 1000.0f,
+        sqrtf(2.0f * mspSensorGetDiffPressure() / 1.225f) * 100.0f);
+
+    /* A UART frame accepted during HIL stays hidden. */
+    s_nowMs = 200;
+    feedAirspeedFrame(1000.0f, false);
+    mspSensorProcess();
+    s_nowMs = 250;
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 61.25f, mspSensorGetDiffPressure());
+
+    hilSetActive(false);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1000.0f, mspSensorGetDiffPressure());
+    TEST_ASSERT_FALSE(mspSensorIsCalibrated());
+}
+
+void test_hil_airspeed_stale_falls_back_to_uart(void) {
+    s_nowMs = 100;
+    feedAirspeedFrame(90.5f, false);
+    mspSensorProcess();
+
+    hilSetActive(true);
+    mspSensorInjectAirspeedCms(1000);
+    s_nowMs = 100 + HIL_SAMPLE_TIMEOUT_MS + 1;
+
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 90.5f, mspSensorGetDiffPressure());
+    TEST_ASSERT_FALSE(mspSensorIsCalibrated());
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -257,6 +306,8 @@ int main(void) {
     RUN_TEST(test_msp_sensor_rejects_barometer_command);
     RUN_TEST(test_msp_sensor_age_grows_when_stale);
     RUN_TEST(test_msp_sensor_status_string_reports_state);
+    RUN_TEST(test_hil_airspeed_overrides_uart_reading);
+    RUN_TEST(test_hil_airspeed_stale_falls_back_to_uart);
 
     return UNITY_END();
 }
