@@ -385,11 +385,19 @@ int uartWriteIBUSPort(int port, const uint8_t *data, int len)
     return uart_write_bytes((uart_port_t)port, data, len);
 }
 
+static int uartReadInstalled(int port, uint8_t *buf, uint32_t len,
+                             TickType_t ticks)
+{
+    if (port < 0 || !uart_is_driver_installed((uart_port_t)port)) {
+        return 0;
+    }
+    return uart_read_bytes((uart_port_t)port, buf, len, ticks);
+}
+
 int uartReadMSP(uint8_t *buf, int timeoutMs)
 {
 #if TARGET_MSP_PORT >= 0
-    return uart_read_bytes((uart_port_t)TARGET_MSP_PORT, buf,
-                           UART_BUF_MSP_SIZE, pdMS_TO_TICKS(timeoutMs));
+    return uartReadInstalled(TARGET_MSP_PORT, buf, UART_BUF_MSP_SIZE, pdMS_TO_TICKS(timeoutMs));
 #elif TARGET_LP_UART
     return lpMspRead(buf, UART_BUF_MSP_SIZE, timeoutMs);
 #else
@@ -405,12 +413,11 @@ int uartReadCRSFReceiver(uint8_t *buf, int maxLen, int timeoutMs)
 
     if (uartRuntimeSerialRxIsCrsf(&s_runtimeView) && port <= 1u &&
         uartRuntimePortEnabled(&s_runtimeView, port, true)) {
-        return uart_read_bytes((uart_port_t)port, buf, (uint32_t)maxLen,
-                               pdMS_TO_TICKS(timeoutMs));
+        return uartReadInstalled(port, buf, (uint32_t)maxLen,
+                                 pdMS_TO_TICKS(timeoutMs));
     }
 #if TARGET_CRSF_PORT >= 0
-    return uart_read_bytes((uart_port_t)TARGET_CRSF_PORT, buf,
-                           (uint32_t)maxLen, pdMS_TO_TICKS(timeoutMs));
+    return uartReadInstalled(TARGET_CRSF_PORT, buf, (uint32_t)maxLen, pdMS_TO_TICKS(timeoutMs));
 #else
     (void)buf;
     (void)maxLen;
@@ -422,8 +429,7 @@ int uartReadCRSFReceiver(uint8_t *buf, int maxLen, int timeoutMs)
 int uartReadCRSFEsc(uint8_t *buf, int maxLen, int timeoutMs)
 {
 #if TARGET_CRSF_ESC_PORT >= 0
-    return uart_read_bytes((uart_port_t)TARGET_CRSF_ESC_PORT, buf,
-                           (uint32_t)maxLen, pdMS_TO_TICKS(timeoutMs));
+    return uartReadInstalled(TARGET_CRSF_ESC_PORT, buf, (uint32_t)maxLen, pdMS_TO_TICKS(timeoutMs));
 #else
     (void)buf;
     (void)maxLen;
@@ -440,8 +446,7 @@ int uartReadCRSF(uint8_t *buf, int timeoutMs)
 int uartReadIBUS(uint8_t *buf, int timeoutMs)
 {
 #if TARGET_IBUS_PORT >= 0
-    return uart_read_bytes((uart_port_t)TARGET_IBUS_PORT, buf,
-                           UART_BUF_IBUS_SIZE, pdMS_TO_TICKS(timeoutMs));
+    return uartReadInstalled(TARGET_IBUS_PORT, buf, UART_BUF_IBUS_SIZE, pdMS_TO_TICKS(timeoutMs));
 #else
     (void)buf;
     (void)timeoutMs;
@@ -452,8 +457,8 @@ int uartReadIBUS(uint8_t *buf, int timeoutMs)
 int uartReadIBUSExact(uint8_t *buf, int len, int timeoutMs)
 {
 #if TARGET_IBUS_PORT >= 0
-    return uart_read_bytes((uart_port_t)TARGET_IBUS_PORT, buf, (uint32_t)len,
-                           pdMS_TO_TICKS(timeoutMs));
+    return uartReadInstalled(TARGET_IBUS_PORT, buf, (uint32_t)len,
+                             pdMS_TO_TICKS(timeoutMs));
 #else
     (void)buf;
     (void)len;
@@ -477,8 +482,8 @@ int uartReadIBUSPort(int port, uint8_t *buf, int maxLen, int timeoutMs)
 #else
     if (port == 2) return 0;
 #endif
-    return uart_read_bytes((uart_port_t)port, buf, (uint32_t)maxLen,
-                           pdMS_TO_TICKS(timeoutMs));
+    return uartReadInstalled(port, buf, (uint32_t)maxLen,
+                             pdMS_TO_TICKS(timeoutMs));
 }
 
 int uartGetMSP(void)  { return TARGET_MSP_PORT; }
