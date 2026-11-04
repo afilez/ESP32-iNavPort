@@ -162,6 +162,14 @@ extern mixerProfile_t mixerProfiles[MAX_MIXER_PROFILE_COUNT];
 /* Copy the `motor_direction_inverted` parameter into the active mixer
  * profile.  The parameter is authoritative; MSP 0x2011 writes both. */
 void mixerConfigParamsStore(void);
+
+/*
+ * Derive the platform runtime states from the active mixer profile:
+ * iNav flight/mixer.c:160-185, restricted to the states this firmware
+ * declares.  PLATFORM_AIRPLANE sets FIXED_WING_LEGACY and AIRPLANE; every
+ * other platform clears both.
+ */
+void mixerUpdateStateFlags(void);
 extern servoParam_t servoParams[MAX_SUPPORTED_SERVOS];
 
 /*

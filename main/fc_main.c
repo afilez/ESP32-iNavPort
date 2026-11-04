@@ -885,6 +885,9 @@ void fcMain(void)
     osdInit();
 #endif
     (void)storageLoad();
+    /* iNav mixerConfigInit(): derive the platform states from the loaded
+     * active mixer profile. */
+    mixerUpdateStateFlags();
     if (!featureConfigInit()) {
         FC_LOG_ERROR("Feature configuration is not applied\n");
     }

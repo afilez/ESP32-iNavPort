@@ -249,6 +249,11 @@ void loadCustomServoMixer(void)
 {
 }
 
+/* The mixer itself is stubbed above; the MSP handlers only need the symbol. */
+void mixerUpdateStateFlags(void)
+{
+}
+
 bool servoMixerTargetHasInput(uint8_t target, uint8_t inputSource)
 {
     (void)target;

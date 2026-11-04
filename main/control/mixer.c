@@ -29,6 +29,7 @@
 #include "config/param.h"
 #include "fc/input_table.h"
 #include "fc/logic_conditions.h"
+#include "fc/runtime_config.h"
 #include "pwm/output_slot.h"
 
 /* The logger is optional in the reduced host targets; keep the link valid. */
@@ -66,6 +67,24 @@ static const servoMixer_t *mixerActiveRules(void)
         profile = 0;
     }
     return mixerProfiles[profile].ServoMixers;
+}
+
+void mixerUpdateStateFlags(void)
+{
+    uint8_t profile = systemConfig.current_mixer_profile_index;
+
+    if (profile >= MAX_MIXER_PROFILE_COUNT) {
+        profile = 0;
+    }
+
+    DISABLE_STATE(FIXED_WING_LEGACY);
+    DISABLE_STATE(AIRPLANE);
+
+    if (mixerProfiles[profile].mixer_config.platformType ==
+        PLATFORM_AIRPLANE) {
+        ENABLE_STATE(FIXED_WING_LEGACY);
+        ENABLE_STATE(AIRPLANE);
+    }
 }
 
 uint8_t mixerLoadTable(void)

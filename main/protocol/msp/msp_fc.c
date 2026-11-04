@@ -1254,6 +1254,7 @@ static int handleSelectMixerProfile(const mspPacket_t *request, uint8_t *reply,
         index = 0;
     }
     systemConfig.current_mixer_profile_index = index;
+    mixerUpdateStateFlags();
     loadCustomServoMixer();
     return mspFcSaveConfig() ? 0 : -1;
 }
@@ -1290,6 +1291,7 @@ static int handleInavMixerConfigSet(const mspPacket_t *request, uint8_t *reply,
     config->platformType = payload[3];
     config->hasFlaps = payload[4];
     config->appliedMixerPreset = readU16(&payload[5]);
+    mixerUpdateStateFlags();
     (void)paramSet("motor_direction_inverted",
                    config->motorDirectionInverted ? 1 : 0, NULL);
     return 0;

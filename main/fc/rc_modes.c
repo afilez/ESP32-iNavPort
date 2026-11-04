@@ -298,6 +298,24 @@ bool IS_RC_MODE_ACTIVE(boxId_e boxId)
     return (s_boxMask & ((uint32_t)1u << boxId)) != 0;
 }
 
+bool isFwAutoModeActive(boxId_e mode)
+{
+    /* Priority: Autotune -> Autotrim -> Autolevel (iNav rc_modes.c:122-134). */
+
+    if (mode == BOXAUTOTUNE) {
+        return IS_RC_MODE_ACTIVE(BOXAUTOTUNE);
+    } else if (mode == BOXSERVOAUTOTRIM) {
+        return IS_RC_MODE_ACTIVE(BOXSERVOAUTOTRIM) &&
+               !IS_RC_MODE_ACTIVE(BOXAUTOTUNE);
+    } else if (mode == BOXAUTOLEVELTRIM) {
+        return IS_RC_MODE_ACTIVE(BOXAUTOLEVELTRIM) &&
+               !IS_RC_MODE_ACTIVE(BOXAUTOTUNE) &&
+               !IS_RC_MODE_ACTIVE(BOXSERVOAUTOTRIM);
+    }
+
+    return false;
+}
+
 uint32_t rcModesGetBoxMask(void)
 {
     return s_boxMask;

@@ -126,6 +126,13 @@ void rcModesUpdateActivated(const rcChannels_t *rc);
 
 bool IS_RC_MODE_ACTIVE(boxId_e boxId);
 
+/*
+ * Fixed-wing auto-mode priority (iNav fc/rc_modes.c:122-134):
+ * AUTOTUNE > SERVO AUTOTRIM > AUTO LEVEL TRIM.  Returns the box state that
+ * wins the priority; any other box, or an inactive chain, returns false.
+ */
+bool isFwAutoModeActive(boxId_e mode);
+
 const char *rcModesBoxName(boxId_e boxId);
 uint8_t rcModesBoxPermanentId(boxId_e boxId);
 

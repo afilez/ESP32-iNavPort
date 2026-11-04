@@ -54,6 +54,7 @@ idf_component_register(
         "fc/legacy_config.c"
         "fc/rc_adjustments.c"
         "fc/rc_modes.c"
+        "fc/runtime_config.c"
         "config/feature_map.c"
         "config/param.c"
         "config/param_defaults.c"

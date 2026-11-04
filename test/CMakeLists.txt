@@ -406,6 +406,7 @@ add_executable(test_calibration
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     spec/mocks/stub_control_limits.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
@@ -449,6 +450,30 @@ target_compile_definitions(test_rc_modes PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_rc_modes m)
 add_test(NAME test_rc_modes COMMAND test_rc_modes)
 
+add_executable(test_runtime_state
+    spec/test_runtime_state.c
+    ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+    spec/mocks/stub_control_limits.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
+    ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_runtime_state PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
+target_link_libraries(test_runtime_state fixmath_host m)
+add_test(NAME test_runtime_state COMMAND test_runtime_state)
+
 add_executable(test_msp_fc
     spec/test_msp_fc.c
     spec/mocks/fake_rx.c
@@ -468,6 +493,7 @@ add_executable(test_msp_fc
     ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
@@ -491,6 +517,7 @@ add_executable(test_console
     spec/mocks/fake_storage.c
     ${CMAKE_SOURCE_DIR}/../main/cli/console.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     spec/mocks/stub_control_limits.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
@@ -556,6 +583,7 @@ foreach(port_target ${PORT_CONFIG_TARGETS})
         ${CMAKE_SOURCE_DIR}/../main/cli/console.c
         ${CMAKE_SOURCE_DIR}/../main/sched/scheduler.c
         ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+        ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
         ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
         spec/mocks/stub_control_limits.c
         ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
@@ -733,6 +761,7 @@ add_executable(test_mixer
     spec/test_mixer.c
     spec/mocks/fake_rx.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     spec/mocks/stub_control_limits.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
@@ -794,6 +823,7 @@ add_executable(test_logic_conditions
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
@@ -872,6 +902,7 @@ add_executable(test_rc_output
     ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
@@ -931,6 +962,7 @@ add_executable(test_control
     ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
@@ -964,6 +996,7 @@ add_executable(test_input_table
     ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
@@ -993,6 +1026,7 @@ add_executable(test_battery
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
@@ -1036,6 +1070,7 @@ add_executable(test_adjustments
     ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
@@ -1198,6 +1233,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_adjustments.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
