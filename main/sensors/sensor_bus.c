@@ -968,6 +968,16 @@ void sensorBusProcess500Hz(void)
         return;
     }
 
+    /*
+     * INAV sensors/gyro.c:581-586 and sensors/acceleration.c:557-562 return
+     * before touching the hardware while HITL owns the sensors.  Sampling the
+     * real IMU here would let its bias reach the attitude loop again through
+     * the cached sample, which is exactly what HITL must avoid.
+     */
+    if (hilIsActive()) {
+        return;
+    }
+
     imuService();
     baroService();
     magService();

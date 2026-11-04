@@ -17,6 +17,22 @@
 #define OSD_COLS 30
 #define OSD_ROWS 16
 #define OSD_VISIBLE_FLAG 0x2000u
+
+/*
+ * Artificial horizon geometry, INAV io/osd_common.h:55-59.  The AHI symbols
+ * live in the high font bank (osd_symbols.h:218-219), so the character grid
+ * is 16-bit and the HITL encoder has to switch banks.
+ */
+#define OSD_AHI_WIDTH 11
+#define OSD_AHI_HEIGHT 9
+#define OSD_AHI_PREV_SIZE 11
+#define OSD_AHI_H_SYM_COUNT 9
+#define OSD_AHI_V_SYM_COUNT 6
+#define OSD_AHI_MAX_PITCH_DEG 20
+
+#define SYM_BLANK 0x20u
+#define SYM_AH_H_START 0x14Cu
+#define SYM_AH_V_START 0x15Au
 #define OSD_POS(x, y) (((x) & 0x3Fu) | (((y) & 0x3Fu) << 6))
 #define OSD_X(pos) ((uint8_t)((pos) & 0x3Fu))
 #define OSD_Y(pos) ((uint8_t)(((pos) >> 6) & 0x3Fu))
@@ -229,4 +245,4 @@ bool osdLayoutsStorageLoad(const uint8_t *in, size_t length);
 void osdSetLayout(uint8_t layout);
 uint8_t osdGetLayout(void);
 void osdRender(void);
-char osdCharAt(uint8_t x, uint8_t y);
+uint16_t osdCharAt(uint8_t x, uint8_t y);

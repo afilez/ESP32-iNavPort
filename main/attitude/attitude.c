@@ -7,6 +7,9 @@
  */
 #include "attitude.h"
 
+/* HITL owns its own bias-free samples while it is active. */
+extern bool hilIsActive(void) __attribute__((weak));
+
 #include <limits.h>
 #include <stddef.h>
 
@@ -302,6 +305,20 @@ static void prepareSample(const imuSample_t *in, q15_t gyro[3],
     q15_t gyroRaw[3] = { in->gx, in->gy, in->gz };
     q15_t accelRaw[3] = { in->ax, in->ay, in->az };
     int i;
+
+    /*
+     * HITL samples are already in the body frame and free of sensor bias:
+     * INAV writes acc.accADCf / gyro.gyroADCf straight from the simulator
+     * (fc_msp.c:4038-4052), so the airframe calibration and the board
+     * rotation must not be applied on top of them.
+     */
+    if (hilIsActive != NULL && hilIsActive()) {
+        for (i = 0; i < 3; i++) {
+            gyro[i] = gyroRaw[i];
+            accel[i] = accelRaw[i];
+        }
+        return;
+    }
 
     for (i = 0; i < 3; i++) {
         gyro[i] = satQ15((int64_t)gyroRaw[i] - s_gyroBias[i]);

@@ -477,7 +477,7 @@ extern bool rcOutputIsArmed(void) __attribute__((weak));
 extern bool sensorBusSetMagAlign(int32_t align) __attribute__((weak));
 extern osdLayoutsConfig_t *osdLayouts(void) __attribute__((weak));
 extern void osdRender(void) __attribute__((weak));
-extern char osdCharAt(uint8_t x, uint8_t y) __attribute__((weak));
+extern uint16_t osdCharAt(uint8_t x, uint8_t y) __attribute__((weak));
 extern osdConfig_t *osdConfigGet(void) __attribute__((weak));
 
 __attribute__((weak)) bool mspFcSnapshotAttitude(int32_t *rollCdeg,
@@ -3292,10 +3292,15 @@ static uint32_t readLeU32(const uint8_t *src)
            ((uint32_t)src[2] << 16) | ((uint32_t)src[3] << 24);
 }
 
-/* 1G -> MPU6050 LSB: the HITL value is thousandths of a g. */
+/*
+ * The simulator sends thousandths of a g.  This firmware samples the IMU at
+ * +-16 g, so one g is 32768 / ACCEL_FS_G = 2048 counts (math/units.h:40,
+ * sensors/calibration.h:9-12), not the 16384 of a +-2 g range.
+ */
 static int16_t hitlAccToLsb(uint16_t value)
 {
-    int32_t scaled = ((int32_t)(int16_t)value * 16384) / 1000;
+    int32_t scaled =
+        ((int32_t)(int16_t)value * 32768L) / (1000L * ACCEL_FS_G);
 
     if (scaled > INT16_MAX) {
         scaled = INT16_MAX;
@@ -3305,11 +3310,15 @@ static int16_t hitlAccToLsb(uint16_t value)
     return (int16_t)scaled;
 }
 
-/* 1 DPS -> MPU6050 LSB: the HITL value is sixteenths of a degree per second
- * and the chip reports 65.5 LSB/dps, i.e. 131/32. */
+/*
+ * The simulator sends sixteenths of a degree per second.  This firmware
+ * samples the gyro at +-2000 dps, so one dps is 32768 / GYRO_FS_DPS = 16.384
+ * counts (math/units.h:37), not the 65.5 of a +-500 dps range.
+ */
 static int16_t hitlGyroToLsb(uint16_t value)
 {
-    int32_t scaled = ((int32_t)(int16_t)value * 131) / 32;
+    int32_t scaled =
+        ((int32_t)(int16_t)value * 32768L) / (16L * GYRO_FS_DPS);
 
     if (scaled > INT16_MAX) {
         scaled = INT16_MAX;
@@ -3336,7 +3345,8 @@ static int writeSimulatorOsd(uint8_t *dst, int room)
 {
     static uint8_t posX;
     static uint8_t posY;
-    static uint8_t rowsLeft;
+    static uint8_t processedRows;
+    static bool highBank;
     int n = 0;
     int bytesCount = 0;
 
@@ -3348,11 +3358,12 @@ static int writeSimulatorOsd(uint8_t *dst, int room)
         dst[n++] = 0;
         return n;
     }
-    if (rowsLeft == 0) {
+    if (processedRows == 0) {
         osdRender();
         posX = 0;
         posY = 0;
-        rowsLeft = OSD_ROWS;
+        processedRows = OSD_ROWS;
+        highBank = false;
     }
     dst[n++] = 255;
     dst[n++] = OSD_ROWS;
@@ -3360,20 +3371,22 @@ static int writeSimulatorOsd(uint8_t *dst, int room)
     dst[n++] = posY;
     dst[n++] = posX;
 
-    while (bytesCount < 80 && n + 4 < room && rowsLeft > 0) {
-        uint16_t lastChar = (uint8_t)osdCharAt(posX, posY);
+    while (bytesCount < 80 && n + 4 < room && processedRows > 0) {
+        uint16_t lastChar = osdCharAt(posX, posY);
         int count = 0;
 
         if (lastChar == 0) {
             lastChar = 32;
         }
-        while (count < 63) {
-            uint16_t c = (uint8_t)osdCharAt(posX, posY);
+        for (;;) {
+            uint16_t c = osdCharAt(posX, posY);
 
             if (c == 0) {
                 c = 32;
             }
-            if (count > 0 && c != lastChar) {
+            if (count == 0) {
+                lastChar = c;
+            } else if (c != lastChar || count == 63) {
                 break;
             }
             count++;
@@ -3381,26 +3394,42 @@ static int writeSimulatorOsd(uint8_t *dst, int room)
             if (posX == OSD_COLS) {
                 posX = 0;
                 posY++;
-                rowsLeft--;
+                processedRows--;
                 if (posY == OSD_ROWS) {
                     posY = 0;
                 }
             }
-            if (rowsLeft == 0) {
+            if (processedRows == 0) {
                 break;
             }
         }
-        if (count > 2) {
-            dst[n++] = 0;
-            dst[n++] = (uint8_t)count;
-            dst[n++] = (uint8_t)lastChar;
-            bytesCount += 3;
-        } else {
-            dst[n++] = (uint8_t)lastChar;
-            if (count == 2) {
-                dst[n++] = (uint8_t)lastChar;
+
+        {
+            uint8_t cmd = 0;
+            uint8_t low = (uint8_t)(lastChar & 0xFFu);
+            bool nextHighBank = lastChar > 255u;
+
+            if (nextHighBank != highBank) {
+                cmd |= 64;
+                highBank = nextHighBank;
+            }
+            if (count == 1 && cmd == 64) {
+                dst[n++] = 255;
+                dst[n++] = low;
+                bytesCount += 2;
+            } else if (count > 2 || cmd != 0 || lastChar == 255u ||
+                       lastChar == 0x100u || lastChar == 0x1FFu) {
+                cmd |= (uint8_t)count;
+                dst[n++] = 0;
+                dst[n++] = cmd;
+                dst[n++] = low;
+                bytesCount += 3;
+            } else if (count == 2) {
+                dst[n++] = low;
+                dst[n++] = low;
                 bytesCount += 2;
             } else {
+                dst[n++] = low;
                 bytesCount++;
             }
         }
@@ -3444,10 +3473,15 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
     (void)hilSetActive(active);
 
     if (active && size >= 14) {
-        offset = 2 + 24;
-        if (!(flags & MSP_FC_HITL_USE_IMU)) {
-            offset += 6;
-        }
+        /*
+         * version+flags (2) and the GPS block (24) are consumed first.  The
+         * attitude triple is consumed in BOTH branches: INAV either assigns
+         * roll/pitch/yaw or advances over them (fc_msp.c:4031-4037), so the
+         * acceleration always starts 6 bytes later regardless of the
+         * HITL_USE_IMU option.  Skipping the advance when the option is set
+         * shifts acc/gyro/baro/mag by six bytes.
+         */
+        offset = 2 + 24 + 6;
         if ((uint32_t)offset + 16u <= size) {
             imuSample_t imu;
             baroSample_t baro;

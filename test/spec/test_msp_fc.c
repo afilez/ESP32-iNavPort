@@ -5518,11 +5518,13 @@ static void test_simulator_injects_physics(void)
     memset(&request, 0, sizeof(request));
     memset(reply, 0xAA, sizeof(reply));
     request.cmd = 0x201F;
-    request.dataSize = 2 + 24 + 6 + 6 + 4 + 6;
+    request.dataSize = 2 + 24 + 6 + 6 + 6 + 4 + 6;
     p = request.payload;
     p[0] = 2;
     p[1] = 0x09;
-    p += 2 + 24;
+    /* The attitude triple is consumed in both HITL_USE_IMU branches
+     * (iNav fc_msp.c:4031-4037). */
+    p += 2 + 24 + 6;
     p[0] = 0xE8; p[1] = 0x03;  /* acc x  = 1000 -> 1 g */
     p[2] = 0; p[3] = 0;        /* acc y  = 0 */
     p[4] = 0; p[5] = 0;        /* acc z  = 0 */
@@ -5538,9 +5540,11 @@ static void test_simulator_injects_physics(void)
 
     TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply), &replyLen));
     TEST_ASSERT_TRUE(hilGetImu(&imu));
-    TEST_ASSERT_EQUAL_INT16(16384, imu.ax);
+    /* +-16 g range: 1 g is 32768 / 16 = 2048 counts (math/units.h:40). */
+    TEST_ASSERT_EQUAL_INT16(2048, imu.ax);
     TEST_ASSERT_EQUAL_INT16(0, imu.ay);
-    TEST_ASSERT_EQUAL_INT16(65, imu.gx);
+    /* +-2000 dps range: 1 dps is 32768 / 2000 = 16 counts (math/units.h:37). */
+    TEST_ASSERT_EQUAL_INT16(16, imu.gx);
     TEST_ASSERT_TRUE(hilGetBaro(&baro));
     TEST_ASSERT_EQUAL_INT32(101325, baro.pressurePa);
     TEST_ASSERT_TRUE(hilGetMag(&mag));

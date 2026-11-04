@@ -24,6 +24,7 @@
 #include "control/control.h"
 #include "control/mixer.h"
 #include "config/storage.h"
+#include "fc/hil.h"
 #include "fc/legacy_config.h"
 #include "fc/logic_conditions.h"
 #include "fc/rc_adjustments.h"
@@ -627,7 +628,12 @@ static void controlSlot(void *arg)
         const magSample_t *magPtr = sensorBusGetMagRaw(&magRaw) ? &magRaw
                                                                  : NULL;
 
-        if (s_imuNew) {
+        if (hilIsActive()) {
+            /* The simulator supplies calibrated body-frame samples, so
+             * running the board calibration on them would learn a bias from
+             * simulated motion and then feed it back into the attitude loop. */
+            s_imuNew = false;
+        } else if (s_imuNew) {
             calibState_t state;
 
             s_imuNew = false;

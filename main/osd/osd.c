@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "config/feature_map.h"
+#include "control/pid.h"
 #include "platform.h"
 #include "protocol/msp/msp_sensor.h"
 #include "rx/rx.h"
@@ -23,7 +24,10 @@
 osdConfig_t osdConfig;
 
 static uint8_t s_layout;
-static char s_grid[OSD_ROWS][OSD_COLS];
+static uint16_t s_grid[OSD_ROWS][OSD_COLS];
+
+/* main/protocol/msp/msp_fc.c owns the flight snapshot. */
+extern bool controlGetPidBank(pidBank_t *out) __attribute__((weak));
 
 /* main/protocol/msp/msp_fc.c owns the flight snapshot. */
 extern bool mspFcSnapshotAttitude(int32_t *rollCdeg, int32_t *pitchCdeg,
@@ -32,7 +36,27 @@ extern bool mspFcSnapshotAttitude(int32_t *rollCdeg, int32_t *pitchCdeg,
 
 static void gridClear(void)
 {
-    memset(s_grid, ' ', sizeof(s_grid));
+    for (uint8_t y = 0; y < OSD_ROWS; ++y) {
+        for (uint8_t x = 0; x < OSD_COLS; ++x) {
+            s_grid[y][x] = SYM_BLANK;
+        }
+    }
+}
+
+static void putChar(uint8_t x, uint8_t y, uint16_t c)
+{
+    if (x >= OSD_COLS || y >= OSD_ROWS) {
+        return;
+    }
+    s_grid[y][x] = c;
+}
+
+static uint16_t gridAt(uint8_t x, uint8_t y)
+{
+    if (x >= OSD_COLS || y >= OSD_ROWS) {
+        return SYM_BLANK;
+    }
+    return s_grid[y][x];
 }
 
 static void putText(uint8_t x, uint8_t y, const char *text)
@@ -41,8 +65,77 @@ static void putText(uint8_t x, uint8_t y, const char *text)
         return;
     }
     for (; *text != '\0' && x < OSD_COLS; ++text, ++x) {
-        s_grid[y][x] = *text;
+        s_grid[y][x] = (uint16_t)(uint8_t)*text;
     }
+}
+
+/*
+ * INAV io/osd_grid.c:112-200, character form: the horizon is a row of AHI
+ * glyphs whose index encodes the sub-cell slope.  Only blank cells are
+ * written so an element drawn earlier (the crosshair) is not erased.
+ */
+static void drawArtificialHorizon(int32_t rollCdeg, int32_t pitchCdeg)
+{
+    const float roll = (float)rollCdeg * 0.017453292f / 10.0f;
+    const float pitch = (float)pitchCdeg * 0.017453292f / 10.0f;
+    const float pitchRadToChar =
+        (float)(OSD_AHI_HEIGHT / 2 + 0.5) /
+        (OSD_AHI_MAX_PITCH_DEG * 0.017453292f);
+    const float ky = sinf(roll);
+    const float kx = cosf(roll);
+    const float ratio = 12.0f / 15.0f;
+    const uint8_t cx = OSD_COLS / 2;
+    const uint8_t cy = OSD_ROWS / 2;
+
+    if (fabsf(ky) < fabsf(kx)) {
+        for (int8_t dx = -OSD_AHI_WIDTH / 2; dx <= OSD_AHI_WIDTH / 2; dx++) {
+            float fy = (ratio * dx) * (ky / kx) + pitch * pitchRadToChar + 0.49f;
+            int8_t dy = (int8_t)floorf(fy);
+            uint8_t chX = (uint8_t)((int)cx + dx);
+            uint8_t chY = (uint8_t)((int)cy - dy);
+
+            if (dy >= -OSD_AHI_HEIGHT / 2 && dy <= OSD_AHI_HEIGHT / 2 &&
+                gridAt(chX, chY) == SYM_BLANK) {
+                uint16_t c = (uint16_t)(SYM_AH_H_START +
+                             ((OSD_AHI_H_SYM_COUNT - 1) -
+                              (uint8_t)((fy - dy) * OSD_AHI_H_SYM_COUNT)));
+                putChar(chX, chY, c);
+            }
+        }
+    } else {
+        for (int8_t dy = -OSD_AHI_HEIGHT / 2; dy <= OSD_AHI_HEIGHT / 2; dy++) {
+            float fx = ((dy / ratio) - pitch * pitchRadToChar) * (kx / ky) + 0.5f;
+            int8_t dx = (int8_t)floorf(fx);
+            uint8_t chX = (uint8_t)((int)cx + dx);
+            uint8_t chY = (uint8_t)((int)cy - dy);
+
+            if (dx >= -OSD_AHI_WIDTH / 2 && dx <= OSD_AHI_WIDTH / 2 &&
+                gridAt(chX, chY) == SYM_BLANK) {
+                uint16_t c = (uint16_t)(SYM_AH_V_START +
+                             (uint8_t)((fx - dx) * OSD_AHI_V_SYM_COUNT));
+                putChar(chX, chY, c);
+            }
+        }
+    }
+}
+
+/* INAV io/osd.c:1508-1560: "ROL" then P/I/D/FF in %3d columns at +4/+8/+12/+16. */
+static void renderPidLine(uint8_t x, uint8_t y, const char *label,
+                          uint8_t pidIndex)
+{
+    pidBank_t bank;
+    char values[20];
+
+    if (controlGetPidBank == NULL || !controlGetPidBank(&bank)) {
+        return;
+    }
+    putText(x, y, label);
+    snprintf(values, sizeof(values), "%3u%3u%3u%3u",
+             (unsigned)pidGainToWire(bank.pid[pidIndex].P),
+             (unsigned)pidGainToWire(bank.pid[pidIndex].I),
+             (unsigned)pidGainToWire(bank.pid[pidIndex].D),
+             (unsigned)pidGainToWire(bank.pid[pidIndex].FF));
+    putText((uint8_t)(x + 4u), y, values);
 }
 
 static int32_t baroAltitudeM(void)
@@ -153,10 +246,17 @@ static void renderItem(uint8_t item, int32_t rollCdeg, int32_t pitchCdeg,
         break;
     case OSD_ARTIFICIAL_HORIZON:
         if (attValid) {
-            snprintf(buf, sizeof(buf), "R%+4ld P%+4ld", (long)(rollCdeg / 10),
-                     (long)(pitchCdeg / 10));
-            putText(x, y, buf);
+            drawArtificialHorizon(rollCdeg, pitchCdeg);
         }
+        break;
+    case OSD_ROLL_PIDS:
+        renderPidLine(x, y, "ROL", PID_ROLL);
+        break;
+    case OSD_PITCH_PIDS:
+        renderPidLine(x, y, "PIT", PID_PITCH);
+        break;
+    case OSD_YAW_PIDS:
+        renderPidLine(x, y, "YAW", PID_YAW);
         break;
     default:
         break;
@@ -208,10 +308,10 @@ void osdRender(void)
     }
 }
 
-char osdCharAt(uint8_t x, uint8_t y)
+uint16_t osdCharAt(uint8_t x, uint8_t y)
 {
     if (x >= OSD_COLS || y >= OSD_ROWS) {
-        return ' ';
+        return SYM_BLANK;
     }
     return s_grid[y][x];
 }
