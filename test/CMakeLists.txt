@@ -668,6 +668,10 @@ add_test(NAME param_inav_index_check
          COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_SOURCE_DIR}/../tools/param_inav_index_check.py)
 
+add_test(NAME check_deviations
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_SOURCE_DIR}/../tools/tests/test_check_deviations.py)
+
 add_executable(test_features
     spec/test_features.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c

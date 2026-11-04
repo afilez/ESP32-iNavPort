@@ -71,6 +71,13 @@ if [ -n "$missing_refs" ]; then
     while read -r p; do [ -n "$p" ] && gap DOC REF "$p"; done <<< "$missing_refs"
 fi
 
+# Deviation register gate: every P-item row, a non-none deviation's equivalence
+# test, and settings-group completeness once its contributors are implemented.
+if ! deviations_out=$(bash tools/check_deviations.sh 2>&1); then
+    printf '%s\n' "$deviations_out" >&2
+    gap DEVIATION register "docs/fc/port-deviations.md has gaps"
+fi
+
 # Provenance pass: advisory only, never touches gaps or the exit code.
 # A §3 that declares a type, a macro, an MSP symbol, a CLI token or a
 # parameter-like identifier without a single inav-6.0/ citation is exactly the
