@@ -264,25 +264,20 @@ uint8_t mspFcSnapshotServo(uint16_t *pulseUs)
 
 /*
  * MSP_MOTOR reports the cached control-pass outputs, padding every motor the
- * target does not drive with min_command (iNav motorZeroCommand) instead of 0,
- * so an unconfigured slot reads as "at idle".  The wire stays
- * MSP_FC_MOTOR_COUNT (8); MSP2_INAV_MIXER advertises MAX_SUPPORTED_MOTORS.
+ * target does not drive with 0, matching iNav's unwritten motor[] slots.  The
+ * wire stays MSP_FC_MOTOR_COUNT (8); MSP2_INAV_MIXER advertises
+ * MAX_SUPPORTED_MOTORS.
  */
 uint8_t mspFcSnapshotMotors(uint16_t *pulseUs)
 {
-    int32_t minCommand = 0;
     uint8_t count;
 
     if (pulseUs == NULL) {
         return 0;
     }
     count = mixerGetMotorOutputs(pulseUs, MSP_FC_MOTOR_COUNT);
-    if (!paramGet("min_command", &minCommand) || minCommand < 0 ||
-        minCommand > (int32_t)UINT16_MAX) {
-        minCommand = 1000;
-    }
     for (uint8_t i = count; i < MSP_FC_MOTOR_COUNT; i++) {
-        pulseUs[i] = (uint16_t)minCommand;
+        pulseUs[i] = 0;
     }
     return MSP_FC_MOTOR_COUNT;
 }

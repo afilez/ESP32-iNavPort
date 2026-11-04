@@ -57,6 +57,7 @@ idf_component_register(
         "config/feature_map.c"
         "config/param.c"
         "config/param_defaults.c"
+        "config/param_inav_index.c"
         "config/pg.c"
         "config/pg_registry.c"
         "config/port_config.c"

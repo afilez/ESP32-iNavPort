@@ -476,9 +476,9 @@ static void test_failsafe_default_table(void)
         int32_t max;
         const char *unit;
     } expected[] = {
-        { "failsafe_delay",                  PARAM_DEF_U8,  1,    0,    200,   "ds" },
+        { "failsafe_delay",                  PARAM_DEF_U8,  5,    0,    200,   "ds" },
         { "failsafe_throttle",               PARAM_DEF_U16, 1000, 1000, 2000,  "us" },
-        { "failsafe_recovery_delay",         PARAM_DEF_U8,  1,    0,    200,   "ds" },
+        { "failsafe_recovery_delay",         PARAM_DEF_U8,  5,    0,    200,   "ds" },
         { "failsafe_off_delay",              PARAM_DEF_U8,  200,  0,    200,   "ds" },
         { "failsafe_throttle_low_delay",     PARAM_DEF_I32, 0,    0,    300,   "ds" },
         { "failsafe_procedure",              PARAM_DEF_U8,  0,    0,    3,     "-" },
@@ -487,7 +487,7 @@ static void test_failsafe_default_table(void)
         { "failsafe_fw_pitch_angle",         PARAM_DEF_I32, 100,  -800, 800,   "ddeg" },
         { "failsafe_fw_yaw_rate",            PARAM_DEF_I32, -45,  -1000, 1000, "dps" },
         { "failsafe_min_distance",           PARAM_DEF_I32, 0,    0,    65000, "cm" },
-        { "failsafe_min_distance_procedure", PARAM_DEF_U8,  1,    0,    3,     "-" },
+        { "failsafe_min_distance_procedure", PARAM_DEF_U8,  0,    0,    3,     "-" },
         { "failsafe_mission_delay",          PARAM_DEF_I32, 0,    -1,   600,   "s" },
     };
 

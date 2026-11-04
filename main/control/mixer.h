@@ -136,7 +136,7 @@ typedef struct {
 typedef struct {
     uint8_t platformType;
     uint8_t hasFlaps;
-    uint8_t PIDProfileLinking;
+    uint8_t motorstopOnLow; /* iNav mixer_profile.h:17; 0 or 1 */
     int8_t motorDirectionInverted; /* iNav mixer_profile.h:13; 0 or 1 */
     uint16_t appliedMixerPreset;
     uint16_t switchTransitionTimer;

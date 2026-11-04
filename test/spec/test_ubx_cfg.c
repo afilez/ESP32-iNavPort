@@ -263,6 +263,7 @@ static void feedValidGga(void)
 void setUp(void)
 {
     resetModule();
+    TEST_ASSERT_TRUE(paramSet("gps_auto_config", 1, NULL));
 }
 
 void tearDown(void)

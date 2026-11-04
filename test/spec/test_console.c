@@ -490,9 +490,9 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("align_mag_pitch", 0);
     expectedAppendSetLine("align_mag_yaw", 0);
     expectedAppendSetLine("gps_provider", 0);
-    expectedAppendSetLine("gps_sbas_mode", 6);
-    expectedAppendSetLine("gps_auto_config", 1);
-    expectedAppendSetLine("gps_auto_baud", 1);
+    expectedAppendSetLine("gps_sbas_mode", 0);
+    expectedAppendSetLine("gps_auto_config", 0);
+    expectedAppendSetLine("gps_auto_baud", 0);
     expectedAppendSetLine("gps_ublox_use_galileo", 0);
     expectedAppendSetLine("gps_ublox_use_beidou", 0);
     expectedAppendSetLine("gps_ublox_use_glonass", 0);
@@ -541,7 +541,7 @@ static void expectedAppendDumpBlocks(void)
 
     expectedAppend("\r\n# mixer_profile\r\n");
     snprintf(line, sizeof(line), "mixer_profile %u\r\n",
-             (unsigned)systemConfig.current_mixer_profile_index);
+             (unsigned)systemConfig.current_mixer_profile_index + 1u);
     expectedAppend(line);
 
     expectedAppend("\r\n# serial\r\n");
@@ -1614,10 +1614,7 @@ static void test_mmix_round_trip_unit_chain(void)
     processAll();
     expectedAppend("mmix 0 1500 0 0 0\r\n");
     expectedAppend("mmix 0 1500 0 0 0\r\n");
-    for (int i = 1; i < (int)MAX_SUPPORTED_MOTORS; i++) {
-        snprintf(line, sizeof(line), "mmix %d 0 0 0 0\r\n", i);
-        expectedAppend(line);
-    }
+    expectedAppend("mmix 1 0 0 0 0\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 
@@ -1638,10 +1635,7 @@ static void test_mmix_round_trip_unit_chain(void)
     expectedReset();
     expectedAppend("mmix\r\n");
     expectedAppend("mmix 0 1500 0 0 0\r\n");
-    for (int i = 1; i < (int)MAX_SUPPORTED_MOTORS; i++) {
-        snprintf(line, sizeof(line), "mmix %d 0 0 0 0\r\n", i);
-        expectedAppend(line);
-    }
+    expectedAppend("mmix 1 0 0 0 0\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -1703,6 +1697,7 @@ static void test_mmix_rejects_out_of_range(void)
 
 static void test_motor_sets_and_reads_back(void)
 {
+    char line[48];
     static const char *const error =
         "### ERROR: motor expects <index 0..11> [<value 1000..2000>]\r\n";
 
@@ -1737,7 +1732,15 @@ static void test_motor_sets_and_reads_back(void)
     feedText("motor\r\n");
     processAll();
     expectedAppend("motor\r\n");
-    expectedAppend(error);
+    for (int i = 0; i < MAX_SUPPORTED_MOTORS; i++) {
+        int32_t *slot = motorDisarmedMutable((uint8_t)i);
+
+        if (slot == NULL) {
+            continue;
+        }
+        snprintf(line, sizeof(line), "motor %d: %d\r\n", i, (int)*slot);
+        expectedAppend(line);
+    }
     expectedAppend(s_prompt);
     assertExpected();
 
@@ -2804,11 +2807,11 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("-1800", "3600");
     expectedAppendParamLine("gps_provider", 0);
     expectedAppendGetValues("UBLOX, UBLOX7, MSP, NMEA, FAKE");
-    expectedAppendParamLine("gps_sbas_mode", 6);
+    expectedAppendParamLine("gps_sbas_mode", 0);
     expectedAppendGetValues("AUTO, EGNOS, WAAS, MSAS, GAGAN, SPAN, NONE");
-    expectedAppendParamLine("gps_auto_config", 1);
+    expectedAppendParamLine("gps_auto_config", 0);
     expectedAppendGetRange("0", "1");
-    expectedAppendParamLine("gps_auto_baud", 1);
+    expectedAppendParamLine("gps_auto_baud", 0);
     expectedAppendGetRange("0", "1");
     expectedAppendParamLine("gps_ublox_use_galileo", 0);
     expectedAppendGetRange("0", "1");
@@ -3217,9 +3220,9 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("align_mag_pitch", 0);
     expectedAppendParamLine("align_mag_yaw", 0);
     expectedAppendParamLine("gps_provider", 0);
-    expectedAppendParamLine("gps_sbas_mode", 6);
-    expectedAppendParamLine("gps_auto_config", 1);
-    expectedAppendParamLine("gps_auto_baud", 1);
+    expectedAppendParamLine("gps_sbas_mode", 0);
+    expectedAppendParamLine("gps_auto_config", 0);
+    expectedAppendParamLine("gps_auto_baud", 0);
     expectedAppendParamLine("gps_ublox_use_galileo", 0);
     expectedAppendParamLine("gps_ublox_use_beidou", 0);
     expectedAppendParamLine("gps_ublox_use_glonass", 0);
@@ -3272,9 +3275,9 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("align_mag_pitch = 0 -1800 3600\r\n");
     expectedAppend("align_mag_yaw = 0 -1800 3600\r\n");
     expectedAppend("gps_provider = UBLOX\r\n");
-    expectedAppend("gps_sbas_mode = NONE\r\n");
-    expectedAppend("gps_auto_config = 1 0 1\r\n");
-    expectedAppend("gps_auto_baud = 1 0 1\r\n");
+    expectedAppend("gps_sbas_mode = AUTO\r\n");
+    expectedAppend("gps_auto_config = 0 0 1\r\n");
+    expectedAppend("gps_auto_baud = 0 0 1\r\n");
     expectedAppend("gps_ublox_use_galileo = 0 0 1\r\n");
     expectedAppend("gps_ublox_use_beidou = 0 0 1\r\n");
     expectedAppend("gps_ublox_use_glonass = 0 0 1\r\n");
@@ -3736,9 +3739,9 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("align_mag_pitch", 0);
     expectedAppendSetLine("align_mag_yaw", 0);
     expectedAppendSetLine("gps_provider", 0);
-    expectedAppendSetLine("gps_sbas_mode", 6);
-    expectedAppendSetLine("gps_auto_config", 1);
-    expectedAppendSetLine("gps_auto_baud", 1);
+    expectedAppendSetLine("gps_sbas_mode", 0);
+    expectedAppendSetLine("gps_auto_config", 0);
+    expectedAppendSetLine("gps_auto_baud", 0);
     expectedAppendSetLine("gps_ublox_use_galileo", 0);
     expectedAppendSetLine("gps_ublox_use_beidou", 0);
     expectedAppendSetLine("gps_ublox_use_glonass", 0);

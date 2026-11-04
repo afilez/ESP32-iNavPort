@@ -180,7 +180,7 @@ static void resetMixerFactory(void)
     memset(mixerProfiles, 0, sizeof(mixerProfiles));
 
     primary->mixer_config.platformType = PLATFORM_AIRPLANE;
-    primary->mixer_config.appliedMixerPreset = 24; /* MIXER_CUSTOM_AIRPLANE */
+    primary->mixer_config.appliedMixerPreset = 0xFFFF; /* iNav default -1 */
 
     primary->ServoMixers[0].targetChannel = 0;
     primary->ServoMixers[0].inputSource = INPUT_STABILIZED_ROLL;

@@ -1686,6 +1686,9 @@ static void printMotorMixTable(void)
         if (n > 0 && n < (int)sizeof(line)) {
             writeStr(line);
         }
+        if (entry.throttle == 0) {
+            break;
+        }
     }
 }
 
@@ -1753,6 +1756,21 @@ static bool cmdMotor(int argc, char **argv)
     long long motorValue;
     int32_t *slot;
     int n;
+
+    if (argc == 1) {
+        for (uint8_t i = 0; i < MAX_SUPPORTED_MOTORS; i++) {
+            slot = motorDisarmedMutable(i);
+            if (slot == NULL) {
+                continue;
+            }
+            n = snprintf(line, sizeof(line), "motor %u: %d\r\n",
+                         (unsigned)i, (int)*slot);
+            if (n > 0 && n < (int)sizeof(line)) {
+                writeStr(line);
+            }
+        }
+        return true;
+    }
 
     if ((argc != 2 && argc != 3) || !parseNumeric(argv[1], &indexValue) ||
         indexValue < 0 || indexValue >= MAX_SUPPORTED_MOTORS) {
@@ -1843,13 +1861,13 @@ static bool cmdSmix(int argc, char **argv)
         return true;
     }
 
-    if (argc == 7) {
+    if (argc == 6 || argc == 7) {
         long long ruleValue;
         long long targetValue;
         long long inputValue;
         long long rateValue;
         long long speedValue;
-        long long conditionValue;
+        long long conditionValue = -1;
         servoMixer_t rule;
 
         if (parseNumeric(argv[1], &ruleValue) &&
@@ -1857,7 +1875,7 @@ static bool cmdSmix(int argc, char **argv)
             parseNumeric(argv[3], &inputValue) &&
             parseNumeric(argv[4], &rateValue) &&
             parseNumeric(argv[5], &speedValue) &&
-            parseNumeric(argv[6], &conditionValue) &&
+            (argc == 6 || parseNumeric(argv[6], &conditionValue)) &&
             ruleValue >= 0 && ruleValue < MAX_SERVO_RULES &&
             targetValue >= 0 && targetValue < MAX_SUPPORTED_SERVOS &&
             inputValue >= 0 && inputValue < INPUT_SOURCE_COUNT &&
@@ -2602,17 +2620,22 @@ static bool cmdMixerProfile(int argc, char **argv)
 
     if (argc == 1) {
         snprintf(line, sizeof(line), "mixer_profile %u\r\n",
-                 (unsigned)systemConfig.current_mixer_profile_index);
+                 (unsigned)systemConfig.current_mixer_profile_index + 1u);
         writeStr(line);
         return true;
     }
     if (argc == 2) {
         long long index;
 
-        if (parseNumeric(argv[1], &index) &&
-            index >= 0 && index < MAX_MIXER_PROFILE_COUNT) {
-            systemConfig.current_mixer_profile_index = (uint8_t)index;
+        if (parseNumeric(argv[1], &index) && index >= 1 &&
+            index <= MAX_MIXER_PROFILE_COUNT) {
+            systemConfig.current_mixer_profile_index = (uint8_t)(index - 1);
             loadCustomServoMixer();
+            if (!storageSaveForce()) {
+                return false;
+            }
+            snprintf(line, sizeof(line), "mixer_profile %lld\r\n", index);
+            writeStr(line);
             return true;
         }
     }
@@ -2991,7 +3014,7 @@ static dumpStep_t dumpNextMixerProfile(int *lines)
         return DUMP_STEP_DONE;
     }
     snprintf(line, sizeof(line), "mixer_profile %u\r\n",
-             (unsigned)systemConfig.current_mixer_profile_index);
+             (unsigned)systemConfig.current_mixer_profile_index + 1u);
     writeStr(line);
     ++s_dumpIndex;
     *lines += 1;

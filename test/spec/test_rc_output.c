@@ -315,7 +315,7 @@ void test_stale_or_lost_link_enters_failsafe_and_requires_rearm(void)
     armOutput(&channels, 1600);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
-    s_nowMs += TARGET_RC_FAILSAFE_MS + 50;
+    s_nowMs += 550;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
     assertFailsafePulses();

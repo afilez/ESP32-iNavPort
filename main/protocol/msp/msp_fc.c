@@ -21,6 +21,7 @@
 
 #include "config/feature_map.h"
 #include "config/param.h"
+#include "config/param_inav_index.h"
 #include "config/pg.h"
 #include "fc/controlrate_profile.h"
 #include "fc/legacy_config.h"
@@ -393,6 +394,7 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
      MSP_FC_INAV_SERVO_MIXER_PROFILE_COUNT)
 #define MSP_FC_INAV_SERVO_MIXER_SET_MAX \
     (MSP_FC_INAV_SERVO_MIXER_RULES * MSP_FC_INAV_SERVO_MIXER_RULE_SIZE)
+#define MSP_FC_INAV_SERVO_MIXER_SET_SIZE 7
 #define MSP_FC_STATUS_EX_SIZE 16
 #define MSP_FC_NAME_SIZE 0
 #define MSP_FC_DATAFLASH_SUMMARY_SIZE 13
@@ -442,8 +444,8 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
  * (iNav/6.0/src/main/build/version.h:21, FC_FIRMWARE_NAME). */
 static const char s_fcVariant[4] = {'I', 'N', 'A', 'V'};
 static const char s_boardName[4] = {'G', 'Y', '8', '7'};
-static const char s_buildDate[11] = "Oct 22 2026";
-static const char s_buildTime[8] = "15:00:00";
+static const char s_buildDate[12] = __DATE__;
+static const char s_buildTime[9] = __TIME__;
 static const char s_buildHash[MSP_FC_BUILD_HASH_SIZE] = "local000";
 
 static int32_t s_lastRollCdeg;
@@ -726,8 +728,8 @@ static void writeBoardInfo(uint8_t *reply)
 
 static void writeBuildInfo(uint8_t *reply)
 {
-    memcpy(reply, s_buildDate, sizeof(s_buildDate));
-    memcpy(&reply[11], s_buildTime, sizeof(s_buildTime));
+    memcpy(reply, s_buildDate, 11);
+    memcpy(&reply[11], s_buildTime, 8);
     memcpy(&reply[19], s_buildHash, sizeof(s_buildHash));
 }
 
@@ -1074,6 +1076,21 @@ static void writeCommonMotorMixer(uint8_t *reply)
         putU16(&entry[4], motorMixerToWire(mixer->pitch));
         putU16(&entry[6], motorMixerToWire(mixer->yaw));
     }
+    /*
+     * The second segment describes the next mixer profile.  This firmware has
+     * a single motor profile, so the segment must carry the neutral encoding
+     * (wire 2000, value 0) rather than zero bytes: a zero wire value decodes
+     * to -2.0 and is treated as a real rule by the Configurator.
+     */
+    for (uint8_t i = 0; i < MAX_SUPPORTED_MOTORS; i++) {
+        uint8_t *entry = &reply[MSP_FC_COMMON_MOTOR_MIXER_SEGMENT_SIZE +
+                                i * MSP_FC_COMMON_MOTOR_MIXER_ENTRY_SIZE];
+
+        putU16(&entry[0], motorMixerToWire(0));
+        putU16(&entry[2], motorMixerToWire(0));
+        putU16(&entry[4], motorMixerToWire(0));
+        putU16(&entry[6], motorMixerToWire(0));
+    }
 }
 
 static void writeFeature(uint8_t *reply)
@@ -1102,32 +1119,25 @@ static int handleSetFeature(const mspPacket_t *request, uint8_t *reply,
  * iNav's MSP2_INAV_MIXER payload (iNav/6.0/src/main/fc/fc_msp.c:1493-1501):
  * motorDirectionInverted, padding, motorstopOnLow, platformType, hasFlaps,
  * appliedMixerPreset(u16), MAX_SUPPORTED_MOTORS, MAX_SUPPORTED_SERVOS.
- * The motor mixer table is real, so the motor count is MAX_SUPPORTED_MOTORS
- * (12); the servo count stays the logical 16.
+ * The two counts are rule-table capacities, not the number of wired outputs.
  */
 void mspFcWriteInavMixer(uint8_t *reply)
 {
     uint8_t index = systemConfig.current_mixer_profile_index;
-    uint8_t motorCount = 0;
     const mixerConfig_t *config;
 
     if (index >= MAX_MIXER_PROFILE_COUNT) {
         index = 0;
     }
     config = &mixerProfiles[index].mixer_config;
-    for (uint8_t i = 0; i < outputSlotCount(); i++) {
-        if (outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR) {
-            motorCount++;
-        }
-    }
 
     reply[0] = (uint8_t)(config->motorDirectionInverted ? 1 : 0);
     reply[1] = 0;                       /* was yaw_jump_prevention_limit */
-    reply[2] = 0;                       /* motorstopOnLow: not stored here */
+    reply[2] = config->motorstopOnLow;
     reply[3] = config->platformType;
     reply[4] = config->hasFlaps;
     putU16(&reply[5], config->appliedMixerPreset);
-    reply[7] = motorCount;
+    reply[7] = MAX_SUPPORTED_MOTORS;
     reply[8] = MSP_FC_SERVO_COUNT;
 }
 
@@ -1180,53 +1190,42 @@ static void writeInavServoMixer(uint8_t *reply)
 }
 
 /*
- * MSP2_INAV_SET_SERVO_MIXER (0x2021): one or more 6-byte rules, in the same
- * layout as the read.  entry[0] is the servoMixer_t.targetChannel (below
- * MAX_SUPPORTED_SERVOS, 16); the rule index is the frame position, because
- * this command carries no index of its own.  The whole request is validated
- * before the first servoMixerSet(), so a later bad rule applies nothing.
+ * MSP2_INAV_SET_SERVO_MIXER (0x2021): one 7-byte record, rule index first
+ * (iNav 8.0 fc_msp.c:2262-2278).  Bytes 1..6 match the read layout.
  */
 static int handleInavServoMixerSet(const mspPacket_t *request, uint8_t *reply,
                                    int replySize)
 {
-    servoMixer_t rules[MSP_FC_INAV_SERVO_MIXER_RULES];
-    uint8_t ruleCount;
+    servoMixer_t rule;
+    const uint8_t *entry = request->payload;
+    uint8_t ruleIndex;
+    int16_t wire;
+    int8_t condition;
 
     (void)reply;
     (void)replySize;
-    if (request->dataSize == 0 ||
-        request->dataSize % MSP_FC_INAV_SERVO_MIXER_RULE_SIZE != 0 ||
-        request->dataSize > MSP_FC_INAV_SERVO_MIXER_SET_MAX) {
+    if (request->dataSize != MSP_FC_INAV_SERVO_MIXER_SET_SIZE) {
         return -1;
     }
-    ruleCount = (uint8_t)(request->dataSize /
-                          MSP_FC_INAV_SERVO_MIXER_RULE_SIZE);
+    ruleIndex = entry[0];
+    wire = (int16_t)readU16(&entry[3]);
+    condition = (int8_t)entry[6];
 
-    for (uint8_t n = 0; n < ruleCount; n++) {
-        const uint8_t *entry =
-            &request->payload[n * MSP_FC_INAV_SERVO_MIXER_RULE_SIZE];
-        uint8_t target = entry[0];
-        int16_t wire = (int16_t)readU16(&entry[2]);
-        uint8_t speed = entry[4];
-        int8_t condition = (int8_t)entry[5];
-
-        if (target >= MAX_SUPPORTED_SERVOS ||
-            entry[1] >= INPUT_SOURCE_COUNT ||
-            condition < -1 || condition >= (int8_t)MAX_LOGIC_CONDITIONS ||
-            wire < -MIXER_WIRE_RATE_MAX || wire > MIXER_WIRE_RATE_MAX) {
-            return -1;
-        }
-        rules[n].targetChannel = target;
-        rules[n].inputSource = entry[1];
-        rules[n].rate = wire;
-        rules[n].speed = speed;
-        rules[n].conditionId = condition;
+    if (ruleIndex >= MAX_SERVO_RULES ||
+        entry[1] >= MAX_SUPPORTED_SERVOS ||
+        entry[2] >= INPUT_SOURCE_COUNT ||
+        condition < -1 || condition >= (int8_t)MAX_LOGIC_CONDITIONS ||
+        wire < -MIXER_WIRE_RATE_MAX || wire > MIXER_WIRE_RATE_MAX) {
+        return -1;
     }
+    rule.targetChannel = entry[1];
+    rule.inputSource = entry[2];
+    rule.rate = wire;
+    rule.speed = entry[5];
+    rule.conditionId = condition;
 
-    for (uint8_t n = 0; n < ruleCount; n++) {
-        if (!servoMixerSet(n, &rules[n])) {
-            return -1;
-        }
+    if (!servoMixerSet(ruleIndex, &rule)) {
+        return -1;
     }
     loadCustomServoMixer();
     return 0;
@@ -1236,11 +1235,9 @@ static int handleInavServoMixerSet(const mspPacket_t *request, uint8_t *reply,
  * MSP2_INAV_SELECT_MIXER_PROFILE (0x2080), one byte
  * (iNav/6.0/src/main/fc/fc_msp.c:3119-3125).
  * Switches the active mixer profile.  The index lives in the systemConfig PG
- * block, so no parameter is added.  iNav clamps an out-of-range index to 0;
- * this firmware rejects it instead, and also refuses the switch while armed
- * so the active rule set cannot change under a running mixer.
- * loadCustomServoMixer() reloads the rule copy and mspFcSaveConfig() persists
- * the block through the target's storage backend.
+ * block, so no parameter is added.  An out-of-range index is clamped to 0,
+ * matching iNav.  loadCustomServoMixer() reloads the rule copy and
+ * mspFcSaveConfig() persists the block through the target's storage backend.
  */
 static int handleSelectMixerProfile(const mspPacket_t *request, uint8_t *reply,
                                     int replySize)
@@ -1254,10 +1251,7 @@ static int handleSelectMixerProfile(const mspPacket_t *request, uint8_t *reply,
     }
     index = request->payload[0];
     if (index >= MAX_MIXER_PROFILE_COUNT) {
-        return -1;
-    }
-    if ((mspFcSnapshotArmingFlags() & MSP_FC_ARMING_FLAG_ARMED) != 0) {
-        return -1;
+        index = 0;
     }
     systemConfig.current_mixer_profile_index = index;
     loadCustomServoMixer();
@@ -1266,9 +1260,8 @@ static int handleSelectMixerProfile(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP2_INAV_SET_MIXER (0x2011), 9 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:3005-3019). This firmware has one mixer
- * table, so only the custom-airplane descriptor with nine servos and no
- * motors is accepted; a valid request is acknowledged without changing state.
+ * (iNav/6.0/src/main/fc/fc_msp.c:3005-3019).  Six writable fields; the two
+ * trailing counts are ignored.
  */
 static int handleInavMixerConfigSet(const mspPacket_t *request, uint8_t *reply,
                                     int replySize)
@@ -1289,15 +1282,12 @@ static int handleInavMixerConfigSet(const mspPacket_t *request, uint8_t *reply,
 
     /*
      * iNav 8.0 fc_msp.c:3128-3142: six writable fields and two ignored counts.
-     * Only `motor_direction_inverted` is stored here; motorstopOnLow has no
-     * local counterpart, so a non-zero request is refused rather than dropped.
-     * platformType is fixed by the TARGET (every output is a servo-class PWM
-     * slot), so a request that tries to change it is refused as well.
+     * platformType is written as sent; the caller owns the resulting mixer
+     * mismatch.
      */
-    if (payload[2] != 0 || payload[3] != config->platformType) {
-        return -1;
-    }
+    config->motorstopOnLow = (uint8_t)(payload[2] != 0);
     config->motorDirectionInverted = (int8_t)(payload[0] != 0);
+    config->platformType = payload[3];
     config->hasFlaps = payload[4];
     config->appliedMixerPreset = readU16(&payload[5]);
     (void)paramSet("motor_direction_inverted",
@@ -1504,11 +1494,12 @@ static int handleEepromWrite(const mspPacket_t *request, uint8_t *reply,
     (void)request;
     (void)reply;
     (void)replySize;
+    if ((mspFcSnapshotArmingFlags() & MSP_FC_ARMING_FLAG_ARMED) != 0) {
+        return -1;
+    }
     if (!mspFcSaveConfig()) {
         return -1;
     }
-    /* Empty ACK first; the console reboots after the frame is flushed. */
-    s_rebootPending = true;
     return 0;
 }
 
@@ -1612,11 +1603,24 @@ static bool settingRequest(const mspPacket_t *request, int *index,
         return false;
     }
     if (payload[0] == 0) {
+        uint16_t inavIndex;
+
         header = 3;
         if (request->dataSize < header) {
             return false;
         }
-        found = (int)readU16(&payload[1]);
+        inavIndex = readU16(&payload[1]);
+        {
+            const char *mapped = paramNameFromInavIndex(inavIndex);
+
+            if (mapped != NULL) {
+                found = findParamIndex(mapped);
+            } else if ((int)inavIndex < paramCount()) {
+                found = (int)inavIndex;
+            } else {
+                found = -1;
+            }
+        }
     } else {
         while (header < request->dataSize && payload[header] != '\0') {
             header++;
@@ -1696,6 +1700,24 @@ static int handleSettingRead(const mspPacket_t *request, uint8_t *reply,
     int32_t value = 0;
     int size;
 
+    if (request->dataSize >= 3 && request->payload[0] == 0) {
+        int idx = (int)readU16(&request->payload[1]);
+
+        if (paramNameFromInavIndex((uint16_t)idx) == NULL &&
+            (idx < 0 || idx >= paramCount())) {
+            /*
+             * The Configurator addresses settings by iNav's global index
+             * space, which is wider than this parameter table.  An index that
+             * cannot resolve answers one zero byte: an empty payload leaves
+             * the caller's value undefined, which breaks its save flow.
+             */
+            if (replySize < 1) {
+                return -1;
+            }
+            reply[0] = 0;
+            return 1;
+        }
+    }
     if (!settingRequest(request, &index, NULL)) {
         return -1;
     }
@@ -1739,6 +1761,41 @@ static int handleSettingInfo(const mspPacket_t *request, uint8_t *reply,
     uint8_t mode;
 
     if (!settingRequest(request, &index, NULL)) {
+        /*
+         * A name this table does not define still gets a neutral descriptor:
+         * the Configurator pre-reads optional settings before a save and
+         * aborts the whole flow on an error frame.
+         */
+        if (request->dataSize > 0 && request->payload[0] != 0) {
+            size_t nameLen = 0;
+            size_t o;
+
+            while (nameLen < request->dataSize &&
+                   request->payload[nameLen] != '\0') {
+                nameLen++;
+            }
+            if (nameLen < request->dataSize &&
+                (int)(nameLen + 1 + 2 + 1 + 1 + 1 + 4 + 4 + 2 + 2 + 1) <=
+                    replySize) {
+                memcpy(reply, request->payload, nameLen + 1);
+                o = nameLen + 1;
+                putU16(&reply[o], 0);
+                o += 2;
+                reply[o++] = 0;
+                reply[o++] = 0;
+                reply[o++] = 0;
+                putU32(&reply[o], 0);
+                o += 4;
+                putU32(&reply[o], 0);
+                o += 4;
+                putU16(&reply[o], 0xFFFF);
+                o += 2;
+                reply[o++] = 0;
+                reply[o++] = 0;
+                reply[o++] = 0;
+                return (int)o;
+            }
+        }
         return -1;
     }
     def = paramAt(index);
@@ -1785,7 +1842,15 @@ static int handleSettingInfo(const mspPacket_t *request, uint8_t *reply,
     offset += 4;
     putU32(&reply[offset], maxValue);
     offset += 4;
-    putU16(&reply[offset], (uint16_t)index);
+    {
+        int reported = paramInavIndexForName(def->name);
+
+        if (reported < 0) {
+            /* No iNav index: report a sentinel the reader will not resolve. */
+            reported = 0xFFFF;
+        }
+        putU16(&reply[offset], (uint16_t)reported);
+    }
     offset += 2;
     reply[offset++] = 0;
     reply[offset++] = 0;
@@ -1826,6 +1891,10 @@ static int handleSettingWrite(const mspPacket_t *request, uint8_t *reply,
     (void)reply;
     (void)replySize;
     if (!settingRequest(request, &index, &header)) {
+        if (request->dataSize >= 3 && request->payload[0] == 0) {
+            /* Unresolvable iNav index: acknowledge without touching state. */
+            return 0;
+        }
         return -1;
     }
     def = paramAt(index);
@@ -5026,7 +5095,7 @@ static int handleSetMotor(const mspPacket_t *request, uint8_t *reply,
         int32_t *slot = motorDisarmedMutable(i);
 
         if (slot != NULL) {
-            *slot = (int32_t)readU16(&request->payload[i * 2u]);
+            *slot = (int32_t)(int16_t)readU16(&request->payload[i * 2u]);
         }
     }
     return 0;

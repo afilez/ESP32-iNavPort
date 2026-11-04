@@ -1,7 +1,7 @@
 # Reclassified differences
 
 241 audited commands. 26 were FORM-ONLY and are not counted here.
-Of the remaining 215: **10 equivalent-only**, **25 not comparable** (hardware/target/capacity), **176 kept as real differences**.
+Of the remaining 215: **10 equivalent-only**, **25 not comparable** (hardware/target/capacity), **166 kept as real differences**.
 
 ## A. Equivalent implementations (excluded)
 
@@ -54,7 +54,7 @@ The iNav side depends on hardware, target tables, or capacities that the bridge 
 
 ## C. Kept as real differences
 
-176 commands. Each has a concrete input where the reply, stored state, default value, range, or error path differs, and the cause is not hardware identity.
+166 commands. Each has a concrete input where the reply, stored state, default value, range, or error path differs, and the cause is not hardware identity.
 
 - **adjrange** (verify-g01)
 - **aux** (verify-g01)
@@ -67,14 +67,11 @@ The iNav side depends on hardware, target tables, or capacities that the bridge 
 - **get** (verify-g03)
 - **gvar** (verify-g03)
 - **logic** (verify-g03)
-- **mmix** (verify-g03)
-- **motor** (verify-g04)
 - **osd_custom_elements** (verify-g04)
 - **pid** (verify-g04)
 - **safehome** (verify-g04)
 - **serialpassthrough** (verify-g05)
 - **set** (verify-g05)
-- **smix** (verify-g05)
 - **test_delay** (verify-g05)
 - **assert** (verify-g06)
 - **batch** (verify-g06)
@@ -89,7 +86,6 @@ The iNav side depends on hardware, target tables, or capacities that the bridge 
 - **gpspassthrough** (verify-g08)
 - **ledpinpwm** (verify-g08)
 - **map** (verify-g08)
-- **mixer_profile** (verify-g08)
 - **mode_color** (verify-g08)
 - **osd_layout** (verify-g09)
 - **play_sound** (verify-g09)
@@ -143,7 +139,6 @@ The iNav side depends on hardware, target tables, or capacities that the bridge 
 - **MSP_SET_SENSOR_CONFIG (0x0061)** (verify-g22)
 - **MSP_STATUS (0x0065)** (verify-g22)
 - **MSP_RAW_IMU (0x0066)** (verify-g22)
-- **MSP_MOTOR (0x0068)** (verify-g22)
 - **MSP_RC (0x0069)** (verify-g22)
 - **MSP_FC_RAW_GPS (0x006A) / MSP_RAW_GPS** (verify-g23)
 - **MSP_FC_COMP_GPS (0x006B) / MSP_COMP_GPS** (verify-g23)
@@ -174,7 +169,6 @@ The iNav side depends on hardware, target tables, or capacities that the bridge 
 - **0x00D1 MSP_FC_SET_WP** (verify-g27)
 - **MSP_SELECT_SETTING (0x00D2)** (verify-g28)
 - **MSP_SET_HEAD (0x00D3)** (verify-g28)
-- **MSP_SET_MOTOR (0x00D6)** (verify-g28)
 - **MSP_SET_3D (0x00D9)** (verify-g28)
 - **MSP_SET_RC_DEADBAND (0x00DA)** (verify-g28)
 - **MSP_SET_RESET_CURR_PID (0x00DB / 219)** (verify-g29)
@@ -187,7 +181,6 @@ The iNav side depends on hardware, target tables, or capacities that the bridge 
 - **MSP2_COMMON_SET_TZ (0x1002)** (verify-g31)
 - **MSP2_COMMON_SETTING (0x1003)** (verify-g31)
 - **MSP2_COMMON_SET_SETTING (0x1004)** (verify-g31)
-- **MSP2_COMMON_MOTOR_MIXER (0x1005)** (verify-g31)
 - **MSP2_COMMON_SET_MOTOR_MIXER (0x1006)** (verify-g31)
 - **0x1007 — MSP2_COMMON_SETTING_INFO** (verify-g32)
 - **0x1008 — MSP2_COMMON_PG_LIST** (verify-g32)
@@ -206,7 +199,6 @@ The iNav side depends on hardware, target tables, or capacities that the bridge 
 - **MSP2_INAV_AIR_SPEED (0x2009)** (verify-g34)
 - **MSP2_INAV_MC_BRAKING (0x200B)** (verify-g34)
 - **0x200C MSP2_INAV_SET_MC_BRAKING** (verify-g35)
-- **0x2010 MSP2_INAV_MIXER** (verify-g35)
 - **0x2011 MSP2_INAV_SET_MIXER** (verify-g35)
 - **0x2017 MSP2_INAV_OSD_SET_PREFERENCES** (verify-g36)
 - **0x2018 MSP2_INAV_SELECT_BATTERY_PROFILE** (verify-g37)
@@ -214,7 +206,6 @@ The iNav side depends on hardware, target tables, or capacities that the bridge 
 - **0x201A MSP2_BLACKBOX_CONFIG** (verify-g38)
 - **0x201E MSP2_INAV_TEMPERATURES** (verify-g38)
 - **0x201F MSP_SIMULATOR** (verify-g38)
-- **0x2021 MSP2_INAV_SET_SERVO_MIXER** (verify-g38)
 - **0x2022 MSP2_INAV_LOGIC_CONDITIONS** (verify-g38)
 - **0x2026 MSP2_INAV_LOGIC_CONDITIONS_STATUS** (verify-g39)
 - **0x2027 MSP2_INAV_GVAR_STATUS** (verify-g39)
@@ -228,7 +219,6 @@ The iNav side depends on hardware, target tables, or capacities that the bridge 
 - **MSP2_INAV_SET_RATE_DYNAMICS (0x2061)** (verify-g41)
 - **MSP2_INAV_EZ_TUNE (0x2070)** (verify-g41)
 - **MSP2_INAV_EZ_TUNE_SET (0x2071)** (verify-g41)
-- **MSP2_INAV_SELECT_MIXER_PROFILE (0x2080)** (verify-g41)
 - **MSP2_ADSB_VEHICLE_LIST (0x2090)** (verify-g42)
 - **0x210D MSP2_INAV_OUTPUT_MAPPING_EXT2** (verify-g43)
 - **0x3000 MSP2_BETAFLIGHT_BIND** (verify-g43)
@@ -267,3 +257,27 @@ These differ from `settings.yaml` but have a stated reason and are not defects.
 | `pitot_hardware` | 6 (MSP) | 0 (NONE) | the bridge reads airspeed over MSP |
 | `acc_hardware` / `baro_hardware` / `mag_hardware` | 1 (AUTO) | 0 (NONE) | bridge probes its sensors |
 | `dynamic_gyro_notch_enabled` | 1 | 0 | enabled on purpose |
+
+## F. Deferred by design (not implementation differences)
+
+| Command | What differs | Why it is not a defect |
+|---|---|---|
+| 0x1005 MSP2_COMMON_MOTOR_MIXER | iNav fills the second segment with the next mixer profile's motor rules; this firmware stores a single motor-mix profile and sends the neutral wire value 2000 in that segment | Multiple motor-mix profiles are a feature this firmware has not adopted yet. Adding them later is a feature decision, not a correction of an implementation error. |
+
+### Mixer, servo and motor surfaces (second batch)
+
+| Command | Was | Now |
+|---|---|---|
+| 0x2010 MSP2_INAV_MIXER | motorCount = wired output slots (0 on the bridge); motorstopOnLow = 0 | motorCount = MAX_SUPPORTED_MOTORS; stored motorstopOnLow |
+| 0x2011 SET_MIXER | refused motorstopOnLow | stores it; still refuses a platformType change |
+| 0x0068 MSP_MOTOR | undefined slots = min_command | undefined slots = 0 |
+| 0x00D6 SET_MOTOR | uint16 assignment | int16 sign extension |
+| 0x2021 SET_SERVO_MIXER | 6-byte, index = frame position | 7-byte, index in byte 0 |
+| 0x2080 SELECT_MIXER_PROFILE | rejected out-of-range and armed | clamps to 0, accepts while armed |
+| `mmix` | printed all 12 rows | stops after the first zero-throttle row |
+| `motor` | index required | no argument lists every slot |
+| `mixer_profile` | 0-based, RAM only | 1-based, persists, echoes |
+| `smix` | condition required | condition optional (default -1) |
+| `dump` | `mixer_profile 0` | `mixer_profile 1` |
+
+`0x2011` still cannot run iNav's `mixerUpdateStateFlags()`: this firmware has no STATE flag model.
