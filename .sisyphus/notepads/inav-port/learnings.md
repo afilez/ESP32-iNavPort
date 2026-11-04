@@ -651,3 +651,71 @@ $ tools/target.sh build FC_C6_GY87
 sensor_converter.bin binary size 0x7f970 bytes (no compiler warnings)
 ```
 
+
+## [4.1] Discrete servo autotrim
+
+**Module.** `main/control/servo_autotrim.{c,h}` exposes
+`processServoAutotrimDiscrete(uint32_t dtMs)` plus `servoAutotrimInit()`.
+Ported from iNav 8.0 `flight/servos.c:484-568` (`processServoAutotrimMode`,
+`SERVO_AUTOTRIM_TIMER_MS 2000`), restore at `:566-580`, HITL/AIRPLANE gate at
+`:663-667`; call order from `fc/fc_core.c:948-957`.
+
+**State table.**
+
+| State | Input | Action | Next |
+|---|---|---|---|
+| IDLE | box inactive / disarmed | none | IDLE |
+| IDLE | box active + armed | back up every affected `middle`, zero accum+count, elapsed=0 | COLLECTING (same call falls through) |
+| COLLECTING | disarmed | none (collected values dropped) | IDLE |
+| COLLECTING | elapsed <= 2000 ms | add post-mix pulse per rule fed by roll/pitch/yaw, count++ , elapsed += dtMs | COLLECTING |
+| COLLECTING | elapsed > 2000 ms | `middle = sum / count`, `controlResetPidAccumulators()` | SAVE_PENDING |
+| SAVE_PENDING | armed | none | SAVE_PENDING |
+| SAVE_PENDING | disarmed | `storageSaveForce()` (no reboot) | DONE |
+| DONE | any | none | DONE |
+| any | box deactivated, SAVE_PENDING | restore backed-up middles | IDLE |
+| any | box deactivated, other | none | IDLE |
+| any | `hilIsActive()` or `!STATE(AIRPLANE)` | return before any state change | unchanged |
+
+**Pulse source.** iNav accumulates `servo[target]` after rate scaling, the
+`middle` add and the min/max clamp (`servos.c:436-459`). The project equivalent
+is the cache written by the same `mixerApply()` pass (`main/control/mixer.c`
+servo scaling loop) and read through `mixerGetServoOutputs()`; the array is
+indexed by the rule's `targetChannel`, i.e. the mixer's logical servo index.
+Rule iteration is dynamic: `mixerLoadTable()` + `servoMixerGet()`, never a
+fixed rule count. The window opens on the entry tick (elapsed 0) and closes on
+the first tick where the accumulated `dtMs` already exceeded 2000 ms, matching
+the `(millis() - trimStartedAt) > 2000` comparison at a 10 ms control tick.
+
+**Call site.** `main/fc_main.c` `controlSlot()` after `controlProcess()` (which
+runs the mixer and writes the outputs) and before `controlMotorOutputs()`.
+Setting `middle` therefore only reaches the wire on the next tick, one control
+period of lag; documented next to the call.
+
+**Persistence.** Disarm in SAVE_PENDING calls `storageSaveForce()`, this
+firmware's `saveConfigAndNotify()` equivalent; `servoParams` is PG block 42, so
+`storageLoad()` restores the new middles without touching the layout or
+`STORAGE_VERSION`.
+
+**Tests.** New `test/spec/test_servo_autotrim.c` (target registered as CTest
+`test_servo_autotrim`, 6 cases): box inactive no trim; active but disarmed no
+collection; armed 202 x 10 ms window averages the measured pulses per target
+(roll switches 1600 -> 1400 after three samples, expected 1402; pitch 1550;
+yaw 1470; undriven slot unchanged) and calls the PID reset once; disarm saves
+exactly once and a reload returns 1600; deactivation while SAVE_PENDING
+restores 1550 (the pre-trim middle) and never saves; `hilIsActive()` leaves the
+middle untouched and a later window starts fresh. The test links real
+`storage.c` + `fake_storage.c`, real `hil.c` and real `rc_modes.c`; the two
+modules it does not link (`rc/rc_output.c`, `control/control.c`) are strong
+doubles in the spec file. RED was: no-op stub left every `middle` at
+1500/1550; one GREEN iteration needed the asymmetric-travel expectation
+(1550 mid over 1000..2000 gives 1640, not 1650).
+
+**Commands (final).**
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 78
+$ tools/sil_run.sh
+SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
+$ tools/target.sh build FC_C6_GY87
+sensor_converter.bin binary size 0x7fd20 bytes (0x802e0 bytes (50%) free)
+```

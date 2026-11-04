@@ -43,6 +43,7 @@ idf_component_register(
         "attitude/gyro_analysis.c"
         "control/pid.c"
         "control/mixer.c"
+        "control/servo_autotrim.c"
         "control/control.c"
         "sched/scheduler.c"
         "fc_log.c"

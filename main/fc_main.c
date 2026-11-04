@@ -23,6 +23,7 @@
 #include "config/port_config.h"
 #include "control/control.h"
 #include "control/mixer.h"
+#include "control/servo_autotrim.h"
 #include "config/storage.h"
 #include "fc/hil.h"
 #include "fc/legacy_config.h"
@@ -726,6 +727,13 @@ static void controlSlot(void *arg)
     consoleSetModeStatus(controlGetMode(), s_navOutputValid,
                          attitudePtr != NULL && attitudePtr->valid);
     controlProcess(rc, attitudePtr, &verdict, dtUs);
+    /*
+     * iNav fc_core.c:948-957: servoMixer(dT) -> processServoAutotrim(dT) ->
+     * writeServos().  controlProcess() has just run the mixer, so the cached
+     * pulses are this tick's; a new `middle` only reaches the wire on the next
+     * tick, one control period later.
+     */
+    processServoAutotrimDiscrete(dtUs / 1000U);
     controlMotorOutputs(failsafeRequestActive(&verdict.request));
     fcStatusLedService(calibGetState(), verdict.state);
 #if defined(SIL_HOST)

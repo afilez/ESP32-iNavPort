@@ -790,6 +790,40 @@ target_compile_definitions(test_mixer PRIVATE CONFIG_TARGET_FC_C6_GY87=1 OUTPUT_
 target_link_libraries(test_mixer fixmath_host m)
 add_test(NAME test_mixer COMMAND test_mixer)
 
+add_executable(test_servo_autotrim
+    spec/test_servo_autotrim.c
+    spec/mocks/fake_clock.c
+    spec/mocks/fake_storage.c
+    spec/mocks/stub_control_limits.c
+    ${CMAKE_SOURCE_DIR}/../main/control/servo_autotrim.c
+    ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
+    ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
+    ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
+    ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_servo_autotrim PRIVATE
+    CONFIG_TARGET_FC_C6_GY87=1
+    TEST_MODE
+    OUTPUT_SLOT_TEST_HOOKS
+    FAKE_STORAGE_EXTERNAL_MILLIS)
+target_link_libraries(test_servo_autotrim fixmath_host m)
+add_test(NAME test_servo_autotrim COMMAND test_servo_autotrim)
+
 add_executable(test_storage
     spec/test_storage.c
     spec/mocks/fake_rx.c
@@ -1255,6 +1289,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/control/servo_autotrim.c
     ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_adjustments.c
