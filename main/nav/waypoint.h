@@ -125,6 +125,25 @@ const waypoint_t *waypointActive(void);
  */
 bool waypointGet(uint16_t wpNumber, waypoint_t *out);
 
+/*
+ * Store a single mission waypoint by number, mirroring iNav's MSP_SET_WP
+ * upload path (navigation/navigation.c:3669-3734).  Numbers 1..NAV_MAX_WAYPOINTS
+ * are stored and extend waypointCount() so that a write to index n makes the
+ * count at least n.  Number 0 (home) and 255 (direct desired position) are
+ * GCS-assisted-navigation special cases the reduced model cannot honour, so
+ * they are rejected; every other number above the capacity is rejected too.
+ * A NULL waypoint is rejected.  A rejected write leaves the list untouched.
+ */
+bool waypointSet(uint8_t number, const waypoint_t *wp);
+
+/*
+ * Mission completeness.  iNav latches its waypointListValid flag when the
+ * uploaded record carries NAV_WP_FLAG_LAST (navigation/navigation.c:3726).
+ * This project has no upload session, so the equivalent state is: the list is
+ * non-empty and every stored point has in-range E7 coordinates.
+ */
+bool waypointListValid(void);
+
 /* Home record (waypoint 0); identity position with the home flag by default. */
 const waypoint_t *waypointHome(void);
 

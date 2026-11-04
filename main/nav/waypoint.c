@@ -357,6 +357,56 @@ bool waypointGet(uint16_t wpNumber, waypoint_t *out)
     return true;
 }
 
+static bool coordsInRange(int32_t latE7, int32_t lonE7)
+{
+    return (int64_t)latE7 >= -900000000LL && (int64_t)latE7 <= 900000000LL &&
+           (int64_t)lonE7 >= -1800000000LL && (int64_t)lonE7 <= 1800000000LL;
+}
+
+bool waypointSet(uint8_t number, const waypoint_t *wp)
+{
+    if (wp == NULL) {
+        return false;
+    }
+    /*
+     * navigation/navigation.c:3679-3700: 0 rewrites home and 255 drives the
+     * GCS-assisted desired position.  Both require GCS-assisted navigation,
+     * which this reduced model does not have, so they are rejected rather
+     * than silently treated as ordinary mission points.
+     */
+    if (number == 0U || number == 255U) {
+        return false;
+    }
+    if (number > NAV_MAX_WAYPOINTS) {
+        return false;
+    }
+
+    s_mission[number - 1U] = *wp;
+    if (number > s_count) {
+        if (s_count == 0U) {
+            s_active = 0U;
+            s_holding = false;
+        }
+        s_count = number;
+    }
+    return true;
+}
+
+bool waypointListValid(void)
+{
+    uint16_t i;
+
+    if (s_count == 0U) {
+        return false;
+    }
+    for (i = 0U; i < s_count; i++) {
+        if (!coordsInRange(s_mission[i].lat, s_mission[i].lon)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 const waypoint_t *waypointHome(void)
 {
     return &s_home;

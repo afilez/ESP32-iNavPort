@@ -76,6 +76,12 @@ const position_t *positionGet(void);
 bool positionGetOrigin(int32_t *latE7, int32_t *lonE7);
 
 /*
+ * Copy the captured origin (home) altitude in millimetres.  NULL is ignored.
+ * Returns false while no origin has been captured.
+ */
+bool positionGetOriginAlt(int32_t *altMm);
+
+/*
  * Project an E7 coordinate onto the local tangent plane around the captured
  * origin.  Returns false when the origin is not set or the coordinate is out
  * of range.  This is the only E7-to-local conversion in the navigation code.

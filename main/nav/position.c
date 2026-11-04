@@ -304,6 +304,17 @@ bool positionGetOrigin(int32_t *latE7, int32_t *lonE7)
     return true;
 }
 
+bool positionGetOriginAlt(int32_t *altMm)
+{
+    if (!s_originSet) {
+        return false;
+    }
+    if (altMm != NULL) {
+        *altMm = s_originAltMm;
+    }
+    return true;
+}
+
 bool positionProjectE7(int32_t latE7, int32_t lonE7, int32_t *northCm,
                        int32_t *eastCm)
 {

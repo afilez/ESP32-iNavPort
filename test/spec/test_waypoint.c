@@ -433,6 +433,83 @@ static void test_clear_resets_active_and_hold(void)
     TEST_ASSERT_EQUAL_INT32(0, waypointActiveDistanceCm(&pos));
 }
 
+static void test_set_extends_count_and_stores(void)
+{
+    waypoint_t first = makeWaypoint(899, 0);
+    waypoint_t third = makeWaypoint(1799, -899);
+    waypoint_t got;
+
+    first.alt = 150;
+    first.p1 = 3;
+    first.p2 = -4;
+    first.p3 = 5;
+    first.action = NAV_WP_ACTION_HOLD_TIME;
+    first.flag = 0U;
+    third.alt = 250;
+    third.flag = NAV_WP_FLAG_LAST;
+
+    waypointClear();
+    TEST_ASSERT_TRUE(waypointSet(3U, &third));
+    TEST_ASSERT_EQUAL_UINT16(3U, waypointCount());
+    TEST_ASSERT_EQUAL_UINT16(1U, waypointActiveIndex());
+    TEST_ASSERT_TRUE(waypointGet(3U, &got));
+    TEST_ASSERT_EQUAL_INT32(third.lat, got.lat);
+    TEST_ASSERT_EQUAL_INT32(third.lon, got.lon);
+    TEST_ASSERT_EQUAL_INT32(third.alt, got.alt);
+    TEST_ASSERT_EQUAL_UINT8(third.action, got.action);
+    TEST_ASSERT_EQUAL_UINT8(third.flag, got.flag);
+
+    TEST_ASSERT_TRUE(waypointSet(1U, &first));
+    TEST_ASSERT_EQUAL_UINT16(3U, waypointCount());
+    TEST_ASSERT_TRUE(waypointGet(1U, &got));
+    TEST_ASSERT_EQUAL_INT32(899, got.lat);
+    TEST_ASSERT_EQUAL_INT32(150, got.alt);
+    TEST_ASSERT_EQUAL_INT16(3, got.p1);
+    TEST_ASSERT_EQUAL_INT16(-4, got.p2);
+    TEST_ASSERT_EQUAL_INT16(5, got.p3);
+    TEST_ASSERT_EQUAL_UINT8(NAV_WP_ACTION_HOLD_TIME, got.action);
+}
+
+static void test_set_rejects_special_and_out_of_range(void)
+{
+    const waypoint_t list[2] = {
+        makeWaypoint(10, 20),
+        makeWaypoint(30, 40),
+    };
+    waypoint_t wp = makeWaypoint(899, 0);
+    waypoint_t got;
+
+    TEST_ASSERT_TRUE(waypointLoad(list, 2U));
+    TEST_ASSERT_FALSE(waypointSet(0U, &wp));
+    TEST_ASSERT_FALSE(waypointSet(255U, &wp));
+    TEST_ASSERT_FALSE(waypointSet((uint8_t)(NAV_MAX_WAYPOINTS + 1U), &wp));
+    TEST_ASSERT_FALSE(waypointSet(254U, &wp));
+    TEST_ASSERT_FALSE(waypointSet(1U, NULL));
+    TEST_ASSERT_EQUAL_UINT16(2U, waypointCount());
+    TEST_ASSERT_TRUE(waypointGet(1U, &got));
+    TEST_ASSERT_EQUAL_INT32(10, got.lat);
+    TEST_ASSERT_EQUAL_INT32(20, got.lon);
+}
+
+static void test_list_validity_tracks_count_and_coordinates(void)
+{
+    waypoint_t wp = makeWaypoint(899, 0);
+    waypoint_t bad = makeWaypoint(900000001, 0);
+
+    TEST_ASSERT_FALSE(waypointListValid());
+    TEST_ASSERT_TRUE(waypointSet(1U, &wp));
+    TEST_ASSERT_TRUE(waypointListValid());
+
+    TEST_ASSERT_TRUE(waypointSet(2U, &bad));
+    TEST_ASSERT_FALSE(waypointListValid());
+    wp.lat = 0;
+    TEST_ASSERT_TRUE(waypointSet(2U, &wp));
+    TEST_ASSERT_TRUE(waypointListValid());
+
+    waypointClear();
+    TEST_ASSERT_FALSE(waypointListValid());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -456,5 +533,8 @@ int main(void)
     RUN_TEST(test_invalid_position_is_rejected);
     RUN_TEST(test_active_distance_and_bearing);
     RUN_TEST(test_clear_resets_active_and_hold);
+    RUN_TEST(test_set_extends_count_and_stores);
+    RUN_TEST(test_set_rejects_special_and_out_of_range);
+    RUN_TEST(test_list_validity_tracks_count_and_coordinates);
     return UNITY_END();
 }

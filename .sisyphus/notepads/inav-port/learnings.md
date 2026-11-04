@@ -902,3 +902,64 @@ SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
 $ tools/target.sh build FC_C6_GY87
 sensor_converter.bin binary size 0x80810 bytes (0x7f7f0 bytes (50%) free)
 ```
+
+## [9.2] MSP_WP read and MSP_SET_WP write
+
+**MSP_WP (118) wire record** (`fc_msp.c:1802-1817`, 21 bytes, little-endian):
+
+| Offset | Size | Field | Unit/source |
+|---|---|---|---|
+| 0 | u8 | `wp_no` | echoed request number |
+| 1 | u8 | `action` | `navWaypointActions_e` |
+| 2 | u32 | `lat` | E7 |
+| 6 | u32 | `lon` | E7 |
+| 10 | u32 | `alt` | cm |
+| 14 | u16 | `p1` | action parameter |
+| 16 | u16 | `p2` | action parameter |
+| 18 | u16 | `p3` | p3 bitfield |
+| 20 | u8 | `flag` | `NAV_WP_FLAG_*` |
+
+**Number semantics** (`navigation.c:3614-3666`): the record starts as iNav's
+default (`action = NAV_WP_ACTION_RTH 0x04`, `flag = NAV_WP_FLAG_LAST 0xA5`, rest
+zero). `0` fills only lat/lon/alt from `positionGetOrigin()` /
+`positionGetOriginAlt()` (mm -> cm); mission `1..15` replaces the whole record
+from `waypointGet()`, stored flag authoritative (no LAST synthesis); every other
+number, including 254/255, keeps the default record. Reply length is always 21;
+an empty request is `-1`.
+
+**MSP_SET_WP (209)** (`fc_msp.c:2814-2845`) rejects `dataSize != 21`. It parses
+straight into `waypoint_t` and calls `waypointSet()`. iNav does **not** reject a
+normal upload while armed, so no armed guard exists. `waypointSet()` stores
+`1..15` and raises `waypointCount()` to at least the written index. `0` and
+`255` are the GCS-assisted home/desired-position special cases
+(`navigation.c:3679-3700`) and are rejected with `-1`, as are numbers above the
+capacity. Rejected writes leave the list untouched. `MSP_SET_WP` is a separate
+id, not an alias of `MSP_WP`.
+
+**MSP_WP_GETINFO (20)** (`fc_msp.c:1447-1452`): `0`, `NAV_MAX_WAYPOINTS`,
+`waypointListValid()`, `waypointCount()`. iNav latches validity from the
+uploaded `NAV_WP_FLAG_LAST` (`navigation.c:3726`); this project has no upload
+session, so the mapping is non-empty and every stored point has in-range E7
+coordinates.
+
+**Accessor added**: `positionGetOriginAlt()` (mm). `waypointSet()` and
+`waypointListValid()` are new public waypoint APIs.
+
+**Tests**: `test_waypoint.c` (setter extends/stores, rejects 0/255/254/16 and
+NULL without corruption, validity tracks count/coordinates), `test_position.c`
+(origin altitude accessor), `test_msp_fc.c` (byte-exact home and mission reads,
+LAST on the last point, iNav default for missing/out-of-range, byte-exact
+write/read-back, armed write ACK + store, bad length/special numbers rejected
+without state change, GETINFO empty and 3-point). `test_msp_fc` now links
+`main/nav/waypoint.c` and supplies test doubles for the position origin and
+`positionProjectE7` (projection is unused by MSP_WP).
+
+**Commands (final)**
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 78
+$ tools/sil_run.sh
+SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
+$ tools/target.sh build FC_C6_GY87
+Project build complete.
+```

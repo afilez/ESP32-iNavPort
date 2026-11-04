@@ -21,6 +21,7 @@
 #include "nav/nmea.h"
 #include "fc/legacy_config.h"
 #include "nav/position.h"
+#include "nav/waypoint.h"
 #include "pwm/output_slot.h"
 #include "sensors/battery.h"
 #include "sensors/calibration.h"
@@ -56,6 +57,10 @@ static bool s_hasFix;
 static gnssFix_t s_fix;
 static bool s_hasPosition;
 static position_t s_position;
+static bool s_hasOrigin;
+static int32_t s_originLatE7;
+static int32_t s_originLonE7;
+static int32_t s_originAltMm;
 static bool s_sensorHealthValid;
 static mspFcSensorHealth_t s_sensorHealth;
 static uint16_t s_cycleTimeUs;
@@ -350,6 +355,42 @@ const position_t *positionGet(void)
     return s_hasPosition ? &s_position : NULL;
 }
 
+bool positionGetOrigin(int32_t *latE7, int32_t *lonE7)
+{
+    if (!s_hasOrigin) {
+        return false;
+    }
+    if (latE7 != NULL) {
+        *latE7 = s_originLatE7;
+    }
+    if (lonE7 != NULL) {
+        *lonE7 = s_originLonE7;
+    }
+    return true;
+}
+
+bool positionGetOriginAlt(int32_t *altMm)
+{
+    if (!s_hasOrigin) {
+        return false;
+    }
+    if (altMm != NULL) {
+        *altMm = s_originAltMm;
+    }
+    return true;
+}
+
+/* nav/waypoint.c is linked for the list; MSP_WP never projects. */
+bool positionProjectE7(int32_t latE7, int32_t lonE7, int32_t *northCm,
+                       int32_t *eastCm)
+{
+    (void)latE7;
+    (void)lonE7;
+    (void)northCm;
+    (void)eastCm;
+    return false;
+}
+
 bool mspFcSnapshotImu(imuSample_t *out)
 {
     if (!s_imuAvailable) {
@@ -567,6 +608,10 @@ void setUp(void)
     memset(&s_fix, 0, sizeof(s_fix));
     s_hasPosition = false;
     memset(&s_position, 0, sizeof(s_position));
+    s_hasOrigin = false;
+    s_originLatE7 = 0;
+    s_originLonE7 = 0;
+    s_originAltMm = 0;
     s_sensorHealthValid = false;
     memset(&s_sensorHealth, 0, sizeof(s_sensorHealth));
     s_cycleTimeUs = 0;
@@ -579,6 +624,7 @@ void setUp(void)
     mspSensorInit();
     hilInit();
     logicConditionsInit();
+    waypointInit();
     TEST_ASSERT_TRUE(paramInit());
     memset(&systemConfig, 0, sizeof(systemConfig));
     memset(batteryProfiles, 0, sizeof(batteryProfiles));
@@ -6130,7 +6176,248 @@ static void test_absent_subsystems_report_zero_blocks(void)
     replyLen = runRequest(0x76, &wp, 1, reply, sizeof(reply));
     TEST_ASSERT_EQUAL_INT(21, replyLen);
     TEST_ASSERT_EQUAL_HEX8(3, reply[0]);
-    TEST_ASSERT_EQUAL_HEX8(0, reply[20]);
+    TEST_ASSERT_EQUAL_HEX8(NAV_WP_ACTION_RTH, reply[1]);
+    TEST_ASSERT_EQUAL_HEX8(NAV_WP_FLAG_LAST, reply[20]);
+}
+
+static void putLe16(uint8_t *dst, uint16_t value)
+{
+    dst[0] = (uint8_t)(value & 0xFFU);
+    dst[1] = (uint8_t)((value >> 8) & 0xFFU);
+}
+
+static void putLe32(uint8_t *dst, uint32_t value)
+{
+    dst[0] = (uint8_t)(value & 0xFFU);
+    dst[1] = (uint8_t)((value >> 8) & 0xFFU);
+    dst[2] = (uint8_t)((value >> 16) & 0xFFU);
+    dst[3] = (uint8_t)((value >> 24) & 0xFFU);
+}
+
+static void buildWaypointRecord(uint8_t *record, uint8_t wpNo, uint8_t action,
+                                uint32_t lat, uint32_t lon, uint32_t alt,
+                                uint16_t p1, uint16_t p2, uint16_t p3,
+                                uint8_t flag)
+{
+    record[0] = wpNo;
+    record[1] = action;
+    putLe32(&record[2], lat);
+    putLe32(&record[6], lon);
+    putLe32(&record[10], alt);
+    putLe16(&record[14], p1);
+    putLe16(&record[16], p2);
+    putLe16(&record[18], p3);
+    record[20] = flag;
+}
+
+static void test_wp_home_reply_is_the_captured_origin(void)
+{
+    uint8_t wpNo = 0;
+    uint8_t expected[21];
+    uint8_t reply[64];
+    int replyLen;
+
+    s_hasOrigin = true;
+    s_originLatE7 = 480000000;
+    s_originLonE7 = 110000000;
+    s_originAltMm = 123490;
+
+    /*
+     * navigation/navigation.c:3621-3634: the default record (RTH + LAST) is
+     * pre-filled and waypoint 0 only overwrites lat/lon/alt.
+     */
+    buildWaypointRecord(expected, 0, NAV_WP_ACTION_RTH, 480000000U,
+                        110000000U, 12349U, 0U, 0U, 0U, NAV_WP_FLAG_LAST);
+
+    replyLen = runRequest(0x76, &wpNo, 1, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(21, replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, 21);
+}
+
+static void test_wp_mission_reply_keeps_stored_fields(void)
+{
+    waypoint_t list[3];
+    uint8_t expected[21];
+    uint8_t reply[64];
+    uint8_t wpNo = 2;
+    int replyLen;
+
+    memset(list, 0, sizeof(list));
+    list[0].lat = 100;
+    list[0].lon = 200;
+    list[0].alt = 300;
+    list[0].action = NAV_WP_ACTION_WAYPOINT;
+    list[1].lat = 480000123;
+    list[1].lon = -110000456;
+    list[1].alt = 4321;
+    list[1].p1 = 7;
+    list[1].p2 = -8;
+    list[1].p3 = 9;
+    list[1].action = NAV_WP_ACTION_SET_POI;
+    list[1].flag = 0;
+    list[2].lat = 480001000;
+    list[2].lon = 110001000;
+    list[2].alt = 7654;
+    list[2].action = NAV_WP_ACTION_WAYPOINT;
+    list[2].flag = NAV_WP_FLAG_LAST;
+    TEST_ASSERT_TRUE(waypointLoad(list, 3U));
+
+    buildWaypointRecord(expected, 2, NAV_WP_ACTION_SET_POI,
+                        (uint32_t)list[1].lat, (uint32_t)list[1].lon,
+                        (uint32_t)list[1].alt, 7U, (uint16_t)-8, 9U, 0U);
+    replyLen = runRequest(0x76, &wpNo, 1, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(21, replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, 21);
+
+    wpNo = 3;
+    buildWaypointRecord(expected, 3, NAV_WP_ACTION_WAYPOINT,
+                        (uint32_t)list[2].lat, (uint32_t)list[2].lon,
+                        (uint32_t)list[2].alt, 0U, 0U, 0U,
+                        NAV_WP_FLAG_LAST);
+    replyLen = runRequest(0x76, &wpNo, 1, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(21, replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, 21);
+}
+
+static void test_wp_missing_number_returns_inav_default(void)
+{
+    waypoint_t list[2];
+    uint8_t expected[21];
+    uint8_t reply[64];
+    uint8_t wpNo;
+    int replyLen;
+
+    memset(list, 0, sizeof(list));
+    list[0].lat = 1;
+    list[1].lat = 2;
+    TEST_ASSERT_TRUE(waypointLoad(list, 2U));
+
+    wpNo = 5;
+    buildWaypointRecord(expected, 5, NAV_WP_ACTION_RTH, 0U, 0U, 0U, 0U, 0U,
+                        0U, NAV_WP_FLAG_LAST);
+    replyLen = runRequest(0x76, &wpNo, 1, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(21, replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, 21);
+
+    wpNo = (uint8_t)(NAV_MAX_WAYPOINTS + 1);
+    buildWaypointRecord(expected, wpNo, NAV_WP_ACTION_RTH, 0U, 0U, 0U, 0U, 0U,
+                        0U, NAV_WP_FLAG_LAST);
+    replyLen = runRequest(0x76, &wpNo, 1, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(21, replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, 21);
+}
+
+static void test_set_wp_round_trip(void)
+{
+    uint8_t payload[21];
+    uint8_t reply[64];
+    waypoint_t got;
+    int replyLen;
+
+    buildWaypointRecord(payload, 5, NAV_WP_ACTION_SET_POI, 0x12345678U,
+                        0xFEDCBA98U, 0x01020304U, 0x1122U, 0x3344U, 0xFFFEU,
+                        NAV_WP_FLAG_LAST);
+    TEST_ASSERT_EQUAL_INT(0, runRequest(0xD1, payload, 21, reply,
+                                       sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT16(5U, waypointCount());
+    TEST_ASSERT_TRUE(waypointGet(5U, &got));
+    TEST_ASSERT_EQUAL_INT32(0x12345678, got.lat);
+    TEST_ASSERT_EQUAL_INT32((int32_t)0xFEDCBA98U, got.lon);
+    TEST_ASSERT_EQUAL_INT32(0x01020304, got.alt);
+    TEST_ASSERT_EQUAL_INT16(0x1122, got.p1);
+    TEST_ASSERT_EQUAL_INT16(0x3344, got.p2);
+    TEST_ASSERT_EQUAL_INT16((int16_t)0xFFFEU, got.p3);
+    TEST_ASSERT_EQUAL_UINT8(NAV_WP_FLAG_LAST, got.flag);
+
+    replyLen = runRequest(0x76, payload, 1, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(21, replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(payload, reply, 21);
+}
+
+static void test_set_wp_while_armed_acks_and_stores(void)
+{
+    uint8_t payload[21];
+    uint8_t reply[64];
+    uint8_t wpNo = 1;
+    waypoint_t got;
+
+    buildWaypointRecord(payload, 1, NAV_WP_ACTION_WAYPOINT, 100U, 200U, 300U,
+                        0U, 0U, 0U, NAV_WP_FLAG_LAST);
+    s_armingFlags = MSP_FC_ARMING_FLAG_ARMED;
+    TEST_ASSERT_EQUAL_INT(0, runRequest(0xD1, payload, 21, reply,
+                                       sizeof(reply)));
+    TEST_ASSERT_TRUE(waypointGet(1U, &got));
+    TEST_ASSERT_EQUAL_INT32(100, got.lat);
+    TEST_ASSERT_EQUAL_UINT8(NAV_WP_FLAG_LAST, got.flag);
+    TEST_ASSERT_EQUAL_INT(21, runRequest(0x76, &wpNo, 1, reply,
+                                         sizeof(reply)));
+}
+
+static void test_set_wp_rejects_invalid_without_state_change(void)
+{
+    waypoint_t list[2];
+    uint8_t payload[21];
+    uint8_t reply[64];
+    waypoint_t got;
+
+    memset(list, 0, sizeof(list));
+    list[0].lat = 10;
+    list[1].lat = 20;
+    TEST_ASSERT_TRUE(waypointLoad(list, 2U));
+
+    buildWaypointRecord(payload, 1, NAV_WP_ACTION_WAYPOINT, 100U, 200U, 300U,
+                        0U, 0U, 0U, NAV_WP_FLAG_LAST);
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(0xD1, payload, 20, reply,
+                                        sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT16(2U, waypointCount());
+    TEST_ASSERT_TRUE(waypointGet(1U, &got));
+    TEST_ASSERT_EQUAL_INT32(10, got.lat);
+
+    buildWaypointRecord(payload, 0, NAV_WP_ACTION_WAYPOINT, 100U, 200U, 300U,
+                        0U, 0U, 0U, NAV_WP_FLAG_LAST);
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(0xD1, payload, 21, reply,
+                                        sizeof(reply)));
+
+    buildWaypointRecord(payload, 255, NAV_WP_ACTION_WAYPOINT, 100U, 200U, 300U,
+                        0U, 0U, 0U, NAV_WP_FLAG_LAST);
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(0xD1, payload, 21, reply,
+                                        sizeof(reply)));
+
+    buildWaypointRecord(payload, (uint8_t)(NAV_MAX_WAYPOINTS + 1),
+                        NAV_WP_ACTION_WAYPOINT, 100U, 200U, 300U, 0U, 0U, 0U,
+                        NAV_WP_FLAG_LAST);
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(0xD1, payload, 21, reply,
+                                        sizeof(reply)));
+
+    TEST_ASSERT_EQUAL_UINT16(2U, waypointCount());
+    TEST_ASSERT_EQUAL_UINT16(1U, waypointActiveIndex());
+    TEST_ASSERT_TRUE(waypointGet(1U, &got));
+    TEST_ASSERT_EQUAL_INT32(10, got.lat);
+    TEST_ASSERT_TRUE(waypointGet(2U, &got));
+    TEST_ASSERT_EQUAL_INT32(20, got.lat);
+}
+
+static void test_wp_getinfo_reports_count_and_validity(void)
+{
+    waypoint_t list[3];
+    const uint8_t empty[4] = {0, NAV_MAX_WAYPOINTS, 0, 0};
+    const uint8_t three[4] = {0, NAV_MAX_WAYPOINTS, 1, 3};
+    uint8_t reply[8];
+    int replyLen;
+
+    replyLen = runRequest(0x14, NULL, 0, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(4, replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(empty, reply, 4);
+
+    memset(list, 0, sizeof(list));
+    list[0].lat = 100;
+    list[1].lat = 200;
+    list[2].lat = 300;
+    list[2].flag = NAV_WP_FLAG_LAST;
+    TEST_ASSERT_TRUE(waypointLoad(list, 3U));
+    replyLen = runRequest(0x14, NULL, 0, reply, sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(4, replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(three, reply, 4);
 }
 
 int main(void)
@@ -6250,6 +6537,13 @@ int main(void)
     RUN_TEST(test_voltage_meter_config_round_trip);
     RUN_TEST(test_servo_mix_rules_dump_and_set);
     RUN_TEST(test_absent_subsystems_report_zero_blocks);
+    RUN_TEST(test_wp_home_reply_is_the_captured_origin);
+    RUN_TEST(test_wp_mission_reply_keeps_stored_fields);
+    RUN_TEST(test_wp_missing_number_returns_inav_default);
+    RUN_TEST(test_set_wp_round_trip);
+    RUN_TEST(test_set_wp_while_armed_acks_and_stores);
+    RUN_TEST(test_set_wp_rejects_invalid_without_state_change);
+    RUN_TEST(test_wp_getinfo_reports_count_and_validity);
     RUN_TEST(test_inav_set_servo_mixer_rejects_invalid);
     RUN_TEST(test_select_mixer_profile_switches_apply_path);
     RUN_TEST(test_select_mixer_profile_rejects_bad_request);

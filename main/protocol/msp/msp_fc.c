@@ -41,6 +41,7 @@
 #include "osd/osd.h"
 #include "nav/nmea.h"
 #include "nav/position.h"
+#include "nav/waypoint.h"
 #include "platform.h"
 #include "pwm/output_slot.h"
 #include "rc/rc_output.h"
@@ -58,6 +59,12 @@
  */
 __attribute__((weak)) bool gnssGetFix(gnssFix_t *out);
 __attribute__((weak)) const position_t *positionGet(void);
+__attribute__((weak)) bool positionGetOrigin(int32_t *latE7, int32_t *lonE7);
+__attribute__((weak)) bool positionGetOriginAlt(int32_t *altMm);
+__attribute__((weak)) bool waypointGet(uint16_t wpNumber, waypoint_t *out);
+__attribute__((weak)) bool waypointSet(uint8_t number, const waypoint_t *wp);
+__attribute__((weak)) bool waypointListValid(void);
+__attribute__((weak)) uint16_t waypointCount(void);
 uint16_t rxConfigMincheck(void) __attribute__((weak));
 void rxConfigSetMincheck(uint16_t mincheck) __attribute__((weak));
 
@@ -4072,12 +4079,35 @@ static int handleSetPositionEstimation(const mspPacket_t *request,
     return 0;
 }
 
+/*
+ * MSP_SET_WP (209), iNav fc_msp.c:2814-2845: the 21-byte payload is parsed in
+ * order and handed to setWaypoint().  iNav rejects a normal mission write only
+ * while the WP flight mode owns the list; an armed aircraft still uploads
+ * (fc_msp.c:2814), so there is deliberately no armed guard here.  Numbers 0
+ * and 255 are the GCS-assisted special cases (navigation/navigation.c:3679-
+ * 3700) that waypointSet() rejects because this model has no GCS assist.
+ */
 static int handleSetWp(const mspPacket_t *request, uint8_t *reply,
                        int replySize)
 {
+    const uint8_t *payload = request->payload;
+    waypoint_t wp;
+
     (void)reply;
     (void)replySize;
-    return request->dataSize == 21 ? 0 : -1;
+    if (request->dataSize != 21 || waypointSet == NULL) {
+        return -1;
+    }
+
+    wp.action = payload[1];
+    wp.lat = (int32_t)readU32(&payload[2]);
+    wp.lon = (int32_t)readU32(&payload[6]);
+    wp.alt = (int32_t)readU32(&payload[10]);
+    wp.p1 = readI16(&payload[14]);
+    wp.p2 = readI16(&payload[16]);
+    wp.p3 = readI16(&payload[18]);
+    wp.flag = payload[20];
+    return waypointSet(payload[0], &wp) ? 0 : -1;
 }
 
 static int handleSetRadarPos(const mspPacket_t *request, uint8_t *reply,
@@ -4124,12 +4154,13 @@ static int handleSetSensorAlignment(const mspPacket_t *request, uint8_t *reply,
     return sensorBusSetMagAlign(request->payload[2]) ? 0 : -1;
 }
 
+/* MSP_WP_GETINFO (20), iNav fc_msp.c:1447-1452. */
 static void writeWpGetInfo(uint8_t *reply)
 {
     reply[0] = 0;
-    reply[1] = 15; /* NAV_MAX_WAYPOINTS */
-    reply[2] = 0;  /* no mission */
-    reply[3] = 0;
+    reply[1] = NAV_MAX_WAYPOINTS;
+    reply[2] = (waypointListValid != NULL && waypointListValid()) ? 1U : 0U;
+    reply[3] = waypointCount != NULL ? (uint8_t)waypointCount() : 0U;
 }
 
 static void writeTxInfo(uint8_t *reply)
@@ -4187,16 +4218,53 @@ static void writeOutputMappingExt(uint8_t *reply)
     }
 }
 
-/* iNav fc_msp.c:1802-1816 echoes the requested waypoint number. */
+/*
+ * MSP_WP (118), iNav fc_msp.c:1802-1817 with the record source at
+ * navigation/navigation.c:3614-3666.  The default record is action RTH and
+ * flag LAST; waypoint 0 fills only lat/lon/alt (from the captured origin, in
+ * centimetres), a mission point replaces the whole record, and every other
+ * number keeps the default record.
+ */
 static int handleWaypoint(const mspPacket_t *request, uint8_t *reply,
                           int replySize)
 {
+    waypoint_t wp;
+    uint8_t wpNo;
+    int32_t latE7;
+    int32_t lonE7;
+    int32_t altMm;
+
     (void)replySize;
     if (request->dataSize < 1) {
         return -1;
     }
-    memset(reply, 0, 21);
-    reply[0] = request->payload[0];
+
+    wpNo = request->payload[0];
+    memset(&wp, 0, sizeof(wp));
+    wp.action = NAV_WP_ACTION_RTH;
+    wp.flag = NAV_WP_FLAG_LAST;
+
+    if (wpNo == 0U) {
+        if (positionGetOrigin != NULL && positionGetOriginAlt != NULL &&
+            positionGetOrigin(&latE7, &lonE7) &&
+            positionGetOriginAlt(&altMm)) {
+            wp.lat = latE7;
+            wp.lon = lonE7;
+            wp.alt = altMm / 10;
+        }
+    } else if (wpNo <= NAV_MAX_WAYPOINTS && waypointGet != NULL) {
+        (void)waypointGet(wpNo, &wp);
+    }
+
+    reply[0] = wpNo;
+    reply[1] = wp.action;
+    putU32(&reply[2], (uint32_t)wp.lat);
+    putU32(&reply[6], (uint32_t)wp.lon);
+    putU32(&reply[10], (uint32_t)wp.alt);
+    putU16(&reply[14], (uint16_t)wp.p1);
+    putU16(&reply[16], (uint16_t)wp.p2);
+    putU16(&reply[18], (uint16_t)wp.p3);
+    reply[20] = wp.flag;
     return 21;
 }
 

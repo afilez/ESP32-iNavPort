@@ -378,6 +378,7 @@ static void test_origin_accessor_and_e7_projection(void)
     gnssFix_t origin;
     int32_t lat;
     int32_t lon;
+    int32_t altMm;
     int32_t north;
     int32_t east;
 
@@ -388,6 +389,8 @@ static void test_origin_accessor_and_e7_projection(void)
     TEST_ASSERT_TRUE(positionGetOrigin(&lat, &lon));
     TEST_ASSERT_EQUAL_INT32(480000000, lat);
     TEST_ASSERT_EQUAL_INT32(110000000, lon);
+    TEST_ASSERT_TRUE(positionGetOriginAlt(&altMm));
+    TEST_ASSERT_EQUAL_INT32(500000, altMm);
     TEST_ASSERT_TRUE(positionProjectE7(480000899, 110000000, &north, &east));
     TEST_ASSERT_EQUAL_INT32(1000, north);
     TEST_ASSERT_EQUAL_INT32(0, east);
@@ -395,6 +398,7 @@ static void test_origin_accessor_and_e7_projection(void)
 
     positionInit(NULL);
     TEST_ASSERT_FALSE(positionGetOrigin(&lat, &lon));
+    TEST_ASSERT_FALSE(positionGetOriginAlt(&altMm));
     TEST_ASSERT_FALSE(positionProjectE7(0, 0, &north, &east));
 }
 
