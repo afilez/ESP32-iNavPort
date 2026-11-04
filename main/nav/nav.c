@@ -11,13 +11,11 @@
 #include <string.h>
 
 #include "fixed.h"
+#include "nav/position.h"
 #include "platform.h"
 
 #define NAV_CDEG_PER_REV      36000L
 #define NAV_CDEG_HALF_REV     18000L
-#define NAV_HOME_NORTH_CM     0
-#define NAV_HOME_EAST_CM      0
-
 #define NAV_LOW_SPEED_CMS     300
 #define NAV_MAX_BANK_DEG      30L
 #define NAV_MAX_YAW_RATE_DPS  45L
@@ -79,13 +77,29 @@ static void navClearOutput(controlSetpoint_t *out)
     memset(out, 0, sizeof(*out));
 }
 
+static void navSyncHome(void)
+{
+    int32_t latE7;
+    int32_t lonE7;
+
+    if (!positionGetOrigin(&latE7, &lonE7)) {
+        return;
+    }
+    s_home.lat = latE7;
+    s_home.lon = lonE7;
+    s_home.alt = 0;
+    s_home.action = NAV_WP_ACTION_WAYPOINT;
+    s_home.flag = NAV_WP_FLAG_HOME;
+    waypointSetHome(&s_home);
+}
+
 static void navEnterLoiter(const waypoint_t *center)
 {
     s_mode = NAV_LOITER;
     if (center != NULL) {
         s_loiterCenter = *center;
     }
-    s_loiterCenter.altMm = 0;
+    s_loiterCenter.alt = 0;
 }
 
 static void navEnterRth(void)
@@ -212,8 +226,8 @@ static void navBuildOutput(const position_t *pos, const gnssFix_t *fix,
 bool navInit(void)
 {
     memset(&s_home, 0, sizeof(s_home));
-    s_home.latE7 = NAV_HOME_NORTH_CM;
-    s_home.lonE7 = NAV_HOME_EAST_CM;
+    s_home.action = NAV_WP_ACTION_WAYPOINT;
+    s_home.flag = NAV_WP_FLAG_HOME;
     s_prevWp = s_home;
     s_loiterCenter = s_home;
     s_mode = NAV_MANUAL;
@@ -234,6 +248,7 @@ bool navSetMode(navState_t mode)
         mode != NAV_LOITER) {
         return false;
     }
+    navSyncHome();
     if (mode == NAV_WP && waypointCount() == 0U) {
         s_mode = NAV_MANUAL;
         return false;
@@ -246,11 +261,7 @@ bool navSetMode(navState_t mode)
     if (mode == NAV_WP) {
         activeIndex = waypointActiveIndex();
         if (activeIndex > 0U) {
-            (void)waypointActivate((uint16_t)(activeIndex - 1U));
-            if (waypointActive() != NULL) {
-                s_prevWp = *waypointActive();
-            }
-            (void)waypointActivate(activeIndex);
+            (void)waypointGet((uint16_t)(activeIndex - 1U), &s_prevWp);
         } else {
             s_prevWp = s_home;
         }
@@ -313,6 +324,7 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
 
     s_lossActive = false;
     positionUpdate(fix);
+    navSyncHome();
     pos = positionGet();
     if (pos == NULL || !pos->valid) {
         return;
@@ -360,6 +372,7 @@ bool navLoadWaypoints(const waypoint_t *list, uint8_t count)
         return false;
     }
 
+    navSyncHome();
     s_prevWp = s_home;
     s_lossActive = false;
     s_lossStartMs = 0U;

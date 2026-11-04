@@ -845,3 +845,60 @@ param_inav_index_check: 97 rows, unique, names known to settings.yaml, round-tri
 $ tools/target.sh build FC_C6_GY87
 sensor_converter.bin binary size 0x80630 bytes (0x7f9d0 bytes (50%) free)
 ```
+
+## [9.1] Waypoint data model migrated to iNav 8.0
+
+**Struct** (`main/nav/waypoint.h`, iNav `navigation/navigation.h:432-439`):
+
+| Field | Type | Unit / meaning |
+|---|---|---|
+| `lat` | int32 | degrees x 1e7 (E7) |
+| `lon` | int32 | degrees x 1e7 (E7) |
+| `alt` | int32 | centimetres (`fc_msp.c:1802-1817` wire unit) |
+| `p1,p2,p3` | int16 | action parameters; p3 is a flag bitfield |
+| `action` | uint8 | `navWaypointActions_e` (0x01..0x08) |
+| `flag` | uint8 | `NAV_WP_FLAG_HOME 0x48`, `NAV_WP_FLAG_LAST 0xA5` |
+
+`NAV_MAX_WAYPOINTS = 15` (`navigation.h:119-120`), down from 16.
+
+**Index/home semantics** (`navigation.c:3614-3667`): waypoint 0 is home and
+is not part of the stored mission; mission waypoints are 1..15. `waypointLoad`
+stores only the mission, activates waypoint 1, and `waypointActiveIndex()`
+returns 1-based numbers (0 when empty). `waypointGet(0)` returns the home
+record: identity position, `NAV_WP_ACTION_WAYPOINT`, `NAV_WP_FLAG_HOME`.
+`waypointInit` resets home; `waypointClear`/`waypointLoad` leave it intact.
+`nav.c` syncs that home from the captured position origin through
+`positionGetOrigin()` (replacing the `NAV_HOME_NORTH_CM/EAST_CM` local-cm
+constants) and mirrors it with `waypointSetHome()`.
+
+**E7 projection**: `positionProjectE7(lat, lon, &northCm, &eastCm)` is the only
+E7-to-local conversion; it reuses the equirectangular projection around the
+captured origin (`projectNorthCm`/`projectEastCm`) and fails when the origin is
+unset or the coordinate is out of range. `waypoint.c` bearing/distance/
+cross-track project both waypoints through it; no duplicate conversion.
+
+**Altitude boundary**: `waypointAltitudeMm()` is the single cm-to-mm conversion
+(waypoint `alt` is cm, `position_t.altMm` and the altitude controller stay mm).
+The internal mm contract is unchanged.
+
+**Consumers migrated**: `main/nav/waypoint.{h,c}` (model, list, math),
+`main/nav/position.{h,c}` (origin accessor + projection), `main/nav/nav.c`
+(home sync, 1-based previous-waypoint lookup, `alt` cm), `test/sil/sil.h`
+(no change needed), `test/sil/sil.c` (projection in leg/cross-track metrics,
+1-based indexing, home from `waypointGet(0)`), `test/sil/sil_scenarios.c`
+(E7 literals; 4497/89932/179864/179870/26980 are the exact encodings of the
+former 5000/100000/200000/300000 cm fixtures at the equator), and the specs.
+
+**Tests**: 15-point round-trip and 16th rejection, home-at-0 semantics,
+`NAV_WP_FLAG_LAST`, cm-to-mm helper, E7 projection relative to a non-zero
+origin, plus the existing geometry expectations kept in centimetres.
+
+**Commands (final)**
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 78
+$ tools/sil_run.sh
+SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
+$ tools/target.sh build FC_C6_GY87
+sensor_converter.bin binary size 0x80810 bytes (0x7f7f0 bytes (50%) free)
+```

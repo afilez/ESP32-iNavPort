@@ -290,6 +290,35 @@ const position_t *positionGet(void)
     return &s_state;
 }
 
+bool positionGetOrigin(int32_t *latE7, int32_t *lonE7)
+{
+    if (!s_originSet) {
+        return false;
+    }
+    if (latE7 != NULL) {
+        *latE7 = s_originLatE7;
+    }
+    if (lonE7 != NULL) {
+        *lonE7 = s_originLonE7;
+    }
+    return true;
+}
+
+bool positionProjectE7(int32_t latE7, int32_t lonE7, int32_t *northCm,
+                       int32_t *eastCm)
+{
+    if (!s_originSet || !coordsInRange(latE7, lonE7)) {
+        return false;
+    }
+    if (northCm != NULL) {
+        *northCm = saturateInt32(projectNorthCm(latE7));
+    }
+    if (eastCm != NULL) {
+        *eastCm = saturateInt32(projectEastCm(lonE7));
+    }
+    return true;
+}
+
 int64_t positionDistanceSqCm(const position_t *a, const position_t *b)
 {
     int64_t deltaNorth;

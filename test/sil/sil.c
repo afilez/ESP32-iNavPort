@@ -573,14 +573,29 @@ static int axisStickIndex(uint8_t axis)
 static bool positionWithinLeg(const position_t *pos, const waypoint_t *from,
                               const waypoint_t *to)
 {
-    int64_t legNorth = (int64_t)to->latE7 - (int64_t)from->latE7;
-    int64_t legEast = (int64_t)to->lonE7 - (int64_t)from->lonE7;
-    int64_t offNorth = (int64_t)pos->northCm - (int64_t)from->latE7;
-    int64_t offEast = (int64_t)pos->eastCm - (int64_t)from->lonE7;
-    int64_t lengthSq = legNorth * legNorth + legEast * legEast;
+    int32_t fromNorth;
+    int32_t fromEast;
+    int32_t toNorth;
+    int32_t toEast;
+    int64_t legNorth;
+    int64_t legEast;
+    int64_t offNorth;
+    int64_t offEast;
+    int64_t lengthSq;
     int64_t dot;
 
-    if (!pos->valid || lengthSq <= 0) {
+    if (!pos->valid ||
+        !positionProjectE7(from->lat, from->lon, &fromNorth, &fromEast) ||
+        !positionProjectE7(to->lat, to->lon, &toNorth, &toEast)) {
+        return false;
+    }
+
+    legNorth = (int64_t)toNorth - (int64_t)fromNorth;
+    legEast = (int64_t)toEast - (int64_t)fromEast;
+    offNorth = (int64_t)pos->northCm - (int64_t)fromNorth;
+    offEast = (int64_t)pos->eastCm - (int64_t)fromEast;
+    lengthSq = legNorth * legNorth + legEast * legEast;
+    if (lengthSq <= 0) {
         return false;
     }
     dot = legNorth * offNorth + legEast * offEast;
@@ -839,6 +854,23 @@ void silHostHousekeeping(void)
     s_prevNavState = state;
 }
 
+static uint8_t reachedWaypointCount(void)
+{
+    if (s_scenario == NULL || s_scenario->waypointCount == 0U) {
+        return 0U;
+    }
+    if (s_wpHoldingSeen) {
+        return s_scenario->waypointCount;
+    }
+    if (s_maxWpIndex == 0U) {
+        return 0U;
+    }
+    if (s_maxWpIndex - 1U >= s_scenario->waypointCount) {
+        return s_scenario->waypointCount;
+    }
+    return (uint8_t)(s_maxWpIndex - 1U);
+}
+
 void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
                       const attitudeSnapshot_t *attitude,
                       const controlSetpoint_t *navSetpoint, bool navValid,
@@ -1003,8 +1035,10 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
         uint16_t active = waypointActiveIndex();
 
         if (active != s_legIndex) {
-            if (s_legIndex < s_scenario->waypointCount) {
-                s_legFrom = s_scenario->waypoints[s_legIndex];
+            waypoint_t previous;
+
+            if (waypointGet(s_legIndex, &previous)) {
+                s_legFrom = previous;
             }
             s_legIndex = active;
         }
@@ -1020,25 +1054,21 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
          * completed leg and would otherwise dominate the metric.
          */
         if (position != NULL && position->valid && !waypointHolding() &&
-            active < s_scenario->waypointCount &&
+            active >= 1U && active <= s_scenario->waypointCount &&
             positionWithinLeg(position, &s_legFrom,
-                              &s_scenario->waypoints[active]) &&
+                              &s_scenario->waypoints[active - 1U]) &&
             waypointDistanceCm(position, &s_legFrom) >=
                 (int32_t)NAV_WAYPOINT_RADIUS_M * 100 &&
-            waypointDistanceCm(position, &s_scenario->waypoints[active]) >=
+            waypointDistanceCm(position, &s_scenario->waypoints[active - 1U]) >=
                 (int32_t)NAV_WAYPOINT_RADIUS_M * 100) {
             int32_t crossTrack = waypointCrossTrackCm(
-                position, &s_legFrom, &s_scenario->waypoints[active]);
+                position, &s_legFrom,
+                &s_scenario->waypoints[active - 1U]);
 
             s_crossTrackMax = maxI32(s_crossTrackMax, absI32(crossTrack));
             s_crossTrackSeen = true;
         }
-        s_waypointsReached =
-            s_wpHoldingSeen
-                ? s_scenario->waypointCount
-                : (uint8_t)(s_maxWpIndex < s_scenario->waypointCount
-                                ? s_maxWpIndex
-                                : s_scenario->waypointCount);
+        s_waypointsReached = reachedWaypointCount();
     }
     if (position != NULL && position->valid &&
         (navState == NAV_RTH || navState == NAV_LOITER) &&
@@ -1046,12 +1076,13 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
         waypoint_t home;
         int32_t distance;
 
-        memset(&home, 0, sizeof(home));
-        distance = waypointDistanceCm(position, &home);
-        if (!s_rthSeen || distance < s_rthMinCm) {
-            s_rthMinCm = distance;
+        if (waypointGet(0U, &home)) {
+            distance = waypointDistanceCm(position, &home);
+            if (!s_rthSeen || distance < s_rthMinCm) {
+                s_rthMinCm = distance;
+            }
+            s_rthSeen = true;
         }
-        s_rthSeen = true;
     }
     if (altHold != NULL && altHold->haveAltitude && imuRow != NULL &&
         imuRow->hasBaro) {
@@ -1162,10 +1193,10 @@ static bool validateScenario(const silScenario_t *scenario,
         return false;
     }
     for (uint8_t i = 0; i < scenario->waypointCount; i++) {
-        if (scenario->waypoints[i].latE7 < -900000000 ||
-            scenario->waypoints[i].latE7 > 900000000 ||
-            scenario->waypoints[i].lonE7 < -1800000000 ||
-            scenario->waypoints[i].lonE7 > 1800000000) {
+        if (scenario->waypoints[i].lat < -900000000 ||
+            scenario->waypoints[i].lat > 900000000 ||
+            scenario->waypoints[i].lon < -1800000000 ||
+            scenario->waypoints[i].lon > 1800000000) {
             setFailure(result, SIL_FAIL_INVALID_SCENARIO,
                        "waypoint coordinate out of range");
             return false;
@@ -1219,15 +1250,7 @@ static void evaluate(void)
      * the last 100 Hz telemetry sample, so derive the count here instead of
      * relying on the last control tick.
      */
-    if (s_scenario->waypointCount == 0U) {
-        s_result->waypointsReached = 0U;
-    } else if (s_wpHoldingSeen) {
-        s_result->waypointsReached = s_scenario->waypointCount;
-    } else {
-        s_result->waypointsReached =
-            s_maxWpIndex < s_scenario->waypointCount ? s_maxWpIndex
-                                                     : s_scenario->waypointCount;
-    }
+    s_result->waypointsReached = reachedWaypointCount();
     s_waypointsReached = s_result->waypointsReached;
 
     s_result->attValidSamples = s_attValidSamples;

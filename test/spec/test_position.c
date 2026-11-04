@@ -373,6 +373,31 @@ static void test_extreme_coordinates_no_overflow(void)
     TEST_ASSERT_EQUAL_INT64(INT64_MAX, positionDistanceSqCm(&a, &b));
 }
 
+static void test_origin_accessor_and_e7_projection(void)
+{
+    gnssFix_t origin;
+    int32_t lat;
+    int32_t lon;
+    int32_t north;
+    int32_t east;
+
+    makeFix(&origin, 480000000, 110000000, 500000, 1000U, true);
+    s_nowMs = 1000U;
+    positionInit(&origin);
+
+    TEST_ASSERT_TRUE(positionGetOrigin(&lat, &lon));
+    TEST_ASSERT_EQUAL_INT32(480000000, lat);
+    TEST_ASSERT_EQUAL_INT32(110000000, lon);
+    TEST_ASSERT_TRUE(positionProjectE7(480000899, 110000000, &north, &east));
+    TEST_ASSERT_EQUAL_INT32(1000, north);
+    TEST_ASSERT_EQUAL_INT32(0, east);
+    TEST_ASSERT_FALSE(positionProjectE7(900000001, 0, &north, &east));
+
+    positionInit(NULL);
+    TEST_ASSERT_FALSE(positionGetOrigin(&lat, &lon));
+    TEST_ASSERT_FALSE(positionProjectE7(0, 0, &north, &east));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -389,5 +414,6 @@ int main(void)
     RUN_TEST(test_glitch_rejected);
     RUN_TEST(test_out_of_range_fix_rejected);
     RUN_TEST(test_extreme_coordinates_no_overflow);
+    RUN_TEST(test_origin_accessor_and_e7_projection);
     return UNITY_END();
 }

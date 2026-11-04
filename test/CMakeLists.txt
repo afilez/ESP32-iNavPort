@@ -1185,6 +1185,7 @@ add_test(NAME test_position COMMAND test_position)
 add_executable(test_waypoint
     spec/test_waypoint.c
     ${CMAKE_SOURCE_DIR}/../main/nav/waypoint.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/position.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )

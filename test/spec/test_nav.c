@@ -2,7 +2,8 @@
  * N5 navigation state machine host tests.
  *
  * Contract: docs/fc/components/n5-nav-fsm.md section 7.
- * Local positions and waypoints are centimetres north/east.
+ * Local positions are centimetres north/east; waypoints are iNav-style E7
+ * coordinates projected around the captured origin.
  */
 
 #include "unity.h"
@@ -57,8 +58,9 @@ static waypoint_t makeWaypoint(int32_t northCm, int32_t eastCm)
     waypoint_t wp;
 
     memset(&wp, 0, sizeof(wp));
-    wp.latE7 = northCm;
-    wp.lonE7 = eastCm;
+    wp.lat = cmToE7(northCm);
+    wp.lon = cmToE7(eastCm);
+    wp.action = NAV_WP_ACTION_WAYPOINT;
     return wp;
 }
 
@@ -165,7 +167,7 @@ static void test_waypoint_advance(void)
     navUpdate(&s_fix, &att, NULL, &out);
 
     TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
-    TEST_ASSERT_EQUAL_UINT16(1U, waypointActiveIndex());
+    TEST_ASSERT_EQUAL_UINT16(2U, waypointActiveIndex());
     TEST_ASSERT_FALSE(waypointHolding());
     TEST_ASSERT_TRUE(out.valid);
 }

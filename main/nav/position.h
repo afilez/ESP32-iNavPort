@@ -70,6 +70,20 @@ void positionUpdate(const gnssFix_t *fix);
 const position_t *positionGet(void);
 
 /*
+ * Copy the captured origin (home) in E7.  NULL outputs are ignored.  Returns
+ * false while no origin has been captured.
+ */
+bool positionGetOrigin(int32_t *latE7, int32_t *lonE7);
+
+/*
+ * Project an E7 coordinate onto the local tangent plane around the captured
+ * origin.  Returns false when the origin is not set or the coordinate is out
+ * of range.  This is the only E7-to-local conversion in the navigation code.
+ */
+bool positionProjectE7(int32_t latE7, int32_t lonE7, int32_t *northCm,
+                       int32_t *eastCm);
+
+/*
  * Squared distance in cm^2.  The result saturates at INT64_MAX for extreme
  * positions; below the 1000 km contract it never overflows.  NULL arguments
  * return 0.

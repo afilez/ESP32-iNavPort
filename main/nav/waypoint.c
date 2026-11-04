@@ -2,9 +2,9 @@
  * N4 - waypoint math and fixed-capacity waypoint list.
  *
  * Contract: docs/fc/components/n4-waypoint.md sections 3, 4 and 5.
- * Local-frame units follow docs/fc/02-coordinate-and-units.md:
- * north/east centimetres, centidegree bearings, centimetre distances.
- * All arithmetic is integer.
+ * Waypoints are iNav E7 coordinates projected onto the local tangent plane by
+ * nav/position.c; north/east centimetres, centidegree bearings, centimetre
+ * distances.  All arithmetic is integer.
  */
 
 #include "nav/waypoint.h"
@@ -17,8 +17,10 @@
 #define SQRT_LIMIT 3037000499LL
 #define CDEG_FULL 36000L
 #define CM_PER_M 100LL
+#define MM_PER_CM 10LL
 
-static waypoint_t s_waypoints[NAV_MAX_WAYPOINTS];
+static waypoint_t s_mission[NAV_MAX_WAYPOINTS];
+static waypoint_t s_home;
 static uint16_t s_count;
 static uint16_t s_active;
 static bool s_holding;
@@ -148,14 +150,27 @@ static bool positionUsable(const position_t *pos)
     return pos != NULL && pos->valid;
 }
 
-static int64_t northTo(const position_t *from, const waypoint_t *to)
+static bool waypointNorthEast(const waypoint_t *wp, int32_t *northCm,
+                              int32_t *eastCm)
 {
-    return (int64_t)to->latE7 - (int64_t)from->northCm;
+    if (wp == NULL) {
+        return false;
+    }
+    return positionProjectE7(wp->lat, wp->lon, northCm, eastCm);
 }
 
-static int64_t eastTo(const position_t *from, const waypoint_t *to)
+static bool offsetTo(const position_t *from, const waypoint_t *to,
+                     int64_t *north, int64_t *east)
 {
-    return (int64_t)to->lonE7 - (int64_t)from->eastCm;
+    int32_t wpNorth;
+    int32_t wpEast;
+
+    if (!waypointNorthEast(to, &wpNorth, &wpEast)) {
+        return false;
+    }
+    *north = (int64_t)wpNorth - (int64_t)from->northCm;
+    *east = (int64_t)wpEast - (int64_t)from->eastCm;
+    return true;
 }
 
 int32_t waypointBearingCdeg(const position_t *from, const waypoint_t *to)
@@ -166,12 +181,11 @@ int32_t waypointBearingCdeg(const position_t *from, const waypoint_t *to)
     q15_t x;
     q15_t y;
 
-    if (!positionUsable(from) || to == NULL) {
+    if (!positionUsable(from) || to == NULL ||
+        !offsetTo(from, to, &north, &east)) {
         return 0;
     }
 
-    north = northTo(from, to);
-    east = eastTo(from, to);
     scale = absS64(north);
     if (absS64(east) > scale) {
         scale = absS64(east);
@@ -190,18 +204,20 @@ int32_t waypointDistanceCm(const position_t *from, const waypoint_t *to)
     int64_t north;
     int64_t east;
 
-    if (!positionUsable(from) || to == NULL) {
+    if (!positionUsable(from) || to == NULL ||
+        !offsetTo(from, to, &north, &east)) {
         return 0;
     }
-
-    north = northTo(from, to);
-    east = eastTo(from, to);
     return sqrtI64(distanceSqSat(north, east));
 }
 
 int32_t waypointCrossTrackCm(const position_t *pos, const waypoint_t *from,
                              const waypoint_t *to)
 {
+    int32_t fromNorth;
+    int32_t fromEast;
+    int32_t toNorth;
+    int32_t toEast;
     int64_t legNorth;
     int64_t legEast;
     int64_t offNorth;
@@ -214,15 +230,19 @@ int32_t waypointCrossTrackCm(const position_t *pos, const waypoint_t *from,
     if (!positionUsable(pos) || from == NULL || to == NULL) {
         return 0;
     }
+    if (!waypointNorthEast(from, &fromNorth, &fromEast) ||
+        !waypointNorthEast(to, &toNorth, &toEast)) {
+        return 0;
+    }
 
-    legNorth = (int64_t)to->latE7 - (int64_t)from->latE7;
-    legEast = (int64_t)to->lonE7 - (int64_t)from->lonE7;
+    legNorth = (int64_t)toNorth - (int64_t)fromNorth;
+    legEast = (int64_t)toEast - (int64_t)fromEast;
     if (legNorth == 0 && legEast == 0) {
         return waypointDistanceCm(pos, from);
     }
 
-    offNorth = (int64_t)pos->northCm - (int64_t)from->latE7;
-    offEast = (int64_t)pos->eastCm - (int64_t)from->lonE7;
+    offNorth = (int64_t)pos->northCm - (int64_t)fromNorth;
+    offEast = (int64_t)pos->eastCm - (int64_t)fromEast;
     lengthCm = sqrtI64(distanceSqSat(legNorth, legEast));
 
     first = satMulS64(legNorth, offEast);
@@ -243,9 +263,20 @@ bool waypointReached(const position_t *pos, const waypoint_t *wp,
     return (int64_t)waypointDistanceCm(pos, wp) <= limitCm;
 }
 
+int32_t waypointAltitudeMm(const waypoint_t *wp)
+{
+    if (wp == NULL) {
+        return 0;
+    }
+    return saturateI32((int64_t)wp->alt * MM_PER_CM);
+}
+
 void waypointInit(void)
 {
-    memset(s_waypoints, 0, sizeof(s_waypoints));
+    memset(s_mission, 0, sizeof(s_mission));
+    memset(&s_home, 0, sizeof(s_home));
+    s_home.action = NAV_WP_ACTION_WAYPOINT;
+    s_home.flag = NAV_WP_FLAG_HOME;
     s_count = 0U;
     s_active = 0U;
     s_holding = false;
@@ -264,7 +295,7 @@ bool waypointLoad(const waypoint_t *waypoints, uint16_t count)
         return true;
     }
 
-    memcpy(s_waypoints, waypoints, (size_t)count * sizeof(s_waypoints[0]));
+    memcpy(s_mission, waypoints, (size_t)count * sizeof(s_mission[0]));
     s_count = count;
     s_active = 0U;
     s_holding = false;
@@ -273,7 +304,7 @@ bool waypointLoad(const waypoint_t *waypoints, uint16_t count)
 
 void waypointClear(void)
 {
-    memset(s_waypoints, 0, sizeof(s_waypoints));
+    memset(s_mission, 0, sizeof(s_mission));
     s_count = 0U;
     s_active = 0U;
     s_holding = false;
@@ -286,15 +317,18 @@ uint16_t waypointCount(void)
 
 uint16_t waypointActiveIndex(void)
 {
-    return s_active;
+    if (s_count == 0U) {
+        return 0U;
+    }
+    return (uint16_t)(s_active + 1U);
 }
 
-bool waypointActivate(uint16_t index)
+bool waypointActivate(uint16_t wpNumber)
 {
-    if (index >= s_count) {
+    if (wpNumber == 0U || wpNumber > s_count) {
         return false;
     }
-    s_active = index;
+    s_active = (uint16_t)(wpNumber - 1U);
     s_holding = false;
     return true;
 }
@@ -304,7 +338,35 @@ const waypoint_t *waypointActive(void)
     if (s_count == 0U) {
         return NULL;
     }
-    return &s_waypoints[s_active];
+    return &s_mission[s_active];
+}
+
+bool waypointGet(uint16_t wpNumber, waypoint_t *out)
+{
+    if (out == NULL) {
+        return false;
+    }
+    if (wpNumber == 0U) {
+        *out = s_home;
+        return true;
+    }
+    if (wpNumber > s_count) {
+        return false;
+    }
+    *out = s_mission[wpNumber - 1U];
+    return true;
+}
+
+const waypoint_t *waypointHome(void)
+{
+    return &s_home;
+}
+
+void waypointSetHome(const waypoint_t *home)
+{
+    if (home != NULL) {
+        s_home = *home;
+    }
 }
 
 bool waypointAdvance(const position_t *pos, uint16_t radiusM)
@@ -314,7 +376,7 @@ bool waypointAdvance(const position_t *pos, uint16_t radiusM)
     if (s_count == 0U) {
         return false;
     }
-    active = &s_waypoints[s_active];
+    active = &s_mission[s_active];
     if (!waypointReached(pos, active, radiusM)) {
         return false;
     }
@@ -338,7 +400,7 @@ int32_t waypointActiveBearingCdeg(const position_t *pos)
     if (s_count == 0U) {
         return 0;
     }
-    return waypointBearingCdeg(pos, &s_waypoints[s_active]);
+    return waypointBearingCdeg(pos, &s_mission[s_active]);
 }
 
 int32_t waypointActiveDistanceCm(const position_t *pos)
@@ -346,5 +408,5 @@ int32_t waypointActiveDistanceCm(const position_t *pos)
     if (s_count == 0U) {
         return 0;
     }
-    return waypointDistanceCm(pos, &s_waypoints[s_active]);
+    return waypointDistanceCm(pos, &s_mission[s_active]);
 }

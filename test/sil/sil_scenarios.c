@@ -14,23 +14,31 @@
 
 #define SIL_PATH(name, kind) SIL_SCENARIO_DIR "/" name "." kind ".csv"
 
+/* E7 coordinates relative to the scenario origin at (0, 0); alt in cm. */
 static const waypoint_t s_gnssTrackWaypoints[] = {
-    { 5000, 0, 0 }
+    { .lat = 4497, .lon = 0, .alt = 0,
+      .action = NAV_WP_ACTION_WAYPOINT, .flag = NAV_WP_FLAG_LAST }
 };
 
 static const waypoint_t s_nav1kmWaypoints[] = {
-    { 100000, 0, 0 }
+    { .lat = 89932, .lon = 0, .alt = 0,
+      .action = NAV_WP_ACTION_WAYPOINT, .flag = NAV_WP_FLAG_LAST }
 };
 
 static const waypoint_t s_nav4wpWaypoints[] = {
-    { 200000, 0, 0 },
-    { 200000, 200000, 0 },
-    { 0, 200000, 0 },
-    { 0, 0, 0 }
+    { .lat = 179864, .lon = 0, .alt = 0,
+      .action = NAV_WP_ACTION_WAYPOINT, .flag = 0 },
+    { .lat = 179864, .lon = 179870, .alt = 0,
+      .action = NAV_WP_ACTION_WAYPOINT, .flag = 0 },
+    { .lat = 0, .lon = 179870, .alt = 0,
+      .action = NAV_WP_ACTION_WAYPOINT, .flag = 0 },
+    { .lat = 0, .lon = 0, .alt = 0,
+      .action = NAV_WP_ACTION_WAYPOINT, .flag = NAV_WP_FLAG_LAST }
 };
 
 static const waypoint_t s_closedLoopWaypoints[] = {
-    { 30000, 0, 0 }
+    { .lat = 26980, .lon = 0, .alt = 0,
+      .action = NAV_WP_ACTION_WAYPOINT, .flag = NAV_WP_FLAG_LAST }
 };
 
 static const silScenarioEntry_t s_scenarios[] = {
