@@ -8,13 +8,37 @@
  */
 #include "unity.h"
 
+#include "config/feature_map.h"
 #include "config/param.h"
+#include "config/pg.h"
 #include "fc/rc_modes.h"
+#include "fc/runtime_config.h"
 #include "rx/rx.h"
 
 #include <string.h>
 
 static rcChannels_t s_rx;
+
+/*
+ * Production doubles for the three modules test_rc_modes does not link:
+ * rcControlsConfig (config/pg.c), the ARM authority (rc/rc_output.c) and the
+ * receiver throttle floor (rx/rx.c).  rc_modes.c declares each one weak, so
+ * these strong definitions win in this executable.
+ */
+rcControlsConfig_t rcControlsConfig;
+
+static bool s_armed;
+static uint16_t s_mincheck = 885u;
+
+bool rcOutputIsArmed(void)
+{
+    return s_armed;
+}
+
+uint16_t rxConfigMincheck(void)
+{
+    return s_mincheck;
+}
 
 const rcChannels_t *rxGetChannels(void)
 {
@@ -63,6 +87,13 @@ void setUp(void)
     TEST_ASSERT_TRUE(paramInit());
     clearRx();
     TEST_ASSERT_TRUE(rcModesInit());
+    stateFlags = 0;
+    s_armed = false;
+    s_mincheck = 885u;
+    memset(&rcControlsConfig, 0, sizeof(rcControlsConfig));
+    rcControlsConfig.airmodeHandlingType = AIRMODE_STICK_CENTER;
+    rcControlsConfig.airmodeThrottleThreshold = 1150u;
+    featureClearAll();
 }
 
 void tearDown(void)
@@ -628,6 +659,184 @@ static void test_condition_clear(void)
                             rcModesUsedConditionCount());
 }
 
+/* Refresh the box mask, then run the airmode derivation on it. */
+static void updateAirmode(void)
+{
+    updateActivatedModes();
+    processAirmode();
+}
+
+static void test_airmode_airplane_box_sets_and_clears_state(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXAIRMODE, 0, 0, 48);
+    stateFlags = AIRPLANE;
+
+    setAux(0, 1500);
+    updateAirmode();
+    TEST_ASSERT_TRUE(STATE(AIRMODE_ACTIVE));
+
+    setAux(0, 899);
+    updateAirmode();
+    TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
+}
+
+/*
+ * Airplane uses only the feature-or-box rule: the handling type and the
+ * throttle threshold must not influence it.
+ */
+static void test_airmode_airplane_ignores_handling_and_threshold(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXAIRMODE, 0, 0, 48);
+    stateFlags = AIRPLANE;
+    rcControlsConfig.airmodeHandlingType = AIRMODE_THROTTLE_THRESHOLD;
+    rcControlsConfig.airmodeThrottleThreshold = 2000u;
+    s_armed = false;
+    s_rx.us[2] = 1000;
+
+    setAux(0, 1500);
+    updateAirmode();
+    TEST_ASSERT_TRUE(STATE(AIRMODE_ACTIVE));
+
+    setAux(0, 899);
+    updateAirmode();
+    TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
+
+    featureSet(FEATURE_AIRMODE);
+    updateAirmode();
+    TEST_ASSERT_TRUE(STATE(AIRMODE_ACTIVE));
+}
+
+/*
+ * fc_main runs processAirmode() before rcModesUpdateActivated(), as iNav
+ * fc_core.c:660-662 does, so the first tick after the box moves still sees
+ * the previous mask.
+ */
+static void test_airmode_reads_the_previous_box_mask(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXAIRMODE, 0, 0, 48);
+    stateFlags = AIRPLANE;
+    setAux(0, 1500);
+
+    processAirmode();
+    TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
+
+    rcModesUpdateActivated(&s_rx);
+    processAirmode();
+    TEST_ASSERT_TRUE(STATE(AIRMODE_ACTIVE));
+}
+
+static void test_airmode_multirotor_threshold_state_machine(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXAIRMODE, 0, 0, 48);
+    stateFlags = MULTIROTOR;
+    rcControlsConfig.airmodeHandlingType = AIRMODE_THROTTLE_THRESHOLD;
+    rcControlsConfig.airmodeThrottleThreshold = 1150u;
+    setAux(0, 1500);
+
+    s_armed = false;
+    s_rx.us[2] = 1200;
+    updateAirmode();
+    TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
+
+    s_armed = true;
+    s_rx.us[2] = 1100;
+    updateAirmode();
+    TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
+
+    /* 800 is clamped to mincheck 885 before the threshold comparison. */
+    s_rx.us[2] = 800;
+    updateAirmode();
+    TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
+
+    s_rx.us[2] = 1200;
+    updateAirmode();
+    TEST_ASSERT_TRUE(STATE(AIRMODE_ACTIVE));
+
+    /* Once active it latches: a lower throttle does not disable it. */
+    s_rx.us[2] = 1000;
+    updateAirmode();
+    TEST_ASSERT_TRUE(STATE(AIRMODE_ACTIVE));
+
+    s_armed = false;
+    updateAirmode();
+    TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
+
+    s_armed = true;
+    updateAirmode();
+    TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
+
+    s_rx.us[2] = 1200;
+    updateAirmode();
+    TEST_ASSERT_TRUE(STATE(AIRMODE_ACTIVE));
+
+    setAux(0, 899);
+    updateAirmode();
+    TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
+
+    /* The feature bit is the other switch in the same rule. */
+    featureSet(FEATURE_AIRMODE);
+    updateAirmode();
+    TEST_ASSERT_TRUE(STATE(AIRMODE_ACTIVE));
+
+    featureClearAll();
+    updateAirmode();
+    TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
+}
+
+static void test_airmode_multirotor_stick_center_uses_switch(void)
+{
+    clearAllConditions();
+    stateFlags = MULTIROTOR;
+    rcControlsConfig.airmodeHandlingType = AIRMODE_STICK_CENTER;
+    rcControlsConfig.airmodeThrottleThreshold = 2000u;
+    s_armed = false;
+    s_rx.us[2] = 1000;
+
+    updateAirmode();
+    TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
+
+    featureSet(FEATURE_AIRMODE);
+    updateAirmode();
+    TEST_ASSERT_TRUE(STATE(AIRMODE_ACTIVE));
+
+    featureClearAll();
+    setCondition(0, BOXAIRMODE, 0, 0, 48);
+    setAux(0, 1500);
+    updateAirmode();
+    TEST_ASSERT_TRUE(STATE(AIRMODE_ACTIVE));
+
+    setAux(0, 899);
+    updateAirmode();
+    TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
+
+    rcControlsConfig.airmodeHandlingType = AIRMODE_STICK_CENTER_ONCE;
+    updateAirmode();
+    TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
+
+    featureSet(FEATURE_AIRMODE);
+    updateAirmode();
+    TEST_ASSERT_TRUE(STATE(AIRMODE_ACTIVE));
+}
+
+static void test_airmode_multirotor_unknown_handling_disables(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXAIRMODE, 0, 0, 48);
+    stateFlags = MULTIROTOR;
+    rcControlsConfig.airmodeHandlingType = 3u;
+    s_armed = true;
+    s_rx.us[2] = 2000;
+    featureSet(FEATURE_AIRMODE);
+
+    setAux(0, 1500);
+    updateAirmode();
+    TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -657,5 +866,11 @@ int main(void)
     RUN_TEST(test_nav_over_angle_only_when_valid);
     RUN_TEST(test_operator_is_applied_per_box);
     RUN_TEST(test_condition_clear);
+    RUN_TEST(test_airmode_airplane_box_sets_and_clears_state);
+    RUN_TEST(test_airmode_airplane_ignores_handling_and_threshold);
+    RUN_TEST(test_airmode_reads_the_previous_box_mask);
+    RUN_TEST(test_airmode_multirotor_threshold_state_machine);
+    RUN_TEST(test_airmode_multirotor_stick_center_uses_switch);
+    RUN_TEST(test_airmode_multirotor_unknown_handling_disables);
     return UNITY_END();
 }

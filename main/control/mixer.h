@@ -166,8 +166,8 @@ void mixerConfigParamsStore(void);
 /*
  * Derive the platform runtime states from the active mixer profile:
  * iNav flight/mixer.c:160-185, restricted to the states this firmware
- * declares.  PLATFORM_AIRPLANE sets FIXED_WING_LEGACY and AIRPLANE; every
- * other platform clears both.
+ * declares.  PLATFORM_AIRPLANE sets FIXED_WING_LEGACY and AIRPLANE;
+ * PLATFORM_MULTIROTOR sets MULTIROTOR; every other platform clears all three.
  */
 void mixerUpdateStateFlags(void);
 extern servoParam_t servoParams[MAX_SUPPORTED_SERVOS];

@@ -18,12 +18,24 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "config/feature_map.h"
 #include "config/param.h"
+#include "config/pg.h"
+#include "fc/runtime_config.h"
 #include "rx/rx.h"
 
 /* Reduced host targets link rc_modes without the receiver service. */
 extern const rcChannels_t *rxGetChannels(void) __attribute__((weak));
 extern uint16_t rxGetChannelValue(uint8_t channel) __attribute__((weak));
+extern uint16_t rxConfigMincheck(void) __attribute__((weak));
+extern bool rcOutputIsArmed(void) __attribute__((weak));
+extern uint32_t stateFlags __attribute__((weak));
+extern bool feature(uint32_t mask) __attribute__((weak));
+extern rcControlsConfig_t rcControlsConfig __attribute__((weak));
+
+/* iNav THROTTLE channel index (AETR order) and rx.c:72 default. */
+#define AIRMODE_THROTTLE_CHANNEL 2u
+#define AIRMODE_RX_MIN_DEFAULT_US 885u
 
 #define RC_MODES_PARAM_NAME_SIZE 40
 
@@ -296,6 +308,109 @@ bool IS_RC_MODE_ACTIVE(boxId_e boxId)
         return false;
     }
     return (s_boxMask & ((uint32_t)1u << boxId)) != 0;
+}
+
+static bool airmodeFeatureOn(void)
+{
+    return feature != NULL && feature(FEATURE_AIRMODE);
+}
+
+static bool airmodeBoxOn(void)
+{
+    return IS_RC_MODE_ACTIVE(BOXAIRMODE);
+}
+
+static bool airmodeFeatureOrBox(void)
+{
+    return airmodeFeatureOn() || airmodeBoxOn();
+}
+
+static const rcControlsConfig_t *airmodeConfig(void)
+{
+    return (const void *)&rcControlsConfig != NULL ? &rcControlsConfig : NULL;
+}
+
+/*
+ * iNav reads rcCommand[THROTTLE] (fc_core.c:415), derived from
+ * rxGetChannelValue(THROTTLE) constrained to [rxConfig.mincheck, 2000]
+ * (rc_controls.c:134-140).  This firmware has no separate rcCommand store, so
+ * the same clamp is applied directly to the incoming throttle channel.
+ */
+static uint16_t airmodeThrottleUs(void)
+{
+    const rcChannels_t *rc = rxGetChannels != NULL ? rxGetChannels() : NULL;
+    uint16_t mincheck;
+    uint16_t value;
+
+    if (rc == NULL || AIRMODE_THROTTLE_CHANNEL >= rc->count) {
+        return 0;
+    }
+    mincheck = rxConfigMincheck != NULL ? rxConfigMincheck()
+                                        : AIRMODE_RX_MIN_DEFAULT_US;
+    value = rc->us[AIRMODE_THROTTLE_CHANNEL];
+    if (value < mincheck) {
+        value = mincheck;
+    }
+    if (value > RC_CHANNEL_MAX_US) {
+        value = RC_CHANNEL_MAX_US;
+    }
+    return value;
+}
+
+static void processAirmodeAirplane(void)
+{
+    /* iNav fc/rc_modes.c:62-68. */
+    if (airmodeFeatureOrBox()) {
+        ENABLE_STATE(AIRMODE_ACTIVE);
+    } else {
+        DISABLE_STATE(AIRMODE_ACTIVE);
+    }
+}
+
+static void processAirmodeMultirotor(void)
+{
+    /* iNav fc/rc_modes.c:70-108. */
+    const rcControlsConfig_t *config = airmodeConfig();
+    uint8_t handling = config != NULL ? config->airmodeHandlingType
+                                      : (uint8_t)AIRMODE_STICK_CENTER;
+
+    if (handling == AIRMODE_STICK_CENTER ||
+        handling == AIRMODE_STICK_CENTER_ONCE) {
+        if (airmodeFeatureOrBox()) {
+            ENABLE_STATE(AIRMODE_ACTIVE);
+        } else {
+            DISABLE_STATE(AIRMODE_ACTIVE);
+        }
+    } else if (handling == AIRMODE_THROTTLE_THRESHOLD) {
+        uint16_t threshold =
+            config != NULL ? config->airmodeThrottleThreshold : 1150u;
+        bool armed = rcOutputIsArmed != NULL && rcOutputIsArmed();
+
+        if (!armed) {
+            /* Disarm disables airmode immediately. */
+            DISABLE_STATE(AIRMODE_ACTIVE);
+        } else if (!STATE(AIRMODE_ACTIVE) &&
+                   airmodeThrottleUs() > threshold && airmodeFeatureOrBox()) {
+            /* Only after ARMED and the throttle rises above the threshold. */
+            ENABLE_STATE(AIRMODE_ACTIVE);
+        } else if (STATE(AIRMODE_ACTIVE) && !airmodeFeatureOn() &&
+                   !airmodeBoxOn()) {
+            /* Turning the box/feature off also turns airmode off. */
+            DISABLE_STATE(AIRMODE_ACTIVE);
+        }
+    } else {
+        DISABLE_STATE(AIRMODE_ACTIVE);
+    }
+}
+
+void processAirmode(void)
+{
+    /* iNav fc/rc_modes.c:110-118: only these two platforms derive the bit. */
+    if (STATE(AIRPLANE)) {
+        processAirmodeAirplane();
+    } else if (STATE(MULTIROTOR)) {
+        processAirmodeMultirotor();
+    }
 }
 
 bool isFwAutoModeActive(boxId_e mode)

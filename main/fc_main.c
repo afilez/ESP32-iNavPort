@@ -703,6 +703,12 @@ static void controlSlot(void *arg)
     if (attitudeGetSnapshot(&attitude)) {
         attitudePtr = &attitude;
     }
+    /*
+     * iNav fc_core.c:660-662: processAirmode() runs before
+     * updateActivatedModes(), so STATE(AIRMODE_ACTIVE) sees the previous
+     * tick's IS_RC_MODE_ACTIVE(BOXAIRMODE) result.
+     */
+    processAirmode();
     rcModesUpdateActivated(rc);
     logicConditionUpdateTask(nowMs);
     fcApplyModeSwitch(fcNavSolutionValid());

@@ -87,6 +87,7 @@ static void test_airplane_platform_sets_both_states(void)
 
     TEST_ASSERT_TRUE(STATE(AIRPLANE));
     TEST_ASSERT_TRUE(STATE(FIXED_WING_LEGACY));
+    TEST_ASSERT_FALSE(STATE(MULTIROTOR));
 }
 
 static void test_multicopter_platform_clears_both_states(void)
@@ -98,6 +99,19 @@ static void test_multicopter_platform_clears_both_states(void)
 
     TEST_ASSERT_FALSE(STATE(AIRPLANE));
     TEST_ASSERT_FALSE(STATE(FIXED_WING_LEGACY));
+    TEST_ASSERT_TRUE(STATE(MULTIROTOR));
+}
+
+static void test_other_platform_clears_multirotor(void)
+{
+    setPlatform(PLATFORM_MULTIROTOR);
+    mixerUpdateStateFlags();
+    TEST_ASSERT_TRUE(STATE(MULTIROTOR));
+
+    setPlatform(PLATFORM_HELICOPTER);
+    mixerUpdateStateFlags();
+    TEST_ASSERT_FALSE(STATE(MULTIROTOR));
+    TEST_ASSERT_FALSE(STATE(AIRPLANE));
 }
 
 static void test_platform_switch_back_sets_states_again(void)
@@ -111,6 +125,7 @@ static void test_platform_switch_back_sets_states_again(void)
 
     TEST_ASSERT_TRUE(STATE(AIRPLANE));
     TEST_ASSERT_TRUE(STATE(FIXED_WING_LEGACY));
+    TEST_ASSERT_FALSE(STATE(MULTIROTOR));
 }
 
 static void test_autotune_wins_over_both_trims(void)
@@ -155,6 +170,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_airplane_platform_sets_both_states);
     RUN_TEST(test_multicopter_platform_clears_both_states);
+    RUN_TEST(test_other_platform_clears_multirotor);
     RUN_TEST(test_platform_switch_back_sets_states_again);
     RUN_TEST(test_autotune_wins_over_both_trims);
     RUN_TEST(test_servo_autotrim_wins_over_level_trim);

@@ -44,6 +44,17 @@ typedef enum {
 
 #define RC_MODES_BOX_COUNT 14
 
+/*
+ * iNav 8.0 fc/rc_controls.h:78-82 airmodeHandlingType_e.  The stored value is
+ * the enum index, shared with the airmode_type parameter projection in
+ * rcControlsConfig.airmodeHandlingType.
+ */
+typedef enum {
+    AIRMODE_STICK_CENTER = 0,
+    AIRMODE_THROTTLE_THRESHOLD,
+    AIRMODE_STICK_CENTER_ONCE
+} airmodeHandlingType_e;
+
 #define CHANNEL_RANGE_MIN        900
 #define CHANNEL_RANGE_MAX        2100
 #define CHANNEL_RANGE_STEP_WIDTH 25
@@ -125,6 +136,14 @@ void updateActivatedModes(void);
 void rcModesUpdateActivated(const rcChannels_t *rc);
 
 bool IS_RC_MODE_ACTIVE(boxId_e boxId);
+
+/*
+ * Derive STATE(AIRMODE_ACTIVE) from the platform and the AIRMODE box/feature.
+ * Ported branch for branch from iNav fc/rc_modes.c:62-118.  It reads the box
+ * mask from the previous evaluation, matching iNav fc_core.c:660-662 where
+ * processAirmode() runs immediately before updateActivatedModes().
+ */
+void processAirmode(void);
 
 /*
  * Fixed-wing auto-mode priority (iNav fc/rc_modes.c:122-134):

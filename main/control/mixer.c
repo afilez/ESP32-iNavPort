@@ -79,11 +79,15 @@ void mixerUpdateStateFlags(void)
 
     DISABLE_STATE(FIXED_WING_LEGACY);
     DISABLE_STATE(AIRPLANE);
+    DISABLE_STATE(MULTIROTOR);
 
     if (mixerProfiles[profile].mixer_config.platformType ==
         PLATFORM_AIRPLANE) {
         ENABLE_STATE(FIXED_WING_LEGACY);
         ENABLE_STATE(AIRPLANE);
+    } else if (mixerProfiles[profile].mixer_config.platformType ==
+               PLATFORM_MULTIROTOR) {
+        ENABLE_STATE(MULTIROTOR);
     }
 }
 

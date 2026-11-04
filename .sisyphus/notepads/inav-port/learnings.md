@@ -494,3 +494,65 @@ param_inav_index_check: 96 rows, unique, names known to settings.yaml, round-tri
 $ tools/target.sh build FC_C6_GY87
 sensor_converter.bin binary size 0x7f470 bytes (no compiler warnings)
 ```
+
+## [3.2] AIRMODE_ACTIVE from the box/feature and the throttle rule
+
+**State bits.** `main/fc/runtime_config.h` now declares `AIRMODE_ACTIVE = (1 << 15)`
+and `MULTIROTOR = (1 << 18)` at iNav's exact positions
+(`fc/runtime_config.h:139,141`).
+
+**Platform producer.** `mixerUpdateStateFlags()` clears
+`FIXED_WING_LEGACY`, `AIRPLANE` and `MULTIROTOR`; `PLATFORM_AIRPLANE` sets the
+first two, `PLATFORM_MULTIROTOR` sets `MULTIROTOR`, every other platform leaves
+all three clear (`flight/mixer.c:160-185`; this tree only maps
+`PLATFORM_MULTIROTOR`, tricopter/helicopter stay clear).
+
+**Airmode branch table** (`processAirmode()` in `main/fc/rc_modes.c`,
+`fc/rc_modes.c:62-118`):
+
+| Platform | `airmodeHandlingType` | Rule | Bit |
+|---|---|---|---|
+| `AIRPLANE` | any | `feature(FEATURE_AIRMODE) \|\| BOXAIRMODE` | enable, else disable |
+| `MULTIROTOR` | `STICK_CENTER` / `STICK_CENTER_ONCE` | same feature-or-box rule | enable, else disable |
+| `MULTIROTOR` | `THROTTLE_THRESHOLD` | disarm -> disable; armed && !active && throttle > threshold && feature-or-box -> enable; active && !feature && !box -> disable; otherwise keep | latched |
+| `MULTIROTOR` | unknown | disable | clear |
+| other / neither | any | untouched (iNav no-op) | unchanged |
+
+**Throttle mapping.** iNav reads `rcCommand[THROTTLE]`
+(`fc_core.c:415`), derived from `rxGetChannelValue(THROTTLE)` constrained to
+`[rxConfig.mincheck, 2000]` (`rc_controls.c:134-140`). This tree has no
+`rcCommand` store, so `airmodeThrottleUs()` applies the same clamp directly to
+`rxGetChannels()->us[2]`, falling back to `rx_min_usec`'s default 885
+(`rx.c:72`) when rx.c is absent. Armed comes from `rcOutputIsArmed()`
+(`main/rc/rc_output.h`), the single ARM authority.
+
+**Call order.** `controlSlot()` calls `processAirmode()` immediately before
+`rcModesUpdateActivated(rc)` (`fc_core.c:660-662`: stick positions ->
+processAirmode -> updateActivatedModes). The box bit is therefore one tick old;
+`test_airmode_reads_the_previous_box_mask` pins that lag.
+
+**Link shape.** `rc_modes.c` declares `stateFlags`, `feature`,
+`rcControlsConfig`, `rxConfigMincheck` and `rcOutputIsArmed` weak, so the ~20
+reduced host targets that link `rc_modes.c` do not drag in pg.c/rx.c/rc_output.c.
+`test_rc_modes` supplies strong doubles for `rcControlsConfig`,
+`rcOutputIsArmed` and `rxConfigMincheck`, and links `runtime_config.c` +
+`feature_map.c`.
+
+**Tests.** `test_rc_modes` added 6 cases: airplane box set/clear, airplane
+ignores handling type/threshold, previous-mask lag, multirotor
+`THROTTLE_THRESHOLD` state machine (mincheck clamp, latch, disarm, box-off,
+feature), `STICK_CENTER`/`STICK_CENTER_ONCE`, unknown handling.
+`test_runtime_state` now asserts `MULTIROTOR` on multicopter, absence on
+airplane/helicopter, and clearing on the switch back. RED: `undefined reference
+to processAirmode` and `test_runtime_state: Expected TRUE Was FALSE`; after the
+implementation 77/77.
+
+**Commands (final)**:
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 77
+$ tools/sil_run.sh
+SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
+$ tools/target.sh build FC_C6_GY87
+sensor_converter.bin binary size 0x7f690 bytes (no compiler warnings)
+```
