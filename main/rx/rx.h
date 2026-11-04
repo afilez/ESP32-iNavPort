@@ -92,6 +92,7 @@ typedef struct {
     uint8_t      failsafeChannel;
     uint16_t     failsafeMinUs;
     uint16_t     failsafeMaxUs;
+    uint16_t     mincheck;
 } rxConfig_t;
 
 typedef struct rxRuntimeConfig_s rxRuntimeConfig_t;
@@ -150,6 +151,15 @@ extern rxRuntimeConfig_t rxRuntimeConfig_2;
  * running.
  */
 bool rxApplyConfig(const portConfig_t *cfg);
+
+/*
+ * iNav reads throttle-low from rxConfig()->mincheck, whose CLI setting name is
+ * rx_min_usec.  The getter reports the primary instance and falls back to the
+ * parameter before the first rxApplyConfig(); the setter keeps a runtime
+ * MSP_SET_RX_CONFIG write in step with every resolved instance.
+ */
+uint16_t rxConfigMincheck(void);
+void rxConfigSetMincheck(uint16_t mincheck);
 
 /* (Re)initialise the configured instances; false when no receiver is usable. */
 bool rxInit(void);

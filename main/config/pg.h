@@ -1,7 +1,7 @@
 /*
  * P0 parameter-group state and block storage API.
  *
- * The fifteen PG blocks below are the configuration state that storage v21
+ * The sixteen PG blocks below are the configuration state that storage v23
  * persists.  This stage defines the state instances, the fixed-width wire
  * blobs and the factory reset; it does not touch storage.c, param.c or MSP.
  *
@@ -65,6 +65,29 @@ _Static_assert(sizeof(rxInputConfig_t) == 72u,
 extern rxInputConfig_t rxInputConfig;
 
 /*
+ * iNav PG_RC_CONTROLS_CONFIG (25), fc/rc_controls.h:104-113.  The four
+ * deadbands and mid_throttle_deadband are persisted here without a C1
+ * parameter.  airmodeHandlingType and airmodeThrottleThreshold are projections
+ * of the airmode_type and airmode_throttle_threshold parameters; the
+ * parameters stay the single owner, and the storage helpers copy them in and
+ * out.
+ */
+typedef struct {
+    uint8_t  deadband;
+    uint8_t  yaw_deadband;
+    uint8_t  pos_hold_deadband;
+    uint8_t  alt_hold_deadband;
+    uint16_t mid_throttle_deadband;
+    uint8_t  airmodeHandlingType;
+    uint16_t airmodeThrottleThreshold;
+} rcControlsConfig_t;
+
+_Static_assert(sizeof(rcControlsConfig_t) == 10u,
+               "rcControlsConfig_t must match the PG block width table");
+
+extern rcControlsConfig_t rcControlsConfig;
+
+/*
  * Storage v19 blocks.  board_alignment (id 2), compass_config (id 40) and
  * gps_config (id 30) duplicate values that also exist as parameters; the
  * parameters are authoritative and the block is only their persisted wire
@@ -122,7 +145,7 @@ extern gpsConfig_t gpsConfig;
  * Fixed blob sizes.  They are the sum of the array element widths, so they do
  * not depend on TARGET_*:
  * 3 + 400 + 168 + 78 + 132 + 24 + 320 + 128 + 120 + 72
- * + 192 + 6 + 8 + 16.
+ * + 192 + 6 + 8 + 16 + 10.
  */
 #define SYSTEM_CONFIG_BLOB_SIZE             3u
 #define MIXER_PROFILES_BLOB_SIZE            400u
@@ -138,6 +161,7 @@ extern gpsConfig_t gpsConfig;
 #define BOARD_ALIGNMENT_BLOB_SIZE             6u
 #define COMPASS_CONFIG_BLOB_SIZE              8u
 #define GPS_CONFIG_BLOB_SIZE                 16u
+#define RC_CONTROLS_CONFIG_BLOB_SIZE         10u
 
 /*
  * iNav PG_OSD_LAYOUTS_CONFIG is 1025, which cannot fit the 1-byte wire id, so
@@ -146,11 +170,11 @@ extern gpsConfig_t gpsConfig;
  */
 #define OSD_LAYOUTS_BLOB_SIZE ((uint16_t)sizeof(osdLayoutsConfig_t))
 
-#define PG_BLOCK_BLOB_SIZE_TOTAL            2939u
+#define PG_BLOCK_BLOB_SIZE_TOTAL            2949u
 
 /*
  * Payload total above; the storage container adds one 8-byte header per block,
- * so the fifteen blocks occupy 2939 + 15 * 8 = 3059 bytes on the wire.
+ * so the sixteen blocks occupy 2949 + 16 * 8 = 3077 bytes on the wire.
  */
 
 /* Wire encoding is memcpy of the padded instance; 0 means "no room". */
@@ -219,6 +243,10 @@ void compassConfigReset(void);
 size_t gpsConfigStorageBlob(uint8_t *out, size_t capacity);
 bool gpsConfigStorageLoad(const uint8_t *in, size_t length);
 void gpsConfigReset(void);
+
+size_t rcControlsConfigStorageBlob(uint8_t *out, size_t capacity);
+bool rcControlsConfigStorageLoad(const uint8_t *in, size_t length);
+void rcControlsConfigReset(void);
 
 size_t osdLayoutsStorageBlob(uint8_t *out, size_t capacity);
 bool osdLayoutsStorageLoad(const uint8_t *in, size_t length);

@@ -99,6 +99,9 @@ static const paramInavIndex_t s_inavIndex[] = {
     {365u, "gps_ublox_use_glonass"},
     {367u, "gps_ublox_nav_hz"},
     {737u, "tz_offset"},
+    {738u, "airmode_type"},
+    {739u, "airmode_throttle_threshold"},
+    {740u, "rx_min_usec"},
 };
 
 const char *paramNameFromInavIndex(uint16_t index)

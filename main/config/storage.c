@@ -8,19 +8,20 @@
  *   8  uint32 CRC32 of the payload
  *  12  payload (version 19+):
  *        u16 legacyLen, the legacy segment below, u32 CRC of that segment,
- *        then fifteen PG blocks as {id u8, ver u8, len u16, crc32 u32} + data
- *        (version 21 adds the OSD layouts block under id 57; a version 20 blob
- *        carries fourteen blocks and the absent OSD block resets to factory)
+ *        then sixteen PG blocks as {id u8, ver u8, len u16, crc32 u32} + data
+ *        (version 23 adds the rc controls block under id 25, version 21 adds
+ *        the OSD layouts block under id 57; a version 20 blob carries fourteen
+ *        blocks and the absent blocks reset to factory)
  *
  * The legacy segment is the version 16 payload: one int32 per parameter in
  * table order, the 64 logic-condition records (14 bytes each, index order),
  * the 750-byte r65b LED strip block, the 32-byte serialConfig block and the
  * 12-byte r73 rx2 block, then the 336-byte legacy MSP config block.
  *
- * Version 19 accepts only version 19.  Versions 9..18 are discarded wholesale:
- * the parameters, PG blocks and the receiver input block all reset to factory
- * defaults and the discard is counted in the error and block-reset counters.
- * There is deliberately no migration path.
+ * The loader accepts 23, 22, 21, 20 and 19.  Versions 9..18 are discarded
+ * wholesale: the parameters, PG blocks and the receiver input block all reset
+ * to factory defaults and the discard is counted in the error and block-reset
+ * counters.
  *
  * The parameter payload uses a fixed four-byte signed value per entry.  C1
  * stores every supported type in an int32-sized slot and exposes it through
@@ -55,8 +56,8 @@ _Static_assert(STORAGE_HEADER_SIZE + STORAGE_V20_PAYLOAD_MAX <= STORAGE_BLOB_MAX
                "v20 payload exceeds blob");
 _Static_assert(STORAGE_HEADER_SIZE + STORAGE_V21_PAYLOAD_MAX <= STORAGE_BLOB_MAX,
                "v21 payload exceeds blob");
-_Static_assert(STORAGE_PG_WIRE_BYTES == 3059u,
-               "fifteen PG blocks must occupy 2939 + 15*8 bytes");
+_Static_assert(STORAGE_PG_WIRE_BYTES == 3077u,
+               "sixteen PG blocks must occupy 2949 + 16*8 bytes");
 
 static uint8_t s_blob[STORAGE_BLOB_MAX];
 static bool s_initialized;
@@ -149,6 +150,8 @@ static const storagePgBlock_t s_pgBlocks[STORAGE_PG_BLOCK_COUNT] = {
      systemConfigStorageLoad, systemConfigReset},
     {20, MIXER_PROFILES_BLOB_SIZE, 0, mixerProfilesStorageBlob,
      mixerProfilesStorageLoad, mixerProfilesReset},
+    {25, RC_CONTROLS_CONFIG_BLOB_SIZE, 0, rcControlsConfigStorageBlob,
+     rcControlsConfigStorageLoad, rcControlsConfigReset},
     {30, GPS_CONFIG_BLOB_SIZE, 0, gpsConfigStorageBlob, gpsConfigStorageLoad,
      gpsConfigReset},
     {37, ADJUSTMENT_RANGES_BLOB_SIZE, 0, adjustmentRangesStorageBlob,
@@ -674,6 +677,7 @@ bool storageLoad(void)
     }
 
     if (version != STORAGE_VERSION &&
+        version != STORAGE_VERSION_V22 &&
         version != STORAGE_VERSION_V21 &&
         version != STORAGE_VERSION_OSD_LAYOUTS &&
         version != STORAGE_VERSION_V19) {

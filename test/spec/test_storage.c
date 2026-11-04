@@ -91,6 +91,57 @@ static uint32_t crc32(const uint8_t *data, size_t len)
     return crc ^ 0xFFFFFFFFu;
 }
 
+static size_t findPgBlock(const uint8_t *blob, size_t length, uint8_t id,
+                          size_t *wire)
+{
+    uint16_t legacyLength = readU16(blob + BLOB_HEADER_SIZE);
+    size_t offset = BLOB_HEADER_SIZE + 2u + legacyLength + 4u;
+
+    while (offset + STORAGE_PG_HEADER_SIZE <= length) {
+        uint16_t blockLength = readU16(blob + offset + 2u);
+        size_t blockWire = STORAGE_PG_HEADER_SIZE + blockLength;
+
+        if (offset + blockWire > length) {
+            break;
+        }
+        if (blob[offset] == id) {
+            if (wire != NULL) {
+                *wire = blockWire;
+            }
+            return offset;
+        }
+        offset += blockWire;
+    }
+    return 0u;
+}
+
+static void removePgBlock(uint8_t *blob, size_t *length, uint8_t id)
+{
+    size_t wire = 0u;
+    size_t offset = findPgBlock(blob, *length, id, &wire);
+
+    TEST_ASSERT_TRUE(offset != 0u);
+    memmove(blob + offset, blob + offset + wire, *length - offset - wire);
+    *length -= wire;
+    writeU16(blob + 6, (uint16_t)(*length - BLOB_HEADER_SIZE));
+}
+
+/* A true older blob lacks the appended parameters; rewrite them to their
+ * compiled defaults before recomputing both CRCs. */
+static void writeLegacyParam(uint8_t *blob, size_t paramCount, size_t row,
+                             uint32_t value)
+{
+    size_t legacyOffset = BLOB_HEADER_SIZE + 2u;
+    uint16_t legacyLength = readU16(blob + BLOB_HEADER_SIZE);
+    uint32_t legacyCrc;
+
+    TEST_ASSERT_TRUE(row < paramCount);
+    writeU32(blob + legacyOffset + row * 4u, value);
+    legacyCrc = crc32(blob + legacyOffset, legacyLength);
+    writeU32(blob + legacyOffset + legacyLength, legacyCrc);
+    writeU32(blob + 8, crc32(blob + BLOB_HEADER_SIZE, 2u + legacyLength));
+}
+
 static void test_empty_store_keeps_defaults(void)
 {
     TEST_ASSERT_TRUE(storageLoad());
@@ -752,8 +803,8 @@ static void test_v21_blob_loads_unchanged(void)
     TEST_ASSERT_EQUAL_MEMORY(&condition, &readBack, sizeof(condition));
 }
 
-/* A version 22 blob with the same blocks loads identically. */
-static void test_v22_blob_loads_identically(void)
+/* A version 23 blob round-trips every block, including the rc controls one. */
+static void test_v23_blob_loads_identically(void)
 {
     uint8_t blob[BLOB_MAX];
     size_t length = 0;
@@ -761,12 +812,14 @@ static void test_v22_blob_loads_identically(void)
     int32_t value = 0;
 
     TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
+    TEST_ASSERT_TRUE(paramSet("airmode_type", 1, &applied));
+    TEST_ASSERT_TRUE(paramSet("airmode_throttle_threshold", 1250, &applied));
     systemConfig.current_profile_index = 2;
     osdLayouts()->item_pos[0][OSD_ALTITUDE] = OSD_POS(6, 7) | OSD_VISIBLE_FLAG;
     TEST_ASSERT_TRUE(storageSave());
 
     length = readStored(blob, sizeof(blob));
-    TEST_ASSERT_EQUAL_UINT16(22u, readU16(blob + 4));
+    TEST_ASSERT_EQUAL_UINT16(23u, readU16(blob + 4));
     writeU16(blob + 4, STORAGE_VERSION);
     writeStored(blob, length);
 
@@ -779,8 +832,115 @@ static void test_v22_blob_loads_identically(void)
 
     TEST_ASSERT_TRUE(paramGet("att_kp", &value));
     TEST_ASSERT_EQUAL_INT32(4242, value);
+    TEST_ASSERT_TRUE(paramGet("airmode_type", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+    TEST_ASSERT_TRUE(paramGet("airmode_throttle_threshold", &value));
+    TEST_ASSERT_EQUAL_INT32(1250, value);
+    TEST_ASSERT_EQUAL_UINT8(1, rcControlsConfig.airmodeHandlingType);
+    TEST_ASSERT_EQUAL_UINT16(1250, rcControlsConfig.airmodeThrottleThreshold);
     TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_profile_index);
     TEST_ASSERT_EQUAL_UINT16(OSD_POS(6, 7) | OSD_VISIBLE_FLAG,
+                             osdLayouts()->item_pos[0][OSD_ALTITUDE]);
+}
+
+/*
+ * A version 22 blob predates both the rc controls block and the three appended
+ * parameters.  Removing the block and restoring their compiled values in the
+ * legacy segment models that blob: every pre-existing value keeps its value,
+ * the missing block loads its defaults and no block reset is counted.
+ */
+static void test_v22_blob_loads_with_rc_controls_defaults(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length = 0;
+    size_t count = (size_t)paramCount();
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
+    TEST_ASSERT_TRUE(paramSet("airmode_type", 2, &applied));
+    TEST_ASSERT_TRUE(paramSet("airmode_throttle_threshold", 1300, &applied));
+    TEST_ASSERT_TRUE(paramSet("rx_min_usec", 1000, &applied));
+    systemConfig.current_profile_index = 2;
+    osdLayouts()->item_pos[0][OSD_ALTITUDE] = OSD_POS(6, 7) | OSD_VISIBLE_FLAG;
+    TEST_ASSERT_TRUE(storageSave());
+    length = readStored(blob, sizeof(blob));
+
+    writeLegacyParam(blob, count, count - 3u, 0u);
+    writeLegacyParam(blob, count, count - 2u, 1150u);
+    writeLegacyParam(blob, count, count - 1u, 885u);
+    removePgBlock(blob, &length, 25u);
+    writeU16(blob + 4, STORAGE_VERSION_V22);
+    writeStored(blob, length);
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    pgResetAll();
+
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
+
+    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
+    TEST_ASSERT_EQUAL_INT32(4242, value);
+    TEST_ASSERT_TRUE(paramGet("airmode_type", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_TRUE(paramGet("airmode_throttle_threshold", &value));
+    TEST_ASSERT_EQUAL_INT32(1150, value);
+    TEST_ASSERT_TRUE(paramGet("rx_min_usec", &value));
+    TEST_ASSERT_EQUAL_INT32(885, value);
+    TEST_ASSERT_EQUAL_UINT8(0, rcControlsConfig.airmodeHandlingType);
+    TEST_ASSERT_EQUAL_UINT16(1150, rcControlsConfig.airmodeThrottleThreshold);
+    TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_profile_index);
+    TEST_ASSERT_EQUAL_UINT16(OSD_POS(6, 7) | OSD_VISIBLE_FLAG,
+                             osdLayouts()->item_pos[0][OSD_ALTITUDE]);
+}
+
+/*
+ * The rc controls block resets only itself.  deadband is block-only, so a
+ * corrupted record proves the block reset while the legacy parameters, the
+ * system block and the OSD block keep their values.
+ */
+static void test_corrupt_rc_controls_block_resets_only_that_block(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length = 0;
+    size_t offset;
+    size_t wire = 0;
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
+    TEST_ASSERT_TRUE(paramSet("airmode_type", 1, &applied));
+    TEST_ASSERT_TRUE(paramSet("airmode_throttle_threshold", 1250, &applied));
+    systemConfig.current_profile_index = 3;
+    osdLayouts()->item_pos[0][OSD_ALTITUDE] = OSD_POS(8, 2) | OSD_VISIBLE_FLAG;
+    rcControlsConfig.deadband = 7;
+    TEST_ASSERT_TRUE(storageSave());
+    length = readStored(blob, sizeof(blob));
+
+    offset = findPgBlock(blob, length, 25u, &wire);
+    TEST_ASSERT_TRUE(offset != 0u);
+    blob[offset + wire - 1u] ^= 0xFFu;
+    writeStored(blob, length);
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    pgResetAll();
+
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(1, storageBlockResetCount());
+
+    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
+    TEST_ASSERT_EQUAL_INT32(4242, value);
+    TEST_ASSERT_TRUE(paramGet("airmode_type", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+    TEST_ASSERT_TRUE(paramGet("airmode_throttle_threshold", &value));
+    TEST_ASSERT_EQUAL_INT32(1250, value);
+    TEST_ASSERT_EQUAL_UINT8(2, rcControlsConfig.deadband);
+    TEST_ASSERT_EQUAL_UINT8(1, rcControlsConfig.airmodeHandlingType);
+    TEST_ASSERT_EQUAL_UINT16(1250, rcControlsConfig.airmodeThrottleThreshold);
+    TEST_ASSERT_EQUAL_UINT8(3, systemConfig.current_profile_index);
+    TEST_ASSERT_EQUAL_UINT16(OSD_POS(8, 2) | OSD_VISIBLE_FLAG,
                              osdLayouts()->item_pos[0][OSD_ALTITUDE]);
 }
 
@@ -788,7 +948,7 @@ static void test_v22_blob_loads_identically(void)
  * A corrupt block resets only itself: PG 57 is the last block the writer emits,
  * so a flipped byte in its data fails that block CRC and nothing else.
  */
-static void test_corrupt_v22_block_resets_only_that_block(void)
+static void test_corrupt_osd_block_resets_only_that_block(void)
 {
     uint8_t blob[BLOB_MAX];
     size_t length = 0;
@@ -862,8 +1022,10 @@ int main(void)
     RUN_TEST(test_osd_layout_round_trip);
     RUN_TEST(test_v20_blob_without_osd_block_loads);
     RUN_TEST(test_v21_blob_loads_unchanged);
-    RUN_TEST(test_v22_blob_loads_identically);
-    RUN_TEST(test_corrupt_v22_block_resets_only_that_block);
+    RUN_TEST(test_v23_blob_loads_identically);
+    RUN_TEST(test_v22_blob_loads_with_rc_controls_defaults);
+    RUN_TEST(test_corrupt_rc_controls_block_resets_only_that_block);
+    RUN_TEST(test_corrupt_osd_block_resets_only_that_block);
     RUN_TEST(test_osd_layout_factory_defaults);
     return UNITY_END();
 }

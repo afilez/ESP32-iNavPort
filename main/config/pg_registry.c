@@ -45,6 +45,7 @@
  *   20 mixer           PG_MIXER_PROFILE                    parameter_group_ids.h:39
  *   22 imu             PG_IMU_CONFIG                       parameter_group_ids.h:41
  *   24 rx              PG_RX_CONFIG                        parameter_group_ids.h:43
+ *   25 rc_controls     PG_RC_CONTROLS_CONFIG               parameter_group_ids.h:44
  *   27 led             PG_LED_STRIP_CONFIG                 parameter_group_ids.h:46
  *   30 gps             PG_GPS_CONFIG                       parameter_group_ids.h:49
  *   35 accelerometer   PG_ACCELEROMETER_CONFIG             parameter_group_ids.h:54
@@ -84,12 +85,15 @@
  *                      split its gyro_bias_* run and pgRegistryParamRange()
  *                      refuses a split group, so the appended block gets its
  *                      own local id.
- *   2013 rx2              INVENTED: local iNav PG_RX2_CONFIG (129) owns far
+ *   2013 rx2              INVENTED: local iNav PG_RX_CONFIG (129) owns far
  *                      more fields than this firmware ports.  The three
  *                      appended settings are a contiguous run after the LED
  *                      block, so they get one local id; the exact names win
  *                      over PG 24's serialrx_ prefix and PG 1's failsafe_
  *                      prefix, and PG 24 keeps its own broad prefix.
+ *   2021 rx_bounds        INVENTED: rx_min_usec belongs to iNav PG_RX_CONFIG
+ *                      (24) but is appended after the airmode run, so PG 24
+ *                      cannot advertise it; the exact name lives here.
  *
  * Prefix ownership follows iNav's setting -> PG mapping where a counterpart
  * exists: serialrx_* is PG_RX_CONFIG (settings.yaml:608,673-687), mode_operator
@@ -139,6 +143,7 @@ static const pgRegistryEntry_t s_groups[] = {
      "mix_,motor_direction_inverted"},
     {22,   PG_REGISTRY_VERSION_LAYOUT, "imu",             "imu_type"},
     {24,   PG_REGISTRY_VERSION_LAYOUT, "rx",              "serialrx_"},
+    {25,   PG_REGISTRY_VERSION_LAYOUT, "rc_controls",     "airmode_"},
     {27,   PG_REGISTRY_VERSION_LAYOUT, "led",
      "ledstrip_,feature_led_strip"},
     {30,   PG_REGISTRY_VERSION_LAYOUT, "gps",             "gps_"},
@@ -200,6 +205,15 @@ static const pgRegistryEntry_t s_groups[] = {
     {2018, PG_REGISTRY_VERSION_LAYOUT, "gyro_loop_time",  "looptime"},
     {2019, PG_REGISTRY_VERSION_LAYOUT, "angle_control",    "angle_"},
     {2020, PG_REGISTRY_VERSION_LAYOUT, "feature_mask",      "feature_mask"},
+    /*
+     * iNav owns rx_min_usec in PG_RX_CONFIG (24), but the append-only
+     * parameter table puts this setting after the airmode block while the
+     * serialrx_ parameters sit mid-table.  A PG 24 prefix list would make the
+     * group non-contiguous, so pgRegistryParamRange() would refuse to
+     * advertise it and the setting would be unreachable.  The exact name in a
+     * local group keeps the group invariant and cannot steal serialrx_*.
+     */
+    {2021, PG_REGISTRY_VERSION_LAYOUT, "rx_bounds",        "rx_min_usec"},
 };
 
 static int groupCount(void)

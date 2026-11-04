@@ -121,12 +121,14 @@ static void test_blob_sizes(void)
                              compassConfigStorageBlob(s_blob, sizeof(s_blob)));
     TEST_ASSERT_EQUAL_UINT32(16u,
                              gpsConfigStorageBlob(s_blob, sizeof(s_blob)));
+    TEST_ASSERT_EQUAL_UINT32(
+        10u, rcControlsConfigStorageBlob(s_blob, sizeof(s_blob)));
     TEST_ASSERT_EQUAL_UINT32(1272u,
                              osdLayoutsStorageBlob(s_blob, sizeof(s_blob)));
 
-    TEST_ASSERT_EQUAL_UINT32(2939u, PG_BLOCK_BLOB_SIZE_TOTAL);
-    TEST_ASSERT_EQUAL_UINT32(3059u,
-                             PG_BLOCK_BLOB_SIZE_TOTAL + 15u * 8u);
+    TEST_ASSERT_EQUAL_UINT32(2949u, PG_BLOCK_BLOB_SIZE_TOTAL);
+    TEST_ASSERT_EQUAL_UINT32(3077u,
+                             PG_BLOCK_BLOB_SIZE_TOTAL + 16u * 8u);
 }
 
 static void test_v19_blocks_round_trip(void)
@@ -287,6 +289,59 @@ static void test_blob_round_trips(void)
     TEST_ASSERT_EQUAL_UINT16(1900, rxInputConfig.rxrangeMax[3]);
 }
 
+/*
+ * iNav rcControlsConfig_t (fc/rc_controls.h:104-113) with the PG reset
+ * template defaults from fc/rc_controls.c:80-89.  Only the two airmode fields
+ * have a C1 parameter; the four deadbands stay in the block.
+ */
+static void test_rc_controls_defaults_and_round_trip(void)
+{
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    TEST_ASSERT_EQUAL_UINT32(10u, sizeof(rcControlsConfig_t));
+    rcControlsConfigReset();
+    TEST_ASSERT_EQUAL_UINT8(2u, rcControlsConfig.deadband);
+    TEST_ASSERT_EQUAL_UINT8(2u, rcControlsConfig.yaw_deadband);
+    TEST_ASSERT_EQUAL_UINT8(10u, rcControlsConfig.pos_hold_deadband);
+    TEST_ASSERT_EQUAL_UINT8(50u, rcControlsConfig.alt_hold_deadband);
+    TEST_ASSERT_EQUAL_UINT16(50u, rcControlsConfig.mid_throttle_deadband);
+    TEST_ASSERT_EQUAL_UINT8(0u, rcControlsConfig.airmodeHandlingType);
+    TEST_ASSERT_EQUAL_UINT16(1150u, rcControlsConfig.airmodeThrottleThreshold);
+
+    rcControlsConfig.deadband = 7;
+    TEST_ASSERT_TRUE(paramSet("airmode_type", 2, &applied));
+    TEST_ASSERT_EQUAL_INT32(2, applied);
+    TEST_ASSERT_TRUE(paramSet("airmode_throttle_threshold", 1300, &applied));
+    TEST_ASSERT_EQUAL_INT32(1300, applied);
+
+    TEST_ASSERT_EQUAL_UINT32(
+        10u, rcControlsConfigStorageBlob(s_blob, sizeof(s_blob)));
+    TEST_ASSERT_EQUAL_UINT8(7u, s_blob[0]);
+    TEST_ASSERT_EQUAL_UINT8(2u, s_blob[6]);
+    TEST_ASSERT_EQUAL_UINT8(0x14, s_blob[8]); /* 1300 */
+    TEST_ASSERT_EQUAL_UINT8(0x05, s_blob[9]);
+
+    TEST_ASSERT_TRUE(paramSet("airmode_type", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("airmode_throttle_threshold", 1150, NULL));
+    rcControlsConfigReset();
+    TEST_ASSERT_EQUAL_UINT8(0u, rcControlsConfig.airmodeHandlingType);
+    TEST_ASSERT_EQUAL_UINT16(1150u, rcControlsConfig.airmodeThrottleThreshold);
+    TEST_ASSERT_TRUE(rcControlsConfigStorageLoad(s_blob, 10u));
+    TEST_ASSERT_EQUAL_UINT8(7u, rcControlsConfig.deadband);
+    TEST_ASSERT_EQUAL_UINT8(2u, rcControlsConfig.airmodeHandlingType);
+    TEST_ASSERT_EQUAL_UINT16(1300u, rcControlsConfig.airmodeThrottleThreshold);
+    TEST_ASSERT_TRUE(paramGet("airmode_type", &value));
+    TEST_ASSERT_EQUAL_INT32(2, value);
+    TEST_ASSERT_TRUE(paramGet("airmode_throttle_threshold", &value));
+    TEST_ASSERT_EQUAL_INT32(1300, value);
+
+    TEST_ASSERT_FALSE(rcControlsConfigStorageLoad(s_blob, 9u));
+    TEST_ASSERT_EQUAL_UINT8(2u, rcControlsConfig.deadband);
+    TEST_ASSERT_EQUAL_UINT8(2u, rcControlsConfig.airmodeHandlingType);
+    TEST_ASSERT_EQUAL_UINT16(1300u, rcControlsConfig.airmodeThrottleThreshold);
+}
+
 static void test_control_rate_profiles_v19_width_migrates(void)
 {
     uint8_t legacy[3 * 20];
@@ -362,6 +417,7 @@ int main(void)
     RUN_TEST(test_blob_sizes);
     RUN_TEST(test_v19_blocks_round_trip);
     RUN_TEST(test_blob_round_trips);
+    RUN_TEST(test_rc_controls_defaults_and_round_trip);
     RUN_TEST(test_control_rate_profiles_v19_width_migrates);
     RUN_TEST(test_load_rejects_wrong_length);
     RUN_TEST(test_profile_activation);

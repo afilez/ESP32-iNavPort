@@ -250,6 +250,18 @@ static const paramEnum_t s_gpsSbasModeEnum = {
     (uint16_t)(sizeof(s_gpsSbasModeNames) / sizeof(s_gpsSbasModeNames[0])),
 };
 
+/* iNav airmodeHandlingType_e and settings.yaml:135 value order. */
+static const char *const s_airmodeTypeNames[] = {
+    "STICK_CENTER",
+    "THROTTLE_THRESHOLD",
+    "STICK_CENTER_ONCE",
+};
+
+static const paramEnum_t s_airmodeTypeEnum = {
+    s_airmodeTypeNames,
+    (uint16_t)(sizeof(s_airmodeTypeNames) / sizeof(s_airmodeTypeNames[0])),
+};
+
 /*
  * Enum metadata is bound by parameter name; the value, bounds and default stay
  * in param_defaults.c, so the two tables cannot disagree about a value.
@@ -283,6 +295,7 @@ static const paramEnumBinding_t s_enumBindings[] = {
     {"feature_status_led", &s_offOnEnum},
 #endif
     {"motor_pwm_protocol", &s_motorPwmProtocolEnum},
+    {"airmode_type", &s_airmodeTypeEnum},
     {"align_mag", &s_alignMagEnum},
     {"gps_provider", &s_gpsProviderEnum},
     {"gps_sbas_mode", &s_gpsSbasModeEnum},

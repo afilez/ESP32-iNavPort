@@ -68,6 +68,8 @@ static int32_t readRx2Param(const char *name, int32_t fallback)
 #define RX_ANTI_FLAP_MS           200u
 #define RX_FAILSAFE_WINDOW_MIN_US 0u
 #define RX_FAILSAFE_WINDOW_MAX_US 0u
+/* settings.yaml:764 rx_min_usec default. */
+#define RX_MIN_USEC_DEFAULT 885u
 
 typedef struct {
     bool     rxDataProcessingRequired;
@@ -222,6 +224,8 @@ static void fillInstanceConfig(rxConfig_t *out, const portConfig_t *cfg,
     out->baud = providerBaud(out->provider);
     out->failsafeMinUs = RX_FAILSAFE_WINDOW_MIN_US;
     out->failsafeMaxUs = RX_FAILSAFE_WINDOW_MAX_US;
+    out->mincheck = (uint16_t)readRxParam("rx_min_usec",
+                                          (int32_t)RX_MIN_USEC_DEFAULT);
 }
 
 static bool configFromPort(const portConfig_t *cfg, rxConfig_t *out,
@@ -287,6 +291,8 @@ static void compiledDefaults(rxConfig_t *out, uint8_t *outCount)
     out[0].baud = providerBaud(out[0].provider);
     out[0].failsafeMinUs = RX_FAILSAFE_WINDOW_MIN_US;
     out[0].failsafeMaxUs = RX_FAILSAFE_WINDOW_MAX_US;
+    out[0].mincheck = (uint16_t)readRxParam("rx_min_usec",
+                                            (int32_t)RX_MIN_USEC_DEFAULT);
     *outCount = 1u;
 }
 
@@ -629,6 +635,21 @@ bool rxApplyConfig(const portConfig_t *cfg)
     s_configCount = count;
     s_configured = true;
     return true;
+}
+
+uint16_t rxConfigMincheck(void)
+{
+    if (s_configured && s_configCount > 0u) {
+        return s_config[0].mincheck;
+    }
+    return (uint16_t)readRxParam("rx_min_usec", (int32_t)RX_MIN_USEC_DEFAULT);
+}
+
+void rxConfigSetMincheck(uint16_t mincheck)
+{
+    for (uint8_t instance = 0; instance < s_configCount; ++instance) {
+        s_config[instance].mincheck = mincheck;
+    }
 }
 
 static bool openInstance(uint8_t instance)

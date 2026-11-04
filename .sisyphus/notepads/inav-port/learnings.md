@@ -1,0 +1,496 @@
+## [0.1] Corrected inav-port-scheme.md to INAV 8.0: MSP_WP=118 read-only, MSP_SET_WP=209 writes the 21-byte record (alt cm), 15 waypoints max with WP0=home, 17 nav_fw_launch_* settings (thr/idle_thr live in batteryProfile_t.nav), PIFF never reads airspeed (only coordinated turn uses fw_reference_airspeed fallback), no altitude loop with 250/100/10 Hz task rates, battery MSP surface marked verification-only.
+## [0.2] Box table to 14 entries: appended NAV LAUNCH (36), SERVO AUTOTRIM (37), AUTO TUNE (21), AUTO LEVEL TRIM (54) after AIR MODE, dropped KILLSWITCH (enum, permanent 38 row, derive kill branch, rc_output kill branch, arming flag define/use). `rcModesGetBoxMask()` stays uint32. MSP_STATUS/ACTIVEBOXES bits remain list index. Extra consumer the plan/task list missed: `test/spec/test_rc_output.c` had `test_kill_switch_forces_disarm` (param permanent id 38); it was removed because the box no longer exists, but that file is outside the commit whitelist and is left uncommitted — fold it into this change or a follow-up. `tools/target.sh test` = 72/72 after the removal.
+### [0.2] Follow-ups
+- `main/protocol/msp/msp_fc.c` `writeStatus()` still writes legacy `mspFcSnapshotStatusFlags()` at MSP_STATUS bytes 6..9; INAV 8.0 writes the box bitmask there. Task 0.2 forbids editing that file, so the plan's "MSP_STATUS bytes 6..9" acceptance item is not met and needs a dedicated MSP task.
+- `test/spec/test_rc_output.c` (kill test removal) is required for a green HEAD but is outside the 0.2 commit whitelist; it is left uncommitted.
+## [0.2b] Committed the pending `test/spec/test_rc_output.c` change (separate commit `test(rc): drop the removed killswitch disarm case`) so the obsolete permanent-id-38 disarm case no longer lives outside the box-table change; OSD and msp_fc.c working-tree edits remain untouched and uncommitted.
+## [osd] Committed `main/osd/osd.c` + `main/protocol/msp/msp_fc.c` as `153777f fix(osd): follow iNav for flight mode, failsafe text and horizon bank`: `osdFlightModeString()` mirrors iNav io/osd.c:2377-2415 and now backs `OSD_FLYMODE`, and `writeSimulatorOsd()` keeps `highBank` local per iNav. Host tests 72/72, FC_C6_GY87 build green. Untracked `bench/s3_bench/`, `esp32s3/`, `main/targets/FC_S3_GY87.h`, `tools/udp_serial_bridge.py` left untouched.
+## [0.3] Setting-index verifier + removal of the silent fallback: `tools/param_inav_index_check.py` parses `{indexu, "name"}` rows from `main/config/param_inav_index.c`, enforces unique indices/names, checks every name against the `groups:` section of INAV 8.0 `settings.yaml` (`- name:` at indent >= 4; indent 2 entries are PG group names, and `tables:`/`constants:` entries are skipped), and round-trips via Python mirrors of both lookups. `--group <prefix>` exits 1 while listing missing settings (fw: 29 missing before P5); `--self-test` shifts one index onto its predecessor and requires the duplicate to be reported, plus an unknown-name mutation. A unique shifted index is deliberately NOT detectable: the key is opaque, so only collisions/unknown names break the invariant. CTest registration uses `find_package(Python3 COMPONENTS Interpreter REQUIRED)`; `--settings-yaml`/`INAV_SETTINGS_YAML` override the reference path. Added read-only `paramInavIndexCount()`/`paramInavIndexAt()`; host test pins 93 rows and checks round-trip + uniqueness. `msp_fc.c`: `settingRequest()` no longer falls back to a local ordinal for an unmapped index; `handleSettingRead()` lost its one-zero-byte reply; `handleSettingInfo()` returns error instead of a fabricated descriptor; `handleSettingWrite()` no longer ACKs an unresolvable index (same fake-reply rule). `test/spec/test_msp_fc.c` needed three test updates (unknown-name info, index read, bad-index read) plus a bad-index write assertion — outside the task's commit whitelist but required for a green tree. `tools/target.sh test` = 74/74 (test_param_inav_index, param_inav_index_check added).
+## [0.4] Storage v22 skeleton: `STORAGE_VERSION` is 22, `STORAGE_VERSION_V21 21u` is the accepted predecessor, and v22 adds no block (container/block set byte-identical to v21). The loader gate now accepts 22/21/20/19; 23 and anything else is still discarded wholesale with one error + one block-reset count. Tests: `test_storage.test_v21_blob_loads_unchanged` (v21 header over the v22 payload keeps a param, a legacy logic record, a PG record and the OSD layout with zero block resets), `test_storage.test_v22_blob_loads_identically`, `test_storage.test_corrupt_v22_block_resets_only_that_block` (flip in the last block, PG 57, resets only OSD), plus the existing `test_version_mismatch_rejected` (v23). `test_storage_v17.c` needed no change because it asserts `STORAGE_VERSION` symbolically. `tools/target.sh test` = 74/74.
+## [0.7] Platform runtime state: `main/fc/runtime_config.{h,c}` mirrors iNav 8.0 `stateFlags` restricted to exactly two bits (`FIXED_WING_LEGACY = 1<<4`, `AIRPLANE = 1<<17`), with `STATE`/`ENABLE_STATE`/`DISABLE_STATE` and `extern uint32_t stateFlags`; `mixerUpdateStateFlags()` in `main/control/mixer.c` clamps the active mixer profile index like the other accessors and sets both bits only for `PLATFORM_AIRPLANE` (iNav flight/mixer.c:160-185 sets both; `FIXED_WING_LEGACY` stays a separate wind-estimator gate). Call sites: after `storageLoad()` in `fcMain()` (mixerConfigInit equivalent), and in `MSP_SET_MIXER_PROFILE` + `MSP2_INAV_SET_MIXER` after the index/platform write. `isFwAutoModeActive()` in `rc_modes.c` copies iNav rc_modes.c:122-134 with the project boxes mapped 1:1 (`BOXSERVOAUTOTRIM`, `BOXAUTOLEVELTRIM`). Test registration touched every host target linking `mixer.c`/`msp_fc.c` (10 targets + `test_msp_fc` + the `foreach` port-config target + `sil_core`); `test_msp_fc.c` already stubs the whole mixer API, so it needed a one-line `mixerUpdateStateFlags()` stub instead of linking `mixer.c`. `tools/target.sh test` = 75/75; FC_C6_GY87 build green (bin 0x7e750).
+## [0.6] Deviation register + plan gate: `docs/fc/port-deviations.md` has one row per P1..P12 (six columns: Item, Deviation, Hardware reason, Equivalence test, Settings groups, Status), all `pending` today; P1/P3/P4/P7/P8/P9/P10/P12 are `none`, P6 is `deferred to 6.1` with a non-empty placeholder test so the "non-none needs a test" rule holds without pre-deciding the vertical-velocity source, and P2/P5/P11 record the hardware-forced substitutions from plan lines 1566-1569. `## Removed features` records KILLSWITCH as removed in INAV 8.0 (46ae6ff7, deleted in 0.2), explicitly not a kept deviation. `tools/check_deviations.sh [REGISTER]` validates header/columns/status, exactly one row per P1..P12 (duplicate/missing/extra P13 are gaps), non-none deviation => non-empty test != `-`, and only runs `python3 tools/param_inav_index_check.py --group <g>` for a scheme-§4 group when it has >0 contributors and every contributor is `implemented` (zero-contributor groups skipped; all pending today => no group check, gate green). Bash uses `GROUP_LIST`, not `GROUPS`: bash's `GROUPS` is a readonly special array (group ids) and silently expands to the numeric gid. `tools/check_plan.sh` folds a failure into `gaps` via command substitution (no pipe). Fixture `tools/tests/test_check_deviations.py` registered as CTest `check_deviations`: real register passes, missing P7 names P7, empty deviation fails, empty file fails, P5 flipped to implemented triggers the incomplete `fw` group and fails. `tools/target.sh test` = 76/76; `check_plan.sh` SUMMARY gaps=0; PLAN-STATUS.md is generated and left uncommitted.
+## [0.5] SIL acceptance vehicle: closed-loop plant + GNSS velocity
+
+**Definition of done**: `tools/sil_run.sh` exit 0 with all 14 scenarios (13 replay +
+`closed_loop_nav`) matching their expected result; `tools/target.sh test` = 77/77.
+
+### Root causes found (all in the harness, or in the existing firmware contract)
+
+1. **Mixer target channel used as a physical output slot.** `mixerApply()` writes
+   target `k` into `pulses[k]`, and `rc_output.c` sends `pulses[k]` to the k-th
+   *servo* slot (`s_servoSlots[]`, motor slots skipped), matching iNav where
+   `servo[]` is indexed logically and `pwmWriteServo(index)` resolves the port
+   (`/home/felix/Downloads/inav/src/main/drivers/pwm_output.c:644-650,706`;
+   `main/control/mixer.c:136-140`). On `FC_C6_GY87` slot 0 is the motor, so
+   target 0..3 is slot 1,2,3,4. `sil.c`'s `mixerOutputIndex()` returned `k`
+   directly: roll read the motor (`pwm0`, always 1000 -> step steady 500 and a
+   bogus "windup"), pitch read the roll servo, yaw read the throttle servo
+   (`step_steady_us=500,1,1`, `final_throttle_us=1494`). Fix:
+   `servoSlotForTarget()` walks the slot table, skips `OUTPUT_DOMAIN_MOTOR` and
+   returns the k-th servo slot. Level/hold and RC-direction checks then use
+   `axisPwmIndex()` instead of the hard-coded `{0,1,3,4}` (the motor can never be
+   near 1500, and slot 3 is the throttle servo, not a surface).
+
+2. **Lossy HAL readback used for logic checks.** `esp32c6/hal_pwm.c`
+   `pulseToDuty()` truncates to the timer resolution (a 1500 us command is
+   `1500*16384/20000 = 1228`, read back as 1499 on a 50 Hz 14-bit timer, and the
+   400 Hz motor timer is worse). All logic checks now read
+   `pwmOutputGetPulses()` (the commanded pulse); the "configured and inside
+   1000..2000 us" check keeps the mock/HAL round trip so the HAL path is still
+   exercised.
+
+3. **`manual_no_imu` was arming illegally.** iNav refuses to arm unless the
+   throttle stick is below `mincheck` (default 1100 us):
+   `src/main/fc/fc_core.c:229-236`, `src/main/fc/rc_controls.c:114-127`,
+   `src/main/fc/settings.yaml:682-687`. The fixture raised ARM at 400 ms with
+   ch3=1600 and while the RX link was still RECOVERING, so `s_rearmRequired`
+   latched (the switch must go low after recovery). The firmware refusing
+   to arm was correct; the RC log was stale. It now keeps the throttle at
+   1000 us, raises ARM at 800 ms after recovery, and only then applies
+   1600 us so "throttle follows ARM gating" is still exercised. The ARM-gating
+   check also skips failsafe samples (the failsafe pattern, not the ARM gate,
+   owns the output there).
+
+4. **GNSS-loss baseline counted pipeline latency.** `s_lossStartMs` was
+   `lastRowTime + 100 ms`, but the row is parsed in the 10 Hz housekeeping slot
+   (UART FIFO -> `uartReadGNSS`), so the firmware timestamps the last fix ~88 ms
+   after the row was due; with the strict `age > NAV_GNSS_LOSS_MS` and 100 ms
+   ticks this added 88-188 ms (`1088`). The transition is now measured from
+   `fix.timestampMs` of the last received fix + one GNSS period, in the
+   firmware's own clock (10 Hz quantisation only, so <=1000 ms). Result is again
+   exactly 1000 ms; a larger nav timeout still fails.
+
+5. **`nav_4wp_2km` 3/4 was a sampling miss.** The fourth waypoint is reached on
+   the final 10 Hz housekeeping tick (t=199788 of 199800); `waypointHolding()` was
+   only sampled in the 100 Hz control slot, and the last control sample landed
+   past the stop. Holding is now also observed in `silHostHousekeeping()` and the
+   reached count is derived in `evaluate()`. Flying the last leg is unchanged
+   (`4/4`, cross-track 300 cm).
+
+6. **`closed_loop_nav` (a) attitude peak 39 deg and (b) 179 m cross-track.**
+   (a) The plant started at `SIL_PLANT_SPEED_MIN_CMS` with throttle 0; NAV then
+   commanded 500 permille and the 500 ms speed lag produced a 2.4 g forward
+   acceleration in `ax`. The accelerometer legitimately carries that, so the
+   estimator saw a 30 deg pitch. A fixed wing cannot start at 4 m/s with idle
+   throttle, so the closed-loop scenario now starts trimmed
+   (`silPlantTrim(SIL_PLANT_CRUISE_PERMILLE=500)` and the same initial throttle);
+   peak attitude error is 3.53 deg. (b) After the single waypoint is reached the
+   aircraft loiters around it and the harness kept measuring cross-track against
+   the completed home->WP leg (16-18 km). Cross-track is an en-route metric and
+   is now gated on `!waypointHolding()`; en-route max is 0 cm.
+
+7. **`axis_steps` yaw direction.** iNav negates the yaw stick
+   (`src/main/fc/fc_core.c:392`); `control.c:444-448` keeps that sign. The step
+   direction check assumed all three axes keep the stick sign. A per-axis
+   `s_stepStickSign = {1,1,-1}` fixes both the direction flag and the
+   peak/overshoot computation.
+
+### Residual risk (outside this task's edit whitelist)
+`rc_output.c`'s `rcOutputThrottleSlot()` returns a *logical* mixer index
+(`rcOutputThrottleIndex()`) and then compares it to `s_servoSlots[]`, so on this
+target the failsafe/disarm throttle override zeroes physical slot 2 (pitch)
+instead of slot 3 (the throttle servo). The harness must observe the slot the
+firmware actually writes (`failsafeThrottleIndex()` mirrors
+`rcOutputThrottleIndex()`), otherwise `failsafe_drop` cannot pass without editing
+`main/rc/rc_output.c`. Recommended follow-up (separate task): map the logical
+index through `s_servoSlots[]` in `rcOutputWriteFailsafe()` and the disarm gating,
+then switch the harness back to the physical slot.
+
+### Commands (final)
+```
+$ tools/sil_run.sh
+SCENARIO ... (14 lines) RESULT ... EXPECTED      # 12 PASS + service_fault/threshold_offset FAIL-as-expected
+SIL: all scenarios matched the expected result
+exit 0
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 77
+```
+Key final metrics: `manual_no_imu` armed/disarmed dev 0/0; `failsafe_drop`
+PASS; `gnss_track` transition 1000 ms; `axis_steps` overshoot 9,9,0 / settle
+0,0,328 / peak 44,45,249 / steady 37,36,249 / drift 1 residual 1; `nav_4wp_2km`
+4/4 at 300 cm; `closed_loop_nav` 1/1, peak 3.53 deg, cross-track 0 cm.
+
+## [rc_output throttle slot] logical mixer index used as a physical output slot
+
+**Root cause**: `rcOutputThrottleSlot()` returns `rcOutputThrottleIndex()`, the
+mixer rule's `targetChannel` (a *logical* servo index). `rcOutputWriteFailsafe()`
+and the disarmed branch of `rcOutputProcess()` then compared that logical index
+with `s_servoSlots[]` (physical slot ids) and wrote it as if it were a slot. On
+`FC_C6_GY87` slot 0 is the motor, so logical servo 2 (throttle) is physical slot
+3; the old code matched `s_servoSlots[1] == 2`, zeroing pitch (slot 2) and
+leaving throttle (slot 3) at the mixer value.
+
+**iNav parity**: `servo[]` is indexed logically and `pwmWriteServo(index)`
+resolves the physical port
+(`/home/felix/Downloads/inav/src/main/drivers/pwm_output.c:644-650,706`); the
+comment at `main/rc/rc_output.c:154-158` already states that contract.
+
+**Fix**:
+- `main/rc/rc_output.c`: new `rcOutputThrottleServoIndex()` returns the throttle
+  servo's position in `pulses[]` for both build variants; the failsafe write goes
+  through `s_servoSlots[throttleIndex]` and the disarm branch writes
+  `pulses[throttleIndex]`. Non-mixer (`BRG_*`) semantics are unchanged (the
+  physical slot is matched back to its servo-list position).
+- `test/spec/test_rc_output.c`: the fixture keeps the TARGET motor/servo split
+  (slot 0 motor, 1..6 servos); `FC_THROTTLE_INDEX` is 3, with roll=1, pitch=2,
+  yaw=4. Added explicit regression assertions: failsafe/disarmed slot 2 = 1500
+  and slot 3 = 1000. `assertPulse()` uses the 400 Hz motor period for slot 0.
+- `test/sil/sil.c`: `failsafeThrottleIndex()` maps the logical index through
+  `servoSlotForTarget()`.
+
+**Commands (final)**:
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 77
+$ tools/sil_run.sh
+SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
+```
+`failsafe_drop` CSV while failsafe is active: pwm0=1000, pwm1=1499, pwm2=1499
+(pitch), pwm3=1000 (throttle). `axis_steps` disarmed rows: pwm2=1499,
+pwm3=1000. RED before the fix: `test_rc_output` 9 failures ("Expected 1228 Was
+819"), i.e. pitch was pinned to 1000.
+
+## [1.1] HITL battery, airspeed and extended-flags tail
+
+Base payload is 54 bytes (version+flags 2, GPS 24, attitude 6, accel 6, gyro 6,
+baro 4, mag 6).  After the mag block, in iNav `fc_msp.c:4067-4085` order:
+
+| Flag | Bytes | Action |
+|---|---|---|
+| `HITL_EXT_BATTERY_VOLTAGE` (1<<5) | 1 | `simulatorData.vbat` (deci-volts) |
+| else | 0 | vbat = `SIMULATOR_FULL_BATTERY` (126 = 12.6 V) |
+| `HITL_AIRSPEED` (1<<6) | 2 (u16 LE) | airspeed in cm/s |
+| !AIRSPEED && `HITL_EXTENDED_FLAGS` (1<<7) | 2 | placeholder bytes consumed, airspeed untouched |
+| `HITL_EXTENDED_FLAGS` | 1 | OR into simulator flags bits 8..15 |
+
+Strict length validation computes `54 + extbat + (airspeed ? 2 : extflags ? 2 : 0) + extflags`
+and returns `-1` before any HIL/state mutation when `dataSize` differs
+(`runtime_config.h:181-193` flag values).
+
+Units:
+- vbat: deci-volts.  Published by the new strong `mspFcSnapshotAnalog()` in
+  `main/fc_main.c`; iNav scales it by 10 to mV while HITL is armed
+  (`battery.c:300-303`); the armed/simulate-battery gate is task 1.2, not here.
+- airspeed: cm/s.  `mspSensorInjectAirspeedCms()` stores
+  `airspeed^2 * rho / 2` in the `pressurePa` domain that
+  `mspSensorCalculateAirspeedCms()` divides by 10000 (i.e. 1e-4 Pa), so
+  `mspSensorCalculateAirspeedCms(stored, 1.0)` reproduces the injected cm/s
+  within 1 cm/s.  iNav's differential pressure is
+  `airspeed^2 * SSL_AIR_DENSITY / 20000` Pa (`pitotmeter.c:241-242`) and it
+  then overrides `pitot.airSpeed` directly (`pitotmeter.c:284-285`).
+
+Files changed: `main/fc/hil.{h,c}` (vbat/airspeed/flags samples with timestamp,
+cleared on deactivation and stale after `HIL_SAMPLE_TIMEOUT_MS`),
+`main/protocol/msp/msp_sensor.{h,c}` (HIL airspeed injection),
+`main/protocol/msp/msp_fc.c` (parser + strict length), `main/fc_main.c` (analog
+snapshot), `test/spec/test_msp_fc.c` (tests + HIL-aware analog double).
+
+Tests added: `test_simulator_vbat_reports_analog`,
+`test_simulator_airspeed_sets_pitot`,
+`test_simulator_extended_flags_consume_placeholder`,
+`test_simulator_truncated_tail_is_rejected`; `test_simulator_enables_hil` now
+sends the full 54-byte base payload because short frames are rejected.
+RED: `test_msp_fc` failed to link (`hilGetVbat`, `hilGetAirspeed`,
+`hilGetSimulatorFlags` undefined) before the HIL API existed.
+
+**Commands (final)**:
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 77
+$ tools/sil_run.sh
+SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
+```
+
+## [1.2] HITL battery gate and HIL airspeed precedence
+
+Gates, citations and the resulting priority:
+
+| Source | Condition | Result |
+|---|---|---|
+| HIL vbat | `hilIsActive()` && flags bit 1 (`HITL_SIMULATE_BATTERY`) | `mspFcSnapshotAnalog()` reports `hilGetVbat()` (deci-volts) |
+| HIL vbat | bit 1 clear, or HIL inactive, or sample stale | `mspFcSnapshotAnalog()` returns `false` (no physical source yet; task 2.1) |
+| HIL airspeed | `hilIsActive()` && own sample fresh (`HIL_SAMPLE_TIMEOUT_MS`) | all pitot getters report the simulator value |
+| HIL airspeed | HIL inactive or sample stale | physical `MSP2_SENSOR_AIRSPEED` frame path, byte-identical to before |
+| HIL airspeed | a UART frame accepted while HIL is active | masked by the HIL sample, never merged |
+
+Gate (`main/fc_main.c` `mspFcSnapshotAnalog`): `!hilIsActive() ||
+(hilGetSimulatorFlags() & HIL_FLAG_SIMULATE_BATTERY) == 0` returns `false`
+before touching `hilGetVbat`.  That is the project form of iNav
+`battery.c:300-303` (`ARMING_FLAG(SIMULATOR_MODE_HITL) &&
+SIMULATOR_HAS_OPTION(HITL_SIMULATE_BATTERY)`; the branch runs first and
+returns).  The bit lives in `main/fc/hil.h` as
+`HIL_FLAG_SIMULATE_BATTERY (1u << 1)` (`runtime_config.h:186-197`).  The
+`test/spec/test_msp_fc.c` production mirror applies the same condition.
+
+Airspeed: `main/protocol/msp/msp_sensor.c` gained a separate
+`s_hilAirspeed` store (`have`, `timestampMs`, `diffPressurePa`) that
+`mspSensorInjectAirspeedCms()` now writes instead of the UART frame fields.
+`hilAirspeedFresh()` requires `hilIsActive()` plus the 200 ms HIL timeout and
+lazily invalidates the store on deactivation.  `mspSensorGetDiffPressure()`,
+`mspSensorIsValid()`, `mspSensorIsCalibrated()` and
+`mspSensorGetPressureZero()` (returns 0) prefer it, so bridge
+(`msp_to_crsf.c:55-70`), OSD (`osd.c:193`), `MSP2_INAV_AIR_SPEED`
+(`msp_fc.c:2066-2080,2131`) and `MSP_ANALOG` all see the simulator value.
+`mspSensorCalculateAirspeedCms()` and every `sqrtf(2*dp/rho)` consumer are
+untouched.
+
+Unit correction: the stored differential pressure is real Pa,
+`dp = (airspeedCms / 100)^2 * rho / 2`; iNav converts with
+`airSpeed^2 * SSL_AIR_DENSITY / 20000` for cm/s and then overrides
+`pitot.airSpeed` (`pitotmeter.c:241-242,284-285`), which is the same value.
+Only `mspSensorCalculateAirspeedCms()` still divides by 10000 — the documented
+unused quirk (`main/protocol/msp/AGENTS.md`).  The task 1.1 test assertion that
+used that quirk was rewritten to assert the consumer result.
+
+Files: `main/fc/hil.h`, `main/fc_main.c`, `main/protocol/msp/msp_sensor.c`,
+`test/spec/test_msp_fc.c`, `test/spec/test_msp_sensor.c`,
+`test/CMakeLists.txt` (`msp_sensor_tests` and `sensor_converter_tests` now
+link `main/fc/hil.c` because the pitot getters query HIL state).
+
+Tests added: `test_simulator_vbat_ignored_without_battery_flag`,
+`test_hil_airspeed_overrides_uart_reading`,
+`test_hil_airspeed_stale_falls_back_to_uart`; `test_simulator_vbat_reports_analog`
+now sends `HITL_SIMULATE_BATTERY`.
+
+RED evidence:
+```
+test_simulator_vbat_ignored_without_battery_flag:FAIL: Expected 0 Was 126
+test_hil_airspeed_overrides_uart_reading:FAIL: Expected TRUE Was FALSE
+test_hil_airspeed_stale_falls_back_to_uart:FAIL: Expected 90.5 Was 612500
+test_simulator_airspeed_sets_pitot:FAIL: Expected 61.25 Was 612500
+```
+
+**Commands (final)**:
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 77
+$ tools/sil_run.sh
+SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
+```
+
+## [2.1] iNav battery measurement model ported to `main/sensors/battery.c`
+
+**Source order** (iNav 8.0 `sensors/battery.c:344-447`, ported verbatim except
+the two documented substitutions):
+
+| Step | iNav | Ported code |
+|---|---|---|
+| present transition on the previous tick's `vbat` vs `VBATT_PRESENT_THRESHOLD` 220 | `battery.c:344-350` | `batteryUpdate()` first `if` |
+| source switch: ADC sample / ESC (age <= `ESC_DATA_MAX_AGE` 10 ms) / NONE -> 0 | `battery.c:265-297` | `sampleBatteryVoltage()` reads `vbat_meter_type` (0..2 = NONE/ADC/ESC); ADC has no hardware so it shares the NONE branch |
+| HIL override, no filtering | `battery.c:300-303` | `hilIsActive() && hilGetSimulatorFlags() & HIL_FLAG_SIMULATE_BATTERY` -> `hilGetVbat()*10`, `return` |
+| `justConnected` reset / PT1 apply | `battery.c:305-311` | `s_vbatFilterState = sample` / `pt1FilterApply4()` |
+| PT1 `RC=1/(2*pi*f)`, `alpha=dT/(RC+dT)`, `state += alpha*(input-state)` | `common/filter.c:47-50,93-104` | static `pt1FilterApply4()`; `VBATT_LPF_FREQ` 1 |
+| absent transition on filtered `vbat` <= 220 | `battery.c:373-379` | second `if` in `batteryUpdate()` |
+| `getBatteryVoltage()` | `battery.c:463-470` | returns `s_vbat` for both `BAT_VOLTAGE_RAW` and `BAT_VOLTAGE_SAG_COMP` (see deviations) |
+
+Capacity, cell count and warning/critical thresholds are left to task 2.2; the
+state enum keeps iNav's numbering (`OK=0, WARNING, CRITICAL, NOT_PRESENT`).
+
+**Deviations** (P2 row updated, status stays `pending` until 2.2):
+- sample source: `vbat_meter_type` switch (ESC telemetry via
+  `ibusEscGetVoltage`, otherwise 0) + HIL vbat instead of `getVBatSample()`;
+- the 40 ms `VBATT_STABLE_DELAY` is non-blocking: the detection instant is
+  recorded and the filter resets to the fresh sample on the first 50 Hz tick at
+  or after 40 ms (sampling instant moves by at most one 20 ms period, the value
+  and the reset semantics are identical).
+- `BAT_VOLTAGE_SAG_COMP` returns `vbat`: sag compensation needs the ADC power
+  meter (`powerMeterUpdate`/`sagCompensatedVBatUpdate`) this tree does not have,
+  so no value is invented.
+
+**PT1 expected values** (f=1 Hz, dT=20 ms, alpha=0.11163521, from the 12.60 V
+reset step to 10.00 V): 1230.97, 1205.19, 1182.28 in 0.01 V; the code truncates
+to 1230, 1205, 1182 as iNav does with its `uint16_t vbat`.
+
+**Files**: `main/sensors/battery.{c,h}`, `main/fc_main.c` (50 Hz `battery` slot
+gated by `feature(FEATURE_VBAT)`, `batteryInit()` at startup,
+`mspFcSnapshotAnalog()` now reports `getBatteryVoltage()/10` and keeps the HIL
+gate first), `test/spec/test_battery.c`, `test/spec/mocks/fake_ibus_esc.{c,h}`,
+`test/CMakeLists.txt` (`test_battery` links the fake ESC accessor, `sil_core`
+links `sensors/battery.c` + `protocol/ibus/ibus_esc.c`), `docs/fc/port-deviations.md`.
+
+**Tests added**: `test_pt1_filter_matches_inav_formula`,
+`test_hil_vbat_overrides_source_unfiltered`,
+`test_hil_vbat_ignored_without_simulate_flag`,
+`test_esc_source_fresh_and_stale`.
+
+**RED evidence**: the first build failed on the missing
+`batteryInit`/`batteryUpdate`/`getBatteryVoltage`/`getBatteryState`/`BATTERY_*`
+symbols; after implementing, mutating the ESC age gate from 10 to 1000 ms made
+`test_esc_source_fresh_and_stale` fail with `FAIL: Expected 0 Was 1260`, and
+restoring the gate returned the suite to green.
+
+**Commands (final)**:
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 77
+$ tools/sil_run.sh
+SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
+$ tools/target.sh build FC_C6_GY87
+sensor_converter.bin binary size 0x7eda0 bytes (no compiler warnings)
+$ tools/check_deviations.sh
+deviations: OK
+```
+
+## Task 2.2 (P2) — cell count, remaining capacity and warnings
+
+**Source order** (iNav 8.0 `sensors/battery.c:344-447`):
+
+| Step | iNav | Ported code |
+|---|---|---|
+| present transition sets `BATTERY_OK`, waits 40 ms, re-samples `justConnected` | `battery.c:344-361` | unchanged non-blocking stable window from 2.1 |
+| cell count: configured `cells` > 0 else `(vbat/cellDetect)+1`, 7/9/11 -> 8/10/12, `MIN(...,12)` | `battery.c:363-382` | `detectBatteryPack()`, after `updateBatteryVoltage(true)` |
+| full/warning/critical pack voltage = cells x cellMax/cellWarning/cellMin | `battery.c:385-387` | `detectBatteryPack()` |
+| `batteryFullWhenPluggedIn = vbat >= full - cells*10` | `battery.c:389`, `VBATT_CELL_FULL_MAX_DIFF` `battery.c:68` | `detectBatteryPack()` |
+| `batteryUseCapacityThresholds = isAmperageConfigured() && full && value>0 && warning>0 && critical>0` | `battery.c:390-391` | `detectBatteryPack()` |
+| absent transition resets `batteryCellCount`, `batteryWarningVoltage`, `batteryCriticalVoltage` | `battery.c:397-403` | `batteryUpdate()` absent branch |
+| remaining capacity from the unit-selected drawn counter | `battery.c:406-411` | `s_mAhDrawn`/`s_mWhDrawn` are zero (no current meter) |
+| capacity state machine / voltage state machine | `battery.c:343-350,413-417` | `checkBatteryCapacityState()` / `checkBatteryVoltageState()` |
+| beeper | `battery.c:433-443` | omitted, no beeper subsystem (documented deviation) |
+| accessors | `battery.c:440-447,487-518` | `getBatteryCellCount()`, `getBatteryAverageCellVoltage()`, `getBatteryRemainingCapacity()`, `batteryWasFullWhenPluggedIn()`, `batteryUsesCapacityThresholds()` |
+| `isAmperageConfigured` | `battery.c:521-524` | `feature(FEATURE_CURRENT_METER) && current.type != CURRENT_SENSOR_NONE` |
+
+**29-byte `MSP2_INAV_BATTERY_CONFIG` audit** (`fc_msp.c:883-908` writer,
+`fc_msp.c:2133-2160` setter) — project matches field for field:
+
+| Off | Field | Type | iNav unit / owner | Project owner |
+|---|---|---|---|---|
+| 0 | voltage.scale | u16 | 1/10 mV/A | param `vbat_scale` |
+| 2 | voltageSource | u8 | `BAT_VOLTAGE_RAW/SAG_COMP` | `batteryMetersConfig.voltageSource` |
+| 3 | cells | u8 | count, 0 = auto | param `bat_cells` |
+| 4 | voltage.cellDetect | u16 | 0.01 V | param `vbat_cell_detect_voltage` |
+| 6 | voltage.cellMin | u16 | 0.01 V | param `vbat_min_cell_voltage` |
+| 8 | voltage.cellMax | u16 | 0.01 V | param `vbat_max_cell_voltage` |
+| 10 | voltage.cellWarning | u16 | 0.01 V | param `vbat_warning_cell_voltage` |
+| 12 | current.offset | s16 (wire u16) | mV | `batteryMetersConfig.current.offset` |
+| 14 | current.scale | s16 (wire u16) | 1/10 mV/A | `batteryMetersConfig.current.scale` |
+| 16 | capacity.value | u32 | mAh/mWh | `batteryProfiles[].capacity.value` |
+| 20 | capacity.warning | u32 | mAh/mWh | `batteryProfiles[].capacity.warning` |
+| 24 | capacity.critical | u32 | mAh/mWh | `batteryProfiles[].capacity.critical` |
+| 28 | capacity_unit | u8 | `MAH=0, MWH=1` | `batteryProfiles[].capacity.unit` (single owner) |
+
+Total 29 bytes. `MSP2_INAV_MISC` offsets 16..27 are battery fields 0..11 and
+28..40 are fields 12..24; no mismatch found, so no writer/parser change was
+needed. `test_set_inav_battery_config_persists` writes all 29 bytes through
+0x2006 and compares the 29-byte 0x2005 reply byte for byte;
+`test_set_inav_misc_persists_throttle_range` proves the MISC projection is the
+same 25 bytes.
+
+**Value ownership** (iNav `sensors/battery_config_structs.h:63-137`):
+
+| iNav field | Project owner |
+|---|---|
+| `batteryProfile_t.cells` | param `bat_cells` |
+| `voltage.cellDetect` | param `vbat_cell_detect_voltage` |
+| `voltage.cellMax` | param `vbat_max_cell_voltage` |
+| `voltage.cellMin` | param `vbat_min_cell_voltage` |
+| `voltage.cellWarning` | param `vbat_warning_cell_voltage` |
+| `capacity.value/warning/critical` | `batteryProfiles[].capacity.*` |
+| `batteryMetersConfig_t.capacity_unit` | `batteryProfiles[].capacity.unit` |
+| `current.scale/offset/type`, `voltageSource` | `batteryMetersConfig` |
+
+**Tests added** (`test/spec/test_battery.c`):
+`test_cell_count_from_injected_voltage`,
+`test_configured_cell_count_overrides_detection`,
+`test_thresholds_follow_parameters`, `test_voltage_state_hysteresis`,
+`test_no_pack_reports_zero_cells`,
+`test_capacity_thresholds_require_all_conditions`; plus the
+`FEATURE_CURRENT_METER` branch in `test_no_configured_source`.
+
+**RED evidence**: the new tests first failed to link (`undefined reference to
+getBatteryCellCount/getBatteryAverageCellVoltage/getBatteryRemainingCapacity/
+batteryWasFullWhenPluggedIn/batteryUsesCapacityThresholds`). After implementing,
+two harness assumptions had to change because they encoded the pre-2.2 model:
+`bringUp()` no longer asserts `BATTERY_OK` (a 10.00 V 3S pack and a 4S pack at
+12.60 V are legitimately WARNING), and the stale-sample tick in
+`test_esc_source_fresh_and_stale` no longer asserts OK (the stale reset sees a
+zero sample). `settle()` uses a +/-1 tolerance because the PT1 state is
+truncated when stored into `uint16_t`, so an ascending asymptote can read one
+unit low.
+
+**Final commands**:
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 77
+$ tools/sil_run.sh
+SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
+$ tools/check_deviations.sh
+deviations: OK
+```
+
+## [3.1] iNav rcControlsConfig and the rx_min_usec parameter
+
+**PG 25 `rcControlsConfig`** (iNav `fc/rc_controls.h:104-113`,
+`config/parameter_group_ids.h:44`, defaults `fc/rc_controls.c:80-89`,
+`settings.yaml:1917-1941`), 10-byte block:
+
+| Off | Field | Type | Owner |
+|---|---|---|---|
+| 0 | deadband | u8 | block, default 2, unexposed |
+| 1 | yaw_deadband | u8 | block, default 2, unexposed |
+| 2 | pos_hold_deadband | u8 | block, default 10, unexposed |
+| 3 | alt_hold_deadband | u8 | block, default 50, unexposed |
+| 4 | mid_throttle_deadband | u16 | block, default 50, unexposed |
+| 6 | airmodeHandlingType | u8 | param `airmode_type` (0 = STICK_CENTER) |
+| 7 | (compiler padding) | u8 | memset on reset, deterministic blob |
+| 8 | airmodeThrottleThreshold | u16 | param `airmode_throttle_threshold` (1150) |
+
+The two airmode fields are projections of the C1 parameters, which stay the
+single owner: reset and `StorageBlob()` read them with `paramOrDefault()`, and
+`StorageLoad()` pushes the block values back through `paramSetFromStorage()`.
+The deadband fields have no parameter this task.
+
+**Parameters** (appended at the table tail so older blobs stay a strict prefix):
+
+| Name | Type | Default | Range | iNav source |
+|---|---|---|---|---|
+| `airmode_type` | U8 | 0 (STICK_CENTER) | 0..2 | settings.yaml:1943-1947 |
+| `airmode_throttle_threshold` | U16 | 1150 | 1000..2000 | settings.yaml:1948-1953 |
+| `rx_min_usec` | U16 | 885 | 750..2250 | settings.yaml:764-768 |
+
+`airmode_type` binds the `s_enumBindings` table to
+`STICK_CENTER, THROTTLE_THRESHOLD, STICK_CENTER_ONCE`
+(settings.yaml:135). Opaque `param_inav_index.c` rows appended as 738/739/740;
+`tools/inav_import.py` does not regenerate that table, so they were added by
+hand and `param_inav_index_check.py` confirms uniqueness, known names and
+round-trip.
+
+Registry: PG 25 `rc_controls` covers exactly `airmode_`; `rx_min_usec` lives in
+local PG 2021 `rx_bounds` because PG 24's `serialrx_` run is mid-table and the
+append-only rule puts `rx_min_usec` at the tail. A PG 24 prefix would make that
+group non-contiguous and unadvertisable. PG_LIST group count 39 -> 41,
+broadcastable spans 34 -> 36.
+
+**rx_min_usec -> rxConfig.mincheck**: `rxConfig_t` gained `uint16_t mincheck`,
+filled in `fillInstanceConfig()` and `compiledDefaults()`. Accessors
+`rxConfigMincheck()` / `rxConfigSetMincheck()` are declared in `rx/rx.h`; the
+MSP handler uses weak references and falls back to the parameter when a host
+target does not link `rx.c`. `MSP_RX_CONFIG` byte 5..6 now reports mincheck
+(default 885 = 0x0375); `MSP_SET_RX_CONFIG` persists bytes 5..6 through
+`rx_min_usec` and updates the resolved instance. maxcheck stays the 1900
+constant (no parameter; do not invent one).
+
+**Storage v23**: `STORAGE_VERSION` 23, `STORAGE_VERSION_V22 22`,
+`STORAGE_PG_BLOCK_COUNT` 16, block total 2949, wire 3077. Loader accepts
+23/22/21/20/19. A v22 blob has neither block 25 nor the three appended
+parameter values, so the missing block resets to the parameter-derived
+defaults; every other block keeps its value and a missing block is not counted
+in `storageBlockResetCount()`. A corrupt block resets only itself. Tests:
+`test_v23_blob_loads_identically`,
+`test_v22_blob_loads_with_rc_controls_defaults` (strips block 25, restores the
+three legacy param slots to defaults and recomputes both CRCs),
+`test_corrupt_rc_controls_block_resets_only_that_block` (deadband proves the
+block reset), `test_corrupt_osd_block_resets_only_that_block`.
+
+**Commands (final)**:
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 77
+$ tools/sil_run.sh
+SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
+$ tools/check_deviations.sh
+deviations: OK
+$ tools/param_inav_index_check.py
+param_inav_index_check: 96 rows, unique, names known to settings.yaml, round-trip clean
+$ tools/target.sh build FC_C6_GY87
+sensor_converter.bin binary size 0x7f470 bytes (no compiler warnings)
+```

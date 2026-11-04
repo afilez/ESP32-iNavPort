@@ -507,6 +507,9 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("tz_automatic_dst", 0);
     expectedAppendSetLine("angle_kp", 262144);
     expectedAppendSetLine("feature_mask", 805375040);
+    expectedAppendSetLine("airmode_type", 0);
+    expectedAppendSetLine("airmode_throttle_threshold", 1150);
+    expectedAppendSetLine("rx_min_usec", 885);
 }
 
 /*
@@ -2841,6 +2844,12 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("0", "2147483647");
     expectedAppendParamLine("feature_mask", 805375040);
     expectedAppendGetRange("0", "2147483647");
+    expectedAppendParamLine("airmode_type", 0);
+    expectedAppendGetValues("STICK_CENTER, THROTTLE_THRESHOLD, STICK_CENTER_ONCE");
+    expectedAppendParamLine("airmode_throttle_threshold", 1150);
+    expectedAppendGetRange("1000", "2000");
+    expectedAppendParamLine("rx_min_usec", 885);
+    expectedAppendGetRange("750", "2250");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -2938,6 +2947,26 @@ static void test_set_enum_name(void)
 
     TEST_ASSERT_TRUE(paramGet("serialrx_provider", &value));
     TEST_ASSERT_EQUAL_INT32(1, value);
+}
+
+static void test_dump_reports_airmode_enum_name(void)
+{
+    int32_t value = -1;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("set airmode_type = STICK_CENTER_ONCE\r\n");
+    processAll();
+    TEST_ASSERT_TRUE(paramGet("airmode_type", &value));
+    TEST_ASSERT_EQUAL_INT32(2, value);
+
+    fcConsoleStubClearCapture();
+    feedText("dump\r\n");
+    processAll();
+    processExtra(200);
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "set airmode_type = STICK_CENTER_ONCE\r\n"));
 }
 
 static void test_set_out_of_range(void)
@@ -3237,6 +3266,9 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("tz_automatic_dst", 0);
     expectedAppendParamLine("angle_kp", 262144);
     expectedAppendParamLine("feature_mask", 805375040);
+    expectedAppendParamLine("airmode_type", 0);
+    expectedAppendParamLine("airmode_throttle_threshold", 1150);
+    expectedAppendParamLine("rx_min_usec", 885);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3292,6 +3324,9 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("tz_automatic_dst = 0 0 2\r\n");
     expectedAppend("angle_kp = 262144 0 2147483647\r\n");
     expectedAppend("feature_mask = 805375040 0 2147483647\r\n");
+    expectedAppend("airmode_type = STICK_CENTER\r\n");
+    expectedAppend("airmode_throttle_threshold = 1150 1000 2000\r\n");
+    expectedAppend("rx_min_usec = 885 750 2250\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3756,6 +3791,9 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("tz_automatic_dst", 0);
     expectedAppendSetLine("angle_kp", 262144);
     expectedAppendSetLine("feature_mask", 805375040);
+    expectedAppendSetLine("airmode_type", 0);
+    expectedAppendSetLine("airmode_throttle_threshold", 1150);
+    expectedAppendSetLine("rx_min_usec", 885);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();
@@ -4200,6 +4238,7 @@ int main(void)
     RUN_TEST(test_set_with_spaces_succeeds);
     RUN_TEST(test_set_no_equals_behaves_like_get);
     RUN_TEST(test_set_enum_name);
+    RUN_TEST(test_dump_reports_airmode_enum_name);
     RUN_TEST(test_set_out_of_range);
     RUN_TEST(test_set_unknown_name);
     RUN_TEST(test_feature_list_names);

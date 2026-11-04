@@ -41,6 +41,7 @@ motorProfile_t motorProfile;
 boardAlignment_t boardAlignment;
 compassConfig_t compassConfig;
 gpsConfig_t gpsConfig;
+rcControlsConfig_t rcControlsConfig;
 
 _Static_assert(SYSTEM_CONFIG_BLOB_SIZE == sizeof(systemConfig),
                "SYSTEM_CONFIG_BLOB_SIZE must follow systemConfig_t");
@@ -70,6 +71,8 @@ _Static_assert(COMPASS_CONFIG_BLOB_SIZE == sizeof(compassConfig),
                "COMPASS_CONFIG_BLOB_SIZE must follow compassConfig");
 _Static_assert(GPS_CONFIG_BLOB_SIZE == sizeof(gpsConfig),
                "GPS_CONFIG_BLOB_SIZE must follow gpsConfig");
+_Static_assert(RC_CONTROLS_CONFIG_BLOB_SIZE == sizeof(rcControlsConfig),
+               "RC_CONTROLS_CONFIG_BLOB_SIZE must follow rcControlsConfig");
 _Static_assert(MAX_ADJUSTMENT_RANGE_COUNT == MSP_LEGACY_ADJUSTMENT_RANGE_COUNT,
                "the legacy adjustment block seeds one range per PG slot");
 
@@ -519,6 +522,53 @@ bool gpsConfigStorageLoad(const uint8_t *in, size_t length)
     return true;
 }
 
+/*
+ * iNav PG_RESET_TEMPLATE defaults, fc/rc_controls.c:80-89 and
+ * settings.yaml:1917-1941 (deadband 2, yaw_deadband 2, pos_hold_deadband 10,
+ * alt_hold_deadband 50, 3d_deadband_throttle 50, airmode STICK_CENTER/1150).
+ * The two airmode fields follow their parameters, which are the single owner.
+ */
+void rcControlsConfigReset(void)
+{
+    memset(&rcControlsConfig, 0, sizeof(rcControlsConfig));
+    rcControlsConfig.deadband = 2;
+    rcControlsConfig.yaw_deadband = 2;
+    rcControlsConfig.pos_hold_deadband = 10;
+    rcControlsConfig.alt_hold_deadband = 50;
+    rcControlsConfig.mid_throttle_deadband = 50;
+    rcControlsConfig.airmodeHandlingType =
+        (uint8_t)paramOrDefault("airmode_type", 0);
+    rcControlsConfig.airmodeThrottleThreshold =
+        (uint16_t)paramOrDefault("airmode_throttle_threshold", 1150);
+}
+
+size_t rcControlsConfigStorageBlob(uint8_t *out, size_t capacity)
+{
+    if (out == NULL || capacity < RC_CONTROLS_CONFIG_BLOB_SIZE) {
+        return 0;
+    }
+    rcControlsConfig.airmodeHandlingType =
+        (uint8_t)paramOrDefault("airmode_type", 0);
+    rcControlsConfig.airmodeThrottleThreshold =
+        (uint16_t)paramOrDefault("airmode_throttle_threshold", 1150);
+    memcpy(out, &rcControlsConfig, RC_CONTROLS_CONFIG_BLOB_SIZE);
+    return RC_CONTROLS_CONFIG_BLOB_SIZE;
+}
+
+bool rcControlsConfigStorageLoad(const uint8_t *in, size_t length)
+{
+    if (in == NULL || length != RC_CONTROLS_CONFIG_BLOB_SIZE) {
+        rcControlsConfigReset();
+        return false;
+    }
+    memcpy(&rcControlsConfig, in, RC_CONTROLS_CONFIG_BLOB_SIZE);
+    (void)paramSetFromStorage("airmode_type",
+                              rcControlsConfig.airmodeHandlingType);
+    (void)paramSetFromStorage("airmode_throttle_threshold",
+                              rcControlsConfig.airmodeThrottleThreshold);
+    return true;
+}
+
 #define DEFINE_PG_BLOCK(name, instance, blobSize)                            \
     size_t name##StorageBlob(uint8_t *out, size_t capacity)                  \
     {                                                                        \
@@ -609,6 +659,7 @@ void pgResetAll(void)
     boardAlignmentReset();
     compassConfigReset();
     gpsConfigReset();
+    rcControlsConfigReset();
     osdLayoutsReset();
 }
 

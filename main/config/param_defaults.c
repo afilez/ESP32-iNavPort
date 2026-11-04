@@ -452,6 +452,15 @@ const paramDefault_t g_paramDefaults[] = {
     /* iNav PG_FEATURE_CONFIG enabledFeatures, one runtime bitfield. */
     { "feature_mask",        PARAM_DEF_U32, FEATURE_LOCAL_DEFAULT, 0,
       INT32_MAX, "-" },
+    /*
+     * iNav 8.0 PG_RC_CONTROLS_CONFIG and PG_RX_CONFIG (settings.yaml:1943-1953,
+     * 764-768).  Appended so an older blob's parameter payload stays a strict
+     * prefix.  airmode_type is the CLI view of rcControlsConfig.airmodeHandlingType
+     * and rx_min_usec writes rxConfig.mincheck; both are the single owner.
+     */
+    { "airmode_type",        PARAM_DEF_U8,  0,     0,     2,     "-" },
+    { "airmode_throttle_threshold", PARAM_DEF_U16, 1150, 1000, 2000, "us" },
+    { "rx_min_usec",         PARAM_DEF_U16, 885,   750,   2250,  "us" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

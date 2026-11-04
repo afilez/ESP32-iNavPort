@@ -29,11 +29,15 @@
  * compiled LED, serial and rx2 defaults (the serial block is rebuilt from the
  * legacy mirrors, the rx2 values stay at their defaults). */
 
-/* Version 22 adds no block: it exists so that the feature items which append a
- * PG block can extend the format without a second version bump.  Its container
- * and block set are identical to version 21, so a version 21 blob loads
- * unchanged, and every writer emits version 22 from now on.  A future item that
- * changes the layout after version 22 ships must bump the version again.
+/* Version 23 appends the rc controls block (PG id 25, 10 bytes).  A version 22
+ * blob still loads: its legacy parameter payload stops before the appended
+ * airmode/rx_min_usec parameters, the missing rc controls block resets to the
+ * parameter-derived defaults, and every other block keeps its value.
+ *
+ * Version 22 added no block: it existed so the feature items appending a PG
+ * block could extend the format without another version bump.  Its container
+ * and block set are identical to version 21, so a version 21 blob still loads
+ * unchanged, and a version 22 blob is accepted by the same loader.
  *
  * Version 21 appends the OSD layouts block (PG id 57, 1272 bytes).  A version
  * 20 blob still loads: it carries fourteen blocks, the missing OSD block is
@@ -44,7 +48,8 @@
  * reader: PG 12 accepts its 60-byte record and only the new bytes take factory
  * defaults.  Versions older than 19 carry no block region and are discarded
  * wholesale, exactly as before. */
-#define STORAGE_VERSION              22u
+#define STORAGE_VERSION              23u
+#define STORAGE_VERSION_V22          22u
 #define STORAGE_VERSION_V21          21u
 #define STORAGE_VERSION_OSD_LAYOUTS  20u
 #define STORAGE_VERSION_V19          19u
@@ -114,12 +119,12 @@ bool storageErase(void);
  * Version 19 wraps the v16 payload as a legacy segment and appends the PG
  * blocks: a 2-byte legacyLen, the legacy bytes, a 4-byte CRC of that segment,
  * then one {id u8, ver u8, len u16, crc32 u32} + data per block.  Version 20
- * carried fourteen blocks (1667 bytes in total); version 21 carries fifteen and
- * adds the OSD layouts block.
+ * carried fourteen blocks (1667 bytes in total); version 21 added the OSD
+ * layouts block, and version 23 adds the rc controls block for sixteen.
  */
 #define STORAGE_MAX_PARAMS 320u
 /* One 8-byte header per PG block; the count also sizes s_pgBlocks[]. */
-#define STORAGE_PG_BLOCK_COUNT 15u
+#define STORAGE_PG_BLOCK_COUNT 16u
 #define STORAGE_PG_HEADER_SIZE 8u
 /* v20 wire shape, frozen so the v20 compatibility bound never moves. */
 #define STORAGE_V20_PG_BLOCK_COUNT 14u

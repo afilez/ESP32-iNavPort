@@ -205,6 +205,8 @@ static void test_v1_values(void)
         } else if (strcmp(p->name, "motor_pwm_rate") == 0 ||
                    strcmp(p->name, "servo_pwm_rate") == 0 ||
                    strcmp(p->name, "min_command") == 0 ||
+                   strcmp(p->name, "airmode_throttle_threshold") == 0 ||
+                   strcmp(p->name, "rx_min_usec") == 0 ||
                    strcmp(p->name, "max_throttle") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
@@ -237,6 +239,7 @@ static void test_v1_values(void)
                    strcmp(p->name, "feature_status_led") == 0 ||
                    strcmp(p->name, "beeper_pin") == 0 ||
                    strcmp(p->name, "receiver_type") == 0 ||
+                   strcmp(p->name, "airmode_type") == 0 ||
                    strcmp(p->name, "motor_direction_inverted") == 0 ||
                    strcmp(p->name, "tz_automatic_dst") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);

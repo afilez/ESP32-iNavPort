@@ -58,6 +58,8 @@
  */
 __attribute__((weak)) bool gnssGetFix(gnssFix_t *out);
 __attribute__((weak)) const position_t *positionGet(void);
+uint16_t rxConfigMincheck(void) __attribute__((weak));
+void rxConfigSetMincheck(uint16_t mincheck) __attribute__((weak));
 
 /*
  * The port-configuration resolver lives in main/config/port_config.c.  Every
@@ -305,9 +307,10 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_RX_TYPE_SERIAL 1
 #define MSP_FC_RX_TYPE_SIM    3
 
-/* iNav stick-check defaults (iNav/6.0/src/main/fc/settings.yaml:617-626). */
-#define MSP_FC_MIN_CHECK_US   1100
-#define MSP_FC_MAX_CHECK_US   1900
+/* iNav stick-check default (settings.yaml:764-768, rx_min_usec=885) and the
+ * maxcheck default, which has no local parameter. */
+#define MSP_FC_RX_MIN_USEC_DEFAULT 885
+#define MSP_FC_MAX_CHECK_US        1900
 
 /* iNav pulse limits (iNav/6.0/src/main/rx/rx.h:34-35). */
 #define MSP_FC_RX_PULSE_MIN_US 750
@@ -2158,19 +2161,25 @@ static uint8_t inavSerialRxProvider(void)
 
 /*
  * MSP_RX_CONFIG (44), 24 bytes (iNav/6.0/src/main/fc/fc_msp.c:1009-1028).
- * The provider comes from the serialrx_provider parameter. maxcheck/mincheck
- * have no local parameter (this firmware arms from a mode box, not from stick
- * positions), so iNav's defaults are reported. rx_min_usec/rx_max_usec report
+ * The provider comes from the serialrx_provider parameter.  mincheck reports
+ * rxConfig()->mincheck (rx_min_usec), exactly like iNav.  maxcheck has no local
+ * parameter, so iNav's default is reported.  rx_min_usec/rx_max_usec report
  * the band the receiver layer actually accepts (main/rc/rc_channels.h:10-11).
  * spektrum_sat_bind, the Betaflight compatibility bytes and the camera angle
  * stay zero.
  */
 static void writeRxConfig(uint8_t *reply)
 {
+    uint16_t mincheck =
+        (uint16_t)paramValue("rx_min_usec", MSP_FC_RX_MIN_USEC_DEFAULT);
+
+    if (rxConfigMincheck != NULL) {
+        mincheck = rxConfigMincheck();
+    }
     reply[0] = inavSerialRxProvider();
     putU16(&reply[1], MSP_FC_MAX_CHECK_US);
     putU16(&reply[3], RC_CHANNEL_CENTER_US);
-    putU16(&reply[5], MSP_FC_MIN_CHECK_US);
+    putU16(&reply[5], mincheck);
     reply[7] = 0;
     putU16(&reply[8], RC_CHANNEL_MIN_US);
     putU16(&reply[10], RC_CHANNEL_MAX_US);
@@ -2819,10 +2828,11 @@ static void writeCompGps(uint8_t *reply)
 /*
  * MSP_SET_RX_CONFIG (45), 24 bytes
  * (iNav/6.0/src/main/fc/fc_msp.c:2794-2818). iNav validates the length only.
- * Only the provider has a local store, so it is projected back onto the port
- * enum and an unsupported provider is rejected instead of silently ignored.
- * The stick checks and pulse window are range-checked against iNav's own
- * limits and then acknowledged without persisting: no parameter holds them.
+ * The provider is projected back onto the port enum and an unsupported
+ * provider is rejected instead of silently ignored.  mincheck persists through
+ * rx_min_usec and updates the resolved rxConfig; maxcheck has no local
+ * parameter, so it stays range-checked and unpersisted.  The pulse window is
+ * also range-checked only.
  */
 static int handleRxConfigSet(const mspPacket_t *request, uint8_t *reply,
                              int replySize)
@@ -2866,8 +2876,12 @@ static int handleRxConfigSet(const mspPacket_t *request, uint8_t *reply,
         return -1;
     }
     if (!paramSet("serialrx_provider", provider, NULL) ||
-        !paramSet("receiver_type", (int32_t)payload[23], NULL)) {
+        !paramSet("receiver_type", (int32_t)payload[23], NULL) ||
+        !paramSet("rx_min_usec", (int32_t)mincheck, NULL)) {
         return -1;
+    }
+    if (rxConfigSetMincheck != NULL) {
+        rxConfigSetMincheck(mincheck);
     }
     return 0;
 }

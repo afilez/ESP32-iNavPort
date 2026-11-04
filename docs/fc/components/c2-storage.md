@@ -239,22 +239,27 @@ mode colour, special colour and beeper survive save/load),
 `test_storage.test_truncated_led_block_rejected` and the existing v10/v9
 legacy-load tests.
 
-## 12. Version 21 and 22 containers
+## 12. Version 21, 22 and 23 containers
 
-`STORAGE_VERSION` is 22. Version 22 adds no block: the container, the legacy
-segment and the fifteen PG blocks are byte-identical to version 21. The bump
-exists so the feature items that append a PG block can extend the format
-without reserving fields up front; an item that changes the layout after
-version 22 ships bumps the version again. Save always writes version 22.
+`STORAGE_VERSION` is 23. Version 23 appends the rc controls block (PG 25, 10
+bytes) and grows the block region to sixteen records; the container and the
+legacy segment shape are unchanged. Version 22 added no block: its container,
+legacy segment and fifteen PG blocks were byte-identical to version 21. Save
+always writes version 23.
 
-The loader accepts 22, 21, 20 and 19: version 21 through the unchanged v22
-layout, version 20 with the OSD layouts block reset to factory, and version 19
-with the 60-byte PG 12 record. Any other version is still discarded wholesale
-(defaults, one error and one block-reset count). `STORAGE_VERSION_V21` names the
-accepted predecessor.
+The loader accepts 23, 22, 21, 20 and 19: version 22 through the unchanged
+layout with the missing rc controls block reset to its parameter-derived
+defaults, version 21 likewise with no rc controls block, version 20 with the
+OSD layouts block also reset to factory, and version 19 with the 60-byte PG 12
+record. Any other version is still discarded wholesale (defaults, one error
+and one block-reset count). `STORAGE_VERSION_V22` and `STORAGE_VERSION_V21`
+name the accepted predecessors.
 
-Tests: `test_storage.test_v21_blob_loads_unchanged` (a v21 header over a v22
-payload keeps every parameter, legacy logic record, PG block and OSD layout
-unchanged with no block reset), `test_storage.test_v22_blob_loads_identically`,
-`test_storage.test_corrupt_v22_block_resets_only_that_block`, and the existing
-`test_storage.test_version_mismatch_rejected` (a v23 header is rejected).
+Tests: `test_storage.test_v21_blob_loads_unchanged` (a v21 header keeps every
+parameter, legacy logic record, PG block and OSD layout unchanged with no block
+reset), `test_storage.test_v23_blob_loads_identically`,
+`test_storage.test_v22_blob_loads_with_rc_controls_defaults` (the absent block
+resets while pre-existing blocks keep their values),
+`test_storage.test_corrupt_rc_controls_block_resets_only_that_block`,
+`test_storage.test_corrupt_osd_block_resets_only_that_block`, and the existing
+`test_storage.test_version_mismatch_rejected` (a v24 header is rejected).

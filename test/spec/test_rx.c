@@ -538,10 +538,20 @@ void test_failsafe_channel_default_window_keeps_backup_eligible(void)
     TEST_ASSERT_EQUAL_UINT8(1u, rxGetRuntimeState()->activeInstance);
 }
 
+static void test_mincheck_defaults_to_rx_min_usec_and_follows_updates(void)
+{
+    TEST_ASSERT_EQUAL_UINT16(885, rxConfigMincheck());
+    rxConfigSetMincheck(950);
+    TEST_ASSERT_EQUAL_UINT16(950, rxConfigMincheck());
+    TEST_ASSERT_TRUE(rxApplyConfig(NULL));
+    TEST_ASSERT_EQUAL_UINT16(885, rxConfigMincheck());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_all_providers_are_accepted_on_both_business_ports);
+    RUN_TEST(test_mincheck_defaults_to_rx_min_usec_and_follows_updates);
     RUN_TEST(test_receiver_type_none_keeps_the_serial_backend_idle);
     RUN_TEST(test_invalid_provider_is_rejected);
     RUN_TEST(test_lp_uart_port_is_rejected);

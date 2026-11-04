@@ -3414,6 +3414,95 @@ static void test_setting_write_lookup_round_trip(void)
     }
 }
 
+static void test_setting_airmode_and_rx_min_resolve_and_round_trip(void)
+{
+    uint8_t reply[128];
+    uint8_t payload[48];
+    int32_t value = -1;
+    int replyLen;
+    int typeIndex = paramInavIndexForName("airmode_type");
+    int thresholdIndex = paramInavIndexForName("airmode_throttle_threshold");
+    int mincheckIndex = paramInavIndexForName("rx_min_usec");
+
+    TEST_ASSERT_TRUE(typeIndex >= 0);
+    TEST_ASSERT_TRUE(thresholdIndex >= 0);
+    TEST_ASSERT_TRUE(mincheckIndex >= 0);
+
+    {
+        const uint8_t info[] = "airmode_type";
+
+        replyLen = runRequest(MSP2_COMMON_SETTING_INFO, info,
+                              (uint16_t)sizeof(info), reply, sizeof(reply));
+        TEST_ASSERT_TRUE(replyLen > 0);
+        TEST_ASSERT_EQUAL_STRING("airmode_type", (const char *)reply);
+        TEST_ASSERT_EQUAL_HEX8(0x19, reply[13]); /* PG 25 */
+        TEST_ASSERT_EQUAL_HEX8(0x00, reply[14]);
+        TEST_ASSERT_EQUAL_HEX8(0x00, reply[15]); /* VAR_UINT8 */
+        TEST_ASSERT_EQUAL_HEX8(0x40, reply[17]); /* MODE_LOOKUP */
+        TEST_ASSERT_EQUAL_HEX8((uint8_t)typeIndex, reply[26]);
+        TEST_ASSERT_EQUAL_HEX8((uint8_t)(typeIndex >> 8), reply[27]);
+        TEST_ASSERT_NOT_NULL(strstr((const char *)&reply[30], "STICK_CENTER"));
+    }
+
+    {
+        const uint8_t info[] = "airmode_throttle_threshold";
+
+        replyLen = runRequest(MSP2_COMMON_SETTING_INFO, info,
+                              (uint16_t)sizeof(info), reply, sizeof(reply));
+        TEST_ASSERT_TRUE(replyLen > 0);
+        TEST_ASSERT_EQUAL_HEX8(0x19, reply[27]);
+        TEST_ASSERT_EQUAL_HEX8(0x00, reply[28]);
+        TEST_ASSERT_EQUAL_HEX8(0x02, reply[29]); /* VAR_UINT16 */
+        TEST_ASSERT_EQUAL_HEX8(0x00, reply[31]); /* MODE_DIRECT */
+        TEST_ASSERT_EQUAL_HEX8((uint8_t)thresholdIndex, reply[40]);
+        TEST_ASSERT_EQUAL_HEX8((uint8_t)(thresholdIndex >> 8), reply[41]);
+    }
+
+    {
+        const uint8_t info[] = "rx_min_usec";
+
+        replyLen = runRequest(MSP2_COMMON_SETTING_INFO, info,
+                              (uint16_t)sizeof(info), reply, sizeof(reply));
+        TEST_ASSERT_TRUE(replyLen > 0);
+        TEST_ASSERT_EQUAL_HEX8(0xE5, reply[12]); /* PG 2021 */
+        TEST_ASSERT_EQUAL_HEX8(0x07, reply[13]);
+        TEST_ASSERT_EQUAL_HEX8((uint8_t)mincheckIndex, reply[25]);
+        TEST_ASSERT_EQUAL_HEX8((uint8_t)(mincheckIndex >> 8), reply[26]);
+        TEST_ASSERT_EQUAL_HEX8(0x75, reply[29]); /* 885 */
+        TEST_ASSERT_EQUAL_HEX8(0x03, reply[30]);
+    }
+
+    memset(payload, 0, sizeof(payload));
+    memcpy(payload, "airmode_type", sizeof("airmode_type"));
+    payload[sizeof("airmode_type")] = 2;
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_COMMON_SET_SETTING, payload,
+                                        sizeof("airmode_type") + 1u, reply,
+                                        sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("airmode_type", &value));
+    TEST_ASSERT_EQUAL_INT32(2, value);
+
+    memset(payload, 0, sizeof(payload));
+    payload[0] = 0;
+    payload[1] = (uint8_t)thresholdIndex;
+    payload[2] = (uint8_t)(thresholdIndex >> 8);
+    payload[3] = 0x14; /* 1300 */
+    payload[4] = 0x05;
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_COMMON_SET_SETTING, payload, 5u,
+                                        reply, sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("airmode_throttle_threshold", &value));
+    TEST_ASSERT_EQUAL_INT32(1300, value);
+
+    memset(payload, 0, sizeof(payload));
+    memcpy(payload, "rx_min_usec", sizeof("rx_min_usec"));
+    payload[sizeof("rx_min_usec")] = 0xE8;
+    payload[sizeof("rx_min_usec") + 1u] = 0x03;
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_COMMON_SET_SETTING, payload,
+                                        sizeof("rx_min_usec") + 2u, reply,
+                                        sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("rx_min_usec", &value));
+    TEST_ASSERT_EQUAL_INT32(1000, value);
+}
+
 static void test_setting_write_rejects_out_of_range_lookup(void)
 {
     uint8_t payload[sizeof("serialrx_provider") + 1];
@@ -3442,9 +3531,9 @@ static void test_pg_list_all_groups(void)
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 34 broadcastable groups: the mixer now owns only the contiguous
-     * motor_direction_inverted parameter, so it is advertised too. */
-    TEST_ASSERT_EQUAL_INT(34 * 6, replyLen);
+    /* 36 broadcastable groups: PG 25 and the local rx_bounds group add the
+     * three appended settings as two contiguous runs. */
+    TEST_ASSERT_EQUAL_INT(36 * 6, replyLen);
 }
 
 static void test_pg_list_single_group(void)
@@ -3536,10 +3625,10 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 39 registered groups: 33 own parameters, servo, rx_range,
+    /* 41 registered groups: 35 own parameters, servo, rx_range,
      * logic_conditions, control_rate_profiles, system_config and
      * adjustment_ranges own none. */
-    TEST_ASSERT_EQUAL_INT(39, pgRegistryCount());
+    TEST_ASSERT_EQUAL_INT(41, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -3585,6 +3674,7 @@ static void test_pg_registry_ids_and_versions(void)
         {18, "system_config"},
         {19, "features"},
         {20, "mixer"},       {22, "imu"},            {24, "rx"},
+        {25, "rc_controls"},
         {27, "led"},         {30, "gps"},            {35, "accelerometer"},
         {37, "adjustment_ranges"},
         {40, "compass"},
@@ -3602,6 +3692,7 @@ static void test_pg_registry_ids_and_versions(void)
         {2018, "gyro_loop_time"},
         {2019, "angle_control"},
         {2020, "feature_mask"},
+        {2021, "rx_bounds"},
     };
 
     TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),
@@ -3817,8 +3908,8 @@ static void test_rx_config_payload(void)
     expected[2] = 0x07;
     expected[3] = 0xDC;
     expected[4] = 0x05;
-    expected[5] = 0x4C;
-    expected[6] = 0x04;
+    expected[5] = 0x75;
+    expected[6] = 0x03;
     expected[8] = 0xE8;
     expected[9] = 0x03;
     expected[10] = 0xD0;
@@ -3836,8 +3927,8 @@ static void buildRxConfigPayload(uint8_t *payload)
     payload[2] = 0x07;
     payload[3] = 0xDC;
     payload[4] = 0x05;
-    payload[5] = 0x4C;
-    payload[6] = 0x04;
+    payload[5] = 0xB6;
+    payload[6] = 0x03;
     payload[8] = 0xE8;
     payload[9] = 0x03;
     payload[10] = 0xD0;
@@ -3863,6 +3954,17 @@ static void test_set_rx_config_writes_provider(void)
     TEST_ASSERT_TRUE(runAccepted(45, payload, (int)sizeof(payload)));
     TEST_ASSERT_TRUE(paramGet("receiver_type", &receiverType));
     TEST_ASSERT_EQUAL_INT(1, receiverType);
+    {
+        int32_t mincheck = -1;
+        uint8_t reply[32];
+
+        TEST_ASSERT_TRUE(paramGet("rx_min_usec", &mincheck));
+        TEST_ASSERT_EQUAL_INT(950, mincheck);
+        TEST_ASSERT_EQUAL_INT(24, runRequest(44, NULL, 0, reply,
+                                             sizeof(reply)));
+        TEST_ASSERT_EQUAL_HEX8(0xB6, reply[5]);
+        TEST_ASSERT_EQUAL_HEX8(0x03, reply[6]);
+    }
 }
 
 static void test_set_rx_config_rejects_invalid_frames(void)
@@ -6046,6 +6148,7 @@ int main(void)
     RUN_TEST(test_setting_write);
     RUN_TEST(test_setting_write_rejects_out_of_range);
     RUN_TEST(test_setting_write_lookup_round_trip);
+    RUN_TEST(test_setting_airmode_and_rx_min_resolve_and_round_trip);
     RUN_TEST(test_setting_write_rejects_out_of_range_lookup);
     RUN_TEST(test_serial_config_payload);
     RUN_TEST(test_serial_config_write_round_trip);
