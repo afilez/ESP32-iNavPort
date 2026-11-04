@@ -204,6 +204,23 @@ bool mspFcSnapshotImu(imuSample_t *out)
     return true;
 }
 
+bool mspFcSnapshotAnalog(mspFcAnalog_t *out)
+{
+    uint8_t vbat;
+
+    /* iNav battery.c:300-303 uses simulatorData.vbat (deci-volts) * 10 as mV
+     * while SIMULATOR_MODE_HITL is armed; task 1.2 owns that gating. */
+    if (out == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    if (!hilGetVbat(&vbat)) {
+        return false;
+    }
+    out->vbatDeciVolt = vbat;
+    return true;
+}
+
 bool mspFcSnapshotAttitude(int32_t *rollCdeg, int32_t *pitchCdeg,
                            int32_t *yawCdeg, bool *valid)
 {

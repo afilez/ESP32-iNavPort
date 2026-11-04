@@ -82,10 +82,16 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_SET_RAW_RC    200
 #define MSP_FC_SIMULATOR     0x201F
 
-/* iNav runtime_config.h:179-197 simulator flags. */
+/* iNav runtime_config.h:181-193 simulator flags. */
 #define MSP_FC_SIMULATOR_VERSION 2
+#define MSP_FC_SIMULATOR_FULL_BATTERY 126u
 #define MSP_FC_HITL_ENABLE       (1u << 0)
 #define MSP_FC_HITL_USE_IMU      (1u << 3)
+#define MSP_FC_HITL_EXT_BATTERY_VOLTAGE (1u << 5)
+#define MSP_FC_HITL_AIRSPEED     (1u << 6)
+#define MSP_FC_HITL_EXTENDED_FLAGS (1u << 7)
+/* version+flags, GPS, attitude, accel, gyro, baro and mag (fc_msp.c:3990-4065). */
+#define MSP_FC_SIMULATOR_BASE_SIZE (2 + 24 + 6 + 6 + 6 + 4 + 6)
 #define MSP_FC_SIMULATOR_OSD_SIZE 400u
 #define MSP_FC_SIMULATOR_REPLY_SIZE 424u
 #define MSP_FC_SERVO         103
@@ -3391,6 +3397,26 @@ static int16_t simulatorInput(uint8_t source)
     return value;
 }
 
+/* iNav fc_msp.c:4067-4085: the tail after the mag block is conditional on
+ * HITL_EXT_BATTERY_VOLTAGE, HITL_AIRSPEED and HITL_EXTENDED_FLAGS. */
+static uint16_t simulatorPayloadSize(uint8_t flags)
+{
+    uint16_t size = MSP_FC_SIMULATOR_BASE_SIZE;
+
+    if ((flags & MSP_FC_HITL_EXT_BATTERY_VOLTAGE) != 0) {
+        size += 1;
+    }
+    if ((flags & MSP_FC_HITL_AIRSPEED) != 0) {
+        size += 2;
+    } else if ((flags & MSP_FC_HITL_EXTENDED_FLAGS) != 0) {
+        size += 2;
+    }
+    if ((flags & MSP_FC_HITL_EXTENDED_FLAGS) != 0) {
+        size += 1;
+    }
+    return size;
+}
+
 static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
                            int replySize)
 {
@@ -3411,10 +3437,13 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
         return -1;
     }
     flags = p[1];
+    if (size != simulatorPayloadSize(flags)) {
+        return -1;
+    }
     active = (flags & MSP_FC_HITL_ENABLE) != 0;
     (void)hilSetActive(active);
 
-    if (active && size >= 14) {
+    if (active) {
         /*
          * version+flags (2) and the GPS block (24) are consumed first.  The
          * attitude triple is consumed in BOTH branches: INAV either assigns
@@ -3451,6 +3480,32 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
                 mag.timestampMs = 0;
                 hilInjectMag(&mag);
             }
+        }
+
+        offset = MSP_FC_SIMULATOR_BASE_SIZE;
+        if ((flags & MSP_FC_HITL_EXT_BATTERY_VOLTAGE) != 0) {
+            hilInjectVbat(p[offset++]);
+        } else {
+            hilInjectVbat(MSP_FC_SIMULATOR_FULL_BATTERY);
+        }
+
+        if ((flags & MSP_FC_HITL_AIRSPEED) != 0) {
+            uint16_t airspeed = readLeU16(&p[offset]);
+
+            offset += 2;
+            hilInjectAirspeed(airspeed);
+            mspSensorInjectAirspeedCms(airspeed);
+        } else if ((flags & MSP_FC_HITL_EXTENDED_FLAGS) != 0) {
+            offset += 2;
+        }
+
+        if ((flags & MSP_FC_HITL_EXTENDED_FLAGS) != 0) {
+            uint16_t simulatorFlags = (uint16_t)flags |
+                                      ((uint16_t)p[offset] << 8);
+
+            hilSetSimulatorFlags(simulatorFlags);
+        } else {
+            hilSetSimulatorFlags(flags);
         }
     }
 

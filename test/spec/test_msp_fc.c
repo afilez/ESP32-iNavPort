@@ -404,6 +404,15 @@ uint32_t mspFcSnapshotStatusFlags(void)
 
 bool mspFcSnapshotAnalog(mspFcAnalog_t *out)
 {
+    uint8_t vbat;
+
+    /* Mirror the production hook in main/fc_main.c: the HIL session owns
+     * vbat while it is active. */
+    if (hilGetVbat(&vbat)) {
+        memset(out, 0, sizeof(*out));
+        out->vbatDeciVolt = vbat;
+        return true;
+    }
     if (!s_analogValid) {
         return false;
     }
@@ -564,6 +573,7 @@ void setUp(void)
     setControlRateProfile(0);
     mspPacketReset();
     mspSensorInit();
+    hilInit();
     logicConditionsInit();
     TEST_ASSERT_TRUE(paramInit());
     memset(&systemConfig, 0, sizeof(systemConfig));
@@ -5564,18 +5574,26 @@ static void test_misc_set_rejects_inverted_throttle_pair(void)
 }
 
 
+#define SIMULATOR_BASE_PAYLOAD_SIZE (2 + 24 + 6 + 6 + 6 + 4 + 6)
+
+static void initSimulatorRequest(mspPacket_t *request, uint8_t flags,
+                                 uint16_t dataSize)
+{
+    memset(request, 0, sizeof(*request));
+    request->cmd = 0x201F;
+    request->dataSize = dataSize;
+    request->payload[0] = 2;
+    request->payload[1] = flags;
+}
+
 static void test_simulator_enables_hil(void)
 {
     mspPacket_t request;
     uint8_t reply[512];
     int replyLen = -1;
 
-    memset(&request, 0, sizeof(request));
     memset(reply, 0xAA, sizeof(reply));
-    request.cmd = 0x201F;
-    request.dataSize = 2;
-    request.payload[0] = 2;
-    request.payload[1] = 0x09;
+    initSimulatorRequest(&request, 0x09, SIMULATOR_BASE_PAYLOAD_SIZE);
 
     TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply), &replyLen));
     TEST_ASSERT_EQUAL_INT(424, replyLen);
@@ -5597,7 +5615,7 @@ static void test_simulator_injects_physics(void)
     memset(&request, 0, sizeof(request));
     memset(reply, 0xAA, sizeof(reply));
     request.cmd = 0x201F;
-    request.dataSize = 2 + 24 + 6 + 6 + 6 + 4 + 6;
+    request.dataSize = SIMULATOR_BASE_PAYLOAD_SIZE;
     p = request.payload;
     p[0] = 2;
     p[1] = 0x09;
@@ -5631,6 +5649,104 @@ static void test_simulator_injects_physics(void)
     TEST_ASSERT_EQUAL_INT16(200, mag.my);
     TEST_ASSERT_EQUAL_INT16(300, mag.mz);
     hilSetActive(false);
+}
+
+static void test_simulator_vbat_reports_analog(void)
+{
+    mspPacket_t request;
+    uint8_t reply[512];
+    int replyLen = -1;
+
+    memset(reply, 0xAA, sizeof(reply));
+    initSimulatorRequest(&request, 0x01 | 0x20,
+                         SIMULATOR_BASE_PAYLOAD_SIZE + 1);
+    request.payload[SIMULATOR_BASE_PAYLOAD_SIZE] = 126;
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(424, replyLen);
+
+    memset(&request, 0, sizeof(request));
+    request.cmd = 110;
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(7, replyLen);
+    TEST_ASSERT_EQUAL_UINT8(126, reply[0]);
+    hilSetActive(false);
+}
+
+static void test_simulator_airspeed_sets_pitot(void)
+{
+    mspPacket_t request;
+    uint8_t reply[512];
+    int replyLen = -1;
+    uint16_t airspeed = 0;
+
+    memset(reply, 0xAA, sizeof(reply));
+    initSimulatorRequest(&request, 0x01 | 0x40,
+                         SIMULATOR_BASE_PAYLOAD_SIZE + 2);
+    request.payload[SIMULATOR_BASE_PAYLOAD_SIZE] = 0xE8;
+    request.payload[SIMULATOR_BASE_PAYLOAD_SIZE + 1] = 0x03;
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_TRUE(hilGetAirspeed(&airspeed));
+    TEST_ASSERT_EQUAL_UINT16(1000, airspeed);
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 1000.0f,
+        mspSensorCalculateAirspeedCms((int32_t)mspSensorGetDiffPressure(), 1.0f));
+
+    initSimulatorRequest(&request, 0x01, SIMULATOR_BASE_PAYLOAD_SIZE);
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, 1000.0f,
+        mspSensorCalculateAirspeedCms((int32_t)mspSensorGetDiffPressure(), 1.0f));
+    hilSetActive(false);
+}
+
+static void test_simulator_extended_flags_consume_placeholder(void)
+{
+    mspPacket_t request;
+    uint8_t reply[512];
+    int replyLen = -1;
+    uint8_t vbat = 0;
+    uint16_t airspeed = 0;
+
+    memset(reply, 0xAA, sizeof(reply));
+    initSimulatorRequest(&request, 0x01 | 0x20 | 0x80,
+                         SIMULATOR_BASE_PAYLOAD_SIZE + 1 + 2 + 1);
+    request.payload[SIMULATOR_BASE_PAYLOAD_SIZE] = 126;
+    request.payload[SIMULATOR_BASE_PAYLOAD_SIZE + 1] = 0x11;
+    request.payload[SIMULATOR_BASE_PAYLOAD_SIZE + 2] = 0x22;
+    request.payload[SIMULATOR_BASE_PAYLOAD_SIZE + 3] = 0x02;
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_TRUE(hilGetVbat(&vbat));
+    TEST_ASSERT_EQUAL_UINT8(126, vbat);
+    TEST_ASSERT_EQUAL_HEX16(0x02A1, hilGetSimulatorFlags());
+    TEST_ASSERT_FALSE(hilGetAirspeed(&airspeed));
+    hilSetActive(false);
+}
+
+static void test_simulator_truncated_tail_is_rejected(void)
+{
+    mspPacket_t request;
+    uint8_t reply[512];
+    int replyLen = -1;
+    uint8_t vbat = 0;
+    uint16_t airspeed = 0;
+
+    memset(reply, 0xAA, sizeof(reply));
+    initSimulatorRequest(&request, 0x01 | 0x40,
+                         SIMULATOR_BASE_PAYLOAD_SIZE + 1);
+    request.payload[SIMULATOR_BASE_PAYLOAD_SIZE] = 0xE8;
+
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+    TEST_ASSERT_FALSE(hilIsActive());
+    TEST_ASSERT_FALSE(hilGetVbat(&vbat));
+    TEST_ASSERT_FALSE(hilGetAirspeed(&airspeed));
+    TEST_ASSERT_FALSE(mspSensorIsValid());
 }
 
 static void test_set_raw_rc_injects_channels(void)
@@ -5987,6 +6103,10 @@ int main(void)
     RUN_TEST(test_misc_set_rejects_inverted_throttle_pair);
     RUN_TEST(test_simulator_enables_hil);
     RUN_TEST(test_simulator_injects_physics);
+    RUN_TEST(test_simulator_vbat_reports_analog);
+    RUN_TEST(test_simulator_airspeed_sets_pitot);
+    RUN_TEST(test_simulator_extended_flags_consume_placeholder);
+    RUN_TEST(test_simulator_truncated_tail_is_rejected);
     RUN_TEST(test_set_raw_rc_injects_channels);
     return UNITY_END();
 }

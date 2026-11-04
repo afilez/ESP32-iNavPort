@@ -67,3 +67,8 @@ const char *mspSensorGetStatusString(void);
 
 /* Calculate airspeed from pressure using Bernoulli equation */
 float mspSensorCalculateAirspeedCms(int32_t pressurePa, float scale);
+
+/* Publish a HIL airspeed (cm/s) into the pitot store.  iNav overrides the
+ * pitot estimate with the simulator airspeed (pitotmeter.c:284-285); this
+ * stores the equivalent differential pressure and marks the reading fresh. */
+void mspSensorInjectAirspeedCms(uint16_t airspeedCms);

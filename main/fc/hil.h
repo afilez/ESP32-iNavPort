@@ -12,6 +12,8 @@
  *   - baro: baroSample_t, pressure in Pa
  *   - mag:  magSample_t, raw chip-frame LSB
  *   - RC:   microseconds, 1000..2000
+ *   - vbat: deci-volts (iNav SIMULATOR_FULL_BATTERY is 126 = 12.6 V)
+ *   - airspeed: cm/s, the unit the iNav HITL airspeed field carries
  *
  * Injected samples go stale after HIL_SAMPLE_TIMEOUT_MS; the bus then reports
  * no data and the failsafe path engages, exactly as with a real sensor that
@@ -45,6 +47,17 @@ bool hilGetBaro(baroSample_t *out);
 
 void hilInjectMag(const magSample_t *sample);
 bool hilGetMag(magSample_t *out);
+
+void hilInjectVbat(uint8_t deciVolt);
+bool hilGetVbat(uint8_t *out);
+
+void hilInjectAirspeed(uint16_t airspeedCms);
+bool hilGetAirspeed(uint16_t *out);
+
+/* MSP_SIMULATOR flags word.  Bits 0..7 come from the first flags byte and
+ * bits 8..15 from the HITL_EXTENDED_FLAGS byte (fc_msp.c:3949,4081-4083). */
+void hilSetSimulatorFlags(uint16_t flags);
+uint16_t hilGetSimulatorFlags(void);
 
 void hilInjectRc(const uint16_t *us, uint8_t count, uint32_t nowMs);
 bool hilGetRc(uint16_t *us, uint8_t *count);

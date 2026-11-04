@@ -13,11 +13,16 @@ static bool s_active;
 static hilStamp_t s_imuStamp;
 static hilStamp_t s_baroStamp;
 static hilStamp_t s_magStamp;
+static hilStamp_t s_vbatStamp;
+static hilStamp_t s_airspeedStamp;
 static hilStamp_t s_rcStamp;
 
 static imuSample_t s_imu;
 static baroSample_t s_baro;
 static magSample_t s_mag;
+static uint8_t s_vbatDeciVolt;
+static uint16_t s_airspeedCms;
+static uint16_t s_simulatorFlags;
 static uint16_t s_rc[HIL_RC_CHANNELS];
 static uint8_t s_rcCount;
 
@@ -26,10 +31,15 @@ static void clearSamples(void)
     memset(&s_imuStamp, 0, sizeof(s_imuStamp));
     memset(&s_baroStamp, 0, sizeof(s_baroStamp));
     memset(&s_magStamp, 0, sizeof(s_magStamp));
+    memset(&s_vbatStamp, 0, sizeof(s_vbatStamp));
+    memset(&s_airspeedStamp, 0, sizeof(s_airspeedStamp));
     memset(&s_rcStamp, 0, sizeof(s_rcStamp));
     memset(&s_imu, 0, sizeof(s_imu));
     memset(&s_baro, 0, sizeof(s_baro));
     memset(&s_mag, 0, sizeof(s_mag));
+    s_vbatDeciVolt = 0;
+    s_airspeedCms = 0;
+    s_simulatorFlags = 0;
     memset(s_rc, 0, sizeof(s_rc));
     s_rcCount = 0;
 }
@@ -118,6 +128,49 @@ bool hilGetMag(magSample_t *out)
     }
     *out = s_mag;
     return true;
+}
+
+void hilInjectVbat(uint8_t deciVolt)
+{
+    s_vbatDeciVolt = deciVolt;
+    s_vbatStamp.have = true;
+    s_vbatStamp.timestampMs = platformMillis();
+}
+
+bool hilGetVbat(uint8_t *out)
+{
+    if (out == NULL || !s_active || !isFresh(&s_vbatStamp, platformMillis())) {
+        return false;
+    }
+    *out = s_vbatDeciVolt;
+    return true;
+}
+
+void hilInjectAirspeed(uint16_t airspeedCms)
+{
+    s_airspeedCms = airspeedCms;
+    s_airspeedStamp.have = true;
+    s_airspeedStamp.timestampMs = platformMillis();
+}
+
+bool hilGetAirspeed(uint16_t *out)
+{
+    if (out == NULL || !s_active ||
+        !isFresh(&s_airspeedStamp, platformMillis())) {
+        return false;
+    }
+    *out = s_airspeedCms;
+    return true;
+}
+
+void hilSetSimulatorFlags(uint16_t flags)
+{
+    s_simulatorFlags = flags;
+}
+
+uint16_t hilGetSimulatorFlags(void)
+{
+    return s_simulatorFlags;
 }
 
 void hilInjectRc(const uint16_t *us, uint8_t count, uint32_t nowMs)

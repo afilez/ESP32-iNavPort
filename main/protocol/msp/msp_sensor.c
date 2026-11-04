@@ -278,3 +278,22 @@ float mspSensorCalculateAirspeedCms(int32_t pressurePa, float scale) {
     float speed = sqrtf(2.0f * dp / rho) * scale * 100.0f;
     return speed;
 }
+
+void mspSensorInjectAirspeedCms(uint16_t airspeedCms) {
+    /*
+     * iNav pitotmeter.c:241-242,284-285 turns the simulator airspeed into an
+     * absolute pitot pressure, airSpeed^2 * SSL_AIR_DENSITY / 20000 +
+     * SSL_AIR_PRESSURE, and then overrides pitot.airSpeed with it.
+     * The differential part is airSpeed^2 * rho / 20000 Pa.  The project
+     * stores pressurePa in the domain mspSensorCalculateAirspeedCms() reads,
+     * which is 1e-4 Pa because that function divides its argument by 10000.
+     * Scaling by 10000 gives airSpeed^2 * rho / 2, so
+     * mspSensorCalculateAirspeedCms(stored, 1.0) reproduces airspeedCms.
+     */
+    const float rho = 1.225f;
+    float pressurePa = (float)airspeedCms * (float)airspeedCms * rho / 2.0f;
+
+    s_sensorData.diffPressurePa = pressurePa;
+    s_sensorData.lastUpdateMs = platformMillis();
+    s_sensorData.valid = true;
+}
