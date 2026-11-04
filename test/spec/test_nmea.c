@@ -147,6 +147,50 @@ void test_valid_rmc_updates_speed_and_course(void)
     TEST_ASSERT_EQUAL_UINT32(45320000U, fix.utcMsOfDay);
 }
 
+void test_nmea_never_reports_velocity_vectors(void)
+{
+    gnssFix_t fix;
+
+    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    feedBody("GPRMC,123520.00,A,4807.038,N,01131.000,E,10.00,90.00,230626,,,A");
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_TRUE(fix.valid);
+    TEST_ASSERT_EQUAL_INT32(514, fix.speedCms);
+    TEST_ASSERT_EQUAL_INT32(9000, fix.courseCdeg);
+    TEST_ASSERT_FALSE(fix.validVelNE);
+    TEST_ASSERT_FALSE(fix.validVelD);
+    TEST_ASSERT_EQUAL_INT32(0, fix.velNE_cms[0]);
+    TEST_ASSERT_EQUAL_INT32(0, fix.velNE_cms[1]);
+    TEST_ASSERT_EQUAL_INT32(0, fix.velD_cms);
+}
+
+void test_get_fix_copies_velocity_model_fields(void)
+{
+    gnssFix_t seed;
+    gnssFix_t fix;
+
+    memset(&seed, 0, sizeof(seed));
+    seed.latE7 = 123456789;
+    seed.lonE7 = -987654321;
+    seed.altMm = 12345;
+    seed.velNE_cms[0] = 250;
+    seed.velNE_cms[1] = -175;
+    seed.velD_cms = -42;
+    seed.validVelNE = true;
+    seed.validVelD = true;
+    gnssSetFixForTest(&seed);
+
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_EQUAL_INT32(seed.latE7, fix.latE7);
+    TEST_ASSERT_EQUAL_INT32(seed.lonE7, fix.lonE7);
+    TEST_ASSERT_EQUAL_INT32(seed.altMm, fix.altMm);
+    TEST_ASSERT_EQUAL_INT32(seed.velNE_cms[0], fix.velNE_cms[0]);
+    TEST_ASSERT_EQUAL_INT32(seed.velNE_cms[1], fix.velNE_cms[1]);
+    TEST_ASSERT_EQUAL_INT32(seed.velD_cms, fix.velD_cms);
+    TEST_ASSERT_TRUE(fix.validVelNE);
+    TEST_ASSERT_TRUE(fix.validVelD);
+}
+
 void test_valid_vtg_uses_knots(void)
 {
     gnssFix_t fix;
@@ -416,6 +460,8 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_valid_gga_publishes_fix);
     RUN_TEST(test_valid_rmc_updates_speed_and_course);
+    RUN_TEST(test_nmea_never_reports_velocity_vectors);
+    RUN_TEST(test_get_fix_copies_velocity_model_fields);
     RUN_TEST(test_valid_vtg_uses_knots);
     RUN_TEST(test_vtg_kmh_fallback);
     RUN_TEST(test_bad_checksum_is_counted_and_dropped);

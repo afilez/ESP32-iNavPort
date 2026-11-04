@@ -533,6 +533,24 @@ static const struct {
     ledStripInit, ledStripLength, ledStripWrite, ledStripReady,
 };
 
+/*
+ * rcModesDeriveOutputMode() gates NAV on a valid navigation solution: a GNSS
+ * fix plus a usable position estimate.  It must not be fed the navigation
+ * *output* validity, because that output only becomes valid after NAV mode is
+ * already selected.
+ */
+static bool fcNavSolutionValid(void)
+{
+    gnssFix_t fix;
+    const position_t *pos;
+
+    if (!gnssGetFix(&fix) || !fix.valid) {
+        return false;
+    }
+    pos = positionGet();
+    return pos != NULL && pos->valid;
+}
+
 static void fcApplyModeSwitch(bool navValid)
 {
     outputMode_t mode = rcModesDeriveOutputMode(navValid);
@@ -659,7 +677,7 @@ static void controlSlot(void *arg)
     }
     rcModesUpdateActivated(rc);
     logicConditionUpdateTask(nowMs);
-    fcApplyModeSwitch(s_navOutputValid);
+    fcApplyModeSwitch(fcNavSolutionValid());
     processRcAdjustments(rc, nowUs);
     consoleSetModeStatus(controlGetMode(), s_navOutputValid,
                          attitudePtr != NULL && attitudePtr->valid);

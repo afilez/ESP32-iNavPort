@@ -19,6 +19,7 @@ const silImuRow_t *silCurrentImuRow(void);
 const silRcRow_t *silCurrentRcRow(void);
 
 void silPumpGnss(void);
+void silPlantTick(uint32_t nowMs);
 int silTakeGnss(uint8_t *buf, int maxLen);
 
 /* Metrics collected by silHostTelemetry(). */

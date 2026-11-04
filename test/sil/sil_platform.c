@@ -22,7 +22,6 @@
 
 static uint32_t s_nowUs;
 static uint32_t s_startUs;
-static uint32_t s_stopUs;
 static bool s_started;
 
 static platformPeriodicFn s_periodicFn;
@@ -95,6 +94,7 @@ static void injectInputs(void)
 {
     uint32_t nowMs = (s_nowUs - s_startUs) / 1000U;
 
+    silPlantTick(nowMs);
     injectImu(silCurrentImuRow());
     injectBaro(nowMs);
     silPumpGnss();
@@ -114,7 +114,7 @@ void silPlatformPrime(void)
 
 void silPlatformArmStop(uint32_t durationMs)
 {
-    s_stopUs = s_startUs + durationMs * 1000U;
+    (void)durationMs;
 }
 
 uint32_t platformMicros(void)

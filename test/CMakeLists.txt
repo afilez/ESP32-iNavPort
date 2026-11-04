@@ -1126,7 +1126,7 @@ add_executable(test_nmea
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_nmea PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
+target_compile_definitions(test_nmea PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
 add_test(NAME test_nmea COMMAND test_nmea)
 
 add_executable(test_position
@@ -1189,6 +1189,16 @@ target_compile_definitions(test_alt_hold PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_alt_hold fixmath_host m)
 add_test(NAME test_alt_hold COMMAND test_alt_hold)
 
+add_executable(test_sil_plant
+    spec/test_sil_plant.c
+    ${CMAKE_SOURCE_DIR}/sil/sil_plant.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_include_directories(test_sil_plant PRIVATE ${CMAKE_SOURCE_DIR}/sil)
+target_link_libraries(test_sil_plant m)
+target_compile_options(test_sil_plant PRIVATE -Wall -Wextra -Werror)
+add_test(NAME test_sil_plant COMMAND test_sil_plant)
+
 add_executable(test_float_ref
     spec/test_float_ref.c
     spec/mocks/float_ref.c
@@ -1216,6 +1226,7 @@ add_library(sil_core STATIC
     ${SIL_DIR}/sil_platform.c
     ${SIL_DIR}/sil_stubs.c
     ${SIL_DIR}/sil_scenarios.c
+    ${SIL_DIR}/sil_plant.c
     ${CMAKE_SOURCE_DIR}/../main/fc_main.c
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/../main/sched/scheduler.c

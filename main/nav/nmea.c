@@ -643,7 +643,12 @@ static void finishSentence(uint16_t len)
         (void)applyRmc(fields, count);
     } else if (sentenceType(&fields[0], "VTG")) {
         (void)applyVtg(fields, count);
+    } else {
+        return;
     }
+    /* iNav io/gps_nmea.c: "NMEA does not report VELNED". */
+    s_fix.validVelNE = false;
+    s_fix.validVelD = false;
 }
 
 bool gnssInit(void)
@@ -667,6 +672,11 @@ bool gnssInit(void)
     s_fix.timestampMs = 0;
     s_fix.valid = false;
     s_fix.utcMsOfDay = 0;
+    s_fix.velNE_cms[0] = 0;
+    s_fix.velNE_cms[1] = 0;
+    s_fix.velD_cms = 0;
+    s_fix.validVelNE = false;
+    s_fix.validVelD = false;
     s_lastUpdateMs = 0;
     s_checksumErrors = 0;
     s_haveFix = false;
@@ -745,3 +755,15 @@ uint32_t gnssChecksumErrors(void)
 {
     return s_checksumErrors;
 }
+
+#if defined(TEST_MODE)
+void gnssSetFixForTest(const gnssFix_t *fix)
+{
+    if (fix == NULL) {
+        return;
+    }
+    s_fix = *fix;
+    s_lastUpdateMs = platformMillis();
+    s_haveFix = true;
+}
+#endif

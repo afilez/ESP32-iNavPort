@@ -15,6 +15,11 @@
 
 #include "nav/waypoint.h"
 
+typedef enum {
+    SIL_MODE_REPLAY = 0,
+    SIL_MODE_CLOSED_LOOP = 1
+} silScenarioMode_t;
+
 typedef struct {
     const char *name;
     uint32_t durationMs;
@@ -33,6 +38,8 @@ typedef struct {
     bool requireManualNoImu;
     /* Bind ANGLE to a free aux condition so the loop runs in STAB. */
     bool stabMode;
+    /* Last field: positional initialisers default to replay. */
+    silScenarioMode_t mode;
 } silScenario_t;
 
 typedef enum {

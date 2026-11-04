@@ -1,5 +1,9 @@
+led: apply len=1 feat=1 pin=8 armed=0 ready=0 initfn=1 lenfn=1
+led: strip init -> 0
+hal_pwm: LEDC timer 0: 400 Hz, 14-bit duty
+hal_pwm: LEDC timer 1: 50 Hz, 14-bit duty
 SCENARIO manual_no_imu PASS
-  duration_ms=2400 samples=240 steps=240 csv_rows=240
+  duration_ms=2400 samples=241 steps=241 csv_rows=241
   peak_attitude_cdeg=0 rms_attitude_cdeg=0
   cross_track_max_cm=0 rth_distance_cm=0 altitude_error_mm=0
   gnss_loss_transition_ms=0 missing_imu=0 missing_rc=0 missing_gnss=0

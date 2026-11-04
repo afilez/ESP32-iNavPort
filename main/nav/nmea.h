@@ -38,6 +38,16 @@ typedef struct {
     bool valid;
     /* Parsed UTC time of day in milliseconds; 0 when not reported. */
     uint32_t utcMsOfDay;
+    /*
+     * NED velocity data model, matching iNav gpsSol.velNED[] (cm/s) and
+     * gpsSol.flags.validVelNE / validVelD.  NMEA cannot report VELNED, so the
+     * parser always leaves both validity flags false; a driver that can carry
+     * the vectors fills the same fields without going through this parser.
+     */
+    int32_t velNE_cms[2]; /* north, east */
+    int32_t velD_cms;     /* down, positive down */
+    bool validVelNE;
+    bool validVelD;
 } gnssFix_t;
 
 /*
@@ -72,3 +82,12 @@ bool gnssGetFix(gnssFix_t *out);
 
 /* Sentences dropped for a bad checksum or a non-hex checksum digit. */
 uint32_t gnssChecksumErrors(void);
+
+#if defined(TEST_MODE)
+/*
+ * Host-test seam: publish a fix without a sentence.  NMEA cannot carry the
+ * NED velocity fields, so the copy path is only observable by seeding the
+ * published fix.  Never compiled into a firmware build.
+ */
+void gnssSetFixForTest(const gnssFix_t *fix);
+#endif

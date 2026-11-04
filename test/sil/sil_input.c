@@ -414,8 +414,10 @@ bool silReplayLoad(silReplay_t *replay, const silScenario_t *scenario,
     }
     memset(replay, 0, sizeof(*replay));
     replay->gnssSent = (size_t)-1;
-    if (!loadImu(scenario->imuFile, replay, failureFile)) {
-        return false;
+    if (scenario->mode == SIL_MODE_REPLAY) {
+        if (!loadImu(scenario->imuFile, replay, failureFile)) {
+            return false;
+        }
     }
     if (!loadRc(scenario->rcFile, replay, failureFile)) {
         return false;

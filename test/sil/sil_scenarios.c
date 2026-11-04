@@ -29,6 +29,10 @@ static const waypoint_t s_nav4wpWaypoints[] = {
     { 0, 0, 0 }
 };
 
+static const waypoint_t s_closedLoopWaypoints[] = {
+    { 30000, 0, 0 }
+};
+
 static const silScenarioEntry_t s_scenarios[] = {
     {
         { "manual_no_imu", 2400U,
@@ -132,6 +136,15 @@ static const silScenarioEntry_t s_scenarios[] = {
           SIL_PATH("nav_4wp_2km", "gnss"),
           SIL_PATH("nav_4wp_2km", "rc"),
           4U, s_nav4wpWaypoints, 1000, true, false },
+        true, SIL_FAIL_NONE
+    },
+    {
+        { "closed_loop_nav", 40000U,
+          NULL,
+          SIL_PATH("closed_loop_nav", "gnss"),
+          SIL_PATH("closed_loop_nav", "rc"),
+          1U, s_closedLoopWaypoints, 0, true, false, false, false,
+          SIL_MODE_CLOSED_LOOP },
         true, SIL_FAIL_NONE
     }
 };

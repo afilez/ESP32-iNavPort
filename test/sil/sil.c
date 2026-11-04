@@ -22,13 +22,17 @@
 #include "mock_pwm.h"
 #include "nav/alt_hold.h"
 #include "nav/nav.h"
+#include "nav/nmea.h"
 #include "nav/position.h"
 #include "nav/waypoint.h"
 #include "platform.h"
+#include "pwm/output_slot.h"
+#include "pwm/pwm_output.h"
 #include "rc/failsafe.h"
 #include "rx/rx.h"
 #include "sensors/sensor_bus.h"
 #include "sil_internal.h"
+#include "sil_plant.h"
 #include "target_config.h"
 
 void fcMain(void);
@@ -60,6 +64,9 @@ void fcMain(void);
 #define SIL_WINDUP_RECOVERY_MS     1000U
 #define SIL_STEP_AXES              3U
 
+/* iNav negates the yaw stick (fc_core.c:393-395); roll and pitch keep it. */
+static const int8_t s_stepStickSign[SIL_STEP_AXES] = { 1, 1, -1 };
+
 #define SIL_MODE_AUX_INDEX       2U
 #define SIL_MODE_MANUAL_US       1000
 #define SIL_MODE_STAB_US         1500
@@ -79,6 +86,7 @@ static silResult_t *s_result;
 static FILE *s_csv;
 static uint32_t s_startMs;
 static bool s_clockReady;
+static bool s_scenarioActive;
 static bool s_configureFailed;
 
 static uint32_t s_steps;
@@ -106,6 +114,8 @@ static bool s_lastTruthLevel;
 
 static bool s_lossExpected;
 static uint32_t s_lossStartMs;
+static bool s_haveLastFix;
+static uint32_t s_lastFixMs;
 static uint32_t s_lossTransitionMs;
 static bool s_transitionSeen;
 static navState_t s_prevNavState;
@@ -114,6 +124,15 @@ static bool s_sawWp;
 static uint8_t s_gnssQueue[SIL_GNSS_QUEUE_SIZE];
 static uint32_t s_gnssHead;
 static uint32_t s_gnssCount;
+
+static silPlantState_t s_plant;
+static silImuRow_t s_plantImu;
+static int16_t s_plantRollSpCdeg;
+static int16_t s_plantPitchSpCdeg;
+static int16_t s_plantThrottlePermille;
+static uint32_t s_plantLastStepMs;
+static bool s_plantTickReady;
+static uint32_t s_plantGnssNextMs;
 
 typedef struct {
     bool active;
@@ -209,7 +228,7 @@ uint32_t silClockStartMs(void)
 
 uint32_t silClockNowMs(void)
 {
-    if (!s_clockReady) {
+    if (!s_clockReady || !s_scenarioActive) {
         return 0U;
     }
     return platformMillis() - s_startMs;
@@ -217,12 +236,16 @@ uint32_t silClockNowMs(void)
 
 bool silClockShouldStop(void)
 {
-    return s_clockReady && silClockNowMs() >= s_scenario->durationMs;
+    return s_clockReady && s_scenarioActive &&
+           silClockNowMs() >= s_scenario->durationMs;
 }
 
 const silImuRow_t *silCurrentImuRow(void)
 {
-    if (!s_clockReady) {
+    if (s_scenario != NULL && s_scenario->mode == SIL_MODE_CLOSED_LOOP) {
+        return &s_plantImu;
+    }
+    if (!s_clockReady || !s_scenarioActive) {
         return s_replay.imuCount > 0U ? &s_replay.imu[0] : NULL;
     }
     return silReplayImuAt(&s_replay, silClockNowMs());
@@ -230,25 +253,17 @@ const silImuRow_t *silCurrentImuRow(void)
 
 const silRcRow_t *silCurrentRcRow(void)
 {
-    if (!s_clockReady) {
-        return NULL;
+    if (!s_clockReady || !s_scenarioActive) {
+        return s_replay.rcCount > 0U ? &s_replay.rc[0] : NULL;
     }
     return silReplayRcAt(&s_replay, silClockNowMs());
 }
 
-void silPumpGnss(void)
+static void enqueueNmea(const silGnssRow_t *row)
 {
-    const silGnssRow_t *row;
     char text[SIL_NMEA_MAX];
     int length;
 
-    if (!s_clockReady) {
-        return;
-    }
-    row = silReplayGnssDue(&s_replay, silClockNowMs());
-    if (row == NULL) {
-        return;
-    }
     length = silNmeaBuild(row, text, sizeof(text));
     if (length <= 0) {
         return;
@@ -262,6 +277,59 @@ void silPumpGnss(void)
         s_gnssQueue[tail] = (uint8_t)text[i];
         s_gnssCount++;
     }
+}
+
+void silPumpGnss(void)
+{
+    const silGnssRow_t *row;
+
+    if (!s_clockReady || !s_scenarioActive) {
+        return;
+    }
+    if (s_scenario != NULL && s_scenario->mode == SIL_MODE_CLOSED_LOOP) {
+        silGnssRow_t generated;
+        uint32_t nowMs = silClockNowMs();
+
+        if ((int32_t)(nowMs - s_plantGnssNextMs) < 0) {
+            return;
+        }
+        silPlantFillGnss(&s_plant, nowMs, &generated);
+        enqueueNmea(&generated);
+        s_plantGnssNextMs += SIL_GNSS_PERIOD_MS;
+        if ((int32_t)(nowMs - s_plantGnssNextMs) >= 0) {
+            s_plantGnssNextMs = nowMs + SIL_GNSS_PERIOD_MS;
+        }
+        return;
+    }
+    row = silReplayGnssDue(&s_replay, silClockNowMs());
+    if (row == NULL) {
+        return;
+    }
+    enqueueNmea(row);
+}
+
+void silPlantTick(uint32_t nowMs)
+{
+    uint32_t elapsed;
+
+    if (s_scenario == NULL || !s_scenarioActive ||
+        s_scenario->mode != SIL_MODE_CLOSED_LOOP) {
+        return;
+    }
+    if (!s_plantTickReady) {
+        s_plantLastStepMs = nowMs;
+        s_plantTickReady = true;
+        return;
+    }
+    elapsed = nowMs - s_plantLastStepMs;
+    if (elapsed < SIL_IMU_PERIOD_MS) {
+        return;
+    }
+    silPlantStep(&s_plant, s_plantRollSpCdeg, s_plantPitchSpCdeg,
+                 s_plantThrottlePermille, elapsed);
+    s_plantLastStepMs = nowMs;
+    silPlantFillImu(&s_plant, nowMs, &s_plantImu);
+    silPlantFillBaro(&s_plant, nowMs, &s_plantImu);
 }
 
 int silTakeGnss(uint8_t *buf, int maxLen)
@@ -291,6 +359,39 @@ void silTelemetryRecordInvalidOutput(void)
     s_outputInvalid = true;
 }
 
+static void setModeCondition(uint8_t index, uint8_t box, uint8_t aux,
+                              uint8_t start, uint8_t end)
+{
+    char name[48];
+
+    snprintf(name, sizeof(name), "mode_activation_%u_box", (unsigned)index);
+    (void)paramSet(name, (int32_t)box, NULL);
+    snprintf(name, sizeof(name), "mode_activation_%u_aux", (unsigned)index);
+    (void)paramSet(name, (int32_t)aux, NULL);
+    snprintf(name, sizeof(name), "mode_activation_%u_start", (unsigned)index);
+    (void)paramSet(name, (int32_t)start, NULL);
+    snprintf(name, sizeof(name), "mode_activation_%u_end", (unsigned)index);
+    (void)paramSet(name, (int32_t)end, NULL);
+}
+
+/*
+ * Every replay log was recorded with the same bench table on aux 2
+ * (channel 7, 0-based 6): below step 16 is MANUAL, steps 16..31 select ANGLE
+ * (STAB), steps 32..47 select NAV WP.  The compiled firmware default only
+ * binds ARM because the attitude and NAV conditions moved into the PG block,
+ * so the harness installs the recorded table itself.  This is a fixture; it
+ * does not change a firmware default.
+ */
+#define SIL_MODE_AUX_INDEX 2U
+
+static void configureTestModeTable(void)
+{
+    /* Parameters carry the permanent id, not the boxId_e index. */
+    setModeCondition(2U, 1U, SIL_MODE_AUX_INDEX, 16U, 32U);   /* ANGLE */
+    setModeCondition(3U, 28U, SIL_MODE_AUX_INDEX, 32U, 48U);  /* NAV WP */
+    (void)rcModesInit();
+}
+
 void silHostConfigure(void)
 {
     gnssFix_t home;
@@ -307,13 +408,7 @@ void silHostConfigure(void)
     s_wpHoldingSeen = false;
     s_waypointsReached = 0U;
 
-    if (s_scenario != NULL && s_scenario->stabMode) {
-        (void)paramSet("mode_activation_2_box", (int32_t)BOXANGLE, NULL);
-        (void)paramSet("mode_activation_2_aux", 2, NULL);
-        (void)paramSet("mode_activation_2_start", 0, NULL);
-        (void)paramSet("mode_activation_2_end", 48, NULL);
-        (void)rcModesInit();
-    }
+    configureTestModeTable();
 
     if (s_scenario == NULL || s_scenario->waypointCount == 0U) {
         return;
@@ -323,19 +418,87 @@ void silHostConfigure(void)
     }
 }
 
+static bool pwmChannelConfigured(uint8_t channel)
+{
+    if (channel < MOCK_PWM_LEDC_CHANNELS) {
+        return mockPwmConfiguredLedc(channel);
+    }
+    return mockPwmConfiguredMcpwm((uint8_t)(channel - MOCK_PWM_LEDC_CHANNELS));
+}
+
 static uint16_t pwmPulseUs(uint8_t channel)
 {
-    uint32_t duty = mockPwmLedcDuty(channel);
+    if (channel >= MOCK_PWM_LEDC_CHANNELS) {
+        return (uint16_t)mockPwmMcpwmCompare(
+            (uint8_t)(channel - MOCK_PWM_LEDC_CHANNELS));
+    }
+    {
+        uint32_t duty = mockPwmLedcDuty(channel);
+        int timer = mockPwmLedcTimerIndex(channel);
+        uint32_t frequency;
+        uint32_t maxDuty;
+        uint32_t periodUs;
 
-    return (uint16_t)((duty * 20000U + 32768U) / 65536U);
+        if (timer < 0) {
+            return 0;
+        }
+        frequency = mockPwmLedcFrequency((uint8_t)timer);
+        maxDuty = ((uint32_t)1U << mockPwmLedcResolution((uint8_t)timer)) - 1U;
+        if (frequency == 0U || maxDuty == 0U) {
+            return 0;
+        }
+        periodUs = 1000000U / frequency;
+        return (uint16_t)((duty * periodUs + maxDuty / 2U) / (maxDuty + 1U));
+    }
+}
+
+/*
+ * Commanded pulses, before the HAL quantises them.  The LEDC path truncates
+ * the duty to the timer resolution (a 1500 us command reads back as 1499 us on
+ * a 50 Hz, 14-bit timer), so logic checks read the command and the
+ * configured/in-range check keeps using the HAL round trip.
+ */
+static uint16_t s_cmdPulseUs[TARGET_PWM_CHANNELS];
+
+static void refreshCommandedPulses(void)
+{
+    if (pwmOutputGetPulses(s_cmdPulseUs, TARGET_PWM_CHANNELS) == 0U) {
+        memset(s_cmdPulseUs, 0, sizeof(s_cmdPulseUs));
+    }
+}
+
+static uint16_t commandedPulseUs(uint8_t channel)
+{
+    return channel < TARGET_PWM_CHANNELS ? s_cmdPulseUs[channel] : 0U;
 }
 
 #if TARGET_MANUAL_MIXER
+/*
+ * The servo mixer writes target channel k to the k-th physical SERVO slot
+ * (rc_output.c builds that map); a TARGET may put motor slots before, between
+ * or after the servo slots, so targetChannel must not be used as a slot.
+ */
+static int servoSlotForTarget(uint8_t target)
+{
+    uint8_t index = 0U;
+
+    for (int slot = 0; slot < TARGET_PWM_CHANNELS; slot++) {
+        if (outputSlotDomain((uint8_t)slot) == OUTPUT_DOMAIN_MOTOR) {
+            continue;
+        }
+        if (index == target) {
+            return slot;
+        }
+        index++;
+    }
+    return -1;
+}
+
 static int mixerOutputIndex(uint8_t inputSource)
 {
     for (int i = 0; i < TARGET_PWM_CHANNELS; i++) {
         if (servoMixerTargetHasInput((uint8_t)i, inputSource)) {
-            return i;
+            return servoSlotForTarget((uint8_t)i);
         }
     }
     return -1;
@@ -355,6 +518,21 @@ static int throttleIndex(void)
         }
     }
     return -1;
+#endif
+}
+
+/*
+ * The failsafe write and the disarm gating zero the output that
+ * rcOutputThrottleIndex() names (rc_output.c).  Observe the same output so the
+ * check verifies the firmware contract; see the [0.5] notepad entry for the
+ * logical/physical index conflation this currently depends on.
+ */
+static int failsafeThrottleIndex(void)
+{
+#if TARGET_MANUAL_MIXER
+    return (int)rcOutputThrottleIndex();
+#else
+    return throttleIndex();
 #endif
 }
 
@@ -457,9 +635,13 @@ static void stepWindowFinish(uint8_t axis, uint32_t endMs)
     }
     steady = (sum + (int32_t)tail / 2) / (int32_t)tail;
     delta = steady - SIL_NEUTRAL_US;
-    if ((delta > (int32_t)SIL_STEP_DEADBAND_US && window->direction < 0) ||
-        (delta < -(int32_t)SIL_STEP_DEADBAND_US && window->direction > 0)) {
-        s_stepDirectionBad[axis] = true;
+    {
+        int32_t expected = window->direction * s_stepStickSign[axis];
+
+        if ((delta > (int32_t)SIL_STEP_DEADBAND_US && expected < 0) ||
+            (delta < -(int32_t)SIL_STEP_DEADBAND_US && expected > 0)) {
+            s_stepDirectionBad[axis] = true;
+        }
     }
     if (delta < 0) {
         delta = -delta;
@@ -468,7 +650,7 @@ static void stepWindowFinish(uint8_t axis, uint32_t endMs)
     for (uint32_t i = 0; i < window->count; i++) {
         int32_t value = (int32_t)window->outUs[i] - SIL_NEUTRAL_US;
 
-        value *= window->direction;
+        value *= window->direction * s_stepStickSign[axis];
         if (value > peak) {
             peak = value;
         }
@@ -554,7 +736,7 @@ static void updateStepMetrics(uint32_t nowMs, const rcChannels_t *rc)
             (uint8_t)stickIndex >= rc->count) {
             continue;
         }
-        outUs = pwmPulseUs((uint8_t)pwmIndex);
+        outUs = commandedPulseUs((uint8_t)pwmIndex);
         delta = (int32_t)rc->us[stickIndex] - SIL_NEUTRAL_US;
         engaged = absI32(delta) > SIL_STEP_DEADBAND_US;
 
@@ -575,7 +757,7 @@ static void updateStepMetrics(uint32_t nowMs, const rcChannels_t *rc)
         s_windupRecovering = false;
         if (pwmIndex >= 0) {
             s_windupResidualUs =
-                absI32((int32_t)pwmPulseUs((uint8_t)pwmIndex) -
+                absI32((int32_t)commandedPulseUs((uint8_t)pwmIndex) -
                        SIL_NEUTRAL_US);
         }
     }
@@ -619,12 +801,38 @@ static void recordCsv(uint32_t nowMs, const rcChannels_t *rc,
 void silHostHousekeeping(void)
 {
     navState_t state = navGetMode();
+    gnssFix_t fix;
+
+    /*
+     * The navigation FSM runs in this 10 Hz slot, not in the 100 Hz control
+     * slot, so waypoint holding is observed here as well.
+     */
+    if (waypointHolding()) {
+        s_wpHoldingSeen = true;
+    }
+    if (gnssGetFix(&fix) && fix.valid &&
+        (!s_haveLastFix || (int32_t)(fix.timestampMs - s_lastFixMs) > 0)) {
+        s_lastFixMs = fix.timestampMs;
+        s_haveLastFix = true;
+    }
     if (s_lossExpected && !s_transitionSeen) {
         if (state == NAV_WP) {
             s_sawWp = true;
         }
         if (s_sawWp && state != NAV_WP && s_prevNavState == NAV_WP) {
-            s_lossTransitionMs = silClockNowMs() - s_lossStartMs;
+            /*
+             * Measure the transition from when the next fix was due in the
+             * firmware's own clock: the last received fix plus one GNSS
+             * period.  The replay row time would also count the UART ->
+             * 10 Hz housekeeping latency, which is a pipeline artefact, not
+             * navigation latency.
+             */
+            uint32_t lossStartMs = s_haveLastFix
+                                       ? (s_lastFixMs - s_startMs) +
+                                             SIL_GNSS_PERIOD_MS
+                                       : s_lossStartMs;
+
+            s_lossTransitionMs = silClockNowMs() - lossStartMs;
             s_transitionSeen = true;
         }
     }
@@ -638,10 +846,19 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
                       failsafeState_t failsafeState,
                       const altitudeHold_t *altHold)
 {
-    const silImuRow_t *imuRow = silCurrentImuRow();
+    const silImuRow_t *imuRow;
     const position_t *position;
-    uint32_t relativeMs = nowMs - s_startMs;
+    uint32_t relativeMs;
     bool attValid = attitude != NULL && attitude->valid;
+
+    if (!s_scenarioActive) {
+        s_scenarioActive = true;
+        s_startMs = nowMs;
+        silPlatformArmStop(s_scenario->durationMs);
+    }
+    imuRow = silCurrentImuRow();
+    relativeMs = nowMs - s_startMs;
+    refreshCommandedPulses();
 
     s_steps++;
     if (attValid) {
@@ -664,6 +881,28 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
         s_outputInvalid = true;
     }
 
+    if (s_scenario->mode == SIL_MODE_CLOSED_LOOP && navValid &&
+        navSetpoint != NULL) {
+        int32_t rollCdeg;
+        int32_t pitchCdeg;
+        int32_t throttle;
+
+        if (navSetpoint->axesValid) {
+            rollCdeg = (int32_t)navSetpoint->axis[0] * 4500 / 32768;
+            pitchCdeg = (int32_t)navSetpoint->axis[1] * 4500 / 32768;
+        } else {
+            rollCdeg = (int32_t)((int64_t)navSetpoint->rollDeg * 100 / 65536);
+            pitchCdeg = (int32_t)((int64_t)navSetpoint->pitchDeg * 100 / 65536);
+        }
+        throttle = (int32_t)navSetpoint->axis[3] * 1000 / 32768;
+        s_plantRollSpCdeg = (int16_t)(rollCdeg > 4500 ? 4500 :
+                                      rollCdeg < -4500 ? -4500 : rollCdeg);
+        s_plantPitchSpCdeg = (int16_t)(pitchCdeg > 3000 ? 3000 :
+                                       pitchCdeg < -3000 ? -3000 : pitchCdeg);
+        s_plantThrottlePermille = (int16_t)(throttle > 1000 ? 1000 :
+                                            throttle < 0 ? 0 : throttle);
+    }
+
     if (imuRow != NULL && attValid) {
         int32_t error = maxI32(absI32(attitude->rollCentideg -
                                       imuRow->truthRollCdeg),
@@ -678,7 +917,7 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
     for (int i = 0; i < TARGET_PWM_CHANNELS; i++) {
         uint16_t pulse = pwmPulseUs((uint8_t)i);
 
-        if (!mockPwmConfiguredLedc((uint8_t)i) || pulse < 1000U ||
+        if (!pwmChannelConfigured((uint8_t)i) || pulse < 1000U ||
             pulse > 2000U) {
             s_outputInvalid = true;
         }
@@ -687,7 +926,7 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
         int index = throttleIndex();
 
         for (int i = 0; i < TARGET_PWM_CHANNELS; i++) {
-            s_lastPwm[i] = (int32_t)pwmPulseUs((uint8_t)i);
+            s_lastPwm[i] = (int32_t)commandedPulseUs((uint8_t)i);
         }
         s_lastThrottleUs = index >= 0 ? s_lastPwm[index] : 0;
         s_lastFailsafeState = (int32_t)failsafeState;
@@ -695,12 +934,23 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
         s_lastTruthLevel = imuRow != NULL && imuRow->truthRollCdeg == 0 &&
                            imuRow->truthPitchCdeg == 0;
         if (failsafeState != FAILSAFE_STATE_OK) {
+            int throttleSlot = failsafeThrottleIndex();
+
             s_sawFailsafe = true;
             for (int i = 0; i < TARGET_PWM_CHANNELS; i++) {
-                uint16_t expected = (i == index)
-                                        ? TARGET_THROTTLE_ZERO_US
-                                        : TARGET_PWM_FAILSAFE_US;
+                uint16_t expected;
 
+                /*
+                 * A motor slot never sees the servo centre pulse; its safe
+                 * value is the throttle-zero pulse.  The throttle-bearing
+                 * servo output is zeroed by the same override.
+                 */
+                if (i == throttleSlot ||
+                    outputSlotDomain((uint8_t)i) == OUTPUT_DOMAIN_MOTOR) {
+                    expected = TARGET_THROTTLE_ZERO_US;
+                } else {
+                    expected = TARGET_PWM_FAILSAFE_US;
+                }
                 if ((uint16_t)s_lastPwm[i] != expected) {
                     s_failsafeOutputBad = true;
                 }
@@ -727,17 +977,23 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
                 s_auxModeNav = (int32_t)rcModesDeriveOutputMode(true);
                 s_loopModeNavBand = (int32_t)mode;
             }
-            if (armed) {
-                s_sawArmed = true;
-                s_armedThrottleMaxDevUs = maxI32(
-                    s_armedThrottleMaxDevUs,
-                    absI32(throttleUs -
-                           (int32_t)rc->us[TARGET_THROTTLE_CHANNEL - 1]));
-            } else {
-                s_sawDisarmed = true;
-                s_disarmedThrottleMaxDevUs = maxI32(
-                    s_disarmedThrottleMaxDevUs,
-                    absI32(throttleUs - TARGET_THROTTLE_ZERO_US));
+            /*
+             * In failsafe the output is governed by the failsafe pattern, not
+             * by the ARM gate, so only normal-operation samples count here.
+             */
+            if (failsafeState == FAILSAFE_STATE_OK) {
+                if (armed) {
+                    s_sawArmed = true;
+                    s_armedThrottleMaxDevUs = maxI32(
+                        s_armedThrottleMaxDevUs,
+                        absI32(throttleUs -
+                               (int32_t)rc->us[TARGET_THROTTLE_CHANNEL - 1]));
+                } else {
+                    s_sawDisarmed = true;
+                    s_disarmedThrottleMaxDevUs = maxI32(
+                        s_disarmedThrottleMaxDevUs,
+                        absI32(throttleUs - TARGET_THROTTLE_ZERO_US));
+                }
             }
         }
     }
@@ -758,7 +1014,12 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
         if (active > s_maxWpIndex) {
             s_maxWpIndex = active;
         }
-        if (position != NULL && position->valid &&
+        /*
+         * Cross-track belongs to the en-route phase.  Once the last waypoint
+         * is reached the aircraft loiters around it, which is far from the
+         * completed leg and would otherwise dominate the metric.
+         */
+        if (position != NULL && position->valid && !waypointHolding() &&
             active < s_scenario->waypointCount &&
             positionWithinLeg(position, &s_legFrom,
                               &s_scenario->waypoints[active]) &&
@@ -910,10 +1171,16 @@ static bool validateScenario(const silScenario_t *scenario,
             return false;
         }
     }
-    if (scenario->imuFile == NULL || scenario->rcFile == NULL ||
-        scenario->gnssFile == NULL) {
+    if (scenario->mode != SIL_MODE_REPLAY &&
+        scenario->mode != SIL_MODE_CLOSED_LOOP) {
+        setFailure(result, SIL_FAIL_INVALID_SCENARIO, "unknown scenario mode");
+        return false;
+    }
+    if (scenario->rcFile == NULL || scenario->gnssFile == NULL ||
+        (scenario->mode == SIL_MODE_REPLAY && scenario->imuFile == NULL)) {
         setFailure(result, SIL_FAIL_MISSING_FILE,
-                   "imuFile, rcFile and gnssFile are required");
+                   "rcFile and gnssFile are required; replay also needs "
+                   "imuFile");
         return false;
     }
     return true;
@@ -947,7 +1214,21 @@ static void evaluate(void)
     }
     s_result->windupDriftUs = s_windupDriftUs;
     s_result->windupResidualUs = s_windupResidualUs;
-    s_result->waypointsReached = s_waypointsReached;
+    /*
+     * The last waypoint can be reached on the final housekeeping tick, after
+     * the last 100 Hz telemetry sample, so derive the count here instead of
+     * relying on the last control tick.
+     */
+    if (s_scenario->waypointCount == 0U) {
+        s_result->waypointsReached = 0U;
+    } else if (s_wpHoldingSeen) {
+        s_result->waypointsReached = s_scenario->waypointCount;
+    } else {
+        s_result->waypointsReached =
+            s_maxWpIndex < s_scenario->waypointCount ? s_maxWpIndex
+                                                     : s_scenario->waypointCount;
+    }
+    s_waypointsReached = s_result->waypointsReached;
 
     s_result->attValidSamples = s_attValidSamples;
     s_result->disarmedThrottleMaxDevUs = s_disarmedThrottleMaxDevUs;
@@ -1062,26 +1343,31 @@ static void evaluate(void)
 
     {
 #if !TARGET_MANUAL_MIXER
-        int32_t rollDelta = s_lastPwm[0] - 1500;
-        int32_t leftDelta = s_lastPwm[1] - 1500;
+        int rollIndex = axisPwmIndex(0);
+        int pitchIndex = axisPwmIndex(1);
 
-        if (!s_sawFailsafe &&
-            s_result->finalMode == OUTPUT_MODE_STAB &&
-            absI32(s_lastRcRoll - 1500) > 200) {
-            if (rollDelta == 0 ||
-                ((s_lastRcRoll > 1500) != (rollDelta > 0)) ||
-                ((rollDelta > 0) == (leftDelta > 0))) {
-                s_rcDirectionBad = true;
+        if (rollIndex >= 0 && pitchIndex >= 0) {
+            int32_t rollDelta = s_lastPwm[rollIndex] - 1500;
+            int32_t leftDelta = s_lastPwm[pitchIndex] - 1500;
+
+            if (!s_sawFailsafe &&
+                s_result->finalMode == OUTPUT_MODE_STAB &&
+                absI32(s_lastRcRoll - 1500) > 200) {
+                if (rollDelta == 0 ||
+                    ((s_lastRcRoll > 1500) != (rollDelta > 0)) ||
+                    ((rollDelta > 0) == (leftDelta > 0))) {
+                    s_rcDirectionBad = true;
+                }
             }
         }
 #endif
         if (!s_sawFailsafe && s_lastTruthLevel &&
             s_result->finalMode == OUTPUT_MODE_STAB &&
             absI32(s_lastRcRoll - 1500) <= 100) {
-            const int indexes[4] = { 0, 1, 3, 4 };
+            for (uint8_t axis = 0; axis < SIL_STEP_AXES; axis++) {
+                int index = axisPwmIndex(axis);
 
-            for (int i = 0; i < 4; i++) {
-                if (absI32(s_lastPwm[indexes[i]] - 1500) > 50) {
+                if (index >= 0 && absI32(s_lastPwm[index] - 1500) > 50) {
                     s_levelBad = true;
                 }
             }
@@ -1124,11 +1410,19 @@ bool silRun(const silScenario_t *scenario, silResult_t *result)
         silReplayFree(&s_replay);
         return false;
     }
+    if (scenario->mode == SIL_MODE_CLOSED_LOOP && s_replay.gnssCount == 0U) {
+        result->failure = SIL_FAIL_INVALID_SCENARIO;
+        result->failureReason = "closed_loop needs one GNSS initial position";
+        result->failureFile = scenario->gnssFile;
+        silReplayFree(&s_replay);
+        return false;
+    }
 
     s_scenario = scenario;
     s_result = result;
     s_startMs = 0U;
     s_clockReady = false;
+    s_scenarioActive = false;
     s_configureFailed = false;
     s_steps = 0U;
     s_samples = 0U;
@@ -1154,12 +1448,20 @@ bool silRun(const silScenario_t *scenario, silResult_t *result)
     memset(s_lastPwm, 0, sizeof(s_lastPwm));
     s_lossExpected = false;
     s_lossStartMs = 0U;
+    s_haveLastFix = false;
+    s_lastFixMs = 0U;
     s_lossTransitionMs = 0U;
     s_transitionSeen = false;
     s_prevNavState = NAV_MANUAL;
     s_sawWp = false;
     s_gnssHead = 0U;
     s_gnssCount = 0U;
+    s_plantRollSpCdeg = 0;
+    s_plantPitchSpCdeg = 0;
+    s_plantThrottlePermille = 0;
+    s_plantLastStepMs = 0U;
+    s_plantTickReady = false;
+    s_plantGnssNextMs = 0U;
     memset(s_step, 0, sizeof(s_step));
     memset(s_stepCount, 0, sizeof(s_stepCount));
     memset(s_stepOvershootUs, 0, sizeof(s_stepOvershootUs));
@@ -1203,6 +1505,17 @@ bool silRun(const silScenario_t *scenario, silResult_t *result)
         return false;
     }
 
+    if (scenario->mode == SIL_MODE_CLOSED_LOOP) {
+        const silGnssRow_t *initial = &s_replay.gnss[0];
+
+        silPlantInit(&s_plant, initial->latE7, initial->lonE7,
+                     initial->altMm);
+        silPlantTrim(&s_plant, SIL_PLANT_CRUISE_PERMILLE);
+        s_plantThrottlePermille = SIL_PLANT_CRUISE_PERMILLE;
+        silPlantFillImu(&s_plant, 0U, &s_plantImu);
+        silPlantFillBaro(&s_plant, 0U, &s_plantImu);
+    }
+
     primeI2c();
     halPwmDeinit();
     mockPwmReset();
@@ -1211,7 +1524,7 @@ bool silRun(const silScenario_t *scenario, silResult_t *result)
     s_clockReady = true;
     silPumpGnss();
 
-    if (s_replay.gnssCount > 0U) {
+    if (scenario->mode == SIL_MODE_REPLAY && s_replay.gnssCount > 0U) {
         uint32_t last = s_replay.gnss[s_replay.gnssCount - 1U].timeMs;
 
         if (last + SIL_GNSS_PERIOD_MS <= scenario->durationMs) {
@@ -1230,6 +1543,10 @@ bool silRun(const silScenario_t *scenario, silResult_t *result)
     silReplayCountMissing(&s_replay, scenario->durationMs,
                           &result->missingImu, &result->missingRc,
                           &result->missingGnss);
+    if (scenario->mode == SIL_MODE_CLOSED_LOOP) {
+        result->missingImu = 0U;
+        result->missingGnss = 0U;
+    }
     result->steps = s_steps;
     result->samples = s_samples;
     result->csvRows = s_samples;
