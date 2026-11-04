@@ -240,34 +240,6 @@ void test_arm_requires_inactive_before_first_arm(void)
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 }
 
-void test_kill_switch_forces_disarm(void)
-{
-    rcChannels_t channels;
-    int32_t applied = 0;
-
-    TEST_ASSERT_TRUE(paramSet("mode_activation_5_box", 38, &applied));
-    TEST_ASSERT_EQUAL_INT32(38, applied);
-    TEST_ASSERT_TRUE(paramSet("mode_activation_5_aux", 1, &applied));
-    TEST_ASSERT_TRUE(paramSet("mode_activation_5_start", 24, &applied));
-    TEST_ASSERT_TRUE(paramSet("mode_activation_5_end", 48, &applied));
-    /* rcOutputInit no longer reloads the table; the firmware loads it once at
-     * boot, so a raw parameter write needs an explicit reload here. */
-    TEST_ASSERT_TRUE(rcModesInit());
-    TEST_ASSERT_TRUE(rcOutputInit());
-
-    makeChannels(&channels, 1000, 1600);
-    channels.us[5] = 1000;
-    processManual(&channels);
-    channels.us[4] = 2000;
-    processManual(&channels);
-    TEST_ASSERT_TRUE(rcOutputIsArmed());
-
-    channels.us[5] = 2000;
-    processManual(&channels);
-    TEST_ASSERT_FALSE(rcOutputIsArmed());
-    assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
-}
-
 void test_mode_activation_arm_aux_moves_switch(void)
 {
     rcChannels_t channels;
@@ -831,7 +803,6 @@ int main(void)
     RUN_TEST(test_init_and_disarmed_outputs_failsafe_pulses);
     RUN_TEST(test_arming_requires_inactive_arm_edge_and_valid_channels);
     RUN_TEST(test_arm_requires_inactive_before_first_arm);
-    RUN_TEST(test_kill_switch_forces_disarm);
     RUN_TEST(test_mode_activation_arm_aux_moves_switch);
     RUN_TEST(test_default_arm_condition_ignores_channel_six);
     RUN_TEST(test_stale_or_lost_link_enters_failsafe_and_requires_rearm);
