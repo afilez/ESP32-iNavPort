@@ -1,0 +1,35 @@
+### get
+- Verdict: BEHAVIOUR-DIFFERENT
+- Counterexample: input `get name` while the craft name holds a leading space (`" Quad"`). iNav prints `name = " Quad"` followed by the range line (cliGet special-cases the `name` setting and quotes it; settingNameContains matches the substring `name`). Project: the param registry has no string/`name` entry at all (only PARAM_U8/U16/U32/I32/Q16/BOOL/Q15), so `strstr` never matches and the reply is `### ERROR: Invalid name\r\n`. Same input, different reply bytes. Also `get` with no argument returns a different row set because the two registries hold different entries.
+- If FORM-ONLY: n/a — the entry/source/ownership/call-order/timing items (one remainder string vs argv tokens, settings table vs param registry, SERIAL task vs control slot) are dispatch/ownership/call-site only, but the `name` quote branch and the registry contents are reachable output differences.
+- Evidence: iNav `src/main/fc/cli.c:3699` `if (strcmp(name, "name") == 0) {` (branch at 3699-3704, quotes at 3701); iNav `src/main/fc/settings.c:105` `return strstr(buf, cmdline) != NULL;`; project `main/cli/console.c:1206` `if (strstr(p->name, filter) == NULL) {`; project `main/cli/console.c:1221` `if (matched == 0) {` with `main/cli/console.c:1222` `writeStr("### ERROR: Invalid name\r\n");`
+
+### gvar
+- Verdict: BEHAVIOUR-DIFFERENT
+- Counterexample: input `gvar 0 100 -100 100`. iNav parses 4 ints, writes `defaultValue=100`, `min=-100`, `max=100` into `globalVariableConfigsMutable(0)`, then calls `cliGvar("")` and emits all 8 rows (`gvar 0 100 -100 100` ...). Project: `argc == 4` matches none of the 1/2/3 branches, so it emits `### ERROR: gvar expects <index 0..7> <value -1000..1000>\r\n` and stores nothing. Stored state and reply bytes both differ. Second input: `gvar reset` — iNav restores PG defaults via `pgResetCopy(... PG_GLOBAL_VARIABLE_CONFIG)`, project writes 0 into all 8 slots.
+- If FORM-ONLY: n/a — the 4-argument vs 2-argument grammar and the PG struct vs `mspLegacyConfig()->globalVariables` storage are reachable through the reply bytes above; ownership/timing alone would be call-site only.
+- Evidence: iNav `src/main/fc/cli.c:2320` `char *ptr = strtok_r(cmdline, " ", &saveptr);` and `src/main/fc/cli.c:2342` `cliGvar("");` (4-arg write path 2332-2341); project `main/cli/console.c:2293` `static bool cmdGvar(int argc, char **argv)` with branches at 2297 (argc==1), 2313 (argc==2 reset), 2321 (argc==3); project `main/cli/console.c:2337` `writeStr(CLI_GVAR_ERROR);`
+
+### led
+- Verdict: BEHAVIOUR-DIFFERENT
+- Counterexample: input `led 5` (index only). iNav: `i = 5`, `ptr = nextArg("5")` returns NULL (no space in cmdline), `parseLedStripConfig(5, NULL)` is called and dereferences the NULL config pointer in its chunk loop (`while (*config ...)`), so no `led` row is emitted and the handler faults. Project prints the stored row `led 5 <serialized>\r\n` and returns true. Second input: `led 200` — iNav emits `### ERROR: index must be between 0 and 127`, project emits `### ERROR: led index 0..127\r\n`; reply bytes differ.
+- If FORM-ONLY: n/a — the tokenized-argv vs `nextArg` argument passing and the `argc == 2` single-row branch change the reply bytes; help string and ownership are the call-site-only items.
+- Evidence: iNav `src/main/fc/cli.c:1811` `ptr = nextArg(cmdline);` and `src/main/fc/cli.c:1812` `if (!parseLedStripConfig(i, ptr)) {`; iNav `src/main/io/ledstrip.c:258` `while (*config && *config != chunkSeparator && chunkIndex < (CHUNK_BUFFER_SIZE - 1)) {`; project `main/cli/console.c:1414` `writeLedConfigLine((uint16_t)index);` and `main/cli/console.c:1407` `writeStr("### ERROR: led index 0..127\r\n");`
+
+### logic
+- Verdict: BEHAVIOUR-DIFFERENT
+- Counterexample: input `logic` with every rule at default state (enabled 0, activatorId -1, operation 0, operands 0, flags 0). iNav runs `printLogic(DUMP_MASTER, logicConditions(0), NULL, -1)` and emits 64 rows `logic i 0 -1 0 0 0 0 0 0`. Project computes `logicConditionsLastNonDefault()`, gets 0, so the loop body never runs and the reply is empty. Second input: `logic 3 1 0 2 0 5 0 5 0` — after a successful store iNav re-enters `processCliLogic("", i)` and echoes row 3, project returns after `logicConditionsSet` with no row.
+- If FORM-ONLY: n/a — the listing window (all 64 vs up to last non-default) and the post-write echo change reply bytes; ownership (PG vs logicCondition engine) and timing are the call-site-only items.
+- Evidence: iNav `src/main/fc/cli.c:2208` `printLogic(DUMP_MASTER, logicConditions(0), NULL, -1);` and `src/main/fc/cli.c:2260` `processCliLogic("", i);`; iNav `src/main/fc/cli.c:2156` `for (uint8_t i = 0; i < MAX_LOGIC_CONDITIONS; i++) {`; project `main/cli/console.c:2220` `unsigned last = logicConditionsLastNonDefault();` and `main/cli/console.c:2222` `for (unsigned i = 0; i < last; ++i) {`; project `main/cli/console.c:2278` `if (logicConditionsSet((uint8_t)rule, &condition)) {` followed by `return true;` (no echo)
+
+### memory
+- Verdict: BEHAVIOUR-DIFFERENT
+- Counterexample: input `memory`. iNav emits `Dynamic memory usage:` followed by one `<owner> : <n> bytes` line for every allocator owner with non-zero usage. Project binds `cmdStub`, which emits `### ERROR: unavailable\r\n` and returns false; no owner data is read. Reply bytes differ for every invocation.
+- If FORM-ONLY: n/a — the handler binding itself is the difference; only the ownership/timing descriptions are call-site only.
+- Evidence: iNav `src/main/fc/cli.c:4277` `cliPrintLinef("Dynamic memory usage:");` and `src/main/fc/cli.c:4280` `const uint32_t memUsed = memGetUsedBytesByOwner(i);`; iNav `src/main/fc/cli.c:4834` `CLI_COMMAND_DEF("memory", "view memory usage", NULL, cliMemory),`; project `main/cli/console.c:257` `{ "memory", cmdStub, " - view memory usage" },` and `main/cli/console.c:653` `writeStr(CLI_UNAVAILABLE);`
+
+### mmix
+- Verdict: BEHAVIOUR-DIFFERENT
+- Counterexample: input `mmix 0 1000 0 0 0`. iNav stores `throttle = 1000.0f` into `primaryMotorMixerMutable(0)` and calls `printMotorMix`, which prints row 0 with `ftoa` text and then stops at the first row whose `throttle == 0.0f` (row 1), so the reply is one line such as `mmix 0 1000.000000 0.000000 0.000000 0.000000`. Project converts to q16 (`1000 * 65536 / 1000`) and prints the full 12-row table in thousandths, e.g. `mmix 0 1000 0 0 0` through `mmix 11 0 0 0 0`. Row count and number formatting in the reply both differ; the stored representation also differs (float mixer units vs q16).
+- If FORM-ONLY: n/a — the exact `argc == 6` grammar, the ±2000 integer bound with q16 conversion, and the table termination rule all change reply bytes; ownership/call-order/timing alone would be call-site only.
+- Evidence: iNav `src/main/fc/cli.c:1229` `if (check != 4) {` and `src/main/fc/cli.c:1232` `printMotorMix(DUMP_MASTER, primaryMotorMixer(0), NULL);`; iNav `src/main/fc/cli.c:1160` `if (primaryMotorMixer[i].throttle == 0.0f)` / `break;`; project `main/cli/console.c:1670` `static void printMotorMixTable(void)` (loop over all `MAX_SUPPORTED_MOTORS`, `mmixQ16ToMilli` at 1682-1685); project `main/cli/console.c:1739` `printMotorMixTable();`

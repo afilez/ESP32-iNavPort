@@ -165,6 +165,7 @@ TARGET 实例名带角色前缀与平台限定：`FC_C6_*` 是飞控固件，`BR
 | MSP v2 sensor 命令号 | `src/main/msp/msp_protocol_v2_sensor.h` |
 | MSP sensor 命令分发 | `src/main/fc/fc_msp.c` (`mspProcessSensorCommand`) |
 | 空速/气压 MSP 驱动 | `src/main/drivers/pitotmeter/pitotmeter_msp.c`, `src/main/drivers/barometer/barometer_msp.c` |
+| **iNav Configurator 8.0.1（Outputs/Mixer 页解析基准）** | `/home/felix/Downloads/inav-configurator`（tag `8.0.1`, commit `6f3b20f`）；关键文件 `js/msp/MSPHelper.js`、`tabs/outputs.js`、`js/motorMixerRuleCollection.js`、`js/servoMixerRuleCollection.js` |
 
 > 目录 `inav-6.0` 里的源码实际是 **iNav 7.1.0-RC1**，不是 6.0。
 > 以 iNav 8.0 为基准的对照记录见 `docs/fc/msp-conformance.md`、
