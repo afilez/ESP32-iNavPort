@@ -417,8 +417,55 @@ static bool decodeLegacyLayout(uint16_t version, uint16_t storedLength,
     return true;
 }
 
+/*
+ * Storage v26 (task 5.4) removed the twelve invented pid_<axis>_<term> rows
+ * from the parameter table and appended the iNav mc_ and fw_ rows at the tail.
+ * Every other name kept its relative order, so a stored v25-or-older index
+ * maps to the same index before the removed run, to no parameter inside it,
+ * and to index-12 after it.  The run is contiguous in the v25 table.
+ */
+#define STORAGE_V25_PID_COUNT 12
+
+/*
+ * The removed run sat immediately after mag_axis_sign in the v25 table; the
+ * anchor keeps the mapping independent of the numeric index.
+ */
+static int v25RemovedFirst(void)
+{
+    for (int i = 0; i < paramCount(); ++i) {
+        const paramDef_t *p = paramAt(i);
+
+        if (p != NULL && p->name != NULL &&
+            strcmp(p->name, "mag_axis_sign") == 0) {
+            return i + 1;
+        }
+    }
+    return -1;
+}
+
+static int storedParamIndex(uint16_t version, int row)
+{
+    int first;
+
+    if (version >= STORAGE_VERSION) {
+        return row;
+    }
+    first = v25RemovedFirst();
+    if (first < 0) {
+        return row;
+    }
+    if (row < first) {
+        return row;
+    }
+    if (row < first + STORAGE_V25_PID_COUNT) {
+        return -1;
+    }
+    return row - STORAGE_V25_PID_COUNT;
+}
+
 static bool applyLegacyPayload(const uint8_t *payload,
-                               const legacyLayout_t *layout)
+                               const legacyLayout_t *layout,
+                               uint16_t version)
 {
     int32_t values[STORAGE_MAX_PARAMS];
     const size_t paramBytes =
@@ -434,8 +481,13 @@ static bool applyLegacyPayload(const uint8_t *payload,
     mspLegacyConfigInit();
 
     for (int i = 0; i < layout->storedCount; ++i) {
-        const paramDef_t *p = paramAt(i);
+        int row = storedParamIndex(version, i);
+        const paramDef_t *p;
 
+        if (row < 0) {
+            continue;
+        }
+        p = paramAt(row);
         if (p == NULL || p->name == NULL ||
             !paramSetFromStorage(p->name, values[i])) {
             return false;
@@ -588,8 +640,22 @@ static bool loadPGBlockRegion(const uint8_t *in, size_t length,
         bool widthOk = blockLength == block->size ||
             (version == STORAGE_VERSION_V19 && block->legacySize != 0 &&
              blockLength == block->legacySize);
+        bool legacyPid = block->id == 14u &&
+            version <= STORAGE_VERSION_V25 &&
+            blockLength == PID_PROFILES_V25_BLOB_SIZE;
 
-        if (!widthOk ||
+        if (legacyPid) {
+            if (crc32(in + offset + STORAGE_PG_HEADER_SIZE, blockLength) !=
+                    blockCrc ||
+                !pidProfilesStorageLoadV25(
+                    in + offset + STORAGE_PG_HEADER_SIZE, blockLength)) {
+                block->reset();
+                ++s_blockResetCount;
+            } else if (version <= STORAGE_VERSION_V24) {
+                pidProfilesMigrateControllerType();
+                pidProfilesControllerTypeStoreToParam();
+            }
+        } else if (!widthOk ||
             crc32(in + offset + STORAGE_PG_HEADER_SIZE, blockLength) !=
                 blockCrc) {
             block->reset();
@@ -686,10 +752,15 @@ bool storageLoad(void)
         return rejectLoad();
     }
 
-    if (version != STORAGE_VERSION) {
-        /* 5.4 deleted the invented pid_* parameter block, so an older parameter
-         * payload no longer indexes the same names.  Task scope: no migration;
-         * an older blob is discarded wholesale and factory defaults load. */
+    if (version != STORAGE_VERSION &&
+        version != STORAGE_VERSION_V25 &&
+        version != STORAGE_VERSION_V24 &&
+        version != STORAGE_VERSION_V23 &&
+        version != STORAGE_VERSION_V22 &&
+        version != STORAGE_VERSION_V21 &&
+        version != STORAGE_VERSION_OSD_LAYOUTS &&
+        version != STORAGE_VERSION_V19) {
+        /* No migration: a pre-v19 blob is discarded wholesale. */
         ++s_blockResetCount;
         return rejectLoad();
     }
@@ -715,7 +786,7 @@ bool storageLoad(void)
         }
         if (!decodeLegacyLayout(STORAGE_VERSION_V16, legacyLength,
                                 expectedParams, &layout) ||
-            !applyLegacyPayload(payload + 2u, &layout)) {
+            !applyLegacyPayload(payload + 2u, &layout, version)) {
             return rejectLoad();
         }
 

@@ -73,6 +73,12 @@ static void writeU16(uint8_t *p, uint16_t v)
     p[1] = (uint8_t)((v >> 8) & 0xFFu);
 }
 
+static uint32_t readU32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
 static void writeU32(uint8_t *p, uint32_t v)
 {
     p[0] = (uint8_t)(v & 0xFFu);
@@ -191,6 +197,105 @@ static size_t paramRow(const char *name)
     }
     TEST_FAIL_MESSAGE("parameter not found");
     return 0;
+}
+
+/*
+ * Rewrite the current-layout legacy segment as the v25 table: drop the 36
+ * appended rows, reinsert the twelve removed pid_* rows at 22..33 with their
+ * v25 defaults, and move the PG block region by the length delta.
+ */
+static void convertBlobToV25Params(uint8_t *blob, size_t *length)
+{
+    static const uint32_t pidDefaults[12] = {
+        3277, 6554, 0, 0, 3277, 6554, 0, 0, 19661, 6554, 0, 0
+    };
+    const size_t legacyOffset = BLOB_HEADER_SIZE + 2u;
+    uint16_t legacyLength = readU16(blob + BLOB_HEADER_SIZE);
+    size_t oldParamBytes = (size_t)paramCount() * 4u;
+    size_t v25Count = (size_t)paramCount() - 36u + 12u;
+    size_t newParamBytes = v25Count * 4u;
+    size_t fixedBytes;
+    size_t newLegacyLength;
+    uint32_t oldValues[256];
+    int removedFirst = (int)paramRow("mag_axis_sign") + 1;
+
+    TEST_ASSERT_TRUE((size_t)legacyLength > oldParamBytes);
+    fixedBytes = (size_t)legacyLength - oldParamBytes;
+    newLegacyLength = newParamBytes + fixedBytes;
+    for (int old = 0; old < (int)v25Count; old++) {
+        if (old >= removedFirst && old < removedFirst + 12) {
+            oldValues[old] = pidDefaults[old - removedFirst];
+        } else {
+            int src = old < removedFirst ? old : old - 12;
+
+            oldValues[old] = readU32(blob + legacyOffset + (size_t)src * 4u);
+        }
+    }
+
+    memmove(blob + legacyOffset + newParamBytes,
+            blob + legacyOffset + oldParamBytes,
+            *length - (legacyOffset + oldParamBytes));
+    for (int i = 0; i < (int)v25Count; i++) {
+        writeU32(blob + legacyOffset + (size_t)i * 4u, oldValues[i]);
+    }
+    writeU16(blob + BLOB_HEADER_SIZE, (uint16_t)newLegacyLength);
+    writeU32(blob + legacyOffset + newLegacyLength,
+             crc32(blob + legacyOffset, newLegacyLength));
+    *length -= oldParamBytes - newParamBytes;
+    writeU16(blob + 6, (uint16_t)(*length - BLOB_HEADER_SIZE));
+    writeU32(blob + 8, crc32(blob + BLOB_HEADER_SIZE, 2u + newLegacyLength));
+}
+
+/*
+ * Narrow the current 1080-byte PG 14 record to the 168-byte v25 record.  The
+ * gains come from bank_mc; v24 and older leave pidControllerType as the
+ * padding byte it was, v25 keeps it.
+ */
+static void convertPidBlockToV25(uint8_t *blob, size_t *length,
+                                 bool keepControllerType)
+{
+    size_t wire = 0;
+    size_t offset = findPgBlock(blob, *length, 14u, &wire);
+    size_t newWire = STORAGE_PG_HEADER_SIZE + PID_PROFILES_V25_BLOB_SIZE;
+    uint8_t legacy[PID_PROFILES_V25_BLOB_SIZE];
+
+    TEST_ASSERT_TRUE(offset != 0u);
+    TEST_ASSERT_EQUAL_UINT16(PID_PROFILES_BLOB_SIZE,
+                             readU16(blob + offset + 2u));
+    memset(legacy, 0, sizeof(legacy));
+    for (int i = 0; i < MAX_PID_PROFILE_COUNT; i++) {
+        pidProfile_t profile;
+        uint8_t *dst = legacy + (size_t)i * 56u;
+
+        memcpy(&profile,
+               blob + offset + STORAGE_PG_HEADER_SIZE +
+                   (size_t)i * sizeof(profile),
+               sizeof(profile));
+        writeU32(dst + 0u, (uint32_t)profile.bank_mc.pid[PID_ROLL].P);
+        writeU32(dst + 4u, (uint32_t)profile.bank_mc.pid[PID_ROLL].I);
+        writeU32(dst + 8u, (uint32_t)profile.bank_mc.pid[PID_ROLL].D);
+        writeU32(dst + 12u, (uint32_t)profile.bank_mc.pid[PID_ROLL].FF);
+        writeU32(dst + 16u, (uint32_t)profile.bank_mc.pid[PID_PITCH].P);
+        writeU32(dst + 20u, (uint32_t)profile.bank_mc.pid[PID_PITCH].I);
+        writeU32(dst + 24u, (uint32_t)profile.bank_mc.pid[PID_PITCH].D);
+        writeU32(dst + 28u, (uint32_t)profile.bank_mc.pid[PID_PITCH].FF);
+        writeU32(dst + 32u, (uint32_t)profile.bank_mc.pid[PID_YAW].P);
+        writeU32(dst + 36u, (uint32_t)profile.bank_mc.pid[PID_YAW].I);
+        writeU32(dst + 40u, (uint32_t)profile.bank_mc.pid[PID_YAW].D);
+        writeU32(dst + 44u, (uint32_t)profile.bank_mc.pid[PID_YAW].FF);
+        writeU16(dst + 48u, (uint16_t)profile.max_angle_inclination[0]);
+        writeU16(dst + 50u, (uint16_t)profile.max_angle_inclination[1]);
+        writeU16(dst + 52u, (uint16_t)profile.fixedWingReferenceAirspeed);
+        dst[54] = keepControllerType ? profile.pidControllerType : 0u;
+    }
+
+    memmove(blob + offset + newWire, blob + offset + wire,
+            *length - offset - wire);
+    memcpy(blob + offset + STORAGE_PG_HEADER_SIZE, legacy, sizeof(legacy));
+    writeU16(blob + offset + 2u, (uint16_t)PID_PROFILES_V25_BLOB_SIZE);
+    writeU32(blob + offset + 4u, crc32(legacy, sizeof(legacy)));
+    *length -= wire - newWire;
+    writeU16(blob + 6, (uint16_t)(*length - BLOB_HEADER_SIZE));
 }
 
 static void test_empty_store_keeps_defaults(void)
@@ -786,10 +891,11 @@ static void test_v20_blob_without_osd_block_loads(void)
     length = readStored(blob, sizeof(blob));
 
     /* A version 20 blob carries neither the OSD block nor the mission block. */
+    convertBlobToV25Params(blob, &length);
     removePgBlock(blob, &length, 57u);
     removePgBlock(blob, &length, 58u);
     v20Length = length;
-    writeU16(blob + 4, STORAGE_VERSION);
+    writeU16(blob + 4, STORAGE_VERSION_OSD_LAYOUTS);
     writeU16(blob + 6, (uint16_t)(v20Length - BLOB_HEADER_SIZE));
     writeStored(blob, v20Length);
 
@@ -836,7 +942,8 @@ static void test_v21_blob_loads_unchanged(void)
     TEST_ASSERT_TRUE(storageSave());
 
     length = readStored(blob, sizeof(blob));
-    writeU16(blob + 4, STORAGE_VERSION);
+    convertBlobToV25Params(blob, &length);
+    writeU16(blob + 4, STORAGE_VERSION_V21);
     writeStored(blob, length);
 
     TEST_ASSERT_TRUE(paramDefaults());
@@ -921,8 +1028,9 @@ static void test_v22_blob_loads_with_rc_controls_defaults(void)
     writeLegacyParam(blob, count, paramRow("airmode_type"), 0u);
     writeLegacyParam(blob, count, paramRow("airmode_throttle_threshold"), 1150u);
     writeLegacyParam(blob, count, paramRow("rx_min_usec"), 885u);
+    convertBlobToV25Params(blob, &length);
     removePgBlock(blob, &length, 25u);
-    writeU16(blob + 4, STORAGE_VERSION);
+    writeU16(blob + 4, STORAGE_VERSION_V22);
     writeStored(blob, length);
 
     TEST_ASSERT_TRUE(paramDefaults());
@@ -1046,24 +1154,74 @@ static void test_v24_blob_defaults_pid_controller_type_to_auto(void)
 {
     uint8_t blob[BLOB_MAX];
     size_t length = 0;
-    size_t offset;
-    size_t wire = 0;
-    uint16_t blockLength;
+    int32_t applied = -1;
     int32_t value = -1;
 
-    pidProfiles[0].bank_fw.pid[PID_ROLL].P = pidGainFromWire(123);
+    pidProfiles[0].bank_mc.pid[PID_ROLL].P = 12345;
     pidProfilesGainsStoreToParam();
+    TEST_ASSERT_TRUE(paramSet("max_angle_inclination_rll", 600, &applied));
+    TEST_ASSERT_TRUE(paramSet("angle_kp", 9999, &applied));
     TEST_ASSERT_TRUE(paramSet("pid_type", PID_TYPE_PIFF, NULL));
     pidProfilesSyncControllerTypeFromParam();
+
+    {
+        const int32_t fwDefault = pidProfiles[0].bank_fw.pid[PID_ROLL].P;
+
+        TEST_ASSERT_TRUE(storageSave());
+        length = readStored(blob, sizeof(blob));
+        convertBlobToV25Params(blob, &length);
+        convertPidBlockToV25(blob, &length, false);
+        writeU16(blob + 4, STORAGE_VERSION_V24);
+        writeStored(blob, length);
+
+        TEST_ASSERT_TRUE(paramDefaults());
+        pgResetAll();
+        TEST_ASSERT_TRUE(storageLoad());
+        TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+        TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
+
+        TEST_ASSERT_EQUAL_UINT8(PID_TYPE_AUTO,
+                                pidProfiles[0].pidControllerType);
+        TEST_ASSERT_EQUAL_INT32(pidGainFromWire(pidGainToWire(12345)),
+                                pidProfiles[0].bank_mc.pid[PID_ROLL].P);
+        TEST_ASSERT_EQUAL_INT32(fwDefault,
+                                pidProfiles[0].bank_fw.pid[PID_ROLL].P);
+        TEST_ASSERT_EQUAL_INT16(600, pidProfiles[0].max_angle_inclination[0]);
+        TEST_ASSERT_TRUE(paramGet("pid_type", &value));
+        TEST_ASSERT_EQUAL_INT32(PID_TYPE_AUTO, value);
+        TEST_ASSERT_TRUE(paramGet("angle_kp", &value));
+        TEST_ASSERT_EQUAL_INT32(9999, value);
+    }
+}
+
+/*
+ * A version 25 blob is the last pre-bank layout: it carries the same 168-byte
+ * PG 14 record and keeps pidControllerType.  Its multicopter gains migrate to
+ * bank_mc, bank_fw takes factory values, and the parameters after the removed
+ * pid_* run keep their values.
+ */
+static void test_v25_blob_migrates_gains_and_keeps_the_controller_type(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length = 0;
+    int32_t applied = -1;
+    int32_t value = -1;
+    int32_t fwDefault;
+
+    pidProfiles[0].bank_mc.pid[PID_ROLL].P = 12345;
+    pidProfilesGainsStoreToParam();
+    fwDefault = pidProfiles[0].bank_fw.pid[PID_ROLL].P;
+    TEST_ASSERT_TRUE(paramSet("max_angle_inclination_rll", 600, &applied));
+    TEST_ASSERT_TRUE(paramSet("angle_kp", 9999, &applied));
+    TEST_ASSERT_TRUE(paramSet("pid_type", PID_TYPE_PIFF, NULL));
+    pidProfilesSyncControllerTypeFromParam();
+
     TEST_ASSERT_TRUE(storageSave());
     length = readStored(blob, sizeof(blob));
-    TEST_ASSERT_EQUAL_UINT16(STORAGE_VERSION, readU16(blob + 4));
-
-    offset = findPgBlock(blob, length, 14u, &wire);
-    TEST_ASSERT_TRUE(offset != 0u);
-    blockLength = readU16(blob + offset + 2u);
-    TEST_ASSERT_EQUAL_UINT16(PID_PROFILES_BLOB_SIZE, blockLength);
-    (void)wire;
+    convertBlobToV25Params(blob, &length);
+    convertPidBlockToV25(blob, &length, true);
+    writeU16(blob + 4, STORAGE_VERSION_V25);
+    writeStored(blob, length);
 
     TEST_ASSERT_TRUE(paramDefaults());
     pgResetAll();
@@ -1072,10 +1230,14 @@ static void test_v24_blob_defaults_pid_controller_type_to_auto(void)
     TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
 
     TEST_ASSERT_EQUAL_UINT8(PID_TYPE_PIFF, pidProfiles[0].pidControllerType);
-    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(123),
-                            pidProfiles[0].bank_fw.pid[PID_ROLL].P);
+    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(pidGainToWire(12345)),
+                                pidProfiles[0].bank_mc.pid[PID_ROLL].P);
+    TEST_ASSERT_EQUAL_INT32(fwDefault, pidProfiles[0].bank_fw.pid[PID_ROLL].P);
+    TEST_ASSERT_EQUAL_INT16(600, pidProfiles[0].max_angle_inclination[0]);
     TEST_ASSERT_TRUE(paramGet("pid_type", &value));
     TEST_ASSERT_EQUAL_INT32(PID_TYPE_PIFF, value);
+    TEST_ASSERT_TRUE(paramGet("angle_kp", &value));
+    TEST_ASSERT_EQUAL_INT32(9999, value);
 }
 
 /* The factory layout is the INAV pgResetFn_osdLayoutsConfig position table. */
@@ -1155,7 +1317,8 @@ static void test_v23_blob_loads_with_an_empty_mission(void)
     length = readStored(blob, sizeof(blob));
 
     removePgBlock(blob, &length, 58u);
-    writeU16(blob + 4, STORAGE_VERSION);
+    convertBlobToV25Params(blob, &length);
+    writeU16(blob + 4, STORAGE_VERSION_V23);
     writeStored(blob, length);
 
     TEST_ASSERT_TRUE(paramDefaults());
@@ -1249,6 +1412,7 @@ int main(void)
     RUN_TEST(test_osd_layout_factory_defaults);
     RUN_TEST(test_v24_mission_block_round_trip);
     RUN_TEST(test_v24_blob_defaults_pid_controller_type_to_auto);
+    RUN_TEST(test_v25_blob_migrates_gains_and_keeps_the_controller_type);
     RUN_TEST(test_v23_blob_loads_with_an_empty_mission);
     RUN_TEST(test_corrupt_mission_block_resets_only_that_block);
     return UNITY_END();

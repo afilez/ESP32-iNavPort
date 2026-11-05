@@ -29,7 +29,15 @@
  * compiled LED, serial and rx2 defaults (the serial block is rebuilt from the
  * legacy mirrors, the rx2 values stay at their defaults). */
 
-/* Version 25 adds pidProfile_t.pidControllerType without changing the block
+/* Version 26 removes the twelve invented pid_<axis>_<term> rows from the
+ * parameter payload and appends the iNav mc_ and fw_ rows.  Older parameter
+ * payloads keep every surviving name: an index before the removed run maps to
+ * itself and an index after it maps to index-12.  The PG 14 block changed
+ * width too; a v25-or-older 168-byte record migrates its multicopter gains
+ * into bank_mc and keeps the limits and pidControllerType (v24 and older take
+ * AUTO for the controller type).
+ *
+ * Version 25 adds pidProfile_t.pidControllerType without changing the block
  * width: the byte was struct padding in version 24.  A version 24 or older
  * blob still loads; only the new field takes its AUTO default.
  *
@@ -58,6 +66,7 @@
  * defaults.  Versions older than 19 carry no block region and are discarded
  * wholesale, exactly as before. */
 #define STORAGE_VERSION              26u
+#define STORAGE_VERSION_V25          25u
 #define STORAGE_VERSION_V24          24u
 #define STORAGE_VERSION_V23          23u
 #define STORAGE_VERSION_V22          22u

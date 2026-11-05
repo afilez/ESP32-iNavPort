@@ -767,6 +767,63 @@ bool pidProfilesStorageLoad(const uint8_t *in, size_t length)
     pidProfilesControllerTypeStoreToParam();
     return true;
 }
+
+/*
+ * PG 14 changed width in storage v26 (task 5.4): the v25 record was three
+ * 56-byte profiles with pid[3][4], max_angle_inclination[2],
+ * fixedWingReferenceAirspeed and pidControllerType.  Those gains were the
+ * multicopter bank, so they migrate into bank_mc; bank_fw and the navigation
+ * PID items did not exist and take their factory values.
+ */
+#define PID_PROFILE_V25_SIZE 56u
+
+typedef struct {
+    int32_t pid[3][4];
+    int16_t max_angle_inclination[2];
+    int16_t fixedWingReferenceAirspeed;
+    uint8_t pidControllerType;
+    uint8_t padding;
+} pidProfileV25_t;
+
+_Static_assert(sizeof(pidProfileV25_t) == PID_PROFILE_V25_SIZE,
+               "the v25 pidProfile_t wire width must stay 56 bytes");
+
+bool pidProfilesStorageLoadV25(const uint8_t *in, size_t length)
+{
+    if (in == NULL || length != PID_PROFILES_V25_BLOB_SIZE) {
+        return false;
+    }
+
+    for (uint8_t i = 0; i < MAX_PID_PROFILE_COUNT; i++) {
+        pidProfileV25_t legacy;
+        pidProfile_t *profile = &pidProfiles[i];
+
+        memcpy(&legacy, in + (size_t)i * PID_PROFILE_V25_SIZE,
+               sizeof(legacy));
+        pidProfileSetDefaults(profile);
+        profile->bank_mc.pid[PID_ROLL] =
+            (pidTerms_t){legacy.pid[PID_ROLL][0], legacy.pid[PID_ROLL][1],
+                         legacy.pid[PID_ROLL][2], legacy.pid[PID_ROLL][3]};
+        profile->bank_mc.pid[PID_PITCH] =
+            (pidTerms_t){legacy.pid[PID_PITCH][0], legacy.pid[PID_PITCH][1],
+                         legacy.pid[PID_PITCH][2], legacy.pid[PID_PITCH][3]};
+        profile->bank_mc.pid[PID_YAW] =
+            (pidTerms_t){legacy.pid[PID_YAW][0], legacy.pid[PID_YAW][1],
+                         legacy.pid[PID_YAW][2], legacy.pid[PID_YAW][3]};
+        profile->max_angle_inclination[0] =
+            legacy.max_angle_inclination[0];
+        profile->max_angle_inclination[1] =
+            legacy.max_angle_inclination[1];
+        profile->fixedWingReferenceAirspeed =
+            legacy.fixedWingReferenceAirspeed;
+        profile->pidControllerType = legacy.pidControllerType;
+    }
+
+    pidProfilesLimitsStoreToParam();
+    pidProfilesGainsStoreToParam();
+    pidProfilesControllerTypeStoreToParam();
+    return true;
+}
 /*
  * PG 12 changed width in storage v20: the v19 wire record was the 20-byte
  * controlRateConfig_t without rate dynamics.  The loader accepts both widths so
