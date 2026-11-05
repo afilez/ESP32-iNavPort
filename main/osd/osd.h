@@ -33,6 +33,15 @@
 #define SYM_BLANK 0x20u
 #define SYM_AH_H_START 0x14Cu
 #define SYM_AH_V_START 0x15Au
+
+/* INAV drivers/osd_symbols.h values used by the wind elements. */
+#define SYM_AH_DECORATION_UP 0x15u
+#define SYM_AH_DECORATION_DOWN 0x16u
+#define SYM_DECORATION 0x17u
+#define SYM_WIND_HORIZONTAL 0x86u
+#define SYM_WIND_VERTICAL 0x87u
+#define SYM_KMH 0x90u
+#define SYM_ZERO_HALF_TRAILING_DOT 0xA1u
 #define OSD_POS(x, y) (((x) & 0x3Fu) | (((y) & 0x3Fu) << 6))
 #define OSD_X(pos) ((uint8_t)((pos) & 0x3Fu))
 #define OSD_Y(pos) ((uint8_t)(((pos) >> 6) & 0x3Fu))

@@ -1543,3 +1543,23 @@ north/east fuselage with ground velocities that encode a constant
 horizontal magnitude is 224 cm/s and the course is 33343 cdeg.  A 900 s gap
 with a gate-failing fix drops validity and zeroes the estimate; a sequence
 without validVelD never updates.
+
+## [11.3] OSD wind elements
+
+`main/osd/osd.c` now renders `OSD_WIND_SPEED_HORIZONTAL` and
+`OSD_WIND_SPEED_VERTICAL`.  `main/osd/osd.h` carries iNav's symbol values
+(`SYM_WIND_HORIZONTAL 0x86`, `SYM_WIND_VERTICAL 0x87`, `SYM_DECORATION 0x17`,
+`SYM_AH_DECORATION_UP/DOWN 0x15/0x16`, `SYM_KMH 0x90`,
+`SYM_ZERO_HALF_TRAILING_DOT 0xA1`).  Horizontal: symbol, decoration index
+`SYM_DECORATION + (normalize(courseDeg - yawDeg + 22) * 2 / 90)`, then the
+three-character centi-km/h number (`cm/s * 3.6`, last integer digit carries
+the trailing-dot glyph).  Vertical: `-windZ` (NED to NEU), up/down decoration,
+same number.  Invalid estimates leave the element blank (the plan's
+requirement; iNav blinks a `*` instead).  Note the project's OSD yaw is
+centidegrees, so the direction subtracts `yawCdeg / 100`, unlike iNav's
+decidegree `attitude.values.yaw`.
+
+Tests: new `test_osd` target (4 cases) stubs the estimator getters and checks
+the exact grid cells for 1000 cm/s east wind (symbols `0x86`, `0x19`, `3`,
+`0xA7`, `0`, `0x90`), the yaw-relative decoration index, the vertical up/down
+symbols for +/-200 cm/s, and a fully blank element when invalid.

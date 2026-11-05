@@ -17,6 +17,7 @@
 #include "config/feature_map.h"
 #include "control/pid.h"
 #include "fc/rc_modes.h"
+#include "nav/wind_estimator.h"
 #include "rc/failsafe.h"
 #include "platform.h"
 #include "protocol/msp/msp_sensor.h"
@@ -200,6 +201,125 @@ static int32_t airspeedKmh(void)
     return (int32_t)(speed + 0.5f);
 }
 
+static uint8_t digitCount(int32_t value)
+{
+    uint8_t digits = 1;
+
+    while (value >= 10) {
+        value /= 10;
+        digits++;
+    }
+    return digits;
+}
+
+/*
+ * iNav osdFormatCentiNumber(buff, centi, 0, 2, 0, 3, false) followed by
+ * SYM_KMH: three characters, the last integer digit carries the trailing-dot
+ * glyph, then the available decimals.
+ */
+static void formatWindSpeed(uint8_t x, uint8_t y, int32_t centiValue)
+{
+    char buff[6];
+    int32_t integerPart = centiValue / 100;
+    int32_t millis = (centiValue % 100) * 10;
+    uint8_t digits = digitCount(integerPart);
+    int remaining = 3 - (int)digits;
+    int decimals = remaining < 2 ? remaining : 2;
+    int ptr = 0;
+
+    remaining -= decimals;
+    while (remaining-- > 0) {
+        buff[ptr++] = (char)SYM_BLANK;
+    }
+
+    {
+        char tmp[4];
+        uint8_t n = 0;
+
+        if (integerPart == 0) {
+            tmp[n++] = '0';
+        }
+        while (integerPart > 0) {
+            tmp[n++] = (char)('0' + integerPart % 10);
+            integerPart /= 10;
+        }
+        while (n > 0) {
+            buff[ptr++] = tmp[--n];
+        }
+    }
+
+    if (decimals > 0) {
+        int factor = 3;
+        int decimalDigits;
+        int i;
+
+        buff[ptr - 1] =
+            (char)((buff[ptr - 1] - '0') + SYM_ZERO_HALF_TRAILING_DOT);
+        while (decimals < factor) {
+            factor--;
+            millis /= 10;
+        }
+        decimalDigits = digitCount(millis);
+        while (decimalDigits < decimals) {
+            millis *= 10;
+            decimalDigits++;
+        }
+        for (i = decimals - 1; i >= 0; i--) {
+            buff[ptr + i] = (char)('0' + millis % 10);
+            millis /= 10;
+        }
+        ptr += decimals;
+    }
+
+    buff[ptr++] = (char)SYM_KMH;
+    buff[ptr] = '\0';
+    putText(x, y, buff);
+}
+
+static void renderWindHorizontal(uint8_t x, uint8_t y, int32_t yawCdeg)
+{
+    int32_t angleCdeg = 0;
+    int32_t direction;
+    q16_t speedQ16;
+
+    if (!windEstimatorValid()) {
+        return;
+    }
+    speedQ16 = windEstimatorHorizontalSpeed(&angleCdeg);
+    direction = angleCdeg / 100 - yawCdeg / 100 + 22;
+    while (direction < 0) {
+        direction += 360;
+    }
+    while (direction >= 360) {
+        direction -= 360;
+    }
+    putChar(x, y, SYM_WIND_HORIZONTAL);
+    putChar((uint8_t)(x + 1u), y,
+            (uint16_t)(SYM_DECORATION + (direction * 2 / 90)));
+    formatWindSpeed((uint8_t)(x + 2u), y,
+                    (int32_t)((int64_t)(speedQ16 / Q16_ONE) * 36 / 10));
+}
+
+static void renderWindVertical(uint8_t x, uint8_t y)
+{
+    q16_t vertical;
+    bool down;
+
+    if (!windEstimatorValid()) {
+        return;
+    }
+    vertical = (q16_t)(-(int32_t)windEstimatorSpeed(2));
+    down = vertical < 0;
+    if (down) {
+        vertical = (q16_t)(-(int32_t)vertical);
+    }
+    putChar(x, y, SYM_WIND_VERTICAL);
+    putChar((uint8_t)(x + 1u), y,
+            down ? SYM_AH_DECORATION_DOWN : SYM_AH_DECORATION_UP);
+    formatWindSpeed((uint8_t)(x + 2u), y,
+                    (int32_t)((int64_t)(vertical / Q16_ONE) * 36 / 10));
+}
+
 static void renderAttitude(int32_t *rollCdeg, int32_t *pitchCdeg,
                            int32_t *yawCdeg, bool *valid)
 {
@@ -293,6 +413,12 @@ static void renderItem(uint8_t item, int32_t rollCdeg, int32_t pitchCdeg,
         break;
     case OSD_YAW_PIDS:
         renderPidLine(x, y, "YAW", PID_YAW);
+        break;
+    case OSD_WIND_SPEED_HORIZONTAL:
+        renderWindHorizontal(x, y, yawCdeg);
+        break;
+    case OSD_WIND_SPEED_VERTICAL:
+        renderWindVertical(x, y);
         break;
     default:
         break;
