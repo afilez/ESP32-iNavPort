@@ -1281,6 +1281,16 @@ target_compile_definitions(test_alt_hold PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_alt_hold fixmath_host m)
 add_test(NAME test_alt_hold COMMAND test_alt_hold)
 
+add_executable(test_wind_estimator
+    spec/test_wind_estimator.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/wind_estimator.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_wind_estimator PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
+target_link_libraries(test_wind_estimator fixmath_host m)
+add_test(NAME test_wind_estimator COMMAND test_wind_estimator)
+
 add_executable(test_level_trim
     spec/test_level_trim.c
     ${CMAKE_SOURCE_DIR}/../main/control/level_trim.c

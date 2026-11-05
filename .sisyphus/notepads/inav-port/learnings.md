@@ -1501,3 +1501,22 @@ check_fixed: OK
 $ tools/target.sh build FC_C6_GY87
 sensor_converter.bin binary size 0x83be0 bytes (0x7c420 bytes (49%) free)
 ```
+
+## [11.1] GNSS velocity mapping for the wind estimator
+
+`main/nav/wind_estimator.{c,h}` exposes `windEstimatorInputs_t` and
+`windEstimatorInputsFromFix()`.  Horizontal velocity: `velNE_cms` is copied
+when `validVelNE` is set; otherwise `speedCms`/`courseCdeg` are projected with
+the same `radSinCos` math as N3's `velocityFromFix()`, but in cm/s (the
+estimator's unit) rather than N3's m/s.  Vertical velocity is copied only when
+`validVelD` is set and is never synthesised from baro or altitude.  The
+fuselage direction is the yaw unit vector built directly in NED
+(`cos(yaw), sin(yaw), 0`); iNav's `HeadVecEFFiltered` is a filtered rMat column
+in a north/west/up frame that the estimator negates, so the project builds the
+post-negation vector directly.  Deviation recorded in the P11 row.
+
+Tests: `test_wind_estimator` (6 cases) covers due north/east/south projection,
+the supplied velNE path, invalid velD staying invalid with a zero value,
+valid velD passthrough, the yaw vector, and NULL input.  The Q15 sin/cos
+approximation leaves up to ~0.3 cm/s on an axis that should be zero, so the
+zero assertions use a 20000 Q16 (0.3 cm/s) tolerance.
