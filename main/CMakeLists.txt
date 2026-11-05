@@ -45,6 +45,7 @@ idf_component_register(
         "control/mixer.c"
         "control/servo_autotrim.c"
         "control/level_trim.c"
+        "control/pid_autotune.c"
         "control/control.c"
         "sched/scheduler.c"
         "fc_log.c"
@@ -135,6 +136,10 @@ if(CONFIG_ULP_COPROC_ENABLED AND CONFIG_ULP_COPROC_TYPE_LP_CORE)
     set(ulp_lp_core_sources "../esp32c6/lp_core/msp_rx.c")
     set(ulp_exp_dep_srcs "../esp32c6/lp_uart_msp.c")
     ulp_embed_binary(${ulp_app_name} "${ulp_lp_core_sources}" "${ulp_exp_dep_srcs}")
+endif()
+
+if(CONFIG_TARGET_FC_C6_GY87)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE USE_AUTOTUNE_FIXED_WING=1)
 endif()
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Werror=all -Wno-error=unused-function -Wno-error=unused-const-variable)

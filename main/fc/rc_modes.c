@@ -232,7 +232,6 @@ static bool featureIsSet(uint32_t mask)
  * disappear), and AUTO LEVEL TRIM only while a barometer is present.
  *
  * Deliberately not here yet, owned by other tasks:
- *   - AUTO TUNE behind USE_AUTOTUNE_FIXED_WING (fc_msp_box.c:280-282, task 7.1);
  *   - the sensor, STATE and platform gates for the remaining boxes
  *     (fc_msp_box.c:190-267), owned by the platform rules.
  * Add them to this single predicate when those tasks land.
@@ -254,6 +253,13 @@ static bool boxIsInActiveList(boxId_e box)
     }
     if (box == BOXSERVOAUTOTRIM) {
         return !featureIsSet(FEATURE_FW_AUTOTRIM);
+    }
+    if (box == BOXAUTOTUNE) {
+#ifdef USE_AUTOTUNE_FIXED_WING
+        return true;
+#else
+        return false;
+#endif
     }
     if (box == BOXAUTOLEVELTRIM) {
         return baroDetected();

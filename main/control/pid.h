@@ -189,6 +189,16 @@ q16_t pidApplyFixedWingRateController(pidState_t *state,
                                       uint32_t dtUs, uint32_t nowMs,
                                       const pidFixedWingRateConfig_t *config);
 
+/* Same controller with the P+FF sum exposed for the AUTO TUNE hook, in this
+ * loop's units clamped to the axis authority.  iNav passes the same sum to
+ * autotuneFixedWingUpdate() (flight/pid.c:828-830). */
+q16_t pidApplyFixedWingRateControllerEx(pidState_t *state,
+                                        const pidFixedWingGains_t *gains,
+                                        q16_t rateTarget, q16_t rate,
+                                        uint32_t dtUs, uint32_t nowMs,
+                                        const pidFixedWingRateConfig_t *config,
+                                        q16_t *pffOut);
+
 /*
  * iNav's mixer input domain is +-500 for the stabilized slots
  * (flight/servos.c:278-297, main/fc/input_table.c inputAngleToDomain(), which

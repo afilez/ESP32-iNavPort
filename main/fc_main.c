@@ -23,6 +23,7 @@
 #include "config/port_config.h"
 #include "control/control.h"
 #include "control/mixer.h"
+#include "control/pid_autotune.h"
 #include "control/servo_autotrim.h"
 #include "config/storage.h"
 #include "fc/hil.h"
@@ -727,6 +728,9 @@ static void controlSlot(void *arg)
      */
     processAntiWindup();
     controlSetItermLimitActive(STATE(ANTI_WINDUP) != 0);
+#ifdef USE_AUTOTUNE_FIXED_WING
+    autotuneUpdateState();
+#endif
     processRcAdjustments(rc, nowUs);
     consoleSetModeStatus(controlGetMode(), s_navOutputValid,
                          attitudePtr != NULL && attitudePtr->valid);

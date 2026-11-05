@@ -598,6 +598,17 @@ q16_t pidApplyFixedWingRateController(pidState_t *state,
                                       uint32_t dtUs, uint32_t nowMs,
                                       const pidFixedWingRateConfig_t *config)
 {
+    return pidApplyFixedWingRateControllerEx(state, gains, rateTarget, rate,
+                                             dtUs, nowMs, config, NULL);
+}
+
+q16_t pidApplyFixedWingRateControllerEx(pidState_t *state,
+                                        const pidFixedWingGains_t *gains,
+                                        q16_t rateTarget, q16_t rate,
+                                        uint32_t dtUs, uint32_t nowMs,
+                                        const pidFixedWingRateConfig_t *config,
+                                        q16_t *pffOut)
+{
     int64_t pTerm;
     int64_t dTerm = 0;
     int64_t ffTerm;
@@ -619,6 +630,9 @@ q16_t pidApplyFixedWingRateController(pidState_t *state,
 
     pTerm = q16Mul(q16Mul(rateError, gains->kP), state->attenuation.aP);
     ffTerm = q16Mul(rateTarget, gains->kFF);
+    if (pffOut != NULL) {
+        *pffOut = pidClampTerm(pTerm + ffTerm, limit);
+    }
 
     if (dtUs == 0) {
         return pidClampTerm(pTerm + state->integ, limit);

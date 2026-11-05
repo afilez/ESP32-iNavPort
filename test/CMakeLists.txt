@@ -6,6 +6,8 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 
 enable_testing()
 
+add_compile_definitions(USE_AUTOTUNE_FIXED_WING=1)
+
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
 include_directories(
@@ -974,6 +976,7 @@ add_executable(test_rc_output
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/control/level_trim.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid_autotune.c
     ${CMAKE_SOURCE_DIR}/../main/control/control.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
@@ -1035,6 +1038,7 @@ add_executable(test_control
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/control/level_trim.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid_autotune.c
     ${CMAKE_SOURCE_DIR}/../main/control/control.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
@@ -1070,6 +1074,7 @@ add_executable(test_input_table
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/control/level_trim.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid_autotune.c
     ${CMAKE_SOURCE_DIR}/../main/control/control.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
@@ -1147,6 +1152,7 @@ add_executable(test_adjustments
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/control/level_trim.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid_autotune.c
     ${CMAKE_SOURCE_DIR}/../main/control/control.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
@@ -1281,6 +1287,17 @@ target_compile_definitions(test_alt_hold PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_alt_hold fixmath_host m)
 add_test(NAME test_alt_hold COMMAND test_alt_hold)
 
+add_executable(test_pid_autotune
+    spec/test_pid_autotune.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid_autotune.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_pid_autotune PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
+target_link_libraries(test_pid_autotune fixmath_host m)
+add_test(NAME test_pid_autotune COMMAND test_pid_autotune)
+
 add_executable(test_osd
     spec/test_osd.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd.c
@@ -1370,6 +1387,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/attitude/quat.c
     ${CMAKE_SOURCE_DIR}/../main/math/fft_q15.c
     ${CMAKE_SOURCE_DIR}/../main/control/level_trim.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid_autotune.c
     ${CMAKE_SOURCE_DIR}/../main/control/control.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c

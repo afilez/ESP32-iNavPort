@@ -32,8 +32,10 @@
 #include "config/param.h"
 #include "config/pg.h"
 #include "control/level_trim.h"
+#include "control/pid_autotune.h"
 #include "fc/controlrate_profile.h"
 #include "fc/legacy_config.h"
+#include "fc/runtime_config.h"
 #include "fc/rc_modes.h"
 #include "math/fixed.h"
 #include "math/rc_curves.h"
@@ -504,6 +506,9 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
     q16_t rollOut;
     q16_t pitchOut;
     q16_t yawOut;
+    q16_t rollPff = 0;
+    q16_t pitchPff = 0;
+    q16_t yawPff = 0;
     bool piff = controllerType == PID_TYPE_PIFF;
 
     nowMs = platformMillis();
@@ -580,15 +585,28 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
         yawConfig.maxRate =
             (q16_t)((int32_t)rateProfile->stabilized.rates[2] * 10 * Q16_ONE);
 
-        rollOut = pidApplyFixedWingRateController(
+        rollOut = pidApplyFixedWingRateControllerEx(
             &s_rollState, &rollGains, rollRateSp, rollRate, dtUs, nowMs,
-            &rollConfig);
-        pitchOut = pidApplyFixedWingRateController(
+            &rollConfig, &rollPff);
+        pitchOut = pidApplyFixedWingRateControllerEx(
             &s_pitchState, &pitchGains, pitchRateSp, pitchRate, dtUs, nowMs,
-            &pitchConfig);
-        yawOut = pidApplyFixedWingRateController(
+            &pitchConfig, &pitchPff);
+        yawOut = pidApplyFixedWingRateControllerEx(
             &s_yawState, &yawGains, command->desiredYawRate, yawRate, dtUs, nowMs,
-            &yawConfig);
+            &yawConfig, &yawPff);
+#ifdef USE_AUTOTUNE_FIXED_WING
+        if (STATE(AUTO_TUNE)) {
+            autotuneFixedWingUpdate(
+                PID_ROLL, rollRateSp, rollRate,
+                pidItermToMixerUnits(rollPff, s_rollState.limit));
+            autotuneFixedWingUpdate(
+                PID_PITCH, pitchRateSp, pitchRate,
+                pidItermToMixerUnits(pitchPff, s_pitchState.limit));
+            autotuneFixedWingUpdate(
+                PID_YAW, command->desiredYawRate, yawRate,
+                pidItermToMixerUnits(yawPff, s_yawState.limit));
+        }
+#endif
     } else {
         rollOut = pidUpdate(&s_rollState, &s_rollTerms, rollRateSp - rollRate,
                             rollRate, dtUs);

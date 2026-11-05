@@ -22,6 +22,7 @@
 typedef enum {
     FIXED_WING_LEGACY       = (1 << 4),
     ANTI_WINDUP             = (1 << 5),
+    AUTO_TUNE               = (1 << 10),
     AIRMODE_ACTIVE          = (1 << 15),
     AIRPLANE                = (1 << 17),
     MULTIROTOR              = (1 << 18),
