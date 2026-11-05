@@ -20,6 +20,7 @@
 #include "calibration.h"
 #include "mixer.h"
 #include "mock_i2c.h"
+#include "nav/mission.h"
 #include "nav/waypoint.h"
 #include "param.h"
 #include "pwm/output_slot.h"
@@ -109,15 +110,6 @@ uint16_t rxGetChannelValue(uint8_t channel)
         return 0;
     }
     return s_rxChannels.us[channel];
-}
-
-/*
- * `wp` asks N4 for the waypoint count. This target deliberately does not link
- * nav/waypoint.c, so the empty waypoint list is provided here.
- */
-uint16_t waypointCount(void)
-{
-    return 0U;
 }
 
 static const char s_banner[] =
@@ -286,6 +278,8 @@ void setUp(void)
 {
     fcConsoleStubReset();
     fakeStorageReset();
+    waypointInit();
+    waypointMissionReset();
     mockI2cReset();
     sensorBusTestReset();
     schedulerTestReset();
@@ -945,6 +939,39 @@ static void test_pid_rejects_unknown_axis(void)
     assertExpected();
 }
 
+static void expectedAppendEmptyWaypoints(uint8_t first)
+{
+    char line[32];
+
+    for (uint8_t i = first; i < NAV_MAX_WAYPOINTS; i++) {
+        snprintf(line, sizeof(line), "wp %u 0 0 0 0 0 0 0 0\r\n",
+                 (unsigned)i);
+        expectedAppend(line);
+    }
+}
+
+static void loadTwoPointMission(void)
+{
+    waypoint_t list[2];
+
+    memset(list, 0, sizeof(list));
+    list[0].action = NAV_WP_ACTION_WAYPOINT;
+    list[0].lat = 1000000;
+    list[0].lon = -2000000;
+    list[0].alt = 3000;
+    list[0].p1 = 10;
+    list[0].p2 = -20;
+    list[0].p3 = 3;
+    list[0].flag = 0U;
+    list[1].action = NAV_WP_ACTION_SET_HEAD;
+    list[1].lat = 1100000;
+    list[1].lon = 2100000;
+    list[1].alt = 4000;
+    list[1].p1 = 90;
+    list[1].flag = NAV_WP_FLAG_LAST;
+    TEST_ASSERT_TRUE(waypointLoad(list, 2U));
+}
+
 static void test_wp_empty_list(void)
 {
     enterCli();
@@ -955,10 +982,114 @@ static void test_wp_empty_list(void)
 
     expectedReset();
     expectedAppend("wp\r\n");
-    expectedAppend("#wp 0\r\n");
-    expectedAppend("Waypoint detail listing requires a waypoint getter\r\n");
+    expectedAppend("#wp 0 invalid\r\n");
+    expectedAppendEmptyWaypoints(0U);
     expectedAppend(s_prompt);
     assertExpected();
+}
+
+/*
+ * iNav printWaypoints format (fc/cli.c:1593-1632):
+ * `wp %u %u %d %d %d %d %d %d %u` = index, action, lat, lon, alt,
+ * p1, p2, p3, flag.  Sizes follow the struct: action/flags unsigned,
+ * lat/lon/alt signed, p1..p3 signed 16-bit.
+ */
+static void test_wp_lists_a_two_point_mission(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+    loadTwoPointMission();
+
+    feedText("wp\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("wp\r\n");
+    expectedAppend("#wp 2 valid\r\n");
+    expectedAppend("wp 0 1 1000000 -2000000 3000 10 -20 3 0\r\n");
+    expectedAppend("wp 1 7 1100000 2100000 4000 90 0 0 165\r\n");
+    expectedAppendEmptyWaypoints(2U);
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_wp_reset_clears_the_list(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+    loadTwoPointMission();
+
+    feedText("wp reset\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("wp reset\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_UINT16(0U, waypointCount());
+}
+
+static void test_wp_save_reset_load_restores_the_mission(void)
+{
+    waypoint_t got;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    loadTwoPointMission();
+
+    feedText("wp save\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("wp save\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("wp reset\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT16(0U, waypointCount());
+
+    fcConsoleStubClearCapture();
+    feedText("wp load\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("wp load\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    TEST_ASSERT_EQUAL_UINT16(2U, waypointCount());
+    TEST_ASSERT_TRUE(waypointGet(1U, &got));
+    TEST_ASSERT_EQUAL_UINT8(NAV_WP_ACTION_WAYPOINT, got.action);
+    TEST_ASSERT_EQUAL_INT32(1000000, got.lat);
+    TEST_ASSERT_EQUAL_INT32(-2000000, got.lon);
+    TEST_ASSERT_EQUAL_UINT8(0U, got.flag);
+    TEST_ASSERT_TRUE(waypointGet(2U, &got));
+    TEST_ASSERT_EQUAL_UINT8(NAV_WP_ACTION_SET_HEAD, got.action);
+    TEST_ASSERT_EQUAL_INT32(1100000, got.lat);
+    TEST_ASSERT_EQUAL_UINT8(NAV_WP_FLAG_LAST, got.flag);
+}
+
+static void test_wp_unknown_subcommand_does_nothing(void)
+{
+    waypoint_t got;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    loadTwoPointMission();
+
+    feedText("wp set 1\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("wp set 1\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    TEST_ASSERT_EQUAL_UINT16(2U, waypointCount());
+    TEST_ASSERT_TRUE(waypointGet(1U, &got));
+    TEST_ASSERT_EQUAL_INT32(1000000, got.lat);
+    TEST_ASSERT_TRUE(waypointGet(2U, &got));
+    TEST_ASSERT_EQUAL_UINT8(NAV_WP_FLAG_LAST, got.flag);
 }
 
 static void addImuDevice(void)
@@ -4165,6 +4296,10 @@ int main(void)
     RUN_TEST(test_pid_lists_one_axis);
     RUN_TEST(test_pid_rejects_unknown_axis);
     RUN_TEST(test_wp_empty_list);
+    RUN_TEST(test_wp_lists_a_two_point_mission);
+    RUN_TEST(test_wp_reset_clears_the_list);
+    RUN_TEST(test_wp_save_reset_load_restores_the_mission);
+    RUN_TEST(test_wp_unknown_subcommand_does_nothing);
     RUN_TEST(test_sensors_absent_devices);
     RUN_TEST(test_sensors_present_imu_reports_values_and_age);
     RUN_TEST(test_sensors_present_baro_reports_pressure_and_temperature);

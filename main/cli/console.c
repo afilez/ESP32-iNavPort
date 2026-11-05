@@ -23,6 +23,7 @@
 #include "hal_i2c.h"
 #include "led/led_config.h"
 #include "led/led_effect.h"
+#include "nav/mission.h"
 #include "nav/waypoint.h"
 #include "platform.h"
 #include "pwm/output_slot.h"
@@ -40,9 +41,16 @@
 
 /*
  * Some host targets compile this file without linking nav/waypoint.c, so the
- * N4 symbol is referenced weakly. Firmware links the strong definition.
+ * N4 symbols are referenced weakly. Firmware links the strong definitions.
  */
 extern uint16_t waypointCount(void) __attribute__((weak));
+extern void waypointClear(void) __attribute__((weak));
+extern bool waypointListValid(void) __attribute__((weak));
+extern bool waypointSlotGet(uint8_t slot, waypoint_t *out)
+    __attribute__((weak));
+extern bool loadNonVolatileWaypointList(bool clearIfLoaded)
+    __attribute__((weak));
+extern bool saveNonVolatileWaypointList(void) __attribute__((weak));
 
 /* Host console targets do not link the output layer. */
 extern bool rcOutputIsArmed(void) __attribute__((weak));
@@ -610,18 +618,93 @@ static bool cmdPid(int argc, char **argv)
     return true;
 }
 
-static bool cmdWp(int argc, char **argv)
+/*
+ * iNav printWaypoints (fc/cli.c:1593-1632): one header plus one line per
+ * waypointList[] slot, format "wp %u %u %d %d %d %d %d %d %u".
+ */
+static void printWaypoints(void)
 {
-    char line[64];
+    char line[96];
     uint16_t count = (waypointCount != NULL) ? waypointCount() : 0U;
-    int n = snprintf(line, sizeof(line), "#wp %u\r\n", (unsigned)count);
+    bool valid = (waypointListValid != NULL) && waypointListValid();
+    int n = snprintf(line, sizeof(line), "#wp %u %svalid\r\n",
+                     (unsigned)count, valid ? "" : "in");
 
-    (void)argc;
-    (void)argv;
     if (n > 0 && n < (int)sizeof(line)) {
         writeStr(line);
     }
-    writeStr("Waypoint detail listing requires a waypoint getter\r\n");
+    for (uint8_t i = 0; i < NAV_MAX_WAYPOINTS; i++) {
+        waypoint_t wp;
+
+        memset(&wp, 0, sizeof(wp));
+        if (waypointSlotGet != NULL) {
+            (void)waypointSlotGet(i, &wp);
+        }
+        n = snprintf(line, sizeof(line),
+                     "wp %u %u %ld %ld %ld %d %d %d %u\r\n",
+                     (unsigned)i, (unsigned)wp.action, (long)wp.lat,
+                     (long)wp.lon, (long)wp.alt, (int)wp.p1, (int)wp.p2,
+                     (int)wp.p3, (unsigned)wp.flag);
+        if (n > 0 && n < (int)sizeof(line)) {
+            writeStr(line);
+        }
+    }
+}
+
+static bool waypointActionSaved(uint8_t action)
+{
+    return action == NAV_WP_ACTION_WAYPOINT ||
+           action == NAV_WP_ACTION_JUMP ||
+           action == NAV_WP_ACTION_RTH ||
+           action == NAV_WP_ACTION_HOLD_TIME ||
+           action == NAV_WP_ACTION_LAND ||
+           action == NAV_WP_ACTION_SET_POI ||
+           action == NAV_WP_ACTION_SET_HEAD;
+}
+
+/*
+ * iNav cliWaypoints "save" (fc/cli.c:1651-1676) validates the array up to the
+ * NAV_WP_FLAG_LAST record before persisting it.  This model derives the count
+ * and validity from the stored list itself, so the scan only gates the save.
+ */
+static void saveWaypoints(void)
+{
+    for (uint8_t i = 0; i < NAV_MAX_WAYPOINTS; i++) {
+        waypoint_t wp;
+
+        memset(&wp, 0, sizeof(wp));
+        if (waypointSlotGet == NULL || !waypointSlotGet(i, &wp) ||
+            !waypointActionSaved(wp.action)) {
+            writeStr("### ERROR: Parse error\r\n");
+            return;
+        }
+        if (wp.flag == NAV_WP_FLAG_LAST) {
+            if (saveNonVolatileWaypointList != NULL) {
+                (void)saveNonVolatileWaypointList();
+            }
+            return;
+        }
+    }
+    writeStr("### ERROR: Parse error\r\n");
+}
+
+static bool cmdWp(int argc, char **argv)
+{
+    if (argc < 2) {
+        printWaypoints();
+        return true;
+    }
+    if (asciiEqualsIgnoreCase(argv[1], "reset")) {
+        if (waypointClear != NULL) {
+            waypointClear();
+        }
+    } else if (asciiEqualsIgnoreCase(argv[1], "load")) {
+        if (loadNonVolatileWaypointList != NULL) {
+            (void)loadNonVolatileWaypointList(true);
+        }
+    } else if (asciiEqualsIgnoreCase(argv[1], "save")) {
+        saveWaypoints();
+    }
     return true;
 }
 

@@ -357,6 +357,15 @@ bool waypointGet(uint16_t wpNumber, waypoint_t *out)
     return true;
 }
 
+bool waypointSlotGet(uint8_t slot, waypoint_t *out)
+{
+    if (out == NULL || slot >= NAV_MAX_WAYPOINTS) {
+        return false;
+    }
+    *out = s_mission[slot];
+    return true;
+}
+
 static bool coordsInRange(int32_t latE7, int32_t lonE7)
 {
     return (int64_t)latE7 >= -900000000LL && (int64_t)latE7 <= 900000000LL &&

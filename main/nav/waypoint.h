@@ -126,6 +126,14 @@ const waypoint_t *waypointActive(void);
 bool waypointGet(uint16_t wpNumber, waypoint_t *out);
 
 /*
+ * Copy mission slot `slot`, the 0-based array index iNav prints in its
+ * waypoint dump (fc/cli.c:1600-1630).  Slots past waypointCount() keep
+ * whatever they hold, exactly like iNav's waypointList[].  Returns false for
+ * a NULL output or slot >= NAV_MAX_WAYPOINTS.
+ */
+bool waypointSlotGet(uint8_t slot, waypoint_t *out);
+
+/*
  * Store a single mission waypoint by number, mirroring iNav's MSP_SET_WP
  * upload path (navigation/navigation.c:3669-3734).  Numbers 1..NAV_MAX_WAYPOINTS
  * are stored and extend waypointCount() so that a write to index n makes the

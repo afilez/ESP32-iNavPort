@@ -1047,3 +1047,77 @@ SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
 $ tools/target.sh build FC_C6_GY87
 sensor_converter.bin binary size 0x80f90 bytes (0x7f070 bytes (50%) free)
 ```
+
+## [9.4] CLI `wp` detail listing
+
+**What changed**: `cmdWp` (`main/cli/console.c:618-706`) now ports iNav's
+`cliWaypoints` (`fc/cli.c:1639-1700`) and `printWaypoints` shape
+(`fc/cli.c:1593-1632`). `main/nav/waypoint.{h,c}` gains `waypointSlotGet()`,
+a 0-based read of `waypointList[]` (iNav prints the raw array, including slots
+past `waypointCount()`), because `waypointGet()` is 1-based and hides them.
+
+**Output format** (`fc/cli.c:1595`, `:1597`):
+
+```
+#wp <count> valid          # or "#wp <count> invalid" when waypointListValid() is false
+wp %u %u %d %d %d %d %d %d %u
+```
+
+| Column | Type | Source |
+|---|---|---|
+| 1 | uint8 index `i`, 0..14 | loop, not `waypointGet` numbering |
+| 2 | uint8 action | `NAV_WP_ACTION_*` |
+| 3 | int32 lat E7, signed | `%ld` cast |
+| 4 | int32 lon E7, signed | `%ld` cast |
+| 5 | int32 alt cm, signed | `%ld` cast |
+| 6 | int16 p1, signed | `%d` |
+| 7 | int16 p2, signed | `%d` |
+| 8 | int16 p3, signed | `%d` |
+| 9 | uint8 flag | `NAV_WP_FLAG_*` |
+
+No unit conversion, no extra columns. Empty mission prints
+`#wp 0 invalid` and 15 zero records (`wp 0 0 0 0 0 0 0 0 0` .. slot 14).
+
+**Subcommands** (`fc/cli.c:1641-1677`):
+- no argument -> `printWaypoints()`;
+- `reset` -> `waypointClear()` (the model's `resetWaypointList()` equivalent:
+  it also zeroes the array, unlike iNav which leaves stale slots);
+- `load` -> `loadNonVolatileWaypointList(true)`;
+- `save` -> iNav's validation scan: accepted actions are WAYPOINT/JUMP/RTH/
+  HOLD_TIME/LAND/SET_POI/SET_HEAD, stop at `NAV_WP_FLAG_LAST`, then
+  `saveNonVolatileWaypointList()`; otherwise `### ERROR: Parse error`
+  (`cliShowParseError` -> `fc/cli.c:658-661`). The project derives count and
+  validity from the live list, so the scan only gates the persistence call.
+- unknown subcommand -> no output, list untouched. **Deviation to note**: iNav
+  8.0's `cliWaypoints` actually has an `else` branch that writes one waypoint
+  (`fc/cli.c:1678-1765`); task 9.4 explicitly forbids adding that write path,
+  so it is intentionally not ported.
+
+`wp` stays read-only apart from `save`/`load`/`reset`; no `wp set`, no
+per-waypoint write. The new N4 symbols are weak in `console.c` so the
+`test_port_config_*` targets (which link `nav/mission.c` but not
+`nav/waypoint.c`) still link.
+
+**Tests** (`test/spec/test_console.c`; `waypoint.c`/`position.c` added to the
+`test_console` target, the local `waypointCount` stub removed, `waypointInit()`
++ `waypointMissionReset()` in `setUp()`):
+- `test_wp_empty_list` -> `#wp 0 invalid` + 15 zero records;
+- `test_wp_lists_a_two_point_mission` -> `#wp 2 valid`, then
+  `wp 0 1 1000000 -2000000 3000 10 -20 3 0` and
+  `wp 1 7 1100000 2100000 4000 90 0 0 165`, then 13 zero records;
+- `test_wp_reset_clears_the_list`;
+- `test_wp_save_reset_load_restores_the_mission` (save -> reset -> load keeps
+  both records and the LAST flag; fake storage);
+- `test_wp_unknown_subcommand_does_nothing` (`wp set 1` emits no output and
+  leaves the list unchanged).
+
+Red->green verified: before the implementation the five cases failed with
+capture lengths `67`/`67`/`73`/`72`/`73` vs expected `358`/`393`/`14`/`13`/`14`.
+
+**Commands (final)**
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 79
+$ tools/sil_run.sh
+SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
+```
