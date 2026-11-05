@@ -1679,3 +1679,17 @@ filtered -> 1430 us; LAND zeroes a positive correction -> 1400 us; 500 cm/s
 ground speed with the 700 cm/s minimum raises throttle to 1700 us.  The
 console/param tests grew by eight lines and the dump round-trip capture buffer
 was raised to 8192 bytes.
+
+### [8.2-audit] Pitch2throttle filter interval
+
+Reviewing 8.2 against `navigation_fixedwing.c:588-608` found one invented
+detail: the PT1 used a synthetic 100 ms first-call interval and clamped every
+interval to 200 ms.  iNav has neither; its first delta is the process uptime,
+so the first sample passes almost unchanged, and later intervals are the real
+call interval.  The port now seeds the filter with the first sample and uses
+`nowUs - previousUs` afterwards.  No parameter, default or state was invented:
+the 14 new names/defaults/ranges match settings.yaml, and the remaining
+differences (global params instead of battery-profile fields, no
+`setDesiredThrottle()` curve/idle, no failsafe/autoland gate on the manual
+increase yet, no `nav_max_altitude` clause) are recorded deviations or later
+tasks, not new behavior.

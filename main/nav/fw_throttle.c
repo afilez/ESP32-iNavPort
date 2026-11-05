@@ -75,19 +75,26 @@ static int32_t pitchToThrottleCorrection(int16_t pitchDdeg, uint32_t nowUs)
     int32_t offset = 10 - smoothness;
     int32_t cube = offset * offset * offset;
     int32_t milliHz = 2 * cube + 10;
-    uint32_t dtUs = s_havePitch ? (nowUs - s_prevPitchUs) : 100000U;
     q16_t filteredQ16;
     int32_t filtered;
     int32_t chosen;
     int32_t threshold = paramOr("nav_fw_pitch2thr_threshold", 50);
     int32_t pitchToThrottle = paramOr("nav_fw_pitch2thr", 10);
 
-    if (dtUs > (uint32_t)FW_THROTTLE_MAX_UPDATE_US) {
-        dtUs = (uint32_t)FW_THROTTLE_MAX_UPDATE_US;
+    /*
+     * iNav's static filter has no first-call special case: its first delta is
+     * the process uptime, so the PT1 passes the first sample almost
+     * unchanged.  Seeding the state with the sample is the same limit.
+     */
+    if (!s_havePitch) {
+        s_pitchFilter = (q16_t)((int32_t)pitchDdeg * Q16_ONE);
+    } else {
+        uint32_t dtUs = nowUs - s_prevPitchUs;
+
+        s_pitchFilter = pt1Apply(s_pitchFilter,
+                                 (q16_t)((int32_t)pitchDdeg * Q16_ONE),
+                                 pt1Alpha(milliHz, dtUs));
     }
-    s_pitchFilter = pt1Apply(s_pitchFilter,
-                             (q16_t)((int32_t)pitchDdeg * Q16_ONE),
-                             pt1Alpha(milliHz, dtUs));
     filteredQ16 = s_pitchFilter;
     filtered = filteredQ16 / Q16_ONE;
     if (absI32((int32_t)pitchDdeg - filtered) > threshold) {
