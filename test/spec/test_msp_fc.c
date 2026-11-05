@@ -563,6 +563,10 @@ void pidProfilesSyncLimitsFromParams(void)
 {
 }
 
+void pidProfilesSyncGainsFromParams(void)
+{
+}
+
 bool mspFcSnapshotSensorHealth(mspFcSensorHealth_t *out)
 {
     if (!s_sensorHealthValid) {
@@ -1531,8 +1535,8 @@ static void test_msp2_set_pid_write_read_back(void)
     TEST_ASSERT_EQUAL_INT32(pidGainFromWire(wire[PID_YAW * 4 + 3]),
                             s_pidBank.pid[PID_YAW].FF);
 
-    TEST_ASSERT_TRUE(paramGet("pid_roll_p", &frozen));
-    TEST_ASSERT_EQUAL_INT32(3277, frozen);
+    TEST_ASSERT_TRUE(paramGet("mc_p_roll", &frozen));
+    TEST_ASSERT_EQUAL_INT32(40, frozen);
 }
 
 static void test_msp2_set_pid_rejects_wrong_length(void)
@@ -3676,6 +3680,76 @@ static void test_setting_pid_type_round_trip(void)
     }
 }
 
+/*
+ * Task 5.4: the fixed-wing PID surface is complete when every mc_ and fw_
+ * pid_type and max_angle_inclination_* row in the ordinal table resolves
+ * through MSP2_COMMON_SETTING_INFO (0x1007), reads through
+ * MSP2_COMMON_SETTING (0x1003) and writes back through
+ * MSP2_COMMON_SET_SETTING (0x1004).  The table, not this list, is the source
+ * of the names; the count pins the group size the plan accepted.
+ */
+static bool belongsToFixedWingPidSurface(const char *name)
+{
+    return strncmp(name, "fw_", 3) == 0 ||
+           strncmp(name, "mc_", 3) == 0 ||
+           strcmp(name, "pid_type") == 0 ||
+           strncmp(name, "max_angle_inclination_", 22) == 0;
+}
+
+static void test_fixed_wing_pid_surface_resolves_by_name(void)
+{
+    uint8_t reply[128];
+    uint8_t payload[64];
+    int checked = 0;
+
+    for (size_t row = 0; row < paramInavIndexCount(); row++) {
+        uint16_t ordinal = 0;
+        const char *name = NULL;
+        int32_t value = 0;
+        int32_t applied = 0;
+        int nameLen;
+        int width;
+
+        TEST_ASSERT_TRUE(paramInavIndexAt(row, &ordinal, &name));
+        if (name == NULL || !belongsToFixedWingPidSurface(name)) {
+            continue;
+        }
+        checked++;
+        nameLen = (int)strlen(name) + 1;
+        TEST_ASSERT_TRUE_MESSAGE(nameLen <= (int)sizeof(payload), name);
+        TEST_ASSERT_EQUAL_INT((int)ordinal, paramInavIndexForName(name));
+
+        memcpy(payload, name, (size_t)nameLen);
+
+        /* 0x1003 read by name; the reply width is the parameter width. */
+        width = runRequest(MSP2_COMMON_SETTING, payload, (uint16_t)nameLen,
+                           reply, sizeof(reply));
+        TEST_ASSERT_TRUE_MESSAGE(width > 0, name);
+        TEST_ASSERT_TRUE_MESSAGE(width <= 4, name);
+
+        /* 0x1007 descriptor keyed by the same name. */
+        TEST_ASSERT_TRUE_MESSAGE(
+            runRequest(MSP2_COMMON_SETTING_INFO, payload, (uint16_t)nameLen,
+                       reply, sizeof(reply)) > 0,
+            name);
+        TEST_ASSERT_EQUAL_STRING(name, (const char *)reply);
+
+        /* 0x1004 write the current value back, at the same width. */
+        TEST_ASSERT_TRUE_MESSAGE(paramGet(name, &value), name);
+        putU32Test(&payload[nameLen], (uint32_t)value);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(
+            0,
+            runRequest(MSP2_COMMON_SET_SETTING, payload,
+                       (uint16_t)(nameLen + width), reply, sizeof(reply)),
+            name);
+        TEST_ASSERT_TRUE_MESSAGE(paramGet(name, &applied), name);
+        TEST_ASSERT_EQUAL_INT32_MESSAGE(value, applied, name);
+    }
+
+    /* 30 fw_* + 15 mc_* + pid_type + two max_angle_inclination_* rows. */
+    TEST_ASSERT_EQUAL_INT(48, checked);
+}
+
 static void test_setting_airmode_and_rx_min_resolve_and_round_trip(void)
 {
     uint8_t reply[128];
@@ -3793,10 +3867,9 @@ static void test_pg_list_all_groups(void)
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 40 broadcastable groups: the local pid_fw_iterm and pid_fw_level groups
-     * own the appended PIFF/TPA and level settings, so PG 14's pid_* run is
-     * contiguous again. */
-    TEST_ASSERT_EQUAL_INT(40 * 6, replyLen);
+    /* 41 broadcastable groups: the local pid_* tail groups own the appended
+     * PIFF/TPA, level and bank settings. */
+    TEST_ASSERT_EQUAL_INT(41 * 6, replyLen);
 }
 
 static void test_pg_list_single_group(void)
@@ -3890,7 +3963,7 @@ static void test_pg_registry_enumerates_groups(void)
 
     /* 44 registered groups: 40 own parameters, rx_range,
      * logic_conditions, system_config and adjustment_ranges own none. */
-    TEST_ASSERT_EQUAL_INT(44, pgRegistryCount());
+    TEST_ASSERT_EQUAL_INT(46, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -3957,7 +4030,9 @@ static void test_pg_registry_ids_and_versions(void)
         {2021, "rx_bounds"},
         {2022, "pid_controller_type"},
         {2023, "pid_fw_iterm"},
-        {2024, "pid_fw_level"},
+        {2024, "pid_banks"},
+        {2025, "pid_autotune"},
+        {2026, "nav_fw_config"},
     };
 
     TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),
@@ -6760,6 +6835,7 @@ int main(void)
     RUN_TEST(test_setting_write_rejects_out_of_range);
     RUN_TEST(test_setting_write_lookup_round_trip);
     RUN_TEST(test_setting_pid_type_round_trip);
+    RUN_TEST(test_fixed_wing_pid_surface_resolves_by_name);
     RUN_TEST(test_setting_airmode_and_rx_min_resolve_and_round_trip);
     RUN_TEST(test_setting_write_rejects_out_of_range_lookup);
     RUN_TEST(test_serial_config_payload);

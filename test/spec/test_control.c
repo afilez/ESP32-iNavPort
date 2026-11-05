@@ -165,6 +165,18 @@ void setUp(void)
     for (uint8_t i = 0; i < MAX_PID_PROFILE_COUNT; i++) {
         pidProfiles[i].pidControllerType = PID_TYPE_PID;
     }
+
+    for (uint8_t i = 0; i < MAX_PID_PROFILE_COUNT; i++) {
+        pidProfiles[i].bank_mc.pid[PID_ROLL] = (pidTerms_t){
+            CONTROL_DEFAULT_ROLL_P_Q16, CONTROL_DEFAULT_ROLL_I_Q16,
+            CONTROL_DEFAULT_ROLL_D_Q16, CONTROL_DEFAULT_ROLL_FF_Q16};
+        pidProfiles[i].bank_mc.pid[PID_PITCH] = (pidTerms_t){
+            CONTROL_DEFAULT_PITCH_P_Q16, CONTROL_DEFAULT_PITCH_I_Q16,
+            CONTROL_DEFAULT_PITCH_D_Q16, CONTROL_DEFAULT_PITCH_FF_Q16};
+        pidProfiles[i].bank_mc.pid[PID_YAW] = (pidTerms_t){
+            CONTROL_DEFAULT_YAW_P_Q16, CONTROL_DEFAULT_YAW_I_Q16,
+            CONTROL_DEFAULT_YAW_D_Q16, CONTROL_DEFAULT_YAW_FF_Q16};
+    }
     fakeClockReset(1000U);
     fakeRxReset();
     memset(&s_imuSample, 0, sizeof(s_imuSample));
@@ -1207,10 +1219,10 @@ static void test_stab_short_frame_does_not_read_sticks(void)
  */
 static void setupCoordinatedTurnProfile(void)
 {
-    pidProfiles[0].pid[PID_YAW][0] = (int32_t)Q16_ONE;
-    pidProfiles[0].pid[PID_YAW][1] = 0;
-    pidProfiles[0].pid[PID_YAW][2] = 0;
-    pidProfiles[0].pid[PID_YAW][3] = 0;
+    pidProfiles[0].bank_mc.pid[PID_YAW].P = (int32_t)Q16_ONE;
+    pidProfiles[0].bank_mc.pid[PID_YAW].I = 0;
+    pidProfiles[0].bank_mc.pid[PID_YAW].D = 0;
+    pidProfiles[0].bank_mc.pid[PID_YAW].FF = 0;
     pidProfiles[0].max_angle_inclination[0] = 600;
     controlRateProfiles[0].stabilized.rcExpo8 = 0;
     controlRateProfiles[0].stabilized.rcYawExpo8 = 0;
@@ -1337,9 +1349,9 @@ static void test_set_config_profile_loads_active_pid_and_limits(void)
     q16_t yawRateDps;
     pidBank_t bank;
 
-    pidProfiles[2].pid[PID_ROLL][0] = 40000;
-    pidProfiles[2].pid[PID_PITCH][1] = 5000;
-    pidProfiles[2].pid[PID_YAW][2] = 6000;
+    pidProfiles[2].bank_mc.pid[PID_ROLL].P = 40000;
+    pidProfiles[2].bank_mc.pid[PID_PITCH].I = 5000;
+    pidProfiles[2].bank_mc.pid[PID_YAW].D = 6000;
     pidProfiles[2].max_angle_inclination[0] = 600;
     pidProfiles[2].max_angle_inclination[1] = 200;
     controlRateProfiles[2].stabilized.rates[2] = 30;
@@ -1385,6 +1397,7 @@ static void test_piff_angle_mode_uses_the_level_controller(void)
     pidProfiles[0].pidControllerType = PID_TYPE_PIFF;
     /* fw_i_level 0 leaves the P law itself on the first tick. */
     TEST_ASSERT_TRUE(paramSet("fw_i_level", 0, NULL));
+    pidProfilesSyncGainsFromParams();
     channels.us[0] = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
@@ -1418,8 +1431,8 @@ static void test_store_pid_profile_only_touches_active_copy(void)
 
     TEST_ASSERT_TRUE(controlStorePidProfile(&bank));
     TEST_ASSERT_EQUAL_MEMORY(&saved0, &pidProfiles[0], sizeof(saved0));
-    TEST_ASSERT_EQUAL_INT32(111, pidProfiles[2].pid[PID_ROLL][0]);
-    TEST_ASSERT_EQUAL_INT32(1002, pidProfiles[2].pid[PID_YAW][3]);
+    TEST_ASSERT_EQUAL_INT32(111, pidProfiles[2].bank_mc.pid[PID_ROLL].P);
+    TEST_ASSERT_EQUAL_INT32(1002, pidProfiles[2].bank_mc.pid[PID_YAW].FF);
 
     TEST_ASSERT_TRUE(controlSnapshotPidProfile(&snap));
     TEST_ASSERT_EQUAL_INT32(666, snap.pid[PID_PITCH].I);
@@ -1430,6 +1443,51 @@ static void test_store_pid_profile_only_touches_active_copy(void)
     TEST_ASSERT_EQUAL_INT32(1001, snap.pid[PID_YAW].D);
 
     setConfigProfile(0);
+}
+
+/*
+ * Task 5.4: MSP2_PID reads and writes the bank iNav's pidBank() selects for
+ * the resolved controller type, so the fixed-wing and multicopter banks stay
+ * independent.  A write to one bank must not touch the other.
+ */
+static void test_pid_store_and_snapshot_follow_the_selected_bank(void)
+{
+    pidProfile_t *profile = &pidProfiles[0];
+    pidBank_t fwBank;
+    pidBank_t mcBank;
+    pidBank_t mcBefore;
+    pidBank_t snapshot;
+
+    setConfigProfile(0);
+    mcBefore = profile->bank_mc;
+
+    memset(&fwBank, 0, sizeof(fwBank));
+    fwBank.pid[PID_ROLL] = (pidTerms_t){ 11, 22, 33, 44 };
+    fwBank.pid[PID_PITCH] = (pidTerms_t){ 55, 66, 77, 88 };
+    fwBank.pid[PID_YAW] = (pidTerms_t){ 99, 100, 101, 102 };
+
+    profile->pidControllerType = PID_TYPE_PIFF;
+    TEST_ASSERT_TRUE(controlStorePidProfile(&fwBank));
+    TEST_ASSERT_EQUAL_MEMORY(&fwBank, &profile->bank_fw, sizeof(fwBank));
+    TEST_ASSERT_EQUAL_MEMORY(&mcBefore, &profile->bank_mc, sizeof(mcBefore));
+    TEST_ASSERT_TRUE(controlSnapshotPidProfile(&snapshot));
+    TEST_ASSERT_EQUAL_MEMORY(&fwBank, &snapshot, sizeof(snapshot));
+
+    profile->pidControllerType = PID_TYPE_PID;
+    TEST_ASSERT_TRUE(controlSnapshotPidProfile(&snapshot));
+    TEST_ASSERT_EQUAL_MEMORY(&mcBefore, &snapshot, sizeof(snapshot));
+
+    memset(&mcBank, 0, sizeof(mcBank));
+    mcBank.pid[PID_ROLL] = (pidTerms_t){ 111, 222, 333, 444 };
+    mcBank.pid[PID_PITCH] = (pidTerms_t){ 555, 666, 777, 888 };
+    mcBank.pid[PID_YAW] = (pidTerms_t){ 999, 1000, 1001, 1002 };
+    TEST_ASSERT_TRUE(controlStorePidProfile(&mcBank));
+    TEST_ASSERT_EQUAL_MEMORY(&mcBank, &profile->bank_mc, sizeof(mcBank));
+    TEST_ASSERT_EQUAL_MEMORY(&fwBank, &profile->bank_fw, sizeof(fwBank));
+
+    profile->pidControllerType = PID_TYPE_PIFF;
+    TEST_ASSERT_TRUE(controlSnapshotPidProfile(&snapshot));
+    TEST_ASSERT_EQUAL_MEMORY(&fwBank, &snapshot, sizeof(snapshot));
 }
 
 /*
@@ -1601,6 +1659,7 @@ int main(void)
     RUN_TEST(test_set_config_profile_loads_active_pid_and_limits);
     RUN_TEST(test_piff_angle_mode_uses_the_level_controller);
     RUN_TEST(test_store_pid_profile_only_touches_active_copy);
+    RUN_TEST(test_pid_store_and_snapshot_follow_the_selected_bank);
     RUN_TEST(test_antiwindup_matrix_moves_the_live_integrator);
     return UNITY_END();
 }

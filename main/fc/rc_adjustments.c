@@ -15,7 +15,8 @@
  *
  * Writes land in the same PG blocks the control law is loaded from:
  *   RC_EXPO      -> controlRateProfiles[<live rate profile>].stabilized.rcExpo8
- *   *_P/I/D      -> pidProfiles[systemConfig.current_profile_index].pid[axis][term]
+ *   *_P/I/D      -> pidProfileBankMutable(...)->pid[axis] term, i.e. the active
+ *                   iNav bank_mc/bank_fw selected by pidBank()
  * and the live copies are refreshed explicitly afterwards with
  * setControlRateProfile() / controlSetPidBank().  controlInit() is never called:
  * it would rebuild the whole control service, not apply one gain.
@@ -31,7 +32,7 @@
 #include "fc/rc_modes.h"
 #include "rx/rx.h"
 
-/* pidProfile_t.pid[axis][term] order: P, I, D, FF (control/pid.h:127-131). */
+/* pidTerms_t field order: P, I, D, FF (pidBankTerm()). */
 enum { ADJUSTMENT_TERM_P = 0, ADJUSTMENT_TERM_I, ADJUSTMENT_TERM_D };
 
 /* iNav PWM_RANGE_MIDDLE +- 200 (rc_adjustments.c:674-691). */
@@ -124,17 +125,21 @@ static void applyPidStep(uint8_t axis, uint8_t term, int delta)
     if (index >= MAX_PID_PROFILE_COUNT) {
         index = 0;
     }
-    value = (int64_t)pidProfiles[index].pid[axis][term] +
-            (int64_t)delta * ADJUSTMENT_PID_STEP_Q16;
+    pidBank_t *active =
+        pidProfileBankMutable(&pidProfiles[index], controlPidControllerType());
+    q16_t *gain = pidBankTerm(active, axis, term);
+
+    value = (int64_t)*gain + (int64_t)delta * ADJUSTMENT_PID_STEP_Q16;
     if (value < 0) {
         value = 0;
     } else if (value > ADJUSTMENT_PID_GAIN_MAX_Q16) {
         value = ADJUSTMENT_PID_GAIN_MAX_Q16;
     }
-    if (value == pidProfiles[index].pid[axis][term]) {
+    if (value == *gain) {
         return;
     }
-    pidProfiles[index].pid[axis][term] = (int32_t)value;
+    *gain = (q16_t)value;
+    pidProfilesGainsStoreToParam();
 
     if (controlSnapshotPidProfile(&bank)) {
         (void)controlSetPidBank(&bank);

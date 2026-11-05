@@ -68,14 +68,16 @@ class TestDeviationRegister(unittest.TestCase):
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
 
     def test_implemented_contributor_triggers_group_gate(self):
-        # P5 is the only row listing the `fw` group. Flipping it to implemented
-        # must run param_inav_index_check --group fw, which is incomplete today.
+        # P10 is the only row listing the `nav_fw_land`/`nav_land` groups.
+        # Flipping it to implemented must run param_inav_index_check for those
+        # groups, which are incomplete today.
         handle = copy_register_replace(
-            "| fw | pending |", "| fw | implemented |"
+            "| nav_fw, nav_fw_land, nav_land | pending |",
+            "| nav_fw, nav_fw_land, nav_land | implemented |",
         )
         proc = run(handle)
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-        self.assertIn("fw", proc.stdout)
+        self.assertIn("nav_fw_land", proc.stdout)
 
 
 if __name__ == "__main__":

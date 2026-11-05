@@ -149,7 +149,7 @@ static void test_v19_round_trip_field_by_field(void)
     systemConfig.current_profile_index = 2;
     mixerProfiles[0].ServoMixers[4].rate = 55;
     mixerProfiles[0].ServoMixers[4].conditionId = 9;
-    pidProfiles[1].pid[PID_PITCH][2] = 777;
+    pidProfiles[1].bank_mc.pid[PID_PITCH].D = 777;
     controlRateProfiles[2].misc.fpvCamAngleDegrees = 7;
     batteryProfiles[1].capacity.value = 123456;
     batteryMetersConfig.current.scale = -42;
@@ -181,7 +181,7 @@ static void test_v19_round_trip_field_by_field(void)
     TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_profile_index);
     TEST_ASSERT_EQUAL_INT16(55, mixerProfiles[0].ServoMixers[4].rate);
     TEST_ASSERT_EQUAL_INT8(9, mixerProfiles[0].ServoMixers[4].conditionId);
-    TEST_ASSERT_EQUAL_INT32(777, pidProfiles[1].pid[PID_PITCH][2]);
+    TEST_ASSERT_EQUAL_INT32(777, pidProfiles[1].bank_mc.pid[PID_PITCH].D);
     TEST_ASSERT_EQUAL_UINT8(7, controlRateProfiles[2].misc.fpvCamAngleDegrees);
     TEST_ASSERT_EQUAL_UINT32(123456, batteryProfiles[1].capacity.value);
     TEST_ASSERT_EQUAL_INT16(-42, batteryMetersConfig.current.scale);
@@ -312,7 +312,7 @@ static void test_v19_container_still_loads(void)
     TEST_ASSERT_TRUE(storageSave());
     length = readStored(s_raw, sizeof(s_raw));
 
-    writeU16(s_raw + 4, STORAGE_VERSION_V19);
+    writeU16(s_raw + 4, STORAGE_VERSION);
     TEST_ASSERT_TRUE(halStorageWrite(s_raw, length));
 
     pgResetAll();
@@ -359,7 +359,7 @@ static void test_corrupt_block_resets_only_that_block(void)
     size_t data;
 
     mixerProfiles[0].ServoMixers[3].rate = 55;
-    pidProfiles[2].pid[PID_ROLL][0] = 999;
+    pidProfiles[2].bank_mc.pid[PID_ROLL].P = 999;
     TEST_ASSERT_TRUE(storageSave());
     length = readStored(s_raw, sizeof(s_raw));
     data = findBlockData(s_raw, length, 20u, &size);
@@ -375,7 +375,7 @@ static void test_corrupt_block_resets_only_that_block(void)
     TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
     TEST_ASSERT_EQUAL_UINT16(1, storageBlockResetCount());
     TEST_ASSERT_EQUAL_INT16(100, mixerProfiles[0].ServoMixers[3].rate);
-    TEST_ASSERT_EQUAL_INT32(999, pidProfiles[2].pid[PID_ROLL][0]);
+    TEST_ASSERT_EQUAL_INT32(999, pidProfiles[2].bank_mc.pid[PID_ROLL].P);
 }
 
 int main(void)

@@ -6,7 +6,7 @@
 #include <string.h>
 
 #define STUB_INPUT_MAX 4096
-#define STUB_CAPTURE_MAX 4096
+#define STUB_CAPTURE_MAX 16384
 
 static uint8_t s_input[STUB_INPUT_MAX];
 static int s_inputLen;

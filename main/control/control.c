@@ -78,6 +78,8 @@ static pidLevelFilter_t s_pitchLevelFilter;
 
 static uint32_t s_paramChangeCount;
 
+static uint8_t controlActivePidProfileIndex(void);
+
 static outputMode_t s_mode;
 static bool s_initialized;
 static bool s_armedSeen;
@@ -136,16 +138,20 @@ static int32_t controlLoadI32(const char *name, int32_t fallback,
 }
 
 /*
- * iNav 8.0 settings.yaml:2122-2152, 2445-2478.  fw_p_level, fw_i_level and
- * fw_d_level are the PID_LEVEL P/I/D fields of the fixed-wing bank and
- * fw_level_pitch_trim is fixedWingLevelTrim; this firmware keeps them as C1
- * parameters because the profile carries only the three rate axes.
+ * fw_p_level/fw_i_level/fw_d_level are bank_fw.pid[PID_LEVEL] (iNav
+ * PG_PID_PROFILE); the C1 parameters are its projection, so the bank is read
+ * here after pidProfilesSyncGainsFromParams() has applied a CLI/MSP write.
+ * fw_level_pitch_trim is fixedWingLevelTrim, a profile field in iNav and a C1
+ * parameter in this tree.
  */
 static void controlLoadLevelConfig(void)
 {
-    s_fwPLevel = (uint8_t)controlLoadU16("fw_p_level", 20, 0, 255);
-    s_fwILevel = (uint8_t)controlLoadU16("fw_i_level", 5, 0, 255);
-    s_fwDLevel = (uint8_t)controlLoadU16("fw_d_level", 75, 0, 100);
+    const pidBank_t *bank =
+        &pidProfiles[controlActivePidProfileIndex()].bank_fw;
+
+    s_fwPLevel = pidGainToWire(bank->pid[PID_LEVEL].P);
+    s_fwILevel = pidGainToWire(bank->pid[PID_LEVEL].I);
+    s_fwDLevel = pidGainToWire(bank->pid[PID_LEVEL].D);
     s_fwLevelPitchTrim =
         controlLoadI32("fw_level_pitch_trim", 0, -10, 10);
 }
@@ -963,19 +969,7 @@ bool controlSnapshotPidProfile(pidBank_t *out)
     if (out == NULL) {
         return false;
     }
-    memset(out, 0, sizeof(*out));
-    out->pid[PID_ROLL] = (pidTerms_t){
-        profile->pid[PID_ROLL][0], profile->pid[PID_ROLL][1],
-        profile->pid[PID_ROLL][2], profile->pid[PID_ROLL][3]
-    };
-    out->pid[PID_PITCH] = (pidTerms_t){
-        profile->pid[PID_PITCH][0], profile->pid[PID_PITCH][1],
-        profile->pid[PID_PITCH][2], profile->pid[PID_PITCH][3]
-    };
-    out->pid[PID_YAW] = (pidTerms_t){
-        profile->pid[PID_YAW][0], profile->pid[PID_YAW][1],
-        profile->pid[PID_YAW][2], profile->pid[PID_YAW][3]
-    };
+    *out = *pidProfileBank(profile, controlPidControllerType());
     return true;
 }
 
@@ -987,12 +981,8 @@ bool controlStorePidProfile(const pidBank_t *bank)
         return false;
     }
     profile = &pidProfiles[controlActivePidProfileIndex()];
-    for (uint8_t axis = 0; axis < 3U; axis++) {
-        profile->pid[axis][0] = bank->pid[axis].P;
-        profile->pid[axis][1] = bank->pid[axis].I;
-        profile->pid[axis][2] = bank->pid[axis].D;
-        profile->pid[axis][3] = bank->pid[axis].FF;
-    }
+    *pidProfileBankMutable(profile, controlPidControllerType()) = *bank;
+    pidProfilesGainsStoreToParam();
     return true;
 }
 

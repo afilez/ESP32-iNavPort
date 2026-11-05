@@ -214,6 +214,54 @@ pidControllerType_e pidControllerTypeSelect(pidControllerType_e configured,
     return PID_TYPE_PID;
 }
 
+/* iNav flight/pid.c:1377-1383 pidBank()/pidBankMutable(). */
+const pidBank_t *pidProfileBank(const pidProfile_t *profile,
+                                pidControllerType_e resolvedType)
+{
+    return resolvedType == PID_TYPE_PIFF ? &profile->bank_fw
+                                         : &profile->bank_mc;
+}
+
+pidBank_t *pidProfileBankMutable(pidProfile_t *profile,
+                                 pidControllerType_e resolvedType)
+{
+    return resolvedType == PID_TYPE_PIFF ? &profile->bank_fw
+                                         : &profile->bank_mc;
+}
+
+q16_t *pidBankTerm(pidBank_t *bank, uint8_t axis, uint8_t term)
+{
+    pidTerms_t *item = &bank->pid[axis];
+
+    switch (term) {
+    case 0:
+        return &item->P;
+    case 1:
+        return &item->I;
+    case 2:
+        return &item->D;
+    default:
+        return &item->FF;
+    }
+}
+
+const q16_t *pidBankTermConst(const pidBank_t *bank, uint8_t axis,
+                              uint8_t term)
+{
+    const pidTerms_t *item = &bank->pid[axis];
+
+    switch (term) {
+    case 0:
+        return &item->P;
+    case 1:
+        return &item->I;
+    case 2:
+        return &item->D;
+    default:
+        return &item->FF;
+    }
+}
+
 int16_t pidRcCommandToAngle(int16_t stick, int16_t maxInclination)
 {
     if (stick < -500) {

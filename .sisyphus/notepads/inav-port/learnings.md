@@ -1270,3 +1270,61 @@ SIL: all scenarios matched the expected result      # 15 scenarios, exit 0
 $ python3 tools/param_inav_index_check.py
 param_inav_index_check: 109 rows, unique, names known to settings.yaml, round-trip clean
 ```
+## [5.4] Fixed-wing PID configuration surface
+
+**Parameters** (`main/config/param_inav_index.c`, ordinals 754-789): the whole
+`mc_*`/`fw_*` bank surface of iNav `PG_PID_PROFILE`, plus the rows 5.1-5.3
+already owned (`pid_type` 742, `fw_iterm_lock_*` 743-745, `fw_p_level/i/d`
+747-749, `max_angle_inclination_*` 750-751, `fw_level_pitch_gain/trim` 752-753).
+`param_defaults.c` copies each settings.yaml default and range verbatim:
+mc 40/30/23/60, yaw 85/45/0/60, level 20/15/75; fw 5/7/0/50, yaw 6/10/0/60,
+level 20/5/75; `fw_reference_airspeed` 1500 (300..6000);
+`fw_turn_assist_*_gain` Q16 1.0 (0..2); `fw_yaw_iterm_freeze_bank_angle` 0..90;
+`fw_autotune_rate_adjustment` FIXED/LIMIT/AUTO (AUTO = 2, iNav table order);
+`fw_loiter_direction` RIGHT/LEFT/YAW (settings.yaml:61-62, RIGHT = 0).
+
+**Projection** (`main/config/pg.c`): the old 12-row `pid_*` mirror is replaced
+by `s_pidGainParams[]`, which maps every `mc_*`/`fw_*` name to
+bank (0 = `bank_mc`, 1 = `bank_fw`), `pidIndex_e` item and term;
+`pidProfilesSyncGainsFromParams()` / `pidProfilesGainsStoreToParam()` are the
+two directions and run after CLI `set`, MSP writes, storage load and profile
+activation. `pidProfileSetDefaults()` now seeds both banks from iNav PG 14
+(`PID_ROLL/PITCH/YAW/LEVEL/HEADING/POS_XY/VEL_XY/POS_Z/VEL_Z`), including the
+navigation items P8 will consume. Registry groups 2024 `pid_banks`, 2025
+`pid_autotune`, 2026 `nav_fw_config`; 46 groups, 41 broadcastable.
+
+**MSP2_PID** (`control.c`): `controlSnapshotPidProfile()` /
+`controlStorePidProfile()` copy `pidProfileBank(profile,
+controlPidControllerType())`, so 0x2030/0x2031 address `bank_fw` under PIFF and
+`bank_mc` otherwise, exactly iNav `pidBank()` (pid.c:1377-1383).
+
+**Tests**: `test_msp_fc::test_fixed_wing_pid_surface_resolves_by_name` walks
+the ordinal table and requires all 48 `mc_`/`fw_`/`pid_type`/
+`max_angle_inclination_` names to answer 0x1007 (descriptor), 0x1003 (read) and
+0x1004 (write-back); `test_control::test_pid_store_and_snapshot_follow_the_selected_bank`
+proves a PIFF write lands in `bank_fw` only and a PID write lands in `bank_mc`
+only. `test_console`'s dump/get expectation tables already enumerate the new
+rows, so the CLI round-trip is byte-checked.
+
+**axis_steps fixture**: `bank_mc` defaults moved from the pre-PG14 0.05/0.30
+values to iNav's mc_* values, and the replay scenario's settling limits were
+recorded against the old gains (yaw 340 ms -> 2628 ms with P 0.085). Yaw P 0.30
+is above the MSP2_PID wire maximum (255 => 0.255), so the recorded gains cannot
+be restored through `mc_p_yaw`; the `legacyPid` branch of `silHostConfigure()`
+writes `CONTROL_DEFAULT_*_Q16` straight into `pidProfiles[0].bank_mc`, which is
+the fixture's documented purpose (pin the loop the limits were recorded
+against). Limits are unchanged.
+
+**Commands (final)**
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 79
+$ tools/sil_run.sh
+SIL: all scenarios matched the expected result      # 15 scenarios, exit 0
+$ python3 tools/param_inav_index_check.py
+param_inav_index_check: 145 rows, unique, names known to settings.yaml, round-trip clean
+$ python3 tools/param_inav_index_check.py --group fw
+group fw: all settings present
+$ tools/target.sh build FC_C6_GY87
+sensor_converter.bin binary size 0x83350 bytes
+```

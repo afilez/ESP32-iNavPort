@@ -669,6 +669,7 @@ static void syncProjectedParams(const char *name)
     if (strncmp(name, "max_angle_inclination_", 22) == 0) {
         pidProfilesSyncLimitsFromParams();
     }
+    pidProfilesSyncGainsFromParams();
     if (!controlRateProfileParamIsRate(name)) {
         return;
     }

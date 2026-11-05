@@ -20,6 +20,7 @@ include_directories(
     ${CMAKE_SOURCE_DIR}/../main/led
     ${CMAKE_SOURCE_DIR}/../hw
     ${CMAKE_SOURCE_DIR}/vendor/unity/src
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath
     ${CMAKE_SOURCE_DIR}/spec/mocks
 )
 
@@ -363,6 +364,10 @@ target_link_libraries(test_mag fixmath_host m)
 add_test(NAME test_mag COMMAND test_mag)
 
 add_executable(test_mag_cal
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     spec/test_mag_cal.c
     spec/mocks/fake_rx.c
     spec/mocks/fake_storage.c
@@ -457,6 +462,10 @@ target_link_libraries(test_rc_modes m)
 add_test(NAME test_rc_modes COMMAND test_rc_modes)
 
 add_executable(test_runtime_state
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     spec/test_runtime_state.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
@@ -774,6 +783,10 @@ target_link_libraries(test_pid fixmath_host m)
 add_test(NAME test_pid COMMAND test_pid)
 
 add_executable(test_mixer
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     spec/test_mixer.c
     spec/mocks/fake_rx.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
@@ -837,6 +850,10 @@ target_link_libraries(test_servo_autotrim fixmath_host m)
 add_test(NAME test_servo_autotrim COMMAND test_servo_autotrim)
 
 add_executable(test_storage
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     spec/test_storage.c
     spec/mocks/fake_rx.c
     spec/mocks/fake_storage.c
@@ -859,6 +876,10 @@ target_compile_definitions(test_storage PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_storage COMMAND test_storage)
 
 add_executable(test_logic_conditions
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     spec/test_logic_conditions.c
     spec/mocks/fake_clock.c
     spec/mocks/fake_rx.c
@@ -1390,6 +1411,10 @@ add_custom_target(sil_check
 )
 
 add_executable(test_pg
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     spec/test_pg.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
@@ -1405,6 +1430,10 @@ target_compile_definitions(test_pg PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_pg COMMAND test_pg)
 
 add_executable(test_storage_v17
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     spec/test_storage_v17.c
     spec/mocks/fake_storage.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c

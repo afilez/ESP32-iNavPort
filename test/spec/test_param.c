@@ -197,7 +197,7 @@ static void test_version_nonzero_and_stable(void)
 
     TEST_ASSERT_TRUE(v1 != 0);
     TEST_ASSERT_EQUAL_UINT16(v1, v2);
-    TEST_ASSERT_EQUAL_UINT16(12, v1);
+    TEST_ASSERT_EQUAL_UINT16(13, v1);
 }
 
 static void test_q15_clamps(void)
@@ -259,23 +259,23 @@ static void test_pid_parameter_roundtrip(void)
     int32_t applied = 0;
     int32_t v = 0;
 
-    TEST_ASSERT_TRUE(paramGet("pid_roll_p", &v));
-    TEST_ASSERT_EQUAL_INT32(3277, v);
-    TEST_ASSERT_TRUE(paramGet("pid_pitch_i", &v));
-    TEST_ASSERT_EQUAL_INT32(6554, v);
-    TEST_ASSERT_TRUE(paramGet("pid_yaw_p", &v));
-    TEST_ASSERT_EQUAL_INT32(19661, v);
-    TEST_ASSERT_TRUE(paramGet("pid_yaw_ff", &v));
-    TEST_ASSERT_EQUAL_INT32(0, v);
+    TEST_ASSERT_TRUE(paramGet("mc_p_roll", &v));
+    TEST_ASSERT_EQUAL_INT32(40, v);
+    TEST_ASSERT_TRUE(paramGet("mc_i_pitch", &v));
+    TEST_ASSERT_EQUAL_INT32(30, v);
+    TEST_ASSERT_TRUE(paramGet("fw_p_yaw", &v));
+    TEST_ASSERT_EQUAL_INT32(6, v);
+    TEST_ASSERT_TRUE(paramGet("fw_ff_yaw", &v));
+    TEST_ASSERT_EQUAL_INT32(60, v);
 
-    TEST_ASSERT_TRUE(paramSet("pid_roll_p", 12345, &applied));
-    TEST_ASSERT_EQUAL_INT32(12345, applied);
-    TEST_ASSERT_TRUE(paramGet("pid_roll_p", &v));
-    TEST_ASSERT_EQUAL_INT32(12345, v);
+    TEST_ASSERT_TRUE(paramSet("mc_p_roll", 123, &applied));
+    TEST_ASSERT_EQUAL_INT32(123, applied);
+    TEST_ASSERT_TRUE(paramGet("mc_p_roll", &v));
+    TEST_ASSERT_EQUAL_INT32(123, v);
 
     TEST_ASSERT_TRUE(paramDefaults());
-    TEST_ASSERT_TRUE(paramGet("pid_roll_p", &v));
-    TEST_ASSERT_EQUAL_INT32(3277, v);
+    TEST_ASSERT_TRUE(paramGet("mc_p_roll", &v));
+    TEST_ASSERT_EQUAL_INT32(40, v);
 }
 
 static void test_pwm_range_parameters(void)

@@ -58,9 +58,12 @@ static void test_factory_defaults(void)
     TEST_ASSERT_EQUAL_INT16(450, pidProfiles[0].max_angle_inclination[0]);
     TEST_ASSERT_EQUAL_INT16(450, pidProfiles[0].max_angle_inclination[1]);
     TEST_ASSERT_EQUAL_INT16(1500, pidProfiles[0].fixedWingReferenceAirspeed);
-    TEST_ASSERT_EQUAL_INT32(3277, pidProfiles[0].pid[PID_ROLL][0]);
-    TEST_ASSERT_EQUAL_INT32(19661, pidProfiles[0].pid[PID_YAW][0]);
-    TEST_ASSERT_EQUAL_INT32(3277, pidProfiles[1].pid[PID_ROLL][0]);
+    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(40),
+                            pidProfiles[0].bank_mc.pid[PID_ROLL].P);
+    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(85),
+                            pidProfiles[0].bank_mc.pid[PID_YAW].P);
+    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(40),
+                            pidProfiles[1].bank_mc.pid[PID_ROLL].P);
 
     TEST_ASSERT_EQUAL_UINT8(70, controlRateProfiles[0].stabilized.rcExpo8);
     TEST_ASSERT_EQUAL_UINT8(20, controlRateProfiles[0].stabilized.rcYawExpo8);
@@ -97,7 +100,7 @@ static void test_blob_sizes(void)
     TEST_ASSERT_EQUAL_UINT32(3u, systemConfigStorageBlob(s_blob, sizeof(s_blob)));
     TEST_ASSERT_EQUAL_UINT32(400u,
                              mixerProfilesStorageBlob(s_blob, sizeof(s_blob)));
-    TEST_ASSERT_EQUAL_UINT32(168u,
+    TEST_ASSERT_EQUAL_UINT32(1080u,
                              pidProfilesStorageBlob(s_blob, sizeof(s_blob)));
     TEST_ASSERT_EQUAL_UINT32(78u, controlRateProfilesStorageBlob(
                                       s_blob, sizeof(s_blob)));
@@ -126,8 +129,8 @@ static void test_blob_sizes(void)
     TEST_ASSERT_EQUAL_UINT32(1272u,
                              osdLayoutsStorageBlob(s_blob, sizeof(s_blob)));
 
-    TEST_ASSERT_EQUAL_UINT32(3249u, PG_BLOCK_BLOB_SIZE_TOTAL);
-    TEST_ASSERT_EQUAL_UINT32(3385u,
+    TEST_ASSERT_EQUAL_UINT32(4161u, PG_BLOCK_BLOB_SIZE_TOTAL);
+    TEST_ASSERT_EQUAL_UINT32(4297u,
                              PG_BLOCK_BLOB_SIZE_TOTAL + 17u * 8u);
 }
 
@@ -215,12 +218,14 @@ static void test_blob_round_trips(void)
     TEST_ASSERT_TRUE(systemConfigStorageLoad(s_blob, 3u));
     TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_profile_index);
 
-    pidProfiles[0].pid[PID_PITCH][2] = 4242;
+    pidProfiles[0].bank_mc.pid[PID_PITCH].D = pidGainFromWire(100);
+    pidProfilesGainsStoreToParam();
     TEST_ASSERT_EQUAL_UINT32(
-        168u, pidProfilesStorageBlob(s_blob, sizeof(s_blob)));
+        1080u, pidProfilesStorageBlob(s_blob, sizeof(s_blob)));
     pidProfilesReset();
-    TEST_ASSERT_TRUE(pidProfilesStorageLoad(s_blob, 168u));
-    TEST_ASSERT_EQUAL_INT32(4242, pidProfiles[0].pid[PID_PITCH][2]);
+    TEST_ASSERT_TRUE(pidProfilesStorageLoad(s_blob, 1080u));
+    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(100),
+                            pidProfiles[0].bank_mc.pid[PID_PITCH].D);
 
     mixerProfiles[0].ServoMixers[5].rate = 77;
     mixerProfiles[0].ServoMixers[5].conditionId = 3;
@@ -381,11 +386,11 @@ static void test_load_rejects_wrong_length(void)
 
 static void test_profile_activation(void)
 {
-    const int32_t gainBefore = pidProfiles[0].pid[PID_ROLL][0];
+    const int32_t gainBefore = pidProfiles[0].bank_mc.pid[PID_ROLL].P;
 
     pgActivateProfile(2);
     TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_profile_index);
-    TEST_ASSERT_EQUAL_INT32(gainBefore, pidProfiles[0].pid[PID_ROLL][0]);
+    TEST_ASSERT_EQUAL_INT32(gainBefore, pidProfiles[0].bank_mc.pid[PID_ROLL].P);
 
     pgActivateProfile(0);
     TEST_ASSERT_EQUAL_UINT8(0, systemConfig.current_profile_index);
@@ -401,13 +406,13 @@ static void test_profile_activation(void)
  */
 static void test_bad_block_resets_only_itself(void)
 {
-    pidProfiles[0].pid[PID_ROLL][0] = 12345;
+    pidProfiles[0].bank_mc.pid[PID_ROLL].P = 12345;
     TEST_ASSERT_EQUAL_UINT32(
         400u, mixerProfilesStorageBlob(s_blob, sizeof(s_blob)));
 
     TEST_ASSERT_FALSE(mixerProfilesStorageLoad(s_blob, 399u));
     TEST_ASSERT_EQUAL_INT16(100, mixerProfiles[0].ServoMixers[0].rate);
-    TEST_ASSERT_EQUAL_INT32(12345, pidProfiles[0].pid[PID_ROLL][0]);
+    TEST_ASSERT_EQUAL_INT32(12345, pidProfiles[0].bank_mc.pid[PID_ROLL].P);
 }
 
 int main(void)

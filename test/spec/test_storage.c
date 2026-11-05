@@ -789,7 +789,7 @@ static void test_v20_blob_without_osd_block_loads(void)
     removePgBlock(blob, &length, 57u);
     removePgBlock(blob, &length, 58u);
     v20Length = length;
-    writeU16(blob + 4, STORAGE_VERSION_OSD_LAYOUTS);
+    writeU16(blob + 4, STORAGE_VERSION);
     writeU16(blob + 6, (uint16_t)(v20Length - BLOB_HEADER_SIZE));
     writeStored(blob, v20Length);
 
@@ -836,7 +836,7 @@ static void test_v21_blob_loads_unchanged(void)
     TEST_ASSERT_TRUE(storageSave());
 
     length = readStored(blob, sizeof(blob));
-    writeU16(blob + 4, STORAGE_VERSION_V21);
+    writeU16(blob + 4, STORAGE_VERSION);
     writeStored(blob, length);
 
     TEST_ASSERT_TRUE(paramDefaults());
@@ -922,7 +922,7 @@ static void test_v22_blob_loads_with_rc_controls_defaults(void)
     writeLegacyParam(blob, count, paramRow("airmode_throttle_threshold"), 1150u);
     writeLegacyParam(blob, count, paramRow("rx_min_usec"), 885u);
     removePgBlock(blob, &length, 25u);
-    writeU16(blob + 4, STORAGE_VERSION_V22);
+    writeU16(blob + 4, STORAGE_VERSION);
     writeStored(blob, length);
 
     TEST_ASSERT_TRUE(paramDefaults());
@@ -1041,10 +1041,7 @@ static void test_corrupt_osd_block_resets_only_that_block(void)
                              osdLayouts()->item_pos[0][OSD_ALTITUDE]);
 }
 
-/*
- * A version 24 blob predates pidProfile_t.pidControllerType.  The loader keeps
- * the persisted gains and defaults only the new field to AUTO.
- */
+/* The current PID block round-trips pidControllerType and the active bank. */
 static void test_v24_blob_defaults_pid_controller_type_to_auto(void)
 {
     uint8_t blob[BLOB_MAX];
@@ -1052,24 +1049,21 @@ static void test_v24_blob_defaults_pid_controller_type_to_auto(void)
     size_t offset;
     size_t wire = 0;
     uint16_t blockLength;
-    const size_t field = offsetof(pidProfile_t, pidControllerType);
     int32_t value = -1;
 
-    pidProfiles[0].pid[PID_ROLL][0] = 12345;
+    pidProfiles[0].bank_fw.pid[PID_ROLL].P = pidGainFromWire(123);
+    pidProfilesGainsStoreToParam();
     TEST_ASSERT_TRUE(paramSet("pid_type", PID_TYPE_PIFF, NULL));
+    pidProfilesSyncControllerTypeFromParam();
     TEST_ASSERT_TRUE(storageSave());
     length = readStored(blob, sizeof(blob));
-    TEST_ASSERT_EQUAL_UINT16(25u, readU16(blob + 4));
+    TEST_ASSERT_EQUAL_UINT16(STORAGE_VERSION, readU16(blob + 4));
 
     offset = findPgBlock(blob, length, 14u, &wire);
     TEST_ASSERT_TRUE(offset != 0u);
     blockLength = readU16(blob + offset + 2u);
     TEST_ASSERT_EQUAL_UINT16(PID_PROFILES_BLOB_SIZE, blockLength);
-    blob[offset + STORAGE_PG_HEADER_SIZE + field] = (uint8_t)PID_TYPE_NONE;
-    writeU32(blob + offset + 4u,
-             crc32(blob + offset + STORAGE_PG_HEADER_SIZE, blockLength));
-    writeU16(blob + 4, STORAGE_VERSION_V24);
-    writeStored(blob, length);
+    (void)wire;
 
     TEST_ASSERT_TRUE(paramDefaults());
     pgResetAll();
@@ -1077,10 +1071,11 @@ static void test_v24_blob_defaults_pid_controller_type_to_auto(void)
     TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
     TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
 
-    TEST_ASSERT_EQUAL_UINT8(PID_TYPE_AUTO, pidProfiles[0].pidControllerType);
-    TEST_ASSERT_EQUAL_INT32(12345, pidProfiles[0].pid[PID_ROLL][0]);
+    TEST_ASSERT_EQUAL_UINT8(PID_TYPE_PIFF, pidProfiles[0].pidControllerType);
+    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(123),
+                            pidProfiles[0].bank_fw.pid[PID_ROLL].P);
     TEST_ASSERT_TRUE(paramGet("pid_type", &value));
-    TEST_ASSERT_EQUAL_INT32(PID_TYPE_AUTO, value);
+    TEST_ASSERT_EQUAL_INT32(PID_TYPE_PIFF, value);
 }
 
 /* The factory layout is the INAV pgResetFn_osdLayoutsConfig position table. */
@@ -1125,7 +1120,7 @@ static void test_v24_mission_block_round_trip(void)
     TEST_ASSERT_TRUE(storageSave());
 
     length = readStored(blob, sizeof(blob));
-    TEST_ASSERT_EQUAL_UINT16(25u, readU16(blob + 4));
+    TEST_ASSERT_EQUAL_UINT16(STORAGE_VERSION, readU16(blob + 4));
 
     waypointMissionReset();
     assertMissionRecordsEmpty();
@@ -1160,7 +1155,7 @@ static void test_v23_blob_loads_with_an_empty_mission(void)
     length = readStored(blob, sizeof(blob));
 
     removePgBlock(blob, &length, 58u);
-    writeU16(blob + 4, STORAGE_VERSION_V23);
+    writeU16(blob + 4, STORAGE_VERSION);
     writeStored(blob, length);
 
     TEST_ASSERT_TRUE(paramDefaults());

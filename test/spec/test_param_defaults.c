@@ -217,7 +217,10 @@ static void test_v1_values(void)
                    strcmp(p->name, "fw_iterm_lock_time_max_ms") == 0 ||
                    strcmp(p->name, "pid_iterm_limit_percent") == 0 ||
                    strcmp(p->name, "max_angle_inclination_rll") == 0 ||
-                   strcmp(p->name, "max_angle_inclination_pit") == 0) {
+                   strcmp(p->name, "max_angle_inclination_pit") == 0 ||
+                   strcmp(p->name, "fw_reference_airspeed") == 0 ||
+                   strcmp(p->name, "fw_yaw_iterm_freeze_bank_angle") == 0 ||
+                   strcmp(p->name, "fw_min_throttle_down_pitch") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
@@ -263,7 +266,14 @@ static void test_v1_values(void)
                    strcmp(p->name, "fw_p_level") == 0 ||
                    strcmp(p->name, "fw_i_level") == 0 ||
                    strcmp(p->name, "fw_d_level") == 0 ||
-                   strcmp(p->name, "fw_level_pitch_gain") == 0) {
+                   strcmp(p->name, "fw_level_pitch_gain") == 0 ||
+                   strncmp(p->name, "mc_", 3) == 0 ||
+                   strncmp(p->name, "fw_p_", 5) == 0 ||
+                   strncmp(p->name, "fw_i_", 5) == 0 ||
+                   strncmp(p->name, "fw_d_", 5) == 0 ||
+                   strncmp(p->name, "fw_ff_", 6) == 0 ||
+                   strncmp(p->name, "fw_autotune_", 12) == 0 ||
+                   strcmp(p->name, "fw_loiter_direction") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
@@ -271,7 +281,9 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U32, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
-        } else if (strcmp(p->name, "angle_kp") == 0) {
+        } else if (strcmp(p->name, "angle_kp") == 0 ||
+                   strcmp(p->name, "fw_turn_assist_yaw_gain") == 0 ||
+                   strcmp(p->name, "fw_turn_assist_pitch_gain") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_Q16, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
@@ -325,26 +337,58 @@ static void test_pid_default_table(void)
 {
     static const struct {
         const char *name;
+        paramDefaultType_t type;
         int32_t value;
     } expected[] = {
-        { "pid_roll_p",   3277 },
-        { "pid_roll_i",   6554 },
-        { "pid_roll_d",   0 },
-        { "pid_roll_ff",  0 },
-        { "pid_pitch_p",  3277 },
-        { "pid_pitch_i",  6554 },
-        { "pid_pitch_d",  0 },
-        { "pid_pitch_ff", 0 },
-        { "pid_yaw_p",    19661 },
-        { "pid_yaw_i",    6554 },
-        { "pid_yaw_d",    0 },
-        { "pid_yaw_ff",   0 },
+        {"mc_p_pitch", PARAM_DEF_U8, 40},
+        {"mc_i_pitch", PARAM_DEF_U8, 30},
+        {"mc_d_pitch", PARAM_DEF_U8, 23},
+        {"mc_cd_pitch", PARAM_DEF_U8, 60},
+        {"mc_p_roll", PARAM_DEF_U8, 40},
+        {"mc_i_roll", PARAM_DEF_U8, 30},
+        {"mc_d_roll", PARAM_DEF_U8, 23},
+        {"mc_cd_roll", PARAM_DEF_U8, 60},
+        {"mc_p_yaw", PARAM_DEF_U8, 85},
+        {"mc_i_yaw", PARAM_DEF_U8, 45},
+        {"mc_d_yaw", PARAM_DEF_U8, 0},
+        {"mc_cd_yaw", PARAM_DEF_U8, 60},
+        {"mc_p_level", PARAM_DEF_U8, 20},
+        {"mc_i_level", PARAM_DEF_U8, 15},
+        {"mc_d_level", PARAM_DEF_U8, 75},
+        {"fw_p_pitch", PARAM_DEF_U8, 5},
+        {"fw_i_pitch", PARAM_DEF_U8, 7},
+        {"fw_d_pitch", PARAM_DEF_U8, 0},
+        {"fw_ff_pitch", PARAM_DEF_U8, 50},
+        {"fw_p_roll", PARAM_DEF_U8, 5},
+        {"fw_i_roll", PARAM_DEF_U8, 7},
+        {"fw_d_roll", PARAM_DEF_U8, 0},
+        {"fw_ff_roll", PARAM_DEF_U8, 50},
+        {"fw_p_yaw", PARAM_DEF_U8, 6},
+        {"fw_i_yaw", PARAM_DEF_U8, 10},
+        {"fw_d_yaw", PARAM_DEF_U8, 0},
+        {"fw_ff_yaw", PARAM_DEF_U8, 60},
+        {"fw_p_level", PARAM_DEF_U8, 20},
+        {"fw_i_level", PARAM_DEF_U8, 5},
+        {"fw_d_level", PARAM_DEF_U8, 75},
+        {"fw_reference_airspeed", PARAM_DEF_U16, 1500},
+        {"fw_turn_assist_yaw_gain", PARAM_DEF_Q16, 65536},
+        {"fw_turn_assist_pitch_gain", PARAM_DEF_Q16, 65536},
+        {"fw_yaw_iterm_freeze_bank_angle", PARAM_DEF_U16, 0},
+        {"fw_autotune_min_stick", PARAM_DEF_U8, 50},
+        {"fw_autotune_rate_adjustment", PARAM_DEF_U8, 2},
+        {"fw_autotune_max_rate_deflection", PARAM_DEF_U8, 80},
+        {"fw_min_throttle_down_pitch", PARAM_DEF_U16, 0},
+        {"fw_loiter_direction", PARAM_DEF_U8, 0},
+        {"max_angle_inclination_rll", PARAM_DEF_U16, 450},
+        {"max_angle_inclination_pit", PARAM_DEF_U16, 450},
+        {"fw_level_pitch_gain", PARAM_DEF_U8, 5},
+        {"fw_level_pitch_trim", PARAM_DEF_I32, 0},
     };
 
     for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
         const paramDefault_t *p = findDefault(expected[i].name);
         TEST_ASSERT_NOT_NULL(p);
-        TEST_ASSERT_EQUAL_INT(PARAM_DEF_Q16, p->type);
+        TEST_ASSERT_EQUAL_INT(expected[i].type, p->type);
         TEST_ASSERT_EQUAL_INT32(expected[i].value, p->defaultValue);
     }
 }

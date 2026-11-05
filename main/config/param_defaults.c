@@ -64,18 +64,6 @@ const paramDefault_t g_paramDefaults[] = {
     { "mag_scale_z",   PARAM_DEF_Q15, 32767, 0,         INT16_MAX, "ratio" },
     { "mag_axis_perm", PARAM_DEF_I32, 0,     0,         5,         "-" },
     { "mag_axis_sign", PARAM_DEF_I32, 4,     0,         7,         "-" },
-    { "pid_roll_p",    PARAM_DEF_Q16, 3277,  INT32_MIN, INT32_MAX, "-" },
-    { "pid_roll_i",    PARAM_DEF_Q16, 6554,  INT32_MIN, INT32_MAX, "-" },
-    { "pid_roll_d",    PARAM_DEF_Q16, 0,     INT32_MIN, INT32_MAX, "-" },
-    { "pid_roll_ff",   PARAM_DEF_Q16, 0,     INT32_MIN, INT32_MAX, "-" },
-    { "pid_pitch_p",   PARAM_DEF_Q16, 3277,  INT32_MIN, INT32_MAX, "-" },
-    { "pid_pitch_i",   PARAM_DEF_Q16, 6554,  INT32_MIN, INT32_MAX, "-" },
-    { "pid_pitch_d",   PARAM_DEF_Q16, 0,     INT32_MIN, INT32_MAX, "-" },
-    { "pid_pitch_ff",  PARAM_DEF_Q16, 0,     INT32_MIN, INT32_MAX, "-" },
-    { "pid_yaw_p",     PARAM_DEF_Q16, 19661, INT32_MIN, INT32_MAX, "-" },
-    { "pid_yaw_i",     PARAM_DEF_Q16, 6554,  INT32_MIN, INT32_MAX, "-" },
-    { "pid_yaw_d",     PARAM_DEF_Q16, 0,     INT32_MIN, INT32_MAX, "-" },
-    { "pid_yaw_ff",    PARAM_DEF_Q16, 0,     INT32_MIN, INT32_MAX, "-" },
 #endif
     /*
      * Runtime serial-port configuration.  The build-time TARGET supplies the
@@ -490,6 +478,50 @@ const paramDefault_t g_paramDefaults[] = {
     { "max_angle_inclination_pit", PARAM_DEF_U16, 450, 100, 900, "ddeg" },
     { "fw_level_pitch_gain",       PARAM_DEF_U8,  5,   0,  20,  "-" },
     { "fw_level_pitch_trim",       PARAM_DEF_I32, 0,  -10, 10,  "deg" },
+    /*
+     * iNav 8.0 settings.yaml:1960-2160, PG_PID_PROFILE bank_mc/bank_fw.  The
+     * default and range of every row are the settings.yaml values; the bank
+     * stores them through pidGainFromWire() so MSP2_PID round-trips the same
+     * wire byte.  mc_cd_* is the bank FF field (settings.yaml mc_cd_*).
+     */
+    { "mc_p_pitch",                PARAM_DEF_U8,  40,  0,  255, "-" },
+    { "mc_i_pitch",                PARAM_DEF_U8,  30,  0,  255, "-" },
+    { "mc_d_pitch",                PARAM_DEF_U8,  23,  0,  255, "-" },
+    { "mc_cd_pitch",               PARAM_DEF_U8,  60,  0,  255, "-" },
+    { "mc_p_roll",                 PARAM_DEF_U8,  40,  0,  255, "-" },
+    { "mc_i_roll",                 PARAM_DEF_U8,  30,  0,  255, "-" },
+    { "mc_d_roll",                 PARAM_DEF_U8,  23,  0,  255, "-" },
+    { "mc_cd_roll",                PARAM_DEF_U8,  60,  0,  255, "-" },
+    { "mc_p_yaw",                  PARAM_DEF_U8,  85,  0,  255, "-" },
+    { "mc_i_yaw",                  PARAM_DEF_U8,  45,  0,  255, "-" },
+    { "mc_d_yaw",                  PARAM_DEF_U8,  0,   0,  255, "-" },
+    { "mc_cd_yaw",                 PARAM_DEF_U8,  60,  0,  255, "-" },
+    { "mc_p_level",                PARAM_DEF_U8,  20,  0,  255, "-" },
+    { "mc_i_level",                PARAM_DEF_U8,  15,  0,  255, "Hz" },
+    { "mc_d_level",                PARAM_DEF_U8,  75,  0,  100, "%" },
+    { "fw_p_pitch",                PARAM_DEF_U8,  5,   0,  255, "-" },
+    { "fw_i_pitch",                PARAM_DEF_U8,  7,   0,  255, "-" },
+    { "fw_d_pitch",                PARAM_DEF_U8,  0,   0,  255, "-" },
+    { "fw_ff_pitch",               PARAM_DEF_U8,  50,  0,  255, "-" },
+    { "fw_p_roll",                 PARAM_DEF_U8,  5,   0,  255, "-" },
+    { "fw_i_roll",                 PARAM_DEF_U8,  7,   0,  255, "-" },
+    { "fw_d_roll",                 PARAM_DEF_U8,  0,   0,  255, "-" },
+    { "fw_ff_roll",                PARAM_DEF_U8,  50,  0,  255, "-" },
+    { "fw_p_yaw",                  PARAM_DEF_U8,  6,   0,  255, "-" },
+    { "fw_i_yaw",                  PARAM_DEF_U8,  10,  0,  255, "-" },
+    { "fw_d_yaw",                  PARAM_DEF_U8,  0,   0,  255, "-" },
+    { "fw_ff_yaw",                 PARAM_DEF_U8,  60,  0,  255, "-" },
+    { "fw_reference_airspeed",     PARAM_DEF_U16, 1500, 300, 6000, "cm/s" },
+    { "fw_turn_assist_yaw_gain",   PARAM_DEF_Q16, 65536, 0, 131072, "-" },
+    { "fw_turn_assist_pitch_gain", PARAM_DEF_Q16, 65536, 0, 131072, "-" },
+    { "fw_yaw_iterm_freeze_bank_angle", PARAM_DEF_U16, 0, 0, 90, "deg" },
+    /* iNav PG_PID_AUTOTUNE (settings.yaml:2501-2518); consumed by P7. */
+    { "fw_autotune_min_stick",     PARAM_DEF_U8,  50,  0,  100, "%" },
+    { "fw_autotune_rate_adjustment", PARAM_DEF_U8, 2,  0,  2,   "-" },
+    { "fw_autotune_max_rate_deflection", PARAM_DEF_U8, 80, 50, 100, "%" },
+    /* iNav PG_NAV_CONFIG fw.* (settings.yaml:3083-3105); consumed by P8/P10. */
+    { "fw_min_throttle_down_pitch", PARAM_DEF_U16, 0, 0, 450, "ddeg" },
+    { "fw_loiter_direction",       PARAM_DEF_U8,  0,   0,  2,   "-" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

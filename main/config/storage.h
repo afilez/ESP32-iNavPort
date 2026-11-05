@@ -57,7 +57,7 @@
  * reader: PG 12 accepts its 60-byte record and only the new bytes take factory
  * defaults.  Versions older than 19 carry no block region and are discarded
  * wholesale, exactly as before. */
-#define STORAGE_VERSION              25u
+#define STORAGE_VERSION              26u
 #define STORAGE_VERSION_V24          24u
 #define STORAGE_VERSION_V23          23u
 #define STORAGE_VERSION_V22          22u

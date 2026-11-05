@@ -285,28 +285,43 @@ q16_t pidLevelHorizonBlend(q16_t angleRateTarget, q16_t rawRateTarget,
                            q16_t horizonRateMagnitude);
 
 /*
- * PG_PID_PROFILE payload: the gains for one profile plus the attitude and
- * fixed-wing limits that belong to it.  Field order and widths follow the
- * project's PG block contract, not iNav's pidProfile_t (which also carries the
- * motor-control and filter sections this firmware does not port).
+ * PG_PID_PROFILE payload: iNav pidProfile_t.bank_mc/bank_fw plus the attitude
+ * and fixed-wing limits this firmware ports.  The bank layout is iNav's
+ * (pidBank_t = one pidTerms_t per pidIndex_e item); a term is Q16.16 here, so
+ * pidGainFromWire()/pidGainToWire() are the only MSP2_PID scale.
  *
- *   pid[axis][term]      axis = PID_ROLL/PID_PITCH/PID_YAW, term = P/I/D/FF,
- *                        Q16.16 so the gains move between control.c and the
- *                        profile without a second scale.
- *   max_angle_inclination  roll and pitch, decidegrees.
+ *   bank_mc / bank_fw           iNav pidProfile_t.bank_mc / bank_fw.
+ *   max_angle_inclination       roll and pitch, decidegrees.
  *   fixedWingReferenceAirspeed  cm/s.
+ *   pidControllerType           iNav pidProfile_t.pidControllerType.
+ *
+ * iNav pidBank() (flight/pid.c:1377-1383) selects bank_fw for PID_TYPE_PIFF
+ * and bank_mc otherwise, using the resolved controller type (AUTO already
+ * evaluated by pidControllerTypeSelect()).
  */
 #define MAX_PID_PROFILE_COUNT 3
 
 typedef struct {
-    int32_t pid[3][4];
+    pidBank_t bank_mc;
+    pidBank_t bank_fw;
     int16_t max_angle_inclination[2];
     int16_t fixedWingReferenceAirspeed;
     uint8_t pidControllerType; /* iNav pidProfile_t.pidControllerType */
 } pidProfile_t;
 
-/* int32 alignment rounds 54 -> 56; the PG wire layout is that padded size. */
-_Static_assert(sizeof(pidProfile_t) == 56,
+/* iNav pidBank()/pidBankMutable(); resolvedType is never PID_TYPE_AUTO. */
+const pidBank_t *pidProfileBank(const pidProfile_t *profile,
+                                pidControllerType_e resolvedType);
+pidBank_t *pidProfileBankMutable(pidProfile_t *profile,
+                                 pidControllerType_e resolvedType);
+
+/* pidTerms_t field selector (P/I/D/FF = 0..3, the pidIndex_e term order). */
+q16_t *pidBankTerm(pidBank_t *bank, uint8_t axis, uint8_t term);
+const q16_t *pidBankTermConst(const pidBank_t *bank, uint8_t axis,
+                              uint8_t term);
+
+/* int32 alignment rounds 359 -> 360; the PG wire layout is that padded size. */
+_Static_assert(sizeof(pidProfile_t) == 360,
                "pidProfile_t must match the PG block width table");
 
 /*

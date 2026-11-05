@@ -79,24 +79,50 @@ _Static_assert(MAX_ADJUSTMENT_RANGE_COUNT == MSP_LEGACY_ADJUSTMENT_RANGE_COUNT,
 /* pidProfile_t term order: P, I, D, FF, matching pidTerms_t. */
 enum { PID_TERM_P = 0, PID_TERM_I, PID_TERM_D, PID_TERM_FF };
 
-/* Legacy C1 mirrors that seed profile 0; profile 1/2 keep the compiled gains. */
-static const struct {
+/*
+ * iNav settings.yaml 1960-2160: the mc_* and fw_* rows are the CLI/MSP face of
+ * pidProfile_t.bank_mc/bank_fw.  bank selects the bank, axis/term the
+ * pidIndex_e item and pidTerms_t field.  fw_p_level/fw_i_level/fw_d_level are
+ * the PID_LEVEL item of bank_fw, not a separate controller.
+ */
+typedef struct {
     const char *name;
+    uint8_t     bank; /* 0 = bank_mc, 1 = bank_fw */
     uint8_t     axis;
     uint8_t     term;
-} s_pidParamMap[12] = {
-    {"pid_roll_p", PID_ROLL, PID_TERM_P},
-    {"pid_roll_i", PID_ROLL, PID_TERM_I},
-    {"pid_roll_d", PID_ROLL, PID_TERM_D},
-    {"pid_roll_ff", PID_ROLL, PID_TERM_FF},
-    {"pid_pitch_p", PID_PITCH, PID_TERM_P},
-    {"pid_pitch_i", PID_PITCH, PID_TERM_I},
-    {"pid_pitch_d", PID_PITCH, PID_TERM_D},
-    {"pid_pitch_ff", PID_PITCH, PID_TERM_FF},
-    {"pid_yaw_p", PID_YAW, PID_TERM_P},
-    {"pid_yaw_i", PID_YAW, PID_TERM_I},
-    {"pid_yaw_d", PID_YAW, PID_TERM_D},
-    {"pid_yaw_ff", PID_YAW, PID_TERM_FF},
+} pidGainParam_t;
+
+static const pidGainParam_t s_pidGainParams[] = {
+    {"mc_p_pitch", 0, PID_PITCH, PID_TERM_P},
+    {"mc_i_pitch", 0, PID_PITCH, PID_TERM_I},
+    {"mc_d_pitch", 0, PID_PITCH, PID_TERM_D},
+    {"mc_cd_pitch", 0, PID_PITCH, PID_TERM_FF},
+    {"mc_p_roll", 0, PID_ROLL, PID_TERM_P},
+    {"mc_i_roll", 0, PID_ROLL, PID_TERM_I},
+    {"mc_d_roll", 0, PID_ROLL, PID_TERM_D},
+    {"mc_cd_roll", 0, PID_ROLL, PID_TERM_FF},
+    {"mc_p_yaw", 0, PID_YAW, PID_TERM_P},
+    {"mc_i_yaw", 0, PID_YAW, PID_TERM_I},
+    {"mc_d_yaw", 0, PID_YAW, PID_TERM_D},
+    {"mc_cd_yaw", 0, PID_YAW, PID_TERM_FF},
+    {"mc_p_level", 0, PID_LEVEL, PID_TERM_P},
+    {"mc_i_level", 0, PID_LEVEL, PID_TERM_I},
+    {"mc_d_level", 0, PID_LEVEL, PID_TERM_D},
+    {"fw_p_pitch", 1, PID_PITCH, PID_TERM_P},
+    {"fw_i_pitch", 1, PID_PITCH, PID_TERM_I},
+    {"fw_d_pitch", 1, PID_PITCH, PID_TERM_D},
+    {"fw_ff_pitch", 1, PID_PITCH, PID_TERM_FF},
+    {"fw_p_roll", 1, PID_ROLL, PID_TERM_P},
+    {"fw_i_roll", 1, PID_ROLL, PID_TERM_I},
+    {"fw_d_roll", 1, PID_ROLL, PID_TERM_D},
+    {"fw_ff_roll", 1, PID_ROLL, PID_TERM_FF},
+    {"fw_p_yaw", 1, PID_YAW, PID_TERM_P},
+    {"fw_i_yaw", 1, PID_YAW, PID_TERM_I},
+    {"fw_d_yaw", 1, PID_YAW, PID_TERM_D},
+    {"fw_ff_yaw", 1, PID_YAW, PID_TERM_FF},
+    {"fw_p_level", 1, PID_LEVEL, PID_TERM_P},
+    {"fw_i_level", 1, PID_LEVEL, PID_TERM_I},
+    {"fw_d_level", 1, PID_LEVEL, PID_TERM_D},
 };
 
 static int32_t paramOrDefault(const char *name, int32_t fallback)
@@ -116,43 +142,59 @@ static void pidProfileSetDefaults(pidProfile_t *profile)
 {
     memset(profile, 0, sizeof(*profile));
 
-    profile->pid[PID_ROLL][PID_TERM_P] = CONTROL_DEFAULT_ROLL_P_Q16;
-    profile->pid[PID_ROLL][PID_TERM_I] = CONTROL_DEFAULT_ROLL_I_Q16;
-    profile->pid[PID_ROLL][PID_TERM_D] = CONTROL_DEFAULT_ROLL_D_Q16;
-    profile->pid[PID_ROLL][PID_TERM_FF] = CONTROL_DEFAULT_ROLL_FF_Q16;
-    profile->pid[PID_PITCH][PID_TERM_P] = CONTROL_DEFAULT_PITCH_P_Q16;
-    profile->pid[PID_PITCH][PID_TERM_I] = CONTROL_DEFAULT_PITCH_I_Q16;
-    profile->pid[PID_PITCH][PID_TERM_D] = CONTROL_DEFAULT_PITCH_D_Q16;
-    profile->pid[PID_PITCH][PID_TERM_FF] = CONTROL_DEFAULT_PITCH_FF_Q16;
-    profile->pid[PID_YAW][PID_TERM_P] = CONTROL_DEFAULT_YAW_P_Q16;
-    profile->pid[PID_YAW][PID_TERM_I] = CONTROL_DEFAULT_YAW_I_Q16;
-    profile->pid[PID_YAW][PID_TERM_D] = CONTROL_DEFAULT_YAW_D_Q16;
-    profile->pid[PID_YAW][PID_TERM_FF] = CONTROL_DEFAULT_YAW_FF_Q16;
+    /* iNav flight/pid.c:184-250 PG_RESET_TEMPLATE, settings.yaml values. */
+    profile->bank_mc.pid[PID_ROLL] =
+        (pidTerms_t){pidGainFromWire(40), pidGainFromWire(30),
+                     pidGainFromWire(23), pidGainFromWire(60)};
+    profile->bank_mc.pid[PID_PITCH] =
+        (pidTerms_t){pidGainFromWire(40), pidGainFromWire(30),
+                     pidGainFromWire(23), pidGainFromWire(60)};
+    profile->bank_mc.pid[PID_YAW] =
+        (pidTerms_t){pidGainFromWire(85), pidGainFromWire(45),
+                     pidGainFromWire(0), pidGainFromWire(60)};
+    profile->bank_mc.pid[PID_LEVEL] =
+        (pidTerms_t){pidGainFromWire(20), pidGainFromWire(15),
+                     pidGainFromWire(75), pidGainFromWire(0)};
+    profile->bank_mc.pid[PID_HEADING] =
+        (pidTerms_t){pidGainFromWire(60), 0, 0, 0};
+    profile->bank_mc.pid[PID_POS_XY] =
+        (pidTerms_t){pidGainFromWire(65), 0, 0, 0};
+    profile->bank_mc.pid[PID_VEL_XY] =
+        (pidTerms_t){pidGainFromWire(40), pidGainFromWire(15),
+                     pidGainFromWire(100), pidGainFromWire(40)};
+    profile->bank_mc.pid[PID_POS_Z] =
+        (pidTerms_t){pidGainFromWire(50), 0, 0, 0};
+    profile->bank_mc.pid[PID_VEL_Z] =
+        (pidTerms_t){pidGainFromWire(100), pidGainFromWire(50),
+                     pidGainFromWire(10), 0};
 
-    profile->max_angle_inclination[0] =
-        (int16_t)((CONTROL_DEFAULT_ROLL_LIMIT_Q16 >> 16) * 10);
-    profile->max_angle_inclination[1] =
-        (int16_t)((CONTROL_DEFAULT_PITCH_LIMIT_Q16 >> 16) * 10);
+    profile->bank_fw.pid[PID_ROLL] =
+        (pidTerms_t){pidGainFromWire(5), pidGainFromWire(7),
+                     pidGainFromWire(0), pidGainFromWire(50)};
+    profile->bank_fw.pid[PID_PITCH] =
+        (pidTerms_t){pidGainFromWire(5), pidGainFromWire(7),
+                     pidGainFromWire(0), pidGainFromWire(50)};
+    profile->bank_fw.pid[PID_YAW] =
+        (pidTerms_t){pidGainFromWire(6), pidGainFromWire(10),
+                     pidGainFromWire(0), pidGainFromWire(60)};
+    profile->bank_fw.pid[PID_LEVEL] =
+        (pidTerms_t){pidGainFromWire(20), pidGainFromWire(5),
+                     pidGainFromWire(75), pidGainFromWire(0)};
+    profile->bank_fw.pid[PID_HEADING] =
+        (pidTerms_t){pidGainFromWire(60), 0, 0, 0};
+    profile->bank_fw.pid[PID_POS_Z] =
+        (pidTerms_t){pidGainFromWire(40), pidGainFromWire(5),
+                     pidGainFromWire(10), 0};
+    profile->bank_fw.pid[PID_POS_XY] =
+        (pidTerms_t){pidGainFromWire(75), pidGainFromWire(5),
+                     pidGainFromWire(8), 0};
+    profile->bank_fw.pid[PID_POS_HEADING] =
+        (pidTerms_t){pidGainFromWire(30), pidGainFromWire(2), 0, 0};
+
+    profile->max_angle_inclination[0] = 450;
+    profile->max_angle_inclination[1] = 450;
     profile->fixedWingReferenceAirspeed = 1500;
     profile->pidControllerType = PID_TYPE_AUTO;
-}
-
-static void pidProfileApplyLegacyParams(pidProfile_t *profile, bool onlyFirst)
-{
-    for (size_t i = 0; i < sizeof(s_pidParamMap) / sizeof(s_pidParamMap[0]);
-         ++i) {
-        int32_t value;
-
-        if (!paramGet(s_pidParamMap[i].name, &value)) {
-            continue;
-        }
-        if (onlyFirst) {
-            pidProfiles[0].pid[s_pidParamMap[i].axis][s_pidParamMap[i].term] =
-                value;
-        } else {
-            profile->pid[s_pidParamMap[i].axis][s_pidParamMap[i].term] = value;
-        }
-    }
 }
 
 static uint8_t pidActiveProfileIndex(void)
@@ -160,6 +202,48 @@ static uint8_t pidActiveProfileIndex(void)
     uint8_t index = systemConfig.current_profile_index;
 
     return index < MAX_PID_PROFILE_COUNT ? index : 0;
+}
+
+/* mc_* and fw_* parameters -> active profile's bank (iNav PG 14 settings). */
+void pidProfilesSyncGainsFromParams(void)
+{
+    pidProfile_t *profile = &pidProfiles[pidActiveProfileIndex()];
+    int32_t value;
+
+    for (size_t i = 0; i < sizeof(s_pidGainParams) / sizeof(s_pidGainParams[0]);
+         ++i) {
+        pidBank_t *bank = s_pidGainParams[i].bank ? &profile->bank_fw
+                                                  : &profile->bank_mc;
+
+        if (!paramGet(s_pidGainParams[i].name, &value)) {
+            continue;
+        }
+        *pidBankTerm(bank, s_pidGainParams[i].axis,
+                          s_pidGainParams[i].term) =
+            pidGainFromWire((uint8_t)value);
+    }
+    if (paramGet("fw_reference_airspeed", &value)) {
+        profile->fixedWingReferenceAirspeed = (int16_t)value;
+    }
+}
+
+/* Active profile's bank -> the mc_* and fw_* parameters. */
+void pidProfilesGainsStoreToParam(void)
+{
+    const pidProfile_t *profile = &pidProfiles[pidActiveProfileIndex()];
+
+    for (size_t i = 0; i < sizeof(s_pidGainParams) / sizeof(s_pidGainParams[0]);
+         ++i) {
+        const pidBank_t *bank = s_pidGainParams[i].bank ? &profile->bank_fw
+                                                        : &profile->bank_mc;
+        q16_t gain = *pidBankTermConst(bank, s_pidGainParams[i].axis,
+                                s_pidGainParams[i].term);
+
+        (void)paramSetFromStorage(s_pidGainParams[i].name,
+                                  (int32_t)pidGainToWire(gain));
+    }
+    (void)paramSetFromStorage("fw_reference_airspeed",
+                              profile->fixedWingReferenceAirspeed);
 }
 
 /*
@@ -221,9 +305,9 @@ void pidProfilesReset(void)
     for (uint8_t i = 0; i < MAX_PID_PROFILE_COUNT; i++) {
         pidProfileSetDefaults(&pidProfiles[i]);
     }
-    pidProfileApplyLegacyParams(NULL, true);
     pidProfilesControllerTypeStoreToParam();
     pidProfilesLimitsStoreToParam();
+    pidProfilesGainsStoreToParam();
 }
 
 void pidProfileResetActive(uint8_t index)
@@ -232,10 +316,10 @@ void pidProfileResetActive(uint8_t index)
         return;
     }
     pidProfileSetDefaults(&pidProfiles[index]);
-    pidProfileApplyLegacyParams(&pidProfiles[index], false);
     if (index == pidActiveProfileIndex()) {
         pidProfilesControllerTypeStoreToParam();
         pidProfilesLimitsStoreToParam();
+        pidProfilesGainsStoreToParam();
     }
 }
 
@@ -666,6 +750,7 @@ size_t pidProfilesStorageBlob(uint8_t *out, size_t capacity)
     }
     pidProfilesSyncControllerTypeFromParam();
     pidProfilesSyncLimitsFromParams();
+    pidProfilesSyncGainsFromParams();
     memcpy(out, pidProfiles, PID_PROFILES_BLOB_SIZE);
     return PID_PROFILES_BLOB_SIZE;
 }
@@ -678,6 +763,8 @@ bool pidProfilesStorageLoad(const uint8_t *in, size_t length)
     }
     memcpy(pidProfiles, in, PID_PROFILES_BLOB_SIZE);
     pidProfilesLimitsStoreToParam();
+    pidProfilesGainsStoreToParam();
+    pidProfilesControllerTypeStoreToParam();
     return true;
 }
 /*
@@ -759,4 +846,5 @@ void pgActivateProfile(uint8_t index)
     systemConfig.current_profile_index = index;
     pidProfilesControllerTypeStoreToParam();
     pidProfilesLimitsStoreToParam();
+    pidProfilesGainsStoreToParam();
 }

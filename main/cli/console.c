@@ -2929,6 +2929,7 @@ static bool cmdSet(int argc, char **argv)
     if (strncmp(p->name, "max_angle_inclination_", 22) == 0) {
         pidProfilesSyncLimitsFromParams();
     }
+    pidProfilesSyncGainsFromParams();
     if (controlRateProfileParamIsRate(p->name)) {
         controlRateProfileParamsStore(controlRateProfileIndex());
         setControlRateProfile(controlRateProfileIndex());

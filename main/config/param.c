@@ -8,7 +8,7 @@
 #include <stddef.h>
 
 #define PARAM_MAX_ENTRIES 320
-#define PARAM_TABLE_VERSION 12u
+#define PARAM_TABLE_VERSION 13u
 
 /*
  * The table itself is the authority on stored bounds; the logger is optional so
@@ -275,6 +275,31 @@ static const paramEnum_t s_pidTypeEnum = {
     (uint16_t)(sizeof(s_pidTypeNames) / sizeof(s_pidTypeNames[0])),
 };
 
+/* iNav settings.yaml:168 autotune_rate_adjustment table order. */
+static const char *const s_autotuneRateAdjustmentNames[] = {
+    "FIXED",
+    "LIMIT",
+    "AUTO",
+};
+
+static const paramEnum_t s_autotuneRateAdjustmentEnum = {
+    s_autotuneRateAdjustmentNames,
+    (uint16_t)(sizeof(s_autotuneRateAdjustmentNames) /
+               sizeof(s_autotuneRateAdjustmentNames[0])),
+};
+
+/* iNav settings.yaml:61 direction table order. */
+static const char *const s_directionNames[] = {
+    "RIGHT",
+    "LEFT",
+    "YAW",
+};
+
+static const paramEnum_t s_directionEnum = {
+    s_directionNames,
+    (uint16_t)(sizeof(s_directionNames) / sizeof(s_directionNames[0])),
+};
+
 /*
  * Enum metadata is bound by parameter name; the value, bounds and default stay
  * in param_defaults.c, so the two tables cannot disagree about a value.
@@ -310,6 +335,8 @@ static const paramEnumBinding_t s_enumBindings[] = {
     {"motor_pwm_protocol", &s_motorPwmProtocolEnum},
     {"airmode_type", &s_airmodeTypeEnum},
     {"pid_type", &s_pidTypeEnum},
+    {"fw_autotune_rate_adjustment", &s_autotuneRateAdjustmentEnum},
+    {"fw_loiter_direction", &s_directionEnum},
     {"align_mag", &s_alignMagEnum},
     {"gps_provider", &s_gpsProviderEnum},
     {"gps_sbas_mode", &s_gpsSbasModeEnum},
@@ -704,7 +731,8 @@ bool paramSetFromStorage(const char *name, int32_t value)
 }
 
 /*
- * Frozen legacy mirrors.  TODO 5 froze pid_*; TODO 3 (mix_*), TODO 7
+ * Frozen legacy mirrors.  The invented pid_<axis>_<term> rows were removed in
+ * task 5.4; mc_* and fw_* are the iNav surface.  TODO 3 (mix_*), TODO 7
  * (mode_activation_*) and TODO 8 (battery_capacity*, current_meter_*,
  * bat_voltage_src) append their names here once the PG blocks are the only
  * writers.  Writes to mode_activation_* are refused now that
@@ -717,18 +745,6 @@ bool paramSetFromStorage(const char *name, int32_t value)
     "mode_activation_" #n "_end",
 
 static const char *const s_deprecatedParams[] = {
-    "pid_roll_p",
-    "pid_roll_i",
-    "pid_roll_d",
-    "pid_roll_ff",
-    "pid_pitch_p",
-    "pid_pitch_i",
-    "pid_pitch_d",
-    "pid_pitch_ff",
-    "pid_yaw_p",
-    "pid_yaw_i",
-    "pid_yaw_d",
-    "pid_yaw_ff",
     DEPRECATED_MODE_CONDITION(1)
     DEPRECATED_MODE_CONDITION(2)
     DEPRECATED_MODE_CONDITION(3)

@@ -250,9 +250,20 @@ static const pgRegistryEntry_t s_groups[] = {
      * names; the tilt limits are the CLI projection of the profile's
      * max_angle_inclination[] and share the run.
      */
-    {2024, PG_REGISTRY_VERSION_LAYOUT, "pid_fw_level",
-     "fw_p_level,fw_i_level,fw_d_level,fw_level_pitch_,"
-     "max_angle_inclination_"},
+    /*
+     * iNav PG_PID_PROFILE (14) rows.  mc_* is bank_mc and the fw_* run is
+     * bank_fw; the longer fw_iterm_lock_, fw_tpa_time_constant,
+     * fw_autotune_ and fw_min_throttle_down_pitch/fw_loiter_direction tokens
+     * keep those rows in their own groups.  max_angle_inclination_* is the
+     * CLI projection of the profile field.
+     */
+    {2024, PG_REGISTRY_VERSION_LAYOUT, "pid_banks",
+     "mc_,fw_,max_angle_inclination_"},
+    /* iNav PG_PID_AUTOTUNE (settings.yaml:2501-2518). */
+    {2025, PG_REGISTRY_VERSION_LAYOUT, "pid_autotune", "fw_autotune_"},
+    /* iNav PG_NAV_CONFIG fw.* (settings.yaml:3083-3105). */
+    {2026, PG_REGISTRY_VERSION_LAYOUT, "nav_fw_config",
+     "fw_min_throttle_down_pitch,fw_loiter_direction"},
 };
 
 static int groupCount(void)

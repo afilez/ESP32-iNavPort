@@ -58,8 +58,8 @@ _Static_assert(STORAGE_HEADER_SIZE + STORAGE_V20_PAYLOAD_MAX <= STORAGE_BLOB_MAX
                "v20 payload exceeds blob");
 _Static_assert(STORAGE_HEADER_SIZE + STORAGE_V21_PAYLOAD_MAX <= STORAGE_BLOB_MAX,
                "v21 payload exceeds blob");
-_Static_assert(STORAGE_PG_WIRE_BYTES == 3385u,
-               "seventeen PG blocks must occupy 3249 + 17*8 bytes");
+_Static_assert(STORAGE_PG_WIRE_BYTES == 4297u,
+               "seventeen PG blocks must occupy 4161 + 17*8 bytes");
 
 static uint8_t s_blob[STORAGE_BLOB_MAX];
 static bool s_initialized;
@@ -686,14 +686,10 @@ bool storageLoad(void)
         return rejectLoad();
     }
 
-    if (version != STORAGE_VERSION &&
-        version != STORAGE_VERSION_V24 &&
-        version != STORAGE_VERSION_V23 &&
-        version != STORAGE_VERSION_V22 &&
-        version != STORAGE_VERSION_V21 &&
-        version != STORAGE_VERSION_OSD_LAYOUTS &&
-        version != STORAGE_VERSION_V19) {
-        /* No migration: a pre-v19 blob is discarded wholesale. */
+    if (version != STORAGE_VERSION) {
+        /* 5.4 deleted the invented pid_* parameter block, so an older parameter
+         * payload no longer indexes the same names.  Task scope: no migration;
+         * an older blob is discarded wholesale and factory defaults load. */
         ++s_blockResetCount;
         return rejectLoad();
     }

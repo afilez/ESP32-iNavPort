@@ -422,6 +422,27 @@ void silHostConfigure(void)
     if (s_scenario != NULL && s_scenario->legacyPid) {
         (void)paramSet("pid_type", (int32_t)PID_TYPE_PID, NULL);
         pidProfilesSyncControllerTypeFromParam();
+        /*
+         * The step limits were recorded against the PID gains this fixture
+         * used before PG 14 exposed the iNav mc_* defaults, and yaw P 0.30 is
+         * above the MSP2_PID wire maximum (255 => 0.255), so the recorded
+         * gains cannot be restored through mc_* parameters.
+         */
+        pidProfiles[0].bank_mc.pid[PID_ROLL] =
+            (pidTerms_t){CONTROL_DEFAULT_ROLL_P_Q16,
+                         CONTROL_DEFAULT_ROLL_I_Q16,
+                         CONTROL_DEFAULT_ROLL_D_Q16,
+                         CONTROL_DEFAULT_ROLL_FF_Q16};
+        pidProfiles[0].bank_mc.pid[PID_PITCH] =
+            (pidTerms_t){CONTROL_DEFAULT_PITCH_P_Q16,
+                         CONTROL_DEFAULT_PITCH_I_Q16,
+                         CONTROL_DEFAULT_PITCH_D_Q16,
+                         CONTROL_DEFAULT_PITCH_FF_Q16};
+        pidProfiles[0].bank_mc.pid[PID_YAW] =
+            (pidTerms_t){CONTROL_DEFAULT_YAW_P_Q16,
+                         CONTROL_DEFAULT_YAW_I_Q16,
+                         CONTROL_DEFAULT_YAW_D_Q16,
+                         CONTROL_DEFAULT_YAW_FF_Q16};
     }
 
     configureTestModeTable();

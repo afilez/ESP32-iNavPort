@@ -145,12 +145,12 @@ extern gpsConfig_t gpsConfig;
 /*
  * Fixed blob sizes.  They are the sum of the array element widths, so they do
  * not depend on TARGET_*:
- * 3 + 400 + 168 + 78 + 132 + 24 + 320 + 128 + 120 + 72
+ * 3 + 400 + 1080 + 78 + 132 + 24 + 320 + 128 + 120 + 72
  * + 192 + 6 + 8 + 16 + 10.
  */
 #define SYSTEM_CONFIG_BLOB_SIZE             3u
 #define MIXER_PROFILES_BLOB_SIZE            400u
-#define PID_PROFILES_BLOB_SIZE              168u
+#define PID_PROFILES_BLOB_SIZE              1080u
 #define CONTROL_RATE_PROFILES_BLOB_SIZE     78u
 #define BATTERY_PROFILES_BLOB_SIZE          132u
 #define BATTERY_METERS_BLOB_SIZE            24u
@@ -171,7 +171,7 @@ extern gpsConfig_t gpsConfig;
  */
 #define OSD_LAYOUTS_BLOB_SIZE ((uint16_t)sizeof(osdLayoutsConfig_t))
 
-#define PG_BLOCK_BLOB_SIZE_TOTAL            3249u
+#define PG_BLOCK_BLOB_SIZE_TOTAL            4161u
 
 /*
  * Payload total above, including the 300-byte waypoint mission block that
@@ -197,6 +197,8 @@ void pidProfilesControllerTypeStoreToParam(void);
 void pidProfilesMigrateControllerType(void);
 void pidProfilesSyncLimitsFromParams(void);
 void pidProfilesLimitsStoreToParam(void);
+void pidProfilesSyncGainsFromParams(void);
+void pidProfilesGainsStoreToParam(void);
 
 size_t controlRateProfilesStorageBlob(uint8_t *out, size_t capacity);
 bool controlRateProfilesStorageLoad(const uint8_t *in, size_t length);

@@ -125,6 +125,18 @@ void setUp(void)
     for (uint8_t i = 0; i < MAX_PID_PROFILE_COUNT; i++) {
         pidProfiles[i].pidControllerType = PID_TYPE_PID;
     }
+
+    for (uint8_t i = 0; i < MAX_PID_PROFILE_COUNT; i++) {
+        pidProfiles[i].bank_mc.pid[PID_ROLL] = (pidTerms_t){
+            CONTROL_DEFAULT_ROLL_P_Q16, CONTROL_DEFAULT_ROLL_I_Q16,
+            CONTROL_DEFAULT_ROLL_D_Q16, CONTROL_DEFAULT_ROLL_FF_Q16};
+        pidProfiles[i].bank_mc.pid[PID_PITCH] = (pidTerms_t){
+            CONTROL_DEFAULT_PITCH_P_Q16, CONTROL_DEFAULT_PITCH_I_Q16,
+            CONTROL_DEFAULT_PITCH_D_Q16, CONTROL_DEFAULT_PITCH_FF_Q16};
+        pidProfiles[i].bank_mc.pid[PID_YAW] = (pidTerms_t){
+            CONTROL_DEFAULT_YAW_P_Q16, CONTROL_DEFAULT_YAW_I_Q16,
+            CONTROL_DEFAULT_YAW_D_Q16, CONTROL_DEFAULT_YAW_FF_Q16};
+    }
     fakeClockReset(1000U);
     resetAdjustmentStates();
 
@@ -207,23 +219,23 @@ static void test_step_clamps_at_target_limits(void)
 
     controlRateProfiles[0].stabilized.rcExpo8 = 100;
     setControlRateProfile(0);
-    pidProfiles[0].pid[PID_YAW][TERM_P] = PID_TERM_LIMIT_Q16;
+    pidProfiles[0].bank_mc.pid[PID_YAW].P = PID_TERM_LIMIT_Q16;
     controlLoadPidProfile();
 
     processRcAdjustments(&rc, now);
     TEST_ASSERT_EQUAL_UINT8(100, controlRateProfileActive()->stabilized.rcExpo8);
     TEST_ASSERT_EQUAL_INT32(PID_TERM_LIMIT_Q16,
-                            pidProfiles[0].pid[PID_YAW][TERM_P]);
+                            pidProfiles[0].bank_mc.pid[PID_YAW].P);
 
     rc.us[AUX2_CHANNEL] = 1299;
     controlRateProfiles[0].stabilized.rcExpo8 = 0;
     setControlRateProfile(0);
-    pidProfiles[0].pid[PID_YAW][TERM_P] = 0;
+    pidProfiles[0].bank_mc.pid[PID_YAW].P = 0;
     controlLoadPidProfile();
 
     processRcAdjustments(&rc, now + 10U);
     TEST_ASSERT_EQUAL_UINT8(0, controlRateProfileActive()->stabilized.rcExpo8);
-    TEST_ASSERT_EQUAL_INT32(0, pidProfiles[0].pid[PID_YAW][TERM_P]);
+    TEST_ASSERT_EQUAL_INT32(0, pidProfiles[0].bank_mc.pid[PID_YAW].P);
 }
 
 /*
@@ -235,8 +247,8 @@ static void test_four_slots_and_limits_of_the_scan(void)
 {
     rcChannels_t rc;
     uint32_t now = fakeClockNowUs();
-    int32_t yawIBefore = pidProfiles[0].pid[PID_YAW][TERM_I];
-    int32_t rollIBefore = pidProfiles[0].pid[PID_ROLL][TERM_I];
+    int32_t yawIBefore = pidProfiles[0].bank_mc.pid[PID_YAW].I;
+    int32_t rollIBefore = pidProfiles[0].bank_mc.pid[PID_ROLL].I;
 
     makeChannels(&rc);
     rc.us[AUX1_CHANNEL] = 1500;
@@ -260,23 +272,23 @@ static void test_four_slots_and_limits_of_the_scan(void)
 
     TEST_ASSERT_EQUAL_UINT8(41, controlRateProfileActive()->stabilized.rcExpo8);
     TEST_ASSERT_EQUAL_INT32(CONTROL_DEFAULT_YAW_P_Q16 + 66,
-                            pidProfiles[0].pid[PID_YAW][TERM_P]);
+                            pidProfiles[0].bank_mc.pid[PID_YAW].P);
     TEST_ASSERT_EQUAL_INT32(CONTROL_DEFAULT_YAW_I_Q16 + 66,
-                            pidProfiles[0].pid[PID_YAW][TERM_I]);
+                            pidProfiles[0].bank_mc.pid[PID_YAW].I);
     TEST_ASSERT_EQUAL_INT32(CONTROL_DEFAULT_ROLL_P_Q16 + 66,
-                            pidProfiles[0].pid[PID_ROLL][TERM_P]);
+                            pidProfiles[0].bank_mc.pid[PID_ROLL].P);
     TEST_ASSERT_EQUAL_INT32(CONTROL_DEFAULT_PITCH_P_Q16 + 66,
-                            pidProfiles[0].pid[PID_PITCH][TERM_P]);
+                            pidProfiles[0].bank_mc.pid[PID_PITCH].P);
     TEST_ASSERT_EQUAL_INT32(yawIBefore + 66,
-                            pidProfiles[0].pid[PID_YAW][TERM_I]);
+                            pidProfiles[0].bank_mc.pid[PID_YAW].I);
     TEST_ASSERT_EQUAL_INT32(rollIBefore,
-                            pidProfiles[0].pid[PID_ROLL][TERM_I]);
+                            pidProfiles[0].bank_mc.pid[PID_ROLL].I);
 
     rc.valid = false;
     processRcAdjustments(&rc, now + 10000000U);
     TEST_ASSERT_EQUAL_UINT8(41, controlRateProfileActive()->stabilized.rcExpo8);
     TEST_ASSERT_EQUAL_INT32(CONTROL_DEFAULT_YAW_P_Q16 + 66,
-                            pidProfiles[0].pid[PID_YAW][TERM_P]);
+                            pidProfiles[0].bank_mc.pid[PID_YAW].P);
 
     processRcAdjustments(NULL, now + 10000000U);
     TEST_ASSERT_EQUAL_UINT8(41, controlRateProfileActive()->stabilized.rcExpo8);
@@ -316,10 +328,10 @@ static void test_yaw_p_adjustment_changes_control_output(void)
     uint32_t beforeDuty;
     uint32_t afterDuty;
 
-    pidProfiles[0].pid[PID_YAW][TERM_I] = 0;
-    pidProfiles[0].pid[PID_YAW][TERM_D] = 0;
-    pidProfiles[0].pid[PID_YAW][TERM_FF] = 0;
-    pidProfiles[0].pid[PID_YAW][TERM_P] = CONTROL_DEFAULT_YAW_P_Q16;
+    pidProfiles[0].bank_mc.pid[PID_YAW].I = 0;
+    pidProfiles[0].bank_mc.pid[PID_YAW].D = 0;
+    pidProfiles[0].bank_mc.pid[PID_YAW].FF = 0;
+    pidProfiles[0].bank_mc.pid[PID_YAW].P = CONTROL_DEFAULT_YAW_P_Q16;
     /*
      * 50 deg/s yaw authority: the O1 term clamp is 100 deg/s, so a 20 * 10
      * authority would saturate the P term and hide the gain step.  With 50 the
@@ -358,7 +370,7 @@ static void test_yaw_p_adjustment_changes_control_output(void)
     rc.us[AUX2_CHANNEL] = 1701;
     processRcAdjustments(&rc, now);
     TEST_ASSERT_EQUAL_INT32(CONTROL_DEFAULT_YAW_P_Q16 + 66,
-                            pidProfiles[0].pid[PID_YAW][TERM_P]);
+                            pidProfiles[0].bank_mc.pid[PID_YAW].P);
 
     controlProcess(&rc, &attitude, &verdict, CONTROL_DT_US);
     afterDuty = mockPwmLedcDuty(YAW_PWM_INDEX);
