@@ -529,6 +529,15 @@ const paramDefault_t g_paramDefaults[] = {
     { "nav_fw_dive_angle",         PARAM_DEF_U8,  15,  5,  80,  "deg" },
     { "nav_fw_alt_control_response", PARAM_DEF_U8, 20, 5, 100, "%" },
     { "nav_fw_control_smoothness", PARAM_DEF_U8,  0,   0,  9,   "-" },
+    /* iNav battery-profile nav.fw throttle group (task 8.2). */
+    { "nav_fw_cruise_thr",         PARAM_DEF_U16, 1400, 1000, 2000, "us" },
+    { "nav_fw_min_thr",            PARAM_DEF_U16, 1200, 1000, 2000, "us" },
+    { "nav_fw_max_thr",            PARAM_DEF_U16, 1700, 1000, 2000, "us" },
+    { "nav_fw_pitch2thr",          PARAM_DEF_U8,  10,  0,  100, "-" },
+    { "nav_fw_pitch2thr_smoothing", PARAM_DEF_U8, 6,   0,  9,   "-" },
+    { "nav_fw_pitch2thr_threshold", PARAM_DEF_U16, 50, 0, 900, "ddeg" },
+    { "nav_fw_allow_manual_thr_increase", PARAM_DEF_U8, 0, 0, 1, "-" },
+    { "nav_min_ground_speed",      PARAM_DEF_U8,  7,   6,  50,  "m/s" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

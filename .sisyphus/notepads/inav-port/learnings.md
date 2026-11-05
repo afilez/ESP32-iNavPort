@@ -1640,3 +1640,42 @@ showdefaults dump needed more flush iterations.
 Tests: new `test_fw_altitude` (4 cases): 1000 cm error at response 20 gives
 200 cm/s; a 10000 cm error clamps at 500 cm/s; the pitch PID saturates at
 +200/-150 ddeg and no further; CURRENT mode asks for zero climb.
+
+## [8.2] Fixed-wing throttle controller
+
+`main/nav/fw_throttle.{c,h}` ports `fixedWingPitchToThrottleCorrection()`
+(`navigation_fixedwing.c:588-608`), `applyFixedWingMinSpeedController()`
+(`:545-585`) and the throttle composition (`:617-660`).  `fwApplyThrottle()`
+takes the 8.1 pitch correction (ddeg, positive climb) and a project flag word
+mirroring `NAV_CTL_POS` / `NAV_CTL_ALT` / `NAV_CTL_LAND`; `fwThrottleUs()`
+returns the 1000..2000 us pulse.
+
+- Pitch -> throttle: PT1 with `0.001*2*(10-smoothing)^3 + 0.01` Hz; outside
+  `nav_fw_pitch2thr_threshold` the raw pitch is used, inside the filtered one;
+  correction = pitch(deg) * `nav_fw_pitch2thr`.
+- Composition: `min/max_thr - cruise_thr` correction band; LAND clamps to
+  `[min, 0]`; POS adds the min-speed adjustment and clamps again;
+  `cruise + correction` is clamped to `[min_thr, max_thr]`; the manual
+  increase adds `max(0, rc_throttle - cruise)` or uses `max_throttle` at
+  95 %+.
+- Min speed: `nav_min_ground_speed` (m/s) against `position_t.groundSpeedCms`,
+  1.5 gain, 50 cm/s deadband, 0..500 us, 200 ms stale reset.
+
+New parameters (ordinals 796-803): `nav_fw_cruise_thr`, `nav_fw_min_thr`,
+`nav_fw_max_thr`, `nav_fw_pitch2thr`, `nav_fw_pitch2thr_smoothing`,
+`nav_fw_pitch2thr_threshold`, `nav_fw_allow_manual_thr_increase`,
+`nav_min_ground_speed` (PG group 2026).  iNav stores the four throttle values
+in the battery profile; this tree exposes them as global parameters (P8
+deviation, finalized in 8.4).
+
+**Deferred integration**: routing the nav throttle through this module in
+`fc_main.c` changes the closed-loop `closed_loop_nav` SIL plant response
+(peak attitude error > 5 deg with the old fixture).  Task 8.3 owns the
+NAV_WP/NAV_RTH routing and the SIL fixture, so 8.2 ships the module + unit
+tests and the existing N6 throttle stays in `fc_main` until 8.3.
+
+Tests: new `test_fw_throttle` (4 cases): 100 ddeg raw pitch -> 1500 us; 30 ddeg
+filtered -> 1430 us; LAND zeroes a positive correction -> 1400 us; 500 cm/s
+ground speed with the 700 cm/s minimum raises throttle to 1700 us.  The
+console/param tests grew by eight lines and the dump round-trip capture buffer
+was raised to 8192 bytes.

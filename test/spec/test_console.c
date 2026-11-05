@@ -559,6 +559,14 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("nav_fw_dive_angle", 15);
     expectedAppendSetLine("nav_fw_alt_control_response", 20);
     expectedAppendSetLine("nav_fw_control_smoothness", 0);
+    expectedAppendSetLine("nav_fw_cruise_thr", 1400);
+    expectedAppendSetLine("nav_fw_min_thr", 1200);
+    expectedAppendSetLine("nav_fw_max_thr", 1700);
+    expectedAppendSetLine("nav_fw_pitch2thr", 10);
+    expectedAppendSetLine("nav_fw_pitch2thr_smoothing", 6);
+    expectedAppendSetLine("nav_fw_pitch2thr_threshold", 50);
+    expectedAppendSetLine("nav_fw_allow_manual_thr_increase", 0);
+    expectedAppendSetLine("nav_min_ground_speed", 7);
 }
 
 /*
@@ -3166,6 +3174,22 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("5", "100");
     expectedAppendParamLine("nav_fw_control_smoothness", 0);
     expectedAppendGetRange("0", "9");
+    expectedAppendParamLine("nav_fw_cruise_thr", 1400);
+    expectedAppendGetRange("1000", "2000");
+    expectedAppendParamLine("nav_fw_min_thr", 1200);
+    expectedAppendGetRange("1000", "2000");
+    expectedAppendParamLine("nav_fw_max_thr", 1700);
+    expectedAppendGetRange("1000", "2000");
+    expectedAppendParamLine("nav_fw_pitch2thr", 10);
+    expectedAppendGetRange("0", "100");
+    expectedAppendParamLine("nav_fw_pitch2thr_smoothing", 6);
+    expectedAppendGetRange("0", "9");
+    expectedAppendParamLine("nav_fw_pitch2thr_threshold", 50);
+    expectedAppendGetRange("0", "900");
+    expectedAppendParamLine("nav_fw_allow_manual_thr_increase", 0);
+    expectedAppendGetRange("0", "1");
+    expectedAppendParamLine("nav_min_ground_speed", 7);
+    expectedAppendGetRange("6", "50");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3699,6 +3723,14 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("nav_fw_dive_angle", 15);
     expectedAppendParamLine("nav_fw_alt_control_response", 20);
     expectedAppendParamLine("nav_fw_control_smoothness", 0);
+    expectedAppendParamLine("nav_fw_cruise_thr", 1400);
+    expectedAppendParamLine("nav_fw_min_thr", 1200);
+    expectedAppendParamLine("nav_fw_max_thr", 1700);
+    expectedAppendParamLine("nav_fw_pitch2thr", 10);
+    expectedAppendParamLine("nav_fw_pitch2thr_smoothing", 6);
+    expectedAppendParamLine("nav_fw_pitch2thr_threshold", 50);
+    expectedAppendParamLine("nav_fw_allow_manual_thr_increase", 0);
+    expectedAppendParamLine("nav_min_ground_speed", 7);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3812,6 +3844,14 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("nav_fw_dive_angle = 15 5 80\r\n");
     expectedAppend("nav_fw_alt_control_response = 20 5 100\r\n");
     expectedAppend("nav_fw_control_smoothness = 0 0 9\r\n");
+    expectedAppend("nav_fw_cruise_thr = 1400 1000 2000\r\n");
+    expectedAppend("nav_fw_min_thr = 1200 1000 2000\r\n");
+    expectedAppend("nav_fw_max_thr = 1700 1000 2000\r\n");
+    expectedAppend("nav_fw_pitch2thr = 10 0 100\r\n");
+    expectedAppend("nav_fw_pitch2thr_smoothing = 6 0 9\r\n");
+    expectedAppend("nav_fw_pitch2thr_threshold = 50 0 900\r\n");
+    expectedAppend("nav_fw_allow_manual_thr_increase = 0 0 1\r\n");
+    expectedAppend("nav_min_ground_speed = 7 6 50\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4048,7 +4088,7 @@ static void test_logic_gvar_adjrange_commands(void)
 
 static void test_dump_round_trip_restores_blocks(void)
 {
-    static char captured[4096];
+    static char captured[8192];
     servoParam_t servoBefore;
     servoMixer_t rule;
     modeActivationCondition_t condition;
@@ -4334,6 +4374,14 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("nav_fw_dive_angle", 15);
     expectedAppendSetLine("nav_fw_alt_control_response", 20);
     expectedAppendSetLine("nav_fw_control_smoothness", 0);
+    expectedAppendSetLine("nav_fw_cruise_thr", 1400);
+    expectedAppendSetLine("nav_fw_min_thr", 1200);
+    expectedAppendSetLine("nav_fw_max_thr", 1700);
+    expectedAppendSetLine("nav_fw_pitch2thr", 10);
+    expectedAppendSetLine("nav_fw_pitch2thr_smoothing", 6);
+    expectedAppendSetLine("nav_fw_pitch2thr_threshold", 50);
+    expectedAppendSetLine("nav_fw_allow_manual_thr_increase", 0);
+    expectedAppendSetLine("nav_min_ground_speed", 7);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();

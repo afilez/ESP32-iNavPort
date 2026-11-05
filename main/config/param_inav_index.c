@@ -157,6 +157,14 @@ static const paramInavIndex_t s_inavIndex[] = {
     {793u, "nav_fw_dive_angle"},
     {794u, "nav_fw_alt_control_response"},
     {795u, "nav_fw_control_smoothness"},
+    {796u, "nav_fw_cruise_thr"},
+    {797u, "nav_fw_min_thr"},
+    {798u, "nav_fw_max_thr"},
+    {799u, "nav_fw_pitch2thr"},
+    {800u, "nav_fw_pitch2thr_smoothing"},
+    {801u, "nav_fw_pitch2thr_threshold"},
+    {802u, "nav_fw_allow_manual_thr_increase"},
+    {803u, "nav_min_ground_speed"},
 };
 
 const char *paramNameFromInavIndex(uint16_t index)

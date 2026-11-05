@@ -1287,6 +1287,16 @@ target_compile_definitions(test_alt_hold PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_alt_hold fixmath_host m)
 add_test(NAME test_alt_hold COMMAND test_alt_hold)
 
+add_executable(test_fw_throttle
+    spec/test_fw_throttle.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/fw_throttle.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_fw_throttle PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
+target_link_libraries(test_fw_throttle fixmath_host m)
+add_test(NAME test_fw_throttle COMMAND test_fw_throttle)
+
 add_executable(test_fw_altitude
     spec/test_fw_altitude.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_altitude.c
@@ -1419,6 +1429,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/nav/ubx_cfg.c
     ${CMAKE_SOURCE_DIR}/../main/nav/alt_hold.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_altitude.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/fw_throttle.c
     ${CMAKE_SOURCE_DIR}/../main/nav/wind_estimator.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
