@@ -29,7 +29,12 @@
  * compiled LED, serial and rx2 defaults (the serial block is rebuilt from the
  * legacy mirrors, the rx2 values stay at their defaults). */
 
-/* Version 23 appends the rc controls block (PG id 25, 10 bytes).  A version 22
+/* Version 24 appends the waypoint mission block (PG_WAYPOINT_MISSION_STORAGE
+ * 1007, 300 bytes: fifteen 20-byte records).  A version 23 blob still loads:
+ * the missing mission block resets to the empty mission and every other block
+ * keeps its value.
+ *
+ * Version 23 appends the rc controls block (PG id 25, 10 bytes).  A version 22
  * blob still loads: its legacy parameter payload stops before the appended
  * airmode/rx_min_usec parameters, the missing rc controls block resets to the
  * parameter-derived defaults, and every other block keeps its value.
@@ -48,7 +53,8 @@
  * reader: PG 12 accepts its 60-byte record and only the new bytes take factory
  * defaults.  Versions older than 19 carry no block region and are discarded
  * wholesale, exactly as before. */
-#define STORAGE_VERSION              23u
+#define STORAGE_VERSION              24u
+#define STORAGE_VERSION_V23          23u
 #define STORAGE_VERSION_V22          22u
 #define STORAGE_VERSION_V21          21u
 #define STORAGE_VERSION_OSD_LAYOUTS  20u
@@ -120,11 +126,12 @@ bool storageErase(void);
  * blocks: a 2-byte legacyLen, the legacy bytes, a 4-byte CRC of that segment,
  * then one {id u8, ver u8, len u16, crc32 u32} + data per block.  Version 20
  * carried fourteen blocks (1667 bytes in total); version 21 added the OSD
- * layouts block, and version 23 adds the rc controls block for sixteen.
+ * layouts block, version 23 added the rc controls block and version 24 adds
+ * the waypoint mission block for seventeen.
  */
 #define STORAGE_MAX_PARAMS 320u
 /* One 8-byte header per PG block; the count also sizes s_pgBlocks[]. */
-#define STORAGE_PG_BLOCK_COUNT 16u
+#define STORAGE_PG_BLOCK_COUNT 17u
 #define STORAGE_PG_HEADER_SIZE 8u
 /* v20 wire shape, frozen so the v20 compatibility bound never moves. */
 #define STORAGE_V20_PG_BLOCK_COUNT 14u

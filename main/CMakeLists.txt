@@ -87,6 +87,7 @@ idf_component_register(
         "nav/nmea.c"
         "nav/position.c"
         "nav/waypoint.c"
+        "nav/mission.c"
         "nav/nav.c"
         "nav/alt_hold.c"
         "nav/ubx_cfg.c"

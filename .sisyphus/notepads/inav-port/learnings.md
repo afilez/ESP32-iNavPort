@@ -963,3 +963,87 @@ SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
 $ tools/target.sh build FC_C6_GY87
 Project build complete.
 ```
+
+## [9.3] Non-volatile waypoint mission
+
+**Stored block** (`main/nav/mission.c`, iNav `navigation.c:120-121`
+`PG_WAYPOINT_MISSION_STORAGE` 1007, 300 bytes):
+
+| Offset | Size | Field | Notes |
+|---|---|---|---|
+| 0 | 4 | `lat` | E7, native `memcpy` |
+| 4 | 4 | `lon` | E7 |
+| 8 | 4 | `alt` | cm |
+| 12 | 2 | `p1` | action parameter |
+| 14 | 2 | `p2` | action parameter |
+| 16 | 2 | `p3` | p3 bitfield |
+| 18 | 1 | `action` | `navWaypointActions_e` |
+| 19 | 1 | `flag` | `NAV_WP_FLAG_*` |
+
+15 records, no `wp_no` (that byte exists only on the 21-byte MSP wire), so
+`WAYPOINT_MISSION_RECORD_SIZE = 20`, `WAYPOINT_MISSION_BLOB_SIZE = 300`, both
+`_Static_assert`ed. Storage uses the project convention: plain field `memcpy`
+(native width/endianness), no little-endian helpers; only the MSP wire applies
+those. PG id 1007 does not fit the 1-byte wire id, so `storage.c` registers the
+block under **58** (unassigned in iNav 8.0 between `PG_CF_END 56` and the INAV
+block at 1000), exactly like OSD 1025 uses 57.
+
+**Load/save rules** (`navigation.c:3854-3918`):
+- `loadNonVolatileWaypointList(clearIfLoaded)` refuses while `rcOutputIsArmed()`.
+- `clearIfLoaded && waypointCount() > 0` clears the list and returns false.
+- Otherwise clears the list first (iNav's `setWaypoint(1, ...)` does that),
+  stores records 1..15 with `waypointSet()`, and stops after the record whose
+  `flag == NAV_WP_FLAG_LAST`.
+- No LAST record (empty/corrupt block) or a failed list sanity check
+  (`waypointListValid()`) clears the list and returns false. iNav latches
+  validity from LAST; this project has no upload session, so the loader tracks
+  the LAST record itself.
+- `saveNonVolatileWaypointList()` refuses while armed or when the live list is
+  invalid, fills all 15 records from `waypointGet(i + 1)` (missing points get
+  the iNav default `action NAV_WP_ACTION_RTH`, `flag NAV_WP_FLAG_LAST`), then
+  calls `storageSaveForce()` and returns true.
+
+`MSP_WP_MISSION_LOAD` (18) / `MSP_WP_MISSION_SAVE` (19), `fc_msp.c:3068-3080`:
+payload must be exactly 1 byte (reserved mission id, ignored). LOAD calls
+`loadNonVolatileWaypointList(false)`, SAVE calls `saveNonVolatileWaypointList()`;
+a false result is `-1`. The weak references keep `test_msp_fc` linkable and the
+firmware resolves `nav/mission.c`.
+
+**Autoland hook**: placed in `handleSetWp` after a successful `waypointSet`,
+not in the save path (`fc_msp.c:2826-2837`). `USE_FW_AUTOLAND` stays undefined;
+the `#else` path calls the compiled no-op stand-in `resetFwAutolandApproach(-1)`.
+P10 replaces the stand-in. Test: `test_set_wp_autoland_hook_is_a_noop` checks
+the stored list is exactly the one SET_WP wrote (count 1, no extra point, hold
+clear).
+
+**Storage v24 migration**:
+- `STORAGE_VERSION = 24`, `STORAGE_VERSION_V23 = 23`; loader accepts
+  24/23/22/21/20/19. `STORAGE_PG_BLOCK_COUNT = 17`,
+  `PG_BLOCK_BLOB_SIZE_TOTAL = 3249`, wire region `3385` bytes.
+- Missing mission block (v23 and older) resets only that block to all zeros;
+  a zero block has no LAST flag, so LOAD returns false with an empty list.
+- A fully rejected blob (pre-v19/magic/CRC) also calls `waypointMissionReset()`;
+  a missing/corrupt mission block resets only the mission.
+- Tests in `test_storage.c`: `test_v24_mission_block_round_trip`,
+  `test_v23_blob_loads_with_an_empty_mission`,
+  `test_corrupt_mission_block_resets_only_that_block`. Collateral fixes:
+  `test_current_blob_loads_identically` (renamed from the v23 name, asserts the
+  current version), v20 fixture removes both blocks 57 and 58, the OSD corrupt
+  test targets block 57 by id instead of the last byte, `test_pg` totals and
+  `test_storage_v17` `BLOCK_COUNT` now follow the symbols.
+
+**Tests**: new `test_mission` target (save + reboot reload, empty load, armed
+refusal, invalid-list save refusal, `clearIfLoaded`, LAST stop, wrong block
+width); `test_msp_fc` gains the SAVE -> RAM edit -> LOAD round trip, wrong
+payload lengths and the autoland no-op; `test_storage` gains the three
+migration cases. `tools/target.sh test` = 79/79.
+
+**Commands (final)**
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 79
+$ tools/sil_run.sh
+SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
+$ tools/target.sh build FC_C6_GY87
+sensor_converter.bin binary size 0x80f90 bytes (0x7f070 bytes (50%) free)
+```

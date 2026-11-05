@@ -3,6 +3,8 @@
 #include "fake_storage.h"
 #include "fc/logic_conditions.h"
 #include "hal_storage.h"
+#include "nav/mission.h"
+#include "nav/waypoint.h"
 #include "param.h"
 #include "osd/osd.h"
 #include "param_defaults.h"
@@ -124,6 +126,41 @@ static void removePgBlock(uint8_t *blob, size_t *length, uint8_t id)
     memmove(blob + offset, blob + offset + wire, *length - offset - wire);
     *length -= wire;
     writeU16(blob + 6, (uint16_t)(*length - BLOB_HEADER_SIZE));
+}
+
+static void writeMissionRecord(uint8_t *dst, const waypoint_t *wp)
+{
+    memcpy(dst + 0, &wp->lat, 4);
+    memcpy(dst + 4, &wp->lon, 4);
+    memcpy(dst + 8, &wp->alt, 4);
+    memcpy(dst + 12, &wp->p1, 2);
+    memcpy(dst + 14, &wp->p2, 2);
+    memcpy(dst + 16, &wp->p3, 2);
+    dst[18] = wp->action;
+    dst[19] = wp->flag;
+}
+
+static void buildThreePointMission(uint8_t *block)
+{
+    waypoint_t wp;
+
+    memset(block, 0, WAYPOINT_MISSION_BLOB_SIZE);
+    memset(&wp, 0, sizeof(wp));
+    wp.lat = 1000000;
+    wp.lon = 2000000;
+    wp.alt = 3000;
+    wp.action = NAV_WP_ACTION_WAYPOINT;
+    writeMissionRecord(block + 0U * WAYPOINT_MISSION_RECORD_SIZE, &wp);
+    wp.lat = 1100000;
+    wp.lon = 2100000;
+    wp.alt = 4000;
+    wp.p1 = 5;
+    writeMissionRecord(block + 1U * WAYPOINT_MISSION_RECORD_SIZE, &wp);
+    wp.lat = 1200000;
+    wp.lon = 2200000;
+    wp.alt = 5000;
+    wp.flag = NAV_WP_FLAG_LAST;
+    writeMissionRecord(block + 2U * WAYPOINT_MISSION_RECORD_SIZE, &wp);
 }
 
 /* A true older blob lacks the appended parameters; rewrite them to their
@@ -734,8 +771,10 @@ static void test_v20_blob_without_osd_block_loads(void)
     TEST_ASSERT_TRUE(storageSave());
     length = readStored(blob, sizeof(blob));
 
-    /* The writer emits blocks in ascending PG id order, so PG 57 is the tail. */
-    v20Length = length - (STORAGE_PG_HEADER_SIZE + OSD_LAYOUTS_BLOB_SIZE);
+    /* A version 20 blob carries neither the OSD block nor the mission block. */
+    removePgBlock(blob, &length, 57u);
+    removePgBlock(blob, &length, 58u);
+    v20Length = length;
     writeU16(blob + 4, STORAGE_VERSION_OSD_LAYOUTS);
     writeU16(blob + 6, (uint16_t)(v20Length - BLOB_HEADER_SIZE));
     writeStored(blob, v20Length);
@@ -803,8 +842,8 @@ static void test_v21_blob_loads_unchanged(void)
     TEST_ASSERT_EQUAL_MEMORY(&condition, &readBack, sizeof(condition));
 }
 
-/* A version 23 blob round-trips every block, including the rc controls one. */
-static void test_v23_blob_loads_identically(void)
+/* The current blob round-trips every block, including the rc controls one. */
+static void test_current_blob_loads_identically(void)
 {
     uint8_t blob[BLOB_MAX];
     size_t length = 0;
@@ -819,8 +858,7 @@ static void test_v23_blob_loads_identically(void)
     TEST_ASSERT_TRUE(storageSave());
 
     length = readStored(blob, sizeof(blob));
-    TEST_ASSERT_EQUAL_UINT16(23u, readU16(blob + 4));
-    writeU16(blob + 4, STORAGE_VERSION);
+    TEST_ASSERT_EQUAL_UINT16(STORAGE_VERSION, readU16(blob + 4));
     writeStored(blob, length);
 
     TEST_ASSERT_TRUE(paramDefaults());
@@ -963,7 +1001,14 @@ static void test_corrupt_osd_block_resets_only_that_block(void)
     TEST_ASSERT_TRUE(storageSave());
     length = readStored(blob, sizeof(blob));
 
-    blob[length - 1u] ^= 0xFFu;
+    {
+        size_t offset;
+        size_t wire = 0;
+
+        offset = findPgBlock(blob, length, 57u, &wire);
+        TEST_ASSERT_TRUE(offset != 0u);
+        blob[offset + wire - 1u] ^= 0xFFu;
+    }
     writeStored(blob, length);
 
     TEST_ASSERT_TRUE(paramDefaults());
@@ -996,6 +1041,128 @@ static void test_osd_layout_factory_defaults(void)
     TEST_ASSERT_EQUAL_UINT16(0, osdLayouts()->item_pos[0][OSD_GPS_SPEED]);
 }
 
+static void assertMissionRecordsEmpty(void)
+{
+    uint8_t block[WAYPOINT_MISSION_BLOB_SIZE];
+    const uint8_t zero[WAYPOINT_MISSION_BLOB_SIZE] = {0};
+
+    TEST_ASSERT_EQUAL_size_t(WAYPOINT_MISSION_BLOB_SIZE,
+                             waypointMissionStorageBlob(block,
+                                                        sizeof(block)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(zero, block, sizeof(block));
+}
+
+/*
+ * A version 24 blob round-trips the three stored mission records.  The block
+ * is the only carrier: waypointMissionReset() empties the RAM copy before the
+ * load, exactly like a reboot.
+ */
+static void test_v24_mission_block_round_trip(void)
+{
+    uint8_t blob[BLOB_MAX];
+    uint8_t mission[WAYPOINT_MISSION_BLOB_SIZE];
+    uint8_t readBack[WAYPOINT_MISSION_BLOB_SIZE];
+    size_t length = 0;
+
+    buildThreePointMission(mission);
+    TEST_ASSERT_TRUE(waypointMissionStorageLoad(mission, sizeof(mission)));
+    TEST_ASSERT_TRUE(storageSave());
+
+    length = readStored(blob, sizeof(blob));
+    TEST_ASSERT_EQUAL_UINT16(24u, readU16(blob + 4));
+
+    waypointMissionReset();
+    assertMissionRecordsEmpty();
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
+
+    TEST_ASSERT_EQUAL_size_t(WAYPOINT_MISSION_BLOB_SIZE,
+                             waypointMissionStorageBlob(readBack,
+                                                        sizeof(readBack)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(mission, readBack, sizeof(mission));
+}
+
+/*
+ * A version 23 blob predates the mission block.  Every pre-existing value keeps
+ * its value, the missing block loads the empty mission and no block reset is
+ * counted.
+ */
+static void test_v23_blob_loads_with_an_empty_mission(void)
+{
+    uint8_t blob[BLOB_MAX];
+    uint8_t mission[WAYPOINT_MISSION_BLOB_SIZE];
+    size_t length = 0;
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    buildThreePointMission(mission);
+    TEST_ASSERT_TRUE(waypointMissionStorageLoad(mission, sizeof(mission)));
+    TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
+    systemConfig.current_profile_index = 2;
+    TEST_ASSERT_TRUE(storageSave());
+    length = readStored(blob, sizeof(blob));
+
+    removePgBlock(blob, &length, 58u);
+    writeU16(blob + 4, STORAGE_VERSION_V23);
+    writeStored(blob, length);
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    pgResetAll();
+    waypointMissionReset();
+
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
+
+    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
+    TEST_ASSERT_EQUAL_INT32(4242, value);
+    TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_profile_index);
+    assertMissionRecordsEmpty();
+}
+
+/*
+ * A corrupt mission block resets only itself: a sentinel mission in RAM must
+ * be replaced by the empty block, while the parameter and the system block
+ * keep their persisted values.
+ */
+static void test_corrupt_mission_block_resets_only_that_block(void)
+{
+    uint8_t blob[BLOB_MAX];
+    uint8_t mission[WAYPOINT_MISSION_BLOB_SIZE];
+    size_t length = 0;
+    size_t offset;
+    size_t wire = 0;
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    buildThreePointMission(mission);
+    TEST_ASSERT_TRUE(waypointMissionStorageLoad(mission, sizeof(mission)));
+    TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
+    systemConfig.current_profile_index = 3;
+    TEST_ASSERT_TRUE(storageSave());
+    length = readStored(blob, sizeof(blob));
+
+    offset = findPgBlock(blob, length, 58u, &wire);
+    TEST_ASSERT_TRUE(offset != 0u);
+    blob[offset + wire - 1u] ^= 0xFFu;
+    writeStored(blob, length);
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    pgResetAll();
+    memset(mission, 0xFF, sizeof(mission));
+    TEST_ASSERT_TRUE(waypointMissionStorageLoad(mission, sizeof(mission)));
+
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(1, storageBlockResetCount());
+
+    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
+    TEST_ASSERT_EQUAL_INT32(4242, value);
+    TEST_ASSERT_EQUAL_UINT8(3, systemConfig.current_profile_index);
+    assertMissionRecordsEmpty();
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1024,10 +1191,13 @@ int main(void)
     RUN_TEST(test_osd_layout_round_trip);
     RUN_TEST(test_v20_blob_without_osd_block_loads);
     RUN_TEST(test_v21_blob_loads_unchanged);
-    RUN_TEST(test_v23_blob_loads_identically);
+    RUN_TEST(test_current_blob_loads_identically);
     RUN_TEST(test_v22_blob_loads_with_rc_controls_defaults);
     RUN_TEST(test_corrupt_rc_controls_block_resets_only_that_block);
     RUN_TEST(test_corrupt_osd_block_resets_only_that_block);
     RUN_TEST(test_osd_layout_factory_defaults);
+    RUN_TEST(test_v24_mission_block_round_trip);
+    RUN_TEST(test_v23_blob_loads_with_an_empty_mission);
+    RUN_TEST(test_corrupt_mission_block_resets_only_that_block);
     return UNITY_END();
 }

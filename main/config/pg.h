@@ -1,9 +1,10 @@
 /*
  * P0 parameter-group state and block storage API.
  *
- * The sixteen PG blocks below are the configuration state that storage v23
- * persists.  This stage defines the state instances, the fixed-width wire
- * blobs and the factory reset; it does not touch storage.c, param.c or MSP.
+ * The PG blocks below are the configuration state that storage v24 persists
+ * (the waypoint mission block lives in nav/mission.c).  This stage defines the
+ * state instances, the fixed-width wire blobs and the factory reset; it does
+ * not touch storage.c, param.c or MSP.
  *
  * Provenance: iNav 6.0 src/main/config/parameter_group.h (PG_DECLARE /
  * PG_DECLARE_ARRAY and the reset hook) and the pg ids in
@@ -170,11 +171,13 @@ extern gpsConfig_t gpsConfig;
  */
 #define OSD_LAYOUTS_BLOB_SIZE ((uint16_t)sizeof(osdLayoutsConfig_t))
 
-#define PG_BLOCK_BLOB_SIZE_TOTAL            2949u
+#define PG_BLOCK_BLOB_SIZE_TOTAL            3249u
 
 /*
- * Payload total above; the storage container adds one 8-byte header per block,
- * so the sixteen blocks occupy 2949 + 16 * 8 = 3077 bytes on the wire.
+ * Payload total above, including the 300-byte waypoint mission block that
+ * storage v24 appends from nav/mission.c; the storage container adds one
+ * 8-byte header per block, so the seventeen blocks occupy
+ * 3249 + 17 * 8 = 3385 bytes on the wire.
  */
 
 /* Wire encoding is memcpy of the padded instance; 0 means "no room". */

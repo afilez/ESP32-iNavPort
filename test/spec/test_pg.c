@@ -126,9 +126,9 @@ static void test_blob_sizes(void)
     TEST_ASSERT_EQUAL_UINT32(1272u,
                              osdLayoutsStorageBlob(s_blob, sizeof(s_blob)));
 
-    TEST_ASSERT_EQUAL_UINT32(2949u, PG_BLOCK_BLOB_SIZE_TOTAL);
-    TEST_ASSERT_EQUAL_UINT32(3077u,
-                             PG_BLOCK_BLOB_SIZE_TOTAL + 16u * 8u);
+    TEST_ASSERT_EQUAL_UINT32(3249u, PG_BLOCK_BLOB_SIZE_TOTAL);
+    TEST_ASSERT_EQUAL_UINT32(3385u,
+                             PG_BLOCK_BLOB_SIZE_TOTAL + 17u * 8u);
 }
 
 static void test_v19_blocks_round_trip(void)

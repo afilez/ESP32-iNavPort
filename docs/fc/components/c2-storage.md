@@ -239,27 +239,36 @@ mode colour, special colour and beeper survive save/load),
 `test_storage.test_truncated_led_block_rejected` and the existing v10/v9
 legacy-load tests.
 
-## 12. Version 21, 22 and 23 containers
+## 12. Version 21, 22, 23 and 24 containers
 
-`STORAGE_VERSION` is 23. Version 23 appends the rc controls block (PG 25, 10
-bytes) and grows the block region to sixteen records; the container and the
-legacy segment shape are unchanged. Version 22 added no block: its container,
-legacy segment and fifteen PG blocks were byte-identical to version 21. Save
-always writes version 23.
+`STORAGE_VERSION` is 24. Version 24 appends the waypoint mission block
+(PG_WAYPOINT_MISSION_STORAGE 1007 persisted under wire id 58, 300 bytes: 15
+records of `lat i32, lon i32, alt i32, p1 i16, p2 i16, p3 i16, action u8,
+flag u8`) and grows the block region to seventeen records; the container and
+the legacy segment shape are unchanged. Version 23 appended the rc controls
+block (PG 25, 10 bytes) for sixteen records. Version 22 added no block: its
+container, legacy segment and fifteen PG blocks were byte-identical to version
+21. Save always writes version 24.
 
-The loader accepts 23, 22, 21, 20 and 19: version 22 through the unchanged
-layout with the missing rc controls block reset to its parameter-derived
-defaults, version 21 likewise with no rc controls block, version 20 with the
-OSD layouts block also reset to factory, and version 19 with the 60-byte PG 12
-record. Any other version is still discarded wholesale (defaults, one error
-and one block-reset count). `STORAGE_VERSION_V22` and `STORAGE_VERSION_V21`
-name the accepted predecessors.
+The loader accepts 24, 23, 22, 21, 20 and 19: version 23 and older through the
+unchanged layout with the missing mission block reset to the empty mission (all
+zero bytes), version 22 with the missing rc controls block reset to its
+parameter-derived defaults, version 21 likewise with no rc controls block,
+version 20 with the OSD layouts block also reset to factory, and version 19
+with the 60-byte PG 12 record. Any other version is still discarded wholesale
+(defaults, one error and one block-reset count). `STORAGE_VERSION_V23`,
+`STORAGE_VERSION_V22` and `STORAGE_VERSION_V21` name the accepted
+predecessors.
 
 Tests: `test_storage.test_v21_blob_loads_unchanged` (a v21 header keeps every
 parameter, legacy logic record, PG block and OSD layout unchanged with no block
-reset), `test_storage.test_v23_blob_loads_identically`,
+reset), `test_storage.test_current_blob_loads_identically`,
+`test_storage.test_v24_mission_block_round_trip` (three records survive save
+and load), `test_storage.test_v23_blob_loads_with_an_empty_mission` (the
+missing block is empty and every pre-existing value is unchanged),
 `test_storage.test_v22_blob_loads_with_rc_controls_defaults` (the absent block
 resets while pre-existing blocks keep their values),
+`test_storage.test_corrupt_mission_block_resets_only_that_block`,
 `test_storage.test_corrupt_rc_controls_block_resets_only_that_block`,
 `test_storage.test_corrupt_osd_block_resets_only_that_block`, and the existing
-`test_storage.test_version_mismatch_rejected` (a v24 header is rejected).
+`test_storage.test_version_mismatch_rejected` (a v25 header is rejected).

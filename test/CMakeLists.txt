@@ -371,6 +371,7 @@ add_executable(test_mag_cal
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
@@ -397,6 +398,7 @@ add_executable(test_calibration
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
@@ -504,6 +506,7 @@ add_executable(test_msp_fc
     ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/nav/waypoint.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
@@ -543,6 +546,7 @@ add_executable(test_console
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
@@ -601,6 +605,7 @@ foreach(port_target ${PORT_CONFIG_TARGETS})
         ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
         ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
         ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
@@ -806,6 +811,7 @@ add_executable(test_servo_autotrim
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
@@ -833,6 +839,7 @@ add_executable(test_storage
     spec/mocks/fake_rx.c
     spec/mocks/fake_storage.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
@@ -1085,6 +1092,7 @@ add_executable(test_battery
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
     ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
@@ -1128,6 +1136,7 @@ add_executable(test_adjustments
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
@@ -1193,6 +1202,18 @@ add_executable(test_waypoint
 target_compile_definitions(test_waypoint PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_waypoint fixmath_host m)
 add_test(NAME test_waypoint COMMAND test_waypoint)
+
+add_executable(test_mission
+    spec/test_mission.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/waypoint.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/position.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_mission PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
+target_link_libraries(test_mission fixmath_host m)
+add_test(NAME test_mission COMMAND test_mission)
 
 add_executable(test_ubx_cfg
     spec/test_ubx_cfg.c
@@ -1312,6 +1333,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
@@ -1384,6 +1406,7 @@ add_executable(test_storage_v17
     spec/test_storage_v17.c
     spec/mocks/fake_storage.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c

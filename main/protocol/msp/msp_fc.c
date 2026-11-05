@@ -65,6 +65,8 @@ __attribute__((weak)) bool waypointGet(uint16_t wpNumber, waypoint_t *out);
 __attribute__((weak)) bool waypointSet(uint8_t number, const waypoint_t *wp);
 __attribute__((weak)) bool waypointListValid(void);
 __attribute__((weak)) uint16_t waypointCount(void);
+__attribute__((weak)) bool loadNonVolatileWaypointList(bool clearIfLoaded);
+__attribute__((weak)) bool saveNonVolatileWaypointList(void);
 uint16_t rxConfigMincheck(void) __attribute__((weak));
 void rxConfigSetMincheck(uint16_t mincheck) __attribute__((weak));
 
@@ -172,6 +174,8 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP2_INAV_OSD_SET_PREFERENCES 0x2017
 
 #define MSP_FC_WP                     118
+#define MSP_FC_WP_MISSION_LOAD         18
+#define MSP_FC_WP_MISSION_SAVE         19
 #define MSP2_BLACKBOX_CONFIG          0x201A
 #define MSP_FC_SET_NAV_POSHOLD         13
 #define MSP_FC_SET_POSITION_ESTIMATION_CONFIG 17
@@ -4079,6 +4083,18 @@ static int handleSetPositionEstimation(const mspPacket_t *request,
     return 0;
 }
 
+#ifndef USE_FW_AUTOLAND
+/*
+ * P10 owns the fixed-wing autoland state.  Until it lands this is the compiled
+ * no-op stand-in for the hook iNav calls from the MSP_SET_WP path
+ * (fc_msp.c:2826-2837); the call site stays in place for the P10 build.
+ */
+static void resetFwAutolandApproach(int8_t approachIndex)
+{
+    (void)approachIndex;
+}
+#endif
+
 /*
  * MSP_SET_WP (209), iNav fc_msp.c:2814-2845: the 21-byte payload is parsed in
  * order and handed to setWaypoint().  iNav rejects a normal mission write only
@@ -4107,7 +4123,54 @@ static int handleSetWp(const mspPacket_t *request, uint8_t *reply,
     wp.p2 = readI16(&payload[16]);
     wp.p3 = readI16(&payload[18]);
     wp.flag = payload[20];
-    return waypointSet(payload[0], &wp) ? 0 : -1;
+    if (!waypointSet(payload[0], &wp)) {
+        return -1;
+    }
+
+#ifdef USE_FW_AUTOLAND
+    {
+        static uint8_t mmIdx;
+        const uint8_t fwApproachStartIdx = 8;
+
+        if (payload[0] == 0U) {
+            mmIdx = 0;
+        } else if (wp.flag == NAV_WP_FLAG_LAST) {
+            mmIdx++;
+        }
+        resetFwAutolandApproach((int8_t)(fwApproachStartIdx + mmIdx));
+    }
+#else
+    resetFwAutolandApproach(-1);
+#endif
+    return 0;
+}
+
+/*
+ * MSP_WP_MISSION_LOAD (18) and MSP_WP_MISSION_SAVE (19), iNav fc_msp.c:3068-
+ * 3080.  The payload is exactly one byte, the reserved mission id: it is read
+ * (and ignored) and every other length is an error.  A false list result maps
+ * to MSP_RESULT_ERROR.
+ */
+static int handleMissionLoad(const mspPacket_t *request, uint8_t *reply,
+                             int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 1 || loadNonVolatileWaypointList == NULL) {
+        return -1;
+    }
+    return loadNonVolatileWaypointList(false) ? 0 : -1;
+}
+
+static int handleMissionSave(const mspPacket_t *request, uint8_t *reply,
+                             int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 1 || saveNonVolatileWaypointList == NULL) {
+        return -1;
+    }
+    return saveNonVolatileWaypointList() ? 0 : -1;
 }
 
 static int handleSetRadarPos(const mspPacket_t *request, uint8_t *reply,
@@ -5635,6 +5698,10 @@ static const mspFcCommand_t s_commands[] = {
      "MSP_SET_POSITION_ESTIMATION_CONFIG", 0, NULL, NULL,
      handleSetPositionEstimation},
     {MSP_FC_SET_WP, "MSP_SET_WP", 0, NULL, NULL, handleSetWp},
+    {MSP_FC_WP_MISSION_LOAD, "MSP_WP_MISSION_LOAD", 0, NULL, NULL,
+     handleMissionLoad},
+    {MSP_FC_WP_MISSION_SAVE, "MSP_WP_MISSION_SAVE", 0, NULL, NULL,
+     handleMissionSave},
     {MSP2_COMMON_SET_RADAR_POS, "MSP2_COMMON_SET_RADAR_POS", 0, NULL, NULL,
      handleSetRadarPos},
     {MSP2_INAV_SET_MC_BRAKING, "MSP2_INAV_SET_MC_BRAKING", 0, NULL, NULL,

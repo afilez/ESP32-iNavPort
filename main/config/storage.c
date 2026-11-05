@@ -8,17 +8,18 @@
  *   8  uint32 CRC32 of the payload
  *  12  payload (version 19+):
  *        u16 legacyLen, the legacy segment below, u32 CRC of that segment,
- *        then sixteen PG blocks as {id u8, ver u8, len u16, crc32 u32} + data
- *        (version 23 adds the rc controls block under id 25, version 21 adds
- *        the OSD layouts block under id 57; a version 20 blob carries fourteen
- *        blocks and the absent blocks reset to factory)
+ *        then seventeen PG blocks as {id u8, ver u8, len u16, crc32 u32} + data
+ *        (version 24 adds the waypoint mission block under id 58, version 23
+ *        adds the rc controls block under id 25, version 21 adds the OSD
+ *        layouts block under id 57; a version 20 blob carries fourteen blocks
+ *        and the absent blocks reset to factory)
  *
  * The legacy segment is the version 16 payload: one int32 per parameter in
  * table order, the 64 logic-condition records (14 bytes each, index order),
  * the 750-byte r65b LED strip block, the 32-byte serialConfig block and the
  * 12-byte r73 rx2 block, then the 336-byte legacy MSP config block.
  *
- * The loader accepts 23, 22, 21, 20 and 19.  Versions 9..18 are discarded
+ * The loader accepts 24, 23, 22, 21, 20 and 19.  Versions 9..18 are discarded
  * wholesale: the parameters, PG blocks and the receiver input block all reset
  * to factory defaults and the discard is counted in the error and block-reset
  * counters.
@@ -34,6 +35,7 @@
 #include "fc/logic_conditions.h"
 #include "hal_storage.h"
 #include "led/led_config.h"
+#include "nav/mission.h"
 #include "param.h"
 #include "platform.h"
 #include "port_config.h"
@@ -56,8 +58,8 @@ _Static_assert(STORAGE_HEADER_SIZE + STORAGE_V20_PAYLOAD_MAX <= STORAGE_BLOB_MAX
                "v20 payload exceeds blob");
 _Static_assert(STORAGE_HEADER_SIZE + STORAGE_V21_PAYLOAD_MAX <= STORAGE_BLOB_MAX,
                "v21 payload exceeds blob");
-_Static_assert(STORAGE_PG_WIRE_BYTES == 3077u,
-               "sixteen PG blocks must occupy 2949 + 16*8 bytes");
+_Static_assert(STORAGE_PG_WIRE_BYTES == 3385u,
+               "seventeen PG blocks must occupy 3249 + 17*8 bytes");
 
 static uint8_t s_blob[STORAGE_BLOB_MAX];
 static bool s_initialized;
@@ -170,6 +172,10 @@ static const storagePgBlock_t s_pgBlocks[STORAGE_PG_BLOCK_COUNT] = {
      * 57 is unassigned in iNav 6.0 parameter_group_ids.h (56 -> 4095). */
     {57, OSD_LAYOUTS_BLOB_SIZE, 0, osdLayoutsStorageBlob,
      osdLayoutsStorageLoad, osdLayoutsReset},
+    /* PG_WAYPOINT_MISSION_STORAGE is 1007, which cannot fit the 1-byte wire
+     * id; 58 is unassigned in iNav 8.0 parameter_group_ids.h (56 -> 1000). */
+    {58, WAYPOINT_MISSION_BLOB_SIZE, 0, waypointMissionStorageBlob,
+     waypointMissionStorageLoad, waypointMissionReset},
 };
 
 static uint16_t fullPayloadLength(void)
@@ -617,6 +623,7 @@ static bool rejectLoad(void)
     mspLegacyConfigInit();
     portConfigInit();
     pgResetAll();
+    waypointMissionReset();
     return false;
 }
 
@@ -652,6 +659,7 @@ bool storageLoad(void)
         mspLegacyConfigInit();
         portConfigInit();
         pgResetAll();
+        waypointMissionReset();
         return true;
     }
     if ((size_t)read != len || len < STORAGE_HEADER_SIZE) {
@@ -677,6 +685,7 @@ bool storageLoad(void)
     }
 
     if (version != STORAGE_VERSION &&
+        version != STORAGE_VERSION_V23 &&
         version != STORAGE_VERSION_V22 &&
         version != STORAGE_VERSION_V21 &&
         version != STORAGE_VERSION_OSD_LAYOUTS &&

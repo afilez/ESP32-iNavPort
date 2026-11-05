@@ -20,6 +20,7 @@
 #include "mock_ws2812.h"
 #include "nav/nmea.h"
 #include "fc/legacy_config.h"
+#include "nav/mission.h"
 #include "nav/position.h"
 #include "nav/waypoint.h"
 #include "pwm/output_slot.h"
@@ -625,6 +626,7 @@ void setUp(void)
     hilInit();
     logicConditionsInit();
     waypointInit();
+    waypointMissionReset();
     TEST_ASSERT_TRUE(paramInit());
     memset(&systemConfig, 0, sizeof(systemConfig));
     memset(batteryProfiles, 0, sizeof(batteryProfiles));
@@ -6420,6 +6422,95 @@ static void test_wp_getinfo_reports_count_and_validity(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(three, reply, 4);
 }
 
+/*
+ * MSP_WP_MISSION_SAVE (19) copies the live list into the stored records;
+ * MSP_WP_MISSION_LOAD (18) restores them, so a RAM edit between the two is
+ * discarded.  The mission id byte is reserved and ignored.
+ */
+static void test_mission_save_then_load_round_trip(void)
+{
+    waypoint_t list[3];
+    waypoint_t changed;
+    waypoint_t got;
+    uint8_t missionId = 0;
+    uint8_t reply[8];
+
+    memset(list, 0, sizeof(list));
+    list[0].lat = 1000;
+    list[0].lon = 2000;
+    list[0].alt = 3000;
+    list[0].action = NAV_WP_ACTION_WAYPOINT;
+    list[1].lat = 4000;
+    list[1].lon = 5000;
+    list[1].alt = 6000;
+    list[1].action = NAV_WP_ACTION_HOLD_TIME;
+    list[2].lat = 7000;
+    list[2].lon = 8000;
+    list[2].alt = 9000;
+    list[2].action = NAV_WP_ACTION_WAYPOINT;
+    list[2].flag = NAV_WP_FLAG_LAST;
+    TEST_ASSERT_TRUE(waypointLoad(list, 3U));
+
+    TEST_ASSERT_EQUAL_INT(0, runRequest(19, &missionId, 1, reply,
+                                       sizeof(reply)));
+
+    memset(&changed, 0, sizeof(changed));
+    changed.lat = 4242;
+    changed.action = NAV_WP_ACTION_WAYPOINT;
+    changed.flag = NAV_WP_FLAG_LAST;
+    TEST_ASSERT_TRUE(waypointSet(1U, &changed));
+    TEST_ASSERT_TRUE(waypointGet(1U, &got));
+    TEST_ASSERT_EQUAL_INT32(4242, got.lat);
+
+    TEST_ASSERT_EQUAL_INT(0, runRequest(18, &missionId, 1, reply,
+                                       sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT16(3U, waypointCount());
+    TEST_ASSERT_TRUE(waypointGet(1U, &got));
+    TEST_ASSERT_EQUAL_MEMORY(&list[0], &got, sizeof(got));
+    TEST_ASSERT_TRUE(waypointGet(2U, &got));
+    TEST_ASSERT_EQUAL_MEMORY(&list[1], &got, sizeof(got));
+    TEST_ASSERT_TRUE(waypointGet(3U, &got));
+    TEST_ASSERT_EQUAL_MEMORY(&list[2], &got, sizeof(got));
+}
+
+static void test_mission_commands_reject_wrong_payload_length(void)
+{
+    uint8_t missionId[2] = {0, 0};
+    uint8_t reply[8];
+
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(18, NULL, 0, reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(18, missionId, 2, reply,
+                                        sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(19, NULL, 0, reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(19, missionId, 2, reply,
+                                        sizeof(reply)));
+    TEST_ASSERT_FALSE(loadNonVolatileWaypointList(false));
+    TEST_ASSERT_EQUAL_UINT16(0U, waypointCount());
+}
+
+/*
+ * Without USE_FW_AUTOLAND the resetFwAutolandApproach() call site
+ * (fc_msp.c:2826-2837) resolves to the compiled no-op: the mission list is
+ * exactly what setWaypoint() stored and no extra point appears.
+ */
+static void test_set_wp_autoland_hook_is_a_noop(void)
+{
+    uint8_t payload[21];
+    uint8_t reply[64];
+    waypoint_t got;
+
+    buildWaypointRecord(payload, 1, NAV_WP_ACTION_WAYPOINT, 100U, 200U, 300U,
+                        0U, 0U, 0U, NAV_WP_FLAG_LAST);
+    TEST_ASSERT_EQUAL_INT(0, runRequest(0xD1, payload, 21, reply,
+                                       sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT16(1U, waypointCount());
+    TEST_ASSERT_TRUE(waypointGet(1U, &got));
+    TEST_ASSERT_EQUAL_INT32(100, got.lat);
+    TEST_ASSERT_EQUAL_HEX8(NAV_WP_FLAG_LAST, got.flag);
+    TEST_ASSERT_FALSE(waypointHolding());
+    TEST_ASSERT_FALSE(waypointGet(2U, &got));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -6544,6 +6635,9 @@ int main(void)
     RUN_TEST(test_set_wp_while_armed_acks_and_stores);
     RUN_TEST(test_set_wp_rejects_invalid_without_state_change);
     RUN_TEST(test_wp_getinfo_reports_count_and_validity);
+    RUN_TEST(test_mission_save_then_load_round_trip);
+    RUN_TEST(test_mission_commands_reject_wrong_payload_length);
+    RUN_TEST(test_set_wp_autoland_hook_is_a_noop);
     RUN_TEST(test_inav_set_servo_mixer_rejects_invalid);
     RUN_TEST(test_select_mixer_profile_switches_apply_path);
     RUN_TEST(test_select_mixer_profile_rejects_bad_request);
