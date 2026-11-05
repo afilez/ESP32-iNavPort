@@ -577,6 +577,409 @@ static void test_controller_type_explicit_value_is_used_as_is(void)
                                               PLATFORM_AIRPLANE));
 }
 
+/*
+ * P5 floating-point reference of iNav flight/pid.c:444-470,531-541,753-790,
+ * 791-819.  The gains are iNav's wire gains divided by their fixed-point
+ * multipliers and then mapped from the +-500 mixer domain into this project's
+ * loop domain (full authority = limit), exactly like the production code.
+ */
+typedef struct {
+    double kP, kI, kD, kFF;
+} refGains_t;
+
+static double refGaussian(double x, double width)
+{
+    const double sigma = width / 2.35482;
+
+    return exp(-(x * x) / (2.0 * sigma * sigma));
+}
+
+static void refGains(refGains_t *out, double wireP, double wireI, double wireD,
+                     double wireFF, double limit, double tpa)
+{
+    out->kP = wireP / 31.0 * tpa * limit / 500.0;
+    out->kI = wireI / 4.0 * tpa * limit / 500.0;
+    out->kD = wireD / 1905.0 * tpa * limit / 500.0;
+    out->kFF = wireFF / 31.0 * tpa * limit / 500.0;
+}
+
+typedef struct {
+    double integ;
+} refState_t;
+
+static void test_piff_matches_the_float_reference(void)
+{
+    pidState_t state;
+    pidTerms_t terms;
+    pidFixedWingGains_t gains;
+    pidFixedWingRateConfig_t config;
+    refState_t refState = { 0.0 };
+    refGains_t ref;
+
+    memset(&state, 0, sizeof(state));
+    terms.P = pidGainFromWire(50);
+    terms.I = pidGainFromWire(10);
+    terms.D = pidGainFromWire(5);
+    terms.FF = pidGainFromWire(20);
+    pidStateReset(&state);
+    pidStateSetLimit(&state, Q16(45.0));
+
+    pidFixedWingGainsUpdate(&gains, &terms, Q16(45.0), Q16(1.0));
+    memset(&config, 0, sizeof(config));
+    config.maxRate = Q16(200.0);
+    config.itermLockTimeMaxMs = 500;
+    config.itermLockRateLimit = 40;
+    config.itermLockEngageThreshold = 10;
+    config.itermLimitPercent = 33;
+    refGains(&ref, 50.0, 10.0, 5.0, 20.0, 45.0, 1.0);
+
+    /*
+     * Pinned iNav values (float, loop domain): first step with
+     * rateTarget 20 deg/s, rate 5 deg/s, dt 10 ms, attenuation 0.8408964.
+     *   P 1.830984  I 0.028380  D -0.099318  FF 1.161290 -> 2.921336
+     */
+    {
+        double got = toD(pidApplyFixedWingRateController(
+            &state, &gains, Q16(20.0), Q16(5.0), 10000, 1000, &config));
+
+        assertNear(got, 2.921336, 0.01, "first PIFF step vs pinned iNav value");
+    }
+
+    /* Five steps against the double reference (rate ramps 5..13 deg/s). */
+    {
+        double prevRate = 0.0;
+
+        pidStateReset(&state);
+        refState.integ = 0.0;
+        for (int i = 0; i < 5; i++) {
+            double rate = 5.0 + 2.0 * i;
+            double got;
+            double want = 0.0;
+            double error = 20.0 - rate;
+            double a = refGaussian(20.0, 80.0);
+            double p;
+            double d;
+            double ff;
+            double r;
+
+            refState.integ += error * ref.kI * 0.01 * a;
+            p = error * ref.kP * a;
+            d = (prevRate - rate) * ref.kD / 0.01 * a;
+            ff = 20.0 * ref.kFF;
+            r = p + ff + refState.integ + d;
+            want = r > 45.0 ? 45.0 : (r < -45.0 ? -45.0 : r);
+            got = toD(pidApplyFixedWingRateController(
+                &state, &gains, Q16(20.0), Q16(rate), 10000, 1000, &config));
+            assertNear(got, want, 0.02, "PIFF step vs float reference");
+            prevRate = rate;
+        }
+    }
+}
+
+static void test_tpa_follows_the_breakpoint_curve(void)
+{
+    pidFixedWingTpaConfig_t config;
+
+    memset(&config, 0, sizeof(config));
+    config.tpaRate = 100;
+    config.tpaBreakpoint = 1500;
+    config.throttleIdle = 1100;
+    config.armed = true;
+
+    /* iNav pid.c:453-458: 0.5 + (bp - idle) / (throttle - idle) / 2. */
+    assertNear(toD(pidFixedWingTPAFactor(&config, 1500)), 1.0, 1e-4,
+               "TPA at the breakpoint");
+    assertNear(toD(pidFixedWingTPAFactor(&config, 1700)), 0.8333333, 1e-4,
+               "TPA above the breakpoint");
+    assertNear(toD(pidFixedWingTPAFactor(&config, 1300)), 1.5, 1e-4,
+               "TPA below the breakpoint");
+    assertNear(toD(pidFixedWingTPAFactor(&config, 1100)), 2.0, 1e-4,
+               "TPA at idle is the 2.0 clamp");
+    assertNear(toD(pidFixedWingTPAFactor(&config, 900)), 2.0, 1e-4,
+               "TPA below idle is the 2.0 clamp");
+
+    /* The configured percentage attenuates the curve around 1.0. */
+    config.tpaRate = 50;
+    assertNear(toD(pidFixedWingTPAFactor(&config, 1700)), 0.9166667, 1e-4,
+               "half TPA above the breakpoint");
+    assertNear(toD(pidFixedWingTPAFactor(&config, 1300)), 1.25, 1e-4,
+               "half TPA below the breakpoint");
+}
+
+static void test_tpa_is_one_when_disabled_disarmed_or_autotune(void)
+{
+    pidFixedWingTpaConfig_t config;
+
+    memset(&config, 0, sizeof(config));
+    config.tpaRate = 100;
+    config.tpaBreakpoint = 1500;
+    config.throttleIdle = 1100;
+    config.armed = true;
+
+    config.tpaRate = 0;
+    assertNear(toD(pidFixedWingTPAFactor(&config, 1700)), 1.0, 1e-6,
+               "tpa_rate 0 disables TPA");
+    config.tpaRate = 100;
+
+    config.armed = false;
+    assertNear(toD(pidFixedWingTPAFactor(&config, 1700)), 1.0, 1e-6,
+               "disarmed disables TPA");
+    config.armed = true;
+
+    config.autoTune = true;
+    assertNear(toD(pidFixedWingTPAFactor(&config, 1700)), 1.0, 1e-6,
+               "AUTO TUNE disables TPA");
+    config.autoTune = false;
+
+    config.tpaBreakpoint = 1100;
+    assertNear(toD(pidFixedWingTPAFactor(&config, 1700)), 1.0, 1e-6,
+               "breakpoint at idle disables TPA");
+}
+
+static void test_gain_update_scales_by_the_multipliers_and_tpa(void)
+{
+    pidTerms_t terms;
+    pidFixedWingGains_t gains;
+
+    terms.P = pidGainFromWire(50);
+    terms.I = pidGainFromWire(10);
+    terms.D = pidGainFromWire(5);
+    terms.FF = pidGainFromWire(20);
+
+    pidFixedWingGainsUpdate(&gains, &terms, Q16(45.0), Q16(0.5));
+    assertNear(toD(gains.kP), 50.0 / 31.0 * 0.5 * 45.0 / 500.0, 2e-4,
+               "kP wire/multiplier*tpa*limit/500");
+    assertNear(toD(gains.kI), 10.0 / 4.0 * 0.5 * 45.0 / 500.0, 2e-4, "kI");
+    assertNear(toD(gains.kD), 5.0 / 1905.0 * 0.5 * 45.0 / 500.0, 2e-5, "kD");
+    assertNear(toD(gains.kFF), 20.0 / 31.0 * 0.5 * 45.0 / 500.0, 2e-4, "kFF");
+}
+
+static void test_ff_term_moves_the_output(void)
+{
+    pidState_t state;
+    pidTerms_t terms;
+    pidFixedWingGains_t gains;
+    pidFixedWingRateConfig_t config;
+    q16_t first;
+    q16_t second;
+
+    memset(&state, 0, sizeof(state));
+    memset(&config, 0, sizeof(config));
+    terms.P = 0;
+    terms.I = 0;
+    terms.D = 0;
+    terms.FF = pidGainFromWire(100);
+    pidStateReset(&state);
+    pidStateSetLimit(&state, Q16(45.0));
+    config.maxRate = Q16(200.0);
+    config.itermLockRateLimit = 100;
+
+    pidFixedWingGainsUpdate(&gains, &terms, Q16(45.0), Q16(1.0));
+    first = pidApplyFixedWingRateController(&state, &gains, Q16(20.0), 0,
+                                            10000, 1000, &config);
+    second = pidApplyFixedWingRateController(&state, &gains, Q16(40.0), 0,
+                                             10000, 1000, &config);
+    assertNear(toD(first), 100.0 / 31.0 * 45.0 / 500.0 * 20.0, 0.01,
+               "FF at 20 deg/s");
+    assertNear(toD(second), 100.0 / 31.0 * 45.0 / 500.0 * 40.0, 0.01,
+               "FF at 40 deg/s");
+    TEST_ASSERT_TRUE(second != first);
+}
+
+static void test_d_acts_on_the_measurement_only(void)
+{
+    pidState_t state;
+    pidTerms_t terms;
+    pidFixedWingGains_t gains;
+    pidFixedWingRateConfig_t config;
+    q16_t first;
+    q16_t second;
+
+    memset(&state, 0, sizeof(state));
+    memset(&config, 0, sizeof(config));
+    terms.P = 0;
+    terms.I = 0;
+    terms.D = pidGainFromWire(100);
+    terms.FF = 0;
+    pidStateReset(&state);
+    pidStateSetLimit(&state, Q16(45.0));
+    config.maxRate = Q16(200.0);
+    config.itermLockRateLimit = 100;
+
+    pidFixedWingGainsUpdate(&gains, &terms, Q16(45.0), Q16(1.0));
+    first = pidApplyFixedWingRateController(&state, &gains, 0, Q16(5.0),
+                                            10000, 1000, &config);
+    /* Same measured rate, a 100 deg/s setpoint step: no D kick. */
+    second = pidApplyFixedWingRateController(&state, &gains, Q16(100.0),
+                                             Q16(5.0), 10000, 1000, &config);
+    TEST_ASSERT_TRUE(first < 0);
+    TEST_ASSERT_EQUAL_INT32(0, second);
+}
+
+static void test_piff_iterm_freezes_while_the_antiwindup_flag_is_active(void)
+{
+    pidState_t state;
+    pidTerms_t terms;
+    pidFixedWingGains_t gains;
+    pidFixedWingRateConfig_t config;
+    q16_t frozen;
+
+    memset(&state, 0, sizeof(state));
+    memset(&config, 0, sizeof(config));
+    terms.P = 0;
+    terms.I = pidGainFromWire(100);
+    terms.D = 0;
+    terms.FF = 0;
+    pidStateReset(&state);
+    pidStateSetLimit(&state, Q16(45.0));
+    config.maxRate = Q16(200.0);
+    config.itermLockRateLimit = 100;
+    config.itermLimitPercent = 0;
+    pidFixedWingGainsUpdate(&gains, &terms, Q16(45.0), Q16(1.0));
+
+    pidApplyFixedWingRateController(&state, &gains, 0, Q16(-10.0), 10000,
+                                    1000, &config);
+    pidApplyFixedWingRateController(&state, &gains, 0, Q16(-10.0), 10000,
+                                    1000, &config);
+    TEST_ASSERT_TRUE(state.integ > 0);
+    frozen = state.integ;
+    TEST_ASSERT_EQUAL_INT32(frozen, state.integLimit);
+
+    pidStateSetItermLimitActive(&state, true);
+    for (int i = 0; i < 5; i++) {
+        pidApplyFixedWingRateController(&state, &gains, 0, Q16(-10.0), 10000,
+                                        1000, &config);
+    }
+    TEST_ASSERT_EQUAL_INT32(frozen, state.integ);
+
+    pidStateSetItermLimitActive(&state, false);
+    pidApplyFixedWingRateController(&state, &gains, 0, Q16(-10.0), 10000,
+                                    1000, &config);
+    TEST_ASSERT_TRUE(state.integ > frozen);
+}
+
+static void test_iterm_limit_percent_clamps_at_33_percent(void)
+{
+    pidState_t state;
+    pidTerms_t terms;
+    pidFixedWingGains_t gains;
+    pidFixedWingRateConfig_t config;
+    const q16_t itermLimit = Q16(14.85);
+
+    memset(&state, 0, sizeof(state));
+    memset(&config, 0, sizeof(config));
+    terms.P = 0;
+    terms.I = pidGainFromWire(255);
+    terms.D = 0;
+    terms.FF = 0;
+    pidStateReset(&state);
+    pidStateSetLimit(&state, Q16(45.0));
+    config.maxRate = Q16(200.0);
+    config.itermLockRateLimit = 100;
+    config.itermLimitPercent = 33;
+    pidFixedWingGainsUpdate(&gains, &terms, Q16(45.0), Q16(1.0));
+
+    for (int i = 0; i < 100; i++) {
+        pidApplyFixedWingRateController(&state, &gains, 0, Q16(-10.0),
+                                        10000, 1000, &config);
+    }
+    TEST_ASSERT_INT32_WITHIN(1, itermLimit, state.integ);
+    assertNear(toD(pidApplyFixedWingRateController(&state, &gains, 0,
+                                                   Q16(-10.0), 10000, 1000,
+                                                   &config)),
+               14.85, 1e-3, "I term clamped at 33 percent of the sum limit");
+
+    /* 0 disables the clamp; the output still saturates at the axis limit. */
+    config.itermLimitPercent = 0;
+    for (int i = 0; i < 200; i++) {
+        (void)pidApplyFixedWingRateController(&state, &gains, 0, Q16(-10.0),
+                                              10000, 1000, &config);
+    }
+    TEST_ASSERT_TRUE(state.integ > itermLimit);
+    TEST_ASSERT_EQUAL_INT32(Q16(45.0),
+                            pidApplyFixedWingRateController(&state, &gains, 0,
+                                                            Q16(-10.0), 10000,
+                                                            1000, &config));
+}
+
+static void test_fw_rate_attenuation_follows_the_gaussian(void)
+{
+    pidState_t state;
+    pidTerms_t terms;
+    pidFixedWingGains_t gains;
+    pidFixedWingRateConfig_t config;
+
+    memset(&state, 0, sizeof(state));
+    memset(&config, 0, sizeof(config));
+    terms.P = pidGainFromWire(100);
+    terms.I = 0;
+    terms.D = 0;
+    terms.FF = 0;
+    pidStateReset(&state);
+    pidStateSetLimit(&state, Q16(45.0));
+    config.maxRate = Q16(200.0);
+    config.itermLockTimeMaxMs = 500;
+    config.itermLockRateLimit = 40;
+    config.itermLockEngageThreshold = 10;
+    pidFixedWingGainsUpdate(&gains, &terms, Q16(45.0), Q16(1.0));
+
+    /* At zero rate target the Gaussian is 1.0: no attenuation. */
+    (void)pidApplyFixedWingRateController(&state, &gains, 0, 0, 10000, 1000,
+                                          &config);
+    assertNear(toD(state.attenuation.aP), 1.0, 1e-3, "aP at centre");
+    assertNear(toD(state.attenuation.aD), 1.0, 1e-3, "aD at centre");
+
+    /* At max rate the width is 40 % of it: the Gaussian is essentially 0. */
+    (void)pidApplyFixedWingRateController(&state, &gains, Q16(200.0), 0,
+                                          10000, 1000, &config);
+    TEST_ASSERT_TRUE(state.attenuation.aP < 0.01);
+    TEST_ASSERT_TRUE(state.attenuation.aD < 0.01);
+}
+
+static void test_fw_iterm_lock_needs_error_and_a_recent_stick_move(void)
+{
+    pidState_t state;
+    pidTerms_t terms;
+    pidFixedWingGains_t gains;
+    pidFixedWingRateConfig_t config;
+
+    memset(&state, 0, sizeof(state));
+    memset(&config, 0, sizeof(config));
+    terms.P = 0;
+    terms.I = pidGainFromWire(100);
+    terms.D = 0;
+    terms.FF = 0;
+    pidStateReset(&state);
+    pidStateSetLimit(&state, Q16(45.0));
+    config.maxRate = Q16(200.0);
+    config.itermLockTimeMaxMs = 500;
+    config.itermLockRateLimit = 40;
+    config.itermLockEngageThreshold = 10;
+    config.itermLimitPercent = 0;
+    pidFixedWingGainsUpdate(&gains, &terms, Q16(45.0), Q16(1.0));
+
+    /* Large target and large error in the same tick: lock engages (aI = 0). */
+    (void)pidApplyFixedWingRateController(&state, &gains, Q16(100.0), 0,
+                                          10000, 1000, &config);
+    TEST_ASSERT_EQUAL_INT32(0, state.attenuation.aI);
+    TEST_ASSERT_TRUE(state.integ == 0);
+
+    /* Error above threshold but the target never crossed 20 % of max rate. */
+    pidStateReset(&state);
+    (void)pidApplyFixedWingRateController(&state, &gains, Q16(10.0),
+                                          Q16(-20.0), 10000, 1000, &config);
+    TEST_ASSERT_TRUE(state.attenuation.aI > 0);
+
+    /* Error below threshold clears the lock timer. */
+    pidStateReset(&state);
+    (void)pidApplyFixedWingRateController(&state, &gains, Q16(100.0), 0,
+                                          10000, 1000, &config);
+    TEST_ASSERT_EQUAL_INT32(0, state.attenuation.aI);
+    (void)pidApplyFixedWingRateController(&state, &gains, Q16(10.0), 0,
+                                          10000, 2000, &config);
+    TEST_ASSERT_TRUE(state.attenuation.aI > 0);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -604,5 +1007,15 @@ int main(void)
     RUN_TEST(test_iterm_mixer_unit_conversion_is_the_full_scale);
     RUN_TEST(test_controller_type_auto_selects_by_platform);
     RUN_TEST(test_controller_type_explicit_value_is_used_as_is);
+    RUN_TEST(test_piff_matches_the_float_reference);
+    RUN_TEST(test_tpa_follows_the_breakpoint_curve);
+    RUN_TEST(test_tpa_is_one_when_disabled_disarmed_or_autotune);
+    RUN_TEST(test_gain_update_scales_by_the_multipliers_and_tpa);
+    RUN_TEST(test_ff_term_moves_the_output);
+    RUN_TEST(test_d_acts_on_the_measurement_only);
+    RUN_TEST(test_piff_iterm_freezes_while_the_antiwindup_flag_is_active);
+    RUN_TEST(test_iterm_limit_percent_clamps_at_33_percent);
+    RUN_TEST(test_fw_rate_attenuation_follows_the_gaussian);
+    RUN_TEST(test_fw_iterm_lock_needs_error_and_a_recent_stick_move);
     return UNITY_END();
 }

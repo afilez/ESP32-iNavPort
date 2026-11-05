@@ -3,6 +3,8 @@
 #include <string.h>
 
 #include "config/param.h"
+#include "config/pg.h"
+#include "sensors/battery.h"
 
 /*
  * min_command / max_throttle are owned by the C1 table (E5); the legacy fields
@@ -342,4 +344,31 @@ bool mspLegacyConfigStorageLoad(const uint8_t *in, size_t length)
         s_config.advancedConfig[i] = getU8(&in[o++]);
     }
     return o == MSP_LEGACY_CONFIG_BLOB_SIZE;
+}
+
+uint16_t getThrottleIdleValue(void)
+{
+    int32_t minCommand = throttleParamOr("min_command",
+                                         LEGACY_MIN_COMMAND_DEFAULT);
+    int32_t maxThrottle = throttleParamOr("max_throttle",
+                                          LEGACY_MAX_THROTTLE_DEFAULT);
+    int32_t idle;
+    uint8_t index = systemConfig.current_battery_profile_index;
+
+    if (index >= MAX_BATTERY_PROFILE_COUNT) {
+        index = 0;
+    }
+    if (maxThrottle <= minCommand) {
+        maxThrottle = minCommand + 1;
+    }
+    idle = minCommand +
+           (int32_t)((float)(maxThrottle - minCommand) / 100.0f *
+                     batteryProfiles[index].motor.throttleIdle);
+    if (idle < 0) {
+        return 0;
+    }
+    if (idle > (int32_t)UINT16_MAX) {
+        return UINT16_MAX;
+    }
+    return (uint16_t)idle;
 }

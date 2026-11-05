@@ -469,6 +469,11 @@ const paramDefault_t g_paramDefaults[] = {
     { "servo_autotrim_rotation_limit", PARAM_DEF_U8, 15, 1, 60, "deg/s" },
     /* iNav 8.0 settings.yaml:2434-2438 pid_type; AUTO is enum index 3. */
     { "pid_type",            PARAM_DEF_U8,  3,     0,     3,     "-" },
+    /* iNav 8.0 settings.yaml:2478-2493 and :2197-2200, PG_PID_PROFILE. */
+    { "fw_iterm_lock_time_max_ms", PARAM_DEF_U16, 500, 100, 1000, "ms" },
+    { "fw_iterm_lock_rate_threshold", PARAM_DEF_U8, 40, 10, 100, "%" },
+    { "fw_iterm_lock_engage_threshold", PARAM_DEF_U8, 10, 5, 25, "%" },
+    { "pid_iterm_limit_percent", PARAM_DEF_U16, 33, 0, 200, "%" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

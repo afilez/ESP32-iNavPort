@@ -506,6 +506,10 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("rx_min_usec", 885);
     expectedAppendSetLine("servo_autotrim_rotation_limit", 15);
     expectedAppendSetLine("pid_type", 3);
+    expectedAppendSetLine("fw_iterm_lock_time_max_ms", 500);
+    expectedAppendSetLine("fw_iterm_lock_rate_threshold", 40);
+    expectedAppendSetLine("fw_iterm_lock_engage_threshold", 10);
+    expectedAppendSetLine("pid_iterm_limit_percent", 33);
 }
 
 /*
@@ -2987,6 +2991,14 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("1", "60");
     expectedAppendParamLine("pid_type", 3);
     expectedAppendGetValues("NONE, PID, PIFF, AUTO");
+    expectedAppendParamLine("fw_iterm_lock_time_max_ms", 500);
+    expectedAppendGetRange("100", "1000");
+    expectedAppendParamLine("fw_iterm_lock_rate_threshold", 40);
+    expectedAppendGetRange("10", "100");
+    expectedAppendParamLine("fw_iterm_lock_engage_threshold", 10);
+    expectedAppendGetRange("5", "25");
+    expectedAppendParamLine("pid_iterm_limit_percent", 33);
+    expectedAppendGetRange("0", "200");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3447,6 +3459,10 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("rx_min_usec", 885);
     expectedAppendParamLine("servo_autotrim_rotation_limit", 15);
     expectedAppendParamLine("pid_type", 3);
+    expectedAppendParamLine("fw_iterm_lock_time_max_ms", 500);
+    expectedAppendParamLine("fw_iterm_lock_rate_threshold", 40);
+    expectedAppendParamLine("fw_iterm_lock_engage_threshold", 10);
+    expectedAppendParamLine("pid_iterm_limit_percent", 33);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3507,6 +3523,10 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("rx_min_usec = 885 750 2250\r\n");
     expectedAppend("servo_autotrim_rotation_limit = 15 1 60\r\n");
     expectedAppend("pid_type = AUTO\r\n");
+    expectedAppend("fw_iterm_lock_time_max_ms = 500 100 1000\r\n");
+    expectedAppend("fw_iterm_lock_rate_threshold = 40 10 100\r\n");
+    expectedAppend("fw_iterm_lock_engage_threshold = 10 5 25\r\n");
+    expectedAppend("pid_iterm_limit_percent = 33 0 200\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3976,6 +3996,10 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("rx_min_usec", 885);
     expectedAppendSetLine("servo_autotrim_rotation_limit", 15);
     expectedAppendSetLine("pid_type", 3);
+    expectedAppendSetLine("fw_iterm_lock_time_max_ms", 500);
+    expectedAppendSetLine("fw_iterm_lock_rate_threshold", 40);
+    expectedAppendSetLine("fw_iterm_lock_engage_threshold", 10);
+    expectedAppendSetLine("pid_iterm_limit_percent", 33);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();

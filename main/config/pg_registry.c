@@ -94,6 +94,13 @@
  *   2021 rx_bounds        INVENTED: rx_min_usec belongs to iNav PG_RX_CONFIG
  *                      (24) but is appended after the airmode run, so PG 24
  *                      cannot advertise it; the exact name lives here.
+ *   2023 pid_fw_iterm    INVENTED: the four PIFF/TPA settings belong to
+ *                      PG_PID_PROFILE (14), but they are appended after
+ *                      pid_type while the pid_* legacy mirrors sit mid-table.
+ *                      pid_iterm_limit_percent would prefix-match PG 14's
+ *                      "pid_" and split it, so the contiguous tail run gets
+ *                      an exact-name group; the longest token wins over the
+ *                      pid_ prefix.
  *
  * Prefix ownership follows iNav's setting -> PG mapping where a counterpart
  * exists: serialrx_* is PG_RX_CONFIG (settings.yaml:608,673-687), mode_operator
@@ -222,6 +229,15 @@ static const pgRegistryEntry_t s_groups[] = {
      * contiguous mirror run and pid_type gets its own range.
      */
     {2022, PG_REGISTRY_VERSION_LAYOUT, "pid_controller_type", "pid_type"},
+    /*
+     * The four PIFF/TPA settings are iNav PG_PID_PROFILE (14) data, but the
+     * append-only table puts them after pid_type while the pid_* mirrors sit
+     * mid-table.  pid_iterm_limit_percent would otherwise be claimed by PG
+     * 14's "pid_" prefix and split the group, so the whole contiguous tail run
+     * is listed here; the exact name beats the broader prefix.
+     */
+    {2023, PG_REGISTRY_VERSION_LAYOUT, "pid_fw_iterm",
+     "fw_iterm_lock_,pid_iterm_limit_percent"},
 };
 
 static int groupCount(void)

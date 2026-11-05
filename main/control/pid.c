@@ -52,6 +52,10 @@ void pidStateReset(pidState_t *state)
     state->prevMeasurement = 0;
     state->prevDterm = 0;
     state->integLimit = 0;
+    state->attenuation.aI = Q16_ONE;
+    state->attenuation.aP = Q16_ONE;
+    state->attenuation.aD = Q16_ONE;
+    state->attenuation.targetOverThresholdTimeMs = 0;
     state->itermLimitActive = false;
     state->initialised = true;
 }
@@ -218,4 +222,250 @@ int16_t pidRcCommandToAngle(int16_t stick, int16_t maxInclination)
         stick = 500;
     }
     return (int16_t)(((int32_t)stick * (int32_t)maxInclination) / 500);
+}
+
+/* iNav flight/pid.h:41-44 FP_PID_RATE_*_MULTIPLIER. */
+#define PID_FW_P_MULTIPLIER  31
+#define PID_FW_I_MULTIPLIER  4
+#define PID_FW_D_MULTIPLIER  1905
+#define PID_FW_FF_MULTIPLIER 31
+#define PID_FW_WIRE_SCALE    1000
+
+/* iNav flight/pid.c:455-459 TPA clamp and curve constants. */
+#define PID_FW_TPA_MIN_Q16    (Q16_ONE / 2)
+#define PID_FW_TPA_MAX_Q16    (2 * Q16_ONE)
+
+/* iNav flight/maths.c:544-548 sigma = width / 2.35482. */
+#define PID_FW_GAUSSIAN_TABLE_STEP 32 /* entries per unit width */
+#define PID_FW_GAUSSIAN_TABLE_LEN  73
+
+/*
+ * exp(-2.772588722239781 * (i / 32)^2) in Q16.16, the iNav gaussian of
+ * maths.c:544-548 normalised to attenuation(width / 2) = 0.5.  Linear
+ * interpolation between entries; the table ends where the curve is below
+ * 1e-5 (t = 2.25 width units).
+ */
+static const q16_t s_gaussianQ16[PID_FW_GAUSSIAN_TABLE_LEN] = {
+    65536, 65359, 64830, 63958, 62757, 61247, 59449, 57393,
+    55109, 52630, 49991, 47228, 44376, 41472, 38548, 35637,
+    32768, 29967, 27258, 24659, 22188, 19857, 17674, 15647,
+    13777, 12065, 10509, 9104, 7845, 6723, 5730, 4858,
+    4096, 3435, 2865, 2377, 1961, 1609, 1314, 1066,
+    861, 692, 552, 439, 347, 272, 213, 166,
+    128, 98, 75, 57, 43, 33, 24, 18,
+    13, 10, 7, 5, 4, 3, 2, 1,
+    1, 1, 0, 0, 0, 0, 0, 0,
+    0,
+};
+
+static int64_t pidAbs64(int64_t value)
+{
+    return value < 0 ? -value : value;
+}
+
+static q16_t pidSaturateI32(int64_t value)
+{
+    if (value > INT32_MAX) {
+        return INT32_MAX;
+    }
+    if (value < INT32_MIN) {
+        return INT32_MIN;
+    }
+    return (q16_t)value;
+}
+
+static q16_t pidGaussian(q16_t value, q16_t width)
+{
+    int64_t ratio;
+    int64_t position;
+    int64_t index;
+    int64_t fraction;
+    int64_t low;
+    int64_t high;
+
+    if (width <= 0) {
+        return value == 0 ? Q16_ONE : 0;
+    }
+    ratio = (int64_t)pidAbs64(value) * Q16_ONE / width;
+    position = ratio * PID_FW_GAUSSIAN_TABLE_STEP;
+    index = position >> 16;
+    if (index >= PID_FW_GAUSSIAN_TABLE_LEN - 1) {
+        return 0;
+    }
+    fraction = position - (index << 16);
+    low = s_gaussianQ16[index];
+    high = s_gaussianQ16[index + 1];
+    return (q16_t)(low + ((high - low) * fraction >> 16));
+}
+
+static q16_t pidFixedWingGain(q16_t term, q16_t limit, int32_t multiplier)
+{
+    int64_t scaled;
+
+    if (term == 0 || limit <= 0) {
+        return 0;
+    }
+    scaled = ((int64_t)term * limit) / Q16_ONE;
+    return (q16_t)(scaled * PID_FW_WIRE_SCALE / (500 * multiplier));
+}
+
+q16_t pidFixedWingTPAFactor(const pidFixedWingTpaConfig_t *config,
+                            uint16_t throttle)
+{
+    q16_t factor;
+    q16_t ratio;
+    q16_t attenuation;
+    int32_t idle;
+    int32_t span;
+    int32_t delta;
+    int32_t percent;
+
+    if (config == NULL || !config->armed || config->autoTune ||
+        config->tpaRate == 0 ||
+        config->tpaBreakpoint <= config->throttleIdle) {
+        return Q16_ONE;
+    }
+
+    idle = (int32_t)config->throttleIdle;
+    if ((int32_t)throttle > idle) {
+        span = (int32_t)throttle - idle;
+        delta = (int32_t)config->tpaBreakpoint - idle;
+        ratio = (q16_t)(((int64_t)delta * Q16_ONE) / span);
+        factor = (q16_t)(PID_FW_TPA_MIN_Q16 + ratio / 2);
+        if (factor < PID_FW_TPA_MIN_Q16) {
+            factor = PID_FW_TPA_MIN_Q16;
+        } else if (factor > PID_FW_TPA_MAX_Q16) {
+            factor = PID_FW_TPA_MAX_Q16;
+        }
+    } else {
+        factor = PID_FW_TPA_MAX_Q16;
+    }
+
+    percent = (int32_t)config->tpaRate * Q16_ONE / 100;
+    attenuation = Q16_ONE + q16Mul(factor - Q16_ONE, (q16_t)percent);
+    return attenuation;
+}
+
+void pidFixedWingGainsUpdate(pidFixedWingGains_t *gains,
+                             const pidTerms_t *terms, q16_t limit,
+                             q16_t tpaFactor)
+{
+    if (gains == NULL || terms == NULL) {
+        return;
+    }
+    gains->kP = q16Mul(pidFixedWingGain(terms->P, limit, PID_FW_P_MULTIPLIER),
+                       tpaFactor);
+    gains->kI = q16Mul(pidFixedWingGain(terms->I, limit, PID_FW_I_MULTIPLIER),
+                       tpaFactor);
+    gains->kD = q16Mul(pidFixedWingGain(terms->D, limit, PID_FW_D_MULTIPLIER),
+                       tpaFactor);
+    gains->kFF = q16Mul(pidFixedWingGain(terms->FF, limit, PID_FW_FF_MULTIPLIER),
+                        tpaFactor);
+}
+
+static void pidFixedWingRateAttenuation(pidState_t *state, q16_t rateTarget,
+                                        q16_t rateError,
+                                        const pidFixedWingRateConfig_t *config,
+                                        uint32_t nowMs)
+{
+    q16_t width;
+    q16_t engage;
+    q16_t stick;
+    q16_t damping;
+    bool errorThresholdReached;
+    bool lock;
+
+    width = (q16_t)(((int64_t)config->maxRate * config->itermLockRateLimit) /
+                    100);
+    damping = pidGaussian(rateTarget, width);
+
+    engage = (q16_t)(((int64_t)config->maxRate *
+                       config->itermLockEngageThreshold) / 100);
+    errorThresholdReached =
+        (q16_t)pidAbs64(rateError) > engage;
+
+    stick = (q16_t)(((int64_t)config->maxRate * 20) / 100);
+    if ((q16_t)pidAbs64(rateTarget) > stick) {
+        state->attenuation.targetOverThresholdTimeMs = nowMs;
+    }
+    if (!errorThresholdReached) {
+        state->attenuation.targetOverThresholdTimeMs = 0;
+    }
+
+    lock = errorThresholdReached &&
+           (uint32_t)(nowMs - state->attenuation.targetOverThresholdTimeMs) <
+               config->itermLockTimeMaxMs;
+
+    state->attenuation.aI = lock ? 0 : damping;
+    state->attenuation.aP = damping;
+    state->attenuation.aD = damping;
+}
+
+q16_t pidApplyFixedWingRateController(pidState_t *state,
+                                      const pidFixedWingGains_t *gains,
+                                      q16_t rateTarget, q16_t rate,
+                                      uint32_t dtUs, uint32_t nowMs,
+                                      const pidFixedWingRateConfig_t *config)
+{
+    int64_t pTerm;
+    int64_t dTerm = 0;
+    int64_t ffTerm;
+    int64_t iStep;
+    int64_t sum;
+    q16_t rateError;
+    q16_t limit;
+
+    if (state == NULL || gains == NULL || config == NULL) {
+        return 0;
+    }
+    if (!state->initialised) {
+        pidStateReset(state);
+    }
+    limit = pidLimit(state);
+    rateError = rateTarget - rate;
+
+    pidFixedWingRateAttenuation(state, rateTarget, rateError, config, nowMs);
+
+    pTerm = q16Mul(q16Mul(rateError, gains->kP), state->attenuation.aP);
+    ffTerm = q16Mul(rateTarget, gains->kFF);
+
+    if (dtUs == 0) {
+        return pidClampTerm(pTerm + state->integ, limit);
+    }
+    if (dtUs > PID_DT_MAX_US) {
+        dtUs = PID_DT_MAX_US;
+    }
+
+    if (gains->kD != 0) {
+        int64_t delta = (int64_t)state->prevMeasurement - rate;
+
+        dTerm = (delta * gains->kD) / Q16_ONE;
+        dTerm = dTerm * PID_US_PER_S / (int64_t)dtUs;
+        dTerm = q16Mul(pidSaturateI32(dTerm), state->attenuation.aD);
+    }
+
+    if (!state->itermLimitActive) {
+        iStep = q16Mul(rateError, gains->kI);
+        iStep = iStep * (int64_t)dtUs / PID_US_PER_S;
+        iStep = q16Mul((q16_t)iStep, state->attenuation.aI);
+        state->integ = pidSaturateI32((int64_t)state->integ + iStep);
+    }
+
+    if (state->itermLimitActive) {
+        state->integ = pidClampTerm(state->integ, state->integLimit);
+    } else {
+        state->integLimit = state->integ < 0 ? (q16_t)-state->integ
+                                             : state->integ;
+    }
+
+    if (config->itermLimitPercent != 0) {
+        q16_t itermLimit = (q16_t)(((int64_t)limit *
+                                    config->itermLimitPercent) / 100);
+
+        state->integ = pidClampTerm(state->integ, itermLimit);
+    }
+
+    sum = pTerm + ffTerm + dTerm + state->integ;
+    state->prevMeasurement = rate;
+    return pidClampTerm(sum, limit);
 }

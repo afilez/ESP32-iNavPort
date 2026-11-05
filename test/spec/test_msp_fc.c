@@ -3789,9 +3789,9 @@ static void test_pg_list_all_groups(void)
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 38 broadcastable groups: PG 25, the local rx_bounds group and PG 42 now
-     * add their appended settings as contiguous runs. */
-    TEST_ASSERT_EQUAL_INT(38 * 6, replyLen);
+    /* 39 broadcastable groups: the local pid_fw_iterm group owns the four
+     * appended PIFF/TPA settings, so PG 14's pid_* run is contiguous again. */
+    TEST_ASSERT_EQUAL_INT(39 * 6, replyLen);
 }
 
 static void test_pg_list_single_group(void)
@@ -3883,9 +3883,9 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 42 registered groups: 37 own parameters, rx_range,
+    /* 43 registered groups: 39 own parameters, rx_range,
      * logic_conditions, system_config and adjustment_ranges own none. */
-    TEST_ASSERT_EQUAL_INT(42, pgRegistryCount());
+    TEST_ASSERT_EQUAL_INT(43, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -3951,6 +3951,7 @@ static void test_pg_registry_ids_and_versions(void)
         {2020, "feature_mask"},
         {2021, "rx_bounds"},
         {2022, "pid_controller_type"},
+        {2023, "pid_fw_iterm"},
     };
 
     TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),

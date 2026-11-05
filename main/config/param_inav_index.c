@@ -104,6 +104,10 @@ static const paramInavIndex_t s_inavIndex[] = {
     {740u, "rx_min_usec"},
     {741u, "servo_autotrim_rotation_limit"},
     {742u, "pid_type"},
+    {743u, "fw_iterm_lock_time_max_ms"},
+    {744u, "fw_iterm_lock_rate_threshold"},
+    {745u, "fw_iterm_lock_engage_threshold"},
+    {746u, "pid_iterm_limit_percent"},
 };
 
 const char *paramNameFromInavIndex(uint16_t index)

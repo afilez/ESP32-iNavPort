@@ -27,6 +27,8 @@
 #include "config/param.h"
 #include "config/pg.h"
 #include "fc/controlrate_profile.h"
+#include "fc/legacy_config.h"
+#include "fc/rc_modes.h"
 #include "math/fixed.h"
 #include "math/rc_curves.h"
 #include "mixer.h"
@@ -83,6 +85,50 @@ static q16_t controlLoadPositiveQ16(const char *name, q16_t fallback)
     q16_t value = controlLoadQ16(name, fallback);
 
     return value > 0 ? value : fallback;
+}
+
+static uint16_t controlLoadU16(const char *name, int32_t fallback,
+                               int32_t minimum, int32_t maximum)
+{
+    int32_t value;
+
+    if (!paramGet(name, &value)) {
+        value = fallback;
+    }
+    if (value < minimum) {
+        value = minimum;
+    } else if (value > maximum) {
+        value = maximum;
+    }
+    return (uint16_t)value;
+}
+
+static uint16_t controlThrottleUs(const rcChannels_t *rc)
+{
+    uint16_t value;
+
+    if (rc == NULL || rc->count <= 2U) {
+        return (uint16_t)RC_CHANNEL_CENTER_US;
+    }
+    value = rc->us[2];
+    if (value < RC_CHANNEL_MIN_US) {
+        value = RC_CHANNEL_MIN_US;
+    } else if (value > RC_CHANNEL_MAX_US) {
+        value = RC_CHANNEL_MAX_US;
+    }
+    return value;
+}
+
+static void controlLoadFwRateConfig(pidFixedWingRateConfig_t *config)
+{
+    config->itermLockTimeMaxMs =
+        controlLoadU16("fw_iterm_lock_time_max_ms", 500, 100, 1000);
+    config->itermLockRateLimit =
+        (uint8_t)controlLoadU16("fw_iterm_lock_rate_threshold", 40, 10, 100);
+    config->itermLockEngageThreshold =
+        (uint8_t)controlLoadU16("fw_iterm_lock_engage_threshold", 10, 5, 25);
+    config->itermLimitPercent =
+        controlLoadU16("pid_iterm_limit_percent", 33, 0, 200);
 }
 
 static void controlConfigurePid(pidState_t *state, pidTerms_t *terms,
@@ -339,12 +385,25 @@ static q15_t controlClampThrottle(q15_t axis)
 
 static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
                                    uint32_t dtUs,
+                                   uint16_t throttleUs,
                                    q16_t desiredRoll,
                                    q16_t desiredPitch,
                                    q16_t desiredYawRate,
                                    controlSetpoint_t *ctl)
 {
     imuSample_t imu;
+    const controlRateConfig_t *rateProfile = controlRateProfileActive();
+    pidControllerType_e controllerType = controlPidControllerType();
+    pidFixedWingTpaConfig_t tpaConfig;
+    pidFixedWingGains_t rollGains;
+    pidFixedWingGains_t pitchGains;
+    pidFixedWingGains_t yawGains;
+    pidFixedWingRateConfig_t baseConfig;
+    pidFixedWingRateConfig_t rollConfig;
+    pidFixedWingRateConfig_t pitchConfig;
+    pidFixedWingRateConfig_t yawConfig;
+    q16_t tpaFactor = Q16_ONE;
+    uint32_t nowMs;
     q16_t rollRate;
     q16_t pitchRate;
     q16_t yawRate;
@@ -353,8 +412,10 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
     q16_t rollOut;
     q16_t pitchOut;
     q16_t yawOut;
+    bool piff = controllerType == PID_TYPE_PIFF;
 
-    if (!sensorBusGetImu(&imu) || !controlImuFresh(&imu, platformMillis())) {
+    nowMs = platformMillis();
+    if (!sensorBusGetImu(&imu) || !controlImuFresh(&imu, nowMs)) {
         controlResetState();
         return;
     }
@@ -370,12 +431,49 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
         q16Mul(s_angleKp, desiredPitch - controlCdegToQ16(attitude->pitchCentideg)),
         -s_pitchRateLimit, s_pitchRateLimit);
 
-    rollOut = pidUpdate(&s_rollState, &s_rollTerms, rollRateSp - rollRate,
-                        rollRate, dtUs);
-    pitchOut = pidUpdate(&s_pitchState, &s_pitchTerms,
-                         pitchRateSp - pitchRate, pitchRate, dtUs);
-    yawOut = pidUpdate(&s_yawState, &s_yawTerms, desiredYawRate - yawRate,
-                       yawRate, dtUs);
+    if (piff) {
+        tpaConfig.tpaRate = rateProfile->throttle.dynPID;
+        tpaConfig.tpaBreakpoint = rateProfile->throttle.pa_breakpoint;
+        tpaConfig.throttleIdle = getThrottleIdleValue();
+        tpaConfig.armed = rcOutputIsArmed();
+        tpaConfig.autoTune = IS_RC_MODE_ACTIVE(BOXAUTOTUNE);
+        tpaFactor = pidFixedWingTPAFactor(&tpaConfig, throttleUs);
+
+        pidFixedWingGainsUpdate(&rollGains, &s_rollTerms, s_rollLimit,
+                                tpaFactor);
+        pidFixedWingGainsUpdate(&pitchGains, &s_pitchTerms, s_pitchLimit,
+                                tpaFactor);
+        pidFixedWingGainsUpdate(&yawGains, &s_yawTerms, s_yawRateLimit,
+                                tpaFactor);
+
+        controlLoadFwRateConfig(&baseConfig);
+        rollConfig = baseConfig;
+        pitchConfig = baseConfig;
+        yawConfig = baseConfig;
+        rollConfig.maxRate =
+            (q16_t)((int32_t)rateProfile->stabilized.rates[0] * 10 * Q16_ONE);
+        pitchConfig.maxRate =
+            (q16_t)((int32_t)rateProfile->stabilized.rates[1] * 10 * Q16_ONE);
+        yawConfig.maxRate =
+            (q16_t)((int32_t)rateProfile->stabilized.rates[2] * 10 * Q16_ONE);
+
+        rollOut = pidApplyFixedWingRateController(
+            &s_rollState, &rollGains, rollRateSp, rollRate, dtUs, nowMs,
+            &rollConfig);
+        pitchOut = pidApplyFixedWingRateController(
+            &s_pitchState, &pitchGains, pitchRateSp, pitchRate, dtUs, nowMs,
+            &pitchConfig);
+        yawOut = pidApplyFixedWingRateController(
+            &s_yawState, &yawGains, desiredYawRate, yawRate, dtUs, nowMs,
+            &yawConfig);
+    } else {
+        rollOut = pidUpdate(&s_rollState, &s_rollTerms, rollRateSp - rollRate,
+                            rollRate, dtUs);
+        pitchOut = pidUpdate(&s_pitchState, &s_pitchTerms,
+                             pitchRateSp - pitchRate, pitchRate, dtUs);
+        yawOut = pidUpdate(&s_yawState, &s_yawTerms, desiredYawRate - yawRate,
+                           yawRate, dtUs);
+    }
 
     s_pidDebug.roll.rateSp = rollRateSp;
     s_pidDebug.roll.rateMeasured = rollRate;
@@ -532,11 +630,12 @@ static void controlBuildStabSetpoint(const rcChannels_t *rc,
                                     &desiredYawRate);
     }
 
-    controlRunAttitudeLoop(attitude, dtUs, desiredRoll, desiredPitch,
-                           desiredYawRate, ctl);
+    controlRunAttitudeLoop(attitude, dtUs, controlThrottleUs(rc), desiredRoll,
+                           desiredPitch, desiredYawRate, ctl);
 }
 
-static void controlBuildNavSetpoint(const attitudeSnapshot_t *attitude,
+static void controlBuildNavSetpoint(const rcChannels_t *rc,
+                                    const attitudeSnapshot_t *attitude,
                                     uint32_t dtUs,
                                     controlSetpoint_t *ctl)
 {
@@ -557,8 +656,8 @@ static void controlBuildNavSetpoint(const attitudeSnapshot_t *attitude,
     desiredYawRate = q16Clamp(s_navSetpoint.yawRateDps, -s_yawRateLimit,
                               s_yawRateLimit);
 
-    controlRunAttitudeLoop(attitude, dtUs, desiredRoll, desiredPitch,
-                           desiredYawRate, ctl);
+    controlRunAttitudeLoop(attitude, dtUs, controlThrottleUs(rc), desiredRoll,
+                           desiredPitch, desiredYawRate, ctl);
 }
 
 void controlProcess(const rcChannels_t *rc,
@@ -619,7 +718,7 @@ void controlProcess(const rcChannels_t *rc,
             controlResetState();
             rcOutputProcess(rc, NULL, OUTPUT_MODE_MANUAL, dtUs);
         } else {
-            controlBuildNavSetpoint(attitude, dtUs, &ctl);
+            controlBuildNavSetpoint(rc, attitude, dtUs, &ctl);
             rcOutputProcess(rc, &ctl, OUTPUT_MODE_NAV, dtUs);
         }
     } else {

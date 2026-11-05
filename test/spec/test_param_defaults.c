@@ -97,7 +97,8 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT32(3, p->defaultValue);
             TEST_ASSERT_EQUAL_INT(0, p->min);
             TEST_ASSERT_EQUAL_INT(3, p->max);
-        } else if (strncmp(p->name, "pid_", 4) == 0) {
+        } else if (strncmp(p->name, "pid_", 4) == 0 &&
+                   strcmp(p->name, "pid_iterm_limit_percent") != 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_Q16, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
@@ -212,7 +213,9 @@ static void test_v1_values(void)
                    strcmp(p->name, "min_command") == 0 ||
                    strcmp(p->name, "airmode_throttle_threshold") == 0 ||
                    strcmp(p->name, "rx_min_usec") == 0 ||
-                   strcmp(p->name, "max_throttle") == 0) {
+                   strcmp(p->name, "max_throttle") == 0 ||
+                   strcmp(p->name, "fw_iterm_lock_time_max_ms") == 0 ||
+                   strcmp(p->name, "pid_iterm_limit_percent") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
@@ -247,7 +250,9 @@ static void test_v1_values(void)
                    strcmp(p->name, "airmode_type") == 0 ||
                    strcmp(p->name, "motor_direction_inverted") == 0 ||
                    strcmp(p->name, "tz_automatic_dst") == 0 ||
-                   strcmp(p->name, "servo_autotrim_rotation_limit") == 0) {
+                   strcmp(p->name, "servo_autotrim_rotation_limit") == 0 ||
+                   strcmp(p->name, "fw_iterm_lock_rate_threshold") == 0 ||
+                   strcmp(p->name, "fw_iterm_lock_engage_threshold") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);

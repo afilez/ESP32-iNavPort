@@ -180,6 +180,19 @@ static void writeLegacyParam(uint8_t *blob, size_t paramCount, size_t row,
     writeU32(blob + 8, crc32(blob + BLOB_HEADER_SIZE, 2u + legacyLength));
 }
 
+static size_t paramRow(const char *name)
+{
+    for (int i = 0; i < paramCount(); ++i) {
+        const paramDef_t *p = paramAt(i);
+
+        if (p != NULL && strcmp(p->name, name) == 0) {
+            return (size_t)i;
+        }
+    }
+    TEST_FAIL_MESSAGE("parameter not found");
+    return 0;
+}
+
 static void test_empty_store_keeps_defaults(void)
 {
     TEST_ASSERT_TRUE(storageLoad());
@@ -905,9 +918,9 @@ static void test_v22_blob_loads_with_rc_controls_defaults(void)
     TEST_ASSERT_TRUE(storageSave());
     length = readStored(blob, sizeof(blob));
 
-    writeLegacyParam(blob, count, count - 5u, 0u);
-    writeLegacyParam(blob, count, count - 4u, 1150u);
-    writeLegacyParam(blob, count, count - 3u, 885u);
+    writeLegacyParam(blob, count, paramRow("airmode_type"), 0u);
+    writeLegacyParam(blob, count, paramRow("airmode_throttle_threshold"), 1150u);
+    writeLegacyParam(blob, count, paramRow("rx_min_usec"), 885u);
     removePgBlock(blob, &length, 25u);
     writeU16(blob + 4, STORAGE_VERSION_V22);
     writeStored(blob, length);

@@ -65,6 +65,14 @@ typedef struct {
     q16_t P, I, D, FF;
 } pidTerms_t;
 
+/* iNav flight/pid.c:96-101 attenuation_t, Q16.16 factors. */
+typedef struct {
+    q16_t aI;
+    q16_t aP;
+    q16_t aD;
+    uint32_t targetOverThresholdTimeMs; /* |rateTarget| last above 20 % */
+} pidAttenuation_t;
+
 /* One axis of runtime state. Reset before first use. */
 typedef struct {
     q16_t integ;           /* I accumulator */
@@ -73,6 +81,7 @@ typedef struct {
     q16_t prevDterm;       /* last applied D term, loop unit, Q16.16 */
     q16_t limit;           /* per-axis clamp, Q16.16; 0 = PID_TERM_LIMIT_Q16 */
     q16_t integLimit;      /* frozen |integ| while itermLimitActive */
+    pidAttenuation_t attenuation; /* iNav pid.c:96-101, PIFF only */
     bool  itermLimitActive;/* iNav itermLimitActive (pid.c:1087-1096) */
     bool  initialised;     /* pidStateReset() has run */
 } pidState_t;
@@ -118,6 +127,67 @@ void pidStateSetItermLimitActive(pidState_t *state, bool active);
  */
 q16_t pidUpdate(pidState_t *state, const pidTerms_t *terms, q16_t error,
                 q16_t rate, uint32_t dtUs);
+
+/*
+ * iNav flight/pid.c:444-470 calculateFixedWingTPAFactor().  Inputs are the
+ * pilot throttle in microseconds, the active control-rate profile's
+ * tpa_rate/tpa_breakpoint and getThrottleIdleValue() in microseconds.  The
+ * result is Q16.16: 1.0 when TPA is disabled, disarmed or in AUTO TUNE.
+ */
+typedef struct {
+    uint16_t tpaRate;        /* tpa_rate, percent 0..100 */
+    uint16_t tpaBreakpoint;  /* tpa_breakpoint, us */
+    uint16_t throttleIdle;   /* getThrottleIdleValue(), us */
+    bool armed;
+    bool autoTune;
+} pidFixedWingTpaConfig_t;
+
+q16_t pidFixedWingTPAFactor(const pidFixedWingTpaConfig_t *config,
+                            uint16_t throttle);
+
+/*
+ * iNav flight/pid.c:531-541 PIFF gain cache.  The pidTerms_t bank byte is the
+ * iNav wire gain (0.001 per unit, see pidGainFromWire); the fixed-point
+ * multipliers are applied here and the result is mapped from iNav's +-500
+ * mixer domain into this project's loop domain (full authority = limit).
+ */
+typedef struct {
+    q16_t kP;
+    q16_t kI;
+    q16_t kD;
+    q16_t kFF;
+} pidFixedWingGains_t;
+
+void pidFixedWingGainsUpdate(pidFixedWingGains_t *gains,
+                             const pidTerms_t *terms, q16_t limit,
+                             q16_t tpaFactor);
+
+/*
+ * iNav flight/pid.c:753-790 fwRateAttenuation() and :791-819
+ * pidApplyFixedWingRateController().
+ *
+ * maxRate is stabilized.rates[axis] * 10 in deg/s, Q16.16.  The three
+ * fw_iterm_lock_* fields are the settings of the same names
+ * (settings.yaml:2478-2493); itermLimitPercent is pid_iterm_limit_percent
+ * (settings.yaml:2197-2200).  nowMs feeds the stick-deflection window.
+ *
+ * The D term acts on the measurement (state->prevMeasurement), so a setpoint
+ * step does not kick it.  The integrator is held while state->itermLimitActive
+ * (the 3.3 anti-windup freeze) is set.
+ */
+typedef struct {
+    q16_t maxRate;
+    uint16_t itermLockTimeMaxMs;
+    uint8_t itermLockRateLimit;
+    uint8_t itermLockEngageThreshold;
+    uint16_t itermLimitPercent;
+} pidFixedWingRateConfig_t;
+
+q16_t pidApplyFixedWingRateController(pidState_t *state,
+                                      const pidFixedWingGains_t *gains,
+                                      q16_t rateTarget, q16_t rate,
+                                      uint32_t dtUs, uint32_t nowMs,
+                                      const pidFixedWingRateConfig_t *config);
 
 /*
  * iNav's mixer input domain is +-500 for the stabilized slots

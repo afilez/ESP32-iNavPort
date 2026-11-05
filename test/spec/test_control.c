@@ -158,6 +158,13 @@ void setUp(void)
     mockPwmReset();
     (void)paramInit();
     pgResetAll();
+    /*
+     * This fixture pins the legacy multicopter-shaped rate path; the PIFF
+     * selection is covered by test_pid and the SIL scenarios.
+     */
+    for (uint8_t i = 0; i < MAX_PID_PROFILE_COUNT; i++) {
+        pidProfiles[i].pidControllerType = PID_TYPE_PID;
+    }
     fakeClockReset(1000U);
     fakeRxReset();
     memset(&s_imuSample, 0, sizeof(s_imuSample));

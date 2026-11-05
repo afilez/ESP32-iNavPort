@@ -136,3 +136,10 @@ const mspLegacyConfig_t *mspLegacyConfigConst(void);
 
 size_t mspLegacyConfigStorageBlob(uint8_t *out, size_t capacity);
 bool mspLegacyConfigStorageLoad(const uint8_t *in, size_t length);
+
+/*
+ * iNav flight/mixer.c:110-117 getThrottleIdleValue(): min_command plus the
+ * active battery profile's throttleIdle percentage of the
+ * min_command..max_throttle span, truncated to microseconds.
+ */
+uint16_t getThrottleIdleValue(void);

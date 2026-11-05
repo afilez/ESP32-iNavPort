@@ -116,6 +116,15 @@ void setUp(void)
     fakeStorageReset();
     TEST_ASSERT_TRUE(paramInit());
     pgResetAll();
+    /*
+     * This fixture drives the adjustment into the live rate cache through a
+     * one-gain-unit step.  AUTO selects PIFF on the AIRPLANE mixer profile and
+     * the step saturates its output clamp at this fixture's rate error, so pin
+     * the legacy PID path; test_pid covers the PIFF law itself.
+     */
+    for (uint8_t i = 0; i < MAX_PID_PROFILE_COUNT; i++) {
+        pidProfiles[i].pidControllerType = PID_TYPE_PID;
+    }
     fakeClockReset(1000U);
     resetAdjustmentStates();
 
