@@ -110,6 +110,11 @@ bool hilGetBaro(baroSample_t *out)
     return true;
 }
 
+bool hilHasBaro(void)
+{
+    return s_active && s_baroStamp.have;
+}
+
 void hilInjectMag(const magSample_t *sample)
 {
     if (sample == NULL) {

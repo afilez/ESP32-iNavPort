@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "driver_registry.h"
+#include "fc/hil.h"
 #include "fc_log.h"
 #include "hal_i2c.h"
 #include "mocks/fake_clock.h"
@@ -1310,6 +1311,24 @@ static void test_bmp280_absent_leaves_imu_and_compass_ok(void)
 }
 
 
+static void test_hil_baro_injection_marks_the_sensor_present(void)
+{
+    baroSample_t baro = { 101325, 2500, 0 };
+
+    mockReset();
+    sensorBusTestReset();
+    hilInit();
+
+    TEST_ASSERT_FALSE(sensorBusBaroDetected());
+
+    TEST_ASSERT_TRUE(hilSetActive(true));
+    hilInjectBaro(&baro);
+    TEST_ASSERT_TRUE(sensorBusBaroDetected());
+
+    TEST_ASSERT_FALSE(hilSetActive(false));
+    TEST_ASSERT_FALSE(sensorBusBaroDetected());
+}
+
 static void test_mpu6050_init_uses_150ms_and_speed_switch(void)
 {
     uint32_t start;
@@ -1732,6 +1751,7 @@ int main(void)
     RUN_TEST(test_bmp280_at_0x77_compensates);
     RUN_TEST(test_bmp280_degenerate_calibration_absent);
     RUN_TEST(test_bmp280_absent_leaves_imu_and_compass_ok);
+    RUN_TEST(test_hil_baro_injection_marks_the_sensor_present);
     RUN_TEST(test_mpu6050_init_uses_150ms_and_speed_switch);
     RUN_TEST(test_mpu6500_init_uses_signal_path_sequence);
     RUN_TEST(test_icm20602_init_uses_signal_path_sequence);

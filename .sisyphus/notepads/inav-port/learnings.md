@@ -1370,3 +1370,65 @@ $ python3 tools/param_inav_index_check.py
 param_inav_index_check: 145 rows, unique, names known to settings.yaml, round-trip clean
 $ tools/target.sh build FC_C6_GY87   build complete
 ```
+
+## [6.1] Baro-derived vertical velocity and the AUTO LEVEL TRIM sensor gate
+
+**Measurement** (`main/nav/alt_hold.c`): `altBaroClimbUpdate()` /
+`altBaroClimbCms()` / `altBaroClimbValid()` / `altBaroClimbReset()` are the
+project stand-in for iNav `getEstimatedActualVelocity(Z)`
+(`navigation/navigation.c:4808`, a fused estimator output). They reuse the
+altitude-hold filters (`ALT_HOLD_ALT_LPF_DIV`, `ALT_HOLD_VS_LPF_DIV`, the
++-300 cm/s clamp) on their own state, so the value is independent of the hold
+target and home. `valid` is false before the first sample and once
+`ALT_HOLD_TIMEOUT_MS` has elapsed since the last accepted timestamp; a repeated
+timestamp does not advance the filter, so a stale bus sample expires normally.
+The filter resets its altitude/velocity state on a timestamp gap larger than
+the timeout, like the hold loop. `fc_main.c` `housekeepingSlot()` feeds it from
+the same `sensorBusGetBaro()` sample the hold loop consumes.  Because
+`sensorBusInit()` runs after the first `rcModesRebuildActiveBoxes()` in
+`fcMain()`, a second rebuild follows sensor detection so the box list sees the
+real baro presence on the boot path.
+
+**Presence gate** (`main/fc/rc_modes.c`, iNav `fc_msp_box.c:283-285`):
+`boxIsInActiveList()` drops `BOXAUTOLEVELTRIM` unless `sensorBusBaroDetected()`
+is true. That helper (`main/sensors/sensor_bus.c`) is
+`s_health.baroPresent || hilHasBaro()`. `hilHasBaro()` (`main/fc/hil.c`) is
+true once a baro sample was injected in the current HIL session and is cleared
+with the other samples when HIL is left; iNav sets `SENSOR_BARO` at HITL enable
+(`fc_msp.c:3974`), which is the same presence semantics for the box list.
+`rc_modes.c` declares the helper weak: reduced host targets that do not link
+the sensor bus keep the historical 14-box list, and `test_rc_modes` supplies a
+strong controllable stub to exercise both states.
+
+**ANGLE HOLD**: the firmware has no `BOXANGLEHOLD`, so
+`navCheckActiveAngleHoldAxis()` is always `-1` and iNav's
+`!(... == FD_PITCH && !angleHoldIsLevel)` term is constantly true. 6.2 will
+implement `isFixedWingLevelTrimActive()` without inventing the box; recorded in
+the P6 deviation row.
+
+**Tests**
+- `test_alt_hold` (13 cases): 100 cm/s baro ramp reads 100 cm/s within
+  5 cm/s after 200 samples; a 1000 cm/100 ms ramp clamps at 300 cm/s; validity
+  is false before the first sample, true at exactly the timeout and false one
+  millisecond later; reset clears value and validity.
+- `test_rc_modes` (44 cases): no baro -> 13 active boxes, `AUTO LEVEL TRIM`
+  absent and `AUTO TUNE` at index 12; baro back -> 14.
+- `test_sensor_bus` (53 cases): no device and no HIL -> not detected; HIL
+  active + injected baro -> detected; leaving HIL clears it.
+- `test_hil` (9 cases): `hilHasBaro()` tracks injection and HIL leave.
+
+**Commands (final)**
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 79
+$ tools/sil_run.sh
+SIL: all scenarios matched the expected result
+$ tools/check_deviations.sh
+deviations: OK
+$ tools/check_fixed.sh
+check_fixed: OK
+$ tools/check_plan.sh
+SUMMARY components=45 checkpoints=43 sessions=45 gaps=0
+$ tools/target.sh build FC_C6_GY87
+sensor_converter.bin binary size 0x83740 bytes (0x7c8c0 bytes (49%) free)
+```

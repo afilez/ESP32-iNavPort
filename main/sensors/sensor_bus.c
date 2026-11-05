@@ -1014,6 +1014,11 @@ bool sensorBusGetBaro(baroSample_t *out)
     return true;
 }
 
+bool sensorBusBaroDetected(void)
+{
+    return s_health.baroPresent || hilHasBaro();
+}
+
 bool sensorBusGetMag(magSample_t *out)
 {
     if (hilIsActive() && hilGetMag(out)) {

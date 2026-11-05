@@ -74,6 +74,20 @@ void testLeavingHilClearsSamples(void)
     TEST_ASSERT_FALSE(hilGetImu(&out));
 }
 
+void testHasBaroReflectsInjection(void)
+{
+    baroSample_t baroIn = { 101325, 2500, 0 };
+
+    TEST_ASSERT_FALSE(hilHasBaro());
+
+    hilSetActive(true);
+    hilInjectBaro(&baroIn);
+    TEST_ASSERT_TRUE(hilHasBaro());
+
+    hilSetActive(false);
+    TEST_ASSERT_FALSE(hilHasBaro());
+}
+
 void testBaroAndMagRoundTrip(void)
 {
     baroSample_t baroIn = { 101325, 2500, 0 };
@@ -126,6 +140,7 @@ int main(void)
     RUN_TEST(testImuRejectedWhenInactive);
     RUN_TEST(testImuExpiresAfterTimeout);
     RUN_TEST(testLeavingHilClearsSamples);
+    RUN_TEST(testHasBaroReflectsInjection);
     RUN_TEST(testBaroAndMagRoundTrip);
     RUN_TEST(testRcRoundTrip);
     RUN_TEST(testRcExpiresAfterTimeout);

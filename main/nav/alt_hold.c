@@ -275,3 +275,98 @@ void altitudeUpdate(altitudeHold_t *a, const baroSample_t *baro,
         *throttleOut = altThrottleFromClimb(a);
     }
 }
+
+/*
+ * Baro-derived vertical velocity, the project's stand-in for iNav's
+ * getEstimatedActualVelocity(Z) (navigation/navigation.c:4808).  It runs the
+ * same altitude and vertical-speed filters as the hold loop but keeps its own
+ * state, so it is a measurement independent of the altitude target and home.
+ */
+typedef struct {
+    int32_t  filteredAltCm;
+    q16_t    verticalSpeed;
+    uint32_t lastSampleMs;
+    bool     haveAltitude;
+    bool     haveTimestamp;
+} altBaroClimb_t;
+
+static altBaroClimb_t s_baroClimb;
+
+void altBaroClimbReset(void)
+{
+    s_baroClimb.filteredAltCm = 0;
+    s_baroClimb.verticalSpeed = 0;
+    s_baroClimb.lastSampleMs = 0U;
+    s_baroClimb.haveAltitude = false;
+    s_baroClimb.haveTimestamp = false;
+}
+
+void altBaroClimbUpdate(const baroSample_t *baro)
+{
+    int32_t rawAltCm;
+    uint32_t candidateDt;
+
+    if (baro == NULL || baro->pressurePa <= 0) {
+        return;
+    }
+
+    rawAltCm = altPressureToAltCm(baro->pressurePa);
+
+    if (!s_baroClimb.haveAltitude) {
+        s_baroClimb.filteredAltCm = rawAltCm;
+        s_baroClimb.verticalSpeed = 0;
+        s_baroClimb.lastSampleMs = baro->timestampMs;
+        s_baroClimb.haveTimestamp = true;
+        s_baroClimb.haveAltitude = true;
+        return;
+    }
+
+    if (s_baroClimb.haveTimestamp &&
+        baro->timestampMs == s_baroClimb.lastSampleMs) {
+        return;
+    }
+
+    candidateDt = baro->timestampMs - s_baroClimb.lastSampleMs;
+    if (candidateDt == 0U || candidateDt > ALT_HOLD_TIMEOUT_MS) {
+        s_baroClimb.filteredAltCm = rawAltCm;
+        s_baroClimb.verticalSpeed = 0;
+    } else {
+        int32_t oldFiltered = s_baroClimb.filteredAltCm;
+        int32_t deltaFiltered;
+        int64_t rawSpeed;
+
+        s_baroClimb.filteredAltCm = altSaturateI32(
+            (int64_t)oldFiltered +
+            ((int64_t)rawAltCm - (int64_t)oldFiltered) / ALT_HOLD_ALT_LPF_DIV);
+        deltaFiltered = altSaturateI32((int64_t)s_baroClimb.filteredAltCm -
+                                       (int64_t)oldFiltered);
+        rawSpeed = ((int64_t)deltaFiltered * 1000 * Q16_ONE) /
+                   (int64_t)candidateDt;
+        if (rawSpeed > ALT_HOLD_CLIMB_LIMIT_Q16) {
+            rawSpeed = ALT_HOLD_CLIMB_LIMIT_Q16;
+        } else if (rawSpeed < -ALT_HOLD_CLIMB_LIMIT_Q16) {
+            rawSpeed = -ALT_HOLD_CLIMB_LIMIT_Q16;
+        }
+        s_baroClimb.verticalSpeed =
+            (q16_t)((int64_t)s_baroClimb.verticalSpeed +
+                    (rawSpeed - (int64_t)s_baroClimb.verticalSpeed) /
+                        ALT_HOLD_VS_LPF_DIV);
+    }
+
+    s_baroClimb.lastSampleMs = baro->timestampMs;
+    s_baroClimb.haveTimestamp = true;
+}
+
+q16_t altBaroClimbCms(void)
+{
+    return s_baroClimb.verticalSpeed;
+}
+
+bool altBaroClimbValid(void)
+{
+    if (!s_baroClimb.haveTimestamp) {
+        return false;
+    }
+    return (uint32_t)(platformMillis() - s_baroClimb.lastSampleMs) <=
+           ALT_HOLD_TIMEOUT_MS;
+}

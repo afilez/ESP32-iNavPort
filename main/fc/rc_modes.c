@@ -34,6 +34,7 @@ extern bool feature(uint32_t mask) __attribute__((weak));
 extern rcControlsConfig_t rcControlsConfig __attribute__((weak));
 extern outputMode_t controlGetMode(void) __attribute__((weak));
 extern void controlResetPidAccumulators(void) __attribute__((weak));
+extern bool sensorBusBaroDetected(void) __attribute__((weak));
 
 /* iNav THROTTLE channel index (AETR order) and rx.c:72 default. */
 #define AIRMODE_THROTTLE_CHANNEL 2u
@@ -225,19 +226,27 @@ static bool featureIsSet(uint32_t mask)
 }
 
 /*
- * iNav fc/fc_msp_box.c:270-278: NAV LAUNCH is only registered while
- * FEATURE_FW_LAUNCH is off, and SERVO AUTOTRIM only while FEATURE_FW_AUTOTRIM
- * is off (with the feature on, the continuous variant runs and the box must
- * disappear).
+ * iNav fc/fc_msp_box.c:270-285: NAV LAUNCH is only registered while
+ * FEATURE_FW_LAUNCH is off, SERVO AUTOTRIM only while FEATURE_FW_AUTOTRIM is
+ * off (with the feature on, the continuous variant runs and the box must
+ * disappear), and AUTO LEVEL TRIM only while a barometer is present.
  *
  * Deliberately not here yet, owned by other tasks:
  *   - AUTO TUNE behind USE_AUTOTUNE_FIXED_WING (fc_msp_box.c:280-282, task 7.1);
- *   - AUTO LEVEL TRIM behind sensors(SENSOR_BARO) (fc_msp_box.c:283-285,
- *     task 6.1);
  *   - the sensor, STATE and platform gates for the remaining boxes
  *     (fc_msp_box.c:190-267), owned by the platform rules.
  * Add them to this single predicate when those tasks land.
  */
+static bool baroDetected(void)
+{
+    /* Reduced host targets do not link the sensor bus and cannot model
+     * presence; they keep the historical box list. */
+    if (sensorBusBaroDetected == NULL) {
+        return true;
+    }
+    return sensorBusBaroDetected();
+}
+
 static bool boxIsInActiveList(boxId_e box)
 {
     if (box == BOXNAVLAUNCH) {
@@ -245,6 +254,9 @@ static bool boxIsInActiveList(boxId_e box)
     }
     if (box == BOXSERVOAUTOTRIM) {
         return !featureIsSet(FEATURE_FW_AUTOTRIM);
+    }
+    if (box == BOXAUTOLEVELTRIM) {
+        return baroDetected();
     }
     return true;
 }

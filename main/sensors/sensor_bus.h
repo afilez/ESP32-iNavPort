@@ -160,6 +160,10 @@ void sensorBusProcess10Hz(void);
  * or before the first successful sample; the caller buffer is untouched. */
 bool sensorBusGetImu(imuSample_t *out);
 bool sensorBusGetBaro(baroSample_t *out);
+
+/* iNav sensors(SENSOR_BARO) equivalent: true when a barometer was detected or
+ * HIL has injected a baro sample in the current session. */
+bool sensorBusBaroDetected(void);
 bool sensorBusGetMag(magSample_t *out);
 
 /* Copy the raw chip-frame magnetometer sample, before calibration and before

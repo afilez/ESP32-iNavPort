@@ -70,6 +70,15 @@ void controlResetPidAccumulators(void)
     s_pidResetCount++;
 }
 
+/* Double for the sensor bus: AUTO LEVEL TRIM is registered only while a
+ * barometer is present (iNav fc_msp_box.c:283-285). */
+static bool s_baroPresent = true;
+
+bool sensorBusBaroDetected(void)
+{
+    return s_baroPresent;
+}
+
 static void setAux(uint8_t auxIndex, uint16_t us)
 {
     s_rx.us[NON_AUX_CHANNEL_COUNT + auxIndex] = us;
@@ -103,6 +112,7 @@ void setUp(void)
 {
     TEST_ASSERT_TRUE(paramInit());
     clearRx();
+    s_baroPresent = true;
     TEST_ASSERT_TRUE(rcModesInit());
     stateFlags = 0;
     s_armed = false;
@@ -542,6 +552,26 @@ static void test_active_box_list_drops_both_gated_boxes(void)
     TEST_ASSERT_EQUAL_UINT8(12, rcModesActiveBoxCount());
     TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXNAVLAUNCH));
     TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXSERVOAUTOTRIM));
+}
+
+/* sensors(SENSOR_BARO) gates AUTO LEVEL TRIM (iNav fc_msp_box.c:283-285). */
+static void test_active_box_list_drops_auto_level_trim_without_a_baro(void)
+{
+    boxId_e box;
+
+    s_baroPresent = false;
+    rcModesRebuildActiveBoxes();
+
+    TEST_ASSERT_EQUAL_UINT8(13, rcModesActiveBoxCount());
+    TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXAUTOLEVELTRIM));
+    TEST_ASSERT_TRUE(rcModesActiveBoxAt(12, &box));
+    TEST_ASSERT_EQUAL(BOXAUTOTUNE, box);
+
+    s_baroPresent = true;
+    rcModesRebuildActiveBoxes();
+
+    TEST_ASSERT_EQUAL_UINT8(14, rcModesActiveBoxCount());
+    TEST_ASSERT_TRUE(rcModesBoxIsActive(BOXAUTOLEVELTRIM));
 }
 
 /* Bit i of the wire mask is the box at active index i, not its dense id. */
@@ -1129,6 +1159,7 @@ int main(void)
     RUN_TEST(test_active_box_list_drops_nav_launch_with_the_feature);
     RUN_TEST(test_active_box_list_drops_servo_autotrim_with_the_feature);
     RUN_TEST(test_active_box_list_drops_both_gated_boxes);
+    RUN_TEST(test_active_box_list_drops_auto_level_trim_without_a_baro);
     RUN_TEST(test_active_box_mask_follows_the_active_index);
     RUN_TEST(test_active_box_mask_drops_an_inactive_box);
     RUN_TEST(test_failsafe_box_does_not_select_stab);

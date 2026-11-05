@@ -55,3 +55,13 @@ void altitudeInit(altitudeHold_t *a, int32_t targetAltCm);
 void altitudeSetHome(altitudeHold_t *a, int32_t homeAltCm);
 void altitudeUpdate(altitudeHold_t *a, const baroSample_t *baro,
                     q16_t *throttleOut);
+
+/*
+ * iNav getEstimatedActualVelocity(Z) equivalent: a low-pass filtered baro
+ * climb that does not depend on the altitude-hold target or home.  valid is
+ * false until the first sample and after ALT_HOLD_TIMEOUT_MS without one.
+ */
+void altBaroClimbReset(void);
+void altBaroClimbUpdate(const baroSample_t *baro);
+q16_t altBaroClimbCms(void);
+bool altBaroClimbValid(void);

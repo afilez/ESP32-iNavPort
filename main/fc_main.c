@@ -851,6 +851,7 @@ static void housekeepingSlot(void *arg)
     haveFix = gnssGetFix(&fix);
     if (sensorBusGetBaro(&baro)) {
         baroPtr = &baro;
+        altBaroClimbUpdate(baroPtr);
     }
     if (attitudeGetSnapshot(&attitude)) {
         attitudePtr = &attitude;
@@ -1067,6 +1068,9 @@ void fcMain(void)
          * runtime must not re-scan the bus to compensate. */
         platformDelayMs(100U);
         (void)sensorBusInit();
+        /* The earlier rebuild ran before detection, but sensors(SENSOR_BARO)
+         * gates BOXAUTOLEVEL (iNav fc_msp_box.c:283-285). */
+        rcModesRebuildActiveBoxes();
     }
     (void)attitudeInit();
     fcApplyCalibration();

@@ -233,6 +233,75 @@ static void test_steady_state_altitude_error(void)
     TEST_ASSERT_INT_WITHIN(100, 1000, altitudeCm);
 }
 
+/*
+ * iNav getEstimatedActualVelocity(Z) stand-in: a baro ramp must produce the
+ * ramp rate once the two low-pass filters settle.
+ */
+static void test_baro_climb_ramp_matches_the_rate(void)
+{
+    uint32_t timestampMs = 1000U;
+    int32_t altitudeCm = 0;
+    unsigned int i;
+
+    altBaroClimbReset();
+    for (i = 0U; i < 200U; i++) {
+        baroSample_t baro;
+
+        s_nowMs = timestampMs;
+        makeBaro(&baro, altitudeCm, timestampMs);
+        altBaroClimbUpdate(&baro);
+        altitudeCm += 10;
+        timestampMs += 100U;
+    }
+
+    TEST_ASSERT_TRUE(altBaroClimbValid());
+    TEST_ASSERT_INT_WITHIN(5 * Q16_ONE, 100 * Q16_ONE, altBaroClimbCms());
+}
+
+static void test_baro_climb_is_clamped_to_the_alt_hold_limit(void)
+{
+    uint32_t timestampMs = 1000U;
+    int32_t altitudeCm = 0;
+    unsigned int i;
+
+    altBaroClimbReset();
+    for (i = 0U; i < 200U; i++) {
+        baroSample_t baro;
+
+        s_nowMs = timestampMs;
+        makeBaro(&baro, altitudeCm, timestampMs);
+        altBaroClimbUpdate(&baro);
+        altitudeCm += 1000;
+        timestampMs += 100U;
+    }
+
+    TEST_ASSERT_INT_WITHIN(1000, ALT_HOLD_MAX_CLIMB_CMS * Q16_ONE,
+                           altBaroClimbCms());
+}
+
+static void test_baro_climb_validity_window(void)
+{
+    baroSample_t baro;
+
+    altBaroClimbReset();
+    TEST_ASSERT_FALSE(altBaroClimbValid());
+    TEST_ASSERT_EQUAL_INT32(0, altBaroClimbCms());
+
+    s_nowMs = 1000U;
+    makeBaro(&baro, 0, 1000U);
+    altBaroClimbUpdate(&baro);
+    TEST_ASSERT_TRUE(altBaroClimbValid());
+
+    s_nowMs = 1000U + ALT_HOLD_TIMEOUT_MS;
+    TEST_ASSERT_TRUE(altBaroClimbValid());
+    s_nowMs = 1000U + ALT_HOLD_TIMEOUT_MS + 1U;
+    TEST_ASSERT_FALSE(altBaroClimbValid());
+
+    altBaroClimbReset();
+    TEST_ASSERT_FALSE(altBaroClimbValid());
+    TEST_ASSERT_EQUAL_INT32(0, altBaroClimbCms());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -246,5 +315,8 @@ int main(void)
     RUN_TEST(test_baro_timeout_disables);
     RUN_TEST(test_target_change_resets_integrator);
     RUN_TEST(test_steady_state_altitude_error);
+    RUN_TEST(test_baro_climb_ramp_matches_the_rate);
+    RUN_TEST(test_baro_climb_is_clamped_to_the_alt_hold_limit);
+    RUN_TEST(test_baro_climb_validity_window);
     return UNITY_END();
 }

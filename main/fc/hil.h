@@ -49,6 +49,11 @@ bool hilGetImu(imuSample_t *out);
 void hilInjectBaro(const baroSample_t *sample);
 bool hilGetBaro(baroSample_t *out);
 
+/* True once a baro sample has been injected in the current HIL session.
+ * iNav sets SENSOR_BARO when HITL is enabled (fc_msp.c:3974); this is the
+ * project's equivalent presence evidence for the same sensor gate. */
+bool hilHasBaro(void);
+
 void hilInjectMag(const magSample_t *sample);
 bool hilGetMag(magSample_t *out);
 
