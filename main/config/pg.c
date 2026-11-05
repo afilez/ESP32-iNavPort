@@ -187,6 +187,35 @@ void pidProfilesMigrateControllerType(void)
     }
 }
 
+/*
+ * max_angle_inclination_rll/pit are the iNav 8.0 setting names
+ * (settings.yaml:2140-2146) and the C1 parameters are authoritative; the
+ * active profile's max_angle_inclination[] is their projection, the same
+ * split pid_type uses for pidControllerType.
+ */
+void pidProfilesSyncLimitsFromParams(void)
+{
+    pidProfile_t *profile = &pidProfiles[pidActiveProfileIndex()];
+    int32_t value;
+
+    if (paramGet("max_angle_inclination_rll", &value)) {
+        profile->max_angle_inclination[0] = (int16_t)value;
+    }
+    if (paramGet("max_angle_inclination_pit", &value)) {
+        profile->max_angle_inclination[1] = (int16_t)value;
+    }
+}
+
+void pidProfilesLimitsStoreToParam(void)
+{
+    const pidProfile_t *profile = &pidProfiles[pidActiveProfileIndex()];
+
+    (void)paramSetFromStorage("max_angle_inclination_rll",
+                              profile->max_angle_inclination[0]);
+    (void)paramSetFromStorage("max_angle_inclination_pit",
+                              profile->max_angle_inclination[1]);
+}
+
 void pidProfilesReset(void)
 {
     for (uint8_t i = 0; i < MAX_PID_PROFILE_COUNT; i++) {
@@ -194,6 +223,7 @@ void pidProfilesReset(void)
     }
     pidProfileApplyLegacyParams(NULL, true);
     pidProfilesControllerTypeStoreToParam();
+    pidProfilesLimitsStoreToParam();
 }
 
 void pidProfileResetActive(uint8_t index)
@@ -205,6 +235,7 @@ void pidProfileResetActive(uint8_t index)
     pidProfileApplyLegacyParams(&pidProfiles[index], false);
     if (index == pidActiveProfileIndex()) {
         pidProfilesControllerTypeStoreToParam();
+        pidProfilesLimitsStoreToParam();
     }
 }
 
@@ -634,6 +665,7 @@ size_t pidProfilesStorageBlob(uint8_t *out, size_t capacity)
         return 0;
     }
     pidProfilesSyncControllerTypeFromParam();
+    pidProfilesSyncLimitsFromParams();
     memcpy(out, pidProfiles, PID_PROFILES_BLOB_SIZE);
     return PID_PROFILES_BLOB_SIZE;
 }
@@ -645,6 +677,7 @@ bool pidProfilesStorageLoad(const uint8_t *in, size_t length)
         return false;
     }
     memcpy(pidProfiles, in, PID_PROFILES_BLOB_SIZE);
+    pidProfilesLimitsStoreToParam();
     return true;
 }
 /*
@@ -725,4 +758,5 @@ void pgActivateProfile(uint8_t index)
     }
     systemConfig.current_profile_index = index;
     pidProfilesControllerTypeStoreToParam();
+    pidProfilesLimitsStoreToParam();
 }

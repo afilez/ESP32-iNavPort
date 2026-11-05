@@ -13,6 +13,7 @@
 
 #include "attitude/attitude.h"
 #include "config/param.h"
+#include "config/pg.h"
 #include "control/control.h"
 #include "control/mixer.h"
 #include "fc/rc_modes.h"
@@ -63,6 +64,12 @@ void fcMain(void);
 #define SIL_WINDUP_RESIDUAL_LIMIT_US 50
 #define SIL_WINDUP_RECOVERY_MS     1000U
 #define SIL_STEP_AXES              3U
+
+/* Closed-loop ANGLE follow check: the command is the stick angle at 45 deg of
+ * authority and the attitude must track it within 5 deg over the last second. */
+#define SIL_ANGLE_AUTHORITY_CDEG   4500
+#define SIL_ANGLE_TRACK_LIMIT_CDEG 500
+#define SIL_ANGLE_TRACK_WINDOW_MS  1000U
 
 /* iNav negates the yaw stick (fc_core.c:393-395); roll and pitch keep it. */
 static const int8_t s_stepStickSign[SIL_STEP_AXES] = { 1, 1, -1 };
@@ -127,6 +134,10 @@ static uint32_t s_gnssCount;
 
 static silPlantState_t s_plant;
 static silImuRow_t s_plantImu;
+static int32_t s_angleCmdRollCdeg;
+static int32_t s_angleCmdPitchCdeg;
+static bool s_angleCmdValid;
+static int32_t s_angleTrackMaxCdeg;
 static int16_t s_plantRollSpCdeg;
 static int16_t s_plantPitchSpCdeg;
 static int16_t s_plantThrottlePermille;
@@ -407,6 +418,11 @@ void silHostConfigure(void)
     s_maxWpIndex = 0U;
     s_wpHoldingSeen = false;
     s_waypointsReached = 0U;
+
+    if (s_scenario != NULL && s_scenario->legacyPid) {
+        (void)paramSet("pid_type", (int32_t)PID_TYPE_PID, NULL);
+        pidProfilesSyncControllerTypeFromParam();
+    }
 
     configureTestModeTable();
 
@@ -933,6 +949,47 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
                                        pitchCdeg < -3000 ? -3000 : pitchCdeg);
         s_plantThrottlePermille = (int16_t)(throttle > 1000 ? 1000 :
                                             throttle < 0 ? 0 : throttle);
+    } else if (s_scenario->mode == SIL_MODE_CLOSED_LOOP &&
+               s_scenario->requireAngleTracking && mode == OUTPUT_MODE_STAB &&
+               rc != NULL && rc->count >= 4U) {
+        /*
+         * ANGLE mode: the pilot's stick angle is the plant's attitude command,
+         * mapped with this firmware's 45 deg inclination.  This is the
+         * closed-loop model of task 5.3, not a firmware default.
+         */
+        int32_t rollCdeg = ((int32_t)rc->us[0] - 1500) *
+                           SIL_ANGLE_AUTHORITY_CDEG / 500;
+        int32_t pitchCdeg = ((int32_t)rc->us[1] - 1500) *
+                            SIL_ANGLE_AUTHORITY_CDEG / 500;
+        int32_t throttle = ((int32_t)rc->us[2] - 1000);
+
+        if (rollCdeg > 4500) {
+            rollCdeg = 4500;
+        } else if (rollCdeg < -4500) {
+            rollCdeg = -4500;
+        }
+        if (pitchCdeg > 3000) {
+            pitchCdeg = 3000;
+        } else if (pitchCdeg < -3000) {
+            pitchCdeg = -3000;
+        }
+        s_plantRollSpCdeg = (int16_t)rollCdeg;
+        s_plantPitchSpCdeg = (int16_t)pitchCdeg;
+        s_plantThrottlePermille = (int16_t)(throttle > 1000 ? 1000 :
+                                            throttle < 0 ? 0 : throttle);
+        s_angleCmdRollCdeg = rollCdeg;
+        s_angleCmdPitchCdeg = pitchCdeg;
+        s_angleCmdValid = true;
+    }
+
+    if (s_scenario->requireAngleTracking && s_angleCmdValid && attValid &&
+        (uint32_t)relativeMs + SIL_ANGLE_TRACK_WINDOW_MS >=
+            s_scenario->durationMs) {
+        int32_t error = maxI32(
+            absI32(attitude->rollCentideg - s_angleCmdRollCdeg),
+            absI32(attitude->pitchCentideg - s_angleCmdPitchCdeg));
+
+        s_angleTrackMaxCdeg = maxI32(s_angleTrackMaxCdeg, error);
     }
 
     if (imuRow != NULL && attValid) {
@@ -1322,6 +1379,16 @@ static void evaluate(void)
         setFailure(s_result, SIL_FAIL_WAYPOINT_ARRIVAL,
                    "mission did not reach every waypoint");
     }
+    if (s_scenario->requireAngleTracking) {
+        s_result->angleTrackErrorCdeg = s_angleTrackMaxCdeg;
+        if (!s_angleCmdValid) {
+            setFailure(s_result, SIL_FAIL_ANGLE_TRACKING,
+                       "no ANGLE-mode command was recorded");
+        } else if (s_angleTrackMaxCdeg > SIL_ANGLE_TRACK_LIMIT_CDEG) {
+            setFailure(s_result, SIL_FAIL_ANGLE_TRACKING,
+                       "ANGLE mode did not follow the commanded attitude");
+        }
+    }
     if (s_scenario->requireStepMetrics) {
         for (uint8_t axis = 0; axis < SIL_STEP_AXES; axis++) {
             if (s_stepCount[axis] == 0U) {
@@ -1482,6 +1549,10 @@ bool silRun(const silScenario_t *scenario, silResult_t *result)
     s_plantRollSpCdeg = 0;
     s_plantPitchSpCdeg = 0;
     s_plantThrottlePermille = 0;
+    s_angleCmdRollCdeg = 0;
+    s_angleCmdPitchCdeg = 0;
+    s_angleCmdValid = false;
+    s_angleTrackMaxCdeg = 0;
     s_plantLastStepMs = 0U;
     s_plantTickReady = false;
     s_plantGnssNextMs = 0U;

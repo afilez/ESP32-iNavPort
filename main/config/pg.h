@@ -195,6 +195,8 @@ void pidProfilesReset(void);
 void pidProfilesSyncControllerTypeFromParam(void);
 void pidProfilesControllerTypeStoreToParam(void);
 void pidProfilesMigrateControllerType(void);
+void pidProfilesSyncLimitsFromParams(void);
+void pidProfilesLimitsStoreToParam(void);
 
 size_t controlRateProfilesStorageBlob(uint8_t *out, size_t capacity);
 bool controlRateProfilesStorageLoad(const uint8_t *in, size_t length);

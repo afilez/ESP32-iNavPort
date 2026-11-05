@@ -108,6 +108,13 @@ static const paramInavIndex_t s_inavIndex[] = {
     {744u, "fw_iterm_lock_rate_threshold"},
     {745u, "fw_iterm_lock_engage_threshold"},
     {746u, "pid_iterm_limit_percent"},
+    {747u, "fw_p_level"},
+    {748u, "fw_i_level"},
+    {749u, "fw_d_level"},
+    {750u, "max_angle_inclination_rll"},
+    {751u, "max_angle_inclination_pit"},
+    {752u, "fw_level_pitch_gain"},
+    {753u, "fw_level_pitch_trim"},
 };
 
 const char *paramNameFromInavIndex(uint16_t index)

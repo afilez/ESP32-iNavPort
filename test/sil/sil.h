@@ -38,8 +38,15 @@ typedef struct {
     bool requireManualNoImu;
     /* Bind ANGLE to a free aux condition so the loop runs in STAB. */
     bool stabMode;
-    /* Last field: positional initialisers default to replay. */
+    /* Positional initialisers omit this and default to replay. */
     silScenarioMode_t mode;
+    /* Closed-loop ANGLE follow check: the plant is fed the stick angle and the
+     * attitude must track it in the final window. */
+    bool requireAngleTracking;
+    /* The open-loop step replay pins the legacy PID outer loop, which is the
+     * behaviour its overshoot/settling limits were recorded against.  The
+     * fixed-wing PIFF outer loop is covered by angle_step's closed loop. */
+    bool legacyPid;
 } silScenario_t;
 
 typedef enum {
@@ -62,7 +69,8 @@ typedef enum {
     SIL_FAIL_WAYPOINT_ARRIVAL,
     SIL_FAIL_IMU_PRESENT,
     SIL_FAIL_MANUAL_STICK,
-    SIL_FAIL_MODE_TABLE
+    SIL_FAIL_MODE_TABLE,
+    SIL_FAIL_ANGLE_TRACKING
 } silFailure_t;
 
 typedef struct {
@@ -111,6 +119,9 @@ typedef struct {
     int32_t loopModeManual;
     int32_t loopModeStab;
     int32_t loopModeNavBand;
+
+    /* Closed-loop ANGLE follow check, centidegrees. */
+    int32_t angleTrackErrorCdeg;
 } silResult_t;
 
 /* Run one scenario. Stepping is rejected before fcMain() when the scenario is

@@ -28,8 +28,9 @@
  * authority the mixer applies.
  */
 #define CONTROL_DEFAULT_ANGLE_KP_Q16   ((q16_t)(4L << 16))
+/* iNav 8.0 settings.yaml max_angle_inclination_rll/pit default 450 each. */
 #define CONTROL_DEFAULT_ROLL_LIMIT_Q16 ((q16_t)(45L << 16))
-#define CONTROL_DEFAULT_PITCH_LIMIT_Q16 ((q16_t)(30L << 16))
+#define CONTROL_DEFAULT_PITCH_LIMIT_Q16 ((q16_t)(45L << 16))
 #define CONTROL_DEFAULT_YAW_LIMIT_Q16  ((q16_t)(100L << 16))
 #define CONTROL_DEFAULT_RATE_LIMIT_Q16 ((q16_t)(200L << 16))
 

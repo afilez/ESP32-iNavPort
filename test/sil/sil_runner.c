@@ -43,6 +43,7 @@ static void printReport(const silScenarioEntry_t *entry,
            result->stepPeakUs[0], result->stepPeakUs[1], result->stepPeakUs[2],
            result->stepSteadyUs[0], result->stepSteadyUs[1],
            result->stepSteadyUs[2]);
+    printf("  angle_track_error_cdeg=%d\n", result->angleTrackErrorCdeg);
     printf("  windup_drift_us=%d windup_residual_us=%d\n",
            result->windupDriftUs, result->windupResidualUs);
     if (scenario->requireManualNoImu) {

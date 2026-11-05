@@ -224,6 +224,148 @@ int16_t pidRcCommandToAngle(int16_t stick, int16_t maxInclination)
     return (int16_t)(((int32_t)stick * (int32_t)maxInclination) / 500);
 }
 
+/* 2 * pi in Q24.24: 6.283185307 * 2^24, for pt1ComputeRC() = 1 / (2*pi*f). */
+#define PID_TWO_PI_Q24 ((int64_t)105414357)
+#define PID_Q24_ONE    ((int64_t)16777216)
+
+int16_t pidLevelComputeTarget(int16_t stick, int16_t maxInclination,
+                              bool pitchAxis, int32_t pitchTrimDegrees)
+{
+    int32_t target = pidRcCommandToAngle(stick, maxInclination);
+
+    if (pitchAxis) {
+        /*
+         * iNav writes angleTarget -= DEGREES_TO_DECIDEGREES(fixedWingLevelTrim)
+         * (pid.c:633) in a nose-down-positive attitude frame; this project's
+         * pitch is nose-up positive (docs/fc/02-coordinate-and-units.md:48),
+         * so the same nose-up trim adds here.
+         */
+        target += pitchTrimDegrees * 10;
+    }
+    if (target > INT16_MAX) {
+        return INT16_MAX;
+    }
+    if (target < INT16_MIN) {
+        return INT16_MIN;
+    }
+    return (int16_t)target;
+}
+
+q16_t pidHorizonRateMagnitude(int16_t rollStick, int16_t pitchStick,
+                              uint8_t dLevel)
+{
+    int32_t roll = rollStick < 0 ? -(int32_t)rollStick : rollStick;
+    int32_t pitch = pitchStick < 0 ? -(int32_t)pitchStick : pitchStick;
+    int32_t most = roll > pitch ? roll : pitch;
+    int32_t transition;
+    int32_t deflection;
+    int64_t blend;
+
+    if (most > 500) {
+        most = 500;
+    }
+    if (dLevel > 100) {
+        dLevel = 100;
+    }
+    transition = (int32_t)dLevel * Q16_ONE / 100;
+    if (transition <= 0) {
+        return most > 0 ? Q16_ONE : 0;
+    }
+    deflection = (int32_t)(((int64_t)most * Q16_ONE) / 500);
+    if (deflection <= transition) {
+        blend = (int64_t)deflection * Q16_ONE / transition;
+        return (q16_t)blend;
+    }
+    return Q16_ONE;
+}
+
+void pidLevelFilterReset(pidLevelFilter_t *filter)
+{
+    if (filter == NULL) {
+        return;
+    }
+    filter->state = 0;
+    filter->initialised = true;
+}
+
+/*
+ * iNav pt1FilterApply4() alpha = dT / (RC + dT) with RC = 1 / (2 * pi * f).
+ * With x = 2 * pi * f * dT: alpha = x / (1 + x), clamped to 0..1.
+ */
+static q16_t pidLevelAlphaQ16(uint8_t cutoffHz, uint32_t dtUs)
+{
+    int64_t x;
+
+    if (cutoffHz == 0) {
+        return Q16_ONE;
+    }
+    if (dtUs > PID_DT_MAX_US) {
+        dtUs = PID_DT_MAX_US;
+    }
+    x = PID_TWO_PI_Q24 * cutoffHz * (int64_t)dtUs / PID_US_PER_S;
+    if (x <= 0) {
+        return 0;
+    }
+    x = (x * Q16_ONE + (PID_Q24_ONE + x) / 2) / (PID_Q24_ONE + x);
+    if (x > Q16_ONE) {
+        return Q16_ONE;
+    }
+    return (q16_t)x;
+}
+
+static q16_t pidSaturateI32(int64_t value);
+
+/*
+ * error * pLevel * (25 / 164) with one rounding, so the fixed-point result
+ * stays within half an LSB of the iNav float product.
+ */
+static q16_t pidLevelProportional(q16_t angleErrorDeg, uint8_t pLevel)
+{
+    int64_t scaled = (int64_t)angleErrorDeg * pLevel *
+                     PID_FW_LEVEL_P_MULTIPLIER_NUM;
+    int64_t half = PID_FW_LEVEL_P_MULTIPLIER_DEN / 2;
+    int64_t result;
+
+    if (scaled >= 0) {
+        result = (scaled + half) / PID_FW_LEVEL_P_MULTIPLIER_DEN;
+    } else {
+        result = -((-scaled + half) / PID_FW_LEVEL_P_MULTIPLIER_DEN);
+    }
+    return pidSaturateI32(result);
+}
+
+q16_t pidLevelRateTarget(pidLevelFilter_t *filter, q16_t angleErrorDeg,
+                         uint8_t pLevel, uint8_t iLevelHz, q16_t maxRateDps,
+                         uint32_t dtUs)
+{
+    q16_t target;
+    q16_t alpha;
+
+    target = pidLevelProportional(angleErrorDeg, pLevel);
+    if (maxRateDps > 0) {
+        target = q16Clamp(target, -maxRateDps, maxRateDps);
+    }
+    if (filter == NULL || iLevelHz == 0) {
+        return target;
+    }
+    if (!filter->initialised) {
+        pidLevelFilterReset(filter);
+    }
+    alpha = pidLevelAlphaQ16(iLevelHz, dtUs);
+    filter->state = (q16_t)((int64_t)filter->state +
+                            q16Mul(alpha, target - filter->state));
+    return filter->state;
+}
+
+q16_t pidLevelHorizonBlend(q16_t angleRateTarget, q16_t rawRateTarget,
+                           q16_t horizonRateMagnitude)
+{
+    q16_t h = q16Clamp(horizonRateMagnitude, 0, Q16_ONE);
+
+    return (q16_t)((int64_t)q16Mul(Q16_ONE - h, angleRateTarget) +
+                   q16Mul(h, rawRateTarget));
+}
+
 /* iNav flight/pid.h:41-44 FP_PID_RATE_*_MULTIPLIER. */
 #define PID_FW_P_MULTIPLIER  31
 #define PID_FW_I_MULTIPLIER  4

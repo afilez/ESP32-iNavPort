@@ -101,6 +101,11 @@
  *                      "pid_" and split it, so the contiguous tail run gets
  *                      an exact-name group; the longest token wins over the
  *                      pid_ prefix.
+ *   2024 pid_fw_level    INVENTED: the fixed-wing level controller settings
+ *                      also belong to PG_PID_PROFILE (14) and are appended
+ *                      after pid_fw_iterm, so the same split rule applies.
+ *                      The tail run lists its own prefixes; none of them is
+ *                      claimed by an earlier group.
  *
  * Prefix ownership follows iNav's setting -> PG mapping where a counterpart
  * exists: serialrx_* is PG_RX_CONFIG (settings.yaml:608,673-687), mode_operator
@@ -238,6 +243,16 @@ static const pgRegistryEntry_t s_groups[] = {
      */
     {2023, PG_REGISTRY_VERSION_LAYOUT, "pid_fw_iterm",
      "fw_iterm_lock_,pid_iterm_limit_percent"},
+    /*
+     * The fixed-wing level controller settings (settings.yaml:2122-2152,
+     * 2445-2478) are iNav PG_PID_PROFILE (14) data appended after the
+     * pid_fw_iterm run, so they form one contiguous tail run with their own
+     * names; the tilt limits are the CLI projection of the profile's
+     * max_angle_inclination[] and share the run.
+     */
+    {2024, PG_REGISTRY_VERSION_LAYOUT, "pid_fw_level",
+     "fw_p_level,fw_i_level,fw_d_level,fw_level_pitch_,"
+     "max_angle_inclination_"},
 };
 
 static int groupCount(void)

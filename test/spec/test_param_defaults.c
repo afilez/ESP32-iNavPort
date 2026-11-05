@@ -215,7 +215,9 @@ static void test_v1_values(void)
                    strcmp(p->name, "rx_min_usec") == 0 ||
                    strcmp(p->name, "max_throttle") == 0 ||
                    strcmp(p->name, "fw_iterm_lock_time_max_ms") == 0 ||
-                   strcmp(p->name, "pid_iterm_limit_percent") == 0) {
+                   strcmp(p->name, "pid_iterm_limit_percent") == 0 ||
+                   strcmp(p->name, "max_angle_inclination_rll") == 0 ||
+                   strcmp(p->name, "max_angle_inclination_pit") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
@@ -229,6 +231,11 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "fw_level_pitch_trim") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_I32, p->type);
+            TEST_ASSERT_EQUAL_INT32(0, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT(-10, p->min);
+            TEST_ASSERT_EQUAL_INT(10, p->max);
         } else if (strcmp(p->name, "tz_offset") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_I32, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
@@ -252,7 +259,11 @@ static void test_v1_values(void)
                    strcmp(p->name, "tz_automatic_dst") == 0 ||
                    strcmp(p->name, "servo_autotrim_rotation_limit") == 0 ||
                    strcmp(p->name, "fw_iterm_lock_rate_threshold") == 0 ||
-                   strcmp(p->name, "fw_iterm_lock_engage_threshold") == 0) {
+                   strcmp(p->name, "fw_iterm_lock_engage_threshold") == 0 ||
+                   strcmp(p->name, "fw_p_level") == 0 ||
+                   strcmp(p->name, "fw_i_level") == 0 ||
+                   strcmp(p->name, "fw_d_level") == 0 ||
+                   strcmp(p->name, "fw_level_pitch_gain") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);

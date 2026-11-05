@@ -231,7 +231,7 @@ def axis_steps():
     for t in range(0, AXIS_DURATION_MS, AXIS_IMU_PERIOD_MS):
         channels = axis_steps_channels(t)
         desired_roll = stick_ratio(channels[0]) * 45.0
-        desired_pitch = stick_ratio(channels[1]) * 30.0
+        desired_pitch = stick_ratio(channels[1]) * 45.0
         desired_yaw_rate = stick_ratio(channels[3]) * 100.0
         roll_rate = (desired_roll - roll) / AXIS_TAU_S
         pitch_rate = (desired_pitch - pitch) / AXIS_TAU_S
@@ -290,6 +290,32 @@ def nav_scenario(name, legs, duration_ms, amplitude_cm):
                      % (index * GNSS_PERIOD_MS, cm_to_e7(int(round(north))),
                         cm_to_e7(int(round(east))), speed, course_cdeg))
     write(name + ".gnss.csv", lines)
+
+
+ANGLE_STEP_DURATION_MS = 9000
+ANGLE_STEP_AUTHORITY_CDEG = 4500
+
+
+def angle_step():
+    """Closed-loop ANGLE follow: pilot stick steps at the 45 deg inclination."""
+    lines = [RC_HEADER]
+    for t in range(0, ANGLE_STEP_DURATION_MS, RC_PERIOD_MS):
+        if 1000 <= t < 4000:
+            roll_us, pitch_us = 1833, 1667   # +30 deg roll, +15 deg pitch
+        elif 4000 <= t < 7000:
+            roll_us, pitch_us = 1222, 1389   # -25 deg roll, -10 deg pitch
+        else:
+            roll_us, pitch_us = 1500, 1500
+        channels = [1500] * 16
+        channels[0] = roll_us
+        channels[1] = pitch_us
+        channels[2] = 1500                    # cruise throttle
+        channels[4] = 2000                    # ARM
+        channels[6] = 1500                    # AUX2 -> ANGLE (STAB)
+        lines.append("%d,%s" % (t, ",".join(str(v) for v in channels)))
+    write("angle_step.rc.csv", lines)
+
+    write("angle_step.gnss.csv", [GNSS_HEADER, "0,0,0,0,0,0"])
 
 
 MANUAL_NO_IMU_DURATION_MS = 2400
@@ -387,6 +413,7 @@ def main():
     gnss_empty("threshold_offset")
 
     axis_steps()
+    angle_step()
 
     imu_scenario("nav_1km", 24800, level_pose)
     rc_scenario("nav_1km", 24800, mode_us=2000)

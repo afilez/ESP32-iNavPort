@@ -1201,3 +1201,72 @@ param_inav_index_check: 98 rows, unique, names known to settings.yaml, round-tri
 ## [5.2] PIFF rate controller and throttle-curve TPA ported
 
 `main/control/pid.c` now ports iNav 8.0 `pidApplyFixedWingRateController` (pid.c:791-830), `fwRateAttenuation` (:747-790), the gain cache (:531-560) and `calculateFixedWingTPAFactor` (:444-470) in Q16.16: `pidFixedWingGainsUpdate()` applies FP_PID_RATE_{P,I,D,FF}_MULTIPLIER 31/4/1905/31 and maps iNav's ±500 mixer domain onto the project loop domain through PID_FW_WIRE_SCALE 1000 and the axis sum limit (`pidFixedWingGain`); `pidFixedWingTPAFactor()` reproduces the 0.5+(breakpoint-idle)/(throttle-idle)/2 curve clamped to [0.5,2] and eased by tpa_rate, returning 1.0 when disarmed, in AUTO TUNE, tpa_rate==0 or breakpoint<=idle; the gaussian damping table is exp(-2.772588722239781*(t/width)^2) sampled at 1/32 width with linear interpolation (sigma approach of maths.c:544-548), feeding aP/aD and the iterm-lock aI. `control.c` branches on `controlPidControllerType()==PID_TYPE_PIFF`, takes throttle from RC channel 2 (`controlThrottleUs`), keeps D on the measurement, FF on the rate target and the 3.3 anti-windup freeze, and reuses the existing `controlApplyCoordinatedTurn()` (no second implementation). Four settings appended after pid_type: `fw_iterm_lock_time_max_ms` 500 (100..1000), `fw_iterm_lock_rate_threshold` 40, `fw_iterm_lock_engage_threshold` 10, `pid_iterm_limit_percent` 33; inav ordinals 743-746; `getThrottleIdleValue()` lives in `legacy_config.c` (iNav mixer.c:110-117, min_command + motor.throttleIdle% of the min..max span). `pg_registry.c` gets local group 2023 `pid_fw_iterm` (`fw_iterm_lock_,pid_iterm_limit_percent`) because `pid_iterm_limit_percent` would otherwise split PG 14; 39 groups now broadcast ranges. Tests: `test_pid` grew 13 cases (float-reference PIFF vector, TPA breakpoint curve, gain/TPA scaling, FF, D-on-measurement, iterm freeze, 33% iterm clamp, gaussian attenuation, iterm-lock window); `test_adjustments` and `test_control` fixtures force `PID_TYPE_PID` because they pin the legacy multicopter-shaped path (PIFF is covered by test_pid). `test_adjustments` diagnosis: rateSp was 0 (aP=1, so attenuation was NOT the cause); with PIFF kP≈0.968 the 165 dps yaw error produces 159 dps against a 50 dps clamp, so a +66 Q16 gain step is swallowed by saturation — hence the fixture pin, not a formula change. `test_console` needed six output-size pins updated (135/162/151/151/151/242 bytes), `test_storage` v22 now looks up the three pre-v22 parameters by name instead of `count-N` tail offsets. Evidence: `tools/target.sh test` 100% (79/79), `param_inav_index_check.py` 102 rows + self-test OK, `check_deviations.sh` OK, `check_plan.sh` gaps=0, `FC_C6_GY87` bin 0x820d0, `BRG_C6_LP_MSP_CRSF2_PWM` build green.
+
+## [5.3] Fixed-wing angle outer loop and inclination limits
+
+**iNav sources** (`src/main/flight/pid.c`): `computePidLevelTarget()` (596-636),
+`pidLevel()` (637-682), `calcHorizonRateMagnitude()` (564-584),
+`FP_PID_LEVEL_P_MULTIPLIER = 1/6.56` (`pid.h:46`). The level target is
+`stick/500 * max_angle_inclination[axis]` decidegrees, plus `fixedWingLevelTrim`
+on the pitch axis only (`angleTarget -= DECIDEGREES` in iNav's nose-down frame,
+so this project's nose-up-positive pitch adds it), then the rate target is
+`angleErrorDeg * P8[PID_LEVEL] / 6.56`, constrained to
+`stabilized.rates[axis] * 10` deg/s and low-passed by a PT1 whose cutoff is
+`I8[PID_LEVEL]` (Hz); HORIZON blends it with the raw stick rate target through
+`calcHorizonRateMagnitude()` using `D8[PID_LEVEL]` as the transition point.
+
+**Ported symbols** (`main/control/pid.c`, `pid.h`): `pidLevelComputeTarget()`
+(exact 25/164 product in one rounding; ~half a Q16 LSB from the float),
+`pidHorizonRateMagnitude()` (Q16 0..1; iNav divides by zero when fw_d_level is
+0, this port returns 1 for any deflection and 0 at centre),
+`pidLevelRateTarget()` (P, rate-profile clamp, PT1 with
+`alpha = x/(1+x)`, `x = 2*pi*f*dt`; `fw_i_level = 0` disables the filter) and
+`pidLevelHorizonBlend()`.
+
+**Wiring** (`main/control/control.c`): one `controlAngleCommand_t` now carries
+the STAB/NAV angle targets, the raw rate targets and the HORIZON magnitude into
+the single `controlRunAttitudeLoop()`. The PIFF branch calls the level
+controller and the HORIZON blend; the legacy branch keeps `angle_kp`. The
+coordinated-turn call still consumes the untrimmed pitch target, then the trim
+is applied, matching iNav's order (turn helper at 619-635, trim inside
+`computePidLevelTarget`). NAV passes a zero blend and no trim. The legacy
+inclination defaults in `control.h` moved from 45/30 to iNav's 45/45.
+
+**Parameters** (ordinals 747-753): `fw_p_level` 20, `fw_i_level` 5 Hz,
+`fw_d_level` 75 %, `max_angle_inclination_rll` 450, `max_angle_inclination_pit`
+450, `fw_level_pitch_gain` 5 (registered for task 6.2, not read yet),
+`fw_level_pitch_trim` 0 deg. The inclination parameters are authoritative and
+`pidProfiles[].max_angle_inclination[]` is their projection:
+`pidProfilesSyncLimitsFromParams()` / `pidProfilesLimitsStoreToParam()` run on
+CLI `set`, MSP writes (`syncProjectedParams`), storage load, profile activation
+and reset. PG registry group 2024 `pid_fw_level` keeps the appended tail run
+contiguous with PG 14.
+
+**Tests**: `test_pid` added six cases (target mapping and trim sign, P law vs
+the double reference within 1 LSB over six errors and three gains, per-axis
+authority clamp, PT1 first step / ten steps / convergence, HORIZON transition
+point, blend endpoints). `test_control` added
+`test_piff_angle_mode_uses_the_level_controller` (45 deg error -> 137 dps before
+the profile clamp; a 50 dps authority clamps it). The SIL gained `angle_step`:
+9000 ms of ANGLE steps (30 deg roll/15 deg pitch, then -25/-10) on the 0.5
+plant; `angle_track_error_cdeg=96` against the 500 cdeg limit.
+
+**SIL fixture notes**: `axis_steps` is an open-loop replay whose overshoot and
+settling limits were recorded against the legacy `angle_kp` outer loop, so the
+scenario now pins `pid_type = PID` (`silScenario_t.legacyPid`); the PIFF outer
+loop is covered by `angle_step` instead of by loosening the old limits. Its
+replay model also follows the new 45 deg pitch inclination
+(`gen_scenarios.py`), otherwise the recorded plant never reaches the target.
+Pre-existing repo inconsistency, not fixed here: `gen_scenarios.py` writes
+`manual_no_imu` throttle 1600 while the checked-in CSV has 1000, so regenerating
+all scenarios currently breaks that scenario; the CSV was restored unchanged.
+
+**Commands (final)**
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 79
+$ tools/sil_run.sh
+SIL: all scenarios matched the expected result      # 15 scenarios, exit 0
+$ python3 tools/param_inav_index_check.py
+param_inav_index_check: 109 rows, unique, names known to settings.yaml, round-trip clean
+```

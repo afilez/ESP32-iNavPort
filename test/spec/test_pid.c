@@ -980,6 +980,134 @@ static void test_fw_iterm_lock_needs_error_and_a_recent_stick_move(void)
     TEST_ASSERT_TRUE(state.attenuation.aI > 0);
 }
 
+
+/*
+ * iNav computePidLevelTarget(): full stick is exactly the axis inclination in
+ * decidegrees and the pitch trim moves only the pitch target, raising the nose
+ * (positive pitch is nose-up in this project).
+ */
+static void test_level_target_maps_full_stick_to_the_inclination(void)
+{
+    TEST_ASSERT_EQUAL_INT16(450, pidRcCommandToAngle(500, 450));
+    TEST_ASSERT_EQUAL_INT16(-450, pidRcCommandToAngle(-500, 450));
+
+    TEST_ASSERT_EQUAL_INT16(450, pidLevelComputeTarget(500, 450, false, 0));
+    TEST_ASSERT_EQUAL_INT16(-450, pidLevelComputeTarget(-500, 450, false, 0));
+    TEST_ASSERT_EQUAL_INT16(600, pidLevelComputeTarget(500, 600, false, 0));
+    TEST_ASSERT_EQUAL_INT16(0, pidLevelComputeTarget(0, 450, false, 0));
+    TEST_ASSERT_EQUAL_INT16(225, pidLevelComputeTarget(250, 450, false, 0));
+
+    TEST_ASSERT_EQUAL_INT16(50, pidLevelComputeTarget(0, 450, true, 5));
+    TEST_ASSERT_EQUAL_INT16(-50, pidLevelComputeTarget(0, 450, true, -5));
+    TEST_ASSERT_EQUAL_INT16(500, pidLevelComputeTarget(500, 450, true, 5));
+    TEST_ASSERT_EQUAL_INT16(410, pidLevelComputeTarget(500, 450, true, -4));
+    TEST_ASSERT_EQUAL_INT16(450, pidLevelComputeTarget(500, 450, false, 5));
+}
+
+/* angleError * P / 6.56 against the double reference, within one Q16 LSB. */
+static void test_level_rate_target_matches_the_float_reference(void)
+{
+    static const double errors[] = { 45.0, 15.0, 3.0, 0.5, -7.25, -60.0 };
+    static const uint8_t gains[] = { 5, 20, 255 };
+    pidLevelFilter_t filter;
+
+    for (size_t e = 0; e < sizeof(errors) / sizeof(errors[0]); ++e) {
+        for (size_t g = 0; g < sizeof(gains) / sizeof(gains[0]); ++g) {
+            q16_t got;
+            double want;
+
+            pidLevelFilterReset(&filter);
+            got = pidLevelRateTarget(&filter, Q16(errors[e]), gains[g], 0,
+                                     Q16(10000.0), 10000);
+            want = errors[e] * (double)gains[g] / 6.56;
+            assertNear(toD(got), want, 1.0 / 65536.0, "level rate target");
+        }
+    }
+}
+
+/* The level rate target saturates at the per-axis authority, not earlier. */
+static void test_level_rate_target_clamps_at_the_rate_profile_authority(void)
+{
+    pidLevelFilter_t filter;
+
+    pidLevelFilterReset(&filter);
+    TEST_ASSERT_EQUAL_INT32(
+        Q16(200.0),
+        pidLevelRateTarget(&filter, Q16(70.0), 20, 0, Q16(200.0), 10000));
+    TEST_ASSERT_EQUAL_INT32(
+        Q16(-200.0),
+        pidLevelRateTarget(&filter, Q16(-70.0), 20, 0, Q16(200.0), 10000));
+    TEST_ASSERT_TRUE(pidLevelRateTarget(&filter, Q16(20.0), 20, 0, Q16(200.0),
+                                        10000) < Q16(200.0));
+}
+
+/* fw_i_level PT1: alpha = 2*pi*f*dt / (1 + 2*pi*f*dt), 0 disables the filter. */
+static void test_level_pt1_matches_the_alpha_and_converges(void)
+{
+    pidLevelFilter_t filter;
+    double alpha;
+    double target;
+    double state;
+    double want;
+
+    pidLevelFilterReset(&filter);
+    target = toD(pidLevelRateTarget(&filter, Q16(45.0), 20, 0, Q16(200.0),
+                                    10000));
+    assertNear(target, 45.0 * 20.0 / 6.56, 1.0 / 65536.0,
+               "i_level 0 disables");
+
+    pidLevelFilterReset(&filter);
+    alpha = (2.0 * 3.141592653589793 * 5.0 * 0.01) /
+            (1.0 + 2.0 * 3.141592653589793 * 5.0 * 0.01);
+    state = toD(pidLevelRateTarget(&filter, Q16(45.0), 20, 5, Q16(200.0),
+                                   10000));
+    assertNear(state, target * alpha, 0.001, "pt1 first step");
+
+    for (int i = 0; i < 9; ++i) {
+        state = toD(pidLevelRateTarget(&filter, Q16(45.0), 20, 5, Q16(200.0),
+                                       10000));
+    }
+    want = target * (1.0 - pow(1.0 - alpha, 10.0));
+    assertNear(state, want, 0.01, "pt1 ten steps");
+
+    for (int i = 0; i < 200; ++i) {
+        state = toD(pidLevelRateTarget(&filter, Q16(45.0), 20, 5, Q16(200.0),
+                                       10000));
+    }
+    assertNear(state, target, 0.01, "pt1 convergence");
+}
+
+/* iNav calcHorizonRateMagnitude(): blend 0 at centre, 1 at fw_d_level. */
+static void test_horizon_magnitude_follows_the_transition_point(void)
+{
+    TEST_ASSERT_EQUAL_INT32(0, pidHorizonRateMagnitude(0, 0, 75));
+    TEST_ASSERT_EQUAL_INT32(Q16_ONE, pidHorizonRateMagnitude(375, 0, 75));
+    TEST_ASSERT_EQUAL_INT32(Q16_ONE, pidHorizonRateMagnitude(-375, 0, 75));
+    TEST_ASSERT_EQUAL_INT32(Q16_ONE, pidHorizonRateMagnitude(0, 500, 75));
+    assertNear(toD(pidHorizonRateMagnitude(250, -100, 75)), 0.5 / 0.75,
+               2.0 / 65536.0, "horizon 250/500 at 75%");
+
+    TEST_ASSERT_EQUAL_INT32(Q16_ONE, pidHorizonRateMagnitude(500, 0, 100));
+    TEST_ASSERT_EQUAL_INT32(Q16_ONE, pidHorizonRateMagnitude(500, 500, 0));
+    TEST_ASSERT_EQUAL_INT32(0, pidHorizonRateMagnitude(0, 0, 0));
+}
+
+/* HORIZON blend endpoints: h = 0 is pure angle, h = 1 is pure rate. */
+static void test_horizon_blend_endpoints_and_midpoint(void)
+{
+    TEST_ASSERT_EQUAL_INT32(Q16(10.0), pidLevelHorizonBlend(Q16(10.0),
+                                                            Q16(30.0), 0));
+    TEST_ASSERT_EQUAL_INT32(Q16(30.0),
+                            pidLevelHorizonBlend(Q16(10.0), Q16(30.0),
+                                                 Q16_ONE));
+    TEST_ASSERT_EQUAL_INT32(Q16(20.0),
+                            pidLevelHorizonBlend(Q16(10.0), Q16(30.0),
+                                                 Q16_ONE / 2));
+    TEST_ASSERT_EQUAL_INT32(Q16(30.0),
+                            pidLevelHorizonBlend(Q16(10.0), Q16(30.0),
+                                                 Q16(2.0)));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1017,5 +1145,11 @@ int main(void)
     RUN_TEST(test_iterm_limit_percent_clamps_at_33_percent);
     RUN_TEST(test_fw_rate_attenuation_follows_the_gaussian);
     RUN_TEST(test_fw_iterm_lock_needs_error_and_a_recent_stick_move);
+    RUN_TEST(test_level_target_maps_full_stick_to_the_inclination);
+    RUN_TEST(test_level_rate_target_matches_the_float_reference);
+    RUN_TEST(test_level_rate_target_clamps_at_the_rate_profile_authority);
+    RUN_TEST(test_level_pt1_matches_the_alpha_and_converges);
+    RUN_TEST(test_horizon_magnitude_follows_the_transition_point);
+    RUN_TEST(test_horizon_blend_endpoints_and_midpoint);
     return UNITY_END();
 }

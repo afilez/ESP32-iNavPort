@@ -227,6 +227,64 @@ q16_t pidGainFromWire(uint8_t wire);
 int16_t pidRcCommandToAngle(int16_t stick, int16_t maxInclination);
 
 /*
+ * iNav flight/pid.h:46 FP_PID_LEVEL_P_MULTIPLIER = 1 / 6.56 = 25 / 164.  The
+ * exact ratio is applied in one integer expression so the result matches the
+ * iNav float within one Q16.16 LSB; a pre-rounded Q16 gain would lose up to
+ * 15 LSB at a 30 deg error.
+ */
+#define PID_FW_LEVEL_P_MULTIPLIER_NUM 25
+#define PID_FW_LEVEL_P_MULTIPLIER_DEN 164
+
+/*
+ * iNav flight/pid.c:596-636 computePidLevelTarget(): stick (+-500) -> angle
+ * target in decidegrees through pidRcCommandToAngle(), plus the fixed-wing
+ * pitch trim.  fixedWingLevelTrim is positive-up and iNav subtracts it in a
+ * nose-down-positive frame; this project's pitch is nose-up positive, so the
+ * pitch axis adds the trim and the roll axis ignores it.  iNav does not clamp
+ * the result after the trim, so neither does this port; the caller's rate
+ * target clamp still bounds the loop.
+ */
+int16_t pidLevelComputeTarget(int16_t stick, int16_t maxInclination,
+                              bool pitchAxis, int32_t pitchTrimDegrees);
+
+/*
+ * iNav flight/pid.c:564-584 calcHorizonRateMagnitude(), Q16.16 0..1.
+ *
+ * The most deflected roll/pitch stick (|stick|, clamped to 0..500) is scaled
+ * by 1/500 and compared with fw_d_level/100: below the transition point the
+ * blend grows linearly from 0, at and above it the blend is 1 (pure rate).
+ *
+ * iNav divides by the transition point even when it is 0, which yields NaN
+ * there; this port returns 1 for any deflection and 0 for centred sticks so
+ * fw_d_level = 0 selects the rate path without a division by zero.
+ */
+q16_t pidHorizonRateMagnitude(int16_t rollStick, int16_t pitchStick,
+                              uint8_t dLevel);
+
+/* PT1 state of the level rate target, deg/s Q16.16. */
+typedef struct {
+    q16_t state;
+    bool initialised;
+} pidLevelFilter_t;
+
+void pidLevelFilterReset(pidLevelFilter_t *filter);
+
+/*
+ * iNav flight/pid.c:636-682 pidLevel(): angle error in degrees -> rate target
+ * in deg/s, angleError * (pLevel * FP_PID_LEVEL_P_MULTIPLIER), clamped to
+ * +-maxRateDps.  A non-zero iLevelHz runs the PT1 low-pass of the same lines
+ * (RC = 1 / (2*pi*f), alpha = dt / (RC + dt), clamped to 0..1); fw_i_level = 0
+ * disables the filter, as an unset iNav I8[PID_LEVEL] does.
+ */
+q16_t pidLevelRateTarget(pidLevelFilter_t *filter, q16_t angleErrorDeg,
+                         uint8_t pLevel, uint8_t iLevelHz, q16_t maxRateDps,
+                         uint32_t dtUs);
+
+/* iNav pidLevel() HORIZON blend: (1 - h) * angle + h * raw, h in Q16.16 0..1. */
+q16_t pidLevelHorizonBlend(q16_t angleRateTarget, q16_t rawRateTarget,
+                           q16_t horizonRateMagnitude);
+
+/*
  * PG_PID_PROFILE payload: the gains for one profile plus the attitude and
  * fixed-wing limits that belong to it.  Field order and widths follow the
  * project's PG block contract, not iNav's pidProfile_t (which also carries the

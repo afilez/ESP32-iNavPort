@@ -13,7 +13,7 @@
 #include <string.h>
 
 /* Changing the table requires updating this pin. */
-#define EXPECTED_ROW_COUNT 102u
+#define EXPECTED_ROW_COUNT 109u
 
 void setUp(void)
 {

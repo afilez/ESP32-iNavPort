@@ -127,7 +127,8 @@ static const silScenarioEntry_t s_scenarios[] = {
           SIL_PATH("axis_steps", "imu"),
           SIL_PATH("axis_steps", "gnss"),
           SIL_PATH("axis_steps", "rc"),
-          0U, NULL, 0, false, true, false, true },
+          0U, NULL, 0, false, true, false, true, SIL_MODE_REPLAY, false,
+          true },
         true, SIL_FAIL_NONE
     },
     {
@@ -144,6 +145,15 @@ static const silScenarioEntry_t s_scenarios[] = {
           SIL_PATH("nav_4wp_2km", "gnss"),
           SIL_PATH("nav_4wp_2km", "rc"),
           4U, s_nav4wpWaypoints, 1000, true, false },
+        true, SIL_FAIL_NONE
+    },
+    {
+        { "angle_step", 9000U,
+          NULL,
+          SIL_PATH("angle_step", "gnss"),
+          SIL_PATH("angle_step", "rc"),
+          0U, NULL, 0, false, false, false, false,
+          SIL_MODE_CLOSED_LOOP, true },
         true, SIL_FAIL_NONE
     },
     {

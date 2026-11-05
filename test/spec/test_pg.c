@@ -56,7 +56,7 @@ static void test_factory_defaults(void)
     TEST_ASSERT_EQUAL_INT8(100, servoParams[0].rate);
 
     TEST_ASSERT_EQUAL_INT16(450, pidProfiles[0].max_angle_inclination[0]);
-    TEST_ASSERT_EQUAL_INT16(300, pidProfiles[0].max_angle_inclination[1]);
+    TEST_ASSERT_EQUAL_INT16(450, pidProfiles[0].max_angle_inclination[1]);
     TEST_ASSERT_EQUAL_INT16(1500, pidProfiles[0].fixedWingReferenceAirspeed);
     TEST_ASSERT_EQUAL_INT32(3277, pidProfiles[0].pid[PID_ROLL][0]);
     TEST_ASSERT_EQUAL_INT32(19661, pidProfiles[0].pid[PID_YAW][0]);

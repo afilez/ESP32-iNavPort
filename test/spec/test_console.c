@@ -510,6 +510,13 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("fw_iterm_lock_rate_threshold", 40);
     expectedAppendSetLine("fw_iterm_lock_engage_threshold", 10);
     expectedAppendSetLine("pid_iterm_limit_percent", 33);
+    expectedAppendSetLine("fw_p_level", 20);
+    expectedAppendSetLine("fw_i_level", 5);
+    expectedAppendSetLine("fw_d_level", 75);
+    expectedAppendSetLine("max_angle_inclination_rll", 450);
+    expectedAppendSetLine("max_angle_inclination_pit", 450);
+    expectedAppendSetLine("fw_level_pitch_gain", 5);
+    expectedAppendSetLine("fw_level_pitch_trim", 0);
 }
 
 /*
@@ -2999,6 +3006,20 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("5", "25");
     expectedAppendParamLine("pid_iterm_limit_percent", 33);
     expectedAppendGetRange("0", "200");
+    expectedAppendParamLine("fw_p_level", 20);
+    expectedAppendGetRange("0", "255");
+    expectedAppendParamLine("fw_i_level", 5);
+    expectedAppendGetRange("0", "255");
+    expectedAppendParamLine("fw_d_level", 75);
+    expectedAppendGetRange("0", "100");
+    expectedAppendParamLine("max_angle_inclination_rll", 450);
+    expectedAppendGetRange("100", "900");
+    expectedAppendParamLine("max_angle_inclination_pit", 450);
+    expectedAppendGetRange("100", "900");
+    expectedAppendParamLine("fw_level_pitch_gain", 5);
+    expectedAppendGetRange("0", "20");
+    expectedAppendParamLine("fw_level_pitch_trim", 0);
+    expectedAppendGetRange("-10", "10");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3463,6 +3484,13 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("fw_iterm_lock_rate_threshold", 40);
     expectedAppendParamLine("fw_iterm_lock_engage_threshold", 10);
     expectedAppendParamLine("pid_iterm_limit_percent", 33);
+    expectedAppendParamLine("fw_p_level", 20);
+    expectedAppendParamLine("fw_i_level", 5);
+    expectedAppendParamLine("fw_d_level", 75);
+    expectedAppendParamLine("max_angle_inclination_rll", 450);
+    expectedAppendParamLine("max_angle_inclination_pit", 450);
+    expectedAppendParamLine("fw_level_pitch_gain", 5);
+    expectedAppendParamLine("fw_level_pitch_trim", 0);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3527,6 +3555,13 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("fw_iterm_lock_rate_threshold = 40 10 100\r\n");
     expectedAppend("fw_iterm_lock_engage_threshold = 10 5 25\r\n");
     expectedAppend("pid_iterm_limit_percent = 33 0 200\r\n");
+    expectedAppend("fw_p_level = 20 0 255\r\n");
+    expectedAppend("fw_i_level = 5 0 255\r\n");
+    expectedAppend("fw_d_level = 75 0 100\r\n");
+    expectedAppend("max_angle_inclination_rll = 450 100 900\r\n");
+    expectedAppend("max_angle_inclination_pit = 450 100 900\r\n");
+    expectedAppend("fw_level_pitch_gain = 5 0 20\r\n");
+    expectedAppend("fw_level_pitch_trim = 0 -10 10\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4000,6 +4035,13 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("fw_iterm_lock_rate_threshold", 40);
     expectedAppendSetLine("fw_iterm_lock_engage_threshold", 10);
     expectedAppendSetLine("pid_iterm_limit_percent", 33);
+    expectedAppendSetLine("fw_p_level", 20);
+    expectedAppendSetLine("fw_i_level", 5);
+    expectedAppendSetLine("fw_d_level", 75);
+    expectedAppendSetLine("max_angle_inclination_rll", 450);
+    expectedAppendSetLine("max_angle_inclination_pit", 450);
+    expectedAppendSetLine("fw_level_pitch_gain", 5);
+    expectedAppendSetLine("fw_level_pitch_trim", 0);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();

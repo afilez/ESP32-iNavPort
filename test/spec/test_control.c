@@ -853,9 +853,10 @@ static void test_stab_rate_comes_from_gyro(void)
     processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
 
     /* ~100 dps on every axis with a level, unchanging Euler snapshot:
-     * the Euler difference would be zero and leave the surfaces at 1500. */
+     * the Euler difference would be zero and leave the surfaces at 1500.
+     * Pitch authority is iNav's 45 deg (max_angle_inclination_pit 450). */
     TEST_ASSERT_UINT16_WITHIN(3, 1444, pulseUs(FC_ROLL_INDEX));
-    TEST_ASSERT_UINT16_WITHIN(3, 1416, pulseUs(FC_PITCH_INDEX));
+    TEST_ASSERT_UINT16_WITHIN(3, 1443, pulseUs(FC_PITCH_INDEX));
     TEST_ASSERT_UINT16_WITHIN(3, 1425, pulseUs(FC_YAW_INDEX));
 }
 
@@ -1259,8 +1260,9 @@ static void test_coordinated_turn_uses_desired_pitch_factor(void)
     controlSetMode(OUTPUT_MODE_STAB);
     processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
 
-    /* -21.64 * cos(30) = -18.74 dps -> 47 us below neutral. */
-    TEST_ASSERT_UINT16_WITHIN(2, 1453, pulseUs(FC_YAW_INDEX));
+    /* The full pitch stick now maps to 45 deg, so -21.64 * cos(45) =
+     * -15.30 dps -> 38 us below neutral. */
+    TEST_ASSERT_UINT16_WITHIN(2, 1463, pulseUs(FC_YAW_INDEX));
 }
 
 /* cosTilt below 0.173648 (85 deg of measured roll) disables the turn term. */
@@ -1359,7 +1361,45 @@ static void test_set_config_profile_loads_active_pid_and_limits(void)
     setConfigProfile(0);
     controlGetLimits(&rollDeg, &pitchDeg, &yawRateDps);
     TEST_ASSERT_EQUAL_INT32(45L << 16, rollDeg);
-    TEST_ASSERT_EQUAL_INT32(30L << 16, pitchDeg);
+    TEST_ASSERT_EQUAL_INT32(45L << 16, pitchDeg);
+}
+
+/*
+ * The PIFF fixed-wing path replaces the legacy angle_kp gain with iNav's level
+ * controller: rate target = angle error * fw_p_level / 6.56, clamped to
+ * stabilized.rates[axis] * 10 deg/s.  The fixture uses a level attitude and a
+ * full roll stick, so the error is the 45 deg inclination.
+ */
+static void test_piff_angle_mode_uses_the_level_controller(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+    attitudeSnapshot_t attitude;
+    controlPidDebug_t debug;
+
+    makeChannels(&channels, 1000, 1000);
+    makeInactiveVerdict(&verdict);
+    makeLevelAttitude(&attitude);
+    armManual(&channels, &verdict);
+
+    pidProfiles[0].pidControllerType = PID_TYPE_PIFF;
+    /* fw_i_level 0 leaves the P law itself on the first tick. */
+    TEST_ASSERT_TRUE(paramSet("fw_i_level", 0, NULL));
+    channels.us[0] = 2000;
+    controlSetMode(OUTPUT_MODE_STAB);
+    processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+
+    TEST_ASSERT_TRUE(controlGetPidDebug(&debug));
+    TEST_ASSERT_INT32_WITHIN(
+        (int32_t)(0.01 * 65536.0),
+        (int32_t)(45.0 * 20.0 / 6.56 * 65536.0), debug.roll.rateSp);
+
+    /* A 50 dps profile authority clamps the 137 dps level target. */
+    controlRateProfiles[0].stabilized.rates[0] = 5;
+    setControlRateProfile(0);
+    processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+    TEST_ASSERT_TRUE(controlGetPidDebug(&debug));
+    TEST_ASSERT_EQUAL_INT32(50L << 16, debug.roll.rateSp);
 }
 
 /* A PID-profile store writes only the active copy. */
@@ -1559,6 +1599,7 @@ int main(void)
     RUN_TEST(test_coordinated_turn_requires_airplane_platform);
     RUN_TEST(test_coordinated_turn_requires_stab_mode);
     RUN_TEST(test_set_config_profile_loads_active_pid_and_limits);
+    RUN_TEST(test_piff_angle_mode_uses_the_level_controller);
     RUN_TEST(test_store_pid_profile_only_touches_active_copy);
     RUN_TEST(test_antiwindup_matrix_moves_the_live_integrator);
     return UNITY_END();

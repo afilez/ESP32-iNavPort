@@ -474,6 +474,22 @@ const paramDefault_t g_paramDefaults[] = {
     { "fw_iterm_lock_rate_threshold", PARAM_DEF_U8, 40, 10, 100, "%" },
     { "fw_iterm_lock_engage_threshold", PARAM_DEF_U8, 10, 5, 25, "%" },
     { "pid_iterm_limit_percent", PARAM_DEF_U16, 33, 0, 200, "%" },
+    /*
+     * iNav 8.0 settings.yaml:2122-2152, 2445-2478, PG_PID_PROFILE: the
+     * fixed-wing level controller.  fw_p_level/fw_i_level/fw_d_level are the
+     * PID_LEVEL P/I/D fields of the fixed-wing bank; here they are C1
+     * parameters because pidProfile_t carries only the three rate axes.
+     * max_angle_inclination_rll/pit are authoritative for
+     * pidProfiles[].max_angle_inclination[].  fw_level_pitch_gain is exposed
+     * for the AUTO LEVEL TRIM integration (task 6.2) and is not read yet.
+     */
+    { "fw_p_level",                PARAM_DEF_U8,  20,  0,  255, "-" },
+    { "fw_i_level",                PARAM_DEF_U8,  5,   0,  255, "Hz" },
+    { "fw_d_level",                PARAM_DEF_U8,  75,  0,  100, "%" },
+    { "max_angle_inclination_rll", PARAM_DEF_U16, 450, 100, 900, "ddeg" },
+    { "max_angle_inclination_pit", PARAM_DEF_U16, 450, 100, 900, "ddeg" },
+    { "fw_level_pitch_gain",       PARAM_DEF_U8,  5,   0,  20,  "-" },
+    { "fw_level_pitch_trim",       PARAM_DEF_I32, 0,  -10, 10,  "deg" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));
