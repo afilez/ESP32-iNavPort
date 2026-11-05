@@ -1563,3 +1563,46 @@ Tests: new `test_osd` target (4 cases) stubs the estimator getters and checks
 the exact grid cells for 1000 cm/s east wind (symbols `0x86`, `0x19`, `3`,
 `0xA7`, `0`, `0x90`), the yaw-relative decoration index, the vertical up/down
 symbols for +/-200 cm/s, and a fully blank element when invalid.
+
+## [7.1] Fixed-wing AUTO TUNE
+
+`main/control/pid_autotune.{c,h}` ports `flight/pid_autotune.c`:
+`autotuneUpdateState()`, `autotuneFixedWingUpdate()` and the 5 s
+`autotuneCheckUpdateGains()` checkpoint.  `AUTO_TUNE` is iNav bit 10
+(`runtime_config.h`).  The state is Q16.16: gainFF in MSP wire units and rate
+in deg/s (the rate setting stores 10 dps per unit, so `rates[axis] * 10` is
+deg/s, not deci-deg/s).  The moving averages use integer division; the rate
+step is 10 deg/s; FF converges 10 % toward `output/reached * 31` and clamps to
+10..255 wire.  `autotuneUpdateGains()` writes the selected bank (bank_fw under
+PIFF) through `pidProfileBankMutable()`, writes
+`controlRateProfiles[index].stabilized.rates[]`, then `setControlRateProfile()`
+and `controlLoadPidProfile()`.
+
+**Hook**: `pidApplyFixedWingRateControllerEx()` exposes the P+FF sum;
+`control.c` converts it with `pidItermToMixerUnits(pff, state->limit)` and
+calls the autotune per axis when `STATE(AUTO_TUNE)` is set.  `fc_main.c`
+controlSlot calls `autotuneUpdateState()` after the mode/anti-windup block.
+The `USE_AUTOTUNE_FIXED_WING` macro is defined for the FC firmware target and
+for host tests; it gates the box registration in `rc_modes.c` and the real
+autotune code (otherwise the entry points are no-ops).
+
+**Units surprise**: iNav's `AUTOTUNE_FIXED_WING_*_RATE` constants are deg/s
+because `rates[axis] * 10` is already deg/s.  An early port treated them as
+deci-deg/s and the test caught the 10x error (`stickInput` 0.1 instead of 1).
+
+**Tests**: new `test_pid_autotune` (3 cases): 256 samples of a constant
+200 deg/s demand with a 500-unit P+FF output move the roll rate setting 20 -> 19
+and clamp FF at 10 wire; leaving AUTO TUNE restores the saved values; the
+priority/arming/AIRPLANE/MANUAL gates keep AUTO_TUNE clear.  The existing
+`test_runtime_state` priority test and `test_msp_fc` box-21/name-surface tests
+cover the rest of 7.2.
+
+## [7.2] Autotune configuration surface
+
+No new parameter was needed: 5.4 already appended
+`fw_autotune_min_stick` (785), `fw_autotune_rate_adjustment` (786) and
+`fw_autotune_max_rate_deflection` (787) with the settings.yaml defaults/ranges
+and the FIXED/LIMIT/AUTO enum binding.  `test_fixed_wing_pid_surface_resolves_by_name`
+walks every `fw_*` row through 0x1003/0x1007/0x1004, and
+`test_set_mode_range_fixed_wing_boxes_round_trip` accepts permanent id 21.
+The `USE_AUTOTUNE_FIXED_WING` gate is now the only change in the box surface.
