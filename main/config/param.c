@@ -262,6 +262,19 @@ static const paramEnum_t s_airmodeTypeEnum = {
     (uint16_t)(sizeof(s_airmodeTypeNames) / sizeof(s_airmodeTypeNames[0])),
 };
 
+/* iNav settings.yaml:143 pidTypeTable and pid.h:75-80 pidType_e order. */
+static const char *const s_pidTypeNames[] = {
+    "NONE",
+    "PID",
+    "PIFF",
+    "AUTO",
+};
+
+static const paramEnum_t s_pidTypeEnum = {
+    s_pidTypeNames,
+    (uint16_t)(sizeof(s_pidTypeNames) / sizeof(s_pidTypeNames[0])),
+};
+
 /*
  * Enum metadata is bound by parameter name; the value, bounds and default stay
  * in param_defaults.c, so the two tables cannot disagree about a value.
@@ -296,6 +309,7 @@ static const paramEnumBinding_t s_enumBindings[] = {
 #endif
     {"motor_pwm_protocol", &s_motorPwmProtocolEnum},
     {"airmode_type", &s_airmodeTypeEnum},
+    {"pid_type", &s_pidTypeEnum},
     {"align_mag", &s_alignMagEnum},
     {"gps_provider", &s_gpsProviderEnum},
     {"gps_sbas_mode", &s_gpsSbasModeEnum},

@@ -239,18 +239,22 @@ mode colour, special colour and beeper survive save/load),
 `test_storage.test_truncated_led_block_rejected` and the existing v10/v9
 legacy-load tests.
 
-## 12. Version 21, 22, 23 and 24 containers
+## 12. Version 21, 22, 23, 24 and 25 containers
 
-`STORAGE_VERSION` is 24. Version 24 appends the waypoint mission block
+`STORAGE_VERSION` is 25. Version 25 adds `pidProfile_t.pidControllerType`
+inside the existing 56-byte PID profile record; the byte was struct padding in
+version 24, so the block width and every other wire size are unchanged. A
+version 24 or older blob loads through the same layout and only that field
+takes its `AUTO` default. Version 24 appends the waypoint mission block
 (PG_WAYPOINT_MISSION_STORAGE 1007 persisted under wire id 58, 300 bytes: 15
 records of `lat i32, lon i32, alt i32, p1 i16, p2 i16, p3 i16, action u8,
 flag u8`) and grows the block region to seventeen records; the container and
 the legacy segment shape are unchanged. Version 23 appended the rc controls
 block (PG 25, 10 bytes) for sixteen records. Version 22 added no block: its
 container, legacy segment and fifteen PG blocks were byte-identical to version
-21. Save always writes version 24.
+21. Save always writes version 25.
 
-The loader accepts 24, 23, 22, 21, 20 and 19: version 23 and older through the
+The loader accepts 25, 24, 23, 22, 21, 20 and 19: version 24 and older through the
 unchanged layout with the missing mission block reset to the empty mission (all
 zero bytes), version 22 with the missing rc controls block reset to its
 parameter-derived defaults, version 21 likewise with no rc controls block,
@@ -258,7 +262,7 @@ version 20 with the OSD layouts block also reset to factory, and version 19
 with the 60-byte PG 12 record. Any other version is still discarded wholesale
 (defaults, one error and one block-reset count). `STORAGE_VERSION_V23`,
 `STORAGE_VERSION_V22` and `STORAGE_VERSION_V21` name the accepted
-predecessors.
+predecessors; `STORAGE_VERSION_V24` names version 24.
 
 Tests: `test_storage.test_v21_blob_loads_unchanged` (a v21 header keeps every
 parameter, legacy logic record, PG block and OSD layout unchanged with no block
@@ -271,4 +275,6 @@ resets while pre-existing blocks keep their values),
 `test_storage.test_corrupt_mission_block_resets_only_that_block`,
 `test_storage.test_corrupt_rc_controls_block_resets_only_that_block`,
 `test_storage.test_corrupt_osd_block_resets_only_that_block`, and the existing
-`test_storage.test_version_mismatch_rejected` (a v25 header is rejected).
+`test_storage.test_version_mismatch_rejected` (a v26 header is rejected), and
+`test_storage.test_v24_blob_defaults_pid_controller_type_to_auto` (a v24 PID
+block keeps its gains and defaults only the controller type to `AUTO`).

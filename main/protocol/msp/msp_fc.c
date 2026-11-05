@@ -659,10 +659,13 @@ uint8_t mspFcServoCount(void)
  * then reports.  Battery frames are validated as a whole before the first call,
  * so a false here can only mean the table lost an entry.
  */
-static void syncRateProfileParams(const char *name)
+static void syncProjectedParams(const char *name)
 {
     uint8_t index;
 
+    if (strcmp(name, "pid_type") == 0) {
+        pidProfilesSyncControllerTypeFromParam();
+    }
     if (!controlRateProfileParamIsRate(name)) {
         return;
     }
@@ -682,7 +685,7 @@ static bool setParameterValue(const char *name, int32_t value)
     if (!(paramGet(name, &stored) && stored == applied)) {
         return false;
     }
-    syncRateProfileParams(name);
+    syncProjectedParams(name);
     return true;
 }
 
@@ -1923,7 +1926,7 @@ static int handleSettingWrite(const mspPacket_t *request, uint8_t *reply,
     if (!paramSetChecked(def->name, value, &applied, &reason)) {
         return -1;
     }
-    syncRateProfileParams(def->name);
+    syncProjectedParams(def->name);
     return 0;
 }
 

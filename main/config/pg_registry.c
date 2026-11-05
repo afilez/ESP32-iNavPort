@@ -215,6 +215,13 @@ static const pgRegistryEntry_t s_groups[] = {
      * local group keeps the group invariant and cannot steal serialrx_*.
      */
     {2021, PG_REGISTRY_VERSION_LAYOUT, "rx_bounds",        "rx_min_usec"},
+    /*
+     * iNav owns pid_type in PG_PID_PROFILE (14), but the appended parameter
+     * sits at the table tail while the pid_* legacy mirrors sit mid-table.  An
+     * exact-name token wins over the "pid_" prefix, so PG 14 keeps its
+     * contiguous mirror run and pid_type gets its own range.
+     */
+    {2022, PG_REGISTRY_VERSION_LAYOUT, "pid_controller_type", "pid_type"},
 };
 
 static int groupCount(void)

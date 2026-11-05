@@ -539,6 +539,44 @@ static void test_iterm_mixer_unit_conversion_is_the_full_scale(void)
     TEST_ASSERT_EQUAL_INT32(0, pidMixerUnitsToIterm(step, 0));
 }
 
+/*
+ * iNav flight/pid.c:1338-1348: AUTO resolves from the active mixer platform,
+ * an explicit value is used unchanged.
+ */
+static void test_controller_type_auto_selects_by_platform(void)
+{
+    TEST_ASSERT_EQUAL(PID_TYPE_PIFF,
+                      pidControllerTypeSelect(PID_TYPE_AUTO, PLATFORM_AIRPLANE));
+    TEST_ASSERT_EQUAL(PID_TYPE_PID,
+                      pidControllerTypeSelect(PID_TYPE_AUTO,
+                                              PLATFORM_MULTIROTOR));
+    TEST_ASSERT_EQUAL(PID_TYPE_PIFF,
+                      pidControllerTypeSelect(PID_TYPE_AUTO, PLATFORM_BOAT));
+    TEST_ASSERT_EQUAL(PID_TYPE_PIFF,
+                      pidControllerTypeSelect(PID_TYPE_AUTO, PLATFORM_ROVER));
+    TEST_ASSERT_EQUAL(PID_TYPE_PID,
+                      pidControllerTypeSelect(PID_TYPE_AUTO,
+                                              PLATFORM_HELICOPTER));
+    TEST_ASSERT_EQUAL(PID_TYPE_PID,
+                      pidControllerTypeSelect(PID_TYPE_AUTO,
+                                              PLATFORM_TRICOPTER));
+    TEST_ASSERT_EQUAL(PID_TYPE_PID,
+                      pidControllerTypeSelect(PID_TYPE_AUTO, PLATFORM_OTHER));
+}
+
+static void test_controller_type_explicit_value_is_used_as_is(void)
+{
+    TEST_ASSERT_EQUAL(PID_TYPE_PID,
+                      pidControllerTypeSelect(PID_TYPE_PID,
+                                              PLATFORM_AIRPLANE));
+    TEST_ASSERT_EQUAL(PID_TYPE_PIFF,
+                      pidControllerTypeSelect(PID_TYPE_PIFF,
+                                              PLATFORM_MULTIROTOR));
+    TEST_ASSERT_EQUAL(PID_TYPE_NONE,
+                      pidControllerTypeSelect(PID_TYPE_NONE,
+                                              PLATFORM_AIRPLANE));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -564,5 +602,7 @@ int main(void)
     RUN_TEST(test_iterm_limit_freezes_at_the_captured_magnitude);
     RUN_TEST(test_iterm_limit_active_before_any_windup_holds_zero);
     RUN_TEST(test_iterm_mixer_unit_conversion_is_the_full_scale);
+    RUN_TEST(test_controller_type_auto_selects_by_platform);
+    RUN_TEST(test_controller_type_explicit_value_is_used_as_is);
     return UNITY_END();
 }

@@ -92,6 +92,11 @@ static void test_v1_values(void)
         } else if (strncmp(p->name, "mag_", 4) == 0) {
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "pid_type") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(3, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT(0, p->min);
+            TEST_ASSERT_EQUAL_INT(3, p->max);
         } else if (strncmp(p->name, "pid_", 4) == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_Q16, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);

@@ -505,6 +505,7 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("airmode_throttle_threshold", 1150);
     expectedAppendSetLine("rx_min_usec", 885);
     expectedAppendSetLine("servo_autotrim_rotation_limit", 15);
+    expectedAppendSetLine("pid_type", 3);
 }
 
 /*
@@ -2984,6 +2985,8 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("750", "2250");
     expectedAppendParamLine("servo_autotrim_rotation_limit", 15);
     expectedAppendGetRange("1", "60");
+    expectedAppendParamLine("pid_type", 3);
+    expectedAppendGetValues("NONE, PID, PIFF, AUTO");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3101,6 +3104,45 @@ static void test_dump_reports_airmode_enum_name(void)
     processExtra(200);
     TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
                                 "set airmode_type = STICK_CENTER_ONCE\r\n"));
+}
+
+static void test_pid_type_cli_round_trip_and_dump(void)
+{
+    int32_t value = -1;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("set pid_type = PIFF\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("set pid_type = PIFF\r\n");
+    expectedAppend("pid_type set to PIFF");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    TEST_ASSERT_TRUE(paramGet("pid_type", &value));
+    TEST_ASSERT_EQUAL_INT32(2, value);
+    TEST_ASSERT_EQUAL_UINT8(PID_TYPE_PIFF, pidProfiles[0].pidControllerType);
+
+    fcConsoleStubClearCapture();
+    feedText("get pid_type\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("get pid_type\r\n");
+    expectedAppendParamLine("pid_type", 2);
+    expectedAppendGetValues("NONE, PID, PIFF, AUTO");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("dump\r\n");
+    processAll();
+    processExtra(200);
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "set pid_type = PIFF\r\n"));
 }
 
 static void test_set_out_of_range(void)
@@ -3404,6 +3446,7 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("airmode_throttle_threshold", 1150);
     expectedAppendParamLine("rx_min_usec", 885);
     expectedAppendParamLine("servo_autotrim_rotation_limit", 15);
+    expectedAppendParamLine("pid_type", 3);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3463,6 +3506,7 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("airmode_throttle_threshold = 1150 1000 2000\r\n");
     expectedAppend("rx_min_usec = 885 750 2250\r\n");
     expectedAppend("servo_autotrim_rotation_limit = 15 1 60\r\n");
+    expectedAppend("pid_type = AUTO\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3931,6 +3975,7 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("airmode_throttle_threshold", 1150);
     expectedAppendSetLine("rx_min_usec", 885);
     expectedAppendSetLine("servo_autotrim_rotation_limit", 15);
+    expectedAppendSetLine("pid_type", 3);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();
@@ -4380,6 +4425,7 @@ int main(void)
     RUN_TEST(test_set_no_equals_behaves_like_get);
     RUN_TEST(test_set_enum_name);
     RUN_TEST(test_dump_reports_airmode_enum_name);
+    RUN_TEST(test_pid_type_cli_round_trip_and_dump);
     RUN_TEST(test_set_out_of_range);
     RUN_TEST(test_set_unknown_name);
     RUN_TEST(test_feature_list_names);

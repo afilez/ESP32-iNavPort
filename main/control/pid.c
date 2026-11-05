@@ -197,6 +197,19 @@ q16_t pidGainFromWire(uint8_t wire)
                    PID_WIRE_SCALE);
 }
 
+pidControllerType_e pidControllerTypeSelect(pidControllerType_e configured,
+                                            flyingPlatformType_e platform)
+{
+    if (configured != PID_TYPE_AUTO) {
+        return configured;
+    }
+    if (platform == PLATFORM_AIRPLANE || platform == PLATFORM_BOAT ||
+        platform == PLATFORM_ROVER) {
+        return PID_TYPE_PIFF;
+    }
+    return PID_TYPE_PID;
+}
+
 int16_t pidRcCommandToAngle(int16_t stick, int16_t maxInclination)
 {
     if (stick < -500) {

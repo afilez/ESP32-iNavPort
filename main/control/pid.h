@@ -31,6 +31,18 @@
 #include <stdint.h>
 
 #include "fixed.h"
+#include "mixer.h"
+
+/*
+ * iNav flight/pid.h:75-80 pidType_e.  The stored value is the enum index; the
+ * pid_type parameter uses the same order.
+ */
+typedef enum {
+    PID_TYPE_NONE = 0,
+    PID_TYPE_PID,
+    PID_TYPE_PIFF,
+    PID_TYPE_AUTO,
+} pidControllerType_e;
 
 /* iNav pidIndex_e, same items in the same order. */
 typedef enum {
@@ -162,10 +174,18 @@ typedef struct {
     int32_t pid[3][4];
     int16_t max_angle_inclination[2];
     int16_t fixedWingReferenceAirspeed;
+    uint8_t pidControllerType; /* iNav pidProfile_t.pidControllerType */
 } pidProfile_t;
 
 /* int32 alignment rounds 54 -> 56; the PG wire layout is that padded size. */
 _Static_assert(sizeof(pidProfile_t) == 56,
                "pidProfile_t must match the PG block width table");
+
+/*
+ * iNav flight/pid.c:1338-1348: AUTO picks PIFF on AIRPLANE/BOAT/ROVER and PID
+ * on every other platform; an explicit value is used unchanged.
+ */
+pidControllerType_e pidControllerTypeSelect(pidControllerType_e configured,
+                                            flyingPlatformType_e platform);
 
 extern pidProfile_t pidProfiles[MAX_PID_PROFILE_COUNT];

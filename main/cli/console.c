@@ -2923,6 +2923,9 @@ static bool cmdSet(int argc, char **argv)
     if (strncmp(p->name, "mode_activation_", 16) == 0) {
         (void)rcModesApplyParam(p->name);
     }
+    if (strcmp(p->name, "pid_type") == 0) {
+        pidProfilesSyncControllerTypeFromParam();
+    }
     if (controlRateProfileParamIsRate(p->name)) {
         controlRateProfileParamsStore(controlRateProfileIndex());
         setControlRateProfile(controlRateProfileIndex());

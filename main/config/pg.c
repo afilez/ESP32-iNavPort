@@ -134,6 +134,7 @@ static void pidProfileSetDefaults(pidProfile_t *profile)
     profile->max_angle_inclination[1] =
         (int16_t)((CONTROL_DEFAULT_PITCH_LIMIT_Q16 >> 16) * 10);
     profile->fixedWingReferenceAirspeed = 1500;
+    profile->pidControllerType = PID_TYPE_AUTO;
 }
 
 static void pidProfileApplyLegacyParams(pidProfile_t *profile, bool onlyFirst)
@@ -154,12 +155,45 @@ static void pidProfileApplyLegacyParams(pidProfile_t *profile, bool onlyFirst)
     }
 }
 
+static uint8_t pidActiveProfileIndex(void)
+{
+    uint8_t index = systemConfig.current_profile_index;
+
+    return index < MAX_PID_PROFILE_COUNT ? index : 0;
+}
+
+/*
+ * pid_type is a C1 parameter and the active profile's pidControllerType is its
+ * projection, like rcControlsConfig.airmodeHandlingType.
+ */
+void pidProfilesSyncControllerTypeFromParam(void)
+{
+    int32_t value = PID_TYPE_AUTO;
+
+    (void)paramGet("pid_type", &value);
+    pidProfiles[pidActiveProfileIndex()].pidControllerType = (uint8_t)value;
+}
+
+void pidProfilesControllerTypeStoreToParam(void)
+{
+    (void)paramSetFromStorage(
+        "pid_type", pidProfiles[pidActiveProfileIndex()].pidControllerType);
+}
+
+void pidProfilesMigrateControllerType(void)
+{
+    for (uint8_t i = 0; i < MAX_PID_PROFILE_COUNT; i++) {
+        pidProfiles[i].pidControllerType = PID_TYPE_AUTO;
+    }
+}
+
 void pidProfilesReset(void)
 {
     for (uint8_t i = 0; i < MAX_PID_PROFILE_COUNT; i++) {
         pidProfileSetDefaults(&pidProfiles[i]);
     }
     pidProfileApplyLegacyParams(NULL, true);
+    pidProfilesControllerTypeStoreToParam();
 }
 
 void pidProfileResetActive(uint8_t index)
@@ -169,6 +203,9 @@ void pidProfileResetActive(uint8_t index)
     }
     pidProfileSetDefaults(&pidProfiles[index]);
     pidProfileApplyLegacyParams(&pidProfiles[index], false);
+    if (index == pidActiveProfileIndex()) {
+        pidProfilesControllerTypeStoreToParam();
+    }
 }
 
 /*
@@ -591,7 +628,25 @@ bool rcControlsConfigStorageLoad(const uint8_t *in, size_t length)
 
 DEFINE_PG_BLOCK(systemConfig, systemConfig, SYSTEM_CONFIG_BLOB_SIZE)
 DEFINE_PG_BLOCK(mixerProfiles, mixerProfiles, MIXER_PROFILES_BLOB_SIZE)
-DEFINE_PG_BLOCK(pidProfiles, pidProfiles, PID_PROFILES_BLOB_SIZE)
+size_t pidProfilesStorageBlob(uint8_t *out, size_t capacity)
+{
+    if (out == NULL || capacity < PID_PROFILES_BLOB_SIZE) {
+        return 0;
+    }
+    pidProfilesSyncControllerTypeFromParam();
+    memcpy(out, pidProfiles, PID_PROFILES_BLOB_SIZE);
+    return PID_PROFILES_BLOB_SIZE;
+}
+
+bool pidProfilesStorageLoad(const uint8_t *in, size_t length)
+{
+    if (in == NULL || length != PID_PROFILES_BLOB_SIZE) {
+        pidProfilesReset();
+        return false;
+    }
+    memcpy(pidProfiles, in, PID_PROFILES_BLOB_SIZE);
+    return true;
+}
 /*
  * PG 12 changed width in storage v20: the v19 wire record was the 20-byte
  * controlRateConfig_t without rate dynamics.  The loader accepts both widths so
@@ -669,4 +724,5 @@ void pgActivateProfile(uint8_t index)
         return;
     }
     systemConfig.current_profile_index = index;
+    pidProfilesControllerTypeStoreToParam();
 }

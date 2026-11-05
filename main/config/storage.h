@@ -29,7 +29,11 @@
  * compiled LED, serial and rx2 defaults (the serial block is rebuilt from the
  * legacy mirrors, the rx2 values stay at their defaults). */
 
-/* Version 24 appends the waypoint mission block (PG_WAYPOINT_MISSION_STORAGE
+/* Version 25 adds pidProfile_t.pidControllerType without changing the block
+ * width: the byte was struct padding in version 24.  A version 24 or older
+ * blob still loads; only the new field takes its AUTO default.
+ *
+ * Version 24 appends the waypoint mission block (PG_WAYPOINT_MISSION_STORAGE
  * 1007, 300 bytes: fifteen 20-byte records).  A version 23 blob still loads:
  * the missing mission block resets to the empty mission and every other block
  * keeps its value.
@@ -53,7 +57,8 @@
  * reader: PG 12 accepts its 60-byte record and only the new bytes take factory
  * defaults.  Versions older than 19 carry no block region and are discarded
  * wholesale, exactly as before. */
-#define STORAGE_VERSION              24u
+#define STORAGE_VERSION              25u
+#define STORAGE_VERSION_V24          24u
 #define STORAGE_VERSION_V23          23u
 #define STORAGE_VERSION_V22          22u
 #define STORAGE_VERSION_V21          21u

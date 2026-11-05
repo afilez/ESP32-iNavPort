@@ -73,6 +73,13 @@ void controlLoadPidProfile(void);
 void controlResetPidProfile(void);
 
 /*
+ * The controller the active profile and mixer platform resolve to.  AUTO picks
+ * PIFF on AIRPLANE/BOAT/ROVER and PID elsewhere; an explicit pid_type wins.
+ * iNav flight/pid.c:1338-1348.
+ */
+pidControllerType_e controlPidControllerType(void);
+
+/*
  * Attitude and yaw-rate authority in Q16.16: roll/pitch in degrees, yaw in
  * degrees per second.  Read from the active pidProfile and control-rate
  * profile.  A NULL out parameter is ignored.

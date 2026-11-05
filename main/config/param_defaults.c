@@ -467,6 +467,8 @@ const paramDefault_t g_paramDefaults[] = {
      * FW_AUTOTRIM variant may step the servo midpoints, deg/s.
      */
     { "servo_autotrim_rotation_limit", PARAM_DEF_U8, 15, 1, 60, "deg/s" },
+    /* iNav 8.0 settings.yaml:2434-2438 pid_type; AUTO is enum index 3. */
+    { "pid_type",            PARAM_DEF_U8,  3,     0,     3,     "-" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

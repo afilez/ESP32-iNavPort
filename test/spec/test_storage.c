@@ -1,6 +1,7 @@
 #include "unity.h"
 
 #include "fake_storage.h"
+#include "control/pid.h"
 #include "fc/logic_conditions.h"
 #include "hal_storage.h"
 #include "nav/mission.h"
@@ -904,9 +905,9 @@ static void test_v22_blob_loads_with_rc_controls_defaults(void)
     TEST_ASSERT_TRUE(storageSave());
     length = readStored(blob, sizeof(blob));
 
-    writeLegacyParam(blob, count, count - 4u, 0u);
-    writeLegacyParam(blob, count, count - 3u, 1150u);
-    writeLegacyParam(blob, count, count - 2u, 885u);
+    writeLegacyParam(blob, count, count - 5u, 0u);
+    writeLegacyParam(blob, count, count - 4u, 1150u);
+    writeLegacyParam(blob, count, count - 3u, 885u);
     removePgBlock(blob, &length, 25u);
     writeU16(blob + 4, STORAGE_VERSION_V22);
     writeStored(blob, length);
@@ -1027,6 +1028,48 @@ static void test_corrupt_osd_block_resets_only_that_block(void)
                              osdLayouts()->item_pos[0][OSD_ALTITUDE]);
 }
 
+/*
+ * A version 24 blob predates pidProfile_t.pidControllerType.  The loader keeps
+ * the persisted gains and defaults only the new field to AUTO.
+ */
+static void test_v24_blob_defaults_pid_controller_type_to_auto(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length = 0;
+    size_t offset;
+    size_t wire = 0;
+    uint16_t blockLength;
+    const size_t field = offsetof(pidProfile_t, pidControllerType);
+    int32_t value = -1;
+
+    pidProfiles[0].pid[PID_ROLL][0] = 12345;
+    TEST_ASSERT_TRUE(paramSet("pid_type", PID_TYPE_PIFF, NULL));
+    TEST_ASSERT_TRUE(storageSave());
+    length = readStored(blob, sizeof(blob));
+    TEST_ASSERT_EQUAL_UINT16(25u, readU16(blob + 4));
+
+    offset = findPgBlock(blob, length, 14u, &wire);
+    TEST_ASSERT_TRUE(offset != 0u);
+    blockLength = readU16(blob + offset + 2u);
+    TEST_ASSERT_EQUAL_UINT16(PID_PROFILES_BLOB_SIZE, blockLength);
+    blob[offset + STORAGE_PG_HEADER_SIZE + field] = (uint8_t)PID_TYPE_NONE;
+    writeU32(blob + offset + 4u,
+             crc32(blob + offset + STORAGE_PG_HEADER_SIZE, blockLength));
+    writeU16(blob + 4, STORAGE_VERSION_V24);
+    writeStored(blob, length);
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    pgResetAll();
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
+
+    TEST_ASSERT_EQUAL_UINT8(PID_TYPE_AUTO, pidProfiles[0].pidControllerType);
+    TEST_ASSERT_EQUAL_INT32(12345, pidProfiles[0].pid[PID_ROLL][0]);
+    TEST_ASSERT_TRUE(paramGet("pid_type", &value));
+    TEST_ASSERT_EQUAL_INT32(PID_TYPE_AUTO, value);
+}
+
 /* The factory layout is the INAV pgResetFn_osdLayoutsConfig position table. */
 static void test_osd_layout_factory_defaults(void)
 {
@@ -1069,7 +1112,7 @@ static void test_v24_mission_block_round_trip(void)
     TEST_ASSERT_TRUE(storageSave());
 
     length = readStored(blob, sizeof(blob));
-    TEST_ASSERT_EQUAL_UINT16(24u, readU16(blob + 4));
+    TEST_ASSERT_EQUAL_UINT16(25u, readU16(blob + 4));
 
     waypointMissionReset();
     assertMissionRecordsEmpty();
@@ -1197,6 +1240,7 @@ int main(void)
     RUN_TEST(test_corrupt_osd_block_resets_only_that_block);
     RUN_TEST(test_osd_layout_factory_defaults);
     RUN_TEST(test_v24_mission_block_round_trip);
+    RUN_TEST(test_v24_blob_defaults_pid_controller_type_to_auto);
     RUN_TEST(test_v23_blob_loads_with_an_empty_mission);
     RUN_TEST(test_corrupt_mission_block_resets_only_that_block);
     return UNITY_END();

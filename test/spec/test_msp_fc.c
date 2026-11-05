@@ -555,6 +555,10 @@ bool mspFcStorePidBank(const pidBank_t *bank)
     return true;
 }
 
+void pidProfilesSyncControllerTypeFromParam(void)
+{
+}
+
 bool mspFcSnapshotSensorHealth(mspFcSensorHealth_t *out)
 {
     if (!s_sensorHealthValid) {
@@ -1579,6 +1583,35 @@ static void test_msp2_set_pid_second_write_updates_every_axis(void)
                             s_pidBank.pid[PID_ROLL].P);
     TEST_ASSERT_EQUAL_INT32(pidGainFromWire(second[PID_YAW * 4 + 3]),
                             s_pidBank.pid[PID_YAW].FF);
+}
+
+/*
+ * Two consecutive MSP2_PID writes (the fw and mc banks in iNav terms) must
+ * round-trip byte-exactly, including every FF byte.
+ */
+static void test_msp2_pid_byte_exact_round_trip_both_banks(void)
+{
+    uint8_t first[PID_ITEM_COUNT * 4];
+    uint8_t second[PID_ITEM_COUNT * 4];
+
+    buildPidWire(first, 1);
+    buildPidWire(second, 130);
+
+    applyPidWrite(first);
+    expectPidReply(first);
+    for (int i = 0; i < PID_ITEM_COUNT; i++) {
+        TEST_ASSERT_EQUAL_INT32(pidGainFromWire(first[i * 4 + 3]),
+                                s_pidBank.pid[i].FF);
+    }
+
+    applyPidWrite(second);
+    expectPidReply(second);
+    for (int i = 0; i < PID_ITEM_COUNT; i++) {
+        TEST_ASSERT_EQUAL_INT32(pidGainFromWire(second[i * 4 + 0]),
+                                s_pidBank.pid[i].P);
+        TEST_ASSERT_EQUAL_INT32(pidGainFromWire(second[i * 4 + 3]),
+                                s_pidBank.pid[i].FF);
+    }
 }
 
 static void test_msp2_set_pid_persists_through_eeprom_write(void)
@@ -3582,6 +3615,63 @@ static void test_setting_write_lookup_round_trip(void)
     }
 }
 
+static void test_setting_pid_type_round_trip(void)
+{
+    const paramEnum_t *enums = paramEnumByName("pid_type");
+    const int index = paramInavIndexForName("pid_type");
+    uint8_t payload[sizeof("pid_type") + 1];
+    uint8_t reply[8];
+    int32_t value = -1;
+
+    TEST_ASSERT_NOT_NULL(enums);
+    TEST_ASSERT_EQUAL_UINT16(4, enums->count);
+    TEST_ASSERT_EQUAL_STRING("NONE", enums->values[PID_TYPE_NONE]);
+    TEST_ASSERT_EQUAL_STRING("PID", enums->values[PID_TYPE_PID]);
+    TEST_ASSERT_EQUAL_STRING("PIFF", enums->values[PID_TYPE_PIFF]);
+    TEST_ASSERT_EQUAL_STRING("AUTO", enums->values[PID_TYPE_AUTO]);
+    TEST_ASSERT_TRUE(index > 0);
+
+    /* 0x1004 write by name. */
+    memset(payload, 0, sizeof(payload));
+    memcpy(payload, "pid_type", sizeof("pid_type"));
+    payload[sizeof("pid_type")] = (uint8_t)PID_TYPE_PIFF;
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_COMMON_SET_SETTING, payload,
+                                        sizeof(payload), reply, sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("pid_type", &value));
+    TEST_ASSERT_EQUAL_INT32(PID_TYPE_PIFF, value);
+
+    {
+        const uint8_t read[] = "pid_type";
+        const uint8_t expected[] = {(uint8_t)PID_TYPE_PIFF};
+
+        expectReplyWithPayload(MSP2_COMMON_SETTING, read,
+                               (uint16_t)sizeof(read), expected,
+                               (int)sizeof(expected));
+    }
+
+    /* 0x1003 read by index, then 0x1004 write by index. */
+    {
+        const uint8_t readIndex[3] = {0, (uint8_t)(index & 0xFF),
+                                      (uint8_t)((index >> 8) & 0xFF)};
+        const uint8_t expected[] = {(uint8_t)PID_TYPE_PIFF};
+
+        expectReplyWithPayload(MSP2_COMMON_SETTING, readIndex,
+                               (uint16_t)sizeof(readIndex), expected,
+                               (int)sizeof(expected));
+    }
+    {
+        const uint8_t writeIndex[4] = {0, (uint8_t)(index & 0xFF),
+                                       (uint8_t)((index >> 8) & 0xFF),
+                                       (uint8_t)PID_TYPE_PID};
+
+        TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_COMMON_SET_SETTING, writeIndex,
+                                            sizeof(writeIndex), reply,
+                                            sizeof(reply)));
+        TEST_ASSERT_TRUE(paramGet("pid_type", &value));
+        TEST_ASSERT_EQUAL_INT32(PID_TYPE_PID, value);
+    }
+}
+
 static void test_setting_airmode_and_rx_min_resolve_and_round_trip(void)
 {
     uint8_t reply[128];
@@ -3699,9 +3789,9 @@ static void test_pg_list_all_groups(void)
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 37 broadcastable groups: PG 25, the local rx_bounds group and PG 42 now
+    /* 38 broadcastable groups: PG 25, the local rx_bounds group and PG 42 now
      * add their appended settings as contiguous runs. */
-    TEST_ASSERT_EQUAL_INT(37 * 6, replyLen);
+    TEST_ASSERT_EQUAL_INT(38 * 6, replyLen);
 }
 
 static void test_pg_list_single_group(void)
@@ -3793,9 +3883,9 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 41 registered groups: 36 own parameters, rx_range,
+    /* 42 registered groups: 37 own parameters, rx_range,
      * logic_conditions, system_config and adjustment_ranges own none. */
-    TEST_ASSERT_EQUAL_INT(41, pgRegistryCount());
+    TEST_ASSERT_EQUAL_INT(42, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -3860,6 +3950,7 @@ static void test_pg_registry_ids_and_versions(void)
         {2019, "angle_control"},
         {2020, "feature_mask"},
         {2021, "rx_bounds"},
+        {2022, "pid_controller_type"},
     };
 
     TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),
@@ -6580,6 +6671,7 @@ int main(void)
     RUN_TEST(test_msp2_set_pid_write_read_back);
     RUN_TEST(test_msp2_set_pid_rejects_wrong_length);
     RUN_TEST(test_msp2_set_pid_second_write_updates_every_axis);
+    RUN_TEST(test_msp2_pid_byte_exact_round_trip_both_banks);
     RUN_TEST(test_msp2_set_pid_persists_through_eeprom_write);
     RUN_TEST(test_unknown_command_writes_nothing);
     RUN_TEST(test_reply_size_zero);
@@ -6660,6 +6752,7 @@ int main(void)
     RUN_TEST(test_setting_write);
     RUN_TEST(test_setting_write_rejects_out_of_range);
     RUN_TEST(test_setting_write_lookup_round_trip);
+    RUN_TEST(test_setting_pid_type_round_trip);
     RUN_TEST(test_setting_airmode_and_rx_min_resolve_and_round_trip);
     RUN_TEST(test_setting_write_rejects_out_of_range_lookup);
     RUN_TEST(test_serial_config_payload);

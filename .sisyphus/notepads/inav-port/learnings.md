@@ -1121,3 +1121,80 @@ $ tools/target.sh test
 $ tools/sil_run.sh
 SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
 ```
+## [5.1] pidControllerType, FF term and PIFF selection
+
+**Enum** (iNav `flight/pid.h:75-80`, typedef `pidType_e`; project name
+`pidControllerType_e`, `main/control/pid.h`):
+`PID_TYPE_NONE=0`, `PID_TYPE_PID=1`, `PID_TYPE_PIFF=2`, `PID_TYPE_AUTO=3`.
+Default is `PID_TYPE_AUTO` in `pidProfileSetDefaults()`.
+
+**Profile field**: `uint8_t pidControllerType` appended to `pidProfile_t`
+(iNav `pid.h:100`). It lands in the byte that was struct padding, so
+`sizeof(pidProfile_t)` stays 56 and `PID_PROFILES_BLOB_SIZE` stays 168; the
+existing width `_Static_assert` still pins it. The field is the live selection
+source; the C1 `pid_type` parameter is its projection (same pattern as
+`airmode_type` -> `rcControlsConfig.airmodeHandlingType`).
+
+**Selection matrix** (`pidControllerTypeSelect()` in `pid.c`, exact port of
+iNav `flight/pid.c:1338-1348`; `controlPidControllerType()` reads the active
+profile + active mixer platform):
+
+| pid_type | platform | result |
+|---|---|---|
+| AUTO | AIRPLANE | PIFF |
+| AUTO | BOAT | PIFF |
+| AUTO | ROVER | PIFF |
+| AUTO | MULTIROTOR / HELICOPTER / TRICOPTER / OTHER | PID |
+| PID | AIRPLANE | PID |
+| PIFF | MULTIROTOR | PIFF |
+| NONE | any | NONE (null controller in iNav) |
+
+**Parameter**: `pid_type`, U8 0..3, default 3 (AUTO), names
+`NONE/PID/PIFF/AUTO` in iNav's `pidTypeTable` order
+(`settings.yaml:143`, `:2434-2438`). Enum binding lives in
+`main/config/param.c`; row `{742u, "pid_type"}` added to
+`param_inav_index.c` (checker now 98 rows). The appended parameter is at the
+table tail while PG 14's `pid_` legacy mirrors sit mid-table, so PG 14 would be
+split; an exact-name local registry group `2022 pid_controller_type` wins the
+longest-prefix match and keeps both ranges contiguous (total groups 42,
+broadcastable 38). CLI `set` and both MSP write paths call
+`pidProfilesSyncControllerTypeFromParam()` so a `set pid_type` takes effect
+without a save/reload; `pgActivateProfile()` mirrors the active profile back
+into the parameter, and `storageLoad()` does the same after the block region.
+
+**FF**: `pidTerms_t.FF` and `MSP2_PID`/`MSP2_SET_PID` already carried four u8
+per item in `pidIndex_e` order; verified against iNav `fc_msp.c:728-734` (read
+loop writes P/I/D/FF for every `PID_ITEM_COUNT` item). Added a byte-exact
+round-trip test over two consecutive 44-byte banks (data sets 1 and 130).
+
+**Storage v25** (`STORAGE_VERSION 25`, `STORAGE_VERSION_V24 24`): the PID block
+keeps its 168-byte width. The loader accepts v24..v19; after a successful
+PID-block load from any older version,
+`pidProfilesMigrateControllerType()` sets only that field to AUTO in all three
+profiles (final `pidProfilesControllerTypeStoreToParam()` projects it back to
+the parameter). A corrupt PID block resets through `pidProfilesReset()` only
+that block; gains and other blocks are untouched. No unrelated block reset is
+introduced.
+
+**Tests added**
+- `test_pid`: AUTO matrix across all seven platforms; explicit PID/PIFF/NONE.
+- `test_console`: `set pid_type = PIFF`, `get`, `dump` -> `set pid_type = PIFF`,
+  and `pidProfiles[0].pidControllerType == PIFF`.
+- `test_msp_fc`: 0x1004 write by name/index, 0x1003 read by name/index, enum
+  labels NONE/PID/PIFF/AUTO; `MSP2_PID` byte-exact round trip for two banks,
+  every FF byte.
+- `test_storage`: v24 blob patched to carry `PID_TYPE_NONE` loads with AUTO,
+  keeps gain 12345, zero errors/resets; existing v24 mission round-trip now
+  asserts version 25.
+- `test_param_inav_index`: 98 rows. `test_param_defaults`: `pid_type` U8 0..3
+  checked before the generic `pid_` Q16 branch.
+
+**Commands (final)**
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 79
+$ tools/sil_run.sh
+SIL: all scenarios matched the expected result      # 14 scenarios, exit 0
+$ python3 tools/param_inav_index_check.py
+param_inav_index_check: 98 rows, unique, names known to settings.yaml, round-trip clean
+```

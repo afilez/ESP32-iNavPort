@@ -19,7 +19,7 @@
  * the 750-byte r65b LED strip block, the 32-byte serialConfig block and the
  * 12-byte r73 rx2 block, then the 336-byte legacy MSP config block.
  *
- * The loader accepts 24, 23, 22, 21, 20 and 19.  Versions 9..18 are discarded
+ * The loader accepts 25, 24, 23, 22, 21, 20 and 19.  Versions 9..18 are discarded
  * wholesale: the parameters, PG blocks and the receiver input block all reset
  * to factory defaults and the discard is counted in the error and block-reset
  * counters.
@@ -597,6 +597,8 @@ static bool loadPGBlockRegion(const uint8_t *in, size_t length,
         } else if (!block->load(in + offset + STORAGE_PG_HEADER_SIZE,
                                 blockLength)) {
             ++s_blockResetCount;
+        } else if (block->id == 14u && version != STORAGE_VERSION) {
+            pidProfilesMigrateControllerType();
         }
         offset += (size_t)STORAGE_PG_HEADER_SIZE + blockLength;
     }
@@ -685,6 +687,7 @@ bool storageLoad(void)
     }
 
     if (version != STORAGE_VERSION &&
+        version != STORAGE_VERSION_V24 &&
         version != STORAGE_VERSION_V23 &&
         version != STORAGE_VERSION_V22 &&
         version != STORAGE_VERSION_V21 &&
@@ -726,6 +729,7 @@ bool storageLoad(void)
                                version)) {
             return rejectLoad();
         }
+        pidProfilesControllerTypeStoreToParam();
         return true;
     }
 }

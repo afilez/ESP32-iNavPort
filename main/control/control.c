@@ -151,6 +151,19 @@ static uint8_t controlActivePidProfileIndex(void)
     return index < MAX_PID_PROFILE_COUNT ? index : 0;
 }
 
+pidControllerType_e controlPidControllerType(void)
+{
+    const pidProfile_t *profile = &pidProfiles[controlActivePidProfileIndex()];
+    uint8_t mixerIndex = systemConfig.current_mixer_profile_index;
+
+    if (mixerIndex >= MAX_MIXER_PROFILE_COUNT) {
+        mixerIndex = 0;
+    }
+    return pidControllerTypeSelect(
+        (pidControllerType_e)profile->pidControllerType,
+        (flyingPlatformType_e)mixerProfiles[mixerIndex].mixer_config.platformType);
+}
+
 void controlGetLimits(q16_t *rollDeg, q16_t *pitchDeg, q16_t *yawRateDps)
 {
     /*
