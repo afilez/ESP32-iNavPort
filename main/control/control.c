@@ -31,6 +31,7 @@
 
 #include "config/param.h"
 #include "config/pg.h"
+#include "control/level_trim.h"
 #include "fc/controlrate_profile.h"
 #include "fc/legacy_config.h"
 #include "fc/rc_modes.h"
@@ -67,11 +68,11 @@ static q16_t s_yawRateLimit;
 static q16_t s_rollRateLimit;
 static q16_t s_pitchRateLimit;
 
-/* fw_p_level / fw_i_level / fw_d_level / fw_level_pitch_trim, cached. */
+/* fw_p_level / fw_i_level / fw_d_level, cached.  fw_level_pitch_trim is the
+ * live AUTO LEVEL TRIM value owned by control/level_trim.c. */
 static uint8_t s_fwPLevel;
 static uint8_t s_fwILevel;
 static uint8_t s_fwDLevel;
-static int32_t s_fwLevelPitchTrim;
 
 static pidLevelFilter_t s_rollLevelFilter;
 static pidLevelFilter_t s_pitchLevelFilter;
@@ -121,28 +122,12 @@ static uint16_t controlLoadU16(const char *name, int32_t fallback,
     return (uint16_t)value;
 }
 
-static int32_t controlLoadI32(const char *name, int32_t fallback,
-                              int32_t minimum, int32_t maximum)
-{
-    int32_t value;
-
-    if (!paramGet(name, &value)) {
-        value = fallback;
-    }
-    if (value < minimum) {
-        value = minimum;
-    } else if (value > maximum) {
-        value = maximum;
-    }
-    return value;
-}
-
 /*
  * fw_p_level/fw_i_level/fw_d_level are bank_fw.pid[PID_LEVEL] (iNav
  * PG_PID_PROFILE); the C1 parameters are its projection, so the bank is read
  * here after pidProfilesSyncGainsFromParams() has applied a CLI/MSP write.
- * fw_level_pitch_trim is fixedWingLevelTrim, a profile field in iNav and a C1
- * parameter in this tree.
+ * The pitch trim is the live AUTO LEVEL TRIM value (control/level_trim.c),
+ * which starts at the fw_level_pitch_trim parameter.
  */
 static void controlLoadLevelConfig(void)
 {
@@ -152,8 +137,6 @@ static void controlLoadLevelConfig(void)
     s_fwPLevel = pidGainToWire(bank->pid[PID_LEVEL].P);
     s_fwILevel = pidGainToWire(bank->pid[PID_LEVEL].I);
     s_fwDLevel = pidGainToWire(bank->pid[PID_LEVEL].D);
-    s_fwLevelPitchTrim =
-        controlLoadI32("fw_level_pitch_trim", 0, -10, 10);
 }
 
 static uint16_t controlThrottleUs(const rcChannels_t *rc)
@@ -341,6 +324,7 @@ bool controlInit(void)
     s_navSetpointValid = false;
     s_navSetpointAgeUs = 0U;
     s_paramChangeCount = paramChangeCount();
+    levelTrimInit();
     controlResetState();
 
     /*
@@ -780,7 +764,7 @@ static void controlBuildStabSetpoint(const rcChannels_t *rc,
      * pidLevelComputeTarget() carries the iNav nose-down -> project nose-up
      * sign conversion.
      */
-    trim = s_fwLevelPitchTrim;
+    trim = levelTrimGetDecidegrees();
     command.desiredPitch =
         (q16_t)pidLevelComputeTarget(pitchCmd,
                                      controlQ16DegToDecideg(s_pitchLimit),
@@ -857,6 +841,7 @@ void controlProcess(const rcChannels_t *rc,
     }
 
     controlRefreshCachedConfig();
+    levelTrimUpdate(dtUs);
 
     s_navSetpointAgeUs = controlNavAgeAdd(dtUs);
     navFresh = controlNavSetpointFresh();

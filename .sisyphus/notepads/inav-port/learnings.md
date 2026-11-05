@@ -1432,3 +1432,72 @@ SUMMARY components=45 checkpoints=43 sessions=45 gaps=0
 $ tools/target.sh build FC_C6_GY87
 sensor_converter.bin binary size 0x83740 bytes (0x7c8c0 bytes (49%) free)
 ```
+
+## [6.2] AUTO LEVEL TRIM
+
+**Module** (`main/control/level_trim.{c,h}`, iNav `flight/pid.c:1364-1453`):
+`levelTrimInit()` loads `fw_level_pitch_trim` and `fw_level_pitch_gain` and
+starts the live trim at the configured value.  `levelTrimUpdate(dtUs)` is the
+`updateFixedWingLevelTrim()` port; `levelTrimIsActive()` is
+`isFixedWingLevelTrimActive()`; `levelTrimGetDecidegrees()` is
+`getFixedWingLevelTrim()` in the unit `pidLevelComputeTarget()` consumes.
+
+**Controller.** iNav initialises the level-trim controller with
+`navPidInit(kP=0, kI=gain/200, kD=0, kFF=0, dTermLpf=2 Hz, errorLpf=0)`, so
+`navPidApply3()` reduces to an integrator: `error = -velocity`,
+`integrator += error * kI * dt`, output = the pre-update integrator clamped to
++-`FIXED_WING_LEVEL_TRIM_CONTROLLER_LIMIT` (500), and
+`trim = base + output / 50` (i.e. +-10 deg around the base).  The port keeps
+the same order (the output uses the integrator from before the update) and the
+same 500 limit; the D-term LPF is irrelevant while kD is 0.  The live trim is
+Q16.16 degrees, so the 0.02 deg steps survive until persistence.
+
+**Input.** `altBaroClimbCms()` from 6.1.  A positive climb drives the trim
+negative (nose down), matching iNav's counter-bias sign.
+
+**Gates.** `isFwAutoModeActive(BOXAUTOLEVELTRIM)` (AUTOTUNE > SERVO AUTOTRIM >
+AUTO LEVEL TRIM, already pinned by `test_runtime_state`), centred roll/pitch/
+yaw sticks (iNav `areSticksDeflected`, deadband 10), and
+`controlGetMode() == OUTPUT_MODE_STAB`.  STAB is this tree's ANGLE/HORIZON
+mode and excludes MANUAL/NAV, so the manual and nav-altitude terms are already
+false; there is no SOARING mode and no ANGLE HOLD box, so those terms take
+iNav's constant branches.  The integrator freezes whenever the gate is false
+or the tick gap exceeds 5 x 10 ms (the control slot is 100 Hz; iNav uses 5 aux
+periods).
+
+**Persistence.** On the disarm edge the live trim is clamped to +-10 deg,
+rounded to the integer-degree `fw_level_pitch_trim` parameter, and
+`storageSaveForce()` runs only when the rounded value changed.  iNav stores a
+float PG field and leaves the flash write to an explicit save; the plan
+requires the disarm persist, so this is recorded in the P6 deviation row.
+`levelTrimInit()` reloads the parameter, which is the reboot-equivalent test.
+
+**Integration.** `controlProcess()` calls `levelTrimUpdate(dtUs)` after
+`controlRefreshCachedConfig()` and before the mode dispatch, so the mode chosen
+by `fcApplyModeSwitch()` on the same tick is visible.
+`controlBuildStabSetpoint()` reads `levelTrimGetDecidegrees()`;
+`pidLevelComputeTarget()` now takes decidegrees instead of degrees (call sites
+in `test_pid` multiplied by 10, expected outputs unchanged).
+
+**Tests.** New `test_level_trim` target (7 cases): a +-300 cm/s bias drives the
+output to the +-500 clamp and no further; stick deflection and MANUAL freeze
+the integrator; `isFwAutoModeActive` false (AUTOTUNE wins) leaves the trim at
+the base; disarm saves once, rounds to the parameter, and a reload returns the
+same trim; a 0.6 deg live trim rounds to 1 deg; a multicopter never trims.
+`test_control`, `test_input_table`, `test_adjustments`, `test_rc_output` and
+`test_float_ref` also link the new source; they do not model the baro or
+storage, so the weak references keep the trim at the base there.
+
+**Commands (final)**
+```
+$ tools/target.sh test
+100% tests passed, 0 tests failed out of 80
+$ tools/sil_run.sh
+SIL: all scenarios matched the expected result
+$ tools/check_deviations.sh
+deviations: OK
+$ tools/check_fixed.sh
+check_fixed: OK
+$ tools/target.sh build FC_C6_GY87
+sensor_converter.bin binary size 0x83be0 bytes (0x7c420 bytes (49%) free)
+```

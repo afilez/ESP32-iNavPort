@@ -997,11 +997,11 @@ static void test_level_target_maps_full_stick_to_the_inclination(void)
     TEST_ASSERT_EQUAL_INT16(0, pidLevelComputeTarget(0, 450, false, 0));
     TEST_ASSERT_EQUAL_INT16(225, pidLevelComputeTarget(250, 450, false, 0));
 
-    TEST_ASSERT_EQUAL_INT16(50, pidLevelComputeTarget(0, 450, true, 5));
-    TEST_ASSERT_EQUAL_INT16(-50, pidLevelComputeTarget(0, 450, true, -5));
-    TEST_ASSERT_EQUAL_INT16(500, pidLevelComputeTarget(500, 450, true, 5));
-    TEST_ASSERT_EQUAL_INT16(410, pidLevelComputeTarget(500, 450, true, -4));
-    TEST_ASSERT_EQUAL_INT16(450, pidLevelComputeTarget(500, 450, false, 5));
+    TEST_ASSERT_EQUAL_INT16(50, pidLevelComputeTarget(0, 450, true, 50));
+    TEST_ASSERT_EQUAL_INT16(-50, pidLevelComputeTarget(0, 450, true, -50));
+    TEST_ASSERT_EQUAL_INT16(500, pidLevelComputeTarget(500, 450, true, 50));
+    TEST_ASSERT_EQUAL_INT16(410, pidLevelComputeTarget(500, 450, true, -40));
+    TEST_ASSERT_EQUAL_INT16(450, pidLevelComputeTarget(500, 450, false, 50));
 }
 
 /* angleError * P / 6.56 against the double reference, within one Q16 LSB. */

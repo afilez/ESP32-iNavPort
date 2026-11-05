@@ -973,6 +973,7 @@ add_executable(test_rc_output
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+    ${CMAKE_SOURCE_DIR}/../main/control/level_trim.c
     ${CMAKE_SOURCE_DIR}/../main/control/control.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
@@ -1033,6 +1034,7 @@ add_executable(test_control
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+    ${CMAKE_SOURCE_DIR}/../main/control/level_trim.c
     ${CMAKE_SOURCE_DIR}/../main/control/control.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
@@ -1067,6 +1069,7 @@ add_executable(test_input_table
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+    ${CMAKE_SOURCE_DIR}/../main/control/level_trim.c
     ${CMAKE_SOURCE_DIR}/../main/control/control.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
@@ -1143,6 +1146,7 @@ add_executable(test_adjustments
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+    ${CMAKE_SOURCE_DIR}/../main/control/level_trim.c
     ${CMAKE_SOURCE_DIR}/../main/control/control.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
@@ -1277,6 +1281,18 @@ target_compile_definitions(test_alt_hold PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_alt_hold fixmath_host m)
 add_test(NAME test_alt_hold COMMAND test_alt_hold)
 
+add_executable(test_level_trim
+    spec/test_level_trim.c
+    ${CMAKE_SOURCE_DIR}/../main/control/level_trim.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
+    ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_level_trim PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
+target_link_libraries(test_level_trim fixmath_host m)
+add_test(NAME test_level_trim COMMAND test_level_trim)
+
 add_executable(test_sil_plant
     spec/test_sil_plant.c
     ${CMAKE_SOURCE_DIR}/sil/sil_plant.c
@@ -1333,6 +1349,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/attitude/mahony.c
     ${CMAKE_SOURCE_DIR}/../main/attitude/quat.c
     ${CMAKE_SOURCE_DIR}/../main/math/fft_q15.c
+    ${CMAKE_SOURCE_DIR}/../main/control/level_trim.c
     ${CMAKE_SOURCE_DIR}/../main/control/control.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c

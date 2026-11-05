@@ -44,6 +44,7 @@ idf_component_register(
         "control/pid.c"
         "control/mixer.c"
         "control/servo_autotrim.c"
+        "control/level_trim.c"
         "control/control.c"
         "sched/scheduler.c"
         "fc_log.c"

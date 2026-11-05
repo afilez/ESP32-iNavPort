@@ -245,7 +245,7 @@ int16_t pidRcCommandToAngle(int16_t stick, int16_t maxInclination);
  * target clamp still bounds the loop.
  */
 int16_t pidLevelComputeTarget(int16_t stick, int16_t maxInclination,
-                              bool pitchAxis, int32_t pitchTrimDegrees);
+                              bool pitchAxis, int32_t pitchTrimDecidegrees);
 
 /*
  * iNav flight/pid.c:564-584 calcHorizonRateMagnitude(), Q16.16 0..1.

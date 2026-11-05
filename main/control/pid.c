@@ -277,7 +277,7 @@ int16_t pidRcCommandToAngle(int16_t stick, int16_t maxInclination)
 #define PID_Q24_ONE    ((int64_t)16777216)
 
 int16_t pidLevelComputeTarget(int16_t stick, int16_t maxInclination,
-                              bool pitchAxis, int32_t pitchTrimDegrees)
+                              bool pitchAxis, int32_t pitchTrimDecidegrees)
 {
     int32_t target = pidRcCommandToAngle(stick, maxInclination);
 
@@ -286,9 +286,10 @@ int16_t pidLevelComputeTarget(int16_t stick, int16_t maxInclination,
          * iNav writes angleTarget -= DEGREES_TO_DECIDEGREES(fixedWingLevelTrim)
          * (pid.c:633) in a nose-down-positive attitude frame; this project's
          * pitch is nose-up positive (docs/fc/02-coordinate-and-units.md:48),
-         * so the same nose-up trim adds here.
+         * so the same nose-up trim adds here.  The trim arrives already in
+         * decidegrees, iNav's DEGREES_TO_DECIDEGREES() output unit.
          */
-        target += pitchTrimDegrees * 10;
+        target += pitchTrimDecidegrees;
     }
     if (target > INT16_MAX) {
         return INT16_MAX;
