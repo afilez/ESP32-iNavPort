@@ -1328,3 +1328,45 @@ group fw: all settings present
 $ tools/target.sh build FC_C6_GY87
 sensor_converter.bin binary size 0x83350 bytes
 ```
+
+## [5.4-fix] Restore storage migration (invention review)
+
+Reviewing the 5.4 commit found one invented shortcut: `STORAGE_VERSION` 25 -> 26
+rejected every older blob because the twelve invented `pid_*` rows were removed
+from the middle of the parameter table, and the old-version tests had their
+version bytes rewritten to the current version, which removed the migration
+coverage without saying so.  Task 5.4 does not authorise discarding user data.
+
+Fix (`be56f1e`): the loader again accepts v19..v25.
+- The stored parameter payload is re-indexed around the removed run.  The run
+  followed `mag_axis_sign` in the v25 table; the anchor is resolved by name at
+  load time, so an index before the run maps to itself, the twelve rows inside
+  it are dropped, and an index after it maps to index-12.  The new `mc_*`/`fw_*`
+  rows sit at the tail and simply take their defaults.
+- PG 14 changed from 168 to 1080 bytes.  A 168-byte record is parsed as three
+  56-byte pre-bank profiles: its multicopter gains move to `bank_mc`, the
+  limits and `fixedWingReferenceAirspeed` are kept, `bank_fw` and the
+  navigation items take factory values, and v24-and-older force
+  `pidControllerType` to AUTO (v25 keeps it).
+- Tests: the v20/v21/v22/v23/v24 cases use their real version numbers again;
+  new helpers convert a current-layout blob to the 218-row v25 payload and the
+  168-byte PG 14 record; `test_v25_blob_migrates_gains_and_keeps_the_controller_type`
+  covers the gain migration and post-run index offset.
+
+## [fixed-point] battery PT1 (check_fixed debt)
+
+`main/sensors/battery.c` carried the last float arithmetic in `main/sensors`:
+the vbat low pass.  It is now Q16.16 (`rc = 1/(2*pi*fCut)` from `units.h`,
+`alpha = dT/(rc+dT)`, int64 state in volts).  `test_battery` keeps its 1-LSB
+tolerance and all 17 cases pass; `tools/check_fixed.sh` is clean.
+
+## Final evidence after both fixes
+
+```
+$ tools/target.sh test          100% tests passed, 0 failed out of 79
+$ tools/sil_run.sh              SIL: all scenarios matched the expected result
+$ tools/check_fixed.sh          check_fixed: OK
+$ python3 tools/param_inav_index_check.py
+param_inav_index_check: 145 rows, unique, names known to settings.yaml, round-trip clean
+$ tools/target.sh build FC_C6_GY87   build complete
+```
