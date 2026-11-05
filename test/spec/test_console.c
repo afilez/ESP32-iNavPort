@@ -567,6 +567,7 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("nav_fw_pitch2thr_threshold", 50);
     expectedAppendSetLine("nav_fw_allow_manual_thr_increase", 0);
     expectedAppendSetLine("nav_min_ground_speed", 7);
+    expectedAppendSetLine("nav_fw_bank_angle", 35);
 }
 
 /*
@@ -3190,6 +3191,8 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("0", "1");
     expectedAppendParamLine("nav_min_ground_speed", 7);
     expectedAppendGetRange("6", "50");
+    expectedAppendParamLine("nav_fw_bank_angle", 35);
+    expectedAppendGetRange("5", "80");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3731,6 +3734,7 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("nav_fw_pitch2thr_threshold", 50);
     expectedAppendParamLine("nav_fw_allow_manual_thr_increase", 0);
     expectedAppendParamLine("nav_min_ground_speed", 7);
+    expectedAppendParamLine("nav_fw_bank_angle", 35);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3852,6 +3856,7 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("nav_fw_pitch2thr_threshold = 50 0 900\r\n");
     expectedAppend("nav_fw_allow_manual_thr_increase = 0 0 1\r\n");
     expectedAppend("nav_min_ground_speed = 7 6 50\r\n");
+    expectedAppend("nav_fw_bank_angle = 35 5 80\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4382,6 +4387,7 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("nav_fw_pitch2thr_threshold", 50);
     expectedAppendSetLine("nav_fw_allow_manual_thr_increase", 0);
     expectedAppendSetLine("nav_min_ground_speed", 7);
+    expectedAppendSetLine("nav_fw_bank_angle", 35);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();

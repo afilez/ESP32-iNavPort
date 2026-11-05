@@ -1693,3 +1693,63 @@ differences (global params instead of battery-profile fields, no
 `setDesiredThrottle()` curve/idle, no failsafe/autoland gate on the manual
 increase yet, no `nav_max_altitude` clause) are recorded deviations or later
 tasks, not new behavior.
+
+## [8.3] Fixed-wing position/heading controller
+
+`main/nav/fw_position.{c,h}` ports `applyFixedWingPositionController()` and the
+roll/pitch-correction write of `applyFixedWingPitchRollThrottleController()`
+(`navigation_fixedwing.c:506,617-630`).  `fwPositionReset()` clears every
+state; `fwPositionUpdate(dtUs,targetHeadingCdeg,courseCdeg,*rollDeg,
+*yawRateDps)` runs at the NAV 10 Hz cadence and returns a cdeg Q16 roll and a
+dps Q16 yaw rate.
+
+- Error is `wrap18000(target - course)`; the forced-turn latch arms above
+  170 deg and releases below 90 deg, using `fw_loiter_direction` (LEFT=-1,
+  YAW=the N5 rudder rule, default right).
+- Roll PID: `bank_fw.pid[PID_POS_XY]` P/I/D wire gains (75/5/8), the iNav
+  `navPidInit` /100 scale, Q16; D is `(error-last)/dt` through the 10 Hz
+  `NAV_DTERM_CUT_HZ` PT1; `kT=2/(Ti+Td)` back-calculation anti-windup;
+  the 2 Hz monitor's shrink rule (the P8 scheme's explicit detail, not in the
+  iNav call site) freezes the integrator when |error| is not decreasing;
+  output clamped to `nav_fw_bank_angle`, then the final roll PT1 with
+  `0.01*(10-smoothness)^3 + 0.1` Hz.  Roll is cdeg Q16; `yawRateDps` is 0
+  because iNav `nav_use_fw_yaw_control` defaults OFF.  The setting and the
+  `processHeadingYawController` path are not part of P8; the 8.4 surface will
+  expose `nav_fw_pos_hdg_*`, but the yaw loop stays off until its setting is
+  added.
+- `nav.c`: `navBuildOutput()` calls `fwPositionUpdate(100000U,...)` and keeps
+  the old `targetHeading`/`currentHeading` inputs; `navInit()` and
+  `navHandleLoss()` reset the controller.  The N5 roll/yaw constants
+  (`NAV_MAX_BANK_DEG`/`NAV_MAX_YAW_RATE_DPS`/gains) are gone.
+- `fc_main.c`: the AIRPLANE branch now computes the 8.1 pitch correction
+  (`fwAltitudeUpdate`), passes it to 8.2 `fwApplyThrottle()` with
+  `FW_NAV_CTL_ALT` plus `FW_NAV_CTL_POS` outside `NAV_MANUAL`, maps
+  `fwThrottleUs()` to the nav setpoint with `fcUsToQ15()`, and leaves the MC
+  `fcClimbToPitch`/N6 throttle path untouched.  The 8.1 pitch is still written
+  only when the nav setpoint's pitch is zero.
+
+New parameter: `nav_fw_bank_angle`, U8, default 35, range 5..80, ordinal 804,
+PG group 2026.  The old project hard-coded 30; 35 is the iNav default.
+
+Tests: new `test_fw_position` (bank clamp, forced-turn direction, roll sign);
+`test_nav` now runs 20 updates before asserting the bank clamp (the final PT1
+needs time), keeps `yawRateDps == 0`, and links `main/control/pid.c` through
+`test/spec/mocks/stub_fw_nav_deps.c` (pidProfiles/systemConfig/paramGet).
+`test_storage`'s per-parameter buffer grew to 320 because the total parameter
+count (not the 160-entry iNav index) crossed 256; `STORAGE_MAX_PARAMS` is 320.
+The console dumps gained the `nav_fw_bank_angle` line (default 35).
+
+SIL: `closed_loop_nav` now sets `attitudeSettleMs = 1500`.  The iNav cruise
+throttle (1400) runs while the closed-loop plant is still on the ground; the
+body-X thrust acceleration makes the Mahony filter read ~20 deg of pitch for
+the first ~1.1 s (the old N6 throttle was 1000, so the same filter started at
+~3.5 deg).  The filter transient is not a nav output; the post-settle peak is
+<5 deg and the RMS <2 deg, and the scenario's waypoint/RTH checks are
+unchanged.  The settle is a per-scenario field (other scenarios still measure
+from t=0).
+
+Known limitation (not a P8 regression): the loiter target heading is still the
+N5 `navTargetHeading()`; with the P8 roll PID the post-arrival orbit command
+oscillates between the bank limits.  The plant follows it and the estimate
+stays within the SIL limit, so `closed_loop_nav` passes and the waypoint is
+reached; the loiter target itself is out of P8's scope.

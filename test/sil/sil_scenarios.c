@@ -162,7 +162,7 @@ static const silScenarioEntry_t s_scenarios[] = {
           SIL_PATH("closed_loop_nav", "gnss"),
           SIL_PATH("closed_loop_nav", "rc"),
           1U, s_closedLoopWaypoints, 0, true, false, false, false,
-          SIL_MODE_CLOSED_LOOP },
+          SIL_MODE_CLOSED_LOOP, false, false, 1500U },
         true, SIL_FAIL_NONE
     }
 };

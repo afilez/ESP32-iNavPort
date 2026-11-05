@@ -328,10 +328,10 @@ static void test_save_load_round_trip(void)
 
 static void test_round_trip_every_param(void)
 {
-    int32_t expected[256];
+    int32_t expected[320];
 
     TEST_ASSERT_TRUE(paramCount() > 0);
-    TEST_ASSERT_TRUE(paramCount() <= 256);
+    TEST_ASSERT_TRUE(paramCount() <= 320);
 
     for (int i = 0; i < paramCount(); ++i) {
         const paramDef_t *p = paramAt(i);

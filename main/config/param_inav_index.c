@@ -165,6 +165,7 @@ static const paramInavIndex_t s_inavIndex[] = {
     {801u, "nav_fw_pitch2thr_threshold"},
     {802u, "nav_fw_allow_manual_thr_increase"},
     {803u, "nav_min_ground_speed"},
+    {804u, "nav_fw_bank_angle"},
 };
 
 const char *paramNameFromInavIndex(uint16_t index)

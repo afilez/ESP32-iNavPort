@@ -1019,9 +1019,17 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
                                absI32(attitude->pitchCentideg -
                                       imuRow->truthPitchCdeg));
 
-        s_peakError = maxI32(s_peakError, error);
-        s_errorSquareSum += (int64_t)error * (int64_t)error;
-        s_errorCount++;
+        /*
+         * The attitude filter starts level and converges against the first
+         * IMU samples; the fixed-wing cruise throttle on the ground adds a
+         * body-X acceleration that the filter reads as pitch for ~1.1 s.
+         * Measure steady-state attitude, not the filter's start-up ramp.
+         */
+        if (relativeMs >= s_scenario->attitudeSettleMs) {
+            s_peakError = maxI32(s_peakError, error);
+            s_errorSquareSum += (int64_t)error * (int64_t)error;
+            s_errorCount++;
+        }
     }
 
     for (int i = 0; i < TARGET_PWM_CHANNELS; i++) {

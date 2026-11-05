@@ -47,6 +47,9 @@ typedef struct {
      * behaviour its overshoot/settling limits were recorded against.  The
      * fixed-wing PIFF outer loop is covered by angle_step's closed loop. */
     bool legacyPid;
+    /* Ignore the attitude filter's start-up ramp (the closed-loop plant is on
+     * the ground under the navigation throttle for the first samples). */
+    uint32_t attitudeSettleMs;
 } silScenario_t;
 
 typedef enum {

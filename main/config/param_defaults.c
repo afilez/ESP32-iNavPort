@@ -538,6 +538,7 @@ const paramDefault_t g_paramDefaults[] = {
     { "nav_fw_pitch2thr_threshold", PARAM_DEF_U16, 50, 0, 900, "ddeg" },
     { "nav_fw_allow_manual_thr_increase", PARAM_DEF_U8, 0, 0, 1, "-" },
     { "nav_min_ground_speed",      PARAM_DEF_U8,  7,   6,  50,  "m/s" },
+    { "nav_fw_bank_angle",         PARAM_DEF_U8,  35,  5,  80,  "deg" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

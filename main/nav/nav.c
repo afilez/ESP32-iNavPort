@@ -7,6 +7,8 @@
 
 #include "nav/nav.h"
 
+#include "nav/fw_position.h"
+
 #include <stddef.h>
 #include <string.h>
 
@@ -17,11 +19,7 @@
 #define NAV_CDEG_PER_REV      36000L
 #define NAV_CDEG_HALF_REV     18000L
 #define NAV_LOW_SPEED_CMS     300
-#define NAV_MAX_BANK_DEG      30L
-#define NAV_MAX_YAW_RATE_DPS  45L
 
-#define NAV_ROLL_GAIN_Q16     ((q16_t)32768)  /* 0.5 deg per deg of error */
-#define NAV_YAW_GAIN_DIV      200L            /* 0.5 dps per deg of error */
 #define NAV_CROSS_TRACK_GAIN  2L              /* cdeg per cm of cross-track */
 #define NAV_CROSS_TRACK_LIMIT 9000L
 #define NAV_LOITER_GAIN       1L
@@ -112,6 +110,7 @@ static void navHandleLoss(uint32_t nowMs)
     if (!s_lossActive) {
         s_lossActive = true;
         s_lossStartMs = nowMs;
+        fwPositionReset();
     }
 
     if (s_mode == NAV_WP) {
@@ -180,38 +179,23 @@ static int32_t navCurrentHeading(const gnssFix_t *fix,
     return navNormalizeCdeg(att->yawCentideg);
 }
 
-static q16_t navClampQ16(int64_t value, int32_t limitDeg)
-{
-    int64_t limit = (int64_t)limitDeg << 16;
-
-    if (value > limit) {
-        value = limit;
-    } else if (value < -limit) {
-        value = -limit;
-    }
-    return (q16_t)value;
-}
-
 static void navBuildOutput(const position_t *pos, const gnssFix_t *fix,
                            const attitudeSnapshot_t *att,
                            controlSetpoint_t *out)
 {
     int32_t targetHeading;
     int32_t currentHeading;
-    int32_t errorCdeg;
-    int64_t rollQ16;
-    int64_t yawQ16;
+    q16_t rollDeg;
+    q16_t yawRateDps;
 
     targetHeading = navTargetHeading(pos);
     currentHeading = navCurrentHeading(fix, att);
-    errorCdeg = navWrapSignedCdeg(targetHeading - currentHeading);
+    fwPositionUpdate(100000U, targetHeading, currentHeading, &rollDeg,
+                     &yawRateDps);
 
-    rollQ16 = ((int64_t)errorCdeg * NAV_ROLL_GAIN_Q16) / 100L;
-    yawQ16 = ((int64_t)errorCdeg * Q16_ONE) / NAV_YAW_GAIN_DIV;
-
-    out->rollDeg = navClampQ16(rollQ16, NAV_MAX_BANK_DEG);
+    out->rollDeg = rollDeg;
     out->pitchDeg = 0;
-    out->yawRateDps = navClampQ16(yawQ16, NAV_MAX_YAW_RATE_DPS);
+    out->yawRateDps = yawRateDps;
     out->axis[0] = 0;
     out->axis[1] = 0;
     out->axis[2] = 0;
@@ -235,6 +219,7 @@ bool navInit(void)
     s_lossStartMs = 0U;
     s_lastHeadingCdeg = 0;
     s_haveHeading = false;
+    fwPositionReset();
     s_initialized = true;
     waypointInit();
     return true;

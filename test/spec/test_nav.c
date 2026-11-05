@@ -146,7 +146,7 @@ static void test_heading_error_sign(void)
     TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
     TEST_ASSERT_TRUE(out.valid);
     TEST_ASSERT_TRUE(out.rollDeg > 0);
-    TEST_ASSERT_TRUE(out.yawRateDps > 0);
+    TEST_ASSERT_EQUAL_INT32(0, out.yawRateDps);
     TEST_ASSERT_FALSE(out.axesValid);
 }
 
@@ -223,11 +223,13 @@ static void test_turn_limit_and_throttle_clamp(void)
     TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
     TEST_ASSERT_TRUE(navSetMode(NAV_WP));
 
-    navUpdate(&s_fix, &att, NULL, &out);
+    for (int i = 0; i < 20; i++) {
+        navUpdate(&s_fix, &att, NULL, &out);
+    }
 
     TEST_ASSERT_TRUE(out.valid);
-    TEST_ASSERT_EQUAL_INT32(-(30 << 16), out.rollDeg);
-    TEST_ASSERT_EQUAL_INT32(-(45 << 16), out.yawRateDps);
+    TEST_ASSERT_INT_WITHIN(Q16_ONE, -(35 << 16), out.rollDeg);
+    TEST_ASSERT_EQUAL_INT32(0, out.yawRateDps);
     TEST_ASSERT_TRUE(out.axis[3] >= 0);
     TEST_ASSERT_TRUE(out.axis[3] <= 32767);
 }

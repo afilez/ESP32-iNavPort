@@ -41,6 +41,7 @@
 #include "led/status_led.h"
 #include "nav/alt_hold.h"
 #include "nav/fw_altitude.h"
+#include "nav/fw_throttle.h"
 #include "nav/gnss_uart.h"
 #include "nav/nav.h"
 #include "nav/nmea.h"
@@ -160,6 +161,19 @@ static q15_t fcThrottleToQ15(q16_t throttle)
         return (q15_t)(Q15_ONE - 1);
     }
     return (q15_t)(throttle >> 1);
+}
+
+static q15_t fcUsToQ15(uint16_t pulseUs)
+{
+    int32_t value = (int32_t)pulseUs - 1000;
+
+    if (value <= 0) {
+        return 0;
+    }
+    if (value >= 1000) {
+        return (q15_t)(Q15_ONE - 1);
+    }
+    return (q15_t)(value * Q15_ONE / 1000);
 }
 
 static void fcStatusLedInit(void)
@@ -876,31 +890,48 @@ static void housekeepingSlot(void *arg)
             (q16_t)((int32_t)s_navSetpoint.axis[3] * 2);
     }
     altitudeUpdate(&s_altHold, baroPtr, &s_altThrottle);
-    if (s_navOutputValid) {
-        s_navSetpoint.axis[3] = fcThrottleToQ15(s_altThrottle);
-        if (s_navSetpoint.pitchDeg == 0) {
-            if (STATE(AIRPLANE)) {
-                uint32_t nowUs = platformMicros();
-                uint32_t dtUs = s_fwAltHaveLast
-                                    ? (nowUs - s_fwAltLastUs)
-                                    : (1000000U / FC_HOUSEKEEPING_HZ);
+    {
+        int16_t fwPitchDdeg = 0;
+        uint32_t fwNowUs = 0;
 
-                s_fwAltLastUs = nowUs;
-                s_fwAltHaveLast = true;
-                fwAltitudeSetClimbRate(s_altHold.climbCmd / Q16_ONE, 0,
-                                       FW_ALT_CONSTANT);
-                s_navSetpoint.pitchDeg =
-                    (q16_t)((int32_t)fwAltitudeUpdate(
-                                dtUs, s_altHold.filteredAltCm,
-                                altBaroClimbCms()) *
-                            Q16_ONE / 10);
-            } else {
-                s_navSetpoint.pitchDeg = fcClimbToPitch(s_altHold.climbCmd);
-            }
+        if (s_navOutputValid && STATE(AIRPLANE)) {
+            uint32_t dtUs;
+
+            fwNowUs = platformMicros();
+            dtUs = s_fwAltHaveLast ? (fwNowUs - s_fwAltLastUs)
+                                   : (1000000U / FC_HOUSEKEEPING_HZ);
+            s_fwAltLastUs = fwNowUs;
+            s_fwAltHaveLast = true;
+            fwAltitudeSetClimbRate(s_altHold.climbCmd / Q16_ONE, 0,
+                                   FW_ALT_CONSTANT);
+            fwPitchDdeg = fwAltitudeUpdate(dtUs, s_altHold.filteredAltCm,
+                                           altBaroClimbCms());
         }
-    } else {
-        fwAltitudeReset();
-        s_fwAltHaveLast = false;
+
+        if (s_navOutputValid) {
+            if (STATE(AIRPLANE)) {
+                uint16_t navFlags = FW_NAV_CTL_ALT;
+
+                if (navGetMode() != NAV_MANUAL) {
+                    navFlags |= FW_NAV_CTL_POS;
+                }
+                fwApplyThrottle(fwPitchDdeg, navFlags, fwNowUs);
+                s_navSetpoint.axis[3] = fcUsToQ15(fwThrottleUs());
+                if (s_navSetpoint.pitchDeg == 0) {
+                    s_navSetpoint.pitchDeg =
+                        (q16_t)((int32_t)fwPitchDdeg * Q16_ONE / 10);
+                }
+            } else {
+                s_navSetpoint.axis[3] = fcThrottleToQ15(s_altThrottle);
+                if (s_navSetpoint.pitchDeg == 0) {
+                    s_navSetpoint.pitchDeg = fcClimbToPitch(s_altHold.climbCmd);
+                }
+            }
+        } else {
+            fwAltitudeReset();
+            fwThrottleReset();
+            s_fwAltHaveLast = false;
+        }
     }
     controlSetNavSetpoint(&s_navSetpoint);
     featureConfigService(rcOutputIsArmed());

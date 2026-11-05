@@ -1267,7 +1267,10 @@ add_test(NAME test_ubx_cfg COMMAND test_ubx_cfg)
 add_executable(test_nav
     spec/test_nav.c
     spec/mocks/fake_clock.c
+    spec/mocks/stub_fw_nav_deps.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nav.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/fw_position.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/nav/waypoint.c
     ${CMAKE_SOURCE_DIR}/../main/nav/position.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
@@ -1286,6 +1289,17 @@ add_executable(test_alt_hold
 target_compile_definitions(test_alt_hold PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_alt_hold fixmath_host m)
 add_test(NAME test_alt_hold COMMAND test_alt_hold)
+
+add_executable(test_fw_position
+    spec/test_fw_position.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/fw_position.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_fw_position PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
+target_link_libraries(test_fw_position fixmath_host m)
+add_test(NAME test_fw_position COMMAND test_fw_position)
 
 add_executable(test_fw_throttle
     spec/test_fw_throttle.c
@@ -1429,6 +1443,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/nav/ubx_cfg.c
     ${CMAKE_SOURCE_DIR}/../main/nav/alt_hold.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_altitude.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/fw_position.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_throttle.c
     ${CMAKE_SOURCE_DIR}/../main/nav/wind_estimator.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
