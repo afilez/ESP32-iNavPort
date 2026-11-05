@@ -290,6 +290,39 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "nav_fw_pos_hdg_pidsum_limit") == 0 ||
+                   strcmp(p->name, "nav_fw_loiter_radius") == 0 ||
+                   strcmp(p->name, "nav_fw_cruise_speed") == 0 ||
+                   strcmp(p->name, "nav_fw_land_final_approach_pitch2throttle_mod") == 0 ||
+                   strcmp(p->name, "nav_fw_land_glide_alt") == 0 ||
+                   strcmp(p->name, "nav_fw_land_flare_alt") == 0 ||
+                   strcmp(p->name, "nav_fw_land_max_tailwind") == 0 ||
+                   strcmp(p->name, "nav_fw_launch_thr") == 0 ||
+                   strcmp(p->name, "nav_fw_launch_idle_thr") == 0 ||
+                   strcmp(p->name, "nav_fw_launch_velocity") == 0 ||
+                   strcmp(p->name, "nav_fw_launch_accel") == 0 ||
+                   strcmp(p->name, "nav_fw_launch_detect_time") == 0 ||
+                   strcmp(p->name, "nav_fw_launch_idle_motor_delay") == 0 ||
+                   strcmp(p->name, "nav_fw_launch_motor_delay") == 0 ||
+                   strcmp(p->name, "nav_fw_launch_spinup_time") == 0 ||
+                   strcmp(p->name, "nav_fw_launch_end_time") == 0 ||
+                   strcmp(p->name, "nav_fw_launch_min_time") == 0 ||
+                   strcmp(p->name, "nav_fw_launch_timeout") == 0 ||
+                   strcmp(p->name, "nav_fw_launch_max_altitude") == 0 ||
+                   strcmp(p->name, "nav_fw_launch_land_abort_deadband") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "nav_fw_land_approach_length") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U32, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "nav_fw_land_dive_angle") == 0 ||
+                   strcmp(p->name, "nav_fw_land_glide_pitch") == 0 ||
+                   strcmp(p->name, "nav_fw_land_flare_pitch") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_I32, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
         } else if (strncmp(p->name, "nav_fw_", 7) == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);

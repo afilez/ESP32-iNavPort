@@ -68,16 +68,16 @@ class TestDeviationRegister(unittest.TestCase):
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
 
     def test_implemented_contributor_triggers_group_gate(self):
-        # P10 is the only row listing the `nav_fw_land`/`nav_land` groups.
-        # Flipping it to implemented must run param_inav_index_check for those
-        # groups, which are incomplete today.
+        # Any implemented contributor runs param_inav_index_check for its
+        # groups.  The generic `nav_land` group is the P10 surface that is
+        # still pending; task 10.3 completes it and will move this assertion.
         handle = copy_register_replace(
             "| nav_fw, nav_fw_land, nav_land | pending |",
             "| nav_fw, nav_fw_land, nav_land | implemented |",
         )
         proc = run(handle)
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-        self.assertIn("nav_fw_land", proc.stdout)
+        self.assertIn("nav_land", proc.stdout)
 
 
 if __name__ == "__main__":

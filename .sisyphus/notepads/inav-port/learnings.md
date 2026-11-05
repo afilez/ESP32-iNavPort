@@ -1753,3 +1753,40 @@ N5 `navTargetHeading()`; with the P8 roll PID the post-arrival orbit command
 oscillates between the bank limits.  The plant follows it and the estimate
 stays within the SIL limit, so `closed_loop_nav` passes and the waypoint is
 reached; the loiter target itself is out of P8's scope.
+
+## [8.4] Fixed-wing navigation configuration surface
+
+Added the remaining 44 `nav_fw_*` settings so the whole prefix is present:
+`nav_fw_pos_{z,xy}_{p,i,d}`, `nav_fw_heading_p`, `nav_fw_pos_hdg_{p,i,d}` and
+`nav_fw_pos_hdg_pidsum_limit`, `nav_fw_wp_tracking_{accuracy,max_angle}`,
+`nav_fw_wp_turn_smoothing`, `nav_fw_soaring_{motor_stop,pitch_deadband}`,
+`nav_fw_loiter_radius`, `nav_fw_cruise_speed`, the eight `nav_fw_land_*`, the
+seventeen `nav_fw_launch_*`, and `nav_fw_yaw_deadband`.
+
+Types/defaults/ranges copy `fc/settings.yaml` (the `groups:` members, not the
+`tables:` section).  Signed values use `PARAM_DEF_I32` (land dive/glide/flare
+pitch), `nav_fw_land_approach_length` is `PARAM_DEF_U32` (max 100000), the rest
+are U8/U16.  `nav_fw_wp_turn_smoothing` is the 0..2 OFF/ON/ON-CUT index; the
+project's integer CLI does not map the three names, matching the existing enum
+params.  All are global PG-group-2026 parameters (the P8 deviation already used
+for the altitude/throttle group); iNav keeps them in `navConfig`,
+`navFwAutolandApproachConfig`, and the launch config, whose PG/FSM behaviour is
+tasks 10.1/10.3 and 12.1/12.2.  The 8.4 surface is therefore the name/ordinal/
+range layer only; the later tasks must read these globals rather than add
+duplicate settings.
+
+`tools/param_inav_index_check.py --group nav_fw` and `--group nav_fw_land` are
+now clean.  `nav_land` still reports six missing names; that is 10.1/10.3.
+
+Tests: `test_param_inav_index` 204 rows.  `test_param_defaults` gained the
+U16/U32/I32 name branches before the U8 `nav_fw_` catch-all.
+`test_console` adds all 44 lines to the get, set, star and dump lists; the
+`get yaw`/`set yaw` substring lists also match `nav_fw_yaw_deadband`.
+`test_storage`'s v25 downgrade helper now subtracts 80 appended rows (36 before
+8.4 + the 44) and re-adds the 12 pid rows, keeping the v25 count at 136.
+`tools/tests/test_check_deviations.py` now expects the remaining `nav_land`
+gap when the P10 row is flipped to implemented; 10.3 will complete it and must
+move that assertion.
+
+Build: FC_C6_GY87 553408 bytes.  SIL unchanged and green (the new settings are
+inert until the P10/P12 consumers land).
