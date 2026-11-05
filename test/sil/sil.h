@@ -50,6 +50,11 @@ typedef struct {
     /* Ignore the attitude filter's start-up ramp (the closed-loop plant is on
      * the ground under the navigation throttle for the first samples). */
     uint32_t attitudeSettleMs;
+    /* P10: assert a fixed-wing autoland touchdown inside the approach
+     * corridor.  The scenario starts on a NAV_WP mission whose active
+     * waypoint action is LAND and sets the approach fixture in
+     * silHostConfigure(). */
+    bool requireAutolandTouchdown;
 } silScenario_t;
 
 typedef enum {
@@ -73,7 +78,8 @@ typedef enum {
     SIL_FAIL_IMU_PRESENT,
     SIL_FAIL_MANUAL_STICK,
     SIL_FAIL_MODE_TABLE,
-    SIL_FAIL_ANGLE_TRACKING
+    SIL_FAIL_ANGLE_TRACKING,
+    SIL_FAIL_AUTOLAND_TOUCHDOWN
 } silFailure_t;
 
 typedef struct {
@@ -125,6 +131,12 @@ typedef struct {
 
     /* Closed-loop ANGLE follow check, centidegrees. */
     int32_t angleTrackErrorCdeg;
+
+    /* P10 autoland touchdown relative to the LAND waypoint, centimetres. */
+    bool touchdownSeen;
+    int32_t touchdownDistanceCm;
+    int32_t touchdownLateralCm;
+    int32_t touchdownAlongCm;
 } silResult_t;
 
 /* Run one scenario. Stepping is rejected before fcMain() when the scenario is

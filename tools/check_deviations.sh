@@ -10,6 +10,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT" || exit 2
 
 REGISTER=${1:-docs/fc/port-deviations.md}
+TABLE=${2:-}
 GROUP_LIST="fw nav_fw nav_fw_land nav_land nav_fw_launch"
 
 gaps=0
@@ -148,7 +149,9 @@ else
         done
         [ "$contributors" -eq 0 ] && continue
         [ "$all_implemented" -eq 1 ] || continue
-        if ! out=$(python3 tools/param_inav_index_check.py --group "$group" 2>&1); then
+        table_arg=()
+        [ -n "$TABLE" ] && table_arg=(--table "$TABLE")
+        if ! out=$(python3 tools/param_inav_index_check.py ${table_arg[@]+"${table_arg[@]}"} --group "$group" 2>&1); then
             gap GROUP "$group settings incomplete: $(printf '%s\n' "$out" | tail -n 1)"
         fi
     done

@@ -210,6 +210,12 @@ static const paramInavIndex_t s_inavIndex[] = {
     {846u, "nav_fw_launch_manual_throttle"},
     {847u, "nav_fw_launch_land_abort_deadband"},
     {848u, "nav_fw_yaw_deadband"},
+    {849u, "nav_land_detect_sensitivity"},
+    {850u, "nav_landing_bump_detection"},
+    {851u, "nav_land_minalt_vspd"},
+    {852u, "nav_land_maxalt_vspd"},
+    {853u, "nav_land_slowdown_minalt"},
+    {854u, "nav_land_slowdown_maxalt"},
 };
 
 const char *paramNameFromInavIndex(uint16_t index)

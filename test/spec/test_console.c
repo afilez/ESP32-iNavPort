@@ -612,6 +612,12 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("nav_fw_launch_manual_throttle", 0);
     expectedAppendSetLine("nav_fw_launch_land_abort_deadband", 100);
     expectedAppendSetLine("nav_fw_yaw_deadband", 0);
+    expectedAppendSetLine("nav_land_detect_sensitivity", 5);
+    expectedAppendSetLine("nav_landing_bump_detection", 0);
+    expectedAppendSetLine("nav_land_minalt_vspd", 50);
+    expectedAppendSetLine("nav_land_maxalt_vspd", 200);
+    expectedAppendSetLine("nav_land_slowdown_minalt", 500);
+    expectedAppendSetLine("nav_land_slowdown_maxalt", 2000);
 }
 
 /*
@@ -3327,6 +3333,18 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("2", "250");
     expectedAppendParamLine("nav_fw_yaw_deadband", 0);
     expectedAppendGetRange("0", "90");
+    expectedAppendParamLine("nav_land_detect_sensitivity", 5);
+    expectedAppendGetRange("1", "15");
+    expectedAppendParamLine("nav_landing_bump_detection", 0);
+    expectedAppendGetRange("0", "1");
+    expectedAppendParamLine("nav_land_minalt_vspd", 50);
+    expectedAppendGetRange("50", "500");
+    expectedAppendParamLine("nav_land_maxalt_vspd", 200);
+    expectedAppendGetRange("100", "2000");
+    expectedAppendParamLine("nav_land_slowdown_minalt", 500);
+    expectedAppendGetRange("50", "1000");
+    expectedAppendParamLine("nav_land_slowdown_maxalt", 2000);
+    expectedAppendGetRange("500", "4000");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3915,6 +3933,12 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("nav_fw_launch_manual_throttle", 0);
     expectedAppendParamLine("nav_fw_launch_land_abort_deadband", 100);
     expectedAppendParamLine("nav_fw_yaw_deadband", 0);
+    expectedAppendParamLine("nav_land_detect_sensitivity", 5);
+    expectedAppendParamLine("nav_landing_bump_detection", 0);
+    expectedAppendParamLine("nav_land_minalt_vspd", 50);
+    expectedAppendParamLine("nav_land_maxalt_vspd", 200);
+    expectedAppendParamLine("nav_land_slowdown_minalt", 500);
+    expectedAppendParamLine("nav_land_slowdown_maxalt", 2000);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4081,6 +4105,12 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("nav_fw_launch_manual_throttle = 0 0 1\r\n");
     expectedAppend("nav_fw_launch_land_abort_deadband = 100 2 250\r\n");
     expectedAppend("nav_fw_yaw_deadband = 0 0 90\r\n");
+    expectedAppend("nav_land_detect_sensitivity = 5 1 15\r\n");
+    expectedAppend("nav_landing_bump_detection = 0 0 1\r\n");
+    expectedAppend("nav_land_minalt_vspd = 50 50 500\r\n");
+    expectedAppend("nav_land_maxalt_vspd = 200 100 2000\r\n");
+    expectedAppend("nav_land_slowdown_minalt = 500 50 1000\r\n");
+    expectedAppend("nav_land_slowdown_maxalt = 2000 500 4000\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4656,6 +4686,12 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("nav_fw_launch_manual_throttle", 0);
     expectedAppendSetLine("nav_fw_launch_land_abort_deadband", 100);
     expectedAppendSetLine("nav_fw_yaw_deadband", 0);
+    expectedAppendSetLine("nav_land_detect_sensitivity", 5);
+    expectedAppendSetLine("nav_landing_bump_detection", 0);
+    expectedAppendSetLine("nav_land_minalt_vspd", 50);
+    expectedAppendSetLine("nav_land_maxalt_vspd", 200);
+    expectedAppendSetLine("nav_land_slowdown_minalt", 500);
+    expectedAppendSetLine("nav_land_slowdown_maxalt", 2000);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();

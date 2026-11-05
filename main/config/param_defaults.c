@@ -583,6 +583,13 @@ const paramDefault_t g_paramDefaults[] = {
     { "nav_fw_launch_manual_throttle", PARAM_DEF_U8, 0, 0, 1, "-" },
     { "nav_fw_launch_land_abort_deadband", PARAM_DEF_U16, 100, 2, 250, "cm" },
     { "nav_fw_yaw_deadband",           PARAM_DEF_U8, 0, 0, 90, "deg" },
+    /* iNav PG_NAV_CONFIG general landing-detection/descent settings (task 10.1). */
+    { "nav_land_detect_sensitivity",   PARAM_DEF_U8,  5, 1, 15, "-" },
+    { "nav_landing_bump_detection",    PARAM_DEF_U8,  0, 0, 1, "-" },
+    { "nav_land_minalt_vspd",          PARAM_DEF_U16, 50, 50, 500, "cm/s" },
+    { "nav_land_maxalt_vspd",          PARAM_DEF_U16, 200, 100, 2000, "cm/s" },
+    { "nav_land_slowdown_minalt",      PARAM_DEF_U16, 500, 50, 1000, "cm" },
+    { "nav_land_slowdown_maxalt",      PARAM_DEF_U16, 2000, 500, 4000, "cm" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

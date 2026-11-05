@@ -41,6 +41,11 @@ static const waypoint_t s_closedLoopWaypoints[] = {
       .action = NAV_WP_ACTION_WAYPOINT, .flag = NAV_WP_FLAG_LAST }
 };
 
+static const waypoint_t s_navAutolandWaypoints[] = {
+    { .lat = 0, .lon = 0, .alt = 0,
+      .action = NAV_WP_ACTION_LAND, .flag = NAV_WP_FLAG_LAST }
+};
+
 static const silScenarioEntry_t s_scenarios[] = {
     {
         { "manual_no_imu", 2400U,
@@ -163,6 +168,15 @@ static const silScenarioEntry_t s_scenarios[] = {
           SIL_PATH("closed_loop_nav", "rc"),
           1U, s_closedLoopWaypoints, 0, true, false, false, false,
           SIL_MODE_CLOSED_LOOP, false, false, 1500U },
+        true, SIL_FAIL_NONE
+    },
+    {
+        { "nav_autoland", 140000U,
+          NULL,
+          SIL_PATH("nav_autoland", "gnss"),
+          SIL_PATH("closed_loop_nav", "rc"),
+          1U, s_navAutolandWaypoints, 0, false, false, false, false,
+          SIL_MODE_CLOSED_LOOP, false, false, 0U, true },
         true, SIL_FAIL_NONE
     }
 };

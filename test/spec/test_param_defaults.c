@@ -323,6 +323,18 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_I32, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "nav_land_detect_sensitivity") == 0 ||
+                   strcmp(p->name, "nav_landing_bump_detection") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "nav_land_minalt_vspd") == 0 ||
+                   strcmp(p->name, "nav_land_maxalt_vspd") == 0 ||
+                   strcmp(p->name, "nav_land_slowdown_minalt") == 0 ||
+                   strcmp(p->name, "nav_land_slowdown_maxalt") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
         } else if (strncmp(p->name, "nav_fw_", 7) == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);

@@ -82,6 +82,7 @@
 #if defined(SIL_HOST)
 void silHostConfigure(void);
 void silHostHousekeeping(void);
+void silHostGnssFix(gnssFix_t *fix);
 void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
                       const attitudeSnapshot_t *attitude,
                       const controlSetpoint_t *navSetpoint, bool navValid,
@@ -872,6 +873,9 @@ static void housekeepingSlot(void *arg)
     }
     gnssUbxProcess();
     haveFix = gnssGetFix(&fix);
+#if defined(SIL_HOST)
+    silHostGnssFix(&fix);
+#endif
     if (sensorBusGetBaro(&baro)) {
         baroPtr = &baro;
         altBaroClimbUpdate(baroPtr);
@@ -896,16 +900,33 @@ static void housekeepingSlot(void *arg)
 
         if (s_navOutputValid && STATE(AIRPLANE)) {
             uint32_t dtUs;
+            int32_t autolandAltCm;
+            int16_t autolandPitchDdeg;
 
             fwNowUs = platformMicros();
             dtUs = s_fwAltHaveLast ? (fwNowUs - s_fwAltLastUs)
                                    : (1000000U / FC_HOUSEKEEPING_HZ);
             s_fwAltLastUs = fwNowUs;
             s_fwAltHaveLast = true;
-            fwAltitudeSetClimbRate(s_altHold.climbCmd / Q16_ONE, 0,
-                                   FW_ALT_CONSTANT);
-            fwPitchDdeg = fwAltitudeUpdate(dtUs, s_altHold.filteredAltCm,
-                                           altBaroClimbCms());
+            if (navAutolandPitchOverride(&autolandPitchDdeg)) {
+                fwPitchDdeg = autolandPitchDdeg;
+            } else {
+                int32_t currentAltCm = s_altHold.filteredAltCm;
+
+                if (navAutolandAltitudeTarget(&autolandAltCm, NULL)) {
+                    const position_t *pos = positionGet();
+
+                    fwAltitudeSetClimbRate(0, autolandAltCm, FW_ALT_TARGET);
+                    if (pos != NULL && pos->valid) {
+                        currentAltCm = pos->altMm / 10;
+                    }
+                } else {
+                    fwAltitudeSetClimbRate(s_altHold.climbCmd / Q16_ONE, 0,
+                                           FW_ALT_CONSTANT);
+                }
+                fwPitchDdeg = fwAltitudeUpdate(dtUs, currentAltCm,
+                                               altBaroClimbCms());
+            }
         }
 
         if (s_navOutputValid) {
@@ -914,6 +935,9 @@ static void housekeepingSlot(void *arg)
 
                 if (navGetMode() != NAV_MANUAL) {
                     navFlags |= FW_NAV_CTL_POS;
+                }
+                if (navAutolandLandThrottle()) {
+                    navFlags |= FW_NAV_CTL_LAND;
                 }
                 fwApplyThrottle(fwPitchDdeg, navFlags, fwNowUs);
                 s_navSetpoint.axis[3] = fcUsToQ15(fwThrottleUs());

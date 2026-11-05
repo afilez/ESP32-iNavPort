@@ -44,6 +44,11 @@ static void printReport(const silScenarioEntry_t *entry,
            result->stepSteadyUs[0], result->stepSteadyUs[1],
            result->stepSteadyUs[2]);
     printf("  angle_track_error_cdeg=%d\n", result->angleTrackErrorCdeg);
+    if (result->touchdownSeen) {
+        printf("  touchdown distance_cm=%d lateral_cm=%d along_cm=%d\n",
+               result->touchdownDistanceCm, result->touchdownLateralCm,
+               result->touchdownAlongCm);
+    }
     printf("  windup_drift_us=%d windup_residual_us=%d\n",
            result->windupDriftUs, result->windupResidualUs);
     if (scenario->requireManualNoImu) {

@@ -1790,3 +1790,90 @@ move that assertion.
 
 Build: FC_C6_GY87 553408 bytes.  SIL unchanged and green (the new settings are
 inert until the P10/P12 consumers land).
+
+## [10.1] Fixed-wing autoland PG blocks and FSM stages
+
+`main/nav/fw_autoland.{c,h}` ports `navFwAutolandConfig_t`,
+`navFwAutolandApproach_t` (`fwAutolandApproachConfig[]`, nine entries),
+`fwAutolandWaypoint_t` and `fwAutolandState_t` from iNav 8.0
+`navigation/navigation.h:70-115`, the approach geometry from
+`navigation.c:2270-2450` (`calculateFarAwayPos`, `setLandWaypoint`,
+`calcFinalApproachHeading`, `calcWindDiff`) and the glide/flare pitch override
+from `navigation_fixedwing.c:655-680`.
+
+### Representation
+
+- The seven config fields remain the 8.4 global `nav_fw_land_*` parameters.
+  `fwAutolandConfigReload()` reads them into the iNav-shaped struct; there is
+  no second PG block and no duplicated setting name.  The iNav PG reset
+  template is `fwAutolandConfigDefault()`.
+- `resetFwAutolandApproach()` is the iNav PG-array reset.  The first mission
+  uses index `FW_AUTOLAND_MISSION_APPROACH_BASE == 8`, matching
+  `MAX_SAFE_HOMES == 0` at `navigation.c:1734-1738`.
+- The approach write API mirrors `MSP2_INAV_SET_FW_APPROACH`
+  (`fwAutolandSetApproach`); the project has no such MSP handler yet, so the
+  SIL fixture writes the array directly.
+- `flarePitch` is `int8_t` here.  iNav declares it `uint8_t` but settings.yaml
+  gives it `-15..45`; the project's global parameter is I32, so the signed
+  mirror keeps the declared range usable.  This is the only field-type
+  deviation.
+- The stage enum is the iNav `NAV_STATE_FW_LANDING_*` order:
+  CLIMB_TO_LOITER, LOITER, APPROACH, GLIDE, FLARE, FINISHED, ABORT.  The
+  sub-state mirrors iNav's `fwAutolandState_t` (IDLE, LOITER, DOWNWIND,
+  BASE_LEG, FINAL_APPROACH, GLIDE, FLARE).
+- `nav.c` starts the sequence when the active waypoint action is
+  `NAV_WP_ACTION_LAND` and the waypoint is reached (iNav
+  `WAYPOINT_REACHED -> WAYPOINT_RTH_LAND -> FW_LANDING`).  A zeroed approach
+  entry does not start it, as in iNav.
+
+### Deliberate deviations (recorded)
+
+- GLIDE -> FLARE: iNav also requires `getHwRangefinderStatus() == HW_SENSOR_OK`.
+  This firmware has no rangefinder driver, so the transition uses the same
+  `getLandAltitude()` fallback (AGL/absolute) alone.
+- CLIMB/LOITER target heading is the bearing to the land point.  The project
+  has no 2D position-hold controller beyond the 8.3 heading controller; iNav
+  updates only Z in CLIMB and holds `landPos` in LOITER.
+- Autoland waypoint arrival uses the existing mission radius
+  (`NAV_WAYPOINT_RADIUS_M`, 15 m) plus iNav's 100 deg relative-bearing miss
+  rule, because the project has no `nav_wp_radius` parameter.
+- The 8.1 altitude controller is fed the nav position altitude
+  (`positionGet()->altMm/10`, relative to home) while autoland is active,
+  not the alt-hold baro filter: the filter's home is captured at its first
+  sample, which in SIL is already the approach altitude.  Normal alt-hold is
+  unchanged.
+- The approach reset is hooked in `waypointSet()`/`waypointLoad()` (the shared
+  9.3 path, weak symbol) so any mission write clears it.  iNav does the reset
+  in `fc_msp.c:2826-2837`; the existing compiled-out `msp_fc.c` hook is left
+  untouched.
+
+### SIL
+
+`nav_autoland` is a closed-loop fixed-wing mission whose only waypoint is
+`NAV_WP_ACTION_LAND` at the origin, starting at the 50 m approach altitude.
+The fixture sets approach slot 8 (heading 180 deg, right-hand turn) and
+overrides `nav_fw_land_glide_pitch`/`flare_pitch` negative, because the
+project's simple plant has `climb = airspeed*sin(pitch)` and no gravity glide.
+Touchdown is the first `plant.altCm <= 0` after GLIDE/FLARE and must satisfy
+`|lateral| <= 50 m` and `|along| <= approachLength` around the LAND waypoint.
+
+`silHostGnssFix()` fills the NED velocity fields that NMEA cannot carry, so
+the P11 wind estimator can become valid during the loiter orbit.  Closed-loop
+scenarios now register the BMP180 baro; the `altitude_error` check is skipped
+for the autoland scenario because the alt-hold filter's home is the first
+sample, not the ground.
+
+### Tests and gates
+
+- `test_fw_autoland` (5 cases): config defaults, approach defaults/reset,
+  parameter reload mapping, the full stage order with the iNav geometry, and
+  the `waypointSet`/`waypointLoad` reset hook.
+- `test_param_inav_index` 210 rows.  `test_param_defaults`/`test_console` grew
+  by the six `nav_land_*` rows.  `test_storage`'s v25 helper now drops 86
+  appended rows.
+- `tools/tests/test_check_deviations.py` no longer relies on a pending real
+  group: it flips P10 to implemented (now green) and proves the group gate on a
+  truncated real table fixture passed through the new optional second argument
+  of `tools/check_deviations.sh`.
+- `tools/param_inav_index_check.py --group nav_land` and `--group nav_fw_land`
+  are clean.  `nav_land` is complete, so 10.3 no longer needs new settings.

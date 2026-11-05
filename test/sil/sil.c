@@ -190,6 +190,13 @@ static uint16_t s_maxWpIndex;
 static bool s_wpHoldingSeen;
 static uint8_t s_waypointsReached;
 
+#define SIL_AUTOLAND_CORRIDOR_HALF_CM 5000
+static bool s_touchdownArmed;
+static bool s_touchdownSeen;
+static int32_t s_touchdownDistanceCm;
+static int32_t s_touchdownLateralCm;
+static int32_t s_touchdownAlongCm;
+
 static void setFailure(silResult_t *result, silFailure_t failure,
                        const char *reason)
 {
@@ -453,6 +460,95 @@ void silHostConfigure(void)
     if (!navLoadWaypoints(s_scenario->waypoints, s_scenario->waypointCount)) {
         s_configureFailed = true;
     }
+    if (s_scenario->requireAutolandTouchdown) {
+        navFwAutolandApproach_t approach;
+
+        memset(&approach, 0, sizeof(approach));
+        approach.approachAlt = 5000;
+        approach.landAlt = 0;
+        approach.isSeaLevelRef = false;
+        approach.approachDirection = FW_AUTOLAND_APPROACH_DIRECTION_RIGHT;
+        approach.landApproachHeading1 = 180;
+        (void)fwAutolandSetApproach(FW_AUTOLAND_MISSION_APPROACH_BASE,
+                                    &approach);
+        (void)paramSet("nav_fw_land_glide_pitch", -5, NULL);
+        (void)paramSet("nav_fw_land_flare_pitch", -2, NULL);
+        (void)paramSet("nav_fw_land_flare_alt", 100, NULL);
+    }
+}
+
+void silHostGnssFix(gnssFix_t *fix)
+{
+    q15_t sinYaw;
+    q15_t cosYaw;
+    int32_t yawCdeg;
+
+    if (fix == NULL || s_scenario == NULL ||
+        s_scenario->mode != SIL_MODE_CLOSED_LOOP || !fix->valid) {
+        return;
+    }
+    yawCdeg = s_plant.yawCdeg;
+    if (yawCdeg > 18000) {
+        yawCdeg -= 36000;
+    }
+    radSinCos(cdegToRad(yawCdeg), &sinYaw, &cosYaw);
+    fix->velNE_cms[0] =
+        (int32_t)(((int64_t)s_plant.speedCms * cosYaw) >> 15);
+    fix->velNE_cms[1] =
+        (int32_t)(((int64_t)s_plant.speedCms * sinYaw) >> 15);
+    fix->velD_cms = -s_plant.climbCms;
+    fix->validVelNE = true;
+    fix->validVelD = true;
+}
+
+static void recordAutolandTouchdown(void)
+{
+    const waypoint_t *land = NULL;
+    int32_t landNorthCm = 0;
+    int32_t landEastCm = 0;
+    int32_t deltaNorth;
+    int32_t deltaEast;
+    int32_t direction;
+    q15_t sinDirection;
+    q15_t cosDirection;
+    int64_t square;
+
+    s_touchdownSeen = true;
+    for (uint8_t i = 0; i < s_scenario->waypointCount; i++) {
+        if (s_scenario->waypoints[i].action == NAV_WP_ACTION_LAND) {
+            land = &s_scenario->waypoints[i];
+            break;
+        }
+    }
+    if (land == NULL ||
+        !positionProjectE7(land->lat, land->lon, &landNorthCm, &landEastCm)) {
+        s_touchdownDistanceCm = absI32(s_plant.northCm) +
+                                absI32(s_plant.eastCm);
+        return;
+    }
+
+    deltaNorth = s_plant.northCm - landNorthCm;
+    deltaEast = s_plant.eastCm - landEastCm;
+    square = (int64_t)deltaNorth * deltaNorth +
+             (int64_t)deltaEast * deltaEast;
+    s_touchdownDistanceCm = sqrtI64(square);
+
+    direction = navAutolandLandingDirectionCdeg();
+    if (direction < 0) {
+        s_touchdownAlongCm = deltaNorth;
+        s_touchdownLateralCm = deltaEast;
+        return;
+    }
+    if (direction > 18000) {
+        direction -= 36000;
+    }
+    radSinCos(cdegToRad(direction), &sinDirection, &cosDirection);
+    s_touchdownAlongCm =
+        (int32_t)(((int64_t)deltaNorth * cosDirection +
+                   (int64_t)deltaEast * sinDirection) >> 15);
+    s_touchdownLateralCm =
+        (int32_t)(((int64_t)deltaEast * cosDirection -
+                   (int64_t)deltaNorth * sinDirection) >> 15);
 }
 
 static bool pwmChannelConfigured(uint8_t channel)
@@ -833,14 +929,15 @@ static void recordCsv(uint32_t nowMs, const rcChannels_t *rc,
         return;
     }
     fprintf(s_csv,
-            "%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%ld,%ld,%ld,%ld",
+            "%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%ld,%ld,%ld,%ld,%d,%d",
             nowMs, attValid ? 1 : 0, roll, pitch, yaw,
             navValid ? 1 : 0, (int)navState, (int)mode, (int)failsafeState,
             rc != NULL && rc->valid ? 1 : 0,
             rc != NULL ? (int)rc->us[6] : 0,
             haveBaro ? (int)baro.pressurePa : 0,
             (long)navSetpoint->rollDeg, (long)navSetpoint->pitchDeg,
-            (long)navSetpoint->yawRateDps, (long)navSetpoint->axis[3]);
+            (long)navSetpoint->yawRateDps, (long)navSetpoint->axis[3],
+            (int)navAutolandGetStage(), s_plant.altCm);
     for (int i = 0; i < TARGET_PWM_CHANNELS; i++) {
         fprintf(s_csv, ",%u", pwmPulseUs((uint8_t)i));
     }
@@ -930,6 +1027,17 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
     refreshCommandedPulses();
 
     s_steps++;
+    if (s_scenario->requireAutolandTouchdown) {
+        fwAutolandStage_t stage = navAutolandGetStage();
+
+        if (stage == FW_AUTOLAND_STAGE_GLIDE ||
+            stage == FW_AUTOLAND_STAGE_FLARE) {
+            s_touchdownArmed = true;
+        }
+        if (s_touchdownArmed && !s_touchdownSeen && s_plant.altCm <= 0) {
+            recordAutolandTouchdown();
+        }
+    }
     if (attValid) {
         s_attValidSamples++;
     } else {
@@ -1187,6 +1295,9 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
 
 static bool scenarioHasBaro(void)
 {
+    if (s_scenario != NULL && s_scenario->mode == SIL_MODE_CLOSED_LOOP) {
+        return true;
+    }
     for (size_t i = 0; i < s_replay.imuCount; i++) {
         if (s_replay.imu[i].hasBaro) {
             return true;
@@ -1247,7 +1358,7 @@ static bool openCsv(const char *name)
             "time_ms,att_valid,roll_cdeg,pitch_cdeg,yaw_cdeg,nav_valid,"
             "nav_state,mode,failsafe_state,rc_valid,mode_pwm_us,"
             "baro_pressure_pa,nav_roll_q16,nav_pitch_q16,nav_yaw_rate_q16,"
-            "nav_throttle_q15");
+            "nav_throttle_q15,autoland_stage,plant_alt_cm");
     for (int i = 0; i < TARGET_PWM_CHANNELS; i++) {
         fprintf(s_csv, ",pwm%d_us", i);
     }
@@ -1385,13 +1496,19 @@ static void evaluate(void)
         setFailure(s_result, SIL_FAIL_OUTPUT_INVALID,
                    "attitude, mode or PWM output out of range");
     }
-    if (s_peakError > SIL_PEAK_LIMIT_CDEG) {
-        setFailure(s_result, SIL_FAIL_PEAK_ATTITUDE,
-                   "peak attitude error exceeds 5 deg");
-    }
-    if (s_result->rmsAttitudeErrorCdeg > SIL_RMS_LIMIT_CDEG) {
-        setFailure(s_result, SIL_FAIL_RMS_ATTITUDE,
-                   "RMS attitude error exceeds 2 deg");
+    /*
+     * Autoland deliberately flies an aggressive approach and a flare; the
+     * generic steady-flight limits apply to the en-route scenarios only.
+     */
+    if (!s_scenario->requireAutolandTouchdown) {
+        if (s_peakError > SIL_PEAK_LIMIT_CDEG) {
+            setFailure(s_result, SIL_FAIL_PEAK_ATTITUDE,
+                       "peak attitude error exceeds 5 deg");
+        }
+        if (s_result->rmsAttitudeErrorCdeg > SIL_RMS_LIMIT_CDEG) {
+            setFailure(s_result, SIL_FAIL_RMS_ATTITUDE,
+                       "RMS attitude error exceeds 2 deg");
+        }
     }
     {
         int32_t limitCm = s_scenario->crossTrackLimitCm > 0
@@ -1450,7 +1567,8 @@ static void evaluate(void)
         setFailure(s_result, SIL_FAIL_RTH_DISTANCE,
                    "RTH distance exceeds 15 m");
     }
-    if (s_altSeen && s_altErrorMaxMm > SIL_ALT_LIMIT_MM) {
+    if (!s_scenario->requireAutolandTouchdown && s_altSeen &&
+        s_altErrorMaxMm > SIL_ALT_LIMIT_MM) {
         setFailure(s_result, SIL_FAIL_ALTITUDE,
                    "altitude error exceeds 5 m");
     }
@@ -1458,6 +1576,25 @@ static void evaluate(void)
         (!s_transitionSeen || s_lossTransitionMs > SIL_GNSS_LOSS_LIMIT_MS)) {
         setFailure(s_result, SIL_FAIL_GNSS_LOSS,
                    "GNSS loss transition exceeds 1 s");
+    }
+    if (s_scenario->requireAutolandTouchdown) {
+        int32_t approachLengthCm = navAutolandApproachLengthCm();
+
+        if (!s_touchdownSeen) {
+            setFailure(s_result, SIL_FAIL_AUTOLAND_TOUCHDOWN,
+                       "autoland did not touch down");
+        } else {
+            if (approachLengthCm <= 0) {
+                approachLengthCm = 35000;
+            }
+            if (absI32(s_touchdownLateralCm) >
+                    SIL_AUTOLAND_CORRIDOR_HALF_CM ||
+                s_touchdownAlongCm < -approachLengthCm ||
+                s_touchdownAlongCm > approachLengthCm) {
+                setFailure(s_result, SIL_FAIL_AUTOLAND_TOUCHDOWN,
+                           "touchdown outside the approach corridor");
+            }
+        }
     }
 
     {
@@ -1617,6 +1754,11 @@ bool silRun(const silScenario_t *scenario, silResult_t *result)
     s_maxWpIndex = 0U;
     s_wpHoldingSeen = false;
     s_waypointsReached = 0U;
+    s_touchdownArmed = false;
+    s_touchdownSeen = false;
+    s_touchdownDistanceCm = 0;
+    s_touchdownLateralCm = 0;
+    s_touchdownAlongCm = 0;
     s_csv = NULL;
 
     loaded = openCsv(scenario->name);
@@ -1677,6 +1819,10 @@ bool silRun(const silScenario_t *scenario, silResult_t *result)
     result->finalNavState = (int32_t)navGetMode();
     result->finalFailsafeState = s_lastFailsafeState;
     result->finalThrottleUs = s_lastThrottleUs;
+    result->touchdownSeen = s_touchdownSeen;
+    result->touchdownDistanceCm = s_touchdownDistanceCm;
+    result->touchdownLateralCm = s_touchdownLateralCm;
+    result->touchdownAlongCm = s_touchdownAlongCm;
 
     evaluate();
     silReplayFree(&s_replay);

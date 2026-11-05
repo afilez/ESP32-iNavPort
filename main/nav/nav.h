@@ -29,6 +29,7 @@
 
 #include "attitude/attitude.h"
 #include "control/setpoint.h"
+#include "nav/fw_autoland.h"
 #include "nav/nmea.h"
 #include "nav/waypoint.h"
 #include "sensors/bmp180.h"
@@ -74,3 +75,16 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
  * list becomes empty.
  */
 bool navLoadWaypoints(const waypoint_t *list, uint8_t count);
+
+/*
+ * P10 fixed-wing autoland outputs.  The landing stages reuse the 8.1 altitude
+ * controller (target altitude), the 8.2 throttle composition (land clamp) and
+ * the 8.3 position controller (target heading) instead of owning a second
+ * controller.
+ */
+fwAutolandStage_t navAutolandGetStage(void);
+bool navAutolandAltitudeTarget(int32_t *targetAltCm, bool *holdCurrent);
+bool navAutolandPitchOverride(int16_t *pitchDdeg);
+bool navAutolandLandThrottle(void);
+int32_t navAutolandLandingDirectionCdeg(void);
+int32_t navAutolandApproachLengthCm(void);

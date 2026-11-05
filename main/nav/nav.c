@@ -8,6 +8,7 @@
 #include "nav/nav.h"
 
 #include "nav/fw_position.h"
+#include "nav/wind_estimator.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -15,6 +16,9 @@
 #include "fixed.h"
 #include "nav/position.h"
 #include "platform.h"
+
+#pragma weak windEstimatorValid
+#pragma weak windEstimatorHorizontalSpeed
 
 #define NAV_CDEG_PER_REV      36000L
 #define NAV_CDEG_HALF_REV     18000L
@@ -38,6 +42,8 @@ static waypoint_t s_prevWp;
 static waypoint_t s_loiterCenter;
 static int32_t s_lastHeadingCdeg;
 static bool s_haveHeading;
+static bool s_autolandActive;
+static fwAutolandOutput_t s_autolandOutput;
 
 static int32_t navNormalizeCdeg(int32_t cdeg)
 {
@@ -107,6 +113,10 @@ static void navEnterRth(void)
 
 static void navHandleLoss(uint32_t nowMs)
 {
+    if (s_autolandActive) {
+        s_autolandActive = false;
+        fwAutolandReset();
+    }
     if (!s_lossActive) {
         s_lossActive = true;
         s_lossStartMs = nowMs;
@@ -179,6 +189,76 @@ static int32_t navCurrentHeading(const gnssFix_t *fix,
     return navNormalizeCdeg(att->yawCentideg);
 }
 
+static bool navTryStartAutoland(const position_t *pos,
+                                const waypoint_t *active, uint32_t nowMs)
+{
+    const navFwAutolandApproach_t *approach;
+    int32_t landNorthCm;
+    int32_t landEastCm;
+    int32_t homeAltCm = 0;
+    int32_t originAltMm;
+    int32_t landAltAgl;
+    int32_t approachAltAgl;
+
+    if (active == NULL || active->action != NAV_WP_ACTION_LAND) {
+        return false;
+    }
+    if (!waypointReached(pos, active, NAV_WAYPOINT_RADIUS_M)) {
+        return false;
+    }
+    if (!positionProjectE7(active->lat, active->lon, &landNorthCm,
+                           &landEastCm)) {
+        return false;
+    }
+
+    approach = fwAutolandApproach(FW_AUTOLAND_MISSION_APPROACH_BASE);
+    if (approach == NULL ||
+        (approach->landApproachHeading1 == 0 &&
+         approach->landApproachHeading2 == 0)) {
+        return false;
+    }
+    if (approach->isSeaLevelRef && positionGetOriginAlt(&originAltMm)) {
+        homeAltCm = originAltMm / 10;
+    }
+    landAltAgl = approach->landAlt - homeAltCm;
+    approachAltAgl = approach->approachAlt - homeAltCm;
+
+    fwAutolandStart(landNorthCm, landEastCm, active->alt,
+                    FW_AUTOLAND_MISSION_APPROACH_BASE, landAltAgl,
+                    approachAltAgl, nowMs);
+    s_autolandActive = true;
+    return true;
+}
+
+static void navRunAutoland(const position_t *pos, uint32_t nowMs)
+{
+    bool windValid =
+        windEstimatorValid != NULL && windEstimatorValid();
+    int32_t windCourseCdeg = 0;
+    int32_t windSpeedCms = 0;
+    fwAutolandStage_t stage;
+
+    if (windValid && windEstimatorHorizontalSpeed != NULL) {
+        windSpeedCms =
+            (int32_t)(windEstimatorHorizontalSpeed(&windCourseCdeg) /
+                      Q16_ONE);
+    }
+
+    stage = fwAutolandUpdate(pos, windValid, windSpeedCms, windCourseCdeg,
+                             nowMs, false, NAV_WAYPOINT_RADIUS_M,
+                             &s_autolandOutput);
+    if (stage == FW_AUTOLAND_STAGE_ABORT) {
+        s_autolandActive = false;
+        fwAutolandReset();
+        navEnterRth();
+    } else if (stage == FW_AUTOLAND_STAGE_FINISHED ||
+               stage == FW_AUTOLAND_STAGE_NONE) {
+        s_autolandActive = false;
+        fwAutolandReset();
+        navEnterLoiter(&s_home);
+    }
+}
+
 static void navBuildOutput(const position_t *pos, const gnssFix_t *fix,
                            const attitudeSnapshot_t *att,
                            controlSetpoint_t *out)
@@ -188,13 +268,18 @@ static void navBuildOutput(const position_t *pos, const gnssFix_t *fix,
     q16_t rollDeg;
     q16_t yawRateDps;
 
-    targetHeading = navTargetHeading(pos);
+    targetHeading = s_autolandActive ? s_autolandOutput.targetHeadingCdeg
+                                     : navTargetHeading(pos);
     currentHeading = navCurrentHeading(fix, att);
     fwPositionUpdate(100000U, targetHeading, currentHeading, &rollDeg,
                      &yawRateDps);
 
     out->rollDeg = rollDeg;
     out->pitchDeg = 0;
+    if (s_autolandActive && s_autolandOutput.havePitchOverride) {
+        out->pitchDeg = (q16_t)((int32_t)s_autolandOutput.pitchOverrideDdeg *
+                                Q16_ONE / 10);
+    }
     out->yawRateDps = yawRateDps;
     out->axis[0] = 0;
     out->axis[1] = 0;
@@ -219,7 +304,10 @@ bool navInit(void)
     s_lossStartMs = 0U;
     s_lastHeadingCdeg = 0;
     s_haveHeading = false;
+    s_autolandActive = false;
+    memset(&s_autolandOutput, 0, sizeof(s_autolandOutput));
     fwPositionReset();
+    fwAutolandReset();
     s_initialized = true;
     waypointInit();
     return true;
@@ -227,6 +315,7 @@ bool navInit(void)
 
 bool navSetMode(navState_t mode)
 {
+    navState_t previousMode = s_mode;
     uint16_t activeIndex;
 
     if (mode != NAV_MANUAL && mode != NAV_WP && mode != NAV_RTH &&
@@ -236,10 +325,16 @@ bool navSetMode(navState_t mode)
     navSyncHome();
     if (mode == NAV_WP && waypointCount() == 0U) {
         s_mode = NAV_MANUAL;
+        s_autolandActive = false;
+        fwAutolandReset();
         return false;
     }
 
     s_mode = mode;
+    if (mode != previousMode) {
+        s_autolandActive = false;
+        fwAutolandReset();
+    }
     s_lossActive = false;
     s_lossStartMs = 0U;
 
@@ -327,14 +422,22 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
 
         if (active == NULL) {
             s_mode = NAV_MANUAL;
+            s_autolandActive = false;
+            fwAutolandReset();
             return;
         }
-        previous = *active;
-        if (waypointAdvance(pos, NAV_WAYPOINT_RADIUS_M)) {
-            s_prevWp = previous;
-            if (waypointHolding()) {
-                navEnterLoiter(waypointActive());
+        if (!s_autolandActive &&
+            !navTryStartAutoland(pos, active, nowMs)) {
+            previous = *active;
+            if (waypointAdvance(pos, NAV_WAYPOINT_RADIUS_M)) {
+                s_prevWp = previous;
+                if (waypointHolding()) {
+                    navEnterLoiter(waypointActive());
+                }
             }
+        }
+        if (s_autolandActive) {
+            navRunAutoland(pos, nowMs);
         }
     } else if (s_mode == NAV_RTH) {
         if (waypointReached(pos, &s_home, NAV_WAYPOINT_RADIUS_M)) {
@@ -361,9 +464,59 @@ bool navLoadWaypoints(const waypoint_t *list, uint8_t count)
     s_prevWp = s_home;
     s_lossActive = false;
     s_lossStartMs = 0U;
+    s_autolandActive = false;
+    fwAutolandReset();
 
     if (count == 0U && s_mode == NAV_WP) {
         s_mode = NAV_MANUAL;
     }
     return true;
+}
+
+fwAutolandStage_t navAutolandGetStage(void)
+{
+    return fwAutolandStage();
+}
+
+bool navAutolandAltitudeTarget(int32_t *targetAltCm, bool *holdCurrent)
+{
+    if (!s_autolandActive || !s_autolandOutput.active ||
+        !s_autolandOutput.haveAltitudeTarget) {
+        return false;
+    }
+    if (targetAltCm != NULL) {
+        *targetAltCm = s_autolandOutput.targetAltCm;
+    }
+    if (holdCurrent != NULL) {
+        *holdCurrent = s_autolandOutput.holdCurrentAlt;
+    }
+    return true;
+}
+
+bool navAutolandPitchOverride(int16_t *pitchDdeg)
+{
+    if (!s_autolandActive || !s_autolandOutput.active ||
+        !s_autolandOutput.havePitchOverride) {
+        return false;
+    }
+    if (pitchDdeg != NULL) {
+        *pitchDdeg = s_autolandOutput.pitchOverrideDdeg;
+    }
+    return true;
+}
+
+bool navAutolandLandThrottle(void)
+{
+    return s_autolandActive && s_autolandOutput.active &&
+           s_autolandOutput.landThrottle;
+}
+
+int32_t navAutolandLandingDirectionCdeg(void)
+{
+    return s_autolandActive ? s_autolandOutput.landingDirectionCdeg : -1;
+}
+
+int32_t navAutolandApproachLengthCm(void)
+{
+    return (int32_t)fwAutolandConfig()->approachLength;
 }

@@ -4,8 +4,8 @@ hal_pwm: LEDC timer 0: 400 Hz, 14-bit duty
 hal_pwm: LEDC timer 1: 50 Hz, 14-bit duty
 SCENARIO closed_loop_nav PASS
   duration_ms=40000 samples=4001 steps=4001 csv_rows=4001
-  peak_attitude_cdeg=337 rms_attitude_cdeg=45
-  cross_track_max_cm=0 rth_distance_cm=0 altitude_error_mm=0
+  peak_attitude_cdeg=316 rms_attitude_cdeg=46
+  cross_track_max_cm=0 rth_distance_cm=0 altitude_error_mm=90
   gnss_loss_transition_ms=0 missing_imu=0 missing_rc=0 missing_gnss=0
   final_mode=2 final_nav_state=1 final_failsafe_state=0 final_throttle_us=1400
   waypoints_reached=1/1

@@ -14,6 +14,15 @@
 #include <stddef.h>
 #include <string.h>
 
+/*
+ * iNav clears the fixed-wing approach configuration whenever a mission
+ * waypoint is written (fc_msp.c:2826-2837).  The autoland module owns the
+ * array; the weak call keeps this file linkable in binaries that do not carry
+ * it and the firmware links the strong definition.
+ */
+#pragma weak resetFwAutolandApproach
+extern void resetFwAutolandApproach(int8_t index);
+
 #define SQRT_LIMIT 3037000499LL
 #define CDEG_FULL 36000L
 #define CM_PER_M 100LL
@@ -299,6 +308,9 @@ bool waypointLoad(const waypoint_t *waypoints, uint16_t count)
     s_count = count;
     s_active = 0U;
     s_holding = false;
+    if (resetFwAutolandApproach != NULL) {
+        resetFwAutolandApproach(-1);
+    }
     return true;
 }
 
@@ -397,6 +409,9 @@ bool waypointSet(uint8_t number, const waypoint_t *wp)
             s_holding = false;
         }
         s_count = number;
+    }
+    if (resetFwAutolandApproach != NULL) {
+        resetFwAutolandApproach(-1);
     }
     return true;
 }
