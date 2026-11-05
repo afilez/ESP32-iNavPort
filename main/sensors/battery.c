@@ -31,6 +31,7 @@
 #include "config/pg.h"
 #include "fc/hil.h"
 #include "platform.h"
+#include "units.h"
 #include "protocol/ibus/ibus_esc.h"
 
 /* iNav sensors/battery.c:66-72 */
@@ -51,12 +52,11 @@
 #define VOLTAGE_SENSOR_ADC      1
 #define VOLTAGE_SENSOR_ESC      2
 
-#define TWO_PI_F 6.28318530717958647692f
-
 static uint16_t s_vbat;
 static batteryState_e s_batteryState = BATTERY_NOT_PRESENT;
-static float s_vbatFilterState;
-static float s_vbatFilterRc;
+/* PT1 state in Q16.16 volts and the Q16.16 time constant in seconds. */
+static int64_t s_vbatFilterState;
+static int32_t s_vbatFilterRc;
 static bool s_stablePending;
 static uint32_t s_stableDetectMs;
 
@@ -91,20 +91,25 @@ static uint16_t readCellVoltageParam(const char *name, uint16_t fallback)
 }
 
 /*
- * PT1 low pass, iNav common/filter.c:47-50,93-104.  The returned value is the
- * filter state; the caller stores it as an integer like iNav's uint16_t vbat.
+ * PT1 low pass, iNav common/filter.c:47-50,93-104, evaluated in Q16.16.
+ * rc = 1/(2*pi*fCut) seconds, alpha = dT/(rc+dT); the integer rounding is
+ * below one 0.01 V step for the 50 Hz tick, and the state stays in volts.
  */
-static float pt1FilterApply4(float *state, float *rc, float input, float fCut,
-                             float dT)
+static uint16_t pt1FilterApply4(int64_t *state, int32_t *rc, uint16_t input,
+                                uint16_t fCut, uint32_t dTUs)
 {
-    float alpha;
+    int64_t sample = (int64_t)input << 16;
+    int32_t dT;
+    int32_t alpha;
 
-    if (*rc == 0.0f) {
-        *rc = 1.0f / (TWO_PI_F * fCut);
+    if (*rc == 0) {
+        *rc = (int32_t)(((int64_t)Q16_ONE * Q16_ONE) /
+                        ((int64_t)RAD_2PI * fCut));
     }
-    alpha = dT / (*rc + dT);
-    *state = *state + alpha * (input - *state);
-    return *state;
+    dT = (int32_t)(((int64_t)dTUs * Q16_ONE) / 1000000);
+    alpha = (int32_t)(((int64_t)dT * Q16_ONE) / (int64_t)(*rc + dT));
+    *state += ((sample - *state) * alpha) >> 16;
+    return (uint16_t)((*state + (Q16_ONE / 2)) >> 16);
 }
 
 /*
@@ -162,12 +167,10 @@ static void updateBatteryVoltage(uint32_t timeDeltaUs, bool justConnected)
     }
 
     if (justConnected) {
-        s_vbatFilterState = (float)sample;
+        s_vbatFilterState = (int64_t)sample << 16;
     } else {
-        s_vbat = (uint16_t)pt1FilterApply4(&s_vbatFilterState,
-                                           &s_vbatFilterRc, (float)sample,
-                                           VBATT_LPF_FREQ,
-                                           (float)timeDeltaUs * 0.000001f);
+        s_vbat = pt1FilterApply4(&s_vbatFilterState, &s_vbatFilterRc, sample,
+                                 VBATT_LPF_FREQ, timeDeltaUs);
     }
 }
 
