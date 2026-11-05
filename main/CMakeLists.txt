@@ -92,6 +92,7 @@ idf_component_register(
         "nav/mission.c"
         "nav/nav.c"
         "nav/alt_hold.c"
+        "nav/fw_altitude.c"
         "nav/wind_estimator.c"
         "nav/ubx_cfg.c"
         "../third_party/libfixmath/fix16.c"

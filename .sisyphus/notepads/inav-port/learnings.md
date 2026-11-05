@@ -1606,3 +1606,37 @@ and the FIXED/LIMIT/AUTO enum binding.  `test_fixed_wing_pid_surface_resolves_by
 walks every `fw_*` row through 0x1003/0x1007/0x1004, and
 `test_set_mode_range_fixed_wing_boxes_round_trip` accepts permanent id 21.
 The `USE_AUTOTUNE_FIXED_WING` gate is now the only change in the box surface.
+
+## [8.1] Fixed-wing altitude controller (pitch side)
+
+`main/nav/fw_altitude.{c,h}` ports iNav `getDesiredClimbRate()` /
+`updateClimbRateToAltitudeController()` (`navigation.c:3415-3490`) and the
+pitch side of `updateAltitudeVelocityAndPitchController_FW()`
+(`navigation_fixedwing.c:140-161`).  Modes: TARGET (altitude error ×
+`nav_fw_alt_control_response`/100), CURRENT (zero), CONSTANT (clamped demand).
+`nav_fw_auto_climb_rate` (500 cm/s) caps the rate; `nav_fw_climb_angle` (20)
+and `nav_fw_dive_angle` (15) cap the pitch output in decidegrees.
+
+The `fw_alt` PID is iNav's `navPidApply2` with `PID_DTERM_FROM_ERROR`,
+P/I/D = `nav_fw_pos_z_*`/100 read from `bank_fw.pid[PID_POS_Z]`, the 10 Hz
+D-term PT1, the kT back-calculation anti-windup, and the 2 Hz-base smoothness
+PT1 (`0.001*2*(10-s)^3 + 0.1` Hz) before the final dive/climb clamp.  All
+arithmetic is Q16.16; the nav gains come from the bank because the
+`nav_fw_pos_z_*` parameter names are task 8.4.
+
+Integration: `fc_main.c` housekeeping replaces the `fcClimbToPitch()` fallback
+for `STATE(AIRPLANE)` with `fwAltitudeSetClimbRate(s_altHold.climbCmd,
+FW_ALT_CONSTANT)` and `fwAltitudeUpdate(dt, filteredAltCm,
+altBaroClimbCms())`.  The N6 throttle output is untouched (8.2 owns it); the
+controller resets on an invalid nav output or a gap over 200 ms.
+
+New parameters (ordinals 790-795, `nav_fw_` group 2026):
+`nav_fw_auto_climb_rate`, `nav_fw_manual_climb_rate`, `nav_fw_climb_angle`,
+`nav_fw_dive_angle`, `nav_fw_alt_control_response`,
+`nav_fw_control_smoothness`.  The console/param tests were extended by six
+lines; `processExtra(40)` became `processExtra(80)` because the longer
+showdefaults dump needed more flush iterations.
+
+Tests: new `test_fw_altitude` (4 cases): 1000 cm error at response 20 gives
+200 cm/s; a 10000 cm error clamps at 500 cm/s; the pitch PID saturates at
++200/-150 ddeg and no further; CURRENT mode asks for zero climb.

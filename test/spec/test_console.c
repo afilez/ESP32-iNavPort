@@ -553,6 +553,12 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("fw_autotune_max_rate_deflection", 80);
     expectedAppendSetLine("fw_min_throttle_down_pitch", 0);
     expectedAppendSetLine("fw_loiter_direction", 0);
+    expectedAppendSetLine("nav_fw_auto_climb_rate", 500);
+    expectedAppendSetLine("nav_fw_manual_climb_rate", 300);
+    expectedAppendSetLine("nav_fw_climb_angle", 20);
+    expectedAppendSetLine("nav_fw_dive_angle", 15);
+    expectedAppendSetLine("nav_fw_alt_control_response", 20);
+    expectedAppendSetLine("nav_fw_control_smoothness", 0);
 }
 
 /*
@@ -3148,6 +3154,18 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("0", "450");
     expectedAppendParamLine("fw_loiter_direction", 0);
     expectedAppendGetValues("RIGHT, LEFT, YAW");
+    expectedAppendParamLine("nav_fw_auto_climb_rate", 500);
+    expectedAppendGetRange("10", "2000");
+    expectedAppendParamLine("nav_fw_manual_climb_rate", 300);
+    expectedAppendGetRange("10", "2500");
+    expectedAppendParamLine("nav_fw_climb_angle", 20);
+    expectedAppendGetRange("5", "80");
+    expectedAppendParamLine("nav_fw_dive_angle", 15);
+    expectedAppendGetRange("5", "80");
+    expectedAppendParamLine("nav_fw_alt_control_response", 20);
+    expectedAppendGetRange("5", "100");
+    expectedAppendParamLine("nav_fw_control_smoothness", 0);
+    expectedAppendGetRange("0", "9");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3675,6 +3693,12 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("fw_autotune_max_rate_deflection", 80);
     expectedAppendParamLine("fw_min_throttle_down_pitch", 0);
     expectedAppendParamLine("fw_loiter_direction", 0);
+    expectedAppendParamLine("nav_fw_auto_climb_rate", 500);
+    expectedAppendParamLine("nav_fw_manual_climb_rate", 300);
+    expectedAppendParamLine("nav_fw_climb_angle", 20);
+    expectedAppendParamLine("nav_fw_dive_angle", 15);
+    expectedAppendParamLine("nav_fw_alt_control_response", 20);
+    expectedAppendParamLine("nav_fw_control_smoothness", 0);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3782,6 +3806,12 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("fw_autotune_max_rate_deflection = 80 50 100\r\n");
     expectedAppend("fw_min_throttle_down_pitch = 0 0 450\r\n");
     expectedAppend("fw_loiter_direction = RIGHT\r\n");
+    expectedAppend("nav_fw_auto_climb_rate = 500 10 2000\r\n");
+    expectedAppend("nav_fw_manual_climb_rate = 300 10 2500\r\n");
+    expectedAppend("nav_fw_climb_angle = 20 5 80\r\n");
+    expectedAppend("nav_fw_dive_angle = 15 5 80\r\n");
+    expectedAppend("nav_fw_alt_control_response = 20 5 100\r\n");
+    expectedAppend("nav_fw_control_smoothness = 0 0 9\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4046,7 +4076,7 @@ static void test_dump_round_trip_restores_blocks(void)
     fcConsoleStubClearCapture();
     feedText("dump\r\n");
     processAll();
-    processExtra(40);
+    processExtra(80);
 
     capturedLen = fcConsoleStubCaptureLen();
     TEST_ASSERT_GREATER_THAN(0, capturedLen);
@@ -4182,7 +4212,7 @@ static void test_dump_master_skeleton(void)
 
     feedText("dump\r\n");
     processAll();
-    processExtra(40);
+    processExtra(80);
 
     expectedReset();
     expectedAppend("dump\r\n");
@@ -4205,7 +4235,7 @@ static void test_dump_showdefaults_marks_changed_values(void)
 
     feedText("dump showdefaults\r\n");
     processAll();
-    processExtra(40);
+    processExtra(80);
 
     expectedReset();
     expectedAppend("dump showdefaults\r\n");
@@ -4298,6 +4328,12 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("fw_autotune_max_rate_deflection", 80);
     expectedAppendSetLine("fw_min_throttle_down_pitch", 0);
     expectedAppendSetLine("fw_loiter_direction", 0);
+    expectedAppendSetLine("nav_fw_auto_climb_rate", 500);
+    expectedAppendSetLine("nav_fw_manual_climb_rate", 300);
+    expectedAppendSetLine("nav_fw_climb_angle", 20);
+    expectedAppendSetLine("nav_fw_dive_angle", 15);
+    expectedAppendSetLine("nav_fw_alt_control_response", 20);
+    expectedAppendSetLine("nav_fw_control_smoothness", 0);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();
@@ -4318,7 +4354,7 @@ static void test_dump_scope_selectors_accepted(void)
         fcConsoleStubClearCapture();
         feedText(command);
         processAll();
-        processExtra(40);
+        processExtra(80);
 
         expectedReset();
         expectedAppend(command);

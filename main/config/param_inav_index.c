@@ -151,6 +151,12 @@ static const paramInavIndex_t s_inavIndex[] = {
     {787u, "fw_autotune_max_rate_deflection"},
     {788u, "fw_min_throttle_down_pitch"},
     {789u, "fw_loiter_direction"},
+    {790u, "nav_fw_auto_climb_rate"},
+    {791u, "nav_fw_manual_climb_rate"},
+    {792u, "nav_fw_climb_angle"},
+    {793u, "nav_fw_dive_angle"},
+    {794u, "nav_fw_alt_control_response"},
+    {795u, "nav_fw_control_smoothness"},
 };
 
 const char *paramNameFromInavIndex(uint16_t index)

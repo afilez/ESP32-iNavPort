@@ -522,6 +522,13 @@ const paramDefault_t g_paramDefaults[] = {
     /* iNav PG_NAV_CONFIG fw.* (settings.yaml:3083-3105); consumed by P8/P10. */
     { "fw_min_throttle_down_pitch", PARAM_DEF_U16, 0, 0, 450, "ddeg" },
     { "fw_loiter_direction",       PARAM_DEF_U8,  0,   0,  2,   "-" },
+    /* iNav PG_NAV_CONFIG fw.* altitude/navigation group (task 8.1/8.4). */
+    { "nav_fw_auto_climb_rate", PARAM_DEF_U16, 500, 10, 2000, "cm/s" },
+    { "nav_fw_manual_climb_rate",  PARAM_DEF_U16, 300, 10, 2500, "cm/s" },
+    { "nav_fw_climb_angle",        PARAM_DEF_U8,  20,  5,  80,  "deg" },
+    { "nav_fw_dive_angle",         PARAM_DEF_U8,  15,  5,  80,  "deg" },
+    { "nav_fw_alt_control_response", PARAM_DEF_U8, 20, 5, 100, "%" },
+    { "nav_fw_control_smoothness", PARAM_DEF_U8,  0,   0,  9,   "-" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

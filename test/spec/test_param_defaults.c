@@ -277,6 +277,15 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "nav_fw_auto_climb_rate") == 0 ||
+                   strcmp(p->name, "nav_fw_manual_climb_rate") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strncmp(p->name, "nav_fw_", 7) == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
         } else if (strcmp(p->name, "feature_mask") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U32, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);

@@ -263,7 +263,7 @@ static const pgRegistryEntry_t s_groups[] = {
     {2025, PG_REGISTRY_VERSION_LAYOUT, "pid_autotune", "fw_autotune_"},
     /* iNav PG_NAV_CONFIG fw.* (settings.yaml:3083-3105). */
     {2026, PG_REGISTRY_VERSION_LAYOUT, "nav_fw_config",
-     "fw_min_throttle_down_pitch,fw_loiter_direction"},
+     "nav_fw_,fw_min_throttle_down_pitch,fw_loiter_direction"},
 };
 
 static int groupCount(void)

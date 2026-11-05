@@ -40,6 +40,7 @@
 #include "led/led_effect.h"
 #include "led/status_led.h"
 #include "nav/alt_hold.h"
+#include "nav/fw_altitude.h"
 #include "nav/gnss_uart.h"
 #include "nav/nav.h"
 #include "nav/nmea.h"
@@ -833,6 +834,9 @@ static void telemetrySlot(void *arg)
                      fcTelemetryLinkUp(nowMs), bridgeGetAirspeedKmh());
 }
 
+static uint32_t s_fwAltLastUs;
+static bool s_fwAltHaveLast;
+
 static void housekeepingSlot(void *arg)
 {
     uint8_t gnssBuf[FC_GNSS_CHUNK_SIZE];
@@ -875,8 +879,28 @@ static void housekeepingSlot(void *arg)
     if (s_navOutputValid) {
         s_navSetpoint.axis[3] = fcThrottleToQ15(s_altThrottle);
         if (s_navSetpoint.pitchDeg == 0) {
-            s_navSetpoint.pitchDeg = fcClimbToPitch(s_altHold.climbCmd);
+            if (STATE(AIRPLANE)) {
+                uint32_t nowUs = platformMicros();
+                uint32_t dtUs = s_fwAltHaveLast
+                                    ? (nowUs - s_fwAltLastUs)
+                                    : (1000000U / FC_HOUSEKEEPING_HZ);
+
+                s_fwAltLastUs = nowUs;
+                s_fwAltHaveLast = true;
+                fwAltitudeSetClimbRate(s_altHold.climbCmd / Q16_ONE, 0,
+                                       FW_ALT_CONSTANT);
+                s_navSetpoint.pitchDeg =
+                    (q16_t)((int32_t)fwAltitudeUpdate(
+                                dtUs, s_altHold.filteredAltCm,
+                                altBaroClimbCms()) *
+                            Q16_ONE / 10);
+            } else {
+                s_navSetpoint.pitchDeg = fcClimbToPitch(s_altHold.climbCmd);
+            }
         }
+    } else {
+        fwAltitudeReset();
+        s_fwAltHaveLast = false;
     }
     controlSetNavSetpoint(&s_navSetpoint);
     featureConfigService(rcOutputIsArmed());
