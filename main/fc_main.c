@@ -44,6 +44,7 @@
 #include "nav/nmea.h"
 #include "nav/position.h"
 #include "nav/ubx_cfg.h"
+#include "nav/wind_estimator.h"
 #include "platform.h"
 #include "protocol/msp/msp_fc.h"
 #include "osd/osd.h"
@@ -856,6 +857,7 @@ static void housekeepingSlot(void *arg)
     if (attitudeGetSnapshot(&attitude)) {
         attitudePtr = &attitude;
     }
+    windEstimatorUpdate(platformMillis(), haveFix ? &fix : NULL, attitudePtr);
     navUpdate(haveFix ? &fix : NULL, attitudePtr, baroPtr, &s_navSetpoint);
     s_navOutputValid = s_navSetpoint.valid;
 #if defined(SIL_HOST)

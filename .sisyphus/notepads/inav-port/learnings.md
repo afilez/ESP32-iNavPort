@@ -1520,3 +1520,26 @@ the supplied velNE path, invalid velD staying invalid with a zero value,
 valid velD passthrough, the yaw vector, and NULL input.  The Q15 sin/cos
 approximation leaves up to ~0.3 cm/s on an axis that should be zero, so the
 zero assertions use a 20000 Q16 (0.3 cm/s) tolerance.
+
+## [11.2] Wind estimator
+
+`windEstimatorUpdate()` / `windEstimatorValid()` / `windEstimatorSpeed()` /
+`windEstimatorHorizontalSpeed()` in `main/nav/wind_estimator.c` port
+`flight/wind_estimator.c`.  The 3D vector math is Q16.16 cm/s: the input
+velocities and fuselage direction come from 11.1, `sqrtI64` supplies the
+lengths, `radAtan2`/`radWrapPi`/`radSinCos` supply theta, and the 0.98/0.02
+filter uses 64225/1311.  Gates are FIXED_WING_LEGACY, a usable GPS heading
+(valid, fixType >= 2, sats >= 6, speed >= 300 cm/s) and both validVelNE and
+validVelD; a fix with an unchanged timestamp is ignored, matching the iNav
+call site in taskProcessGPS.  The validity window is 900 s plus 1.8 s per
+metre of altitude change (900/500); on expiry the estimate is marked invalid
+and zeroed (the plan forbids keeping the last value past the timeout).
+`fc_main.c` housekeeping calls it before `navUpdate()` with the fresh fix and
+attitude snapshot.
+
+Tests: `test_wind_estimator` grew to 9 cases.  The analytic trace alternates a
+north/east fuselage with ground velocities that encode a constant
+(200, -100) cm/s wind; after 400 samples the estimate is within 10 cm/s, the
+horizontal magnitude is 224 cm/s and the course is 33343 cdeg.  A 900 s gap
+with a gate-failing fix drops validity and zeroes the estimate; a sequence
+without validVelD never updates.

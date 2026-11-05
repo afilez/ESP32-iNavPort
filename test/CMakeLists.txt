@@ -1379,6 +1379,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
     ${CMAKE_SOURCE_DIR}/../main/nav/ubx_cfg.c
     ${CMAKE_SOURCE_DIR}/../main/nav/alt_hold.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/wind_estimator.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c

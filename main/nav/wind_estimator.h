@@ -32,3 +32,23 @@ typedef struct {
 void windEstimatorInputsFromFix(const gnssFix_t *fix,
                                 const attitudeSnapshot_t *attitude,
                                 windEstimatorInputs_t *out);
+
+/* Clear all estimator state (boot and host tests). */
+void windEstimatorReset(void);
+
+/* iNav updateWindEstimator(): one GPS update.  The 15 min / 500 m validity
+ * window is evaluated first; the update gates are FIXED_WING_LEGACY, a usable
+ * GPS heading and valid NE + D velocity.  A fix with an unchanged timestamp
+ * is ignored, matching the iNav call site (taskProcessGPS after gpsUpdate). */
+void windEstimatorUpdate(uint32_t nowMs, const gnssFix_t *fix,
+                         const attitudeSnapshot_t *attitude);
+
+/* iNav isEstimatedWindSpeedValid(). */
+bool windEstimatorValid(void);
+
+/* iNav getEstimatedWindSpeed(axis): N, E, D cm/s Q16.16. */
+q16_t windEstimatorSpeed(int axis);
+
+/* iNav getEstimatedHorizontalWindSpeed(): magnitude in cm/s Q16.16 and the
+ * direction in centidegrees (0..35999) when courseCdeg is non-NULL. */
+q16_t windEstimatorHorizontalSpeed(int32_t *courseCdeg);
