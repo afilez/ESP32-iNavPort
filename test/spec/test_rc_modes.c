@@ -113,8 +113,9 @@ void setUp(void)
     TEST_ASSERT_TRUE(paramInit());
     clearRx();
     s_baroPresent = true;
+    featureClearAll();
+    stateFlags = AIRPLANE;
     TEST_ASSERT_TRUE(rcModesInit());
-    stateFlags = 0;
     s_armed = false;
     s_mincheck = 885u;
     s_controlMode = OUTPUT_MODE_STAB;
@@ -552,6 +553,38 @@ static void test_active_box_list_drops_both_gated_boxes(void)
     TEST_ASSERT_EQUAL_UINT8(12, rcModesActiveBoxCount());
     TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXNAVLAUNCH));
     TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXSERVOAUTOTRIM));
+}
+
+/*
+ * iNav navigation.c:4944-4947: the launch entry is the box OR the feature bit,
+ * and only on AIRPLANE.  The box is registered only while the feature is off
+ * (fc/fc_msp_box.c:271-274).
+ */
+static void test_nav_launch_entry_is_box_or_feature_on_airplane_only(void)
+{
+    clearAllConditions();
+    featureClearAll();
+    stateFlags = AIRPLANE;
+    rcModesRebuildActiveBoxes();
+
+    TEST_ASSERT_FALSE(isNavLaunchEnabled());
+    TEST_ASSERT_TRUE(rcModesBoxIsActive(BOXNAVLAUNCH));
+
+    setCondition(0, BOXNAVLAUNCH, 0, 0, 48);
+    setAux(0, 1500);
+    updateActivatedModes();
+    TEST_ASSERT_TRUE(isNavLaunchEnabled());
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXNAVLAUNCH));
+
+    featureSet(FEATURE_FW_LAUNCH);
+    rcModesRebuildActiveBoxes();
+    TEST_ASSERT_TRUE(isNavLaunchEnabled());
+    TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXNAVLAUNCH));
+
+    stateFlags = MULTIROTOR;
+    rcModesRebuildActiveBoxes();
+    TEST_ASSERT_FALSE(isNavLaunchEnabled());
+    TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXNAVLAUNCH));
 }
 
 /* sensors(SENSOR_BARO) gates AUTO LEVEL TRIM (iNav fc_msp_box.c:283-285). */
@@ -1159,6 +1192,7 @@ int main(void)
     RUN_TEST(test_active_box_list_drops_nav_launch_with_the_feature);
     RUN_TEST(test_active_box_list_drops_servo_autotrim_with_the_feature);
     RUN_TEST(test_active_box_list_drops_both_gated_boxes);
+    RUN_TEST(test_nav_launch_entry_is_box_or_feature_on_airplane_only);
     RUN_TEST(test_active_box_list_drops_auto_level_trim_without_a_baro);
     RUN_TEST(test_active_box_mask_follows_the_active_index);
     RUN_TEST(test_active_box_mask_drops_an_inactive_box);

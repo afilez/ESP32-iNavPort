@@ -15,6 +15,7 @@
 #include "fc/logic_conditions.h"
 #include "fc/rc_adjustments.h"
 #include "fc/rc_modes.h"
+#include "fc/runtime_config.h"
 #include "led/led_config.h"
 #include "led/led_strip.h"
 #include "mock_ws2812.h"
@@ -645,6 +646,7 @@ void setUp(void)
     memset(&batteryMetersConfig, 0, sizeof(batteryMetersConfig));
     ledConfigInit();
     mockWs2812Reset();
+    stateFlags = AIRPLANE;
     TEST_ASSERT_TRUE(rcModesInit());
     TEST_ASSERT_TRUE(calibInit());
 }
@@ -3750,6 +3752,60 @@ static void test_fixed_wing_pid_surface_resolves_by_name(void)
     TEST_ASSERT_EQUAL_INT(48, checked);
 }
 
+/*
+ * P12 configuration surface: all 17 nav_fw_launch_* names must resolve through
+ * MSP2_COMMON_SETTING_INFO (0x1007), read through MSP2_COMMON_SETTING (0x1003)
+ * and write back through MSP2_COMMON_SET_SETTING (0x1004).
+ */
+static void test_nav_fw_launch_surface_resolves_by_name(void)
+{
+    uint8_t reply[128];
+    uint8_t payload[64];
+    int checked = 0;
+
+    for (size_t row = 0; row < paramInavIndexCount(); row++) {
+        uint16_t ordinal = 0;
+        const char *name = NULL;
+        int32_t value = 0;
+        int32_t applied = 0;
+        int nameLen;
+        int width;
+
+        TEST_ASSERT_TRUE(paramInavIndexAt(row, &ordinal, &name));
+        if (name == NULL || strncmp(name, "nav_fw_launch_", 14) != 0) {
+            continue;
+        }
+        checked++;
+        nameLen = (int)strlen(name) + 1;
+        TEST_ASSERT_TRUE_MESSAGE(nameLen <= (int)sizeof(payload), name);
+        TEST_ASSERT_EQUAL_INT((int)ordinal, paramInavIndexForName(name));
+
+        memcpy(payload, name, (size_t)nameLen);
+        width = runRequest(MSP2_COMMON_SETTING, payload, (uint16_t)nameLen,
+                           reply, sizeof(reply));
+        TEST_ASSERT_TRUE_MESSAGE(width > 0, name);
+        TEST_ASSERT_TRUE_MESSAGE(width <= 4, name);
+
+        TEST_ASSERT_TRUE_MESSAGE(
+            runRequest(MSP2_COMMON_SETTING_INFO, payload, (uint16_t)nameLen,
+                       reply, sizeof(reply)) > 0,
+            name);
+        TEST_ASSERT_EQUAL_STRING(name, (const char *)reply);
+
+        TEST_ASSERT_TRUE_MESSAGE(paramGet(name, &value), name);
+        putU32Test(&payload[nameLen], (uint32_t)value);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(
+            0,
+            runRequest(MSP2_COMMON_SET_SETTING, payload,
+                       (uint16_t)(nameLen + width), reply, sizeof(reply)),
+            name);
+        TEST_ASSERT_TRUE_MESSAGE(paramGet(name, &applied), name);
+        TEST_ASSERT_EQUAL_INT32_MESSAGE(value, applied, name);
+    }
+
+    TEST_ASSERT_EQUAL_INT(17, checked);
+}
+
 static void test_setting_airmode_and_rx_min_resolve_and_round_trip(void)
 {
     uint8_t reply[128];
@@ -6836,6 +6892,7 @@ int main(void)
     RUN_TEST(test_setting_write_lookup_round_trip);
     RUN_TEST(test_setting_pid_type_round_trip);
     RUN_TEST(test_fixed_wing_pid_surface_resolves_by_name);
+    RUN_TEST(test_nav_fw_launch_surface_resolves_by_name);
     RUN_TEST(test_setting_airmode_and_rx_min_resolve_and_round_trip);
     RUN_TEST(test_setting_write_rejects_out_of_range_lookup);
     RUN_TEST(test_serial_config_payload);

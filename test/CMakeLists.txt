@@ -1347,6 +1347,16 @@ target_compile_definitions(test_fw_emergency PRIVATE CONFIG_TARGET_FC_C6_GY87=1 
 target_link_libraries(test_fw_emergency -lm)
 add_test(NAME test_fw_emergency COMMAND test_fw_emergency)
 
+add_executable(test_fw_launch
+    spec/test_fw_launch.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/fw_launch.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_fw_launch PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
+target_link_libraries(test_fw_launch fixmath_host m)
+add_test(NAME test_fw_launch COMMAND test_fw_launch)
+
 add_executable(test_pid_autotune
     spec/test_pid_autotune.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid_autotune.c
@@ -1470,6 +1480,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_altitude.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_autoland.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_emergency.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/fw_launch.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_position.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_throttle.c
     ${CMAKE_SOURCE_DIR}/../main/nav/wind_estimator.c

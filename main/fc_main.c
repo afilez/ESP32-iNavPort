@@ -42,6 +42,7 @@
 #include "nav/alt_hold.h"
 #include "nav/fw_altitude.h"
 #include "nav/fw_emergency.h"
+#include "nav/fw_launch.h"
 #include "nav/fw_throttle.h"
 #include "nav/gnss_uart.h"
 #include "nav/nav.h"
@@ -140,6 +141,9 @@ static controlSetpoint_t s_navSetpoint;
 static bool s_navOutputValid;
 static altitudeHold_t s_altHold;
 static fwLandingDetector_t s_landingDetector;
+static fwLaunch_t s_launch;
+static bool s_launchActive;
+static bool s_launchControlling;
 static bool s_emergencyFromFailsafe;
 static q16_t s_altThrottle;
 
@@ -928,6 +932,153 @@ static bool fcUpdateLandingDetector(const attitudeSnapshot_t *att)
     return fwLandingDetectorUpdate(&s_landingDetector, &in);
 }
 
+/*
+ * iNav io/gps.c:647-652 isGPSHeadingValid(): a fix, at least six satellites
+ * and 300 cm/s of ground speed.
+ */
+static bool fcGpsHeadingValid(const gnssFix_t *fix)
+{
+    return fix != NULL && fix->valid && fix->satellites >= 6 &&
+           fix->speedCms >= 300;
+}
+
+/*
+ * iNav navigation_fixedwing.c:702-716 isFixedWingFlying(), without the pitot
+ * branch this tree does not have.  Used only by the launch PID-reset rule.
+ */
+static bool fcIsProbablyFlying(const gnssFix_t *fix, const position_t *pos,
+                               uint16_t throttleUs)
+{
+    int32_t cruiseThrottle = fcParamOr("nav_fw_cruise_thr", 1400);
+    bool velocity = pos != NULL && pos->valid && pos->groundSpeedCms > 250;
+
+    return fcGpsHeadingValid(fix) && (int32_t)throttleUs > cruiseThrottle &&
+           velocity;
+}
+
+static void fcBuildLaunchInput(const gnssFix_t *fix,
+                               const attitudeSnapshot_t *att,
+                               fwLaunchInput_t *in)
+{
+    const position_t *pos = positionGet();
+    q15_t sinValue;
+    q15_t cosValue;
+    q15_t pitchSin;
+    q15_t pitchCos;
+
+    memset(in, 0, sizeof(*in));
+    in->accelXCms2 = (int32_t)s_imu.ax * 981 / 2048;
+    in->accelYCms2 = (int32_t)s_imu.ay * 981 / 2048;
+    in->rotationZDps = (int32_t)s_imu.gz * 2000 / 32768;
+
+    radSinCos(cdegToRad(att->rollCentideg), &sinValue, &cosValue);
+    radSinCos(cdegToRad(att->pitchCentideg), &pitchSin, &pitchCos);
+    (void)sinValue;
+    (void)pitchSin;
+    in->tiltCosQ16 = q16Mul((q16_t)cosValue * 2, (q16_t)pitchCos * 2);
+
+    in->gpsHeadingValid = fcGpsHeadingValid(fix);
+    in->gpsGroundSpeedCms = fix != NULL ? fix->speedCms : 0;
+    in->throttleStickUs = rxGetChannelValue(2);
+    in->throttleStickLow = in->throttleStickUs < rxConfigMincheck();
+    in->rollStickUs = rxGetChannelValue(0);
+    in->pitchStickUs = rxGetChannelValue(1);
+    in->actualAltCm = (pos != NULL && pos->valid) ? pos->altMm / 10 : 0;
+    in->throttleIdleUs = getThrottleIdleValue();
+    in->maxThrottleUs = (uint16_t)fcParamOr("max_throttle", 2000);
+    in->isProbablyNotFlying =
+        !fcIsProbablyFlying(fix, pos, in->throttleStickUs);
+}
+
+static void fcApplyLaunchOutput(void)
+{
+    if (!s_launchControlling) {
+        return;
+    }
+
+    s_navSetpoint.axesValid = false;
+    s_navSetpoint.axis[0] = 0;
+    s_navSetpoint.axis[1] = 0;
+    s_navSetpoint.axis[2] = 0;
+    s_navSetpoint.axis[3] = fcUsToQ15(s_launch.throttleUs);
+    s_navSetpoint.rollDeg = 0;
+    s_navSetpoint.pitchDeg =
+        (q16_t)((int32_t)s_launch.pitchAngle * Q16_ONE);
+    s_navSetpoint.yawRateDps = 0;
+    s_navSetpoint.valid = true;
+}
+
+static void fcLaunchSlot(const gnssFix_t *fix,
+                         const attitudeSnapshot_t *att)
+{
+    fwLaunchInput_t in;
+    uint32_t nowMs;
+    bool attitudeValid = att != NULL && att->valid;
+    bool enabled;
+
+    if (navEmergencyLandingActive()) {
+        if (s_launchActive) {
+            fwLaunchAbort(&s_launch);
+        }
+        s_launchActive = false;
+        s_launchControlling = false;
+        return;
+    }
+
+    if (!attitudeValid || !s_imuValid) {
+        if (s_launchActive) {
+            fwLaunchAbort(&s_launch);
+        }
+        s_launchActive = false;
+        s_launchControlling = false;
+        return;
+    }
+
+    enabled = isNavLaunchEnabled();
+    if (!enabled && !s_launchActive) {
+        s_launchControlling = false;
+        return;
+    }
+
+    fcBuildLaunchInput(fix, att, &in);
+    nowMs = platformMillis();
+
+    if (s_launchActive && !enabled) {
+        bool abortAllowed =
+            in.throttleStickLow ||
+            in.throttleStickUs < fwLaunchConfig()->launch_idle_throttle;
+
+        if (abortAllowed) {
+            fwLaunchAbort(&s_launch);
+            s_launchActive = false;
+        }
+    }
+
+    if (!s_launchActive) {
+        /* iNav navigation.c:4385 canActivateLaunchMode: a valid GNSS heading
+         * means the aircraft is already flying. */
+        if (!enabled || in.gpsHeadingValid) {
+            s_launchControlling = false;
+            return;
+        }
+        fwLaunchReset(&s_launch, nowMs);
+        s_launchActive = true;
+    }
+
+    fwLaunchUpdate(&s_launch, &in, nowMs);
+    if (fwLaunchStatus(&s_launch) == FW_LAUNCH_STATE_DETECTED) {
+        fwLaunchEnable(&s_launch, nowMs);
+    }
+    if (s_launch.resetPids) {
+        controlResetPidAccumulators();
+    }
+
+    s_launchControlling = fwLaunchControls(&s_launch);
+    if (!s_launchControlling) {
+        s_launchActive = false;
+    }
+}
+
 static void housekeepingSlot(void *arg)
 {
     uint8_t gnssBuf[FC_GNSS_CHUNK_SIZE];
@@ -963,6 +1114,8 @@ static void housekeepingSlot(void *arg)
     navEmergencyLandingSetLandingDetected(
         fcUpdateLandingDetector(attitudePtr));
     navUpdate(haveFix ? &fix : NULL, attitudePtr, baroPtr, &s_navSetpoint);
+    fcLaunchSlot(haveFix ? &fix : NULL, attitudePtr);
+    fcApplyLaunchOutput();
     s_navOutputValid = s_navSetpoint.valid;
 #if defined(SIL_HOST)
     silHostHousekeeping();
@@ -981,7 +1134,8 @@ static void housekeepingSlot(void *arg)
             fwAltitudeSetEmergencyActive(false);
         }
 
-        if (s_navOutputValid && STATE(AIRPLANE) && !emergency) {
+        if (s_navOutputValid && STATE(AIRPLANE) && !emergency &&
+            !s_launchControlling) {
             uint32_t dtUs;
             int32_t autolandAltCm;
             int16_t autolandPitchDdeg;
@@ -1013,7 +1167,7 @@ static void housekeepingSlot(void *arg)
         }
 
         if (s_navOutputValid) {
-            if (STATE(AIRPLANE) && !emergency) {
+            if (STATE(AIRPLANE) && !emergency && !s_launchControlling) {
                 uint16_t navFlags = FW_NAV_CTL_ALT;
 
                 if (navGetMode() != NAV_MANUAL) {

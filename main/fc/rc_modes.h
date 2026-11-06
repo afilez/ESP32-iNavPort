@@ -138,6 +138,14 @@ void rcModesUpdateActivated(const rcChannels_t *rc);
 bool IS_RC_MODE_ACTIVE(boxId_e boxId);
 
 /*
+ * iNav navigation.c:4944-4947 isNavLaunchEnabled(): the box OR the
+ * FEATURE_FW_LAUNCH bit, and only on the airplane platform.  The box is
+ * registered only while the feature is off (fc/fc_msp_box.c:271-274), so the
+ * two entry paths never overlap in MSP_MODE_RANGES.
+ */
+bool isNavLaunchEnabled(void);
+
+/*
  * Derive STATE(AIRMODE_ACTIVE) from the platform and the AIRMODE box/feature.
  * Ported branch for branch from iNav fc/rc_modes.c:62-118.  It reads the box
  * mask from the previous evaluation, matching iNav fc_core.c:660-662 where

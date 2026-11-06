@@ -1947,3 +1947,107 @@ spans are covered.  `--group nav_fw_land` and `--group nav_land` remain clean;
 - `tools/target.sh test` 88/88; `tools/sil_run.sh` green;
   `check_deviations`/`check_fixed`/`check_plan` green; FC_C6_GY87 builds
   (bin 0x890d0).
+
+## [12.1] Fixed-wing NAV LAUNCH state machine
+
+`main/nav/fw_launch.{c,h}` ports iNav 8.0
+`navigation/navigation_fw_launch.c`: the twelve `FW_LAUNCH_STATE_*` names and
+order (:85-99), the event enum (:60-67), the full `launchStateMachine[]`
+transition table (:115-230), every onEntry handler (:335-548) and the public
+`resetFixedWingLaunchController`/`enableFixedWingLaunchController`/
+`abortFixedWingLaunch`/`applyFixedWingLaunchController` methods (:552-609).
+The module is platform-free: the caller supplies body-frame accel/rotation,
+`tiltCosQ16`, GNSS heading/speed, stick positions, altitude and the throttle
+idle/max values.  The 17 settings are read from the existing global
+`nav_fw_launch_*` parameters (task 8.4); `fwLaunchConfigDefault()` repeats the
+settings.yaml defaults so a failed lookup cannot invent one.
+
+Detection is the exact iNav sequence: swing velocity
+`accelY / rotationZ` above `nav_fw_launch_velocity` with a 100 dps minimum
+rotation, bungee (`accelX > nav_fw_launch_accel` and `cosTilt >=
+cos(nav_fw_launch_max_angle)`) and forward launch (valid GNSS heading,
+ground speed above the velocity threshold, positive accelX), all gated by
+`nav_fw_launch_detect_time`.  The timer resets whenever no condition is true.
+The idle path keeps `IDLE_WIGGLE_WAIT` -> `IDLE_MOTOR_DELAY` -> `MOTOR_IDLE`
+(1500 ms fixed idle ramp), and `IN_PROGRESS`/`FINISH` keep the min-time,
+timeout, max-altitude and end-time gates.  Manual throttle resets directly to
+`IN_PROGRESS`, keeps the RC throttle and aborts on `launch_land_abort_deadband`.
+
+Entry paths follow iNav: `isNavLaunchEnabled()` in `main/fc/rc_modes.c` is
+`(IS_RC_MODE_ACTIVE(BOXNAVLAUNCH) || feature(FEATURE_FW_LAUNCH)) && AIRPLANE`.
+`boxIsInActiveList()` now registers `BOXNAVLAUNCH` only on AIRPLANE and only
+while `FEATURE_FW_LAUNCH` is off (`fc/fc_msp_box.c:271-274`); the MSP box list
+and `MSP_MODE_RANGES` therefore expose exactly one entry path.  `feature
+FW_LAUNCH` was already in the CLI table; the new round-trip test pins it.
+
+`fc_main.c` runs the FSM in the 10 Hz housekeeping/nav slot.  A launch output
+overrides the nav setpoint (`roll=0`, `pitch=+pitchAngle`, `yawRate=0`,
+`throttle=throttleUs`) and suppresses the 8.1/8.2 altitude-throttle override
+while `fwLaunchControls()` is true.  DETECTED is handed to `fwLaunchEnable()`
+exactly as iNav's `navOnEnteringState_NAV_STATE_LAUNCH_WAIT` does.  When the
+selector is turned off, the launch is left only when `abortLaunchAllowed()`
+(throttle low or throttle stick below `nav_fw_launch_idle_thr`), matching
+`navigation.c:4273-4286`; emergency landing always pre-empts launch.
+`resetPidsIfNeeded()` maps to `controlResetPidAccumulators()`; the project's
+TPA factor is computed per call, so there is no filter state to reset.
+
+### Deliberate deviations (recorded)
+
+- iNav calls the launch controller at PID rate.  This tree runs it in the
+  10 Hz nav slot, so every ms threshold is reached on the first 100 ms tick at
+  or after it.  `test_fw_launch` asserts the motor-delay (500 ms) and spin-up
+  (100 ms) transitions land within one task period.
+- `isRollPitchStickDeflected()` is evaluated on the raw 1000..2000 us stick
+  positions against 1500 instead of iNav's post-expo `rcCommand` domain.  The
+  deadband value is still `nav_fw_launch_land_abort_deadband`; the two domains
+  coincide for the linear default curve.
+- `setDesiredThrottle()`'s `NAV_MOTOR_STOP_OR_IDLE` state has no counterpart;
+  the force-idle path emits `throttleIdleUs` and the mixer's `motorstopOnLow`
+  remains the stop/idle owner.
+- `isProbablyNotFlying()` uses `isFixedWingFlying()` without the pitot branch
+  (this tree has no pitot), i.e. GNSS heading + ground speed > 250 cm/s +
+  throttle above `nav_fw_cruise_thr`.
+- `nav_fw_launch_thr` and `nav_fw_launch_idle_thr` are global PG-group-2026
+  parameters; iNav stores the same two values in the battery profile
+  (`batteryProfile_t.nav.fw.launch_throttle` / `launch_idle_throttle`).  The
+  owner differs (the 8.2/8.4 global-parameter deviation), the concept is the
+  same launch pulse and launch-idle pulse in microseconds.
+
+### Tests and gates
+
+- `test_fw_launch` (6 cases): the default detection trace
+  `WAIT_THROTTLE -> WAIT_DETECTION -> DETECTED -> MOTOR_DELAY -> MOTOR_SPINUP
+  -> IN_PROGRESS -> FINISH -> FLYING`, the detect-time boundary, motor
+  delay/spin-up within one 100 ms tick, the idle delay + 1500 ms idle ramp, the
+  two-wiggle idle wake, manual-throttle start/abort, max-altitude/end-time
+  finish, and the accel/max-angle/heading/speed thresholds.
+- `test_rc_modes` adds the box-OR-feature AIRPLANE-only entry test; `setUp()`
+  now seeds `STATE(AIRPLANE)` because the box list is platform-gated.
+  `test_msp_fc` seeds the same state and adds
+  `test_nav_fw_launch_surface_resolves_by_name` (17 names through 0x1007,
+  0x1003 and 0x1004); the existing mode-range test proves feature-on hides the
+  box and feature-off exposes permanent id 36.
+- `test_console` adds `feature +FW_LAUNCH` / `feature` / `feature -FW_LAUNCH`
+  round-trip.
+- `tools/target.sh test` 89/89; `tools/sil_run.sh` green; `check_deviations`,
+  `check_fixed`, `check_plan` green; `param_inav_index_check.py --group
+  nav_fw_launch` clean; FC_C6_GY87 builds (bin 0x8a1a0).
+
+## [12.2] P12 configuration surface
+
+No parameter was added.  The 17 `nav_fw_launch_*` rows already exist with iNav
+defaults/ranges (ordinals 831-847, PG group 2026):
+`nav_fw_launch_thr`, `nav_fw_launch_idle_thr`, `nav_fw_launch_velocity`,
+`nav_fw_launch_accel`, `nav_fw_launch_max_angle`, `nav_fw_launch_detect_time`,
+`nav_fw_launch_idle_motor_delay`, `nav_fw_launch_wiggle_to_wake_idle`,
+`nav_fw_launch_motor_delay`, `nav_fw_launch_spinup_time`,
+`nav_fw_launch_end_time`, `nav_fw_launch_min_time`, `nav_fw_launch_timeout`,
+`nav_fw_launch_max_altitude`, `nav_fw_launch_climb_angle`,
+`nav_fw_launch_manual_throttle` and `nav_fw_launch_land_abort_deadband`.
+`tools/param_inav_index_check.py --group nav_fw_launch` is clean.  The new
+`test_nav_fw_launch_surface_resolves_by_name` walks all 17 through
+`MSP2_COMMON_SETTING_INFO` (0x1007), `MSP2_COMMON_SETTING` (0x1003) and the
+0x1004 write-back; `test_console` already pins CLI `get`, `set` and `dump` for
+the same names.  The `thr`/`idle_thr` owner is the global parameter instead of
+iNav's battery profile; the values and units are the same concept and the
+deviation is the one recorded for 8.2/8.4.

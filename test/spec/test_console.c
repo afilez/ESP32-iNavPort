@@ -3,6 +3,7 @@
 #include "console.h"
 #include "fake_storage.h"
 #include "fc_console_stub.h"
+#include "config/feature_map.h"
 #include "config/pg.h"
 #include "config/param.h"
 #include "control/control.h"
@@ -3680,6 +3681,46 @@ static void test_feature_plus_beeper_keeps_extensions(void)
     TEST_ASSERT_EQUAL_INT32(1, value);
 }
 
+static void test_feature_fw_launch_round_trip(void)
+{
+    int32_t value = 0;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("feature +FW_LAUNCH\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("feature +FW_LAUNCH\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_TRUE(paramGet("feature_mask", &value));
+    TEST_ASSERT_TRUE((value & FEATURE_FW_LAUNCH) != 0);
+
+    fcConsoleStubClearCapture();
+    feedText("feature\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("feature\r\n");
+    expectedAppend("Enabled: VBAT TELEMETRY CURRENT_METER LED_STRIP "
+                   "PWM_OUTPUT_ENABLE OSD FW_LAUNCH STATUS_LED\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("feature -FW_LAUNCH\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("feature -FW_LAUNCH\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_TRUE(paramGet("feature_mask", &value));
+    TEST_ASSERT_TRUE((value & FEATURE_FW_LAUNCH) == 0);
+}
+
 static void test_led_color_round_trip(void)
 {
     const ledHsv_t *color;
@@ -5161,6 +5202,7 @@ int main(void)
     RUN_TEST(test_feature_toggle_led_strip);
     RUN_TEST(test_feature_prints_empty_enabled_list);
     RUN_TEST(test_feature_plus_beeper_keeps_extensions);
+    RUN_TEST(test_feature_fw_launch_round_trip);
     RUN_TEST(test_feature_unknown_name_changes_nothing);
     RUN_TEST(test_led_color_round_trip);
     RUN_TEST(test_set_without_argument_lists_settings);

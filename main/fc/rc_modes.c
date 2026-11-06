@@ -226,6 +226,16 @@ static bool featureIsSet(uint32_t mask)
 }
 
 /*
+ * runtime_config.c is not linked by every reduced host target, where the weak
+ * stateFlags symbol resolves to address 0.  Reading it through this guard keeps
+ * the platform query safe in those executables.
+ */
+static bool stateFlagSet(uint32_t mask)
+{
+    return (&stateFlags != NULL) && ((stateFlags & mask) != 0);
+}
+
+/*
  * iNav fc/fc_msp_box.c:270-285: NAV LAUNCH is only registered while
  * FEATURE_FW_LAUNCH is off, SERVO AUTOTRIM only while FEATURE_FW_AUTOTRIM is
  * off (with the feature on, the continuous variant runs and the box must
@@ -249,7 +259,10 @@ static bool baroDetected(void)
 static bool boxIsInActiveList(boxId_e box)
 {
     if (box == BOXNAVLAUNCH) {
-        return !featureIsSet(FEATURE_FW_LAUNCH);
+        /* fc/fc_msp_box.c:271-274: airplane block, and the box is hidden
+         * while the feature bit owns the launch entry. */
+        return stateFlagSet(AIRPLANE) &&
+               !featureIsSet(FEATURE_FW_LAUNCH);
     }
     if (box == BOXSERVOAUTOTRIM) {
         return !featureIsSet(FEATURE_FW_AUTOTRIM);
@@ -422,6 +435,13 @@ bool IS_RC_MODE_ACTIVE(boxId_e boxId)
         return false;
     }
     return (s_boxMask & ((uint32_t)1u << boxId)) != 0;
+}
+
+bool isNavLaunchEnabled(void)
+{
+    return (IS_RC_MODE_ACTIVE(BOXNAVLAUNCH) ||
+            featureIsSet(FEATURE_FW_LAUNCH)) &&
+           stateFlagSet(AIRPLANE);
 }
 
 static bool airmodeFeatureOn(void)

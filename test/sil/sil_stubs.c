@@ -144,6 +144,11 @@ uint16_t rxGetChannelValue(uint8_t channel)
     return rc->us[channel];
 }
 
+uint16_t rxConfigMincheck(void)
+{
+    return 885U;
+}
+
 /*
  * WS2812 driver hooks.  led_config.c references them weakly; fc_main.c takes
  * their address strongly so the firmware links led_strip.o.  The SIL build has
