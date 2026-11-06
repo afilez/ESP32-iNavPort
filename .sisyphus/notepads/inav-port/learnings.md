@@ -1709,8 +1709,9 @@ dps Q16 yaw rate.
 - Roll PID: `bank_fw.pid[PID_POS_XY]` P/I/D wire gains (75/5/8), the iNav
   `navPidInit` /100 scale, Q16; D is `(error-last)/dt` through the 10 Hz
   `NAV_DTERM_CUT_HZ` PT1; `kT=2/(Ti+Td)` back-calculation anti-windup;
-  the 2 Hz monitor's shrink rule (the P8 scheme's explicit detail, not in the
-  iNav call site) freezes the integrator when |error| is not decreasing;
+  the 2 Hz monitor's shrink rule (iNav passes `PID_SHRINK_INTEGRATOR` at
+  `navigation_fixedwing.c:481`) freezes the integrator when |error| is not
+  decreasing;
   output clamped to `nav_fw_bank_angle`, then the final roll PT1 with
   `0.01*(10-smoothness)^3 + 0.1` Hz.  Roll is cdeg Q16; `yawRateDps` is 0
   because iNav `nav_use_fw_yaw_control` defaults OFF.  The setting and the
@@ -1829,8 +1830,21 @@ from `navigation_fixedwing.c:655-680`.
 ### Deliberate deviations (recorded)
 
 - GLIDE -> FLARE: iNav also requires `getHwRangefinderStatus() == HW_SENSOR_OK`.
-  This firmware has no rangefinder driver, so the transition uses the same
-  `getLandAltitude()` fallback (AGL/absolute) alone.
+  This firmware has no rangefinder driver and no AGL estimator, so the
+  APPROACH/GLIDE/FLARE gates compare the home-relative nav altitude
+  (`positionGet()->altMm/10`) instead of AGL.
+- GLIDE/FLARE carry no NAV_CTL_ALT in iNav
+  (`navigation.c:1121,1143`) and force `NAV_MOTOR_STOP_OR_IDLE`
+  (`navigation_fixedwing.c:663-669`).  `fw_autoland` sets `throttleIdle`,
+  `fwApplyThrottle` bypasses the cruise/pitch composition and emits 1000 us,
+  and `fc_main` also holds that idle after `STATE(LANDING_DETECTED)` through a
+  latch.  The latch is cleared by a mode change, a mission load or a new
+  autoland start because this tree has no LANDING_DETECTED state bit.
+- FINAL_APPROACH consumes `nav_fw_land_final_approach_pitch2throttle_mod`
+  (`navigation_fixedwing.c:596-601`): the dive correction's pitch-to-throttle
+  ratio is multiplied by `mod/100`.
+- The 30 s LOITER timer starts at the first CLIMB_TO_LOITER update and is not
+  restarted on LOITER entry (`navigation.c:2247-2248,2276`).
 - CLIMB/LOITER target heading is the bearing to the land point.  The project
   has no 2D position-hold controller beyond the 8.3 heading controller; iNav
   updates only Z in CLIMB and holds `landPos` in LOITER.
@@ -1851,11 +1865,14 @@ from `navigation_fixedwing.c:655-680`.
 
 `nav_autoland` is a closed-loop fixed-wing mission whose only waypoint is
 `NAV_WP_ACTION_LAND` at the origin, starting at the 50 m approach altitude.
-The fixture sets approach slot 8 (heading 180 deg, right-hand turn) and
-overrides `nav_fw_land_glide_pitch`/`flare_pitch` negative, because the
-project's simple plant has `climb = airspeed*sin(pitch)` and no gravity glide.
-Touchdown is the first `plant.altCm <= 0` after GLIDE/FLARE and must satisfy
-`|lateral| <= 50 m` and `|along| <= approachLength` around the LAND waypoint.
+The fixture sets approach slot 8 (heading 180 deg, right-hand turn) and keeps
+the iNav default `nav_fw_land_glide_pitch=0`/`flare_pitch=8`/`flare_alt=150`.
+The plant models an unpowered sink proportional to the throttle deficit below
+the 1400 us nav cruise (400 permille), so idle GLIDE/FLARE descends at the
+default pitch instead of flying level.  Touchdown is the first
+`plant.altCm <= 0` after GLIDE/FLARE and must satisfy `|lateral| <= 50 m` and
+`|along| <= approachLength` around the LAND waypoint.  The current run touches
+down at about 67 m along and 6 m lateral with `final_throttle_us=1000`.
 
 `silHostGnssFix()` fills the NED velocity fields that NMEA cannot carry, so
 the P11 wind estimator can become valid during the loiter orbit.  Closed-loop
@@ -1865,9 +1882,10 @@ sample, not the ground.
 
 ### Tests and gates
 
-- `test_fw_autoland` (5 cases): config defaults, approach defaults/reset,
-  parameter reload mapping, the full stage order with the iNav geometry, and
-  the `waypointSet`/`waypointLoad` reset hook.
+- `test_fw_autoland` (6 cases): config defaults, approach defaults/reset,
+  parameter reload mapping, the full stage order with the iNav geometry
+  (GLIDE/FLARE `throttleIdle`, no `landThrottle`), the CLIMB-started 30 s
+  LOITER timer, and the `waypointSet`/`waypointLoad` reset hook.
 - `test_param_inav_index` 210 rows.  `test_param_defaults`/`test_console` grew
   by the six `nav_land_*` rows.  `test_storage`'s v25 helper now drops 86
   appended rows.
@@ -1932,9 +1950,18 @@ spans are covered.  `--group nav_fw_land` and `--group nav_land` remain clean;
   recovers; the SIL drives the same external `activateForcedEmergLanding`
   event with a live link.  An already-active planned autoland is not
   pre-empted by the failsafe request, preserving 10.1's acceptance.
-- The SIL plant now freezes attitude and speed at ground contact so the
-  detector can observe a stationary aircraft; this is test-only and not
-  firmware behaviour.
+- The emergency fallback writes `-failsafe_fw_pitch_angle` into the
+  positive-up `pitchDeg`; settings.yaml:1046-1050 defines the setting as
+  positive-dive ("Negative values = climb").
+- `navUpdate()` evaluates the emergency controller even when the fix is NULL
+  or invalid and emits the failsafe roll/pitch/yaw fallbacks, matching
+  `applyFixedWingEmergencyLandingController()` (`navigation_fixedwing.c:783-811`).
+- Failsafe AUTO_LANDING abort requires `failsafeSticksMoving()` in addition to
+  link recovery (`flight/failsafe.c:327-341,548-553`), using
+  `failsafe_stick_threshold` over roll/pitch/yaw.
+- The SIL plant freezes attitude and speed at ground contact so the detector
+  can observe a stationary aircraft; this is test-only and not firmware
+  behaviour.
 
 ### Tests and gates
 
@@ -1942,7 +1969,10 @@ spans are covered.  `--group nav_fw_land` and `--group nav_land` remain clean;
   4/5 deci-degree and 2000/2001 ms boundaries at sensitivity 5, the
   6000/6001 ms invalid-estimate safety time, and the doubled sensitivity-10
   thresholds.
-- `test_nav` adds the INITIALIZE -> IN_PROGRESS -> FINISHED event sequence.
+- `test_nav` adds the INITIALIZE -> IN_PROGRESS -> FINISHED event sequence and
+  the no-fix/no-baro fallback (`-20 deg` roll, `-45 dps` yaw, `-10 deg` pitch).
+- `test_failsafe` adds the roll/pitch/yaw stick-motion sum and the zero
+  threshold.
 - SIL `nav_emergency`: 70 s closed-loop run from 50 m, reports FINISHED.
 - `tools/target.sh test` 88/88; `tools/sil_run.sh` green;
   `check_deviations`/`check_fixed`/`check_plan` green; FC_C6_GY87 builds
@@ -2056,6 +2086,11 @@ deviation is the one recorded for 8.2/8.4.
 
 - `tools/verify.sh` PASS: host ctest (89/89), `check_fixed`, `check_plan`
   (gaps=0), `IDF build (FC_C6_GY87)`, `IDF build (default)`.
+- Post-audit re-close (2026-11-06): F1-F13 from
+  `docs/fc/port-audit-2026-11-06.md` are fixed or recorded.  `nav_autoland`
+  now uses the default glide/flare pitch and still touches down
+  (`final_throttle_us=1000`, 67.7 m along / 6.3 m lateral); `FC_C6_GY87` bin
+  0x8a330; `tools/verify.sh` PASS.
 - `tools/sil_run.sh` green; `tools/param_inav_index_check.py` reports 212
   unique rows, names known to settings.yaml, round-trip clean.
 - `docs/fc/port-deviations.md`: P1/P3/P9 are alignment rows (`none`) marked
