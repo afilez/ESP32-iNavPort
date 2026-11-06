@@ -3586,9 +3586,20 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
     putU16(&reply[0], (uint16_t)simulatorInput(INPUT_STABILIZED_ROLL));
     putU16(&reply[2], (uint16_t)simulatorInput(INPUT_STABILIZED_PITCH));
     putU16(&reply[4], (uint16_t)simulatorInput(INPUT_STABILIZED_YAW));
-    putU16(&reply[6], (uint16_t)((rcOutputIsArmed != NULL && rcOutputIsArmed())
-                                 ? simulatorInput(INPUT_STABILIZED_THROTTLE)
-                                 : -500));
+    {
+        /*
+         * iNav sends rcCommand[THROTTLE], i.e. 1000..2000.  The project's
+         * INPUT_STABILIZED_THROTTLE is the mixer domain -500..+500, so map it
+         * into the iNav range; the X-Plane plugin reads this slot as
+         * (throttle - 1000) / 1000.  Disarmed is the iNav idle 1000, not -500.
+         */
+        int16_t throttle = 1000;
+
+        if (rcOutputIsArmed != NULL && rcOutputIsArmed()) {
+            throttle = (int16_t)(simulatorInput(INPUT_STABILIZED_THROTTLE) + 1500);
+        }
+        putU16(&reply[6], (uint16_t)throttle);
+    }
     reply[8] = status;
     putU32(&reply[9], 0u);
     putU16(&reply[13], (uint16_t)roll);
