@@ -6100,9 +6100,8 @@ static void test_simulator_enables_hil(void)
     TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply), &replyLen));
     TEST_ASSERT_EQUAL_INT(424, replyLen);
     TEST_ASSERT_EQUAL_HEX8(255, reply[19]);
-    /* iNav reply slot 4 is rcCommand[THROTTLE] (1000..2000), not the
-     * project's -500..500 mixer domain; disarmed is the iNav idle 1000. */
-    TEST_ASSERT_EQUAL_UINT16(1000, (uint16_t)(reply[6] | (reply[7] << 8)));
+    /* iNav fc_msp.c:4083-4086 replies -500 when disarmed. */
+    TEST_ASSERT_EQUAL_INT16(-500, (int16_t)(reply[6] | (reply[7] << 8)));
     TEST_ASSERT_TRUE(hilIsActive());
     hilSetActive(false);
 }
