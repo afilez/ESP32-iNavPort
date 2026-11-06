@@ -68,7 +68,9 @@ static int32_t clampI32(int32_t value, int32_t low, int32_t high)
     return value;
 }
 
-static int32_t pitchToThrottleCorrection(int16_t pitchDdeg, uint32_t nowUs)
+static int32_t pitchToThrottleCorrection(int16_t pitchDdeg,
+                                         int32_t pitchToThrottleModPct,
+                                         uint32_t nowUs)
 {
     int32_t smoothness = clampI32(
         paramOr("nav_fw_pitch2thr_smoothing", 6), 0, 9);
@@ -80,6 +82,9 @@ static int32_t pitchToThrottleCorrection(int16_t pitchDdeg, uint32_t nowUs)
     int32_t chosen;
     int32_t threshold = paramOr("nav_fw_pitch2thr_threshold", 50);
     int32_t pitchToThrottle = paramOr("nav_fw_pitch2thr", 10);
+
+    /* navigation_fixedwing.c:596-601: FINAL_APPROACH dive modifier. */
+    pitchToThrottle = pitchToThrottle * pitchToThrottleModPct / 100;
 
     /*
      * iNav's static filter has no first-call special case: its first delta is
@@ -153,16 +158,39 @@ void fwThrottleReset(void)
     s_throttleUs = 1000;
 }
 
+void fwThrottleForceIdle(void)
+{
+    s_throttleUs = 1000;
+}
+
 void fwApplyThrottle(int16_t pitchCorrectionDdeg, uint16_t navFlags,
-                     uint32_t nowUs)
+                     fwAutolandState_t autolandState, uint32_t nowUs)
 {
     int32_t cruise = paramOr("nav_fw_cruise_thr", 1400);
     int32_t minThrottle = paramOr("nav_fw_min_thr", 1200);
     int32_t maxThrottle = paramOr("nav_fw_max_thr", 1700);
     int32_t minCorrection = minThrottle - cruise;
     int32_t maxCorrection = maxThrottle - cruise;
-    int32_t correction = pitchToThrottleCorrection(pitchCorrectionDdeg, nowUs);
+    int32_t pitchToThrottleMod = 100;
+    int32_t correction;
     int32_t corrected;
+
+    /*
+     * navigation_fixedwing.c:663-669: GLIDE/FLARE have no NAV_CTL_ALT and
+     * force NAV_MOTOR_STOP_OR_IDLE, so the composition is skipped.
+     */
+    if (autolandState == FW_AUTOLAND_STATE_GLIDE ||
+        autolandState == FW_AUTOLAND_STATE_FLARE) {
+        fwThrottleForceIdle();
+        return;
+    }
+    if (autolandState == FW_AUTOLAND_STATE_FINAL_APPROACH &&
+        pitchCorrectionDdeg < 0) {
+        pitchToThrottleMod = paramOr(
+            "nav_fw_land_final_approach_pitch2throttle_mod", 100);
+    }
+    correction = pitchToThrottleCorrection(pitchCorrectionDdeg,
+                                           pitchToThrottleMod, nowUs);
 
     if ((navFlags & FW_NAV_CTL_LAND) != 0U) {
         correction = clampI32(correction, minCorrection, 0);

@@ -16,6 +16,8 @@ static rcChannels_t s_rc;
 static bool s_fakeParamActive;
 static int32_t s_fakeDelayDs;
 static int32_t s_fakeRecoveryDs;
+static bool s_fakeStickActive;
+static int32_t s_fakeStickThreshold;
 
 /*
  * Stand-in for the C1 store: the reduced failsafe target does not link
@@ -32,6 +34,10 @@ bool paramGet(const char *name, int32_t *out)
     }
     if (strcmp(name, "failsafe_recovery_delay") == 0) {
         *out = s_fakeRecoveryDs;
+        return true;
+    }
+    if (s_fakeStickActive && strcmp(name, "failsafe_stick_threshold") == 0) {
+        *out = s_fakeStickThreshold;
         return true;
     }
     return false;
@@ -325,6 +331,30 @@ void test_stale_rc_and_stale_imu_together(void)
     TEST_ASSERT_TRUE(request.imuUnhealthy);
 }
 
+void test_stick_motion_uses_the_roll_pitch_yaw_sum(void)
+{
+    TEST_ASSERT_FALSE(failsafeSticksMoving(&s_rc));
+    TEST_ASSERT_FALSE(failsafeSticksMoving(NULL));
+
+    s_rc.us[0] = RC_CHANNEL_CENTER_US + 49;
+    TEST_ASSERT_FALSE(failsafeSticksMoving(&s_rc));
+
+    s_rc.us[0] = RC_CHANNEL_CENTER_US + 50;
+    TEST_ASSERT_TRUE(failsafeSticksMoving(&s_rc));
+
+    s_rc.us[0] = RC_CHANNEL_CENTER_US;
+    s_rc.us[1] = RC_CHANNEL_CENTER_US - 25;
+    s_rc.us[3] = RC_CHANNEL_CENTER_US + 25;
+    TEST_ASSERT_TRUE(failsafeSticksMoving(&s_rc));
+
+    s_fakeStickThreshold = 0;
+    s_fakeStickActive = true;
+    failsafeInit();
+    TEST_ASSERT_TRUE(failsafeSticksMoving(&s_rc));
+    s_fakeStickActive = false;
+    failsafeInit();
+}
+
 void test_configured_delay_is_loaded(void)
 {
     s_fakeDelayDs = 5;
@@ -359,6 +389,7 @@ int main(void)
     RUN_TEST(test_imu_fault_alone_is_advisory);
     RUN_TEST(test_rc_loss_triggers_with_healthy_or_missing_imu);
     RUN_TEST(test_stale_rc_and_stale_imu_together);
+    RUN_TEST(test_stick_motion_uses_the_roll_pitch_yaw_sum);
     RUN_TEST(test_configured_delay_is_loaded);
     return UNITY_END();
 }

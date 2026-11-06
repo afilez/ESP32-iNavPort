@@ -11,6 +11,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "nav/fw_autoland.h"
+
 /* Project mirror of iNav navigationFSMStateFlags_t bits used here. */
 #define FW_NAV_CTL_POS  (1u << 0)
 #define FW_NAV_CTL_ALT  (1u << 1)
@@ -19,9 +21,14 @@
 void fwThrottleReset(void);
 
 /* Compose the navigation throttle from the pitch correction (decidegrees,
- * positive climb) and the active navigation control flags. */
+ * positive climb), the active navigation control flags and the autoland
+ * sub-state (FINAL_APPROACH scales the pitch->throttle ratio, GLIDE/FLARE
+ * bypass the composition and idle the motor). */
 void fwApplyThrottle(int16_t pitchCorrectionDdeg, uint16_t navFlags,
-                     uint32_t nowUs);
+                     fwAutolandState_t autolandState, uint32_t nowUs);
+
+/* iNav NAV_MOTOR_STOP_OR_IDLE: force the idle pulse without composing. */
+void fwThrottleForceIdle(void);
 
 /* Corrected throttle pulse in microseconds (1000..2000). */
 uint16_t fwThrottleUs(void);

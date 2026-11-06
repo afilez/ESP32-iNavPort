@@ -4,7 +4,7 @@ hal_pwm: LEDC timer 0: 400 Hz, 14-bit duty
 hal_pwm: LEDC timer 1: 50 Hz, 14-bit duty
 SCENARIO nav_emergency PASS
   duration_ms=70000 samples=7001 steps=7001 csv_rows=7001
-  peak_attitude_cdeg=4545 rms_attitude_cdeg=376
+  peak_attitude_cdeg=4545 rms_attitude_cdeg=374
   cross_track_max_cm=0 rth_distance_cm=0 altitude_error_mm=50000
   gnss_loss_transition_ms=0 missing_imu=0 missing_rc=0 missing_gnss=0
   final_mode=2 final_nav_state=0 final_failsafe_state=0 final_throttle_us=1000

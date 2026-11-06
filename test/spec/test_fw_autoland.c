@@ -261,7 +261,8 @@ static void test_fsm_reaches_stages_in_inav_order(void)
                                            15U, &output));
     TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STATE_GLIDE, output.subState);
     TEST_ASSERT_TRUE(output.havePitchOverride);
-    TEST_ASSERT_TRUE(output.landThrottle);
+    TEST_ASSERT_FALSE(output.landThrottle);
+    TEST_ASSERT_TRUE(output.throttleIdle);
 
     makePosition(&pos, 0, 0, 150);
     s_nowMs = 30040U;
@@ -269,6 +270,7 @@ static void test_fsm_reaches_stages_in_inav_order(void)
                           fwAutolandUpdate(&pos, true, 0, 0, s_nowMs, false,
                                            15U, &output));
     TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STATE_FLARE, output.subState);
+    TEST_ASSERT_TRUE(output.throttleIdle);
     s_nowMs = 30050U;
     TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STAGE_FLARE,
                           fwAutolandUpdate(&pos, true, 0, 0, s_nowMs, false,
@@ -279,6 +281,37 @@ static void test_fsm_reaches_stages_in_inav_order(void)
                           fwAutolandUpdate(&pos, true, 0, 0, s_nowMs, true,
                                            15U, &output));
     TEST_ASSERT_FALSE(output.active);
+    TEST_ASSERT_TRUE(output.throttleIdle);
+}
+
+static void test_loiter_timer_starts_at_the_climb_stage(void)
+{
+    position_t pos;
+    fwAutolandOutput_t output;
+
+    setApproach(FW_AUTOLAND_MISSION_APPROACH_BASE);
+    makePosition(&pos, 0, 0, 4500);
+    fwAutolandStart(0, 0, 0, FW_AUTOLAND_MISSION_APPROACH_BASE, 0, 5000, 0U);
+    TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STAGE_CLIMB_TO_LOITER,
+                          fwAutolandUpdate(&pos, true, 0, 0, 0U, false, 15U,
+                                           &output));
+
+    makePosition(&pos, 0, 0, 4800);
+    TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STAGE_CLIMB_TO_LOITER,
+                          fwAutolandUpdate(&pos, true, 0, 0, 6000U, false,
+                                           15U, &output));
+
+    makePosition(&pos, 0, 0, 5000);
+    TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STAGE_LOITER,
+                          fwAutolandUpdate(&pos, true, 0, 0, 10000U, false,
+                                           15U, &output));
+
+    TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STAGE_LOITER,
+                          fwAutolandUpdate(&pos, true, 0, 0, 29999U, false,
+                                           15U, &output));
+    TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STAGE_APPROACH,
+                          fwAutolandUpdate(&pos, true, 0, 0, 30000U, false,
+                                           15U, &output));
 }
 
 static void test_waypoint_write_resets_the_approach_config(void)
@@ -312,6 +345,7 @@ int main(void)
     RUN_TEST(test_approach_array_defaults_to_zero_and_resets);
     RUN_TEST(test_config_reload_maps_the_global_parameters);
     RUN_TEST(test_fsm_reaches_stages_in_inav_order);
+    RUN_TEST(test_loiter_timer_starts_at_the_climb_stage);
     RUN_TEST(test_waypoint_write_resets_the_approach_config);
     return UNITY_END();
 }

@@ -130,6 +130,13 @@ typedef struct {
     bool havePitchOverride;
     int16_t pitchOverrideDdeg;   /* nose-up positive, like fw_altitude */
     bool landThrottle;
+    /*
+     * iNav enables NAV_MOTOR_STOP_OR_IDLE in GLIDE/FLARE and while
+     * STATE(LANDING_DETECTED) is set (navigation_fixedwing.c:663-669).
+     * Those states carry no NAV_CTL_ALT, so the pitch/throttle composition
+     * must be bypassed and the motor driven to idle/0.
+     */
+    bool throttleIdle;
     int32_t landingDirectionCdeg;
 } fwAutolandOutput_t;
 

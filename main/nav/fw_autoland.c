@@ -553,6 +553,8 @@ fwAutolandStage_t fwAutolandUpdate(const position_t *pos, bool windValid,
         s_stage = FW_AUTOLAND_STAGE_FINISHED;
         s_subState = FW_AUTOLAND_STATE_IDLE;
         clearOutput(out, false);
+        /* iNav keeps NAV_MOTOR_STOP_OR_IDLE while LANDING_DETECTED is set. */
+        out->throttleIdle = true;
         return s_stage;
     }
 
@@ -568,8 +570,6 @@ fwAutolandStage_t fwAutolandUpdate(const position_t *pos, bool windValid,
             FW_LAND_LOITER_ALT_TOLERANCE) {
             s_subState = FW_AUTOLAND_STATE_LOITER;
             s_stage = FW_AUTOLAND_STAGE_LOITER;
-            s_loiterStartMs = nowMs;
-            s_loiterStarted = true;
         }
         out->targetHeadingCdeg = landBearingCdeg(pos, &s_landPos);
         out->haveAltitudeTarget = true;
@@ -614,7 +614,7 @@ fwAutolandStage_t fwAutolandUpdate(const position_t *pos, bool windValid,
             out->havePitchOverride = true;
             out->pitchOverrideDdeg =
                 (int16_t)((int16_t)s_config.glidePitch * 10);
-            out->landThrottle = true;
+            out->throttleIdle = true;
         } else {
             if (landWaypointReached(pos, wpRadiusM)) {
                 if (s_currentWp == FW_AUTOLAND_WP_TURN) {
@@ -644,7 +644,7 @@ fwAutolandStage_t fwAutolandUpdate(const position_t *pos, bool windValid,
         out->havePitchOverride = true;
         out->pitchOverrideDdeg =
             (int16_t)((int16_t)s_config.glidePitch * 10);
-        out->landThrottle = true;
+        out->throttleIdle = true;
         break;
 
     case FW_AUTOLAND_STAGE_FLARE:
@@ -652,7 +652,7 @@ fwAutolandStage_t fwAutolandUpdate(const position_t *pos, bool windValid,
         out->havePitchOverride = true;
         out->pitchOverrideDdeg =
             (int16_t)((int16_t)s_config.flarePitch * 10);
-        out->landThrottle = true;
+        out->throttleIdle = true;
         break;
 
     case FW_AUTOLAND_STAGE_FINISHED:

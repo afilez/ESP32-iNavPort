@@ -474,9 +474,6 @@ void silHostConfigure(void)
         approach.landApproachHeading1 = 180;
         (void)fwAutolandSetApproach(FW_AUTOLAND_MISSION_APPROACH_BASE,
                                     &approach);
-        (void)paramSet("nav_fw_land_glide_pitch", -5, NULL);
-        (void)paramSet("nav_fw_land_flare_pitch", -2, NULL);
-        (void)paramSet("nav_fw_land_flare_alt", 100, NULL);
     }
 }
 

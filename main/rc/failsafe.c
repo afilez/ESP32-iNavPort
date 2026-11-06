@@ -210,6 +210,31 @@ failsafeState_t failsafeGetState(void)
     return s_state;
 }
 
+static int32_t absDiff(uint16_t a, uint16_t b)
+{
+    return (int32_t)a >= (int32_t)b ? (int32_t)a - (int32_t)b
+                                    : (int32_t)b - (int32_t)a;
+}
+
+bool failsafeSticksMoving(const rcChannels_t *rc)
+{
+    uint32_t totalRcDelta = 0;
+    uint16_t threshold;
+
+    failsafeConfigEnsureLoaded();
+    threshold = s_failsafeConfig.failsafe_stick_motion_threshold;
+    if (threshold == 0U) {
+        return true;
+    }
+    if (rc == NULL || rc->count < 4U) {
+        return false;
+    }
+    totalRcDelta += (uint32_t)absDiff(rc->us[0], RC_CHANNEL_CENTER_US);
+    totalRcDelta += (uint32_t)absDiff(rc->us[1], RC_CHANNEL_CENTER_US);
+    totalRcDelta += (uint32_t)absDiff(rc->us[3], RC_CHANNEL_CENTER_US);
+    return totalRcDelta >= threshold;
+}
+
 failsafeVerdict_t failsafeUpdate(const rcChannels_t *rc,
                                  uint32_t nowMs,
                                  bool imuValid,

@@ -93,9 +93,16 @@ bool navLoadWaypoints(const waypoint_t *list, uint8_t count);
  * controller.
  */
 fwAutolandStage_t navAutolandGetStage(void);
+fwAutolandState_t navAutolandSubState(void);
 bool navAutolandAltitudeTarget(int32_t *targetAltCm, bool *holdCurrent);
 bool navAutolandPitchOverride(int16_t *pitchDdeg);
 bool navAutolandLandThrottle(void);
+/*
+ * Persistent iNav NAV_MOTOR_STOP_OR_IDLE latch after STATE(LANDING_DETECTED).
+ * This tree has no LANDING_DETECTED state bit, so the latch is cleared by a
+ * mode change, a mission load or a new autoland start.
+ */
+bool navAutolandThrottleIdleLatched(void);
 int32_t navAutolandLandingDirectionCdeg(void);
 int32_t navAutolandApproachLengthCm(void);
 

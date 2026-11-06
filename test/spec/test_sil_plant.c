@@ -81,6 +81,20 @@ static void test_positive_pitch_climbs(void)
     TEST_ASSERT_TRUE(plant.altCm > altBefore + 100);
 }
 
+static void test_idle_throttle_sinks_at_level_pitch(void)
+{
+    silPlantState_t plant;
+    int32_t altBefore;
+
+    silPlantInit(&plant, 0, 0, 50000);
+    runSteps(&plant, 0, 0, 500, 2000U);
+    altBefore = plant.altCm;
+    runSteps(&plant, 0, 0, 0, 3000U);
+
+    TEST_ASSERT_TRUE(plant.climbCms < 0);
+    TEST_ASSERT_TRUE(plant.altCm < altBefore);
+}
+
 static void test_positive_roll_turns_clockwise(void)
 {
     silPlantState_t plant;
@@ -114,6 +128,7 @@ int main(void)
     RUN_TEST(test_roll_step_follows_setpoint_monotonically);
     RUN_TEST(test_level_cruise_is_steady);
     RUN_TEST(test_positive_pitch_climbs);
+    RUN_TEST(test_idle_throttle_sinks_at_level_pitch);
     RUN_TEST(test_positive_roll_turns_clockwise);
     RUN_TEST(test_level_rest_imu_is_one_g);
     return UNITY_END();

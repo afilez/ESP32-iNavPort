@@ -16,6 +16,7 @@
 static position_t s_pos;
 static rcChannels_t s_rx;
 static uint32_t s_nowUs;
+static int32_t s_p2tMod;
 
 const position_t *positionGet(void)
 {
@@ -49,6 +50,9 @@ bool paramGet(const char *name, int32_t *out)
         value = 7;
     } else if (strcmp(name, "max_throttle") == 0) {
         value = 1850;
+    } else if (strcmp(name,
+                      "nav_fw_land_final_approach_pitch2throttle_mod") == 0) {
+        value = s_p2tMod;
     } else {
         return false;
     }
@@ -68,6 +72,7 @@ void setUp(void)
     s_rx.valid = true;
     s_rx.us[2] = 1500;
     s_nowUs = 1000000U;
+    s_p2tMod = 100;
     fwThrottleReset();
 }
 
@@ -78,12 +83,12 @@ void tearDown(void)
 static void tick(int16_t pitchDdeg, uint16_t flags)
 {
     s_nowUs += 100000U;
-    fwApplyThrottle(pitchDdeg, flags, s_nowUs);
+    fwApplyThrottle(pitchDdeg, flags, FW_AUTOLAND_STATE_IDLE, s_nowUs);
 }
 
 static void test_pitch_outside_the_deadband_uses_the_raw_pitch(void)
 {
-    fwApplyThrottle(100, FW_NAV_CTL_ALT, s_nowUs);
+    fwApplyThrottle(100, FW_NAV_CTL_ALT, FW_AUTOLAND_STATE_IDLE, s_nowUs);
 
     TEST_ASSERT_EQUAL_UINT16(1500, fwThrottleUs());
 }
@@ -101,7 +106,8 @@ static void test_pitch_inside_the_deadband_uses_the_filtered_pitch(void)
 
 static void test_land_clamps_positive_pitch_correction_to_zero(void)
 {
-    fwApplyThrottle(100, FW_NAV_CTL_ALT | FW_NAV_CTL_LAND, s_nowUs);
+    fwApplyThrottle(100, FW_NAV_CTL_ALT | FW_NAV_CTL_LAND,
+                    FW_AUTOLAND_STATE_IDLE, s_nowUs);
 
     TEST_ASSERT_EQUAL_UINT16(1400, fwThrottleUs());
 }
@@ -118,6 +124,51 @@ static void test_min_speed_boost_raises_throttle_to_the_max_band(void)
     TEST_ASSERT_EQUAL_UINT16(1700, fwThrottleUs());
 }
 
+static void test_glide_and_flare_force_the_idle_pulse(void)
+{
+    fwApplyThrottle(100, FW_NAV_CTL_ALT, FW_AUTOLAND_STATE_GLIDE, s_nowUs);
+    TEST_ASSERT_EQUAL_UINT16(1000, fwThrottleUs());
+
+    fwApplyThrottle(-100, FW_NAV_CTL_ALT, FW_AUTOLAND_STATE_FLARE, s_nowUs);
+    TEST_ASSERT_EQUAL_UINT16(1000, fwThrottleUs());
+
+    fwThrottleForceIdle();
+    TEST_ASSERT_EQUAL_UINT16(1000, fwThrottleUs());
+}
+
+static void test_final_approach_scales_the_dive_correction(void)
+{
+    s_p2tMod = 100;
+    fwThrottleReset();
+    fwApplyThrottle(-40, FW_NAV_CTL_ALT,
+                    FW_AUTOLAND_STATE_FINAL_APPROACH, s_nowUs);
+    TEST_ASSERT_EQUAL_UINT16(1360, fwThrottleUs());
+
+    s_p2tMod = 200;
+    fwThrottleReset();
+    fwApplyThrottle(-40, FW_NAV_CTL_ALT,
+                    FW_AUTOLAND_STATE_FINAL_APPROACH, s_nowUs);
+    TEST_ASSERT_EQUAL_UINT16(1320, fwThrottleUs());
+
+    s_p2tMod = 400;
+    fwThrottleReset();
+    fwApplyThrottle(-40, FW_NAV_CTL_ALT,
+                    FW_AUTOLAND_STATE_FINAL_APPROACH, s_nowUs);
+    TEST_ASSERT_EQUAL_UINT16(1240, fwThrottleUs());
+
+    /* The modifier is dive-only and FINAL_APPROACH-only. */
+    s_p2tMod = 400;
+    fwThrottleReset();
+    fwApplyThrottle(40, FW_NAV_CTL_ALT,
+                    FW_AUTOLAND_STATE_FINAL_APPROACH, s_nowUs);
+    TEST_ASSERT_EQUAL_UINT16(1440, fwThrottleUs());
+
+    fwThrottleReset();
+    fwApplyThrottle(-40, FW_NAV_CTL_ALT, FW_AUTOLAND_STATE_BASE_LEG,
+                    s_nowUs);
+    TEST_ASSERT_EQUAL_UINT16(1360, fwThrottleUs());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -125,5 +176,7 @@ int main(void)
     RUN_TEST(test_pitch_inside_the_deadband_uses_the_filtered_pitch);
     RUN_TEST(test_land_clamps_positive_pitch_correction_to_zero);
     RUN_TEST(test_min_speed_boost_raises_throttle_to_the_max_band);
+    RUN_TEST(test_glide_and_flare_force_the_idle_pulse);
+    RUN_TEST(test_final_approach_scales_the_dive_correction);
     return UNITY_END();
 }

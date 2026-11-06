@@ -3269,7 +3269,7 @@ static void test_get_all_parameters(void)
     expectedAppendParamLine("nav_fw_pos_hdg_d", 0);
     expectedAppendGetRange("0", "255");
     expectedAppendParamLine("nav_fw_pos_hdg_pidsum_limit", 350);
-    expectedAppendGetRange("0", "1000");
+    expectedAppendGetRange("100", "1000");
     expectedAppendParamLine("nav_fw_wp_tracking_accuracy", 0);
     expectedAppendGetRange("0", "10");
     expectedAppendParamLine("nav_fw_wp_tracking_max_angle", 60);
@@ -4120,7 +4120,7 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("nav_fw_pos_hdg_p = 30 0 255\r\n");
     expectedAppend("nav_fw_pos_hdg_i = 2 0 255\r\n");
     expectedAppend("nav_fw_pos_hdg_d = 0 0 255\r\n");
-    expectedAppend("nav_fw_pos_hdg_pidsum_limit = 350 0 1000\r\n");
+    expectedAppend("nav_fw_pos_hdg_pidsum_limit = 350 100 1000\r\n");
     expectedAppend("nav_fw_wp_tracking_accuracy = 0 0 10\r\n");
     expectedAppend("nav_fw_wp_tracking_max_angle = 60 30 80\r\n");
     expectedAppend("nav_fw_wp_turn_smoothing = 0 0 2\r\n");

@@ -119,6 +119,13 @@ failsafeVerdict_t failsafeUpdate(const rcChannels_t *rc,
 /* Last state latched by failsafeUpdate(); OK before the first update. */
 failsafeState_t failsafeGetState(void);
 
+/*
+ * iNav flight/failsafe.c:327-341 failsafeCheckStickMotion().  NULL or missing
+ * roll/pitch/yaw channels read as no motion.  A zero threshold disables the
+ * check (always moving), exactly like iNav.
+ */
+bool failsafeSticksMoving(const rcChannels_t *rc);
+
 /* True when the request asks the output layer to fail safe: RC lost or a
  * navigation fault. IMU health is advisory only. */
 bool failsafeRequestActive(const failsafeRequest_t *request);

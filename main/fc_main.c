@@ -739,7 +739,8 @@ static void controlSlot(void *arg)
             s_emergencyFromFailsafe = true;
         }
     } else if (s_emergencyFromFailsafe &&
-               verdict.state != FAILSAFE_STATE_FAILSAFE) {
+               verdict.state != FAILSAFE_STATE_FAILSAFE &&
+               failsafeSticksMoving(rc)) {
         navEmergencyLandingAbort();
         s_emergencyFromFailsafe = false;
     }
@@ -1176,7 +1177,12 @@ static void housekeepingSlot(void *arg)
                 if (navAutolandLandThrottle()) {
                     navFlags |= FW_NAV_CTL_LAND;
                 }
-                fwApplyThrottle(fwPitchDdeg, navFlags, fwNowUs);
+                if (navAutolandThrottleIdleLatched()) {
+                    fwThrottleForceIdle();
+                } else {
+                    fwApplyThrottle(fwPitchDdeg, navFlags,
+                                    navAutolandSubState(), fwNowUs);
+                }
                 s_navSetpoint.axis[3] = fcUsToQ15(fwThrottleUs());
                 if (s_navSetpoint.pitchDeg == 0) {
                     s_navSetpoint.pitchDeg =

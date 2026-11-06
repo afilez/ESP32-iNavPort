@@ -47,6 +47,7 @@ static int32_t s_lastHeadingCdeg;
 static bool s_haveHeading;
 static bool s_autolandActive;
 static fwAutolandOutput_t s_autolandOutput;
+static bool s_autolandIdleLatched;
 
 static bool s_emergencyActive;
 static navEmergencyLandingState_t s_emergencyState;
@@ -202,7 +203,7 @@ static int32_t navTargetHeading(const position_t *pos)
 static int32_t navCurrentHeading(const gnssFix_t *fix,
                                  const attitudeSnapshot_t *att)
 {
-    if (fix->speedCms >= NAV_LOW_SPEED_CMS) {
+    if (fix != NULL && fix->speedCms >= NAV_LOW_SPEED_CMS) {
         return navNormalizeCdeg(fix->courseCdeg);
     }
     return navNormalizeCdeg(att->yawCentideg);
@@ -245,6 +246,7 @@ static bool navTryStartAutoland(const position_t *pos,
     fwAutolandStart(landNorthCm, landEastCm, active->alt,
                     FW_AUTOLAND_MISSION_APPROACH_BASE, landAltAgl,
                     approachAltAgl, nowMs);
+    s_autolandIdleLatched = false;
     s_autolandActive = true;
     return true;
 }
@@ -268,10 +270,12 @@ static void navRunAutoland(const position_t *pos, uint32_t nowMs)
                              &s_autolandOutput);
     if (stage == FW_AUTOLAND_STAGE_ABORT) {
         s_autolandActive = false;
+        s_autolandIdleLatched = false;
         fwAutolandReset();
         navEnterRth();
     } else if (stage == FW_AUTOLAND_STAGE_FINISHED ||
                stage == FW_AUTOLAND_STAGE_NONE) {
+        s_autolandIdleLatched = s_autolandOutput.throttleIdle;
         s_autolandActive = false;
         fwAutolandReset();
         navEnterLoiter(&s_home);
@@ -363,7 +367,11 @@ static void navBuildEmergencyOutput(const position_t *pos, const gnssFix_t *fix,
                                      altBaroClimbCms());
         out->pitchDeg = (q16_t)((int64_t)pitchDdeg * Q16_ONE / 10);
     } else {
-        int32_t pitchDdeg = navParamOr("failsafe_fw_pitch_angle", 100);
+        /*
+         * settings.yaml:1046-1050: failsafe_fw_pitch_angle is positive-dive
+         * ("Negative values = climb"); pitchDeg is positive-up.
+         */
+        int32_t pitchDdeg = -navParamOr("failsafe_fw_pitch_angle", 100);
 
         fwAltitudeSetEmergencyActive(false);
         out->pitchDeg = (q16_t)((int64_t)pitchDdeg * Q16_ONE / 10);
@@ -433,6 +441,7 @@ bool navInit(void)
     s_haveHeading = false;
     s_autolandActive = false;
     memset(&s_autolandOutput, 0, sizeof(s_autolandOutput));
+    s_autolandIdleLatched = false;
     s_emergencyActive = false;
     s_emergencyState = NAV_STATE_EMERGENCY_LANDING_INITIALIZE;
     s_landingDetected = false;
@@ -466,6 +475,7 @@ bool navSetMode(navState_t mode)
     s_mode = mode;
     if (mode != previousMode) {
         s_autolandActive = false;
+        s_autolandIdleLatched = false;
         fwAutolandReset();
     }
     s_lossActive = false;
@@ -514,12 +524,35 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
 
     (void)baro;
 
+    nowMs = platformMillis();
+
+    /*
+     * iNav's applyFixedWingEmergencyLandingController() still produces the
+     * failsafe attitude when the position/altitude estimate is unusable
+     * (navigation_fixedwing.c:783-811).  Keep that output on GNSS loss
+     * instead of returning before the emergency state is evaluated.
+     */
+    if (s_emergencyActive && att != NULL && att->valid) {
+        if (fix != NULL) {
+            positionUpdate(fix);
+            if (!fix->valid &&
+                (uint32_t)(nowMs - fix->timestampMs) > NAV_GNSS_LOSS_MS) {
+                navHandleLoss(nowMs);
+            }
+        } else {
+            positionUpdate(NULL);
+        }
+        pos = positionGet();
+        navEmergencyStep(pos, fix);
+        navBuildEmergencyOutput(pos, fix, att, out);
+        return;
+    }
+
     if (fix == NULL) {
         positionUpdate(NULL);
         return;
     }
 
-    nowMs = platformMillis();
     ageMs = (uint32_t)(nowMs - fix->timestampMs);
 
     if (!fix->valid) {
@@ -543,11 +576,6 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
         return;
     }
     if (att == NULL || !att->valid) {
-        return;
-    }
-    if (s_emergencyActive) {
-        navEmergencyStep(pos, fix);
-        navBuildEmergencyOutput(pos, fix, att, out);
         return;
     }
     if (s_mode == NAV_MANUAL) {
@@ -603,6 +631,7 @@ bool navLoadWaypoints(const waypoint_t *list, uint8_t count)
     s_lossActive = false;
     s_lossStartMs = 0U;
     s_autolandActive = false;
+    s_autolandIdleLatched = false;
     fwAutolandReset();
 
     if (count == 0U && s_mode == NAV_WP) {
@@ -614,6 +643,17 @@ bool navLoadWaypoints(const waypoint_t *list, uint8_t count)
 fwAutolandStage_t navAutolandGetStage(void)
 {
     return fwAutolandStage();
+}
+
+fwAutolandState_t navAutolandSubState(void)
+{
+    return s_autolandActive ? s_autolandOutput.subState
+                            : FW_AUTOLAND_STATE_IDLE;
+}
+
+bool navAutolandThrottleIdleLatched(void)
+{
+    return s_autolandIdleLatched;
 }
 
 bool navAutolandAltitudeTarget(int32_t *targetAltCm, bool *holdCurrent)
@@ -669,6 +709,7 @@ void navEmergencyLandingRequest(void)
     s_landingDetected = false;
     s_emergencyHoldSet = false;
     s_autolandActive = false;
+    s_autolandIdleLatched = false;
     fwAutolandReset();
     fwPositionReset();
     fwAltitudeReset();

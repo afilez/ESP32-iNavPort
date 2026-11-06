@@ -549,7 +549,7 @@ const paramDefault_t g_paramDefaults[] = {
     { "nav_fw_pos_hdg_p",              PARAM_DEF_U8, 30, 0, 255, "-" },
     { "nav_fw_pos_hdg_i",              PARAM_DEF_U8, 2, 0, 255, "-" },
     { "nav_fw_pos_hdg_d",              PARAM_DEF_U8, 0, 0, 255, "-" },
-    { "nav_fw_pos_hdg_pidsum_limit",   PARAM_DEF_U16, 350, 0, 1000, "-" },
+    { "nav_fw_pos_hdg_pidsum_limit",   PARAM_DEF_U16, 350, 100, 1000, "-" },
     { "nav_fw_wp_tracking_accuracy",   PARAM_DEF_U8, 0, 0, 10, "m" },
     { "nav_fw_wp_tracking_max_angle",  PARAM_DEF_U8, 60, 30, 80, "deg" },
     { "nav_fw_wp_turn_smoothing",      PARAM_DEF_U8, 0, 0, 2, "-" },

@@ -11,7 +11,7 @@ cd "$ROOT" || exit 2
 
 REGISTER=${1:-docs/fc/port-deviations.md}
 TABLE=${2:-}
-GROUP_LIST="fw nav_fw nav_fw_land nav_land nav_fw_launch"
+GROUP_LIST="fw nav_fw nav_fw_land nav_land nav_emerg nav_auto_disarm nav_fw_launch"
 
 gaps=0
 gap() {

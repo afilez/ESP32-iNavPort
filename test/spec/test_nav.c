@@ -357,6 +357,23 @@ static void test_mode_transitions(void)
     TEST_ASSERT_EQUAL_INT(NAV_MANUAL, navGetMode());
 }
 
+static void test_emergency_fallback_runs_without_a_fix(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+
+    makeAttitude(&att, 9000, true);
+    navEmergencyLandingRequest();
+    navUpdate(NULL, &att, NULL, &out);
+
+    TEST_ASSERT_TRUE(out.valid);
+    TEST_ASSERT_EQUAL_INT(NAV_STATE_EMERGENCY_LANDING_IN_PROGRESS,
+                          navEmergencyLandingGetState());
+    TEST_ASSERT_EQUAL_INT32(-20 * Q16_ONE, out.rollDeg);
+    TEST_ASSERT_EQUAL_INT32(-45 * Q16_ONE, out.yawRateDps);
+    TEST_ASSERT_EQUAL_INT32(-10 * Q16_ONE, out.pitchDeg);
+}
+
 static void test_emergency_landing_event_sequence(void)
 {
     attitudeSnapshot_t att;
@@ -400,6 +417,7 @@ int main(void)
     RUN_TEST(test_gnss_loss_timeout_and_recovery);
     RUN_TEST(test_waypoint_load_rejects_overflow);
     RUN_TEST(test_mode_transitions);
+    RUN_TEST(test_emergency_fallback_runs_without_a_fix);
     RUN_TEST(test_emergency_landing_event_sequence);
     return UNITY_END();
 }

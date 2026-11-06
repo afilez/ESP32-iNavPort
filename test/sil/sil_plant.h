@@ -43,6 +43,17 @@
 #define SIL_PLANT_SPEED_MAX_CMS 2800
 
 /*
+ * Unpowered sink below the powered level-flight throttle.  iNav's GLIDE/FLARE
+ * force motor idle, so a pitch-only climb model cannot descend at
+ * glidePitch == 0; this adds the thrust/gravity coupling the audit (F1)
+ * requires.  The reference is the 1400 us nav cruise command (400 permille),
+ * so en-route/approach flight is unchanged and only idle flight sinks.
+ * Test-only.
+ */
+#define SIL_PLANT_SINK_REF_PERMILLE 400
+#define SIL_PLANT_IDLE_SINK_CMS 80
+
+/*
  * Trimmed cruise.  A fixed-wing cannot start at the minimum airspeed with the
  * throttle at idle, so a closed-loop scenario starts from this equilibrium.
  * Starting anywhere else would inject the first throttle command's whole
