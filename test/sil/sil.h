@@ -55,6 +55,10 @@ typedef struct {
      * waypoint action is LAND and sets the approach fixture in
      * silHostConfigure(). */
     bool requireAutolandTouchdown;
+    /* P10: request an emergency landing and require the iNav FINISHED
+     * state.  The trigger is the same activateForcedEmergLanding() event
+     * failsafe landing uses. */
+    bool requireEmergencyLanding;
 } silScenario_t;
 
 typedef enum {
@@ -79,7 +83,8 @@ typedef enum {
     SIL_FAIL_MANUAL_STICK,
     SIL_FAIL_MODE_TABLE,
     SIL_FAIL_ANGLE_TRACKING,
-    SIL_FAIL_AUTOLAND_TOUCHDOWN
+    SIL_FAIL_AUTOLAND_TOUCHDOWN,
+    SIL_FAIL_EMERGENCY_LANDING
 } silFailure_t;
 
 typedef struct {

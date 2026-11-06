@@ -216,6 +216,8 @@ static const paramInavIndex_t s_inavIndex[] = {
     {852u, "nav_land_maxalt_vspd"},
     {853u, "nav_land_slowdown_minalt"},
     {854u, "nav_land_slowdown_maxalt"},
+    {855u, "nav_emerg_landing_speed"},
+    {856u, "nav_auto_disarm_delay"},
 };
 
 const char *paramNameFromInavIndex(uint16_t index)

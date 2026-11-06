@@ -94,6 +94,7 @@ idf_component_register(
         "nav/alt_hold.c"
         "nav/fw_altitude.c"
         "nav/fw_autoland.c"
+        "nav/fw_emergency.c"
         "nav/fw_position.c"
         "nav/fw_throttle.c"
         "nav/wind_estimator.c"

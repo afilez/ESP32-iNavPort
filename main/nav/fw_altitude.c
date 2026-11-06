@@ -20,6 +20,7 @@ static q16_t s_lastError;
 static q16_t s_dFilter;
 static q16_t s_pitchFilter;
 static bool s_haveLast;
+static bool s_emergencyActive;
 
 static int32_t paramOr(const char *name, int32_t fallback)
 {
@@ -95,6 +96,11 @@ void fwAltitudeReset(void)
     s_haveLast = false;
 }
 
+void fwAltitudeSetEmergencyActive(bool active)
+{
+    s_emergencyActive = active;
+}
+
 void fwAltitudeSetClimbRate(int32_t desiredClimbCms, int32_t targetAltCm,
                             fwAltMode_e mode)
 {
@@ -145,6 +151,10 @@ int16_t fwAltitudeUpdate(uint32_t dtUs, int32_t currentAltCm,
 
     maxAuto = (q16_t)((int64_t)paramOr("nav_fw_auto_climb_rate", 500) *
                       Q16_ONE);
+    if (s_emergencyActive) {
+        maxAuto = (q16_t)((int64_t)paramOr("nav_emerg_landing_speed", 500) *
+                          Q16_ONE);
+    }
     if (s_mode == FW_ALT_CONSTANT) {
         desired = satQ16((int64_t)s_demandCms * Q16_ONE);
         desired = clampQ16(desired, (q16_t)-maxAuto, maxAuto);
@@ -166,6 +176,9 @@ int16_t fwAltitudeUpdate(uint32_t dtUs, int32_t currentAltCm,
         desired = satQ16((int64_t)paramOr("nav_fw_alt_control_response", 20) *
                          error / 100);
         desired = clampQ16(desired, (q16_t)-maxAuto, maxAuto);
+        if (s_emergencyActive && (s_targetAltCm - currentAltCm) > -50) {
+            desired = (q16_t)(-100 * Q16_ONE);
+        }
     }
     s_desiredClimbCms = desired;
 

@@ -22,6 +22,13 @@ typedef enum {
 
 void fwAltitudeReset(void);
 
+/*
+ * iNav getDesiredClimbRate() emergency-landing branch: the auto climb limit
+ * becomes nav_emerg_landing_speed and, within 50 cm of the target, the demand
+ * is -100 cm/s.  Set by the P10 emergency controller only.
+ */
+void fwAltitudeSetEmergencyActive(bool active);
+
 /* Same inputs as updateClimbRateToAltitudeController().  desiredClimbCms is
  * signed (positive climb), targetAltCm is plain centimetres. */
 void fwAltitudeSetClimbRate(int32_t desiredClimbCms, int32_t targetAltCm,

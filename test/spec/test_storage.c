@@ -201,8 +201,8 @@ static size_t paramRow(const char *name)
 
 /*
  * Rewrite the current-layout legacy segment as the v25 table: drop the 36
- * rows appended before 8.4, the 44 8.4 rows and the six 10.1 nav_land rows
- * (86 total), reinsert the twelve removed pid_* rows at 22..33 with their v25
+ * rows appended before 8.4, the 44 8.4 rows, the six 10.1 nav_land rows and
+ * the two 10.2 emergency-landing rows (88 total), reinsert the twelve removed pid_* rows at 22..33 with their v25
  * defaults, and move the PG block region by the length delta.
  */
 static void convertBlobToV25Params(uint8_t *blob, size_t *length)
@@ -213,7 +213,7 @@ static void convertBlobToV25Params(uint8_t *blob, size_t *length)
     const size_t legacyOffset = BLOB_HEADER_SIZE + 2u;
     uint16_t legacyLength = readU16(blob + BLOB_HEADER_SIZE);
     size_t oldParamBytes = (size_t)paramCount() * 4u;
-    size_t v25Count = (size_t)paramCount() - 86u + 12u;
+    size_t v25Count = (size_t)paramCount() - 88u + 12u;
     size_t newParamBytes = v25Count * 4u;
     size_t fixedBytes;
     size_t newLegacyLength;

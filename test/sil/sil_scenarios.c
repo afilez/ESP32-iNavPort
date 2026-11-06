@@ -178,6 +178,15 @@ static const silScenarioEntry_t s_scenarios[] = {
           1U, s_navAutolandWaypoints, 0, false, false, false, false,
           SIL_MODE_CLOSED_LOOP, false, false, 0U, true },
         true, SIL_FAIL_NONE
+    },
+    {
+        { "nav_emergency", 70000U,
+          NULL,
+          SIL_PATH("nav_emergency", "gnss"),
+          SIL_PATH("nav_emergency", "rc"),
+          0U, NULL, 0, false, false, false, false,
+          SIL_MODE_CLOSED_LOOP, false, false, 0U, false, true },
+        true, SIL_FAIL_NONE
     }
 };
 

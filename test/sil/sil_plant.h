@@ -80,6 +80,9 @@ typedef struct {
     int32_t pitchRateCdegS;
     int32_t yawRateCdegS;
     int32_t forwardAccelCms2;
+    /* Test-only ground contact: once set, attitude and speed are frozen so a
+     * landing detector can observe a stationary aircraft. */
+    bool onGround;
 } silPlantState_t;
 
 void silPlantInit(silPlantState_t *plant, int32_t latE7, int32_t lonE7,

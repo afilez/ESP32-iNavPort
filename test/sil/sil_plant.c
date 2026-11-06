@@ -181,6 +181,19 @@ void silPlantStep(silPlantState_t *plant, int16_t rollSpCdeg,
     if (plant == NULL || dtMs == 0U) {
         return;
     }
+    if (plant->onGround) {
+        plant->altF = 0.0f;
+        plant->altCm = 0;
+        plant->airspeedF = 0.0f;
+        plant->airspeedCms = 0;
+        plant->speedCms = 0;
+        plant->climbCms = 0;
+        plant->rollRateCdegS = 0;
+        plant->pitchRateCdegS = 0;
+        plant->yawRateCdegS = 0;
+        plant->forwardAccelCms2 = 0;
+        return;
+    }
     dtS = (float)dtMs / 1000.0f;
     if (throttlePermille < 0) {
         throttlePermille = 0;
@@ -250,6 +263,13 @@ void silPlantStep(silPlantState_t *plant, int16_t rollSpCdeg,
     plant->northF += groundSpeed * cosf(yawRad) * dtS;
     plant->eastF += groundSpeed * sinf(yawRad) * dtS;
     plant->altF += (float)plant->climbCms * dtS;
+    if (!plant->onGround && plant->altF <= 0.0f && plant->climbCms < 0) {
+        plant->onGround = true;
+        plant->altF = 0.0f;
+        plant->airspeedF = 0.0f;
+        plant->climbCms = 0;
+        groundSpeed = 0.0f;
+    }
 
     plant->rollCdeg = (int32_t)lroundf(plant->rollF);
     plant->pitchCdeg = (int32_t)lroundf(plant->pitchF);

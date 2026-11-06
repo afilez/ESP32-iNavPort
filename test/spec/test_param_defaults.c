@@ -331,7 +331,9 @@ static void test_v1_values(void)
         } else if (strcmp(p->name, "nav_land_minalt_vspd") == 0 ||
                    strcmp(p->name, "nav_land_maxalt_vspd") == 0 ||
                    strcmp(p->name, "nav_land_slowdown_minalt") == 0 ||
-                   strcmp(p->name, "nav_land_slowdown_maxalt") == 0) {
+                   strcmp(p->name, "nav_land_slowdown_maxalt") == 0 ||
+                   strcmp(p->name, "nav_emerg_landing_speed") == 0 ||
+                   strcmp(p->name, "nav_auto_disarm_delay") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);

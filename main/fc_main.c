@@ -41,6 +41,7 @@
 #include "led/status_led.h"
 #include "nav/alt_hold.h"
 #include "nav/fw_altitude.h"
+#include "nav/fw_emergency.h"
 #include "nav/fw_throttle.h"
 #include "nav/gnss_uart.h"
 #include "nav/nav.h"
@@ -138,6 +139,8 @@ static bool s_batteryHaveLastUs;
 static controlSetpoint_t s_navSetpoint;
 static bool s_navOutputValid;
 static altitudeHold_t s_altHold;
+static fwLandingDetector_t s_landingDetector;
+static bool s_emergencyFromFailsafe;
 static q16_t s_altThrottle;
 
 static q16_t fcClimbToPitch(q16_t climbQ16)
@@ -723,6 +726,19 @@ static void controlSlot(void *arg)
     mode = controlGetMode();
     verdict = failsafeUpdate(rc, nowMs, s_imuValid, s_imuLastMs,
                              mode == OUTPUT_MODE_NAV && navFault);
+    if (STATE(AIRPLANE) && verdict.state == FAILSAFE_STATE_FAILSAFE &&
+        s_failsafeConfig.failsafe_procedure ==
+            FAILSAFE_PROCEDURE_AUTO_LANDING &&
+        navAutolandGetStage() == FW_AUTOLAND_STAGE_NONE) {
+        if (!navEmergencyLandingActive()) {
+            navEmergencyLandingRequest();
+            s_emergencyFromFailsafe = true;
+        }
+    } else if (s_emergencyFromFailsafe &&
+               verdict.state != FAILSAFE_STATE_FAILSAFE) {
+        navEmergencyLandingAbort();
+        s_emergencyFromFailsafe = false;
+    }
     if (attitudeGetSnapshot(&attitude)) {
         attitudePtr = &attitude;
     }
@@ -852,6 +868,66 @@ static void telemetrySlot(void *arg)
 static uint32_t s_fwAltLastUs;
 static bool s_fwAltHaveLast;
 
+static int32_t fcParamOr(const char *name, int32_t fallback)
+{
+    int32_t value;
+
+    if (paramGet(name, &value)) {
+        return value;
+    }
+    return fallback;
+}
+
+static int32_t fcAverageAbsGyroDps(void)
+{
+    int32_t sum;
+
+    if (!s_imuValid) {
+        return 0;
+    }
+    sum = s_imu.gx < 0 ? -s_imu.gx : s_imu.gx;
+    sum += s_imu.gy < 0 ? -s_imu.gy : s_imu.gy;
+    sum += s_imu.gz < 0 ? -s_imu.gz : s_imu.gz;
+    return (sum / 3) * 2000 / 32768;
+}
+
+/*
+ * iNav isFixedWingLandingDetected() source mapping: baro climb for vel.z,
+ * GNSS ground speed for velXY, the attitude snapshot for the roll/pitch
+ * datums and the IMU body rate for averageAbsGyroRates().
+ */
+static bool fcUpdateLandingDetector(const attitudeSnapshot_t *att)
+{
+    fwLandingDetectorInput_t in;
+    const position_t *pos = positionGet();
+    bool emergency = navEmergencyLandingActive();
+    bool autoland = navAutolandGetStage() != FW_AUTOLAND_STAGE_NONE;
+
+    if (!emergency && !autoland) {
+        fwLandingDetectorReset(&s_landingDetector);
+        return false;
+    }
+
+    memset(&in, 0, sizeof(in));
+    in.controlLand = navAutolandLandThrottle();
+    in.controlEmerg = emergency;
+    in.failsafeMode = failsafeGetState() == FAILSAFE_STATE_FAILSAFE;
+    in.navFwAutoland = autoland;
+    in.navigationControllingThrottle =
+        navGetMode() != NAV_MANUAL || emergency || autoland;
+    in.altVelInvalid = !altBaroClimbValid();
+    in.velDownCms = (int32_t)(altBaroClimbCms() / Q16_ONE);
+    in.velXyCms = (pos != NULL && pos->valid) ? pos->groundSpeedCms : INT32_MAX;
+    in.gyroRateDps = fcAverageAbsGyroDps();
+    in.rollDdeg = (att != NULL && att->valid) ? att->rollCentideg / 10 : 0;
+    in.pitchDdeg = (att != NULL && att->valid) ? att->pitchCentideg / 10 : 0;
+    in.detectSensitivity =
+        (uint8_t)fcParamOr("nav_land_detect_sensitivity", 5);
+    in.autoDisarmDelayMs = (uint16_t)fcParamOr("nav_auto_disarm_delay", 1000);
+    in.nowMs = platformMillis();
+    return fwLandingDetectorUpdate(&s_landingDetector, &in);
+}
+
 static void housekeepingSlot(void *arg)
 {
     uint8_t gnssBuf[FC_GNSS_CHUNK_SIZE];
@@ -884,6 +960,8 @@ static void housekeepingSlot(void *arg)
         attitudePtr = &attitude;
     }
     windEstimatorUpdate(platformMillis(), haveFix ? &fix : NULL, attitudePtr);
+    navEmergencyLandingSetLandingDetected(
+        fcUpdateLandingDetector(attitudePtr));
     navUpdate(haveFix ? &fix : NULL, attitudePtr, baroPtr, &s_navSetpoint);
     s_navOutputValid = s_navSetpoint.valid;
 #if defined(SIL_HOST)
@@ -897,8 +975,13 @@ static void housekeepingSlot(void *arg)
     {
         int16_t fwPitchDdeg = 0;
         uint32_t fwNowUs = 0;
+        bool emergency = navEmergencyLandingActive();
 
-        if (s_navOutputValid && STATE(AIRPLANE)) {
+        if (!emergency) {
+            fwAltitudeSetEmergencyActive(false);
+        }
+
+        if (s_navOutputValid && STATE(AIRPLANE) && !emergency) {
             uint32_t dtUs;
             int32_t autolandAltCm;
             int16_t autolandPitchDdeg;
@@ -930,7 +1013,7 @@ static void housekeepingSlot(void *arg)
         }
 
         if (s_navOutputValid) {
-            if (STATE(AIRPLANE)) {
+            if (STATE(AIRPLANE) && !emergency) {
                 uint16_t navFlags = FW_NAV_CTL_ALT;
 
                 if (navGetMode() != NAV_MANUAL) {
@@ -945,7 +1028,7 @@ static void housekeepingSlot(void *arg)
                     s_navSetpoint.pitchDeg =
                         (q16_t)((int32_t)fwPitchDdeg * Q16_ONE / 10);
                 }
-            } else {
+            } else if (!STATE(AIRPLANE)) {
                 s_navSetpoint.axis[3] = fcThrottleToQ15(s_altThrottle);
                 if (s_navSetpoint.pitchDeg == 0) {
                     s_navSetpoint.pitchDeg = fcClimbToPitch(s_altHold.climbCmd);
@@ -1128,6 +1211,8 @@ void fcMain(void)
     silHostConfigure();
 #endif
     altitudeInit(&s_altHold, 0);
+    fwLandingDetectorReset(&s_landingDetector);
+    s_emergencyFromFailsafe = false;
     if (!fcBridgeInit()) {
         FC_LOG_ERROR("Bridge init failed\n");
     }

@@ -454,6 +454,9 @@ void silHostConfigure(void)
 
     configureTestModeTable();
 
+    if (s_scenario != NULL && s_scenario->requireEmergencyLanding) {
+        navEmergencyLandingRequest();
+    }
     if (s_scenario == NULL || s_scenario->waypointCount == 0U) {
         return;
     }
@@ -1500,7 +1503,8 @@ static void evaluate(void)
      * Autoland deliberately flies an aggressive approach and a flare; the
      * generic steady-flight limits apply to the en-route scenarios only.
      */
-    if (!s_scenario->requireAutolandTouchdown) {
+    if (!s_scenario->requireAutolandTouchdown &&
+        !s_scenario->requireEmergencyLanding) {
         if (s_peakError > SIL_PEAK_LIMIT_CDEG) {
             setFailure(s_result, SIL_FAIL_PEAK_ATTITUDE,
                        "peak attitude error exceeds 5 deg");
@@ -1567,7 +1571,8 @@ static void evaluate(void)
         setFailure(s_result, SIL_FAIL_RTH_DISTANCE,
                    "RTH distance exceeds 15 m");
     }
-    if (!s_scenario->requireAutolandTouchdown && s_altSeen &&
+    if (!s_scenario->requireAutolandTouchdown &&
+        !s_scenario->requireEmergencyLanding && s_altSeen &&
         s_altErrorMaxMm > SIL_ALT_LIMIT_MM) {
         setFailure(s_result, SIL_FAIL_ALTITUDE,
                    "altitude error exceeds 5 m");
@@ -1594,6 +1599,15 @@ static void evaluate(void)
                 setFailure(s_result, SIL_FAIL_AUTOLAND_TOUCHDOWN,
                            "touchdown outside the approach corridor");
             }
+        }
+    }
+
+    if (s_scenario->requireEmergencyLanding) {
+        if (!navEmergencyLandingActive() ||
+            navEmergencyLandingGetState() !=
+                NAV_STATE_EMERGENCY_LANDING_FINISHED) {
+            setFailure(s_result, SIL_FAIL_EMERGENCY_LANDING,
+                       "emergency landing did not reach FINISHED");
         }
     }
 

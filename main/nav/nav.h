@@ -46,6 +46,16 @@ typedef enum {
     NAV_LOITER
 } navState_t;
 
+/*
+ * iNav 8.0 navigation_private.h:280-282, exact names and order.  The three
+ * states are only meaningful while navEmergencyLandingActive() is true.
+ */
+typedef enum {
+    NAV_STATE_EMERGENCY_LANDING_INITIALIZE = 0,
+    NAV_STATE_EMERGENCY_LANDING_IN_PROGRESS,
+    NAV_STATE_EMERGENCY_LANDING_FINISHED
+} navEmergencyLandingState_t;
+
 bool navInit(void);
 
 /*
@@ -88,3 +98,15 @@ bool navAutolandPitchOverride(int16_t *pitchDdeg);
 bool navAutolandLandThrottle(void);
 int32_t navAutolandLandingDirectionCdeg(void);
 int32_t navAutolandApproachLengthCm(void);
+
+/*
+ * P10 emergency landing, iNav's activateForcedEmergLanding() /
+ * abortForcedEmergLanding() external event pair.  Request enters the iNav
+ * INITIALIZE state; the FSM advances to IN_PROGRESS on the next navigation
+ * step and to FINISHED on the STATE(LANDING_DETECTED) event.
+ */
+void navEmergencyLandingRequest(void);
+void navEmergencyLandingAbort(void);
+bool navEmergencyLandingActive(void);
+navEmergencyLandingState_t navEmergencyLandingGetState(void);
+void navEmergencyLandingSetLandingDetected(bool detected);

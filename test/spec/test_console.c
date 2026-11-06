@@ -618,6 +618,8 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("nav_land_maxalt_vspd", 200);
     expectedAppendSetLine("nav_land_slowdown_minalt", 500);
     expectedAppendSetLine("nav_land_slowdown_maxalt", 2000);
+    expectedAppendSetLine("nav_emerg_landing_speed", 500);
+    expectedAppendSetLine("nav_auto_disarm_delay", 1000);
 }
 
 /*
@@ -3345,6 +3347,10 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("50", "1000");
     expectedAppendParamLine("nav_land_slowdown_maxalt", 2000);
     expectedAppendGetRange("500", "4000");
+    expectedAppendParamLine("nav_emerg_landing_speed", 500);
+    expectedAppendGetRange("100", "2000");
+    expectedAppendParamLine("nav_auto_disarm_delay", 1000);
+    expectedAppendGetRange("100", "10000");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3939,6 +3945,8 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("nav_land_maxalt_vspd", 200);
     expectedAppendParamLine("nav_land_slowdown_minalt", 500);
     expectedAppendParamLine("nav_land_slowdown_maxalt", 2000);
+    expectedAppendParamLine("nav_emerg_landing_speed", 500);
+    expectedAppendParamLine("nav_auto_disarm_delay", 1000);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4111,6 +4119,8 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("nav_land_maxalt_vspd = 200 100 2000\r\n");
     expectedAppend("nav_land_slowdown_minalt = 500 50 1000\r\n");
     expectedAppend("nav_land_slowdown_maxalt = 2000 500 4000\r\n");
+    expectedAppend("nav_emerg_landing_speed = 500 100 2000\r\n");
+    expectedAppend("nav_auto_disarm_delay = 1000 100 10000\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4692,6 +4702,8 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("nav_land_maxalt_vspd", 200);
     expectedAppendSetLine("nav_land_slowdown_minalt", 500);
     expectedAppendSetLine("nav_land_slowdown_maxalt", 2000);
+    expectedAppendSetLine("nav_emerg_landing_speed", 500);
+    expectedAppendSetLine("nav_auto_disarm_delay", 1000);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();

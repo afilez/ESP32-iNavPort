@@ -590,6 +590,8 @@ const paramDefault_t g_paramDefaults[] = {
     { "nav_land_maxalt_vspd",          PARAM_DEF_U16, 200, 100, 2000, "cm/s" },
     { "nav_land_slowdown_minalt",      PARAM_DEF_U16, 500, 50, 1000, "cm" },
     { "nav_land_slowdown_maxalt",      PARAM_DEF_U16, 2000, 500, 4000, "cm" },
+    { "nav_emerg_landing_speed",       PARAM_DEF_U16, 500, 100, 2000, "cm/s" },
+    { "nav_auto_disarm_delay",         PARAM_DEF_U16, 1000, 100, 10000, "ms" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

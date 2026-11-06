@@ -1877,3 +1877,73 @@ sample, not the ground.
   of `tools/check_deviations.sh`.
 - `tools/param_inav_index_check.py --group nav_land` and `--group nav_fw_land`
   are clean.  `nav_land` is complete, so 10.3 no longer needs new settings.
+
+## [10.2] Fixed-wing emergency landing
+
+`main/nav/fw_emergency.{c,h}` ports `isFixedWingLandingDetected()`
+(`navigation_fixedwing.c:720-775`).  The iNav function-static state is the
+caller-owned `fwLandingDetector_t`; the inputs are supplied by `fc_main` from
+the project's existing sources: `altBaroClimbCms()` for `vel.z`,
+`position_t.groundSpeedCms` for `actualState.velXY`, the attitude snapshot for
+the roll/pitch datums and the calibrated `s_imu` (2000/32768 counts per dps)
+for `averageAbsGyroRates()`.  The sensitivity division is kept as an integer
+cross-product (`x * 5 < limit * setting`), so each iNav boundary is exact.
+
+`nav.h` adds the three persistent states with the exact
+`navigation_private.h:280-282` names and order, and `nav.c` owns the FSM:
+`navEmergencyLandingRequest()` enters INITIALIZE, the next 10 Hz step captures
+the hold point and resets the controllers, then IN_PROGRESS, and
+`STATE(LANDING_DETECTED)` moves it to FINISHED.  Request/Abort mirror iNav's
+`activateForcedEmergLanding()` / `abortForcedEmergLanding()`.
+
+`navBuildEmergencyOutput()` is the port of
+`applyFixedWingEmergencyLandingController()` (`navigation_fixedwing.c:783-811`):
+failsafe throttle, the 8.1 altitude/pitch controller on the
+`2 * nav_emerg_landing_speed` target, the 8.3 position/heading controller with
+the bank clamp, and the failsafe attitude/rate fallbacks when the estimate is
+not usable.  The 8.1 controller gained the iNav `getDesiredClimbRate()`
+emergency branch: the auto climb limit becomes `nav_emerg_landing_speed` and
+within 50 cm of the target the demand is `-100 cm/s`.
+
+The failsafe AUTO_LANDING procedure requests the emergency state (iNav's
+forced-emergency source) and aborts it when the link recovers.
+
+### Settings
+
+The two PG_NAV_CONFIG values the ported functions read were not exposed by
+10.1, so they were added with iNav 8.0 defaults/ranges: `nav_emerg_landing_speed`
+(ordinal 855, 500 cm/s, 100..2000) and `nav_auto_disarm_delay` (ordinal 856,
+1000 ms, 100..10000).  `param_inav_index` is 212 rows and both PG-group-2026
+spans are covered.  `--group nav_fw_land` and `--group nav_land` remain clean;
+10.3 needed no new names.
+
+### Deliberate deviations (recorded)
+
+- iNav runs the detector at 100 Hz; this tree evaluates it in the 10 Hz
+  housekeeping slot.  The thresholds and the 1000/5000 ms safety timer are
+  unchanged.
+- The integration evaluates the detector while emergency or autoland is
+  active.  The full iNav startCondition (NAV_CTL_LAND/EMERG, failsafe,
+  NAV_FW_AUTOLAND, throttle-low) is implemented and unit-tested, but plain
+  manual low-throttle flight does not run it.
+- The project's O4/O5 failsafe output override means nav setpoints do not fly
+  while the RC link is lost.  The failsafe AUTO_LANDING event therefore enters
+  the nav emergency state but actual control resumes only after the link
+  recovers; the SIL drives the same external `activateForcedEmergLanding`
+  event with a live link.  An already-active planned autoland is not
+  pre-empted by the failsafe request, preserving 10.1's acceptance.
+- The SIL plant now freezes attitude and speed at ground contact so the
+  detector can observe a stationary aircraft; this is test-only and not
+  firmware behaviour.
+
+### Tests and gates
+
+- `test_fw_emergency` (5 cases): exact 49/50 cm/s, 99/100 cm/s, 1/2 dps,
+  4/5 deci-degree and 2000/2001 ms boundaries at sensitivity 5, the
+  6000/6001 ms invalid-estimate safety time, and the doubled sensitivity-10
+  thresholds.
+- `test_nav` adds the INITIALIZE -> IN_PROGRESS -> FINISHED event sequence.
+- SIL `nav_emergency`: 70 s closed-loop run from 50 m, reports FINISHED.
+- `tools/target.sh test` 88/88; `tools/sil_run.sh` green;
+  `check_deviations`/`check_fixed`/`check_plan` green; FC_C6_GY87 builds
+  (bin 0x890d0).
