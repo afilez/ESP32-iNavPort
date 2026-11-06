@@ -91,27 +91,20 @@ class TestDeviationRegister(unittest.TestCase):
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
 
     def test_implemented_contributor_runs_the_group_gate(self):
-        # Any implemented contributor runs param_inav_index_check for its
-        # groups.  The group is now complete, so the gate passes; the
-        # incomplete-table case below proves the gate still detects a gap.
-        handle = copy_register_replace(
-            "| nav_fw, nav_fw_land, nav_land | pending |",
-            "| nav_fw, nav_fw_land, nav_land | implemented |",
-        )
-        proc = run(handle)
+        # All P-items are implemented.  The real register therefore runs
+        # param_inav_index_check for every claimed group and passes on the
+        # complete table; the truncated-table case below proves the gate
+        # still detects a gap.
+        proc = run()
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("deviations: OK", proc.stdout)
 
     def test_implemented_contributor_fails_for_incomplete_table(self):
         # A truncated table is a fixture, not a pending real group: removing
-        # one nav_land row must still trip the group gate once P10 is
+        # one nav_land row must still trip the group gate while P10 is
         # implemented.
-        handle = copy_register_replace(
-            "| nav_fw, nav_fw_land, nav_land | pending |",
-            "| nav_fw, nav_fw_land, nav_land | implemented |",
-        )
         table = truncated_param_table("nav_land_detect_sensitivity")
-        proc = run(handle, table)
+        proc = run(REGISTER, table)
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertIn("nav_land", proc.stdout)
 

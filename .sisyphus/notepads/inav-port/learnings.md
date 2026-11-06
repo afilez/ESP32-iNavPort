@@ -2051,3 +2051,26 @@ defaults/ranges (ordinals 831-847, PG group 2026):
 the same names.  The `thr`/`idle_thr` owner is the global parameter instead of
 iNav's battery profile; the values and units are the same concept and the
 deviation is the one recorded for 8.2/8.4.
+
+## [12.3] Final acceptance gate
+
+- `tools/verify.sh` PASS: host ctest (89/89), `check_fixed`, `check_plan`
+  (gaps=0), `IDF build (FC_C6_GY87)`, `IDF build (default)`.
+- `tools/sil_run.sh` green; `tools/param_inav_index_check.py` reports 212
+  unique rows, names known to settings.yaml, round-trip clean.
+- `docs/fc/port-deviations.md`: P1/P3/P9 are alignment rows (`none`) marked
+  implemented; P8/P10/P12 now carry their actual deviations, equivalence
+  tests and setting groups and are marked implemented.  `check_deviations`
+  is OK.
+- P8 records that the 8.4 `nav_fw_pos_*`/`heading_p`/`pos_hdg_*` names are
+  global mirrors while the active gains are the `bank_fw` PID fields; the
+  bank is changed through `pid`/MSP2_PID.  The 8.4 "later tasks must read the
+  globals" rule applies to the P10/P12 settings, not to the P8 PID names.
+- `tools/tests/test_check_deviations.py`: with P10 implemented the real
+  register runs the group gate and passes; the truncated-table fixture
+  (remove `nav_land_detect_sensitivity`) still fails, proving the gate.  The
+  two tests no longer need to flip a pending P10 row.
+- `tools/verify.sh`'s `progress.sh`: strict 34/55 (61.8%), achievable 34/52
+  (65.4%), 3 blocked, 4 not applicable.  The remaining strict gaps are
+  bench/HIL evidence items; flashing is a separate user-approved step.  The
+  plan's 12.3 acceptance itself is met.
