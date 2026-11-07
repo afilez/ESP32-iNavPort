@@ -18,9 +18,14 @@
 #include "uart/uart_config.h"
 
 typedef struct {
-    uint8_t        identifier;
-    portFunction_t function;
-    int            handle;
+    uint8_t           identifier;
+    portFunction_t    function;
+    int               handle;
+    uint32_t          baud;
+    uartFrameFormat_t frame;
+    bool              rxInvert;
+    bool              txInvert;
+    serialCommMode_t  commMode;
 } serialPortUsage_t;
 
 #define SERIAL_PORT_NONE (-1)
@@ -29,19 +34,41 @@ typedef struct {
 void serialInit(void);
 
 /*
- * Open identifier for function.  Returns true and the live usage record.
- * A repeated open of the same function, or of an allowed shared pair, returns
- * the existing handle without touching the hardware.  A failed platform open
- * leaves the slot empty.
+ * Open identifier for function with the resolved communication mode.  Returns
+ * true and the live usage record.  A repeated open of the same function, or of
+ * an allowed shared pair, returns the existing handle without touching the
+ * hardware.  A failed platform open leaves the slot empty.
  */
 bool serialOpen(uint8_t identifier, portFunction_t function, uint32_t baud,
                 uartFrameFormat_t frame, bool rxInvert, bool txInvert,
-                serialPortUsage_t **usageOut);
+                serialCommMode_t commMode, serialPortUsage_t **usageOut);
 
 /* Close identifier; safe to call twice and when never opened. */
 void serialClose(uint8_t identifier);
 
 serialPortUsage_t *serialFindUsage(uint8_t identifier);
+
+/*
+ * Iterate the live usage table by function.  PORT_FUNCTION_NONE slots and
+ * closed slots are skipped.  serialFindNextByFunction() continues after
+ * afterIdentifier; pass the identifier of the last returned record.  Both
+ * return the live record owned by serial_port, not a copy.
+ */
+serialPortUsage_t *serialFindFirstByFunction(portFunction_t function);
+serialPortUsage_t *serialFindNextByFunction(portFunction_t function,
+                                            uint8_t afterIdentifier);
+
+/*
+ * Apply a resolved runtime view: close every open port whose function, baud,
+ * frame or inversion changed, then reopen the affected bindings.  Unchanged
+ * ports are left untouched.  A failed open leaves that slot empty and makes
+ * the call return false; other ports are still processed.
+ *
+ * The caller owns the platform view (uartSetPortConfig) and any consumer
+ * re-initialisation (RX/MSP parser state); this function only owns the usage
+ * table and the platform open/close calls.
+ */
+bool serialApplyConfig(const portConfig_t *view);
 
 int serialRead(uint8_t identifier, uint8_t *buf, int maxLen, int timeoutMs);
 int serialWrite(uint8_t identifier, const uint8_t *data, int len);
@@ -49,7 +76,7 @@ int serialWrite(uint8_t identifier, const uint8_t *data, int len);
 /* Platform contract, implemented by uart_manager.c (or a host mock). */
 bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
                         const uartFrameFormat_t *frame, bool rxInvert,
-                        bool txInvert, int *handle);
+                        bool txInvert, serialCommMode_t commMode, int *handle);
 void serialPlatformClose(uint8_t identifier, int handle);
 int serialPlatformRead(uint8_t identifier, int handle, uint8_t *buf,
                        int maxLen, int timeoutMs);

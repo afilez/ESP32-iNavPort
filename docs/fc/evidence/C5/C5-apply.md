@@ -29,7 +29,7 @@ link C1/C2/`port_config.c` and has no persisted parameters.
   copy — no allocation.
 - `uartInit()` per port:
   - `PORT_FUNCTION_NONE` → the UART is not initialised at all (port 0, port 1
-    when the TARGET enables it, and the LP UART at port 2).
+    when the TARGET enables it, and the LP UART at port 3).
   - baud = resolved value; `0` (auto) and an unresolved view keep
     `TARGET_PORTx_BAUD`. Pins, RX/TX buffers and open-drain stay target-fixed.
 - `uartReadCRSFReceiver()` / `uartWriteCRSFReceiver()` address the resolved
@@ -52,8 +52,11 @@ link C1/C2/`port_config.c` and has no persisted parameters.
   source stays active:
   - IBUS requested but the slave driver is not compiled;
   - IBUS requested on a UART other than `TARGET_IBUS_SLAVE_PORT`;
-  - any provider on port 2 (receive-only LP UART);
   - provider enum out of range.
+
+  The LP UART (physical port 3) is not rejected at configuration time: it is a
+  runtime serial receiver like any other port, and the actual runtime open
+  result decides availability.
 - `rawToUs()`/`clampToUs()` mapping is unchanged; no float was added.
 
 ## 4. Bridge
@@ -92,7 +95,7 @@ New/changed cases:
 
 | Test | Cases | Covers |
 |---|---|---|
-| `test_rc_source_dispatch` | 7 | compile-time IBUS default; resolved CRSF on a chosen UART (other UART untouched); resolved IBUS; IBUS UART mismatch refused; CRSF port 2 refused; invalid provider refused; `NULL` restores the compile-time source |
+| `test_rc_source_dispatch` | 7 | compile-time IBUS default; resolved CRSF on a chosen UART (other UART untouched); resolved IBUS; IBUS UART mismatch refused; generic invalid provider refused; `NULL` restores the compile-time source. The former LP/port-2 rejection assertion is retired: LP is accepted at config time and runtime open is authoritative |
 | `test_port_config_<TARGET>` | 16 → 21 each | previous 16 plus disabled port, baud override/auto fallback, invalid-config fallback to compile-time, bridge role resolution, disabled sensor role |
 
 `rc_source_ibus_tests` and `ibus_dual_endpoint_tests` now also link

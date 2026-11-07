@@ -1,0 +1,165 @@
+/*
+ * SBUS servo-output wire encoder and periodic sender.
+ *
+ * Wire format follows iNav src/main/io/servo_sbus.c (sync 0x0F, 16 x 11-bit
+ * channels LSB-first, flags, end 0x00) and the channel scaling in
+ * src/main/rx/sbus_channels.c.  The packing is explicit byte arithmetic so it
+ * does not depend on compiler bitfield layout.
+ */
+#include "sbus_output.h"
+
+#include <stddef.h>
+#include <string.h>
+
+#include "config/port_config.h"
+#include "platform.h"
+#include "sbus.h"
+#include "uart/serial_port.h"
+
+static bool s_active;
+static uint8_t s_identifier = 0xFFu;
+static uint16_t s_channelsUs[SBUS_OUTPUT_CHANNEL_COUNT];
+static uint8_t s_flags;
+static uint32_t s_lastTxMs;
+
+uint16_t sbusOutputUsToRaw(uint16_t pulseUs)
+{
+    int32_t raw = (((int32_t)pulseUs - 880) * 8 + 4) / 5;
+
+    if (raw < 0) {
+        raw = 0;
+    } else if (raw > 2047) {
+        raw = 2047;
+    }
+    return (uint16_t)raw;
+}
+
+void sbusOutputEncodeFrame(
+    const uint16_t channelsUs[SBUS_OUTPUT_CHANNEL_COUNT], uint8_t flags,
+    uint8_t frame[SBUS_OUTPUT_FRAME_SIZE])
+{
+    if (frame == NULL) {
+        return;
+    }
+
+    memset(frame, 0, SBUS_OUTPUT_FRAME_SIZE);
+    frame[0] = SBUS_SYNC_BYTE;
+    if (channelsUs != NULL) {
+        for (uint8_t channel = 0; channel < SBUS_OUTPUT_CHANNEL_COUNT;
+             ++channel) {
+            uint16_t raw = sbusOutputUsToRaw(channelsUs[channel]);
+            uint32_t bit = (uint32_t)channel * 11u;
+
+            for (uint8_t i = 0; i < 11u; ++i) {
+                if ((raw & (1u << i)) != 0u) {
+                    uint32_t offset = bit + i;
+                    frame[1u + (offset >> 3)] |= (uint8_t)(1u << (offset & 7u));
+                }
+            }
+        }
+    }
+    frame[23] = flags;
+    frame[24] = 0x00u;
+}
+
+bool sbusOutputInit(void)
+{
+    s_active = false;
+    s_identifier = 0xFFu;
+    s_flags = 0u;
+    s_lastTxMs = platformMillis();
+    for (uint8_t channel = 0; channel < SBUS_OUTPUT_CHANNEL_COUNT; ++channel) {
+        s_channelsUs[channel] = 1500u;
+    }
+
+    for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
+        serialPortUsage_t *usage = serialFindUsage(port);
+        bool standalone;
+        bool rxExtension;
+
+        if (usage == NULL || usage->handle == SERIAL_PORT_NONE ||
+            usage->function == PORT_FUNCTION_NONE) {
+            continue;
+        }
+        standalone = usage->function == PORT_FUNCTION_SBUS_OUTPUT;
+        /*
+         * Phase A marks RX_SERIAL|SERVO_SERIAL as FULL_DUPLEX with TX
+         * inversion, while a plain SBUS receiver is SIMPLEX_RX without TX
+         * inversion.  That derived record is the auxiliary output request,
+         * but it is only operational when the live RX baud is SBUS 100000;
+         * configuration acceptance alone must not activate the TX path.
+         */
+        rxExtension = usage->function == PORT_FUNCTION_SERIAL_RX &&
+                      usage->commMode == SERIAL_COMM_FULL_DUPLEX &&
+                      usage->txInvert && usage->baud == SBUS_BAUDRATE;
+        if (standalone || rxExtension) {
+            s_identifier = port;
+            s_active = true;
+            return true;
+        }
+    }
+    return false;
+}
+
+void sbusOutputSetChannel(uint8_t channel, uint16_t pulseUs)
+{
+    if (channel < SBUS_OUTPUT_CHANNEL_COUNT) {
+        s_channelsUs[channel] = pulseUs;
+    }
+}
+
+void sbusOutputSetChannels(const uint16_t *channelsUs, uint8_t count)
+{
+    if (channelsUs == NULL) {
+        return;
+    }
+    if (count > SBUS_OUTPUT_CHANNEL_COUNT) {
+        count = SBUS_OUTPUT_CHANNEL_COUNT;
+    }
+    memcpy(s_channelsUs, channelsUs, (size_t)count * sizeof(s_channelsUs[0]));
+}
+
+void sbusOutputSetFlags(uint8_t flags)
+{
+    s_flags = flags;
+}
+
+void sbusOutputSetFailsafe(bool failsafe)
+{
+    if (failsafe) {
+        s_flags |= SBUS_FLAG_FAILSAFE;
+    } else {
+        s_flags &= (uint8_t)~SBUS_FLAG_FAILSAFE;
+    }
+}
+
+void sbusOutputProcess(void)
+{
+    uint8_t frame[SBUS_OUTPUT_FRAME_SIZE];
+    uint32_t nowMs;
+    uint32_t elapsedMs;
+
+    if (!s_active) {
+        return;
+    }
+    nowMs = platformMillis();
+    elapsedMs = nowMs - s_lastTxMs;
+    if (elapsedMs < SBUS_OUTPUT_PERIOD_MS) {
+        return;
+    }
+
+    sbusOutputEncodeFrame(s_channelsUs, s_flags, frame);
+    (void)serialWrite(s_identifier, frame, (int)sizeof(frame));
+    /* Keep the 14 ms phase; skip whole missed periods after a long stall. */
+    s_lastTxMs = nowMs - (elapsedMs % SBUS_OUTPUT_PERIOD_MS);
+}
+
+bool sbusOutputIsActive(void)
+{
+    return s_active;
+}
+
+uint8_t sbusOutputPort(void)
+{
+    return s_identifier;
+}

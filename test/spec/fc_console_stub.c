@@ -180,3 +180,24 @@ int halConsoleWrite(const uint8_t *buf, int len)
     s_captureLen += len;
     return len;
 }
+
+int halConsoleTryWrite(const uint8_t *buf, int len)
+{
+    int space;
+
+    if (buf == NULL || len <= 0) {
+        return 0;
+    }
+    /* Model the ring-buffer send: a frame that does not fit is not queued at
+     * all, so the simulator reply is either complete or absent. */
+    if (s_writeLimit >= 0 && len > s_writeLimit) {
+        return 0;
+    }
+    space = STUB_CAPTURE_MAX - s_captureLen;
+    if (len > space) {
+        return 0;
+    }
+    memcpy(&s_capture[s_captureLen], buf, (size_t)len);
+    s_captureLen += len;
+    return len;
+}

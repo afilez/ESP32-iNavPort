@@ -13,13 +13,14 @@
 #include "config/pg.h"
 #include "config/storage.h"
 #include "control/setpoint.h"
-#include "fake_ibus_esc.h"
+#include "fake_esc_sensor.h"
 #include "fake_storage.h"
 #include "fc/hil.h"
 #include "fc/input_table.h"
 #include "msp_fc.h"
 #include "platform.h"
 #include "sensors/battery.h"
+#include "sensors/esc_sensor.h"
 
 #define CMD_SELECT_BATTERY_PROFILE 0x2018
 #define AXIS_FULL   32767
@@ -77,7 +78,7 @@ void setUp(void)
     TEST_ASSERT_TRUE(storageLoad());
     TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_ESC_PARAM,
                               NULL));
-    fakeIbusEscReset();
+    fakeEscSensorReset();
     hilInit();
     hilSetSimulatorFlags(0);
     batteryInit();
@@ -182,7 +183,7 @@ static void test_no_configured_source(void)
 static void escTick(uint16_t voltage01V)
 {
     fakeStorageAdvanceMs(VBAT_TICK_US / 1000u);
-    fakeIbusEscSetVoltage(voltage01V, platformMillis());
+    fakeEscSensorSet(voltage01V, 0, 0);
     batteryUpdate(VBAT_TICK_US);
 }
 
@@ -258,7 +259,7 @@ static void test_hil_vbat_overrides_source_unfiltered(void)
     TEST_ASSERT_EQUAL_UINT16(1260, getBatteryVoltage());
 
     (void)hilSetActive(false);
-    fakeIbusEscSetVoltage(1000, platformMillis());
+    fakeEscSensorSet(1000, 0, 0);
     batteryUpdate(VBAT_TICK_US);
     TEST_ASSERT_EQUAL_UINT16(1000, getBatteryVoltage());
 }
@@ -275,7 +276,7 @@ static void test_hil_vbat_ignored_without_simulate_flag(void)
     (void)hilSetActive(true);
     hilSetSimulatorFlags(0);
     hilInjectVbat(126);
-    fakeIbusEscSetVoltage(900, platformMillis());
+    fakeEscSensorSet(900, 0, 0);
     batteryUpdate(VBAT_TICK_US);
     TEST_ASSERT_INT_WITHIN(1, 989, getBatteryVoltage());
     TEST_ASSERT_TRUE(getBatteryVoltage() != 1260);
@@ -297,7 +298,7 @@ static void test_esc_source_fresh_and_stale(void)
     TEST_ASSERT_EQUAL_UINT8(BATTERY_OK, getBatteryState());
 
     fakeStorageAdvanceMs(100);
-    fakeIbusEscSetVoltage(1260, platformMillis() - 11u);
+    fakeEscSensorSet(1260, 0, 11);
     batteryUpdate(VBAT_TICK_US);
     batteryUpdate(VBAT_TICK_US);
     TEST_ASSERT_EQUAL_UINT16(0, getBatteryVoltage());
@@ -313,6 +314,31 @@ static void test_esc_source_fresh_and_stale(void)
  * iNav battery.c:374-382: bat_cells 0 -> (vbat / cellDetect) + 1, 7/9/11
  * round up to 8/10/12, then MIN(..., 12).  Default cellDetect is 425.
  */
+/*
+ * The ESC sample is the current source too.  A settled 12.34 A sample fills
+ * getAmperage(); an aged sample drops it to zero without touching the voltage.
+ */
+static void test_esc_current_meter_sample(void)
+{
+    uint8_t i;
+
+    featureSet(FEATURE_CURRENT_METER);
+    batteryMetersConfig.current.type = 4; /* CURRENT_SENSOR_ESC */
+    batteryInit();
+
+    for (i = 0; i < 200; i++) {
+        fakeStorageAdvanceMs(VBAT_TICK_US / 1000u);
+        fakeEscSensorSet(1260, 1234, 0);
+        batteryUpdate(VBAT_TICK_US);
+    }
+    TEST_ASSERT_INT_WITHIN(1, 1234, getAmperage());
+    TEST_ASSERT_TRUE(getMAhDrawn() > 0);
+
+    fakeEscSensorSetAge(ESC_DATA_MAX_AGE + 1);
+    batteryUpdate(VBAT_TICK_US);
+    TEST_ASSERT_EQUAL_INT16(0, getAmperage());
+}
+
 static void test_cell_count_from_injected_voltage(void)
 {
     connectPack(1260);
@@ -492,6 +518,7 @@ int main(void)
     RUN_TEST(test_hil_vbat_overrides_source_unfiltered);
     RUN_TEST(test_hil_vbat_ignored_without_simulate_flag);
     RUN_TEST(test_esc_source_fresh_and_stale);
+    RUN_TEST(test_esc_current_meter_sample);
     RUN_TEST(test_cell_count_from_injected_voltage);
     RUN_TEST(test_configured_cell_count_overrides_detection);
     RUN_TEST(test_thresholds_follow_parameters);

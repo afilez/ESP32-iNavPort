@@ -297,9 +297,67 @@ void test_encode_round_trip_through_parser(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(payload, mspGetPacket()->payload, 3);
 }
 
+/* Two mspPort_t parsers must keep independent framing state: a partial frame
+ * on one port cannot be completed or corrupted by a frame on the other. */
+void test_two_port_parsers_are_independent(void)
+{
+    mspPort_t portA;
+    mspPort_t portB;
+    uint8_t frameA[MSP_PORT_OUTBUF_SIZE];
+    uint8_t frameB[MSP_PORT_OUTBUF_SIZE];
+    size_t lenA;
+    size_t lenB;
+
+    mspPortInit(&portA, -1, MSP_TRANSPORT_NONE, NULL);
+    mspPortInit(&portB, -1, MSP_TRANSPORT_NONE, NULL);
+
+    lenA = buildV2Frame(frameA, '<', 0x2002, NULL, 0, false);
+    lenB = buildV2Frame(frameB, '<', 0x2009, NULL, 0, false);
+
+    for (size_t i = 0; i < 5; i++) {
+        mspPortProcessByte(&portA, frameA[i]);
+    }
+    for (size_t i = 0; i < lenB; i++) {
+        mspPortProcessByte(&portB, frameB[i]);
+    }
+
+    TEST_ASSERT_EQUAL(MSP_STATE_HEADER_V2_NATIVE, portA.c_state);
+    TEST_ASSERT_EQUAL(MSP_STATE_COMMAND_RECEIVED, portB.c_state);
+    TEST_ASSERT_EQUAL_UINT16(0x2009, portB.packet.cmd);
+
+    for (size_t i = 5; i < lenA; i++) {
+        mspPortProcessByte(&portA, frameA[i]);
+    }
+    TEST_ASSERT_EQUAL(MSP_STATE_COMMAND_RECEIVED, portA.c_state);
+    TEST_ASSERT_EQUAL_UINT16(0x2002, portA.packet.cmd);
+    TEST_ASSERT_EQUAL_UINT16(0x2009, portB.packet.cmd);
+}
+
+/* v1 replies use the '$M>' framing moved out of console.c. */
+void test_encode_v1_reply_bytes(void)
+{
+    const uint8_t payload[3] = {0x10, 0x20, 0x30};
+    int len = mspEncodePacketV1(105, payload, (int)sizeof(payload), s_frame,
+                                (int)sizeof(s_frame));
+
+    TEST_ASSERT_EQUAL_INT(3 + 2 + (int)sizeof(payload) + 1, len);
+    TEST_ASSERT_EQUAL_HEX8('$', s_frame[0]);
+    TEST_ASSERT_EQUAL_HEX8('M', s_frame[1]);
+    TEST_ASSERT_EQUAL_HEX8('>', s_frame[2]);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)sizeof(payload), s_frame[3]);
+    TEST_ASSERT_EQUAL_HEX8(105, s_frame[4]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(payload, &s_frame[5], sizeof(payload));
+    TEST_ASSERT_EQUAL_HEX8(mspChecksumXor(&s_frame[3], 2 + 3), s_frame[len - 1]);
+    TEST_ASSERT_EQUAL_INT(0, mspEncodePacketV1(105, payload, 256, s_frame,
+                                               (int)sizeof(s_frame)));
+    TEST_ASSERT_EQUAL_INT(0, mspEncodePacketV1(105, payload, 3, s_frame, 5));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_two_port_parsers_are_independent);
+    RUN_TEST(test_encode_v1_reply_bytes);
     RUN_TEST(test_v2_zero_payload_request_is_received);
     RUN_TEST(test_v2_single_byte_payload_request_is_received);
     RUN_TEST(test_v2_four_byte_payload_is_copied_verbatim);

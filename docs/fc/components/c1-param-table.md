@@ -146,10 +146,12 @@ enum parameters keep an 8-bit range.
 | `serialrx_uart` | U8 | 0 | 255 | port carrying SERIAL_RX |
 | `receiver_type` | U8 | 0 | 3 | target `PORT_CFG_DEFAULT_RX_TYPE` (`SERIAL` when a port is `SERIAL_RX`) |
 
-Function values: NONE=0, MSP=1, SERIAL_RX=2, IBUS_ESC=3, GNSS=4. Provider
-values: CRSF=0, IBUS=1, SBUS=2. `IBUS_ESC` is the project name for iNav
-`FUNCTION_ESCSERIAL` (`io/serial.h`), i.e. an ESC-telemetry/peripheral use; it
-is not a receiver type and never selects a receiver backend. Receiver selection
+Function values: NONE=0, MSP=1, SERIAL_RX=2, IBUS_ESC=3, GNSS=4,
+ESC_SENSOR=5. Provider values: CRSF=0, IBUS=1, SBUS=2. `IBUS_ESC` is the local
+name for iNav `FUNCTION_TELEMETRY_IBUS` (`io/serial.h`), the IBUS master/ESC
+chain. `ESC_SENSOR` is iNav `FUNCTION_ESCSERIAL`, the receive-only
+BLHeli/KISS ESC telemetry link. Neither is a receiver type and neither selects
+a receiver backend. Receiver selection
 is `receiver_type` plus `serialrx_provider` on a `SERIAL_RX` port. Baud 0 means
 auto and resolves to the target rate in `portConfigResolve`; the validator
 accepts only 0 or 1200..5000000. The stored enum maxima (255) are deliberately
@@ -179,7 +181,7 @@ instead of silently dropping the table.
 
 | Parameter | Values (index = stored value) |
 |---|---|
-| `serial_port_0_function`, `serial_port_1_function`, `serial_port_2_function` | `NONE`, `MSP`, `SERIAL_RX`, `IBUS_ESC`, `GNSS` |
+| `serial_port_0_function`, `serial_port_1_function`, `serial_port_2_function` | `NONE`, `MSP`, `SERIAL_RX`, `IBUS_ESC`, `GNSS`, `ESC_SENSOR` |
 | `serialrx_provider` | `CRSF`, `IBUS`, `SBUS` |
 | `receiver_type` | `NONE`, `SERIAL`, `MSP`, `SIM (SITL)` |
 
@@ -194,7 +196,7 @@ numeric window or the value names:
 
 ```
 Allowed range: 0 - 255
-Allowed values: NONE, MSP, SERIAL_RX, IBUS_ESC, GNSS
+Allowed values: NONE, MSP, SERIAL_RX, IBUS_ESC, GNSS, ESC_SENSOR
 ```
 
 The grammar is iNav's (`iNav/6.0/src/main/fc/cli.c:534-556`): `Allowed values:`
@@ -227,8 +229,9 @@ and the MSP2 field order are iNav's. The value *sets* are local:
 - iNav has no `serial_port_N_function` setting; it configures a port with the
   `serial <id> <functionMask> <bauds>` command and a bitmask
   (`iNav/6.0/src/main/io/serial.h:31-60`, `fc/cli.c:789-880`). This firmware
-  keeps a five-value enum, using iNav's `NONE`/`MSP` spellings and its
-  `FUNCTION_RX_SERIAL` and `FUNCTION_GPS` concepts. `IBUS_ESC` is local.
+  keeps a six-value enum, using iNav's `NONE`/`MSP` spellings and its
+  `FUNCTION_RX_SERIAL` and `FUNCTION_GPS` concepts. `IBUS_ESC` is the local
+  name for `FUNCTION_TELEMETRY_IBUS`; `ESC_SENSOR` maps `FUNCTION_ESCSERIAL`.
 - iNav's `serialrx_provider` uses the `serial_rx` table ordered
   `SPEK1024 ... IBUS(4) ... CRSF(6)` (`iNav/6.0/src/main/fc/settings.yaml:27`).
   This firmware stores `CRSF=0, IBUS=1, SBUS=2`, so reusing iNav's order would

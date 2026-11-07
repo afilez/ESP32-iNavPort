@@ -30,6 +30,10 @@ bool consolePromptPending(void);
 /* Number of console errors (bad MSP frame, failed write) since init. */
 uint32_t consoleErrorCount(void);
 
+/* MSP_SIMULATOR replies discarded whole because the non-blocking USB write
+ * could not queue the entire frame. */
+uint32_t consoleMspDropCount(void);
+
 /* Latest derived flight mode and validity, supplied by the control loop. */
 void consoleSetModeStatus(outputMode_t mode, bool navValid,
                           bool attitudeValid);

@@ -77,10 +77,10 @@ const paramDefault_t g_paramDefaults[] = {
      */
     { "serial_port_0_function", PARAM_DEF_U8, PORT_CFG_PORT0_FUNCTION, 0, 255, "-" },
     { "serial_port_1_function", PARAM_DEF_U8, PORT_CFG_PORT1_FUNCTION, 0, 255, "-" },
-    { "serial_port_2_function", PARAM_DEF_U8, PORT_CFG_PORT2_FUNCTION, 0, 255, "-" },
+    { "serial_port_2_function", PARAM_DEF_U8, PORT_CFG_PORT3_FUNCTION, 0, 255, "-" },
     { "serial_port_0_baud", PARAM_DEF_I32, PORT_CFG_PORT0_BAUD, 0, 10000000, "bps" },
     { "serial_port_1_baud", PARAM_DEF_I32, PORT_CFG_PORT1_BAUD, 0, 10000000, "bps" },
-    { "serial_port_2_baud", PARAM_DEF_I32, PORT_CFG_PORT2_BAUD, 0, 10000000, "bps" },
+    { "serial_port_2_baud", PARAM_DEF_I32, PORT_CFG_PORT3_BAUD, 0, 10000000, "bps" },
     { "serialrx_provider", PARAM_DEF_U8, PORT_CFG_SERIALRX_PROVIDER, 0, 255, "-" },
     { "serialrx_uart", PARAM_DEF_U8, PORT_CFG_SERIALRX_UART, 0, 255, "-" },
 #ifndef PARAM_DEFAULTS_NO_MIXER
@@ -592,6 +592,13 @@ const paramDefault_t g_paramDefaults[] = {
     { "nav_land_slowdown_maxalt",      PARAM_DEF_U16, 2000, 500, 4000, "cm" },
     { "nav_emerg_landing_speed",       PARAM_DEF_U16, 500, 100, 2000, "cm/s" },
     { "nav_auto_disarm_delay",         PARAM_DEF_U16, 1000, 100, 10000, "ms" },
+    /*
+     * Deprecated alias of the LP UART mirror pair (serial_port_2_*).  It is
+     * kept at the table tail so every pre-existing parameter keeps its storage
+     * index and pre-VCP blobs can still load the LP values from here.
+     */
+    { "serial_port_3_function", PARAM_DEF_U8, PORT_CFG_PORT3_FUNCTION, 0, 255, "-" },
+    { "serial_port_3_baud", PARAM_DEF_I32, PORT_CFG_PORT3_BAUD, 0, 10000000, "bps" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

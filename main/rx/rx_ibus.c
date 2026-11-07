@@ -1,14 +1,12 @@
 /*
  * FlySky iBUS receiver instance.
  *
- * Follows iNav 6.0 src/main/rx/ibus.c:205-240: ibusInit() installs the
- * runtime callbacks.  Unlike CRSF and S.BUS, the parser in
- * main/protocol/ibus/ibus_slave.c is a single static decoder bound to
- * TARGET_IBUS_SLAVE_PORT, so two iBUS instances cannot hold independent
- * decoder state.  The reference fork has the same limitation for this module
- * (the local project does not fork ibus_slave); rx-abstraction.md records it.
- * The per-instance data here only tracks which counter value this runtime has
- * already reported.
+ * Follows iNav 6.0 src/main/rx/ibus.c:205-240 and the local fork
+ * feature/rx-runtime-data-unified src/main/rx/ibus.c:60-68,205: ibusInit()
+ * installs the runtime callbacks and every instance owns its parser state.
+ * The project keeps one ibusSlaveState_t inside rx_ibus_data_t, so two iBUS
+ * receivers decode and answer on their own UART without cross-talk.  The RX
+ * path reads and writes through the WS1 serial_port usage table.
  */
 
 #include "rx/rx.h"
@@ -19,7 +17,7 @@
 #include <string.h>
 
 typedef struct {
-    uint8_t  uart;
+    ibusSlaveState_t slave;
     bool     haveSeen;
     uint32_t servoCount;
     uint32_t lastFrameMs;
@@ -50,17 +48,25 @@ static uint16_t clampToUs(uint16_t raw)
 
 static bool ibusProcess(const rxRuntimeConfig_t *runtime)
 {
-    (void)runtime;
+    rx_ibus_data_t *data = (rx_ibus_data_t *)runtime->frameData;
 
-    ibusSlaveProcess();
+    if (data == NULL) {
+        return false;
+    }
+    ibusSlaveProcessState(&data->slave);
     return true;
 }
 
 static uint16_t ibusReadRawRC(const rxRuntimeConfig_t *runtime, uint8_t chan)
 {
-    const ibusSlaveChannels_t *slave = ibusSlaveGetChannels();
+    const rx_ibus_data_t *data =
+        (const rx_ibus_data_t *)runtime->frameData;
+    const ibusSlaveChannels_t *slave;
 
-    (void)runtime;
+    if (data == NULL) {
+        return RC_CHANNEL_MIN_US;
+    }
+    slave = ibusSlaveGetChannelsState(&data->slave);
     if (slave == NULL || chan >= IBUS_SLAVE_CHANNEL_COUNT) {
         return RC_CHANNEL_MIN_US;
     }
@@ -70,16 +76,20 @@ static uint16_t ibusReadRawRC(const rxRuntimeConfig_t *runtime, uint8_t chan)
 static uint8_t ibusFrameStatus(rxRuntimeConfig_t *runtime)
 {
     rx_ibus_data_t *data = (rx_ibus_data_t *)runtime->frameData;
-    const ibusSlaveChannels_t *slave = ibusSlaveGetChannels();
+    const ibusSlaveChannels_t *slave;
     uint32_t nowMs;
 
-    if (data == NULL || slave == NULL || !slave->valid) {
+    if (data == NULL) {
+        return RX_FRAME_PENDING;
+    }
+    slave = ibusSlaveGetChannelsState(&data->slave);
+    if (slave == NULL || !slave->valid) {
         return RX_FRAME_PENDING;
     }
 
-    if (!data->haveSeen || data->servoCount != ibusSlaveServoCount) {
+    if (!data->haveSeen || data->servoCount != data->slave.servoCount) {
         data->haveSeen = true;
-        data->servoCount = ibusSlaveServoCount;
+        data->servoCount = data->slave.servoCount;
         data->lastFrameMs = slave->lastUpdateMs;
         return RX_FRAME_COMPLETE;
     }
@@ -100,14 +110,24 @@ static uint8_t ibusGetLinkQuality(const rxRuntimeConfig_t *runtime)
 bool ibusRxInit(const rxConfig_t *cfg, rxRuntimeConfig_t *runtime)
 {
     rx_ibus_data_t *data;
+    uint8_t instance;
 
     if (cfg == NULL || runtime == NULL) {
         return false;
     }
+    instance = runtime->instanceIndex;
     data = dataFor(runtime);
     memset(data, 0, sizeof(*data));
-    data->uart = cfg->uartPort;
+    if (!ibusSlaveInitState(&data->slave, cfg->uartPort)) {
+        return false;
+    }
     data->lastFrameMs = platformMillis();
+
+    if (instance == 0u) {
+        /* WS5 bridge compatibility: the contextless bridge parser is the
+         * first RX instance, so both paths feed one state machine. */
+        ibusSlaveBindDefault(&data->slave);
+    }
 
     runtime->frameData = data;
     runtime->channelCount = IBUS_SLAVE_CHANNEL_COUNT;
@@ -115,5 +135,5 @@ bool ibusRxInit(const rxConfig_t *cfg, rxRuntimeConfig_t *runtime)
     runtime->rcFrameStatusFn = ibusFrameStatus;
     runtime->rcProcessFrameFn = ibusProcess;
     runtime->rcGetLinkQualityFn = ibusGetLinkQuality;
-    return ibusSlaveInit();
+    return true;
 }

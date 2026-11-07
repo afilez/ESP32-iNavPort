@@ -1,5 +1,8 @@
 # msp-e audit result: 4 common MSP commands
 
+> Historical audit evidence. The referenced BRG target was removed;
+> `FC_C6_GY87` is the only current target.
+
 Scope: `docs/fc/alignment/msp-e.txt` (0x210D, 0x2200, 0x2201, 0x3000).
 Reference is iNav 8.0.0 at `/home/felix/Downloads/inav`; the project command
 table is `main/protocol/msp/msp_fc.c`. Logic is compared (state owner, payload

@@ -9,8 +9,42 @@
 #include "target_config.h"
 #include "uart_config.h"
 #include "serial_port.h"
+#include "config/pin_plan.h"
+
+/* The plan is optional for fixtures that only exercise a platform UART. */
+extern const pinPlan_t *pinPlanGet(void) __attribute__((weak));
+extern bool pinPlanRefresh(const serialConfig_t *config) __attribute__((weak));
 
 static uartRuntimeConfig_t s_runtimeView;
+
+static const pinPlan_t *activePinPlan(void)
+{
+    const pinPlan_t *plan = pinPlanGet != NULL ? pinPlanGet() : NULL;
+
+    return plan != NULL && plan->valid ? plan : NULL;
+}
+
+static int planUartPin(uint8_t port, bool tx, int fallback)
+{
+    const pinPlan_t *plan = activePinPlan();
+
+    if (plan == NULL || port >= PIN_PLAN_UART_COUNT) {
+        return fallback;
+    }
+    return tx ? plan->uartTx[port] : plan->uartRx[port];
+}
+
+static void ensurePinPlan(void)
+{
+    serialConfig_t cfg;
+
+    if (pinPlanRefresh == NULL || pinPlanGet == NULL) {
+        return;
+    }
+    if (portConfigGetSerialConfig(&cfg)) {
+        (void)pinPlanRefresh(&cfg);
+    }
+}
 
 void uartSetPortConfig(const portConfig_t *cfg)
 {
@@ -116,15 +150,13 @@ static bool initUartPort(int num, uint32_t baud, int pinTx, int pinRx, int rxBuf
     return true;
 }
 
-static const uartFrameFormat_t s_defaultFrame =
-    { HAL_UART_DATA_BITS_8, HAL_UART_PARITY_NONE, HAL_UART_STOP_BITS_1 };
-
 bool uartInit(void)
 {
     static const uartFrameFormat_t fallbackFrame =
         { HAL_UART_DATA_BITS_8, HAL_UART_PARITY_NONE, HAL_UART_STOP_BITS_1 };
 
     serialInit();
+    ensurePinPlan();
     s_port0Init = false;
     s_port1Init = false;
     s_port2Init = false;
@@ -150,21 +182,40 @@ bool uartInit(void)
         if (!uartRuntimePortEnabled(&s_runtimeView, port, true)) {
             continue;
         }
-        if (uartRuntimePortFunction(&s_runtimeView, port) ==
-            PORT_FUNCTION_SERIAL_RX) {
+        portFunction_t function = uartRuntimePortFunction(&s_runtimeView, port);
+        if (function == PORT_FUNCTION_SERIAL_RX) {
             continue;
         }
 
         uartFrameFormat_t frame = uartRuntimePortFrameFormat(
             &s_runtimeView, port, fallbackFrame);
-        int handle = SERIAL_PORT_NONE;
+        if (function != PORT_FUNCTION_NONE) {
+            /* Runtime-configured ports go through the usage table so a later
+             * portConfigApply...() can close and reopen exactly this port. */
+            if (!serialOpen(port, function,
+                            uartRuntimePortBaud(&s_runtimeView, port, 0u),
+                            frame,
+                            uartRuntimePortRxInvert(&s_runtimeView, port,
+                                                    false),
+                            uartRuntimePortTxInvert(&s_runtimeView, port,
+                                                    false),
+                            uartRuntimePortCommMode(&s_runtimeView, port),
+                            NULL)) {
+                ESP_LOGW(TAG, "port %u open failed; continuing",
+                         (unsigned)port);
+            }
+        } else {
+            /* Compiled fallback binding (no resolved runtime view). */
+            int handle = SERIAL_PORT_NONE;
 
-        if (!serialPlatformOpen(
-                port, uartRuntimePortBaud(&s_runtimeView, port, 0u), &frame,
-                uartRuntimePortRxInvert(&s_runtimeView, port, false),
-                uartRuntimePortTxInvert(&s_runtimeView, port, false),
-                &handle)) {
-            ESP_LOGW(TAG, "port %u open failed; continuing", (unsigned)port);
+            if (!serialPlatformOpen(
+                    port, uartRuntimePortBaud(&s_runtimeView, port, 0u), &frame,
+                    uartRuntimePortRxInvert(&s_runtimeView, port, false),
+                    uartRuntimePortTxInvert(&s_runtimeView, port, false),
+                    SERIAL_COMM_FULL_DUPLEX, &handle)) {
+                ESP_LOGW(TAG, "port %u open failed; continuing",
+                         (unsigned)port);
+            }
         }
     }
 
@@ -173,20 +224,35 @@ bool uartInit(void)
 
 bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
                         const uartFrameFormat_t *frame, bool rxInvert,
-                        bool txInvert, int *handle)
+                        bool txInvert, serialCommMode_t commMode, int *handle)
 {
     bool ok = false;
     int num = (int)identifier;
+    int pinTx = -1;
+    int pinRx = -1;
 
     if (handle == NULL || frame == NULL) {
         return false;
     }
 
+    /*
+     * HALF_DUPLEX configures both pads on a normal UART; the protocol owns
+     * echo and turnaround.  Native RS485/auto-direction is an optional
+     * optimization, not a gate, and the LP UART has no such mode at all.
+     */
     switch (identifier) {
     case 0:
         if (s_port0Init) { *handle = 0; return true; }
+        pinTx = planUartPin(0u, true, TARGET_PORT0_TX);
+        pinRx = planUartPin(0u, false, TARGET_PORT0_RX);
+        if (commMode == SERIAL_COMM_SIMPLEX_TX) {
+            pinRx = -1;
+        } else if (commMode == SERIAL_COMM_SIMPLEX_RX) {
+            pinTx = -1;
+        }
         ok = initUartPort(0, baud != 0u ? baud : TARGET_PORT0_BAUD,
-                          TARGET_PORT0_TX, TARGET_PORT0_RX,
+                          pinTx < 0 ? UART_PIN_NO_CHANGE : pinTx,
+                          pinRx < 0 ? UART_PIN_NO_CHANGE : pinRx,
                           TARGET_PORT0_RX_BUF, TARGET_PORT0_TX_BUF,
                           TARGET_PORT0_OPEN_DRAIN != 0, *frame, rxInvert,
                           txInvert);
@@ -195,8 +261,16 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
 #if TARGET_PORT1_ENABLE
     case 1:
         if (s_port1Init) { *handle = 1; return true; }
+        pinTx = planUartPin(1u, true, TARGET_PORT1_TX);
+        pinRx = planUartPin(1u, false, TARGET_PORT1_RX);
+        if (commMode == SERIAL_COMM_SIMPLEX_TX) {
+            pinRx = -1;
+        } else if (commMode == SERIAL_COMM_SIMPLEX_RX) {
+            pinTx = -1;
+        }
         ok = initUartPort(1, baud != 0u ? baud : TARGET_PORT1_BAUD,
-                          TARGET_PORT1_TX, TARGET_PORT1_RX,
+                          pinTx < 0 ? UART_PIN_NO_CHANGE : pinTx,
+                          pinRx < 0 ? UART_PIN_NO_CHANGE : pinRx,
                           TARGET_PORT1_RX_BUF, TARGET_PORT1_TX_BUF,
                           TARGET_PORT1_OPEN_DRAIN != 0, *frame, rxInvert,
                           txInvert);
@@ -206,8 +280,16 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
 #if TARGET_PORT2_ENABLE
     case 2:
         if (s_port2Init) { *handle = 2; return true; }
+        pinTx = planUartPin(2u, true, TARGET_PORT2_TX);
+        pinRx = planUartPin(2u, false, TARGET_PORT2_RX);
+        if (commMode == SERIAL_COMM_SIMPLEX_TX) {
+            pinRx = -1;
+        } else if (commMode == SERIAL_COMM_SIMPLEX_RX) {
+            pinTx = -1;
+        }
         ok = initUartPort(2, baud != 0u ? baud : TARGET_PORT2_BAUD,
-                          TARGET_PORT2_TX, TARGET_PORT2_RX,
+                          pinTx < 0 ? UART_PIN_NO_CHANGE : pinTx,
+                          pinRx < 0 ? UART_PIN_NO_CHANGE : pinRx,
                           TARGET_PORT2_RX_BUF, TARGET_PORT2_TX_BUF,
                           TARGET_PORT2_OPEN_DRAIN != 0, *frame, rxInvert,
                           txInvert);
@@ -215,9 +297,24 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
         break;
 #endif
 #if TARGET_LP_UART
-    case UART_PORT_LP:
-        ok = lpMspInit(rxInvert, txInvert);
+    case UART_PORT_LP: {
+        int fallbackTx = -1;
+
+#if defined(TARGET_LP_UART_TX)
+        if (TARGET_LP_UART_TX_ENABLE && TARGET_LP_UART_TX >= 0) {
+            fallbackTx = TARGET_LP_UART_TX;
+        }
+#endif
+        pinTx = planUartPin(UART_PORT_LP, true, fallbackTx);
+        pinRx = planUartPin(UART_PORT_LP, false, TARGET_LP_UART_RX);
+        if (commMode == SERIAL_COMM_SIMPLEX_TX) {
+            pinRx = -1;
+        } else if (commMode == SERIAL_COMM_SIMPLEX_RX) {
+            pinTx = -1;
+        }
+        ok = lpMspInitPins(pinTx, pinRx, baud, frame, rxInvert, txInvert);
         break;
+    }
 #endif
     default:
         return false;
@@ -289,7 +386,12 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
 {
     (void)handle;
 
-    if (identifier >= UART_PORT_LP) {
+#if TARGET_LP_UART
+    if (identifier == UART_PORT_LP) {
+        return lpMspWrite(data, len);
+    }
+#endif
+    if (identifier >= UART_PORT_COUNT) {
         return 0;
     }
     if (identifier == 1 && !s_port1Init) {
@@ -312,50 +414,6 @@ void uartDeinit(void)
     if (s_port2Init) { uart_driver_delete((uart_port_t)2); s_port2Init = false; }
 }
 
-int uartWriteMSP(const uint8_t *data, int len)
-{
-#if TARGET_MSP_PORT >= 0
-    return uart_write_bytes((uart_port_t)TARGET_MSP_PORT, data, len);
-#else
-    (void)data;
-    (void)len;
-    return 0;
-#endif
-}
-
-int uartWriteCRSFReceiver(const uint8_t *data, int len)
-{
-    uint8_t port = uartRuntimeSerialRxPort(&s_runtimeView);
-
-    if (uartRuntimeSerialRxIsCrsf(&s_runtimeView) && port <= 1u &&
-        uartRuntimePortEnabled(&s_runtimeView, port, true)) {
-        return uart_write_bytes((uart_port_t)port, data, len);
-    }
-#if TARGET_CRSF_PORT >= 0
-    return uart_write_bytes((uart_port_t)TARGET_CRSF_PORT, data, len);
-#else
-    (void)data;
-    (void)len;
-    return 0;
-#endif
-}
-
-int uartWriteCRSFEsc(const uint8_t *data, int len)
-{
-#if TARGET_CRSF_ESC_PORT >= 0
-    return uart_write_bytes((uart_port_t)TARGET_CRSF_ESC_PORT, data, len);
-#else
-    (void)data;
-    (void)len;
-    return 0;
-#endif
-}
-
-int uartWriteCRSF(const uint8_t *data, int len)
-{
-    return uartWriteCRSFReceiver(data, len);
-}
-
 int uartWriteIBUS(const uint8_t *data, int len)
 {
 #if TARGET_IBUS_PORT >= 0
@@ -376,7 +434,11 @@ int uartWriteIBUS(const uint8_t *data, int len)
 int uartWriteIBUSPort(int port, const uint8_t *data, int len)
 {
     if (port >= UART_PORT_COUNT) return 0;
-    if (port == UART_PORT_LP) return 0; /* LP path is receive-only. */
+#if TARGET_LP_UART
+    if (port == UART_PORT_LP) return lpMspWrite(data, len);
+#else
+    if (port == UART_PORT_LP) return 0;
+#endif
 #if TARGET_PORT2_ENABLE
     if (port == 2 && !s_port2Init) return 0;
 #else
@@ -392,55 +454,6 @@ static int uartReadInstalled(int port, uint8_t *buf, uint32_t len,
         return 0;
     }
     return uart_read_bytes((uart_port_t)port, buf, len, ticks);
-}
-
-int uartReadMSP(uint8_t *buf, int timeoutMs)
-{
-#if TARGET_MSP_PORT >= 0
-    return uartReadInstalled(TARGET_MSP_PORT, buf, UART_BUF_MSP_SIZE, pdMS_TO_TICKS(timeoutMs));
-#elif TARGET_LP_UART
-    return lpMspRead(buf, UART_BUF_MSP_SIZE, timeoutMs);
-#else
-    (void)buf;
-    (void)timeoutMs;
-    return 0;
-#endif
-}
-
-int uartReadCRSFReceiver(uint8_t *buf, int maxLen, int timeoutMs)
-{
-    uint8_t port = uartRuntimeSerialRxPort(&s_runtimeView);
-
-    if (uartRuntimeSerialRxIsCrsf(&s_runtimeView) && port <= 1u &&
-        uartRuntimePortEnabled(&s_runtimeView, port, true)) {
-        return uartReadInstalled(port, buf, (uint32_t)maxLen,
-                                 pdMS_TO_TICKS(timeoutMs));
-    }
-#if TARGET_CRSF_PORT >= 0
-    return uartReadInstalled(TARGET_CRSF_PORT, buf, (uint32_t)maxLen, pdMS_TO_TICKS(timeoutMs));
-#else
-    (void)buf;
-    (void)maxLen;
-    (void)timeoutMs;
-    return 0;
-#endif
-}
-
-int uartReadCRSFEsc(uint8_t *buf, int maxLen, int timeoutMs)
-{
-#if TARGET_CRSF_ESC_PORT >= 0
-    return uartReadInstalled(TARGET_CRSF_ESC_PORT, buf, (uint32_t)maxLen, pdMS_TO_TICKS(timeoutMs));
-#else
-    (void)buf;
-    (void)maxLen;
-    (void)timeoutMs;
-    return 0;
-#endif
-}
-
-int uartReadCRSF(uint8_t *buf, int timeoutMs)
-{
-    return uartReadCRSFReceiver(buf, UART_BUF_CRSF_SIZE, timeoutMs);
 }
 
 int uartReadIBUS(uint8_t *buf, int timeoutMs)
@@ -486,11 +499,6 @@ int uartReadIBUSPort(int port, uint8_t *buf, int maxLen, int timeoutMs)
                              pdMS_TO_TICKS(timeoutMs));
 }
 
-int uartGetMSP(void)  { return TARGET_MSP_PORT; }
-int uartGetCRSF(void) { return TARGET_CRSF_PORT; }
-int uartGetCRSFEsc(void) { return TARGET_CRSF_ESC_PORT; }
-int uartGetIBUS(void) { return TARGET_IBUS_PORT; }
-
 #elif defined(TARGET_STM32F401)
 
 #include <stdbool.h>
@@ -524,6 +532,7 @@ static bool initHalPort(hal_uart_num_t num, uint32_t baud, uint32_t pinTx, uint3
 bool uartInit(void)
 {
     serialInit();
+    ensurePinPlan();
     s_port0Init = false;
     s_port1Init = false;
 
@@ -548,24 +557,37 @@ bool uartInit(void)
         if (!uartRuntimePortEnabled(&s_runtimeView, port, true)) {
             continue;
         }
-        if (uartRuntimePortFunction(&s_runtimeView, port) ==
-            PORT_FUNCTION_SERIAL_RX) {
+        portFunction_t function = uartRuntimePortFunction(&s_runtimeView, port);
+        if (function == PORT_FUNCTION_SERIAL_RX) {
             continue;
         }
-        int handle = SERIAL_PORT_NONE;
         uartFrameFormat_t frame = uartRuntimePortFrameFormat(
             &s_runtimeView, port,
             (uartFrameFormat_t){ HAL_UART_DATA_BITS_8, HAL_UART_PARITY_NONE,
                                  HAL_UART_STOP_BITS_1 });
-        if (!serialPlatformOpen(port,
-                                uartRuntimePortBaud(&s_runtimeView, port, 0u),
-                                &frame,
-                                uartRuntimePortRxInvert(&s_runtimeView, port,
-                                                        false),
-                                uartRuntimePortTxInvert(&s_runtimeView, port,
-                                                        false),
-                                &handle)) {
-            continue;
+        if (function != PORT_FUNCTION_NONE) {
+            /* Runtime-configured ports go through the usage table so a later
+             * portConfigApply...() can close and reopen exactly this port. */
+            (void)serialOpen(port, function,
+                             uartRuntimePortBaud(&s_runtimeView, port, 0u),
+                             frame,
+                             uartRuntimePortRxInvert(&s_runtimeView, port,
+                                                     false),
+                             uartRuntimePortTxInvert(&s_runtimeView, port,
+                                                     false),
+                             uartRuntimePortCommMode(&s_runtimeView, port),
+                             NULL);
+        } else {
+            /* Compiled fallback binding (no resolved runtime view). */
+            int handle = SERIAL_PORT_NONE;
+
+            if (!serialPlatformOpen(
+                    port, uartRuntimePortBaud(&s_runtimeView, port, 0u), &frame,
+                    uartRuntimePortRxInvert(&s_runtimeView, port, false),
+                    uartRuntimePortTxInvert(&s_runtimeView, port, false),
+                    SERIAL_COMM_FULL_DUPLEX, &handle)) {
+                continue;
+            }
         }
     }
 
@@ -574,7 +596,7 @@ bool uartInit(void)
 
 bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
                         const uartFrameFormat_t *frame, bool rxInvert,
-                        bool txInvert, int *handle)
+                        bool txInvert, serialCommMode_t commMode, int *handle)
 {
     (void)frame;
     (void)rxInvert;
@@ -586,18 +608,50 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
     switch (identifier) {
     case 0:
         if (s_port0Init) { *handle = 0; return true; }
-        if (!initHalPort(HAL_UART_NUM_0, baud != 0u ? baud : TARGET_PORT0_BAUD,
-                         TARGET_PORT0_TX, TARGET_PORT0_RX)) {
-            return false;
+        {
+            int pinTx = planUartPin(0u, true, TARGET_PORT0_TX);
+            int pinRx = planUartPin(0u, false, TARGET_PORT0_RX);
+
+            if (commMode == SERIAL_COMM_SIMPLEX_TX) {
+                pinRx = -1;
+            } else if (commMode == SERIAL_COMM_SIMPLEX_RX) {
+                pinTx = -1;
+            }
+            if ((commMode != SERIAL_COMM_SIMPLEX_TX && pinRx < 0) ||
+                (commMode != SERIAL_COMM_SIMPLEX_RX && pinTx < 0)) {
+                return false;
+            }
+            if (!initHalPort(HAL_UART_NUM_0,
+                             baud != 0u ? baud : TARGET_PORT0_BAUD,
+                             pinTx >= 0 ? (uint32_t)pinTx : 0xFFu,
+                             pinRx >= 0 ? (uint32_t)pinRx : 0xFFu)) {
+                return false;
+            }
         }
         s_port0Init = true;
         break;
 #if TARGET_PORT1_ENABLE
     case 1:
         if (s_port1Init) { *handle = 1; return true; }
-        if (!initHalPort(HAL_UART_NUM_1, baud != 0u ? baud : TARGET_PORT1_BAUD,
-                         TARGET_PORT1_TX, TARGET_PORT1_RX)) {
-            return false;
+        {
+            int pinTx = planUartPin(1u, true, TARGET_PORT1_TX);
+            int pinRx = planUartPin(1u, false, TARGET_PORT1_RX);
+
+            if (commMode == SERIAL_COMM_SIMPLEX_TX) {
+                pinRx = -1;
+            } else if (commMode == SERIAL_COMM_SIMPLEX_RX) {
+                pinTx = -1;
+            }
+            if ((commMode != SERIAL_COMM_SIMPLEX_TX && pinRx < 0) ||
+                (commMode != SERIAL_COMM_SIMPLEX_RX && pinTx < 0)) {
+                return false;
+            }
+            if (!initHalPort(HAL_UART_NUM_1,
+                             baud != 0u ? baud : TARGET_PORT1_BAUD,
+                             pinTx >= 0 ? (uint32_t)pinTx : 0xFFu,
+                             pinRx >= 0 ? (uint32_t)pinRx : 0xFFu)) {
+                return false;
+            }
         }
         s_port1Init = true;
         break;
@@ -652,50 +706,6 @@ void uartDeinit(void)
     if (s_port1Init) { halUartDeinit(HAL_UART_NUM_1); s_port1Init = false; }
 }
 
-int uartWriteMSP(const uint8_t *data, int len)
-{
-#if TARGET_MSP_PORT >= 0
-    return halUartWrite((hal_uart_num_t)TARGET_MSP_PORT, data, (size_t)len);
-#else
-    (void)data;
-    (void)len;
-    return 0;
-#endif
-}
-
-int uartWriteCRSFReceiver(const uint8_t *data, int len)
-{
-    uint8_t port = uartRuntimeSerialRxPort(&s_runtimeView);
-
-    if (uartRuntimeSerialRxIsCrsf(&s_runtimeView) && port <= 1u &&
-        uartRuntimePortEnabled(&s_runtimeView, port, true)) {
-        return halUartWrite((hal_uart_num_t)port, data, (size_t)len);
-    }
-#if TARGET_CRSF_PORT >= 0
-    return halUartWrite((hal_uart_num_t)TARGET_CRSF_PORT, data, (size_t)len);
-#else
-    (void)data;
-    (void)len;
-    return 0;
-#endif
-}
-
-int uartWriteCRSFEsc(const uint8_t *data, int len)
-{
-#if TARGET_CRSF_ESC_PORT >= 0
-    return halUartWrite((hal_uart_num_t)TARGET_CRSF_ESC_PORT, data, (size_t)len);
-#else
-    (void)data;
-    (void)len;
-    return 0;
-#endif
-}
-
-int uartWriteCRSF(const uint8_t *data, int len)
-{
-    return uartWriteCRSFReceiver(data, len);
-}
-
 int uartWriteIBUS(const uint8_t *data, int len)
 {
 #if TARGET_IBUS_PORT >= 0
@@ -711,53 +721,6 @@ int uartWriteIBUSPort(int port, const uint8_t *data, int len)
 {
     if (port > 1) return 0; /* LP UART path is not available on STM32. */
     return halUartWrite((hal_uart_num_t)port, data, (size_t)len);
-}
-
-int uartReadMSP(uint8_t *buf, int timeoutMs)
-{
-#if TARGET_MSP_PORT >= 0
-    return halUartRead((hal_uart_num_t)TARGET_MSP_PORT, buf, UART_BUF_MSP_SIZE, timeoutMs);
-#else
-    (void)buf;
-    (void)timeoutMs;
-    return 0;
-#endif
-}
-
-int uartReadCRSFReceiver(uint8_t *buf, int maxLen, int timeoutMs)
-{
-    uint8_t port = uartRuntimeSerialRxPort(&s_runtimeView);
-
-    if (uartRuntimeSerialRxIsCrsf(&s_runtimeView) && port <= 1u &&
-        uartRuntimePortEnabled(&s_runtimeView, port, true)) {
-        return halUartRead((hal_uart_num_t)port, buf, (size_t)maxLen,
-                           timeoutMs);
-    }
-#if TARGET_CRSF_PORT >= 0
-    return halUartRead((hal_uart_num_t)TARGET_CRSF_PORT, buf, (size_t)maxLen, timeoutMs);
-#else
-    (void)buf;
-    (void)maxLen;
-    (void)timeoutMs;
-    return 0;
-#endif
-}
-
-int uartReadCRSFEsc(uint8_t *buf, int maxLen, int timeoutMs)
-{
-#if TARGET_CRSF_ESC_PORT >= 0
-    return halUartRead((hal_uart_num_t)TARGET_CRSF_ESC_PORT, buf, (size_t)maxLen, timeoutMs);
-#else
-    (void)buf;
-    (void)maxLen;
-    (void)timeoutMs;
-    return 0;
-#endif
-}
-
-int uartReadCRSF(uint8_t *buf, int timeoutMs)
-{
-    return uartReadCRSFReceiver(buf, UART_BUF_CRSF_SIZE, timeoutMs);
 }
 
 int uartReadIBUS(uint8_t *buf, int timeoutMs)
@@ -788,10 +751,5 @@ int uartReadIBUSPort(int port, uint8_t *buf, int maxLen, int timeoutMs)
     if (port > 1) return 0; /* LP UART path is not available on STM32. */
     return halUartRead((hal_uart_num_t)port, buf, (size_t)maxLen, timeoutMs);
 }
-
-int uartGetMSP(void)  { return TARGET_MSP_PORT; }
-int uartGetCRSF(void) { return TARGET_CRSF_PORT; }
-int uartGetCRSFEsc(void) { return TARGET_CRSF_ESC_PORT; }
-int uartGetIBUS(void) { return TARGET_IBUS_PORT; }
 
 #endif /* TARGET_* */

@@ -46,6 +46,14 @@
 #include "sensors/sensor_bus.h"
 
 #define CONTROL_IMU_STALE_MS           20U
+/*
+ * HIL frames arrive every 10..25 ms; 50 ms tolerates one dropped frame while
+ * still stopping the loop on a paused simulator.  The hardware gate stays 20.
+ */
+#define CONTROL_HIL_IMU_STALE_MS       50U
+
+/* HIL is linked in the firmware but not in every narrow host test binary. */
+extern bool hilIsActive(void) __attribute__((weak));
 
 /* iNav flight/pid.c:977 cos(80 deg) threshold and :993/:996 turn limits. */
 #define CONTROL_TURN_MIN_COS_TILT_Q16  ((q16_t)11380)
@@ -234,12 +242,11 @@ static q16_t controlGyroToQ16(int16_t raw)
 
 static bool controlImuFresh(const imuSample_t *imu, uint32_t nowMs)
 {
-    return (uint32_t)(nowMs - imu->timestampMs) <= CONTROL_IMU_STALE_MS;
-}
+    uint32_t maxAgeMs = (hilIsActive != NULL && hilIsActive())
+                            ? CONTROL_HIL_IMU_STALE_MS
+                            : CONTROL_IMU_STALE_MS;
 
-static bool controlRcUsable(const rcChannels_t *rc)
-{
-    return rc != NULL && rc->valid && rc->count >= 4U;
+    return (uint32_t)(nowMs - imu->timestampMs) <= maxAgeMs;
 }
 
 /* Q16.16 degrees -> decidegrees, the unit pidRcCommandToAngle() consumes. */
@@ -851,7 +858,6 @@ void controlProcess(const rcChannels_t *rc,
     controlSetpoint_t ctl;
     bool armedBefore;
     bool failsafeActive;
-    bool rcUsable;
     bool navFresh;
 
     if (!s_initialized) {
@@ -881,19 +887,10 @@ void controlProcess(const rcChannels_t *rc,
         controlResetState();
     }
 
-    rcUsable = controlRcUsable(rc);
-
     if (failsafeActive) {
         controlResetState();
         rcOutputProcess(rc, NULL, s_mode, dtUs);
     } else if (s_mode == OUTPUT_MODE_MANUAL) {
-        rcOutputProcess(rc, NULL, OUTPUT_MODE_MANUAL, dtUs);
-    } else if (!rcUsable) {
-        failsafeRequest_t request = { true, false, false };
-
-        s_mode = OUTPUT_MODE_MANUAL;
-        controlResetState();
-        rcOutputSetFailsafeRequest(&request);
         rcOutputProcess(rc, NULL, OUTPUT_MODE_MANUAL, dtUs);
     } else if (s_mode == OUTPUT_MODE_STAB) {
         controlBuildStabSetpoint(rc, attitude, dtUs, &ctl);

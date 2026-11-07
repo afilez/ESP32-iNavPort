@@ -91,10 +91,11 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_STATUS        101
 #define MSP_FC_RAW_IMU       102
 #define MSP_FC_SET_RAW_RC    200
-#define MSP_FC_SIMULATOR     0x201F
 
 /* iNav runtime_config.h:181-193 simulator flags. */
 #define MSP_FC_SIMULATOR_VERSION 2
+/* X-Plane plugin disconnect frame: simulator version 1 with flags 0. */
+#define MSP_FC_SIMULATOR_DISCONNECT_VERSION 1
 #define MSP_FC_SIMULATOR_FULL_BATTERY 126u
 #define MSP_FC_HITL_ENABLE       (1u << 0)
 #define MSP_FC_HITL_USE_IMU      (1u << 3)
@@ -487,15 +488,27 @@ __attribute__((weak)) bool mspFcSnapshotImu(imuSample_t *out)
     return false;
 }
 
+__attribute__((weak)) bool mspFcSnapshotMag(magSample_t *out)
+{
+    (void)out;
+    return false;
+}
+
 /*
  * The output service is not linked into every narrow test binary, so the
  * armed flag is a weak reference and reads as "not armed" when absent.
  */
 extern bool rcOutputIsArmed(void) __attribute__((weak));
+/* The HIL debug word reports state owned by modules that narrow test binaries
+ * do not link.  Absent symbols read as MANUAL / not failed / no rearm. */
+extern outputMode_t controlGetMode(void) __attribute__((weak));
+extern bool rcOutputRearmRequired(void) __attribute__((weak));
+extern failsafeState_t failsafeGetState(void) __attribute__((weak));
 
 /* Narrow test binaries link msp_fc.c without sensor_bus.c. */
 extern bool sensorBusSetMagAlign(int32_t align) __attribute__((weak));
 extern osdLayoutsConfig_t *osdLayouts(void) __attribute__((weak));
+extern void osdSetLayout(uint8_t layout) __attribute__((weak));
 extern void osdRender(void) __attribute__((weak));
 extern uint16_t osdCharAt(uint8_t x, uint8_t y) __attribute__((weak));
 extern osdConfig_t *osdConfigGet(void) __attribute__((weak));
@@ -1016,9 +1029,36 @@ static void writeAnalog(uint8_t *reply)
     putU16(&reply[5], analog.ampsCentiAmp);
 }
 
+/*
+ * The Configurator Sensors tab divides the MSP_RAW_IMU magnetometer fields by
+ * 1090 (inav-configurator 8.0.1 js/msp/MSPHelper.js:151-153); iNav fc_msp.c
+ * 488-490 publishes mag.magADC, which is in the same roughly 1090 LSB/G
+ * domain. sensorBusGetMag() returns q15 (32768 = 1 G), so convert with
+ * 1090 / 32768, round half away from zero and saturate to int16.
+ */
+static int16_t mspMagFromQ15(int16_t value)
+{
+    const int32_t numerator = (int32_t)value * 1090;
+    int32_t scaled;
+
+    if (numerator >= 0) {
+        scaled = (numerator + 16384) / 32768;
+    } else {
+        scaled = -((-numerator + 16384) / 32768);
+    }
+    if (scaled > INT16_MAX) {
+        return INT16_MAX;
+    }
+    if (scaled < INT16_MIN) {
+        return INT16_MIN;
+    }
+    return (int16_t)scaled;
+}
+
 static void writeRawImu(uint8_t *reply)
 {
     imuSample_t sample;
+    magSample_t mag;
 
     memset(&sample, 0, sizeof(sample));
     if (mspFcSnapshotImu(&sample)) {
@@ -1031,8 +1071,15 @@ static void writeRawImu(uint8_t *reply)
     } else {
         memset(reply, 0, 12);
     }
-    /* imuSample_t carries no magnetometer; mx/my/mz stay zero. */
-    memset(&reply[12], 0, 6);
+
+    memset(&mag, 0, sizeof(mag));
+    if (mspFcSnapshotMag(&mag)) {
+        putI16(&reply[12], mspMagFromQ15(mag.mx));
+        putI16(&reply[14], mspMagFromQ15(mag.my));
+        putI16(&reply[16], mspMagFromQ15(mag.mz));
+    } else {
+        memset(&reply[12], 0, 6);
+    }
 }
 
 static void writeAttitude(uint8_t *reply)
@@ -1995,13 +2042,13 @@ static int handlePgList(const mspPacket_t *request, uint8_t *reply, int replySiz
  *
  * iNav/6.0/src/main/fc/fc_msp.c:1055-1066 writes one 9-byte record per port:
  * identifier u8, functionMask u32, then msp/gps/telemetry/peripheral baud
- * indices.  The write side is fc_msp.c:2857-2884.  This firmware now owns the
- * same serialConfig_t table (main/config/port_config.h), so all four slots
- * round-trip instead of being flattened onto one legacy parameter.
+ * indices.  The write side is fc_msp.c:2857-2884.  This firmware owns the same
+ * serialConfig_t table (main/config/port_config.h); rows are reported with the
+ * iNav identifiers (VCP 20, USART1 0, USART2 1, USART3 2), not row indices.
  */
 #define MSP_FC_SERIAL_PORT_ENTRY_SIZE 9
 #define MSP_FC_SERIAL_CONFIG_SIZE \
-    (PORT_CONFIG_RUNTIME_PORT_COUNT * MSP_FC_SERIAL_PORT_ENTRY_SIZE)
+    (SERIAL_CONFIG_ROW_COUNT * MSP_FC_SERIAL_PORT_ENTRY_SIZE)
 
 static int handleSerialConfigRead(const mspPacket_t *request, uint8_t *reply,
                                   int replySize)
@@ -2013,18 +2060,13 @@ static int handleSerialConfigRead(const mspPacket_t *request, uint8_t *reply,
         !portConfigGetSerialConfig(&current)) {
         return -1;
     }
-    for (uint8_t i = 0; i < PORT_CONFIG_RUNTIME_PORT_COUNT; ++i) {
-        uint8_t *entry = &reply[i * MSP_FC_SERIAL_PORT_ENTRY_SIZE];
-        /* The third visible port is the LP controller, which lives on the
-         * internal port 3; the numbering stays contiguous for the client. */
-        uint8_t internal = (i + 1U == PORT_CONFIG_RUNTIME_PORT_COUNT)
-                               ? UART_PORT_LP
-                               : i;
-        const serialPortConfig_t *row = &current.portConfigs[internal];
+    for (uint8_t row = 0; row < SERIAL_CONFIG_ROW_COUNT; ++row) {
+        uint8_t *entry = &reply[row * MSP_FC_SERIAL_PORT_ENTRY_SIZE];
+        const serialPortConfig_t *config = &current.portConfigs[row];
 
-        entry[0] = i;
-        putU32(&entry[1], row->functionMask);
-        memcpy(&entry[5], row->baudIndex, SERIAL_BAUD_SLOT_COUNT);
+        entry[0] = serialRowIdentifier(row);
+        putU32(&entry[1], config->functionMask);
+        memcpy(&entry[5], config->baudIndex, SERIAL_BAUD_SLOT_COUNT);
     }
     return MSP_FC_SERIAL_CONFIG_SIZE;
 }
@@ -2051,21 +2093,29 @@ static int handleSerialConfigWrite(const mspPacket_t *request, uint8_t *reply,
         const uint8_t *entry =
             &request->payload[e * MSP_FC_SERIAL_PORT_ENTRY_SIZE];
         uint8_t identifier = entry[0];
+        int row = serialRowFromIdentifier(identifier);
 
-        if (identifier >= PORT_CONFIG_PORT_COUNT) {
+        if (row < 0) {
             return -1;
         }
-        if (identifier + 1U == PORT_CONFIG_RUNTIME_PORT_COUNT) {
-            identifier = UART_PORT_LP;
-        }
         for (uint8_t b = 0; b < SERIAL_BAUD_SLOT_COUNT; ++b) {
-            if (entry[5 + b] >= serialBaudCount()) {
+            uint8_t baud = entry[5 + b];
+
+            /*
+             * Configurator 8.0.1's MSP baud select has no AUTO option and
+             * serializes an unset value as -1/0xFF, so 0xFF means AUTO/default
+             * here, not an arbitrary baud.  Any other out-of-range index is
+             * still rejected.
+             */
+            if (baud == 0xFFu) {
+                baud = SERIAL_BAUD_AUTO;
+            }
+            if (baud >= serialBaudCount()) {
                 return -1;
             }
+            candidate.portConfigs[row].baudIndex[b] = baud;
         }
-        candidate.portConfigs[identifier].functionMask = readU32(&entry[1]);
-        memcpy(candidate.portConfigs[identifier].baudIndex, &entry[5],
-               SERIAL_BAUD_SLOT_COUNT);
+        candidate.portConfigs[row].functionMask = readU32(&entry[1]);
     }
 
     if (!portConfigApplySerialConfig(&candidate, err, sizeof(err))) {
@@ -3488,8 +3538,19 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
     bool attValid = false;
     int16_t roll = 0, pitch = 0, yaw = 0;
     uint8_t status;
+    uint32_t debugWord = 0;
 
     if (size < 2 || replySize < MSP_FC_SIMULATOR_REPLY_SIZE) {
+        return -1;
+    }
+    if (p[0] == MSP_FC_SIMULATOR_DISCONNECT_VERSION && p[1] == 0) {
+        /*
+         * The plugin signals a clean disconnect with simulator version 1 and
+         * flags 0.  Exit here instead of rejecting the frame before
+         * hilSetActive(): a rejected disconnect would leave the session
+         * active until the timeout and keep publishing stale physics.
+         */
+        (void)hilSetActive(false);
         return -1;
     }
     if (p[0] != MSP_FC_SIMULATOR_VERSION) {
@@ -3504,14 +3565,23 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
 
     if (active) {
         /*
-         * version+flags (2) and the GPS block (24) are consumed first.  The
-         * attitude triple is consumed in BOTH branches: INAV either assigns
-         * roll/pitch/yaw or advances over them (fc_msp.c:4031-4037), so the
-         * acceleration always starts 6 bytes later regardless of the
-         * HITL_USE_IMU option.  Skipping the advance when the option is set
-         * shifts acc/gyro/baro/mag by six bytes.
+         * iNav fc_msp.c:4031-4037 consumes the attitude triple in both
+         * branches: it either assigns the truth or advances over it.  The
+         * acceleration therefore always starts 6 bytes later.
          */
-        offset = 2 + 24 + 6;
+        hilSetSimulatorFlags(flags);
+        offset = 2 + 24;
+        if ((flags & MSP_FC_HITL_USE_IMU) == 0 &&
+            (uint32_t)offset + 6u <= size) {
+            int16_t truthRoll = (int16_t)readLeU16(&p[offset]);
+            int16_t truthPitch = (int16_t)readLeU16(&p[offset + 2]);
+            int16_t truthYaw = (int16_t)readLeU16(&p[offset + 4]);
+
+            hilInjectAttitudeTruth((int32_t)truthRoll * 10,
+                                   (int32_t)truthPitch * 10,
+                                   (int32_t)truthYaw * 10);
+        }
+        offset += 6;
         if ((uint32_t)offset + 16u <= size) {
             imuSample_t imu;
             baroSample_t baro;
@@ -3595,7 +3665,25 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
                                  ? simulatorInput(INPUT_STABILIZED_THROTTLE)
                                  : -500));
     reply[8] = status;
-    putU32(&reply[9], 0u);
+
+    /* CUSTOM status word: (outputMode << 8) | diagnostic bits. */
+    if (attValid) {
+        debugWord |= 0x01u;
+    }
+    if (hilImuFresh()) {
+        debugWord |= 0x02u;
+    }
+    if (failsafeGetState != NULL &&
+        failsafeGetState() == FAILSAFE_STATE_FAILSAFE) {
+        debugWord |= 0x04u;
+    }
+    if (rcOutputRearmRequired != NULL && rcOutputRearmRequired()) {
+        debugWord |= 0x08u;
+    }
+    if (controlGetMode != NULL) {
+        debugWord |= (uint32_t)controlGetMode() << 8;
+    }
+    putU32(&reply[9], debugWord);
     putU16(&reply[13], (uint16_t)roll);
     putU16(&reply[15], (uint16_t)pitch);
     putU16(&reply[17], (uint16_t)yaw);
@@ -3824,7 +3912,8 @@ static void writeInavBlackboxConfig(uint8_t *reply)
 static int sizeOsdConfig(const mspPacket_t *request)
 {
     (void)request;
-    return osdLayouts != NULL ? MSP_FC_OSD_CONFIG_SIZE : 1;
+    return osdLayouts != NULL && osdLayouts() != NULL ? MSP_FC_OSD_CONFIG_SIZE
+                                                      : 1;
 }
 
 static void writeOsdConfig(uint8_t *reply)
@@ -4031,6 +4120,10 @@ static int handleOsdSetLayoutItem(const mspPacket_t *request, uint8_t *reply,
     }
     layouts->item_pos[request->payload[0]][request->payload[1]] =
         readU16(&request->payload[2]);
+    /* iNav fc_msp.c:3153-3162 selects the layout the user just edited. */
+    if (osdSetLayout != NULL) {
+        osdSetLayout(request->payload[0]);
+    }
     return 0;
 }
 
@@ -4535,15 +4628,20 @@ static int handleMagCalibration(const mspPacket_t *request, uint8_t *reply,
 /*
  * MSP_SET_REBOOT (68)
  * (iNav/6.0/src/main/fc/fc_msp.c:1400-1406).  iNav asks the transport for a
- * reboot after the reply; this platform layer has no reboot hook, so the
- * request is ACKed and the host must power-cycle or pulse RST.
+ * reboot after the reply.  The handler only requests it: the empty ACK is
+ * written first and the delayed reset service in fc_main.c performs the
+ * actual reboot afterwards.
  */
 static int handleReboot(const mspPacket_t *request, uint8_t *reply,
                         int replySize)
 {
     (void)reply;
     (void)replySize;
-    return request->dataSize <= 1 ? 0 : -1;
+    if (request->dataSize > 1) {
+        return -1;
+    }
+    s_rebootPending = true;
+    return 0;
 }
 
 /*

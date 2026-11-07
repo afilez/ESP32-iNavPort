@@ -11,15 +11,27 @@
 #include "unity.h"
 
 #include "crsf_protocol.h"
+#include "mock_serial_platform.h"
 #include "telemetry/crsf_telem.h"
+#include "uart/serial_port.h"
 
 #include <stdint.h>
 #include <string.h>
 
 #define TEST_SINK_MAX_FRAMES 8
+#define TELEM_TEST_PORT 2u
+#define TELEM_ALT_PORT 3u
 
 static attitudeSnapshot_t s_att;
 static gnssFix_t s_fix;
+
+static uartFrameFormat_t frame8n1(void)
+{
+    uartFrameFormat_t frame = { HAL_UART_DATA_BITS_8, HAL_UART_PARITY_NONE,
+                                HAL_UART_STOP_BITS_1 };
+
+    return frame;
+}
 
 static uint8_t s_frames[TEST_SINK_MAX_FRAMES][CRSF_FRAME_SIZE_MAX];
 static int s_frameLens[TEST_SINK_MAX_FRAMES];
@@ -84,6 +96,8 @@ void setUp(void)
     s_fix.satellites = 11;
 
     resetSink();
+    serialInit();
+    mockSerialPlatformReset();
     TEST_ASSERT_TRUE(crsfTelemInit(fakeSink));
 }
 
@@ -440,6 +454,82 @@ static void test_init_rejects_null_sink(void)
     TEST_ASSERT_FALSE(crsfTelemInit(NULL));
 }
 
+static void test_failed_reinit_clears_previous_binding(void)
+{
+    /* A runtime remap can leave no CRSF receiver open.  The failed re-init must
+     * disable the previous sink/port instead of emitting on stale state. */
+    TEST_ASSERT_FALSE(crsfTelemInit(NULL));
+
+    crsfTelemProcess(0u, &s_att, &s_fix, true, 12.3f);
+
+    TEST_ASSERT_EQUAL_INT(0, s_writeAttempts);
+    TEST_ASSERT_EQUAL_INT(0, s_frameCount);
+}
+
+static void test_runtime_receiver_port_preferred_over_callback(void)
+{
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+
+    TEST_ASSERT_TRUE(serialOpen(TELEM_TEST_PORT, PORT_FUNCTION_SERIAL_RX,
+                                420000u, frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+    crsfTelemProcess(0u, &s_att, &s_fix, true, 12.3f);
+
+    TEST_ASSERT_EQUAL_INT(0, s_writeAttempts);
+    TEST_ASSERT_EQUAL_INT(10, mockSerialPlatformTakeTx(
+                                  TELEM_TEST_PORT, frame, sizeof(frame)));
+    TEST_ASSERT_EQUAL_HEX8(CRSF_FRAMETYPE_ATTITUDE, frame[2]);
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(TELEM_ALT_PORT));
+}
+
+static void test_non_crsf_receiver_port_keeps_callback_fallback(void)
+{
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+
+    TEST_ASSERT_TRUE(serialOpen(TELEM_TEST_PORT, PORT_FUNCTION_SERIAL_RX,
+                                115200u, frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+    crsfTelemProcess(0u, &s_att, &s_fix, true, 12.3f);
+
+    TEST_ASSERT_EQUAL_INT(1, s_writeAttempts);
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(TELEM_TEST_PORT));
+    TEST_ASSERT_EQUAL_INT(CRSF_FRAMETYPE_ATTITUDE, s_frames[0][2]);
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTakeTx(TELEM_TEST_PORT, frame,
+                                                      sizeof(frame)));
+}
+
+static void test_explicit_port_identifier_overrides_runtime_lookup(void)
+{
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+
+    TEST_ASSERT_TRUE(serialOpen(TELEM_TEST_PORT, PORT_FUNCTION_SERIAL_RX,
+                                420000u, frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+    TEST_ASSERT_TRUE(serialOpen(TELEM_ALT_PORT, PORT_FUNCTION_SERIAL_RX,
+                                420000u, frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+    TEST_ASSERT_TRUE(crsfTelemInit(fakeSink));
+    TEST_ASSERT_TRUE(crsfTelemBindPort(TELEM_ALT_PORT));
+    crsfTelemProcess(0u, &s_att, &s_fix, true, 12.3f);
+
+    TEST_ASSERT_EQUAL_INT(0, s_writeAttempts);
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(TELEM_TEST_PORT));
+    TEST_ASSERT_EQUAL_INT(10, mockSerialPlatformTakeTx(TELEM_ALT_PORT, frame,
+                                                       sizeof(frame)));
+    TEST_ASSERT_EQUAL_HEX8(CRSF_FRAMETYPE_ATTITUDE, frame[2]);
+}
+
+static void test_null_sink_accepted_when_runtime_receiver_exists(void)
+{
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+
+    TEST_ASSERT_TRUE(serialOpen(TELEM_TEST_PORT, PORT_FUNCTION_SERIAL_RX,
+                                420000u, frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+    TEST_ASSERT_TRUE(crsfTelemInit(NULL));
+    crsfTelemProcess(0u, &s_att, &s_fix, true, 12.3f);
+
+    TEST_ASSERT_EQUAL_INT(0, s_writeAttempts);
+    TEST_ASSERT_EQUAL_INT(10, mockSerialPlatformTakeTx(
+                                  TELEM_TEST_PORT, frame, sizeof(frame)));
+    TEST_ASSERT_EQUAL_HEX8(CRSF_FRAMETYPE_ATTITUDE, frame[2]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -460,5 +550,10 @@ int main(void)
     RUN_TEST(test_service_drops_frame_when_port_is_busy);
     RUN_TEST(test_service_requires_link_and_valid_sources);
     RUN_TEST(test_init_rejects_null_sink);
+    RUN_TEST(test_failed_reinit_clears_previous_binding);
+    RUN_TEST(test_runtime_receiver_port_preferred_over_callback);
+    RUN_TEST(test_non_crsf_receiver_port_keeps_callback_fallback);
+    RUN_TEST(test_explicit_port_identifier_overrides_runtime_lookup);
+    RUN_TEST(test_null_sink_accepted_when_runtime_receiver_exists);
     return UNITY_END();
 }

@@ -10,6 +10,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#include "msp_protocol.h"
+
 /* MSPv2 sensor airspeed message payload.
  * Mirrors mspSensorAirspeedDataMessage_t in iNav 6.0
  * src/main/msp/msp_protocol_v2_sensor_msg.h (11 bytes, packed). */
@@ -25,6 +27,11 @@ bool mspSensorInit(void);
 
 /* Process incoming MSP packets from the shared parser. */
 void mspSensorProcess(void);
+
+/* Consume one complete packet from an MSP port.  Only MSPv2 native airspeed
+ * frames are accepted; every other packet increments the rejected counter.
+ * Returns true when the packet was accepted. */
+bool mspSensorProcessPacket(const mspPacket_t *packet);
 
 /*
  * Feed one byte from a dedicated sensor UART.  This parser is independent of

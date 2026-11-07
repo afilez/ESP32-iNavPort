@@ -24,30 +24,9 @@
 #include "targets/esp32c6_common.h"
 #include "targets/FC_C6_GY87.h"
 
-#elif defined(CONFIG_TARGET_BRG_C6_LP_MSP_0_IBUS)
-#include "targets/BRG_C6_LP_MSP_0_IBUS.h"
-
-#elif defined(CONFIG_TARGET_BRG_C6_LP_MSP_CRSF2_PWM)
-#include "targets/esp32c6_common.h"
-#include "targets/BRG_C6_LP_MSP_CRSF2_PWM.h"
-
-#elif defined(CONFIG_TARGET_BRG_C6_LP_MSP_CRSF_IBUS_PWM)
-#include "targets/esp32c6_common.h"
-#include "targets/BRG_C6_LP_MSP_CRSF_IBUS_PWM.h"
-
-#elif defined(CONFIG_TARGET_BRG_C6_LP_MSP_IBUS2_PWM)
-#include "targets/esp32c6_common.h"
-#include "targets/BRG_C6_LP_MSP_IBUS2_PWM.h"
-
-#elif defined(CONFIG_TARGET_BRG_C6_MSP_CRSF)
-#include "targets/BRG_C6_MSP_CRSF.h"
-
-#elif defined(TARGET_BRG_F401_MSP_CRSF)
-#include "targets/BRG_F401_MSP_CRSF.h"
-
 #else
 
-#error "No TARGET selected (define CONFIG_TARGET_* or TARGET_BRG_F401_MSP_CRSF)"
+#error "No TARGET selected (define CONFIG_TARGET_FC_C6_GY87)"
 
 #endif
 
@@ -77,6 +56,22 @@
 #endif
 #ifndef TARGET_PORT2_OPEN_DRAIN
 #define TARGET_PORT2_OPEN_DRAIN 0
+#endif
+
+/*
+ * LP UART TX: capability and default request are separate facts.
+ *
+ * TARGET_LP_UART_TX is the capability only: the LP IO MUX TX pad number when
+ * the board exposes a configurable pad, or -1 when there is no pad at all.
+ * It never means "allocated to PWM", "RX-only target" or "TX impossible".
+ *
+ * TARGET_LP_UART_TX_ENABLE is the per-target default request for that pad:
+ * 0 leaves the pad free (normally in the default PWM pool), 1 makes the LP
+ * UART driver claim it at init.  A target that needs duplex LP traffic sets
+ * this to 1; the capability value alone never makes the pin owned.
+ */
+#ifndef TARGET_LP_UART_TX_ENABLE
+#define TARGET_LP_UART_TX_ENABLE 0
 #endif
 
 /*

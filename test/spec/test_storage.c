@@ -813,7 +813,7 @@ static void test_corrupt_serial_block_keeps_params_and_led(void)
     TEST_ASSERT_EQUAL_UINT16(0x5A, stored->position);
     TEST_ASSERT_TRUE(portConfigGetSerialConfig(&resolved));
     TEST_ASSERT_TRUE(portFunctionFromMask(
-        resolved.portConfigs[0].functionMask, &fn));
+        resolved.portConfigs[serialPortToRow(0u)].functionMask, &fn));
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, fn);
 }
 

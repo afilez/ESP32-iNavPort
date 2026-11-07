@@ -7,12 +7,10 @@
  */
 #include "attitude.h"
 
-/* HITL owns its own bias-free samples while it is active. */
-extern bool hilIsActive(void) __attribute__((weak));
-
 #include <limits.h>
 #include <stddef.h>
 
+#include "fc/hil.h"
 #include "gyro_analysis.h"
 #include "mahony.h"
 #include "platform.h"
@@ -22,6 +20,7 @@ extern bool hilIsActive(void) __attribute__((weak));
 
 #define ATTITUDE_DEFAULT_DT_US 2000U
 #define ATTITUDE_MAX_DT_US 10000U
+#define ATTITUDE_HIL_MAX_DT_US 50000U
 #define ATTITUDE_DEADLINE_US 2000U
 #define ATTITUDE_SAMPLE_MAX_AGE_MS 20U
 
@@ -281,22 +280,64 @@ static void gyroFilterProcess(q15_t gyro[3])
     }
 }
 
+static void storeSnapshot(const attitudeSnapshot_t *snap)
+{
+    s_seq++;
+    s_snapshot = *snap;
+    s_seq++;
+}
+
+static bool sampleFresh(uint32_t nowMs)
+{
+    uint32_t age;
+
+    if (!s_haveSample) {
+        return false;
+    }
+    age = (uint32_t)(nowMs - s_lastGoodMs);
+    if (hilIsActive()) {
+        return age <= HIL_MAX_SAMPLE_AGE_MS;
+    }
+    return age < ATTITUDE_SAMPLE_MAX_AGE_MS;
+}
+
 static void publishSnapshot(void)
 {
-    uint32_t nowMs = platformMillis();
-    bool fresh = s_haveSample &&
-                 (uint32_t)(nowMs - s_lastGoodMs) < ATTITUDE_SAMPLE_MAX_AGE_MS;
     attitudeSnapshot_t snap;
 
     quatToEuler(&s_q, &snap.rollCentideg, &snap.pitchCentideg,
                 &snap.yawCentideg);
     snap.q = s_q;
     snap.timestampMs = s_lastGoodMs;
-    snap.valid = s_imuPresent && fresh;
+    snap.valid = s_imuPresent && sampleFresh(platformMillis());
+    storeSnapshot(&snap);
+}
 
-    s_seq++;
-    s_snapshot = snap;
-    s_seq++;
+static void publishTruthSnapshot(const hilAttitudeTruth_t *truth)
+{
+    attitudeSnapshot_t snap;
+
+    quatFromEuler(truth->rollCentideg, truth->pitchCentideg,
+                  truth->yawCentideg, &s_q);
+    snap.rollCentideg = truth->rollCentideg;
+    snap.pitchCentideg = truth->pitchCentideg;
+    snap.yawCentideg = truth->yawCentideg;
+    snap.q = s_q;
+    snap.timestampMs = truth->timestampMs;
+    snap.valid = true;
+    storeSnapshot(&snap);
+}
+
+static void publishInvalidSnapshot(void)
+{
+    attitudeSnapshot_t snap;
+
+    quatToEuler(&s_q, &snap.rollCentideg, &snap.pitchCentideg,
+                &snap.yawCentideg);
+    snap.q = s_q;
+    snap.timestampMs = s_lastGoodMs;
+    snap.valid = false;
+    storeSnapshot(&snap);
 }
 
 static void prepareSample(const imuSample_t *in, q15_t gyro[3],
@@ -312,7 +353,7 @@ static void prepareSample(const imuSample_t *in, q15_t gyro[3],
      * (fc_msp.c:4038-4052), so the airframe calibration and the board
      * rotation must not be applied on top of them.
      */
-    if (hilIsActive != NULL && hilIsActive()) {
+    if (hilIsActive()) {
         for (i = 0; i < 3; i++) {
             gyro[i] = gyroRaw[i];
             accel[i] = accelRaw[i];
@@ -393,6 +434,26 @@ void attitudeUpdate(void)
         return;
     }
 
+    /*
+     * iNav fc_msp.c:4031-4037: when HITL_USE_IMU is clear the simulator
+     * attitude is the airframe truth, so Mahony must not run.  The quaternion
+     * is rebuilt from the truth Euler so every snapshot consumer agrees.
+     */
+    if (hilIsActive() &&
+        (hilGetSimulatorFlags() & HIL_FLAG_USE_IMU) == 0) {
+        hilAttitudeTruth_t truth;
+
+        if (hilGetAttitudeTruth(&truth)) {
+            s_imuPresent = true;
+            s_haveSample = true;
+            s_lastGoodMs = truth.timestampMs;
+            publishTruthSnapshot(&truth);
+        } else {
+            publishInvalidSnapshot();
+        }
+        return;
+    }
+
     if (!sensorBusGetImu(&sample)) {
         s_imuPresent = sensorBusHealth()->imuPresent;
         publishSnapshot();
@@ -408,7 +469,9 @@ void attitudeUpdate(void)
     startUs = platformMicros();
     dtUs = (uint32_t)(startUs - s_lastUpdateUs);
     s_lastUpdateUs = startUs;
-    if (dtUs == 0 || dtUs > ATTITUDE_MAX_DT_US) {
+    if (dtUs == 0 ||
+        dtUs > (hilIsActive() ? ATTITUDE_HIL_MAX_DT_US
+                              : ATTITUDE_MAX_DT_US)) {
         dtUs = ATTITUDE_DEFAULT_DT_US;
     }
 

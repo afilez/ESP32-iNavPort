@@ -198,12 +198,11 @@ void mspSensorFeedByte(uint8_t byte)
     }
 }
 
-void mspSensorProcess(void) {
-    if (mspGetState() != MSP_STATE_COMMAND_RECEIVED) {
-        return;
+bool mspSensorProcessPacket(const mspPacket_t *packet) {
+    if (packet == NULL) {
+        s_sensorData.framesRejected++;
+        return false;
     }
-
-    const mspPacket_t *packet = mspGetPacket();
     /* iNav only emits sensor data as MSPv2 native frames: the observed sensor
      * stream is '$X<' with CRC8-DVB-S2 (main/protocol/msp/AGENTS.md) and iNav
      * dispatches 16-bit sensor ids from the v2 command space
@@ -212,15 +211,24 @@ void mspSensorProcess(void) {
      * misparsed v1 command onto the airspeed id. */
     if (packet->version != 2) {
         s_sensorData.framesRejected++;
-        mspPacketReset();
-        return;
+        return false;
     }
 
     if (packet->cmd == MSP2_SENSOR_AIRSPEED) {
         acceptAirspeed(packet->payload, packet->dataSize);
-    } else {
-        s_sensorData.framesRejected++;
+        return true;
     }
+
+    s_sensorData.framesRejected++;
+    return false;
+}
+
+void mspSensorProcess(void) {
+    if (mspGetState() != MSP_STATE_COMMAND_RECEIVED) {
+        return;
+    }
+
+    (void)mspSensorProcessPacket(mspGetPacket());
     mspPacketReset();
 }
 

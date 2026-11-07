@@ -95,7 +95,7 @@ void quatIntegrate(const quat_t *q, const q15_t gyroDps[3], uint32_t dtUs,
     int64_t dy;
     int64_t dz;
 
-    if (dtUs == 0 || dtUs > 10000) {
+    if (dtUs == 0 || dtUs > 50000) {
         *out = *q;
         return;
     }
@@ -126,6 +126,35 @@ void quatIntegrate(const quat_t *q, const q15_t gyroDps[3], uint32_t dtUs,
     out->x = satQ30((int64_t)q->x + dx);
     out->y = satQ30((int64_t)q->y + dy);
     out->z = satQ30((int64_t)q->z + dz);
+}
+
+void quatFromEuler(int32_t rollCdeg, int32_t pitchCdeg, int32_t yawCdeg,
+                   quat_t *q)
+{
+    q15_t sr, cr, sp, cp, sy, cy;
+    q30_t qsr, qcr, qsp, qcp, qsy, qcy;
+
+    radSinCos(cdegToRad(rollCdeg / 2), &sr, &cr);
+    radSinCos(cdegToRad(pitchCdeg / 2), &sp, &cp);
+    radSinCos(cdegToRad(yawCdeg / 2), &sy, &cy);
+
+    qsr = (q30_t)((int64_t)sr << 15);
+    qcr = (q30_t)((int64_t)cr << 15);
+    qsp = (q30_t)((int64_t)sp << 15);
+    qcp = (q30_t)((int64_t)cp << 15);
+    qsy = (q30_t)((int64_t)sy << 15);
+    qcy = (q30_t)((int64_t)cy << 15);
+
+    q->w = satQ30((int64_t)q30Mul(q30Mul(qcr, qcp), qcy) +
+                  q30Mul(q30Mul(qsr, qsp), qsy));
+    q->x = satQ30((int64_t)q30Mul(q30Mul(qsr, qcp), qcy) -
+                  q30Mul(q30Mul(qcr, qsp), qsy));
+    q->y = satQ30((int64_t)q30Mul(q30Mul(qcr, qsp), qcy) +
+                  q30Mul(q30Mul(qsr, qcp), qsy));
+    q->z = satQ30((int64_t)q30Mul(q30Mul(qcr, qcp), qsy) -
+                  q30Mul(q30Mul(qsr, qsp), qcy));
+
+    quatNormalize(q);
 }
 
 void quatToEuler(const quat_t *q, int32_t *rollCdeg, int32_t *pitchCdeg,

@@ -296,9 +296,45 @@ void test_hil_airspeed_stale_falls_back_to_uart(void) {
     TEST_ASSERT_FALSE(mspSensorIsCalibrated());
 }
 
+void test_sensor_packet_api_accepts_airspeed_without_parser_state(void) {
+    mspPacket_t packet;
+    mspSensorAirspeedMessage_t message;
+
+    memset(&packet, 0, sizeof(packet));
+    buildAirspeedMessage(&message, 77.5f, 3000);
+    packet.version = 2;
+    packet.cmd = MSP2_SENSOR_AIRSPEED;
+    packet.dataSize = (uint16_t)sizeof(message);
+    memcpy(packet.payload, &message, sizeof(message));
+
+    TEST_ASSERT_TRUE(mspSensorProcessPacket(&packet));
+    TEST_ASSERT_EQUAL_FLOAT(77.5f, mspSensorGetDiffPressure());
+    TEST_ASSERT_EQUAL_INT16(3000, mspSensorGetTemperature());
+    TEST_ASSERT_EQUAL_UINT32(1, mspSensorGetFrameCount());
+}
+
+void test_sensor_packet_api_rejects_v1_and_foreign_commands(void) {
+    mspPacket_t packet;
+
+    memset(&packet, 0, sizeof(packet));
+    packet.version = 0;
+    packet.cmd = MSP2_SENSOR_AIRSPEED;
+    TEST_ASSERT_FALSE(mspSensorProcessPacket(&packet));
+    TEST_ASSERT_EQUAL_UINT32(1, mspSensorGetRejectedFrameCount());
+
+    memset(&packet, 0, sizeof(packet));
+    packet.version = 2;
+    packet.cmd = 0x1F05;
+    TEST_ASSERT_FALSE(mspSensorProcessPacket(&packet));
+    TEST_ASSERT_EQUAL_UINT32(2, mspSensorGetRejectedFrameCount());
+    TEST_ASSERT_EQUAL_UINT32(0, mspSensorGetFrameCount());
+}
+
 int main(void) {
     UNITY_BEGIN();
 
+    RUN_TEST(test_sensor_packet_api_accepts_airspeed_without_parser_state);
+    RUN_TEST(test_sensor_packet_api_rejects_v1_and_foreign_commands);
     RUN_TEST(test_msp_sensor_accepts_inav_v2_airspeed_frame);
     RUN_TEST(test_msp_sensor_rejects_bad_checksum_keeps_reading);
     RUN_TEST(test_msp_sensor_truncated_tail_recovers_next_frame);

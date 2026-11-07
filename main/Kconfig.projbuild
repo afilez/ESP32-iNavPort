@@ -3,29 +3,14 @@ menu "Sensor Converter"
     choice TARGET_INSTANCE
         prompt "Target instance"
         help
-            A TARGET instance fixes the platform and the protocol bound to
-            each serial port at build time. The binding is never changed at
-            runtime. No TARGET is selected by default.
+            A TARGET instance fixes the platform, board pins and the default
+            port capabilities. The protocol function on each port is runtime
+            configuration. No TARGET is selected by default.
 
         # Must stay first: a Kconfig choice with no `default` falls back to its
         # first entry, and that fallback has to mean "no TARGET", not a board.
         config TARGET_NONE
             bool "None (no TARGET selected; the build stops)"
-
-        config TARGET_BRG_C6_LP_MSP_0_IBUS
-            bool "BRG C6: LP UART = MSP airspeed input, UART0 = IBUS output"
-
-        config TARGET_BRG_C6_LP_MSP_CRSF2_PWM
-            bool "BRG C6: LP MSP airspeed + 2x CRSF + 9 PWM"
-
-        config TARGET_BRG_C6_LP_MSP_CRSF_IBUS_PWM
-            bool "BRG C6: LP MSP airspeed + CRSF receiver + IBUS ESC + 9 PWM"
-
-        config TARGET_BRG_C6_LP_MSP_IBUS2_PWM
-            bool "BRG C6: LP MSP airspeed + IBUS receiver slave + IBUS ESC master + 9 PWM"
-
-        config TARGET_BRG_C6_MSP_CRSF
-            bool "BRG C6: reference bridge (UART0 = MSP, UART1 = CRSF/IBUS)"
 
         config TARGET_FC_C6_GY87
             bool "FC C6: GY87 board (CRSF receiver + GNSS + GY-87 IMU)"

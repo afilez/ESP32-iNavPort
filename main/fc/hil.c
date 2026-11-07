@@ -9,17 +9,25 @@ typedef struct {
     uint32_t timestampMs;
 } hilStamp_t;
 
+/* The output layer owns the arm state; HIL only asks it to disarm.  Narrow
+ * test binaries link hil.c without rc_output.c, so the hook is weak. */
+extern void rcOutputHilSetActive(bool active) __attribute__((weak));
+
 static bool s_active;
+static uint32_t s_lastLiveMs;
+static uint32_t s_timeoutCount;
 static hilStamp_t s_imuStamp;
 static hilStamp_t s_baroStamp;
 static hilStamp_t s_magStamp;
 static hilStamp_t s_vbatStamp;
 static hilStamp_t s_airspeedStamp;
 static hilStamp_t s_rcStamp;
+static hilStamp_t s_truthStamp;
 
 static imuSample_t s_imu;
 static baroSample_t s_baro;
 static magSample_t s_mag;
+static hilAttitudeTruth_t s_truth;
 static uint8_t s_vbatDeciVolt;
 static uint16_t s_airspeedCms;
 static uint16_t s_simulatorFlags;
@@ -34,9 +42,11 @@ static void clearSamples(void)
     memset(&s_vbatStamp, 0, sizeof(s_vbatStamp));
     memset(&s_airspeedStamp, 0, sizeof(s_airspeedStamp));
     memset(&s_rcStamp, 0, sizeof(s_rcStamp));
+    memset(&s_truthStamp, 0, sizeof(s_truthStamp));
     memset(&s_imu, 0, sizeof(s_imu));
     memset(&s_baro, 0, sizeof(s_baro));
     memset(&s_mag, 0, sizeof(s_mag));
+    memset(&s_truth, 0, sizeof(s_truth));
     s_vbatDeciVolt = 0;
     s_airspeedCms = 0;
     s_simulatorFlags = 0;
@@ -44,23 +54,45 @@ static void clearSamples(void)
     s_rcCount = 0;
 }
 
+static bool isFreshWithin(const hilStamp_t *stamp, uint32_t nowMs,
+                          uint32_t maxAgeMs)
+{
+    return stamp->have && (uint32_t)(nowMs - stamp->timestampMs) <= maxAgeMs;
+}
+
 static bool isFresh(const hilStamp_t *stamp, uint32_t nowMs)
 {
-    return stamp->have && (uint32_t)(nowMs - stamp->timestampMs) <=
-                              HIL_SAMPLE_TIMEOUT_MS;
+    return isFreshWithin(stamp, nowMs, HIL_SAMPLE_TIMEOUT_MS);
 }
 
 void hilInit(void)
 {
     s_active = false;
+    s_lastLiveMs = 0;
+    s_timeoutCount = 0;
     clearSamples();
 }
 
 bool hilSetActive(bool active)
 {
-    if (s_active != active) {
+    if (active) {
+        s_lastLiveMs = platformMillis();
+        if (!s_active) {
+            clearSamples();
+            s_active = true;
+            if (rcOutputHilSetActive != NULL) {
+                rcOutputHilSetActive(true);
+            }
+        }
+        return true;
+    }
+
+    if (s_active) {
         clearSamples();
-        s_active = active;
+        s_active = false;
+        if (rcOutputHilSetActive != NULL) {
+            rcOutputHilSetActive(false);
+        }
     }
     return s_active;
 }
@@ -68,6 +100,21 @@ bool hilSetActive(bool active)
 bool hilIsActive(void)
 {
     return s_active;
+}
+
+void hilTick(uint32_t nowMs)
+{
+    if (!s_active ||
+        (uint32_t)(nowMs - s_lastLiveMs) < HIL_TIMEOUT_MS) {
+        return;
+    }
+    s_timeoutCount++;
+    (void)hilSetActive(false);
+}
+
+uint32_t hilTimeoutCount(void)
+{
+    return s_timeoutCount;
 }
 
 void hilInjectImu(const imuSample_t *sample)
@@ -87,6 +134,40 @@ bool hilGetImu(imuSample_t *out)
         return false;
     }
     *out = s_imu;
+    return true;
+}
+
+bool hilImuFresh(void)
+{
+    return s_active && isFreshWithin(&s_imuStamp, platformMillis(),
+                                     HIL_MAX_SAMPLE_AGE_MS);
+}
+
+void hilInjectAttitudeTruth(int32_t rollCdeg, int32_t pitchCdeg,
+                            int32_t yawCdeg)
+{
+    int32_t yaw = yawCdeg % 36000;
+
+    if (yaw < 0) {
+        yaw += 36000;
+    }
+
+    s_truth.rollCentideg = rollCdeg;
+    s_truth.pitchCentideg = pitchCdeg;
+    s_truth.yawCentideg = yaw;
+    s_truth.timestampMs = platformMillis();
+    s_truthStamp.have = true;
+    s_truthStamp.timestampMs = s_truth.timestampMs;
+}
+
+bool hilGetAttitudeTruth(hilAttitudeTruth_t *out)
+{
+    if (out == NULL || !s_active ||
+        !isFreshWithin(&s_truthStamp, platformMillis(),
+                       HIL_MAX_SAMPLE_AGE_MS)) {
+        return false;
+    }
+    *out = s_truth;
     return true;
 }
 

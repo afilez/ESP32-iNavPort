@@ -102,6 +102,12 @@ void batteryUpdate(uint32_t timeDeltaUs);
 /* Filtered pack voltage in 0.01 V, zero while no pack is present. */
 uint16_t getBatteryVoltage(void);
 
+/* iNav sensors/battery.c:526-529: filtered current in 0.01 A. */
+int16_t getAmperage(void);
+
+/* iNav sensors/battery.c:536-539: consumed charge since boot in mAh. */
+int32_t getMAhDrawn(void);
+
 /* Present/absent as batteryUpdate() last resolved it. */
 batteryState_e getBatteryState(void);
 

@@ -20,14 +20,27 @@
 
 typedef int (*crsfTelemWriteFn)(const uint8_t *data, int len);
 
+#define CRSF_TELEM_PORT_NONE 0xFFu
+
 /* Returns the frame length, or 0 for a NULL buffer/source, an invalid
  * source, a buffer shorter than the complete frame, or out-of-range fix. */
 int crsfBuildAttitudeFrame(const attitudeSnapshot_t *att, uint8_t *buf,
                            int bufSize);
 int crsfBuildPositionFrame(const gnssFix_t *fix, uint8_t *buf, int bufSize);
 
-/* Install the single-shot TX sink.  Returns false for a NULL sink. */
+/*
+ * Initialise the telemetry writer.  write is the legacy/test callback; the
+ * runtime receiver usage record is preferred when one is bound.  Returns
+ * false when write is NULL and no CRSF receiver usage record is open.
+ */
 bool crsfTelemInit(crsfTelemWriteFn write);
+
+/*
+ * Bind an explicit serial usage identifier.  The caller owns the open record
+ * (normally PORT_FUNCTION_SERIAL_RX).  Returns false for an identifier
+ * outside the usage table.  crsfTelemInit() clears an explicit binding.
+ */
+bool crsfTelemBindPort(uint8_t identifier);
 
 /* iNav schedule model (telemetry/crsf.c:498-566): the frame types are spread
  * evenly over CRSF_TELEMETRY_PERIOD_MS, so each type repeats at 10 Hz and the

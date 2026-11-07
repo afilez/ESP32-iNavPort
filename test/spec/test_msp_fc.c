@@ -10,6 +10,7 @@
 #include "config/pg_registry.h"
 #include "config/port_config.h"
 #include "control/mixer.h"
+#include "control/setpoint.h"
 #include "fc/controlrate_profile.h"
 #include "fc/hil.h"
 #include "fc/logic_conditions.h"
@@ -24,7 +25,9 @@
 #include "nav/mission.h"
 #include "nav/position.h"
 #include "nav/waypoint.h"
+#include "osd/osd.h"
 #include "pwm/output_slot.h"
+#include "rc/failsafe.h"
 #include "sensors/battery.h"
 #include "sensors/calibration.h"
 
@@ -34,6 +37,8 @@
 
 static bool s_imuAvailable;
 static imuSample_t s_imuSample;
+static bool s_magAvailable;
+static magSample_t s_magSample;
 static bool s_attitudeHookEnabled;
 static bool s_attitudeValid;
 static int32_t s_rollCdeg;
@@ -68,6 +73,14 @@ static mspFcSensorHealth_t s_sensorHealth;
 static uint16_t s_cycleTimeUs;
 static uint32_t s_activeBoxes;
 static uint32_t s_armingFlags;
+static outputMode_t s_testOutputMode;
+static bool s_testArmed;
+static bool s_testRearmRequired;
+static failsafeState_t s_testFailsafeState;
+static osdLayoutsConfig_t s_testOsdLayouts;
+static bool s_testOsdLayoutsPresent;
+static int s_testOsdSetLayoutCalls;
+static uint8_t s_testActiveOsdLayout;
 
 static const char *const s_batteryParamNames[] = {
     "vbat_meter_type",           "vbat_scale",
@@ -402,6 +415,15 @@ bool mspFcSnapshotImu(imuSample_t *out)
     return true;
 }
 
+bool mspFcSnapshotMag(magSample_t *out)
+{
+    if (!s_magAvailable) {
+        return false;
+    }
+    *out = s_magSample;
+    return true;
+}
+
 bool mspFcSnapshotAttitude(int32_t *rollCdeg, int32_t *pitchCdeg,
                            int32_t *yawCdeg, bool *valid)
 {
@@ -413,6 +435,37 @@ bool mspFcSnapshotAttitude(int32_t *rollCdeg, int32_t *pitchCdeg,
     *yawCdeg = s_yawCdeg;
     *valid = s_attitudeValid;
     return true;
+}
+
+outputMode_t controlGetMode(void)
+{
+    return s_testOutputMode;
+}
+
+bool rcOutputIsArmed(void)
+{
+    return s_testArmed;
+}
+
+bool rcOutputRearmRequired(void)
+{
+    return s_testRearmRequired;
+}
+
+failsafeState_t failsafeGetState(void)
+{
+    return s_testFailsafeState;
+}
+
+osdLayoutsConfig_t *osdLayouts(void)
+{
+    return s_testOsdLayoutsPresent ? &s_testOsdLayouts : NULL;
+}
+
+void osdSetLayout(uint8_t layout)
+{
+    s_testOsdSetLayoutCalls++;
+    s_testActiveOsdLayout = layout;
 }
 
 uint8_t mspFcSnapshotRc(uint16_t *us, uint8_t *rssi)
@@ -597,6 +650,8 @@ void setUp(void)
     mspLegacyConfigInit();
     s_imuAvailable = false;
     memset(&s_imuSample, 0, sizeof(s_imuSample));
+    s_magAvailable = false;
+    memset(&s_magSample, 0, sizeof(s_magSample));
     s_attitudeHookEnabled = false;
     s_attitudeValid = false;
     s_rollCdeg = 0;
@@ -631,6 +686,14 @@ void setUp(void)
     s_cycleTimeUs = 0;
     s_activeBoxes = 0;
     s_armingFlags = 0;
+    s_testOutputMode = OUTPUT_MODE_MANUAL;
+    s_testArmed = false;
+    s_testRearmRequired = false;
+    s_testFailsafeState = FAILSAFE_STATE_OK;
+    memset(&s_testOsdLayouts, 0, sizeof(s_testOsdLayouts));
+    s_testOsdLayoutsPresent = false;
+    s_testOsdSetLayoutCalls = 0;
+    s_testActiveOsdLayout = 0;
     resetMixerDoubles();
     resetControlRateProfiles();
     setControlRateProfile(0);
@@ -779,6 +842,38 @@ static void test_raw_imu_without_snapshot(void)
 {
     const uint8_t expected[18] = {0};
 
+    expectReply(102, expected, 18);
+}
+
+static void test_raw_imu_mag_scaled(void)
+{
+    const uint8_t expected[] = {
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x42, 0x04,  /* 32767 q15 -> 1090 LSB/G */
+        0x21, 0x02,  /* 16384 q15 -> 545 */
+        0xDF, 0xFD,  /* -16384 q15 -> -545 */
+    };
+
+    s_magAvailable = true;
+    s_magSample.mx = 32767;
+    s_magSample.my = 16384;
+    s_magSample.mz = -16384;
+    expectReply(102, expected, 18);
+}
+
+static void test_raw_imu_mag_rounding(void)
+{
+    const uint8_t expected[] = {
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x01, 0x00,  /* 16 q15 rounds to 1 */
+        0xFF, 0xFF,  /* -16 q15 rounds to -1 */
+        0x42, 0x04,  /* 32767 q15 -> 1090 LSB/G */
+    };
+
+    s_magAvailable = true;
+    s_magSample.mx = 16;
+    s_magSample.my = -16;
+    s_magSample.mz = 32767;
     expectReply(102, expected, 18);
 }
 
@@ -1791,14 +1886,25 @@ static void test_calibration_data_write_rejects_unrepresentable(void)
     TEST_ASSERT_EQUAL_INT32(before, after);
 }
 
-static void test_set_reboot_acks(void)
+static void test_set_reboot_acks_and_requests_reboot(void)
 {
     const uint8_t one[1] = { 0 };
     const uint8_t two[2] = { 0, 0 };
 
+    mspFcRebootPendingClear();
+    TEST_ASSERT_FALSE(mspFcRebootPending());
+
     TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_REBOOT, NULL, 0));
+    TEST_ASSERT_TRUE(mspFcRebootPending());
+
+    mspFcRebootPendingClear();
+    TEST_ASSERT_FALSE(mspFcRebootPending());
     TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_REBOOT, one, (int)sizeof(one)));
+    TEST_ASSERT_TRUE(mspFcRebootPending());
+
+    mspFcRebootPendingClear();
     TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_REBOOT, two, (int)sizeof(two)));
+    TEST_ASSERT_FALSE(mspFcRebootPending());
 }
 
 static void test_eeprom_write_does_not_request_reboot(void)
@@ -2014,6 +2120,7 @@ static bool handleSerialRequest(uint16_t cmd, const uint8_t *payload,
 static void test_serial_config_payload(void)
 {
     const uint8_t expected[] = {
+        0x14, 0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00,
         0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x01, 0x02, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00,
         0x02, 0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00,
@@ -2056,8 +2163,8 @@ static void test_serial_config_write_round_trip(void)
     TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SERIAL_CONFIG, NULL, 0,
                                          reply, (int)sizeof(reply),
                                          &replyLen));
-    TEST_ASSERT_EQUAL_INT(PORT_CONFIG_RUNTIME_PORT_COUNT * 9, replyLen);
-    TEST_ASSERT_EQUAL_HEX8(2, reply[18]);
+    TEST_ASSERT_EQUAL_INT(SERIAL_CONFIG_ROW_COUNT * 9, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(SERIAL_IDENTIFIER_USART2, reply[18]);
     TEST_ASSERT_EQUAL_HEX8(0x01, reply[19]);
     TEST_ASSERT_EQUAL_HEX8(0x00, reply[20]);
     TEST_ASSERT_EQUAL_HEX8(0x00, reply[21]);
@@ -2066,6 +2173,112 @@ static void test_serial_config_write_round_trip(void)
     TEST_ASSERT_EQUAL_HEX8(0x00, reply[24]);
     TEST_ASSERT_EQUAL_HEX8(0x00, reply[25]);
     TEST_ASSERT_EQUAL_HEX8(0x00, reply[26]);
+    TEST_ASSERT_EQUAL_HEX8(SERIAL_IDENTIFIER_USART3, reply[27]);
+    TEST_ASSERT_EQUAL_HEX8(0x01, reply[28]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[29]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[30]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[31]);
+    TEST_ASSERT_EQUAL_HEX8(8, reply[32]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[33]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[34]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[35]);
+}
+
+static void test_serial_config_write_uart2_msp_115200_with_unset_slots(void)
+{
+    uint8_t entry[9];
+    uint8_t reply[256];
+    int replyLen = -1;
+
+    /* Real Configurator 8.0.1 record: the user picked 115200 for MSP while the
+     * gps/peripheral selects stayed empty, which serializes as -1/0xFF; the
+     * telemetry select landed on AUTO (0). */
+    buildSerialConfigEntry(entry, SERIAL_IDENTIFIER_USART2, SERIAL_FUNCTION_MSP,
+                           8, 0xFF, 0, 0xFF);
+    TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
+                                         9, reply, (int)sizeof(reply),
+                                         &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SERIAL_CONFIG, NULL, 0,
+                                         reply, (int)sizeof(reply),
+                                         &replyLen));
+    TEST_ASSERT_EQUAL_INT(SERIAL_CONFIG_ROW_COUNT * 9, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(SERIAL_IDENTIFIER_USART2, reply[18]);
+    TEST_ASSERT_EQUAL_HEX8(0x01, reply[19]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[20]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[21]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[22]);
+    TEST_ASSERT_EQUAL_HEX8(8, reply[23]);
+    TEST_ASSERT_EQUAL_HEX8(SERIAL_BAUD_AUTO, reply[24]);
+    TEST_ASSERT_EQUAL_HEX8(SERIAL_BAUD_AUTO, reply[25]);
+    TEST_ASSERT_EQUAL_HEX8(SERIAL_BAUD_AUTO, reply[26]);
+}
+
+static void test_serial_config_maps_escserial_and_telemetry_ibus(void)
+{
+    uint8_t entry[9];
+    uint8_t reply[256];
+    int replyLen = -1;
+    int32_t value = 0;
+
+    buildSerialConfigEntry(entry, 1, SERIAL_FUNCTION_ESCSERIAL, 0, 0, 0, 0);
+    TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
+                                         9, reply, (int)sizeof(reply),
+                                         &replyLen));
+    TEST_ASSERT_TRUE(paramGet("serial_port_1_function", &value));
+    TEST_ASSERT_EQUAL_INT32(PORT_FUNCTION_ESC_SENSOR, value);
+    TEST_ASSERT_TRUE(paramGet("serial_port_1_baud", &value));
+    TEST_ASSERT_EQUAL_INT32(115200, value);
+
+    buildSerialConfigEntry(entry, 1, SERIAL_FUNCTION_TELEMETRY_IBUS, 0, 0, 0,
+                           0);
+    TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
+                                         9, reply, (int)sizeof(reply),
+                                         &replyLen));
+    TEST_ASSERT_TRUE(paramGet("serial_port_1_function", &value));
+    TEST_ASSERT_EQUAL_INT32(PORT_FUNCTION_IBUS_ESC, value);
+}
+
+static void test_serial_config_round_trips_wire_only_mask(void)
+{
+    static const uint32_t masks[] = {
+        SERIAL_FUNCTION_TELEMETRY_FRSKY,
+        SERIAL_FUNCTION_TELEMETRY_HOTT,
+        SERIAL_FUNCTION_TELEMETRY_LTM,
+        SERIAL_FUNCTION_TELEMETRY_SMARTPORT,
+        SERIAL_FUNCTION_BLACKBOX,
+        SERIAL_FUNCTION_TELEMETRY_MAVLINK,
+        SERIAL_FUNCTION_RANGEFINDER,
+        SERIAL_FUNCTION_DJI_HD_OSD,
+        SERIAL_FUNCTION_GIMBAL,
+    };
+    uint8_t entry[9];
+    uint8_t reply[256];
+    int replyLen = -1;
+    int32_t value = 0;
+
+    for (size_t i = 0; i < sizeof(masks) / sizeof(masks[0]); ++i) {
+        uint32_t readBack;
+
+        buildSerialConfigEntry(entry, 1, masks[i], 0, 0, 0, 0);
+        TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG,
+                                             entry, 9, reply,
+                                             (int)sizeof(reply), &replyLen));
+        TEST_ASSERT_EQUAL_INT(0, replyLen);
+        TEST_ASSERT_TRUE(paramGet("serial_port_1_function", &value));
+        TEST_ASSERT_EQUAL_INT32(PORT_FUNCTION_NONE, value);
+
+        replyLen = -1;
+        TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SERIAL_CONFIG, NULL,
+                                             0, reply, (int)sizeof(reply),
+                                             &replyLen));
+        TEST_ASSERT_EQUAL_INT(SERIAL_CONFIG_ROW_COUNT * 9, replyLen);
+        readBack = (uint32_t)reply[19] | ((uint32_t)reply[20] << 8) |
+                   ((uint32_t)reply[21] << 16) |
+                   ((uint32_t)reply[22] << 24);
+        TEST_ASSERT_EQUAL_UINT32(masks[i], readBack);
+    }
 }
 
 static void test_serial_config_write_rejects_invalid_frames(void)
@@ -2090,13 +2303,20 @@ static void test_serial_config_write_rejects_invalid_frames(void)
                                           &replyLen));
     TEST_ASSERT_EQUAL_INT(0, replyLen);
 
+    buildSerialConfigEntry(entry, SERIAL_IDENTIFIER_USB_VCP,
+                           SERIAL_FUNCTION_GPS, 0, 4, 0, 0);
+    TEST_ASSERT_FALSE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
+                                          9, reply, (int)sizeof(reply),
+                                          &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
     buildSerialConfigEntry(entry, 0, (1u << 0) | (1u << 1), 0, 0, 0, 0);
     TEST_ASSERT_FALSE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
                                           9, reply, (int)sizeof(reply),
                                           &replyLen));
     TEST_ASSERT_EQUAL_INT(0, replyLen);
 
-    buildSerialConfigEntry(entry, 0, 1u << 7, 0, 0, 0, 0);
+    buildSerialConfigEntry(entry, 0, 1u << 28, 0, 0, 0, 0);
     TEST_ASSERT_FALSE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
                                           9, reply, (int)sizeof(reply),
                                           &replyLen));
@@ -3923,9 +4143,9 @@ static void test_pg_list_all_groups(void)
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 41 broadcastable groups: the local pid_* tail groups own the appended
-     * PIFF/TPA, level and bank settings. */
-    TEST_ASSERT_EQUAL_INT(41 * 6, replyLen);
+    /* 42 broadcastable groups: the local pid_* tail groups own the appended
+     * PIFF/TPA, level and bank settings, and serial_lp_port owns port 3. */
+    TEST_ASSERT_EQUAL_INT(42 * 6, replyLen);
 }
 
 static void test_pg_list_single_group(void)
@@ -4017,9 +4237,8 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 44 registered groups: 40 own parameters, rx_range,
-     * logic_conditions, system_config and adjustment_ranges own none. */
-    TEST_ASSERT_EQUAL_INT(46, pgRegistryCount());
+    /* 47 registered groups; 42 advertise a parameter range. */
+    TEST_ASSERT_EQUAL_INT(47, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -4089,6 +4308,7 @@ static void test_pg_registry_ids_and_versions(void)
         {2024, "pid_banks"},
         {2025, "pid_autotune"},
         {2026, "nav_fw_config"},
+        {2027, "serial_lp_port"},
     };
 
     TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),
@@ -6155,6 +6375,94 @@ static void test_simulator_injects_physics(void)
     hilSetActive(false);
 }
 
+static void test_simulator_truth_used_without_use_imu(void)
+{
+    mspPacket_t request;
+    uint8_t reply[512];
+    int replyLen = -1;
+    uint8_t *p;
+    hilAttitudeTruth_t truth = { 0 };
+
+    memset(reply, 0xAA, sizeof(reply));
+    memset(&request, 0, sizeof(request));
+    request.cmd = 0x201F;
+    request.dataSize = SIMULATOR_BASE_PAYLOAD_SIZE;
+    p = request.payload;
+    p[0] = 2;
+    p[1] = 0x01; /* HITL_ENABLE, HITL_USE_IMU clear */
+    p += 2 + 24;
+    p[0] = 0x64; p[1] = 0x00;  /* roll 100 deci-deg */
+    p[2] = 0x38; p[3] = 0xFF;  /* pitch -200 deci-deg */
+    p[4] = 0x2C; p[5] = 0x01;  /* yaw 300 deci-deg */
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_TRUE(hilGetAttitudeTruth(&truth));
+    TEST_ASSERT_EQUAL_INT32(1000, truth.rollCentideg);
+    TEST_ASSERT_EQUAL_INT32(-2000, truth.pitchCentideg);
+    TEST_ASSERT_EQUAL_INT32(3000, truth.yawCentideg);
+    hilSetActive(false);
+}
+
+static void test_simulator_use_imu_skips_truth(void)
+{
+    mspPacket_t request;
+    uint8_t reply[512];
+    int replyLen = -1;
+    uint8_t *p;
+    hilAttitudeTruth_t truth = { 0 };
+    imuSample_t imu;
+
+    memset(reply, 0xAA, sizeof(reply));
+    memset(&request, 0, sizeof(request));
+    request.cmd = 0x201F;
+    request.dataSize = SIMULATOR_BASE_PAYLOAD_SIZE;
+    p = request.payload;
+    p[0] = 2;
+    p[1] = 0x09; /* HITL_ENABLE | HITL_USE_IMU */
+    p += 2 + 24;
+    p[0] = 0x64; p[1] = 0x00;
+    p[2] = 0x38; p[3] = 0xFF;
+    p[4] = 0x2C; p[5] = 0x01;
+    p += 6;
+    p[0] = 0xE8; p[1] = 0x03; /* acc x = 1000 -> 1 g */
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_FALSE(hilGetAttitudeTruth(&truth));
+    TEST_ASSERT_TRUE(hilGetImu(&imu));
+    TEST_ASSERT_EQUAL_INT16(2048, imu.ax);
+    hilSetActive(false);
+}
+
+static void test_simulator_debug_word_reports_state(void)
+{
+    mspPacket_t request;
+    uint8_t reply[512];
+    int replyLen = -1;
+    uint32_t debug;
+
+    s_attitudeHookEnabled = true;
+    s_attitudeValid = true;
+    s_rollCdeg = 100;
+    s_pitchCdeg = -200;
+    s_yawCdeg = 300;
+    s_testOutputMode = OUTPUT_MODE_STAB;
+    s_testArmed = true;
+    s_testRearmRequired = true;
+    s_testFailsafeState = FAILSAFE_STATE_FAILSAFE;
+
+    memset(reply, 0xAA, sizeof(reply));
+    initSimulatorRequest(&request, 0x01, SIMULATOR_BASE_PAYLOAD_SIZE);
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+
+    debug = (uint32_t)reply[9] | ((uint32_t)reply[10] << 8) |
+            ((uint32_t)reply[11] << 16) | ((uint32_t)reply[12] << 24);
+    TEST_ASSERT_EQUAL_UINT32(((uint32_t)OUTPUT_MODE_STAB << 8) | 0x0Fu, debug);
+    hilSetActive(false);
+}
+
 static void test_simulator_vbat_reports_analog(void)
 {
     mspPacket_t request;
@@ -6278,6 +6586,25 @@ static void test_simulator_truncated_tail_is_rejected(void)
     TEST_ASSERT_FALSE(hilGetVbat(&vbat));
     TEST_ASSERT_FALSE(hilGetAirspeed(&airspeed));
     TEST_ASSERT_FALSE(mspSensorIsValid());
+}
+
+static void test_simulator_version1_disconnect_exits_hil(void)
+{
+    mspPacket_t request;
+    uint8_t reply[512];
+    int replyLen = -1;
+
+    memset(reply, 0xAA, sizeof(reply));
+    initSimulatorRequest(&request, 0x01, SIMULATOR_BASE_PAYLOAD_SIZE);
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_TRUE(hilIsActive());
+
+    /* The plugin disconnect frame: simulator version 1, flags 0. */
+    request.payload[0] = 1;
+    request.payload[1] = 0;
+    (void)mspFcHandle(&request, reply, (int)sizeof(reply), &replyLen);
+    TEST_ASSERT_FALSE(hilIsActive());
 }
 
 static void test_set_raw_rc_injects_channels(void)
@@ -6742,9 +7069,55 @@ static void test_set_wp_autoland_hook_is_a_noop(void)
     TEST_ASSERT_FALSE(waypointGet(2U, &got));
 }
 
+void test_sensor_message_is_not_a_command_table_entry(void)
+{
+    mspPacket_t request;
+    uint8_t reply[8];
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    memset(reply, 0xAA, sizeof(reply));
+    request.version = 2;
+    request.cmd = MSP2_SENSOR_AIRSPEED;
+
+    TEST_ASSERT_FALSE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                  &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_NULL(mspFcCommandName(MSP2_SENSOR_AIRSPEED));
+}
+
+static void test_osd_set_layout_item_selects_layout(void)
+{
+    uint8_t request[4];
+    uint8_t reply[8];
+    uint8_t dump[OSD_ITEM_COUNT * 2];
+    uint8_t layout = 1;
+    uint16_t pos = (uint16_t)(OSD_POS(3, 4) | OSD_VISIBLE_FLAG);
+    int len;
+
+    s_testOsdLayoutsPresent = true;
+    request[0] = layout;
+    request[1] = OSD_ALTITUDE;
+    request[2] = (uint8_t)(pos & 0xFFu);
+    request[3] = (uint8_t)(pos >> 8);
+    TEST_ASSERT_EQUAL_INT(0, runRequest(0x2013, request, sizeof(request),
+                                        reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT16(pos,
+                             s_testOsdLayouts.item_pos[layout][OSD_ALTITUDE]);
+    TEST_ASSERT_EQUAL_INT(1, s_testOsdSetLayoutCalls);
+    TEST_ASSERT_EQUAL_UINT8(layout, s_testActiveOsdLayout);
+
+    len = runRequest(0x2012, &layout, 1, dump, sizeof(dump));
+    TEST_ASSERT_EQUAL_INT((int)sizeof(dump), len);
+    TEST_ASSERT_EQUAL_UINT16(
+        pos, (uint16_t)(dump[OSD_ALTITUDE * 2] |
+                        (dump[OSD_ALTITUDE * 2 + 1] << 8)));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_sensor_message_is_not_a_command_table_entry);
     RUN_TEST(test_api_version);
     RUN_TEST(test_fc_variant);
     RUN_TEST(test_fc_version);
@@ -6770,6 +7143,8 @@ int main(void)
     RUN_TEST(test_status_flags);
     RUN_TEST(test_raw_imu_with_snapshot);
     RUN_TEST(test_raw_imu_without_snapshot);
+    RUN_TEST(test_raw_imu_mag_scaled);
+    RUN_TEST(test_raw_imu_mag_rounding);
     RUN_TEST(test_servo_five_channels);
     RUN_TEST(test_servo_absent_is_all_middle);
     RUN_TEST(test_servo_count_clamped);
@@ -6824,7 +7199,7 @@ int main(void)
     RUN_TEST(test_calibration_data_write_ignores_mag_and_opflow);
     RUN_TEST(test_calibration_data_write_rejects_invalid_length);
     RUN_TEST(test_calibration_data_write_rejects_unrepresentable);
-    RUN_TEST(test_set_reboot_acks);
+    RUN_TEST(test_set_reboot_acks_and_requests_reboot);
     RUN_TEST(test_eeprom_write_does_not_request_reboot);
     RUN_TEST(test_command_table_names);
     RUN_TEST(test_feature_config_mask);
@@ -6899,6 +7274,9 @@ int main(void)
     RUN_TEST(test_setting_write_rejects_out_of_range_lookup);
     RUN_TEST(test_serial_config_payload);
     RUN_TEST(test_serial_config_write_round_trip);
+    RUN_TEST(test_serial_config_write_uart2_msp_115200_with_unset_slots);
+    RUN_TEST(test_serial_config_maps_escserial_and_telemetry_ibus);
+    RUN_TEST(test_serial_config_round_trips_wire_only_mask);
     RUN_TEST(test_serial_config_write_rejects_invalid_frames);
     RUN_TEST(test_select_setting_profiles);
     RUN_TEST(test_pg_list_all_groups);
@@ -6984,11 +7362,16 @@ int main(void)
     RUN_TEST(test_misc_set_rejects_inverted_throttle_pair);
     RUN_TEST(test_simulator_enables_hil);
     RUN_TEST(test_simulator_injects_physics);
+    RUN_TEST(test_simulator_truth_used_without_use_imu);
+    RUN_TEST(test_simulator_use_imu_skips_truth);
+    RUN_TEST(test_simulator_debug_word_reports_state);
     RUN_TEST(test_simulator_vbat_reports_analog);
     RUN_TEST(test_simulator_vbat_ignored_without_battery_flag);
     RUN_TEST(test_simulator_airspeed_sets_pitot);
     RUN_TEST(test_simulator_extended_flags_consume_placeholder);
     RUN_TEST(test_simulator_truncated_tail_is_rejected);
+    RUN_TEST(test_simulator_version1_disconnect_exits_hil);
     RUN_TEST(test_set_raw_rc_injects_channels);
+    RUN_TEST(test_osd_set_layout_item_selects_layout);
     return UNITY_END();
 }

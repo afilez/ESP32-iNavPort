@@ -1,5 +1,9 @@
 # CRSF + MSP + PWM Target — Design Scheme
 
+> Historical design record. The BRG_* bridge targets referenced below were
+> removed; `FC_C6_GY87` is the only current target. Details are kept as
+> implementation evidence, not as a description of the current build.
+
 Status: CRSF 0x16 parser, 0x0A airspeed telemetry, channel-to-PWM, ARM/failsafe implemented; ESC telemetry pending
 Date: 2026-10-21
 Platform: ESP32-C6 SuperMini (20-pin board)
@@ -32,7 +36,7 @@ Alternative: `ESP32C6_CRSF2_MSP_PWM`
 |---|---|---|---|
 | HP UART0 | Receiver link | CRSF | 420000, full duplex |
 | HP UART1 | ESC / sensor link | CRSF | 420000, full duplex or RX-only |
-| LP UART | Airspeed sensor | MSP | 115200, RX only |
+| LP UART | Airspeed sensor | MSP | 115200, RX only by default (TX pad GPIO5 not requested) |
 | PWM 0..8 | Actuator output | — | 50 Hz, pulse range configurable (default 1000–2000 µs) |
 | Power | 5V / GND / 3.3V | — | — |
 
@@ -94,7 +98,7 @@ Proposed pin map:
 | PWM1 | 1 | GPIO1 | LEDC |
 | PWM2 | 2 | GPIO2 | LEDC |
 | PWM3 | 3 | GPIO3 | LEDC |
-| PWM4 | 5 | GPIO5 | LEDC; LP UART TX disabled; strapping pin |
+| PWM4 | 5 | GPIO5 | LEDC; LP UART TX pad not requested; strapping pin |
 | PWM5 | 14 | GPIO14 | LEDC |
 | PWM6 | 18 | GPIO18 | MCPWM |
 | PWM7 | 19 | GPIO19 | MCPWM |
@@ -111,9 +115,13 @@ Notes:
 
 - TX/RX header pins are assumed to be UART0 GPIO16/17; confirm against the
   board schematic.
-- GPIO4 is the LP UART RX. The LP UART driver accepts `tx_io_num = -1`
-  (`lp_uart_config_io` skips negative pins), so GPIO5 is free for PWM4. Set
-  `TARGET_LP_UART_TX` to -1 and do not configure GPIO5 as LP UART TX.
+- GPIO4 is the LP UART RX and GPIO5 is the LP UART TX pad. The LP UART driver
+  accepts `tx_io_num = -1` (`lp_uart_config_io` skips negative pins), so the
+  default receive-only airspeed request keeps GPIO5 free for PWM4 by setting
+  `TARGET_LP_UART_TX_ENABLE` to 0. `TARGET_LP_UART_TX` stays 5 because it is
+  the pad capability; it is not set to -1. A duplex request sets
+  `TARGET_LP_UART_TX_ENABLE` to 1 and GPIO5 leaves the PWM pool by UART
+  priority.
 - GPIO5 is MTDI strapping; at reset the PWM output is high-Z and the board's
   strapping network defines the level. Verify against the schematic and boot
   tests.
@@ -492,7 +500,8 @@ change, not a protocol rewrite. Do not add tasks preemptively.
 #define TARGET_CRSF_ESC_RX_PIN     7
 
 #define TARGET_LP_UART             1
-#define TARGET_LP_UART_TX          (-1)   /* LP UART RX-only; GPIO5 free for PWM4 */
+#define TARGET_LP_UART_TX          5      /* capability: LP IO MUX TX pad */
+#define TARGET_LP_UART_TX_ENABLE   0      /* default RX-only; GPIO5 stays PWM4 */
 #define TARGET_LP_UART_RX          4
 #define TARGET_MSP_PORT           (-1)    /* LP UART */
 #define TARGET_MSP_BAUD            115200

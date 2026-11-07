@@ -10,9 +10,8 @@
 #include "nav/gnss_uart.h"
 
 #include "fc_log.h"
-#include "target_config.h"
+#include "uart/serial_port.h"
 #include "uart/uart_config.h"
-#include "uart/uart_manager.h"
 
 #include <stddef.h>
 
@@ -24,17 +23,12 @@
 #error "H4 expects UART_BUF_GNSS_SIZE == 256"
 #endif
 
-#if defined(CONFIG_TARGET_FC_C6_GY87) || defined(TARGET_FC_C6_GY87)
-#define GNSS_UART_BOUND 1
-#else
-#define GNSS_UART_BOUND 0
-#endif
-
 static uint8_t s_ring[GNSS_RING_SIZE];
 static int s_head;
 static int s_count;
 static uint32_t s_overflow;
 static bool s_ready;
+static uint8_t s_portIdentifier = (uint8_t)SERIAL_PORT_NONE;
 
 static void ringReset(void)
 {
@@ -45,8 +39,23 @@ static void ringReset(void)
 
 bool gnssUartInit(bool uartReady)
 {
+    serialPortUsage_t *usage;
+
     ringReset();
-    s_ready = uartReady && (GNSS_UART_BOUND != 0);
+    s_ready = false;
+    s_portIdentifier = (uint8_t)SERIAL_PORT_NONE;
+
+    if (!uartReady) {
+        return false;
+    }
+
+    usage = serialFindFirstByFunction(PORT_FUNCTION_GNSS);
+    if (usage == NULL) {
+        return false;
+    }
+
+    s_portIdentifier = usage->identifier;
+    s_ready = true;
     return s_ready;
 }
 
@@ -65,7 +74,7 @@ int gnssUartPump(void)
         int got;
 
         if (want <= 0) {
-            got = uartReadIBUSPort(GNSS_UART_PORT, chunk, GNSS_PUMP_CHUNK, 0);
+            got = serialRead(s_portIdentifier, chunk, GNSS_PUMP_CHUNK, 0);
             if (got <= 0) {
                 break;
             }
@@ -73,7 +82,7 @@ int gnssUartPump(void)
             continue;
         }
 
-        got = uartReadIBUSPort(GNSS_UART_PORT, chunk, want, 0);
+        got = serialRead(s_portIdentifier, chunk, want, 0);
         if (got <= 0) {
             break;
         }
@@ -106,7 +115,7 @@ int uartReadGNSS(uint8_t *buf, int maxLen, int timeoutMs)
         if (timeoutMs <= 0) {
             return 0;
         }
-        got = uartReadIBUSPort(GNSS_UART_PORT, buf, maxLen, timeoutMs);
+        got = serialRead(s_portIdentifier, buf, maxLen, timeoutMs);
         return got > 0 ? got : 0;
     }
 
@@ -127,7 +136,7 @@ int uartWriteGNSS(const uint8_t *data, int len)
     if (len > GNSS_RING_SIZE) {
         len = GNSS_RING_SIZE;
     }
-    return uartWriteIBUSPort(GNSS_UART_PORT, data, len);
+    return serialWrite(s_portIdentifier, data, len);
 }
 
 int gnssUartAvailable(void)

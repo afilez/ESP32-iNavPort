@@ -19,27 +19,23 @@ void uartDeinit(void);
 /* Install the resolved view; NULL clears it back to the compiled TARGET. */
 void uartSetPortConfig(const portConfig_t *cfg);
 
-int  uartWriteMSP(const uint8_t *data, int len);
-int  uartWriteCRSF(const uint8_t *data, int len);
-int  uartWriteCRSFReceiver(const uint8_t *data, int len);
-int  uartWriteCRSFEsc(const uint8_t *data, int len);
+/*
+ * IBUS accessors below are the remaining target-bound compatibility path used
+ * by the bridge application (ibus_protocol/ibus_master) and the legacy tests.
+ * The FC application consumes serialRead()/serialWrite() on the runtime usage
+ * table; do not add new callers outside the bridge.
+ */
 int  uartWriteIBUS(const uint8_t *data, int len);
 int  uartWriteIBUSPort(int port, const uint8_t *data, int len);
-int  uartReadMSP(uint8_t *buf, int timeoutMs);
-int  uartReadCRSF(uint8_t *buf, int timeoutMs);
-int  uartReadCRSFReceiver(uint8_t *buf, int maxLen, int timeoutMs);
-int  uartReadCRSFEsc(uint8_t *buf, int maxLen, int timeoutMs);
 int  uartReadIBUS(uint8_t *buf, int timeoutMs);
 int  uartReadIBUSExact(uint8_t *buf, int len, int timeoutMs);
 int  uartReadIBUSPort(int port, uint8_t *buf, int maxLen, int timeoutMs);
-int  uartGetMSP(void);
-int  uartGetCRSF(void);
-int  uartGetCRSFEsc(void);
-int  uartGetIBUS(void);
 
 /*
- * Port-addressed access for runtime-bound sources.  These are the same
- * driver calls the IBUS adapter uses, exposed by port instead of protocol.
+ * Port-addressed compatibility wrappers.  New drivers must use serialRead()/
+ * serialWrite() on the serial_port usage table.  The remaining callers are
+ * rx_crsf/rx_sbus (uartReadPort); they address the runtime port explicitly and
+ * are not target bindings.
  */
 static inline int uartReadPort(int port, uint8_t *buf, int maxLen,
                                int timeoutMs)

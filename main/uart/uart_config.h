@@ -65,6 +65,7 @@ static inline uartFrameFormat_t uartFrameFormatForProvider(
 typedef struct {
     bool             enabled;
     portFunction_t   function;
+    serialCommMode_t commMode;
     uint32_t         baud;
     bool             rxInvert;
     bool             txInvert;
@@ -93,6 +94,7 @@ static inline void uartRuntimeConfigReset(uartRuntimeConfig_t *view)
     for (i = 0; i < UART_PORT_COUNT; ++i) {
         view->port[i].enabled = false;
         view->port[i].function = PORT_FUNCTION_NONE;
+        view->port[i].commMode = SERIAL_COMM_FULL_DUPLEX;
         view->port[i].baud = 0;
         view->port[i].rxInvert = false;
         view->port[i].txInvert = false;
@@ -119,6 +121,7 @@ static inline bool uartRuntimeConfigFromPorts(uartRuntimeConfig_t *view,
         view->port[i].enabled =
             ports->ports[i].function != PORT_FUNCTION_NONE;
         view->port[i].function = ports->ports[i].function;
+        view->port[i].commMode = ports->ports[i].commMode;
         view->port[i].baud = ports->ports[i].baud;
         view->port[i].rxInvert = ports->ports[i].rxInvert;
         view->port[i].txInvert = ports->ports[i].txInvert;
@@ -150,6 +153,15 @@ static inline portFunction_t uartRuntimePortFunction(
         return PORT_FUNCTION_NONE;
     }
     return view->port[port].function;
+}
+
+static inline serialCommMode_t uartRuntimePortCommMode(
+    const uartRuntimeConfig_t *view, uint8_t port)
+{
+    if (view == NULL || !view->configured || port >= UART_PORT_COUNT) {
+        return SERIAL_COMM_FULL_DUPLEX;
+    }
+    return view->port[port].commMode;
 }
 
 static inline uint32_t uartRuntimePortBaud(const uartRuntimeConfig_t *view,

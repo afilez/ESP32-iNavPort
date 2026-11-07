@@ -110,12 +110,6 @@ bool uartInit(void)
     return true;
 }
 
-int uartWriteCRSFReceiver(const uint8_t *data, int len)
-{
-    (void)data;
-    return (data != NULL && len > 0) ? len : 0;
-}
-
 int uartWriteIBUSPort(int port, const uint8_t *data, int len)
 {
     (void)port;

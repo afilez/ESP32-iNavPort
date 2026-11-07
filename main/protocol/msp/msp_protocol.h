@@ -100,8 +100,63 @@ typedef enum {
     MSP_RESULT_NO_REPLY = 0
 } mspResult_t;
 
+/* iNav MAX_MSP_PORT_COUNT (msp_serial.h:25).  The USB console is an
+ * additional instance outside this array, so the runtime never caps at one. */
+#define MAX_MSP_PORT_COUNT 6
+#define MSP_PORT_IDENTIFIER_NONE (-1)
+
+typedef enum {
+    MSP_TRANSPORT_NONE = 0,
+    MSP_TRANSPORT_UART,
+    MSP_TRANSPORT_CONSOLE
+} mspTransport_t;
+
+struct mspPort_s;
+
+/* A transport write callback owns the framing destination: the console
+ * supplies consoleWrite, a UART port leaves it NULL and uses serialWrite. */
+typedef int (*mspWriteFn)(const uint8_t *buf, int len);
+
+/* Optional all-or-nothing write used for MSP_SIMULATOR (HIL) replies.  A
+ * transport that cannot promise the whole frame must return 0.  NULL keeps the
+ * blocking write path. */
+typedef int (*mspTryWriteFn)(const uint8_t *buf, int len);
+
+/* One MSP parser context, modelled on iNav mspPort_t (msp_serial.h:86-99). */
+typedef struct mspPort_s {
+    int              identifier;
+    mspTransport_t   transport;
+    mspWriteFn       write;
+    mspTryWriteFn    tryWrite;
+    bool             allocated;
+    mspState_t       c_state;
+    uint8_t          inBuf[MSP_PORT_INBUF_SIZE];
+    uint16_t         offset;
+    uint16_t         dataSize;
+    uint8_t          mspVersion;
+    uint8_t          cmdFlags;
+    uint16_t         cmdMSP;
+    uint8_t          checksum1;
+    uint8_t          checksum2;
+    mspPacket_t      packet;
+} mspPort_t;
+
+/* Full initialisation of a port context. */
+void mspPortInit(mspPort_t *port, int identifier, mspTransport_t transport,
+                 mspWriteFn write);
+
+/* Clear the parser/packet state, preserving identifier, transport and write. */
+void mspPortReset(mspPort_t *port);
+
+/* Per-port parser: consume one byte.  A complete frame leaves c_state at
+ * MSP_STATE_COMMAND_RECEIVED and the packet in port->packet. */
+void mspPortProcessByte(mspPort_t *port, uint8_t byte);
+
 /* Process incoming MSP byte (called for each received byte) */
+/* Legacy single-port accessors over one default mspPort_t.  The runtime uses
+ * mspPorts[] + msp_serial; WS6 removes these wrappers. */
 void mspProcessByte(uint8_t byte);
+
 
 /* Get parsed MSP packet (call after COMMAND_RECEIVED state) */
 const mspPacket_t* mspGetPacket(void);
@@ -111,6 +166,10 @@ void mspPacketReset(void);
 
 /* Encode MSP packet into bytes (for sending response) */
 int mspEncodePacket(mspPacket_t *packet, uint8_t *buf, int bufSize);
+
+/* Encode an MSPv1 reply.  console.c used to carry this privately. */
+int mspEncodePacketV1(uint16_t cmd, const uint8_t *payload, int len,
+                      uint8_t *buf, int bufSize);
 
 /* Encode an MSP error reply for a rejected request.  iNav answers a failed
  * command with the same header version as the request, the direction byte

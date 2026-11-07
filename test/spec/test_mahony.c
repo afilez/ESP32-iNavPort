@@ -240,7 +240,7 @@ static void test_zero_and_invalid_dt_ignored(void)
     TEST_ASSERT_EQUAL_INT32(before.y, q.y);
     TEST_ASSERT_EQUAL_INT32(before.z, q.z);
 
-    runSteps(&s, &q, gyro, accel, 10001, 10);
+    runSteps(&s, &q, gyro, accel, 50001, 10);
     TEST_ASSERT_EQUAL_INT32(before.w, q.w);
     TEST_ASSERT_EQUAL_INT32(before.x, q.x);
     TEST_ASSERT_EQUAL_INT32(before.y, q.y);

@@ -62,6 +62,52 @@ void testImuExpiresAfterTimeout(void)
     TEST_ASSERT_FALSE(hilGetImu(&out));
 }
 
+void testImuFreshUsesHilMaxAge(void)
+{
+    imuSample_t in = { 1, 2, 3, 4, 5, 6, 2500, 0 };
+
+    hilSetActive(true);
+    hilInjectImu(&in);
+    TEST_ASSERT_TRUE(hilImuFresh());
+    fakeClockAdvanceMs(HIL_MAX_SAMPLE_AGE_MS);
+    TEST_ASSERT_TRUE(hilImuFresh());
+    fakeClockAdvanceMs(1);
+    TEST_ASSERT_FALSE(hilImuFresh());
+}
+
+void testTruthRoundTripWhileActive(void)
+{
+    hilAttitudeTruth_t truth = { 0 };
+
+    TEST_ASSERT_TRUE(hilSetActive(true));
+    hilInjectAttitudeTruth(1000, -2000, 36000);
+    TEST_ASSERT_TRUE(hilGetAttitudeTruth(&truth));
+    TEST_ASSERT_EQUAL_INT32(1000, truth.rollCentideg);
+    TEST_ASSERT_EQUAL_INT32(-2000, truth.pitchCentideg);
+    TEST_ASSERT_EQUAL_INT32(0, truth.yawCentideg);
+    TEST_ASSERT_EQUAL_UINT32(1000, truth.timestampMs);
+}
+
+void testTruthRejectedWhenInactive(void)
+{
+    hilAttitudeTruth_t truth = { 0 };
+
+    hilInjectAttitudeTruth(1000, 2000, 3000);
+    TEST_ASSERT_FALSE(hilGetAttitudeTruth(&truth));
+}
+
+void testTruthExpiresAtHilMaxAge(void)
+{
+    hilAttitudeTruth_t truth = { 0 };
+
+    hilSetActive(true);
+    hilInjectAttitudeTruth(1000, 2000, 3000);
+    fakeClockAdvanceMs(HIL_MAX_SAMPLE_AGE_MS);
+    TEST_ASSERT_TRUE(hilGetAttitudeTruth(&truth));
+    fakeClockAdvanceMs(1);
+    TEST_ASSERT_FALSE(hilGetAttitudeTruth(&truth));
+}
+
 void testLeavingHilClearsSamples(void)
 {
     imuSample_t in = { 1, 2, 3, 4, 5, 6, 2500, 0 };
@@ -120,6 +166,43 @@ void testRcRoundTrip(void)
     TEST_ASSERT_EQUAL_UINT16(2000, out[5]);
 }
 
+void testSessionSurvivesUntilHilTimeout(void)
+{
+    hilSetActive(true);
+    fakeClockAdvanceMs(HIL_TIMEOUT_MS - 1U);
+    hilTick(fakeClockNowMs());
+    TEST_ASSERT_TRUE(hilIsActive());
+    TEST_ASSERT_EQUAL_UINT32(0, hilTimeoutCount());
+}
+
+void testSessionExitsAtHilTimeout(void)
+{
+    imuSample_t out = { 0 };
+    imuSample_t in = { 1, 2, 3, 4, 5, 6, 2500, 0 };
+
+    hilSetActive(true);
+    hilInjectImu(&in);
+    fakeClockAdvanceMs(HIL_TIMEOUT_MS);
+    hilTick(fakeClockNowMs());
+    TEST_ASSERT_FALSE(hilIsActive());
+    TEST_ASSERT_EQUAL_UINT32(1, hilTimeoutCount());
+    TEST_ASSERT_FALSE(hilGetImu(&out));
+}
+
+void testLiveFrameRefreshesTimeout(void)
+{
+    hilSetActive(true);
+    fakeClockAdvanceMs(HIL_TIMEOUT_MS - 10U);
+    hilTick(fakeClockNowMs());
+    TEST_ASSERT_TRUE(hilIsActive());
+
+    hilSetActive(true);
+    fakeClockAdvanceMs(HIL_TIMEOUT_MS - 1U);
+    hilTick(fakeClockNowMs());
+    TEST_ASSERT_TRUE(hilIsActive());
+    TEST_ASSERT_EQUAL_UINT32(0, hilTimeoutCount());
+}
+
 void testRcExpiresAfterTimeout(void)
 {
     uint16_t in[HIL_RC_CHANNELS] = { 1500 };
@@ -139,10 +222,17 @@ int main(void)
     RUN_TEST(testImuRoundTripWhileActive);
     RUN_TEST(testImuRejectedWhenInactive);
     RUN_TEST(testImuExpiresAfterTimeout);
+    RUN_TEST(testImuFreshUsesHilMaxAge);
+    RUN_TEST(testTruthRoundTripWhileActive);
+    RUN_TEST(testTruthRejectedWhenInactive);
+    RUN_TEST(testTruthExpiresAtHilMaxAge);
     RUN_TEST(testLeavingHilClearsSamples);
     RUN_TEST(testHasBaroReflectsInjection);
     RUN_TEST(testBaroAndMagRoundTrip);
     RUN_TEST(testRcRoundTrip);
     RUN_TEST(testRcExpiresAfterTimeout);
+    RUN_TEST(testSessionSurvivesUntilHilTimeout);
+    RUN_TEST(testSessionExitsAtHilTimeout);
+    RUN_TEST(testLiveFrameRefreshesTimeout);
     return UNITY_END();
 }

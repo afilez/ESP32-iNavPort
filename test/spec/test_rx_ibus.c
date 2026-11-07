@@ -10,14 +10,32 @@
 
 #include "config/port_config.h"
 #include "fake_uart.h"
+#include "mock_serial_platform.h"
 #include "protocol/ibus/ibus_slave.h"
 #include "rx/rx.h"
+#include "uart/serial_port.h"
 
 #include <stdint.h>
 #include <string.h>
 
 #define TEST_PORT 0
 #define IBUS_FRAME_LEN 32
+
+static int32_t s_paramReceiver2Type;
+static int32_t s_paramProviderRx2 = PORT_PROVIDER_IBUS;
+
+bool paramGet(const char *name, int32_t *value)
+{
+    if (strcmp(name, "receiver2_type") == 0) {
+        *value = s_paramReceiver2Type;
+        return true;
+    }
+    if (strcmp(name, "serialrx_provider_rx2") == 0) {
+        *value = s_paramProviderRx2;
+        return true;
+    }
+    return false;
+}
 
 static uint16_t checksum(const uint8_t *data, int length)
 {
@@ -63,11 +81,33 @@ static void selectIbus(void)
     TEST_ASSERT_TRUE(rxInit());
 }
 
+static void selectDualIbus(void)
+{
+    portConfig_t cfg;
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.serialRxProvider = PORT_PROVIDER_IBUS;
+    cfg.serialRxUart = 0u;
+    for (uint8_t port = 0u; port < 2u; port++) {
+        cfg.ports[port].function = PORT_FUNCTION_SERIAL_RX;
+        cfg.ports[port].provider = PORT_PROVIDER_IBUS;
+        cfg.ports[port].invertSupported = true;
+    }
+    s_paramReceiver2Type = 1;
+    s_paramProviderRx2 = PORT_PROVIDER_IBUS;
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+}
+
 void setUp(void)
 {
     fakeUartReset();
-    TEST_ASSERT_TRUE(ibusSlaveInit());
+    mockSerialPlatformReset();
+    serialInit();
     fakeClockSetMs(0);
+    s_paramReceiver2Type = 0;
+    s_paramProviderRx2 = PORT_PROVIDER_IBUS;
+    TEST_ASSERT_TRUE(ibusSlaveInit());
     selectIbus();
 }
 
@@ -92,7 +132,7 @@ void test_frame_yields_clamped_microseconds(void)
 
     fakeClockSetMs(500);
     (void)buildFrame(raw, frame);
-    fakeUartQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
+    mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
     rxProcess();
 
     const rcChannels_t *channels = rxGetChannels();
@@ -120,7 +160,7 @@ void test_fragmented_frame_is_reassembled(void)
     }
     (void)buildFrame(raw, frame);
     for (int i = 0; i < IBUS_FRAME_LEN; i++) {
-        fakeUartQueueRx(TEST_PORT, &frame[i], 1);
+        mockSerialPlatformQueueRx(TEST_PORT, &frame[i], 1);
         rxProcess();
     }
 
@@ -139,13 +179,13 @@ void test_checksum_error_keeps_previous_frame(void)
     }
     fakeClockSetMs(100);
     (void)buildFrame(raw, frame);
-    fakeUartQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
+    mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
     rxProcess();
 
     (void)buildFrame(raw, broken);
     broken[2] ^= 0x01u;
     fakeClockSetMs(200);
-    fakeUartQueueRx(TEST_PORT, broken, IBUS_FRAME_LEN);
+    mockSerialPlatformQueueRx(TEST_PORT, broken, IBUS_FRAME_LEN);
     rxProcess();
 
     TEST_ASSERT_TRUE(rxGetRuntimeState()->valid);
@@ -160,6 +200,44 @@ void test_initial_state_is_invalid_with_sixteen_channels(void)
     TEST_ASSERT_EQUAL_UINT16(1000, rxGetChannelValue(0u));
 }
 
+void test_two_ibus_instances_keep_independent_channels(void)
+{
+    uint16_t firstRaw[16];
+    uint16_t secondRaw[16];
+    uint8_t frame[IBUS_FRAME_LEN];
+
+    selectDualIbus();
+
+    for (int i = 0; i < 16; i++) {
+        firstRaw[i] = 1100u;
+        secondRaw[i] = 1900u;
+    }
+
+    fakeClockSetMs(0u);
+    (void)buildFrame(firstRaw, frame);
+    mockSerialPlatformQueueRx(0u, frame, IBUS_FRAME_LEN);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1100u, rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT8(0u, rxGetRuntimeState()->activeInstance);
+
+    fakeClockSetMs(250u);
+    (void)buildFrame(secondRaw, frame);
+    mockSerialPlatformQueueRx(1u, frame, IBUS_FRAME_LEN);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1900u, rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT8(1u, rxGetRuntimeState()->activeInstance);
+
+    fakeClockSetMs(300u);
+    (void)buildFrame(firstRaw, frame);
+    mockSerialPlatformQueueRx(0u, frame, IBUS_FRAME_LEN);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1100u, rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT8(0u, rxGetRuntimeState()->activeInstance);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -167,5 +245,6 @@ int main(void)
     RUN_TEST(test_fragmented_frame_is_reassembled);
     RUN_TEST(test_checksum_error_keeps_previous_frame);
     RUN_TEST(test_initial_state_is_invalid_with_sixteen_channels);
+    RUN_TEST(test_two_ibus_instances_keep_independent_channels);
     return UNITY_END();
 }

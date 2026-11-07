@@ -16,14 +16,21 @@
 #include <string.h>
 
 #include "config/param.h"
+#include "config/pin_plan.h"
 #include "config/port_config.h"
 #include "control/mixer.h"
 #include "fc/input_table.h"
 #include "fc/rc_modes.h"
 #include "hal_pwm.h"
+#include "protocol/sbus/sbus_output.h"
 #include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
 #include "target_config.h"
+
+/* Host fixtures without the SBUS output module keep the PWM-only behaviour. */
+extern void sbusOutputSetChannel(uint8_t channel, uint16_t pulseUs)
+    __attribute__((weak));
+extern void sbusOutputSetFailsafe(bool failsafe) __attribute__((weak));
 
 #define RC_OUTPUT_MIN_VALID_US  800u
 #define RC_OUTPUT_MAX_VALID_US  2200u
@@ -121,10 +128,9 @@ extern void pinResourceCaptureUsage(pinResourceUsage_t *usage)
 extern uint8_t pinResourcePwmPins(const pinResourceUsage_t *usage,
                                   int8_t *pins, uint8_t maxPins)
     __attribute__((weak));
+extern int8_t pinPlanPwmSlotPin(uint8_t slot) __attribute__((weak));
+extern const pinPlan_t *pinPlanGet(void) __attribute__((weak));
 extern void mixerSetUsableOutputs(uint8_t channels) __attribute__((weak));
-/* HIL owns the simulator's actuators: iNav fc_core.c:955-968 skips
- * writeServos/writeMotors while SIMULATOR_MODE_HITL is set. */
-extern bool hilIsActive(void) __attribute__((weak));
 
 static uint8_t rcOutputBuildPins(int8_t *pins, uint8_t maxPins)
 {
@@ -202,13 +208,58 @@ static bool rcOutputMatchesBuildPool(const int8_t *pins, uint8_t count)
     return memcmp(pins, buildPins, count) == 0;
 }
 
+static bool rcOutputPlanActive(const pinPlan_t **planOut)
+{
+    const pinPlan_t *plan = NULL;
+
+    if (pinPlanGet != NULL) {
+        plan = pinPlanGet();
+    }
+    if (plan == NULL || !plan->valid || pinPlanPwmSlotPin == NULL) {
+        return false;
+    }
+    if (planOut != NULL) {
+        *planOut = plan;
+    }
+    return true;
+}
+
+static bool rcOutputPlanSlotUsable(uint8_t slot)
+{
+    const pinPlan_t *plan;
+
+    if (rcOutputPlanActive(&plan)) {
+        return pinPlanPwmSlotPin(slot) >= 0;
+    }
+    return true;
+}
+
+static uint8_t rcOutputPlanSlotCount(void)
+{
+    uint8_t count = outputSlotCount();
+
+    if (count > HAL_PWM_MAX_CHANNELS) {
+        count = HAL_PWM_MAX_CHANNELS;
+    }
+    if (count > RC_OUTPUT_MAX_OUTPUTS) {
+        count = RC_OUTPUT_MAX_OUTPUTS;
+    }
+#if !RC_OUTPUT_MIXER
+    if (count > TARGET_PWM_CHANNEL_MAP_COUNT) {
+        count = TARGET_PWM_CHANNEL_MAP_COUNT;
+    }
+#endif
+    return count;
+}
+
 static void rcOutputBuildServoMap(void)
 {
     uint8_t count = 0;
 
     for (uint8_t slot = 0;
          slot < s_outputCount && count < RC_OUTPUT_MAX_OUTPUTS; ++slot) {
-        if (outputSlotDomain(slot) != OUTPUT_DOMAIN_MOTOR) {
+        if (outputSlotDomain(slot) != OUTPUT_DOMAIN_MOTOR &&
+            rcOutputPlanSlotUsable(slot)) {
             s_servoSlots[count++] = slot;
         }
     }
@@ -219,7 +270,21 @@ static bool rcOutputApplyPool(void)
 {
     pinResourceUsage_t usage;
     int8_t pins[HAL_PWM_MAX_CHANNELS];
-    uint8_t count;
+    uint8_t count = 0;
+
+    if (rcOutputPlanActive(NULL)) {
+        count = rcOutputPlanSlotCount();
+        if (count == 0) {
+            return false;
+        }
+        if (!pwmOutputInit()) {
+            return false;
+        }
+        s_outputCount = count;
+        s_poolOwned = false;
+        rcOutputBuildServoMap();
+        return true;
+    }
 
     if (pinResourceCaptureUsage == NULL || pinResourcePwmPins == NULL) {
         count = rcOutputBuildPins(pins, HAL_PWM_MAX_CHANNELS);
@@ -276,9 +341,6 @@ static bool rcOutputApplyPool(void)
 
 static void rcOutputWriteChannel(uint8_t channel, uint16_t pulseUs)
 {
-    if (hilIsActive != NULL && hilIsActive()) {
-        return;
-    }
     if (channel >= s_outputCount) {
         return;
     }
@@ -290,6 +352,20 @@ static void rcOutputWriteChannel(uint8_t channel, uint16_t pulseUs)
         halPwmSetPulseUs(channel, pulseUs);
     }
 #endif
+}
+
+static void rcOutputSbusSetChannel(uint8_t channel, uint16_t pulseUs)
+{
+    if (sbusOutputSetChannel != NULL) {
+        sbusOutputSetChannel(channel, pulseUs);
+    }
+}
+
+static void rcOutputSbusSetFailsafe(bool failsafe)
+{
+    if (sbusOutputSetFailsafe != NULL) {
+        sbusOutputSetFailsafe(failsafe);
+    }
 }
 
 #if !RC_OUTPUT_MIXER
@@ -354,16 +430,10 @@ static bool rcOutputChannelValid(const rcChannels_t *rc, uint8_t channel)
 
 static bool rcOutputLinkValid(const rcChannels_t *rc)
 {
-    failsafeRequest_t local;
-
     if (rc == NULL || !rc->valid) {
         return false;
     }
 
-    local = failsafeEvaluate(rc, platformMillis(), true, 0u);
-    if (local.rcLost) {
-        return false;
-    }
     if (s_requestLatched &&
         (s_request.rcLost || s_request.navFault)) {
         return false;
@@ -414,6 +484,16 @@ static void rcOutputWriteFailsafe(void)
         rcOutputWriteChannel(s_servoSlots[throttleIndex],
                              rcOutputClampUs(TARGET_THROTTLE_ZERO_US));
     }
+
+    for (uint8_t k = 0; k < s_servoSlotCount; ++k) {
+        uint16_t safeUs =
+            throttleIndex >= 0 && k == (uint8_t)throttleIndex
+                ? TARGET_THROTTLE_ZERO_US
+                : TARGET_PWM_FAILSAFE_US;
+
+        rcOutputSbusSetChannel(k, rcOutputClampUs(safeUs));
+    }
+    rcOutputSbusSetFailsafe(true);
 
     s_armed = false;
     s_armPrevious = false;
@@ -531,6 +611,7 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
         s_armPrevious = false;
         s_rearmRequired = true;
     }
+    rcOutputSbusSetFailsafe(false);
 
     rcModesUpdateActivated(rc);
     armActive = IS_RC_MODE_ACTIVE(BOXARM);
@@ -581,7 +662,10 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
     }
 
     for (uint8_t k = 0; k < s_servoSlotCount; k++) {
-        rcOutputWriteChannel(s_servoSlots[k], rcOutputClampUs(pulses[k]));
+        uint16_t pulseUs = rcOutputClampUs(pulses[k]);
+
+        rcOutputWriteChannel(s_servoSlots[k], pulseUs);
+        rcOutputSbusSetChannel(k, pulseUs);
     }
 }
 
@@ -593,6 +677,19 @@ bool rcOutputIsArmed(void)
 bool rcOutputRearmRequired(void)
 {
     return s_rearmRequired;
+}
+
+void rcOutputHilSetActive(bool active)
+{
+    (void)active;
+    if (!s_initialized) {
+        return;
+    }
+    /* A HIL session must never arm or leave an armed state behind, and a
+     * resumed session needs a fresh low-to-high ARM edge. */
+    s_armed = false;
+    s_armPrevious = false;
+    s_rearmRequired = true;
 }
 
 #else
@@ -608,6 +705,7 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
 }
 bool rcOutputIsArmed(void) { return false; }
 bool rcOutputRearmRequired(void) { return false; }
+void rcOutputHilSetActive(bool active) { (void)active; }
 uint8_t rcOutputCount(void) { return 0; }
 bool rcOutputReconfigurePwm(void) { return false; }
 void rcOutputSetFailsafeRequest(const failsafeRequest_t *request)

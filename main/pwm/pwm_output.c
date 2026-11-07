@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 
+#include "config/pin_plan.h"
 #include "hal_pwm.h"
 #include "pwm/output_slot.h"
 #include "target_config.h"
@@ -22,6 +23,14 @@
  */
 extern bool paramGet(const char *name, int32_t *out) __attribute__((weak));
 extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
+/* Fixed-slot plan hooks are optional: fixtures without pin_plan.c fall back
+ * to the build-time slot table. */
+extern const pinPlan_t *pinPlanGet(void) __attribute__((weak));
+extern int8_t pinPlanPwmSlotPin(uint8_t slot) __attribute__((weak));
+/* HIL output suppression lives at the lowest shared write path so both the
+ * servo (rc_output) and motor (fc_main) callers are covered.  Narrow host
+ * fixtures link this module without hil.c, so the hook is weak. */
+extern bool hilIsActive(void) __attribute__((weak));
 
 #if defined(TARGET_PWM_MIN_US)
 #define PWM_OUTPUT_DEFAULT_MIN_US TARGET_PWM_MIN_US
@@ -165,6 +174,25 @@ static void applyParamRange(void)
 }
 
 
+static bool planSlotPinsAvailable(void)
+{
+    const pinPlan_t *plan;
+
+    if (pinPlanGet == NULL || pinPlanPwmSlotPin == NULL) {
+        return false;
+    }
+    plan = pinPlanGet();
+    return plan != NULL && plan->valid;
+}
+
+static int8_t slotPin(uint8_t slot)
+{
+    if (planSlotPinsAvailable()) {
+        return pinPlanPwmSlotPin(slot);
+    }
+    return outputSlotPin(slot);
+}
+
 static bool startHal(void)
 {
     hal_pwm_output_t outputs[TARGET_PWM_CHANNELS];
@@ -190,7 +218,7 @@ static bool startHal(void)
                             (unsigned)protocol, (unsigned)i);
             }
         } else {
-            outputs[i].pin = outputSlotPin(i);
+            outputs[i].pin = slotPin(i);
         }
     }
 
@@ -222,6 +250,9 @@ bool pwmOutputSetRange(uint16_t minUs, uint16_t maxUs)
     if (s_initialized) {
         for (uint8_t ch = 0; ch < outputSlotCount(); ch++) {
             s_pulseUs[ch] = clampToRange(s_pulseUs[ch]);
+        }
+        if (hilIsActive != NULL && hilIsActive()) {
+            return true;
         }
         if (!startHal()) {
             s_rangeMinUs = previousMinUs;
@@ -261,6 +292,9 @@ void pwmOutputSetChannelUs(uint8_t channel, uint16_t pulseUs)
     pulseUs = clampToRange(pulseUs);
     if (channel < TARGET_PWM_CHANNELS) {
         s_pulseUs[channel] = pulseUs;
+    }
+    if (hilIsActive != NULL && hilIsActive()) {
+        return;
     }
     halPwmSetPulseUs(channel, pulseUs);
 }

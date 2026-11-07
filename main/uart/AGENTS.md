@@ -44,10 +44,11 @@ uart/
 | 端口号 | `0..2`，与协议解耦 | 绑定由构建期配置决定 |
 
 ## CRITICAL RULES
+- **半双工**: 半双工是协议/通讯方式，不是单线物理或芯片原生模式；配置必须接受并传递，普通全双工 UART 可用软件回显/转向实现。见 `docs/fc/uart-half-duplex-design.md`
 - **入口点**: `uartInit()` 按 TARGET 绑定初始化端口；未绑定的协议访问器返回 0
 - **写操作**: `uartWrite*()` 返回写入字节数
 - **读操作**: `uartRead*()` 返回读取字节数或 0 (错误/超时)
-- **端口模型**: 0..2 均为业务口；协议绑定属构建期配置，运行期不切换
-- **当前实现状态**: ESP32-C6 实例 `BRG_C6_LP_MSP_0_IBUS` 使用 UART0（IBUS）+ LP UART（MSP RX）；`BRG_C6_LP_MSP_CRSF2_PWM` 使用 UART0（接收机 CRSF）、UART1（电调 CRSF）+ LP UART（MSP RX）；`BRG_C6_LP_MSP_CRSF_IBUS_PWM` 使用 UART0（接收机 CRSF）、UART1（电调 IBUS 主站）+ LP UART（MSP RX）；`BRG_C6_LP_MSP_IBUS2_PWM` 使用 UART0（IBUS 从站，RX 二极管或 SERVO/SENSOR，TX 开漏仅 SENSOR）、UART1（IBUS 电调主站，开漏）+ LP UART（MSP RX）；STM32 使用 USART1/USART2，USART6 尚未实现
+- **端口模型**: 0..2 均为业务口；TARGET 只给默认绑定，协议绑定属运行期配置
+- **当前实现状态**: `FC_C6_GY87` 使用 UART0（接收机 CRSF，420000）、UART1（GNSS，9600）+ LP UART（MSP RX，115200）；STM32 平台源码保留但没有 target selector
 - **控制台**: 仅 debug 构建存在，不占业务端口；本实例走 USB Serial/JTAG
 - **平台切换**: 通过 `#ifdef TARGET_ESP32C6` / `#elif defined(TARGET_STM32F401)` 条件编译

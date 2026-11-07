@@ -1,8 +1,15 @@
 /*
  * Runtime serial-port configuration (iNav-shaped serialConfig owner).
  *
- * Ports are logical UART resources 0..3:
- *   0 = HP UART0, 1 = HP UART1, 2 = HP UART2, 3 = LP UART.
+ * The serialConfig_t row order follows iNav with USE_VCP:
+ *   row 0 = USB VCP (identifier 20, fixed/non-physical, default MSP)
+ *   row 1 = HP UART0 (identifier SERIAL_PORT_USART1 = 0)
+ *   row 2 = HP UART1 (identifier SERIAL_PORT_USART2 = 1)
+ *   row 3 = LP UART  (identifier SERIAL_PORT_USART3 = 2)
+ *
+ * portConfig_t and every UART consumer keep the physical resource ids:
+ *   0 = HP UART0, 1 = HP UART1, 2 = absent HP UART2, 3 = LP UART.
+ * Use serialRowToPort()/serialPortToRow() instead of assuming row == port.
  *
  * The persisted form is the iNav 6.0 serialConfig_t
  * (iNav/6.0/src/main/io/serial.h:123-135): one function bitmask plus four
@@ -12,13 +19,12 @@
  *
  * The legacy C1 parameters serial_port_N_function / serial_port_N_baud stay
  * in the parameter table as read-only mirrors so `get`, `dump` and the
- * Configurator settings list report the live values.  They are written by
- * portConfigApplyPort()/portConfigApplySerialConfig() and rejected on every
- * write path.
+ * Configurator settings list report the live values.  _0 is HP UART0, _1 is
+ * HP UART1 and _2 is the LP UART; serial_port_3_* remains a deprecated LP
+ * alias.  They are rejected on every write path.
  *
- * Port 3 is fixed by the TARGET (the LP UART MSP byte path in every current
- * target): it is readable, never writable, and does not take part in the
- * duplicate-function rule.
+ * Port 3 is the LP UART.  It is a normal runtime port like 0..2; the TARGET
+ * factory default still binds it to the MSP airspeed byte path.
  */
 #pragma once
 
@@ -26,22 +32,167 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Physical UART resource id space (0..3; id 2 is the absent HP UART2). */
 #define PORT_CONFIG_PORT_COUNT          4
-#define PORT_CONFIG_RUNTIME_PORT_COUNT  3
+#define PORT_CONFIG_RUNTIME_PORT_COUNT  4
 
-/* iNav serialPortFunction_e (iNav/6.0/src/main/io/serial.h:33-56). */
-#define SERIAL_FUNCTION_MSP             (1u << 0)
-#define SERIAL_FUNCTION_GPS             (1u << 1)
-#define SERIAL_FUNCTION_RX_SERIAL       (1u << 6)
-#define SERIAL_FUNCTION_TELEMETRY_IBUS  (1u << 9)
-#define SERIAL_FUNCTION_ESCSERIAL       (1u << 18)
-#define SERIAL_FUNCTION_KNOWN_MASK                                            \
-    (SERIAL_FUNCTION_MSP | SERIAL_FUNCTION_GPS | SERIAL_FUNCTION_RX_SERIAL |  \
-     SERIAL_FUNCTION_TELEMETRY_IBUS | SERIAL_FUNCTION_ESCSERIAL)
-/* Functions that own the port; TELEMETRY_IBUS is a sharing bit. */
-#define SERIAL_FUNCTION_PRIMARY_MASK                                          \
+/* serialConfig_t rows, iNav USE_VCP order: VCP then USART1/USART2/USART3. */
+#define SERIAL_CONFIG_ROW_COUNT         4
+#define SERIAL_ROW_USB_VCP              0u
+#define SERIAL_ROW_UART0                1u
+#define SERIAL_ROW_UART1                2u
+#define SERIAL_ROW_LP_UART              3u
+
+/* iNav serialPortIdentifier_e values (src/main/io/serial.h:95-110). */
+#define SERIAL_IDENTIFIER_USART1        0u
+#define SERIAL_IDENTIFIER_USART2        1u
+#define SERIAL_IDENTIFIER_USART3        2u
+#define SERIAL_IDENTIFIER_USB_VCP       20u
+
+/*
+ * Row <-> physical UART mapping.  Row 0 is the non-physical USB VCP.  The LP
+ * UART stays physical resource 3 even though the Configurator sees it as
+ * identifier SERIAL_PORT_USART3 (2), matching iNav's compact USART numbering.
+ */
+static inline bool serialRowIsVcp(uint8_t row)
+{
+    return row == SERIAL_ROW_USB_VCP;
+}
+
+static inline int serialRowToPort(uint8_t row)
+{
+    switch (row) {
+    case SERIAL_ROW_UART0:
+        return 0;
+    case SERIAL_ROW_UART1:
+        return 1;
+    case SERIAL_ROW_LP_UART:
+        return 3;
+    default:
+        return -1;
+    }
+}
+
+static inline int serialPortToRow(uint8_t port)
+{
+    switch (port) {
+    case 0:
+        return (int)SERIAL_ROW_UART0;
+    case 1:
+        return (int)SERIAL_ROW_UART1;
+    case 3:
+        return (int)SERIAL_ROW_LP_UART;
+    default:
+        return -1;
+    }
+}
+
+static inline uint8_t serialRowIdentifier(uint8_t row)
+{
+    switch (row) {
+    case SERIAL_ROW_USB_VCP:
+        return SERIAL_IDENTIFIER_USB_VCP;
+    case SERIAL_ROW_UART0:
+        return SERIAL_IDENTIFIER_USART1;
+    case SERIAL_ROW_UART1:
+        return SERIAL_IDENTIFIER_USART2;
+    case SERIAL_ROW_LP_UART:
+        return SERIAL_IDENTIFIER_USART3;
+    default:
+        return 0xFFu;
+    }
+}
+
+static inline int serialRowFromIdentifier(uint8_t identifier)
+{
+    switch (identifier) {
+    case SERIAL_IDENTIFIER_USB_VCP:
+        return (int)SERIAL_ROW_USB_VCP;
+    case SERIAL_IDENTIFIER_USART1:
+        return (int)SERIAL_ROW_UART0;
+    case SERIAL_IDENTIFIER_USART2:
+        return (int)SERIAL_ROW_UART1;
+    case SERIAL_IDENTIFIER_USART3:
+        return (int)SERIAL_ROW_LP_UART;
+    default:
+        return -1;
+    }
+}
+
+/*
+ * Full iNav serialPortFunction_e wire bits (iNav/src/main/io/serial.h:33-56).
+ *
+ * This is the complete set a Configurator may store.  It is deliberately
+ * separate from the local consumer functions (portFunction_t): a wire mask
+ * that uses a function this firmware does not implement is still valid and is
+ * persisted unchanged, it just has no consumer and stays inert.
+ */
+#define SERIAL_FUNCTION_MSP                        (1u << 0)
+#define SERIAL_FUNCTION_GPS                        (1u << 1)
+#define SERIAL_FUNCTION_TELEMETRY_FRSKY            (1u << 2)  /* iNav UNUSED_3 */
+#define SERIAL_FUNCTION_TELEMETRY_HOTT             (1u << 3)
+#define SERIAL_FUNCTION_TELEMETRY_LTM              (1u << 4)
+#define SERIAL_FUNCTION_TELEMETRY_SMARTPORT        (1u << 5)
+#define SERIAL_FUNCTION_RX_SERIAL                  (1u << 6)
+#define SERIAL_FUNCTION_BLACKBOX                   (1u << 7)
+#define SERIAL_FUNCTION_TELEMETRY_MAVLINK          (1u << 8)
+#define SERIAL_FUNCTION_TELEMETRY_IBUS             (1u << 9)
+#define SERIAL_FUNCTION_RCDEVICE                   (1u << 10)
+#define SERIAL_FUNCTION_VTX_SMARTAUDIO             (1u << 11)
+#define SERIAL_FUNCTION_VTX_TRAMP                  (1u << 12)
+#define SERIAL_FUNCTION_UNUSED_1                   (1u << 13)
+#define SERIAL_FUNCTION_OPTICAL_FLOW               (1u << 14)
+#define SERIAL_FUNCTION_LOG                        (1u << 15)
+#define SERIAL_FUNCTION_RANGEFINDER                (1u << 16)
+#define SERIAL_FUNCTION_VTX_FFPV                   (1u << 17)
+#define SERIAL_FUNCTION_ESCSERIAL                  (1u << 18)
+#define SERIAL_FUNCTION_TELEMETRY_SIM              (1u << 19)
+#define SERIAL_FUNCTION_FRSKY_OSD                  (1u << 20)
+#define SERIAL_FUNCTION_DJI_HD_OSD                 (1u << 21)
+#define SERIAL_FUNCTION_SERVO_SERIAL               (1u << 22)
+#define SERIAL_FUNCTION_TELEMETRY_SMARTPORT_MASTER (1u << 23)
+#define SERIAL_FUNCTION_UNUSED_2                   (1u << 24)
+#define SERIAL_FUNCTION_MSP_OSD                    (1u << 25)
+#define SERIAL_FUNCTION_GIMBAL                     (1u << 26)
+#define SERIAL_FUNCTION_GIMBAL_HEADTRACKER         (1u << 27)
+
+/* Bits 0..27 are the iNav serial function space; nothing else is valid. */
+#define SERIAL_FUNCTION_WIRE_MASK                  0x0FFFFFFFu
+
+/*
+ * Functions this firmware has a real consumer for.  TELEMETRY_IBUS is the
+ * IBUS telemetry/ESC-master link and is not a port-owning primary.
+ */
+#define SERIAL_FUNCTION_LOCAL_PRIMARY_MASK                                    \
     (SERIAL_FUNCTION_MSP | SERIAL_FUNCTION_GPS |                              \
      SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_ESCSERIAL)
+#define SERIAL_FUNCTION_LOCAL_MASK                                            \
+    (SERIAL_FUNCTION_LOCAL_PRIMARY_MASK | SERIAL_FUNCTION_TELEMETRY_IBUS |    \
+     SERIAL_FUNCTION_SERVO_SERIAL)
+
+/*
+ * Project extension: SERVO_SERIAL is a local auxiliary function.  The mask
+ * itself remains the iNav wire value (bit 22); the local function enum only
+ * adds a consumer for it.  RX_SERIAL | SERVO_SERIAL is a project extension for
+ * a full-duplex port that receives SBUS and transmits SBUS servo frames; it is
+ * not an iNav sharing rule.  The raw mask is always persisted unchanged.
+ */
+#define SERIAL_FUNCTION_SBUS_OUTPUT SERIAL_FUNCTION_SERVO_SERIAL
+
+/*
+ * iNav isSerialConfigValid() sharing sets
+ * (src/main/io/serial.c:291-292, src/main/telemetry/telemetry.h:89).
+ */
+#define SERIAL_FUNCTION_TELEMETRY_SHAREABLE_MASK                              \
+    (SERIAL_FUNCTION_TELEMETRY_LTM | SERIAL_FUNCTION_TELEMETRY_IBUS)
+#define SERIAL_FUNCTION_SHARABLE_WITH_MSP_MASK                                \
+    (SERIAL_FUNCTION_BLACKBOX | SERIAL_FUNCTION_TELEMETRY_HOTT |              \
+     SERIAL_FUNCTION_TELEMETRY_SMARTPORT | SERIAL_FUNCTION_TELEMETRY_LTM |    \
+     SERIAL_FUNCTION_TELEMETRY_MAVLINK | SERIAL_FUNCTION_TELEMETRY_IBUS |     \
+     SERIAL_FUNCTION_LOG)
+
+/* iNav MAX_MSP_PORT_COUNT (src/main/protocol/msp/msp_serial.h). */
+#define SERIAL_MAX_MSP_PORT_COUNT 6u
 
 /* Slot order used on the wire by MSP2_COMMON_SERIAL_CONFIG. */
 #define SERIAL_BAUD_SLOT_MSP        0u
@@ -59,6 +210,10 @@ typedef enum {
     PORT_FUNCTION_SERIAL_RX,
     PORT_FUNCTION_IBUS_ESC,
     PORT_FUNCTION_GNSS,
+    /* Appended so the stored values of the existing functions do not move. */
+    PORT_FUNCTION_ESC_SENSOR,
+    /* Appended; maps to iNav SERIAL_FUNCTION_SERVO_SERIAL (bit 22). */
+    PORT_FUNCTION_SBUS_OUTPUT,
     PORT_FUNCTION_COUNT
 } portFunction_t;
 
@@ -69,26 +224,43 @@ typedef enum {
     PORT_PROVIDER_COUNT
 } portProvider_t;
 
+/*
+ * Runtime communication mode.  This is a protocol/consumer property, not a
+ * physical-layer claim: HALF_DUPLEX may run on a normal full-duplex UART with
+ * protocol-level echo/turnaround and no native RS485 controller mode.
+ */
+typedef enum {
+    SERIAL_COMM_FULL_DUPLEX = 0,
+    SERIAL_COMM_HALF_DUPLEX,
+    SERIAL_COMM_SIMPLEX_TX,
+    SERIAL_COMM_SIMPLEX_RX,
+} serialCommMode_t;
+
 typedef struct {
     uint32_t functionMask;
     uint8_t  baudIndex[SERIAL_BAUD_SLOT_COUNT];
 } serialPortConfig_t;
 
 typedef struct {
-    serialPortConfig_t portConfigs[PORT_CONFIG_PORT_COUNT];
+    serialPortConfig_t portConfigs[SERIAL_CONFIG_ROW_COUNT];
+    /* Cached serialrx_provider, kept in sync when a table is installed.  It is
+     * not part of the persisted 32-byte serial block; the parameter remains
+     * the source of truth. */
+    portProvider_t     serialRxProvider;
 } serialConfig_t;
 
 /* Live table, mirroring iNav's PG serialConfig. */
 extern serialConfig_t serialConfig;
 
 typedef struct {
-    portFunction_t function;
-    portProvider_t provider;
-    uint32_t       baud;
-    bool           rxInvert;
-    bool           txInvert;
-    bool           invertSupported;
-    uint32_t       functionMask;
+    portFunction_t   function;
+    portProvider_t   provider;
+    serialCommMode_t commMode;
+    uint32_t         baud;
+    bool             rxInvert;
+    bool             txInvert;
+    bool             invertSupported;
+    uint32_t         functionMask;
 } portConfigPort_t;
 
 typedef struct {
@@ -101,9 +273,39 @@ typedef struct {
 /* Load TARGET defaults into serialConfig.  Idempotent per boot. */
 void portConfigInit(void);
 
-/* Mask <-> function map.  Returns false for unknown bits / multi-primary. */
+/*
+ * Local consumer map.  Returns true for every mask inside
+ * SERIAL_FUNCTION_WIRE_MASK; PORT_FUNCTION_NONE means "wire-valid but this
+ * firmware has no consumer".  Returns false only for unknown bits or a mask
+ * that names more than one local primary function.
+ */
 bool portFunctionFromMask(uint32_t mask, portFunction_t *out);
 uint32_t portFunctionMask(portFunction_t fn);
+
+/*
+ * Provider implied by a port mask: RX_SERIAL uses serialRxProvider,
+ * SERVO_SERIAL alone is SBUS, the IBUS telemetry function is IBUS, and the
+ * remaining local functions keep the legacy CRSF default.
+ */
+portProvider_t portConfigMaskProvider(uint32_t functionMask,
+                                      portProvider_t serialRxProvider);
+
+/*
+ * Derive the communication mode from a wire mask and its resolved provider.
+ * Returns false only for an invalid mask.  RX_SERIAL is a port function, so
+ * RX_SERIAL | SERVO_SERIAL is accepted independently of the current receiver
+ * provider; the SBUS module checks the live UART baud at activation time.
+ */
+bool portConfigCommMode(uint32_t functionMask, portProvider_t provider,
+                        serialCommMode_t *out, char *err, size_t errLen);
+
+/* True when the live serial table requests the auxiliary SBUS output. */
+bool portConfigPortHasSbusOutput(uint8_t port);
+
+/* iNav isSerialConfigValid() per-port mask rules: bits 0..27, at most two
+ * functions, and only the MSP/telemetry/blackbox/log or RX/telemetry shares. */
+bool portConfigMaskAllowed(uint32_t mask, char *err, size_t errLen,
+                           uint8_t port);
 
 /* iNav 6.0 baudRates[] (iNav/6.0/src/main/io/serial.c:104-105). */
 uint8_t serialBaudCount(void);
@@ -113,20 +315,34 @@ uint8_t serialBaudIndex(uint32_t baud);
 void portConfigDefaults(portConfig_t *out);
 bool portConfigResolve(portConfig_t *out, char *err, size_t errLen);
 
-/* Copy -> validate -> commit.  NULL baudIndex keeps the current indices. */
+/*
+ * Copy -> validate -> commit.  NULL baudIndex keeps the current indices.
+ * portConfigApplyPort() takes a physical UART id (0, 1 or 3); the USB VCP row
+ * is not addressable through it.  portConfigApplySerialConfig() takes the full
+ * row table and rejects any change to the fixed VCP row 0.
+ */
 bool portConfigApplyPort(uint8_t port, uint32_t functionMask,
                          const uint8_t baudIndex[SERIAL_BAUD_SLOT_COUNT],
                          char *err, size_t errLen);
 bool portConfigApplySerialConfig(const serialConfig_t *next,
                                  char *err, size_t errLen);
 
+/*
+ * Runtime apply hook.  A committed table invokes the callback exactly once
+ * with the new live serialConfig.  The hook is where the integration layer
+ * closes/reopens affected serial usage records without a reboot; passing NULL
+ * removes it.  Boot-time portConfigStorageLoad() does not invoke the hook
+ * because the caller brings the ports up afterwards.
+ */
+void portConfigSetRuntimeApply(void (*apply)(const serialConfig_t *config));
+
 /* Legacy helper kept for the port-config API: applies a single function to a
  * runtime port, keeping the current baud indices. */
 bool portConfigSetFunction(uint8_t port, portFunction_t fn,
                            char *err, size_t errLen);
 
-/* "<port> <mask> <msp> <gps> <telemetry> <peripheral>" with rates. */
-bool portConfigDescribe(const portConfig_t *cfg, uint8_t port,
+/* "<row> <mask> <msp> <gps> <telemetry> <peripheral>" with rates. */
+bool portConfigDescribe(const portConfig_t *cfg, uint8_t row,
                         char *out, size_t outLen);
 
 bool portConfigGetSerialConfig(serialConfig_t *out);
@@ -149,8 +365,10 @@ bool portProviderFromName(const char *text, portProvider_t *out);
  * Target pin-resource ownership and the computed PWM pool.
  *
  * iNav 6.0 records the peripheral that owns a pin in drivers/io.c (IOInit()
- * with resourceOwner_e / resourceType_e) and marks the timer pins that may
- * carry PWM with TIM_USE_PWM / TIM_USE_SERVO in drivers/timer.h.  This project
+ * with resourceOwner_e / resourceType_e) and marks the PWM-capable pins with
+ * TIM_USE_PWM / TIM_USE_SERVO in drivers/timer.h.  On ESP32-C6 there is no
+ * pin-to-timer mapping: a pin is only a GPIO route and the PWM channel selects
+ * the timer.  This project
  * has no per-pin IO registry, so the same idea is expressed as a small const
  * table per target: each entry names a pin, the resource that owns it and
  * whether the pin returns to the PWM pool when that resource is inactive.

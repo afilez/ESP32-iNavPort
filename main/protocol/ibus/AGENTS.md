@@ -2,8 +2,8 @@
 
 ## OVERVIEW
 FlySky iBUS 两套角色：
-- 从站：接收机（主机）轮询，设备（传感器）应答（旧 `BRG_C6_LP_MSP_0_IBUS`）；
-- 主站：桥作为上游主机，扫描地址 1..15，发现/查询类型/轮询测量。
+- 从站：接收机（主机）轮询，设备（传感器）应答；模块保留在固件中，供 IBUS 端口使用；
+- 主站：上游主机扫描地址 1..15，发现/查询类型/轮询测量。
 富斯链上每个传感器可主从合一：上游传感器会先收集下游传感器，再向上游
 报告多个传感器。主站必须保存任意地址的帧，不能只保存当前轮询地址。
 标准依据：Betaflight `src/main/telemetry/ibus_shared.c`、EdgeTX
@@ -52,6 +52,14 @@ ibus/
 - **不再主动发送**：只有收到请求才应答
 - **轮询时限**：接收机约每 7–8 ms 询问一次，主循环需在此窗口内完成应答
 
+## HALF-DUPLEX MODEL
+- Half-duplex is a protocol/communication mode, not a single-wire or native
+  controller requirement. See `docs/fc/uart-half-duplex-design.md`.
+- This IBUS path is the existing software-half-duplex reference: normal
+  full-duplex UART, echo filtering, request/response timing.
+- Do not model IBUS RX + telemetry as TX-only or as requiring
+  `UART_MODE_RS485_HALF_DUPLEX`.
+
 ## SINGLE-WIRE ECHO
 - 单线总线会把发送帧回灌到 RX；发现回显与请求字节完全相同，不处理会自激
 - `sendFrame()` 在 `uartWriteIBUS()`（等待 TX done）之后用
@@ -61,7 +69,7 @@ ibus/
 - 回显过滤不改变 712 µs 收发切换时序；单线实例仍需在应答前补该延时（当前两线实例不冲突）
 
 ## MASTER (IBUS_MASTER)
-- 新目标 `BRG_C6_LP_MSP_CRSF_IBUS_PWM` 的 UART1 是主站，115200，全双工。
+- IBUS 主站可绑定到任意业务 UART，115200，全双工；`FC_C6_GY87` 默认不绑定 IBUS 主站。
 - 主站状态机：`0x8X` 发现 → `0x9X` 类型 → `0xA0|addr` 测量；扫描 1..15 后
   轮询已发现传感器。
 - 链式聚合：任何地址的 type/measurement 帧都保存；上游传感器可在一个请求后
@@ -69,9 +77,9 @@ ibus/
 - 当前仅收集数据，尚未把 IBUS 电压/电流/RPM/温度映射到 CRSF 0x08/0x0C/0x0D。
 - 单测：模拟“地址 1 的 RPM 传感器同时报告地址 2 电压传感器”，两个值均被收集。
 
-## IBUS2 SLAVE + ESC MASTER (`BRG_C6_LP_MSP_IBUS2_PWM`)
+## SLAVE + ESC MASTER (legacy target binding, removed)
 
-- `ibus_slave.*`：UART0 接收机从站。解析 32 字节 `0x20 0x40` 伺服帧与 4 字节
+- `ibus_slave.*`：接收机从站，端口由运行时绑定决定。解析 32 字节 `0x20 0x40` 伺服帧与 4 字节
   遥测请求；校验和后暴露 16 通道。通道 1..14 为 `uint16`，通道 15/16 取前六个
   通道高字节的高半字节（iNav `ibus.c:171-178`）；17/18 不解析（`rcChannels_t`
   只有 16 槽）。
@@ -79,7 +87,7 @@ ibus/
   地址 1 = EXTV 电压（0.01 V，无效 `0x8000`），地址 2 = SPE 空速（km/h，无效
   `0`）。**收到有效请求立即在同一调用内写应答，无固定 500 µs 延时**；16 通道
   模式下遥测窗口更紧，固定延时会被下一帧挤掉。
-- `ibus_esc.*`：UART1 电调主站，115200。每 7 ms 发 32 字节伺服帧；帧后 3 ms
+- `ibus_esc.*`：电调主站，115200，端口由运行时绑定决定。每 7 ms 发 32 字节伺服帧；帧后 3 ms
   再发请求，请求超时 4 ms；扫描地址 1..15 找 EXTV（type 0x03），发现后每
   100 ms 轮询；电压 500 ms 未更新视为无效；发起交换前要求总线空闲 300 µs。
   disarmed 时油门通道强制 `TARGET_THROTTLE_ZERO_US`；无有效通道时发 failsafe

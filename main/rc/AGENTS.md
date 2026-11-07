@@ -44,11 +44,7 @@ rc/
 ## VERIFIED
 - `test/spec/test_rc_output.c`：disarmed/armed、failsafe、恢复后强制低-高
   re-arm 均通过。
-- `test/spec/test_rc_source_ibus.c` 4 项通过：16 通道、1000–2000 µs 截断、
-  `valid`/`lastUpdateMs` 透传、无效从站保持 invalid。
-- `ibus_dual_endpoint_tests` 5 项通过：9 PWM 与接收机通道一致、failsafe 输出、
-  ESC 断链时电压 N/A 而空速仍有效。
-- 新目标硬件启动无 UART/PWM 初始化错误；CRSF 空速链路正常。
-- 9 路 PWM 已用示波器实测：50 Hz、1000–2000 µs 正常；ARM/failsafe 的
-  硬件行为仍以单测为准，未逐项做整机 failsafe 注入。
-- IBUS2 目标的 PWM 波形与整机 ARM/failsafe **尚未在硬件上验证**。
+- `test_rx` / `test_rx_ibus` / `test_rx_sbus`：运行时 provider 选择、通道透传与
+  failsafe 数据路径通过。
+- `FC_C6_GY87` 的 PWM 波形与整机 ARM/failsafe 行为以 host 测试为准，硬件台架
+  尚未逐项注入验证。

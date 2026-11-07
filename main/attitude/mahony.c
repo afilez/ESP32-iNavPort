@@ -14,7 +14,7 @@
 #include "attitude_math.h"
 #include "units.h"
 
-#define DT_MAX_US 10000U
+#define DT_MAX_US 50000U
 #define INTEGRAL_LIMIT ((int64_t)MAHONY_INTEGRAL_LIMIT_DPS * Q16_ONE)
 
 static q15_t satQ15(int64_t v)

@@ -1,10 +1,14 @@
 #include "unity.h"
 #include "mag.h"
 #include "compass_qmc5883p.h"
+#include "driver_registry.h"
 #include "mocks/mock_i2c.h"
 
 #include <stdint.h>
 #include <string.h>
+
+uint8_t mockI2cGetRegister(uint8_t addr, uint8_t reg);
+int mockI2cWriteCount(uint8_t addr, uint8_t reg, uint8_t value);
 
 static uint32_t s_nowMs;
 
@@ -86,6 +90,8 @@ static void test_qmc5883p_detect_init_and_read(void)
     TEST_ASSERT_EQUAL_UINT32(100, mag.dev.sampleRateHz);
     TEST_ASSERT_TRUE(qmc5883pMagInit(&mag));
     TEST_ASSERT_TRUE(mag.dev.healthy);
+    TEST_ASSERT_EQUAL_INT(1, mockI2cWriteCount(0x2C, 0x29, 0x06));
+    TEST_ASSERT_EQUAL_UINT8(0x06, mockI2cGetRegister(0x2C, 0x29));
 
     setQmc5883pData(15000, -15000, 0);
     TEST_ASSERT_TRUE(qmc5883pMagRead(&mag, &x, &y, &z));
@@ -181,6 +187,28 @@ static void test_no_device(void)
     TEST_ASSERT_FALSE(magRead(&sample));
 }
 
+static void test_qmc5883p_init_failure_stays_unhealthy(void)
+{
+    magDev_t mag;
+    busDevice_t bus;
+    sensorDetectResult_t result;
+    magSample_t sample;
+
+    setQmc5883pDevice();
+    memset(&mag, 0, sizeof(mag));
+    memset(&bus, 0, sizeof(bus));
+    memset(&result, 0, sizeof(result));
+    bus.type = SENSOR_BUS_I2C;
+    bus.instance = SENSOR_I2C_BUS_INSTANCE;
+    bus.address = 0x2C;
+    mockI2cFailRegisterWrite(0x2C, 0x0A, 1);
+
+    TEST_ASSERT_FALSE(magDetectAndInit(&mag, &bus, &result));
+    TEST_ASSERT_FALSE(mag.dev.healthy);
+    TEST_ASSERT_EQUAL_INT(SENSOR_PROBE_INIT_FAILED, result.status);
+    TEST_ASSERT_FALSE(magReadDevice(&mag, &sample));
+}
+
 static void test_read_failure_keeps_sample_and_type(void)
 {
     magSample_t sample;
@@ -214,6 +242,7 @@ int main(void)
     RUN_TEST(test_raw_axes_keep_chip_z_sign);
     RUN_TEST(test_qmc_nack_falls_back_to_hmc);
     RUN_TEST(test_no_device);
+    RUN_TEST(test_qmc5883p_init_failure_stays_unhealthy);
     RUN_TEST(test_read_failure_keeps_sample_and_type);
     return UNITY_END();
 }

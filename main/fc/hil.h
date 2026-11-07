@@ -31,20 +31,73 @@
 #define HIL_RC_CHANNELS         16
 #define HIL_SAMPLE_TIMEOUT_MS  200U
 
-/* Simulator flags word bit used to gate the simulator battery voltage.
- * iNav runtime_config.h:186-197 (HITL_SIMULATE_BATTERY = 1 << 1). */
+/*
+ * Session exit timeout (design: 100 ms).  A live simulator frame refreshes the
+ * session timestamp; hilTick() exits the session when no frame arrived within
+ * this window.  It is shorter than HIL_SAMPLE_TIMEOUT_MS because the plugin
+ * frame period is 10..25 ms and a paused simulator must stop the outputs
+ * promptly.
+ */
+#define HIL_TIMEOUT_MS         100U
+
+/*
+ * Maximum age for an injected sample that feeds attitude and control.
+ * The X-Plane plugin frame period is 10..25 ms and the console pump can add
+ * jitter, so 50 ms tolerates one dropped frame while still invalidating a
+ * paused simulator.  The hardware paths keep their 20 ms gate.
+ */
+#define HIL_MAX_SAMPLE_AGE_MS   50U
+
+/* Simulator flags word bits used by this tree.
+ * iNav runtime_config.h:186-197:
+ *   HITL_SIMULATE_BATTERY = 1 << 1
+ *   HITL_USE_IMU          = 1 << 3
+ */
 #define HIL_FLAG_SIMULATE_BATTERY (1u << 1)
+#define HIL_FLAG_USE_IMU          (1u << 3)
+
+/*
+ * Injected attitude truth (deci-degrees on the wire, centi-degrees here).
+ * iNav fc_msp.c:4031-4037 consumes the triple in both HITL_USE_IMU branches;
+ * when HITL_USE_IMU is clear the values are the airframe truth and Mahony must
+ * not run.  The timestamp is the injection time in milliseconds.
+ */
+typedef struct {
+    int32_t  rollCentideg;
+    int32_t  pitchCentideg;
+    int32_t  yawCentideg;
+    uint32_t timestampMs;
+} hilAttitudeTruth_t;
 
 /* Clear every injected sample and leave HIL inactive. */
 void hilInit(void);
 
-/* Enter or leave HIL.  Leaving clears the injected samples so a later entry
- * never starts on stale physics. Returns the new state. */
+/* Enter or leave HIL.  Entering refreshes the session timestamp; leaving
+ * clears the injected samples so a later entry never starts on stale physics.
+ * Both transitions drive the output layer's disarm/rearm latch.
+ * Returns the new state. */
 bool hilSetActive(bool active);
 bool hilIsActive(void);
 
+/* Periodic session check, called from the control slot.  Exits the session
+ * when no live simulator frame arrived within HIL_TIMEOUT_MS. */
+void hilTick(uint32_t nowMs);
+
+/* Number of timeout-driven session exits since hilInit(). */
+uint32_t hilTimeoutCount(void);
+
 void hilInjectImu(const imuSample_t *sample);
 bool hilGetImu(imuSample_t *out);
+
+/* True while the injected IMU sample is within HIL_MAX_SAMPLE_AGE_MS. */
+bool hilImuFresh(void);
+
+/* Attitude truth from the simulator.  The MSP handler injects it only when
+ * HITL_USE_IMU is clear; attitudeUpdate() then publishes it without running
+ * Mahony.  hilGetAttitudeTruth() returns false when the sample is stale. */
+void hilInjectAttitudeTruth(int32_t rollCdeg, int32_t pitchCdeg,
+                            int32_t yawCdeg);
+bool hilGetAttitudeTruth(hilAttitudeTruth_t *out);
 
 void hilInjectBaro(const baroSample_t *sample);
 bool hilGetBaro(baroSample_t *out);

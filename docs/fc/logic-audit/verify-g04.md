@@ -1,4 +1,7 @@
 ### motor
+
+> Historical audit evidence. The referenced BRG target was removed;
+> `FC_C6_GY87` is the only current target.
 - Verdict: BEHAVIOUR-DIFFERENT
 - Counterexample: after `motor 0 1500`, input `motor 0 1500 extra` makes iNav tokenize three tokens (index becomes 3, so the write is skipped) and reply `motor 0: 1500`; project sees `argc == 4`, replies `### ERROR: motor expects <index 0..11> [<value 1000..2000>]`, and emits no `motor` line. Stored state also diverges: `motor 0 1500`, arm, then disarm leaves project output at `min_command` because `mixerApplyDisarmedOverride(true, ...)` calls `mixerResetDisarmedMotors()`, while iNav keeps `motor_disarmed[0] == 1500` and drives 1500 us when disarmed again. Input `motor abc` gives iNav `fastA2I("abc") == 0` and `motor 0: <value>` versus project's error reply.
 - Evidence: iNav `src/main/fc/cli.c:3441` (`cliMotor`), `src/main/fc/cli.c:3479` (write only when `index == 2`), `src/main/fc/cli.c:3483` (reply), `src/main/common/typeconversion.c:308` (`fastA2I`); project `main/cli/console.c:1749` (`cmdMotor`), `main/cli/console.c:1756` (`argc != 2 && argc != 3` rejection), `main/cli/console.c:1776` (`*slot = ...`), `main/control/mixer.c:464` (`s_motorDisarmed`), `main/control/mixer.c:503` (reset while armed)

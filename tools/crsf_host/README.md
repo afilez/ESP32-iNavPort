@@ -1,10 +1,10 @@
 # CRSF host
 
-PC-side CRSF receiver for the `BRG_C6_LP_MSP_CRSF2_PWM` bridge.
+PC-side CRSF host for the FC receiver/telemetry link.
 
-The host sends CRSF RC channel frames (`0x16`) to the bridge and decodes the
-bridge's telemetry: airspeed (`0x0A`, ASPD, 0.1 km/h), attitude (`0x1E`,
-pitch/roll/yaw, radians x 10000 on the wire) and GPS (`0x02`). The bridge emits
+The host sends CRSF RC channel frames (`0x16`) to the firmware and decodes the
+telemetry: airspeed (`0x0A`, ASPD, 0.1 km/h), attitude (`0x1E`,
+pitch/roll/yaw, radians x 10000 on the wire) and GPS (`0x02`). The firmware emits
 telemetry only after it has received a valid channel frame and has valid
 sensor data, so the host is also a link-liveness and sensor test.
 

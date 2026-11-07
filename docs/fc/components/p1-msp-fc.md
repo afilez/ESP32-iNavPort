@@ -209,10 +209,7 @@ The servo/output counts are capability-derived, not literals:
 
 | Target | `TARGET_PWM_CHANNELS` | Reported servos | `MSP_SERVO_CONFIGURATIONS` |
 |---|---|---|---|
-| `FC_C6_GY87` | 5 | 5 | 70 bytes (5 × 14) |
-| `BRG_C6_LP_MSP_CRSF2_PWM` | 9 | 9 | 126 bytes (9 × 14) |
-| `BRG_C6_LP_MSP_CRSF_IBUS_PWM` | 9 | 9 | 126 bytes (9 × 14) |
-| `BRG_C6_LP_MSP_IBUS2_PWM` | 9 | 9 | 126 bytes (9 × 14) |
+| `FC_C6_GY87` | 7 | 7 | 98 bytes (7 × 14) |
 | targets without the PWM HAL | undefined | 9 (legacy) | 126 bytes |
 
 - `mspFcServoCount()` returns
@@ -372,19 +369,22 @@ both are MSPv2-only replies.
   | `PORT_FUNCTION_MSP` | `FUNCTION_MSP` | `1 << 0` |
   | `PORT_FUNCTION_GNSS` | `FUNCTION_GPS` | `1 << 1` |
   | `PORT_FUNCTION_SERIAL_RX` | `FUNCTION_RX_SERIAL` | `1 << 6` |
-  | `PORT_FUNCTION_IBUS_ESC` | `FUNCTION_ESCSERIAL` | `1 << 18` |
+  | `PORT_FUNCTION_IBUS_ESC` | `FUNCTION_TELEMETRY_IBUS` | `1 << 9` |
+  | `PORT_FUNCTION_ESC_SENSOR` | `FUNCTION_ESCSERIAL` | `1 << 18` |
 
-  `PORT_FUNCTION_IBUS_ESC` uses `FUNCTION_ESCSERIAL` rather than
-  `FUNCTION_TELEMETRY_IBUS` (`1 << 9`): the port is the IBUS ESC master chain,
-  iNav documents `FUNCTION_ESCSERIAL` as the ESC_SENSOR/SERIALSHOT function,
-  and the Configurator labels bit 18 `ESC`. Bit 9 is a telemetry-only
-  function.
+  `PORT_FUNCTION_IBUS_ESC` is the IBUS master/ESC chain and maps
+  `FUNCTION_TELEMETRY_IBUS` (`1 << 9`). `PORT_FUNCTION_ESC_SENSOR` is the
+  iNav BLHeli/KISS ESC telemetry function (`FUNCTION_ESCSERIAL`, `1 << 18`),
+  115200 receive-only. The Configurator labels bit 18 `ESC`, so the split
+  keeps that bit on the real ESC telemetry link instead of the IBUS chain.
 - The baud index table is Configurator 6.1 `BAUD_RATES_post1_6_3`
   (`script.js:24259-24273`): 0 AUTO, 1 1200, 2 2400, 3 4800, 4 9600,
   5 19200, 6 38400, 7 57600, 8 115200, 9 230400, 10 250000, 11 460800,
   12 921600. Only the slot belonging to the function is filled and the other
-  three are zero: MSP uses the MSP slot, GNSS the GPS slot and IBUS_ESC the
-  peripheral slot. A `PORT_FUNCTION_SERIAL_RX` port reports all four slots as
+  three are zero: MSP uses the MSP slot, GNSS the GPS slot, and both IBUS_ESC
+  and ESC_SENSOR use the peripheral slot. ESC_SENSOR is fixed at 115200 like
+  iNav `escSensorInitialize()`, so its slot value does not change the runtime
+  rate. A `PORT_FUNCTION_SERIAL_RX` port reports all four slots as
   AUTO because the Configurator table has no 420000 and the provider fixes the
   RX baud. Any project baud without an exact index (420000) reports 0.
 - `MSP2_COMMON_SET_SERIAL_CONFIG` requires `dataSize % 9 == 0` and validates

@@ -264,6 +264,14 @@ static const pgRegistryEntry_t s_groups[] = {
     /* iNav PG_NAV_CONFIG fw.* (settings.yaml:3083-3105). */
     {2026, PG_REGISTRY_VERSION_LAYOUT, "nav_fw_config",
      "nav_fw_,nav_land_,nav_landing_bump_detection,nav_min_ground_speed,fw_min_throttle_down_pitch,fw_loiter_direction,nav_emerg_landing_speed,nav_auto_disarm_delay"},
+    /*
+     * The LP UART (port 3) mirror pair is appended at the table tail so old
+     * storage indexes stay valid.  A PG 13 prefix range would then be split,
+     * so the exact names take a local group; a longer exact token wins over
+     * PG 13's serial_port_ prefix.
+     */
+    {2027, PG_REGISTRY_VERSION_LAYOUT, "serial_lp_port",
+     "serial_port_3_function,serial_port_3_baud"},
 };
 
 static int groupCount(void)

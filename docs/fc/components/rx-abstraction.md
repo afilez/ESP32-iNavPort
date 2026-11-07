@@ -23,8 +23,9 @@ on that instance's runtime (iNav 6.0 `src/main/rx/rx.c:183-265`).
 
 - Install the resolved receiver view (`rxApplyConfig()`) and select one of the
   linked providers at runtime.
-- Reject a view that names an unknown provider, a UART above port 1, or an
-  SBUS request with inversion, and restore the compiled TARGET binding.
+- Reject a view that names an unknown provider, a UART id outside the port
+  model, or an SBUS request whose port does not support RX inversion, and
+  restore the compiled TARGET binding.
 - Drain every open instance's UART once per `rxProcess()` call.
 - Publish one `rcChannels_t` snapshot in 1000..2000 us from the selected
   instance; all instances invalid means `valid == false` (global failsafe).
@@ -77,7 +78,7 @@ channel 4.
 | Parameter | Type | Min | Max | Resolution | Clamp / out-of-range behaviour |
 |---|---|---|---|---|---|
 | `rxConfig_t.provider` | `rxProvider_e` | `RX_PROVIDER_CRSF` (1) | `RX_PROVIDER_SBUS` (3) | 1 enum value | `RX_PROVIDER_NONE` and any value outside the enum are rejected by `rxApplyConfig()`; the compiled TARGET binding is installed and the call returns false |
-| `rxConfig_t.uartPort` | `uint8_t` business UART index | 0 | 1 | 1 port | above 1 (port 2 is the receive-only LP UART) is rejected; the compiled TARGET binding is installed and the call returns false |
+| `rxConfig_t.uartPort` | `uint8_t` physical UART id | 0 | 3 | 1 port | ids 0..3 are accepted at config time (2 is the absent HP UART2, 3 is the LP UART); only `>= PORT_CONFIG_PORT_COUNT` is rejected. Whether the port can open and carry the provider stream is decided by the runtime open result |
 | `rxConfig_t.invertRx` | `bool` | false | true | 1 | `true` with `RX_PROVIDER_SBUS` is rejected when the resolved port reports `invertSupported == false`; `true` with CRSF or IBUS is accepted and ignored |
 | `channelCount` | `uint8_t` channels | 0 | 16 | 1 channel | every provider publishes 16 after a successful init; with no driver selected the count stays 0. IBUS is clamped to 16 (`count == 0` from the slave defaults to 16, a larger count is clamped). An index `>= channelCount` reads as 0 |
 | channel value | `uint16_t` us | 1000 | 2000 | 1 us | values below 1000 read as 1000, values above 2000 read as 2000; `rc_output` therefore never sees a pulse outside 1000..2000 us |
@@ -102,9 +103,9 @@ IBUS request at runtime, and the same holds for CRSF and SBUS.
 | Input | Result |
 |---|---|
 | `NULL` view | compiled TARGET binding is installed; returns true |
-| CRSF, IBUS or SBUS on UART 0 or 1 | provider selected; returns true |
+| CRSF, IBUS or SBUS on any valid physical UART id 0..3 | provider selected; returns true. Acceptance is provider-independent; runtime open decides availability |
 | unknown provider enum | rejected, previous view kept, returns false |
-| UART above 1 (port 2 is the receive-only LP UART) | rejected, previous view kept, returns false |
+| UART id `>= PORT_CONFIG_PORT_COUNT` | rejected, previous view kept, returns false |
 | SBUS with `invertRx == true` | rejected, previous view kept, returns false |
 | `receiver2Type != 0` and a second `FUNCTION_RX_SERIAL` port | back-up instance added; returns true |
 | `receiver2Type != 0` but only one RX port | single-RX behaviour; returns true |
@@ -230,9 +231,9 @@ Limitations:
 ## 5. Error handling
 
 - `rxApplyConfig()` returns `false` for an unknown provider, a `uartPort`
-  above 1, or SBUS on a port without inversion support; the reason is logged
-  through `fcLogPrintf()` and the previous view is kept before the function
-  returns.
+  outside `0..PORT_CONFIG_PORT_COUNT - 1`, or SBUS on a port without inversion
+  support; the reason is logged through `fcLogPrintf()` and the previous view
+  is kept before the function returns.
 - A back-up that fails validation is logged and dropped; the primary keeps
   running. A protocol init failure closes that instance's port and leaves the
   other instance untouched.
@@ -265,7 +266,7 @@ Host test binaries (registered in `test/CMakeLists.txt`):
 
 | Binary | Covers |
 |---|---|
-| `test_rx` | runtime provider acceptance on ports 0 and 1, rejection paths, CRSF 16-channel unpack, CRSF link statistics, channel clamp, runtime provider switch, aux base index, two CRSF instances bound by ascending port, takeover/return and 200 ms anti-flap, `receiver2_type` gating, missing second port, back-up provider rate/frame, invalid back-up provider, inert default failsafe window |
+| `test_rx` | runtime provider acceptance on ports 0, 1 and 3 (LP), rejection paths, CRSF 16-channel unpack, CRSF link statistics, channel clamp, runtime provider switch, aux base index, two CRSF instances bound by ascending port, takeover/return and 200 ms anti-flap, `receiver2_type` gating, missing second port, back-up provider rate/frame, invalid back-up provider, inert default failsafe window |
 | `test_rx_sbus` | 11-bit unpack, all accepted footers, failsafe flag, frame-lost flag, bad footer, leading noise, inverted-request rejection, two independent S.BUS decoders with takeover/return |
 | `test_rx_ibus` | microsecond clamp, fragmented frame reassembly, checksum error keeps the previous frame, initial state with 16 channels |
 
@@ -273,8 +274,12 @@ Failing-input cases that must be rejected or must leave the previous snapshot:
 
 - unknown provider enum (`PORT_PROVIDER_COUNT`) rejected by `rxApplyConfig()`,
   return false, compiled binding restored.
-- `uartPort = 2` rejected by `rxApplyConfig()`, return false; port 2 is the
-  receive-only LP UART.
+- `uartPort >= PORT_CONFIG_PORT_COUNT` rejected by `rxApplyConfig()`, return
+  false. A valid LP UART id (3) is accepted; only the runtime open result
+  decides whether it can carry the stream.
+- physical UART1 (port 0) idle and physical UART2 (port 1) set to
+  `PORT_FUNCTION_SERIAL_RX`: `rxApplyConfig()` succeeds and `rxInit()` opens
+  port 1, not port 0.
 - SBUS with `invertRx == true` rejected by `rxApplyConfig()`, return false.
 - SBUS bad header: a byte that is not `0x0F` at frame start is discarded and
   does not start a frame; the decoder resynchronises on the next `0x0F`.
@@ -302,9 +307,11 @@ indirectly by the leading-noise test.
 ## 8. Acceptance evidence
 
 - `test_rx`, `test_rx_sbus` and `test_rx_ibus` pass on the host.
-- `rxApplyConfig()` rejection of an unknown provider, of `uartPort = 2` and of
-  an SBUS inversion request is visible in the host tests and in the
-  `fcLogPrintf()` line.
+- `rxApplyConfig()` rejection of an unknown provider, of an out-of-range
+  `uartPort` and of an SBUS inversion request is visible in the host tests and
+  in the `fcLogPrintf()` line. LP UART port 3 is accepted and opens in the
+  host mock at the provider baud, which proves configuration acceptance is
+  independent of runtime throughput capability.
 - A CRSF 0x16 frame with 172/1811/991 raw values yields 1000/2000/1500 us;
   the same frame on port 1 after a port 0 selection still decodes, which
   demonstrates the runtime provider switch.
@@ -326,7 +333,7 @@ indirectly by the leading-noise test.
 |---|---|---|
 | 1 | Add an invert capability to `hal_uart_config_t` so SBUS no longer needs an external inverter | not in V0 |
 | 2 | Give IBUS a real link-quality metric instead of the constant 0 | V1 |
-| 3 | Accept the LP UART (port 2) as an SBUS input once the LP core can decode 100000 baud 8E2 | no |
+| 3 | Can the LP UART (port 3) sustain a given SBUS/CRSF stream once accepted as a runtime serial receiver | runtime open/throughput decides, no config ban |
 | 4 | Should `auxChannelIndex > 11` be an error rather than a silent 0 read | silent 0 |
 | 5 | Should a receiver-invalid snapshot also zero `linkQuality`, or keep the last value | keep last value |
 

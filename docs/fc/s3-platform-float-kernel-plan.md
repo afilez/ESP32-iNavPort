@@ -125,7 +125,7 @@ esp32s3/
 if(CONFIG_TARGET_ESP32S3_BRINGUP OR CONFIG_TARGET_ESP32S3_FC_C6_GY87)
     file(GLOB_RECURSE PLATFORM_SOURCES "${CMAKE_SOURCE_DIR}/esp32s3/*.c")
     set(PLATFORM_INCLUDE_DIRS "${CMAKE_SOURCE_DIR}/esp32s3")
-elseif(CONFIG_TARGET_BRG_C6_MSP_CRSF OR ...)   # 现有条件保持原样
+elseif(CONFIG_TARGET_FC_C6_GY87)   # 现有 C6 目标
 ```
 
 `TARGET_ESP32S3_BRINGUP` 不替换任何内核文件，仍编译现有的定点/共享实现；
@@ -307,12 +307,13 @@ WS2812（GPIO8），固定可作 PWM 的是 **GPIO20 / 19 / 18 / 14 / 9，共 5 
 |---|---|---|
 | 默认：LED + 灯带 + LP 双工 | **7** | 右 5 + 左 2 |
 | 禁用状态 LED 与灯带 | **9** | + GPIO15 + GPIO8 |
-| 再叠加 MSP 单工（LP TX 关闭，释放 GPIO4） | **10** | + GPIO4 |
+| 再叠加 MSP 单工（默认不请求 LP TX 焊盘，焊盘留在 PWM 池） | **10** | + LP TX 焊盘 |
 
 约束（互斥关系，绑定校验必须拒绝同时占用）：
 
 - GPIO15 作 PWM 时不再驱动状态 LED；GPIO8 作 PWM 时不再驱动 WS2812。
-- GPIO4 作 PWM 要求 LP UART 只收（`TARGET_LP_UART_TX = -1`），否则与 LP TX 冲突。
+- LP TX 焊盘作 PWM 要求 LP UART 默认不请求 TX（`TARGET_LP_UART_TX_ENABLE = 0`）；
+  `TARGET_LP_UART_TX` 只表达能力，`-1` 仅表示板级无此焊盘或不可配置，不表示该引脚归 PWM。
 - 左侧 GPIO6/7 只作高索引 PWM，不得占用低编号主输出；低索引固定来自右列。
 - 7 个槽是默认上限，9/10 个属于“关闭指示”与“单工”取舍后的扩展，不是默认配置；
   真正的输出路数始终由混控决定，槽池只回答“最多能接几路”。

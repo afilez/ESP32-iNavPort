@@ -119,6 +119,15 @@ void test_invalid_frame_with_fresh_timestamp_is_lost(void)
     TEST_ASSERT_TRUE(request.rcLost);
 }
 
+void test_short_frame_is_lost(void)
+{
+    failsafeRequest_t request;
+
+    s_rc.count = 3;
+    request = failsafeEvaluate(&s_rc, T0, true, T0);
+    TEST_ASSERT_TRUE(request.rcLost);
+}
+
 void test_imu_validity_and_age(void)
 {
     failsafeRequest_t request;
@@ -376,6 +385,7 @@ int main(void)
     RUN_TEST(test_timeout_boundary_is_strictly_greater);
     RUN_TEST(test_link_lost_confirms_to_failsafe_at_second_threshold);
     RUN_TEST(test_invalid_frame_with_fresh_timestamp_is_lost);
+    RUN_TEST(test_short_frame_is_lost);
     RUN_TEST(test_imu_validity_and_age);
     RUN_TEST(test_nav_fault_is_forwarded);
     RUN_TEST(test_null_inputs_are_unhealthy);

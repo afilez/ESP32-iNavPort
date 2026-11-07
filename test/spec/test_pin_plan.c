@@ -1,0 +1,531 @@
+/*
+ * Pin priority plan tests (Stage C).
+ *
+ * The resolver is exercised directly with synthetic requests; the builder is
+ * checked against the FC_C6_GY87 target macros and the live serialConfig so the
+ * LP UART capability/default split stays visible.
+ */
+#include "unity.h"
+
+#include "param.h"
+#include "pin_plan.h"
+#include "port_config.h"
+#include "pwm/output_slot.h"
+#include "target_config.h"
+
+#include <string.h>
+
+void setUp(void)
+{
+    TEST_ASSERT_TRUE(paramInit());
+}
+
+void tearDown(void)
+{
+}
+
+static const pinPlanRequest_t *findRequest(const pinPlanRequest_t *requests,
+                                           size_t count, pinOwner_t owner,
+                                           uint8_t index)
+{
+    for (size_t i = 0; i < count; ++i) {
+        if (requests[i].owner == owner && requests[i].index == index) {
+            return &requests[i];
+        }
+    }
+    return NULL;
+}
+
+static void test_no_valid_plan_returns_no_slot_pins(void)
+{
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanPwmSlotPin(0));
+    TEST_ASSERT_FALSE(pinPlanRefresh(NULL));
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanPwmSlotPin(0));
+    TEST_ASSERT_EQUAL_INT8(-1,
+                           pinPlanPwmSlotPin((uint8_t)PIN_RESOURCE_MAX_OUTPUTS));
+    TEST_ASSERT_TRUE(strlen(pinPlanLastError()) > 0u);
+}
+
+static void test_uart_tx_steals_servo_pin(void)
+{
+    pinPlanRequest_t requests[] = {
+        { 9, PIN_OWNER_SERVO, 0u, PIN_PRIORITY_SERVO, false, false },
+        { 9, PIN_OWNER_UART_TX, 0u, PIN_PRIORITY_UART, true, false },
+        { 10, PIN_OWNER_SERVO, 1u, PIN_PRIORITY_SERVO, false, false },
+    };
+    pinPlan_t plan;
+    char err[160] = "";
+
+    TEST_ASSERT_TRUE(pinPlanResolve(requests, 3u, &plan, err, sizeof(err)));
+    TEST_ASSERT_TRUE(plan.valid);
+    TEST_ASSERT_EQUAL_INT(PIN_OWNER_UART_TX, plan.owner[9]);
+    TEST_ASSERT_EQUAL_INT8(9, plan.uartTx[0]);
+    TEST_ASSERT_TRUE(plan.uartTxEnabled[0]);
+    TEST_ASSERT_EQUAL_UINT8(outputSlotCount(), plan.pwmSlotCount);
+    TEST_ASSERT_EQUAL_INT8(-1, plan.pwmSlotPins[0]);
+    TEST_ASSERT_EQUAL_INT8(10, plan.pwmSlotPins[1]);
+    TEST_ASSERT_EQUAL_UINT8(1u, plan.droppedCount);
+    TEST_ASSERT_EQUAL_STRING("", err);
+}
+
+static void test_i2c_conflict_with_required_uart_is_error(void)
+{
+    pinPlanRequest_t requests[] = {
+        { 5, PIN_OWNER_UART_TX, 1u, PIN_PRIORITY_UART, true, false },
+        { 5, PIN_OWNER_I2C, 0u, PIN_PRIORITY_I2C, true, false },
+    };
+    pinPlan_t plan;
+    char err[160] = "";
+
+    memset(&plan, 0, sizeof(plan));
+    TEST_ASSERT_FALSE(pinPlanResolve(requests, 2u, &plan, err, sizeof(err)));
+    TEST_ASSERT_NOT_NULL(strstr(err, "5"));
+    TEST_ASSERT_NOT_NULL(strstr(err, "UART_TX"));
+    TEST_ASSERT_NOT_NULL(strstr(err, "I2C"));
+    TEST_ASSERT_EQUAL_INT(PIN_OWNER_NONE, plan.owner[5]);
+    TEST_ASSERT_FALSE(plan.valid);
+}
+
+static void test_status_led_conflict_is_error(void)
+{
+    pinPlanRequest_t requests[] = {
+        { 15, PIN_OWNER_SERVO, 0u, PIN_PRIORITY_SERVO, false, false },
+        { 15, PIN_OWNER_STATUS_LED, 0u, PIN_PRIORITY_STATUS_LED, false, true },
+    };
+    pinPlan_t plan;
+    char err[160] = "";
+
+    TEST_ASSERT_FALSE(pinPlanResolve(requests, 2u, &plan, err, sizeof(err)));
+    TEST_ASSERT_NOT_NULL(strstr(err, "STATUS_LED"));
+    TEST_ASSERT_NOT_NULL(strstr(err, "exclusive"));
+}
+
+static void test_missing_pad_required_is_error(void)
+{
+    pinPlanRequest_t request = {
+        -1, PIN_OWNER_UART_TX, 2u, PIN_PRIORITY_UART, true, false
+    };
+    pinPlan_t plan;
+    char err[160] = "";
+
+    TEST_ASSERT_FALSE(pinPlanResolve(&request, 1u, &plan, err, sizeof(err)));
+    TEST_ASSERT_NOT_NULL(strstr(err, "-1"));
+    TEST_ASSERT_NOT_NULL(strstr(err, "UART_TX"));
+    TEST_ASSERT_NOT_NULL(strstr(err, "2"));
+    TEST_ASSERT_NOT_NULL(strstr(err, "not present"));
+}
+
+static void test_missing_pad_optional_is_dropped(void)
+{
+    pinPlanRequest_t request = {
+        -1, PIN_OWNER_SERVO, 0u, PIN_PRIORITY_SERVO, false, false
+    };
+    pinPlan_t plan;
+    char err[160] = "";
+
+    TEST_ASSERT_TRUE(pinPlanResolve(&request, 1u, &plan, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_UINT8(outputSlotCount(), plan.pwmSlotCount);
+    TEST_ASSERT_EQUAL_INT8(-1, plan.pwmSlotPins[0]);
+    TEST_ASSERT_EQUAL_UINT8(1u, plan.droppedCount);
+}
+
+static void test_serial_rx_crsf_requests_both_pads(void)
+{
+    serialConfig_t cfg;
+    pinPlanRequest_t requests[PIN_PLAN_MAX_REQUESTS];
+    pinPlan_t plan;
+    const pinPlanRequest_t *rx;
+    const pinPlanRequest_t *tx;
+    size_t count = 0;
+    char err[160] = "";
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
+    cfg.serialRxProvider = PORT_PROVIDER_CRSF;
+    TEST_ASSERT_TRUE(pinPlanBuild(&cfg, requests, PIN_PLAN_MAX_REQUESTS,
+                                  &count, err, sizeof(err)));
+
+    rx = findRequest(requests, count, PIN_OWNER_UART_RX, 0u);
+    tx = findRequest(requests, count, PIN_OWNER_UART_TX, 0u);
+    TEST_ASSERT_NOT_NULL(rx);
+    TEST_ASSERT_NOT_NULL(tx);
+    TEST_ASSERT_TRUE(tx->required);
+#if defined(TARGET_PORT0_TX)
+    TEST_ASSERT_EQUAL_INT8(TARGET_PORT0_TX, tx->pin);
+#endif
+
+    TEST_ASSERT_TRUE(pinPlanResolve(requests, count, &plan, err, sizeof(err)));
+    TEST_ASSERT_TRUE(plan.uartRxEnabled[0]);
+    TEST_ASSERT_TRUE(plan.uartTxEnabled[0]);
+    TEST_ASSERT_EQUAL_INT8(tx->pin, plan.uartTx[0]);
+}
+
+static void test_serial_rx_ibus_requests_both_pads(void)
+{
+    serialConfig_t cfg;
+    pinPlanRequest_t requests[PIN_PLAN_MAX_REQUESTS];
+    pinPlan_t plan;
+    const pinPlanRequest_t *tx;
+    size_t count = 0;
+    char err[160] = "";
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
+    cfg.serialRxProvider = PORT_PROVIDER_IBUS;
+    TEST_ASSERT_TRUE(pinPlanBuild(&cfg, requests, PIN_PLAN_MAX_REQUESTS,
+                                  &count, err, sizeof(err)));
+
+    tx = findRequest(requests, count, PIN_OWNER_UART_TX, 0u);
+    TEST_ASSERT_NOT_NULL(tx);
+    TEST_ASSERT_TRUE(tx->required);
+    TEST_ASSERT_TRUE(pinPlanResolve(requests, count, &plan, err, sizeof(err)));
+    TEST_ASSERT_TRUE(plan.uartTxEnabled[0]);
+}
+
+static void test_serial_rx_sbus_does_not_request_tx(void)
+{
+    serialConfig_t cfg;
+    pinPlanRequest_t requests[PIN_PLAN_MAX_REQUESTS];
+    pinPlan_t plan;
+    size_t count = 0;
+    char err[160] = "";
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
+    cfg.serialRxProvider = PORT_PROVIDER_SBUS;
+    TEST_ASSERT_TRUE(pinPlanBuild(&cfg, requests, PIN_PLAN_MAX_REQUESTS,
+                                  &count, err, sizeof(err)));
+    TEST_ASSERT_NOT_NULL(findRequest(requests, count, PIN_OWNER_UART_RX, 0u));
+    TEST_ASSERT_NULL(findRequest(requests, count, PIN_OWNER_UART_TX, 0u));
+
+    TEST_ASSERT_TRUE(pinPlanResolve(requests, count, &plan, err, sizeof(err)));
+    TEST_ASSERT_FALSE(plan.uartTxEnabled[0]);
+    TEST_ASSERT_EQUAL_INT8(-1, plan.uartTx[0]);
+}
+
+static void test_builder_lp_tx_request_is_plan_driven(void)
+{
+    serialConfig_t cfg;
+    pinPlanRequest_t requests[PIN_PLAN_MAX_REQUESTS];
+    pinPlan_t plan;
+    size_t count = 0;
+    char err[160] = "";
+    const pinPlanRequest_t *lpRx;
+    const pinPlanRequest_t *lpTx;
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
+    TEST_ASSERT_TRUE(pinPlanBuild(&cfg, requests, PIN_PLAN_MAX_REQUESTS,
+                                  &count, err, sizeof(err)));
+
+    lpRx = findRequest(requests, count, PIN_OWNER_UART_RX, 3u);
+    TEST_ASSERT_NOT_NULL(lpRx);
+    TEST_ASSERT_TRUE(lpRx->required);
+#if defined(TARGET_LP_UART_RX)
+    TEST_ASSERT_EQUAL_INT8(TARGET_LP_UART_RX, lpRx->pin);
+#endif
+
+    TEST_ASSERT_TRUE(TARGET_LP_UART_TX_ENABLE == 1);
+    lpTx = findRequest(requests, count, PIN_OWNER_UART_TX, 3u);
+    TEST_ASSERT_NOT_NULL(lpTx);
+    TEST_ASSERT_TRUE(lpTx->required);
+    TEST_ASSERT_EQUAL_INT8(TARGET_LP_UART_TX, lpTx->pin);
+
+    TEST_ASSERT_TRUE(pinPlanResolve(requests, count, &plan, err, sizeof(err)));
+    TEST_ASSERT_TRUE(plan.uartTxEnabled[3]);
+    TEST_ASSERT_EQUAL_INT8(TARGET_LP_UART_TX, plan.uartTx[3]);
+    TEST_ASSERT_EQUAL_INT(PIN_OWNER_UART_TX, plan.owner[TARGET_LP_UART_TX]);
+    for (uint8_t slot = 0; slot < plan.pwmSlotCount; ++slot) {
+        TEST_ASSERT_NOT_EQUAL(TARGET_LP_UART_TX, plan.pwmSlotPins[slot]);
+    }
+}
+
+static void test_builder_emits_required_missing_rx_and_tx(void)
+{
+#if !defined(TARGET_PORT1_TX) && !defined(TARGET_PORT1_RX)
+    serialConfig_t cfg;
+    pinPlanRequest_t requests[PIN_PLAN_MAX_REQUESTS];
+    pinPlan_t plan;
+    const pinPlanRequest_t *rx;
+    const pinPlanRequest_t *tx;
+    size_t count = 0;
+    char err[160] = "";
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
+    cfg.portConfigs[1].functionMask = SERIAL_FUNCTION_MSP;
+    TEST_ASSERT_TRUE(pinPlanBuild(&cfg, requests, PIN_PLAN_MAX_REQUESTS,
+                                  &count, err, sizeof(err)));
+
+    rx = findRequest(requests, count, PIN_OWNER_UART_RX, 1u);
+    TEST_ASSERT_NOT_NULL(rx);
+    TEST_ASSERT_EQUAL_INT8(-1, rx->pin);
+    TEST_ASSERT_TRUE(rx->required);
+
+    tx = findRequest(requests, count, PIN_OWNER_UART_TX, 1u);
+    TEST_ASSERT_NOT_NULL(tx);
+    TEST_ASSERT_EQUAL_INT8(-1, tx->pin);
+    TEST_ASSERT_TRUE(tx->required);
+
+    TEST_ASSERT_FALSE(pinPlanResolve(requests, count, &plan, err, sizeof(err)));
+    TEST_ASSERT_NOT_NULL(strstr(err, "not present"));
+#else
+    TEST_IGNORE_MESSAGE("target defines port 1 pins");
+#endif
+}
+
+static void test_builder_skips_wire_only_function(void)
+{
+    serialConfig_t cfg;
+    pinPlanRequest_t requests[PIN_PLAN_MAX_REQUESTS];
+    size_t count = 0;
+    char err[160] = "";
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
+    cfg.portConfigs[serialPortToRow(1u)].functionMask =
+        SERIAL_FUNCTION_TELEMETRY_LTM;
+
+    TEST_ASSERT_TRUE(pinPlanBuild(&cfg, requests, PIN_PLAN_MAX_REQUESTS,
+                                  &count, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_STRING("", err);
+    TEST_ASSERT_NULL(findRequest(requests, count, PIN_OWNER_UART_RX, 1u));
+    TEST_ASSERT_NULL(findRequest(requests, count, PIN_OWNER_UART_TX, 1u));
+    TEST_ASSERT_NOT_NULL(findRequest(requests, count, PIN_OWNER_UART_RX, 0u));
+    TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+}
+
+static void test_sbus_output_requests_tx_only(void)
+{
+    serialConfig_t cfg;
+    pinPlanRequest_t requests[PIN_PLAN_MAX_REQUESTS];
+    pinPlan_t plan;
+    const pinPlanRequest_t *tx;
+    size_t count = 0;
+    char err[160] = "";
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
+    cfg.portConfigs[serialPortToRow(3u)].functionMask =
+        SERIAL_FUNCTION_SERVO_SERIAL;
+    TEST_ASSERT_TRUE(pinPlanBuild(&cfg, requests, PIN_PLAN_MAX_REQUESTS,
+                                  &count, err, sizeof(err)));
+    TEST_ASSERT_NULL(findRequest(requests, count, PIN_OWNER_UART_RX, 3u));
+    tx = findRequest(requests, count, PIN_OWNER_UART_TX, 3u);
+    TEST_ASSERT_NOT_NULL(tx);
+    TEST_ASSERT_TRUE(tx->required);
+    TEST_ASSERT_TRUE(pinPlanResolve(requests, count, &plan, err, sizeof(err)));
+    TEST_ASSERT_TRUE(plan.uartTxEnabled[3]);
+    TEST_ASSERT_FALSE(plan.uartRxEnabled[3]);
+}
+
+static void test_rx_plus_sbus_output_requests_both_pads(void)
+{
+    serialConfig_t cfg;
+    pinPlanRequest_t requests[PIN_PLAN_MAX_REQUESTS];
+    pinPlan_t plan;
+    const pinPlanRequest_t *rx;
+    const pinPlanRequest_t *tx;
+    size_t count = 0;
+    char err[160] = "";
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
+    cfg.serialRxProvider = PORT_PROVIDER_SBUS;
+    cfg.portConfigs[serialPortToRow(1u)].functionMask =
+        SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_SERVO_SERIAL;
+    TEST_ASSERT_TRUE(pinPlanBuild(&cfg, requests, PIN_PLAN_MAX_REQUESTS,
+                                  &count, err, sizeof(err)));
+    rx = findRequest(requests, count, PIN_OWNER_UART_RX, 1u);
+    tx = findRequest(requests, count, PIN_OWNER_UART_TX, 1u);
+    TEST_ASSERT_NOT_NULL(rx);
+    TEST_ASSERT_NOT_NULL(tx);
+    TEST_ASSERT_TRUE(rx->required);
+    TEST_ASSERT_TRUE(tx->required);
+    TEST_ASSERT_TRUE(pinPlanResolve(requests, count, &plan, err, sizeof(err)));
+    TEST_ASSERT_TRUE(plan.uartRxEnabled[1]);
+    TEST_ASSERT_TRUE(plan.uartTxEnabled[1]);
+}
+
+static void test_rx_plus_sbus_output_requests_both_for_any_provider(void)
+{
+    static const portProvider_t providers[] = {
+        PORT_PROVIDER_CRSF,
+        PORT_PROVIDER_IBUS,
+        PORT_PROVIDER_SBUS,
+    };
+
+    for (size_t i = 0; i < sizeof(providers) / sizeof(providers[0]); ++i) {
+        serialConfig_t cfg;
+        pinPlanRequest_t requests[PIN_PLAN_MAX_REQUESTS];
+        pinPlan_t plan;
+        size_t count = 0;
+        char err[160] = "";
+
+        TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
+        cfg.serialRxProvider = providers[i];
+        cfg.portConfigs[serialPortToRow(1u)].functionMask =
+            SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_SERVO_SERIAL;
+        TEST_ASSERT_TRUE(pinPlanBuild(&cfg, requests, PIN_PLAN_MAX_REQUESTS,
+                                      &count, err, sizeof(err)));
+        TEST_ASSERT_NOT_NULL(
+            findRequest(requests, count, PIN_OWNER_UART_RX, 1u));
+        TEST_ASSERT_NOT_NULL(
+            findRequest(requests, count, PIN_OWNER_UART_TX, 1u));
+        TEST_ASSERT_TRUE(
+            pinPlanResolve(requests, count, &plan, err, sizeof(err)));
+        TEST_ASSERT_TRUE(plan.uartRxEnabled[1]);
+        TEST_ASSERT_TRUE(plan.uartTxEnabled[1]);
+    }
+}
+
+static void test_lp_half_duplex_requests_both_pads(void)
+{
+    serialConfig_t cfg;
+    pinPlanRequest_t requests[PIN_PLAN_MAX_REQUESTS];
+    pinPlan_t plan;
+    const pinPlanRequest_t *rx;
+    const pinPlanRequest_t *tx;
+    size_t count = 0;
+    char err[160] = "";
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
+    cfg.serialRxProvider = PORT_PROVIDER_IBUS;
+    cfg.portConfigs[serialPortToRow(3u)].functionMask =
+        SERIAL_FUNCTION_RX_SERIAL;
+    TEST_ASSERT_TRUE(pinPlanBuild(&cfg, requests, PIN_PLAN_MAX_REQUESTS,
+                                  &count, err, sizeof(err)));
+    rx = findRequest(requests, count, PIN_OWNER_UART_RX, 3u);
+    tx = findRequest(requests, count, PIN_OWNER_UART_TX, 3u);
+    TEST_ASSERT_NOT_NULL(rx);
+    TEST_ASSERT_NOT_NULL(tx);
+    TEST_ASSERT_TRUE(rx->required);
+    TEST_ASSERT_TRUE(tx->required);
+    TEST_ASSERT_TRUE(pinPlanResolve(requests, count, &plan, err, sizeof(err)));
+    TEST_ASSERT_TRUE(plan.uartRxEnabled[3]);
+    TEST_ASSERT_TRUE(plan.uartTxEnabled[3]);
+}
+
+static void test_pwm_slots_follow_slot_order(void)
+{
+#if defined(TARGET_OUTPUT_SLOT_COUNT)
+    serialConfig_t cfg;
+    uint8_t count;
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
+    TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+    count = outputSlotCount();
+    TEST_ASSERT_EQUAL_UINT8(count, pinPlanGet()->pwmSlotCount);
+    for (uint8_t i = 0; i < count; ++i) {
+        TEST_ASSERT_EQUAL_INT8(outputSlotPin(i), pinPlanPwmSlotPin(i));
+    }
+    TEST_ASSERT_EQUAL_INT8(-1,
+                           pinPlanPwmSlotPin((uint8_t)PIN_RESOURCE_MAX_OUTPUTS));
+#else
+    TEST_IGNORE_MESSAGE("target has no output slots");
+#endif
+}
+
+static void test_port_config_commit_rejects_plan_failure(void)
+{
+#if !defined(TARGET_PORT1_TX) && !defined(TARGET_PORT1_RX)
+    serialConfig_t cfg;
+    serialConfig_t after;
+    char err[160] = "";
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
+    cfg.portConfigs[1].functionMask = SERIAL_FUNCTION_MSP;
+    TEST_ASSERT_FALSE(portConfigApplySerialConfig(&cfg, err, sizeof(err)));
+    TEST_ASSERT_NOT_NULL(strstr(err, "Pin plan"));
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&after));
+    TEST_ASSERT_EQUAL_UINT32(0u, after.portConfigs[1].functionMask);
+#else
+    TEST_IGNORE_MESSAGE("target defines port 1 pins");
+#endif
+}
+
+static void test_same_owner_and_index_is_idempotent(void)
+{
+    pinPlanRequest_t requests[] = {
+        { 14, PIN_OWNER_SERVO, 2u, PIN_PRIORITY_SERVO, false, false },
+        { 14, PIN_OWNER_SERVO, 2u, PIN_PRIORITY_SERVO, false, false },
+        { 16, PIN_OWNER_UART_TX, 0u, PIN_PRIORITY_UART, true, false },
+        { 16, PIN_OWNER_UART_TX, 0u, PIN_PRIORITY_UART, true, false },
+    };
+    pinPlan_t plan;
+    char err[160] = "";
+
+    TEST_ASSERT_TRUE(pinPlanResolve(requests, 4u, &plan, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_UINT8(outputSlotCount(), plan.pwmSlotCount);
+    TEST_ASSERT_EQUAL_INT8(-1, plan.pwmSlotPins[0]);
+    TEST_ASSERT_EQUAL_INT8(-1, plan.pwmSlotPins[1]);
+    TEST_ASSERT_EQUAL_INT8(14, plan.pwmSlotPins[2]);
+    TEST_ASSERT_TRUE(plan.uartTxEnabled[0]);
+    TEST_ASSERT_EQUAL_INT8(16, plan.uartTx[0]);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan.droppedCount);
+}
+
+static void test_middle_slot_hole_preserves_later_slots(void)
+{
+    pinPlanRequest_t requests[] = {
+        { 10, PIN_OWNER_SERVO, 0u, PIN_PRIORITY_SERVO, false, false },
+        { 11, PIN_OWNER_SERVO, 1u, PIN_PRIORITY_SERVO, false, false },
+        { 12, PIN_OWNER_SERVO, 2u, PIN_PRIORITY_SERVO, false, false },
+        { 11, PIN_OWNER_UART_TX, 0u, PIN_PRIORITY_UART, true, false },
+    };
+    pinPlan_t plan;
+    char err[160] = "";
+
+    TEST_ASSERT_TRUE(pinPlanResolve(requests, 4u, &plan, err, sizeof(err)));
+    TEST_ASSERT_TRUE(plan.valid);
+    TEST_ASSERT_EQUAL_INT(PIN_OWNER_UART_TX, plan.owner[11]);
+    TEST_ASSERT_EQUAL_UINT8(outputSlotCount(), plan.pwmSlotCount);
+    TEST_ASSERT_EQUAL_INT8(10, plan.pwmSlotPins[0]);
+    TEST_ASSERT_EQUAL_INT8(-1, plan.pwmSlotPins[1]);
+    TEST_ASSERT_EQUAL_INT8(12, plan.pwmSlotPins[2]);
+    TEST_ASSERT_EQUAL_INT8(-1, plan.pwmSlotPins[3]);
+    TEST_ASSERT_EQUAL_UINT8(1u, plan.droppedCount);
+    TEST_ASSERT_EQUAL_STRING("", err);
+}
+
+static void test_refresh_keeps_previous_plan_on_failure(void)
+{
+    serialConfig_t good;
+    serialConfig_t bad;
+    pinPlan_t before;
+    pinPlan_t after;
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&good));
+    TEST_ASSERT_TRUE(pinPlanRefresh(&good));
+    TEST_ASSERT_EQUAL_STRING("", pinPlanLastError());
+    before = *pinPlanGet();
+    TEST_ASSERT_TRUE(before.valid);
+
+    bad = good;
+    bad.portConfigs[SERIAL_ROW_UART0].functionMask = 1u << 28;
+    TEST_ASSERT_FALSE(pinPlanRefresh(&bad));
+    TEST_ASSERT_NOT_NULL(strstr(pinPlanLastError(), "mask"));
+
+    after = *pinPlanGet();
+    TEST_ASSERT_EQUAL_MEMORY(&before, &after, sizeof(before));
+    TEST_ASSERT_TRUE(after.valid);
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_no_valid_plan_returns_no_slot_pins);
+    RUN_TEST(test_uart_tx_steals_servo_pin);
+    RUN_TEST(test_i2c_conflict_with_required_uart_is_error);
+    RUN_TEST(test_status_led_conflict_is_error);
+    RUN_TEST(test_missing_pad_required_is_error);
+    RUN_TEST(test_missing_pad_optional_is_dropped);
+    RUN_TEST(test_serial_rx_crsf_requests_both_pads);
+    RUN_TEST(test_serial_rx_ibus_requests_both_pads);
+    RUN_TEST(test_serial_rx_sbus_does_not_request_tx);
+    RUN_TEST(test_sbus_output_requests_tx_only);
+    RUN_TEST(test_rx_plus_sbus_output_requests_both_pads);
+    RUN_TEST(test_rx_plus_sbus_output_requests_both_for_any_provider);
+    RUN_TEST(test_lp_half_duplex_requests_both_pads);
+    RUN_TEST(test_builder_lp_tx_request_is_plan_driven);
+    RUN_TEST(test_builder_emits_required_missing_rx_and_tx);
+    RUN_TEST(test_builder_skips_wire_only_function);
+    RUN_TEST(test_pwm_slots_follow_slot_order);
+    RUN_TEST(test_port_config_commit_rejects_plan_failure);
+    RUN_TEST(test_same_owner_and_index_is_idempotent);
+    RUN_TEST(test_middle_slot_hole_preserves_later_slots);
+    RUN_TEST(test_refresh_keeps_previous_plan_on_failure);
+    return UNITY_END();
+}

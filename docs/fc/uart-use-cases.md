@@ -1,13 +1,24 @@
 # UART Use Cases — Three Business Ports as a Deployment Tradeoff
 
-Status: reference
-Applies to: ESP32-C6 (ESP-IDF) and STM32F401/F411 (bare-metal)
+Status: reference for deployment profiles only. The runtime port/protocol
+binding, per-instance parser state and multi-instance model are defined in
+`docs/fc/uart-port-decoupling.md`; that document supersedes the boot-time
+single-provider statements and the "MSP = receive-only airspeed" wording below
+where they conflict.
+
+Half-duplex semantics are defined in
+`docs/fc/uart-half-duplex-design.md`. The direction labels in this deployment
+table are shorthand; half-duplex is a communication mode, not a single-wire or
+native-controller requirement. Protocol half-duplex may run on any port with
+the required TX/RX pads, using software echo/turnaround handling.
+Applies to: ESP32-C6 (ESP-IDF); `FC_C6_GY87` is the only target
 Related: `docs/fc/components/rx-abstraction.md`,
 `docs/crsf_pwm_target_design.md` §2.2
 
 The firmware has three business UARTs on ESP32-C6 and two on STM32F401/F411.
 Which role each port carries is a deployment choice made from persisted
-parameters at boot, not a property of the firmware image. The protocol drivers
+parameters at boot, or from a committed runtime remap while disarmed, not a
+property of the firmware image. The protocol drivers
 are compiled in and the receiver provider is selected at runtime. The tradeoff
 is real because the port count is finite, not because a role is missing from
 the implementation.
@@ -18,13 +29,21 @@ the implementation.
 |---|---|---|---|---|---|
 | ESP32-C6 | 0 | `UART0` | GPIO16 TX / GPIO17 RX | full duplex | receiver link |
 | ESP32-C6 | 1 | `UART1` | GPIO6 TX / GPIO7 RX | full duplex | ESC, GNSS or second receiver |
-| ESP32-C6 | 2 | `LP UART` | GPIO4 RX only | receive only | MSP airspeed input; TX disabled |
+| ESP32-C6 | 3 | `LP UART` | GPIO4 RX; GPIO5 TX pad (capability, not requested by default) | RX by default; duplex when the TX pad is requested | MSP airspeed input (default RX-only) |
 | STM32F401/F411 | 0 | `USART1` (`HAL_UART_NUM_0`) | PA9 TX / PA10 RX (AF7) | full duplex | MSP or receiver |
 | STM32F401/F411 | 1 | `USART2` (`HAL_UART_NUM_1`) | PA2 TX / PA3 RX (AF7) | full duplex | receiver or telemetry |
 
-The ESP32-C6 has exactly two high-performance UARTs plus the LP UART. The LP
-UART has a receive pad on GPIO4 and no transmit pad on the PWM targets
-(`TARGET_LP_UART_TX = -1`); it cannot carry a bidirectional role.
+The ESP32-C6 has exactly two high-performance UARTs plus the LP UART. The
+implementation numbers logical ports 0..3: 0/1/2 are the HP UARTs and 3 is the
+LP UART. The LP UART has fixed LP IO MUX pads RX=GPIO4 and TX=GPIO5. On the
+LP-MSP targets `TARGET_LP_UART_TX` is `5` because the TX pad exists and is
+configurable, while `TARGET_LP_UART_TX_ENABLE` is `0` because the default
+airspeed request is receive-only. GPIO5 therefore stays a default PWM candidate
+slot until a duplex request enables the TX pad; the allocator then marks that
+slot unavailable by UART priority. `TARGET_LP_UART_TX = -1` would mean the board
+has no TX pad or cannot configure one, not that GPIO5 is PWM4. The deployment
+tables below label it `LP UART`; on the LP-MSP targets port 3 is fixed to MSP and
+has no writable `serial_port_N_*` mirror.
 
 STM32F401/F411 has only these two business UARTs; both are full duplex on AF7 pins.
 
@@ -43,34 +62,42 @@ accept the console sharing it.
 
 ## 2. Role vocabulary and parameters
 
-Port roles are integers stored in `serial_port_N_function`:
+The live binding is the iNav-shaped `serialConfig` table: one function mask per
+port, owned by `main/config/port_config.c`. The six `serial_port_N_*`
+parameters are read-only mirrors of ports 0..2; writes are rejected. On the
+LP-MSP targets logical port 3 is the LP UART and is fixed to MSP.
 
 | Value | Function | Direction | Typical rate | Carries |
 |---|---|---|---|---|
 | 0 | `NONE` | — | 0 | port disabled |
-| 1 | `MSP` | receive on this board | 115200 | MSP airspeed frames; forwarded as CRSF 0x0A |
-| 2 | `SERIAL_RX` | full duplex | provider rate | RC channels; telemetry in-band |
-| 3 | `IBUS_ESC` | full duplex | 115200 | IBUS ESC chain (master) |
+| 1 | `MSP` | bidirectional | 115200 | MSP airspeed sensor input or Configurator link |
+| 2 | `SERIAL_RX` | full/half/simplex RX by provider | provider rate | RC channels; telemetry in-band where supported |
+| 3 | `IBUS_ESC` | half duplex | 115200 | IBUS ESC chain (master) |
 | 4 | `GNSS` | full duplex | 9600 8N1 | NMEA in, UBX configuration out |
+| 5 | `ESC_SENSOR` | simplex RX | 115200 | ESC telemetry input |
+| 6 | `SBUS_OUTPUT` | simplex TX | 100000 8E2 | SBUS servo output |
 
-The eight parameters below are defined in `main/config/param_defaults.c` and
-resolved by `portConfigResolve()`:
+The legacy parameters below are defined in `main/config/param_defaults.c` and
+remain as read-only mirrors of the live table; `portConfigResolve()` derives
+the runtime view from `serialConfig`:
 
 | Parameter | Type | Values | Meaning |
 |---|---|---|---|
-| `serial_port_0_function` | U8 | 0..4 | role on UART0 |
-| `serial_port_1_function` | U8 | 0..4 | role on UART1 |
-| `serial_port_2_function` | U8 | 0..4 | role on the LP UART |
+| `serial_port_0_function` | U8 | 0..6 | mirror of the UART0 function |
+| `serial_port_1_function` | U8 | 0..6 | mirror of the UART1 function |
+| `serial_port_2_function` | U8 | 0..6 | mirror of the HP UART2 function |
 | `serial_port_0_baud` | I32 | 0, or 1200..5000000 | 0 = auto (target rate) |
 | `serial_port_1_baud` | I32 | 0, or 1200..5000000 | 0 = auto (target rate) |
 | `serial_port_2_baud` | I32 | 0, or 1200..5000000 | 0 = auto (target rate) |
-| `serialrx_provider` | U8 | 0 = CRSF, 1 = IBUS, 2 = SBUS (planned) | receiver protocol |
-| `serialrx_uart` | U8 | 0 or 1 | port the channel source reads |
+| `serialrx_provider` | U8 | 0 = CRSF, 1 = IBUS, 2 = SBUS | primary receiver protocol |
+| `serialrx_uart` | U8 | 0 or 1 | legacy fallback when no port carries `SERIAL_RX` |
 
-`serialrx_provider` is global, not per-port: two receivers in Profile B must
-use the same provider. `serialrx_uart` must name a port whose function is
-`SERIAL_RX`. The LP UART cannot be a channel source (`rcSourceApplyConfig`
-rejects port 2), because it is receive-only and carries the airspeed sensor.
+`serialrx_provider` selects the primary provider. The optional second receiver
+uses `receiver2_type` and `serialrx_provider_rx2`; production targets keep
+`TARGET_MAX_RC_COUNT` at 1, so only the host tests exercise two independent
+instances. The LP UART cannot be a channel source: `rx.c` accepts UART ports
+0..1, and the LP-MSP targets fix port 3 to MSP, because the LP UART is
+receive-only and carries the airspeed sensor.
 
 Telemetry is not a separate function. CRSF and IBUS telemetry is in-band on the
 receiver link and costs no extra port. A separate downlink would have to spend
@@ -94,13 +121,13 @@ Lost: the second receiver, GNSS/navigation, and a spare full-duplex port when
 UART1 carries the ESC chain. CRSF and IBUS telemetry is in-band on UART0, so
 the telemetry feed itself costs no port.
 
-SBUS needs 100000 baud, 8E2 and inverted signalling. The HAL has no inversion
-control, so an external inverter is required; SBUS is receive-only and has no
-in-band telemetry.
+SBUS needs 100000 baud, 8E2 and inverted signalling. The ESP32-C6 HP/LP UARTs
+invert RX in software, so no external inverter is needed there; the
+STM32F401/F411 HAL has no inversion control and needs an external inverter.
+SBUS RX is receive-only and has no in-band telemetry. SBUS servo output is a separate simplex-TX function (100000 8E2, inverted).
 
-The ESC-chain row applies where the target binds UART1 as an IBUS master
-(`BRG_C6_LP_MSP_CRSF_IBUS_PWM` or `BRG_C6_LP_MSP_IBUS2_PWM`); otherwise leave
-UART1 at `NONE`.
+The ESC-chain row is a deployment option: bind UART1 to `IBUS_ESC` through
+runtime configuration. The `FC_C6_GY87` default binds UART1 to GNSS.
 
 ### Profile B — two receivers, telemetry in-band, airspeed
 
@@ -141,9 +168,8 @@ in-band, but this profile does not provision a telemetry feed.
 | `serial_port_0_baud` | 420000 / 115200 / 100000 | 420000 | 420000 / 115200 / 100000 |
 | `serial_port_1_function` | 3 (`IBUS_ESC`) or 0 (`NONE`) | 2 (`SERIAL_RX`) | 4 (`GNSS`) |
 | `serial_port_1_baud` | 115200 or 0 | 420000 | 9600 |
-| `serial_port_2_function` | 1 (`MSP`) | 1 (`MSP`) | 1 (`MSP`) |
-| `serial_port_2_baud` | 115200 | 115200 | 115200 |
-| `serialrx_provider` | 0 / 1 / 2 (SBUS planned) | 0 (CRSF) | 0 / 1 / 2 (SBUS planned) |
+| LP UART (port 3, fixed) | MSP | MSP | MSP |
+| `serialrx_provider` | 0 / 1 / 2 | 0 (CRSF) | 0 / 1 / 2 |
 | `serialrx_uart` | 0 | 0 (primary) or 1 (secondary) | 0 |
 
 ## 4. Why a profile change is not a rebuild
@@ -159,45 +185,36 @@ At boot the firmware reads the persisted table, resolves it, installs it, and
 then initialises the ports:
 
 ```
-paramInit -> storageLoad -> portConfigResolve
-          -> uartSetPortConfig / rcSourceApplyConfig
-          -> uartInit -> rcSourceInit
+paramInit -> storageLoad -> portConfigResolve -> uartSetPortConfig
+          -> serialInit -> portConfigSetRuntimeApply -> rxApplyConfig
+          -> uartInit -> mspSerialInit -> rxInit -> crsfTelemInit(NULL)
 ```
 
-`portConfigResolve` validates the eight parameters. `uartSetPortConfig` applies
-the enable/baud view; `rcSourceApplyConfig` selects the receiver provider and
-UART; `uartInit` programs the ports; `rcSourceInit` binds the provider for the
-boot. An invalid table prints the reason and falls back to the compiled TARGET
-defaults instead of refusing to boot.
+`portConfigResolve` validates the live `serialConfig` table. `uartSetPortConfig`
+installs the resolved view; `serialInit` clears the usage table; `uartInit`
+opens the non-RX runtime ports; `mspSerialInit` allocates one MSP context per
+`FUNCTION_MSP` record; `rxInit` opens the receiver ports. An invalid table
+prints the reason and falls back to the compiled TARGET defaults instead of
+refusing to boot.
 
-A profile change is therefore a parameter edit plus a reboot:
-
-```
-serial 0 SERIAL_RX
-serial 1 IBUS_ESC
-serial 2 MSP
-set serial_port_0_baud=115200
-set serial_port_1_baud=115200
-set serial_port_2_baud=115200
-set serialrx_provider=1
-set serialrx_uart=0
-save
-```
-
-`serial <port> <FUNCTION>` writes `serial_port_N_function` and moves
-`serialrx_uart` when the receiver role moves. `save` persists the table and
-reboots. Leaving a port at `NONE` with baud 0 is the supported way to disable
-it.
+A committed table is no longer deferred to a reboot. The commit hook closes and
+reopens only the changed usage records and reinitialises the MSP, RX, GNSS,
+ESC and CRSF consumers while disarmed; an armed remap is refused. `save`
+persists the table for the next boot. The `serial` command takes a port, a
+function mask (or `+`/`-` bit) and optional baud indices; run `serial` with no
+arguments to print the live table. Leaving a port at `NONE` with baud 0 is the
+supported way to disable it.
 
 ## 5. What is genuinely impossible
 
 Two things are hardware or boot-configuration facts, not missing code:
 
-1. **Primary/secondary receiver failover without a reboot.** `rxInit` binds one
-   provider and one UART for the boot, and `serialrx_uart` is read at init.
-   Two receivers can be wired (Profile B), but only the selected one is polled.
-   Switching to the other is `set serialrx_uart=1`, `save`, reboot. This is a
-   boot-time binding, not a parser limitation.
+1. **Automatic primary/secondary receiver failover.** Production images keep
+   `TARGET_MAX_RC_COUNT` at 1, so only one receiver instance is polled. A
+   committed serial-table change can rebind the provider/port at runtime while
+   disarmed (the commit hook re-runs `rxApplyConfig`/`rxInit`), but that is a
+   deliberate rebind, not autonomous failover. Two independent instances are
+   exercised only by the host tests and by targets that raise the limit.
 2. **A fourth full-duplex port on ESP32-C6.** The chip exposes UART0, UART1 and
    the LP UART. The LP UART has only the GPIO4 receive pad wired and its TX is
    disabled, so there is no third full-duplex pair. A fourth full-duplex link
@@ -207,7 +224,7 @@ Two things are hardware or boot-configuration facts, not missing code:
 
 | Profile / variant | Status | Evidence |
 |---|---|---|
-| A — IBUS 115200 + IBUS ESC | bench-verified | `BRG_C6_LP_MSP_IBUS2_PWM`: airspeed reaches the receiver; channel 1 follows aileron |
+| A — IBUS 115200 + IBUS ESC | historical bench evidence | Earlier IBUS bridge bench run (target since removed); not reproducible with the `FC_C6_GY87` default |
 | A — CRSF 420000 | verified with host injector | `tools/crsf_host` on a CH340 at 420000; occasional CRC errors, valid frames still decode |
 | A — SBUS 100000 inverted | host-test only | `test_rx_sbus`; no hardware capture; external inverter required |
 | B — two receivers | unverified | parameter set only; needs a target that admits a second receiver-class port |

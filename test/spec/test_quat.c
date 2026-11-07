@@ -151,7 +151,7 @@ static void test_integrate_dt_clamp(void)
     TEST_ASSERT_EQUAL_INT32(q.z, out.z);
 
     memset(&out, 0x5A, sizeof(out));
-    quatIntegrate(&q, gyro, 10001, &out);
+    quatIntegrate(&q, gyro, 50001, &out);
     TEST_ASSERT_EQUAL_INT32(q.w, out.w);
     TEST_ASSERT_EQUAL_INT32(q.x, out.x);
     TEST_ASSERT_EQUAL_INT32(q.y, out.y);
@@ -343,6 +343,29 @@ static void test_euler_yaw_wrap(void)
     assertCdegNear(yaw, 0, 50, "yaw 360 wraps to 0");
 }
 
+static void test_from_euler_round_trip(void)
+{
+    static const int32_t angles[][3] = {
+        { 0, 0, 0 },
+        { 3000, -2000, 4500 },
+        { -4500, 1000, 35000 },
+        { 1200, 2500, 18000 },
+    };
+
+    for (size_t i = 0; i < sizeof(angles) / sizeof(angles[0]); i++) {
+        quat_t q;
+        int32_t roll;
+        int32_t pitch;
+        int32_t yaw;
+
+        quatFromEuler(angles[i][0], angles[i][1], angles[i][2], &q);
+        quatToEuler(&q, &roll, &pitch, &yaw);
+        assertCdegNear(roll, angles[i][0], 20, "from euler roll");
+        assertCdegNear(pitch, angles[i][1], 20, "from euler pitch");
+        assertCdegNear(yaw, angles[i][2], 20, "from euler yaw");
+    }
+}
+
 static void test_normalize_drift_one_million_steps(void)
 {
     quat_t q;
@@ -378,6 +401,7 @@ int main(void)
     RUN_TEST(test_euler_golden_vectors);
     RUN_TEST(test_euler_pitch_clamp);
     RUN_TEST(test_euler_yaw_wrap);
+    RUN_TEST(test_from_euler_round_trip);
     RUN_TEST(test_normalize_drift_one_million_steps);
     return UNITY_END();
 }

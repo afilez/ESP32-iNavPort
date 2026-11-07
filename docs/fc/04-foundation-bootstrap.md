@@ -189,10 +189,10 @@ Before any L-0 change, record in `docs/fc/evidence/baseline/`:
 
 | Item | Source |
 |---|---|
-| `idf.py size` for `BRG_C6_LP_MSP_0_IBUS` | build output |
+| `idf.py size` for `FC_C6_GY87` | build output |
 | STM32 size | `arm-none-eabi-size` |
 | host test result | `ctest` summary (3 binaries) |
-| boot log of the current default target | serial capture |
+| boot log of `FC_C6_GY87` | serial capture |
 
 The snapshot is the reference for "existing targets did not regress". A later
 size or boot difference is reported, not silently accepted.

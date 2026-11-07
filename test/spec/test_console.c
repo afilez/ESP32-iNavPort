@@ -8,6 +8,7 @@
 #include "config/param.h"
 #include "control/control.h"
 #include "fc/controlrate_profile.h"
+#include "fc/hil.h"
 #include "fc/legacy_config.h"
 #include "fc/logic_conditions.h"
 #include "fc/rc_adjustments.h"
@@ -15,8 +16,12 @@
 #include "led/led_config.h"
 #include "msp_protocol.h"
 #include "msp_sensor.h"
+#include "msp_serial.h"
 #include "protocol/msp/msp_fc.h"
 #include "protocol/ibus/ibus_slave.h"
+#include "uart/serial_port.h"
+#include "hal_uart.h"
+#include "mock_msp_serial_platform.h"
 #include "rx/rx.h"
 #include "calibration.h"
 #include "mixer.h"
@@ -142,6 +147,7 @@ static const struct {
     { "batch", " - start or end a batch of commands\r\n\tstart | end" },
     { "beeper", " - turn on/off beeper\r\n\tlist\r\n\t<+|->[name]" },
     { "bind_rx", " - initiate binding for RX SPI or SRXL2" },
+    { "boot", " - show the persistent boot/reset record" },
     { "bootlog", " - show boot events" },
     { "calib", " - run sensor calibration\r\n\t[accel|gyro|mag|abort|status]" },
     { "color", " - configure colors" },
@@ -282,6 +288,9 @@ void setUp(void)
     waypointInit();
     waypointMissionReset();
     mockI2cReset();
+    mockMspSerialReset();
+    serialInit();
+    mspSerialInit();
     sensorBusTestReset();
     schedulerTestReset();
     rxStubReset();
@@ -660,8 +669,8 @@ static void expectedAppendDumpBlocks(void)
 
     expectedAppend("\r\n# serial\r\n");
     TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
-    for (uint8_t port = 0; port < PORT_CONFIG_RUNTIME_PORT_COUNT; port++) {
-        TEST_ASSERT_TRUE(portConfigDescribe(&cfg, port, line, sizeof(line)));
+    for (uint8_t row = SERIAL_ROW_UART0; row < SERIAL_CONFIG_ROW_COUNT; row++) {
+        TEST_ASSERT_TRUE(portConfigDescribe(&cfg, row, line, sizeof(line)));
         expectedAppend("serial ");
         expectedAppend(line);
         expectedAppend("\r\n");
@@ -905,9 +914,23 @@ static void test_version_command(void)
     assertExpected();
 }
 
-static void test_status_command(void)
+static void test_boot_command_unavailable(void)
 {
     enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("boot\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("boot\r\n");
+    expectedAppend("BOOT: record unavailable\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_status_command(void)
+{    enterCli();
     fcConsoleStubClearCapture();
 
     feedText("status\r\n");
@@ -2129,12 +2152,38 @@ static void test_serial_command_lists_ports(void)
 
     expectedReset();
     expectedAppend("serial\r\n");
-    expectedAppend("serial 0 0x40 0 0 0 0\r\n");
-    expectedAppend("serial 1 0x2 0 9600 0 0\r\n");
-    expectedAppend("serial 2 0x0 0 0 0 0\r\n");
+    expectedAppend("serial 0 0x1 115200 0 0 0\r\n");
+    expectedAppend("serial 1 0x40 0 0 0 0\r\n");
+    expectedAppend("serial 2 0x2 0 9600 0 0\r\n");
     expectedAppend("serial 3 0x1 115200 0 0 0\r\n");
     expectedAppend(s_prompt);
     assertExpected();
+}
+
+static void test_serial_command_accepts_wire_only_function(void)
+{
+    serialConfig_t serial;
+    portConfig_t cfg;
+    char err[96] = "";
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("serial 2 0x10 0 0 0 0\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("serial 2 0x10 0 0 0 0\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&serial));
+    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_TELEMETRY_LTM,
+                             serial.portConfigs[SERIAL_ROW_UART1]
+                                 .functionMask);
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, cfg.ports[1].function);
+    TEST_ASSERT_EQUAL_UINT32(0u, cfg.ports[1].baud);
 }
 
 static void test_resource_lists_pins(void)
@@ -2180,6 +2229,21 @@ static void test_resource_lists_pins(void)
     expectedAppend("A28: FREE \r\n");
     expectedAppend("A29: FREE \r\n");
     expectedAppend("A30: FREE \r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_resource_lp_tx_is_claimed(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("resource 5\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("resource 5\r\n");
+    expectedAppend("A05: SERIAL3 UART TX\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3043,16 +3107,16 @@ static void test_get_all_parameters(void)
     expectedAppendParamLine("att_yaw_ref", 0);
     expectedAppendGetRange("-18000", "18000");
     expectedAppendParamLine("serial_port_0_function", 2);
-    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_ESC, GNSS");
+    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_ESC, GNSS, ESC_SENSOR, SBUS_OUTPUT");
     expectedAppendParamLine("serial_port_1_function", 4);
-    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_ESC, GNSS");
-    expectedAppendParamLine("serial_port_2_function", 0);
-    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_ESC, GNSS");
+    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_ESC, GNSS, ESC_SENSOR, SBUS_OUTPUT");
+    expectedAppendParamLine("serial_port_2_function", 1);
+    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_ESC, GNSS, ESC_SENSOR, SBUS_OUTPUT");
     expectedAppendParamLine("serial_port_0_baud", 420000);
     expectedAppendGetRange("0", "10000000");
     expectedAppendParamLine("serial_port_1_baud", 9600);
     expectedAppendGetRange("0", "10000000");
-    expectedAppendParamLine("serial_port_2_baud", 0);
+    expectedAppendParamLine("serial_port_2_baud", 115200);
     expectedAppendGetRange("0", "10000000");
     expectedAppendParamLine("serialrx_provider", 0);
     expectedAppendGetValues("CRSF, IBUS, SBUS");
@@ -3352,6 +3416,10 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("100", "2000");
     expectedAppendParamLine("nav_auto_disarm_delay", 1000);
     expectedAppendGetRange("100", "10000");
+    expectedAppendParamLine("serial_port_3_function", 1);
+    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_ESC, GNSS, ESC_SENSOR, SBUS_OUTPUT");
+    expectedAppendParamLine("serial_port_3_baud", 115200);
+    expectedAppendGetRange("0", "10000000");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3835,10 +3903,10 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("att_yaw_ref", 0);
     expectedAppendParamLine("serial_port_0_function", 2);
     expectedAppendParamLine("serial_port_1_function", 4);
-    expectedAppendParamLine("serial_port_2_function", 0);
+    expectedAppendParamLine("serial_port_2_function", 1);
     expectedAppendParamLine("serial_port_0_baud", 420000);
     expectedAppendParamLine("serial_port_1_baud", 9600);
-    expectedAppendParamLine("serial_port_2_baud", 0);
+    expectedAppendParamLine("serial_port_2_baud", 115200);
     expectedAppendParamLine("serialrx_provider", 0);
     expectedAppendParamLine("serialrx_uart", 0);
     expectedAppendParamLine("feature_led_strip", 1);
@@ -3988,6 +4056,8 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("nav_land_slowdown_maxalt", 2000);
     expectedAppendParamLine("nav_emerg_landing_speed", 500);
     expectedAppendParamLine("nav_auto_disarm_delay", 1000);
+    expectedAppendParamLine("serial_port_3_function", 1);
+    expectedAppendParamLine("serial_port_3_baud", 115200);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4009,10 +4079,10 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("att_yaw_ref = 0 -18000 18000\r\n");
     expectedAppend("serial_port_0_function = SERIAL_RX\r\n");
     expectedAppend("serial_port_1_function = GNSS\r\n");
-    expectedAppend("serial_port_2_function = NONE\r\n");
+    expectedAppend("serial_port_2_function = MSP\r\n");
     expectedAppend("serial_port_0_baud = 420000 0 10000000\r\n");
     expectedAppend("serial_port_1_baud = 9600 0 10000000\r\n");
-    expectedAppend("serial_port_2_baud = 0 0 10000000\r\n");
+    expectedAppend("serial_port_2_baud = 115200 0 10000000\r\n");
     expectedAppend("serialrx_provider = CRSF\r\n");
     expectedAppend("serialrx_uart = 0 0 255\r\n");
     expectedAppend("feature_led_strip = 1 0 1\r\n");
@@ -4162,6 +4232,8 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("nav_land_slowdown_maxalt = 2000 500 4000\r\n");
     expectedAppend("nav_emerg_landing_speed = 500 100 2000\r\n");
     expectedAppend("nav_auto_disarm_delay = 1000 100 10000\r\n");
+    expectedAppend("serial_port_3_function = MSP\r\n");
+    expectedAppend("serial_port_3_baud = 115200 0 10000000\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4971,6 +5043,28 @@ static void test_save_persists_and_requests_reboot(void)
     TEST_ASSERT_TRUE(consoleResetRequested());
 }
 
+static void test_msp_set_reboot_requests_console_reset(void)
+{
+    mspPacket_t request;
+    uint8_t reply[8];
+    int replyLen = -1;
+
+    memset(&request, 0, sizeof(request));
+    request.cmd = MSP_FC_SET_REBOOT;
+    request.dataSize = 0;
+
+    TEST_ASSERT_FALSE(consoleResetRequested());
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_TRUE(mspFcRebootPending());
+    TEST_ASSERT_TRUE(consoleResetRequested());
+
+    consoleResetComplete();
+    TEST_ASSERT_FALSE(mspFcRebootPending());
+    TEST_ASSERT_FALSE(consoleResetRequested());
+}
+
 static void test_save_forces_after_recent_auto_save(void)
 {
     enterCli();
@@ -5090,9 +5184,148 @@ static void test_set_min_command_range_still_rejects(void)
     assertExpected();
 }
 
+static int buildMspV2Frame(uint8_t *out, uint16_t cmd, const uint8_t *payload,
+                           uint16_t size)
+{
+    const uint8_t header[5] = {
+        0x00,
+        (uint8_t)(cmd & 0xFF),
+        (uint8_t)(cmd >> 8),
+        (uint8_t)(size & 0xFF),
+        (uint8_t)(size >> 8),
+    };
+    uint8_t crc = mspCrc8DvbS2(0, header, (int)sizeof(header));
+    int pos = 0;
+
+    crc = mspCrc8DvbS2(crc, payload, (int)size);
+    out[pos++] = '$';
+    out[pos++] = 'X';
+    out[pos++] = '<';
+    memcpy(&out[pos], header, sizeof(header));
+    pos += (int)sizeof(header);
+    if (size > 0) {
+        memcpy(&out[pos], payload, size);
+        pos += (int)size;
+    }
+    out[pos++] = crc;
+    return pos;
+}
+
+static int buildSimulatorRequest(uint8_t *out)
+{
+    uint8_t payload[58];
+
+    memset(payload, 0, sizeof(payload));
+    payload[0] = 2;
+    /* ENABLE | EXT_BATTERY | AIRSPEED | EXTENDED_FLAGS: 58-byte payload, so
+     * the framed request is the design's 67 bytes. */
+    payload[1] = 0xE1;
+    return buildMspV2Frame(out, MSP_FC_SIMULATOR, payload, sizeof(payload));
+}
+
+static void test_console_drains_128_bytes_per_slot(void)
+{
+    uint8_t bulk[128];
+
+    memset(bulk, 'z', sizeof(bulk));
+    fcConsoleStubClearCapture();
+    feedBytes(bulk, (int)sizeof(bulk));
+    TEST_ASSERT_EQUAL_INT(128, fcConsoleStubPending());
+    consoleProcess();
+    TEST_ASSERT_EQUAL_INT(0, fcConsoleStubPending());
+    TEST_ASSERT_EQUAL_INT(0, fcConsoleStubCaptureLen());
+}
+
+static void test_console_accepts_67_byte_hil_frame_in_one_slot(void)
+{
+    uint8_t frame[96];
+    int len = buildSimulatorRequest(frame);
+
+    TEST_ASSERT_EQUAL_INT(67, len);
+    fcConsoleStubClearCapture();
+    feedBytes(frame, len);
+    consoleProcess();
+
+    TEST_ASSERT_EQUAL_INT(0, fcConsoleStubPending());
+    TEST_ASSERT_EQUAL(CONSOLE_MODE_IDLE, consoleMode());
+    TEST_ASSERT_EQUAL_INT(433, fcConsoleStubCaptureLen());
+    TEST_ASSERT_EQUAL_UINT32(0, consoleMspDropCount());
+    TEST_ASSERT_TRUE(hilIsActive());
+    hilSetActive(false);
+}
+
+static void test_hil_reply_dropped_whole_when_ring_full(void)
+{
+    uint8_t frame[96];
+    int len = buildSimulatorRequest(frame);
+
+    fcConsoleStubClearCapture();
+    fcConsoleStubSetWriteLimit(100);
+    feedBytes(frame, len);
+    consoleProcess();
+
+    TEST_ASSERT_EQUAL_INT(0, fcConsoleStubCaptureLen());
+    TEST_ASSERT_EQUAL_UINT32(1, consoleMspDropCount());
+    TEST_ASSERT_EQUAL_UINT32(0, consoleErrorCount());
+    TEST_ASSERT_TRUE(hilIsActive());
+    hilSetActive(false);
+}
+
+static void test_console_and_uart_msp_do_not_share_state(void)
+{
+    static const uartFrameFormat_t frame = {
+        HAL_UART_DATA_BITS_8,
+        HAL_UART_PARITY_NONE,
+        HAL_UART_STOP_BITS_1,
+    };
+    uint8_t consoleFrame[16];
+    uint8_t uartFrame[16];
+    const uint8_t *uartTx;
+    const uint8_t *consoleTx;
+    int uartLen;
+    int consoleLen;
+    int consoleFrameLen;
+    int uartFrameLen;
+
+    TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_MSP, 115200u, frame,
+                                false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+    mspSerialAllocatePorts();
+
+    consoleFrameLen = buildMspV2Frame(consoleFrame, 0x2002, NULL, 0);
+    uartFrameLen = buildMspV2Frame(uartFrame, 0x2009, NULL, 0);
+
+    feedBytes(consoleFrame, 4);
+    consoleProcess();
+    TEST_ASSERT_EQUAL(CONSOLE_MODE_MSP, consoleMode());
+
+    mockMspSerialFeed(0u, uartFrame, uartFrameLen);
+    mspSerialProcess();
+    uartTx = mockMspSerialWritten(0u, &uartLen);
+    TEST_ASSERT_GREATER_THAN(0, uartLen);
+    TEST_ASSERT_EQUAL_HEX8(0x09, uartTx[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x20, uartTx[5]);
+    TEST_ASSERT_EQUAL(CONSOLE_MODE_MSP, consoleMode());
+
+    feedBytes(&consoleFrame[4], consoleFrameLen - 4);
+    processAll();
+    consoleTx = fcConsoleStubCapture();
+    consoleLen = fcConsoleStubCaptureLen();
+    TEST_ASSERT_GREATER_THAN(0, consoleLen);
+    TEST_ASSERT_EQUAL_HEX8('$', consoleTx[0]);
+    TEST_ASSERT_EQUAL_HEX8('X', consoleTx[1]);
+    TEST_ASSERT_EQUAL_HEX8('>', consoleTx[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x02, consoleTx[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x20, consoleTx[5]);
+    TEST_ASSERT_EQUAL(CONSOLE_MODE_IDLE, consoleMode());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_console_drains_128_bytes_per_slot);
+    RUN_TEST(test_console_accepts_67_byte_hil_frame_in_one_slot);
+    RUN_TEST(test_hil_reply_dropped_whole_when_ring_full);
+    RUN_TEST(test_console_and_uart_msp_do_not_share_state);
     RUN_TEST(test_entry_waits_for_100ms_quiet);
     RUN_TEST(test_empty_enter_produces_nothing);
     RUN_TEST(test_backspace_echo_then_help);
@@ -5102,6 +5335,7 @@ int main(void)
     RUN_TEST(test_tab_completion_no_match);
     RUN_TEST(test_help_lists_all_commands_in_order);
     RUN_TEST(test_version_command);
+    RUN_TEST(test_boot_command_unavailable);
     RUN_TEST(test_status_command);
     RUN_TEST(test_status_reports_registered_rates);
     RUN_TEST(test_mode_command_reports_fields);
@@ -5152,7 +5386,9 @@ int main(void)
     RUN_TEST(test_mode_reports_active_boxes_by_name);
     RUN_TEST(test_pitot_reports_air_sensor_state);
     RUN_TEST(test_serial_command_lists_ports);
+    RUN_TEST(test_serial_command_accepts_wire_only_function);
     RUN_TEST(test_resource_lists_pins);
+    RUN_TEST(test_resource_lp_tx_is_claimed);
     RUN_TEST(test_resource_motor_domain);
     RUN_TEST(test_resource_single_pin);
     RUN_TEST(test_resource_invalid_argument);
@@ -5220,6 +5456,7 @@ int main(void)
     RUN_TEST(test_defaults_resets_and_requests_reboot);
     RUN_TEST(test_defaults_noreboot_stays_in_cli);
     RUN_TEST(test_save_persists_and_requests_reboot);
+    RUN_TEST(test_msp_set_reboot_requests_console_reset);
     RUN_TEST(test_save_forces_after_recent_auto_save);
     RUN_TEST(test_save_failure_reports_error_and_stays_in_cli);
     RUN_TEST(test_set_rejects_inverted_throttle_pair);

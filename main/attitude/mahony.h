@@ -32,7 +32,8 @@ typedef struct {
 /* kp = 32768, ki = 1311, accelLpf = 7282 are the V1 defaults. */
 void mahonyInit(mahonyState_t *s, q16_t kp, q16_t ki, q15_t accelLpf);
 
-/* dtUs outside 1..10000 leaves q and s untouched. */
+/* dtUs outside 1..50000 leaves q and s untouched.  The hardware attitude path
+ * still clamps to 10 ms; the wider limit serves the 10..25 ms HIL frame. */
 void mahonyUpdate(mahonyState_t *s, const q15_t gyro[3],
                   const q15_t accel[3], uint32_t dtUs, quat_t *q);
 

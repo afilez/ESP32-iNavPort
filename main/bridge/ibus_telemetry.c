@@ -62,8 +62,8 @@ void ibusTelemetryProcess(void)
         airspeedValid = true;
     }
 
-    ibusSlaveSetMeasurements(voltage01V, voltageValid, airspeedKmh,
-                             airspeedValid);
+    ibusSlaveSetMeasurementsState(ibusSlaveDefaultState(), voltage01V,
+                                  voltageValid, airspeedKmh, airspeedValid);
 }
 
 #else

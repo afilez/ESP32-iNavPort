@@ -1,12 +1,9 @@
 /*
- * Macros that are byte-identical in the four ESP32-C6 PWM targets
- * (FC_C6_GY87, BRG_C6_LP_MSP_CRSF2_PWM, BRG_C6_LP_MSP_CRSF_IBUS_PWM,
- * BRG_C6_LP_MSP_IBUS2_PWM).
+ * Macros shared by the ESP32-C6 target(s).
  *
- * Only verbatim duplicates live here; pins, ports, output slots and channel
- * maps differ per board and stay in the individual headers under
- * main/targets/.  Nothing is given a default here, so this header must only
- * be included by targets that define every macro below - a macro that is
+ * Pins, ports, output slots and channel maps stay in the individual headers
+ * under main/targets/.  Nothing is given a default here, so this header must
+ * only be included by targets that define every macro below - a macro that is
  * absent from a branch must stay absent.
  */
 

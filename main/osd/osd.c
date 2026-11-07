@@ -17,6 +17,7 @@
 #include "config/feature_map.h"
 #include "control/pid.h"
 #include "fc/rc_modes.h"
+#include "nav/nav.h"
 #include "nav/wind_estimator.h"
 #include "rc/failsafe.h"
 #include "platform.h"
@@ -36,6 +37,18 @@ extern bool controlGetPidBank(pidBank_t *out) __attribute__((weak));
 extern bool mspFcSnapshotAttitude(int32_t *rollCdeg, int32_t *pitchCdeg,
                                   int32_t *yawCdeg, bool *valid)
     __attribute__((weak));
+
+/*
+ * Narrow host binaries link the renderer without the output or navigation
+ * services, so those state accessors are weak; production resolves the strong
+ * symbols.  An absent output service reads as disarmed / no rearm latch.
+ */
+extern bool rcOutputIsArmed(void) __attribute__((weak));
+extern bool rcOutputRearmRequired(void) __attribute__((weak));
+extern bool navEmergencyLandingActive(void) __attribute__((weak));
+extern fwAutolandStage_t navAutolandGetStage(void) __attribute__((weak));
+extern navState_t navGetMode(void) __attribute__((weak));
+extern bool waypointListValid(void) __attribute__((weak));
 
 static void gridClear(void)
 {
@@ -332,6 +345,67 @@ static void renderAttitude(int32_t *rollCdeg, int32_t *pitchCdeg,
     }
 }
 
+static bool osdArmed(void)
+{
+    return rcOutputIsArmed != NULL && rcOutputIsArmed();
+}
+
+/*
+ * iNav io/osd.c:5843-6050 osdGetSystemMessage() derives one message from
+ * current state; this tree has no message queue.  Only the states this
+ * firmware actually exposes are mapped, and the strings are iNav's.
+ */
+static const char *osdSystemMessage(void)
+{
+    fwAutolandStage_t stage;
+
+    if (navEmergencyLandingActive != NULL && navEmergencyLandingActive()) {
+        return "EMERGENCY LANDING";
+    }
+    if (navAutolandGetStage != NULL) {
+        stage = navAutolandGetStage();
+        if (stage == FW_AUTOLAND_STAGE_APPROACH ||
+            stage == FW_AUTOLAND_STAGE_GLIDE ||
+            stage == FW_AUTOLAND_STAGE_FLARE) {
+            return "LANDING";
+        }
+    }
+    if (failsafeGetState() == FAILSAFE_STATE_FAILSAFE) {
+        return "!RC RX LINK LOST!";
+    }
+    if (rcOutputRearmRequired != NULL && rcOutputRearmRequired()) {
+        return "TURN ARM SWITCH OFF";
+    }
+    if (!osdArmed() &&
+        (rcModesGetBoxMask() & (1u << BOXFAILSAFE)) != 0u) {
+        return "FAILSAFE MODE ENABLED";
+    }
+    if (navGetMode != NULL && navGetMode() == NAV_RTH) {
+        return "EN ROUTE TO HOME";
+    }
+    if (!osdArmed() && waypointListValid != NULL && waypointListValid()) {
+        return "* MISSION LOADED *";
+    }
+    return NULL;
+}
+
+/* iNav io/osd.c:1027-1038 osdFormatMessage(): blanks, then centered text. */
+static void osdFormatMessage(char *buff, size_t size, const char *message)
+{
+    size_t length;
+    size_t offset;
+    size_t copy;
+
+    memset(buff, SYM_BLANK, size);
+    if (message != NULL) {
+        length = strlen(message);
+        offset = length < size ? (size - length) / 2u : 0u;
+        copy = length < size - offset ? length : size - offset;
+        memcpy(buff + offset, message, copy);
+    }
+    buff[size] = '\0';
+}
+
 static void renderItem(uint8_t item, int32_t rollCdeg, int32_t pitchCdeg,
                        int32_t yawCdeg, bool attValid)
 {
@@ -420,6 +494,13 @@ static void renderItem(uint8_t item, int32_t rollCdeg, int32_t pitchCdeg,
     case OSD_WIND_SPEED_VERTICAL:
         renderWindVertical(x, y);
         break;
+    case OSD_MESSAGES: {
+        char message[OSD_MESSAGE_LENGTH + 1];
+
+        osdFormatMessage(message, OSD_MESSAGE_LENGTH, osdSystemMessage());
+        putText(x, y, message);
+        break;
+    }
     default:
         break;
     }

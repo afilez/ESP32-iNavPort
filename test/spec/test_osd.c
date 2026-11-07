@@ -8,9 +8,12 @@
 #include "unity.h"
 
 #include "config/feature_map.h"
+#include "fc/rc_modes.h"
 #include "math/fixed.h"
+#include "nav/nav.h"
 #include "osd/osd.h"
 #include "rc/failsafe.h"
+#include "rc/rc_output.h"
 #include "rx/rx.h"
 #include "sensors/bmp180.h"
 
@@ -22,6 +25,14 @@ static q16_t s_vertical;
 static int32_t s_course;
 static int32_t s_yawCdeg;
 static rxRuntimeState_t s_rxState;
+static uint32_t s_boxMask;
+static bool s_armed;
+static bool s_rearmRequired;
+static failsafeState_t s_failsafeState;
+static bool s_emergencyLanding;
+static fwAutolandStage_t s_autolandStage;
+static navState_t s_navMode;
+static bool s_waypointsValid;
 
 bool windEstimatorValid(void)
 {
@@ -76,15 +87,42 @@ bool feature(uint32_t mask)
 
 uint32_t rcModesGetBoxMask(void)
 {
-    return 0;
+    return s_boxMask;
 }
 
 failsafeState_t failsafeGetState(void)
 {
-    failsafeState_t state;
+    return s_failsafeState;
+}
 
-    memset(&state, 0, sizeof(state));
-    return state;
+bool rcOutputIsArmed(void)
+{
+    return s_armed;
+}
+
+bool rcOutputRearmRequired(void)
+{
+    return s_rearmRequired;
+}
+
+bool navEmergencyLandingActive(void)
+{
+    return s_emergencyLanding;
+}
+
+fwAutolandStage_t navAutolandGetStage(void)
+{
+    return s_autolandStage;
+}
+
+navState_t navGetMode(void)
+{
+    return s_navMode;
+}
+
+bool waypointListValid(void)
+{
+    return s_waypointsValid;
 }
 
 uint8_t pidGainToWire(q16_t gain)
@@ -111,6 +149,14 @@ void setUp(void)
     s_vertical = 0;
     s_course = 0;
     s_yawCdeg = 0;
+    s_boxMask = 0;
+    s_armed = false;
+    s_rearmRequired = false;
+    s_failsafeState = FAILSAFE_STATE_OK;
+    s_emergencyLanding = false;
+    s_autolandStage = FW_AUTOLAND_STAGE_NONE;
+    s_navMode = NAV_MANUAL;
+    s_waypointsValid = false;
     osdInit();
     memset(osdLayouts()->item_pos, 0, sizeof(osdLayouts()->item_pos));
     osdLayouts()->item_pos[0][OSD_WIND_SPEED_HORIZONTAL] =
@@ -192,6 +238,139 @@ static void test_invalid_estimate_leaves_the_element_blank(void)
     TEST_ASSERT_EQUAL_HEX16(SYM_BLANK, osdCharAt(2, 1));
 }
 
+static void showSystemMessages(void)
+{
+    osdLayouts()->item_pos[0][OSD_MESSAGES] = OSD_POS(1, 13) | OSD_VISIBLE_FLAG;
+    osdSetLayout(0);
+}
+
+static void assertSystemMessage(const char *expected)
+{
+    size_t length = strlen(expected);
+    size_t offset = length < OSD_MESSAGE_LENGTH
+                        ? (OSD_MESSAGE_LENGTH - length) / 2u
+                        : 0u;
+    size_t copy = length < OSD_MESSAGE_LENGTH - offset
+                      ? length
+                      : OSD_MESSAGE_LENGTH - offset;
+
+    for (uint8_t i = 0; i < OSD_MESSAGE_LENGTH; ++i) {
+        uint16_t want = SYM_BLANK;
+
+        if (i >= offset && i < offset + copy) {
+            want = (uint16_t)(uint8_t)expected[i - offset];
+        }
+        TEST_ASSERT_EQUAL_HEX16(want, osdCharAt((uint8_t)(1u + i), 13));
+    }
+}
+
+static void test_factory_layout_messages_and_copies(void)
+{
+    osdLayoutsReset();
+
+    TEST_ASSERT_EQUAL_HEX16(OSD_POS(1, 13) | OSD_VISIBLE_FLAG,
+                            osdLayouts()->item_pos[0][OSD_MESSAGES]);
+    for (uint8_t layout = 1; layout < OSD_LAYOUT_COUNT; ++layout) {
+        for (uint8_t item = 0; item < OSD_ITEM_COUNT; ++item) {
+            TEST_ASSERT_EQUAL_HEX16(
+                (uint16_t)(osdLayouts()->item_pos[0][item] &
+                           (uint16_t)~OSD_VISIBLE_FLAG),
+                osdLayouts()->item_pos[layout][item]);
+        }
+    }
+}
+
+static void test_messages_blank_when_idle(void)
+{
+    osdLayoutsReset();
+    osdSetLayout(0);
+
+    osdRender();
+
+    assertSystemMessage("");
+}
+
+static void test_messages_failsafe_shows_link_lost(void)
+{
+    showSystemMessages();
+    s_failsafeState = FAILSAFE_STATE_FAILSAFE;
+
+    osdRender();
+
+    assertSystemMessage("!RC RX LINK LOST!");
+}
+
+static void test_messages_rearm_shows_turn_arm_switch_off(void)
+{
+    showSystemMessages();
+    s_rearmRequired = true;
+
+    osdRender();
+
+    assertSystemMessage("TURN ARM SWITCH OFF");
+}
+
+static void test_messages_boxfailsafe_shows_failsafe_enabled(void)
+{
+    showSystemMessages();
+    s_boxMask = 1u << BOXFAILSAFE;
+
+    osdRender();
+
+    assertSystemMessage("FAILSAFE MODE ENABLED");
+}
+
+static void test_messages_emergency_landing(void)
+{
+    showSystemMessages();
+    s_emergencyLanding = true;
+
+    osdRender();
+
+    assertSystemMessage("EMERGENCY LANDING");
+}
+
+static void test_messages_autoland_shows_landing(void)
+{
+    showSystemMessages();
+    s_autolandStage = FW_AUTOLAND_STAGE_APPROACH;
+
+    osdRender();
+
+    assertSystemMessage("LANDING");
+}
+
+static void test_messages_rth_shows_en_route_home(void)
+{
+    showSystemMessages();
+    s_navMode = NAV_RTH;
+
+    osdRender();
+
+    assertSystemMessage("EN ROUTE TO HOME");
+}
+
+static void test_messages_mission_loaded_when_disarmed(void)
+{
+    showSystemMessages();
+    s_waypointsValid = true;
+
+    osdRender();
+
+    assertSystemMessage("* MISSION LOADED *");
+}
+
+static void test_messages_mission_loaded_hidden_when_armed(void)
+{
+    showSystemMessages();
+    s_waypointsValid = true;
+    s_armed = true;
+
+    osdRender();
+
+    assertSystemMessage("");
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -199,5 +378,15 @@ int main(void)
     RUN_TEST(test_horizontal_direction_follows_yaw);
     RUN_TEST(test_vertical_up_and_down_symbols);
     RUN_TEST(test_invalid_estimate_leaves_the_element_blank);
+    RUN_TEST(test_factory_layout_messages_and_copies);
+    RUN_TEST(test_messages_blank_when_idle);
+    RUN_TEST(test_messages_failsafe_shows_link_lost);
+    RUN_TEST(test_messages_rearm_shows_turn_arm_switch_off);
+    RUN_TEST(test_messages_boxfailsafe_shows_failsafe_enabled);
+    RUN_TEST(test_messages_emergency_landing);
+    RUN_TEST(test_messages_autoland_shows_landing);
+    RUN_TEST(test_messages_rth_shows_en_route_home);
+    RUN_TEST(test_messages_mission_loaded_when_disarmed);
+    RUN_TEST(test_messages_mission_loaded_hidden_when_armed);
     return UNITY_END();
 }

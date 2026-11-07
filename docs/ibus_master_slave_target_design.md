@@ -1,5 +1,9 @@
 # IBUS Master + Slave + MSP + PWM Target — Design Scheme
 
+> Historical design record. The BRG_* bridge targets referenced below were
+> removed; `FC_C6_GY87` is the only current target. Details are kept as
+> implementation evidence, not as a description of the current build.
+
 Status: design approved; implemented and verified by build + host tests;
 hardware bench verification pending (see §11)
 Date: 2026-10-21 (design), 2026-10-22 (implementation update)
@@ -44,7 +48,7 @@ ESP32-C6 has two HP UARTs and one LP UART. The target uses all three:
 |---|---|---|---|---|
 | HP UART0 | Receiver slave | IBUS servo + telemetry | TX GPIO16 (open drain, SENSOR only), RX GPIO17 (SERVO + SENSOR, diode-OR) | 115200 8N1, shared RX |
 | HP UART1 | ESC master | IBUS servo + telemetry | TX GPIO6, RX GPIO7, tied single-wire | 115200 8N1, half-duplex |
-| LP UART | Airspeed sensor | MSP | RX GPIO4, TX disabled | 115200 8N1, RX only |
+| LP UART | Airspeed sensor | MSP | RX GPIO4; TX pad GPIO5 is capability only, default request off | 115200 8N1, RX only by default |
 | PWM 0..8 | Actuator output | — | GPIO0,1,2,3,5,14,18,19,20 | 50 Hz, 1000–2000 µs |
 
 The UART0 row reflects the implemented wiring (architecture A, §2.2). The

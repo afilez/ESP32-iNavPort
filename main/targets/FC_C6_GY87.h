@@ -6,7 +6,8 @@
  *   pin 1/2  UART0 TX/RX   GPIO16 / GPIO17
  *   pin 3/4  UART1 TX/RX   GPIO0  / GPIO1
  *   pin 5/6  I2C SCL/SDA   GPIO2  / GPIO3   (400 kHz)
- *   pin 7/8  LP UART TX/RX GPIO4  / GPIO5
+ *   pin 7/8  LP UART RX/TX GPIO4  / GPIO5  (duplex byte path; GPIO5 is not a
+ *            default PWM slot here)
  *   pin 9    high-index PWM GPIO6
  *   pin 10   high-index PWM GPIO7
  *   right    PWM0..4        GPIO20, 19, 18, 14, 9
@@ -35,6 +36,7 @@
 #define TARGET_IBUS_PORT        (-1)
 #define TARGET_IBUS_MASTER      0
 #define TARGET_RC_SOURCE_CRSF   1
+#define TARGET_MAX_RC_COUNT     2   /* primary + back-up receiver instance */
 #define TARGET_MANUAL_MIXER     1   /* FC: RC -> axes -> mixer; 0 = passthrough */
 
 #define TARGET_I2C_PORT         0
@@ -44,8 +46,9 @@
 
 #define TARGET_LP_UART          1
 #define TARGET_LP_UART_BAUD     115200
-#define TARGET_LP_UART_TX       5         /* C6 LP UART only accepts the default TX pad */
-#define TARGET_LP_UART_RX       4         /* C6 LP UART only accepts the default RX pad */
+#define TARGET_LP_UART_TX       5         /* capability: C6 LP UART default TX pad */
+#define TARGET_LP_UART_TX_ENABLE 1        /* claim the pad: LP duplex byte path */
+#define TARGET_LP_UART_RX       4         /* C6 LP UART default RX pad */
 
 #define TARGET_OUTPUT_SLOTS { \
     { 20, OUTPUT_DOMAIN_MOTOR, 0, 0 }, \

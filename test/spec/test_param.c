@@ -631,13 +631,15 @@ static void test_missing_channel_param_uses_fallback(void)
 static void test_enum_metadata_present_and_dense(void)
 {
     static const char *const functionNames[] = {
-        "NONE", "MSP", "SERIAL_RX", "IBUS_ESC", "GNSS",
+        "NONE", "MSP", "SERIAL_RX", "IBUS_ESC", "GNSS", "ESC_SENSOR",
+        "SBUS_OUTPUT",
     };
     static const char *const providerNames[] = {"CRSF", "IBUS", "SBUS"};
     static const char *const functionParams[] = {
         "serial_port_0_function",
         "serial_port_1_function",
         "serial_port_2_function",
+        "serial_port_3_function",
     };
 
     for (size_t i = 0; i < sizeof(functionParams) / sizeof(functionParams[0]);
@@ -645,7 +647,7 @@ static void test_enum_metadata_present_and_dense(void)
         const paramEnum_t *enums = paramEnumByName(functionParams[i]);
 
         TEST_ASSERT_NOT_NULL(enums);
-        TEST_ASSERT_EQUAL_UINT16(5, enums->count);
+        TEST_ASSERT_EQUAL_UINT16(7, enums->count);
         TEST_ASSERT_EQUAL_PTR(enums, paramAt(indexOf(functionParams[i]))->enumTable);
         for (uint16_t v = 0; v < enums->count; ++v) {
             TEST_ASSERT_EQUAL_STRING(functionNames[v],

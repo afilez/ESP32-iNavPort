@@ -34,8 +34,8 @@ void rcOutputProcess(const rcChannels_t *rc,
                      uint32_t dtUs);
 
 /* O4 override hook: latch the latest failsafe verdict. While latched, the O4
- * rcLost/imuUnhealthy/navFault fields replace the local link-staleness check
- * and force failsafe pulses. NULL clears the latch. */
+ * rcLost/navFault fields force failsafe pulses. NULL clears the latch. O4 owns
+ * the link timeout; O3 never evaluates it locally. */
 void rcOutputSetFailsafeRequest(const failsafeRequest_t *request);
 
 /* Pure conversion used by MANUAL on the FC target and reusable by O5. */
@@ -44,6 +44,10 @@ void rcOutputBuildManualSetpoint(const rcChannels_t *rc,
 
 /* ARM state exported for consumers such as the ESC frame builder. */
 bool rcOutputIsArmed(void);
+
+/* HIL session hook: forces disarm and the rearm latch on either transition, so
+ * a simulator session can never arm or keep outputs live.  Called by hil.c. */
+void rcOutputHilSetActive(bool active);
 
 /* PWM pool size installed at init from the target pin-resource table. */
 uint8_t rcOutputCount(void);

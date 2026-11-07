@@ -11,9 +11,13 @@
 
 #include "config/param.h"
 #include "config/pg.h"
+#include "config/pin_plan.h"
 #include "fc/rc_modes.h"
 #include "hal_pwm.h"
 #include "mock_pwm.h"
+#include "mock_serial_platform.h"
+#include "protocol/sbus/sbus.h"
+#include "protocol/sbus/sbus_output.h"
 #include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
 #include "rc_output.h"
@@ -21,6 +25,7 @@
 #include "rx/rx.h"
 #include "sensors/sensor_bus.h"
 #include "target_config.h"
+#include "uart/serial_port.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -170,6 +175,13 @@ void setUp(void)
     mockPwmReset();
     (void)paramInit();
     pgResetAll();
+    {
+        serialConfig_t cfg;
+
+        if (portConfigGetSerialConfig(&cfg)) {
+            (void)pinPlanRefresh(&cfg);
+        }
+    }
     s_nowMs = 1000;
 
     /* The first test verifies that a process call before init writes nothing. */
@@ -314,20 +326,21 @@ void test_default_arm_condition_ignores_channel_six(void)
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 }
 
-void test_stale_or_lost_link_enters_failsafe_and_requires_rearm(void)
+void test_failsafe_request_disarms_and_requires_rearm(void)
 {
     rcChannels_t channels;
+    failsafeRequest_t request = { true, false, false };
 
     makeChannels(&channels, 1000, 1600);
     armOutput(&channels, 1600);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
-    s_nowMs += 550;
+    rcOutputSetFailsafeRequest(&request);
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
     assertFailsafePulses();
 
-    channels.lastUpdateMs = s_nowMs;
+    rcOutputSetFailsafeRequest(NULL);
     channels.us[4] = 2000;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
@@ -341,11 +354,28 @@ void test_stale_or_lost_link_enters_failsafe_and_requires_rearm(void)
     processManual(&channels);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
     assertPulse(FC_THROTTLE_INDEX, 1600);
+}
 
-    channels.valid = false;
+/*
+ * O4 owns the link timeout.  A stale timestamp alone must not make O3 time out;
+ * only the request O4 latches may enter failsafe.
+ */
+void test_stale_timestamp_without_o4_request_does_not_failsafe(void)
+{
+    rcChannels_t channels;
+    failsafeRequest_t o4;
+
+    makeChannels(&channels, 1000, 1600);
+    armOutput(&channels, 1600);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+
+    s_nowMs += 1000u;
+    o4 = failsafeEvaluate(&channels, s_nowMs, true, s_nowMs);
+    TEST_ASSERT_TRUE(o4.rcLost);
+
     processManual(&channels);
-    TEST_ASSERT_FALSE(rcOutputIsArmed());
-    assertFailsafePulses();
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    assertPulse(FC_THROTTLE_INDEX, 1600);
 }
 
 void test_manual_setpoint_maps_sticks(void)
@@ -846,6 +876,102 @@ static void test_pwm_output_refuses_non_standard_motor_protocol(void)
     outputSlotTestSetDomain(0, OUTPUT_DOMAIN_SERVO);
 }
 
+static void test_plan_hole_keeps_later_slots(void)
+{
+#if defined(PIN_PLAN_TEST_HOOKS)
+    pinPlanTestSetSlotPin(FC_PITCH_INDEX, -1);
+
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanPwmSlotPin(FC_PITCH_INDEX));
+    TEST_ASSERT_TRUE(rcOutputInit());
+
+    TEST_ASSERT_TRUE(mockPwmConfiguredLedc(FC_ROLL_INDEX));
+    TEST_ASSERT_EQUAL_INT(19, mockPwmLedcPin(FC_ROLL_INDEX));
+    TEST_ASSERT_FALSE(mockPwmConfiguredLedc(FC_PITCH_INDEX));
+    TEST_ASSERT_TRUE(mockPwmConfiguredLedc(FC_THROTTLE_INDEX));
+    TEST_ASSERT_EQUAL_INT(14, mockPwmLedcPin(FC_THROTTLE_INDEX));
+
+    pwmOutputSetSlotUs(FC_PITCH_INDEX, 1500);
+    TEST_ASSERT_EQUAL_UINT32(0, mockPwmLedcDuty(FC_PITCH_INDEX));
+    pwmOutputSetSlotUs(FC_THROTTLE_INDEX, 1500);
+    TEST_ASSERT_EQUAL_UINT32(DUTY_AT_50HZ(1500),
+                             mockPwmLedcDuty(FC_THROTTLE_INDEX));
+#else
+    TEST_IGNORE_MESSAGE("pin plan test hooks are disabled");
+#endif
+}
+
+static uartFrameFormat_t sbusFrame8e2(void)
+{
+    uartFrameFormat_t frame = { HAL_UART_DATA_BITS_8, HAL_UART_PARITY_EVEN,
+                                HAL_UART_STOP_BITS_2 };
+
+    return frame;
+}
+
+static void bindSbusOutput(void)
+{
+    serialInit();
+    mockSerialPlatformReset();
+    TEST_ASSERT_TRUE(serialOpen(3u, PORT_FUNCTION_SBUS_OUTPUT,
+                                SBUS_BAUDRATE, sbusFrame8e2(), false, true,
+                                SERIAL_COMM_SIMPLEX_TX, NULL));
+    TEST_ASSERT_TRUE(sbusOutputInit());
+}
+
+static void takeSbusFrame(sbusFrame_t *parsed)
+{
+    uint8_t frame[SBUS_OUTPUT_FRAME_SIZE];
+
+    TEST_ASSERT_EQUAL_INT((int)sizeof(frame),
+                          mockSerialPlatformTakeTx(3u, frame,
+                                                   (int)sizeof(frame)));
+    TEST_ASSERT_TRUE(sbusParseFrame(frame, parsed));
+}
+
+static void test_sbus_output_follows_servo_values_and_failsafe(void)
+{
+    rcChannels_t channels;
+    sbusFrame_t parsed;
+
+    bindSbusOutput();
+    makeChannels(&channels, 1000, 1600);
+    channels.us[0] = 1800;
+    channels.us[1] = 1200;
+    channels.us[3] = 1600;
+    armOutput(&channels, 1600);
+
+    s_nowMs += SBUS_OUTPUT_PERIOD_MS;
+    sbusOutputProcess();
+    takeSbusFrame(&parsed);
+    TEST_ASSERT_FALSE(parsed.failsafe);
+    TEST_ASSERT_EQUAL_UINT16(1800u, parsed.channels[0]);
+    TEST_ASSERT_EQUAL_UINT16(1200u, parsed.channels[1]);
+    TEST_ASSERT_EQUAL_UINT16(1600u, parsed.channels[2]);
+    TEST_ASSERT_EQUAL_UINT16(1600u, parsed.channels[3]);
+    TEST_ASSERT_EQUAL_UINT16(1500u, parsed.channels[4]);
+    TEST_ASSERT_EQUAL_UINT16(1500u, parsed.channels[5]);
+
+    channels.valid = false;
+    processManual(&channels);
+    s_nowMs += SBUS_OUTPUT_PERIOD_MS;
+    sbusOutputProcess();
+    takeSbusFrame(&parsed);
+    TEST_ASSERT_TRUE(parsed.failsafe);
+    TEST_ASSERT_EQUAL_UINT16(1500u, parsed.channels[0]);
+    TEST_ASSERT_EQUAL_UINT16(1500u, parsed.channels[1]);
+    TEST_ASSERT_EQUAL_UINT16(1000u, parsed.channels[2]);
+    TEST_ASSERT_EQUAL_UINT16(1500u, parsed.channels[3]);
+
+    makeChannels(&channels, 1000, 1600);
+    channels.us[0] = 1800;
+    processManual(&channels);
+    s_nowMs += SBUS_OUTPUT_PERIOD_MS;
+    sbusOutputProcess();
+    takeSbusFrame(&parsed);
+    TEST_ASSERT_FALSE(parsed.failsafe);
+    TEST_ASSERT_EQUAL_UINT16(1800u, parsed.channels[0]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -856,7 +982,7 @@ int main(void)
     RUN_TEST(test_arm_requires_inactive_before_first_arm);
     RUN_TEST(test_mode_activation_arm_aux_moves_switch);
     RUN_TEST(test_default_arm_condition_ignores_channel_six);
-    RUN_TEST(test_stale_or_lost_link_enters_failsafe_and_requires_rearm);
+    RUN_TEST(test_stale_timestamp_without_o4_request_does_not_failsafe);
     RUN_TEST(test_manual_setpoint_maps_sticks);
     RUN_TEST(test_armed_applies_mixer_and_disarmed_zeroes_throttle);
     RUN_TEST(test_default_mixer_maps_distinct_axes);
@@ -878,5 +1004,7 @@ int main(void)
     RUN_TEST(test_pwm_output_init_applies_servo_rate_parameter);
     RUN_TEST(test_pwm_output_init_applies_motor_rate_parameter);
     RUN_TEST(test_pwm_output_refuses_non_standard_motor_protocol);
+    RUN_TEST(test_plan_hole_keeps_later_slots);
+    RUN_TEST(test_sbus_output_follows_servo_values_and_failsafe);
     return UNITY_END();
 }

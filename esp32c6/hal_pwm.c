@@ -1,6 +1,10 @@
 /*
  * ESP32-C6 PWM HAL: LEDC channels 0..5, MCPWM channels 6..11.
  *
+ * The GPIO is output routing only and never selects a timer.  The channel
+ * selects the LEDC timer / MCPWM operator; this HAL groups those channels by
+ * requested base frequency.  There is no pin-to-timer mapping on C6.
+ *
  * LEDC has four timers, so channels 0..5 are grouped by requested frequency:
  * the first channel of a new frequency takes the next free timer index (0..3)
  * and later channels with the same frequency reuse it.  A fifth distinct

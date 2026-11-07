@@ -34,11 +34,16 @@ typedef struct {
     fcBridgeProcessFn process;
 } fcBridgeEndpoint_t;
 
-/* Build-bound endpoints for the selected target. */
+/* Build the endpoint table from the live serial usage table. */
 bool fcBridgeInit(void);
 
-/* Install the resolved C5 view; NULL keeps the compile-time endpoint table. */
+/* Legacy entry point kept for the integration layer; endpoint selection now
+ * comes from the live serial usage table, not from this view. */
 void fcBridgeSetPortConfig(const portConfig_t *cfg);
+
+/* Port currently serving a bridge role in the live serial usage table.
+ * Returns false when the function is not open, which disables the endpoint. */
+bool fcBridgeFindRuntimePort(fcBridgeRole_t role, uint8_t *outPort);
 
 /* Port that serves a role in the resolved view; false when it is disabled. */
 static inline bool fcBridgeFindRolePort(const portConfig_t *cfg,

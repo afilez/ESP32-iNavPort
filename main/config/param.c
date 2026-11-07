@@ -47,6 +47,8 @@ static const char *const s_portFunctionNames[] = {
     "SERIAL_RX",
     "IBUS_ESC",
     "GNSS",
+    "ESC_SENSOR",
+    "SBUS_OUTPUT",
 };
 
 static const char *const s_portProviderNames[] = {
@@ -315,6 +317,7 @@ static const paramEnumBinding_t s_enumBindings[] = {
     {"serial_port_0_function", &s_portFunctionEnum},
     {"serial_port_1_function", &s_portFunctionEnum},
     {"serial_port_2_function", &s_portFunctionEnum},
+    {"serial_port_3_function", &s_portFunctionEnum},
     {"serialrx_provider", &s_portProviderEnum},
 #ifndef PARAM_DEFAULTS_NO_MIXER
     {"receiver_type", &s_receiverTypeEnum},

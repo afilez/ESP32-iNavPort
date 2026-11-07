@@ -19,6 +19,11 @@
  */
 extern bool halI2cIsReady(void) __attribute__((weak));
 extern bool rcOutputReconfigurePwm(void) __attribute__((weak));
+/* Stage D allocator.  Host fixtures that link this module without pin_plan.c
+ * keep their old behaviour through the absent weak symbol. */
+extern bool pinPlanRefresh(const serialConfig_t *config)
+    __attribute__((weak));
+extern const char *pinPlanLastError(void) __attribute__((weak));
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -40,17 +45,30 @@ static const uint32_t s_baudRates[] = {
 #define SERIAL_PROVIDER_SBUS_BAUD 100000u
 #define SERIAL_PROVIDER_IBUS_BAUD 115200u
 
-static const char *const s_functionParams[PORT_CONFIG_RUNTIME_PORT_COUNT] = {
-    "serial_port_0_function",
-    "serial_port_1_function",
-    "serial_port_2_function",
+/*
+ * Read-only legacy mirrors keep their pre-VCP physical meaning: _0 is HP
+ * UART0, _1 is HP UART1 and _2 is the LP UART.  serial_port_3_* stays as a
+ * deprecated alias of the LP pair so older parameter blocks still load.
+ */
+typedef struct {
+    uint8_t     port;
+    const char *function;
+    const char *baud;
+} legacyMirror_t;
+
+static const legacyMirror_t s_legacyMirrors[] = {
+    { 0u, "serial_port_0_function", "serial_port_0_baud" },
+    { 1u, "serial_port_1_function", "serial_port_1_baud" },
+    { 3u, "serial_port_2_function", "serial_port_2_baud" },
 };
 
-static const char *const s_baudParams[PORT_CONFIG_RUNTIME_PORT_COUNT] = {
-    "serial_port_0_baud",
-    "serial_port_1_baud",
-    "serial_port_2_baud",
-};
+#define LEGACY_MIRROR_COUNT                                                   \
+    ((uint8_t)(sizeof(s_legacyMirrors) / sizeof(s_legacyMirrors[0])))
+
+static const char *const s_lpAliasFunctionParam = "serial_port_3_function";
+static const char *const s_lpAliasBaudParam = "serial_port_3_baud";
+
+#define SERIAL_VCP_FIXED_BAUD 115200u
 
 static const char *const s_functionNames[PORT_FUNCTION_COUNT] = {
     "NONE",
@@ -58,6 +76,8 @@ static const char *const s_functionNames[PORT_FUNCTION_COUNT] = {
     "SERIAL_RX",
     "IBUS_ESC",
     "GNSS",
+    "ESC_SENSOR",
+    "SBUS_OUTPUT",
 };
 
 static const char *const s_providerNames[PORT_PROVIDER_COUNT] = {
@@ -67,6 +87,35 @@ static const char *const s_providerNames[PORT_PROVIDER_COUNT] = {
 };
 
 static bool s_initialized;
+static void (*s_runtimeApply)(const serialConfig_t *config);
+
+void portConfigSetRuntimeApply(void (*apply)(const serialConfig_t *config))
+{
+    s_runtimeApply = apply;
+}
+
+static bool refreshPinPlan(const serialConfig_t *config, char *err,
+                           size_t errLen)
+{
+    if (pinPlanRefresh == NULL) {
+        return true;
+    }
+    if (pinPlanRefresh(config)) {
+        return true;
+    }
+    if (err != NULL && errLen > 0) {
+        const char *reason =
+            pinPlanLastError != NULL ? pinPlanLastError() : NULL;
+
+        if (reason != NULL && reason[0] != '\0') {
+            (void)snprintf(err, errLen, "Pin plan: %s", reason);
+        } else {
+            (void)snprintf(err, errLen,
+                           "Pin plan rejected the serial configuration");
+        }
+    }
+    return false;
+}
 
 static char lowerAscii(char c)
 {
@@ -96,6 +145,12 @@ static int32_t readParam(const char *name, int32_t fallback)
     return value;
 }
 
+static portProvider_t configuredProvider(void)
+{
+    return (portProvider_t)readParam("serialrx_provider",
+                                     PORT_CFG_SERIALRX_PROVIDER);
+}
+
 static bool fail(char *err, size_t errLen, const char *fmt, ...)
 {
     if (err != NULL && errLen > 0) {
@@ -115,24 +170,31 @@ bool portFunctionFromMask(uint32_t mask, portFunction_t *out)
     if (out == NULL) {
         return false;
     }
-    if ((mask & ~SERIAL_FUNCTION_KNOWN_MASK) != 0u) {
+    if ((mask & ~SERIAL_FUNCTION_WIRE_MASK) != 0u) {
         return false;
     }
 
-    primary = mask & SERIAL_FUNCTION_PRIMARY_MASK;
-    if (primary == 0u) {
+    primary = mask & SERIAL_FUNCTION_LOCAL_PRIMARY_MASK;
+    if ((primary & (primary - 1u)) != 0u) {
+        /* More than one locally implemented port-owning function: ambiguous. */
+        return false;
+    }
+
+    if ((mask & SERIAL_FUNCTION_SERVO_SERIAL) != 0u) {
         /*
-         * TELEMETRY_IBUS alone is the iNav telemetry-only binding; this
-         * firmware's IBUS_ESC function owns the same ESC telemetry link.
+         * SERVO_SERIAL is an auxiliary function, not a port-owning primary.
+         * Alone it is the local SBUS output consumer.  Combined with
+         * RX_SERIAL it is the project full-duplex extension, so SERIAL_RX
+         * stays the primary and the raw mask carries the output request.
          */
-        if ((mask & SERIAL_FUNCTION_TELEMETRY_IBUS) != 0u) {
-            *out = PORT_FUNCTION_IBUS_ESC;
+        if (primary == SERIAL_FUNCTION_RX_SERIAL) {
+            *out = PORT_FUNCTION_SERIAL_RX;
             return true;
         }
-        *out = PORT_FUNCTION_NONE;
-        return true;
-    }
-    if ((primary & (primary - 1u)) != 0u) {
+        if (primary == 0u) {
+            *out = PORT_FUNCTION_SBUS_OUTPUT;
+            return true;
+        }
         return false;
     }
 
@@ -147,11 +209,23 @@ bool portFunctionFromMask(uint32_t mask, portFunction_t *out)
         *out = PORT_FUNCTION_SERIAL_RX;
         return true;
     case SERIAL_FUNCTION_ESCSERIAL:
-        *out = PORT_FUNCTION_IBUS_ESC;
+        *out = PORT_FUNCTION_ESC_SENSOR;
         return true;
     default:
-        return false;
+        break;
     }
+
+    /*
+     * TELEMETRY_IBUS alone is the IBUS telemetry/ESC-master binding.  Any other
+     * wire-valid combination without a local primary (LTM, HOTT, BLACKBOX, ...)
+     * is stored but has no consumer in this firmware.
+     */
+    if ((mask & SERIAL_FUNCTION_TELEMETRY_IBUS) != 0u) {
+        *out = PORT_FUNCTION_IBUS_ESC;
+        return true;
+    }
+    *out = PORT_FUNCTION_NONE;
+    return true;
 }
 
 uint32_t portFunctionMask(portFunction_t fn)
@@ -162,7 +236,11 @@ uint32_t portFunctionMask(portFunction_t fn)
     case PORT_FUNCTION_SERIAL_RX:
         return SERIAL_FUNCTION_RX_SERIAL;
     case PORT_FUNCTION_IBUS_ESC:
+        return SERIAL_FUNCTION_TELEMETRY_IBUS;
+    case PORT_FUNCTION_ESC_SENSOR:
         return SERIAL_FUNCTION_ESCSERIAL;
+    case PORT_FUNCTION_SBUS_OUTPUT:
+        return SERIAL_FUNCTION_SERVO_SERIAL;
     case PORT_FUNCTION_GNSS:
         return SERIAL_FUNCTION_GPS;
     case PORT_FUNCTION_NONE:
@@ -207,6 +285,88 @@ static uint32_t providerBaud(portProvider_t provider)
     }
 }
 
+portProvider_t portConfigMaskProvider(uint32_t functionMask,
+                                      portProvider_t serialRxProvider)
+{
+    if ((functionMask & SERIAL_FUNCTION_RX_SERIAL) != 0u) {
+        return serialRxProvider;
+    }
+    if ((functionMask & SERIAL_FUNCTION_SERVO_SERIAL) != 0u) {
+        return PORT_PROVIDER_SBUS;
+    }
+    if ((functionMask & SERIAL_FUNCTION_TELEMETRY_IBUS) != 0u) {
+        return PORT_PROVIDER_IBUS;
+    }
+    return PORT_PROVIDER_CRSF;
+}
+
+bool portConfigCommMode(uint32_t functionMask, portProvider_t provider,
+                        serialCommMode_t *out, char *err, size_t errLen)
+{
+    portFunction_t fn;
+    bool rxSerial;
+    bool sbusOutput;
+
+    if (out == NULL) {
+        return fail(err, errLen, "Invalid communication-mode buffer");
+    }
+    if (!portFunctionFromMask(functionMask, &fn)) {
+        return fail(err, errLen, "Invalid/unknown mask 0x%lx",
+                    (unsigned long)functionMask);
+    }
+
+    rxSerial = (functionMask & SERIAL_FUNCTION_RX_SERIAL) != 0u;
+    sbusOutput = (functionMask & SERIAL_FUNCTION_SERVO_SERIAL) != 0u;
+
+    if (rxSerial && sbusOutput) {
+        /*
+         * RX_SERIAL is a port function, not a receiver protocol.  Config
+         * acceptance is provider-independent; the SBUS module checks the live
+         * UART baud before activating the auxiliary TX path.
+         */
+        *out = SERIAL_COMM_FULL_DUPLEX;
+        return true;
+    }
+    if (sbusOutput) {
+        *out = SERIAL_COMM_SIMPLEX_TX;
+        return true;
+    }
+
+    switch (fn) {
+    case PORT_FUNCTION_ESC_SENSOR:
+        *out = SERIAL_COMM_SIMPLEX_RX;
+        return true;
+    case PORT_FUNCTION_SERIAL_RX:
+        if (provider == PORT_PROVIDER_IBUS) {
+            *out = SERIAL_COMM_HALF_DUPLEX;
+        } else if (provider == PORT_PROVIDER_SBUS) {
+            *out = SERIAL_COMM_SIMPLEX_RX;
+        } else {
+            *out = SERIAL_COMM_FULL_DUPLEX;
+        }
+        return true;
+    case PORT_FUNCTION_IBUS_ESC:
+        *out = SERIAL_COMM_HALF_DUPLEX;
+        return true;
+    case PORT_FUNCTION_NONE:
+    case PORT_FUNCTION_MSP:
+    case PORT_FUNCTION_GNSS:
+    case PORT_FUNCTION_SBUS_OUTPUT:
+    default:
+        *out = SERIAL_COMM_FULL_DUPLEX;
+        return true;
+    }
+}
+
+bool portConfigPortHasSbusOutput(uint8_t port)
+{
+    int row = serialPortToRow(port);
+
+    return row >= 0 &&
+           (serialConfig.portConfigs[row].functionMask &
+            SERIAL_FUNCTION_SERVO_SERIAL) != 0u;
+}
+
 static uint8_t functionSlot(portFunction_t fn)
 {
     switch (fn) {
@@ -215,6 +375,7 @@ static uint8_t functionSlot(portFunction_t fn)
     case PORT_FUNCTION_GNSS:
         return SERIAL_BAUD_SLOT_GPS;
     case PORT_FUNCTION_IBUS_ESC:
+    case PORT_FUNCTION_ESC_SENSOR:
         return SERIAL_BAUD_SLOT_PERIPHERAL;
     case PORT_FUNCTION_SERIAL_RX:
     case PORT_FUNCTION_NONE:
@@ -232,6 +393,8 @@ static uint32_t functionFallbackBaud(portFunction_t fn)
         return 115200u;
     case PORT_FUNCTION_IBUS_ESC:
         return SERIAL_PROVIDER_IBUS_BAUD;
+    case PORT_FUNCTION_ESC_SENSOR:
+        return 115200u;
     case PORT_FUNCTION_SERIAL_RX:
     case PORT_FUNCTION_NONE:
     default:
@@ -247,6 +410,23 @@ static void slotForBaud(serialPortConfig_t *row, portFunction_t fn,
     if (slot < SERIAL_BAUD_SLOT_COUNT) {
         row->baudIndex[slot] = serialBaudIndex(baud);
     }
+}
+
+static void setVcpRowDefault(serialPortConfig_t *row)
+{
+    memset(row, 0, sizeof(*row));
+    row->functionMask = SERIAL_FUNCTION_MSP;
+    slotForBaud(row, PORT_FUNCTION_MSP, SERIAL_VCP_FIXED_BAUD);
+}
+
+static bool vcpRowIsFixed(const serialPortConfig_t *row)
+{
+    return row->functionMask == SERIAL_FUNCTION_MSP &&
+           row->baudIndex[SERIAL_BAUD_SLOT_MSP] ==
+               serialBaudIndex(SERIAL_VCP_FIXED_BAUD) &&
+           row->baudIndex[SERIAL_BAUD_SLOT_GPS] == SERIAL_BAUD_AUTO &&
+           row->baudIndex[SERIAL_BAUD_SLOT_TELEMETRY] == SERIAL_BAUD_AUTO &&
+           row->baudIndex[SERIAL_BAUD_SLOT_PERIPHERAL] == SERIAL_BAUD_AUTO;
 }
 
 void portConfigInit(void)
@@ -265,13 +445,22 @@ void portConfigInit(void)
     };
 
     memset(&serialConfig, 0, sizeof(serialConfig));
-    for (uint8_t i = 0; i < PORT_CONFIG_PORT_COUNT; ++i) {
-        serialConfig.portConfigs[i].functionMask =
-            portFunctionMask(defaults[i]);
-        slotForBaud(&serialConfig.portConfigs[i], defaults[i],
-                    defaultBauds[i]);
+    serialConfig.serialRxProvider = configuredProvider();
+    setVcpRowDefault(&serialConfig.portConfigs[SERIAL_ROW_USB_VCP]);
+
+    for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
+        int row = serialPortToRow(port);
+
+        if (row < 0) {
+            continue;
+        }
+        serialConfig.portConfigs[row].functionMask =
+            portFunctionMask(defaults[port]);
+        slotForBaud(&serialConfig.portConfigs[row], defaults[port],
+                    defaultBauds[port]);
     }
     s_initialized = true;
+    (void)refreshPinPlan(&serialConfig, NULL, 0);
 }
 
 static void ensureInitialized(void)
@@ -290,23 +479,38 @@ static portProvider_t providerForFunction(portFunction_t fn,
     if (fn == PORT_FUNCTION_IBUS_ESC) {
         return PORT_PROVIDER_IBUS;
     }
+    if (fn == PORT_FUNCTION_SBUS_OUTPUT) {
+        return PORT_PROVIDER_SBUS;
+    }
     return PORT_PROVIDER_CRSF;
 }
 
 static uint32_t effectiveBaud(uint8_t port, portFunction_t fn,
                               portProvider_t provider)
 {
+    int row = serialPortToRow(port);
     uint8_t slot = functionSlot(fn);
     uint8_t index;
     uint32_t rate;
 
+    if (row < 0) {
+        return 0u;
+    }
     if (fn == PORT_FUNCTION_SERIAL_RX) {
         return providerBaud(provider);
+    }
+    if (fn == PORT_FUNCTION_ESC_SENSOR) {
+        /* iNav escSensorInitialize() always opens FUNCTION_ESCSERIAL at
+         * 115200; the slot is not user-selectable. */
+        return 115200u;
+    }
+    if (fn == PORT_FUNCTION_SBUS_OUTPUT) {
+        return SERIAL_PROVIDER_SBUS_BAUD;
     }
     if (slot >= SERIAL_BAUD_SLOT_COUNT) {
         return 0u;
     }
-    index = serialConfig.portConfigs[port].baudIndex[slot];
+    index = serialConfig.portConfigs[row].baudIndex[slot];
     rate = serialBaudRate(index);
     if (rate == 0u) {
         return functionFallbackBaud(fn);
@@ -314,43 +518,70 @@ static uint32_t effectiveBaud(uint8_t port, portFunction_t fn,
     return rate;
 }
 
+/*
+ * iNav 8.0 isSerialConfigValid() (src/main/io/serial.c:294) limits the number
+ * of MSP ports and the bits per mask; it does not reject duplicate RX ports.
+ * This firmware additionally resolves two RX instances and several MSP
+ * endpoints, so those two functions may repeat.  GNSS and the ESC telemetry
+ * link still own a single port.
+ */
 static bool duplicateIsAllowed(uint8_t a, uint8_t b, portFunction_t fn)
 {
-    if (fn == PORT_FUNCTION_NONE) {
-        return true;
-    }
-#if defined(TARGET_CRSF_ESC_PORT) && (TARGET_CRSF_ESC_PORT >= 0)
-    if (fn == PORT_FUNCTION_SERIAL_RX) {
-        uint8_t esc = (uint8_t)TARGET_CRSF_ESC_PORT;
-
-        if ((a == esc) != (b == esc)) {
-            return true;
-        }
-    }
-#endif
     (void)a;
     (void)b;
-    return false;
+    return fn == PORT_FUNCTION_NONE || fn == PORT_FUNCTION_MSP ||
+           fn == PORT_FUNCTION_SERIAL_RX;
 }
 
-static bool maskAllowed(uint32_t mask, char *err, size_t errLen, uint8_t port)
+static uint8_t functionBitCount(uint32_t mask)
 {
-    if ((mask & ~SERIAL_FUNCTION_KNOWN_MASK) != 0u) {
+    uint8_t count = 0;
+
+    while (mask != 0u) {
+        count = (uint8_t)(count + (mask & 1u));
+        mask >>= 1;
+    }
+    return count;
+}
+
+/*
+ * iNav 8.0 isSerialConfigValid() (src/main/io/serial.c:294-336) validates the
+ * wire mask only: at most two bits, and sharing is limited to MSP with a
+ * telemetry/blackbox/log function or RX_SERIAL with LTM/IBUS telemetry.  A
+ * function this firmware does not implement is not a reason to reject it.
+ */
+bool portConfigMaskAllowed(uint32_t mask, char *err, size_t errLen, uint8_t port)
+{
+    uint8_t bits;
+
+    if ((mask & ~SERIAL_FUNCTION_WIRE_MASK) != 0u) {
         return fail(err, errLen, "Invalid/unknown mask 0x%lx on port %u",
                     (unsigned long)mask, (unsigned)port);
     }
 
-    uint32_t primary = mask & SERIAL_FUNCTION_PRIMARY_MASK;
-    if ((primary & (primary - 1u)) != 0u) {
-        return fail(err, errLen, "Invalid mask 0x%lx on port %u: more than "
-                    "one primary function", (unsigned long)mask,
-                    (unsigned)port);
-    }
-
-    if ((mask & SERIAL_FUNCTION_TELEMETRY_IBUS) != 0u &&
-        primary != 0u && primary != SERIAL_FUNCTION_MSP) {
-        return fail(err, errLen, "Incompatible share 0x%lx on port %u",
+    bits = functionBitCount(mask);
+    if (bits > 2u) {
+        return fail(err, errLen,
+                    "Invalid mask 0x%lx on port %u: more than two functions",
                     (unsigned long)mask, (unsigned)port);
+    }
+    if (bits > 1u) {
+        bool mspShare = (mask & SERIAL_FUNCTION_MSP) != 0u &&
+                        (mask & SERIAL_FUNCTION_SHARABLE_WITH_MSP_MASK) != 0u;
+        bool rxShare =
+            (mask & SERIAL_FUNCTION_RX_SERIAL) != 0u &&
+            (mask & SERIAL_FUNCTION_TELEMETRY_SHAREABLE_MASK) != 0u;
+        /* Project extension, not an iNav sharing rule: a full-duplex receiver
+         * port may also carry the SBUS servo output. */
+        bool sbusOutputShare =
+            (mask & SERIAL_FUNCTION_RX_SERIAL) != 0u &&
+            (mask & SERIAL_FUNCTION_SERVO_SERIAL) != 0u;
+
+        if (!mspShare && !rxShare && !sbusOutputShare) {
+            return fail(err, errLen,
+                        "Invalid mask 0x%lx on port %u: disallowed sharing",
+                        (unsigned long)mask, (unsigned)port);
+        }
     }
     return true;
 }
@@ -360,33 +591,57 @@ static bool validateSerialConfig(const serialConfig_t *candidate, char *err,
 {
     portFunction_t functions[PORT_CONFIG_PORT_COUNT];
 
-    for (uint8_t i = 0; i < PORT_CONFIG_PORT_COUNT; ++i) {
-        const serialPortConfig_t *row = &candidate->portConfigs[i];
-        portFunction_t fn;
+    memset(functions, 0, sizeof(functions));
 
-        if (!maskAllowed(row->functionMask, err, errLen, i)) {
-            return false;
-        }
-        if (!portFunctionFromMask(row->functionMask, &fn)) {
-            return fail(err, errLen, "Invalid/unknown mask 0x%lx on port %u",
-                        (unsigned long)row->functionMask, (unsigned)i);
-        }
-        functions[i] = fn;
+    for (uint8_t row = 0; row < SERIAL_CONFIG_ROW_COUNT; ++row) {
+        const serialPortConfig_t *config = &candidate->portConfigs[row];
 
         for (uint8_t slot = 0; slot < SERIAL_BAUD_SLOT_COUNT; ++slot) {
-            if (row->baudIndex[slot] >= SERIAL_BAUD_COUNT) {
+            if (config->baudIndex[slot] >= SERIAL_BAUD_COUNT) {
                 return fail(err, errLen, "Invalid baud index %u on port %u",
-                            (unsigned)row->baudIndex[slot], (unsigned)i);
+                            (unsigned)config->baudIndex[slot], (unsigned)row);
             }
         }
     }
 
-#if PORT_CFG_LP_MSP
-    if (functions[3] != PORT_FUNCTION_MSP ||
-        (candidate->portConfigs[3].functionMask & ~SERIAL_FUNCTION_MSP) != 0u) {
-        return fail(err, errLen, "Port 3 is fixed by the TARGET");
+    if (!vcpRowIsFixed(&candidate->portConfigs[SERIAL_ROW_USB_VCP])) {
+        return fail(err, errLen, "USB VCP row 0 is fixed (MSP, 115200)");
     }
-#endif
+
+    for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
+        int row = serialPortToRow(port);
+        const serialPortConfig_t *config;
+        portFunction_t fn;
+
+        if (row < 0) {
+            functions[port] = PORT_FUNCTION_NONE;
+            continue;
+        }
+        config = &candidate->portConfigs[row];
+        if (!portConfigMaskAllowed(config->functionMask, err, errLen, port)) {
+            return false;
+        }
+        if (!portFunctionFromMask(config->functionMask, &fn)) {
+            return fail(err, errLen, "Invalid/unknown mask 0x%lx on port %u",
+                        (unsigned long)config->functionMask, (unsigned)port);
+        }
+        functions[port] = fn;
+    }
+
+    uint8_t mspPortCount = 0;
+
+    for (uint8_t row = 0; row < SERIAL_CONFIG_ROW_COUNT; ++row) {
+        if ((candidate->portConfigs[row].functionMask &
+             SERIAL_FUNCTION_MSP) != 0u) {
+            ++mspPortCount;
+        }
+    }
+    if (mspPortCount == 0u || mspPortCount > SERIAL_MAX_MSP_PORT_COUNT) {
+        return fail(err, errLen,
+                    "Serial configuration needs 1..%u MSP ports, found %u",
+                    (unsigned)SERIAL_MAX_MSP_PORT_COUNT,
+                    (unsigned)mspPortCount);
+    }
 
     int32_t provider = (int32_t)PORT_CFG_SERIALRX_PROVIDER;
     (void)paramGet("serialrx_provider", &provider);
@@ -394,36 +649,48 @@ static bool validateSerialConfig(const serialConfig_t *candidate, char *err,
         return fail(err, errLen, "Invalid provider %ld", (long)provider);
     }
 
-    int rxPort = -1;
-    for (uint8_t i = 0; i < PORT_CONFIG_PORT_COUNT; ++i) {
-        if (functions[i] == PORT_FUNCTION_SERIAL_RX) {
-            if (rxPort < 0) {
-                rxPort = (int)i;
-            }
-        }
-    }
-    (void)rxPort;
-
     if ((portProvider_t)provider == PORT_PROVIDER_SBUS &&
         !(PORT_CFG_INVERT_SUPPORTED != 0)) {
         return fail(err, errLen, "SBUS requires RX inversion, unsupported");
     }
 
-    for (uint8_t i = 0; i < PORT_CONFIG_RUNTIME_PORT_COUNT; ++i) {
-        for (uint8_t j = (uint8_t)(i + 1u);
-             j < PORT_CONFIG_RUNTIME_PORT_COUNT; ++j) {
-            if (functions[i] != functions[j]) {
+    for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
+        int row = serialPortToRow(port);
+        uint32_t mask;
+        portProvider_t resolvedProvider;
+        serialCommMode_t commMode;
+
+        if (row < 0) {
+            continue;
+        }
+        mask = candidate->portConfigs[row].functionMask;
+        resolvedProvider =
+            portConfigMaskProvider(mask, (portProvider_t)provider);
+        if (!portConfigCommMode(mask, resolvedProvider, &commMode, err,
+                                errLen)) {
+            return false;
+        }
+    }
+
+    for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
+        if (serialPortToRow(port) < 0) {
+            continue;
+        }
+        for (uint8_t other = (uint8_t)(port + 1u);
+             other < PORT_CONFIG_PORT_COUNT; ++other) {
+            if (serialPortToRow(other) < 0 ||
+                functions[port] != functions[other]) {
                 continue;
             }
-            if (duplicateIsAllowed(i, j, functions[i])) {
+            if (duplicateIsAllowed(port, other, functions[port])) {
                 continue;
             }
-            if (functions[i] == PORT_FUNCTION_NONE) {
+            if (functions[port] == PORT_FUNCTION_NONE) {
                 continue;
             }
             return fail(err, errLen, "Duplicate %s on ports %u and %u",
-                        portFunctionName(functions[i]), (unsigned)i,
-                        (unsigned)j);
+                        portFunctionName(functions[port]), (unsigned)port,
+                        (unsigned)other);
         }
     }
 
@@ -432,29 +699,52 @@ static bool validateSerialConfig(const serialConfig_t *candidate, char *err,
 
 static void syncLegacyMirrors(void)
 {
-    for (uint8_t i = 0; i < PORT_CONFIG_RUNTIME_PORT_COUNT; ++i) {
+    for (uint8_t i = 0; i < LEGACY_MIRROR_COUNT; ++i) {
+        const legacyMirror_t *mirror = &s_legacyMirrors[i];
+        int row = serialPortToRow(mirror->port);
         portFunction_t fn;
         portProvider_t provider;
+        int32_t baud;
 
-        (void)portFunctionFromMask(serialConfig.portConfigs[i].functionMask,
+        if (row < 0) {
+            continue;
+        }
+        (void)portFunctionFromMask(serialConfig.portConfigs[row].functionMask,
                                    &fn);
         provider = providerForFunction(
             fn, (portProvider_t)readParam("serialrx_provider",
                                           PORT_CFG_SERIALRX_PROVIDER));
-        (void)paramSet(s_functionParams[i], (int32_t)fn, NULL);
-        (void)paramSet(s_baudParams[i],
-                       (int32_t)effectiveBaud(i, fn, provider), NULL);
+        baud = (int32_t)effectiveBaud(mirror->port, fn, provider);
+        (void)paramSet(mirror->function, (int32_t)fn, NULL);
+        (void)paramSet(mirror->baud, baud, NULL);
+        if (mirror->port == 3u) {
+            (void)paramSet(s_lpAliasFunctionParam, (int32_t)fn, NULL);
+            (void)paramSet(s_lpAliasBaudParam, baud, NULL);
+        }
     }
 }
 
 static bool commit(const serialConfig_t *candidate, char *err, size_t errLen)
 {
+    serialConfig_t next;
+
     if (!validateSerialConfig(candidate, err, errLen)) {
         return false;
     }
-    serialConfig = *candidate;
+    next = *candidate;
+    next.serialRxProvider = configuredProvider();
+    if (!refreshPinPlan(&next, err, errLen)) {
+        return false;
+    }
+    serialConfig = next;
     s_initialized = true;
     syncLegacyMirrors();
+    /* Runtime rebind: the integration callback closes/reopens only the ports
+     * whose function or baud changed.  Boot-time storage load bypasses this;
+     * the caller opens the ports after loading. */
+    if (s_runtimeApply != NULL) {
+        s_runtimeApply(&serialConfig);
+    }
     /* A committed serial configuration may hand pins back to PWM (or take
      * them away).  The output layer refuses the remap while armed. */
     if (rcOutputReconfigurePwm != NULL) {
@@ -468,24 +758,21 @@ bool portConfigApplyPort(uint8_t port, uint32_t functionMask,
                          char *err, size_t errLen)
 {
     serialConfig_t candidate;
+    int row;
 
     ensureInitialized();
-    if (port >= PORT_CONFIG_PORT_COUNT) {
+    row = port < PORT_CONFIG_PORT_COUNT ? serialPortToRow(port) : -1;
+    if (row < 0) {
         return fail(err, errLen, "Invalid port ID %u", (unsigned)port);
     }
-    if (port >= PORT_CONFIG_RUNTIME_PORT_COUNT) {
-        return fail(err, errLen, "Port %u is fixed by the TARGET",
-                    (unsigned)port);
-    }
-    if ((functionMask & ~SERIAL_FUNCTION_KNOWN_MASK) != 0u) {
-        return fail(err, errLen, "Invalid/unknown mask 0x%lx on port %u",
-                    (unsigned long)functionMask, (unsigned)port);
+    if (!portConfigMaskAllowed(functionMask, err, errLen, port)) {
+        return false;
     }
 
     candidate = serialConfig;
-    candidate.portConfigs[port].functionMask = functionMask;
+    candidate.portConfigs[row].functionMask = functionMask;
     if (baudIndex != NULL) {
-        memcpy(candidate.portConfigs[port].baudIndex, baudIndex,
+        memcpy(candidate.portConfigs[row].baudIndex, baudIndex,
                SERIAL_BAUD_SLOT_COUNT);
     }
     return commit(&candidate, err, errLen);
@@ -525,33 +812,40 @@ void portConfigLoadFromLegacyParams(void)
     serialConfig_t candidate;
 
     memset(&candidate, 0, sizeof(candidate));
-    for (uint8_t i = 0; i < PORT_CONFIG_PORT_COUNT; ++i) {
-        portFunction_t fn = PORT_FUNCTION_NONE;
-        int32_t baud = 0;
+    candidate.serialRxProvider = configuredProvider();
+    setVcpRowDefault(&candidate.portConfigs[SERIAL_ROW_USB_VCP]);
 
-        if (i < PORT_CONFIG_RUNTIME_PORT_COUNT) {
-            fn = (portFunction_t)readParam(s_functionParams[i],
-                                           PORT_FUNCTION_NONE);
-            baud = readParam(s_baudParams[i], 0);
+    for (uint8_t i = 0; i < LEGACY_MIRROR_COUNT; ++i) {
+        const legacyMirror_t *mirror = &s_legacyMirrors[i];
+        int row = serialPortToRow(mirror->port);
+        portFunction_t fn;
+        int32_t baud;
+
+        if (row < 0) {
+            continue;
+        }
+        if (mirror->port == 3u) {
+            fn = (portFunction_t)readParam(s_lpAliasFunctionParam,
+                                           PORT_CFG_PORT3_FUNCTION);
+            baud = readParam(s_lpAliasBaudParam, PORT_CFG_PORT3_BAUD);
         } else {
-            fn = PORT_CFG_PORT3_FUNCTION;
-            baud = (int32_t)PORT_CFG_PORT3_BAUD;
+            fn = (portFunction_t)readParam(mirror->function,
+                                           PORT_FUNCTION_NONE);
+            baud = readParam(mirror->baud, 0);
         }
         if ((uint32_t)fn >= (uint32_t)PORT_FUNCTION_COUNT) {
             fn = PORT_FUNCTION_NONE;
         }
-        candidate.portConfigs[i].functionMask = portFunctionMask(fn);
+        candidate.portConfigs[row].functionMask = portFunctionMask(fn);
         /* A provider-fixed baud (CRSF/SBUS) is not in the iNav table; the
          * provider rate is restored by portConfigResolve(). */
-        slotForBaud(&candidate.portConfigs[i], fn, (uint32_t)baud);
+        slotForBaud(&candidate.portConfigs[row], fn, (uint32_t)baud);
     }
 
-#if PORT_CFG_LP_MSP
-    candidate.portConfigs[3].functionMask = SERIAL_FUNCTION_MSP;
-#endif
     serialConfig = candidate;
     s_initialized = true;
     syncLegacyMirrors();
+    (void)refreshPinPlan(&serialConfig, NULL, 0);
 }
 
 void portConfigDefaults(portConfig_t *out)
@@ -588,7 +882,11 @@ void portConfigDefaults(portConfig_t *out)
         out->ports[i].rxInvert =
             functions[i] == PORT_FUNCTION_SERIAL_RX &&
             providers[i] == PORT_PROVIDER_SBUS;
+        out->ports[i].txInvert =
+            (out->ports[i].functionMask & SERIAL_FUNCTION_SERVO_SERIAL) != 0u;
         out->ports[i].invertSupported = PORT_CFG_INVERT_SUPPORTED != 0;
+        (void)portConfigCommMode(out->ports[i].functionMask, providers[i],
+                                 &out->ports[i].commMode, NULL, 0);
     }
     out->serialRxProvider = PORT_CFG_SERIALRX_PROVIDER;
     out->serialRxUart = PORT_CFG_SERIALRX_UART;
@@ -614,68 +912,86 @@ bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
     cfg.serialRxProvider = (portProvider_t)readParam(
         "serialrx_provider", PORT_CFG_SERIALRX_PROVIDER);
 
-    for (uint8_t i = 0; i < PORT_CONFIG_PORT_COUNT; ++i) {
+    for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
+        int row = serialPortToRow(port);
         portFunction_t fn = PORT_FUNCTION_NONE;
         portProvider_t provider;
+        uint32_t functionMask = 0;
 
-        (void)portFunctionFromMask(serialConfig.portConfigs[i].functionMask,
-                                   &fn);
-        provider = providerForFunction(fn, cfg.serialRxProvider);
-        cfg.ports[i].function = fn;
-        cfg.ports[i].functionMask = serialConfig.portConfigs[i].functionMask;
-        cfg.ports[i].provider = provider;
-        cfg.ports[i].baud = effectiveBaud(i, fn, provider);
-        cfg.ports[i].invertSupported = PORT_CFG_INVERT_SUPPORTED != 0;
-        cfg.ports[i].rxInvert =
+        if (row >= 0) {
+            functionMask = serialConfig.portConfigs[row].functionMask;
+            (void)portFunctionFromMask(functionMask, &fn);
+        }
+        provider = portConfigMaskProvider(functionMask, cfg.serialRxProvider);
+        cfg.ports[port].function = fn;
+        cfg.ports[port].functionMask = functionMask;
+        cfg.ports[port].provider = provider;
+        cfg.ports[port].baud = effectiveBaud(port, fn, provider);
+        cfg.ports[port].invertSupported = PORT_CFG_INVERT_SUPPORTED != 0;
+        cfg.ports[port].rxInvert =
             fn == PORT_FUNCTION_SERIAL_RX && provider == PORT_PROVIDER_SBUS;
-        cfg.ports[i].txInvert = false;
+        cfg.ports[port].txInvert =
+            (functionMask & SERIAL_FUNCTION_SERVO_SERIAL) != 0u;
+        if (!portConfigCommMode(functionMask, provider,
+                                &cfg.ports[port].commMode, err, errLen)) {
+            return false;
+        }
         if (fn == PORT_FUNCTION_SERIAL_RX && rxPort < 0) {
-            rxPort = (int)i;
+            rxPort = (int)port;
         }
     }
 
     if (rxPort < 0) {
-        return fail(err, errLen, "No port is bound to SERIAL_RX");
+        /* iNav 8.0 accepts a serial table without an RX port; the receiver is
+         * simply unavailable until a port is assigned.  Rx init is skipped. */
+        cfg.serialRxUart = (uint8_t)PORT_CONFIG_PORT_COUNT;
+        cfg.serialRxInvert = false;
+    } else {
+        cfg.serialRxUart = (uint8_t)rxPort;
+        cfg.serialRxInvert =
+            cfg.ports[rxPort].rxInvert && cfg.ports[rxPort].invertSupported;
     }
-    cfg.serialRxUart = (uint8_t)rxPort;
-    cfg.serialRxInvert =
-        cfg.ports[rxPort].rxInvert && cfg.ports[rxPort].invertSupported;
 
     *out = cfg;
     return true;
 }
 
-bool portConfigDescribe(const portConfig_t *cfg, uint8_t port, char *out,
+bool portConfigDescribe(const portConfig_t *cfg, uint8_t row, char *out,
                         size_t outLen)
 {
     int n;
 
     if (cfg == NULL || out == NULL || outLen == 0 ||
-        port >= PORT_CONFIG_PORT_COUNT) {
+        row >= SERIAL_CONFIG_ROW_COUNT) {
         return false;
     }
 
     ensureInitialized();
-    const serialPortConfig_t *row = &serialConfig.portConfigs[port];
+    const serialPortConfig_t *config = &serialConfig.portConfigs[row];
 
-    n = snprintf(out, outLen, "%u 0x%lx %lu %lu %lu %lu", (unsigned)port,
-                 (unsigned long)row->functionMask,
+    n = snprintf(out, outLen, "%u 0x%lx %lu %lu %lu %lu", (unsigned)row,
+                 (unsigned long)config->functionMask,
                  (unsigned long)serialBaudRate(
-                     row->baudIndex[SERIAL_BAUD_SLOT_MSP]),
+                     config->baudIndex[SERIAL_BAUD_SLOT_MSP]),
                  (unsigned long)serialBaudRate(
-                     row->baudIndex[SERIAL_BAUD_SLOT_GPS]),
+                     config->baudIndex[SERIAL_BAUD_SLOT_GPS]),
                  (unsigned long)serialBaudRate(
-                     row->baudIndex[SERIAL_BAUD_SLOT_TELEMETRY]),
+                     config->baudIndex[SERIAL_BAUD_SLOT_TELEMETRY]),
                  (unsigned long)serialBaudRate(
-                     row->baudIndex[SERIAL_BAUD_SLOT_PERIPHERAL]));
+                     config->baudIndex[SERIAL_BAUD_SLOT_PERIPHERAL]));
     return n > 0 && (size_t)n < outLen;
 }
 
 size_t portConfigStorageSize(void)
 {
-    return (size_t)PORT_CONFIG_PORT_COUNT * 8u;
+    return (size_t)SERIAL_CONFIG_ROW_COUNT * 8u;
 }
 
+/*
+ * The 32-byte persisted block keeps its historical physical slot order:
+ * slot 0 = HP UART0, slot 1 = HP UART1, slot 2 = reserved (absent HP UART2),
+ * slot 3 = LP UART.  The USB VCP row is not persisted because it is fixed.
+ */
 size_t portConfigStorageBlob(uint8_t *out, size_t capacity)
 {
     size_t needed = portConfigStorageSize();
@@ -684,15 +1000,21 @@ size_t portConfigStorageBlob(uint8_t *out, size_t capacity)
         return 0;
     }
     ensureInitialized();
-    for (uint8_t i = 0; i < PORT_CONFIG_PORT_COUNT; ++i) {
-        const serialPortConfig_t *row = &serialConfig.portConfigs[i];
-        uint8_t *p = &out[(size_t)i * 8u];
+    for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
+        uint8_t *p = &out[(size_t)port * 8u];
+        int row = serialPortToRow(port);
+        const serialPortConfig_t *config;
 
-        p[0] = (uint8_t)(row->functionMask & 0xFFu);
-        p[1] = (uint8_t)((row->functionMask >> 8) & 0xFFu);
-        p[2] = (uint8_t)((row->functionMask >> 16) & 0xFFu);
-        p[3] = (uint8_t)((row->functionMask >> 24) & 0xFFu);
-        memcpy(&p[4], row->baudIndex, SERIAL_BAUD_SLOT_COUNT);
+        memset(p, 0, 8u);
+        if (row < 0) {
+            continue;
+        }
+        config = &serialConfig.portConfigs[row];
+        p[0] = (uint8_t)(config->functionMask & 0xFFu);
+        p[1] = (uint8_t)((config->functionMask >> 8) & 0xFFu);
+        p[2] = (uint8_t)((config->functionMask >> 16) & 0xFFu);
+        p[3] = (uint8_t)((config->functionMask >> 24) & 0xFFu);
+        memcpy(&p[4], config->baudIndex, SERIAL_BAUD_SLOT_COUNT);
     }
     return needed;
 }
@@ -708,13 +1030,19 @@ bool portConfigStorageLoad(const uint8_t *in, size_t length)
     }
 
     memset(&candidate, 0, sizeof(candidate));
-    for (uint8_t i = 0; i < PORT_CONFIG_PORT_COUNT; ++i) {
-        const uint8_t *p = &in[(size_t)i * 8u];
+    candidate.serialRxProvider = configuredProvider();
+    setVcpRowDefault(&candidate.portConfigs[SERIAL_ROW_USB_VCP]);
+    for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
+        const uint8_t *p = &in[(size_t)port * 8u];
+        int row = serialPortToRow(port);
 
-        candidate.portConfigs[i].functionMask =
+        if (row < 0) {
+            continue;
+        }
+        candidate.portConfigs[row].functionMask =
             (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
             ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-        memcpy(candidate.portConfigs[i].baudIndex, &p[4],
+        memcpy(candidate.portConfigs[row].baudIndex, &p[4],
                SERIAL_BAUD_SLOT_COUNT);
     }
 
@@ -726,6 +1054,7 @@ bool portConfigStorageLoad(const uint8_t *in, size_t length)
     serialConfig = candidate;
     s_initialized = true;
     syncLegacyMirrors();
+    (void)refreshPinPlan(&serialConfig, NULL, 0);
     return true;
 }
 
@@ -940,8 +1269,13 @@ void pinResourceCaptureUsage(pinResourceUsage_t *usage)
         return;
     }
     memset(usage, 0, sizeof(*usage));
-    for (uint8_t i = 0; i < PORT_CONFIG_PORT_COUNT; ++i) {
-        usage->uartFunctionMask[i] = serialConfig.portConfigs[i].functionMask;
+    for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
+        int row = serialPortToRow(port);
+
+        if (row >= 0) {
+            usage->uartFunctionMask[port] =
+                serialConfig.portConfigs[row].functionMask;
+        }
     }
     usage->ledStripEnabled = paramBoolOr("feature_led_strip", true);
     usage->statusLedEnabled = paramBoolOr("feature_status_led", true);

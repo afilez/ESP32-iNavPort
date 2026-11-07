@@ -1,17 +1,23 @@
 #include "crsf_telem.h"
 
 #include "protocol/crsf/crsf_protocol.h"
+#include "uart/serial_port.h"
 
 #define CRSF_ATTITUDE_PAYLOAD_SIZE 6
 #define CRSF_GPS_PAYLOAD_SIZE      15
 #define CRSF_RAD10000_PER_DECIDEG  1745329252LL
 #define CRSF_RAD10000_SCALE        100000000LL
+/* portConfigResolve() fixes the CRSF receiver rate at 420000; the runtime
+ * lookup uses it to avoid emitting CRSF frames on an IBUS/SBUS receiver. */
+#define CRSF_RUNTIME_BAUD          420000u
 
 static crsfTelemWriteFn s_write;
 static uint32_t s_lastMs;
 static bool s_haveLast;
 static bool s_initialized;
 static uint8_t s_scheduleIndex;
+static uint8_t s_portIdentifier;
+static bool s_portPinned;
 
 /* iNav crsf.c:410-422, 503-521: one slot per registered frame type, sent in
  * turn at CRSF_TELEMETRY_PERIOD_MS / count. */
@@ -125,17 +131,73 @@ int crsfBuildPositionFrame(const gnssFix_t *fix, uint8_t *buf, int bufSize)
                           payload, sizeof(payload), buf, (size_t)bufSize);
 }
 
+static uint8_t runtimeReceiverIdentifier(void)
+{
+    serialPortUsage_t *usage =
+        serialFindFirstByFunction(PORT_FUNCTION_SERIAL_RX);
+
+    while (usage != NULL) {
+        if (usage->baud == CRSF_RUNTIME_BAUD) {
+            return usage->identifier;
+        }
+        usage = serialFindNextByFunction(PORT_FUNCTION_SERIAL_RX,
+                                         usage->identifier);
+    }
+    return (uint8_t)SERIAL_PORT_NONE;
+}
+
+static uint8_t writeIdentifier(void)
+{
+    uint8_t port;
+
+    if (s_portPinned) {
+        return s_portIdentifier;
+    }
+    if (s_portIdentifier != (uint8_t)SERIAL_PORT_NONE) {
+        return s_portIdentifier;
+    }
+
+    port = runtimeReceiverIdentifier();
+    if (port != (uint8_t)SERIAL_PORT_NONE) {
+        s_portIdentifier = port;
+    }
+    return port;
+}
+
+static void writeFrame(const uint8_t *frame, int len)
+{
+    uint8_t port = writeIdentifier();
+
+    if (port != (uint8_t)SERIAL_PORT_NONE) {
+        (void)serialWrite(port, frame, len);
+        return;
+    }
+    if (s_write != NULL) {
+        (void)s_write(frame, len);
+    }
+}
+
 bool crsfTelemInit(crsfTelemWriteFn write)
 {
-    if (write == NULL) {
-        return false;
-    }
+    bool hasRuntime = runtimeReceiverIdentifier() != (uint8_t)SERIAL_PORT_NONE;
 
     s_write = write;
     s_lastMs = 0;
     s_haveLast = false;
     s_scheduleIndex = 0;
-    s_initialized = true;
+    s_portIdentifier = (uint8_t)SERIAL_PORT_NONE;
+    s_portPinned = false;
+    s_initialized = write != NULL || hasRuntime;
+    return s_initialized;
+}
+
+bool crsfTelemBindPort(uint8_t identifier)
+{
+    if (serialFindUsage(identifier) == NULL) {
+        return false;
+    }
+    s_portIdentifier = identifier;
+    s_portPinned = true;
     return true;
 }
 
@@ -173,6 +235,6 @@ void crsfTelemProcess(uint32_t nowMs, const attitudeSnapshot_t *att,
     s_scheduleIndex = (uint8_t)((s_scheduleIndex + 1U) % CRSF_SCHEDULE_COUNT);
 
     if (len > 0) {
-        (void)s_write(frame, (int)len);
+        writeFrame(frame, len);
     }
 }

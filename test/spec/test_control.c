@@ -10,6 +10,7 @@
  * Contract: docs/fc/components/o5-control-service.md section 7.
  */
 #include "pwm/output_slot.h"
+#include "pwm/pwm_output.h"
 #include "unity.h"
 
 #include <stdint.h>
@@ -21,6 +22,7 @@
 #include "control/control.h"
 #include "control/mixer.h"
 #include "fc/controlrate_profile.h"
+#include "fc/hil.h"
 #include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
 #include "fake_clock.h"
@@ -179,6 +181,7 @@ void setUp(void)
     }
     fakeClockReset(1000U);
     fakeRxReset();
+    hilInit();
     memset(&s_imuSample, 0, sizeof(s_imuSample));
     s_imuSample.timestampMs = fakeClockNowMs();
     s_imuSampleValid = true;
@@ -537,8 +540,8 @@ static void test_stab_without_attitude_falls_back_to_manual(void)
     TEST_ASSERT_EQUAL_UINT16(1000, pulseUs(FC_ROLL_INDEX));
 }
 
-/* Invalid RC in STAB falls back to MANUAL and requests failsafe. */
-static void test_invalid_rc_falls_back_to_manual(void)
+/* Invalid RC is reported by O4; the control service only consumes the verdict. */
+static void test_invalid_rc_is_reported_by_o4(void)
 {
     rcChannels_t channels;
     failsafeVerdict_t verdict;
@@ -550,17 +553,25 @@ static void test_invalid_rc_falls_back_to_manual(void)
 
     controlSetMode(OUTPUT_MODE_STAB);
     channels.valid = false;
+    verdict.request.rcLost = true;
+    verdict.state = FAILSAFE_STATE_LINK_LOST;
     processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
 
-    TEST_ASSERT_EQUAL_INT(OUTPUT_MODE_MANUAL, controlGetMode());
-    assertFailsafePulses();
     TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertFailsafePulses();
+    TEST_ASSERT_EQUAL_INT(OUTPUT_MODE_STAB, controlGetMode());
 
-    /* A fresh frame does not silently restore STAB. */
+    /* O4 OK plus a fresh frame still needs an ARM low->high cycle. */
+    makeInactiveVerdict(&verdict);
     channels.valid = true;
     channels.lastUpdateMs = fakeClockNowMs();
+    channels.us[4] = 1000;
     processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
-    TEST_ASSERT_EQUAL_INT(OUTPUT_MODE_MANUAL, controlGetMode());
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+
+    channels.us[4] = 2000;
+    processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
 }
 
 /* A latched failsafe verdict overrides a healthy STAB loop. */
@@ -902,6 +913,101 @@ static void test_stale_imu_falls_back_to_manual(void)
     TEST_ASSERT_EQUAL_UINT16(FC_FAILSAFE_US, pulseUs(FC_ROLL_INDEX));
 }
 
+/* HIL accepts a 25 ms frame while the hardware gate stays at 20 ms. */
+static void test_hil_imu_25ms_stays_fresh(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+    attitudeSnapshot_t attitude;
+    controlPidDebug_t dbg;
+
+    makeChannels(&channels, 1000, 1000);
+    makeInactiveVerdict(&verdict);
+    makeLevelAttitude(&attitude);
+    armManual(&channels, &verdict);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+
+    hilSetActive(true);
+    s_imuSample.timestampMs = fakeClockNowMs() - 25U;
+    controlSetMode(OUTPUT_MODE_STAB);
+    processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+    TEST_ASSERT_TRUE(controlGetPidDebug(&dbg));
+    TEST_ASSERT_TRUE(dbg.valid);
+
+    hilSetActive(false);
+    s_imuSample.timestampMs = fakeClockNowMs() - 25U;
+    processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+    (void)controlGetPidDebug(&dbg);
+    TEST_ASSERT_FALSE(dbg.valid);
+}
+
+static void test_hil_forces_disarm_and_rearm_latch(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+
+    makeChannels(&channels, 1000, 1000);
+    makeInactiveVerdict(&verdict);
+    armManual(&channels, &verdict);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+
+    hilSetActive(true);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_TRUE(rcOutputRearmRequired());
+
+    hilSetActive(false);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_TRUE(rcOutputRearmRequired());
+}
+
+static void test_hil_timeout_disarms_and_keeps_rearm_latch(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+
+    makeChannels(&channels, 1000, 1000);
+    makeInactiveVerdict(&verdict);
+    armManual(&channels, &verdict);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+
+    hilSetActive(true);
+    fakeClockAdvanceMs(HIL_TIMEOUT_MS + 1U);
+    hilTick(fakeClockNowMs());
+
+    TEST_ASSERT_FALSE(hilIsActive());
+    TEST_ASSERT_EQUAL_UINT32(1U, hilTimeoutCount());
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_TRUE(rcOutputRearmRequired());
+}
+
+static void test_hil_suppresses_motor_and_servo_writes(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+    uint16_t pulses[8];
+    uint8_t count;
+
+    makeChannels(&channels, 1000, 1000);
+    makeInactiveVerdict(&verdict);
+    outputSlotTestSetDomain(4, OUTPUT_DOMAIN_MOTOR);
+    hilSetActive(true);
+
+    mockPwmResetPulseWrites();
+    pwmOutputSetSlotUs(4, 1200);
+    count = pwmOutputGetPulses(pulses, 8);
+    TEST_ASSERT_GREATER_THAN(4, count);
+    TEST_ASSERT_EQUAL_UINT16(1200, pulses[4]);
+    TEST_ASSERT_EQUAL_INT(0, mockPwmPulseWrites());
+
+    processControl(&channels, NULL, &verdict, CONTROL_DT_US);
+    TEST_ASSERT_EQUAL_INT(0, mockPwmPulseWrites());
+
+    hilSetActive(false);
+    mockPwmResetPulseWrites();
+    pwmOutputSetSlotUs(4, 1300);
+    TEST_ASSERT_EQUAL_INT(1, mockPwmPulseWrites());
+}
+
 /* A written bank is exactly the bank the control service reports back. */
 static void test_pid_bank_round_trips_live_axes(void)
 {
@@ -1207,9 +1313,12 @@ static void test_stab_short_frame_does_not_read_sticks(void)
     TEST_ASSERT_TRUE(pulseUs(FC_ROLL_INDEX) > FC_FAILSAFE_US);
 
     channels.count = 3;
+    /* O4 maps a frame shorter than four channels to rcLost. */
+    verdict.request.rcLost = true;
+    verdict.state = FAILSAFE_STATE_LINK_LOST;
     processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
-    TEST_ASSERT_EQUAL_INT(OUTPUT_MODE_MANUAL, controlGetMode());
     assertFailsafePulses();
+    TEST_ASSERT_EQUAL_INT(OUTPUT_MODE_STAB, controlGetMode());
 }
 
 /*
@@ -1624,7 +1733,7 @@ int main(void)
     RUN_TEST(test_invalid_attitude_resets_stab_state);
     RUN_TEST(test_failsafe_clears_pid_state);
     RUN_TEST(test_stab_without_attitude_falls_back_to_manual);
-    RUN_TEST(test_invalid_rc_falls_back_to_manual);
+    RUN_TEST(test_invalid_rc_is_reported_by_o4);
     RUN_TEST(test_failsafe_verdict_overrides_stab);
     RUN_TEST(test_mode_change_resets_integrators);
     RUN_TEST(test_arming_transition_resets_integrators);
@@ -1637,6 +1746,10 @@ int main(void)
     RUN_TEST(test_failsafe_overrides_nav);
     RUN_TEST(test_stab_rate_comes_from_gyro);
     RUN_TEST(test_stale_imu_falls_back_to_manual);
+    RUN_TEST(test_hil_imu_25ms_stays_fresh);
+    RUN_TEST(test_hil_forces_disarm_and_rearm_latch);
+    RUN_TEST(test_hil_timeout_disarms_and_keeps_rearm_latch);
+    RUN_TEST(test_hil_suppresses_motor_and_servo_writes);
     RUN_TEST(test_pid_bank_round_trips_live_axes);
     RUN_TEST(test_pid_bank_ignores_unimplemented_axes);
     RUN_TEST(test_pid_bank_gains_drive_control_output);

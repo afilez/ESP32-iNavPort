@@ -3,18 +3,29 @@
  *
  * Contract: docs/fc/components/n1-nmea-parser.md section 7.
  * Drives the parser both directly (gnssFeedBytes) and through the H4
- * transport (uartReadGNSS/gnssProcess) with the existing fake UART clock.
+ * transport (uartReadGNSS/gnssProcess) with the runtime serial usage table.
  */
 
 #include "unity.h"
 
 #include "fake_uart.h"
+#include "mock_serial_platform.h"
 #include "nav/gnss_uart.h"
 #include "nav/nmea.h"
+#include "uart/serial_port.h"
 
 #include <string.h>
 
 #define SENTENCE_CAP 192U
+#define GNSS_TEST_PORT 2u
+
+static uartFrameFormat_t frame8n1(void)
+{
+    uartFrameFormat_t frame = { HAL_UART_DATA_BITS_8, HAL_UART_PARITY_NONE,
+                                HAL_UART_STOP_BITS_1 };
+
+    return frame;
+}
 
 static uint8_t sentenceChecksum(const char *body)
 {
@@ -114,8 +125,12 @@ static void assertFix(const char *body, int32_t latE7, int32_t lonE7,
 void setUp(void)
 {
     fakeUartReset();
+    serialInit();
+    mockSerialPlatformReset();
     fakeClockSetMs(1000U);
     fakeClockSetUs(1000000U);
+    TEST_ASSERT_TRUE(serialOpen(GNSS_TEST_PORT, PORT_FUNCTION_GNSS, 9600u,
+                                frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
     TEST_ASSERT_TRUE(gnssUartInit(true));
     TEST_ASSERT_TRUE(gnssInit());
 }
@@ -447,8 +462,8 @@ void test_gnss_process_drains_transport(void)
 
     buildSentence("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,",
                   0, true, sentence, sizeof(sentence));
-    fakeUartQueueRx(GNSS_UART_PORT, (const uint8_t *)sentence,
-                    (int)strlen(sentence));
+    mockSerialPlatformQueueRx(GNSS_TEST_PORT, (const uint8_t *)sentence,
+                              (int)strlen(sentence));
     gnssProcess();
     TEST_ASSERT_TRUE(gnssGetFix(&fix));
     TEST_ASSERT_TRUE(fix.valid);

@@ -5,11 +5,17 @@
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 
+/* Holds a complete 424-byte HIL reply plus framing so the non-blocking write
+ * can queue a frame in one atomic ring-buffer send. */
+#define HAL_CONSOLE_TX_BUFFER_SIZE 1024u
+
 static bool s_ready;
 
 bool halConsoleInit(void)
 {
     usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+
+    cfg.tx_buffer_size = HAL_CONSOLE_TX_BUFFER_SIZE;
     if (usb_serial_jtag_driver_install(&cfg) != ESP_OK) {
         return false;
     }
@@ -50,6 +56,19 @@ int halConsoleWrite(const uint8_t *buf, int len)
         written += n;
     }
     return written;
+}
+
+int halConsoleTryWrite(const uint8_t *buf, int len)
+{
+    if (buf == NULL || len <= 0 || !s_ready) {
+        return 0;
+    }
+    /*
+     * The IDF ring-buffer send is all-or-nothing when ticks_to_wait is 0: it
+     * either copies the whole frame or reports 0.  The TX buffer holds a full
+     * HIL reply, so the simulator path never stores a half frame.
+     */
+    return (int)usb_serial_jtag_write_bytes(buf, (size_t)len, 0);
 }
 
 uint32_t halConsoleResetReason(void)

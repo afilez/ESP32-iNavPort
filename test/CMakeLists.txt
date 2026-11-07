@@ -57,7 +57,7 @@ add_executable(sensor_converter_tests
 )
 
 target_link_libraries(sensor_converter_tests -lm)
-target_compile_definitions(sensor_converter_tests PRIVATE CONFIG_TARGET_BRG_C6_LP_MSP_CRSF2_PWM=1)
+target_compile_definitions(sensor_converter_tests PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME sensor_converter_tests COMMAND sensor_converter_tests)
 
 add_executable(msp_protocol_v2_tests
@@ -76,40 +76,22 @@ add_executable(msp_sensor_tests
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_link_libraries(msp_sensor_tests -lm)
-target_compile_definitions(msp_sensor_tests PRIVATE CONFIG_TARGET_BRG_C6_LP_MSP_0_IBUS=1)
+target_compile_definitions(msp_sensor_tests PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME msp_sensor_tests COMMAND msp_sensor_tests)
 
-add_executable(ibus_master_tests
-    spec/test_ibus_master.c
-    ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_master.c
+add_executable(msp_serial_tests
+    spec/test_msp_serial.c
+    spec/mocks/mock_msp_serial_platform.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_serial.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(ibus_master_tests PRIVATE TEST_MODE)
-target_link_libraries(ibus_master_tests -lm)
-target_compile_definitions(ibus_master_tests PRIVATE CONFIG_TARGET_BRG_C6_LP_MSP_CRSF_IBUS_PWM=1)
-add_test(NAME ibus_master_tests COMMAND ibus_master_tests)
-
-add_executable(ibus_slave_tests
-    spec/test_ibus_slave.c
-    spec/mocks/fake_uart.c
-    ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_slave.c
-    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
-target_compile_definitions(ibus_slave_tests PRIVATE TEST_MODE)
-target_link_libraries(ibus_slave_tests -lm)
-target_compile_definitions(ibus_slave_tests PRIVATE CONFIG_TARGET_BRG_C6_LP_MSP_IBUS2_PWM=1)
-add_test(NAME ibus_slave_tests COMMAND ibus_slave_tests)
-
-add_executable(ibus_esc_tests
-    spec/test_ibus_esc.c
-    spec/mocks/fake_uart.c
-    ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_esc.c
-    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
-target_compile_definitions(ibus_esc_tests PRIVATE TEST_MODE)
-target_link_libraries(ibus_esc_tests -lm)
-target_compile_definitions(ibus_esc_tests PRIVATE CONFIG_TARGET_BRG_C6_LP_MSP_IBUS2_PWM=1)
-add_test(NAME ibus_esc_tests COMMAND ibus_esc_tests)
+target_link_libraries(msp_serial_tests -lm)
+target_compile_definitions(msp_serial_tests PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
+add_test(NAME msp_serial_tests COMMAND msp_serial_tests)
 
 add_executable(sbus_parser_tests
     spec/test_sbus.c
@@ -118,6 +100,18 @@ add_executable(sbus_parser_tests
 )
 target_compile_options(sbus_parser_tests PRIVATE -Wall -Wextra -Werror)
 add_test(NAME sbus_parser_tests COMMAND sbus_parser_tests)
+
+add_executable(test_sbus_output
+    spec/test_sbus_output.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/sbus/sbus_output.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/sbus/sbus.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
+    ${CMAKE_SOURCE_DIR}/spec/mocks/mock_serial_platform.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_options(test_sbus_output PRIVATE -Wall -Wextra -Werror)
+target_compile_definitions(test_sbus_output PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
+add_test(NAME test_sbus_output COMMAND test_sbus_output)
 
 set(RX_SOURCES
     ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
@@ -131,30 +125,6 @@ set(RX_SOURCES
     ${CMAKE_SOURCE_DIR}/spec/mocks/mock_serial_platform.c
 )
 
-add_executable(rc_source_ibus_tests
-    spec/test_rc_source_ibus.c
-    spec/mocks/fake_uart.c
-    spec/fc_log_stub.c
-    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
-    ${RX_SOURCES}
-    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
-target_compile_definitions(rc_source_ibus_tests PRIVATE TEST_MODE CONFIG_TARGET_BRG_C6_LP_MSP_IBUS2_PWM=1)
-target_link_libraries(rc_source_ibus_tests -lm)
-add_test(NAME rc_source_ibus_tests COMMAND rc_source_ibus_tests)
-
-add_executable(rc_source_dispatch_tests
-    spec/test_rc_source_dispatch.c
-    spec/mocks/fake_uart.c
-    spec/fc_log_stub.c
-    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
-    ${RX_SOURCES}
-    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
-target_compile_definitions(rc_source_dispatch_tests PRIVATE TEST_MODE CONFIG_TARGET_BRG_C6_LP_MSP_IBUS2_PWM=1)
-target_link_libraries(rc_source_dispatch_tests -lm)
-add_test(NAME rc_source_dispatch_tests COMMAND rc_source_dispatch_tests)
-
 add_executable(test_rx
     spec/test_rx.c
     spec/mocks/fake_uart.c
@@ -163,7 +133,7 @@ add_executable(test_rx
     ${RX_SOURCES}
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_rx PRIVATE TEST_MODE CONFIG_TARGET_BRG_C6_LP_MSP_CRSF2_PWM=1)
+target_compile_definitions(test_rx PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_rx -lm)
 add_test(NAME test_rx COMMAND test_rx)
 
@@ -175,7 +145,7 @@ add_executable(test_rx_ibus
     ${RX_SOURCES}
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_rx_ibus PRIVATE TEST_MODE CONFIG_TARGET_BRG_C6_LP_MSP_CRSF2_PWM=1)
+target_compile_definitions(test_rx_ibus PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_rx_ibus -lm)
 add_test(NAME test_rx_ibus COMMAND test_rx_ibus)
 
@@ -187,30 +157,9 @@ add_executable(test_rx_sbus
     ${RX_SOURCES}
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_rx_sbus PRIVATE TEST_MODE CONFIG_TARGET_BRG_C6_LP_MSP_CRSF2_PWM=1)
+target_compile_definitions(test_rx_sbus PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_rx_sbus -lm)
 add_test(NAME test_rx_sbus COMMAND test_rx_sbus)
-
-add_executable(ibus_dual_endpoint_tests
-    spec/test_ibus_dual_endpoint.c
-    spec/mocks/fake_uart.c
-    spec/fc_log_stub.c
-    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
-    ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_esc.c
-    ${CMAKE_SOURCE_DIR}/../main/bridge/ibus_telemetry.c
-    ${RX_SOURCES}
-    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
-    ${CMAKE_SOURCE_DIR}/../main/config/param.c
-    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
-    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
-    ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
-    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
-    ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
-    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
-target_compile_definitions(ibus_dual_endpoint_tests PRIVATE CONFIG_TARGET_BRG_C6_LP_MSP_IBUS2_PWM=1)
-target_link_libraries(ibus_dual_endpoint_tests -lm)
-add_test(NAME ibus_dual_endpoint_tests COMMAND ibus_dual_endpoint_tests)
 
 include_directories(
     ${CMAKE_SOURCE_DIR}/../main/math
@@ -573,6 +522,9 @@ add_executable(test_console
     ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_serial.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
+    spec/mocks/mock_msp_serial_platform.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_link_libraries(test_console m)
@@ -589,10 +541,6 @@ target_compile_definitions(test_console PRIVATE
 add_test(NAME test_console COMMAND test_console)
 
 set(PORT_CONFIG_TARGETS
-    BRG_C6_LP_MSP_IBUS2_PWM
-    BRG_C6_LP_MSP_CRSF_IBUS_PWM
-    BRG_C6_LP_MSP_CRSF2_PWM
-    BRG_C6_LP_MSP_0_IBUS
     FC_C6_GY87
 )
 
@@ -635,6 +583,9 @@ foreach(port_target ${PORT_CONFIG_TARGETS})
         ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
         ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
         ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
+        ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_serial.c
+        ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
+        spec/mocks/mock_msp_serial_platform.c
         ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
     )
     target_link_libraries(test_port_config_${port_target} m)
@@ -661,6 +612,20 @@ add_executable(test_serial_config
 target_compile_definitions(test_serial_config PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_serial_config COMMAND test_serial_config)
 
+add_executable(test_pin_plan
+    spec/test_pin_plan.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pin_plan.c
+    ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_pin_plan PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
+target_link_libraries(test_pin_plan m)
+add_test(NAME test_pin_plan COMMAND test_pin_plan)
+
 add_executable(test_serial_port
     spec/test_serial_port.c
     spec/mocks/mock_serial_platform.c
@@ -669,6 +634,28 @@ add_executable(test_serial_port
 )
 target_compile_options(test_serial_port PRIVATE -Wall -Wextra -Werror)
 add_test(NAME test_serial_port COMMAND test_serial_port)
+
+add_executable(test_lp_ring
+    spec/test_lp_ring.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_include_directories(test_lp_ring PRIVATE
+    ${CMAKE_SOURCE_DIR}/../esp32c6)
+target_compile_options(test_lp_ring PRIVATE -Wall -Wextra -Werror)
+add_test(NAME test_lp_ring COMMAND test_lp_ring)
+
+add_executable(test_esc_sensor
+    spec/test_esc_sensor.c
+    spec/mocks/fake_clock.c
+    spec/mocks/mock_serial_platform.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/esc_sensor.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_options(test_esc_sensor PRIVATE -Wall -Wextra -Werror)
+target_compile_definitions(test_esc_sensor PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)
+target_link_libraries(test_esc_sensor m)
+add_test(NAME test_esc_sensor COMMAND test_esc_sensor)
 
 add_executable(test_param
     spec/test_param.c
@@ -694,6 +681,10 @@ add_test(NAME param_inav_index_check
 add_test(NAME check_deviations
          COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_SOURCE_DIR}/../tools/tests/test_check_deviations.py)
+
+add_test(NAME check_target_port_bindings
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_SOURCE_DIR}/../tools/tests/test_no_target_port_bindings.py)
 
 add_executable(test_features
     spec/test_features.c
@@ -954,18 +945,6 @@ add_test(NAME test_link_guard
          COMMAND ${CMAKE_COMMAND} -DPROBE=link_guard_probe
                  -P ${CMAKE_SOURCE_DIR}/spec/run_link_guard.cmake)
 
-add_executable(test_hal_pwm
-    spec/test_hal_pwm.c
-    spec/mocks/mock_pwm.c
-    ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
-    ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
-    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
-    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
-target_include_directories(test_hal_pwm PRIVATE ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
-target_compile_definitions(test_hal_pwm PRIVATE CONFIG_TARGET_BRG_C6_LP_MSP_CRSF2_PWM=1)
-add_test(NAME test_hal_pwm COMMAND test_hal_pwm)
-
 add_executable(test_rc_output
     spec/test_rc_output.c
     spec/mocks/mock_pwm.c
@@ -986,6 +965,11 @@ add_executable(test_rc_output
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pin_plan.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/sbus/sbus_output.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/sbus/sbus.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
+    spec/mocks/mock_serial_platform.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
@@ -997,13 +981,15 @@ add_executable(test_rc_output
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_include_directories(test_rc_output PRIVATE ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
-target_compile_definitions(test_rc_output PRIVATE CONFIG_TARGET_FC_C6_GY87=1 OUTPUT_SLOT_TEST_HOOKS)
+target_compile_definitions(test_rc_output PRIVATE CONFIG_TARGET_FC_C6_GY87=1 OUTPUT_SLOT_TEST_HOOKS PIN_PLAN_TEST_HOOKS)
 target_link_libraries(test_rc_output fixmath_host m)
 add_test(NAME test_rc_output COMMAND test_rc_output)
 
 add_executable(test_fc_bridge
     spec/test_fc_bridge.c
+    spec/mocks/mock_serial_platform.c
     ${CMAKE_SOURCE_DIR}/../main/bridge/fc_bridge.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_fc_bridge PRIVATE TEST_MODE)
@@ -1011,8 +997,10 @@ add_test(NAME test_fc_bridge COMMAND test_fc_bridge)
 
 add_executable(test_crsf_telem
     spec/test_crsf_telem.c
+    spec/mocks/mock_serial_platform.c
     ${CMAKE_SOURCE_DIR}/../main/telemetry/crsf_telem.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/crsf/crsf_protocol.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 add_test(NAME test_crsf_telem COMMAND test_crsf_telem)
@@ -1041,6 +1029,7 @@ add_executable(test_control
     ${CMAKE_SOURCE_DIR}/../main/control/pid_autotune.c
     ${CMAKE_SOURCE_DIR}/../main/control/control.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
@@ -1099,7 +1088,7 @@ add_test(NAME test_input_table COMMAND test_input_table)
 add_executable(test_battery
     spec/test_battery.c
     spec/mocks/fake_storage.c
-    spec/mocks/fake_ibus_esc.c
+    spec/mocks/fake_esc_sensor.c
     spec/mocks/fake_rx.c
     spec/mocks/stub_control_limits.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/battery.c
@@ -1194,8 +1183,10 @@ add_test(NAME test_adjustments COMMAND test_adjustments)
 add_executable(test_gnss_uart
     spec/test_gnss_uart.c
     spec/mocks/fake_uart.c
+    spec/mocks/mock_serial_platform.c
     spec/fc_log_stub.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
@@ -1205,9 +1196,11 @@ add_test(NAME test_gnss_uart COMMAND test_gnss_uart)
 add_executable(test_nmea
     spec/test_nmea.c
     spec/mocks/fake_uart.c
+    spec/mocks/mock_serial_platform.c
     spec/fc_log_stub.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nmea.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
@@ -1251,10 +1244,12 @@ add_test(NAME test_mission COMMAND test_mission)
 add_executable(test_ubx_cfg
     spec/test_ubx_cfg.c
     spec/mocks/fake_uart.c
+    spec/mocks/mock_serial_platform.c
     spec/fc_log_stub.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nmea.c
     ${CMAKE_SOURCE_DIR}/../main/nav/ubx_cfg.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
@@ -1446,7 +1441,11 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${SENSOR_DRIVER_SOURCES}
     ${CMAKE_SOURCE_DIR}/../main/sensors/battery.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/esc_sensor.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_esc.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_master.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
+    ${CMAKE_SOURCE_DIR}/spec/mocks/mock_serial_platform.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
@@ -1470,6 +1469,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/sbus/sbus_output.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nav.c
     ${CMAKE_SOURCE_DIR}/../main/nav/waypoint.c
     ${CMAKE_SOURCE_DIR}/../main/nav/position.c

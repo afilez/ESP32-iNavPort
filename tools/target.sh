@@ -61,10 +61,6 @@ sdkconfig_for() {
         printf '%s\n' "$ROOT/sdkconfig.fc_c6_gy87"
         return 0
     fi
-    if [ "$target" = "BRG_C6_LP_MSP_IBUS2_PWM" ] && [ -f "$ROOT/sdkconfig.brg_c6_lp_msp_ibus2_pwm" ]; then
-        printf '%s\n' "$ROOT/sdkconfig.brg_c6_lp_msp_ibus2_pwm"
-        return 0
-    fi
 
     local out=$ROOT/sdkconfig.$lower
     if [ ! -f "$out" ]; then

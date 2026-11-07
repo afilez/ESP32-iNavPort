@@ -36,6 +36,7 @@ static mock_obj_t s_generators[MOCK_PWM_MCPWM_CHANNELS];
 
 static int s_ledcStops;
 static int s_gpioResets;
+static int s_pulseWrites;
 static bool s_gpioSeen[32];
 
 static bool s_failLedcTimer;
@@ -87,6 +88,7 @@ void mockPwmReset(void)
     memset(s_gpioSeen, 0, sizeof(s_gpioSeen));
     s_ledcStops = 0;
     s_gpioResets = 0;
+    s_pulseWrites = 0;
     s_failLedcTimer = false;
     s_failLedcChannels = 0;
     s_failMcpwm = false;
@@ -198,6 +200,16 @@ uint32_t mockPwmMcpwmPeriodTicks(uint8_t index)
     return timerIndex >= 0 ? s_mcpwmPeriodOfTimer[timerIndex] : 0;
 }
 
+int mockPwmPulseWrites(void)
+{
+    return s_pulseWrites;
+}
+
+void mockPwmResetPulseWrites(void)
+{
+    s_pulseWrites = 0;
+}
+
 int mockPwmLedcStops(void)
 {
     return s_ledcStops;
@@ -255,6 +267,7 @@ esp_err_t ledc_channel_config(const ledc_channel_config_t *config)
 esp_err_t ledc_set_duty(ledc_mode_t speed_mode, ledc_channel_t channel, uint32_t duty)
 {
     (void)speed_mode;
+    s_pulseWrites++;
     if (channel >= 0 && channel < MOCK_PWM_LEDC_CHANNELS) {
         s_ledcDuty[channel] = duty;
     }
@@ -430,6 +443,7 @@ esp_err_t mcpwm_comparator_set_compare_value(mcpwm_cmpr_handle_t cmpr,
                                              uint32_t cmp_ticks)
 {
     int index = objectIndex(s_comparators, MOCK_PWM_MCPWM_CHANNELS, cmpr);
+    s_pulseWrites++;
     if (index >= 0) {
         s_mcpwmCompare[index] = cmp_ticks;
     }

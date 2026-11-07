@@ -142,11 +142,8 @@ target's PWM capability:
 
 | Target | `TARGET_PWM_CHANNELS` | Usable outputs | Rule slots per profile |
 |---|---|---|---|
-| `FC_C6_GY87` (LEDC GPIO0/1/2/3/5) | 5 | 5 | 32 |
-| `BRG_C6_LP_MSP_CRSF2_PWM` | 9 | 9 | 32 |
-| `BRG_C6_LP_MSP_CRSF_IBUS_PWM` | 9 | 9 | 32 |
-| `BRG_C6_LP_MSP_IBUS2_PWM` | 9 | 9 | 32 |
-| no PWM HAL (bridge/STM32 targets) | undefined | 9 (legacy) | 32 |
+| `FC_C6_GY87` (7 output slots) | 7 | 7 | 32 |
+| no PWM HAL | undefined | 9 (legacy) | 32 |
 
 Rules:
 

@@ -7,9 +7,22 @@
 #include "platform.h"
 #include "protocol/crsf/crsf_protocol.h"
 #include "rx/rx.h"
-#include "uart/uart_manager.h"
+#include "uart/serial_port.h"
 
 #define CRSF_RX_CHUNK_SIZE       64
+
+/*
+ * iNav serialPortFunction_e has no CRSF-ESC telemetry bit, so this link keeps
+ * the TARGET-provided port as a documented bridge default.  It is still read
+ * through the runtime usage table; a target without the link leaves the slot
+ * closed and the parser idle.  Do not reuse FUNCTION_IBUS_ESC for it: that bit
+ * names the IBUS ESC chain, not a CRSF ESC.
+ */
+#if defined(TARGET_CRSF_ESC_PORT) && (TARGET_CRSF_ESC_PORT >= 0)
+#define CRSF_BRIDGE_ESC_PORT ((uint8_t)TARGET_CRSF_ESC_PORT)
+#else
+#define CRSF_BRIDGE_ESC_PORT 0xFFu
+#endif
 
 static crsfParser_t s_escParser;
 static bool s_initialized;
@@ -17,9 +30,15 @@ static bool s_initialized;
 static void pumpEscParser(void)
 {
     uint8_t buffer[CRSF_RX_CHUNK_SIZE];
+    serialPortUsage_t *usage = serialFindUsage(CRSF_BRIDGE_ESC_PORT);
     int len;
 
-    while ((len = uartReadCRSFEsc(buffer, sizeof(buffer), 0)) > 0) {
+    if (usage == NULL || usage->handle == SERIAL_PORT_NONE) {
+        return;
+    }
+
+    while ((len = serialRead(usage->identifier, buffer, (int)sizeof(buffer),
+                             0)) > 0) {
         for (int i = 0; i < len; i++) {
             if (crsfParserProcessByte(&s_escParser, buffer[i])) {
                 crsfParserClearFrame(&s_escParser);

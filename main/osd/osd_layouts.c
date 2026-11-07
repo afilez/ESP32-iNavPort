@@ -37,6 +37,16 @@ void osdLayoutsReset(void)
     s_layouts.item_pos[0][OSD_HEADING] = OSD_POS(12, 2);
     s_layouts.item_pos[0][OSD_AIR_SPEED] = OSD_POS(1, 1);
     s_layouts.item_pos[0][OSD_FLYMODE] = OSD_POS(20, 2);
+    s_layouts.item_pos[0][OSD_MESSAGES] = OSD_POS(1, 13) | OSD_VISIBLE_FLAG;
+
+    /* iNav io/osd.c:4269-4272 copies every layout-0 position into the other
+     * layouts with the visible bit cleared, so a preview never aliases. */
+    for (uint8_t layout = 1; layout < OSD_LAYOUT_COUNT; ++layout) {
+        for (uint8_t item = 0; item < OSD_ITEM_COUNT; ++item) {
+            s_layouts.item_pos[layout][item] =
+                s_layouts.item_pos[0][item] & (uint16_t)~OSD_VISIBLE_FLAG;
+        }
+    }
 }
 
 size_t osdLayoutsStorageBlob(uint8_t *out, size_t capacity)

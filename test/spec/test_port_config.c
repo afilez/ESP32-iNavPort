@@ -19,11 +19,13 @@
 #include "fake_storage.h"
 #include "fc_console_stub.h"
 #include "hal_storage.h"
+#include "mock_msp_serial_platform.h"
 #include "param.h"
 #include "param_defaults.h"
 #include "pg_registry.h"
 #include "pwm/output_slot.h"
 #include "storage.h"
+#include "uart/serial_port.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -42,39 +44,7 @@ typedef struct {
     uint8_t serialRxUart;
 } expectedConfig_t;
 
-#if defined(CONFIG_TARGET_BRG_C6_LP_MSP_IBUS2_PWM) && CONFIG_TARGET_BRG_C6_LP_MSP_IBUS2_PWM
-static const expectedConfig_t s_expected = {
-    { { PORT_FUNCTION_SERIAL_RX, PORT_PROVIDER_IBUS, SERIAL_FUNCTION_RX_SERIAL, 115200 },
-      { PORT_FUNCTION_IBUS_ESC, PORT_PROVIDER_IBUS, SERIAL_FUNCTION_ESCSERIAL, 115200 },
-      { PORT_FUNCTION_NONE, PORT_PROVIDER_CRSF, 0, 0 },
-      { PORT_FUNCTION_MSP, PORT_PROVIDER_CRSF, SERIAL_FUNCTION_MSP, 115200 } },
-    PORT_PROVIDER_IBUS, 0
-};
-#elif defined(CONFIG_TARGET_BRG_C6_LP_MSP_CRSF_IBUS_PWM) && CONFIG_TARGET_BRG_C6_LP_MSP_CRSF_IBUS_PWM
-static const expectedConfig_t s_expected = {
-    { { PORT_FUNCTION_SERIAL_RX, PORT_PROVIDER_CRSF, SERIAL_FUNCTION_RX_SERIAL, 420000 },
-      { PORT_FUNCTION_IBUS_ESC, PORT_PROVIDER_IBUS, SERIAL_FUNCTION_ESCSERIAL, 115200 },
-      { PORT_FUNCTION_NONE, PORT_PROVIDER_CRSF, 0, 0 },
-      { PORT_FUNCTION_MSP, PORT_PROVIDER_CRSF, SERIAL_FUNCTION_MSP, 115200 } },
-    PORT_PROVIDER_CRSF, 0
-};
-#elif defined(CONFIG_TARGET_BRG_C6_LP_MSP_CRSF2_PWM) && CONFIG_TARGET_BRG_C6_LP_MSP_CRSF2_PWM
-static const expectedConfig_t s_expected = {
-    { { PORT_FUNCTION_SERIAL_RX, PORT_PROVIDER_CRSF, SERIAL_FUNCTION_RX_SERIAL, 420000 },
-      { PORT_FUNCTION_SERIAL_RX, PORT_PROVIDER_CRSF, SERIAL_FUNCTION_RX_SERIAL, 420000 },
-      { PORT_FUNCTION_NONE, PORT_PROVIDER_CRSF, 0, 0 },
-      { PORT_FUNCTION_MSP, PORT_PROVIDER_CRSF, SERIAL_FUNCTION_MSP, 115200 } },
-    PORT_PROVIDER_CRSF, 0
-};
-#elif defined(CONFIG_TARGET_BRG_C6_LP_MSP_0_IBUS) && CONFIG_TARGET_BRG_C6_LP_MSP_0_IBUS
-static const expectedConfig_t s_expected = {
-    { { PORT_FUNCTION_SERIAL_RX, PORT_PROVIDER_IBUS, SERIAL_FUNCTION_RX_SERIAL, 115200 },
-      { PORT_FUNCTION_NONE, PORT_PROVIDER_CRSF, 0, 0 },
-      { PORT_FUNCTION_NONE, PORT_PROVIDER_CRSF, 0, 0 },
-      { PORT_FUNCTION_MSP, PORT_PROVIDER_CRSF, SERIAL_FUNCTION_MSP, 115200 } },
-    PORT_PROVIDER_IBUS, 0
-};
-#elif defined(CONFIG_TARGET_FC_C6_GY87) && CONFIG_TARGET_FC_C6_GY87
+#if defined(CONFIG_TARGET_FC_C6_GY87) && CONFIG_TARGET_FC_C6_GY87
 static const expectedConfig_t s_expected = {
     { { PORT_FUNCTION_SERIAL_RX, PORT_PROVIDER_CRSF, SERIAL_FUNCTION_RX_SERIAL, 420000 },
       { PORT_FUNCTION_GNSS, PORT_PROVIDER_CRSF, SERIAL_FUNCTION_GPS, 9600 },
@@ -188,6 +158,47 @@ void tearDown(void)
 {
 }
 
+
+static uint32_t s_applyHookCount;
+static serialConfig_t s_applyHookConfig;
+static bool s_applyHookSawConfig;
+
+static void applyHook(const serialConfig_t *config)
+{
+    ++s_applyHookCount;
+    s_applyHookSawConfig = (config != NULL);
+    if (config != NULL) {
+        s_applyHookConfig = *config;
+    }
+}
+
+static void test_runtime_apply_hook_runs_once_on_commit(void)
+{
+    serialConfig_t candidate;
+    serialConfig_t bad;
+    char err[96] = "";
+    uint8_t slots[SERIAL_BAUD_SLOT_COUNT] = { 8u, 0u, 0u, 0u };
+
+    s_applyHookCount = 0u;
+    s_applyHookSawConfig = false;
+    memset(&s_applyHookConfig, 0, sizeof(s_applyHookConfig));
+    portConfigSetRuntimeApply(applyHook);
+
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_MSP, slots, err,
+                                         sizeof(err)));
+    TEST_ASSERT_EQUAL_UINT32(1u, s_applyHookCount);
+    TEST_ASSERT_TRUE(s_applyHookSawConfig);
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&candidate));
+    TEST_ASSERT_EQUAL_MEMORY(&candidate, &s_applyHookConfig, sizeof(candidate));
+
+    bad = candidate;
+    bad.portConfigs[serialPortToRow(1u)].baudIndex[0] = 99u;
+    TEST_ASSERT_FALSE(portConfigApplySerialConfig(&bad, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_UINT32(1u, s_applyHookCount);
+
+    portConfigSetRuntimeApply(NULL);
+}
+
 static void test_defaults(void)
 {
     portConfig_t cfg;
@@ -203,14 +214,16 @@ static void test_parameter_defaults(void)
     TEST_ASSERT_EQUAL_INT32(g_paramDefaultCount, paramCount());
     assertParamValue("serial_port_0_function", s_expected.ports[0].function);
     assertParamValue("serial_port_1_function", s_expected.ports[1].function);
-    assertParamValue("serial_port_2_function", s_expected.ports[2].function);
+    assertParamValue("serial_port_2_function", s_expected.ports[3].function);
+    assertParamValue("serial_port_3_function", s_expected.ports[3].function);
     assertParamValue("serial_port_0_baud", (int32_t)s_expected.ports[0].baud);
     assertParamValue("serial_port_1_baud", (int32_t)s_expected.ports[1].baud);
-    assertParamValue("serial_port_2_baud", (int32_t)s_expected.ports[2].baud);
+    assertParamValue("serial_port_2_baud", (int32_t)s_expected.ports[3].baud);
+    assertParamValue("serial_port_3_baud", (int32_t)s_expected.ports[3].baud);
     assertParamValue("serialrx_provider", s_expected.serialRxProvider);
     assertParamValue("serialrx_uart", s_expected.serialRxUart);
-    TEST_ASSERT_NULL(findParam("serial_port_3_function"));
-    TEST_ASSERT_NULL(findParam("serial_port_3_baud"));
+    TEST_ASSERT_NOT_NULL(findParam("serial_port_3_function"));
+    TEST_ASSERT_NOT_NULL(findParam("serial_port_3_baud"));
 }
 
 static void test_baud_table_is_inav(void)
@@ -240,15 +253,41 @@ static void test_mask_map(void)
     TEST_ASSERT_TRUE(portFunctionFromMask(SERIAL_FUNCTION_TELEMETRY_IBUS, &fn));
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_IBUS_ESC, fn);
     TEST_ASSERT_TRUE(portFunctionFromMask(SERIAL_FUNCTION_ESCSERIAL, &fn));
-    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_IBUS_ESC, fn);
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_ESC_SENSOR, fn);
+    TEST_ASSERT_TRUE(portFunctionFromMask(SERIAL_FUNCTION_SERVO_SERIAL, &fn));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SBUS_OUTPUT, fn);
+    TEST_ASSERT_TRUE(portFunctionFromMask(
+        SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_SERVO_SERIAL, &fn));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, fn);
+    TEST_ASSERT_EQUAL_STRING("SBUS_OUTPUT",
+                             portFunctionName(PORT_FUNCTION_SBUS_OUTPUT));
+    TEST_ASSERT_TRUE(portFunctionFromName("sbus_output", &fn));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SBUS_OUTPUT, fn);
     TEST_ASSERT_TRUE(portFunctionFromMask(
         SERIAL_FUNCTION_MSP | SERIAL_FUNCTION_TELEMETRY_IBUS, &fn));
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, fn);
+    TEST_ASSERT_TRUE(portFunctionFromMask(SERIAL_FUNCTION_TELEMETRY_LTM,
+                                          &fn));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, fn);
+    TEST_ASSERT_TRUE(portFunctionFromMask(
+        SERIAL_FUNCTION_TELEMETRY_FRSKY, &fn));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, fn);
+    TEST_ASSERT_TRUE(portFunctionFromMask(SERIAL_FUNCTION_BLACKBOX, &fn));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, fn);
+    TEST_ASSERT_TRUE(portFunctionFromMask(
+        SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_TELEMETRY_LTM, &fn));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, fn);
     TEST_ASSERT_FALSE(portFunctionFromMask(1u << 30, &fn));
     TEST_ASSERT_FALSE(portFunctionFromMask(
         SERIAL_FUNCTION_MSP | SERIAL_FUNCTION_GPS, &fn));
     TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_RX_SERIAL,
                              portFunctionMask(PORT_FUNCTION_SERIAL_RX));
+    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_TELEMETRY_IBUS,
+                             portFunctionMask(PORT_FUNCTION_IBUS_ESC));
+    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_ESCSERIAL,
+                             portFunctionMask(PORT_FUNCTION_ESC_SENSOR));
+    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_SERVO_SERIAL,
+                             portFunctionMask(PORT_FUNCTION_SBUS_OUTPUT));
 }
 
 static void test_apply_port_updates_mirrors(void)
@@ -259,22 +298,23 @@ static void test_apply_port_updates_mirrors(void)
     char err[96] = "";
     uint8_t slots[SERIAL_BAUD_SLOT_COUNT] = { 8u, 0u, 0u, 0u };
 
+    int row = serialPortToRow(1u);
+
     TEST_ASSERT_TRUE(portConfigGetSerialConfig(&before));
-    TEST_ASSERT_TRUE(portConfigApplyPort(2, SERIAL_FUNCTION_MSP, slots, err,
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_MSP, slots, err,
                                          sizeof(err)));
     TEST_ASSERT_TRUE(portConfigGetSerialConfig(&after));
     TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_MSP,
-                             after.portConfigs[2].functionMask);
-    TEST_ASSERT_EQUAL_UINT8(8u, after.portConfigs[2].baudIndex[0]);
-    TEST_ASSERT_EQUAL_UINT32(before.portConfigs[1].functionMask,
-                             after.portConfigs[1].functionMask);
+                             after.portConfigs[row].functionMask);
+    TEST_ASSERT_EQUAL_UINT8(8u, after.portConfigs[row].baudIndex[0]);
+    TEST_ASSERT_EQUAL_UINT32(before.portConfigs[serialPortToRow(0u)].functionMask,
+                             after.portConfigs[serialPortToRow(0u)].functionMask);
 
     TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
-    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, cfg.ports[2].function);
-    TEST_ASSERT_EQUAL_UINT32(115200u, cfg.ports[2].baud);
-    assertParamValue("serial_port_2_function", PORT_FUNCTION_MSP);
-    assertParamValue("serial_port_2_baud", 115200);
-    (void)before;
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, cfg.ports[1].function);
+    TEST_ASSERT_EQUAL_UINT32(115200u, cfg.ports[1].baud);
+    assertParamValue("serial_port_1_function", PORT_FUNCTION_MSP);
+    assertParamValue("serial_port_1_baud", 115200);
 }
 
 static void test_apply_duplicate_rejected_atomically(void)
@@ -286,22 +326,54 @@ static void test_apply_duplicate_rejected_atomically(void)
     TEST_ASSERT_TRUE(portConfigApplyPort(1, SERIAL_FUNCTION_GPS, NULL, err,
                                          sizeof(err)));
     TEST_ASSERT_TRUE(portConfigGetSerialConfig(&before));
-    TEST_ASSERT_FALSE(portConfigApplyPort(2, SERIAL_FUNCTION_GPS, NULL, err,
+    TEST_ASSERT_FALSE(portConfigApplyPort(3, SERIAL_FUNCTION_GPS, NULL, err,
                                           sizeof(err)));
     TEST_ASSERT_NOT_NULL(strstr(err, "Duplicate"));
     TEST_ASSERT_TRUE(portConfigGetSerialConfig(&after));
     TEST_ASSERT_EQUAL_MEMORY(&before, &after, sizeof(before));
     assertParamValue("serial_port_2_function",
-                     s_expected.ports[2].function);
+                     s_expected.ports[3].function);
 }
 
-static void test_lp_port_is_immutable(void)
+static void test_lp_port_is_runtime_configurable(void)
 {
+    portConfig_t cfg;
+    char err[96] = "";
+    uint8_t slots[SERIAL_BAUD_SLOT_COUNT] = { 0u, 4u, 0u, 0u };
+
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, 0u, NULL, err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigApplyPort(3u, SERIAL_FUNCTION_GPS, slots, err,
+                                         sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_GNSS, cfg.ports[3].function);
+    TEST_ASSERT_EQUAL_UINT32(9600u, cfg.ports[3].baud);
+    assertParamValue("serial_port_2_function", PORT_FUNCTION_GNSS);
+    assertParamValue("serial_port_2_baud", 9600);
+    assertParamValue("serial_port_3_function", PORT_FUNCTION_GNSS);
+    assertParamValue("serial_port_3_baud", 9600);
+
+    TEST_ASSERT_TRUE(portConfigApplyPort(3u, SERIAL_FUNCTION_MSP, NULL, err,
+                                         sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, cfg.ports[3].function);
+    TEST_ASSERT_EQUAL_UINT32(115200u, cfg.ports[3].baud);
+}
+
+static void test_lp_port_accepts_runtime_functions(void)
+{
+    portConfig_t cfg;
     char err[96] = "";
 
-    TEST_ASSERT_FALSE(portConfigApplyPort(3, SERIAL_FUNCTION_MSP, NULL, err,
-                                          sizeof(err)));
-    TEST_ASSERT_NOT_NULL(strstr(err, "fixed"));
+    TEST_ASSERT_TRUE(portConfigApplyPort(3u, SERIAL_FUNCTION_RX_SERIAL, NULL,
+                                         err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, cfg.ports[3].function);
+
+    TEST_ASSERT_TRUE(portConfigApplyPort(3u, SERIAL_FUNCTION_TELEMETRY_IBUS,
+                                         NULL, err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_IBUS_ESC, cfg.ports[3].function);
+    TEST_ASSERT_EQUAL_UINT32(115200u, cfg.ports[3].baud);
 }
 
 static void test_invalid_baud_index_rejected_atomically(void)
@@ -321,47 +393,296 @@ static void test_invalid_baud_index_rejected_atomically(void)
     TEST_ASSERT_EQUAL_MEMORY(&before, &candidate, sizeof(before));
 }
 
-static void test_unknown_and_multi_primary_masks_rejected(void)
+static void test_unknown_and_disallowed_masks_rejected(void)
 {
     char err[96] = "";
 
-    TEST_ASSERT_FALSE(portConfigApplyPort(2, 1u << 30, NULL, err,
+    TEST_ASSERT_FALSE(portConfigApplyPort(1, 1u << 30, NULL, err,
                                           sizeof(err)));
     TEST_ASSERT_NOT_NULL(strstr(err, "mask"));
 
     TEST_ASSERT_FALSE(portConfigApplyPort(
-        2, SERIAL_FUNCTION_MSP | SERIAL_FUNCTION_GPS, NULL, err,
+        1, SERIAL_FUNCTION_MSP | SERIAL_FUNCTION_GPS, NULL, err,
         sizeof(err)));
     TEST_ASSERT_NOT_NULL(strstr(err, "mask"));
 
     TEST_ASSERT_FALSE(portConfigApplyPort(
-        2, SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_TELEMETRY_IBUS, NULL,
+        1, SERIAL_FUNCTION_GPS | SERIAL_FUNCTION_TELEMETRY_LTM, NULL, err,
+        sizeof(err)));
+    TEST_ASSERT_NOT_NULL(strstr(err, "mask"));
+
+    TEST_ASSERT_FALSE(portConfigApplyPort(
+        1, SERIAL_FUNCTION_MSP | SERIAL_FUNCTION_TELEMETRY_LTM |
+               SERIAL_FUNCTION_LOG, NULL, err, sizeof(err)));
+    TEST_ASSERT_NOT_NULL(strstr(err, "two"));
+
+    /* iNav allows the RX_SERIAL + telemetry share. */
+    TEST_ASSERT_TRUE(portConfigApplyPort(
+        1, SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_TELEMETRY_IBUS, NULL,
         err, sizeof(err)));
-    TEST_ASSERT_NOT_NULL(strstr(err, "share"));
+    TEST_ASSERT_TRUE(portConfigApplyPort(
+        1, SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_TELEMETRY_LTM, NULL,
+        err, sizeof(err)));
+
+    TEST_ASSERT_TRUE(portConfigMaskAllowed(
+        SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_SERVO_SERIAL, err,
+        sizeof(err), 1u));
 }
 
-static void test_escs_erial_uses_ibus_provider(void)
+static void test_wire_only_functions_are_stored_and_inert(void)
+{
+    static const uint32_t masks[] = {
+        SERIAL_FUNCTION_TELEMETRY_FRSKY,
+        SERIAL_FUNCTION_TELEMETRY_HOTT,
+        SERIAL_FUNCTION_TELEMETRY_LTM,
+        SERIAL_FUNCTION_TELEMETRY_SMARTPORT,
+        SERIAL_FUNCTION_BLACKBOX,
+        SERIAL_FUNCTION_TELEMETRY_MAVLINK,
+        SERIAL_FUNCTION_RANGEFINDER,
+        SERIAL_FUNCTION_DJI_HD_OSD,
+        SERIAL_FUNCTION_GIMBAL,
+    };
+    serialConfig_t stored;
+    portConfig_t cfg;
+    char err[96] = "";
+    int row = serialPortToRow(1u);
+
+    for (size_t i = 0; i < sizeof(masks) / sizeof(masks[0]); ++i) {
+        TEST_ASSERT_TRUE(portConfigApplyPort(1u, masks[i], NULL, err,
+                                             sizeof(err)));
+        TEST_ASSERT_TRUE(portConfigGetSerialConfig(&stored));
+        TEST_ASSERT_EQUAL_UINT32(masks[i],
+                                 stored.portConfigs[row].functionMask);
+        TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+        TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, cfg.ports[1].function);
+        TEST_ASSERT_EQUAL_UINT32(0u, cfg.ports[1].baud);
+        TEST_ASSERT_EQUAL_UINT32(masks[i], cfg.ports[1].functionMask);
+        assertParamValue("serial_port_1_function", PORT_FUNCTION_NONE);
+    }
+}
+
+static void test_wire_only_function_has_no_consumer(void)
 {
     portConfig_t cfg;
     char err[96] = "";
-    uint8_t port = PORT_CONFIG_RUNTIME_PORT_COUNT;
 
-    for (uint8_t i = 0; i < PORT_CONFIG_RUNTIME_PORT_COUNT; ++i) {
-        if (s_expected.ports[i].function == PORT_FUNCTION_IBUS_ESC) {
-            port = i;
-            break;
-        }
-    }
-    if (port == PORT_CONFIG_RUNTIME_PORT_COUNT) {
-        port = 2u;
-    }
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_TELEMETRY_LTM,
+                                         NULL, err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, cfg.ports[1].function);
+    TEST_ASSERT_EQUAL_UINT32(0u, cfg.ports[1].baud);
+
+    mockMspSerialReset();
+    serialInit();
+    TEST_ASSERT_TRUE(serialApplyConfig(&cfg));
+    TEST_ASSERT_FALSE(mockMspSerialIsOpen(1u));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, serialFindUsage(1u)->function);
+    TEST_ASSERT_TRUE(mockMspSerialIsOpen(3u));
+}
+
+static void test_supported_shares_keep_their_consumer(void)
+{
+    portConfig_t cfg;
+    char err[96] = "";
+
+    TEST_ASSERT_TRUE(portConfigApplyPort(
+        1u, SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_TELEMETRY_LTM, NULL,
+        err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, cfg.ports[1].function);
+    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_RX_SERIAL |
+                                 SERIAL_FUNCTION_TELEMETRY_LTM,
+                             cfg.ports[1].functionMask);
+
+    TEST_ASSERT_TRUE(portConfigApplyPort(
+        1u, SERIAL_FUNCTION_MSP | SERIAL_FUNCTION_TELEMETRY_HOTT, NULL, err,
+        sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, cfg.ports[1].function);
+    TEST_ASSERT_EQUAL_UINT32(115200u, cfg.ports[1].baud);
+}
+
+static void test_msp_port_count_rule(void)
+{
+    serialConfig_t candidate;
+    char err[96] = "";
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&candidate));
+    candidate.portConfigs[serialPortToRow(0u)].functionMask = 0u;
+    candidate.portConfigs[serialPortToRow(1u)].functionMask = 0u;
+    candidate.portConfigs[serialPortToRow(3u)].functionMask = 0u;
+    /* The fixed USB VCP row is the single MSP port. */
+    TEST_ASSERT_TRUE(portConfigApplySerialConfig(&candidate, err,
+                                                 sizeof(err)));
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&candidate));
+    candidate.portConfigs[serialPortToRow(0u)].functionMask =
+        SERIAL_FUNCTION_MSP;
+    candidate.portConfigs[serialPortToRow(1u)].functionMask =
+        SERIAL_FUNCTION_MSP;
+    candidate.portConfigs[serialPortToRow(3u)].functionMask =
+        SERIAL_FUNCTION_MSP;
+    TEST_ASSERT_TRUE(portConfigApplySerialConfig(&candidate, err,
+                                                 sizeof(err)));
+}
+
+static void test_escserial_selects_esc_sensor(void)
+{
+    portConfig_t cfg;
+    char err[96] = "";
+    uint8_t port = 3u;
 
     TEST_ASSERT_TRUE(portConfigApplyPort(port, SERIAL_FUNCTION_ESCSERIAL, NULL,
                                          err, sizeof(err)));
     TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_ESC_SENSOR, cfg.ports[port].function);
+    TEST_ASSERT_EQUAL_INT(PORT_PROVIDER_CRSF, cfg.ports[port].provider);
+    TEST_ASSERT_EQUAL_UINT32(115200u, cfg.ports[port].baud);
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_SIMPLEX_RX, cfg.ports[port].commMode);
+    assertParamValue("serial_port_2_function", PORT_FUNCTION_ESC_SENSOR);
+    assertParamValue("serial_port_2_baud", 115200);
+}
+
+static void test_telemetry_ibus_selects_ibus_esc(void)
+{
+    portConfig_t cfg;
+    char err[96] = "";
+    uint8_t port = 3u;
+
+    TEST_ASSERT_TRUE(portConfigApplyPort(port, SERIAL_FUNCTION_TELEMETRY_IBUS,
+                                         NULL, err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_IBUS_ESC, cfg.ports[port].function);
     TEST_ASSERT_EQUAL_INT(PORT_PROVIDER_IBUS, cfg.ports[port].provider);
     TEST_ASSERT_EQUAL_UINT32(115200u, cfg.ports[port].baud);
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_HALF_DUPLEX, cfg.ports[port].commMode);
+}
+
+static void test_sbus_output_config_resolution(void)
+{
+    portConfig_t cfg;
+    serialConfig_t stored;
+    char err[96] = "";
+    int row = serialPortToRow(3u);
+
+    TEST_ASSERT_TRUE(portConfigApplyPort(3u, SERIAL_FUNCTION_SERVO_SERIAL,
+                                         NULL, err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SBUS_OUTPUT, cfg.ports[3].function);
+    TEST_ASSERT_EQUAL_INT(PORT_PROVIDER_SBUS, cfg.ports[3].provider);
+    TEST_ASSERT_EQUAL_UINT32(100000u, cfg.ports[3].baud);
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_SIMPLEX_TX, cfg.ports[3].commMode);
+    TEST_ASSERT_TRUE(cfg.ports[3].txInvert);
+    TEST_ASSERT_FALSE(cfg.ports[3].rxInvert);
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&stored));
+    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_SERVO_SERIAL,
+                             stored.portConfigs[row].functionMask);
+    {
+        uartRuntimeConfig_t view;
+        uartFrameFormat_t frame;
+
+        TEST_ASSERT_TRUE(uartRuntimeConfigFromPorts(&view, &cfg));
+        frame = uartRuntimePortFrameFormat(
+            &view, 3u,
+            (uartFrameFormat_t){ HAL_UART_DATA_BITS_8, HAL_UART_PARITY_NONE,
+                                 HAL_UART_STOP_BITS_1 });
+        TEST_ASSERT_EQUAL_UINT8(HAL_UART_PARITY_EVEN, frame.parity);
+        TEST_ASSERT_EQUAL_UINT8(HAL_UART_STOP_BITS_2, frame.stopBits);
+        TEST_ASSERT_EQUAL_INT(SERIAL_COMM_SIMPLEX_TX,
+                              uartRuntimePortCommMode(&view, 3u));
+        TEST_ASSERT_TRUE(uartRuntimePortTxInvert(&view, 3u, false));
+    }
+}
+
+static void test_rx_plus_sbus_output_is_full_duplex(void)
+{
+    portConfig_t cfg;
+    char err[96] = "";
+    uint32_t mask =
+        SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_SERVO_SERIAL;
+
+    TEST_ASSERT_TRUE(paramSet("serialrx_provider", PORT_PROVIDER_CRSF, NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, mask, NULL, err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, cfg.ports[1].function);
+    TEST_ASSERT_EQUAL_INT(PORT_PROVIDER_CRSF, cfg.ports[1].provider);
+    TEST_ASSERT_EQUAL_UINT32(420000u, cfg.ports[1].baud);
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_FULL_DUPLEX, cfg.ports[1].commMode);
+    TEST_ASSERT_FALSE(cfg.ports[1].rxInvert);
+    TEST_ASSERT_TRUE(cfg.ports[1].txInvert);
+    TEST_ASSERT_EQUAL_UINT32(mask, cfg.ports[1].functionMask);
+}
+
+static void test_rx_plus_sbus_comm_mode_is_provider_independent(void)
+{
+    static const portProvider_t providers[] = {
+        PORT_PROVIDER_CRSF,
+        PORT_PROVIDER_IBUS,
+        PORT_PROVIDER_SBUS,
+    };
+    uint32_t mask =
+        SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_SERVO_SERIAL;
+
+    for (size_t i = 0; i < sizeof(providers) / sizeof(providers[0]); ++i) {
+        serialCommMode_t mode = SERIAL_COMM_SIMPLEX_RX;
+        char err[96] = "";
+
+        TEST_ASSERT_TRUE(portConfigCommMode(mask, providers[i], &mode, err,
+                                            sizeof(err)));
+        TEST_ASSERT_EQUAL_INT(SERIAL_COMM_FULL_DUPLEX, mode);
+    }
+}
+
+static void test_ibus_rx_is_half_duplex(void)
+{
+    portConfig_t cfg;
+    char err[96] = "";
+
+    TEST_ASSERT_TRUE(paramSet("serialrx_provider", PORT_PROVIDER_IBUS, NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_RX_SERIAL, NULL,
+                                         err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_HALF_DUPLEX, cfg.ports[1].commMode);
+    TEST_ASSERT_EQUAL_UINT32(115200u, cfg.ports[1].baud);
+}
+
+static void test_lp_uart_half_duplex_is_accepted(void)
+{
+    portConfig_t cfg;
+    char err[96] = "";
+
+    TEST_ASSERT_TRUE(paramSet("serialrx_provider", PORT_PROVIDER_IBUS, NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(3u, SERIAL_FUNCTION_RX_SERIAL, NULL,
+                                         err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, cfg.ports[3].function);
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_HALF_DUPLEX, cfg.ports[3].commMode);
+}
+
+static void test_sbus_rx_is_simplex_rx(void)
+{
+    portConfig_t cfg;
+    char err[96] = "";
+
+    TEST_ASSERT_TRUE(paramSet("serialrx_provider", PORT_PROVIDER_SBUS, NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_RX_SERIAL, NULL,
+                                         err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_SIMPLEX_RX, cfg.ports[1].commMode);
+    TEST_ASSERT_EQUAL_UINT32(100000u, cfg.ports[1].baud);
+    TEST_ASSERT_TRUE(cfg.ports[1].rxInvert);
+    TEST_ASSERT_FALSE(cfg.ports[1].txInvert);
+}
+
+static void test_crsf_rx_is_full_duplex(void)
+{
+    portConfig_t cfg;
+    char err[96] = "";
+
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_FULL_DUPLEX, cfg.ports[0].commMode);
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_FULL_DUPLEX, cfg.ports[1].commMode);
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_FULL_DUPLEX, cfg.ports[3].commMode);
 }
 
 static void test_describe_uses_rates(void)
@@ -372,9 +693,18 @@ static void test_describe_uses_rates(void)
     char expected[96];
 
     TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
-    snprintf(expected, sizeof(expected), "0 0x%lx 0 0 0 0",
-             (unsigned long)s_expected.ports[0].mask);
     TEST_ASSERT_TRUE(portConfigDescribe(&cfg, 0, line, sizeof(line)));
+    TEST_ASSERT_EQUAL_STRING("0 0x1 115200 0 0 0", line);
+
+    snprintf(expected, sizeof(expected), "1 0x%lx 0 0 0 0",
+             (unsigned long)s_expected.ports[0].mask);
+    TEST_ASSERT_TRUE(portConfigDescribe(&cfg, 1, line, sizeof(line)));
+    TEST_ASSERT_EQUAL_STRING(expected, line);
+
+    snprintf(expected, sizeof(expected), "2 0x%lx 0 %lu 0 0",
+             (unsigned long)s_expected.ports[1].mask,
+             (unsigned long)s_expected.ports[1].baud);
+    TEST_ASSERT_TRUE(portConfigDescribe(&cfg, 2, line, sizeof(line)));
     TEST_ASSERT_EQUAL_STRING(expected, line);
 
     TEST_ASSERT_TRUE(portConfigDescribe(&cfg, 3, line, sizeof(line)));
@@ -388,7 +718,7 @@ static void test_storage_round_trip(void)
     char err[96] = "";
     uint8_t slots[SERIAL_BAUD_SLOT_COUNT] = { 4u, 0u, 3u, 8u };
 
-    TEST_ASSERT_TRUE(portConfigApplyPort(2, SERIAL_FUNCTION_MSP, slots, err,
+    TEST_ASSERT_TRUE(portConfigApplyPort(3, SERIAL_FUNCTION_MSP, slots, err,
                                          sizeof(err)));
     TEST_ASSERT_TRUE(portConfigGetSerialConfig(&written));
     TEST_ASSERT_TRUE(storageSave());
@@ -407,6 +737,7 @@ static void test_storage_v12_blob_is_discarded(void)
     int32_t applied = 0;
     serialConfig_t resolved;
     portFunction_t fn = PORT_FUNCTION_NONE;
+    portFunction_t lpFn = PORT_FUNCTION_NONE;
 
     int32_t attKp = 0;
 
@@ -453,7 +784,10 @@ static void test_storage_v12_blob_is_discarded(void)
     TEST_ASSERT_EQUAL_INT32(32768, attKp);
     TEST_ASSERT_TRUE(portConfigGetSerialConfig(&resolved));
     TEST_ASSERT_TRUE(portFunctionFromMask(
-        resolved.portConfigs[1].functionMask, &fn));
+        resolved.portConfigs[serialPortToRow(1u)].functionMask, &fn));
+    TEST_ASSERT_TRUE(portFunctionFromMask(
+        resolved.portConfigs[SERIAL_ROW_LP_UART].functionMask, &lpFn));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, lpFn);
     {
         int32_t defaultFunction = 0;
 
@@ -464,14 +798,21 @@ static void test_storage_v12_blob_is_discarded(void)
 
 static void appendExpectedSerialRows(void)
 {
+    static const expectedPort_t vcp = {
+        PORT_FUNCTION_MSP, PORT_PROVIDER_CRSF, SERIAL_FUNCTION_MSP, 115200
+    };
     char line[96];
 
-    for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
+    for (uint8_t row = 0; row < SERIAL_CONFIG_ROW_COUNT; ++row) {
         uint32_t msp = 0;
         uint32_t gps = 0;
         uint32_t telemetry = 0;
         uint32_t peripheral = 0;
-        const expectedPort_t *e = &s_expected.ports[port];
+        const expectedPort_t *e = &vcp;
+
+        if (row != SERIAL_ROW_USB_VCP) {
+            e = &s_expected.ports[serialRowToPort(row)];
+        }
 
         switch (e->function) {
         case PORT_FUNCTION_MSP:
@@ -481,13 +822,14 @@ static void appendExpectedSerialRows(void)
             gps = e->baud;
             break;
         case PORT_FUNCTION_IBUS_ESC:
+        case PORT_FUNCTION_ESC_SENSOR:
             peripheral = e->baud;
             break;
         default:
             break;
         }
         snprintf(line, sizeof(line), "serial %u 0x%lx %lu %lu %lu %lu\r\n",
-                 (unsigned)port, (unsigned long)e->mask,
+                 (unsigned)row, (unsigned long)e->mask,
                  (unsigned long)msp, (unsigned long)gps,
                  (unsigned long)telemetry, (unsigned long)peripheral);
         expectedAppend(line);
@@ -525,15 +867,41 @@ static void test_cli_serial_set_and_save(void)
     expectedAppend("\r\n# ");
     assertExpected();
 
-    assertParamValue("serial_port_2_function", PORT_FUNCTION_MSP);
-    assertParamValue("serial_port_2_baud", 115200);
+    assertParamValue("serial_port_1_function", PORT_FUNCTION_MSP);
+    assertParamValue("serial_port_1_baud", 115200);
     TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
-    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, cfg.ports[2].function);
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, cfg.ports[1].function);
 
     TEST_ASSERT_TRUE(storageSave());
     TEST_ASSERT_TRUE(paramDefaults());
     TEST_ASSERT_TRUE(storageLoad());
-    assertParamValue("serial_port_2_function", PORT_FUNCTION_MSP);
+    assertParamValue("serial_port_1_function", PORT_FUNCTION_MSP);
+}
+
+static void test_cli_serial_accepts_wire_only_function(void)
+{
+    serialConfig_t stored;
+    portConfig_t cfg;
+    char err[96] = "";
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("serial 2 0x10 0 0 0 0\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("serial 2 0x10 0 0 0 0\r\n");
+    expectedAppend("\r\n# ");
+    assertExpected();
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&stored));
+    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_TELEMETRY_LTM,
+                             stored.portConfigs[serialPortToRow(1u)]
+                                 .functionMask);
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, cfg.ports[1].function);
+    TEST_ASSERT_EQUAL_UINT32(0u, cfg.ports[1].baud);
 }
 
 static void test_cli_serial_rejects_invalid_input(void)
@@ -549,15 +917,18 @@ static void test_cli_serial_rejects_invalid_input(void)
         const char *error;
     } cases[] = {
         { "serial 9 0x40\r\n", "### ERROR: Invalid port ID 9\r\n" },
-        { "serial 3 0x1\r\n", "### ERROR: Port 3 is fixed by the TARGET\r\n" },
-        { "serial 0 BOGUS\r\n", "### ERROR: Invalid/unknown mask\r\n" },
-        { "serial 0 0x40000000\r\n", "### ERROR: Invalid/unknown mask\r\n" },
-        { "serial 0 0x41\r\n",
-          "### ERROR: Invalid mask: multiple primary functions\r\n" },
-        { "serial 0 0x40000500\r\n", "### ERROR: Invalid/unknown mask\r\n" },
-        { "serial 0 0x40 12345\r\n", "### ERROR: Baud 12345 not in table\r\n" },
-        { "serial 0\r\n", "### ERROR: Parse error\r\n" },
-        { "serial 0 0x40 0 0 0 0 extra\r\n", "### ERROR: Parse error\r\n" },
+        { "serial 3 0x2\r\n",
+          "### ERROR: Duplicate GNSS on ports 1 and 3\r\n" },
+        { "serial 0 0x1 115200 0 0 0\r\n",
+          "### ERROR: USB VCP row is read-only\r\n" },
+        { "serial 1 BOGUS\r\n", "### ERROR: Invalid/unknown mask\r\n" },
+        { "serial 1 0x40000000\r\n", "### ERROR: Invalid/unknown mask\r\n" },
+        { "serial 1 0x41\r\n",
+          "### ERROR: Invalid mask: disallowed sharing\r\n" },
+        { "serial 1 0x40000500\r\n", "### ERROR: Invalid/unknown mask\r\n" },
+        { "serial 1 0x40 12345\r\n", "### ERROR: Baud 12345 not in table\r\n" },
+        { "serial 1\r\n", "### ERROR: Parse error\r\n" },
+        { "serial 1 0x40 0 0 0 0 extra\r\n", "### ERROR: Parse error\r\n" },
     };
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
@@ -611,6 +982,7 @@ static int expectedSerialBaudSlot(portFunction_t fn)
     case PORT_FUNCTION_GNSS:
         return SERIAL_BAUD_SLOT_GPS;
     case PORT_FUNCTION_IBUS_ESC:
+    case PORT_FUNCTION_ESC_SENSOR:
         return SERIAL_BAUD_SLOT_PERIPHERAL;
     default:
         return -1;
@@ -634,27 +1006,29 @@ static bool handleSerialRequest(uint16_t cmd, const uint8_t *payload,
 
 static void test_serial_config_payload_matches_expected(void)
 {
-    uint8_t expected[PORT_CONFIG_RUNTIME_PORT_COUNT * 9];
+    static const expectedPort_t vcp = {
+        PORT_FUNCTION_MSP, PORT_PROVIDER_CRSF, SERIAL_FUNCTION_MSP, 115200
+    };
+    uint8_t expected[SERIAL_CONFIG_ROW_COUNT * 9];
     uint8_t reply[256];
     int replyLen = -1;
 
     memset(expected, 0, sizeof(expected));
-    for (uint8_t port = 0; port < PORT_CONFIG_RUNTIME_PORT_COUNT; ++port) {
-        /* the third visible port is the internal LP port 3 */
-        uint8_t internal = (port + 1u == PORT_CONFIG_RUNTIME_PORT_COUNT) ? 3u
-                                                                        : port;
-        uint8_t *entry = &expected[port * 9];
-        uint32_t mask = expectedSerialMask(s_expected.ports[internal].function);
-        int slot = expectedSerialBaudSlot(s_expected.ports[internal].function);
+    for (uint8_t row = 0; row < SERIAL_CONFIG_ROW_COUNT; ++row) {
+        uint8_t *entry = &expected[row * 9];
+        const expectedPort_t *e = row == SERIAL_ROW_USB_VCP
+                                      ? &vcp
+                                      : &s_expected.ports[serialRowToPort(row)];
+        uint32_t mask = expectedSerialMask(e->function);
+        int slot = expectedSerialBaudSlot(e->function);
 
-        entry[0] = port;
+        entry[0] = serialRowIdentifier(row);
         entry[1] = (uint8_t)(mask & 0xFFu);
         entry[2] = (uint8_t)((mask >> 8) & 0xFFu);
         entry[3] = (uint8_t)((mask >> 16) & 0xFFu);
         entry[4] = (uint8_t)((mask >> 24) & 0xFFu);
         if (slot >= 0) {
-            entry[5 + slot] =
-                serialBaudIndex(s_expected.ports[internal].baud);
+            entry[5 + slot] = serialBaudIndex(e->baud);
         }
     }
 
@@ -663,6 +1037,13 @@ static void test_serial_config_payload_matches_expected(void)
                                          &replyLen));
     TEST_ASSERT_EQUAL_INT((int)sizeof(expected), replyLen);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, sizeof(expected));
+
+    replyLen = -1;
+    TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG,
+                                         expected,
+                                         (uint16_t)sizeof(expected), reply,
+                                         (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
 }
 
 static void test_serial_config_write_round_trip(void)
@@ -691,47 +1072,51 @@ static void test_serial_config_write_round_trip(void)
 
     TEST_ASSERT_TRUE(portConfigGetSerialConfig(&resolved));
     TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_MSP,
-                             resolved.portConfigs[1].functionMask);
+                             resolved.portConfigs[serialPortToRow(1u)]
+                                 .functionMask);
     /* baud slots are rebuilt from the parameters on the next resolve */
 
     TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SERIAL_CONFIG, NULL, 0,
                                          reply, (int)sizeof(reply),
                                          &replyLen));
-    TEST_ASSERT_EQUAL_INT(PORT_CONFIG_RUNTIME_PORT_COUNT * 9, replyLen);
-    TEST_ASSERT_EQUAL_HEX8(2, reply[18]);
+    TEST_ASSERT_EQUAL_INT(SERIAL_CONFIG_ROW_COUNT * 9, replyLen);
+    TEST_ASSERT_EQUAL_HEX8(SERIAL_IDENTIFIER_USART2, reply[18]);
     TEST_ASSERT_EQUAL_HEX8(0x01, reply[19]);
-    TEST_ASSERT_EQUAL_HEX8(8, reply[23]);
+    TEST_ASSERT_EQUAL_HEX8(SERIAL_IDENTIFIER_USART3, reply[27]);
+    TEST_ASSERT_EQUAL_HEX8(0x01, reply[28]);
+    TEST_ASSERT_EQUAL_HEX8(8, reply[32]);
 }
 
 static void test_serial_config_write_rolls_back_incoherent_table(void)
 {
-    static const char *const names[PORT_CONFIG_RUNTIME_PORT_COUNT] = {
+    static const char *const names[3] = {
         "serial_port_0_function",
         "serial_port_1_function",
         "serial_port_2_function",
     };
-    uint8_t payload[PORT_CONFIG_RUNTIME_PORT_COUNT * 9];
+    uint8_t payload[2u * 9u];
     uint8_t reply[256];
     int replyLen = -1;
-    int32_t functionsBefore[PORT_CONFIG_RUNTIME_PORT_COUNT];
-    int32_t functionsAfter[PORT_CONFIG_RUNTIME_PORT_COUNT];
+    int32_t functionsBefore[3];
+    int32_t functionsAfter[3];
 
     memset(payload, 0, sizeof(payload));
-    for (uint8_t port = 0; port < PORT_CONFIG_RUNTIME_PORT_COUNT; ++port) {
-        payload[port * 9] = port;
-        TEST_ASSERT_TRUE(paramGet(names[port], &functionsBefore[port]));
+    payload[0] = (uint8_t)SERIAL_IDENTIFIER_USART1;
+    payload[1] = (uint8_t)SERIAL_FUNCTION_GPS;
+    payload[9] = (uint8_t)SERIAL_IDENTIFIER_USART2;
+    payload[10] = (uint8_t)SERIAL_FUNCTION_GPS;
+    for (uint8_t i = 0; i < 3u; ++i) {
+        TEST_ASSERT_TRUE(paramGet(names[i], &functionsBefore[i]));
     }
-    payload[0 * 9 + 1] = (uint8_t)(SERIAL_FUNCTION_GPS & 0xFFu);
-    payload[1 * 9 + 1] = (uint8_t)(SERIAL_FUNCTION_GPS & 0xFFu);
 
     TEST_ASSERT_FALSE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, payload,
                                           sizeof(payload), reply,
                                           (int)sizeof(reply), &replyLen));
     TEST_ASSERT_EQUAL_INT(0, replyLen);
 
-    for (uint8_t port = 0; port < PORT_CONFIG_RUNTIME_PORT_COUNT; ++port) {
-        TEST_ASSERT_TRUE(paramGet(names[port], &functionsAfter[port]));
-        TEST_ASSERT_EQUAL_INT32(functionsBefore[port], functionsAfter[port]);
+    for (uint8_t i = 0; i < 3u; ++i) {
+        TEST_ASSERT_TRUE(paramGet(names[i], &functionsAfter[i]));
+        TEST_ASSERT_EQUAL_INT32(functionsBefore[i], functionsAfter[i]);
     }
 }
 
@@ -800,12 +1185,78 @@ static void test_uart_runtime_view(void)
     TEST_ASSERT_EQUAL_UINT8(1u, uartRuntimeSerialRxPort(&view));
 }
 
+static void test_lp_uart_tx_capability_and_default_request(void)
+{
+#if defined(TARGET_LP_UART) && TARGET_LP_UART
+    TEST_ASSERT_EQUAL_INT(5, TARGET_LP_UART_TX);
+    TEST_ASSERT_EQUAL_INT(1, TARGET_LP_UART_TX_ENABLE);
+#else
+    TEST_IGNORE_MESSAGE("target has no LP UART");
+#endif
+}
+
 static void test_port_map_has_four_ports(void)
 {
     TEST_ASSERT_EQUAL_UINT32(4u, (uint32_t)PORT_CONFIG_PORT_COUNT);
     TEST_ASSERT_EQUAL_UINT32(4u, (uint32_t)UART_PORT_COUNT);
-    TEST_ASSERT_EQUAL_UINT32(3u, (uint32_t)PORT_CONFIG_RUNTIME_PORT_COUNT);
+    TEST_ASSERT_EQUAL_UINT32(4u, (uint32_t)PORT_CONFIG_RUNTIME_PORT_COUNT);
+    TEST_ASSERT_EQUAL_UINT32(4u, (uint32_t)SERIAL_CONFIG_ROW_COUNT);
     TEST_ASSERT_EQUAL_UINT32(3u, (uint32_t)UART_PORT_LP);
+}
+
+static void test_row_identifier_mapping(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(SERIAL_IDENTIFIER_USB_VCP,
+                            serialRowIdentifier(SERIAL_ROW_USB_VCP));
+    TEST_ASSERT_EQUAL_UINT8(SERIAL_IDENTIFIER_USART1,
+                            serialRowIdentifier(SERIAL_ROW_UART0));
+    TEST_ASSERT_EQUAL_UINT8(SERIAL_IDENTIFIER_USART2,
+                            serialRowIdentifier(SERIAL_ROW_UART1));
+    TEST_ASSERT_EQUAL_UINT8(SERIAL_IDENTIFIER_USART3,
+                            serialRowIdentifier(SERIAL_ROW_LP_UART));
+    TEST_ASSERT_TRUE(serialRowIsVcp(SERIAL_ROW_USB_VCP));
+    TEST_ASSERT_FALSE(serialRowIsVcp(SERIAL_ROW_UART0));
+
+    TEST_ASSERT_EQUAL_INT(0, serialRowToPort(SERIAL_ROW_UART0));
+    TEST_ASSERT_EQUAL_INT(1, serialRowToPort(SERIAL_ROW_UART1));
+    TEST_ASSERT_EQUAL_INT(3, serialRowToPort(SERIAL_ROW_LP_UART));
+    TEST_ASSERT_EQUAL_INT(-1, serialRowToPort(SERIAL_ROW_USB_VCP));
+    TEST_ASSERT_EQUAL_INT((int)SERIAL_ROW_UART0, serialPortToRow(0u));
+    TEST_ASSERT_EQUAL_INT((int)SERIAL_ROW_UART1, serialPortToRow(1u));
+    TEST_ASSERT_EQUAL_INT(-1, serialPortToRow(2u));
+    TEST_ASSERT_EQUAL_INT((int)SERIAL_ROW_LP_UART, serialPortToRow(3u));
+
+    TEST_ASSERT_EQUAL_INT((int)SERIAL_ROW_USB_VCP,
+                          serialRowFromIdentifier(SERIAL_IDENTIFIER_USB_VCP));
+    TEST_ASSERT_EQUAL_INT((int)SERIAL_ROW_UART0,
+                          serialRowFromIdentifier(SERIAL_IDENTIFIER_USART1));
+    TEST_ASSERT_EQUAL_INT((int)SERIAL_ROW_UART1,
+                          serialRowFromIdentifier(SERIAL_IDENTIFIER_USART2));
+    TEST_ASSERT_EQUAL_INT((int)SERIAL_ROW_LP_UART,
+                          serialRowFromIdentifier(SERIAL_IDENTIFIER_USART3));
+    TEST_ASSERT_EQUAL_INT(-1, serialRowFromIdentifier(3u));
+}
+
+static void test_vcp_row_is_fixed(void)
+{
+    serialConfig_t snapshot;
+    serialConfig_t candidate;
+    char err[96] = "";
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&snapshot));
+    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_MSP,
+                             snapshot.portConfigs[SERIAL_ROW_USB_VCP]
+                                 .functionMask);
+    TEST_ASSERT_EQUAL_UINT8(serialBaudIndex(115200),
+                            snapshot.portConfigs[SERIAL_ROW_USB_VCP]
+                                .baudIndex[SERIAL_BAUD_SLOT_MSP]);
+
+    candidate = snapshot;
+    candidate.portConfigs[SERIAL_ROW_USB_VCP].functionMask =
+        SERIAL_FUNCTION_GPS;
+    TEST_ASSERT_FALSE(portConfigApplySerialConfig(&candidate, err,
+                                                  sizeof(err)));
+    TEST_ASSERT_NOT_NULL(strstr(err, "USB VCP"));
 }
 
 static void test_sbus_frame_is_8e2(void)
@@ -830,26 +1281,270 @@ static void test_storage_block_size(void)
     TEST_ASSERT_EQUAL_size_t(0u, portConfigStorageBlob(blob, 31u));
 }
 
+static void test_multiple_msp_ports_are_allowed(void)
+{
+    portConfig_t cfg;
+    char err[96] = "";
+    uint8_t slots[SERIAL_BAUD_SLOT_COUNT] = { 8u, 0u, 0u, 0u };
 
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_MSP, slots, err,
+                                         sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigApplyPort(3u, SERIAL_FUNCTION_MSP, slots, err,
+                                         sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, cfg.ports[0].function);
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, cfg.ports[1].function);
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, cfg.ports[3].function);
+    TEST_ASSERT_EQUAL_UINT32(115200u, cfg.ports[1].baud);
+    TEST_ASSERT_EQUAL_UINT32(115200u, cfg.ports[3].baud);
+}
+
+static void test_two_serial_rx_ports_are_allowed(void)
+{
+    portConfig_t cfg;
+    char err[96] = "";
+
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_RX_SERIAL, NULL,
+                                         err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, cfg.ports[0].function);
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, cfg.ports[1].function);
+    TEST_ASSERT_EQUAL_UINT8(0u, cfg.serialRxUart);
+}
+
+static void test_two_serial_rx_ports_accept_a_different_provider(void)
+{
+    portConfig_t cfg;
+    char err[96] = "";
+
+    TEST_ASSERT_TRUE(paramSet("serialrx_provider", PORT_PROVIDER_CRSF, NULL));
+    TEST_ASSERT_TRUE(paramSet("serialrx_provider_rx2", PORT_PROVIDER_SBUS,
+                              NULL));
+    TEST_ASSERT_TRUE(paramSet("receiver2_type", 1, NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_RX_SERIAL, NULL,
+                                         err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, cfg.ports[0].function);
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, cfg.ports[1].function);
+}
+
+static void test_config_without_receiver_is_valid_and_persists(void)
+{
+    portConfig_t cfg;
+    char err[96] = "";
+
+    TEST_ASSERT_TRUE(paramSet("receiver_type", 0, NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(0u, SERIAL_FUNCTION_MSP, NULL, err,
+                                         sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, cfg.ports[0].function);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)PORT_CONFIG_PORT_COUNT, cfg.serialRxUart);
+
+    TEST_ASSERT_TRUE(storageSave());
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, cfg.ports[0].function);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)PORT_CONFIG_PORT_COUNT, cfg.serialRxUart);
+}
+
+static void test_serial_receiver_without_port_is_accepted(void)
+{
+    portConfig_t cfg;
+    char err[96] = "";
+
+    TEST_ASSERT_TRUE(paramSet("receiver_type", 1, NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(0u, SERIAL_FUNCTION_MSP, NULL, err,
+                                         sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, cfg.ports[0].function);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)PORT_CONFIG_PORT_COUNT, cfg.serialRxUart);
+    TEST_ASSERT_FALSE(cfg.serialRxInvert);
+
+    TEST_ASSERT_TRUE(storageSave());
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, cfg.ports[0].function);
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)PORT_CONFIG_PORT_COUNT, cfg.serialRxUart);
+}
+
+static void test_rx_port_can_be_assigned_after_removal(void)
+{
+    portConfig_t cfg;
+    char err[96] = "";
+
+    TEST_ASSERT_TRUE(paramSet("receiver_type", 1, NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(0u, SERIAL_FUNCTION_MSP, NULL, err,
+                                         sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigApplyPort(0u, SERIAL_FUNCTION_RX_SERIAL, NULL,
+                                         err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, cfg.ports[0].function);
+    TEST_ASSERT_EQUAL_UINT8(0u, cfg.serialRxUart);
+}
+
+static void writeSerialEntry(uint8_t *entry, uint8_t identifier,
+                             uint32_t mask)
+{
+    memset(entry, 0, 9u);
+    entry[0] = identifier;
+    entry[1] = (uint8_t)(mask & 0xFFu);
+    entry[2] = (uint8_t)((mask >> 8) & 0xFFu);
+    entry[3] = (uint8_t)((mask >> 16) & 0xFFu);
+    entry[4] = (uint8_t)((mask >> 24) & 0xFFu);
+    entry[5] = 8u;
+}
+
+bool mspFcSaveConfig(void)
+{
+    return storageSave();
+}
+
+static void test_serial_config_write_accepts_rx_sbus_with_crsf(void)
+{
+    uint8_t entry[9];
+    uint8_t reply[256];
+    int replyLen = -1;
+    serialConfig_t stored;
+    portConfig_t cfg;
+    char err[96] = "";
+    uint32_t mask =
+        SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_SERVO_SERIAL;
+    int row = serialPortToRow(1u);
+
+    TEST_ASSERT_TRUE(paramSet("serialrx_provider", PORT_PROVIDER_CRSF, NULL));
+    writeSerialEntry(entry, SERIAL_IDENTIFIER_USART2, mask);
+    TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
+                                         (uint16_t)sizeof(entry), reply,
+                                         (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&stored));
+    TEST_ASSERT_EQUAL_UINT32(mask, stored.portConfigs[row].functionMask);
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, cfg.ports[1].function);
+    TEST_ASSERT_EQUAL_INT(PORT_PROVIDER_CRSF, cfg.ports[1].provider);
+    TEST_ASSERT_EQUAL_UINT32(420000u, cfg.ports[1].baud);
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_FULL_DUPLEX, cfg.ports[1].commMode);
+
+    replyLen = -1;
+    TEST_ASSERT_TRUE(handleSerialRequest(250u, NULL, 0, reply,
+                                         (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&stored));
+    TEST_ASSERT_EQUAL_UINT32(mask, stored.portConfigs[row].functionMask);
+}
+
+static void test_serial_config_write_accepts_two_rx_ports(void)
+{
+    uint8_t payload[2u * 9u];
+    uint8_t reply[256];
+    int replyLen = -1;
+    portConfig_t cfg;
+    char err[96] = "";
+
+    writeSerialEntry(&payload[0], 0u, SERIAL_FUNCTION_RX_SERIAL);
+    writeSerialEntry(&payload[9], 1u, SERIAL_FUNCTION_RX_SERIAL);
+    TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG,
+                                         payload, (uint16_t)sizeof(payload),
+                                         reply, (int)sizeof(reply),
+                                         &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, cfg.ports[0].function);
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, cfg.ports[1].function);
+}
+
+static void test_serial_config_write_accepts_duplicate_msp_ports(void)
+{
+    uint8_t payload[2u * 9u];
+    uint8_t reply[256];
+    int replyLen = -1;
+    portConfig_t cfg;
+    char err[96] = "";
+
+    TEST_ASSERT_TRUE(paramSet("receiver_type", 0, NULL));
+    writeSerialEntry(&payload[0], 0u, SERIAL_FUNCTION_MSP);
+    writeSerialEntry(&payload[9], 1u, SERIAL_FUNCTION_MSP);
+    TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG,
+                                         payload, (uint16_t)sizeof(payload),
+                                         reply, (int)sizeof(reply),
+                                         &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, cfg.ports[0].function);
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, cfg.ports[1].function);
+}
+
+static void test_duplicate_gnss_and_esc_are_still_rejected(void)
+{
+    char err[96] = "";
+
+    TEST_ASSERT_FALSE(portConfigApplyPort(3u, SERIAL_FUNCTION_GPS, NULL, err,
+                                          sizeof(err)));
+    TEST_ASSERT_NOT_NULL(strstr(err, "Duplicate"));
+
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_ESCSERIAL, NULL,
+                                         err, sizeof(err)));
+    TEST_ASSERT_FALSE(portConfigApplyPort(3u, SERIAL_FUNCTION_ESCSERIAL, NULL,
+                                          err, sizeof(err)));
+    TEST_ASSERT_NOT_NULL(strstr(err, "Duplicate"));
+}
+
+static void test_cli_serial_accepts_sbus_output(void)
+{
+    serialConfig_t stored;
+    portConfig_t cfg;
+    char err[96] = "";
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("serial 3 0x400000\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("serial 3 0x400000\r\n");
+    expectedAppend("\r\n# ");
+    assertExpected();
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&stored));
+    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_SERVO_SERIAL,
+                             stored.portConfigs[SERIAL_ROW_LP_UART]
+                                 .functionMask);
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SBUS_OUTPUT, cfg.ports[3].function);
+}
 
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_defaults);
+    RUN_TEST(test_runtime_apply_hook_runs_once_on_commit);
     RUN_TEST(test_parameter_defaults);
     RUN_TEST(test_baud_table_is_inav);
     RUN_TEST(test_mask_map);
     RUN_TEST(test_apply_port_updates_mirrors);
     RUN_TEST(test_apply_duplicate_rejected_atomically);
-    RUN_TEST(test_lp_port_is_immutable);
+    RUN_TEST(test_lp_port_is_runtime_configurable);
+    RUN_TEST(test_lp_port_accepts_runtime_functions);
     RUN_TEST(test_invalid_baud_index_rejected_atomically);
-    RUN_TEST(test_unknown_and_multi_primary_masks_rejected);
-    RUN_TEST(test_escs_erial_uses_ibus_provider);
+    RUN_TEST(test_unknown_and_disallowed_masks_rejected);
+    RUN_TEST(test_wire_only_functions_are_stored_and_inert);
+    RUN_TEST(test_wire_only_function_has_no_consumer);
+    RUN_TEST(test_supported_shares_keep_their_consumer);
+    RUN_TEST(test_msp_port_count_rule);
+    RUN_TEST(test_escserial_selects_esc_sensor);
+    RUN_TEST(test_telemetry_ibus_selects_ibus_esc);
     RUN_TEST(test_describe_uses_rates);
     RUN_TEST(test_storage_round_trip);
     RUN_TEST(test_storage_v12_blob_is_discarded);
     RUN_TEST(test_cli_serial_output);
     RUN_TEST(test_cli_serial_set_and_save);
+    RUN_TEST(test_cli_serial_accepts_wire_only_function);
     RUN_TEST(test_cli_serial_rejects_invalid_input);
     RUN_TEST(test_cli_serial_set_is_read_only);
     RUN_TEST(test_serial_config_payload_matches_expected);
@@ -858,8 +1553,29 @@ int main(void)
     RUN_TEST(test_battery_param_groups);
     RUN_TEST(test_bridge_roles_from_resolution);
     RUN_TEST(test_uart_runtime_view);
+    RUN_TEST(test_lp_uart_tx_capability_and_default_request);
     RUN_TEST(test_port_map_has_four_ports);
+    RUN_TEST(test_row_identifier_mapping);
+    RUN_TEST(test_vcp_row_is_fixed);
     RUN_TEST(test_sbus_frame_is_8e2);
     RUN_TEST(test_storage_block_size);
+    RUN_TEST(test_multiple_msp_ports_are_allowed);
+    RUN_TEST(test_two_serial_rx_ports_are_allowed);
+    RUN_TEST(test_two_serial_rx_ports_accept_a_different_provider);
+    RUN_TEST(test_config_without_receiver_is_valid_and_persists);
+    RUN_TEST(test_serial_receiver_without_port_is_accepted);
+    RUN_TEST(test_rx_port_can_be_assigned_after_removal);
+    RUN_TEST(test_serial_config_write_accepts_rx_sbus_with_crsf);
+    RUN_TEST(test_serial_config_write_accepts_two_rx_ports);
+    RUN_TEST(test_serial_config_write_accepts_duplicate_msp_ports);
+    RUN_TEST(test_duplicate_gnss_and_esc_are_still_rejected);
+    RUN_TEST(test_cli_serial_accepts_sbus_output);
+    RUN_TEST(test_sbus_output_config_resolution);
+    RUN_TEST(test_rx_plus_sbus_output_is_full_duplex);
+    RUN_TEST(test_rx_plus_sbus_comm_mode_is_provider_independent);
+    RUN_TEST(test_ibus_rx_is_half_duplex);
+    RUN_TEST(test_lp_uart_half_duplex_is_accepted);
+    RUN_TEST(test_sbus_rx_is_simplex_rx);
+    RUN_TEST(test_crsf_rx_is_full_duplex);
     return UNITY_END();
 }

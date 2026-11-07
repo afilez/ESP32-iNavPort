@@ -89,20 +89,18 @@ Mode dispatch:
   1500 us failsafe pulse is clamped into the active range, and so is every
   other preset; a narrow range therefore never emits a pulse outside it.
 - Only this module calls `pwmOutputSetChannelUs`.
-- Output capability (r64/r69): the driven channel count is
-  `rcOutputCount()`, installed at init from the target pin-resource table
-  (`config/port_config.c`). Targets without a table keep
-  `TARGET_PWM_CHANNELS` as before (5 on FC_C6_GY87, 9 on the CRSF/IBUS PWM
-  builds). The four-UART target starts at its six baseline pins and grows to
-  the 12-output C6 ceiling as UART/I2C/WS2812 resources are released; see
-  `b1-target-binding.md`. `mixerInit()` receives the same count, so the
-  mixer's nine rule slots are never mistaken for nine outputs. The MSP servo
-  report is `MIXER_USABLE_OUTPUTS`, which follows the installed pool but is
-  clamped to the nine-rule C1 table (`o2-mixer.md` §4.2).
+- Output capability: PWM is a fixed candidate slot table (`TARGET_OUTPUT_SLOTS`,
+  read through `outputSlotCount()` and `pinPlanPwmSlotPin()`).
+  `rcOutputCount()` follows the fixed slot count; a slot with no planned pin
+  stays `-1`, is not driven, and is skipped in the servo list. Slots are never
+  compacted or reindexed. `mixerInit()` receives the same capacity, so the
+  mixer's rule slots are never mistaken for outputs. The MSP servo report is
+  `MIXER_USABLE_OUTPUTS`, clamped to the nine-rule C1 table (`o2-mixer.md` §4.2).
 - Reconfiguration: a committed serial configuration asks the output layer to
-  recompute the pool. While armed the request is refused and the HAL is not
-  touched; while disarmed the pool is reinstalled and every output returns to
-  the safe pulse. A build with no reclaimable table never remaps.
+  reinstall the fixed slots. While armed the request is refused and the HAL is
+  not touched; while disarmed `pwmOutputInit()` reinstalls the slot table and
+  every output returns to the safe pulse. A hole does not fail init; timer or
+  frequency-group exhaustion is reported by `halPwmInit()`.
 
 ## 5. Error handling
 
@@ -123,7 +121,8 @@ Mode dispatch:
 ## 7. Tests
 
 - `test_rc_output` (existing): passthrough unchanged, ARM, failsafe, output
-  count follows the installed pool, no remap while armed.
+  count follows the fixed slot table, a plan hole keeps later slots, no remap
+  while armed.
 - `test_output_manual`: RC axes at centre, full deflection both signs, ARM
   off throttle zero, mode switch without a servo jump.
 - `test_output_stab`: STAB applies the mixer; invalid setpoint fails safe.

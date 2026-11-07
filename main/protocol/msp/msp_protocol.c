@@ -7,17 +7,13 @@
 
 #include "msp_protocol.h"
 #include "string.h"
-#include <stdio.h>
 
-static mspState_t s_state = MSP_STATE_IDLE;
-static mspPacket_t s_packet;
-static uint16_t s_offset;
-static uint8_t s_checksum1;
-static uint8_t s_checksum2;
-static uint8_t s_inbuf[MSP_PORT_INBUF_SIZE];
+/* Legacy test/WS6-removal parser.  The runtime uses mspPorts[] from
+ * msp_serial.c; this context only backs the old public wrappers. */
+static mspPort_t s_defaultPort;
 
-/* Cumulative link statistics.  Deliberately outside mspPacketReset(): that
- * function runs once per received frame, so statistics must survive it. */
+/* Cumulative link statistics.  They span every port and deliberately survive
+ * mspPacketReset(), which runs once per received frame. */
 static uint32_t s_frameCount;
 static uint32_t s_checksumErrorCount;
 
@@ -43,17 +39,46 @@ uint8_t mspChecksumXor(const uint8_t *data, int len) {
     return checksum;
 }
 
+void mspPortInit(mspPort_t *port, int identifier, mspTransport_t transport,
+                 mspWriteFn write) {
+    if (port == NULL) {
+        return;
+    }
+    memset(port, 0, sizeof(*port));
+    port->identifier = identifier;
+    port->transport = transport;
+    port->write = write;
+    port->allocated = transport != MSP_TRANSPORT_NONE;
+    mspPortReset(port);
+}
+
+void mspPortReset(mspPort_t *port) {
+    if (port == NULL) {
+        return;
+    }
+    port->c_state = MSP_STATE_IDLE;
+    port->offset = 0;
+    port->dataSize = 0;
+    port->mspVersion = 0;
+    port->cmdFlags = 0;
+    port->cmdMSP = 0;
+    port->checksum1 = 0;
+    port->checksum2 = 0;
+    memset(port->inBuf, 0, sizeof(port->inBuf));
+    memset(&port->packet, 0, sizeof(port->packet));
+}
+
 /* Re-enter the parser with the current byte.  Used where a byte cannot belong
  * to the frame being parsed (a checksum byte, or a state that already failed)
  * so that a '$' is not silently swallowed.  iNav only re-arms on '$' from
  * MSP_IDLE (msp_serial.c:86-94); re-examining a rejected checksum byte is a
  * strict superset that cannot alter payload data. */
-static void mspRestartFromIdle(uint8_t byte) {
-    s_state = MSP_STATE_IDLE;
-    s_offset = 0;
+static void mspRestartFromIdle(mspPort_t *port, uint8_t byte) {
+    port->c_state = MSP_STATE_IDLE;
+    port->offset = 0;
     if (byte == '$') {
-        s_state = MSP_STATE_HEADER_START;
-        s_packet.version = 0;
+        port->c_state = MSP_STATE_HEADER_START;
+        port->mspVersion = 0;
     }
 }
 
@@ -96,6 +121,32 @@ int mspEncodePacket(mspPacket_t *packet, uint8_t *buf, int bufSize) {
     }
     buf[pos++] = crc;
 
+    return pos;
+}
+
+int mspEncodePacketV1(uint16_t cmd, const uint8_t *payload, int len,
+                      uint8_t *buf, int bufSize) {
+    int pos = 0;
+    uint8_t checksum;
+
+    if (buf == NULL || len < 0 || len > 255) {
+        return 0;
+    }
+    if (bufSize < 3 + MSP_HEADER_V1_SIZE + len + 1) {
+        return 0;
+    }
+
+    buf[pos++] = '$';
+    buf[pos++] = 'M';
+    buf[pos++] = '>';
+    buf[pos++] = (uint8_t)len;
+    buf[pos++] = (uint8_t)cmd;
+    checksum = (uint8_t)len ^ (uint8_t)cmd;
+    for (int i = 0; i < len; i++) {
+        buf[pos++] = payload[i];
+        checksum ^= payload[i];
+    }
+    buf[pos++] = checksum;
     return pos;
 }
 
@@ -149,58 +200,63 @@ int mspEncodeErrorPacket(uint16_t cmd, uint8_t version, uint8_t *buf,
     }
 }
 
-void mspProcessByte(uint8_t byte) {
-    switch (s_state) {
+void mspPortProcessByte(mspPort_t *port, uint8_t byte) {
+    if (port == NULL) {
+        return;
+    }
+
+    switch (port->c_state) {
     case MSP_STATE_IDLE:
         if (byte == '$') {
-            s_state = MSP_STATE_HEADER_START;
-            s_packet.version = 0;
+            port->c_state = MSP_STATE_HEADER_START;
+            port->mspVersion = 0;
         }
         break;
 
     case MSP_STATE_HEADER_START:
         if (byte == 'M') {
-            s_state = MSP_STATE_HEADER_M;
+            port->c_state = MSP_STATE_HEADER_M;
         } else if (byte == 'X') {
-            s_state = MSP_STATE_HEADER_X;
+            port->c_state = MSP_STATE_HEADER_X;
         } else if (byte != '$') {
-            s_state = MSP_STATE_IDLE;
+            port->c_state = MSP_STATE_IDLE;
         }
         break;
 
     case MSP_STATE_HEADER_M:
         if (byte == '<') {
-            s_offset = 0;
-            s_checksum1 = 0;
-            s_state = MSP_STATE_HEADER_V1;
+            port->offset = 0;
+            port->checksum1 = 0;
+            port->mspVersion = 0;
+            port->c_state = MSP_STATE_HEADER_V1;
         } else if (byte == '$') {
-            s_state = MSP_STATE_HEADER_START;
-            s_packet.version = 0;
+            port->c_state = MSP_STATE_HEADER_START;
+            port->mspVersion = 0;
         } else {
-            s_state = MSP_STATE_IDLE;
+            port->c_state = MSP_STATE_IDLE;
         }
         break;
 
     case MSP_STATE_HEADER_X:
         if (byte == '<' || byte == '>') {
-            s_offset = 0;
-            s_checksum2 = 0;
-            s_packet.version = 2;
-            s_state = MSP_STATE_HEADER_V2_NATIVE;
+            port->offset = 0;
+            port->checksum2 = 0;
+            port->mspVersion = 2;
+            port->c_state = MSP_STATE_HEADER_V2_NATIVE;
         } else if (byte == '$') {
-            s_state = MSP_STATE_HEADER_START;
-            s_packet.version = 0;
+            port->c_state = MSP_STATE_HEADER_START;
+            port->mspVersion = 0;
         } else {
-            s_state = MSP_STATE_IDLE;
+            port->c_state = MSP_STATE_IDLE;
         }
         break;
 
     case MSP_STATE_HEADER_V1:
-        s_inbuf[s_offset++] = byte;
-        s_checksum1 ^= byte;
-        if (s_offset >= MSP_HEADER_V1_SIZE) {
-            uint8_t size = s_inbuf[0];
-            uint8_t cmd = s_inbuf[1];
+        port->inBuf[port->offset++] = byte;
+        port->checksum1 ^= byte;
+        if (port->offset >= MSP_HEADER_V1_SIZE) {
+            uint8_t size = port->inBuf[0];
+            uint8_t cmd = port->inBuf[1];
 
             /* A v1 length byte is at most 255 and MSP_PORT_INBUF_SIZE is 512,
              * so the payload always fits; the old runtime guard became a
@@ -211,24 +267,23 @@ void mspProcessByte(uint8_t byte) {
                 size >= (MSP_HEADER_V2_SIZE + 1)) {
                 /* MSPv2 over v1 is not implemented; drop it cleanly instead
                  * of misparsing it as an 8-bit v1 command. */
-                s_state = MSP_STATE_IDLE;
+                port->c_state = MSP_STATE_IDLE;
             } else {
-                s_packet.cmd = cmd;
-                s_packet.flags = 0;
-                s_packet.dataSize = size;
-                s_packet.version = 0;
-                s_offset = 0;
-                s_state = size > 0 ? MSP_STATE_PAYLOAD_V1
-                                   : MSP_STATE_CHECKSUM_V1;
+                port->cmdMSP = cmd;
+                port->cmdFlags = 0;
+                port->dataSize = size;
+                port->offset = 0;
+                port->c_state = size > 0 ? MSP_STATE_PAYLOAD_V1
+                                         : MSP_STATE_CHECKSUM_V1;
             }
         }
         break;
 
     case MSP_STATE_PAYLOAD_V1:
-        s_inbuf[s_offset++] = byte;
-        s_checksum1 ^= byte;
-        if (s_offset >= s_packet.dataSize) {
-            s_state = MSP_STATE_CHECKSUM_V1;
+        port->inBuf[port->offset++] = byte;
+        port->checksum1 ^= byte;
+        if (port->offset >= port->dataSize) {
+            port->c_state = MSP_STATE_CHECKSUM_V1;
         }
         break;
 
@@ -236,83 +291,90 @@ void mspProcessByte(uint8_t byte) {
         /* iNav XORs the whole v1 header and payload in place and compares the
          * running checksum (msp_serial.c:134-177); it never recomputes it from
          * the payload buffer after the header was overwritten. */
-        if (byte == s_checksum1) {
-            memcpy(s_packet.payload, s_inbuf, s_packet.dataSize);
+        if (byte == port->checksum1) {
+            port->packet.version = port->mspVersion;
+            port->packet.flags = port->cmdFlags;
+            port->packet.cmd = port->cmdMSP;
+            port->packet.dataSize = port->dataSize;
+            memcpy(port->packet.payload, port->inBuf, port->dataSize);
             s_frameCount++;
-            s_state = MSP_STATE_COMMAND_RECEIVED;
+            port->c_state = MSP_STATE_COMMAND_RECEIVED;
         } else {
             s_checksumErrorCount++;
-            mspRestartFromIdle(byte);
+            mspRestartFromIdle(port, byte);
         }
         break;
 
     case MSP_STATE_HEADER_V2_NATIVE:
-        s_inbuf[s_offset++] = byte;
-        s_checksum2 = mspCrc8DvbS2(s_checksum2, &byte, 1);
-        if (s_offset >= MSP_HEADER_V2_SIZE) {
-            s_packet.flags = s_inbuf[0];
-            s_packet.cmd = s_inbuf[1] | (s_inbuf[2] << 8);
-            s_packet.dataSize = s_inbuf[3] | (s_inbuf[4] << 8);
+        port->inBuf[port->offset++] = byte;
+        port->checksum2 = mspCrc8DvbS2(port->checksum2, &byte, 1);
+        if (port->offset >= MSP_HEADER_V2_SIZE) {
+            port->cmdFlags = port->inBuf[0];
+            port->cmdMSP = port->inBuf[1] | (port->inBuf[2] << 8);
+            port->dataSize = port->inBuf[3] | (port->inBuf[4] << 8);
 
-            if (s_packet.dataSize > MSP_PORT_INBUF_SIZE) {
-                s_state = MSP_STATE_IDLE;
-            } else if (s_packet.dataSize > 0) {
-                s_offset = 0;
-                s_state = MSP_STATE_PAYLOAD_V2_NATIVE;
+            if (port->dataSize > MSP_PORT_INBUF_SIZE) {
+                port->c_state = MSP_STATE_IDLE;
+            } else if (port->dataSize > 0) {
+                port->offset = 0;
+                port->c_state = MSP_STATE_PAYLOAD_V2_NATIVE;
             } else {
-                s_state = MSP_STATE_CHECKSUM_V2_NATIVE;
+                port->c_state = MSP_STATE_CHECKSUM_V2_NATIVE;
             }
         }
         break;
 
     case MSP_STATE_PAYLOAD_V2_NATIVE:
-        s_checksum2 = mspCrc8DvbS2(s_checksum2, &byte, 1);
-        if (s_offset < MSP_PORT_INBUF_SIZE) {
-            s_inbuf[s_offset++] = byte;
+        port->checksum2 = mspCrc8DvbS2(port->checksum2, &byte, 1);
+        if (port->offset < MSP_PORT_INBUF_SIZE) {
+            port->inBuf[port->offset++] = byte;
         }
-        if (s_offset >= s_packet.dataSize) {
-            s_state = MSP_STATE_CHECKSUM_V2_NATIVE;
+        if (port->offset >= port->dataSize) {
+            port->c_state = MSP_STATE_CHECKSUM_V2_NATIVE;
         }
         break;
 
     case MSP_STATE_CHECKSUM_V2_NATIVE:
         /* iNav covers flags + cmd + size + payload with CRC8-DVB-S2, header
          * included (msp_serial.c:219-255, crc.c:58-69). */
-        if (byte == s_checksum2) {
-            memcpy(s_packet.payload, s_inbuf, s_packet.dataSize);
+        if (byte == port->checksum2) {
+            port->packet.version = port->mspVersion;
+            port->packet.flags = port->cmdFlags;
+            port->packet.cmd = port->cmdMSP;
+            port->packet.dataSize = port->dataSize;
+            memcpy(port->packet.payload, port->inBuf, port->dataSize);
             s_frameCount++;
-            s_state = MSP_STATE_COMMAND_RECEIVED;
+            port->c_state = MSP_STATE_COMMAND_RECEIVED;
         } else {
             s_checksumErrorCount++;
-            mspRestartFromIdle(byte);
+            mspRestartFromIdle(port, byte);
         }
         break;
 
     case MSP_STATE_COMMAND_RECEIVED:
-        mspRestartFromIdle(byte);
+        mspRestartFromIdle(port, byte);
         break;
 
     default:
-        s_state = MSP_STATE_IDLE;
+        port->c_state = MSP_STATE_IDLE;
         break;
     }
 }
 
+void mspProcessByte(uint8_t byte) {
+    mspPortProcessByte(&s_defaultPort, byte);
+}
+
 mspState_t mspGetState(void) {
-    return s_state;
+    return s_defaultPort.c_state;
 }
 
 const mspPacket_t* mspGetPacket(void) {
-    return &s_packet;
+    return &s_defaultPort.packet;
 }
 
 void mspPacketReset(void) {
-    s_state = MSP_STATE_IDLE;
-    memset(&s_packet, 0, sizeof(s_packet));
-    memset(s_inbuf, 0, sizeof(s_inbuf));
-    s_offset = 0;
-    s_checksum1 = 0;
-    s_checksum2 = 0;
+    mspPortReset(&s_defaultPort);
 }
 
 uint32_t mspGetFrameCount(void) {

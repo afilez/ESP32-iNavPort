@@ -37,18 +37,52 @@ static void lpMspApplyInvert(bool rxInvert, bool txInvert)
     }
 }
 
-bool lpMspInit(bool rxInvert, bool txInvert)
+static uart_word_length_t lpMspDataBits(uint8_t bits)
+{
+    switch (bits) {
+    case 5:  return UART_DATA_5_BITS;
+    case 6:  return UART_DATA_6_BITS;
+    case 7:  return UART_DATA_7_BITS;
+    default: return UART_DATA_8_BITS;
+    }
+}
+
+static uart_parity_t lpMspParity(uint8_t parity)
+{
+    return parity == HAL_UART_PARITY_EVEN ? UART_PARITY_EVEN
+                                          : UART_PARITY_DISABLE;
+}
+
+static uart_stop_bits_t lpMspStopBits(uint8_t stopBits)
+{
+    return stopBits == HAL_UART_STOP_BITS_2 ? UART_STOP_BITS_2
+                                            : UART_STOP_BITS_1;
+}
+
+bool lpMspInitPins(int txPin, int rxPin, uint32_t baud,
+                   const uartFrameFormat_t *frame, bool rxInvert,
+                   bool txInvert)
 {
     if (s_started) {
         return true;
     }
+    if (frame == NULL) {
+        return false;
+    }
 
     lp_core_uart_cfg_t cfg = LP_CORE_UART_DEFAULT_CONFIG();
-    cfg.uart_pin_cfg.tx_io_num = (gpio_num_t)TARGET_LP_UART_TX;
-    cfg.uart_pin_cfg.rx_io_num = (gpio_num_t)TARGET_LP_UART_RX;
+
+    cfg.uart_pin_cfg.tx_io_num = (gpio_num_t)(txPin >= 0 ? txPin : -1);
+    cfg.uart_pin_cfg.rx_io_num = (gpio_num_t)(rxPin >= 0 ? rxPin : -1);
     cfg.uart_pin_cfg.rts_io_num = (gpio_num_t)-1;
     cfg.uart_pin_cfg.cts_io_num = (gpio_num_t)-1;
-    cfg.uart_proto_cfg.baud_rate = TARGET_LP_UART_BAUD;
+    cfg.uart_proto_cfg.baud_rate =
+        (int)(baud != 0u ? baud : TARGET_LP_UART_BAUD);
+    cfg.uart_proto_cfg.data_bits = lpMspDataBits(frame->dataBits);
+    cfg.uart_proto_cfg.parity = lpMspParity(frame->parity);
+    cfg.uart_proto_cfg.stop_bits = lpMspStopBits(frame->stopBits);
+    cfg.uart_proto_cfg.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+    cfg.uart_proto_cfg.rx_flow_ctrl_thresh = 0;
 
     if (lp_core_uart_init(&cfg) != ESP_OK) {
         return false;
@@ -75,6 +109,25 @@ bool lpMspInit(bool rxInvert, bool txInvert)
     return true;
 }
 
+bool lpMspInit(bool rxInvert, bool txInvert)
+{
+#if defined(TARGET_LP_UART_TX) && defined(TARGET_LP_UART_TX_ENABLE)
+    int txPin = (TARGET_LP_UART_TX_ENABLE && TARGET_LP_UART_TX >= 0)
+                    ? TARGET_LP_UART_TX
+                    : -1;
+#else
+    int txPin = -1;
+#endif
+    const uartFrameFormat_t frame = {
+        (uint8_t)HAL_UART_DATA_BITS_8,
+        (uint8_t)HAL_UART_PARITY_NONE,
+        (uint8_t)HAL_UART_STOP_BITS_1,
+    };
+
+    return lpMspInitPins(txPin, TARGET_LP_UART_RX, TARGET_LP_UART_BAUD,
+                         &frame, rxInvert, txInvert);
+}
+
 void lpMspDeinit(void)
 {
     if (!s_started) {
@@ -98,8 +151,11 @@ int lpMspRead(uint8_t *buf, int maxLen, int timeoutMs)
     TickType_t start = xTaskGetTickCount();
 
     while (count < maxLen) {
+        uint32_t h = *head;
         uint32_t t = *tail;
-        if (*head == t) {
+
+        __sync_synchronize();
+        if (h == t) {
             if (timeoutMs <= 0) {
                 break;
             }
@@ -115,6 +171,22 @@ int lpMspRead(uint8_t *buf, int maxLen, int timeoutMs)
     }
 
     return count;
+}
+
+int lpMspWrite(const uint8_t *data, int len)
+{
+    if (!s_started || data == NULL || len <= 0) {
+        return 0;
+    }
+
+    volatile uint8_t *ring = (volatile uint8_t *)ulp_lp_msp_tx_buf;
+    volatile uint32_t *head = (volatile uint32_t *)&ulp_lp_msp_tx_head;
+    volatile uint32_t *tail = (volatile uint32_t *)&ulp_lp_msp_tx_tail;
+    uint32_t t = *tail;
+
+    __sync_synchronize();
+    return (int)lpMspTxEnqueue(ring, LP_MSP_TX_RING_MASK, LP_MSP_TX_RING_SIZE,
+                               head, t, data, (uint32_t)len);
 }
 
 #endif /* CONFIG_ULP_COPROC_ENABLED && CONFIG_ULP_COPROC_TYPE_LP_CORE */

@@ -1,6 +1,10 @@
 /*
  * Output slot table: per-TARGET pin, domain, frequency and protocol.
  *
+ * A slot is a fixed PWM channel slot.  Its pin is only the GPIO route; on
+ * ESP32-C6 the channel (LEDC 0..5 / MCPWM 6..11) selects the timer, and the
+ * PWM HAL groups channels by base frequency.  There is no pin-to-timer map.
+ *
  * This module is deliberately HAL-free.  The console, the serial port-config
  * table and the host tests link it without a PWM backend; pwm_output.c is the
  * only consumer that turns a slot into a HAL channel.

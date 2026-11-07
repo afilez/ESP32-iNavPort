@@ -11,6 +11,7 @@
 
 #include "attitude.h"
 #include "fake_clock.h"
+#include "fc/hil.h"
 #include "fixed.h"
 #include "gyro_analysis.h"
 #include "mahony.h"
@@ -109,6 +110,7 @@ void setUp(void)
     s_usAdvance = 0;
     (void)paramInit();
     sensorBusTestReset();
+    hilInit();
 }
 
 void tearDown(void)
@@ -448,6 +450,102 @@ static void test_config_change_retunes_without_attitude_discontinuity(void)
     TEST_ASSERT_INT32_WITHIN(100, before.yawCentideg, after.yawCentideg);
 }
 
+static void startHilSession(uint16_t flags)
+{
+    TEST_ASSERT_TRUE(hilSetActive(true));
+    hilSetSimulatorFlags(flags);
+}
+
+static void test_hil_truth_drives_snapshot_without_mahony(void)
+{
+    attitudeSnapshot_t snap;
+    int32_t roll;
+    int32_t pitch;
+    int32_t yaw;
+
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+    startHilSession(0x01);
+    hilInjectAttitudeTruth(3000, -2000, 4500);
+    attitudeUpdate();
+
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_TRUE(snap.valid);
+    TEST_ASSERT_EQUAL_INT32(3000, snap.rollCentideg);
+    TEST_ASSERT_EQUAL_INT32(-2000, snap.pitchCentideg);
+    TEST_ASSERT_EQUAL_INT32(4500, snap.yawCentideg);
+
+    quatToEuler(&snap.q, &roll, &pitch, &yaw);
+    TEST_ASSERT_INT32_WITHIN(3, 3000, roll);
+    TEST_ASSERT_INT32_WITHIN(3, -2000, pitch);
+    TEST_ASSERT_INT32_WITHIN(3, 4500, yaw);
+    hilSetActive(false);
+}
+
+static void test_hil_truth_25ms_cadence_stays_valid(void)
+{
+    attitudeSnapshot_t snap;
+
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+    startHilSession(0x01);
+    hilInjectAttitudeTruth(1000, 0, 0);
+    attitudeUpdate();
+
+    fakeClockAdvanceUs(25000U);
+    attitudeUpdate();
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_TRUE(snap.valid);
+    TEST_ASSERT_EQUAL_INT32(1000, snap.rollCentideg);
+
+    fakeClockAdvanceUs(26000U);
+    attitudeUpdate();
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_FALSE(snap.valid);
+    hilSetActive(false);
+}
+
+static void test_hil_truth_missing_is_invalid(void)
+{
+    attitudeSnapshot_t snap;
+
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+    startHilSession(0x01);
+    attitudeUpdate();
+
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_FALSE(snap.valid);
+    hilSetActive(false);
+}
+
+static void test_hil_use_imu_integrates_actual_25ms_dt(void)
+{
+    attitudeSnapshot_t snap;
+    imuSample_t imu = { 0 };
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("dynamic_gyro_notch_enabled", 0, &applied));
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+    startHilSession(0x01 | HIL_FLAG_USE_IMU);
+
+    imu.az = ACCEL_LEVEL_RAW;
+    imu.gx = (int16_t)((200L * 32768L) / 2000L);
+    hilInjectImu(&imu);
+
+    fakeClockAdvanceUs(25000U);
+    attitudeUpdate();
+
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_TRUE(snap.valid);
+    /* 200 dps over 25 ms is 5 deg before the accel correction; a 2 ms
+     * fallback would integrate only 0.4 deg. */
+    TEST_ASSERT_TRUE(snap.rollCentideg > 100);
+    TEST_ASSERT_TRUE(snap.rollCentideg < 800);
+    hilSetActive(false);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -462,5 +560,9 @@ int main(void)
     RUN_TEST(test_disabled_gyro_filter_is_bit_exact_bypass);
     RUN_TEST(test_tone_is_attenuated_through_attitude_update);
     RUN_TEST(test_config_change_retunes_without_attitude_discontinuity);
+    RUN_TEST(test_hil_truth_drives_snapshot_without_mahony);
+    RUN_TEST(test_hil_truth_25ms_cadence_stays_valid);
+    RUN_TEST(test_hil_truth_missing_is_invalid);
+    RUN_TEST(test_hil_use_imu_integrates_actual_25ms_dt);
     return UNITY_END();
 }

@@ -18,6 +18,9 @@
 #define OSD_ROWS 16
 #define OSD_VISIBLE_FLAG 0x2000u
 
+/* iNav io/osd.c:149; the system-message field is exactly this wide. */
+#define OSD_MESSAGE_LENGTH 28
+
 /*
  * Artificial horizon geometry, INAV io/osd_common.h:55-59.  The AHI symbols
  * live in the high font bank (osd_symbols.h:218-219), so the character grid

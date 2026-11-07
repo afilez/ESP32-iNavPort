@@ -440,6 +440,24 @@ static void set16le(uint8_t addr, uint8_t reg, uint16_t value)
     s_regs[addr][(uint8_t)(reg + 1)] = (uint8_t)(value >> 8);
 }
 
+static void addQmc5883p(void)
+{
+    s_present[0x2C] = true;
+    s_regs[0x2C][0x00] = 0x80;
+    s_regs[0x2C][0x09] = 0x01;
+    set16le(0x2C, 0x01, 7500);
+    set16le(0x2C, 0x03, (uint16_t)-2500);
+    set16le(0x2C, 0x05, 0);
+}
+
+static void setQmc5883pData(int16_t x, int16_t y, int16_t z)
+{
+    s_regs[0x2C][0x09] = 0x01;
+    set16le(0x2C, 0x01, (uint16_t)x);
+    set16le(0x2C, 0x03, (uint16_t)y);
+    set16le(0x2C, 0x05, (uint16_t)z);
+}
+
 static void addAk8963(void)
 {
     s_present[0x0C] = true;
@@ -762,6 +780,9 @@ static void test_mag_failure_keeps_driver_and_reports_errors(void)
     sensorBusProcess500Hz();
     TEST_ASSERT_EQUAL_UINT32(1, sensorBusHealth()->magSamples);
 
+    magSample_t first;
+    TEST_ASSERT_TRUE(sensorBusGetMag(&first));
+
     s_timeout[0x0D] = true;
     advanceUs(20000);
     sensorBusProcess500Hz();
@@ -769,9 +790,70 @@ static void test_mag_failure_keeps_driver_and_reports_errors(void)
     const sensorHealth_t *health = sensorBusHealth();
     TEST_ASSERT_TRUE(health->magPresent);
     TEST_ASSERT_EQUAL_UINT32(1, health->magErrors);
-    magSample_t mag;
-    TEST_ASSERT_FALSE(sensorBusGetMag(&mag));
+    magSample_t retained;
+    TEST_ASSERT_TRUE(sensorBusGetMag(&retained));
+    TEST_ASSERT_EQUAL_INT16(first.mx, retained.mx);
+    TEST_ASSERT_EQUAL_INT16(first.my, retained.my);
+    TEST_ASSERT_EQUAL_INT16(first.mz, retained.mz);
     TEST_ASSERT_EQUAL_UINT32(2, health->imuSamples);
+
+    advanceUs(1100000);
+    sensorBusProcess500Hz();
+    magSample_t stale;
+    TEST_ASSERT_FALSE(sensorBusGetMag(&stale));
+}
+
+static void test_qmc5883p_drdy_miss_keeps_sample_and_recovers(void)
+{
+    addMpu();
+    addQmc5883p();
+    TEST_ASSERT_TRUE(sensorBusInit());
+    TEST_ASSERT_TRUE(sensorBusHealth()->magPresent);
+    sensorBusProcess500Hz();
+    TEST_ASSERT_EQUAL_UINT32(1, sensorBusHealth()->magSamples);
+
+    magSample_t first;
+    TEST_ASSERT_TRUE(sensorBusGetMag(&first));
+    TEST_ASSERT_INT16_WITHIN(2, 16384, first.mx);
+
+    s_regs[0x2C][0x09] = 0x00;
+    advanceUs(20000);
+    sensorBusProcess500Hz();
+
+    const sensorHealth_t *health = sensorBusHealth();
+    TEST_ASSERT_TRUE(health->magPresent);
+    TEST_ASSERT_EQUAL_UINT32(1, health->magErrors);
+    magSample_t retained;
+    TEST_ASSERT_TRUE(sensorBusGetMag(&retained));
+    TEST_ASSERT_EQUAL_INT16(first.mx, retained.mx);
+    TEST_ASSERT_EQUAL_INT16(first.my, retained.my);
+    TEST_ASSERT_EQUAL_INT16(first.mz, retained.mz);
+
+    setQmc5883pData(15000, -15000, 0);
+    advanceUs(20000);
+    sensorBusProcess500Hz();
+
+    magSample_t recovered;
+    TEST_ASSERT_TRUE(sensorBusGetMag(&recovered));
+    TEST_ASSERT_INT16_WITHIN(2, 32767, recovered.mx);
+    TEST_ASSERT_INT16_WITHIN(2, -32768, recovered.my);
+    TEST_ASSERT_INT16_WITHIN(2, 0, recovered.mz);
+    TEST_ASSERT_EQUAL_UINT32(2, health->magSamples);
+    TEST_ASSERT_EQUAL_UINT32(1, health->magErrors);
+}
+
+static void test_qmc5883p_init_failure_stays_absent(void)
+{
+    magSample_t mag;
+
+    addMpu();
+    addQmc5883p();
+    failRegisterWrite(0x0A, 1);
+
+    TEST_ASSERT_TRUE(sensorBusInit());
+    TEST_ASSERT_FALSE(sensorBusHealth()->magPresent);
+    sensorBusProcess500Hz();
+    TEST_ASSERT_FALSE(sensorBusGetMag(&mag));
 }
 
 static void test_no_double_init(void)
@@ -1329,6 +1411,28 @@ static void test_hil_baro_injection_marks_the_sensor_present(void)
     TEST_ASSERT_FALSE(sensorBusBaroDetected());
 }
 
+static void test_hil_stale_imu_does_not_fall_back_to_hardware(void)
+{
+    imuSample_t sample;
+    imuSample_t injected = { 1, 2, 3, 4, 5, 6, 2500, 0 };
+
+    addMpu();
+    setMpuBurst(11, 22, 33, 0, 44, 55, 66);
+    TEST_ASSERT_TRUE(sensorBusInit());
+    sensorBusProcess500Hz();
+    TEST_ASSERT_TRUE(sensorBusGetImu(&sample));
+    TEST_ASSERT_EQUAL_INT16(11, sample.ax);
+
+    TEST_ASSERT_TRUE(hilSetActive(true));
+    hilInjectImu(&injected);
+    TEST_ASSERT_TRUE(sensorBusGetImu(&sample));
+    TEST_ASSERT_EQUAL_INT16(1, sample.ax);
+
+    fakeClockAdvanceMs(HIL_SAMPLE_TIMEOUT_MS + 1U);
+    TEST_ASSERT_FALSE(sensorBusGetImu(&sample));
+    TEST_ASSERT_FALSE(hilSetActive(false));
+}
+
 static void test_mpu6050_init_uses_150ms_and_speed_switch(void)
 {
     uint32_t start;
@@ -1728,6 +1832,8 @@ int main(void)
     RUN_TEST(test_imu_failure_keeps_driver_and_recovers);
     RUN_TEST(test_baro_failure_keeps_driver_and_reports_errors);
     RUN_TEST(test_mag_failure_keeps_driver_and_reports_errors);
+    RUN_TEST(test_qmc5883p_drdy_miss_keeps_sample_and_recovers);
+    RUN_TEST(test_qmc5883p_init_failure_stays_absent);
     RUN_TEST(test_no_double_init);
     RUN_TEST(test_counters_wrap);
     RUN_TEST(test_imu_status_sample_count_tracks_valid_reads);
@@ -1752,6 +1858,7 @@ int main(void)
     RUN_TEST(test_bmp280_degenerate_calibration_absent);
     RUN_TEST(test_bmp280_absent_leaves_imu_and_compass_ok);
     RUN_TEST(test_hil_baro_injection_marks_the_sensor_present);
+    RUN_TEST(test_hil_stale_imu_does_not_fall_back_to_hardware);
     RUN_TEST(test_mpu6050_init_uses_150ms_and_speed_switch);
     RUN_TEST(test_mpu6500_init_uses_signal_path_sequence);
     RUN_TEST(test_icm20602_init_uses_signal_path_sequence);

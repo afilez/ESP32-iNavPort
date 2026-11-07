@@ -110,8 +110,9 @@
 #endif
 
 /*
- * Logical port 3 is the LP UART.  Every current target still binds it to the
- * MSP airspeed byte path; there is no generic LP protocol binding.
+ * Logical port 3 is the LP UART.  PORT_CFG_LP_MSP is only the factory default
+ * binding (MSP airspeed byte path); runtime configuration may assign any
+ * supported function to the port after boot.
  */
 #if PORT_CFG_LP_MSP
 #define PORT_CFG_PORT3_FUNCTION PORT_FUNCTION_MSP

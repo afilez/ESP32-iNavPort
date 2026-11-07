@@ -31,3 +31,7 @@ uint32_t mockPwmMcpwmPeriodTicks(uint8_t index);
 int mockPwmLedcStops(void);
 int mockPwmGpioResets(void);
 bool mockPwmGpioResetSeen(int pin);
+
+/* Number of pulse writes (ledc_set_duty + comparator updates) since reset. */
+int mockPwmPulseWrites(void);
+void mockPwmResetPulseWrites(void);

@@ -18,7 +18,7 @@ a platform mapping, and CMake conditions. No runtime code.
 - Map `CONFIG_TARGET_FC_C6_GY87` to `TARGET_ESP32C6` in `platform_def.h`.
 - Add the target to the ESP32-C6 platform condition and source list in
   `main/CMakeLists.txt`.
-- Keep every existing target untouched.
+- Keep `FC_C6_GY87` as the only selectable target.
 
 ## 3. Interface
 
@@ -56,7 +56,8 @@ This component exposes macros only.
 
 #define TARGET_LP_UART          1
 #define TARGET_LP_UART_BAUD     115200
-#define TARGET_LP_UART_TX       (-1)
+#define TARGET_LP_UART_TX       5      /* capability: pad exists/configurable */
+#define TARGET_LP_UART_TX_ENABLE 0     /* default request: keep GPIO5 in PWM pool */
 #define TARGET_LP_UART_RX       4
 
 #define TARGET_PWM_CHANNELS     5
@@ -117,7 +118,7 @@ FC_C6_GY87 pin budget:
 |---|---|---|
 | UART0 (CRSF receiver) | 16 / 17 | TX / RX header |
 | UART1 (GNSS) | 6 / 7 | GPIO6 / GPIO7 |
-| LP UART (MSP airspeed) | 4 | GPIO4, receive only |
+| LP UART (MSP airspeed) | 4 (RX), 5 (TX pad) | GPIO4 RX; GPIO5 TX is capability only and stays in the PWM pool (`TARGET_LP_UART_TX_ENABLE = 0`) |
 | PWM 0..4 | 0 / 1 / 2 / 3 / 5 | header |
 | I2C0 (GY-87) | 20 (SDA) / 19 (SCL) | header |
 | Reserved board functions | 8 / 9 / 15 / 13 | WS2812, BOOT, LED, USB D+ |
@@ -160,7 +161,7 @@ No runtime cost. Flash impact is the macro block only.
 
 ## 7. Tests
 
-- Build matrix: `FC_C6_GY87` and the four existing targets all build.
+- Build matrix: `FC_C6_GY87` builds.
 - Static check: `platform_def.h` contains an explicit
   `CONFIG_TARGET_FC_C6_GY87` branch.
 - `idf.py menuconfig` lists the target.
@@ -192,7 +193,7 @@ Logical port mapping:
 |---|---|---|
 | 0 | HP UART0 | yes (`serial_port_0_*`) |
 | 1 | HP UART1 | yes (`serial_port_1_*`) |
-| 2 | HP UART2 | no on C6; disabled by every current target |
+| 2 | HP UART2 | no on C6; disabled by the target |
 | 3 | LP UART | no; fixed by the TARGET |
 
 `PORT_CONFIG_PORT_COUNT` is 4 and `PORT_CONFIG_RUNTIME_PORT_COUNT` is 3. Port 3
@@ -200,7 +201,7 @@ has no C1 parameter, so it does not take part in the duplicate-function check
 and `serial` writes to it are rejected as target-fixed.
 
 ESP32-C6 exposes two HP UART controllers plus the LP UART
-(`SOC_UART_HP_NUM == 2`). Every current target keeps logical port 2 disabled
+(`SOC_UART_HP_NUM == 2`). `FC_C6_GY87` keeps logical port 2 disabled
 (`TARGET_PORT2_ENABLE` 0, unassigned pins). A four-UART board attempt
 enabled it at TX GPIO2 / RX GPIO3 and asserted in `lp_uart_ll_set_source_clk`
 because numeric port 2 aliases the LP UART controller used by the port-3 MSP
@@ -208,10 +209,6 @@ path. It must not be described as a third HP UART.
 
 | Target | port0 | port1 | port2 | port3 | provider | serialrx_uart |
 |---|---|---|---|---|---|---|
-| `BRG_C6_LP_MSP_IBUS2_PWM` | SERIAL_RX/IBUS 115200 | IBUS_ESC/IBUS 115200 | NONE 0 | MSP 115200 | IBUS | 0 |
-| `BRG_C6_LP_MSP_CRSF_IBUS_PWM` | SERIAL_RX/CRSF 420000 | IBUS_ESC/IBUS 115200 | NONE 0 | MSP 115200 | CRSF | 0 |
-| `BRG_C6_LP_MSP_CRSF2_PWM` | SERIAL_RX/CRSF 420000 | SERIAL_RX/CRSF 420000 | NONE 0 | MSP 115200 | CRSF | 0 |
-| `BRG_C6_LP_MSP_0_IBUS` | SERIAL_RX/IBUS 115200 | NONE 0 | NONE 0 | MSP 115200 | IBUS | 0 |
 | `FC_C6_GY87` | SERIAL_RX/CRSF 420000 | GNSS 9600 | NONE 0 | MSP 115200 | CRSF | 0 |
 
 Derivation rules:
@@ -228,10 +225,9 @@ Derivation rules:
   falling back to the port 0 provider for the IBUS-slave-only target;
 - `serialrx_uart` is the first port whose function is SERIAL_RX.
 
-`BRG_C6_LP_MSP_CRSF2_PWM` intentionally carries SERIAL_RX on both HP UARTs
-(receiver and ESC). NONE may repeat; the only other allowed repeat is that
-build-time `TARGET_CRSF_ESC_PORT` SERIAL_RX pair. Every other duplicate
-function is rejected; port 3 is excluded because it is target-fixed.
+`FC_C6_GY87` carries SERIAL_RX on port 0 and GNSS on port 1. NONE may repeat;
+every other duplicate function is rejected; port 3 is excluded because it is
+target-fixed.
 
 Every port advertises line-inversion capability on ESP32-C6. The resolved view
 carries per-port `rxInvert`/`txInvert` plus the frame format: SBUS selects
@@ -263,7 +259,7 @@ public type.
 
 | Pin | Owner | Reclaimable as PWM |
 |---|---|---|
-| 5 / 9 / 14 / 18 / 19 / 20 | PWM | baseline |
+| 5 / 9 / 14 / 18 / 19 / 20 | PWM | baseline; GPIO5 also carries the LP UART TX pad capability, reclaimable when a duplex LP request sets `TARGET_LP_UART_TX_ENABLE = 1` |
 | 8 | WS2812 | yes, while `feature_led_strip` is off |
 | 6 / 7 | I2C0 SDA / SCL | yes, while the I2C bus is not initialised |
 | 0 / 1 | UART1 TX / RX | yes, while port 1 `functionMask` is 0 |

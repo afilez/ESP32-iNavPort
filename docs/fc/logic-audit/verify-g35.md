@@ -1,4 +1,7 @@
 ### 0x200C MSP2_INAV_SET_MC_BRAKING
+
+> Historical audit evidence. The referenced BRG target was removed;
+> `FC_C6_GY87` is the only current target.
 - Verdict: BEHAVIOUR-DIFFERENT
 - Counterexample: MSP v2 request cmd=0x200C, payload = `34 12 00 00 00 00 00 00 00 00 00 00 00 00` (14 bytes). iNav (USE_MR_BRAKING_MODE is on: `src/main/target/common.h:84`) takes the `dataSize == 14` branch, stores `navConfigMutable()->mc.braking_speed_threshold = 0x1234` and returns ACK: reply frame `$X>` with a zero-length payload; a later cmd=0x200B read returns 14 bytes starting `34 12`. Project: `handleSetMcBraking` ignores the request and returns -1 for every length, so that frame is answered with the `$X!` error frame and a later 0x200B read (table row 5440, `writeNothing`, fixedSize 0) returns a zero-length payload.
 - Evidence: iNav `src/main/fc/fc_msp.c:3220` `navConfigMutable()->mc.braking_speed_threshold = sbufReadU16(src);` (guard at 3218, read case at 1634); project `main/protocol/msp/msp_fc.c:3957` `return -1;`

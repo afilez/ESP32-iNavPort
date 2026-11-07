@@ -34,6 +34,7 @@ extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
 
 #define SENSOR_BUS_BARO_PERIOD_US 100000U
 #define SENSOR_BUS_MAG_PERIOD_US 20000U
+#define SENSOR_BUS_MAG_STALE_TIMEOUT_MS 1000U
 #define SENSOR_BUS_IMU_FROZEN_SAMPLES 10U
 
 #define SENSOR_IMU_AXES 3
@@ -857,6 +858,7 @@ static void magService(void)
     if (!due(nowUs, s_magLastUs, SENSOR_BUS_MAG_PERIOD_US)) {
         return;
     }
+    s_magLastUs = nowUs;
 
     if (magReadDevice(&s_magDev, &sample)) {
         uint32_t paramChange = paramChangeCount();
@@ -871,14 +873,19 @@ static void magService(void)
         magPipelineApply(&sample, &s_mag);
         s_haveMag = true;
         s_health.magSamples++;
-        s_magLastUs = nowUs;
         return;
     }
 
     s_health.magErrors++;
-    s_magDev.dev.healthy = false;
-    s_haveMag = false;
-    s_haveMagRaw = false;
+    /* A missing DRDY or a failed transfer is transient; only an init failure
+     * latches dev.healthy false. Keep the last sample visible until it is
+     * older than the stale timeout instead of invalidating the compass. */
+    if (s_haveMag &&
+        (uint32_t)(platformMillis() - s_mag.timestampMs) >=
+            SENSOR_BUS_MAG_STALE_TIMEOUT_MS) {
+        s_haveMag = false;
+        s_haveMagRaw = false;
+    }
 }
 
 bool sensorBusInit(void)
@@ -992,8 +999,9 @@ void sensorBusProcess10Hz(void)
 
 bool sensorBusGetImu(imuSample_t *out)
 {
-    if (hilIsActive() && hilGetImu(out)) {
-        return true;
+    if (hilIsActive()) {
+        /* A stale HIL sample must never fall through to the physical IMU. */
+        return hilGetImu(out);
     }
     if (out == NULL || !s_health.imuPresent || !s_haveImu) {
         return false;
@@ -1004,8 +1012,8 @@ bool sensorBusGetImu(imuSample_t *out)
 
 bool sensorBusGetBaro(baroSample_t *out)
 {
-    if (hilIsActive() && hilGetBaro(out)) {
-        return true;
+    if (hilIsActive()) {
+        return hilGetBaro(out);
     }
     if (out == NULL || !s_health.baroPresent || !s_haveBaro) {
         return false;
@@ -1021,8 +1029,8 @@ bool sensorBusBaroDetected(void)
 
 bool sensorBusGetMag(magSample_t *out)
 {
-    if (hilIsActive() && hilGetMag(out)) {
-        return true;
+    if (hilIsActive()) {
+        return hilGetMag(out);
     }
     if (out == NULL || !s_health.magPresent || !s_haveMag) {
         return false;
@@ -1033,8 +1041,8 @@ bool sensorBusGetMag(magSample_t *out)
 
 bool sensorBusGetMagRaw(magSample_t *out)
 {
-    if (hilIsActive() && hilGetMag(out)) {
-        return true;
+    if (hilIsActive()) {
+        return hilGetMag(out);
     }
     if (out == NULL || !s_health.magPresent || !s_haveMagRaw) {
         return false;

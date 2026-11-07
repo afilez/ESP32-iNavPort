@@ -3,6 +3,8 @@
  */
 #include "unity.h"
 
+#include <string.h>
+
 #include "mock_serial_platform.h"
 #include "uart/serial_port.h"
 
@@ -29,7 +31,7 @@ void test_open_close_and_reentrant_close(void)
     serialPortUsage_t *usage = NULL;
 
     TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_MSP, 115200u, frame8n1(),
-                                false, false, &usage));
+                                false, false, SERIAL_COMM_FULL_DUPLEX, &usage));
     TEST_ASSERT_NOT_NULL(usage);
     TEST_ASSERT_EQUAL_UINT8(0u, usage->identifier);
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, usage->function);
@@ -49,7 +51,7 @@ void test_failed_open_leaves_slot_empty(void)
 
     mockSerialPlatformSetOpenFailure(true);
     TEST_ASSERT_FALSE(serialOpen(1u, PORT_FUNCTION_SERIAL_RX, 420000u,
-                                 frame8n1(), false, false, &usage));
+                                 frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, &usage));
     TEST_ASSERT_NULL(usage);
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, serialFindUsage(1u)->function);
     TEST_ASSERT_EQUAL_INT(SERIAL_PORT_NONE, serialFindUsage(1u)->handle);
@@ -61,9 +63,9 @@ void test_same_function_returns_existing_handle(void)
     serialPortUsage_t *second = NULL;
 
     TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_MSP, 115200u, frame8n1(),
-                                false, false, &first));
+                                false, false, SERIAL_COMM_FULL_DUPLEX, &first));
     TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_MSP, 115200u, frame8n1(),
-                                false, false, &second));
+                                false, false, SERIAL_COMM_FULL_DUPLEX, &second));
     TEST_ASSERT_EQUAL_PTR(first, second);
 }
 
@@ -73,19 +75,33 @@ void test_msp_and_ibus_telemetry_share_a_port(void)
     serialPortUsage_t *shared = NULL;
 
     TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_MSP, 115200u, frame8n1(),
-                                false, false, &first));
+                                false, false, SERIAL_COMM_FULL_DUPLEX, &first));
     TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_IBUS_ESC, 115200u,
-                                frame8n1(), false, false, &shared));
+                                frame8n1(), false, false, SERIAL_COMM_HALF_DUPLEX, &shared));
     TEST_ASSERT_EQUAL_PTR(first, shared);
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, serialFindUsage(0u)->function);
+}
+
+void test_esc_sensor_opens_receive_only(void)
+{
+    serialPortUsage_t *usage = NULL;
+
+    TEST_ASSERT_TRUE(serialOpen(2u, PORT_FUNCTION_ESC_SENSOR, 115200u,
+                                frame8n1(), false, false, SERIAL_COMM_SIMPLEX_RX, &usage));
+    TEST_ASSERT_NOT_NULL(usage);
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_SIMPLEX_RX, usage->commMode);
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_SIMPLEX_RX,
+                          mockSerialPlatformCommMode(2u));
+
+    serialClose(2u);
 }
 
 void test_other_pairs_are_rejected(void)
 {
     TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_SERIAL_RX, 420000u,
-                                frame8n1(), false, false, NULL));
+                                frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
     TEST_ASSERT_FALSE(serialOpen(0u, PORT_FUNCTION_MSP, 115200u, frame8n1(),
-                                 false, false, NULL));
+                                 false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX,
                           serialFindUsage(0u)->function);
 }
@@ -96,7 +112,7 @@ void test_read_write_route_by_identifier(void)
     uint8_t out[4];
 
     TEST_ASSERT_TRUE(serialOpen(1u, PORT_FUNCTION_SERIAL_RX, 115200u,
-                                frame8n1(), false, false, NULL));
+                                frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
     TEST_ASSERT_EQUAL_INT(4, serialWrite(1u, data, 4));
     TEST_ASSERT_EQUAL_INT(0, serialRead(1u, out, 4, 1));
     TEST_ASSERT_EQUAL_INT(0, serialWrite(0u, data, 4));
@@ -105,13 +121,272 @@ void test_read_write_route_by_identifier(void)
     TEST_ASSERT_EQUAL_INT(0, serialWrite(1u, data, 4));
 }
 
+void test_port3_write_and_baud_frame_propagation(void)
+{
+    uint8_t data[4] = { 1u, 2u, 3u, 4u };
+    uint8_t out[4];
+    uartFrameFormat_t sbus = uartFrameFormatForProvider(PORT_PROVIDER_SBUS);
+    uartFrameFormat_t frame;
+
+    TEST_ASSERT_TRUE(serialOpen(3u, PORT_FUNCTION_GNSS, 9600u, sbus, false,
+                                false, SERIAL_COMM_FULL_DUPLEX, NULL));
+    TEST_ASSERT_EQUAL_UINT32(9600u, mockSerialPlatformBaud(3u));
+    frame = mockSerialPlatformFrame(3u);
+    TEST_ASSERT_EQUAL_UINT8(HAL_UART_DATA_BITS_8, frame.dataBits);
+    TEST_ASSERT_EQUAL_UINT8(HAL_UART_PARITY_EVEN, frame.parity);
+    TEST_ASSERT_EQUAL_UINT8(HAL_UART_STOP_BITS_2, frame.stopBits);
+
+    TEST_ASSERT_EQUAL_INT(4, serialWrite(3u, data, 4));
+    TEST_ASSERT_EQUAL_INT(4, mockSerialPlatformTakeTx(3u, out, 4));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(data, out, sizeof(data));
+
+    serialClose(3u);
+    TEST_ASSERT_EQUAL_INT(0, serialWrite(3u, data, 4));
+}
+
 void test_bad_identifier_is_rejected(void)
 {
     TEST_ASSERT_FALSE(serialOpen(PORT_CONFIG_PORT_COUNT, PORT_FUNCTION_MSP,
-                                 115200u, frame8n1(), false, false, NULL));
+                                 115200u, frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
     TEST_ASSERT_FALSE(serialOpen(0u, PORT_FUNCTION_NONE, 115200u, frame8n1(),
-                                 false, false, NULL));
+                                 false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
     TEST_ASSERT_NULL(serialFindUsage(PORT_CONFIG_PORT_COUNT));
+}
+
+
+static void viewInit(portConfig_t *view)
+{
+    memset(view, 0, sizeof(*view));
+    for (uint8_t i = 0; i < PORT_CONFIG_PORT_COUNT; ++i) {
+        view->ports[i].function = PORT_FUNCTION_NONE;
+        view->ports[i].provider = PORT_PROVIDER_CRSF;
+    }
+    view->serialRxProvider = PORT_PROVIDER_CRSF;
+    view->serialRxUart = 1u;
+}
+
+static void viewSet(portConfig_t *view, uint8_t port, portFunction_t fn,
+                    uint32_t baud)
+{
+    view->ports[port].function = fn;
+    view->ports[port].provider = PORT_PROVIDER_CRSF;
+    view->ports[port].baud = baud;
+    view->ports[port].rxInvert = false;
+    view->ports[port].txInvert = false;
+    view->ports[port].invertSupported = true;
+}
+
+void test_function_lookup_returns_live_records(void)
+{
+    serialPortUsage_t *found;
+
+    TEST_ASSERT_NULL(serialFindFirstByFunction(PORT_FUNCTION_MSP));
+    TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_MSP, 115200u, frame8n1(),
+                                false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+    TEST_ASSERT_TRUE(serialOpen(2u, PORT_FUNCTION_MSP, 115200u, frame8n1(),
+                                false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+
+    found = serialFindFirstByFunction(PORT_FUNCTION_MSP);
+    TEST_ASSERT_EQUAL_PTR(serialFindUsage(0u), found);
+    found = serialFindNextByFunction(PORT_FUNCTION_MSP, 0u);
+    TEST_ASSERT_EQUAL_PTR(serialFindUsage(2u), found);
+    TEST_ASSERT_NULL(serialFindNextByFunction(PORT_FUNCTION_MSP, 2u));
+    TEST_ASSERT_NULL(serialFindFirstByFunction(PORT_FUNCTION_GNSS));
+
+    serialClose(2u);
+    TEST_ASSERT_NULL(serialFindNextByFunction(PORT_FUNCTION_MSP, 0u));
+}
+
+void test_apply_config_leaves_unchanged_ports_open(void)
+{
+    portConfig_t view;
+
+    viewInit(&view);
+    viewSet(&view, 0u, PORT_FUNCTION_MSP, 115200u);
+    viewSet(&view, 1u, PORT_FUNCTION_SERIAL_RX, 420000u);
+    TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_MSP, 115200u, frame8n1(),
+                                false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+    TEST_ASSERT_TRUE(serialOpen(1u, PORT_FUNCTION_SERIAL_RX, 420000u,
+                                frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+
+    TEST_ASSERT_TRUE(serialApplyConfig(&view));
+    TEST_ASSERT_EQUAL_UINT32(1u, mockSerialPlatformOpenCount(0u));
+    TEST_ASSERT_EQUAL_UINT32(1u, mockSerialPlatformOpenCount(1u));
+    TEST_ASSERT_EQUAL_UINT32(0u, mockSerialPlatformCloseCount(0u));
+    TEST_ASSERT_EQUAL_UINT32(0u, mockSerialPlatformCloseCount(1u));
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(0u));
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(1u));
+}
+
+void test_apply_config_reopens_only_changed_port(void)
+{
+    portConfig_t view;
+
+    viewInit(&view);
+    viewSet(&view, 0u, PORT_FUNCTION_MSP, 115200u);
+    viewSet(&view, 1u, PORT_FUNCTION_SERIAL_RX, 420000u);
+    TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_MSP, 115200u, frame8n1(),
+                                false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+    TEST_ASSERT_TRUE(serialOpen(1u, PORT_FUNCTION_SERIAL_RX, 420000u,
+                                frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+
+    viewSet(&view, 0u, PORT_FUNCTION_MSP, 57600u);
+    TEST_ASSERT_TRUE(serialApplyConfig(&view));
+
+    TEST_ASSERT_EQUAL_UINT32(1u, mockSerialPlatformCloseCount(0u));
+    TEST_ASSERT_EQUAL_UINT32(2u, mockSerialPlatformOpenCount(0u));
+    TEST_ASSERT_EQUAL_UINT32(57600u, mockSerialPlatformBaud(0u));
+    TEST_ASSERT_EQUAL_UINT32(0u, mockSerialPlatformCloseCount(1u));
+    TEST_ASSERT_EQUAL_UINT32(1u, mockSerialPlatformOpenCount(1u));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, serialFindUsage(0u)->function);
+    TEST_ASSERT_EQUAL_UINT32(57600u, serialFindUsage(0u)->baud);
+}
+
+void test_apply_config_closes_unbound_port(void)
+{
+    portConfig_t view;
+
+    viewInit(&view);
+    viewSet(&view, 0u, PORT_FUNCTION_MSP, 115200u);
+    viewSet(&view, 1u, PORT_FUNCTION_SERIAL_RX, 420000u);
+    TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_MSP, 115200u, frame8n1(),
+                                false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+    TEST_ASSERT_TRUE(serialOpen(1u, PORT_FUNCTION_SERIAL_RX, 420000u,
+                                frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+
+    viewSet(&view, 1u, PORT_FUNCTION_NONE, 0u);
+    TEST_ASSERT_TRUE(serialApplyConfig(&view));
+
+    TEST_ASSERT_EQUAL_UINT32(1u, mockSerialPlatformCloseCount(1u));
+    TEST_ASSERT_FALSE(mockSerialPlatformIsOpen(1u));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, serialFindUsage(1u)->function);
+    TEST_ASSERT_EQUAL_INT(SERIAL_PORT_NONE, serialFindUsage(1u)->handle);
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(0u));
+}
+
+void test_apply_config_failed_open_leaves_slot_empty(void)
+{
+    portConfig_t view;
+
+    viewInit(&view);
+    viewSet(&view, 0u, PORT_FUNCTION_MSP, 115200u);
+    TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_MSP, 115200u, frame8n1(),
+                                false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+
+    viewSet(&view, 0u, PORT_FUNCTION_IBUS_ESC, 115200u);
+    mockSerialPlatformSetOpenFailure(true);
+    TEST_ASSERT_FALSE(serialApplyConfig(&view));
+
+    TEST_ASSERT_EQUAL_UINT32(1u, mockSerialPlatformCloseCount(0u));
+    TEST_ASSERT_FALSE(mockSerialPlatformIsOpen(0u));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, serialFindUsage(0u)->function);
+    TEST_ASSERT_EQUAL_INT(SERIAL_PORT_NONE, serialFindUsage(0u)->handle);
+}
+
+void test_apply_config_opens_new_binding(void)
+{
+    portConfig_t view;
+
+    viewInit(&view);
+    viewSet(&view, 2u, PORT_FUNCTION_GNSS, 9600u);
+
+    TEST_ASSERT_TRUE(serialApplyConfig(&view));
+    TEST_ASSERT_EQUAL_UINT32(1u, mockSerialPlatformOpenCount(2u));
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(2u));
+    TEST_ASSERT_EQUAL_UINT32(9600u, mockSerialPlatformBaud(2u));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_GNSS, serialFindUsage(2u)->function);
+}
+
+void test_apply_config_skips_none_with_zero_baud(void)
+{
+    portConfig_t view;
+    uint8_t port;
+
+    viewInit(&view);
+    TEST_ASSERT_TRUE(serialApplyConfig(&view));
+
+    for (port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
+        TEST_ASSERT_EQUAL_UINT32(0u, mockSerialPlatformOpenCount(port));
+        TEST_ASSERT_FALSE(mockSerialPlatformIsOpen(port));
+    }
+}
+
+void test_apply_config_leaves_rx_slot_to_rx_init(void)
+{
+    portConfig_t view;
+
+    viewInit(&view);
+    viewSet(&view, 0u, PORT_FUNCTION_MSP, 115200u);
+    viewSet(&view, 1u, PORT_FUNCTION_SERIAL_RX, 420000u);
+
+    TEST_ASSERT_TRUE(serialApplyConfig(&view));
+    TEST_ASSERT_FALSE(mockSerialPlatformIsOpen(1u));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, serialFindUsage(1u)->function);
+
+    TEST_ASSERT_TRUE(serialOpen(1u, PORT_FUNCTION_SERIAL_RX, 420000u,
+                                frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(1u));
+}
+
+void test_apply_config_rebinds_rx_slot_to_msp(void)
+{
+    portConfig_t view;
+
+    viewInit(&view);
+    viewSet(&view, 1u, PORT_FUNCTION_SERIAL_RX, 420000u);
+    TEST_ASSERT_TRUE(serialOpen(1u, PORT_FUNCTION_SERIAL_RX, 420000u,
+                                frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+
+    viewSet(&view, 1u, PORT_FUNCTION_MSP, 115200u);
+    TEST_ASSERT_TRUE(serialApplyConfig(&view));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, serialFindUsage(1u)->function);
+    TEST_ASSERT_EQUAL_UINT32(115200u, mockSerialPlatformBaud(1u));
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(1u));
+}
+
+void test_simplex_tx_rejects_reads(void)
+{
+    uint8_t data[2] = { 0xA5u, 0x5Au };
+    uint8_t out[2];
+
+    TEST_ASSERT_TRUE(serialOpen(1u, PORT_FUNCTION_SBUS_OUTPUT, 100000u,
+                                frame8n1(), false, true,
+                                SERIAL_COMM_SIMPLEX_TX, NULL));
+    mockSerialPlatformQueueRx(1u, data, 2);
+    TEST_ASSERT_EQUAL_INT(0, serialRead(1u, out, sizeof(out), 1));
+    TEST_ASSERT_EQUAL_INT(2, serialWrite(1u, data, 2));
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_SIMPLEX_TX,
+                          mockSerialPlatformCommMode(1u));
+}
+
+void test_simplex_rx_rejects_writes(void)
+{
+    uint8_t data[2] = { 0x11u, 0x22u };
+    uint8_t out[2];
+
+    TEST_ASSERT_TRUE(serialOpen(2u, PORT_FUNCTION_ESC_SENSOR, 115200u,
+                                frame8n1(), false, false,
+                                SERIAL_COMM_SIMPLEX_RX, NULL));
+    mockSerialPlatformQueueRx(2u, data, 2);
+    TEST_ASSERT_EQUAL_INT(2, serialRead(2u, out, sizeof(out), 1));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(data, out, sizeof(data));
+    TEST_ASSERT_EQUAL_INT(0, serialWrite(2u, data, 2));
+}
+
+void test_half_duplex_allows_both_directions(void)
+{
+    uint8_t data[2] = { 0x33u, 0x44u };
+    uint8_t out[2];
+
+    TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_IBUS_ESC, 115200u,
+                                frame8n1(), false, false,
+                                SERIAL_COMM_HALF_DUPLEX, NULL));
+    TEST_ASSERT_EQUAL_INT(2, serialWrite(0u, data, 2));
+    mockSerialPlatformQueueRx(0u, data, 2);
+    TEST_ASSERT_EQUAL_INT(2, serialRead(0u, out, sizeof(out), 1));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(data, out, sizeof(data));
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_HALF_DUPLEX,
+                          mockSerialPlatformCommMode(0u));
 }
 
 int main(void)
@@ -121,8 +396,22 @@ int main(void)
     RUN_TEST(test_failed_open_leaves_slot_empty);
     RUN_TEST(test_same_function_returns_existing_handle);
     RUN_TEST(test_msp_and_ibus_telemetry_share_a_port);
+    RUN_TEST(test_esc_sensor_opens_receive_only);
     RUN_TEST(test_other_pairs_are_rejected);
     RUN_TEST(test_read_write_route_by_identifier);
+    RUN_TEST(test_port3_write_and_baud_frame_propagation);
     RUN_TEST(test_bad_identifier_is_rejected);
+    RUN_TEST(test_function_lookup_returns_live_records);
+    RUN_TEST(test_apply_config_leaves_unchanged_ports_open);
+    RUN_TEST(test_apply_config_reopens_only_changed_port);
+    RUN_TEST(test_apply_config_closes_unbound_port);
+    RUN_TEST(test_apply_config_failed_open_leaves_slot_empty);
+    RUN_TEST(test_apply_config_opens_new_binding);
+    RUN_TEST(test_apply_config_skips_none_with_zero_baud);
+    RUN_TEST(test_apply_config_leaves_rx_slot_to_rx_init);
+    RUN_TEST(test_apply_config_rebinds_rx_slot_to_msp);
+    RUN_TEST(test_simplex_tx_rejects_reads);
+    RUN_TEST(test_simplex_rx_rejects_writes);
+    RUN_TEST(test_half_duplex_allows_both_directions);
     return UNITY_END();
 }

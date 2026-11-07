@@ -4,11 +4,12 @@
 #include "hal_i2c.h"
 #include "platform.h"
 
-#define QMC5883P_REG_CHIP_ID 0x00U
-#define QMC5883P_REG_DATA    0x01U
-#define QMC5883P_REG_STATUS  0x09U
-#define QMC5883P_REG_CTRL1   0x0AU
-#define QMC5883P_REG_CTRL2   0x0BU
+#define QMC5883P_REG_CHIP_ID   0x00U
+#define QMC5883P_REG_DATA      0x01U
+#define QMC5883P_REG_STATUS    0x09U
+#define QMC5883P_REG_CTRL1     0x0AU
+#define QMC5883P_REG_CTRL2     0x0BU
+#define QMC5883P_REG_AXIS_SIGN 0x29U
 
 /* CTRL1: DSR = 4 (bits 7:6 = 2), OSR = 4 (bits 5:4 = 1),
  * ODR = 100 Hz (bits 3:2 = 2), MODE = normal (bits 1:0 = 1). */
@@ -18,6 +19,10 @@
  * 24000 LSB/G, and resolves the earth field four times finer than 8 G. */
 #define QMC5883P_CTRL2_VALUE 0x0CU
 #define QMC5883P_CTRL2_SOFT_RST 0x80U
+
+/* QMC5883P datasheet Rev E sections 7.1 and 7.2: "Write Register 29H by
+ * 0x06 (Define the sign for X Y and Z axis)" before the control registers. */
+#define QMC5883P_AXIS_SIGN_VALUE 0x06U
 
 /* Datasheet table 2: 15000 LSB/G at +-2 G. */
 #define QMC5883P_LSB_PER_GAUSS 15000
@@ -51,6 +56,8 @@ bool qmc5883pMagInit(magDev_t *mag)
 {
     uint8_t reset[2] = { QMC5883P_REG_CTRL2, QMC5883P_CTRL2_SOFT_RST };
     uint8_t clear[2] = { QMC5883P_REG_CTRL2, 0x00U };
+    uint8_t axisSign[2] = { QMC5883P_REG_AXIS_SIGN,
+                            QMC5883P_AXIS_SIGN_VALUE };
     uint8_t ctrl2[2] = { QMC5883P_REG_CTRL2, QMC5883P_CTRL2_VALUE };
     uint8_t ctrl1[2] = { QMC5883P_REG_CTRL1, QMC5883P_CTRL1_VALUE };
     uint8_t id = 0U;
@@ -71,7 +78,8 @@ bool qmc5883pMagInit(magDev_t *mag)
     }
     platformDelayMs(1U);
 
-    if (!halI2cWrite(mag->dev.busDev.address, ctrl2, sizeof(ctrl2)) ||
+    if (!halI2cWrite(mag->dev.busDev.address, axisSign, sizeof(axisSign)) ||
+        !halI2cWrite(mag->dev.busDev.address, ctrl2, sizeof(ctrl2)) ||
         !halI2cWrite(mag->dev.busDev.address, ctrl1, sizeof(ctrl1))) {
         return false;
     }

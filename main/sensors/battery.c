@@ -32,7 +32,7 @@
 #include "fc/hil.h"
 #include "platform.h"
 #include "units.h"
-#include "protocol/ibus/ibus_esc.h"
+#include "sensors/esc_sensor.h"
 
 /* iNav sensors/battery.c:66-72 */
 #define VBATT_PRESENT_THRESHOLD 220
@@ -52,6 +52,13 @@
 #define VOLTAGE_SENSOR_ADC      1
 #define VOLTAGE_SENSOR_ESC      2
 
+/* iNav sensors/battery_config_structs.h:29-35 */
+#define CURRENT_SENSOR_NONE     0
+#define CURRENT_SENSOR_ESC      4
+
+/* iNav sensors/battery.c:73 */
+#define AMPERAGE_LPF_FREQ       1
+
 static uint16_t s_vbat;
 static batteryState_e s_batteryState = BATTERY_NOT_PRESENT;
 /* PT1 state in Q16.16 volts and the Q16.16 time constant in seconds. */
@@ -69,8 +76,12 @@ static uint32_t s_batteryRemainingCapacity;
 static bool s_batteryUseCapacityThresholds;
 static bool s_batteryFullWhenPluggedIn;
 
-/* iNav sensors/battery.c:91-92 counters are owned by currentMeterUpdate(); no
- * current meter exists on this board, so both stay zero. */
+/* iNav sensors/battery.c:91-92.  currentMeterUpdate() feeds the ESC sample
+ * into the same counters; mWh remains zero because power metering is absent. */
+static int16_t s_amperage;
+static int64_t s_amperageFilterState;
+static int32_t s_amperageFilterRc;
+static int64_t s_mAhDrawnRaw;
 static int32_t s_mAhDrawn;
 static int32_t s_mWhDrawn;
 
@@ -124,15 +135,12 @@ static uint16_t sampleBatteryVoltage(void)
     switch (meterType) {
         case VOLTAGE_SENSOR_ESC:
             {
-                ibusEscVoltage_t esc;
+                escSensorData_t *esc = escSensorGetData();
 
                 /* iNav battery.c:274-286 takes the ESC sample only while it is
-                 * fresh (esc_sensor.h:42); the project struct carries the
-                 * millisecond stamp instead of a data age. */
-                if (ibusEscGetVoltage(&esc) && esc.valid &&
-                    (uint32_t)(platformMillis() - esc.lastUpdateMs) <=
-                        ESC_DATA_MAX_AGE) {
-                    return esc.voltage01V;
+                 * fresh (esc_sensor.h:42). */
+                if (esc != NULL && esc->dataAge <= ESC_DATA_MAX_AGE) {
+                    return (uint16_t)esc->voltage;
                 }
                 return 0u;
             }
@@ -143,6 +151,34 @@ static uint16_t sampleBatteryVoltage(void)
         default:
             return 0u;
     }
+}
+
+/*
+ * iNav sensors/battery.c:551-617.  Only the ESC source exists on this board;
+ * the ADC/virtual/fake meter branches have no hardware behind them.
+ */
+static void currentMeterUpdate(uint32_t timeDeltaUs)
+{
+    if (feature(FEATURE_CURRENT_METER) &&
+        batteryMetersConfig.current.type == CURRENT_SENSOR_ESC) {
+        escSensorData_t *esc = escSensorGetData();
+
+        if (esc != NULL && esc->dataAge <= ESC_DATA_MAX_AGE) {
+            uint16_t filtered = pt1FilterApply4(
+                &s_amperageFilterState, &s_amperageFilterRc,
+                (uint16_t)esc->current, AMPERAGE_LPF_FREQ, timeDeltaUs);
+
+            s_amperage = filtered > INT16_MAX ? INT16_MAX : (int16_t)filtered;
+        } else {
+            s_amperage = 0;
+        }
+    } else {
+        s_amperage = 0;
+    }
+
+    s_mAhDrawnRaw +=
+        (int64_t)((int32_t)s_amperage * (int32_t)timeDeltaUs) / 1000;
+    s_mAhDrawn = (int32_t)(s_mAhDrawnRaw / (3600 * 100));
 }
 
 /*
@@ -276,10 +312,18 @@ void batteryInit(void)
     s_batteryFullVoltage = 0;
     s_batteryWarningVoltage = 0;
     s_batteryCriticalVoltage = 0;
+    s_amperage = 0;
+    s_amperageFilterState = 0;
+    s_amperageFilterRc = 0;
+    s_mAhDrawnRaw = 0;
+    s_mAhDrawn = 0;
+    s_mWhDrawn = 0;
 }
 
 void batteryUpdate(uint32_t timeDeltaUs)
 {
+    currentMeterUpdate(timeDeltaUs);
+
     if (s_batteryState == BATTERY_NOT_PRESENT &&
         s_vbat > VBATT_PRESENT_THRESHOLD) {
         /* iNav battery.c:344-350 changes the state immediately, then blocks
@@ -340,6 +384,16 @@ void batteryUpdate(uint32_t timeDeltaUs)
             s_batteryState = checkBatteryVoltageState();
         }
     }
+}
+
+int16_t getAmperage(void)
+{
+    return s_amperage;
+}
+
+int32_t getMAhDrawn(void)
+{
+    return s_mAhDrawn;
 }
 
 uint16_t getBatteryVoltage(void)

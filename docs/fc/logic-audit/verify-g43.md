@@ -1,4 +1,7 @@
 ### 0x210D MSP2_INAV_OUTPUT_MAPPING_EXT2
+
+> Historical audit evidence. The referenced BRG target was removed;
+> `FC_C6_GY87` is the only current target.
 - Verdict: BEHAVIOUR-DIFFERENT
 - Counterexample: input = MSP v2 native request `$X<` with flags=0x00, cmd=0x210D, size=0, trailing CRC8-DVB-S2.
   - iNav, MATEKF405 build (7 entries in timerHardware are TIM_USE_OUTPUT_AUTO = 0x0C; S5/PA15 carries WS2811_PIN): reply payload is 42 bytes, records `02 0C000000 00 | 07 0C000000 00 | 07 0C000000 00 | 07 0C000000 00 | 01 0C000000 01 | 00 0C000000 00 | 03 0C000000 00` (timer2id: TIM1=0, TIM2=1, TIM3=2, TIM4=3, TIM8=7; PA15 record label=1 because PA15 == WS2811_PIN).

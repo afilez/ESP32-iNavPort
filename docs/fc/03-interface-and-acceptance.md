@@ -365,11 +365,11 @@ existing checkpoint ids unchanged.
 | D2 | Target name `FC_C6_GY87` | fixed by the project owner | yes |
 | D3 | GNSS 9600 8N1 NMEA, UBX auto-config | field default; iNav behaviour as reference | yes |
 | D4 | `rc_output.c` evolved into the single output layer | one ARM/failsafe state machine | yes |
-| D15 | FC MANUAL is RC -> axes -> mixer; bridge keeps `NULL` passthrough | one physical layout, no servo jump, bridge behaviour unchanged | yes |
+| D15 | FC MANUAL is RC -> axes -> mixer; `NULL` passthrough remains available | one physical layout, no servo jump | yes |
 | D16 | One segment per subagent session, 10k input budget | prevents truncated contracts and cross-session drift | yes |
 | D17 | Provenance rule is binding: every public symbol cites `inav-6.0/<path>:<line>` | iNav-shaped surface with a clean-room implementation (MIT vs GPL); prevents invented names such as `arm_channel` | yes |
 | D5 | IBUS master not bound on `FC_C6_GY87` | iNav has no IBUS master; UART1 is GNSS | yes |
-| D6 | Default target stays `BRG_C6_LP_MSP_0_IBUS` | existing bridge flow untouched | yes |
+| D6 | `FC_C6_GY87` is the only target | single production build | yes |
 | D7 | LP program not extended | 8 KB reserve full | yes |
 | D8 | Free per-channel mixer with a default table | airframe change is a parameter change | yes |
 | D9 | Magnetometer auto-enabled when detected | no manual switch question | yes |

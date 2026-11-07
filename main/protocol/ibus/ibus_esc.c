@@ -14,51 +14,20 @@
 #include <stddef.h>
 #include <string.h>
 
-#if !defined(TEST_MODE)
-#include "target_config.h"
-#endif
-
-#if defined(TEST_MODE) || (defined(TARGET_IBUS_ESC) && TARGET_IBUS_ESC)
-
 #include "platform.h"
-#include "uart/uart_manager.h"
+#include "uart/serial_port.h"
 
-#ifndef TARGET_IBUS_ESC_PORT
-#define TARGET_IBUS_ESC_PORT 1
-#endif
-#ifndef TARGET_IBUS_ESC_FRAME_MS
-#define TARGET_IBUS_ESC_FRAME_MS 7
-#endif
-#ifndef TARGET_IBUS_ESC_POLL_MS
-#define TARGET_IBUS_ESC_POLL_MS 100
-#endif
-#ifndef TARGET_IBUS_ESC_TIMEOUT_MS
-#define TARGET_IBUS_ESC_TIMEOUT_MS 500
-#endif
-#ifndef TARGET_IBUS_ESC_REQUEST_DELAY_MS
-#define TARGET_IBUS_ESC_REQUEST_DELAY_MS 3
-#endif
-#ifndef TARGET_IBUS_ESC_REQUEST_TIMEOUT_MS
-#define TARGET_IBUS_ESC_REQUEST_TIMEOUT_MS 4
-#endif
-#ifndef TARGET_IBUS_ESC_RX_IDLE_US
-#define TARGET_IBUS_ESC_RX_IDLE_US 300
-#endif
-#ifndef TARGET_RC_FAILSAFE_MS
-#define TARGET_RC_FAILSAFE_MS 100
-#endif
-#ifndef TARGET_THROTTLE_CHANNEL
-#define TARGET_THROTTLE_CHANNEL 3
-#endif
-#ifndef TARGET_ARM_CHANNEL
-#define TARGET_ARM_CHANNEL 5
-#endif
-#ifndef TARGET_THROTTLE_ZERO_US
-#define TARGET_THROTTLE_ZERO_US 1000
-#endif
-#ifndef TARGET_PWM_FAILSAFE_US
-#define TARGET_PWM_FAILSAFE_US 1500
-#endif
+#define IBUS_ESC_FRAME_MS           7
+#define IBUS_ESC_POLL_MS            100
+#define IBUS_ESC_TIMEOUT_MS         500
+#define IBUS_ESC_REQUEST_DELAY_MS   3
+#define IBUS_ESC_REQUEST_TIMEOUT_MS 4
+#define IBUS_ESC_RX_IDLE_US         300
+#define IBUS_ESC_RC_FAILSAFE_MS     100
+#define IBUS_ESC_THROTTLE_CHANNEL   3
+#define IBUS_ESC_ARM_CHANNEL        5
+#define IBUS_ESC_THROTTLE_ZERO_US   1000
+#define IBUS_ESC_PWM_FAILSAFE_US    1500
 
 #define IBUS_ESC_HEADER_LEN    2
 #define IBUS_ESC_SERVO_CHANNELS 14
@@ -101,6 +70,7 @@ static bool s_voltageValid;
 static uint32_t s_voltageLastMs;
 
 static bool s_initialized;
+static uint8_t s_portIdentifier = (uint8_t)SERIAL_PORT_NONE;
 
 static bool timeReached(uint32_t now, uint32_t deadline)
 {
@@ -110,7 +80,7 @@ static bool timeReached(uint32_t now, uint32_t deadline)
 static bool busIdle(void)
 {
     return (uint32_t)(platformMicros() - s_lastRxUs) >=
-           TARGET_IBUS_ESC_RX_IDLE_US;
+           IBUS_ESC_RX_IDLE_US;
 }
 
 static void startScan(uint32_t now)
@@ -126,7 +96,7 @@ static void enterPoll(uint32_t now)
 {
     s_phase = IBUS_ESC_PHASE_POLL;
     s_waiting = false;
-    s_nextPollMs = now + TARGET_IBUS_ESC_POLL_MS;
+    s_nextPollMs = now + IBUS_ESC_POLL_MS;
 }
 
 static void advanceScan(uint32_t now)
@@ -157,7 +127,7 @@ static void onRequestTimeout(uint32_t now)
         advanceScan(now);
         break;
     case IBUS_ESC_PHASE_POLL:
-        s_nextPollMs = now + TARGET_IBUS_ESC_POLL_MS;
+        s_nextPollMs = now + IBUS_ESC_POLL_MS;
         break;
     default:
         break;
@@ -290,8 +260,8 @@ static void drainUart(void)
     uint8_t buffer[IBUS_ESC_RX_BUF_LEN];
     int len;
 
-    while ((len = uartReadIBUSPort(TARGET_IBUS_ESC_PORT, buffer,
-                                   sizeof(buffer), 0)) > 0) {
+    while ((len = serialRead(s_portIdentifier, buffer,
+                             sizeof(buffer), 0)) > 0) {
         for (int i = 0; i < len; i++) {
             s_lastRxUs = platformMicros();
             consumeRxByte(buffer[i]);
@@ -316,16 +286,16 @@ static void buildServoFrame(const rcChannels_t *channels, bool armed,
     uint16_t values[IBUS_ESC_SERVO_CHANNELS];
     bool failsafe = channels == NULL || !channels->valid ||
                     (uint32_t)(now - channels->lastUpdateMs) >
-                        TARGET_RC_FAILSAFE_MS;
-    uint8_t throttle = (uint8_t)(TARGET_THROTTLE_CHANNEL - 1);
-    uint8_t arm = (uint8_t)(TARGET_ARM_CHANNEL - 1);
+                        IBUS_ESC_RC_FAILSAFE_MS;
+    uint8_t throttle = (uint8_t)(IBUS_ESC_THROTTLE_CHANNEL - 1);
+    uint8_t arm = (uint8_t)(IBUS_ESC_ARM_CHANNEL - 1);
 
     if (failsafe) {
         for (uint8_t i = 0; i < IBUS_ESC_SERVO_CHANNELS; i++) {
-            values[i] = TARGET_PWM_FAILSAFE_US;
+            values[i] = IBUS_ESC_PWM_FAILSAFE_US;
         }
         if (throttle < IBUS_ESC_SERVO_CHANNELS) {
-            values[throttle] = TARGET_THROTTLE_ZERO_US;
+            values[throttle] = IBUS_ESC_THROTTLE_ZERO_US;
         }
         if (arm < IBUS_ESC_SERVO_CHANNELS) {
             values[arm] = RC_CHANNEL_MIN_US;
@@ -335,7 +305,7 @@ static void buildServoFrame(const rcChannels_t *channels, bool armed,
             values[i] = clampPulse(channels->us[i]);
         }
         if (!armed && throttle < IBUS_ESC_SERVO_CHANNELS) {
-            values[throttle] = TARGET_THROTTLE_ZERO_US;
+            values[throttle] = IBUS_ESC_THROTTLE_ZERO_US;
         }
     }
 
@@ -360,7 +330,7 @@ static void sendServoFrame(const rcChannels_t *channels, bool armed,
 {
     uint8_t frame[IBUS_ESC_FRAME_LEN];
 
-    s_nextServoMs = now + TARGET_IBUS_ESC_FRAME_MS;
+    s_nextServoMs = now + IBUS_ESC_FRAME_MS;
     if (s_waiting) {
         onRequestTimeout(now);
     }
@@ -372,8 +342,7 @@ static void sendServoFrame(const rcChannels_t *channels, bool armed,
     }
 
     buildServoFrame(channels, armed, now, frame);
-    int written = uartWriteIBUSPort(TARGET_IBUS_ESC_PORT, frame,
-                                    IBUS_ESC_FRAME_LEN);
+    int written = serialWrite(s_portIdentifier, frame, IBUS_ESC_FRAME_LEN);
     if (written == IBUS_ESC_FRAME_LEN) {
         memcpy(s_echo, frame, IBUS_ESC_FRAME_LEN);
         s_echoLen = IBUS_ESC_FRAME_LEN;
@@ -383,7 +352,7 @@ static void sendServoFrame(const rcChannels_t *channels, bool armed,
         s_echoActive = false;
     }
 
-    s_nextRequestMs = now + TARGET_IBUS_ESC_REQUEST_DELAY_MS;
+    s_nextRequestMs = now + IBUS_ESC_REQUEST_DELAY_MS;
 }
 
 static void sendRequest(uint8_t command, uint8_t address, uint32_t now)
@@ -395,7 +364,7 @@ static void sendRequest(uint8_t command, uint8_t address, uint32_t now)
     frame[2] = (uint8_t)(checksum & 0xFF);
     frame[3] = (uint8_t)(checksum >> 8);
 
-    (void)uartWriteIBUSPort(TARGET_IBUS_ESC_PORT, frame, IBUS_ESC_REQUEST_LEN);
+    (void)serialWrite(s_portIdentifier, frame, IBUS_ESC_REQUEST_LEN);
 
     s_waiting = true;
     s_exchangeUsed = true;
@@ -435,7 +404,7 @@ static void sendRequestIfDue(uint32_t now)
             return;
         }
         sendRequest(0xA0, s_extvAddress, now);
-        s_nextPollMs = now + TARGET_IBUS_ESC_POLL_MS;
+        s_nextPollMs = now + IBUS_ESC_POLL_MS;
         break;
     default:
         break;
@@ -445,6 +414,16 @@ static void sendRequestIfDue(uint32_t now)
 bool ibusEscInit(void)
 {
     uint32_t now = platformMillis();
+    serialPortUsage_t *usage;
+
+    s_initialized = false;
+    s_portIdentifier = (uint8_t)SERIAL_PORT_NONE;
+
+    usage = serialFindFirstByFunction(PORT_FUNCTION_IBUS_ESC);
+    if (usage == NULL) {
+        return false;
+    }
+    s_portIdentifier = usage->identifier;
 
     memset(s_rxBuf, 0, sizeof(s_rxBuf));
     s_rxLen = 0;
@@ -462,7 +441,7 @@ bool ibusEscInit(void)
     s_exchangeUsed = false;
 
     startScan(now);
-    s_nextServoMs = now + TARGET_IBUS_ESC_FRAME_MS;
+    s_nextServoMs = now + IBUS_ESC_FRAME_MS;
     s_nextRequestMs = s_nextServoMs;
 
     s_initialized = true;
@@ -480,13 +459,13 @@ void ibusEscProcess(const rcChannels_t *channels, bool armed)
 
     if (s_waiting &&
         (uint32_t)(now - s_requestStartMs) >=
-            TARGET_IBUS_ESC_REQUEST_TIMEOUT_MS) {
+            IBUS_ESC_REQUEST_TIMEOUT_MS) {
         s_waiting = false;
         onRequestTimeout(now);
     }
 
     if (s_extvAddress != 0 &&
-        (uint32_t)(now - s_voltageLastMs) >= TARGET_IBUS_ESC_TIMEOUT_MS) {
+        (uint32_t)(now - s_voltageLastMs) >= IBUS_ESC_TIMEOUT_MS) {
         s_voltageValid = false;
         s_extvAddress = 0;
         startScan(now);
@@ -510,19 +489,3 @@ bool ibusEscGetVoltage(ibusEscVoltage_t *out)
     out->lastUpdateMs = s_voltageLastMs;
     return true;
 }
-
-#else
-
-bool ibusEscInit(void) { return true; }
-void ibusEscProcess(const rcChannels_t *channels, bool armed)
-{
-    (void)channels;
-    (void)armed;
-}
-bool ibusEscGetVoltage(ibusEscVoltage_t *out)
-{
-    (void)out;
-    return false;
-}
-
-#endif

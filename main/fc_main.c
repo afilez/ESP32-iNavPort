@@ -33,6 +33,7 @@
 #include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
 #include "fc_log.h"
+#include "hal_boot_record.h"
 #include "hal_console.h"
 #include "hal_i2c.h"
 #include "led/led_config.h"
@@ -53,7 +54,11 @@
 #include "platform.h"
 #include "protocol/msp/msp_fc.h"
 #include "osd/osd.h"
+#include "protocol/ibus/ibus_esc.h"
+#include "protocol/ibus/ibus_master.h"
+#include "protocol/msp/msp_serial.h"
 #include "protocol/msp/msp_sensor.h"
+#include "protocol/sbus/sbus_output.h"
 #include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
 #include "rc/failsafe.h"
@@ -63,6 +68,7 @@
 #include "sensors/battery.h"
 #include "sensors/calibration.h"
 #include "sensors/driver_registry.h"
+#include "sensors/esc_sensor.h"
 #include "sensors/sensor_bus.h"
 #include "target_config.h"
 #include "telemetry/crsf_telem.h"
@@ -101,6 +107,8 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
 #define FC_CONTROL_HZ      100U
 #define FC_HOUSEKEEPING_HZ 10U
 #define FC_TELEMETRY_HZ    100U
+/* Boot-record NVS write period.  One write per minute keeps NVS wear low. */
+#define FC_BOOT_RECORD_INTERVAL_S 60U
 /* iNav fc_tasks.c:644-649 schedules the battery task at 50 Hz. */
 #define FC_BATTERY_HZ      50U
 #define FC_ATTITUDE_HZ     250U /* matches the I2C sample rate */ /* iNav TASK_TELEMETRY checks at 500 Hz; 100 Hz is
@@ -116,9 +124,10 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
 
 static bool s_resetSeen;
 static uint32_t s_resetSeenMs;
+static bool s_uartReady;
 #define FC_GNSS_CHUNK_SIZE 64U
 
-#define FC_BANNER_SIZE       192
+#define FC_BANNER_SIZE       256
 /* Same identity fields as the CLI `version` command (P2_FW_NAME/version). */
 #define FC_BANNER_FW_NAME    "INAV"
 #define FC_BANNER_FW_VERSION "8.0.0"
@@ -146,6 +155,9 @@ static bool s_launchActive;
 static bool s_launchControlling;
 static bool s_emergencyFromFailsafe;
 static q16_t s_altThrottle;
+#if !defined(SIL_HOST)
+static uint32_t s_bootRecordLastS;
+#endif
 
 static q16_t fcClimbToPitch(q16_t climbQ16)
 {
@@ -236,6 +248,11 @@ bool mspFcSnapshotImu(imuSample_t *out)
     return true;
 }
 
+bool mspFcSnapshotMag(magSample_t *out)
+{
+    return sensorBusGetMag(out);
+}
+
 bool mspFcSnapshotAnalog(mspFcAnalog_t *out)
 {
     uint8_t vbat;
@@ -256,6 +273,14 @@ bool mspFcSnapshotAnalog(mspFcAnalog_t *out)
         return true;
     }
     out->vbatDeciVolt = (uint16_t)(getBatteryVoltage() / 10u);
+    if (isAmperageConfigured()) {
+        int16_t amps = getAmperage();
+
+        out->ampsCentiAmp = amps > 0 ? (uint16_t)amps : 0u;
+        out->mahDrawn = getMAhDrawn() > (int32_t)UINT16_MAX
+                            ? UINT16_MAX
+                            : (uint16_t)getMAhDrawn();
+    }
     return true;
 }
 
@@ -501,6 +526,9 @@ uint32_t mspFcSnapshotArmingFlags(void)
     if (IS_RC_MODE_ACTIVE(BOXFAILSAFE)) {
         flags |= MSP_FC_ARMING_DISABLED_BOXFAILSAFE;
     }
+    if (failsafeGetState() != FAILSAFE_STATE_OK) {
+        flags |= MSP_FC_ARMING_DISABLED_FAILSAFE_SYSTEM;
+    }
     return flags;
 }
 
@@ -684,16 +712,7 @@ static void controlSlot(void *arg)
 
     (void)arg;
 #if !defined(SIL_HOST)
-    {
-        uint8_t pitotBytes[UART_BUF_MSP_SIZE];
-        int pitotCount;
-
-        while ((pitotCount = uartReadMSP(pitotBytes, 0)) > 0) {
-            for (int i = 0; i < pitotCount; i++) {
-                mspSensorFeedByte(pitotBytes[i]);
-            }
-        }
-    }
+    mspSerialProcess();
 #endif
     fcBridgeProcess();
     {
@@ -727,6 +746,9 @@ static void controlSlot(void *arg)
                                : (1000000U / FC_CONTROL_HZ);
     s_controlLastUs = nowUs;
     s_controlHaveLastUs = true;
+    /* Explicit HIL timeout in the existing 100 Hz slot: no busy wait, and the
+     * O3 disarm/rearm latch runs before this tick's control process. */
+    hilTick(nowMs);
     mode = controlGetMode();
     verdict = failsafeUpdate(rc, nowMs, s_imuValid, s_imuLastMs,
                              mode == OUTPUT_MODE_NAV && navFault);
@@ -780,6 +802,7 @@ static void controlSlot(void *arg)
      */
     processServoAutotrim(dtUs / 1000U);
     controlMotorOutputs(failsafeRequestActive(&verdict.request));
+    sbusOutputProcess();
     fcStatusLedService(calibGetState(), verdict.state);
 #if defined(SIL_HOST)
     silHostTelemetry(nowMs, rc, attitudePtr, &s_navSetpoint, s_navOutputValid,
@@ -866,6 +889,12 @@ static void telemetrySlot(void *arg)
     if (attitudeGetSnapshot(&attitude)) {
         attitudePtr = &attitude;
     }
+    escSensorUpdate(nowMs);
+    /* IBUS masters are non-blocking and gated by their target macros; the
+     * disabled build reduces both calls to no-ops.  fcBridgeGetChannels()
+     * may be NULL and ibusEscProcess() handles that as a failsafe frame. */
+    ibusMasterProcess();
+    ibusEscProcess(fcBridgeGetChannels(), rcOutputIsArmed());
     crsfTelemProcess(nowMs, attitudePtr, haveFix ? &fix : NULL,
                      fcTelemetryLinkUp(nowMs), bridgeGetAirspeedKmh());
 }
@@ -1080,6 +1109,30 @@ static void fcLaunchSlot(const gnssFix_t *fix,
     }
 }
 
+#if !defined(SIL_HOST)
+/*
+ * Refresh the persistent boot record once per FC_BOOT_RECORD_INTERVAL_S.
+ *
+ * The platform task info reports the scheduler task's stack high-water mark;
+ * the housekeeping slot runs inside that task, so it is the housekeeping
+ * stack budget.  A failed write is not fatal: the previous record stays.
+ */
+static void fcBootRecordService(uint32_t nowMs)
+{
+    uint32_t nowS = nowMs / 1000U;
+    uint32_t stackFree = 0U;
+    uint32_t priority = 0U;
+
+    if ((uint32_t)(nowS - s_bootRecordLastS) < FC_BOOT_RECORD_INTERVAL_S) {
+        return;
+    }
+    s_bootRecordLastS = nowS;
+    (void)platformPeriodicTaskInfo(&stackFree, &priority);
+    halBootRecordSetHilCounters(hilTimeoutCount(), consoleMspDropCount());
+    (void)halBootRecordUpdate(nowS, stackFree);
+}
+#endif
+
 static void housekeepingSlot(void *arg)
 {
     uint8_t gnssBuf[FC_GNSS_CHUNK_SIZE];
@@ -1206,6 +1259,9 @@ static void housekeepingSlot(void *arg)
     nowMs = platformMillis();
     ledEffectTick(nowMs);
     statusLedTick(nowMs);
+#if !defined(SIL_HOST)
+    fcBootRecordService(nowMs);
+#endif
     fcServiceResetRequest();
 }
 
@@ -1270,12 +1326,144 @@ static void fcPrintBanner(void)
                      __DATE__);
     }
     if (n > 0) {
+        hal_boot_record_t record;
+
+        if (n < (int)sizeof(text) && halBootRecordGet(&record)) {
+            int used = n;
+            int m = snprintf(text + used, sizeof(text) - (size_t)used,
+                             "BOOT: count=%lu last-on=%lus min-stack=%luB\r\n",
+                             (unsigned long)record.bootCount,
+                             (unsigned long)record.lastOnTimeS,
+                             (unsigned long)record.minStackFree);
+
+            if (m > 0) {
+                n = used + m;
+            }
+        }
+    }
+    if (n > 0) {
         int len = n < (int)sizeof(text) ? n : (int)sizeof(text) - 1;
 
         (void)halConsoleWrite((const uint8_t *)text, len);
     }
 }
 #endif /* !SIL_HOST */
+
+/*
+ * Physical-port function lookup.
+ *
+ * portConfig_t.ports[] covers the three physical UARTs (0, 1, 3); the USB VCP
+ * row is not part of it, so a consumer check can never match the console row.
+ * Callers use these helpers to decide whether a protocol driver has anything
+ * to initialize instead of calling it unconditionally and logging a failure
+ * for a function the serial table does not configure.
+ */
+static bool portFunctionActive(const portConfig_t *cfg, portFunction_t fn)
+{
+    uint8_t port;
+
+    if (cfg == NULL || fn == PORT_FUNCTION_NONE) {
+        return false;
+    }
+    for (port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
+        if (cfg->ports[port].function == fn) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool sbusOutputActive(const portConfig_t *cfg)
+{
+    if (cfg == NULL) {
+        return false;
+    }
+    for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
+        if ((cfg->ports[port].functionMask &
+             SERIAL_FUNCTION_SERVO_SERIAL) != 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool serialRxProviderActive(const portConfig_t *cfg,
+                                   portProvider_t provider)
+{
+    uint8_t port;
+
+    if (cfg == NULL) {
+        return false;
+    }
+    for (port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
+        if (cfg->ports[port].function == PORT_FUNCTION_SERIAL_RX &&
+            cfg->ports[port].provider == provider) {
+            return true;
+        }
+    }
+    return false;
+}
+
+#if !defined(SIL_HOST)
+/*
+ * Runtime serial rebind.
+ *
+ * port_config commits the validated table first and then calls this hook.
+ * serial_port closes/reopens only the changed usage records; every consumer
+ * below then rebuilds its context from that usage table instead of reopening
+ * a target port.  A committed remap is refused while armed, because closing a
+ * live receiver or telemetry link mid-flight is not safe.
+ */
+static void serialRuntimeApply(const serialConfig_t *config)
+{
+    portConfig_t view;
+    char err[96] = "";
+
+    if (config == NULL) {
+        return;
+    }
+    if (rcOutputIsArmed()) {
+        FC_LOG_ERROR("Serial remap refused while armed\n");
+        return;
+    }
+    if (!portConfigResolve(&view, err, sizeof(err))) {
+        FC_LOG_ERROR("Serial runtime apply rejected: %s\n", err);
+        return;
+    }
+    uartSetPortConfig(&view);
+    if (!serialApplyConfig(&view)) {
+        FC_LOG_ERROR("Serial runtime apply: a port failed to open\n");
+    }
+    if (!s_uartReady) {
+        return;
+    }
+
+    mspSerialAllocatePorts();
+    if (portFunctionActive(&view, PORT_FUNCTION_SERIAL_RX)) {
+        if (!rxApplyConfig(&view)) {
+            FC_LOG_ERROR("Serial runtime apply: RX config rejected\n");
+        } else if (!rxInit()) {
+            FC_LOG_ERROR("Serial runtime apply: receiver reopen failed\n");
+        }
+    }
+    if (portFunctionActive(&view, PORT_FUNCTION_GNSS)) {
+        (void)gnssUartInit(s_uartReady);
+    }
+    if (portFunctionActive(&view, PORT_FUNCTION_IBUS_ESC)) {
+        (void)ibusEscInit();
+    }
+    if (portFunctionActive(&view, PORT_FUNCTION_ESC_SENSOR)) {
+        (void)escSensorInit();
+    }
+    if (serialRxProviderActive(&view, PORT_PROVIDER_CRSF) &&
+        !crsfTelemInit(NULL)) {
+        FC_LOG_INFO("Serial runtime apply: CRSF telemetry unavailable\n");
+    }
+    if (!sbusOutputInit() && sbusOutputActive(&view)) {
+        FC_LOG_ERROR("Serial runtime apply: SBUS output unavailable\n");
+    }
+}
+#endif
 
 void fcMain(void)
 {
@@ -1291,10 +1479,10 @@ void fcMain(void)
     bool portCfgOk;
 #endif
     bool i2cReady;
-    bool uartReady;
 
     halConsoleInit();
 #if !defined(SIL_HOST)
+    (void)halBootRecordInit(halConsoleResetReason());
     fcPrintBanner();
 #endif
     (void)paramInit();
@@ -1334,33 +1522,45 @@ void fcMain(void)
     if (!portCfgOk) {
         FC_LOG_ERROR("Port config invalid: %s\n", portErr);
         FC_LOG_ERROR("Using compile-time port defaults\n");
+        portConfigDefaults(&portCfg);
     }
     uartSetPortConfig(portCfgOk ? &portCfg : NULL);
     serialInit();
+    portConfigSetRuntimeApply(serialRuntimeApply);
     if (!rxApplyConfig(portCfgOk ? &portCfg : NULL)) {
         FC_LOG_ERROR("RC source selection unavailable; keeping TARGET default\n");
     }
     fcBridgeSetPortConfig(portCfgOk ? &portCfg : NULL);
 #else
-    (void)portCfg;
+    portConfigDefaults(&portCfg);
 #endif
 
     (void)calibInit();
     consoleInit();
 
-    uartReady = uartInit();
-    if (!uartReady) {
+    s_uartReady = uartInit();
+    if (!s_uartReady) {
         FC_LOG_ERROR("UART init failed\n");
     }
-    if (!crsfTelemInit(uartWriteCRSFReceiver)) {
-        FC_LOG_ERROR("CRSF telemetry init failed\n");
+    if (portFunctionActive(&portCfg, PORT_FUNCTION_ESC_SENSOR)) {
+        (void)escSensorInit();
     }
+    (void)ibusMasterInit();
 #if !defined(SIL_HOST)
-    if (!rxInit()) {
+    mspSerialInit();
+    if (portFunctionActive(&portCfg, PORT_FUNCTION_SERIAL_RX) && !rxInit()) {
         FC_LOG_ERROR("Receiver unavailable\n");
     }
+    if (serialRxProviderActive(&portCfg, PORT_PROVIDER_CRSF) &&
+        !crsfTelemInit(NULL)) {
+        FC_LOG_ERROR("CRSF telemetry init failed\n");
+    }
+    if (sbusOutputActive(&portCfg) && !sbusOutputInit()) {
+        FC_LOG_ERROR("SBUS output unavailable\n");
+    }
 #endif
-    if (!gnssUartInit(uartReady)) {
+    if (portFunctionActive(&portCfg, PORT_FUNCTION_GNSS) &&
+        !gnssUartInit(s_uartReady)) {
         FC_LOG_ERROR("GNSS UART unavailable\n");
     }
     (void)gnssInit();

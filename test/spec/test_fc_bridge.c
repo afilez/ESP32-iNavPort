@@ -10,6 +10,8 @@
 #include "unity.h"
 
 #include "fc_bridge.h"
+#include "uart/serial_port.h"
+#include "mock_serial_platform.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -85,6 +87,22 @@ static const fcBridgeEndpoint_t s_channelB = {
     .process = NULL,
 };
 
+static uartFrameFormat_t frame8n1(void)
+{
+    uartFrameFormat_t frame = {
+        HAL_UART_DATA_BITS_8,
+        HAL_UART_PARITY_NONE,
+        HAL_UART_STOP_BITS_1,
+    };
+    return frame;
+}
+
+static bool openPort(uint8_t identifier, portFunction_t function)
+{
+    return serialOpen(identifier, function, 115200u, frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX,
+                      NULL);
+}
+
 void setUp(void)
 {
     memset(&s_sourceA, 0, sizeof(s_sourceA));
@@ -92,6 +110,8 @@ void setUp(void)
     s_readA = true;
     s_readB = true;
     resetLog();
+    mockSerialPlatformReset();
+    serialInit();
     (void)fcBridgeConfigure(NULL, 0u);
 }
 
@@ -202,7 +222,7 @@ static void test_invalid_source_is_skipped(void)
     TEST_ASSERT_EQUAL_UINT16(1200u, fcBridgeGetChannels()->us[0]);
 }
 
-static void test_lost_sources_clear_output(void)
+static void test_lost_sources_keep_last_frame(void)
 {
     const fcBridgeEndpoint_t endpoints[] = { s_channelA };
 
@@ -210,13 +230,21 @@ static void test_lost_sources_clear_output(void)
     TEST_ASSERT_TRUE(fcBridgeConfigure(endpoints, 1u));
     fcBridgeProcess();
     TEST_ASSERT_TRUE(fcBridgeGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1100u, fcBridgeGetChannels()->us[0]);
 
     s_readA = false;
     fcBridgeProcess();
 
-    TEST_ASSERT_FALSE(fcBridgeGetChannels()->valid);
+    TEST_ASSERT_TRUE(fcBridgeGetChannels()->valid);
     TEST_ASSERT_EQUAL_UINT8(RC_CHANNEL_COUNT, fcBridgeGetChannels()->count);
-    TEST_ASSERT_EQUAL_UINT16(0u, fcBridgeGetChannels()->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1100u, fcBridgeGetChannels()->us[0]);
+
+    s_readA = true;
+    s_sourceA.valid = false;
+    fcBridgeProcess();
+
+    TEST_ASSERT_TRUE(fcBridgeGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1100u, fcBridgeGetChannels()->us[0]);
 }
 
 static void test_empty_configuration_is_invalid(void)
@@ -273,16 +301,96 @@ static void test_configure_rejects_malformed_tables(void)
                                         (uint8_t)(FC_BRIDGE_MAX_ENDPOINTS + 1u)));
 }
 
+static void test_sensor_port_is_resolved_from_msp_function(void)
+{
+    uint8_t port = 0xFFu;
+
+    TEST_ASSERT_TRUE(openPort(0u, PORT_FUNCTION_GNSS));
+    TEST_ASSERT_TRUE(openPort(2u, PORT_FUNCTION_MSP));
+
+    TEST_ASSERT_TRUE(fcBridgeFindRuntimePort(FC_BRIDGE_ROLE_SENSOR, &port));
+    TEST_ASSERT_EQUAL_UINT8(2u, port);
+}
+
+static void test_missing_msp_function_disables_sensor_endpoint(void)
+{
+    uint8_t port = 0xFFu;
+
+    TEST_ASSERT_TRUE(openPort(0u, PORT_FUNCTION_SERIAL_RX));
+
+    TEST_ASSERT_FALSE(fcBridgeFindRuntimePort(FC_BRIDGE_ROLE_SENSOR, &port));
+    TEST_ASSERT_EQUAL_UINT8(0xFFu, port);
+}
+
+static void test_rc_port_is_resolved_from_serial_rx_function(void)
+{
+    uint8_t channelsPort = 0xFFu;
+    uint8_t telemetryPort = 0xFFu;
+
+    TEST_ASSERT_TRUE(openPort(0u, PORT_FUNCTION_MSP));
+    TEST_ASSERT_TRUE(openPort(1u, PORT_FUNCTION_SERIAL_RX));
+
+    TEST_ASSERT_TRUE(fcBridgeFindRuntimePort(FC_BRIDGE_ROLE_CHANNELS,
+                                             &channelsPort));
+    TEST_ASSERT_TRUE(fcBridgeFindRuntimePort(FC_BRIDGE_ROLE_TELEMETRY,
+                                             &telemetryPort));
+    TEST_ASSERT_EQUAL_UINT8(1u, channelsPort);
+    TEST_ASSERT_EQUAL_UINT8(1u, telemetryPort);
+}
+
+static void test_missing_serial_rx_function_disables_rc_endpoints(void)
+{
+    uint8_t channelsPort = 0xFFu;
+    uint8_t telemetryPort = 0xFFu;
+
+    TEST_ASSERT_TRUE(openPort(0u, PORT_FUNCTION_MSP));
+
+    TEST_ASSERT_FALSE(fcBridgeFindRuntimePort(FC_BRIDGE_ROLE_CHANNELS,
+                                              &channelsPort));
+    TEST_ASSERT_FALSE(fcBridgeFindRuntimePort(FC_BRIDGE_ROLE_TELEMETRY,
+                                              &telemetryPort));
+}
+
+static void test_runtime_selection_does_not_use_a_target_port(void)
+{
+    uint8_t sensorPort = 0xFFu;
+    uint8_t rcPort = 0xFFu;
+
+    TEST_ASSERT_TRUE(openPort(2u, PORT_FUNCTION_MSP));
+    TEST_ASSERT_TRUE(openPort(1u, PORT_FUNCTION_SERIAL_RX));
+
+    TEST_ASSERT_TRUE(fcBridgeFindRuntimePort(FC_BRIDGE_ROLE_SENSOR,
+                                             &sensorPort));
+    TEST_ASSERT_TRUE(fcBridgeFindRuntimePort(FC_BRIDGE_ROLE_CHANNELS, &rcPort));
+    TEST_ASSERT_EQUAL_UINT8(2u, sensorPort);
+    TEST_ASSERT_EQUAL_UINT8(1u, rcPort);
+}
+
+static void test_runtime_port_lookup_rejects_unknown_role(void)
+{
+    uint8_t port = 0xFFu;
+
+    TEST_ASSERT_TRUE(openPort(0u, PORT_FUNCTION_MSP));
+    TEST_ASSERT_FALSE(fcBridgeFindRuntimePort(FC_BRIDGE_ROLE_COUNT, &port));
+    TEST_ASSERT_FALSE(fcBridgeFindRuntimePort(FC_BRIDGE_ROLE_SENSOR, NULL));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_sensor_port_is_resolved_from_msp_function);
+    RUN_TEST(test_missing_msp_function_disables_sensor_endpoint);
+    RUN_TEST(test_rc_port_is_resolved_from_serial_rx_function);
+    RUN_TEST(test_missing_serial_rx_function_disables_rc_endpoints);
+    RUN_TEST(test_runtime_selection_does_not_use_a_target_port);
+    RUN_TEST(test_runtime_port_lookup_rejects_unknown_role);
     RUN_TEST(test_channel_role_routes_whole_channel_set);
     RUN_TEST(test_sensor_and_telemetry_endpoints_run_in_registration_order);
     RUN_TEST(test_freshest_valid_source_wins);
     RUN_TEST(test_timestamp_wrap_selects_newer_source);
     RUN_TEST(test_equal_timestamp_prefers_lower_port);
     RUN_TEST(test_invalid_source_is_skipped);
-    RUN_TEST(test_lost_sources_clear_output);
+    RUN_TEST(test_lost_sources_keep_last_frame);
     RUN_TEST(test_empty_configuration_is_invalid);
     RUN_TEST(test_process_callback_precedes_channel_read);
     RUN_TEST(test_configure_rejects_malformed_tables);

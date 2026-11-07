@@ -153,7 +153,7 @@ The binding:
 
 | Link | Protocol | Pins | Direction |
 |---|---|---|---|
-| LP UART | MSP airspeed | RX GPIO4, TX disabled | receive only |
+| LP UART | MSP airspeed | RX GPIO4; TX pad GPIO5 is capability only, default request off | receive only by default |
 | UART0 | CRSF receiver | TX GPIO16, RX GPIO17 | full duplex, 420000 |
 | UART1 | GNSS | TX GPIO6, RX GPIO7 | full duplex, 9600 default (configurable) |
 | I2C | GY-87 | SDA GPIO20, SCL GPIO19 | 400 kHz |
@@ -315,15 +315,15 @@ tree.
 | `esp32c6/platform.c` | `platformMillis()` from the 1 kHz tick | task/timer start added |
 | `esp32c6/lp_core/msp_rx.c` | 256-byte ring, 8 KB LP reserve | unchanged |
 | `test/CMakeLists.txt` | Unity binaries, no `add_test()` | V0 registers them |
-| `sdkconfig.defaults` | selects `BRG_C6_LP_MSP_0_IBUS` | default unchanged |
+| `sdkconfig.defaults` | sets platform defaults only, no TARGET | `sdkconfig` selects `FC_C6_GY87` |
 
 Consequences the milestones must respect:
 
 1. **`rc_output.c` becomes the single output layer.** It keeps the ARM and
    failsafe state machine and gains a `controlSetpoint_t *` argument and an
    `outputMode_t` (`MANUAL`, `STAB`, `NAV`). Bridge targets call it with
-   `NULL` and `OUTPUT_MODE_MANUAL` and `TARGET_MANUAL_MIXER 0`, which
-   reproduces today's behaviour exactly. The FC target sets
+   `NULL` and `OUTPUT_MODE_MANUAL` and `TARGET_MANUAL_MIXER 0` as a
+   passthrough path. The FC target sets
    `TARGET_MANUAL_MIXER 1`: MANUAL builds axes from RC and runs the same mixer
    as STAB, so the physical layout never changes on a mode switch. There is
    one state machine, not two. The FC target still defines
@@ -341,9 +341,8 @@ Consequences the milestones must respect:
    requires `driver ulp esp_driver_ledc esp_driver_mcpwm`. V0 adds
    `esp_driver_i2c`, `esp_driver_usb_serial_jtag` and `esp_timer`
    (IDF v5.5.6).
-6. **The default target does not change.** `sdkconfig.defaults` keeps
-   `BRG_C6_LP_MSP_0_IBUS`; `FC_C6_GY87` is selected in `menuconfig` or through a
-   local `sdkconfig`. The existing bridge verification flow stays intact.
+6. **`FC_C6_GY87` is the only target.** It is selected in `sdkconfig` and
+   `sdkconfig.fc_c6_gy87`; `sdkconfig.defaults` carries no TARGET choice.
 7. **The LP program is not extended.** The 8 KB reserve is already full; the
    FC target consumes the existing ring through `uartReadMSP()` and adds no LP
    code.
@@ -351,11 +350,11 @@ Consequences the milestones must respect:
    the project rule. This is pre-existing and is not fixed by this program; the
    FC target adds no new violation.
 9. **IBUS master is not bound on `FC_C6_GY87`.** The target sets
-   `TARGET_IBUS_PORT (-1)` and `TARGET_IBUS_MASTER 0`, and `fcMain()` calls
-   neither `ibusMasterInit()` nor `ibusInit()`. iNav has no IBUS master either
-   (only `src/main/rx/ibus.c` and the telemetry provider), so this does not
-   diverge from the reference. The master code remains for the existing
-   targets.
+   `TARGET_IBUS_PORT (-1)` and `TARGET_IBUS_MASTER 0`, so
+   `ibusMasterInit()`/`ibusMasterProcess()` reduce to no-ops even though
+   `fcMain()` calls them. iNav has no IBUS master either (only
+   `src/main/rx/ibus.c` and the telemetry provider), so this does not diverge
+   from the reference. The master code remains for other targets.
 
 ---
 

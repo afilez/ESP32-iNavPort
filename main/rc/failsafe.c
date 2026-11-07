@@ -164,7 +164,7 @@ failsafeRequest_t failsafeEvaluate(const rcChannels_t *rc,
 
     failsafeConfigEnsureLoaded();
 
-    if (rc == NULL || !rc->valid) {
+    if (rc == NULL || !rc->valid || rc->count < 4U) {
         request.rcLost = true;
     } else if (elapsedMs(nowMs, rc->lastUpdateMs) > failsafeDelayMs()) {
         request.rcLost = true;

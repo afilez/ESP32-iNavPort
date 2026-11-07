@@ -1,29 +1,20 @@
 cmake_minimum_required(VERSION 3.16)
 
 # Use CMAKE_SOURCE_DIR to locate platform-specific sources at project root level
-if(CONFIG_TARGET_BRG_C6_MSP_CRSF OR CONFIG_TARGET_BRG_C6_LP_MSP_0_IBUS OR CONFIG_TARGET_BRG_C6_LP_MSP_CRSF2_PWM OR CONFIG_TARGET_BRG_C6_LP_MSP_CRSF_IBUS_PWM OR CONFIG_TARGET_BRG_C6_LP_MSP_IBUS2_PWM OR CONFIG_TARGET_FC_C6_GY87)
+if(CONFIG_TARGET_FC_C6_GY87)
     file(GLOB_RECURSE PLATFORM_SOURCES "${CMAKE_SOURCE_DIR}/esp32c6/*.c")
     list(FILTER PLATFORM_SOURCES EXCLUDE REGEX "/lp_core/")
     set(PLATFORM_INCLUDE_DIRS "${CMAKE_SOURCE_DIR}/esp32c6")
-elseif(CONFIG_TARGET_BRG_F401_MSP_CRSF)
-    file(GLOB_RECURSE PLATFORM_SOURCES "${CMAKE_SOURCE_DIR}/stm32f401/*.c")
-    set(PLATFORM_INCLUDE_DIRS "${CMAKE_SOURCE_DIR}/stm32f401")
 elseif(NOT DEFINED CONFIG_IDF_TARGET)
     # Component-requirements pass: sdkconfig is not loaded yet, so no TARGET
     # can be resolved and no sources are compiled in this pass.
 else()
-    message(FATAL_ERROR "No TARGET selected: choose one entry of the TARGET_INSTANCE Kconfig choice (for example CONFIG_TARGET_BRG_C6_LP_MSP_CRSF_IBUS_PWM) or define CONFIG_TARGET_BRG_F401_MSP_CRSF")
+    message(FATAL_ERROR "No TARGET selected: choose CONFIG_TARGET_FC_C6_GY87 in the TARGET_INSTANCE Kconfig choice")
 endif()
 
-if((CONFIG_TARGET_BRG_C6_LP_MSP_0_IBUS OR CONFIG_TARGET_BRG_C6_LP_MSP_CRSF2_PWM OR CONFIG_TARGET_BRG_C6_LP_MSP_CRSF_IBUS_PWM OR CONFIG_TARGET_BRG_C6_LP_MSP_IBUS2_PWM) AND NOT (CONFIG_ULP_COPROC_ENABLED AND CONFIG_ULP_COPROC_TYPE_LP_CORE))
-    message(FATAL_ERROR "LP MSP targets require CONFIG_ULP_COPROC_ENABLED and CONFIG_ULP_COPROC_TYPE_LP_CORE")
-endif()
-
-# The generic ESP32C6 target binds no LP UART (TARGET_LP_UART 0), so it must
-# not compile the LP MSP driver even when ULP is enabled globally. FC_C6_GY87 does
-# bind the LP UART, so it needs the driver as soon as it initialises UART.
-if(NOT (CONFIG_ULP_COPROC_ENABLED AND CONFIG_ULP_COPROC_TYPE_LP_CORE)
-   OR CONFIG_TARGET_BRG_C6_MSP_CRSF)
+# FC_C6_GY87 binds the LP UART, so it needs the LP MSP driver as soon as UART
+# is initialised.
+if(NOT (CONFIG_ULP_COPROC_ENABLED AND CONFIG_ULP_COPROC_TYPE_LP_CORE))
     list(FILTER PLATFORM_SOURCES EXCLUDE REGEX "/lp_uart_msp\\.c$")
 endif()
 
@@ -65,6 +56,7 @@ idf_component_register(
         "config/pg.c"
         "config/pg_registry.c"
         "config/port_config.c"
+        "config/pin_plan.c"
         "config/storage.c"
         "sensors/mpu6050.c"
         "sensors/bmp180.c"
@@ -85,6 +77,7 @@ idf_component_register(
         "sensors/calibration.c"
         "sensors/sensor_bus.c"
         "sensors/battery.c"
+        "sensors/esc_sensor.c"
         "nav/gnss_uart.c"
         "nav/nmea.c"
         "nav/position.c"
@@ -108,6 +101,7 @@ idf_component_register(
         "bridge/fc_bridge.c"
         "cli/console.c"
         "protocol/msp/msp_protocol.c"
+        "protocol/msp/msp_serial.c"
         "protocol/msp/msp_fc.c"
         "osd/osd.c"
         "osd/osd_layouts.c"
@@ -118,6 +112,7 @@ idf_component_register(
         "protocol/ibus/ibus_slave.c"
         "protocol/ibus/ibus_esc.c"
         "protocol/sbus/sbus.c"
+        "protocol/sbus/sbus_output.c"
         "bridge/ibus_telemetry.c"
         "pwm/output_slot.c"
         "pwm/pwm_output.c"

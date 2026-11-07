@@ -63,7 +63,6 @@ static int32_t readRx2Param(const char *name, int32_t fallback)
 }
 #endif
 
-#define RX_UART_PORT_MAX          1u
 #define RX_SIGNAL_TIMEOUT_MS      100u
 #define RX_ANTI_FLAP_MS           200u
 #define RX_FAILSAFE_WINDOW_MIN_US 0u
@@ -183,8 +182,8 @@ static bool validateConfig(const rxConfig_t *cfg, const char **reason)
         *reason = "unknown receiver provider";
         return false;
     }
-    if (cfg->uartPort > RX_UART_PORT_MAX) {
-        *reason = "receiver UART above port 1 (port 2 is the LP UART)";
+    if (cfg->uartPort >= PORT_CONFIG_PORT_COUNT) {
+        *reason = "receiver UART port is out of range";
         return false;
     }
     if (cfg->provider == RX_PROVIDER_SBUS && cfg->invertRx &&
@@ -652,11 +651,38 @@ void rxConfigSetMincheck(uint16_t mincheck)
     }
 }
 
+static serialCommMode_t commModeForProvider(rxProvider_e provider)
+{
+    if (provider == RX_PROVIDER_IBUS) {
+        return SERIAL_COMM_HALF_DUPLEX;
+    }
+    if (provider == RX_PROVIDER_SBUS) {
+        return SERIAL_COMM_SIMPLEX_RX;
+    }
+    return SERIAL_COMM_FULL_DUPLEX;
+}
+
+extern bool portConfigPortHasSbusOutput(uint8_t port)
+    __attribute__((weak));
+
+static bool portHasSbusOutput(uint8_t port)
+{
+    return portConfigPortHasSbusOutput != NULL &&
+           portConfigPortHasSbusOutput(port);
+}
+
 static bool openInstance(uint8_t instance)
 {
     rxRuntimeConfig_t *runtime = runtimeAt(instance);
     const rxConfig_t *cfg = &s_config[instance];
     uartFrameFormat_t frame;
+    serialCommMode_t commMode = commModeForProvider(cfg->provider);
+    bool txInvert = false;
+
+    if (portHasSbusOutput(cfg->uartPort)) {
+        commMode = SERIAL_COMM_FULL_DUPLEX;
+        txInvert = true;
+    }
 
     for (uint8_t other = 0; other < RX_INSTANCE_MAX; ++other) {
         if (other != instance && s_opened[other] &&
@@ -668,7 +694,7 @@ static bool openInstance(uint8_t instance)
 
     frame = uartFrameFormatForProvider(portFromProvider(cfg->provider));
     if (!serialOpen(cfg->uartPort, PORT_FUNCTION_SERIAL_RX, cfg->baud, frame,
-                    cfg->invertRx, false, NULL)) {
+                    cfg->invertRx, txInvert, commMode, NULL)) {
         return false;
     }
 
@@ -702,7 +728,14 @@ static void closeStaleInstances(void)
                   s_openBaud[instance] != s_config[instance].baud ||
                   s_openInvert[instance] != s_config[instance].invertRx;
         if (changed) {
-            serialClose(s_openPort[instance]);
+            serialPortUsage_t *usage = serialFindUsage(s_openPort[instance]);
+
+            /* serialApplyConfig() may already have rebound this identifier to
+             * another function; close only a slot that is still RX or free. */
+            if (usage == NULL ||
+                usage->function == PORT_FUNCTION_SERIAL_RX) {
+                serialClose(s_openPort[instance]);
+            }
             s_opened[instance] = false;
         }
     }

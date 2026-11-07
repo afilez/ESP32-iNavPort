@@ -15,6 +15,7 @@
 
 #include "control/pid.h"
 #include "msp_protocol.h"
+#include "sensors/mag.h"
 #include "sensors/mpu6050.h"
 
 /* Handle one MSP request. Writes the payload (no framing) into reply.
@@ -22,6 +23,10 @@
  * that is too small. On failure *replyLen is 0 and reply is untouched. */
 bool mspFcHandle(const mspPacket_t *request, uint8_t *reply, int replySize,
                  int *replyLen);
+
+/* MSP_SIMULATOR (HIL) request/reply.  Shared so the transport can select the
+ * non-blocking HIL reply write instead of the blocking console path. */
+#define MSP_FC_SIMULATOR          0x201F
 
 #define MSP_FC_RC_CHANNELS        16
 #define MSP_FC_MAX_SERVO_CHANNELS 16
@@ -178,6 +183,7 @@ uint16_t mspFcCommandIdAt(uint16_t index);
 
 /* iNav armingFlags bits (iNav/6.0/src/main/fc/runtime_config.h:22-32). */
 #define MSP_FC_ARMING_FLAG_ARMED                 0x00000004u
+#define MSP_FC_ARMING_DISABLED_FAILSAFE_SYSTEM   0x00000080u
 #define MSP_FC_ARMING_DISABLED_BOXFAILSAFE       0x00010000u
 
 /*
@@ -208,6 +214,10 @@ typedef struct {
  * msp_fc.c report no data, so every missing source becomes zero (or a
  * neutral status) instead of stale values. */
 bool mspFcSnapshotImu(imuSample_t *out);
+/* MSP_RAW_IMU magnetometer source. Fills the calibrated and aligned q15
+ * sample (32768 = 1 G); the writer converts it to the Configurator's
+ * 1090 LSB/G domain. */
+bool mspFcSnapshotMag(magSample_t *out);
 bool mspFcSnapshotAttitude(int32_t *rollCdeg, int32_t *pitchCdeg,
                            int32_t *yawCdeg, bool *valid);
 

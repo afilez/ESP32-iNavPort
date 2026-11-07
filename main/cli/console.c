@@ -19,6 +19,7 @@
 #include "fc/rc_adjustments.h"
 #include "fc/rc_modes.h"
 #include "config/storage.h"
+#include "hal_boot_record.h"
 #include "hal_console.h"
 #include "hal_i2c.h"
 #include "led/led_config.h"
@@ -38,6 +39,7 @@
 #include "../protocol/msp/msp_fc.h"
 #include "../protocol/msp/msp_protocol.h"
 #include "../protocol/msp/msp_sensor.h"
+#include "../protocol/msp/msp_serial.h"
 
 /*
  * Some host targets compile this file without linking nav/waypoint.c, so the
@@ -55,6 +57,9 @@ extern bool saveNonVolatileWaypointList(void) __attribute__((weak));
 /* Host console targets do not link the output layer. */
 extern bool rcOutputIsArmed(void) __attribute__((weak));
 extern bool rcOutputRearmRequired(void) __attribute__((weak));
+
+/* Host console targets do not link the platform boot-record backend. */
+extern bool halBootRecordGet(hal_boot_record_t *out) __attribute__((weak));
 
 #include <stddef.h>
 #include <stdio.h>
@@ -89,6 +94,14 @@ extern bool rcOutputRearmRequired(void) __attribute__((weak));
 #define MAX_COMMANDS        72
 #define MAX_ARGS            16
 #define CLI_ENTRY_QUIET_MS  100U
+/*
+ * Bytes drained per 100 Hz control slot.  A 67-byte MSP_SIMULATOR request
+ * (HITL) used to need three 10 ms slots at 32 bytes and capped the console at
+ * 3.2 KB/s; the HITL plugin sends one frame per FPS tick, so the batch is the
+ * design's 128-byte minimum.  The batch is fixed, not "until empty", to bound
+ * the time the console pump can spend in one control slot.
+ */
+#define CONSOLE_READ_BATCH  128
 
 #define CLI_BANNER \
     "\r\nEntering CLI Mode, type 'exit' to return, or 'help'\r\n"
@@ -123,6 +136,7 @@ static bool s_promptRedraw;
 static bool s_resetRequested;
 static uint32_t s_lastByteMs;
 static uint32_t s_errors;
+static uint32_t s_mspDrops;
 static outputMode_t s_modeOutputMode = OUTPUT_MODE_MANUAL;
 static bool s_modeNavValid;
 static bool s_modeAttitudeValid;
@@ -163,6 +177,7 @@ static bool s_dumpBlockStarted;
 
 static bool cmdHelp(int argc, char **argv);
 static bool cmdVersion(int argc, char **argv);
+static bool cmdBoot(int argc, char **argv);
 static bool cmdStatus(int argc, char **argv);
 static bool cmdPid(int argc, char **argv);
 static bool cmdWp(int argc, char **argv);
@@ -211,7 +226,9 @@ static bool cmdTasks(int argc, char **argv);
 static bool cmdI2cScan(int argc, char **argv);
 static bool cmdI2cRead(int argc, char **argv);
 #endif
-static void handleMsp(void);
+static void handleCliByte(uint8_t byte);
+
+static mspPort_t s_consoleMsp;
 
 static const consoleCmdDef_t s_defaultCommands[] = {
     { "adjrange", cmdAdjRange, " - configure adjustment ranges" },
@@ -223,6 +240,7 @@ static const consoleCmdDef_t s_defaultCommands[] = {
     { "batch", cmdStub, " - start or end a batch of commands\r\n\tstart | end" },
     { "beeper", cmdStub, " - turn on/off beeper\r\n\tlist\r\n\t<+|->[name]" },
     { "bind_rx", cmdStub, " - initiate binding for RX SPI or SRXL2" },
+    { "boot", cmdBoot, " - show the persistent boot/reset record" },
     { "bootlog", cmdStub, " - show boot events" },
     { "calib", cmdCalib,
       " - run sensor calibration\r\n\t[accel|gyro|mag|abort|status]" },
@@ -404,6 +422,76 @@ static bool cmdVersion(int argc, char **argv)
     (void)argc;
     (void)argv;
     writeVersion("# ");
+    return true;
+}
+
+static const char *bootResetReasonName(uint32_t reason)
+{
+    switch (reason) {
+    case 0:  return "unknown";
+    case 1:  return "poweron";
+    case 2:  return "external";
+    case 3:  return "software";
+    case 4:  return "panic";
+    case 5:  return "int-wdt";
+    case 6:  return "task-wdt";
+    case 7:  return "wdt";
+    case 8:  return "deepsleep";
+    case 9:  return "brownout";
+    case 10: return "sdio";
+    case 11: return "usb";
+    case 12: return "jtag";
+    case 13: return "efuse";
+    case 14: return "pwr-glitch";
+    case 15: return "cpu-lockup";
+    default: return NULL;
+    }
+}
+
+static bool cmdBoot(int argc, char **argv)
+{
+    hal_boot_record_t record;
+    const char *reason;
+    char line[128];
+    int n;
+
+    (void)argc;
+    (void)argv;
+
+    if (halBootRecordGet == NULL || !halBootRecordGet(&record)) {
+        writeStr("BOOT: record unavailable\r\n");
+        return true;
+    }
+
+    reason = bootResetReasonName(record.resetReason);
+    if (reason != NULL) {
+        n = snprintf(line, sizeof(line), "BOOT: count=%lu reset=%s (%lu)\r\n",
+                     (unsigned long)record.bootCount, reason,
+                     (unsigned long)record.resetReason);
+    } else {
+        n = snprintf(line, sizeof(line), "BOOT: count=%lu reset=%lu\r\n",
+                     (unsigned long)record.bootCount,
+                     (unsigned long)record.resetReason);
+    }
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+
+    n = snprintf(line, sizeof(line),
+                 "BOOT: last-on=%lus min-stack=%luB\r\n",
+                 (unsigned long)record.lastOnTimeS,
+                 (unsigned long)record.minStackFree);
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+
+    n = snprintf(line, sizeof(line),
+                 "BOOT: hil-timeouts=%lu msp-drops=%lu\r\n",
+                 (unsigned long)record.hilTimeoutCount,
+                 (unsigned long)record.mspDropCount);
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
     return true;
 }
 
@@ -3126,15 +3214,16 @@ static dumpStep_t dumpNextSerial(int *lines)
             return DUMP_STEP_DONE;
         }
         writeStr("\r\n# serial\r\n");
+        s_dumpIndex = SERIAL_ROW_UART0;
         s_dumpBlockStarted = true;
         *lines += 1;
         return DUMP_STEP_WROTE;
     }
-    if (s_dumpIndex >= PORT_CONFIG_RUNTIME_PORT_COUNT) {
+    if (s_dumpIndex >= SERIAL_CONFIG_ROW_COUNT) {
         return DUMP_STEP_DONE;
     }
     if (!portConfigResolve(&cfg, err, sizeof(err))) {
-        s_dumpIndex = PORT_CONFIG_RUNTIME_PORT_COUNT;
+        s_dumpIndex = SERIAL_CONFIG_ROW_COUNT;
         writeSerialError(err);
         *lines += 1;
         return DUMP_STEP_WROTE;
@@ -3724,7 +3813,8 @@ static void resourceClaimPin(int pin, resourceClaim_t *claim)
 #endif
 
 #ifdef TARGET_LP_UART_TX
-    if (TARGET_LP_UART_TX >= 0 && pin == TARGET_LP_UART_TX) {
+    if (TARGET_LP_UART_TX_ENABLE && TARGET_LP_UART_TX >= 0 &&
+        pin == TARGET_LP_UART_TX) {
         resourceAddClaim(claim, "SERIAL", 3, "UART TX");
     }
 #endif
@@ -3829,8 +3919,8 @@ static bool cmdSerial(int argc, char **argv)
             writeSerialError(err);
             return false;
         }
-        for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
-            if (portConfigDescribe(&cfg, port, line, sizeof(line))) {
+        for (uint8_t row = 0; row < SERIAL_CONFIG_ROW_COUNT; ++row) {
+            if (portConfigDescribe(&cfg, row, line, sizeof(line))) {
                 writeStr("serial ");
                 writeStr(line);
                 writeStr("\r\n");
@@ -3843,20 +3933,21 @@ static bool cmdSerial(int argc, char **argv)
         return cmdSerialBad("Parse error");
     }
 
-    long long portValue = -1;
-    if (!parseNumeric(argv[1], &portValue) ||
-        portValue < 0 || portValue >= PORT_CONFIG_PORT_COUNT) {
+    long long rowValue = -1;
+    if (!parseNumeric(argv[1], &rowValue) ||
+        rowValue < 0 || rowValue >= SERIAL_CONFIG_ROW_COUNT) {
         writeStr("### ERROR: Invalid port ID ");
         writeStr(argv[1]);
         writeStr("\r\n");
         return false;
     }
-    if (portValue >= PORT_CONFIG_RUNTIME_PORT_COUNT) {
-        return cmdSerialBad("Port 3 is fixed by the TARGET");
+
+    if ((uint8_t)rowValue == SERIAL_ROW_USB_VCP) {
+        return cmdSerialBad("USB VCP row is read-only");
     }
 
     serialConfig_t candidate;
-    uint8_t port = (uint8_t)portValue;
+    uint8_t row = (uint8_t)rowValue;
     uint32_t mask;
 
     if (!portConfigGetSerialConfig(&candidate)) {
@@ -3870,7 +3961,7 @@ static bool cmdSerial(int argc, char **argv)
         if (!parseNumeric(&maskText[1], &bit) || bit < 0 || bit > 31) {
             return cmdSerialBad("Parse error");
         }
-        mask = candidate.portConfigs[port].functionMask;
+        mask = candidate.portConfigs[row].functionMask;
         if (maskText[0] == '+') {
             mask |= (uint32_t)1u << (uint32_t)bit;
         } else {
@@ -3886,15 +3977,11 @@ static bool cmdSerial(int argc, char **argv)
         mask = (uint32_t)parsed;
     }
 
-    if ((mask & ~SERIAL_FUNCTION_KNOWN_MASK) != 0u) {
+    if ((mask & ~SERIAL_FUNCTION_WIRE_MASK) != 0u) {
         return cmdSerialBad("Invalid/unknown mask");
     }
-    {
-        uint32_t primary = mask & SERIAL_FUNCTION_PRIMARY_MASK;
-
-        if ((primary & (primary - 1u)) != 0u) {
-            return cmdSerialBad("Invalid mask: multiple primary functions");
-        }
+    if (!portConfigMaskAllowed(mask, NULL, 0, (uint8_t)row)) {
+        return cmdSerialBad("Invalid mask: disallowed sharing");
     }
 
     for (int i = 3; i < argc; ++i) {
@@ -3911,10 +3998,10 @@ static bool cmdSerial(int argc, char **argv)
             writeStr(" not in table\r\n");
             return false;
         }
-        candidate.portConfigs[port].baudIndex[(uint8_t)(i - 3)] = index;
+        candidate.portConfigs[row].baudIndex[(uint8_t)(i - 3)] = index;
     }
 
-    candidate.portConfigs[port].functionMask = mask;
+    candidate.portConfigs[row].functionMask = mask;
     if (!portConfigApplySerialConfig(&candidate, err, sizeof(err))) {
         writeSerialError(err);
         return false;
@@ -4222,79 +4309,21 @@ static void handleCliByte(uint8_t byte)
 static void enterMsp(uint8_t byte)
 {
     s_mode = CONSOLE_MODE_MSP;
-    mspPacketReset();
-    mspProcessByte(byte);
+    mspPortReset(&s_consoleMsp);
+    mspPortProcessByte(&s_consoleMsp, byte);
 }
 
 static void finishMspFrame(void)
 {
-    handleMsp();
-    mspPacketReset();
+    mspSerialProcessCommand(&s_consoleMsp);
+    mspPortReset(&s_consoleMsp);
     s_mode = s_cliPending ? CONSOLE_MODE_CLI_PENDING : CONSOLE_MODE_IDLE;
     serviceCliPending();
 }
 
-static int encodeV1(uint8_t cmd, const uint8_t *payload, int len, uint8_t *out)
-{
-    int pos = 0;
-    uint8_t checksum = 0;
-
-    out[pos++] = '$';
-    out[pos++] = 'M';
-    out[pos++] = '>';
-    out[pos++] = (uint8_t)len;
-    out[pos++] = cmd;
-    checksum ^= (uint8_t)len;
-    checksum ^= cmd;
-    for (int i = 0; i < len; i++) {
-        out[pos++] = payload[i];
-        checksum ^= payload[i];
-    }
-    out[pos++] = checksum;
-    return pos;
-}
-
-static void handleMsp(void)
-{
-    const mspPacket_t *packet = mspGetPacket();
-    uint8_t reply[MSP_PORT_OUTBUF_SIZE];
-    uint8_t frame[MSP_PORT_OUTBUF_SIZE];
-    int replyLen = 0;
-
-    if (!mspFcHandle(packet, reply, sizeof(reply), &replyLen)) {
-        /* iNav never stays silent on a rejected command: it sends the same
-         * header version with '!' in the direction byte and an empty payload
-         * (iNav/6.0/src/main/msp/msp_serial.c:300-340).  Silence makes the
-         * Configurator wait for its reply timeout and retry the unsupported
-         * command forever. The error payload is empty by construction, so the
-         * v1 length byte can never truncate it. */
-        int errLen = mspEncodeErrorPacket(packet->cmd, packet->version, frame,
-                                          sizeof(frame));
-        if (errLen > 0) {
-            (void)consoleWrite(frame, errLen);
-        }
-        return;
-    }
-    /* Reply with the framing the request used, except for a payload above the
-     * v1 limit: a uint8_t cannot carry that size, so iNav switches to a v2
-     * frame even when the request arrived as v1
-     * (iNav/6.0/src/main/msp/msp_serial.c:410-416). */
-    if (packet->version == 2 || replyLen > 255) {
-        mspPacket_t out = { .cmd = packet->cmd, .dataSize = (uint16_t)replyLen };
-        memcpy(out.payload, reply, (size_t)replyLen);
-        int n = mspEncodePacket(&out, frame, sizeof(frame));
-        if (n > 0) {
-            (void)consoleWrite(frame, n);
-        }
-        return;
-    }
-    int n = encodeV1((uint8_t)packet->cmd, reply, replyLen, frame);
-    (void)consoleWrite(frame, n);
-}
-
 void consoleProcess(void)
 {
-    uint8_t buf[32];
+    uint8_t buf[CONSOLE_READ_BATCH];
     int n;
 
     serviceCliPending();
@@ -4316,10 +4345,10 @@ void consoleProcess(void)
         s_lastByteMs = platformMillis();
 
         if (s_mode == CONSOLE_MODE_MSP) {
-            mspProcessByte(byte);
-            if (mspGetState() == MSP_STATE_COMMAND_RECEIVED) {
+            mspPortProcessByte(&s_consoleMsp, byte);
+            if (s_consoleMsp.c_state == MSP_STATE_COMMAND_RECEIVED) {
                 finishMspFrame();
-            } else if (mspGetState() == MSP_STATE_IDLE && byte != '$') {
+            } else if (s_consoleMsp.c_state == MSP_STATE_IDLE && byte != '$') {
                 s_errors++;
                 s_mode = s_cliPending ? CONSOLE_MODE_CLI_PENDING
                                       : CONSOLE_MODE_IDLE;
@@ -4366,6 +4395,31 @@ int consoleWrite(const uint8_t *buf, int len)
         s_errors++;
     }
     return n;
+}
+
+/*
+ * Non-blocking console MSP transport.  Used for MSP_SIMULATOR replies so a
+ * full USB TX ring cannot stall the 100 Hz control slot.  The HAL contract is
+ * all-or-nothing: the whole frame is queued or nothing is; a short result is
+ * counted and the frame is discarded whole.
+ */
+static int consoleMspTryWrite(const uint8_t *buf, int len)
+{
+    int n;
+
+    if (len <= 0) {
+        return 0;
+    }
+    n = halConsoleTryWrite(buf, len);
+    if (n != len) {
+        s_mspDrops++;
+    }
+    return n;
+}
+
+uint32_t consoleMspDropCount(void)
+{
+    return s_mspDrops;
 }
 
 bool consoleRegisterCommand(const char *name, consoleCmdFn fn, const char *help)
@@ -4432,6 +4486,7 @@ bool consoleInit(void)
     mspFcRebootPendingClear();
     s_lastByteMs = 0;
     s_errors = 0;
+    s_mspDrops = 0;
     s_modeOutputMode = OUTPUT_MODE_MANUAL;
     s_modeNavValid = false;
     s_modeAttitudeValid = false;
@@ -4441,7 +4496,9 @@ bool consoleInit(void)
     s_dumpBlock = (uint8_t)DUMP_BLOCK_VERSION;
     s_dumpIndex = 0;
     s_dumpBlockStarted = false;
-    mspPacketReset();
+    mspPortInit(&s_consoleMsp, MSP_SERIAL_IDENTIFIER_CONSOLE,
+                MSP_TRANSPORT_CONSOLE, consoleWrite);
+    s_consoleMsp.tryWrite = consoleMspTryWrite;
 
     for (size_t i = 0; i < sizeof(s_defaultCommands) / sizeof(s_defaultCommands[0]);
          i++) {

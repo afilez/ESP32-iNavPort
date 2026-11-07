@@ -11,12 +11,24 @@
 #include "config/param.h"
 #include "fake_uart.h"
 #include "fc_log.h"
+#include "mock_serial_platform.h"
 #include "nav/gnss_uart.h"
 #include "nav/nmea.h"
 #include "nav/ubx_cfg.h"
+#include "uart/serial_port.h"
 
 #include <stdint.h>
 #include <string.h>
+
+#define GNSS_TEST_PORT 2u
+
+static uartFrameFormat_t frame8n1(void)
+{
+    uartFrameFormat_t frame = { HAL_UART_DATA_BITS_8, HAL_UART_PARITY_NONE,
+                                HAL_UART_STOP_BITS_1 };
+
+    return frame;
+}
 
 extern char g_fcLogLast[256];
 extern unsigned g_fcLogCount;
@@ -90,14 +102,14 @@ static void drainTx(void)
 {
     uint8_t buf[64];
 
-    while (fakeUartTakeTx(GNSS_UART_PORT, buf, (int)sizeof(buf)) > 0) {
+    while (mockSerialPlatformTakeTx(GNSS_TEST_PORT, buf, (int)sizeof(buf)) > 0) {
     }
 }
 
 static void assertTx(const uint8_t *expected, int len)
 {
     uint8_t buf[128];
-    int got = fakeUartTakeTx(GNSS_UART_PORT, buf, (int)sizeof(buf));
+    int got = mockSerialPlatformTakeTx(GNSS_TEST_PORT, buf, (int)sizeof(buf));
 
     TEST_ASSERT_EQUAL_INT(len, got);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, buf, (size_t)len);
@@ -115,7 +127,7 @@ static void captureTx(txCapture_t *cap)
     int got;
 
     while (cap->len < (int)sizeof(cap->data) &&
-           (got = fakeUartTakeTx(GNSS_UART_PORT, &cap->data[cap->len],
+           (got = mockSerialPlatformTakeTx(GNSS_TEST_PORT, &cap->data[cap->len],
                                  (int)sizeof(cap->data) - cap->len)) > 0) {
         cap->len += got;
     }
@@ -202,9 +214,13 @@ static void resetModule(void)
 {
     gnssUbxAbort();
     fakeUartReset();
+    serialInit();
+    mockSerialPlatformReset();
     fcLogResetCapture();
     fakeClockSetMs(1000U);
     TEST_ASSERT_TRUE(paramInit());
+    TEST_ASSERT_TRUE(serialOpen(GNSS_TEST_PORT, PORT_FUNCTION_GNSS, 9600u,
+                                frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
     TEST_ASSERT_TRUE(gnssUartInit(true));
     TEST_ASSERT_TRUE(gnssInit());
 }
@@ -273,7 +289,7 @@ void tearDown(void)
 void test_no_tx_before_start(void)
 {
     gnssUbxProcess();
-    TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
     TEST_ASSERT_FALSE(gnssUbxIsConfigured());
 }
 
@@ -282,7 +298,7 @@ void test_feed_null_and_empty_are_safe(void)
     TEST_ASSERT_EQUAL_INT(0, gnssUbxFeedBytes(NULL, 4));
     TEST_ASSERT_EQUAL_INT(0, gnssUbxFeedBytes(s_verResponse, 0));
     TEST_ASSERT_EQUAL_INT(0, gnssUbxFeedBytes(s_verResponse, -1));
-    TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
 }
 
 void test_mon_ver_and_cfg_prt_vectors(void)
@@ -293,7 +309,7 @@ void test_mon_ver_and_cfg_prt_vectors(void)
 
     feedBytes(s_verResponse, (int)sizeof(s_verResponse));
     gnssUbxProcess();
-    TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
 
     advanceMs(20U);
     gnssUbxProcess();
@@ -339,11 +355,11 @@ void test_full_ack_sequence_configures(void)
     feedStepReply(6U, true);
     gnssUbxProcess();
     TEST_ASSERT_TRUE(gnssUbxIsConfigured());
-    TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
 
     advanceMs(1000U);
     gnssUbxProcess();
-    TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
 }
 
 void test_nak_at_each_step_aborts(void)
@@ -359,7 +375,7 @@ void test_nak_at_each_step_aborts(void)
         TEST_ASSERT_FALSE(gnssUbxIsConfigured());
         advanceMs(1000U);
         gnssUbxProcess();
-        TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+        TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
     }
 }
 
@@ -380,7 +396,7 @@ void test_timeout_retries_three_then_aborts(void)
     TEST_ASSERT_FALSE(gnssUbxIsConfigured());
     advanceMs(1000U);
     gnssUbxProcess();
-    TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
 }
 
 void test_ack_for_wrong_step_is_ignored(void)
@@ -394,7 +410,7 @@ void test_ack_for_wrong_step_is_ignored(void)
     gnssUbxProcess();
     advanceMs(20U);
     gnssUbxProcess();
-    TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
 
     feedBytes(s_ackPrt, 10);
     gnssUbxProcess();
@@ -417,7 +433,7 @@ void test_version_ack_does_not_advance(void)
     gnssUbxProcess();
     advanceMs(20U);
     gnssUbxProcess();
-    TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
 
     feedBytes(s_verResponse, (int)sizeof(s_verResponse));
     gnssUbxProcess();
@@ -455,7 +471,7 @@ void test_wrong_class_id_is_rejected(void)
     gnssUbxProcess();
     advanceMs(20U);
     gnssUbxProcess();
-    TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
 
     feedBytes(s_verResponse, (int)sizeof(s_verResponse));
     gnssUbxProcess();
@@ -478,7 +494,7 @@ void test_wrong_payload_length_is_rejected(void)
     gnssUbxProcess();
     advanceMs(20U);
     gnssUbxProcess();
-    TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
 
     feedBytes(s_verResponse, (int)sizeof(s_verResponse));
     gnssUbxProcess();
@@ -502,7 +518,7 @@ void test_bad_checksum_is_rejected(void)
     gnssUbxProcess();
     advanceMs(20U);
     gnssUbxProcess();
-    TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
 
     feedBytes(s_verResponse, (int)sizeof(s_verResponse));
     gnssUbxProcess();
@@ -547,7 +563,7 @@ void test_non_hex_version_aborts(void)
 
     advanceMs(1000U);
     gnssUbxProcess();
-    TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
 
     feedValidGga();
     gnssFix_t fix;
@@ -564,7 +580,7 @@ void test_abort_mid_step_returns_to_nmea(void)
     gnssUbxAbort();
     gnssUbxProcess();
     TEST_ASSERT_FALSE(gnssUbxIsConfigured());
-    TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
 
     feedValidGga();
     TEST_ASSERT_TRUE(gnssGetFix(&fix));
@@ -573,7 +589,7 @@ void test_abort_mid_step_returns_to_nmea(void)
 
     feedBytes(s_ackRate, 10);
     gnssUbxProcess();
-    TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
 }
 
 void test_fourth_timeout_keeps_nmea_running(void)
@@ -611,7 +627,7 @@ void test_auto_config_disabled_emits_no_ubx(void)
     captureTx(&cap);
 
     TEST_ASSERT_EQUAL_INT(0, cap.len);
-    TEST_ASSERT_EQUAL_INT(0, fakeUartTxPending(GNSS_UART_PORT));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
 }
 
 void test_auto_config_enabled_emits_all_steps(void)
