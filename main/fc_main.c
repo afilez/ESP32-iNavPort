@@ -746,8 +746,8 @@ static void controlSlot(void *arg)
                                : (1000000U / FC_CONTROL_HZ);
     s_controlLastUs = nowUs;
     s_controlHaveLastUs = true;
-    /* Explicit HIL timeout in the existing 100 Hz slot: no busy wait, and the
-     * O3 disarm/rearm latch runs before this tick's control process. */
+    /* Explicit HIL timeout in the existing 100 Hz slot: no busy wait.  A
+     * timeout drops the injected samples but leaves the O3 arm state alone. */
     hilTick(nowMs);
     mode = controlGetMode();
     verdict = failsafeUpdate(rc, nowMs, s_imuValid, s_imuLastMs,

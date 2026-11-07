@@ -206,11 +206,13 @@ Rules:
 - A live frame (version 2) with bit 0 set enters or refreshes the session.
 - Exit paths:
   1. a version-1 frame with flags 0 (the plugin's disconnect frame), and
-  2. `HIL_TIMEOUT_MS` (100 ms) without a live frame.
+  2. `HIL_TIMEOUT_MS` (500 ms) without a live frame.
   A version-2 frame with bit 0 clear does not occur in the plugin and is treated
   as an invalid frame, not as an exit.
-- Entry calls `rcOutputHilSetActive(true)` before the first injection; exit
-  calls it with false. Exit is idempotent.
+- Initial entry calls `rcOutputHilSetActive(true)` before the first injection.
+  An explicit disconnect calls it with false and forces disarm. A timeout exit
+  does not call the hook, so a transient frame gap preserves the arm state; the
+  next live frame resumes without driving the hook again. Exit is idempotent.
 
 Preconditions before connecting the plugin: the default activation table binds
 only ARM (`docs/fc/components/rc-modes.md:175-181`), so `rcModesDeriveOutputMode`
@@ -254,7 +256,11 @@ While the session is active:
   values. The plugin sends body-frame truth already; applying the mount twice
   would invert axes.
 
-On exit the hardware path resumes with the next real sample.
+On exit the hardware path resumes with the next real sample. The first
+`attitudeUpdate()` after HIL -> hardware resets the quaternion to identity,
+clears the sample timestamps, calls `mahonyReset()`, refreshes IMU presence and
+publishes an invalid snapshot, so the HIL truth quaternion never enters the
+hardware Mahony integration.
 
 While the session is active every consumer of the snapshot reports the injected
 attitude: `MSP_ATTITUDE`, the CRSF telemetry path and the navigation service all
@@ -269,10 +275,13 @@ Hardware thresholds are unchanged. HITL uses `HIL_ATTITUDE_MAX_AGE_MS = 30` and
 X-Plane can drop to 40 FPS. Entry calls `controlSetImuMaxAgeMs(30)`; exit
 restores 20. The hardware default is never changed at build time.
 
-If X-Plane pauses, the plugin stops sending. After 100 ms the session exits and
-the outputs disarm. When frames resume the session re-enters, but the O3 rearm
-latch requires a low-to-high ARM edge, so the aircraft does not re-arm by
-itself.
+If X-Plane pauses, the plugin stops sending. After 500 ms the session exits,
+the injected samples are dropped, and the arm state is left untouched. A
+transient USB/console stall therefore does not disarm an in-air aircraft. When
+frames resume the session re-enters without driving the O3 disarm hook, so the
+armed state survives the gap. An explicit plugin disconnect still forces
+disarm and sets the rearm latch, so a new session requires a low-to-high ARM
+edge.
 
 ### 4.6 Reply
 
@@ -315,7 +324,9 @@ skips `halPwmSetPulseUs` while suppression is active. This covers the normal
 path and both failsafe writes (`main/rc/rc_output.c:213-220`).
 
 `rcOutputHilSetActive(true)` forces disarm inside O3's single state machine and
-sets the rearm latch. HIL never writes `s_armed`.
+sets the rearm latch. An explicit disconnect calls it with false and forces
+disarm. A timeout exit and the following resume do not call the hook, so a
+short frame gap cannot disarm the aircraft. HIL never writes `s_armed`.
 
 ### 4.8 PID gains reload
 
@@ -381,8 +392,9 @@ draws as nothing.
 | CRC failure | discarded by the MSP layer before dispatch |
 | entry while already active | idempotent; refresh the timestamp only |
 | exit while disarmed | idempotent |
-| timeout while armed | disarm through O3, set the rearm latch |
-| frames resume after timeout | re-enter, but do not re-arm without a low-to-high ARM edge |
+| timeout while armed | drop injected samples; keep the arm state; do not drive the O3 disarm hook |
+| explicit disconnect while armed | disarm through O3, set the rearm latch |
+| frames resume after timeout | re-enter without driving the O3 disarm hook; the arm state is preserved |
 | `out`/`request` NULL | return false/0; never dereference |
 | reply buffer smaller than the payload | return 0; send nothing |
 | reply would exceed 424 bytes | return 0; send nothing |
@@ -426,8 +438,13 @@ the test constructs the 67 bytes and asserts each field.
 - parse a frame shorter than 58 bytes and assert it is ignored;
 - reject a bad CRC at the MSP layer and assert no dispatch;
 - assert `hilActive()` is false at boot and true only after `HITL_ENABLE`;
-- assert timeout exit at 101 ms and no exit at 99 ms;
-- assert re-entry after timeout does not arm (rearm latch stays set);
+- assert timeout exit at 501 ms and no exit at 499 ms;
+- assert a timeout exit does not call `rcOutputHilSetActive(false)`;
+- assert re-entry after timeout preserves the armed state and does not call the
+  disarm hook again;
+- assert an explicit disconnect still disarms and sets the rearm latch;
+- assert HIL -> hardware `attitudeUpdate()` clears the truth quaternion and
+  Mahony state before a fresh hardware sample produces a level attitude;
 - build a reply and assert it is at least 21 bytes and at most 424;
 - assert the four control values are clamped at both ends;
 - assert the flags byte for armed and OSD-disabled combinations and that 0x80 is

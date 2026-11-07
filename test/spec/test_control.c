@@ -960,22 +960,38 @@ static void test_hil_forces_disarm_and_rearm_latch(void)
     TEST_ASSERT_TRUE(rcOutputRearmRequired());
 }
 
-static void test_hil_timeout_disarms_and_keeps_rearm_latch(void)
+static void test_hil_timeout_keeps_armed_and_resume_does_not_disarm(void)
 {
     rcChannels_t channels;
     failsafeVerdict_t verdict;
 
     makeChannels(&channels, 1000, 1000);
     makeInactiveVerdict(&verdict);
-    armManual(&channels, &verdict);
-    TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     hilSetActive(true);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_TRUE(rcOutputRearmRequired());
+
+    channels.us[4] = 1000;
+    processControl(&channels, NULL, &verdict, CONTROL_DT_US);
+    channels.us[4] = 2000;
+    processControl(&channels, NULL, &verdict, CONTROL_DT_US);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_FALSE(rcOutputRearmRequired());
+
     fakeClockAdvanceMs(HIL_TIMEOUT_MS + 1U);
     hilTick(fakeClockNowMs());
-
     TEST_ASSERT_FALSE(hilIsActive());
     TEST_ASSERT_EQUAL_UINT32(1U, hilTimeoutCount());
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_FALSE(rcOutputRearmRequired());
+
+    hilSetActive(true);
+    TEST_ASSERT_TRUE(hilIsActive());
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_FALSE(rcOutputRearmRequired());
+
+    hilSetActive(false);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
     TEST_ASSERT_TRUE(rcOutputRearmRequired());
 }
@@ -1748,7 +1764,7 @@ int main(void)
     RUN_TEST(test_stale_imu_falls_back_to_manual);
     RUN_TEST(test_hil_imu_25ms_stays_fresh);
     RUN_TEST(test_hil_forces_disarm_and_rearm_latch);
-    RUN_TEST(test_hil_timeout_disarms_and_keeps_rearm_latch);
+    RUN_TEST(test_hil_timeout_keeps_armed_and_resume_does_not_disarm);
     RUN_TEST(test_hil_suppresses_motor_and_servo_writes);
     RUN_TEST(test_pid_bank_round_trips_live_axes);
     RUN_TEST(test_pid_bank_ignores_unimplemented_axes);

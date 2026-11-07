@@ -59,6 +59,10 @@ review. Each would have broken a live path.
 | OPEN-021 | Logic-condition STATUS lacks latch and CLI gating | iNav freezes a latched condition (`LOGIC_CONDITION_FLAG_LATCH`, `logic_condition.c:526`, `:542-543`) and forces all values to 0 while the CLI is active. The project has no `latch` handling under `main/fc` and no CLI gate, so 0x2026 reports different status bits for latched conditions and during console sessions. |
 | OPEN-022 | `MSP_SET_LED_STRIP_CONFIG` derived length floor | After a slot change the project recomputes `ledstrip_length` with `count == 0 ? 1 : count` (`main/led/led_config.c:85`) and a 1..128 range (`param_defaults.c:299`); iNav's `updateLedCount()` can return 0 and additionally rebuilds grid/orientation/ring state. Clearing the first slot therefore leaves a length of 1 instead of 0. |
 | OPEN-023 | Multiple motor-mix profiles | Deferred feature, not an implementation error. iNav's 0x1005 second segment carries the next mixer profile's motor rules; this firmware stores one motor profile (`motorProfile`, PG 4). Revisit when multi-profile motor mixers are adopted. |
+| OPEN-024 | OSD attitude scaling | ROLL/PITCH are displayed 10x too large. The Configurator shows ROLL 0.6 deg while the OSD shows 6; the artificial-horizon pitch/roll is also 10x. Status: open, no fix. |
+| OPEN-025 | OSD heading/compass | The OSD has no heading/compass rendering. Status: open, no fix. |
+| OPEN-026 | IBUS telemetry in the bridge | The IBUS telemetry implemented inside the bridge conflicts with iNav's native implementation; it cannot transmit the FC's other telemetry values. Status: open, no fix. |
+| OPEN-027 | Fixed-wing navigation | Non-functional. Launch assist ("抛飞辅助") does not enter automatic launch; RTH does not work; failsafe RTH does not work; selecting FAILSAFE mode only shows FAILSAFE in the OSD when throttle is minimum/disarmed, and it only displays, never executes RTH; the launch-assist flow differs from iNav (no OSD prompt on entry, wrong unlock response/throttle behaviour, and 4G acceleration does not enter auto-launch). Status: open, root cause not fixed. |
 
 ## Alignment debt — software model choices, not hardware limits
 

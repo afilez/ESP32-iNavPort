@@ -14,6 +14,9 @@ typedef struct {
 extern void rcOutputHilSetActive(bool active) __attribute__((weak));
 
 static bool s_active;
+/* A timeout exit leaves the outputs untouched; the next live frame must resume
+ * the session without driving the O3 disarm/rearm hook again. */
+static bool s_resumeAfterTimeout;
 static uint32_t s_lastLiveMs;
 static uint32_t s_timeoutCount;
 static hilStamp_t s_imuStamp;
@@ -68,6 +71,7 @@ static bool isFresh(const hilStamp_t *stamp, uint32_t nowMs)
 void hilInit(void)
 {
     s_active = false;
+    s_resumeAfterTimeout = false;
     s_lastLiveMs = 0;
     s_timeoutCount = 0;
     clearSamples();
@@ -78,21 +82,27 @@ bool hilSetActive(bool active)
     if (active) {
         s_lastLiveMs = platformMillis();
         if (!s_active) {
+            bool resume = s_resumeAfterTimeout;
+
             clearSamples();
             s_active = true;
-            if (rcOutputHilSetActive != NULL) {
+            s_resumeAfterTimeout = false;
+            /* An initial entry starts disarmed; a resume after a timeout must
+             * preserve the arm state and not force a second disarm. */
+            if (!resume && rcOutputHilSetActive != NULL) {
                 rcOutputHilSetActive(true);
             }
         }
         return true;
     }
 
-    if (s_active) {
-        clearSamples();
-        s_active = false;
-        if (rcOutputHilSetActive != NULL) {
-            rcOutputHilSetActive(false);
-        }
+    /* An explicit disconnect always forces the O3 disarm/rearm latch, even
+     * when a timeout already made the session inactive. */
+    clearSamples();
+    s_active = false;
+    s_resumeAfterTimeout = false;
+    if (rcOutputHilSetActive != NULL) {
+        rcOutputHilSetActive(false);
     }
     return s_active;
 }
@@ -109,7 +119,12 @@ void hilTick(uint32_t nowMs)
         return;
     }
     s_timeoutCount++;
-    (void)hilSetActive(false);
+    /* A transient frame gap must not disarm the aircraft: drop the injected
+     * samples, leave the O3 arm state alone, and mark the next frame as a
+     * resume. */
+    clearSamples();
+    s_active = false;
+    s_resumeAfterTimeout = true;
 }
 
 uint32_t hilTimeoutCount(void)

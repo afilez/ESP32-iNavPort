@@ -546,6 +546,44 @@ static void test_hil_use_imu_integrates_actual_25ms_dt(void)
     hilSetActive(false);
 }
 
+static void test_hil_exit_resets_attitude_to_hardware(void)
+{
+    attitudeSnapshot_t snap;
+    int i;
+
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+    for (i = 0; i < 50; i++) {
+        step(DT_US);
+    }
+
+    startHilSession(0x01);
+    hilInjectAttitudeTruth(9000, 0, 0);
+    attitudeUpdate();
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_TRUE(snap.valid);
+    TEST_ASSERT_INT32_WITHIN(3, 9000, snap.rollCentideg);
+
+    /* Let the cached hardware sample age past the 20 ms hardware gate. */
+    fakeClockAdvanceMs(100U);
+    hilSetActive(false);
+    attitudeUpdate();
+
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_FALSE(snap.valid);
+    TEST_ASSERT_INT32_WITHIN(50, 0, snap.rollCentideg);
+    TEST_ASSERT_INT32_WITHIN(50, 0, snap.pitchCentideg);
+
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    step(DT_US);
+
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_TRUE(snap.valid);
+    TEST_ASSERT_INT32_WITHIN(100, 0, snap.rollCentideg);
+    TEST_ASSERT_INT32_WITHIN(100, 0, snap.pitchCentideg);
+    TEST_ASSERT_INT32_WITHIN(100, 0, snap.yawCentideg);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -564,5 +602,6 @@ int main(void)
     RUN_TEST(test_hil_truth_25ms_cadence_stays_valid);
     RUN_TEST(test_hil_truth_missing_is_invalid);
     RUN_TEST(test_hil_use_imu_integrates_actual_25ms_dt);
+    RUN_TEST(test_hil_exit_resets_attitude_to_hardware);
     return UNITY_END();
 }

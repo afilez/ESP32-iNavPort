@@ -37,6 +37,7 @@ static volatile uint32_t s_seq;
 static bool s_initialized;
 static bool s_imuPresent;
 static bool s_haveSample;
+static bool s_hilWasActive;
 static uint32_t s_lastGoodMs;
 static uint32_t s_lastUpdateUs;
 static uint32_t s_missedDeadlines;
@@ -387,6 +388,7 @@ bool attitudeInit(void)
     s_initialized = false;
     s_imuPresent = false;
     s_haveSample = false;
+    s_hilWasActive = false;
     s_lastGoodMs = 0;
     s_missedDeadlines = 0;
 
@@ -429,10 +431,29 @@ void attitudeUpdate(void)
     imuSample_t sample;
     q15_t gyro[3];
     q15_t accel[3];
+    bool hilActive;
 
     if (!s_initialized) {
         return;
     }
+
+    hilActive = hilIsActive();
+    if (s_hilWasActive && !hilActive) {
+        /*
+         * HIL -> hardware handoff.  The truth quaternion belongs to the
+         * simulator, so feeding it into the hardware Mahony integration would
+         * produce a violent rotation.  Reset the filter and publish an invalid
+         * snapshot; the normal hardware path below rebuilds from a real sample.
+         */
+        quatIdentity(&s_q);
+        s_haveSample = false;
+        s_lastGoodMs = 0;
+        s_lastUpdateUs = platformMicros();
+        mahonyReset(&s_mahony);
+        s_imuPresent = sensorBusHealth()->imuPresent;
+        publishInvalidSnapshot();
+    }
+    s_hilWasActive = hilActive;
 
     /*
      * iNav fc_msp.c:4031-4037: when HITL_USE_IMU is clear the simulator

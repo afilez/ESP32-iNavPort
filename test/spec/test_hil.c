@@ -5,10 +5,23 @@
 #include "fc/hil.h"
 #include "fake_clock.h"
 
+static int s_hookCalls;
+static bool s_hookLastActive;
+
+/* Strong definition overrides the weak O3 hook in hil.c so the test observes
+ * whether a transition drives the disarm/rearm latch. */
+void rcOutputHilSetActive(bool active)
+{
+    s_hookCalls++;
+    s_hookLastActive = active;
+}
+
 void setUp(void)
 {
     fakeClockReset(1000);
     hilInit();
+    s_hookCalls = 0;
+    s_hookLastActive = false;
 }
 
 void tearDown(void)
@@ -203,6 +216,31 @@ void testLiveFrameRefreshesTimeout(void)
     TEST_ASSERT_EQUAL_UINT32(0, hilTimeoutCount());
 }
 
+void testTimeoutExitSkipsDisarmHookAndResumeDoesNotRepeatIt(void)
+{
+    hilSetActive(true);
+    TEST_ASSERT_EQUAL_INT(1, s_hookCalls);
+    TEST_ASSERT_TRUE(s_hookLastActive);
+
+    fakeClockAdvanceMs(HIL_TIMEOUT_MS);
+    hilTick(fakeClockNowMs());
+    TEST_ASSERT_FALSE(hilIsActive());
+    TEST_ASSERT_EQUAL_UINT32(1, hilTimeoutCount());
+    TEST_ASSERT_EQUAL_INT(1, s_hookCalls);
+
+    hilSetActive(true);
+    TEST_ASSERT_TRUE(hilIsActive());
+    TEST_ASSERT_EQUAL_INT(1, s_hookCalls);
+
+    hilSetActive(false);
+    TEST_ASSERT_EQUAL_INT(2, s_hookCalls);
+    TEST_ASSERT_FALSE(s_hookLastActive);
+
+    hilSetActive(true);
+    TEST_ASSERT_EQUAL_INT(3, s_hookCalls);
+    TEST_ASSERT_TRUE(s_hookLastActive);
+}
+
 void testRcExpiresAfterTimeout(void)
 {
     uint16_t in[HIL_RC_CHANNELS] = { 1500 };
@@ -234,5 +272,6 @@ int main(void)
     RUN_TEST(testSessionSurvivesUntilHilTimeout);
     RUN_TEST(testSessionExitsAtHilTimeout);
     RUN_TEST(testLiveFrameRefreshesTimeout);
+    RUN_TEST(testTimeoutExitSkipsDisarmHookAndResumeDoesNotRepeatIt);
     return UNITY_END();
 }

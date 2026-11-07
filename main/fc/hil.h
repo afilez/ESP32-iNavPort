@@ -32,13 +32,13 @@
 #define HIL_SAMPLE_TIMEOUT_MS  200U
 
 /*
- * Session exit timeout (design: 100 ms).  A live simulator frame refreshes the
+ * Session exit timeout (design: 500 ms).  A live simulator frame refreshes the
  * session timestamp; hilTick() exits the session when no frame arrived within
- * this window.  It is shorter than HIL_SAMPLE_TIMEOUT_MS because the plugin
- * frame period is 10..25 ms and a paused simulator must stop the outputs
- * promptly.
+ * this window.  It is longer than the 10..25 ms plugin frame period so a short
+ * USB/console stall does not end the session, while a paused simulator still
+ * stops the outputs promptly.
  */
-#define HIL_TIMEOUT_MS         100U
+#define HIL_TIMEOUT_MS         500U
 
 /*
  * Maximum age for an injected sample that feeds attitude and control.
@@ -74,13 +74,15 @@ void hilInit(void);
 
 /* Enter or leave HIL.  Entering refreshes the session timestamp; leaving
  * clears the injected samples so a later entry never starts on stale physics.
- * Both transitions drive the output layer's disarm/rearm latch.
- * Returns the new state. */
+ * An initial entry drives the output layer's disarm/rearm latch; a re-entry
+ * after a timeout preserves the arm state.  An explicit disconnect (active ==
+ * false) always forces disarm.  Returns the new state. */
 bool hilSetActive(bool active);
 bool hilIsActive(void);
 
 /* Periodic session check, called from the control slot.  Exits the session
- * when no live simulator frame arrived within HIL_TIMEOUT_MS. */
+ * when no live simulator frame arrived within HIL_TIMEOUT_MS.  A timeout exit
+ * does not drive the output layer's disarm/rearm latch. */
 void hilTick(uint32_t nowMs);
 
 /* Number of timeout-driven session exits since hilInit(). */
