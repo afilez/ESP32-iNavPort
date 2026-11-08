@@ -28,6 +28,12 @@ contract; `MSP_RAW_IMU` scale/sign and `MSP_COMP_GPS` units are fixed.  Evidence
 host `ctest` 85/85 and the `FC_C6_GY87` build.  Real-axis checks and the HIL
 RTH/elevator re-flight are verification gaps after the fix, not a reopening.
 
+OPEN-029's pitch-response component is closed by the same fix: the rate loop
+received the project nose-up pitch rate in the iNav nose-down loop (wrong
+feedback sign/ratio); `pitchRate = -controlGyroToQ16(imu.gy)` corrects it, and
+HIL confirms the response is normal.  The RTH landing-sequence deviation remains
+a separate item.
+
 ## Reverted cleanup proposals — do not repeat
 
 These were proposed as "shadow parameter" removals and withdrawn after source
@@ -71,8 +77,8 @@ review. Each would have broken a live path.
 | OPEN-025 | OSD heading/compass | The OSD had no heading/compass rendering. Status: **Fixed for the board's enabled heading graph (host-tested, 2026-11-08)** — numeric heading uses centidegrees; `OSD_HEADING_GRAPH` implements the iNav `osd_grid.c:197-240` window with `0xC8..0xCD` symbols and invalid-pattern fallback. Board readback on `/dev/ttyACM0`: `layout_count=4`, `item_count=159`, layout 0 item 24 `raw=0x008C visible=false`, item 34 `raw=0x208A visible=true`; layouts 1..3 empty. HIL/visual OSD validation is pending. |
 | OPEN-026 | IBUS telemetry in the bridge | The IBUS telemetry implemented inside the bridge conflicts with iNav's native implementation; it cannot transmit the FC's other telemetry values. Status: **Partially fixed (host-tested, 2026-11-08)** — 16-address iNav default type table, 2/4-byte responses, runtime `ibusTelemetryProcess()` call, address 2 temperature, address 15 `SPE` GNSS ground speed. No real IBUS receiver/ESC hardware validation yet. |
 | OPEN-027 | Fixed-wing navigation | Non-functional. Launch assist ("抛飞辅助") does not enter automatic launch; RTH does not work; failsafe RTH does not work; selecting FAILSAFE mode only shows FAILSAFE in the OSD when throttle is minimum/disarmed, and it only displays, never executes RTH; the launch-assist flow differs from iNav (no OSD prompt on entry, wrong unlock response/throttle behaviour, and 4G acceleration does not enter auto-launch). Status: **Partially fixed (host/build-tested, 2026-11-08)** — launch now selects NAV while launch owns the output; `navigationIsBlockingArming()`/`ARMING_DISABLED_NAVIGATION_UNSAFE`/yaw-high bypass added; confirmed failsafe RTH keeps NAV output and AUTO_LANDING still overrides. 2026-11-08 X-Plane HIL >1 h: HIL navigation health no longer blocked, launch assist effective, RTH effective, attitude loop normal, no false HIL timeout. Real flight and real GNSS hardware still pending. Still `UNKNOWN`: post-arm GNSS loss with both position and attitude invalid cannot produce a valid NAV setpoint in the current state machine. |
-| OPEN-028 | Auto Tune incomplete | Auto Tune was run without an OSD system message showing that it was active; the user could not confirm the run or reliably restart it. Gain calculation was suspect. Status: **Partially fixed (host-tested, 2026-11-08)** — `(AUTOTUNE)` OSD message added; box-off/box-on restart regression test proves fresh accumulation; HORIZON was incorrectly treated as ANGLE and now uses `BOXANGLE` explicitly; fixed-wing gain comparison still needs HIL capture. `SWITCH TO ACRO` remains `UNKNOWN` because this tree has no first-class iNav `FLIGHT_MODE(MANUAL_MODE)`. No board/HIL validation yet. |
-| OPEN-029 | RTH control quality | HIL RTH returns home, but the automatic pitch response looks unnatural and unstable. Root cause was not established: navigation/estimator port, default fixed-wing parameters, or missing configuration were candidates. Status: **RTH flow implemented, host-tested (2026-11-08)** — `nav_rth_altitude` and the RTH parameter block are real; CURRENT/EXTRA/FIXED/MAX/AT_LEAST, climb-first OFF/ON/ON_FW_SPIRAL with AT_LEAST/EXTRA stage, home altitude, linear descent, landing gate, abort threshold and stick override are implemented. The landing phase uses forced emergency landing rather than iNav's RTH landing descent-rate/landing-detector sequence; HIL pitch quality and that exact landing sequence remain open. |
+| OPEN-028 | Auto Tune incomplete | Auto Tune was run without an OSD system message showing that it was active; the user could not confirm the run or reliably restart it. Gain calculation was suspect. Status: **Partially fixed (host-tested, 2026-11-08)** — `(AUTOTUNE)` OSD message added; box-off/box-on restart regression test proves fresh accumulation; HORIZON was incorrectly treated as ANGLE and now uses `BOXANGLE` explicitly; fixed-wing gain comparison still needs HIL capture. `SWITCH TO ACRO` remains `UNKNOWN` because this tree has no first-class iNav `FLIGHT_MODE(MANUAL_MODE)`. Cause not located (2026-11-09): the underlying gain/state defect is still unidentified; no board/HIL validation yet. |
+| OPEN-029 | RTH control quality | HIL RTH returned home, but the automatic pitch response looked unnatural and unstable. Confirmed cause (2026-11-09): the rate loop fed the project nose-up pitch rate into the iNav nose-down loop, so the pitch feedback had the wrong sign/ratio (positive feedback). Status: **Fixed for pitch feedback (2026-11-09)** — `main/control/control.c` negates `gy`/`gz` (`pitchRate = -controlGyroToQ16(imu.gy)`), completing the A2 sign contract; host 85/85, C6 build, and `USER_FACT` HIL confirms the pitch response is normal. The RTH altitude block (modes, climb-first, home altitude, linear descent, landing gate, abort, stick override) is implemented and host-tested. Remaining: the landing phase uses forced emergency landing rather than iNav's descent-rate/landing-detector sequence; that is a separate deviation, not a pitch-response defect. |
 | OPEN-030 | Mission Controller / waypoint planning | iNav Configurator could not open Mission Controller, so waypoint planning and mission navigation could not be exercised in HIL. Root cause confirmed: `mission_control` starts with `loadFwApproach` (0x204A/0x204B) before `MSP_WP`, and the project had no handlers. Status: **Fixed on host/board prerequisites (2026-11-08)** — 0x204A/0x204B implemented, 17-slot approach array aligned, the missing `safehome_max_distance` setting is present, and `nav_fw_land_approach_length` setting-info works. Live Configurator page and HIL waypoint mission still require validation. |
 | OPEN-031 | CLI only on VCP | CLI worked on USB VCP/JTAG but not on UART2/LP MSP ports. iNav can enter CLI from an MSP port (`msp_serial.c:460`), while this project’s `consoleProcess()` read only `halConsoleRead()`. Status: **Fixed (host-tested + CH340 UART2 check, 2026-11-08)** — `#` on a runtime MSP UART enters one CLI session; the UART parser is disabled until reboot; USB console remains functional; armed MSP `#` entry is gated. CH340/115200 test showed banner, command responses and reboot on `exit`. The user-visible symptom is Configurator's CLI input box filling while its autocomplete cache is built. `tabs/cli.js` calls `setPrompt(cliBuffer)` unconditionally, and `cliBuffer` only clears on CR/LF. On LP UART, `serialPlatformWrite()` accepted a single `lpMspWrite()` short write; a `help`/`dump`/`get` burst fills the 512-byte LP TX ring and drops the tail, including CR/LF. The resulting concatenated buffer is written into the input box. The LP write path now retries until all bytes are queued (2 s bound). A defensive CLI-mode MSP-frame discard was also added separately. Real LP CLI retest is pending; the CH340 was absent from `/dev/ttyUSB0` after the last flash. |
 | OPEN-032 | IBUS telemetry loss and low rate | IBUS telemetry frequently reports sensor loss, and the visible update rate is too low. `ibusTelemetryProcess()` runs in the 100 Hz telemetry slot, but the IBUS slave parser was also serviced only from that 100 Hz control bridge. Status: **Partially fixed (host/build-tested, 2026-11-08)** — added a 1 kHz `ibus-service` task that services the slave parser/requests without republishing channels; receiver capture and actual poll cadence still need validation. |
@@ -269,20 +275,20 @@ iNav `pid.c`. Define a visible active state and an unambiguous restart action.
 ### OPEN-029 — RTH pitch response and navigation quality
 
 `USER_FACT`: HIL RTH returned home, but the pitch response looked unnatural and
-unstable. This is a control-quality issue, not a failure of the RTH path to
-activate.
+unstable.
 
-`UNKNOWN` root cause; candidates that must be tested separately:
-
-- navigation setpoint or estimator port deviation;
-- default fixed-wing navigation parameters;
-- a missing or wrong user configuration;
-- a PID loop suppressing a wrong navigation direction rather than correcting it.
+Resolved (2026-11-09): the rate loop fed the project nose-up pitch rate into the
+iNav nose-down loop, so the pitch feedback sign/ratio was wrong and the loop
+drove itself instead of correcting.  `main/control/control.c` now negates
+`gy`/`gz` (`pitchRate = -controlGyroToQ16(imu.gy)`), completing the A2 sign
+contract.  Host `ctest` 85/85 and the `FC_C6_GY87` build pass, and `USER_FACT`
+from HIL confirms the pitch response is normal.  The earlier candidate list
+(navigation/estimator, default parameters, user configuration, PID masking) is
+withdrawn as the cause of this symptom.
 
 Current path: `fcApplyModeSwitch()` and `controlSlot()` select NAV/RTH
 (`main/fc_main.c`), `main/nav/nav.c` builds the setpoint, and the fixed-wing
-controller consumes it. The >1 h HIL run proved the path executes; it did not
-prove the setpoint quality.
+controller consumes it. The >1 h HIL run proved the path executes.
 
 iNav evidence: the RTH state table is
 `/home/felix/Downloads/inav/src/main/navigation/navigation.c:576-740`; RTH
