@@ -180,14 +180,6 @@ void autotuneUpdateState(void)
 {
     bool wanted = isFwAutoModeActive(BOXAUTOTUNE) && STATE(AIRPLANE) &&
                   rcOutputIsArmed();
-    outputMode_t mode = OUTPUT_MODE_STAB;
-
-    if (controlGetMode != NULL) {
-        mode = controlGetMode();
-    }
-    if (mode == OUTPUT_MODE_MANUAL) {
-        wanted = false;
-    }
 
     if (wanted) {
         if (!STATE(AUTO_TUNE)) {

@@ -609,7 +609,12 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
             &s_yawState, &yawGains, command->desiredYawRate, yawRate, dtUs, nowMs,
             &yawConfig, &yawPff);
 #ifdef USE_AUTOTUNE_FIXED_WING
-        if (STATE(AUTO_TUNE)) {
+        /*
+         * iNav pid.c:828-829 samples only while AUTO_TUNE is engaged and the
+         * flight mode is not MANUAL_MODE.  The state itself still latches in
+         * MANUAL (pid_autotune.c:171-185); only the per-axis sample is skipped.
+         */
+        if (STATE(AUTO_TUNE) && controlGetMode() != OUTPUT_MODE_MANUAL) {
             autotuneFixedWingUpdate(
                 PID_ROLL, rollRateSp, rollRate,
                 pidItermToMixerUnits(rollPff, s_rollState.limit));

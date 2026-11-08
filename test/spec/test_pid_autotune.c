@@ -232,7 +232,9 @@ static void test_priority_and_arming_gates(void)
     stateFlags = AIRPLANE;
     s_mode = OUTPUT_MODE_MANUAL;
     autotuneUpdateState();
-    TEST_ASSERT_FALSE(STATE(AUTO_TUNE));
+    /* iNav latches AUTO_TUNE in MANUAL and only skips the per-axis sample at
+     * the pid.c:828-829 call site. */
+    TEST_ASSERT_TRUE(STATE(AUTO_TUNE));
 }
 
 int main(void)
