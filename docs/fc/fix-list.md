@@ -259,9 +259,28 @@ iNav reference:
   `src/main/fc/fc_core.c:818-819`); compare the complete state transitions and
   gain math, not only the OSD string.
 
+Static comparison (2026-11-09, `pid_autotune.c` vs iNav
+`flight/pid_autotune.c`):
+
+- constants match: FF 10..255, roll/pitch min 40 dps, yaw min 10 dps, max rate
+  720, convergence 10%, sample interval 20 ms, 1000 samples, 250 minimum,
+  5 s save period, FF multiplier 31;
+- the state machine, 20 ms sample gate, moving-average accumulators, rate
+  discovery (`FIXED` / `LIMIT` / `AUTO`), FF update and 5 s saved-gain restore
+  match field by field; the enum order is `FIXED, LIMIT, AUTO`;
+- the rate samples are fed from the same P+FF and measured rate the controller
+  uses (`control.c` -> `autotuneFixedWingUpdate`), matching iNav
+  `pid.c:829`;
+- one divergence remains: `autotuneUpdateState()` vetoes
+  `OUTPUT_MODE_MANUAL`, while iNav only skips the per-axis sample in
+  `MANUAL_MODE` and still latches `AUTO_TUNE`.  In a manual-first setup this
+  can make a box toggle invisible/unlatched; it is a state-gating candidate,
+  not a gain-math error.
+
 `UNKNOWN`:
 
-- whether the gain calculation is wrong;
+- whether the gain calculation is wrong (no code-level difference found in the
+  static comparison);
 - whether the run is actually restarting when the switch is toggled;
 - whether the absence of a message is the only reason the state is unclear;
 - `SWITCH TO ACRO` is omitted: this tree has no first-class iNav
