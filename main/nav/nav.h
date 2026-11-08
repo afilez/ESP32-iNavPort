@@ -58,6 +58,17 @@ typedef enum {
 
 bool navInit(void);
 
+/* iNav navigation.c:4457-4460: GNSS fix, local position and home all valid. */
+bool navigationPositionEstimateIsHealthy(void);
+
+/*
+ * iNav navigation.c:4462-4481.  True when a configured navigation mode (or an
+ * RTH failsafe procedure) needs a healthy estimate and none is available.  The
+ * iNav default nav_extra_arming_safety = ALLOW_BYPASS lets a high yaw stick
+ * bypass the block.
+ */
+bool navigationIsBlockingArming(void);
+
 /*
  * Select a state. NAV_WP is rejected while the waypoint list is empty; the
  * state then stays MANUAL and false is returned. An out-of-range enum is

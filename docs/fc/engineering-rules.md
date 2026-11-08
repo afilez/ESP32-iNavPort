@@ -1,0 +1,156 @@
+# Engineering Rules — Evidence, Behavior and No Invention
+
+Status: mandatory
+Applies to: every agent and every implementation task in this repository.
+
+## 1. Purpose
+
+These rules exist because unsupported assumptions have repeatedly been turned
+into requirements. A claim is not acceptable merely because it sounds plausible.
+Every behavioral claim must come from the reference implementation, from the
+user's explicit report, from TARGET documentation, or from test evidence.
+
+This is not a clean-room process. The iNav tree is an allowed and authoritative
+reference. Clean-room isolation is not required. Behavioral fidelity is required.
+
+## 2. Source of truth
+
+Use these sources in this order:
+
+1. User-reported observable behavior and configuration.
+2. iNav 8.0 reference behavior for protocol, state machines, units, timing and
+   error handling.
+3. TARGET documentation, pin/capability definitions and schematic facts.
+4. Test output, HIL logs and bench captures.
+5. Current project implementation.
+
+The current project implementation is not evidence for what the target behavior
+should be. It only describes what currently exists.
+
+## 3. User statements are facts
+
+If the user says a setting is enabled, a page is configured, a signal is present
+or an observation occurred, do not replace that statement with an assumption
+such as "the default is invisible", "the user probably did not configure it", or
+"the hardware probably differs".
+
+When a user fact conflicts with a code-path expectation, report the conflict and
+trace the code. Do not dismiss the user fact.
+
+## 3.1 Connected hardware is primary evidence
+
+When the board is connected, read the live configuration before analysis.
+Do not infer configuration from defaults, from the Configurator UI, from an
+earlier session, or from an assumption about what the user probably configured.
+
+Use the existing tools in the tree, for example:
+
+- `tools/msp_probe/msp_probe.py` for MSP and CLI readback;
+- `tools/tcp_serial_bridge.py` only when a Configurator needs the port;
+- direct CLI commands for parameters and runtime state.
+
+Record the raw reply, the layout index and the item index. A claim such as
+"the user did not enable it" or "the default is invisible" is prohibited when
+the board is available and the actual value can be read.
+
+If the board is not connected, say `BOARD_UNAVAILABLE`; do not replace the
+missing readback with an assumption.
+
+## 4. Behavior must be extracted, not invented
+
+Before implementation, extract the reference behavior into an explicit record:
+
+- states and state owners;
+- entry and exit conditions;
+- guards and preconditions;
+- inputs, outputs, units and ranges;
+- timing and scheduling;
+- failure, recovery and abort behavior;
+- arming and safety gates.
+
+The extraction may cite iNav file and symbol names. It must not add behavior that
+the reference does not define.
+
+If the reference is silent or ambiguous, mark the item `UNKNOWN` and resolve it
+by reading the reference or asking the user. Do not fill the gap with a design
+invention.
+
+## 5. Evidence classes
+
+Every nontrivial claim must be classifiable as one of:
+
+| Class | Meaning |
+|---|---|
+| `USER_FACT` | Explicit user report or configuration statement |
+| `REFERENCE_BEHAVIOR` | Derived from iNav 8.0 source behavior |
+| `TARGET_FACT` | TARGET define, schematic, datasheet or capability table |
+| `TEST_EVIDENCE` | Host test, SIL, HIL, bench capture or flash log |
+| `IMPLEMENTATION` | What the current project code actually does |
+| `UNKNOWN` | Not established |
+
+A conclusion without a class and a citation is not a conclusion.
+
+## 6. Prohibited unsupported claims
+
+The following are prohibited unless supported by exact evidence:
+
+- "The user did not configure it."
+- "The default is invisible/disabled, so the user is wrong."
+- "The hardware does not support it."
+- "This is a hardware difference."
+- "It is impossible to implement iNav behavior."
+- "There is no data."
+- "The sensor is absent" when the source of the claim is not TARGET evidence.
+- "A safe fallback is needed" when the reference defines an arming gate or a
+  different state transition.
+
+Use "current implementation lacks X" instead of "X is impossible" when X is a
+software gap. A physical limitation requires a TARGET/schematic/test citation.
+
+## 7. Implementation gap versus target behavior
+
+Keep these separate:
+
+- **Target behavior**: what the reference requires.
+- **Current implementation**: what this tree currently does.
+- **Gap**: the concrete difference.
+
+Never let a current implementation gap redefine the target behavior. For
+example, a compile-time stub, a missing caller, a two-entry address table or a
+missing OSD case describes the gap; it does not define what the feature should
+do.
+
+## 8. Required issue record
+
+Every issue analysis must use this shape:
+
+```text
+Symptom:
+Reference behavior:
+Current implementation:
+Evidence:
+Gap:
+Verification required:
+```
+
+`Reference behavior` and `Evidence` may not be empty. If either is unknown, the
+record must say `UNKNOWN` and must not proceed to implementation.
+
+## 9. Orchestrator duties
+
+The orchestrator must:
+
+- reject a task that asks for a behavior not present in the reference or user
+  requirement;
+- require source citations for behavior claims;
+- require TARGET evidence for hardware claims;
+- distinguish a software gap from a protocol or hardware limitation;
+- verify test evidence before accepting a completion claim;
+- never use "user did not configure", "hardware difference" or "impossible" as
+  a substitute for investigation.
+
+## 10. Scope
+
+These rules apply to OSD, IBUS telemetry, fixed-wing launch, RTH, failsafe,
+arming gates, MSP/CLI surfaces and every future feature. They do not require a
+clean-room rewrite and they do not prohibit reading iNav source.

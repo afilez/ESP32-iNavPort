@@ -37,6 +37,17 @@
 #define SYM_AH_H_START 0x14Cu
 #define SYM_AH_V_START 0x15Au
 
+/* INAV drivers/osd_symbols.h:156-161 heading-graph glyphs. */
+#define SYM_HEADING_N 0xC8u
+#define SYM_HEADING_S 0xC9u
+#define SYM_HEADING_E 0xCAu
+#define SYM_HEADING_W 0xCBu
+#define SYM_HEADING_DIVIDED_LINE 0xCCu
+#define SYM_HEADING_LINE 0xCDu
+
+/* INAV io/osd_common.h:61; the graph is a nine-character window. */
+#define OSD_HEADING_GRAPH_WIDTH 9
+
 /* INAV drivers/osd_symbols.h values used by the wind elements. */
 #define SYM_AH_DECORATION_UP 0x15u
 #define SYM_AH_DECORATION_DOWN 0x16u

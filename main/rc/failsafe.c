@@ -210,6 +210,28 @@ failsafeState_t failsafeGetState(void)
     return s_state;
 }
 
+bool failsafeNavigationActive(void)
+{
+    failsafeConfigEnsureLoaded();
+
+    /*
+     * The confirmation window matters: LINK_LOST still holds the safe output
+     * and must not let RTH take over early.  iNav only activates the RTH
+     * procedure on FAILSAFE_RX_LOSS_DETECTED (flight/failsafe.c:460-495).
+     */
+    if (s_state != FAILSAFE_STATE_FAILSAFE) {
+        return false;
+    }
+
+    /*
+     * iNav failsafeMayRequireNavigationMode() (flight/failsafe.c:191-195)
+     * treats the minimum-distance alternative as navigation-capable too.
+     */
+    return s_failsafeConfig.failsafe_procedure == FAILSAFE_PROCEDURE_RTH ||
+           s_failsafeConfig.failsafe_min_distance_procedure ==
+               FAILSAFE_PROCEDURE_RTH;
+}
+
 static int32_t absDiff(uint16_t a, uint16_t b)
 {
     return (int32_t)a >= (int32_t)b ? (int32_t)a - (int32_t)b

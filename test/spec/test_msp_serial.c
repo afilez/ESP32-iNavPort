@@ -8,11 +8,13 @@
 #include "msp_protocol.h"
 #include "msp_sensor.h"
 #include "msp_serial.h"
+#include "msp_to_crsf.h"
 #include "fc/hil.h"
 #include "uart/serial_port.h"
 #include "hal_uart.h"
 #include "mock_msp_serial_platform.h"
 
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -312,6 +314,135 @@ void test_airspeed_message_has_no_reply_and_reaches_sensor(void)
     TEST_ASSERT_EQUAL_INT(0, s_handleCalls);
 }
 
+/*
+ * The airspeed sensor is a passive MSPv2 consumer: it must be accepted on any
+ * runtime PORT_FUNCTION_MSP port, not only the first one.  Port 0 stays open
+ * as the config port and must not receive the sensor frame or any reply.
+ */
+void test_airspeed_on_non_first_port_reaches_sensor(void)
+{
+    mspSensorAirspeedMessage_t message;
+    uint8_t frame[32];
+    const uint8_t *tx0;
+    const uint8_t *tx2;
+    int len0;
+    int len2;
+    int frameLen;
+
+    TEST_ASSERT_TRUE(openMspPort(0u));
+    TEST_ASSERT_TRUE(openMspPort(2u));
+    mspSerialAllocatePorts();
+    TEST_ASSERT_EQUAL_UINT8(2, mspSerialPortCount());
+
+    memset(&message, 0, sizeof(message));
+    message.instance = 1;
+    message.timeMs = 200;
+    message.diffPressurePa = 123.25f;
+    message.temperature = 3100;
+    frameLen = buildV2(frame, '<', MSP2_SENSOR_AIRSPEED,
+                       (const uint8_t *)&message, sizeof(message));
+    mockMspSerialFeed(2u, frame, frameLen);
+    mspSerialProcess();
+
+    tx0 = mockMspSerialWritten(0u, &len0);
+    tx2 = mockMspSerialWritten(2u, &len2);
+    TEST_ASSERT_NOT_NULL(tx2);
+    TEST_ASSERT_EQUAL_INT(0, len2);
+    TEST_ASSERT_EQUAL_INT(0, len0);
+    TEST_ASSERT_EQUAL_UINT32(1, mspSensorGetFrameCount());
+    TEST_ASSERT_EQUAL_FLOAT(123.25f, mspSensorGetDiffPressure());
+    TEST_ASSERT_EQUAL_INT(0, s_handleCalls);
+}
+
+/*
+ * The same bidirectional port carries ordinary MSP commands and the passive
+ * sensor stream.  The command gets its reply; the sensor frame must not.
+ */
+void test_airspeed_shares_port_with_normal_msp_command(void)
+{
+    mspSensorAirspeedMessage_t message;
+    uint8_t command[32];
+    uint8_t sensor[32];
+    const uint8_t *tx;
+    int len;
+    int commandLen;
+    int sensorLen;
+
+    TEST_ASSERT_TRUE(openMspPort(2u));
+    mspSerialAllocatePorts();
+
+    commandLen = buildV2(command, '<', 0x2002, NULL, 0);
+    mockMspSerialFeed(2u, command, commandLen);
+    mspSerialProcess();
+    tx = mockMspSerialWritten(2u, &len);
+    TEST_ASSERT_GREATER_THAN(0, len);
+    TEST_ASSERT_EQUAL_HEX8(0x02, tx[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x20, tx[5]);
+    TEST_ASSERT_EQUAL_INT(1, s_handleCalls);
+
+    mockMspSerialClearWritten(2u);
+    memset(&message, 0, sizeof(message));
+    message.instance = 0;
+    message.timeMs = 300;
+    message.diffPressurePa = 50.0f;
+    message.temperature = 3000;
+    sensorLen = buildV2(sensor, '<', MSP2_SENSOR_AIRSPEED,
+                        (const uint8_t *)&message, sizeof(message));
+    mockMspSerialFeed(2u, sensor, sensorLen);
+    mspSerialProcess();
+
+    tx = mockMspSerialWritten(2u, &len);
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_EQUAL_UINT32(1, mspSensorGetFrameCount());
+    TEST_ASSERT_EQUAL_FLOAT(50.0f, mspSensorGetDiffPressure());
+    TEST_ASSERT_EQUAL_INT(1, s_handleCalls);
+}
+
+/*
+ * The passive airspeed stream is port-agnostic, so its bridge cache must
+ * refresh from a frame that arrived on a non-first MSP port.  Port 0 stays
+ * open as the config port and receives no sensor bytes.
+ */
+void test_bridge_airspeed_refreshes_from_non_first_port(void)
+{
+    mspSensorAirspeedMessage_t message;
+    uint8_t frame[32];
+    const float expectedKmh = sqrtf(2.0f * 200.0f / 1.225f) * 3.6f;
+    int frameLen;
+
+    TEST_ASSERT_TRUE(openMspPort(0u));
+    TEST_ASSERT_TRUE(openMspPort(2u));
+    mspSerialAllocatePorts();
+
+    memset(&message, 0, sizeof(message));
+    message.temperature = 3000;
+    message.diffPressurePa = 100.0f;
+    s_nowMs = 0;
+    frameLen = buildV2(frame, '<', MSP2_SENSOR_AIRSPEED,
+                       (const uint8_t *)&message, sizeof(message));
+    mockMspSerialFeed(2u, frame, frameLen);
+    mspSerialProcess();
+
+    s_nowMs = 4100;
+    message.diffPressurePa = 100.0f;
+    frameLen = buildV2(frame, '<', MSP2_SENSOR_AIRSPEED,
+                       (const uint8_t *)&message, sizeof(message));
+    mockMspSerialFeed(2u, frame, frameLen);
+    mspSerialProcess();
+
+    s_nowMs = 4200;
+    message.diffPressurePa = 300.0f;
+    frameLen = buildV2(frame, '<', MSP2_SENSOR_AIRSPEED,
+                       (const uint8_t *)&message, sizeof(message));
+    mockMspSerialFeed(2u, frame, frameLen);
+    mspSerialProcess();
+
+    TEST_ASSERT_EQUAL_FLOAT(300.0f, mspSensorGetDiffPressure());
+    bridgeMspToCrsfProcess();
+    TEST_ASSERT_TRUE(bridgeHasValidReading());
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, expectedKmh, bridgeGetAirspeedKmh());
+}
+
 void test_unsupported_command_gets_error_frame_on_its_port(void)
 {
     uint8_t frame[32];
@@ -395,6 +526,9 @@ int main(void)
     RUN_TEST(test_console_instance_and_uart_port_run_concurrently);
     RUN_TEST(test_console_transport_uses_its_own_write_callback);
     RUN_TEST(test_airspeed_message_has_no_reply_and_reaches_sensor);
+    RUN_TEST(test_airspeed_on_non_first_port_reaches_sensor);
+    RUN_TEST(test_airspeed_shares_port_with_normal_msp_command);
+    RUN_TEST(test_bridge_airspeed_refreshes_from_non_first_port);
     RUN_TEST(test_unsupported_command_gets_error_frame_on_its_port);
     RUN_TEST(test_v1_reply_uses_v1_framing);
     RUN_TEST(test_v2_reply_uses_v2_framing);

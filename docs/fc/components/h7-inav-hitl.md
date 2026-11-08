@@ -97,8 +97,8 @@ In scope:
 Out of scope:
 
 - RC injection. The plugin does not send RC; a real receiver stays attached.
-- GPS, barometer and magnetometer injection. Fields arrive but are ignored in
-  stage 1.
+- Barometer and magnetometer injection. GPS is injected for the navigation
+  health path; see §4.2a.
 - full-sensor mode (`HITL_USE_IMU`). Stage 2; see §9.
 - ADS-B, waypoint download, TCP/SITL transport.
 - any change to `acceptance.yaml` or to the meaning of the `HIL` evidence type.
@@ -184,7 +184,8 @@ Rules:
 | `yaw` | i16 | **deci-deg**, 0..3600 | ×10; 3600 normalizes to 0 |
 | `accel_*` | i16 | 1 g = 1000 | stage 2 only |
 | `gyro_*` | i16 | dps × 16 | `raw = wire * 32768 / (2000 * 16)` = ×1.024 |
-| `baro`, `mag_*`, `vbat`, `airspeed`, GPS block | — | — | read and ignored |
+| GPS block (offset 2) | 24 B: `fix u8, numSat u8, lat i32, lon i32, altCm i32, speedCms i16, courseDdeg i16, velNED[3] i16` | — | parsed and injected via `gnssInjectFix()` when `FEATURE_GPS` and `HITL_HAS_NEW_GPS_DATA` are set; see §4.2a |
+| `baro`, `mag_*`, `vbat`, `airspeed` | — | — | injected through `hilInjectBaro`/`hilInjectMag`/`hilInjectVbat`/`hilInjectAirspeed` |
 | reply `roll`..`throttle` | i16 | -500..500 | clamped |
 | reply `debugIndex` | u8 | low 3 bits rotate 0..7; 0x80 airplane, 0x40 armed, 0x20 OSD disabled, 0x10 OSD missing | 0x80 always set |
 | reply `debugValue` | i32 | CUSTOM status word: `(outputMode << 8) \| bits`; bit 0 attitude valid, bit 1 IMU fresh, bit 2 failsafe, bit 3 rearm required | diagnosis only |
@@ -226,6 +227,46 @@ channel for the whole session (§4.9).
 The payload is the packed 58-byte iNav order. Parsing is positional and
 bounded. A short payload is ignored in full. A version other than 1 or 2 is
 ignored in full and does not refresh the session.
+
+### 4.2a HIL GPS block
+
+After `version` and `flags`, the payload carries a 24-byte GPS block at offset
+2. It is parsed and published only when `FEATURE_GPS` is enabled and
+`HITL_HAS_NEW_GPS_DATA` (bit 4) is set; the fix is then injected through
+`gnssInjectFix()`. Without that flag the GNSS state is left untouched.
+
+Field layout (little-endian, packed):
+
+| Field | Type | Mapping |
+|---|---|---|
+| `fix` | u8 | `gnssFix_t.fixType`; `valid = fixType >= 2` |
+| `numSat` | u8 | `satellites` |
+| `lat` | i32 | `latE7` |
+| `lon` | i32 | `lonE7` |
+| `altCm` | i32 | `altMm = altCm * 10`, clamped to `int32` |
+| `speedCms` | i16 | `speedCms` |
+| `courseDdeg` | i16 | `courseCdeg = courseDdeg * 10`, normalized to 0..35999 |
+| `velNED[3]` | i16 ×3 | `velNE_cms[0]`, `velNE_cms[1]`, `velD_cms`; `validVelNE = validVelD = valid` |
+
+`hdop` is 100 when `fix` is non-zero and 9999 when `fix == 0`.
+
+`HITL_GPS_TIMEOUT` (extended bit 8) is not new GPS data: it never triggers an
+injection by itself. A frame without `HITL_HAS_NEW_GPS_DATA` therefore does not
+publish a new fix; only the normal `gnssGetFix()` age window can invalidate the
+previous one.
+
+The injected fix reaches `navigationPositionEstimateIsHealthy()` and therefore
+the pre-arm navigation gate, so an RTH/waypoint arming precondition can be
+satisfied from the HIL GPS block.
+
+Evidence for this path is host tests plus one synthetic board check: a
+`MSP_SIMULATOR` v2 frame with `HITL_HAS_NEW_GPS_DATA` sent to `/dev/ttyACM0`
+made `MSP_RAW_GPS` return `fix=3`, `satellites=11` and the injected
+latitude/longitude, confirming the parse -> `gnssInjectFix()` -> `gnssGetFix()`
+path on the board. A >1 h X-Plane 12 HIL session on 2026-11-08 then confirmed
+the live path: HIL navigation health no longer blocked, launch assist and RTH
+worked, the attitude loop stayed normal, and the run had no false HIL timeout.
+Real GNSS hardware and real flight are still pending.
 
 ### 4.3 Injection
 
@@ -436,6 +477,9 @@ the test constructs the 67 bytes and asserts each field.
 - parse a frame with `version = 3` and assert it is ignored;
 - parse a version-1, flags-0 frame and assert the session exits;
 - parse a frame shorter than 58 bytes and assert it is ignored;
+- assert the HIL GPS block is parsed and published through `gnssInjectFix()`
+  only when `FEATURE_GPS` and `HITL_HAS_NEW_GPS_DATA` are set, and that a
+  frame without the flag leaves the GNSS state untouched;
 - reject a bad CRC at the MSP layer and assert no dispatch;
 - assert `hilActive()` is false at boot and true only after `HITL_ENABLE`;
 - assert timeout exit at 501 ms and no exit at 499 ms;

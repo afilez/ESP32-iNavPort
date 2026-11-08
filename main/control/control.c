@@ -887,7 +887,17 @@ void controlProcess(const rcChannels_t *rc,
         controlResetState();
     }
 
-    if (failsafeActive) {
+    if (failsafeActive && failsafeNavigationActive() &&
+        s_mode == OUTPUT_MODE_NAV && navFresh) {
+        /*
+         * iNav keeps navigation in charge of a confirmed RTH failsafe
+         * (flight/failsafe.c:460-495, navigation.c:4217-4280).  The loop is
+         * not reset here: the request stays rcLost, but the NAV setpoint is
+         * fresh and owns the aircraft.
+         */
+        controlBuildNavSetpoint(rc, attitude, dtUs, &ctl);
+        rcOutputProcess(rc, &ctl, OUTPUT_MODE_NAV, dtUs);
+    } else if (failsafeActive) {
         controlResetState();
         rcOutputProcess(rc, NULL, s_mode, dtUs);
     } else if (s_mode == OUTPUT_MODE_MANUAL) {

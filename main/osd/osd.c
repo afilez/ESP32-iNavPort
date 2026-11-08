@@ -92,8 +92,8 @@ static void putText(uint8_t x, uint8_t y, const char *text)
  */
 static void drawArtificialHorizon(int32_t rollCdeg, int32_t pitchCdeg)
 {
-    const float roll = (float)rollCdeg * 0.017453292f / 10.0f;
-    const float pitch = (float)pitchCdeg * 0.017453292f / 10.0f;
+    const float roll = (float)rollCdeg * 0.017453292f / 100.0f;
+    const float pitch = (float)pitchCdeg * 0.017453292f / 100.0f;
     const float pitchRadToChar =
         (float)(OSD_AHI_HEIGHT / 2 + 0.5) /
         (OSD_AHI_MAX_PITCH_DEG * 0.017453292f);
@@ -333,6 +333,72 @@ static void renderWindVertical(uint8_t x, uint8_t y)
                     (int32_t)((int64_t)(vertical / Q16_ONE) * 36 / 10));
 }
 
+/*
+ * INAV io/osd_grid.c:197-240 osdGridDrawHeadingGraph(): a nine-glyph window
+ * over a repeating N/E/S/W strip.  The strip is indexed in quarter-degree
+ * steps; INAV feeds decidegrees, this port stores centidegrees.
+ */
+static void drawHeadingGraph(uint8_t x, uint8_t y, int32_t yawCdeg)
+{
+    static const uint8_t graph[] = {
+        SYM_HEADING_LINE,
+        SYM_HEADING_E,
+        SYM_HEADING_LINE,
+        SYM_HEADING_DIVIDED_LINE,
+        SYM_HEADING_LINE,
+        SYM_HEADING_S,
+        SYM_HEADING_LINE,
+        SYM_HEADING_DIVIDED_LINE,
+        SYM_HEADING_LINE,
+        SYM_HEADING_W,
+        SYM_HEADING_LINE,
+        SYM_HEADING_DIVIDED_LINE,
+        SYM_HEADING_LINE,
+        SYM_HEADING_N,
+        SYM_HEADING_LINE,
+        SYM_HEADING_DIVIDED_LINE,
+        SYM_HEADING_LINE,
+        SYM_HEADING_E,
+        SYM_HEADING_LINE,
+        SYM_HEADING_DIVIDED_LINE,
+        SYM_HEADING_LINE,
+        SYM_HEADING_S,
+        SYM_HEADING_LINE,
+        SYM_HEADING_DIVIDED_LINE,
+        SYM_HEADING_LINE,
+        SYM_HEADING_W,
+        SYM_HEADING_LINE,
+    };
+    int32_t headingCdeg = yawCdeg % 36000;
+    int16_t headingDdeg;
+    int16_t h;
+    int hh;
+
+    if (headingCdeg < 0) {
+        headingCdeg += 36000;
+    }
+    headingDdeg = (int16_t)(headingCdeg / 10);
+    h = (int16_t)(headingDdeg / 10.0f);
+    if (h >= 180) {
+        h -= 360;
+    }
+    hh = h * 4;
+    hh = hh + 720 + 45;
+    hh = hh / 90;
+
+    for (uint8_t i = 0; i < OSD_HEADING_GRAPH_WIDTH; ++i) {
+        putChar((uint8_t)(x + i), y, graph[hh + 1 + (int)i]);
+    }
+}
+
+static void drawHeadingGraphInvalid(uint8_t x, uint8_t y)
+{
+    for (uint8_t i = 0; i < OSD_HEADING_GRAPH_WIDTH; ++i) {
+        putChar((uint8_t)(x + i), y,
+                (i & 1u) != 0u ? SYM_HEADING_DIVIDED_LINE : SYM_HEADING_LINE);
+    }
+}
+
 static void renderAttitude(int32_t *rollCdeg, int32_t *pitchCdeg,
                            int32_t *yawCdeg, bool *valid)
 {
@@ -456,16 +522,33 @@ static void renderItem(uint8_t item, int32_t rollCdeg, int32_t pitchCdeg,
         putText(x, y, osdFlightModeString());
         break;
     case OSD_ATTITUDE_ROLL:
-        snprintf(buf, sizeof(buf), "ROLL %4ld", (long)(rollCdeg / 10));
+        snprintf(buf, sizeof(buf), "ROLL %4.1f", (double)rollCdeg / 100.0);
         putText(x, y, buf);
         break;
     case OSD_ATTITUDE_PITCH:
-        snprintf(buf, sizeof(buf), "PITCH %4ld", (long)(pitchCdeg / 10));
+        snprintf(buf, sizeof(buf), "PITCH %4.1f", (double)pitchCdeg / 100.0);
         putText(x, y, buf);
         break;
-    case OSD_HEADING:
-        snprintf(buf, sizeof(buf), "HDG %3ld", (long)((yawCdeg / 10 + 360) % 360));
-        putText(x, y, buf);
+    case OSD_HEADING: {
+        int32_t heading = (yawCdeg / 100) % 360;
+
+        if (heading < 0) {
+            heading += 360;
+        }
+        if (attValid) {
+            snprintf(buf, sizeof(buf), "HDG %3ld", (long)heading);
+            putText(x, y, buf);
+        } else {
+            putText(x, y, "HDG ---");
+        }
+        break;
+    }
+    case OSD_HEADING_GRAPH:
+        if (attValid) {
+            drawHeadingGraph(x, y, yawCdeg);
+        } else {
+            drawHeadingGraphInvalid(x, y);
+        }
         break;
     case OSD_AIR_SPEED:
         snprintf(buf, sizeof(buf), "AS %3ldkm/h", (long)airspeedKmh());

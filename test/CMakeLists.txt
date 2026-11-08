@@ -86,6 +86,7 @@ add_executable(msp_serial_tests
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_serial.c
+    ${CMAKE_SOURCE_DIR}/../main/bridge/msp_to_crsf.c
     ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
@@ -995,6 +996,22 @@ add_executable(test_fc_bridge
 target_compile_definitions(test_fc_bridge PRIVATE TEST_MODE)
 add_test(NAME test_fc_bridge COMMAND test_fc_bridge)
 
+add_executable(test_fc_bridge_airspeed
+    spec/test_fc_bridge_airspeed.c
+    spec/mocks/mock_serial_platform.c
+    ${CMAKE_SOURCE_DIR}/../main/bridge/fc_bridge.c
+    ${CMAKE_SOURCE_DIR}/../main/bridge/msp_to_crsf.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_link_libraries(test_fc_bridge_airspeed m)
+target_compile_definitions(test_fc_bridge_airspeed PRIVATE
+    CONFIG_TARGET_FC_C6_GY87=1)
+add_test(NAME test_fc_bridge_airspeed COMMAND test_fc_bridge_airspeed)
+
 add_executable(test_crsf_telem
     spec/test_crsf_telem.c
     spec/mocks/mock_serial_platform.c
@@ -1444,6 +1461,8 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/sensors/esc_sensor.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_esc.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_master.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_slave.c
+    ${CMAKE_SOURCE_DIR}/../main/bridge/ibus_telemetry.c
     ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
     ${CMAKE_SOURCE_DIR}/spec/mocks/mock_serial_platform.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c

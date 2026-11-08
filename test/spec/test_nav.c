@@ -9,7 +9,9 @@
 #include "unity.h"
 
 #include "fake_clock.h"
+#include "fc/rc_modes.h"
 #include "nav/nav.h"
+#include "rc/failsafe.h"
 
 #include <string.h>
 
@@ -19,6 +21,25 @@
 #define TEST_CM_PER_E7_DEN 1111949266LL
 
 static gnssFix_t s_fix;
+static uint16_t s_yawUs;
+
+modeActivationCondition_t
+    modeActivationConditions[MAX_MODE_ACTIVATION_CONDITION_COUNT];
+failsafeConfig_t s_failsafeConfig;
+
+bool gnssGetFix(gnssFix_t *out)
+{
+    if (out == NULL) {
+        return false;
+    }
+    *out = s_fix;
+    return true;
+}
+
+uint16_t rxGetChannelValue(uint8_t channel)
+{
+    return channel == 3U ? s_yawUs : 1500U;
+}
 
 static int32_t cmToE7(int32_t cm)
 {
@@ -81,8 +102,18 @@ static void setPositionCm(int32_t northCm, int32_t eastCm, int32_t speedCms,
 
 void setUp(void)
 {
+    uint8_t index;
+
     fakeClockReset(TEST_ORIGIN_TS_MS);
     memset(&s_fix, 0, sizeof(s_fix));
+    memset(&s_failsafeConfig, 0, sizeof(s_failsafeConfig));
+    for (index = 0; index < MAX_MODE_ACTIVATION_CONDITION_COUNT; index++) {
+        modeActivationConditions[index].modeId = BOXID_NONE;
+        modeActivationConditions[index].auxChannelIndex = 0U;
+        modeActivationConditions[index].range.startStep = 0U;
+        modeActivationConditions[index].range.endStep = 0U;
+    }
+    s_yawUs = 1500U;
     positionInit(NULL);
     navInit();
     waypointInit();
@@ -401,6 +432,82 @@ static void test_emergency_landing_event_sequence(void)
     TEST_ASSERT_FALSE(navEmergencyLandingActive());
 }
 
+static void configureNavBox(boxId_e box)
+{
+    modeActivationConditions[0].modeId = box;
+    modeActivationConditions[0].auxChannelIndex = 1U;
+    modeActivationConditions[0].range.startStep = 24U;
+    modeActivationConditions[0].range.endStep = 48U;
+}
+
+static void makeEstimateUnhealthy(void)
+{
+    positionUpdate(NULL);
+}
+
+static void test_position_estimate_health_requires_fix_position_and_origin(void)
+{
+    setPositionCm(0, 0, 0, 0);
+    TEST_ASSERT_TRUE(navigationPositionEstimateIsHealthy());
+
+    s_fix.valid = false;
+    TEST_ASSERT_FALSE(navigationPositionEstimateIsHealthy());
+
+    s_fix.valid = true;
+    positionUpdate(NULL);
+    TEST_ASSERT_FALSE(navigationPositionEstimateIsHealthy());
+
+    setPositionCm(0, 0, 0, 0);
+    positionInit(NULL);
+    TEST_ASSERT_FALSE(navigationPositionEstimateIsHealthy());
+}
+
+static void test_arming_blocked_by_configured_nav_mode(void)
+{
+    configureNavBox(BOXNAVRTH);
+    setPositionCm(0, 0, 0, 0);
+    TEST_ASSERT_FALSE(navigationIsBlockingArming());
+
+    makeEstimateUnhealthy();
+    TEST_ASSERT_TRUE(navigationIsBlockingArming());
+
+    configureNavBox(BOXNAVWP);
+    TEST_ASSERT_TRUE(navigationIsBlockingArming());
+    configureNavBox(BOXNAVPOSHOLD);
+    TEST_ASSERT_TRUE(navigationIsBlockingArming());
+    configureNavBox(BOXNAVALTHOLD);
+    TEST_ASSERT_TRUE(navigationIsBlockingArming());
+}
+
+static void test_arming_blocked_by_failsafe_rth(void)
+{
+    setPositionCm(0, 0, 0, 0);
+    makeEstimateUnhealthy();
+
+    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_RTH;
+    TEST_ASSERT_TRUE(navigationIsBlockingArming());
+
+    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_AUTO_LANDING;
+    s_failsafeConfig.failsafe_min_distance_procedure = FAILSAFE_PROCEDURE_RTH;
+    TEST_ASSERT_TRUE(navigationIsBlockingArming());
+
+    s_failsafeConfig.failsafe_min_distance_procedure =
+        FAILSAFE_PROCEDURE_AUTO_LANDING;
+    TEST_ASSERT_FALSE(navigationIsBlockingArming());
+}
+
+static void test_yaw_high_bypasses_arming_block(void)
+{
+    configureNavBox(BOXNAVRTH);
+    setPositionCm(0, 0, 0, 0);
+    makeEstimateUnhealthy();
+
+    s_yawUs = 1750U;
+    TEST_ASSERT_TRUE(navigationIsBlockingArming());
+    s_yawUs = 1751U;
+    TEST_ASSERT_FALSE(navigationIsBlockingArming());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -419,5 +526,9 @@ int main(void)
     RUN_TEST(test_mode_transitions);
     RUN_TEST(test_emergency_fallback_runs_without_a_fix);
     RUN_TEST(test_emergency_landing_event_sequence);
+    RUN_TEST(test_position_estimate_health_requires_fix_position_and_origin);
+    RUN_TEST(test_arming_blocked_by_configured_nav_mode);
+    RUN_TEST(test_arming_blocked_by_failsafe_rth);
+    RUN_TEST(test_yaw_high_bypasses_arming_block);
     return UNITY_END();
 }

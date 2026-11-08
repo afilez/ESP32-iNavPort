@@ -24,7 +24,8 @@
  * alias.  They are rejected on every write path.
  *
  * Port 3 is the LP UART.  It is a normal runtime port like 0..2; the TARGET
- * factory default still binds it to the MSP airspeed byte path.
+ * factory default still binds it to the MSP function.  Passive airspeed may
+ * arrive on any runtime MSP port.
  */
 #pragma once
 

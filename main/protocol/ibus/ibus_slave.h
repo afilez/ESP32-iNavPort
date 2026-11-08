@@ -5,6 +5,11 @@
  * telemetry values that the receiver polls.  Each receiver instance owns one
  * ibusSlaveState_t; the parser and channel data live in that context, never in
  * file-scope state (iNav feature/rx-runtime-data-unified ibus.c:60-68,205).
+ *
+ * The telemetry side mirrors iNav 8.0 src/main/telemetry/ibus_shared.c:74-91:
+ * a 16-entry address table (address 0..15), each row carrying a sensor type
+ * and a value width.  Address 0 is the receiver's internal voltage and is not
+ * usable, but it is still answered like iNav does.
  */
 
 #pragma once
@@ -16,8 +21,18 @@
 #define IBUS_SLAVE_SERVO_LEN     32
 #define IBUS_SLAVE_REQUEST_LEN   4
 #define IBUS_SLAVE_RESPONSE_LEN  6
-#define IBUS_SLAVE_ECHO_MAX      IBUS_SLAVE_RESPONSE_LEN
+#define IBUS_SLAVE_RESPONSE4_LEN 8
+#define IBUS_SLAVE_ECHO_MAX      IBUS_SLAVE_RESPONSE4_LEN
 #define IBUS_SLAVE_RX_BUF_LEN    (IBUS_SLAVE_SERVO_LEN * 2)
+
+/* iNav 8.0 ibus_shared.c:74-91: addresses 0..15. */
+#define IBUS_SLAVE_ADDRESS_COUNT 16
+
+/* iNav 8.0 ibus_shared.h ibusSensorType_e. */
+#define IBUS_SLAVE_TYPE_INTERNAL_VOLTAGE 0x00
+#define IBUS_SLAVE_TYPE_TEMPERATURE      0x01
+#define IBUS_SLAVE_TYPE_RPM              0x02
+#define IBUS_SLAVE_TYPE_EXTERNAL_VOLTAGE 0x03
 
 /*
  * Diagnostic counters.  They mirror the default context for the CLI status
@@ -39,10 +54,11 @@ typedef struct ibusSlaveState_s {
     uint8_t identifier;
 
     ibusSlaveChannels_t channels;
-    uint16_t voltage01V;
-    bool voltageValid;
-    uint16_t airspeedKmh;
-    bool airspeedValid;
+
+    /* Per-address telemetry table; defaults match iNav ibus_shared.c:74-91. */
+    uint32_t measurements[IBUS_SLAVE_ADDRESS_COUNT];
+    uint8_t types[IBUS_SLAVE_ADDRESS_COUNT];
+    uint8_t sizes[IBUS_SLAVE_ADDRESS_COUNT];
 
     uint8_t rxBuf[IBUS_SLAVE_RX_BUF_LEN];
     uint8_t rxLen;
@@ -62,6 +78,27 @@ bool ibusSlaveInitState(ibusSlaveState_t *state, uint8_t identifier);
 void ibusSlaveProcessState(ibusSlaveState_t *state);
 const ibusSlaveChannels_t *ibusSlaveGetChannelsState(
     const ibusSlaveState_t *state);
+
+/*
+ * Per-address measurement value.  The value width is taken from the address
+ * table size; values outside address 0..15 are ignored.
+ */
+void ibusSlaveSetMeasurementState(ibusSlaveState_t *state, uint8_t address,
+                                  uint32_t value);
+
+/*
+ * Per-address type/size override for configuration and tests.  Only the
+ * response widths this slave can encode (2 and 4 bytes) are accepted; other
+ * sizes leave the table untouched.
+ */
+void ibusSlaveSetAddressTypeState(ibusSlaveState_t *state, uint8_t address,
+                                  uint8_t type, uint8_t size);
+
+/*
+ * Compatibility setter.  Voltage maps to address 1 (iNav EXTV row).  Airspeed
+ * has no row in the iNav default table; address 15 is GNSS ground speed, so
+ * the airspeed arguments are ignored rather than mislabelled.
+ */
 void ibusSlaveSetMeasurementsState(ibusSlaveState_t *state,
                                    uint16_t voltage01V, bool voltageValid,
                                    uint16_t airspeedKmh, bool airspeedValid);
@@ -77,5 +114,7 @@ void ibusSlaveBindDefault(ibusSlaveState_t *state);
 bool ibusSlaveInit(void);
 void ibusSlaveProcess(void);
 const ibusSlaveChannels_t *ibusSlaveGetChannels(void);
+void ibusSlaveSetMeasurement(uint8_t address, uint32_t value);
+void ibusSlaveSetAddressType(uint8_t address, uint8_t type, uint8_t size);
 void ibusSlaveSetMeasurements(uint16_t voltage01V, bool voltageValid,
                               uint16_t airspeedKmh, bool airspeedValid);

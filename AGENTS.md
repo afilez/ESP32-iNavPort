@@ -128,6 +128,8 @@ esp32c6/hal_uart.c (ESP-IDF)  ←  STM32F401/hal_uart.c (STM32 HAL)
 - **HAL 接口 `hw/hal_uart.h` 是平台无关的**; 所有协议层必须使用此接口
 - **CMake 路径**: `main/CMakeLists.txt` 引用 `${CMAKE_SOURCE_DIR}/esp32c6/*.c`，不可省略 `${CMAKE_SOURCE_DIR}/`
 - **接收缓冲区**: 各协议驱动需按自身最大帧长配置缓冲区
+- **证据与行为准则见 `docs/fc/engineering-rules.md`；禁止无证据的“用户未配置/硬件不支持/硬件差异/不可能”结论**
+- **板子在线时必须先读实际配置（MSP/CLI）；禁止用默认值或“用户可能没配置”代替板上证据**
 
 ## REFERENCE SOURCES
 | Source | Local path |

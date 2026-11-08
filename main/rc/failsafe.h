@@ -120,6 +120,15 @@ failsafeVerdict_t failsafeUpdate(const rcChannels_t *rc,
 failsafeState_t failsafeGetState(void);
 
 /*
+ * iNav flight/failsafe.c:191-195 failsafeMayRequireNavigationMode() reduced to
+ * the confirmed state.  True only after the confirmation window has latched
+ * FAILSAFE_STATE_FAILSAFE and the configured procedure asks for RTH (the
+ * minimum-distance alternative is the same navigation-capable procedure).
+ * LINK_LOST/RECOVERING/OK and every non-RTH procedure stay false.
+ */
+bool failsafeNavigationActive(void);
+
+/*
  * iNav flight/failsafe.c:327-341 failsafeCheckStickMotion().  NULL or missing
  * roll/pitch/yaw channels read as no motion.  A zero threshold disables the
  * check (always moving), exactly like iNav.

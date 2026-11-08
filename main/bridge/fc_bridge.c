@@ -16,20 +16,6 @@
 #include "protocol/msp/msp_sensor.h"
 #include "rx/rx.h"
 
-static uint8_t s_sensorPort;
-static bool s_sensorEnabled;
-
-static void fcBridgeSensorProcess(void)
-{
-    if (!s_sensorEnabled) {
-        return;
-    }
-
-    /* mspSerialProcess() owns the MSP bytes; this endpoint only refreshes the
-     * airspeed cache so the port has exactly one reader. */
-    bridgeMspToCrsfProcess();
-}
-
 static void fcBridgeRcProcess(void)
 {
     rxProcess();
@@ -139,6 +125,16 @@ void fcBridgeProcess(void)
     bool haveBest = false;
     uint8_t bestPort = 0u;
 
+#if !defined(TEST_MODE) && defined(CONFIG_TARGET_FC_C6_GY87)
+    /*
+     * The airspeed stream is passive and port-agnostic: mspSerialProcess()
+     * already consumed it from whichever runtime PORT_FUNCTION_MSP port
+     * carried it before this pump runs.  Refresh every cycle so the bridge
+     * never depends on a boot-time sensor endpoint or the first MSP port.
+     */
+    bridgeMspToCrsfProcess();
+#endif
+
     for (uint8_t i = 0; i < s_endpointCount; i++) {
         const fcBridgeEndpoint_t *endpoint = &s_endpoints[i];
 
@@ -179,7 +175,7 @@ bool fcBridgeInit(void)
 {
 #if !defined(TEST_MODE) && defined(CONFIG_TARGET_FC_C6_GY87)
     bool ok = true;
-    fcBridgeEndpoint_t endpoints[3];
+    fcBridgeEndpoint_t endpoints[2];
     uint8_t count = 0u;
     uint8_t port;
 
@@ -194,17 +190,9 @@ bool fcBridgeInit(void)
     /*
      * Endpoint ports come from the live serial usage table, never from a
      * compile-time target binding.  A missing function disables its endpoint;
-     * it is not remapped onto a target default.
+     * it is not remapped onto a target default.  The airspeed sensor is not
+     * an endpoint: it is a passive stream refreshed by fcBridgeProcess().
      */
-    s_sensorEnabled = fcBridgeFindRuntimePort(FC_BRIDGE_ROLE_SENSOR,
-                                              &s_sensorPort);
-    if (s_sensorEnabled) {
-        endpoints[count].role = FC_BRIDGE_ROLE_SENSOR;
-        endpoints[count].port = s_sensorPort;
-        endpoints[count].readChannels = NULL;
-        endpoints[count].process = fcBridgeSensorProcess;
-        ++count;
-    }
     if (fcBridgeFindRuntimePort(FC_BRIDGE_ROLE_CHANNELS, &port)) {
         endpoints[count].role = FC_BRIDGE_ROLE_CHANNELS;
         endpoints[count].port = port;

@@ -62,6 +62,8 @@ static pidBank_t s_pidBank;
 static uint32_t s_nowMs;
 static bool s_hasFix;
 static gnssFix_t s_fix;
+static bool s_hasInjectedFix;
+static gnssFix_t s_injectedFix;
 static bool s_hasPosition;
 static position_t s_position;
 static bool s_hasOrigin;
@@ -363,6 +365,14 @@ bool gnssGetFix(gnssFix_t *out)
         *out = s_fix;
     }
     return true;
+}
+
+void gnssInjectFix(const gnssFix_t *fix)
+{
+    s_hasInjectedFix = true;
+    if (fix != NULL) {
+        s_injectedFix = *fix;
+    }
 }
 
 const position_t *positionGet(void)
@@ -675,6 +685,8 @@ void setUp(void)
     s_nowMs = 0;
     s_hasFix = false;
     memset(&s_fix, 0, sizeof(s_fix));
+    s_hasInjectedFix = false;
+    memset(&s_injectedFix, 0, sizeof(s_injectedFix));
     s_hasPosition = false;
     memset(&s_position, 0, sizeof(s_position));
     s_hasOrigin = false;
@@ -6375,6 +6387,150 @@ static void test_simulator_injects_physics(void)
     hilSetActive(false);
 }
 
+static void putGpsU16(uint8_t *dst, uint16_t value)
+{
+    dst[0] = (uint8_t)(value & 0xFFu);
+    dst[1] = (uint8_t)(value >> 8);
+}
+
+static void putGpsU32(uint8_t *dst, uint32_t value)
+{
+    dst[0] = (uint8_t)(value & 0xFFu);
+    dst[1] = (uint8_t)((value >> 8) & 0xFFu);
+    dst[2] = (uint8_t)((value >> 16) & 0xFFu);
+    dst[3] = (uint8_t)(value >> 24);
+}
+
+static void fillSimulatorGpsBlock(uint8_t *p, uint8_t fixType, uint8_t numSat,
+                                  int32_t lat, int32_t lon, int32_t altCm,
+                                  int16_t speed, int16_t course,
+                                  int16_t velN, int16_t velE, int16_t velD)
+{
+    p[0] = fixType;
+    p[1] = numSat;
+    putGpsU32(&p[2], (uint32_t)lat);
+    putGpsU32(&p[6], (uint32_t)lon);
+    putGpsU32(&p[10], (uint32_t)altCm);
+    putGpsU16(&p[14], (uint16_t)speed);
+    putGpsU16(&p[16], (uint16_t)course);
+    putGpsU16(&p[18], (uint16_t)velN);
+    putGpsU16(&p[20], (uint16_t)velE);
+    putGpsU16(&p[22], (uint16_t)velD);
+}
+
+static void test_simulator_injects_gps_fix(void)
+{
+    mspPacket_t request;
+    uint8_t reply[512];
+    int replyLen = -1;
+
+    featureSet(FEATURE_GPS);
+    memset(reply, 0xAA, sizeof(reply));
+    initSimulatorRequest(&request, 0x01 | 0x10,
+                         SIMULATOR_BASE_PAYLOAD_SIZE);
+    fillSimulatorGpsBlock(&request.payload[2], 3U, 10U,
+                          481173000, 115166667, 54540,
+                          1234, 905, 100, -200, 50);
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_TRUE(s_hasInjectedFix);
+    TEST_ASSERT_TRUE(s_injectedFix.valid);
+    TEST_ASSERT_EQUAL_INT32(481173000, s_injectedFix.latE7);
+    TEST_ASSERT_EQUAL_INT32(115166667, s_injectedFix.lonE7);
+    TEST_ASSERT_EQUAL_INT32(545400, s_injectedFix.altMm);
+    TEST_ASSERT_EQUAL_INT32(1234, s_injectedFix.speedCms);
+    TEST_ASSERT_EQUAL_INT32(9050, s_injectedFix.courseCdeg);
+    TEST_ASSERT_EQUAL_UINT8(3U, s_injectedFix.fixType);
+    TEST_ASSERT_EQUAL_UINT8(10U, s_injectedFix.satellites);
+    TEST_ASSERT_EQUAL_UINT16(100U, s_injectedFix.hdop);
+    TEST_ASSERT_EQUAL_INT32(100, s_injectedFix.velNE_cms[0]);
+    TEST_ASSERT_EQUAL_INT32(-200, s_injectedFix.velNE_cms[1]);
+    TEST_ASSERT_EQUAL_INT32(50, s_injectedFix.velD_cms);
+    TEST_ASSERT_TRUE(s_injectedFix.validVelNE);
+    TEST_ASSERT_TRUE(s_injectedFix.validVelD);
+    TEST_ASSERT_EQUAL_UINT32(0U, s_injectedFix.timestampMs);
+    hilSetActive(false);
+}
+
+static void test_simulator_gps_course_normalizes_and_invalid_injects(void)
+{
+    mspPacket_t request;
+    uint8_t reply[512];
+    int replyLen = -1;
+
+    featureSet(FEATURE_GPS);
+    memset(reply, 0xAA, sizeof(reply));
+    initSimulatorRequest(&request, 0x01 | 0x10,
+                         SIMULATOR_BASE_PAYLOAD_SIZE);
+    fillSimulatorGpsBlock(&request.payload[2], 0U, 0U,
+                          0, 0, 0, 0, -905, 0, 0, 0);
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_TRUE(s_hasInjectedFix);
+    TEST_ASSERT_FALSE(s_injectedFix.valid);
+    TEST_ASSERT_EQUAL_UINT8(0U, s_injectedFix.fixType);
+    TEST_ASSERT_EQUAL_UINT16(9999U, s_injectedFix.hdop);
+    TEST_ASSERT_EQUAL_INT32(26950, s_injectedFix.courseCdeg);
+    TEST_ASSERT_FALSE(s_injectedFix.validVelNE);
+    TEST_ASSERT_FALSE(s_injectedFix.validVelD);
+    hilSetActive(false);
+}
+
+static void test_simulator_gps_requires_flag_and_feature(void)
+{
+    mspPacket_t request;
+    uint8_t reply[512];
+    int replyLen = -1;
+
+    featureSet(FEATURE_GPS);
+    memset(reply, 0xAA, sizeof(reply));
+    initSimulatorRequest(&request, 0x01, SIMULATOR_BASE_PAYLOAD_SIZE);
+    fillSimulatorGpsBlock(&request.payload[2], 3U, 10U,
+                          481173000, 115166667, 54540, 0, 0, 0, 0, 0);
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_FALSE(s_hasInjectedFix);
+    hilSetActive(false);
+
+    featureClear(FEATURE_GPS);
+    s_hasInjectedFix = false;
+    initSimulatorRequest(&request, 0x01 | 0x10,
+                         SIMULATOR_BASE_PAYLOAD_SIZE);
+    fillSimulatorGpsBlock(&request.payload[2], 3U, 10U,
+                          481173000, 115166667, 54540, 0, 0, 0, 0, 0);
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_FALSE(s_hasInjectedFix);
+    hilSetActive(false);
+}
+
+static void test_simulator_gps_timeout_bit_is_not_new_data(void)
+{
+    mspPacket_t request;
+    uint8_t reply[512];
+    int replyLen = -1;
+
+    featureSet(FEATURE_GPS);
+    memset(reply, 0xAA, sizeof(reply));
+    initSimulatorRequest(&request, 0x01 | 0x80,
+                         SIMULATOR_BASE_PAYLOAD_SIZE + 2 + 1);
+    request.payload[SIMULATOR_BASE_PAYLOAD_SIZE] = 0x11;
+    request.payload[SIMULATOR_BASE_PAYLOAD_SIZE + 1] = 0x22;
+    request.payload[SIMULATOR_BASE_PAYLOAD_SIZE + 2] = 0x01;
+    fillSimulatorGpsBlock(&request.payload[2], 3U, 10U,
+                          481173000, 115166667, 54540, 0, 0, 0, 0, 0);
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_FALSE(s_hasInjectedFix);
+    TEST_ASSERT_EQUAL_HEX16(0x0181, hilGetSimulatorFlags());
+    hilSetActive(false);
+}
+
 static void test_simulator_truth_used_without_use_imu(void)
 {
     mspPacket_t request;
@@ -7362,6 +7518,10 @@ int main(void)
     RUN_TEST(test_misc_set_rejects_inverted_throttle_pair);
     RUN_TEST(test_simulator_enables_hil);
     RUN_TEST(test_simulator_injects_physics);
+    RUN_TEST(test_simulator_injects_gps_fix);
+    RUN_TEST(test_simulator_gps_course_normalizes_and_invalid_injects);
+    RUN_TEST(test_simulator_gps_requires_flag_and_feature);
+    RUN_TEST(test_simulator_gps_timeout_bit_is_not_new_data);
     RUN_TEST(test_simulator_truth_used_without_use_imu);
     RUN_TEST(test_simulator_use_imu_skips_truth);
     RUN_TEST(test_simulator_debug_word_reports_state);

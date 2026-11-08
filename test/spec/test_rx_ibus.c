@@ -11,6 +11,7 @@
 #include "config/port_config.h"
 #include "fake_uart.h"
 #include "mock_serial_platform.h"
+#include "protocol/ibus/ibus_protocol.h"
 #include "protocol/ibus/ibus_slave.h"
 #include "rx/rx.h"
 #include "uart/serial_port.h"
@@ -67,6 +68,34 @@ static int buildFrame(const uint16_t raw[16], uint8_t *out)
     out[IBUS_FRAME_LEN - 2] = (uint8_t)(chk & 0xFFu);
     out[IBUS_FRAME_LEN - 1] = (uint8_t)(chk >> 8);
     return IBUS_FRAME_LEN;
+}
+
+static int buildRequest(uint8_t commandAndAddress, uint8_t *out)
+{
+    out[0] = 4u;
+    out[1] = commandAndAddress;
+    uint16_t chk = checksum(out, 2);
+    out[2] = (uint8_t)(chk & 0xFFu);
+    out[3] = (uint8_t)(chk >> 8);
+    return 4;
+}
+
+static int sendRequest(uint8_t commandAndAddress, uint8_t *tx, int maxLen)
+{
+    uint8_t req[4];
+
+    (void)buildRequest(commandAndAddress, req);
+    mockSerialPlatformQueueRx(TEST_PORT, req, (int)sizeof(req));
+    rxProcess();
+    return mockSerialPlatformTakeTx(TEST_PORT, tx, maxLen);
+}
+
+static void assertFrameChecksum(const uint8_t *frame, int len)
+{
+    uint16_t expected = checksum(frame, len - 2);
+    uint16_t received = (uint16_t)(frame[len - 2] | (frame[len - 1] << 8));
+
+    TEST_ASSERT_EQUAL_HEX16(expected, received);
 }
 
 static void selectIbus(void)
@@ -238,6 +267,88 @@ void test_two_ibus_instances_keep_independent_channels(void)
     TEST_ASSERT_EQUAL_UINT8(0u, rxGetRuntimeState()->activeInstance);
 }
 
+void test_type_address_two_is_temperature(void)
+{
+    uint8_t tx[IBUS_SLAVE_RESPONSE4_LEN];
+    int len = sendRequest((uint8_t)(IBUS_SENSOR_TYPE | 2u), tx, sizeof(tx));
+
+    TEST_ASSERT_EQUAL_INT(IBUS_SLAVE_RESPONSE_LEN, len);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)(IBUS_SENSOR_TYPE | 2u), tx[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x01u, tx[2]);
+    TEST_ASSERT_EQUAL_UINT8(2u, tx[3]);
+    assertFrameChecksum(tx, len);
+}
+
+void test_type_address_fifteen_is_speed_row(void)
+{
+    uint8_t tx[IBUS_SLAVE_RESPONSE4_LEN];
+    int len = sendRequest((uint8_t)(IBUS_SENSOR_TYPE | 15u), tx, sizeof(tx));
+
+    TEST_ASSERT_EQUAL_INT(IBUS_SLAVE_RESPONSE_LEN, len);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)(IBUS_SENSOR_TYPE | 15u), tx[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x02u, tx[2]);
+    TEST_ASSERT_EQUAL_UINT8(2u, tx[3]);
+    assertFrameChecksum(tx, len);
+}
+
+void test_measurement_address_fifteen_uses_setter(void)
+{
+    uint8_t tx[IBUS_SLAVE_RESPONSE4_LEN];
+    int len;
+
+    ibusSlaveSetMeasurement(15u, 0x1234u);
+    len = sendRequest((uint8_t)(IBUS_MEASUREMENT | 15u), tx, sizeof(tx));
+
+    TEST_ASSERT_EQUAL_INT(IBUS_SLAVE_RESPONSE_LEN, len);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)(IBUS_MEASUREMENT | 15u), tx[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x34u, tx[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x12u, tx[3]);
+    assertFrameChecksum(tx, len);
+}
+
+void test_four_byte_measurement_override(void)
+{
+    uint8_t tx[IBUS_SLAVE_RESPONSE4_LEN];
+    int len;
+
+    ibusSlaveSetAddressType(7u, 0x02u, 4u);
+    ibusSlaveSetMeasurement(7u, 0x89ABCDEFu);
+    len = sendRequest((uint8_t)(IBUS_MEASUREMENT | 7u), tx, sizeof(tx));
+
+    TEST_ASSERT_EQUAL_INT(IBUS_SLAVE_RESPONSE4_LEN, len);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)(IBUS_MEASUREMENT | 7u), tx[1]);
+    TEST_ASSERT_EQUAL_HEX8(0xEFu, tx[2]);
+    TEST_ASSERT_EQUAL_HEX8(0xCDu, tx[3]);
+    TEST_ASSERT_EQUAL_HEX8(0xABu, tx[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x89u, tx[5]);
+    assertFrameChecksum(tx, len);
+}
+
+void test_out_of_range_address_is_ignored(void)
+{
+    uint8_t tx[IBUS_SLAVE_RESPONSE4_LEN];
+
+    ibusSlaveSetMeasurement(IBUS_SLAVE_ADDRESS_COUNT, 0x1234u);
+    ibusSlaveSetAddressType(IBUS_SLAVE_ADDRESS_COUNT, 0x02u, 4u);
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(TEST_PORT));
+
+    (void)sendRequest(0xFFu, tx, sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(TEST_PORT));
+}
+
+void test_discovery_echo_is_returned(void)
+{
+    uint8_t tx[IBUS_SLAVE_RESPONSE4_LEN];
+    uint8_t expected[4];
+    int len;
+
+    (void)buildRequest((uint8_t)(IBUS_DISCOVER_SENSOR | 1u), expected);
+    len = sendRequest((uint8_t)(IBUS_DISCOVER_SENSOR | 1u), tx, sizeof(tx));
+
+    TEST_ASSERT_EQUAL_INT(IBUS_SLAVE_REQUEST_LEN, len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, tx, IBUS_SLAVE_REQUEST_LEN);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -246,5 +357,11 @@ int main(void)
     RUN_TEST(test_checksum_error_keeps_previous_frame);
     RUN_TEST(test_initial_state_is_invalid_with_sixteen_channels);
     RUN_TEST(test_two_ibus_instances_keep_independent_channels);
+    RUN_TEST(test_type_address_two_is_temperature);
+    RUN_TEST(test_type_address_fifteen_is_speed_row);
+    RUN_TEST(test_measurement_address_fifteen_uses_setter);
+    RUN_TEST(test_four_byte_measurement_override);
+    RUN_TEST(test_out_of_range_address_is_ignored);
+    RUN_TEST(test_discovery_echo_is_returned);
     return UNITY_END();
 }

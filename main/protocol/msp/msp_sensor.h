@@ -34,9 +34,10 @@ void mspSensorProcess(void);
 bool mspSensorProcessPacket(const mspPacket_t *packet);
 
 /*
- * Feed one byte from a dedicated sensor UART.  This parser is independent of
- * the console/config MSP parser so the LP UART airspeed stream cannot
- * interleave with a USB MSP request.
+ * Legacy byte-parser entry point for MSPv2 sensor frames.  The runtime path
+ * does not use it: `mspSerialProcessCommand()` dispatches sensor messages to
+ * `mspSensorProcessPacket()` on every runtime `PORT_FUNCTION_MSP` port, so the
+ * passive airspeed stream is not tied to a dedicated or RX-only UART.
  */
 void mspSensorFeedByte(uint8_t byte);
 

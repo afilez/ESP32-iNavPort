@@ -16,6 +16,7 @@
 #include "attitude/attitude.h"
 #include "beep/feature_config.h"
 #include "bridge/fc_bridge.h"
+#include "bridge/ibus_telemetry.h"
 #include "bridge/msp_to_crsf.h"
 #include "cli/console.h"
 #include "config/param.h"
@@ -154,6 +155,7 @@ static fwLaunch_t s_launch;
 static bool s_launchActive;
 static bool s_launchControlling;
 static bool s_emergencyFromFailsafe;
+static bool s_failsafeNavActive;
 static q16_t s_altThrottle;
 #if !defined(SIL_HOST)
 static uint32_t s_bootRecordLastS;
@@ -529,6 +531,9 @@ uint32_t mspFcSnapshotArmingFlags(void)
     if (failsafeGetState() != FAILSAFE_STATE_OK) {
         flags |= MSP_FC_ARMING_DISABLED_FAILSAFE_SYSTEM;
     }
+    if (navigationIsBlockingArming()) {
+        flags |= MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE;
+    }
     return flags;
 }
 
@@ -639,8 +644,33 @@ static bool fcNavSolutionValid(void)
 
 static void fcApplyModeSwitch(bool navValid)
 {
-    outputMode_t mode = rcModesDeriveOutputMode(navValid);
-    boxId_e navBox = rcModesSelectedNavBox();
+    outputMode_t mode;
+    boxId_e navBox;
+
+    /*
+     * A confirmed RTH failsafe owns the flight mode: iNav activates forced RTH
+     * (flight/failsafe.c:460-495) and the navigation FSM drives the aircraft
+     * without an RC NAV box or a valid GNSS solution.
+     */
+    if (s_failsafeNavActive) {
+        (void)navSetMode(NAV_RTH);
+        controlSetMode(OUTPUT_MODE_NAV);
+        return;
+    }
+
+    /*
+     * Fixed-wing launch supplies s_navSetpoint itself, so it needs the NAV
+     * control path even when no GNSS position solution exists.  Selecting
+     * NAV_MANUAL clears any stale RTH/WP state owned by an earlier mode.
+     */
+    if (s_launchActive || s_launchControlling) {
+        (void)navSetMode(NAV_MANUAL);
+        controlSetMode(OUTPUT_MODE_NAV);
+        return;
+    }
+
+    mode = rcModesDeriveOutputMode(navValid);
+    navBox = rcModesSelectedNavBox();
 
     if (mode == OUTPUT_MODE_NAV) {
         if (navBox == BOXNAVRTH) {
@@ -765,6 +795,23 @@ static void controlSlot(void *arg)
                failsafeSticksMoving(rc)) {
         navEmergencyLandingAbort();
         s_emergencyFromFailsafe = false;
+    }
+    if (STATE(AIRPLANE) && failsafeNavigationActive()) {
+        (void)navSetMode(NAV_RTH);
+        s_failsafeNavActive = true;
+        /*
+         * iNav activateForcedRTH() expects a usable navigation estimate.  When
+         * it is missing, follow the same forced-emergency transition the
+         * AUTO_LANDING procedure uses instead of driving MANUAL with a stale
+         * setpoint (flight/failsafe.c:460-495).
+         */
+        if (!fcNavSolutionValid() && !navEmergencyLandingActive() &&
+            navAutolandGetStage() == FW_AUTOLAND_STAGE_NONE) {
+            navEmergencyLandingRequest();
+            s_emergencyFromFailsafe = true;
+        }
+    } else {
+        s_failsafeNavActive = false;
     }
     if (attitudeGetSnapshot(&attitude)) {
         attitudePtr = &attitude;
@@ -895,6 +942,7 @@ static void telemetrySlot(void *arg)
      * may be NULL and ibusEscProcess() handles that as a failsafe frame. */
     ibusMasterProcess();
     ibusEscProcess(fcBridgeGetChannels(), rcOutputIsArmed());
+    ibusTelemetryProcess();
     crsfTelemProcess(nowMs, attitudePtr, haveFix ? &fix : NULL,
                      fcTelemetryLinkUp(nowMs), bridgeGetAirspeedKmh());
 }
@@ -1573,6 +1621,7 @@ void fcMain(void)
     altitudeInit(&s_altHold, 0);
     fwLandingDetectorReset(&s_landingDetector);
     s_emergencyFromFailsafe = false;
+    s_failsafeNavActive = false;
     if (!fcBridgeInit()) {
         FC_LOG_ERROR("Bridge init failed\n");
     }

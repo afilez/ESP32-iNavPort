@@ -23,7 +23,10 @@ static bool s_valid;
 static q16_t s_horizontal;
 static q16_t s_vertical;
 static int32_t s_course;
+static int32_t s_rollCdeg;
+static int32_t s_pitchCdeg;
 static int32_t s_yawCdeg;
+static bool s_attValid;
 static rxRuntimeState_t s_rxState;
 static uint32_t s_boxMask;
 static bool s_armed;
@@ -134,10 +137,10 @@ uint8_t pidGainToWire(q16_t gain)
 bool mspFcSnapshotAttitude(int32_t *rollCdeg, int32_t *pitchCdeg,
                            int32_t *yawCdeg, bool *valid)
 {
-    *rollCdeg = 0;
-    *pitchCdeg = 0;
+    *rollCdeg = s_rollCdeg;
+    *pitchCdeg = s_pitchCdeg;
     *yawCdeg = s_yawCdeg;
-    *valid = true;
+    *valid = s_attValid;
     return true;
 }
 
@@ -148,7 +151,10 @@ void setUp(void)
     s_horizontal = 0;
     s_vertical = 0;
     s_course = 0;
+    s_rollCdeg = 0;
+    s_pitchCdeg = 0;
     s_yawCdeg = 0;
+    s_attValid = true;
     s_boxMask = 0;
     s_armed = false;
     s_rearmRequired = false;
@@ -371,6 +377,109 @@ static void test_messages_mission_loaded_hidden_when_armed(void)
     assertSystemMessage("");
 }
 
+static void assertRowText(uint8_t x, uint8_t y, const char *expected)
+{
+    for (size_t i = 0; expected[i] != '\0'; ++i) {
+        TEST_ASSERT_EQUAL_HEX16((uint16_t)(uint8_t)expected[i],
+                                osdCharAt((uint8_t)(x + i), y));
+    }
+}
+
+static void test_heading_numeric_uses_centidegrees(void)
+{
+    osdLayouts()->item_pos[0][OSD_HEADING] = OSD_POS(0, 2) | OSD_VISIBLE_FLAG;
+    s_attValid = true;
+    s_yawCdeg = 9000;
+
+    osdRender();
+
+    assertRowText(0, 2, "HDG  90");
+}
+
+static void test_heading_numeric_invalid_draws_dashes(void)
+{
+    osdLayouts()->item_pos[0][OSD_HEADING] = OSD_POS(0, 2) | OSD_VISIBLE_FLAG;
+    s_attValid = false;
+    s_yawCdeg = 9000;
+
+    osdRender();
+
+    assertRowText(0, 2, "HDG ---");
+}
+
+static void test_heading_graph_starts_west_and_centers_north_at_zero(void)
+{
+    osdLayouts()->item_pos[0][OSD_HEADING_GRAPH] =
+        OSD_POS(0, 3) | OSD_VISIBLE_FLAG;
+    s_attValid = true;
+    s_yawCdeg = 0;
+
+    osdRender();
+
+    TEST_ASSERT_EQUAL_HEX16(SYM_HEADING_W, osdCharAt(0, 3));
+    TEST_ASSERT_EQUAL_HEX16(SYM_HEADING_LINE, osdCharAt(1, 3));
+    TEST_ASSERT_EQUAL_HEX16(SYM_HEADING_DIVIDED_LINE, osdCharAt(2, 3));
+    TEST_ASSERT_EQUAL_HEX16(SYM_HEADING_LINE, osdCharAt(3, 3));
+    TEST_ASSERT_EQUAL_HEX16(SYM_HEADING_N, osdCharAt(4, 3));
+    TEST_ASSERT_EQUAL_HEX16(SYM_HEADING_LINE, osdCharAt(5, 3));
+    TEST_ASSERT_EQUAL_HEX16(SYM_HEADING_DIVIDED_LINE, osdCharAt(6, 3));
+    TEST_ASSERT_EQUAL_HEX16(SYM_HEADING_LINE, osdCharAt(7, 3));
+    TEST_ASSERT_EQUAL_HEX16(SYM_HEADING_E, osdCharAt(8, 3));
+}
+
+static void test_heading_graph_centers_east_at_ninety_degrees(void)
+{
+    osdLayouts()->item_pos[0][OSD_HEADING_GRAPH] =
+        OSD_POS(0, 3) | OSD_VISIBLE_FLAG;
+    s_attValid = true;
+    s_yawCdeg = 9000;
+
+    osdRender();
+
+    TEST_ASSERT_EQUAL_HEX16(SYM_HEADING_N, osdCharAt(0, 3));
+    TEST_ASSERT_EQUAL_HEX16(SYM_HEADING_E, osdCharAt(4, 3));
+}
+
+static void test_heading_graph_invalid_draws_alternating_lines(void)
+{
+    osdLayouts()->item_pos[0][OSD_HEADING_GRAPH] =
+        OSD_POS(0, 3) | OSD_VISIBLE_FLAG;
+    s_attValid = false;
+
+    osdRender();
+
+    for (uint8_t i = 0; i < OSD_HEADING_GRAPH_WIDTH; ++i) {
+        uint16_t want = (i & 1u) != 0u ? SYM_HEADING_DIVIDED_LINE
+                                       : SYM_HEADING_LINE;
+        TEST_ASSERT_EQUAL_HEX16(want, osdCharAt(i, 3));
+    }
+}
+
+static void test_attitude_roll_uses_centidegrees(void)
+{
+    osdLayouts()->item_pos[0][OSD_ATTITUDE_ROLL] =
+        OSD_POS(0, 5) | OSD_VISIBLE_FLAG;
+    s_rollCdeg = 60;
+
+    osdRender();
+    assertRowText(0, 5, "ROLL  0.6");
+
+    s_rollCdeg = -60;
+    osdRender();
+    assertRowText(0, 5, "ROLL -0.6");
+}
+
+static void test_attitude_pitch_uses_centidegrees(void)
+{
+    osdLayouts()->item_pos[0][OSD_ATTITUDE_PITCH] =
+        OSD_POS(0, 6) | OSD_VISIBLE_FLAG;
+    s_pitchCdeg = 60;
+
+    osdRender();
+
+    assertRowText(0, 6, "PITCH  0.6");
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -388,5 +497,12 @@ int main(void)
     RUN_TEST(test_messages_rth_shows_en_route_home);
     RUN_TEST(test_messages_mission_loaded_when_disarmed);
     RUN_TEST(test_messages_mission_loaded_hidden_when_armed);
+    RUN_TEST(test_heading_numeric_uses_centidegrees);
+    RUN_TEST(test_heading_numeric_invalid_draws_dashes);
+    RUN_TEST(test_heading_graph_starts_west_and_centers_north_at_zero);
+    RUN_TEST(test_heading_graph_centers_east_at_ninety_degrees);
+    RUN_TEST(test_heading_graph_invalid_draws_alternating_lines);
+    RUN_TEST(test_attitude_roll_uses_centidegrees);
+    RUN_TEST(test_attitude_pitch_uses_centidegrees);
     return UNITY_END();
 }

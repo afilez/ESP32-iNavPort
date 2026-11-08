@@ -184,6 +184,7 @@ uint16_t mspFcCommandIdAt(uint16_t index);
 /* iNav armingFlags bits (iNav/6.0/src/main/fc/runtime_config.h:22-32). */
 #define MSP_FC_ARMING_FLAG_ARMED                 0x00000004u
 #define MSP_FC_ARMING_DISABLED_FAILSAFE_SYSTEM   0x00000080u
+#define MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE 0x00000800u
 #define MSP_FC_ARMING_DISABLED_BOXFAILSAFE       0x00010000u
 
 /*

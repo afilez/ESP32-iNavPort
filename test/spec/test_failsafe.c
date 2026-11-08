@@ -378,6 +378,69 @@ void test_configured_delay_is_loaded(void)
     s_fakeParamActive = false;
 }
 
+static void driveToConfirmedFailsafe(void)
+{
+    uint32_t lostAt = T0 + TARGET_RC_FAILSAFE_MS + 1u;
+
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST,
+                          failsafeUpdate(&s_rc, lostAt, true, T0, false).state);
+    TEST_ASSERT_EQUAL_INT(
+        FAILSAFE_STATE_FAILSAFE,
+        failsafeUpdate(&s_rc, lostAt + FAILSAFE_CONFIRM_MS + 1u, true, T0,
+                       false).state);
+}
+
+void test_navigation_requires_confirmed_rth(void)
+{
+    failsafeInit();
+    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_RTH;
+    s_failsafeConfig.failsafe_min_distance_procedure =
+        FAILSAFE_PROCEDURE_DROP_IT;
+
+    TEST_ASSERT_FALSE(failsafeNavigationActive());
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_OK,
+                          failsafeUpdate(&s_rc, T0, true, T0, false).state);
+    TEST_ASSERT_FALSE(failsafeNavigationActive());
+
+    uint32_t lostAt = T0 + TARGET_RC_FAILSAFE_MS + 1u;
+
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST,
+                          failsafeUpdate(&s_rc, lostAt, true, T0, false).state);
+    TEST_ASSERT_FALSE(failsafeNavigationActive());
+
+    TEST_ASSERT_EQUAL_INT(
+        FAILSAFE_STATE_FAILSAFE,
+        failsafeUpdate(&s_rc, lostAt + FAILSAFE_CONFIRM_MS + 1u, true, T0,
+                       false).state);
+    TEST_ASSERT_TRUE(failsafeNavigationActive());
+
+    uint32_t freshAt = lostAt + FAILSAFE_CONFIRM_MS + 2u;
+
+    s_rc.lastUpdateMs = freshAt;
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_RECOVERING,
+                          failsafeUpdate(&s_rc, freshAt, true, freshAt,
+                                         false).state);
+    TEST_ASSERT_FALSE(failsafeNavigationActive());
+}
+
+void test_navigation_inactive_for_non_rth_procedures(void)
+{
+    static const uint8_t procedures[] = {
+        FAILSAFE_PROCEDURE_AUTO_LANDING,
+        FAILSAFE_PROCEDURE_DROP_IT,
+        FAILSAFE_PROCEDURE_NONE,
+    };
+
+    for (uint8_t i = 0; i < sizeof(procedures) / sizeof(procedures[0]); i++) {
+        failsafeInit();
+        s_failsafeConfig.failsafe_procedure = procedures[i];
+        s_failsafeConfig.failsafe_min_distance_procedure =
+            FAILSAFE_PROCEDURE_DROP_IT;
+        driveToConfirmedFailsafe();
+        TEST_ASSERT_FALSE(failsafeNavigationActive());
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -401,5 +464,7 @@ int main(void)
     RUN_TEST(test_stale_rc_and_stale_imu_together);
     RUN_TEST(test_stick_motion_uses_the_roll_pitch_yaw_sum);
     RUN_TEST(test_configured_delay_is_loaded);
+    RUN_TEST(test_navigation_requires_confirmed_rth);
+    RUN_TEST(test_navigation_inactive_for_non_rth_procedures);
     return UNITY_END();
 }

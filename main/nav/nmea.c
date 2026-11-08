@@ -756,8 +756,7 @@ uint32_t gnssChecksumErrors(void)
     return s_checksumErrors;
 }
 
-#if defined(TEST_MODE)
-void gnssSetFixForTest(const gnssFix_t *fix)
+void gnssInjectFix(const gnssFix_t *fix)
 {
     if (fix == NULL) {
         return;
@@ -765,5 +764,11 @@ void gnssSetFixForTest(const gnssFix_t *fix)
     s_fix = *fix;
     s_lastUpdateMs = platformMillis();
     s_haveFix = true;
+}
+
+#if defined(TEST_MODE)
+void gnssSetFixForTest(const gnssFix_t *fix)
+{
+    gnssInjectFix(fix);
 }
 #endif

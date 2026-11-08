@@ -80,6 +80,13 @@ int gnssFeedBytes(const uint8_t *data, int len);
  */
 bool gnssGetFix(gnssFix_t *out);
 
+/*
+ * Publish a fix that did not come from the NMEA parser, e.g. HIL GPS data
+ * delivered over MSP.  The parser state is untouched; only the published fix
+ * and its timestamp are replaced.  gnssGetFix() still recomputes age/validity.
+ */
+void gnssInjectFix(const gnssFix_t *fix);
+
 /* Sentences dropped for a bad checksum or a non-hex checksum digit. */
 uint32_t gnssChecksumErrors(void);
 

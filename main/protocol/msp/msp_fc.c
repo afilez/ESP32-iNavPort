@@ -58,6 +58,7 @@
  * firmware links both modules, so the production build always resolves them.
  */
 __attribute__((weak)) bool gnssGetFix(gnssFix_t *out);
+__attribute__((weak)) void gnssInjectFix(const gnssFix_t *fix);
 __attribute__((weak)) const position_t *positionGet(void);
 __attribute__((weak)) bool positionGetOrigin(int32_t *latE7, int32_t *lonE7);
 __attribute__((weak)) bool positionGetOriginAlt(int32_t *altMm);
@@ -99,9 +100,12 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_SIMULATOR_FULL_BATTERY 126u
 #define MSP_FC_HITL_ENABLE       (1u << 0)
 #define MSP_FC_HITL_USE_IMU      (1u << 3)
+#define MSP_FC_HITL_HAS_NEW_GPS_DATA (1u << 4)
 #define MSP_FC_HITL_EXT_BATTERY_VOLTAGE (1u << 5)
 #define MSP_FC_HITL_AIRSPEED     (1u << 6)
 #define MSP_FC_HITL_EXTENDED_FLAGS (1u << 7)
+/* Bit 8 of the extended flags word; never an alias for new GPS data. */
+#define MSP_FC_HITL_GPS_TIMEOUT  (1u << 8)
 /* version+flags, GPS, attitude, accel, gyro, baro and mag (fc_msp.c:3990-4065). */
 #define MSP_FC_SIMULATOR_BASE_SIZE (2 + 24 + 6 + 6 + 6 + 4 + 6)
 #define MSP_FC_SIMULATOR_OSD_SIZE 400u
@@ -559,9 +563,16 @@ __attribute__((weak)) uint32_t mspFcSnapshotActiveBoxes(void)
     return 0;
 }
 
+extern bool navigationIsBlockingArming(void) __attribute__((weak));
+
 __attribute__((weak)) uint32_t mspFcSnapshotArmingFlags(void)
 {
-    return 0;
+    uint32_t flags = 0;
+
+    if (navigationIsBlockingArming != NULL && navigationIsBlockingArming()) {
+        flags |= MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE;
+    }
+    return flags;
 }
 
 __attribute__((weak)) bool mspFcSnapshotAnalog(mspFcAnalog_t *out)
@@ -3331,10 +3342,11 @@ static bool sensorConfigHardwareSupported(const uint8_t *payload)
  * MSP_SIMULATOR (0x201F), iNav fc_msp.c:3941-4060 HITL path.
  *
  * Request: [version u8][flags u8], then when flags carries HITL_ENABLE and
- * the packet is long enough: GPS block (24 B, skipped), attitude (6 B, skipped
- * when HITL_USE_IMU is set), acceleration (3 x int16, 1G = 1000), angular
- * rate (3 x int16, 1 DPS = 16), barometric pressure (uint32 Pa) and
- * magnetometer (3 x int16).  The reply echoes version and flags.
+ * the packet is long enough: GPS block (24 B, injected when FEATURE_GPS and
+ * HITL_HAS_NEW_GPS_DATA), attitude (6 B, skipped when HITL_USE_IMU is set),
+ * acceleration (3 x int16, 1G = 1000), angular rate (3 x int16, 1 DPS = 16),
+ * barometric pressure (uint32 Pa) and magnetometer (3 x int16).  The reply
+ * echoes version and flags.
  */
 static uint16_t readLeU16(const uint8_t *src)
 {
@@ -3526,6 +3538,51 @@ static uint16_t simulatorPayloadSize(uint8_t flags)
     return size;
 }
 
+/*
+ * X-Plane HITL GPS block (INAV-X-Plane-HITL src/msp.h):
+ * fix u8, numSat u8, lat i32, lon i32, altCm i32, speedCms i16,
+ * courseDdeg i16, velNED[3] i16.  iNav fc_msp.c:3996-4030 uses the same
+ * layout for TMSPSimulatorToINAV, so the mapping stays field-for-field.
+ */
+static void hitlInjectGpsBlock(const uint8_t *block)
+{
+    gnssFix_t fix;
+    uint8_t fixType = block[0];
+    int32_t altCm = (int32_t)readLeU32(&block[10]);
+    int64_t altMm = (int64_t)altCm * 10;
+    int32_t courseCdeg = (int32_t)(int16_t)readLeU16(&block[16]) * 10;
+
+    courseCdeg %= 36000;
+    if (courseCdeg < 0) {
+        courseCdeg += 36000;
+    }
+
+    memset(&fix, 0, sizeof(fix));
+    fix.fixType = fixType;
+    fix.satellites = block[1];
+    fix.latE7 = (int32_t)readLeU32(&block[2]);
+    fix.lonE7 = (int32_t)readLeU32(&block[6]);
+    if (altMm > INT32_MAX) {
+        altMm = INT32_MAX;
+    } else if (altMm < INT32_MIN) {
+        altMm = INT32_MIN;
+    }
+    fix.altMm = (int32_t)altMm;
+    fix.speedCms = (int16_t)readLeU16(&block[14]);
+    fix.courseCdeg = courseCdeg;
+    fix.hdop = (fixType == 0U) ? 9999U : 100U;
+    fix.valid = fixType >= 2U;
+    fix.velNE_cms[0] = (int16_t)readLeU16(&block[18]);
+    fix.velNE_cms[1] = (int16_t)readLeU16(&block[20]);
+    fix.velD_cms = (int16_t)readLeU16(&block[22]);
+    fix.validVelNE = fix.valid;
+    fix.validVelD = fix.valid;
+
+    if (gnssInjectFix != NULL) {
+        gnssInjectFix(&fix);
+    }
+}
+
 static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
                            int replySize)
 {
@@ -3570,6 +3627,10 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
          * acceleration therefore always starts 6 bytes later.
          */
         hilSetSimulatorFlags(flags);
+        if ((flags & MSP_FC_HITL_HAS_NEW_GPS_DATA) != 0 &&
+            feature(FEATURE_GPS) && (uint32_t)2u + 24u <= size) {
+            hitlInjectGpsBlock(&p[2]);
+        }
         offset = 2 + 24;
         if ((flags & MSP_FC_HITL_USE_IMU) == 0 &&
             (uint32_t)offset + 6u <= size) {

@@ -382,6 +382,88 @@ void test_timeout_invalidates_after_two_seconds(void)
     TEST_ASSERT_EQUAL_INT32(481173000, fix.latE7);
 }
 
+void test_inject_fix_publishes_valid_fix(void)
+{
+    gnssFix_t seed;
+    gnssFix_t fix;
+
+    memset(&seed, 0, sizeof(seed));
+    seed.latE7 = 481173000;
+    seed.lonE7 = 115166667;
+    seed.altMm = 545400;
+    seed.speedCms = 1234;
+    seed.courseCdeg = 9050;
+    seed.fixType = 3U;
+    seed.satellites = 10U;
+    seed.hdop = 100U;
+    seed.valid = true;
+    seed.velNE_cms[0] = 100;
+    seed.velNE_cms[1] = -200;
+    seed.velD_cms = 50;
+    seed.validVelNE = true;
+    seed.validVelD = true;
+
+    fakeClockSetMs(1500U);
+    gnssInjectFix(&seed);
+
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_TRUE(fix.valid);
+    TEST_ASSERT_EQUAL_INT32(seed.latE7, fix.latE7);
+    TEST_ASSERT_EQUAL_INT32(seed.lonE7, fix.lonE7);
+    TEST_ASSERT_EQUAL_INT32(seed.altMm, fix.altMm);
+    TEST_ASSERT_EQUAL_INT32(seed.speedCms, fix.speedCms);
+    TEST_ASSERT_EQUAL_INT32(seed.courseCdeg, fix.courseCdeg);
+    TEST_ASSERT_EQUAL_UINT8(seed.fixType, fix.fixType);
+    TEST_ASSERT_EQUAL_UINT8(seed.satellites, fix.satellites);
+    TEST_ASSERT_EQUAL_UINT16(seed.hdop, fix.hdop);
+    TEST_ASSERT_EQUAL_INT32(seed.velNE_cms[0], fix.velNE_cms[0]);
+    TEST_ASSERT_EQUAL_INT32(seed.velNE_cms[1], fix.velNE_cms[1]);
+    TEST_ASSERT_EQUAL_INT32(seed.velD_cms, fix.velD_cms);
+    TEST_ASSERT_TRUE(fix.validVelNE);
+    TEST_ASSERT_TRUE(fix.validVelD);
+    TEST_ASSERT_EQUAL_UINT32(1500U, fix.timestampMs);
+}
+
+void test_inject_invalid_fix_is_not_valid(void)
+{
+    gnssFix_t seed;
+    gnssFix_t fix;
+
+    memset(&seed, 0, sizeof(seed));
+    seed.latE7 = 481173000;
+    seed.lonE7 = 115166667;
+    seed.fixType = 0U;
+    seed.hdop = 9999U;
+    seed.valid = false;
+
+    gnssInjectFix(&seed);
+
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_FALSE(fix.valid);
+    TEST_ASSERT_EQUAL_UINT8(0U, fix.fixType);
+}
+
+void test_injected_fix_uses_the_same_age_timeout(void)
+{
+    gnssFix_t seed;
+    gnssFix_t fix;
+
+    memset(&seed, 0, sizeof(seed));
+    seed.latE7 = 481173000;
+    seed.fixType = 3U;
+    seed.valid = true;
+
+    fakeClockSetMs(3000U);
+    gnssInjectFix(&seed);
+    fakeClockSetMs(5000U);
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_TRUE(fix.valid);
+    fakeClockSetMs(5001U);
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_FALSE(fix.valid);
+    TEST_ASSERT_EQUAL_INT32(481173000, fix.latE7);
+}
+
 void test_multi_sentence_state_is_merged(void)
 {
     gnssFix_t fix;
@@ -493,6 +575,9 @@ int main(void)
     RUN_TEST(test_no_fix_keeps_position_and_reports_invalid);
     RUN_TEST(test_rmc_void_clears_fix);
     RUN_TEST(test_timeout_invalidates_after_two_seconds);
+    RUN_TEST(test_inject_fix_publishes_valid_fix);
+    RUN_TEST(test_inject_invalid_fix_is_not_valid);
+    RUN_TEST(test_injected_fix_uses_the_same_age_timeout);
     RUN_TEST(test_multi_sentence_state_is_merged);
     RUN_TEST(test_latitude_above_ninety_is_rejected);
     RUN_TEST(test_longitude_above_one_eighty_is_rejected);

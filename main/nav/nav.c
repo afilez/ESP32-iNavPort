@@ -8,10 +8,12 @@
 #include "nav/nav.h"
 
 #include "config/param.h"
+#include "fc/rc_modes.h"
 #include "nav/alt_hold.h"
 #include "nav/fw_altitude.h"
 #include "nav/fw_position.h"
 #include "nav/wind_estimator.h"
+#include "rc/failsafe.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -22,6 +24,21 @@
 
 #pragma weak windEstimatorValid
 #pragma weak windEstimatorHorizontalSpeed
+
+/*
+ * Reduced host targets link N5 without the RC-mode table, the failsafe
+ * configuration or the receiver service.  Every access below is guarded so the
+ * navigation library still links there; the firmware always provides all
+ * three.
+ */
+extern failsafeConfig_t s_failsafeConfig __attribute__((weak));
+extern modeActivationCondition_t
+    modeActivationConditions[MAX_MODE_ACTIVATION_CONDITION_COUNT]
+        __attribute__((weak));
+extern uint16_t rxGetChannelValue(uint8_t channel) __attribute__((weak));
+
+/* iNav rc_controls.h:95 YAW_HI; project criterion is the same stick window. */
+#define NAV_YAW_HIGH_US 1750u
 
 #define NAV_CDEG_PER_REV      36000L
 #define NAV_CDEG_HALF_REV     18000L
@@ -452,6 +469,75 @@ bool navInit(void)
     fwAutolandReset();
     s_initialized = true;
     waypointInit();
+    return true;
+}
+
+static bool navBoxConfigured(boxId_e box)
+{
+    uint8_t index;
+
+    if (modeActivationConditions == NULL) {
+        return false;
+    }
+    for (index = 0; index < MAX_MODE_ACTIVATION_CONDITION_COUNT; index++) {
+        if (modeActivationConditions[index].modeId == box &&
+            IS_RANGE_USABLE(&modeActivationConditions[index].range)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool navUsesNavigationModes(void)
+{
+    return navBoxConfigured(BOXNAVRTH) || navBoxConfigured(BOXNAVWP) ||
+           navBoxConfigured(BOXNAVPOSHOLD) || navBoxConfigured(BOXNAVALTHOLD);
+}
+
+static bool navFailsafeMayRequireNavigationMode(void)
+{
+    if (&s_failsafeConfig == NULL) {
+        return false;
+    }
+    return s_failsafeConfig.failsafe_procedure == FAILSAFE_PROCEDURE_RTH ||
+           s_failsafeConfig.failsafe_min_distance_procedure ==
+               FAILSAFE_PROCEDURE_RTH;
+}
+
+/* iNav navigation.c:4457-4460. */
+bool navigationPositionEstimateIsHealthy(void)
+{
+    gnssFix_t fix;
+    const position_t *pos = positionGet();
+    int32_t latE7;
+    int32_t lonE7;
+
+    if (!gnssGetFix(&fix) || !fix.valid) {
+        return false;
+    }
+    if (pos == NULL || !pos->valid) {
+        return false;
+    }
+    return positionGetOrigin(&latE7, &lonE7);
+}
+
+/*
+ * iNav navigation.c:4462-4481.  This project has no
+ * nav_extra_arming_safety parameter, so the iNav default ALLOW_BYPASS applies:
+ * holding yaw high bypasses the check (settings.yaml:2688-2692).
+ */
+bool navigationIsBlockingArming(void)
+{
+    if (!navUsesNavigationModes() && !navFailsafeMayRequireNavigationMode()) {
+        return false;
+    }
+    if (navigationPositionEstimateIsHealthy()) {
+        return false;
+    }
+    if (rxGetChannelValue != NULL &&
+        rxGetChannelValue(3) > NAV_YAW_HIGH_US) {
+        return false;
+    }
     return true;
 }
 

@@ -59,10 +59,139 @@ review. Each would have broken a live path.
 | OPEN-021 | Logic-condition STATUS lacks latch and CLI gating | iNav freezes a latched condition (`LOGIC_CONDITION_FLAG_LATCH`, `logic_condition.c:526`, `:542-543`) and forces all values to 0 while the CLI is active. The project has no `latch` handling under `main/fc` and no CLI gate, so 0x2026 reports different status bits for latched conditions and during console sessions. |
 | OPEN-022 | `MSP_SET_LED_STRIP_CONFIG` derived length floor | After a slot change the project recomputes `ledstrip_length` with `count == 0 ? 1 : count` (`main/led/led_config.c:85`) and a 1..128 range (`param_defaults.c:299`); iNav's `updateLedCount()` can return 0 and additionally rebuilds grid/orientation/ring state. Clearing the first slot therefore leaves a length of 1 instead of 0. |
 | OPEN-023 | Multiple motor-mix profiles | Deferred feature, not an implementation error. iNav's 0x1005 second segment carries the next mixer profile's motor rules; this firmware stores one motor profile (`motorProfile`, PG 4). Revisit when multi-profile motor mixers are adopted. |
-| OPEN-024 | OSD attitude scaling | ROLL/PITCH are displayed 10x too large. The Configurator shows ROLL 0.6 deg while the OSD shows 6; the artificial-horizon pitch/roll is also 10x. Status: open, no fix. |
-| OPEN-025 | OSD heading/compass | The OSD has no heading/compass rendering. Status: open, no fix. |
-| OPEN-026 | IBUS telemetry in the bridge | The IBUS telemetry implemented inside the bridge conflicts with iNav's native implementation; it cannot transmit the FC's other telemetry values. Status: open, no fix. |
-| OPEN-027 | Fixed-wing navigation | Non-functional. Launch assist ("抛飞辅助") does not enter automatic launch; RTH does not work; failsafe RTH does not work; selecting FAILSAFE mode only shows FAILSAFE in the OSD when throttle is minimum/disarmed, and it only displays, never executes RTH; the launch-assist flow differs from iNav (no OSD prompt on entry, wrong unlock response/throttle behaviour, and 4G acceleration does not enter auto-launch). Status: open, root cause not fixed. |
+| OPEN-024 | OSD attitude scaling | ROLL/PITCH were displayed 10x too large (Configurator ROLL 0.6 deg vs OSD 6), and the artificial-horizon pitch/roll were also 10x. Status: **Fixed (host-tested, 2026-11-08)** — OSD roll/pitch and AHI now use centidegrees; roll/pitch display one decimal; `test_osd` covers `0.6` not `6`. AHI visual validation on the HIL/OSD display is still pending. |
+| OPEN-025 | OSD heading/compass | The OSD had no heading/compass rendering. Status: **Fixed for the board's enabled heading graph (host-tested, 2026-11-08)** — numeric heading uses centidegrees; `OSD_HEADING_GRAPH` implements the iNav `osd_grid.c:197-240` window with `0xC8..0xCD` symbols and invalid-pattern fallback. Board readback on `/dev/ttyACM0`: `layout_count=4`, `item_count=159`, layout 0 item 24 `raw=0x008C visible=false`, item 34 `raw=0x208A visible=true`; layouts 1..3 empty. HIL/visual OSD validation is pending. |
+| OPEN-026 | IBUS telemetry in the bridge | The IBUS telemetry implemented inside the bridge conflicts with iNav's native implementation; it cannot transmit the FC's other telemetry values. Status: **Partially fixed (host-tested, 2026-11-08)** — 16-address iNav default type table, 2/4-byte responses, runtime `ibusTelemetryProcess()` call, address 2 temperature, address 15 `SPE` GNSS ground speed. No real IBUS receiver/ESC hardware validation yet. |
+| OPEN-027 | Fixed-wing navigation | Non-functional. Launch assist ("抛飞辅助") does not enter automatic launch; RTH does not work; failsafe RTH does not work; selecting FAILSAFE mode only shows FAILSAFE in the OSD when throttle is minimum/disarmed, and it only displays, never executes RTH; the launch-assist flow differs from iNav (no OSD prompt on entry, wrong unlock response/throttle behaviour, and 4G acceleration does not enter auto-launch). Status: **Partially fixed (host/build-tested, 2026-11-08)** — launch now selects NAV while launch owns the output; `navigationIsBlockingArming()`/`ARMING_DISABLED_NAVIGATION_UNSAFE`/yaw-high bypass added; confirmed failsafe RTH keeps NAV output and AUTO_LANDING still overrides. 2026-11-08 X-Plane HIL >1 h: HIL navigation health no longer blocked, launch assist effective, RTH effective, attitude loop normal, no false HIL timeout. Real flight and real GNSS hardware still pending. Still `UNKNOWN`: post-arm GNSS loss with both position and attitude invalid cannot produce a valid NAV setpoint in the current state machine. |
+
+### OPEN-026 — IBUS feasibility correction (2026-11-08)
+
+The earlier statement that IBUS cannot be made to behave like iNav is withdrawn.
+The protocol, UART and memory budgets do not prevent it. The current tree simply
+does not contain the iNav-shaped telemetry layer.
+
+Pre-fix implementation gaps (2026-11-08):
+The current tree has the 16-address table, 2/4-byte responses and the runtime call; the bullets below are the pre-fix analysis.
+
+- `FC_C6_GY87` defines only `TARGET_RC_SOURCE_CRSF`; therefore
+  `main/bridge/ibus_telemetry.c` compiles its empty branch on this target.
+- `ibusTelemetryProcess()` has no caller in `main/fc_main.c`.
+- `main/protocol/ibus/ibus_slave.c` serves only addresses 1 and 2. Address 2 was
+  previously misused for airspeed; iNav uses address 2 for temperature. iNav's
+  default address 15 row is `SPE` (GNSS ground speed km/h), not a pitot airspeed
+  row; pitot airspeed is not in the default iNav IBUS address table.
+- `main/protocol/ibus/ibus_protocol.c` is a second, dead sensor path with only
+  address 1.
+- There is no `ibusTelemetryType`/address-type table and no 4-byte measurement
+  response path.
+- Only voltage and airspeed are populated.
+
+Feasible iNav-shaped implementation:
+
+- one receiver/telemetry slave with the 16-entry address/type/value table;
+- runtime `FUNCTION_TELEMETRY_IBUS` binding, not `TARGET_RC_SOURCE_IBUS`;
+- call the telemetry refresh from the scheduler/telemetry slot;
+- source values from attitude, position, battery, GNSS, armed state and flight mode;
+- extend the response path to support 4-byte measurements;
+- retire or remove the duplicate `ibus_protocol.c` sensor path.
+
+Remaining limits are data availability, not protocol capability. Values with no
+sensor source must be reported invalid/zero exactly as iNav does. Memory and UART
+bandwidth are not blockers. No hardware change is required.
+
+Reference: iNav `src/main/telemetry/ibus_shared.c:74-90` defines the full address
+table; `src/main/telemetry/ibus.c:185-240` selects the address/type map at
+runtime. Project facts: `main/protocol/ibus/ibus_slave.c:141-175`,
+`main/bridge/ibus_telemetry.c:32-67`, `main/targets/FC_C6_GY87.h:38`.
+
+### OPEN-027 — Failsafe RTH arming-gate correction (2026-11-08)
+
+The earlier P0 note "when GNSS is absent, retain a safe fallback" is self-invented
+and is withdrawn.
+
+iNav does not wait for an in-flight RTH failure. It blocks arming before flight:
+
+- `navigationIsBlockingArming()` evaluates
+  `(isUsingNavigationModes() || failsafeMayRequireNavigationMode()) &&
+  !navigationPositionEstimateIsHealthy()`.
+- `failsafeMayRequireNavigationMode()` is true when `failsafe_procedure` or
+  `failsafe_min_distance_procedure` is RTH.
+- `navigationPositionEstimateIsHealthy()` requires `estPosStatus >= EST_USABLE`,
+  `estAltStatus >= EST_USABLE` and `GPS_FIX_HOME`.
+- `fc_core.c` then sets `ARMING_DISABLED_NAVIGATION_UNSAFE`.
+- `nav_extra_arming_safety` controls the optional bypass. iNav's default is
+  `ALLOW_BYPASS` (yaw-high bypass); `ON` disables bypass. Without the bypass
+  input, arming is blocked.
+
+If sensors are lost after arming, the existing iNav RTH state machine switches
+to emergency landing when heading/altitude/home are missing or when
+`checkForPositionSensorTimeout()` fires. That is iNav's existing RTH state
+behaviour, not a new project fallback.
+
+Pre-fix implementation gaps (2026-11-08):
+The current tree has the arming gate, ARMING_DISABLED_NAVIGATION_UNSAFE, launch NAV ownership and confirmed failsafe RTH; the bullets below are the pre-fix analysis and the remaining UNKNOWN subcase is recorded in the OPEN-027 row.
+
+- no `navigationIsBlockingArming()`, `navigationPositionEstimateIsHealthy()` or
+  `failsafeMayRequireNavigationMode()`;
+- no `ARMING_DISABLED_NAVIGATION_UNSAFE` arming flag;
+- no `nav_extra_arming_safety` parameter or bypass state;
+- no `nav_position_timeout` / position-sensor timeout equivalent;
+- `fcNavSolutionValid()` only selects output mode; it is not an arming gate;
+- `navFault` is always `false` in `controlSlot()`.
+
+Required correction: implement the iNav pre-arm navigation-health gate first.
+Do not add a self-designed "no GNSS safe fallback". The in-flight emergency
+landing path must also follow iNav's existing RTH state transitions, not a new
+invented policy.
+
+Reference: iNav `src/main/navigation/navigation.c:4457-4481`,
+`src/main/fc/fc_core.c:264-269`, `src/main/flight/failsafe.c:191-195`,
+`src/main/fc/settings.yaml:2688-2692`.
+Project evidence: `main/fc_main.c:640-658`, `main/fc_main.c:707`,
+`main/protocol/msp/msp_fc.c:519-532`.
+
+### HIL GPS and MSP airspeed correction (2026-11-08)
+
+Symptom: HIL with RTH/WP configured still blocks arming; X-Plane GPS did not reach the navigation health check. MSP airspeed bridge could stay stale when the passive stream arrived on a non-first/changed MSP port.
+Reference behavior: iNav fc_msp.c:3996-4030 parses the HITL GPS block; MSP serial dispatches sensor messages on every FUNCTION_MSP port; the bridge must not own a fixed sensor port.
+Current implementation: HIL GPS is parsed and injected via gnssInjectFix(); mspSerialProcess() accepts the passive airspeed stream on any FUNCTION_MSP port; fcBridgeProcess() refreshes bridgeMspToCrsfProcess() unconditionally once per control cycle.
+Evidence: host tests 85/85; focused tests named above; firmware build 0x8e600; synthetic board HIL GPS validated (`MSP_RAW_GPS` fix=3, satellites=11); bench hardware: UART2 and LP both MSP; Configurator on LP; RX-only airspeed sensor on the other MSP port; both normal; X-Plane 12 HIL >1 h on 2026-11-08: navigation health no longer falsely blocks, launch assist effective, RTH effective, attitude closed loop normal, continuous run without a false HIL timeout.
+Gap: none in the host path, MSP airspeed hardware path, or X-Plane 12 HIL path; real GNSS hardware and real flight remain.
+Verification required: real GNSS hardware and real flight. (MSP airspeed hardware capture and X-Plane 12 HIL are done.)
+
+### Verification evidence (2026-11-08)
+
+- host `ctest`: **85/85 passed**;
+- focused: `test_osd`, `test_rx_ibus`, `test_nav`, `test_rc_output`,
+  `test_control`, `test_failsafe` passed;
+- added coverage: `test_nmea` (`gnssInjectFix`), `test_msp_fc` (HIL GPS block
+  parse), `test_msp_serial` (non-first/shared MSP port) and
+  `test_fc_bridge_airspeed` passed;
+- firmware build: `idf.py -D SDKCONFIG=sdkconfig.fc_c6_gy87 build` success,
+  `sensor_converter.bin` `0x8e600`, 44% free after the airspeed/HIL changes;
+- flashed at the time of this evidence: the latest image was flashed to
+  `/dev/ttyACM0` over ESP32-C6FH4 USB-Serial/JTAG; the app, bootloader and
+  partition-table hashes were verified after the write;
+- board startup readback: `MSP_API_VERSION` `0x0002`, `MSP_FC_VARIANT`
+  `"INAV"`, `MSP_FC_VERSION` `8.0.0`;
+- synthetic HIL GPS: a `MSP_SIMULATOR` v2 frame carrying
+  `HITL_HAS_NEW_GPS_DATA` was sent to `/dev/ttyACM0`; immediately after,
+  `MSP_RAW_GPS` returned `fix=3`, `satellites=11` and the injected
+  latitude/longitude, validating the HIL GPS parse -> `gnssInjectFix()` ->
+  `gnssGetFix()` path on the board without a real X-Plane session;
+- hardware: UART2 and LP UART both MSP; Configurator on LP; RX-only MSP
+  airspeed sensor on the other MSP port; both normal (2026-11-08).
+  `TEST_EVIDENCE`: live `MSP2_COMMON_SERIAL_CONFIG` readback gives UART2
+  (row id=1) mask `0x00000001` MSP and LP UART (row id=2) mask `0x00000001`
+  MSP. `USER_FACT`: Configurator is connected through the LP UART; the MSP
+  airspeed sensor is wired RX-only on the other MSP port; both work normally.
+  This does not validate a real X-Plane 12 session or GNSS hardware.
+- X-Plane 12 HIL: **>1 h continuous** on 2026-11-08; navigation health no
+  longer falsely blocked; launch assist effective; RTH effective; attitude
+  closed loop normal; no false HIL timeout or HIL interruption.
+- not committed;
+- board readback command used: `tools/msp_probe/msp_probe.py` against
+  `/dev/ttyACM0`.
 
 ## Alignment debt — software model choices, not hardware limits
 

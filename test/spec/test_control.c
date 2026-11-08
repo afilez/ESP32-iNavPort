@@ -138,6 +138,28 @@ static void armManual(rcChannels_t *channels,
     processControl(channels, NULL, verdict, CONTROL_DT_US);
 }
 
+static void enterConfirmedFailsafe(uint8_t procedure,
+                                   failsafeVerdict_t *verdict)
+{
+    uint32_t now = fakeClockNowMs();
+    rcChannels_t lost;
+
+    memset(&lost, 0, sizeof(lost));
+    lost.count = RC_CHANNEL_COUNT;
+    lost.valid = false;
+    lost.lastUpdateMs = now;
+
+    failsafeInit();
+    s_failsafeConfig.failsafe_delay = 1;
+    s_failsafeConfig.failsafe_procedure = procedure;
+    s_failsafeConfig.failsafe_min_distance_procedure =
+        FAILSAFE_PROCEDURE_DROP_IT;
+
+    *verdict = failsafeUpdate(&lost, now, true, now, false);
+    *verdict = failsafeUpdate(&lost, now + FAILSAFE_CONFIRM_MS + 1u, true, now,
+                              false);
+}
+
 static void assertFailsafePulses(void)
 {
     for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
@@ -192,6 +214,10 @@ void setUp(void)
 
 void tearDown(void)
 {
+    failsafeInit();
+    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_AUTO_LANDING;
+    s_failsafeConfig.failsafe_min_distance_procedure =
+        FAILSAFE_PROCEDURE_AUTO_LANDING;
 }
 
 /* MANUAL hands the RC channels to the output layer with ctl == NULL. */
@@ -853,6 +879,63 @@ static void test_failsafe_overrides_nav(void)
     verdict.state = FAILSAFE_STATE_FAILSAFE;
     controlSetNavSetpoint(&nav);
     processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertFailsafePulses();
+    TEST_ASSERT_EQUAL_INT(OUTPUT_MODE_NAV, controlGetMode());
+}
+
+/* A confirmed RTH failsafe keeps the NAV setpoint in charge of the loop. */
+static void test_rth_failsafe_keeps_nav_output(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+    attitudeSnapshot_t attitude;
+    controlSetpoint_t nav = makeNavSetpoint((q16_t)(30L << 16), 0, 0, 0);
+
+    makeChannels(&channels, 1000, 1000);
+    makeInactiveVerdict(&verdict);
+    makeLevelAttitude(&attitude);
+    armManual(&channels, &verdict);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+
+    enterConfirmedFailsafe(FAILSAFE_PROCEDURE_RTH, &verdict);
+    channels.valid = false;
+    controlSetMode(OUTPUT_MODE_NAV);
+
+    for (int i = 0; i < 200; i++) {
+        controlSetNavSetpoint(&nav);
+        processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+    }
+
+    TEST_ASSERT_EQUAL_INT(OUTPUT_MODE_NAV, controlGetMode());
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_TRUE(pulseUs(FC_ROLL_INDEX) > FC_FAILSAFE_US);
+    TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US, pulseUs(FC_PITCH_INDEX));
+}
+
+/* AUTO_LANDING keeps the manual/failsafe override even with a NAV setpoint. */
+static void test_autolanding_failsafe_overrides_nav(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+    attitudeSnapshot_t attitude;
+    controlSetpoint_t nav = makeNavSetpoint((q16_t)(30L << 16), 0, 0,
+                                            (q15_t)16384);
+
+    makeChannels(&channels, 2000, 1600);
+    makeInactiveVerdict(&verdict);
+    makeLevelAttitude(&attitude);
+    armManual(&channels, &verdict);
+
+    enterConfirmedFailsafe(FAILSAFE_PROCEDURE_AUTO_LANDING, &verdict);
+    channels.valid = false;
+    controlSetMode(OUTPUT_MODE_NAV);
+
+    for (int i = 0; i < 20; i++) {
+        controlSetNavSetpoint(&nav);
+        processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+    }
 
     TEST_ASSERT_FALSE(rcOutputIsArmed());
     assertFailsafePulses();
@@ -1760,6 +1843,8 @@ int main(void)
     RUN_TEST(test_stale_nav_setpoint_falls_back_to_manual);
     RUN_TEST(test_invalid_nav_setpoint_falls_back_to_manual);
     RUN_TEST(test_failsafe_overrides_nav);
+    RUN_TEST(test_rth_failsafe_keeps_nav_output);
+    RUN_TEST(test_autolanding_failsafe_overrides_nav);
     RUN_TEST(test_stab_rate_comes_from_gyro);
     RUN_TEST(test_stale_imu_falls_back_to_manual);
     RUN_TEST(test_hil_imu_25ms_stays_fresh);

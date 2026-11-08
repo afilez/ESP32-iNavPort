@@ -9,8 +9,9 @@
  *     parsed because the shared rcChannels_t has only 16 slots.
  *   - 4-byte telemetry request: 0x04, cmd|addr, checksum LE.  Discovery is
  *     echoed, sensor type returns the type and size, measurement returns the
- *     stored value.  Only the configured voltage and airspeed addresses are
- *     served.
+ *     stored value.  Addresses 0..15 are served from the iNav 8.0 default
+ *     table (src/main/telemetry/ibus_shared.c:74-91); every row can carry a
+ *     2- or 4-byte measurement.
  * Responses are written immediately and non-blocking, with no fixed
  * turnaround delay.
  *
@@ -34,19 +35,33 @@
 #ifndef TARGET_IBUS_SLAVE_PORT
 #define TARGET_IBUS_SLAVE_PORT 0
 #endif
-#ifndef TARGET_IBUS_SLAVE_VOLTAGE_ADDR
-#define TARGET_IBUS_SLAVE_VOLTAGE_ADDR 1
-#endif
-#ifndef TARGET_IBUS_SLAVE_AIRSPEED_ADDR
-#define TARGET_IBUS_SLAVE_AIRSPEED_ADDR 2
-#endif
 
 #define IBUS_SLAVE_SERVO_HEADER   0x40
 #define IBUS_SLAVE_DIRECT_CHANNELS 14
-#define IBUS_SLAVE_TYPE_VOLTAGE   0x03
-#define IBUS_SLAVE_TYPE_AIRSPEED  IBUS_TYPE_SPE
-#define IBUS_SLAVE_VOLTAGE_INVALID 0x8000
-#define IBUS_SLAVE_AIRSPEED_INVALID 0
+
+/*
+ * iNav 8.0 src/main/telemetry/ibus_shared.c:74-91 default type rows.  Address
+ * 0 is the receiver's internal voltage, address 1 external voltage, address 2
+ * temperature, address 15 GPS speed; the rest keep iNav's exact assignment.
+ */
+static const uint8_t kDefaultTypes[IBUS_SLAVE_ADDRESS_COUNT] = {
+    IBUS_SLAVE_TYPE_INTERNAL_VOLTAGE, /* 0 */
+    IBUS_SLAVE_TYPE_EXTERNAL_VOLTAGE, /* 1 */
+    IBUS_SLAVE_TYPE_TEMPERATURE,      /* 2 */
+    IBUS_SLAVE_TYPE_RPM,              /* 3 */
+    IBUS_SLAVE_TYPE_RPM,              /* 4 */
+    IBUS_SLAVE_TYPE_EXTERNAL_VOLTAGE, /* 5 */
+    IBUS_SLAVE_TYPE_EXTERNAL_VOLTAGE, /* 6 */
+    IBUS_SLAVE_TYPE_RPM,              /* 7 */
+    IBUS_SLAVE_TYPE_RPM,              /* 8 */
+    IBUS_SLAVE_TYPE_RPM,              /* 9 */
+    IBUS_SLAVE_TYPE_RPM,              /* 10 */
+    IBUS_SLAVE_TYPE_RPM,              /* 11 */
+    IBUS_SLAVE_TYPE_RPM,              /* 12 */
+    IBUS_SLAVE_TYPE_EXTERNAL_VOLTAGE, /* 13 */
+    IBUS_SLAVE_TYPE_EXTERNAL_VOLTAGE, /* 14 */
+    IBUS_SLAVE_TYPE_RPM,              /* 15 */
+};
 
 volatile uint32_t ibusSlaveByteCount;
 volatile uint32_t ibusSlaveServoCount;
@@ -104,14 +119,13 @@ static void storeServoFrame(ibusSlaveState_t *state, const uint8_t *buf)
     ibusSlaveServoCount++;
 }
 
-static void sendTypeResponse(ibusSlaveState_t *state, uint8_t addr,
-                             uint8_t type)
+static void sendTypeResponse(ibusSlaveState_t *state, uint8_t addr)
 {
     uint8_t frame[IBUS_SLAVE_RESPONSE_LEN] = {
         IBUS_SLAVE_RESPONSE_LEN,
         (uint8_t)(IBUS_SENSOR_TYPE | addr),
-        type,
-        2,
+        state->types[addr],
+        state->sizes[addr],
         0,
         0,
     };
@@ -121,14 +135,33 @@ static void sendTypeResponse(ibusSlaveState_t *state, uint8_t addr,
     sendFrame(state, frame, (uint8_t)sizeof(frame));
 }
 
-static void sendMeasurementResponse(ibusSlaveState_t *state, uint8_t addr,
-                                    uint16_t value)
+static void sendMeasurementResponse(ibusSlaveState_t *state, uint8_t addr)
 {
+    uint32_t value = state->measurements[addr];
+
+    if (state->sizes[addr] == 4) {
+        uint8_t frame[IBUS_SLAVE_RESPONSE4_LEN] = {
+            IBUS_SLAVE_RESPONSE4_LEN,
+            (uint8_t)(IBUS_MEASUREMENT | addr),
+            (uint8_t)(value & 0xFF),
+            (uint8_t)((value >> 8) & 0xFF),
+            (uint8_t)((value >> 16) & 0xFF),
+            (uint8_t)((value >> 24) & 0xFF),
+            0,
+            0,
+        };
+        uint16_t chk = ibusChecksum(frame, 6);
+        frame[6] = (uint8_t)(chk & 0xFF);
+        frame[7] = (uint8_t)(chk >> 8);
+        sendFrame(state, frame, (uint8_t)sizeof(frame));
+        return;
+    }
+
     uint8_t frame[IBUS_SLAVE_RESPONSE_LEN] = {
         IBUS_SLAVE_RESPONSE_LEN,
         (uint8_t)(IBUS_MEASUREMENT | addr),
         (uint8_t)(value & 0xFF),
-        (uint8_t)(value >> 8),
+        (uint8_t)((value >> 8) & 0xFF),
         0,
         0,
     };
@@ -144,10 +177,8 @@ static void handleRequest(ibusSlaveState_t *state, const uint8_t *req)
     uint8_t addr = req[1] & 0x0F;
     state->requestCount++;
     ibusSlaveRequestCount++;
-    bool voltage = (addr == TARGET_IBUS_SLAVE_VOLTAGE_ADDR);
-    bool airspeed = (addr == TARGET_IBUS_SLAVE_AIRSPEED_ADDR);
 
-    if (!voltage && !airspeed) {
+    if (addr >= IBUS_SLAVE_ADDRESS_COUNT) {
         return;
     }
 
@@ -157,21 +188,12 @@ static void handleRequest(ibusSlaveState_t *state, const uint8_t *req)
     }
 
     if (command == IBUS_SENSOR_TYPE) {
-        sendTypeResponse(state, addr, voltage ? IBUS_SLAVE_TYPE_VOLTAGE
-                                              : IBUS_SLAVE_TYPE_AIRSPEED);
+        sendTypeResponse(state, addr);
         return;
     }
 
     if (command == IBUS_MEASUREMENT) {
-        uint16_t value;
-        if (voltage) {
-            value = state->voltageValid ? state->voltage01V
-                                        : IBUS_SLAVE_VOLTAGE_INVALID;
-        } else {
-            value = state->airspeedValid ? state->airspeedKmh
-                                         : IBUS_SLAVE_AIRSPEED_INVALID;
-        }
-        sendMeasurementResponse(state, addr, value);
+        sendMeasurementResponse(state, addr);
     }
 }
 
@@ -269,10 +291,10 @@ bool ibusSlaveInitState(ibusSlaveState_t *state, uint8_t identifier)
     }
     memset(state, 0, sizeof(*state));
     state->identifier = identifier;
-    state->voltage01V = IBUS_SLAVE_VOLTAGE_INVALID;
-    state->voltageValid = false;
-    state->airspeedKmh = IBUS_SLAVE_AIRSPEED_INVALID;
-    state->airspeedValid = false;
+    for (uint8_t addr = 0; addr < IBUS_SLAVE_ADDRESS_COUNT; addr++) {
+        state->types[addr] = kDefaultTypes[addr];
+        state->sizes[addr] = 2;
+    }
     return true;
 }
 
@@ -301,17 +323,36 @@ const ibusSlaveChannels_t *ibusSlaveGetChannelsState(
     return state != NULL ? &state->channels : NULL;
 }
 
+void ibusSlaveSetMeasurementState(ibusSlaveState_t *state, uint8_t address,
+                                  uint32_t value)
+{
+    if (state == NULL || address >= IBUS_SLAVE_ADDRESS_COUNT) {
+        return;
+    }
+    state->measurements[address] = value;
+}
+
+void ibusSlaveSetAddressTypeState(ibusSlaveState_t *state, uint8_t address,
+                                  uint8_t type, uint8_t size)
+{
+    if (state == NULL || address >= IBUS_SLAVE_ADDRESS_COUNT) {
+        return;
+    }
+    if (size != 2 && size != 4) {
+        return;
+    }
+    state->types[address] = type;
+    state->sizes[address] = size;
+}
+
 void ibusSlaveSetMeasurementsState(ibusSlaveState_t *state,
                                    uint16_t voltage01V, bool voltageValid,
                                    uint16_t airspeedKmh, bool airspeedValid)
 {
-    if (state == NULL) {
-        return;
-    }
-    state->voltage01V = voltage01V;
-    state->voltageValid = voltageValid;
-    state->airspeedKmh = airspeedKmh;
-    state->airspeedValid = airspeedValid;
+    (void)airspeedKmh;
+    (void)airspeedValid;
+    ibusSlaveSetMeasurementState(state, 1,
+                                 voltageValid ? (uint32_t)voltage01V : 0u);
 }
 
 ibusSlaveState_t *ibusSlaveDefaultState(void)
@@ -343,6 +384,16 @@ void ibusSlaveProcess(void)
 const ibusSlaveChannels_t *ibusSlaveGetChannels(void)
 {
     return ibusSlaveGetChannelsState(ibusSlaveDefaultState());
+}
+
+void ibusSlaveSetMeasurement(uint8_t address, uint32_t value)
+{
+    ibusSlaveSetMeasurementState(ibusSlaveDefaultState(), address, value);
+}
+
+void ibusSlaveSetAddressType(uint8_t address, uint8_t type, uint8_t size)
+{
+    ibusSlaveSetAddressTypeState(ibusSlaveDefaultState(), address, type, size);
 }
 
 void ibusSlaveSetMeasurements(uint16_t voltage01V, bool voltageValid,

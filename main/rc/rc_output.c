@@ -32,6 +32,9 @@ extern void sbusOutputSetChannel(uint8_t channel, uint16_t pulseUs)
     __attribute__((weak));
 extern void sbusOutputSetFailsafe(bool failsafe) __attribute__((weak));
 
+/* N5 links its arming-health gate only in builds that include navigation. */
+extern bool navigationIsBlockingArming(void) __attribute__((weak));
+
 #define RC_OUTPUT_MIN_VALID_US  800u
 #define RC_OUTPUT_MAX_VALID_US  2200u
 #define RC_OUTPUT_STICK_HALF_US 500u
@@ -458,6 +461,18 @@ static bool rcOutputLinkValid(const rcChannels_t *rc)
     return true;
 }
 
+/*
+ * A confirmed RTH failsafe replaces the RC link with navigation.  The request
+ * stays rcLost, so the normal link gate would reject the frame and write the
+ * failsafe pulses; iNav instead lets the navigation FSM own the aircraft
+ * (flight/failsafe.c:460-495).  Only a valid NAV setpoint unlocks this path.
+ */
+static bool rcOutputFailsafeNavigation(outputMode_t mode, bool setpointValid)
+{
+    return mode == OUTPUT_MODE_NAV && setpointValid && s_requestLatched &&
+           s_request.rcLost && failsafeNavigationActive();
+}
+
 static uint16_t rcOutputMotorZeroUs(void)
 {
     int32_t value = 0;
@@ -572,6 +587,7 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
 {
     uint16_t pulses[RC_OUTPUT_MAX_OUTPUTS];
     bool setpointValid;
+    bool navFailsafe;
     bool armActive;
 
     if (!s_initialized) {
@@ -589,7 +605,9 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
         setpointValid = ctl != NULL && ctl->valid;
     }
 
-    if (!rcOutputLinkValid(rc) || !setpointValid) {
+    navFailsafe = rcOutputFailsafeNavigation(mode, setpointValid);
+
+    if ((!rcOutputLinkValid(rc) && !navFailsafe) || !setpointValid) {
         if (!s_failsafe) {
             rcOutputWriteFailsafe();
         }
@@ -597,7 +615,7 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
     }
 
 #if !RC_OUTPUT_MIXER
-    if (mode != OUTPUT_MODE_MANUAL || ctl != NULL) {
+    if (!navFailsafe && (mode != OUTPUT_MODE_MANUAL || ctl != NULL)) {
         if (!s_failsafe) {
             rcOutputWriteFailsafe();
         }
@@ -606,10 +624,18 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
 #endif
 
     if (s_failsafe) {
-        s_failsafe = false;
-        s_armed = false;
-        s_armPrevious = false;
-        s_rearmRequired = true;
+        if (!navFailsafe) {
+            s_failsafe = false;
+            s_armed = false;
+            s_armPrevious = false;
+            s_rearmRequired = true;
+        } else {
+            /*
+             * RTH owns navigation: leave the arm state and the mixer outputs
+             * alone instead of replaying the failsafe pulse state.
+             */
+            s_failsafe = false;
+        }
     }
     rcOutputSbusSetFailsafe(false);
 
@@ -621,7 +647,16 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
         }
         s_armed = false;
     } else if (armActive && !s_armPrevious) {
-        s_armed = true;
+        bool blocked = IS_RC_MODE_ACTIVE(BOXFAILSAFE) ||
+                       (navigationIsBlockingArming != NULL &&
+                        navigationIsBlockingArming());
+
+        if (blocked) {
+            s_rearmRequired = true;
+            s_armed = false;
+        } else {
+            s_armed = true;
+        }
     } else if (!armActive && s_armPrevious) {
         s_armed = false;
         s_rearmRequired = false;
