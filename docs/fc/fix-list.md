@@ -20,24 +20,13 @@ Status values: **fixed+verified** = re-tested and evidence recorded;
 | FIX-008 | Legacy/PG defaults | Ten defaults were self-chosen rather than taken from iNav 8.0 | fixed, bench pending | `legacy_config.c:59,63,66,75` and `param_defaults.c:168,169,178,391-393` now hold the `settings.yaml` values; `idf.py build` passes; no hardware read-back yet |
 | FIX-009 | Mixer/servo/motor MSP+CLI | 0x2010 reported the wired output count and a constant motorstop; 0x2021 used a 6-byte no-index frame; 0x2080 rejected out-of-range and armed requests; `mmix`/`motor`/`smix`/`mixer_profile` diverged | fixed, bench pending | 0x2010 now returns MAX_SUPPORTED_MOTORS and the stored motorstopOnLow; 0x2021 takes the 7-byte indexed record; 0x2080 clamps to 0; CLI mmix stops at the first zero throttle, motor lists all slots, mixer_profile is 1-based and persists, smix condition is optional; `idf.py build` and ctest 72/72 pass |
 
-## Closed defects (recorded 2026-11-09, before new work)
+## Closed: sign contract (2026-11-09)
 
-A closed defect is fixed; a remaining hardware/HIL check is a separate
-verification gap and must not be re-reported as the original defect.  Read this
-table before adding a new item.
-
-| ID | Closed result | Evidence / remaining verification |
-|---|---|---|
-| OPEN-036 | Internal flight sign is iNav nose-down for attitude, control, nav and HIL; manual/STAB/NAV/HIL share one pitch contract; `MSP_RAW_IMU` scale/sign and `MSP_COMP_GPS` units fixed | host 85/85, `FC_C6_GY87` build. Verification gap: real MPU/mag axes, manual-yaw physical direction, nav cross-track, HIL RTH/elevator re-flight |
-| OPEN-035 | Accelerometer calibrated state derives from a non-neutral trim; neutral defaults report flags `0x00`; face bits use iNav's order | host 85/85 + board round trip (`00` neutral, `3f` non-neutral, `00` after neutral write) |
-| OPEN-030 | FW approach 0x204A/0x204B and the Mission prerequisites are implemented | host/board prerequisites. Verification gap: live Configurator Mission page + HIL waypoint mission |
-| OPEN-031 | CLI enters from every runtime `FUNCTION_MSP` UART, not only USB VCP | host + CH340 UART2. Verification gap: LP-UART CLI retest |
-| OPEN-024 | OSD roll/pitch and AHI use centidegrees | host. Verification gap: HIL/visual AHI |
-| OPEN-025 | OSD numeric heading and heading graph | host + board readback. Verification gap: HIL/visual OSD |
-| OPEN-029 (altitude) | RTH altitude modes, climb-first, linear descent, landing gate and abort are implemented | host `test_nav`. Still open: pitch-quality root cause and iNav landing sequence |
-| OPEN-034 (procedure/owner) | LAND/DROP/RTH/NONE dispatch and the failsafe-vs-RC-mode NAV owner | host. Still open: trigger-source tag, min-distance procedure, stick recovery, `NONE` held-RC replay |
-| OPEN-027 (launch/gate) | Launch NAV ownership, navigation arming gate and confirmed failsafe RTH | >1 h X-Plane HIL. Still open: post-arm GNSS+attitude-invalid subcase, real GNSS/flight |
-| HIL GPS/airspeed | HIL GPS injection and port-agnostic MSP airspeed | board capture + >1 h HIL |
+OPEN-036 is closed as a sign defect.  Internal attitude, control, navigation and
+HIL use iNav nose-down-positive pitch; manual, STAB, NAV and HIL share that
+contract; `MSP_RAW_IMU` scale/sign and `MSP_COMP_GPS` units are fixed.  Evidence:
+host `ctest` 85/85 and the `FC_C6_GY87` build.  Real-axis checks and the HIL
+RTH/elevator re-flight are verification gaps after the fix, not a reopening.
 
 ## Reverted cleanup proposals — do not repeat
 
