@@ -887,13 +887,23 @@ void controlProcess(const rcChannels_t *rc,
         controlResetState();
     }
 
-    if (failsafeActive && failsafeNavigationActive() &&
-        s_mode == OUTPUT_MODE_NAV && navFresh) {
+    if (failsafeActive && failsafeProcedureActive(FAILSAFE_PROCEDURE_NONE)) {
+        /*
+         * iNav NONE is a do-nothing procedure (flight/failsafe.c:487-490):
+         * do not reset the loop and do not turn it into safe pulses/RTH.
+         * rcOutputProcess() holds the last written outputs for this case.
+         */
+        rcOutputProcess(rc, NULL, s_mode, dtUs);
+    } else if (failsafeActive &&
+               (failsafeProcedureActive(FAILSAFE_PROCEDURE_RTH) ||
+                failsafeProcedureActive(FAILSAFE_PROCEDURE_AUTO_LANDING)) &&
+               s_mode == OUTPUT_MODE_NAV && navFresh) {
         /*
          * iNav keeps navigation in charge of a confirmed RTH failsafe
-         * (flight/failsafe.c:460-495, navigation.c:4217-4280).  The loop is
-         * not reset here: the request stays rcLost, but the NAV setpoint is
-         * fresh and owns the aircraft.
+         * (flight/failsafe.c:460-495, navigation.c:4217-4280) and of the
+         * AUTO_LANDING forced emergency landing (:471-473).  The loop is not
+         * reset here: the request stays rcLost, but the NAV setpoint is fresh
+         * and owns the aircraft.
          */
         controlBuildNavSetpoint(rc, attitude, dtUs, &ctl);
         rcOutputProcess(rc, &ctl, OUTPUT_MODE_NAV, dtUs);

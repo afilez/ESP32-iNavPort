@@ -441,6 +441,112 @@ void test_navigation_inactive_for_non_rth_procedures(void)
     }
 }
 
+/*
+ * The getter reports the configured procedure until the confirmation window
+ * latches one.  iNav failsafeSetActiveProcedure() (flight/failsafe.c:234-236)
+ * makes that latch independent of later configuration writes.
+ */
+void test_active_procedure_tracks_config_then_latches(void)
+{
+    failsafeInit();
+    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_DROP_IT;
+    s_failsafeConfig.failsafe_min_distance_procedure =
+        FAILSAFE_PROCEDURE_DROP_IT;
+
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_PROCEDURE_DROP_IT,
+                          failsafeGetActiveProcedure());
+
+    driveToConfirmedFailsafe();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_PROCEDURE_DROP_IT,
+                          failsafeGetActiveProcedure());
+
+    /* A later configuration write cannot rewrite the active procedure. */
+    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_RTH;
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_PROCEDURE_DROP_IT,
+                          failsafeGetActiveProcedure());
+    TEST_ASSERT_FALSE(failsafeNavigationActive());
+}
+
+void test_procedure_active_helpers_match_four_values(void)
+{
+    static const uint8_t procedures[] = {
+        FAILSAFE_PROCEDURE_AUTO_LANDING,
+        FAILSAFE_PROCEDURE_DROP_IT,
+        FAILSAFE_PROCEDURE_RTH,
+        FAILSAFE_PROCEDURE_NONE,
+    };
+
+    for (uint8_t i = 0; i < sizeof(procedures) / sizeof(procedures[0]); i++) {
+        failsafeInit();
+        s_failsafeConfig.failsafe_procedure = procedures[i];
+        s_failsafeConfig.failsafe_min_distance_procedure =
+            FAILSAFE_PROCEDURE_DROP_IT;
+        driveToConfirmedFailsafe();
+
+        TEST_ASSERT_EQUAL_INT(procedures[i],
+                              failsafeGetActiveProcedure());
+        for (uint8_t p = 0; p < 4u; p++) {
+            TEST_ASSERT_EQUAL_INT(p == procedures[i],
+                                  failsafeProcedureActive(
+                                      (failsafeProcedure_e)p));
+        }
+        TEST_ASSERT_EQUAL_INT(procedures[i] == FAILSAFE_PROCEDURE_RTH,
+                              failsafeNavigationActive());
+    }
+}
+
+void test_navigation_ignores_unselected_min_distance_procedure(void)
+{
+    failsafeInit();
+    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_DROP_IT;
+    s_failsafeConfig.failsafe_min_distance_procedure =
+        FAILSAFE_PROCEDURE_RTH;
+    driveToConfirmedFailsafe();
+
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_PROCEDURE_DROP_IT,
+                          failsafeGetActiveProcedure());
+    TEST_ASSERT_FALSE(failsafeNavigationActive());
+}
+
+void test_rth_owner_prefers_confirmed_failsafe(void)
+{
+    failsafeInit();
+    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_RTH;
+    s_failsafeConfig.failsafe_min_distance_procedure =
+        FAILSAFE_PROCEDURE_DROP_IT;
+
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_NAV_OWNER_NONE,
+                          failsafeResolveNavOwner(false));
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_NAV_OWNER_RC_MODE,
+                          failsafeResolveNavOwner(true));
+
+    driveToConfirmedFailsafe();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_NAV_OWNER_FAILSAFE,
+                          failsafeResolveNavOwner(false));
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_NAV_OWNER_FAILSAFE,
+                          failsafeResolveNavOwner(true));
+}
+
+void test_rth_owner_not_rewritten_by_non_rth_procedures(void)
+{
+    failsafeInit();
+    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_AUTO_LANDING;
+    s_failsafeConfig.failsafe_min_distance_procedure =
+        FAILSAFE_PROCEDURE_DROP_IT;
+    driveToConfirmedFailsafe();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_NAV_OWNER_FAILSAFE,
+                          failsafeResolveNavOwner(true));
+
+    failsafeInit();
+    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_DROP_IT;
+    s_failsafeConfig.failsafe_min_distance_procedure =
+        FAILSAFE_PROCEDURE_DROP_IT;
+    driveToConfirmedFailsafe();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_NAV_OWNER_NONE,
+                          failsafeResolveNavOwner(true));
+    TEST_ASSERT_FALSE(failsafeNavigationActive());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -466,5 +572,10 @@ int main(void)
     RUN_TEST(test_configured_delay_is_loaded);
     RUN_TEST(test_navigation_requires_confirmed_rth);
     RUN_TEST(test_navigation_inactive_for_non_rth_procedures);
+    RUN_TEST(test_active_procedure_tracks_config_then_latches);
+    RUN_TEST(test_procedure_active_helpers_match_four_values);
+    RUN_TEST(test_navigation_ignores_unselected_min_distance_procedure);
+    RUN_TEST(test_rth_owner_prefers_confirmed_failsafe);
+    RUN_TEST(test_rth_owner_not_rewritten_by_non_rth_procedures);
     return UNITY_END();
 }

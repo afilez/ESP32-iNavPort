@@ -914,8 +914,8 @@ static void test_rth_failsafe_keeps_nav_output(void)
     TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US, pulseUs(FC_PITCH_INDEX));
 }
 
-/* AUTO_LANDING keeps the manual/failsafe override even with a NAV setpoint. */
-static void test_autolanding_failsafe_overrides_nav(void)
+/* AUTO_LANDING is iNav's forced emergency landing, so NAV keeps the setpoint. */
+static void test_autolanding_failsafe_keeps_nav_output(void)
 {
     rcChannels_t channels;
     failsafeVerdict_t verdict;
@@ -937,9 +937,71 @@ static void test_autolanding_failsafe_overrides_nav(void)
         processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
     }
 
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_TRUE(pulseUs(FC_ROLL_INDEX) > FC_FAILSAFE_US);
+    TEST_ASSERT_EQUAL_INT(OUTPUT_MODE_NAV, controlGetMode());
+}
+
+/* DROP_IT drops the craft; it must not turn into RTH or a landing. */
+static void test_dropit_failsafe_overrides_nav(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+    attitudeSnapshot_t attitude;
+    controlSetpoint_t nav = makeNavSetpoint((q16_t)(30L << 16), 0, 0,
+                                            (q15_t)16384);
+
+    makeChannels(&channels, 2000, 1600);
+    makeInactiveVerdict(&verdict);
+    makeLevelAttitude(&attitude);
+    armManual(&channels, &verdict);
+
+    enterConfirmedFailsafe(FAILSAFE_PROCEDURE_DROP_IT, &verdict);
+    channels.valid = false;
+    controlSetMode(OUTPUT_MODE_NAV);
+
+    for (int i = 0; i < 20; i++) {
+        controlSetNavSetpoint(&nav);
+        processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+    }
+
     TEST_ASSERT_FALSE(rcOutputIsArmed());
     assertFailsafePulses();
-    TEST_ASSERT_EQUAL_INT(OUTPUT_MODE_NAV, controlGetMode());
+    TEST_ASSERT_FALSE(failsafeNavigationActive());
+}
+
+/* NONE does nothing: no safe-pulse override, no RTH, no disarm. */
+static void test_none_failsafe_holds_output_and_arm(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+    attitudeSnapshot_t attitude;
+    controlSetpoint_t nav = makeNavSetpoint((q16_t)(30L << 16), 0, 0,
+                                            (q15_t)16384);
+    uint16_t rollBefore;
+    uint16_t throttleBefore;
+
+    makeChannels(&channels, 2000, 1600);
+    makeInactiveVerdict(&verdict);
+    makeLevelAttitude(&attitude);
+    armManual(&channels, &verdict);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    rollBefore = pulseUs(FC_ROLL_INDEX);
+    throttleBefore = pulseUs(FC_THROTTLE_INDEX);
+
+    enterConfirmedFailsafe(FAILSAFE_PROCEDURE_NONE, &verdict);
+    channels.valid = false;
+
+    for (int i = 0; i < 20; i++) {
+        controlSetNavSetpoint(&nav);
+        processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+    }
+
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_UINT16(rollBefore, pulseUs(FC_ROLL_INDEX));
+    TEST_ASSERT_EQUAL_UINT16(throttleBefore,
+                             pulseUs(FC_THROTTLE_INDEX));
+    TEST_ASSERT_FALSE(failsafeNavigationActive());
 }
 
 /* The rate PID measurement is the gyro sample, not the Euler difference. */
@@ -1844,7 +1906,9 @@ int main(void)
     RUN_TEST(test_invalid_nav_setpoint_falls_back_to_manual);
     RUN_TEST(test_failsafe_overrides_nav);
     RUN_TEST(test_rth_failsafe_keeps_nav_output);
-    RUN_TEST(test_autolanding_failsafe_overrides_nav);
+    RUN_TEST(test_autolanding_failsafe_keeps_nav_output);
+    RUN_TEST(test_dropit_failsafe_overrides_nav);
+    RUN_TEST(test_none_failsafe_holds_output_and_arm);
     RUN_TEST(test_stab_rate_comes_from_gyro);
     RUN_TEST(test_stale_imu_falls_back_to_manual);
     RUN_TEST(test_hil_imu_25ms_stays_fresh);

@@ -22,7 +22,7 @@ iNav fields are consumed as follows (line numbers read from the 6.0 tree):
 | `failsafe_recovery_delay` | `flight/failsafe.c:154` (`rxDataRecoveryPeriod`) | `RECOVERING` window before `OK`, tenths of a second |
 | `failsafe_off_delay` | `flight/failsafe.c:226,240` | stored and persisted; motor-stop timer is not implemented here |
 | `failsafe_throttle_low_delay` | `flight/failsafe.c:391-396,564-567` | stored and persisted; "just disarm" is not implemented here |
-| `failsafe_procedure` | `flight/failsafe.c:163` (`activeProcedure`) | stored and persisted; only `AUTO_LANDING` output is executed |
+| `failsafe_procedure` | `flight/failsafe.c:163` (`activeProcedure`) | latched at confirmation and dispatched by procedure: `AUTO_LANDING` -> forced emergency landing/NAV, `DROP_IT` -> neutral pulses, `RTH` -> forced NAV RTH, `NONE` -> do-nothing hold |
 | `failsafe_fw_roll_angle` / `failsafe_fw_pitch_angle` / `failsafe_fw_yaw_rate` | `flight/failsafe.c:78-80` defaults | stored and persisted; fixed-wing landing attitude is not implemented here |
 | `failsafe_stick_motion_threshold` | `flight/failsafe.c:320-327` | stored and persisted; stick-motion recovery gate is not implemented here |
 | `failsafe_min_distance` / `failsafe_min_distance_procedure` | `flight/failsafe.c:353-362` | stored and persisted; distance-based procedure selection is not implemented here |
@@ -31,6 +31,22 @@ iNav fields are consumed as follows (line numbers read from the 6.0 tree):
 `PERIOD_RXDATA_FAILURE = 200 ms` (`flight/failsafe.h:26`) is the fixed iNav
 detector on top of `failsafe_delay`; the project keeps a single configurable
 window instead of that fixed term so the default timing is unchanged.
+
+`failsafeGetActiveProcedure()` reports the configured value until the
+`LINK_LOST -> FAILSAFE` transition latches it, matching iNav
+`failsafeSetActiveProcedure()` (`flight/failsafe.c:234-236`). RTH source
+precedence is recorded by `failsafeResolveNavOwner()`: a confirmed failsafe
+RTH or AUTO_LANDING owns NAV over a simultaneous `BOXNAVRTH`; DROP_IT never
+owns NAV; NONE does not take control.
+
+**Declared NONE deviation.** iNav replays the last good RC command
+(`failsafeApplyControlInput()`, `flight/failsafe.c:263-282`). This output model
+does not retain a held-RC frame, so after confirmation `NONE` holds the last
+written pulses and arm state in `rcOutputProcess()` instead of emitting new
+safe pulses, disarming, or entering RTH. Because `LINK_LOST` still holds safe
+output during the confirmation window, the held state can be the safe-pulse
+state rather than the pre-loss flight inputs. Replaying the last good RC
+command is the remaining missing piece.
 
 ### 0.1 Parameter set
 

@@ -13,7 +13,8 @@
  * Configuration shape follows iNav 6.0 src/main/flight/failsafe.h
  * (failsafeConfig_t, lines 32-46; failsafeProcedure_e, lines 119-123). The
  * implementation is project-local: the parameter store replaces iNav's
- * PG_REGISTER binding and only the AUTO_LANDING procedure is executed.
+ * PG_REGISTER binding.  The four configured procedures are latched and exposed
+ * to the output layer; minimum-distance selection is not implemented.
  */
 #pragma once
 
@@ -120,13 +121,44 @@ failsafeVerdict_t failsafeUpdate(const rcChannels_t *rc,
 failsafeState_t failsafeGetState(void);
 
 /*
+ * Read-only procedure the service is executing.  Before the confirmation
+ * window latches FAILSAFE this is the configured failsafe_procedure; at
+ * LINK_LOST->FAILSAFE the value is latched exactly like iNav
+ * failsafeSetActiveProcedure() (flight/failsafe.c:234-236), so a later
+ * parameter write cannot silently change the active procedure.
+ */
+failsafeProcedure_e failsafeGetActiveProcedure(void);
+
+/*
+ * True only when the confirmation window has latched FAILSAFE and the active
+ * procedure is the requested one.  LINK_LOST/RECOVERING/OK and every other
+ * procedure stay false.
+ */
+bool failsafeProcedureActive(failsafeProcedure_e procedure);
+
+/*
  * iNav flight/failsafe.c:191-195 failsafeMayRequireNavigationMode() reduced to
- * the confirmed state.  True only after the confirmation window has latched
- * FAILSAFE_STATE_FAILSAFE and the configured procedure asks for RTH (the
- * minimum-distance alternative is the same navigation-capable procedure).
- * LINK_LOST/RECOVERING/OK and every non-RTH procedure stay false.
+ * the confirmed state.  The minimum-distance alternate procedure is not
+ * selected in this generation (docs/fc/components/o4-failsafe.md), so only the
+ * active RTH procedure requests navigation.  LINK_LOST/RECOVERING/OK and
+ * every non-RTH procedure stay false.
  */
 bool failsafeNavigationActive(void);
+
+/*
+ * NAV owner for the two independent RTH requesters.  A confirmed failsafe
+ * procedure that needs navigation (RTH or AUTO_LANDING) takes precedence over
+ * the pilot's BOXNAVRTH selection; DROP_IT never owns NAV; NONE leaves the
+ * selection untouched because iNav's do-nothing procedure does not take
+ * control.  This is the recorded requester, not a procedure selector.
+ */
+typedef enum {
+    FAILSAFE_NAV_OWNER_NONE = 0,
+    FAILSAFE_NAV_OWNER_RC_MODE,
+    FAILSAFE_NAV_OWNER_FAILSAFE
+} failsafeNavOwner_t;
+
+failsafeNavOwner_t failsafeResolveNavOwner(bool rcModeRthActive);
 
 /*
  * iNav flight/failsafe.c:327-341 failsafeCheckStickMotion().  NULL or missing

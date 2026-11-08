@@ -462,15 +462,19 @@ static bool rcOutputLinkValid(const rcChannels_t *rc)
 }
 
 /*
- * A confirmed RTH failsafe replaces the RC link with navigation.  The request
- * stays rcLost, so the normal link gate would reject the frame and write the
- * failsafe pulses; iNav instead lets the navigation FSM own the aircraft
- * (flight/failsafe.c:460-495).  Only a valid NAV setpoint unlocks this path.
+ * A confirmed RTH or AUTO_LANDING failsafe replaces the RC link with
+ * navigation.  The request stays rcLost, so the normal link gate would reject
+ * the frame and write the failsafe pulses; iNav instead lets the navigation
+ * FSM own the aircraft (flight/failsafe.c:460-495).  AUTO_LANDING activates
+ * forced emergency landing (:471-473) and RTH activates forced RTH (:481-483),
+ * so both own NAV.  Only a valid NAV setpoint unlocks this path.
  */
 static bool rcOutputFailsafeNavigation(outputMode_t mode, bool setpointValid)
 {
     return mode == OUTPUT_MODE_NAV && setpointValid && s_requestLatched &&
-           s_request.rcLost && failsafeNavigationActive();
+           s_request.rcLost &&
+           (failsafeProcedureActive(FAILSAFE_PROCEDURE_RTH) ||
+            failsafeProcedureActive(FAILSAFE_PROCEDURE_AUTO_LANDING));
 }
 
 static uint16_t rcOutputMotorZeroUs(void)
@@ -591,6 +595,16 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
     bool armActive;
 
     if (!s_initialized) {
+        return;
+    }
+
+    /*
+     * iNav NONE is a do-nothing procedure (flight/failsafe.c:487-490).  This
+     * output model has no held-RC replay path, so hold the last written pulses
+     * and arm state instead of turning NONE into failsafe pulses or RTH.  The
+     * unavoidable limit is documented in docs/fc/fix-list.md OPEN-034.
+     */
+    if (failsafeProcedureActive(FAILSAFE_PROCEDURE_NONE)) {
         return;
     }
 

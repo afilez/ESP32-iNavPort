@@ -36,6 +36,8 @@ failsafeConfig_t s_failsafeConfig;
 static failsafeState_t s_state;
 static uint32_t s_stateSinceMs;
 static bool s_configLoaded;
+static failsafeProcedure_e s_activeProcedure;
+static bool s_activeProcedureLatched;
 
 static bool configGet(const char *name, int32_t *out)
 {
@@ -195,6 +197,8 @@ void failsafeInit(void)
     failsafeConfigLoad();
     s_state = FAILSAFE_STATE_OK;
     s_stateSinceMs = 0u;
+    s_activeProcedure = (failsafeProcedure_e)s_failsafeConfig.failsafe_procedure;
+    s_activeProcedureLatched = false;
 }
 
 static bool frameIsFresh(const rcChannels_t *rc, uint32_t nowMs)
@@ -210,26 +214,52 @@ failsafeState_t failsafeGetState(void)
     return s_state;
 }
 
-bool failsafeNavigationActive(void)
+failsafeProcedure_e failsafeGetActiveProcedure(void)
 {
     failsafeConfigEnsureLoaded();
 
+    if (!s_activeProcedureLatched) {
+        return (failsafeProcedure_e)s_failsafeConfig.failsafe_procedure;
+    }
+    return s_activeProcedure;
+}
+
+bool failsafeProcedureActive(failsafeProcedure_e procedure)
+{
     /*
      * The confirmation window matters: LINK_LOST still holds the safe output
-     * and must not let RTH take over early.  iNav only activates the RTH
-     * procedure on FAILSAFE_RX_LOSS_DETECTED (flight/failsafe.c:460-495).
+     * and must not let any procedure take over early.  iNav only activates the
+     * chosen procedure on FAILSAFE_RX_LOSS_DETECTED (flight/failsafe.c:460-495).
      */
     if (s_state != FAILSAFE_STATE_FAILSAFE) {
         return false;
     }
+    return failsafeGetActiveProcedure() == procedure;
+}
 
-    /*
-     * iNav failsafeMayRequireNavigationMode() (flight/failsafe.c:191-195)
-     * treats the minimum-distance alternative as navigation-capable too.
-     */
-    return s_failsafeConfig.failsafe_procedure == FAILSAFE_PROCEDURE_RTH ||
-           s_failsafeConfig.failsafe_min_distance_procedure ==
-               FAILSAFE_PROCEDURE_RTH;
+bool failsafeNavigationActive(void)
+{
+    return failsafeProcedureActive(FAILSAFE_PROCEDURE_RTH);
+}
+
+failsafeNavOwner_t failsafeResolveNavOwner(bool rcModeRthActive)
+{
+    failsafeConfigEnsureLoaded();
+
+    if (s_state == FAILSAFE_STATE_FAILSAFE) {
+        switch (failsafeGetActiveProcedure()) {
+        case FAILSAFE_PROCEDURE_RTH:
+        case FAILSAFE_PROCEDURE_AUTO_LANDING:
+            return FAILSAFE_NAV_OWNER_FAILSAFE;
+        case FAILSAFE_PROCEDURE_DROP_IT:
+            return FAILSAFE_NAV_OWNER_NONE;
+        case FAILSAFE_PROCEDURE_NONE:
+        default:
+            break;
+        }
+    }
+    return rcModeRthActive ? FAILSAFE_NAV_OWNER_RC_MODE
+                           : FAILSAFE_NAV_OWNER_NONE;
 }
 
 static int32_t absDiff(uint16_t a, uint16_t b)
@@ -282,6 +312,9 @@ failsafeVerdict_t failsafeUpdate(const rcChannels_t *rc,
         case FAILSAFE_STATE_LINK_LOST:
             if (elapsedMs(nowMs, s_stateSinceMs) > failsafeDelayMs()) {
                 s_state = FAILSAFE_STATE_FAILSAFE;
+                s_activeProcedure =
+                    (failsafeProcedure_e)s_failsafeConfig.failsafe_procedure;
+                s_activeProcedureLatched = true;
             }
             break;
         case FAILSAFE_STATE_FAILSAFE:
@@ -296,6 +329,7 @@ failsafeVerdict_t failsafeUpdate(const rcChannels_t *rc,
             if (frameIsFresh(rc, nowMs)) {
                 s_state = FAILSAFE_STATE_RECOVERING;
                 s_stateSinceMs = nowMs;
+                s_activeProcedureLatched = false;
             }
             break;
         case FAILSAFE_STATE_RECOVERING:
@@ -305,6 +339,7 @@ failsafeVerdict_t failsafeUpdate(const rcChannels_t *rc,
             } else if (elapsedMs(nowMs, s_stateSinceMs) >
                        failsafeRecoveryMs()) {
                 s_state = FAILSAFE_STATE_OK;
+                s_activeProcedureLatched = false;
             }
             break;
         case FAILSAFE_STATE_OK:

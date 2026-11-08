@@ -679,7 +679,12 @@ void test_rth_failsafe_nav_setpoint_reaches_mixer(void)
     assertFailsafePulses();
 }
 
-void test_autolanding_failsafe_still_writes_failsafe_pulses(void)
+/*
+ * iNav AUTO_LANDING activates forced emergency landing
+ * (flight/failsafe.c:471-473), so the navigation setpoint owns the mixer just
+ * like RTH instead of being replaced by the generic failsafe pulses.
+ */
+void test_autolanding_failsafe_nav_setpoint_reaches_mixer(void)
 {
     rcChannels_t channels;
     controlSetpoint_t ctl;
@@ -699,10 +704,102 @@ void test_autolanding_failsafe_still_writes_failsafe_pulses(void)
     ctl.rollDeg = 30 << 16;
     ctl.axis[3] = 16384;
 
+    for (int i = 0; i < 20; i++) {
+        rcOutputProcess(&channels, &ctl, OUTPUT_MODE_NAV, 10000u);
+    }
+
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_TRUE(pulseUsOf(FC_ROLL_INDEX) > FC_FAILSAFE_US);
+}
+
+void test_autolanding_failsafe_without_setpoint_writes_failsafe_pulses(void)
+{
+    rcChannels_t channels;
+    controlSetpoint_t ctl;
+    failsafeRequest_t lost = { true, false, false };
+
+    makeChannels(&channels, 1000, 1600);
+    armOutput(&channels, 1600);
+
+    enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_AUTO_LANDING);
+    channels.valid = false;
+    rcOutputSetFailsafeRequest(&lost);
+
+    memset(&ctl, 0, sizeof(ctl));
+    ctl.valid = false;
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_NAV, 10000u);
 
     TEST_ASSERT_FALSE(rcOutputIsArmed());
     assertFailsafePulses();
+}
+
+void test_dropit_failsafe_writes_neutral_pulses_not_rth(void)
+{
+    rcChannels_t channels;
+    controlSetpoint_t ctl;
+    failsafeRequest_t lost = { true, false, false };
+
+    makeChannels(&channels, 1000, 1600);
+    armOutput(&channels, 1600);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+
+    enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_DROP_IT);
+    channels.valid = false;
+    rcOutputSetFailsafeRequest(&lost);
+
+    memset(&ctl, 0, sizeof(ctl));
+    ctl.valid = true;
+    ctl.axesValid = false;
+    ctl.rollDeg = 30 << 16;
+    ctl.axis[3] = 16384;
+
+    for (int i = 0; i < 20; i++) {
+        rcOutputProcess(&channels, &ctl, OUTPUT_MODE_NAV, 10000u);
+    }
+
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertFailsafePulses();
+    TEST_ASSERT_FALSE(failsafeNavigationActive());
+}
+
+/*
+ * iNav NONE is the do-nothing procedure (flight/failsafe.c:487-490).  The
+ * existing output model cannot replay the last RC command, so the narrow
+ * honest implementation holds the last written pulses and arm state.
+ */
+void test_none_failsafe_holds_last_pulses_and_arm_state(void)
+{
+    rcChannels_t channels;
+    controlSetpoint_t ctl;
+    failsafeRequest_t lost = { true, false, false };
+    uint16_t rollBefore;
+    uint16_t throttleBefore;
+
+    makeChannels(&channels, 1000, 1600);
+    armOutput(&channels, 1600);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    rollBefore = pulseUsOf(FC_ROLL_INDEX);
+    throttleBefore = pulseUsOf(FC_THROTTLE_INDEX);
+
+    enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_NONE);
+    channels.valid = false;
+    rcOutputSetFailsafeRequest(&lost);
+
+    memset(&ctl, 0, sizeof(ctl));
+    ctl.valid = true;
+    ctl.axesValid = false;
+    ctl.rollDeg = 30 << 16;
+    ctl.axis[3] = 16384;
+
+    for (int i = 0; i < 20; i++) {
+        rcOutputProcess(&channels, &ctl, OUTPUT_MODE_NAV, 10000u);
+    }
+
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_UINT16(rollBefore, pulseUsOf(FC_ROLL_INDEX));
+    TEST_ASSERT_EQUAL_UINT16(throttleBefore,
+                             pulseUsOf(FC_THROTTLE_INDEX));
+    TEST_ASSERT_FALSE(failsafeNavigationActive());
 }
 
 void test_stab_output_is_clamped_to_pulse_range(void)
@@ -1152,7 +1249,10 @@ int main(void)
     RUN_TEST(test_rc_loss_failsafes_with_healthy_imu);
     RUN_TEST(test_rc_loss_failsafes_without_imu);
     RUN_TEST(test_rth_failsafe_nav_setpoint_reaches_mixer);
-    RUN_TEST(test_autolanding_failsafe_still_writes_failsafe_pulses);
+    RUN_TEST(test_autolanding_failsafe_nav_setpoint_reaches_mixer);
+    RUN_TEST(test_autolanding_failsafe_without_setpoint_writes_failsafe_pulses);
+    RUN_TEST(test_dropit_failsafe_writes_neutral_pulses_not_rth);
+    RUN_TEST(test_none_failsafe_holds_last_pulses_and_arm_state);
     RUN_TEST(test_stab_output_is_clamped_to_pulse_range);
     RUN_TEST(test_manual_and_stab_equivalent_inputs_have_no_servo_jump);
     RUN_TEST(test_seven_channel_target_binds_all_outputs);
