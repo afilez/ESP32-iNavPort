@@ -37,14 +37,19 @@ module wall_solid(x0, x1, y_ent, y_stop, top) {
 // Triangular groove prism, extruded along -Y from y_stop to y_ent.
 // Cross-section in the XZ plane: apex at (x_apex, zc), opening at x_inner
 // spanning zc +/- depth. Both faces are therefore 45 degrees.
+// Trapezoidal groove: flat top face for support, 45 degree bottom face, and a
+// vertical back. The flat top is a horizontal ceiling, which the user accepted
+// in exchange for a larger bearing surface.
 module groove_prism(x_apex, x_inner, zc, depth, y_ent, y_stop) {
+    z_top = zc + pcb_t / 2;
     translate([0, y_stop, 0])
         rotate([90, 0, 0])
             linear_extrude(height = y_stop - y_ent)
                 polygon([
-                    [x_apex,  zc],
-                    [x_inner, zc - depth],
-                    [x_inner, zc + depth]
+                    [x_inner, z_top],
+                    [x_inner, z_top - h_open],
+                    [x_apex,  z_top - h_apex],
+                    [x_apex,  z_top]
                 ]);
 }
 

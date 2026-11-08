@@ -40,7 +40,7 @@ expansion_slide  = 28.30;   // along the slide
 // Sensor modules, one of two
 gy87_slot_w = 20.50;   // 22.00 printed absurdly loose; unified with GY91
 gy87_slide  = 17.00;
-gy91_slot_w = 20.50;   // printed basically right
+gy91_slot_w = 20.00;   // same-direction board: -0.50 per print feedback
 gy91_slide  = 14.30;
 
 // Base plate
@@ -62,10 +62,10 @@ z_expansion_bottom = 8.00;
 /* ---------------- [A] assumptions ---------------- */
 
 pcb_t        = 1.60;
-groove_depth = 1.20;
+groove_depth = 1.00;   // -0.20 per print feedback
 wall_t_sensor    = 2.40;
 wall_t_expansion = 2.90;   // +0.50 per print feedback
-plate_t      = 2.50;
+plate_t      = 3.00;   // per print feedback
 screw_y_inset = 8.00;
 socket_h     = 8.50;   // informational only
 
@@ -75,17 +75,22 @@ socket_h     = 8.50;   // informational only
 base_w = expansion_slot_w + 2 * sensor_overhang;   // 47.46
 base_l = expansion_slide  + 2 * sensor_overhang;   // 38.46
 
-// The board edge rests where the V is pcb_t wide, i.e. pcb_t/2 from the apex,
-// which is groove_inset inside the wall inner face. The two inner faces are
-// therefore closer together than the board.
-groove_inset = groove_depth - pcb_t / 2;           // 0.40
+// Board edge penetration into the groove. This is the fit that was printed and
+// accepted, so it is fixed independently of the groove depth. The two inner
+// faces are therefore 2 * groove_inset closer together than the board.
+groove_inset = 0.40;
 function slot_gap(w) = w - 2 * groove_inset;       // inner-face distance
 
 z_sensor_center    = z_sensor_bottom    + pcb_t / 2;   // 3.80
 z_expansion_center = z_expansion_bottom + pcb_t / 2;   // 10.80
 
-top_sensor    = z_sensor_center    + groove_depth + wall_above_slot_max;  // 7.00
-top_expansion = z_expansion_center + groove_depth + wall_above_slot_max;  // 14.00
+// Groove cross-section: flat top face at the board top, 45 degree bottom face.
+// The board edge rests where the slot height equals the board thickness.
+h_open = pcb_t + groove_inset;          // 2.00 at the inner face
+h_apex = h_open - groove_depth;         // 1.00 at the groove back
+
+top_sensor    = z_sensor_center    + pcb_t / 2 + wall_above_slot_max;  // 5.60
+top_expansion = z_expansion_center + pcb_t / 2 + wall_above_slot_max;  // 11.60
 
 sensor_top    = z_sensor_bottom + pcb_t;      // 4.60
 expansion_top = z_expansion_bottom + pcb_t;   // 11.60
@@ -104,7 +109,8 @@ y_gy87_stop = base_l - gy87_slide;              // 21.46
 
 assert(abs(base_w - 46.86) < 1e-9, "base_w drifted");
 assert(abs(base_l - 38.46) < 1e-9, "base_l drifted");
-assert(groove_depth > pcb_t / 2, "V would not reach the board thickness");
+assert(groove_depth > 0 && groove_depth < pcb_t, "groove depth out of range");
+assert(h_apex > 0, "groove back would close before the board edge");
 assert(groove_inset > 0 && groove_inset < wall_t_sensor);
 assert(z_sensor_bottom < z_expansion_bottom);
 assert(plate_t_min <= plate_t && plate_t <= plate_t_max);
@@ -123,7 +129,7 @@ echo(str("wall thickness    : sensor ", wall_t_sensor, " / expansion ", wall_t_e
 echo(str("slot width / slide: exp ", expansion_slot_w, "/", expansion_slide,
          "  GY87 ", gy87_slot_w, "/", gy87_slide,
          "  GY91 ", gy91_slot_w, "/", gy91_slide));
-echo(str("groove            : V, depth ", groove_depth, ", 45 deg, opening ", 2 * groove_depth));
+echo(str("groove            : flat top + 45 deg bottom, depth ", groove_depth, ", opening ", h_open, ", back ", h_apex));
 echo(str("inner-face gaps   : exp ", slot_gap(expansion_slot_w),
          " / GY87 ", slot_gap(gy87_slot_w),
          " / GY91 ", slot_gap(gy91_slot_w), "  (board minus 0.80)"));
