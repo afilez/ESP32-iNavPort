@@ -63,6 +63,13 @@ review. Each would have broken a live path.
 | OPEN-025 | OSD heading/compass | The OSD had no heading/compass rendering. Status: **Fixed for the board's enabled heading graph (host-tested, 2026-11-08)** — numeric heading uses centidegrees; `OSD_HEADING_GRAPH` implements the iNav `osd_grid.c:197-240` window with `0xC8..0xCD` symbols and invalid-pattern fallback. Board readback on `/dev/ttyACM0`: `layout_count=4`, `item_count=159`, layout 0 item 24 `raw=0x008C visible=false`, item 34 `raw=0x208A visible=true`; layouts 1..3 empty. HIL/visual OSD validation is pending. |
 | OPEN-026 | IBUS telemetry in the bridge | The IBUS telemetry implemented inside the bridge conflicts with iNav's native implementation; it cannot transmit the FC's other telemetry values. Status: **Partially fixed (host-tested, 2026-11-08)** — 16-address iNav default type table, 2/4-byte responses, runtime `ibusTelemetryProcess()` call, address 2 temperature, address 15 `SPE` GNSS ground speed. No real IBUS receiver/ESC hardware validation yet. |
 | OPEN-027 | Fixed-wing navigation | Non-functional. Launch assist ("抛飞辅助") does not enter automatic launch; RTH does not work; failsafe RTH does not work; selecting FAILSAFE mode only shows FAILSAFE in the OSD when throttle is minimum/disarmed, and it only displays, never executes RTH; the launch-assist flow differs from iNav (no OSD prompt on entry, wrong unlock response/throttle behaviour, and 4G acceleration does not enter auto-launch). Status: **Partially fixed (host/build-tested, 2026-11-08)** — launch now selects NAV while launch owns the output; `navigationIsBlockingArming()`/`ARMING_DISABLED_NAVIGATION_UNSAFE`/yaw-high bypass added; confirmed failsafe RTH keeps NAV output and AUTO_LANDING still overrides. 2026-11-08 X-Plane HIL >1 h: HIL navigation health no longer blocked, launch assist effective, RTH effective, attitude loop normal, no false HIL timeout. Real flight and real GNSS hardware still pending. Still `UNKNOWN`: post-arm GNSS loss with both position and attitude invalid cannot produce a valid NAV setpoint in the current state machine. |
+| OPEN-028 | Auto Tune incomplete | Auto Tune was run without an OSD system message showing that it was active; the user could not confirm the run or reliably restart it. Gain calculation was suspect. Status: **Partially fixed (host-tested, 2026-11-08)** — `(AUTOTUNE)` OSD message added; box-off/box-on restart regression test proves fresh accumulation; HORIZON was incorrectly treated as ANGLE and now uses `BOXANGLE` explicitly; fixed-wing gain comparison still needs HIL capture. `SWITCH TO ACRO` remains `UNKNOWN` because this tree has no first-class iNav `FLIGHT_MODE(MANUAL_MODE)`. No board/HIL validation yet. |
+| OPEN-029 | RTH control quality | HIL RTH returns home, but the automatic pitch response looks unnatural and unstable. Root cause was not established: navigation/estimator port, default fixed-wing parameters, or missing configuration were candidates. Status: **RTH flow implemented, host-tested (2026-11-08)** — `nav_rth_altitude` and the RTH parameter block are real; CURRENT/EXTRA/FIXED/MAX/AT_LEAST, climb-first OFF/ON/ON_FW_SPIRAL with AT_LEAST/EXTRA stage, home altitude, linear descent, landing gate, abort threshold and stick override are implemented. The landing phase uses forced emergency landing rather than iNav's RTH landing descent-rate/landing-detector sequence; HIL pitch quality and that exact landing sequence remain open. |
+| OPEN-030 | Mission Controller / waypoint planning | iNav Configurator could not open Mission Controller, so waypoint planning and mission navigation could not be exercised in HIL. Root cause confirmed: `mission_control` starts with `loadFwApproach` (0x204A/0x204B) before `MSP_WP`, and the project had no handlers. Status: **Fixed on host/board prerequisites (2026-11-08)** — 0x204A/0x204B implemented, 17-slot approach array aligned, the missing `safehome_max_distance` setting is present, and `nav_fw_land_approach_length` setting-info works. Live Configurator page and HIL waypoint mission still require validation. |
+| OPEN-031 | CLI only on VCP | CLI worked on USB VCP/JTAG but not on UART2/LP MSP ports. iNav can enter CLI from an MSP port (`msp_serial.c:460`), while this project’s `consoleProcess()` read only `halConsoleRead()`. Status: **Fixed (host-tested + CH340 UART2 check, 2026-11-08)** — `#` on a runtime MSP UART enters one CLI session; the UART parser is disabled until reboot; USB console remains functional; armed MSP `#` entry is gated. CH340/115200 test showed banner, command responses and reboot on `exit`. The user-visible symptom is Configurator's CLI input box filling while its autocomplete cache is built. `tabs/cli.js` calls `setPrompt(cliBuffer)` unconditionally, and `cliBuffer` only clears on CR/LF. On LP UART, `serialPlatformWrite()` accepted a single `lpMspWrite()` short write; a `help`/`dump`/`get` burst fills the 512-byte LP TX ring and drops the tail, including CR/LF. The resulting concatenated buffer is written into the input box. The LP write path now retries until all bytes are queued (2 s bound). A defensive CLI-mode MSP-frame discard was also added separately. Real LP CLI retest is pending; the CH340 was absent from `/dev/ttyUSB0` after the last flash. |
+| OPEN-032 | IBUS telemetry loss and low rate | IBUS telemetry frequently reports sensor loss, and the visible update rate is too low. `ibusTelemetryProcess()` runs in the 100 Hz telemetry slot, but the IBUS slave parser was also serviced only from that 100 Hz control bridge. Status: **Partially fixed (host/build-tested, 2026-11-08)** — added a 1 kHz `ibus-service` task that services the slave parser/requests without republishing channels; receiver capture and actual poll cadence still need validation. |
+| OPEN-033 | Real-sensor / Configurator support | Real-sensor support still has independent failures. Status: **Partially fixed (host-tested, 2026-11-08)** — six-face accel calibration now accepts any face order, accel/mag calibration requests forced persistence, and `MSP_ALTITUDE` reports pressure-derived barometric cm. Airspeed PT1 (iNav default 350 mHz) and live Configurator/board evidence remain open. |
+| OPEN-034 | Failsafe causal chain / RTH source precedence | A confirmed failsafe and the RC-mode RTH selection appear to conflict instead of composing. Required causal chain: (1) failsafe trigger source — physical receiver loss or a receiver/protocol failsafe indication; (2) configured procedure — LAND / DROP / RTH / NONE; (3) RTH request source — pilot-selected RC mode RTH vs failsafe-requested RTH. The result may be the same RTH mode, but the causes are different and must not be merged into one boolean. Status: **Partially fixed (RX + procedure/RTH host-tested, 2026-11-08)** — generic 885/2115 µs pulse validity and 300 ms invalid-pulse expiry now exist and protocol drivers preserve out-of-range pulses; the four configured procedures and RTH/NAV ownership are implemented and host-tested. Trigger-source tagging above the RX boundary, minimum-distance alternate procedure, stick-motion recovery, held-RC replay for `NONE`, and hardware/HIL evidence remain open. |
 
 ### OPEN-026 — IBUS feasibility correction (2026-11-08)
 
@@ -192,6 +199,449 @@ Verification required: real GNSS hardware and real flight. (MSP airspeed hardwar
 - committed as `12b4c04`;
 - board readback command used: `tools/msp_probe/msp_probe.py` against
   `/dev/ttyACM0`.
+
+## Remaining issues from the 2026-11-08 HIL run
+
+Source: user report after the >1 h X-Plane 12 HIL run. Unless explicitly tagged
+`TEST_EVIDENCE`, these are `USER_FACT` observations. Words such as "may",
+"estimate" and "suspect" remain `UNKNOWN`; they are not root-cause findings.
+No code fix is included in this record.
+
+Provenance rule for this section: every claimed reference behavior must cite
+the local iNav 8.0 tree (`/home/felix/Downloads/inav`, `project(INAV VERSION
+8.0.0)`). If a behavior has no iNav source reference, it stays `UNKNOWN` and is
+not promoted into a rule. A protocol-specific assumption is not evidence.
+
+### OPEN-028 — Auto Tune state, indication and gain calculation
+
+`USER_FACT`:
+
+- Auto Tune can run without an OSD system message saying it is in progress.
+- The user could not reliably restart Auto Tune; without an indicator it was
+  also unclear whether a run was already active.
+
+Current code:
+
+- Pre-fix `osdSystemMessage()` mapped emergency landing, autoland and failsafe,
+  but had no `BOXAUTOTUNE` branch (`main/osd/osd.c:424` onward). The
+  `OSD_MESSAGES` item was rendered, but its source string could not report Auto
+  Tune.
+- `autotuneUpdateState()` starts only when `BOXAUTOTUNE`, airplane mode and
+  armed are all true; leaving the box saves the accumulated gains and disables
+  the state (`main/control/pid_autotune.c:179-204`).
+- The gain update is fed from the roll/pitch/yaw rate controllers
+  (`main/control/control.c:604-615`).
+
+iNav reference:
+
+- `osdGetSystemMessage()` emits `OSD_MSG_AUTOTUNE` and
+  `OSD_MSG_AUTOTUNE_ACRO` for the active switch
+  (`/home/felix/Downloads/inav/src/main/io/osd.c:5938-5941`).
+- Fixed-wing autotune is part of the iNav PID path
+  (`src/main/flight/pid_autotune.c:118-259`, called from
+  `src/main/flight/pid.c:827-830` and
+  `src/main/fc/fc_core.c:818-819`); compare the complete state transitions and
+  gain math, not only the OSD string.
+
+`UNKNOWN`:
+
+- whether the gain calculation is wrong;
+- whether the run is actually restarting when the switch is toggled;
+- whether the absence of a message is the only reason the state is unclear;
+- `SWITCH TO ACRO` is omitted: this tree has no first-class iNav
+  `FLIGHT_MODE(MANUAL_MODE)`, and `OUTPUT_MODE_MANUAL` also covers ACRO, so it
+  is not a reliable manual-mode query.
+
+Next verification: capture the Auto Tune switch, `STATE(AUTO_TUNE)`, OSD text,
+saved gains and a before/after PID dump in HIL; compare the calculation with
+iNav `pid.c`. Define a visible active state and an unambiguous restart action.
+
+### OPEN-029 — RTH pitch response and navigation quality
+
+`USER_FACT`: HIL RTH returned home, but the pitch response looked unnatural and
+unstable. This is a control-quality issue, not a failure of the RTH path to
+activate.
+
+`UNKNOWN` root cause; candidates that must be tested separately:
+
+- navigation setpoint or estimator port deviation;
+- default fixed-wing navigation parameters;
+- a missing or wrong user configuration;
+- a PID loop suppressing a wrong navigation direction rather than correcting it.
+
+Current path: `fcApplyModeSwitch()` and `controlSlot()` select NAV/RTH
+(`main/fc_main.c`), `main/nav/nav.c` builds the setpoint, and the fixed-wing
+controller consumes it. The >1 h HIL run proved the path executes; it did not
+prove the setpoint quality.
+
+iNav evidence: the RTH state table is
+`/home/felix/Downloads/inav/src/main/navigation/navigation.c:576-740`; RTH
+parameters and defaults are `:132-181`; fixed-wing navigation/control is
+`src/main/navigation/navigation_fixedwing.c` (pitch/throttle coupling at
+`:594-602`, failsafe pitch at `:795`). These are the comparison points for the
+setpoint and pitch response.
+
+RTH altitude flow (host-tested, 2026-11-08): `main/nav/nav.c` now owns the
+INITIALIZE -> CLIMB/HEAD_HOME -> home LOITER/LANDING sequence
+(`navigation.c:1425-1697`) and exposes the altitude target through
+`navRthGetAltitudeTarget()`. `fc_main.c` consumes that API instead of latching
+a local `AT_LEAST` value. Implemented iNav settings (`settings.yaml:2825-2915`):
+`nav_rth_alt_mode` CURRENT/EXTRA/FIXED/MAX/AT_LEAST,
+`nav_rth_climb_first` OFF/ON/ON_FW_SPIRAL,
+`nav_rth_climb_first_stage_mode` AT_LEAST/EXTRA,
+`nav_rth_climb_first_stage_altitude`, `nav_rth_home_altitude`,
+`nav_rth_use_linear_descent` + `nav_rth_linear_descent_start_distance`, and
+`nav_rth_allow_landing` NEVER/ALWAYS/FS_ONLY. The appended block is the local
+PG 2028 `nav_rth` group. `nav_rth_alt_control_override` and
+`nav_rth_abort_threshold` are stored for Configurator parity but are not acted
+on.
+
+Documented deviation: iNav's `NAV_STATE_RTH_LANDING` autoland/descent-rate and
+landing-detector sequence (`navigation.c:1699-1783`) is not representable in
+this tree. When the landing gate allows a landing, the new LANDING phase
+instead targets home altitude (0 cm) through the existing altitude-hold loop;
+`nav_rth_allow_landing=NEVER` holds the home-loiter altitude
+(`nav_rth_home_altitude`, or the final enroute altitude when 0). The host tests
+`test_nav` cover every altitude mode, both climb-first states, both stage
+modes, home altitude, the landing gate and linear descent. With
+`nav_rth_linear_descent_start_distance > 0` the target descends linearly from
+the enroute altitude at that distance to home altitude, rather than iNav's
+`rthFinalAltitude` switch plus proportional interpolation
+(`navigation.c:1600-1616`, `:2548-2558`).
+
+Next verification: high-rate HIL log of NAV mode, target bearing/distance,
+cross-track, altitude target, estimator validity, attitude, pitch setpoint,
+pitch rate and pitch output; dump `fw_*` navigation parameters; compare the
+navigation math with iNav `navigation.c` and the fixed-wing position/altitude
+controllers. Do not tune PIDs to hide a navigation error before that comparison.
+
+### OPEN-030 — Configurator Mission Controller and waypoint planning
+
+`USER_FACT`: iNav Configurator cannot open Mission Controller; waypoint
+planning is therefore not testable in HIL.
+
+Confirmed root cause (2026-11-08): Configurator `mission_control` starts with
+`mspHelper.loadFwApproach` (`tabs/mission_control.js:97`), which reads
+`MSP2_INAV_FW_APPROACH` 0x204A for indices 0..16 before it loads waypoints. The
+project command table had no 0x204A/0x204B, so the chain stopped before
+`MSP_WP_GETINFO`/`MSP_WP`.
+
+Resolution (host-tested): `MSP2_INAV_FW_APPROACH` and
+`MSP2_INAV_SET_FW_APPROACH` are implemented in `main/protocol/msp/msp_fc.c`
+with iNav's 15-byte field order; `FW_AUTOLAND_APPROACH_COUNT` is 17, safehome
+slots 0..7 return zero (no safehome store), and mission slots 8..16 reach
+`fwAutolandSetApproach()`. `MSP_WP`/`MSP_SET_WP`/load/save/getinfo are unchanged.
+The test drives the Configurator's read-0..16 -> SET -> read-back sequence.
+
+Next verification: live Configurator Mission Controller open/load/save/reload,
+then a HIL waypoint mission. Host tests are not evidence that the GUI chain is
+fully live.
+
+### OPEN-031 — CLI on UART MSP ports
+
+`USER_FACT`: CLI currently works only on the USB VCP/JTAG console, not on the
+UART2 or LP MSP ports.
+
+Current code: `consoleProcess()` reads `halConsoleRead()` and writes
+`halConsoleWrite()` (`main/cli/console.c:4324-4336`, `:4386` onward), and it is
+called only from the control slot (`main/fc_main.c:859`). The UART MSP path is
+`mspSerialProcess()`/`mspSerialProcessOnePort()`; it does not route text CLI
+bytes into the console state machine.
+
+iNav behavior: `mspSerialProcessReceivedCommand()` schedules
+`MSP_PENDING_CLI`, then `mspProcessPendingRequest()` calls
+`cliEnter(mspPort->port)` on that MSP port
+(`/home/felix/Downloads/inav/src/main/msp/msp_serial.c:460`). In other words,
+iNav’s CLI is not VCP-only.
+
+Resolution (host-tested): every runtime `PORT_FUNCTION_MSP` port can enter the
+single CLI session with `#`; the selected UART owns CLI input/output, its MSP
+parser is disabled until reboot, and other MSP ports keep processing. The USB
+console path remains unchanged. The implementation is in
+`main/cli/console.*` and `main/protocol/msp/msp_serial.c`; board validation is
+still pending.
+
+### OPEN-032 — IBUS telemetry loss and low update rate
+
+`USER_FACT`: IBUS telemetry frequently reports sensor loss, and the visible
+update rate is too low.
+
+Current code: `telemetrySlot()` runs at `FC_TELEMETRY_HZ` (100 Hz) and calls
+`ibusTelemetryProcess()` (`main/fc_main.c:110`, `:927-945`);
+`ibusTelemetryProcess()` refreshes all 16 measurement values
+(`main/bridge/ibus_telemetry.c:197-223`); `ibus_slave.c` answers discovery,
+type and measurement requests. A refresh rate in the FC does not guarantee the
+receiver polling cadence or that every address/type is accepted.
+
+`UNKNOWN`: which values are lost, whether the receiver polls all addresses, the
+actual request/response interval, and whether a value is zeroed by a missing
+source rather than by link loss.
+
+iNav evidence: `src/main/telemetry/ibus.c:187-318` selects the address/type map
+and enables/disable/reschedules `TASK_TELEMETRY`; `ibus_shared.c:200-240`
+implements the measurement value mapping. Compare request/response cadence and
+the 4-byte measurement path, not just the FC refresh rate.
+
+Rate resolution (host/build-tested, 2026-11-08): a dedicated `ibus-service`
+scheduler task runs at 1000 Hz (scheduler maximum) and calls `rxServiceIbus()`,
+which pumps the IBUS slave parser/requests without republishing channels.
+iNav reschedules `TASK_TELEMETRY` to 500 us for IBUS; the project scheduler
+cannot reach 2 kHz, so 1 kHz is the closest supported cadence.
+
+Next verification: capture raw IBUS request/response frames with timestamps over
+at least several minutes; identify the lost addresses and intervals; compare the
+address/type/value table and scheduling with iNav `ibus.c`/`ibus_shared.c`;
+then repeat with the real receiver. Do not raise the FC refresh rate further
+before the receiver polling rate is known.
+
+### OPEN-033 — Real-sensor / Configurator failures
+
+These are separate observations. A single scaling bug is not assumed.
+
+#### OPEN-033a — Accelerometer calibration does not finish
+
+`USER_FACT`: the Configurator six-face accelerometer calibration never
+completes.
+
+Current path: `MSP_ACC_CALIBRATION` starts `calibStart(CALIB_ACCEL)` and ACKs
+(`main/protocol/msp/msp_fc.c:4648-4670`); the Configurator polls
+`MSP_CALIBRATION_DATA` for the face bitmap; `calibProcess()` advances the state.
+The start can fail when no IMU sample exists, the IMU is not stationary, or a
+run is already busy (`main/sensors/calibration.c:580-630`).
+
+iNav evidence: `MSP_ACC_CALIBRATION` and `MSP_CALIBRATION_DATA` are
+`src/main/fc/fc_msp.c:2591-2596` and `:1389`; the six-face state machine is
+`src/main/sensors/acceleration.c:365-508`, including `saveConfigAndNotify()`
+only after all six orientations solve (`:506-508`).
+
+Next verification: capture the `MSP_ACC_CALIBRATION` ACK, each
+`MSP_CALIBRATION_DATA` face mask, `calibGetState()` and `calibLastReason()` on
+the board. Compare with iNav `fc_msp.c:2591-2601` and the iNav acceleration
+calibration state machine. Do not infer a scale error from an unfinished flow.
+
+#### OPEN-033b — Magnetometer calibration is not saved
+
+`USER_FACT`: magnetometer calibration is performed but is not persisted.
+
+Current path: `completeMagCalibration()` copies the fitted offsets/matrix and
+calls `magCalibStoreParams()` (`main/sensors/calibration.c:355-372`);
+`magCalibStoreParams()` writes the parameter table (`main/sensors/mag_cal.c`).
+A successful in-RAM calibration is not proof that the values reached storage or
+that a reboot reloads them.
+
+iNav evidence: `MSP_MAG_CALIBRATION` is `src/main/fc/fc_msp.c:2598-2600`; the
+compass calibration writes `magZero`/`magGain` and calls
+`saveConfigAndNotify()` at `src/main/sensors/compass.c:440-456`. Persistence is
+part of the reference behavior, not an optional add-on.
+
+Next verification: read `compass`/mag parameters before and after calibration,
+send `MSP_EEPROM_WRITE`, reboot, and read them again; also inspect the
+Configurator’s save/reboot sequence. Compare with iNav `fc_msp.c:2598-2601` and
+its compass calibration persistence.
+
+#### OPEN-033c — Barometer response is barely visible
+
+`USER_FACT`: barometer readings change only a tiny amount, and blowing on the
+sensor does not produce an obvious change in the Configurator Sensor page.
+A scaling error is suspected but not established.
+
+Current code: `MSP_ALTITUDE` explicitly reports zero for the barometric-altitude
+field because the local baro sample carries pressure only
+(`main/protocol/msp/msp_fc.c:2841-2860`); the sensor-bus sample path is
+`main/sensors/sensor_bus.c:1013`. If the Configurator’s sensor page uses that
+field, it cannot show a live barometric altitude even when the pressure sensor
+is working.
+
+iNav evidence: `MSP_ALTITUDE` writes `baroGetLatestAltitude()`
+(`src/main/fc/fc_msp.c:634-643`), whose value is
+`pressureToAltitude(pressure) - baroGroundAltitude`
+(`src/main/sensors/barometer.c:323-335`). `MSP2_SENSOR_BAROMETER` (`0x1F05`) is
+handled at `fc_msp.c:4194`. Compare the exact field the Configurator polls.
+
+Resolution (host-tested): `main/protocol/msp/msp_fc.c::writeAltitude()` now
+reports `baroSampleAltitudeCm(&baro)` in the third field; no sample returns 0.
+OSD and MSP share `main/sensors/baro_altitude.h`. Live Configurator scaling and
+board pressure response remain to be captured.
+
+#### OPEN-033d — Airspeed noise and low-pass filtering (blocked on raw data)
+
+`USER_FACT`: airspeed readings fluctuate significantly.
+
+Current code stores the raw differential pressure from each
+`MSP2_SENSOR_AIRSPEED` frame and derives airspeed from it; there is no PT1/low-
+pass stage in `main/protocol/msp/msp_sensor.c`. iNav evidence: the PT1 filter is
+applied to pitot pressure at `src/main/sensors/pitotmeter.c:266`, the estimate
+is produced by `getAirspeedEstimate()` at `:298`, and
+`MSP2_INAV_AIR_SPEED` exports it at `src/main/fc/fc_msp.c:1526-1528`.
+
+`UNKNOWN`: whether the fluctuation is pressure-sensor noise, timestamp jitter,
+zero-calibration drift or the expected Bernoulli amplification near zero
+airspeed.
+
+Recommendation to evaluate, not a committed change: add the iNav-style PT1
+filter on differential pressure and retest zero stability plus step response.
+Do not filter before measuring the raw noise and the calibration residual; a
+filter adds lag and must not hide a bad zero.
+
+### OPEN-034 — Failsafe causal chain and RTH source precedence
+
+`USER_FACT`: with an RC-mode RTH selection and a confirmed failsafe in play, the
+two paths look like they conflict rather than compose. The correct model is a
+three-level causal chain, not one boolean and not two mutually exclusive modes:
+
+1. **Who triggered the failsafe?**
+   - Physical receiver/link absence: no valid frames for the protocol timeout.
+   - Receiver-reported failsafe: the receiver asserts a protocol failsafe flag
+     or a defined failsafe channel condition, while the physical link may still
+     carry frames.
+   Both end as a failed RC state, but they are different causes and need
+   different evidence.
+
+   Protocol differences:
+   - **SBUS** has receiver flags for frame lost/failsafe; the FC can receive a
+     frame that is explicitly marked failsafe.
+   - **IBUS has no air-link status in the frame stream.** It can expose signal
+     strength and a receiver failsafe decision only through RSSI/failsafe
+     channel conventions; with no such convention the FC falls back to the
+     no-valid-frame timeout. A valid IBUS frame is not by itself proof that the
+     RF link is healthy.
+   - CRSF carries link statistics/quality separately from channel frames.
+
+2. **What does the FC do after failsafe?**
+   - It selects exactly one configured `failsafe_procedure`:
+     `AUTO_LANDING`, `DROP_IT`, `RTH` or `NONE` (plus the minimum-distance
+     alternate procedure where iNav applies it).
+   - The procedure is the decision; the RC mode that was selected before the
+     failsafe is not the procedure.
+
+3. **Who requests RTH?**
+   - The pilot can select RC-mode RTH on a channel.
+   - A confirmed failsafe can independently request RTH by procedure.
+   - Both may converge on NAV/RTH, but the requester/source must remain
+     distinguishable for precedence, OSD, recovery and logging.
+
+Expected layering:
+
+- RC-mode RTH works normally with no failsafe active.
+- A later failsafe executes the configured procedure; it may override the
+  current mode, but it must not reinterpret RC-mode RTH as the failsafe
+  procedure or require the pilot to select `BOXFAILSAFE` to “arm” RTH.
+- If both RTH sources are active, the output owner is deterministic and
+  recorded; the other source is not silently discarded.
+
+Current implementation points that can produce the observed conflict:
+
+- `failsafeRequest_t` carries only `rcLost`, `imuUnhealthy` and `navFault`
+  (`main/rc/failsafe.h:82-86`); it has no trigger-source tag, so “physical link
+  absent” and “receiver-reported failsafe” collapse into one request.
+- `RX_FRAME_FAILSAFE` is also a single status bit. iNav maps receiver frame
+  status at `rx.c:553-565`; SBUS emits the flag from the receiver frame
+  (`sbus_channels.c:77` and `:123`), while iNav's IBUS parser returns only
+  `RX_FRAME_COMPLETE`/`RX_FRAME_PENDING` and has no IBUS-specific failsafe bit
+  (`ibus.c:175-196`). That is not an IBUS-only gap: iNav's generic path rejects
+  invalid receiver pulse values for every serial protocol through
+  `isRxPulseValid()` (`rx.c:237-240`) and `MAX_INVALID_RX_PULSE_TIME`
+  (`rx.c:715-725`), independent of protocol.
+- RX-side resolution (host-tested, 2026-11-08): `main/rx/rx.c` now applies the
+  generic `rx_min_usec`/`rx_max_usec` window, holds the last good pulse for
+  300 ms, and invalidates only the first four channels after expiry. The
+  protocol readers (`rx_ibus.c`, `rx_crsf.c`, `rx_sbus.c`) preserve
+  out-of-range pulses instead of clamping them before validity. This is the
+  iNav generic path, not an IBUS-specific rule.
+- Remaining RX/source gap: the request still has no trigger-source tag, so
+  “physical link absent” and “receiver-reported failsafe” are not distinguishable
+  above the RX boundary.
+- Procedure dispatch resolution (host-tested, 2026-11-08): `main/rc/failsafe.c`
+  now latches the configured procedure at `LINK_LOST -> FAILSAFE` (iNav
+  `failsafeSetActiveProcedure()`, `flight/failsafe.c:234-236`) and exposes it
+  through `failsafeGetActiveProcedure()` / `failsafeProcedureActive()`.
+  `main/fc_main.c` dispatches by procedure: `AUTO_LANDING` requests forced
+  emergency landing and selects NAV, `RTH` forces NAV RTH, `DROP_IT` selects
+  MANUAL/neutral pulses, `NONE` leaves the mode alone. `main/control/control.c`
+  and `main/rc/rc_output.c` use the same procedure values instead of treating
+  every active failsafe as RTH.
+- RTH requester resolution (host-tested, 2026-11-08): `failsafeResolveNavOwner()`
+  records the NAV owner. A confirmed failsafe `RTH` or `AUTO_LANDING` owns NAV
+  and takes precedence over a simultaneous `BOXNAVRTH`; `DROP_IT` never owns
+  NAV; `NONE` does not take control. RC-mode RTH therefore works with no
+  failsafe, and a later confirmed failsafe RTH owns the output deterministically.
+- `NONE` deviation: iNav replays the last good RC command
+  (`failsafeApplyControlInput()`, `flight/failsafe.c:263-282`). This output model
+  has no held-RC replay path, so after confirmation `rcOutputProcess()` holds
+  the last written pulses and arm state instead of emitting new safe pulses,
+  disarming, or entering RTH. Because the required `LINK_LOST` hold already
+  writes safe output during the confirmation window, the held state can be the
+  safe-pulse state rather than the pre-loss flight inputs. Replaying the last
+  good RC command is the remaining missing piece; see
+  `docs/fc/components/o4-failsafe.md`.
+- `rssi_channel` is an RSSI source in iNav (`rx.c:858-859`), not a failsafe
+  trigger. iNav's `failsafe_channel`/`failsafe_min`/`failsafe_max` are guarded
+  by `USE_MULTI_RX` (`settings.yaml:786-806`) and used for multi-receiver
+  takeover (`rx.c:741`); they are not a primary receiver failsafe setting. Do
+  not invent a primary meaning for them.
+- The current project exposes `rssi_channel` but does not consume it in the RX
+  path; its only `failsafe_channel` field is `failsafe_channel_rx2`, used for
+  backup-instance takeover (`main/rx/rx.c:485-493`,
+  `main/config/param_defaults.c:299-309`). Primary receiver failsafe output is
+  therefore not modeled at all.
+- `failsafeProcedure_e` already has all four iNav values
+  (`main/rc/failsafe.h:58-63`).
+- `failsafeNavigationActive()` intentionally remains the RTH-only query; the
+  procedure dispatcher now uses `failsafeProcedureActive(FAILSAFE_PROCEDURE_*)`
+  for the other three cases. Minimum-distance alternate procedure selection and
+  the stick-motion recovery gate are still not implemented.
+- Pre-fix `fc_main.c` had only the `AUTO_LANDING` branch and no
+  `DROP_IT`/`NONE` procedure branch; the post-fix dispatcher handles all four.
+- Pre-fix `s_failsafeNavActive` was a bool with no recorded requester. The
+  post-fix `failsafeResolveNavOwner()` records a confirmed failsafe
+  RTH/AUTO_LANDING owner over a simultaneous `BOXNAVRTH`.
+- `BOXFAILSAFE` is currently an arming blocker in this tree
+  (`main/fc_main.c:528-532`, `main/rc/rc_output.c:650`); it does not select a
+  failsafe procedure by itself. Do not treat "FAILSAFE mode" and
+  `failsafe_procedure` as the same setting.
+- Remaining contract gap: `failsafe_off_delay`,
+  `failsafe_throttle_low_delay`, fixed-wing landing attitude,
+  `failsafe_stick_motion_threshold`, `failsafe_min_distance` and
+  `failsafe_min_distance_procedure` are stored but not executed
+  (`docs/fc/components/o4-failsafe.md:25-32`). In particular, the
+  minimum-distance alternate procedure is not selected, and the stick-motion
+  recovery gate is absent. The four primary procedures are now dispatched.
+
+iNav reference for the generic receiver path:
+
+- `RX_FRAME_FAILSAFE` is a receiver frame-status bit (`src/main/rx/rx.h:61`).
+- iNav maps it and the “no complete frame” state at `src/main/rx/rx.c:553-565`.
+- Generic invalid-pulse/expiry handling is `isRxPulseValid()`
+  (`src/main/rx/rx.c:237-240`) and `MAX_INVALID_RX_PULSE_TIME`
+  (`:715-725`); it is protocol-independent.
+- IBUS frame status has no failsafe bit (`src/main/rx/ibus.c:175-196`);
+  SBUS reports its receiver flags through `src/main/rx/sbus_channels.c:77` and
+  `:123`.
+- `rssi_channel` is RSSI input (`src/main/rx/rx.c:858-859`);
+  `failsafe_channel`/`failsafe_min`/`failsafe_max` are `USE_MULTI_RX`
+  multi-receiver fields (`src/main/fc/settings.yaml:786-806`,
+  `src/main/rx/rx.c:741`), not a primary receiver failsafe setting.
+- Receiver-side failsafe output configuration is external to IBUS/SBUS; the FC
+  sees its result as frame status and/or invalid pulse values. It must not
+  invent a protocol-specific “IBUS failsafe channel”.
+
+iNav reference for the procedure layer: the procedure logic table is
+`/home/felix/Downloads/inav/src/main/flight/failsafe.c:103-145`; the confirmed
+activation/control sequence is `:460-495`. The project document
+`docs/fc/components/o4-failsafe.md:25` already admits that only the
+`AUTO_LANDING` output is executed, which is incomplete for the configured
+procedure set.
+
+`UNKNOWN`: whether the visible conflict is output ownership, mode selection,
+OSD display, or all three; no single root cause is asserted yet.
+
+Next verification: in HIL, hold `BOXNAVRTH` on and off, then force RC loss with
+each of the four `failsafe_procedure` values. Log `BOXNAVRTH`, `BOXFAILSAFE`,
+`failsafeGetState()`, `s_failsafeConfig.failsafe_procedure`, output mode, NAV
+mode, arm state, OSD message and pulses. Required invariant: RC-mode RTH works
+with no failsafe; confirmed failsafe executes exactly the configured procedure;
+`NONE` does not accidentally become RTH or a safe-pulse override; `DROP_IT`
+does not become a landing/RTH path.
 
 ## Alignment debt — software model choices, not hardware limits
 
