@@ -20,6 +20,25 @@ Status values: **fixed+verified** = re-tested and evidence recorded;
 | FIX-008 | Legacy/PG defaults | Ten defaults were self-chosen rather than taken from iNav 8.0 | fixed, bench pending | `legacy_config.c:59,63,66,75` and `param_defaults.c:168,169,178,391-393` now hold the `settings.yaml` values; `idf.py build` passes; no hardware read-back yet |
 | FIX-009 | Mixer/servo/motor MSP+CLI | 0x2010 reported the wired output count and a constant motorstop; 0x2021 used a 6-byte no-index frame; 0x2080 rejected out-of-range and armed requests; `mmix`/`motor`/`smix`/`mixer_profile` diverged | fixed, bench pending | 0x2010 now returns MAX_SUPPORTED_MOTORS and the stored motorstopOnLow; 0x2021 takes the 7-byte indexed record; 0x2080 clamps to 0; CLI mmix stops at the first zero throttle, motor lists all slots, mixer_profile is 1-based and persists, smix condition is optional; `idf.py build` and ctest 72/72 pass |
 
+## Closed defects (recorded 2026-11-09, before new work)
+
+A closed defect is fixed; a remaining hardware/HIL check is a separate
+verification gap and must not be re-reported as the original defect.  Read this
+table before adding a new item.
+
+| ID | Closed result | Evidence / remaining verification |
+|---|---|---|
+| OPEN-036 | Internal flight sign is iNav nose-down for attitude, control, nav and HIL; manual/STAB/NAV/HIL share one pitch contract; `MSP_RAW_IMU` scale/sign and `MSP_COMP_GPS` units fixed | host 85/85, `FC_C6_GY87` build. Verification gap: real MPU/mag axes, manual-yaw physical direction, nav cross-track, HIL RTH/elevator re-flight |
+| OPEN-035 | Accelerometer calibrated state derives from a non-neutral trim; neutral defaults report flags `0x00`; face bits use iNav's order | host 85/85 + board round trip (`00` neutral, `3f` non-neutral, `00` after neutral write) |
+| OPEN-030 | FW approach 0x204A/0x204B and the Mission prerequisites are implemented | host/board prerequisites. Verification gap: live Configurator Mission page + HIL waypoint mission |
+| OPEN-031 | CLI enters from every runtime `FUNCTION_MSP` UART, not only USB VCP | host + CH340 UART2. Verification gap: LP-UART CLI retest |
+| OPEN-024 | OSD roll/pitch and AHI use centidegrees | host. Verification gap: HIL/visual AHI |
+| OPEN-025 | OSD numeric heading and heading graph | host + board readback. Verification gap: HIL/visual OSD |
+| OPEN-029 (altitude) | RTH altitude modes, climb-first, linear descent, landing gate and abort are implemented | host `test_nav`. Still open: pitch-quality root cause and iNav landing sequence |
+| OPEN-034 (procedure/owner) | LAND/DROP/RTH/NONE dispatch and the failsafe-vs-RC-mode NAV owner | host. Still open: trigger-source tag, min-distance procedure, stick recovery, `NONE` held-RC replay |
+| OPEN-027 (launch/gate) | Launch NAV ownership, navigation arming gate and confirmed failsafe RTH | >1 h X-Plane HIL. Still open: post-arm GNSS+attitude-invalid subcase, real GNSS/flight |
+| HIL GPS/airspeed | HIL GPS injection and port-agnostic MSP airspeed | board capture + >1 h HIL |
+
 ## Reverted cleanup proposals — do not repeat
 
 These were proposed as "shadow parameter" removals and withdrawn after source
@@ -71,7 +90,7 @@ review. Each would have broken a live path.
 | OPEN-033 | Real-sensor / Configurator support | Real-sensor support still has independent failures. Status: **Partially fixed (host-tested, 2026-11-08)** — six-face accel calibration now accepts any face order, accel/mag calibration requests forced persistence, and `MSP_ALTITUDE` reports pressure-derived barometric cm. Airspeed PT1 (iNav default 350 mHz) and live Configurator/board evidence remain open. |
 | OPEN-034 | Failsafe causal chain / RTH source precedence | A confirmed failsafe and the RC-mode RTH selection appear to conflict instead of composing. Required causal chain: (1) failsafe trigger source — physical receiver loss or a receiver/protocol failsafe indication; (2) configured procedure — LAND / DROP / RTH / NONE; (3) RTH request source — pilot-selected RC mode RTH vs failsafe-requested RTH. The result may be the same RTH mode, but the causes are different and must not be merged into one boolean. Status: **Partially fixed (RX + procedure/RTH host-tested, 2026-11-08)** — generic 885/2115 µs pulse validity and 300 ms invalid-pulse expiry now exist and protocol drivers preserve out-of-range pulses; the four configured procedures and RTH/NAV ownership are implemented and host-tested. Trigger-source tagging above the RX boundary, minimum-distance alternate procedure, stick-motion recovery, held-RC replay for `NONE`, and hardware/HIL evidence remain open. |
 | OPEN-035 | Calibration state is inferred from in-range default values | Configurator reports the six-face accelerometer calibration as complete and `MSP_CALIBRATION_DATA` returns axis flags `0x3F`, while `accel_ofs=0` and `accel_scale=32767` (wire gain `4096`) are the neutral defaults. The firmware has no independent persisted "accelerometer calibrated" state; `calibLoadParams()` marks the parameter group valid whenever the stored numbers are in range, and `calibAccelFaceMask()` turns that valid bit into `0x3F`. iNav uses `STATE(ACCELEROMETER_CALIBRATED)` and `accGetCalibrationAxisFlags()`. Status: **Fixed (host-tested, 2026-11-09)** — the premise was corrected against iNav 8.0: iNav has no separate persisted flag either; `accSetCalibrationValues()` (`src/main/sensors/acceleration.c:652-661`) disables the state exactly when the stored trim is neutral (zero offsets, unity gain). `calibLoadParams()` now applies that neutral rule, `calibSetAccelCalibration()` recomputes it after a write (a neutral `MSP_SET_CALIBRATION_DATA` still stores the values but reports not calibrated), and `calibAccelFaceMask()` reports partial faces with iNav's `accGetCalibrationAxisFlags()` bit order (`acceleration.c:324-339`) instead of `1 << face`. Host: `test_calibration` 20 cases including `test_neutral_defaults_are_not_reported_as_calibrated` and `test_msp_neutral_write_clears_calibration_state`; full ctest 85/85; `FC_C6_GY87` build `0x90fa0`. Board (`/dev/ttyACM0`, flashed 2026-11-09): neutral defaults return flags `00`; a non-neutral `MSP_SET_CALIBRATION_DATA` (offset X 100) returns `3f` with `64 00`; a neutral write still stores the values and returns `00`. A physical six-face run remains pending. |
-| OPEN-036 | HIL pitch sign mismatch | X-Plane HIL RTH commanded nose-down instead of climbing. The plugin uses iNav signs for its truth input (pitch positive nose-down; gyro y/z negated; control pitch negated again before X-Plane), while the firmware stored the truth unchanged. `USER_FACT`: engaging RTH in HIL pitches the aircraft nose-down. A first fix also inverted the HIL control reply; `USER_FACT` then showed the manual elevator reversed, and a servo `rate=-100` could not correct it because HIL bypasses the servo mixer. Status: **Fixed (host-tested, 2026-11-09)** — completed as the A2 migration: internal flight pitch is iNav nose-down, `publishSnapshot()` negates the quaternion pitch at the estimator boundary, control/nav setpoints and `INPUT_STABILIZED_PITCH` are nose-down, manual yaw is negated, HIL truth and HIL stabilized control pitch are direct iNav, HIL accel Y and gyro Y/Z are negated to the unchanged project sensor frame, `MSP_RAW_IMU` scale/sign and `MSP_COMP_GPS` whole-degree direction are corrected. Host tests **85/85** and the `FC_C6_GY87` build pass. Real MPU/mag axes, manual-yaw physical direction, nav cross-track and HIL RTH/elevator re-flight remain open and are not marked fixed. |
+| OPEN-036 | HIL pitch sign mismatch | X-Plane HIL RTH commanded nose-down instead of climbing. The plugin uses iNav signs for its truth input (pitch positive nose-down; gyro y/z negated; control pitch negated again before X-Plane), while the firmware stored the truth unchanged. `USER_FACT`: engaging RTH in HIL pitches the aircraft nose-down. A first fix also inverted the HIL control reply; `USER_FACT` then showed the manual elevator reversed, and a servo `rate=-100` could not correct it because HIL bypasses the servo mixer. Status: **Fixed (host-tested, 2026-11-09)** — completed as the A2 migration: internal flight pitch is iNav nose-down, `publishSnapshot()` negates the quaternion pitch at the estimator boundary, control/nav setpoints and `INPUT_STABILIZED_PITCH` are nose-down, manual yaw is negated, HIL truth and HIL stabilized control pitch are direct iNav, HIL accel Y and gyro Y/Z are negated to the unchanged project sensor frame, `MSP_RAW_IMU` scale/sign and `MSP_COMP_GPS` whole-degree direction are corrected. Host tests **85/85** and the `FC_C6_GY87` build pass. Closed as a sign defect; the real MPU/mag axes, manual-yaw physical direction, nav cross-track and HIL RTH/elevator re-flight are separate verification gaps, not a reopening of this item. |
 
 ### OPEN-026 — IBUS feasibility correction (2026-11-08)
 
@@ -795,11 +814,12 @@ Tests updated or added:
 Verification (2026-11-09): host `ctest` **85/85 passed**; the
 `tools/target.sh build FC_C6_GY87` firmware build succeeds.
 
-Remaining verification, still open and not marked fixed: real MPU accel/gyro
-physical axes and magnetometer axes/board alignment, manual yaw physical
-direction on the radio/airframe, navigation cross-track direction, the
-traditional `nav_fw_land_dive_angle` path, remaining raw telemetry fields, and
-the HIL RTH/elevator re-flight.
+Closed as a sign defect (see "Closed defects"). The following are separate
+verification gaps, not a reopening of this item: real MPU accel/gyro physical
+axes and magnetometer axes/board alignment, manual yaw physical direction on
+the radio/airframe, navigation cross-track direction, the traditional
+`nav_fw_land_dive_angle` path, remaining raw telemetry fields, and the HIL
+RTH/elevator re-flight.
 
 ## Alignment debt — software model choices, not hardware limits
 
