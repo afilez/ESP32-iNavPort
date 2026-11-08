@@ -158,6 +158,9 @@ void mspFcWriteInavMixer(uint8_t *reply);
 #define MSP2_INAV_SET_SERVO_CONFIG  0x2201  /* iNav msp_protocol_v2_inav.h:117 */
 #define MSP2_INAV_SET_TIMER_OUTPUT_MODE 0x200F /* iNav msp_protocol_v2_inav.h:36 */
 #define MSP2_INAV_SAFEHOME          0x2038  /* iNav msp_protocol_v2_inav.h:84 */
+#define MSP2_INAV_FW_APPROACH       0x204A  /* iNav msp_protocol_v2_inav.h:97 */
+#define MSP2_INAV_SET_FW_APPROACH   0x204B  /* iNav msp_protocol_v2_inav.h:98 */
+#define MSP_FC_FW_APPROACH_SIZE     15
 #define MSP2_INAV_MISC2             0x203A  /* iNav msp_protocol_v2_inav.h:87 */
 #define MSP2_INAV_LOGIC_CONDITIONS_SINGLE 0x203B /* iNav msp_protocol_v2_inav.h:88 */
 /* iNav master msp_protocol_v2_inav.h:65 and :68.  0x2022 is deprecated

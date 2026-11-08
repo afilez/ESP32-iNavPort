@@ -7,7 +7,7 @@
 
 #include <stddef.h>
 
-#define PARAM_MAX_ENTRIES 320
+#define PARAM_MAX_ENTRIES 384
 #define PARAM_TABLE_VERSION 13u
 
 /*
@@ -303,6 +303,59 @@ static const paramEnum_t s_directionEnum = {
 };
 
 /*
+ * iNav 8.0 RTH lookup tables (settings.yaml:65-67,103,174,2825-2915).  The
+ * indexes are the stored parameter values, exactly as settings.yaml defines
+ * them, so the Configurator and CLI see the iNav names.
+ */
+static const char *const s_rthAltModeNames[] = {
+    "CURRENT", "EXTRA", "FIXED", "MAX", "AT_LEAST",
+};
+
+static const paramEnum_t s_rthAltModeEnum = {
+    s_rthAltModeNames,
+    (uint16_t)(sizeof(s_rthAltModeNames) / sizeof(s_rthAltModeNames[0])),
+};
+
+static const char *const s_rthClimbFirstStageModeNames[] = {
+    "AT_LEAST", "EXTRA",
+};
+
+static const paramEnum_t s_rthClimbFirstStageModeEnum = {
+    s_rthClimbFirstStageModeNames,
+    (uint16_t)(sizeof(s_rthClimbFirstStageModeNames) /
+               sizeof(s_rthClimbFirstStageModeNames[0])),
+};
+
+static const char *const s_rthAllowLandingNames[] = {
+    "NEVER", "ALWAYS", "FS_ONLY",
+};
+
+static const paramEnum_t s_rthAllowLandingEnum = {
+    s_rthAllowLandingNames,
+    (uint16_t)(sizeof(s_rthAllowLandingNames) /
+               sizeof(s_rthAllowLandingNames[0])),
+};
+
+static const char *const s_rthClimbFirstNames[] = {
+    "OFF", "ON", "ON_FW_SPIRAL",
+};
+
+static const paramEnum_t s_rthClimbFirstEnum = {
+    s_rthClimbFirstNames,
+    (uint16_t)(sizeof(s_rthClimbFirstNames) /
+               sizeof(s_rthClimbFirstNames[0])),
+};
+
+static const char *const s_rthOffOnNames[] = {
+    "OFF", "ON",
+};
+
+static const paramEnum_t s_rthOffOnEnum = {
+    s_rthOffOnNames,
+    (uint16_t)(sizeof(s_rthOffOnNames) / sizeof(s_rthOffOnNames[0])),
+};
+
+/*
  * Enum metadata is bound by parameter name; the value, bounds and default stay
  * in param_defaults.c, so the two tables cannot disagree about a value.
  * paramInit() refuses a binding whose parameter is absent, so a typo fails at
@@ -343,6 +396,12 @@ static const paramEnumBinding_t s_enumBindings[] = {
     {"align_mag", &s_alignMagEnum},
     {"gps_provider", &s_gpsProviderEnum},
     {"gps_sbas_mode", &s_gpsSbasModeEnum},
+    {"nav_rth_alt_mode", &s_rthAltModeEnum},
+    {"nav_rth_climb_first_stage_mode", &s_rthClimbFirstStageModeEnum},
+    {"nav_rth_allow_landing", &s_rthAllowLandingEnum},
+    {"nav_rth_climb_first", &s_rthClimbFirstEnum},
+    {"nav_rth_alt_control_override", &s_rthOffOnEnum},
+    {"nav_rth_use_linear_descent", &s_rthOffOnEnum},
 };
 
 static char lowerAscii(char c)

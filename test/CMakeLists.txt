@@ -468,6 +468,7 @@ add_executable(test_msp_fc
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/nav/waypoint.c
     ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/fw_autoland.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c

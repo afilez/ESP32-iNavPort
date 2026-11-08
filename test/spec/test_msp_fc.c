@@ -22,6 +22,7 @@
 #include "mock_ws2812.h"
 #include "nav/nmea.h"
 #include "fc/legacy_config.h"
+#include "nav/fw_autoland.h"
 #include "nav/mission.h"
 #include "nav/position.h"
 #include "nav/waypoint.h"
@@ -30,6 +31,7 @@
 #include "rc/failsafe.h"
 #include "sensors/battery.h"
 #include "sensors/calibration.h"
+#include "sensors/sensor_bus.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -72,6 +74,8 @@ static int32_t s_originLonE7;
 static int32_t s_originAltMm;
 static bool s_sensorHealthValid;
 static mspFcSensorHealth_t s_sensorHealth;
+static bool s_baroAvailable;
+static baroSample_t s_baro;
 static uint16_t s_cycleTimeUs;
 static uint32_t s_activeBoxes;
 static uint32_t s_armingFlags;
@@ -405,6 +409,15 @@ bool positionGetOriginAlt(int32_t *altMm)
     return true;
 }
 
+bool sensorBusGetBaro(baroSample_t *out)
+{
+    if (!s_baroAvailable || out == NULL) {
+        return false;
+    }
+    *out = s_baro;
+    return true;
+}
+
 /* nav/waypoint.c is linked for the list; MSP_WP never projects. */
 bool positionProjectE7(int32_t latE7, int32_t lonE7, int32_t *northCm,
                        int32_t *eastCm)
@@ -695,6 +708,8 @@ void setUp(void)
     s_originAltMm = 0;
     s_sensorHealthValid = false;
     memset(&s_sensorHealth, 0, sizeof(s_sensorHealth));
+    s_baroAvailable = false;
+    memset(&s_baro, 0, sizeof(s_baro));
     s_cycleTimeUs = 0;
     s_activeBoxes = 0;
     s_armingFlags = 0;
@@ -4151,13 +4166,13 @@ static void test_setting_write_rejects_out_of_range_lookup(void)
 
 static void test_pg_list_all_groups(void)
 {
-    uint8_t reply[256];
+    uint8_t reply[512];
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 42 broadcastable groups: the local pid_* tail groups own the appended
+    /* 43 broadcastable groups: the local pid_* tail groups own the appended
      * PIFF/TPA, level and bank settings, and serial_lp_port owns port 3. */
-    TEST_ASSERT_EQUAL_INT(42 * 6, replyLen);
+    TEST_ASSERT_EQUAL_INT(43 * 6, replyLen);
 }
 
 static void test_pg_list_single_group(void)
@@ -4207,7 +4222,7 @@ static void test_pg_features_ownership(void)
 
 static void test_pg_list_ranges_are_self_contained(void)
 {
-    uint8_t reply[256];
+    uint8_t reply[512];
     int replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply,
                               sizeof(reply));
     int covered = 0;
@@ -4249,8 +4264,8 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 47 registered groups; 42 advertise a parameter range. */
-    TEST_ASSERT_EQUAL_INT(47, pgRegistryCount());
+    /* 48 registered groups; 43 advertise a parameter range. */
+    TEST_ASSERT_EQUAL_INT(48, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -4321,6 +4336,7 @@ static void test_pg_registry_ids_and_versions(void)
         {2025, "pid_autotune"},
         {2026, "nav_fw_config"},
         {2027, "serial_lp_port"},
+        {2028, "nav_rth"},
     };
 
     TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),
@@ -4538,10 +4554,10 @@ static void test_rx_config_payload(void)
     expected[4] = 0x05;
     expected[5] = 0x75;
     expected[6] = 0x03;
-    expected[8] = 0xE8;
+    expected[8] = 0x75;  /* rx_min_usec = 885 */
     expected[9] = 0x03;
-    expected[10] = 0xD0;
-    expected[11] = 0x07;
+    expected[10] = 0x43; /* rx_max_usec = 2115 */
+    expected[11] = 0x08;
     expected[23] = 0x01;
 
     expectReply(44, expected, (int)sizeof(expected));
@@ -5893,6 +5909,47 @@ static void test_altitude_without_position_is_zero(void)
     expectReply(109, expected, (int)sizeof(expected));
 }
 
+static int32_t replyU32(const uint8_t *reply, int offset)
+{
+    return (int32_t)((uint32_t)reply[offset] |
+                     ((uint32_t)reply[offset + 1] << 8) |
+                     ((uint32_t)reply[offset + 2] << 16) |
+                     ((uint32_t)reply[offset + 3] << 24));
+}
+
+static void test_altitude_barometer_field_tracks_pressure(void)
+{
+    uint8_t first[10];
+    uint8_t second[10];
+    int32_t firstCm;
+    int32_t secondCm;
+
+    s_baroAvailable = true;
+    s_baro.pressurePa = 101325;
+    TEST_ASSERT_EQUAL_INT(10,
+                          runRequest(109, NULL, 0, first, (int)sizeof(first)));
+    s_baro.pressurePa = 95000;
+    TEST_ASSERT_EQUAL_INT(10, runRequest(109, NULL, 0, second,
+                                         (int)sizeof(second)));
+
+    firstCm = replyU32(first, 6);
+    secondCm = replyU32(second, 6);
+
+    TEST_ASSERT_EQUAL_INT32(0, firstCm);
+    TEST_ASSERT_INT32_WITHIN(50, 54041, secondCm);
+    TEST_ASSERT_GREATER_THAN(50000, secondCm - firstCm);
+}
+
+static void test_altitude_barometer_absent_is_zero(void)
+{
+    uint8_t reply[10];
+
+    s_baroAvailable = false;
+    TEST_ASSERT_EQUAL_INT(10,
+                          runRequest(109, NULL, 0, reply, (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT32(0, replyU32(reply, 6));
+}
+
 static void test_raw_gps_payload(void)
 {
     uint8_t expected[18];
@@ -7136,6 +7193,140 @@ static void test_wp_getinfo_reports_count_and_validity(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(three, reply, 4);
 }
 
+static void test_fw_approach_command_names(void)
+{
+    TEST_ASSERT_EQUAL_STRING("MSP2_INAV_FW_APPROACH",
+                             mspFcCommandName(MSP2_INAV_FW_APPROACH));
+    TEST_ASSERT_EQUAL_STRING("MSP2_INAV_SET_FW_APPROACH",
+                             mspFcCommandName(MSP2_INAV_SET_FW_APPROACH));
+}
+
+/*
+ * Configurator mission_control.js load chain (MSPHelper.js:3122-3136) reads
+ * every FwApproach slot 0..16 before it reaches MSP_WP.  All 17 reads must
+ * answer, the 8 safehome slots with a zero entry, and a mission slot must
+ * round-trip through MSP2_INAV_SET_FW_APPROACH unchanged.
+ */
+static void test_fw_approach_configurator_sequence(void)
+{
+    uint8_t payload[MSP_FC_FW_APPROACH_SIZE];
+    uint8_t reply[32];
+    uint8_t readIndex;
+    uint8_t setIndex;
+    int replyLen;
+    int i;
+
+    resetFwAutolandApproach(-1);
+
+    for (readIndex = 0; readIndex < FW_AUTOLAND_APPROACH_COUNT; readIndex++) {
+        replyLen = runRequest(MSP2_INAV_FW_APPROACH, &readIndex, 1, reply,
+                              sizeof(reply));
+        TEST_ASSERT_EQUAL_INT(MSP_FC_FW_APPROACH_SIZE, replyLen);
+        TEST_ASSERT_EQUAL_HEX8(readIndex, reply[0]);
+        for (i = 1; i < MSP_FC_FW_APPROACH_SIZE; i++) {
+            TEST_ASSERT_EQUAL_HEX8(0, reply[i]);
+        }
+    }
+
+    setIndex = FW_AUTOLAND_MISSION_APPROACH_BASE;
+    payload[0] = setIndex;
+    putLe32(&payload[1], 12000U);
+    putLe32(&payload[5], 3000U);
+    payload[9] = (uint8_t)FW_AUTOLAND_APPROACH_DIRECTION_RIGHT;
+    putLe16(&payload[10], 200U);
+    putLe16(&payload[12], 180U);
+    payload[14] = 1;
+
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_FW_APPROACH, payload,
+                                        MSP_FC_FW_APPROACH_SIZE, reply,
+                                        sizeof(reply)));
+    replyLen = runRequest(MSP2_INAV_FW_APPROACH, &setIndex, 1, reply,
+                          sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(MSP_FC_FW_APPROACH_SIZE, replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(payload, reply, MSP_FC_FW_APPROACH_SIZE);
+
+    /* The last mission slot is reachable and independent of the first. */
+    setIndex = (uint8_t)(FW_AUTOLAND_APPROACH_COUNT - 1U);
+    payload[0] = setIndex;
+    putLe32(&payload[1], 9900U);
+    putLe32(&payload[5], 1100U);
+    payload[9] = (uint8_t)FW_AUTOLAND_APPROACH_DIRECTION_LEFT;
+    putLe16(&payload[10], 90U);
+    putLe16(&payload[12], 270U);
+    payload[14] = 0;
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_FW_APPROACH, payload,
+                                        MSP_FC_FW_APPROACH_SIZE, reply,
+                                        sizeof(reply)));
+    replyLen = runRequest(MSP2_INAV_FW_APPROACH, &setIndex, 1, reply,
+                          sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(MSP_FC_FW_APPROACH_SIZE, replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(payload, reply, MSP_FC_FW_APPROACH_SIZE);
+
+    TEST_ASSERT_EQUAL_INT32(12000,
+                            fwAutolandApproach(FW_AUTOLAND_MISSION_APPROACH_BASE)
+                                ->approachAlt);
+}
+
+/* No safehome store exists: safehome slots accept writes but always read zero. */
+static void test_fw_approach_safehome_slots_have_no_store(void)
+{
+    uint8_t payload[MSP_FC_FW_APPROACH_SIZE];
+    uint8_t reply[32];
+    uint8_t index = 0;
+    int replyLen;
+    int i;
+
+    memset(payload, 0, sizeof(payload));
+    putLe32(&payload[1], 4321U);
+    putLe32(&payload[5], 1234U);
+    payload[9] = (uint8_t)FW_AUTOLAND_APPROACH_DIRECTION_RIGHT;
+    putLe16(&payload[10], 45U);
+    putLe16(&payload[12], 225U);
+    payload[14] = 1;
+
+    for (index = 0; index < FW_AUTOLAND_MISSION_APPROACH_BASE; index++) {
+        payload[0] = index;
+        TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_FW_APPROACH,
+                                            payload, MSP_FC_FW_APPROACH_SIZE,
+                                            reply, sizeof(reply)));
+        replyLen = runRequest(MSP2_INAV_FW_APPROACH, &index, 1, reply,
+                              sizeof(reply));
+        TEST_ASSERT_EQUAL_INT(MSP_FC_FW_APPROACH_SIZE, replyLen);
+        TEST_ASSERT_EQUAL_HEX8(index, reply[0]);
+        for (i = 1; i < MSP_FC_FW_APPROACH_SIZE; i++) {
+            TEST_ASSERT_EQUAL_HEX8(0, reply[i]);
+        }
+    }
+}
+
+static void test_fw_approach_rejects_bad_length_and_index(void)
+{
+    uint8_t payload[MSP_FC_FW_APPROACH_SIZE + 1];
+    uint8_t reply[32];
+    uint8_t index;
+
+    memset(payload, 0, sizeof(payload));
+    payload[0] = 0xFF;
+
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_FW_APPROACH, NULL, 0,
+                                        reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_FW_APPROACH,
+                                        &payload[0], 1, reply, sizeof(reply)));
+
+    index = (uint8_t)FW_AUTOLAND_APPROACH_COUNT;
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_FW_APPROACH, &index, 1,
+                                        reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_FW_APPROACH, payload,
+                                        MSP_FC_FW_APPROACH_SIZE - 1, reply,
+                                        sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_FW_APPROACH, payload,
+                                        MSP_FC_FW_APPROACH_SIZE + 1, reply,
+                                        sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_FW_APPROACH, &index,
+                                        MSP_FC_FW_APPROACH_SIZE, reply,
+                                        sizeof(reply)));
+}
+
 /*
  * MSP_WP_MISSION_SAVE (19) copies the live list into the stored records;
  * MSP_WP_MISSION_LOAD (18) restores them, so a RAM edit between the two is
@@ -7398,6 +7589,10 @@ int main(void)
     RUN_TEST(test_set_wp_while_armed_acks_and_stores);
     RUN_TEST(test_set_wp_rejects_invalid_without_state_change);
     RUN_TEST(test_wp_getinfo_reports_count_and_validity);
+    RUN_TEST(test_fw_approach_command_names);
+    RUN_TEST(test_fw_approach_configurator_sequence);
+    RUN_TEST(test_fw_approach_safehome_slots_have_no_store);
+    RUN_TEST(test_fw_approach_rejects_bad_length_and_index);
     RUN_TEST(test_mission_save_then_load_round_trip);
     RUN_TEST(test_mission_commands_reject_wrong_payload_length);
     RUN_TEST(test_set_wp_autoland_hook_is_a_noop);
@@ -7510,6 +7705,8 @@ int main(void)
     RUN_TEST(test_safehome_payload);
     RUN_TEST(test_altitude_payload);
     RUN_TEST(test_altitude_without_position_is_zero);
+    RUN_TEST(test_altitude_barometer_field_tracks_pressure);
+    RUN_TEST(test_altitude_barometer_absent_is_zero);
     RUN_TEST(test_raw_gps_payload);
     RUN_TEST(test_raw_gps_without_fix_is_zero);
     RUN_TEST(test_comp_gps_payload);

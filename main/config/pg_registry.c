@@ -272,6 +272,13 @@ static const pgRegistryEntry_t s_groups[] = {
      */
     {2027, PG_REGISTRY_VERSION_LAYOUT, "serial_lp_port",
      "serial_port_3_function,serial_port_3_baud"},
+    /*
+     * Appended RTH block: the append-only table places the iNav PG_NAV_CONFIG
+     * general RTH settings after the serial aliases, so they cannot join the
+     * mid-table nav_fw run.  The whole contiguous tail run is one local group.
+     */
+    {2028, PG_REGISTRY_VERSION_LAYOUT, "nav_rth",
+     "nav_rth_,safehome_max_distance"},
 };
 
 static int groupCount(void)

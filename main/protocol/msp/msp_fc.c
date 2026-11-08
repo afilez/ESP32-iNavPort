@@ -39,6 +39,7 @@
 #include "led/led_config.h"
 #include "msp_sensor.h"
 #include "osd/osd.h"
+#include "nav/fw_autoland.h"
 #include "nav/nmea.h"
 #include "nav/position.h"
 #include "nav/waypoint.h"
@@ -46,6 +47,7 @@
 #include "pwm/output_slot.h"
 #include "rc/rc_output.h"
 #include "rx/rx.h"
+#include "sensors/baro_altitude.h"
 #include "sensors/battery.h"
 #include "sensors/calibration.h"
 #include "sensors/sensor_bus.h"
@@ -66,10 +68,17 @@ __attribute__((weak)) bool waypointGet(uint16_t wpNumber, waypoint_t *out);
 __attribute__((weak)) bool waypointSet(uint8_t number, const waypoint_t *wp);
 __attribute__((weak)) bool waypointListValid(void);
 __attribute__((weak)) uint16_t waypointCount(void);
+__attribute__((weak)) const navFwAutolandApproach_t *fwAutolandApproach(
+    uint8_t index);
+__attribute__((weak)) bool fwAutolandSetApproach(
+    uint8_t index, const navFwAutolandApproach_t *approach);
 __attribute__((weak)) bool loadNonVolatileWaypointList(bool clearIfLoaded);
 __attribute__((weak)) bool saveNonVolatileWaypointList(void);
+__attribute__((weak)) bool sensorBusGetBaro(baroSample_t *out);
 uint16_t rxConfigMincheck(void) __attribute__((weak));
 void rxConfigSetMincheck(uint16_t mincheck) __attribute__((weak));
+uint16_t rxConfigMaxUs(void) __attribute__((weak));
+void rxConfigSetMaxUs(uint16_t maxUs) __attribute__((weak));
 
 /*
  * The port-configuration resolver lives in main/config/port_config.c.  Every
@@ -326,6 +335,7 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 /* iNav stick-check default (settings.yaml:764-768, rx_min_usec=885) and the
  * maxcheck default, which has no local parameter. */
 #define MSP_FC_RX_MIN_USEC_DEFAULT 885
+#define MSP_FC_RX_MAX_USEC_DEFAULT 2115
 #define MSP_FC_MAX_CHECK_US        1900
 
 /* iNav pulse limits (iNav/6.0/src/main/rx/rx.h:34-35). */
@@ -346,6 +356,12 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 
 /* iNav MAX_SAFE_HOMES (iNav/6.0/src/main/navigation/navigation.h:47). */
 #define MSP_FC_MAX_SAFE_HOMES 8
+/* iNav MAX_FW_LAND_APPOACH_SETTINGS = MAX_SAFE_HOMES + 9 (navigation.h:74). */
+#define MSP_FC_FW_APPROACH_COUNT (MSP_FC_MAX_SAFE_HOMES + 9)
+_Static_assert(FW_AUTOLAND_APPROACH_COUNT == MSP_FC_FW_APPROACH_COUNT,
+               "MSP approach slots must match the autoland array");
+_Static_assert(FW_AUTOLAND_MISSION_APPROACH_BASE == MSP_FC_MAX_SAFE_HOMES,
+               "mission approach base must match the safehome slots");
 
 /* iNav battery enums (iNav/6.0/src/main/sensors/battery_config_structs.h:35-45). */
 #define MSP_FC_BAT_VOLTAGE_RAW     0
@@ -2270,7 +2286,7 @@ static uint8_t inavSerialRxProvider(void)
  * The provider comes from the serialrx_provider parameter.  mincheck reports
  * rxConfig()->mincheck (rx_min_usec), exactly like iNav.  maxcheck has no local
  * parameter, so iNav's default is reported.  rx_min_usec/rx_max_usec report
- * the band the receiver layer actually accepts (main/rc/rc_channels.h:10-11).
+ * the receiver pulse window in use (settings.yaml:764-775).
  * spektrum_sat_bind, the Betaflight compatibility bytes and the camera angle
  * stay zero.
  */
@@ -2278,17 +2294,22 @@ static void writeRxConfig(uint8_t *reply)
 {
     uint16_t mincheck =
         (uint16_t)paramValue("rx_min_usec", MSP_FC_RX_MIN_USEC_DEFAULT);
+    uint16_t rxMax =
+        (uint16_t)paramValue("rx_max_usec", MSP_FC_RX_MAX_USEC_DEFAULT);
 
     if (rxConfigMincheck != NULL) {
         mincheck = rxConfigMincheck();
+    }
+    if (rxConfigMaxUs != NULL) {
+        rxMax = rxConfigMaxUs();
     }
     reply[0] = inavSerialRxProvider();
     putU16(&reply[1], MSP_FC_MAX_CHECK_US);
     putU16(&reply[3], RC_CHANNEL_CENTER_US);
     putU16(&reply[5], mincheck);
     reply[7] = 0;
-    putU16(&reply[8], RC_CHANNEL_MIN_US);
-    putU16(&reply[10], RC_CHANNEL_MAX_US);
+    putU16(&reply[8], mincheck);
+    putU16(&reply[10], rxMax);
     reply[12] = 0;
     reply[13] = 0;
     putU16(&reply[14], 0);
@@ -2724,6 +2745,89 @@ static int handleSafeHome(const mspPacket_t *request, uint8_t *reply,
 }
 
 /*
+ * MSP2_INAV_FW_APPROACH (0x204A), iNav 8.0 fc_msp.c:1766-1782.  One request
+ * byte selects the slot; the 15-byte reply keeps iNav's field order and
+ * widths.  Slots 0..7 are safehome approaches: this firmware has no safehome
+ * store, so they always read as a zero entry.  Slots 8..16 are the mission
+ * approaches owned by nav/fw_autoland.c.  The Configurator's load chain
+ * requests every slot 0..16 before MSP_WP.
+ */
+static int handleFwApproach(const mspPacket_t *request, uint8_t *reply,
+                            int replySize)
+{
+    const navFwAutolandApproach_t *approach;
+    uint8_t index;
+
+    if (request->dataSize < 1 || replySize < MSP_FC_FW_APPROACH_SIZE) {
+        return -1;
+    }
+    index = request->payload[0];
+    if (index >= MSP_FC_FW_APPROACH_COUNT) {
+        return -1;
+    }
+
+    memset(reply, 0, MSP_FC_FW_APPROACH_SIZE);
+    reply[0] = index;
+    if (index < FW_AUTOLAND_MISSION_APPROACH_BASE) {
+        return MSP_FC_FW_APPROACH_SIZE;
+    }
+
+    approach = fwAutolandApproach != NULL ? fwAutolandApproach(index) : NULL;
+    if (approach == NULL) {
+        return -1;
+    }
+    putU32(&reply[1], (uint32_t)approach->approachAlt);
+    putU32(&reply[5], (uint32_t)approach->landAlt);
+    reply[9] = (uint8_t)approach->approachDirection;
+    putU16(&reply[10], (uint16_t)approach->landApproachHeading1);
+    putU16(&reply[12], (uint16_t)approach->landApproachHeading2);
+    reply[14] = approach->isSeaLevelRef ? 1U : 0U;
+    return MSP_FC_FW_APPROACH_SIZE;
+}
+
+/*
+ * MSP2_INAV_SET_FW_APPROACH (0x204B), iNav 8.0 fc_msp.c:3314-3334.  Exactly
+ * 15 bytes in the read field order; an index past 16 is an error.  Safehome
+ * slots are accepted and discarded because there is no safehome store, while
+ * mission slots 8..16 reach fwAutolandSetApproach().
+ */
+static int handleSetFwApproach(const mspPacket_t *request, uint8_t *reply,
+                               int replySize)
+{
+    const uint8_t *payload = request->payload;
+    navFwAutolandApproach_t approach;
+    uint8_t index;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_FW_APPROACH_SIZE) {
+        return -1;
+    }
+    index = payload[0];
+    if (index >= MSP_FC_FW_APPROACH_COUNT) {
+        return -1;
+    }
+    if (index < FW_AUTOLAND_MISSION_APPROACH_BASE) {
+        return 0;
+    }
+
+    memset(&approach, 0, sizeof(approach));
+    approach.approachAlt = (int32_t)readU32(&payload[1]);
+    approach.landAlt = (int32_t)readU32(&payload[5]);
+    approach.approachDirection =
+        (fwAutolandApproachDirection_e)payload[9];
+    approach.landApproachHeading1 = readI16(&payload[10]);
+    approach.landApproachHeading2 = readI16(&payload[12]);
+    approach.isSeaLevelRef = payload[14] != 0;
+
+    if (fwAutolandSetApproach == NULL ||
+        !fwAutolandSetApproach(index, &approach)) {
+        return -1;
+    }
+    return 0;
+}
+
+/*
  * MSP2_INAV_TIMER_OUTPUT_MODE (0x200E)
  * (iNav/6.0/src/main/fc/fc_msp.c:3935-3953). This is the standard result of
  * iterating zero hardware timers: iNav writes one {timer index u8, output mode
@@ -2843,13 +2947,16 @@ static void writeLogicConditionsStatus(uint8_t *reply)
  * u32 barometer altitude (cm).
  * Z comes from the local position estimator and is negated because position.h
  * keeps "positive up" altitude; the NED vDown is already down positive. The
- * barometer sample carries pressure only (main/sensors/bmp180.h), so the
- * absolute barometric altitude has no source and reports zero.
+ * third field is the pressure-derived altitude from the latest barometer
+ * sample, matching iNav baroGetLatestAltitude() (fc_msp.c:634-643).  It is
+ * zero only when no valid barometer sample exists.
  */
 static void writeAltitude(uint8_t *reply)
 {
     int32_t zCm = 0;
     int16_t velocityCmS = 0;
+    int32_t baroCm = 0;
+    baroSample_t baro;
 
     if (positionGet != NULL) {
         const position_t *position = positionGet();
@@ -2860,9 +2967,12 @@ static void writeAltitude(uint8_t *reply)
                 (int16_t)(((int64_t)position->vDown * 100) / 65536);
         }
     }
+    if (sensorBusGetBaro != NULL && sensorBusGetBaro(&baro)) {
+        baroCm = baroSampleAltitudeCm(&baro);
+    }
     putU32(&reply[0], (uint32_t)zCm);
     putU16(&reply[4], (uint16_t)velocityCmS);
-    putU32(&reply[6], 0);
+    putU32(&reply[6], (uint32_t)baroCm);
 }
 
 /*
@@ -2937,8 +3047,9 @@ static void writeCompGps(uint8_t *reply)
  * The provider is projected back onto the port enum and an unsupported
  * provider is rejected instead of silently ignored.  mincheck persists through
  * rx_min_usec and updates the resolved rxConfig; maxcheck has no local
- * parameter, so it stays range-checked and unpersisted.  The pulse window is
- * also range-checked only.
+ * parameter, so it stays range-checked and unpersisted.  The rx_max_usec field
+ * updates the resolved pulse window at runtime but has no CLI parameter to
+ * persist, mirroring maxcheck's treatment.
  */
 static int handleRxConfigSet(const mspPacket_t *request, uint8_t *reply,
                              int replySize)
@@ -2988,6 +3099,9 @@ static int handleRxConfigSet(const mspPacket_t *request, uint8_t *reply,
     }
     if (rxConfigSetMincheck != NULL) {
         rxConfigSetMincheck(mincheck);
+    }
+    if (rxConfigSetMaxUs != NULL) {
+        rxConfigSetMaxUs(rxMax);
     }
     return 0;
 }
@@ -4249,15 +4363,21 @@ static int handleSetPositionEstimation(const mspPacket_t *request,
     return 0;
 }
 
-#ifndef USE_FW_AUTOLAND
 /*
- * P10 owns the fixed-wing autoland state.  Until it lands this is the compiled
- * no-op stand-in for the hook iNav calls from the MSP_SET_WP path
- * (fc_msp.c:2826-2837); the call site stays in place for the P10 build.
+ * iNav calls resetFwAutolandApproach() from the MSP_SET_WP path
+ * (fc_msp.c:2826-2837).  This firmware keeps the existing no-op side effect
+ * for that call site (nav/fw_autoland.h now also declares the real function,
+ * so the stand-in needs a distinct name).
  */
-static void resetFwAutolandApproach(int8_t approachIndex)
+#ifndef USE_FW_AUTOLAND
+static void mspResetFwAutolandApproach(int8_t approachIndex)
 {
     (void)approachIndex;
+}
+#else
+static void mspResetFwAutolandApproach(int8_t approachIndex)
+{
+    resetFwAutolandApproach(approachIndex);
 }
 #endif
 
@@ -4303,10 +4423,10 @@ static int handleSetWp(const mspPacket_t *request, uint8_t *reply,
         } else if (wp.flag == NAV_WP_FLAG_LAST) {
             mmIdx++;
         }
-        resetFwAutolandApproach((int8_t)(fwApproachStartIdx + mmIdx));
+        mspResetFwAutolandApproach((int8_t)(fwApproachStartIdx + mmIdx));
     }
 #else
-    resetFwAutolandApproach(-1);
+    mspResetFwAutolandApproach(-1);
 #endif
     return 0;
 }
@@ -5754,6 +5874,10 @@ static const mspFcCommand_t s_commands[] = {
      NULL},
     {MSP2_SET_PID, "MSP2_SET_PID", 0, NULL, NULL, handlePidWrite},
     {MSP2_INAV_SAFEHOME, "MSP2_INAV_SAFEHOME", 0, NULL, NULL, handleSafeHome},
+    {MSP2_INAV_FW_APPROACH, "MSP2_INAV_FW_APPROACH", 0, NULL, NULL,
+     handleFwApproach},
+    {MSP2_INAV_SET_FW_APPROACH, "MSP2_INAV_SET_FW_APPROACH", 0, NULL, NULL,
+     handleSetFwApproach},
     {MSP2_INAV_LOGIC_CONDITIONS_SINGLE, "MSP2_INAV_LOGIC_CONDITIONS_SINGLE", 0,
      NULL, NULL, handleLogicConditionSingle},
     {MSP2_INAV_SET_LOGIC_CONDITIONS, "MSP2_INAV_SET_LOGIC_CONDITIONS", 0, NULL,

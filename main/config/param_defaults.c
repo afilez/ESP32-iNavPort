@@ -583,6 +583,7 @@ const paramDefault_t g_paramDefaults[] = {
     { "nav_fw_launch_manual_throttle", PARAM_DEF_U8, 0, 0, 1, "-" },
     { "nav_fw_launch_land_abort_deadband", PARAM_DEF_U16, 100, 2, 250, "cm" },
     { "nav_fw_yaw_deadband",           PARAM_DEF_U8, 0, 0, 90, "deg" },
+    /* iNav PG_NAV_CONFIG general.rth_altitude (settings.yaml:2896-2901). */
     /* iNav PG_NAV_CONFIG general landing-detection/descent settings (task 10.1). */
     { "nav_land_detect_sensitivity",   PARAM_DEF_U8,  5, 1, 15, "-" },
     { "nav_landing_bump_detection",    PARAM_DEF_U8,  0, 0, 1, "-" },
@@ -599,6 +600,27 @@ const paramDefault_t g_paramDefaults[] = {
      */
     { "serial_port_3_function", PARAM_DEF_U8, PORT_CFG_PORT3_FUNCTION, 0, 255, "-" },
     { "serial_port_3_baud", PARAM_DEF_I32, PORT_CFG_PORT3_BAUD, 0, 10000000, "bps" },
+    { "nav_rth_altitude",              PARAM_DEF_U16, 1000, 0, 65000, "cm" },
+    /*
+     * iNav 8.0 PG_NAV_CONFIG general RTH block (settings.yaml:2825-2915).
+     * Appended after nav_rth_altitude so every earlier storage index is
+     * unchanged.  nav_rth_alt_mode, climb_first, climb_first_stage_mode and
+     * allow_landing values are the settings.yaml lookup-table indexes; the
+     * defaults are iNav's.  Stick override and the RTH abort threshold are
+     * part of the RTH flow.
+     */
+    { "nav_rth_alt_mode",              PARAM_DEF_U8,  4,     0, 4,     "-" },
+    { "nav_rth_home_altitude",         PARAM_DEF_U16, 0,     0, 65000, "cm" },
+    { "nav_rth_climb_first",           PARAM_DEF_U8,  1,     0, 2,     "-" },
+    { "nav_rth_climb_first_stage_mode", PARAM_DEF_U8, 0,     0, 1,     "-" },
+    { "nav_rth_climb_first_stage_altitude", PARAM_DEF_U16, 0, 0, 65000, "cm" },
+    { "nav_rth_allow_landing",         PARAM_DEF_U8,  1,     0, 2,     "-" },
+    { "nav_rth_alt_control_override",  PARAM_DEF_U8,  0,     0, 1,     "-" },
+    { "nav_rth_abort_threshold",       PARAM_DEF_U16, 50000, 0, 65000, "cm" },
+    { "nav_rth_use_linear_descent",    PARAM_DEF_U8,  0,     0, 1,     "-" },
+    { "nav_rth_linear_descent_start_distance", PARAM_DEF_U16, 0, 0, 10000, "m" },
+    /* iNav PG_NAV_CONFIG general.safehome_max_distance (settings.yaml:2928-2938). */
+    { "safehome_max_distance",         PARAM_DEF_U16, 20000, 0, 65000, "cm" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

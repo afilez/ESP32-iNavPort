@@ -787,9 +787,9 @@ static void test_dynamic_notch_mode_enum(void)
 
 static void test_capacity_has_headroom(void)
 {
-    TEST_ASSERT_EQUAL_INT(320, paramCapacity());
+    TEST_ASSERT_EQUAL_INT(384, paramCapacity());
     TEST_ASSERT_TRUE(paramCount() < paramCapacity());
-    TEST_ASSERT_TRUE(paramCount() <= 320);
+    TEST_ASSERT_TRUE(paramCount() <= 384);
 }
 
 static void test_rx2_parameters_appended(void)

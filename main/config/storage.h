@@ -143,7 +143,7 @@ bool storageErase(void);
  * layouts block, version 23 added the rc controls block and version 24 adds
  * the waypoint mission block for seventeen.
  */
-#define STORAGE_MAX_PARAMS 320u
+#define STORAGE_MAX_PARAMS 384u
 /* One 8-byte header per PG block; the count also sizes s_pgBlocks[]. */
 #define STORAGE_PG_BLOCK_COUNT 17u
 #define STORAGE_PG_HEADER_SIZE 8u

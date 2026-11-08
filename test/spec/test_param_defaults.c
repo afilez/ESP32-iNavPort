@@ -337,6 +337,27 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "nav_rth_altitude") == 0 ||
+                   strcmp(p->name, "nav_rth_home_altitude") == 0 ||
+                   strcmp(p->name, "nav_rth_climb_first_stage_altitude") == 0 ||
+                   strcmp(p->name, "nav_rth_abort_threshold") == 0 ||
+                   strcmp(p->name, "nav_rth_linear_descent_start_distance") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "nav_rth_alt_mode") == 0 ||
+                   strcmp(p->name, "nav_rth_climb_first") == 0 ||
+                   strcmp(p->name, "nav_rth_climb_first_stage_mode") == 0 ||
+                   strcmp(p->name, "nav_rth_allow_landing") == 0 ||
+                   strcmp(p->name, "nav_rth_alt_control_override") == 0 ||
+                   strcmp(p->name, "nav_rth_use_linear_descent") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "safehome_max_distance") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
         } else if (strncmp(p->name, "nav_fw_", 7) == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);

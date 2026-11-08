@@ -129,6 +129,8 @@ typedef struct mspPort_s {
     mspWriteFn       write;
     mspTryWriteFn    tryWrite;
     bool             allocated;
+    bool             cliPending;
+    uint32_t         lastActivityMs;
     mspState_t       c_state;
     uint8_t          inBuf[MSP_PORT_INBUF_SIZE];
     uint16_t         offset;
