@@ -9,6 +9,7 @@
 
 #include "config/feature_map.h"
 #include "fc/rc_modes.h"
+#include "fc/runtime_config.h"
 #include "math/fixed.h"
 #include "nav/nav.h"
 #include "osd/osd.h"
@@ -36,6 +37,8 @@ static bool s_emergencyLanding;
 static fwAutolandStage_t s_autolandStage;
 static navState_t s_navMode;
 static bool s_waypointsValid;
+
+uint32_t stateFlags;
 
 bool windEstimatorValid(void)
 {
@@ -91,6 +94,14 @@ bool feature(uint32_t mask)
 uint32_t rcModesGetBoxMask(void)
 {
     return s_boxMask;
+}
+
+bool isFwAutoModeActive(boxId_e mode)
+{
+    if (mode == BOXAUTOTUNE) {
+        return (s_boxMask & (1u << BOXAUTOTUNE)) != 0u;
+    }
+    return false;
 }
 
 failsafeState_t failsafeGetState(void)
@@ -163,6 +174,7 @@ void setUp(void)
     s_autolandStage = FW_AUTOLAND_STAGE_NONE;
     s_navMode = NAV_MANUAL;
     s_waypointsValid = false;
+    stateFlags = AIRPLANE;
     osdInit();
     memset(osdLayouts()->item_pos, 0, sizeof(osdLayouts()->item_pos));
     osdLayouts()->item_pos[0][OSD_WIND_SPEED_HORIZONTAL] =
@@ -377,6 +389,80 @@ static void test_messages_mission_loaded_hidden_when_armed(void)
     assertSystemMessage("");
 }
 
+static void test_messages_autotune_shows_active_switch(void)
+{
+    showSystemMessages();
+    s_boxMask = 1u << BOXAUTOTUNE;
+    stateFlags = AIRPLANE;
+    s_armed = true;
+
+    osdRender();
+
+    assertSystemMessage("(AUTOTUNE)");
+}
+
+static void test_messages_autotune_requires_airplane(void)
+{
+    showSystemMessages();
+    s_boxMask = 1u << BOXAUTOTUNE;
+    stateFlags = MULTIROTOR;
+    s_armed = true;
+
+    osdRender();
+
+    assertSystemMessage("");
+}
+
+static void test_messages_autotune_preserves_precedence(void)
+{
+    showSystemMessages();
+    stateFlags = AIRPLANE;
+    s_armed = true;
+
+    s_boxMask = (1u << BOXAUTOTUNE);
+    s_emergencyLanding = true;
+    osdRender();
+    assertSystemMessage("EMERGENCY LANDING");
+
+    s_emergencyLanding = false;
+    s_autolandStage = FW_AUTOLAND_STAGE_APPROACH;
+    osdRender();
+    assertSystemMessage("LANDING");
+
+    s_autolandStage = FW_AUTOLAND_STAGE_NONE;
+    s_failsafeState = FAILSAFE_STATE_FAILSAFE;
+    osdRender();
+    assertSystemMessage("!RC RX LINK LOST!");
+
+    s_failsafeState = FAILSAFE_STATE_OK;
+    s_rearmRequired = true;
+    osdRender();
+    assertSystemMessage("TURN ARM SWITCH OFF");
+
+    s_rearmRequired = false;
+    s_armed = false;
+    s_boxMask |= (1u << BOXFAILSAFE);
+    osdRender();
+    assertSystemMessage("FAILSAFE MODE ENABLED");
+
+    s_boxMask = (1u << BOXAUTOTUNE);
+    s_armed = true;
+    s_navMode = NAV_RTH;
+    osdRender();
+    assertSystemMessage("EN ROUTE TO HOME");
+
+    s_navMode = NAV_MANUAL;
+    s_armed = false;
+    s_waypointsValid = true;
+    osdRender();
+    assertSystemMessage("* MISSION LOADED *");
+
+    s_waypointsValid = false;
+    s_armed = true;
+    osdRender();
+    assertSystemMessage("(AUTOTUNE)");
+}
+
 static void assertRowText(uint8_t x, uint8_t y, const char *expected)
 {
     for (size_t i = 0; expected[i] != '\0'; ++i) {
@@ -497,6 +583,9 @@ int main(void)
     RUN_TEST(test_messages_rth_shows_en_route_home);
     RUN_TEST(test_messages_mission_loaded_when_disarmed);
     RUN_TEST(test_messages_mission_loaded_hidden_when_armed);
+    RUN_TEST(test_messages_autotune_shows_active_switch);
+    RUN_TEST(test_messages_autotune_requires_airplane);
+    RUN_TEST(test_messages_autotune_preserves_precedence);
     RUN_TEST(test_heading_numeric_uses_centidegrees);
     RUN_TEST(test_heading_numeric_invalid_draws_dashes);
     RUN_TEST(test_heading_graph_starts_west_and_centers_north_at_zero);

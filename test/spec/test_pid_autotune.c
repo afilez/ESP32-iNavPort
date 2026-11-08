@@ -25,6 +25,7 @@ uint32_t stateFlags;
 
 static bool s_armed;
 static bool s_autoMode;
+static bool s_angleMode;
 static outputMode_t s_mode;
 static uint32_t s_nowMs;
 
@@ -36,6 +37,11 @@ bool rcOutputIsArmed(void)
 bool isFwAutoModeActive(boxId_e mode)
 {
     return mode == BOXAUTOTUNE && s_autoMode;
+}
+
+bool IS_RC_MODE_ACTIVE(boxId_e boxId)
+{
+    return boxId == BOXANGLE && s_angleMode;
 }
 
 outputMode_t controlGetMode(void)
@@ -92,6 +98,7 @@ void setUp(void)
     stateFlags = AIRPLANE;
     s_armed = true;
     s_autoMode = true;
+    s_angleMode = false;
     s_mode = OUTPUT_MODE_NAV;
     s_nowMs = 1000;
 }
@@ -138,6 +145,71 @@ static void test_leaving_autotune_restores_the_saved_values(void)
     TEST_ASSERT_EQUAL_UINT8(20, controlRateProfiles[0].stabilized.rates[0]);
 }
 
+static void test_box_toggle_restarts_accumulation(void)
+{
+    autotuneUpdateState();
+    TEST_ASSERT_TRUE(STATE(AUTO_TUNE));
+    runSamples(256U);
+    TEST_ASSERT_EQUAL_UINT8(19, controlRateProfiles[0].stabilized.rates[0]);
+    TEST_ASSERT_EQUAL_UINT8(
+        10, pidGainToWire(pidProfiles[0].bank_fw.pid[PID_ROLL].FF));
+
+    s_autoMode = false;
+    autotuneUpdateState();
+    TEST_ASSERT_FALSE(STATE(AUTO_TUNE));
+    TEST_ASSERT_EQUAL_UINT8(20, controlRateProfiles[0].stabilized.rates[0]);
+    TEST_ASSERT_EQUAL_UINT8(
+        0, pidGainToWire(pidProfiles[0].bank_fw.pid[PID_ROLL].FF));
+
+    s_autoMode = true;
+    autotuneUpdateState();
+    TEST_ASSERT_TRUE(STATE(AUTO_TUNE));
+
+    /* The old run's 256 samples had just reached a cadence point. A restarted
+     * run must not update after two new samples; it needs 256 fresh ones. */
+    runSamples(2U);
+    TEST_ASSERT_EQUAL_UINT8(20, controlRateProfiles[0].stabilized.rates[0]);
+    TEST_ASSERT_EQUAL_UINT8(
+        0, pidGainToWire(pidProfiles[0].bank_fw.pid[PID_ROLL].FF));
+
+    runSamples(254U);
+    TEST_ASSERT_EQUAL_UINT8(19, controlRateProfiles[0].stabilized.rates[0]);
+    TEST_ASSERT_EQUAL_UINT8(
+        10, pidGainToWire(pidProfiles[0].bank_fw.pid[PID_ROLL].FF));
+}
+
+/* iNav 8.0 pid_autotune.c:192,207 gates the angle formula and rate
+ * discovery on FLIGHT_MODE(ANGLE_MODE). HORIZON is a different flight mode,
+ * so a STAB HORIZON sample must still adjust the rate. */
+static void test_horizon_mode_adjusts_rates(void)
+{
+    s_mode = OUTPUT_MODE_STAB;
+    s_angleMode = false;
+    autotuneUpdateState();
+    TEST_ASSERT_TRUE(STATE(AUTO_TUNE));
+
+    runSamples(256U);
+
+    TEST_ASSERT_EQUAL_UINT8(19, controlRateProfiles[0].stabilized.rates[0]);
+    TEST_ASSERT_EQUAL_UINT8(
+        10, pidGainToWire(pidProfiles[0].bank_fw.pid[PID_ROLL].FF));
+}
+
+/* iNav 8.0 pid_autotune.c:207: rate discovery is not possible in ANGLE. */
+static void test_angle_mode_keeps_the_rate(void)
+{
+    s_mode = OUTPUT_MODE_STAB;
+    s_angleMode = true;
+    autotuneUpdateState();
+    TEST_ASSERT_TRUE(STATE(AUTO_TUNE));
+
+    runSamples(256U);
+
+    TEST_ASSERT_EQUAL_UINT8(20, controlRateProfiles[0].stabilized.rates[0]);
+    TEST_ASSERT_EQUAL_UINT8(
+        10, pidGainToWire(pidProfiles[0].bank_fw.pid[PID_ROLL].FF));
+}
+
 static void test_priority_and_arming_gates(void)
 {
     autotuneUpdateState();
@@ -168,6 +240,9 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_gain_update_after_the_minimum_sample_count);
     RUN_TEST(test_leaving_autotune_restores_the_saved_values);
+    RUN_TEST(test_box_toggle_restarts_accumulation);
+    RUN_TEST(test_horizon_mode_adjusts_rates);
+    RUN_TEST(test_angle_mode_keeps_the_rate);
     RUN_TEST(test_priority_and_arming_gates);
     return UNITY_END();
 }

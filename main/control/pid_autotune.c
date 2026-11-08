@@ -230,6 +230,17 @@ static q16_t clampQ16(q16_t value, q16_t low, q16_t high)
     return value;
 }
 
+/*
+ * iNav pid_autotune.c:192,207 tests FLIGHT_MODE(ANGLE_MODE). In this tree
+ * OUTPUT_MODE_STAB also covers HORIZON, so the ANGLE box is the reliable
+ * source for that bit.
+ */
+static bool autotuneAngleMode(void)
+{
+    return controlGetMode != NULL && controlGetMode() == OUTPUT_MODE_STAB &&
+           IS_RC_MODE_ACTIVE(BOXANGLE);
+}
+
 static q16_t rateLimitDegrees(int axis)
 {
     q16_t limit = s_current[axis].rate;
@@ -271,7 +282,7 @@ void autotuneFixedWingUpdate(int axis, q16_t desiredRateDps,
     maxRateSetting = data->rate;
     maxDesiredRate = maxRateSetting;
 
-    if (controlGetMode != NULL && controlGetMode() == OUTPUT_MODE_STAB) {
+    if (autotuneAngleMode()) {
         maxDesiredRate = rateLimitDegrees(axis);
     }
 
@@ -310,8 +321,7 @@ void autotuneFixedWingUpdate(int axis, q16_t desiredRateDps,
             data->updateCount >= AUTOTUNE_MIN_SAMPLES) {
             int32_t adjustment = paramOr("fw_autotune_rate_adjustment",
                                          AUTOTUNE_RATE_AUTO);
-            bool angleMode = controlGetMode != NULL &&
-                             controlGetMode() == OUTPUT_MODE_STAB;
+            bool angleMode = autotuneAngleMode();
 
             if (adjustment != AUTOTUNE_RATE_FIXED && !angleMode) {
                 int32_t deflection =

@@ -17,12 +17,14 @@
 #include "config/feature_map.h"
 #include "control/pid.h"
 #include "fc/rc_modes.h"
+#include "fc/runtime_config.h"
 #include "nav/nav.h"
 #include "nav/wind_estimator.h"
 #include "rc/failsafe.h"
 #include "platform.h"
 #include "protocol/msp/msp_sensor.h"
 #include "rx/rx.h"
+#include "sensors/baro_altitude.h"
 #include "sensors/sensor_bus.h"
 
 osdConfig_t osdConfig;
@@ -191,15 +193,11 @@ static void renderPidLine(uint8_t x, uint8_t y, const char *label,
 static int32_t baroAltitudeM(void)
 {
     baroSample_t baro;
-    float ratio;
-    float altitude;
 
-    if (!sensorBusGetBaro(&baro) || baro.pressurePa <= 0) {
+    if (!sensorBusGetBaro(&baro)) {
         return 0;
     }
-    ratio = (float)baro.pressurePa / 101325.0f;
-    altitude = 44330.0f * (1.0f - powf(ratio, 0.1903f));
-    return (int32_t)altitude;
+    return baroSampleAltitudeCm(&baro) / 100;
 }
 
 static int32_t airspeedKmh(void)
@@ -451,6 +449,9 @@ static const char *osdSystemMessage(void)
     }
     if (!osdArmed() && waypointListValid != NULL && waypointListValid()) {
         return "* MISSION LOADED *";
+    }
+    if (STATE(AIRPLANE) && isFwAutoModeActive(BOXAUTOTUNE)) {
+        return "(AUTOTUNE)";
     }
     return NULL;
 }
