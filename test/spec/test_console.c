@@ -475,6 +475,101 @@ static void expectedAppendDumpTail(void)
     expectedAppend("\r\n# save configuration\r\nsave\r\n");
 }
 
+
+typedef struct {
+    const char *name;
+    int32_t value;
+    int32_t min;
+    int32_t max;
+} compatParam_t;
+
+static void expectedAppendGetRange(const char *min, const char *max);
+
+static const compatParam_t s_compatParams[] = {
+    {"cruise_power", 0, 0, 1000000},
+    {"idle_power", 0, 0, 65535},
+    {"inav_allow_dead_reckoning", 0, 0, 1},
+    {"nav_auto_speed", 500, 10, 2000},
+    {"nav_cruise_yaw_rate", 60, 0, 120},
+    {"nav_manual_speed", 750, 10, 2000},
+    {"nav_max_altitude", 0, 0, 65000},
+    {"nav_max_auto_speed", 1000, 10, 2000},
+    {"nav_user_control_mode", 0, 0, 1},
+    {"nav_overrides_motor_stop", 3, 0, 3},
+    {"nav_min_rth_distance", 500, 0, 5000},
+    {"nav_rth_climb_ignore_emerg", 0, 0, 1},
+    {"nav_rth_tail_first", 0, 0, 1},
+    {"nav_rth_trackback_mode", 0, 0, 2},
+    {"nav_rth_trackback_distance", 500, 50, 2000},
+    {"rth_energy_margin", 5, 0, 100},
+    {"safehome_usage_mode", 0, 0, 2},
+    {"nav_wp_enforce_altitude", 0, 0, 2000},
+    {"nav_wp_load_on_boot", 0, 0, 1},
+    {"nav_wp_max_safe_distance", 100, 0, 1500},
+    {"nav_wp_mission_restart", 1, 0, 2},
+    {"nav_wp_radius", 100, 10, 10000},
+    {"nav_mc_althold_throttle", 0, 0, 2},
+    {"nav_mc_auto_climb_rate", 500, 10, 2000},
+    {"nav_mc_bank_angle", 35, 15, 45},
+    {"nav_mc_braking_bank_angle", 40, 15, 60},
+    {"nav_mc_braking_boost_disengage_speed", 100, 0, 1000},
+    {"nav_mc_braking_boost_factor", 100, 0, 200},
+    {"nav_mc_braking_boost_speed_threshold", 150, 100, 1000},
+    {"nav_mc_braking_boost_timeout", 750, 0, 5000},
+    {"nav_mc_braking_disengage_speed", 75, 0, 1000},
+    {"nav_mc_braking_speed_threshold", 100, 0, 1000},
+    {"nav_mc_braking_timeout", 2000, 100, 5000},
+    {"nav_mc_hover_thr", 1300, 1000, 2000},
+    {"nav_mc_manual_climb_rate", 200, 10, 2000},
+    {"nav_mc_wp_slowdown", 1, 0, 1},
+    {"geozone_detection_distance", 0, 0, 1000000},
+    {"geozone_avoid_altitude_range", 0, 0, 1000000},
+    {"geozone_mr_stop_distance", 0, 0, 1000000},
+    {"geozone_safe_altitude_distance", 0, 0, 1000000},
+    {"geozone_no_way_home_action", 0, 0, 3},
+    {"geozone_safehome_zone_action", 0, 0, 3},
+    {"geozone_safehome_as_inclusive", 0, 0, 1},
+};
+
+static void expectedAppendCompatGet(void)
+{
+    char min[16];
+    char max[16];
+
+    for (size_t i = 0; i < sizeof(s_compatParams) / sizeof(s_compatParams[0]); ++i) {
+        snprintf(min, sizeof(min), "%ld", (long)s_compatParams[i].min);
+        snprintf(max, sizeof(max), "%ld", (long)s_compatParams[i].max);
+        expectedAppendParamLine(s_compatParams[i].name, s_compatParams[i].value);
+        expectedAppendGetRange(min, max);
+    }
+}
+
+static void expectedAppendCompatSet(void)
+{
+    for (size_t i = 0; i < sizeof(s_compatParams) / sizeof(s_compatParams[0]); ++i) {
+        expectedAppendParamLine(s_compatParams[i].name, s_compatParams[i].value);
+    }
+}
+
+static void expectedAppendCompatSetStar(void)
+{
+    char line[96];
+
+    for (size_t i = 0; i < sizeof(s_compatParams) / sizeof(s_compatParams[0]); ++i) {
+        snprintf(line, sizeof(line), "%s = %ld %ld %ld\r\n",
+                 s_compatParams[i].name, (long)s_compatParams[i].value,
+                 (long)s_compatParams[i].min, (long)s_compatParams[i].max);
+        expectedAppend(line);
+    }
+}
+
+static void expectedAppendCompatDump(void)
+{
+    for (size_t i = 0; i < sizeof(s_compatParams) / sizeof(s_compatParams[0]); ++i) {
+        expectedAppendSetLine(s_compatParams[i].name, s_compatParams[i].value);
+    }
+}
+
 static void expectedAppendDumpDefaults(void)
 {
     expectedAppendSetLine("att_kp", 32768);
@@ -642,6 +737,7 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("nav_rth_use_linear_descent", 0);
     expectedAppendSetLine("nav_rth_linear_descent_start_distance", 0);
     expectedAppendSetLine("safehome_max_distance", 20000);
+    expectedAppendCompatDump();
 }
 
 /*
@@ -3060,6 +3156,8 @@ static void test_get_substring_match(void)
     expectedAppendGetRange("0", "90");
     expectedAppendParamLine("nav_fw_yaw_deadband", 0);
     expectedAppendGetRange("0", "90");
+    expectedAppendParamLine("nav_cruise_yaw_rate", 60);
+    expectedAppendGetRange("0", "120");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3456,6 +3554,7 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("0", "10000");
     expectedAppendParamLine("safehome_max_distance", 20000);
     expectedAppendGetRange("0", "65000");
+    expectedAppendCompatGet();
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3553,6 +3652,8 @@ static void test_set_no_equals_behaves_like_get(void)
     expectedAppendGetRange("0", "90");
     expectedAppendParamLine("nav_fw_yaw_deadband", 0);
     expectedAppendGetRange("0", "90");
+    expectedAppendParamLine("nav_cruise_yaw_rate", 60);
+    expectedAppendGetRange("0", "120");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4106,6 +4207,7 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("nav_rth_use_linear_descent", 0);
     expectedAppendParamLine("nav_rth_linear_descent_start_distance", 0);
     expectedAppendParamLine("safehome_max_distance", 20000);
+    expectedAppendCompatSet();
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4294,6 +4396,7 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("nav_rth_use_linear_descent = OFF\r\n");
     expectedAppend("nav_rth_linear_descent_start_distance = 0 0 10000\r\n");
     expectedAppend("safehome_max_distance = 20000 0 65000\r\n");
+    expectedAppendCompatSetStar();
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4889,6 +4992,7 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("nav_rth_use_linear_descent", 0);
     expectedAppendSetLine("nav_rth_linear_descent_start_distance", 0);
     expectedAppendSetLine("safehome_max_distance", 20000);
+    expectedAppendCompatDump();
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();

@@ -101,8 +101,11 @@ the elapsed time from the scheduler and is forwarded unchanged to the PID.
   invalid or older-than-`CONTROL_NAV_TIMEOUT_MS` setpoint falls back to MANUAL.
 - Yaw: rate damping only; no heading hold in V4.
 - Units: the outer loop uses `rollCentideg`/`pitchCentideg` converted to Q16.16
-  degrees; the rate PID uses the Q15 gyro sample scaled by
-  `GYRO_FS_DPS` (2000 dps) to Q16.16 deg/s. No float is used.
+  degrees. Pitch is iNav **nose-down positive** in both the snapshot and the
+  setpoints. The rate PID uses the Q15 gyro sample scaled by `GYRO_FS_DPS`
+  (2000 dps) to Q16.16 deg/s, with the project sensor frame mapped to iNav
+  rates by `pitchRate = -gy` and `yawRate = -gz` (`gx` unchanged). No float is
+  used.
 - Saturation: desired angle/rate, rate setpoint and PID output are each clamped.
   `pidStateSetLimit()` gives every axis its own output/integrator limit
   (roll 45, pitch 30, yaw 100), so conditional integration stops at the same
@@ -139,9 +142,12 @@ the elapsed time from the scheduler and is forwarded unchanged to the PID.
 ## 7. Tests
 
 - `test_control`: mode dispatch, cascade math, integrator reset.
-- Step response and direction per axis: positive roll stick -> positive roll
-  pulse, positive pitch stick -> positive pitch pulse, positive yaw stick ->
-  positive yaw pulse; the other two surfaces stay at neutral.
+- Step response and direction per axis (iNav `fc_core.c:391-392`): positive
+  roll stick -> positive roll pulse (right roll); positive pitch stick ->
+  positive pitch pulse (iNav nose-down); positive yaw stick -> negative yaw
+  pulse (iNav negates the manual yaw stick); the other two surfaces stay at
+  neutral. A nose-up attitude with centred sticks commands nose-down, i.e. a
+  positive `INPUT_STABILIZED_PITCH` and a pulse above neutral.
 - Saturation: roll at 45 deg / 60 deg mixer normalisation (+375 us), pitch at
   30 deg (+250 us), yaw at 100 dps (+250 us).
 - Anti-windup: after a 4 s saturated roll command, reversing the stick leaves

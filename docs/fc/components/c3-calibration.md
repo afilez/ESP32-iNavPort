@@ -78,6 +78,10 @@ Magnetometer values use the configured QMC5883L range of +-2 gauss (`S3`).
   face at 10 Hz.
 - Offset and scale are solved per axis from the two opposing means.
 - Results are written to the parameter group only on `CALIB_DONE`.
+- The stored trim is the calibration state.  A neutral group (all offsets 0,
+  all scales at `CALIB_ACCEL_SCALE_UNITY`) is reported as *not calibrated*,
+  the same rule as iNav `accSetCalibrationValues()` (`acceleration.c:652-661`);
+  no separate persisted flag exists.
 - A 60 s timeout aborts and keeps the previous valid result.
 - `calibProcess` runs in housekeeping, never in the 500 Hz callback.
 - `calibSetAccelCalibration()` validates both arrays against the C1 ranges
@@ -96,7 +100,7 @@ Magnetometer values use the configured QMC5883L range of +-2 gauss (`S3`).
 
 | MSP field | Wire type | Project field | Conversion |
 |---|---|---|---|
-| axis flags (read only) | `uint8` | `validMask & CALIB_VALID_ACCEL` | `0x3F` when the accel group is in effect, else `0`; the project stores the trim as one group, not six face bits |
+| axis flags (read only) | `uint8` | `calibAccelFaceMask()` | during a run, the completed faces use iNav `accGetCalibrationAxisFlags()` bit order (`acceleration.c:324-339`); `0x3F` only when a non-neutral stored trim is in effect; `0` otherwise |
 | accel zero | `int16` | `accelOffset[3]` q15 g | identity: 1 wire LSB is 1/2048 g, the same as the q15 LSB at the +-16 g scale |
 | accel gain | `uint16` | `accelScale[3]` q15 ratio | `scale = round(wire * 32767 / 4096)`; inverse `wire = round(scale * 4096 / 32767)` |
 | mag zero, mag gain, opflow scale | `uint16` | none | reads zero, writes ignored |
@@ -125,6 +129,11 @@ the C1/C2 path: the write changes RAM only and `MSP_EEPROM_WRITE` saves it.
 - `test_calib`: synthetic six-face data with known bias and scale.
 - Refusal when moving; timeout; abort.
 - Persistence: result survives a simulated power cycle.
+- Neutral state: factory defaults report axis flags `0` and no
+  `CALIB_VALID_ACCEL`; a neutral `MSP_SET_CALIBRATION_DATA` write clears the
+  state while still storing the neutral values.
+- Face bits: a partial run reports the iNav wire bit for each completed face
+  and `0x3F` only after the run completes with a non-neutral trim.
 - MSP mapping: an 18-byte `MSP_SET_CALIBRATION_DATA` reaches
   `calibGetResult()` and the C1 parameters, `calibApplyImu()` uses the new
   offset/scale, `MSP_CALIBRATION_DATA` reads the same values back, and the trim

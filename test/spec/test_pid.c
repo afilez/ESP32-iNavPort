@@ -983,8 +983,9 @@ static void test_fw_iterm_lock_needs_error_and_a_recent_stick_move(void)
 
 /*
  * iNav computePidLevelTarget(): full stick is exactly the axis inclination in
- * decidegrees and the pitch trim moves only the pitch target, raising the nose
- * (positive pitch is nose-up in this project).
+ * decidegrees.  The target is iNav nose-down positive, while
+ * fixedWingLevelTrim is positive nose-up, so iNav subtracts the trim from the
+ * pitch target (pid.c:619-635).  The roll axis ignores the trim.
  */
 static void test_level_target_maps_full_stick_to_the_inclination(void)
 {
@@ -997,10 +998,11 @@ static void test_level_target_maps_full_stick_to_the_inclination(void)
     TEST_ASSERT_EQUAL_INT16(0, pidLevelComputeTarget(0, 450, false, 0));
     TEST_ASSERT_EQUAL_INT16(225, pidLevelComputeTarget(250, 450, false, 0));
 
-    TEST_ASSERT_EQUAL_INT16(50, pidLevelComputeTarget(0, 450, true, 50));
-    TEST_ASSERT_EQUAL_INT16(-50, pidLevelComputeTarget(0, 450, true, -50));
-    TEST_ASSERT_EQUAL_INT16(500, pidLevelComputeTarget(500, 450, true, 50));
-    TEST_ASSERT_EQUAL_INT16(410, pidLevelComputeTarget(500, 450, true, -40));
+    /* A positive (nose-up) trim lowers the nose-down target. */
+    TEST_ASSERT_EQUAL_INT16(-50, pidLevelComputeTarget(0, 450, true, 50));
+    TEST_ASSERT_EQUAL_INT16(50, pidLevelComputeTarget(0, 450, true, -50));
+    TEST_ASSERT_EQUAL_INT16(400, pidLevelComputeTarget(500, 450, true, 50));
+    TEST_ASSERT_EQUAL_INT16(490, pidLevelComputeTarget(500, 450, true, -40));
     TEST_ASSERT_EQUAL_INT16(450, pidLevelComputeTarget(500, 450, false, 50));
 }
 

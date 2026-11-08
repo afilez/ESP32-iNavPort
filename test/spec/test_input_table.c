@@ -104,7 +104,31 @@ static void test_manual_stabilized_uses_q15_axes(void)
 
     TEST_ASSERT_EQUAL_INT16(500, input[INPUT_STABILIZED_ROLL]);
     TEST_ASSERT_EQUAL_INT16(-500, input[INPUT_STABILIZED_PITCH]);
-    TEST_ASSERT_EQUAL_INT16(250, input[INPUT_STABILIZED_YAW]);
+    /* iNav fc_core.c:392 negates the yaw stick, so +0.5 stick is -250. */
+    TEST_ASSERT_EQUAL_INT16(-250, input[INPUT_STABILIZED_YAW]);
+}
+
+/*
+ * iNav fc_core.c:391-392: high pitch stick is positive and means nose-down,
+ * while high yaw stick is negated.  These are the manual-path contracts that
+ * the old project tests had backwards.
+ */
+static void test_manual_pitch_and_yaw_follow_inav_sign(void)
+{
+    s_ctl.axis[0] = 0;
+    s_ctl.axis[1] = 32767;
+    s_ctl.axis[2] = 32767;
+    inputTableBuild(&s_rc, &s_ctl);
+
+    TEST_ASSERT_EQUAL_INT16(500, input[INPUT_STABILIZED_PITCH]);
+    TEST_ASSERT_EQUAL_INT16(-500, input[INPUT_STABILIZED_YAW]);
+
+    s_ctl.axis[1] = -32767;
+    s_ctl.axis[2] = -32767;
+    inputTableBuild(&s_rc, &s_ctl);
+
+    TEST_ASSERT_EQUAL_INT16(-500, input[INPUT_STABILIZED_PITCH]);
+    TEST_ASSERT_EQUAL_INT16(500, input[INPUT_STABILIZED_YAW]);
 }
 
 static void test_null_ctl_zeroes_stabilized_only(void)
@@ -214,8 +238,8 @@ static void test_max_and_plus_minus_slots(void)
     TEST_ASSERT_EQUAL_INT16(0, input[INPUT_STABILIZED_ROLL_MINUS]);
     TEST_ASSERT_EQUAL_INT16(0, input[INPUT_STABILIZED_PITCH_PLUS]);
     TEST_ASSERT_EQUAL_INT16(-500, input[INPUT_STABILIZED_PITCH_MINUS]);
-    TEST_ASSERT_EQUAL_INT16(250, input[INPUT_STABILIZED_YAW_PLUS]);
-    TEST_ASSERT_EQUAL_INT16(0, input[INPUT_STABILIZED_YAW_MINUS]);
+    TEST_ASSERT_EQUAL_INT16(0, input[INPUT_STABILIZED_YAW_PLUS]);
+    TEST_ASSERT_EQUAL_INT16(-250, input[INPUT_STABILIZED_YAW_MINUS]);
     TEST_ASSERT_EQUAL_INT16(0, input[INPUT_GIMBAL_PITCH]);
     TEST_ASSERT_EQUAL_INT16(0, input[INPUT_GIMBAL_ROLL]);
     TEST_ASSERT_EQUAL_INT16(0, input[INPUT_FEATURE_FLAPS]);
@@ -272,6 +296,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_manual_rc_three_point);
     RUN_TEST(test_manual_stabilized_uses_q15_axes);
+    RUN_TEST(test_manual_pitch_and_yaw_follow_inav_sign);
     RUN_TEST(test_null_ctl_zeroes_stabilized_only);
     RUN_TEST(test_null_rc_zeroes_every_slot);
     RUN_TEST(test_aetr_mapping_is_required);

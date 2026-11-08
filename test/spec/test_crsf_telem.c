@@ -83,7 +83,7 @@ void setUp(void)
     memset(&s_att, 0, sizeof(s_att));
     s_att.valid = true;
     s_att.rollCentideg = 1000;   /* 10.0 deg */
-    s_att.pitchCentideg = -500;  /* -5.0 deg */
+    s_att.pitchCentideg = 500;   /* +5.0 deg iNav nose-down */
     s_att.yawCentideg = 9000;    /* 90.0 deg */
 
     memset(&s_fix, 0, sizeof(s_fix));
@@ -107,8 +107,10 @@ void tearDown(void)
 
 static void test_attitude_frame_is_byte_exact(void)
 {
+    /* iNav telemetry/crsf.c:307 sends attitude.values.pitch unchanged, so the
+     * +500 cdeg nose-down snapshot is +872 rad*10000 (0x0368). */
     const uint8_t expected[] = {
-        0xC8, 0x08, 0x1E, 0xFC, 0x98, 0x06, 0xD1, 0x3D, 0x5B, 0x85
+        0xC8, 0x08, 0x1E, 0x03, 0x68, 0x06, 0xD1, 0x3D, 0x5B, 0xA8
     };
     uint8_t frame[CRSF_FRAME_SIZE_MAX];
     int len;
@@ -167,12 +169,12 @@ static void test_attitude_angles_wrap_and_preserve_sign(void)
     int len;
 
     s_att.rollCentideg = 18000;
-    s_att.pitchCentideg = -18000;
+    s_att.pitchCentideg = 18000;
     s_att.yawCentideg = 18000;
     len = crsfBuildAttitudeFrame(&s_att, frame, (int)sizeof(frame));
     TEST_ASSERT_EQUAL_INT(10, len);
-    TEST_ASSERT_EQUAL_HEX8(0x85, frame[3]);  /* pitch = -31415 */
-    TEST_ASSERT_EQUAL_HEX8(0x49, frame[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x7A, frame[3]);  /* pitch = 31415 (iNav direct) */
+    TEST_ASSERT_EQUAL_HEX8(0xB7, frame[4]);
     TEST_ASSERT_EQUAL_HEX8(0x7A, frame[5]);  /* roll = 31415 */
     TEST_ASSERT_EQUAL_HEX8(0xB7, frame[6]);
 
@@ -283,11 +285,11 @@ static void test_attitude_boundary_values(void)
     int len;
 
     s_att.rollCentideg = 18000;
-    s_att.pitchCentideg = -18000;
+    s_att.pitchCentideg = 18000;
     s_att.yawCentideg = 18000;
     len = crsfBuildAttitudeFrame(&s_att, frame, (int)sizeof(frame));
     TEST_ASSERT_EQUAL_INT(10, len);
-    TEST_ASSERT_EQUAL_INT(-31415, readBeS16(&frame[3]));
+    TEST_ASSERT_EQUAL_INT(31415, readBeS16(&frame[3]));
     TEST_ASSERT_EQUAL_INT(31415, readBeS16(&frame[5]));
     TEST_ASSERT_EQUAL_INT(31415, readBeS16(&frame[7]));
 

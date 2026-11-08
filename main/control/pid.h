@@ -247,12 +247,12 @@ int16_t pidRcCommandToAngle(int16_t stick, int16_t maxInclination);
 
 /*
  * iNav flight/pid.c:596-636 computePidLevelTarget(): stick (+-500) -> angle
- * target in decidegrees through pidRcCommandToAngle(), plus the fixed-wing
- * pitch trim.  fixedWingLevelTrim is positive-up and iNav subtracts it in a
- * nose-down-positive frame; this project's pitch is nose-up positive, so the
- * pitch axis adds the trim and the roll axis ignores it.  iNav does not clamp
- * the result after the trim, so neither does this port; the caller's rate
- * target clamp still bounds the loop.
+ * target in decidegrees through pidRcCommandToAngle(), minus the fixed-wing
+ * pitch trim on the pitch axis.  The target and the project pitch are iNav
+ * positive nose-down; fixedWingLevelTrim is positive nose-up, so iNav
+ * subtracts it (pid.c:629) and so does this port.  iNav does not clamp the
+ * result after the trim, so neither does this port; the caller's rate target
+ * clamp still bounds the loop.
  */
 int16_t pidLevelComputeTarget(int16_t stick, int16_t maxInclination,
                               bool pitchAxis, int32_t pitchTrimDecidegrees);

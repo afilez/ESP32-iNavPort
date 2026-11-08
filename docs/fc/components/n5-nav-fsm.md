@@ -48,13 +48,13 @@ bool navLoadWaypoints(const waypoint_t *list, uint8_t count);
 | `fix->courseCdeg` | `int32` centidegrees | 0 | 35999 | 0.01 deg | input only; wrap normalised by N1 |
 | `fix->timestampMs` | `uint32` ms | 0 | 4294967295 | 1 ms | wraps modulo 2^32 ms (49.7 days) |
 | `att->rollCentideg` | `int32` centidegrees | -18000 | 18000 | 0.01 deg | input only |
-| `att->pitchCentideg` | `int32` centidegrees | -9000 | 9000 | 0.01 deg | input only |
+| `att->pitchCentideg` | `int32` centidegrees | -9000 | 9000 | 0.01 deg | input only; iNav nose-down positive |
 | `att->yawCentideg` | `int32` centidegrees | 0 | 35999 | 0.01 deg | input only; wrap normalised by M4 |
 | `att->timestampMs` | `uint32` ms | 0 | 4294967295 | 1 ms | wraps modulo 2^32 ms (49.7 days) |
 | `baro->pressurePa` | `int32` Pa | -2147483648 | 2147483647 | 1 Pa | input only; the physical range is S2's contract |
 | `baro->timestampMs` | `uint32` ms | 0 | 4294967295 | 1 ms | wraps modulo 2^32 ms (49.7 days) |
 | `out->rollDeg` | `q16_t` Q16.16 deg | -32768 | 32767.99998 (32768 exclusive) | 1.526e-5 deg | saturates at +-32768 deg |
-| `out->pitchDeg` | `q16_t` Q16.16 deg | -32768 | 32767.99998 (32768 exclusive) | 1.526e-5 deg | saturates at +-32768 deg |
+| `out->pitchDeg` | `q16_t` Q16.16 deg | -32768 | 32767.99998 (32768 exclusive) | 1.526e-5 deg | saturates at +-32768 deg; iNav nose-down positive, so climb/glide/flare values are negated at this boundary |
 | `out->yawRateDps` | `q16_t` Q16.16 deg/s | -32768 | 32767.99998 (32768 exclusive) | 1.526e-5 deg/s | saturates at +-32768 deg/s |
 | `out->throttle` | `q16_t` Q16.16 | -32768 | 32767.99998 (32768 exclusive) | 1.526e-5 | saturates at the Q16.16 limits |
 | `out->valid` | `bool` | 0 | 1 | - | no arithmetic; set from fix validity and state |

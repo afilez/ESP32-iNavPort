@@ -314,7 +314,7 @@ static void test_loiter_timer_starts_at_the_climb_stage(void)
                                            15U, &output));
 }
 
-static void test_waypoint_write_resets_the_approach_config(void)
+static void test_waypoint_write_preserves_the_approach_config(void)
 {
     waypoint_t waypoint;
     waypoint_t list[2];
@@ -323,7 +323,7 @@ static void test_waypoint_write_resets_the_approach_config(void)
     memset(&waypoint, 0, sizeof(waypoint));
     waypoint.action = NAV_WP_ACTION_LAND;
     TEST_ASSERT_TRUE(waypointSet(1U, &waypoint));
-    TEST_ASSERT_EQUAL_INT16(0,
+    TEST_ASSERT_EQUAL_INT16(180,
                             fwAutolandApproach(FW_AUTOLAND_MISSION_APPROACH_BASE)
                                 ->landApproachHeading1);
 
@@ -333,7 +333,7 @@ static void test_waypoint_write_resets_the_approach_config(void)
     list[1].action = NAV_WP_ACTION_LAND;
     list[1].flag = NAV_WP_FLAG_LAST;
     TEST_ASSERT_TRUE(waypointLoad(list, 2U));
-    TEST_ASSERT_EQUAL_INT16(0,
+    TEST_ASSERT_EQUAL_INT16(180,
                             fwAutolandApproach(FW_AUTOLAND_MISSION_APPROACH_BASE)
                                 ->landApproachHeading1);
 }
@@ -346,6 +346,6 @@ int main(void)
     RUN_TEST(test_config_reload_maps_the_global_parameters);
     RUN_TEST(test_fsm_reaches_stages_in_inav_order);
     RUN_TEST(test_loiter_timer_starts_at_the_climb_stage);
-    RUN_TEST(test_waypoint_write_resets_the_approach_config);
+    RUN_TEST(test_waypoint_write_preserves_the_approach_config);
     return UNITY_END();
 }

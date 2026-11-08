@@ -432,6 +432,66 @@ bool fwAutolandSetApproach(uint8_t index,
     return true;
 }
 
+size_t fwAutolandApproachStorageBlob(uint8_t *out, size_t capacity)
+{
+    size_t offset = 0;
+
+    if (out == NULL || capacity < FW_AUTOLAND_APPROACH_BLOB_SIZE) {
+        return 0;
+    }
+    for (uint8_t i = 0; i < FW_AUTOLAND_APPROACH_COUNT; ++i) {
+        const navFwAutolandApproach_t *a = &s_approach[i];
+
+        out[offset++] = i;
+        memcpy(&out[offset], &a->approachAlt, sizeof(a->approachAlt));
+        offset += sizeof(a->approachAlt);
+        memcpy(&out[offset], &a->landAlt, sizeof(a->landAlt));
+        offset += sizeof(a->landAlt);
+        out[offset++] = (uint8_t)a->approachDirection;
+        memcpy(&out[offset], &a->landApproachHeading1,
+               sizeof(a->landApproachHeading1));
+        offset += sizeof(a->landApproachHeading1);
+        memcpy(&out[offset], &a->landApproachHeading2,
+               sizeof(a->landApproachHeading2));
+        offset += sizeof(a->landApproachHeading2);
+        out[offset++] = a->isSeaLevelRef ? 1U : 0U;
+    }
+    return offset;
+}
+
+bool fwAutolandApproachStorageLoad(const uint8_t *in, size_t length)
+{
+    if (in == NULL || length != FW_AUTOLAND_APPROACH_BLOB_SIZE) {
+        fwAutolandApproachReset();
+        return false;
+    }
+    for (uint8_t i = 0; i < FW_AUTOLAND_APPROACH_COUNT; ++i) {
+        size_t offset = (size_t)i * FW_AUTOLAND_APPROACH_WIRE_SIZE;
+        navFwAutolandApproach_t a;
+
+        if (in[offset] != i) {
+            fwAutolandApproachReset();
+            return false;
+        }
+        memset(&a, 0, sizeof(a));
+        memcpy(&a.approachAlt, &in[offset + 1], sizeof(a.approachAlt));
+        memcpy(&a.landAlt, &in[offset + 5], sizeof(a.landAlt));
+        a.approachDirection = (fwAutolandApproachDirection_e)in[offset + 9];
+        memcpy(&a.landApproachHeading1, &in[offset + 10],
+               sizeof(a.landApproachHeading1));
+        memcpy(&a.landApproachHeading2, &in[offset + 12],
+               sizeof(a.landApproachHeading2));
+        a.isSeaLevelRef = in[offset + 14] != 0;
+        s_approach[i] = a;
+    }
+    return true;
+}
+
+void fwAutolandApproachReset(void)
+{
+    memset(s_approach, 0, sizeof(s_approach));
+}
+
 void fwAutolandReset(void)
 {
     s_stage = FW_AUTOLAND_STAGE_NONE;

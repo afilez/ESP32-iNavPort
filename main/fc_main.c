@@ -164,7 +164,13 @@ static uint32_t s_bootRecordLastS;
 
 static q16_t fcClimbToPitch(q16_t climbQ16)
 {
-    int64_t pitch = ((int64_t)climbQ16 * FC_CLIMB_TO_PITCH_Q16) / Q16_ONE;
+    /*
+     * iNav navigation_fixedwing.c:627-630 maps a positive-climb altitude
+     * adjustment to a negative rcCommand pitch (nose-down positive).  The
+     * altitude controller keeps positive-climb units, so the sign is inverted
+     * only at this pitch boundary.
+     */
+    int64_t pitch = -(((int64_t)climbQ16 * FC_CLIMB_TO_PITCH_Q16) / Q16_ONE);
 
     if (pitch > FC_ALT_PITCH_LIMIT_Q16) {
         return FC_ALT_PITCH_LIMIT_Q16;
@@ -1122,8 +1128,12 @@ static void fcApplyLaunchOutput(void)
     s_navSetpoint.axis[2] = 0;
     s_navSetpoint.axis[3] = fcUsToQ15(s_launch.throttleUs);
     s_navSetpoint.rollDeg = 0;
+    /*
+     * iNav navigation_fixedwing.c:627-630: launch_climb_angle is a
+     * positive-climb parameter; the pitch setpoint is positive nose-down.
+     */
     s_navSetpoint.pitchDeg =
-        (q16_t)((int32_t)s_launch.pitchAngle * Q16_ONE);
+        (q16_t)(-(int32_t)s_launch.pitchAngle * Q16_ONE);
     s_navSetpoint.yawRateDps = 0;
     s_navSetpoint.valid = true;
 }
@@ -1340,8 +1350,12 @@ static void housekeepingSlot(void *arg)
                 }
                 s_navSetpoint.axis[3] = fcUsToQ15(fwThrottleUs());
                 if (s_navSetpoint.pitchDeg == 0) {
+                    /*
+                     * fwAltitudeUpdate()/fwAutoland keep positive-climb pitch;
+                     * the control setpoint is iNav positive nose-down.
+                     */
                     s_navSetpoint.pitchDeg =
-                        (q16_t)((int32_t)fwPitchDdeg * Q16_ONE / 10);
+                        (q16_t)(-(int32_t)fwPitchDdeg * Q16_ONE / 10);
                 }
             } else if (!STATE(AIRPLANE)) {
                 s_navSetpoint.axis[3] = fcThrottleToQ15(s_altThrottle);

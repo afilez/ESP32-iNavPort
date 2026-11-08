@@ -375,8 +375,12 @@ static void test_yaw_p_adjustment_changes_control_output(void)
     controlProcess(&rc, &attitude, &verdict, CONTROL_DT_US);
     afterDuty = mockPwmLedcDuty(YAW_PWM_INDEX);
 
-    TEST_ASSERT_TRUE(afterDuty > beforeDuty);
-    TEST_ASSERT_TRUE(pulseUs(YAW_PWM_INDEX) > 1500);
+    /* iNav gyro Z is clockwise-negative, so control.c uses yawRate = -gz
+     * (flight/imu.c:555-568).  With centred yaw stick the project gz = -2703
+     * is a positive iNav rate, the error is negative and the yaw output drives
+     * below neutral; a larger P gain must make that negative output larger. */
+    TEST_ASSERT_TRUE(afterDuty < beforeDuty);
+    TEST_ASSERT_TRUE(pulseUs(YAW_PWM_INDEX) < 1500);
 }
 
 /* ---- v16 -> v17 migration and MSP projection ---------------------------- */

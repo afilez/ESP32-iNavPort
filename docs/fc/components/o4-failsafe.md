@@ -64,7 +64,7 @@ Registered in `main/config/param_defaults.c` with the iNav names from
 | `failsafe_procedure` | U8 | 0 (LAND) | 0 | 3 | enum |
 | `failsafe_stick_threshold` | I32 | 50 | 0 | 500 | RC delta |
 | `failsafe_fw_roll_angle` | I32 | -200 | -800 | 800 | deci-deg |
-| `failsafe_fw_pitch_angle` | I32 | 100 | -800 | 800 | deci-deg |
+| `failsafe_fw_pitch_angle` | I32 | 100 | -800 | 800 | deci-deg; positive = dive, written directly to the iNav nose-down pitch setpoint |
 | `failsafe_fw_yaw_rate` | I32 | -45 | -1000 | 1000 | deg/s |
 | `failsafe_min_distance` | I32 | 0 | 0 | 65000 | cm |
 | `failsafe_min_distance_procedure` | U8 | 1 (DROP) | 0 | 3 | enum |

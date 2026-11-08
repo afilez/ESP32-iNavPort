@@ -59,6 +59,42 @@ static void test_defaults_within_range(void)
     }
 }
 
+static bool isAdvancedTuningCompat(const char *name)
+{
+    static const char *const names[] = {
+        "cruise_power", "idle_power", "inav_allow_dead_reckoning",
+        "nav_auto_speed", "nav_cruise_yaw_rate", "nav_manual_speed",
+        "nav_max_altitude", "nav_max_auto_speed", "nav_user_control_mode",
+        "nav_overrides_motor_stop", "nav_min_rth_distance",
+        "nav_rth_climb_ignore_emerg", "nav_rth_tail_first",
+        "nav_rth_trackback_mode", "nav_rth_trackback_distance",
+        "rth_energy_margin", "safehome_usage_mode",
+        "nav_wp_enforce_altitude", "nav_wp_load_on_boot",
+        "nav_wp_max_safe_distance", "nav_wp_mission_restart",
+        "nav_wp_radius", "nav_mc_althold_throttle",
+        "nav_mc_auto_climb_rate", "nav_mc_bank_angle",
+        "nav_mc_braking_bank_angle",
+        "nav_mc_braking_boost_disengage_speed",
+        "nav_mc_braking_boost_factor",
+        "nav_mc_braking_boost_speed_threshold",
+        "nav_mc_braking_boost_timeout",
+        "nav_mc_braking_disengage_speed",
+        "nav_mc_braking_speed_threshold", "nav_mc_braking_timeout",
+        "nav_mc_hover_thr", "nav_mc_manual_climb_rate",
+        "nav_mc_wp_slowdown", "geozone_detection_distance",
+        "geozone_avoid_altitude_range", "geozone_mr_stop_distance",
+        "geozone_safe_altitude_distance", "geozone_no_way_home_action",
+        "geozone_safehome_zone_action", "geozone_safehome_as_inclusive"
+    };
+
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        if (strcmp(name, names[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void test_v1_values(void)
 {
     for (int i = 0; i < g_paramDefaultCount; i++) {
@@ -370,6 +406,9 @@ static void test_v1_values(void)
                    strcmp(p->name, "fw_turn_assist_yaw_gain") == 0 ||
                    strcmp(p->name, "fw_turn_assist_pitch_gain") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_Q16, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (isAdvancedTuningCompat(p->name)) {
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
         } else {

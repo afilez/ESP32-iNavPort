@@ -120,7 +120,8 @@ static void inputBuildStabilized(const controlSetpoint_t *ctl)
     } else if (ctl->axesValid) {
         input[INPUT_STABILIZED_ROLL] = inputStickToDomain(ctl->axis[0]);
         input[INPUT_STABILIZED_PITCH] = inputStickToDomain(ctl->axis[1]);
-        input[INPUT_STABILIZED_YAW] = inputStickToDomain(ctl->axis[2]);
+        /* iNav fc_core.c:392: rcCommand[YAW] = -getAxisRcCommand(). */
+        input[INPUT_STABILIZED_YAW] = -inputStickToDomain(ctl->axis[2]);
     } else {
         controlGetLimits(&rollLimit, &pitchLimit, &yawRateLimit);
         input[INPUT_STABILIZED_ROLL] = inputAngleToDomain(ctl->rollDeg, rollLimit);

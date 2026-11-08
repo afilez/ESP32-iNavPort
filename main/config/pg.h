@@ -173,7 +173,7 @@ extern gpsConfig_t gpsConfig;
  */
 #define OSD_LAYOUTS_BLOB_SIZE ((uint16_t)sizeof(osdLayoutsConfig_t))
 
-#define PG_BLOCK_BLOB_SIZE_TOTAL            4161u
+#define PG_BLOCK_BLOB_SIZE_TOTAL            4416u
 
 /*
  * Payload total above, including the 300-byte waypoint mission block that

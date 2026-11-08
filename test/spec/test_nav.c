@@ -739,7 +739,9 @@ static void test_emergency_fallback_runs_without_a_fix(void)
                           navEmergencyLandingGetState());
     TEST_ASSERT_EQUAL_INT32(-20 * Q16_ONE, out.rollDeg);
     TEST_ASSERT_EQUAL_INT32(-45 * Q16_ONE, out.yawRateDps);
-    TEST_ASSERT_EQUAL_INT32(-10 * Q16_ONE, out.pitchDeg);
+    /* failsafe_fw_pitch_angle is positive-dive (settings.yaml:1046-1050),
+     * which is already the iNav nose-down pitchDeg frame. */
+    TEST_ASSERT_EQUAL_INT32(10 * Q16_ONE, out.pitchDeg);
 }
 
 static void test_emergency_landing_event_sequence(void)

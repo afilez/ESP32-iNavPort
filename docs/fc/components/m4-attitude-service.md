@@ -66,6 +66,11 @@ void attitudeApplyCalibration(const q16_t gyroBias[3],
 - `valid` is true only when the IMU is present and the last sample is younger
   than 20 ms.
 - Yaw starts at 0 on the first valid sample.
+- `pitchCentideg` is iNav **nose-down positive**. The stored quaternion keeps
+  the project nose-up `quatToEuler()` convention; publication negates the
+  quaternion pitch at the estimator boundary. HIL truth is stored directly in
+  iNav pitch and the quaternion is rebuilt with the opposite pitch
+  (`docs/fc/02-coordinate-and-units.md` §2.1).
 - The callback never blocks, allocates or prints.
 - Deadline measurement uses `platformMicros` at entry and exit.
 

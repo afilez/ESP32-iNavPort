@@ -111,8 +111,10 @@ bool calibFillAttitude(const calibResult_t *r, q16_t gyroBias[3],
                        q16_t accelOffset[3], q15_t accelScale[3]);
 
 /* Bitmap of the accelerometer faces collected so far, iNav MSP_CALIBRATION_DATA
- * byte 0 semantics: bit N is set once face N reached CALIB_ACCEL_SAMPLES_PER_FACE
- * and all six bits are set when a valid stored calibration exists. */
+ * byte 0 semantics: a face bit is set once that face reached
+ * CALIB_ACCEL_SAMPLES_PER_FACE (wire bit order from
+ * accGetCalibrationAxisFlags()), and all six bits are set only when a
+ * non-neutral stored calibration exists. */
 uint8_t calibAccelFaceMask(void);
 
 /* Number of out-of-range C1 groups rejected since calibInit(). */

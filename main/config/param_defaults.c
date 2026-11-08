@@ -621,6 +621,55 @@ const paramDefault_t g_paramDefaults[] = {
     { "nav_rth_linear_descent_start_distance", PARAM_DEF_U16, 0, 0, 10000, "m" },
     /* iNav PG_NAV_CONFIG general.safehome_max_distance (settings.yaml:2928-2938). */
     { "safehome_max_distance",         PARAM_DEF_U16, 20000, 0, 65000, "cm" },
+    /*
+     * Configurator Advanced Tuning surface not previously present.  These
+     * names and defaults come from iNav 8.0 settings.yaml; the page requests
+     * every data-setting input and rejects the whole load when one descriptor
+     * is missing.  Append-only: old storage indexes stay valid.
+     */
+    { "cruise_power",                   PARAM_DEF_U32, 0,    0,   1000000, "cw" },
+    { "idle_power",                     PARAM_DEF_U16, 0,    0,   65535,   "cw" },
+    { "inav_allow_dead_reckoning",      PARAM_DEF_U8,  0,    0,   1,       "-" },
+    { "nav_auto_speed",                 PARAM_DEF_U16, 500,  10,  2000,    "cm/s" },
+    { "nav_cruise_yaw_rate",            PARAM_DEF_U16, 60,   0,   120,     "dps" },
+    { "nav_manual_speed",               PARAM_DEF_U16, 750,  10,  2000,    "cm/s" },
+    { "nav_max_altitude",               PARAM_DEF_U16, 0,    0,   65000,   "cm" },
+    { "nav_max_auto_speed",             PARAM_DEF_U16, 1000, 10,  2000,    "cm/s" },
+    { "nav_user_control_mode",          PARAM_DEF_U8,  0,    0,   1,       "-" },
+    { "nav_overrides_motor_stop",       PARAM_DEF_U8,  3,    0,   3,       "-" },
+    { "nav_min_rth_distance",           PARAM_DEF_U16, 500,  0,   5000,    "cm" },
+    { "nav_rth_climb_ignore_emerg",     PARAM_DEF_U8,  0,    0,   1,       "-" },
+    { "nav_rth_tail_first",             PARAM_DEF_U8,  0,    0,   1,       "-" },
+    { "nav_rth_trackback_mode",         PARAM_DEF_U8,  0,    0,   2,       "-" },
+    { "nav_rth_trackback_distance",     PARAM_DEF_U16, 500,  50,  2000,    "m" },
+    { "rth_energy_margin",              PARAM_DEF_U8,  5,    0,   100,     "%" },
+    { "safehome_usage_mode",            PARAM_DEF_U8,  0,    0,   2,       "-" },
+    { "nav_wp_enforce_altitude",        PARAM_DEF_U16, 0,    0,   2000,    "cm" },
+    { "nav_wp_load_on_boot",            PARAM_DEF_U8,  0,    0,   1,       "-" },
+    { "nav_wp_max_safe_distance",       PARAM_DEF_U16, 100,  0,   1500,    "m" },
+    { "nav_wp_mission_restart",         PARAM_DEF_U8,  1,    0,   2,       "-" },
+    { "nav_wp_radius",                  PARAM_DEF_U16, 100,  10,  10000,   "cm" },
+    { "nav_mc_althold_throttle",        PARAM_DEF_U8,  0,    0,   2,       "-" },
+    { "nav_mc_auto_climb_rate",         PARAM_DEF_U16, 500,  10,  2000,    "cm/s" },
+    { "nav_mc_bank_angle",              PARAM_DEF_U8,  35,   15,  45,      "deg" },
+    { "nav_mc_braking_bank_angle",      PARAM_DEF_U8,  40,   15,  60,      "deg" },
+    { "nav_mc_braking_boost_disengage_speed", PARAM_DEF_U16, 100, 0, 1000, "cm/s" },
+    { "nav_mc_braking_boost_factor",    PARAM_DEF_U16, 100,  0,   200,     "%" },
+    { "nav_mc_braking_boost_speed_threshold", PARAM_DEF_U16, 150, 100, 1000, "cm/s" },
+    { "nav_mc_braking_boost_timeout",   PARAM_DEF_U16, 750,  0,   5000,    "ms" },
+    { "nav_mc_braking_disengage_speed", PARAM_DEF_U16, 75,   0,   1000,    "cm/s" },
+    { "nav_mc_braking_speed_threshold", PARAM_DEF_U16, 100,  0,   1000,    "cm/s" },
+    { "nav_mc_braking_timeout",         PARAM_DEF_U16, 2000, 100, 5000,    "ms" },
+    { "nav_mc_hover_thr",               PARAM_DEF_U16, 1300, 1000, 2000,   "us" },
+    { "nav_mc_manual_climb_rate",       PARAM_DEF_U16, 200,  10,  2000,    "cm/s" },
+    { "nav_mc_wp_slowdown",             PARAM_DEF_U8,  1,    0,   1,       "-" },
+    { "geozone_detection_distance",     PARAM_DEF_U32, 0,    0,   1000000, "cm" },
+    { "geozone_avoid_altitude_range",   PARAM_DEF_U32, 0,    0,   1000000, "cm" },
+    { "geozone_mr_stop_distance",       PARAM_DEF_U32, 0,    0,   1000000, "cm" },
+    { "geozone_safe_altitude_distance", PARAM_DEF_U32, 0,    0,   1000000, "cm" },
+    { "geozone_no_way_home_action",     PARAM_DEF_U8,  0,    0,   3,       "-" },
+    { "geozone_safehome_zone_action",   PARAM_DEF_U8,  0,    0,   3,       "-" },
+    { "geozone_safehome_as_inclusive",  PARAM_DEF_U8,  0,    0,   1,       "-" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

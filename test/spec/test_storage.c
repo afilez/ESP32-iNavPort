@@ -213,7 +213,7 @@ static void convertBlobToV25Params(uint8_t *blob, size_t *length)
     const size_t legacyOffset = BLOB_HEADER_SIZE + 2u;
     uint16_t legacyLength = readU16(blob + BLOB_HEADER_SIZE);
     size_t oldParamBytes = (size_t)paramCount() * 4u;
-    size_t v25Count = (size_t)paramCount() - 88u + 12u;
+    size_t v25Count = (size_t)paramCount() - 131u + 12u;
     size_t newParamBytes = v25Count * 4u;
     size_t fixedBytes;
     size_t newLegacyLength;

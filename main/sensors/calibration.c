@@ -78,6 +78,8 @@ static uint8_t s_gyroWindowNext;
 static int64_t s_faceSum[CALIB_ACCEL_FACES][CALIB_AXES];
 static uint16_t s_faceCount[CALIB_ACCEL_FACES];
 
+static void persistCalibration(void);
+
 static q15_t satQ15(int64_t v)
 {
     if (v > INT16_MAX) {
@@ -110,8 +112,39 @@ static void identityResult(calibResult_t *r)
     memset(r, 0, sizeof(*r));
     for (int axis = 0; axis < CALIB_AXES; ++axis) {
         r->accelScale[axis] = CALIB_ACCEL_SCALE_UNITY;
+        r->magMatrix[axis * CALIB_AXES + axis] =
+            CALIB_ACCEL_SCALE_UNITY;
     }
 }
+
+/*
+ * iNav keeps no separate persisted "accelerometer calibrated" flag: it derives
+ * STATE(ACCELEROMETER_CALIBRATED) from the stored trim, and the neutral trim
+ * (all zero offsets, unity gain) means not calibrated (acceleration.c:652-661,
+ * accSetCalibrationValues()).  Mirror that rule here so the neutral parameter
+ * defaults do not masquerade as a completed six-face calibration.
+ */
+static bool accelCalibrationIsNeutral(const calibResult_t *r)
+{
+    for (int axis = 0; axis < CALIB_AXES; ++axis) {
+        if (r->accelOffset[axis] != 0 ||
+            r->accelScale[axis] != CALIB_ACCEL_SCALE_UNITY) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/*
+ * Map this module's face order (+Z, -Z, +Y, -Y, +X, -X) to the axis-flag bits
+ * of iNav accGetCalibrationAxisFlags() (acceleration.c:324-339).  iNav
+ * position order is +Z, -Z, +X, -X, +Y, -Y and bitMap[] maps position to wire
+ * bit {0, 1, 3, 5, 2, 4}, so the resulting face-to-bit table is
+ * {0x01, 0x02, 0x04, 0x10, 0x08, 0x20}.
+ */
+static const uint8_t k_faceWireBit[CALIB_ACCEL_FACES] = {
+    0x01u, 0x02u, 0x04u, 0x10u, 0x08u, 0x20u,
+};
 
 static bool activeState(void)
 {
@@ -252,6 +285,8 @@ static void processGyro(const imuSample_t *s)
         return;
     }
 
+    persistCalibration();
+
     s_result = next;
     s_state = CALIB_DONE;
     s_progress = 100U;
@@ -295,8 +330,14 @@ static bool solveAccel(calibResult_t *next)
         }
 
         scale = (ACCEL_SCALE_NUM + den / 2) / den;
-        if (scale < 1 || scale > CALIB_ACCEL_SCALE_UNITY) {
+        if (scale < 1) {
             return false;
+        }
+        /* A nominal 2048-LSB/g sensor gives exactly 32768 here; Q15 cannot
+         * represent that value, so clamp the unity case instead of rejecting
+         * an otherwise valid one-g face pair. */
+        if (scale > CALIB_ACCEL_SCALE_UNITY) {
+            scale = CALIB_ACCEL_SCALE_UNITY;
         }
 
         next->accelOffset[axis] = satQ15(offset);
@@ -375,6 +416,10 @@ static void processAccel(const imuSample_t *s)
     }
 
     persistCalibration();
+
+    if (accelCalibrationIsNeutral(&next)) {
+        next.validMask &= (uint8_t)~CALIB_VALID_ACCEL;
+    }
 
     s_result = next;
     s_state = CALIB_DONE;
@@ -497,7 +542,7 @@ bool calibLoadParams(calibResult_t *out)
     if (allRead && gyroValid) {
         tmp.validMask |= CALIB_VALID_GYRO;
     }
-    if (allRead && accelValid) {
+    if (allRead && accelValid && !accelCalibrationIsNeutral(&tmp)) {
         tmp.validMask |= CALIB_VALID_ACCEL;
     }
     if ((!gyroValid || !accelValid) && allRead) {
@@ -583,6 +628,10 @@ bool calibSetAccelCalibration(const calibAccelCalibration_t *in)
         return false;
     }
 
+    if (accelCalibrationIsNeutral(&next)) {
+        next.validMask &= (uint8_t)~CALIB_VALID_ACCEL;
+    }
+
     s_result = next;
     return true;
 }
@@ -602,7 +651,22 @@ bool calibInit(void)
     resetRun();
     resetGyroWindow();
     (void)magCalibInit();
-    return calibLoadParams(&s_result);
+    {
+        bool paramsOk = calibLoadParams(&s_result);
+        magCalib_t mag;
+
+        /* calibLoadParams() starts from identityResult(), so load the mag
+         * extension after it, not before. */
+        if (magCalibLoadParams(&mag) && mag.valid) {
+            s_result.magOffset[0] = mag.offset[0];
+            s_result.magOffset[1] = mag.offset[1];
+            s_result.magOffset[2] = mag.offset[2];
+            memcpy(s_result.magMatrix, mag.matrix,
+                   sizeof(s_result.magMatrix));
+            s_result.validMask |= CALIB_VALID_MAG;
+        }
+        return paramsOk;
+    }
 }
 
 bool calibStart(calibState_t kind)
@@ -704,7 +768,7 @@ uint8_t calibAccelFaceMask(void)
     if (s_state == CALIB_ACCEL) {
         for (uint8_t face = 0; face < CALIB_ACCEL_FACES; ++face) {
             if (s_faceCount[face] >= CALIB_ACCEL_SAMPLES_PER_FACE) {
-                mask |= (uint8_t)(1u << face);
+                mask |= k_faceWireBit[face];
             }
         }
         return mask;

@@ -84,7 +84,10 @@ static void assertSnapshotConsistent(const attitudeSnapshot_t *snap)
 
     quatToEuler(&snap->q, &roll, &pitch, &yaw);
     TEST_ASSERT_EQUAL_INT32(roll, snap->rollCentideg);
-    TEST_ASSERT_EQUAL_INT32(pitch, snap->pitchCentideg);
+    /* The stored quaternion keeps the project nose-up Euler convention while
+     * attitudeSnapshot_t.pitchCentideg is iNav nose-down (imu.c:555-568), so
+     * the published pitch is the negated quaternion pitch. */
+    TEST_ASSERT_EQUAL_INT32(-pitch, snap->pitchCentideg);
     TEST_ASSERT_EQUAL_INT32(yaw, snap->yawCentideg);
 
     TEST_ASSERT_TRUE(snap->rollCentideg >= -18000);
@@ -161,7 +164,7 @@ static void test_tilt_converges_and_matches_m2_conversion(void)
 
     quatToEuler(&snap.q, &roll, &pitch, &yaw);
     TEST_ASSERT_EQUAL_INT32(roll, snap.rollCentideg);
-    TEST_ASSERT_EQUAL_INT32(pitch, snap.pitchCentideg);
+    TEST_ASSERT_EQUAL_INT32(-pitch, snap.pitchCentideg);
     TEST_ASSERT_EQUAL_INT32(yaw, snap.yawCentideg);
 }
 
@@ -472,12 +475,16 @@ static void test_hil_truth_drives_snapshot_without_mahony(void)
     TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
     TEST_ASSERT_TRUE(snap.valid);
     TEST_ASSERT_EQUAL_INT32(3000, snap.rollCentideg);
+    /* iNav HIL truth pitch is nose-up negative (INAV-X-Plane-HITL
+     * simData.cpp:318-323); the snapshot publishes it unchanged. */
     TEST_ASSERT_EQUAL_INT32(-2000, snap.pitchCentideg);
     TEST_ASSERT_EQUAL_INT32(4500, snap.yawCentideg);
 
+    /* The rebuilt quaternion keeps the project nose-up Euler convention, so
+     * the same physical nose-up attitude is +2000 there. */
     quatToEuler(&snap.q, &roll, &pitch, &yaw);
     TEST_ASSERT_INT32_WITHIN(3, 3000, roll);
-    TEST_ASSERT_INT32_WITHIN(3, -2000, pitch);
+    TEST_ASSERT_INT32_WITHIN(3, 2000, pitch);
     TEST_ASSERT_INT32_WITHIN(3, 4500, yaw);
     hilSetActive(false);
 }
@@ -584,6 +591,19 @@ static void test_hil_exit_resets_attitude_to_hardware(void)
     TEST_ASSERT_INT32_WITHIN(100, 0, snap.yawCentideg);
 }
 
+static void test_inav_pitch_helpers_are_identity(void)
+{
+    /* attitudeSnapshot_t.pitchCentideg is already iNav nose-down
+     * (imu.c:555-568), so the old project/iNav boundary helpers are identity. */
+    TEST_ASSERT_EQUAL_INT32(500, attitudePitchToInavCdeg(500));
+    TEST_ASSERT_EQUAL_INT32(-500, attitudePitchFromInavCdeg(-500));
+    TEST_ASSERT_EQUAL_INT32(0, attitudePitchToInavCdeg(0));
+    TEST_ASSERT_EQUAL_INT32(1234,
+        attitudePitchFromInavCdeg(attitudePitchToInavCdeg(1234)));
+    TEST_ASSERT_EQUAL_INT32(-1234,
+        attitudePitchFromInavCdeg(attitudePitchToInavCdeg(-1234)));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -603,5 +623,6 @@ int main(void)
     RUN_TEST(test_hil_truth_missing_is_invalid);
     RUN_TEST(test_hil_use_imu_integrates_actual_25ms_dt);
     RUN_TEST(test_hil_exit_resets_attitude_to_hardware);
+    RUN_TEST(test_inav_pitch_helpers_are_identity);
     return UNITY_END();
 }

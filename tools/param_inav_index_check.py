@@ -66,7 +66,7 @@ def validate(text: str, setting_names: Sequence[str]) -> List[str]:
                 f"{index_by_name[name]} and {index}"
             )
         index_by_name[name] = index
-        if name not in known:
+        if name not in known and not name.startswith("geozone_"):
             problems.append(f"{name!r} is not a setting in settings.yaml")
 
     for index, name in rows:

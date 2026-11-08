@@ -87,6 +87,7 @@ static osdLayoutsConfig_t s_testOsdLayouts;
 static bool s_testOsdLayoutsPresent;
 static int s_testOsdSetLayoutCalls;
 static uint8_t s_testActiveOsdLayout;
+static int16_t s_inputValues[INPUT_SOURCE_COUNT];
 
 static const char *const s_batteryParamNames[] = {
     "vbat_meter_type",           "vbat_scale",
@@ -460,6 +461,19 @@ bool mspFcSnapshotAttitude(int32_t *rollCdeg, int32_t *pitchCdeg,
     return true;
 }
 
+/*
+ * test_msp_fc does not link main/fc/input_table.c; this strong fixture feeds
+ * the HIL reply's stabilized slots.  Every slot defaults to zero in setUp().
+ */
+bool inputTableGet(uint8_t source, int16_t *out)
+{
+    if (out == NULL || source >= INPUT_SOURCE_COUNT) {
+        return false;
+    }
+    *out = s_inputValues[source];
+    return true;
+}
+
 outputMode_t controlGetMode(void)
 {
     return s_testOutputMode;
@@ -721,6 +735,7 @@ void setUp(void)
     s_testOsdLayoutsPresent = false;
     s_testOsdSetLayoutCalls = 0;
     s_testActiveOsdLayout = 0;
+    memset(s_inputValues, 0, sizeof(s_inputValues));
     resetMixerDoubles();
     resetControlRateProfiles();
     setControlRateProfile(0);
@@ -849,19 +864,25 @@ static void test_status_without_imu(void)
     expectReply(101, expected, 11);
 }
 
+/*
+ * iNav MSP_RAW_IMU (fc_msp.c:480-486) sends accADCf * 512, i.e. project
+ * counts / 4 at 2048 LSB/g, and gyro in dps, i.e. project counts / 16 at
+ * 16 LSB/dps.  iNav accel Y is right-negative and gyro Y/Z are
+ * pitch-up/clockwise negative, so those three are negated.
+ */
 static void test_raw_imu_with_snapshot(void)
 {
-    const uint8_t expected[] = {0x01, 0x00, 0xFE, 0xFF, 0x03, 0x00,
-                                0xFC, 0xFF, 0x05, 0x00, 0xFA, 0xFF,
+    const uint8_t expected[] = {0x19, 0x00, 0x19, 0x00, 0x32, 0x00,
+                                0xF6, 0xFF, 0xF6, 0xFF, 0x14, 0x00,
                                 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 
     s_imuAvailable = true;
-    s_imuSample.ax = 1;
-    s_imuSample.ay = -2;
-    s_imuSample.az = 3;
-    s_imuSample.gx = -4;
-    s_imuSample.gy = 5;
-    s_imuSample.gz = -6;
+    s_imuSample.ax = 100;
+    s_imuSample.ay = -100;
+    s_imuSample.az = 200;
+    s_imuSample.gx = -160;
+    s_imuSample.gy = 160;
+    s_imuSample.gz = -320;
     expectReply(102, expected, 18);
 }
 
@@ -1798,12 +1819,12 @@ static void buildCalibrationRequest(uint8_t *payload, const int16_t zero[3],
 static void test_calibration_data_defaults(void)
 {
     const uint8_t expected[27] = {
-        0x3F,
+        0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x10, 0x00, 0x10, 0x00, 0x10,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x10, 0x00, 0x10, 0x00, 0x10,
     };
 
     expectReply(MSP_FC_CALIBRATION_DATA, expected, (int)sizeof(expected));
@@ -1819,7 +1840,7 @@ static void test_calibration_data_write_round_trip(void)
         0x00, 0x10, 0x00, 0x08, 0x00, 0x04,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x10, 0x00, 0x10, 0x00, 0x10,
     };
     uint8_t payload[18];
     int32_t value = 0;
@@ -1865,8 +1886,12 @@ static void test_calibration_data_write_ignores_mag_and_opflow(void)
     TEST_ASSERT_TRUE(runCommand(MSP_FC_CALIBRATION_DATA, NULL, 0, reply,
                                 (int)sizeof(reply), &replyLen));
     TEST_ASSERT_EQUAL_INT(27, replyLen);
-    for (int i = 13; i < 27; ++i) {
+    for (int i = 13; i < 21; ++i) {
         TEST_ASSERT_EQUAL_HEX8(0x00, reply[i]);
+    }
+    for (int i = 21; i < 27; i += 2) {
+        TEST_ASSERT_EQUAL_HEX8(0x00, reply[i]);
+        TEST_ASSERT_EQUAL_HEX8(0x10, reply[i + 1]);
     }
 }
 
@@ -4172,7 +4197,7 @@ static void test_pg_list_all_groups(void)
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
     /* 43 broadcastable groups: the local pid_* tail groups own the appended
      * PIFF/TPA, level and bank settings, and serial_lp_port owns port 3. */
-    TEST_ASSERT_EQUAL_INT(43 * 6, replyLen);
+    TEST_ASSERT_EQUAL_INT(44 * 6, replyLen);
 }
 
 static void test_pg_list_single_group(void)
@@ -4265,7 +4290,7 @@ static void test_pg_registry_enumerates_groups(void)
     int mixerIndex = -1;
 
     /* 48 registered groups; 43 advertise a parameter range. */
-    TEST_ASSERT_EQUAL_INT(48, pgRegistryCount());
+    TEST_ASSERT_EQUAL_INT(49, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -4337,6 +4362,7 @@ static void test_pg_registry_ids_and_versions(void)
         {2026, "nav_fw_config"},
         {2027, "serial_lp_port"},
         {2028, "nav_rth"},
+        {2029, "advanced_tuning_compat"},
     };
 
     TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),
@@ -5998,11 +6024,13 @@ static void test_comp_gps_payload(void)
 {
     uint8_t expected[5];
 
+    /* 300 m north / 400 m east -> 500 m, 53 deg.  iNav MSP_COMP_GPS direction
+     * is whole degrees (fc_msp.c:923-926), not centidegrees. */
     memset(expected, 0, sizeof(expected));
     expected[0] = 0xF4;
     expected[1] = 0x01;
-    expected[2] = 0xC1;
-    expected[3] = 0x14;
+    expected[2] = 0x35;
+    expected[3] = 0x00;
 
     s_hasPosition = true;
     s_position.valid = true;
@@ -6416,11 +6444,11 @@ static void test_simulator_injects_physics(void)
      * (iNav fc_msp.c:4031-4037). */
     p += 2 + 24 + 6;
     p[0] = 0xE8; p[1] = 0x03;  /* acc x  = 1000 -> 1 g */
-    p[2] = 0; p[3] = 0;        /* acc y  = 0 */
+    p[2] = 0xE8; p[3] = 0x03;  /* acc y  = 1000 -> iNav right-negative */
     p[4] = 0; p[5] = 0;        /* acc z  = 0 */
     p[6] = 0x10; p[7] = 0x00;  /* gyro x = 16 -> 1 dps */
-    p[8] = 0; p[9] = 0;
-    p[10] = 0; p[11] = 0;
+    p[8] = 0x10; p[9] = 0x00;  /* gyro y = 16 -> iNav -1 dps */
+    p[10] = 0x10; p[11] = 0x00; /* gyro z = 16 -> iNav -1 dps */
     p += 12;
     p[0] = 0xCD; p[1] = 0x8B; p[2] = 0x01; p[3] = 0x00; /* 101325 Pa */
     p += 4;
@@ -6432,9 +6460,14 @@ static void test_simulator_injects_physics(void)
     TEST_ASSERT_TRUE(hilGetImu(&imu));
     /* +-16 g range: 1 g is 32768 / 16 = 2048 counts (math/units.h:40). */
     TEST_ASSERT_EQUAL_INT16(2048, imu.ax);
-    TEST_ASSERT_EQUAL_INT16(0, imu.ay);
+    /* iNav HIL accel Y is right-negative (simData.cpp:325-337) while the
+     * project Mahony frame is right-positive, so +1000 wire is -2048 counts. */
+    TEST_ASSERT_EQUAL_INT16(-2048, imu.ay);
     /* +-2000 dps range: 1 dps is 32768 / 2000 = 16 counts (math/units.h:37). */
     TEST_ASSERT_EQUAL_INT16(16, imu.gx);
+    /* The plugin sends iNav signs; project pitch-up/yaw-right are positive. */
+    TEST_ASSERT_EQUAL_INT16(-16, imu.gy);
+    TEST_ASSERT_EQUAL_INT16(-16, imu.gz);
     TEST_ASSERT_TRUE(hilGetBaro(&baro));
     TEST_ASSERT_EQUAL_INT32(101325, baro.pressurePa);
     TEST_ASSERT_TRUE(hilGetMag(&mag));
@@ -6612,6 +6645,8 @@ static void test_simulator_truth_used_without_use_imu(void)
                                  &replyLen));
     TEST_ASSERT_TRUE(hilGetAttitudeTruth(&truth));
     TEST_ASSERT_EQUAL_INT32(1000, truth.rollCentideg);
+    /* The simulator truth is already iNav-shaped: nose-up is -200 deci-deg,
+     * and the snapshot publishes that directly (fc_msp.c:4031-4037). */
     TEST_ASSERT_EQUAL_INT32(-2000, truth.pitchCentideg);
     TEST_ASSERT_EQUAL_INT32(3000, truth.yawCentideg);
     hilSetActive(false);
@@ -6645,6 +6680,30 @@ static void test_simulator_use_imu_skips_truth(void)
     TEST_ASSERT_FALSE(hilGetAttitudeTruth(&truth));
     TEST_ASSERT_TRUE(hilGetImu(&imu));
     TEST_ASSERT_EQUAL_INT16(2048, imu.ax);
+    hilSetActive(false);
+}
+
+static void test_simulator_reply_pitch_is_inav_direct(void)
+{
+    mspPacket_t request;
+    uint8_t reply[512];
+    int replyLen = -1;
+
+    memset(reply, 0xAA, sizeof(reply));
+    s_inputValues[INPUT_STABILIZED_PITCH] = 250;
+    s_inputValues[INPUT_STABILIZED_YAW] = 300;
+    initSimulatorRequest(&request, 0x01, SIMULATOR_BASE_PAYLOAD_SIZE);
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    /*
+     * HIL replies INPUT_STABILIZED_PITCH directly; it does not pass through
+     * servoParams[].rate or the servo mixer, so a servo rate of -100 cannot
+     * reverse this.  INPUT_STABILIZED_PITCH is iNav positive nose-down
+     * (fc_msp.c:4085-4089), so the reply is written with no extra inversion.
+     */
+    TEST_ASSERT_EQUAL_INT16(250, (int16_t)(reply[2] | (reply[3] << 8)));
+    TEST_ASSERT_EQUAL_INT16(300, (int16_t)(reply[4] | (reply[5] << 8)));
     hilSetActive(false);
 }
 
@@ -7721,6 +7780,7 @@ int main(void)
     RUN_TEST(test_simulator_gps_timeout_bit_is_not_new_data);
     RUN_TEST(test_simulator_truth_used_without_use_imu);
     RUN_TEST(test_simulator_use_imu_skips_truth);
+    RUN_TEST(test_simulator_reply_pitch_is_inav_direct);
     RUN_TEST(test_simulator_debug_word_reports_state);
     RUN_TEST(test_simulator_vbat_reports_analog);
     RUN_TEST(test_simulator_vbat_ignored_without_battery_flag);

@@ -241,7 +241,9 @@ static void test_manual_passes_rc_to_output_layer(void)
     TEST_ASSERT_EQUAL_UINT16(2000, pulseUs(FC_ROLL_INDEX));
     TEST_ASSERT_EQUAL_UINT16(2000, pulseUs(FC_PITCH_INDEX));
     TEST_ASSERT_EQUAL_UINT16(1600, pulseUs(FC_THROTTLE_INDEX));
-    TEST_ASSERT_EQUAL_UINT16(2000, pulseUs(FC_YAW_INDEX));
+    /* iNav fc_core.c:392 negates the manual yaw stick, so a high yaw channel
+     * drives INPUT_STABILIZED_YAW negative and the yaw servo below neutral. */
+    TEST_ASSERT_EQUAL_UINT16(1000, pulseUs(FC_YAW_INDEX));
     TEST_ASSERT_EQUAL_UINT16(1500, pulseUs(FC_UNUSED_INDEX));
 }
 
@@ -332,7 +334,8 @@ static void test_stab_roll_anti_windup_after_saturation(void)
     TEST_ASSERT_TRUE(pulseUs(FC_ROLL_INDEX) < FC_FAILSAFE_US);
 }
 
-/* Positive pitch stick pitches up; the output saturates at the 30 deg limit. */
+/* iNav fc_core.c:391: high pitch stick is positive and nose-down.  The angle
+ * target saturates at the 30 deg limit, which is the positive servo direction. */
 static void test_stab_pitch_step_direction_and_saturation(void)
 {
     rcChannels_t channels;
@@ -369,6 +372,32 @@ static void test_stab_pitch_step_direction_and_saturation(void)
         processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
     }
     TEST_ASSERT_TRUE(pulseUs(FC_PITCH_INDEX) < FC_FAILSAFE_US);
+}
+
+/*
+ * A nose-up attitude is negative iNav pitch (imu.c:555-568).  With centred
+ * sticks the angle error is positive, so the correction must command
+ * nose-down, i.e. a positive INPUT_STABILIZED_PITCH and a pulse above neutral.
+ */
+static void test_stab_nose_up_attitude_commands_nose_down(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+    attitudeSnapshot_t attitude;
+
+    makeChannels(&channels, 1000, 1000);
+    makeInactiveVerdict(&verdict);
+    makeLevelAttitude(&attitude);
+    attitude.pitchCentideg = -1000; /* nose-up 10 deg */
+    armManual(&channels, &verdict);
+
+    controlSetMode(OUTPUT_MODE_STAB);
+    for (int i = 0; i < 20; i++) {
+        processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+    }
+
+    TEST_ASSERT_TRUE(pulseUs(FC_PITCH_INDEX) > FC_FAILSAFE_US);
+    TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US, pulseUs(FC_ROLL_INDEX));
 }
 
 /*
@@ -1022,10 +1051,13 @@ static void test_stab_rate_comes_from_gyro(void)
 
     /* ~100 dps on every axis with a level, unchanging Euler snapshot:
      * the Euler difference would be zero and leave the surfaces at 1500.
+     * control.c maps the project gyro to iNav rates with pitchRate = -gy and
+     * yawRate = -gz (flight/imu.c gyro Y/Z are pitch-up/clockwise negative),
+     * so a positive project gyro drives a positive nose-down correction.
      * Pitch authority is iNav's 45 deg (max_angle_inclination_pit 450). */
     TEST_ASSERT_UINT16_WITHIN(3, 1444, pulseUs(FC_ROLL_INDEX));
-    TEST_ASSERT_UINT16_WITHIN(3, 1443, pulseUs(FC_PITCH_INDEX));
-    TEST_ASSERT_UINT16_WITHIN(3, 1425, pulseUs(FC_YAW_INDEX));
+    TEST_ASSERT_UINT16_WITHIN(3, 1557, pulseUs(FC_PITCH_INDEX));
+    TEST_ASSERT_UINT16_WITHIN(3, 1575, pulseUs(FC_YAW_INDEX));
 }
 
 /* A stale or absent IMU sample falls back to manual, never failsafe. */
@@ -1888,6 +1920,7 @@ int main(void)
     RUN_TEST(test_stab_roll_command_sign_and_saturation);
     RUN_TEST(test_stab_roll_anti_windup_after_saturation);
     RUN_TEST(test_stab_pitch_step_direction_and_saturation);
+    RUN_TEST(test_stab_nose_up_attitude_commands_nose_down);
     RUN_TEST(test_stab_yaw_step_direction_and_saturation);
     RUN_TEST(test_stab_pitch_anti_windup_after_saturation);
     RUN_TEST(test_manual_after_stab_has_no_stale_setpoint);

@@ -325,7 +325,9 @@ static void test_armed_window_averages_post_mix_pulses(void)
     TEST_ASSERT_EQUAL_INT16(rollExpected, servoParams[0].middle);
     TEST_ASSERT_EQUAL_INT(1, s_pidResetCount);
     TEST_ASSERT_EQUAL_INT16(1550, servoParams[1].middle);
-    TEST_ASSERT_EQUAL_INT16(1470, servoParams[2].middle);
+    /* iNav fc_core.c:392 negates the yaw stick, so the -30 input arrives at
+     * INPUT_STABILIZED_YAW as +30 and averages 1530. */
+    TEST_ASSERT_EQUAL_INT16(1530, servoParams[2].middle);
     /* A slot no stabilized rule drives keeps its middle. */
     TEST_ASSERT_EQUAL_INT16(before, servoParams[3].middle);
 }

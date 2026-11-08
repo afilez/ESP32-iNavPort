@@ -524,9 +524,16 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
         return;
     }
 
+    /*
+     * iNav flight/imu.c:555-568 defines attitude and gyro rates as positive
+     * nose-down and clockwise-negative.  The project snapshot is already iNav
+     * pitch, while the project gyro frame keeps pitch-up/clockwise positive,
+     * so pitch and yaw rates are negated here (iNav fc_core.c:391-392); roll
+     * gx is positive in both frames.
+     */
     rollRate = controlGyroToQ16(imu.gx);
-    pitchRate = controlGyroToQ16(imu.gy);
-    yawRate = controlGyroToQ16(imu.gz);
+    pitchRate = -controlGyroToQ16(imu.gy);
+    yawRate = -controlGyroToQ16(imu.gz);
     measuredRoll = controlCdegToQ16(attitude->rollCentideg);
     measuredPitch = controlCdegToQ16(attitude->pitchCentideg);
 
@@ -785,9 +792,8 @@ static void controlBuildStabSetpoint(const rcChannels_t *rc,
 
     /*
      * iNav pid.c:619-635 applies fixedWingLevelTrim after the coordinated turn
-     * has consumed the untrimmed target.  Positive trim raises the nose;
-     * pidLevelComputeTarget() carries the iNav nose-down -> project nose-up
-     * sign conversion.
+     * has consumed the untrimmed target.  The target is iNav positive
+     * nose-down, so a positive (nose-up) trim is subtracted there.
      */
     trim = levelTrimGetDecidegrees();
     command.desiredPitch =

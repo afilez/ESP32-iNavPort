@@ -15,7 +15,7 @@
 typedef struct {
     q15_t axis[4];      /* roll, pitch, yaw, throttle; MANUAL path */
     q16_t rollDeg;      /* desired roll, degrees, Q16.16; STAB/NAV */
-    q16_t pitchDeg;     /* desired pitch, degrees, Q16.16 */
+    q16_t pitchDeg;     /* desired pitch, degrees, Q16.16; iNav nose-down + */
     q16_t yawRateDps;   /* desired yaw rate, deg/s, Q16.16 */
     bool  axesValid;    /* true: use axis[]; false: use the angle fields */
     bool  valid;

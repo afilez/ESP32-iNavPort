@@ -498,7 +498,8 @@ void test_armed_applies_mixer_and_disarmed_zeroes_throttle(void)
     assertPulse(FC_ROLL_INDEX, 2000);
     assertPulse(FC_PITCH_INDEX, 2000);
     assertPulse(FC_THROTTLE_INDEX, 1600);
-    assertPulse(FC_YAW_INDEX, 2000);
+    /* iNav fc_core.c:392 negates the manual yaw stick: high yaw -> 1000 us. */
+    assertPulse(FC_YAW_INDEX, 1000);
     assertPulse(5, 1500);
 }
 
@@ -517,7 +518,8 @@ void test_default_mixer_maps_distinct_axes(void)
     assertPulse(FC_ROLL_INDEX, 1800);
     assertPulse(FC_PITCH_INDEX, 1200);
     assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
-    assertPulse(FC_YAW_INDEX, 1600);
+    /* +100 yaw stick becomes -100 after iNav fc_core.c:392 negation. */
+    assertPulse(FC_YAW_INDEX, 1400);
     assertPulse(5, 1500);
 
     for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
@@ -1149,7 +1151,8 @@ static void test_sbus_output_follows_servo_values_and_failsafe(void)
     TEST_ASSERT_EQUAL_UINT16(1800u, parsed.channels[0]);
     TEST_ASSERT_EQUAL_UINT16(1200u, parsed.channels[1]);
     TEST_ASSERT_EQUAL_UINT16(1600u, parsed.channels[2]);
-    TEST_ASSERT_EQUAL_UINT16(1600u, parsed.channels[3]);
+    /* iNav fc_core.c:392: +100 yaw stick -> 1400 us yaw servo. */
+    TEST_ASSERT_EQUAL_UINT16(1400u, parsed.channels[3]);
     TEST_ASSERT_EQUAL_UINT16(1500u, parsed.channels[4]);
     TEST_ASSERT_EQUAL_UINT16(1500u, parsed.channels[5]);
 

@@ -65,7 +65,8 @@
  * reader: PG 12 accepts its 60-byte record and only the new bytes take factory
  * defaults.  Versions older than 19 carry no block region and are discarded
  * wholesale, exactly as before. */
-#define STORAGE_VERSION              26u
+#define STORAGE_VERSION              27u
+#define STORAGE_VERSION_V26          26u
 #define STORAGE_VERSION_V25          25u
 #define STORAGE_VERSION_V24          24u
 #define STORAGE_VERSION_V23          23u
@@ -141,11 +142,12 @@ bool storageErase(void);
  * then one {id u8, ver u8, len u16, crc32 u32} + data per block.  Version 20
  * carried fourteen blocks (1667 bytes in total); version 21 added the OSD
  * layouts block, version 23 added the rc controls block and version 24 adds
- * the waypoint mission block for seventeen.
+ * the waypoint mission block for seventeen, and the optional FW approach
+ * block makes eighteen (its absence resets only that block).
  */
 #define STORAGE_MAX_PARAMS 384u
 /* One 8-byte header per PG block; the count also sizes s_pgBlocks[]. */
-#define STORAGE_PG_BLOCK_COUNT 17u
+#define STORAGE_PG_BLOCK_COUNT 18u
 #define STORAGE_PG_HEADER_SIZE 8u
 /* v20 wire shape, frozen so the v20 compatibility bound never moves. */
 #define STORAGE_V20_PG_BLOCK_COUNT 14u

@@ -749,13 +749,15 @@ static void navBuildEmergencyOutput(const position_t *pos, const gnssFix_t *fix,
         fwAltitudeSetClimbRate(0, 2 * descentCms, FW_ALT_TARGET);
         pitchDdeg = fwAltitudeUpdate(100000U, pos->altMm / 10,
                                      altBaroClimbCms());
-        out->pitchDeg = (q16_t)((int64_t)pitchDdeg * Q16_ONE / 10);
+        /* fwAltitudeUpdate() is positive-climb; pitchDeg is nose-down +. */
+        out->pitchDeg = (q16_t)(-(int64_t)pitchDdeg * Q16_ONE / 10);
     } else {
         /*
-         * settings.yaml:1046-1050: failsafe_fw_pitch_angle is positive-dive
-         * ("Negative values = climb"); pitchDeg is positive-up.
+         * iNav settings.yaml:1046-1050: failsafe_fw_pitch_angle is
+         * positive-dive ("Negative values = climb"), which is already the
+         * positive nose-down pitchDeg frame, so it is written directly.
          */
-        int32_t pitchDdeg = -navParamOr("failsafe_fw_pitch_angle", 100);
+        int32_t pitchDdeg = navParamOr("failsafe_fw_pitch_angle", 100);
 
         fwAltitudeSetEmergencyActive(false);
         out->pitchDeg = (q16_t)((int64_t)pitchDdeg * Q16_ONE / 10);
@@ -796,7 +798,11 @@ static void navBuildOutput(const position_t *pos, const gnssFix_t *fix,
     out->rollDeg = rollDeg;
     out->pitchDeg = 0;
     if (s_autolandActive && s_autolandOutput.havePitchOverride) {
-        out->pitchDeg = (q16_t)((int32_t)s_autolandOutput.pitchOverrideDdeg *
+        /*
+         * iNav navigation_fixedwing.c:669-675 negates the positive-nose-up
+         * glide/flare pitch into the nose-down-positive rcCommand frame.
+         */
+        out->pitchDeg = (q16_t)(-(int32_t)s_autolandOutput.pitchOverrideDdeg *
                                 Q16_ONE / 10);
     }
     out->yawRateDps = yawRateDps;

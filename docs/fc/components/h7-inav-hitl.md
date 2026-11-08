@@ -51,8 +51,8 @@ Resolved facts that remove former open questions:
 
 | Fact | Value | Evidence |
 |---|---|---|
-| axis sign | roll + = right wing down, pitch + = nose up, yaw + = clockwise from above | `docs/fc/02-coordinate-and-units.md:44-49` |
-| plugin side sign | pitch and yaw are negated before X-Plane; the FC sends project convention | `HITL-plugin/src/simData.cpp:160-166` |
+| axis sign | internal flight pitch is iNav **nose-down positive**; raw `quatToEuler()` remains nose-up; roll + = right wing down, yaw + = clockwise from above | `docs/fc/02-coordinate-and-units.md` §2.1; iNav `flight/imu.c:555-568` |
+| plugin iNav-facing sign | plugin truth pitch is positive nose-down (`data.pitch = -theta * 10`), gyro y/z are negated, and control pitch/yaw are negated again before X-Plane | `HITL-plugin/src/simData.cpp:160-166,318-320,335-337` |
 | gyro wire → raw counts | `raw = wire * 32768 / (2000 * 16) = wire * 1.024`, because `controlGyroToQ16` treats raw as Q15 over 2000 dps | `main/control/control.c:115-118`; `main/sensors/calibration.h:8-12` |
 | OSD canvas sizes | PAL 30×16; plugin internal max 60×22 | `HITL-plugin/src/osd.h:13-14,29-33` |
 | OSD character code | 0..511; font atlas is 16 columns; digits and letters are ASCII ('0'..'9', 'A'..'Z') | `HITL-plugin/src/fontanalog.cpp:90-104`; `inav-6.0/src/main/io/osd.c:794`; `inav-6.0/src/main/io/osd_utils.c:90` |
@@ -272,14 +272,25 @@ Real GNSS hardware and real flight are still pending.
 
 Two surfaces, one request:
 
-1. attitude truth: `roll/pitch/yaw` (deci-deg) → centideg → `attitudeHilSetTruth`;
-   this is the angle the plugin asserts, so Mahony is not run;
+1. attitude truth: `roll/pitch/yaw` (deci-deg) → centideg →
+   `hilInjectAttitudeTruth()`; this is the angle the plugin asserts, so Mahony
+   is not run. The plugin and the internal snapshot both use iNav signs, so the
+   pitch is stored **directly** (iNav nose-down positive). `publishTruthSnapshot()`
+   rebuilds the project quaternion with `quatFromEuler(-truthPitch)` because the
+   quaternion helper keeps the project nose-up Euler convention;
 2. angular rate: `gyro_x/y/z` (dps × 16) → raw counts →
    `sensorBusHilSetImu`. The exact conversion follows the control stack:
    `controlGyroToQ16` treats a raw count as Q15 over 2000 dps
    (`main/control/control.c:115-118`), so
    `raw = wire * 32768 / (2000 * 16)` = `wire * 1.024`;
-   the control loop's rate feedback reads this value.
+   the control loop's rate feedback reads this value. The plugin negates gyro y
+   (pitch-up) and gyro z (yaw-clockwise) for iNav, so the parser negates
+   `hitlGyroToLsb()` for those two axes back to the unchanged project frame;
+   gyro x is unchanged;
+3. accelerometer (only when `HITL_USE_IMU` is set): iNav HIL accel Y is
+   right-negative (`simData.cpp:325-337`) while the project Mahony frame is
+   right-positive, so the parser negates only `ay`. Accel X forward and Z up
+   match the project frame (`fc_msp.c:4040-4043`).
 
 The rate is required, not optional: `controlRunAttitudeLoop` reads
 `sensorBusGetImu()` and returns without a valid, fresh sample
@@ -344,13 +355,33 @@ Minimum 21 bytes. A buffer smaller than the reply is an error, not a truncated
 frame. A reply larger than 424 bytes is never built; the canvas size must keep
 it below that limit.
 
-Sign convention: the reply carries the project convention from
-`docs/fc/02-coordinate-and-units.md:44-49` (roll + = right wing down, pitch + =
-nose up, yaw + = clockwise seen from above). The plugin negates pitch and yaw
-before writing X-Plane (`HITL-plugin/src/simData.cpp:160-166`), so the FC must
-not pre-flip them. If an X-Plane model responds inverted, that is a
-plugin/aircraft configuration issue and is recorded as such; it is not a reason
-to change the firmware sign.
+Sign convention: the plugin's truth input speaks iNav. Its truth pitch is
+positive nose-down, its gyro y/z are negated, and its control pitch/yaw are
+negated before X-Plane (`HITL-plugin/src/simData.cpp:160-166,318-320,335-337`).
+The FC internal flight pitch is now iNav nose-down too
+(`docs/fc/02-coordinate-and-units.md` §2.1), so:
+
+- HIL **truth pitch** and HIL **control pitch** (`INPUT_STABILIZED_PITCH`) are
+  both direct iNav, with no boundary inversion. MSP/OSD/CRSF export the same
+  snapshot directly;
+- HIL **accel Y** is negated from iNav right-negative to the project
+  right-positive Mahony frame; accel X and Z are unchanged;
+- HIL **gyro Y/Z** are negated from iNav pitch-up/clockwise-negative back to the
+  project positive frame; gyro X is unchanged;
+- the raw quaternion helper still keeps the project nose-up Euler sign; only
+  `publishSnapshot()` and the HIL truth quaternion rebuild convert it.
+
+HIL bypasses the servo mixer and PWM: the reply reads
+`INPUT_STABILIZED_PITCH` directly, so setting `servoParams[].rate = -100`
+cannot reverse the HIL elevator. That observation is recorded in `OPEN-036`.
+
+`USER_FACT`: before the migration, engaging RTH in X-Plane HIL commanded
+nose-down instead of climbing. The plugin's nose-up truth was stored as internal
+nose-down, producing positive feedback. A first fix converted the HIL truth
+pitch but also inverted the control reply; `USER_FACT` then showed the manual
+elevator reversed. With the A2 migration the control reply is direct iNav and
+the manual elevator direction is correct. Both facts are recorded as
+`OPEN-036` in `docs/fc/fix-list.md`.
 
 During failsafe O3 emits MANUAL passthrough with `ctl = NULL`
 (`main/rc/rc_output.c:261-264`); the reply therefore carries the RC axes and the
@@ -571,7 +602,7 @@ Resolved during this revision and no longer open:
 
 - the 14-byte lower bound (the real minimum is 21 bytes);
 - the `FIF_IS_AIRPLANE` flag (0x80 is a hard connection condition);
-- the axis sign (project convention, plugin negates pitch/yaw);
+- the axis sign (internal flight pitch, HIL truth and HIL control reply are iNav nose-down; the raw quaternion helper stays nose-up; HIL accel Y and gyro Y/Z negate at the parser to the unchanged project sensor frame);
 - the OSD canvas bound and reply cap (one ≤ 85-byte run per reply, 424 hard cap);
 - the OSD code source (`osd_symbols.h` plus ASCII; table generated in H7d);
 - the gyro unit conversion (`×1.024`);

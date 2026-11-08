@@ -99,6 +99,8 @@ int crsfBuildAttitudeFrame(const attitudeSnapshot_t *att, uint8_t *buf,
         return 0;
     }
 
+    /* iNav telemetry/crsf.c:307 sends attitude.values.pitch unchanged; the
+     * snapshot is already iNav positive-nose-down, so write it directly. */
     writeBe16(&payload[0], (uint16_t)crsfAngleRadians10000(att->pitchCentideg));
     writeBe16(&payload[2], (uint16_t)crsfAngleRadians10000(att->rollCentideg));
     writeBe16(&payload[4], (uint16_t)crsfAngleRadians10000(att->yawCentideg));

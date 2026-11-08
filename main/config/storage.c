@@ -35,7 +35,36 @@
 #include "fc/logic_conditions.h"
 #include "hal_storage.h"
 #include "led/led_config.h"
+#include "nav/fw_autoland.h"
 #include "nav/mission.h"
+
+#include <string.h>
+
+/*
+ * Narrow storage test binaries link storage.c without the autoland service.
+ * The firmware supplies the strong implementations; these weak fallbacks keep
+ * the approach block shape valid (all-zero) in those fixtures.
+ */
+__attribute__((weak)) size_t
+fwAutolandApproachStorageBlob(uint8_t *out, size_t capacity)
+{
+    if (out == NULL || capacity < FW_AUTOLAND_APPROACH_BLOB_SIZE) {
+        return 0;
+    }
+    memset(out, 0, FW_AUTOLAND_APPROACH_BLOB_SIZE);
+    return FW_AUTOLAND_APPROACH_BLOB_SIZE;
+}
+
+__attribute__((weak)) bool
+fwAutolandApproachStorageLoad(const uint8_t *in, size_t length)
+{
+    (void)in;
+    return length == FW_AUTOLAND_APPROACH_BLOB_SIZE;
+}
+
+__attribute__((weak)) void fwAutolandApproachReset(void)
+{
+}
 #include "param.h"
 #include "platform.h"
 #include "port_config.h"
@@ -58,8 +87,8 @@ _Static_assert(STORAGE_HEADER_SIZE + STORAGE_V20_PAYLOAD_MAX <= STORAGE_BLOB_MAX
                "v20 payload exceeds blob");
 _Static_assert(STORAGE_HEADER_SIZE + STORAGE_V21_PAYLOAD_MAX <= STORAGE_BLOB_MAX,
                "v21 payload exceeds blob");
-_Static_assert(STORAGE_PG_WIRE_BYTES == 4297u,
-               "seventeen PG blocks must occupy 4161 + 17*8 bytes");
+_Static_assert(STORAGE_PG_WIRE_BYTES == 4560u,
+               "eighteen PG blocks must occupy 4416 + 18*8 bytes");
 
 static uint8_t s_blob[STORAGE_BLOB_MAX];
 static bool s_initialized;
@@ -176,6 +205,10 @@ static const storagePgBlock_t s_pgBlocks[STORAGE_PG_BLOCK_COUNT] = {
      * id; 58 is unassigned in iNav 8.0 parameter_group_ids.h (56 -> 1000). */
     {58, WAYPOINT_MISSION_BLOB_SIZE, 0, waypointMissionStorageBlob,
      waypointMissionStorageLoad, waypointMissionReset},
+    /* iNav PG_FW_AUTOLAND_APPROACH_CONFIG (1037) cannot fit the 1-byte wire
+     * id; 59 is unassigned in iNav 8.0 parameter_group_ids.h. */
+    {59, FW_AUTOLAND_APPROACH_BLOB_SIZE, 0, fwAutolandApproachStorageBlob,
+     fwAutolandApproachStorageLoad, fwAutolandApproachReset},
 };
 
 static uint16_t fullPayloadLength(void)
@@ -692,6 +725,7 @@ static bool rejectLoad(void)
     portConfigInit();
     pgResetAll();
     waypointMissionReset();
+    fwAutolandApproachReset();
     return false;
 }
 
@@ -753,6 +787,7 @@ bool storageLoad(void)
     }
 
     if (version != STORAGE_VERSION &&
+        version != STORAGE_VERSION_V26 &&
         version != STORAGE_VERSION_V25 &&
         version != STORAGE_VERSION_V24 &&
         version != STORAGE_VERSION_V23 &&

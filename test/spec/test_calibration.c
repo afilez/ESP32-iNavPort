@@ -220,6 +220,11 @@ static void test_accel_six_face_completes_out_of_order(void)
 static void test_accel_face_mask_reports_completed_faces(void)
 {
     static const uint8_t order[CALIB_ACCEL_FACES] = { 5, 1, 3, 0, 4, 2 };
+    /* iNav accGetCalibrationAxisFlags() wire bits for this module's face
+     * order (+Z, -Z, +Y, -Y, +X, -X). */
+    static const uint8_t wireBit[CALIB_ACCEL_FACES] = {
+        0x01u, 0x02u, 0x04u, 0x10u, 0x08u, 0x20u,
+    };
     imuSample_t s = levelSample();
     uint8_t expected = 0;
 
@@ -238,7 +243,7 @@ static void test_accel_face_mask_reports_completed_faces(void)
             }
         }
 
-        expected |= (uint8_t)(1u << face);
+        expected |= wireBit[face];
         TEST_ASSERT_EQUAL_UINT8(expected, calibAccelFaceMask());
     }
 
@@ -550,7 +555,7 @@ static void test_msp_write_reaches_calibration_api(void)
         0x00, 0x10, 0x00, 0x08, 0x00, 0x04,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x10, 0x00, 0x10, 0x00, 0x10,
     };
     uint8_t payload[18];
     uint8_t reply[27];
@@ -589,7 +594,7 @@ static void test_msp_calibration_survives_save_and_reload(void)
         0x00, 0x10, 0x01, 0x00, 0x00, 0x08,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x10, 0x00, 0x10, 0x00, 0x10,
     };
     uint8_t payload[18];
     uint8_t reply[27];
@@ -616,6 +621,36 @@ static void test_msp_calibration_survives_save_and_reload(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, reply, sizeof(expected));
 }
 
+static void test_neutral_defaults_are_not_reported_as_calibrated(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(0, calibGetResult()->validMask & CALIB_VALID_ACCEL);
+    TEST_ASSERT_EQUAL_UINT8(0, calibAccelFaceMask());
+    TEST_ASSERT_EQUAL_UINT32(0, calibRejectCount());
+}
+
+static void test_msp_neutral_write_clears_calibration_state(void)
+{
+    const int16_t offset[3] = { 100, 0, 0 };
+    const int16_t zero[3] = { 0, 0, 0 };
+    const uint16_t gain[3] = { 4096, 4096, 4096 };
+    uint8_t payload[18];
+    int32_t value = -1;
+
+    buildMspCalibrationRequest(payload, offset, gain);
+    runMspCalibrationWrite(payload, (int)sizeof(payload));
+    TEST_ASSERT_EQUAL_HEX8(0x3F, calibAccelFaceMask());
+
+    buildMspCalibrationRequest(payload, zero, gain);
+    runMspCalibrationWrite(payload, (int)sizeof(payload));
+
+    TEST_ASSERT_EQUAL_UINT8(0, calibGetResult()->validMask & CALIB_VALID_ACCEL);
+    TEST_ASSERT_EQUAL_UINT8(0, calibAccelFaceMask());
+    TEST_ASSERT_TRUE(paramGet("accel_ofs_x", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_TRUE(paramGet("accel_scale_x", &value));
+    TEST_ASSERT_EQUAL_INT32(CALIB_ACCEL_SCALE_UNITY, value);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -637,5 +672,7 @@ int main(void)
     RUN_TEST(test_start_without_sample_is_refused);
     RUN_TEST(test_msp_write_reaches_calibration_api);
     RUN_TEST(test_msp_calibration_survives_save_and_reload);
+    RUN_TEST(test_neutral_defaults_are_not_reported_as_calibrated);
+    RUN_TEST(test_msp_neutral_write_clears_calibration_state);
     return UNITY_END();
 }

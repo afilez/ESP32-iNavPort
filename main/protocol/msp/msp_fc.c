@@ -1082,6 +1082,27 @@ static int16_t mspMagFromQ15(int16_t value)
     return (int16_t)scaled;
 }
 
+/*
+ * iNav MSP_RAW_IMU scale and sign (fc_msp.c:480-486):
+ *   accel is lrintf(accADCf * 512) with accADCf in g. The project samples
+ *   2048 LSB/g, so counts / 4 is the same wire value.
+ *   gyro is gyroRateDps(), an integer number of dps. The project samples
+ *   16 LSB/dps, so counts / 16 is the same wire value.
+ *   iNav accel Y is right-negative and gyro Y/Z are pitch-up/clockwise
+ *   negative; the project front-end is positive on all three, so negate ay,
+ *   gy and gz. Round half away from zero, matching mspMagFromQ15.
+ */
+static int32_t mspRawImuScale(int16_t counts, int32_t divisor, bool negate)
+{
+    int32_t value = negate ? -(int32_t)counts : (int32_t)counts;
+    int32_t half = divisor / 2;
+
+    if (value >= 0) {
+        return (value + half) / divisor;
+    }
+    return -((-value + half) / divisor);
+}
+
 static void writeRawImu(uint8_t *reply)
 {
     imuSample_t sample;
@@ -1089,12 +1110,12 @@ static void writeRawImu(uint8_t *reply)
 
     memset(&sample, 0, sizeof(sample));
     if (mspFcSnapshotImu(&sample)) {
-        putI16(&reply[0], sample.ax);
-        putI16(&reply[2], sample.ay);
-        putI16(&reply[4], sample.az);
-        putI16(&reply[6], sample.gx);
-        putI16(&reply[8], sample.gy);
-        putI16(&reply[10], sample.gz);
+        putI16(&reply[0], mspRawImuScale(sample.ax, 4, false));
+        putI16(&reply[2], mspRawImuScale(sample.ay, 4, true));
+        putI16(&reply[4], mspRawImuScale(sample.az, 4, false));
+        putI16(&reply[6], mspRawImuScale(sample.gx, 16, false));
+        putI16(&reply[8], mspRawImuScale(sample.gy, 16, true));
+        putI16(&reply[10], mspRawImuScale(sample.gz, 16, true));
     } else {
         memset(reply, 0, 12);
     }
@@ -3003,16 +3024,19 @@ static void writeRawGps(uint8_t *reply)
 
 /*
  * MSP_COMP_GPS (107), 5 bytes (iNav/6.0/src/main/fc/fc_msp.c:916-920):
- * distance home (u16, metres), direction home (u16, centidegrees), heartbeat.
- * Distance and bearing are derived from the local position estimator relative
- * to the home origin (main/nav/position.h); iNav converts its centimetre home
- * distance to metres the same way (navigation/navigation.c:2873). There is no
- * per-frame GPS heartbeat flag in nmea.c, so the heartbeat byte reports 0.
+ * distance home (u16, metres), direction home (u16, whole degrees), heartbeat.
+ * iNav stores GPS_directionToHome as int16 degrees derived from the
+ * centidegree home direction (navigation/navigation.c:2886), so this field is
+ * whole degrees, not centidegrees. Distance and bearing are derived from the
+ * local position estimator relative to the home origin (main/nav/position.h);
+ * iNav converts its centimetre home distance to metres the same way
+ * (navigation/navigation.c:2873). There is no per-frame GPS heartbeat flag in
+ * nmea.c, so the heartbeat byte reports 0.
  */
 static void writeCompGps(uint8_t *reply)
 {
     uint16_t distanceM = 0;
-    uint16_t bearingCdeg = 0;
+    uint16_t bearingDeg = 0;
 
     if (positionGet != NULL) {
         const position_t *position = positionGet();
@@ -3021,23 +3045,23 @@ static void writeCompGps(uint8_t *reply)
             double northCm = (double)position->northCm;
             double eastCm = (double)position->eastCm;
             double distanceCm = sqrt(northCm * northCm + eastCm * eastCm);
-            double bearingDeg = atan2(eastCm, northCm) * 57.29577951308232;
+            double bearing = atan2(eastCm, northCm) * 57.29577951308232;
 
-            if (bearingDeg < 0.0) {
-                bearingDeg += 360.0;
+            if (bearing < 0.0) {
+                bearing += 360.0;
             }
             if (distanceCm / 100.0 >= (double)UINT16_MAX) {
                 distanceM = UINT16_MAX;
             } else {
                 distanceM = (uint16_t)(distanceCm / 100.0);
             }
-            if (bearingDeg < 360.0) {
-                bearingCdeg = (uint16_t)(bearingDeg * 100.0);
+            if (bearing < 360.0) {
+                bearingDeg = (uint16_t)bearing;
             }
         }
     }
     putU16(&reply[0], distanceM);
-    putU16(&reply[2], bearingCdeg);
+    putU16(&reply[2], bearingDeg);
     reply[4] = 0;
 }
 
@@ -3509,6 +3533,16 @@ static int16_t hitlGyroToLsb(uint16_t value)
     return (int16_t)scaled;
 }
 
+static int16_t negateI16Sat(int16_t value)
+{
+    int32_t negated = -(int32_t)value;
+
+    if (negated > INT16_MAX) {
+        negated = INT16_MAX;
+    }
+    return (int16_t)negated;
+}
+
 /*
  * MSP_SIMULATOR (0x201F).
  *
@@ -3752,6 +3786,13 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
             int16_t truthPitch = (int16_t)readLeU16(&p[offset + 2]);
             int16_t truthYaw = (int16_t)readLeU16(&p[offset + 4]);
 
+            /*
+             * The simulator's attitude truth is already iNav-shaped: roll
+             * left-wing-down negative, pitch nose-up negative, yaw clockwise
+             * positive (INAV-X-Plane-HITL simData.cpp:318-323). The project
+             * snapshot publishes iNav pitch directly (fc_msp.c:4031-4037), so
+             * the pitch needs no boundary conversion.
+             */
             hilInjectAttitudeTruth((int32_t)truthRoll * 10,
                                    (int32_t)truthPitch * 10,
                                    (int32_t)truthYaw * 10);
@@ -3763,11 +3804,22 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
             magSample_t mag;
 
             imu.ax = hitlAccToLsb(readLeU16(&p[offset]));
-            imu.ay = hitlAccToLsb(readLeU16(&p[offset + 2]));
+            /*
+             * iNav HIL accel Y is right-negative (simData.cpp:325-337), while
+             * the project Mahony body frame is right-positive; negate only Y.
+             * Accel X forward and Z up match iNav fc_msp.c:4040-4043.
+             */
+            imu.ay = negateI16Sat(hitlAccToLsb(readLeU16(&p[offset + 2])));
             imu.az = hitlAccToLsb(readLeU16(&p[offset + 4]));
+            /*
+             * The plugin speaks iNav signs: gyro y (pitch-up) and z
+             * (yaw-clockwise) are negated on its way out, while project IMU
+             * rates are positive for both. Negate them back here; roll/gx is
+             * already positive in both conventions.
+             */
             imu.gx = hitlGyroToLsb(readLeU16(&p[offset + 6]));
-            imu.gy = hitlGyroToLsb(readLeU16(&p[offset + 8]));
-            imu.gz = hitlGyroToLsb(readLeU16(&p[offset + 10]));
+            imu.gy = (int16_t)-hitlGyroToLsb(readLeU16(&p[offset + 8]));
+            imu.gz = (int16_t)-hitlGyroToLsb(readLeU16(&p[offset + 10]));
             imu.tempCentiC = 2500;
             imu.timestampMs = 0;
             hilInjectImu(&imu);
@@ -3829,6 +3881,11 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
     /* iNav fc_msp.c:3906-3909 sends the stabilized mixer inputs, not the
      * attitude; the X-Plane plugin feeds them to its virtual receiver. */
     putU16(&reply[0], (uint16_t)simulatorInput(INPUT_STABILIZED_ROLL));
+    /*
+     * INPUT_STABILIZED_PITCH is already iNav positive-nose-down, exactly the
+     * domain iNav sends at fc_msp.c:4085-4089; write it directly with no
+     * inversion. The servo mixer and servoParams[].rate are not on this path.
+     */
     putU16(&reply[2], (uint16_t)simulatorInput(INPUT_STABILIZED_PITCH));
     putU16(&reply[4], (uint16_t)simulatorInput(INPUT_STABILIZED_YAW));
     /*
@@ -4719,7 +4776,17 @@ static void writeCalibrationData(uint8_t *reply)
         putU16(&reply[7 + axis * 2],
                accelScaleToWire(result->accelScale[axis]));
     }
-    memset(&reply[13], 0, MSP_FC_CALIBRATION_DATA_SIZE - 13);
+    for (int axis = 0; axis < 3; ++axis) {
+        putU16(&reply[13 + axis * 2],
+               (uint16_t)result->magOffset[axis]);
+    }
+    putU16(&reply[19], 0);
+    for (int axis = 0; axis < 3; ++axis) {
+        /* The diagonal soft-iron terms use the same 4096-unity wire scale as
+         * the accelerometer gain; off-diagonals have no MSP field. */
+        putU16(&reply[21 + axis * 2],
+               accelScaleToWire(result->magMatrix[axis * 3 + axis]));
+    }
 }
 
 /*

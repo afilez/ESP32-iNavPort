@@ -45,14 +45,65 @@ quaternion convention in `M2`.
 | Angle | Positive direction | Range | Unit on the wire |
 |---|---|---|---|
 | roll | right wing down | -180..+180 | 0.1 deg (MSP), centideg internal |
-| pitch | nose up | -90..+90 | 0.1 deg (MSP), centideg internal |
+| pitch | published snapshot: nose down (iNav); raw `quatToEuler()` helper: nose up | -90..+90 | 0.1 deg (MSP), centideg internal |
 | yaw / heading | clockwise seen from above (right turn) | 0..359.9 | whole degrees (MSP), centideg internal |
+
+### 2.1 Pitch conventions and their boundaries
+
+iNav `attitude.values.pitch` is positive nose-down (`flight/imu.c:555-568`).
+The project now uses that convention for every internal flight value. The raw
+quaternion helper is the only place that keeps the old positive-up Euler sign.
+
+| Layer | Pitch positive direction | Users |
+|---|---|---|
+| Internal flight semantics | **nose-down** | `attitudeSnapshot_t.pitchCentideg`, `controlSetpoint_t.pitchDeg`, `controlAngleCommand_t.desiredPitch`, navigation pitch setpoints, `INPUT_STABILIZED_PITCH` |
+| Project quaternion helper (M2) | **nose-up** | raw `quatToEuler()` / `quatFromEuler()` |
+| iNav wire / X-Plane plugin | **nose-down** | `MSP_ATTITUDE`, OSD, CRSF telemetry, HIL truth input, HIL control reply |
+
+Only the estimator boundary converts. `publishSnapshot()` and
+`publishInvalidSnapshot()` call `quatToEuler()` and negate the pitch, so the
+stored quaternion keeps its existing nose-up Euler convention while
+`attitudeSnapshot_t.pitchCentideg` is iNav nose-down.
+`publishTruthSnapshot()` stores the iNav HIL truth pitch unchanged and rebuilds
+the quaternion from the negated pitch. `attitudePitchToInavCdeg()` and
+`attitudePitchFromInavCdeg()` are identity, retained only for source
+compatibility (iNav `fc_msp.c:4031-4037`).
+
+Gyroscope: the sensor front-end physical frame is unchanged (`gy` positive
+pitch-up, `gz` positive clockwise, `gx` positive roll-right; see §3.2).
+`main/control/control.c` maps the project rates to iNav control rates with
+`pitchRate = -gy` and `yawRate = -gz`; `gx` is unchanged. This is an explicit
+control adapter, not a change to the MPU, mount or Mahony frame.
+
+Manual input follows iNav (`fc_core.c:391-392`): a high pitch stick is positive
+nose-down, and `INPUT_STABILIZED_YAW = -inputStickToDomain(axis[2])` makes a
+high yaw stick negative. STAB/NAV angle pitch is written directly with no extra
+inversion.
+
+Protocol adapters:
+
+- `MSP_RAW_IMU`: project accel counts (2048 LSB/g) are divided by 4 to iNav's
+  `accADCf * 512`; project gyro counts (16 LSB/dps) are divided by 16 to dps.
+  iNav accel Y is right-negative and gyro Y/Z are pitch-up/clockwise-negative,
+  so `ay`, `gy` and `gz` are negated; `ax`, `az`, `gx` are not.
+- `MSP_COMP_GPS`: direction home is whole degrees, not centidegrees.
+
+Parameter domains are unchanged and converted only at the pitch boundary:
+`fw_level_pitch_trim` is positive nose-up and is subtracted from the nose-down
+target; `failsafe_fw_pitch_angle` is positive-dive and is written directly;
+launch/glide/flare/climb parameters keep their positive up/climb meaning and
+are negated only when written to a nose-down setpoint.
+
+The real MPU accel/gyro physical axes, magnetometer axes and board alignment
+remain unverified against hardware. The HIL adapter signs above are not
+hardware evidence; see `docs/fc/sign-direction-audit.md` §0.3.
 
 Internal attitude values are `int32` centidegrees. `MSP_ATTITUDE` sends roll
 and pitch in 0.1 deg (centidegrees divided by 10) and yaw in whole degrees,
 matching `DECIDEGREES_TO_DEGREES(attitude.values.yaw)` in
 `inav-6.0/src/main/fc/fc_msp.c:612-616`: centidegree yaw is divided by 100 and
-truncated, so 35999 cdeg becomes 359.
+truncated, so 35999 cdeg becomes 359. The snapshot pitch is already iNav
+nose-down, so no further pitch conversion is applied on the wire.
 
 Quaternion: `q = (w, x, y, z)` rotates a body vector into the earth frame.
 Identity is level, nose north.
@@ -82,6 +133,11 @@ Angular rate, body frame, deg/s, right-hand rule about each axis.
 | pitch up | gy > 0 |
 | yaw right | gz > 0 |
 
+This is the project sensor front-end frame and is unchanged by the iNav sign
+migration. `main/control/control.c` negates `gy` and `gz` when it converts these
+rates to iNav control rates (§2.1); the raw sensor, mount and Mahony frames stay
+as defined here.
+
 ### 3.3 Magnetometer
 
 Earth field in body frame, arbitrary units, normalized by the driver.
@@ -98,18 +154,22 @@ afterwards.
 
 ## 4. Actuator signs
 
-A positive control axis must produce a positive body motion:
+A positive control axis must produce the named body motion. Pitch now follows
+the iNav flight convention, so a positive pitch command is nose-down (the raw
+quaternion helper sign in §2.1 is not the control sign):
 
 | Axis | Positive command | Surface result |
 |---|---|---|
 | roll | right roll | right aileron up, left aileron down |
-| pitch | nose up | elevator trailing edge up |
+| pitch | nose down (iNav) | elevator trailing edge down for a standard elevator |
 | yaw | nose right | rudder trailing edge right |
 | throttle | more thrust | pulse width increases |
 
 Servo mounting direction is handled by `mixer_rate` sign or `mixer_reverse`.
 The mixer never assumes a servo orientation; the default table in
 `O2` is the starting point and is adjusted per airframe by parameters.
+`test_control` confirms the iNav direction: a high pitch stick commands
+nose-down and drives a pulse above neutral in the default table.
 
 Pulse width: 1000 us = minimum, 1500 us = neutral for surfaces, 2000 us =
 maximum. Throttle neutral is 1000 us (`TARGET_THROTTLE_ZERO_US`).
@@ -125,7 +185,13 @@ Local tangent plane at the home point:
 - Velocity: `Q16.16` metres per second.
 - Altitude: `int32` millimetres, **positive up**, relative to the home
   barometric reading. This is the opposite sign of the NED `down` axis and is
-  converted explicitly at the boundary.
+  converted explicitly at the boundary. Altitude and throttle controllers keep
+  positive-up/positive-climb internals; only the pitch setpoint written to
+  control is negated to the iNav nose-down convention (§2.1).
+- Pitch setpoint: iNav **positive nose-down**. `fwAltitudeUpdate()`,
+  `fwAutoland` overrides and launch climb angle stay positive up/climb and are
+  negated at the boundary; `failsafe_fw_pitch_angle` is already positive-dive
+  and is written directly.
 - Heading: centidegrees clockwise from north, 0..35999.
 - Distances: centimetres; squared distances use `int64`.
 
@@ -223,6 +289,11 @@ These values are fixed; component tests use them as golden data.
 
 Tolerance for the fixed-point implementations: +-0.5 deg for these vectors
 unless a component document states otherwise.
+
+The expected pitch column is the raw `quatToEuler()` (M2) helper, which keeps
+the project positive-up sign. The published
+`attitudeSnapshot_t.pitchCentideg` negates it at the estimator boundary, so the
+same nose-up-90 vector measures `-90` in the snapshot (iNav nose-down positive).
 
 ---
 

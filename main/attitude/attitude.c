@@ -302,23 +302,36 @@ static bool sampleFresh(uint32_t nowMs)
     return age < ATTITUDE_SAMPLE_MAX_AGE_MS;
 }
 
+/*
+ * iNav flight/imu.c:555-568: attitude.values.pitch is positive nose-down.
+ * The project quaternion keeps its existing (positive nose-up) Euler
+ * convention, so the published snapshot negates the quaternion pitch.  The
+ * quaternion itself is stored unchanged.
+ */
 static void publishSnapshot(void)
 {
     attitudeSnapshot_t snap;
 
     quatToEuler(&s_q, &snap.rollCentideg, &snap.pitchCentideg,
                 &snap.yawCentideg);
+    snap.pitchCentideg = -snap.pitchCentideg;
     snap.q = s_q;
     snap.timestampMs = s_lastGoodMs;
     snap.valid = s_imuPresent && sampleFresh(platformMillis());
     storeSnapshot(&snap);
 }
 
+/*
+ * The HIL wire truth is already iNav positive nose-down (iNav fc_msp.c:4031
+ * consumes the simulator pitch directly), so the snapshot stores it as-is.
+ * The project quaternion is rebuilt from the opposite pitch because
+ * quatFromEuler() uses the project's positive nose-up Euler convention.
+ */
 static void publishTruthSnapshot(const hilAttitudeTruth_t *truth)
 {
     attitudeSnapshot_t snap;
 
-    quatFromEuler(truth->rollCentideg, truth->pitchCentideg,
+    quatFromEuler(truth->rollCentideg, -truth->pitchCentideg,
                   truth->yawCentideg, &s_q);
     snap.rollCentideg = truth->rollCentideg;
     snap.pitchCentideg = truth->pitchCentideg;
@@ -335,6 +348,7 @@ static void publishInvalidSnapshot(void)
 
     quatToEuler(&s_q, &snap.rollCentideg, &snap.pitchCentideg,
                 &snap.yawCentideg);
+    snap.pitchCentideg = -snap.pitchCentideg;
     snap.q = s_q;
     snap.timestampMs = s_lastGoodMs;
     snap.valid = false;

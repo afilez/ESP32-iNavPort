@@ -355,9 +355,11 @@ static bool autotrimSticksDeflected(void)
 }
 
 /*
- * iNav servos.c:604-605: |pitch + fixedWingLevelTrim| and |roll| within
- * SERVO_AUTOTRIM_ATTITUDE_LIMIT decidegrees.  The project snapshot is in
- * centidegrees, so the limit is 500.
+ * iNav servos.c:604-605: |attitude.values.pitch + levelTrim| and |roll| within
+ * SERVO_AUTOTRIM_ATTITUDE_LIMIT.  iNav pitch is positive nose-down and the trim
+ * is positive nose-up; the snapshot now carries the same iNav pitch, and the
+ * trim default here is 0, so the expression needs no extra sign change.  The
+ * limit is 50 decidegrees, i.e. 500 centidegrees in the project snapshot.
  */
 static bool autotrimLevelFlight(void)
 {

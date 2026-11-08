@@ -26,6 +26,29 @@ typedef struct {
     bool    valid;
 } attitudeSnapshot_t;
 
+/*
+ * Pitch sign contract.
+ *
+ * attitudeSnapshot_t.pitchCentideg is iNav's flight convention: positive
+ * nose-down (iNav flight/imu.c:555-568).  control and navigation setpoints use
+ * the same convention.  The project quaternion in attitudeSnapshot_t.q keeps
+ * its own positive nose-up Euler convention; only the published Euler pitch is
+ * converted, at the estimator boundary in attitude.c.
+ *
+ * The helpers below are retained for source compatibility with callers that
+ * used the old project-to-iNav boundary conversion.  They are identity because
+ * the snapshot is already iNav positive nose-down.
+ */
+static inline int32_t attitudePitchToInavCdeg(int32_t inavCdeg)
+{
+    return inavCdeg;
+}
+
+static inline int32_t attitudePitchFromInavCdeg(int32_t inavCdeg)
+{
+    return inavCdeg;
+}
+
 /* Initialise gains, filter state and the first snapshot. Returns false when
  * the sensor bus reports no IMU; the getter still works and reports
  * valid = false. */

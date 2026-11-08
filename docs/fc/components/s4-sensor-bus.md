@@ -70,6 +70,10 @@ const sensorHealth_t *sensorBusHealth(void);
 - The IMU sample is the one used by the attitude callback in the same cycle.
 - Bus access order is fixed to keep worst-case timing predictable.
 - A failed device is not retried more than once per second.
+- The IMU/mag body frame is unchanged by the iNav pitch migration. Rate and
+  accel sign conversions are explicit adapters in `main/control/control.c` and
+  `main/protocol/msp/msp_fc.c`, never in S4; the physical axes still need a
+  board-level test.
 
 ### 4.1 Hardware selection
 

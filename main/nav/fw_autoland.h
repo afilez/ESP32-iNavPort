@@ -23,6 +23,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "fixed.h"
@@ -38,6 +39,13 @@
  * no safehome store (see the MSP handler).
  */
 #define FW_AUTOLAND_APPROACH_COUNT 17U
+
+/* iNav PG_FW_AUTOLAND_APPROACH_CONFIG is persisted independently of the
+ * mission list.  The storage block uses the same 15-byte wire record as
+ * MSP2_INAV_FW_APPROACH so the Configurator and storage cannot drift. */
+#define FW_AUTOLAND_APPROACH_WIRE_SIZE 15U
+#define FW_AUTOLAND_APPROACH_BLOB_SIZE \
+    (FW_AUTOLAND_APPROACH_COUNT * FW_AUTOLAND_APPROACH_WIRE_SIZE)
 
 /*
  * navigation.c:1734-1738: the first mission's approach configuration starts
@@ -169,6 +177,11 @@ void resetFwAutolandApproach(int8_t index);
 
 /* The MSP2_INAV_SET_FW_APPROACH write path (fc_msp.c:3314-3334). */
 bool fwAutolandSetApproach(uint8_t index, const navFwAutolandApproach_t *approach);
+
+/* Persist/restore the 17-entry approach array (iNav PG 1037). */
+size_t fwAutolandApproachStorageBlob(uint8_t *out, size_t capacity);
+bool fwAutolandApproachStorageLoad(const uint8_t *in, size_t length);
+void fwAutolandApproachReset(void);
 
 /* Clear the runtime landing state only (navigation.c:5013-5022). */
 void fwAutolandReset(void);
