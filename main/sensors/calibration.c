@@ -15,6 +15,13 @@
 #include "mag_cal.h"
 #include "platform.h"
 
+/* iNav saves the configuration after a successful accelerometer or compass
+ * calibration (acceleration.c:506-508, compass.c:440-456).  The firmware links
+ * config/storage.c, which owns the parameter table and the NVS backend; the
+ * weak reference keeps narrow host binaries linkable.  This is the same
+ * explicit save path MSP_EEPROM_WRITE uses, not a second storage owner. */
+extern bool storageSaveForce(void) __attribute__((weak));
+
 #define CALIB_AXES 3
 
 #define ACCEL_ONE_G_Q15    2048
@@ -70,7 +77,6 @@ static uint8_t s_gyroWindowNext;
 
 static int64_t s_faceSum[CALIB_ACCEL_FACES][CALIB_AXES];
 static uint16_t s_faceCount[CALIB_ACCEL_FACES];
-static uint8_t s_face;
 
 static q15_t satQ15(int64_t v)
 {
@@ -119,7 +125,6 @@ static void resetRun(void)
     s_gyroCount = 0;
     memset(s_faceSum, 0, sizeof(s_faceSum));
     memset(s_faceCount, 0, sizeof(s_faceCount));
-    s_face = 0;
     s_progress = 0;
     s_magSamples = 0;
 }
@@ -301,32 +306,57 @@ static bool solveAccel(calibResult_t *next)
     return true;
 }
 
+static void persistCalibration(void)
+{
+    if (storageSaveForce != NULL) {
+        (void)storageSaveForce();
+    }
+}
+
+static uint16_t accelAcceptedCount(void)
+{
+    uint16_t accepted = 0;
+
+    for (uint8_t face = 0; face < CALIB_ACCEL_FACES; ++face) {
+        accepted += s_faceCount[face] < CALIB_ACCEL_SAMPLES_PER_FACE
+                        ? s_faceCount[face]
+                        : CALIB_ACCEL_SAMPLES_PER_FACE;
+    }
+    return accepted;
+}
+
 static void processAccel(const imuSample_t *s)
 {
     int16_t raw[CALIB_AXES] = { s->ax, s->ay, s->az };
-    uint32_t accepted;
+    int face = -1;
 
-    if (s_face >= CALIB_ACCEL_FACES || !faceMatches(s_face, s)) {
+    for (uint8_t candidate = 0; candidate < CALIB_ACCEL_FACES; ++candidate) {
+        if (s_faceCount[candidate] < CALIB_ACCEL_SAMPLES_PER_FACE &&
+            faceMatches(candidate, s)) {
+            face = (int)candidate;
+            break;
+        }
+    }
+    if (face < 0) {
         return;
     }
 
     for (int axis = 0; axis < CALIB_AXES; ++axis) {
-        s_faceSum[s_face][axis] += raw[axis];
+        s_faceSum[face][axis] += raw[axis];
     }
-    ++s_faceCount[s_face];
+    ++s_faceCount[face];
 
-    accepted = (uint32_t)s_face * CALIB_ACCEL_SAMPLES_PER_FACE +
-               s_faceCount[s_face];
-    s_progress = (uint8_t)((accepted * 100U) /
+    s_progress = (uint8_t)(((uint32_t)accelAcceptedCount() * 100U) /
                            (CALIB_ACCEL_FACES * CALIB_ACCEL_SAMPLES_PER_FACE));
 
-    if (s_faceCount[s_face] < CALIB_ACCEL_SAMPLES_PER_FACE) {
+    if (s_faceCount[face] < CALIB_ACCEL_SAMPLES_PER_FACE) {
         return;
     }
 
-    ++s_face;
-    if (s_face < CALIB_ACCEL_FACES) {
-        return;
+    for (uint8_t candidate = 0; candidate < CALIB_ACCEL_FACES; ++candidate) {
+        if (s_faceCount[candidate] < CALIB_ACCEL_SAMPLES_PER_FACE) {
+            return;
+        }
     }
 
     calibResult_t next = s_result;
@@ -343,6 +373,8 @@ static void processAccel(const imuSample_t *s)
         s_reason = "parameter store failed";
         return;
     }
+
+    persistCalibration();
 
     s_result = next;
     s_state = CALIB_DONE;
@@ -373,6 +405,8 @@ static void completeMagCalibration(void)
         s_reason = "parameter store failed";
         return;
     }
+
+    persistCalibration();
 
     s_result = next;
     s_state = CALIB_DONE;
@@ -665,14 +699,15 @@ calibState_t calibGetState(void)
 
 uint8_t calibAccelFaceMask(void)
 {
-    uint8_t face = 0;
+    uint8_t mask = 0;
 
     if (s_state == CALIB_ACCEL) {
-        while (face < CALIB_ACCEL_FACES &&
-               s_faceCount[face] >= CALIB_ACCEL_SAMPLES_PER_FACE) {
-            ++face;
+        for (uint8_t face = 0; face < CALIB_ACCEL_FACES; ++face) {
+            if (s_faceCount[face] >= CALIB_ACCEL_SAMPLES_PER_FACE) {
+                mask |= (uint8_t)(1u << face);
+            }
         }
-        return (uint8_t)((1u << face) - 1u);
+        return mask;
     }
     if ((s_result.validMask & CALIB_VALID_ACCEL) != 0u) {
         return (uint8_t)((1u << CALIB_ACCEL_FACES) - 1u);

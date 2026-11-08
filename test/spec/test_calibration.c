@@ -7,11 +7,13 @@
  */
 #include "unity.h"
 
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
 #include "calibration.h"
 #include "fake_storage.h"
+#include "mag_cal.h"
 #include "msp_fc.h"
 #include "param.h"
 #include "storage.h"
@@ -115,6 +117,40 @@ static void calibrateAccel(void)
     TEST_ASSERT_EQUAL(CALIB_DONE, calibGetState());
 }
 
+static void calibrateAccelOrder(const uint8_t *order)
+{
+    imuSample_t s = levelSample();
+
+    calibProcess(&s, NULL);
+    TEST_ASSERT_TRUE(calibStart(CALIB_ACCEL));
+
+    for (uint8_t i = 0; i < CALIB_ACCEL_FACES; ++i) {
+        for (uint16_t n = 0; n < CALIB_ACCEL_SAMPLES_PER_FACE; ++n) {
+            s = faceSample(order[i]);
+            calibProcess(&s, NULL);
+        }
+    }
+
+    TEST_ASSERT_EQUAL(CALIB_DONE, calibGetState());
+}
+
+static void magSampleOnSphere(uint16_t index, uint16_t count, magSample_t *s)
+{
+    const int32_t cx = 4000;
+    const int32_t cy = -3500;
+    const int32_t cz = 2500;
+    const double radius = 8000.0;
+    double t = ((double)index + 0.5) / (double)count;
+    double z = 1.0 - 2.0 * t;
+    double ring = sqrt(1.0 - z * z);
+    double phi = 2.399963229728653 * (double)index;
+
+    s->mx = (int16_t)lround((double)cx + radius * ring * cos(phi));
+    s->my = (int16_t)lround((double)cy + radius * ring * sin(phi));
+    s->mz = (int16_t)lround((double)cz + radius * z);
+    s->timestampMs = (uint32_t)index + 1U;
+}
+
 static void test_progress_reaches_fifty_percent(void)
 {
     imuSample_t s = levelSample();
@@ -163,6 +199,101 @@ static void test_accel_six_face_bias_and_scale(void)
         TEST_ASSERT_INT16_WITHIN(2, TRUE_OFFSET, r->accelOffset[axis]);
         TEST_ASSERT_INT16_WITHIN(60, 32122, r->accelScale[axis]);
     }
+}
+
+static void test_accel_six_face_completes_out_of_order(void)
+{
+    static const uint8_t order[CALIB_ACCEL_FACES] = { 4, 1, 5, 0, 3, 2 };
+    const calibResult_t *r;
+
+    calibrateAccelOrder(order);
+    r = calibGetResult();
+
+    TEST_ASSERT_EQUAL_UINT8(100, calibGetProgress());
+    TEST_ASSERT_BITS(CALIB_VALID_ACCEL, CALIB_VALID_ACCEL, r->validMask);
+    for (int axis = 0; axis < 3; ++axis) {
+        TEST_ASSERT_INT16_WITHIN(2, TRUE_OFFSET, r->accelOffset[axis]);
+        TEST_ASSERT_INT16_WITHIN(60, 32122, r->accelScale[axis]);
+    }
+}
+
+static void test_accel_face_mask_reports_completed_faces(void)
+{
+    static const uint8_t order[CALIB_ACCEL_FACES] = { 5, 1, 3, 0, 4, 2 };
+    imuSample_t s = levelSample();
+    uint8_t expected = 0;
+
+    calibProcess(&s, NULL);
+    TEST_ASSERT_TRUE(calibStart(CALIB_ACCEL));
+    TEST_ASSERT_EQUAL_UINT8(0, calibAccelFaceMask());
+
+    for (uint8_t i = 0; i < CALIB_ACCEL_FACES; ++i) {
+        uint8_t face = order[i];
+
+        for (uint16_t n = 0; n < CALIB_ACCEL_SAMPLES_PER_FACE; ++n) {
+            s = faceSample(face);
+            calibProcess(&s, NULL);
+            if (n + 1U < CALIB_ACCEL_SAMPLES_PER_FACE) {
+                TEST_ASSERT_EQUAL_UINT8(expected, calibAccelFaceMask());
+            }
+        }
+
+        expected |= (uint8_t)(1u << face);
+        TEST_ASSERT_EQUAL_UINT8(expected, calibAccelFaceMask());
+    }
+
+    TEST_ASSERT_EQUAL(CALIB_DONE, calibGetState());
+    TEST_ASSERT_EQUAL_HEX8(0x3F, calibAccelFaceMask());
+}
+
+static void test_accel_calibration_requests_forced_save(void)
+{
+    int32_t value = 0;
+    int16_t expectedOffset;
+
+    TEST_ASSERT_EQUAL_INT(0, fakeStorageWriteCount());
+    calibrateAccel();
+    TEST_ASSERT_GREATER_THAN(0, fakeStorageWriteCount());
+    expectedOffset = calibGetResult()->accelOffset[0];
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_TRUE(storageInit());
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_TRUE(calibInit());
+
+    TEST_ASSERT_TRUE(paramGet("accel_ofs_x", &value));
+    TEST_ASSERT_EQUAL_INT32(expectedOffset, value);
+}
+
+static void test_mag_calibration_requests_forced_save(void)
+{
+    magSample_t sample;
+    int32_t value = 0;
+    int16_t expectedOffset;
+
+    magSampleOnSphere(0, MAG_CAL_SAMPLES, &sample);
+    sample.timestampMs = 0;
+    calibProcess(NULL, &sample);
+    TEST_ASSERT_TRUE(calibStart(CALIB_MAG));
+
+    for (uint16_t i = 0; i < MAG_CAL_SAMPLES; ++i) {
+        magSampleOnSphere(i, MAG_CAL_SAMPLES, &sample);
+        calibProcess(NULL, &sample);
+    }
+
+    TEST_ASSERT_EQUAL(CALIB_DONE, calibGetState());
+    TEST_ASSERT_BITS(CALIB_VALID_MAG, CALIB_VALID_MAG,
+                     calibGetResult()->validMask);
+    TEST_ASSERT_GREATER_THAN(0, fakeStorageWriteCount());
+    expectedOffset = calibGetResult()->magOffset[0];
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_TRUE(storageInit());
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_TRUE(calibInit());
+
+    TEST_ASSERT_TRUE(paramGet("mag_ofs_x", &value));
+    TEST_ASSERT_EQUAL_INT32(expectedOffset, value);
 }
 
 static void test_apply_path_uses_offset_and_scale(void)
@@ -491,6 +622,10 @@ int main(void)
     RUN_TEST(test_progress_reaches_fifty_percent);
     RUN_TEST(test_gyro_bias_from_stationary_samples);
     RUN_TEST(test_accel_six_face_bias_and_scale);
+    RUN_TEST(test_accel_six_face_completes_out_of_order);
+    RUN_TEST(test_accel_face_mask_reports_completed_faces);
+    RUN_TEST(test_accel_calibration_requests_forced_save);
+    RUN_TEST(test_mag_calibration_requests_forced_save);
     RUN_TEST(test_apply_path_uses_offset_and_scale);
     RUN_TEST(test_start_refused_when_moving);
     RUN_TEST(test_gyro_bias_above_legacy_limit_is_accepted);
