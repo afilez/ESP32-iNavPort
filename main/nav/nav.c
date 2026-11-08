@@ -36,6 +36,7 @@ extern modeActivationCondition_t
     modeActivationConditions[MAX_MODE_ACTIVATION_CONDITION_COUNT]
         __attribute__((weak));
 extern uint16_t rxGetChannelValue(uint8_t channel) __attribute__((weak));
+#pragma weak failsafeNavigationActive
 
 /* iNav rc_controls.h:95 YAW_HI; project criterion is the same stick window. */
 #define NAV_YAW_HIGH_US 1750u
@@ -52,6 +53,41 @@ extern uint16_t rxGetChannelValue(uint8_t channel) __attribute__((weak));
 #define NAV_LOITER_DIRECT_CM  2000L
 
 #define NAV_CRUISE_THROTTLE_Q15 ((q15_t)16384)
+
+/*
+ * iNav 8.0 navigation.h:136-145, 147-149, 164-167, 190-193.  The names and
+ * values are iNav's enums; the parameter table stores the enum index.
+ */
+typedef enum {
+    NAV_RTH_NO_ALT = 0,
+    NAV_RTH_EXTRA_ALT = 1,
+    NAV_RTH_CONST_ALT = 2,
+    NAV_RTH_MAX_ALT = 3,
+    NAV_RTH_AT_LEAST_ALT = 4
+} navRthAltMode_e;
+
+typedef enum {
+    NAV_RTH_CLIMB_OFF = 0,
+    NAV_RTH_CLIMB_ON = 1,
+    NAV_RTH_CLIMB_ON_FW_SPIRAL = 2
+} navRthClimbFirst_e;
+
+typedef enum {
+    NAV_RTH_CLIMB_STAGE_AT_LEAST = 0,
+    NAV_RTH_CLIMB_STAGE_EXTRA = 1
+} navRthClimbStageMode_e;
+
+typedef enum {
+    NAV_RTH_ALLOW_LANDING_NEVER = 0,
+    NAV_RTH_ALLOW_LANDING_ALWAYS = 1,
+    NAV_RTH_ALLOW_LANDING_FS_ONLY = 2
+} navRTHAllowLanding_e;
+
+/* navigation.c:77-84: same margins for the fixed-wing climb hand-off. */
+#define NAV_RTH_CLIMB_MARGIN_MIN_CM 100
+#define NAV_RTH_CLIMB_MARGIN_PERCENT 15
+#define NAV_RTH_MAX_PARAM_CM 65000
+#define NAV_RTH_MAX_LINEAR_START_DISTANCE_M 10000
 
 static navState_t s_mode;
 static bool s_initialized;
@@ -72,6 +108,26 @@ static bool s_landingDetected;
 static waypoint_t s_emergencyHold;
 static bool s_emergencyHoldSet;
 
+/*
+ * RTH altitude flow.  iNav keeps these in posControl.rthState and recomputes
+ * them from the live altitude (navigation.c:2898-2960, 1590-1697).
+ */
+static bool s_rthActive;
+static navRthPhase_t s_rthPhase;
+static int32_t s_rthInitialAltCm;
+static int32_t s_rthFinalAltCm;
+static int32_t s_rthClimbStageAltCm;
+static int32_t s_rthInitialDistanceCm;
+static int32_t s_rthHomeAltitudeCm;
+static int32_t s_rthLinearStartDistanceCm;
+static bool s_rthLinearDescent;
+static int32_t s_rthMaxAltCm;
+static int32_t s_rthLastDistanceCm;
+static bool s_rthAbortLatched;
+static uint32_t s_rthOverrideHoldStartMs[2];
+static waypoint_t s_rthClimbCenter;
+static bool s_rthClimbCenterSet;
+
 static int32_t navParamOr(const char *name, int32_t fallback)
 {
     int32_t value;
@@ -80,6 +136,19 @@ static int32_t navParamOr(const char *name, int32_t fallback)
         return value;
     }
     return fallback;
+}
+
+static int32_t navParamCm(const char *name, int32_t fallback)
+{
+    int32_t value = navParamOr(name, fallback);
+
+    if (value < 0) {
+        return 0;
+    }
+    if (value > NAV_RTH_MAX_PARAM_CM) {
+        return NAV_RTH_MAX_PARAM_CM;
+    }
+    return value;
 }
 
 static int32_t navNormalizeCdeg(int32_t cdeg)
@@ -143,9 +212,28 @@ static void navEnterLoiter(const waypoint_t *center)
     s_loiterCenter.alt = 0;
 }
 
+static void navRthReset(void)
+{
+    s_rthActive = true;
+    s_rthPhase = NAV_RTH_PHASE_INITIALIZE;
+    s_rthInitialAltCm = 0;
+    s_rthFinalAltCm = 0;
+    s_rthClimbStageAltCm = 0;
+    s_rthInitialDistanceCm = 0;
+    s_rthHomeAltitudeCm = 0;
+    s_rthLinearStartDistanceCm = 0;
+    s_rthLinearDescent = false;
+    s_rthLastDistanceCm = 0;
+    s_rthAbortLatched = false;
+    s_rthOverrideHoldStartMs[0] = 0U;
+    s_rthOverrideHoldStartMs[1] = 0U;
+    s_rthClimbCenterSet = false;
+}
+
 static void navEnterRth(void)
 {
     s_mode = NAV_RTH;
+    navRthReset();
 }
 
 static void navHandleLoss(uint32_t nowMs)
@@ -170,10 +258,11 @@ static void navHandleLoss(uint32_t nowMs)
     }
 }
 
-static int32_t navLoiterHeading(const position_t *pos)
+static int32_t navLoiterHeadingAround(const position_t *pos,
+                                      const waypoint_t *center)
 {
-    int32_t distanceCm = waypointDistanceCm(pos, &s_loiterCenter);
-    int32_t bearing = waypointBearingCdeg(pos, &s_loiterCenter);
+    int32_t distanceCm = waypointDistanceCm(pos, center);
+    int32_t bearing = waypointBearingCdeg(pos, center);
     int32_t radiusCm = (int32_t)NAV_LOITER_RADIUS_M * 100L;
     int32_t heading;
     int32_t radialCm;
@@ -190,6 +279,273 @@ static int32_t navLoiterHeading(const position_t *pos)
     radialCm = distanceCm - radiusCm;
     correction = navClampI32(radialCm * NAV_LOITER_GAIN, NAV_LOITER_LIMIT);
     return navNormalizeCdeg(heading - correction);
+}
+
+static int32_t navLoiterHeading(const position_t *pos)
+{
+    return navLoiterHeadingAround(pos, &s_loiterCenter);
+}
+
+/*
+ * iNav navigation.c:2898-2960 updateDesiredRTHAltitude().  Home altitude is
+ * zero in the local frame because N3 subtracts the origin altitude.
+ */
+static void navRthInitialize(const position_t *pos, const gnssFix_t *fix)
+{
+    const int32_t homeAltCm = 0;
+    int32_t currentAltCm = pos->altMm / 10;
+    int32_t rthAltCm = navParamCm("nav_rth_altitude", 1000);
+    int32_t mode = navParamOr("nav_rth_alt_mode", NAV_RTH_AT_LEAST_ALT);
+    int32_t climbFirst = navParamOr("nav_rth_climb_first", NAV_RTH_CLIMB_ON);
+    int32_t stageMode = navParamOr("nav_rth_climb_first_stage_mode",
+                                   NAV_RTH_CLIMB_STAGE_AT_LEAST);
+    int32_t stageAltCm = navParamCm("nav_rth_climb_first_stage_altitude", 0);
+    int32_t homeAltitudeCm = navParamCm("nav_rth_home_altitude", 0);
+    int32_t startDistanceM = navParamOr(
+        "nav_rth_linear_descent_start_distance", 0);
+    bool useLinear = navParamOr("nav_rth_use_linear_descent", 0) != 0;
+
+    switch (mode) {
+    case NAV_RTH_NO_ALT:
+        s_rthInitialAltCm = currentAltCm;
+        break;
+    case NAV_RTH_EXTRA_ALT:
+        s_rthInitialAltCm = currentAltCm + rthAltCm;
+        break;
+    case NAV_RTH_MAX_ALT:
+        /* iNav tracks the maximum altitude seen, not just the current one. */
+        s_rthInitialAltCm = s_rthMaxAltCm > currentAltCm ? s_rthMaxAltCm
+                                                         : currentAltCm;
+        if (rthAltCm > 0 && homeAltCm + rthAltCm > s_rthInitialAltCm) {
+            s_rthInitialAltCm = homeAltCm + rthAltCm;
+        }
+        break;
+    case NAV_RTH_AT_LEAST_ALT:
+        s_rthInitialAltCm = homeAltCm + rthAltCm;
+        if (currentAltCm > s_rthInitialAltCm) {
+            s_rthInitialAltCm = currentAltCm;
+        }
+        break;
+    case NAV_RTH_CONST_ALT:
+    default:
+        s_rthInitialAltCm = homeAltCm + rthAltCm;
+        break;
+    }
+    s_rthFinalAltCm = s_rthInitialAltCm;
+
+    s_rthHomeAltitudeCm = homeAltitudeCm;
+    if (startDistanceM < 0) {
+        startDistanceM = 0;
+    } else if (startDistanceM > NAV_RTH_MAX_LINEAR_START_DISTANCE_M) {
+        startDistanceM = NAV_RTH_MAX_LINEAR_START_DISTANCE_M;
+    }
+    s_rthLinearStartDistanceCm = startDistanceM * 100;
+    s_rthLinearDescent = useLinear && homeAltitudeCm > 0;
+    if (s_rthLinearDescent && s_rthLinearStartDistanceCm == 0) {
+        s_rthFinalAltCm = homeAltCm + homeAltitudeCm;
+    }
+    s_rthInitialDistanceCm = waypointDistanceCm(pos, &s_home);
+    s_rthLastDistanceCm = s_rthInitialDistanceCm;
+
+    if (stageAltCm > 0) {
+        if (stageMode == NAV_RTH_CLIMB_STAGE_EXTRA) {
+            s_rthClimbStageAltCm = currentAltCm + stageAltCm;
+        } else {
+            s_rthClimbStageAltCm = homeAltCm + stageAltCm;
+        }
+    } else {
+        s_rthClimbStageAltCm = 0;
+    }
+
+    s_rthPhase = (climbFirst == NAV_RTH_CLIMB_OFF)
+                     ? NAV_RTH_PHASE_HEAD_HOME
+                     : NAV_RTH_PHASE_CLIMB;
+
+    if (fix != NULL) {
+        memset(&s_rthClimbCenter, 0, sizeof(s_rthClimbCenter));
+        s_rthClimbCenter.lat = fix->latE7;
+        s_rthClimbCenter.lon = fix->lonE7;
+        s_rthClimbCenter.action = NAV_WP_ACTION_WAYPOINT;
+        s_rthClimbCenterSet = true;
+    }
+}
+
+static bool navRthClimbComplete(const position_t *pos)
+{
+    int32_t currentAltCm = pos->altMm / 10;
+    int64_t difference = (int64_t)s_rthInitialAltCm;
+    int32_t margin;
+
+    if (difference < 0) {
+        difference = -difference;
+    }
+    margin = (int32_t)((difference * NAV_RTH_CLIMB_MARGIN_PERCENT) / 100);
+    if (margin < NAV_RTH_CLIMB_MARGIN_MIN_CM) {
+        margin = NAV_RTH_CLIMB_MARGIN_MIN_CM;
+    }
+    if (currentAltCm >= s_rthInitialAltCm - margin) {
+        return true;
+    }
+    return s_rthClimbStageAltCm > 0 &&
+           currentAltCm >= s_rthClimbStageAltCm;
+}
+
+/*
+ * iNav navigation.c:1590-1640: the proportional head-home target interpolates
+ * between rthInitialAltitude and rthFinalAltitude, and home altitude is the
+ * loiter target once the craft is home.  Integer division only.
+ */
+static int32_t navRthEnrouteAltitude(const position_t *pos)
+{
+    int32_t distanceCm;
+    int32_t spanCm;
+    int64_t target;
+
+    if (!s_rthLinearDescent) {
+        return s_rthFinalAltCm;
+    }
+
+    distanceCm = waypointDistanceCm(pos, &s_home);
+    spanCm = s_rthLinearStartDistanceCm > 0 ? s_rthLinearStartDistanceCm
+                                            : s_rthInitialDistanceCm;
+    if (spanCm <= 0) {
+        return s_rthFinalAltCm;
+    }
+    if (s_rthLinearStartDistanceCm > 0 && distanceCm > spanCm) {
+        return s_rthInitialAltCm;
+    }
+    if (distanceCm < 0) {
+        distanceCm = 0;
+    } else if (distanceCm > spanCm) {
+        distanceCm = spanCm;
+    }
+    target = (int64_t)s_rthFinalAltCm +
+             ((int64_t)(s_rthInitialAltCm - s_rthFinalAltCm) * distanceCm) /
+                 spanCm;
+    return (int32_t)target;
+}
+
+/* iNav navigation.c:4925-4940 navigationRTHAllowsLanding(). */
+static bool navRthLandingAllowed(void)
+{
+    int32_t allow = navParamOr("nav_rth_allow_landing",
+                                NAV_RTH_ALLOW_LANDING_ALWAYS);
+
+    if (allow == NAV_RTH_ALLOW_LANDING_NEVER) {
+        return false;
+    }
+    if (allow == NAV_RTH_ALLOW_LANDING_ALWAYS) {
+        return true;
+    }
+    if (allow == NAV_RTH_ALLOW_LANDING_FS_ONLY) {
+        return failsafeNavigationActive != NULL &&
+               failsafeNavigationActive();
+    }
+    return false;
+}
+
+static void navRthLand(const position_t *pos)
+{
+    (void)pos;
+    s_rthPhase = NAV_RTH_PHASE_LANDING;
+    if (!navEmergencyLandingActive()) {
+        navEmergencyLandingRequest();
+    }
+}
+
+/*
+ * iNav navigation.c:3210-3242 rthAltControlStickOverrideCheck().  Only the
+ * fixed-wing PITCH/ROLL axes are modelled; the stick must stay above
+ * maxcheck for 1..2 seconds.  Forced RTH is never overridden.
+ */
+static bool navRthStickOverride(uint8_t axis, const position_t *pos,
+                                uint32_t nowMs)
+{
+    uint16_t value;
+    uint32_t heldMs;
+
+    if (navParamOr("nav_rth_alt_control_override", 0) == 0 ||
+        (failsafeNavigationActive != NULL && failsafeNavigationActive())) {
+        if (axis < 2U) {
+            s_rthOverrideHoldStartMs[axis] = 0U;
+        }
+        return false;
+    }
+    value = rxGetChannelValue != NULL ? rxGetChannelValue(axis) : 1500U;
+    if (value <= 1900U) {
+        s_rthOverrideHoldStartMs[axis] = 0U;
+        return false;
+    }
+    if (s_rthOverrideHoldStartMs[axis] == 0U) {
+        s_rthOverrideHoldStartMs[axis] = nowMs;
+        return false;
+    }
+    heldMs = nowMs - s_rthOverrideHoldStartMs[axis];
+    if (heldMs < 1000U || heldMs > 2000U) {
+        return false;
+    }
+    if (axis == 1U) {
+        int32_t currentAltCm = pos->altMm / 10;
+
+        s_rthInitialAltCm = currentAltCm;
+        s_rthFinalAltCm = currentAltCm;
+        return true;
+    }
+    return true;
+}
+
+static void navRthStep(const position_t *pos, const gnssFix_t *fix)
+{
+    uint32_t nowMs = platformMillis();
+
+    if (s_rthPhase == NAV_RTH_PHASE_CLIMB ||
+        s_rthPhase == NAV_RTH_PHASE_HEAD_HOME) {
+        (void)navRthStickOverride(1U, pos, nowMs);
+        if (s_rthPhase == NAV_RTH_PHASE_CLIMB &&
+            navRthStickOverride(0U, pos, nowMs)) {
+            s_rthPhase = NAV_RTH_PHASE_HEAD_HOME;
+        }
+    }
+    if (s_rthPhase == NAV_RTH_PHASE_LOITER ||
+        s_rthPhase == NAV_RTH_PHASE_LANDING) {
+        if (s_rthPhase == NAV_RTH_PHASE_LOITER && s_mode == NAV_RTH) {
+            navEnterLoiter(&s_home);
+        }
+        /* Landing is owned by the forced emergency-landing controller. */
+        if (s_rthPhase == NAV_RTH_PHASE_LANDING &&
+            !navEmergencyLandingActive()) {
+            s_rthPhase = NAV_RTH_PHASE_LOITER;
+            navEnterLoiter(&s_home);
+        }
+        return;
+    }
+    if (s_rthPhase == NAV_RTH_PHASE_INITIALIZE) {
+        navRthInitialize(pos, fix);
+    }
+    if (s_rthPhase == NAV_RTH_PHASE_CLIMB && navRthClimbComplete(pos)) {
+        s_rthPhase = NAV_RTH_PHASE_HEAD_HOME;
+    }
+    if (s_rthPhase == NAV_RTH_PHASE_HEAD_HOME && !s_rthAbortLatched) {
+        int32_t distanceCm = waypointDistanceCm(pos, &s_home);
+        int32_t thresholdCm = navParamCm("nav_rth_abort_threshold", 50000);
+
+        s_rthLastDistanceCm = distanceCm;
+        if (thresholdCm > 0 &&
+            distanceCm > s_rthInitialDistanceCm + thresholdCm) {
+            s_rthAbortLatched = true;
+            navRthLand(pos);
+            return;
+        }
+    }
+    if (s_rthPhase == NAV_RTH_PHASE_HEAD_HOME &&
+        waypointReached(pos, &s_home, NAV_WAYPOINT_RADIUS_M)) {
+        if (navRthLandingAllowed()) {
+            navRthLand(pos);
+        } else {
+            s_rthPhase = NAV_RTH_PHASE_LOITER;
+            navEnterLoiter(&s_home);
+        }
+    }
 }
 
 static int32_t navTargetHeading(const position_t *pos)
@@ -211,6 +567,17 @@ static int32_t navTargetHeading(const position_t *pos)
     }
 
     if (s_mode == NAV_RTH) {
+        if (s_rthPhase == NAV_RTH_PHASE_CLIMB) {
+            int32_t climbFirst = navParamOr("nav_rth_climb_first",
+                                            NAV_RTH_CLIMB_ON);
+
+            if (climbFirst == NAV_RTH_CLIMB_ON_FW_SPIRAL &&
+                s_rthClimbCenterSet) {
+                return navLoiterHeadingAround(pos, &s_rthClimbCenter);
+            }
+            /* Linear climb: keep the current course instead of turning home. */
+            return s_haveHeading ? s_lastHeadingCdeg : 0;
+        }
         return waypointBearingCdeg(pos, &s_home);
     }
 
@@ -464,6 +831,18 @@ bool navInit(void)
     s_landingDetected = false;
     s_emergencyHoldSet = false;
     memset(&s_emergencyHold, 0, sizeof(s_emergencyHold));
+    s_rthActive = false;
+    s_rthPhase = NAV_RTH_PHASE_IDLE;
+    s_rthInitialAltCm = 0;
+    s_rthFinalAltCm = 0;
+    s_rthClimbStageAltCm = 0;
+    s_rthInitialDistanceCm = 0;
+    s_rthHomeAltitudeCm = 0;
+    s_rthLinearStartDistanceCm = 0;
+    s_rthLinearDescent = false;
+    s_rthMaxAltCm = 0;
+    s_rthClimbCenterSet = false;
+    memset(&s_rthClimbCenter, 0, sizeof(s_rthClimbCenter));
     fwAltitudeSetEmergencyActive(false);
     fwPositionReset();
     fwAutolandReset();
@@ -544,6 +923,7 @@ bool navigationIsBlockingArming(void)
 bool navSetMode(navState_t mode)
 {
     navState_t previousMode = s_mode;
+    bool wasRthActive = s_rthActive;
     uint16_t activeIndex;
 
     if (mode != NAV_MANUAL && mode != NAV_WP && mode != NAV_RTH &&
@@ -554,11 +934,17 @@ bool navSetMode(navState_t mode)
     if (mode == NAV_WP && waypointCount() == 0U) {
         s_mode = NAV_MANUAL;
         s_autolandActive = false;
+        s_rthActive = false;
+        s_rthPhase = NAV_RTH_PHASE_IDLE;
         fwAutolandReset();
         return false;
     }
 
     s_mode = mode;
+    if (mode != NAV_RTH) {
+        s_rthActive = false;
+        s_rthPhase = NAV_RTH_PHASE_IDLE;
+    }
     if (mode != previousMode) {
         s_autolandActive = false;
         s_autolandIdleLatched = false;
@@ -581,6 +967,9 @@ bool navSetMode(navState_t mode)
             navEnterLoiter(&s_home);
         }
     } else if (mode == NAV_RTH) {
+        if (!wasRthActive) {
+            navRthReset();
+        }
         s_loiterCenter = s_home;
     }
 
@@ -590,6 +979,48 @@ bool navSetMode(navState_t mode)
 navState_t navGetMode(void)
 {
     return s_mode;
+}
+
+bool navRthGetAltitudeTarget(int32_t *targetAltCm)
+{
+    const position_t *pos;
+    int32_t value;
+
+    if (!s_rthActive) {
+        return false;
+    }
+
+    switch (s_rthPhase) {
+    case NAV_RTH_PHASE_CLIMB:
+        value = s_rthInitialAltCm;
+        break;
+    case NAV_RTH_PHASE_HEAD_HOME:
+        pos = positionGet();
+        value = (pos != NULL && pos->valid) ? navRthEnrouteAltitude(pos)
+                                            : s_rthFinalAltCm;
+        break;
+    case NAV_RTH_PHASE_LOITER:
+        value = s_rthHomeAltitudeCm > 0 ? s_rthHomeAltitudeCm
+                                        : s_rthFinalAltCm;
+        break;
+    case NAV_RTH_PHASE_LANDING:
+        /* Home altitude is zero in the local frame. */
+        value = 0;
+        break;
+    case NAV_RTH_PHASE_INITIALIZE:
+    default:
+        return false;
+    }
+
+    if (targetAltCm != NULL) {
+        *targetAltCm = value;
+    }
+    return true;
+}
+
+navRthPhase_t navRthGetPhase(void)
+{
+    return s_rthActive ? s_rthPhase : NAV_RTH_PHASE_IDLE;
 }
 
 void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
@@ -661,6 +1092,9 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
     if (pos == NULL || !pos->valid) {
         return;
     }
+    if (pos->altMm / 10 > s_rthMaxAltCm) {
+        s_rthMaxAltCm = pos->altMm / 10;
+    }
     if (att == NULL || !att->valid) {
         return;
     }
@@ -692,9 +1126,7 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
             navRunAutoland(pos, nowMs);
         }
     } else if (s_mode == NAV_RTH) {
-        if (waypointReached(pos, &s_home, NAV_WAYPOINT_RADIUS_M)) {
-            navEnterLoiter(&s_home);
-        }
+        navRthStep(pos, fix);
     }
 
     navBuildOutput(pos, fix, att, out);

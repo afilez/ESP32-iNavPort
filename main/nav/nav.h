@@ -47,6 +47,21 @@ typedef enum {
 } navState_t;
 
 /*
+ * iNav 8.0 RTH FSM phases (navigation.c:576-740): the state machine enters
+ * RTH_INITIALIZE, then RTH_CLIMB_TO_SAFE_ALT or directly RTH_HEAD_HOME, then
+ * RTH_LOITER_PRIOR_TO_LANDING and RTH_LANDING.  This project keeps the public
+ * mode as NAV_RTH/NAV_LOITER and exposes the altitude-flow phase separately.
+ */
+typedef enum {
+    NAV_RTH_PHASE_IDLE = 0,
+    NAV_RTH_PHASE_INITIALIZE,
+    NAV_RTH_PHASE_CLIMB,
+    NAV_RTH_PHASE_HEAD_HOME,
+    NAV_RTH_PHASE_LOITER,
+    NAV_RTH_PHASE_LANDING
+} navRthPhase_t;
+
+/*
  * iNav 8.0 navigation_private.h:280-282, exact names and order.  The three
  * states are only meaningful while navEmergencyLandingActive() is true.
  */
@@ -96,6 +111,15 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
  * list becomes empty.
  */
 bool navLoadWaypoints(const waypoint_t *list, uint8_t count);
+
+/*
+ * RTH altitude flow.  Returns true while an RTH flow owns the navigation mode
+ * and a target is available (climb, head-home, home-loiter or landing).  The
+ * target is centimetres above home, computed with iNav's nav_rth_alt_mode and
+ * nav_rth_home_altitude rules (navigation.c:2898-2960, 1590-1697).
+ */
+bool navRthGetAltitudeTarget(int32_t *targetAltCm);
+navRthPhase_t navRthGetPhase(void);
 
 /*
  * P10 fixed-wing autoland outputs.  The landing stages reuse the 8.1 altitude

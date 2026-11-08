@@ -108,6 +108,7 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
 #define FC_CONTROL_HZ      100U
 #define FC_HOUSEKEEPING_HZ 10U
 #define FC_TELEMETRY_HZ    100U
+#define FC_IBUS_SERVICE_HZ 1000U
 /* Boot-record NVS write period.  One write per minute keeps NVS wear low. */
 #define FC_BOOT_RECORD_INTERVAL_S 60U
 /* iNav fc_tasks.c:644-649 schedules the battery task at 50 Hz. */
@@ -155,7 +156,7 @@ static fwLaunch_t s_launch;
 static bool s_launchActive;
 static bool s_launchControlling;
 static bool s_emergencyFromFailsafe;
-static bool s_failsafeNavActive;
+static failsafeNavOwner_t s_navOwner;
 static q16_t s_altThrottle;
 #if !defined(SIL_HOST)
 static uint32_t s_bootRecordLastS;
@@ -648,13 +649,39 @@ static void fcApplyModeSwitch(bool navValid)
     boxId_e navBox;
 
     /*
-     * A confirmed RTH failsafe owns the flight mode: iNav activates forced RTH
-     * (flight/failsafe.c:460-495) and the navigation FSM drives the aircraft
-     * without an RC NAV box or a valid GNSS solution.
+     * AUTO_LANDING is iNav's activateForcedEmergLanding(): the navigation
+     * emergency-landing controller owns the aircraft even though the RC link
+     * is gone (flight/failsafe.c:471-473).
      */
-    if (s_failsafeNavActive) {
+    if (STATE(AIRPLANE) &&
+        failsafeProcedureActive(FAILSAFE_PROCEDURE_AUTO_LANDING)) {
+        controlSetMode(OUTPUT_MODE_NAV);
+        return;
+    }
+
+    /*
+     * A confirmed RTH procedure owns the flight mode: iNav activates forced
+     * RTH (flight/failsafe.c:481-483) and the navigation FSM drives the
+     * aircraft without an RC NAV box or a valid GNSS solution.  s_navOwner
+     * records that the failsafe requester won over a simultaneous BOXNAVRTH
+     * selection instead of the two being merged.
+     */
+    if (STATE(AIRPLANE) &&
+        s_navOwner == FAILSAFE_NAV_OWNER_FAILSAFE &&
+        failsafeProcedureActive(FAILSAFE_PROCEDURE_RTH)) {
         (void)navSetMode(NAV_RTH);
         controlSetMode(OUTPUT_MODE_NAV);
+        return;
+    }
+
+    /* DROP_IT is a neutral drop, never a navigation or landing mode. */
+    if (failsafeProcedureActive(FAILSAFE_PROCEDURE_DROP_IT)) {
+        controlSetMode(OUTPUT_MODE_MANUAL);
+        return;
+    }
+
+    /* NONE is a do-nothing procedure: keep the last selected mode. */
+    if (failsafeProcedureActive(FAILSAFE_PROCEDURE_NONE)) {
         return;
     }
 
@@ -782,9 +809,16 @@ static void controlSlot(void *arg)
     mode = controlGetMode();
     verdict = failsafeUpdate(rc, nowMs, s_imuValid, s_imuLastMs,
                              mode == OUTPUT_MODE_NAV && navFault);
-    if (STATE(AIRPLANE) && verdict.state == FAILSAFE_STATE_FAILSAFE &&
-        s_failsafeConfig.failsafe_procedure ==
-            FAILSAFE_PROCEDURE_AUTO_LANDING &&
+    /*
+     * Record which RTH requester owns NAV this tick.  A confirmed failsafe RTH
+     * wins over BOXNAVRTH; the RC-mode source stays a distinct request instead
+     * of being reinterpreted as the failsafe procedure.  rcModesUpdateActivated()
+     * runs below, so this uses the previous tick's box mask exactly like the
+     * normal mode derivation in fcApplyModeSwitch().
+     */
+    s_navOwner = failsafeResolveNavOwner(rcModesSelectedNavBox() == BOXNAVRTH);
+    if (STATE(AIRPLANE) &&
+        failsafeProcedureActive(FAILSAFE_PROCEDURE_AUTO_LANDING) &&
         navAutolandGetStage() == FW_AUTOLAND_STAGE_NONE) {
         if (!navEmergencyLandingActive()) {
             navEmergencyLandingRequest();
@@ -798,7 +832,6 @@ static void controlSlot(void *arg)
     }
     if (STATE(AIRPLANE) && failsafeNavigationActive()) {
         (void)navSetMode(NAV_RTH);
-        s_failsafeNavActive = true;
         /*
          * iNav activateForcedRTH() expects a usable navigation estimate.  When
          * it is missing, follow the same forced-emergency transition the
@@ -810,8 +843,6 @@ static void controlSlot(void *arg)
             navEmergencyLandingRequest();
             s_emergencyFromFailsafe = true;
         }
-    } else {
-        s_failsafeNavActive = false;
     }
     if (attitudeGetSnapshot(&attitude)) {
         attitudePtr = &attitude;
@@ -924,6 +955,17 @@ static void fcServiceResetRequest(void)
  * often enough for the 33 ms slot spacing, and it must not sit on the
  * housekeeping rate or every frame would be 100 ms apart.
  */
+/* Reduced SIL/host targets link fc_main without main/rx/rx.c. */
+extern void rxServiceIbus(void) __attribute__((weak));
+
+static void ibusServiceSlot(void *arg)
+{
+    (void)arg;
+    if (rxServiceIbus != NULL) {
+        rxServiceIbus();
+    }
+}
+
 static void telemetrySlot(void *arg)
 {
     attitudeSnapshot_t attitude;
@@ -1216,6 +1258,18 @@ static void housekeepingSlot(void *arg)
     navEmergencyLandingSetLandingDetected(
         fcUpdateLandingDetector(attitudePtr));
     navUpdate(haveFix ? &fix : NULL, attitudePtr, baroPtr, &s_navSetpoint);
+    /*
+     * The RTH altitude flow owns the target: nav.c resolves iNav's
+     * nav_rth_alt_mode, climb-first stage, home altitude and landing gate.
+     */
+    if (STATE(AIRPLANE) && !navEmergencyLandingActive() &&
+        navAutolandGetStage() == FW_AUTOLAND_STAGE_NONE) {
+        int32_t target;
+
+        if (navRthGetAltitudeTarget(&target)) {
+            altitudeSetTarget(&s_altHold, target);
+        }
+    }
     fcLaunchSlot(haveFix ? &fix : NULL, attitudePtr);
     fcApplyLaunchOutput();
     s_navOutputValid = s_navSetpoint.valid;
@@ -1621,7 +1675,7 @@ void fcMain(void)
     altitudeInit(&s_altHold, 0);
     fwLandingDetectorReset(&s_landingDetector);
     s_emergencyFromFailsafe = false;
-    s_failsafeNavActive = false;
+    s_navOwner = FAILSAFE_NAV_OWNER_NONE;
     if (!fcBridgeInit()) {
         FC_LOG_ERROR("Bridge init failed\n");
     }
@@ -1660,6 +1714,8 @@ void fcMain(void)
     (void)schedulerRegister("control", FC_CONTROL_HZ, controlSlot, NULL);
     (void)schedulerRegister("battery", FC_BATTERY_HZ, batterySlot, NULL);
     (void)schedulerRegister("telemetry", FC_TELEMETRY_HZ, telemetrySlot, NULL);
+    (void)schedulerRegister("ibus-service", FC_IBUS_SERVICE_HZ, ibusServiceSlot,
+                            NULL);
     (void)schedulerRegister("housekeeping", FC_HOUSEKEEPING_HZ,
                             housekeepingSlot, NULL);
 

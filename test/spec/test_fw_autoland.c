@@ -134,7 +134,7 @@ static void test_approach_array_defaults_to_zero_and_resets(void)
 {
     navFwAutolandApproach_t approach;
 
-    TEST_ASSERT_EQUAL_UINT32(9U, FW_AUTOLAND_APPROACH_COUNT);
+    TEST_ASSERT_EQUAL_UINT32(17U, FW_AUTOLAND_APPROACH_COUNT);
     for (uint8_t i = 0; i < FW_AUTOLAND_APPROACH_COUNT; i++) {
         const navFwAutolandApproach_t *entry = fwAutolandApproach(i);
 

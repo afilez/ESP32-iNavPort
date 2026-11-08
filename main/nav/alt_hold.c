@@ -117,6 +117,16 @@ void altitudeSetHome(altitudeHold_t *a, int32_t homeAltCm)
     a->haveTimestamp = false;
 }
 
+void altitudeSetTarget(altitudeHold_t *a, int32_t targetAltCm)
+{
+    if (a == NULL) {
+        return;
+    }
+
+    a->targetAltCm = targetAltCm;
+    a->targetSet = targetAltCm != ALT_HOLD_TARGET_UNSET;
+}
+
 void altitudeUpdate(altitudeHold_t *a, const baroSample_t *baro,
                     q16_t *throttleOut)
 {

@@ -22,10 +22,22 @@
 
 static gnssFix_t s_fix;
 static uint16_t s_yawUs;
+static uint16_t s_rollUs;
+static uint16_t s_pitchUs;
+static bool s_failsafeNavActive;
 
 modeActivationCondition_t
     modeActivationConditions[MAX_MODE_ACTIVATION_CONDITION_COUNT];
 failsafeConfig_t s_failsafeConfig;
+
+extern void stubParamSet(const char *name, int32_t value);
+extern void stubParamReset(void);
+
+/* Strong override of the weak symbol nav.c uses for FS_ONLY landings. */
+bool failsafeNavigationActive(void)
+{
+    return s_failsafeNavActive;
+}
 
 bool gnssGetFix(gnssFix_t *out)
 {
@@ -38,6 +50,12 @@ bool gnssGetFix(gnssFix_t *out)
 
 uint16_t rxGetChannelValue(uint8_t channel)
 {
+    if (channel == 0U) {
+        return s_rollUs;
+    }
+    if (channel == 1U) {
+        return s_pitchUs;
+    }
     return channel == 3U ? s_yawUs : 1500U;
 }
 
@@ -100,6 +118,22 @@ static void setPositionCm(int32_t northCm, int32_t eastCm, int32_t speedCms,
     positionUpdate(&s_fix);
 }
 
+static void setPositionCmAlt(int32_t northCm, int32_t eastCm, int32_t altCm,
+                             int32_t speedCms, int32_t courseCdeg)
+{
+    gnssFix_t origin;
+
+    makeFix(&origin, 0, 0, 0, 0, TEST_ORIGIN_TS_MS, true);
+    fakeClockReset(TEST_ORIGIN_TS_MS);
+    positionUpdate(&origin);
+
+    makeFix(&s_fix, cmToE7(northCm), cmToE7(eastCm), speedCms, courseCdeg,
+            TEST_FIX_TS_MS, true);
+    s_fix.altMm = altCm * 10;
+    fakeClockAdvanceMs(TEST_FIX_TS_MS - TEST_ORIGIN_TS_MS);
+    positionUpdate(&s_fix);
+}
+
 void setUp(void)
 {
     uint8_t index;
@@ -114,6 +148,10 @@ void setUp(void)
         modeActivationConditions[index].range.endStep = 0U;
     }
     s_yawUs = 1500U;
+    s_rollUs = 1500U;
+    s_pitchUs = 1500U;
+    s_failsafeNavActive = false;
+    stubParamReset();
     positionInit(NULL);
     navInit();
     waypointInit();
@@ -274,6 +312,8 @@ static void test_rth_entry_and_arrival(void)
     TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
     makeAttitude(&att, 0, true);
 
+    stubParamSet("nav_rth_climb_first", 0);
+    stubParamSet("nav_rth_allow_landing", 0);
     setPositionCm(0, 3000, 0, 0);
     TEST_ASSERT_TRUE(navSetMode(NAV_RTH));
     navUpdate(&s_fix, &att, NULL, &out);
@@ -285,6 +325,303 @@ static void test_rth_entry_and_arrival(void)
     navUpdate(&s_fix, &att, NULL, &out);
     TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
     TEST_ASSERT_TRUE(out.valid);
+}
+
+static void enterRthAt(int32_t northCm, int32_t eastCm, int32_t altCm,
+                       navRthPhase_t *phase, int32_t *target)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+
+    makeAttitude(&att, 0, true);
+    setPositionCmAlt(northCm, eastCm, altCm, 0, 0);
+    TEST_ASSERT_TRUE(navSetMode(NAV_RTH));
+    navUpdate(&s_fix, &att, NULL, &out);
+    if (phase != NULL) {
+        *phase = navRthGetPhase();
+    }
+    if (target != NULL) {
+        TEST_ASSERT_TRUE(navRthGetAltitudeTarget(target));
+    }
+}
+
+static void moveTo(int32_t northCm, int32_t eastCm, int32_t altCm)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+
+    makeAttitude(&att, 0, true);
+    setPositionCmAlt(northCm, eastCm, altCm, 0, 0);
+    navUpdate(&s_fix, &att, NULL, &out);
+}
+
+static void configureRth(int32_t mode, int32_t altitudeCm, int32_t climbFirst,
+                         int32_t stageMode, int32_t stageAltitudeCm,
+                         int32_t allowLanding, int32_t homeAltitudeCm)
+{
+    stubParamSet("nav_rth_alt_mode", mode);
+    stubParamSet("nav_rth_altitude", altitudeCm);
+    stubParamSet("nav_rth_climb_first", climbFirst);
+    stubParamSet("nav_rth_climb_first_stage_mode", stageMode);
+    stubParamSet("nav_rth_climb_first_stage_altitude", stageAltitudeCm);
+    stubParamSet("nav_rth_allow_landing", allowLanding);
+    stubParamSet("nav_rth_home_altitude", homeAltitudeCm);
+}
+
+static void test_rth_at_least_keeps_current_above_target(void)
+{
+    navRthPhase_t phase;
+    int32_t target = 0;
+
+    configureRth(4, 1000, 1, 0, 0, 1, 0);
+    enterRthAt(3000, 0, 1500, &phase, &target);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_HEAD_HOME, phase);
+    TEST_ASSERT_EQUAL_INT32(1500, target);
+}
+
+static void test_rth_fixed_uses_home_plus_altitude(void)
+{
+    navRthPhase_t phase;
+    int32_t target = 0;
+
+    configureRth(2, 1000, 1, 0, 0, 1, 0);
+    enterRthAt(3000, 0, 1500, &phase, &target);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_HEAD_HOME, phase);
+    TEST_ASSERT_EQUAL_INT32(1000, target);
+}
+
+static void test_rth_current_mode_holds_current_altitude(void)
+{
+    navRthPhase_t phase;
+    int32_t target = 0;
+
+    configureRth(0, 1000, 1, 0, 0, 1, 0);
+    enterRthAt(3000, 0, 1500, &phase, &target);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_HEAD_HOME, phase);
+    TEST_ASSERT_EQUAL_INT32(1500, target);
+}
+
+static void test_rth_extra_mode_adds_altitude_to_current(void)
+{
+    navRthPhase_t phase;
+    int32_t target = 0;
+
+    configureRth(1, 1000, 1, 0, 0, 1, 0);
+    enterRthAt(3000, 0, 500, &phase, &target);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_CLIMB, phase);
+    TEST_ASSERT_EQUAL_INT32(1500, target);
+}
+
+static void test_rth_max_mode_tracks_the_high_water_altitude(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    navRthPhase_t phase;
+    int32_t target = 0;
+
+    configureRth(3, 1000, 1, 0, 0, 1, 0);
+    makeAttitude(&att, 0, true);
+    setPositionCmAlt(3000, 0, 2000, 0, 0);
+    navUpdate(&s_fix, &att, NULL, &out);
+
+    enterRthAt(3000, 0, 500, &phase, &target);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_CLIMB, phase);
+    TEST_ASSERT_EQUAL_INT32(2000, target);
+}
+
+static void test_rth_climb_first_on_climbs_before_head_home(void)
+{
+    navRthPhase_t phase;
+    int32_t target = 0;
+
+    configureRth(4, 1000, 1, 0, 0, 1, 0);
+    enterRthAt(3000, 0, 200, &phase, &target);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_CLIMB, phase);
+    TEST_ASSERT_EQUAL_INT32(1000, target);
+
+    moveTo(3000, 0, 1000);
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_HEAD_HOME, navRthGetPhase());
+    TEST_ASSERT_TRUE(navRthGetAltitudeTarget(&target));
+    TEST_ASSERT_EQUAL_INT32(1000, target);
+}
+
+static void test_rth_climb_first_off_heads_home_immediately(void)
+{
+    navRthPhase_t phase;
+    int32_t target = 0;
+
+    configureRth(4, 1000, 0, 0, 0, 1, 0);
+    enterRthAt(3000, 0, 200, &phase, &target);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_HEAD_HOME, phase);
+    TEST_ASSERT_EQUAL_INT32(1000, target);
+}
+
+static void test_rth_climb_stage_at_least_transitions_on_home_altitude(void)
+{
+    navRthPhase_t phase;
+    int32_t target = 0;
+
+    configureRth(4, 1000, 1, 0, 300, 1, 0);
+    enterRthAt(3000, 0, 500, &phase, &target);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_HEAD_HOME, phase);
+    TEST_ASSERT_EQUAL_INT32(1000, target);
+}
+
+static void test_rth_climb_stage_extra_adds_current_altitude(void)
+{
+    navRthPhase_t phase;
+    int32_t target = 0;
+
+    configureRth(4, 1000, 1, 1, 300, 1, 0);
+    enterRthAt(3000, 0, 500, &phase, &target);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_CLIMB, phase);
+    TEST_ASSERT_EQUAL_INT32(1000, target);
+}
+
+static void test_rth_home_altitude_applies_after_arrival(void)
+{
+    int32_t target = 0;
+
+    configureRth(4, 1000, 1, 0, 0, 0, 1200);
+    enterRthAt(3000, 0, 500, NULL, NULL);
+    moveTo(0, 0, 1000);
+
+    TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_LOITER, navRthGetPhase());
+    TEST_ASSERT_TRUE(navRthGetAltitudeTarget(&target));
+    TEST_ASSERT_EQUAL_INT32(1200, target);
+}
+
+static void test_rth_home_altitude_zero_keeps_final_enroute_altitude(void)
+{
+    int32_t target = 0;
+
+    configureRth(4, 1000, 1, 0, 0, 0, 0);
+    enterRthAt(3000, 0, 500, NULL, NULL);
+    moveTo(0, 0, 1000);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_LOITER, navRthGetPhase());
+    TEST_ASSERT_TRUE(navRthGetAltitudeTarget(&target));
+    TEST_ASSERT_EQUAL_INT32(1000, target);
+}
+
+static void test_rth_landing_always_enters_landing_phase(void)
+{
+    int32_t target = 0;
+
+    configureRth(4, 1000, 1, 0, 0, 1, 0);
+    enterRthAt(3000, 0, 1000, NULL, NULL);
+    moveTo(0, 0, 1000);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH, navGetMode());
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_LANDING, navRthGetPhase());
+    TEST_ASSERT_TRUE(navEmergencyLandingActive());
+    TEST_ASSERT_TRUE(navRthGetAltitudeTarget(&target));
+    TEST_ASSERT_EQUAL_INT32(0, target);
+}
+
+static void test_rth_landing_never_keeps_home_loiter(void)
+{
+    int32_t target = 0;
+
+    configureRth(4, 1000, 1, 0, 0, 0, 0);
+    enterRthAt(3000, 0, 1000, NULL, NULL);
+    moveTo(0, 0, 1000);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_LOITER, navRthGetPhase());
+    TEST_ASSERT_TRUE(navRthGetAltitudeTarget(&target));
+    TEST_ASSERT_EQUAL_INT32(1000, target);
+}
+
+static void test_rth_landing_fs_only_waits_without_failsafe(void)
+{
+    configureRth(4, 1000, 1, 0, 0, 2, 0);
+    enterRthAt(3000, 0, 1000, NULL, NULL);
+    moveTo(0, 0, 1000);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_LOITER, navRthGetPhase());
+}
+
+static void test_rth_landing_fs_only_lands_during_failsafe(void)
+{
+    configureRth(4, 1000, 1, 0, 0, 2, 0);
+    s_failsafeNavActive = true;
+    enterRthAt(3000, 0, 1000, NULL, NULL);
+    moveTo(0, 0, 1000);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_LANDING, navRthGetPhase());
+}
+
+static void test_rth_linear_descent_interpolates_to_home_altitude(void)
+{
+    int32_t target = 0;
+
+    configureRth(4, 1000, 1, 0, 0, 0, 200);
+    stubParamSet("nav_rth_use_linear_descent", 1);
+    stubParamSet("nav_rth_linear_descent_start_distance", 0);
+    enterRthAt(3000, 0, 500, NULL, NULL);
+    moveTo(1800, 0, 1000);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_HEAD_HOME, navRthGetPhase());
+    TEST_ASSERT_TRUE(navRthGetAltitudeTarget(&target));
+    TEST_ASSERT_EQUAL_INT32(680, target);
+}
+
+static void test_rth_pitch_override_resets_target_to_current(void)
+{
+    navRthPhase_t phase;
+    int32_t target = 0;
+
+    configureRth(4, 1000, 1, 0, 0, 1, 0);
+    stubParamSet("nav_rth_alt_control_override", 1);
+    enterRthAt(3000, 0, 500, &phase, &target);
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_CLIMB, phase);
+    TEST_ASSERT_EQUAL_INT32(1000, target);
+
+    s_pitchUs = 2000U;
+    {
+        attitudeSnapshot_t att;
+        controlSetpoint_t out;
+
+        moveTo(3000, 0, 500); /* start the 1 s hold */
+        fakeClockAdvanceMs(1000U);
+        makeAttitude(&att, 0, true);
+        navUpdate(&s_fix, &att, NULL, &out);
+    }
+    TEST_ASSERT_TRUE(navRthGetAltitudeTarget(&target));
+    TEST_ASSERT_EQUAL_INT32(500, target);
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_HEAD_HOME, navRthGetPhase());
+}
+
+static void test_rth_roll_override_cancels_climb_first(void)
+{
+    navRthPhase_t phase;
+
+    configureRth(4, 1000, 1, 0, 0, 1, 0);
+    stubParamSet("nav_rth_alt_control_override", 1);
+    enterRthAt(3000, 0, 500, &phase, NULL);
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_CLIMB, phase);
+
+    s_rollUs = 2000U;
+    {
+        attitudeSnapshot_t att;
+        controlSetpoint_t out;
+
+        moveTo(3000, 0, 500); /* start the 1 s hold */
+        fakeClockAdvanceMs(1000U);
+        makeAttitude(&att, 0, true);
+        navUpdate(&s_fix, &att, NULL, &out);
+    }
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_HEAD_HOME, navRthGetPhase());
 }
 
 static void test_invalid_fix_holds_state_and_invalidates_output(void)
@@ -519,6 +856,24 @@ int main(void)
     RUN_TEST(test_cross_track_sign);
     RUN_TEST(test_turn_limit_and_throttle_clamp);
     RUN_TEST(test_rth_entry_and_arrival);
+    RUN_TEST(test_rth_at_least_keeps_current_above_target);
+    RUN_TEST(test_rth_fixed_uses_home_plus_altitude);
+    RUN_TEST(test_rth_current_mode_holds_current_altitude);
+    RUN_TEST(test_rth_extra_mode_adds_altitude_to_current);
+    RUN_TEST(test_rth_max_mode_tracks_the_high_water_altitude);
+    RUN_TEST(test_rth_climb_first_on_climbs_before_head_home);
+    RUN_TEST(test_rth_climb_first_off_heads_home_immediately);
+    RUN_TEST(test_rth_climb_stage_at_least_transitions_on_home_altitude);
+    RUN_TEST(test_rth_climb_stage_extra_adds_current_altitude);
+    RUN_TEST(test_rth_home_altitude_applies_after_arrival);
+    RUN_TEST(test_rth_home_altitude_zero_keeps_final_enroute_altitude);
+    RUN_TEST(test_rth_landing_always_enters_landing_phase);
+    RUN_TEST(test_rth_landing_never_keeps_home_loiter);
+    RUN_TEST(test_rth_landing_fs_only_waits_without_failsafe);
+    RUN_TEST(test_rth_landing_fs_only_lands_during_failsafe);
+    RUN_TEST(test_rth_linear_descent_interpolates_to_home_altitude);
+    RUN_TEST(test_rth_pitch_override_resets_target_to_current);
+    RUN_TEST(test_rth_roll_override_cancels_climb_first);
     RUN_TEST(test_invalid_fix_holds_state_and_invalidates_output);
     RUN_TEST(test_invalid_attitude_invalidates_output);
     RUN_TEST(test_gnss_loss_timeout_and_recovery);

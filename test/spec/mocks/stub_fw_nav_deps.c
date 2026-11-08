@@ -4,14 +4,57 @@
 #include "config/pg.h"
 #include "control/pid.h"
 
+#include <string.h>
+
 pidProfile_t pidProfiles[MAX_PID_PROFILE_COUNT] = {
     { .bank_fw = { .pid = { [PID_POS_XY] = { 4915, 327, 524, 0 } } } },
 };
 systemConfig_t systemConfig;
 
+#define STUB_PARAM_MAX 16
+
+typedef struct {
+    const char *name;
+    int32_t value;
+} stubParam_t;
+
+static stubParam_t s_params[STUB_PARAM_MAX];
+static int s_paramCount;
+
+void stubParamReset(void)
+{
+    s_paramCount = 0;
+}
+
+void stubParamSet(const char *name, int32_t value)
+{
+    int index;
+
+    for (index = 0; index < s_paramCount; index++) {
+        if (strcmp(s_params[index].name, name) == 0) {
+            s_params[index].value = value;
+            return;
+        }
+    }
+    if (s_paramCount < STUB_PARAM_MAX) {
+        s_params[s_paramCount].name = name;
+        s_params[s_paramCount].value = value;
+        s_paramCount++;
+    }
+}
+
 bool paramGet(const char *name, int32_t *out)
 {
-    (void)name;
-    (void)out;
+    int index;
+
+    if (name == NULL || out == NULL) {
+        return false;
+    }
+    for (index = 0; index < s_paramCount; index++) {
+        if (strcmp(s_params[index].name, name) == 0) {
+            *out = s_params[index].value;
+            return true;
+        }
+    }
     return false;
 }

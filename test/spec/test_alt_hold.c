@@ -203,7 +203,7 @@ static void test_target_change_resets_integrator(void)
     (void)feed(&a, 0, 1100U);
     TEST_ASSERT_TRUE(a.integralCmMs != 0);
 
-    a.targetAltCm = 500;
+    altitudeSetTarget(&a, 500);
     (void)feed(&a, 0, 1200U);
 
     TEST_ASSERT_EQUAL_INT64(0, a.integralCmMs);

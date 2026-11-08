@@ -53,6 +53,9 @@ typedef struct {
 
 void altitudeInit(altitudeHold_t *a, int32_t targetAltCm);
 void altitudeSetHome(altitudeHold_t *a, int32_t homeAltCm);
+/* Select a new hold target (cm above home).  The next update resets the
+ * integrator, matching iNav's target-change behavior. */
+void altitudeSetTarget(altitudeHold_t *a, int32_t targetAltCm);
 void altitudeUpdate(altitudeHold_t *a, const baroSample_t *baro,
                     q16_t *throttleOut);
 

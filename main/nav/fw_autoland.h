@@ -28,12 +28,20 @@
 #include "fixed.h"
 #include "nav/position.h"
 
-/* navigation/navigation.h:74: MAX_FW_LAND_APPOACH_SETTINGS = MAX_SAFE_HOMES + 9. */
-#define FW_AUTOLAND_APPROACH_COUNT 9U
+/*
+ * navigation/navigation.h:74: MAX_FW_LAND_APPOACH_SETTINGS = MAX_SAFE_HOMES + 9.
+ * iNav 8.0 builds with USE_SAFE_HOME (target/common.h:160), so MAX_SAFE_HOMES
+ * is 8 and the array has 17 slots: 0..7 for safehome approaches, 8..16 for
+ * mission approaches.  The Configurator's FwApproachCollection uses the same
+ * 17 entries (js/fwApproachCollection.js), and its load chain requests index
+ * 0..16 before MSP_WP.  Keep the full iNav width even though this firmware has
+ * no safehome store (see the MSP handler).
+ */
+#define FW_AUTOLAND_APPROACH_COUNT 17U
 
 /*
- * navigation.c:1734-1738: with MAX_SAFE_HOMES == 0 the first mission's
- * approach configuration is the ninth slot (base 8 + mission 0).
+ * navigation.c:1734-1738: the first mission's approach configuration starts
+ * after the safehome slots (base 8 + mission 0).
  */
 #define FW_AUTOLAND_MISSION_APPROACH_BASE 8U
 
