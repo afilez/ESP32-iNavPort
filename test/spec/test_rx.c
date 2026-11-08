@@ -8,6 +8,7 @@
 
 #include "unity.h"
 
+#include "config/pg.h"
 #include "config/port_config.h"
 #include "fake_uart.h"
 #include "mock_serial_platform.h"
@@ -44,6 +45,30 @@ bool paramGet(const char *name, int32_t *value)
         return true;
     }
     return false;
+}
+
+/*
+ * The firmware always provides rxInputConfigGet(); the narrow host fixture
+ * did not, so the rxrange path ran only on the board.  Standing it up here
+ * with the same defaults exercises applyRxRange() under the validity tests.
+ */
+static rxInputConfig_t s_rxInput;
+
+const rxInputConfig_t *rxInputConfigGet(void)
+{
+    return &s_rxInput;
+}
+
+static void resetRxInputConfig(void)
+{
+    memset(&s_rxInput, 0, sizeof(s_rxInput));
+    for (uint8_t i = 0; i < RX_MAP_COUNT; i++) {
+        s_rxInput.channelMap[i] = (uint8_t)(i + 1u);
+    }
+    for (uint8_t i = 0; i < RX_RANGE_CHANNEL_COUNT; i++) {
+        s_rxInput.rxrangeMin[i] = 1000u;
+        s_rxInput.rxrangeMax[i] = 2000u;
+    }
 }
 
 static void makePortConfig(portConfig_t *cfg, portProvider_t provider,
@@ -135,6 +160,7 @@ void setUp(void)
 {
     fakeUartReset();
     mockSerialPlatformReset();
+    resetRxInputConfig();
     serialInit();
     fakeClockSetMs(0);
     s_paramReceiverType = RX_TYPE_SERIAL;
@@ -562,10 +588,236 @@ void test_failsafe_channel_default_window_keeps_backup_eligible(void)
 static void test_mincheck_defaults_to_rx_min_usec_and_follows_updates(void)
 {
     TEST_ASSERT_EQUAL_UINT16(885, rxConfigMincheck());
+    TEST_ASSERT_EQUAL_UINT16(2115, rxConfigMaxUs());
     rxConfigSetMincheck(950);
+    rxConfigSetMaxUs(2050);
     TEST_ASSERT_EQUAL_UINT16(950, rxConfigMincheck());
+    TEST_ASSERT_EQUAL_UINT16(2050, rxConfigMaxUs());
     TEST_ASSERT_TRUE(rxApplyConfig(NULL));
     TEST_ASSERT_EQUAL_UINT16(885, rxConfigMincheck());
+    TEST_ASSERT_EQUAL_UINT16(2115, rxConfigMaxUs());
+}
+
+/*
+ * A pulse below rx_min_usec is not a usable flight pulse.  iNav holds the
+ * last good value for MAX_INVALID_RX_PULSE_TIME (300 ms, rx.c:237-240,715-725)
+ * and only then marks the receiver invalid.  A later valid pulse recovers.
+ * This uses the low bound only, so it exercises the generic receiver path and
+ * not a protocol-specific rule.
+ */
+void test_invalid_low_flight_pulse_is_held_then_expires_and_recovers(void)
+{
+    uint16_t raw[TEST_CHANNEL_COUNT];
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+    int length;
+
+    selectProvider(PORT_PROVIDER_CRSF, 0u);
+    rxConfigSetMincheck(1200);
+
+    fillRaw(raw, 991u); /* 1500 us */
+    fakeClockSetMs(0u);
+    length = buildCrsfChannelFrame(raw, frame);
+    TEST_ASSERT_GREATER_THAN_INT(0, length);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1500u, rxGetChannelValue(0u));
+
+    /* ch0 falls to 1000 us, below the 1200 us bound; the last good pulse is
+     * held and the receiver stays valid inside the 300 ms window. */
+    fillRaw(raw, 991u);
+    raw[0] = 172u; /* 1000 us */
+    fakeClockSetMs(100u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1500u, rxGetChannelValue(0u));
+
+    fillRaw(raw, 991u);
+    raw[0] = 172u;
+    fakeClockSetMs(250u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1500u, rxGetChannelValue(0u));
+
+    /* Past the last valid pulse at t=0 plus 300 ms. */
+    fillRaw(raw, 991u);
+    raw[0] = 172u;
+    fakeClockSetMs(301u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_FALSE(rxGetChannels()->valid);
+    TEST_ASSERT_FALSE(rxGetRuntimeState()->valid);
+
+    /* Recovery: one valid frame restores the flight channels. */
+    fillRaw(raw, 991u);
+    raw[0] = 664u; /* 1300 us */
+    fakeClockSetMs(302u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1300u, rxGetChannelValue(0u));
+}
+
+/*
+ * The upper bound is a configured limit like the lower one: a pulse above
+ * rx_max_usec is held, then invalidates the flight channels after 300 ms.
+ */
+void test_invalid_high_flight_pulse_is_held_then_expires(void)
+{
+    uint16_t raw[TEST_CHANNEL_COUNT];
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+    int length;
+
+    selectProvider(PORT_PROVIDER_CRSF, 0u);
+    rxConfigSetMaxUs(1800);
+
+    fillRaw(raw, 991u); /* 1500 us */
+    fakeClockSetMs(0u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+
+    fillRaw(raw, 991u);
+    raw[2] = 1811u; /* 2000 us, above the 1800 us bound */
+    fakeClockSetMs(100u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1500u, rxGetChannelValue(2u));
+
+    fakeClockSetMs(301u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_FALSE(rxGetChannels()->valid);
+}
+
+/*
+ * Auxiliary channels hold their last good value as well, but an invalid or
+ * expired auxiliary pulse must never invalidate the four flight channels.
+ */
+void test_invalid_aux_pulse_does_not_invalidate_flight_channels(void)
+{
+    uint16_t raw[TEST_CHANNEL_COUNT];
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+    int length;
+
+    selectProvider(PORT_PROVIDER_CRSF, 0u);
+    rxConfigSetMincheck(1200);
+
+    fillRaw(raw, 991u); /* 1500 us on AETR and aux */
+    fakeClockSetMs(0u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1500u, rxGetChannelValue(4u));
+
+    /* Flight channel still updates; the invalid aux pulse is held. */
+    fillRaw(raw, 991u);
+    raw[0] = 664u;  /* 1300 us, valid */
+    raw[4] = 172u;  /* 1000 us, below the aux validity bound */
+    fakeClockSetMs(100u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1300u, rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT16(1500u, rxGetChannelValue(4u));
+
+    /* Past the aux pulse's own 300 ms expiry it is still not a flight
+     * channel, so the receiver stays valid. */
+    fillRaw(raw, 991u);
+    raw[4] = 172u;
+    fakeClockSetMs(350u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1500u, rxGetChannelValue(4u));
+}
+
+/*
+ * CRSF wire 0/2047 expand to 828/2236 us, outside the default pulse window.
+ * The provider must not saturate them to 1000/2000, so the flight channel
+ * holds, then expires after 300 ms, then recovers.
+ */
+void test_crsf_out_of_range_flight_pulse_is_held_then_expires(void)
+{
+    uint16_t raw[TEST_CHANNEL_COUNT];
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+    int length;
+
+    selectProvider(PORT_PROVIDER_CRSF, 0u);
+
+    fillRaw(raw, 991u);
+    fakeClockSetMs(0u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1500u, rxGetChannelValue(0u));
+
+    fillRaw(raw, 991u);
+    raw[0] = 2047u;
+    raw[1] = 0u;
+    fakeClockSetMs(100u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1500u, rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT16(1500u, rxGetChannelValue(1u));
+
+    fakeClockSetMs(250u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+
+    fakeClockSetMs(301u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_FALSE(rxGetChannels()->valid);
+
+    fillRaw(raw, 991u);
+    fakeClockSetMs(302u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1500u, rxGetChannelValue(0u));
+}
+
+void test_valid_flight_pulses_stay_valid_at_default_bounds(void)
+{
+    uint16_t raw[TEST_CHANNEL_COUNT];
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+    int length;
+
+    selectProvider(PORT_PROVIDER_CRSF, 0u);
+
+    fillRaw(raw, 991u);
+    raw[0] = 172u;  /* 1000 us, above the 885 us minimum */
+    raw[1] = 1811u; /* 2000 us, below the 2115 us maximum */
+    fakeClockSetMs(0u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1000u, rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT16(2000u, rxGetChannelValue(1u));
+    TEST_ASSERT_EQUAL_UINT16(1500u, rxGetChannelValue(2u));
 }
 
 void test_crsf_instances_do_not_share_parser_state(void)
@@ -643,6 +895,11 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_all_providers_are_accepted_on_both_business_ports);
     RUN_TEST(test_mincheck_defaults_to_rx_min_usec_and_follows_updates);
+    RUN_TEST(test_valid_flight_pulses_stay_valid_at_default_bounds);
+    RUN_TEST(test_invalid_low_flight_pulse_is_held_then_expires_and_recovers);
+    RUN_TEST(test_invalid_high_flight_pulse_is_held_then_expires);
+    RUN_TEST(test_invalid_aux_pulse_does_not_invalidate_flight_channels);
+    RUN_TEST(test_crsf_out_of_range_flight_pulse_is_held_then_expires);
     RUN_TEST(test_receiver_type_none_keeps_the_serial_backend_idle);
     RUN_TEST(test_invalid_provider_is_rejected);
     RUN_TEST(test_lp_uart_port_is_accepted_as_serial_rx);

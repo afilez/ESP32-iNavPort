@@ -144,7 +144,7 @@ void tearDown(void)
 {
 }
 
-void test_frame_yields_clamped_microseconds(void)
+void test_frame_passes_microseconds_through(void)
 {
     uint16_t raw[16];
     uint8_t frame[IBUS_FRAME_LEN];
@@ -152,10 +152,10 @@ void test_frame_yields_clamped_microseconds(void)
     for (int i = 0; i < 16; i++) {
         raw[i] = 1000u;
     }
-    raw[0] = 900u;
+    raw[0] = 1000u;
     raw[1] = 1100u;
     raw[2] = 2000u;
-    raw[3] = 2500u;
+    raw[3] = 1900u;
     raw[14] = 1057u;
     raw[15] = 1100u;
 
@@ -172,11 +172,74 @@ void test_frame_yields_clamped_microseconds(void)
     TEST_ASSERT_EQUAL_UINT16(1000, channels->us[0]);
     TEST_ASSERT_EQUAL_UINT16(1100, channels->us[1]);
     TEST_ASSERT_EQUAL_UINT16(2000, channels->us[2]);
-    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[3]);
+    TEST_ASSERT_EQUAL_UINT16(1900, channels->us[3]);
     TEST_ASSERT_EQUAL_UINT16(1057, channels->us[14]);
     TEST_ASSERT_EQUAL_UINT16(1100, channels->us[15]);
     TEST_ASSERT_EQUAL_UINT16(1000, rxGetChannelValue(0u));
-    TEST_ASSERT_EQUAL_UINT16(2000, rxGetChannelValue(3u));
+    TEST_ASSERT_EQUAL_UINT16(1900, rxGetChannelValue(3u));
+}
+
+/*
+ * The iBUS wire value is microseconds and must reach the generic validity
+ * layer unclamped: 0 us and 2200 us are receiver-failsafe values, not valid
+ * 1000/2000 us pulses.  They hold the last good value, invalidate the AETR
+ * channels after 300 ms, and recover on the next in-range frame.
+ */
+void test_out_of_range_flight_pulse_is_held_then_expires_and_recovers(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[IBUS_FRAME_LEN];
+    const rcChannels_t *channels;
+
+    for (int i = 0; i < 16; i++) {
+        raw[i] = 1500u;
+    }
+    raw[0] = 1000u;
+    raw[1] = 1500u;
+
+    fakeClockSetMs(0);
+    (void)buildFrame(raw, frame);
+    mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
+    rxProcess();
+    channels = rxGetChannels();
+    TEST_ASSERT_TRUE(channels->valid);
+    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[1]);
+
+    raw[0] = 2200u;
+    raw[1] = 0u;
+    fakeClockSetMs(100);
+    (void)buildFrame(raw, frame);
+    mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
+    rxProcess();
+    channels = rxGetChannels();
+    TEST_ASSERT_TRUE(channels->valid);
+    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[1]);
+
+    fakeClockSetMs(250);
+    (void)buildFrame(raw, frame);
+    mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+
+    fakeClockSetMs(301);
+    (void)buildFrame(raw, frame);
+    mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
+    rxProcess();
+    TEST_ASSERT_FALSE(rxGetChannels()->valid);
+    TEST_ASSERT_FALSE(rxGetRuntimeState()->valid);
+
+    raw[0] = 1000u;
+    raw[1] = 1500u;
+    fakeClockSetMs(302);
+    (void)buildFrame(raw, frame);
+    mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
+    rxProcess();
+    channels = rxGetChannels();
+    TEST_ASSERT_TRUE(channels->valid);
+    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[1]);
 }
 
 void test_fragmented_frame_is_reassembled(void)
@@ -352,7 +415,8 @@ void test_discovery_echo_is_returned(void)
 int main(void)
 {
     UNITY_BEGIN();
-    RUN_TEST(test_frame_yields_clamped_microseconds);
+    RUN_TEST(test_frame_passes_microseconds_through);
+    RUN_TEST(test_out_of_range_flight_pulse_is_held_then_expires_and_recovers);
     RUN_TEST(test_fragmented_frame_is_reassembled);
     RUN_TEST(test_checksum_error_keeps_previous_frame);
     RUN_TEST(test_initial_state_is_invalid_with_sixteen_channels);

@@ -35,17 +35,6 @@ static rx_ibus_data_t *dataFor(const rxRuntimeConfig_t *runtime)
     return &s_data[instance];
 }
 
-static uint16_t clampToUs(uint16_t raw)
-{
-    if (raw < RC_CHANNEL_MIN_US) {
-        return RC_CHANNEL_MIN_US;
-    }
-    if (raw > RC_CHANNEL_MAX_US) {
-        return RC_CHANNEL_MAX_US;
-    }
-    return raw;
-}
-
 static bool ibusProcess(const rxRuntimeConfig_t *runtime)
 {
     rx_ibus_data_t *data = (rx_ibus_data_t *)runtime->frameData;
@@ -70,7 +59,7 @@ static uint16_t ibusReadRawRC(const rxRuntimeConfig_t *runtime, uint8_t chan)
     if (slave == NULL || chan >= IBUS_SLAVE_CHANNEL_COUNT) {
         return RC_CHANNEL_MIN_US;
     }
-    return clampToUs(slave->raw[chan]);
+    return slave->raw[chan];
 }
 
 static uint8_t ibusFrameStatus(rxRuntimeConfig_t *runtime)

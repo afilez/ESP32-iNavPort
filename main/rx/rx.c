@@ -67,8 +67,16 @@ static int32_t readRx2Param(const char *name, int32_t fallback)
 #define RX_ANTI_FLAP_MS           200u
 #define RX_FAILSAFE_WINDOW_MIN_US 0u
 #define RX_FAILSAFE_WINDOW_MAX_US 0u
-/* settings.yaml:764 rx_min_usec default. */
+/* settings.yaml:764-775 rx_min_usec/rx_max_usec defaults. */
 #define RX_MIN_USEC_DEFAULT 885u
+#define RX_MAX_USEC_DEFAULT 2115u
+/* iNav MAX_INVALID_RX_PULSE_TIME (src/main/rx/rx.h:139). */
+#define RX_INVALID_PULSE_HOLD_MS 300u
+/* iNav PWM_PULSE_MIN/MAX (src/main/rx/rx.h:189-190): the widest pulse the
+ * receiver layer publishes.  Kept outside rx_min_usec/rx_max_usec so an
+ * out-of-range pulse stays detectable after rxrange calibration. */
+#define RX_PWM_PULSE_MIN_US 750u
+#define RX_PWM_PULSE_MAX_US 2250u
 
 typedef struct {
     bool     rxDataProcessingRequired;
@@ -79,6 +87,18 @@ typedef struct {
     uint32_t needRxSignalBefore;
     uint32_t lastUpdateMs;
 } multi_rx_data_t;
+
+/*
+ * iNav keeps the last good pulse and its expiry beside each published
+ * channel (rcChannels[].data / expiresAt) and only the first four channels
+ * may invalidate the receiver.  The public rcChannels_t stays untouched, so
+ * the per-instance history lives here.
+ */
+typedef struct {
+    uint16_t lastUs[RC_CHANNEL_COUNT];
+    uint32_t expiresAtMs[RC_CHANNEL_COUNT];
+    bool     have[RC_CHANNEL_COUNT];
+} rxPulseHistory_t;
 
 rxRuntimeConfig_t rxRuntimeConfig;
 #if RX_INSTANCE_MAX > 1
@@ -98,6 +118,7 @@ static uint32_t s_openBaud[RX_INSTANCE_MAX];
 static bool s_openInvert[RX_INSTANCE_MAX];
 
 static multi_rx_data_t s_rcData[RX_INSTANCE_MAX];
+static rxPulseHistory_t s_pulseHistory[RX_INSTANCE_MAX];
 static int8_t s_activeInstance = -1;
 static uint8_t s_lastActivateRx = 0xFFu;
 static uint32_t s_lastActivateMs;
@@ -225,6 +246,8 @@ static void fillInstanceConfig(rxConfig_t *out, const portConfig_t *cfg,
     out->failsafeMaxUs = RX_FAILSAFE_WINDOW_MAX_US;
     out->mincheck = (uint16_t)readRxParam("rx_min_usec",
                                           (int32_t)RX_MIN_USEC_DEFAULT);
+    out->maxUs = (uint16_t)readRxParam("rx_max_usec",
+                                       (int32_t)RX_MAX_USEC_DEFAULT);
 }
 
 static bool configFromPort(const portConfig_t *cfg, rxConfig_t *out,
@@ -292,6 +315,8 @@ static void compiledDefaults(rxConfig_t *out, uint8_t *outCount)
     out[0].failsafeMaxUs = RX_FAILSAFE_WINDOW_MAX_US;
     out[0].mincheck = (uint16_t)readRxParam("rx_min_usec",
                                             (int32_t)RX_MIN_USEC_DEFAULT);
+    out[0].maxUs = (uint16_t)readRxParam("rx_max_usec",
+                                         (int32_t)RX_MAX_USEC_DEFAULT);
     *outCount = 1u;
 }
 
@@ -355,20 +380,15 @@ static uint16_t applyRxRange(uint16_t us, uint16_t minUs, uint16_t maxUs)
     if (us == 0u || maxUs <= minUs) {
         return us;
     }
-    if (us < RC_CHANNEL_MIN_US) {
-        us = RC_CHANNEL_MIN_US;
-    } else if (us > RC_CHANNEL_MAX_US) {
-        us = RC_CHANNEL_MAX_US;
-    }
     scaled = ((int32_t)us - (int32_t)minUs) *
                  (RC_CHANNEL_MAX_US - RC_CHANNEL_MIN_US) /
                  ((int32_t)maxUs - (int32_t)minUs) +
              RC_CHANNEL_MIN_US;
-    if (scaled < RC_CHANNEL_MIN_US) {
-        return RC_CHANNEL_MIN_US;
+    if (scaled < (int32_t)RX_PWM_PULSE_MIN_US) {
+        return RX_PWM_PULSE_MIN_US;
     }
-    if (scaled > RC_CHANNEL_MAX_US) {
-        return RC_CHANNEL_MAX_US;
+    if (scaled > (int32_t)RX_PWM_PULSE_MAX_US) {
+        return RX_PWM_PULSE_MAX_US;
     }
     return (uint16_t)scaled;
 }
@@ -379,15 +399,14 @@ static uint16_t applyRxRange(uint16_t us, uint16_t minUs, uint16_t maxUs)
  * positions and the range calibrates the first sixteen positions; every
  * consumer reads the result through rxGetChannels().
  */
-static void publishAppChannels(const uint16_t *raw, uint8_t count, bool valid,
-                               uint32_t lastUpdateMs, uint8_t linkQuality)
+static void mapAndCalibrate(const uint16_t *raw, uint8_t count,
+                            uint16_t *mapped)
 {
     const rxInputConfig_t *cfg =
         rxInputConfigGet != NULL ? rxInputConfigGet() : NULL;
-    uint16_t mapped[RC_CHANNEL_COUNT];
     uint8_t i;
 
-    memset(mapped, 0, sizeof(mapped));
+    memset(mapped, 0, sizeof(uint16_t) * RC_CHANNEL_COUNT);
     for (i = 0; i < count; ++i) {
         mapped[i] = raw[i];
     }
@@ -405,15 +424,56 @@ static void publishAppChannels(const uint16_t *raw, uint8_t count, bool valid,
                                      cfg->rxrangeMax[i]);
         }
     }
+}
 
+static void writePublished(const uint16_t *mapped, uint8_t count, bool valid,
+                           uint32_t lastUpdateMs, uint8_t linkQuality)
+{
     memset(s_channels.us, 0, sizeof(s_channels.us));
-    for (i = 0; i < count; ++i) {
+    for (uint8_t i = 0; i < count; ++i) {
         s_channels.us[i] = mapped[i];
     }
     s_channels.count = count;
     s_channels.valid = valid;
     s_channels.lastUpdateMs = lastUpdateMs;
     s_channels.linkQuality = linkQuality;
+}
+
+static void publishAppChannels(const uint16_t *raw, uint8_t count, bool valid,
+                               uint32_t lastUpdateMs, uint8_t linkQuality)
+{
+    uint16_t mapped[RC_CHANNEL_COUNT];
+
+    mapAndCalibrate(raw, count, mapped);
+    writePublished(mapped, count, valid, lastUpdateMs, linkQuality);
+}
+
+static bool applyPulseValidity(uint8_t instance, uint16_t *channels,
+                               uint8_t count, uint32_t nowMs)
+{
+    rxPulseHistory_t *history = &s_pulseHistory[instance];
+    const rxConfig_t *cfg = &s_config[instance];
+    bool flightValid = true;
+
+    for (uint8_t channel = 0; channel < count; ++channel) {
+        if (channels[channel] >= cfg->mincheck &&
+            channels[channel] <= cfg->maxUs) {
+            history->lastUs[channel] = channels[channel];
+            history->expiresAtMs[channel] = nowMs + RX_INVALID_PULSE_HOLD_MS;
+            history->have[channel] = true;
+            continue;
+        }
+
+        channels[channel] = history->have[channel]
+                                ? history->lastUs[channel]
+                                : 0u;
+        if (channel < NON_AUX_CHANNEL_COUNT &&
+            (!history->have[channel] ||
+             nowMs > history->expiresAtMs[channel])) {
+            flightValid = false;
+        }
+    }
+    return flightValid;
 }
 
 static void publishInitial(uint8_t instance)
@@ -436,14 +496,14 @@ static void publishInitial(uint8_t instance)
     }
 }
 
-static void publishStaging(const uint16_t *staging, uint8_t count, bool valid,
-                           uint32_t lastUpdateMs, uint8_t instance)
+static void publishMapped(const uint16_t *mapped, uint8_t count, bool valid,
+                          uint32_t lastUpdateMs, uint8_t instance)
 {
     if (count > RC_CHANNEL_COUNT) {
         count = RC_CHANNEL_COUNT;
     }
-    publishAppChannels(staging, count, valid, lastUpdateMs,
-                       instanceLinkQuality(instance));
+    writePublished(mapped, count, valid, lastUpdateMs,
+                   instanceLinkQuality(instance));
 }
 
 static void publishInstance(uint8_t instance, bool valid, uint32_t lastUpdateMs)
@@ -458,7 +518,8 @@ static void publishInstance(uint8_t instance, bool valid, uint32_t lastUpdateMs)
     for (uint8_t channel = 0; channel < count; ++channel) {
         staging[channel] = runtime->rcReadRawFn(runtime, channel);
     }
-    publishStaging(staging, count, valid, lastUpdateMs, instance);
+    publishAppChannels(staging, count, valid, lastUpdateMs,
+                       instanceLinkQuality(instance));
 }
 
 static void syncState(void)
@@ -534,6 +595,7 @@ bool rxUpdateCheck(uint32_t nowMs)
 static void calculateChannels(uint32_t nowMs)
 {
     uint16_t staging[RC_CHANNEL_COUNT];
+    uint16_t mapped[RC_CHANNEL_COUNT];
     uint8_t hilCount;
     bool anyValid = false;
     int8_t failsafeData = -1;
@@ -572,6 +634,13 @@ static void calculateChannels(uint32_t nowMs)
         for (uint8_t channel = 0; channel < count; ++channel) {
             staging[channel] = runtime->rcReadRawFn(runtime, channel);
         }
+        mapAndCalibrate(staging, count, mapped);
+
+        if (!applyPulseValidity(instance, mapped, count, nowMs)) {
+            data->rxFlightChannelsValid = false;
+            failsafeData = (int8_t)instance;
+            continue;
+        }
 
         if (windowMatches(&s_config[instance], staging)) {
             data->rxFlightChannelsValid = false;
@@ -586,7 +655,7 @@ static void calculateChannels(uint32_t nowMs)
         s_lastActivateRx = instance;
         s_lastActivateMs = nowMs;
         s_activeInstance = (int8_t)instance;
-        publishStaging(staging, count, true, data->lastUpdateMs, instance);
+        publishMapped(mapped, count, true, data->lastUpdateMs, instance);
         anyValid = true;
         break;
     }
@@ -648,6 +717,21 @@ void rxConfigSetMincheck(uint16_t mincheck)
 {
     for (uint8_t instance = 0; instance < s_configCount; ++instance) {
         s_config[instance].mincheck = mincheck;
+    }
+}
+
+uint16_t rxConfigMaxUs(void)
+{
+    if (s_configured && s_configCount > 0u) {
+        return s_config[0].maxUs;
+    }
+    return (uint16_t)readRxParam("rx_max_usec", (int32_t)RX_MAX_USEC_DEFAULT);
+}
+
+void rxConfigSetMaxUs(uint16_t maxUs)
+{
+    for (uint8_t instance = 0; instance < s_configCount; ++instance) {
+        s_config[instance].maxUs = maxUs;
     }
 }
 
@@ -765,6 +849,7 @@ bool rxInit(void)
     }
 
     memset(s_rcData, 0, sizeof(s_rcData));
+    memset(s_pulseHistory, 0, sizeof(s_pulseHistory));
     s_lastActivateRx = 0xFFu;
     s_lastActivateMs = 0u;
     s_activeInstance = -1;
@@ -810,6 +895,22 @@ void rxProcess(void)
     (void)rxUpdateCheck(nowMs);
     calculateChannels(nowMs);
     syncState();
+}
+
+void rxServiceIbus(void)
+{
+    for (uint8_t instance = 0; instance < RX_INSTANCE_MAX; ++instance) {
+        rxRuntimeConfig_t *runtime;
+
+        if (instance >= s_configCount) {
+            break;
+        }
+        runtime = runtimeAt(instance);
+        if (s_opened[instance] && runtime->provider == RX_PROVIDER_IBUS &&
+            runtime->rcProcessFrameFn != NULL) {
+            (void)runtime->rcProcessFrameFn(runtime);
+        }
+    }
 }
 
 const rcChannels_t *rxGetChannels(void)

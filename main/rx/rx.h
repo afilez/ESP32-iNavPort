@@ -92,11 +92,22 @@ typedef struct {
     uint8_t      failsafeChannel;
     uint16_t     failsafeMinUs;
     uint16_t     failsafeMaxUs;
+    /* iNav rx_min_usec/rx_max_usec: the pulse window a flight channel must
+     * fall inside to count as a valid sample.  mincheck is the same
+     * rx_min_usec parameter; maxUs defaults to 2115. */
     uint16_t     mincheck;
+    uint16_t     maxUs;
 } rxConfig_t;
 
 typedef struct rxRuntimeConfig_s rxRuntimeConfig_t;
 
+/*
+ * Returns the receiver pulse in microseconds without saturating to the
+ * app-visible 1000..2000 range.  A provider may translate wire units, but an
+ * out-of-range wire value must stay outside [rx_min_usec, rx_max_usec] so the
+ * generic validity layer in rx.c can hold it and expire it; clamping here
+ * would turn a receiver failsafe pulse into a valid 1000/2000 us sample.
+ */
 typedef uint16_t (*rcReadRawDataFnPtr)(const rxRuntimeConfig_t *rxRuntimeConfig,
                                        uint8_t chan);
 typedef uint8_t (*rcFrameStatusFnPtr)(rxRuntimeConfig_t *rxRuntimeConfig);
@@ -161,11 +172,21 @@ bool rxApplyConfig(const portConfig_t *cfg);
 uint16_t rxConfigMincheck(void);
 void rxConfigSetMincheck(uint16_t mincheck);
 
+/* iNav rx_max_usec: upper end of the pulse window, default 2115 us. */
+uint16_t rxConfigMaxUs(void);
+void rxConfigSetMaxUs(uint16_t maxUs);
+
 /* (Re)initialise the configured instances; false when no receiver is usable. */
 bool rxInit(void);
 
 /* Poll every open instance, then select and publish the active one. */
 void rxProcess(void);
+
+/* Service the IBUS slave parser at the high-rate telemetry cadence without
+ * republishing channels.  iNav reschedules TASK_TELEMETRY to 500 us while IBUS
+ * telemetry is enabled (telemetry/ibus.c:296); the project scheduler caps at
+ * 1000 Hz, so this is the closest supported rate. */
+void rxServiceIbus(void);
 
 /* iNav serialRxInit(): provider switch that installs the runtime callbacks. */
 bool serialRxInit(const rxConfig_t *cfg, rxRuntimeConfig_t *runtime);

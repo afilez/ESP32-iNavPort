@@ -117,8 +117,8 @@ void test_frame_unpacks_eleven_bit_channels(void)
     raw[0] = 172u;
     raw[1] = 991u;
     raw[2] = 1811u;
-    raw[3] = 100u;
-    raw[4] = 2000u;
+    raw[3] = 172u;
+    raw[4] = 1811u;
 
     fakeClockSetMs(700);
     packChannels(raw, 0x00u, 0x00u, frame);
@@ -139,6 +139,61 @@ void test_frame_unpacks_eleven_bit_channels(void)
     TEST_ASSERT_EQUAL_UINT16(2000, channels->us[4]);
     TEST_ASSERT_EQUAL_UINT8(16, state->channelCount);
     TEST_ASSERT_TRUE(state->valid);
+}
+
+/*
+ * S.BUS wire values 0 and 2047 expand outside the default 885..2115 us pulse
+ * window.  They must not be saturated to 1000/2000 before validity runs, so
+ * the AETR channel holds, expires after 300 ms and recovers.
+ */
+void test_out_of_range_flight_pulse_is_held_then_expires_and_recovers(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[SBUS_FRAME_LEN];
+    const rcChannels_t *channels;
+
+    fillRaw(raw, 991u);
+    fakeClockSetMs(0);
+    packChannels(raw, 0x00u, 0x00u, frame);
+    fakeUartQueueRx(TEST_PORT, frame, SBUS_FRAME_LEN);
+    rxProcess();
+    channels = rxGetChannels();
+    TEST_ASSERT_TRUE(channels->valid);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[1]);
+
+    raw[0] = 2047u;
+    raw[1] = 0u;
+    fakeClockSetMs(100);
+    packChannels(raw, 0x00u, 0x00u, frame);
+    fakeUartQueueRx(TEST_PORT, frame, SBUS_FRAME_LEN);
+    rxProcess();
+    channels = rxGetChannels();
+    TEST_ASSERT_TRUE(channels->valid);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[1]);
+
+    fakeClockSetMs(250);
+    packChannels(raw, 0x00u, 0x00u, frame);
+    fakeUartQueueRx(TEST_PORT, frame, SBUS_FRAME_LEN);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+
+    fakeClockSetMs(301);
+    packChannels(raw, 0x00u, 0x00u, frame);
+    fakeUartQueueRx(TEST_PORT, frame, SBUS_FRAME_LEN);
+    rxProcess();
+    TEST_ASSERT_FALSE(rxGetChannels()->valid);
+    TEST_ASSERT_FALSE(rxGetRuntimeState()->valid);
+
+    fillRaw(raw, 991u);
+    fakeClockSetMs(302);
+    packChannels(raw, 0x00u, 0x00u, frame);
+    fakeUartQueueRx(TEST_PORT, frame, SBUS_FRAME_LEN);
+    rxProcess();
+    channels = rxGetChannels();
+    TEST_ASSERT_TRUE(channels->valid);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[0]);
 }
 
 void test_all_footer_values_are_accepted(void)
@@ -270,6 +325,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_frame_unpacks_eleven_bit_channels);
+    RUN_TEST(test_out_of_range_flight_pulse_is_held_then_expires_and_recovers);
     RUN_TEST(test_all_footer_values_are_accepted);
     RUN_TEST(test_failsafe_flag_marks_frame_invalid);
     RUN_TEST(test_frame_lost_flag_keeps_frame_valid);

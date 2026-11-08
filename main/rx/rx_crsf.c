@@ -47,11 +47,11 @@ static uint16_t rawToUs(uint16_t raw)
 {
     uint32_t scaled;
 
-    if (raw <= RX_CRSF_RAW_MIN) {
-        return RC_CHANNEL_MIN_US;
+    if (raw < RX_CRSF_RAW_MIN) {
+        return (uint16_t)(RC_CHANNEL_MIN_US - (RX_CRSF_RAW_MIN - raw));
     }
-    if (raw >= RX_CRSF_RAW_MAX) {
-        return RC_CHANNEL_MAX_US;
+    if (raw > RX_CRSF_RAW_MAX) {
+        return (uint16_t)(RC_CHANNEL_MAX_US + (raw - RX_CRSF_RAW_MAX));
     }
     scaled = (uint32_t)(raw - RX_CRSF_RAW_MIN) * RX_CRSF_US_SPAN;
     scaled = (scaled + RX_CRSF_RAW_SPAN / 2u) / RX_CRSF_RAW_SPAN;
