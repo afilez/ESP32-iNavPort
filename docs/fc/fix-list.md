@@ -189,7 +189,7 @@ Verification required: real GNSS hardware and real flight. (MSP airspeed hardwar
 - X-Plane 12 HIL: **>1 h continuous** on 2026-11-08; navigation health no
   longer falsely blocked; launch assist effective; RTH effective; attitude
   closed loop normal; no false HIL timeout or HIL interruption.
-- not committed;
+- committed as `12b4c04`;
 - board readback command used: `tools/msp_probe/msp_probe.py` against
   `/dev/ttyACM0`.
 
