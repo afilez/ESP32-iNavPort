@@ -62,7 +62,9 @@ bool halUartCreate(hal_uart_num_t num, const hal_uart_config_t *cfg) {
     if (uart_param_config(port, &idfCfg) != ESP_OK) return false;
     if (uart_set_pin(port, halToPin(cfg->pin_tx), halToPin(cfg->pin_rx),
                      halToPin(cfg->pin_rts), halToPin(cfg->pin_cts)) != ESP_OK) return false;
-    if (uart_driver_install(port, 0, 0, 0, NULL, 0) != ESP_OK) return false;
+    /* A 384-byte MSP2_INAV_SERVO_MIXER response must not be truncated at the
+     * 128-byte TX FIFO boundary.  Give every HP UART a TX/RX ring. */
+    if (uart_driver_install(port, 1024, 1024, 0, NULL, 0) != ESP_OK) return false;
 
     uint32_t invertMask = halInvertMask(cfg);
     if (invertMask != 0 && uart_set_line_inverse(port, invertMask) != ESP_OK) {

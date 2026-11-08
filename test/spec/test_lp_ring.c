@@ -93,7 +93,7 @@ static void test_wrap_around_preserves_payload_order(void)
     accepted = lpMspTxEnqueue(s_buf, LP_MSP_TX_RING_MASK,
                               LP_MSP_TX_RING_SIZE, &s_head, s_tail, second,
                               sizeof(second));
-    TEST_ASSERT_EQUAL_UINT32((uint32_t)(LP_MSP_TX_RING_SIZE - 10), accepted);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)sizeof(second), accepted);
 
     for (uint32_t i = 0; i < 10u + accepted; ++i) {
         TEST_ASSERT_EQUAL_HEX8(expected[90u + i],
@@ -103,7 +103,7 @@ static void test_wrap_around_preserves_payload_order(void)
 
 static void test_contiguous_chunk_stops_at_buffer_end(void)
 {
-    TEST_ASSERT_EQUAL_UINT32(28u,
+    TEST_ASSERT_EQUAL_UINT32(50u,
         lpMspRingContiguous(LP_MSP_TX_RING_MASK, LP_MSP_TX_RING_SIZE, 100u,
                             50u));
     TEST_ASSERT_EQUAL_UINT32(50u,

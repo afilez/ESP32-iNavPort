@@ -40,6 +40,7 @@
 #include "../protocol/msp/msp_protocol.h"
 #include "../protocol/msp/msp_sensor.h"
 #include "../protocol/msp/msp_serial.h"
+#include "uart/serial_port.h"
 
 /*
  * Some host targets compile this file without linking nav/waypoint.c, so the
@@ -131,6 +132,7 @@ static char s_line[LINE_MAX];
 static uint8_t s_lineLen;
 static consoleMode_t s_mode;
 static bool s_cliPending;
+static int s_uartCliIdentifier = SERIAL_PORT_NONE;
 static bool s_promptPending;
 static bool s_promptRedraw;
 static bool s_resetRequested;
@@ -229,6 +231,11 @@ static bool cmdI2cRead(int argc, char **argv);
 static void handleCliByte(uint8_t byte);
 
 static mspPort_t s_consoleMsp;
+/* MSP frames still arriving on the LP UART while CLI is active.  They are
+ * parsed only to find their end, then discarded: a binary payload may contain
+ * printable bytes that would otherwise be interpreted as CLI completion keys. */
+static mspPort_t s_cliMspDiscard;
+static bool s_cliMspDiscarding;
 
 static const consoleCmdDef_t s_defaultCommands[] = {
     { "adjrange", cmdAdjRange, " - configure adjustment ranges" },
@@ -799,6 +806,7 @@ static bool cmdWp(int argc, char **argv)
 static void leaveCli(void)
 {
     s_mode = CONSOLE_MODE_IDLE;
+    s_uartCliIdentifier = SERIAL_PORT_NONE;
     s_cliPending = false;
     s_lineLen = 0;
     s_line[0] = '\0';
@@ -4148,6 +4156,8 @@ static void enterCli(void)
     s_line[0] = '\0';
     s_promptPending = false;
     s_promptRedraw = false;
+    s_cliMspDiscarding = false;
+    mspPortReset(&s_cliMspDiscard);
     writeStr(CLI_BANNER);
     s_promptPending = true;
 }
@@ -4180,7 +4190,9 @@ static void completeLine(void)
         for (int i = 0; i < s_cmdCount; i++) {
             if (prefixMatches(s_cmds[i].name, s_line, prefixLen)) {
                 writeStr(s_cmds[i].name);
-                writeStr("\t");
+                /* No TAB here: a UART adapter that echoes TX would feed the
+                 * separator back as another completion request. */
+                writeStr("  ");
             }
         }
         s_promptPending = true;
@@ -4321,6 +4333,28 @@ static void finishMspFrame(void)
     serviceCliPending();
 }
 
+static bool discardCliMspByte(uint8_t byte)
+{
+    if (!s_cliMspDiscarding) {
+        if (byte != '$') {
+            return false;
+        }
+        s_cliMspDiscarding = true;
+        mspPortReset(&s_cliMspDiscard);
+    }
+
+    mspPortProcessByte(&s_cliMspDiscard, byte);
+    if (s_cliMspDiscard.c_state == MSP_STATE_COMMAND_RECEIVED) {
+        mspPortReset(&s_cliMspDiscard);
+        s_cliMspDiscarding = false;
+    } else if (s_cliMspDiscard.c_state == MSP_STATE_IDLE && byte != '$') {
+        /* Not an MSP frame after all.  Replay the byte as CLI text. */
+        s_cliMspDiscarding = false;
+        handleCliByte(byte);
+    }
+    return true;
+}
+
 void consoleProcess(void)
 {
     uint8_t buf[CONSOLE_READ_BATCH];
@@ -4333,7 +4367,11 @@ void consoleProcess(void)
         return;
     }
 
-    n = halConsoleRead(buf, sizeof(buf));
+    if (s_uartCliIdentifier != SERIAL_PORT_NONE) {
+        n = serialRead((uint8_t)s_uartCliIdentifier, buf, sizeof(buf), 0);
+    } else {
+        n = halConsoleRead(buf, sizeof(buf));
+    }
     if (n <= 0) {
         flushPrompt();
         return;
@@ -4343,6 +4381,10 @@ void consoleProcess(void)
         uint8_t byte = buf[i];
 
         s_lastByteMs = platformMillis();
+
+        if (s_mode == CONSOLE_MODE_CLI && discardCliMspByte(byte)) {
+            continue;
+        }
 
         if (s_mode == CONSOLE_MODE_MSP) {
             mspPortProcessByte(&s_consoleMsp, byte);
@@ -4390,11 +4432,42 @@ int consoleWrite(const uint8_t *buf, int len)
     if (len <= 0) {
         return 0;
     }
-    n = halConsoleWrite(buf, len);
+    if (s_uartCliIdentifier != SERIAL_PORT_NONE) {
+        n = serialWrite((uint8_t)s_uartCliIdentifier, buf, len);
+    } else {
+        n = halConsoleWrite(buf, len);
+    }
     if (n != len) {
         s_errors++;
     }
     return n;
+}
+
+bool consoleEnterUart(int identifier)
+{
+    uint8_t discard[32];
+
+    if (identifier < 0 || s_mode != CONSOLE_MODE_IDLE) {
+        return false;
+    }
+    /*
+     * The LP-core RX ring may still contain MSP frames that arrived before
+     * the '#' quiet window.  If they are parsed as CLI text, a binary 0x3F
+     * ('?') or TAB triggers completion and can look like a self-sustaining
+     * prompt cache.  Drop the pre-CLI transport backlog first.
+     */
+    while (serialRead((uint8_t)identifier, discard, sizeof(discard), 0) > 0) {
+    }
+    s_uartCliIdentifier = identifier;
+    s_cliPending = false;
+    enterCli();
+    flushPrompt();
+    return true;
+}
+
+bool consoleIsActive(void)
+{
+    return s_mode == CONSOLE_MODE_CLI || s_mode == CONSOLE_MODE_CLI_PENDING;
 }
 
 /*
@@ -4479,6 +4552,7 @@ bool consoleInit(void)
     s_lineLen = 0;
     s_line[0] = '\0';
     s_mode = CONSOLE_MODE_IDLE;
+    s_uartCliIdentifier = SERIAL_PORT_NONE;
     s_cliPending = false;
     s_promptPending = false;
     s_promptRedraw = false;

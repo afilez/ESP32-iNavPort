@@ -630,6 +630,18 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("nav_land_slowdown_maxalt", 2000);
     expectedAppendSetLine("nav_emerg_landing_speed", 500);
     expectedAppendSetLine("nav_auto_disarm_delay", 1000);
+    expectedAppendSetLine("nav_rth_altitude", 1000);
+    expectedAppendSetLine("nav_rth_alt_mode", 4);
+    expectedAppendSetLine("nav_rth_home_altitude", 0);
+    expectedAppendSetLine("nav_rth_climb_first", 1);
+    expectedAppendSetLine("nav_rth_climb_first_stage_mode", 0);
+    expectedAppendSetLine("nav_rth_climb_first_stage_altitude", 0);
+    expectedAppendSetLine("nav_rth_allow_landing", 1);
+    expectedAppendSetLine("nav_rth_alt_control_override", 0);
+    expectedAppendSetLine("nav_rth_abort_threshold", 50000);
+    expectedAppendSetLine("nav_rth_use_linear_descent", 0);
+    expectedAppendSetLine("nav_rth_linear_descent_start_distance", 0);
+    expectedAppendSetLine("safehome_max_distance", 20000);
 }
 
 /*
@@ -3420,6 +3432,30 @@ static void test_get_all_parameters(void)
     expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_ESC, GNSS, ESC_SENSOR, SBUS_OUTPUT");
     expectedAppendParamLine("serial_port_3_baud", 115200);
     expectedAppendGetRange("0", "10000000");
+    expectedAppendParamLine("nav_rth_altitude", 1000);
+    expectedAppendGetRange("0", "65000");
+    expectedAppendParamLine("nav_rth_alt_mode", 4);
+    expectedAppendGetValues("CURRENT, EXTRA, FIXED, MAX, AT_LEAST");
+    expectedAppendParamLine("nav_rth_home_altitude", 0);
+    expectedAppendGetRange("0", "65000");
+    expectedAppendParamLine("nav_rth_climb_first", 1);
+    expectedAppendGetValues("OFF, ON, ON_FW_SPIRAL");
+    expectedAppendParamLine("nav_rth_climb_first_stage_mode", 0);
+    expectedAppendGetValues("AT_LEAST, EXTRA");
+    expectedAppendParamLine("nav_rth_climb_first_stage_altitude", 0);
+    expectedAppendGetRange("0", "65000");
+    expectedAppendParamLine("nav_rth_allow_landing", 1);
+    expectedAppendGetValues("NEVER, ALWAYS, FS_ONLY");
+    expectedAppendParamLine("nav_rth_alt_control_override", 0);
+    expectedAppendGetValues("OFF, ON");
+    expectedAppendParamLine("nav_rth_abort_threshold", 50000);
+    expectedAppendGetRange("0", "65000");
+    expectedAppendParamLine("nav_rth_use_linear_descent", 0);
+    expectedAppendGetValues("OFF, ON");
+    expectedAppendParamLine("nav_rth_linear_descent_start_distance", 0);
+    expectedAppendGetRange("0", "10000");
+    expectedAppendParamLine("safehome_max_distance", 20000);
+    expectedAppendGetRange("0", "65000");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4058,6 +4094,18 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("nav_auto_disarm_delay", 1000);
     expectedAppendParamLine("serial_port_3_function", 1);
     expectedAppendParamLine("serial_port_3_baud", 115200);
+    expectedAppendParamLine("nav_rth_altitude", 1000);
+    expectedAppendParamLine("nav_rth_alt_mode", 4);
+    expectedAppendParamLine("nav_rth_home_altitude", 0);
+    expectedAppendParamLine("nav_rth_climb_first", 1);
+    expectedAppendParamLine("nav_rth_climb_first_stage_mode", 0);
+    expectedAppendParamLine("nav_rth_climb_first_stage_altitude", 0);
+    expectedAppendParamLine("nav_rth_allow_landing", 1);
+    expectedAppendParamLine("nav_rth_alt_control_override", 0);
+    expectedAppendParamLine("nav_rth_abort_threshold", 50000);
+    expectedAppendParamLine("nav_rth_use_linear_descent", 0);
+    expectedAppendParamLine("nav_rth_linear_descent_start_distance", 0);
+    expectedAppendParamLine("safehome_max_distance", 20000);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4234,6 +4282,18 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("nav_auto_disarm_delay = 1000 100 10000\r\n");
     expectedAppend("serial_port_3_function = MSP\r\n");
     expectedAppend("serial_port_3_baud = 115200 0 10000000\r\n");
+    expectedAppend("nav_rth_altitude = 1000 0 65000\r\n");
+    expectedAppend("nav_rth_alt_mode = AT_LEAST\r\n");
+    expectedAppend("nav_rth_home_altitude = 0 0 65000\r\n");
+    expectedAppend("nav_rth_climb_first = ON\r\n");
+    expectedAppend("nav_rth_climb_first_stage_mode = AT_LEAST\r\n");
+    expectedAppend("nav_rth_climb_first_stage_altitude = 0 0 65000\r\n");
+    expectedAppend("nav_rth_allow_landing = ALWAYS\r\n");
+    expectedAppend("nav_rth_alt_control_override = OFF\r\n");
+    expectedAppend("nav_rth_abort_threshold = 50000 0 65000\r\n");
+    expectedAppend("nav_rth_use_linear_descent = OFF\r\n");
+    expectedAppend("nav_rth_linear_descent_start_distance = 0 0 10000\r\n");
+    expectedAppend("safehome_max_distance = 20000 0 65000\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4817,6 +4877,18 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("nav_land_slowdown_maxalt", 2000);
     expectedAppendSetLine("nav_emerg_landing_speed", 500);
     expectedAppendSetLine("nav_auto_disarm_delay", 1000);
+    expectedAppendSetLine("nav_rth_altitude", 1000);
+    expectedAppendSetLine("nav_rth_alt_mode", 4);
+    expectedAppendSetLine("nav_rth_home_altitude", 0);
+    expectedAppendSetLine("nav_rth_climb_first", 1);
+    expectedAppendSetLine("nav_rth_climb_first_stage_mode", 0);
+    expectedAppendSetLine("nav_rth_climb_first_stage_altitude", 0);
+    expectedAppendSetLine("nav_rth_allow_landing", 1);
+    expectedAppendSetLine("nav_rth_alt_control_override", 0);
+    expectedAppendSetLine("nav_rth_abort_threshold", 50000);
+    expectedAppendSetLine("nav_rth_use_linear_descent", 0);
+    expectedAppendSetLine("nav_rth_linear_descent_start_distance", 0);
+    expectedAppendSetLine("safehome_max_distance", 20000);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();
@@ -5319,9 +5391,308 @@ static void test_console_and_uart_msp_do_not_share_state(void)
     TEST_ASSERT_EQUAL(CONSOLE_MODE_IDLE, consoleMode());
 }
 
+static bool openUartMspPort(uint8_t identifier)
+{
+    static const uartFrameFormat_t frame = {
+        HAL_UART_DATA_BITS_8,
+        HAL_UART_PARITY_NONE,
+        HAL_UART_STOP_BITS_1,
+    };
+
+    return serialOpen(identifier, PORT_FUNCTION_MSP, 115200u, frame,
+                      false, false, SERIAL_COMM_FULL_DUPLEX, NULL);
+}
+
+static bool bufferContains(const uint8_t *buf, int len, const char *text)
+{
+    size_t textLen = strlen(text);
+
+    if (buf == NULL || len < 0 || textLen > (size_t)len) {
+        return false;
+    }
+    for (int i = 0; i <= len - (int)textLen; i++) {
+        if (memcmp(&buf[i], text, textLen) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Drive the MSP serial service until a '#' on identifier has completed the
+ * 100 ms quiet window and the console has attached to that UART. */
+static void enterUartCliOn(uint8_t identifier)
+{
+    static const uint8_t hash = '#';
+
+    mockMspSerialFeed(identifier, &hash, 1);
+    mspSerialProcess();
+    fcConsoleStubAdvanceMillis(100);
+    mspSerialProcess();
+}
+
+/*
+ * iNav enters CLI from any MSP port: '#' is evaluated as non-MSP data and
+ * cliEnter() binds the CLI writer to that port (msp_serial.c:425-462,
+ * cli.c:5030-5045).  The banner and prompt must go to the same UART and the
+ * USB console capture must stay empty.
+ */
+static void test_uart_cli_enters_on_hash_and_banner_goes_to_uart(void)
+{
+    static const uint8_t hash = '#';
+    const uint8_t *tx;
+    int len;
+
+    TEST_ASSERT_TRUE(openUartMspPort(2u));
+    mspSerialAllocatePorts();
+    TEST_ASSERT_EQUAL_UINT8(1, mspSerialPortCount());
+
+    mockMspSerialFeed(2u, &hash, 1);
+    mspSerialProcess();
+    TEST_ASSERT_EQUAL(CONSOLE_MODE_IDLE, consoleMode());
+    TEST_ASSERT_FALSE(consoleIsActive());
+    TEST_ASSERT_EQUAL_UINT8(1, mspSerialPortCount());
+
+    fcConsoleStubAdvanceMillis(100);
+    mspSerialProcess();
+
+    TEST_ASSERT_TRUE(consoleIsActive());
+    TEST_ASSERT_EQUAL(CONSOLE_MODE_CLI, consoleMode());
+    TEST_ASSERT_EQUAL_UINT8(0, mspSerialPortCount());
+    TEST_ASSERT_EQUAL_INT(0, fcConsoleStubCaptureLen());
+
+    tx = mockMspSerialWritten(2u, &len);
+    TEST_ASSERT_EQUAL_INT((int)(strlen(s_banner) + strlen(s_prompt)), len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY((const uint8_t *)s_banner, tx,
+                                 strlen(s_banner));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY((const uint8_t *)s_prompt,
+                                 &tx[strlen(s_banner)], strlen(s_prompt));
+
+    mockMspSerialClearWritten(2u);
+    mockMspSerialFeed(2u, (const uint8_t *)"version\r\n", 9);
+    consoleProcess();
+    TEST_ASSERT_EQUAL_INT(0, fcConsoleStubCaptureLen());
+    tx = mockMspSerialWritten(2u, &len);
+    TEST_ASSERT_TRUE(bufferContains(tx, len, "version\r\n"));
+    TEST_ASSERT_TRUE(bufferContains(tx, len, "INAV"));
+}
+
+/*
+ * A host commonly sends '#' followed immediately by CR/LF.  The pending
+ * request must survive those extra non-MSP bytes; otherwise the quiet service
+ * clears it and CLI never starts.
+ */
+static void test_uart_cli_enters_after_hash_crlf(void)
+{
+    const uint8_t *tx;
+    int len;
+
+    TEST_ASSERT_TRUE(openUartMspPort(2u));
+    mspSerialAllocatePorts();
+
+    mockMspSerialFeed(2u, (const uint8_t *)"#\r\n", 3);
+    mspSerialProcess();
+    TEST_ASSERT_EQUAL(CONSOLE_MODE_IDLE, consoleMode());
+    TEST_ASSERT_FALSE(consoleIsActive());
+    TEST_ASSERT_EQUAL_UINT8(1, mspSerialPortCount());
+    TEST_ASSERT_EQUAL_INT(0, fcConsoleStubCaptureLen());
+
+    fcConsoleStubAdvanceMillis(100);
+    mspSerialProcess();
+
+    TEST_ASSERT_TRUE(consoleIsActive());
+    TEST_ASSERT_EQUAL(CONSOLE_MODE_CLI, consoleMode());
+    TEST_ASSERT_EQUAL_UINT8(0, mspSerialPortCount());
+    tx = mockMspSerialWritten(2u, &len);
+    TEST_ASSERT_EQUAL_INT((int)(strlen(s_banner) + strlen(s_prompt)), len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY((const uint8_t *)s_banner, tx,
+                                 strlen(s_banner));
+}
+
+/*
+ * Arbitrary trailing text before the quiet window is non-MSP data: it must
+ * not cancel the request and must not be replayed as CLI input.
+ */
+static void test_uart_cli_enters_after_hash_with_trailing_bytes(void)
+{
+    const uint8_t *tx;
+    int len;
+
+    TEST_ASSERT_TRUE(openUartMspPort(2u));
+    mspSerialAllocatePorts();
+
+    mockMspSerialFeed(2u, (const uint8_t *)"#zzz\r\n", 6);
+    mspSerialProcess();
+    TEST_ASSERT_EQUAL(CONSOLE_MODE_IDLE, consoleMode());
+    TEST_ASSERT_EQUAL_UINT8(1, mspSerialPortCount());
+
+    fcConsoleStubAdvanceMillis(100);
+    mspSerialProcess();
+
+    TEST_ASSERT_TRUE(consoleIsActive());
+    TEST_ASSERT_EQUAL(CONSOLE_MODE_CLI, consoleMode());
+    TEST_ASSERT_EQUAL_UINT8(0, mspSerialPortCount());
+
+    tx = mockMspSerialWritten(2u, &len);
+    TEST_ASSERT_EQUAL_INT((int)(strlen(s_banner) + strlen(s_prompt)), len);
+    TEST_ASSERT_FALSE(bufferContains(tx, len, "zzz"));
+}
+
+/*
+ * Once a UART enters CLI its MSP parser is disabled until reboot
+ * (iNav nulls mspPort->port, msp_serial.c:458).  A later frame must not be
+ * parsed, and mspSerialAllocatePorts() must not silently re-enable it.
+ */
+static void test_uart_cli_keeps_its_msp_parser_disabled(void)
+{
+    uint8_t frame[32];
+    const uint8_t *tx;
+    int frameLen;
+    int lenAfterEntry;
+    int lenAfterFrame;
+    int lenAfterReallocate;
+
+    TEST_ASSERT_TRUE(openUartMspPort(2u));
+    mspSerialAllocatePorts();
+    enterUartCliOn(2u);
+    TEST_ASSERT_EQUAL(CONSOLE_MODE_CLI, consoleMode());
+
+    tx = mockMspSerialWritten(2u, &lenAfterEntry);
+    TEST_ASSERT_GREATER_THAN(0, lenAfterEntry);
+
+    frameLen = buildMspV2Frame(frame, 0x2002, NULL, 0);
+    mockMspSerialFeed(2u, frame, frameLen);
+    mspSerialProcess();
+    (void)mockMspSerialWritten(2u, &lenAfterFrame);
+    TEST_ASSERT_EQUAL_INT(lenAfterEntry, lenAfterFrame);
+    TEST_ASSERT_EQUAL_UINT8(0, mspSerialPortCount());
+
+    mspSerialAllocatePorts();
+    TEST_ASSERT_EQUAL_UINT8(0, mspSerialPortCount());
+
+    tx = mockMspSerialWritten(2u, &lenAfterReallocate);
+    TEST_ASSERT_EQUAL_INT(lenAfterEntry, lenAfterReallocate);
+    TEST_ASSERT_NOT_NULL(tx);
+}
+
+/*
+ * '#' is only non-MSP data while the parser is idle.  Inside a valid payload
+ * it belongs to the frame and must not be consumed as a CLI request.
+ */
+static void test_hash_inside_msp_payload_is_not_cli(void)
+{
+    static const uint8_t payload[2] = {0x23, 0x00};
+    uint8_t frame[32];
+    const uint8_t *tx;
+    int frameLen;
+    int len;
+
+    TEST_ASSERT_TRUE(openUartMspPort(2u));
+    mspSerialAllocatePorts();
+
+    frameLen = buildMspV2Frame(frame, 0x2002, payload, sizeof(payload));
+    mockMspSerialFeed(2u, frame, frameLen);
+    mspSerialProcess();
+
+    tx = mockMspSerialWritten(2u, &len);
+    TEST_ASSERT_GREATER_THAN(0, len);
+    TEST_ASSERT_EQUAL_HEX8(0x02, tx[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x20, tx[5]);
+    TEST_ASSERT_EQUAL(CONSOLE_MODE_IDLE, consoleMode());
+    TEST_ASSERT_FALSE(consoleIsActive());
+    TEST_ASSERT_EQUAL_UINT8(1, mspSerialPortCount());
+
+    fcConsoleStubAdvanceMillis(100);
+    mspSerialProcess();
+    TEST_ASSERT_EQUAL(CONSOLE_MODE_IDLE, consoleMode());
+    TEST_ASSERT_EQUAL_UINT8(1, mspSerialPortCount());
+}
+
+/*
+ * MSP traffic before the '#' still receives its reply, and a second runtime
+ * MSP port keeps serving commands while the first one is in CLI.
+ */
+static void test_uart_cli_keeps_other_msp_ports_functional(void)
+{
+    uint8_t frame[32];
+    const uint8_t *tx;
+    int frameLen;
+    int len;
+
+    TEST_ASSERT_TRUE(openUartMspPort(0u));
+    TEST_ASSERT_TRUE(openUartMspPort(2u));
+    mspSerialAllocatePorts();
+    TEST_ASSERT_EQUAL_UINT8(2, mspSerialPortCount());
+
+    frameLen = buildMspV2Frame(frame, 0x2002, NULL, 0);
+    mockMspSerialFeed(2u, frame, frameLen);
+    mspSerialProcess();
+    tx = mockMspSerialWritten(2u, &len);
+    TEST_ASSERT_GREATER_THAN(0, len);
+    TEST_ASSERT_EQUAL_HEX8(0x02, tx[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x20, tx[5]);
+
+    mockMspSerialClearWritten(2u);
+    enterUartCliOn(2u);
+    TEST_ASSERT_EQUAL(CONSOLE_MODE_CLI, consoleMode());
+    TEST_ASSERT_EQUAL_UINT8(1, mspSerialPortCount());
+
+    mockMspSerialFeed(0u, frame, frameLen);
+    mspSerialProcess();
+    tx = mockMspSerialWritten(0u, &len);
+    TEST_ASSERT_GREATER_THAN(0, len);
+    TEST_ASSERT_EQUAL_HEX8(0x02, tx[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x20, tx[5]);
+}
+
+/*
+ * Only one console session may exist.  A UART '#' must not steal an already
+ * pending USB CLI entry, and a second UART '#' must be ignored.
+ */
+static void test_only_one_cli_session_is_active(void)
+{
+    uint8_t frame[32];
+    const uint8_t *tx;
+    int frameLen;
+    int len;
+
+    TEST_ASSERT_TRUE(openUartMspPort(0u));
+    TEST_ASSERT_TRUE(openUartMspPort(1u));
+    mspSerialAllocatePorts();
+
+    feedText("#");
+    consoleProcess();
+    TEST_ASSERT_EQUAL(CONSOLE_MODE_CLI_PENDING, consoleMode());
+    TEST_ASSERT_FALSE(consoleEnterUart(2));
+    TEST_ASSERT_EQUAL(CONSOLE_MODE_CLI_PENDING, consoleMode());
+
+    fcConsoleStubAdvanceMillis(100);
+    consoleProcess();
+    TEST_ASSERT_EQUAL(CONSOLE_MODE_CLI, consoleMode());
+    TEST_ASSERT_GREATER_THAN(0, fcConsoleStubCaptureLen());
+
+    enterUartCliOn(0u);
+    TEST_ASSERT_EQUAL(CONSOLE_MODE_CLI, consoleMode());
+    TEST_ASSERT_EQUAL_UINT8(2, mspSerialPortCount());
+
+    frameLen = buildMspV2Frame(frame, 0x2002, NULL, 0);
+    mockMspSerialFeed(1u, frame, frameLen);
+    mspSerialProcess();
+    tx = mockMspSerialWritten(1u, &len);
+    TEST_ASSERT_GREATER_THAN(0, len);
+    TEST_ASSERT_EQUAL_HEX8(0x02, tx[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x20, tx[5]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_uart_cli_enters_on_hash_and_banner_goes_to_uart);
+    RUN_TEST(test_uart_cli_enters_after_hash_crlf);
+    RUN_TEST(test_uart_cli_enters_after_hash_with_trailing_bytes);
+    RUN_TEST(test_uart_cli_keeps_its_msp_parser_disabled);
+    RUN_TEST(test_hash_inside_msp_payload_is_not_cli);
+    RUN_TEST(test_uart_cli_keeps_other_msp_ports_functional);
+    RUN_TEST(test_only_one_cli_session_is_active);
     RUN_TEST(test_console_drains_128_bytes_per_slot);
     RUN_TEST(test_console_accepts_67_byte_hil_frame_in_one_slot);
     RUN_TEST(test_hil_reply_dropped_whole_when_ring_full);

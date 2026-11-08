@@ -6,11 +6,28 @@
 
 #include "msp_fc.h"
 #include "msp_sensor.h"
+#include "platform.h"
 #include "uart/serial_port.h"
 
 #include <string.h>
 
+/*
+ * Host MSP-serial targets do not link the console router.  The firmware and
+ * the console target provide the strong symbols; when they are absent a '#'
+ * is simply not evaluated as non-MSP data.
+ */
+extern bool consoleEnterUart(int identifier) __attribute__((weak));
+extern bool consoleIsActive(void) __attribute__((weak));
+extern bool rcOutputIsArmed(void) __attribute__((weak));
+
+#define MSP_CLI_ENTRY_QUIET_MS 100U
+
 mspPort_t mspPorts[MAX_MSP_PORT_COUNT];
+
+/* The one UART that owns the CLI session.  iNav nulls mspPort->port on entry
+ * and reboots to leave CLI (msp_serial.c:445-462), so this identifier stays
+ * locked until mspSerialInit() runs again. */
+static int s_cliIdentifier = MSP_PORT_IDENTIFIER_NONE;
 
 static bool mspPortHasUart(const mspPort_t *port)
 {
@@ -30,6 +47,7 @@ static mspPort_t *freePortSlot(void)
 
 void mspSerialInit(void)
 {
+    s_cliIdentifier = MSP_PORT_IDENTIFIER_NONE;
     for (uint8_t i = 0; i < MAX_MSP_PORT_COUNT; i++) {
         mspPortInit(&mspPorts[i], MSP_PORT_IDENTIFIER_NONE,
                     MSP_TRANSPORT_NONE, NULL);
@@ -52,6 +70,11 @@ void mspSerialAllocatePorts(void)
     while (usage != NULL) {
         serialPortUsage_t *live = NULL;
 
+        if ((int)usage->identifier == s_cliIdentifier) {
+            usage = serialFindNextByFunction(PORT_FUNCTION_MSP,
+                                             usage->identifier);
+            continue;
+        }
         if (usage->handle != SERIAL_PORT_NONE &&
             serialOpen(usage->identifier, PORT_FUNCTION_MSP, usage->baud,
                        usage->frame, usage->rxInvert, usage->txInvert,
@@ -157,6 +180,45 @@ void mspSerialProcessCommand(mspPort_t *port)
     port->c_state = MSP_STATE_IDLE;
 }
 
+/*
+ * iNav passes MSP_SKIP_NON_MSP_DATA while armed, so '#' cannot enter CLI from
+ * an MSP port in flight (fc_tasks.c:105-118).  The USB console path in
+ * console.c keeps its existing ungated policy; only the MSP-port evaluation is
+ * gated here.
+ */
+static bool mspCliEntryAllowed(void)
+{
+    return (rcOutputIsArmed == NULL) || !rcOutputIsArmed();
+}
+
+static bool mspCliNonMspByte(uint8_t byte)
+{
+    return byte == '#' && mspCliEntryAllowed() &&
+           (consoleIsActive == NULL || !consoleIsActive());
+}
+
+static void mspEnterCli(mspPort_t *port)
+{
+    if (consoleEnterUart == NULL || !consoleEnterUart(port->identifier)) {
+        port->cliPending = false;
+        return;
+    }
+    s_cliIdentifier = port->identifier;
+    mspPortInit(port, MSP_PORT_IDENTIFIER_NONE, MSP_TRANSPORT_NONE, NULL);
+}
+
+static void mspServiceCliPending(mspPort_t *port)
+{
+    if (!port->cliPending) {
+        return;
+    }
+    if ((uint32_t)(platformMillis() - port->lastActivityMs) <
+        MSP_CLI_ENTRY_QUIET_MS) {
+        return;
+    }
+    mspEnterCli(port);
+}
+
 void mspSerialProcessOnePort(mspPort_t *port)
 {
     uint8_t byte;
@@ -166,12 +228,27 @@ void mspSerialProcessOnePort(mspPort_t *port)
     }
 
     while (serialRead((uint8_t)port->identifier, &byte, 1, 0) == 1) {
+        port->lastActivityMs = platformMillis();
+
+        if (port->cliPending) {
+            if (byte == '$') {
+                port->cliPending = false;
+            } else {
+                continue;
+            }
+        } else if (port->c_state == MSP_STATE_IDLE && mspCliNonMspByte(byte)) {
+            port->cliPending = true;
+            continue;
+        }
+
         mspPortProcessByte(port, byte);
         if (port->c_state == MSP_STATE_COMMAND_RECEIVED) {
             mspSerialProcessCommand(port);
             break;
         }
     }
+
+    mspServiceCliPending(port);
 }
 
 void mspSerialProcess(void)

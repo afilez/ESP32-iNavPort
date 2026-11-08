@@ -18,6 +18,16 @@ typedef enum {
 bool consoleInit(void);
 void consoleProcess(void);
 int  consoleWrite(const uint8_t *buf, int len);
+
+/* Attach the single CLI session to a runtime MSP UART.  Returns false when a
+ * console session is already active or pending, so only one CLI instance can
+ * exist (iNav cliEnter() ignores a second serial port, cli.c:5030-5034).
+ * Input and output then use serialRead()/serialWrite() on that identifier. */
+bool consoleEnterUart(int identifier);
+
+/* True while a CLI session is active or waiting for its quiet window.  Other
+ * MSP ports keep processing commands during this time. */
+bool consoleIsActive(void);
 bool consoleRegisterCommand(const char *name, consoleCmdFn fn,
                             const char *help);
 

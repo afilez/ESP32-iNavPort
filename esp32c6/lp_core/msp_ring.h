@@ -19,9 +19,9 @@
 #define LP_MSP_RING_SIZE 256
 #define LP_MSP_RING_MASK (LP_MSP_RING_SIZE - 1)
 
-/* TX ring: HP writes, LP drains into the LP UART FIFO.  Keep it small so the
+/* TX ring: HP writes, LP drains into the LP UART FIFO.  A full MSP reply can
  * LP shared SRAM budget stays well inside CONFIG_ULP_COPROC_RESERVE_MEM. */
-#define LP_MSP_TX_RING_SIZE 128
+#define LP_MSP_TX_RING_SIZE 512
 #define LP_MSP_TX_RING_MASK (LP_MSP_TX_RING_SIZE - 1)
 
 static inline uint32_t lpMspRingUsed(uint32_t head, uint32_t tail)

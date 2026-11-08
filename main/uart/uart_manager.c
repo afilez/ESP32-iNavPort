@@ -57,6 +57,8 @@ void uartSetPortConfig(const portConfig_t *cfg)
 #include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_private/gpio.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #if TARGET_LP_UART
 #include "lp_uart_msp.h"
 #endif
@@ -64,10 +66,12 @@ void uartSetPortConfig(const portConfig_t *cfg)
 /* Legacy targets do not define these; the defaults keep their UART setup
  * identical (no TX ring buffer, push-pull TX). */
 #ifndef TARGET_PORT0_TX_BUF
-#define TARGET_PORT0_TX_BUF 0
+/* MSP pages can return a 384-byte servo-mixer frame; keep it in a ring so
+ * uart_write_bytes does not stop at the 128-byte TX FIFO. */
+#define TARGET_PORT0_TX_BUF 1024
 #endif
 #ifndef TARGET_PORT1_TX_BUF
-#define TARGET_PORT1_TX_BUF 0
+#define TARGET_PORT1_TX_BUF 1024
 #endif
 #ifndef TARGET_PORT0_OPEN_DRAIN
 #define TARGET_PORT0_OPEN_DRAIN 0
@@ -384,14 +388,35 @@ int serialPlatformRead(uint8_t identifier, int handle, uint8_t *buf,
 int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
                         int len)
 {
+    int total = 0;
+
     (void)handle;
 
 #if TARGET_LP_UART
     if (identifier == UART_PORT_LP) {
-        return lpMspWrite(data, len);
+        /* lpMspWrite only enqueues what currently fits in the shared TX
+         * ring.  A CLI help/completion burst can exceed it, so retry the
+         * remainder while the LP core drains the ring.  Bound the wait so a
+         * stopped LP core cannot hang the control task forever. */
+        int written = 0;
+        TickType_t start = xTaskGetTickCount();
+
+        while (written < len) {
+            int n = lpMspWrite(data + written, len - written);
+
+            if (n > 0) {
+                written += n;
+                continue;
+            }
+            if ((xTaskGetTickCount() - start) > pdMS_TO_TICKS(2000)) {
+                break;
+            }
+            vTaskDelay(1);
+        }
+        return written;
     }
 #endif
-    if (identifier >= UART_PORT_COUNT) {
+    if (identifier >= UART_PORT_COUNT || data == NULL || len <= 0) {
         return 0;
     }
     if (identifier == 1 && !s_port1Init) {
@@ -400,7 +425,17 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
     if (identifier == 2 && !s_port2Init) {
         return 0;
     }
-    return uart_write_bytes((uart_port_t)identifier, data, len);
+    /* uart_write_bytes may return after filling the TX FIFO.  Keep writing
+     * the remainder instead of silently truncating a large MSP reply. */
+    while (total < len) {
+        int written = uart_write_bytes((uart_port_t)identifier, data + total,
+                                       (size_t)(len - total));
+        if (written <= 0) {
+            break;
+        }
+        total += written;
+    }
+    return total;
 }
 
 void uartDeinit(void)

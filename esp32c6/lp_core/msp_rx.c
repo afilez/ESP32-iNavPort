@@ -69,7 +69,11 @@ int main(void)
         if (len > 0) {
             pushRx(chunk, len);
         }
-        drainTx();
+        /* Drain several FIFO-sized chunks per wake; one chunk per loop made
+         * multi-hundred-byte MSP replies visibly late. */
+        for (int i = 0; i < 8; i++) {
+            drainTx();
+        }
     }
 
     return 0;
