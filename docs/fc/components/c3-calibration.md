@@ -150,6 +150,9 @@ the C1/C2 path: the write changes RAM only and `MSP_EEPROM_WRITE` saves it.
 ## 8. Acceptance evidence
 
 Test output, bench residuals, and a power-cycle capture.
+Board `MSP_CALIBRATION_DATA` capture (2026-11-09): neutral defaults -> flags
+`00`; non-neutral write (offset X 100) -> `3f`, `64 00`; neutral write -> `00`.
+A physical six-face run is still pending.
 
 ## 9. Open questions
 
