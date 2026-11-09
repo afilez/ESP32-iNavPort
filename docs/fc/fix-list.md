@@ -420,10 +420,19 @@ only FF is learned there.  If the angle loop's rate target is not achievable,
 is reached; that is the formula's behaviour, not a separate unit error.  With
 the HORIZON rate fixed, the intended sequence is to fly Auto Tune in HORIZON
 (with ANGLE off) long enough to discover a reachable rate, then use ANGLE for
-the landing phase.  This still needs a flight/HIL confirmation; no aircraft
-data was available for this change.
+the landing phase.
 
-Verification: host `ctest` 86/86; `FC_C6_GY87` build 0x91350 (594768 bytes).
+Flight verification (`USER_FACT`, 2026-11-09): with this build the HORIZON
+behaviour no longer degrades over the run, the discovered performance matches
+the airframe, and FF stays out of saturation.  Measured maxima were about
+**80 deg/s roll** and **60 deg/s pitch**, which the user accepts as correct for
+this model.
+
+Verification: host `ctest` 86/86; `FC_C6_GY87` build 0x91350 (594768 bytes);
+flashed and booted on `/dev/ttyACM0` (application hash verified).
+
+Status: **closed** — the 10x HORIZON rate error and the 500 ms PID-state reset
+were the causes; no further math change is planned without new evidence.
 
 ### OPEN-028 — mode, rate feedback and FF recurrence (2026-11-09)
 
