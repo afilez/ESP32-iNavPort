@@ -375,6 +375,26 @@ Implementation:
 Tests: `test_stick_commands` covers the 20-tick hold, repeat suppression,
 armed/CLI blocking, invalid frames and a position change reset.
 
+### OPEN-028 — IBUS address 3 is the flight-controller status word (2026-11-09)
+
+iNav's default IBUS table gives address 3 the RPM type with
+`IBUS_MEAS_VALUE_STATUS`; `dispatchMeasurementRequest()` packs
+`mode1 + satellites*1000 + fix*100 + home*500 + HDOP*10`
+(`telemetry/ibus_shared.c:231-245`).  The project bridge was writing throttle
+percent there, so the receiver never saw flight mode, satellite count, fix or
+home status.
+
+Fix: `bridge/ibus_telemetry.c` now builds the status word from
+`rcModesGetBoxMask()`, `failsafeGetState()`, `navGetMode()`, the GNSS fix and
+the captured origin, using iNav's `flightModeToIBusTelemetryMode1` values
+(`ibus_shared.c:145`).  `gnssGetFix()` is still queried when the fix is
+invalid, so the satellite/fix fields are reported as `fix=1` like iNav
+instead of dropping the whole word.
+
+Tests: new `test_ibus_telemetry` covers ACRO/ANGLE/RTH mode values, failsafe
+precedence, satellite/fix/home/HDOP packing and the no-fix case.  Host
+`ctest` 87/87; `FC_C6_GY87` build 0x918f0.
+
 ### OPEN-028 — NAV mission boot load and altitude targets (2026-11-09)
 
 `USER_FACT`: the two remaining checks were whether the waypoint list survives a

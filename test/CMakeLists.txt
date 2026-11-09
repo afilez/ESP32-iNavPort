@@ -1627,3 +1627,14 @@ add_executable(test_stick_commands
 target_compile_definitions(test_stick_commands PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)
 target_compile_options(test_stick_commands PRIVATE -Wall -Wextra -Werror)
 add_test(NAME test_stick_commands COMMAND test_stick_commands)
+
+add_executable(test_ibus_telemetry
+    spec/test_ibus_telemetry.c
+    ${CMAKE_SOURCE_DIR}/../main/bridge/ibus_telemetry.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_slave.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_ibus_telemetry PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)
+target_compile_options(test_ibus_telemetry PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(test_ibus_telemetry m)
+add_test(NAME test_ibus_telemetry COMMAND test_ibus_telemetry)

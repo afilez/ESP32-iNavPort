@@ -19,48 +19,105 @@
 #endif
 
 #include "attitude/attitude.h"
-#include "bridge/fc_bridge.h"
+#include "fc/rc_modes.h"
+#include "nav/nav.h"
 #include "nav/nmea.h"
 #include "nav/position.h"
 #include "nav/waypoint.h"
 #include "protocol/ibus/ibus_slave.h"
-#include "rc/rc_channels.h"
+#include "rc/failsafe.h"
 #include "sensors/battery.h"
 #include "sensors/sensor_bus.h"
-
-#ifndef TARGET_THROTTLE_CHANNEL
-#define TARGET_THROTTLE_CHANNEL 3
-#endif
 
 #define IBUS_TELEMETRY_TEMPERATURE_OFFSET 400 /* iNav ibus_shared.c:59 */
 #define IBUS_TELEMETRY_M_PER_CM 100
 
-/*
- * Address 3 defaults to the RPM type with the STATUS value; with no ESC
- * sensor iNav falls back to throttle percent (ibus_shared.c:171-184).
- */
-static uint16_t ibusTelemetryThrottlePercent(void)
-{
-    const rcChannels_t *rc = fcBridgeGetChannels();
-    uint32_t us;
-    uint8_t index;
+/* iNav flightModeForTelemetry_e, used by the STATUS packing. */
+typedef enum {
+    IBUS_FLM_MANUAL = 0,
+    IBUS_FLM_ACRO,
+    IBUS_FLM_ACRO_AIR,
+    IBUS_FLM_ANGLE,
+    IBUS_FLM_HORIZON,
+    IBUS_FLM_ALTITUDE_HOLD,
+    IBUS_FLM_POSITION_HOLD,
+    IBUS_FLM_RTH,
+    IBUS_FLM_MISSION,
+    IBUS_FLM_COURSE_HOLD,
+    IBUS_FLM_CRUISE,
+    IBUS_FLM_LAUNCH,
+    IBUS_FLM_FAILSAFE,
+    IBUS_FLM_ANGLEHOLD
+} ibusFlightMode_e;
 
-    if (rc == NULL || !rc->valid || TARGET_THROTTLE_CHANNEL < 1) {
-        return 0;
+/*
+ * iNav flightModeToIBusTelemetryMode1[FLM_COUNT] (ibus_shared.c:145).
+ * The project has no COURSE_HOLD/CRUISE/LAUNCH boxes, so those fall through
+ * to ACRO/MANUAL through getFlightMode().
+ */
+static const uint8_t kIbusMode1[IBUS_FLM_ANGLEHOLD + 1] = {
+    0, 1, 1, 3, 2, 5, 6, 7, 4, 4, 8, 9, 9, 0
+};
+
+static ibusFlightMode_e ibusTelemetryFlightMode(void)
+{
+    const uint32_t mask = rcModesGetBoxMask();
+    const navState_t nav = navGetMode();
+
+    if (failsafeGetState() == FAILSAFE_STATE_FAILSAFE) {
+        return IBUS_FLM_FAILSAFE;
     }
-    index = (uint8_t)(TARGET_THROTTLE_CHANNEL - 1);
-    if (index >= RC_CHANNEL_COUNT) {
-        return 0;
+    if (mask & (1u << BOXMANUAL)) {
+        return IBUS_FLM_MANUAL;
     }
-    us = rc->us[index];
-    if (us <= RC_CHANNEL_MIN_US) {
-        return 0;
+    if (nav == NAV_RTH || (mask & (1u << BOXNAVRTH))) {
+        return IBUS_FLM_RTH;
     }
-    if (us >= RC_CHANNEL_MAX_US) {
-        return 100;
+    if (mask & (1u << BOXNAVPOSHOLD)) {
+        return IBUS_FLM_POSITION_HOLD;
     }
-    return (uint16_t)((us - RC_CHANNEL_MIN_US) * 100u /
-                      (RC_CHANNEL_MAX_US - RC_CHANNEL_MIN_US));
+    if (nav == NAV_WP || (mask & (1u << BOXNAVWP))) {
+        return IBUS_FLM_MISSION;
+    }
+    if (mask & (1u << BOXNAVALTHOLD)) {
+        return IBUS_FLM_ALTITUDE_HOLD;
+    }
+    if (mask & (1u << BOXANGLE)) {
+        return IBUS_FLM_ANGLE;
+    }
+    if (mask & (1u << BOXHORIZON)) {
+        return IBUS_FLM_HORIZON;
+    }
+    return IBUS_FLM_ACRO;
+}
+
+/*
+ * iNav IBUS_MEAS_VALUE_STATUS (ibus_shared.c:231-245): mode in the low
+ * decimal digits, satellites x1000, fix x100, home flag 500, HDOP x10.
+ */
+static uint16_t ibusTelemetryStatus(const gnssFix_t *fix, bool haveFix)
+{
+    uint16_t status = kIbusMode1[ibusTelemetryFlightMode()];
+    uint8_t satellites;
+
+    if (fix == NULL) {
+        return status;
+    }
+    satellites = fix->satellites > 99U ? 99U : fix->satellites;
+    status = (uint16_t)(status + (uint16_t)satellites * 1000U);
+    status = (uint16_t)(status + (haveFix ? 3U : 1U) * 100U);
+    if (positionGetOrigin(NULL, NULL)) {
+        status = (uint16_t)(status + 500U);
+    }
+    {
+        uint16_t hdop = (uint16_t)(fix->hdop / 1000U);
+
+        if (hdop > 9U) {
+            hdop = 9U;
+        }
+        status = (uint16_t)(status + hdop * 10U);
+    }
+    return status;
 }
 
 static uint16_t ibusTelemetryBaroTemperature(void)
@@ -198,11 +255,13 @@ void ibusTelemetryProcess(void)
 {
     gnssFix_t fix;
     bool haveFix;
+    bool fixValid;
     ibusSlaveState_t *state = ibusSlaveDefaultState();
     uint16_t gnss[7] = { 0 };
 
-    haveFix = gnssGetFix(&fix) && fix.valid;
-    if (haveFix) {
+    haveFix = gnssGetFix(&fix);
+    fixValid = haveFix && fix.valid;
+    if (fixValid) {
         gnss[0] = ibusTelemetryGnssCourseDeg(&fix);
         gnss[1] = ibusTelemetryGnssAltitudeM(&fix);
         gnss[2] = ibusTelemetryGnssLatSeconds(&fix);
@@ -215,7 +274,8 @@ void ibusTelemetryProcess(void)
     ibusSlaveSetMeasurementState(state, 0, 0);
     ibusSlaveSetMeasurementState(state, 1, getBatteryVoltage());
     ibusSlaveSetMeasurementState(state, 2, ibusTelemetryBaroTemperature());
-    ibusSlaveSetMeasurementState(state, 3, ibusTelemetryThrottlePercent());
+    ibusSlaveSetMeasurementState(
+        state, 3, ibusTelemetryStatus(haveFix ? &fix : NULL, fixValid));
     ibusSlaveSetMeasurementState(state, 4, ibusTelemetryYawCdeg());
     ibusSlaveSetMeasurementState(state, 5, ibusTelemetryCurrent01A());
     ibusSlaveSetMeasurementState(state, 6, ibusTelemetryBaroAltitudeCm());
