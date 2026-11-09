@@ -132,17 +132,28 @@ void tearDown(void)
 {
 }
 
-static void test_ground_reference_is_zero_and_resets_while_disarmed(void)
+static void test_sensor_baro_tracks_pressure_but_fused_stays_ground_zero(void)
 {
     runSteps(0, 0, 10, true, true, 0U);
 
-    TEST_ASSERT_EQUAL_INT32(0, altEstimatorBaroAltitudeCm());
+    TEST_ASSERT_INT_WITHIN(2, 0, altEstimatorBaroAltitudeCm());
     TEST_ASSERT_INT_WITHIN(5, 0, altEstimatorGet()->altitudeCm);
 
-    /* A pressure change on the ground stays zero: the reference re-zeroes. */
+    /*
+     * Disarmed pressure change: the sensor field follows pressure, while the
+     * FIRST_ARM estimator reference keeps the fused Z at ground zero.
+     */
     runSteps(800, 0, 20, true, true, 1000U);
-    TEST_ASSERT_EQUAL_INT32(0, altEstimatorBaroAltitudeCm());
+    TEST_ASSERT_INT_WITHIN(5, 800, altEstimatorBaroAltitudeCm());
     TEST_ASSERT_INT_WITHIN(5, 0, altEstimatorGet()->altitudeCm);
+
+    /* Arm on the ground, then let both the sensor and the fused Z climb. */
+    runSteps(0, 0, 5, true, true, 3000U);
+    s_armed = true;
+    runSteps(800, 800, 250, true, true, 4000U);
+
+    TEST_ASSERT_INT_WITHIN(30, 800, altEstimatorBaroAltitudeCm());
+    TEST_ASSERT_INT_WITHIN(80, 800, altEstimatorGet()->altitudeCm);
 }
 
 static void test_pressure_decrease_raises_altitude(void)
@@ -277,7 +288,7 @@ static void test_fused_altitude_is_published_to_position(void)
 int main(void)
 {
     UNITY_BEGIN();
-    RUN_TEST(test_ground_reference_is_zero_and_resets_while_disarmed);
+    RUN_TEST(test_sensor_baro_tracks_pressure_but_fused_stays_ground_zero);
     RUN_TEST(test_pressure_decrease_raises_altitude);
     RUN_TEST(test_baro_and_gps_agreement);
     RUN_TEST(test_gps_wins_when_baro_diverges);

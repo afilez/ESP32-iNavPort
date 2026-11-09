@@ -40,10 +40,13 @@ static uint32_t s_lastUpdateMs;
 static bool s_haveUpdate;
 
 static bool s_haveBaro;
-static bool s_haveBaroRef;
+static bool s_haveBaroGround;
+static bool s_haveBaroEstimatorRef;
 static bool s_everArmed;
-static int32_t s_baroRefAbsCm;
+static int32_t s_baroGroundAbsCm;
+static int32_t s_baroEstimatorRefAbsCm;
 static int32_t s_baroAltCm;
+static int32_t s_baroSensorAltCm;
 static q16_t s_baroRateQ16;
 static uint32_t s_lastBaroSampleMs;
 static uint32_t s_lastBaroUpdateMs;
@@ -161,20 +164,34 @@ static void altUpdateBaroSample(const baroSample_t *baro, uint32_t nowMs)
 
     absCm = altPressureToAltCm(baro->pressurePa);
 
-    if (!s_haveBaroRef) {
-        s_baroRefAbsCm = absCm;
-        s_haveBaroRef = true;
+    /* Sensor-level ground calibration: captured once, never reset. */
+    if (!s_haveBaroGround) {
+        s_baroGroundAbsCm = absCm;
+        s_haveBaroGround = true;
+    }
+    s_baroSensorAltCm =
+        altSatI32((int64_t)absCm - (int64_t)s_baroGroundAbsCm);
+
+    /*
+     * Estimator reference: iNav NAV_RESET_ON_FIRST_ARM.  It re-zeroes while
+     * disarmed and freezes on the first armed sample, so the fused Z stays at
+     * ground zero before arming while the sensor field above still follows
+     * pressure.
+     */
+    if (!s_haveBaroEstimatorRef) {
+        s_baroEstimatorRefAbsCm = absCm;
+        s_haveBaroEstimatorRef = true;
     }
     if (!s_everArmed) {
         if (altArmed()) {
             s_everArmed = true;
         } else {
-            /* iNav NAV_RESET_ON_FIRST_ARM: zero the baro reference on ground. */
-            s_baroRefAbsCm = absCm;
+            s_baroEstimatorRefAbsCm = absCm;
         }
     }
 
-    relCm = altSatI32((int64_t)absCm - (int64_t)s_baroRefAbsCm);
+    relCm = altSatI32((int64_t)absCm -
+                      (int64_t)s_baroEstimatorRefAbsCm);
     sampleDtMs = (uint32_t)(baro->timestampMs - s_lastBaroSampleMs);
 
     if (!s_haveBaro || sampleDtMs == 0U || sampleDtMs > ALT_EST_MAX_STEP_MS) {
@@ -209,10 +226,13 @@ void altEstimatorReset(void)
     s_lastUpdateMs = 0U;
     s_haveUpdate = false;
     s_haveBaro = false;
-    s_haveBaroRef = false;
+    s_haveBaroGround = false;
+    s_haveBaroEstimatorRef = false;
     s_everArmed = false;
-    s_baroRefAbsCm = 0;
+    s_baroGroundAbsCm = 0;
+    s_baroEstimatorRefAbsCm = 0;
     s_baroAltCm = 0;
+    s_baroSensorAltCm = 0;
     s_baroRateQ16 = 0;
     s_lastBaroSampleMs = 0U;
     s_lastBaroUpdateMs = 0U;
@@ -372,7 +392,7 @@ int32_t altEstimatorBaroAltitudeCm(void)
     if (!altEstimatorBaroValid()) {
         return 0;
     }
-    return s_baroAltCm;
+    return s_baroSensorAltCm;
 }
 
 bool altEstimatorBaroValid(void)

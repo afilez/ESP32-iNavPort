@@ -105,11 +105,15 @@ The Z subset is implemented in `main/nav/alt_estimator.c/.h`.
   velocity is integrated; the IMU vertical acceleration term is unavailable
   (deviation 1 below).  `test_velocity_prediction_moves_position` fails if the
   integration is removed.
-- Barometer ground calibration: one ground reference is captured while
-  never-armed/disarmed (`inav_reset_altitude = FIRST_ARM`, the iNav default)
-  and frozen on the first arm; `altEstimatorBaroAltitudeCm()` is the
-  ground-relative `baroGetLatestAltitude()` equivalent.  A pressure decrease
-  produces a positive altitude increase.
+- Barometer calibration uses two references, as iNav does.
+  `s_baroGroundAbsCm` is captured once from the first valid sample and never
+  reset; `altEstimatorBaroAltitudeCm()` (the `baroGetLatestAltitude()`
+  equivalent) is the current absolute altitude minus this ground reference, so
+  it follows pressure even while disarmed.  `s_baroEstimatorRefAbsCm`
+  reproduces `inav_reset_altitude = FIRST_ARM` (the iNav default): it is reset
+  while never armed and frozen on the first armed sample, so the fused Z stays
+  at ground zero before arming and then follows the baro.  A pressure decrease
+  produces a positive altitude increase in both fields.
 - `MSP_ALTITUDE` field 0 is `altitudeCm`, field 1 is `climbCms`, field 2 is
   the ground-relative baro altitude.  Field 0 keeps the positive-up correction
   from commit `8534934`; it is not negated and not reverted.
@@ -141,10 +145,14 @@ subset):
 4. **GNSS EPV is the iNav default 500 cm.**  `IMPLEMENTATION`: `gnssFix_t`
    carries HDOP but no EPE, matching iNav's `validEPE == false` path
    (`INAV_GPS_DEFAULT_EPV`).  Baro EPV is the default 100 cm.
-5. **One merged baro ground reference.**  iNav keeps a sensor-level
-   `baroGroundAltitude` plus the estimator `initialBaroAltitudeOffset`.  This
-   tree uses one reference, reset while never armed and frozen on first arm,
-   which reproduces the FIRST_ARM behaviour with one offset.
+5. **Two baro references, matching the iNav split.**  iNav keeps a
+   sensor-level `baroGroundAltitude` plus the estimator
+   `initialBaroAltitudeOffset`.  This tree has `s_baroGroundAbsCm` (captured
+   once from the first sample, never reset; drives the MSP/OSD-visible
+   `altEstimatorBaroAltitudeCm()`) and `s_baroEstimatorRefAbsCm` (reset while
+   never armed, frozen on first arm; drives the fused Z).  Both use the same
+   integer conversion (deviation 6); neither field is forced to zero while
+   disarmed except at the initial sample.
 6. **Integer baro conversion.**  `main/nav` is float-free, so the ground
    relative baro altitude uses the existing 8.324 cm/Pa linearisation instead
    of the sensor-layer float ISA formula.  Ground and current sample use the
