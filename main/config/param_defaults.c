@@ -296,8 +296,8 @@ const paramDefault_t g_paramDefaults[] = {
      * receiver2_type: 0 NONE (disabled), 1 SERIAL (enabled), 2 MSP and
      * 3 SIM (SITL) are stored for fork parity but leave the back-up instance
      * idle.  serialrx_provider_rx2 reuses the serial_rx table of
-     * serialrx_provider.  failsafe_channel_rx2 is a 1-based channel index,
-     * 0 = disabled.
+     * serialrx_provider.  failsafe_channel_rx2 is a 0-based channel index,
+     * matching the fork; the _rx2 window bounds are appended at the table tail.
      *
      * Appended last, inside the existing mixer guard, so every earlier index
      * stays stable (append-only rule) and the reduced console fixture keeps
@@ -670,6 +670,32 @@ const paramDefault_t g_paramDefaults[] = {
     { "geozone_no_way_home_action",     PARAM_DEF_U8,  0,    0,   3,       "-" },
     { "geozone_safehome_zone_action",   PARAM_DEF_U8,  0,    0,   3,       "-" },
     { "geozone_safehome_as_inclusive",  PARAM_DEF_U8,  0,    0,   1,       "-" },
+#ifndef PARAM_DEFAULTS_NO_MIXER
+    /*
+     * Multi-RX failsafe-channel windows (iNav 8.0 settings.yaml:786-806 and
+     * :930-947).  The primary instance reads failsafe_channel/failsafe_min/
+     * failsafe_max from PG_RX_CONFIG; the back-up reads the _rx2 names from
+     * PG_RX2_CONFIG.  The channel is zero-based, exactly like the fork's
+     * rcStaging[select_config->failsafe_channel] lookup (rx.c:741), and 0 is a
+     * real selector, not a disabled sentinel.
+     *
+     * The window marks an instance ineligible while its selected channel sits
+     * strictly inside [min, max]; the fork's defaults are channel 0 with
+     * min = max = 0, which can never match and therefore stays inert.  iNav
+     * declares the min/max range as PWM_PULSE_MIN..PWM_PULSE_MAX (750..2250)
+     * but also defaults both to 0, so the stored range starts at 0 here to
+     * keep the disabled default representable.
+     *
+     * Appended at the table tail so every earlier storage index is unchanged;
+     * the values persist inside the existing parameter payload, and the 3-field
+     * rx2 block keeps its old width (storage version stays 27).
+     */
+    { "failsafe_channel",     PARAM_DEF_U8,  0, 0, 16,   "-" },
+    { "failsafe_min",         PARAM_DEF_U16, 0, 0, 2250, "us" },
+    { "failsafe_max",         PARAM_DEF_U16, 0, 0, 2250, "us" },
+    { "failsafe_min_rx2",     PARAM_DEF_U16, 0, 0, 2250, "us" },
+    { "failsafe_max_rx2",     PARAM_DEF_U16, 0, 0, 2250, "us" },
+#endif
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

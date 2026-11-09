@@ -78,10 +78,11 @@ typedef enum {
 /*
  * Per-instance resolved configuration, the project subset of iNav rxConfig_t
  * (iNav/6.0/src/main/rx/rx.h:111-147) plus the fork failsafe-channel fields
- * (local fork rx.h:142-144).  failsafeChannel is 1-based; 0 disables the
- * window.  The fork stores failsafe_min/max, but this firmware has no
- * parameters for them and r73 must not add any, so rx.c fills the fork's PG
- * defaults (both zero) and the window stays inert.
+ * (local fork rx.h:142-144).  failsafeChannel is zero-based, matching the
+ * fork's rcStaging[select_config->failsafe_channel] lookup.  The primary
+ * instance reads failsafe_channel/failsafe_min/failsafe_max and the back-up
+ * reads failsafe_channel_rx2/failsafe_min_rx2/failsafe_max_rx2; the iNav
+ * defaults (channel 0, min = max = 0) leave the window inert.
  */
 typedef struct {
     rxProvider_e provider;

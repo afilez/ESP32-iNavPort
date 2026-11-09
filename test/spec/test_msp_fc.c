@@ -4219,9 +4219,10 @@ static void test_pg_list_all_groups(void)
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 43 broadcastable groups: the local pid_* tail groups own the appended
-     * PIFF/TPA, level and bank settings, and serial_lp_port owns port 3. */
-    TEST_ASSERT_EQUAL_INT(44 * 6, replyLen);
+    /* 45 broadcastable groups: the local pid_* tail groups own the appended
+     * PIFF/TPA, level and bank settings, serial_lp_port owns port 3 and
+     * failsafe_window owns the appended RX window parameters. */
+    TEST_ASSERT_EQUAL_INT(45 * 6, replyLen);
 }
 
 static void test_pg_list_single_group(void)
@@ -4313,8 +4314,8 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 48 registered groups; 43 advertise a parameter range. */
-    TEST_ASSERT_EQUAL_INT(49, pgRegistryCount());
+    /* 50 registered groups; 45 advertise a parameter range. */
+    TEST_ASSERT_EQUAL_INT(50, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -4387,6 +4388,7 @@ static void test_pg_registry_ids_and_versions(void)
         {2027, "serial_lp_port"},
         {2028, "nav_rth"},
         {2029, "advanced_tuning_compat"},
+        {2030, "failsafe_window"},
     };
 
     TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),

@@ -27,7 +27,13 @@
  * carried 188 values plus the logic block, version 10 carried 177, and
  * version 9 carried parameter values only.  Loading an older blob keeps the
  * compiled LED, serial and rx2 defaults (the serial block is rebuilt from the
- * legacy mirrors, the rx2 values stay at their defaults). */
+ * legacy mirrors, the rx2 values stay at their defaults).
+ *
+ * The multi-RX failsafe-window parameters (failsafe_channel, failsafe_min,
+ * failsafe_max, failsafe_min_rx2, failsafe_max_rx2) are appended to the
+ * parameter payload at the table tail.  They persist through that payload, so
+ * the 3-field rx2 block keeps its width and STORAGE_VERSION stays 27; an older
+ * blob simply leaves the five appended values at their defaults. */
 
 /* Version 26 removes the twelve invented pid_<axis>_<term> rows from the
  * parameter payload and appends the iNav mc_ and fw_ rows.  Older parameter

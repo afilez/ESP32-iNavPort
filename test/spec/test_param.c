@@ -846,6 +846,48 @@ static void test_rx2_parameters_appended(void)
     TEST_ASSERT_EQUAL_INT32(16, value);
 }
 
+static void test_failsafe_window_parameters(void)
+{
+    static const struct {
+        const char *name;
+        paramType_t type;
+        int32_t max;
+        const char *unit;
+    } expected[] = {
+        { "failsafe_channel",  PARAM_U8,  16,   "-" },
+        { "failsafe_min",      PARAM_U16, 2250, "us" },
+        { "failsafe_max",      PARAM_U16, 2250, "us" },
+        { "failsafe_min_rx2",  PARAM_U16, 2250, "us" },
+        { "failsafe_max_rx2",  PARAM_U16, 2250, "us" },
+    };
+    int32_t applied = 0;
+    int32_t value = -1;
+
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+        const paramDef_t *def = lookupParam(expected[i].name);
+
+        TEST_ASSERT_NOT_NULL(def);
+        TEST_ASSERT_EQUAL_STRING(expected[i].name, def->name);
+        TEST_ASSERT_EQUAL_INT(expected[i].type, def->type);
+        TEST_ASSERT_EQUAL_INT32(0, def->defaultValue);
+        TEST_ASSERT_EQUAL_INT32(0, def->min);
+        TEST_ASSERT_EQUAL_INT32(expected[i].max, def->max);
+        TEST_ASSERT_EQUAL_STRING(expected[i].unit, def->unit);
+    }
+
+    TEST_ASSERT_TRUE(paramSet("failsafe_channel", 99, &applied));
+    TEST_ASSERT_EQUAL_INT32(16, applied);
+    TEST_ASSERT_TRUE(paramGet("failsafe_channel", &value));
+    TEST_ASSERT_EQUAL_INT32(16, value);
+
+    TEST_ASSERT_TRUE(paramSet("failsafe_min", 3000, &applied));
+    TEST_ASSERT_EQUAL_INT32(2250, applied);
+    TEST_ASSERT_TRUE(paramSet("failsafe_max_rx2", 1000, &applied));
+    TEST_ASSERT_EQUAL_INT32(1000, applied);
+    TEST_ASSERT_TRUE(paramGet("failsafe_max_rx2", &value));
+    TEST_ASSERT_EQUAL_INT32(1000, value);
+}
+
 static void test_receiver_type_parameter_appended(void)
 {
     /* was paramAt(paramCount()-1): 9 mix_*_condition params now come after receiver_type */
@@ -993,6 +1035,7 @@ int main(void)
     RUN_TEST(test_count_matches_defaults);
     RUN_TEST(test_capacity_has_headroom);
     RUN_TEST(test_rx2_parameters_appended);
+    RUN_TEST(test_failsafe_window_parameters);
     RUN_TEST(test_receiver_type_parameter_appended);
     RUN_TEST(test_feature_parameters_appended);
     RUN_TEST(test_names_unique);

@@ -203,12 +203,13 @@ the instance-to-UART binding is explicit.
   only take over after the selected instance has been silent for 200 ms
   (`RX_ANTI_FLAP_MS`, the fork's `DELAY_5_HZ`). Returning to a higher-priority
   instance is immediate, matching the fork.
-- `failsafe_channel_rx2` selects a 1-based channel; the fork condition
-  (`value > failsafe_min && value < failsafe_max`) marks that instance
-  ineligible. The fork's `failsafe_min_rx2` / `failsafe_max_rx2` settings do
-  not exist in this firmware and r73 must not add parameters, so both bounds
-  are the fork's PG defaults (0/0): the selector is stored and evaluated, but
-  the window is inert until those settings are added by a separate task.
+- `failsafe_channel` / `failsafe_min` / `failsafe_max` drive the primary
+  instance and `failsafe_channel_rx2` / `failsafe_min_rx2` / `failsafe_max_rx2`
+  drive the back-up. The channel is zero-based, matching the fork's
+  `rcStaging[select_config->failsafe_channel]` lookup; the window marks an
+  instance ineligible while its selected channel sits strictly inside
+  `[min, max]`. The iNav defaults (channel 0, min = max = 0) never match, so
+  the window stays inert until bounds are configured.
 - All instances ineligible or stale means the published snapshot is
   `valid == false`; the output layer applies global failsafe. A rejected frame
   keeps the last good channel values (the SBUS failsafe frame is the one
@@ -349,12 +350,14 @@ IBUS 115200 8N1. No build-time protocol macro participates in the binding.
 
 The r73 back-up adds a second open on the next `FUNCTION_RX_SERIAL` identifier.
 `main/rx/rx.c` reads `receiver_type`, `receiver2_type`,
-`serialrx_provider_rx2` and `failsafe_channel_rx2` directly through a weak
-`paramGet()` reference: the firmware links `main/config/param.c`, while the
-host RX test executables provide a local stub. `receiver_type` gates the
-primary serial instance exactly as iNav's `switch (rxConfig()->receiverType)`
-does; the other fields gate the optional second instance as before. This keeps
-the parameter, storage and port-config owners untouched.
+`serialrx_provider_rx2`, `failsafe_channel_rx2`, `failsafe_min_rx2`,
+`failsafe_max_rx2` and the primary `failsafe_channel` / `failsafe_min` /
+`failsafe_max` directly through a weak `paramGet()` reference: the firmware
+links `main/config/param.c`, while the host RX test executables provide a local
+stub. `receiver_type` gates the primary serial instance exactly as iNav's
+`switch (rxConfig()->receiverType)` does; the other fields gate the optional
+second instance as before. This keeps the parameter, storage and port-config
+owners untouched.
 
 Known integration gap: `port_config.c` still rejects two `SERIAL_RX` ports
 unless one of them is `TARGET_CRSF_ESC_PORT`. The CRSF2_PWM target exposes its

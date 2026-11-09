@@ -116,19 +116,22 @@ but it is not a build-time restriction.
   `serialrx_provider_rx2` selects its provider (the setting reuses the
   `serialrx_provider` value table). `receiver2_type == 0` keeps the exact
   single-RX behaviour.
-- `failsafe_channel_rx2` is a 1-based channel. The fork's window condition is
-  implemented, but `failsafe_min_rx2` / `failsafe_max_rx2` are not part of this
-  firmware's parameter set and r73 must not add parameters, so the window uses
-  the fork's PG defaults (0/0) and is inert until a later task adds them.
+- `failsafe_channel` / `failsafe_min` / `failsafe_max` drive the primary
+  instance and the `_rx2` names drive the back-up. The channel is zero-based
+  like the fork, and the window marks an instance ineligible while its channel
+  sits strictly inside `[min, max]`; the iNav defaults (channel 0, min = max =
+  0) keep it inert. The settings persist through the parameter payload and do
+  not change the storage version.
 - Selection is index-priority with the fork's 200 ms anti-flap guard
   (`DELAY_5_HZ`); returning to the primary is immediate. All instances invalid
   publishes `valid == false` (global failsafe). Takeover never closes or
   reinitialises the other instance.
 - iBUS shares one static decoder bound to `TARGET_IBUS_SLAVE_PORT`; only CRSF
-  and S.BUS have demonstrated independent same-protocol state. `main/config`
-  gained no new parameters: the three settings and the storage/PG plumbing
-  already came from r74. `rx.c` reads them through a weak `paramGet()` so the
-  host RX tests can supply their own stub.
+  and S.BUS have demonstrated independent same-protocol state. The storage/PG
+  plumbing for the three r74 settings predates the window parameters; the five
+  appended failsafe window names are the only later parameter additions.
+  `rx.c` reads every field through a weak `paramGet()` so the host RX tests can
+  supply their own stub.
 - Host ctest covers two CRSF instances (binding, takeover, anti-flap, return,
   re-takeover) and two S.BUS decoders. Hardware/HIL is pending.
 

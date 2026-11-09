@@ -25,6 +25,11 @@ static int32_t s_paramReceiverType = RX_TYPE_SERIAL;
 static int32_t s_paramReceiver2Type;
 static int32_t s_paramProviderRx2 = PORT_PROVIDER_CRSF;
 static int32_t s_paramFailsafeChannel;
+static int32_t s_paramFailsafeMin;
+static int32_t s_paramFailsafeMax;
+static int32_t s_paramFailsafeChannelRx2;
+static int32_t s_paramFailsafeMinRx2;
+static int32_t s_paramFailsafeMaxRx2;
 
 bool paramGet(const char *name, int32_t *value)
 {
@@ -40,8 +45,28 @@ bool paramGet(const char *name, int32_t *value)
         *value = s_paramProviderRx2;
         return true;
     }
-    if (strcmp(name, "failsafe_channel_rx2") == 0) {
+    if (strcmp(name, "failsafe_channel") == 0) {
         *value = s_paramFailsafeChannel;
+        return true;
+    }
+    if (strcmp(name, "failsafe_min") == 0) {
+        *value = s_paramFailsafeMin;
+        return true;
+    }
+    if (strcmp(name, "failsafe_max") == 0) {
+        *value = s_paramFailsafeMax;
+        return true;
+    }
+    if (strcmp(name, "failsafe_channel_rx2") == 0) {
+        *value = s_paramFailsafeChannelRx2;
+        return true;
+    }
+    if (strcmp(name, "failsafe_min_rx2") == 0) {
+        *value = s_paramFailsafeMinRx2;
+        return true;
+    }
+    if (strcmp(name, "failsafe_max_rx2") == 0) {
+        *value = s_paramFailsafeMaxRx2;
         return true;
     }
     return false;
@@ -86,7 +111,7 @@ static void makePortConfig(portConfig_t *cfg, portProvider_t provider,
 static void makeDualPortConfig(portConfig_t *cfg, portProvider_t primary,
                                uint8_t primaryPort, portProvider_t backup,
                                uint8_t backupPort, uint8_t receiver2Type,
-                               uint8_t failsafeChannel)
+                               uint8_t rx2FailsafeChannel)
 {
     memset(cfg, 0, sizeof(*cfg));
     cfg->serialRxProvider = primary;
@@ -99,7 +124,7 @@ static void makeDualPortConfig(portConfig_t *cfg, portProvider_t primary,
     cfg->ports[backupPort].invertSupported = true;
     s_paramReceiver2Type = (int32_t)receiver2Type;
     s_paramProviderRx2 = (int32_t)backup;
-    s_paramFailsafeChannel = (int32_t)failsafeChannel;
+    s_paramFailsafeChannelRx2 = (int32_t)rx2FailsafeChannel;
 }
 
 static int buildCrsfChannelFrame(const uint16_t raw[TEST_CHANNEL_COUNT],
@@ -167,6 +192,11 @@ void setUp(void)
     s_paramReceiver2Type = 0;
     s_paramProviderRx2 = PORT_PROVIDER_CRSF;
     s_paramFailsafeChannel = 0;
+    s_paramFailsafeMin = 0;
+    s_paramFailsafeMax = 0;
+    s_paramFailsafeChannelRx2 = 0;
+    s_paramFailsafeMinRx2 = 0;
+    s_paramFailsafeMaxRx2 = 0;
     TEST_ASSERT_TRUE(rxApplyConfig(NULL));
     TEST_ASSERT_TRUE(rxInit());
 }
@@ -585,6 +615,149 @@ void test_failsafe_channel_default_window_keeps_backup_eligible(void)
     TEST_ASSERT_EQUAL_UINT8(1u, rxGetRuntimeState()->activeInstance);
 }
 
+/*
+ * The fork indexes rcStaging[] with the configured channel directly, so
+ * failsafe_channel is zero-based and channel 0 is a real selector, not a
+ * "disabled" sentinel.  The window only becomes active when min/max are set.
+ * Channel 2 holds 1500 us here while channel 3 stays at 1000 us, so a
+ * one-based lookup would read the wrong channel and accept the instance.
+ */
+void test_primary_failsafe_window_uses_zero_based_channel(void)
+{
+    portConfig_t cfg;
+    uint16_t raw[TEST_CHANNEL_COUNT];
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+    int length;
+
+    makePortConfig(&cfg, PORT_PROVIDER_CRSF, 0u, false);
+    s_paramFailsafeChannel = 2;
+    s_paramFailsafeMin = 1400;
+    s_paramFailsafeMax = 1600;
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+
+    fillRaw(raw, 172u);
+    raw[2] = 991u; /* channel 2 = 1500 us, inside the failsafe window */
+    fakeClockSetMs(0u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_FALSE(rxGetChannels()->valid);
+
+    fillRaw(raw, 991u);
+    raw[2] = 172u; /* channel 2 = 1000 us, outside the window */
+    fakeClockSetMs(100u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT8(0u, rxGetRuntimeState()->activeInstance);
+}
+
+/* Channel 0 is a usable selector: only a 0/0 window is inert. */
+void test_primary_failsafe_channel_zero_is_evaluated(void)
+{
+    portConfig_t cfg;
+    uint16_t raw[TEST_CHANNEL_COUNT];
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+    int length;
+
+    makePortConfig(&cfg, PORT_PROVIDER_CRSF, 0u, false);
+    s_paramFailsafeChannel = 0;
+    s_paramFailsafeMin = 1400;
+    s_paramFailsafeMax = 1600;
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+
+    fillRaw(raw, 172u);
+    raw[0] = 991u; /* channel 0 = 1500 us, inside the window */
+    fakeClockSetMs(0u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_FALSE(rxGetChannels()->valid);
+
+    fillRaw(raw, 991u);
+    raw[0] = 172u; /* channel 0 = 1000 us, outside the window */
+    fakeClockSetMs(100u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+}
+
+/* iNav's defaults keep min/max at zero, which leaves the window inert. */
+void test_primary_failsafe_zero_window_is_inert(void)
+{
+    portConfig_t cfg;
+    uint16_t raw[TEST_CHANNEL_COUNT];
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+    int length;
+
+    makePortConfig(&cfg, PORT_PROVIDER_CRSF, 0u, false);
+    s_paramFailsafeChannel = 3;
+    s_paramFailsafeMin = 0;
+    s_paramFailsafeMax = 0;
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+
+    fillRaw(raw, 991u); /* channel 3 = 1500 us */
+    fakeClockSetMs(0u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1500u, rxGetChannelValue(3u));
+}
+
+/*
+ * The back-up reads failsafe_channel_rx2/failsafe_min_rx2/failsafe_max_rx2,
+ * not the primary window.  Its channel 5 sits inside its own 1400..1600 band
+ * at t=250 ms, so it must not take over; moving it outside the band at
+ * t=550 ms makes it eligible again.
+ */
+void test_backup_rx2_failsafe_window_uses_own_channel_and_bounds(void)
+{
+    portConfig_t cfg;
+    uint16_t raw[TEST_CHANNEL_COUNT];
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+    int length;
+
+    makeDualPortConfig(&cfg, PORT_PROVIDER_CRSF, 0u, PORT_PROVIDER_CRSF, 1u,
+                       1u, 5u);
+    s_paramFailsafeChannel = 0;
+    s_paramFailsafeMin = 0;
+    s_paramFailsafeMax = 0;
+    s_paramFailsafeMinRx2 = 1400;
+    s_paramFailsafeMaxRx2 = 1600;
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+
+    fakeClockSetMs(0u);
+    queueCrsfFrame(0u, 991u);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT8(0u, rxGetRuntimeState()->activeInstance);
+
+    fillRaw(raw, 991u);
+    raw[5] = 991u; /* channel 5 = 1500 us, inside the rx2 window */
+    fakeClockSetMs(250u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(1u, frame, length);
+    rxProcess();
+    TEST_ASSERT_FALSE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT8(0u, rxGetRuntimeState()->activeInstance);
+
+    fillRaw(raw, 991u);
+    raw[5] = 172u; /* channel 5 = 1000 us, outside the rx2 window */
+    fakeClockSetMs(550u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(1u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT8(1u, rxGetRuntimeState()->activeInstance);
+}
+
 static void test_mincheck_defaults_to_rx_min_usec_and_follows_updates(void)
 {
     TEST_ASSERT_EQUAL_UINT16(885, rxConfigMincheck());
@@ -921,6 +1094,10 @@ int main(void)
     RUN_TEST(test_backup_provider_controls_rate_and_frame);
     RUN_TEST(test_invalid_backup_provider_keeps_primary_running);
     RUN_TEST(test_failsafe_channel_default_window_keeps_backup_eligible);
+    RUN_TEST(test_primary_failsafe_window_uses_zero_based_channel);
+    RUN_TEST(test_primary_failsafe_channel_zero_is_evaluated);
+    RUN_TEST(test_primary_failsafe_zero_window_is_inert);
+    RUN_TEST(test_backup_rx2_failsafe_window_uses_own_channel_and_bounds);
     RUN_TEST(test_crsf_primary_and_ibus_backup_use_their_own_rate);
     RUN_TEST(test_dropping_the_receiver_keeps_a_rebound_msp_port_open);
     return UNITY_END();

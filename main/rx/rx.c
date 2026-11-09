@@ -65,8 +65,8 @@ static int32_t readRx2Param(const char *name, int32_t fallback)
 
 #define RX_SIGNAL_TIMEOUT_MS      100u
 #define RX_ANTI_FLAP_MS           200u
-#define RX_FAILSAFE_WINDOW_MIN_US 0u
-#define RX_FAILSAFE_WINDOW_MAX_US 0u
+/* settings.yaml:786-806,930-947 defaults: channel 0 with a 0/0 window. */
+#define RX_FAILSAFE_WINDOW_DEFAULT 0
 /* settings.yaml:764-775 rx_min_usec/rx_max_usec defaults. */
 #define RX_MIN_USEC_DEFAULT 885u
 #define RX_MAX_USEC_DEFAULT 2115u
@@ -233,8 +233,34 @@ static uint8_t collectRxPorts(const portConfig_t *cfg, uint8_t *ports)
     return count;
 }
 
+static uint8_t rxFailsafeChannel(const char *name)
+{
+    int32_t channel = readRxParam(name, RX_FAILSAFE_WINDOW_DEFAULT);
+
+    /* The parameter max is RC_CHANNEL_COUNT; windowMatches() treats that
+     * boundary as inert instead of silently wrapping it to channel 0. */
+    if (channel < 0 || channel > (int32_t)UINT8_MAX) {
+        return 0u;
+    }
+    return (uint8_t)channel;
+}
+
+static uint16_t rxFailsafeBound(const char *name)
+{
+    int32_t value = readRxParam(name, RX_FAILSAFE_WINDOW_DEFAULT);
+
+    if (value < 0) {
+        return 0u;
+    }
+    if (value > (int32_t)RX_PWM_PULSE_MAX_US) {
+        return (uint16_t)RX_PWM_PULSE_MAX_US;
+    }
+    return (uint16_t)value;
+}
+
 static void fillInstanceConfig(rxConfig_t *out, const portConfig_t *cfg,
-                               uint8_t port, portProvider_t provider)
+                               uint8_t port, portProvider_t provider,
+                               bool backup)
 {
     memset(out, 0, sizeof(*out));
     (void)providerFromPort(provider, &out->provider);
@@ -242,8 +268,15 @@ static void fillInstanceConfig(rxConfig_t *out, const portConfig_t *cfg,
     out->invertSupported = cfg->ports[port].invertSupported;
     out->invertRx = out->provider == RX_PROVIDER_SBUS;
     out->baud = providerBaud(out->provider);
-    out->failsafeMinUs = RX_FAILSAFE_WINDOW_MIN_US;
-    out->failsafeMaxUs = RX_FAILSAFE_WINDOW_MAX_US;
+    if (backup) {
+        out->failsafeChannel = rxFailsafeChannel("failsafe_channel_rx2");
+        out->failsafeMinUs = rxFailsafeBound("failsafe_min_rx2");
+        out->failsafeMaxUs = rxFailsafeBound("failsafe_max_rx2");
+    } else {
+        out->failsafeChannel = rxFailsafeChannel("failsafe_channel");
+        out->failsafeMinUs = rxFailsafeBound("failsafe_min");
+        out->failsafeMaxUs = rxFailsafeBound("failsafe_max");
+    }
     out->mincheck = (uint16_t)readRxParam("rx_min_usec",
                                           (int32_t)RX_MIN_USEC_DEFAULT);
     out->maxUs = (uint16_t)readRxParam("rx_max_usec",
@@ -267,7 +300,7 @@ static bool configFromPort(const portConfig_t *cfg, rxConfig_t *out,
         return false;
     }
 
-    fillInstanceConfig(&out[0], cfg, ports[0], cfg->serialRxProvider);
+    fillInstanceConfig(&out[0], cfg, ports[0], cfg->serialRxProvider, false);
     if (!validateConfig(&out[0], reason)) {
         return false;
     }
@@ -277,13 +310,8 @@ static bool configFromPort(const portConfig_t *cfg, rxConfig_t *out,
         rxConfig_t backup;
         portProvider_t backupProvider = (portProvider_t)readRx2Param(
             "serialrx_provider_rx2", PORT_PROVIDER_CRSF);
-        int32_t failsafeChannel = readRx2Param("failsafe_channel_rx2", 0);
 
-        if (failsafeChannel < 0 || failsafeChannel > RC_CHANNEL_COUNT) {
-            failsafeChannel = 0;
-        }
-        fillInstanceConfig(&backup, cfg, ports[1], backupProvider);
-        backup.failsafeChannel = (uint8_t)failsafeChannel;
+        fillInstanceConfig(&backup, cfg, ports[1], backupProvider, true);
         if (validateConfig(&backup, reason)) {
             out[1] = backup;
             count = 2u;
@@ -311,8 +339,9 @@ static void compiledDefaults(rxConfig_t *out, uint8_t *outCount)
     out[0].invertRx = out[0].provider == RX_PROVIDER_SBUS;
     out[0].invertSupported = PORT_CFG_INVERT_SUPPORTED != 0;
     out[0].baud = providerBaud(out[0].provider);
-    out[0].failsafeMinUs = RX_FAILSAFE_WINDOW_MIN_US;
-    out[0].failsafeMaxUs = RX_FAILSAFE_WINDOW_MAX_US;
+    out[0].failsafeChannel = rxFailsafeChannel("failsafe_channel");
+    out[0].failsafeMinUs = rxFailsafeBound("failsafe_min");
+    out[0].failsafeMaxUs = rxFailsafeBound("failsafe_max");
     out[0].mincheck = (uint16_t)readRxParam("rx_min_usec",
                                             (int32_t)RX_MIN_USEC_DEFAULT);
     out[0].maxUs = (uint16_t)readRxParam("rx_max_usec",
@@ -539,19 +568,21 @@ static void syncState(void)
         s_activeInstance >= 0 ? (uint8_t)s_activeInstance : 0u;
 }
 
-static bool windowMatches(const rxConfig_t *cfg, const uint16_t *staging)
+/*
+ * The fork indexes rcStaging[] with the configured channel directly, so the
+ * channel is zero-based.  A channel outside the published range cannot be
+ * evaluated and leaves the window inert; a 0/0 min/max pair never matches and
+ * therefore keeps the instance eligible.
+ */
+static bool windowMatches(const rxConfig_t *cfg, const uint16_t *channels)
 {
-    uint8_t channel;
+    uint8_t channel = cfg->failsafeChannel;
 
-    if (cfg->failsafeChannel == 0u) {
-        return false;
-    }
-    channel = (uint8_t)(cfg->failsafeChannel - 1u);
     if (channel >= RC_CHANNEL_COUNT) {
         return false;
     }
-    return staging[channel] > cfg->failsafeMinUs &&
-           staging[channel] < cfg->failsafeMaxUs;
+    return channels[channel] > cfg->failsafeMinUs &&
+           channels[channel] < cfg->failsafeMaxUs;
 }
 
 bool rxUpdateCheck(uint32_t nowMs)
@@ -642,7 +673,7 @@ static void calculateChannels(uint32_t nowMs)
             continue;
         }
 
-        if (windowMatches(&s_config[instance], staging)) {
+        if (windowMatches(&s_config[instance], mapped)) {
             data->rxFlightChannelsValid = false;
             continue;
         }

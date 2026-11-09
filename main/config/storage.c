@@ -267,7 +267,10 @@ static bool buildPayload(uint8_t *payload, uint16_t length)
 /*
  * The rx2 block repeats the three PG 2013 values verbatim so a future layout
  * can grow PG_RX2_CONFIG without moving the parameter payload.  The C1 table
- * remains the live owner; this block is the persisted projection.
+ * remains the live owner; this block is the persisted projection.  The rx2
+ * failsafe window bounds (failsafe_min_rx2/failsafe_max_rx2) and the primary
+ * window are appended to the parameter payload only, so this block stays at
+ * three fields and the blob version does not change.
  */
 #ifndef PARAM_DEFAULTS_NO_MIXER
 static const char *const s_rx2ParamNames[3] = {

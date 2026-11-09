@@ -298,6 +298,15 @@ static const pgRegistryEntry_t s_groups[] = {
      "geozone_mr_stop_distance,geozone_safe_altitude_distance,"
      "geozone_no_way_home_action,geozone_safehome_zone_action,"
      "geozone_safehome_as_inclusive"},
+    /*
+     * iNav owns the primary window in PG_RX_CONFIG (24) and the _rx2 trio in
+     * PG_RX2_CONFIG (129).  Both source groups sit mid-table while these five
+     * names are the append-only tail run, so they take one local id instead of
+     * splitting an existing range.
+     */
+    {2030, PG_REGISTRY_VERSION_LAYOUT, "failsafe_window",
+     "failsafe_channel,failsafe_min,failsafe_max,failsafe_min_rx2,"
+     "failsafe_max_rx2"},
 };
 
 static int groupCount(void)
