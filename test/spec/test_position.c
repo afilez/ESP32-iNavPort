@@ -213,6 +213,33 @@ static void test_altitude_delta_and_vertical_speed(void)
     TEST_ASSERT_EQUAL_INT32(-10 * 65536, pos->vDown);
 }
 
+static void test_raw_altitude_delta_survives_fused_publish(void)
+{
+    gnssFix_t origin;
+    gnssFix_t first;
+    gnssFix_t second;
+    const position_t *pos;
+
+    makeFix(&origin, 0, 0, 100000, 1000U, true);
+    makeFix(&first, 0, 0, 110000, 2000U, true);
+    makeFix(&second, 0, 0, 115000, 3000U, true);
+
+    s_nowMs = 1000U;
+    positionUpdate(&origin);
+    s_nowMs = 2000U;
+    positionUpdate(&first);
+
+    /* The Z estimator overwrites the published values between GNSS fixes. */
+    positionSetAltitude(500000, 12345);
+
+    s_nowMs = 3000U;
+    positionUpdate(&second);
+
+    pos = positionGet();
+    TEST_ASSERT_EQUAL_INT32(15000, pos->gpsAltMm);
+    TEST_ASSERT_EQUAL_INT32(-5 * 65536, pos->gpsVDown);
+}
+
 static void test_velocity_from_position_delta(void)
 {
     gnssFix_t origin;
@@ -411,6 +438,7 @@ int main(void)
     RUN_TEST(test_one_km_track_reconstruction);
     RUN_TEST(test_distance_squared_reference);
     RUN_TEST(test_altitude_delta_and_vertical_speed);
+    RUN_TEST(test_raw_altitude_delta_survives_fused_publish);
     RUN_TEST(test_velocity_from_position_delta);
     RUN_TEST(test_gnss_fallback_velocity_and_heading);
     RUN_TEST(test_stale_fix_keeps_position);

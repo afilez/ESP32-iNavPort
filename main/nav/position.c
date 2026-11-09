@@ -246,7 +246,7 @@ void positionUpdate(const gnssFix_t *fix)
 
     previousNorth = s_state.northCm;
     previousEast = s_state.eastCm;
-    previousAlt = s_state.altMm;
+    previousAlt = s_state.gpsAltMm;
 
     s_state.northCm = northCm;
     s_state.eastCm = eastCm;
