@@ -307,6 +307,17 @@ Fix: `autotuneUpdateGains()` now mirrors the bank with
 `pidProfilesGainsStoreToParam()` and the rates with
 `controlRateProfileParamsLoad(rateIndex)` after `setControlRateProfile()`.
 
+iNav basis: `autotuneUpdateGains()` writes the live `pidBankMutable()` and
+`currentControlRateProfile` (`flight/pid_autotune.c:95-102`); `pidBankMutable()`
+is `&pidProfileMutable()->bank_fw` (`flight/pid.c:1382-1384`), and settings/MSP
+read those same PG fields (`fc/settings.c:250-254`) and persist the same PG
+(`fc/config.c:380-381`).  iNav has no second store, so it needs no mirror.
+This tree duplicates the values into the parameter table and syncs that table
+back over the PG arrays on every `set` (`cli/console.c:3028-3031`,
+`msp/msp_fc.c:712-718`); the mirror therefore reproduces the iNav-visible
+result.  It is a declared adapter for the dual store, not a new behaviour; it
+must be removed if the parameter table stops being authoritative.
+
 Evidence: host `ctest` 85/85; `test_pid_autotune` 7/7 including
 `test_updates_reach_the_parameter_mirror`; `FC_C6_GY87` build `0x90fa0`.
 
