@@ -42,7 +42,7 @@ int32_t navWaypointRadiusCm(void);
 | Parameter | Type | Min | Max | Resolution | Overflow behaviour |
 |---|---|---|---|---|---|
 | `mode` | `navState_t` enum | NAV_MANUAL (0) | NAV_LOITER (3) | one state | TBD: an out-of-range cast is unspecified |
-| `count` | `uint8` waypoints | 0 | 16 (`NAV_MAX_WAYPOINTS`) | 1 waypoint | TBD: counts above 16 are unspecified |
+| `count` | `uint8` waypoints | 0 | 15 (`NAV_MAX_WAYPOINTS`) | 1 waypoint | counts above 15 are rejected |
 | `fix->latE7` | `int32` E7 degrees | -900000000 | 900000000 | 1e-7 deg | invalid fix: `out->valid = false`, state holds |
 | `fix->lonE7` | `int32` E7 degrees | -1800000000 | 1800000000 | 1e-7 deg | as the latitude row |
 | `fix->altMm` | `int32` mm | -2147483648 | 2147483647 | 1 mm | invalid fix: output invalid |
