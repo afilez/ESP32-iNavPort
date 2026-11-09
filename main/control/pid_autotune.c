@@ -16,6 +16,11 @@
 extern pidControllerType_e controlPidControllerType(void) __attribute__((weak));
 extern void controlLoadPidProfile(void) __attribute__((weak));
 extern outputMode_t controlGetMode(void) __attribute__((weak));
+/* The parameter table is the surface the CLI and Configurator read, and a
+ * later pid/rate write syncs it back into the PG arrays.  Mirror the live
+ * gains so Auto Tune is visible and is not undone by the next write. */
+extern void pidProfilesGainsStoreToParam(void) __attribute__((weak));
+extern void controlRateProfileParamsLoad(uint8_t index) __attribute__((weak));
 
 #ifdef USE_AUTOTUNE_FIXED_WING
 
@@ -122,6 +127,12 @@ static void autotuneUpdateGains(const autotuneData_t *data)
             roundRate(data[axis].rate);
     }
     setControlRateProfile(rateIndex);
+    if (pidProfilesGainsStoreToParam != NULL) {
+        pidProfilesGainsStoreToParam();
+    }
+    if (controlRateProfileParamsLoad != NULL) {
+        controlRateProfileParamsLoad(rateIndex);
+    }
     if (controlLoadPidProfile != NULL) {
         controlLoadPidProfile();
     }

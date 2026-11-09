@@ -49,6 +49,20 @@ outputMode_t controlGetMode(void)
     return s_mode;
 }
 
+static unsigned s_gainMirrorCount;
+static unsigned s_rateMirrorCount;
+
+void pidProfilesGainsStoreToParam(void)
+{
+    ++s_gainMirrorCount;
+}
+
+void controlRateProfileParamsLoad(uint8_t index)
+{
+    (void)index;
+    ++s_rateMirrorCount;
+}
+
 uint8_t controlRateProfileIndex(void)
 {
     return 0;
@@ -237,6 +251,22 @@ static void test_priority_and_arming_gates(void)
     TEST_ASSERT_TRUE(STATE(AUTO_TUNE));
 }
 
+static void test_updates_reach_the_parameter_mirror(void)
+{
+    s_gainMirrorCount = 0;
+    s_rateMirrorCount = 0;
+
+    autotuneUpdateState();
+    runSamples(256U);
+    TEST_ASSERT_TRUE(s_gainMirrorCount > 0);
+    TEST_ASSERT_TRUE(s_rateMirrorCount > 0);
+
+    s_autoMode = false;
+    autotuneUpdateState();
+    TEST_ASSERT_TRUE(s_gainMirrorCount > 0);
+    TEST_ASSERT_TRUE(s_rateMirrorCount > 0);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -246,5 +276,6 @@ int main(void)
     RUN_TEST(test_horizon_mode_adjusts_rates);
     RUN_TEST(test_angle_mode_keeps_the_rate);
     RUN_TEST(test_priority_and_arming_gates);
+    RUN_TEST(test_updates_reach_the_parameter_mirror);
     return UNITY_END();
 }
