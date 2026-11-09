@@ -4,6 +4,15 @@
 > removed; `FC_C6_GY87` is the only current target. Details are kept as
 > implementation evidence, not as a description of the current build.
 
+> **Correction (2026-11-09):** the current `FC_C6_GY87` IBUS slave does not use
+> the two-address table below. It answers iNav 8.0's 16-address table
+> (`main/protocol/ibus/AGENTS.md`): voltage, temperature, flight-controller
+> status at address 3, attitude, current, baro/home/GNSS data and ground speed.
+> `main/bridge/ibus_telemetry.c` fills that table from the project's sensors,
+> GNSS and navigation state. The old two-address description and the §11
+> bullets below are kept as historical implementation evidence for the removed
+> BRG_* target.
+
 Status: design approved; implemented and verified by build + host tests;
 hardware bench verification pending (see §11)
 Date: 2026-10-21 (design), 2026-10-22 (implementation update)
@@ -166,15 +175,16 @@ measurement  0x06 [0xA0 | address] value_le16 checksum
 
 Checksum is `0xFFFF - sum(bytes before checksum)`, little endian.
 
-The slave exposes two logical sensors:
+The historical BRG target exposed two logical sensors:
 
 | Address | Type | Value | Invalid value |
 |---|---|---|---|
 | 1 | `0x03` EXTV | ESC voltage, 0.01 V per count | `0x8000` (N/A) |
 | 2 | `0x7E` SPE | airspeed, km/h | `0` |
 
-Requests for other addresses are ignored. Address constants are build-time
-macros so a receiver that requires a different order can be accommodated.
+This is no longer the implementation: current firmware answers addresses 0..15
+with the iNav 8.0 default table; see the correction note above and
+`main/protocol/ibus/AGENTS.md`.
 
 ### 3.3 Downstream: ESC servo and telemetry
 
@@ -461,11 +471,12 @@ Status: **build- and host-test-verified; hardware bench verification pending.**
 
 - `main/protocol/ibus/ibus_slave.c` — UART0 receiver slave: parses 32-byte
   servo frames and 4-byte telemetry requests, exposes 16 channels, answers
-  addresses 1 (voltage) and 2 (airspeed) immediately.
+  telemetry addresses 0..15 immediately.
 - `main/protocol/ibus/ibus_esc.c` — UART1 ESC master: 7 ms servo frames,
   address scan, EXTV discovery/type/measurement polling.
-- `main/bridge/ibus_telemetry.c` — maps ESC voltage and MSP airspeed into the
-  slave's measurement set with `0x8000` / `0` invalid values.
+- `main/bridge/ibus_telemetry.c` — fills the iNav 8.0 16-address table from
+  battery, baro, attitude, current, home/GNSS and navigation state, including
+  the address-3 status word.
 - `main/rc/rc_source.c` — IBUS source selected by `TARGET_RC_SOURCE_IBUS`;
   converts 16 raw channels to 1000..2000 µs.
 - `main/rc/rc_output.c` — `rcOutputIsArmed()` added so the ESC frame can force

@@ -19,28 +19,35 @@ adjustment, without touching attitude.
 
 ## 3. Interface
 
-`main/nav/altitude.h`:
+`main/nav/alt_hold.h`:
 
 ```c
 typedef struct {
-    int32_t targetAltMm;
-    q16_t   climbCmd;      /* m/s Q16.16 */
-    int32_t homeAltMm;
+    int32_t targetAltCm;   /* cm above home */
+    q16_t   climbCmd;      /* cm/s Q16.16 */
+    int32_t homeAltCm;
+    /* filter/integrator/base-throttle state follows */
 } altitudeHold_t;
 
-void altitudeInit(altitudeHold_t *a, int32_t targetAltMm);
-void altitudeSetHome(altitudeHold_t *a, int32_t homeAltMm);
+void altitudeInit(altitudeHold_t *a, int32_t targetAltCm);
+void altitudeSetHome(altitudeHold_t *a, int32_t homeAltCm);
+void altitudeSetTarget(altitudeHold_t *a, int32_t targetAltCm);
 void altitudeUpdate(altitudeHold_t *a, const baroSample_t *baro,
                     q16_t *throttleOut);
 ```
+
+The navigation state exposes its target through `navGetAltitudeTargetCm()`;
+`fc_main` calls `altitudeSetTarget()` before `altitudeUpdate()`, then
+`fwAltitudeUpdate()` turns `climbCmd` into pitch.  `ALT_HOLD_TARGET_UNSET`
+means "capture the first valid altitude".
 
 ### 3.1 Numeric ranges
 
 | Parameter | Type | Min | Max | Resolution | Overflow behaviour |
 |---|---|---|---|---|---|
-| `a->targetAltMm` | `int32` mm | -2147483648 | 2147483647 | 1 mm | saturates at the int32 limits; the error term is clamped to +-500 m before the gain |
-| `a->climbCmd` | `q16_t` Q16.16 m/s | -32768 | 32767.99998 (32768 exclusive) | 1.526e-5 m/s | saturates at +-3 m/s (loop clamp) |
-| `a->homeAltMm` | `int32` mm | -2147483648 | 2147483647 | 1 mm | relative subtraction, then the +-500 m clamp; see `targetAltMm` |
+| `a->targetAltCm` | `int32` cm | -2147483648 | 2147483647 | 1 cm | `INT32_MIN` means unset; error is clamped to +-50000 cm before the gain |
+| `a->climbCmd` | `q16_t` Q16.16 cm/s | -32768 | 32767.99998 (32768 exclusive) | 1.526e-5 cm/s | saturates at +-300 cm/s (loop clamp) |
+| `a->homeAltCm` | `int32` cm | -2147483648 | 2147483647 | 1 cm | first valid baro sample becomes home; loop uses relative altitude |
 | `baro->pressurePa` | `int32` Pa | -2147483648 | 2147483647 | 1 Pa | input only; the physical range is S2's contract |
 | `baro->temperatureCentiC` | `int16` centi-degrees C | -32768 (-327.68 C) | 32767 (327.67 C) | 0.01 C | input only |
 | `baro->timestampMs` | `uint32` ms | 0 | 4294967295 | 1 ms | wraps modulo 2^32 ms (49.7 days) |
@@ -48,12 +55,13 @@ void altitudeUpdate(altitudeHold_t *a, const baroSample_t *baro,
 
 ## 4. Behaviour
 
-- Altitude is relative to `homeAltMm`, not sea level.
-- `error = target - current`; `climbCmd = kp * error`, clamped to +-3 m/s.
+- Altitude is relative to `homeAltCm`, not sea level.
+- `error = target - current`; `climbCmd = kp * error`, clamped to +-300 cm/s.
 - Throttle: base throttle plus `ki * climbCmd`, clamped 0..1.
 - A first-order low-pass on the barometric altitude reduces noise.
 - On barometer timeout (> 2 s), `climbCmd = 0`, throttle holds the base.
-- The loop runs at 10 Hz with the navigation task.
+- `navGetAltitudeTargetCm()` supplies the RTH/WP/loiter target; the loop runs
+  in the housekeeping slot with the navigation task.
 
 ## 5. Error handling
 
@@ -65,12 +73,12 @@ void altitudeUpdate(altitudeHold_t *a, const baroSample_t *baro,
 
 | Item | Value |
 |---|---|
-| RAM | 16 B |
+| RAM | < 128 B |
 | CPU | < 0.2% at 10 Hz |
 
 ## 7. Tests
 
-- `test_altitude`: step response, clamp, timeout, base throttle hold.
+- `test_alt_hold`: step response, clamp, timeout, base throttle hold.
 - SIL: +-5 m in calm air.
 - Barometer dropout: climb command goes to zero.
 - Failure: barometer timeout (no new sample for more than 2 s): `climbCmd = 0`,

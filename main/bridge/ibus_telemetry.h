@@ -1,10 +1,12 @@
 /*
  * IBUS telemetry policy.
  *
- * Maps the ESC master pack voltage and the MSP airspeed reading into the
- * measurement set that the receiver-facing IBUS slave answers with.  This
- * module owns the validity policy only: it never parses protocol frames and
- * never touches a UART.
+ * Fills the iNav 8.0 default 16-address measurement table that the
+ * receiver-facing IBUS slave answers with: battery voltage, baro temperature
+ * and altitude, attitude yaw, current, home bearing/distance, GNSS position
+ * and speed, and the address-3 flight-controller status word (mode, satellites,
+ * fix, home, HDOP).  This module only owns the value policy; it never parses
+ * protocol frames and never touches a UART.
  */
 
 #pragma once

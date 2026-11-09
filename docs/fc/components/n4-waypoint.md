@@ -22,12 +22,15 @@ local frame.
 `main/nav/waypoint.h`:
 
 ```c
-#define NAV_MAX_WAYPOINTS 16
+#define NAV_MAX_WAYPOINTS 15
 
 typedef struct {
-    int32_t latE7;
-    int32_t lonE7;
-    int32_t altMm;
+    int32_t lat;    /* degrees x 1e7 */
+    int32_t lon;    /* degrees x 1e7 */
+    int32_t alt;    /* centimetres */
+    int16_t p1, p2, p3;
+    uint8_t action;
+    uint8_t flag;
 } waypoint_t;
 
 int32_t waypointBearingCdeg(const position_t *from, const waypoint_t *to);
@@ -36,6 +39,9 @@ int32_t waypointCrossTrackCm(const position_t *pos, const waypoint_t *from,
                              const waypoint_t *to);
 bool waypointReached(const position_t *pos, const waypoint_t *wp,
                      uint16_t radiusM);
+bool waypointReachedCm(const position_t *pos, const waypoint_t *wp,
+                       int32_t radiusCm);
+int32_t waypointAltitudeMm(const waypoint_t *wp);
 ```
 
 ### 3.1 Numeric ranges
@@ -44,8 +50,9 @@ bool waypointReached(const position_t *pos, const waypoint_t *wp,
 |---|---|---|---|---|---|
 | `waypoint_t.latE7` | `int32` E7 degrees | -900000000 | 900000000 | 1e-7 deg | TBD: waypoint range validation is unspecified |
 | `waypoint_t.lonE7` | `int32` E7 degrees | -1800000000 | 1800000000 | 1e-7 deg | TBD: waypoint range validation is unspecified |
-| `waypoint_t.altMm` | `int32` mm | -2147483648 | 2147483647 | 1 mm | not used by waypoint math; stored unchanged |
+| `waypoint_t.alt` | `int32` cm | -2147483648 | 2147483647 | 1 cm | converted to mm by `waypointAltitudeMm()`; not used by bearing/distance |
 | `radiusM` | `uint16` m | 0 | 65535 | 1 m | no arithmetic; radii above 65535 m are not representable |
+| `radiusCm` | `int32` cm | 0 | 2147483647 | 1 cm | used by `waypointReachedCm()` / `waypointAdvanceCm()` |
 | `waypointBearingCdeg` return | `int32` centidegrees | 0 | 35999 | 0.01 deg | normalised into 0..35999 (wrap) |
 | `waypointDistanceCm` return | `int32` cm | 0 | 2147483647 | 1 cm | saturates at 2147483647 cm (about 21475 km) |
 | `waypointCrossTrackCm` return | `int32` cm | -2147483648 | 2147483647 | 1 cm | saturates at the int32 limits |
@@ -58,8 +65,10 @@ bool waypointReached(const position_t *pos, const waypoint_t *wp,
 - Bearing: `atan2(east, north)` in Q15, converted to centidegrees 0..35999.
 - Distance: integer sqrt of int64 squared distance, in centimetres.
 - Cross-track: perpendicular distance from the leg, signed right positive.
-- Arrival: distance <= radius, with the radius in metres.
+- Arrival: distance <= radius; navigation passes `nav_wp_radius` in centimetres.
 - All math is fixed point; no float.
+- The mission list itself is persisted by `nav/mission.c` through the storage
+  block; this module only owns the live list and the math.
 
 ## 5. Error handling
 
@@ -71,7 +80,7 @@ bool waypointReached(const position_t *pos, const waypoint_t *wp,
 
 | Item | Value |
 |---|---|
-| RAM | 16 waypoints x 12 B = 192 B |
+| RAM | 15 waypoints x 20 B = 300 B plus home |
 | CPU | < 0.2% at 10 Hz |
 
 ## 7. Tests
@@ -93,6 +102,6 @@ Test output and a table of reference distances.
 
 | # | Question | Default |
 |---|---|---|
-| 1 | Waypoint storage location | parameter blob, E7 |
-| 2 | Maximum count | 16 |
-| 3 | Out-of-range waypoint E7: reject at load or clamp | TBD |
+| 1 | Waypoint storage location | storage block id 58, 300-byte mission copy |
+| 2 | Maximum count | 15 mission waypoints (`NAV_MAX_WAYPOINTS`) |
+| 3 | Out-of-range waypoint E7: reject at load or clamp | rejected by `waypointListValid()` |
