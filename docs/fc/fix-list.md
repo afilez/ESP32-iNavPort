@@ -759,10 +759,15 @@ iNav evidence: `MSP_ALTITUDE` writes `baroGetLatestAltitude()`
 (`src/main/sensors/barometer.c:323-335`). `MSP2_SENSOR_BAROMETER` (`0x1F05`) is
 handled at `fc_msp.c:4194`. Compare the exact field the Configurator polls.
 
-Resolution (host-tested): `main/protocol/msp/msp_fc.c::writeAltitude()` now
-reports `baroSampleAltitudeCm(&baro)` in the third field; no sample returns 0.
-OSD and MSP share `main/sensors/baro_altitude.h`. Live Configurator scaling and
-board pressure response remain to be captured.
+Resolution (host-tested): `main/sensors/barometer.c` is the iNav
+`sensors/barometer.c` service.  `sensorBus` feeds every raw sample through
+`baroUpdate()`, `baroStartCalibration()` opens the 2000 ms ground window, and
+`baroCalculateAltitude()` applies the iNav ISA relation relative to
+`baroGroundAltitude`.  `main/protocol/msp/msp_fc.c::writeAltitude()` calls
+`baroGetLatestAltitude()` directly for the MSP_ALTITUDE barometer-altitude
+word, exactly as `fc_msp.c:638` does; the absolute-ISA `baro_altitude.h`
+accessor is removed.  Live Configurator scaling and board pressure response
+remain to be captured.
 
 #### OPEN-033d — Airspeed noise and low-pass filtering (blocked on raw data)
 

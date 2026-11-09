@@ -69,6 +69,7 @@
 #include "rx/rx.h"
 #include "sched/scheduler.h"
 #include "sensors/battery.h"
+#include "sensors/barometer.h"
 #include "sensors/calibration.h"
 #include "sensors/driver_registry.h"
 #include "sensors/esc_sensor.h"
@@ -1247,7 +1248,6 @@ static void housekeepingSlot(void *arg)
     gnssFix_t fix;
     baroSample_t baro;
     attitudeSnapshot_t attitude;
-    const baroSample_t *baroPtr = NULL;
     const attitudeSnapshot_t *attitudePtr = NULL;
     bool haveFix;
     int count;
@@ -1265,16 +1265,16 @@ static void housekeepingSlot(void *arg)
 #if defined(SIL_HOST)
     silHostGnssFix(&fix);
 #endif
-    if (sensorBusGetBaro(&baro)) {
-        baroPtr = &baro;
-    }
+    /* HIL samples are fed to the barometer service here; the hardware path is
+     * fed by baroService(). */
+    (void)sensorBusGetBaro(&baro);
     if (attitudeGetSnapshot(&attitude)) {
         attitudePtr = &attitude;
     }
     windEstimatorUpdate(platformMillis(), haveFix ? &fix : NULL, attitudePtr);
     navEmergencyLandingSetLandingDetected(
         fcUpdateLandingDetector(attitudePtr));
-    navUpdate(haveFix ? &fix : NULL, attitudePtr, baroPtr, &s_navSetpoint);
+    navUpdate(haveFix ? &fix : NULL, attitudePtr, &s_navSetpoint);
     /*
      * iNav navigation owns posControl.desiredState.pos.z: RTH resolves its
      * phase target, NAV_WP the waypoint leg profile and non-RTH LOITER the
@@ -1723,6 +1723,7 @@ void fcMain(void)
          * gates BOXAUTOLEVEL (iNav fc_msp_box.c:283-285). */
         rcModesRebuildActiveBoxes();
     }
+    baroStartCalibration();
     (void)attitudeInit();
     fcApplyCalibration();
     batteryInit();

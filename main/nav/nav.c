@@ -1191,7 +1191,7 @@ navRthPhase_t navRthGetPhase(void)
 }
 
 void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
-               const baroSample_t *baro, controlSetpoint_t *out)
+               controlSetpoint_t *out)
 {
     const position_t *pos;
     uint32_t nowMs;
@@ -1217,14 +1217,14 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
     if (s_emergencyActive && att != NULL && att->valid) {
         if (fix != NULL) {
             positionUpdate(fix);
-            altEstimatorUpdate(baro, nowMs);
+            altEstimatorUpdate(nowMs);
             if (!fix->valid &&
                 (uint32_t)(nowMs - fix->timestampMs) > NAV_GNSS_LOSS_MS) {
                 navHandleLoss(nowMs);
             }
         } else {
             positionUpdate(NULL);
-            altEstimatorUpdate(baro, nowMs);
+            altEstimatorUpdate(nowMs);
         }
         pos = positionGet();
         navEmergencyStep(pos, fix);
@@ -1234,7 +1234,7 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
 
     if (fix == NULL) {
         positionUpdate(NULL);
-        altEstimatorUpdate(baro, nowMs);
+        altEstimatorUpdate(nowMs);
         return;
     }
 
@@ -1242,7 +1242,7 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
 
     if (!fix->valid) {
         positionUpdate(fix);
-        altEstimatorUpdate(baro, nowMs);
+        altEstimatorUpdate(nowMs);
         if (ageMs > NAV_GNSS_LOSS_MS) {
             navHandleLoss(nowMs);
         }
@@ -1250,14 +1250,14 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
     }
 
     if (ageMs > NAV_GNSS_LOSS_MS) {
-        altEstimatorUpdate(baro, nowMs);
+        altEstimatorUpdate(nowMs);
         navHandleLoss(nowMs);
         return;
     }
 
     s_lossActive = false;
     positionUpdate(fix);
-    altEstimatorUpdate(baro, nowMs);
+    altEstimatorUpdate(nowMs);
     navSyncHome();
     pos = positionGet();
     if (pos == NULL || !pos->valid) {

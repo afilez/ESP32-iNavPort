@@ -100,7 +100,7 @@ navState_t navGetMode(void);
  * and consumed by the fixed-wing altitude controller in the housekeeping slot.
  */
 void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
-               const baroSample_t *baro, controlSetpoint_t *out);
+               controlSetpoint_t *out);
 
 /*
  * Replace the mission. NULL is rejected, including NULL with count 0

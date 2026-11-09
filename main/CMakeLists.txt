@@ -72,6 +72,7 @@ idf_component_register(
         "sensors/compass_ak8963.c"
         "sensors/baro_bmp180.c"
         "sensors/baro_bmp280.c"
+        "sensors/barometer.c"
         "sensors/mag.c"
         "sensors/mag_cal.c"
         "sensors/calibration.c"

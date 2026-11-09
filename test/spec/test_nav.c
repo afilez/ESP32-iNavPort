@@ -189,7 +189,7 @@ static void test_manual_output_is_invalid(void)
     makeAttitude(&att, 0, true);
     memset(&out, 0xFF, sizeof(out));
 
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
 
     TEST_ASSERT_EQUAL_INT(NAV_MANUAL, navGetMode());
     TEST_ASSERT_FALSE(out.valid);
@@ -214,7 +214,7 @@ static void test_empty_waypoints_reject_wp(void)
     TEST_ASSERT_EQUAL_UINT16(0U, waypointCount());
 
     setPositionCm(0, 0, 0, 0);
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_FALSE(out.valid);
 }
 
@@ -229,7 +229,7 @@ static void test_heading_error_sign(void)
     TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
     TEST_ASSERT_TRUE(navSetMode(NAV_WP));
 
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
 
     TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
     TEST_ASSERT_TRUE(out.valid);
@@ -252,7 +252,7 @@ static void test_waypoint_advance(void)
     TEST_ASSERT_TRUE(navLoadWaypoints(list, 2U));
     TEST_ASSERT_TRUE(navSetMode(NAV_WP));
 
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
 
     TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
     TEST_ASSERT_EQUAL_UINT16(2U, waypointActiveIndex());
@@ -271,7 +271,7 @@ static void test_last_waypoint_switches_to_loiter(void)
     TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
     TEST_ASSERT_TRUE(navSetMode(NAV_WP));
 
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
 
     TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
     TEST_ASSERT_TRUE(waypointHolding());
@@ -294,18 +294,18 @@ static void test_wp_altitude_linear_profile(void)
     TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
     TEST_ASSERT_TRUE(navSetMode(NAV_WP));
 
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_TRUE(navGetAltitudeTargetCm(&target));
     TEST_ASSERT_EQUAL_INT32(0, target);
 
     setPositionCmAlt(5000, 0, 250, 0, 0);
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_TRUE(navGetAltitudeTargetCm(&target));
     /* 5000 cm travelled of the 9000 cm transition: 1000 * 5000 / 9000. */
     TEST_ASSERT_EQUAL_INT32(555, target);
 
     setPositionCmAlt(9000, 0, 900, 0, 0);
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_TRUE(navGetAltitudeTargetCm(&target));
     TEST_ASSERT_EQUAL_INT32(1000, target);
 }
@@ -324,14 +324,14 @@ static void test_wp_enforce_altitude_holds_before_advance(void)
     TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
     TEST_ASSERT_TRUE(navSetMode(NAV_WP));
 
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
     TEST_ASSERT_EQUAL_UINT16(1U, waypointActiveIndex());
     TEST_ASSERT_TRUE(navGetAltitudeTargetCm(&target));
     TEST_ASSERT_EQUAL_INT32(1000, target);
 
     setPositionCmAlt(1000, 0, 1000, 0, 0);
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
     TEST_ASSERT_TRUE(navGetAltitudeTargetCm(&target));
     TEST_ASSERT_EQUAL_INT32(1000, target);
@@ -347,7 +347,7 @@ static void test_loiter_holds_entry_altitude(void)
     makeAttitude(&att, 0, true);
     setPositionCmAlt(0, 0, 650, 0, 0);
     TEST_ASSERT_TRUE(navSetMode(NAV_LOITER));
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
 
     TEST_ASSERT_TRUE(navGetAltitudeTargetCm(&target));
     TEST_ASSERT_EQUAL_INT32(650, target);
@@ -366,7 +366,7 @@ static void test_waypoint_radius_parameter_drives_arrival(void)
     TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
     TEST_ASSERT_TRUE(navSetMode(NAV_WP));
 
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
 }
 
@@ -391,12 +391,12 @@ static void test_cross_track_sign(void)
     TEST_ASSERT_TRUE(navSetMode(NAV_WP));
 
     setPositionCm(450, 90, 0, 0);
-    navUpdate(&s_fix, &att, NULL, &rightOut);
+    navUpdate(&s_fix, &att, &rightOut);
     TEST_ASSERT_TRUE(rightOut.valid);
     TEST_ASSERT_TRUE(rightOut.rollDeg < 0);
 
     setPositionCm(450, -90, 0, 0);
-    navUpdate(&s_fix, &att, NULL, &leftOut);
+    navUpdate(&s_fix, &att, &leftOut);
     TEST_ASSERT_TRUE(leftOut.valid);
     TEST_ASSERT_TRUE(leftOut.rollDeg > 0);
 }
@@ -413,7 +413,7 @@ static void test_turn_limit_and_throttle_clamp(void)
     TEST_ASSERT_TRUE(navSetMode(NAV_WP));
 
     for (int i = 0; i < 20; i++) {
-        navUpdate(&s_fix, &att, NULL, &out);
+        navUpdate(&s_fix, &att, &out);
     }
 
     TEST_ASSERT_TRUE(out.valid);
@@ -436,13 +436,13 @@ static void test_rth_entry_and_arrival(void)
     stubParamSet("nav_rth_allow_landing", 0);
     setPositionCm(0, 3000, 0, 0);
     TEST_ASSERT_TRUE(navSetMode(NAV_RTH));
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_EQUAL_INT(NAV_RTH, navGetMode());
     TEST_ASSERT_TRUE(out.valid);
     TEST_ASSERT_TRUE(out.rollDeg < 0);
 
     setPositionCm(0, 0, 0, 0);
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
     TEST_ASSERT_TRUE(out.valid);
 }
@@ -456,7 +456,7 @@ static void enterRthAt(int32_t northCm, int32_t eastCm, int32_t altCm,
     makeAttitude(&att, 0, true);
     setPositionCmAlt(northCm, eastCm, altCm, 0, 0);
     TEST_ASSERT_TRUE(navSetMode(NAV_RTH));
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
     if (phase != NULL) {
         *phase = navRthGetPhase();
     }
@@ -472,7 +472,7 @@ static void moveTo(int32_t northCm, int32_t eastCm, int32_t altCm)
 
     makeAttitude(&att, 0, true);
     setPositionCmAlt(northCm, eastCm, altCm, 0, 0);
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
 }
 
 static void configureRth(int32_t mode, int32_t altitudeCm, int32_t climbFirst,
@@ -546,7 +546,7 @@ static void test_rth_max_mode_tracks_the_high_water_altitude(void)
     configureRth(3, 1000, 1, 0, 0, 1, 0);
     makeAttitude(&att, 0, true);
     setPositionCmAlt(3000, 0, 2000, 0, 0);
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
 
     enterRthAt(3000, 0, 500, &phase, &target);
 
@@ -715,7 +715,7 @@ static void test_rth_pitch_override_resets_target_to_current(void)
         moveTo(3000, 0, 500); /* start the 1 s hold */
         fakeClockAdvanceMs(1000U);
         makeAttitude(&att, 0, true);
-        navUpdate(&s_fix, &att, NULL, &out);
+        navUpdate(&s_fix, &att, &out);
     }
     TEST_ASSERT_TRUE(navRthGetAltitudeTarget(&target));
     TEST_ASSERT_EQUAL_INT32(500, target);
@@ -739,7 +739,7 @@ static void test_rth_roll_override_cancels_climb_first(void)
         moveTo(3000, 0, 500); /* start the 1 s hold */
         fakeClockAdvanceMs(1000U);
         makeAttitude(&att, 0, true);
-        navUpdate(&s_fix, &att, NULL, &out);
+        navUpdate(&s_fix, &att, &out);
     }
     TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_HEAD_HOME, navRthGetPhase());
 }
@@ -758,12 +758,12 @@ static void test_invalid_fix_holds_state_and_invalidates_output(void)
 
     bad = s_fix;
     bad.valid = false;
-    navUpdate(&bad, &att, NULL, &out);
+    navUpdate(&bad, &att, &out);
 
     TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
     TEST_ASSERT_FALSE(out.valid);
 
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_TRUE(out.valid);
 }
 
@@ -778,7 +778,7 @@ static void test_invalid_attitude_invalidates_output(void)
     TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
     TEST_ASSERT_TRUE(navSetMode(NAV_WP));
 
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
 
     TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
     TEST_ASSERT_FALSE(out.valid);
@@ -794,22 +794,22 @@ static void test_gnss_loss_timeout_and_recovery(void)
     makeAttitude(&att, 0, true);
     TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
     TEST_ASSERT_TRUE(navSetMode(NAV_WP));
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_TRUE(out.valid);
 
     fakeClockAdvanceMs(NAV_GNSS_LOSS_MS + 1U);
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_EQUAL_INT(NAV_RTH, navGetMode());
     TEST_ASSERT_FALSE(out.valid);
 
     s_fix.valid = false;
     fakeClockAdvanceMs(NAV_LOITER_TIMEOUT_MS);
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
     TEST_ASSERT_FALSE(out.valid);
 
     makeFix(&s_fix, s_fix.latE7, s_fix.lonE7, 0, 0, fakeClockNowMs(), true);
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
     TEST_ASSERT_TRUE(out.valid);
 }
@@ -852,7 +852,7 @@ static void test_emergency_fallback_runs_without_a_fix(void)
 
     makeAttitude(&att, 9000, true);
     navEmergencyLandingRequest();
-    navUpdate(NULL, &att, NULL, &out);
+    navUpdate(NULL, &att, &out);
 
     TEST_ASSERT_TRUE(out.valid);
     TEST_ASSERT_EQUAL_INT(NAV_STATE_EMERGENCY_LANDING_IN_PROGRESS,
@@ -877,13 +877,13 @@ static void test_emergency_landing_event_sequence(void)
     TEST_ASSERT_EQUAL_INT(NAV_STATE_EMERGENCY_LANDING_INITIALIZE,
                           navEmergencyLandingGetState());
 
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_TRUE(out.valid);
     TEST_ASSERT_EQUAL_INT(NAV_STATE_EMERGENCY_LANDING_IN_PROGRESS,
                           navEmergencyLandingGetState());
 
     navEmergencyLandingSetLandingDetected(true);
-    navUpdate(&s_fix, &att, NULL, &out);
+    navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_EQUAL_INT(NAV_STATE_EMERGENCY_LANDING_FINISHED,
                           navEmergencyLandingGetState());
 

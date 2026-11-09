@@ -206,7 +206,7 @@ against the physical chip.
 | roll | right positive | right positive | `quatToEuler()`; `q30ToRollCdeg()` | MATCH |
 | pitch | nose-down positive | nose-up positive | `quatToEuler()`; `q30ToPitchCdeg()` | **MISMATCH (S-01)** |
 | yaw | clockwise positive | clockwise positive | `quatToEuler()`; `q30ToYawCdeg()` | MATCH |
-| baro altitude | scalar | scalar | `baroSampleAltitudeCm()` | no sign |
+| baro altitude | scalar | scalar | `baroGetLatestAltitude()` (ground-relative, positive up) | no sign |
 
 Important: the real MPU chip raw axes are read without negation in
 `main/sensors/accgyro_mpu_common.c:229-235`. The mount layer

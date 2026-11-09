@@ -31,6 +31,7 @@
 #include "pwm/output_slot.h"
 #include "rc/failsafe.h"
 #include "sensors/battery.h"
+#include "sensors/barometer.h"
 #include "sensors/calibration.h"
 #include "sensors/sensor_bus.h"
 
@@ -394,7 +395,7 @@ const altEstimate_t *altEstimatorGet(void)
     return &s_estimate;
 }
 
-int32_t altEstimatorBaroAltitudeCm(void)
+int32_t baroGetLatestAltitude(void)
 {
     return s_baroAltCm;
 }
@@ -5975,7 +5976,7 @@ static int32_t replyU32(const uint8_t *reply, int offset)
                      ((uint32_t)reply[offset + 3] << 24));
 }
 
-static void test_altitude_barometer_field_tracks_ground_relative_value(void)
+static void test_altitude_barometer_value_tracks_ground_relative_altitude(void)
 {
     uint8_t first[10];
     uint8_t second[10];
@@ -7844,7 +7845,7 @@ int main(void)
     RUN_TEST(test_safehome_payload);
     RUN_TEST(test_altitude_payload);
     RUN_TEST(test_altitude_without_estimate_is_zero);
-    RUN_TEST(test_altitude_barometer_field_tracks_ground_relative_value);
+    RUN_TEST(test_altitude_barometer_value_tracks_ground_relative_altitude);
     RUN_TEST(test_altitude_barometer_absent_is_zero);
     RUN_TEST(test_raw_gps_payload);
     RUN_TEST(test_raw_gps_without_fix_is_zero);

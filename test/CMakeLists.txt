@@ -43,6 +43,7 @@ set(SENSOR_DRIVER_SOURCES
     ${CMAKE_SOURCE_DIR}/../main/sensors/compass_ak8963.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/baro_bmp180.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/baro_bmp280.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/barometer.c
 )
 
 add_executable(sensor_converter_tests
@@ -1283,6 +1284,7 @@ add_executable(test_nav
     spec/mocks/stub_fw_nav_deps.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nav.c
     ${CMAKE_SOURCE_DIR}/../main/nav/alt_estimator.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/barometer.c
     ${CMAKE_SOURCE_DIR}/../main/nav/alt_hold.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_altitude.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_autoland.c
@@ -1311,6 +1313,7 @@ add_test(NAME test_alt_hold COMMAND test_alt_hold)
 add_executable(test_alt_estimator
     spec/test_alt_estimator.c
     ${CMAKE_SOURCE_DIR}/../main/nav/alt_estimator.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/barometer.c
     ${CMAKE_SOURCE_DIR}/../main/nav/position.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
@@ -1318,6 +1321,15 @@ add_executable(test_alt_estimator
 target_compile_definitions(test_alt_estimator PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_alt_estimator fixmath_host m)
 add_test(NAME test_alt_estimator COMMAND test_alt_estimator)
+
+add_executable(test_barometer
+    spec/test_barometer.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/barometer.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_barometer PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
+target_link_libraries(test_barometer m)
+add_test(NAME test_barometer COMMAND test_barometer)
 
 add_executable(test_fw_position
     spec/test_fw_position.c

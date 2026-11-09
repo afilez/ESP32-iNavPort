@@ -77,7 +77,7 @@ __attribute__((weak)) bool loadNonVolatileWaypointList(bool clearIfLoaded);
 __attribute__((weak)) bool saveNonVolatileWaypointList(void);
 __attribute__((weak)) bool sensorBusGetBaro(baroSample_t *out);
 __attribute__((weak)) const altEstimate_t *altEstimatorGet(void);
-__attribute__((weak)) int32_t altEstimatorBaroAltitudeCm(void);
+__attribute__((weak)) int32_t baroGetLatestAltitude(void);
 uint16_t rxConfigMincheck(void) __attribute__((weak));
 void rxConfigSetMincheck(uint16_t mincheck) __attribute__((weak));
 uint16_t rxConfigMaxUs(void) __attribute__((weak));
@@ -2969,10 +2969,11 @@ static void writeLogicConditionsStatus(uint8_t *reply)
  * MSP_ALTITUDE (109), 10 bytes (iNav fc_msp.c:633-639):
  * u32 estimated position Z (cm, positive up), u16 velocity Z (cm/s,
  * positive up), u32 barometer altitude (cm).
- * Field 0/1 are the fused Z estimator output (navigation_pos_estimator.c
- * 835-838 -> posControl.actualState.abs.pos.z/vel.z).  Field 2 is the
- * ground-relative barometric altitude, the baroGetLatestAltitude() equivalent
- * (sensors/barometer.c:333, fc_msp.c:638), not the absolute ISA altitude.
+ * The estimated-position and velocity words are the fused Z estimator output
+ * (navigation_pos_estimator.c 835-838 ->
+ * posControl.actualState.abs.pos.z/vel.z).  The barometer-altitude word is
+ * baroGetLatestAltitude() (sensors/barometer.c, fc_msp.c:638), the
+ * ground-relative barometric altitude, not the absolute ISA altitude.
  */
 static void writeAltitude(uint8_t *reply)
 {
@@ -2986,8 +2987,8 @@ static void writeAltitude(uint8_t *reply)
         zCm = estimate->altitudeCm;
         velocityCmS = (int16_t)(estimate->climbCms / Q16_ONE);
     }
-    if (altEstimatorBaroAltitudeCm != NULL) {
-        baroCm = altEstimatorBaroAltitudeCm();
+    if (baroGetLatestAltitude != NULL) {
+        baroCm = baroGetLatestAltitude();
     }
     putU32(&reply[0], (uint32_t)zCm);
     putU16(&reply[4], (uint16_t)velocityCmS);

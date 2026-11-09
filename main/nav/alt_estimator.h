@@ -3,10 +3,13 @@
  *
  * Port of the vertical part of iNav 8.0 navigation/navigation_pos_estimator.c
  * (estimationPredict Z, estimationCalculateCorrection_Z, updateEPE and the
- * publication through updateActualAltitudeAndClimbRate) plus the barometer
- * ground reference from sensors/barometer.c:312-333 and
- * navigation_pos_estimator.c:286-307,585-640.
+ * publication through updateActualAltitudeAndClimbRate).
  *
+ * The barometric input is the barometer service altitude:
+ * baroGetLatestAltitude() (sensors/barometer.c), exactly as
+ * updatePositionEstimator_BaroTopic() consumes baroCalculateAltitude().  The
+ * service owns ground calibration and the ISA conversion; this estimator only
+ * applies the iNav FIRST_ARM reference and computes the baro altitude rate.
  * The estimate is positive up, centimetres above home.  It fuses the
  * ground-relative barometric altitude with the GNSS altitude and is the single
  * published altitude for NAV targets, the fixed-wing altitude loop,
@@ -25,7 +28,6 @@
 #include <stdint.h>
 
 #include "fixed.h"
-#include "sensors/bmp180.h"
 
 typedef struct {
     int32_t altitudeCm; /* fused Z, positive up, cm above home */
@@ -37,16 +39,17 @@ typedef struct {
 void altEstimatorReset(void);
 
 /*
- * One estimator step.  `baro` may be NULL or stale; the GNSS input is read
- * from the raw fields of the current N3 position.  `nowMs` is the local
- * monotonic clock and drives the sample age checks and the integration step.
+ * One estimator step.  The GNSS input is read from the raw fields of the
+ * current N3 position; the barometric input is baroGetLatestAltitude().
+ * `nowMs` is the local monotonic clock and drives the freshness checks and
+ * the integration step.
  */
-void altEstimatorUpdate(const baroSample_t *baro, uint32_t nowMs);
+void altEstimatorUpdate(uint32_t nowMs);
 
 const altEstimate_t *altEstimatorGet(void);
 
-/* Ground-relative barometric altitude, the baroGetLatestAltitude equivalent. */
-int32_t altEstimatorBaroAltitudeCm(void);
+/* Estimator fusion freshness only; the last altitude stays available through
+ * baroGetLatestAltitude() after this turns false. */
 bool altEstimatorBaroValid(void);
 
 /* Fused vertical speed in the same units as the published estimate. */

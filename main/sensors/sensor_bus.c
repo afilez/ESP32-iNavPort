@@ -18,6 +18,7 @@
 
 #include "accgyro_mpu_common.h"
 #include "baro_bmp180.h"
+#include "barometer.h"
 #include "config/param.h"
 #include "driver_registry.h"
 #include "hal_i2c.h"
@@ -835,6 +836,8 @@ static void baroService(void)
         s_baro = sample;
         s_haveBaro = true;
         s_health.baroSamples++;
+        baroUpdate(&sample);
+        (void)baroCalculateAltitude();
     }
 
     uint32_t errors = s_baroDev.dev.errors - errorsBefore;
@@ -1013,7 +1016,14 @@ bool sensorBusGetImu(imuSample_t *out)
 bool sensorBusGetBaro(baroSample_t *out)
 {
     if (hilIsActive()) {
-        return hilGetBaro(out);
+        if (!hilGetBaro(out)) {
+            return false;
+        }
+        /* HIL samples bypass baroService(); feed the service here so the
+         * estimator fusion path sees the injected pressure. */
+        baroUpdate(out);
+        (void)baroCalculateAltitude();
+        return true;
     }
     if (out == NULL || !s_health.baroPresent || !s_haveBaro) {
         return false;

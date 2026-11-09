@@ -33,18 +33,22 @@ suspect here.
    - `MSP_ALTITUDE` first field (`fc_msp.c:634`);
    - NAV targets and the fixed-wing altitude controller.
 
-`MSP_ALTITUDE` field 3 is `baroGetLatestAltitude()` (`fc_msp.c:638`), i.e. the
-ground-relative barometric altitude, not an absolute pressure altitude.
+The MSP_ALTITUDE barometer-altitude word is `baroGetLatestAltitude()`
+(`fc_msp.c:638`), i.e. the ground-relative barometric altitude, not an absolute
+pressure altitude.
 
-## What this project does
+## What this project did before this port
 
-Three independent altitude values exist:
+This is the pre-implementation analysis, kept for the record.  The current
+ownership is in the implementation record below.
+
+Three independent altitude values existed:
 
 | Value | Owner | Source | Consumers |
 |---|---|---|---|
-| `position.altMm` | `main/nav/position.c:238` | GNSS fix minus origin altitude only | MSP_ALTITUDE field 0; NAV waypoint/RTH/loiter targets |
+| `position.altMm` | `main/nav/position.c:238` | GNSS fix minus origin altitude only | MSP_ALTITUDE estimated-position word; NAV waypoint/RTH/loiter targets |
 | `altHold.filteredAltCm` | `main/nav/alt_hold.c:182-187` | linear pressure conversion minus the first baro sample | fixed-wing climb command; OSD/IBUS use a separate absolute conversion |
-| absolute baro altitude | `main/sensors/baro_altitude.h:25-43` | ISA absolute from pressure | MSP_ALTITUDE field 2, OSD, IBUS |
+| absolute baro altitude | `main/sensors/baro_altitude.h` (removed by this port) | ISA absolute from pressure | MSP_ALTITUDE barometer-altitude word, OSD, IBUS |
 
 There is no Z-axis estimator.  `position.altMm` is not corrected by the
 barometer and `altHold.filteredAltCm` is not published to navigation or
@@ -88,12 +92,18 @@ altitude-hold fix.
 
 The Z subset is implemented in `main/nav/alt_estimator.c/.h`.
 
+- The barometer service `main/sensors/barometer.c/.h` is the iNav
+  `sensors/barometer.c` layer: `baroUpdate()` receives each raw sample from
+  `sensorBus`, `baroStartCalibration()` opens the 2000 ms ground window,
+  `baroCalculateAltitude()` applies the iNav ISA relation
+  `(1 - (p/101325)^0.190295) * 4433000` minus `baroGroundAltitude`, and
+  `baroGetLatestAltitude()` returns the ground-relative centimetres.
 - `altEstimatorUpdate()` runs once per 10 Hz housekeeping step from
   `navUpdate()` after `positionUpdate()`.  It consumes the raw GNSS fields now
-  kept in `position_t.gpsAltMm` / `gpsVDown` and the raw `baroSample_t`
-  pressure, and it publishes the fused value back through
-  `positionSetAltitude()`, so `position.altMm` is no longer an independent
-  GPS-only height.
+  kept in `position_t.gpsAltMm` / `gpsVDown` and `baroGetLatestAltitude()`
+  (exactly the iNav `updatePositionEstimator_BaroTopic()` input), and it
+  publishes the fused value back through `positionSetAltitude()`, so
+  `position.altMm` is no longer an independent GPS-only height.
 - Published state: `altEstimate_t { altitudeCm, climbCms, epvCm, valid }`,
   positive up.  `altEstimatorGet()` is the single source for NAV targets, the
   fixed-wing altitude loop, `MSP_ALTITUDE`, OSD and IBUS.  Because the
@@ -105,18 +115,19 @@ The Z subset is implemented in `main/nav/alt_estimator.c/.h`.
   velocity is integrated; the IMU vertical acceleration term is unavailable
   (deviation 1 below).  `test_velocity_prediction_moves_position` fails if the
   integration is removed.
-- Barometer calibration uses two references, as iNav does.
-  `s_baroGroundAbsCm` is captured once from the first valid sample and never
-  reset; `altEstimatorBaroAltitudeCm()` (the `baroGetLatestAltitude()`
-  equivalent) is the current absolute altitude minus this ground reference, so
-  it follows pressure even while disarmed.  `s_baroEstimatorRefAbsCm`
-  reproduces `inav_reset_altitude = FIRST_ARM` (the iNav default): it is reset
-  while never armed and frozen on the first armed sample, so the fused Z stays
-  at ground zero before arming and then follows the baro.  A pressure decrease
-  produces a positive altitude increase in both fields.
-- `MSP_ALTITUDE` field 0 is `altitudeCm`, field 1 is `climbCms`, field 2 is
-  the ground-relative baro altitude.  Field 0 keeps the positive-up correction
-  from commit `8534934`; it is not negated and not reverted.
+- The estimator keeps only the estimator-level reference.  iNav
+  `initialBaroAltitudeOffset` with `reset_altitude_type = NAV_RESET_ON_FIRST_ARM`
+  is reproduced by `s_initialBaroAltitudeOffsetCm`: re-zeroed while disarmed
+  and never armed, frozen at the first armed sample, so the fused Z stays at
+  ground zero before arming and then follows the service altitude.  The
+  service ground pressure/altitude is the only sensor-level calibration; the
+  estimator holds no pressure conversion and no duplicate ground reference.
+  A pressure decrease produces a positive increase in
+  `baroGetLatestAltitude()` and in the fused Z.
+- `MSP_ALTITUDE` writes `altitudeCm`, `climbCms`, then the direct
+  `baroGetLatestAltitude()` return (iNav `fc_msp.c:638`), not a wrapper and not
+  an absolute ISA value.  The estimated-position word keeps the positive-up
+  correction from commit `8534934`; it is not negated and not reverted.
 - Failure paths: baro older than 200 ms and GNSS older than 1500 ms are not
   used; with neither source the estimate is `valid = false` and climb is 0.
   The published EPV is the validity gate, mirroring iNav's
@@ -145,18 +156,17 @@ subset):
 4. **GNSS EPV is the iNav default 500 cm.**  `IMPLEMENTATION`: `gnssFix_t`
    carries HDOP but no EPE, matching iNav's `validEPE == false` path
    (`INAV_GPS_DEFAULT_EPV`).  Baro EPV is the default 100 cm.
-5. **Two baro references, matching the iNav split.**  iNav keeps a
-   sensor-level `baroGroundAltitude` plus the estimator
-   `initialBaroAltitudeOffset`.  This tree has `s_baroGroundAbsCm` (captured
-   once from the first sample, never reset; drives the MSP/OSD-visible
-   `altEstimatorBaroAltitudeCm()`) and `s_baroEstimatorRefAbsCm` (reset while
-   never armed, frozen on first arm; drives the fused Z).  Both use the same
-   integer conversion (deviation 6); neither field is forced to zero while
-   disarmed except at the initial sample.
-6. **Integer baro conversion.**  `main/nav` is float-free, so the ground
-   relative baro altitude uses the existing 8.324 cm/Pa linearisation instead
-   of the sensor-layer float ISA formula.  Ground and current sample use the
-   same formula, so the difference cancels at the boundary.
+5. **Barometer layer split, matching iNav.**  The sensor-level ground
+   calibration (`baroGroundPressure` / `baroGroundAltitude`, ISA conversion)
+   lives in `main/sensors/barometer.c`; the estimator owns only
+   `initialBaroAltitudeOffset` and the baro altitude rate, as
+   `navigation_pos_estimator.c:286-307` does.  `main/nav` no longer converts
+   pressure.
+6. **Calibration window without deviation rejection.**  `baroStartCalibration()`
+   averages the sample pressure over the iNav 2000 ms
+   `CALIBRATING_BARO_TIME_MS` window.  This tree has no `zeroCalibration`
+   helper, so the standard-deviation rejection is absent; failed conversions
+   are already discarded by the part drivers.
 7. **EPV growth only without a correction source.**  iNav grows the EPE by
    `(1 + dt)` on every estimator step.  At the 10 Hz task rate that discrete
    growth outruns the `updateEPE` correction and makes validity flicker; the

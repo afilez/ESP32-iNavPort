@@ -5,6 +5,7 @@
 
 #include "nav/position.h"
 #include "platform.h"
+#include "sensors/barometer.h"
 
 /*
  * iNav 8.0 defaults: positionEstimationConfig_t weights and uncertainties
@@ -25,10 +26,6 @@
 #define ALT_EST_GPS_TIMEOUT_MS  1500U
 #define ALT_EST_MAX_STEP_MS     1000U
 
-#define ALT_EST_STD_PRESSURE_PA 101325L
-#define ALT_EST_CM_PER_PA_NUM   8324L
-#define ALT_EST_CM_PER_PA_DEN   1000L
-
 /* 1 Hz barometric average: RC = 1 / (2*pi) = 159 ms. */
 #define ALT_EST_BARO_RC_MS      159L
 
@@ -40,13 +37,9 @@ static uint32_t s_lastUpdateMs;
 static bool s_haveUpdate;
 
 static bool s_haveBaro;
-static bool s_haveBaroGround;
-static bool s_haveBaroEstimatorRef;
 static bool s_everArmed;
-static int32_t s_baroGroundAbsCm;
-static int32_t s_baroEstimatorRefAbsCm;
+static int32_t s_initialBaroAltitudeOffsetCm;
 static int32_t s_baroAltCm;
-static int32_t s_baroSensorAltCm;
 static q16_t s_baroRateQ16;
 static uint32_t s_lastBaroSampleMs;
 static uint32_t s_lastBaroUpdateMs;
@@ -85,14 +78,6 @@ static int32_t altAbsI32(int32_t value)
 static bool altArmed(void)
 {
     return rcOutputIsArmed != NULL && rcOutputIsArmed();
-}
-
-static int32_t altPressureToAltCm(int32_t pressurePa)
-{
-    int64_t delta = (int64_t)ALT_EST_STD_PRESSURE_PA - (int64_t)pressurePa;
-
-    return altSatI32(altDivRoundS64(delta * ALT_EST_CM_PER_PA_NUM,
-                                    ALT_EST_CM_PER_PA_DEN));
 }
 
 /* residual * w * dt, in the residual's unit; w is a Q16 1/s weight. */
@@ -152,47 +137,43 @@ static q16_t altBaroWeight(int32_t gpsZ, int32_t baroZ)
         (int64_t)(2 * limit - residual) * Q16_ONE, limit);
 }
 
-static void altUpdateBaroSample(const baroSample_t *baro, uint32_t nowMs)
+static void altUpdateBaroSample(uint32_t nowMs)
 {
+    uint32_t sampleMs;
     uint32_t sampleDtMs;
     int32_t absCm;
     int32_t relCm;
 
-    if (baro->timestampMs == s_lastBaroSampleMs && s_haveBaro) {
+    if (!baroIsCalibrationComplete() || !baroIsHealthy()) {
+        s_haveBaro = false;
+        s_lastBaroUpdateMs = 0U;
         return;
     }
 
-    absCm = altPressureToAltCm(baro->pressurePa);
+    sampleMs = baroGetLatestSampleTimeMs();
+    s_lastBaroUpdateMs = sampleMs;
 
-    /* Sensor-level ground calibration: captured once, never reset. */
-    if (!s_haveBaroGround) {
-        s_baroGroundAbsCm = absCm;
-        s_haveBaroGround = true;
+    if (s_haveBaro && sampleMs == s_lastBaroSampleMs) {
+        return;
     }
-    s_baroSensorAltCm =
-        altSatI32((int64_t)absCm - (int64_t)s_baroGroundAbsCm);
+
+    absCm = baroGetLatestAltitude();
 
     /*
-     * Estimator reference: iNav NAV_RESET_ON_FIRST_ARM.  It re-zeroes while
-     * disarmed and freezes on the first armed sample, so the fused Z stays at
-     * ground zero before arming while the sensor field above still follows
-     * pressure.
+     * iNav initialBaroAltitudeOffset with the default
+     * NAV_RESET_ON_FIRST_ARM: re-zeroed while disarmed, frozen once armed
+     * (navigation_pos_estimator.c:59,116-146,286-290).
      */
-    if (!s_haveBaroEstimatorRef) {
-        s_baroEstimatorRefAbsCm = absCm;
-        s_haveBaroEstimatorRef = true;
+    if (altArmed()) {
+        s_everArmed = true;
     }
     if (!s_everArmed) {
-        if (altArmed()) {
-            s_everArmed = true;
-        } else {
-            s_baroEstimatorRefAbsCm = absCm;
-        }
+        s_initialBaroAltitudeOffsetCm = absCm;
     }
 
     relCm = altSatI32((int64_t)absCm -
-                      (int64_t)s_baroEstimatorRefAbsCm);
-    sampleDtMs = (uint32_t)(baro->timestampMs - s_lastBaroSampleMs);
+                      (int64_t)s_initialBaroAltitudeOffsetCm);
+    sampleDtMs = (uint32_t)(sampleMs - s_lastBaroSampleMs);
 
     if (!s_haveBaro || sampleDtMs == 0U || sampleDtMs > ALT_EST_MAX_STEP_MS) {
         s_baroAltCm = relCm;
@@ -212,8 +193,7 @@ static void altUpdateBaroSample(const baroSample_t *baro, uint32_t nowMs)
     }
 
     s_haveBaro = true;
-    s_lastBaroSampleMs = baro->timestampMs;
-    s_lastBaroUpdateMs = baro->timestampMs;
+    s_lastBaroSampleMs = sampleMs;
     (void)nowMs;
 }
 
@@ -226,13 +206,9 @@ void altEstimatorReset(void)
     s_lastUpdateMs = 0U;
     s_haveUpdate = false;
     s_haveBaro = false;
-    s_haveBaroGround = false;
-    s_haveBaroEstimatorRef = false;
     s_everArmed = false;
-    s_baroGroundAbsCm = 0;
-    s_baroEstimatorRefAbsCm = 0;
+    s_initialBaroAltitudeOffsetCm = 0;
     s_baroAltCm = 0;
-    s_baroSensorAltCm = 0;
     s_baroRateQ16 = 0;
     s_lastBaroSampleMs = 0U;
     s_lastBaroUpdateMs = 0U;
@@ -243,7 +219,7 @@ void altEstimatorReset(void)
     s_estimate.valid = false;
 }
 
-void altEstimatorUpdate(const baroSample_t *baro, uint32_t nowMs)
+void altEstimatorUpdate(uint32_t nowMs)
 {
     const position_t *pos = positionGet();
     uint32_t dtMs = 0U;
@@ -257,9 +233,7 @@ void altEstimatorUpdate(const baroSample_t *baro, uint32_t nowMs)
     q16_t gpsVelQ16 = 0;
     int32_t baroWeight = Q16_ONE;
 
-    if (baro != NULL && baro->pressurePa > 0) {
-        altUpdateBaroSample(baro, nowMs);
-    }
+    altUpdateBaroSample(nowMs);
 
     baroValid = s_haveBaro &&
                 (uint32_t)(nowMs - s_lastBaroUpdateMs) <=
@@ -385,19 +359,6 @@ void altEstimatorUpdate(const baroSample_t *baro, uint32_t nowMs)
 const altEstimate_t *altEstimatorGet(void)
 {
     return &s_estimate;
-}
-
-int32_t altEstimatorBaroAltitudeCm(void)
-{
-    /*
-     * iNav baroGetLatestAltitude() returns the last computed altitude; it is
-     * not zeroed when the estimator's 200 ms freshness gate expires.  Keep the
-     * fresh/stale decision in altEstimatorBaroValid() for the fusion path.
-     */
-    if (!s_haveBaro || !s_haveBaroGround) {
-        return 0;
-    }
-    return s_baroSensorAltCm;
 }
 
 bool altEstimatorBaroValid(void)
