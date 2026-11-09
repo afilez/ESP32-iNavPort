@@ -237,6 +237,13 @@ q16_t pidGainFromWire(uint8_t wire);
 int16_t pidRcCommandToAngle(int16_t stick, int16_t maxInclination);
 
 /*
+ * iNav pidRcCommandToRate(): stick +-500 -> rate in deg/s.  The stored rate
+ * is in tens of deg/s, so full stick is rate * 10.  This is a different unit
+ * from pidRcCommandToAngle(); HORIZON must use this one.
+ */
+q16_t pidRcCommandToRate(int16_t stick, uint8_t rate);
+
+/*
  * iNav flight/pid.h:46 FP_PID_LEVEL_P_MULTIPLIER = 1 / 6.56 = 25 / 164.  The
  * exact ratio is applied in one integer expression so the result matches the
  * iNav float within one Q16.16 LSB; a pre-rounded Q16 gain would lose up to

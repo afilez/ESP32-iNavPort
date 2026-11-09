@@ -69,6 +69,14 @@ void setConfigProfile(uint8_t index);
  */
 void controlLoadPidProfile(void);
 
+/*
+ * Auto Tune gain mirror: copy the active PG bank into the live term cache
+ * without resetting the PID state.  iNav's schedulePidGainsUpdate() only
+ * recomputes coefficients; controlLoadPidProfile() is the resetting profile
+ * switch path.
+ */
+void controlReloadPidGains(void);
+
 /* MSP_SET_RESET_CURR_PID (219): reset the active PID profile only, then reload
  * the live gains. */
 void controlResetPidProfile(void);

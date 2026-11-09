@@ -809,20 +809,14 @@ static void controlBuildStabSetpoint(const rcChannels_t *rc,
 
     /*
      * iNav step 2 (pid.c:1152-1210) keeps the rate-mode stick target per axis;
-     * HORIZON blends it with the level target.  pidRcCommandToAngle() is the
-     * same -500..500 map as pidRcCommandToRate(), with the per-axis authority
-     * already in deg/s.
+     * HORIZON blends it with the level target.  The rate axis uses
+     * pidRcCommandToRate(), not the angle map: the stored rate is tens of
+     * deg/s and the result is deg/s.
      */
     command.rawRollRateDps =
-        (q16_t)pidRcCommandToAngle(rollCmd,
-                                   (int16_t)(rateProfile->stabilized.rates[0] *
-                                             10)) *
-        Q16_ONE / 10;
+        pidRcCommandToRate(rollCmd, rateProfile->stabilized.rates[0]);
     command.rawPitchRateDps =
-        (q16_t)pidRcCommandToAngle(pitchCmd,
-                                   (int16_t)(rateProfile->stabilized.rates[1] *
-                                             10)) *
-        Q16_ONE / 10;
+        pidRcCommandToRate(pitchCmd, rateProfile->stabilized.rates[1]);
     command.horizonMagnitude =
         IS_RC_MODE_ACTIVE(BOXHORIZON)
             ? pidHorizonRateMagnitude(rollCmd, pitchCmd, s_fwDLevel)
@@ -1030,6 +1024,24 @@ void controlLoadPidProfile(void)
     (void)controlSnapshotPidProfile(&bank);
     (void)controlSetPidBank(&bank);
     /* TODO 9: processRcAdjustments() must call this after writing gains. */
+}
+
+/*
+ * Auto Tune rewrites FF and the rate profile every 500 ms.  iNav's
+ * schedulePidGainsUpdate() only recomputes the coefficients; it does not clear
+ * the integrator or the previous measurement.  Mirror that path so the tune
+ * sees the same aircraft response instead of a reset transient every update.
+ */
+void controlReloadPidGains(void)
+{
+    pidBank_t bank;
+
+    if (!controlSnapshotPidProfile(&bank)) {
+        return;
+    }
+    s_rollTerms = bank.pid[PID_ROLL];
+    s_pitchTerms = bank.pid[PID_PITCH];
+    s_yawTerms = bank.pid[PID_YAW];
 }
 
 void setConfigProfile(uint8_t index)

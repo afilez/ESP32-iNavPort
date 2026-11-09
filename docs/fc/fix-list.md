@@ -375,6 +375,56 @@ Implementation:
 Tests: `test_stick_commands` covers the 20-tick hold, repeat suppression,
 armed/CLI blocking, invalid frames and a position change reset.
 
+### OPEN-028 — HORIZON rate command was 10x low (2026-11-09)
+
+`USER_FACT`: manual maneuvering is far faster than the rate Auto Tune detects in
+HORIZON, and ANGLE pitch FF saturates easily even after the rate setting has
+been driven very low.
+
+Confirmed math error: `controlBuildStabSetpoint()` built the HORIZON raw rate
+target with the angle map:
+
+```c
+pidRcCommandToAngle(stick, stabilized.rates[axis] * 10) * Q16_ONE / 10
+```
+
+`stabilized.rates[]` is in tens of deg/s and `pidRcCommandToAngle()` already
+returns that value in deg/s here, so the trailing `/10` asked for **one tenth**
+of the configured rate.  iNav uses a separate `pidRcCommandToRate()` for this
+quantity (`flight/pid.c:438-442`); only `pidRcCommandToAngle()` is in
+decidegrees.  At full stick this made HORIZON command `rate` instead of
+`rate * 10` deg/s, so the aircraft flew slowly and Auto Tune's
+`stickInput = |desired| / maxDesired` stayed around 0.1, below the default
+`fw_autotune_min_stick` of 50.  HORIZON samples therefore rarely qualified and
+rate discovery could not converge to a sensible rate.
+
+Fix: add `pidRcCommandToRate(stick, rate)` (full stick = `rate * 10` deg/s) and
+use it for `rawRollRateDps` / `rawPitchRateDps`.  Regression:
+`test_rate_command_maps_full_stick_to_ten_times_the_rate` and
+`test_piff_horizon_full_stick_uses_the_rate_command` (the latter observes the
+live roll `rateSp` at full HORIZON stick).
+
+Second deviation found in the same path: every Auto Tune gain mirror called
+`controlLoadPidProfile()`, and `controlApplyPidTerms()` reset the PID state
+through `controlConfigurePid()`.  With a 500 ms gain update that cleared the
+integrator and the previous measurement ten times per second, unlike iNav's
+`schedulePidGainsUpdate()` which only recomputes coefficients.  The periodic
+transient made P+FF and the measured-rate lag larger, which feeds the FF target
+upward.  Added `controlReloadPidGains()` (term cache only, no reset) and the
+Auto Tune mirror now uses it; the resetting profile-switch path and the
+MSP/CLI bank-write contract are unchanged.
+
+Remaining ANGLE mechanism: iNav disables rate discovery in ANGLE by design, so
+only FF is learned there.  If the angle loop's rate target is not achievable,
+`FF_target = 31 * |P+FF| / |reached|` exceeds the current FF and the 255 clamp
+is reached; that is the formula's behaviour, not a separate unit error.  With
+the HORIZON rate fixed, the intended sequence is to fly Auto Tune in HORIZON
+(with ANGLE off) long enough to discover a reachable rate, then use ANGLE for
+the landing phase.  This still needs a flight/HIL confirmation; no aircraft
+data was available for this change.
+
+Verification: host `ctest` 86/86; `FC_C6_GY87` build 0x91350 (594768 bytes).
+
 ### OPEN-028 — mode, rate feedback and FF recurrence (2026-11-09)
 
 - Mode model: `rc_modes.c:863-868` maps ANGLE/HORIZON to `OUTPUT_MODE_STAB` and

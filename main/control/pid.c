@@ -272,6 +272,16 @@ int16_t pidRcCommandToAngle(int16_t stick, int16_t maxInclination)
     return (int16_t)(((int32_t)stick * (int32_t)maxInclination) / 500);
 }
 
+q16_t pidRcCommandToRate(int16_t stick, uint8_t rate)
+{
+    if (stick < -500) {
+        stick = -500;
+    } else if (stick > 500) {
+        stick = 500;
+    }
+    return (q16_t)(((int64_t)stick * (int32_t)rate * 10 * Q16_ONE) / 500);
+}
+
 /* 2 * pi in Q24.24: 6.283185307 * 2^24, for pt1ComputeRC() = 1 / (2*pi*f). */
 #define PID_TWO_PI_Q24 ((int64_t)105414357)
 #define PID_Q24_ONE    ((int64_t)16777216)

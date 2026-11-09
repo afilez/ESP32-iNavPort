@@ -1301,6 +1301,33 @@ static void test_pid_bank_change_clears_stale_integrator(void)
     TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US, pulseUs(FC_ROLL_INDEX));
 }
 
+/* The Auto Tune gain path reloads terms without clearing the integrator. */
+static void test_reload_pid_gains_keeps_the_integrator(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+    attitudeSnapshot_t attitude;
+    controlAutotrimState_t before;
+    controlAutotrimState_t after;
+
+    makeChannels(&channels, 1000, 1000);
+    makeInactiveVerdict(&verdict);
+    makeLevelAttitude(&attitude);
+    armManual(&channels, &verdict);
+
+    channels.us[0] = 2000;
+    controlSetMode(OUTPUT_MODE_STAB);
+    for (int i = 0; i < 100; i++) {
+        processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+    }
+    TEST_ASSERT_TRUE(controlGetAutotrimState(&before));
+    TEST_ASSERT_TRUE(before.iterm[PID_ROLL] != 0);
+
+    controlReloadPidGains();
+    TEST_ASSERT_TRUE(controlGetAutotrimState(&after));
+    TEST_ASSERT_EQUAL_INT32(before.iterm[PID_ROLL], after.iterm[PID_ROLL]);
+}
+
 /* Rewriting the unchanged bank must not disturb the running loop. */
 static void test_pid_bank_unchanged_keeps_integrator(void)
 {
@@ -1679,6 +1706,43 @@ static void test_set_config_profile_loads_active_pid_and_limits(void)
 }
 
 /*
+ * HORIZON uses pidRcCommandToRate(), not the angle map: full stick must ask for
+ * the profile's rate * 10 deg/s, not one tenth of it.
+ */
+static void test_piff_horizon_full_stick_uses_the_rate_command(void)
+{
+    rcChannels_t channels;
+    failsafeVerdict_t verdict;
+    attitudeSnapshot_t attitude;
+    controlPidDebug_t debug;
+    modeActivationCondition_t condition = { BOXHORIZON, 1, { 0, 48 } };
+
+    makeChannels(&channels, 1000, 1000);
+    makeInactiveVerdict(&verdict);
+    makeLevelAttitude(&attitude);
+    armManual(&channels, &verdict);
+
+    pidProfiles[0].pidControllerType = PID_TYPE_PIFF;
+    TEST_ASSERT_TRUE(paramSet("fw_i_level", 0, NULL));
+    pidProfilesSyncGainsFromParams();
+    controlRateProfiles[0].stabilized.rates[0] = 20;
+    setControlRateProfile(0);
+
+    TEST_ASSERT_TRUE(rcModesSetCondition(20, &condition));
+    channels.us[5] = 2000;
+    rcModesUpdateActivated(&channels);
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXHORIZON));
+
+    channels.us[0] = 2000;
+    controlSetMode(OUTPUT_MODE_STAB);
+    processControl(&channels, &attitude, &verdict, CONTROL_DT_US);
+
+    TEST_ASSERT_TRUE(controlGetPidDebug(&debug));
+    TEST_ASSERT_INT32_WITHIN((int32_t)(0.01 * 65536.0),
+                             (int32_t)(200.0 * 65536.0), debug.roll.rateSp);
+}
+
+/*
  * The PIFF fixed-wing path replaces the legacy angle_kp gain with iNav's level
  * controller: rate target = angle error * fw_p_level / 6.56, clamped to
  * stabilized.rates[axis] * 10 deg/s.  The fixture uses a level attitude and a
@@ -1952,6 +2016,7 @@ int main(void)
     RUN_TEST(test_pid_bank_ignores_unimplemented_axes);
     RUN_TEST(test_pid_bank_gains_drive_control_output);
     RUN_TEST(test_pid_bank_change_clears_stale_integrator);
+    RUN_TEST(test_reload_pid_gains_keeps_the_integrator);
     RUN_TEST(test_pid_bank_unchanged_keeps_integrator);
     RUN_TEST(test_pid_bank_null_is_rejected);
     RUN_TEST(test_rc_lookup_matches_inav_fixture);
@@ -1968,6 +2033,7 @@ int main(void)
     RUN_TEST(test_coordinated_turn_requires_airplane_platform);
     RUN_TEST(test_coordinated_turn_requires_stab_mode);
     RUN_TEST(test_set_config_profile_loads_active_pid_and_limits);
+    RUN_TEST(test_piff_horizon_full_stick_uses_the_rate_command);
     RUN_TEST(test_piff_angle_mode_uses_the_level_controller);
     RUN_TEST(test_store_pid_profile_only_touches_active_copy);
     RUN_TEST(test_pid_store_and_snapshot_follow_the_selected_bank);

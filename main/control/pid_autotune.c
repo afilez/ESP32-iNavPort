@@ -15,6 +15,7 @@
 /* Reduced host targets link this module without the control service. */
 extern pidControllerType_e controlPidControllerType(void) __attribute__((weak));
 extern void controlLoadPidProfile(void) __attribute__((weak));
+extern void controlReloadPidGains(void) __attribute__((weak));
 extern outputMode_t controlGetMode(void) __attribute__((weak));
 /* The parameter table is the surface the CLI and Configurator read, and a
  * later pid/rate write syncs it back into the PG arrays.  Mirror the live
@@ -133,7 +134,9 @@ static void autotuneUpdateGains(const autotuneData_t *data)
     if (controlRateProfileParamsLoad != NULL) {
         controlRateProfileParamsLoad(rateIndex);
     }
-    if (controlLoadPidProfile != NULL) {
+    if (controlReloadPidGains != NULL) {
+        controlReloadPidGains();
+    } else if (controlLoadPidProfile != NULL) {
         controlLoadPidProfile();
     }
 }

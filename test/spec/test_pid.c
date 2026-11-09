@@ -1006,6 +1006,18 @@ static void test_level_target_maps_full_stick_to_the_inclination(void)
     TEST_ASSERT_EQUAL_INT16(450, pidLevelComputeTarget(500, 450, false, 50));
 }
 
+/* iNav pidRcCommandToRate(): full stick is rate * 10 deg/s. */
+static void test_rate_command_maps_full_stick_to_ten_times_the_rate(void)
+{
+    TEST_ASSERT_EQUAL_INT32(Q16(200.0), pidRcCommandToRate(500, 20));
+    TEST_ASSERT_EQUAL_INT32(Q16(-200.0), pidRcCommandToRate(-500, 20));
+    TEST_ASSERT_EQUAL_INT32(Q16(100.0), pidRcCommandToRate(250, 20));
+    TEST_ASSERT_EQUAL_INT32(Q16(300.0), pidRcCommandToRate(500, 30));
+    TEST_ASSERT_EQUAL_INT32(Q16(1800.0), pidRcCommandToRate(500, 180));
+    TEST_ASSERT_EQUAL_INT32(Q16(1800.0), pidRcCommandToRate(700, 180));
+    TEST_ASSERT_EQUAL_INT32(0, pidRcCommandToRate(0, 20));
+}
+
 /* angleError * P / 6.56 against the double reference, within one Q16 LSB. */
 static void test_level_rate_target_matches_the_float_reference(void)
 {
@@ -1148,6 +1160,7 @@ int main(void)
     RUN_TEST(test_fw_rate_attenuation_follows_the_gaussian);
     RUN_TEST(test_fw_iterm_lock_needs_error_and_a_recent_stick_move);
     RUN_TEST(test_level_target_maps_full_stick_to_the_inclination);
+    RUN_TEST(test_rate_command_maps_full_stick_to_ten_times_the_rate);
     RUN_TEST(test_level_rate_target_matches_the_float_reference);
     RUN_TEST(test_level_rate_target_clamps_at_the_rate_profile_authority);
     RUN_TEST(test_level_pt1_matches_the_alpha_and_converges);
