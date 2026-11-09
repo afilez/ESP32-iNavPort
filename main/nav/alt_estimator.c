@@ -389,7 +389,12 @@ const altEstimate_t *altEstimatorGet(void)
 
 int32_t altEstimatorBaroAltitudeCm(void)
 {
-    if (!altEstimatorBaroValid()) {
+    /*
+     * iNav baroGetLatestAltitude() returns the last computed altitude; it is
+     * not zeroed when the estimator's 200 ms freshness gate expires.  Keep the
+     * fresh/stale decision in altEstimatorBaroValid() for the fusion path.
+     */
+    if (!s_haveBaro || !s_haveBaroGround) {
         return 0;
     }
     return s_baroSensorAltCm;

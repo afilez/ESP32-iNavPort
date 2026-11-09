@@ -207,9 +207,16 @@ static void test_stale_baro_is_not_valid(void)
     altEstimatorUpdate(&baro, 1000U);
     TEST_ASSERT_TRUE(altEstimatorBaroValid());
 
-    /* No new baro sample: after the 200 ms timeout it is not presented. */
+    /*
+     * No new baro sample: the freshness gate goes false, but the MSP-visible
+     * accessor keeps the last ground-relative value like baroGetLatestAltitude.
+     */
     gpsFix(800, 1300U);
     altEstimatorUpdate(NULL, 1300U);
+    TEST_ASSERT_FALSE(altEstimatorBaroValid());
+    TEST_ASSERT_INT_WITHIN(5, 800, altEstimatorBaroAltitudeCm());
+
+    altEstimatorReset();
     TEST_ASSERT_FALSE(altEstimatorBaroValid());
     TEST_ASSERT_EQUAL_INT32(0, altEstimatorBaroAltitudeCm());
 }
