@@ -17,6 +17,12 @@
  * altitude, vertical speed, GNSS ground speed/course, fix age, origin flag
  * and the glitch counter.  They are appended so the normative order is
  * unchanged.
+ *
+ * `altMm` / `vDown` are the published (fused) altitude and vertical speed.
+ * The GNSS-only source is kept separately in `gpsAltMm` / `gpsVDown`; the Z
+ * estimator (nav/alt_estimator.h) reads those raw fields and publishes the
+ * fused value through positionSetAltitude().  With no estimator running
+ * `altMm`/`vDown` mirror the GNSS value, so the N3 contract is unchanged.
  */
 
 #pragma once
@@ -36,13 +42,17 @@ typedef struct {
     bool valid;
 
     /* Extensions: appended after the normative section 3 fields. */
-    int32_t altMm;          /* positive up, relative to the origin */
-    q16_t vDown;            /* NED down, Q16.16 m/s */
+    int32_t altMm;          /* published (fused) altitude, positive up */
+    q16_t vDown;            /* published (fused) NED down, Q16.16 m/s */
     int32_t groundSpeedCms; /* GNSS ground speed, cm/s */
     int32_t headingCdeg;    /* GNSS course, 0..35999 */
     uint32_t fixAgeMs;      /* age of the last supplied fix */
     bool originSet;         /* origin (home) captured */
     uint32_t glitchCount;   /* fixes rejected as a > 100 m jump */
+
+    /* Raw GNSS inputs to the Z estimator; never the published altitude. */
+    int32_t gpsAltMm;       /* GNSS altitude, positive up, relative origin */
+    q16_t gpsVDown;         /* GNSS NED vertical speed, Q16.16 m/s */
 } position_t;
 
 /*
@@ -65,6 +75,14 @@ void positionSetOrigin(const gnssFix_t *origin);
  * `valid = false`; a glitch only increments the glitch counter.
  */
 void positionUpdate(const gnssFix_t *fix);
+
+/*
+ * Publish the fused Z estimate.  Called by the Z estimator after it consumes
+ * the raw `gpsAltMm` / `gpsVDown` inputs.  `altMm` is positive up in
+ * millimetres and `vDown` is NED down in Q16.16 m/s, matching the fields the
+ * telemetry and navigation code already read.
+ */
+void positionSetAltitude(int32_t altMm, q16_t vDown);
 
 /* Static state; readers copy. */
 const position_t *positionGet(void);

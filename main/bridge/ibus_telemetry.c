@@ -20,6 +20,7 @@
 
 #include "attitude/attitude.h"
 #include "fc/rc_modes.h"
+#include "nav/alt_estimator.h"
 #include "nav/nav.h"
 #include "nav/nmea.h"
 #include "nav/position.h"
@@ -135,26 +136,26 @@ static uint16_t ibusTelemetryBaroTemperature(void)
     return (uint16_t)(decideg + IBUS_TELEMETRY_TEMPERATURE_OFFSET);
 }
 
+extern const altEstimate_t *altEstimatorGet(void) __attribute__((weak));
+
 /*
- * iNav reports baro.BaroAlt, which is measured against a ground calibration.
- * This tree keeps baro pressure only, so the OSD pressure-to-altitude relation
- * is the available barometric altitude; zero when no baro sample exists.
+ * iNav's IBUS altitude row reports the ground-relative altitude, not the
+ * absolute pressure altitude.  The fused Z estimator is the single altitude
+ * source; an invalid or negative estimate writes zero like every other
+ * unavailable IBUS measurement.
  */
 static uint16_t ibusTelemetryBaroAltitudeCm(void)
 {
-    baroSample_t baro;
-    float ratio;
-    float altitudeM;
+    const altEstimate_t *estimate =
+        altEstimatorGet != NULL ? altEstimatorGet() : NULL;
 
-    if (!sensorBusGetBaro(&baro) || baro.pressurePa <= 0) {
+    if (estimate == NULL || !estimate->valid || estimate->altitudeCm <= 0) {
         return 0;
     }
-    ratio = (float)baro.pressurePa / 101325.0f;
-    altitudeM = 44330.0f * (1.0f - powf(ratio, 0.1903f));
-    if (altitudeM <= 0.0f) {
-        return 0;
+    if (estimate->altitudeCm > (int32_t)UINT16_MAX) {
+        return UINT16_MAX;
     }
-    return (uint16_t)(altitudeM * (float)IBUS_TELEMETRY_M_PER_CM);
+    return (uint16_t)estimate->altitudeCm;
 }
 
 static uint16_t ibusTelemetryYawCdeg(void)

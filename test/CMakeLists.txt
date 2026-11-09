@@ -1282,6 +1282,7 @@ add_executable(test_nav
     spec/mocks/fake_clock.c
     spec/mocks/stub_fw_nav_deps.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nav.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/alt_estimator.c
     ${CMAKE_SOURCE_DIR}/../main/nav/alt_hold.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_altitude.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_autoland.c
@@ -1306,6 +1307,17 @@ add_executable(test_alt_hold
 target_compile_definitions(test_alt_hold PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_alt_hold fixmath_host m)
 add_test(NAME test_alt_hold COMMAND test_alt_hold)
+
+add_executable(test_alt_estimator
+    spec/test_alt_estimator.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/alt_estimator.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/position.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_alt_estimator PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
+target_link_libraries(test_alt_estimator fixmath_host m)
+add_test(NAME test_alt_estimator COMMAND test_alt_estimator)
 
 add_executable(test_fw_position
     spec/test_fw_position.c
@@ -1497,6 +1509,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/nav/nmea.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
     ${CMAKE_SOURCE_DIR}/../main/nav/ubx_cfg.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/alt_estimator.c
     ${CMAKE_SOURCE_DIR}/../main/nav/alt_hold.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_altitude.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_autoland.c

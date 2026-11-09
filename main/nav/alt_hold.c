@@ -5,6 +5,10 @@
  * Altitude is centimetres above home, climb is Q16.16 cm/s, throttle is
  * Q16.16 in 0..1.  The loop is a PI controller on altitude with a
  * low-pass-filtered vertical-speed damping term.  All arithmetic is integer.
+ *
+ * Since the Z estimator port, the altitude and climb inputs are the fused
+ * altEstimate_t from nav/alt_estimator.h; the pressure conversion that used to
+ * live here is gone.  The loop itself is unchanged.
  */
 #include "nav/alt_hold.h"
 
@@ -14,9 +18,6 @@
 #include "fixed.h"
 #include "platform.h"
 
-#define ALT_HOLD_STD_PRESSURE_PA  101325L
-#define ALT_HOLD_CM_PER_PA_NUM    8324L
-#define ALT_HOLD_CM_PER_PA_DEN    1000L
 #define ALT_HOLD_ALT_LPF_DIV      4
 #define ALT_HOLD_VS_LPF_DIV       4
 
@@ -44,14 +45,6 @@ static int32_t altAbsI32(int32_t value)
     int64_t wide = value;
 
     return (int32_t)(wide < 0 ? -wide : wide);
-}
-
-static int32_t altPressureToAltCm(int32_t pressurePa)
-{
-    int64_t delta = (int64_t)ALT_HOLD_STD_PRESSURE_PA - (int64_t)pressurePa;
-
-    return altSaturateI32((delta * ALT_HOLD_CM_PER_PA_NUM) /
-                          ALT_HOLD_CM_PER_PA_DEN);
 }
 
 static q16_t altThrottleFromClimb(const altitudeHold_t *a)
@@ -127,14 +120,12 @@ void altitudeSetTarget(altitudeHold_t *a, int32_t targetAltCm)
     a->targetSet = targetAltCm != ALT_HOLD_TARGET_UNSET;
 }
 
-void altitudeUpdate(altitudeHold_t *a, const baroSample_t *baro,
+void altitudeUpdate(altitudeHold_t *a, const altEstimate_t *estimate,
                     q16_t *throttleOut)
 {
-    int32_t absAltCm;
     int32_t rawAltCm;
     int32_t errorCm;
     uint32_t nowMs;
-    uint32_t ageMs;
     uint32_t dtMs = 0U;
     int64_t climbQ16;
     bool targetChanged = false;
@@ -151,17 +142,12 @@ void altitudeUpdate(altitudeHold_t *a, const baroSample_t *baro,
         *throttleOut = a->baseThrottle;
     }
 
-    if (baro == NULL || baro->pressurePa <= 0) {
+    if (estimate == NULL || !estimate->valid) {
         altDisable(a, throttleOut);
         return;
     }
 
     nowMs = platformMillis();
-    ageMs = nowMs - baro->timestampMs;
-    if (ageMs > ALT_HOLD_TIMEOUT_MS) {
-        altDisable(a, throttleOut);
-        return;
-    }
 
     if (a->targetAltCm == ALT_HOLD_TARGET_UNSET) {
         if (a->targetSet) {
@@ -179,60 +165,43 @@ void altitudeUpdate(altitudeHold_t *a, const baroSample_t *baro,
         targetChanged = true;
     }
 
-    absAltCm = altPressureToAltCm(baro->pressurePa);
-    if (!a->homeSet) {
-        a->homeAltCm = absAltCm;
-        a->homeSet = true;
-    }
-    rawAltCm = altSaturateI32((int64_t)absAltCm - (int64_t)a->homeAltCm);
+    rawAltCm = estimate->altitudeCm;
 
-    if (!a->haveAltitude) {
+    if (!a->haveAltitude || !a->haveTimestamp) {
         a->filteredAltCm = rawAltCm;
-        a->verticalSpeed = 0;
-        a->lastSampleMs = baro->timestampMs;
+        a->verticalSpeed = estimate->climbCms;
+        a->lastSampleMs = nowMs;
         a->haveTimestamp = true;
         a->haveAltitude = true;
         a->integralCmMs = 0;
         integrate = false;
-    } else if (a->haveTimestamp &&
-               baro->timestampMs == a->lastSampleMs) {
+    } else if (nowMs == a->lastSampleMs) {
         if (throttleOut != NULL) {
             *throttleOut = altThrottleFromClimb(a);
         }
         return;
     } else {
-        uint32_t candidateDt = baro->timestampMs - a->lastSampleMs;
+        dtMs = nowMs - a->lastSampleMs;
 
-        if (candidateDt == 0U || candidateDt > ALT_HOLD_TIMEOUT_MS) {
+        if (dtMs > ALT_HOLD_TIMEOUT_MS) {
             a->filteredAltCm = rawAltCm;
-            a->verticalSpeed = 0;
+            a->verticalSpeed = estimate->climbCms;
             a->integralCmMs = 0;
             integrate = false;
         } else {
             int32_t oldFiltered = a->filteredAltCm;
-            int32_t deltaFiltered;
-            int64_t rawSpeed;
 
             a->filteredAltCm = altSaturateI32(
                 (int64_t)oldFiltered +
                 ((int64_t)rawAltCm - (int64_t)oldFiltered) /
                     ALT_HOLD_ALT_LPF_DIV);
-            deltaFiltered = altSaturateI32((int64_t)a->filteredAltCm -
-                                           (int64_t)oldFiltered);
-            rawSpeed = ((int64_t)deltaFiltered * 1000 * Q16_ONE) /
-                       (int64_t)candidateDt;
-            if (rawSpeed > ALT_HOLD_CLIMB_LIMIT_Q16) {
-                rawSpeed = ALT_HOLD_CLIMB_LIMIT_Q16;
-            } else if (rawSpeed < -ALT_HOLD_CLIMB_LIMIT_Q16) {
-                rawSpeed = -ALT_HOLD_CLIMB_LIMIT_Q16;
-            }
             a->verticalSpeed =
                 (q16_t)((int64_t)a->verticalSpeed +
-                        (rawSpeed - (int64_t)a->verticalSpeed) /
+                        ((int64_t)estimate->climbCms -
+                         (int64_t)a->verticalSpeed) /
                             ALT_HOLD_VS_LPF_DIV);
-            dtMs = candidateDt;
         }
-        a->lastSampleMs = baro->timestampMs;
+        a->lastSampleMs = nowMs;
         a->haveTimestamp = true;
     }
 
@@ -284,99 +253,4 @@ void altitudeUpdate(altitudeHold_t *a, const baroSample_t *baro,
     if (throttleOut != NULL) {
         *throttleOut = altThrottleFromClimb(a);
     }
-}
-
-/*
- * Baro-derived vertical velocity, the project's stand-in for iNav's
- * getEstimatedActualVelocity(Z) (navigation/navigation.c:4808).  It runs the
- * same altitude and vertical-speed filters as the hold loop but keeps its own
- * state, so it is a measurement independent of the altitude target and home.
- */
-typedef struct {
-    int32_t  filteredAltCm;
-    q16_t    verticalSpeed;
-    uint32_t lastSampleMs;
-    bool     haveAltitude;
-    bool     haveTimestamp;
-} altBaroClimb_t;
-
-static altBaroClimb_t s_baroClimb;
-
-void altBaroClimbReset(void)
-{
-    s_baroClimb.filteredAltCm = 0;
-    s_baroClimb.verticalSpeed = 0;
-    s_baroClimb.lastSampleMs = 0U;
-    s_baroClimb.haveAltitude = false;
-    s_baroClimb.haveTimestamp = false;
-}
-
-void altBaroClimbUpdate(const baroSample_t *baro)
-{
-    int32_t rawAltCm;
-    uint32_t candidateDt;
-
-    if (baro == NULL || baro->pressurePa <= 0) {
-        return;
-    }
-
-    rawAltCm = altPressureToAltCm(baro->pressurePa);
-
-    if (!s_baroClimb.haveAltitude) {
-        s_baroClimb.filteredAltCm = rawAltCm;
-        s_baroClimb.verticalSpeed = 0;
-        s_baroClimb.lastSampleMs = baro->timestampMs;
-        s_baroClimb.haveTimestamp = true;
-        s_baroClimb.haveAltitude = true;
-        return;
-    }
-
-    if (s_baroClimb.haveTimestamp &&
-        baro->timestampMs == s_baroClimb.lastSampleMs) {
-        return;
-    }
-
-    candidateDt = baro->timestampMs - s_baroClimb.lastSampleMs;
-    if (candidateDt == 0U || candidateDt > ALT_HOLD_TIMEOUT_MS) {
-        s_baroClimb.filteredAltCm = rawAltCm;
-        s_baroClimb.verticalSpeed = 0;
-    } else {
-        int32_t oldFiltered = s_baroClimb.filteredAltCm;
-        int32_t deltaFiltered;
-        int64_t rawSpeed;
-
-        s_baroClimb.filteredAltCm = altSaturateI32(
-            (int64_t)oldFiltered +
-            ((int64_t)rawAltCm - (int64_t)oldFiltered) / ALT_HOLD_ALT_LPF_DIV);
-        deltaFiltered = altSaturateI32((int64_t)s_baroClimb.filteredAltCm -
-                                       (int64_t)oldFiltered);
-        rawSpeed = ((int64_t)deltaFiltered * 1000 * Q16_ONE) /
-                   (int64_t)candidateDt;
-        if (rawSpeed > ALT_HOLD_CLIMB_LIMIT_Q16) {
-            rawSpeed = ALT_HOLD_CLIMB_LIMIT_Q16;
-        } else if (rawSpeed < -ALT_HOLD_CLIMB_LIMIT_Q16) {
-            rawSpeed = -ALT_HOLD_CLIMB_LIMIT_Q16;
-        }
-        s_baroClimb.verticalSpeed =
-            (q16_t)((int64_t)s_baroClimb.verticalSpeed +
-                    (rawSpeed - (int64_t)s_baroClimb.verticalSpeed) /
-                        ALT_HOLD_VS_LPF_DIV);
-    }
-
-    s_baroClimb.lastSampleMs = baro->timestampMs;
-    s_baroClimb.haveTimestamp = true;
-}
-
-q16_t altBaroClimbCms(void)
-{
-    return s_baroClimb.verticalSpeed;
-}
-
-bool altBaroClimbValid(void)
-{
-    if (!s_baroClimb.haveTimestamp) {
-        return false;
-    }
-    return (uint32_t)(platformMillis() - s_baroClimb.lastSampleMs) <=
-           ALT_HOLD_TIMEOUT_MS;
 }

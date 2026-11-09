@@ -10,6 +10,7 @@
 
 #include "fake_clock.h"
 #include "fc/rc_modes.h"
+#include "nav/alt_estimator.h"
 #include "nav/nav.h"
 #include "rc/failsafe.h"
 
@@ -124,6 +125,7 @@ static void setPositionCm(int32_t northCm, int32_t eastCm, int32_t speedCms,
 {
     gnssFix_t origin;
 
+    altEstimatorReset();
     makeFix(&origin, 0, 0, 0, 0, TEST_ORIGIN_TS_MS, true);
     fakeClockReset(TEST_ORIGIN_TS_MS);
     positionUpdate(&origin);
@@ -139,6 +141,7 @@ static void setPositionCmAlt(int32_t northCm, int32_t eastCm, int32_t altCm,
 {
     gnssFix_t origin;
 
+    altEstimatorReset();
     makeFix(&origin, 0, 0, 0, 0, TEST_ORIGIN_TS_MS, true);
     fakeClockReset(TEST_ORIGIN_TS_MS);
     positionUpdate(&origin);

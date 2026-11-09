@@ -18,13 +18,13 @@
 #include "control/pid.h"
 #include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
+#include "nav/alt_estimator.h"
 #include "nav/nav.h"
 #include "nav/wind_estimator.h"
 #include "rc/failsafe.h"
 #include "platform.h"
 #include "protocol/msp/msp_sensor.h"
 #include "rx/rx.h"
-#include "sensors/baro_altitude.h"
 #include "sensors/sensor_bus.h"
 
 osdConfig_t osdConfig;
@@ -190,14 +190,17 @@ static void renderPidLine(uint8_t x, uint8_t y, const char *label,
     putText((uint8_t)(x + 4u), y, values);
 }
 
+extern const altEstimate_t *altEstimatorGet(void) __attribute__((weak));
+
 static int32_t baroAltitudeM(void)
 {
-    baroSample_t baro;
+    const altEstimate_t *estimate =
+        altEstimatorGet != NULL ? altEstimatorGet() : NULL;
 
-    if (!sensorBusGetBaro(&baro)) {
+    if (estimate == NULL || !estimate->valid) {
         return 0;
     }
-    return baroSampleAltitudeCm(&baro) / 100;
+    return estimate->altitudeCm / 100;
 }
 
 static int32_t airspeedKmh(void)

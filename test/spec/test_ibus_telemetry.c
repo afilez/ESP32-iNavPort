@@ -10,6 +10,7 @@
 
 #include "bridge/ibus_telemetry.h"
 #include "fc/rc_modes.h"
+#include "nav/alt_estimator.h"
 #include "nav/nav.h"
 #include "nav/nmea.h"
 #include "nav/position.h"
@@ -33,6 +34,7 @@ static bool s_haveAttitude;
 static baroSample_t s_baro;
 static bool s_haveBaro;
 static waypoint_t s_home;
+static altEstimate_t s_estimate;
 
 bool gnssGetFix(gnssFix_t *out)
 {
@@ -74,6 +76,11 @@ bool isAmperageConfigured(void)
 int16_t getAmperage(void)
 {
     return s_amperage;
+}
+
+const altEstimate_t *altEstimatorGet(void)
+{
+    return &s_estimate;
 }
 
 const position_t *positionGet(void)
@@ -167,6 +174,7 @@ void setUp(void)
     memset(&s_baro, 0, sizeof(s_baro));
     s_haveBaro = false;
     memset(&s_home, 0, sizeof(s_home));
+    memset(&s_estimate, 0, sizeof(s_estimate));
     (void)ibusSlaveInitState(ibusSlaveDefaultState(), 0);
 }
 
@@ -217,9 +225,24 @@ static void test_no_fix_reports_fix_one_and_no_home_flag(void)
                              measurement(3));
 }
 
+static void test_altitude_uses_fused_estimate(void)
+{
+    s_estimate.valid = true;
+    s_estimate.altitudeCm = 1234;
+    TEST_ASSERT_EQUAL_UINT32(1234u, measurement(6));
+
+    s_estimate.valid = false;
+    TEST_ASSERT_EQUAL_UINT32(0u, measurement(6));
+
+    s_estimate.valid = true;
+    s_estimate.altitudeCm = -100;
+    TEST_ASSERT_EQUAL_UINT32(0u, measurement(6));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_altitude_uses_fused_estimate);
     RUN_TEST(test_status_packs_mode_sats_fix_home_hdop);
     RUN_TEST(test_angle_mode_status_uses_mode_one);
     RUN_TEST(test_rth_box_status_uses_mode_one);

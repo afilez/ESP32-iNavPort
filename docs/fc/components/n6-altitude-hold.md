@@ -32,11 +32,16 @@ typedef struct {
 void altitudeInit(altitudeHold_t *a, int32_t targetAltCm);
 void altitudeSetHome(altitudeHold_t *a, int32_t homeAltCm);
 void altitudeSetTarget(altitudeHold_t *a, int32_t targetAltCm);
-void altitudeUpdate(altitudeHold_t *a, const baroSample_t *baro,
+void altitudeUpdate(altitudeHold_t *a, const altEstimate_t *estimate,
                     q16_t *throttleOut);
 ```
 
-The navigation state exposes its target through `navGetAltitudeTargetCm()`;
+The altitude and climb measurements are the fused `altEstimate_t` from
+`nav/alt_estimator.h`; the loop no longer owns a private pressure height.
+`altitudeCm` and `climbCms` are already positive up and relative to home, so
+`homeAltCm` is zero in the normal frame.  An invalid estimate (baro and GNSS
+both stale) disables the loop exactly like the old barometer timeout.  The
+navigation state exposes its target through `navGetAltitudeTargetCm()`;
 `fc_main` calls `altitudeSetTarget()` before `altitudeUpdate()`, then
 `fwAltitudeUpdate()` turns `climbCmd` into pitch.  `ALT_HOLD_TARGET_UNSET`
 means "capture the first valid altitude".
@@ -48,9 +53,9 @@ means "capture the first valid altitude".
 | `a->targetAltCm` | `int32` cm | -2147483648 | 2147483647 | 1 cm | `INT32_MIN` means unset; error is clamped to +-50000 cm before the gain |
 | `a->climbCmd` | `q16_t` Q16.16 cm/s | -32768 | 32767.99998 (32768 exclusive) | 1.526e-5 cm/s | saturates at +-300 cm/s (loop clamp) |
 | `a->homeAltCm` | `int32` cm | -2147483648 | 2147483647 | 1 cm | first valid baro sample becomes home; loop uses relative altitude |
-| `baro->pressurePa` | `int32` Pa | -2147483648 | 2147483647 | 1 Pa | input only; the physical range is S2's contract |
-| `baro->temperatureCentiC` | `int16` centi-degrees C | -32768 (-327.68 C) | 32767 (327.67 C) | 0.01 C | input only |
-| `baro->timestampMs` | `uint32` ms | 0 | 4294967295 | 1 ms | wraps modulo 2^32 ms (49.7 days) |
+| `estimate->altitudeCm` | `int32` cm | -2147483648 | 2147483647 | 1 cm | input only; already relative to home |
+| `estimate->climbCms` | `q16_t` Q16.16 cm/s | -32768 | 32767.99998 | 1.526e-5 cm/s | input only |
+| `estimate->valid` | `bool` | false | true | — | false disables the loop and holds base throttle |
 | `*throttleOut` | `q16_t` Q16.16 | -32768 | 32767.99998 (32768 exclusive) | 1.526e-5 | clamped to 0..1 before return |
 
 ## 4. Behaviour
@@ -59,7 +64,8 @@ means "capture the first valid altitude".
 - `error = target - current`; `climbCmd = kp * error`, clamped to +-300 cm/s.
 - Throttle: base throttle plus `ki * climbCmd`, clamped 0..1.
 - A first-order low-pass on the barometric altitude reduces noise.
-- On barometer timeout (> 2 s), `climbCmd = 0`, throttle holds the base.
+- On an invalid estimate (both baro and GNSS stale, see
+  `alt_estimator.h`), `climbCmd = 0`, throttle holds the base.
 - `navGetAltitudeTargetCm()` supplies the RTH/WP/loiter target; the loop runs
   in the housekeeping slot with the navigation task.
 
@@ -81,10 +87,10 @@ means "capture the first valid altitude".
 - `test_alt_hold`: step response, clamp, timeout, base throttle hold.
 - SIL: +-5 m in calm air.
 - Barometer dropout: climb command goes to zero.
-- Failure: barometer timeout (no new sample for more than 2 s): `climbCmd = 0`,
-  throttle holds the base value.
-- Failure: invalid altitude (zero pressure, or a sample whose timestamp is
-  stale): treated as no barometer, `climbCmd = 0`, base throttle held.
+- Failure: invalid `altEstimate_t` (baro older than 200 ms and GNSS older than
+  1500 ms): `climbCmd = 0`, base throttle held.
+- Failure: a stale or absent barometer alone does not disable the loop while
+  the fused GNSS Z is valid.
 
 ## 8. Acceptance evidence
 

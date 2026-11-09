@@ -1,6 +1,7 @@
 # Altitude Z-axis gap — analysis (2026-11-09)
 
-Status: analysis recorded; no implementation yet.
+Status: implemented 2026-11-09 (host tests + C6 build); see the
+implementation record at the end.
 
 ## Symptom
 
@@ -82,6 +83,78 @@ altitude-hold fix.
   and `pitchDeg` in one run.
 - Confirmation that HIL GPS altitude updates independently of the barometer.
 - Flight/HIL acceptance for the fused estimator before closing the item.
+
+## Implementation record (2026-11-09)
+
+The Z subset is implemented in `main/nav/alt_estimator.c/.h`.
+
+- `altEstimatorUpdate()` runs once per 10 Hz housekeeping step from
+  `navUpdate()` after `positionUpdate()`.  It consumes the raw GNSS fields now
+  kept in `position_t.gpsAltMm` / `gpsVDown` and the raw `baroSample_t`
+  pressure, and it publishes the fused value back through
+  `positionSetAltitude()`, so `position.altMm` is no longer an independent
+  GPS-only height.
+- Published state: `altEstimate_t { altitudeCm, climbCms, epvCm, valid }`,
+  positive up.  `altEstimatorGet()` is the single source for NAV targets, the
+  fixed-wing altitude loop, `MSP_ALTITUDE`, OSD and IBUS.  Because the
+  estimator writes `position.altMm`, the existing NAV/RTH/WP/autoland
+  consumers read the same frame without a second height model.
+- Barometer ground calibration: one ground reference is captured while
+  never-armed/disarmed (`inav_reset_altitude = FIRST_ARM`, the iNav default)
+  and frozen on the first arm; `altEstimatorBaroAltitudeCm()` is the
+  ground-relative `baroGetLatestAltitude()` equivalent.  A pressure decrease
+  produces a positive altitude increase.
+- `MSP_ALTITUDE` field 0 is `altitudeCm`, field 1 is `climbCms`, field 2 is
+  the ground-relative baro altitude.  Field 0 keeps the positive-up correction
+  from commit `8534934`; it is not negated and not reverted.
+- Failure paths: baro older than 200 ms and GNSS older than 1500 ms are not
+  used; with neither source the estimate is `valid = false` and climb is 0.
+  The published EPV is the validity gate, mirroring iNav's
+  `est.epv < max_eph_epv`.
+
+### Records and deviations
+
+`REFERENCE_BEHAVIOR`: `navigation/navigation_pos_estimator.c:286-307`,
+`:585-640`, `:835-838`; `sensors/barometer.c:312-333`;
+`navigation/navigation.c:2665-2668`, `:4808-4815`;
+`fc/fc_msp.c:633-639`; defaults in `settings.yaml:2585-2648`.
+
+Recorded deviations from the reference (all deliberate, smallest faithful Z
+subset):
+
+1. **No IMU vertical acceleration.**  `IMPLEMENTATION`: this tree does not
+   expose an earth-frame acceleration (`accelNEU`) and `main/attitude` only
+   publishes attitude.  The prediction therefore integrates velocity only; the
+   iNav `imu.accelNEU.z * dt^2 / 2` and `vel.z += accelNEU.z * dt` terms are
+   absent.
+2. **No accelerometer bias / acc-weight correction.**  Same missing input;
+   `w_acc_bias` and `navGetAccelerometerWeight()` are not modelled.
+3. **No surface/rangefinder air-cushion term.**  `TARGET_FACT`: the target has
+   no rangefinder, so the `EST_SURFACE_VALID` / `isAirCushionEffectDetected`
+   branch cannot run.
+4. **GNSS EPV is the iNav default 500 cm.**  `IMPLEMENTATION`: `gnssFix_t`
+   carries HDOP but no EPE, matching iNav's `validEPE == false` path
+   (`INAV_GPS_DEFAULT_EPV`).  Baro EPV is the default 100 cm.
+5. **One merged baro ground reference.**  iNav keeps a sensor-level
+   `baroGroundAltitude` plus the estimator `initialBaroAltitudeOffset`.  This
+   tree uses one reference, reset while never armed and frozen on first arm,
+   which reproduces the FIRST_ARM behaviour with one offset.
+6. **Integer baro conversion.**  `main/nav` is float-free, so the ground
+   relative baro altitude uses the existing 8.324 cm/Pa linearisation instead
+   of the sensor-layer float ISA formula.  Ground and current sample use the
+   same formula, so the difference cancels at the boundary.
+7. **EPV growth only without a correction source.**  iNav grows the EPE by
+   `(1 + dt)` on every estimator step.  At the 10 Hz task rate that discrete
+   growth outruns the `updateEPE` correction and makes validity flicker; the
+   growth is applied only while neither baro nor GNSS is available, which
+   preserves the intent (uncertainty grows without a fix).
+
+`Verification required` remains flight/HIL acceptance: one run logging
+`baro.pressurePa`, ground-relative baro altitude, fused `altitudeCm`,
+`position.altMm`, `altHold.climbCmd` and `pitchDeg` is still needed before
+closing the item at the airframe level.  Host coverage is
+`test_alt_estimator`, `test_alt_hold`, `test_msp_fc`, `test_nav` and
+`test_ibus_telemetry`.
 
 ## Explicit non-actions
 

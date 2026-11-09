@@ -41,6 +41,7 @@
 #include "led/led_strip.h"
 #include "led/led_effect.h"
 #include "led/status_led.h"
+#include "nav/alt_estimator.h"
 #include "nav/alt_hold.h"
 #include "nav/fw_altitude.h"
 #include "nav/fw_emergency.h"
@@ -1052,8 +1053,8 @@ static bool fcUpdateLandingDetector(const attitudeSnapshot_t *att)
     in.navFwAutoland = autoland;
     in.navigationControllingThrottle =
         navGetMode() != NAV_MANUAL || emergency || autoland;
-    in.altVelInvalid = !altBaroClimbValid();
-    in.velDownCms = (int32_t)(altBaroClimbCms() / Q16_ONE);
+    in.altVelInvalid = !altEstimatorGet()->valid;
+    in.velDownCms = (int32_t)(altEstimatorGet()->climbCms / Q16_ONE);
     in.velXyCms = (pos != NULL && pos->valid) ? pos->groundSpeedCms : INT32_MAX;
     in.gyroRateDps = fcAverageAbsGyroDps();
     in.rollDdeg = (att != NULL && att->valid) ? att->rollCentideg / 10 : 0;
@@ -1266,7 +1267,6 @@ static void housekeepingSlot(void *arg)
 #endif
     if (sensorBusGetBaro(&baro)) {
         baroPtr = &baro;
-        altBaroClimbUpdate(baroPtr);
     }
     if (attitudeGetSnapshot(&attitude)) {
         attitudePtr = &attitude;
@@ -1299,7 +1299,7 @@ static void housekeepingSlot(void *arg)
         s_altHold.baseThrottle =
             (q16_t)((int32_t)s_navSetpoint.axis[3] * 2);
     }
-    altitudeUpdate(&s_altHold, baroPtr, &s_altThrottle);
+    altitudeUpdate(&s_altHold, altEstimatorGet(), &s_altThrottle);
     {
         int16_t fwPitchDdeg = 0;
         uint32_t fwNowUs = 0;
@@ -1323,21 +1323,16 @@ static void housekeepingSlot(void *arg)
             if (navAutolandPitchOverride(&autolandPitchDdeg)) {
                 fwPitchDdeg = autolandPitchDdeg;
             } else {
-                int32_t currentAltCm = s_altHold.filteredAltCm;
+                int32_t currentAltCm = altEstimatorGet()->altitudeCm;
 
                 if (navAutolandAltitudeTarget(&autolandAltCm, NULL)) {
-                    const position_t *pos = positionGet();
-
                     fwAltitudeSetClimbRate(0, autolandAltCm, FW_ALT_TARGET);
-                    if (pos != NULL && pos->valid) {
-                        currentAltCm = pos->altMm / 10;
-                    }
                 } else {
                     fwAltitudeSetClimbRate(s_altHold.climbCmd / Q16_ONE, 0,
                                            FW_ALT_CONSTANT);
                 }
                 fwPitchDdeg = fwAltitudeUpdate(dtUs, currentAltCm,
-                                               altBaroClimbCms());
+                                               altEstimatorGet()->climbCms);
             }
         }
 

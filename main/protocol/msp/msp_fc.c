@@ -41,6 +41,7 @@
 #include "msp_sensor.h"
 #include "osd/osd.h"
 #include "nav/fw_autoland.h"
+#include "nav/alt_estimator.h"
 #include "nav/nmea.h"
 #include "nav/position.h"
 #include "nav/waypoint.h"
@@ -48,7 +49,6 @@
 #include "pwm/output_slot.h"
 #include "rc/rc_output.h"
 #include "rx/rx.h"
-#include "sensors/baro_altitude.h"
 #include "sensors/battery.h"
 #include "sensors/calibration.h"
 #include "sensors/sensor_bus.h"
@@ -76,6 +76,8 @@ __attribute__((weak)) bool fwAutolandSetApproach(
 __attribute__((weak)) bool loadNonVolatileWaypointList(bool clearIfLoaded);
 __attribute__((weak)) bool saveNonVolatileWaypointList(void);
 __attribute__((weak)) bool sensorBusGetBaro(baroSample_t *out);
+__attribute__((weak)) const altEstimate_t *altEstimatorGet(void);
+__attribute__((weak)) int32_t altEstimatorBaroAltitudeCm(void);
 uint16_t rxConfigMincheck(void) __attribute__((weak));
 void rxConfigSetMincheck(uint16_t mincheck) __attribute__((weak));
 uint16_t rxConfigMaxUs(void) __attribute__((weak));
@@ -2964,34 +2966,28 @@ static void writeLogicConditionsStatus(uint8_t *reply)
 }
 
 /*
- * MSP_ALTITUDE (109), 10 bytes (iNav/6.0/src/main/fc/fc_msp.c:618-626):
+ * MSP_ALTITUDE (109), 10 bytes (iNav fc_msp.c:633-639):
  * u32 estimated position Z (cm, positive up), u16 velocity Z (cm/s,
  * positive up), u32 barometer altitude (cm).
- * iNav's Z estimator is positive up, as are position.h's altMm and its
- * velocity.  position.h stores only NED vDown, so the vertical-speed field
- * is negated; the altitude field is not.  The third field is the
- * pressure-derived altitude from the latest barometer sample, matching iNav
- * baroGetLatestAltitude() (fc_msp.c:634-643).  It is zero only when no valid
- * barometer sample exists.
+ * Field 0/1 are the fused Z estimator output (navigation_pos_estimator.c
+ * 835-838 -> posControl.actualState.abs.pos.z/vel.z).  Field 2 is the
+ * ground-relative barometric altitude, the baroGetLatestAltitude() equivalent
+ * (sensors/barometer.c:333, fc_msp.c:638), not the absolute ISA altitude.
  */
 static void writeAltitude(uint8_t *reply)
 {
+    const altEstimate_t *estimate =
+        altEstimatorGet != NULL ? altEstimatorGet() : NULL;
     int32_t zCm = 0;
     int16_t velocityCmS = 0;
     int32_t baroCm = 0;
-    baroSample_t baro;
 
-    if (positionGet != NULL) {
-        const position_t *position = positionGet();
-
-        if (position != NULL && position->valid) {
-            zCm = (int32_t)(position->altMm / 10);
-            velocityCmS =
-                (int16_t)(-((int64_t)position->vDown * 100) / 65536);
-        }
+    if (estimate != NULL) {
+        zCm = estimate->altitudeCm;
+        velocityCmS = (int16_t)(estimate->climbCms / Q16_ONE);
     }
-    if (sensorBusGetBaro != NULL && sensorBusGetBaro(&baro)) {
-        baroCm = baroSampleAltitudeCm(&baro);
+    if (altEstimatorBaroAltitudeCm != NULL) {
+        baroCm = altEstimatorBaroAltitudeCm();
     }
     putU32(&reply[0], (uint32_t)zCm);
     putU16(&reply[4], (uint16_t)velocityCmS);

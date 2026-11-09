@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "fixed.h"
+#include "nav/alt_estimator.h"
 #include "nav/position.h"
 #include "platform.h"
 
@@ -975,6 +976,7 @@ bool navInit(void)
     fwAltitudeSetEmergencyActive(false);
     fwPositionReset();
     fwAutolandReset();
+    altEstimatorReset();
     s_initialized = true;
     waypointInit();
     if (navParamOr("nav_wp_load_on_boot", 0) != 0 &&
@@ -1204,8 +1206,6 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
         return;
     }
 
-    (void)baro;
-
     nowMs = platformMillis();
 
     /*
@@ -1217,12 +1217,14 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
     if (s_emergencyActive && att != NULL && att->valid) {
         if (fix != NULL) {
             positionUpdate(fix);
+            altEstimatorUpdate(baro, nowMs);
             if (!fix->valid &&
                 (uint32_t)(nowMs - fix->timestampMs) > NAV_GNSS_LOSS_MS) {
                 navHandleLoss(nowMs);
             }
         } else {
             positionUpdate(NULL);
+            altEstimatorUpdate(baro, nowMs);
         }
         pos = positionGet();
         navEmergencyStep(pos, fix);
@@ -1232,6 +1234,7 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
 
     if (fix == NULL) {
         positionUpdate(NULL);
+        altEstimatorUpdate(baro, nowMs);
         return;
     }
 
@@ -1239,6 +1242,7 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
 
     if (!fix->valid) {
         positionUpdate(fix);
+        altEstimatorUpdate(baro, nowMs);
         if (ageMs > NAV_GNSS_LOSS_MS) {
             navHandleLoss(nowMs);
         }
@@ -1246,12 +1250,14 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
     }
 
     if (ageMs > NAV_GNSS_LOSS_MS) {
+        altEstimatorUpdate(baro, nowMs);
         navHandleLoss(nowMs);
         return;
     }
 
     s_lossActive = false;
     positionUpdate(fix);
+    altEstimatorUpdate(baro, nowMs);
     navSyncHome();
     pos = positionGet();
     if (pos == NULL || !pos->valid) {

@@ -84,6 +84,7 @@ idf_component_register(
         "nav/waypoint.c"
         "nav/mission.c"
         "nav/nav.c"
+        "nav/alt_estimator.c"
         "nav/alt_hold.c"
         "nav/fw_altitude.c"
         "nav/fw_autoland.c"

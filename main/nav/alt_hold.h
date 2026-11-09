@@ -21,7 +21,7 @@
 #include <stdint.h>
 
 #include "fixed.h"
-#include "sensors/bmp180.h"
+#include "nav/alt_estimator.h"
 
 /* A target smaller than any real altitude means "capture the current altitude
  * on the first valid sample" (section 5: target not set). */
@@ -56,15 +56,5 @@ void altitudeSetHome(altitudeHold_t *a, int32_t homeAltCm);
 /* Select a new hold target (cm above home).  The next update resets the
  * integrator, matching iNav's target-change behavior. */
 void altitudeSetTarget(altitudeHold_t *a, int32_t targetAltCm);
-void altitudeUpdate(altitudeHold_t *a, const baroSample_t *baro,
+void altitudeUpdate(altitudeHold_t *a, const altEstimate_t *estimate,
                     q16_t *throttleOut);
-
-/*
- * iNav getEstimatedActualVelocity(Z) equivalent: a low-pass filtered baro
- * climb that does not depend on the altitude-hold target or home.  valid is
- * false until the first sample and after ALT_HOLD_TIMEOUT_MS without one.
- */
-void altBaroClimbReset(void);
-void altBaroClimbUpdate(const baroSample_t *baro);
-q16_t altBaroClimbCms(void);
-bool altBaroClimbValid(void);

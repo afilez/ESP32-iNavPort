@@ -228,6 +228,8 @@ void positionUpdate(const gnssFix_t *fix)
         s_state.headingCdeg = normalizeHeading(fix->courseCdeg);
         s_state.fixAgeMs = ageMs;
         s_state.valid = true;
+        s_state.gpsAltMm = 0;
+        s_state.gpsVDown = 0;
         s_haveSample = true;
         s_lastTimestampMs = fix->timestampMs;
         return;
@@ -249,6 +251,7 @@ void positionUpdate(const gnssFix_t *fix)
     s_state.northCm = northCm;
     s_state.eastCm = eastCm;
     s_state.altMm = altMm;
+    s_state.gpsAltMm = altMm;
     s_state.timestampMs = fix->timestampMs;
     s_state.groundSpeedCms = fix->speedCms > 0 ? fix->speedCms : 0;
     s_state.headingCdeg = normalizeHeading(fix->courseCdeg);
@@ -280,6 +283,7 @@ void positionUpdate(const gnssFix_t *fix)
         s_haveVelocity = true;
         s_state.vDown = 0;
     }
+    s_state.gpsVDown = s_state.vDown;
 
     s_haveSample = true;
     s_lastTimestampMs = fix->timestampMs;
@@ -288,6 +292,11 @@ void positionUpdate(const gnssFix_t *fix)
 const position_t *positionGet(void)
 {
     return &s_state;
+}
+void positionSetAltitude(int32_t altMm, q16_t vDown)
+{
+    s_state.altMm = altMm;
+    s_state.vDown = vDown;
 }
 
 bool positionGetOrigin(int32_t *latE7, int32_t *lonE7)

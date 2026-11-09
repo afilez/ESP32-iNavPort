@@ -20,6 +20,7 @@
 #include "led/led_config.h"
 #include "led/led_strip.h"
 #include "mock_ws2812.h"
+#include "nav/alt_estimator.h"
 #include "nav/nmea.h"
 #include "fc/legacy_config.h"
 #include "nav/fw_autoland.h"
@@ -82,6 +83,8 @@ static bool s_sensorHealthValid;
 static mspFcSensorHealth_t s_sensorHealth;
 static bool s_baroAvailable;
 static baroSample_t s_baro;
+static altEstimate_t s_estimate;
+static int32_t s_baroAltCm;
 static uint16_t s_cycleTimeUs;
 static uint32_t s_activeBoxes;
 static uint32_t s_armingFlags;
@@ -384,6 +387,16 @@ void gnssInjectFix(const gnssFix_t *fix)
     if (fix != NULL) {
         s_injectedFix = *fix;
     }
+}
+
+const altEstimate_t *altEstimatorGet(void)
+{
+    return &s_estimate;
+}
+
+int32_t altEstimatorBaroAltitudeCm(void)
+{
+    return s_baroAltCm;
 }
 
 const position_t *positionGet(void)
@@ -730,6 +743,8 @@ void setUp(void)
     memset(&s_sensorHealth, 0, sizeof(s_sensorHealth));
     s_baroAvailable = false;
     memset(&s_baro, 0, sizeof(s_baro));
+    memset(&s_estimate, 0, sizeof(s_estimate));
+    s_baroAltCm = 0;
     s_cycleTimeUs = 0;
     s_activeBoxes = 0;
     s_armingFlags = 0;
@@ -5928,10 +5943,9 @@ static void test_altitude_payload(void)
     expected[4] = 0x9C;
     expected[5] = 0xFF;
 
-    s_hasPosition = true;
-    s_position.valid = true;
-    s_position.altMm = 12340;
-    s_position.vDown = 65536;
+    s_estimate.valid = true;
+    s_estimate.altitudeCm = 1234;
+    s_estimate.climbCms = -100 * Q16_ONE;
     expectReply(109, expected, (int)sizeof(expected));
 
     memset(expected, 0, sizeof(expected));
@@ -5941,12 +5955,12 @@ static void test_altitude_payload(void)
     expected[3] = 0xFF;
     expected[4] = 0x64;
 
-    s_position.altMm = -5000;
-    s_position.vDown = -65536;
+    s_estimate.altitudeCm = -500;
+    s_estimate.climbCms = 100 * Q16_ONE;
     expectReply(109, expected, (int)sizeof(expected));
 }
 
-static void test_altitude_without_position_is_zero(void)
+static void test_altitude_without_estimate_is_zero(void)
 {
     const uint8_t expected[10] = {0};
 
@@ -5961,18 +5975,17 @@ static int32_t replyU32(const uint8_t *reply, int offset)
                      ((uint32_t)reply[offset + 3] << 24));
 }
 
-static void test_altitude_barometer_field_tracks_pressure(void)
+static void test_altitude_barometer_field_tracks_ground_relative_value(void)
 {
     uint8_t first[10];
     uint8_t second[10];
     int32_t firstCm;
     int32_t secondCm;
 
-    s_baroAvailable = true;
-    s_baro.pressurePa = 101325;
+    s_baroAltCm = 0;
     TEST_ASSERT_EQUAL_INT(10,
                           runRequest(109, NULL, 0, first, (int)sizeof(first)));
-    s_baro.pressurePa = 95000;
+    s_baroAltCm = 540;
     TEST_ASSERT_EQUAL_INT(10, runRequest(109, NULL, 0, second,
                                          (int)sizeof(second)));
 
@@ -5980,15 +5993,15 @@ static void test_altitude_barometer_field_tracks_pressure(void)
     secondCm = replyU32(second, 6);
 
     TEST_ASSERT_EQUAL_INT32(0, firstCm);
-    TEST_ASSERT_INT32_WITHIN(50, 54041, secondCm);
-    TEST_ASSERT_GREATER_THAN(50000, secondCm - firstCm);
+    TEST_ASSERT_EQUAL_INT32(540, secondCm);
+    TEST_ASSERT_EQUAL_INT32(540, secondCm - firstCm);
 }
 
 static void test_altitude_barometer_absent_is_zero(void)
 {
     uint8_t reply[10];
 
-    s_baroAvailable = false;
+    s_baroAltCm = 0;
     TEST_ASSERT_EQUAL_INT(10,
                           runRequest(109, NULL, 0, reply, (int)sizeof(reply)));
     TEST_ASSERT_EQUAL_INT32(0, replyU32(reply, 6));
@@ -7830,8 +7843,8 @@ int main(void)
     RUN_TEST(test_logic_conditions_status_is_256_zero_bytes);
     RUN_TEST(test_safehome_payload);
     RUN_TEST(test_altitude_payload);
-    RUN_TEST(test_altitude_without_position_is_zero);
-    RUN_TEST(test_altitude_barometer_field_tracks_pressure);
+    RUN_TEST(test_altitude_without_estimate_is_zero);
+    RUN_TEST(test_altitude_barometer_field_tracks_ground_relative_value);
     RUN_TEST(test_altitude_barometer_absent_is_zero);
     RUN_TEST(test_raw_gps_payload);
     RUN_TEST(test_raw_gps_without_fix_is_zero);
