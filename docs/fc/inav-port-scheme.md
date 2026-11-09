@@ -44,7 +44,7 @@ float DSP and a 1-4 kHz control loop; this firmware is fixed point with a
 |---|---|---|
 | Attitude | Mahony complementary filter (`main/attitude/`), 250 Hz sensor slot (`main/fc_main.c:89`) | no fixed-wing angle outer loop, no airspeed fusion |
 | PID | MC rate PID (`main/control/pid.c`) | no `pidControllerType` / PIFF selection (iNav `flight/pid.c:1338-1348`) |
-| Navigation | `main/nav/` with `NAV_WP` / `NAV_RTH` / `NAV_LOITER`, horizontal position only: there is no altitude loop — `navUpdate()` casts the baro sample to void (`main/nav/nav.c:291`) and pitch/climb stay zero (`main/nav/nav.h:66-68`) | no fixed-wing cruise/climb/airspeed control, no autoland, no emergency landing |
+| Navigation | `main/nav/` with `NAV_WP` / `NAV_RTH` / `NAV_LOITER`; the P8 pitch controller and N6 `alt_hold` exist, but there is no Z-axis estimator: `position.altMm` is GPS-only, `alt_hold` keeps a private baro height and `MSP_ALTITUDE`/NAV do not share it | no fused baro/GPS `posEstimator.est.pos.z`; see `docs/fc/altitude-z-estimator-gap.md` |
 | Mission planning | `main/nav/waypoint.c` RAM list, `MSP_WP` echoes an empty 21-byte record (`msp_fc.c:4154-4164`), CLI `wp` prints the count only (`console.c:613-626`) | no waypoint read/write, no `MSP_WP_MISSION_LOAD/SAVE`, no NVRAM storage, no CLI detail |
 | Wind | none | no wind estimator; `OSD_WIND_SPEED_HORIZONTAL/VERTICAL` enums exist but render nothing |
 | Battery | `batteryProfiles` / `batteryMetersConfig` PG, predicates only (`main/sensors/battery.c`); `MSP_VOLTAGE_METER_CONFIG` 56 / `MSP_SET_VOLTAGE_METER_CONFIG` 57, `MSP_CURRENT_METER_CONFIG` 40 and `MSP2_INAV_BATTERY_CONFIG` 0x2005 already implemented — verification only, not construction | no measurement model, no HIL vbat/airspeed, no voltage source |
