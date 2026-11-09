@@ -86,6 +86,10 @@ int32_t waypointCrossTrackCm(const position_t *pos, const waypoint_t *from,
 bool waypointReached(const position_t *pos, const waypoint_t *wp,
                      uint16_t radiusM);
 
+/* iNav waypoint_radius is centimetres; navigation compares in cm. */
+bool waypointReachedCm(const position_t *pos, const waypoint_t *wp,
+                       int32_t radiusCm);
+
 /*
  * Waypoint altitude is iNav centimetres while position_t and the altitude
  * controller use millimetres.  This is the single conversion boundary.
@@ -165,6 +169,7 @@ void waypointSetHome(const waypoint_t *home);
  * latched, so the caller can loiter.
  */
 bool waypointAdvance(const position_t *pos, uint16_t radiusM);
+bool waypointAdvanceCm(const position_t *pos, int32_t radiusCm);
 
 /* True once the last waypoint has been reached. */
 bool waypointHolding(void);

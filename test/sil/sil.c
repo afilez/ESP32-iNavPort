@@ -1252,9 +1252,9 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
             positionWithinLeg(position, &s_legFrom,
                               &s_scenario->waypoints[active - 1U]) &&
             waypointDistanceCm(position, &s_legFrom) >=
-                (int32_t)NAV_WAYPOINT_RADIUS_M * 100 &&
+                navWaypointRadiusCm() &&
             waypointDistanceCm(position, &s_scenario->waypoints[active - 1U]) >=
-                (int32_t)NAV_WAYPOINT_RADIUS_M * 100) {
+                navWaypointRadiusCm()) {
             int32_t crossTrack = waypointCrossTrackCm(
                 position, &s_legFrom,
                 &s_scenario->waypoints[active - 1U]);

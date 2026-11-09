@@ -33,6 +33,15 @@ failsafeConfig_t s_failsafeConfig;
 extern void stubParamSet(const char *name, int32_t value);
 extern void stubParamReset(void);
 
+static int s_missionLoadCalls;
+
+bool loadNonVolatileWaypointList(bool clearIfLoaded)
+{
+    (void)clearIfLoaded;
+    ++s_missionLoadCalls;
+    return false;
+}
+
 /* Strong override of the weak symbol nav.c uses for FS_ONLY landings. */
 bool failsafeNavigationActive(void)
 {
@@ -92,15 +101,22 @@ static void makeAttitude(attitudeSnapshot_t *att, int32_t yawCdeg, bool valid)
     att->valid = valid;
 }
 
-static waypoint_t makeWaypoint(int32_t northCm, int32_t eastCm)
+static waypoint_t makeWaypointAlt(int32_t northCm, int32_t eastCm,
+                                  int32_t altCm)
 {
     waypoint_t wp;
 
     memset(&wp, 0, sizeof(wp));
     wp.lat = cmToE7(northCm);
     wp.lon = cmToE7(eastCm);
+    wp.alt = altCm;
     wp.action = NAV_WP_ACTION_WAYPOINT;
     return wp;
+}
+
+static waypoint_t makeWaypoint(int32_t northCm, int32_t eastCm)
+{
+    return makeWaypointAlt(northCm, eastCm, 0);
 }
 
 static void setPositionCm(int32_t northCm, int32_t eastCm, int32_t speedCms,
@@ -257,6 +273,107 @@ static void test_last_waypoint_switches_to_loiter(void)
     TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
     TEST_ASSERT_TRUE(waypointHolding());
     TEST_ASSERT_TRUE(out.valid);
+}
+
+/*
+ * iNav WAYPOINT_IN_PROGRESS: desired Z runs from the altitude captured on
+ * waypoint entry to the waypoint altitude over the last 90% of the leg.
+ */
+static void test_wp_altitude_linear_profile(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    int32_t target = -1;
+    const waypoint_t wp = makeWaypointAlt(10000, 0, 1000);
+
+    makeAttitude(&att, 0, true);
+    setPositionCmAlt(0, 0, 0, 0, 0);
+    TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+
+    navUpdate(&s_fix, &att, NULL, &out);
+    TEST_ASSERT_TRUE(navGetAltitudeTargetCm(&target));
+    TEST_ASSERT_EQUAL_INT32(0, target);
+
+    setPositionCmAlt(5000, 0, 250, 0, 0);
+    navUpdate(&s_fix, &att, NULL, &out);
+    TEST_ASSERT_TRUE(navGetAltitudeTargetCm(&target));
+    /* 5000 cm travelled of the 9000 cm transition: 1000 * 5000 / 9000. */
+    TEST_ASSERT_EQUAL_INT32(555, target);
+
+    setPositionCmAlt(9000, 0, 900, 0, 0);
+    navUpdate(&s_fix, &att, NULL, &out);
+    TEST_ASSERT_TRUE(navGetAltitudeTargetCm(&target));
+    TEST_ASSERT_EQUAL_INT32(1000, target);
+}
+
+/* iNav nav_wp_enforce_altitude: hold the WP altitude before advancing. */
+static void test_wp_enforce_altitude_holds_before_advance(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    int32_t target = -1;
+    const waypoint_t wp = makeWaypointAlt(1000, 0, 1000);
+
+    stubParamSet("nav_wp_enforce_altitude", 100);
+    makeAttitude(&att, 0, true);
+    setPositionCmAlt(1000, 0, 200, 0, 0);
+    TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+
+    navUpdate(&s_fix, &att, NULL, &out);
+    TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
+    TEST_ASSERT_EQUAL_UINT16(1U, waypointActiveIndex());
+    TEST_ASSERT_TRUE(navGetAltitudeTargetCm(&target));
+    TEST_ASSERT_EQUAL_INT32(1000, target);
+
+    setPositionCmAlt(1000, 0, 1000, 0, 0);
+    navUpdate(&s_fix, &att, NULL, &out);
+    TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
+    TEST_ASSERT_TRUE(navGetAltitudeTargetCm(&target));
+    TEST_ASSERT_EQUAL_INT32(1000, target);
+}
+
+/* iNav ALTHOLD/POSHOLD entry: hold the altitude at mode entry. */
+static void test_loiter_holds_entry_altitude(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    int32_t target = -1;
+
+    makeAttitude(&att, 0, true);
+    setPositionCmAlt(0, 0, 650, 0, 0);
+    TEST_ASSERT_TRUE(navSetMode(NAV_LOITER));
+    navUpdate(&s_fix, &att, NULL, &out);
+
+    TEST_ASSERT_TRUE(navGetAltitudeTargetCm(&target));
+    TEST_ASSERT_EQUAL_INT32(650, target);
+}
+
+/* iNav waypoint_radius is a setting, not the old 15 m constant. */
+static void test_waypoint_radius_parameter_drives_arrival(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    const waypoint_t wp = makeWaypoint(1500, 0);
+
+    stubParamSet("nav_wp_radius", 2000);
+    makeAttitude(&att, 0, true);
+    setPositionCm(0, 0, 0, 0);
+    TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+
+    navUpdate(&s_fix, &att, NULL, &out);
+    TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
+}
+
+/* iNav navigationInit loads the stored mission when the setting is ON. */
+static void test_boot_loads_mission_when_configured(void)
+{
+    stubParamSet("nav_wp_load_on_boot", 1);
+    s_missionLoadCalls = 0;
+    TEST_ASSERT_TRUE(navInit());
+    TEST_ASSERT_EQUAL_INT(1, s_missionLoadCalls);
 }
 
 static void test_cross_track_sign(void)
@@ -854,6 +971,11 @@ int main(void)
     RUN_TEST(test_empty_waypoints_reject_wp);
     RUN_TEST(test_heading_error_sign);
     RUN_TEST(test_waypoint_advance);
+    RUN_TEST(test_wp_altitude_linear_profile);
+    RUN_TEST(test_wp_enforce_altitude_holds_before_advance);
+    RUN_TEST(test_loiter_holds_entry_altitude);
+    RUN_TEST(test_waypoint_radius_parameter_drives_arrival);
+    RUN_TEST(test_boot_loads_mission_when_configured);
     RUN_TEST(test_last_waypoint_switches_to_loiter);
     RUN_TEST(test_cross_track_sign);
     RUN_TEST(test_turn_limit_and_throttle_clamp);

@@ -38,6 +38,12 @@ extern modeActivationCondition_t
 extern uint16_t rxGetChannelValue(uint8_t channel) __attribute__((weak));
 #pragma weak failsafeNavigationActive
 
+/* iNav navigation.c:4798-4801 loads the stored mission during navigationInit
+ * when nav_wp_load_on_boot is ON.  Reduced host targets do not link the
+ * mission service. */
+extern bool loadNonVolatileWaypointList(bool clearIfLoaded)
+    __attribute__((weak));
+
 /* iNav rc_controls.h:95 YAW_HI; project criterion is the same stick window. */
 #define NAV_YAW_HIGH_US 1750u
 
@@ -102,6 +108,19 @@ static bool s_autolandActive;
 static fwAutolandOutput_t s_autolandOutput;
 static bool s_autolandIdleLatched;
 
+/* WP altitude flow, iNav navigation.c:1918-1940 and 2011-2022. */
+static int32_t s_wpInitialAltCm;
+static int32_t s_wpInitialDistanceCm;
+static int32_t s_wpDesiredAltCm;
+static uint16_t s_wpSegmentIndex;
+static bool s_wpSegmentValid;
+static bool s_wpAltValid;
+static bool s_wpAltHold;
+
+/* iNav ALTHOLD/POSHOLD/WP-finished altitude target at loiter entry. */
+static int32_t s_loiterAltCm;
+static bool s_loiterAltValid;
+
 static bool s_emergencyActive;
 static navEmergencyLandingState_t s_emergencyState;
 static bool s_landingDetected;
@@ -160,17 +179,6 @@ static int32_t navNormalizeCdeg(int32_t cdeg)
     return cdeg;
 }
 
-static int32_t navWrapSignedCdeg(int32_t cdeg)
-{
-    cdeg %= NAV_CDEG_PER_REV;
-    if (cdeg > NAV_CDEG_HALF_REV) {
-        cdeg -= NAV_CDEG_PER_REV;
-    } else if (cdeg <= -NAV_CDEG_HALF_REV) {
-        cdeg += NAV_CDEG_PER_REV;
-    }
-    return cdeg;
-}
-
 static int32_t navClampI32(int32_t value, int32_t limit)
 {
     if (value > limit) {
@@ -203,13 +211,118 @@ static void navSyncHome(void)
     waypointSetHome(&s_home);
 }
 
-static void navEnterLoiter(const waypoint_t *center)
+static int32_t navAbsI32(int32_t value)
+{
+    return value < 0 ? -value : value;
+}
+
+int32_t navWaypointRadiusCm(void)
+{
+    return navParamCm("nav_wp_radius", 100);
+}
+
+static bool navWaypointReached(const position_t *pos,
+                               const waypoint_t *wp)
+{
+    return waypointReachedCm(pos, wp, navWaypointRadiusCm());
+}
+
+static void navEnterLoiterAt(const waypoint_t *center, int32_t altCm,
+                             bool haveAltitude)
 {
     s_mode = NAV_LOITER;
     if (center != NULL) {
         s_loiterCenter = *center;
     }
-    s_loiterCenter.alt = 0;
+    s_loiterCenter.alt = altCm;
+    s_loiterAltCm = altCm;
+    s_loiterAltValid = haveAltitude;
+}
+
+static void navEnterLoiter(const waypoint_t *center)
+{
+    const position_t *pos = positionGet();
+    const bool haveAltitude = pos != NULL && pos->valid;
+
+    navEnterLoiterAt(center, haveAltitude ? pos->altMm / 10 : 0,
+                     haveAltitude);
+}
+
+/*
+ * iNav calculateAndSetActiveWaypoint()/WAYPOINT_PRE_ACTION captures the
+ * current altitude and leg distance when the active waypoint is entered.
+ */
+static void navCaptureWpSegment(const position_t *pos)
+{
+    const waypoint_t *wp = waypointActive();
+
+    s_wpAltHold = false;
+    if (pos == NULL || !pos->valid || wp == NULL) {
+        s_wpSegmentValid = false;
+        s_wpAltValid = false;
+        return;
+    }
+    s_wpInitialAltCm = pos->altMm / 10;
+    s_wpInitialDistanceCm = waypointDistanceCm(pos, wp);
+    s_wpDesiredAltCm = s_wpInitialAltCm;
+    s_wpSegmentIndex = waypointActiveIndex();
+    s_wpSegmentValid = true;
+    s_wpAltValid = true;
+}
+
+static bool navWpAltitudeReached(const position_t *pos,
+                                 const waypoint_t *wp)
+{
+    const int32_t tolerance = navParamCm("nav_wp_enforce_altitude", 0);
+
+    if (tolerance <= 0 || pos == NULL || !pos->valid || wp == NULL) {
+        return false;
+    }
+    return navAbsI32(pos->altMm / 10 - wp->alt) < tolerance;
+}
+
+/*
+ * iNav navigation.c:1918-1940: during the last 90% of the leg the desired Z
+ * moves linearly from the entry altitude to the waypoint altitude.
+ */
+static void navUpdateWpAltitude(const position_t *pos)
+{
+    const waypoint_t *wp = waypointActive();
+    int32_t distanceCm;
+    int32_t lowerCm;
+    int32_t desiredCm;
+
+    if (pos == NULL || !pos->valid || wp == NULL) {
+        s_wpAltValid = false;
+        return;
+    }
+    if (s_wpAltHold) {
+        s_wpDesiredAltCm = wp->alt;
+        s_wpAltValid = true;
+        return;
+    }
+    if (s_wpInitialDistanceCm <= 0) {
+        s_wpDesiredAltCm = wp->alt;
+        s_wpAltValid = true;
+        return;
+    }
+
+    distanceCm = waypointDistanceCm(pos, wp);
+    lowerCm = s_wpInitialDistanceCm / 10;
+    if (distanceCm >= s_wpInitialDistanceCm) {
+        desiredCm = s_wpInitialAltCm;
+    } else if (distanceCm <= lowerCm) {
+        desiredCm = wp->alt;
+    } else {
+        const int64_t span = s_wpInitialDistanceCm - lowerCm;
+        const int64_t travelled = s_wpInitialDistanceCm - distanceCm;
+
+        desiredCm = (int32_t)(
+            s_wpInitialAltCm +
+            ((int64_t)(wp->alt - s_wpInitialAltCm) * travelled) / span);
+    }
+    s_wpDesiredAltCm = desiredCm;
+    s_wpAltValid = true;
 }
 
 static void navRthReset(void)
@@ -263,7 +376,7 @@ static int32_t navLoiterHeadingAround(const position_t *pos,
 {
     int32_t distanceCm = waypointDistanceCm(pos, center);
     int32_t bearing = waypointBearingCdeg(pos, center);
-    int32_t radiusCm = (int32_t)NAV_LOITER_RADIUS_M * 100L;
+    int32_t radiusCm = navParamCm("nav_fw_loiter_radius", 7500);
     int32_t heading;
     int32_t radialCm;
     int32_t correction;
@@ -538,7 +651,7 @@ static void navRthStep(const position_t *pos, const gnssFix_t *fix)
         }
     }
     if (s_rthPhase == NAV_RTH_PHASE_HEAD_HOME &&
-        waypointReached(pos, &s_home, NAV_WAYPOINT_RADIUS_M)) {
+        navWaypointReached(pos, &s_home)) {
         if (navRthLandingAllowed()) {
             navRthLand(pos);
         } else {
@@ -607,7 +720,7 @@ static bool navTryStartAutoland(const position_t *pos,
     if (active == NULL || active->action != NAV_WP_ACTION_LAND) {
         return false;
     }
-    if (!waypointReached(pos, active, NAV_WAYPOINT_RADIUS_M)) {
+    if (!navWaypointReached(pos, active)) {
         return false;
     }
     if (!positionProjectE7(active->lat, active->lon, &landNorthCm,
@@ -650,7 +763,8 @@ static void navRunAutoland(const position_t *pos, uint32_t nowMs)
     }
 
     stage = fwAutolandUpdate(pos, windValid, windSpeedCms, windCourseCdeg,
-                             nowMs, s_landingDetected, NAV_WAYPOINT_RADIUS_M,
+                             nowMs, s_landingDetected,
+                             (uint16_t)((navWaypointRadiusCm() + 99) / 100),
                              &s_autolandOutput);
     if (stage == FW_AUTOLAND_STAGE_ABORT) {
         s_autolandActive = false;
@@ -832,6 +946,15 @@ bool navInit(void)
     s_autolandActive = false;
     memset(&s_autolandOutput, 0, sizeof(s_autolandOutput));
     s_autolandIdleLatched = false;
+    s_wpInitialAltCm = 0;
+    s_wpInitialDistanceCm = 0;
+    s_wpDesiredAltCm = 0;
+    s_wpSegmentIndex = 0U;
+    s_wpSegmentValid = false;
+    s_wpAltValid = false;
+    s_wpAltHold = false;
+    s_loiterAltCm = 0;
+    s_loiterAltValid = false;
     s_emergencyActive = false;
     s_emergencyState = NAV_STATE_EMERGENCY_LANDING_INITIALIZE;
     s_landingDetected = false;
@@ -854,6 +977,10 @@ bool navInit(void)
     fwAutolandReset();
     s_initialized = true;
     waypointInit();
+    if (navParamOr("nav_wp_load_on_boot", 0) != 0 &&
+        loadNonVolatileWaypointList != NULL) {
+        (void)loadNonVolatileWaypointList(false);
+    }
     return true;
 }
 
@@ -966,11 +1093,18 @@ bool navSetMode(navState_t mode)
         } else {
             s_prevWp = s_home;
         }
+        if (previousMode != NAV_WP) {
+            s_wpSegmentValid = false;
+            s_wpAltValid = false;
+            s_wpAltHold = false;
+        }
     } else if (mode == NAV_LOITER) {
-        if (waypointActive() != NULL) {
-            navEnterLoiter(waypointActive());
-        } else {
-            navEnterLoiter(&s_home);
+        if (previousMode != NAV_LOITER) {
+            if (waypointActive() != NULL) {
+                navEnterLoiter(waypointActive());
+            } else {
+                navEnterLoiter(&s_home);
+            }
         }
     } else if (mode == NAV_RTH) {
         if (!wasRthActive) {
@@ -1022,6 +1156,31 @@ bool navRthGetAltitudeTarget(int32_t *targetAltCm)
         *targetAltCm = value;
     }
     return true;
+}
+
+/*
+ * iNav's fixed-wing altitude controller consumes posControl.desiredState.pos.z.
+ * RTH owns that Z through navRthGetPhase(); WP uses the waypoint leg profile;
+ * LOITER holds the altitude captured when the mode was entered (iNav
+ * ALTHOLD/POSHOLD setDesiredPosition(..., NAV_POS_UPDATE_Z)).
+ */
+bool navGetAltitudeTargetCm(int32_t *targetAltCm)
+{
+    if (targetAltCm == NULL) {
+        return false;
+    }
+    if (s_rthActive) {
+        return navRthGetAltitudeTarget(targetAltCm);
+    }
+    if (s_mode == NAV_WP && s_wpAltValid) {
+        *targetAltCm = s_wpDesiredAltCm;
+        return true;
+    }
+    if (s_mode == NAV_LOITER && s_loiterAltValid) {
+        *targetAltCm = s_loiterAltCm;
+        return true;
+    }
+    return false;
 }
 
 navRthPhase_t navRthGetPhase(void)
@@ -1121,10 +1280,37 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
         if (!s_autolandActive &&
             !navTryStartAutoland(pos, active, nowMs)) {
             previous = *active;
-            if (waypointAdvance(pos, NAV_WAYPOINT_RADIUS_M)) {
-                s_prevWp = previous;
-                if (waypointHolding()) {
-                    navEnterLoiter(waypointActive());
+            if (!s_wpSegmentValid ||
+                s_wpSegmentIndex != waypointActiveIndex()) {
+                navCaptureWpSegment(pos);
+            }
+            navUpdateWpAltitude(pos);
+            if (s_wpAltHold) {
+                if (navWpAltitudeReached(pos, active) &&
+                    waypointAdvanceCm(pos, navWaypointRadiusCm())) {
+                    s_wpAltHold = false;
+                    s_prevWp = previous;
+                    if (waypointHolding()) {
+                        navEnterLoiterAt(waypointActive(), previous.alt, true);
+                    } else {
+                        navCaptureWpSegment(pos);
+                    }
+                }
+            } else if (navWaypointReached(pos, active)) {
+                if (navParamCm("nav_wp_enforce_altitude", 0) > 0 &&
+                    !navWpAltitudeReached(pos, active)) {
+                    s_wpAltHold = true;
+                    s_wpDesiredAltCm = active->alt;
+                    s_wpAltValid = true;
+                } else if (waypointAdvanceCm(pos,
+                                             navWaypointRadiusCm())) {
+                    s_prevWp = previous;
+                    if (waypointHolding()) {
+                        navEnterLoiterAt(waypointActive(), previous.alt,
+                                         true);
+                    } else {
+                        navCaptureWpSegment(pos);
+                    }
                 }
             }
         }
@@ -1156,6 +1342,10 @@ bool navLoadWaypoints(const waypoint_t *list, uint8_t count)
     s_lossStartMs = 0U;
     s_autolandActive = false;
     s_autolandIdleLatched = false;
+    s_wpSegmentValid = false;
+    s_wpAltValid = false;
+    s_wpAltHold = false;
+    s_loiterAltValid = false;
     fwAutolandReset();
 
     if (count == 0U && s_mode == NAV_WP) {

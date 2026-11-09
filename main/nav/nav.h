@@ -34,8 +34,6 @@
 #include "nav/waypoint.h"
 #include "sensors/bmp180.h"
 
-#define NAV_WAYPOINT_RADIUS_M  15U
-#define NAV_LOITER_RADIUS_M    50U
 #define NAV_GNSS_LOSS_MS       1000U
 #define NAV_LOITER_TIMEOUT_MS  30000U
 
@@ -97,9 +95,9 @@ navState_t navGetMode(void);
  * may be NULL. `out` is always written: fields are cleared and `valid` is set
  * only when the fix and attitude are fresh and the state is not MANUAL.
  *
- * The fix is forwarded to N3 so the local position is current. N6 altitude
- * hold is not implemented in this generation: pitch and climb stay zero and
- * throttle is the fixed cruise value.
+ * The fix is forwarded to N3 so the local position is current.  The desired
+ * altitude of the active state is exposed through navGetAltitudeTargetCm()
+ * and consumed by the fixed-wing altitude controller in the housekeeping slot.
  */
 void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
                const baroSample_t *baro, controlSetpoint_t *out);
@@ -120,6 +118,17 @@ bool navLoadWaypoints(const waypoint_t *list, uint8_t count);
  */
 bool navRthGetAltitudeTarget(int32_t *targetAltCm);
 navRthPhase_t navRthGetPhase(void);
+
+/*
+ * iNav posControl.desiredState.pos.z for the active navigation state.  RTH
+ * returns the RTH phase target; NAV_WP returns the leg altitude profile; a
+ * non-RTH NAV_LOITER returns the altitude captured at entry.  False means the
+ * current state has no altitude target (MANUAL) or none has been captured.
+ */
+bool navGetAltitudeTargetCm(int32_t *targetAltCm);
+
+/* iNav nav_wp_radius in centimetres (default 100). */
+int32_t navWaypointRadiusCm(void);
 
 /*
  * P10 fixed-wing autoland outputs.  The landing stages reuse the 8.1 altitude

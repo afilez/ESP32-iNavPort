@@ -375,6 +375,57 @@ Implementation:
 Tests: `test_stick_commands` covers the 20-tick hold, repeat suppression,
 armed/CLI blocking, invalid frames and a position change reset.
 
+### OPEN-028 — NAV mission boot load and altitude targets (2026-11-09)
+
+`USER_FACT`: the two remaining checks were whether the waypoint list survives a
+reboot and whether NAV WP / NAV RTH / loiter actually control altitude.  The
+port follows iNav 8.0 rather than new local rules.
+
+**Mission persistence**
+
+- iNav stores the mission as the `PG_WAYPOINT_MISSION_STORAGE` PG array
+  (`navigation.c:121`), copies live 1..15 into it and calls
+  `saveConfigAndNotify()` (`navigation.c:3903-3917`), and loads it explicitly
+  through `loadNonVolatileWaypointList()` (`:3855-3901`).
+- On boot iNav loads only when `nav_wp_load_on_boot` is ON
+  (`navigation.c:4798-4801`); default is OFF (`settings.yaml:2704-2708`).
+- The project's id-58 storage block already matches the PG save/load semantics
+  (`storage.c:204-207`, `mission.c:64-157`, MSP 18/19, CLI `wp load/save`).
+  The missing piece was the boot call: `navInit()` now performs exactly the
+  iNav conditional load.
+
+**Altitude**
+
+- iNav's fixed-wing altitude controller uses `posControl.desiredState.pos.z`
+  (`navigation_fixedwing.c:138`); navigation writes it through
+  `setDesiredPosition(..., NAV_POS_UPDATE_Z)`.
+- NAV WP maps the waypoint `alt` to local Z
+  (`navigation.c:3928-3971`) and ramps from the entry altitude to the waypoint
+  altitude over the last 90% of the leg (`:1918-1940`).  At arrival,
+  `nav_wp_enforce_altitude` (default 0) holds the WP until the altitude
+  tolerance is met (`:1968-2033`).
+- NAV RTH uses the RTH phase Z from `rthGetHomeTargetPosition()`
+  (`navigation.c:2530-2590`, calls at `:1621`, `:1694`).
+- Non-RTH loiter holds the altitude captured at entry; RTH loiter keeps the RTH
+  target (`navigation.c:1234`, `:1694`).
+
+Project changes:
+
+- `navGetAltitudeTargetCm()` exposes the active state's desired Z.  `fc_main`
+  now feeds it into `altitudeSetTarget()` for every NAV state, not just RTH.
+- WP entry captures `wpInitialAltitude`/`wpInitialDistance`; `navUpdate()`
+  computes the iNav linear Z profile and implements `nav_wp_enforce_altitude`.
+- LOITER captures the entry altitude and keeps it; RTH loiter continues to use
+  the RTH phase target.  `navEnterLoiter()` no longer discards altitude.
+- Arrival uses `nav_wp_radius` (default 100 cm) and loiter geometry uses
+  `nav_fw_loiter_radius` (default 7500 cm) instead of the previous hardcoded
+  15 m / 50 m constants.
+
+Tests: `test_nav` now covers the WP altitude ramp, the enforce-altitude hold,
+loiter entry altitude, the `nav_wp_radius` setting and the boot load setting.
+Host `ctest` 86/86; `FC_C6_GY87` build 0x917f0 (595952 bytes).  Flight/HIL
+confirmation of WP/RTH/loiter altitude is still pending.
+
 ### OPEN-028 — HORIZON rate command was 10x low (2026-11-09)
 
 `USER_FACT`: manual maneuvering is far faster than the rate Auto Tune detects in

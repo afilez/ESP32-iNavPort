@@ -33,6 +33,8 @@ navState_t navGetMode(void);
 void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
                const baroSample_t *baro, controlSetpoint_t *out);
 bool navLoadWaypoints(const waypoint_t *list, uint8_t count);
+bool navGetAltitudeTargetCm(int32_t *targetAltCm);
+int32_t navWaypointRadiusCm(void);
 ```
 
 ### 3.1 Numeric ranges
@@ -58,15 +60,23 @@ bool navLoadWaypoints(const waypoint_t *list, uint8_t count);
 | `out->yawRateDps` | `q16_t` Q16.16 deg/s | -32768 | 32767.99998 (32768 exclusive) | 1.526e-5 deg/s | saturates at +-32768 deg/s |
 | `out->throttle` | `q16_t` Q16.16 | -32768 | 32767.99998 (32768 exclusive) | 1.526e-5 | saturates at the Q16.16 limits |
 | `out->valid` | `bool` | 0 | 1 | - | no arithmetic; set from fix validity and state |
+| `navGetAltitudeTargetCm` | `int32` cm | -2147483648 | 2147483647 | 1 cm | relative to home; false when the state has no target |
 
 ## 4. Behaviour
 
 - MANUAL: `out->valid = false`, O5 keeps manual control.
 - WP: target the active waypoint; heading command from bearing plus
-  cross-track correction; altitude from N6.
-- Arrival: advance; after the last waypoint, switch to LOITER.
-- RTH: target home; on arrival, LOITER.
-- LOITER: circle at the configured radius.
+  cross-track correction; desired altitude follows iNav's leg profile: the
+  altitude captured on waypoint entry ramps linearly to the waypoint altitude
+  over the last 90% of the leg.
+- Arrival: advance at `nav_wp_radius` (cm); after the last waypoint, switch to
+  LOITER.  `nav_wp_enforce_altitude > 0` holds the active waypoint and
+  commands its altitude until the aircraft is within that tolerance.
+- RTH: target home; on arrival, LOITER.  The desired altitude comes from the
+  iNav RTH phase target.
+- LOITER: circle at `nav_fw_loiter_radius` (cm); a non-RTH loiter holds the
+  altitude captured when the mode was entered, an RTH loiter keeps the RTH
+  phase target.
 - GNSS loss > 1 s: WP -> RTH-hold; if loss persists, LOITER after the timeout.
 - Below 3 m/s, use bearing to the target instead of course over ground.
 - `out->valid` is true only when the fix is valid and the state is not MANUAL.
@@ -90,7 +100,8 @@ bool navLoadWaypoints(const waypoint_t *list, uint8_t count);
 
 - `test_nav`: every transition, arrival, last waypoint, RTH, GNSS loss,
   reacquisition, empty list.
-- SIL: four-waypoint mission, cross-track < 10 m; RTH < 15 m.
+- SIL: four-waypoint mission, cross-track < 10 m; RTH < 15 m (acceptance
+  tolerance; arrival itself uses `nav_wp_radius`).
 - Timeout behaviour.
 - Failure: `navLoadWaypoints(NULL, 0)` returns false and `navSetMode(NAV_WP)`
   leaves the state MANUAL with `out->valid = false`.
@@ -107,9 +118,9 @@ Test output, SIL mission/RTH plots, flight log.
 
 | # | Question | Default |
 |---|---|---|
-| 1 | Waypoint radius | 15 m |
-| 2 | Loiter radius and timeout | 50 m, 30 s |
-| 3 | Altitude source in WP | N6 barometric hold |
+| 1 | Waypoint radius | `nav_wp_radius`, default 100 cm |
+| 2 | Loiter radius and timeout | `nav_fw_loiter_radius` default 7500 cm, timeout 30 s |
+| 3 | Altitude source in WP | waypoint altitude, linear over the last 90% |
 | 4 | Out-of-range mode or waypoint count: reject (return false) or clamp | TBD |
 
 ## 10. Generation segments

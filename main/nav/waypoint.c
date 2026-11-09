@@ -254,13 +254,19 @@ int32_t waypointCrossTrackCm(const position_t *pos, const waypoint_t *from,
 bool waypointReached(const position_t *pos, const waypoint_t *wp,
                      uint16_t radiusM)
 {
-    int64_t limitCm;
+    return waypointReachedCm(pos, wp, (int32_t)((int64_t)radiusM * CM_PER_M));
+}
 
+bool waypointReachedCm(const position_t *pos, const waypoint_t *wp,
+                       int32_t radiusCm)
+{
     if (!positionUsable(pos) || wp == NULL) {
         return false;
     }
-    limitCm = (int64_t)radiusM * CM_PER_M;
-    return (int64_t)waypointDistanceCm(pos, wp) <= limitCm;
+    if (radiusCm < 0) {
+        radiusCm = 0;
+    }
+    return (int64_t)waypointDistanceCm(pos, wp) <= radiusCm;
 }
 
 int32_t waypointAltitudeMm(const waypoint_t *wp)
@@ -430,13 +436,18 @@ void waypointSetHome(const waypoint_t *home)
 
 bool waypointAdvance(const position_t *pos, uint16_t radiusM)
 {
+    return waypointAdvanceCm(pos, (int32_t)radiusM * 100);
+}
+
+bool waypointAdvanceCm(const position_t *pos, int32_t radiusCm)
+{
     const waypoint_t *active;
 
     if (s_count == 0U) {
         return false;
     }
     active = &s_mission[s_active];
-    if (!waypointReached(pos, active, radiusM)) {
+    if (!waypointReachedCm(pos, active, radiusCm)) {
         return false;
     }
 

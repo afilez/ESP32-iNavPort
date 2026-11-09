@@ -1276,14 +1276,16 @@ static void housekeepingSlot(void *arg)
         fcUpdateLandingDetector(attitudePtr));
     navUpdate(haveFix ? &fix : NULL, attitudePtr, baroPtr, &s_navSetpoint);
     /*
-     * The RTH altitude flow owns the target: nav.c resolves iNav's
-     * nav_rth_alt_mode, climb-first stage, home altitude and landing gate.
+     * iNav navigation owns posControl.desiredState.pos.z: RTH resolves its
+     * phase target, NAV_WP the waypoint leg profile and non-RTH LOITER the
+     * altitude captured on entry.  Autoland and emergency have their own
+     * controllers.
      */
     if (STATE(AIRPLANE) && !navEmergencyLandingActive() &&
         navAutolandGetStage() == FW_AUTOLAND_STAGE_NONE) {
         int32_t target;
 
-        if (navRthGetAltitudeTarget(&target)) {
+        if (navGetAltitudeTargetCm(&target)) {
             altitudeSetTarget(&s_altHold, target);
         }
     }
