@@ -5923,16 +5923,26 @@ static void test_altitude_payload(void)
     uint8_t expected[10];
 
     memset(expected, 0, sizeof(expected));
-    expected[0] = 0x2E;
-    expected[1] = 0xFB;
-    expected[2] = 0xFF;
-    expected[3] = 0xFF;
-    expected[4] = 0x64;
+    expected[0] = 0xD2;
+    expected[1] = 0x04;
+    expected[4] = 0x9C;
+    expected[5] = 0xFF;
 
     s_hasPosition = true;
     s_position.valid = true;
     s_position.altMm = 12340;
     s_position.vDown = 65536;
+    expectReply(109, expected, (int)sizeof(expected));
+
+    memset(expected, 0, sizeof(expected));
+    expected[0] = 0x0C;
+    expected[1] = 0xFE;
+    expected[2] = 0xFF;
+    expected[3] = 0xFF;
+    expected[4] = 0x64;
+
+    s_position.altMm = -5000;
+    s_position.vDown = -65536;
     expectReply(109, expected, (int)sizeof(expected));
 }
 

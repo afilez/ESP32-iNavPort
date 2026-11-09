@@ -2965,13 +2965,14 @@ static void writeLogicConditionsStatus(uint8_t *reply)
 
 /*
  * MSP_ALTITUDE (109), 10 bytes (iNav/6.0/src/main/fc/fc_msp.c:618-626):
- * u32 estimated position Z (cm, down positive), u16 velocity Z (cm/s),
- * u32 barometer altitude (cm).
- * Z comes from the local position estimator and is negated because position.h
- * keeps "positive up" altitude; the NED vDown is already down positive. The
- * third field is the pressure-derived altitude from the latest barometer
- * sample, matching iNav baroGetLatestAltitude() (fc_msp.c:634-643).  It is
- * zero only when no valid barometer sample exists.
+ * u32 estimated position Z (cm, positive up), u16 velocity Z (cm/s,
+ * positive up), u32 barometer altitude (cm).
+ * iNav's Z estimator is positive up, as are position.h's altMm and its
+ * velocity.  position.h stores only NED vDown, so the vertical-speed field
+ * is negated; the altitude field is not.  The third field is the
+ * pressure-derived altitude from the latest barometer sample, matching iNav
+ * baroGetLatestAltitude() (fc_msp.c:634-643).  It is zero only when no valid
+ * barometer sample exists.
  */
 static void writeAltitude(uint8_t *reply)
 {
@@ -2984,9 +2985,9 @@ static void writeAltitude(uint8_t *reply)
         const position_t *position = positionGet();
 
         if (position != NULL && position->valid) {
-            zCm = (int32_t)(-(int64_t)(position->altMm / 10));
+            zCm = (int32_t)(position->altMm / 10);
             velocityCmS =
-                (int16_t)(((int64_t)position->vDown * 100) / 65536);
+                (int16_t)(-((int64_t)position->vDown * 100) / 65536);
         }
     }
     if (sensorBusGetBaro != NULL && sensorBusGetBaro(&baro)) {
