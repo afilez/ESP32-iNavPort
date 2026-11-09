@@ -345,6 +345,58 @@ Still to verify: HIL `STATE(AUTO_TUNE)` and sample accumulation (the HIL entry
 force-disarms, so ARM must be cycled low->high after the session starts; 250
 qualifying samples at >50% stick are required before any gain changes).
 
+### OPEN-028 — mode, rate feedback and FF recurrence (2026-11-09)
+
+- Mode model: `rc_modes.c:863-868` maps ANGLE/HORIZON to `OUTPUT_MODE_STAB` and
+  everything else to `OUTPUT_MODE_MANUAL` (ACRO).  `control.c` runs the
+  attitude/rate loop only for STAB/NAV, and the autotune sample gate excludes
+  MANUAL.  ACRO therefore never samples, matching iNav `!MANUAL_MODE`.
+- ANGLE vs HORIZON: `autotuneAngleMode()` is true in ANGLE only, and the rate
+  discovery branch is skipped there; only FF is updated.  HORIZON is the
+  assisted mode where rate discovery can run.  With only ANGLE configured,
+  Rate cannot change by design.
+- Only FF and Rate are written.  `autotuneUpdateGains()` writes
+  `pidBank[axis].FF` and `stabilized.rates[axis]`; P/I/D are never touched.
+  Rate is written only when rate discovery runs (HORIZON and
+  `fw_autotune_rate_adjustment != FIXED`).  `LIMIT` never raises the initial
+  rate, `AUTO` may go up to 720 dps, `FIXED` leaves the rate alone.
+- Rate discovery is not the absolute airframe limit: it targets
+  `fw_autotune_max_rate_deflection` (default 80%) of full PID authority.
+  `rateFullStick = pidSumTarget / |P+FF| * |reached|`, then the rate moves by
+  +/-10 dps per update within the LIMIT/AUTO bound.
+- `reachedRate` is the measured gyro rate (`controlGyroToQ16(imu.g*)`, Q16
+  dps), averaged over the accepted 20 ms samples; `desiredRate` is the
+  angle-loop rate target.
+- 500 is `PID_MIXER_FULL_AUTHORITY` (iNav `getPidSumLimit`), the P+FF clamp in
+  the normalized mixer domain, not a stick value.  The local `pff` is clamped
+  to the angle/rate limit and normalized to 500 by `pidItermToMixerUnits()`.
+- FF recurrence: with `kFF = FF/31`,
+  `FF_target = 31P/reached + (desired/reached) FF`.  If `reached < desired`
+  the coefficient exceeds one and FF diverges to the 255 clamp; if
+  `reached > desired` it converges to `31P/(reached-desired)`.  ANGLE disables
+  rate discovery, so an unachievable ANGLE target makes FF run away by
+  construction.  HORIZON lowers `desired` toward the achievable rate.
+- FF is a gain, not a fixed full-stick offset: `FF_term = desired * FF/31`.
+  The update uses `|P+FF|`, so it tunes the total output and does not subtract
+  P.  At steady state the target is set by the airframe effectiveness
+  (`total output / reached * 31`), largely independent of P; a larger P can
+  inflate the measured numerator during maneuvers.  The commonly expected
+  "raise P, lower FF" is not what this implementation computes.
+- Unit chain: `kP' = kP*limit/500`, `pff' = pff*limit/500`, and
+  `pidItermToMixerUnits()` multiplies back by `500/limit`; an integer sweep
+  over wire 0..255, limits 10..90 deg and error +/-500 dps has a worst error of
+  0.39/500 mixer units.  The FF input is iNav-equivalent; the angle-unit
+  intermediate is an invented structure to remove in a controller refactor,
+  not the cause of saturation.
+- Real edge defect: `pidStateSetLimit()` rejects limits above
+  `PID_TERM_LIMIT_Q16` (100).  `yaw_rate` can reach 180, so a value above 100
+  sets the state limit to 0 and `pidItermToMixerUnits()` returns 0 for yaw
+  (autotune yaw input frozen, not saturated).  Roll/pitch limits are at most
+  90 deg and are accepted.
+- OSD: `renderPidLine()` prints four `%3u` fields with no separator, so D and
+  FF abut (D=25, FF=255 -> ` 25255`).  This is a formatting defect, not a
+  calculation error; P/I do not change during Auto Tune.
+
 ### OPEN-029 — RTH pitch response and navigation quality
 
 `USER_FACT`: HIL RTH returned home, but the pitch response looked unnatural and
