@@ -331,13 +331,15 @@ must be removed if the parameter table stops being authoritative.
 Evidence: host `ctest` 85/85; `test_pid_autotune` 7/7 including
 `test_updates_reach_the_parameter_mirror`; `FC_C6_GY87` build `0x90fa0`.
 
-Diagnostic (2026-11-09): the existing project `mode` command now prints
-`auto_tune <0|1>` (the `STATE(AUTO_TUNE)` bit) and `autotune_samples r p y`
-(the accepted 20 ms sample count per axis).  The OSD `(AUTOTUNE)` message does
-**not** prove the state: it is `STATE(AIRPLANE) && isFwAutoModeActive(BOXAUTOTUNE)`,
-the box gate, matching iNav `io/osd.c:5938-5941`.  iNav exposes the tuning
-progress through `DEBUG_AUTOTUNE`, not through a CLI line; this readout is a
-project diagnostic.
+Diagnostic (2026-11-09): the `MSP_SIMULATOR` reply now rotates `debugIndex`
+over `debug[0..7]` like iNav `fc_msp.c:4097-4108`, so the X-Plane plugin's
+`debug[8]` graph shows: 0 `STATE(AUTO_TUNE)`, 1..3 accepted Auto Tune samples
+r/p/y, 4..6 PIFF FF wire r/p/y, 7 the `(outputMode << 8) | bits` word.  The OSD
+`(AUTOTUNE)` message does **not** prove the state: it is
+`STATE(AIRPLANE) && isFwAutoModeActive(BOXAUTOTUNE)`, the box gate, matching
+iNav `io/osd.c:5938-5941`.  The CLI `mode` lines (`auto_tune`,
+`autotune_samples`) remain available on the bench but are not usable in flight:
+CLI is an exclusive session and drops the MSP stream.
 
 Still to verify: HIL `STATE(AUTO_TUNE)` and sample accumulation (the HIL entry
 force-disarms, so ARM must be cycled low->high after the session starts; 250

@@ -36,6 +36,7 @@
 #include "fc/logic_conditions.h"
 #include "fc/rc_adjustments.h"
 #include "fc/rc_modes.h"
+#include "fc/runtime_config.h"
 #include "led/led_config.h"
 #include "msp_sensor.h"
 #include "osd/osd.h"
@@ -3731,6 +3732,13 @@ static void hitlInjectGpsBlock(const uint8_t *block)
     }
 }
 
+/* iNav fc_msp.c:4097-4108 rotates simulatorData.debugIndex over the eight
+ * debug[] words, one per reply.  The X-Plane plugin stores each word in
+ * g_stats.debug[index & 7] and graphs it as "debug[8]". */
+static uint8_t s_simDebugIndex;
+
+extern uint32_t autotuneUpdateCount(uint8_t axis) __attribute__((weak));
+
 static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
                            int replySize)
 {
@@ -3896,26 +3904,48 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
     putU16(&reply[6], (uint16_t)((rcOutputIsArmed != NULL && rcOutputIsArmed())
                                  ? simulatorInput(INPUT_STABILIZED_THROTTLE)
                                  : -500));
-    reply[8] = status;
+    /*
+     * CUSTOM diagnostics over iNav's debug[8] transport.  Slot 7 keeps the
+     * previous (outputMode << 8) | status word; 0..6 expose the Auto Tune
+     * state, its accepted sample counts and the PIFF FF wire values so a HIL
+     * session can be checked from the X-Plane "debug[8]" graph without CLI.
+     */
+    {
+        uint32_t dbg[8] = { 0 };
+        pidBank_t bank;
 
-    /* CUSTOM status word: (outputMode << 8) | diagnostic bits. */
-    if (attValid) {
-        debugWord |= 0x01u;
+        dbg[0] = STATE(AUTO_TUNE) ? 1u : 0u;
+        if (autotuneUpdateCount != NULL) {
+            dbg[1] = autotuneUpdateCount(0);
+            dbg[2] = autotuneUpdateCount(1);
+            dbg[3] = autotuneUpdateCount(2);
+        }
+        if (mspFcSnapshotPidBank(&bank)) {
+            dbg[4] = pidGainToWire(bank.pid[PID_ROLL].FF);
+            dbg[5] = pidGainToWire(bank.pid[PID_PITCH].FF);
+            dbg[6] = pidGainToWire(bank.pid[PID_YAW].FF);
+        }
+        if (attValid) {
+            debugWord |= 0x01u;
+        }
+        if (hilImuFresh()) {
+            debugWord |= 0x02u;
+        }
+        if (failsafeGetState != NULL &&
+            failsafeGetState() == FAILSAFE_STATE_FAILSAFE) {
+            debugWord |= 0x04u;
+        }
+        if (rcOutputRearmRequired != NULL && rcOutputRearmRequired()) {
+            debugWord |= 0x08u;
+        }
+        if (controlGetMode != NULL) {
+            debugWord |= (uint32_t)controlGetMode() << 8;
+        }
+        dbg[7] = debugWord;
+        s_simDebugIndex = (uint8_t)((s_simDebugIndex + 1u) & 7u);
+        reply[8] = (uint8_t)(status | s_simDebugIndex);
+        putU32(&reply[9], dbg[s_simDebugIndex]);
     }
-    if (hilImuFresh()) {
-        debugWord |= 0x02u;
-    }
-    if (failsafeGetState != NULL &&
-        failsafeGetState() == FAILSAFE_STATE_FAILSAFE) {
-        debugWord |= 0x04u;
-    }
-    if (rcOutputRearmRequired != NULL && rcOutputRearmRequired()) {
-        debugWord |= 0x08u;
-    }
-    if (controlGetMode != NULL) {
-        debugWord |= (uint32_t)controlGetMode() << 8;
-    }
-    putU32(&reply[9], debugWord);
     putU16(&reply[13], (uint16_t)roll);
     putU16(&reply[15], (uint16_t)pitch);
     putU16(&reply[17], (uint16_t)yaw);

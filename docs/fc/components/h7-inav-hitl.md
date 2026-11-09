@@ -188,7 +188,7 @@ Rules:
 | `baro`, `mag_*`, `vbat`, `airspeed` | — | — | injected through `hilInjectBaro`/`hilInjectMag`/`hilInjectVbat`/`hilInjectAirspeed` |
 | reply `roll`..`throttle` | i16 | -500..500 | clamped |
 | reply `debugIndex` | u8 | low 3 bits rotate 0..7; 0x80 airplane, 0x40 armed, 0x20 OSD disabled, 0x10 OSD missing | 0x80 always set |
-| reply `debugValue` | i32 | CUSTOM status word: `(outputMode << 8) \| bits`; bit 0 attitude valid, bit 1 IMU fresh, bit 2 failsafe, bit 3 rearm required | diagnosis only |
+| reply `debugValue` | i32 | CUSTOM slot map over iNav `debug[8]`: 0 `STATE(AUTO_TUNE)`, 1..3 accepted Auto Tune samples r/p/y, 4..6 PIFF FF wire r/p/y, 7 `(outputMode << 8) \| bits` (bit 0 attitude valid, bit 1 IMU fresh, bit 2 failsafe, bit 3 rearm required) | diagnosis only |
 | reply attitude | i16 ×3 | **deci-deg** | `snapshot × 10`, iNav scale |
 | reply minimum | bytes | **21** | 8 + 1 + 4 + 6 + 2 (`255, 0`) |
 | reply maximum | bytes | **424** hard cap; ~104 in practice | 19 + one RLE segment of ≤ 85 bytes |
@@ -344,10 +344,12 @@ Built in the iNav order:
    throttle is -500 while disarmed;
 2. one `u8`: `debugIndex & 7` rotating 0..7, plus 0x80 (airplane, always), 0x40
    (armed), 0x20 (OSD disabled), 0x10 (OSD canvas missing);
-3. one `int32` debug value: a status word, `(outputMode << 8) | bits`, with
-   bit 0 attitude valid, bit 1 IMU fresh, bit 2 failsafe, bit 3 rearm required.
-   iNav fills this from `debug_mode`; this encoding is a declared CUSTOM
-   deviation used to observe a silent STAB-to-MANUAL fallback;
+3. one `int32` debug value from the rotating slot: 0 `STATE(AUTO_TUNE)`,
+   1..3 accepted Auto Tune samples r/p/y, 4..6 PIFF FF wire r/p/y, 7 the
+   CUSTOM status word `(outputMode << 8) | bits` (bit 0 attitude valid, bit 1
+   IMU fresh, bit 2 failsafe, bit 3 rearm required).  iNav fills `debug[]` from
+   `debug_mode`; this slot map is a declared CUSTOM diagnosis, using the same
+   transport so the plugin's `debug[8]` graph shows it without a CLI session;
 4. three `int16` estimated attitude values in deci-degrees from the snapshot;
 5. OSD segment: stage 1 writes `255, 0` (2 bytes, draws nothing).
 
@@ -435,7 +437,9 @@ same byte stream the plugin uses. A log line inside an MSP frame corrupts it.
 Entry calls `fcLogSetMuted(true)`; exit restores the previous state. The HIL
 diagnostic channel is the reply's `debugValue` status word, not the log. The
 mute covers the hardware I2C driver messages as well; they can occur while the
-session is active even though the sensor path is not used.
+session is active even though the sensor path is not used.  The diagnostic
+channel is the rotating `debug[8]` reply slot, not the log and not the CLI
+(entering CLI is an exclusive session and drops the MSP stream).
 
 ### 4.12 OSD segment (stage 2)
 
@@ -525,8 +529,10 @@ the test constructs the 67 bytes and asserts each field.
 - assert the flags byte for armed and OSD-disabled combinations and that 0x80 is
   always set;
 - assert `debugIndex` rotates 0..7 across eight consecutive replies;
-- assert `debugValue` reports the current output mode and the attitude/failsafe
-  bits, so a silent STAB-to-MANUAL fallback is observable;
+- assert slot 7 reports the current output mode and the attitude/failsafe bits,
+  so a silent STAB-to-MANUAL fallback is observable;
+- assert slot 0 reports `STATE(AUTO_TUNE)` and slots 1..6 the accepted sample
+  counts and PIFF FF wire values;
 - assert the reply carries the RC axes and a clear armed bit during failsafe;
 - assert `NULL` request and `NULL` output are rejected without a crash;
 - assert a 20-byte buffer is rejected rather than truncated;

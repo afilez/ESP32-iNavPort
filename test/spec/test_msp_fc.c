@@ -61,7 +61,13 @@ static uint16_t s_motorUs[MSP_FC_MOTOR_COUNT];
 static int s_saveCallCount;
 static bool s_saveResult;
 static pidBank_t s_pidBank;
+static uint32_t s_testAutotuneCount[3];
 static uint32_t s_nowMs;
+
+uint32_t autotuneUpdateCount(uint8_t axis)
+{
+    return axis < 3 ? s_testAutotuneCount[axis] : 0;
+}
 static bool s_hasFix;
 static gnssFix_t s_fix;
 static bool s_hasInjectedFix;
@@ -751,6 +757,8 @@ void setUp(void)
     memset(&batteryMetersConfig, 0, sizeof(batteryMetersConfig));
     ledConfigInit();
     mockWs2812Reset();
+    memset(&s_pidBank, 0, sizeof(s_pidBank));
+    memset(s_testAutotuneCount, 0, sizeof(s_testAutotuneCount));
     stateFlags = AIRPLANE;
     TEST_ASSERT_TRUE(rcModesInit());
     TEST_ASSERT_TRUE(calibInit());
@@ -6707,12 +6715,36 @@ static void test_simulator_reply_pitch_is_inav_direct(void)
     hilSetActive(false);
 }
 
+static uint32_t simulatorDebugWord(const uint8_t *reply)
+{
+    return (uint32_t)reply[9] | ((uint32_t)reply[10] << 8) |
+           ((uint32_t)reply[11] << 16) | ((uint32_t)reply[12] << 24);
+}
+
+static void collectSimulatorDebug(mspPacket_t *request, uint32_t dbg[8],
+                                  bool seen[8])
+{
+    uint8_t reply[512];
+
+    for (int i = 0; i < 8; i++) {
+        int replyLen = -1;
+        uint8_t slot;
+
+        memset(reply, 0, sizeof(reply));
+        TEST_ASSERT_TRUE(mspFcHandle(request, reply, (int)sizeof(reply),
+                                     &replyLen));
+        slot = (uint8_t)(reply[8] & 7u);
+        TEST_ASSERT_FALSE(seen[slot]);
+        seen[slot] = true;
+        dbg[slot] = simulatorDebugWord(reply);
+    }
+}
+
 static void test_simulator_debug_word_reports_state(void)
 {
     mspPacket_t request;
-    uint8_t reply[512];
-    int replyLen = -1;
-    uint32_t debug;
+    uint32_t dbg[8] = { 0 };
+    bool seen[8] = { false };
 
     s_attitudeHookEnabled = true;
     s_attitudeValid = true;
@@ -6724,14 +6756,39 @@ static void test_simulator_debug_word_reports_state(void)
     s_testRearmRequired = true;
     s_testFailsafeState = FAILSAFE_STATE_FAILSAFE;
 
-    memset(reply, 0xAA, sizeof(reply));
     initSimulatorRequest(&request, 0x01, SIMULATOR_BASE_PAYLOAD_SIZE);
-    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
-                                 &replyLen));
+    collectSimulatorDebug(&request, dbg, seen);
 
-    debug = (uint32_t)reply[9] | ((uint32_t)reply[10] << 8) |
-            ((uint32_t)reply[11] << 16) | ((uint32_t)reply[12] << 24);
-    TEST_ASSERT_EQUAL_UINT32(((uint32_t)OUTPUT_MODE_STAB << 8) | 0x0Fu, debug);
+    TEST_ASSERT_EQUAL_UINT32(((uint32_t)OUTPUT_MODE_STAB << 8) | 0x0Fu, dbg[7]);
+    TEST_ASSERT_EQUAL_UINT32(0, dbg[0]);
+    hilSetActive(false);
+}
+
+static void test_simulator_debug_slots_report_autotune(void)
+{
+    mspPacket_t request;
+    uint32_t dbg[8] = { 0 };
+    bool seen[8] = { false };
+
+    stateFlags |= AUTO_TUNE;
+    s_testAutotuneCount[0] = 11;
+    s_testAutotuneCount[1] = 22;
+    s_testAutotuneCount[2] = 33;
+    s_pidBank.pid[PID_ROLL].FF = pidGainFromWire(44);
+    s_pidBank.pid[PID_PITCH].FF = pidGainFromWire(55);
+    s_pidBank.pid[PID_YAW].FF = pidGainFromWire(66);
+
+    initSimulatorRequest(&request, 0x01, SIMULATOR_BASE_PAYLOAD_SIZE);
+    collectSimulatorDebug(&request, dbg, seen);
+
+    TEST_ASSERT_EQUAL_UINT32(1, dbg[0]);
+    TEST_ASSERT_EQUAL_UINT32(11, dbg[1]);
+    TEST_ASSERT_EQUAL_UINT32(22, dbg[2]);
+    TEST_ASSERT_EQUAL_UINT32(33, dbg[3]);
+    TEST_ASSERT_EQUAL_UINT32(44, dbg[4]);
+    TEST_ASSERT_EQUAL_UINT32(55, dbg[5]);
+    TEST_ASSERT_EQUAL_UINT32(66, dbg[6]);
+    stateFlags &= ~AUTO_TUNE;
     hilSetActive(false);
 }
 
@@ -7782,6 +7839,7 @@ int main(void)
     RUN_TEST(test_simulator_use_imu_skips_truth);
     RUN_TEST(test_simulator_reply_pitch_is_inav_direct);
     RUN_TEST(test_simulator_debug_word_reports_state);
+    RUN_TEST(test_simulator_debug_slots_report_autotune);
     RUN_TEST(test_simulator_vbat_reports_analog);
     RUN_TEST(test_simulator_vbat_ignored_without_battery_flag);
     RUN_TEST(test_simulator_airspeed_sets_pitot);
