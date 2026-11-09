@@ -1452,6 +1452,7 @@ add_library(sil_core STATIC
     ${SIL_DIR}/sil_scenarios.c
     ${SIL_DIR}/sil_plant.c
     ${CMAKE_SOURCE_DIR}/../main/fc_main.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/stick_commands.c
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/../main/sched/scheduler.c
     ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
@@ -1617,3 +1618,12 @@ target_compile_definitions(test_hil PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1
 target_link_libraries(test_hil m)
 target_compile_options(test_hil PRIVATE -Wall -Wextra -Werror)
 add_test(NAME test_hil COMMAND test_hil)
+
+add_executable(test_stick_commands
+    spec/test_stick_commands.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/stick_commands.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_stick_commands PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)
+target_compile_options(test_stick_commands PRIVATE -Wall -Wextra -Werror)
+add_test(NAME test_stick_commands COMMAND test_stick_commands)

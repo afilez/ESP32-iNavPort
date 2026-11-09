@@ -64,6 +64,7 @@
 #include "pwm/pwm_output.h"
 #include "rc/failsafe.h"
 #include "rc/rc_output.h"
+#include "rc/stick_commands.h"
 #include "rx/rx.h"
 #include "sched/scheduler.h"
 #include "sensors/battery.h"
@@ -878,6 +879,12 @@ static void controlSlot(void *arg)
     consoleSetModeStatus(controlGetMode(), s_navOutputValid,
                          attitudePtr != NULL && attitudePtr->valid);
     controlProcess(rc, attitudePtr, &verdict, dtUs);
+    /*
+     * iNav rc_controls.c:188-345 evaluates the stick commands after the RC
+     * frame and after the arm state is known; the save-config combination is
+     * the outer-eight hold.  controlProcess() has just updated s_armed.
+     */
+    stickCommandsProcess(rc, nowMs);
     /*
      * iNav fc_core.c:948-957: servoMixer(dT) -> processServoAutotrim(dT) ->
      * writeServos().  controlProcess() has just run the mixer, so the cached

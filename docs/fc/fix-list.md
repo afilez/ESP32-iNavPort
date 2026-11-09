@@ -345,6 +345,36 @@ Still to verify: HIL `STATE(AUTO_TUNE)` and sample accumulation (the HIL entry
 force-disarms, so ARM must be cycled low->high after the session starts; 250
 qualifying samples at >50% stick are required before any gain changes).
 
+### OPEN-028 — save-config stick gesture (2026-11-09)
+
+iNav does not auto-save the Auto Tune result.  The documented sequence
+(`inav/docs/Autotune - fixedwing.md:59`) is: leave AUTOTUNE, disarm, then hold
+the save-config stick command.  iNav `rc_controls.c:338` defines that command
+as `THR_LO + YAW_LO + PIT_LO + ROL_HI` (left stick bottom-left, right stick
+bottom-right, the "outer eight") and calls `saveConfigAndNotify()`.
+
+Implementation:
+
+- `main/rc/stick_commands.c`, called from the control slot after
+  `controlProcess()` so the arm state is current.
+- 20 identical positions 20 ms apart (400 ms hold), evaluated at the 50 Hz
+  gate, matching iNav's `rcDelayCommand == 20`; the command fires once per
+  hold and is blocked while armed or in CLI.
+- On fire: `storageSaveForce()` plus a `stick: save config ok|failed` log.
+  There is no beeper on this board, so no iNav beep.
+- Channel order is the project AETR (roll/pitch/throttle/yaw); the save combo
+  therefore reads roll `us[0]`, pitch `us[1]`, throttle `us[2]`, yaw `us[3]`.
+- Thresholds use the iNav `min_check`/`max_check` defaults 1100/1900.  Those
+  two settings are not exposed in this tree; `rx_min_usec`/`rx_max_usec` are
+  the pulse-validity window and must not be reused as stick-command
+  thresholds.
+- Only save-config is implemented.  iNav's other stick commands (arming,
+  gyro/accel/mag calibration, profile selection) remain on their existing
+  project paths or are not present.
+
+Tests: `test_stick_commands` covers the 20-tick hold, repeat suppression,
+armed/CLI blocking, invalid frames and a position change reset.
+
 ### OPEN-028 — mode, rate feedback and FF recurrence (2026-11-09)
 
 - Mode model: `rc_modes.c:863-868` maps ANGLE/HORIZON to `OUTPUT_MODE_STAB` and

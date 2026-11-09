@@ -118,6 +118,7 @@ idf_component_register(
         "pwm/pwm_output.c"
         "rc/rc_output.c"
         "rc/failsafe.c"
+        "rc/stick_commands.c"
         "rx/rx.c"
         "rx/rx_crsf.c"
         "rx/rx_ibus.c"
