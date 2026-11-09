@@ -229,6 +229,37 @@ static void test_no_sources_is_explicitly_invalid(void)
     TEST_ASSERT_EQUAL_INT32(0, altEstimatorBaroAltitudeCm());
 }
 
+static void test_velocity_prediction_moves_position(void)
+{
+    int32_t before;
+    int32_t expected;
+    int32_t gpsAlt = 0;
+    q16_t climb;
+    uint32_t timestampMs = 1000U;
+    int i;
+
+    runSteps(0, 0, 10, true, true, 0U);
+    s_armed = true;
+
+    for (i = 0; i < 80; i++) {
+        step(gpsAlt, gpsAlt, timestampMs, true, true);
+        gpsAlt += 20;
+        timestampMs += TEST_STEP_MS;
+    }
+
+    climb = altEstimatorGet()->climbCms;
+    TEST_ASSERT_TRUE(climb > 50 * Q16_ONE);
+    before = altEstimatorGet()->altitudeCm;
+
+    /* No measurement for this step: only the velocity prediction can move Z. */
+    step(0, 0, timestampMs, false, false);
+
+    expected = before +
+               (int32_t)(((int64_t)climb * TEST_STEP_MS) /
+                         ((int64_t)Q16_ONE * 1000));
+    TEST_ASSERT_INT_WITHIN(3, expected, altEstimatorGet()->altitudeCm);
+}
+
 static void test_fused_altitude_is_published_to_position(void)
 {
     runSteps(0, 0, 10, true, true, 0U);
@@ -253,6 +284,7 @@ int main(void)
     RUN_TEST(test_stale_baro_is_not_valid);
     RUN_TEST(test_baro_only_fallback_without_gnss);
     RUN_TEST(test_no_sources_is_explicitly_invalid);
+    RUN_TEST(test_velocity_prediction_moves_position);
     RUN_TEST(test_fused_altitude_is_published_to_position);
     return UNITY_END();
 }

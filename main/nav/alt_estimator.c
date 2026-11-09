@@ -269,6 +269,21 @@ void altEstimatorUpdate(const baroSample_t *baro, uint32_t nowMs)
     }
 
     /*
+     * iNav estimationPredict() Z term.  The IMU vertical acceleration term is
+     * absent (recorded deviation), so only the velocity is integrated.  The
+     * prediction runs only while the estimate is valid, matching iNav's
+     * EST_Z_VALID guard; an invalid estimate is seeded from a measurement
+     * below instead of integrating stale velocity.
+     */
+    if (s_epvCm < ALT_EST_MAX_EPV_CM) {
+        int32_t predicted = altSatI32(altDivRoundS64(
+            (int64_t)s_velQ16 * (int64_t)dtMs,
+            (int64_t)Q16_ONE * 1000));
+
+        s_posCm = altSatI32((int64_t)s_posCm + predicted);
+    }
+
+    /*
      * iNav grows the EPE by (1 + dt) every estimator step.  At the 10 Hz task
      * rate a discrete step would outrun the correction and make the validity
      * flag flicker, so the growth is applied only while no correction source
