@@ -331,6 +331,14 @@ must be removed if the parameter table stops being authoritative.
 Evidence: host `ctest` 85/85; `test_pid_autotune` 7/7 including
 `test_updates_reach_the_parameter_mirror`; `FC_C6_GY87` build `0x90fa0`.
 
+Diagnostic (2026-11-09): the existing project `mode` command now prints
+`auto_tune <0|1>` (the `STATE(AUTO_TUNE)` bit) and `autotune_samples r p y`
+(the accepted 20 ms sample count per axis).  The OSD `(AUTOTUNE)` message does
+**not** prove the state: it is `STATE(AIRPLANE) && isFwAutoModeActive(BOXAUTOTUNE)`,
+the box gate, matching iNav `io/osd.c:5938-5941`.  iNav exposes the tuning
+progress through `DEBUG_AUTOTUNE`, not through a CLI line; this readout is a
+project diagnostic.
+
 Still to verify: HIL `STATE(AUTO_TUNE)` and sample accumulation (the HIL entry
 force-disarms, so ARM must be cycled low->high after the session starts; 250
 qualifying samples at >50% stick are required before any gain changes).

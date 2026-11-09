@@ -1104,6 +1104,8 @@ static void test_mode_command_reports_fields(void)
     expectedAppend("attitude_valid 0\r\n");
     expectedAppend("armed 0\r\n");
     expectedAppend("rearm_required 0\r\n");
+    expectedAppend("auto_tune 0\r\n");
+    expectedAppend("autotune_samples 0 0 0\r\n");
     expectedAppend("active_boxes none\r\n");
     expectedAppend(s_prompt);
     assertExpected();
@@ -1129,6 +1131,8 @@ static void test_mode_command_reports_active_arm_and_status(void)
     expectedAppend("attitude_valid 1\r\n");
     expectedAppend("armed 0\r\n");
     expectedAppend("rearm_required 0\r\n");
+    expectedAppend("auto_tune 0\r\n");
+    expectedAppend("autotune_samples 0 0 0\r\n");
     expectedAppend("active_boxes ARM\r\n");
     expectedAppend("aux 0 ARM 0 1500 2100\r\n");
     expectedAppend(s_prompt);
@@ -2178,6 +2182,8 @@ static void test_mode_reports_active_boxes_by_name(void)
     expectedAppend("attitude_valid 1\r\n");
     expectedAppend("armed 0\r\n");
     expectedAppend("rearm_required 0\r\n");
+    expectedAppend("auto_tune 0\r\n");
+    expectedAppend("autotune_samples 0 0 0\r\n");
     expectedAppend("active_boxes ARM,ANGLE\r\n");
     expectedAppend("aux 0 ARM 0 1500 2100\r\n");
     expectedAppend("aux 1 ANGLE 1 900 2100\r\n");

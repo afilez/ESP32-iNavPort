@@ -27,3 +27,8 @@ void autotuneFixedWingUpdate(int axis, q16_t desiredRateDps,
 
 /* True while the AUTO_TUNE flight mode is engaged. */
 bool autotuneActive(void);
+
+/* Accepted 20 ms samples for one axis (0/1/2), the value the 250-sample gate
+ * and the updateCount bitmask use.  Project diagnostic readout; no iNav
+ * counterpart because iNav logs it through DEBUG_AUTOTUNE. */
+uint32_t autotuneUpdateCount(uint8_t axis);

@@ -187,6 +187,14 @@ bool autotuneActive(void)
     return STATE(AUTO_TUNE) != 0;
 }
 
+uint32_t autotuneUpdateCount(uint8_t axis)
+{
+    if (axis > 2) {
+        return 0;
+    }
+    return s_current[axis].updateCount;
+}
+
 void autotuneUpdateState(void)
 {
     bool wanted = isFwAutoModeActive(BOXAUTOTUNE) && STATE(AIRPLANE) &&
@@ -396,6 +404,12 @@ void autotuneFixedWingUpdate(int axis, q16_t desiredRateDps,
 bool autotuneActive(void)
 {
     return false;
+}
+
+uint32_t autotuneUpdateCount(uint8_t axis)
+{
+    (void)axis;
+    return 0;
 }
 
 void autotuneUpdateState(void)

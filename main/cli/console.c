@@ -12,6 +12,8 @@
 #include "config/pg.h"
 #include "config/port_config.h"
 #include "control/control.h"
+#include "control/pid_autotune.h"
+#include "fc/runtime_config.h"
 #include "control/mixer.h"
 #include "fc/controlrate_profile.h"
 #include "fc/legacy_config.h"
@@ -58,6 +60,7 @@ extern bool saveNonVolatileWaypointList(void) __attribute__((weak));
 /* Host console targets do not link the output layer. */
 extern bool rcOutputIsArmed(void) __attribute__((weak));
 extern bool rcOutputRearmRequired(void) __attribute__((weak));
+extern uint32_t autotuneUpdateCount(uint8_t axis) __attribute__((weak));
 
 /* Host console targets do not link the platform boot-record backend. */
 extern bool halBootRecordGet(hal_boot_record_t *out) __attribute__((weak));
@@ -2870,6 +2873,24 @@ static bool cmdMode(int argc, char **argv)
         writeStr(line);
     }
     n = snprintf(line, sizeof(line), "rearm_required %u\r\n", rearm ? 1u : 0u);
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+    n = snprintf(line, sizeof(line), "auto_tune %u\r\n",
+                 STATE(AUTO_TUNE) ? 1u : 0u);
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+    n = snprintf(line, sizeof(line), "autotune_samples %lu %lu %lu\r\n",
+                 (unsigned long)(autotuneUpdateCount != NULL
+                                     ? autotuneUpdateCount(0)
+                                     : 0u),
+                 (unsigned long)(autotuneUpdateCount != NULL
+                                     ? autotuneUpdateCount(1)
+                                     : 0u),
+                 (unsigned long)(autotuneUpdateCount != NULL
+                                     ? autotuneUpdateCount(2)
+                                     : 0u));
     if (n > 0 && n < (int)sizeof(line)) {
         writeStr(line);
     }
