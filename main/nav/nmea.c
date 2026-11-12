@@ -640,6 +640,8 @@ static void finishSentence(uint16_t len)
     /* iNav io/gps_nmea.c: "NMEA does not report VELNED". */
     s_fix.validVelNE = false;
     s_fix.validVelD = false;
+    gnssSolutionWriteDriver(&s_fix);
+    gnssSolutionPublish(false);
 }
 
 bool gnssInit(void)
