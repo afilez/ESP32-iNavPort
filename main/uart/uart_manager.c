@@ -51,7 +51,7 @@ void uartSetPortConfig(const portConfig_t *cfg)
     (void)uartRuntimeConfigFromPorts(&s_runtimeView, cfg);
 }
 
-#ifdef TARGET_ESP32C6
+#if defined(TARGET_ESP32C6) || defined(TARGET_ESP32S3)
 
 #include "driver/uart.h"
 #include "driver/gpio.h"
@@ -445,7 +445,8 @@ void uartDeinit(void)
 #endif
     if (s_port0Init) { uart_driver_delete(UART_NUM_0); s_port0Init = false; }
     if (s_port1Init) { uart_driver_delete(UART_NUM_1); s_port1Init = false; }
-    /* On ESP32-C6 the third controller is LP_UART_NUM_0 (numeric 2). */
+    /* On ESP32-C6 port 2 is LP_UART_NUM_0; on ESP32-S3 it is HP UART_NUM_2.
+     * Both are numeric 2. */
     if (s_port2Init) { uart_driver_delete((uart_port_t)2); s_port2Init = false; }
 }
 

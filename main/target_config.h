@@ -24,9 +24,12 @@
 #include "targets/esp32c6_common.h"
 #include "targets/FC_C6_GY87.h"
 
+#elif defined(CONFIG_TARGET_FC_S3_GY87)
+#include "targets/FC_S3_GY87.h"
+
 #else
 
-#error "No TARGET selected (define CONFIG_TARGET_FC_C6_GY87)"
+#error "No TARGET selected (define CONFIG_TARGET_FC_C6_GY87 or CONFIG_TARGET_FC_S3_GY87)"
 
 #endif
 

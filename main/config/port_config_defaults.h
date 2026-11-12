@@ -126,8 +126,11 @@
 #define PORT_CFG_PORT3_PROVIDER PORT_PROVIDER_CRSF
 #define PORT_CFG_PORT3_PROVIDER_IS_IBUS 0
 
-/* HP and LP UARTs both expose RX/TX line inversion on ESP32-C6. */
-#if defined(TARGET_ESP32C6)
+/*
+ * HP and LP UARTs both expose RX/TX line inversion on ESP32-C6; the HP UARTs
+ * expose it on ESP32-S3 as well.
+ */
+#if defined(TARGET_ESP32C6) || defined(TARGET_ESP32S3)
 #define PORT_CFG_INVERT_SUPPORTED 1
 #else
 #define PORT_CFG_INVERT_SUPPORTED 0

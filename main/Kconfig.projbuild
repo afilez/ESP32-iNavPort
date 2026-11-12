@@ -15,6 +15,9 @@ menu "Sensor Converter"
         config TARGET_FC_C6_GY87
             bool "FC C6: GY87 board (CRSF receiver + GNSS + GY-87 IMU)"
 
+        config TARGET_FC_S3_GY87
+            bool "FC S3: GY87 SuperMini (CRSF receiver + GNSS + GY-87 IMU)"
+
     endchoice
 
 endmenu

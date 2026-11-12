@@ -18,6 +18,14 @@
 #pragma once
 
 #define TARGET_NAME             "FC_C6_GY87"
+
+/* No target-specific MAG rotation: these are iNav's zero defaults, not a
+ * measured install angle.  align_mag is the 90-degree enum; the three angles
+ * are centi-degrees. */
+#define TARGET_MAG_ALIGN        0
+#define TARGET_MAG_ALIGN_ROLL   0
+#define TARGET_MAG_ALIGN_PITCH  0
+#define TARGET_MAG_ALIGN_YAW    0
 #define TARGET_PORT0_BAUD       420000
 #define TARGET_PORT0_TX         16
 #define TARGET_PORT0_RX         17
@@ -43,6 +51,7 @@
 #define TARGET_I2C_SDA          3
 #define TARGET_I2C_SCL          2
 #define TARGET_I2C_HZ           400000
+
 
 #define TARGET_LP_UART          1
 #define TARGET_LP_UART_BAUD     115200

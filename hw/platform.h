@@ -21,11 +21,14 @@
 #ifdef TARGET_ESP32C6
 #define PLATFORM_ID "ESP32-C6"
 
+#elif defined(TARGET_ESP32S3)
+#define PLATFORM_ID "ESP32-S3"
+
 #elif defined(TARGET_STM32F401)
 #define PLATFORM_ID "STM32F401"
 
 #else
-#error "Unsupported target platform. Define TARGET_ESP32C6 or TARGET_STM32F401"
+#error "Unsupported target platform. Define TARGET_ESP32C6, TARGET_ESP32S3 or TARGET_STM32F401"
 #endif
 
 /*
