@@ -57,6 +57,7 @@ void mspFcWriteInavMixer(uint8_t *reply);
 #define MSP_FC_SET_MIXER                 43  /* iNav msp_protocol.h:140 */
 #define MSP_FC_SERVO_CONFIGURATIONS     120  /* iNav msp_protocol.h:256 */
 #define MSP_FC_SET_MOTOR                214  /* iNav msp_protocol.h:272 */
+#define MSP_FC_GPSSVINFO                164
 #define MSP_FC_GPSSTATISTICS            166  /* iNav msp_protocol.h:295 */
 #define MSP_FC_SET_RESET_CURR_PID       219  /* iNav msp_protocol.h:276 */
 #define MSP_FC_STATUS_EX                150  /* iNav msp_protocol.h:296 */

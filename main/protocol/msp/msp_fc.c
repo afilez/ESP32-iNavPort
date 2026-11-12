@@ -42,6 +42,7 @@
 #include "osd/osd.h"
 #include "nav/fw_autoland.h"
 #include "nav/alt_estimator.h"
+#include "nav/gnss_solution.h"
 #include "nav/nmea.h"
 #include "nav/position.h"
 #include "nav/waypoint.h"
@@ -285,6 +286,7 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_INAV_SERVO_CONFIG_SIZE     7
 #define MSP_FC_OUTPUT_MAPPING_EXT2_ENTRY_SIZE 6
 #define MSP_FC_GPS_STATISTICS_SIZE       20
+#define MSP_FC_GPSSVINFO_SIZE            5
 #define MSP_FC_SET_MOTOR_COUNT            8
 #define MSP_FC_DEBUG_SIZE                32
 #define MSP_FC_RATE_DYNAMICS_SIZE         6
@@ -5706,11 +5708,12 @@ static int handleInavRateDynamicsSet(const mspPacket_t *request, uint8_t *reply,
     return 0;
 }
 
+__attribute__((weak)) gnssStats_t gnssStatsSnapshot(void);
+
 /*
  * MSP_GPSSTATISTICS (166), iNav 8.0 fc_msp.c:943-951: lastMessageDt u16,
- * errors u32, timeouts u32, packetCount u32, hdop/eph/epv u16.  This target has
- * no GPS receiver driver, so every counter and figure is genuinely zero; the
- * layout is complete so the panel parses it.
+ * errors u32, timeouts u32, packetCount u32, hdop/eph/epv u16.  Counters come
+ * from the GNSS solution; targets that do not link it report zeros.
  */
 static int handleNameRead(const mspPacket_t *request, uint8_t *reply,
                           int replySize)
@@ -5723,7 +5726,40 @@ static int handleNameRead(const mspPacket_t *request, uint8_t *reply,
 
 static void writeGpsStatistics(uint8_t *reply)
 {
+    gnssStats_t stats;
+    gnssFix_t fix;
+    bool haveFix = gnssGetFix != NULL && gnssGetFix(&fix);
+
+    if (gnssStatsSnapshot != NULL) {
+        stats = gnssStatsSnapshot();
+    } else {
+        memset(&stats, 0, sizeof(stats));
+    }
     memset(reply, 0, MSP_FC_GPS_STATISTICS_SIZE);
+    putU16(&reply[0], stats.lastMessageDt);
+    putU32(&reply[2], stats.errors);
+    putU32(&reply[6], stats.timeouts);
+    putU32(&reply[10], stats.packetCount);
+    if (haveFix) {
+        putU16(&reply[14], fix.hdop);
+        putU16(&reply[16], fix.ephCm);
+        putU16(&reply[18], fix.epvCm);
+    }
+}
+
+/* MSP_GPSSVINFO (164), iNav 8.0 fc_msp.c:939-941: one stub channel. */
+static void writeGpsSvinfo(uint8_t *reply)
+{
+    gnssFix_t fix;
+    uint8_t hdop = 0U;
+
+    memset(reply, 0, MSP_FC_GPSSVINFO_SIZE);
+    reply[0] = 1U;
+    if (gnssGetFix != NULL && gnssGetFix(&fix)) {
+        hdop = (uint8_t)(fix.hdop / 100U);
+    }
+    reply[3] = hdop;
+    reply[4] = hdop;
 }
 
 /*
@@ -6022,6 +6058,8 @@ static const mspFcCommand_t s_commands[] = {
      NULL},
     {MSP_FC_GPSSTATISTICS, "MSP_GPSSTATISTICS", MSP_FC_GPS_STATISTICS_SIZE, NULL,
      writeGpsStatistics, NULL},
+    {MSP_FC_GPSSVINFO, "MSP_GPSSVINFO", MSP_FC_GPSSVINFO_SIZE, NULL,
+     writeGpsSvinfo, NULL},
     {MSP_FC_SET_RESET_CURR_PID, "MSP_SET_RESET_CURR_PID", 0, NULL, NULL,
      handleResetCurrPid},
     {MSP2_INAV_DEBUG, "MSP2_INAV_DEBUG", MSP_FC_DEBUG_SIZE, NULL, writeDebug,

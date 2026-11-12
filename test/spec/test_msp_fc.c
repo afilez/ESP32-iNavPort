@@ -21,6 +21,7 @@
 #include "led/led_strip.h"
 #include "mock_ws2812.h"
 #include "nav/alt_estimator.h"
+#include "nav/gnss_solution.h"
 #include "nav/nmea.h"
 #include "fc/legacy_config.h"
 #include "nav/fw_autoland.h"
@@ -383,6 +384,23 @@ bool gnssGetFix(gnssFix_t *out)
     return true;
 }
 
+static gnssStats_t s_gnssStats;
+
+gnssStats_t gnssStatsSnapshot(void)
+{
+    return s_gnssStats;
+}
+
+void gnssStatsPacket(void)
+{
+    s_gnssStats.packetCount++;
+}
+
+void gnssStatsError(void)
+{
+    s_gnssStats.errors++;
+}
+
 void gnssInjectFix(const gnssFix_t *fix)
 {
     s_hasInjectedFix = true;
@@ -732,6 +750,7 @@ void setUp(void)
     memset(&s_pidBank, 0, sizeof(s_pidBank));
     s_nowMs = 0;
     s_hasFix = false;
+    memset(&s_gnssStats, 0, sizeof(s_gnssStats));
     memset(&s_fix, 0, sizeof(s_fix));
     s_hasInjectedFix = false;
     memset(&s_injectedFix, 0, sizeof(s_injectedFix));
@@ -6120,9 +6139,35 @@ static void test_inav_rate_dynamics_round_trip(void)
 
 static void test_gps_statistics_payload(void)
 {
-    const uint8_t expected[20] = {0};
+    uint8_t expected[20] = {0};
 
+    gnssStatsPacket();
+    gnssStatsPacket();
+    gnssStatsPacket();
+    gnssStatsError();
+    s_gnssStats.lastMessageDt = 100U;
+    s_hasFix = true;
+    s_fix.hdop = 90U;
+    s_fix.ephCm = 180U;
+    s_fix.epvCm = 200U;
+
+    expected[0] = 100U;
+    expected[1] = 0U;
+    expected[2] = 1U;
+    expected[10] = 3U;
+    expected[14] = 90U;
+    expected[16] = 180U;
+    expected[18] = 200U;
     expectReply(MSP_FC_GPSSTATISTICS, expected, (int)sizeof(expected));
+}
+
+static void test_gps_svinfo_payload(void)
+{
+    const uint8_t expected[5] = {1U, 0U, 0U, 2U, 2U};
+
+    s_hasFix = true;
+    s_fix.hdop = 250U;
+    expectReply(MSP_FC_GPSSVINFO, expected, (int)sizeof(expected));
 }
 
 static void test_set_motor_writes_disarmed_slots(void)
@@ -8286,6 +8331,7 @@ int main(void)
     RUN_TEST(test_inav_servo_config_set_round_trip);
     RUN_TEST(test_inav_rate_dynamics_round_trip);
     RUN_TEST(test_gps_statistics_payload);
+    RUN_TEST(test_gps_svinfo_payload);
     RUN_TEST(test_set_motor_writes_disarmed_slots);
     RUN_TEST(test_reset_current_pid_requests_profile_reset);
     RUN_TEST(test_inav_debug_payload);
