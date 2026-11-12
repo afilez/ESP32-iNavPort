@@ -19,37 +19,46 @@
 #include <stdint.h>
 
 /*
- * gps_provider values exactly as stored by the parameter table and published
- * by iNav's settings.yaml table gps_provider:
- *   UBLOX, UBLOX7, MSP, NMEA, FAKE -> 0..4.
- *
- * iNav's C enum (io/gps.h:35-41) orders FAKE before NMEA (FAKE=3, NMEA=4);
- * the table order is the one persisted here, so this enum mirrors the table.
+ * gps_provider values, matching iNav 8.0 io/gps.h:33-39:
+ *   GPS_UBLOX=0, GPS_MSP=1, GPS_FAKE=2, GPS_NMEA=3.
+ * The parameter table (config/param.c) persists the same order.
  */
 typedef enum {
     GPS_PROVIDER_UBLOX = 0,
-    GPS_PROVIDER_UBLOX7 = 1,
-    GPS_PROVIDER_MSP = 2,
-    GPS_PROVIDER_NMEA = 3,
-    GPS_PROVIDER_FAKE = 4
+    GPS_PROVIDER_MSP = 1,
+    GPS_PROVIDER_FAKE = 2,
+    GPS_PROVIDER_NMEA = 3
 } gpsProvider_e;
 
 /*
  * Select the parser for the GNSS byte stream.
  *
  * Returns true when the received bytes should be handed to gnssFeedBytes()
- * (the NMEA parser): NMEA, UBLOX and UBLOX7 all return true.  There is no
- * UBX navigation parser in this tree, so a UBX provider logs
- * "gps: UBX parser not implemented" once per stream and still feeds NMEA.
+ * (the NMEA parser): NMEA and UBLOX both return true.  There is no UBX
+ * navigation parser in this tree, so a UBX provider logs "gps: UBX parser not
+ * implemented" once per stream and still feeds NMEA.
  *
- * MSP and FAKE have no parser at all: they return false and the caller drops
- * the bytes.  Writes to gps_provider for those values are rejected by the
- * parameter layer, so this is only reachable through a stale stored blob.
+ * MSP and FAKE have no byte-stream parser: they return false and the caller
+ * drops the bytes.  MSP2_SENSOR_GPS feeds the solution directly on the MSP
+ * path and FAKE is driven by the injection interface.
  *
- * The notice latch resets when the stream enters or leaves the UBX provider
- * family, never per byte and not on UBLOX <-> UBLOX7.
+ * The notice latch resets when the stream enters or leaves the UBLOX provider,
+ * never per byte.
  */
 bool gnssParserSelect(gpsProvider_e provider);
+
+/*
+ * Provider capabilities, mirroring iNav 8.0 io/gps.c:97-122.
+ *
+ * gnssProviderUsesGnssPort() is true for the providers that own the GNSS UART
+ * (UBLOX and NMEA) and false for MSP and FAKE, whose data arrives elsewhere.
+ *
+ * gnssProviderWritesConfig() is true only for UBLOX, the sole provider that
+ * may transmit configuration to the receiver (and only when gps_auto_config is
+ * set); NMEA, MSP and FAKE never write configuration.
+ */
+bool gnssProviderUsesGnssPort(gpsProvider_e provider);
+bool gnssProviderWritesConfig(gpsProvider_e provider);
 
 /*
  * Initialise the transport after the UART manager has brought up the ports.

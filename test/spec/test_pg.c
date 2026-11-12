@@ -204,6 +204,8 @@ static void test_v19_blocks_round_trip(void)
     TEST_ASSERT_NOT_NULL(alignMag);
     TEST_ASSERT_EQUAL_STRING("CW90", paramEnumValueName(alignMag, 2));
     TEST_ASSERT_NOT_NULL(provider);
+    TEST_ASSERT_EQUAL_UINT16(4u, provider->count);
+    TEST_ASSERT_EQUAL_STRING("FAKE", paramEnumValueName(provider, 2));
     TEST_ASSERT_EQUAL_STRING("NMEA", paramEnumValueName(provider, 3));
     TEST_ASSERT_NOT_NULL(sbas);
     TEST_ASSERT_EQUAL_STRING("NONE", paramEnumValueName(sbas, 6));

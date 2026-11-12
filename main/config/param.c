@@ -218,10 +218,8 @@ static const paramEnum_t s_motorPwmProtocolEnum = {
  * iNav settings.yaml tables, index N is the stored parameter value.
  *
  * align_mag: settings.yaml:2-3, the same order as sensorAlignment_e.
- * gps_provider: settings.yaml:46-47.  iNav's C enum (io/gps.h:35-41) orders
- * FAKE before NMEA (FAKE=3, NMEA=4); the settings table and the stored value
- * here are UBLOX=0, UBLOX7=1, MSP=2, NMEA=3, FAKE=4, which is what the
- * Configurator expects.
+ * gps_provider: settings.yaml:50-52, identical to iNav 8.0 io/gps.h:33-39:
+ * UBLOX=0, MSP=1, FAKE=2, NMEA=3.
  * gps_sbas_mode: settings.yaml:49-50, identical to io/gps.h:44-52.
  */
 static const char *const s_alignMagNames[] = {
@@ -235,7 +233,7 @@ static const paramEnum_t s_alignMagEnum = {
 };
 
 static const char *const s_gpsProviderNames[] = {
-    "UBLOX", "UBLOX7", "MSP", "NMEA", "FAKE",
+    "UBLOX", "MSP", "FAKE", "NMEA",
 };
 
 static const paramEnum_t s_gpsProviderEnum = {
@@ -630,32 +628,12 @@ static bool checkMaxThrottle(int32_t in, const char **reason)
     return true;
 }
 
-/*
- * gps_provider values MSP (2) and FAKE (4) have no parser in this tree; the
- * CLI `set` and MSP2_COMMON_SET_SETTING both go through paramSetChecked(), so
- * rejecting them here keeps the two front ends in agreement.
- */
-#define GPS_PROVIDER_MSP 2
-#define GPS_PROVIDER_FAKE 4
-
-static bool checkGpsProvider(int32_t in, const char **reason)
-{
-    if (in == GPS_PROVIDER_MSP || in == GPS_PROVIDER_FAKE) {
-        if (reason != NULL) {
-            *reason = "gps_provider MSP/FAKE not supported";
-        }
-        return false;
-    }
-    return true;
-}
-
 static const struct {
     const char *name;
     paramValueCheck_t check;
 } s_paramChecks[] = {
     {"min_command", checkMinCommand},
     {"max_throttle", checkMaxThrottle},
-    {"gps_provider", checkGpsProvider},
 };
 
 bool paramInit(void)

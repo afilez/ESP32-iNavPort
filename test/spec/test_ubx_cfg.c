@@ -766,24 +766,26 @@ void test_provider_selection_is_latched(void)
     TEST_ASSERT_EQUAL_UINT(1U, g_fcLogCount);
     TEST_ASSERT_EQUAL_STRING("gps: UBX parser not implemented\n", g_fcLogLast);
 
-    TEST_ASSERT_TRUE(gnssParserSelect(GPS_PROVIDER_UBLOX7));
+    TEST_ASSERT_TRUE(gnssParserSelect(GPS_PROVIDER_UBLOX));
     TEST_ASSERT_EQUAL_UINT(1U, g_fcLogCount);
 
     TEST_ASSERT_FALSE(gnssParserSelect(GPS_PROVIDER_MSP));
     TEST_ASSERT_FALSE(gnssParserSelect(GPS_PROVIDER_FAKE));
 }
 
-void test_gps_provider_rejects_msp_and_fake(void)
+void test_gps_provider_accepts_all(void)
 {
     int32_t applied = 0;
     const char *reason = NULL;
 
-    TEST_ASSERT_FALSE(paramSetChecked("gps_provider", 2, &applied, &reason));
-    TEST_ASSERT_EQUAL_STRING("gps_provider MSP/FAKE not supported", reason);
+    TEST_ASSERT_TRUE(paramSetChecked("gps_provider", 1, &applied, &reason));
+    TEST_ASSERT_EQUAL_INT(1, applied);
+    TEST_ASSERT_NULL(reason);
 
     reason = NULL;
-    TEST_ASSERT_FALSE(paramSetChecked("gps_provider", 4, &applied, &reason));
-    TEST_ASSERT_EQUAL_STRING("gps_provider MSP/FAKE not supported", reason);
+    TEST_ASSERT_TRUE(paramSetChecked("gps_provider", 2, &applied, &reason));
+    TEST_ASSERT_EQUAL_INT(2, applied);
+    TEST_ASSERT_NULL(reason);
 
     reason = NULL;
     TEST_ASSERT_TRUE(paramSetChecked("gps_provider", 3, &applied, &reason));
@@ -820,6 +822,6 @@ int main(void)
     RUN_TEST(test_constellation_params_set_cfg_gnss_bits);
     RUN_TEST(test_auto_baud_notice_is_once);
     RUN_TEST(test_provider_selection_is_latched);
-    RUN_TEST(test_gps_provider_rejects_msp_and_fake);
+    RUN_TEST(test_gps_provider_accepts_all);
     return UNITY_END();
 }

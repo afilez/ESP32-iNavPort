@@ -375,9 +375,6 @@ _Static_assert(FW_AUTOLAND_MISSION_APPROACH_BASE == MSP_FC_MAX_SAFE_HOMES,
 /* iNav MAX_SUPPORTED_RC_CHANNEL_COUNT without USE_24CHANNELS (rx/rx.h:88). */
 #define MSP_FC_MAX_RC_CHANNEL_COUNT 18
 
-/* iNav gpsProvider_e (iNav/6.0/src/main/io/gps.h:36-41). */
-#define MSP_FC_GPS_PROVIDER_NMEA 4
-
 #define MSP_FC_SENSOR_IMU        0x0001
 #define MSP_FC_ANALOG_MAX_VBAT   255
 #define MSP_FC_RC_MIN_US         1000
@@ -2464,7 +2461,7 @@ static void writeInavMisc(uint8_t *reply)
 #else
     putU16(&reply[8], RC_CHANNEL_CENTER_US);
 #endif
-    reply[10] = MSP_FC_GPS_PROVIDER_NMEA;
+    reply[10] = (uint8_t)paramValue("gps_provider", 0);
     reply[11] = 0;
     reply[12] = 0;
     reply[13] = 0;

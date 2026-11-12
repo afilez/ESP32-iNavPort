@@ -5112,7 +5112,7 @@ static void test_inav_misc_payload(void)
     expected[7] = 0x03;
     expected[8] = 0xDC;
     expected[9] = 0x05;
-    expected[10] = 0x04;
+    expected[10] = 0x00; /* gps_provider default is UBLOX (0) */
     expected[20] = 0xA9;
     expected[21] = 0x01; /* cellDetect 425 */
     expected[22] = 0x4A;
@@ -5122,6 +5122,10 @@ static void test_inav_misc_payload(void)
     expected[26] = 0x5E;
     expected[27] = 0x01; /* cellWarning 350 */
 
+    expectReply(0x2003, expected, (int)sizeof(expected));
+
+    TEST_ASSERT_TRUE(paramSet("gps_provider", 3, NULL));
+    expected[10] = 0x03; /* NMEA */
     expectReply(0x2003, expected, (int)sizeof(expected));
 }
 

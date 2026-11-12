@@ -3322,7 +3322,7 @@ static void test_get_all_parameters(void)
     expectedAppendParamLine("align_mag_yaw", 0);
     expectedAppendGetRange("-1800", "3600");
     expectedAppendParamLine("gps_provider", 0);
-    expectedAppendGetValues("UBLOX, UBLOX7, MSP, NMEA, FAKE");
+    expectedAppendGetValues("UBLOX, MSP, FAKE, NMEA");
     expectedAppendParamLine("gps_sbas_mode", 0);
     expectedAppendGetValues("AUTO, EGNOS, WAAS, MSAS, GAGAN, SPAN, NONE");
     expectedAppendParamLine("gps_auto_config", 0);

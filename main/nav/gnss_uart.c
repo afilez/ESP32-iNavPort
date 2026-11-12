@@ -153,12 +153,42 @@ uint32_t gnssUartOverflowCount(void)
 static gpsProvider_e s_parserProvider = GPS_PROVIDER_UBLOX;
 static bool s_ubxNoticeLogged;
 
+/*
+ * Provider capabilities (iNav 8.0 io/gps.c:97-122): whether the provider owns
+ * the GNSS UART and whether it may transmit configuration frames.
+ */
+typedef struct {
+    bool usesPort;
+    bool writesConfig;
+} gnssProviderDesc_t;
+
+static const gnssProviderDesc_t s_providerDesc[] = {
+    [GPS_PROVIDER_UBLOX] = {true, true},
+    [GPS_PROVIDER_MSP] = {false, false},
+    [GPS_PROVIDER_FAKE] = {false, false},
+    [GPS_PROVIDER_NMEA] = {true, false},
+};
+
+static bool providerInRange(gpsProvider_e provider)
+{
+    return (unsigned)provider <
+           (unsigned)(sizeof(s_providerDesc) / sizeof(s_providerDesc[0]));
+}
+
+bool gnssProviderUsesGnssPort(gpsProvider_e provider)
+{
+    return providerInRange(provider) && s_providerDesc[provider].usesPort;
+}
+
+bool gnssProviderWritesConfig(gpsProvider_e provider)
+{
+    return providerInRange(provider) && s_providerDesc[provider].writesConfig;
+}
+
 bool gnssParserSelect(gpsProvider_e provider)
 {
-    bool ubx = provider == GPS_PROVIDER_UBLOX ||
-               provider == GPS_PROVIDER_UBLOX7;
-    bool wasUbx = s_parserProvider == GPS_PROVIDER_UBLOX ||
-                  s_parserProvider == GPS_PROVIDER_UBLOX7;
+    bool ubx = provider == GPS_PROVIDER_UBLOX;
+    bool wasUbx = s_parserProvider == GPS_PROVIDER_UBLOX;
 
     if (!ubx || !wasUbx) {
         s_ubxNoticeLogged = false;
@@ -169,7 +199,6 @@ bool gnssParserSelect(gpsProvider_e provider)
     case GPS_PROVIDER_NMEA:
         return true;
     case GPS_PROVIDER_UBLOX:
-    case GPS_PROVIDER_UBLOX7:
         if (!s_ubxNoticeLogged) {
             s_ubxNoticeLogged = true;
             FC_LOG_INFO("gps: UBX parser not implemented\n");
