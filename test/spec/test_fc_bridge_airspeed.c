@@ -107,14 +107,22 @@ void tearDown(void)
 
 static void expectFreshAirspeed(void)
 {
-    s_nowMs = 4200;
-    injectAirspeed(300.0f);
+    const float expectedKmh = sqrtf(2.0f * 200.0f / 1.225f) * 3.6f;
 
-    fcBridgeProcess();
+    /*
+     * The PT1 filter advances once per bridge process.  Feed the 300 Pa step
+     * at the 100 Hz control-slot rate until it converges, then the bridge must
+     * report the Bernoulli result for 300 - 100 Pa, not the transient.
+     */
+    s_nowMs = 4200;
+    for (int i = 0; i < 200; i++) {
+        injectAirspeed(300.0f);
+        fcBridgeProcess();
+        s_nowMs += 100;
+    }
 
     TEST_ASSERT_TRUE(bridgeHasValidReading());
-    TEST_ASSERT_FLOAT_WITHIN(0.5f, sqrtf(2.0f * 200.0f / 1.225f) * 3.6f,
-                             bridgeGetAirspeedKmh());
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, expectedKmh, bridgeGetAirspeedKmh());
 }
 
 static void test_process_refreshes_airspeed_without_any_endpoint(void)

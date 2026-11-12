@@ -44,6 +44,11 @@ void mspSensorFeedByte(uint8_t byte);
 /* Get differential pressure from latest reading (Pa) */
 float mspSensorGetDiffPressure(void);
 
+/* Apply the iNav PT1 low-pass filter to the raw differential pressure.
+ * Called once per control slot; safe when no new frame arrived.  No update
+ * happens before the pitot zero calibration completes. */
+void mspSensorUpdate(void);
+
 /* Get temperature from latest reading (centi-degrees C) */
 int16_t mspSensorGetTemperature(void);
 

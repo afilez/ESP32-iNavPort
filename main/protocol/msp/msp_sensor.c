@@ -17,6 +17,15 @@
 #define PITOT_CALIBRATION_STDDEV_PA   (101325.0f * 0.00001f)
 #define PITOT_STREAM_TIMEOUT_MS       500       /* iNav MSP_PITOT_TIMEOUT_MS */
 
+/*
+ * iNav pitotmeter.c:73-74 defaults pitot_lpf_milli_hz to 350 and
+ * pitotmeter.c:213 initialises the PT1 with pitot_lpf_milli_hz / 1000.0f Hz.
+ * filter.c:45-48 turns the cutoff into RC = 1 / (2 * pi * f_cut).
+ */
+#define PITOT_LPF_MILLI_HZ            350.0f
+#define PITOT_LPF_RC                  (1.0f / (2.0f * 3.14159265358979323846f * \
+                                       (PITOT_LPF_MILLI_HZ / 1000.0f)))
+
 typedef struct {
     float diffPressurePa;
     int16_t temperatureCentiC;
@@ -32,6 +41,8 @@ typedef struct {
     float calibrationMean;
     float calibrationM2;
     float pressureZero;
+    float lpfState;
+    uint32_t lpfLastMs;
 } mspSensorData_t;
 
 static mspSensorData_t s_sensorData;
@@ -96,6 +107,15 @@ static void updateZeroCalibration(float diffPressurePa, uint32_t nowMs) {
         s_sensorData.pressureZero = s_sensorData.calibrationMean;
         s_sensorData.calibrated = true;
         s_sensorData.calibrating = false;
+        /*
+         * iNav pitotmeter.c:253-271 keeps the raw pressure during zero
+         * calibration and only filters it once calibration is complete.  The
+         * filter state starts at 0 (pt1FilterInit, filter.c:64-69) and this
+         * timestamp keeps the first post-calibration dt from spanning the
+         * whole calibration window.
+         */
+        s_sensorData.lpfState = 0.0f;
+        s_sensorData.lpfLastMs = nowMs;
     }
 }
 
@@ -233,10 +253,37 @@ void mspSensorProcess(void) {
 }
 
 float mspSensorGetDiffPressure(void) {
+    /*
+     * iNav pitotmeter.c:241-242,253-271,284-285: the simulator airspeed
+     * overrides the estimate, the raw pressure is exposed while zero
+     * calibration is incomplete, and the PT1-filtered pressure is used after
+     * calibration completes.
+     */
     if (hilAirspeedFresh()) {
         return s_hilAirspeed.diffPressurePa;
     }
-    return s_sensorData.diffPressurePa;
+    if (!s_sensorData.calibrated) {
+        return s_sensorData.diffPressurePa;
+    }
+    return s_sensorData.lpfState;
+}
+
+void mspSensorUpdate(void) {
+    if (!s_sensorData.calibrated) {
+        return;
+    }
+
+    uint32_t nowMs = platformMillis();
+    uint32_t elapsedMs = (uint32_t)(nowMs - s_sensorData.lpfLastMs);
+    if (elapsedMs == 0u) {
+        return;
+    }
+    s_sensorData.lpfLastMs = nowMs;
+
+    float dt = (float)elapsedMs / 1000.0f;
+    /* iNav common/filter.c:86-91 pt1FilterApply3. */
+    s_sensorData.lpfState = s_sensorData.lpfState +
+        dt / (PITOT_LPF_RC + dt) * (s_sensorData.diffPressurePa - s_sensorData.lpfState);
 }
 
 int16_t mspSensorGetTemperature(void) {

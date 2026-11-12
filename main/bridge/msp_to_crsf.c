@@ -72,6 +72,7 @@ static void updateAirspeedData(void) {
 
 void bridgeMspToCrsfProcess(void) {
     mspSensorProcess();
+    mspSensorUpdate();
     updateAirspeedData();
 }
 

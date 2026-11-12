@@ -431,13 +431,17 @@ void test_bridge_airspeed_refreshes_from_non_first_port(void)
     mspSerialProcess();
 
     s_nowMs = 4200;
-    message.diffPressurePa = 300.0f;
-    frameLen = buildV2(frame, '<', MSP2_SENSOR_AIRSPEED,
-                       (const uint8_t *)&message, sizeof(message));
-    mockMspSerialFeed(2u, frame, frameLen);
-    mspSerialProcess();
+    for (int i = 0; i < 200; i++) {
+        message.diffPressurePa = 300.0f;
+        frameLen = buildV2(frame, '<', MSP2_SENSOR_AIRSPEED,
+                           (const uint8_t *)&message, sizeof(message));
+        mockMspSerialFeed(2u, frame, frameLen);
+        mspSerialProcess();
+        mspSensorUpdate();
+        s_nowMs += 100;
+    }
 
-    TEST_ASSERT_EQUAL_FLOAT(300.0f, mspSensorGetDiffPressure());
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 300.0f, mspSensorGetDiffPressure());
     bridgeMspToCrsfProcess();
     TEST_ASSERT_TRUE(bridgeHasValidReading());
     TEST_ASSERT_FLOAT_WITHIN(0.5f, expectedKmh, bridgeGetAirspeedKmh());

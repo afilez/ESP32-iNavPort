@@ -296,6 +296,30 @@ void test_hil_airspeed_stale_falls_back_to_uart(void) {
     TEST_ASSERT_FALSE(mspSensorIsCalibrated());
 }
 
+void test_msp_sensor_pt1_filters_after_calibration(void) {
+    const float rc = 1.0f / (2.0f * 3.14159265358979323846f * 0.350f);
+    const float dt = 0.100f;
+    float expected;
+
+    s_nowMs = 0;
+    feedAirspeedFrame(0.0f, false);
+    mspSensorProcess();
+
+    s_nowMs = 4100;
+    feedAirspeedFrame(0.0f, false);
+    mspSensorProcess();
+    TEST_ASSERT_TRUE(mspSensorIsCalibrated());
+
+    s_nowMs = 4200;
+    feedAirspeedFrame(300.0f, false);
+    mspSensorProcess();
+    mspSensorUpdate();
+
+    /* iNav filter.c:86-91 pt1FilterApply3 with state_prev = 0. */
+    expected = 0.0f + dt / (rc + dt) * (300.0f - 0.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, expected, mspSensorGetDiffPressure());
+}
+
 void test_sensor_packet_api_accepts_airspeed_without_parser_state(void) {
     mspPacket_t packet;
     mspSensorAirspeedMessage_t message;
@@ -336,6 +360,7 @@ int main(void) {
     RUN_TEST(test_sensor_packet_api_accepts_airspeed_without_parser_state);
     RUN_TEST(test_sensor_packet_api_rejects_v1_and_foreign_commands);
     RUN_TEST(test_msp_sensor_accepts_inav_v2_airspeed_frame);
+    RUN_TEST(test_msp_sensor_pt1_filters_after_calibration);
     RUN_TEST(test_msp_sensor_rejects_bad_checksum_keeps_reading);
     RUN_TEST(test_msp_sensor_truncated_tail_recovers_next_frame);
     RUN_TEST(test_msp_sensor_rejects_v1_framing_instead_of_misparsing);
