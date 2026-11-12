@@ -96,6 +96,7 @@ idf_component_register(
         "nav/nmea.c"
         "nav/gnss_solution.c"
         "nav/gps_msp.c"
+        "nav/gps_fake.c"
         "nav/ubx_parse.c"
         "nav/position.c"
         "nav/waypoint.c"
