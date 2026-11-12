@@ -49,6 +49,7 @@
 #include "nav/fw_throttle.h"
 #include "nav/gnss_uart.h"
 #include "nav/nav.h"
+#include "nav/gnss_solution.h"
 #include "nav/nmea.h"
 #include "nav/position.h"
 #include "nav/ubx_cfg.h"
@@ -1264,6 +1265,7 @@ static void housekeepingSlot(void *arg)
         }
     }
     gnssUbxProcess();
+    gnssSolutionTick();
     haveFix = gnssGetFix(&fix);
 #if defined(SIL_HOST)
     silHostGnssFix(&fix);
