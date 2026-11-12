@@ -8,6 +8,7 @@
 
 #include "nav/position.h"
 
+#include "nav/gnss_solution.h"
 #include "platform.h"
 
 #include <stddef.h>
@@ -216,7 +217,7 @@ void positionUpdate(const gnssFix_t *fix)
 
     if (!fix->valid || fix->fixType < 2U ||
         !coordsInRange(fix->latE7, fix->lonE7) ||
-        ageMs > NMEA_FIX_TIMEOUT_MS) {
+        ageMs > GPS_TIMEOUT_MS) {
         s_state.valid = false;
         return;
     }
@@ -258,7 +259,7 @@ void positionUpdate(const gnssFix_t *fix)
     s_state.valid = true;
 
     dtMs = fix->timestampMs - s_lastTimestampMs;
-    dtValid = s_haveSample && dtMs > 0U && dtMs <= NMEA_FIX_TIMEOUT_MS;
+    dtValid = s_haveSample && dtMs > 0U && dtMs <= GPS_TIMEOUT_MS;
 
     if (dtValid) {
         q16_t newNorth = saturateQ16(divRoundS64(

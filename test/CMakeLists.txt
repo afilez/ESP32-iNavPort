@@ -1243,12 +1243,28 @@ add_executable(test_nmea
     spec/fc_log_stub.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nmea.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/gnss_solution.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
     ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_nmea PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
 add_test(NAME test_nmea COMMAND test_nmea)
+
+add_executable(test_gnss_solution
+    spec/test_gnss_solution.c
+    spec/mocks/fake_clock.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/gnss_solution.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_gnss_solution PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
+add_test(NAME test_gnss_solution COMMAND test_gnss_solution)
 
 add_executable(test_position
     spec/test_position.c
@@ -1291,6 +1307,7 @@ add_executable(test_ubx_cfg
     spec/fc_log_stub.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nmea.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/gnss_solution.c
     ${CMAKE_SOURCE_DIR}/../main/nav/ubx_cfg.c
     ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
@@ -1543,6 +1560,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/nav/waypoint.c
     ${CMAKE_SOURCE_DIR}/../main/nav/position.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nmea.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/gnss_solution.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
     ${CMAKE_SOURCE_DIR}/../main/nav/ubx_cfg.c
     ${CMAKE_SOURCE_DIR}/../main/nav/alt_estimator.c

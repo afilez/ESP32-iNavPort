@@ -8,6 +8,7 @@
 
 #include "unity.h"
 
+#include "config/param.h"
 #include "fake_uart.h"
 #include "mock_serial_platform.h"
 #include "nav/gnss_uart.h"
@@ -124,6 +125,7 @@ static void assertFix(const char *body, int32_t latE7, int32_t lonE7,
 
 void setUp(void)
 {
+    TEST_ASSERT_TRUE(paramInit());
     fakeUartReset();
     serialInit();
     mockSerialPlatformReset();

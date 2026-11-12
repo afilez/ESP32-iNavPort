@@ -1,0 +1,185 @@
+/*
+ * Single-owner GNSS solution pipeline.
+ *
+ * Reference: iNav 8.0 src/main/io/gps.c:353-428 (driver -> solution copy,
+ * validity rule), 555-610 (RUNNING/LOST_COMMUNICATION/INITIALIZING), and
+ * gps_private.h:24-31 (GPS_TIMEOUT, GPS_INIT_DELAY).
+ */
+
+#include "nav/gnss_solution.h"
+
+#include "config/param.h"
+#include "platform.h"
+
+#include <stddef.h>
+
+#define GNSS_INIT_DELAY_MS 500U
+#define GNSS_MIN_SATS_DEFAULT 6
+
+#define GNSS_EPE_UNKNOWN 9999U
+#define GNSS_HDOP_UNKNOWN 9999U
+
+typedef enum {
+    GNSS_STATE_RUNNING = 0,
+    GNSS_STATE_LOST,
+    GNSS_STATE_INITIALIZING,
+} gnssState_t;
+
+static gnssFix_t s_driver;
+static gnssFix_t s_published;
+static bool s_haveDriver;
+static bool s_havePublished;
+
+static uint32_t s_lastMessageMs;
+static uint32_t s_lastLastMs;
+static uint32_t s_lastStateSwitchMs;
+static gnssState_t s_state = GNSS_STATE_RUNNING;
+
+static void (*s_restartFn)(void);
+
+static gnssStats_t s_stats;
+
+static void resetSolution(gnssFix_t *fix)
+{
+    fix->ephCm = GNSS_EPE_UNKNOWN;
+    fix->epvCm = GNSS_EPE_UNKNOWN;
+    fix->hdop = GNSS_HDOP_UNKNOWN;
+    fix->satellites = 0;
+    fix->fixType = 0;
+    fix->valid = false;
+    fix->validVelNE = false;
+    fix->validVelD = false;
+    fix->validEPE = false;
+    fix->validTime = false;
+}
+
+void gnssSolutionReset(void)
+{
+    resetSolution(&s_driver);
+    resetSolution(&s_published);
+}
+
+void gnssSolutionWriteDriver(const gnssFix_t *fix)
+{
+    if (fix == NULL) {
+        return;
+    }
+    s_driver = *fix;
+    s_haveDriver = true;
+}
+
+void gnssSolutionSetProtocolTimeout(uint32_t nowMs)
+{
+    s_lastLastMs = s_lastMessageMs;
+    s_lastMessageMs = nowMs;
+}
+
+void gnssSolutionSetRestart(void (*fn)(void))
+{
+    s_restartFn = fn;
+}
+
+void gnssSolutionPublish(bool timeout)
+{
+    int32_t minSats = GNSS_MIN_SATS_DEFAULT;
+
+    (void)paramGet("gps_min_sats", &minSats);
+
+    s_published = s_driver;
+    s_published.valid = s_published.fixType == 2U &&
+                        s_published.satellites >= (uint8_t)minSats;
+    if (!s_published.valid) {
+        s_published.validVelNE = false;
+        s_published.validVelD = false;
+        s_published.validEPE = false;
+    }
+
+    if (!timeout) {
+        gnssSolutionSetProtocolTimeout(platformMillis());
+        s_stats.lastMessageDt = (uint16_t)(s_lastMessageMs - s_lastLastMs);
+        s_published.timestampMs = s_lastMessageMs;
+    }
+
+    s_havePublished = true;
+}
+
+bool gnssGetFix(gnssFix_t *out)
+{
+    uint32_t age;
+
+    if (out == NULL || !s_havePublished) {
+        return false;
+    }
+    *out = s_published;
+    age = platformMillis() - s_published.timestampMs;
+    out->valid = s_published.valid && age <= GPS_TIMEOUT_MS;
+    return true;
+}
+
+bool gnssSolutionGetDriver(gnssFix_t *out)
+{
+    if (out == NULL || !s_haveDriver) {
+        return false;
+    }
+    *out = s_driver;
+    return true;
+}
+
+void gnssSolutionTick(void)
+{
+    uint32_t nowMs = platformMillis();
+
+    switch (s_state) {
+    case GNSS_STATE_RUNNING:
+        if ((nowMs - s_lastMessageMs) > GPS_TIMEOUT_MS) {
+            s_published.fixType = 0U;
+            s_published.valid = false;
+            s_state = GNSS_STATE_LOST;
+            s_lastStateSwitchMs = nowMs;
+        }
+        break;
+
+    case GNSS_STATE_LOST:
+        gnssStatsTimeout();
+        s_state = GNSS_STATE_INITIALIZING;
+        s_lastStateSwitchMs = nowMs;
+        break;
+
+    case GNSS_STATE_INITIALIZING:
+        if ((nowMs - s_lastStateSwitchMs) >= GNSS_INIT_DELAY_MS) {
+            gnssSolutionReset();
+            if (s_restartFn != NULL) {
+                s_restartFn();
+            }
+            gnssSolutionSetProtocolTimeout(nowMs);
+            s_state = GNSS_STATE_RUNNING;
+            s_lastStateSwitchMs = nowMs;
+        }
+        break;
+
+    default:
+        s_state = GNSS_STATE_RUNNING;
+        s_lastStateSwitchMs = nowMs;
+        break;
+    }
+}
+
+gnssStats_t gnssStatsSnapshot(void)
+{
+    return s_stats;
+}
+
+void gnssStatsError(void)
+{
+    s_stats.errors++;
+}
+
+void gnssStatsPacket(void)
+{
+    s_stats.packetCount++;
+}
+
+void gnssStatsTimeout(void)
+{
+    s_stats.timeouts++;
+}

@@ -22,9 +22,6 @@
 /* Longest accepted sentence, excluding the terminating newline. */
 #define NMEA_MAX_SENTENCE 128U
 
-/* A fix older than this is reported invalid (docs section 3.1). */
-#define NMEA_FIX_TIMEOUT_MS 2000U
-
 typedef struct {
     int32_t latE7;
     int32_t lonE7;
@@ -34,8 +31,19 @@ typedef struct {
     uint8_t fixType;
     uint8_t satellites;
     uint16_t hdop;
+    uint16_t ephCm;
+    uint16_t epvCm;
     uint32_t timestampMs;
     bool valid;
+    bool validEPE;
+    uint16_t year;
+    uint8_t month;
+    uint8_t day;
+    uint8_t hour;
+    uint8_t minute;
+    uint8_t second;
+    uint16_t millis;
+    bool validTime;
     /* Parsed UTC time of day in milliseconds; 0 when not reported. */
     uint32_t utcMsOfDay;
     /*

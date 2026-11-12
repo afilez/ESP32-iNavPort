@@ -94,6 +94,7 @@ idf_component_register(
         "sensors/esc_sensor.c"
         "nav/gnss_uart.c"
         "nav/nmea.c"
+        "nav/gnss_solution.c"
         "nav/position.c"
         "nav/waypoint.c"
         "nav/mission.c"

@@ -7,6 +7,7 @@
 
 #include "nav/nmea.h"
 
+#include "nav/gnss_solution.h"
 #include "nav/gnss_uart.h"
 #include "platform.h"
 
@@ -31,9 +32,7 @@ typedef struct {
 
 static nmeaRx_t s_rx;
 static gnssFix_t s_fix;
-static uint32_t s_lastUpdateMs;
 static uint32_t s_checksumErrors;
-static bool s_haveFix;
 
 static int32_t saturateInt32(int64_t value)
 {
@@ -474,8 +473,6 @@ static bool applyGga(const nmeaField_t *f, uint16_t count)
         s_fix.utcMsOfDay = utc;
     }
     s_fix.valid = fixType >= 2U;
-    s_lastUpdateMs = platformMillis();
-    s_haveFix = true;
     return true;
 }
 
@@ -508,8 +505,6 @@ static bool applyRmc(const nmeaField_t *f, uint16_t count)
         if (haveUtc) {
             s_fix.utcMsOfDay = utc;
         }
-        s_lastUpdateMs = platformMillis();
-        s_haveFix = true;
         return true;
     }
     if (!haveUtc || f[3].len == 0 || f[4].len == 0 ||
@@ -548,8 +543,6 @@ static bool applyRmc(const nmeaField_t *f, uint16_t count)
     s_fix.courseCdeg = courseCdeg;
     s_fix.utcMsOfDay = utc;
     s_fix.valid = true;
-    s_lastUpdateMs = platformMillis();
-    s_haveFix = true;
     return true;
 }
 
@@ -587,8 +580,6 @@ static bool applyVtg(const nmeaField_t *f, uint16_t count)
     }
     s_fix.courseCdeg = courseCdeg;
     s_fix.speedCms = speedCms;
-    s_lastUpdateMs = platformMillis();
-    s_haveFix = true;
     return true;
 }
 
@@ -677,9 +668,7 @@ bool gnssInit(void)
     s_fix.velD_cms = 0;
     s_fix.validVelNE = false;
     s_fix.validVelD = false;
-    s_lastUpdateMs = 0;
     s_checksumErrors = 0;
-    s_haveFix = false;
     return true;
 }
 
@@ -736,21 +725,6 @@ void gnssProcess(void)
     } while (count > 0);
 }
 
-bool gnssGetFix(gnssFix_t *out)
-{
-    uint32_t age;
-
-    if (out == NULL || !s_haveFix) {
-        return false;
-    }
-    *out = s_fix;
-    out->timestampMs = s_lastUpdateMs;
-    age = platformMillis() - s_lastUpdateMs;
-    out->valid = s_fix.valid && s_fix.fixType >= 2U &&
-                 age <= NMEA_FIX_TIMEOUT_MS;
-    return true;
-}
-
 uint32_t gnssChecksumErrors(void)
 {
     return s_checksumErrors;
@@ -761,9 +735,8 @@ void gnssInjectFix(const gnssFix_t *fix)
     if (fix == NULL) {
         return;
     }
-    s_fix = *fix;
-    s_lastUpdateMs = platformMillis();
-    s_haveFix = true;
+    gnssSolutionWriteDriver(fix);
+    gnssSolutionPublish(false);
 }
 
 #if defined(TEST_MODE)

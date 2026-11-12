@@ -1,0 +1,167 @@
+/*
+ * T1 GNSS solution pipeline host tests.
+ *
+ * Covers the frozen data model, validity rule, protocol timeout timestamps and
+ * the RUNNING/LOST/INITIALIZING state machine from iNav gps.c:555-610.
+ */
+
+#include "unity.h"
+
+#include "config/param.h"
+#include "fake_clock.h"
+#include "nav/gnss_solution.h"
+#include "nav/nmea.h"
+
+static int s_restartCount;
+
+static void restartCallback(void)
+{
+    s_restartCount++;
+}
+
+static gnssFix_t seedFix(uint8_t satellites)
+{
+    gnssFix_t fix = {0};
+
+    fix.latE7 = 481173000;
+    fix.lonE7 = 115166667;
+    fix.altMm = 545400;
+    fix.speedCms = 250;
+    fix.courseCdeg = 9000;
+    fix.fixType = 2U;
+    fix.satellites = satellites;
+    fix.hdop = 90U;
+    fix.ephCm = 120U;
+    fix.epvCm = 200U;
+    fix.valid = true;
+    fix.validVelNE = true;
+    fix.validVelD = true;
+    fix.validEPE = true;
+    return fix;
+}
+
+static void publishFix(const gnssFix_t *fix)
+{
+    gnssSolutionWriteDriver(fix);
+    gnssSolutionPublish(false);
+}
+
+void setUp(void)
+{
+    TEST_ASSERT_TRUE(paramInit());
+    fakeClockReset(1000U);
+    s_restartCount = 0;
+    gnssSolutionSetRestart(restartCallback);
+    gnssSolutionReset();
+}
+
+void tearDown(void)
+{
+}
+
+static void test_reset_keeps_position_and_velocity_values(void)
+{
+    gnssFix_t fix = seedFix(8U);
+    gnssFix_t out;
+
+    publishFix(&fix);
+    gnssSolutionReset();
+
+    TEST_ASSERT_TRUE(gnssGetFix(&out));
+    TEST_ASSERT_EQUAL_UINT16(9999U, out.hdop);
+    TEST_ASSERT_EQUAL_UINT16(9999U, out.ephCm);
+    TEST_ASSERT_EQUAL_UINT16(9999U, out.epvCm);
+    TEST_ASSERT_EQUAL_UINT8(0U, out.fixType);
+    TEST_ASSERT_EQUAL_UINT8(0U, out.satellites);
+    TEST_ASSERT_FALSE(out.valid);
+    TEST_ASSERT_FALSE(out.validVelNE);
+    TEST_ASSERT_FALSE(out.validVelD);
+    TEST_ASSERT_FALSE(out.validEPE);
+    TEST_ASSERT_FALSE(out.validTime);
+    TEST_ASSERT_EQUAL_INT32(fix.latE7, out.latE7);
+    TEST_ASSERT_EQUAL_INT32(fix.lonE7, out.lonE7);
+    TEST_ASSERT_EQUAL_INT32(fix.altMm, out.altMm);
+    TEST_ASSERT_EQUAL_INT32(fix.speedCms, out.speedCms);
+    TEST_ASSERT_EQUAL_INT32(fix.courseCdeg, out.courseCdeg);
+}
+
+static void test_validity_requires_3d_fix_and_min_sats(void)
+{
+    gnssFix_t fix = seedFix(6U);
+    gnssFix_t out;
+
+    publishFix(&fix);
+    TEST_ASSERT_TRUE(gnssGetFix(&out));
+    TEST_ASSERT_TRUE(out.valid);
+    TEST_ASSERT_TRUE(out.validVelNE);
+    TEST_ASSERT_TRUE(out.validVelD);
+    TEST_ASSERT_TRUE(out.validEPE);
+
+    fix.satellites = 5U;
+    publishFix(&fix);
+    TEST_ASSERT_TRUE(gnssGetFix(&out));
+    TEST_ASSERT_FALSE(out.valid);
+    TEST_ASSERT_FALSE(out.validVelNE);
+    TEST_ASSERT_FALSE(out.validVelD);
+    TEST_ASSERT_FALSE(out.validEPE);
+}
+
+static void test_timeout_state_machine(void)
+{
+    gnssFix_t fix = seedFix(8U);
+    gnssFix_t out;
+    gnssStats_t stats;
+
+    fakeClockReset(0U);
+    publishFix(&fix);
+
+    fakeClockReset(1001U);
+    gnssSolutionTick();
+    TEST_ASSERT_TRUE(gnssGetFix(&out));
+    TEST_ASSERT_EQUAL_UINT8(0U, out.fixType);
+    TEST_ASSERT_FALSE(out.valid);
+    stats = gnssStatsSnapshot();
+    TEST_ASSERT_EQUAL_UINT32(0U, stats.timeouts);
+
+    gnssSolutionTick();
+    stats = gnssStatsSnapshot();
+    TEST_ASSERT_EQUAL_UINT32(1U, stats.timeouts);
+
+    fakeClockAdvanceMs(500U);
+    gnssSolutionTick();
+    TEST_ASSERT_TRUE(gnssGetFix(&out));
+    TEST_ASSERT_EQUAL_UINT16(9999U, out.hdop);
+    TEST_ASSERT_EQUAL_UINT16(9999U, out.ephCm);
+    TEST_ASSERT_EQUAL_UINT16(9999U, out.epvCm);
+    TEST_ASSERT_EQUAL_INT32(fix.latE7, out.latE7);
+    TEST_ASSERT_EQUAL_INT(1, s_restartCount);
+}
+
+static void test_publish_records_message_delta_and_timestamp(void)
+{
+    const uint32_t t0 = 5000U;
+    gnssFix_t fix = seedFix(8U);
+    gnssFix_t out;
+    gnssStats_t stats;
+
+    fakeClockReset(t0);
+    publishFix(&fix);
+
+    fakeClockReset(t0 + 100U);
+    publishFix(&fix);
+
+    stats = gnssStatsSnapshot();
+    TEST_ASSERT_EQUAL_UINT16(100U, stats.lastMessageDt);
+    TEST_ASSERT_TRUE(gnssGetFix(&out));
+    TEST_ASSERT_EQUAL_UINT32(t0 + 100U, out.timestampMs);
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_reset_keeps_position_and_velocity_values);
+    RUN_TEST(test_validity_requires_3d_fix_and_min_sats);
+    RUN_TEST(test_timeout_state_machine);
+    RUN_TEST(test_publish_records_message_delta_and_timestamp);
+    return UNITY_END();
+}
