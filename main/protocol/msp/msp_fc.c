@@ -50,6 +50,7 @@
  * ERROR instead of crashing. */
 __attribute__((weak)) void gnssSolutionWriteDriver(const gnssFix_t *fix);
 __attribute__((weak)) void gnssSolutionPublish(bool timeout);
+__attribute__((weak)) bool gnssSolutionGetDriver(gnssFix_t *out);
 __attribute__((weak)) bool gnssUartIsReady(void);
 __attribute__((weak)) int uartWriteGNSS(const uint8_t *data, int len);
 #include "nav/position.h"
@@ -3762,38 +3763,57 @@ static void hitlInjectGpsBlock(const uint8_t *block)
 {
     gnssFix_t fix;
     uint8_t fixType = block[0];
-    int32_t altCm = (int32_t)readLeU32(&block[10]);
-    int64_t altMm = (int64_t)altCm * 10;
-    int32_t courseCdeg = (int32_t)(int16_t)readLeU16(&block[16]) * 10;
 
-    courseCdeg %= 36000;
-    if (courseCdeg < 0) {
-        courseCdeg += 36000;
+    if (fixType == 0U && gnssSolutionGetDriver != NULL) {
+        (void)gnssSolutionGetDriver(&fix);
+    } else {
+        memset(&fix, 0, sizeof(fix));
     }
 
-    memset(&fix, 0, sizeof(fix));
     fix.fixType = fixType;
     fix.satellites = block[1];
-    fix.latE7 = (int32_t)readLeU32(&block[2]);
-    fix.lonE7 = (int32_t)readLeU32(&block[6]);
-    if (altMm > INT32_MAX) {
-        altMm = INT32_MAX;
-    } else if (altMm < INT32_MIN) {
-        altMm = INT32_MIN;
-    }
-    fix.altMm = (int32_t)altMm;
-    fix.speedCms = (int16_t)readLeU16(&block[14]);
-    fix.courseCdeg = courseCdeg;
     fix.hdop = (fixType == 0U) ? 9999U : 100U;
-    fix.valid = fixType >= 2U;
-    fix.velNE_cms[0] = (int16_t)readLeU16(&block[18]);
-    fix.velNE_cms[1] = (int16_t)readLeU16(&block[20]);
-    fix.velD_cms = (int16_t)readLeU16(&block[22]);
-    fix.validVelNE = fix.valid;
-    fix.validVelD = fix.valid;
 
-    if (gnssInjectFix != NULL) {
-        gnssInjectFix(&fix);
+    if (fixType != 0U) {
+        int32_t altCm = (int32_t)readLeU32(&block[10]);
+        int64_t altMm = (int64_t)altCm * 10;
+        int32_t courseCdeg = (int32_t)(int16_t)readLeU16(&block[16]) * 10;
+
+        courseCdeg %= 36000;
+        if (courseCdeg < 0) {
+            courseCdeg += 36000;
+        }
+        fix.latE7 = (int32_t)readLeU32(&block[2]);
+        fix.lonE7 = (int32_t)readLeU32(&block[6]);
+        if (altMm > INT32_MAX) {
+            altMm = INT32_MAX;
+        } else if (altMm < INT32_MIN) {
+            altMm = INT32_MIN;
+        }
+        fix.altMm = (int32_t)altMm;
+        fix.speedCms = (int16_t)readLeU16(&block[14]);
+        fix.courseCdeg = courseCdeg;
+        fix.velNE_cms[0] = (int16_t)readLeU16(&block[18]);
+        fix.velNE_cms[1] = (int16_t)readLeU16(&block[20]);
+        fix.velD_cms = (int16_t)readLeU16(&block[22]);
+        fix.ephCm = 100U;
+        fix.epvCm = 100U;
+        fix.validTime = false;
+        fix.validVelNE = true;
+        fix.validVelD = true;
+        fix.validEPE = true;
+    } else {
+        fix.validVelNE = false;
+        fix.validVelD = false;
+        fix.validEPE = false;
+        fix.validTime = false;
+    }
+
+    if (gnssSolutionWriteDriver != NULL) {
+        gnssSolutionWriteDriver(&fix);
+    }
+    if (gnssSolutionPublish != NULL) {
+        gnssSolutionPublish(false);
     }
 }
 

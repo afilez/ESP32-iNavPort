@@ -414,9 +414,23 @@ void gnssSolutionWriteDriver(const gnssFix_t *fix)
     }
 }
 
+bool gnssSolutionGetDriver(gnssFix_t *out)
+{
+    if (!s_driverWritten || out == NULL) {
+        return false;
+    }
+    *out = s_writtenFix;
+    return true;
+}
+
 void gnssSolutionPublish(bool timeout)
 {
     (void)timeout;
+    s_fix = s_writtenFix;
+    s_fix.valid = s_fix.fixType == 2U && s_fix.satellites >= 6U;
+    s_hasFix = true;
+    s_hasInjectedFix = true;
+    s_injectedFix = s_fix;
 }
 
 gnssStats_t gnssStatsSnapshot(void)
@@ -7081,7 +7095,7 @@ static void test_simulator_injects_gps_fix(void)
     memset(reply, 0xAA, sizeof(reply));
     initSimulatorRequest(&request, 0x01 | 0x10,
                          SIMULATOR_BASE_PAYLOAD_SIZE);
-    fillSimulatorGpsBlock(&request.payload[2], 3U, 10U,
+    fillSimulatorGpsBlock(&request.payload[2], 2U, 8U,
                           481173000, 115166667, 54540,
                           1234, 905, 100, -200, 50);
 
@@ -7094,8 +7108,8 @@ static void test_simulator_injects_gps_fix(void)
     TEST_ASSERT_EQUAL_INT32(545400, s_injectedFix.altMm);
     TEST_ASSERT_EQUAL_INT32(1234, s_injectedFix.speedCms);
     TEST_ASSERT_EQUAL_INT32(9050, s_injectedFix.courseCdeg);
-    TEST_ASSERT_EQUAL_UINT8(3U, s_injectedFix.fixType);
-    TEST_ASSERT_EQUAL_UINT8(10U, s_injectedFix.satellites);
+    TEST_ASSERT_EQUAL_UINT8(2U, s_injectedFix.fixType);
+    TEST_ASSERT_EQUAL_UINT8(8U, s_injectedFix.satellites);
     TEST_ASSERT_EQUAL_UINT16(100U, s_injectedFix.hdop);
     TEST_ASSERT_EQUAL_INT32(100, s_injectedFix.velNE_cms[0]);
     TEST_ASSERT_EQUAL_INT32(-200, s_injectedFix.velNE_cms[1]);
@@ -7114,6 +7128,17 @@ static void test_simulator_gps_course_normalizes_and_invalid_injects(void)
 
     featureSet(FEATURE_GPS);
     memset(reply, 0xAA, sizeof(reply));
+    {
+        gnssFix_t seed;
+
+        memset(&seed, 0, sizeof(seed));
+        seed.latE7 = 111;
+        seed.lonE7 = 222;
+        seed.altMm = 333;
+        seed.speedCms = 444;
+        seed.courseCdeg = 9000;
+        gnssSolutionWriteDriver(&seed);
+    }
     initSimulatorRequest(&request, 0x01 | 0x10,
                          SIMULATOR_BASE_PAYLOAD_SIZE);
     fillSimulatorGpsBlock(&request.payload[2], 0U, 0U,
@@ -7125,7 +7150,11 @@ static void test_simulator_gps_course_normalizes_and_invalid_injects(void)
     TEST_ASSERT_FALSE(s_injectedFix.valid);
     TEST_ASSERT_EQUAL_UINT8(0U, s_injectedFix.fixType);
     TEST_ASSERT_EQUAL_UINT16(9999U, s_injectedFix.hdop);
-    TEST_ASSERT_EQUAL_INT32(26950, s_injectedFix.courseCdeg);
+    TEST_ASSERT_EQUAL_INT32(111, s_injectedFix.latE7);
+    TEST_ASSERT_EQUAL_INT32(222, s_injectedFix.lonE7);
+    TEST_ASSERT_EQUAL_INT32(333, s_injectedFix.altMm);
+    TEST_ASSERT_EQUAL_INT32(444, s_injectedFix.speedCms);
+    TEST_ASSERT_EQUAL_INT32(9000, s_injectedFix.courseCdeg);
     TEST_ASSERT_FALSE(s_injectedFix.validVelNE);
     TEST_ASSERT_FALSE(s_injectedFix.validVelD);
     hilSetActive(false);
@@ -7140,7 +7169,7 @@ static void test_simulator_gps_requires_flag_and_feature(void)
     featureSet(FEATURE_GPS);
     memset(reply, 0xAA, sizeof(reply));
     initSimulatorRequest(&request, 0x01, SIMULATOR_BASE_PAYLOAD_SIZE);
-    fillSimulatorGpsBlock(&request.payload[2], 3U, 10U,
+    fillSimulatorGpsBlock(&request.payload[2], 2U, 8U,
                           481173000, 115166667, 54540, 0, 0, 0, 0, 0);
 
     TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
@@ -7152,7 +7181,7 @@ static void test_simulator_gps_requires_flag_and_feature(void)
     s_hasInjectedFix = false;
     initSimulatorRequest(&request, 0x01 | 0x10,
                          SIMULATOR_BASE_PAYLOAD_SIZE);
-    fillSimulatorGpsBlock(&request.payload[2], 3U, 10U,
+    fillSimulatorGpsBlock(&request.payload[2], 2U, 8U,
                           481173000, 115166667, 54540, 0, 0, 0, 0, 0);
 
     TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
@@ -7174,7 +7203,7 @@ static void test_simulator_gps_timeout_bit_is_not_new_data(void)
     request.payload[SIMULATOR_BASE_PAYLOAD_SIZE] = 0x11;
     request.payload[SIMULATOR_BASE_PAYLOAD_SIZE + 1] = 0x22;
     request.payload[SIMULATOR_BASE_PAYLOAD_SIZE + 2] = 0x01;
-    fillSimulatorGpsBlock(&request.payload[2], 3U, 10U,
+    fillSimulatorGpsBlock(&request.payload[2], 2U, 8U,
                           481173000, 115166667, 54540, 0, 0, 0, 0, 0);
 
     TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),

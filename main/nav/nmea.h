@@ -89,9 +89,9 @@ int gnssFeedBytes(const uint8_t *data, int len);
 bool gnssGetFix(gnssFix_t *out);
 
 /*
- * Publish a fix that did not come from the NMEA parser, e.g. HIL GPS data
- * delivered over MSP.  The parser state is untouched; only the published fix
- * and its timestamp are replaced.  gnssGetFix() still recomputes age/validity.
+ * Publish a fix that did not come from the NMEA parser.  Only the driver
+ * buffer is replaced; validity is evaluated by gnssSolutionPublish(), and
+ * gnssGetFix() applies the age timeout to the published solution.
  */
 void gnssInjectFix(const gnssFix_t *fix);
 
