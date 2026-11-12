@@ -9,7 +9,11 @@
 
 #include "nav/gnss_uart.h"
 
+#include "config/param.h"
 #include "fc_log.h"
+#include "nav/nmea.h"
+#include "nav/ubx_cfg.h"
+#include "platform.h"
 #include "uart/serial_port.h"
 #include "uart/uart_config.h"
 
@@ -18,6 +22,14 @@
 #define GNSS_RING_SIZE       UART_BUF_GNSS_SIZE
 #define GNSS_PUMP_CHUNK      64
 #define GNSS_PUMP_MAX_READS  8
+#define GNSS_BAUD_SETTLE_MS  100U
+
+/* iNav 8.0 io/gps.c:491-505 baudRates; NMEA cycles through all of them. */
+static const uint32_t s_autobaudRates[] = {
+    115200U, 57600U, 38400U, 19200U, 9600U, 230400U, 460800U, 921600U};
+
+#define GNSS_AUTOBAUD_COUNT \
+    ((uint8_t)(sizeof(s_autobaudRates) / sizeof(s_autobaudRates[0])))
 
 #if GNSS_RING_SIZE != 256
 #error "H4 expects UART_BUF_GNSS_SIZE == 256"
@@ -29,6 +41,8 @@ static int s_count;
 static uint32_t s_overflow;
 static bool s_ready;
 static uint8_t s_portIdentifier = (uint8_t)SERIAL_PORT_NONE;
+static uint8_t s_autobaudIndex;
+static uint32_t s_baudChangeUntilMs;
 
 static void ringReset(void)
 {
@@ -44,6 +58,8 @@ bool gnssUartInit(bool uartReady)
     ringReset();
     s_ready = false;
     s_portIdentifier = (uint8_t)SERIAL_PORT_NONE;
+    s_autobaudIndex = 0U;
+    s_baudChangeUntilMs = 0U;
 
     if (!uartReady) {
         return false;
@@ -59,12 +75,19 @@ bool gnssUartInit(bool uartReady)
     return s_ready;
 }
 
+/* Non-blocking settle window: the port is not read while a new baud rate
+   has not had 100 ms to take effect (iNav GPS_BAUD_CHANGE_DELAY). */
+static bool baudSettling(void)
+{
+    return (int32_t)(platformMillis() - s_baudChangeUntilMs) < 0;
+}
+
 int gnssUartPump(void)
 {
     uint8_t chunk[GNSS_PUMP_CHUNK];
     int appended = 0;
 
-    if (!s_ready) {
+    if (!s_ready || baudSettling()) {
         return 0;
     }
 
@@ -101,7 +124,7 @@ int uartReadGNSS(uint8_t *buf, int maxLen, int timeoutMs)
 {
     int count;
 
-    if (!s_ready || buf == NULL || maxLen <= 0) {
+    if (!s_ready || buf == NULL || maxLen <= 0 || baudSettling()) {
         return 0;
     }
     if (maxLen > GNSS_RING_SIZE) {
@@ -208,5 +231,69 @@ bool gnssParserSelect(gpsProvider_e provider)
     case GPS_PROVIDER_FAKE:
     default:
         return false;
+    }
+}
+
+bool gnssUartIsReady(void)
+{
+    serialPortUsage_t *usage = serialFindFirstByFunction(PORT_FUNCTION_GNSS);
+
+    return usage != NULL && usage->handle != SERIAL_PORT_NONE;
+}
+
+/*
+ * NMEA restart callback (iNav 8.0 io/gps_nmea.c:292-310).
+ *
+ * Runs once per INITIALIZING cycle through gnssSolutionTick().  It never
+ * blocks: the 100 ms settle window is enforced by baudSettling().  The NMEA
+ * sequence ignores gps_auto_baud_max_supported; that bound is UBX-only.
+ */
+void gnssUartNmeaRestart(void)
+{
+    int32_t autoBaud = 1;
+    uint32_t baud;
+
+    if (!s_ready) {
+        return;
+    }
+
+    (void)paramGet("gps_auto_baud", &autoBaud);
+    if (autoBaud == 0) {
+        serialPortUsage_t *usage = serialFindUsage(s_portIdentifier);
+
+        if (usage != NULL) {
+            (void)serialSetBaudRate(s_portIdentifier, usage->baud);
+        }
+        return;
+    }
+
+    baud = s_autobaudRates[s_autobaudIndex];
+    s_autobaudIndex = (uint8_t)((s_autobaudIndex + 1U) % GNSS_AUTOBAUD_COUNT);
+    if (serialSetBaudRate(s_portIdentifier, baud)) {
+        s_baudChangeUntilMs = platformMillis() + GNSS_BAUD_SETTLE_MS;
+    }
+}
+
+/*
+ * Provider-gated byte dispatch.  The NMEA parser must never see UBLOX bytes
+ * and vice versa; MSP and FAKE receive their data outside this port.
+ */
+void gnssDispatchBytes(gpsProvider_e provider, const uint8_t *buf, int len)
+{
+    if (buf == NULL || len <= 0) {
+        return;
+    }
+
+    switch (provider) {
+    case GPS_PROVIDER_UBLOX:
+        (void)gnssUbxFeedBytes(buf, len);
+        break;
+    case GPS_PROVIDER_NMEA:
+        (void)gnssFeedBytes(buf, len);
+        break;
+    case GPS_PROVIDER_MSP:
+    case GPS_PROVIDER_FAKE:
+    default:
+        break;
     }
 }

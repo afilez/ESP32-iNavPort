@@ -408,6 +408,13 @@ static bool sensorHardwareConfigured(sensorClass_t sensorClass)
     return name != NULL && paramGet(name, &value) && value != 0;
 }
 
+/* gnssSolutionSetRestart() takes a void callback; gnssUbxStart() reports a
+   result the restart path does not consume. */
+static void fcGnssUbxRestart(void)
+{
+    (void)gnssUbxStart();
+}
+
 static gpsProvider_e fcGpsProvider(void)
 {
     int32_t value = (int32_t)GPS_PROVIDER_UBLOX;
@@ -1259,10 +1266,7 @@ static void housekeepingSlot(void *arg)
 
     (void)arg;
     while ((count = uartReadGNSS(gnssBuf, (int)sizeof(gnssBuf), 0)) > 0) {
-        (void)gnssUbxFeedBytes(gnssBuf, count);
-        if (gnssParserSelect(fcGpsProvider())) {
-            (void)gnssFeedBytes(gnssBuf, count);
-        }
+        gnssDispatchBytes(fcGpsProvider(), gnssBuf, count);
     }
     gnssUbxProcess();
     gnssSolutionTick();
@@ -1689,7 +1693,20 @@ void fcMain(void)
         FC_LOG_ERROR("GNSS UART unavailable\n");
     }
     (void)gnssInit();
-    (void)gnssUbxInitFromParams();
+    {
+        gpsProvider_e provider = fcGpsProvider();
+        int32_t autoConfig = 0;
+
+        if (provider == GPS_PROVIDER_UBLOX &&
+            paramGet("gps_auto_config", &autoConfig) && autoConfig == 1) {
+            (void)gnssUbxInitFromParams();
+            gnssSolutionSetRestart(fcGnssUbxRestart);
+        } else if (provider == GPS_PROVIDER_NMEA) {
+            gnssSolutionSetRestart(gnssUartNmeaRestart);
+        } else {
+            gnssSolutionSetRestart(NULL);
+        }
+    }
     positionInit(NULL);
     (void)navInit();
 #if defined(SIL_HOST)

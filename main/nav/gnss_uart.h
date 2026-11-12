@@ -48,6 +48,24 @@ typedef enum {
 bool gnssParserSelect(gpsProvider_e provider);
 
 /*
+ * Provider-gated byte dispatch: UBLOX -> gnssUbxFeedBytes(), NMEA ->
+ * gnssFeedBytes(), MSP/FAKE -> dropped.  This is the only feed entry point the
+ * main loop uses; gnssParserSelect() is no longer a feed gate.
+ */
+void gnssDispatchBytes(gpsProvider_e provider, const uint8_t *buf, int len);
+
+/* True when a live PORT_FUNCTION_GNSS usage exists and its handle is open. */
+bool gnssUartIsReady(void);
+
+/*
+ * NMEA restart callback for gnssSolutionSetRestart(): advances one step of
+ * 115200,57600,38400,19200,9600,230400,460800,921600 and starts a 100 ms
+ * non-blocking settle window.  gps_auto_baud=0 keeps the configured baud and
+ * does not advance.  NMEA never reads gps_auto_baud_max_supported.
+ */
+void gnssUartNmeaRestart(void);
+
+/*
  * Provider capabilities, mirroring iNav 8.0 io/gps.c:97-122.
  *
  * gnssProviderUsesGnssPort() is true for the providers that own the GNSS UART

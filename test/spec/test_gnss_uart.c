@@ -8,7 +8,9 @@
 
 #include "unity.h"
 
+#include "config/param.h"
 #include "fake_uart.h"
+#include "mock_gnss_feed.h"
 #include "mock_serial_platform.h"
 #include "nav/gnss_uart.h"
 #include "uart/serial_port.h"
@@ -38,6 +40,7 @@ static void fillPattern(uint8_t value)
 
 void setUp(void)
 {
+    TEST_ASSERT_TRUE(paramInit());
     fakeUartReset();
     serialInit();
     mockSerialPlatformReset();
@@ -267,6 +270,101 @@ void test_tx_pin_stays_idle_after_init_pump_and_read(void)
     TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
 }
 
+void test_nmea_autobaud_cycles_all_rates(void)
+{
+    static const uint32_t rates[] = {115200U, 57600U, 38400U, 19200U, 9600U,
+                                     230400U, 460800U, 921600U};
+
+    for (size_t i = 0; i < sizeof(rates) / sizeof(rates[0]); i++) {
+        gnssUartNmeaRestart();
+        TEST_ASSERT_EQUAL_UINT32(rates[i], mockSerialPlatformBaud(GNSS_TEST_PORT));
+    }
+    gnssUartNmeaRestart();
+    TEST_ASSERT_EQUAL_UINT32(115200U, mockSerialPlatformBaud(GNSS_TEST_PORT));
+}
+
+void test_nmea_autobaud_settles_before_reading(void)
+{
+    uint8_t buf[16];
+
+    fakeClockSetMs(1000U);
+    mockSerialPlatformQueueRx(GNSS_TEST_PORT, s_pattern, 8);
+    gnssUartNmeaRestart();
+    TEST_ASSERT_EQUAL_UINT32(115200U, mockSerialPlatformBaud(GNSS_TEST_PORT));
+
+    fakeClockSetMs(1099U);
+    TEST_ASSERT_EQUAL_INT(0, uartReadGNSS(buf, sizeof(buf), 0));
+    TEST_ASSERT_EQUAL_INT(0, gnssUartPump());
+    TEST_ASSERT_EQUAL_INT(0, gnssUartAvailable());
+
+    fakeClockSetMs(1100U);
+    TEST_ASSERT_EQUAL_INT(8, uartReadGNSS(buf, sizeof(buf), 0));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(s_pattern, buf, 8);
+}
+
+void test_nmea_autobaud_ignores_auto_baud_max(void)
+{
+    static const uint32_t rates[] = {115200U, 57600U, 38400U, 19200U, 9600U,
+                                     230400U, 460800U, 921600U};
+    int32_t applied = -1;
+
+    TEST_ASSERT_TRUE(paramSet("gps_auto_baud_max_supported", 0, &applied));
+    TEST_ASSERT_EQUAL_INT32(0, applied);
+    for (size_t i = 0; i < sizeof(rates) / sizeof(rates[0]); i++) {
+        gnssUartNmeaRestart();
+        TEST_ASSERT_EQUAL_UINT32(rates[i], mockSerialPlatformBaud(GNSS_TEST_PORT));
+    }
+}
+
+void test_nmea_restart_sends_no_bytes(void)
+{
+    gnssUartNmeaRestart();
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
+    gnssUartNmeaRestart();
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
+}
+
+void test_auto_baud_off_keeps_configured_baud(void)
+{
+    int32_t applied = -1;
+
+    TEST_ASSERT_TRUE(paramSet("gps_auto_baud", 0, &applied));
+    TEST_ASSERT_EQUAL_INT32(0, applied);
+    for (int i = 0; i < 9; i++) {
+        gnssUartNmeaRestart();
+        TEST_ASSERT_EQUAL_UINT32(9600U, mockSerialPlatformBaud(GNSS_TEST_PORT));
+    }
+}
+
+void test_dispatch_provider_gating(void)
+{
+    mockGnssFeedReset();
+
+    gnssDispatchBytes(GPS_PROVIDER_UBLOX, s_pattern, 4);
+    TEST_ASSERT_EQUAL_UINT32(1U, mockGnssUbxCalls());
+    TEST_ASSERT_EQUAL_UINT32(0U, mockGnssNmeaCalls());
+
+    mockGnssFeedReset();
+    gnssDispatchBytes(GPS_PROVIDER_NMEA, s_pattern, 4);
+    TEST_ASSERT_EQUAL_UINT32(1U, mockGnssNmeaCalls());
+    TEST_ASSERT_EQUAL_UINT32(0U, mockGnssUbxCalls());
+
+    mockGnssFeedReset();
+    gnssDispatchBytes(GPS_PROVIDER_MSP, s_pattern, 4);
+    gnssDispatchBytes(GPS_PROVIDER_FAKE, s_pattern, 4);
+    TEST_ASSERT_EQUAL_UINT32(0U, mockGnssNmeaCalls());
+    TEST_ASSERT_EQUAL_UINT32(0U, mockGnssUbxCalls());
+}
+
+void test_uart_is_ready_reflects_usage(void)
+{
+    TEST_ASSERT_TRUE(gnssUartIsReady());
+    serialClose(GNSS_TEST_PORT);
+    TEST_ASSERT_FALSE(gnssUartIsReady());
+    serialInit();
+    TEST_ASSERT_FALSE(gnssUartIsReady());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -287,5 +385,12 @@ int main(void)
     RUN_TEST(test_usage_table_binds_non_default_port);
     RUN_TEST(test_init_fails_without_gnss_function);
     RUN_TEST(test_tx_pin_stays_idle_after_init_pump_and_read);
+    RUN_TEST(test_nmea_autobaud_cycles_all_rates);
+    RUN_TEST(test_nmea_autobaud_settles_before_reading);
+    RUN_TEST(test_nmea_autobaud_ignores_auto_baud_max);
+    RUN_TEST(test_nmea_restart_sends_no_bytes);
+    RUN_TEST(test_auto_baud_off_keeps_configured_baud);
+    RUN_TEST(test_dispatch_provider_gating);
+    RUN_TEST(test_uart_is_ready_reflects_usage);
     return UNITY_END();
 }
