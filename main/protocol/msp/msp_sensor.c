@@ -17,6 +17,11 @@
 #define PITOT_CALIBRATION_STDDEV_PA   (101325.0f * 0.00001f)
 #define PITOT_STREAM_TIMEOUT_MS       500       /* iNav MSP_PITOT_TIMEOUT_MS */
 
+/* Navigation sources are weak: targets that do not link the GNSS pipeline
+ * still compile msp_sensor.c and reject the GPS command explicitly. */
+__attribute__((weak)) bool gpsMspProcessMessage(const uint8_t *payload,
+                                                size_t len);
+
 /*
  * iNav pitotmeter.c:73-74 defaults pitot_lpf_milli_hz to 350 and
  * pitotmeter.c:213 initialises the PT1 with pitot_lpf_milli_hz / 1000.0f Hz.
@@ -230,6 +235,15 @@ bool mspSensorProcessPacket(const mspPacket_t *packet) {
      * so refuse anything that is not a native v2 frame instead of aliasing a
      * misparsed v1 command onto the airspeed id. */
     if (packet->version != 2) {
+        s_sensorData.framesRejected++;
+        return false;
+    }
+
+    if (packet->cmd == MSP2_SENSOR_GPS) {
+        if (gpsMspProcessMessage != NULL &&
+            gpsMspProcessMessage(packet->payload, packet->dataSize)) {
+            return true;
+        }
         s_sensorData.framesRejected++;
         return false;
     }

@@ -1316,6 +1316,20 @@ target_compile_definitions(test_mission PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_mission fixmath_host m)
 add_test(NAME test_mission COMMAND test_mission)
 
+add_executable(test_gps_msp
+    spec/test_gps_msp.c
+    spec/mocks/fake_clock.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/gps_msp.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/gnss_solution.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_gps_msp PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
+target_link_libraries(test_gps_msp m)
+add_test(NAME test_gps_msp COMMAND test_gps_msp)
+
 add_executable(test_ubx_parse
     spec/test_ubx_parse.c
     spec/mocks/fake_clock.c

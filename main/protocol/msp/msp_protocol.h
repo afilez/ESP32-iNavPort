@@ -35,6 +35,7 @@
 #define MSP2_IS_SENSOR_MSG(cmd) ((cmd) >= 0x1F00 && (cmd) <= 0x1FFF)
 
 /* MSPv2 sensor commands */
+#define MSP2_SENSOR_GPS         0x1F03
 #define MSP2_SENSOR_AIRSPEED    0x1F06
 
 /* MSP message sizes */
