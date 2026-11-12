@@ -270,6 +270,57 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "gps_provider") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(0, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(0, p->min);
+            TEST_ASSERT_EQUAL_INT32(3, p->max);
+            TEST_ASSERT_EQUAL_STRING("-", p->unit);
+        } else if (strcmp(p->name, "gps_sbas_mode") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(6, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(0, p->min);
+            TEST_ASSERT_EQUAL_INT32(6, p->max);
+            TEST_ASSERT_EQUAL_STRING("-", p->unit);
+        } else if (strcmp(p->name, "gps_dyn_model") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(3, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(0, p->min);
+            TEST_ASSERT_EQUAL_INT32(6, p->max);
+            TEST_ASSERT_EQUAL_STRING("-", p->unit);
+        } else if (strcmp(p->name, "gps_auto_config") == 0 ||
+                   strcmp(p->name, "gps_auto_baud") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(1, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(0, p->min);
+            TEST_ASSERT_EQUAL_INT32(1, p->max);
+            TEST_ASSERT_EQUAL_STRING("-", p->unit);
+        } else if (strcmp(p->name, "gps_auto_baud_max_supported") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(5, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(0, p->min);
+            TEST_ASSERT_EQUAL_INT32(7, p->max);
+            TEST_ASSERT_EQUAL_STRING("-", p->unit);
+        } else if (strcmp(p->name, "gps_ublox_use_galileo") == 0 ||
+                   strcmp(p->name, "gps_ublox_use_beidou") == 0 ||
+                   strcmp(p->name, "gps_ublox_use_glonass") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(0, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(0, p->min);
+            TEST_ASSERT_EQUAL_INT32(1, p->max);
+            TEST_ASSERT_EQUAL_STRING("-", p->unit);
+        } else if (strcmp(p->name, "gps_min_sats") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(6, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(5, p->min);
+            TEST_ASSERT_EQUAL_INT32(10, p->max);
+            TEST_ASSERT_EQUAL_STRING("-", p->unit);
+        } else if (strcmp(p->name, "gps_ublox_nav_hz") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(10, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(5, p->min);
+            TEST_ASSERT_EQUAL_INT32(200, p->max);
+            TEST_ASSERT_EQUAL_STRING("-", p->unit);
         } else if (strcmp(p->name, "align_mag") == 0 ||
                    strncmp(p->name, "gps_", 4) == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);

@@ -187,6 +187,12 @@ static const paramEnum_t s_dynamicNotchModeEnum = {
                / sizeof(s_dynamicNotchModeNames[0])),
 };
 
+#endif
+
+/*
+ * The GPS boolean settings live outside PARAM_DEFAULTS_NO_MIXER, so their
+ * lookup table must too; the guarded entries above also use it.
+ */
 static const char *const s_offOnNames[] = {
     "OFF", "ON",
 };
@@ -195,7 +201,6 @@ static const paramEnum_t s_offOnEnum = {
     s_offOnNames,
     (uint16_t)(sizeof(s_offOnNames) / sizeof(s_offOnNames[0])),
 };
-#endif
 
 /*
  * motor_pwm_protocol follows the settings.yaml:31-32 *lookup table* order,
@@ -248,6 +253,27 @@ static const char *const s_gpsSbasModeNames[] = {
 static const paramEnum_t s_gpsSbasModeEnum = {
     s_gpsSbasModeNames,
     (uint16_t)(sizeof(s_gpsSbasModeNames) / sizeof(s_gpsSbasModeNames[0])),
+};
+
+/* iNav io/gps.h:54-62 dynModel_e order. */
+static const char *const s_gpsDynModelNames[] = {
+    "PEDESTRIAN", "AUTOMOTIVE", "AIR_1G", "AIR_2G", "AIR_4G", "SEA", "MOWER",
+};
+
+static const paramEnum_t s_gpsDynModelEnum = {
+    s_gpsDynModelNames,
+    (uint16_t)(sizeof(s_gpsDynModelNames) / sizeof(s_gpsDynModelNames[0])),
+};
+
+/* iNav settings.yaml:192-194 baud lookup, index N is the stored parameter. */
+static const char *const s_gpsAutoBaudMaxNames[] = {
+    "115200", "57600", "38400", "19200", "9600", "230400", "460800", "921600",
+};
+
+static const paramEnum_t s_gpsAutoBaudMaxEnum = {
+    s_gpsAutoBaudMaxNames,
+    (uint16_t)(sizeof(s_gpsAutoBaudMaxNames)
+               / sizeof(s_gpsAutoBaudMaxNames[0])),
 };
 
 /* iNav airmodeHandlingType_e and settings.yaml:135 value order. */
@@ -394,6 +420,13 @@ static const paramEnumBinding_t s_enumBindings[] = {
     {"align_mag", &s_alignMagEnum},
     {"gps_provider", &s_gpsProviderEnum},
     {"gps_sbas_mode", &s_gpsSbasModeEnum},
+    {"gps_dyn_model", &s_gpsDynModelEnum},
+    {"gps_auto_baud_max_supported", &s_gpsAutoBaudMaxEnum},
+    {"gps_auto_config", &s_offOnEnum},
+    {"gps_auto_baud", &s_offOnEnum},
+    {"gps_ublox_use_galileo", &s_offOnEnum},
+    {"gps_ublox_use_beidou", &s_offOnEnum},
+    {"gps_ublox_use_glonass", &s_offOnEnum},
     {"nav_rth_alt_mode", &s_rthAltModeEnum},
     {"nav_rth_climb_first_stage_mode", &s_rthClimbFirstStageModeEnum},
     {"nav_rth_allow_landing", &s_rthAllowLandingEnum},

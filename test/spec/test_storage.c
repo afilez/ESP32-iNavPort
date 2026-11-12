@@ -1363,7 +1363,7 @@ static void test_v28_blob_maps_after_removed_mag_rows(void)
     int32_t applied = 0;
     int32_t value = -1;
     int magFirst = (int)paramRow("serial_port_0_function");
-    size_t v28Count = (size_t)paramCount() + 2u;
+    size_t v28Count = (size_t)paramCount() - 3u + 2u;
 
     TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
     TEST_ASSERT_TRUE(paramSet("accel_scale_z", 4242, &applied));

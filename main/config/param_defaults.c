@@ -338,8 +338,8 @@ const paramDefault_t g_paramDefaults[] = {
      * iNav PG_BOARD_ALIGNMENT (settings.yaml:875-892), PG_COMPASS_CONFIG
      * (:492-497, :555-572) and PG_GPS_CONFIG (:1615-1670).  Appended after the
      * mixer guard so every earlier index stays stable; the six alignment angles
-     * are in 0.1 degree.  gps_dyn_model, gps_min_sats and gps_auto_baud_max are
-     * deliberately absent because this tree has no consumer for them.
+     * are in 0.1 degree.  The remaining iNav 8.0 GPS settings are appended at
+     * the table tail instead, so every index above stays put.
      */
     { "align_board_roll",  PARAM_DEF_I32, 0,  -1800, 3600, "cdeg" },
     { "align_board_pitch", PARAM_DEF_I32, 0,  -1800, 3600, "cdeg" },
@@ -348,10 +348,10 @@ const paramDefault_t g_paramDefaults[] = {
     { "align_mag_roll",    PARAM_DEF_I32, TARGET_MAG_ALIGN_ROLL,  -1800, 3600, "cdeg" },
     { "align_mag_pitch",   PARAM_DEF_I32, TARGET_MAG_ALIGN_PITCH, -1800, 3600, "cdeg" },
     { "align_mag_yaw",     PARAM_DEF_I32, TARGET_MAG_ALIGN_YAW,   -1800, 3600, "cdeg" },
-    { "gps_provider",      PARAM_DEF_U8,  0,  0, 4, "-" },
-    { "gps_sbas_mode",     PARAM_DEF_U8,  0,  0, 6, "-" },
-    { "gps_auto_config",   PARAM_DEF_U8,  0,  0, 1, "-" },
-    { "gps_auto_baud",     PARAM_DEF_U8,  0,  0, 1, "-" },
+    { "gps_provider",      PARAM_DEF_U8,  0,  0, 3, "-" },
+    { "gps_sbas_mode",     PARAM_DEF_U8,  6,  0, 6, "-" },
+    { "gps_auto_config",   PARAM_DEF_U8,  1,  0, 1, "-" },
+    { "gps_auto_baud",     PARAM_DEF_U8,  1,  0, 1, "-" },
     { "gps_ublox_use_galileo", PARAM_DEF_U8, 0, 0, 1, "-" },
     { "gps_ublox_use_beidou",  PARAM_DEF_U8, 0, 0, 1, "-" },
     { "gps_ublox_use_glonass", PARAM_DEF_U8, 0, 0, 1, "-" },
@@ -687,6 +687,15 @@ const paramDefault_t g_paramDefaults[] = {
     { "maggain_x",            PARAM_DEF_I16, 1024, 1,      32767, "-" },
     { "maggain_y",            PARAM_DEF_I16, 1024, 1,      32767, "-" },
     { "maggain_z",            PARAM_DEF_I16, 1024, 1,      32767, "-" },
+    /*
+     * iNav 8.0 PG_GPS_CONFIG settings (settings.yaml:1845-1910) appended at the
+     * table tail so every earlier storage index is unchanged.  The defaults and
+     * ranges match io/gps.h:41-85; gps_auto_baud_max_supported is an index into
+     * the 8-entry baud lookup table, not a raw bit rate.
+     */
+    { "gps_dyn_model",        PARAM_DEF_U8, 3, 0, 6, "-" },
+    { "gps_min_sats",         PARAM_DEF_U8, 6, 5, 10, "-" },
+    { "gps_auto_baud_max_supported", PARAM_DEF_U8, 5, 0, 7, "-" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

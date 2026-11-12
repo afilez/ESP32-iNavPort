@@ -314,6 +314,15 @@ static const pgRegistryEntry_t s_groups[] = {
      */
     {2031, PG_REGISTRY_VERSION_LAYOUT, "compass_declination",
      "mag_declination"},
+    /*
+     * iNav owns these three GPS settings in PG_GPS_CONFIG (30), but the
+     * append-only table puts them after the raw maggain_ run.  A PG 30 prefix
+     * range would then be split, so the contiguous tail run takes a local
+     * group with the exact names; each is longer than "gps_" and therefore
+     * wins the longest-token resolution.
+     */
+    {2032, PG_REGISTRY_VERSION_LAYOUT, "gps_tail",
+     "gps_dyn_model,gps_min_sats,gps_auto_baud_max_supported"},
 };
 
 static int groupCount(void)
