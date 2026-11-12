@@ -1,0 +1,16 @@
+GNSS alignment final verification (2026-11-13)
+
+host ctest: 100% tests passed, 0 failed out of 96
+idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_c6_gy87 build: success
+idf.py -B build_s3 -D SDKCONFIG=sdkconfig.fc_s3_gy87 build: success
+
+param_inav_index_check.py:
+  param_inav_index_check: 282 rows, unique, names known to settings.yaml,
+  round-trip clean
+
+tools/verify.sh: FAIL
+  PASS host ctest
+  FAIL check_fixed (float/double in main/sensors; pi defined outside units.h)
+  The failures are pre-existing pitot/MSP-sensor hygiene checks, not GNSS.
+
+grep -rn "UBLOX7" main/ test/: no output.

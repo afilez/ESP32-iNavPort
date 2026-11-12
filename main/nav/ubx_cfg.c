@@ -227,7 +227,7 @@ static uint8_t stepId(ubxStep_t step)
     case UBX_STEP_RATE_FALLBACK:
         return s_valset ? UBX_ID_CFG_VALSET : UBX_ID_CFG_RATE;
     case UBX_STEP_GNSS:
-        return (s_valset && s_hwVersion >= UBX_HW_VERSION_UBLOX10)
+        return (s_valset && s_hwVersion >= UBX_HW_VERSION_M10)
                    ? UBX_ID_CFG_VALSET
                    : UBX_ID_CFG_GNSS;
     case UBX_STEP_NMEA_GGA:
@@ -505,7 +505,7 @@ static uint16_t buildGnss(uint8_t *out)
     bool beidou = paramBool("gps_ublox_use_beidou");
     bool glonass = paramBool("gps_ublox_use_glonass");
 
-    if (s_valset && s_hwVersion >= UBX_HW_VERSION_UBLOX10) {
+    if (s_valset && s_hwVersion >= UBX_HW_VERSION_M10) {
         return buildGnss10(out);
     }
     return ubxCfgBuildGnss(out, galileo, beidou, glonass);
@@ -587,7 +587,7 @@ static uint16_t buildStepPayload(ubxStep_t step)
     case UBX_STEP_RATE_FALLBACK:
         (void)paramGet("gps_ublox_nav_hz", &navHz);
         if (step == UBX_STEP_RATE_FALLBACK ||
-            s_hwVersion < UBX_HW_VERSION_UBLOX7) {
+            s_hwVersion < UBX_HW_VERSION_M7) {
             navHz = 5;
         }
         return buildRate(s_stepPayload, (uint16_t)navHz);
@@ -699,7 +699,7 @@ static ubxStep_t nextStep(ubxStep_t step)
     case UBX_STEP_RATE_FALLBACK:
         return UBX_STEP_SBAS;
     case UBX_STEP_SBAS:
-        return s_hwVersion >= UBX_HW_VERSION_UBLOX8 ? UBX_STEP_GNSS
+        return s_hwVersion >= UBX_HW_VERSION_M8 ? UBX_STEP_GNSS
                                                    : UBX_STEP_COMPLETE;
     case UBX_STEP_GNSS:
         return UBX_STEP_COMPLETE;
@@ -774,7 +774,7 @@ static void handleAck(void)
             finishSequence();
             return;
         }
-        if (s_step == UBX_STEP_RATE && s_hwVersion < UBX_HW_VERSION_UBLOX7) {
+        if (s_step == UBX_STEP_RATE && s_hwVersion < UBX_HW_VERSION_M7) {
             int32_t applied = 0;
 
             (void)paramSet("gps_ublox_nav_hz", 10, &applied);
@@ -833,7 +833,7 @@ static void processVersionPhase(void)
     }
     if (ubxParseHwVersion() != UBX_HW_VERSION_UNKNOWN) {
         s_awaitingAck = false;
-        if (ubxParseHwVersion() > UBX_HW_VERSION_UBLOX7) {
+        if (ubxParseHwVersion() > UBX_HW_VERSION_M7) {
             s_phase = UBX_PHASE_CAPABILITY;
             s_needSend = true;
             s_lastTxMs = platformMillis() - UBX_INTER_MESSAGE_MS;

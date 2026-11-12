@@ -1,6 +1,6 @@
 # 完整 GNSS 支持 — iNav 8.0 对齐方案
 
-状态：**方案，待批准；未实施**
+状态：**已实施（host 验证通过；台架未执行）**
 日期：2026-11-12
 基线：`/home/felix/Downloads/inav`（iNav 8.0.0）
 上位机基准：iNav Configurator 8.0.1

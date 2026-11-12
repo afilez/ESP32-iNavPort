@@ -349,7 +349,7 @@ void test_mon_ver_identifies_m9_and_capabilities(void)
         (void)ubxParseFeed(frame, len);
     }
 
-    TEST_ASSERT_EQUAL_UINT16(UBX_HW_VERSION_UBLOX9, ubxParseHwVersion());
+    TEST_ASSERT_EQUAL_UINT16(UBX_HW_VERSION_M9, ubxParseHwVersion());
     TEST_ASSERT_EQUAL_UINT8(UBX_CAP_GALILEO | UBX_CAP_BEIDOU | UBX_CAP_GLONASS,
                             ubxParseCapabilityMask());
     TEST_ASSERT_EQUAL_UINT8(27U, ubxParseProtocolMajor());

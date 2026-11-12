@@ -176,12 +176,12 @@ static void decodeMonVer(const uint8_t *p, uint16_t len)
         const char *text;
         uint16_t version;
     } versions[] = {
-        {"00040005", UBX_HW_VERSION_UBLOX5},
-        {"00040007", UBX_HW_VERSION_UBLOX6},
-        {"00070000", UBX_HW_VERSION_UBLOX7},
-        {"00080000", UBX_HW_VERSION_UBLOX8},
-        {"00190000", UBX_HW_VERSION_UBLOX9},
-        {"000A0000", UBX_HW_VERSION_UBLOX10},
+        {"00040005", UBX_HW_VERSION_M5},
+        {"00040007", UBX_HW_VERSION_M6},
+        {"00070000", UBX_HW_VERSION_M7},
+        {"00080000", UBX_HW_VERSION_M8},
+        {"00190000", UBX_HW_VERSION_M9},
+        {"000A0000", UBX_HW_VERSION_M10},
     };
     uint16_t offset;
 

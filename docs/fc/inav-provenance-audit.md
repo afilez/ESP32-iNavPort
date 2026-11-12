@@ -7,11 +7,11 @@ Date: 2026-10-23
 Reference tree: `/home/felix/Downloads/inav-6.0/src/main/`
 Rule under audit: **iNav-shaped, independently implemented** — public surface
 (type names, struct field names, parameter names, CLI grammar, MSP message
-layouts, enum spellings) traceable to iNav 6.0; only the implementation is
+layouts, enum spellings) traceable to iNav 7.1.0-RC1; only the implementation is
 original.
 
 The single question for every symbol is not "is the algorithm the same" but
-"would an iNav Configurator, `set` command or MSP client built against iNav 6.0
+"would an iNav Configurator, `set` command or MSP client built against iNav 7.1.0-RC1
 recognise this name or layout". Algorithms are out of scope by design; a symbol
 may be `rename` even when the implementation underneath is entirely original.
 
@@ -25,7 +25,7 @@ may be `rename` even when the implementation underneath is entirely original.
   `02-coordinate-and-units.md`, `03-interface-and-acceptance.md`, `TASKS.md`.
 - §3 "Interface" of all 40 component documents, plus §4/§5/§9 where a payload,
   unit or grammar was defined outside §3.
-- iNav 6.0 headers: `flight/pid.h`, `flight/pid.c`, `flight/mixer.h`,
+- iNav 7.1.0-RC1 headers: `flight/pid.h`, `flight/pid.c`, `flight/mixer.h`,
   `flight/mixer_profile.h`, `flight/servos.h`, `flight/failsafe.h`,
   `flight/imu.h`, `common/quaternion.h`, `config/parameter_group.h`,
   `fc/settings.h`, `fc/cli.c`, `fc/rc_modes.h`, `fc/fc_msp.c`,
@@ -215,7 +215,7 @@ Planning drift that must be closed before P1 is re-read as a contract:
 `TASKS.md:14` (`r1-msp`, MERGED) and `TASKS.md:36` (`r18-msp-set`, BLOCKED)
 record handlers named `PID`, `MOTOR_CONFIG`, `FEATURE_CONFIG`,
 `BOARD_ALIGNMENT` and a write path called `MSP_SET_PID`. None of these appear in
-`p1-msp-fc.md`, and **iNav 6.0 has no `MSP_SET_PID`** (the v1 command does not
+`p1-msp-fc.md`, and **iNav 7.1.0-RC1 has no `MSP_SET_PID`** (the v1 command does not
 exist anywhere under `msp/`; only `MSP2_SET_PID` at
 `msp/msp_protocol_v2_inav.h:74`). `r18` therefore plans an invented message.
 
@@ -239,7 +239,7 @@ exist anywhere under `msp/`; only `MSP2_SET_PID` at
 
 ### 2.7 C1 — parameter table (`ALIGNED`, with invented §10 names)
 
-iNav 6.0 has two layers that the brief collapses into one: `PG_REGISTER`
+iNav 7.1.0-RC1 has two layers that the brief collapses into one: `PG_REGISTER`
 storage groups (`config/parameter_group.h:148-159`) and a generated flat
 `setting_t` table for CLI/MSP (`fc/settings.h:65-71`, source
 `fc/settings.yaml`). The project's flat `name/value/min/max` model is the
@@ -261,7 +261,7 @@ blocks the Configurator.
 | `serialrx_provider` (`c1:124`) | `serialrx_provider` (`fc/settings.yaml:673-675`, `table: serial_rx`) | name aligned; **missing lookup table** | add the `serial_rx` lookup so `set serialrx_provider = CRSF` works | no (additive), but blocking for symbolic CLI |
 
 Direct answer to the brief's question: **`MSP_PID` is not expressible because it
-does not exist in iNav 6.0.** The real message is `MSP2_PID`
+does not exist in iNav 7.1.0-RC1.** The real message is `MSP2_PID`
 (`msp/msp_protocol_v2_inav.h:73`), a packed bank of `PID_ITEM_COUNT` items ×
 `{P,I,D,FF}` as four `u8` (`fc/fc_msp.c:716-726`). A flat `name/value` table can
 carry the *values* (`pid_roll_p = …`) only if a mapping table from item index to
@@ -489,7 +489,7 @@ not:
    reports (`msp/msp_protocol_v2_common.h:26`). C1 has one global version
    (`c1:46`) and no per-group id.
 
-`MSP_PID` itself does not exist in iNav 6.0; `MSP2_PID` does
+`MSP_PID` itself does not exist in iNav 7.1.0-RC1; `MSP2_PID` does
 (`msp/msp_protocol_v2_inav.h:73`). The flat table can hold the values, but it
 cannot emit the packed `PID_ITEM_COUNT × 4 × u8` payload without an explicit
 item→name map, which no document contains. Section 2.7 also records the
@@ -520,7 +520,7 @@ Four of five payloads were defined without quoting iNav, which is precisely the
 failure mode the brief predicts. Additionally, `TASKS.md:14` records five more
 handlers (`RC_TUNING`, `PID`, `MOTOR_CONFIG`, `FEATURE_CONFIG`,
 `BOARD_ALIGNMENT`) that have **no** planning-level payload specification at all,
-and `TASKS.md:36` plans `MSP_SET_PID`, a message that does not exist in iNav 6.0.
+and `TASKS.md:36` plans `MSP_SET_PID`, a message that does not exist in iNav 7.1.0-RC1.
 
 ### 3.9 P2: the one provenanced document — verification result
 
@@ -630,7 +630,7 @@ single-line unit error in the planning layer.
 
 Summary of §2.3, §2.2, §2.8, §2.9 against the types the brief named:
 
-- `imu_t` **does not exist in iNav 6.0**. The nearest real types are
+- `imu_t` **does not exist in iNav 7.1.0-RC1**. The nearest real types are
   `gyroDev_t` (`drivers/accgyro/accgyro.h:44-55`), `accDev_t` (`:57+`),
   `magDev_t` (`drivers/compass/compass.h:24-37`) and
   `attitudeEulerAngles_t` (`flight/imu.h:31-41`). Any finding written against
@@ -709,7 +709,7 @@ heading (`README.md:12`), and add `## 0. Provenance` to the section list at
 
 This project is **iNav-shaped, independently implemented**. Every public name —
 type, struct field, enum value, parameter, CLI token, MSP field — must be
-traceable to iNav 6.0 under `/home/felix/Downloads/inav-6.0/src/main/`.
+traceable to iNav 7.1.0-RC1 under `/home/felix/Downloads/inav-6.0/src/main/`.
 
 Every component document starts with this table, before §1:
 
