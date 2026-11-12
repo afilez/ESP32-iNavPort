@@ -27,11 +27,31 @@ module base_plate() {
 module wall_solid(x0, x1, y_ent, y_stop, top) {
     embed  = 1.0;
     stop_t = 1.5;
-    // 0.02 setback from the entry face: the GY87 wall entry sits exactly on the
-    // base plate edge, and a coplanar pair leaves a zero-thickness face.
     entry  = 0.02;
-    translate([x0, y_ent + entry, -embed])
-        cube([x1 - x0, y_stop - y_ent + stop_t - entry, top + embed]);
+    c      = 0.50;   // top edge chamfer, 45 degrees
+    sx = x1 - x0;
+    sy = y_stop - y_ent + stop_t + entry_lip - entry;
+    sz = top + embed;
+    translate([x0, y_ent - entry_lip + entry, -embed])
+        hull() {
+            cube([sx, sy, sz - c]);
+            translate([c, c, sz - c]) cube([sx - 2 * c, sy - 2 * c, c]);
+        }
+}
+
+// Detent on the groove back face: 45 degree ramp on the insertion side, 90
+// degree face at the entry plane so the board cannot slide back out.
+module detent(x_back, x_inner, y_ent, z_lo, z_hi) {
+    x_tip = x_inner + sign(x_back - x_inner) * detent_tip_dep;
+    L = abs(x_tip - x_back);
+    translate([0, 0, z_lo])
+        linear_extrude(height = z_hi - z_lo)
+            // Symmetric 45 degree bump: easy to enter, easy to withdraw.
+            polygon([
+                [x_back, y_ent - 2 * L],
+                [x_tip,  y_ent - L],
+                [x_back, y_ent]
+            ]);
 }
 
 // Triangular groove prism, extruded along -Y from y_stop to y_ent.
@@ -41,15 +61,15 @@ module wall_solid(x0, x1, y_ent, y_stop, top) {
 // vertical back. The flat top is a horizontal ceiling, which the user accepted
 // in exchange for a larger bearing surface.
 module groove_prism(x_apex, x_inner, zc, depth, y_ent, y_stop) {
-    z_top = zc + pcb_t / 2;
+    // V groove: both faces 45 degrees, apex at the groove back. No horizontal
+    // surface anywhere inside the groove, so it prints without support.
     translate([0, y_stop, 0])
         rotate([90, 0, 0])
             linear_extrude(height = y_stop - y_ent)
                 polygon([
-                    [x_inner, z_top],
-                    [x_inner, z_top - h_open],
-                    [x_apex,  z_top - h_apex],
-                    [x_apex,  z_top]
+                    [x_apex,  zc],
+                    [x_inner, zc - depth],
+                    [x_inner, zc + depth]
                 ]);
 }
 
@@ -61,18 +81,23 @@ module wall(board_w, y_ent, y_stop, zc, top, t = 2.40, flip = false) {
     xr_out = xr_in + t;
 
     module raw() {
-        difference() {
-            union() {
-                wall_solid(xl_out, xl_in, y_ent, y_stop, top);
-                wall_solid(xr_in, xr_out, y_ent, y_stop, top);
-            }
+        union() {
+            difference() {
+                union() {
+                    wall_solid(xl_out, xl_in, y_ent, y_stop, top);
+                    wall_solid(xr_in, xr_out, y_ent, y_stop, top);
+                }
             // eps: the groove must overlap the inner face and the entry face,
             // otherwise CGAL keeps a zero-thickness coplanar face in the result.
             eps = 0.02;
-            groove_prism(xl_in - groove_depth, xl_in + eps, zc,
-                         groove_depth + eps, y_ent - eps, y_stop);
-            groove_prism(xr_in + groove_depth, xr_in - eps, zc,
-                         groove_depth + eps, y_ent - eps, y_stop);
+                groove_prism(xl_in - groove_depth, xl_in + eps, zc,
+                             groove_depth + eps, y_ent - entry_lip, y_stop);
+                groove_prism(xr_in + groove_depth, xr_in - eps, zc,
+                             groove_depth + eps, y_ent - entry_lip, y_stop);
+            }
+            // Detents must be added after the groove cut.
+            detent(xl_in - groove_depth, xl_in, y_ent, zc - groove_depth, zc + groove_depth);
+            detent(xr_in + groove_depth, xr_in, y_ent, zc - groove_depth, zc + groove_depth);
         }
     }
 
