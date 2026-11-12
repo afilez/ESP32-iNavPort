@@ -17,6 +17,19 @@
 
 #define UBX_MAX_PAYLOAD_SIZE 1032U
 
+/* MON-VER hardware versions, iNav gps_ublox.h:65-71. */
+#define UBX_HW_VERSION_UNKNOWN 0U
+#define UBX_HW_VERSION_UBLOX5  500U
+#define UBX_HW_VERSION_UBLOX6  600U
+#define UBX_HW_VERSION_UBLOX7  700U
+#define UBX_HW_VERSION_UBLOX8  800U
+#define UBX_HW_VERSION_UBLOX9  900U
+#define UBX_HW_VERSION_UBLOX10 1000U
+
+#define UBX_CAP_GALILEO 0x01U
+#define UBX_CAP_BEIDOU  0x02U
+#define UBX_CAP_GLONASS 0x04U
+
 /* Return the parser to the hunt state; does not clear statistics. */
 void ubxParseReset(void);
 
@@ -39,3 +52,9 @@ bool ubxParseTakeAck(uint8_t *cls, uint8_t *id, bool *isNak);
 const uint8_t *ubxParseLastPayload(uint16_t *len);
 uint8_t ubxParseLastClass(void);
 uint8_t ubxParseLastId(void);
+
+/* MON-VER results, consumed by the configuration state machine (T10). */
+uint16_t ubxParseHwVersion(void);
+uint8_t ubxParseCapabilityMask(void);
+uint8_t ubxParseProtocolMajor(void);
+uint8_t ubxParseProtocolMinor(void);
