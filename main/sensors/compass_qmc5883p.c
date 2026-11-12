@@ -1,6 +1,5 @@
 #include "compass_qmc5883p.h"
 
-#include "fixed.h"
 #include "hal_i2c.h"
 #include "platform.h"
 
@@ -15,8 +14,7 @@
  * ODR = 100 Hz (bits 3:2 = 2), MODE = normal (bits 1:0 = 1). */
 #define QMC5883P_CTRL1_VALUE 0x99U
 /* CTRL2: RNG = 2 G (bits 3:2 = 3), SET/RESET on (bits 1:0 = 0).  The 2 G
- * range keeps one gauss inside the q15 exponent, like the QMC5883L driver's
- * 24000 LSB/G, and resolves the earth field four times finer than 8 G. */
+ * range resolves the earth field finer than the QMC5883L 8 G path. */
 #define QMC5883P_CTRL2_VALUE 0x0CU
 #define QMC5883P_CTRL2_SOFT_RST 0x80U
 
@@ -24,8 +22,6 @@
  * 0x06 (Define the sign for X Y and Z axis)" before the control registers. */
 #define QMC5883P_AXIS_SIGN_VALUE 0x06U
 
-/* Datasheet table 2: 15000 LSB/G at +-2 G. */
-#define QMC5883P_LSB_PER_GAUSS 15000
 #define QMC5883P_RESET_SETTLE_MS 50U /* datasheet 5.3: POR + soft reset */
 
 bool qmc5883pMagDetect(magDev_t *mag)
@@ -48,6 +44,8 @@ bool qmc5883pMagDetect(magDev_t *mag)
     mag->dev.sampleRateHz = 100U;
     mag->initFn = qmc5883pMagInit;
     mag->readFn = qmc5883pMagRead;
+    mag->rawReadFn = qmc5883pMagRead;
+    magDevApplyMetadata(mag);
     mag->dev.healthy = false;
     return true;
 }
@@ -103,15 +101,12 @@ bool qmc5883pMagInit(magDev_t *mag)
     return true;
 }
 
-bool qmc5883pMagRead(magDev_t *mag, int16_t *mx, int16_t *my, int16_t *mz)
+bool qmc5883pMagRead(magDev_t *mag, int16_t raw[3])
 {
     uint8_t status = 0U;
     uint8_t buf[6];
-    int16_t x;
-    int16_t y;
-    int16_t z;
 
-    if (mag == NULL || mx == NULL || my == NULL || mz == NULL) {
+    if (mag == NULL || raw == NULL) {
         return false;
     }
     if (!halI2cRead(mag->dev.busDev.address, QMC5883P_REG_STATUS, &status, 1U)) {
@@ -127,12 +122,8 @@ bool qmc5883pMagRead(magDev_t *mag, int16_t *mx, int16_t *my, int16_t *mz)
         return false;
     }
 
-    x = (int16_t)((buf[1] << 8) | buf[0]);
-    y = (int16_t)((buf[3] << 8) | buf[2]);
-    z = (int16_t)((buf[5] << 8) | buf[4]);
-
-    *mx = q15FromRat(x, QMC5883P_LSB_PER_GAUSS);
-    *my = q15FromRat(y, QMC5883P_LSB_PER_GAUSS);
-    *mz = q15FromRat(z, QMC5883P_LSB_PER_GAUSS);
+    raw[0] = (int16_t)((buf[1] << 8) | buf[0]);
+    raw[1] = (int16_t)((buf[3] << 8) | buf[2]);
+    raw[2] = (int16_t)((buf[5] << 8) | buf[4]);
     return true;
 }

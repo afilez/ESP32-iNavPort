@@ -32,10 +32,40 @@
  * The multi-RX failsafe-window parameters (failsafe_channel, failsafe_min,
  * failsafe_max, failsafe_min_rx2, failsafe_max_rx2) are appended to the
  * parameter payload at the table tail.  They persist through that payload, so
- * the 3-field rx2 block keeps its width and STORAGE_VERSION stays 27; an older
- * blob simply leaves the five appended values at their defaults. */
+ * the 3-field rx2 block keeps its width and that append did not bump
+ * STORAGE_VERSION (it stayed 27); an older blob simply leaves the five
+ * appended values at their defaults. */
 
-/* Version 26 removes the twelve invented pid_<axis>_<term> rows from the
+/* Version 31 replaces the invented q15 MAG rows with the iNav raw
+ * magzero_ and maggain_ rows at the parameter-payload tail.  A v30-or-
+ * older blob's MAG values are invalidated because their meaning changed (q15
+ * gauss/scale versus raw chip counts); only mag_declination, align_board_*,
+ * align_mag* and every non-MAG parameter survive.  The removed six MAG rows
+ * sit immediately before serial_port_0_function, so a v29/v30 stored row maps
+ * to itself before the run, to no parameter inside it, and to index-6 after
+ * it.  The new tail rows take their compiled defaults (zero 0, gain 1024).
+ *
+ * Version 30 appends mag_declination at the parameter-payload tail.  A v29
+ * payload is otherwise identical, so every stored row maps to the same index
+ * and the new tail parameter takes its compiled default 0.
+ *
+ * Version 29 removes the two invented mag_axis_perm and mag_axis_sign rows
+ * from the parameter payload.  A v28 payload carries that pair immediately
+ * after the q15 MAG block; a v27 or v26 payload additionally carries the two
+ * removed imu_axis rows after led_brightness; a v25-or-older payload also
+ * carries the twelve removed pid_* rows between the mag block and the serial
+ * block.  Every surviving name keeps its relative order, so an old index maps
+ * to itself before a removed run, to no parameter inside it, and to the shrunk
+ * index after it.  The old mount values are intentionally dropped: iNav's
+ * align_mag/align_mag_roll/pitch/yaw and board alignment are the only rotation
+ * layers and there is no replacement parameter.
+ *
+ * Version 28 removes the two invented imu_axis_perm and imu_axis_sign rows
+ * from the parameter payload.  A v27 or v26 payload carries the pair at its
+ * old table position immediately after led_brightness.  Every surviving name
+ * keeps its relative order.
+ *
+ * Version 26 removes the twelve invented pid_<axis>_<term> rows from the
  * parameter payload and appends the iNav mc_ and fw_ rows.  Older parameter
  * payloads keep every surviving name: an index before the removed run maps to
  * itself and an index after it maps to index-12.  The PG 14 block changed
@@ -71,7 +101,11 @@
  * reader: PG 12 accepts its 60-byte record and only the new bytes take factory
  * defaults.  Versions older than 19 carry no block region and are discarded
  * wholesale, exactly as before. */
-#define STORAGE_VERSION              27u
+#define STORAGE_VERSION              31u
+#define STORAGE_VERSION_V30          30u
+#define STORAGE_VERSION_V29          29u
+#define STORAGE_VERSION_V28          28u
+#define STORAGE_VERSION_V27          27u
 #define STORAGE_VERSION_V26          26u
 #define STORAGE_VERSION_V25          25u
 #define STORAGE_VERSION_V24          24u

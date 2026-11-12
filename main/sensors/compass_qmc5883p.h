@@ -20,4 +20,4 @@
 
 bool qmc5883pMagDetect(magDev_t *mag);
 bool qmc5883pMagInit(magDev_t *mag);
-bool qmc5883pMagRead(magDev_t *mag, int16_t *mx, int16_t *my, int16_t *mz);
+bool qmc5883pMagRead(magDev_t *mag, int16_t raw[3]);

@@ -14,6 +14,7 @@
 #include "driver_registry.h"
 #include "fc/hil.h"
 #include "fc_log.h"
+#include "fixed.h"
 #include "hal_i2c.h"
 #include "mocks/fake_clock.h"
 #include "param.h"
@@ -68,8 +69,6 @@ static int s_speedLen;
 static uint8_t s_failReg;
 static int s_failRegCount;
 
-static int32_t s_paramPerm;
-static int32_t s_paramSign;
 static int32_t s_paramAccHardware = 1;
 static int32_t s_paramBaroHardware = 1;
 static int32_t s_paramMagHardware = 1;
@@ -77,26 +76,23 @@ static int32_t s_paramPitotHardware = 6;
 static int32_t s_paramRangeHardware = 0;
 static int32_t s_paramOpflowHardware = 0;
 static int32_t s_paramI2cSpeed = 0;
+static int32_t s_paramMagZero[3] = { 0, 0, 0 };
+static int32_t s_paramMagGain[3] = { 1024, 1024, 1024 };
+static int32_t s_paramAlignMag = 0;
+static int32_t s_paramAlignMagRoll = 0;
+static int32_t s_paramAlignMagPitch = 0;
+static int32_t s_paramAlignMagYaw = 0;
+static int32_t s_paramAlignBoardRoll = 0;
+static int32_t s_paramAlignBoardPitch = 0;
+static int32_t s_paramAlignBoardYaw = 0;
+static uint32_t s_paramChangeCount;
 static bool s_paramPresent = true;
-static int s_paramLogCount;
 static int s_hardwareLogCount;
 
 bool paramGet(const char *name, int32_t *out)
 {
     if (!s_paramPresent) {
         return false;
-    }
-    if (strcmp(name, "imu_axis_perm") == 0) {
-        if (out != NULL) {
-            *out = s_paramPerm;
-        }
-        return true;
-    }
-    if (strcmp(name, "imu_axis_sign") == 0) {
-        if (out != NULL) {
-            *out = s_paramSign;
-        }
-        return true;
     }
     if (strcmp(name, "acc_hardware") == 0) {
         if (out != NULL) {
@@ -140,11 +136,110 @@ bool paramGet(const char *name, int32_t *out)
         }
         return true;
     }
+    if (strcmp(name, "magzero_x") == 0 ||
+        strcmp(name, "magzero_y") == 0 ||
+        strcmp(name, "magzero_z") == 0) {
+        if (out != NULL) {
+            *out = s_paramMagZero[name[8] - 'x'];
+        }
+        return true;
+    }
+    if (strcmp(name, "maggain_x") == 0 ||
+        strcmp(name, "maggain_y") == 0 ||
+        strcmp(name, "maggain_z") == 0) {
+        if (out != NULL) {
+            *out = s_paramMagGain[name[8] - 'x'];
+        }
+        return true;
+    }
+    if (strcmp(name, "align_mag") == 0) {
+        if (out != NULL) {
+            *out = s_paramAlignMag;
+        }
+        return true;
+    }
+    if (strcmp(name, "align_mag_roll") == 0) {
+        if (out != NULL) {
+            *out = s_paramAlignMagRoll;
+        }
+        return true;
+    }
+    if (strcmp(name, "align_mag_pitch") == 0) {
+        if (out != NULL) {
+            *out = s_paramAlignMagPitch;
+        }
+        return true;
+    }
+    if (strcmp(name, "align_mag_yaw") == 0) {
+        if (out != NULL) {
+            *out = s_paramAlignMagYaw;
+        }
+        return true;
+    }
+    if (strcmp(name, "align_board_roll") == 0) {
+        if (out != NULL) {
+            *out = s_paramAlignBoardRoll;
+        }
+        return true;
+    }
+    if (strcmp(name, "align_board_pitch") == 0) {
+        if (out != NULL) {
+            *out = s_paramAlignBoardPitch;
+        }
+        return true;
+    }
+    if (strcmp(name, "align_board_yaw") == 0) {
+        if (out != NULL) {
+            *out = s_paramAlignBoardYaw;
+        }
+        return true;
+    }
     return false;
+}
+
+static bool setMockParam(int32_t *target, int32_t in, int32_t *applied)
+{
+    *target = in;
+    if (applied != NULL) {
+        *applied = in;
+    }
+    ++s_paramChangeCount;
+    return true;
 }
 
 bool paramSet(const char *name, int32_t in, int32_t *applied)
 {
+    if (strcmp(name, "magzero_x") == 0 ||
+        strcmp(name, "magzero_y") == 0 ||
+        strcmp(name, "magzero_z") == 0) {
+        return setMockParam(&s_paramMagZero[name[8] - 'x'], in, applied);
+    }
+    if (strcmp(name, "maggain_x") == 0 ||
+        strcmp(name, "maggain_y") == 0 ||
+        strcmp(name, "maggain_z") == 0) {
+        return setMockParam(&s_paramMagGain[name[8] - 'x'], in, applied);
+    }
+    if (strcmp(name, "align_mag") == 0) {
+        return setMockParam(&s_paramAlignMag, in, applied);
+    }
+    if (strcmp(name, "align_mag_roll") == 0) {
+        return setMockParam(&s_paramAlignMagRoll, in, applied);
+    }
+    if (strcmp(name, "align_mag_pitch") == 0) {
+        return setMockParam(&s_paramAlignMagPitch, in, applied);
+    }
+    if (strcmp(name, "align_mag_yaw") == 0) {
+        return setMockParam(&s_paramAlignMagYaw, in, applied);
+    }
+    if (strcmp(name, "align_board_roll") == 0) {
+        return setMockParam(&s_paramAlignBoardRoll, in, applied);
+    }
+    if (strcmp(name, "align_board_pitch") == 0) {
+        return setMockParam(&s_paramAlignBoardPitch, in, applied);
+    }
+    if (strcmp(name, "align_board_yaw") == 0) {
+        return setMockParam(&s_paramAlignBoardYaw, in, applied);
+    }
     (void)name;
     if (applied != NULL) {
         *applied = in;
@@ -154,14 +249,11 @@ bool paramSet(const char *name, int32_t in, int32_t *applied)
 
 uint32_t paramChangeCount(void)
 {
-    return 0U;
+    return s_paramChangeCount;
 }
 
 void fcLogPrintf(const char *fmt, ...)
 {
-    if (fmt != NULL && strstr(fmt, "IMU mount") != NULL) {
-        s_paramLogCount++;
-    }
     if (fmt != NULL && strstr(fmt, "unsupported") != NULL) {
         s_hardwareLogCount++;
     }
@@ -284,8 +376,6 @@ void setUp(void)
     mockReset();
     sensorBusTestReset();
     fakeClockReset(1000U);
-    s_paramPerm = 0;
-    s_paramSign = 0;
     s_paramAccHardware = 1;
     s_paramBaroHardware = 1;
     s_paramMagHardware = 1;
@@ -293,8 +383,19 @@ void setUp(void)
     s_paramRangeHardware = 0;
     s_paramOpflowHardware = 0;
     s_paramI2cSpeed = 0;
+    for (int axis = 0; axis < 3; ++axis) {
+        s_paramMagZero[axis] = 0;
+        s_paramMagGain[axis] = 1024;
+    }
+    s_paramAlignMag = 0;
+    s_paramAlignMagRoll = 0;
+    s_paramAlignMagPitch = 0;
+    s_paramAlignMagYaw = 0;
+    s_paramAlignBoardRoll = 0;
+    s_paramAlignBoardPitch = 0;
+    s_paramAlignBoardYaw = 0;
+    s_paramChangeCount = 0U;
     s_paramPresent = true;
-    s_paramLogCount = 0;
     s_hardwareLogCount = 0;
 }
 
@@ -368,6 +469,16 @@ static void addQmc(void)
     s_regs[0x0D][0x03] = 0x00;
     s_regs[0x0D][0x04] = 0x00;
     s_regs[0x0D][0x05] = 0x00;
+}
+
+static void setQmcRaw(int16_t x, int16_t y, int16_t z)
+{
+    s_regs[0x0D][0x00] = (uint8_t)((uint16_t)x & 0xFF);
+    s_regs[0x0D][0x01] = (uint8_t)((uint16_t)x >> 8);
+    s_regs[0x0D][0x02] = (uint8_t)((uint16_t)y & 0xFF);
+    s_regs[0x0D][0x03] = (uint8_t)((uint16_t)y >> 8);
+    s_regs[0x0D][0x04] = (uint8_t)((uint16_t)z & 0xFF);
+    s_regs[0x0D][0x05] = (uint8_t)((uint16_t)z >> 8);
 }
 
 static void advanceUs(uint32_t deltaUs)
@@ -541,11 +652,11 @@ static void test_all_devices_absent(void)
     TEST_ASSERT_EQUAL_INT16(11, imu.ax);
     TEST_ASSERT_FALSE(sensorBusGetBaro(&baro));
     TEST_ASSERT_EQUAL_INT32(14, baro.pressurePa);
-    TEST_ASSERT_FALSE(sensorBusGetMag(&mag));
+    TEST_ASSERT_FALSE(sensorBusGetMagPhysical(&mag));
     TEST_ASSERT_EQUAL_INT16(15, mag.mx);
     TEST_ASSERT_FALSE(sensorBusGetImu(NULL));
     TEST_ASSERT_FALSE(sensorBusGetBaro(NULL));
-    TEST_ASSERT_FALSE(sensorBusGetMag(NULL));
+    TEST_ASSERT_FALSE(sensorBusGetMagPhysical(NULL));
 }
 
 static void test_missing_device_does_not_block_others(void)
@@ -781,7 +892,7 @@ static void test_mag_failure_keeps_driver_and_reports_errors(void)
     TEST_ASSERT_EQUAL_UINT32(1, sensorBusHealth()->magSamples);
 
     magSample_t first;
-    TEST_ASSERT_TRUE(sensorBusGetMag(&first));
+    TEST_ASSERT_TRUE(sensorBusGetMagPhysical(&first));
 
     s_timeout[0x0D] = true;
     advanceUs(20000);
@@ -791,7 +902,7 @@ static void test_mag_failure_keeps_driver_and_reports_errors(void)
     TEST_ASSERT_TRUE(health->magPresent);
     TEST_ASSERT_EQUAL_UINT32(1, health->magErrors);
     magSample_t retained;
-    TEST_ASSERT_TRUE(sensorBusGetMag(&retained));
+    TEST_ASSERT_TRUE(sensorBusGetMagPhysical(&retained));
     TEST_ASSERT_EQUAL_INT16(first.mx, retained.mx);
     TEST_ASSERT_EQUAL_INT16(first.my, retained.my);
     TEST_ASSERT_EQUAL_INT16(first.mz, retained.mz);
@@ -800,7 +911,7 @@ static void test_mag_failure_keeps_driver_and_reports_errors(void)
     advanceUs(1100000);
     sensorBusProcess500Hz();
     magSample_t stale;
-    TEST_ASSERT_FALSE(sensorBusGetMag(&stale));
+    TEST_ASSERT_FALSE(sensorBusGetMagPhysical(&stale));
 }
 
 static void test_qmc5883p_drdy_miss_keeps_sample_and_recovers(void)
@@ -813,7 +924,7 @@ static void test_qmc5883p_drdy_miss_keeps_sample_and_recovers(void)
     TEST_ASSERT_EQUAL_UINT32(1, sensorBusHealth()->magSamples);
 
     magSample_t first;
-    TEST_ASSERT_TRUE(sensorBusGetMag(&first));
+    TEST_ASSERT_TRUE(sensorBusGetMagPhysical(&first));
     TEST_ASSERT_INT16_WITHIN(2, 16384, first.mx);
 
     s_regs[0x2C][0x09] = 0x00;
@@ -824,7 +935,7 @@ static void test_qmc5883p_drdy_miss_keeps_sample_and_recovers(void)
     TEST_ASSERT_TRUE(health->magPresent);
     TEST_ASSERT_EQUAL_UINT32(1, health->magErrors);
     magSample_t retained;
-    TEST_ASSERT_TRUE(sensorBusGetMag(&retained));
+    TEST_ASSERT_TRUE(sensorBusGetMagPhysical(&retained));
     TEST_ASSERT_EQUAL_INT16(first.mx, retained.mx);
     TEST_ASSERT_EQUAL_INT16(first.my, retained.my);
     TEST_ASSERT_EQUAL_INT16(first.mz, retained.mz);
@@ -834,7 +945,7 @@ static void test_qmc5883p_drdy_miss_keeps_sample_and_recovers(void)
     sensorBusProcess500Hz();
 
     magSample_t recovered;
-    TEST_ASSERT_TRUE(sensorBusGetMag(&recovered));
+    TEST_ASSERT_TRUE(sensorBusGetMagPhysical(&recovered));
     TEST_ASSERT_INT16_WITHIN(2, 32767, recovered.mx);
     TEST_ASSERT_INT16_WITHIN(2, -32768, recovered.my);
     TEST_ASSERT_INT16_WITHIN(2, 0, recovered.mz);
@@ -853,7 +964,7 @@ static void test_qmc5883p_init_failure_stays_absent(void)
     TEST_ASSERT_TRUE(sensorBusInit());
     TEST_ASSERT_FALSE(sensorBusHealth()->magPresent);
     sensorBusProcess500Hz();
-    TEST_ASSERT_FALSE(sensorBusGetMag(&mag));
+    TEST_ASSERT_FALSE(sensorBusGetMagPhysical(&mag));
 }
 
 static void test_no_double_init(void)
@@ -960,166 +1071,6 @@ static void test_imu_unknown_id_marks_absent(void)
     TEST_ASSERT_FALSE(status.present);
     TEST_ASSERT_EQUAL_INT(IMU_TYPE_UNKNOWN, status.imuType);
     TEST_ASSERT_EQUAL_STRING("unknown", status.imuName);
-}
-
-static const uint8_t k_expectedPerm[6][3] = {
-    { 0u, 1u, 2u },
-    { 0u, 2u, 1u },
-    { 1u, 0u, 2u },
-    { 1u, 2u, 0u },
-    { 2u, 0u, 1u },
-    { 2u, 1u, 0u },
-};
-
-static void initMountedSample(int32_t perm, int32_t sign,
-                              int16_t ax, int16_t ay, int16_t az,
-                              int16_t gx, int16_t gy, int16_t gz)
-{
-    s_paramPerm = perm;
-    s_paramSign = sign;
-    addMpu();
-    setMpuBurst(ax, ay, az, 0, gx, gy, gz);
-    TEST_ASSERT_TRUE(sensorBusInit());
-    sensorBusProcess500Hz();
-}
-
-static void test_imu_mount_identity_is_noop(void)
-{
-    imuSample_t out;
-
-    initMountedSample(0, 0, 111, 222, 333, 444, 555, 666);
-    TEST_ASSERT_TRUE(sensorBusGetImu(&out));
-    TEST_ASSERT_EQUAL_INT16(111, out.ax);
-    TEST_ASSERT_EQUAL_INT16(222, out.ay);
-    TEST_ASSERT_EQUAL_INT16(333, out.az);
-    TEST_ASSERT_EQUAL_INT16(444, out.gx);
-    TEST_ASSERT_EQUAL_INT16(555, out.gy);
-    TEST_ASSERT_EQUAL_INT16(666, out.gz);
-    TEST_ASSERT_EQUAL_UINT32(1150, out.timestampMs);
-}
-
-static void test_imu_mount_axis_permutations(void)
-{
-    const int16_t accel[3] = { 111, 222, 333 };
-    const int16_t gyro[3] = { 444, 555, 666 };
-
-    for (int perm = 0; perm < 6; ++perm) {
-        imuSample_t out;
-
-        mockReset();
-        sensorBusTestReset();
-        fakeClockReset(1000U);
-        initMountedSample(perm, 0, accel[0], accel[1], accel[2],
-                          gyro[0], gyro[1], gyro[2]);
-        TEST_ASSERT_TRUE(sensorBusGetImu(&out));
-
-        TEST_ASSERT_EQUAL_INT16(accel[k_expectedPerm[perm][0]], out.ax);
-        TEST_ASSERT_EQUAL_INT16(accel[k_expectedPerm[perm][1]], out.ay);
-        TEST_ASSERT_EQUAL_INT16(accel[k_expectedPerm[perm][2]], out.az);
-        TEST_ASSERT_EQUAL_INT16(gyro[k_expectedPerm[perm][0]], out.gx);
-        TEST_ASSERT_EQUAL_INT16(gyro[k_expectedPerm[perm][1]], out.gy);
-        TEST_ASSERT_EQUAL_INT16(gyro[k_expectedPerm[perm][2]], out.gz);
-        TEST_ASSERT_EQUAL_UINT32(1150, out.timestampMs);
-    }
-}
-
-static void test_imu_mount_sign_bits(void)
-{
-    const int16_t accel[3] = { 111, 222, 333 };
-    const int16_t gyro[3] = { 444, 555, 666 };
-
-    for (int32_t sign = 0; sign <= 7; ++sign) {
-        imuSample_t out;
-
-        mockReset();
-        sensorBusTestReset();
-        fakeClockReset(1000U);
-        initMountedSample(0, sign, accel[0], accel[1], accel[2],
-                          gyro[0], gyro[1], gyro[2]);
-        TEST_ASSERT_TRUE(sensorBusGetImu(&out));
-
-        TEST_ASSERT_EQUAL_INT16((sign & 0x01) ? -accel[0] : accel[0], out.ax);
-        TEST_ASSERT_EQUAL_INT16((sign & 0x02) ? -accel[1] : accel[1], out.ay);
-        TEST_ASSERT_EQUAL_INT16((sign & 0x04) ? -accel[2] : accel[2], out.az);
-        TEST_ASSERT_EQUAL_INT16((sign & 0x01) ? -gyro[0] : gyro[0], out.gx);
-        TEST_ASSERT_EQUAL_INT16((sign & 0x02) ? -gyro[1] : gyro[1], out.gy);
-        TEST_ASSERT_EQUAL_INT16((sign & 0x04) ? -gyro[2] : gyro[2], out.gz);
-    }
-}
-
-static void test_imu_mount_sign_saturates_int16_min(void)
-{
-    imuSample_t out;
-
-    initMountedSample(0, 7, INT16_MIN, INT16_MIN, INT16_MIN,
-                      INT16_MIN, INT16_MIN, INT16_MIN);
-    TEST_ASSERT_TRUE(sensorBusGetImu(&out));
-    TEST_ASSERT_EQUAL_INT16(INT16_MAX, out.ax);
-    TEST_ASSERT_EQUAL_INT16(INT16_MAX, out.ay);
-    TEST_ASSERT_EQUAL_INT16(INT16_MAX, out.az);
-    TEST_ASSERT_EQUAL_INT16(INT16_MAX, out.gx);
-    TEST_ASSERT_EQUAL_INT16(INT16_MAX, out.gy);
-    TEST_ASSERT_EQUAL_INT16(INT16_MAX, out.gz);
-}
-
-static void test_imu_mount_permutation_with_sign(void)
-{
-    imuSample_t out;
-
-    initMountedSample(1, 4, 111, -222, 333, 444, -555, 666);
-    TEST_ASSERT_TRUE(sensorBusGetImu(&out));
-    TEST_ASSERT_EQUAL_INT16(111, out.ax);
-    TEST_ASSERT_EQUAL_INT16(333, out.ay);
-    TEST_ASSERT_EQUAL_INT16(222, out.az);
-    TEST_ASSERT_EQUAL_INT16(444, out.gx);
-    TEST_ASSERT_EQUAL_INT16(666, out.gy);
-    TEST_ASSERT_EQUAL_INT16(555, out.gz);
-}
-
-static void test_imu_mount_invalid_perm_falls_back_to_identity(void)
-{
-    imuSample_t out;
-
-    initMountedSample(6, 0, 111, 222, 333, 444, 555, 666);
-    TEST_ASSERT_TRUE(sensorBusGetImu(&out));
-    TEST_ASSERT_EQUAL_INT16(111, out.ax);
-    TEST_ASSERT_EQUAL_INT16(222, out.ay);
-    TEST_ASSERT_EQUAL_INT16(333, out.az);
-    TEST_ASSERT_EQUAL_INT16(444, out.gx);
-    TEST_ASSERT_EQUAL_INT16(555, out.gy);
-    TEST_ASSERT_EQUAL_INT16(666, out.gz);
-    TEST_ASSERT_EQUAL_INT(1, s_paramLogCount);
-}
-
-static void test_imu_mount_invalid_sign_falls_back_to_identity(void)
-{
-    imuSample_t out;
-
-    initMountedSample(0, 8, 111, 222, 333, 444, 555, 666);
-    TEST_ASSERT_TRUE(sensorBusGetImu(&out));
-    TEST_ASSERT_EQUAL_INT16(111, out.ax);
-    TEST_ASSERT_EQUAL_INT16(222, out.ay);
-    TEST_ASSERT_EQUAL_INT16(333, out.az);
-    TEST_ASSERT_EQUAL_INT16(444, out.gx);
-    TEST_ASSERT_EQUAL_INT16(555, out.gy);
-    TEST_ASSERT_EQUAL_INT16(666, out.gz);
-    TEST_ASSERT_EQUAL_INT(1, s_paramLogCount);
-}
-
-static void test_imu_mount_missing_params_use_identity(void)
-{
-    imuSample_t out;
-
-    s_paramPresent = false;
-    addMpu();
-    setMpuBurst(111, 222, 333, 0, 444, 555, 666);
-    TEST_ASSERT_TRUE(sensorBusInit());
-    sensorBusProcess500Hz();
-    TEST_ASSERT_TRUE(sensorBusGetImu(&out));
-    TEST_ASSERT_EQUAL_INT16(111, out.ax);
-    TEST_ASSERT_EQUAL_INT16(222, out.ay);
-    TEST_ASSERT_EQUAL_INT16(333, out.az);
-    TEST_ASSERT_EQUAL_INT(0, s_paramLogCount);
 }
 
 static void test_mpu9250_detected_and_initialised(void)
@@ -1245,7 +1196,7 @@ static void test_ak8963_fuse_rom_asa_and_st2_order(void)
     TEST_ASSERT_EQUAL_INT(data + 1, armAfter);
 
     /* ASA 0xB0 -> gain 304; raw (100, -200, 300) with X/Z negated. */
-    TEST_ASSERT_TRUE(sensorBusGetMag(&mag));
+    TEST_ASSERT_TRUE(sensorBusGetMagPhysical(&mag));
     TEST_ASSERT_EQUAL_INT16(-5797, mag.mx);
     TEST_ASSERT_EQUAL_INT16(-11643, mag.my);
     TEST_ASSERT_EQUAL_INT16(-17489, mag.mz);
@@ -1818,6 +1769,105 @@ static void test_i2c_speed_maps_index_to_hal(void)
     }
 }
 
+static void test_t2_raw_counts_not_clipped_and_physical_q15(void)
+{
+    magRawSample_t raw;
+    magSample_t phys;
+
+    addMpu();
+    addQmc();
+    setQmcRaw(24000, -24000, 12000);
+
+    TEST_ASSERT_TRUE(sensorBusInit());
+    sensorBusProcess500Hz();
+
+    TEST_ASSERT_TRUE(sensorBusGetMagRaw(&raw));
+    TEST_ASSERT_EQUAL_INT16(24000, raw.mx);
+    TEST_ASSERT_EQUAL_INT16(-24000, raw.my);
+    TEST_ASSERT_EQUAL_INT16(12000, raw.mz);
+
+    TEST_ASSERT_TRUE(sensorBusGetMagPhysical(&phys));
+    TEST_ASSERT_EQUAL_INT16(q15FromRat(24000, 3000), phys.mx);
+    TEST_ASSERT_EQUAL_INT16(q15FromRat(-24000, 3000), phys.my);
+    TEST_ASSERT_EQUAL_INT16(q15FromRat(12000, 3000), phys.mz);
+
+    TEST_ASSERT_TRUE(paramSet("magzero_x", 24000, NULL));
+    sensorBusProcess500Hz();
+    TEST_ASSERT_TRUE(sensorBusGetMagPhysical(&phys));
+    TEST_ASSERT_EQUAL_INT16(0, phys.mx);
+}
+
+static void test_t5_physical_and_normalized_formulas_and_mount(void)
+{
+    magSample_t physBefore;
+    magSample_t physAfter;
+    magNormalizedSample_t normBefore;
+    magNormalizedSample_t normAfter;
+
+    addMpu();
+    addQmc();
+    setQmcRaw(6000, 3000, 0);
+    TEST_ASSERT_TRUE(paramSet("magzero_x", 1000, NULL));
+    TEST_ASSERT_TRUE(paramSet("magzero_y", 500, NULL));
+
+    TEST_ASSERT_TRUE(sensorBusInit());
+    sensorBusProcess500Hz();
+
+    TEST_ASSERT_TRUE(sensorBusGetMagPhysical(&physBefore));
+    TEST_ASSERT_TRUE(sensorBusGetMagNormalized(&normBefore));
+    TEST_ASSERT_EQUAL_INT16(q15FromRat(5000, 3000), physBefore.mx);
+    TEST_ASSERT_EQUAL_INT16(q15FromRat(2500, 3000), physBefore.my);
+    TEST_ASSERT_EQUAL_INT16(0, physBefore.mz);
+    TEST_ASSERT_EQUAL_INT32(5000, normBefore.x);
+    TEST_ASSERT_EQUAL_INT32(2500, normBefore.y);
+    TEST_ASSERT_EQUAL_INT32(0, normBefore.z);
+
+    /* maggain_y 2048 halves only the normalized y view. */
+    TEST_ASSERT_TRUE(paramSet("maggain_y", 2048, NULL));
+    sensorBusProcess500Hz();
+    TEST_ASSERT_TRUE(sensorBusGetMagPhysical(&physAfter));
+    TEST_ASSERT_TRUE(sensorBusGetMagNormalized(&normAfter));
+    TEST_ASSERT_EQUAL_INT16(physBefore.mx, physAfter.mx);
+    TEST_ASSERT_EQUAL_INT16(physBefore.my, physAfter.my);
+    TEST_ASSERT_EQUAL_INT32(5000, normAfter.x);
+    TEST_ASSERT_EQUAL_INT32(1250, normAfter.y);
+
+    /* CW90 mount applies once to both views: x' = y, y' = -x. */
+    TEST_ASSERT_TRUE(paramSet("align_mag", 2, NULL));
+    sensorBusProcess500Hz();
+    TEST_ASSERT_TRUE(sensorBusGetMagPhysical(&physAfter));
+    TEST_ASSERT_TRUE(sensorBusGetMagNormalized(&normAfter));
+    TEST_ASSERT_EQUAL_INT16(q15FromRat(2500, 3000), physAfter.mx);
+    TEST_ASSERT_EQUAL_INT16((int16_t)-q15FromRat(5000, 3000), physAfter.my);
+    TEST_ASSERT_EQUAL_INT32(1250, normAfter.x);
+    TEST_ASSERT_EQUAL_INT32(-5000, normAfter.y);
+}
+
+static void test_t10_hil_normalized_bypasses_mount(void)
+{
+    magNormalizedSample_t in = { 0, 100, 0, 0 };
+    magNormalizedSample_t out;
+    magRawSample_t raw;
+    magSample_t phys;
+
+    TEST_ASSERT_TRUE(paramSet("align_mag", 2, NULL));
+    sensorBusTestReset();
+    hilInit();
+    TEST_ASSERT_TRUE(hilSetActive(true));
+    hilInjectMag(&in);
+
+    TEST_ASSERT_TRUE(sensorBusGetMagNormalized(&out));
+    TEST_ASSERT_EQUAL_INT32(0, out.x);
+    TEST_ASSERT_EQUAL_INT32(100, out.y);
+    TEST_ASSERT_EQUAL_INT32(0, out.z);
+    TEST_ASSERT_FALSE(sensorBusGetMagRaw(&raw));
+    TEST_ASSERT_FALSE(sensorBusGetMagPhysical(&phys));
+
+    fakeClockAdvanceMs(HIL_SAMPLE_TIMEOUT_MS + 1U);
+    TEST_ASSERT_FALSE(sensorBusGetMagNormalized(&out));
+    hilSetActive(false);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1841,14 +1891,6 @@ int main(void)
     RUN_TEST(test_imu_type_mpu6500_in_status);
     RUN_TEST(test_imu_type_icm20602_in_status);
     RUN_TEST(test_imu_unknown_id_marks_absent);
-    RUN_TEST(test_imu_mount_identity_is_noop);
-    RUN_TEST(test_imu_mount_axis_permutations);
-    RUN_TEST(test_imu_mount_sign_bits);
-    RUN_TEST(test_imu_mount_sign_saturates_int16_min);
-    RUN_TEST(test_imu_mount_permutation_with_sign);
-    RUN_TEST(test_imu_mount_invalid_perm_falls_back_to_identity);
-    RUN_TEST(test_imu_mount_invalid_sign_falls_back_to_identity);
-    RUN_TEST(test_imu_mount_missing_params_use_identity);
     RUN_TEST(test_mpu9250_detected_and_initialised);
     RUN_TEST(test_accgyro_known_ids_still_detected);
     RUN_TEST(test_ak8963_fuse_rom_asa_and_st2_order);
@@ -1877,5 +1919,8 @@ int main(void)
     RUN_TEST(test_forced_mag_hardware_selects_part);
     RUN_TEST(test_unsupported_hardware_reports_error);
     RUN_TEST(test_i2c_speed_maps_index_to_hal);
+    RUN_TEST(test_t2_raw_counts_not_clipped_and_physical_q15);
+    RUN_TEST(test_t5_physical_and_normalized_formulas_and_mount);
+    RUN_TEST(test_t10_hil_normalized_bypasses_mount);
     return UNITY_END();
 }

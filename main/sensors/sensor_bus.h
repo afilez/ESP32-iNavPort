@@ -4,10 +4,9 @@
  * Owns the sensor schedule and publishes the latest samples plus per-device
  * health counters. Units and signs follow docs/fc/02-coordinate-and-units.md.
  *
- * IMU samples are published in the body frame: the C1 imu_axis_perm and
- * imu_axis_sign mounting map is applied to accelerometer and gyro before the
- * sample is stored, so attitude, calibration and the MSP raw snapshot all see
- * the mounted sample rather than the chip axes.
+ * IMU samples are published as the chip/body sample straight from the driver
+ * (plus the existing calibration); the single rotation layer is the standard
+ * iNav board alignment align_board_roll/pitch/yaw in main/attitude/attitude.c.
  *
  * Contract: docs/fc/components/s4-sensor-bus.md section 3.
  */
@@ -164,12 +163,19 @@ bool sensorBusGetBaro(baroSample_t *out);
 /* iNav sensors(SENSOR_BARO) equivalent: true when a barometer was detected or
  * HIL has injected a baro sample in the current session. */
 bool sensorBusBaroDetected(void);
-bool sensorBusGetMag(magSample_t *out);
 
-/* Copy the raw chip-frame magnetometer sample, before calibration and before
- * any alignment.  The C3/C4 calibration state machine consumes this form;
- * sensorBusGetMag() is the calibrated and aligned airframe sample. */
-bool sensorBusGetMagRaw(magSample_t *out);
+/* Copy the raw chip-frame magnetometer counts, after the driver axis map/sign
+ * and before zero/gain or mount.  The C3/C4 calibration state machine consumes
+ * this form.  Returns false in HIL. */
+bool sensorBusGetMagRaw(magRawSample_t *out);
+
+/* Q15 gauss physical view: round((raw - zero) * 32768 / lsb), then the
+ * configured mount once.  Returns false in HIL. */
+bool sensorBusGetMagPhysical(magSample_t *out);
+
+/* iNav normalized body-frame view: (raw - zero) * 1024 / gain in int32, then
+ * the same mount once.  In HIL this returns the injected normalized sample. */
+bool sensorBusGetMagNormalized(magNormalizedSample_t *out);
 
 /* Persist align_mag and refresh the cached calibration step count.
  * Returns false for an out-of-range value or an uninitialised table. */

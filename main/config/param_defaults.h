@@ -12,7 +12,8 @@ typedef enum {
     PARAM_DEF_Q15,
     PARAM_DEF_U8,
     PARAM_DEF_U16,
-    PARAM_DEF_U32
+    PARAM_DEF_U32,
+    PARAM_DEF_I16
 } paramDefaultType_t;
 
 typedef struct {

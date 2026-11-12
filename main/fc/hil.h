@@ -10,7 +10,7 @@
  * Units are the ones the project already uses on the hardware paths:
  *   - IMU:  imuSample_t, raw sensor LSB in the body frame
  *   - baro: baroSample_t, pressure in Pa
- *   - mag:  magSample_t, raw chip-frame LSB
+ *   - mag:  magNormalizedSample_t, normalized body-frame (1024 unity)
  *   - RC:   microseconds, 1000..2000
  *   - vbat: deci-volts (iNav SIMULATOR_FULL_BATTERY is 126 = 12.6 V)
  *   - airspeed: cm/s, the unit the iNav HITL airspeed field carries
@@ -109,8 +109,11 @@ bool hilGetBaro(baroSample_t *out);
  * project's equivalent presence evidence for the same sensor gate. */
 bool hilHasBaro(void);
 
-void hilInjectMag(const magSample_t *sample);
-bool hilGetMag(magSample_t *out);
+/* MAG is injected as the iNav normalized body-frame vector
+ * ((raw-zero)*1024/gain), not raw chip counts; no calibration or mount is
+ * applied on this path. */
+void hilInjectMag(const magNormalizedSample_t *sample);
+bool hilGetMag(magNormalizedSample_t *out);
 
 void hilInjectVbat(uint8_t deciVolt);
 bool hilGetVbat(uint8_t *out);

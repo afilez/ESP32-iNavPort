@@ -2,6 +2,7 @@
 
 #include "config/param.h"
 #include "config/pg.h"
+#include "config/pg_registry.h"
 #include "control/mixer.h"
 #include "control/pid.h"
 #include "fc/controlrate_profile.h"
@@ -415,10 +416,31 @@ static void test_bad_block_resets_only_itself(void)
     TEST_ASSERT_EQUAL_INT32(12345, pidProfiles[0].bank_mc.pid[PID_ROLL].P);
 }
 
+static void test_pg_compass_raw_mag_run(void)
+{
+    static const char *const names[6] = {
+        "magzero_x", "magzero_y", "magzero_z",
+        "maggain_x", "maggain_y", "maggain_z",
+    };
+    const pgRegistryEntry_t *compass = pgRegistryFind(40);
+    uint16_t start = 0;
+    uint16_t end = 0;
+
+    TEST_ASSERT_NOT_NULL(compass);
+    TEST_ASSERT_EQUAL_STRING("compass", compass->name);
+    for (size_t i = 0; i < 6; ++i) {
+        TEST_ASSERT_EQUAL_PTR(compass, pgRegistryFindByParam(names[i]));
+    }
+    TEST_ASSERT_TRUE(pgRegistryParamRange(compass, &start, &end));
+    TEST_ASSERT_EQUAL_INT(6, (int)(end - start) + 1);
+    TEST_ASSERT_EQUAL_UINT16(12, pgRegistrySize(compass));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_factory_defaults);
+    RUN_TEST(test_pg_compass_raw_mag_run);
     RUN_TEST(test_blob_sizes);
     RUN_TEST(test_v19_blocks_round_trip);
     RUN_TEST(test_blob_round_trips);

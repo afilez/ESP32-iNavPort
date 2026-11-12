@@ -80,14 +80,20 @@ typedef struct accDev_s {
 struct magDev_s;
 typedef bool (*sensorMagDetectFuncPtr)(struct magDev_s *mag);
 typedef bool (*sensorMagInitFuncPtr)(struct magDev_s *mag);
-typedef bool (*sensorMagReadFuncPtr)(struct magDev_s *mag, int16_t *mx,
-                                     int16_t *my, int16_t *mz);
+/* Both readers return chip-native raw counts in register order; the common
+ * layer applies axis map/sign and the Q15 conversion. */
+typedef bool (*sensorMagReadFuncPtr)(struct magDev_s *mag, int16_t raw[3]);
+typedef bool (*sensorMagRawReadFuncPtr)(struct magDev_s *mag, int16_t raw[3]);
 
 typedef struct magDev_s {
     sensorDev_t dev;
     magType_t type;
+    int32_t lsbPerGauss;
+    int8_t axisMap[3];    /* source raw index for output x/y/z */
+    uint8_t axisSign[3];  /* 0 = positive, 1 = negated */
     sensorMagInitFuncPtr initFn;
     sensorMagReadFuncPtr readFn;
+    sensorMagRawReadFuncPtr rawReadFn;
 } magDev_t;
 
 struct baroDev_s;

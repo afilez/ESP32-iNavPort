@@ -18,6 +18,22 @@
 #define PARAM_PWM_DEFAULT_MAX_US 2000
 #endif
 
+/* Target-provided MAG install defaults.  The selected target header supplies
+ * these; the zero fallbacks keep host/test builds without a target compiling.
+ * No board-specific rotation is known, so the values stay at iNav's defaults. */
+#ifndef TARGET_MAG_ALIGN
+#define TARGET_MAG_ALIGN 0
+#endif
+#ifndef TARGET_MAG_ALIGN_ROLL
+#define TARGET_MAG_ALIGN_ROLL 0
+#endif
+#ifndef TARGET_MAG_ALIGN_PITCH
+#define TARGET_MAG_ALIGN_PITCH 0
+#endif
+#ifndef TARGET_MAG_ALIGN_YAW
+#define TARGET_MAG_ALIGN_YAW 0
+#endif
+
 #define MODE_CONDITION(n, boxValue, auxValue, startValue, endValue) \
     { "mode_activation_" #n "_box",   PARAM_DEF_U8, (boxValue),   0, 255, "-" }, \
     { "mode_activation_" #n "_aux",   PARAM_DEF_U8, (auxValue),   0, 11,  "-" }, \
@@ -31,16 +47,10 @@ const paramDefault_t g_paramDefaults[] = {
     { "att_yaw_ref",   PARAM_DEF_I32, 0,     -18000,    18000,     "cdeg" },
 #ifndef PARAM_DEFAULTS_NO_MIXER
     /*
-     * C4 magnetometer calibration and mounting, O5 rate PID gains and the
-     * mixer table.  The host console fixture defines PARAM_DEFAULTS_NO_MIXER
-     * and pins its expected "get" listing to the four attitude entries plus the
-     * serial-port block below, so every later module addition shares that
-     * guard.
-     *
-     * mag_axis_perm selects one of the six axis permutations (0..5); the
-     * default 0 is the identity permutation.  mag_axis_sign bit i negates
-     * body axis i; the default 4 negates Z so that the body frame is
-     * X forward, Y right, Z down.
+     * C4 magnetometer calibration, O5 rate PID gains and the mixer table.
+     * The host console fixture defines PARAM_DEFAULTS_NO_MIXER and pins its
+     * expected "get" listing to the four attitude entries plus the serial-port
+     * block below, so every later module addition shares that guard.
      */
     /*
      * IMU part selection: 0 auto (WHO_AM_I), 1 MPU6050, 2 MPU6500,
@@ -56,14 +66,6 @@ const paramDefault_t g_paramDefaults[] = {
     { "accel_scale_x", PARAM_DEF_Q15, 32767, 0,         INT16_MAX, "ratio" },
     { "accel_scale_y", PARAM_DEF_Q15, 32767, 0,         INT16_MAX, "ratio" },
     { "accel_scale_z", PARAM_DEF_Q15, 32767, 0,         INT16_MAX, "ratio" },
-    { "mag_ofs_x",     PARAM_DEF_Q15, 0,     INT16_MIN, INT16_MAX, "gauss" },
-    { "mag_ofs_y",     PARAM_DEF_Q15, 0,     INT16_MIN, INT16_MAX, "gauss" },
-    { "mag_ofs_z",     PARAM_DEF_Q15, 0,     INT16_MIN, INT16_MAX, "gauss" },
-    { "mag_scale_x",   PARAM_DEF_Q15, 32767, 0,         INT16_MAX, "ratio" },
-    { "mag_scale_y",   PARAM_DEF_Q15, 32767, 0,         INT16_MAX, "ratio" },
-    { "mag_scale_z",   PARAM_DEF_Q15, 32767, 0,         INT16_MAX, "ratio" },
-    { "mag_axis_perm", PARAM_DEF_I32, 0,     0,         5,         "-" },
-    { "mag_axis_sign", PARAM_DEF_I32, 4,     0,         7,         "-" },
 #endif
     /*
      * Runtime serial-port configuration.  The build-time TARGET supplies the
@@ -99,33 +101,6 @@ const paramDefault_t g_paramDefaults[] = {
      */
     { "led_enable",     PARAM_DEF_U8, 1,  0, 1,   "-" },
     { "led_brightness", PARAM_DEF_U8, 64, 0, 255, "-" },
-    /*
-     * IMU mounting map, applied by S4 to both accelerometer and gyro before the
-     * sample is published (and therefore before M4 attitude consumes it).
-     *
-     * imu_axis_perm selects how the sensor axes feed the body axes
-     * (X forward, Y right, Z down).  Body axis i takes sensor axis perm[i]:
-     *   0 XYZ  body = ( sx,  sy,  sz)
-     *   1 XZY  body = ( sx,  sz,  sy)
-     *   2 YXZ  body = ( sy,  sx,  sz)
-     *   3 YZX  body = ( sy,  sz,  sx)
-     *   4 ZXY  body = ( sz,  sx,  sy)
-     *   5 ZYX  body = ( sz,  sy,  sx)
-     * imu_axis_sign bit i negates body axis i after the permutation
-     * (bit0 = X, bit1 = Y, bit2 = Z).  Default 0/0 is the identity map, so a
-     * board already aligned with the airframe needs no configuration.
-     *
-     * Worked example: a board whose +Y points down at rest reads -1 g on Y.
-     * Body +Z must end up with +1 g, so perm 1 (XZY) takes body Z from sensor
-     * Y and sign 4 negates it; the sign bit is also what keeps the frame
-     * right-handed, because a single axis swap mirrors it.
-     * Result: body = (sx, sz, -sy), at rest (0, 0, +1).
-     *
-     * Appended after led_brightness so an existing C2 blob stays a prefix of
-     * the table and keeps its stored values.
-     */
-    { "imu_axis_perm",  PARAM_DEF_I32, 0,  0, 5,   "-" },
-    { "imu_axis_sign",  PARAM_DEF_I32, 0,  0, 7,   "-" },
     /*
      * RC mode activation table (iNav rc_modes).  permanentId 255 marks an
      * unused slot; aux 0 is channel 5.  Steps are 25 us from 900 us.  The
@@ -369,10 +344,10 @@ const paramDefault_t g_paramDefaults[] = {
     { "align_board_roll",  PARAM_DEF_I32, 0,  -1800, 3600, "cdeg" },
     { "align_board_pitch", PARAM_DEF_I32, 0,  -1800, 3600, "cdeg" },
     { "align_board_yaw",   PARAM_DEF_I32, 0,  -1800, 3600, "cdeg" },
-    { "align_mag",         PARAM_DEF_U8,  0,  0, 8, "-" },
-    { "align_mag_roll",    PARAM_DEF_I32, 0,  -1800, 3600, "cdeg" },
-    { "align_mag_pitch",   PARAM_DEF_I32, 0,  -1800, 3600, "cdeg" },
-    { "align_mag_yaw",     PARAM_DEF_I32, 0,  -1800, 3600, "cdeg" },
+    { "align_mag",         PARAM_DEF_U8,  TARGET_MAG_ALIGN, 0, 8, "-" },
+    { "align_mag_roll",    PARAM_DEF_I32, TARGET_MAG_ALIGN_ROLL,  -1800, 3600, "cdeg" },
+    { "align_mag_pitch",   PARAM_DEF_I32, TARGET_MAG_ALIGN_PITCH, -1800, 3600, "cdeg" },
+    { "align_mag_yaw",     PARAM_DEF_I32, TARGET_MAG_ALIGN_YAW,   -1800, 3600, "cdeg" },
     { "gps_provider",      PARAM_DEF_U8,  0,  0, 4, "-" },
     { "gps_sbas_mode",     PARAM_DEF_U8,  0,  0, 6, "-" },
     { "gps_auto_config",   PARAM_DEF_U8,  0,  0, 1, "-" },
@@ -696,6 +671,22 @@ const paramDefault_t g_paramDefaults[] = {
     { "failsafe_min_rx2",     PARAM_DEF_U16, 0, 0, 2250, "us" },
     { "failsafe_max_rx2",     PARAM_DEF_U16, 0, 0, 2250, "us" },
 #endif
+    /* iNav compassConfig()->mag_declination: centi-degrees, positive east.
+     * Appended at the table tail so every existing storage index is unchanged. */
+    { "mag_declination",      PARAM_DEF_I32, 0, -18000, 18000, "cdeg" },
+    /*
+     * iNav raw MAG calibration (compass.c:455-475): magzero_* is the raw
+     * hard-iron zero in chip counts and maggain_* is the raw per-axis gain with
+     * 1024 unity.  Appended at the tail so every earlier storage index is
+     * unchanged.  The 1..32767 gain range is a deliberate deviation from
+     * iNav's INT16_MIN..INT16_MAX because a zero gain would divide by zero.
+     */
+    { "magzero_x",            PARAM_DEF_I16, 0,    -32768, 32767, "-" },
+    { "magzero_y",            PARAM_DEF_I16, 0,    -32768, 32767, "-" },
+    { "magzero_z",            PARAM_DEF_I16, 0,    -32768, 32767, "-" },
+    { "maggain_x",            PARAM_DEF_I16, 1024, 1,      32767, "-" },
+    { "maggain_y",            PARAM_DEF_I16, 1024, 1,      32767, "-" },
+    { "maggain_z",            PARAM_DEF_I16, 1024, 1,      32767, "-" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

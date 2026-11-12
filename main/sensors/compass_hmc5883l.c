@@ -1,6 +1,5 @@
 #include "compass_hmc5883l.h"
 
-#include "fixed.h"
 #include "hal_i2c.h"
 
 #define HMC_REG_CONFIG_A 0x00U
@@ -29,6 +28,8 @@ bool hmc5883lMagDetect(magDev_t *mag)
     mag->dev.sampleRateHz = 15U;
     mag->initFn = hmc5883lMagInit;
     mag->readFn = hmc5883lMagRead;
+    mag->rawReadFn = hmc5883lMagRead;
+    magDevApplyMetadata(mag);
     mag->dev.healthy = false;
     return true;
 }
@@ -49,23 +50,20 @@ bool hmc5883lMagInit(magDev_t *mag)
     return true;
 }
 
-bool hmc5883lMagRead(magDev_t *mag, int16_t *mx, int16_t *my, int16_t *mz)
+bool hmc5883lMagRead(magDev_t *mag, int16_t raw[3])
 {
     uint8_t buf[6];
 
-    if (mag == NULL || mx == NULL || my == NULL || mz == NULL) {
+    if (mag == NULL || raw == NULL) {
         return false;
     }
     if (!halI2cRead(mag->dev.busDev.address, HMC_REG_DATA, buf, sizeof(buf))) {
         return false;
     }
 
-    int16_t x = (int16_t)((buf[0] << 8) | buf[1]);
-    int16_t z = (int16_t)((buf[2] << 8) | buf[3]);
-    int16_t y = (int16_t)((buf[4] << 8) | buf[5]);
-
-    *mx = q15FromRat(x, 1417);
-    *my = q15FromRat(y, 1417);
-    *mz = q15FromRat(z, 1417);
+    /* Registers are X, Z, Y; mag.c maps them to body x/y/z. */
+    raw[0] = (int16_t)((buf[0] << 8) | buf[1]);
+    raw[1] = (int16_t)((buf[2] << 8) | buf[3]);
+    raw[2] = (int16_t)((buf[4] << 8) | buf[5]);
     return true;
 }

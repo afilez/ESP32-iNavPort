@@ -16,4 +16,4 @@
 
 bool ak8963MagDetect(magDev_t *mag);
 bool ak8963MagInit(magDev_t *mag);
-bool ak8963MagRead(magDev_t *mag, int16_t *mx, int16_t *my, int16_t *mz);
+bool ak8963MagRead(magDev_t *mag, int16_t raw[3]);

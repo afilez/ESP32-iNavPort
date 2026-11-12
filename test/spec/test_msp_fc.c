@@ -33,6 +33,7 @@
 #include "sensors/battery.h"
 #include "sensors/barometer.h"
 #include "sensors/calibration.h"
+#include "sensors/mag_cal.h"
 #include "sensors/sensor_bus.h"
 
 #include <math.h>
@@ -889,15 +890,15 @@ static void test_status_without_imu(void)
 }
 
 /*
- * iNav MSP_RAW_IMU (fc_msp.c:480-486) sends accADCf * 512, i.e. project
+ * iNav MSP_RAW_IMU (fc_msp.c:480-495) sends accADCf * 512, i.e. project
  * counts / 4 at 2048 LSB/g, and gyro in dps, i.e. project counts / 16 at
- * 16 LSB/dps.  iNav accel Y is right-negative and gyro Y/Z are
- * pitch-up/clockwise negative, so those three are negated.
+ * 16 LSB/dps.  iNav transmits the internal body values with no extra sign
+ * conversion, so every axis is sent unchanged.
  */
 static void test_raw_imu_with_snapshot(void)
 {
-    const uint8_t expected[] = {0x19, 0x00, 0x19, 0x00, 0x32, 0x00,
-                                0xF6, 0xFF, 0xF6, 0xFF, 0x14, 0x00,
+    const uint8_t expected[] = {0x19, 0x00, 0xE7, 0xFF, 0x32, 0x00,
+                                0xF6, 0xFF, 0x0A, 0x00, 0xEC, 0xFF,
                                 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 
     s_imuAvailable = true;
@@ -917,7 +918,7 @@ static void test_raw_imu_without_snapshot(void)
     expectReply(102, expected, 18);
 }
 
-static void test_raw_imu_mag_scaled(void)
+static void test_t7_raw_imu_mag_physical(void)
 {
     const uint8_t expected[] = {
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -933,7 +934,23 @@ static void test_raw_imu_mag_scaled(void)
     expectReply(102, expected, 18);
 }
 
-static void test_raw_imu_mag_rounding(void)
+static void test_t7_raw_imu_mag_int16_bounds(void)
+{
+    const uint8_t expected[] = {
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x42, 0x04,  /* INT16_MAX q15 -> 1090 */
+        0xBE, 0xFB,  /* INT16_MIN q15 -> -1090 */
+        0x00, 0x00,
+    };
+
+    s_magAvailable = true;
+    s_magSample.mx = INT16_MAX;
+    s_magSample.my = INT16_MIN;
+    s_magSample.mz = 0;
+    expectReply(102, expected, 18);
+}
+
+static void test_t7_raw_imu_mag_rounding(void)
 {
     const uint8_t expected[] = {
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -1848,7 +1865,7 @@ static void test_calibration_data_defaults(void)
         0x00, 0x10, 0x00, 0x10, 0x00, 0x10,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00,
-        0x00, 0x10, 0x00, 0x10, 0x00, 0x10,
+        0x00, 0x04, 0x00, 0x04, 0x00, 0x04,
     };
 
     expectReply(MSP_FC_CALIBRATION_DATA, expected, (int)sizeof(expected));
@@ -1864,11 +1881,12 @@ static void test_calibration_data_write_round_trip(void)
         0x00, 0x10, 0x00, 0x08, 0x00, 0x04,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00,
-        0x00, 0x10, 0x00, 0x10, 0x00, 0x10,
+        0x00, 0x04, 0x00, 0x04, 0x00, 0x04,
     };
     uint8_t payload[18];
     int32_t value = 0;
 
+    memset(payload, 0, sizeof(payload));
     buildCalibrationRequest(payload, zero, gain);
     TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_CALIBRATION_DATA, payload,
                                  (int)sizeof(payload)));
@@ -1888,51 +1906,242 @@ static void test_calibration_data_write_round_trip(void)
     expectReply(MSP_FC_CALIBRATION_DATA, expected, (int)sizeof(expected));
 }
 
-static void test_calibration_data_write_ignores_mag_and_opflow(void)
+static void putMagCalibrationPayload(uint8_t *payload, const int16_t magZero[3],
+                                    const uint16_t magGain[3])
 {
-    const int16_t zero[3] = { 10, -20, 30 };
-    const uint16_t gain[3] = { 4096, 4096, 4096 };
-    const uint8_t magZero[6] = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 };
-    const uint8_t opflow[2] = { 0x77, 0x88 };
-    const uint8_t magGain[6] = { 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE };
-    uint8_t payload[26];
-    uint8_t reply[27];
-    int replyLen = -1;
-
-    memset(payload, 0, sizeof(payload));
-    buildCalibrationRequest(payload, zero, gain);
-    memcpy(&payload[12], magZero, sizeof(magZero));
-    memcpy(&payload[18], opflow, sizeof(opflow));
-    memcpy(&payload[20], magGain, sizeof(magGain));
-
-    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_CALIBRATION_DATA, payload,
-                                 (int)sizeof(payload)));
-    TEST_ASSERT_TRUE(runCommand(MSP_FC_CALIBRATION_DATA, NULL, 0, reply,
-                                (int)sizeof(reply), &replyLen));
-    TEST_ASSERT_EQUAL_INT(27, replyLen);
-    for (int i = 13; i < 21; ++i) {
-        TEST_ASSERT_EQUAL_HEX8(0x00, reply[i]);
-    }
-    for (int i = 21; i < 27; i += 2) {
-        TEST_ASSERT_EQUAL_HEX8(0x00, reply[i]);
-        TEST_ASSERT_EQUAL_HEX8(0x10, reply[i + 1]);
+    for (int axis = 0; axis < 3; ++axis) {
+        putWireI16(&payload[12 + axis * 2], magZero[axis]);
+        putWireU16(&payload[20 + axis * 2], magGain[axis]);
     }
 }
 
-static void test_calibration_data_write_rejects_invalid_length(void)
+static void test_t7_calibration_data_write_mag_and_opflow(void)
 {
-    const int16_t zero[3] = { 1, 2, 3 };
-    const uint16_t gain[3] = { 4096, 4096, 4096 };
-    uint8_t payload[18];
+    const int16_t accZero[3] = { 10, -20, 30 };
+    const uint16_t accGain[3] = { 4096, 4096, 4096 };
+    const int16_t magZero[3] = { 1234, -2345, 3456 };
+    const uint16_t magGain[3] = { 1024, 2048, 4096 };
+    uint8_t payload[26];
+    uint8_t reply[27];
+    int32_t value = 0;
+    int replyLen = -1;
+
+    memset(payload, 0, sizeof(payload));
+    buildCalibrationRequest(payload, accZero, accGain);
+    putMagCalibrationPayload(payload, magZero, magGain);
+    putWireU16(&payload[18], 0x1234);
+
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_CALIBRATION_DATA, payload,
+                                 (int)sizeof(payload)));
+    TEST_ASSERT_EQUAL_INT(0, s_saveCallCount);
+
+    TEST_ASSERT_TRUE(paramGet("magzero_x", &value));
+    TEST_ASSERT_EQUAL_INT32(1234, value);
+    TEST_ASSERT_TRUE(paramGet("magzero_y", &value));
+    TEST_ASSERT_EQUAL_INT32(-2345, value);
+    TEST_ASSERT_TRUE(paramGet("magzero_z", &value));
+    TEST_ASSERT_EQUAL_INT32(3456, value);
+    TEST_ASSERT_TRUE(paramGet("maggain_x", &value));
+    TEST_ASSERT_EQUAL_INT32(1024, value);
+    TEST_ASSERT_TRUE(paramGet("maggain_y", &value));
+    TEST_ASSERT_EQUAL_INT32(2048, value);
+    TEST_ASSERT_TRUE(paramGet("maggain_z", &value));
+    TEST_ASSERT_EQUAL_INT32(4096, value);
+
+    TEST_ASSERT_TRUE(runCommand(MSP_FC_CALIBRATION_DATA, NULL, 0, reply,
+                                (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(27, replyLen);
+    for (int axis = 0; axis < 3; ++axis) {
+        TEST_ASSERT_EQUAL_INT16(magZero[axis],
+                                (int16_t)(reply[13 + axis * 2] |
+                                          (reply[14 + axis * 2] << 8)));
+        TEST_ASSERT_EQUAL_UINT16(magGain[axis],
+                                 (uint16_t)(reply[21 + axis * 2] |
+                                            (reply[22 + axis * 2] << 8)));
+    }
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[19]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[20]);
+}
+
+static void test_t7_calibration_data_short_forms_update_zero_preserve_gain(void)
+{
+    const int16_t accZero[3] = { 0, 0, 0 };
+    const uint16_t accGain[3] = { 4096, 4096, 4096 };
+    const int16_t magZeroA[3] = { 100, 200, 300 };
+    const uint16_t magGainA[3] = { 1024, 2048, 4096 };
+    const int16_t magZeroB[3] = { -10, 20, -30 };
+    static const uint16_t k_lengths[] = { 18, 20, 22, 24 };
+    uint8_t payload[26];
+    int32_t value = 0;
+
+    memset(payload, 0, sizeof(payload));
+    buildCalibrationRequest(payload, accZero, accGain);
+    putMagCalibrationPayload(payload, magZeroA, magGainA);
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_CALIBRATION_DATA, payload, 26));
+
+    for (size_t i = 0; i < sizeof(k_lengths) / sizeof(k_lengths[0]); ++i) {
+        uint16_t length = k_lengths[i];
+
+        memset(payload, 0, sizeof(payload));
+        buildCalibrationRequest(payload, accZero, accGain);
+        for (int axis = 0; axis < 3; ++axis) {
+            putWireI16(&payload[12 + axis * 2], magZeroB[axis]);
+        }
+        if (length >= 20u) {
+            putWireU16(&payload[18], 0x1234); /* ignored opflow */
+        }
+        /* Sentinel gain beyond the accepted length must never be read. */
+        for (int axis = 0; axis < 3; ++axis) {
+            putWireU16(&payload[20 + axis * 2], 0x7777);
+        }
+        TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_CALIBRATION_DATA, payload,
+                                     length));
+        TEST_ASSERT_TRUE(paramGet("magzero_x", &value));
+        TEST_ASSERT_EQUAL_INT32(magZeroB[0], value);
+        TEST_ASSERT_TRUE(paramGet("magzero_y", &value));
+        TEST_ASSERT_EQUAL_INT32(magZeroB[1], value);
+        TEST_ASSERT_TRUE(paramGet("magzero_z", &value));
+        TEST_ASSERT_EQUAL_INT32(magZeroB[2], value);
+        TEST_ASSERT_TRUE(paramGet("maggain_x", &value));
+        TEST_ASSERT_EQUAL_INT32(magGainA[0], value);
+        TEST_ASSERT_TRUE(paramGet("maggain_y", &value));
+        TEST_ASSERT_EQUAL_INT32(magGainA[1], value);
+        TEST_ASSERT_TRUE(paramGet("maggain_z", &value));
+        TEST_ASSERT_EQUAL_INT32(magGainA[2], value);
+    }
+}
+
+static void test_calibration_mag_trim_rejects_invalid_scale_atomically(void)
+{
+    calibMagCalibration_t trim = { { 11, 22, 33 }, { 1, 1, 1 } };
     int32_t before = 0;
     int32_t after = 0;
 
-    buildCalibrationRequest(payload, zero, gain);
-    TEST_ASSERT_TRUE(paramGet("accel_ofs_x", &before));
-
-    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_CALIBRATION_DATA, payload, 17));
-    TEST_ASSERT_TRUE(paramGet("accel_ofs_x", &after));
+    TEST_ASSERT_TRUE(paramGet("magzero_x", &before));
+    trim.gain[1] = 0;
+    TEST_ASSERT_FALSE(calibSetMagCalibration(&trim));
+    TEST_ASSERT_TRUE(paramGet("magzero_x", &after));
     TEST_ASSERT_EQUAL_INT32(before, after);
+}
+
+static void test_t7_calibration_data_rejects_invalid_length(void)
+{
+    static const uint16_t k_badLengths[] = { 0, 17, 19, 21, 23, 25, 28 };
+    const int16_t zero[3] = { 1, 2, 3 };
+    const uint16_t gain[3] = { 4096, 4096, 4096 };
+    const int16_t magZero[3] = { 11, 22, 33 };
+    const uint16_t magGain[3] = { 1024, 2048, 4096 };
+    uint8_t payload[28];
+    int32_t accelBefore = 0;
+    int32_t zeroBefore = 0;
+    int32_t gainBefore = 0;
+
+    memset(payload, 0, sizeof(payload));
+    buildCalibrationRequest(payload, zero, gain);
+    putMagCalibrationPayload(payload, magZero, magGain);
+    TEST_ASSERT_TRUE(paramGet("accel_ofs_x", &accelBefore));
+    TEST_ASSERT_TRUE(paramGet("magzero_x", &zeroBefore));
+    TEST_ASSERT_TRUE(paramGet("maggain_x", &gainBefore));
+
+    for (size_t i = 0; i < sizeof(k_badLengths) / sizeof(k_badLengths[0]); ++i) {
+        int32_t now = 0;
+
+        TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_CALIBRATION_DATA, payload,
+                                      (int)k_badLengths[i]));
+        TEST_ASSERT_TRUE(paramGet("accel_ofs_x", &now));
+        TEST_ASSERT_EQUAL_INT32(accelBefore, now);
+        TEST_ASSERT_TRUE(paramGet("magzero_x", &now));
+        TEST_ASSERT_EQUAL_INT32(zeroBefore, now);
+        TEST_ASSERT_TRUE(paramGet("maggain_x", &now));
+        TEST_ASSERT_EQUAL_INT32(gainBefore, now);
+    }
+}
+
+static void test_t7_set_calibration_data_27_updates_all(void)
+{
+    const int16_t accZero[3] = { 0, 0, 0 };
+    const uint16_t accGain[3] = { 4096, 4096, 4096 };
+    const int16_t magZero[3] = { -1234, 222, -333 };
+    const uint16_t magGain[3] = { 1024, 2048, 4096 };
+    uint8_t payload[27];
+    int32_t value = 0;
+
+    memset(payload, 0, sizeof(payload));
+    buildCalibrationRequest(payload, accZero, accGain);
+    putMagCalibrationPayload(payload, magZero, magGain);
+    payload[26] = 0xAB; /* ignored trailing byte */
+
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_CALIBRATION_DATA, payload, 27));
+    TEST_ASSERT_TRUE(paramGet("magzero_x", &value));
+    TEST_ASSERT_EQUAL_INT32(-1234, value);
+    TEST_ASSERT_TRUE(paramGet("magzero_y", &value));
+    TEST_ASSERT_EQUAL_INT32(222, value);
+    TEST_ASSERT_TRUE(paramGet("magzero_z", &value));
+    TEST_ASSERT_EQUAL_INT32(-333, value);
+    TEST_ASSERT_TRUE(paramGet("maggain_x", &value));
+    TEST_ASSERT_EQUAL_INT32(1024, value);
+    TEST_ASSERT_TRUE(paramGet("maggain_y", &value));
+    TEST_ASSERT_EQUAL_INT32(2048, value);
+    TEST_ASSERT_TRUE(paramGet("maggain_z", &value));
+    TEST_ASSERT_EQUAL_INT32(4096, value);
+}
+
+static void test_t8_calibration_gain_zero_or_negative_rejected(void)
+{
+    const int16_t accZero[3] = { 0, 0, 0 };
+    const uint16_t accGain[3] = { 4096, 4096, 4096 };
+    const int16_t magZero[3] = { 1, 2, 3 };
+    const uint16_t goodGain[3] = { 1024, 2048, 4096 };
+    const uint16_t zeroGain[3] = { 1024, 0, 4096 };
+    const uint16_t negativeGain[3] = { 1024, 0xFFFFu, 4096 };
+    uint8_t payload[26];
+    int32_t zeroBefore = 0;
+    int32_t gainBefore = 0;
+
+    memset(payload, 0, sizeof(payload));
+    buildCalibrationRequest(payload, accZero, accGain);
+    putMagCalibrationPayload(payload, magZero, goodGain);
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_CALIBRATION_DATA, payload, 26));
+    TEST_ASSERT_TRUE(paramGet("magzero_x", &zeroBefore));
+    TEST_ASSERT_TRUE(paramGet("maggain_x", &gainBefore));
+
+    memset(payload, 0, sizeof(payload));
+    buildCalibrationRequest(payload, accZero, accGain);
+    putMagCalibrationPayload(payload, magZero, zeroGain);
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_CALIBRATION_DATA, payload, 26));
+    TEST_ASSERT_TRUE(paramGet("magzero_x", &zeroBefore));
+    TEST_ASSERT_TRUE(paramGet("maggain_x", &gainBefore));
+    TEST_ASSERT_EQUAL_INT32(1, zeroBefore);
+    TEST_ASSERT_EQUAL_INT32(1024, gainBefore);
+
+    memset(payload, 0, sizeof(payload));
+    buildCalibrationRequest(payload, accZero, accGain);
+    putMagCalibrationPayload(payload, magZero, negativeGain);
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_CALIBRATION_DATA, payload, 26));
+    TEST_ASSERT_TRUE(paramGet("magzero_x", &zeroBefore));
+    TEST_ASSERT_TRUE(paramGet("maggain_x", &gainBefore));
+    TEST_ASSERT_EQUAL_INT32(1, zeroBefore);
+    TEST_ASSERT_EQUAL_INT32(1024, gainBefore);
+}
+
+static void test_t8_pg_compass_owns_raw_mag(void)
+{
+    static const char *const names[6] = {
+        "magzero_x", "magzero_y", "magzero_z",
+        "maggain_x", "maggain_y", "maggain_z",
+    };
+    const pgRegistryEntry_t *compass = pgRegistryFind(40);
+    uint16_t start = 0;
+    uint16_t end = 0;
+
+    TEST_ASSERT_NOT_NULL(compass);
+    TEST_ASSERT_EQUAL_STRING("compass", compass->name);
+    for (size_t i = 0; i < 6; ++i) {
+        TEST_ASSERT_EQUAL_PTR(compass, pgRegistryFindByParam(names[i]));
+    }
+    TEST_ASSERT_TRUE(pgRegistryParamRange(compass, &start, &end));
+    TEST_ASSERT_EQUAL_INT(6, (int)(end - start) + 1);
+    TEST_ASSERT_EQUAL_UINT16(12, pgRegistrySize(compass));
 }
 
 static void test_calibration_data_write_rejects_unrepresentable(void)
@@ -3584,28 +3793,52 @@ static void test_inav_status_profile_byte_is_zero(void)
     TEST_ASSERT_EQUAL_HEX8(0x00, reply[8]);
 }
 
-static void test_setting_info_att_kp(void)
+static void test_setting_info_att_kp_rejected(void)
 {
-    /* fc_msp.c:3428: name, pgid, type, section, mode, min, max, index,
-     * profile, profileCount, value. */
     const uint8_t payload[] = "att_kp";
-    const uint8_t expected[] = {
-        'a', 't', 't', '_', 'k', 'p', 0x00,
-        0xD1, 0x07,             /* PG 2001 (attitude tuning, INVENTED) */
-        0x04,                   /* VAR_UINT32 */
-        0x00,                   /* MASTER_VALUE */
-        0x00,                   /* MODE_DIRECT */
-        0x00, 0x00, 0x00, 0x80, /* INT32_MIN */
-        0xFF, 0xFF, 0xFF, 0x7F, /* INT32_MAX */
-        0xFF, 0xFF,             /* no iNav index for a project-only name */
-        0x00, 0x00,             /* profile 0, count 0 */
-        0x00, 0x80, 0x00, 0x00  /* value 32768 */
-    };
+    uint8_t reply[64];
+    int32_t before = 0;
+    int32_t after = 0;
 
-    TEST_ASSERT_EQUAL_INT(0, findParamIndexByName("att_kp"));
-    expectReplyWithPayload(MSP2_COMMON_SETTING_INFO, payload,
-                           (uint16_t)sizeof(payload), expected,
-                           (int)sizeof(expected));
+    TEST_ASSERT_TRUE(paramGet("att_kp", &before));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SETTING_INFO, payload,
+                                         (uint16_t)sizeof(payload), reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("att_kp", &after));
+    TEST_ASSERT_EQUAL_INT32(before, after);
+}
+
+static void test_setting_info_q16_rejected(void)
+{
+    const uint8_t payload[] = "fw_turn_assist_yaw_gain";
+    uint8_t reply[64];
+
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SETTING_INFO, payload,
+                                         (uint16_t)sizeof(payload), reply,
+                                         sizeof(reply)));
+}
+
+static void test_setting_q15_read_write_rejected(void)
+{
+    const uint8_t read[] = "gyro_bias_x";
+    uint8_t payload[sizeof("gyro_bias_x") + 4];
+    uint8_t reply[8];
+    int32_t before = 0;
+    int32_t after = 0;
+
+    TEST_ASSERT_TRUE(paramGet("gyro_bias_x", &before));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SETTING, read,
+                                         (uint16_t)sizeof(read), reply,
+                                         sizeof(reply)));
+
+    memset(payload, 0, sizeof(payload));
+    memcpy(payload, "gyro_bias_x", sizeof("gyro_bias_x"));
+    putWireU16(&payload[sizeof("gyro_bias_x")], 1234);
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SET_SETTING, payload,
+                                         (uint16_t)sizeof(payload), reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("gyro_bias_x", &after));
+    TEST_ASSERT_EQUAL_INT32(before, after);
 }
 
 static void test_setting_info_pwm_min_us(void)
@@ -3740,6 +3973,105 @@ static void test_setting_read_u8(void)
     expectReplyWithPayload(MSP2_COMMON_SETTING, payload,
                            (uint16_t)sizeof(payload), expected,
                            (int)sizeof(expected));
+}
+
+static void test_t8_setting_info_maggain_i16(void)
+{
+    const uint8_t payload[] = "maggain_x";
+    uint8_t reply[64];
+    int replyLen = runRequest(MSP2_COMMON_SETTING_INFO, payload,
+                              (uint16_t)sizeof(payload), reply, sizeof(reply));
+
+    TEST_ASSERT_EQUAL_INT(29, replyLen);
+    TEST_ASSERT_EQUAL_STRING("maggain_x", (const char *)reply);
+    TEST_ASSERT_EQUAL_HEX8(0x28, reply[10]); /* PG_COMPASS_CONFIG 40 */
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[11]);
+    TEST_ASSERT_EQUAL_HEX8(3, reply[12]); /* VAR_INT16 */
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[13]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[14]);
+    TEST_ASSERT_EQUAL_HEX8(0x01, reply[15]); /* min 1 */
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[16]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[17]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[18]);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, reply[19]); /* max 32767 */
+    TEST_ASSERT_EQUAL_HEX8(0x7F, reply[20]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[21]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[22]);
+    TEST_ASSERT_EQUAL_HEX8(0x95, reply[23]); /* iNav index 149 */
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[24]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[25]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[26]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[27]); /* 1024 */
+    TEST_ASSERT_EQUAL_HEX8(0x04, reply[28]);
+}
+
+static void test_t8_setting_maggain_read_write_i16(void)
+{
+    const uint8_t read[] = "maggain_x";
+    const uint8_t expectedUnity[] = { 0x00, 0x04 };
+    uint8_t payload[sizeof("maggain_x") + 2];
+    uint8_t reply[8];
+    int32_t value = 0;
+
+    expectReplyWithPayload(MSP2_COMMON_SETTING, read,
+                           (uint16_t)sizeof(read), expectedUnity,
+                           (int)sizeof(expectedUnity));
+
+    memset(payload, 0, sizeof(payload));
+    memcpy(payload, "maggain_x", sizeof("maggain_x"));
+    putWireI16(&payload[sizeof("maggain_x")], 2048);
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_COMMON_SET_SETTING, payload,
+                                        sizeof(payload), reply,
+                                        sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("maggain_x", &value));
+    TEST_ASSERT_EQUAL_INT32(2048, value);
+
+    {
+        const uint8_t expected[] = { 0x00, 0x08 };
+
+        expectReplyWithPayload(MSP2_COMMON_SETTING, read,
+                               (uint16_t)sizeof(read), expected,
+                               (int)sizeof(expected));
+    }
+}
+
+static void test_t8_setting_magzero_read_write_i16(void)
+{
+    const uint8_t read[] = "magzero_x";
+    uint8_t payload[sizeof("magzero_x") + 2];
+    uint8_t reply[8];
+    int32_t value = 0;
+
+    memset(payload, 0, sizeof(payload));
+    memcpy(payload, "magzero_x", sizeof("magzero_x"));
+    putWireI16(&payload[sizeof("magzero_x")], -1234);
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_COMMON_SET_SETTING, payload,
+                                        sizeof(payload), reply,
+                                        sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("magzero_x", &value));
+    TEST_ASSERT_EQUAL_INT32(-1234, value);
+
+    {
+        const uint8_t expected[] = { 0x2E, 0xFB }; /* -1234 */
+
+        expectReplyWithPayload(MSP2_COMMON_SETTING, read,
+                               (uint16_t)sizeof(read), expected,
+                               (int)sizeof(expected));
+    }
+}
+
+static void test_t8_setting_old_mag_names_are_unknown(void)
+{
+    const uint8_t oldScale[] = "mag_scale_x"; /* historical name check */
+    const uint8_t oldOffset[] = "mag_ofs_x"; /* historical name check */
+    uint8_t reply[64];
+
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SETTING_INFO, oldScale,
+                                         (uint16_t)sizeof(oldScale), reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SETTING, oldOffset,
+                                         (uint16_t)sizeof(oldOffset), reply,
+                                         sizeof(reply)));
 }
 
 static void test_setting_info_rejects_unknown_name(void)
@@ -4012,6 +4344,17 @@ static void test_fixed_wing_pid_surface_resolves_by_name(void)
         if (name == NULL || !belongsToFixedWingPidSurface(name)) {
             continue;
         }
+        {
+            int paramIndex = findParamIndexByName(name);
+            const paramDef_t *def = paramIndex >= 0 ? paramAt(paramIndex)
+                                                   : NULL;
+
+            if (def != NULL &&
+                (def->type == PARAM_Q15 || def->type == PARAM_Q16)) {
+                /* Project Q values are intentionally absent from MSP2. */
+                continue;
+            }
+        }
         checked++;
         nameLen = (int)strlen(name) + 1;
         TEST_ASSERT_TRUE_MESSAGE(nameLen <= (int)sizeof(payload), name);
@@ -4044,8 +4387,8 @@ static void test_fixed_wing_pid_surface_resolves_by_name(void)
         TEST_ASSERT_EQUAL_INT32_MESSAGE(value, applied, name);
     }
 
-    /* 30 fw_* + 15 mc_* + pid_type + two max_angle_inclination_* rows. */
-    TEST_ASSERT_EQUAL_INT(48, checked);
+    /* 48 matching names minus the two Q16 fw_turn_assist_* rows. */
+    TEST_ASSERT_EQUAL_INT(46, checked);
 }
 
 /*
@@ -4219,9 +4562,9 @@ static void test_pg_list_all_groups(void)
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 45 broadcastable groups: the local pid_* tail groups own the appended
-     * PIFF/TPA, level and bank settings, serial_lp_port owns port 3 and
-     * failsafe_window owns the appended RX window parameters. */
+    /* 45 broadcastable groups: board_alignment is block-only after the IMU
+     * mount rows were removed, and the local tail groups own the appended
+     * PIFF/TPA, level, bank and declination settings. */
     TEST_ASSERT_EQUAL_INT(45 * 6, replyLen);
 }
 
@@ -4314,8 +4657,8 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 50 registered groups; 45 advertise a parameter range. */
-    TEST_ASSERT_EQUAL_INT(50, pgRegistryCount());
+    /* 51 registered groups; 45 advertise a parameter range. */
+    TEST_ASSERT_EQUAL_INT(51, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -4389,6 +4732,7 @@ static void test_pg_registry_ids_and_versions(void)
         {2028, "nav_rth"},
         {2029, "advanced_tuning_compat"},
         {2030, "failsafe_window"},
+        {2031, "compass_declination"},
     };
 
     TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),
@@ -4578,8 +4922,15 @@ static void test_inav_air_speed_after_calibration(void)
     const uint8_t expected[] = {0xC8, 0x00, 0x00, 0x00};
 
     calibratePitot();
-    s_nowMs = TEST_PITOT_CALIBRATION_MS + 200u;
-    feedPitot(2.45f);
+    /*
+     * Converge the PT1 filter at the existing control-slot rate; the next
+     * airspeed reply must use the filtered pressure, not the raw step.
+     */
+    for (int i = 0; i < 200; i++) {
+        s_nowMs = TEST_PITOT_CALIBRATION_MS + 200u + (uint32_t)i * 100u;
+        feedPitot(2.46f);
+        mspSensorUpdate();
+    }
     expectReply(0x2009, expected, (int)sizeof(expected));
 }
 
@@ -6464,7 +6815,7 @@ static void test_simulator_injects_physics(void)
     int replyLen = -1;
     imuSample_t imu;
     baroSample_t baro;
-    magSample_t mag;
+    magNormalizedSample_t mag;
     uint8_t *p;
 
     memset(&request, 0, sizeof(request));
@@ -6478,11 +6829,11 @@ static void test_simulator_injects_physics(void)
      * (iNav fc_msp.c:4031-4037). */
     p += 2 + 24 + 6;
     p[0] = 0xE8; p[1] = 0x03;  /* acc x  = 1000 -> 1 g */
-    p[2] = 0xE8; p[3] = 0x03;  /* acc y  = 1000 -> iNav right-negative */
+    p[2] = 0xE8; p[3] = 0x03;  /* acc y  = 1000 -> iNav +1 g */
     p[4] = 0; p[5] = 0;        /* acc z  = 0 */
     p[6] = 0x10; p[7] = 0x00;  /* gyro x = 16 -> 1 dps */
-    p[8] = 0x10; p[9] = 0x00;  /* gyro y = 16 -> iNav -1 dps */
-    p[10] = 0x10; p[11] = 0x00; /* gyro z = 16 -> iNav -1 dps */
+    p[8] = 0x10; p[9] = 0x00;  /* gyro y = 16 -> 1 dps */
+    p[10] = 0x10; p[11] = 0x00; /* gyro z = 16 -> 1 dps */
     p += 12;
     p[0] = 0xCD; p[1] = 0x8B; p[2] = 0x01; p[3] = 0x00; /* 101325 Pa */
     p += 4;
@@ -6494,20 +6845,20 @@ static void test_simulator_injects_physics(void)
     TEST_ASSERT_TRUE(hilGetImu(&imu));
     /* +-16 g range: 1 g is 32768 / 16 = 2048 counts (math/units.h:40). */
     TEST_ASSERT_EQUAL_INT16(2048, imu.ax);
-    /* iNav HIL accel Y is right-negative (simData.cpp:325-337) while the
-     * project Mahony frame is right-positive, so +1000 wire is -2048 counts. */
-    TEST_ASSERT_EQUAL_INT16(-2048, imu.ay);
+    /* iNav fc_msp.c:4040-4050 injects the wire accel with no sign conversion. */
+    TEST_ASSERT_EQUAL_INT16(2048, imu.ay);
     /* +-2000 dps range: 1 dps is 32768 / 2000 = 16 counts (math/units.h:37). */
     TEST_ASSERT_EQUAL_INT16(16, imu.gx);
-    /* The plugin sends iNav signs; project pitch-up/yaw-right are positive. */
-    TEST_ASSERT_EQUAL_INT16(-16, imu.gy);
-    TEST_ASSERT_EQUAL_INT16(-16, imu.gz);
+    /* iNav fc_msp.c:4040-4050 injects the wire gyro with no sign conversion. */
+    TEST_ASSERT_EQUAL_INT16(16, imu.gy);
+    TEST_ASSERT_EQUAL_INT16(16, imu.gz);
     TEST_ASSERT_TRUE(hilGetBaro(&baro));
     TEST_ASSERT_EQUAL_INT32(101325, baro.pressurePa);
     TEST_ASSERT_TRUE(hilGetMag(&mag));
-    TEST_ASSERT_EQUAL_INT16(100, mag.mx);
-    TEST_ASSERT_EQUAL_INT16(200, mag.my);
-    TEST_ASSERT_EQUAL_INT16(300, mag.mz);
+    /* iNav wire LSB / 20 -> normalized body frame. */
+    TEST_ASSERT_EQUAL_INT32(5, mag.x);
+    TEST_ASSERT_EQUAL_INT32(10, mag.y);
+    TEST_ASSERT_EQUAL_INT32(15, mag.z);
     hilSetActive(false);
 }
 
@@ -7603,6 +7954,82 @@ static void test_osd_set_layout_item_selects_layout(void)
                         (dump[OSD_ALTITUDE * 2 + 1] << 8)));
 }
 
+/*
+ * iNav MSP_ACC_CALIBRATION (fc_msp.c:2591-2596): armed returns
+ * MSP_RESULT_ERROR, otherwise it calls accStartCalibration() and ACKs without
+ * reading the payload.
+ */
+static void test_acc_calibration_armed_returns_error(void)
+{
+    const uint8_t one[1] = { 0 };
+
+    s_armingFlags = MSP_FC_ARMING_FLAG_ARMED;
+
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_ACC_CALIBRATION, NULL, 0));
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_ACC_CALIBRATION, one, 1));
+    TEST_ASSERT_NOT_EQUAL(CALIB_ACCEL, calibGetState());
+}
+
+static void test_acc_calibration_disarmed_acks_without_length_gate(void)
+{
+    const uint8_t one[1] = { 0 };
+    imuSample_t sample = { 0 };
+
+    sample.az = 2048;
+    sample.timestampMs = s_nowMs;
+    s_armingFlags = 0;
+    calibProcess(&sample, NULL);
+
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_ACC_CALIBRATION, NULL, 0));
+    TEST_ASSERT_EQUAL(CALIB_ACCEL, calibGetState());
+
+    calibAbort();
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_ACC_CALIBRATION, one, 1));
+    TEST_ASSERT_EQUAL(CALIB_ACCEL, calibGetState());
+    TEST_ASSERT_EQUAL_HEX8(0x00, calibAccelFaceMask());
+}
+
+/*
+ * iNav MSP_MAG_CALIBRATION (fc_msp.c:2598-2602): armed returns
+ * MSP_RESULT_ERROR, otherwise it sets ENABLE_STATE(CALIBRATE_MAG) and ACKs.
+ * The payload is never read, so there is no length gate.
+ */
+static void test_mag_calibration_armed_returns_error(void)
+{
+    const uint8_t two[2] = { 120, 0 };
+
+    s_armingFlags = MSP_FC_ARMING_FLAG_ARMED;
+
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_MAG_CALIBRATION, NULL, 0));
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_MAG_CALIBRATION, two, 2));
+    TEST_ASSERT_NOT_EQUAL(CALIB_MAG, calibGetState());
+}
+
+static void test_mag_calibration_disarmed_acks_without_length_gate(void)
+{
+    const uint8_t two[2] = { 120, 0 };
+    magRawSample_t sample = { 1000, 2000, 3000, 0 };
+
+    s_armingFlags = 0;
+
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_MAG_CALIBRATION, NULL, 0));
+    TEST_ASSERT_EQUAL(CALIB_MAG, calibGetState());
+
+    s_nowMs += 1000U;
+    sample.timestampMs = s_nowMs;
+    calibProcess(NULL, &sample);
+    TEST_ASSERT_TRUE(calibMagSampleCount() > 0U);
+
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_MAG_CALIBRATION, two, 2));
+    TEST_ASSERT_EQUAL(CALIB_MAG, calibGetState());
+    TEST_ASSERT_EQUAL_UINT16(0, calibMagSampleCount());
+    for (int axis = 0; axis < 3; ++axis) {
+        TEST_ASSERT_EQUAL_INT16(0, calibGetResult()->magZero[axis]);
+        TEST_ASSERT_EQUAL_INT16(MAG_CAL_GAIN_UNITY,
+                                calibGetResult()->magGain[axis]);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -7632,8 +8059,9 @@ int main(void)
     RUN_TEST(test_status_flags);
     RUN_TEST(test_raw_imu_with_snapshot);
     RUN_TEST(test_raw_imu_without_snapshot);
-    RUN_TEST(test_raw_imu_mag_scaled);
-    RUN_TEST(test_raw_imu_mag_rounding);
+    RUN_TEST(test_t7_raw_imu_mag_physical);
+    RUN_TEST(test_t7_raw_imu_mag_rounding);
+    RUN_TEST(test_t7_raw_imu_mag_int16_bounds);
     RUN_TEST(test_servo_five_channels);
     RUN_TEST(test_servo_absent_is_all_middle);
     RUN_TEST(test_servo_count_clamped);
@@ -7685,9 +8113,17 @@ int main(void)
     RUN_TEST(test_eeprom_write_ignores_payload);
     RUN_TEST(test_calibration_data_defaults);
     RUN_TEST(test_calibration_data_write_round_trip);
-    RUN_TEST(test_calibration_data_write_ignores_mag_and_opflow);
-    RUN_TEST(test_calibration_data_write_rejects_invalid_length);
+    RUN_TEST(test_t7_calibration_data_write_mag_and_opflow);
+    RUN_TEST(test_t7_calibration_data_short_forms_update_zero_preserve_gain);
+    RUN_TEST(test_calibration_mag_trim_rejects_invalid_scale_atomically);
+    RUN_TEST(test_t7_calibration_data_rejects_invalid_length);
+    RUN_TEST(test_t7_set_calibration_data_27_updates_all);
+    RUN_TEST(test_t8_calibration_gain_zero_or_negative_rejected);
     RUN_TEST(test_calibration_data_write_rejects_unrepresentable);
+    RUN_TEST(test_acc_calibration_armed_returns_error);
+    RUN_TEST(test_acc_calibration_disarmed_acks_without_length_gate);
+    RUN_TEST(test_mag_calibration_armed_returns_error);
+    RUN_TEST(test_mag_calibration_disarmed_acks_without_length_gate);
     RUN_TEST(test_set_reboot_acks_and_requests_reboot);
     RUN_TEST(test_eeprom_write_does_not_request_reboot);
     RUN_TEST(test_command_table_names);
@@ -7745,10 +8181,16 @@ int main(void)
     RUN_TEST(test_inav_set_mixer_accepts_only_custom_airplane);
     RUN_TEST(test_common_motor_mixer_round_trip);
     RUN_TEST(test_inav_status_profile_byte_is_zero);
-    RUN_TEST(test_setting_info_att_kp);
+    RUN_TEST(test_setting_info_att_kp_rejected);
+    RUN_TEST(test_setting_info_q16_rejected);
+    RUN_TEST(test_setting_q15_read_write_rejected);
     RUN_TEST(test_setting_info_pwm_min_us);
     RUN_TEST(test_setting_info_u8_value_size);
     RUN_TEST(test_setting_info_applied_defaults);
+    RUN_TEST(test_t8_setting_info_maggain_i16);
+    RUN_TEST(test_t8_setting_maggain_read_write_i16);
+    RUN_TEST(test_t8_setting_magzero_read_write_i16);
+    RUN_TEST(test_t8_setting_old_mag_names_are_unknown);
     RUN_TEST(test_setting_read_applied_defaults);
     RUN_TEST(test_setting_write_applied_defaults_range);
     RUN_TEST(test_setting_info_lookup_table);
@@ -7777,6 +8219,7 @@ int main(void)
     RUN_TEST(test_pg_features_ownership);
     RUN_TEST(test_pg_list_ranges_are_self_contained);
     RUN_TEST(test_pg_registry_covers_every_parameter);
+    RUN_TEST(test_t8_pg_compass_owns_raw_mag);
     RUN_TEST(test_pg_registry_enumerates_groups);
     RUN_TEST(test_pg_registry_ids_and_versions);
     RUN_TEST(test_battery_param_groups_are_contiguous);

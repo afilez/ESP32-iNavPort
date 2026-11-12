@@ -12,6 +12,7 @@
 #include "quat.h"
 
 #include <limits.h>
+#include <stddef.h>
 
 #include "units.h"
 
@@ -79,6 +80,92 @@ void quatRotate(const quat_t *q, const q15_t v[3], q15_t out[3])
     out[2] = satQ15((rz + (1 << 14)) >> 15);
 }
 
+void quatRotateInverse(const quat_t *q, const q15_t v[3], q15_t out[3])
+{
+    quat_t conj;
+
+    conj.w = q->w;
+    conj.x = -q->x;
+    conj.y = -q->y;
+    conj.z = -q->z;
+    quatRotate(&conj, v, out);
+}
+
+static int32_t satI32Out(int64_t v)
+{
+    if (v > INT32_MAX) {
+        return INT32_MAX;
+    }
+    if (v < INT32_MIN) {
+        return INT32_MIN;
+    }
+    return (int32_t)v;
+}
+
+void quatRotateI32(const quat_t *q, const int32_t v[3], int32_t out[3])
+{
+    int64_t m[9];
+    int64_t yy;
+    int64_t zz;
+    int64_t xx;
+    int64_t xy;
+    int64_t xz;
+    int64_t yz;
+    int64_t wx;
+    int64_t wy;
+    int64_t wz;
+    int32_t rotated[3];
+
+    if (q == NULL || v == NULL || out == NULL) {
+        return;
+    }
+
+    xx = q30Mul(q->x, q->x);
+    yy = q30Mul(q->y, q->y);
+    zz = q30Mul(q->z, q->z);
+    xy = q30Mul(q->x, q->y);
+    xz = q30Mul(q->x, q->z);
+    yz = q30Mul(q->y, q->z);
+    wx = q30Mul(q->w, q->x);
+    wy = q30Mul(q->w, q->y);
+    wz = q30Mul(q->w, q->z);
+
+    m[0] = (int64_t)Q30_ONE - 2 * (yy + zz);
+    m[1] = 2 * (xy - wz);
+    m[2] = 2 * (xz + wy);
+    m[3] = 2 * (xy + wz);
+    m[4] = (int64_t)Q30_ONE - 2 * (xx + zz);
+    m[5] = 2 * (yz - wx);
+    m[6] = 2 * (xz - wy);
+    m[7] = 2 * (yz + wx);
+    m[8] = (int64_t)Q30_ONE - 2 * (xx + yy);
+
+    for (int row = 0; row < 3; ++row) {
+        int64_t sum = m[row * 3 + 0] * v[0] +
+                      m[row * 3 + 1] * v[1] +
+                      m[row * 3 + 2] * v[2];
+
+        rotated[row] = satI32Out((sum + (1 << 29)) >> 30);
+    }
+    for (int row = 0; row < 3; ++row) {
+        out[row] = rotated[row];
+    }
+}
+
+void quatRotateInverseI32(const quat_t *q, const int32_t v[3], int32_t out[3])
+{
+    quat_t conj;
+
+    if (q == NULL) {
+        return;
+    }
+    conj.w = q->w;
+    conj.x = -q->x;
+    conj.y = -q->y;
+    conj.z = -q->z;
+    quatRotateI32(&conj, v, out);
+}
+
 void quatIntegrate(const quat_t *q, const q15_t gyroDps[3], uint32_t dtUs,
                    quat_t *out)
 {
@@ -136,7 +223,12 @@ void quatFromEuler(int32_t rollCdeg, int32_t pitchCdeg, int32_t yawCdeg,
 
     radSinCos(cdegToRad(rollCdeg / 2), &sr, &cr);
     radSinCos(cdegToRad(pitchCdeg / 2), &sp, &cp);
-    radSinCos(cdegToRad(yawCdeg / 2), &sy, &cy);
+    /*
+     * iNav flight/imu.c:244-245 builds the half-angle from -initialYaw
+     * because iNav yaw is a compass heading (clockwise positive).  Match that
+     * term exactly so quatFromEuler()/quatToEuler() round-trip iNav Euler.
+     */
+    radSinCos(cdegToRad(-(yawCdeg / 2)), &sy, &cy);
 
     qsr = (q30_t)((int64_t)sr << 15);
     qcr = (q30_t)((int64_t)cr << 15);

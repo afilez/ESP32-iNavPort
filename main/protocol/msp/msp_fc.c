@@ -407,6 +407,7 @@ _Static_assert(FW_AUTOLAND_MISSION_APPROACH_BASE == MSP_FC_MAX_SAFE_HOMES,
  */
 #define MSP_SETTING_TYPE_U8     0
 #define MSP_SETTING_TYPE_U16    2
+#define MSP_SETTING_TYPE_I16    3
 #define MSP_SETTING_TYPE_U32    4
 #define MSP_SETTING_SECTION_MASTER 0
 #define MSP_SETTING_MODE_DIRECT    0
@@ -854,7 +855,7 @@ static void writeStatusEx(uint8_t *reply)
     reply[10] = systemConfig.current_profile_index;
     putU16(&reply[11], 0);
     putU16(&reply[13], (flags & MSP_FC_FLAG_ARM) ? MSP_FC_ARMING_FLAG_ARMED : 0);
-    reply[15] = 0;
+    reply[15] = calibAccelFaceMask();
 }
 
 /*
@@ -1063,8 +1064,9 @@ static void writeAnalog(uint8_t *reply)
  * The Configurator Sensors tab divides the MSP_RAW_IMU magnetometer fields by
  * 1090 (inav-configurator 8.0.1 js/msp/MSPHelper.js:151-153); iNav fc_msp.c
  * 488-490 publishes mag.magADC, which is in the same roughly 1090 LSB/G
- * domain. sensorBusGetMag() returns q15 (32768 = 1 G), so convert with
- * 1090 / 32768, round half away from zero and saturate to int16.
+ * domain.  The snapshot is the physical Q15 gauss view (32768 = 1 G), so
+ * convert with 1090 / 32768, round half away from zero and saturate to int16.
+ * This is an intentional deviation: iNav publishes normalized magADC.
  */
 static int16_t mspMagFromQ15(int16_t value)
 {
@@ -1086,18 +1088,19 @@ static int16_t mspMagFromQ15(int16_t value)
 }
 
 /*
- * iNav MSP_RAW_IMU scale and sign (fc_msp.c:480-486):
+ * iNav MSP_RAW_IMU scale and sign (fc_msp.c:480-495):
  *   accel is lrintf(accADCf * 512) with accADCf in g. The project samples
  *   2048 LSB/g, so counts / 4 is the same wire value.
  *   gyro is gyroRateDps(), an integer number of dps. The project samples
  *   16 LSB/dps, so counts / 16 is the same wire value.
- *   iNav accel Y is right-negative and gyro Y/Z are pitch-up/clockwise
- *   negative; the project front-end is positive on all three, so negate ay,
- *   gy and gz. Round half away from zero, matching mspMagFromQ15.
+ *   iNav transmits the internal accADCf / gyroADCf with no extra sign
+ *   conversion; the snapshot already carries the calibrated, board-rotated
+ *   body vector, so no axis is negated. Round half away from zero, matching
+ *   mspMagFromQ15.
  */
-static int32_t mspRawImuScale(int16_t counts, int32_t divisor, bool negate)
+static int32_t mspRawImuScale(int16_t counts, int32_t divisor)
 {
-    int32_t value = negate ? -(int32_t)counts : (int32_t)counts;
+    int32_t value = (int32_t)counts;
     int32_t half = divisor / 2;
 
     if (value >= 0) {
@@ -1113,12 +1116,12 @@ static void writeRawImu(uint8_t *reply)
 
     memset(&sample, 0, sizeof(sample));
     if (mspFcSnapshotImu(&sample)) {
-        putI16(&reply[0], mspRawImuScale(sample.ax, 4, false));
-        putI16(&reply[2], mspRawImuScale(sample.ay, 4, true));
-        putI16(&reply[4], mspRawImuScale(sample.az, 4, false));
-        putI16(&reply[6], mspRawImuScale(sample.gx, 16, false));
-        putI16(&reply[8], mspRawImuScale(sample.gy, 16, true));
-        putI16(&reply[10], mspRawImuScale(sample.gz, 16, true));
+        putI16(&reply[0], mspRawImuScale(sample.ax, 4));
+        putI16(&reply[2], mspRawImuScale(sample.ay, 4));
+        putI16(&reply[4], mspRawImuScale(sample.az, 4));
+        putI16(&reply[6], mspRawImuScale(sample.gx, 16));
+        putI16(&reply[8], mspRawImuScale(sample.gy, 16));
+        putI16(&reply[10], mspRawImuScale(sample.gz, 16));
     } else {
         memset(reply, 0, 12);
     }
@@ -1740,6 +1743,11 @@ static int findParamIndex(const char *name)
     return -1;
 }
 
+static bool settingTypeIsMspUnavailable(const paramDef_t *def)
+{
+    return def != NULL && (def->type == PARAM_Q15 || def->type == PARAM_Q16);
+}
+
 /*
  * MSP2_COMMON_SETTING request framing
  * (iNav/6.0/src/main/fc/fc_msp.c:3319-3330): either a NUL-terminated setting
@@ -1751,24 +1759,20 @@ static bool settingRequest(const mspPacket_t *request, int *index,
 {
     const uint8_t *payload = request->payload;
     size_t header = 0;
-    int found = -1;
+    const char *name = NULL;
 
     if (request->dataSize == 0) {
         return false;
     }
     if (payload[0] == 0) {
         uint16_t inavIndex;
-        const char *mapped;
 
         header = 3;
         if (request->dataSize < header) {
             return false;
         }
         inavIndex = readU16(&payload[1]);
-        mapped = paramNameFromInavIndex(inavIndex);
-        if (mapped != NULL) {
-            found = findParamIndex(mapped);
-        }
+        name = paramNameFromInavIndex(inavIndex);
     } else {
         while (header < request->dataSize && payload[header] != '\0') {
             header++;
@@ -1777,12 +1781,15 @@ static bool settingRequest(const mspPacket_t *request, int *index,
             return false;
         }
         header++;
-        found = findParamIndex((const char *)payload);
+        name = (const char *)payload;
     }
-    if (found < 0 || found >= paramCount()) {
+    if (name == NULL) {
         return false;
     }
-    *index = found;
+    *index = findParamIndex(name);
+    if (*index < 0 || *index >= paramCount()) {
+        return false;
+    }
     if (headerLength != NULL) {
         *headerLength = header;
     }
@@ -1798,6 +1805,7 @@ static int paramWireSize(paramType_t type)
     case PARAM_BOOL:
         return 1;
     case PARAM_U16:
+    case PARAM_I16:
         return 2;
     case PARAM_U32:
     case PARAM_I32:
@@ -1816,6 +1824,8 @@ static uint8_t paramSettingType(paramType_t type)
         return MSP_SETTING_TYPE_U8;
     case PARAM_U16:
         return MSP_SETTING_TYPE_U16;
+    case PARAM_I16:
+        return MSP_SETTING_TYPE_I16;
     case PARAM_U32:
     case PARAM_I32:
     case PARAM_Q16:
@@ -1852,7 +1862,7 @@ static int handleSettingRead(const mspPacket_t *request, uint8_t *reply,
         return -1;
     }
     def = paramAt(index);
-    if (def == NULL) {
+    if (def == NULL || settingTypeIsMspUnavailable(def)) {
         return -1;
     }
     size = paramWireSize(def->type);
@@ -1879,6 +1889,7 @@ static int handleSettingInfo(const mspPacket_t *request, uint8_t *reply,
 {
     int index;
     const paramDef_t *def;
+    const char *reportName;
     const pgRegistryEntry_t *group;
     const paramEnum_t *enums;
     size_t nameLength;
@@ -1895,18 +1906,19 @@ static int handleSettingInfo(const mspPacket_t *request, uint8_t *reply,
         return -1;
     }
     def = paramAt(index);
-    if (def == NULL) {
+    if (def == NULL || settingTypeIsMspUnavailable(def)) {
         return -1;
     }
+    reportName = def->name;
     group = pgRegistryFindByParam(def->name);
-    if (group == NULL) {
+    if (group == NULL || reportName == NULL) {
         return -1;
     }
     enums = def->enumTable;
     if (enums != NULL && enums->count == 0) {
         enums = NULL;
     }
-    nameLength = strlen(def->name) + 1;
+    nameLength = strlen(reportName) + 1;
     valueSize = paramWireSize(def->type);
     length = (int)nameLength + 2 + 1 + 1 + 1 + 4 + 4 + 2 + 2 + valueSize;
     if (enums != NULL) {
@@ -1927,7 +1939,7 @@ static int handleSettingInfo(const mspPacket_t *request, uint8_t *reply,
         return -1;
     }
 
-    memcpy(reply, def->name, nameLength);
+    memcpy(reply, reportName, nameLength);
     offset = nameLength;
     putU16(&reply[offset], group->id);
     offset += 2;
@@ -1939,7 +1951,7 @@ static int handleSettingInfo(const mspPacket_t *request, uint8_t *reply,
     putU32(&reply[offset], maxValue);
     offset += 4;
     {
-        int reported = paramInavIndexForName(def->name);
+        int reported = paramInavIndexForName(reportName);
 
         if (reported < 0) {
             /* No iNav index: report a sentinel the reader will not resolve. */
@@ -1990,7 +2002,7 @@ static int handleSettingWrite(const mspPacket_t *request, uint8_t *reply,
         return -1;
     }
     def = paramAt(index);
-    if (def == NULL) {
+    if (def == NULL || settingTypeIsMspUnavailable(def)) {
         return -1;
     }
     if (strncmp(def->name, "serial_port_", 12) == 0 ||
@@ -2006,7 +2018,9 @@ static int handleSettingWrite(const mspPacket_t *request, uint8_t *reply,
         value = (int32_t)request->payload[header];
         break;
     case 2:
-        value = (int32_t)readU16(&request->payload[header]);
+        value = (def->type == PARAM_I16)
+                    ? (int32_t)(int16_t)readU16(&request->payload[header])
+                    : (int32_t)readU16(&request->payload[header]);
         break;
     default:
         value = (int32_t)readU32(&request->payload[header]);
@@ -2520,9 +2534,9 @@ static void writeArmingConfig(uint8_t *reply)
 
 /*
  * MSP_BOARD_ALIGNMENT (38), 6 bytes (iNav/6.0/src/main/fc/fc_msp.c:978-982).
- * Returns align_board_roll/pitch/yaw as iNav's signed deci-degrees.  The
- * imu_axis_perm/imu_axis_sign map is a separate 90-degree perm/sign layer
- * applied in sensor_bus.c, so it is not projected here.
+ * Returns align_board_roll/pitch/yaw as iNav's signed deci-degrees.  That
+ * standard iNav board rotation is the only rotation layer; sensor_bus applies
+ * no IMU axis permutation or sign map.
  */
 static void writeBoardAlignment(uint8_t *reply)
 {
@@ -3532,16 +3546,6 @@ static int16_t hitlGyroToLsb(uint16_t value)
     return (int16_t)scaled;
 }
 
-static int16_t negateI16Sat(int16_t value)
-{
-    int32_t negated = -(int32_t)value;
-
-    if (negated > INT16_MAX) {
-        negated = INT16_MAX;
-    }
-    return (int16_t)negated;
-}
-
 /*
  * MSP_SIMULATOR (0x201F).
  *
@@ -3807,25 +3811,20 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
         if ((uint32_t)offset + 16u <= size) {
             imuSample_t imu;
             baroSample_t baro;
-            magSample_t mag;
+            magNormalizedSample_t mag;
 
             imu.ax = hitlAccToLsb(readLeU16(&p[offset]));
-            /*
-             * iNav HIL accel Y is right-negative (simData.cpp:325-337), while
-             * the project Mahony body frame is right-positive; negate only Y.
-             * Accel X forward and Z up match iNav fc_msp.c:4040-4043.
-             */
-            imu.ay = negateI16Sat(hitlAccToLsb(readLeU16(&p[offset + 2])));
+            imu.ay = hitlAccToLsb(readLeU16(&p[offset + 2]));
             imu.az = hitlAccToLsb(readLeU16(&p[offset + 4]));
             /*
-             * The plugin speaks iNav signs: gyro y (pitch-up) and z
-             * (yaw-clockwise) are negated on its way out, while project IMU
-             * rates are positive for both. Negate them back here; roll/gx is
-             * already positive in both conventions.
+             * iNav fc_msp.c:4040-4050 writes the wire accel and gyro straight
+             * into acc.accADCf / gyro.gyroADCf with no sign conversion.  The
+             * simulator already speaks the same iNav body axes, so only the
+             * unit conversion remains here.
              */
             imu.gx = hitlGyroToLsb(readLeU16(&p[offset + 6]));
-            imu.gy = (int16_t)-hitlGyroToLsb(readLeU16(&p[offset + 8]));
-            imu.gz = (int16_t)-hitlGyroToLsb(readLeU16(&p[offset + 10]));
+            imu.gy = hitlGyroToLsb(readLeU16(&p[offset + 8]));
+            imu.gz = hitlGyroToLsb(readLeU16(&p[offset + 10]));
             imu.tempCentiC = 2500;
             imu.timestampMs = 0;
             hilInjectImu(&imu);
@@ -3836,9 +3835,12 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
             hilInjectBaro(&baro);
 
             if ((uint32_t)offset + 22u <= size) {
-                mag.mx = (int16_t)readLeU16(&p[offset + 16]);
-                mag.my = (int16_t)readLeU16(&p[offset + 18]);
-                mag.mz = (int16_t)readLeU16(&p[offset + 20]);
+                /* The wire triple is iNav's ~1090 LSB/G domain.  HIL carries
+                 * normalized body-frame MAG, so divide by 20 (integer
+                 * truncation toward zero); no calibration or mount is applied. */
+                mag.x = (int16_t)readLeU16(&p[offset + 16]) / 20;
+                mag.y = (int16_t)readLeU16(&p[offset + 18]) / 20;
+                mag.z = (int16_t)readLeU16(&p[offset + 20]) / 20;
                 mag.timestampMs = 0;
                 hilInjectMag(&mag);
             }
@@ -4777,8 +4779,10 @@ static int handleSensorConfigSet(const mspPacket_t *request, uint8_t *reply,
  * conversion is the identity.  The wire gain has unity 4096 and the project
  * gain has unity 32767, so the mapping is scale = round(wire * 32767 / 4096).
  *
- * The magnetometer zero/gain and the optical-flow scale have no source in this
- * firmware, so they read as zero instead of an invented value.
+ * The magnetometer zero and gain are raw sensor counts with iNav's 1024 gain
+ * unity (fc_msp.c:1411-1416, compass.c:76); the accelerometer gain stays at
+ * 4096.  The optical-flow scale has no source in this firmware and reads as
+ * zero.
  */
 static q15_t accelScaleFromWire(uint16_t wire)
 {
@@ -4805,35 +4809,60 @@ static void writeCalibrationData(uint8_t *reply)
                accelScaleToWire(result->accelScale[axis]));
     }
     for (int axis = 0; axis < 3; ++axis) {
-        putU16(&reply[13 + axis * 2],
-               (uint16_t)result->magOffset[axis]);
+        /* Raw chip counts, exactly as persisted (uint16 cast of int16). */
+        putU16(&reply[13 + axis * 2], (uint16_t)result->magZero[axis]);
     }
     putU16(&reply[19], 0);
     for (int axis = 0; axis < 3; ++axis) {
-        /* The diagonal soft-iron terms use the same 4096-unity wire scale as
-         * the accelerometer gain; off-diagonals have no MSP field. */
-        putU16(&reply[21 + axis * 2],
-               accelScaleToWire(result->magMatrix[axis * 3 + axis]));
+        /* Raw gain with iNav's 1024 unity (compass.c:76). */
+        putU16(&reply[21 + axis * 2], (uint16_t)result->magGain[axis]);
     }
 }
 
 /*
  * MSP_SET_CALIBRATION_DATA (15), >= 18 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:2409-2440).  The request starts with the six
- * accel fields and carries no axis-flag byte.  The mag/opflow fields that may
- * follow are consumed and ignored because this firmware has no source for
- * them.  The whole frame is validated before calibSetAccelCalibration() so a
- * rejected request changes nothing and never saves.
+ * (iNav/6.0/src/main/fc/fc_msp.c:2528-2560).  The request starts with the six
+ * accel fields and carries no axis-flag byte.  From 18 bytes the magZero and
+ * opflow regions are present; the Configurator save path sends 27 bytes and
+ * adds the three iNav magGain fields at 20..25.  The Configurator save payload
+ * is 26 bytes (the reply has an extra leading flags byte).  Lengths 18/20/22/24
+ * update mag zero while preserving the persisted gain; 26/27 update both;
+ * every other length is rejected.  The whole frame is validated before either
+ * setter so a rejected request changes nothing and never saves.
  */
 static int handleCalibrationDataSet(const mspPacket_t *request, uint8_t *reply,
                                     int replySize)
 {
+    static const char *const k_gainNames[3] = {
+        "maggain_x", "maggain_y", "maggain_z",
+    };
     const uint8_t *payload = request->payload;
     calibAccelCalibration_t trim;
+    calibMagCalibration_t mag;
+    uint16_t dataSize = request->dataSize;
+    bool haveGain = (dataSize == 26 || dataSize == 27);
 
     (void)reply;
     (void)replySize;
-    if (request->dataSize < 18) {
+
+    /*
+     * iNav fc_msp.c:2525-2563 lengths: 18..24 carry accel + mag zero and may
+     * carry the ignored opflow field; 26/27 also carry mag gain.  Every field
+     * is validated before either setter so a rejected frame changes nothing.
+     */
+    if (dataSize < 18) {
+        return -1;
+    }
+    if (dataSize > 18 && dataSize < 20) {
+        return -1;
+    }
+    if (dataSize > 20 && dataSize < 22) {
+        return -1;
+    }
+    if (dataSize > 22 && dataSize < 24) {
+        return -1;
+    }
+    if (dataSize == 25 || dataSize > 27) {
         return -1;
     }
 
@@ -4856,49 +4885,82 @@ static int handleCalibrationDataSet(const mspPacket_t *request, uint8_t *reply,
         trim.scale[axis] = accelScaleFromWire(wire);
     }
 
-    return calibSetAccelCalibration(&trim) ? 0 : -1;
+    for (int axis = 0; axis < 3; ++axis) {
+        mag.zero[axis] = readI16(&payload[12 + axis * 2]);
+    }
+    if (haveGain) {
+        for (int axis = 0; axis < 3; ++axis) {
+            mag.gain[axis] = readI16(&payload[20 + axis * 2]);
+            if (mag.gain[axis] < 1) {
+                return -1;
+            }
+        }
+    } else {
+        /* Short forms never reset gain; read the persisted values back so the
+         * whole-struct write preserves them. */
+        for (int axis = 0; axis < 3; ++axis) {
+            int32_t persisted = 0;
+
+            if (!paramGet(k_gainNames[axis], &persisted)) {
+                return -1;
+            }
+            if (persisted < 1 || persisted > INT16_MAX) {
+                return -1;
+            }
+            mag.gain[axis] = (int16_t)persisted;
+        }
+    }
+
+    if (!calibSetAccelCalibration(&trim)) {
+        return -1;
+    }
+    if (!calibSetMagCalibration(&mag)) {
+        return -1;
+    }
+    return 0;
 }
 
 /*
- * MSP_ACC_CALIBRATION (205), no payload
- * (iNav fc_msp.c:4237-4240): start the six-face accelerometer calibration and
- * ACK immediately; the Configurator polls MSP_CALIBRATION_DATA for the face
- * bitmap while the state machine collects the samples.
+ * MSP_ACC_CALIBRATION (205)
+ * (iNav fc_msp.c:2591-2596): armed -> MSP_RESULT_ERROR, otherwise call the
+ * accel start path and ACK.  iNav never reads the payload and has no length
+ * gate, so a request with any payload length still ACKs.  accStartCalibration()
+ * returns void, so a start the state machine ignores (face undetectable, or a
+ * completed calibration and a non-top-up pose) still ACKs; the Configurator
+ * keeps polling MSP_CALIBRATION_DATA for the face bitmap.
  */
 static int handleAccCalibration(const mspPacket_t *request, uint8_t *reply,
                                 int replySize)
 {
+    (void)request;
     (void)reply;
     (void)replySize;
-    if (request->dataSize != 0) {
+    if ((mspFcSnapshotArmingFlags() & MSP_FC_ARMING_FLAG_ARMED) != 0) {
         return -1;
     }
-    if (calibStart(CALIB_ACCEL)) {
-        return 0;
-    }
-    /* iNav ignores a second start while a run is active; the configurator
-     * re-sends the command every two seconds while it polls the face mask. */
-    return strcmp(calibLastReason(), "busy") == 0 ? 0 : -1;
+    (void)calibStart(CALIB_ACCEL);
+    return 0;
 }
 
 /*
- * MSP_MAG_CALIBRATION (206), no payload
- * (iNav fc_msp.c:4242-4245): the configurator sends one byte (the timeout, 120
- * in iNav) but the value is not used here; the state machine runs until the
- * sphere fit completes or CALIB_TIMEOUT_MS elapses.
+ * MSP_MAG_CALIBRATION (206)
+ * (iNav fc_msp.c:2598-2602): armed -> MSP_RESULT_ERROR, otherwise set the
+ * calibration flag and ACK.  The payload is never read and there is no length
+ * gate, so the Configurator's one-byte timeout request and a two-byte request
+ * both ACK.  A repeated request while a mag run is active re-arms the 30 s
+ * window (compass.c:383-409).
  */
 static int handleMagCalibration(const mspPacket_t *request, uint8_t *reply,
                                 int replySize)
 {
+    (void)request;
     (void)reply;
     (void)replySize;
-    if (request->dataSize > 1) {
+    if ((mspFcSnapshotArmingFlags() & MSP_FC_ARMING_FLAG_ARMED) != 0) {
         return -1;
     }
-    if (calibStart(CALIB_MAG)) {
-        return 0;
-    }
-    return strcmp(calibLastReason(), "busy") == 0 ? 0 : -1;
+    (void)calibStart(CALIB_MAG);
+    return 0;
 }
 
 /*

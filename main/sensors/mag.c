@@ -7,12 +7,16 @@
  *
  * Register sequences follow iNav 6.0:
  *   - QMC5883L: reset CONF2, confirm standby CONF1, then 0x0B = 0x01 and
- *     CONF1 = continuous | 200 Hz | OSR512 | 8 G (compass_qmc5883l.c:75-142).
+ *     CONF1 = continuous | 200 Hz | OSR512 | 8 G (compass_qmc5883l.c:75-142);
+ *     8 G sensitivity is 3000 LSB/G.
  *   - HMC5883L: CONFA 0x78 (8 samples, 75 Hz), CONFB 0x20 (+-1.3 Ga), mode 0,
- *     with the 5/5/100 ms settles (compass_hmc5883l.c:196-211).
+ *     with the 5/5/100 ms settles (compass_hmc5883l.c:196-211); 1.3 Ga
+ *     sensitivity is 1090 LSB/G.
  */
 #include "mag.h"
 #include "compass_qmc5883p.h"
+
+#include <limits.h>
 
 #include "compass_ak8963.h"
 #include "driver_registry.h"
@@ -43,11 +47,57 @@
 #define HMC_CONFIG_SETTLE_MS 5U
 #define HMC_MODE_SETTLE_MS 100U
 
-#define QMC_LSB_PER_GAUSS 24000
-#define HMC_LSB_PER_GAUSS 1417
-
 static magDev_t s_mag;
 static magType_t s_type = MAG_NONE;
+
+/* BEGIN mag type metadata table (single source of LSB/axis constants) */
+static const magMetadata_t s_magMetadata[] = {
+    [MAG_NONE] = { 0, { 0, 1, 2 }, { 0, 0, 0 } },
+    [MAG_QMC5883L] = { 3000, { 0, 1, 2 }, { 0, 0, 0 } },
+    [MAG_HMC5883L] = { 1090, { 0, 2, 1 }, { 0, 0, 0 } },
+    [MAG_AK8963] = { 667, { 0, 1, 2 }, { 1, 0, 1 } },
+    [MAG_QMC5883P] = { 15000, { 0, 1, 2 }, { 0, 0, 0 } },
+};
+/* END mag type metadata table */
+
+const magMetadata_t *magTypeMetadata(magType_t type)
+{
+    if ((unsigned int)type >= sizeof(s_magMetadata) / sizeof(s_magMetadata[0])) {
+        return NULL;
+    }
+    return &s_magMetadata[type];
+}
+
+void magDevApplyMetadata(magDev_t *mag)
+{
+    const magMetadata_t *metadata;
+
+    if (mag == NULL) {
+        return;
+    }
+    metadata = magTypeMetadata(mag->type);
+    if (metadata == NULL) {
+        return;
+    }
+    mag->lsbPerGauss = metadata->lsbPerGauss;
+    for (size_t i = 0U; i < 3U; ++i) {
+        mag->axisMap[i] = metadata->axisMap[i];
+        mag->axisSign[i] = metadata->axisSign[i];
+    }
+}
+
+void magDevReset(magDev_t *mag)
+{
+    if (mag == NULL) {
+        return;
+    }
+    mag->type = MAG_NONE;
+    mag->initFn = NULL;
+    mag->readFn = NULL;
+    mag->rawReadFn = NULL;
+    mag->dev.healthy = false;
+    magDevApplyMetadata(mag);
+}
 
 static bool writeReg(uint8_t addr, uint8_t reg, uint8_t value)
 {
@@ -56,7 +106,7 @@ static bool writeReg(uint8_t addr, uint8_t reg, uint8_t value)
     return halI2cWrite(addr, buf, sizeof(buf));
 }
 
-static bool qmcRead(magDev_t *mag, int16_t *mx, int16_t *my, int16_t *mz)
+static bool qmcRead(magDev_t *mag, int16_t raw[3])
 {
     uint8_t buf[6];
     uint8_t addr = mag->dev.busDev.address;
@@ -64,9 +114,9 @@ static bool qmcRead(magDev_t *mag, int16_t *mx, int16_t *my, int16_t *mz)
     if (!halI2cRead(addr, QMC_REG_DATA, buf, sizeof(buf))) {
         return false;
     }
-    *mx = q15FromRat((int16_t)((buf[1] << 8) | buf[0]), QMC_LSB_PER_GAUSS);
-    *my = q15FromRat((int16_t)((buf[3] << 8) | buf[2]), QMC_LSB_PER_GAUSS);
-    *mz = q15FromRat((int16_t)((buf[5] << 8) | buf[4]), QMC_LSB_PER_GAUSS);
+    raw[0] = (int16_t)((buf[1] << 8) | buf[0]);
+    raw[1] = (int16_t)((buf[3] << 8) | buf[2]);
+    raw[2] = (int16_t)((buf[5] << 8) | buf[4]);
     return true;
 }
 
@@ -78,7 +128,7 @@ static bool qmcInit(magDev_t *mag)
            writeReg(addr, QMC_REG_CTRL1, QMC_CTRL1_CONTINUOUS_200HZ_8G);
 }
 
-static bool hmcRead(magDev_t *mag, int16_t *mx, int16_t *my, int16_t *mz)
+static bool hmcRead(magDev_t *mag, int16_t raw[3])
 {
     uint8_t buf[6];
     uint8_t addr = mag->dev.busDev.address;
@@ -86,9 +136,10 @@ static bool hmcRead(magDev_t *mag, int16_t *mx, int16_t *my, int16_t *mz)
     if (!halI2cRead(addr, HMC_REG_DATA, buf, sizeof(buf))) {
         return false;
     }
-    *mx = q15FromRat((int16_t)((buf[0] << 8) | buf[1]), HMC_LSB_PER_GAUSS);
-    *mz = q15FromRat((int16_t)((buf[2] << 8) | buf[3]), HMC_LSB_PER_GAUSS);
-    *my = q15FromRat((int16_t)((buf[4] << 8) | buf[5]), HMC_LSB_PER_GAUSS);
+    /* Registers are X, Z, Y; the common layer maps them to body x/y/z. */
+    raw[0] = (int16_t)((buf[0] << 8) | buf[1]);
+    raw[1] = (int16_t)((buf[2] << 8) | buf[3]);
+    raw[2] = (int16_t)((buf[4] << 8) | buf[5]);
     return true;
 }
 
@@ -134,6 +185,8 @@ static bool qmcDetect(magDev_t *mag)
     mag->dev.sampleRateHz = 200U;
     mag->initFn = qmcInit;
     mag->readFn = qmcRead;
+    mag->rawReadFn = qmcRead;
+    magDevApplyMetadata(mag);
     return true;
 }
 
@@ -152,6 +205,8 @@ static bool hmcDetect(magDev_t *mag)
     mag->dev.sampleRateHz = 75U;
     mag->initFn = hmcInit;
     mag->readFn = hmcRead;
+    mag->rawReadFn = hmcRead;
+    magDevApplyMetadata(mag);
     return true;
 }
 
@@ -183,6 +238,7 @@ bool magDetectAndInit(magDev_t *mag, busDevice_t *bus,
         return false;
     }
 
+    magDevReset(mag);
     sensorDevSetBus(&mag->dev, bus);
     if (result != NULL) {
         result->status = SENSOR_PROBE_ABSENT;
@@ -228,6 +284,12 @@ bool magDetectAndInit(magDev_t *mag, busDevice_t *bus,
     }
 
     mag->dev.healthy = true;
+    /*
+     * sensor_bus.c owns the production magDev_t and calls this function
+     * directly; magInit() is not on that path.  Keep magGetType() in sync so
+     * MSP/CLI calibration unit conversions know the active driver's LSB/G.
+     */
+    s_type = mag->type;
     if (result != NULL) {
         result->status = SENSOR_PROBE_OK;
         result->whoAmI = mag->dev.whoAmI;
@@ -237,24 +299,62 @@ bool magDetectAndInit(magDev_t *mag, busDevice_t *bus,
     return true;
 }
 
-bool magReadDevice(magDev_t *mag, magSample_t *out)
+bool magReadDeviceRaw(magDev_t *mag, magRawSample_t *out)
 {
-    int16_t mx = 0;
-    int16_t my = 0;
-    int16_t mz = 0;
+    int16_t raw[3];
+    int16_t mapped[3];
 
-    if (mag == NULL || out == NULL || !mag->dev.healthy || mag->readFn == NULL) {
+    if (mag == NULL || out == NULL || !mag->dev.healthy ||
+        mag->rawReadFn == NULL) {
         return false;
     }
-    if (!mag->readFn(mag, &mx, &my, &mz)) {
+    if (!mag->rawReadFn(mag, raw)) {
         mag->dev.errors++;
         return false;
     }
 
-    out->mx = mx;
-    out->my = my;
-    out->mz = mz;
+    for (size_t i = 0U; i < 3U; ++i) {
+        int32_t value = raw[(unsigned int)mag->axisMap[i]];
+
+        if (mag->axisSign[i] != 0U) {
+            value = -value;
+        }
+        if (value > INT16_MAX) {
+            value = INT16_MAX;
+        } else if (value < INT16_MIN) {
+            value = INT16_MIN;
+        }
+        mapped[i] = (int16_t)value;
+    }
+
+    out->mx = mapped[0];
+    out->my = mapped[1];
+    out->mz = mapped[2];
     out->timestampMs = platformMillis();
+    return true;
+}
+
+bool magReadDevice(magDev_t *mag, magSample_t *out)
+{
+    magRawSample_t raw;
+
+    if (mag == NULL || out == NULL) {
+        return false;
+    }
+    if (!magReadDeviceRaw(mag, &raw)) {
+        return false;
+    }
+
+    if (mag->lsbPerGauss == 0) {
+        out->mx = raw.mx;
+        out->my = raw.my;
+        out->mz = raw.mz;
+    } else {
+        out->mx = q15FromRat(raw.mx, mag->lsbPerGauss);
+        out->my = q15FromRat(raw.my, mag->lsbPerGauss);
+        out->mz = q15FromRat(raw.mz, mag->lsbPerGauss);
+    }
+    out->timestampMs = raw.timestampMs;
     return true;
 }
 

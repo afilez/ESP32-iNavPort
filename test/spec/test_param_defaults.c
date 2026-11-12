@@ -2,10 +2,20 @@
 
 #include <stdbool.h>
 #include "param_defaults.h"
+#include "target_config.h"
 
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
+
+_Static_assert(TARGET_MAG_ALIGN == 0,
+               "target MAG 90-degree align default must be iNav zero");
+_Static_assert(TARGET_MAG_ALIGN_ROLL == 0,
+               "target MAG roll default must be zero");
+_Static_assert(TARGET_MAG_ALIGN_PITCH == 0,
+               "target MAG pitch default must be zero");
+_Static_assert(TARGET_MAG_ALIGN_YAW == 0,
+               "target MAG yaw default must be zero");
 
 void setUp(void)
 {
@@ -125,6 +135,12 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_Q15, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strncmp(p->name, "magzero_", 8) == 0 ||
+                   strncmp(p->name, "maggain_", 8) == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_I16, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+            TEST_ASSERT_EQUAL_STRING("-", p->unit);
         } else if (strncmp(p->name, "mag_", 4) == 0) {
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
@@ -168,12 +184,6 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
-            TEST_ASSERT_EQUAL_STRING("-", p->unit);
-        } else if (strcmp(p->name, "imu_axis_perm") == 0 ||
-                   strcmp(p->name, "imu_axis_sign") == 0) {
-            TEST_ASSERT_EQUAL_INT(PARAM_DEF_I32, p->type);
-            TEST_ASSERT_EQUAL_INT32(0, p->defaultValue);
-            TEST_ASSERT_EQUAL_INT32(0, p->min);
             TEST_ASSERT_EQUAL_STRING("-", p->unit);
         } else if (strcmp(p->name, "led_enable") == 0 ||
                    strcmp(p->name, "led_brightness") == 0) {
@@ -429,32 +439,65 @@ static const paramDefault_t *findDefault(const char *name)
 
 static void test_mag_default_table(void)
 {
-    const paramDefault_t *ofs = findDefault("mag_ofs_x");
-    const paramDefault_t *scale = findDefault("mag_scale_x");
-    const paramDefault_t *perm = findDefault("mag_axis_perm");
-    const paramDefault_t *sign = findDefault("mag_axis_sign");
+    static const char *const zeroNames[3] = {
+        "magzero_x", "magzero_y", "magzero_z"
+    };
+    static const char *const gainNames[3] = {
+        "maggain_x", "maggain_y", "maggain_z"
+    };
+    const paramDefault_t *declination = findDefault("mag_declination");
 
-    TEST_ASSERT_NOT_NULL(ofs);
-    TEST_ASSERT_EQUAL_INT(PARAM_DEF_Q15, ofs->type);
-    TEST_ASSERT_EQUAL_INT32(0, ofs->defaultValue);
-    TEST_ASSERT_EQUAL_STRING("gauss", ofs->unit);
+    for (size_t i = 0; i < 3; ++i) {
+        const paramDefault_t *zero = findDefault(zeroNames[i]);
+        const paramDefault_t *gain = findDefault(gainNames[i]);
 
-    TEST_ASSERT_NOT_NULL(scale);
-    TEST_ASSERT_EQUAL_INT(PARAM_DEF_Q15, scale->type);
-    TEST_ASSERT_EQUAL_INT32(32767, scale->defaultValue);
-    TEST_ASSERT_EQUAL_STRING("ratio", scale->unit);
+        TEST_ASSERT_NOT_NULL(zero);
+        TEST_ASSERT_EQUAL_INT(PARAM_DEF_I16, zero->type);
+        TEST_ASSERT_EQUAL_INT32(0, zero->defaultValue);
+        TEST_ASSERT_EQUAL_INT32(-32768, zero->min);
+        TEST_ASSERT_EQUAL_INT32(32767, zero->max);
+        TEST_ASSERT_EQUAL_STRING("-", zero->unit);
 
-    TEST_ASSERT_NOT_NULL(perm);
-    TEST_ASSERT_EQUAL_INT(PARAM_DEF_I32, perm->type);
-    TEST_ASSERT_EQUAL_INT32(0, perm->defaultValue);
-    TEST_ASSERT_EQUAL_INT32(0, perm->min);
-    TEST_ASSERT_EQUAL_INT32(5, perm->max);
+        TEST_ASSERT_NOT_NULL(gain);
+        TEST_ASSERT_EQUAL_INT(PARAM_DEF_I16, gain->type);
+        TEST_ASSERT_EQUAL_INT32(1024, gain->defaultValue);
+        TEST_ASSERT_EQUAL_INT32(1, gain->min);
+        TEST_ASSERT_EQUAL_INT32(32767, gain->max);
+        TEST_ASSERT_EQUAL_STRING("-", gain->unit);
+    }
 
-    TEST_ASSERT_NOT_NULL(sign);
-    TEST_ASSERT_EQUAL_INT(PARAM_DEF_I32, sign->type);
-    TEST_ASSERT_EQUAL_INT32(4, sign->defaultValue);
-    TEST_ASSERT_EQUAL_INT32(0, sign->min);
-    TEST_ASSERT_EQUAL_INT32(7, sign->max);
+    TEST_ASSERT_NOT_NULL(declination);
+    TEST_ASSERT_EQUAL_INT(PARAM_DEF_I32, declination->type);
+    TEST_ASSERT_EQUAL_INT32(0, declination->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(-18000, declination->min);
+    TEST_ASSERT_EQUAL_INT32(18000, declination->max);
+    TEST_ASSERT_EQUAL_STRING("cdeg", declination->unit);
+
+    TEST_ASSERT_NULL(findDefault("mag_ofs_x")); /* historical name check */
+    TEST_ASSERT_NULL(findDefault("mag_scale_x")); /* historical name check */
+    TEST_ASSERT_NULL(findDefault("mag_axis_perm"));
+    TEST_ASSERT_NULL(findDefault("mag_axis_sign"));
+}
+
+static void test_target_mag_align_defaults_are_explicit(void)
+{
+    const paramDefault_t *align = findDefault("align_mag");
+    const paramDefault_t *roll = findDefault("align_mag_roll");
+    const paramDefault_t *pitch = findDefault("align_mag_pitch");
+    const paramDefault_t *yaw = findDefault("align_mag_yaw");
+
+    TEST_ASSERT_NOT_NULL(align);
+    TEST_ASSERT_NOT_NULL(roll);
+    TEST_ASSERT_NOT_NULL(pitch);
+    TEST_ASSERT_NOT_NULL(yaw);
+    TEST_ASSERT_EQUAL_INT32(TARGET_MAG_ALIGN, align->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(TARGET_MAG_ALIGN_ROLL, roll->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(TARGET_MAG_ALIGN_PITCH, pitch->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(TARGET_MAG_ALIGN_YAW, yaw->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, align->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, roll->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, pitch->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, yaw->defaultValue);
 }
 
 static void test_pid_default_table(void)
@@ -535,26 +578,6 @@ static void test_pwm_range_default_table(void)
     TEST_ASSERT_EQUAL_INT32(0, maxUs->min);
     TEST_ASSERT_EQUAL_INT32(65535, maxUs->max);
     TEST_ASSERT_EQUAL_STRING("us", maxUs->unit);
-}
-
-static void test_imu_mount_default_table(void)
-{
-    const paramDefault_t *perm = findDefault("imu_axis_perm");
-    const paramDefault_t *sign = findDefault("imu_axis_sign");
-
-    TEST_ASSERT_NOT_NULL(perm);
-    TEST_ASSERT_EQUAL_INT(PARAM_DEF_I32, perm->type);
-    TEST_ASSERT_EQUAL_INT32(0, perm->defaultValue);
-    TEST_ASSERT_EQUAL_INT32(0, perm->min);
-    TEST_ASSERT_EQUAL_INT32(5, perm->max);
-    TEST_ASSERT_EQUAL_STRING("-", perm->unit);
-
-    TEST_ASSERT_NOT_NULL(sign);
-    TEST_ASSERT_EQUAL_INT(PARAM_DEF_I32, sign->type);
-    TEST_ASSERT_EQUAL_INT32(0, sign->defaultValue);
-    TEST_ASSERT_EQUAL_INT32(0, sign->min);
-    TEST_ASSERT_EQUAL_INT32(7, sign->max);
-    TEST_ASSERT_EQUAL_STRING("-", sign->unit);
 }
 
 static void test_led_default_table(void)
@@ -902,12 +925,12 @@ int main(void)
     RUN_TEST(test_feature_defaults);
     RUN_TEST(test_v1_values);
     RUN_TEST(test_mag_default_table);
+    RUN_TEST(test_target_mag_align_defaults_are_explicit);
     RUN_TEST(test_pid_default_table);
     RUN_TEST(test_pwm_range_default_table);
     RUN_TEST(test_led_default_table);
     RUN_TEST(test_led_strip_scalar_default_table);
     RUN_TEST(test_imu_type_default_table);
-    RUN_TEST(test_imu_mount_default_table);
     RUN_TEST(test_mode_activation_default_table);
     RUN_TEST(test_failsafe_default_table);
     RUN_TEST(test_battery_default_table);

@@ -68,8 +68,8 @@
  *                      not iNav PG_LED_STRIP_CONFIG data; PG 27 owns the
  *                      ledstrip_* strip configuration appended by r65b.
  *   2003 sensor_hardware INVENTED: iNav's PG_ACCELEROMETER_CONFIG (35) and
- *                      PG_COMPASS_CONFIG (40) already own accel_* and mag_*
- *                      parameters earlier in the table.  Registering
+ *                      PG_COMPASS_CONFIG (40) already own accel_* and the
+ *                      raw magzero_/maggain_ parameters.  Registering
  *                      acc_hardware/mag_hardware there would split those
  *                      groups into two runs, and pgRegistryParamRange()
  *                      refuses a split group, so the whole sensor-hardware
@@ -108,10 +108,10 @@
  *                      claimed by an earlier group.
  *
  * Prefix ownership follows iNav's setting -> PG mapping where a counterpart
- * exists: serialrx_* is PG_RX_CONFIG (settings.yaml:608,673-687), mode_operator
- * is PG_MODE_ACTIVATION_OPERATOR_CONFIG (settings.yaml:3736), and imu_axis_*
- * is the local board mounting map, i.e. PG_BOARD_ALIGNMENT
- * (settings.yaml:871-890).
+ * exists: serialrx_* is PG_RX_CONFIG (settings.yaml:608,673-687) and
+ * mode_operator is PG_MODE_ACTIVATION_OPERATOR_CONFIG (settings.yaml:3736).
+ * PG_BOARD_ALIGNMENT (settings.yaml:871-890) is block-only here because the
+ * standard align_board_* settings sit in the appended tail run below.
  *
  * A prefix field may list several comma-separated prefixes when a group's
  * settings share no single prefix.  The two battery groups need that: iNav
@@ -132,7 +132,7 @@ static const pgRegistryEntry_t s_groups[] = {
      "failsafe_stick_threshold,failsafe_fw_roll_angle,"
      "failsafe_fw_pitch_angle,failsafe_fw_yaw_rate,failsafe_min_distance,"
      "failsafe_min_distance_procedure,failsafe_mission_delay"},
-    {2,    PG_REGISTRY_VERSION_LAYOUT, "board_alignment", "imu_axis_"},
+    {2,    PG_REGISTRY_VERSION_LAYOUT, "board_alignment", NULL},
     {10,   PG_REGISTRY_VERSION_LAYOUT, "gyro",            "gyro_"},
     {11,   PG_REGISTRY_VERSION_LAYOUT, "battery_profiles",
      "bat_cells,vbat_cell_detect_voltage,vbat_max_cell_voltage,"
@@ -162,8 +162,7 @@ static const pgRegistryEntry_t s_groups[] = {
     {35,   PG_REGISTRY_VERSION_LAYOUT, "accelerometer",   "accel_"},
     {37,   PG_REGISTRY_VERSION_LAYOUT, "adjustment_ranges", NULL},
     {40,   PG_REGISTRY_VERSION_LAYOUT, "compass",
-     "mag_ofs_x,mag_ofs_y,mag_ofs_z,mag_scale_x,mag_scale_y,mag_scale_z,"
-     "mag_axis_perm,mag_axis_sign"},
+     "magzero_,maggain_"},
     {41,   PG_REGISTRY_VERSION_LAYOUT, "modes",           "mode_activation_"},
     {42,   PG_REGISTRY_VERSION_LAYOUT, "servo",
      "servo_autotrim_rotation_limit"},
@@ -199,9 +198,9 @@ static const pgRegistryEntry_t s_groups[] = {
     {2014, PG_REGISTRY_VERSION_LAYOUT, "receiver_primary", "receiver_type"},
     /*
      * Storage id 2 is the board-alignment block and storage id 40 is the
-     * compass-config block, but registry ids 2 and 40 already own the
-     * mid-table imu_axis_ and mag_* parameters.  The appended alignment
-     * parameters form one tail run, so they take fresh INVENTED ids instead.
+     * compass-config block; registry id 40 owns the raw magzero_/maggain_ tail
+     * run.  The appended alignment parameters form one tail run, so they take
+     * fresh INVENTED ids instead.
      */
     {2015, PG_REGISTRY_VERSION_LAYOUT, "board_alignment_angles", "align_board_"},
     {2016, PG_REGISTRY_VERSION_LAYOUT, "compass_alignment", "align_mag"},
@@ -307,6 +306,14 @@ static const pgRegistryEntry_t s_groups[] = {
     {2030, PG_REGISTRY_VERSION_LAYOUT, "failsafe_window",
      "failsafe_channel,failsafe_min,failsafe_max,failsafe_min_rx2,"
      "failsafe_max_rx2"},
+    /*
+     * iNav owns mag_declination in PG_COMPASS_CONFIG (40), but group 40 owns
+     * the magzero_/maggain_ tail run and declination is a separate row before
+     * it.  Splitting PG 40 would make its range unadvertisable, so the exact
+     * name takes a local tail group.
+     */
+    {2031, PG_REGISTRY_VERSION_LAYOUT, "compass_declination",
+     "mag_declination"},
 };
 
 static int groupCount(void)
@@ -350,6 +357,7 @@ static uint16_t paramStorageSize(paramType_t type)
     case PARAM_BOOL:
         return 1;
     case PARAM_U16:
+    case PARAM_I16:
         return 2;
     case PARAM_U32:
     case PARAM_I32:

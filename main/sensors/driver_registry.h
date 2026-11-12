@@ -81,6 +81,7 @@ const char *sensorProbeStatusName(sensorProbeStatus_t status);
 bool magDetectAndInit(magDev_t *mag, busDevice_t *bus,
                       sensorDetectResult_t *result);
 bool magReadDevice(magDev_t *mag, magSample_t *out);
+bool magReadDeviceRaw(magDev_t *mag, magRawSample_t *out);
 
 /* Per-class outcome recorded by sensorBusInit()/sensorBusProcess500Hz().
  * Implemented in sensor_bus.c; declared here so the diagnostic command can

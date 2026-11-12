@@ -29,7 +29,7 @@ static hilStamp_t s_truthStamp;
 
 static imuSample_t s_imu;
 static baroSample_t s_baro;
-static magSample_t s_mag;
+static magNormalizedSample_t s_mag;
 static hilAttitudeTruth_t s_truth;
 static uint8_t s_vbatDeciVolt;
 static uint16_t s_airspeedCms;
@@ -211,7 +211,7 @@ bool hilHasBaro(void)
     return s_active && s_baroStamp.have;
 }
 
-void hilInjectMag(const magSample_t *sample)
+void hilInjectMag(const magNormalizedSample_t *sample)
 {
     if (sample == NULL) {
         return;
@@ -222,7 +222,7 @@ void hilInjectMag(const magSample_t *sample)
     s_magStamp.timestampMs = s_mag.timestampMs;
 }
 
-bool hilGetMag(magSample_t *out)
+bool hilGetMag(magNormalizedSample_t *out)
 {
     if (out == NULL || !s_active || !isFresh(&s_magStamp, platformMillis())) {
         return false;

@@ -114,6 +114,82 @@ static void test_rotate_90_about_each_axis(void)
     TEST_ASSERT_EQUAL_INT16(32767, out[2]);
 }
 
+static void test_rotate_inverse_round_trip(void)
+{
+    quat_t q;
+    q15_t in[3] = { 12000, -20000, 9000 };
+    q15_t ef[3];
+    q15_t back[3];
+
+    quatFromEulerDeg(&q, 20.0, -35.0, 70.0);
+    quatNormalize(&q);
+    quatRotate(&q, in, ef);
+    quatRotateInverse(&q, ef, back);
+
+    TEST_ASSERT_INT_WITHIN(5, in[0], back[0]);
+    TEST_ASSERT_INT_WITHIN(5, in[1], back[1]);
+    TEST_ASSERT_INT_WITHIN(5, in[2], back[2]);
+}
+
+static void test_rotate_i32_identity_and_yaw90(void)
+{
+    quat_t q;
+    int32_t in[3] = { 12000000, -20000000, 9000000 };
+    int32_t out[3];
+
+    quatIdentity(&q);
+    quatRotateI32(&q, in, out);
+    TEST_ASSERT_EQUAL_INT32(in[0], out[0]);
+    TEST_ASSERT_EQUAL_INT32(in[1], out[1]);
+    TEST_ASSERT_EQUAL_INT32(in[2], out[2]);
+
+    quatFromEulerDeg(&q, 0.0, 0.0, 90.0);
+    quatNormalize(&q);
+    in[0] = 32767000;
+    in[1] = 0;
+    in[2] = 0;
+    quatRotateI32(&q, in, out);
+    TEST_ASSERT_INT_WITHIN(2000, 0, out[0]);
+    TEST_ASSERT_INT_WITHIN(2000, 32767000, out[1]);
+    TEST_ASSERT_INT_WITHIN(2000, 0, out[2]);
+}
+
+static void test_rotate_i32_inverse_round_trip(void)
+{
+    quat_t q;
+    int32_t in[3] = { 12000000, -20000000, 9000000 };
+    int32_t ef[3];
+    int32_t back[3];
+
+    quatFromEulerDeg(&q, 20.0, -35.0, 70.0);
+    quatNormalize(&q);
+    quatRotateI32(&q, in, ef);
+    quatRotateInverseI32(&q, ef, back);
+
+    TEST_ASSERT_INT32_WITHIN(20, in[0], back[0]);
+    TEST_ASSERT_INT32_WITHIN(20, in[1], back[1]);
+    TEST_ASSERT_INT32_WITHIN(20, in[2], back[2]);
+}
+
+static void test_rotate_i32_saturates_instead_of_wrapping(void)
+{
+    quat_t q;
+    int32_t in[3] = { INT32_MAX, 0, 0 };
+    int32_t out[3];
+
+    /* A 45-degree yaw with two int32-max input components makes the rotated
+     * component exceed int32; it must saturate, not wrap negative. */
+    quatFromEulerDeg(&q, 0.0, 0.0, 45.0);
+    quatNormalize(&q);
+    in[0] = INT32_MAX;
+    in[1] = INT32_MAX;
+    in[2] = 0;
+    quatRotateI32(&q, in, out);
+    TEST_ASSERT_INT32_WITHIN(10, 0, out[0]);
+    TEST_ASSERT_EQUAL_INT32(INT32_MAX, out[1]);
+    TEST_ASSERT_EQUAL_INT32(0, out[2]);
+}
+
 static void test_integrate_90dps_for_1s(void)
 {
     quat_t q;
@@ -275,7 +351,9 @@ static void test_euler_90_about_each_axis(void)
     quatToEuler(&q, &roll, &pitch, &yaw);
     assertCdegNear(roll, 0, 50, "roll 0");
     assertCdegNear(pitch, 0, 50, "pitch 0");
-    assertCdegNear(yaw, 9000, 50, "yaw 90");
+    /* The reference quaternion uses +yaw/2; iNav extracts
+     * yaw = -atan2(R10, R00) (imu.c:568), so +90 reads as -90 wrapped. */
+    assertCdegNear(yaw, 27000, 50, "yaw -90 wrapped");
 }
 
 static void test_euler_golden_vectors(void)
@@ -327,18 +405,18 @@ static void test_euler_yaw_wrap(void)
     quat_t q;
     int32_t roll, pitch, yaw;
 
-    quatFromEulerDeg(&q, 0.0, 0.0, -10.0);
-    quatNormalize(&q);
+    /* quatFromEuler() uses iNav's -yaw/2 half-angle (imu.c:244-245) and
+     * quatToEuler() extracts -atan2(R10, R00) (imu.c:568), so the iNav Euler
+     * round-trips through the 0..35999 compass wrap. */
+    quatFromEuler(0, 0, -1000, &q);
     quatToEuler(&q, &roll, &pitch, &yaw);
     assertCdegNear(yaw, 35000, 50, "yaw -10 wraps to 350");
 
-    quatFromEulerDeg(&q, 0.0, 0.0, 359.0);
-    quatNormalize(&q);
+    quatFromEuler(0, 0, 35900, &q);
     quatToEuler(&q, &roll, &pitch, &yaw);
     assertCdegNear(yaw, 35900, 50, "yaw 359");
 
-    quatFromEulerDeg(&q, 0.0, 0.0, 360.0);
-    quatNormalize(&q);
+    quatFromEuler(0, 0, 36000, &q);
     quatToEuler(&q, &roll, &pitch, &yaw);
     assertCdegNear(yaw, 0, 50, "yaw 360 wraps to 0");
 }
@@ -392,6 +470,10 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_identity);
     RUN_TEST(test_rotate_90_about_each_axis);
+    RUN_TEST(test_rotate_inverse_round_trip);
+    RUN_TEST(test_rotate_i32_identity_and_yaw90);
+    RUN_TEST(test_rotate_i32_inverse_round_trip);
+    RUN_TEST(test_rotate_i32_saturates_instead_of_wrapping);
     RUN_TEST(test_integrate_90dps_for_1s);
     RUN_TEST(test_integrate_dt_clamp);
     RUN_TEST(test_integrate_small_angle_double_reference);

@@ -165,7 +165,10 @@ static void test_gyro_only_yaw_integrates(void)
     runSteps(&s, &q, gyro, accel, DT_US, 500);
 
     eulerDeg(&q, &roll, &pitch, &yaw);
-    assertNear(yaw, 90.0, 0.5, "yaw integration");
+    /* The internal quaternion integrates +z as a positive yaw; quatToEuler()
+     * reports iNav's -atan2(R10, R00) compass heading (imu.c:568), so +90
+     * degrees of internal yaw reads back as 270. */
+    assertNear(yaw, 270.0, 0.5, "yaw integration");
     assertNear(roll, 0.0, 0.5, "yaw roll");
     assertNear(pitch, 0.0, 0.5, "yaw pitch");
 }
@@ -293,6 +296,256 @@ static void test_two_dps_bias_rejected(void)
     assertNear(yaw, 0.0, 0.5, "bias residual yaw");
 }
 
+static void runStepsWithMag(mahonyState_t *s, quat_t *q, const q15_t gyro[3],
+                            const q15_t accel[3], const int32_t mag[3],
+                            uint32_t dtUs, int steps)
+{
+    int i;
+
+    for (i = 0; i < steps; i++) {
+        mahonyUpdateWithMag(s, gyro, accel, mag, dtUs, q);
+    }
+}
+
+static int32_t wrap180(int32_t cdeg)
+{
+    cdeg %= 36000;
+    if (cdeg >= 18000) {
+        cdeg -= 36000;
+    } else if (cdeg < -18000) {
+        cdeg += 36000;
+    }
+    return cdeg;
+}
+
+static void test_mag_north_at_level_keeps_yaw_near_zero(void)
+{
+    mahonyState_t s;
+    quat_t q;
+    q15_t gyro[3] = { 0, 0, 0 };
+    q15_t accel[3] = { 0, 0, q15FromG(1.0) };
+    int32_t mag[3] = { 8000, 0, -1000 };
+    double roll, pitch, yaw;
+
+    mahonyInit(&s, KP_DEFAULT, KI_DEFAULT, ACCEL_LPF_DEFAULT);
+    quatIdentity(&q);
+    runStepsWithMag(&s, &q, gyro, accel, mag, DT_US, 5000);
+
+    eulerDeg(&q, &roll, &pitch, &yaw);
+    assertNear(roll, 0.0, 0.5, "mag north roll");
+    assertNear(pitch, 0.0, 0.5, "mag north pitch");
+    assertNear(wrap180((int32_t)(yaw * 100.0)), 0.0, 100.0,
+               "mag north yaw");
+}
+
+static void test_mag_east_converges_to_compass_90(void)
+{
+    mahonyState_t s;
+    quat_t q;
+    q15_t gyro[3] = { 0, 0, 0 };
+    q15_t accel[3] = { 0, 0, q15FromG(1.0) };
+    int32_t mag[3] = { 0, 8000, 0 };
+    double roll, pitch, yaw;
+    double prev = 0.0;
+    int i;
+
+    mahonyInit(&s, KP_DEFAULT, KI_DEFAULT, ACCEL_LPF_DEFAULT);
+    quatIdentity(&q);
+
+    for (i = 0; i < 60000; i++) {
+        mahonyUpdateWithMag(&s, gyro, accel, mag, DT_US, &q);
+        if ((i % 100) == 0) {
+            eulerDeg(&q, &roll, &pitch, &yaw);
+            TEST_ASSERT_TRUE_MESSAGE(yaw >= prev - 1.0,
+                                     "east correction must not reverse");
+            prev = yaw;
+        }
+    }
+
+    eulerDeg(&q, &roll, &pitch, &yaw);
+    assertNear(roll, 0.0, 0.5, "mag east roll");
+    assertNear(pitch, 0.0, 0.5, "mag east pitch");
+    assertNear(yaw, 90.0, 1.0, "mag east yaw");
+}
+
+static void test_mag_west_converges_to_compass_270(void)
+{
+    mahonyState_t s;
+    quat_t q;
+    q15_t gyro[3] = { 0, 0, 0 };
+    q15_t accel[3] = { 0, 0, q15FromG(1.0) };
+    int32_t mag[3] = { 0, -8000, 0 };
+    double roll, pitch, yaw;
+    int i;
+
+    mahonyInit(&s, KP_DEFAULT, KI_DEFAULT, ACCEL_LPF_DEFAULT);
+    quatIdentity(&q);
+
+    for (i = 0; i < 60000; i++) {
+        mahonyUpdateWithMag(&s, gyro, accel, mag, DT_US, &q);
+        if (i == 100) {
+            eulerDeg(&q, &roll, &pitch, &yaw);
+            TEST_ASSERT_TRUE_MESSAGE(yaw > 270.0 && yaw <= 360.0,
+                                     "west correction must turn west");
+        }
+    }
+
+    eulerDeg(&q, &roll, &pitch, &yaw);
+    TEST_ASSERT_TRUE_MESSAGE(yaw > 268.0 && yaw < 272.0,
+                             "mag west yaw outside 270");
+    assertNear(roll, 0.0, 0.5, "mag west roll");
+    assertNear(pitch, 0.0, 0.5, "mag west pitch");
+}
+
+static void test_mag_declination_shifts_heading_with_inav_sign(void)
+{
+    mahonyState_t s;
+    quat_t q;
+    q15_t gyro[3] = { 0, 0, 0 };
+    q15_t accel[3] = { 0, 0, q15FromG(1.0) };
+    int32_t mag[3] = { 8000, 0, -1000 };
+    double roll, pitch, yaw;
+    int32_t heading;
+
+    mahonyInit(&s, KP_DEFAULT, KI_DEFAULT, ACCEL_LPF_DEFAULT);
+    mahonySetMagDeclination(&s, 1000);
+    quatIdentity(&q);
+    runStepsWithMag(&s, &q, gyro, accel, mag, DT_US, 60000);
+    eulerDeg(&q, &roll, &pitch, &yaw);
+    heading = wrap180((int32_t)(yaw * 100.0));
+    TEST_ASSERT_INT32_WITHIN(200, 1000, heading);
+    assertNear(roll, 0.0, 1.0, "declination east roll");
+    assertNear(pitch, 0.0, 1.0, "declination east pitch");
+
+    mahonyInit(&s, KP_DEFAULT, KI_DEFAULT, ACCEL_LPF_DEFAULT);
+    mahonySetMagDeclination(&s, -1000);
+    quatIdentity(&q);
+    runStepsWithMag(&s, &q, gyro, accel, mag, DT_US, 60000);
+    eulerDeg(&q, &roll, &pitch, &yaw);
+    heading = wrap180((int32_t)(yaw * 100.0));
+    TEST_ASSERT_INT32_WITHIN(200, -1000, heading);
+}
+
+static void test_mag_declination_zero_keeps_north_reference(void)
+{
+    mahonyState_t s;
+
+    mahonyInit(&s, KP_DEFAULT, KI_DEFAULT, ACCEL_LPF_DEFAULT);
+    TEST_ASSERT_EQUAL_INT16(INT16_MAX, s.magNorthX);
+    TEST_ASSERT_EQUAL_INT16(0, s.magNorthY);
+    mahonySetMagDeclination(&s, 0);
+    TEST_ASSERT_EQUAL_INT16(INT16_MAX, s.magNorthX);
+    TEST_ASSERT_EQUAL_INT16(0, s.magNorthY);
+}
+
+static void test_mag_counteracts_yaw_gyro_drift(void)
+{
+    mahonyState_t withMag;
+    mahonyState_t withoutMag;
+    quat_t qWith;
+    quat_t qWithout;
+    q15_t gyro[3] = { 0, 0, q15FromDps(0.2) };
+    q15_t accel[3] = { 0, 0, q15FromG(1.0) };
+    int32_t mag[3] = { 8000, 0, 0 };
+    double roll, pitch, yawWith;
+    double yawWithout;
+    int32_t driftWith;
+    int32_t driftWithout;
+
+    mahonyInit(&withMag, KP_DEFAULT, KI_DEFAULT, ACCEL_LPF_DEFAULT);
+    mahonyInit(&withoutMag, KP_DEFAULT, KI_DEFAULT, ACCEL_LPF_DEFAULT);
+    quatIdentity(&qWith);
+    quatIdentity(&qWithout);
+
+    runStepsWithMag(&withMag, &qWith, gyro, accel, mag, DT_US, 10000);
+    runSteps(&withoutMag, &qWithout, gyro, accel, DT_US, 10000);
+
+    eulerDeg(&qWith, &roll, &pitch, &yawWith);
+    eulerDeg(&qWithout, &roll, &pitch, &yawWithout);
+    driftWith = wrap180((int32_t)(yawWith * 100.0));
+    driftWithout = wrap180((int32_t)(yawWithout * 100.0));
+
+    TEST_ASSERT_TRUE_MESSAGE(driftWithout < -100,
+                             "without mag the gyro must drift");
+    TEST_ASSERT_TRUE_MESSAGE(driftWith > -100 && driftWith < 100,
+                             "mag must hold yaw against the bias");
+}
+
+static void test_zero_or_absent_mag_is_bit_exact_no_mag(void)
+{
+    mahonyState_t ref;
+    mahonyState_t absent;
+    mahonyState_t zero;
+    quat_t qRef;
+    quat_t qAbsent;
+    quat_t qZero;
+    q15_t gyro[3] = { 0, 0, q15FromDps(20.0) };
+    q15_t accel[3] = { 0, 0, q15FromG(1.0) };
+    int32_t zeroMag[3] = { 0, 0, 0 };
+
+    mahonyInit(&ref, KP_DEFAULT, KI_DEFAULT, ACCEL_LPF_DEFAULT);
+    mahonyInit(&absent, KP_DEFAULT, KI_DEFAULT, ACCEL_LPF_DEFAULT);
+    mahonyInit(&zero, KP_DEFAULT, KI_DEFAULT, ACCEL_LPF_DEFAULT);
+    quatIdentity(&qRef);
+    quatIdentity(&qAbsent);
+    quatIdentity(&qZero);
+
+    runSteps(&ref, &qRef, gyro, accel, DT_US, 500);
+    runStepsWithMag(&absent, &qAbsent, gyro, accel, NULL, DT_US, 500);
+    runStepsWithMag(&zero, &qZero, gyro, accel, zeroMag, DT_US, 500);
+
+    TEST_ASSERT_EQUAL_INT32(qRef.w, qAbsent.w);
+    TEST_ASSERT_EQUAL_INT32(qRef.x, qAbsent.x);
+    TEST_ASSERT_EQUAL_INT32(qRef.y, qAbsent.y);
+    TEST_ASSERT_EQUAL_INT32(qRef.z, qAbsent.z);
+    TEST_ASSERT_EQUAL_INT32(qRef.w, qZero.w);
+    TEST_ASSERT_EQUAL_INT32(qRef.x, qZero.x);
+    TEST_ASSERT_EQUAL_INT32(qRef.y, qZero.y);
+    TEST_ASSERT_EQUAL_INT32(qRef.z, qZero.z);
+    TEST_ASSERT_EQUAL_INT32(0, zero.magIntegral[0]);
+    TEST_ASSERT_EQUAL_INT32(0, zero.magIntegral[1]);
+    TEST_ASSERT_EQUAL_INT32(0, zero.magIntegral[2]);
+}
+
+static void test_t5_normalized_magnitude_does_not_change_heading(void)
+{
+    mahonyState_t small;
+    mahonyState_t normalized;
+    quat_t qSmall;
+    quat_t qNormalized;
+    q15_t gyro[3] = { 0, 0, 0 };
+    q15_t accel[3] = { 0, 0, q15FromG(1.0) };
+    int32_t magSmall[3] = { 8000, 0, -1000 };
+    int32_t magNormalized[3] = { 8000 * 4096, 0, -1000 * 4096 };
+    double rollSmall;
+    double pitchSmall;
+    double yawSmall;
+    double rollNormalized;
+    double pitchNormalized;
+    double yawNormalized;
+    int32_t delta;
+
+    mahonyInit(&small, KP_DEFAULT, KI_DEFAULT, ACCEL_LPF_DEFAULT);
+    mahonyInit(&normalized, KP_DEFAULT, KI_DEFAULT, ACCEL_LPF_DEFAULT);
+    quatIdentity(&qSmall);
+    quatIdentity(&qNormalized);
+
+    runStepsWithMag(&small, &qSmall, gyro, accel, magSmall, DT_US, 60000);
+    runStepsWithMag(&normalized, &qNormalized, gyro, accel, magNormalized,
+                    DT_US, 60000);
+
+    eulerDeg(&qSmall, &rollSmall, &pitchSmall, &yawSmall);
+    eulerDeg(&qNormalized, &rollNormalized, &pitchNormalized, &yawNormalized);
+    delta = wrap180((int32_t)(yawNormalized * 100.0) -
+                    (int32_t)(yawSmall * 100.0));
+
+    TEST_ASSERT_TRUE_MESSAGE(magNormalized[0] > 30000000,
+                             "normalized vector must be gain-1 sized");
+    TEST_ASSERT_INT32_WITHIN(200, 0, delta);
+    assertNear(rollSmall, rollNormalized, 1.0, "normalized magnitude roll");
+    assertNear(pitchSmall, pitchNormalized, 1.0, "normalized magnitude pitch");
+}
+
 static void test_reset_keeps_gains(void)
 {
     mahonyState_t s;
@@ -315,6 +568,9 @@ static void test_reset_keeps_gains(void)
     TEST_ASSERT_EQUAL_INT32(0, s.integral[0]);
     TEST_ASSERT_EQUAL_INT32(0, s.integral[1]);
     TEST_ASSERT_EQUAL_INT32(0, s.integral[2]);
+    TEST_ASSERT_EQUAL_INT32(0, s.magIntegral[0]);
+    TEST_ASSERT_EQUAL_INT32(0, s.magIntegral[1]);
+    TEST_ASSERT_EQUAL_INT32(0, s.magIntegral[2]);
 }
 
 int main(void)
@@ -329,6 +585,14 @@ int main(void)
     RUN_TEST(test_zero_and_invalid_dt_ignored);
     RUN_TEST(test_integral_clamped_to_five_dps);
     RUN_TEST(test_two_dps_bias_rejected);
+    RUN_TEST(test_mag_north_at_level_keeps_yaw_near_zero);
+    RUN_TEST(test_mag_east_converges_to_compass_90);
+    RUN_TEST(test_mag_west_converges_to_compass_270);
+    RUN_TEST(test_mag_declination_shifts_heading_with_inav_sign);
+    RUN_TEST(test_mag_declination_zero_keeps_north_reference);
+    RUN_TEST(test_mag_counteracts_yaw_gyro_drift);
+    RUN_TEST(test_zero_or_absent_mag_is_bit_exact_no_mag);
+    RUN_TEST(test_t5_normalized_magnitude_does_not_change_heading);
     RUN_TEST(test_reset_keeps_gains);
     return UNITY_END();
 }

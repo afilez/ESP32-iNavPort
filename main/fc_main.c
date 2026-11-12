@@ -253,16 +253,19 @@ static void fcStatusLedService(calibState_t calib, failsafeState_t failsafe)
 
 bool mspFcSnapshotImu(imuSample_t *out)
 {
-    if (!out || !s_imuValid) {
-        return false;
-    }
-    *out = s_imuRaw;
-    return true;
+    /* iNav MSP_RAW_IMU reports the calibrated, aligned accADCf/gyroADCf
+     * (fc_msp.c:480-495), i.e. the same prepared vector attitude integrated. */
+    return attitudeGetPreparedImu(out);
 }
 
 bool mspFcSnapshotMag(magSample_t *out)
 {
-    return sensorBusGetMag(out);
+    /* MSP_RAW_IMU publishes physical Q15 gauss; HIL injects normalized MAG and
+     * the wire fields stay zero (mspFcSnapshotMag returns false). */
+    if (hilIsActive()) {
+        return false;
+    }
+    return sensorBusGetMagPhysical(out);
 }
 
 bool mspFcSnapshotAnalog(mspFcAnalog_t *out)
@@ -782,9 +785,9 @@ static void controlSlot(void *arg)
 #endif
     fcBridgeProcess();
     {
-        magSample_t magRaw;
-        const magSample_t *magPtr = sensorBusGetMagRaw(&magRaw) ? &magRaw
-                                                                 : NULL;
+        magRawSample_t magRaw;
+        const magRawSample_t *magPtr =
+            sensorBusGetMagRaw(&magRaw) ? &magRaw : NULL;
 
         if (hilIsActive()) {
             /* The simulator supplies calibrated body-frame samples, so

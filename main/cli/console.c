@@ -116,6 +116,8 @@ extern bool halBootRecordGet(hal_boot_record_t *out) __attribute__((weak));
     "### ERROR: Unknown command, try 'help'"
 #define CLI_UNAVAILABLE \
     "### ERROR: unavailable\r\n"
+#define CLI_Q15_SCALE 32768u
+#define CLI_Q16_SCALE 65536u
 
 typedef struct {
     const char *name;
@@ -187,6 +189,7 @@ static bool cmdStatus(int argc, char **argv);
 static bool cmdPid(int argc, char **argv);
 static bool cmdWp(int argc, char **argv);
 static bool asciiEqualsIgnoreCase(const char *a, const char *b);
+static int formatFixedQ(char *text, size_t size, int32_t raw, uint32_t scale);
 static void writeSerialError(const char *text);
 static bool cmdExit(int argc, char **argv);
 static bool cmdStub(int argc, char **argv);
@@ -704,8 +707,12 @@ static bool cmdPid(int argc, char **argv)
         int32_t angleKp;
 
         if (paramGet("angle_kp", &angleKp)) {
-            int n = snprintf(line, sizeof(line), "angle_kp %ld\r\n",
-                             (long)angleKp);
+            char valueText[48];
+            int n;
+
+            (void)formatFixedQ(valueText, sizeof(valueText), angleKp,
+                               CLI_Q16_SCALE);
+            n = snprintf(line, sizeof(line), "angle_kp %s\r\n", valueText);
 
             if (n > 0 && n < (int)sizeof(line)) {
                 writeStr(line);
@@ -974,12 +981,21 @@ static void writeSensorData(sensorDevice_t device)
                            (long)baro.pressurePa, (int)baro.temperatureCentiC)
                 : snprintf(data, sizeof(data), "no sample");
         break;
-    case SENSOR_DEVICE_MAG:
-        n = sensorBusGetMag(&mag)
-                ? snprintf(data, sizeof(data), "mag %d %d %d",
-                           (int)mag.mx, (int)mag.my, (int)mag.mz)
-                : snprintf(data, sizeof(data), "no sample");
+    case SENSOR_DEVICE_MAG: {
+        magRawSample_t raw;
+
+        if (!sensorBusGetMagPhysical(&mag)) {
+            n = snprintf(data, sizeof(data), "no sample");
+        } else if (sensorBusGetMagRaw(&raw)) {
+            n = snprintf(data, sizeof(data), "mag %d %d %d raw %d %d %d",
+                         (int)mag.mx, (int)mag.my, (int)mag.mz,
+                         (int)raw.mx, (int)raw.my, (int)raw.mz);
+        } else {
+            n = snprintf(data, sizeof(data), "mag %d %d %d",
+                         (int)mag.mx, (int)mag.my, (int)mag.mz);
+        }
         break;
+    }
     default:
         n = snprintf(data, sizeof(data), "?");
         break;
@@ -1257,6 +1273,123 @@ static bool cmdTasks(int argc, char **argv)
 }
 #endif
 
+static uint32_t fixedQScale(const paramDef_t *p)
+{
+    return (p->type == PARAM_Q16) ? CLI_Q16_SCALE : CLI_Q15_SCALE;
+}
+
+/*
+ * Q15 is stored as int16_t, so its representable range is INT16_MIN..INT16_MAX
+ * even when a legacy table row carries INT32_MIN/INT32_MAX.  Do not derive the
+ * CLI range from those wider bounds: att_accel_lpf is such a row and would
+ * otherwise print a nonsensical -65536.000000..65535.999969.
+ */
+static int32_t fixedQMin(const paramDef_t *p)
+{
+    if (p->type != PARAM_Q15) {
+        return p->min;
+    }
+    return (p->min > INT16_MIN) ? p->min : INT16_MIN;
+}
+
+static int32_t fixedQMax(const paramDef_t *p)
+{
+    if (p->type != PARAM_Q15) {
+        return p->max;
+    }
+    return (p->max < INT16_MAX) ? p->max : INT16_MAX;
+}
+
+static bool isFixedQParam(const paramDef_t *p)
+{
+    return p != NULL && (p->type == PARAM_Q15 || p->type == PARAM_Q16);
+}
+
+static int formatFixedQ(char *text, size_t size, int32_t raw, uint32_t scale)
+{
+    int64_t micros = (int64_t)raw * 1000000;
+    int64_t absMicros;
+    bool negative = micros < 0;
+
+    if (negative) {
+        absMicros = (-micros + (int64_t)scale / 2) / (int64_t)scale;
+    } else {
+        absMicros = (micros + (int64_t)scale / 2) / (int64_t)scale;
+    }
+    if (absMicros == 0) {
+        negative = false;
+    }
+
+    return snprintf(text, size, "%s%lld.%06lld", negative ? "-" : "",
+                    (long long)(absMicros / 1000000),
+                    (long long)(absMicros % 1000000));
+}
+
+static bool parseFixedQ(const char *text, uint32_t scale, long long *out)
+{
+    static const uint32_t k_pow10[] = {
+        1u, 10u, 100u, 1000u, 10000u, 100000u, 1000000u,
+    };
+    const char *cursor = text;
+    uint64_t whole = 0;
+    uint64_t frac = 0;
+    uint32_t fracDigits = 0;
+    uint64_t denom;
+    uint64_t numerator;
+    uint64_t rounded;
+    bool negative = false;
+    bool sawDigit = false;
+    bool sawDot = false;
+
+    if (*cursor == '+' || *cursor == '-') {
+        negative = (*cursor == '-');
+        ++cursor;
+    }
+    for (; *cursor != '\0'; ++cursor) {
+        unsigned digit;
+
+        if (*cursor == '.') {
+            if (sawDot) {
+                return false;
+            }
+            sawDot = true;
+            continue;
+        }
+        if (*cursor < '0' || *cursor > '9') {
+            return false;
+        }
+        sawDigit = true;
+        digit = (unsigned)(*cursor - '0');
+        if (!sawDot) {
+            if (whole > (UINT64_MAX - 9u) / 10u) {
+                return false;
+            }
+            whole = whole * 10u + digit;
+        } else {
+            if (fracDigits >= 6u) {
+                return false;
+            }
+            frac = frac * 10u + digit;
+            ++fracDigits;
+        }
+    }
+    if (!sawDigit) {
+        return false;
+    }
+
+    denom = k_pow10[fracDigits];
+    if (whole > (uint64_t)INT64_MAX / denom) {
+        return false;
+    }
+    numerator = whole * denom + frac;
+    if (numerator > ((uint64_t)INT64_MAX - denom / 2u) / scale) {
+        return false;
+    }
+    rounded = (numerator * scale + denom / 2u) / denom;
+    *out = negative ? -(long long)rounded : (long long)rounded;
+    return true;
+}
+
 static const paramDef_t *findParam(const char *name)
 {
     int count = paramCount();
@@ -1298,19 +1431,23 @@ static void writeParamValue(const paramDef_t *p, int32_t value, bool full)
         return;
     }
 
-    switch (p->type) {
-    case PARAM_U8:
-        n = snprintf(text, sizeof(text), "%u", (unsigned)(uint8_t)value);
-        break;
-    case PARAM_U16:
-        n = snprintf(text, sizeof(text), "%u", (unsigned)(uint16_t)value);
-        break;
-    case PARAM_U32:
-        n = snprintf(text, sizeof(text), "%u", (unsigned)value);
-        break;
-    default:
-        n = snprintf(text, sizeof(text), "%d", (int)value);
-        break;
+    if (isFixedQParam(p)) {
+        n = formatFixedQ(text, sizeof(text), value, fixedQScale(p));
+    } else {
+        switch (p->type) {
+        case PARAM_U8:
+            n = snprintf(text, sizeof(text), "%u", (unsigned)(uint8_t)value);
+            break;
+        case PARAM_U16:
+            n = snprintf(text, sizeof(text), "%u", (unsigned)(uint16_t)value);
+            break;
+        case PARAM_U32:
+            n = snprintf(text, sizeof(text), "%u", (unsigned)value);
+            break;
+        default:
+            n = snprintf(text, sizeof(text), "%d", (int)value);
+            break;
+        }
     }
     if (n > 0 && n < (int)sizeof(text)) {
         writeStr(text);
@@ -1318,7 +1455,17 @@ static void writeParamValue(const paramDef_t *p, int32_t value, bool full)
     if (!full) {
         return;
     }
-    n = snprintf(text, sizeof(text), " %d %u", (int)p->min, (unsigned)p->max);
+    if (isFixedQParam(p)) {
+        char minText[48];
+        char maxText[48];
+
+        (void)formatFixedQ(minText, sizeof(minText), fixedQMin(p), fixedQScale(p));
+        (void)formatFixedQ(maxText, sizeof(maxText), fixedQMax(p), fixedQScale(p));
+        n = snprintf(text, sizeof(text), " %s %s", minText, maxText);
+    } else {
+        n = snprintf(text, sizeof(text), " %d %u", (int)p->min,
+                     (unsigned)p->max);
+    }
     if (n > 0 && n < (int)sizeof(text)) {
         writeStr(text);
     }
@@ -1355,6 +1502,20 @@ static void writeParamRange(const paramDef_t *p)
         return;
     }
 
+    if (isFixedQParam(p)) {
+        char minText[48];
+        char maxText[48];
+
+        (void)formatFixedQ(minText, sizeof(minText), fixedQMin(p), fixedQScale(p));
+        (void)formatFixedQ(maxText, sizeof(maxText), fixedQMax(p), fixedQScale(p));
+        writeStr("Allowed range: ");
+        writeStr(minText);
+        writeStr(" - ");
+        writeStr(maxText);
+        writeStr("\r\n");
+        return;
+    }
+
     n = snprintf(text, sizeof(text), "Allowed range: %d - %u\r\n",
                  (int)p->min, (unsigned)p->max);
 
@@ -1380,18 +1541,20 @@ static bool printParamsContaining(const char *filter)
 
     for (int i = 0; i < count; ++i) {
         const paramDef_t *p = paramAt(i);
+        const char *displayName;
         int32_t value = 0;
 
         if (p == NULL || p->name == NULL) {
             continue;
         }
-        if (strstr(p->name, filter) == NULL) {
+        displayName = p->name;
+        if (strstr(displayName, filter) == NULL) {
             continue;
         }
         if (!paramGet(p->name, &value)) {
             continue;
         }
-        writeStr(p->name);
+        writeStr(displayName);
         writeStr(" = ");
         writeParamValue(p, value, false);
         writeStr("\r\n");
@@ -3008,14 +3171,36 @@ static bool cmdSet(int argc, char **argv)
                  "configuration\r\n");
         return false;
     }
-    if (!parseNumeric(valueText, &value) &&
-        !parseEnumValue(p, valueText, &value)) {
-        writeStr("### ERROR: Invalid value. ");
-        writeParamRange(p);
-        writeStr("\r\n");
-        return false;
+    {
+        bool validValue;
+
+        if (isFixedQParam(p)) {
+            validValue = parseFixedQ(valueText, fixedQScale(p), &value);
+        } else {
+            validValue = parseNumeric(valueText, &value) ||
+                         parseEnumValue(p, valueText, &value);
+        }
+        if (!validValue) {
+            writeStr("### ERROR: Invalid value. ");
+            writeParamRange(p);
+            writeStr("\r\n");
+            return false;
+        }
     }
-    if (value < (long long)p->min || value > (long long)p->max) {
+    if (isFixedQParam(p)) {
+        /* Q15 stores unity as 32767 (saturated), so accept 1.0 as unity. */
+        if (p->type == PARAM_Q15 && value == CLI_Q15_SCALE &&
+            fixedQMax(p) == INT16_MAX) {
+            value = INT16_MAX;
+        }
+        if (value < (long long)fixedQMin(p) ||
+            value > (long long)fixedQMax(p)) {
+            writeStr("### ERROR: Invalid value. ");
+            writeParamRange(p);
+            writeStr("\r\n");
+            return false;
+        }
+    } else if (value < (long long)p->min || value > (long long)p->max) {
         writeStr("### ERROR: Invalid value. ");
         writeParamRange(p);
         writeStr("\r\n");

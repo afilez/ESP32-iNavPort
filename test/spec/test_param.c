@@ -197,7 +197,7 @@ static void test_version_nonzero_and_stable(void)
 
     TEST_ASSERT_TRUE(v1 != 0);
     TEST_ASSERT_EQUAL_UINT16(v1, v2);
-    TEST_ASSERT_EQUAL_UINT16(13, v1);
+    TEST_ASSERT_EQUAL_UINT16(14, v1);
 }
 
 static void test_q15_clamps(void)
@@ -237,21 +237,67 @@ static void test_mag_parameter_defaults_and_clamps(void)
     int32_t v = 0;
     int32_t applied = 0;
 
-    TEST_ASSERT_TRUE(paramGet("mag_ofs_x", &v));
+    TEST_ASSERT_TRUE(paramGet("magzero_x", &v));
     TEST_ASSERT_EQUAL_INT32(0, v);
-    TEST_ASSERT_TRUE(paramGet("mag_scale_x", &v));
-    TEST_ASSERT_EQUAL_INT32(32767, v);
-    TEST_ASSERT_TRUE(paramGet("mag_axis_perm", &v));
+    TEST_ASSERT_TRUE(paramGet("maggain_x", &v));
+    TEST_ASSERT_EQUAL_INT32(1024, v);
+    TEST_ASSERT_TRUE(paramGet("mag_declination", &v));
     TEST_ASSERT_EQUAL_INT32(0, v);
-    TEST_ASSERT_TRUE(paramGet("mag_axis_sign", &v));
-    TEST_ASSERT_EQUAL_INT32(4, v);
+    TEST_ASSERT_FALSE(paramGet("mag_ofs_x", &v)); /* historical name check */
+    TEST_ASSERT_FALSE(paramGet("mag_scale_x", &v)); /* historical name check */
+    TEST_ASSERT_FALSE(paramGet("mag_axis_perm", &v));
+    TEST_ASSERT_FALSE(paramGet("mag_axis_sign", &v));
 
-    TEST_ASSERT_TRUE(paramSet("mag_axis_perm", 9, &applied));
-    TEST_ASSERT_EQUAL_INT32(5, applied);
-    TEST_ASSERT_TRUE(paramSet("mag_scale_y", -1, &applied));
-    TEST_ASSERT_EQUAL_INT32(0, applied);
-    TEST_ASSERT_TRUE(paramSet("mag_ofs_z", 40000, &applied));
+    TEST_ASSERT_TRUE(paramSet("maggain_y", 0, &applied));
+    TEST_ASSERT_EQUAL_INT32(1, applied);
+    TEST_ASSERT_TRUE(paramSet("maggain_z", 40000, &applied));
     TEST_ASSERT_EQUAL_INT32(32767, applied);
+    TEST_ASSERT_TRUE(paramSet("mag_declination", 20000, &applied));
+    TEST_ASSERT_EQUAL_INT32(18000, applied);
+    TEST_ASSERT_TRUE(paramSet("mag_declination", -20000, &applied));
+    TEST_ASSERT_EQUAL_INT32(-18000, applied);
+    TEST_ASSERT_TRUE(paramSet("magzero_z", 40000, &applied));
+    TEST_ASSERT_EQUAL_INT32(32767, applied);
+    TEST_ASSERT_TRUE(paramSet("magzero_z", -40000, &applied));
+    TEST_ASSERT_EQUAL_INT32(-32768, applied);
+}
+
+static void test_t8_mag_surface_is_i16_only(void)
+{
+    int magRows = 0;
+    int32_t value = 0;
+    int32_t applied = 0;
+
+    for (int i = 0; i < paramCount(); ++i) {
+        const paramDef_t *p = paramAt(i);
+
+        TEST_ASSERT_NOT_NULL(p);
+        TEST_ASSERT_NOT_NULL(p->name);
+        if (strncmp(p->name, "magzero_", 8) == 0 ||
+            strncmp(p->name, "maggain_", 8) == 0) {
+            ++magRows;
+            TEST_ASSERT_EQUAL_INT(PARAM_I16, p->type);
+            TEST_ASSERT_EQUAL_STRING("-", p->unit);
+        }
+        TEST_ASSERT_TRUE(strncmp(p->name, "mag_scale_", 10) != 0); /* historical name check */
+        TEST_ASSERT_TRUE(strncmp(p->name, "mag_ofs_", 8) != 0); /* historical name check */
+    }
+    TEST_ASSERT_EQUAL_INT(6, magRows);
+
+    TEST_ASSERT_TRUE(paramSet("magzero_x", -1234, &applied));
+    TEST_ASSERT_EQUAL_INT32(-1234, applied);
+    TEST_ASSERT_TRUE(paramGet("magzero_x", &value));
+    TEST_ASSERT_EQUAL_INT32(-1234, value);
+
+    TEST_ASSERT_TRUE(paramSetFromStorage("magzero_x", -4321));
+    TEST_ASSERT_TRUE(paramGet("magzero_x", &value));
+    TEST_ASSERT_EQUAL_INT32(-4321, value);
+    TEST_ASSERT_TRUE(paramSetFromStorage("magzero_x", -40000));
+    TEST_ASSERT_TRUE(paramGet("magzero_x", &value));
+    TEST_ASSERT_EQUAL_INT32(-32768, value);
+
+    TEST_ASSERT_FALSE(paramSetU32Bits("magzero_x", 1u));
+    TEST_ASSERT_TRUE(paramSetU32Bits("feature_mask", 1u));
 }
 
 static void test_pid_parameter_roundtrip(void)
@@ -333,39 +379,6 @@ static void test_imu_type_parameter(void)
 
     TEST_ASSERT_TRUE(paramDefaults());
     TEST_ASSERT_TRUE(paramGet("imu_type", &v));
-    TEST_ASSERT_EQUAL_INT32(0, v);
-}
-
-static void test_imu_mount_parameters(void)
-{
-    int32_t v = -1;
-    int32_t applied = 0;
-
-    TEST_ASSERT_TRUE(paramGet("imu_axis_perm", &v));
-    TEST_ASSERT_EQUAL_INT32(0, v);
-    TEST_ASSERT_TRUE(paramGet("imu_axis_sign", &v));
-    TEST_ASSERT_EQUAL_INT32(0, v);
-
-    TEST_ASSERT_TRUE(paramSet("imu_axis_perm", 3, &applied));
-    TEST_ASSERT_EQUAL_INT32(3, applied);
-    TEST_ASSERT_TRUE(paramSet("imu_axis_sign", 5, &applied));
-    TEST_ASSERT_EQUAL_INT32(5, applied);
-    TEST_ASSERT_TRUE(paramGet("imu_axis_perm", &v));
-    TEST_ASSERT_EQUAL_INT32(3, v);
-
-    TEST_ASSERT_TRUE(paramSet("imu_axis_perm", 9, &applied));
-    TEST_ASSERT_EQUAL_INT32(5, applied);
-    TEST_ASSERT_TRUE(paramSet("imu_axis_perm", -1, &applied));
-    TEST_ASSERT_EQUAL_INT32(0, applied);
-    TEST_ASSERT_TRUE(paramSet("imu_axis_sign", 9, &applied));
-    TEST_ASSERT_EQUAL_INT32(7, applied);
-    TEST_ASSERT_TRUE(paramSet("imu_axis_sign", -1, &applied));
-    TEST_ASSERT_EQUAL_INT32(0, applied);
-
-    TEST_ASSERT_TRUE(paramDefaults());
-    TEST_ASSERT_TRUE(paramGet("imu_axis_perm", &v));
-    TEST_ASSERT_EQUAL_INT32(0, v);
-    TEST_ASSERT_TRUE(paramGet("imu_axis_sign", &v));
     TEST_ASSERT_EQUAL_INT32(0, v);
 }
 
@@ -1051,11 +1064,11 @@ int main(void)
     RUN_TEST(test_q15_clamps);
     RUN_TEST(test_q16_full_range);
     RUN_TEST(test_mag_parameter_defaults_and_clamps);
+    RUN_TEST(test_t8_mag_surface_is_i16_only);
     RUN_TEST(test_pid_parameter_roundtrip);
     RUN_TEST(test_pwm_range_parameters);
     RUN_TEST(test_led_parameters);
     RUN_TEST(test_imu_type_parameter);
-    RUN_TEST(test_imu_mount_parameters);
     RUN_TEST(test_mode_activation_parameters);
     RUN_TEST(test_battery_parameters);
     RUN_TEST(test_rx_display_parameters);

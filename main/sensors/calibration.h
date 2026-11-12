@@ -28,13 +28,16 @@
 #include "mpu6050.h"
 
 #define CALIB_GYRO_SAMPLES          200U
-#define CALIB_ACCEL_SAMPLES_PER_FACE 200U
 #define CALIB_ACCEL_FACES           6U
 #define CALIB_TIMEOUT_MS            60000U
 
 #define CALIB_GYRO_BIAS_LIMIT_Q15   81    /* floor(5 dps * 32768 / 2000) */
 #define CALIB_ACCEL_OFFSET_LIMIT_Q15 2048 /* 1 g in normalised q15 */
 #define CALIB_ACCEL_SCALE_UNITY     32767
+/* iNav mag_calibration_time default is 30 s, range 20..120
+ * (settings.yaml:606-611, compass.c:76,413).  This task uses the default
+ * constant rather than adding a persisted parameter. */
+#define CALIB_MAG_TIME_MS           30000U
 
 #define CALIB_VALID_GYRO            0x01u
 #define CALIB_VALID_ACCEL           0x02u
@@ -53,8 +56,8 @@ typedef struct {
     q15_t gyroBias[3];
     q15_t accelOffset[3];
     q15_t accelScale[3];
-    q15_t magOffset[3];
-    q15_t magMatrix[9];
+    int16_t magZero[3];
+    int16_t magGain[3];
     uint8_t validMask;
 } calibResult_t;
 
@@ -66,28 +69,45 @@ typedef struct {
     q15_t scale[3];
 } calibAccelCalibration_t;
 
+/* Magnetometer trim from MSP_CALIBRATION_DATA: zero is raw chip counts and
+ * gain is the iNav raw gain with 1024 unity. */
+typedef struct {
+    int16_t zero[3];
+    int16_t gain[3];
+} calibMagCalibration_t;
+
 /* Reset the state machine, reload C1 values and validate them.  Returns false
  * when a parameter is missing or a stored group is out of range; the affected
  * group still falls back to identity and calibRejectCount() is incremented for
  * out-of-range values. */
 bool calibInit(void);
 
-/* Start one calibration.  GYRO and ACCEL require the last sample seen by
- * calibProcess() to be stationary.  MAG requires at least one magnetometer
- * sample and runs C4's magCalibStart/Sample/Finish/StoreParams; C3 owns the
- * state machine, C4 owns the sphere fit. */
+/* Start one calibration.  GYRO requires the last sample seen by
+ * calibProcess() to be stationary.  MAG follows iNav compass.c:383-409: a
+ * start zeroes the offsets, sets 1024 gains, resets the rotation gate state
+ * and the offset solve, and a repeated command while the run is active
+ * re-arms the 30 s window.  ACCEL follows iNav accStartCalibration()
+ * (acceleration.c:358-395): the last sample selects the face, a +Z start is a
+ * top-up that clears every face and the calibrated state, and a repeated
+ * start while the accel run is active is accepted. */
 bool calibStart(calibState_t kind);
 
 /* Abort the active run.  The previous result and its validMask are kept. */
 void calibAbort(void);
 
 /* Feed one raw IMU sample.  Only the active state consumes data; the last
- * sample is retained so calibStart() can gate on motion.  Timeout is checked
- * on every call. */
-void calibProcess(const imuSample_t *imu, const magSample_t *mag);
+ * sample is retained so calibStart() can gate on motion and detect the accel
+ * face.  CALIB_TIMEOUT_MS aborts GYRO; the MAG window is CALIB_MAG_TIME_MS and
+ * the accelerometer face windows are bounded by iNav's 500 ms
+ * CALIBRATING_ACC_TIME_MS. */
+void calibProcess(const imuSample_t *imu, const magRawSample_t *mag);
 
 calibState_t calibGetState(void);
 uint8_t calibGetProgress(void);
+/* Accepted magnetometer samples in the current or last MAG run.  iNav has no
+ * such counter; it exists so host tests and the CLI can observe the 8-degree
+ * rotation gate. */
+uint16_t calibMagSampleCount(void);
 const calibResult_t *calibGetResult(void);
 
 /* Read/write the C1 group.  calibLoadParams() leaves invalid groups at
@@ -102,6 +122,12 @@ bool calibStoreParams(const calibResult_t *r);
  * an unrepresentable value. */
 bool calibSetAccelCalibration(const calibAccelCalibration_t *in);
 
+/* Set the live magnetometer trim.  All three gains must be at least 1; the
+ * result and the magzero_/maggain_ parameters are updated together, but no
+ * EEPROM save is requested.  Returns false for NULL or an invalid gain,
+ * leaving the previous trim untouched. */
+bool calibSetMagCalibration(const calibMagCalibration_t *in);
+
 /* Correct a raw sample in place using a result.  Null-safe. */
 void calibApplyImu(const calibResult_t *r, imuSample_t *inout);
 
@@ -111,10 +137,10 @@ bool calibFillAttitude(const calibResult_t *r, q16_t gyroBias[3],
                        q16_t accelOffset[3], q15_t accelScale[3]);
 
 /* Bitmap of the accelerometer faces collected so far, iNav MSP_CALIBRATION_DATA
- * byte 0 semantics: a face bit is set once that face reached
- * CALIB_ACCEL_SAMPLES_PER_FACE (wire bit order from
- * accGetCalibrationAxisFlags()), and all six bits are set only when a
- * non-neutral stored calibration exists. */
+ * byte 0 semantics: 0x3F when the calibrated state is set (a non-neutral
+ * stored calibration exists), otherwise the per-face progress bits in iNav's
+ * accGetCalibrationAxisFlags() order (bitMap {0,1,3,5,2,4},
+ * acceleration.c:324-341). */
 uint8_t calibAccelFaceMask(void);
 
 /* Number of out-of-range C1 groups rejected since calibInit(). */

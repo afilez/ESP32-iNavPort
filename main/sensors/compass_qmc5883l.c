@@ -1,6 +1,5 @@
 #include "compass_qmc5883l.h"
 
-#include "fixed.h"
 #include "hal_i2c.h"
 
 #define QMC_REG_DATA  0x00U
@@ -28,13 +27,15 @@ bool qmc5883lMagDetect(magDev_t *mag)
     mag->dev.sampleRateHz = 200U;
     mag->initFn = qmc5883lMagInit;
     mag->readFn = qmc5883lMagRead;
+    mag->rawReadFn = qmc5883lMagRead;
+    magDevApplyMetadata(mag);
     mag->dev.healthy = false;
     return true;
 }
 
 bool qmc5883lMagInit(magDev_t *mag)
 {
-    uint8_t ctrl1[2] = { QMC_REG_CTRL1, 0xCDU };
+    uint8_t ctrl1[2] = { QMC_REG_CTRL1, 0x1DU };
     uint8_t ctrl2[2] = { QMC_REG_CTRL2, 0x40U };
 
     if (mag == NULL || !halI2cWrite(mag->dev.busDev.address, ctrl1, sizeof(ctrl1)) ||
@@ -45,23 +46,19 @@ bool qmc5883lMagInit(magDev_t *mag)
     return true;
 }
 
-bool qmc5883lMagRead(magDev_t *mag, int16_t *mx, int16_t *my, int16_t *mz)
+bool qmc5883lMagRead(magDev_t *mag, int16_t raw[3])
 {
     uint8_t buf[6];
 
-    if (mag == NULL || mx == NULL || my == NULL || mz == NULL) {
+    if (mag == NULL || raw == NULL) {
         return false;
     }
     if (!halI2cRead(mag->dev.busDev.address, QMC_REG_DATA, buf, sizeof(buf))) {
         return false;
     }
 
-    int16_t x = (int16_t)((buf[1] << 8) | buf[0]);
-    int16_t y = (int16_t)((buf[3] << 8) | buf[2]);
-    int16_t z = (int16_t)((buf[5] << 8) | buf[4]);
-
-    *mx = q15FromRat(x, 24000);
-    *my = q15FromRat(y, 24000);
-    *mz = q15FromRat(z, 24000);
+    raw[0] = (int16_t)((buf[1] << 8) | buf[0]);
+    raw[1] = (int16_t)((buf[3] << 8) | buf[2]);
+    raw[2] = (int16_t)((buf[5] << 8) | buf[4]);
     return true;
 }

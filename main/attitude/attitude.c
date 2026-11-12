@@ -13,6 +13,7 @@
 #include "fc/hil.h"
 #include "gyro_analysis.h"
 #include "mahony.h"
+#include "sensors/mag.h"
 #include "platform.h"
 #include "units.h"
 #include "config/param.h"
@@ -28,15 +29,27 @@
 #define ATTITUDE_KI_DEFAULT 1311
 #define ATTITUDE_ACCEL_LPF_DEFAULT 7282
 #define ATTITUDE_ACCEL_SCALE_UNITY 32767
+#define ATTITUDE_MAG_DECLINATION_DEFAULT 0
 
 static mahonyState_t s_mahony;
 static quat_t s_q;
 static attitudeSnapshot_t s_snapshot;
 static volatile uint32_t s_seq;
 
+/*
+ * The exact body-frame sample handed to the last Mahony update: gyro bias,
+ * accel calibration and board rotation applied (HIL samples stay direct).
+ * iNav's gyro chain ends in gyroADCf after applySensorAlignment() /
+ * applyBoardAlignment() (sensors/gyro.c:476-483), and control/MSP must read
+ * that same prepared vector instead of the raw mount sample.
+ */
+static imuSample_t s_preparedImu;
+static bool s_havePreparedImu;
+
 static bool s_initialized;
 static bool s_imuPresent;
 static bool s_haveSample;
+static bool s_haveInitialAttitude;
 static bool s_hilWasActive;
 static uint32_t s_lastGoodMs;
 static uint32_t s_lastUpdateUs;
@@ -59,10 +72,8 @@ static q15_t s_accelScale[3];
  * cdegToRad(angle * 10); sin/cos come from radSinCos(), later products from
  * q15Mul().  No floating point is involved.
  *
- * The imu_axis_perm/imu_axis_sign map (sensor_bus.c imuMountLoad()) is a
- * separate 90-degree perm/sign layer applied to the chip axes before this
- * rotation; the driver never applies either layer, so a board mounted at
- * 90 degrees is corrected exactly once.
+ * sensor_bus publishes the driver sample unchanged; this is the only
+ * rotation layer, so a board mounted at 90 degrees is corrected exactly once.
  */
 static q15_t s_boardRot[9];
 static bool s_boardRotIdentity = true;
@@ -303,35 +314,49 @@ static bool sampleFresh(uint32_t nowMs)
 }
 
 /*
- * iNav flight/imu.c:555-568: attitude.values.pitch is positive nose-down.
- * The project quaternion keeps its existing (positive nose-up) Euler
- * convention, so the published snapshot negates the quaternion pitch.  The
- * quaternion itself is stored unchanged.
+ * Publication boundary: internal quaternion -> iNav internal Euler.
+ *
+ * iNav flight/imu.c:568,571-572 extracts and wraps the angles as
+ *   roll  =  atan2(rMat[2][1], rMat[2][2])
+ *   pitch =  pi/2 - acos(-rMat[2][0])
+ *   yaw   = -atan2(rMat[1][0], rMat[0][0])
+ *   if (yaw < 0) yaw += 3600
+ * quatToEuler() already applies exactly that convention and wraps into
+ * 0..35999, so its yaw is the iNav compass heading.  roll, pitch and yaw are
+ * published exactly as extracted; no frame reflection and no extra sign flip
+ * is applied.
  */
+static void publishEuler(const quat_t *q, int32_t *rollCdeg,
+                         int32_t *pitchCdeg, int32_t *yawCdeg)
+{
+    quatToEuler(q, rollCdeg, pitchCdeg, yawCdeg);
+}
+
+
 static void publishSnapshot(void)
 {
     attitudeSnapshot_t snap;
 
-    quatToEuler(&s_q, &snap.rollCentideg, &snap.pitchCentideg,
-                &snap.yawCentideg);
-    snap.pitchCentideg = -snap.pitchCentideg;
+    publishEuler(&s_q, &snap.rollCentideg, &snap.pitchCentideg,
+                 &snap.yawCentideg);
     snap.q = s_q;
     snap.timestampMs = s_lastGoodMs;
-    snap.valid = s_imuPresent && sampleFresh(platformMillis());
+    snap.valid = s_imuPresent && s_haveInitialAttitude &&
+                 sampleFresh(platformMillis());
     storeSnapshot(&snap);
 }
 
 /*
- * The HIL wire truth is already iNav positive nose-down (iNav fc_msp.c:4031
- * consumes the simulator pitch directly), so the snapshot stores it as-is.
- * The project quaternion is rebuilt from the opposite pitch because
- * quatFromEuler() uses the project's positive nose-up Euler convention.
+ * The HIL wire truth is already iNav internal Euler (iNav fc_msp.c:4031
+ * consumes the simulator pitch directly), and quatFromEuler() uses iNav's
+ * -yaw half-angle (imu.c:244-245), so the truth Euler is passed through
+ * unchanged.
  */
 static void publishTruthSnapshot(const hilAttitudeTruth_t *truth)
 {
     attitudeSnapshot_t snap;
 
-    quatFromEuler(truth->rollCentideg, -truth->pitchCentideg,
+    quatFromEuler(truth->rollCentideg, truth->pitchCentideg,
                   truth->yawCentideg, &s_q);
     snap.rollCentideg = truth->rollCentideg;
     snap.pitchCentideg = truth->pitchCentideg;
@@ -346,9 +371,8 @@ static void publishInvalidSnapshot(void)
 {
     attitudeSnapshot_t snap;
 
-    quatToEuler(&s_q, &snap.rollCentideg, &snap.pitchCentideg,
-                &snap.yawCentideg);
-    snap.pitchCentideg = -snap.pitchCentideg;
+    publishEuler(&s_q, &snap.rollCentideg, &snap.pitchCentideg,
+                 &snap.yawCentideg);
     snap.q = s_q;
     snap.timestampMs = s_lastGoodMs;
     snap.valid = false;
@@ -388,6 +412,19 @@ static void prepareSample(const imuSample_t *in, q15_t gyro[3],
     }
 }
 
+static void storePreparedImu(const imuSample_t *in, const q15_t gyro[3],
+                             const q15_t accel[3])
+{
+    s_preparedImu = *in;
+    s_preparedImu.ax = accel[0];
+    s_preparedImu.ay = accel[1];
+    s_preparedImu.az = accel[2];
+    s_preparedImu.gx = gyro[0];
+    s_preparedImu.gy = gyro[1];
+    s_preparedImu.gz = gyro[2];
+    s_havePreparedImu = true;
+}
+
 bool attitudeInit(void)
 {
     q16_t kp = (q16_t)paramOrDefault("att_kp", ATTITUDE_KP_DEFAULT);
@@ -402,6 +439,8 @@ bool attitudeInit(void)
     s_initialized = false;
     s_imuPresent = false;
     s_haveSample = false;
+    s_havePreparedImu = false;
+    s_haveInitialAttitude = false;
     s_hilWasActive = false;
     s_lastGoodMs = 0;
     s_missedDeadlines = 0;
@@ -413,6 +452,9 @@ bool attitudeInit(void)
     }
 
     mahonyInit(&s_mahony, kp, ki, accelLpf);
+    mahonySetMagDeclination(
+        &s_mahony,
+        paramOrDefault("mag_declination", ATTITUDE_MAG_DECLINATION_DEFAULT));
     quatIdentity(&s_q);
     s_lastUpdateUs = platformMicros();
 
@@ -461,6 +503,8 @@ void attitudeUpdate(void)
          */
         quatIdentity(&s_q);
         s_haveSample = false;
+        s_havePreparedImu = false;
+        s_haveInitialAttitude = false;
         s_lastGoodMs = 0;
         s_lastUpdateUs = platformMicros();
         mahonyReset(&s_mahony);
@@ -481,7 +525,12 @@ void attitudeUpdate(void)
         if (hilGetAttitudeTruth(&truth)) {
             s_imuPresent = true;
             s_haveSample = true;
+            s_haveInitialAttitude = true;
             s_lastGoodMs = truth.timestampMs;
+            if (sensorBusGetImu(&sample)) {
+                prepareSample(&sample, gyro, accel);
+                storePreparedImu(&sample, gyro, accel);
+            }
             publishTruthSnapshot(&truth);
         } else {
             publishInvalidSnapshot();
@@ -515,16 +564,53 @@ void attitudeUpdate(void)
         s_gyroParamChange = paramChange;
         gyroFilterApply(false);
         boardRotationLoad();
+        mahonySetMagDeclination(
+            &s_mahony,
+            paramOrDefault("mag_declination",
+                           ATTITUDE_MAG_DECLINATION_DEFAULT));
     }
 
     prepareSample(&sample, gyro, accel);
     if (s_gyroFilterEnabled) {
         gyroFilterProcess(gyro);
     }
+    storePreparedImu(&sample, gyro, accel);
 
     s_haveSample = true;
     s_lastGoodMs = sample.timestampMs;
-    mahonyUpdate(&s_mahony, gyro, accel, dtUs, &s_q);
+
+    if (!hilIsActive()) {
+        magNormalizedSample_t mag;
+        int32_t magVector[3];
+        bool haveMag = sensorBusGetMagNormalized(&mag) &&
+                       (mag.x != 0 || mag.y != 0 || mag.z != 0);
+
+        if (haveMag) {
+            magVector[0] = mag.x;
+            magVector[1] = mag.y;
+            magVector[2] = mag.z;
+        }
+        if (!s_haveInitialAttitude) {
+            if (accel[0] == 0 && accel[1] == 0 && accel[2] == 0) {
+                publishInvalidSnapshot();
+                return;
+            }
+            s_haveInitialAttitude = true;
+            mahonyReset(&s_mahony);
+        }
+        mahonyUpdateWithMag(&s_mahony, gyro, accel,
+                            haveMag ? magVector : NULL, dtUs, &s_q);
+    } else {
+        if (!s_haveInitialAttitude) {
+            if (accel[0] == 0 && accel[1] == 0 && accel[2] == 0) {
+                publishInvalidSnapshot();
+                return;
+            }
+            s_haveInitialAttitude = true;
+            mahonyReset(&s_mahony);
+        }
+        mahonyUpdate(&s_mahony, gyro, accel, dtUs, &s_q);
+    }
     quatNormalize(&s_q);
 
     publishSnapshot();
@@ -559,6 +645,15 @@ bool attitudeGetSnapshot(attitudeSnapshot_t *out)
     return true;
 }
 
+bool attitudeGetPreparedImu(imuSample_t *out)
+{
+    if (out == NULL || !s_havePreparedImu) {
+        return false;
+    }
+    *out = s_preparedImu;
+    return true;
+}
+
 uint32_t attitudeMissedDeadlines(void)
 {
     return s_missedDeadlines;
@@ -590,4 +685,5 @@ void attitudeApplyCalibration(const q16_t gyroBias[3],
             s_accelScale[i] = q15Clamp(accelScale[i], 0, INT16_MAX);
         }
     }
+    s_haveInitialAttitude = false;
 }

@@ -482,8 +482,7 @@ target_link_libraries(test_msp_fc m)
 target_compile_definitions(test_msp_fc PRIVATE CONFIG_TARGET_FC_C6_GY87=1 OUTPUT_SLOT_TEST_HOOKS)
 add_test(NAME test_msp_fc COMMAND test_msp_fc)
 
-add_executable(test_console
-    spec/test_console.c
+set(CONSOLE_TEST_SOURCES
     spec/fc_console_stub.c
     spec/mocks/fake_storage.c
     ${CMAKE_SOURCE_DIR}/../main/cli/console.c
@@ -530,6 +529,11 @@ add_executable(test_console
     spec/mocks/mock_msp_serial_platform.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
+
+add_executable(test_console
+    spec/test_console.c
+    ${CONSOLE_TEST_SOURCES}
+)
 target_link_libraries(test_console m)
 target_include_directories(test_console PRIVATE
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
@@ -543,13 +547,29 @@ target_compile_definitions(test_console PRIVATE
 )
 add_test(NAME test_console COMMAND test_console)
 
+add_executable(test_mag_gain_cli
+    spec/test_mag_gain_cli.c
+    ${CONSOLE_TEST_SOURCES}
+)
+target_link_libraries(test_mag_gain_cli m)
+target_include_directories(test_mag_gain_cli PRIVATE
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
+target_compile_definitions(test_mag_gain_cli PRIVATE
+    "P2_TARGET_NAME=\"TEST\""
+    FAKE_STORAGE_EXTERNAL_MILLIS
+    CONFIG_TARGET_FC_C6_GY87=1
+    TEST_MODE
+    OUTPUT_SLOT_TEST_HOOKS
+)
+add_test(NAME test_mag_gain_cli COMMAND test_mag_gain_cli)
+
 set(PORT_CONFIG_TARGETS
     FC_C6_GY87
 )
 
 foreach(port_target ${PORT_CONFIG_TARGETS})
     add_executable(test_port_config_${port_target}
-        spec/test_port_config.c
+            spec/test_port_config.c
         spec/mocks/fake_rx.c
         spec/fc_console_stub.c
         spec/mocks/fake_storage.c
@@ -680,6 +700,10 @@ add_test(NAME test_param_inav_index COMMAND test_param_inav_index)
 add_test(NAME param_inav_index_check
          COMMAND ${Python3_EXECUTABLE}
                  ${CMAKE_SOURCE_DIR}/../tools/param_inav_index_check.py)
+
+add_test(NAME check_mag_metadata
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_SOURCE_DIR}/../tools/check_mag_metadata.py)
 
 add_test(NAME check_deviations
          COMMAND ${Python3_EXECUTABLE}

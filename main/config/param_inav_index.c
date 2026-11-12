@@ -1,4 +1,10 @@
-/* Generated from iNav 8.0.0 settings.yaml order. Do not edit by hand. */
+/*
+ * Generated from iNav 8.0.0 settings.yaml order.
+ *
+ * The six raw MAG rows (magzero_x/y/z, maggain_x/y/z) were appended by hand
+ * with hand-picked unique indices 146..151; they are not part of the generated
+ * settings.yaml order.  Do not edit the generated rows by hand.
+ */
 #include "config/param_inav_index.h"
 
 #include <string.h>
@@ -26,10 +32,17 @@ static const paramInavIndex_t s_inavIndex[] = {
     {87u, "dynamic_gyro_notch_q"},
     {88u, "dynamic_gyro_notch_min_hz"},
     {90u, "dynamic_gyro_notch_3d_q"},
+    {131u, "mag_declination"},
     {132u, "align_mag"},
     {143u, "align_mag_roll"},
     {144u, "align_mag_pitch"},
     {145u, "align_mag_yaw"},
+    {146u, "magzero_x"},
+    {147u, "magzero_y"},
+    {148u, "magzero_z"},
+    {149u, "maggain_x"},
+    {150u, "maggain_y"},
+    {151u, "maggain_z"},
     {158u, "rssi_channel"},
     {165u, "serialrx_provider"},
     {174u, "failsafe_channel"},

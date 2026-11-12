@@ -19,7 +19,7 @@
  * the 750-byte r65b LED strip block, the 32-byte serialConfig block and the
  * 12-byte r73 rx2 block, then the 336-byte legacy MSP config block.
  *
- * The loader accepts 25, 24, 23, 22, 21, 20 and 19.  Versions 9..18 are discarded
+ * The loader accepts 27, 26, 25, 24, 23, 22, 21, 20 and 19.  Versions 9..18 are discarded
  * wholesale: the parameters, PG blocks and the receiver input block all reset
  * to factory defaults and the discard is counted in the error and block-reset
  * counters.
@@ -76,6 +76,10 @@ __attribute__((weak)) void fwAutolandApproachReset(void)
 #define STORAGE_MAGIC_SIZE     4u
 #define STORAGE_HEADER_SIZE    12u
 #define STORAGE_VALUE_SIZE     4u
+#define STORAGE_V27_IMU_COUNT  2u
+#define STORAGE_V28_MAG_COUNT  8
+#define STORAGE_V30_MAG_COUNT  6
+#define STORAGE_V25_PID_COUNT  12
 #define STORAGE_BLOB_MAX       8192u
 #define STORAGE_PAYLOAD_MAX    (STORAGE_BLOB_MAX - STORAGE_HEADER_SIZE)
 #define STORAGE_DEBOUNCE_MS    1000u
@@ -376,9 +380,13 @@ static bool decodeLegacyLayout(uint16_t version, uint16_t storedLength,
     if (version == STORAGE_VERSION_V16) {
         layout->storedCount = storedParamCount(storedLength,
                                                STORAGE_V16_BLOB_LENGTH(0));
+        /* v28 carries the six q15 MAG rows plus the two mag_axis rows, and
+         * v27/v26 also carry the two IMU rows removed by v28. */
         if (layout->storedCount < 0 ||
             layout->storedCount >
-                (int)(expectedParams / STORAGE_VALUE_SIZE)) {
+                (int)(expectedParams / STORAGE_VALUE_SIZE) +
+                    (int)STORAGE_V28_MAG_COUNT +
+                    (int)STORAGE_V27_IMU_COUNT) {
             return false;
         }
         layout->hasLogicBlock = true;
@@ -454,49 +462,97 @@ static bool decodeLegacyLayout(uint16_t version, uint16_t storedLength,
 }
 
 /*
- * Storage v26 (task 5.4) removed the twelve invented pid_<axis>_<term> rows
- * from the parameter table and appended the iNav mc_ and fw_ rows at the tail.
- * Every other name kept its relative order, so a stored v25-or-older index
- * maps to the same index before the removed run, to no parameter inside it,
- * and to index-12 after it.  The run is contiguous in the v25 table.
+ * Parameter-row migrations.  Each removed run is anchored by the name of the
+ * first surviving row that followed it, so the mapping never depends on a
+ * numeric index.
+ *
+ * v31 removed the six invented q15 MAG rows that sat immediately
+ * before serial_port_0_function; v29 had already removed the two
+ * mag_axis_perm/mag_axis_sign rows from the same block; v28 had removed the
+ * two imu_axis rows that sat after led_brightness; v26 removed the twelve
+ * invented pid_<axis>_<term> rows that sat between the mag block and the
+ * serial block.  A v29/v30 blob has the six-row MAG run, a v28 blob has the
+ * combined eight-row MAG+axis run, a v27/v26 blob also has the IMU run, and a
+ * v25-or-older blob has all runs.  Removed MAG values are dropped: their
+ * meaning changed from q15 to raw counts, so reinterpreting them would corrupt
+ * the calibration.
  */
-#define STORAGE_V25_PID_COUNT 12
+typedef struct {
+    const char *anchorName;
+    int count;
+} removedParamRun_t;
 
-/*
- * The removed run sat immediately after mag_axis_sign in the v25 table; the
- * anchor keeps the mapping independent of the numeric index.
- */
-static int v25RemovedFirst(void)
+static const removedParamRun_t k_v30Removed[] = {
+    { "serial_port_0_function", STORAGE_V30_MAG_COUNT },
+};
+
+static const removedParamRun_t k_v28Removed[] = {
+    { "serial_port_0_function", STORAGE_V28_MAG_COUNT },
+};
+
+static const removedParamRun_t k_v27Removed[] = {
+    { "serial_port_0_function", STORAGE_V28_MAG_COUNT },
+    { "mode_operator", STORAGE_V27_IMU_COUNT },
+};
+
+static const removedParamRun_t k_v25Removed[] = {
+    { "serial_port_0_function", STORAGE_V28_MAG_COUNT },
+    { "serial_port_0_function", STORAGE_V25_PID_COUNT },
+    { "mode_operator", STORAGE_V27_IMU_COUNT },
+};
+
+static int tableRowNamed(const char *name)
 {
     for (int i = 0; i < paramCount(); ++i) {
         const paramDef_t *p = paramAt(i);
 
-        if (p != NULL && p->name != NULL &&
-            strcmp(p->name, "mag_axis_sign") == 0) {
-            return i + 1;
+        if (p != NULL && p->name != NULL && strcmp(p->name, name) == 0) {
+            return i;
         }
     }
     return -1;
 }
 
-static int storedParamIndex(uint16_t version, int row)
+static int storedParamIndex(uint16_t version, int storedRow)
 {
-    int first;
+    const removedParamRun_t *runs;
+    size_t runCount;
+    int shift = 0;
 
     if (version >= STORAGE_VERSION) {
-        return row;
+        return storedRow;
     }
-    first = v25RemovedFirst();
-    if (first < 0) {
-        return row;
+    if (version >= STORAGE_VERSION_V29) {
+        runs = k_v30Removed;
+        runCount = sizeof(k_v30Removed) / sizeof(k_v30Removed[0]);
+    } else if (version >= STORAGE_VERSION_V28) {
+        runs = k_v28Removed;
+        runCount = sizeof(k_v28Removed) / sizeof(k_v28Removed[0]);
+    } else if (version >= STORAGE_VERSION_V26) {
+        runs = k_v27Removed;
+        runCount = sizeof(k_v27Removed) / sizeof(k_v27Removed[0]);
+    } else {
+        runs = k_v25Removed;
+        runCount = sizeof(k_v25Removed) / sizeof(k_v25Removed[0]);
     }
-    if (row < first) {
-        return row;
+
+    for (size_t i = 0; i < runCount; ++i) {
+        int anchor = tableRowNamed(runs[i].anchorName);
+        int start;
+
+        if (anchor < 0) {
+            return storedRow;
+        }
+        start = anchor + shift;
+        if (storedRow < start) {
+            break;
+        }
+        if (storedRow < start + runs[i].count) {
+            return -1;
+        }
+        shift += runs[i].count;
     }
-    if (row < first + STORAGE_V25_PID_COUNT) {
-        return -1;
-    }
-    return row - STORAGE_V25_PID_COUNT;
+    return storedRow - shift;
 }
 
 static bool applyLegacyPayload(const uint8_t *payload,
@@ -790,6 +846,10 @@ bool storageLoad(void)
     }
 
     if (version != STORAGE_VERSION &&
+        version != STORAGE_VERSION_V30 &&
+        version != STORAGE_VERSION_V29 &&
+        version != STORAGE_VERSION_V28 &&
+        version != STORAGE_VERSION_V27 &&
         version != STORAGE_VERSION_V26 &&
         version != STORAGE_VERSION_V25 &&
         version != STORAGE_VERSION_V24 &&

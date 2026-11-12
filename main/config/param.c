@@ -8,7 +8,7 @@
 #include <stddef.h>
 
 #define PARAM_MAX_ENTRIES 384
-#define PARAM_TABLE_VERSION 13u
+#define PARAM_TABLE_VERSION 14u
 
 /*
  * The table itself is the authority on stored bounds; the logger is optional so
@@ -445,6 +445,9 @@ static bool mapDefaultType(paramDefaultType_t in, paramType_t *out)
     case PARAM_DEF_U32:
         *out = PARAM_U32;
         return true;
+    case PARAM_DEF_I16:
+        *out = PARAM_I16;
+        return true;
     default:
         return false;
     }
@@ -464,6 +467,7 @@ static void *valuePointer(paramStorage_t *slot, paramType_t type)
     case PARAM_I32:
     case PARAM_Q16:
     case PARAM_Q15:
+    case PARAM_I16:
     default:
         return &slot->i32;
     }
@@ -499,6 +503,7 @@ static int32_t clampForEntry(const paramDef_t *p, int32_t in)
     case PARAM_U32:
         return v < 0 ? 0 : v;
     case PARAM_Q15:
+    case PARAM_I16:
         return clampInt32(v, INT16_MIN, INT16_MAX);
     case PARAM_BOOL:
         return clampInt32(v, 0, 1);
@@ -527,6 +532,7 @@ static void storeValue(int index, int32_t v)
     case PARAM_I32:
     case PARAM_Q16:
     case PARAM_Q15:
+    case PARAM_I16:
     default:
         s_storage[index].i32 = v;
         break;
@@ -547,6 +553,7 @@ static int32_t loadValue(int index)
     case PARAM_I32:
     case PARAM_Q16:
     case PARAM_Q15:
+    case PARAM_I16:
     default:
         return s_storage[index].i32;
     }

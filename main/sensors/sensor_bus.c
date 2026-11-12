@@ -21,6 +21,7 @@
 #include "barometer.h"
 #include "config/param.h"
 #include "driver_registry.h"
+#include "fixed.h"
 #include "hal_i2c.h"
 #include "fc/hil.h"
 #include "mag_cal.h"
@@ -37,23 +38,6 @@ extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
 #define SENSOR_BUS_MAG_PERIOD_US 20000U
 #define SENSOR_BUS_MAG_STALE_TIMEOUT_MS 1000U
 #define SENSOR_BUS_IMU_FROZEN_SAMPLES 10U
-
-#define SENSOR_IMU_AXES 3
-#define SENSOR_IMU_PERM_COUNT 6
-#define SENSOR_IMU_SIGN_MAX 0x07
-
-/*
- * imu_axis_perm encoding, identical to C4 mag_axis_perm: body axis i takes
- * sensor axis perm[i].  The C1 description carries the full table.
- */
-static const uint8_t k_imuAxisPermutations[SENSOR_IMU_PERM_COUNT][SENSOR_IMU_AXES] = {
-    { 0u, 1u, 2u },
-    { 0u, 2u, 1u },
-    { 1u, 0u, 2u },
-    { 1u, 2u, 0u },
-    { 2u, 0u, 1u },
-    { 2u, 1u, 0u },
-};
 
 typedef struct {
     sensorProbeStatus_t status;
@@ -80,12 +64,14 @@ static bool s_magDisabled;
 
 static imuSample_t s_imu;
 static baroSample_t s_baro;
-static magSample_t s_mag;
-static magSample_t s_magRaw;
+static magRawSample_t s_magRaw;
+static magSample_t s_magPhysical;
+static magNormalizedSample_t s_magNormalized;
 static bool s_haveImu;
 static bool s_haveBaro;
-static bool s_haveMag;
 static bool s_haveMagRaw;
+static bool s_haveMagPhysical;
+static bool s_haveMagNormalized;
 
 /*
  * Magnetometer pipeline state.  A raw driver sample (already in the iNav chip
@@ -99,11 +85,11 @@ static bool s_haveMagRaw;
  *     as externally mounted: only that continuous rotation is applied and both
  *     align_mag and the board alignment are ignored, never stacked.
  * align_mag follows iNav's sensorAlignment_e table (settings.yaml:2-3);
- * 0 = DEFAULT adds nothing because the chip-to-body map already lives in the
- * C4 mag_axis_perm/mag_axis_sign layer.
+ * 0 = DEFAULT adds no extra 90-degree rotation.  There is no project mount-map
+ * layer: the chip axes feed this pipeline and the iNav mount rules above are
+ * the only rotation source.
  */
 static magCalib_t s_magCalib;
-static bool s_magCalibIdentity = true;
 static int32_t s_magAlignSteps;
 static bool s_magExternalMount;
 static q15_t s_magExternalRot[9];
@@ -119,10 +105,6 @@ static probeSummary_t s_probeSummary[SENSOR_CLASS_COUNT];
 
 static uint32_t s_baroLastStartUs;
 static uint32_t s_magLastUs;
-
-static uint8_t s_imuPerm[SENSOR_IMU_AXES] = { 0u, 1u, 2u };
-static uint8_t s_imuSign;
-static bool s_imuMountWarned;
 
 static uint32_t s_imuSoakLastUs;
 static bool s_imuSoakHaveLastUs;
@@ -182,68 +164,6 @@ static void imuSoakUpdate(const imuSample_t *sample, uint32_t nowUs)
 static bool due(uint32_t nowUs, uint32_t lastUs, uint32_t periodUs)
 {
     return (uint32_t)(nowUs - lastUs) >= periodUs;
-}
-
-static void imuMountLoad(void)
-{
-    int32_t perm = 0;
-    int32_t sign = 0;
-
-    if (!paramGet("imu_axis_perm", &perm) || !paramGet("imu_axis_sign", &sign)) {
-        perm = 0;
-        sign = 0;
-    } else if (perm < 0 || perm >= SENSOR_IMU_PERM_COUNT ||
-               sign < 0 || sign > SENSOR_IMU_SIGN_MAX) {
-        if (!s_imuMountWarned) {
-            if (fcLogPrintf != NULL) {
-                fcLogPrintf("IMU mount invalid (perm %ld sign %ld), using identity\n",
-                            (long)perm, (long)sign);
-            }
-            s_imuMountWarned = true;
-        }
-        perm = 0;
-        sign = 0;
-    }
-
-    for (int axis = 0; axis < SENSOR_IMU_AXES; ++axis) {
-        s_imuPerm[axis] = k_imuAxisPermutations[perm][axis];
-    }
-    s_imuSign = (uint8_t)sign;
-}
-
-static int16_t imuMapValue(int16_t value, bool invert)
-{
-    if (!invert) {
-        return value;
-    }
-    return (value == INT16_MIN) ? INT16_MAX : (int16_t)(-(int32_t)value);
-}
-
-static void imuMountApply(imuSample_t *sample)
-{
-    int16_t accel[SENSOR_IMU_AXES] = { sample->ax, sample->ay, sample->az };
-    int16_t gyro[SENSOR_IMU_AXES] = { sample->gx, sample->gy, sample->gz };
-    int16_t mappedAccel[SENSOR_IMU_AXES];
-    int16_t mappedGyro[SENSOR_IMU_AXES];
-
-    if (s_imuPerm[0] == 0u && s_imuPerm[1] == 1u && s_imuPerm[2] == 2u &&
-        s_imuSign == 0u) {
-        return;
-    }
-
-    for (int axis = 0; axis < SENSOR_IMU_AXES; ++axis) {
-        bool invert = (s_imuSign & (uint8_t)(1u << axis)) != 0u;
-
-        mappedAccel[axis] = imuMapValue(accel[s_imuPerm[axis]], invert);
-        mappedGyro[axis] = imuMapValue(gyro[s_imuPerm[axis]], invert);
-    }
-
-    sample->ax = mappedAccel[0];
-    sample->ay = mappedAccel[1];
-    sample->az = mappedAccel[2];
-    sample->gx = mappedGyro[0];
-    sample->gy = mappedGyro[1];
-    sample->gz = mappedGyro[2];
 }
 
 static q15_t magSatQ15(int64_t v)
@@ -323,6 +243,14 @@ static void magRotationApply(const q15_t m[9], int16_t v[3])
     v[2] = magRoundQ15(m[6] * x + m[7] * y + m[8] * z);
 }
 
+static int16_t magMapValue(int16_t value, bool invert)
+{
+    if (!invert) {
+        return value;
+    }
+    return (value == INT16_MIN) ? INT16_MAX : (int16_t)(-(int32_t)value);
+}
+
 /* iNav applySensorAlignment() (sensors/boardalignment.c:112-150). */
 static void magApplyAlignSteps(int32_t align, int16_t v[3])
 {
@@ -333,38 +261,38 @@ static void magApplyAlignSteps(int32_t align, int16_t v[3])
     switch (align) {
     case 2: /* CW90 */
         v[0] = y;
-        v[1] = imuMapValue(x, true);
+        v[1] = magMapValue(x, true);
         v[2] = z;
         break;
     case 3: /* CW180 */
-        v[0] = imuMapValue(x, true);
-        v[1] = imuMapValue(y, true);
+        v[0] = magMapValue(x, true);
+        v[1] = magMapValue(y, true);
         v[2] = z;
         break;
     case 4: /* CW270 */
-        v[0] = imuMapValue(y, true);
+        v[0] = magMapValue(y, true);
         v[1] = x;
         v[2] = z;
         break;
     case 5: /* CW0FLIP */
-        v[0] = imuMapValue(x, true);
+        v[0] = magMapValue(x, true);
         v[1] = y;
-        v[2] = imuMapValue(z, true);
+        v[2] = magMapValue(z, true);
         break;
     case 6: /* CW90FLIP */
         v[0] = y;
         v[1] = x;
-        v[2] = imuMapValue(z, true);
+        v[2] = magMapValue(z, true);
         break;
     case 7: /* CW180FLIP */
         v[0] = x;
-        v[1] = imuMapValue(y, true);
-        v[2] = imuMapValue(z, true);
+        v[1] = magMapValue(y, true);
+        v[2] = magMapValue(z, true);
         break;
     case 8: /* CW270FLIP */
-        v[0] = imuMapValue(y, true);
-        v[1] = imuMapValue(x, true);
-        v[2] = imuMapValue(z, true);
+        v[0] = magMapValue(y, true);
+        v[1] = magMapValue(x, true);
+        v[2] = magMapValue(z, true);
         break;
     case 0: /* DEFAULT */
     case 1: /* CW0 */
@@ -373,23 +301,94 @@ static void magApplyAlignSteps(int32_t align, int16_t v[3])
     }
 }
 
-static bool magCalibIsIdentity(const magCalib_t *c)
+static int32_t magSatI32(int64_t v)
 {
-    for (int axis = 0; axis < 3; ++axis) {
-        if (c->offset[axis] != 0) {
-            return false;
-        }
+    if (v > INT32_MAX) {
+        return INT32_MAX;
     }
-    for (int row = 0; row < 3; ++row) {
-        for (int col = 0; col < 3; ++col) {
-            q15_t expected = (row == col) ? 32767 : 0;
+    if (v < INT32_MIN) {
+        return INT32_MIN;
+    }
+    return (int32_t)v;
+}
 
-            if (c->matrix[row * 3 + col] != expected) {
-                return false;
-            }
-        }
+/* Q15 matrix times int32 vector: int64 accumulation, round half away from zero
+ * at the Q15 shift, then int32 saturation.  This is the normalized-view
+ * counterpart of magRotationApply(); the q15 helper stays int16. */
+static int32_t magRoundI32(int64_t v)
+{
+    if (v >= 0) {
+        return magSatI32((v + 0x4000) >> 15);
     }
-    return true;
+    return magSatI32(-(((-v) + 0x4000) >> 15));
+}
+
+static void magRotationApplyI32(const q15_t m[9], int32_t v[3])
+{
+    int64_t x = v[0];
+    int64_t y = v[1];
+    int64_t z = v[2];
+
+    v[0] = magRoundI32(m[0] * x + m[1] * y + m[2] * z);
+    v[1] = magRoundI32(m[3] * x + m[4] * y + m[5] * z);
+    v[2] = magRoundI32(m[6] * x + m[7] * y + m[8] * z);
+}
+
+static int32_t magMapValueI32(int32_t value, bool invert)
+{
+    if (!invert) {
+        return value;
+    }
+    return (value == INT32_MIN) ? INT32_MAX : -value;
+}
+
+static void magApplyAlignStepsI32(int32_t align, int32_t v[3])
+{
+    int32_t x = v[0];
+    int32_t y = v[1];
+    int32_t z = v[2];
+
+    switch (align) {
+    case 2: /* CW90 */
+        v[0] = y;
+        v[1] = magMapValueI32(x, true);
+        v[2] = z;
+        break;
+    case 3: /* CW180 */
+        v[0] = magMapValueI32(x, true);
+        v[1] = magMapValueI32(y, true);
+        v[2] = z;
+        break;
+    case 4: /* CW270 */
+        v[0] = magMapValueI32(y, true);
+        v[1] = x;
+        v[2] = z;
+        break;
+    case 5: /* CW0FLIP */
+        v[0] = magMapValueI32(x, true);
+        v[1] = y;
+        v[2] = magMapValueI32(z, true);
+        break;
+    case 6: /* CW90FLIP */
+        v[0] = y;
+        v[1] = x;
+        v[2] = magMapValueI32(z, true);
+        break;
+    case 7: /* CW180FLIP */
+        v[0] = x;
+        v[1] = magMapValueI32(y, true);
+        v[2] = magMapValueI32(z, true);
+        break;
+    case 8: /* CW270FLIP */
+        v[0] = magMapValueI32(y, true);
+        v[1] = magMapValueI32(x, true);
+        v[2] = magMapValueI32(z, true);
+        break;
+    case 0: /* DEFAULT */
+    case 1: /* CW0 */
+    default:
+        break;
+    }
 }
 
 static void magPipelineLoad(void)
@@ -402,14 +401,13 @@ static void magPipelineLoad(void)
 
     memset(&calib, 0, sizeof(calib));
     for (int axis = 0; axis < 3; ++axis) {
-        calib.matrix[axis * 3 + axis] = 32767;
+        calib.gain[axis] = MAG_CAL_GAIN_UNITY;
     }
     calib.valid = true;
-    /* magCalibLoadParams() only assigns on success, so the identity default
+    /* magCalibLoadParams() only assigns on success, so the neutral default
      * above survives a missing parameter table. */
     (void)magCalibLoadParams(&calib);
     s_magCalib = calib;
-    s_magCalibIdentity = magCalibIsIdentity(&calib);
 
     (void)paramGet("align_mag", &align);
     s_magAlignSteps = align;
@@ -455,33 +453,65 @@ bool sensorBusSetMagAlign(int32_t align)
     return true;
 }
 
-static void magPipelineApply(const magSample_t *raw, magSample_t *out)
+/*
+ * Free-space zero/gain first, then the configured mount exactly once.  The
+ * physical view is Q15 gauss with round-half-away q15FromRat(); the normalized
+ * view is int32 with int64 truncation toward zero, matching iNav integer
+ * division.  No per-axis int16 clamp is applied to the normalized value.
+ */
+static void magPipelineApplyRaw(const magRawSample_t *raw)
 {
-    int16_t v[3];
+    int16_t phys[3];
+    int32_t norm[3];
+    int32_t rawAxis[3];
+    int32_t lsb = s_magDev.lsbPerGauss;
 
-    *out = *raw;
-    if (!s_magCalibIdentity) {
-        magCalibApply(&s_magCalib, out);
+    if (raw == NULL || lsb <= 0) {
+        s_haveMagPhysical = false;
+        s_haveMagNormalized = false;
+        return;
     }
 
-    v[0] = out->mx;
-    v[1] = out->my;
-    v[2] = out->mz;
+    rawAxis[0] = raw->mx;
+    rawAxis[1] = raw->my;
+    rawAxis[2] = raw->mz;
+
+    for (int axis = 0; axis < 3; ++axis) {
+        int64_t delta = (int64_t)rawAxis[axis] - s_magCalib.zero[axis];
+        int32_t gain = s_magCalib.gain[axis];
+
+        phys[axis] = q15FromRat((int32_t)delta, lsb);
+        if (gain < 1) {
+            gain = MAG_CAL_GAIN_UNITY;
+        }
+        norm[axis] = magSatI32((delta * MAG_CAL_GAIN_UNITY) / gain);
+    }
 
     if (s_magExternalMount) {
         if (!s_magExternalRotIdentity) {
-            magRotationApply(s_magExternalRot, v);
+            magRotationApply(s_magExternalRot, phys);
+            magRotationApplyI32(s_magExternalRot, norm);
         }
     } else {
-        magApplyAlignSteps(s_magAlignSteps, v);
+        magApplyAlignSteps(s_magAlignSteps, phys);
+        magApplyAlignStepsI32(s_magAlignSteps, norm);
         if (!s_magBoardRotIdentity) {
-            magRotationApply(s_magBoardRot, v);
+            magRotationApply(s_magBoardRot, phys);
+            magRotationApplyI32(s_magBoardRot, norm);
         }
     }
 
-    out->mx = v[0];
-    out->my = v[1];
-    out->mz = v[2];
+    s_magPhysical.mx = phys[0];
+    s_magPhysical.my = phys[1];
+    s_magPhysical.mz = phys[2];
+    s_magPhysical.timestampMs = raw->timestampMs;
+    s_haveMagPhysical = true;
+
+    s_magNormalized.x = norm[0];
+    s_magNormalized.y = norm[1];
+    s_magNormalized.z = norm[2];
+    s_magNormalized.timestampMs = raw->timestampMs;
+    s_haveMagNormalized = true;
 }
 
 static busDevice_t busDeviceFor(uint8_t address)
@@ -802,7 +832,6 @@ static void imuService(void)
     }
 
     if (s_gyroDev.readFn != NULL && s_gyroDev.readFn(&s_gyroDev, &sample)) {
-        imuMountApply(&sample);
         s_imu = sample;
         s_haveImu = true;
         s_health.imuSamples++;
@@ -852,10 +881,22 @@ static void baroService(void)
 static void magService(void)
 {
     uint32_t nowUs = platformMicros();
-    magSample_t sample;
+    uint32_t paramChange;
+    magRawSample_t raw;
 
     if (!s_health.magPresent || s_magDisabled) {
         return;
+    }
+
+    /* Recompute the cached views as soon as the parameter table changes, even
+     * when no new conversion is due yet. */
+    paramChange = paramChangeCount();
+    if (paramChange != s_magConfigChange) {
+        s_magConfigChange = paramChange;
+        magPipelineLoad();
+        if (s_haveMagRaw) {
+            magPipelineApplyRaw(&s_magRaw);
+        }
     }
 
     if (!due(nowUs, s_magLastUs, SENSOR_BUS_MAG_PERIOD_US)) {
@@ -863,18 +904,10 @@ static void magService(void)
     }
     s_magLastUs = nowUs;
 
-    if (magReadDevice(&s_magDev, &sample)) {
-        uint32_t paramChange = paramChangeCount();
-
-        if (paramChange != s_magConfigChange) {
-            s_magConfigChange = paramChange;
-            magPipelineLoad();
-        }
-
-        s_magRaw = sample;
+    if (magReadDeviceRaw(&s_magDev, &raw)) {
+        s_magRaw = raw;
         s_haveMagRaw = true;
-        magPipelineApply(&sample, &s_mag);
-        s_haveMag = true;
+        magPipelineApplyRaw(&raw);
         s_health.magSamples++;
         return;
     }
@@ -883,11 +916,12 @@ static void magService(void)
     /* A missing DRDY or a failed transfer is transient; only an init failure
      * latches dev.healthy false. Keep the last sample visible until it is
      * older than the stale timeout instead of invalidating the compass. */
-    if (s_haveMag &&
-        (uint32_t)(platformMillis() - s_mag.timestampMs) >=
+    if (s_haveMagPhysical &&
+        (uint32_t)(platformMillis() - s_magPhysical.timestampMs) >=
             SENSOR_BUS_MAG_STALE_TIMEOUT_MS) {
-        s_haveMag = false;
         s_haveMagRaw = false;
+        s_haveMagPhysical = false;
+        s_haveMagNormalized = false;
     }
 }
 
@@ -903,11 +937,11 @@ bool sensorBusInit(void)
     memset(s_probeSummary, 0, sizeof(s_probeSummary));
     s_haveImu = false;
     s_haveBaro = false;
-    s_haveMag = false;
     s_haveMagRaw = false;
+    s_haveMagPhysical = false;
+    s_haveMagNormalized = false;
     imuSoakReset();
 
-    imuMountLoad();
     magPipelineLoad();
     s_magConfigChange = paramChangeCount();
     s_accHardware = hardwareParam("acc_hardware", SENSOR_HARDWARE_AUTODETECT);
@@ -1037,27 +1071,42 @@ bool sensorBusBaroDetected(void)
     return s_health.baroPresent || hilHasBaro();
 }
 
-bool sensorBusGetMag(magSample_t *out)
+bool sensorBusGetMagRaw(magRawSample_t *out)
 {
     if (hilIsActive()) {
-        return hilGetMag(out);
-    }
-    if (out == NULL || !s_health.magPresent || !s_haveMag) {
         return false;
     }
-    *out = s_mag;
-    return true;
-}
-
-bool sensorBusGetMagRaw(magSample_t *out)
-{
-    if (hilIsActive()) {
-        return hilGetMag(out);
-    }
-    if (out == NULL || !s_health.magPresent || !s_haveMagRaw) {
+    if (out == NULL || !s_health.magPresent || !s_haveMagRaw ||
+        s_magDev.lsbPerGauss == 0) {
         return false;
     }
     *out = s_magRaw;
+    return true;
+}
+
+bool sensorBusGetMagPhysical(magSample_t *out)
+{
+    if (hilIsActive()) {
+        return false;
+    }
+    if (out == NULL || !s_health.magPresent || !s_haveMagPhysical ||
+        s_magDev.lsbPerGauss == 0) {
+        return false;
+    }
+    *out = s_magPhysical;
+    return true;
+}
+
+bool sensorBusGetMagNormalized(magNormalizedSample_t *out)
+{
+    if (hilIsActive()) {
+        return hilGetMag(out);
+    }
+    if (out == NULL || !s_health.magPresent || !s_haveMagNormalized ||
+        s_magDev.lsbPerGauss == 0) {
+        return false;
+    }
+    *out = s_magNormalized;
     return true;
 }
 
@@ -1100,11 +1149,11 @@ bool sensorBusGetStatus(sensorDevice_t device, sensorStatus_t *out)
         return true;
     case SENSOR_DEVICE_MAG:
         out->present = s_health.magPresent;
-        out->valid = s_health.magPresent && s_haveMag;
+        out->valid = s_health.magPresent && s_haveMagPhysical;
         out->samples = s_health.magSamples;
         out->errors = s_health.magErrors;
         if (out->valid) {
-            out->ageMs = platformMillis() - s_mag.timestampMs;
+            out->ageMs = platformMillis() - s_magPhysical.timestampMs;
         }
         return true;
     default:
@@ -1142,7 +1191,9 @@ void sensorBusTestReset(void)
     memset(&s_health, 0, sizeof(s_health));
     memset(&s_imu, 0, sizeof(s_imu));
     memset(&s_baro, 0, sizeof(s_baro));
-    memset(&s_mag, 0, sizeof(s_mag));
+    memset(&s_magRaw, 0, sizeof(s_magRaw));
+    memset(&s_magPhysical, 0, sizeof(s_magPhysical));
+    memset(&s_magNormalized, 0, sizeof(s_magNormalized));
     memset(&s_gyroDev, 0, sizeof(s_gyroDev));
     memset(&s_baroDev, 0, sizeof(s_baroDev));
     memset(&s_magDev, 0, sizeof(s_magDev));
@@ -1151,15 +1202,12 @@ void sensorBusTestReset(void)
     s_initResult = false;
     s_haveImu = false;
     s_haveBaro = false;
-    s_haveMag = false;
+    s_haveMagRaw = false;
+    s_haveMagPhysical = false;
+    s_haveMagNormalized = false;
     s_health.imuType = IMU_TYPE_UNKNOWN;
     s_baroLastStartUs = 0;
     s_magLastUs = 0;
-    s_imuPerm[0] = 0u;
-    s_imuPerm[1] = 1u;
-    s_imuPerm[2] = 2u;
-    s_imuSign = 0u;
-    s_imuMountWarned = false;
     s_accHardware = SENSOR_HARDWARE_AUTODETECT;
     s_baroHardware = SENSOR_HARDWARE_AUTODETECT;
     s_magHardware = SENSOR_HARDWARE_AUTODETECT;

@@ -407,10 +407,51 @@ static const paramDef_t *findExpectedParam(const char *name)
     return NULL;
 }
 
+static int expectedFormatFixedQ(char *text, size_t size, int32_t raw,
+                               uint32_t scale)
+{
+    int64_t micros = (int64_t)raw * 1000000;
+    int64_t absMicros;
+    bool negative = micros < 0;
+
+    if (negative) {
+        absMicros = (-micros + (int64_t)scale / 2) / (int64_t)scale;
+    } else {
+        absMicros = (micros + (int64_t)scale / 2) / (int64_t)scale;
+    }
+    if (absMicros == 0) {
+        negative = false;
+    }
+    return snprintf(text, size, "%s%lld.%06lld", negative ? "-" : "",
+                    (long long)(absMicros / 1000000),
+                    (long long)(absMicros % 1000000));
+}
+
+static bool expectedFixedQValue(const char *name, int32_t value,
+                                char *text, size_t size)
+{
+    const paramDef_t *p = findExpectedParam(name);
+    uint32_t scale;
+
+    if (p == NULL || strncmp(name, "mag_scale_", 10) == 0) { /* historical name check */
+        return false;
+    }
+    if (p->type == PARAM_Q15) {
+        scale = 32768u;
+    } else if (p->type == PARAM_Q16) {
+        scale = 65536u;
+    } else {
+        return false;
+    }
+    (void)expectedFormatFixedQ(text, size, value, scale);
+    return true;
+}
+
 static void expectedAppendParamLine(const char *name, int32_t value)
 {
     const paramDef_t *p = findExpectedParam(name);
     char line[64];
+    char valueText[48];
 
     /* MODE_LOOKUP prints the name, exactly like iNav cli.c printValuePointer. */
     if (p != NULL && p->enumTable != NULL && p->enumTable->count > 0) {
@@ -422,7 +463,11 @@ static void expectedAppendParamLine(const char *name, int32_t value)
             return;
         }
     }
-    snprintf(line, sizeof(line), "%s = %d\r\n", name, (int)value);
+    if (expectedFixedQValue(name, value, valueText, sizeof(valueText))) {
+        snprintf(line, sizeof(line), "%s = %s\r\n", name, valueText);
+    } else {
+        snprintf(line, sizeof(line), "%s = %d\r\n", name, (int)value);
+    }
     expectedAppend(line);
 }
 
@@ -430,6 +475,7 @@ static void expectedAppendSetLine(const char *name, int32_t value)
 {
     const paramDef_t *p = findExpectedParam(name);
     char line[64];
+    char valueText[48];
 
     if (p != NULL && p->enumTable != NULL && p->enumTable->count > 0) {
         const char *lookup = paramEnumValueName(p->enumTable, value);
@@ -440,7 +486,11 @@ static void expectedAppendSetLine(const char *name, int32_t value)
             return;
         }
     }
-    snprintf(line, sizeof(line), "set %s = %d\r\n", name, (int)value);
+    if (expectedFixedQValue(name, value, valueText, sizeof(valueText))) {
+        snprintf(line, sizeof(line), "set %s = %s\r\n", name, valueText);
+    } else {
+        snprintf(line, sizeof(line), "set %s = %d\r\n", name, (int)value);
+    }
     expectedAppend(line);
 }
 
@@ -448,6 +498,7 @@ static void expectedAppendDefaultSetLine(const char *name, int32_t value)
 {
     const paramDef_t *p = findExpectedParam(name);
     char line[64];
+    char valueText[48];
 
     if (p != NULL && p->enumTable != NULL && p->enumTable->count > 0) {
         const char *lookup = paramEnumValueName(p->enumTable, value);
@@ -458,7 +509,11 @@ static void expectedAppendDefaultSetLine(const char *name, int32_t value)
             return;
         }
     }
-    snprintf(line, sizeof(line), "#set %s = %d\r\n", name, (int)value);
+    if (expectedFixedQValue(name, value, valueText, sizeof(valueText))) {
+        snprintf(line, sizeof(line), "#set %s = %s\r\n", name, valueText);
+    } else {
+        snprintf(line, sizeof(line), "#set %s = %d\r\n", name, (int)value);
+    }
     expectedAppend(line);
 }
 
@@ -738,6 +793,13 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("nav_rth_linear_descent_start_distance", 0);
     expectedAppendSetLine("safehome_max_distance", 20000);
     expectedAppendCompatDump();
+    expectedAppendSetLine("mag_declination", 0);
+    expectedAppendSetLine("magzero_x", 0);
+    expectedAppendSetLine("magzero_y", 0);
+    expectedAppendSetLine("magzero_z", 0);
+    expectedAppendSetLine("maggain_x", 1024);
+    expectedAppendSetLine("maggain_y", 1024);
+    expectedAppendSetLine("maggain_z", 1024);
 }
 
 /*
@@ -1153,7 +1215,7 @@ static void test_pid_lists_all_axes(void)
     expectedAppend("roll     3277   6554      0\r\n");
     expectedAppend("pitch    3277   6554      0\r\n");
     expectedAppend("yaw     19661   6554      0\r\n");
-    expectedAppend("angle_kp 262144\r\n");
+    expectedAppend("angle_kp 4.000000\r\n");
     expectedAppend("pid: invalid\r\n");
     expectedAppend(s_prompt);
     assertExpected();
@@ -1562,7 +1624,8 @@ static void test_sensors_present_mag_reports_axes(void)
     expectedAppendSensorRow("baro", "unknown", "-", "-", "absent", "no", 0UL,
                             "-", "absent");
     expectedAppendSensorRow("mag", "QMC5883L", "0x0D", "0xFF", "ok", "yes",
-                            0UL, "100", "mag 16384 -16384 8192");
+                            0UL, "100",
+                            "mag 32767 -32768 32767 raw 12000 -12000 6000");
     expectedAppendImuSamples(0UL);
     expectedAppendImuSoak(0UL, "no");
     expectedAppend(s_prompt);
@@ -3119,7 +3182,7 @@ static void test_get_single_parameter(void)
     expectedReset();
     expectedAppend("get att_kp\r\n");
     expectedAppendParamLine("att_kp", 32768);
-    expectedAppendGetRange("-2147483648", "2147483647");
+    expectedAppendGetRange("-32768.000000", "32767.999985");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3157,7 +3220,7 @@ static void test_get_substring_match(void)
     expectedAppendParamLine("fw_ff_yaw", 60);
     expectedAppendGetRange("0", "255");
     expectedAppendParamLine("fw_turn_assist_yaw_gain", 65536);
-    expectedAppendGetRange("0", "131072");
+    expectedAppendGetRange("0.000000", "2.000000");
     expectedAppendParamLine("fw_yaw_iterm_freeze_bank_angle", 0);
     expectedAppendGetRange("0", "90");
     expectedAppendParamLine("nav_fw_yaw_deadband", 0);
@@ -3215,11 +3278,11 @@ static void test_get_all_parameters(void)
     expectedReset();
     expectedAppend("get\r\n");
     expectedAppendParamLine("att_kp", 32768);
-    expectedAppendGetRange("-2147483648", "2147483647");
+    expectedAppendGetRange("-32768.000000", "32767.999985");
     expectedAppendParamLine("att_ki", 1311);
-    expectedAppendGetRange("-2147483648", "2147483647");
+    expectedAppendGetRange("-32768.000000", "32767.999985");
     expectedAppendParamLine("att_accel_lpf", 7282);
-    expectedAppendGetRange("-2147483648", "2147483647");
+    expectedAppendGetRange("-1.000000", "0.999969");
     expectedAppendParamLine("att_yaw_ref", 0);
     expectedAppendGetRange("-18000", "18000");
     expectedAppendParamLine("serial_port_0_function", 2);
@@ -3291,7 +3354,7 @@ static void test_get_all_parameters(void)
     expectedAppendParamLine("tz_automatic_dst", 0);
     expectedAppendGetRange("0", "2");
     expectedAppendParamLine("angle_kp", 262144);
-    expectedAppendGetRange("0", "2147483647");
+    expectedAppendGetRange("0.000000", "32767.999985");
     expectedAppendParamLine("feature_mask", 805375040);
     expectedAppendGetRange("0", "2147483647");
     expectedAppendParamLine("airmode_type", 0);
@@ -3383,9 +3446,9 @@ static void test_get_all_parameters(void)
     expectedAppendParamLine("fw_reference_airspeed", 1500);
     expectedAppendGetRange("300", "6000");
     expectedAppendParamLine("fw_turn_assist_yaw_gain", 65536);
-    expectedAppendGetRange("0", "131072");
+    expectedAppendGetRange("0.000000", "2.000000");
     expectedAppendParamLine("fw_turn_assist_pitch_gain", 65536);
-    expectedAppendGetRange("0", "131072");
+    expectedAppendGetRange("0.000000", "2.000000");
     expectedAppendParamLine("fw_yaw_iterm_freeze_bank_angle", 0);
     expectedAppendGetRange("0", "90");
     expectedAppendParamLine("fw_autotune_min_stick", 50);
@@ -3561,6 +3624,20 @@ static void test_get_all_parameters(void)
     expectedAppendParamLine("safehome_max_distance", 20000);
     expectedAppendGetRange("0", "65000");
     expectedAppendCompatGet();
+    expectedAppendParamLine("mag_declination", 0);
+    expectedAppendGetRange("-18000", "18000");
+    expectedAppendParamLine("magzero_x", 0);
+    expectedAppendGetRange("-32768", "32767");
+    expectedAppendParamLine("magzero_y", 0);
+    expectedAppendGetRange("-32768", "32767");
+    expectedAppendParamLine("magzero_z", 0);
+    expectedAppendGetRange("-32768", "32767");
+    expectedAppendParamLine("maggain_x", 1024);
+    expectedAppendGetRange("1", "32767");
+    expectedAppendParamLine("maggain_y", 1024);
+    expectedAppendGetRange("1", "32767");
+    expectedAppendParamLine("maggain_z", 1024);
+    expectedAppendGetRange("1", "32767");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3607,17 +3684,17 @@ static void test_set_with_spaces_succeeds(void)
     enterCli();
     fcConsoleStubClearCapture();
 
-    feedText("set att_ki = 42\r\n");
+    feedText("set att_ki = 0.020004\r\n");
     processAll();
 
     expectedReset();
-    expectedAppend("set att_ki = 42\r\n");
-    expectedAppend("att_ki set to 42");
+    expectedAppend("set att_ki = 0.020004\r\n");
+    expectedAppend("att_ki set to 0.020004");
     expectedAppend(s_prompt);
     assertExpected();
 
     TEST_ASSERT_TRUE(paramGet("att_ki", &value));
-    TEST_ASSERT_EQUAL_INT32(42, value);
+    TEST_ASSERT_EQUAL_INT32(1311, value);
 }
 
 static void test_set_no_equals_behaves_like_get(void)
@@ -3653,7 +3730,7 @@ static void test_set_no_equals_behaves_like_get(void)
     expectedAppendParamLine("fw_ff_yaw", 60);
     expectedAppendGetRange("0", "255");
     expectedAppendParamLine("fw_turn_assist_yaw_gain", 65536);
-    expectedAppendGetRange("0", "131072");
+    expectedAppendGetRange("0.000000", "2.000000");
     expectedAppendParamLine("fw_yaw_iterm_freeze_bank_angle", 0);
     expectedAppendGetRange("0", "90");
     expectedAppendParamLine("nav_fw_yaw_deadband", 0);
@@ -4214,6 +4291,13 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("nav_rth_linear_descent_start_distance", 0);
     expectedAppendParamLine("safehome_max_distance", 20000);
     expectedAppendCompatSet();
+    expectedAppendParamLine("mag_declination", 0);
+    expectedAppendParamLine("magzero_x", 0);
+    expectedAppendParamLine("magzero_y", 0);
+    expectedAppendParamLine("magzero_z", 0);
+    expectedAppendParamLine("maggain_x", 1024);
+    expectedAppendParamLine("maggain_y", 1024);
+    expectedAppendParamLine("maggain_z", 1024);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4229,9 +4313,9 @@ static void test_set_star_lists_full_values(void)
     expectedReset();
     expectedAppend("set *\r\n");
     expectedAppend("Current settings:\r\n");
-    expectedAppend("att_kp = 32768 -2147483648 2147483647\r\n");
-    expectedAppend("att_ki = 1311 -2147483648 2147483647\r\n");
-    expectedAppend("att_accel_lpf = 7282 -2147483648 2147483647\r\n");
+    expectedAppend("att_kp = 0.500000 -32768.000000 32767.999985\r\n");
+    expectedAppend("att_ki = 0.020004 -32768.000000 32767.999985\r\n");
+    expectedAppend("att_accel_lpf = 0.222229 -1.000000 0.999969\r\n");
     expectedAppend("att_yaw_ref = 0 -18000 18000\r\n");
     expectedAppend("serial_port_0_function = SERIAL_RX\r\n");
     expectedAppend("serial_port_1_function = GNSS\r\n");
@@ -4267,7 +4351,7 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("looptime = 500 0 9000\r\n");
     expectedAppend("tz_offset = 0 -720 840\r\n");
     expectedAppend("tz_automatic_dst = 0 0 2\r\n");
-    expectedAppend("angle_kp = 262144 0 2147483647\r\n");
+    expectedAppend("angle_kp = 4.000000 0.000000 32767.999985\r\n");
     expectedAppend("feature_mask = 805375040 0 2147483647\r\n");
     expectedAppend("airmode_type = STICK_CENTER\r\n");
     expectedAppend("airmode_throttle_threshold = 1150 1000 2000\r\n");
@@ -4313,8 +4397,8 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("fw_d_yaw = 0 0 255\r\n");
     expectedAppend("fw_ff_yaw = 60 0 255\r\n");
     expectedAppend("fw_reference_airspeed = 1500 300 6000\r\n");
-    expectedAppend("fw_turn_assist_yaw_gain = 65536 0 131072\r\n");
-    expectedAppend("fw_turn_assist_pitch_gain = 65536 0 131072\r\n");
+    expectedAppend("fw_turn_assist_yaw_gain = 1.000000 0.000000 2.000000\r\n");
+    expectedAppend("fw_turn_assist_pitch_gain = 1.000000 0.000000 2.000000\r\n");
     expectedAppend("fw_yaw_iterm_freeze_bank_angle = 0 0 90\r\n");
     expectedAppend("fw_autotune_min_stick = 50 0 100\r\n");
     expectedAppend("fw_autotune_rate_adjustment = AUTO\r\n");
@@ -4403,6 +4487,13 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("nav_rth_linear_descent_start_distance = 0 0 10000\r\n");
     expectedAppend("safehome_max_distance = 20000 0 65000\r\n");
     expectedAppendCompatSetStar();
+    expectedAppend("mag_declination = 0 -18000 18000\r\n");
+    expectedAppend("magzero_x = 0 -32768 32767\r\n");
+    expectedAppend("magzero_y = 0 -32768 32767\r\n");
+    expectedAppend("magzero_z = 0 -32768 32767\r\n");
+    expectedAppend("maggain_x = 1024 1 32767\r\n");
+    expectedAppend("maggain_y = 1024 1 32767\r\n");
+    expectedAppend("maggain_z = 1024 1 32767\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4999,6 +5090,13 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("nav_rth_linear_descent_start_distance", 0);
     expectedAppendSetLine("safehome_max_distance", 20000);
     expectedAppendCompatDump();
+    expectedAppendSetLine("mag_declination", 0);
+    expectedAppendSetLine("magzero_x", 0);
+    expectedAppendSetLine("magzero_y", 0);
+    expectedAppendSetLine("magzero_z", 0);
+    expectedAppendSetLine("maggain_x", 1024);
+    expectedAppendSetLine("maggain_y", 1024);
+    expectedAppendSetLine("maggain_z", 1024);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();
@@ -5793,6 +5891,7 @@ static void test_only_one_cli_session_is_active(void)
     TEST_ASSERT_EQUAL_HEX8(0x20, tx[5]);
 }
 
+#ifndef TEST_CONSOLE_NO_MAIN
 int main(void)
 {
     UNITY_BEGIN();
@@ -5945,3 +6044,4 @@ int main(void)
     RUN_TEST(test_set_min_command_range_still_rejects);
     return UNITY_END();
 }
+#endif

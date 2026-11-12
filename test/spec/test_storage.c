@@ -186,6 +186,26 @@ static void writeLegacyParam(uint8_t *blob, size_t paramCount, size_t row,
     writeU32(blob + 8, crc32(blob + BLOB_HEADER_SIZE, 2u + legacyLength));
 }
 
+static void assertMagNeutral(void)
+{
+    int32_t value = -1;
+
+    TEST_ASSERT_TRUE(paramGet("magzero_x", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_TRUE(paramGet("magzero_y", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_TRUE(paramGet("magzero_z", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_TRUE(paramGet("maggain_x", &value));
+    TEST_ASSERT_EQUAL_INT32(1024, value);
+    TEST_ASSERT_TRUE(paramGet("maggain_y", &value));
+    TEST_ASSERT_EQUAL_INT32(1024, value);
+    TEST_ASSERT_TRUE(paramGet("maggain_z", &value));
+    TEST_ASSERT_EQUAL_INT32(1024, value);
+    TEST_ASSERT_FALSE(paramGet("mag_scale_x", &value));
+    TEST_ASSERT_FALSE(paramGet("mag_ofs_x", &value));
+}
+
 static size_t paramRow(const char *name)
 {
     for (int i = 0; i < paramCount(); ++i) {
@@ -199,52 +219,123 @@ static size_t paramRow(const char *name)
     return 0;
 }
 
-/*
- * Rewrite the current-layout legacy segment as the v25 table: drop the 36
- * rows appended before 8.4, the 44 8.4 rows, the six 10.1 nav_land rows and
- * the two 10.2 emergency-landing rows (88 total), reinsert the twelve removed pid_* rows at 22..33 with their v25
- * defaults, and move the PG block region by the length delta.
- */
-static void convertBlobToV25Params(uint8_t *blob, size_t *length)
+static void insertLegacyValue(uint32_t *values, size_t *count, size_t at,
+                              uint32_t value)
 {
+    TEST_ASSERT_TRUE(at <= *count);
+    memmove(&values[at + 1u], &values[at],
+            (*count - at) * sizeof(values[0]));
+    values[at] = value;
+    ++(*count);
+}
+
+/*
+ * Rewrite the current v31 legacy segment as an older parameter layout.
+ * baseEnd is the last v31 row copied; the six old MAG rows are inserted before
+ * serial_port_0_function, the v28 axis pair after them, the v25 pid run after
+ * that, and the v27 imu pair after led_brightness.
+ */
+static void convertBlobToLegacy(uint8_t *blob, size_t *length, size_t baseEnd,
+                                bool insertAxis, bool insertPid,
+                                bool insertImu)
+{
+    static const uint32_t magDefaults[6] = {
+        12345, 12345, 12345, 12345, 12345, 12345
+    };
+    static const uint32_t axisDefaults[2] = { 0, 4 };
     static const uint32_t pidDefaults[12] = {
         3277, 6554, 0, 0, 3277, 6554, 0, 0, 19661, 6554, 0, 0
     };
+    static const uint32_t imuDefaults[2] = { 0, 6 };
     const size_t legacyOffset = BLOB_HEADER_SIZE + 2u;
     uint16_t legacyLength = readU16(blob + BLOB_HEADER_SIZE);
     size_t oldParamBytes = (size_t)paramCount() * 4u;
-    size_t v25Count = (size_t)paramCount() - 131u + 12u;
-    size_t newParamBytes = v25Count * 4u;
+    size_t count = baseEnd + 1u;
+    size_t newParamBytes;
     size_t fixedBytes;
     size_t newLegacyLength;
-    uint32_t oldValues[256];
-    int removedFirst = (int)paramRow("mag_axis_sign") + 1;
+    uint32_t values[384];
+    size_t serial = paramRow("serial_port_0_function");
+    size_t led = paramRow("led_brightness");
 
-    TEST_ASSERT_TRUE((size_t)legacyLength > oldParamBytes);
-    fixedBytes = (size_t)legacyLength - oldParamBytes;
-    newLegacyLength = newParamBytes + fixedBytes;
-    for (int old = 0; old < (int)v25Count; old++) {
-        if (old >= removedFirst && old < removedFirst + 12) {
-            oldValues[old] = pidDefaults[old - removedFirst];
-        } else {
-            int src = old < removedFirst ? old : old - 12;
+    TEST_ASSERT_TRUE(count <= sizeof(values) / sizeof(values[0]));
+    TEST_ASSERT_TRUE((size_t)legacyLength >= oldParamBytes);
+    for (size_t i = 0; i < count; ++i) {
+        values[i] = readU32(blob + legacyOffset + i * 4u);
+    }
 
-            oldValues[old] = readU32(blob + legacyOffset + (size_t)src * 4u);
+    for (size_t i = 0; i < 6u; ++i) {
+        insertLegacyValue(values, &count, serial + i, magDefaults[i]);
+    }
+    if (insertAxis) {
+        for (size_t i = 0; i < 2u; ++i) {
+            insertLegacyValue(values, &count, serial + 6u + i,
+                              axisDefaults[i]);
+        }
+    }
+    if (insertPid) {
+        for (size_t i = 0; i < 12u; ++i) {
+            insertLegacyValue(values, &count, serial + 8u + i,
+                              pidDefaults[i]);
+        }
+    }
+    if (insertImu) {
+        size_t imuAt = led + 6u + (insertAxis ? 2u : 0u) +
+                       (insertPid ? 12u : 0u) + 1u;
+
+        for (size_t i = 0; i < 2u; ++i) {
+            insertLegacyValue(values, &count, imuAt + i, imuDefaults[i]);
         }
     }
 
+    newParamBytes = count * 4u;
+    fixedBytes = (size_t)legacyLength - oldParamBytes;
+    newLegacyLength = newParamBytes + fixedBytes;
     memmove(blob + legacyOffset + newParamBytes,
             blob + legacyOffset + oldParamBytes,
             *length - (legacyOffset + oldParamBytes));
-    for (int i = 0; i < (int)v25Count; i++) {
-        writeU32(blob + legacyOffset + (size_t)i * 4u, oldValues[i]);
+    for (size_t i = 0; i < count; ++i) {
+        writeU32(blob + legacyOffset + i * 4u, values[i]);
     }
     writeU16(blob + BLOB_HEADER_SIZE, (uint16_t)newLegacyLength);
     writeU32(blob + legacyOffset + newLegacyLength,
              crc32(blob + legacyOffset, newLegacyLength));
-    *length -= oldParamBytes - newParamBytes;
+    *length += newParamBytes - oldParamBytes;
     writeU16(blob + 6, (uint16_t)(*length - BLOB_HEADER_SIZE));
     writeU32(blob + 8, crc32(blob + BLOB_HEADER_SIZE, 2u + newLegacyLength));
+}
+
+static void convertBlobToV25Params(uint8_t *blob, size_t *length)
+{
+    convertBlobToLegacy(blob, length,
+                        paramRow("geozone_safehome_as_inclusive"),
+                        true, true, true);
+}
+
+static void convertBlobToV27Params(uint8_t *blob, size_t *length)
+{
+    convertBlobToLegacy(blob, length,
+                        paramRow("geozone_safehome_as_inclusive"),
+                        true, false, true);
+}
+
+static void convertBlobToV28Params(uint8_t *blob, size_t *length)
+{
+    convertBlobToLegacy(blob, length,
+                        paramRow("geozone_safehome_as_inclusive"),
+                        true, false, false);
+}
+
+static void convertBlobToV29Params(uint8_t *blob, size_t *length)
+{
+    convertBlobToLegacy(blob, length, paramRow("mag_declination") - 1u,
+                        false, false, false);
+}
+
+static void convertBlobToV30Params(uint8_t *blob, size_t *length)
+{
+    convertBlobToLegacy(blob, length, paramRow("mag_declination"),
+                        false, false, false);
 }
 
 /*
@@ -992,6 +1083,7 @@ static void test_current_blob_loads_identically(void)
 
     TEST_ASSERT_TRUE(paramGet("att_kp", &value));
     TEST_ASSERT_EQUAL_INT32(4242, value);
+    assertMagNeutral();
     TEST_ASSERT_TRUE(paramGet("airmode_type", &value));
     TEST_ASSERT_EQUAL_INT32(1, value);
     TEST_ASSERT_TRUE(paramGet("airmode_throttle_threshold", &value));
@@ -1192,7 +1284,181 @@ static void test_v24_blob_defaults_pid_controller_type_to_auto(void)
         TEST_ASSERT_EQUAL_INT32(PID_TYPE_AUTO, value);
         TEST_ASSERT_TRUE(paramGet("angle_kp", &value));
         TEST_ASSERT_EQUAL_INT32(9999, value);
+        assertMagNeutral();
     }
+}
+
+/*
+ * A version 29 blob carries the six old q15 MAG rows but lacks the new tail
+ * mag_declination parameter.  Every surviving row keeps its stored value, the
+ * old MAG rows are dropped to neutral raw zero/gain, mag_declination falls back
+ * to 0, and a save after the load writes v31.
+ */
+static void test_v29_blob_loads_with_default_declination(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length = 0;
+    int32_t applied = 0;
+    int32_t value = -1;
+
+    TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
+    TEST_ASSERT_TRUE(paramSet("accel_scale_z", 4242, &applied));
+    TEST_ASSERT_TRUE(paramSet("align_mag", 3, &applied));
+    TEST_ASSERT_TRUE(paramSet("led_brightness", 77, &applied));
+    TEST_ASSERT_TRUE(paramSet("mode_operator", 1, &applied));
+    TEST_ASSERT_TRUE(paramSet("mag_declination", 1234, &applied));
+    TEST_ASSERT_TRUE(storageSave());
+    length = readStored(blob, sizeof(blob));
+
+    convertBlobToV29Params(blob, &length);
+    writeU16(blob + 4, STORAGE_VERSION_V29);
+    writeStored(blob, length);
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    pgResetAll();
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
+
+    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
+    TEST_ASSERT_EQUAL_INT32(4242, value);
+    TEST_ASSERT_TRUE(paramGet("accel_scale_z", &value));
+    TEST_ASSERT_EQUAL_INT32(4242, value);
+    TEST_ASSERT_TRUE(paramGet("align_mag", &value));
+    TEST_ASSERT_EQUAL_INT32(3, value);
+    TEST_ASSERT_TRUE(paramGet("magzero_x", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_TRUE(paramGet("maggain_x", &value));
+    TEST_ASSERT_EQUAL_INT32(1024, value);
+    TEST_ASSERT_FALSE(paramGet("mag_scale_z", &value));
+    TEST_ASSERT_FALSE(paramGet("mag_ofs_x", &value));
+    TEST_ASSERT_TRUE(paramGet("led_brightness", &value));
+    TEST_ASSERT_EQUAL_INT32(77, value);
+    TEST_ASSERT_TRUE(paramGet("mode_operator", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+    TEST_ASSERT_TRUE(paramGet("mag_declination", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+
+    TEST_ASSERT_TRUE(storageSaveForce());
+    length = readStored(blob, sizeof(blob));
+    TEST_ASSERT_EQUAL_UINT16(STORAGE_VERSION, readU16(blob + 4));
+    TEST_ASSERT_TRUE(paramSet("mag_declination", -637, &applied));
+    TEST_ASSERT_TRUE(storageSaveForce());
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_TRUE(paramGet("mag_declination", &value));
+    TEST_ASSERT_EQUAL_INT32(-637, value);
+}
+
+/*
+ * A version 28 blob carries the six old q15 MAG rows and the two removed
+ * mag_axis rows.  Loading it must drop that whole run, keep every surviving
+ * value (including later parameters), leave no mag_axis_* parameter behind and
+ * store neutral raw magzero/maggain.  Saving the migrated result writes v31.
+ */
+static void test_v28_blob_maps_after_removed_mag_rows(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length = 0;
+    int32_t applied = 0;
+    int32_t value = -1;
+    int magFirst = (int)paramRow("serial_port_0_function");
+    size_t v28Count = (size_t)paramCount() + 2u;
+
+    TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
+    TEST_ASSERT_TRUE(paramSet("accel_scale_z", 4242, &applied));
+    TEST_ASSERT_TRUE(paramSet("align_mag", 3, &applied));
+    TEST_ASSERT_TRUE(paramSet("led_brightness", 77, &applied));
+    TEST_ASSERT_TRUE(paramSet("mode_operator", 1, &applied));
+    TEST_ASSERT_TRUE(storageSave());
+    length = readStored(blob, sizeof(blob));
+
+    convertBlobToV28Params(blob, &length);
+    writeLegacyParam(blob, v28Count, (size_t)magFirst + 6u, 5u);
+    writeLegacyParam(blob, v28Count, (size_t)magFirst + 7u, 7u);
+    writeU16(blob + 4, STORAGE_VERSION_V28);
+    writeStored(blob, length);
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    pgResetAll();
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
+
+    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
+    TEST_ASSERT_EQUAL_INT32(4242, value);
+    TEST_ASSERT_TRUE(paramGet("accel_scale_z", &value));
+    TEST_ASSERT_EQUAL_INT32(4242, value);
+    TEST_ASSERT_TRUE(paramGet("align_mag", &value));
+    TEST_ASSERT_EQUAL_INT32(3, value);
+    TEST_ASSERT_TRUE(paramGet("magzero_x", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_TRUE(paramGet("maggain_x", &value));
+    TEST_ASSERT_EQUAL_INT32(1024, value);
+    TEST_ASSERT_FALSE(paramGet("mag_scale_z", &value));
+    TEST_ASSERT_FALSE(paramGet("mag_ofs_x", &value));
+    TEST_ASSERT_TRUE(paramGet("led_brightness", &value));
+    TEST_ASSERT_EQUAL_INT32(77, value);
+    TEST_ASSERT_TRUE(paramGet("mode_operator", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+    TEST_ASSERT_FALSE(paramGet("mag_axis_perm", &value));
+    TEST_ASSERT_FALSE(paramGet("mag_axis_sign", &value));
+
+    TEST_ASSERT_TRUE(storageSaveForce());
+    length = readStored(blob, sizeof(blob));
+    TEST_ASSERT_EQUAL_UINT16(STORAGE_VERSION, readU16(blob + 4));
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_TRUE(paramGet("align_mag", &value));
+    TEST_ASSERT_EQUAL_INT32(3, value);
+    TEST_ASSERT_TRUE(paramGet("mode_operator", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+    TEST_ASSERT_FALSE(paramGet("mag_axis_perm", &value));
+}
+
+/*
+ * A version 27 blob carries the six old MAG rows, the removed mag_axis rows
+ * and the imu_axis rows.  Loading it must drop all three runs, keep every later
+ * parameter at its stored value, leave no mount parameter behind and store
+ * neutral raw magzero/maggain.
+ */
+static void test_v27_blob_maps_after_removed_imu_rows(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length = 0;
+    int32_t applied = 0;
+    int32_t value = -1;
+
+    TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
+    TEST_ASSERT_TRUE(paramSet("led_brightness", 77, &applied));
+    TEST_ASSERT_TRUE(paramSet("mode_operator", 1, &applied));
+    TEST_ASSERT_TRUE(paramSet("align_board_roll", 1800, &applied));
+    TEST_ASSERT_TRUE(storageSave());
+    length = readStored(blob, sizeof(blob));
+
+    convertBlobToV27Params(blob, &length);
+    writeU16(blob + 4, STORAGE_VERSION_V27);
+    writeStored(blob, length);
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    pgResetAll();
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
+
+    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
+    TEST_ASSERT_EQUAL_INT32(4242, value);
+    TEST_ASSERT_TRUE(paramGet("led_brightness", &value));
+    TEST_ASSERT_EQUAL_INT32(77, value);
+    TEST_ASSERT_TRUE(paramGet("mode_operator", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+    TEST_ASSERT_TRUE(paramGet("align_board_roll", &value));
+    TEST_ASSERT_EQUAL_INT32(1800, value);
+    assertMagNeutral();
+    TEST_ASSERT_FALSE(paramGet("imu_axis_perm", &value));
+    TEST_ASSERT_FALSE(paramGet("imu_axis_sign", &value));
+    TEST_ASSERT_FALSE(paramGet("mag_axis_perm", &value));
+    TEST_ASSERT_FALSE(paramGet("mag_axis_sign", &value));
 }
 
 /*
@@ -1214,6 +1480,7 @@ static void test_v25_blob_migrates_gains_and_keeps_the_controller_type(void)
     fwDefault = pidProfiles[0].bank_fw.pid[PID_ROLL].P;
     TEST_ASSERT_TRUE(paramSet("max_angle_inclination_rll", 600, &applied));
     TEST_ASSERT_TRUE(paramSet("angle_kp", 9999, &applied));
+    TEST_ASSERT_TRUE(paramSet("led_brightness", 99, &applied));
     TEST_ASSERT_TRUE(paramSet("pid_type", PID_TYPE_PIFF, NULL));
     pidProfilesSyncControllerTypeFromParam();
 
@@ -1239,6 +1506,9 @@ static void test_v25_blob_migrates_gains_and_keeps_the_controller_type(void)
     TEST_ASSERT_EQUAL_INT32(PID_TYPE_PIFF, value);
     TEST_ASSERT_TRUE(paramGet("angle_kp", &value));
     TEST_ASSERT_EQUAL_INT32(9999, value);
+    TEST_ASSERT_TRUE(paramGet("led_brightness", &value));
+    TEST_ASSERT_EQUAL_INT32(99, value);
+    assertMagNeutral();
 }
 
 /* The factory layout is the INAV pgResetFn_osdLayoutsConfig position table. */
@@ -1378,6 +1648,83 @@ static void test_corrupt_mission_block_resets_only_that_block(void)
     assertMissionRecordsEmpty();
 }
 
+/*
+ * T9: every accepted older layout drops the removed MAG run, never
+ * reinterprets the old q15 values as raw counts, keeps the sentinels before and
+ * after the run, and preserves mag_declination only from v30 onward.  A save
+ * after the load writes a v31 blob that reloads identically.
+ */
+static void test_t9_mag_neutral_across_v19_to_v30(void)
+{
+    static const uint16_t versions[] = {
+        STORAGE_VERSION_V19, STORAGE_VERSION_OSD_LAYOUTS, STORAGE_VERSION_V21,
+        STORAGE_VERSION_V22, STORAGE_VERSION_V23, STORAGE_VERSION_V24,
+        STORAGE_VERSION_V25, STORAGE_VERSION_V26, STORAGE_VERSION_V27,
+        STORAGE_VERSION_V28, STORAGE_VERSION_V29, STORAGE_VERSION_V30,
+    };
+
+    for (size_t i = 0; i < sizeof(versions) / sizeof(versions[0]); ++i) {
+        uint8_t blob[BLOB_MAX];
+        size_t length;
+        int32_t value = -1;
+        int32_t applied = 0;
+        uint16_t version = versions[i];
+
+        TEST_ASSERT_TRUE(paramDefaults());
+        pgResetAll();
+        TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
+        TEST_ASSERT_TRUE(paramSet("accel_scale_z", 4242, &applied));
+        TEST_ASSERT_TRUE(paramSet("align_mag", 3, &applied));
+        TEST_ASSERT_TRUE(paramSet("mag_declination", 1234, &applied));
+        TEST_ASSERT_TRUE(storageSaveForce());
+        length = readStored(blob, sizeof(blob));
+
+        if (version <= STORAGE_VERSION_V25) {
+            convertBlobToV25Params(blob, &length);
+        } else if (version <= STORAGE_VERSION_V27) {
+            convertBlobToV27Params(blob, &length);
+        } else if (version == STORAGE_VERSION_V28) {
+            convertBlobToV28Params(blob, &length);
+        } else if (version == STORAGE_VERSION_V29) {
+            convertBlobToV29Params(blob, &length);
+        } else {
+            convertBlobToV30Params(blob, &length);
+        }
+        writeU16(blob + 4, version);
+        writeStored(blob, length);
+
+        TEST_ASSERT_TRUE(paramDefaults());
+        pgResetAll();
+        TEST_ASSERT_TRUE(storageLoad());
+        TEST_ASSERT_TRUE(paramGet("att_kp", &value));
+        TEST_ASSERT_EQUAL_INT32(4242, value);
+        TEST_ASSERT_TRUE(paramGet("accel_scale_z", &value));
+        TEST_ASSERT_EQUAL_INT32(4242, value);
+        TEST_ASSERT_TRUE(paramGet("align_mag", &value));
+        TEST_ASSERT_EQUAL_INT32(3, value);
+        assertMagNeutral();
+        TEST_ASSERT_TRUE(paramGet("mag_declination", &value));
+        if (version >= STORAGE_VERSION_V30) {
+            TEST_ASSERT_EQUAL_INT32(1234, value);
+        } else {
+            TEST_ASSERT_EQUAL_INT32(0, value);
+        }
+
+        TEST_ASSERT_TRUE(storageSaveForce());
+        length = readStored(blob, sizeof(blob));
+        TEST_ASSERT_EQUAL_UINT16(STORAGE_VERSION, readU16(blob + 4));
+        TEST_ASSERT_TRUE(paramDefaults());
+        TEST_ASSERT_TRUE(storageLoad());
+        TEST_ASSERT_TRUE(paramGet("att_kp", &value));
+        TEST_ASSERT_EQUAL_INT32(4242, value);
+        TEST_ASSERT_TRUE(paramGet("accel_scale_z", &value));
+        TEST_ASSERT_EQUAL_INT32(4242, value);
+        TEST_ASSERT_TRUE(paramGet("align_mag", &value));
+        TEST_ASSERT_EQUAL_INT32(3, value);
+        assertMagNeutral();
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1414,6 +1761,10 @@ int main(void)
     RUN_TEST(test_v24_mission_block_round_trip);
     RUN_TEST(test_v24_blob_defaults_pid_controller_type_to_auto);
     RUN_TEST(test_v25_blob_migrates_gains_and_keeps_the_controller_type);
+    RUN_TEST(test_v29_blob_loads_with_default_declination);
+    RUN_TEST(test_v28_blob_maps_after_removed_mag_rows);
+    RUN_TEST(test_v27_blob_maps_after_removed_imu_rows);
+    RUN_TEST(test_t9_mag_neutral_across_v19_to_v30);
     RUN_TEST(test_v23_blob_loads_with_an_empty_mission);
     RUN_TEST(test_corrupt_mission_block_resets_only_that_block);
     return UNITY_END();

@@ -10,12 +10,13 @@
  *   - 16-bit single measurement, data read from HXL through ST2 last, then the
  *     next conversion is armed (compass_ak8963.c:123-137)
  * The axis signs match iNav: X and Z are negated (compass_ak8963.c:200-202).
+ * The negation lives in mag.c axis metadata; this reader returns the parsed
+ * counts un-negated.
  */
 #include "compass_ak8963.h"
 
 #include <limits.h>
 
-#include "fixed.h"
 #include "hal_i2c.h"
 #include "platform.h"
 
@@ -37,17 +38,6 @@
 /* Fuse ROM gain is applied as (raw * (ASA + 128)) / 256
  * (compass_ak8963.c:96-99). */
 #define AK8963_ASA_BIAS 128
-
-/*
- * Q15 normalisation: the AK8963 16-bit mode resolves 0.15 uT per LSB, i.e.
- * 1 gauss = 666.7 LSB. The project compass pipeline wants Q15 body-frame
- * values (compass_hmc5883l.c:85-87 uses the same "LSB per gauss" divisor
- * convention with 1417 for the HMC5883L), so divide by 667. iNav leaves the
- * AK8963 in LSB and normalises in the sensor layer instead
- * (compass_ak8963.c:196-202); this driver does it here to keep the magDev_t
- * contract.
- */
-#define AK8963_LSB_PER_GAUSS 667
 
 /* 16-bit single conversion needs about 9 ms; init waits one 10 ms tick so the
  * first scheduled 50 Hz read already has data (AK8963 datasheet mode 2). */
@@ -82,6 +72,8 @@ bool ak8963MagDetect(magDev_t *mag)
     mag->dev.sampleRateHz = 50U;
     mag->initFn = ak8963MagInit;
     mag->readFn = ak8963MagRead;
+    mag->rawReadFn = ak8963MagRead;
+    magDevApplyMetadata(mag);
     mag->dev.healthy = false;
     return true;
 }
@@ -146,13 +138,13 @@ static int16_t ak8963Parse(const uint8_t *raw, uint8_t axis)
     return (int16_t)value;
 }
 
-bool ak8963MagRead(magDev_t *mag, int16_t *mx, int16_t *my, int16_t *mz)
+bool ak8963MagRead(magDev_t *mag, int16_t raw[3])
 {
     const busDevice_t *bus;
     uint8_t status = 0U;
     uint8_t buf[7];
 
-    if (mag == NULL || mx == NULL || my == NULL || mz == NULL) {
+    if (mag == NULL || raw == NULL) {
         return false;
     }
     if (!mag->dev.healthy) {
@@ -179,8 +171,8 @@ bool ak8963MagRead(magDev_t *mag, int16_t *mx, int16_t *my, int16_t *mz)
         return false;
     }
 
-    *mx = q15FromRat(-(int32_t)ak8963Parse(&buf[0], 0), AK8963_LSB_PER_GAUSS);
-    *my = q15FromRat((int32_t)ak8963Parse(&buf[2], 1), AK8963_LSB_PER_GAUSS);
-    *mz = q15FromRat(-(int32_t)ak8963Parse(&buf[4], 2), AK8963_LSB_PER_GAUSS);
+    raw[0] = ak8963Parse(&buf[0], 0);
+    raw[1] = ak8963Parse(&buf[2], 1);
+    raw[2] = ak8963Parse(&buf[4], 2);
     return true;
 }

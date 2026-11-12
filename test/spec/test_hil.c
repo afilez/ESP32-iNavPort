@@ -151,8 +151,8 @@ void testBaroAndMagRoundTrip(void)
 {
     baroSample_t baroIn = { 101325, 2500, 0 };
     baroSample_t baroOut = { 0 };
-    magSample_t magIn = { 100, -200, 300, 0 };
-    magSample_t magOut = { 0 };
+    magNormalizedSample_t magIn = { 100, -200, 300, 0 };
+    magNormalizedSample_t magOut = { 0 };
 
     hilSetActive(true);
     hilInjectBaro(&baroIn);
@@ -160,9 +160,9 @@ void testBaroAndMagRoundTrip(void)
     TEST_ASSERT_TRUE(hilGetBaro(&baroOut));
     TEST_ASSERT_TRUE(hilGetMag(&magOut));
     TEST_ASSERT_EQUAL_INT32(101325, baroOut.pressurePa);
-    TEST_ASSERT_EQUAL_INT16(100, magOut.mx);
-    TEST_ASSERT_EQUAL_INT16(-200, magOut.my);
-    TEST_ASSERT_EQUAL_INT16(300, magOut.mz);
+    TEST_ASSERT_EQUAL_INT32(100, magOut.x);
+    TEST_ASSERT_EQUAL_INT32(-200, magOut.y);
+    TEST_ASSERT_EQUAL_INT32(300, magOut.z);
 }
 
 void testRcRoundTrip(void)
@@ -253,6 +253,24 @@ void testRcExpiresAfterTimeout(void)
     TEST_ASSERT_FALSE(hilGetRc(out, &count));
 }
 
+void testT10NormalizedMagRoundTripAndStale(void)
+{
+    magNormalizedSample_t in = { 0, 100, 0, 0 };
+    magNormalizedSample_t out = { 0 };
+
+    TEST_ASSERT_FALSE(hilGetMag(&out));
+    TEST_ASSERT_TRUE(hilSetActive(true));
+    hilInjectMag(&in);
+    TEST_ASSERT_TRUE(hilGetMag(&out));
+    TEST_ASSERT_EQUAL_INT32(0, out.x);
+    TEST_ASSERT_EQUAL_INT32(100, out.y);
+    TEST_ASSERT_EQUAL_INT32(0, out.z);
+
+    fakeClockAdvanceMs(HIL_SAMPLE_TIMEOUT_MS + 1U);
+    TEST_ASSERT_FALSE(hilGetMag(&out));
+    hilSetActive(false);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -267,6 +285,7 @@ int main(void)
     RUN_TEST(testLeavingHilClearsSamples);
     RUN_TEST(testHasBaroReflectsInjection);
     RUN_TEST(testBaroAndMagRoundTrip);
+    RUN_TEST(testT10NormalizedMagRoundTripAndStale);
     RUN_TEST(testRcRoundTrip);
     RUN_TEST(testRcExpiresAfterTimeout);
     RUN_TEST(testSessionSurvivesUntilHilTimeout);

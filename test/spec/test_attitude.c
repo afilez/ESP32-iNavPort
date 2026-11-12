@@ -62,6 +62,23 @@ static void setBurst(int16_t ax, int16_t ay, int16_t az, int16_t gx,
     set16(0x68, 0x47, gz);
 }
 
+static void setQmcData(int16_t x, int16_t y, int16_t z)
+{
+    mockI2cSetRegister(0x0D, 0x00, (uint8_t)((uint16_t)x & 0xFF));
+    mockI2cSetRegister(0x0D, 0x01, (uint8_t)((uint16_t)x >> 8));
+    mockI2cSetRegister(0x0D, 0x02, (uint8_t)((uint16_t)y & 0xFF));
+    mockI2cSetRegister(0x0D, 0x03, (uint8_t)((uint16_t)y >> 8));
+    mockI2cSetRegister(0x0D, 0x04, (uint8_t)((uint16_t)z & 0xFF));
+    mockI2cSetRegister(0x0D, 0x05, (uint8_t)((uint16_t)z >> 8));
+}
+
+static void addQmcMag(int16_t x, int16_t y, int16_t z)
+{
+    mockI2cSetDevice(0x0D, true);
+    mockI2cSetRegister(0x0D, 0x0D, 0xFF);
+    setQmcData(x, y, z);
+}
+
 static void startBus(void)
 {
     TEST_ASSERT_TRUE(sensorBusInit());
@@ -83,11 +100,11 @@ static void assertSnapshotConsistent(const attitudeSnapshot_t *snap)
     double norm;
 
     quatToEuler(&snap->q, &roll, &pitch, &yaw);
+    /* iNav internal Euler: quatToEuler() extracts roll/pitch directly and its
+     * yaw is already the wrapped compass heading (imu.c:568,571-572), so the
+     * publication carries all three through unchanged. */
     TEST_ASSERT_EQUAL_INT32(roll, snap->rollCentideg);
-    /* The stored quaternion keeps the project nose-up Euler convention while
-     * attitudeSnapshot_t.pitchCentideg is iNav nose-down (imu.c:555-568), so
-     * the published pitch is the negated quaternion pitch. */
-    TEST_ASSERT_EQUAL_INT32(-pitch, snap->pitchCentideg);
+    TEST_ASSERT_EQUAL_INT32(pitch, snap->pitchCentideg);
     TEST_ASSERT_EQUAL_INT32(yaw, snap->yawCentideg);
 
     TEST_ASSERT_TRUE(snap->rollCentideg >= -18000);
@@ -158,14 +175,89 @@ static void test_tilt_converges_and_matches_m2_conversion(void)
 
     TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
     TEST_ASSERT_TRUE(snap.valid);
+    /* Gravity along +Y converges the internal Euler to +9000 cdeg roll; the
+     * iNav publication carries roll through unchanged. */
     TEST_ASSERT_INT32_WITHIN(200, 9000, snap.rollCentideg);
     TEST_ASSERT_INT32_WITHIN(100, 0, snap.pitchCentideg);
     TEST_ASSERT_INT32_WITHIN(100, 0, snap.yawCentideg);
 
     quatToEuler(&snap.q, &roll, &pitch, &yaw);
     TEST_ASSERT_EQUAL_INT32(roll, snap.rollCentideg);
-    TEST_ASSERT_EQUAL_INT32(-pitch, snap.pitchCentideg);
+    TEST_ASSERT_EQUAL_INT32(pitch, snap.pitchCentideg);
     TEST_ASSERT_EQUAL_INT32(yaw, snap.yawCentideg);
+}
+
+static void test_publication_uses_inav_euler(void)
+{
+    attitudeSnapshot_t snap;
+    int32_t qRoll;
+    int32_t qPitch;
+    int32_t qYaw;
+
+    /* Pure internal roll: gravity along +Y converges the internal quaternion
+     * to a positive roll, which iNav publishes unchanged (right-wing-down
+     * positive). */
+    setBurst(0, ACCEL_LEVEL_RAW, 0, 0, 0, 0);
+    startBus();
+    for (int i = 0; i < 1000; i++) {
+        step(DT_US);
+    }
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_TRUE(snap.valid);
+    quatToEuler(&snap.q, &qRoll, &qPitch, &qYaw);
+    TEST_ASSERT_TRUE(qRoll > 8000);
+    TEST_ASSERT_EQUAL_INT32(qRoll, snap.rollCentideg);
+    TEST_ASSERT_TRUE(snap.rollCentideg > 0);
+
+    /* Pure body z rate: a positive z rate leaves roll and pitch level and
+     * integrates the internal yaw positive.  iNav exposes the compass heading
+     * yaw = -atan2(R10, R00) wrapped into 0..35999 (imu.c:568,571-572), which
+     * quatToEuler() already returns, so publication must not invert it again. */
+    sensorBusTestReset();
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 1638); /* 100 dps */
+    startBus();
+    for (int i = 0; i < 500; i++) {
+        step(DT_US);
+    }
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_TRUE(snap.valid);
+    quatToEuler(&snap.q, &qRoll, &qPitch, &qYaw);
+    TEST_ASSERT_TRUE(qYaw > 26000);
+    TEST_ASSERT_TRUE(qYaw < 28000);
+    TEST_ASSERT_EQUAL_INT32(qYaw, snap.yawCentideg);
+    TEST_ASSERT_INT32_WITHIN(500, 0, snap.rollCentideg);
+    TEST_ASSERT_INT32_WITHIN(500, 0, snap.pitchCentideg);
+}
+
+/*
+ * A pure internal standard +30 deg yaw is the iNav compass heading 330 deg
+ * (imu.c:568,571-572): a positive body z rate turns clockwise-negative, so
+ * +30 deg of internal yaw is published as 330.00 deg, not 30.00 deg.
+ */
+static void test_publication_pure_yaw_30_deg_is_compass_330(void)
+{
+    attitudeSnapshot_t snap;
+    int32_t qRoll;
+    int32_t qPitch;
+    int32_t qYaw;
+    int32_t applied = 0;
+    int i;
+
+    /* The notch filter's start-up transient would bias the integrated angle;
+     * the publication convention is what this test isolates. */
+    TEST_ASSERT_TRUE(paramSet("dynamic_gyro_notch_enabled", 0, &applied));
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 1638); /* 100 dps about +Z */
+    startBus();
+    for (i = 0; i < 150; i++) { /* 100 dps * 0.3 s = 30 deg */
+        step(DT_US);
+    }
+
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_TRUE(snap.valid);
+    quatToEuler(&snap.q, &qRoll, &qPitch, &qYaw);
+    TEST_ASSERT_INT32_WITHIN(100, 33000, qYaw);
+    TEST_ASSERT_EQUAL_INT32(qYaw, snap.yawCentideg);
+    TEST_ASSERT_INT32_WITHIN(100, 33000, snap.yawCentideg);
 }
 
 static void test_missing_imu_reports_invalid(void)
@@ -475,16 +567,15 @@ static void test_hil_truth_drives_snapshot_without_mahony(void)
     TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
     TEST_ASSERT_TRUE(snap.valid);
     TEST_ASSERT_EQUAL_INT32(3000, snap.rollCentideg);
-    /* iNav HIL truth pitch is nose-up negative (INAV-X-Plane-HITL
-     * simData.cpp:318-323); the snapshot publishes it unchanged. */
+    /* iNav HIL truth is the iNav internal Euler (INAV-X-Plane-HITL
+     * simData.cpp:318-323); the snapshot stores it unchanged and the rebuilt
+     * quaternion round-trips it through the -yaw half-angle (imu.c:244-245). */
     TEST_ASSERT_EQUAL_INT32(-2000, snap.pitchCentideg);
     TEST_ASSERT_EQUAL_INT32(4500, snap.yawCentideg);
 
-    /* The rebuilt quaternion keeps the project nose-up Euler convention, so
-     * the same physical nose-up attitude is +2000 there. */
     quatToEuler(&snap.q, &roll, &pitch, &yaw);
     TEST_ASSERT_INT32_WITHIN(3, 3000, roll);
-    TEST_ASSERT_INT32_WITHIN(3, 2000, pitch);
+    TEST_ASSERT_INT32_WITHIN(3, -2000, pitch);
     TEST_ASSERT_INT32_WITHIN(3, 4500, yaw);
     hilSetActive(false);
 }
@@ -547,7 +638,8 @@ static void test_hil_use_imu_integrates_actual_25ms_dt(void)
     TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
     TEST_ASSERT_TRUE(snap.valid);
     /* 200 dps over 25 ms is 5 deg before the accel correction; a 2 ms
-     * fallback would integrate only 0.4 deg. */
+     * fallback would integrate only 0.4 deg.  iNav publishes the extracted
+     * roll unchanged, so a positive gx rate yields a positive roll. */
     TEST_ASSERT_TRUE(snap.rollCentideg > 100);
     TEST_ASSERT_TRUE(snap.rollCentideg < 800);
     hilSetActive(false);
@@ -591,6 +683,185 @@ static void test_hil_exit_resets_attitude_to_hardware(void)
     TEST_ASSERT_INT32_WITHIN(100, 0, snap.yawCentideg);
 }
 
+
+static void test_initial_attitude_is_identity_with_inverted_gravity(void)
+{
+    attitudeSnapshot_t snap;
+
+    setBurst(0, 0, -ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+    step(DT_US);
+
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_TRUE(snap.valid);
+    /* iNav quaternionInitUnit(); the first sample must not invent a 180 deg
+     * roll from gravity.  Mahony converges from identity afterwards. */
+    TEST_ASSERT_INT32_WITHIN(100, 0, snap.rollCentideg);
+    TEST_ASSERT_INT32_WITHIN(100, 0, snap.pitchCentideg);
+    TEST_ASSERT_INT32_WITHIN(100, 0, snap.yawCentideg);
+}
+
+static void test_initial_attitude_is_identity_with_forward_gravity(void)
+{
+    attitudeSnapshot_t snap;
+
+    setBurst(ACCEL_LEVEL_RAW, 0, ACCEL_LEVEL_RAW / 8, 0, 0, 0);
+    startBus();
+    step(DT_US);
+
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_TRUE(snap.valid);
+    TEST_ASSERT_INT32_WITHIN(100, 0, snap.rollCentideg);
+    TEST_ASSERT_INT32_WITHIN(100, 0, snap.pitchCentideg);
+    TEST_ASSERT_INT32_WITHIN(100, 0, snap.yawCentideg);
+}
+
+static void test_initial_attitude_invalid_until_gravity_sample(void)
+{
+    attitudeSnapshot_t snap;
+
+    setBurst(0, 0, 0, 0, 0, 0);
+    startBus();
+    step(DT_US);
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_FALSE(snap.valid);
+
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    step(DT_US);
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_TRUE(snap.valid);
+    TEST_ASSERT_INT32_WITHIN(100, 0, snap.rollCentideg);
+    TEST_ASSERT_INT32_WITHIN(100, 0, snap.pitchCentideg);
+    TEST_ASSERT_INT32_WITHIN(100, 0, snap.yawCentideg);
+}
+
+
+static void test_mag_east_converges_in_attitude_update(void)
+{
+    attitudeSnapshot_t snap;
+    int i;
+
+    addQmcMag(0, 6000, 0);
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+
+    for (i = 0; i < 20000; i++) {
+        step(DT_US);
+    }
+
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_TRUE(snap.valid);
+    TEST_ASSERT_INT32_WITHIN(200, 9000, snap.yawCentideg);
+    TEST_ASSERT_INT32_WITHIN(200, 0, snap.rollCentideg);
+    TEST_ASSERT_INT32_WITHIN(200, 0, snap.pitchCentideg);
+}
+
+static void test_first_mag_sample_keeps_initial_yaw_zero(void)
+{
+    attitudeSnapshot_t snap;
+
+    addQmcMag(0, 6000, 0);
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+
+    step(DT_US);
+
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_TRUE(snap.valid);
+    /* iNav starts from unit-quaternion identity and lets Mahony converge;
+     * the first sample must not be snapped to mag heading 90. */
+    TEST_ASSERT_INT32_WITHIN(100, 0, snap.yawCentideg);
+}
+
+/*
+ * T6: the chip frame is rotated 90 degrees CW relative to the airframe while
+ * align_mag stays at CW90.  The mount is applied once to both views, so the
+ * heading is a fixed 90-degree offset (compass 270 for a chip +X field) and
+ * never decays or drifts.  The attitude path writes no parameter.
+ */
+static void test_t6_wrong_mount_is_a_fixed_90_degree_offset(void)
+{
+    attitudeSnapshot_t snap;
+    magSample_t phys;
+    magNormalizedSample_t norm;
+    uint32_t changes;
+    int32_t yaw10 = 0;
+    int32_t yaw30 = 0;
+    int32_t yaw60 = 0;
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("align_mag", 2, &applied));
+    TEST_ASSERT_EQUAL_INT32(2, applied);
+
+    addQmcMag(6000, 0, 0);
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+    changes = paramChangeCount();
+
+    for (int i = 0; i < 55000; i++) {
+        step(DT_US);
+        if (i == 24999) {
+            TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+            yaw10 = snap.yawCentideg;
+        } else if (i == 39999) {
+            TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+            yaw30 = snap.yawCentideg;
+        } else if (i == 54999) {
+            TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+            yaw60 = snap.yawCentideg;
+        }
+    }
+
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_TRUE(snap.valid);
+    TEST_ASSERT_INT32_WITHIN(300, 27000, yaw10);
+    TEST_ASSERT_INT32_WITHIN(300, 27000, yaw30);
+    TEST_ASSERT_INT32_WITHIN(300, 27000, yaw60);
+    TEST_ASSERT_INT32_WITHIN(100, 0, labs((long)(yaw60 - yaw10)));
+    TEST_ASSERT_INT32_WITHIN(300, 0, snap.rollCentideg);
+    TEST_ASSERT_INT32_WITHIN(300, 0, snap.pitchCentideg);
+
+    /* Both hardware views are post-mount: CW90 maps +X to -Y. */
+    TEST_ASSERT_TRUE(sensorBusGetMagPhysical(&phys));
+    TEST_ASSERT_TRUE(sensorBusGetMagNormalized(&norm));
+    TEST_ASSERT_EQUAL_INT16(0, phys.mx);
+    TEST_ASSERT_EQUAL_INT16((int16_t)-32767, phys.my);
+    TEST_ASSERT_EQUAL_INT16(0, phys.mz);
+    TEST_ASSERT_EQUAL_INT32(0, norm.x);
+    TEST_ASSERT_EQUAL_INT32(-6000, norm.y);
+    TEST_ASSERT_EQUAL_INT32(0, norm.z);
+
+    /* The attitude path reads parameters but never writes them. */
+    TEST_ASSERT_EQUAL_UINT32(changes, paramChangeCount());
+}
+
+static void test_hil_truth_ignores_magnetometer(void)
+{
+    attitudeSnapshot_t snap;
+    int32_t roll;
+    int32_t pitch;
+    int32_t yaw;
+
+    addQmcMag(0, 6000, 0);
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+    startHilSession(0x01);
+    hilInjectAttitudeTruth(3000, -2000, 4500);
+    attitudeUpdate();
+
+    TEST_ASSERT_TRUE(attitudeGetSnapshot(&snap));
+    TEST_ASSERT_TRUE(snap.valid);
+    TEST_ASSERT_EQUAL_INT32(3000, snap.rollCentideg);
+    TEST_ASSERT_EQUAL_INT32(-2000, snap.pitchCentideg);
+    TEST_ASSERT_EQUAL_INT32(4500, snap.yawCentideg);
+
+    quatToEuler(&snap.q, &roll, &pitch, &yaw);
+    TEST_ASSERT_INT32_WITHIN(3, 3000, roll);
+    TEST_ASSERT_INT32_WITHIN(3, -2000, pitch);
+    TEST_ASSERT_INT32_WITHIN(3, 4500, yaw);
+    hilSetActive(false);
+}
+
 static void test_inav_pitch_helpers_are_identity(void)
 {
     /* attitudeSnapshot_t.pitchCentideg is already iNav nose-down
@@ -609,6 +880,8 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_identity_level_stays_level);
     RUN_TEST(test_tilt_converges_and_matches_m2_conversion);
+    RUN_TEST(test_publication_uses_inav_euler);
+    RUN_TEST(test_publication_pure_yaw_30_deg_is_compass_330);
     RUN_TEST(test_missing_imu_reports_invalid);
     RUN_TEST(test_sample_older_than_twenty_ms_is_stale);
     RUN_TEST(test_deadline_overrun_counts_once_and_publishes);
@@ -623,6 +896,13 @@ int main(void)
     RUN_TEST(test_hil_truth_missing_is_invalid);
     RUN_TEST(test_hil_use_imu_integrates_actual_25ms_dt);
     RUN_TEST(test_hil_exit_resets_attitude_to_hardware);
+    RUN_TEST(test_initial_attitude_is_identity_with_inverted_gravity);
+    RUN_TEST(test_initial_attitude_is_identity_with_forward_gravity);
+    RUN_TEST(test_initial_attitude_invalid_until_gravity_sample);
+    RUN_TEST(test_first_mag_sample_keeps_initial_yaw_zero);
+    RUN_TEST(test_mag_east_converges_in_attitude_update);
+    RUN_TEST(test_t6_wrong_mount_is_a_fixed_90_degree_offset);
+    RUN_TEST(test_hil_truth_ignores_magnetometer);
     RUN_TEST(test_inav_pitch_helpers_are_identity);
     return UNITY_END();
 }

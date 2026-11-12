@@ -20,7 +20,11 @@ typedef enum {
     PARAM_I32,
     PARAM_Q16,
     PARAM_BOOL,
-    PARAM_Q15
+    PARAM_Q15,
+    /* Signed 16-bit integer stored in the existing 4-byte slot.  Used by the
+     * raw magnetometer zero/gain parameters; not a new user configuration
+     * mechanism. */
+    PARAM_I16
 } paramType_t;
 
 /*

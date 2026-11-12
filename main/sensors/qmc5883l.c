@@ -58,8 +58,8 @@ bool qmc5883lRead(int16_t *mx, int16_t *my, int16_t *mz)
     int16_t y = (int16_t)((buf[3] << 8) | buf[2]);
     int16_t z = (int16_t)((buf[5] << 8) | buf[4]);
 
-    *mx = q15FromRat(x, 24000);
-    *my = q15FromRat(y, 24000);
-    *mz = q15FromRat(z, 24000);
+    *mx = q15FromRat(x, 3000);
+    *my = q15FromRat(y, 3000);
+    *mz = q15FromRat(z, 3000);
     return true;
 }

@@ -1,74 +1,42 @@
 /*
- * C4 - magnetometer calibration and mounting.
+ * C4 - magnetometer calibration.
  *
- * Contract: docs/fc/components/c4-mag-calibration.md sections 3, 4 and 5.
- * Extension required by the generation task: the C1-backed mounting map that
- * replaces the old per-driver "mz = -z" assumption.
+ * Contract: docs/fc/components/c4-mag-calibration.md sections 3 and 4.
  *
  * Axes: magnetometer drivers report raw chip axes (S3).  Calibration removes
- * hard-iron offset and applies a soft-iron matrix in that chip frame.  The
- * mount layer then maps the calibrated vector into the body frame
- * (X forward, Y right, Z down, see docs/fc/02-coordinate-and-units.md).
+ * hard-iron zero and applies a per-axis raw gain in that chip frame.  Runtime
+ * mounting is owned by sensor_bus.c and follows iNav's align_mag,
+ * align_mag_roll/pitch/yaw and board alignment rules; there is no project
+ * mount-map parameter layer.
  *
- * Numeric formats: all values are integers.  magSample_t and every
- * magCalib_t/magMount_t term are Q15; offsets and fieldMagnitude are gauss,
- * matrix terms are ratios.
+ * Numeric format: both arrays are raw chip counts.  zero is the hard-iron
+ * centre and gain is the iNav magGain with 1024 unity
+ * (compass.c:455-475).  Physical and normalized views are derived later.
  *
  * C1 parameters (all persisted by C2):
- *   mag_ofs_x/y/z    Q15 gauss     hard-iron offset
- *   mag_scale_x/y/z  Q15 ratio     soft-iron diagonal scale
- *   mag_axis_perm    I32 0..5      one of six axis permutations
- *   mag_axis_sign    I32 0..7      bit i negates body axis i; default 4 (Z down)
+ *   magzero_x/y/z    I16 raw counts    hard-iron zero
+ *   maggain_x/y/z    I16 raw counts    per-axis gain, 1024 unity
  */
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "fixed.h"
-#include "mag.h"
-
-#define MAG_CAL_SAMPLES 300
+/* iNav stores magGain with 1024 as unity and applies (raw - zero) * 1024 /
+ * gain (compass.c:76, compass.c:460-462). */
+#define MAG_CAL_GAIN_UNITY 1024
 
 typedef struct {
-    q15_t offset[3];
-    q15_t matrix[9];
-    q15_t fieldMagnitude;
-    bool  valid;
+    int16_t zero[3];
+    int16_t gain[3];
+    bool    valid;
 } magCalib_t;
 
-typedef struct {
-    uint8_t perm[3]; /* body axis i takes chip axis perm[i] */
-    uint8_t sign;    /* bit i negates body axis i */
-} magMount_t;
-
-/* Axis permutation codes for mag_axis_perm. */
-#define MAG_AXIS_PERM_XYZ 0u
-#define MAG_AXIS_PERM_XZY 1u
-#define MAG_AXIS_PERM_YXZ 2u
-#define MAG_AXIS_PERM_YZX 3u
-#define MAG_AXIS_PERM_ZXY 4u
-#define MAG_AXIS_PERM_ZYX 5u
-
-/* mag_axis_sign bit for body axis i. */
-#define MAG_AXIS_SIGN_X 0x01u
-#define MAG_AXIS_SIGN_Y 0x02u
-#define MAG_AXIS_SIGN_Z 0x04u
-
 bool magCalibInit(void);
-void magCalibStart(void);
-void magCalibSample(const magSample_t *s);
-bool magCalibFinish(magCalib_t *out);
-void magCalibAbort(void);
-void magCalibApply(const magCalib_t *c, magSample_t *inout);
 
-/* Default mount: identity permutation with Z negated (Z-down body frame). */
-void magMountDefault(magMount_t *m);
-void magMountApply(const magMount_t *m, const magSample_t *in, magSample_t *out);
-void magCalibApplyMounted(const magCalib_t *c, const magMount_t *m,
-                          magSample_t *inout);
+/* iNav COMPASS_CALIBRATED is the inverse of the neutral config: all zero
+ * offsets and all 1024 gains (compass.c:373-381). */
+bool magCalibIsNeutral(const magCalib_t *c);
 
-bool magMountFromParams(magMount_t *m);
-bool magMountToParams(const magMount_t *m);
 bool magCalibLoadParams(magCalib_t *c);
 bool magCalibStoreParams(const magCalib_t *c);

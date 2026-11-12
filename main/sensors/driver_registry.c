@@ -222,9 +222,7 @@ static bool compassWalk(busDevice_t *bus, magDev_t *mag, bool runInit,
 
     for (size_t i = 0; i < SENSOR_ARRAY_LEN(s_compassDrivers); ++i) {
         sensorDevSetBus(&mag->dev, bus);
-        mag->type = MAG_NONE;
-        mag->initFn = NULL;
-        mag->readFn = NULL;
+        magDevReset(mag);
         if (!table[i].detect(mag)) {
             resultNoteId(result, &mag->dev);
             continue;

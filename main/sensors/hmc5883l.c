@@ -62,8 +62,8 @@ bool hmc5883lRead(int16_t *mx, int16_t *my, int16_t *mz)
     int16_t z = (int16_t)((buf[2] << 8) | buf[3]);
     int16_t y = (int16_t)((buf[4] << 8) | buf[5]);
 
-    *mx = q15FromRat(x, 1417);
-    *my = q15FromRat(y, 1417);
-    *mz = q15FromRat(z, 1417);
+    *mx = q15FromRat(x, 1090);
+    *my = q15FromRat(y, 1090);
+    *mz = q15FromRat(z, 1090);
     return true;
 }
