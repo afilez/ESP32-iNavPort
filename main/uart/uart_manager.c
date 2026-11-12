@@ -362,6 +362,22 @@ void serialPlatformClose(uint8_t identifier, int handle)
     }
 }
 
+bool serialPlatformSetBaudRate(uint8_t identifier, int handle, uint32_t baud)
+{
+    (void)handle;
+#if defined(TARGET_ESP32C6)
+    /* On ESP32-C6 port 2 is the LP UART; only the HP UARTs can be retuned. */
+    if (identifier == 2u) {
+        return false;
+    }
+#else
+    if (identifier >= HAL_UART_NUM_MAX) {
+        return false;
+    }
+#endif
+    return halUartSetBaudRate((hal_uart_num_t)identifier, baud);
+}
+
 int serialPlatformRead(uint8_t identifier, int handle, uint8_t *buf,
                        int maxLen, int timeoutMs)
 {
@@ -713,6 +729,14 @@ void serialPlatformClose(uint8_t identifier, int handle)
         s_port1Init = false;
     }
 #endif
+}
+
+bool serialPlatformSetBaudRate(uint8_t identifier, int handle, uint32_t baud)
+{
+    (void)identifier;
+    (void)handle;
+    (void)baud;
+    return false;
 }
 
 int serialPlatformRead(uint8_t identifier, int handle, uint8_t *buf,

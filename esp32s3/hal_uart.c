@@ -81,6 +81,14 @@ int halUartRead(hal_uart_num_t num, uint8_t *buf, size_t bufLen, int timeoutMs) 
     return uart_read_bytes((uart_port_t)num, buf, bufLen, pdMS_TO_TICKS(timeoutMs));
 }
 
+
+bool halUartSetBaudRate(hal_uart_num_t num, uint32_t baud) {
+    if (num >= HAL_UART_NUM_MAX || baud == 0u) return false;
+    uart_port_t port = (uart_port_t)num;
+    if (uart_wait_tx_done(port, pdMS_TO_TICKS(100)) != ESP_OK) return false;
+    return uart_set_baudrate(port, baud) == ESP_OK;
+}
+
 void halUartDeinit(hal_uart_num_t num) {
     if (num >= HAL_UART_NUM_MAX) return;
     uart_driver_delete((uart_port_t)num);

@@ -147,6 +147,21 @@ void serialClose(uint8_t identifier)
     slot->commMode = SERIAL_COMM_FULL_DUPLEX;
 }
 
+bool serialSetBaudRate(uint8_t identifier, uint32_t baud)
+{
+    serialPortUsage_t *usage = serialFindUsage(identifier);
+
+    if (usage == NULL || usage->handle == SERIAL_PORT_NONE ||
+        baud == 0u) {
+        return false;
+    }
+    if (!serialPlatformSetBaudRate(identifier, usage->handle, baud)) {
+        return false;
+    }
+    usage->baud = baud;
+    return true;
+}
+
 int serialRead(uint8_t identifier, uint8_t *buf, int maxLen, int timeoutMs)
 {
     serialPortUsage_t *slot = serialFindUsage(identifier);

@@ -12,6 +12,8 @@ static uint32_t s_openCount[PORT_CONFIG_PORT_COUNT];
 static uint32_t s_closeCount[PORT_CONFIG_PORT_COUNT];
 static uint32_t s_openTotal;
 static uint32_t s_closeTotal;
+static uint32_t s_setBaudCount[PORT_CONFIG_PORT_COUNT];
+static bool s_failSetBaud[PORT_CONFIG_PORT_COUNT];
 
 #define MOCK_SERIAL_DATA_SIZE 1024
 
@@ -44,6 +46,8 @@ void mockSerialPlatformReset(void)
     memset(s_closeCount, 0, sizeof(s_closeCount));
     s_openTotal = 0u;
     s_closeTotal = 0u;
+    memset(s_setBaudCount, 0, sizeof(s_setBaudCount));
+    memset(s_failSetBaud, 0, sizeof(s_failSetBaud));
 }
 
 void mockSerialPlatformQueueRx(uint8_t identifier, const uint8_t *data,
@@ -173,6 +177,31 @@ void serialPlatformClose(uint8_t identifier, int handle)
         ++s_closeCount[identifier];
         ++s_closeTotal;
     }
+}
+
+
+void mockSerialPlatformSetBaudFailure(uint8_t identifier, bool fail)
+{
+    if (identifier < PORT_CONFIG_PORT_COUNT) {
+        s_failSetBaud[identifier] = fail;
+    }
+}
+
+uint32_t mockSerialPlatformSetBaudCount(uint8_t identifier)
+{
+    return identifier < PORT_CONFIG_PORT_COUNT ? s_setBaudCount[identifier] : 0u;
+}
+
+bool serialPlatformSetBaudRate(uint8_t identifier, int handle, uint32_t baud)
+{
+    (void)handle;
+    if (identifier >= PORT_CONFIG_PORT_COUNT || !s_open[identifier] ||
+        s_failSetBaud[identifier] || baud == 0u) {
+        return false;
+    }
+    s_baud[identifier] = baud;
+    ++s_setBaudCount[identifier];
+    return true;
 }
 
 int serialPlatformRead(uint8_t identifier, int handle, uint8_t *buf,

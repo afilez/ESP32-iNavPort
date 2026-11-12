@@ -70,6 +70,10 @@ serialPortUsage_t *serialFindNextByFunction(portFunction_t function,
  */
 bool serialApplyConfig(const portConfig_t *view);
 
+/* Change the baud rate of an open port.  Fails for an unopened slot or when
+ * the platform rejects the change; usage->baud is updated only on success. */
+bool serialSetBaudRate(uint8_t identifier, uint32_t baud);
+
 int serialRead(uint8_t identifier, uint8_t *buf, int maxLen, int timeoutMs);
 int serialWrite(uint8_t identifier, const uint8_t *data, int len);
 
@@ -77,6 +81,7 @@ int serialWrite(uint8_t identifier, const uint8_t *data, int len);
 bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
                         const uartFrameFormat_t *frame, bool rxInvert,
                         bool txInvert, serialCommMode_t commMode, int *handle);
+bool serialPlatformSetBaudRate(uint8_t identifier, int handle, uint32_t baud);
 void serialPlatformClose(uint8_t identifier, int handle);
 int serialPlatformRead(uint8_t identifier, int handle, uint8_t *buf,
                        int maxLen, int timeoutMs);

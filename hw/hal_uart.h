@@ -49,3 +49,4 @@ bool halUartCreate(hal_uart_num_t num, const hal_uart_config_t *cfg);
 int  halUartWrite(hal_uart_num_t num, const uint8_t *data, size_t len);
 int  halUartRead(hal_uart_num_t num, uint8_t *buf, size_t bufLen, int timeoutMs);
 void halUartDeinit(hal_uart_num_t num);
+bool halUartSetBaudRate(hal_uart_num_t num, uint32_t baud);

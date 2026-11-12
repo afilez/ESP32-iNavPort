@@ -1266,6 +1266,15 @@ add_executable(test_gnss_solution
 target_compile_definitions(test_gnss_solution PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
 add_test(NAME test_gnss_solution COMMAND test_gnss_solution)
 
+add_executable(test_serial_baud
+    spec/test_serial_baud.c
+    spec/mocks/mock_serial_platform.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_serial_baud PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
+add_test(NAME test_serial_baud COMMAND test_serial_baud)
+
 add_executable(test_position
     spec/test_position.c
     ${CMAKE_SOURCE_DIR}/spec/mocks/float_ref.c

@@ -124,3 +124,13 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
     s_txLen[identifier] += len;
     return len;
 }
+
+bool serialPlatformSetBaudRate(uint8_t identifier, int handle, uint32_t baud)
+{
+    (void)handle;
+    if (identifier >= PORT_CONFIG_PORT_COUNT || !s_open[identifier] ||
+        baud == 0u) {
+        return false;
+    }
+    return true;
+}
