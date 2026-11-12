@@ -126,6 +126,8 @@ void mspFcWriteInavMixer(uint8_t *reply);
 #define MSP_FC_SET_SENSOR_CONFIG    97  /* iNav msp_protocol.h:215 */
 #define MSP_FC_SENSOR_ALIGNMENT    126  /* iNav msp_protocol.h:261 */
 #define MSP_FC_RAW_GPS             106  /* iNav msp_protocol.h:243 */
+#define MSP_FC_SET_RAW_GPS         201
+#define MSP_FC_GPS_UBLOX_COMMAND   0x2050
 #define MSP_FC_COMP_GPS            107  /* iNav msp_protocol.h:244 */
 #define MSP_FC_ALTITUDE            109  /* iNav msp_protocol.h:246 */
 #define MSP_FC_ACTIVEBOXES         113  /* iNav msp_protocol.h:249 */

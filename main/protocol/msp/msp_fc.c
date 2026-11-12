@@ -43,7 +43,15 @@
 #include "nav/fw_autoland.h"
 #include "nav/alt_estimator.h"
 #include "nav/gnss_solution.h"
+#include "nav/gnss_uart.h"
 #include "nav/nmea.h"
+
+/* Optional GNSS pipeline for MSP commands: targets that do not link it reply
+ * ERROR instead of crashing. */
+__attribute__((weak)) void gnssSolutionWriteDriver(const gnssFix_t *fix);
+__attribute__((weak)) void gnssSolutionPublish(bool timeout);
+__attribute__((weak)) bool gnssUartIsReady(void);
+__attribute__((weak)) int uartWriteGNSS(const uint8_t *data, int len);
 #include "nav/position.h"
 #include "nav/waypoint.h"
 #include "platform.h"
@@ -2465,7 +2473,7 @@ static void writeInavMisc(uint8_t *reply)
 #endif
     reply[10] = (uint8_t)paramValue("gps_provider", 0);
     reply[11] = 0;
-    reply[12] = 0;
+    reply[12] = (uint8_t)paramValue("gps_sbas_mode", 6);
     reply[13] = 0;
     putU16(&reply[14], 0);
     putBatteryVoltage(reply, 16);
@@ -3019,19 +3027,75 @@ static void writeRawGps(uint8_t *reply)
 {
     gnssFix_t fix;
 
-    memset(&fix, 0, sizeof(fix));
-    if (gnssGetFix != NULL && gnssGetFix(&fix) && fix.valid) {
-        reply[0] = fix.fixType;
-        reply[1] = fix.satellites;
-        putU32(&reply[2], (uint32_t)fix.latE7);
-        putU32(&reply[6], (uint32_t)fix.lonE7);
-        putU16(&reply[10], (uint16_t)(fix.altMm / 1000));
-        putU16(&reply[12], (uint16_t)fix.speedCms);
-        putU16(&reply[14], (uint16_t)fix.courseCdeg);
-        putU16(&reply[16], fix.hdop);
+    memset(reply, 0, MSP_FC_RAW_GPS_SIZE);
+    if (gnssGetFix == NULL || !gnssGetFix(&fix)) {
         return;
     }
-    memset(reply, 0, MSP_FC_RAW_GPS_SIZE);
+    reply[0] = fix.fixType;
+    reply[1] = fix.satellites;
+    putU32(&reply[2], (uint32_t)fix.latE7);
+    putU32(&reply[6], (uint32_t)fix.lonE7);
+    putU16(&reply[10], (uint16_t)(fix.altMm / 1000));
+    putU16(&reply[12], (uint16_t)fix.speedCms);
+    putU16(&reply[14], (uint16_t)(fix.courseCdeg / 10));
+    putU16(&reply[16], fix.hdop);
+}
+
+/* MSP_SET_RAW_GPS (201), iNav 8.0 fc_msp.c:2783-2810. */
+static int handleSetRawGps(const mspPacket_t *request, uint8_t *reply,
+                           int replySize)
+{
+    gnssFix_t fix;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 14U) {
+        return -1;
+    }
+    memset(&fix, 0, sizeof(fix));
+    fix.fixType = request->payload[0];
+    fix.satellites = request->payload[1];
+    fix.latE7 = (int32_t)readU32(&request->payload[2]);
+    fix.lonE7 = (int32_t)readU32(&request->payload[6]);
+    fix.altMm = (int32_t)(1000U * readU16(&request->payload[10]));
+    fix.speedCms = (int32_t)readU16(&request->payload[12]);
+    fix.hdop = 9999U;
+    fix.ephCm = 100U;
+    fix.epvCm = 100U;
+    fix.validEPE = false;
+    fix.validTime = false;
+    fix.validVelNE = false;
+    fix.validVelD = false;
+    if (gnssSolutionWriteDriver != NULL) {
+        gnssSolutionWriteDriver(&fix);
+    }
+    if (gnssSolutionPublish != NULL) {
+        gnssSolutionPublish(false);
+    }
+    return 0;
+}
+
+/* MSP2_INAV_GPS_UBLOX_COMMAND (0x2050), iNav 8.0 fc_msp.c:3339-3347. */
+static int handleGpsUbloxCommand(const mspPacket_t *request, uint8_t *reply,
+                                 int replySize)
+{
+    int32_t provider = 0;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize < 8U) {
+        return -1;
+    }
+    (void)paramGet("gps_provider", &provider);
+    if (provider != 0 || gnssUartIsReady == NULL || !gnssUartIsReady()) {
+        return -1;
+    }
+    if (uartWriteGNSS == NULL ||
+        uartWriteGNSS(request->payload, (int)request->dataSize) !=
+            (int)request->dataSize) {
+        return -1;
+    }
+    return 0;
 }
 
 /*
@@ -5958,6 +6022,9 @@ static const mspFcCommand_t s_commands[] = {
     {MSP_FC_RC, "MSP_RC", MSP_FC_RC_CHANNELS * 2, NULL, writeRc, NULL},
     {MSP_FC_RAW_GPS, "MSP_RAW_GPS", MSP_FC_RAW_GPS_SIZE, NULL, writeRawGps,
      NULL},
+    {MSP_FC_SET_RAW_GPS, "MSP_SET_RAW_GPS", 0, NULL, NULL, handleSetRawGps},
+    {MSP_FC_GPS_UBLOX_COMMAND, "MSP2_INAV_GPS_UBLOX_COMMAND", 0, NULL, NULL,
+     handleGpsUbloxCommand},
     {MSP_FC_COMP_GPS, "MSP_COMP_GPS", MSP_FC_COMP_GPS_SIZE, NULL, writeCompGps,
      NULL},
     {MSP_FC_ATTITUDE, "MSP_ATTITUDE", 6, NULL, writeAttitude, NULL},

@@ -385,6 +385,39 @@ bool gnssGetFix(gnssFix_t *out)
 }
 
 static gnssStats_t s_gnssStats;
+static bool s_gnssReady;
+static uint8_t s_gnssTx[64];
+static int s_gnssTxLen;
+static bool s_driverWritten;
+static gnssFix_t s_writtenFix;
+
+bool gnssUartIsReady(void)
+{
+    return s_gnssReady;
+}
+
+int uartWriteGNSS(const uint8_t *data, int len)
+{
+    if (data == NULL || len <= 0 || len > (int)sizeof(s_gnssTx)) {
+        return 0;
+    }
+    memcpy(s_gnssTx, data, (size_t)len);
+    s_gnssTxLen = len;
+    return len;
+}
+
+void gnssSolutionWriteDriver(const gnssFix_t *fix)
+{
+    if (fix != NULL) {
+        s_writtenFix = *fix;
+        s_driverWritten = true;
+    }
+}
+
+void gnssSolutionPublish(bool timeout)
+{
+    (void)timeout;
+}
 
 gnssStats_t gnssStatsSnapshot(void)
 {
@@ -751,6 +784,9 @@ void setUp(void)
     s_nowMs = 0;
     s_hasFix = false;
     memset(&s_gnssStats, 0, sizeof(s_gnssStats));
+    s_gnssReady = false;
+    s_gnssTxLen = 0;
+    s_driverWritten = false;
     memset(&s_fix, 0, sizeof(s_fix));
     s_hasInjectedFix = false;
     memset(&s_injectedFix, 0, sizeof(s_injectedFix));
@@ -5123,6 +5159,7 @@ static void test_inav_misc_payload(void)
 {
     uint8_t expected[41];
 
+    TEST_ASSERT_TRUE(paramSet("gps_sbas_mode", 6, NULL));
     memset(expected, 0, sizeof(expected));
     expected[0] = 0xDC;
     expected[1] = 0x05;
@@ -5133,6 +5170,7 @@ static void test_inav_misc_payload(void)
     expected[8] = 0xDC;
     expected[9] = 0x05;
     expected[10] = 0x00; /* gps_provider default is UBLOX (0) */
+    expected[12] = 0x06; /* gps_sbas_mode default NONE */
     expected[20] = 0xA9;
     expected[21] = 0x01; /* cellDetect 425 */
     expected[22] = 0x4A;
@@ -6429,8 +6467,8 @@ static void test_raw_gps_payload(void)
     expected[10] = 0x7B;
     expected[12] = 0xDC;
     expected[13] = 0x05;
-    expected[14] = 0x28;
-    expected[15] = 0x23;
+    expected[14] = 0x84;
+    expected[15] = 0x03; /* 900 = courseCdeg / 10 */
     expected[16] = 0x55;
 
     s_hasFix = true;
@@ -6446,13 +6484,103 @@ static void test_raw_gps_payload(void)
     expectReply(106, expected, (int)sizeof(expected));
 }
 
-static void test_raw_gps_without_fix_is_zero(void)
+static void test_raw_gps_without_fix_keeps_published_values(void)
 {
-    const uint8_t expected[18] = {0};
+    uint8_t expected[18];
+
+    memset(expected, 0, sizeof(expected));
+    expected[0] = 0U;
+    expected[1] = 0U;
+    expected[2] = 0x00;
+    expected[3] = 0x38;
+    expected[4] = 0x9C;
+    expected[5] = 0x1C;
+    expected[6] = 0x80;
+    expected[7] = 0x77;
+    expected[8] = 0x8E;
+    expected[9] = 0x06;
+    expected[10] = 0x7B;
+    expected[12] = 0xDC;
+    expected[13] = 0x05;
+    expected[14] = 0x84;
+    expected[15] = 0x03;
+    expected[16] = 0x0F;
+    expected[17] = 0x27;
 
     s_hasFix = true;
     s_fix.valid = false;
+    s_fix.fixType = 0U;
+    s_fix.satellites = 0U;
+    s_fix.latE7 = 480000000;
+    s_fix.lonE7 = 110000000;
+    s_fix.altMm = 123000;
+    s_fix.speedCms = 1500;
+    s_fix.courseCdeg = 9000;
+    s_fix.hdop = 9999U;
     expectReply(106, expected, (int)sizeof(expected));
+}
+
+static void test_set_raw_gps_payload(void)
+{
+    uint8_t payload[14] = {0};
+    uint8_t reply[4];
+    int replyLen = -1;
+
+    payload[0] = 2U;
+    payload[1] = 7U;
+    payload[2] = 0x00;
+    payload[3] = 0x38;
+    payload[4] = 0x9C;
+    payload[5] = 0x1C;
+    payload[6] = 0x80;
+    payload[7] = 0x77;
+    payload[8] = 0x8E;
+    payload[9] = 0x06;
+    payload[10] = 0x21;
+    payload[11] = 0x02; /* 545 m */
+    payload[12] = 0xDC;
+    payload[13] = 0x05; /* 1500 cm/s */
+
+    TEST_ASSERT_FALSE(runCommand(MSP_FC_SET_RAW_GPS, payload, 13, reply,
+                                 (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_TRUE(runCommand(MSP_FC_SET_RAW_GPS, payload, 14, reply,
+                                (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_TRUE(s_driverWritten);
+    TEST_ASSERT_EQUAL_INT32(545000, s_writtenFix.altMm);
+    TEST_ASSERT_EQUAL_UINT16(100U, s_writtenFix.ephCm);
+    TEST_ASSERT_EQUAL_UINT16(100U, s_writtenFix.epvCm);
+    TEST_ASSERT_EQUAL_INT32(0, s_writtenFix.velNE_cms[0]);
+    TEST_ASSERT_EQUAL_INT32(0, s_writtenFix.velNE_cms[1]);
+    TEST_ASSERT_EQUAL_INT32(0, s_writtenFix.velD_cms);
+    TEST_ASSERT_FALSE(s_writtenFix.validEPE);
+    TEST_ASSERT_FALSE(s_writtenFix.validVelNE);
+    TEST_ASSERT_FALSE(s_writtenFix.validVelD);
+
+    TEST_ASSERT_FALSE(runCommand(MSP_FC_SET_RAW_GPS, payload, 15, reply,
+                                 (int)sizeof(reply), &replyLen));
+}
+
+static void test_gps_ublox_command_gates(void)
+{
+    uint8_t payload[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    uint8_t reply[4];
+    int replyLen = -1;
+
+    TEST_ASSERT_TRUE(paramSet("gps_provider", 0, NULL));
+    TEST_ASSERT_FALSE(runCommand(MSP_FC_GPS_UBLOX_COMMAND, payload, 7, reply,
+                                 (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_FALSE(runCommand(MSP_FC_GPS_UBLOX_COMMAND, payload, 8, reply,
+                                 (int)sizeof(reply), &replyLen));
+
+    s_gnssReady = true;
+    TEST_ASSERT_TRUE(runCommand(MSP_FC_GPS_UBLOX_COMMAND, payload, 8, reply,
+                                (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(8, s_gnssTxLen);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(payload, s_gnssTx, 8);
+
+    TEST_ASSERT_TRUE(paramSet("gps_provider", 3, NULL));
+    TEST_ASSERT_FALSE(runCommand(MSP_FC_GPS_UBLOX_COMMAND, payload, 8, reply,
+                                 (int)sizeof(reply), &replyLen));
 }
 
 static void test_comp_gps_payload(void)
@@ -8344,7 +8472,9 @@ int main(void)
     RUN_TEST(test_altitude_barometer_value_tracks_ground_relative_altitude);
     RUN_TEST(test_altitude_barometer_absent_is_zero);
     RUN_TEST(test_raw_gps_payload);
-    RUN_TEST(test_raw_gps_without_fix_is_zero);
+    RUN_TEST(test_raw_gps_without_fix_keeps_published_values);
+    RUN_TEST(test_set_raw_gps_payload);
+    RUN_TEST(test_gps_ublox_command_gates);
     RUN_TEST(test_comp_gps_payload);
     RUN_TEST(test_comp_gps_without_position_is_zero);
     RUN_TEST(test_misc_round_trip_through_parameters);
