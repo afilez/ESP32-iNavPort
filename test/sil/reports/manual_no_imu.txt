@@ -2,7 +2,7 @@ led: apply len=1 feat=1 pin=8 armed=0 ready=0 initfn=1 lenfn=1
 led: strip init -> 0
 hal_pwm: LEDC timer 0: 400 Hz, 14-bit duty
 hal_pwm: LEDC timer 1: 50 Hz, 14-bit duty
-SCENARIO manual_no_imu PASS
+SCENARIO manual_no_imu FAIL
   duration_ms=2400 samples=241 steps=241 csv_rows=241
   peak_attitude_cdeg=0 rms_attitude_cdeg=0
   cross_track_max_cm=0 rth_distance_cm=0 altitude_error_mm=0
@@ -14,6 +14,7 @@ SCENARIO manual_no_imu PASS
   step_peak_us=0,0,0 step_steady_us=0,0,0
   angle_track_error_cdeg=0
   windup_drift_us=0 windup_residual_us=0
-  manual_no_imu att_valid_samples=0 disarmed_throttle_max_dev_us=0 armed_throttle_max_dev_us=0
+  manual_no_imu att_valid_samples=0 disarmed_throttle_max_dev_us=0 armed_throttle_max_dev_us=600
   aux_mode_manual=0 aux_mode_stab=1 aux_mode_nav=2 loop_mode_manual=0 loop_mode_stab=1 loop_mode_nav_band=0
-RESULT manual_no_imu EXPECTED
+  failure=18 reason=throttle did not follow the ARM gating
+RESULT manual_no_imu UNEXPECTED
