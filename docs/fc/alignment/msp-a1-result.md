@@ -86,3 +86,15 @@ equivalent. No row is `UNVERIFIED`: every handler was located on both sides.
   (0x0023, 0x0027, 0x002D, 0x0033, 0x0035, 0x0039, 0x0041, 0x004C); (3) build-
   conditional reports (0x0010, 0x0011, 0x0046, 0x004F) match only the iNav
   branch that disables the underlying subsystem.
+
+## Resolution (2026-11-10)
+
+0x000E `MSP_FC_CALIBRATION_DATA` (`MSP_CALIBRATION_DATA`): accel face flags
+now use iNav's per-face `accGetCalibrationAxisFlags()` bitMap
+`{0,1,3,5,2,4}` and the neutral rule
+(`0x3F` only for a non-neutral stored trim); the mag gain is reported in iNav's
+1024-unity `magGain` form. Host-tested: `test_calibration` 29/29,
+`test_msp_fc` 272/272, full `ctest` 89/89. See `docs/fc/fix-list.md` OPEN-033
+and `docs/fc/evidence/integration/calibration-airspeed-parity-2026-11-10.md`.
+The historical table above is unchanged; 0x000F `MSP_SET_CALIBRATION_DATA` was
+not changed and its documented edge differences remain.

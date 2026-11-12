@@ -57,7 +57,7 @@ Corrections to earlier assumptions:
 | O3 | SYSTEM MESSAGE is rendered | WRONG | `main/osd/osd.c:423-424` has no `case OSD_MESSAGES`; `osd_layouts.c` leaves it hidden |
 | Q1 | QMC5883P values visible in Configurator | WRONG | `main/protocol/msp/msp_fc.c:1034-1035` sends zero mag |
 | Q2 | QMC5883P survives a DRDY miss | WRONG | `main/sensors/sensor_bus.c:878-881`, `main/sensors/mag.c:246` latch `healthy=false` |
-| Q3 | QMC5883P scale/axis is correct | PARTIAL | q15/G vs Configurator 1090/G; axis sign 0x29 not initialized |
+| Q3 | QMC5883P scale/axis is correct | FIXED | QMC5883P 2 G / 15000 LSB/G unchanged; QMC5883L 8 G corrected to 3000 LSB/G and HMC5883L 1.3 Ga to 1090 LSB/G (2026-11-11) |
 
 ## 2. UART / serial model
 
@@ -281,9 +281,11 @@ latch.
   match the datasheet; keep them.
 - Verify whether the 0x29 axis-sign register needs the documented 0x06 value
   for the board's expected axis convention.
-- The separate QMC5883L path uses `24000 LSB/G` while configuring the 8 G
-  range (datasheet 3000 LSB/G); treat that as a separate audit item, not a
-  reason to change the P driver.
+- The separate QMC5883L path now uses the datasheet `3000 LSB/G` for its
+  configured 8 G range, and the HMC5883L path uses `1090 LSB/G` for its
+  configured 1.3 Ga range. The `compass_qmc5883l.c` sibling also writes the
+  same 8 G CTRL1 value (`0x1D`). QMC5883P stays 2 G / 15000 LSB/G; this audit
+  item is corrected without changing the P driver.
 
 ## 6. Fixed-wing control and navigation review
 

@@ -62,3 +62,17 @@ Known deviations confirmed here, not new: `MSP2_INAV_MIXER` motor count and the
 16-vs-18 servo capacity (0x2010), and `appliedMixerPreset` handling (0x2010/0x2011).
 `MSP2_COMMON_MOTOR_MIXER` second segment and servo/motor rule capacity are not in
 this shard.
+
+## Resolution (2026-11-10)
+
+0x2009 `MSP2_INAV_AIR_SPEED`: the iNav PT1 low-pass on differential pressure is
+now implemented (`pitotmeter.c:73-74,213,253-271`, `common/filter.c:86-91`);
+`pitot_lpf_milli_hz` is the fixed 350 mHz default, the recurrence is
+`state += dt / (RC + dt) * (input - state)` at the 100 Hz
+`bridgeMspToCrsfProcess()` path, and the filter is applied only after the zero
+calibration completes. `pitot_scale` and iNav's retain-last-value behavior
+remain open: the project still zeroes the airspeed after 500 ms without a fresh
+sample. Host-tested; no hardware or flash verification. See
+`docs/fc/fix-list.md` OPEN-033d and
+`docs/fc/evidence/integration/calibration-airspeed-parity-2026-11-10.md`. The
+historical table above is unchanged.

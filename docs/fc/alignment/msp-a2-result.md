@@ -113,3 +113,20 @@ command-level evidence.
   checked across the repository; only `test/spec/test_msp_fc.c` defines them.
 - Values produced by helper functions were read, but no numeric output was
   generated or measured.
+
+## Resolution (2026-11-10)
+
+- 0x00CD `MSP_ACC_CALIBRATION`: the iNav armed guard is implemented (refuses
+  while armed) and the payload length is no longer inspected, matching iNav. A
+  repeated start while the accel run is active is accepted as a top-up, not
+  returned as busy.
+- 0x00CE `MSP_MAG_CALIBRATION`: the armed guard is present, the Configurator's
+  one-byte form is accepted, and a repeated start re-arms the 30 s window.
+- 0x0096 `MSP_STATUS_EX`: byte 15 now carries `calibAccelFaceMask()` in iNav's
+  `accGetCalibrationAxisFlags()` bit order instead of zero.
+
+Host-tested: `test_msp_fc` 272/272, `test_calibration` 29/29, full `ctest`
+89/89. Physical accel/mag runs and the Configurator GUI flow remain pending;
+nothing was flashed. See `docs/fc/fix-list.md` OPEN-033 and
+`docs/fc/evidence/integration/calibration-airspeed-parity-2026-11-10.md`. The
+historical table above is unchanged.

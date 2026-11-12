@@ -1,8 +1,8 @@
 # Sensor Converter
 
 ESP32-C6 flight controller (FC) firmware. Ports are protocol-agnostic and
-protocols are selected at runtime, so the supported set is open-ended. The only
-build-time TARGET is `FC_C6_GY87`.
+protocols are selected at runtime, so the supported set is open-ended. Two
+build-time TARGETs exist: `FC_C6_GY87` (ESP32-C6) and `FC_S3_GY87` (ESP32-S3).
 
 ## Hardware
 
@@ -31,24 +31,33 @@ read by the LP core and handed to the HP core through an LP SRAM ring buffer.
 ## Target instances
 
 A TARGET instance fixes the board pins and the default port capabilities.
-Selection is a Kconfig choice in `main/Kconfig.projbuild`; `FC_C6_GY87` is the
-only entry. `tools/target.sh list` prints the selectable targets.
+Selection is a Kconfig choice in `main/Kconfig.projbuild`; the entries are
+`FC_C6_GY87` and `FC_S3_GY87`. `tools/target.sh list` prints the selectable
+targets.
 
 `sdkconfig` and `sdkconfig.fc_c6_gy87` both select `CONFIG_TARGET_FC_C6_GY87=y`.
-`TARGET_ESP32C6` is the platform macro. The `stm32f401/` platform sources are
-retained for reference but there is no STM32 target selector and they are not
-part of the ESP-IDF build.
+`sdkconfig.fc_s3_gy87` selects `CONFIG_TARGET_FC_S3_GY87=y`; `FC_S3_GY87`
+builds but is not yet bench-validated (nothing has been flashed). `TARGET_ESP32C6`
+and `TARGET_ESP32S3` are the platform macros. The `stm32f401/` platform sources
+are retained for reference but there is no STM32 target selector and they are
+not part of the ESP-IDF build.
 
 ## Build
 
 ```bash
 . $IDF_PATH/export.sh
+
+# ESP32-C6
 idf.py set-target esp32c6
-idf.py -D SDKCONFIG=sdkconfig.fc_c6_gy87 build
+idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_c6_gy87 build
+
+# ESP32-S3
+idf.py -B build_s3 -D SDKCONFIG=sdkconfig.fc_s3_gy87 build
 ```
 
 `tools/target.sh build FC_C6_GY87` builds the same target into
-`build-targets/FC_C6_GY87`.
+`build-targets/FC_C6_GY87`; `tools/target.sh build FC_S3_GY87` does the same for
+the S3 target.
 
 Host tests:
 
@@ -82,6 +91,9 @@ silent, press RST/EN once (not BOOT).
 
 - `FC_C6_GY87` is the only production target; host tests and the ESP-IDF build
   are the acceptance gate.
+- `FC_S3_GY87` builds (577120-byte binary, 2026-11-10) but its runtime is
+  unverified: nothing has been flashed and no serial port has been opened. See
+  `docs/fc/evidence/ESP32S3/bringup/p01-build.md`.
 - The FC entry point is `main/main.c` -> `fcMain()`; sensor, attitude, control,
   navigation, OSD, logging, MSP/CRSF telemetry and PWM output run from the FC
   scheduler.

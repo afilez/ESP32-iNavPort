@@ -132,7 +132,7 @@ angle; see "Acceptance tracks are independent" below.
 |---|---|---|
 | V1-1a | static gravity vector through the attitude pipeline, error <= 2 deg | UT |
 | V1-1b | static attitude stability at any mounting angle: roll and pitch peak-to-peak <= 0.5 deg over a 10 s still period | HIL |
-| V1-1c | mounting matrix correctness: with `imu_axis_perm` / `imu_axis_sign` set, a known board rotation produces the same reported rotation within 2 deg | HIL |
+| V1-1c | board-alignment correctness: with standard `align_board_roll/pitch/yaw` set, a known board rotation produces the same reported rotation within 2 deg | HIL |
 | V1-2a | +-90 deg step sequence returns within 3 deg | UT, SIL |
 | V1-2b | +-90 deg physical rotations return within 3 deg (optional HIL evidence) | HIL |
 | V1-3 | SIL vs float: peak < 5 deg, RMS < 2 deg | SIL, UT |
@@ -259,12 +259,13 @@ configured is `applicable: false` (not applicable), not blocked.
 
 Mounting orientation is never a gate. A controller may be mounted upright,
 inverted, sideways or tilted; every one is a different reference frame, not an
-acceptance failure. The orientation is expressed by the board-alignment
-parameters `imu_axis_perm` / `imu_axis_sign` (applied in
-`main/sensors/sensor_bus.c`) and verified by a delta: a known board rotation
-must produce the same reported rotation (V1-1c), and static stability is
-measured as peak-to-peak at whatever angle the board rests at (V1-1b).
-Absolute levelling is never required.
+acceptance failure. No sensor alignment is applied, so the intentional inverted chip mounting is
+preserved; the airframe/board rotation uses the standard iNav
+`align_board_roll/pitch/yaw` in `main/attitude/attitude.c`. The invented
+`imu_axis_*` layer was removed on 2026-11-11. It is verified by a delta: a
+known board rotation must produce the same reported rotation (V1-1c), and
+static stability is measured as peak-to-peak at whatever angle the board rests
+at (V1-1b). Absolute levelling is never required.
 
 | Track | Covers | Depends on | Must never be reported as downstream of |
 |---|---|---|---|
@@ -408,7 +409,7 @@ provenance row in its component document (`docs/fc/components/README.md` §0).
 | 3 | I2C pull-ups on the GY-87 board | H1 | V0.2 | assumed present |
 | 4 | Magnetometer variant on the module | S3 | V0.5 | ACK probe both |
 | 5 | BMP180 oversampling in flight | S2 | V0.4 | oss=0 |
-| 6 | IMU mounting rotation | M4 | V1 bench | none |
+| 6 | IMU mounting rotation | M4 | V1 bench | no sensor alignment; intentional inverted mounting preserved; standard `align_board_*` only for airframe rotation |
 | 7 | Mahony gain defaults | M3 | V1.3 | kp 0.5, ki 0.02 |
 | 8 | Mode channel and switch positions | O5 | V4.4 | channel 6 |
 | 9 | Rate/angle PID defaults | O5 | V4.1 | conservative |

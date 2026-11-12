@@ -4,7 +4,9 @@ The parallel `.work/` workflow (`tools/work.sh`,
 `docs/fc/workflow-parallel.md`) was retired on 2026-11-03 and both files were
 removed. The rows below are kept as an immutable record of completed work; the
 `Status` column is the authoritative field. New work is tracked directly in the
-integration tree.
+integration tree. Rows mentioning `imu_axis_perm` / `imu_axis_sign` are
+historical: that project-invented layer was removed on 2026-11-11; only the
+standard iNav `align_board_roll/pitch/yaw` remains.
 
 Open Configurator page defects are tracked in
 [`configurator-issues.md`](configurator-issues.md); bench hardware findings in

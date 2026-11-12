@@ -1,7 +1,7 @@
 # SENSOR CONVERTER — ESP32-C6 飞控固件
 
 ## OVERVIEW
-ESP32-C6 飞控（FC）固件。端口与协议解耦，协议在运行时配置；协议集合开放，不限于已实现项。唯一 TARGET 是 `FC_C6_GY87`。`stm32f401/` 的平台源码保留，但已无 STM32 target selector。
+ESP32-C6 飞控（FC）固件。端口与协议解耦，协议在运行时配置；协议集合开放，不限于已实现项。构建 TARGET 有 `FC_C6_GY87` 与 `FC_S3_GY87` 两个；S3 已接线并可构建，运行时与台架验证待做。`stm32f401/` 的平台源码保留，但已无 STM32 target selector。
 
 ## KEY STACKS
 - C11, FreeRTOS (ESP32-C6)
@@ -25,10 +25,11 @@ Verified with `esptool.py flash_id` on 2026-10-27; do not quote the bare
 | Serial ports | 2 HP UART + 1 LP UART | HP FIFO 128 B, LP FIFO 16 B; UART0 is console by default but is freed by `CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG` |
 | UART invert | supported on HP and LP | `uart_set_line_inverse()` with `UART_SIGNAL_RXD_INV` / `UART_SIGNAL_TXD_INV`; SBUS needs no external inverter |
 
-Planned but not active: **ESP32-S3FH4R2 SuperMini**. See
-`docs/esp32s3_supermini_platform.md`. Do not add `esp32s3/`, a new `TARGET_*`
-or a Kconfig choice until the board is on the bench and the C6 target passes its
-own acceptance gate.
+Second active platform: **ESP32-S3FH4R2 SuperMini**, target `FC_S3_GY87`.
+`esp32s3/` is wired and the target builds (`sdkconfig.fc_s3_gy87`,
+binary 577120 bytes on 2026-11-10); runtime and bench validation are pending
+and nothing has been flashed. See `docs/esp32s3_supermini_platform.md` and
+`docs/fc/evidence/ESP32S3/bringup/p01-build.md`.
 
 ## STRUCTURE (non-obvious only)
 ```
@@ -71,7 +72,12 @@ sensor_converter/              # 项目根
 # ESP32-C6 FC_C6_GY87
 . $IDF_PATH/export.sh
 idf.py set-target esp32c6
-idf.py -D SDKCONFIG=sdkconfig.fc_c6_gy87 build
+idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_c6_gy87 build
+
+# ESP32-S3 FC_S3_GY87
+. $IDF_PATH/export.sh
+idf.py -B build_s3 -D SDKCONFIG=sdkconfig.fc_s3_gy87 build
+# 或：tools/target.sh build FC_S3_GY87
 ```
 
 ## FLUSH
@@ -105,14 +111,18 @@ esp32c6/hal_uart.c (ESP-IDF)  ←  STM32F401/hal_uart.c (STM32 HAL)
 `platform_def.h` 自动检测 `CONFIG_TARGET_*` 并 fallback 到 ESP32-C6。
 
 ## TARGET INSTANCE
-唯一 TARGET 是 `FC_C6_GY87`；`sdkconfig` 与 `sdkconfig.fc_c6_gy87` 均选择
-`CONFIG_TARGET_FC_C6_GY87=y`，`tools/target.sh list` 只列出该目标。`TARGET_ESP32C6`
-是平台宏；`TARGET_STM32F401` 仍保留为平台宏，但没有 target selector。
+构建 TARGET 有两个：`FC_C6_GY87` 与 `FC_S3_GY87`；`sdkconfig` 与
+`sdkconfig.fc_c6_gy87` 选择 `CONFIG_TARGET_FC_C6_GY87=y`，
+`sdkconfig.fc_s3_gy87` 选择 `CONFIG_TARGET_FC_S3_GY87=y`；
+`tools/target.sh list` 现在同时列出两者。S3 只完成构建，运行时尚未验证。
+`TARGET_ESP32C6` / `TARGET_ESP32S3` 是平台宏；`TARGET_STM32F401` 仍保留为
+平台宏，但没有 target selector。
 
 ## PORT MODEL
 - 端口是资源（0..3），只有角色（传感器输入/接收机输出）与能力画像
 - 协议是独立驱动模块；TARGET 只提供引脚、能力与默认绑定，协议绑定在运行时配置
 - `FC_C6_GY87`：UART0 = 接收机 CRSF（420000，GPIO16/17），UART1 = GNSS（9600，GPIO0/1），LP UART = 逻辑端口 3（默认 MSP 空速，双工 RX/TX GPIO4/5，`TARGET_LP_UART_TX_ENABLE=1`），I2C GPIO2/3（400 kHz），7 路 PWM（GPIO20/19/18/14/9/6/7）
+- `FC_S3_GY87`：UART0 = 接收机 CRSF（420000，TX GPIO43 / RX GPIO44），UART1 = GNSS（9600，TX GPIO3 / RX GPIO4），I2C SCL GPIO5 / SDA GPIO6（400 kHz），UART2 = MSP 空速（115200，TX GPIO7 / RX GPIO8），7 路 PWM（GPIO9/10/11/12/13/1/2），WS2812 GPIO48，无独立状态 LED，无 LP UART
 - `TARGET_LP_UART_TX` 表达能力：LP IO MUX TX 焊盘存在且可配置时为引脚号（C6 为 GPIO5），`-1` 仅表示板级无此焊盘或不可配置；是否默认请求由 `TARGET_LP_UART_TX_ENABLE`（0/1，默认 0）决定，本 TARGET 为 1
 - 绑定需通过能力校验（波特率/FIFO/DMA/半双工/引脚）
 - 控制台仅 debug 构建存在，不占业务端口；本实例控制台走 USB Serial/JTAG

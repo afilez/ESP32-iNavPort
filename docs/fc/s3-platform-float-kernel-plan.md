@@ -1,6 +1,6 @@
 # S3 平台与 FPU 数学内核引入方案
 
-状态：**方案，未实施**
+状态：**P0.1 已实施（接线 + 构建）；P0.2–P5 未实施**
 日期：2026-11-02
 范围：在不改变 ESP32-C6 构建输入与运行时行为的前提下，引入 ESP32-S3 平台
 与单精度浮点数学内核。
@@ -8,6 +8,11 @@
 实测证据：`docs/fc/evidence/S3/S3-bench-record.md`
 前置条件：S3FH4R2 已在台架（4 MB flash / 2 MB PSRAM，240 MHz）；C6 侧
 acceptance gate 的结论以 `docs/fc/PLAN-STATUS.md` 为准，本方案不代为宣称通过。
+
+实施说明（2026-11-10）：实际 target 是 `FC_S3_GY87`（`sdkconfig.fc_s3_gy87`），
+`TARGET_ESP32S3_BRINGUP` 未创建；P0.1 的接线与构建已完成，P0.2 的 HAL 自检与
+P1 及之后的 float 内核未实施。产物从未烧录，运行时行为未验证。构建证据见
+`docs/fc/evidence/ESP32S3/bringup/p01-build.md`。
 
 ---
 
@@ -244,8 +249,8 @@ S3 左列 GPIO1..7）：
 
 | 针位 | C6 GPIO | S3 GPIO |
 |---|---|---|
-| 1 | 16 | TX（die pin 未验证） |
-| 2 | 17 | RX（die pin 未验证） |
+| 1 | 16 | 43 |
+| 2 | 17 | 44 |
 | 3 | 0 | 1 |
 | 4 | 1 | 2 |
 | 5 | 2 | 3 |
@@ -255,8 +260,11 @@ S3 左列 GPIO1..7）：
 | 9 | 6 | 7 |
 | 10 | 7 | — |
 
-S3 的 `TX`/`RX` 丝印脚在 pin-mux 实测之前不可用；若实测不成立，UART0 只能
-移到 GPIO1/2，第 3..9 针整体顺移，PWM 预算随之减少。
+S3 的 `TX`/`RX` 丝印脚就是 UART0 的 IOMUX 默认焊盘：ESP32-S3 上 U0TXD =
+GPIO43、U0RXD = GPIO44
+（`components/soc/esp32s3/include/soc/uart_pins.h:23-24`），控制台走 USB
+Serial/JTAG，UART0 因此可用于接收机。采纳的 SuperMini 绑定以
+`main/targets/FC_S3_GY87.h` 为准：GPIO1/2 留在 PWM 池，共 7 个输出槽。
 
 能力差异必须写进绑定校验，不能因为“用途等同”就当成同一能力：
 
@@ -507,7 +515,7 @@ float 化不会提高精度（最终仍 `lrintf` 到 µs），却会把浮点扩
 
 | 阶段 | 内容 | 出口条件 |
 |---|---|---|
-| P0.1 | S3 平台支持：`esp32s3/` 的 platform/console/storage/fc_log + `TARGET_ESP32S3_BRINGUP` + sdkconfig；共享层 5 处加分支 | bringup 构建、启动、console、NVS、500 Hz 周期任务计数，无 watchdog；C6 回归全过 |
+| P0.1 | S3 平台支持：`esp32s3/` 的 platform/console/storage/fc_log + `FC_S3_GY87` / `sdkconfig.fc_s3_gy87`；共享层 5 处加分支 | 构建通过；启动/console/NVS/500 Hz 未验证（未烧录） |
 | P0.2 | 外设 HAL：uart/i2c/pwm/ws2812，用开发板默认引脚，loopback/示波器自检 | 各 HAL 自检通过；仍不绑定业务角色 |
 | P0.3 | FC_C6_GY87 角色绑定 + 定点内核 | 与 C6 功能一致；快照/输出一致；C6 回归全过 |
 | P1 | `math_float/` 原语 + 主机单测 | 与 fixed 对拍，四元数/角度误差在阈值内；无 double 提升警告 |

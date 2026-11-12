@@ -207,7 +207,7 @@ checkpoints:
     required: [HIL]
     status: {HIL: pass}
     blocked: false
-    note: "2026-10-23 HIL: `sensors` reports IMU present, auto-detected as MPU6050 (imu_type 0), 0 errors, sample age 1 ms, live accel/gyro; baro/mag absent. The mount mapping was corrected with imu_axis_perm=1 imu_axis_sign=4 (sensor +Y down to body +Z down), which moved the reported roll from about -98 deg to -9.6 deg."
+    note: "2026-10-23 HIL (historical; the custom imu_axis_* layer was removed on 2026-11-11): `sensors` reports IMU present, auto-detected as MPU6050 (imu_type 0), 0 errors, sample age 1 ms, live accel/gyro; baro/mag absent. The old mount mapping was corrected with imu_axis_perm=1 imu_axis_sign=4, which moved the reported roll from about -98 deg to -9.6 deg."
     applicable: true
     evidence: [docs/fc/evidence/S1/S1-record.md, docs/fc/evidence/S4/S4-record.md, docs/fc/evidence/integration/hil-2026-10-23.md]
   - id: V0-4
@@ -265,20 +265,20 @@ checkpoints:
     reason: "capture a 10 s stationary series; the 2026-10-23 run recorded single static readings, not a peak-to-peak series"
     applicable: true
     applicable_reason: "IMU is fitted; the 10 s static capture at the fitted mount angle is the hardware-only half"
-    note: "Hardware-only half of the original V1-1. Any mounting angle is valid: the check measures peak-to-peak stability around the resting attitude, so absolute levelling is neither measured nor required. The 2026-10-23 values (roll -9.6 deg, pitch 1.67 deg after imu_axis_perm=1 imu_axis_sign=4) show the pipeline settled at a non-zero reference angle, but they are single readings; no 10 s series was captured, so the HIL evidence is still missing. Kept in the achievable denominator; the physical capture is outstanding, not externally blocked."
+    note: "Hardware-only half of the original V1-1. Any mounting angle is valid: the check measures peak-to-peak stability around the resting attitude, so absolute levelling is neither measured nor required. The 2026-10-23 values (roll -9.6 deg, pitch 1.67 deg after the now-removed imu_axis_perm=1 imu_axis_sign=4) are historical; they show the pipeline settled at a non-zero reference angle, but they are single readings, so no 10 s series was captured and the HIL evidence is still missing. Kept in the achievable denominator; the physical capture is outstanding, not externally blocked."
     evidence: [docs/fc/evidence/M4/M4-record.md, docs/fc/evidence/S1/S1-record.md, docs/fc/evidence/integration/hil-2026-10-23.md]
   - id: V1-1c
     phase: V1
     track: attitude
     group: V1
-    criterion: "mounting matrix correctness: with `imu_axis_perm` / `imu_axis_sign` set, a known board rotation produces the same reported rotation within 2 deg"
+    criterion: "board-alignment correctness: with standard `align_board_roll/pitch/yaw` set, a known board rotation produces the same reported rotation within 2 deg"
     required: [HIL]
     status: {HIL: missing}
     blocked: false
     reason: "capture a rotation with a measured angle; the 2026-10-23 bench was static only"
     applicable: true
     applicable_reason: "IMU is fitted and the axis mapping runs on every sample; the measured-angle rotation capture is the hardware-only check"
-    note: "The test rotates the board by a measured angle and compares the before/after roll/pitch/yaw delta, so the starting orientation is irrelevant and no levelled reference is needed. `main/sensors/sensor_bus.c` applies the mapping: `imuMountLoad()` reads `imu_axis_perm` / `imu_axis_sign` (line 132) and `imuMountApply()` permutes and negates accel and gyro axes before the attitude pipeline (line 162). The 2026-10-23 mapping changed reported roll from about -98 deg to -9.6 deg, which shows the map is applied; it does not prove a measured-angle delta, so this stays missing."
+    note: "The test rotates the board by a measured angle and compares the before/after roll/pitch/yaw delta, so the starting orientation is irrelevant and no levelled reference is needed. No sensor alignment is applied, so the intentional inverted chip mounting is preserved; the airframe rotation is the standard iNav `align_board_roll/pitch/yaw` in `main/attitude/attitude.c`. The invented `imu_axis_perm` / `imu_axis_sign` layer was removed on 2026-11-11. The 2026-10-23 mapping changed reported roll from about -98 deg to -9.6 deg, which shows the old map was applied; it does not prove a measured-angle delta, so this stays missing."
     evidence: [docs/fc/evidence/integration/hil-2026-10-23.md]
   - id: V1-2a
     phase: V1

@@ -1,7 +1,8 @@
 # Sign and Direction Audit — 2026-11-09
 
-Status: **A2 SIGN MIGRATION IMPLEMENTED IN THE WORKING TREE (2026-11-09)** —
-host-tested and firmware-build-tested; physical hardware axes remain unverified.
+Status: **iNav-native sign contract implemented in the working tree
+(2026-11-11)** — host-tested and firmware-build-tested; hardware motion
+verification pending.
 
 Authority: **iNav 8.0.0** source in `/home/felix/Downloads/inav`.
 The project's own comments and `docs/fc/02-coordinate-and-units.md` are
@@ -12,78 +13,115 @@ sensor axes, attitude, RC input, control, mixer, servo/PWM output, navigation,
 altitude, launch/autoland/failsafe, MSP/CRSF/IBUS/OSD, HIL, parameters and
 storage.
 
+The INAV-X-Plane-HITL plugin signs quoted in this document
+(`simData.cpp:318-337`) are the **simulator wire protocol**, not iNav's internal
+body frame. They describe a protocol boundary and are not used as the internal
+contract.
+
 ---
 
-## 0. Implementation status (2026-11-09)
+## 0. Implementation status (2026-11-11)
 
-The A2 migration described in §9 is now in the working tree. This section is
-the current state; §1-§10 below are the original audit record and keep their
-audit-time wording.
+The 2026-11-11 correction replaces the A2 pitch-boundary patches with the
+iNav-native internal contract. The custom `imu_axis_perm` / `imu_axis_sign`
+mount layer was also removed on 2026-11-11. The standard iNav sensor alignment
+is not automatic: the intentional inverted mounting is preserved and only the
+airframe `align_board_roll/pitch/yaw` layer remains. Sections §1-§10 below are the original
+2026-11-09 audit record and keep their audit-time wording; §11 is the current
+resolution.
 
-### 0.1 Final internal convention
+### 0.1 iNav-native internal contract
 
-- `attitudeSnapshot_t.pitchCentideg`, `controlSetpoint_t.pitchDeg`,
-  `controlAngleCommand_t.desiredPitch`, navigation pitch setpoints and
-  `INPUT_STABILIZED_PITCH` are **iNav positive nose-down**
-  (iNav `flight/imu.c:555-568`, `fc_core.c:391-392`, `servos.c:281-303`).
-- `quatToEuler()` / `quatFromEuler()` and the stored quaternion keep the
-  project's existing **positive nose-up** Euler helper. Only the estimator
-  boundary converts: `publishSnapshot()` publishes `-quatPitch`;
-  `publishTruthSnapshot()` publishes the iNav truth pitch directly and rebuilds
-  the quaternion from `-truthPitch`. `attitudePitchToInavCdeg()` and
-  `attitudePitchFromInavCdeg()` are identity helpers retained for callers.
-- The sensor front-end physical frame is **unchanged**: MPU raw axes,
-  `imu_axis_perm/sign`, Mahony and `mag_axis_*` were not modified. `control.c`
-  is the only gyro adapter: `pitchRate = -gy`, `yawRate = -gz`, `gx` unchanged
-  (`main/control/control.c`).
-- Manual input follows iNav: high pitch stick is positive nose-down; high yaw
-  stick is negated in `INPUT_STABILIZED_YAW` (`main/fc/input_table.c`).
-- HIL truth pitch and HIL control pitch are direct iNav. The HIL parser negates
-  accel Y (iNav right-negative → project right-positive) and gyro Y/Z (iNav
-  pitch-up/clockwise-negative → project positive) so Mahony sees the unchanged
-  project frame (`main/protocol/msp/msp_fc.c`).
-- `MSP_RAW_IMU` converts project counts to iNav wire units and signs
-  (accel `/4`, gyro `/16`, negate `ay`, `gy`, `gz`); `MSP_COMP_GPS` direction is
-  whole degrees.
-- Parameter domains are unchanged and converted only at the pitch boundary:
-  `fw_level_pitch_trim` positive-up is subtracted; `failsafe_fw_pitch_angle`
-  positive-dive is written directly; launch/glide/flare/climb stay positive
-  up/climb and are negated when written to a nose-down setpoint.
+- Body frame: **X forward, Y left, Z up**, right-handed.
+- Euler signs: roll positive **right-wing-down**; pitch positive
+  **nose-down**; yaw is the **compass heading**, clockwise positive,
+  0..35999 centidegrees.
+- iNav `imuUpdateEulerAngles()` (`src/main/flight/imu.c:566-568`, yaw wrap
+  `:570-571`) extracts
+  `roll = atan2(R21, R22)`,
+  `pitch = pi/2 - acos(-R20)`,
+  `yaw = -atan2(R10, R00)`, then adds 3600 to a negative yaw.
+- `quatToEuler()` extracts exactly that iNav Euler triple, including the
+  compass yaw wrap. `quatFromEuler()` builds the half-angles with
+  `-yaw / 2` (`src/main/flight/imu.c:246-247`), so the stored quaternion and
+  the published Euler angles share one iNav-native convention.
+- Publication is direct: `publishSnapshot()` and `publishInvalidSnapshot()`
+  publish `quatToEuler()` unchanged. There is **no** `-roll`, `-pitch` or
+  `36000 - yaw` reflection. `publishTruthSnapshot()` passes the HIL truth
+  Euler through unchanged.
+- Sensor preparation: `main/attitude/attitude.c` stores the exact sample handed
+  to Mahony after gyro bias, accelerometer calibration and board rotation
+  (`s_preparedImu`), matching iNav `gyroADCf` after
+  `applySensorAlignment()`/`applyBoardAlignment()`
+  (`src/main/sensors/gyro.c:476-483`). `main/control/control.c` reads that
+  sample through `attitudeGetPreparedImu()`.
+- Control rates: `rollRate = +gx`, `pitchRate = +gy`, `yawRate = +gz` from the
+  prepared sample. iNav copies `gyro.gyroADCf[axis]` into
+  `pidState[axis].gyroRate` with no negation
+  (`src/main/flight/pid.c:1191-1192`). In the right-handed X-forward/Y-left/
+  Z-up frame, `+gx` is right roll, `+gy` is nose-down pitch and `+gz` turns
+  left (clockwise-decreasing heading).
+- `MSP_RAW_IMU` and HIL transmit the internal body values with no extra axis
+  negation (`src/main/fc/fc_msp.c:480-495` for `MSP_RAW_IMU`,
+  `:4040-4050` for the HIL sample). Only the unit conversion remains
+  (accel `/4`, gyro `/16`).
+- Mount: only signed permutations with `det(M) = +1` are accepted, matching
+  the proper rotations available in iNav
+  `applySensorAlignment()` (`src/main/sensors/boardalignment.c:112-160`).
+  A `det = -1` reflection is rejected to identity with a warning; no
+  determinant factor is applied to the gyro.
+
+Removed patches (do not reintroduce):
+
+| Removed patch | Former location |
+|---|---|
+| `-roll`, `-pitch`, `36000 - yaw` publication reflection | `publishSnapshot()`, `publishInvalidSnapshot()` |
+| `pitchRate = -gy`, `yawRate = -gz` | `controlRunAttitudeLoop()` |
+| `ay`, `gy`, `gz` negations | `MSP_RAW_IMU` and HIL sample ingest |
+| `det(M)` gyro factor | mount/attitude path |
+| reflection mount maps | `imuMountLoad()` |
 
 ### 0.2 Finding status
 
+Rows below are the original 2026-11-09 findings kept as history. "Superseded"
+means the 2026-11-11 correction removed the boundary patch that row describes;
+the current verdict is in §11.
+
 | ID | Status | Fix / evidence |
 |---|---|---|
-| S-01 | **Fixed (host-tested)** | `main/attitude/attitude.c` negates quaternion pitch at snapshot publication; `test_attitude` asserts `snap.pitchCentideg == -quatPitch`. |
-| S-02 | **Fixed (host-tested)** | `main/control/pid.c` `pidLevelComputeTarget()` subtracts positive-up trim in the nose-down target; `test_pid` asserts the negative trim target. |
+| S-01 | **Superseded by §11** | The `-pitch` publication patch was removed; `publishSnapshot()` now publishes `quatToEuler()` directly. |
+| S-02 | **Retained** | `main/control/pid.c` `pidLevelComputeTarget()` subtracts positive-up trim in the nose-down target; `test_pid` asserts the negative trim target. This is iNav parameter semantics, not one of the removed boundary patches. |
 | S-03 | **Fixed (host-tested)** | `main/fc/input_table.c` writes iNav angle pitch directly; `test_control` `test_stab_nose_up_attitude_commands_nose_down`. |
 | S-04 | **Fixed (host-tested)** | Manual yaw negated in `main/fc/input_table.c`; `test_input_table` `test_manual_pitch_and_yaw_follow_inav_sign`. |
-| S-05 | **Fixed for HIL (host-tested)** | HIL accel Y negated in `main/protocol/msp/msp_fc.c`; `test_msp_fc` asserts `imu.ay == -2048`. Real board accel Y still unverified. |
-| S-06 | **Partially fixed** | HIL gyro Y/Z adapter is explicit and tested; the real MPU gyro Y/Z and accel Y physical axes are **not** verified. Do not read this as a hardware fix. |
-| S-07 | **Fixed (host-tested)** | `MSP_RAW_IMU` scale/sign in `main/protocol/msp/msp_fc.c`; `test_msp_fc` `test_raw_imu_with_snapshot`. |
+| S-05 | **Superseded by §11** | The HIL accel Y negation was removed; the HIL virtual sensor now feeds the internal body value directly. Real board accel Y still unverified. |
+| S-06 | **Superseded by §11** | The HIL gyro Y/Z negation was removed; the real MPU gyro and accel physical axes remain **unverified**. Do not read this as a hardware fix. |
+| S-07 | **Superseded by §11** | `MSP_RAW_IMU` now reports the prepared internal body vector with no negation; only `/4` and `/16` scaling remains. |
 | S-08 | **Fixed (host-tested)** | `MSP_COMP_GPS` whole-degree direction; `test_msp_fc` `test_comp_gps_payload`. |
-| S-09 | **Fixed** | Boundary helpers are identity; MSP/OSD/CRSF export the snapshot pitch directly (`main/fc_main.c`, `main/telemetry/crsf_telem.c`). |
-| S-10 | **Fixed (host-tested)** | Tests were updated to the iNav signs; see `test_attitude`, `test_control`, `test_input_table`, `test_pid`, `test_msp_fc`, `test_crsf_telem`, `test_nav`, `test_fw_autoland`. |
-| S-11 | **Fixed at the control boundary** | `main/fc_main.c` and `main/nav/nav.c` negate positive-climb/positive-up values when writing `pitchDeg`; `test_nav` asserts the direct positive-dive failsafe pitch. Cross-track direction and the full land/dive path remain open. |
-| S-12 | **Fixed (host-tested)** | HIL truth and control pitch are direct; only accel Y and gyro Y/Z are explicit protocol adapters. |
+| S-09 | **Superseded by §11** | Publication is direct, so the old wire-side pitch adaptation is gone. `attitudePitchToInavCdeg()`/`attitudePitchFromInavCdeg()` remain identity helpers. |
+| S-10 | **Fixed (host-tested)** | Tests were updated to the iNav-native signs; see `test_attitude`, `test_control`, `test_input_table`, `test_pid`, `test_msp_fc`, `test_crsf_telem`, `test_nav`, `test_fw_autoland`, `test_quat`, `test_fixed_composition`. |
+| S-11 | **Retained** | `main/fc_main.c` and `main/nav/nav.c` negate positive-climb/positive-up values when writing `pitchDeg`; `test_nav` asserts the direct positive-dive failsafe pitch. Cross-track direction and the full land/dive path remain open. |
+| S-12 | **Superseded by §11** | HIL truth and control are direct; the accel Y and gyro Y/Z protocol adapters were removed. |
 
-### 0.3 Verification evidence
+### 0.3 Verification evidence (2026-11-11)
 
-Verified on the working tree (2026-11-09):
-
-- host tests: `ctest` in `test/build` → **85/85 passed, 0 failed**;
-- firmware build: `tools/target.sh build FC_C6_GY87` succeeds.
+- host tests: `ctest` in `test/build` → **89/89 passed, 0 failed**;
+- firmware builds: C6 `598672` bytes, S3 `576064` bytes;
+- the C6 image with no sensor alignment was flashed and the boot banner
+  `TARGET: FC_C6_GY87` was observed; the intentional inverted mounting is
+  preserved. Attitude truthfulness at startup remains the open Mahony
+  initialization issue.
 
 Not verified — these remain open and must not be marked fixed:
 
-- real MPU accel X/Y/Z and gyro X/Y/Z physical axes after mount and board
-  alignment;
-- magnetometer axes, board-alignment transpose, and `mag_axis_sign` default;
-- manual yaw physical direction on the radio/airframe;
+- physical roll/pitch/yaw motion directions after the final build;
+- Configurator motion checks;
+- real MPU accel/gyro and magnetometer physical axis mapping after mount and
+  board alignment;
+- `fc_main.c fcBuildLaunchInput()` still reads `s_imu` without board rotation
+  (a source mismatch with the prepared sample, not a sign inversion; unchanged);
 - navigation cross-track left/right and the traditional `nav_fw_land_dive_angle`
   path;
-- HIL RTH/elevator re-flight and full `USE_IMU` accel/gyro axes beyond the
-  fixtures;
+- HIL RTH/elevator re-flight beyond the fixtures;
 - remaining raw telemetry fields not listed in §6.
 
 ---
@@ -143,7 +181,7 @@ list of signed navigation parameters.
 |---|---|---|
 | Physical body axes | board + airframe | right wing down, nose up, clockwise yaw |
 | Sensor chip axes | MPU/QMC/HMC driver | raw `ax/ay/az`, `gx/gy/gz`, `mx/my/mz` |
-| Mounting map | `imu_axis_perm/sign`, `mag_axis_perm/sign` | permutation and per-body-axis inversion |
+| Mounting map | `align_mag`, `align_mag_roll/pitch/yaw` | 90-degree step alignment or continuous external mount |
 | Board rotation | `align_board_roll/pitch/yaw` | continuous deci-degree rotation |
 | iNav flight semantics | iNav `attitude.values`, `rcCommand`, `axisPID` | pitch positive nose-down |
 | iNav parameter semantics | iNav `settings.yaml` | trim positive nose-up; failsafe pitch positive-dive |
@@ -159,84 +197,74 @@ tested. The current tree has implicit boundaries.
 
 ## 3. Attitude and sensor chain
 
-### 3.1 iNav reference
+### 3.1 iNav internal reference
 
-- iNav `src/main/flight/imu.c:559,567` computes `attitude.values.pitch`
-  positive nose-down.
-- iNav HIL plugin `simData.cpp:318-320` sends:
-  - roll: left wing down negative;
-  - pitch: nose-up negative;
-  - yaw: clockwise positive.
-- iNav HIL plugin `simData.cpp:325-337` sends:
-  - accel X: forward positive;
-  - accel Y: right negative;
-  - accel Z: +1 stable;
-  - gyro X: left-roll negative;
-  - gyro Y: pitch-up negative;
-  - gyro Z: clockwise/right-yaw negative.
-- iNav `fc_msp.c:4031-4050` consumes these HIL values directly.
+- iNav `src/main/flight/imu.c:566-568` computes the internal Euler triple:
+  roll `atan2(R21, R22)`, pitch `pi/2 - acos(-R20)`, yaw
+  `-atan2(R10, R00)`; a negative yaw gets `+3600` (`:570-571`).
+- The resulting internal frame is X forward, Y left, Z up, right-handed:
+  roll positive right-wing-down, pitch positive nose-down, yaw clockwise
+  compass heading.
+- The **HIL plugin wire protocol** (`simData.cpp:318-337`) sends the same
+  iNav signs across the simulator boundary: roll left-wing-down negative,
+  pitch nose-up negative, yaw clockwise positive; accel Y right-negative,
+  gyro Y pitch-up-negative, gyro Z clockwise-negative. This is a protocol
+  boundary, not a second internal frame. iNav `fc_msp.c:4040-4050` consumes
+  those wire values directly into the internal body vector.
 
-### 3.2 Confirmed mismatch
+### 3.2 Historical mismatch (resolved 2026-11-11)
 
-`main/attitude/attitude.h:31-39` and
-`docs/fc/02-coordinate-and-units.md:55-77` define project internal pitch as
-nose-up positive. `main/attitude/attitude.c:309` publishes `quatToEuler()`
-directly, and `main/protocol/msp/msp_fc.c:3758` converts HIL truth back to
-positive-up.
+At audit time `main/attitude/attitude.h` and
+`docs/fc/02-coordinate-and-units.md` defined project internal pitch as
+nose-up positive. `main/attitude/attitude.c` then published a negated
+quaternion pitch, and `main/protocol/msp/msp_fc.c` converted HIL truth back to
+positive-up. That was **S-01**, an invented internal convention.
 
-This is **S-01**. It is not an iNav convention; it is an invented internal
-convention.
+The 2026-11-11 correction removed the reflection: `quatToEuler()` is now the
+iNav extraction itself and the snapshot publishes it unchanged. See §11.
 
 ### 3.3 Axis audit table
 
-“Project claim” means the project's documented/tested convention, not proof
-against the physical chip.
+The table is stated in the iNav internal frame. "Code verdict" only judges the
+source contract and host tests; it is not proof against the physical chip.
 
-| Value | iNav reference | Project claim | Code path | Verdict |
-|---|---|---|---|---|
-| accel X | forward positive | nose-up -1; level 0 | `mpuReadSample()` raw; `imuMountApply()`; `sensor_bus.c:216-246` | **UNVERIFIED** |
-| accel Y | right negative | right +1 | same | **MISMATCH / likely** |
-| accel Z | +1 stable | +1 stable | same | MATCH |
-| gyro X | left-roll negative | right-roll positive | same | MATCH |
-| gyro Y | pitch-up negative | pitch-up positive | same | **MISMATCH / likely** |
-| gyro Z | clockwise negative | clockwise positive | same | **MISMATCH / likely** |
-| mag X | north component, body | north +x | `magReadDevice()` raw; `mag_axis_perm/sign`; `sensor_bus.c` mag pipeline | **UNVERIFIED** |
-| mag Y | east component, body | east +y | same | **UNVERIFIED** |
-| mag Z | vertical component | small -z level north | same | **UNVERIFIED** |
-| roll | right positive | right positive | `quatToEuler()`; `q30ToRollCdeg()` | MATCH |
-| pitch | nose-down positive | nose-up positive | `quatToEuler()`; `q30ToPitchCdeg()` | **MISMATCH (S-01)** |
-| yaw | clockwise positive | clockwise positive | `quatToEuler()`; `q30ToYawCdeg()` | MATCH |
-| baro altitude | scalar | scalar | `baroGetLatestAltitude()` (ground-relative, positive up) | no sign |
+| Value | iNav internal frame | Project code (2026-11-11) | Verdict |
+|---|---|---|---|
+| accel X | forward positive; level 0; nose-up -1 | raw MPU sample through `imuMountApply()` and board rotation (`sensor_bus.c`) | **UNVERIFIED (hardware)** |
+| accel Y | left positive; right-wing-down -1 | same | **UNVERIFIED (hardware)** |
+| accel Z | up positive; level +1 | same | **UNVERIFIED (hardware)** |
+| gyro X | `+gx` = right roll | same prepared sample, no control negation | **UNVERIFIED (hardware)** |
+| gyro Y | `+gy` = nose-down pitch | same | **UNVERIFIED (hardware)** |
+| gyro Z | `+gz` = left turn, heading decreasing | same | **UNVERIFIED (hardware)** |
+| mag X | north component, body | `magReadDevice()` raw; `align_mag` / external mount | **UNVERIFIED** |
+| mag Y | east component, body | same | **UNVERIFIED** |
+| mag Z | vertical component, body | same | **UNVERIFIED** |
+| roll | right-wing-down positive | `quatToEuler()`; `q30ToRollCdeg()` | MATCH (host-tested) |
+| pitch | nose-down positive | `quatToEuler()`; `q30ToPitchCdeg()` | MATCH (host-tested) |
+| yaw | clockwise compass heading, 0..35999 | `q30ToYawCdeg()` negates `atan2(R10, R00)`; `quatToEuler()` wraps | MATCH (host-tested) |
+| baro altitude | scalar | scalar | no sign |
 
 Important: the real MPU chip raw axes are read without negation in
-`main/sensors/accgyro_mpu_common.c:229-235`. The mount layer
-(`main/sensors/sensor_bus.c:186-246`) is the only place that may invert them,
-and the default `imu_axis_sign` is `0`. Therefore any project/iNav axis
-difference is real unless the board mount parameters are proven to compensate
-it. That proof does not exist in the current tree.
+`main/sensors/accgyro_mpu_common.c:229-235`. The mount layer in
+`main/sensors/sensor_bus.c` is the only place that may invert them. Any axis
+verdict above remains **UNVERIFIED** until the physical mapping is measured;
+host tests demonstrate arithmetic consistency, not chip orientation.
 
-`mag_axis_sign` defaults to `4` and negates body Z
-(`main/config/param_defaults.c:41-42`, `main/sensors/mag_cal.h:21`). That is a
-mount choice, not evidence that the resulting body frame matches iNav.
+Runtime MAG mounting is iNav's `align_mag` 90-degree step alignment, or the
+continuous `align_mag_roll/pitch/yaw` external mount when any is non-zero. The
+old project mount map was dead code and was removed in storage v29; its
+previous default Z negation is not evidence that the body frame matches iNav.
 
-### 3.4 HIL sensor injection
+### 3.4 HIL sensor injection (resolved 2026-11-11)
 
-`main/protocol/msp/msp_fc.c:3768-3781` currently:
+The former HIL path left `ax`/`gx` unchanged, negated `gy`/`gz` and later
+negated `ay`; those were project-frame patches at a protocol boundary. They
+are removed. `main/protocol/msp/msp_fc.c` now converts only units:
+`accADCf = wire / 1000`, `gyroADCf = wire / 16`, and injects the body values
+directly, exactly as iNav `fc_msp.c:4040-4050` does. No axis is negated.
 
-- leaves `ax`, `ay`, `az` unchanged;
-- leaves `gx` unchanged;
-- negates `gy` and `gz`;
-- does not invert `ay`.
-
-Against the iNav HIL contract:
-
-- gyro Y/Z negation is a **project-convention patch**, not iNav compliance;
-- accel Y is still wrong (**S-05**);
-- accel X and Z need a dedicated forward/vertical test.
-
-Because `main/attitude/attitude.c:357-362` bypasses calibration and board
-rotation in HIL, these injected signs go straight into Mahony. HIL is not a
-substitute for hardware-axis verification.
+Because `main/attitude/attitude.c` bypasses calibration and board rotation in
+HIL, HIL still is not a substitute for hardware-axis verification.
 
 ---
 
@@ -336,18 +364,18 @@ which convention navigation uses after the core migration.
 
 | Command | iNav wire | Project | Evidence | Verdict |
 |---|---|---|---|---|
-| `MSP_ATTITUDE` | roll/pitch deci-deg, iNav pitch positive-down | converted from positive-up to iNav at `fc_main.c:305` | `main/fc_main.c:295-313`; `msp_fc.c:1114-1138`; iNav `fc_msp.c:627-631` | wire MATCH, but patch (S-09) |
-| `MSP_RAW_IMU` | accel `accADCf*512`; gyro dps; iNav signs | raw counts after mount; project signs; no *512 or dps conversion | `main/protocol/msp/msp_fc.c:1087-1112`; `main/fc_main.c:245-252,573-575`; iNav `fc_msp.c:480-494` | **MISMATCH: scale and sign (S-07)** |
+| `MSP_ATTITUDE` | roll/pitch deci-deg, iNav pitch positive-down | snapshot already iNav-native; no conversion | `main/fc_main.c:295-313`; `msp_fc.c:1136-1160`; iNav `fc_msp.c:627-631` | MATCH (host-tested) |
+| `MSP_RAW_IMU` | accel `accADCf*512`; gyro dps; iNav signs | prepared body vector; accel `/4`, gyro `/16`; no axis negation | `main/protocol/msp/msp_fc.c:1087-1131`; iNav `fc_msp.c:480-495` | MATCH (host-tested) |
 | `MSP_RAW_GPS` | alt m, speed cm/s, course cdeg | same fields; course cdeg | `msp_fc.c:2987-3004`; iNav `fc_msp.c:913-920` | likely MATCH |
-| `MSP_COMP_GPS` | direction u16 degrees | direction centidegrees (`bearingDeg * 100`) | `msp_fc.c:3014-3043`; iNav `fc_msp.c:923-926` | **MISMATCH: unit (S-08)** |
+| `MSP_COMP_GPS` | direction u16 degrees | direction whole degrees | `msp_fc.c:3027-3050`; iNav `fc_msp.c:923-926` | MATCH (host-tested) |
 | `MSP_ALTITUDE` | Z cm down-positive; velocity down-positive | altMm negated to down; `vDown` direct | `msp_fc.c:2956-2977`; iNav `fc_msp.c:634-641` | likely MATCH |
 | `MSP_RC` | raw channel pulse widths | raw `rcChannels_t.us[]` | `msp_fc.c:5795`; iNav `fc_msp.c:621-625` | MATCH |
 | `MSP_SERVO` | servo pulses | servo pulses | `msp_fc.c` | MATCH |
-| CRSF attitude | iNav pitch positive-down | converted with `attitudePitchToInavCdeg()` | `main/telemetry/crsf_telem.c:102-107` | wire MATCH, patch (S-09) |
+| CRSF attitude | iNav pitch positive-down | snapshot pitch sent unchanged | `main/telemetry/crsf_telem.c:102-104` | MATCH (host-tested) |
 | CRSF GPS | lat/lon/speed/course/alt | likely same | `crsf_telem.c:114-135` | likely MATCH |
-| OSD AHI | iNav-facing attitude | uses `mspFcSnapshotAttitude()` | `main/osd/osd.c:39,407-408` | wire MATCH, patch |
-| HIL truth | iNav signs | pitch/gyro y/z converted; accel y not | `msp_fc.c:3753-3781` | **mixed: S-05 + patches** |
-| HIL control | iNav `INPUT_STABILIZED_*` | direct `INPUT_STABILIZED_PITCH` | `msp_fc.c:3840-3859`; iNav `fc_msp.c:4085-4089` | direct is correct only if S-02/S-03 fixed; currently manual correct, angle wrong |
+| OSD AHI | iNav-facing attitude | uses `mspFcSnapshotAttitude()` | `main/osd/osd.c:39,407-408` | wire MATCH |
+| HIL truth | iNav wire signs (**protocol boundary**, not internal frame) | wire values injected with unit conversion only; no axis negation | `msp_fc.c` `handleSimulator()`; iNav `fc_msp.c:4040-4050` | MATCH (host-tested) |
+| HIL control | iNav `INPUT_STABILIZED_*` | direct `INPUT_STABILIZED_PITCH` | `msp_fc.c:3840-3859`; iNav `fc_msp.c:4085-4089` | direct (host-tested) |
 
 ---
 
@@ -373,7 +401,7 @@ blanket-inverted when the internal flight convention is migrated.
 | `max_angle_inclination_*` | magnitude | magnitude | no sign |
 | `align_board_*` | deci-deg rotation | transpose matrix | **UNVERIFIED** |
 | `imu_axis_perm/sign` | mount map | bit i flips body axis i | **UNVERIFIED** |
-| `mag_axis_perm/sign` | mount map | default Z negation | **UNVERIFIED** |
+| `align_mag` / external mount | iNav mount rules | step or continuous rotation | **UNVERIFIED** |
 | `motor_direction_inverted` | motor direction | stored | no aero sign |
 | `servoParams[].rate/reverse` | surface direction | applies in mixer | manual path empirically correct; not a HIL fix |
 
@@ -397,7 +425,7 @@ These are not yet proven either way:
    test, not an assumption.
 5. **Manual roll/pitch physical direction after mixer/servo settings**:
    currently empirically reported correct only for pitch/elevator.
-6. **Mag driver axes**: QMC/HMC chip axes plus `mag_axis_sign` default `4`.
+6. **Mag driver axes**: QMC/HMC chip axes plus runtime `align_mag` / external mount rules.
 7. **HIL `USE_IMU` full path**: accel X/Y/Z and gyro X/Y/Z beyond the one
    `accel_x=1000` fixture.
 8. **Navigation cross-track left/right unit test**.
@@ -501,3 +529,58 @@ not land against two different pitch contracts.
 9. No hidden `-1` remains; every inversion is named, cited and tested.
 10. Host tests, SIL/HIL, and hardware bench results are recorded separately;
     host tests alone do not close a sign defect.
+
+---
+
+## 11. Resolution (2026-11-11)
+
+The A2 boundary patches are removed. The firmware now uses the iNav-native
+internal contract in §0.1 end to end. Evidence is recorded in
+`docs/fc/evidence/integration/iNav-sign-contract-2026-11-11.md`.
+
+### 11.1 Exact changes
+
+| Area | Change | iNav reference |
+|---|---|---|
+| Yaw extraction | `q30ToYawCdeg()` returns `-atan2(R10, R00)`; `quatToEuler()` wraps yaw into 0..35999 | `flight/imu.c:566-571` |
+| Quaternion build | `quatFromEuler()` uses the `-yaw / 2` half-angle | `flight/imu.c:246-247` |
+| Publication | `publishSnapshot()` / `publishInvalidSnapshot()` publish `quatToEuler()` unchanged; HIL truth passes through unchanged | `flight/imu.c:566-571` |
+| Sensor preparation | `sensor_bus.c` publishes the driver sample; `attitude.c` stores `s_preparedImu` after gyro bias, accel calibration and board rotation; `attitudeGetPreparedImu()` exposes it | `sensors/gyro.c:476-483` |
+| Control rates | `rollRate = +gx`, `pitchRate = +gy`, `yawRate = +gz` from the prepared sample | `flight/pid.c:1191-1192` |
+| `MSP_RAW_IMU` | `mspFcSnapshotImu()` reports the prepared sample; only accel `/4`, gyro `/16`; no axis negation | `fc/fc_msp.c:480-495` |
+| HIL ingest | accel `/1000`, gyro `/16`; no axis negation | `fc/fc_msp.c:4040-4050` |
+| Mount | the invented `imu_axis_perm/sign` layer was removed (storage v28); no sensor alignment is applied, so the intentional inverted mounting is preserved; only `align_board_roll/pitch/yaw` in `attitude.c` remains | `sensors/boardalignment.c:112-160` |
+
+Removed patches, in the exact former form:
+
+- publication reflection `-roll`, `-pitch`, `36000 - yaw`;
+- `pitchRate = -gy`, `yawRate = -gz` in `controlRunAttitudeLoop()`;
+- `ay`, `gy`, `gz` negations in `MSP_RAW_IMU` and HIL sample ingest;
+- `det(M)` factor on the gyro;
+- reflection mount maps.
+
+### 11.2 Evidence
+
+- `ctest` in `test/build`: **89/89 passed, 0 failed**.
+- ESP-IDF C6 build: `598672` bytes (`build_fc/sensor_converter.bin`).
+- ESP-IDF S3 build: `576064` bytes (`build_s3/sensor_converter.bin`).
+- The C6 image with no sensor alignment was flashed; the boot banner
+  `TARGET: FC_C6_GY87` was observed. The intentional inverted mounting is
+  preserved; attitude startup truthfulness remains the open Mahony
+  initialization issue.
+- Storage v28 drops the two old mount rows and keeps every other parameter;
+  a real v27 blob load is covered by `test_storage`.
+
+### 11.3 Not verified
+
+- Physical roll/pitch/yaw motion directions after the final build. The board
+  has not been checked for correct motion response, and no Configurator motion
+  check has been performed.
+- Real sensor axis mapping: the custom `imu_axis_*` layer is gone and no
+  sensor alignment is applied; the intentional inverted mounting is preserved.
+  Attitude data at startup is still not trustworthy because Mahony starts at
+  identity; this remains the open implementation defect. A measured multi-axis
+  motion check is also outstanding.
+- `main/fc_main.c` `fcBuildLaunchInput()` still reads `s_imu` without board
+  rotation. That is a source mismatch with the prepared sample, **not** a sign
+  inversion, and it is unchanged by this correction.

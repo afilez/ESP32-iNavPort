@@ -45,6 +45,7 @@ bench/*/build*/
 # FC target build artifacts
 build_fc/
 build_ibus2/
+build_s3/
 
 # tools/target.sh: one build tree per TARGET, one derived sdkconfig per TARGET
 build-targets/

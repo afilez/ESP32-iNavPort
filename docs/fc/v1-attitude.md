@@ -29,10 +29,11 @@ timeout.
 
 Mounting orientation is not an acceptance prerequisite. The board may be
 upright, inverted, sideways or tilted; those are different reference frames,
-not acceptance failures. `imu_axis_perm` / `imu_axis_sign` (applied in
-`main/sensors/sensor_bus.c`) express that choice, and V1 acceptance compares
-attitude deltas from the bench's starting orientation. No V1 checkpoint
-requires a levelled board.
+not acceptance failures. No sensor alignment is applied: the intentional inverted chip mounting is
+preserved. The airframe/board orientation uses the standard iNav
+`align_board_roll/pitch/yaw`. The invented `imu_axis_*` layer was removed on
+2026-11-11. V1 acceptance compares attitude deltas from the bench's starting
+orientation. No V1 checkpoint requires a levelled board.
 
 ---
 
@@ -99,20 +100,31 @@ typedef struct {
     q16_t kp;          /* proportional gain, Q16.16 */
     q16_t ki;          /* integral gain, Q16.16 */
     q15_t accelLpf;    /* 0..32767 */
-    q16_t integral[3]; /* bias estimate, dps Q16.16 */
+    q16_t integral[3]; /* accel bias estimate, dps Q16.16 */
+    q16_t magIntegral[3]; /* mag drift estimate, dps Q16.16 */
 } mahonyState_t;
 
 void mahonyInit(mahonyState_t *s, q16_t kp, q16_t ki, q15_t accelLpf);
 void mahonyUpdate(mahonyState_t *s, const q15_t gyro[3],
                   const q15_t accel[3], uint32_t dtUs, quat_t *q);
+void mahonyUpdateWithMag(mahonyState_t *s, const q15_t gyro[3],
+                         const q15_t accel[3], const q15_t mag[3],
+                         uint32_t dtUs, quat_t *q);
 ```
 
 Rules:
 
-- `mahonyUpdate` corrects roll/pitch only; yaw is free until V3.
-- If `|accel|` is outside 0.5 g .. 1.5 g, the correction is skipped for that
-  sample (the gyro integration continues).
-- The integral term is clamped to +-5 deg/s.
+- `mahonyUpdate` corrects roll/pitch only; yaw integrates freely.
+- `mahonyUpdateWithMag` adds iNav's magnetic yaw correction: body sample ->
+  earth frame, earth Z removed and normalized, crossed with north `(1,0,0)`,
+  error rotated back to body, then proportional and integral gyro terms.
+  Gains are iNav defaults (`kp_mag = 0.20`, `ki_mag = 0.005`), not user
+  parameters. There is no magnetic-declination source, so north is the
+  zero-declination reference.
+- If `|accel|` is outside 0.5 g .. 1.5 g, the accelerometer correction is
+  skipped for that sample (the gyro integration continues).
+- The accelerometer integral term is clamped to +-5 deg/s; the magnetic
+  integral uses iNav's anti-windup limit of 0.4 deg/s.
 
 ### 3.4 Attitude service (`main/attitude/attitude.h`)
 
@@ -193,7 +205,7 @@ blocking lock. Diagnostics use counters read by the housekeeping task.
 | Failure | Behaviour | Rollback |
 |---|---|---|
 | Fixed-point overflow in integration | saturation keeps the quaternion finite | widen to Q31 with int64 helpers; interface unchanged |
-| Mahony drift on yaw | expected without a magnetometer | accept for V1; V3 adds correction |
+| Mahony drift on yaw | bounded by the magnetic correction when a mag sample is present; gyro-only without one | accept for V1; M3 adds the iNav mag correction |
 | Accel correction during vibration | correction skipped when `|accel|` is out of band | lower `accelLpf`; add a notch only if SIL demands it |
 | 500 Hz deadline missed | counter increments; attitude holds last value for one cycle | move barometer reads off the attitude path; check `esp_timer` jitter |
 | MSP timeout in Configurator | no reply, console still alive | check `console.c` routing; MSP is independent of the attitude task |

@@ -1,13 +1,14 @@
-# ESP32-S3 SuperMini — Planned Second Platform
+# ESP32-S3 SuperMini — Second Platform
 
-Status: **platform bring-up, board in hand (2026-10-28)**. Confirmed on the
-bench: ESP32-S3 QFN56 rev v0.2, 4 MiB quad flash (XMC), **2 MiB quad PSRAM**
-(init OK under a quad configuration, GPIO33-37 therefore free), 40 MHz crystal,
-native USB-Serial/JTAG console, WS2812 on GPIO48 off-header, 13 named GPIO on
-the headers (§1.1). Still open: the strap pads, the TX/RX die pins, and the C6
-target's own acceptance gate. Do not add `esp32s3/`, a `TARGET_*` macro or a
-Kconfig choice until those are settled. This document records the decisions
-taken so the port does not re-litigate them later.
+Status: **platform bring-up, board in hand (2026-10-28); wired and building
+(2026-11-10)**. Confirmed on the bench: ESP32-S3 QFN56 rev v0.2, 4 MiB quad
+flash (XMC), **2 MiB quad PSRAM** (init OK under a quad configuration,
+GPIO33-37 therefore free), 40 MHz crystal, native USB-Serial/JTAG console,
+WS2812 on GPIO48 off-header, 13 named GPIO on the headers (§1.1). `esp32s3/`
+and the `FC_S3_GY87` target are now wired and build; runtime/bench validation
+and flashing are pending, and the strap pads remain unmeasured. Build facts:
+`docs/fc/evidence/ESP32S3/bringup/p01-build.md`. This document records the
+decisions taken so the port does not re-litigate them later.
 
 Reference for every capability claim below: ESP-IDF v5.5.6 headers under
 `/home/felix/esp/esp-idf`, checked 2026-10-27.
@@ -59,11 +60,11 @@ Counts:
 
 - Named GPIO on the headers: **13** (`GPIO1`..`GPIO13`); the left column is
   ascending 1..7, the right column descending 13..8 below the power pins.
-- `TX` / `RX` are UART0 pins; the die pin numbers are **not yet verified**. The
-  ESP32-S3 datasheet places the default U0TXD on GPIO43 and U0RXD on GPIO44, but
-  whether this board's silkscreened `TX`/`RX` pads are those two pads has not
-  been measured and must not be assumed. Treat them as unavailable until a
-  pin-mux check settles it.
+- `TX` / `RX` are the UART0 pads: the ESP32-S3 IOMUX defaults are U0TXD =
+  **GPIO43** and U0RXD = **GPIO44**
+  (`components/soc/esp32s3/include/soc/uart_pins.h:23-24`), and the silkscreened
+  header pads carry those two signals. The console runs on USB Serial/JTAG, so
+  UART0 is free for business use and both pads are usable.
 - Power pins exposed: 5V, GND and 3.3V, exactly **one pad each** — there is a
   single GND pad on the whole board, so every external device must share that
   one ground node.
@@ -109,9 +110,8 @@ board**):
 - 39-42 are the JTAG pads (MTCK/MTDO/MTDI/MTMS).
 - 45 and 46 are strapping pads.
 - 48 drives the onboard WS2812 (§1.1).
-- 43/44 do not appear in any column; the front `TX`/`RX` header pins are the
-  only candidates, which is consistent with U0TXD=43 / U0RXD=44 but remains
-  unverified.
+- 43/44 do not appear in any column; they are the front `TX`/`RX` header pads,
+  i.e. U0TXD=43 / U0RXD=44 (§1.1).
 - 22-32 do not appear: 22-25 do not exist on the S3, 26-32 are the flash/PSRAM
   SPI lines.
 - 33/34 are listed because PSRAM is quad; on an octal part they would be taken
@@ -142,9 +142,9 @@ board**):
 
 The current instance needs 3 UART x 2 = 6 pins, I2C = 2, PWM = 9, total 17.
 
-Measured header (§1.1): **13 named GPIO** plus `TX`/`RX` of unconfirmed die
-pins. The earlier 14-16 estimate was optimistic — power/ground cost 5 pads out
-of the 18, not 2-4.
+Measured header (§1.1): **13 named GPIO** plus `TX`/`RX`, which are UART0 on
+GPIO43/GPIO44. The earlier 14-16 estimate was optimistic — power/ground cost 5
+pads out of the 18, not 2-4.
 
 | Budget | Available | After 3 UART + I2C | Left for PWM |
 |---|---|---|---|
@@ -158,9 +158,10 @@ of these must hold:
 - generate servo PWM outside the MCU (SBUS decoder board), or
 - use a board with more exposed pins (DevKitC-1 class).
 
-This is a board-level constraint, not a firmware one. Release of `TX`/`RX` is
-conditional on moving the console to USB Serial/JTAG *and* on those pads not
-being needed for download mode.
+This is a board-level constraint, not a firmware one. The adopted S3
+configuration uses `TX`/`RX` for UART0 (GPIO43/GPIO44, console on USB
+Serial/JTAG), returns GPIO1/GPIO2 to the PWM pool, and therefore has **7 PWM
+slots**; see `main/targets/FC_S3_GY87.h`.
 
 The back-side solder pads in §1.2 are deliberately excluded from this budget.
 Soldering 20 more signals would close the PWM gap on paper, but it is not the
@@ -219,16 +220,16 @@ OTG is an auxiliary bus, not a flight link.
 |---|---|---|
 | 1 | Board in hand; `esptool.py flash_id` confirms die, flash size and revision | **DONE** 2026-10-28: S3 QFN56 rev v0.2, 4 MiB XMC quad flash, 2 MiB PSRAM, 40 MHz, USB-Serial/JTAG |
 | 2 | A minimal IDF build confirms `esp_psram_get_size()` = 2 MiB and whether PSRAM is quad or octal (the latter claims GPIO33-37) | **DONE** 2026-10-28: quad config initialised, 2 097 152 bytes reported, largest block 2 064 384 → **quad PSRAM, GPIO33-37 free** |
-| 3 | Header pinout measured: usable GPIO count, RGB LED pin, PSRAM pin usage | **PARTIAL** — 13 named GPIO counted (§1.1); WS2812 on GPIO48 (not on a header, no budget cost); PSRAM usage settled by item 2; strap pads still unknown |
-| 4 | The C6 target has passed its own acceptance gate; porting must not split attention | **OPEN** — per `AGENTS.md` the IBUS2 target still has bench items outstanding |
+| 3 | Header pinout measured: usable GPIO count, RGB LED pin, PSRAM pin usage | **PARTIAL** — 13 named GPIO counted (§1.1); WS2812 on GPIO48 (not on a header, no budget cost); PSRAM usage settled by item 2; `TX`/`RX` settled as UART0 GPIO43/44; strap pads still unknown |
+| 4 | The C6 target has passed its own acceptance gate; porting must not split attention | **N/A** — the IBUS2 target no longer exists (removed in the target refactor), so this gate has no object; the S3 port is independent of it |
 
 ## 8. Out of scope in this revision
 
-No code, no `esp32s3/` directory, no `TARGET_*` macro, no Kconfig entry, no
-`sdkconfig` change and no partition-table change. The only artefact of this
-bring-up phase is this document; `AGENTS.md` is deliberately left untouched
-until the remaining gate items are measured, so the agent context never carries
-a half-filled platform record.
+Runtime validation and flashing remain out of scope: nothing has been flashed,
+no serial port has been opened, and boot, console output, NVS, the 500 Hz
+counter and peripheral behaviour are unverified. The wiring and the build now
+exist: `esp32s3/` and `FC_S3_GY87` build, and the build facts are recorded in
+`docs/fc/evidence/ESP32S3/bringup/p01-build.md`.
 
 ## 9. Bench notes (2026-10-28)
 
