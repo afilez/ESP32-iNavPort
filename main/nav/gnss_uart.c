@@ -12,7 +12,7 @@
 #include "config/param.h"
 #include "fc_log.h"
 #include "nav/nmea.h"
-#include "nav/ubx_cfg.h"
+#include "nav/ubx_parse.h"
 #include "platform.h"
 #include "uart/serial_port.h"
 #include "uart/uart_config.h"
@@ -286,7 +286,7 @@ void gnssDispatchBytes(gpsProvider_e provider, const uint8_t *buf, int len)
 
     switch (provider) {
     case GPS_PROVIDER_UBLOX:
-        (void)gnssUbxFeedBytes(buf, len);
+        (void)ubxParseFeed(buf, len);
         break;
     case GPS_PROVIDER_NMEA:
         (void)gnssFeedBytes(buf, len);

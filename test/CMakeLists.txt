@@ -1338,6 +1338,7 @@ add_executable(test_ubx_cfg
     ${CMAKE_SOURCE_DIR}/../main/nav/nmea.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_solution.c
     ${CMAKE_SOURCE_DIR}/../main/nav/ubx_cfg.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/ubx_parse.c
     ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
@@ -1592,6 +1593,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_solution.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
     ${CMAKE_SOURCE_DIR}/../main/nav/ubx_cfg.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/ubx_parse.c
     ${CMAKE_SOURCE_DIR}/../main/nav/alt_estimator.c
     ${CMAKE_SOURCE_DIR}/../main/nav/alt_hold.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_altitude.c

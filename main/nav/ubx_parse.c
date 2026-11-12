@@ -25,6 +25,7 @@
 #define UBX_NAV_VELNED 0x12U
 #define UBX_NAV_TIMEUTC 0x21U
 #define UBX_MON_VER    0x04U
+#define UBX_MON_GNSS   0x28U
 #define UBX_ID_ACK    0x01U
 #define UBX_ID_NAK    0x00U
 
@@ -66,6 +67,8 @@ static uint16_t s_hwVersion;
 static uint8_t s_capabilities;
 static uint8_t s_protocolMajor;
 static uint8_t s_protocolMinor;
+static uint8_t s_gnssSupportedMask;
+static uint8_t s_capMaxGnss;
 
 static void checksumAccumulate(uint8_t byte)
 {
@@ -87,6 +90,8 @@ void ubxParseReset(void)
     s_capabilities = 0U;
     s_protocolMajor = 0U;
     s_protocolMinor = 0U;
+    s_gnssSupportedMask = 0U;
+    s_capMaxGnss = 0U;
 }
 
 static uint16_t getU16(const uint8_t *p)
@@ -234,6 +239,25 @@ static void decodeMonVer(const uint8_t *p, uint16_t len)
             s_protocolMinor = minor;
         }
     }
+}
+
+static void decodeMonGnss(const uint8_t *p, uint16_t len)
+{
+    if (len < 5U || p[0] != 0U) {
+        return;
+    }
+    /* MON-GNSS supported bits: 0 GPS, 1 GLONASS, 2 BeiDou, 3 Galileo. */
+    s_gnssSupportedMask = 0U;
+    if ((p[1] & 0x02U) != 0U) {
+        s_gnssSupportedMask |= UBX_CAP_GLONASS;
+    }
+    if ((p[1] & 0x04U) != 0U) {
+        s_gnssSupportedMask |= UBX_CAP_BEIDOU;
+    }
+    if ((p[1] & 0x08U) != 0U) {
+        s_gnssSupportedMask |= UBX_CAP_GALILEO;
+    }
+    s_capMaxGnss = p[4];
 }
 
 static void decodePosllh(const uint8_t *p, uint16_t len)
@@ -420,6 +444,8 @@ static void frameComplete(void)
         decodeNav(s_id, s_payload, s_payloadLen);
     } else if (s_class == UBX_CLASS_MON && s_id == UBX_MON_VER) {
         decodeMonVer(s_payload, s_payloadLen);
+    } else if (s_class == UBX_CLASS_MON && s_id == UBX_MON_GNSS) {
+        decodeMonGnss(s_payload, s_payloadLen);
     }
 
     if (s_class == UBX_CLASS_ACK &&
@@ -514,12 +540,12 @@ static void feedByte(uint8_t byte)
     }
 }
 
-uint16_t ubxParseFeed(const uint8_t *data, uint16_t len)
+int ubxParseFeed(const uint8_t *data, int len)
 {
-    if (data == NULL) {
-        return 0U;
+    if (data == NULL || len <= 0) {
+        return 0;
     }
-    for (uint16_t i = 0U; i < len; i++) {
+    for (int i = 0; i < len; i++) {
         feedByte(data[i]);
     }
     return len;
@@ -579,4 +605,14 @@ uint8_t ubxParseProtocolMajor(void)
 uint8_t ubxParseProtocolMinor(void)
 {
     return s_protocolMinor;
+}
+
+uint8_t ubxParseGnssSupportedMask(void)
+{
+    return s_gnssSupportedMask;
+}
+
+uint8_t ubxParseCapMaxGnss(void)
+{
+    return s_capMaxGnss;
 }

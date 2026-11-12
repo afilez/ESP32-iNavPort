@@ -10,4 +10,4 @@ uint32_t mockGnssNmeaBytes(void);
 uint32_t mockGnssUbxBytes(void);
 
 int gnssFeedBytes(const uint8_t *data, int len);
-int gnssUbxFeedBytes(const uint8_t *data, int len);
+int ubxParseFeed(const uint8_t *data, int len);

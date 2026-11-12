@@ -45,7 +45,7 @@ int gnssFeedBytes(const uint8_t *data, int len)
     return len;
 }
 
-int gnssUbxFeedBytes(const uint8_t *data, int len)
+int ubxParseFeed(const uint8_t *data, int len)
 {
     if (data == NULL || len <= 0) {
         return 0;

@@ -167,7 +167,7 @@ void test_fragmented_feed_matches_whole_frame(void)
     }
     len = buildFrame(0x01U, 0x07U, payload, sizeof(payload), frame);
     for (uint16_t i = 0U; i < len; i++) {
-        TEST_ASSERT_EQUAL_UINT16(1U, ubxParseFeed(&frame[i], 1U));
+        TEST_ASSERT_EQUAL_INT(1, ubxParseFeed(&frame[i], 1));
     }
 
     TEST_ASSERT_EQUAL_UINT32(before.packetCount + 1U,

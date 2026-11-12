@@ -39,7 +39,7 @@ void ubxParseReset(void);
  * stream raises gnssStatsError().  A valid frame raises gnssStatsPacket();
  * an unknown class/id is not an error.
  */
-uint16_t ubxParseFeed(const uint8_t *data, uint16_t len);
+int ubxParseFeed(const uint8_t *data, int len);
 
 /*
  * Take the most recent UBX-ACK-ACK (class 0x05, id 0x01) or UBX-ACK-NAK
@@ -58,3 +58,5 @@ uint16_t ubxParseHwVersion(void);
 uint8_t ubxParseCapabilityMask(void);
 uint8_t ubxParseProtocolMajor(void);
 uint8_t ubxParseProtocolMinor(void);
+uint8_t ubxParseGnssSupportedMask(void);
+uint8_t ubxParseCapMaxGnss(void);

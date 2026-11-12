@@ -48,7 +48,7 @@ typedef enum {
 bool gnssParserSelect(gpsProvider_e provider);
 
 /*
- * Provider-gated byte dispatch: UBLOX -> gnssUbxFeedBytes(), NMEA ->
+ * Provider-gated byte dispatch: UBLOX -> ubxParseFeed(), NMEA ->
  * gnssFeedBytes(), MSP/FAKE -> dropped.  This is the only feed entry point the
  * main loop uses; gnssParserSelect() is no longer a feed gate.
  */
