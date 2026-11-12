@@ -42,7 +42,9 @@ void sensorBusProcess500Hz(void);
 void sensorBusProcess10Hz(void);
 bool sensorBusGetImu(imuSample_t *out);
 bool sensorBusGetBaro(baroSample_t *out);
-bool sensorBusGetMag(magSample_t *out);
+bool sensorBusGetMagRaw(magRawSample_t *out);
+bool sensorBusGetMagPhysical(magSample_t *out);
+bool sensorBusGetMagNormalized(magNormalizedSample_t *out);
 const sensorHealth_t *sensorBusHealth(void);
 ```
 
@@ -60,7 +62,9 @@ const sensorHealth_t *sensorBusHealth(void);
 | `imuSample_t.tempCentiC` | `int16_t` | -32768 | 32767 | 0.01 C | saturates in S1 |
 | `baroSample_t.pressurePa` | `int32_t` | -2147483648 | 2147483647 | 1 Pa | not reachable from the sensor range; the int32 compensation product cannot overflow |
 | `baroSample_t.temperatureCentiC` | `int16_t` | -32768 | 32767 | 0.01 C | saturates in S2 |
-| `magSample_t.mx..mz` | `int16_t` Q15 | -32768 | 32767 | 2^-15 of full scale | saturates in S3; the Q15 value range is [-1, 1) |
+| `magRawSample_t.mx..mz` | `int16_t` raw counts | -32768 | 32767 | 1 count | post axis map/sign, pre zero/gain/mount |
+| `magSample_t.mx..mz` | `int16_t` Q15 physical gauss | -32768 | 32767 | 1 / 32768 G | `q15FromRat(raw-zero, lsb)`, then mount; saturates at INT16 |
+| `magNormalizedSample_t.x/y/z` | `int32_t` normalized | -2147483648 | 2147483647 | 1 | `(raw-zero)*1024/gain` int64 truncation, int32 clamp after mount |
 | `timestampMs` (all samples) | `uint32_t` | 0 | 4294967295 | 1 ms | wraps; age is computed by subtraction, so a wrap is harmless |
 
 ## 4. Behaviour
@@ -108,7 +112,15 @@ abort the sensors that are already up.
 - Individual device failure marks it absent but does not stop the others.
 - IMU absent means attitude cannot run; the attitude service reports invalid.
 - Barometer absent means altitude hold degrades (N6).
-- Magnetometer absent means yaw is gyro-only.
+- Magnetometer absent means yaw is gyro-only. The raw accessor returns the
+  post-axis-map/sign counts, the physical accessor the Q15 gauss view and the
+  normalized accessor the int32 iNav view consumed by M3 as an iNav-style yaw
+  correction. `sensorBusGetMag()` was deleted so callers choose explicitly.
+- The mount (external continuous rotation, or `align_mag` steps plus board
+  rotation) is applied exactly once per physical/normalized view.
+- In HIL, `sensorBusGetMagNormalized()` returns the injected normalized
+  body-frame sample; raw and physical return false and no calibration/mount is
+  applied.
 - An unsupported hardware id is an explicit error: the class stays absent,
   `sensorBusProbeStatus()` reports `SENSOR_PROBE_WRONG_ID` and one
   `sensor: <name>=<id> unsupported` line is logged. A valid id selecting a part

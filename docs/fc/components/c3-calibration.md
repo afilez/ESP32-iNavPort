@@ -1,6 +1,6 @@
 # C3 — Calibration
 
-Status: draft
+Status: implemented, host-tested; physical six-face run pending
 Layer: L3
 Milestone: V3
 Depends on: S4, C1
@@ -14,8 +14,8 @@ accelerometer on six faces.
 
 - L1: stationary gyro bias at boot.
 - L2: runtime bias tracking while disarmed.
-- L3: six-face accelerometer offset and scale.
-- State machine: start, progress, abort, timeout, result.
+- L3: six-face accelerometer offset and scale (iNav 500 ms per-face windows).
+- State machine: start, per-face progress, abort, result.
 - Persist results through C1/C2.
 
 ## 3. Interface
@@ -31,8 +31,8 @@ typedef struct {
     q15_t gyroBias[3];
     q15_t accelOffset[3];
     q15_t accelScale[3];
-    q15_t magOffset[3];
-    q15_t magMatrix[9];
+    int16_t magZero[3];   /* raw counts, C4-owned */
+    int16_t magGain[3];   /* raw counts, 1024 unity */
     uint8_t validMask;
 } calibResult_t;
 
@@ -41,10 +41,15 @@ typedef struct {
     q15_t scale[3];
 } calibAccelCalibration_t;
 
+typedef struct {
+    int16_t zero[3];
+    int16_t gain[3];
+} calibMagCalibration_t;
+
 bool calibInit(void);
 bool calibStart(calibState_t kind);
 void calibAbort(void);
-void calibProcess(const imuSample_t *imu, const magSample_t *mag);
+void calibProcess(const imuSample_t *imu, const magRawSample_t *mag);
 calibState_t calibGetState(void);
 uint8_t calibGetProgress(void);
 const calibResult_t *calibGetResult(void);
@@ -55,34 +60,51 @@ void attitudeApplyCalibration(const calibResult_t *r);
 
 `GYRO_FS_DPS = 2000` and `ACCEL_FS_G = 16` are the configured full scales
 (`S1`); `q15_t` is `int16` in [-1, 1), 1 LSB = 2^-15 of full scale.
-Magnetometer values use the configured QMC5883L range of +-2 gauss (`S3`).
+Magnetometer calibration is C4-owned and uses raw chip counts, not q15 gauss:
+`magZero[3]` is `int16` raw counts and `magGain[3]` is raw counts with 1024
+unity (range 1..32767).
 
 | Parameter | Type | Min | Max | Resolution | Overflow behaviour |
 |---|---|---|---|---|---|
 | `gyroBias[3]` | `q15_t`, dps | -5.0 | +5.0 | 2000 / 32768 = 0.061 dps | clamped to +-5 dps before the store, far below the Q15 type bound of +-2000 dps |
 | `accelOffset[3]` | `q15_t`, g | -1.0000 | +1.0000 | 16 / 32768 = 4.88e-4 g | each face mean is within +-1 g, so the pair mean bounds the offset; the type bound is +-16 g |
 | `accelScale[3]` | `q15_t`, ratio | -1.0 | +0.99997 | 2^-15 = 3.05e-5 | saturates at 32767, so unity scale stores as 0.99997 |
-| `magOffset[3]` | `q15_t`, gauss | -2.00000 | +1.99994 | 2 / 32768 = 6.1e-5 Ga | clips at the +-2 gauss configured range; C4 owns the value |
-| `magMatrix[9]` | `q15_t`, ratio | -1.0 | +0.99997 | 2^-15 = 3.05e-5 | saturates at the Q15 limits |
-| Start acceptance, gyro per axis | `q15_t`, dps | 0 | 2 | 0.061 dps | at or above 2 dps `calibStart` refuses; the bound is a fixed threshold |
-| Start motion band, accel magnitude | `q15_t`, g | 0.9 | 1.1 | 4.88e-4 g | fixed acceptance band; outside it `calibStart` refuses |
-| Samples per face | `uint16_t`, samples | 200 | 200 | 1 sample | the counter stops at 200; extra samples are not accumulated |
-| Six-face residual per axis | `q15_t`, g | TBD | TBD | 4.88e-4 g | diagnostic only; gates acceptance, never saturates |
-| Calibration window | `uint32_t`, ms | 60000 | 60000 | 1 ms | fixed 60 s; elapsed time is a `uint32` ms difference and cannot overflow inside one run |
+| `magZero[3]` | `int16_t`, raw counts | -32768 | 32767 | 1 count | C4 owns the value; saturated from the raw solve |
+| `magGain[3]` | `int16_t`, raw counts | 1 | 32767 | 1 | C4 owns the value; 1024 unity; `gain <= 0` rejected |
+| Gyro start, per-axis rate | `q15_t`, dps | 0 | 2 | 0.061 dps | gyro-only gate; at or above 2 dps `calibStart(CALIB_GYRO)` refuses |
+| Gyro start, accel magnitude | `q15_t`, g | 0.9 | 1.1 | 4.88e-4 g | gyro-only stationary band; outside it the gyro start refuses |
+| Gyro samples | `uint16_t`, samples | 200 | 200 | 1 sample | `CALIB_GYRO_SAMPLES`; extra samples are not accumulated |
+| Gyro timeout | `uint32_t`, ms | 60000 | 60000 | 1 ms | `CALIB_TIMEOUT_MS` aborts gyro only; elapsed time is a `uint32_t` ms difference |
+| Accelerometer face window | `uint32_t`, ms | 500 | 500 | 1 ms | fixed iNav `CALIBRATING_ACC_TIME_MS` (`sensors/sensors.h:45`); one window per face |
+| Accelerometer face acceptance | `float`, g | 0 | 102.4 | 4.88e-4 g | standard deviation above 5% of 1 g fails the face; `allowFailure=true` |
+| Accelerometer start motion gate | — | — | — | — | none; face detection is the only start condition |
 
 ## 4. Behaviour
 
-- `calibStart` refuses while the board moves: each gyro axis < 2 dps and
-  `|accel|` within 0.9..1.1 g.
-- Six faces: +Z up, +Z down, +Y up, +Y down, +X up, +X down; 200 samples per
-  face at 10 Hz.
-- Offset and scale are solved per axis from the two opposing means.
-- Results are written to the parameter group only on `CALIB_DONE`.
+- `calibStart(CALIB_GYRO)` refuses while the board moves: each gyro axis < 2 dps
+  and `|accel|` within 0.9..1.1 g. The accelerometer run has **no motion gate**;
+  face detection is the only start condition.
+- The accelerometer flow follows iNav `accStartCalibration()`
+  (`src/main/sensors/acceleration.c:358-512`). Face detection is
+  `getPrimaryAxisIndex()` with the `/1.5` tolerance; the faces are +Z, -Z, +X,
+  -X, +Y, -Y.
+- Each face is a 500 ms `zeroCalibrationStartV()` window with a 5% of 1 g
+  standard-deviation limit and `allowFailure=true`
+  (`src/main/sensors/sensors.h:45`, `acceleration.c:392`).
+- A +Z start is a **top-up**: it clears every collected face and the calibrated
+  state and restarts the 500 ms window. A repeated start while the run is
+  active is accepted.
+- Offset and scale are solved with iNav's Gauss LR
+  (`src/main/common/calibration.c:25-110`, `src/main/common/maths.c:392-535`)
+  from the six face means; the q15 gain saturates at unity.
+- Results are committed to the result and C1 only after every axis validates,
+  then persisted through the existing C1/C2 save path.
 - The stored trim is the calibration state.  A neutral group (all offsets 0,
   all scales at `CALIB_ACCEL_SCALE_UNITY`) is reported as *not calibrated*,
   the same rule as iNav `accSetCalibrationValues()` (`acceleration.c:652-661`);
   no separate persisted flag exists.
-- A 60 s timeout aborts and keeps the previous valid result.
+- The iNav completion beep is omitted because this project has no beeper
+  subsystem (the same omission as battery beeps).
 - `calibProcess` runs in housekeeping, never in the 500 Hz callback.
 - `calibSetAccelCalibration()` validates both arrays against the C1 ranges
   (offset +-2048, scale 1..32767) before changing anything. On success it sets
@@ -110,6 +132,12 @@ rejects a zero outside +-2048 or a gain outside 1..4096 before touching the
 result; iNav's optional mag/opflow tail is consumed and ignored. Persistence is
 the C1/C2 path: the write changes RAM only and `MSP_EEPROM_WRITE` saves it.
 
+`MSP_ACC_CALIBRATION` (0x00CD) refuses while armed and does not gate on payload
+length, matching iNav. `MSP_STATUS_EX` (0x0096) byte 15 carries the same face
+mask as `MSP_CALIBRATION_DATA` byte 0. `MSP_SET_CALIBRATION_DATA` (0x000F) is
+unchanged; its documented edge differences (stricter range checks, no
+mag/opflow tail storage) remain.
+
 ## 5. Error handling
 
 - Motion detected: start refused, CLI prints the reason.
@@ -120,15 +148,21 @@ the C1/C2 path: the write changes RAM only and `MSP_EEPROM_WRITE` saves it.
 
 | Item | Value |
 |---|---|
-| RAM | 200 samples x 3 axes x 2 B < 2 KB |
+| RAM | gyro: 200 samples x 3 axes x 2 B < 2 KB; accelerometer: per-face mean/stddev accumulator and the Gauss LR state only, no sample buffer |
 | Flash | < 6 KB |
-| CPU | < 5% at 10 Hz |
+| CPU | housekeeping only; no new periodic task |
 
 ## 7. Tests
 
-- `test_calib`: synthetic six-face data with known bias and scale.
-- Refusal when moving; timeout; abort.
-- Persistence: result survives a simulated power cycle.
+- `test_calibration` (29/29): synthetic six-face data with known bias and
+  scale; `getPrimaryAxisIndex()` face detection and the +Z top-up reset; no
+  accelerometer motion gate; 500 ms / 5% of 1 g per-face windows; the Gauss LR
+  solve; the per-face iNav bitMap `{0,1,3,5,2,4}`; the neutral rule; the MSP
+  mapping and persistence.
+- `test_msp_fc` (272/272): `MSP_ACC_CALIBRATION` armed guard and
+  payload-length tolerance; `MSP_STATUS_EX` byte 15; `MSP_CALIBRATION_DATA`
+  mapping.
+- Full host suite: `ctest` 89/89.
 - Neutral state: factory defaults report axis flags `0` and no
   `CALIB_VALID_ACCEL`; a neutral `MSP_SET_CALIBRATION_DATA` write clears the
   state while still storing the neutral values.
@@ -140,24 +174,28 @@ the C1/C2 path: the write changes RAM only and `MSP_EEPROM_WRITE` saves it.
   survives `storageSaveForce()` + `storageLoad()` + `calibInit()`.
 - Failure: `calibStart(CALIB_GYRO)` with one axis at 2.5 dps returns `false`,
   the state stays `CALIB_IDLE` and the previous result is unchanged.
-- Failure: fewer than 200 samples on one face aborts with `CALIB_ERROR` and
-  `calibGetResult()` still returns the previous valid result.
-- Failure: the 60 s window expires mid-sequence; abort with `CALIB_ERROR` and
-  the previous `validMask` retained.
+- Failure: the 60 s gyro window expires; abort with `CALIB_ERROR` and the
+  previous `validMask` retained.
 - Failure: a stored result with `gyroBias` outside +-5 dps is rejected on load
   and the warning counter increments.
+- Physical six-face run: **pending**; no hardware was used for this record.
 
 ## 8. Acceptance evidence
 
-Test output, bench residuals, and a power-cycle capture.
+Host evidence (2026-11-10): `test_calibration` 29/29, `test_msp_fc` 272/272,
+full `ctest` 89/89; `FC_C6_GY87` build 599072 B (`0x92420`) and `FC_S3_GY87`
+build 576464 B (`0x8cbd0`), both exit 0. See
+`docs/fc/evidence/integration/calibration-airspeed-parity-2026-11-10.md`.
 Board `MSP_CALIBRATION_DATA` capture (2026-11-09): neutral defaults -> flags
 `00`; non-neutral write (offset X 100) -> `3f`, `64 00`; neutral write -> `00`.
-A physical six-face run is still pending.
+A physical six-face run, the Configurator GUI flow and all runtime behaviour
+are still pending; nothing was flashed.
 
 ## 9. Open questions
 
 | # | Question | Default |
 |---|---|---|
-| 1 | Sample count per face | 200 |
-| 2 | Stationary thresholds | 2 dps, 0.9-1.1 g |
-| 3 | Acceptance bound for the six-face residual per axis (g), currently `TBD` | TBD |
+| 1 | Accelerometer face window | 500 ms (iNav `CALIBRATING_ACC_TIME_MS`) |
+| 2 | Gyro stationary thresholds | 2 dps, 0.9-1.1 g |
+| 3 | Accelerometer face acceptance | 5% of 1 g standard deviation (iNav), no separate residual bound |
+| 4 | Accelerometer start motion gate | none (iNav `accStartCalibration()`) |

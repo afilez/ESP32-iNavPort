@@ -239,30 +239,45 @@ mode colour, special colour and beeper survive save/load),
 `test_storage.test_truncated_led_block_rejected` and the existing v10/v9
 legacy-load tests.
 
-## 12. Version 21, 22, 23, 24 and 25 containers
+## 12. Version 21 through 31 containers
 
-`STORAGE_VERSION` is 25. Version 25 adds `pidProfile_t.pidControllerType`
-inside the existing 56-byte PID profile record; the byte was struct padding in
-version 24, so the block width and every other wire size are unchanged. A
-version 24 or older blob loads through the same layout and only that field
-takes its `AUTO` default. Version 24 appends the waypoint mission block
-(PG_WAYPOINT_MISSION_STORAGE 1007 persisted under wire id 58, 300 bytes: 15
-records of `lat i32, lon i32, alt i32, p1 i16, p2 i16, p3 i16, action u8,
-flag u8`) and grows the block region to seventeen records; the container and
-the legacy segment shape are unchanged. Version 23 appended the rc controls
-block (PG 25, 10 bytes) for sixteen records. Version 22 added no block: its
-container, legacy segment and fifteen PG blocks were byte-identical to version
-21. Save always writes version 25.
+`STORAGE_VERSION` is 31. Version 31 replaces the invented q15 MAG rows with the
+iNav raw `magzero_x/y/z` and `maggain_x/y/z` rows appended at the parameter
+payload tail (outside `PARAM_DEFAULTS_NO_MIXER`, after `mag_declination`). The
+six old MAG rows sat immediately before `serial_port_0_function`, so a
+v29/v30 payload uses a 6-row removed run; v25–v28 use the combined 8-row run
+(six old MAG rows plus `mag_axis_perm`/`mag_axis_sign`), plus the existing IMU
+and PID runs. Removed MAG values are dropped, never reinterpreted as raw:
+after any v19–v30 load `magzero_* = 0` and `maggain_* = 1024`. Only
+`mag_declination`, `align_board_*`, `align_mag*` and non-MAG parameters
+survive.
 
-The loader accepts 25, 24, 23, 22, 21, 20 and 19: version 24 and older through the
-unchanged layout with the missing mission block reset to the empty mission (all
-zero bytes), version 22 with the missing rc controls block reset to its
-parameter-derived defaults, version 21 likewise with no rc controls block,
-version 20 with the OSD layouts block also reset to factory, and version 19
-with the 60-byte PG 12 record. Any other version is still discarded wholesale
-(defaults, one error and one block-reset count). `STORAGE_VERSION_V23`,
-`STORAGE_VERSION_V22` and `STORAGE_VERSION_V21` name the accepted
-predecessors; `STORAGE_VERSION_V24` names version 24.
+Version 30 appended `mag_declination` at the parameter payload tail; a v29
+payload keeps every existing index and the new setting takes its default 0.
+Version 29 removed the two invented `mag_axis_perm`/`mag_axis_sign` rows; v28
+blobs drop that pair, v27/v26 blobs drop the mag and IMU mount rows, and
+v25-or-older blobs keep the existing PID/IMU mapping plus the mag-run offset.
+Version 28 removed the two invented `imu_axis_*` rows. Version 26 removed the
+twelve invented `pid_*` rows. Version 25 adds
+`pidProfile_t.pidControllerType` inside the existing 56-byte PID profile
+record; the byte was struct padding in version 24, so the block width and every
+other wire size are unchanged. A version 24 or older blob loads through the
+same layout and only that field takes its `AUTO` default. Version 24 appended
+the waypoint mission block (PG_WAYPOINT_MISSION_STORAGE 1007 persisted under
+wire id 58, 300 bytes: 15 records of `lat i32, lon i32, alt i32, p1 i16,
+p2 i16, p3 i16, action u8, flag u8`) and grows the block region to seventeen
+records. Version 23 appended the rc controls block (PG 25, 10 bytes) for
+sixteen records. Version 22 added no block. Save always writes version 31.
+
+The loader accepts 31 through 19: version 31 applies the raw MAG tail rows,
+v29/v30 apply the 6-row run, v28–v25 apply the 8-row run plus the IMU/PID runs,
+version 24 and older through the unchanged layout with the missing mission
+block reset to the empty mission, version 22 with the missing rc controls block
+reset to its parameter-derived defaults, version 21 likewise, version 20 with
+the OSD layouts block reset to factory, and version 19 with the 60-byte PG 12
+record. Any other version is still discarded wholesale (defaults, one error and
+one block-reset count). `STORAGE_VERSION_V30`..`STORAGE_VERSION_V19` name the
+accepted predecessors.
 
 Tests: `test_storage.test_v21_blob_loads_unchanged` (a v21 header keeps every
 parameter, legacy logic record, PG block and OSD layout unchanged with no block

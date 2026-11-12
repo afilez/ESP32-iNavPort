@@ -220,6 +220,18 @@ PID_PARAM_MAP = {
 PID_PARAM_REVERSE = {local: inav for inav, local in PID_PARAM_MAP.items()}
 PID_Q16_SCALE = 100  # local gain = iNav integer / 100
 
+# iNav magnetometer calibration is raw sensor counts: magzero_* is the raw
+# hard-iron zero and maggain_* is the raw per-axis gain with 1024 unity
+# (iNav compass.c:455-475).  Both are imported verbatim; no Q15 conversion is
+# applied at the CLI boundary.  The local maggain lower bound is 1 rather than
+# iNav's INT16_MIN so a zero gain cannot divide by zero.
+MAGZERO_NAMES = ("magzero_x", "magzero_y", "magzero_z")
+MAGZERO_MIN = -32768
+MAGZERO_MAX = 32767
+MAGGAIN_NAMES = ("maggain_x", "maggain_y", "maggain_z")
+MAGGAIN_MIN = 1
+MAGGAIN_MAX = 32767
+
 # iNav setting name -> local parameter with the local parameter range from
 # main/config/param_defaults.c.  Names are identical unless documented.
 P1_NUMERIC_PARAMS = {
@@ -261,8 +273,6 @@ CALIBRATION_PREFIXES = (
     "acczero_",
     "accgain_",
     "gyrozero_",
-    "magzero_",
-    "maggain_",
     "acc_1g",
 )
 SENSOR_HARDWARE_PARAMS = {
@@ -782,6 +792,12 @@ class InavImporter:
             self.cfg.features["LED_STRIP"] = bool(value)
             self._apply("feature", line_no, line, f"feature_led_strip={value}")
             return
+        if name in MAGZERO_NAMES:
+            self._parse_magzero(name, raw_value, line_no, line)
+            return
+        if name in MAGGAIN_NAMES:
+            self._parse_maggain(name, raw_value, line_no, line)
+            return
         if name in SENSOR_HARDWARE_PARAMS:
             self._skip(
                 "calibration",
@@ -944,6 +960,46 @@ class InavImporter:
         self._seen_params[key] = line_no
         self.cfg.params[name] = value
         self._apply(category, line_no, line, f"{name}={value}")
+
+    def _parse_magzero(
+        self, name: str, raw_value: str, line_no: int, line: str
+    ) -> None:
+        value = self._int(raw_value)
+        if value is None or value < MAGZERO_MIN or value > MAGZERO_MAX:
+            self._reject(
+                "core",
+                line_no,
+                line,
+                f"{name} must be an int16 raw count",
+            )
+            return
+        key = (name, self._current_profile(line_no))
+        if key in self._seen_params:
+            self._reject("core", line_no, line, f"duplicate setting {name}")
+            return
+        self._seen_params[key] = line_no
+        self.cfg.params[name] = value
+        self._apply("calibration", line_no, line, f"{name}={value}")
+
+    def _parse_maggain(
+        self, name: str, raw_value: str, line_no: int, line: str
+    ) -> None:
+        value = self._int(raw_value)
+        if value is None or value < MAGGAIN_MIN or value > MAGGAIN_MAX:
+            self._reject(
+                "core",
+                line_no,
+                line,
+                f"{name} must be an int16 iNav gain (1024 = unity)",
+            )
+            return
+        key = (name, self._current_profile(line_no))
+        if key in self._seen_params:
+            self._reject("core", line_no, line, f"duplicate setting {name}")
+            return
+        self._seen_params[key] = line_no
+        self.cfg.params[name] = value
+        self._apply("calibration", line_no, line, f"{name}={value}")
 
     def _parse_failsafe_procedure(
         self, raw_value: str, line_no: int, line: str

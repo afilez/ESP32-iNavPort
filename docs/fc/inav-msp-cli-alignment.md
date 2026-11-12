@@ -186,11 +186,12 @@ iNav 独有    : 593
 |---|---|---|---|
 | `accel_ofs_x/y/z` | `acczero_x/y/z` | 异名 | settings.yaml 存在 |
 | `accel_scale_x/y/z` | `accgain_x/y/z` | 异名 | settings.yaml 存在 |
-| `mag_ofs_x/y/z` | `magzero_x/y/z` | 异名 | settings.yaml 存在 |
-| `mag_scale_x/y/z` | `maggain_x/y/z` | 异名 | settings.yaml 存在 |
+| `magzero_x/y/z` | `magzero_x/y/z` | 同名 | raw counts；I16；默认 0，范围 -32768..32767 |
+| `maggain_x/y/z` | `maggain_x/y/z` | 同名 | raw counts；I16；默认 1024，范围 1..32767（本地偏差，防止除零） |
+| `mag_declination` | `mag_declination` | 同名 | cdeg；默认 0，范围 -18000..18000，Mahony 已使用 |
 | `att_kp` / `att_ki` | `ahrs_dcm_kp` / `ahrs_dcm_ki` | 名字对应、语义不同 | iNav 为 DCM 姿态解算增益，本固件为自稳增益 |
-| `imu_axis_perm` / `imu_axis_sign` | `align_board_roll/pitch/yaw` | 实现差异 | iNav 用角度，本固件用 perm/sign 表 |
-| `mag_axis_perm` / `mag_axis_sign` | `align_mag_roll/pitch/yaw` | 实现差异 | 同上 |
+| `align_board_roll/pitch/yaw` | `align_board_roll/pitch/yaw` | 同名 | 机架/板级旋转；自定义 `imu_axis_*` 已移除 |
+| ~~`mag_axis_perm` / `mag_axis_sign`~~ | `align_mag` / `align_mag_roll/pitch/yaw` | 已移除 | 自定义 perm/sign 表已删除；运行时只保留 iNav 安装与板级旋转语义 |
 | `pid_{roll,pitch,yaw}_{p,i,d,ff}`（12 条） | `mc_*` 与 `fw_*` 各 41 个字段 | 实现差异 | iNav 按机型拆分，本固件不区分 |
 | `mix_0..8_condition`（9 条） | `smix` 第 6 字段 | 协议替代 | `cli.c:4876` |
 | `feature_beeper/led_strip/status_led` | `feature` 命令 | 协议替代 | `CLI_COMMAND_DEF("feature"...)` |
@@ -206,7 +207,10 @@ iNav 独有    : 593
 | `angle_kp` | `mc_p_level` / `fw_p_level` | 本固件特有 | 角度环 P 增益，iNav 按平台拆分 |
 | `feature_mask` | `PG_FEATURE_CONFIG.enabledFeatures` | 协议替代 | iNav 存 PG 位掩码，本固件用参数承载同一掩码 |
 
-**未判定条数：0。** 163 条全部归入 §3.1 的类别。
+**未判定条数：0。** 163 条全部归入 §3.1 的类别。`att_kp`、`att_ki`、
+`att_accel_lpf`、`gyro_bias_*`、`accel_ofs_*`、`accel_scale_*`、`angle_kp`、
+`fw_turn_assist_*_gain` 等本固件特有 Q15/Q16 参数只在 CLI 以十进制暴露；
+MSP2 setting info/read/write 对这些内部参数返回普通错误，不发布原始 Q 值。
 
 ### 3.3 iNav 独有 590 条的判定
 

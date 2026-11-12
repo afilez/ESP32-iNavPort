@@ -4,6 +4,9 @@ Status: implemented; HIL verified
 Layer: L1
 Milestone: V2
 Depends on: B2
+Current table version: **14** (2026-11-11, `imu_axis_*` removal). The
+`paramVersion()` / storage-version numbers in the historical sections below
+describe earlier layouts; the current storage version is **31**.
 
 ## 1. Purpose
 
@@ -24,7 +27,8 @@ other components read and write values by name.
 
 ```c
 typedef enum {
-    PARAM_U8, PARAM_U16, PARAM_U32, PARAM_I32, PARAM_Q16, PARAM_BOOL
+    PARAM_U8, PARAM_U16, PARAM_U32, PARAM_I32, PARAM_Q16, PARAM_BOOL,
+    PARAM_Q15, PARAM_I16
 } paramType_t;
 
 /*
@@ -69,10 +73,26 @@ const char *paramEnumValueName(const paramEnum_t *enums, int32_t value);
 | `PARAM_U32` value | `uint32_t` | 0 | 4294967295 | 1 | clamped to the declared `min..max`; a `paramSet` input is `int32_t` and so cannot exceed 2147483647 |
 | `PARAM_I32` value | `int32_t` | -2147483648 | 2147483647 | 1 | clamped to the declared `min..max` |
 | `PARAM_Q16` value | `int32_t` Q16.16 | -32768 | 32767.99998 (32768 exclusive) | 1.5e-5 | clamped to the declared `min..max`; display converts by dividing by 65536 |
+| `PARAM_Q15` value | `int16_t` | -32768 | 32767 | 1 | clamped to the declared `min..max`, itself inside INT16 |
+| `PARAM_I16` value | `int16_t` | -32768 | 32767 | 1 | internal signed 16-bit type; stored in the existing 4-byte slot, 2 bytes in a PG record, MSP2 type 3 with a 2-byte payload |
 | `PARAM_BOOL` value | `bool` | 0 | 1 | 1 | clamped to 0..1 |
 | `paramGet` out / `paramSet` applied | `int32_t` | -2147483648 | 2147483647 | the parameter's own resolution | `paramSet` clamps into `min..max` and stores the applied value; `paramGet` never yields a value outside `min..max` |
 | `paramEnum_t.count` | `uint16_t` | 0 | 65535 | 1 | a lookup parameter's valid values are `0..count-1`; 0 means "no lookup table" and is treated as absent metadata |
 | `paramDef_t.enumTable` | `const paramEnum_t *` | NULL | - | - | NULL means a numeric (`MODE_DIRECT`) value; `paramEnumValueName` returns NULL for a NULL/empty table or an out-of-range value |
+
+`PARAM_I16` is an internal type, not a new user configuration mechanism. The
+raw magnetometer calibration rows use it:
+
+| Name | Type | Default | Min | Max | Unit |
+|---|---|---|---|---|---|
+| `magzero_x/y/z` | `PARAM_I16` | 0 | -32768 | 32767 | `-` |
+| `maggain_x/y/z` | `PARAM_I16` | 1024 | 1 | 32767 | `-` |
+
+`magzero_*` is the raw hard-iron zero in chip counts; `maggain_*` is the raw
+per-axis gain with 1024 unity. Both are appended at the table tail, outside
+`PARAM_DEFAULTS_NO_MIXER`, and follow iNav's `compass.c:455-475`. The `1` lower
+bound is a deliberate local deviation from iNav's `INT16_MIN..INT16_MAX`: a
+zero gain would divide by zero.
 
 ## 4. Behaviour
 
@@ -391,12 +411,11 @@ here: iNav's `PG_ACCELEROMETER_CONFIG` 35 and `PG_COMPASS_CONFIG` 40 already own
 `accel_*` and `mag_*` parameters earlier in the table, so registering
 `acc_hardware`/`mag_hardware` under those ids would give each group a second,
 non-adjacent run and `pgRegistryParamRange()` would refuse to advertise it.
-Group 40's prefix was narrowed from `mag_` to the exact names it owns
-(`mag_ofs_x`..`mag_axis_sign`), because a `mag_` prefix would otherwise claim
-`mag_hardware` by prefix match and win the first-match lookup. All seven names
-resolve to 2003, the group spans seven adjacent setting indexes, and
-`MSP2_COMMON_PG_LIST` reports one more six-byte triple. `test_msp_fc` pins both
-the single-group resolution and the contiguous range.
+Group 40's prefix is the contiguous tail run `magzero_,maggain_`; it no longer
+claims `mag_hardware`, which resolves to 2003 by exact name. The six raw MAG
+rows resolve to 40, the group spans six adjacent setting indexes (12 bytes of
+I16 records), and `MSP2_COMMON_PG_LIST` reports the span. `test_msp_fc` and
+`test_pg` pin both the single-group resolution and the contiguous range.
 
 ### 13.3 Enum lookup metadata (r59)
 

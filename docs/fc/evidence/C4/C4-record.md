@@ -1,5 +1,16 @@
 # C4 / magnetometer calibration and mounting
 
+> **Superseded (v31 raw magzero/maggain).** The q15/scale observations in this
+> record belong to the pre-v31 pipeline and are invalid for v31. v31 stores raw
+> `magzero_*`/`maggain_*` I16 counts (1024 unity); see
+> `docs/fc/evidence/C4/mag-bench-2026-11-11.md` for the invalidated 2026-11-11
+> session and the required re-capture. The history below is kept unchanged.
+
+> Historical record. The project `magMount*` API and `mag_axis_*` rows were
+> removed by OPEN-039 (storage v29). Runtime mounting now uses only iNav
+> `align_mag` / `align_mag_roll/pitch/yaw` and board alignment in
+> `sensor_bus.c`.
+
 Input revision: `docs/fc/components/c4-mag-calibration.md` (draft),
 `docs/fc/02-coordinate-and-units.md` (body frame and Q15 rules), frozen
 `main/sensors/mag.h`, `main/sensors/qmc5883l.c`, `main/sensors/hmc5883l.c`,

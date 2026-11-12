@@ -43,7 +43,7 @@ iNav parity.
 | `feature` | map supported bits | Unsupported feature bits are reported and dropped, not faked |
 | `led` / `osd_layout` | P2 | Store only if the hardware exists; otherwise report as unsupported |
 | `timer` / `resource` / `dma` | ignore with report | STM32-specific; no ESP32 equivalent is invented |
-| sensor hardware/calibration `set` | reject | Hardware differs by board |
+| sensor hardware / accel-gyro calibration `set` | reject | Hardware differs by board; MAG raw `magzero`/`maggain` is imported separately |
 | unknown command/setting | warn and skip | If it is a core item, reject the whole core transaction |
 
 ## 3.1 iNav runtime serial model (reference)
@@ -190,7 +190,8 @@ serial bits against `main/config/port_config.h` and the baud table against
 | `resource`, `timer`, `dma`, `timer_output_mode` | nothing | P3 platform lines; every line is reported |
 | `led`, `color` | `led`, `color` | Implemented; the config chunk order follows `ledstrip.c` |
 | `mode_color` | nothing | No local CLI surface — still `cmdStub` (`console.c:214`); the effect engine's default colour table is not the `mode_color` surface |
-| `calib`, `set acczero_*/accgain_*/gyrozero_*/magzero_*/maggain_*`, sensor `*_hardware`, `i2c_speed` | nothing | Calibration/hardware migration is out of scope; reported |
+| `set magzero_x/y/z` / `maggain_x/y/z` | same | Imported verbatim as I16 raw counts; `magzero` -32768..32767, `maggain` 1..32767 (1024 unity) |
+| `calib`, `set acczero_*/accgain_*/gyrozero_*`, sensor `*_hardware`, `i2c_speed` | nothing | Accel/gyro/hardware migration is out of scope; reported |
 | other known iNav commands (`gvar`, `adjrange`, `rxrange`, `osd_*`, `wp`, `beeper`, `blackbox`, `flash_*`, ...) | nothing | Reported with a reason |
 | unknown command | nothing | Reported; no default is applied |
 | unknown member of a core setting family | nothing | Rejects the whole core transaction (no guessed local name) |
@@ -266,7 +267,9 @@ two forms:
 ## 7. Non-goals
 
 - Full iNav feature parity, binary blob import, or runtime protocol switching.
-- Sensor calibration/hardware migration.
+- Accel/gyro calibration and sensor-hardware migration (MAG raw
+  `magzero`/`maggain` is imported; CLI prints it as an I16 integer and `save`
+  persists it).
 - OSD hardware emulation or LED modes without the hardware.
 - STM32 timer/DMA/resource parity on ESP32.
 

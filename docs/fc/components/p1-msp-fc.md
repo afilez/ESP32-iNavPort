@@ -26,7 +26,7 @@ Line numbers refer to the iNav 6.0 tree named in the root `AGENTS.md`
 | `MSP_SET_MODE_RANGE` | 35 | `src/main/fc/fc_msp.c:1829-1852` | 4-byte request (permanent id, aux, start, end); iNav uses 5 bytes with a leading slot index |
 | `MSP_MIXER` | 42 | `src/main/fc/fc_msp.c:1005-1007` | Sends 24 (custom airplane) instead of iNav's fallback 3 (quad X) |
 | `MSP_STATUS` | 101 | `src/main/fc/fc_msp.c:429-449`, `src/main/fc/fc_msp_box.c:448-467` | Same 11-byte layout; `i2cErrorCount` is always 0 and `sensorStatus` sets only bit 0 (accelerometer present) |
-| `MSP_RAW_IMU` | 102 | `src/main/fc/fc_msp.c:473-488` | Same order and wire scale; accel is converted from the +-16 g raw counts to 1 g = 512 and gyro from +-2000 dps raw counts to deg/s; the magnetometer is always zero |
+| `MSP_RAW_IMU` | 102 | `src/main/fc/fc_msp.c:473-488` | Same order and wire scale; accel is converted from the +-16 g raw counts to 1 g = 512 and gyro from +-2000 dps raw counts to deg/s; the magnetometer is the physical Q15 gauss view converted with `round(q15*1090/32768)` (intentional deviation from iNav's normalized magADC) |
 | `MSP_SERVO` | 103 | `src/main/fc/fc_msp.c:491-493` | Length follows the live output count (`TARGET_PWM_CHANNELS`, max 12); iNav sends a fixed `MAX_SUPPORTED_SERVOS` array |
 | `MSP_MOTOR` | 104 | `src/main/fc/fc_msp.c:600-604` | Same 8 x `uint16`; a fixed-wing mixer has no motors, so every slot is zero |
 | `MSP_SERVO_CONFIGURATIONS` | 120 | `src/main/fc/fc_msp.c:494-505` | 14 bytes per usable output (5 on FC_C6_GY87, 9 on the 9-PWM targets); iNav always sends `MAX_SUPPORTED_SERVOS` entries |
@@ -37,8 +37,8 @@ Line numbers refer to the iNav 6.0 tree named in the root `AGENTS.md`
 | `MSP_BOXNAMES` | 116 | `src/main/fc/fc_msp.c:757-761`, `src/main/fc/fc_msp_box.c:139-166` | Same encoding: every name is followed by `;` and there is no NUL byte; the box set is fixed at build time. `msp_protocol.h:252` defines 116; 117 is `MSP_PIDNAMES` (`msp_protocol.h:253`) and is not answered |
 | `MSP_BOXIDS` | 119 | `src/main/fc/fc_msp.c:763-765`, `src/main/fc/fc_msp_box.c:168-177` | Same: one `uint8` permanent id per box, in the same order as the names and the status bits |
 | `MSP_UID` | 160 | `src/main/fc/fc_msp.c:968-973` | Same 3 x `uint32` |
-| `MSP_CALIBRATION_DATA` | 14 | `src/main/fc/fc_msp.c:1350-1388`, `src/main/msp/msp_protocol.h:110` | Same 27-byte layout; the accel zero/gain come from C3, while the mag zero/gain and the opflow scale have no source and read zero |
-| `MSP_SET_CALIBRATION_DATA` | 15 | `src/main/fc/fc_msp.c:2409-2440`, `src/main/msp/msp_protocol.h:111` | Accepts >= 18 bytes, validates the six accel fields and ignores the mag/opflow fields; no save, `MSP_EEPROM_WRITE` persists |
+| `MSP_CALIBRATION_DATA` | 14 | `src/main/fc/fc_msp.c:1350-1388`, `src/main/msp/msp_protocol.h:110` | Same 27-byte layout; the accel zero/gain come from C3, the mag zero/gain are the raw `magZero[3]`/`magGain[3]` (1024 unity), and the opflow scale has no source and reads zero |
+| `MSP_SET_CALIBRATION_DATA` | 15 | `src/main/fc/fc_msp.c:2409-2440`, `src/main/msp/msp_protocol.h:111` | Lengths 18/20/22/24 update the raw mag zero, ignore opflow and preserve the persisted gain; 26/27 update zero and gain; other lengths are rejected; no save, `MSP_EEPROM_WRITE` persists |
 | `MSP_SET_REBOOT` | 68 | `src/main/fc/fc_msp.c:1400-1406`, `src/main/msp/msp_protocol.h:178` | ACK only: this platform layer has no reboot hook, so the host must power-cycle or pulse RST |
 | `MSP_EEPROM_WRITE` | 250 | `src/main/fc/fc_msp.c:2496-2503` | Writes the parameter store through the forced storage hook; iNav also refuses the request while armed |
 | `MSP_SELECT_SETTING` | 210 | `src/main/fc/fc_msp.c:1769-1774`, `src/main/msp/msp_protocol.h:274` | Only profile 0 exists; any other index or a payload longer than one byte is rejected, and a valid request returns an empty ACK |
@@ -148,7 +148,7 @@ Commands in V1 (payload bytes, no framing):
 | `MSP_BOXIDS` | 119 | 11 | one permanent id per active box |
 | `MSP_UID` | 160 | 12 | 3 x `uint32` |
 | `MSP_CALIBRATION_DATA` | 14 | 27 | axis flags u8, 3 x accel zero i16, 3 x accel gain u16, 3 x mag zero u16, opflow scale u16, 3 x mag gain u16 |
-| `MSP_SET_CALIBRATION_DATA` | 15 | 0 (ACK) | request: >= 18 bytes (3 x accel zero i16, 3 x accel gain u16, then the ignored mag/opflow fields) |
+| `MSP_SET_CALIBRATION_DATA` | 15 | 0 (ACK) | request: 18/20/22/24/26/27 bytes (3 x accel zero i16, 3 x accel gain u16, raw mag zero, opflow, raw mag gain when present) |
 | `MSP_SET_REBOOT` | 68 | 0 (ACK) | request: 0 or 1 byte; the host must reset the board itself |
 | `MSP_EEPROM_WRITE` | 250 | 0 (ACK) | persists the parameter store through the forced save |
 | `MSP_SELECT_SETTING` | 210 | 0 (ACK) | request: 0 or 1 byte; profile 0 only |
@@ -198,10 +198,12 @@ Commands in V1 (payload bytes, no framing):
 | `MSP_ATTITUDE` yaw | `int16`, whole deg | 0 | 359 | 1 deg | Source is 0..35999 cdeg; integer division by 100, wrapped modulo 360 |
 | `MSP_RAW_IMU` accel | `int16`, 1 g = 512 | -16384 | 16384 | 4 raw LSB per wire LSB | Source is +-16 g (2048 LSB/g); saturates at `INT16_MIN`/`INT16_MAX` |
 | `MSP_RAW_IMU` gyro | `int16`, deg/s | -2000 | 2000 | 16.384 raw LSB per deg/s | Source is +-2000 dps (32768 counts); saturates at `INT16_MIN`/`INT16_MAX` |
-| `MSP_RAW_IMU` mag | `int16` | 0 | 0 | - | No magnetometer in the sample; always zero |
+| `MSP_RAW_IMU` mag | `int16`, ~1090 LSB/G | -1090 | 1090 | 1 wire LSB | Physical Q15 gauss -> `round(q15*1090/32768)`; intentional deviation from iNav normalized magADC; zero in HIL |
 | `MSP_CALIBRATION_DATA` accel zero | `int16`, raw count | -2048 | 2048 | 1 LSB = 1/2048 g | C3 stores the same unit as q15 normalised g, so the mapping is the identity; a write outside the range is rejected |
 | `MSP_CALIBRATION_DATA` accel gain | `uint16`, unity 4096 | 1 | 4096 | 1 wire LSB = 8 q15 units | mapped to `accelScale` q15 (unity 32767); wire 0 and values above 4096 are rejected |
-| `MSP_CALIBRATION_DATA` mag zero/gain, opflow | `uint16` | 0 | 0 | - | no source in this firmware; reads zero and a write is ignored |
+| `MSP_CALIBRATION_DATA` mag zero | `int16` raw counts | -32768 | 32767 | 1 count | raw `magZero[3]`, cast to uint16 on the wire |
+| `MSP_CALIBRATION_DATA` mag gain | `int16` raw counts | 1 | 32767 | 1 | raw `magGain[3]`, 1024 unity |
+| `MSP_CALIBRATION_DATA` opflow | `uint16` | 0 | 0 | - | no source in this firmware; reads zero and is ignored on write |
 
 ### 3.2 Reported output capability (r64)
 
@@ -283,8 +285,9 @@ both are MSPv2-only replies.
   iNav's yaw is stored in 0.1 deg.
 - `MSP_RAW_IMU` converts the raw sensor counts to iNav's wire scale instead of
   dumping the internal representation: accel 1 g = 512 (`fc_msp.c:476`), gyro
-  in deg/s (`fc_msp.c:479`). Magnetometer fields are zero because
-  `imuSample_t` carries no magnetometer.
+  in deg/s (`fc_msp.c:479`). The MAG fields publish the physical Q15 gauss view
+  as `round(q15*1090/32768)`; this is an intentional deviation from iNav's
+  normalized magADC and is zero in HIL.
 - `MSP_STATUS` sends cycle time 2000 us (the 2 ms loop), `i2cErrorCount` 0,
   `sensorStatus` bit 0 set while an IMU sample exists, the box bitmask as
   `modeFlags`, and profile 0.
@@ -328,8 +331,9 @@ both are MSPv2-only replies.
   iNav sets the six face bits individually (`accGetCalibrationAxisFlags`,
   `acceleration.c:323-336`), but C3 stores the accel trim as one group.
   Accel zero is `calibResult_t::accelOffset` and accel gain is
-  `calibResult_t::accelScale`; the mag zero/gain and the opflow scale read
-  zero because this firmware has no source for them.
+  `calibResult_t::accelScale`; the mag zero/gain are the raw
+  `calibResult_t::magZero`/`magGain` (1024 unity), and the opflow scale reads
+  zero because this firmware has no source for it.
 - Calibration unit conversion: iNav's `accZero.raw` is the raw count at the
   configured +-16 g scale, i.e. 2048 LSB/g, and C3's `accelOffset` is q15
   normalised g with the same 1/2048 g LSB, so the zero maps one to one.
@@ -338,11 +342,13 @@ both are MSPv2-only replies.
   `scale = round(wire * 32767 / 4096)` and
   `wire = round(scale * 4096 / 32767)`.
 - `MSP_SET_CALIBRATION_DATA` (15) requires at least 18 bytes and validates the
-  whole frame before calling `calibSetAccelCalibration()`: every zero must be
-  within +-2048 and every gain within 1..4096. A rejected frame changes
-  nothing. The mag/opflow bytes that may follow (dataSize >= 20/22 in iNav) are
-  consumed and ignored. The write updates the live C3 result and the C1
-  parameters but never saves; `MSP_EEPROM_WRITE` (250) commits them.
+  whole frame before either setter: every accel zero must be within +-2048,
+  every accel gain within 1..4096, and every mag gain at least 1. Lengths
+  18/20/22/24 update the raw mag zero, validate-and-ignore opflow when present,
+  and preserve the persisted `maggain_*`; 26/27 update zero and gain (27 ignores
+  the trailing byte). Other lengths are rejected and no field past `dataSize`
+  is read. The write updates the live C3 result and the C1 parameters but never
+  saves; `MSP_EEPROM_WRITE` (250) commits them.
 - `MSP_SET_REBOOT` (68) accepts 0 or 1 payload bytes and returns an empty ACK.
   There is no platform reboot hook in this layer, so the ACK does not reset the
   board; the host must power-cycle or pulse RST. Saves must be completed with
@@ -582,10 +588,11 @@ both are MSPv2-only replies.
 
 - `test_msp_fc`: byte-exact reply frames for each command.
 - `MSP_CALIBRATION_DATA`: 27 default bytes (`3F` then zero accel zero, gains
-  `00 10` per axis and zero mag/opflow fields); an 18-byte write -> read-back
-  of the accel fields; a 17-byte frame is rejected with no change; a zero
-  outside +-2048 or a gain outside 1..4096 is rejected; mag/opflow write bytes
-  never reach the reply.
+  `00 10` per axis, raw mag zero 0 and mag gain `00 04` per axis, opflow 0);
+  an 18-byte write updates mag zero and preserves gain; 20/22/24 ignore
+  opflow; 26/27 update zero+gain; invalid lengths 0/17/19/21/23/25/28 are
+  rejected with no change; a zero outside +-2048, an accel gain outside
+  1..4096, or a mag gain below 1 is rejected.
 - `MSP_SET_REBOOT`: 0- and 1-byte requests ACK, a 2-byte request is rejected.
 - `MSP_FC_VARIANT`: the four bytes are `I`, `N`, `A`, `V` with no terminator.
 - Attitude conversion: 9000 centideg -> 900 (90.0 deg) for pitch; 1234

@@ -76,7 +76,7 @@ Basis: `tabs/setup.js` chain (`loadFeatures`, `queryFcStatus`,
 | Setup | 0x2002 | MSP2_INAV_ANALOG | 0/24 (:659-670) | 0/24 | match | no battery/current sensor on this board: values zero |
 | Setup | 101/150 | MSP_STATUS / STATUS_EX | 0/11, 0/16 (:428-450) | 0/11, 0/16 | match | iNav hardcodes a 4-byte mask in these two even in 8.0 |
 | Setup | 108 | MSP_ATTITUDE | 0/6 (:612-616) | 0/6 | match | — |
-| Setup | 102 | MSP_RAW_IMU | 0/18 (:473-489) | 0/18 | match | — |
+| Setup | 102 | MSP_RAW_IMU | 0/18 (:473-489) | 0/18 | deviation (MAG) | accel/gyro match; MAG is physical Q15 gauss (`round(q15*1090/32768)`), not iNav normalized magADC. Intentional, see §13.1. |
 | Setup | 105 | MSP_RC | 0/channels·2 (:606-610) | 0/32 (16 ch) | match | 8.0 CRSF channel count 16 |
 
 ## 2. Ports
@@ -282,7 +282,7 @@ from intervals (`sensors.js:451-475`).
 
 | page | cmd id | name | iNav request/reply bytes | local | verdict | defect |
 |---|---|---|---|---|---|---|
-| Sensors | 102 | MSP_RAW_IMU | 0/18 (:473) | 0/18 | match | — |
+| Sensors | 102 | MSP_RAW_IMU | 0/18 (:473) | 0/18 | deviation (MAG) | accel/gyro match; MAG is physical Q15 gauss, not iNav normalized magADC. Intentional, see §13.1. |
 | Sensors | 109 | MSP_ALTITUDE | 0/10 (:618-626) | 0/10 | match | — |
 | Sensors | 58 | MSP_SONAR | 0/4 (:628-634) | 0/4 | match | no rangefinder: zero |
 | Sensors | 0x2009 | MSP2_INAV_AIR_SPEED | 0/4 (:1485-1489) | 0/4 | match | — |
@@ -290,6 +290,21 @@ from intervals (`sensors.js:451-475`).
 | Sensors | 0x2019 | MSP2_INAV_DEBUG | 8.0: 0/32 (:1000-1005) | **error frame** | missing | only polled when the Debug graph is enabled; the error reply makes the poll handler throw, so the debug graph stays empty. No impact on page open. |
 | Sensors | 96 | MSP_SENSOR_CONFIG | 0/6 (:1283) | 0/6 | match | sensor selection panel |
 | Sensors | 254 | MSP_DEBUG | 0/8 (:953-961) | — | missing | superseded by 0x2019; not requested |
+
+### 13.1 MAG deviations (v31 raw contract)
+
+- **`MSP_RAW_IMU` MAG** is the physical Q15 gauss view converted with
+  `round(q15*1090/32768)`, so the Configurator Sensors tab divides by 1090 and
+  shows gauss.  iNav publishes normalized `magADC` (`fc_msp.c:488-490`); this
+  is a deliberate diagnostic-telemetry deviation and is zero in HIL.
+- **`MSP_CALIBRATION_DATA`** carries raw `magZero[3]`/`magGain[3]` (1024
+  unity), not a q15 scale (`fc_msp.c:1350-1388`).
+- **`MSP_SET_CALIBRATION_DATA`** accepts 18/20/22/24/26/27 bytes.  18/20/22/24
+  update raw mag zero, validate-and-ignore opflow and preserve the persisted
+  gain; 26/27 update zero and gain (27 ignores the trailing byte); other
+  lengths are rejected.  iNav writes mag gain from `>= 22` and is less strict
+  about the accepted lengths (`fc_msp.c:2525-2563`); the local semantics are a
+  recorded deviation in `fix-list.md`.
 
 ## 14. GPS
 

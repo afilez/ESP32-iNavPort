@@ -115,7 +115,7 @@ CLI, the Configurator or a ground station can observe.
 | S1 MPU6050 | `imuSample_t` | `gyroDev_t` / `accDev_t` | NOT_APPLICABLE | sample type audited under S4 | no |
 | S2 BMP180 | `baroSample_t` | `baroDev_t` | NOT_APPLICABLE | sample type audited under S4 | no |
 | S3 magnetometer | `magSample_t`, `magType_t` | `magDev_t` (`drivers/compass/compass.h:24-37`) | NOT_APPLICABLE | sample type audited under S4 | no |
-| S4 sensor bus | `imuSample_t`, `baroSample_t`, `magSample_t`, `sensorHealth_t` | `gyroDev_t`, `accDev_t`, `magDev_t` | INVENTED | four sample/health types, Q15-normalised fields | no |
+| S4 sensor bus | `imuSample_t`, `baroSample_t`, `magSample_t`, `magRawSample_t`, `magNormalizedSample_t`, `sensorHealth_t` | `gyroDev_t`, `accDev_t`, `magDev_t` | INVENTED | sample/health types; MAG has raw, Q15 physical and int32 normalized views | no |
 | M1 attitude math | `cdegWrap*`, `q15Lpf`, `q15RateLimit` | none | NOT_APPLICABLE | — | no |
 | M2 quaternion | `quat_t` | `fpQuaternion_t { q0..q3 }` (`common/quaternion.h:28-31`) | NOT_APPLICABLE | field spelling `w/x/y/z` | no |
 | M3 Mahony | `mahonyState_t`, `mahonyUpdate` | `imuConfig_t.dcm_kp_acc/dcm_ki_acc` (`flight/imu.h:47-58`) | NOT_APPLICABLE | gain names never reach a parameter | no |
@@ -126,8 +126,8 @@ CLI, the Configurator or a ground station can observe.
 | P4 CRSF telemetry | `crsfBuild*Frame` | `crsfFrameAttitude` / `crsfFrameGps` (`telemetry/crsf.c:318,211`) | INVENTED | both function names; 0x1E payload documented in 0.1 deg | no |
 | C1 parameter table | `paramDef_t`, `param*`, 83 names | `setting_t` (`fc/settings.h:65-71`) + `settings.yaml` + `PG_REGISTER` | ALIGNED | `serial_port_N_function`, `serial_port_N_baud`, `serialrx_uart` | **yes** |
 | C2 storage | `storage*`, blob version | `pgRegistry_t` / config streamer — different layer | NOT_APPLICABLE | — | no |
-| C3 calibration | `calibResult_t` | `gyroZero`, `accZero`, `accGain` | INVENTED | `gyroBias`, `accelOffset`, `accelScale`, `magOffset`, `magMatrix` | no |
-| C4 mag calibration | `magCalib_t` | `compassConfig_t.magZero/magGain` (`sensors/compass.h:64-65`) | INVENTED | `offset[3]`, `matrix[9]`, `fieldMagnitude` | no |
+| C3 calibration | `calibResult_t` | `gyroZero`, `accZero`, `accGain`, `magZero`, `magGain` | INVENTED | `gyroBias`, `accelOffset`, `accelScale`; MAG is raw `magZero[3]`/`magGain[3]` | no |
+| C4 mag calibration | `magCalib_t` | `compassConfig_t.magZero/magGain` (`sensors/compass.h:64-65`) | ALIGNED | raw `zero[3]`/`gain[3]`, 1024 unity | no |
 | O1 PID | `pid_t`, `pidUpdate` | `pid8_t {P,I,D,FF}` + `pidProfile_t` + `pidState_t` | INVENTED | `pid_t`, `kp/ki/kd`, no FF, no item bank | **yes** |
 | O2 mixer | `mixerChannel_t`, `mixerApply`, `mix_*` | `servoMixer_t` + `servoParam_t` | **CUSTOM** | `src`, `offset`, `reverse`, `neutral`, per-row merge | **yes** |
 | O3 output layer | `rcOutputProcess`, compile-time channel map | `mixTable`/`writeMotors`/`writeServos` + runtime `servoParams` | INVENTED | `rcOutput*`; no runtime servo configuration | **yes** |
@@ -178,7 +178,7 @@ symbols themselves, is the defect to close.
 |---|---|---|---|---|
 | `imuSample_t { ax..az, gx..gz, tempCentiC, timestampMs }` (`s4:59-60`, declared `s1-mpu6050.md:25-30`) | `gyroDev_t.gyroADCRaw[3]`, `.gyroZero[3]` (`drivers/accgyro/accgyro.h:44-55`); `accDev_t.accADCRaw[3]` (`accgyro.h:57+`) | field set and units: iNav keeps raw ADC floats per device, project normalises to Q15 and merges acc+gyro into one struct | rename to `acc[3]`/`gyro[3]` and state in §0 that Q15 normalisation is a `CUSTOM` representation of `gyroADCRaw`/`accADCRaw` | no (internal; test-only) |
 | `baroSample_t { pressurePa, temperatureCentiC, timestampMs }` (`s4:61-62`, declared `s2-bmp180.md:26-30`) | `baroDev_t` (`sensors/barometer.h`) | iNav exposes calibrated altitude, project exposes pressure | document `pressurePa` as a raw quantity and name the calibrated output where N6 consumes it | no |
-| `magSample_t { mx,my,mz }` (`s4:63`, declared `s3-magnetometer.md:26-29`) | `magDev_t.magADCRaw[3]` (`drivers/compass/compass.h:35`) | iNav keeps `int16_t magADCRaw`; project Q15-normalises | rename fields to `mag[3]` or cite `magADCRaw` and mark Q15 as `CUSTOM` | no |
+| `magRawSample_t { mx,my,mz }` / `magSample_t` / `magNormalizedSample_t` (`s3`) | `magDev_t.magADCRaw[3]` (`drivers/compass/compass.h:35`) | iNav keeps `int16_t magADCRaw`; project keeps raw counts, then derives Q15 physical and int32 normalized views | cite `magADCRaw` for the raw view and mark the derived views `CUSTOM` | no |
 | `sensorHealth_t { imuSamples … magPresent }` (`s4:28-38`) | no iNav counterpart (iNav uses `sensorsMask()` / `detectedSensorsMask`) | invented type | keep; mark `CUSTOM` — it is diagnostics, not a protocol surface | no |
 
 ### 2.3 M4 — attitude service (`INVENTED`)
@@ -203,7 +203,7 @@ declares "0.1 deg (MSP)" for all three angles, but iNav sends yaw on
 | `MSP_ATTITUDE` yaw range `0..3599` (`p1:48`) | `attitude.values.yaw` is 0..3599 but the payload is `DECIDEGREES_TO_DEGREES(...)` = `yaw / 10` (`fc/fc_msp.c:612-616`) | **unit**: iNav ships yaw in whole degrees on this message; project ships 0.1 deg | divide yaw by 10 as iNav does, and correct `p1:48` + `02:49` + `v1-attitude.md:144` | **yes** — yaw reads 10x |
 | `MSP_ATTITUDE` roll/pitch (`p1:46-47`) | `sbufWriteU16(attitude.values.roll/pitch)` (`fc/fc_msp.c:613-614`), 0.1 deg | aligned | none | no |
 | `MSP_STATUS` payload "cycle time, sensor mask, mode flags" (`p1:35`) | cycleTime u16, i2c error count u16, sensor status u16, 4-byte box flags, profile u8 (`fc/fc_msp.c:429-442`) | **field set**: two fields omitted and the flag width unspecified | quote the five fields in order | **yes** — layout cannot be implemented byte-exactly from this |
-| `MSP_RAW_IMU` "accel, gyro, mag from the last sample" (`p1:36`) | accel = `accADCf * 512`, gyro = dps, mag = raw (`fc/fc_msp.c:473-488`) | **units and field order**: 9× int16 but project intends Q15 | state the iNav scaling explicitly (`512` per g, dps, raw mag) | no (diagnostic), but byte-exactness is lost |
+| `MSP_RAW_IMU` "accel, gyro, mag from the last sample" (`p1:36`) | accel = `accADCf * 512`, gyro = dps, mag = normalized magADC (`fc/fc_msp.c:473-488`) | **units**: MAG is the project physical Q15 gauss view (`round(q15*1090/32768)`), not iNav normalized magADC | documented intentional deviation in `msp-conformance.md` | no (diagnostic), but byte-exactness is lost |
 | `MSP_API_VERSION` 0 / 2.5 (`p1:33`) | `MSP_PROTOCOL_VERSION` 0, `API_VERSION_MAJOR` 2, `API_VERSION_MINOR` 5 (`msp/msp_protocol.h:59-62`; handler `fc/fc_msp.c:352-356`) | aligned | cite the source lines | no |
 | missing: `MSP_MODE_RANGES` | `msp/msp_protocol.h:127`, payload at `fc/fc_msp.c:734-743` | absent from P1 | add; this is the wire form of `modeActivationCondition_t` | **yes** |
 | missing: `MSP_SERVO_CONFIGURATIONS` / `MSP_SET_SERVO_CONFIGURATION` | `msp/msp_protocol.h:256`, `:276`; payload `fc/fc_msp.c:494-505` | absent | add; this is the runtime servo contract O3 lacks | **yes** |
@@ -275,17 +275,16 @@ mapping. That mapping is absent from every planning document.
 | `calibResult_t.gyroBias[3]` (`c3:31`) | `gyroDev_t.gyroZero[3]` (`drivers/accgyro/accgyro.h:48`) | name only | rename to `gyroZero` | no |
 | `calibResult_t.accelOffset[3]` (`c3:32`) | `accelerometerConfig_t.accZero` (`sensors/acceleration.h:74`) | name only | rename to `accZero` | no |
 | `calibResult_t.accelScale[3]` (`c3:33`) | `accelerometerConfig_t.accGain` (`sensors/acceleration.h:75`) | name only | rename to `accGain` | no |
-| `magOffset[3]`, `magMatrix[9]` (`c3:34-35`) | `compassConfig_t.magZero` / `magGain` (`sensors/compass.h:64-65`) | **wrong owner**: magnetometer calibration belongs to C4's surface, not C3 | remove from C3 `calibResult_t`; C4 already owns them | no (struct is internal) |
+| `calibResult_t.magZero[3]`, `.magGain[3]` (`c3:34-35`) | `compassConfig_t.magZero` / `magGain` (`sensors/compass.h:64-65`) | aligned raw-count shape; C3 carries the C4 result through the MSP tail | none | no (struct is internal) |
 | `calibState_t { CALIB_IDLE … CALIB_ERROR }` (`c3:26-28`) | no iNav enum; iNav runs `accStartCalibration()` synchronously and reports via `accGetCalibrationAxisFlags()` (`fc/fc_msp.c:447`) | invented FSM | keep, mark `CUSTOM` (non-blocking state machine is an engineering requirement) | no |
 
-### 2.9 C4 — magnetometer calibration (`INVENTED`)
+### 2.9 C4 — magnetometer calibration (`ALIGNED`)
 
 | Project symbol (doc:line) | iNav symbol (path:line) | Differs | Smallest alignment | Breaking change? |
 |---|---|---|---|---|
-| `magCalib_t.offset[3]` (`c4:27`) | `compassConfig_t.magZero` (`sensors/compass.h:64`) | name only | rename to `magZero` | no |
-| `magCalib_t.matrix[9]` (`c4:28`) | `compassConfig_t.magGain[3]` (`sensors/compass.h:65`) | **shape**: iNav stores one `int16` scale per axis; project stores a full 3×3 soft-iron matrix | either reduce to `magGain[3]`, or keep the matrix and write the `CUSTOM` row that says "superset of iNav per-axis gain"; a 9-element matrix cannot be serialised into the iNav field | no for code; a C1 parameter added later would be project-only |
-| `fieldMagnitude` (`c4:29`) | no iNav field | additive diagnostic | keep, mark `CUSTOM` | no |
-| `magCalibApply` (`c4:38`) | iNav applies `magZero`/`magGain` in `compass.c` | name only | optional rename | no |
+| `magCalib_t.zero[3]` (`c4:27`) | `compassConfig_t.magZero` (`sensors/compass.h:64`) | aligned spelling and raw-count unit | none | no |
+| `magCalib_t.gain[3]` (`c4:28`) | `compassConfig_t.magGain[3]` (`sensors/compass.h:65`) | aligned: one raw `int16` gain per axis, 1024 unity | none | no |
+| `magCalibIsNeutral` / `magCalibLoadParams` / `magCalibStoreParams` (`c4:38`) | iNav applies `magZero`/`magGain` in `compass.c:455-475` | helper names only | optional rename | no |
 
 ### 2.10 O1 — PID (`INVENTED`)
 
@@ -643,8 +642,8 @@ Summary of §2.3, §2.2, §2.8, §2.9 against the types the brief named:
   audited under S4.
 - Calibration fields are the clearest rename-only defects:
   `gyroZero`→`gyroBias`, `accZero`→`accelOffset`, `accGain`→`accelScale`,
-  `magZero`→`offset`, `magGain[3]`→`matrix[9]` (the last is a reshape, not a
-  rename).
+  the MAG fields are now aligned: `magZero`→`zero[3]` and
+  `magGain[3]`→`gain[3]`, both raw counts.
 
 ---
 
@@ -671,7 +670,7 @@ only, internal.
 | 12 | 1 | `components/o2-mixer.md` | merged mix+limits row (`o2:30-36`) | split `mixerRule_t` / `servoLimit_t`; rename `src`→`inputSource`, `neutral`→`middle` |
 | 13 | 2 | `components/p4-crsf-attitude.md` | 0x1E payload (`p4:37`) | pitch,roll,yaw in rad×10 000 (`telemetry/crsf.c:318-327`) |
 | 14 | 2 | `components/p4-crsf-attitude.md` | position frame widths TBD (`p4:42-46`, `:91-93`) | quote the 0x02 GPS layout (`telemetry/crsf.c:200-220`) |
-| 15 | 2 | `components/c4-mag-calibration.md` | `matrix[9]` (`c4:28`) | either `magGain[3]` or a `CUSTOM` row (superset) |
+| 15 | 2 | `components/c4-mag-calibration.md` | `matrix[9]` (`c4:28`) | done: reduced to raw `zero[3]`/`gain[3]` |
 | 16 | 2 | `components/c3-calibration.md` | `gyroBias`/`accelOffset`/`accelScale`, mag fields (`c3:31-35`) | rename to `gyroZero`/`accZero`/`accGain`; drop mag from C3 |
 | 17 | 2 | `components/n1-nmea-parser.md` | `latE7`/`lonE7`/`altMm`/`speedCms`/`courseCdeg`/`hdop` (`n1:27-34`) | adopt `gpsLocation_t`/`gpsSolutionData_t` names and `HDOP_SCALE` 100 |
 | 18 | 2 | `components/n4-waypoint.md` | `waypoint_t` (`n4:27-31`) | rename fields, add `action`/`flag` (`navigation.h:424-432`) |

@@ -29,7 +29,8 @@ magnetometer. All three are supported behind one interface.
 - AK8963 only: read the Fuse ROM sensitivity values (0x10..0x12) once at init
   and apply `(raw * (ASA + 128)) / 256`; read HXL..HZH with ST2 last to release
   the data latch, then re-arm the next conversion.
-- Burst-read and convert to Q15 body-frame values.
+- Burst-read chip-native raw counts.  The common layer applies the per-type
+  axis map/sign once, then derives the Q15 physical and int32 normalized views.
 - Report which device is present.
 
 ## 3. Interface
@@ -38,48 +39,96 @@ magnetometer. All three are supported behind one interface.
 
 ```c
 typedef struct {
-    int16_t mx, my, mz;   /* Q15, normalized */
+    int16_t mx, my, mz;   /* Q15 physical gauss, derived view */
     uint32_t timestampMs;
 } magSample_t;
+
+typedef struct {
+    int16_t mx, my, mz;   /* chip-native raw counts, register order */
+    uint32_t timestampMs;
+} magRawSample_t;
+
+typedef struct {
+    int32_t x, y, z;      /* iNav normalized body frame, 1024 unity */
+    uint32_t timestampMs;
+} magNormalizedSample_t;
+
+typedef struct {
+    int32_t lsbPerGauss;
+    int8_t  axisMap[3];   /* source raw index for output x/y/z */
+    uint8_t axisSign[3];  /* 0 = positive, 1 = negated */
+} magMetadata_t;
 
 typedef enum {
     MAG_NONE = 0,
     MAG_QMC5883L,
-    MAG_HMC5883L
+    MAG_HMC5883L,
+    MAG_AK8963,
+    MAG_QMC5883P
 } magType_t;
 
 bool magInit(void);
 magType_t magGetType(void);
-bool magRead(magSample_t *out);
+bool magRead(magSample_t *out);            /* bench Q15 compatibility */
 uint32_t magErrorCount(void);
+const magMetadata_t *magTypeMetadata(magType_t type);
+void magDevReset(struct magDev_s *mag);
+void magDevApplyMetadata(struct magDev_s *mag);
 ```
+
+The driver seam is `rawReadFn(magDev_t *, int16_t raw[3])`.  Drivers return
+chip-native raw counts in register order, before any axis map/sign.
+`magReadDeviceRaw()` applies `axisMap`/`axisSign` exactly once and stamps the
+timestamp.  `magReadDevice()` is the Q15 compatibility wrapper; production
+sensor-bus accessors are `sensorBusGetMagRaw()`, `sensorBusGetMagPhysical()`
+and `sensorBusGetMagNormalized()`.
 
 ### 3.1 Numeric ranges
 
 | Parameter | Type | Min | Max | Resolution | Overflow behaviour |
 |---|---|---|---|---|---|
-| `mx`, `my`, `mz` (QMC5883L) | `int16` Q15 ratio | -1.00000 | +0.99997 | 1 / 32768 | Saturates at the `int16` limit; full scale is +-2 gauss |
-| `mx`, `my`, `mz` (HMC5883L) | `int16` Q15 ratio | -1.00000 | +0.99997 | 1 / 32768 | Saturates at the `int16` limit; full scale is +-1.3 gauss |
+| `magRawSample_t.mx/my/mz` | `int16` raw counts | -32768 | 32767 | 1 count | chip-native; no Q15 conversion in the driver |
+| `magSample_t.mx/my/mz` | `int16` Q15 physical | -32768 | 32767 | 1 / 32768 G | `q15FromRat(raw-zero, lsb)` saturates at INT16 |
+| `magNormalizedSample_t.x/y/z` | `int32` normalized | -2147483648 | 2147483647 | 1 | `(raw-zero)*1024/gain`, int64 truncation, int32 clamp |
 | `timestampMs` | `uint32`, ms | 0 | 4294967295 | 1 ms | Wraps at 2^32 ms (~49.7 days); age arithmetic must be modular |
+
+Per-type metadata (single source: `magTypeMetadata()` in `mag.c`):
+
+| Type | LSB/G | axisMap | axisSign | Note |
+|---|---|---|---|---|
+| QMC5883L | 3000 | `{0,1,2}` | `{0,0,0}` | 8 G range |
+| QMC5883P | 15000 | `{0,1,2}` | `{0,0,0}` | 2 G range; chip-side 0x29 axis-sign register already applied |
+| HMC5883L | 1090 | `{0,2,1}` | `{0,0,0}` | registers are X, Z, Y |
+| AK8963 | 667 | `{0,1,2}` | `{1,0,1}` | driver used to negate X/Z; the sign now lives in metadata |
 
 ## 4. Behaviour
 
-- Probe order: QMC5883L (0x0D), HMC5883L (0x1E), then AK8963 (0x0C). The
-  AK8963 is last because it depends on the MPU bypass and must not outrank a
-  directly addressed part.
+- Probe order: QMC5883L (0x0D), HMC5883L (0x1E), then AK8963 (0x0C), then
+  QMC5883P (0x2C).  The AK8963 is after the directly addressed parts because it
+  depends on the MPU bypass.
 - QMC5883L: 0x0B = 0x01, then OSR/range/ODR/mode in `CTRL1` (0x1D).
 - HMC5883L: config A 0x78, config B 0x20, mode 0x00.
+- QMC5883P: soft reset, deassert, write the chip-side axis-sign register
+  0x29 = 0x06, then CTRL2 (2 G) and CTRL1.
 - The QMC/HMC drivers are owned by `mag.c`; `hmc5883l.c` and `qmc5883l.c`
-  keep the same register semantics for the standalone API.
-- Output is normalized to Q15 using the configured range; no hard-iron
-  correction here (C4 owns calibration).
-- Axis mapping matches `02-coordinate-and-units.md`.
+  are bench-only sources for `bench/i2c_probe` and are excluded from the
+  magnetometer metadata check (`tools/check_mag_metadata.py`).
+- Every driver returns raw register-order counts.  The common layer applies
+  the per-type axis map/sign once; no driver reorders or negates axes.
+- `align_mag` / `align_mag_roll/pitch/yaw` and board alignment are applied
+  exactly once per physical/normalized view in `sensorBus`; attitude applies no
+  additional mount map.
+- Future driver contract: a new part supplies `rawReadFn`, a `magTypeMetadata()`
+  row (LSB/G, axis map/sign) and its range/configuration; it must not carry a
+  second LSB constant or fold axes in the driver.
 
 ## 5. Error handling
 
 - No device: `magInit` returns `false`, `magGetType` returns `MAG_NONE`.
 - Read timeout: `false`, error counter, previous sample kept.
-- The FC continues without a magnetometer; yaw stays gyro-only.
+- The FC continues without a magnetometer; yaw stays gyro-only. An absent or
+  all-zero sample performs no M3 magnetic correction and never blocks
+  attitude output.
 
 ## 6. Resource budget
 
@@ -91,7 +140,9 @@ uint32_t magErrorCount(void);
 
 ## 7. Tests
 
-- `test_mag`: mock ACK maps for 0x0D, 0x1E and neither.
+- `test_mag`: mock ACK maps for 0x0D, 0x1E and neither; T1 pins the metadata
+  table (1 G = full Q15 for every real part, identity `MAG_NONE`, NULL for an
+  unknown type); T2 pins QMC 24000 raw unchanged through `magReadDeviceRaw`.
 - `test_sensor_bus`: the QMC init sequence (reset 0x80, 0x0B = 0x01,
   `CTRL1` = 0x1D) and the HMC sequence (0x78 / 0x20 / 0x00) are asserted from
   the mock event log. AK8963 at 0x0C reads the Fuse ROM block, applies ASA

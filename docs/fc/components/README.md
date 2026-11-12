@@ -134,6 +134,10 @@ The main session never implements a component (see §5).
 | T4 | `t4-float-reference.md` | L4 | V1/V5 | `test/sil/*_ref.c` | 1 |
 | H7 | `h7-inav-hitl.md` | L3/L4 | V4 | `main/hil/hil.c/.h`, `main/attitude/attitude.c`, `main/sensors/sensor_bus.c`, `main/control/control.c`, `main/control/mixer.c/.h`, `main/rc/rc_output.c`, `main/pwm/pwm_output.c`, `main/protocol/msp/msp_fc.c`, `main/cli/console.c`, `main/fc_log.h`, `hw/hal_console.h`, `esp32c6/hal_console.c`, `main/CMakeLists.txt` | 1 |
 
+`main/sensors/qmc5883l.c` and `main/sensors/hmc5883l.c` are bench-only
+sources for `bench/i2c_probe`; they are excluded from the magnetometer
+metadata check (`tools/check_mag_metadata.py`).
+
 Total: 45 components, 51 development sessions (45 + F1 +2, O3 +1, N5 +1,
 N2 +1, M5 +1), plus 1 integration session. No component is left to an implicit
 main-session implementation.

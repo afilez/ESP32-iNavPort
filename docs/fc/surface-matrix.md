@@ -31,6 +31,7 @@ after `save` + reboot (see `msp-conformance.md` 19.3).
 | Min/max throttle | ✓ params | ✓ `set` | ✓ `MSP_MISC`, `ADVANCED_CONFIG` | 9 B `01 01 01 00 80 3e 32 00 00` |
 | Serial ports | ✓ port config | ✓ `serial` | ✓ 0x1009 / 0x100F | 待验 (this round) |
 | Board / mag alignment | ✓ params | ✓ `set` | ✓ `CALIBRATION_DATA`, `SET_ALIGNMENT` | 待验 (this round) |
+| MAG zero/gain | ✓ `magzero_*`/`maggain_*` I16 raw | ✓ `set`/`get` integers | ✓ 14 / 15 | raw zero/gain round-trip; `MSP_RAW_IMU` MAG is physical Q15 gauss |
 | GPS configuration (8) | ✓ PG 30 | ✓ `set` | ✓ 0x1003/0x1004 | 待验 (this round) |
 | Craft name | — not stored | ✗ | ✓ 10 (empty), 11 (validated ACK) | len 0 |
 | Debug slots | — no collector | ✗ | ✓ 0x2019 (32 B) | 32 zero bytes |
@@ -47,5 +48,6 @@ after `save` + reboot (see `msp-conformance.md` 19.3).
 
 ## Persistence
 
-`STORAGE_VERSION 20`, PG 12 = 78 bytes.  Version 19 containers load with the
-60-byte PG 12 record (rate values preserved, rate dynamics factory-defaulted).
+`STORAGE_VERSION 31`, PG 12 = 78 bytes.  Versions 19..30 load; the legacy
+MAG rows are dropped and `magzero_*`/`maggain_*` take their raw defaults.  The
+v20 rate-dynamics migration keeps the 60-byte PG 12 record working.

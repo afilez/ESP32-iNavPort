@@ -280,6 +280,51 @@ class TestExtensions(unittest.TestCase):
         self.assertFalse(result.ok)
 
 
+class TestMagCalibrationImport(unittest.TestCase):
+    def test_magzero_and_maggain_import_verbatim(self):
+        result = parse(
+            "set magzero_x = -1234\n"
+            "set magzero_y = 0\n"
+            "set magzero_z = 32767\n"
+            "set maggain_x = 2048\n"
+            "set maggain_y = 1024\n"
+            "save\n"
+        )
+        self.assertTrue(result.ok, [d.reason for d in result.rejected])
+        self.assertEqual(result.config.params["magzero_x"], -1234)
+        self.assertEqual(result.config.params["magzero_y"], 0)
+        self.assertEqual(result.config.params["magzero_z"], 32767)
+        self.assertEqual(result.config.params["maggain_x"], 2048)
+        self.assertEqual(result.config.params["maggain_y"], 1024)
+        self.assertNotIn("mag_scale_x", result.script)  # historical name check
+        self.assertIn("set magzero_x = -1234", result.script)
+        self.assertIn("set maggain_x = 2048", result.script)
+
+    def test_magzero_out_of_range_rejected(self):
+        for value in ("-32769", "32768"):
+            result = parse(f"set magzero_x = {value}\n")
+            self.assertFalse(result.ok)
+            self.assertTrue(
+                any("magzero_x" in d.reason for d in result.rejected)
+            )
+
+    def test_maggain_range_is_one_to_int16_max(self):
+        for value in ("0", "-1"):
+            result = parse(f"set maggain_x = {value}\n")
+            self.assertFalse(result.ok)
+            self.assertTrue(
+                any("maggain_x" in d.reason for d in result.rejected)
+            )
+
+        result = parse("set maggain_x = 32767\n")
+        self.assertTrue(result.ok, [d.reason for d in result.rejected])
+        self.assertEqual(result.config.params["maggain_x"], 32767)
+
+        result = parse("set maggain_x = 40000\n")
+        self.assertFalse(result.ok)
+        self.assertTrue(any("maggain_x" in d.reason for d in result.rejected))
+
+
 class TestExporter(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

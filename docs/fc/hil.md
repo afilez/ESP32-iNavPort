@@ -73,6 +73,12 @@
 | HIL 期间抑制执行器写入 | `fc/fc_core.c:955-968` | 本规格对应动作：provider sink 可切换为宿主回读，策略层不写 HAL |
 | 模拟器模式下的 ARM/校准状态切换 | `fc/fc_msp.c:3760-3800` | 未实现 |
 
+运行时注记（2026-11-12）：本树现已实现 `MSP_SIMULATOR` 与 `main/fc/hil.*`。
+HIL 的 MAG 是 **normalized body-frame** `magNormalizedSample_t`；wire MAG
+三元组按整数 `/20` 转换。HIL 绕过校准与 mount：
+`sensorBusGetMagNormalized()` 返回注入向量，`sensorBusGetMagRaw()` /
+`sensorBusGetMagPhysical()` 返回 false，`MSP_RAW_IMU` 的 MAG 字段为零。
+
 ---
 
 ## 2. 与当前 `hal_*` 接口的差异
