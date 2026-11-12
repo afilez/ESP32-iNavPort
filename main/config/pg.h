@@ -118,20 +118,24 @@ _Static_assert(sizeof(compassConfig_t) == 8u,
                "compassConfig_t must match the PG block width table");
 
 /*
- * Eight-field subset of iNav's gpsConfig_t (io/gps.h:94-106); dynModel,
- * gpsMinSats and autoBaudMax are deliberately omitted because this tree has no
- * consumer for them.  The trailing reserved bytes keep the block at 16 bytes.
+ * iNav 8.0 gpsConfig_t field order (io/gps.h:96-108).  Each field occupies one
+ * wire byte; reserved[5] keeps the PG block at 16 bytes.  Field order is blob
+ * order, so a block written by the old layout is rejected by the per-PG block
+ * version in storage.c instead of being read with shifted offsets.
  */
 typedef struct {
     uint8_t provider;
     uint8_t sbasMode;
     uint8_t autoConfig;
     uint8_t autoBaud;
+    uint8_t dynModel;
     uint8_t ubloxGalileo;
     uint8_t ubloxBeidou;
     uint8_t ubloxGlonass;
-    uint8_t navHz;
-    uint8_t reserved[8];
+    uint8_t gpsMinSats;
+    uint8_t ubloxNavHz;
+    uint8_t autoBaudMax;
+    uint8_t reserved[5];
 } gpsConfig_t;
 
 _Static_assert(sizeof(gpsConfig_t) == 16u,
@@ -258,6 +262,7 @@ void compassConfigReset(void);
 size_t gpsConfigStorageBlob(uint8_t *out, size_t capacity);
 bool gpsConfigStorageLoad(const uint8_t *in, size_t length);
 void gpsConfigReset(void);
+void gpsConfigResetToDefaults(void);
 
 size_t rcControlsConfigStorageBlob(uint8_t *out, size_t capacity);
 bool rcControlsConfigStorageLoad(const uint8_t *in, size_t length);

@@ -135,6 +135,68 @@ static void test_blob_sizes(void)
                              PG_BLOCK_BLOB_SIZE_TOTAL + 18u * 8u);
 }
 
+static int32_t gpsParamDefault(const char *name)
+{
+    for (int i = 0; i < paramCount(); ++i) {
+        const paramDef_t *p = paramAt(i);
+        if (p != NULL && strcmp(p->name, name) == 0) {
+            return p->defaultValue;
+        }
+    }
+    TEST_FAIL_MESSAGE("gps parameter missing");
+    return -1;
+}
+
+static void assertGpsDefaults(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(0, gpsConfig.provider);
+    TEST_ASSERT_EQUAL_UINT8(6, gpsConfig.sbasMode);
+    TEST_ASSERT_EQUAL_UINT8(1, gpsConfig.autoConfig);
+    TEST_ASSERT_EQUAL_UINT8(1, gpsConfig.autoBaud);
+    TEST_ASSERT_EQUAL_UINT8(3, gpsConfig.dynModel);
+    TEST_ASSERT_EQUAL_UINT8(0, gpsConfig.ubloxGalileo);
+    TEST_ASSERT_EQUAL_UINT8(0, gpsConfig.ubloxBeidou);
+    TEST_ASSERT_EQUAL_UINT8(0, gpsConfig.ubloxGlonass);
+    TEST_ASSERT_EQUAL_UINT8(6, gpsConfig.gpsMinSats);
+    TEST_ASSERT_EQUAL_UINT8(10, gpsConfig.ubloxNavHz);
+    TEST_ASSERT_EQUAL_UINT8(5, gpsConfig.autoBaudMax);
+
+    TEST_ASSERT_EQUAL_INT32(gpsParamDefault("gps_provider"),
+                            gpsConfig.provider);
+    TEST_ASSERT_EQUAL_INT32(gpsParamDefault("gps_sbas_mode"),
+                            gpsConfig.sbasMode);
+    TEST_ASSERT_EQUAL_INT32(gpsParamDefault("gps_auto_config"),
+                            gpsConfig.autoConfig);
+    TEST_ASSERT_EQUAL_INT32(gpsParamDefault("gps_auto_baud"),
+                            gpsConfig.autoBaud);
+    TEST_ASSERT_EQUAL_INT32(gpsParamDefault("gps_dyn_model"),
+                            gpsConfig.dynModel);
+    TEST_ASSERT_EQUAL_INT32(gpsParamDefault("gps_ublox_use_galileo"),
+                            gpsConfig.ubloxGalileo);
+    TEST_ASSERT_EQUAL_INT32(gpsParamDefault("gps_ublox_use_beidou"),
+                            gpsConfig.ubloxBeidou);
+    TEST_ASSERT_EQUAL_INT32(gpsParamDefault("gps_ublox_use_glonass"),
+                            gpsConfig.ubloxGlonass);
+    TEST_ASSERT_EQUAL_INT32(gpsParamDefault("gps_min_sats"),
+                            gpsConfig.gpsMinSats);
+    TEST_ASSERT_EQUAL_INT32(gpsParamDefault("gps_ublox_nav_hz"),
+                            gpsConfig.ubloxNavHz);
+    TEST_ASSERT_EQUAL_INT32(gpsParamDefault("gps_auto_baud_max_supported"),
+                            gpsConfig.autoBaudMax);
+}
+
+static void test_gps_config_defaults(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(16u, sizeof(gpsConfig_t));
+
+    gpsConfigReset();
+    assertGpsDefaults();
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    pgResetAll();
+    assertGpsDefaults();
+}
+
 static void test_v19_blocks_round_trip(void)
 {
     int32_t applied = 0;
@@ -185,7 +247,7 @@ static void test_v19_blocks_round_trip(void)
     TEST_ASSERT_EQUAL_UINT8(6, gpsConfig.sbasMode);
     TEST_ASSERT_EQUAL_UINT8(1, gpsConfig.autoConfig);
     TEST_ASSERT_EQUAL_UINT8(1, gpsConfig.autoBaud);
-    TEST_ASSERT_EQUAL_UINT8(10, gpsConfig.navHz);
+    TEST_ASSERT_EQUAL_UINT8(10, gpsConfig.ubloxNavHz);
 
     TEST_ASSERT_TRUE(paramSet("gps_provider", 3, NULL));
     TEST_ASSERT_TRUE(paramSet("gps_sbas_mode", 2, NULL));
@@ -444,6 +506,7 @@ int main(void)
     RUN_TEST(test_factory_defaults);
     RUN_TEST(test_pg_compass_raw_mag_run);
     RUN_TEST(test_blob_sizes);
+    RUN_TEST(test_gps_config_defaults);
     RUN_TEST(test_v19_blocks_round_trip);
     RUN_TEST(test_blob_round_trips);
     RUN_TEST(test_rc_controls_defaults_and_round_trip);

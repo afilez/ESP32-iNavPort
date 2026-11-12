@@ -621,17 +621,43 @@ bool compassConfigStorageLoad(const uint8_t *in, size_t length)
     return true;
 }
 
+static const gpsConfig_t s_gpsConfigDefaults = {
+    .provider = 0,      /* UBLOX */
+    .sbasMode = 6,      /* NONE */
+    .autoConfig = 1,
+    .autoBaud = 1,
+    .dynModel = 3,      /* AIR_2G */
+    .ubloxGalileo = 0,
+    .ubloxBeidou = 0,
+    .ubloxGlonass = 0,
+    .gpsMinSats = 6,
+    .ubloxNavHz = 10,
+    .autoBaudMax = 5,   /* 230400 */
+};
+
 void gpsConfigReset(void)
 {
-    memset(&gpsConfig, 0, sizeof(gpsConfig));
-    gpsConfig.provider = 0;     /* UBLOX */
-    gpsConfig.sbasMode = 6;     /* NONE */
-    gpsConfig.autoConfig = 1;
-    gpsConfig.autoBaud = 1;
-    gpsConfig.ubloxGalileo = 0;
-    gpsConfig.ubloxBeidou = 0;
-    gpsConfig.ubloxGlonass = 0;
-    gpsConfig.navHz = 10;
+    gpsConfig = s_gpsConfigDefaults;
+}
+
+void gpsConfigResetToDefaults(void)
+{
+    gpsConfigReset();
+    (void)paramSetFromStorage("gps_provider", s_gpsConfigDefaults.provider);
+    (void)paramSetFromStorage("gps_sbas_mode", s_gpsConfigDefaults.sbasMode);
+    (void)paramSetFromStorage("gps_auto_config", s_gpsConfigDefaults.autoConfig);
+    (void)paramSetFromStorage("gps_auto_baud", s_gpsConfigDefaults.autoBaud);
+    (void)paramSetFromStorage("gps_dyn_model", s_gpsConfigDefaults.dynModel);
+    (void)paramSetFromStorage("gps_ublox_use_galileo",
+                              s_gpsConfigDefaults.ubloxGalileo);
+    (void)paramSetFromStorage("gps_ublox_use_beidou",
+                              s_gpsConfigDefaults.ubloxBeidou);
+    (void)paramSetFromStorage("gps_ublox_use_glonass",
+                              s_gpsConfigDefaults.ubloxGlonass);
+    (void)paramSetFromStorage("gps_min_sats", s_gpsConfigDefaults.gpsMinSats);
+    (void)paramSetFromStorage("gps_ublox_nav_hz", s_gpsConfigDefaults.ubloxNavHz);
+    (void)paramSetFromStorage("gps_auto_baud_max_supported",
+                              s_gpsConfigDefaults.autoBaudMax);
 }
 
 size_t gpsConfigStorageBlob(uint8_t *out, size_t capacity)
@@ -639,17 +665,22 @@ size_t gpsConfigStorageBlob(uint8_t *out, size_t capacity)
     if (out == NULL || capacity < GPS_CONFIG_BLOB_SIZE) {
         return 0;
     }
+    memset(&gpsConfig, 0, sizeof(gpsConfig));   /* reserved bytes stay zero */
     gpsConfig.provider = (uint8_t)paramOrDefault("gps_provider", 0);
     gpsConfig.sbasMode = (uint8_t)paramOrDefault("gps_sbas_mode", 6);
     gpsConfig.autoConfig = (uint8_t)paramOrDefault("gps_auto_config", 1);
     gpsConfig.autoBaud = (uint8_t)paramOrDefault("gps_auto_baud", 1);
+    gpsConfig.dynModel = (uint8_t)paramOrDefault("gps_dyn_model", 3);
     gpsConfig.ubloxGalileo =
         (uint8_t)paramOrDefault("gps_ublox_use_galileo", 0);
     gpsConfig.ubloxBeidou =
         (uint8_t)paramOrDefault("gps_ublox_use_beidou", 0);
     gpsConfig.ubloxGlonass =
         (uint8_t)paramOrDefault("gps_ublox_use_glonass", 0);
-    gpsConfig.navHz = (uint8_t)paramOrDefault("gps_ublox_nav_hz", 10);
+    gpsConfig.gpsMinSats = (uint8_t)paramOrDefault("gps_min_sats", 6);
+    gpsConfig.ubloxNavHz = (uint8_t)paramOrDefault("gps_ublox_nav_hz", 10);
+    gpsConfig.autoBaudMax =
+        (uint8_t)paramOrDefault("gps_auto_baud_max_supported", 5);
     memcpy(out, &gpsConfig, GPS_CONFIG_BLOB_SIZE);
     return GPS_CONFIG_BLOB_SIZE;
 }
@@ -665,12 +696,16 @@ bool gpsConfigStorageLoad(const uint8_t *in, size_t length)
     (void)paramSetFromStorage("gps_sbas_mode", gpsConfig.sbasMode);
     (void)paramSetFromStorage("gps_auto_config", gpsConfig.autoConfig);
     (void)paramSetFromStorage("gps_auto_baud", gpsConfig.autoBaud);
+    (void)paramSetFromStorage("gps_dyn_model", gpsConfig.dynModel);
     (void)paramSetFromStorage("gps_ublox_use_galileo",
                               gpsConfig.ubloxGalileo);
     (void)paramSetFromStorage("gps_ublox_use_beidou", gpsConfig.ubloxBeidou);
     (void)paramSetFromStorage("gps_ublox_use_glonass",
                               gpsConfig.ubloxGlonass);
-    (void)paramSetFromStorage("gps_ublox_nav_hz", gpsConfig.navHz);
+    (void)paramSetFromStorage("gps_min_sats", gpsConfig.gpsMinSats);
+    (void)paramSetFromStorage("gps_ublox_nav_hz", gpsConfig.ubloxNavHz);
+    (void)paramSetFromStorage("gps_auto_baud_max_supported",
+                              gpsConfig.autoBaudMax);
     return true;
 }
 

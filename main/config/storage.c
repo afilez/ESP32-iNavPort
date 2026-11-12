@@ -85,7 +85,6 @@ __attribute__((weak)) void fwAutolandApproachReset(void)
 #define STORAGE_DEBOUNCE_MS    1000u
 #define STORAGE_PG_WIRE_BYTES                                                 \
     (PG_BLOCK_BLOB_SIZE_TOTAL + STORAGE_PG_BLOCK_COUNT * STORAGE_PG_HEADER_SIZE)
-#define STORAGE_BLOCK_VER      1u
 
 _Static_assert(STORAGE_HEADER_SIZE + STORAGE_V20_PAYLOAD_MAX <= STORAGE_BLOB_MAX,
                "v20 payload exceeds blob");
@@ -163,6 +162,7 @@ static uint16_t paramPayloadLength(void)
  */
 typedef struct {
     uint8_t  id;
+    uint8_t  version;      /* per-PG layout version; must equal the wire byte */
     uint16_t size;
     uint16_t legacySize;   /* pre-v20 width a v19 blob may still carry, else 0 */
     size_t (*blob)(uint8_t *out, size_t capacity);
@@ -171,47 +171,47 @@ typedef struct {
 } storagePgBlock_t;
 
 static const storagePgBlock_t s_pgBlocks[STORAGE_PG_BLOCK_COUNT] = {
-    {2, BOARD_ALIGNMENT_BLOB_SIZE, 0, boardAlignmentStorageBlob,
+    {2, 1, BOARD_ALIGNMENT_BLOB_SIZE, 0, boardAlignmentStorageBlob,
      boardAlignmentStorageLoad, boardAlignmentReset},
-    {4, MOTOR_MIXER_BLOB_SIZE, 0, motorProfileStorageBlob,
+    {4, 1, MOTOR_MIXER_BLOB_SIZE, 0, motorProfileStorageBlob,
      motorProfileStorageLoad, motorProfileReset},
-    {11, BATTERY_PROFILES_BLOB_SIZE, 0, batteryProfilesStorageBlob,
+    {11, 1, BATTERY_PROFILES_BLOB_SIZE, 0, batteryProfilesStorageBlob,
      batteryProfilesStorageLoad, batteryProfilesReset},
-    {12, CONTROL_RATE_PROFILES_BLOB_SIZE, 60u, controlRateProfilesStorageBlob,
+    {12, 1, CONTROL_RATE_PROFILES_BLOB_SIZE, 60u, controlRateProfilesStorageBlob,
      controlRateProfilesStorageLoad, controlRateProfilesReset},
-    {14, PID_PROFILES_BLOB_SIZE, 0, pidProfilesStorageBlob, pidProfilesStorageLoad,
+    {14, 1, PID_PROFILES_BLOB_SIZE, 0, pidProfilesStorageBlob, pidProfilesStorageLoad,
      pidProfilesReset},
-    {18, SYSTEM_CONFIG_BLOB_SIZE, 0, systemConfigStorageBlob,
+    {18, 1, SYSTEM_CONFIG_BLOB_SIZE, 0, systemConfigStorageBlob,
      systemConfigStorageLoad, systemConfigReset},
-    {20, MIXER_PROFILES_BLOB_SIZE, 0, mixerProfilesStorageBlob,
+    {20, 1, MIXER_PROFILES_BLOB_SIZE, 0, mixerProfilesStorageBlob,
      mixerProfilesStorageLoad, mixerProfilesReset},
-    {25, RC_CONTROLS_CONFIG_BLOB_SIZE, 0, rcControlsConfigStorageBlob,
+    {25, 1, RC_CONTROLS_CONFIG_BLOB_SIZE, 0, rcControlsConfigStorageBlob,
      rcControlsConfigStorageLoad, rcControlsConfigReset},
-    {30, GPS_CONFIG_BLOB_SIZE, 0, gpsConfigStorageBlob, gpsConfigStorageLoad,
-     gpsConfigReset},
-    {37, ADJUSTMENT_RANGES_BLOB_SIZE, 0, adjustmentRangesStorageBlob,
+    {30, 2, GPS_CONFIG_BLOB_SIZE, 0, gpsConfigStorageBlob, gpsConfigStorageLoad,
+     gpsConfigResetToDefaults},
+    {37, 1, ADJUSTMENT_RANGES_BLOB_SIZE, 0, adjustmentRangesStorageBlob,
      adjustmentRangesStorageLoad, adjustmentRangesReset},
-    {40, COMPASS_CONFIG_BLOB_SIZE, 0, compassConfigStorageBlob,
+    {40, 1, COMPASS_CONFIG_BLOB_SIZE, 0, compassConfigStorageBlob,
      compassConfigStorageLoad, compassConfigReset},
-    {41, MODE_CONDITIONS_BLOB_SIZE, 0, modeConditionsStorageBlob,
+    {41, 1, MODE_CONDITIONS_BLOB_SIZE, 0, modeConditionsStorageBlob,
      modeConditionsStorageLoad, modeConditionsReset},
-    {42, SERVO_PARAMS_BLOB_SIZE, 0, servoParamsStorageBlob, servoParamsStorageLoad,
+    {42, 1, SERVO_PARAMS_BLOB_SIZE, 0, servoParamsStorageBlob, servoParamsStorageLoad,
      servoParamsReset},
-    {44, RX_INPUT_CONFIG_BLOB_SIZE, 0, rxInputConfigStorageBlob,
+    {44, 1, RX_INPUT_CONFIG_BLOB_SIZE, 0, rxInputConfigStorageBlob,
      rxInputConfigStorageLoad, rxInputConfigReset},
-    {45, BATTERY_METERS_BLOB_SIZE, 0, batteryMetersStorageBlob,
+    {45, 1, BATTERY_METERS_BLOB_SIZE, 0, batteryMetersStorageBlob,
      batteryMetersStorageLoad, batteryMetersReset},
     /* iNav PG_OSD_LAYOUTS_CONFIG is 1025, which cannot fit the 1-byte wire id;
      * 57 is unassigned in iNav 6.0 parameter_group_ids.h (56 -> 4095). */
-    {57, OSD_LAYOUTS_BLOB_SIZE, 0, osdLayoutsStorageBlob,
+    {57, 1, OSD_LAYOUTS_BLOB_SIZE, 0, osdLayoutsStorageBlob,
      osdLayoutsStorageLoad, osdLayoutsReset},
     /* PG_WAYPOINT_MISSION_STORAGE is 1007, which cannot fit the 1-byte wire
      * id; 58 is unassigned in iNav 8.0 parameter_group_ids.h (56 -> 1000). */
-    {58, WAYPOINT_MISSION_BLOB_SIZE, 0, waypointMissionStorageBlob,
+    {58, 1, WAYPOINT_MISSION_BLOB_SIZE, 0, waypointMissionStorageBlob,
      waypointMissionStorageLoad, waypointMissionReset},
     /* iNav PG_FW_AUTOLAND_APPROACH_CONFIG (1037) cannot fit the 1-byte wire
      * id; 59 is unassigned in iNav 8.0 parameter_group_ids.h. */
-    {59, FW_AUTOLAND_APPROACH_BLOB_SIZE, 0, fwAutolandApproachStorageBlob,
+    {59, 1, FW_AUTOLAND_APPROACH_BLOB_SIZE, 0, fwAutolandApproachStorageBlob,
      fwAutolandApproachStorageLoad, fwAutolandApproachReset},
 };
 
@@ -674,7 +674,7 @@ static bool buildPGBlockRegion(uint8_t *out, size_t capacity)
             return false;
         }
         out[offset] = block->id;
-        out[offset + 1] = STORAGE_BLOCK_VER;
+        out[offset + 1] = block->version;
         writeU16(out + offset + 2, block->size);
         if (block->blob(out + offset + STORAGE_PG_HEADER_SIZE, block->size) !=
             block->size) {
@@ -698,7 +698,7 @@ static int storagePgBlockIndex(uint8_t id)
 }
 
 /*
- * A block whose header length or CRC is wrong resets only itself; the load
+ * A block whose header version, length or CRC is wrong resets only itself; the load
  * still succeeds and storageBlockResetCount() advances.  Structural damage
  * (truncated header, duplicate or unknown id) rejects the whole blob.
  */
@@ -710,6 +710,7 @@ static bool loadPGBlockRegion(const uint8_t *in, size_t length,
 
     while (offset < length) {
         uint8_t id;
+        uint8_t blockVersion;
         uint16_t blockLength;
         uint32_t blockCrc;
         int index;
@@ -719,6 +720,7 @@ static bool loadPGBlockRegion(const uint8_t *in, size_t length,
             return false;
         }
         id = in[offset];
+        blockVersion = in[offset + 1];
         blockLength = readU16(in + offset + 2);
         blockCrc = readU32(in + offset + 4);
         index = storagePgBlockIndex(id);
@@ -729,6 +731,7 @@ static bool loadPGBlockRegion(const uint8_t *in, size_t length,
         seen[index] = true;
         block = &s_pgBlocks[index];
 
+        bool versionOk = blockVersion == block->version;
         bool widthOk = blockLength == block->size ||
             (version == STORAGE_VERSION_V19 && block->legacySize != 0 &&
              blockLength == block->legacySize);
@@ -736,7 +739,10 @@ static bool loadPGBlockRegion(const uint8_t *in, size_t length,
             version <= STORAGE_VERSION_V25 &&
             blockLength == PID_PROFILES_V25_BLOB_SIZE;
 
-        if (legacyPid) {
+        if (!versionOk) {
+            block->reset();
+            ++s_blockResetCount;
+        } else if (legacyPid) {
             if (crc32(in + offset + STORAGE_PG_HEADER_SIZE, blockLength) !=
                     blockCrc ||
                 !pidProfilesStorageLoadV25(

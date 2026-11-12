@@ -1725,6 +1725,115 @@ static void test_t9_mag_neutral_across_v19_to_v30(void)
     }
 }
 
+static void assertGpsParamsDefault(void)
+{
+    static const struct { const char *name; int32_t value; } expected[] = {
+        {"gps_provider", 0}, {"gps_sbas_mode", 6},
+        {"gps_auto_config", 1}, {"gps_auto_baud", 1},
+        {"gps_dyn_model", 3}, {"gps_ublox_use_galileo", 0},
+        {"gps_ublox_use_beidou", 0}, {"gps_ublox_use_glonass", 0},
+        {"gps_min_sats", 6}, {"gps_ublox_nav_hz", 10},
+        {"gps_auto_baud_max_supported", 5},
+    };
+
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i) {
+        int32_t value = -1;
+        TEST_ASSERT_TRUE(paramGet(expected[i].name, &value));
+        TEST_ASSERT_EQUAL_INT32(expected[i].value, value);
+    }
+}
+
+static void setNonDefaultGpsParams(void)
+{
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("gps_provider", 3, &applied));
+    TEST_ASSERT_TRUE(paramSet("gps_sbas_mode", 2, &applied));
+    TEST_ASSERT_TRUE(paramSet("gps_dyn_model", 5, &applied));
+    TEST_ASSERT_TRUE(paramSet("gps_min_sats", 8, &applied));
+    TEST_ASSERT_TRUE(paramSet("gps_auto_baud_max_supported", 7, &applied));
+    TEST_ASSERT_TRUE(paramSet("gps_ublox_nav_hz", 25, &applied));
+}
+
+static void test_pg_block_versions_written(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length;
+    size_t wire = 0;
+
+    TEST_ASSERT_TRUE(storageSave());
+    length = readStored(blob, sizeof(blob));
+
+    size_t gps = findPgBlock(blob, length, 30u, &wire);
+    TEST_ASSERT_TRUE(gps != 0u);
+    TEST_ASSERT_EQUAL_UINT8(2u, blob[gps + 1u]);
+
+    size_t align = findPgBlock(blob, length, 2u, &wire);
+    TEST_ASSERT_TRUE(align != 0u);
+    TEST_ASSERT_EQUAL_UINT8(1u, blob[align + 1u]);
+}
+
+static void test_gps_block_version_mismatch_resets_params(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length;
+    size_t wire = 0;
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    setNonDefaultGpsParams();
+    TEST_ASSERT_TRUE(paramSet("align_board_roll", 900, &applied));
+    TEST_ASSERT_TRUE(storageSave());
+    length = readStored(blob, sizeof(blob));
+
+    size_t gps = findPgBlock(blob, length, 30u, &wire);
+    TEST_ASSERT_TRUE(gps != 0u);
+    TEST_ASSERT_EQUAL_UINT8(2u, blob[gps + 1u]);
+    blob[gps + 1u] = 1u;
+    writeStored(blob, length);
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    pgResetAll();
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(1, storageBlockResetCount());
+
+    assertGpsParamsDefault();
+    TEST_ASSERT_TRUE(paramGet("align_board_roll", &value));
+    TEST_ASSERT_EQUAL_INT32(900, value);
+}
+
+static void test_gps_block_version_two_preserves_params(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length;
+    int32_t value = 0;
+
+    setNonDefaultGpsParams();
+    TEST_ASSERT_TRUE(storageSave());
+    length = readStored(blob, sizeof(blob));
+    writeStored(blob, length);
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    pgResetAll();
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
+
+    TEST_ASSERT_TRUE(paramGet("gps_provider", &value));
+    TEST_ASSERT_EQUAL_INT32(3, value);
+    TEST_ASSERT_TRUE(paramGet("gps_sbas_mode", &value));
+    TEST_ASSERT_EQUAL_INT32(2, value);
+    TEST_ASSERT_TRUE(paramGet("gps_dyn_model", &value));
+    TEST_ASSERT_EQUAL_INT32(5, value);
+    TEST_ASSERT_TRUE(paramGet("gps_min_sats", &value));
+    TEST_ASSERT_EQUAL_INT32(8, value);
+    TEST_ASSERT_TRUE(paramGet("gps_auto_baud_max_supported", &value));
+    TEST_ASSERT_EQUAL_INT32(7, value);
+    TEST_ASSERT_TRUE(paramGet("gps_ublox_nav_hz", &value));
+    TEST_ASSERT_EQUAL_INT32(25, value);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1763,6 +1872,9 @@ int main(void)
     RUN_TEST(test_v25_blob_migrates_gains_and_keeps_the_controller_type);
     RUN_TEST(test_v29_blob_loads_with_default_declination);
     RUN_TEST(test_v28_blob_maps_after_removed_mag_rows);
+    RUN_TEST(test_pg_block_versions_written);
+    RUN_TEST(test_gps_block_version_mismatch_resets_params);
+    RUN_TEST(test_gps_block_version_two_preserves_params);
     RUN_TEST(test_v27_blob_maps_after_removed_imu_rows);
     RUN_TEST(test_t9_mag_neutral_across_v19_to_v30);
     RUN_TEST(test_v23_blob_loads_with_an_empty_mission);
