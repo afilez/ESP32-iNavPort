@@ -356,6 +356,121 @@ void test_dispatch_provider_gating(void)
     TEST_ASSERT_EQUAL_UINT32(0U, mockGnssUbxCalls());
 }
 
+static void reopenAt(uint32_t baud)
+{
+    serialClose(GNSS_TEST_PORT);
+    TEST_ASSERT_TRUE(serialOpen(GNSS_TEST_PORT, PORT_FUNCTION_GNSS, baud,
+                                frame8n1(), false, false,
+                                SERIAL_COMM_FULL_DUPLEX, NULL));
+    TEST_ASSERT_TRUE(gnssUartInit(true));
+    mockGnssFeedReset();
+}
+
+static void runUbxAutobaud(uint32_t *rates, int *count, char *tx, int txCap)
+{
+    uint8_t chunk[128];
+
+    *count = 0;
+    tx[0] = '\0';
+    gnssUartUbxRestart();
+    for (int i = 0; i < 20; i++) {
+        fakeClockSetMs((uint32_t)(1000 + (i + 1) * 100));
+        if (gnssUartUbxAutobaudTick()) {
+            break;
+        }
+        int n = mockSerialPlatformTakeTx(GNSS_TEST_PORT, chunk,
+                                         (int)sizeof(chunk));
+        if (n > 0) {
+            if (rates != NULL && *count < 16) {
+                rates[*count] = mockSerialPlatformBaud(GNSS_TEST_PORT);
+            }
+            (*count)++;
+            if (txCap > 1) {
+                size_t used = strlen(tx);
+                size_t copy = (size_t)n;
+                if (used + copy >= (size_t)txCap) {
+                    copy = (size_t)txCap - used - 1U;
+                }
+                memcpy(tx + used, chunk, copy);
+                tx[used + copy] = '\0';
+            }
+        }
+    }
+}
+
+static int countSubstring(const char *haystack, const char *needle)
+{
+    int count = 0;
+    const char *p = haystack;
+
+    while ((p = strstr(p, needle)) != NULL) {
+        count++;
+        p += strlen(needle);
+    }
+    return count;
+}
+
+void test_ubx_autobaud_bounded_by_max_5(void)
+{
+    uint32_t rates[16];
+    char tx[1024];
+    int count;
+    int32_t applied = -1;
+
+    TEST_ASSERT_TRUE(paramSet("gps_auto_baud", 1, &applied));
+    TEST_ASSERT_TRUE(paramSet("gps_auto_baud_max_supported", 5, &applied));
+    reopenAt(57600U);
+    runUbxAutobaud(rates, &count, tx, sizeof(tx));
+
+    TEST_ASSERT_EQUAL_INT(6, count);
+    TEST_ASSERT_EQUAL_UINT32(115200U, rates[0]);
+    TEST_ASSERT_EQUAL_UINT32(57600U, rates[1]);
+    TEST_ASSERT_EQUAL_UINT32(38400U, rates[2]);
+    TEST_ASSERT_EQUAL_UINT32(19200U, rates[3]);
+    TEST_ASSERT_EQUAL_UINT32(9600U, rates[4]);
+    TEST_ASSERT_EQUAL_UINT32(230400U, rates[5]);
+    TEST_ASSERT_EQUAL_INT(6, countSubstring(tx, ",57600,"));
+    TEST_ASSERT_EQUAL_UINT32(57600U, mockSerialPlatformBaud(GNSS_TEST_PORT));
+}
+
+void test_ubx_autobaud_bounded_by_max_4(void)
+{
+    char tx[1024];
+    int count;
+    int32_t applied = -1;
+
+    TEST_ASSERT_TRUE(paramSet("gps_auto_baud_max_supported", 4, &applied));
+    reopenAt(57600U);
+    runUbxAutobaud(NULL, &count, tx, sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(5, count);
+}
+
+void test_ubx_autobaud_max_7_scans_all(void)
+{
+    char tx[1024];
+    int count;
+    int32_t applied = -1;
+
+    TEST_ASSERT_TRUE(paramSet("gps_auto_baud_max_supported", 7, &applied));
+    reopenAt(57600U);
+    runUbxAutobaud(NULL, &count, tx, sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(8, count);
+}
+
+void test_ubx_autobaud_disabled_sends_nothing(void)
+{
+    char tx[1024];
+    int count;
+    int32_t applied = -1;
+
+    TEST_ASSERT_TRUE(paramSet("gps_auto_baud", 0, &applied));
+    reopenAt(57600U);
+    runUbxAutobaud(NULL, &count, tx, sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, count);
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(GNSS_TEST_PORT));
+    TEST_ASSERT_EQUAL_UINT32(57600U, mockSerialPlatformBaud(GNSS_TEST_PORT));
+}
+
 void test_uart_is_ready_reflects_usage(void)
 {
     TEST_ASSERT_TRUE(gnssUartIsReady());
@@ -391,6 +506,10 @@ int main(void)
     RUN_TEST(test_nmea_restart_sends_no_bytes);
     RUN_TEST(test_auto_baud_off_keeps_configured_baud);
     RUN_TEST(test_dispatch_provider_gating);
+    RUN_TEST(test_ubx_autobaud_bounded_by_max_5);
+    RUN_TEST(test_ubx_autobaud_bounded_by_max_4);
+    RUN_TEST(test_ubx_autobaud_max_7_scans_all);
+    RUN_TEST(test_ubx_autobaud_disabled_sends_nothing);
     RUN_TEST(test_uart_is_ready_reflects_usage);
     return UNITY_END();
 }

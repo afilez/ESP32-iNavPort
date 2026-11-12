@@ -18,6 +18,7 @@
 #include "uart/uart_config.h"
 
 #include <stddef.h>
+#include <stdio.h>
 
 #define GNSS_RING_SIZE       UART_BUF_GNSS_SIZE
 #define GNSS_PUMP_CHUNK      64
@@ -43,6 +44,11 @@ static bool s_ready;
 static uint8_t s_portIdentifier = (uint8_t)SERIAL_PORT_NONE;
 static uint8_t s_autobaudIndex;
 static uint32_t s_baudChangeUntilMs;
+static bool s_ubxScanActive;
+static bool s_ubxScanDone;
+static uint8_t s_ubxScanIndex;
+static uint32_t s_ubxScanNextMs;
+static uint32_t s_ubxTargetBaud;
 
 static void ringReset(void)
 {
@@ -60,6 +66,10 @@ bool gnssUartInit(bool uartReady)
     s_portIdentifier = (uint8_t)SERIAL_PORT_NONE;
     s_autobaudIndex = 0U;
     s_baudChangeUntilMs = 0U;
+    s_ubxScanActive = false;
+    s_ubxScanDone = false;
+    s_ubxScanIndex = 0U;
+    s_ubxScanNextMs = 0U;
 
     if (!uartReady) {
         return false;
@@ -239,6 +249,123 @@ bool gnssUartIsReady(void)
     serialPortUsage_t *usage = serialFindFirstByFunction(PORT_FUNCTION_GNSS);
 
     return usage != NULL && usage->handle != SERIAL_PORT_NONE;
+}
+
+static uint32_t portTargetBaud(void)
+{
+    serialPortUsage_t *usage = serialFindUsage(s_portIdentifier);
+
+    return usage != NULL ? usage->baud : s_autobaudRates[0];
+}
+
+static void sendPubx(uint32_t targetBaud)
+{
+    char body[48];
+    char sentence[56];
+    int bodyLen;
+    uint8_t sum = 0U;
+    int pos = 0;
+
+    bodyLen = snprintf(body, sizeof(body), "PUBX,41,1,0003,0001,%lu,0",
+                       (unsigned long)targetBaud);
+    if (bodyLen <= 0 || bodyLen >= (int)sizeof(body)) {
+        return;
+    }
+    for (int i = 0; i < bodyLen; i++) {
+        sum ^= (uint8_t)body[i];
+    }
+    sentence[pos++] = '$';
+    for (int i = 0; i < bodyLen; i++) {
+        sentence[pos++] = body[i];
+    }
+    sentence[pos++] = '*';
+    {
+        static const char hex[] = "0123456789ABCDEF";
+        sentence[pos++] = hex[(sum >> 4) & 0x0FU];
+        sentence[pos++] = hex[sum & 0x0FU];
+    }
+    sentence[pos++] = '\r';
+    sentence[pos++] = '\n';
+    (void)uartWriteGNSS((const uint8_t *)sentence, pos);
+}
+
+static bool ubxBaudAllowed(uint8_t index)
+{
+    int32_t maxIndex = 5;
+
+    (void)paramGet("gps_auto_baud_max_supported", &maxIndex);
+    if (maxIndex < 0) {
+        maxIndex = 0;
+    }
+    if (maxIndex > 7) {
+        maxIndex = 7;
+    }
+    return index <= (uint8_t)maxIndex;
+}
+
+/*
+ * UBX autobaud start (iNav 8.0 io/gps_ublox.c:1155-1180).
+ *
+ * The scan is non-blocking: gnssUartUbxAutobaudTick() emits one PUBX step per
+ * GPS_BAUD_CHANGE_DELAY.  Every PUBX payload carries the port target baud,
+ * not the scanned rate.  gps_auto_baud_max_supported bounds the scan;
+ * gps_auto_baud=0 skips it entirely.
+ */
+void gnssUartUbxRestart(void)
+{
+    int32_t autoBaud = 1;
+
+    (void)paramGet("gps_auto_baud", &autoBaud);
+    s_ubxScanDone = false;
+    s_ubxScanIndex = 0U;
+    s_ubxScanNextMs = platformMillis();
+    s_ubxTargetBaud = portTargetBaud();
+    if (autoBaud == 0) {
+        s_ubxScanActive = false;
+        (void)serialSetBaudRate(s_portIdentifier, s_ubxTargetBaud);
+        s_ubxScanDone = true;
+        return;
+    }
+    s_ubxScanActive = true;
+}
+
+/*
+ * Advance the UBX autobaud scan.  Returns true exactly once, after the scan
+ * has finished and the port has been returned to its target baud.
+ */
+bool gnssUartUbxAutobaudTick(void)
+{
+    uint32_t now;
+
+    if (s_ubxScanDone) {
+        s_ubxScanDone = false;
+        return true;
+    }
+    if (!s_ubxScanActive) {
+        return false;
+    }
+
+    now = platformMillis();
+    if ((int32_t)(now - s_ubxScanNextMs) < 0) {
+        return false;
+    }
+
+    while (s_ubxScanIndex < GNSS_AUTOBAUD_COUNT &&
+           !ubxBaudAllowed(s_ubxScanIndex)) {
+        s_ubxScanIndex++;
+    }
+    if (s_ubxScanIndex >= GNSS_AUTOBAUD_COUNT) {
+        s_ubxScanActive = false;
+        (void)serialSetBaudRate(s_portIdentifier, s_ubxTargetBaud);
+        s_ubxScanDone = true;
+        return false;
+    }
+
+    (void)serialSetBaudRate(s_portIdentifier, s_autobaudRates[s_ubxScanIndex]);
+    sendPubx(s_ubxTargetBaud);
+    s_ubxScanIndex++;
+    s_ubxScanNextMs = now + GNSS_BAUD_SETTLE_MS;
+    return false;
 }
 
 /*

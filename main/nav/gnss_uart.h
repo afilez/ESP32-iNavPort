@@ -66,6 +66,14 @@ bool gnssUartIsReady(void);
 void gnssUartNmeaRestart(void);
 
 /*
+ * UBX restart callback: starts the non-blocking PUBX autobaud scan.  Tick it
+ * with gnssUartUbxAutobaudTick(); it returns true once when the scan is done
+ * and the port is back at its target baud.  gps_auto_baud=0 skips the scan.
+ */
+void gnssUartUbxRestart(void);
+bool gnssUartUbxAutobaudTick(void);
+
+/*
  * Provider capabilities, mirroring iNav 8.0 io/gps.c:97-122.
  *
  * gnssProviderUsesGnssPort() is true for the providers that own the GNSS UART

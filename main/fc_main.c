@@ -1268,6 +1268,9 @@ static void housekeepingSlot(void *arg)
     while ((count = uartReadGNSS(gnssBuf, (int)sizeof(gnssBuf), 0)) > 0) {
         gnssDispatchBytes(fcGpsProvider(), gnssBuf, count);
     }
+    if (gnssUartUbxAutobaudTick()) {
+        fcGnssUbxRestart();
+    }
     gnssUbxProcess();
     gnssSolutionTick();
     haveFix = gnssGetFix(&fix);
@@ -1700,7 +1703,7 @@ void fcMain(void)
         if (provider == GPS_PROVIDER_UBLOX &&
             paramGet("gps_auto_config", &autoConfig) && autoConfig == 1) {
             (void)gnssUbxInitFromParams();
-            gnssSolutionSetRestart(fcGnssUbxRestart);
+            gnssSolutionSetRestart(gnssUartUbxRestart);
         } else if (provider == GPS_PROVIDER_NMEA) {
             gnssSolutionSetRestart(gnssUartNmeaRestart);
         } else {
