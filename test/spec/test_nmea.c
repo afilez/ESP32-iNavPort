@@ -12,6 +12,7 @@
 #include "fake_uart.h"
 #include "mock_serial_platform.h"
 #include "nav/gnss_uart.h"
+#include "nav/gnss_solution.h"
 #include "nav/nmea.h"
 #include "uart/serial_port.h"
 
@@ -106,7 +107,8 @@ static void fillOverflowSentence(char *out, size_t cap)
 
 static void assertFix(const char *body, int32_t latE7, int32_t lonE7,
                       int32_t altMm, uint8_t fixType, uint8_t satellites,
-                      uint16_t hdop, uint32_t utcMs)
+                      uint16_t hdop, uint16_t ephCm, uint16_t epvCm,
+                      bool validEPE, bool validTime, uint32_t utcMs)
 {
     gnssFix_t fix;
 
@@ -119,9 +121,17 @@ static void assertFix(const char *body, int32_t latE7, int32_t lonE7,
     TEST_ASSERT_EQUAL_UINT8(fixType, fix.fixType);
     TEST_ASSERT_EQUAL_UINT8(satellites, fix.satellites);
     TEST_ASSERT_EQUAL_UINT16(hdop, fix.hdop);
+    TEST_ASSERT_EQUAL_UINT16(ephCm, fix.ephCm);
+    TEST_ASSERT_EQUAL_UINT16(epvCm, fix.epvCm);
+    TEST_ASSERT_EQUAL(validEPE, fix.validEPE);
+    TEST_ASSERT_EQUAL(validTime, fix.validTime);
+    TEST_ASSERT_FALSE(fix.validVelNE);
+    TEST_ASSERT_FALSE(fix.validVelD);
     TEST_ASSERT_EQUAL_UINT32(utcMs, fix.utcMsOfDay);
     TEST_ASSERT_EQUAL_UINT32(1000U, fix.timestampMs);
 }
+
+static uint32_t s_errorsBase;
 
 void setUp(void)
 {
@@ -135,6 +145,7 @@ void setUp(void)
                                 frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
     TEST_ASSERT_TRUE(gnssUartInit(true));
     TEST_ASSERT_TRUE(gnssInit());
+    s_errorsBase = gnssStatsSnapshot().errors;
 }
 
 void tearDown(void)
@@ -144,8 +155,8 @@ void tearDown(void)
 void test_valid_gga_publishes_fix(void)
 {
     assertFix("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,",
-              481173000, 115166667, 545400, 2U, 8U, 90U, 45319000U);
-    TEST_ASSERT_EQUAL_UINT32(0U, gnssChecksumErrors());
+              481173000, 115166667, 545400, 2U, 8U, 90U, 180U, 180U, false, false, 45319000U);
+    TEST_ASSERT_EQUAL_UINT32(s_errorsBase, gnssChecksumErrors());
 }
 
 void test_valid_rmc_updates_speed_and_course(void)
@@ -162,6 +173,10 @@ void test_valid_rmc_updates_speed_and_course(void)
     TEST_ASSERT_EQUAL_INT32(9000, fix.courseCdeg);
     TEST_ASSERT_EQUAL_UINT8(2U, fix.fixType);
     TEST_ASSERT_EQUAL_UINT32(45320000U, fix.utcMsOfDay);
+    TEST_ASSERT_TRUE(fix.validTime);
+    TEST_ASSERT_EQUAL_UINT16(2026U, fix.year);
+    TEST_ASSERT_EQUAL_UINT8(6U, fix.month);
+    TEST_ASSERT_EQUAL_UINT8(23U, fix.day);
 }
 
 void test_nmea_never_reports_velocity_vectors(void)
@@ -193,6 +208,9 @@ void test_get_fix_copies_velocity_model_fields(void)
     seed.velNE_cms[0] = 250;
     seed.velNE_cms[1] = -175;
     seed.velD_cms = -42;
+    seed.fixType = 2U;
+    seed.satellites = 8U;
+    seed.hdop = 90U;
     seed.validVelNE = true;
     seed.validVelD = true;
     gnssSetFixForTest(&seed);
@@ -208,35 +226,27 @@ void test_get_fix_copies_velocity_model_fields(void)
     TEST_ASSERT_TRUE(fix.validVelD);
 }
 
-void test_valid_vtg_uses_knots(void)
+void test_vtg_is_ignored(void)
 {
-    gnssFix_t fix;
+    gnssFix_t before;
+    gnssFix_t after;
 
     feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    TEST_ASSERT_TRUE(gnssGetFix(&before));
     feedBody("GNVTG,90.0,T,,M,10.00,N,18.52,K,A");
-    TEST_ASSERT_TRUE(gnssGetFix(&fix));
-    TEST_ASSERT_TRUE(fix.valid);
-    TEST_ASSERT_EQUAL_INT32(514, fix.speedCms);
-    TEST_ASSERT_EQUAL_INT32(9000, fix.courseCdeg);
-    TEST_ASSERT_EQUAL_UINT8(2U, fix.fixType);
-}
-
-void test_vtg_kmh_fallback(void)
-{
-    gnssFix_t fix;
-
-    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
-    feedBody("GNVTG,90.0,T,,M,,N,18.52,K,A");
-    TEST_ASSERT_TRUE(gnssGetFix(&fix));
-    TEST_ASSERT_EQUAL_INT32(514, fix.speedCms);
-    TEST_ASSERT_EQUAL_INT32(9000, fix.courseCdeg);
+    TEST_ASSERT_TRUE(gnssGetFix(&after));
+    TEST_ASSERT_EQUAL_INT32(before.latE7, after.latE7);
+    TEST_ASSERT_EQUAL_INT32(before.lonE7, after.lonE7);
+    TEST_ASSERT_EQUAL_INT32(before.speedCms, after.speedCms);
+    TEST_ASSERT_EQUAL_INT32(before.courseCdeg, after.courseCdeg);
+    TEST_ASSERT_EQUAL_UINT8(before.fixType, after.fixType);
 }
 
 void test_bad_checksum_is_counted_and_dropped(void)
 {
     feedBodyBadChecksum(
         "GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
-    TEST_ASSERT_EQUAL_UINT32(1U, gnssChecksumErrors());
+    TEST_ASSERT_EQUAL_UINT32(s_errorsBase + 1U, gnssChecksumErrors());
     TEST_ASSERT_FALSE(gnssGetFix(NULL));
 }
 
@@ -252,14 +262,14 @@ void test_non_hex_checksum_is_counted_and_dropped(void)
     star[1] = 'G';
     star[2] = 'Z';
     feedText(sentence);
-    TEST_ASSERT_EQUAL_UINT32(1U, gnssChecksumErrors());
+    TEST_ASSERT_EQUAL_UINT32(s_errorsBase + 1U, gnssChecksumErrors());
     TEST_ASSERT_FALSE(gnssGetFix(NULL));
 }
 
 void test_truncated_sentence_is_dropped(void)
 {
     feedText("$GPGGA,123519,4807.038,N\r\n");
-    TEST_ASSERT_EQUAL_UINT32(0U, gnssChecksumErrors());
+    TEST_ASSERT_EQUAL_UINT32(s_errorsBase, gnssChecksumErrors());
     TEST_ASSERT_FALSE(gnssGetFix(NULL));
 }
 
@@ -331,19 +341,19 @@ void test_short_gga_keeps_last_fix(void)
 void test_south_west_is_negative(void)
 {
     assertFix("GPGGA,123519,4807.038,S,01131.000,W,2,08,0.9,545.4,M,46.9,M,,",
-              -481173000, -115166667, 545400, 2U, 8U, 90U, 45319000U);
+              -481173000, -115166667, 545400, 2U, 8U, 90U, 180U, 180U, false, false, 45319000U);
 }
 
 void test_high_precision_fraction(void)
 {
     assertFix("GPGGA,123519,4807.0381234,N,01131.0000000,E,2,08,0.9,545.4,M,46.9,M,,",
-              481173021, 115166667, 545400, 2U, 8U, 90U, 45319000U);
+              481173021, 115166667, 545400, 2U, 8U, 90U, 180U, 180U, false, false, 45319000U);
 }
 
 void test_e7_rounding_and_carry(void)
 {
     assertFix("GPGGA,123519,4807.038,N,01131.99999995,E,2,08,0.9,545.4,M,46.9,M,,",
-              481173000, 115333333, 545400, 2U, 8U, 90U, 45319000U);
+              481173000, 115333333, 545400, 2U, 8U, 90U, 180U, 180U, false, false, 45319000U);
 }
 
 void test_no_fix_keeps_position_and_reports_invalid(void)
@@ -355,30 +365,37 @@ void test_no_fix_keeps_position_and_reports_invalid(void)
     TEST_ASSERT_TRUE(gnssGetFix(&fix));
     TEST_ASSERT_FALSE(fix.valid);
     TEST_ASSERT_EQUAL_UINT8(0U, fix.fixType);
+    TEST_ASSERT_EQUAL_UINT8(0U, fix.satellites);
+    TEST_ASSERT_EQUAL_UINT16(90U, fix.hdop);
+    TEST_ASSERT_EQUAL_UINT16(180U, fix.ephCm);
+    TEST_ASSERT_EQUAL_UINT16(180U, fix.epvCm);
     TEST_ASSERT_EQUAL_INT32(481173000, fix.latE7);
     TEST_ASSERT_EQUAL_INT32(115166667, fix.lonE7);
 }
 
-void test_rmc_void_clears_fix(void)
+void test_rmc_status_v_keeps_fix(void)
 {
     gnssFix_t fix;
 
     feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
-    feedBody("GPRMC,123520.00,V,,,,,,,,,230626,,,N");
-    TEST_ASSERT_TRUE(gnssGetFix(&fix));
-    TEST_ASSERT_FALSE(fix.valid);
-    TEST_ASSERT_EQUAL_UINT8(0U, fix.fixType);
-}
-
-void test_timeout_invalidates_after_two_seconds(void)
-{
-    gnssFix_t fix;
-
-    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
-    fakeClockSetMs(3000U);
+    feedBody("GPRMC,123520.00,V,4807.038,N,01131.000,E,12.34,45.67,230626,,,A");
     TEST_ASSERT_TRUE(gnssGetFix(&fix));
     TEST_ASSERT_TRUE(fix.valid);
-    fakeClockSetMs(3001U);
+    TEST_ASSERT_EQUAL_UINT8(2U, fix.fixType);
+    TEST_ASSERT_EQUAL_INT32(481173000, fix.latE7);
+    TEST_ASSERT_EQUAL_INT32(632, fix.speedCms);
+    TEST_ASSERT_EQUAL_INT32(4560, fix.courseCdeg);
+}
+
+void test_timeout_invalidates_after_one_second(void)
+{
+    gnssFix_t fix;
+
+    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    fakeClockSetMs(2000U);
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_TRUE(fix.valid);
+    fakeClockSetMs(2001U);
     TEST_ASSERT_TRUE(gnssGetFix(&fix));
     TEST_ASSERT_FALSE(fix.valid);
     TEST_ASSERT_EQUAL_INT32(481173000, fix.latE7);
@@ -395,7 +412,7 @@ void test_inject_fix_publishes_valid_fix(void)
     seed.altMm = 545400;
     seed.speedCms = 1234;
     seed.courseCdeg = 9050;
-    seed.fixType = 3U;
+    seed.fixType = 2U;
     seed.satellites = 10U;
     seed.hdop = 100U;
     seed.valid = true;
@@ -452,15 +469,16 @@ void test_injected_fix_uses_the_same_age_timeout(void)
 
     memset(&seed, 0, sizeof(seed));
     seed.latE7 = 481173000;
-    seed.fixType = 3U;
+    seed.fixType = 2U;
+    seed.satellites = 8U;
     seed.valid = true;
 
     fakeClockSetMs(3000U);
     gnssInjectFix(&seed);
-    fakeClockSetMs(5000U);
+    fakeClockSetMs(4000U);
     TEST_ASSERT_TRUE(gnssGetFix(&fix));
     TEST_ASSERT_TRUE(fix.valid);
-    fakeClockSetMs(5001U);
+    fakeClockSetMs(4001U);
     TEST_ASSERT_TRUE(gnssGetFix(&fix));
     TEST_ASSERT_FALSE(fix.valid);
     TEST_ASSERT_EQUAL_INT32(481173000, fix.latE7);
@@ -472,16 +490,15 @@ void test_multi_sentence_state_is_merged(void)
 
     feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
     feedBody("GPRMC,123520.00,A,4807.039,N,01131.001,E,10.00,90.00,230626,,,A");
-    feedBody("GNVTG,91.5,T,,M,12.00,N,22.22,K,A");
     TEST_ASSERT_TRUE(gnssGetFix(&fix));
     TEST_ASSERT_TRUE(fix.valid);
     TEST_ASSERT_EQUAL_UINT8(2U, fix.fixType);
     TEST_ASSERT_EQUAL_UINT8(8U, fix.satellites);
     TEST_ASSERT_EQUAL_UINT16(90U, fix.hdop);
-    TEST_ASSERT_EQUAL_INT32(481173167, fix.latE7);
-    TEST_ASSERT_EQUAL_INT32(115166833, fix.lonE7);
-    TEST_ASSERT_EQUAL_INT32(617, fix.speedCms);
-    TEST_ASSERT_EQUAL_INT32(9150, fix.courseCdeg);
+    TEST_ASSERT_EQUAL_INT32(481173000, fix.latE7);
+    TEST_ASSERT_EQUAL_INT32(115166667, fix.lonE7);
+    TEST_ASSERT_EQUAL_INT32(514, fix.speedCms);
+    TEST_ASSERT_EQUAL_INT32(9000, fix.courseCdeg);
 }
 
 void test_latitude_above_ninety_is_rejected(void)
@@ -513,7 +530,7 @@ void test_longitude_above_one_eighty_is_rejected(void)
 void test_unknown_sentence_is_ignored(void)
 {
     feedBody("GPXYZ,123519,4807.038,N");
-    TEST_ASSERT_EQUAL_UINT32(0U, gnssChecksumErrors());
+    TEST_ASSERT_EQUAL_UINT32(s_errorsBase, gnssChecksumErrors());
     TEST_ASSERT_FALSE(gnssGetFix(NULL));
 }
 
@@ -524,7 +541,7 @@ void test_overlong_sentence_is_dropped_without_overrun(void)
 
     fillOverflowSentence(overflow, sizeof(overflow));
     feedText(overflow);
-    TEST_ASSERT_EQUAL_UINT32(0U, gnssChecksumErrors());
+    TEST_ASSERT_EQUAL_UINT32(s_errorsBase, gnssChecksumErrors());
     TEST_ASSERT_FALSE(gnssGetFix(NULL));
 
     feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
@@ -554,6 +571,62 @@ void test_gnss_process_drains_transport(void)
     TEST_ASSERT_EQUAL_INT32(481173000, fix.latE7);
 }
 
+void test_talkers_gl_ga_are_rejected(void)
+{
+    gnssFix_t before;
+    gnssFix_t after;
+
+    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    TEST_ASSERT_TRUE(gnssGetFix(&before));
+    feedBody("GLGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    TEST_ASSERT_TRUE(gnssGetFix(&after));
+    TEST_ASSERT_EQUAL_INT32(before.latE7, after.latE7);
+    TEST_ASSERT_EQUAL_INT32(before.lonE7, after.lonE7);
+    feedBody("GAGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    TEST_ASSERT_TRUE(gnssGetFix(&after));
+    TEST_ASSERT_EQUAL_INT32(before.latE7, after.latE7);
+}
+
+void test_talker_gn_is_accepted(void)
+{
+    gnssFix_t fix;
+
+    feedBody("GNGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    feedBody("GNRMC,123519.50,A,4807.038,N,01131.000,E,10.00,90.00,230626,,,A");
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_EQUAL_INT32(481173000, fix.latE7);
+    TEST_ASSERT_EQUAL_INT32(514, fix.speedCms);
+    TEST_ASSERT_EQUAL_INT32(9000, fix.courseCdeg);
+}
+
+void test_rmc_millis_and_date_time(void)
+{
+    gnssFix_t fix;
+
+    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    feedBody("GPRMC,123519.50,A,4807.038,N,01131.000,E,10.00,90.00,230626,,,A");
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_EQUAL_UINT8(12U, fix.hour);
+    TEST_ASSERT_EQUAL_UINT8(35U, fix.minute);
+    TEST_ASSERT_EQUAL_UINT8(19U, fix.second);
+    TEST_ASSERT_EQUAL_UINT16(680U, fix.millis);
+    TEST_ASSERT_EQUAL_UINT32(45319680U, fix.utcMsOfDay);
+    TEST_ASSERT_EQUAL_UINT16(2026U, fix.year);
+    TEST_ASSERT_EQUAL_UINT8(6U, fix.month);
+    TEST_ASSERT_EQUAL_UINT8(23U, fix.day);
+    TEST_ASSERT_TRUE(fix.validTime);
+}
+
+void test_rmc_millis_bitwise_zero_case(void)
+{
+    gnssFix_t fix;
+
+    feedBody("GPRMC,123519.00,A,,,,,,10.00,90.00,230626,,,A");
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_EQUAL_UINT16(40U, fix.millis);
+    TEST_ASSERT_TRUE(fix.validTime);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -561,8 +634,7 @@ int main(void)
     RUN_TEST(test_valid_rmc_updates_speed_and_course);
     RUN_TEST(test_nmea_never_reports_velocity_vectors);
     RUN_TEST(test_get_fix_copies_velocity_model_fields);
-    RUN_TEST(test_valid_vtg_uses_knots);
-    RUN_TEST(test_vtg_kmh_fallback);
+    RUN_TEST(test_vtg_is_ignored);
     RUN_TEST(test_bad_checksum_is_counted_and_dropped);
     RUN_TEST(test_non_hex_checksum_is_counted_and_dropped);
     RUN_TEST(test_truncated_sentence_is_dropped);
@@ -575,8 +647,8 @@ int main(void)
     RUN_TEST(test_high_precision_fraction);
     RUN_TEST(test_e7_rounding_and_carry);
     RUN_TEST(test_no_fix_keeps_position_and_reports_invalid);
-    RUN_TEST(test_rmc_void_clears_fix);
-    RUN_TEST(test_timeout_invalidates_after_two_seconds);
+    RUN_TEST(test_rmc_status_v_keeps_fix);
+    RUN_TEST(test_timeout_invalidates_after_one_second);
     RUN_TEST(test_inject_fix_publishes_valid_fix);
     RUN_TEST(test_inject_invalid_fix_is_not_valid);
     RUN_TEST(test_injected_fix_uses_the_same_age_timeout);
@@ -587,5 +659,9 @@ int main(void)
     RUN_TEST(test_overlong_sentence_is_dropped_without_overrun);
     RUN_TEST(test_null_and_empty_feed_are_safe);
     RUN_TEST(test_gnss_process_drains_transport);
+    RUN_TEST(test_talkers_gl_ga_are_rejected);
+    RUN_TEST(test_talker_gn_is_accepted);
+    RUN_TEST(test_rmc_millis_and_date_time);
+    RUN_TEST(test_rmc_millis_bitwise_zero_case);
     return UNITY_END();
 }

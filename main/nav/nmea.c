@@ -2,7 +2,7 @@
  * NMEA 0183 parser (N1).
  *
  * Contract: docs/fc/components/n1-nmea-parser.md sections 3, 4 and 5.
- * Reference: iNav 6.0 GNSS/NMEA handling; NMEA 0183 GGA/RMC/VTG field order.
+ * Reference: iNav 8.0 src/main/io/gps_nmea.c:118-250 (GGA/RMC decoding).
  */
 
 #include "nav/nmea.h"
@@ -12,11 +12,15 @@
 #include "platform.h"
 
 #include <stddef.h>
+#include <string.h>
 
 #define NMEA_MAX_FIELDS 20U
 #define NMEA_FRACTION_DIGITS 7
-#define NMEA_CDEG_WRAP 36000LL
 #define NMEA_COORD_SCALE 10000000LL
+/* iNav gps.c:514-522 caps hdop and EPE at 9999. */
+#define NMEA_PRECISION_UNKNOWN 9999U
+/* iNav gps_private.h:24 GPS_HDOP_TO_EPH_MULTIPLIER. */
+#define NMEA_HDOP_TO_EPH_MULTIPLIER 2U
 
 typedef struct {
     const char *ptr;
@@ -32,7 +36,6 @@ typedef struct {
 
 static nmeaRx_t s_rx;
 static gnssFix_t s_fix;
-static uint32_t s_checksumErrors;
 
 static int32_t saturateInt32(int64_t value)
 {
@@ -62,11 +65,6 @@ static int hexDigit(char c)
 static bool isDigit(char c)
 {
     return c >= '0' && c <= '9';
-}
-
-static bool isUpper(char c)
-{
-    return c >= 'A' && c <= 'Z';
 }
 
 static bool parseUnsigned(const char *s, uint16_t len, uint32_t max,
@@ -318,53 +316,6 @@ static bool parseCoordinate(const char *s, uint16_t len, bool latitude,
     return true;
 }
 
-static bool parseCourse(const char *s, uint16_t len, int32_t *outCdeg)
-{
-    int64_t value;
-
-    if (!parseDecimalScale(s, len, 100, &value) || value < 0) {
-        return false;
-    }
-    value %= NMEA_CDEG_WRAP;
-    *outCdeg = (int32_t)value;
-    return true;
-}
-
-static bool knotsToCms(int64_t milliKnots, int32_t *outCms)
-{
-    int64_t value;
-
-    if (milliKnots > INT64_MAX / 463) {
-        *outCms = INT32_MAX;
-        return true;
-    }
-    if (milliKnots < INT64_MIN / 463) {
-        *outCms = INT32_MIN;
-        return true;
-    }
-    value = milliKnots * 463;
-    if (value >= 0) {
-        value = (value + 4500) / 9000;
-    } else {
-        value = (value - 4500) / 9000;
-    }
-    *outCms = saturateInt32(value);
-    return true;
-}
-
-static bool kmhToCms(int64_t milliKmh, int32_t *outCms)
-{
-    int64_t value = milliKmh;
-
-    if (value >= 0) {
-        value = (value + 18) / 36;
-    } else {
-        value = (value - 18) / 36;
-    }
-    *outCms = saturateInt32(value);
-    return true;
-}
-
 static uint16_t splitFields(const char *body, uint16_t len,
                             nmeaField_t *fields, uint16_t maxFields)
 {
@@ -386,200 +337,180 @@ static uint16_t splitFields(const char *body, uint16_t len,
     return count;
 }
 
-static bool sentenceType(const nmeaField_t *field, const char *type)
+/*
+ * iNav gps_nmea.c:67-84 grab_fields(): keep `mult` fractional digits
+ * (mult == 0 keeps the integer part only); the 16th character aborts.
+ */
+static uint32_t grabFields(const nmeaField_t *field, uint8_t mult)
 {
-    return field->len == 5 &&
-           isUpper(field->ptr[0]) &&
-           isUpper(field->ptr[1]) &&
-           field->ptr[2] == type[0] &&
-           field->ptr[3] == type[1] &&
-           field->ptr[4] == type[2];
+    uint16_t limit = field->len;
+    uint16_t i;
+    uint32_t value = 0;
+
+    for (i = 0; i < limit; i++) {
+        if (field->ptr[i] == '.') {
+            i++;
+            if (mult == 0U) {
+                break;
+            }
+            limit = (uint16_t)(i + mult);
+            if (limit > field->len) {
+                limit = field->len;
+            }
+        }
+        if (i >= limit) {
+            break;
+        }
+        value *= 10U;
+        if (field->ptr[i] >= '0' && field->ptr[i] <= '9') {
+            value += (uint32_t)(field->ptr[i] - '0');
+        }
+        if (i >= 15U) {
+            return 0U;
+        }
+    }
+    return value;
+}
+
+/* iNav gps_nmea.c:123-128: only GP/GN GGA and RMC are decoded. */
+static bool sentenceIs(const nmeaField_t *field, const char *sentence)
+{
+    return field->len == 5U && memcmp(field->ptr, sentence, 5U) == 0;
 }
 
 static bool applyGga(const nmeaField_t *f, uint16_t count)
 {
-    uint32_t value;
-    uint8_t fixType;
-    uint8_t satellites = 0;
-    uint16_t hdop = s_fix.hdop;
     uint32_t utc = s_fix.utcMsOfDay;
+    bool haveUtc = false;
+    bool fix;
     int32_t latE7;
     int32_t lonE7;
     int32_t altMm;
+    uint32_t hdop;
+    uint32_t epe;
     int64_t scaled;
-    bool haveUtc = false;
 
     if (count < 10U) {
         return false;
     }
-    if (!parseUnsigned(f[6].ptr, f[6].len, 255U, &value)) {
-        return false;
-    }
-    fixType = (uint8_t)value;
 
-    if (f[7].len > 0) {
-        if (!parseUnsigned(f[7].ptr, f[7].len, 255U, &value)) {
-            return false;
-        }
-        satellites = (uint8_t)value;
-    }
-    if (f[8].len > 0) {
-        if (!parseDecimalScale(f[8].ptr, f[8].len, 100, &scaled) ||
-            scaled < 0) {
-            return false;
-        }
-        if (scaled > 65535) {
-            scaled = 65535;
-        }
-        hdop = (uint16_t)scaled;
-    }
-    if (f[1].len > 0) {
+    /* Local compatibility: GGA time is still parsed.  iNav leaves the GGA
+       time case disabled (gps_nmea.c:134-135); RMC owns date/time. */
+    if (f[1].len > 0U) {
         if (!parseUtc(f[1].ptr, f[1].len, &utc)) {
             return false;
         }
         haveUtc = true;
     }
 
-    if (fixType >= 2U) {
-        if (f[1].len == 0 || f[2].len == 0 || f[3].len == 0 ||
-            f[4].len == 0 || f[5].len == 0 || f[9].len == 0) {
-            return false;
-        }
-        if (!parseCoordinate(f[2].ptr, f[2].len, true, &latE7) ||
-            (f[3].ptr[0] != 'N' && f[3].ptr[0] != 'S') ||
-            !parseCoordinate(f[4].ptr, f[4].len, false, &lonE7) ||
-            (f[5].ptr[0] != 'E' && f[5].ptr[0] != 'W')) {
-            return false;
-        }
-        if (f[3].ptr[0] == 'S') {
-            latE7 = -latE7;
-        }
-        if (f[5].ptr[0] == 'W') {
-            lonE7 = -lonE7;
-        }
-        if (!parseDecimalScale(f[9].ptr, f[9].len, 1000, &scaled)) {
-            return false;
-        }
-        altMm = saturateInt32(scaled);
+    /* iNav gps_nmea.c:150-156: fix means field 6 starts above '0'. */
+    fix = f[6].len > 0U && f[6].ptr[0] > '0';
 
-        s_fix.latE7 = latE7;
-        s_fix.lonE7 = lonE7;
-        s_fix.altMm = altMm;
-    }
-    s_fix.fixType = fixType;
-    s_fix.satellites = satellites;
-    s_fix.hdop = hdop;
-    if (haveUtc) {
-        s_fix.utcMsOfDay = utc;
-    }
-    s_fix.valid = fixType >= 2U;
-    return true;
-}
+    /* iNav gps_nmea.c:157-159,203: numSat is always copied from field 7. */
+    s_fix.satellites = (uint8_t)grabFields(&f[7], 0U);
 
-static bool applyRmc(const nmeaField_t *f, uint16_t count)
-{
-    uint32_t utc = s_fix.utcMsOfDay;
-    int32_t latE7;
-    int32_t lonE7;
-    int32_t speedCms;
-    int32_t courseCdeg;
-    int64_t scaled;
-    uint16_t i;
-    bool haveUtc = false;
-
-    if (count < 10U || f[2].len != 1U) {
-        return false;
-    }
-    if (f[2].ptr[0] != 'A' && f[2].ptr[0] != 'V') {
-        return false;
-    }
-    if (f[1].len > 0) {
-        if (!parseUtc(f[1].ptr, f[1].len, &utc)) {
-            return false;
-        }
-        haveUtc = true;
-    }
-    if (f[2].ptr[0] == 'V') {
+    if (!fix) {
+        /* iNav gps_nmea.c:217-219: only fixType changes; hdop/eph/epv/llh and
+           the last position stay untouched. */
         s_fix.fixType = 0U;
-        s_fix.valid = false;
+        /* iNav gps_nmea.c:221-223. */
+        s_fix.validVelNE = false;
+        s_fix.validVelD = false;
         if (haveUtc) {
             s_fix.utcMsOfDay = utc;
         }
         return true;
     }
-    if (!haveUtc || f[3].len == 0 || f[4].len == 0 ||
-        f[5].len == 0 || f[6].len == 0 || f[7].len == 0 ||
-        f[8].len == 0 || f[9].len != 6U) {
+
+    if (f[2].len == 0U || f[3].len == 0U || f[4].len == 0U ||
+        f[5].len == 0U || f[9].len == 0U) {
         return false;
     }
-    for (i = 0; i < 6U; i++) {
-        if (!isDigit(f[9].ptr[i])) {
-            return false;
-        }
-    }
-    if (!parseCoordinate(f[3].ptr, f[3].len, true, &latE7) ||
-        (f[4].ptr[0] != 'N' && f[4].ptr[0] != 'S') ||
-        !parseCoordinate(f[5].ptr, f[5].len, false, &lonE7) ||
-        (f[6].ptr[0] != 'E' && f[6].ptr[0] != 'W')) {
+    if (!parseCoordinate(f[2].ptr, f[2].len, true, &latE7) ||
+        (f[3].ptr[0] != 'N' && f[3].ptr[0] != 'S') ||
+        !parseCoordinate(f[4].ptr, f[4].len, false, &lonE7) ||
+        (f[5].ptr[0] != 'E' && f[5].ptr[0] != 'W')) {
         return false;
     }
-    if (f[4].ptr[0] == 'S') {
+    if (f[3].ptr[0] == 'S') {
         latE7 = -latE7;
     }
-    if (f[6].ptr[0] == 'W') {
+    if (f[5].ptr[0] == 'W') {
         lonE7 = -lonE7;
     }
-    if (!parseDecimalScale(f[7].ptr, f[7].len, 1000, &scaled)) {
+    if (!parseDecimalScale(f[9].ptr, f[9].len, 1000, &scaled)) {
         return false;
     }
-    (void)knotsToCms(scaled, &speedCms);
-    if (!parseCourse(f[8].ptr, f[8].len, &courseCdeg)) {
-        return false;
+    altMm = saturateInt32(scaled);
+
+    /* iNav gps_nmea.c:160-161 with gps.c:519-522. */
+    hdop = grabFields(&f[8], 1U) * 10U;
+    if (hdop > NMEA_PRECISION_UNKNOWN) {
+        hdop = NMEA_PRECISION_UNKNOWN;
+    }
+    epe = hdop * NMEA_HDOP_TO_EPH_MULTIPLIER;
+    if (epe > NMEA_PRECISION_UNKNOWN) {
+        epe = NMEA_PRECISION_UNKNOWN;
     }
 
     s_fix.latE7 = latE7;
     s_fix.lonE7 = lonE7;
-    s_fix.speedCms = speedCms;
-    s_fix.courseCdeg = courseCdeg;
-    s_fix.utcMsOfDay = utc;
-    s_fix.valid = true;
+    s_fix.altMm = altMm;
+    s_fix.fixType = 2U; /* iNav gps_nmea.c:205 GPS_FIX_3D */
+    s_fix.hdop = (uint16_t)hdop;
+    s_fix.ephCm = (uint16_t)epe;
+    s_fix.epvCm = (uint16_t)epe;
+    s_fix.validEPE = false;   /* iNav gps_nmea.c:215 */
+    s_fix.validVelNE = false; /* iNav gps_nmea.c:221-223 */
+    s_fix.validVelD = false;
+    if (haveUtc) {
+        s_fix.utcMsOfDay = utc;
+    }
     return true;
 }
 
-static bool applyVtg(const nmeaField_t *f, uint16_t count)
+static bool applyRmc(const nmeaField_t *f, uint16_t count)
 {
-    int32_t courseCdeg = s_fix.courseCdeg;
-    int32_t speedCms = s_fix.speedCms;
-    int64_t scaled;
-    bool updated = false;
+    uint32_t date;
+    uint32_t time;
 
-    if (count < 2U) {
+    if (count < 10U) {
         return false;
     }
-    if (f[1].len > 0) {
-        if (!parseCourse(f[1].ptr, f[1].len, &courseCdeg)) {
-            return false;
-        }
-        updated = true;
+
+    /* iNav gps_nmea.c:171-172. */
+    time = grabFields(&f[1], 2U);
+    /* iNav gps_nmea.c:174-175. */
+    s_fix.speedCms = (int32_t)((grabFields(&f[7], 1U) * 5144U) / 1000U);
+    /* iNav gps_nmea.c:177-178: ground course is degrees * 10. */
+    s_fix.courseCdeg = (int32_t)(grabFields(&f[8], 1U) * 10U);
+    /* iNav gps_nmea.c:180-181. */
+    date = grabFields(&f[9], 0U);
+
+    /* iNav never reads the RMC status field (gps_nmea.c:168-183), so an RMC
+       "V" sentence does not change fixType.  Position fields 3-6 are not
+       parsed either; GGA owns lat/lon/alt. */
+
+    if (time != 0U) {
+        s_fix.hour = (uint8_t)((time / 1000000U) % 100U);
+        s_fix.minute = (uint8_t)((time / 10000U) % 100U);
+        s_fix.second = (uint8_t)((time / 100U) % 100U);
+        /* iNav gps_nmea.c:237: (time & 100) * 10, bitwise AND kept as is. */
+        s_fix.millis = (uint16_t)((time & 100U) * 10U);
+        s_fix.utcMsOfDay =
+            ((uint32_t)s_fix.hour * 3600U + (uint32_t)s_fix.minute * 60U +
+             (uint32_t)s_fix.second) * 1000U + (uint32_t)s_fix.millis;
     }
-    if (f[5].len > 0) {
-        if (!parseDecimalScale(f[5].ptr, f[5].len, 1000, &scaled)) {
-            return false;
-        }
-        (void)knotsToCms(scaled, &speedCms);
-        updated = true;
-    } else if (count > 7U && f[7].len > 0) {
-        if (!parseDecimalScale(f[7].ptr, f[7].len, 1000, &scaled)) {
-            return false;
-        }
-        (void)kmhToCms(scaled, &speedCms);
-        updated = true;
+
+    /* iNav gps_nmea.c:229-242. */
+    if (date != 0U && time != 0U) {
+        s_fix.year = (uint16_t)((date % 100U) + 2000U);
+        s_fix.month = (uint8_t)((date / 100U) % 100U);
+        s_fix.day = (uint8_t)((date / 10000U) % 100U);
+        s_fix.validTime = true;
+    } else {
+        s_fix.validTime = false;
     }
-    if (!updated) {
-        return false;
-    }
-    s_fix.courseCdeg = courseCdeg;
-    s_fix.speedCms = speedCms;
     return true;
 }
 
@@ -612,7 +543,7 @@ static void finishSentence(uint16_t len)
     high = hexDigit(s_rx.text[star + 1U]);
     low = hexDigit(s_rx.text[star + 2U]);
     if (high < 0 || low < 0) {
-        s_checksumErrors++;
+        gnssStatsError();
         return;
     }
     for (i = 1; i < star; i++) {
@@ -620,7 +551,7 @@ static void finishSentence(uint16_t len)
     }
     expected = (uint8_t)(((uint8_t)high << 4) | (uint8_t)low);
     if (checksum != expected) {
-        s_checksumErrors++;
+        gnssStatsError();
         return;
     }
     count = splitFields(s_rx.text + 1, (uint16_t)(star - 1U), fields,
@@ -628,49 +559,34 @@ static void finishSentence(uint16_t len)
     if (count == 0) {
         return;
     }
-    if (sentenceType(&fields[0], "GGA")) {
-        (void)applyGga(fields, count);
-    } else if (sentenceType(&fields[0], "RMC")) {
-        (void)applyRmc(fields, count);
-    } else if (sentenceType(&fields[0], "VTG")) {
-        (void)applyVtg(fields, count);
+    if (sentenceIs(&fields[0], "GPGGA") ||
+        sentenceIs(&fields[0], "GNGGA")) {
+        gnssStatsPacket();
+        if (!applyGga(fields, count)) {
+            return;
+        }
+    } else if (sentenceIs(&fields[0], "GPRMC") ||
+               sentenceIs(&fields[0], "GNRMC")) {
+        gnssStatsPacket();
+        if (!applyRmc(fields, count)) {
+            return;
+        }
     } else {
         return;
     }
-    /* iNav io/gps_nmea.c: "NMEA does not report VELNED". */
-    s_fix.validVelNE = false;
-    s_fix.validVelD = false;
     gnssSolutionWriteDriver(&s_fix);
     gnssSolutionPublish(false);
 }
 
 bool gnssInit(void)
 {
-    uint16_t i;
-
-    s_rx.len = 0;
-    s_rx.collecting = false;
-    s_rx.overflow = false;
-    for (i = 0; i < NMEA_MAX_SENTENCE; i++) {
-        s_rx.text[i] = '\0';
-    }
-    s_fix.latE7 = 0;
-    s_fix.lonE7 = 0;
-    s_fix.altMm = 0;
-    s_fix.speedCms = 0;
-    s_fix.courseCdeg = 0;
-    s_fix.fixType = 0;
-    s_fix.satellites = 0;
-    s_fix.hdop = 0;
-    s_fix.timestampMs = 0;
-    s_fix.valid = false;
-    s_fix.utcMsOfDay = 0;
-    s_fix.velNE_cms[0] = 0;
-    s_fix.velNE_cms[1] = 0;
-    s_fix.velD_cms = 0;
-    s_fix.validVelNE = false;
-    s_fix.validVelD = false;
-    s_checksumErrors = 0;
+    memset(&s_rx, 0, sizeof(s_rx));
+    memset(&s_fix, 0, sizeof(s_fix));
+    /* iNav gps.c:415-428 gpsResetSolution(): accuracy starts at 9999. */
+    s_fix.hdop = NMEA_PRECISION_UNKNOWN;
+    s_fix.ephCm = NMEA_PRECISION_UNKNOWN;
+    s_fix.epvCm = NMEA_PRECISION_UNKNOWN;
+    gnssSolutionReset();
     return true;
 }
 
@@ -729,7 +645,7 @@ void gnssProcess(void)
 
 uint32_t gnssChecksumErrors(void)
 {
-    return s_checksumErrors;
+    return gnssStatsSnapshot().errors;
 }
 
 void gnssInjectFix(const gnssFix_t *fix)
