@@ -5910,6 +5910,63 @@ static void test_only_one_cli_session_is_active(void)
 }
 
 #ifndef TEST_CONSOLE_NO_MAIN
+static void test_gps_get_text_matches_inav(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("get gps_provider\r\nget gps_dyn_model\r\n"
+             "get gps_auto_baud_max_supported\r\nget gps_min_sats\r\n"
+             "get gps_auto_config\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("get gps_provider\r\n");
+    expectedAppendParamLine("gps_provider", 0);
+    expectedAppendGetValues("UBLOX, MSP, FAKE, NMEA");
+    expectedAppend("get gps_dyn_model\r\n");
+    expectedAppendParamLine("gps_dyn_model", 3);
+    expectedAppendGetValues("PEDESTRIAN, AUTOMOTIVE, AIR_1G, AIR_2G, AIR_4G, SEA, MOWER");
+    expectedAppend("get gps_auto_baud_max_supported\r\n");
+    expectedAppendParamLine("gps_auto_baud_max_supported", 5);
+    expectedAppendGetValues("115200, 57600, 38400, 19200, 9600, 230400, 460800, 921600");
+    expectedAppend("get gps_min_sats\r\n");
+    expectedAppendParamLine("gps_min_sats", 6);
+    expectedAppendGetRange("5", "10");
+    expectedAppend("get gps_auto_config\r\n");
+    expectedAppendParamLine("gps_auto_config", 1);
+    expectedAppendGetValues("OFF, ON");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_gps_set_names_and_bounds(void)
+{
+    int32_t value = 0;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("set gps_dyn_model = SEA\r\n");
+    processAll();
+    TEST_ASSERT_TRUE(paramGet("gps_dyn_model", &value));
+    TEST_ASSERT_EQUAL_INT32(5, value);
+
+    fcConsoleStubClearCapture();
+    feedText("set gps_auto_baud_max_supported = 921600\r\n");
+    processAll();
+    TEST_ASSERT_TRUE(paramGet("gps_auto_baud_max_supported", &value));
+    TEST_ASSERT_EQUAL_INT32(7, value);
+
+    fcConsoleStubClearCapture();
+    feedText("set gps_provider = 4\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "### ERROR"));
+    TEST_ASSERT_TRUE(paramGet("gps_provider", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -6020,6 +6077,8 @@ int main(void)
     RUN_TEST(test_get_single_parameter);
     RUN_TEST(test_get_substring_match);
     RUN_TEST(test_get_enum_parameter_prints_allowed_values);
+    RUN_TEST(test_gps_get_text_matches_inav);
+    RUN_TEST(test_gps_set_names_and_bounds);
     RUN_TEST(test_enum_value_names_match_port_config);
     RUN_TEST(test_get_all_parameters);
     RUN_TEST(test_get_unknown_parameter);

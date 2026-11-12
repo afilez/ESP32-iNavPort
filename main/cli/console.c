@@ -3176,9 +3176,13 @@ static bool cmdSet(int argc, char **argv)
 
         if (isFixedQParam(p)) {
             validValue = parseFixedQ(valueText, fixedQScale(p), &value);
+        } else if (p->enumTable != NULL) {
+            /* Lookup values are printed as their names (for example the baud
+             * lookup prints 921600), so accept the name before a raw index. */
+            validValue = parseEnumValue(p, valueText, &value) ||
+                         parseNumeric(valueText, &value);
         } else {
-            validValue = parseNumeric(valueText, &value) ||
-                         parseEnumValue(p, valueText, &value);
+            validValue = parseNumeric(valueText, &value);
         }
         if (!validValue) {
             writeStr("### ERROR: Invalid value. ");
