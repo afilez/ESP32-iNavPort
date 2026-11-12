@@ -58,7 +58,7 @@
 static imuSample_t s_imuSample;
 static bool s_imuSampleValid;
 
-bool sensorBusGetImu(imuSample_t *out)
+bool attitudeGetPreparedImu(imuSample_t *out)
 {
     if (!s_imuSampleValid || out == NULL) {
         return false;
@@ -375,12 +375,12 @@ static void test_yaw_p_adjustment_changes_control_output(void)
     controlProcess(&rc, &attitude, &verdict, CONTROL_DT_US);
     afterDuty = mockPwmLedcDuty(YAW_PWM_INDEX);
 
-    /* iNav gyro Z is clockwise-negative, so control.c uses yawRate = -gz
-     * (flight/imu.c:555-568).  With centred yaw stick the project gz = -2703
-     * is a positive iNav rate, the error is negative and the yaw output drives
-     * below neutral; a larger P gain must make that negative output larger. */
-    TEST_ASSERT_TRUE(afterDuty < beforeDuty);
-    TEST_ASSERT_TRUE(pulseUs(YAW_PWM_INDEX) < 1500);
+    /* iNav flight/pid.c:1189-1192 feeds gyro.gyroADCf straight into the rate
+     * PID.  With centred yaw stick gz = -2703 is a negative measured yaw rate,
+     * the error is positive and the yaw output drives above neutral; a larger
+     * P gain must make that positive output larger. */
+    TEST_ASSERT_TRUE(afterDuty > beforeDuty);
+    TEST_ASSERT_TRUE(pulseUs(YAW_PWM_INDEX) > 1500);
 }
 
 /* ---- v16 -> v17 migration and MSP projection ---------------------------- */

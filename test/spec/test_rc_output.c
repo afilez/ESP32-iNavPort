@@ -82,7 +82,7 @@ uint32_t platformMillis(void)
     return s_nowMs;
 }
 
-bool sensorBusGetImu(imuSample_t *out)
+bool attitudeGetPreparedImu(imuSample_t *out)
 {
     (void)out;
     return false;

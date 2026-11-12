@@ -54,7 +54,7 @@
 static imuSample_t s_imuSample;
 static bool s_imuSampleValid;
 
-bool sensorBusGetImu(imuSample_t *out)
+bool attitudeGetPreparedImu(imuSample_t *out)
 {
     if (!s_imuSampleValid || out == NULL) {
         return false;
@@ -1051,13 +1051,13 @@ static void test_stab_rate_comes_from_gyro(void)
 
     /* ~100 dps on every axis with a level, unchanging Euler snapshot:
      * the Euler difference would be zero and leave the surfaces at 1500.
-     * control.c maps the project gyro to iNav rates with pitchRate = -gy and
-     * yawRate = -gz (flight/imu.c gyro Y/Z are pitch-up/clockwise negative),
-     * so a positive project gyro drives a positive nose-down correction.
-     * Pitch authority is iNav's 45 deg (max_angle_inclination_pit 450). */
+     * control.c copies the prepared gyro straight into the rate PID
+     * (iNav flight/pid.c:1189-1192), so a positive gyro on every axis is a
+     * positive measured rate and drives a negative correction on roll,
+     * pitch and yaw. */
     TEST_ASSERT_UINT16_WITHIN(3, 1444, pulseUs(FC_ROLL_INDEX));
-    TEST_ASSERT_UINT16_WITHIN(3, 1557, pulseUs(FC_PITCH_INDEX));
-    TEST_ASSERT_UINT16_WITHIN(3, 1575, pulseUs(FC_YAW_INDEX));
+    TEST_ASSERT_UINT16_WITHIN(3, 1444, pulseUs(FC_PITCH_INDEX));
+    TEST_ASSERT_UINT16_WITHIN(3, 1425, pulseUs(FC_YAW_INDEX));
 }
 
 /* A stale or absent IMU sample falls back to manual, never failsafe. */

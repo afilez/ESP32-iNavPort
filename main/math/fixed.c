@@ -414,5 +414,10 @@ int32_t q30ToYawCdeg(q30_t w, q30_t x, q30_t y, q30_t z)
     int64_t den = (int64_t)w * w + (int64_t)x * x - (int64_t)y * y - (int64_t)z * z;
     q15_t ny = q60ToQ15(num << 1);
     q15_t nx = q60ToQ15(den);
-    return radToCdeg(radAtan2(ny, nx));
+    /*
+     * iNav flight/imu.c:568 computes yaw = -atan2(rMat[1][0], rMat[0][0])
+     * (compass heading, clockwise positive).  The atan2 term above is
+     * +atan2(rMat[1][0], rMat[0][0]), so negate it to match iNav.
+     */
+    return -radToCdeg(radAtan2(ny, nx));
 }

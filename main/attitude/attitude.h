@@ -16,6 +16,8 @@
 
 #include "fixed.h"
 #include "quat.h"
+#include "sensors/mag.h"
+#include "sensors/mpu6050.h"
 
 typedef struct {
     int32_t rollCentideg;
@@ -27,17 +29,15 @@ typedef struct {
 } attitudeSnapshot_t;
 
 /*
- * Pitch sign contract.
+ * Published Euler contract: iNav internal Euler.
  *
- * attitudeSnapshot_t.pitchCentideg is iNav's flight convention: positive
- * nose-down (iNav flight/imu.c:555-568).  control and navigation setpoints use
- * the same convention.  The project quaternion in attitudeSnapshot_t.q keeps
- * its own positive nose-up Euler convention; only the published Euler pitch is
- * converted, at the estimator boundary in attitude.c.
- *
- * The helpers below are retained for source compatibility with callers that
- * used the old project-to-iNav boundary conversion.  They are identity because
- * the snapshot is already iNav positive nose-down.
+ * Body frame X forward, Y left, Z up (right-handed).  roll is positive
+ * right-wing-down, pitch is positive nose-down, yaw is the compass heading
+ * (clockwise positive) in 0..35999 centidegrees.  This matches iNav
+ * flight/imu.c:566-568 and the -yaw half-angle in
+ * imuComputeQuaternionFromRPY() (imu.c:244-245).  The quaternion in
+ * attitudeSnapshot_t.q stays the internal estimator quaternion; no frame
+ * reflection or extra sign flip is applied when publishing the Euler fields.
  */
 static inline int32_t attitudePitchToInavCdeg(int32_t inavCdeg)
 {
@@ -55,13 +55,21 @@ static inline int32_t attitudePitchFromInavCdeg(int32_t inavCdeg)
 bool attitudeInit(void);
 
 /* One attitude step: consume the latest S4 IMU sample, Mahony update,
- * normalise, Euler, publish. Never accesses I2C, never prints. An unchanged
- * sample is published for validity but not integrated or deadline-counted. */
+ * normalise, Euler, publish. The calibrated body magnetometer sample, when
+ * present and non-zero, is fed to Mahony as an iNav-style yaw correction.
+ * Never accesses I2C, never prints. An unchanged sample is published for
+ * validity but not integrated or deadline-counted. */
 void attitudeUpdate(void);
 
 /* Consistent copy of the latest snapshot. Returns false for a NULL output or
  * before attitudeInit. */
 bool attitudeGetSnapshot(attitudeSnapshot_t *out);
+
+/* Body-frame IMU sample handed to the last Mahony update: gyro bias, accel
+ * calibration and board rotation applied (HIL samples stay direct), matching
+ * iNav's post-alignment gyroADCf / accADCf (sensors/gyro.c:476-483). Returns
+ * false for a NULL output or before the first prepared sample. */
+bool attitudeGetPreparedImu(imuSample_t *out);
 
 /* Number of updates whose measured duration exceeded the 2 ms deadline. */
 uint32_t attitudeMissedDeadlines(void);

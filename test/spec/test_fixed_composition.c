@@ -95,8 +95,10 @@ static void test_euler_golden(void)
         { -90, 0, 0, -9000, 0, 0 },
         { 0, 45, 0, 0, 4500, 0 },
         { 0, -45, 0, 0, -4500, 0 },
-        { 0, 0, 90, 0, 0, 9000 },
-        { 0, 0, -90, 0, 0, -9000 },
+        /* The reference quaternion uses +yaw/2 while q30ToYawCdeg() is iNav's
+         * -atan2(R10, R00) (imu.c:568), so the extracted yaw is negated. */
+        { 0, 0, 90, 0, 0, -9000 },
+        { 0, 0, -90, 0, 0, 9000 },
         { 180, 0, 0, 18000, 0, 0 },
         { 0, 90, 0, 0, 8999, 0 },
     };
@@ -121,8 +123,10 @@ static void test_euler_random_against_double(void)
 
         assertNear((double)q30ToRollCdeg(w, x, y, z), roll * 100.0, 50.0, "roll random");
         assertNear((double)q30ToPitchCdeg(w, x, y, z), pitch * 100.0, 50.0, "pitch random");
+        /* iNav q30ToYawCdeg() = -atan2(R10, R00); the reference quaternion
+         * carries +yaw. */
         double dy = floatRefWrapDiffCdeg((double)q30ToYawCdeg(w, x, y, z),
-                                         yaw * 100.0);
+                                         -yaw * 100.0);
         assertNear(dy, 0.0, 50.0, "yaw random");
     }
 }

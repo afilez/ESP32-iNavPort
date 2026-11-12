@@ -519,21 +519,23 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
     bool piff = controllerType == PID_TYPE_PIFF;
 
     nowMs = platformMillis();
-    if (!sensorBusGetImu(&imu) || !controlImuFresh(&imu, nowMs)) {
+    if (!attitudeGetPreparedImu(&imu) || !controlImuFresh(&imu, nowMs)) {
         controlResetState();
         return;
     }
 
     /*
-     * iNav flight/imu.c:555-568 defines attitude and gyro rates as positive
-     * nose-down and clockwise-negative.  The project snapshot is already iNav
-     * pitch, while the project gyro frame keeps pitch-up/clockwise positive,
-     * so pitch and yaw rates are negated here (iNav fc_core.c:391-392); roll
-     * gx is positive in both frames.
+     * iNav flight/pid.c:1189-1192 copies gyro.gyroADCf straight into
+     * pidState[axis].gyroRate.  gyro.gyroADCf is the body vector after
+     * applySensorAlignment()/applyBoardAlignment() (sensors/gyro.c:476-483);
+     * the prepared sample carries those same calibrated, board-rotated axes,
+     * so every rate keeps its sign.  In this right-handed X-forward/Y-left/
+     * Z-up frame a positive gyro is right roll, nose-down pitch and
+     * clockwise-decreasing heading, exactly iNav's convention.
      */
     rollRate = controlGyroToQ16(imu.gx);
-    pitchRate = -controlGyroToQ16(imu.gy);
-    yawRate = -controlGyroToQ16(imu.gz);
+    pitchRate = controlGyroToQ16(imu.gy);
+    yawRate = controlGyroToQ16(imu.gz);
     measuredRoll = controlCdegToQ16(attitude->rollCentideg);
     measuredPitch = controlCdegToQ16(attitude->pitchCentideg);
 

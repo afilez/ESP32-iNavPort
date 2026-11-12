@@ -74,7 +74,7 @@ void tearDown(void)
 {
 }
 
-bool sensorBusGetImu(imuSample_t *out)
+bool attitudeGetPreparedImu(imuSample_t *out)
 {
     (void)out;
     return false;
