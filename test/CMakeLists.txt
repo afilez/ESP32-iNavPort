@@ -1250,6 +1250,7 @@ add_executable(test_nmea
     ${CMAKE_SOURCE_DIR}/../main/nav/nmea.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_solution.c
     ${CMAKE_SOURCE_DIR}/../main/nav/ubx_cfg.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/ubx_parse.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
@@ -1314,6 +1315,19 @@ add_executable(test_mission
 target_compile_definitions(test_mission PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_mission fixmath_host m)
 add_test(NAME test_mission COMMAND test_mission)
+
+add_executable(test_ubx_parse
+    spec/test_ubx_parse.c
+    spec/mocks/fake_clock.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/ubx_parse.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/gnss_solution.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_ubx_parse PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
+add_test(NAME test_ubx_parse COMMAND test_ubx_parse)
 
 add_executable(test_ubx_cfg
     spec/test_ubx_cfg.c
