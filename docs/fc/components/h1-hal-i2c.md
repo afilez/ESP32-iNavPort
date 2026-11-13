@@ -1,6 +1,6 @@
 # H1 — I2C HAL
 
-Status: implemented (host tests); HIL pending
+Status: implemented; live `i2cscan` verified 2026-11-13; stuck-bus recovery pending
 Layer: L1
 Milestone: V0
 Depends on: B1
