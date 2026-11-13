@@ -1177,6 +1177,11 @@ static void fcLaunchSlot(const gnssFix_t *fix,
     }
 }
 
+bool fcLaunchIsActive(void)
+{
+    return s_launchControlling;
+}
+
 #if !defined(SIL_HOST)
 /*
  * Refresh the persistent boot record once per FC_BOOT_RECORD_INTERVAL_S.

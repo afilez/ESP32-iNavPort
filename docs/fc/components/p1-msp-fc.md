@@ -83,7 +83,7 @@ Line numbers refer to the iNav 6.0 tree named in the root `AGENTS.md`
 | `MSP2_INAV_OUTPUT_MAPPING_EXT2` | 0x210D | absent from the 6.0 tree (iNav 8.x addition) | Empty ACK: the standard zero-length result of iterating zero non-PWM timer entries; `MSP2_INAV_OUTPUT_MAPPING` (0x200A) already carries the complete per-target output mapping (5 or 9 entries) |
 | `MSP2_INAV_LOGIC_CONDITIONS_SINGLE` | 0x203B | iNav master `fc_msp.c` `mspFcLogicConditionCommand`, `msp_protocol_v2_inav.h:88` | One-byte index 0..63 returns that PG record (14 bytes); index >= 64 is an error |
 | `MSP2_INAV_SET_LOGIC_CONDITIONS` | 0x2023 | iNav master `fc_msp.c` case `MSP2_INAV_SET_LOGIC_CONDITIONS`, `msp_protocol_v2_inav.h:65` | 15-byte request (index u8 + 14-byte record) writes the PG; invalid length or index is an error; `MSP_EEPROM_WRITE` persists |
-| `MSP2_INAV_LOGIC_CONDITIONS_STATUS` | 0x2026 | iNav master `fc_msp.c` case `MSP2_INAV_LOGIC_CONDITIONS_STATUS`, `msp_protocol_v2_inav.h:68` | 64 × u32 condition values (256 bytes); all zero because there is no programming engine |
+| `MSP2_INAV_LOGIC_CONDITIONS_STATUS` | 0x2026 | iNav master `fc_msp.c` case `MSP2_INAV_LOGIC_CONDITIONS_STATUS`, `msp_protocol_v2_inav.h:68` | 64 × u32 condition values (256 bytes) from `logicConditionGetValue(i)`; the cache is filled by the per-frame `logicConditionUpdateTask()` |
 | `MSP2_INAV_LOGIC_CONDITIONS` | 0x2022 | deprecated upstream | Not registered; the request receives the transport error frame |
 
 The reported `MSP_FC_VERSION` is a compatibility claim, currently 8.0.0 because
@@ -181,7 +181,7 @@ Commands in V1 (payload bytes, no framing):
 | `MSP2_INAV_OUTPUT_MAPPING_EXT2` | 0x210D | 0 (ACK) | request: empty; zero non-PWM timer entries -> no extra labels |
 | `MSP2_INAV_LOGIC_CONDITIONS_SINGLE` | 0x203B | 14 | request: index u8 0..63; `{enabled u8, activatorId i8, operation u8, A.type u8, A.value u32 LE, B.type u8, B.value u32 LE, flags u8}` from PG 1016 |
 | `MSP2_INAV_SET_LOGIC_CONDITIONS` | 0x2023 | 0 (ACK) | request: index u8 + the 14-byte record above; validated as a whole before writing |
-| `MSP2_INAV_LOGIC_CONDITIONS_STATUS` | 0x2026 | 256 | 64 × u32 condition values, all zero without an execution engine |
+| `MSP2_INAV_LOGIC_CONDITIONS_STATUS` | 0x2026 | 256 | 64 × u32 cached condition values; latched conditions keep reporting 1 and a CLI session forces every value to 0 (iNav `logic_condition.c:520,546-547`) |
 
 `MSP_STATUS` layout, in order: `uint16 cycleTime`, `uint16 i2cErrorCount`,
 `uint16 sensorStatus`, `uint32 modeFlags`, `uint8 currentProfile`.
@@ -539,9 +539,12 @@ both are MSPv2-only replies.
   before the PG is touched, so a rejected request changes nothing. The handler
   never saves; `MSP_EEPROM_WRITE` (250) persists the block.
 - `MSP2_INAV_LOGIC_CONDITIONS_STATUS` (0x2026) returns the standard 256 bytes,
-  64 × u32. iNav writes `logicConditionGetValue(i)` per record; with no
-  programming engine here every value is the neutral zero. This is not a
-  condition record and does not read the PG.
+  64 × u32. iNav writes `logicConditionGetValue(i)` per record; here that is
+  the per-frame cache filled by `logicConditionUpdateTask()`
+  (`main/fc/logic_condition_engine.c`). A latched condition keeps reporting 1
+  after its input falls, and while a CLI session is active every value is 0
+  with the latch state flag left untouched (`logic_condition.c:520,546-547`).
+  This is not a condition record and does not read the PG.
 - `MSP2_INAV_LOGIC_CONDITIONS` (0x2022) is deprecated upstream and is not
   registered, so it gets the transport error frame.
 - Remaining mixer-page deviation: this firmware has one mixer profile and no
@@ -673,11 +676,14 @@ both are MSPv2-only replies.
 - `MSP2_INAV_SET_LOGIC_CONDITIONS` (0x2023): a write at index 9 reads back
   byte-exact through 0x203B and does not touch index 10; a 14- or 16-byte
   request, index 64 and an empty request are rejected with no PG change.
-- `MSP2_INAV_LOGIC_CONDITIONS_STATUS` (0x2026): exactly 256 zero bytes; a
-  255-byte reply buffer is rejected.
+- `MSP2_INAV_LOGIC_CONDITIONS_STATUS` (0x2026): exactly 256 zero bytes on a
+  fresh engine; a 255-byte reply buffer is rejected.
 - `test_logic_conditions`: every one of the 64 defaults has `activatorId == -1`;
   get/set bounds reject index 64 and NULL; the serialiser emits the iNav byte
-  order including `0xFF` for `-1` and little-endian signed `i32` values.
+  order including `0xFF` for `-1` and little-endian signed `i32` values. The
+  same target covers the operand map (flight-mode numbering 0..16, flight
+  operands and waypoint operands), LATCH and the CLI gate; the STATUS cache is
+  asserted through the same `logicConditionGetValue(i)` loop the handler uses.
 - `test_storage`: version 10 round-trips a logic record and every parameter;
   a version-9 blob loads the parameters and resets all conditions; a
   0x2023-equivalent write survives save and reload byte-exact.

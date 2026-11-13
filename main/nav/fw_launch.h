@@ -151,3 +151,10 @@ fwLaunchState_t fwLaunchStatus(const fwLaunch_t *launch);
 
 /* True while NAV_CTL_LAUNCH still owns the output (state < ABORTED). */
 bool fwLaunchControls(const fwLaunch_t *launch);
+
+/*
+ * NAV_CTL_LAUNCH as published by the FC scheduler: true while the live
+ * launch controller owns the output.  Implemented in main/fc_main.c, which
+ * owns the single fwLaunch_t instance.
+ */
+bool fcLaunchIsActive(void);
