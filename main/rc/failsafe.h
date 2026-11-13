@@ -1,21 +1,18 @@
 /*
- * O4 - failsafe service.
+ * iNav 8.0 failsafe service.
  *
- * Aggregates RC link, IMU and navigation health into one request that the
- * output layer (O3) uses as an override. It never writes PWM and never arms
- * anything.
+ * Port of src/main/flight/failsafe.h and the service behaviour of
+ * src/main/flight/failsafe.c (iNav 8.0.0).  The module owns the RX-link
+ * judgement, the eight-phase failsafe machine, procedure selection and
+ * execution, the FAILSAFE_MODE lifecycle, the ARMING_DISABLED_FAILSAFE_SYSTEM
+ * latch and the control-input override.  It never reads a UART and never
+ * writes PWM.
  *
- * Contract: docs/fc/components/o4-failsafe.md sections 3, 4 and 5.
- * The component document names main/control/failsafe.h; this build keeps the
- * module next to the RC/output layer as required by the integration task, so
- * the public interface below is unchanged.
- *
- * Configuration shape follows iNav 6.0 src/main/flight/failsafe.h
- * (failsafeConfig_t, lines 32-46; failsafeProcedure_e, lines 119-123). The
- * implementation is project-local: the parameter store replaces iNav's
- * PG_REGISTER binding.  The four configured procedures are latched and exposed
- * to the output layer; the minimum-distance alternate uses the GPS context the
- * caller supplies through failsafeSetGpsContext().
+ * The two time periods are the only delay applications:
+ *   failure  = PERIOD_RXDATA_FAILURE  + failsafe_delay          * 100 ms
+ *   recovery = PERIOD_RXDATA_RECOVERY + failsafe_recovery_delay * 100 ms
+ * The RX core calls failsafeOnValidDataReceived/Failed() exactly once per
+ * aggregation; no other module evaluates RC age.
  */
 #pragma once
 
@@ -23,24 +20,27 @@
 #include <stdint.h>
 
 #include "rc_channels.h"
-#include "target_config.h"
-
-#ifndef TARGET_RC_FAILSAFE_MS
-#define TARGET_RC_FAILSAFE_MS 100u
-#endif
-
-/* Documented IMU age limit, ms (o4-failsafe.md section 3.1). */
-#define FAILSAFE_IMU_TIMEOUT_MS 200u
-
-/* iNav stores its failsafe delays in tenths of a second. */
-#define FAILSAFE_MS_PER_DECISECOND 100u
 
 /*
- * iNav 6.0 flight/failsafe.h:32-46 field order and names. The project keeps
- * the same layout so a future Configurator-facing parameter list stays
- * recognisable. Fields not consumed by this implementation are still stored
- * and persisted.
+ * iNav target/common.h:75 compiles the GPS fix estimation branch by default.
+ * Only the estimator producer is a separate checkpoint; the failsafe consumer
+ * branch is part of this service.
  */
+#ifndef USE_GPS_FIX_ESTIMATION
+#define USE_GPS_FIX_ESTIMATION 1
+#endif
+
+/* iNav flight/failsafe.h:22-28. */
+#define FAILSAFE_POWER_ON_DELAY_US (1000 * 1000 * 5)
+#define MILLIS_PER_TENTH_SECOND 100
+#define MILLIS_PER_SECOND 1000
+#define PERIOD_OF_1_SECONDS 1000
+#define PERIOD_OF_3_SECONDS 3000
+#define PERIOD_OF_30_SECONDS 30000
+#define PERIOD_RXDATA_FAILURE 200
+#define PERIOD_RXDATA_RECOVERY 200
+
+/* iNav flight/failsafe.h:32-50, same field order and units. */
 typedef struct {
     uint16_t failsafe_throttle_low_delay;       /* tenths of a second */
     uint8_t failsafe_delay;                     /* tenths of a second */
@@ -54,9 +54,30 @@ typedef struct {
     uint16_t failsafe_min_distance;             /* centimetres; 0 = off */
     uint8_t failsafe_min_distance_procedure;    /* failsafeProcedure_e */
     int16_t failsafe_mission_delay;             /* seconds; -1 = never */
+#ifdef USE_GPS_FIX_ESTIMATION
+    int16_t failsafe_gps_fix_estimation_delay;  /* seconds; -1 = never */
+#endif
 } failsafeConfig_t;
 
-/* iNav 6.0 flight/failsafe.h:119-123. */
+/* iNav flight/failsafe.h:53-114, exact names and order. */
+typedef enum {
+    FAILSAFE_IDLE = 0,
+    FAILSAFE_RX_LOSS_DETECTED,
+    FAILSAFE_RX_LOSS_IDLE,
+    FAILSAFE_RETURN_TO_HOME,
+    FAILSAFE_LANDING,
+    FAILSAFE_LANDED,
+    FAILSAFE_RX_LOSS_MONITORING,
+    FAILSAFE_RX_LOSS_RECOVERED
+} failsafePhase_e;
+
+/* iNav flight/failsafe.h:116-119. */
+typedef enum {
+    FAILSAFE_RXLINK_DOWN = 0,
+    FAILSAFE_RXLINK_UP
+} failsafeRxLinkState_e;
+
+/* iNav flight/failsafe.h:121-126. */
 typedef enum {
     FAILSAFE_PROCEDURE_AUTO_LANDING = 0,
     FAILSAFE_PROCEDURE_DROP_IT,
@@ -64,123 +85,72 @@ typedef enum {
     FAILSAFE_PROCEDURE_NONE
 } failsafeProcedure_e;
 
-/*
- * Live failsafe configuration. failsafeInit() refreshes it from the parameter
- * store; the built-in values match main/config/param_defaults.c and are used
- * by reduced host targets that link this module without the store.
- */
-extern failsafeConfig_t s_failsafeConfig;
-
-/* RC loss is latched by TARGET_RC_FAILSAFE_MS (documented by B1).  LINK_LOST
- * holds safe output while the condition is confirmed; FAILSAFE is the same
- * safe output after the confirmation window, and RECOVERING holds safe output
- * until one fresh valid frame has been seen for the recovery window.  Both
- * windows come from s_failsafeConfig; the macros below name the boot values
- * used by the existing tests and documentation. */
-#define FAILSAFE_CONFIRM_MS  TARGET_RC_FAILSAFE_MS
-#define FAILSAFE_RECOVERY_MS TARGET_RC_FAILSAFE_MS
-
+/* iNav flight/failsafe.h:141-168; timeMs_t is uint32_t here. */
 typedef struct {
-    bool rcLost;
-    bool imuUnhealthy;  /* advisory only; never requests failsafe */
-    bool navFault;
-} failsafeRequest_t;
-
-/* iNav flight/failsafe.c:363-367 GPS inputs for the minimum-distance
- * alternate procedure.  The navigation layer supplies them; this module never
- * reads GNSS or position itself. */
-typedef struct {
-    bool gpsFix;            /* SENSOR_GPS && GPS_FIX */
-    bool homeSet;           /* GPS_FIX_HOME */
-    uint32_t distanceToHomeCm;
-} failsafeGpsContext_t;
-
-typedef enum {
-    FAILSAFE_STATE_OK = 0,
-    FAILSAFE_STATE_LINK_LOST,
-    FAILSAFE_STATE_RECOVERING,
-    FAILSAFE_STATE_FAILSAFE
+    int16_t events;
+    bool monitoring;
+    bool suspended;
+    bool active;
+    bool controlling;
+    uint32_t rxDataFailurePeriod;
+    uint32_t rxDataRecoveryPeriod;
+    uint32_t validRxDataReceivedAt;
+    uint32_t validRxDataFailedAt;
+    uint32_t throttleLowPeriod;
+    uint32_t landingShouldBeFinishedAt;
+    uint32_t receivingRxDataPeriod;
+    uint32_t receivingRxDataPeriodPreset;
+    uint32_t wpModeDelayedFailsafeStart;
+#ifdef USE_GPS_FIX_ESTIMATION
+    uint32_t wpModeGPSFixEstimationDelayedFailsafeStart;
+#endif
+    failsafeProcedure_e activeProcedure;
+    failsafePhase_e phase;
+    failsafeRxLinkState_e rxLinkState;
+    int16_t lastGoodRcCommand[4];
 } failsafeState_t;
 
+/*
+ * iNav rcCommand units: RPY -500..+500, throttle 1000..2000 us.  One command
+ * is computed per control tick by controlComputeRcCommand(); the service stores
+ * it while inactive and overwrites it according to the procedure while
+ * controlling.
+ */
 typedef struct {
-    failsafeRequest_t request;
-    failsafeState_t state;
-} failsafeVerdict_t;
+    int16_t roll;
+    int16_t pitch;
+    int16_t yaw;
+    uint16_t throttleUs;
+} failsafeRcCommand_t;
 
-/*
- * Pure evaluation of the documented inputs. NULL inputs are unhealthy.
- * Zero or backwards time produces an age of 0, so it never trips the timeout.
- * The RC-loss age limit is s_failsafeConfig.failsafe_delay tenths of a second.
- */
-failsafeRequest_t failsafeEvaluate(const rcChannels_t *rc,
-                                   uint32_t nowMs,
-                                   bool imuValid,
-                                   uint32_t imuTimestampMs);
+/* Live configuration; failsafeReset() reloads it from the parameter store. */
+extern failsafeConfig_t s_failsafeConfig;
 
-/* Stateful service used by the 100 Hz control slot. No side effects outside
- * its own state. */
 void failsafeInit(void);
+void failsafeReset(void);
 
-/* GPS context consumed when the failsafe procedure is latched.  A NULL
- * pointer clears it; failsafeInit() resets it as well. */
-void failsafeSetGpsContext(const failsafeGpsContext_t *ctx);
+void failsafeStartMonitoring(void);
+void failsafeUpdateState(void);
 
-failsafeVerdict_t failsafeUpdate(const rcChannels_t *rc,
-                                 uint32_t nowMs,
-                                 bool imuValid,
-                                 uint32_t imuTimestampMs,
-                                 bool navFault);
+failsafePhase_e failsafePhase(void);
+bool failsafeIsMonitoring(void);
+bool failsafeIsActive(void);
+bool failsafeIsReceivingRxData(void);
+bool failsafeArmingDisabledBySystem(void);
+bool failsafeArmingDisabledByRxLink(void);
+void failsafeOnRxSuspend(void);
+void failsafeOnRxResume(void);
+bool failsafeMayRequireNavigationMode(void);
+void failsafeApplyControlInput(failsafeRcCommand_t *out);
+bool failsafeRequiresAngleMode(void);
+bool failsafeShouldApplyControlInput(void);
+bool failsafeBypassNavigation(void);
+void failsafeUpdateRcCommandValues(const failsafeRcCommand_t *cmd);
 
-/* Last state latched by failsafeUpdate(); OK before the first update. */
-failsafeState_t failsafeGetState(void);
+void failsafeOnValidDataReceived(void);
+void failsafeOnValidDataFailed(void);
 
-/*
- * Read-only procedure the service is executing.  Before the confirmation
- * window latches FAILSAFE this is the configured failsafe_procedure; at
- * LINK_LOST->FAILSAFE the value is latched exactly like iNav
- * failsafeSetActiveProcedure() (flight/failsafe.c:234-236), so a later
- * parameter write cannot silently change the active procedure.
- */
-failsafeProcedure_e failsafeGetActiveProcedure(void);
-
-/*
- * True only when the confirmation window has latched FAILSAFE and the active
- * procedure is the requested one.  LINK_LOST/RECOVERING/OK and every other
- * procedure stay false.
- */
-bool failsafeProcedureActive(failsafeProcedure_e procedure);
-
-/*
- * iNav flight/failsafe.c:191-195 failsafeMayRequireNavigationMode() reduced to
- * the confirmed state.  The active procedure is the one latched from the
- * configured or minimum-distance selection, so only a latched RTH procedure
- * requests navigation.  LINK_LOST/RECOVERING/OK and every non-RTH procedure
- * stay false.
- */
-bool failsafeNavigationActive(void);
-
-/*
- * NAV owner for the two independent RTH requesters.  A confirmed failsafe
- * procedure that needs navigation (RTH or AUTO_LANDING) takes precedence over
- * the pilot's BOXNAVRTH selection; DROP_IT never owns NAV; NONE leaves the
- * selection untouched because iNav's do-nothing procedure does not take
- * control.  This is the recorded requester, not a procedure selector.
- */
-typedef enum {
-    FAILSAFE_NAV_OWNER_NONE = 0,
-    FAILSAFE_NAV_OWNER_RC_MODE,
-    FAILSAFE_NAV_OWNER_FAILSAFE
-} failsafeNavOwner_t;
-
-failsafeNavOwner_t failsafeResolveNavOwner(bool rcModeRthActive);
-
-/*
- * iNav flight/failsafe.c:327-341 failsafeCheckStickMotion().  NULL or missing
- * roll/pitch/yaw channels read as no motion.  A zero threshold disables the
- * check (always moving), exactly like iNav.
- */
-bool failsafeSticksMoving(const rcChannels_t *rc);
-
-/* True when the request asks the output layer to fail safe: RC lost or a
- * navigation fault. IMU health is advisory only. */
-bool failsafeRequestActive(const failsafeRequest_t *request);
+#ifdef USE_GPS_FIX_ESTIMATION
+/* iNav flight/failsafe.c:376-399.  True when it activated forced RTH. */
+bool checkGPSFixFailsafe(void);
+#endif

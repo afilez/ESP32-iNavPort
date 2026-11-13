@@ -118,6 +118,8 @@ add_test(NAME test_sbus_output COMMAND test_sbus_output)
 set(RX_SOURCES
     ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/rx/rx.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/rx/rx_crsf.c
     ${CMAKE_SOURCE_DIR}/../main/rx/rx_ibus.c
     ${CMAKE_SOURCE_DIR}/../main/rx/rx_sbus.c
@@ -1053,10 +1055,11 @@ add_test(NAME test_crsf_telem COMMAND test_crsf_telem)
 
 add_executable(test_failsafe
     spec/test_failsafe.c
+    spec/mocks/fake_clock.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_failsafe PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
+target_compile_definitions(test_failsafe PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
 add_test(NAME test_failsafe COMMAND test_failsafe)
 
 add_executable(test_control
@@ -1387,6 +1390,7 @@ add_executable(test_nav
     spec/mocks/fake_clock.c
     spec/mocks/stub_fw_nav_deps.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nav.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/nav/alt_estimator.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/barometer.c
     ${CMAKE_SOURCE_DIR}/../main/nav/alt_hold.c

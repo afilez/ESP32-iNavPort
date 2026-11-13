@@ -25,7 +25,6 @@ static gnssFix_t s_fix;
 static uint16_t s_yawUs;
 static uint16_t s_rollUs;
 static uint16_t s_pitchUs;
-static bool s_failsafeNavActive;
 
 modeActivationCondition_t
     modeActivationConditions[MAX_MODE_ACTIVATION_CONDITION_COUNT];
@@ -43,10 +42,12 @@ bool loadNonVolatileWaypointList(bool clearIfLoaded)
     return false;
 }
 
-/* Strong override of the weak symbol nav.c uses for FS_ONLY landings. */
-bool failsafeNavigationActive(void)
+/* Strong override of the weak symbol nav.c uses for arming. */
+bool failsafeMayRequireNavigationMode(void)
 {
-    return s_failsafeNavActive;
+    return s_failsafeConfig.failsafe_procedure == FAILSAFE_PROCEDURE_RTH ||
+           s_failsafeConfig.failsafe_min_distance_procedure ==
+               FAILSAFE_PROCEDURE_RTH;
 }
 
 bool gnssGetFix(gnssFix_t *out)
@@ -169,7 +170,6 @@ void setUp(void)
     s_yawUs = 1500U;
     s_rollUs = 1500U;
     s_pitchUs = 1500U;
-    s_failsafeNavActive = false;
     stubParamReset();
     positionInit(NULL);
     navInit();
@@ -674,7 +674,7 @@ static void test_rth_landing_fs_only_waits_without_failsafe(void)
 static void test_rth_landing_fs_only_lands_during_failsafe(void)
 {
     configureRth(4, 1000, 1, 0, 0, 2, 0);
-    s_failsafeNavActive = true;
+    navActivateForcedRth();
     enterRthAt(3000, 0, 1000, NULL, NULL);
     moveTo(0, 0, 1000);
 
@@ -851,7 +851,7 @@ static void test_emergency_fallback_runs_without_a_fix(void)
     controlSetpoint_t out;
 
     makeAttitude(&att, 9000, true);
-    navEmergencyLandingRequest();
+    navEmergencyLandingRequest(NAV_EMERG_CAUSE_MANUAL);
     navUpdate(NULL, &att, &out);
 
     TEST_ASSERT_TRUE(out.valid);
@@ -872,7 +872,7 @@ static void test_emergency_landing_event_sequence(void)
     setPositionCm(0, 0, 0, 0);
     makeAttitude(&att, 9000, true);
 
-    navEmergencyLandingRequest();
+    navEmergencyLandingRequest(NAV_EMERG_CAUSE_MANUAL);
     TEST_ASSERT_TRUE(navEmergencyLandingActive());
     TEST_ASSERT_EQUAL_INT(NAV_STATE_EMERGENCY_LANDING_INITIALIZE,
                           navEmergencyLandingGetState());

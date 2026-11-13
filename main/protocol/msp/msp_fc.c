@@ -534,10 +534,11 @@ __attribute__((weak)) bool mspFcSnapshotMag(magSample_t *out)
  */
 extern bool rcOutputIsArmed(void) __attribute__((weak));
 /* The HIL debug word reports state owned by modules that narrow test binaries
- * do not link.  Absent symbols read as MANUAL / not failed / no rearm. */
+ * do not link.  Absent symbols read as MANUAL / not failsafing. */
 extern outputMode_t controlGetMode(void) __attribute__((weak));
-extern bool rcOutputRearmRequired(void) __attribute__((weak));
-extern failsafeState_t failsafeGetState(void) __attribute__((weak));
+extern bool failsafeIsActive(void) __attribute__((weak));
+extern void failsafeOnRxSuspend(void) __attribute__((weak));
+extern void failsafeOnRxResume(void) __attribute__((weak));
 
 /* Narrow test binaries link msp_fc.c without sensor_bus.c. */
 extern bool sensorBusSetMagAlign(int32_t align) __attribute__((weak));
@@ -864,7 +865,8 @@ static void writeStatusEx(uint8_t *reply)
     putU32(&reply[6], flags);
     reply[10] = systemConfig.current_profile_index;
     putU16(&reply[11], 0);
-    putU16(&reply[13], (flags & MSP_FC_FLAG_ARM) ? MSP_FC_ARMING_FLAG_ARMED : 0);
+    /* iNav fc_msp.c:435-444 writes the low 16 bits of armingFlags. */
+    putU16(&reply[13], (uint16_t)mspFcSnapshotArmingFlags());
     reply[15] = calibAccelFaceMask();
 }
 
@@ -1662,8 +1664,17 @@ static int handleEepromWrite(const mspPacket_t *request, uint8_t *reply,
     if ((mspFcSnapshotArmingFlags() & MSP_FC_ARMING_FLAG_ARMED) != 0) {
         return -1;
     }
+    if (failsafeOnRxSuspend != NULL) {
+        failsafeOnRxSuspend();
+    }
     if (!mspFcSaveConfig()) {
+        if (failsafeOnRxResume != NULL) {
+            failsafeOnRxResume();
+        }
         return -1;
+    }
+    if (failsafeOnRxResume != NULL) {
+        failsafeOnRxResume();
     }
     return 0;
 }
@@ -2454,7 +2465,7 @@ static bool batteryFieldsValid(uint8_t voltageSource, uint8_t unit)
  * MSP2_INAV_MISC (0x2003), 41 bytes (iNav/6.0/src/main/fc/fc_msp.c:808-856).
  * midrc is the fixed RC centre. maxthrottle/mincommand project the PWM output
  * range parameters (the throttle endpoints of this fixed-wing mixer).
- * failsafe_throttle is the compiled failsafe pulse. rssi_channel is zero
+ * failsafe_throttle is the standalone failsafe pulse. rssi_channel is zero
  * because RSSI comes from the CRSF link quality, not an auxiliary channel.
  * The battery range at offsets 16..40 comes from the battery parameters and
  * the magnetometer declination has no source.
@@ -2467,11 +2478,7 @@ static void writeInavMisc(uint8_t *reply)
                                            MSP_FC_PULSE_RANGE_MAX_US));
     putU16(&reply[6], (uint16_t)paramValue("pwm_min_us",
                                            MSP_FC_PULSE_RANGE_MIN_US));
-#if defined(TARGET_PWM_FAILSAFE_US)
-    putU16(&reply[8], TARGET_PWM_FAILSAFE_US);
-#else
-    putU16(&reply[8], RC_CHANNEL_CENTER_US);
-#endif
+    putU16(&reply[8], (uint16_t)paramValue("failsafe_throttle", 1000));
     reply[10] = (uint8_t)paramValue("gps_provider", 0);
     reply[11] = 0;
     reply[12] = (uint8_t)paramValue("gps_sbas_mode", 6);
@@ -4026,12 +4033,8 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
         if (hilImuFresh()) {
             debugWord |= 0x02u;
         }
-        if (failsafeGetState != NULL &&
-            failsafeGetState() == FAILSAFE_STATE_FAILSAFE) {
+        if (failsafeIsActive != NULL && failsafeIsActive()) {
             debugWord |= 0x04u;
-        }
-        if (rcOutputRearmRequired != NULL && rcOutputRearmRequired()) {
-            debugWord |= 0x08u;
         }
         if (controlGetMode != NULL) {
             debugWord |= (uint32_t)controlGetMode() << 8;
@@ -4145,13 +4148,23 @@ static int handleResetConf(const mspPacket_t *request, uint8_t *reply,
     if (rcOutputIsArmed != NULL && rcOutputIsArmed()) {
         return -1;
     }
+    if (failsafeOnRxSuspend != NULL) {
+        failsafeOnRxSuspend();
+    }
     (void)paramDefaults();
     logicConditionsInit();
     ledConfigInit();
     mspLegacyConfigInit();
     portConfigInit();
     pgResetAll();
-    return storageSaveForce() ? 0 : -1;
+    {
+        bool saved = storageSaveForce();
+
+        if (failsafeOnRxResume != NULL) {
+            failsafeOnRxResume();
+        }
+        return saved ? 0 : -1;
+    }
 }
 
 /* iNav fc_msp.c:1856-1861: heading hold target; no navigation here. */

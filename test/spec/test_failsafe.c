@@ -1,675 +1,871 @@
 /*
- * O4 failsafe service host test.
+ * iNav 8.0 failsafe service host test.
  *
- * Contract: docs/fc/components/o4-failsafe.md section 7.
+ * The service is linked with host doubles for the parameter store, the RC-mode
+ * table, the output arm entry, the RX channel accessor and navigation.  Time
+ * comes from the shared fake clock, so every period and phase transition is
+ * asserted at its exact boundary.
  */
 #include "unity.h"
 
+#include "config/param.h"
 #include "failsafe.h"
+#include "fake_clock.h"
+#include "fc/rc_modes.h"
+#include "fc/runtime_config.h"
+#include "nav/nav.h"
 #include "rc_channels.h"
 
 #include <string.h>
 
 #define T0 1000u
 
-static rcChannels_t s_rc;
-static bool s_fakeParamActive;
-static int32_t s_fakeDelayDs;
-static int32_t s_fakeRecoveryDs;
-static bool s_fakeStickActive;
-static int32_t s_fakeStickThreshold;
+uint32_t stateFlags;
+uint32_t flightModeFlags;
 
-/*
- * Stand-in for the C1 store: the reduced failsafe target does not link
- * param.c, so this strong definition replaces the weak lookup in failsafe.c.
- */
+static struct {
+    int32_t throttle_low_delay;
+    int32_t delay;
+    int32_t recovery;
+    int32_t off_delay;
+    int32_t procedure;
+    int32_t fw_roll;
+    int32_t fw_pitch;
+    int32_t fw_yaw;
+    int32_t stick_threshold;
+    int32_t min_distance;
+    int32_t min_distance_procedure;
+    int32_t mission_delay;
+    int32_t gps_est_delay;
+} s_params;
+static uint32_t s_paramChanges;
+
+static bool s_armed;
+static bool s_throttleLow;
+static uint32_t s_boxMask;
+static uint16_t s_channels[RC_CHANNEL_COUNT];
+
+static navState_t s_navMode;
+static bool s_haveDistance;
+static uint32_t s_distanceSq;
+static bool s_manualEmerg;
+static bool s_motorStop;
+static rthState_e s_forcedRthState;
+static emergLandState_e s_forcedEmergState;
+static int s_forcedRthActivations;
+static int s_forcedEmergActivations;
+static int s_disarmCalls;
+
+static void resetParams(void)
+{
+    s_params.throttle_low_delay = 0;
+    s_params.delay = 5;
+    s_params.recovery = 5;
+    s_params.off_delay = 200;
+    s_params.procedure = FAILSAFE_PROCEDURE_NONE;
+    s_params.fw_roll = -200;
+    s_params.fw_pitch = 100;
+    s_params.fw_yaw = -45;
+    s_params.stick_threshold = 50;
+    s_params.min_distance = 0;
+    s_params.min_distance_procedure = FAILSAFE_PROCEDURE_DROP_IT;
+    s_params.mission_delay = 0;
+    s_params.gps_est_delay = 7;
+}
+
 bool paramGet(const char *name, int32_t *out)
 {
-    if (!s_fakeParamActive) {
+    if (out == NULL) {
         return false;
     }
-    if (strcmp(name, "failsafe_delay") == 0) {
-        *out = s_fakeDelayDs;
-        return true;
-    }
-    if (strcmp(name, "failsafe_recovery_delay") == 0) {
-        *out = s_fakeRecoveryDs;
-        return true;
-    }
-    if (s_fakeStickActive && strcmp(name, "failsafe_stick_threshold") == 0) {
-        *out = s_fakeStickThreshold;
-        return true;
-    }
+#define PARAM(field, text) \
+    if (strcmp(name, text) == 0) { *out = s_params.field; return true; }
+    PARAM(throttle_low_delay, "failsafe_throttle_low_delay")
+    PARAM(delay, "failsafe_delay")
+    PARAM(recovery, "failsafe_recovery_delay")
+    PARAM(off_delay, "failsafe_off_delay")
+    PARAM(procedure, "failsafe_procedure")
+    PARAM(fw_roll, "failsafe_fw_roll_angle")
+    PARAM(fw_pitch, "failsafe_fw_pitch_angle")
+    PARAM(fw_yaw, "failsafe_fw_yaw_rate")
+    PARAM(stick_threshold, "failsafe_stick_threshold")
+    PARAM(min_distance, "failsafe_min_distance")
+    PARAM(min_distance_procedure, "failsafe_min_distance_procedure")
+    PARAM(mission_delay, "failsafe_mission_delay")
+    PARAM(gps_est_delay, "failsafe_gps_fix_estimation_delay")
+#undef PARAM
     return false;
 }
 
-static void makeValidFrame(uint32_t nowMs)
+uint32_t paramChangeCount(void)
 {
-    memset(&s_rc, 0, sizeof(s_rc));
-    s_rc.count = RC_CHANNEL_COUNT;
-    for (uint8_t i = 0; i < RC_CHANNEL_COUNT; i++) {
-        s_rc.us[i] = RC_CHANNEL_CENTER_US;
+    return s_paramChanges;
+}
+
+bool IS_RC_MODE_ACTIVE(boxId_e boxId)
+{
+    return (s_boxMask & (1u << boxId)) != 0u;
+}
+
+bool rcModesThrottleStickIsLow(void)
+{
+    return s_throttleLow;
+}
+
+uint16_t rxGetChannelValue(uint8_t channel)
+{
+    return channel < RC_CHANNEL_COUNT ? s_channels[channel] : 0u;
+}
+
+bool rcOutputIsArmed(void)
+{
+    return s_armed;
+}
+
+void rcOutputForceDisarm(void)
+{
+    s_armed = false;
+    s_disarmCalls++;
+}
+
+uint16_t rcOutputThrottleIdleUs(void)
+{
+    return 1100u;
+}
+
+navState_t navGetMode(void)
+{
+    return s_navMode;
+}
+
+bool navGetDistanceToHomeSq(uint32_t *distanceSqCm2)
+{
+    if (!s_haveDistance) {
+        return false;
     }
-    s_rc.valid = true;
-    s_rc.lastUpdateMs = nowMs;
+    if (distanceSqCm2 != NULL) {
+        *distanceSqCm2 = s_distanceSq;
+    }
+    return true;
+}
+
+bool navManualEmergLandingActive(void)
+{
+    return s_manualEmerg;
+}
+
+bool navMotorStopOrIdleRequested(void)
+{
+    return s_motorStop;
+}
+
+void navActivateForcedRth(void)
+{
+    s_forcedRthActivations++;
+    s_forcedRthState = RTH_IN_PROGRESS;
+}
+
+void navAbortForcedRth(void)
+{
+    s_forcedRthState = RTH_IDLE;
+}
+
+rthState_e navGetForcedRthState(void)
+{
+    return s_forcedRthState;
+}
+
+void navActivateForcedEmergLanding(void)
+{
+    s_forcedEmergActivations++;
+    s_forcedEmergState = EMERG_LAND_IN_PROGRESS;
+}
+
+void navAbortForcedEmergLanding(void)
+{
+    s_forcedEmergState = EMERG_LAND_IDLE;
+}
+
+emergLandState_e navGetForcedEmergLandingState(void)
+{
+    return s_forcedEmergState;
+}
+
+static void resetWorld(void)
+{
+    resetParams();
+    s_paramChanges = 1u;
+    s_armed = false;
+    s_throttleLow = false;
+    s_boxMask = 0u;
+    for (uint8_t i = 0; i < RC_CHANNEL_COUNT; i++) {
+        s_channels[i] = RC_CHANNEL_CENTER_US;
+    }
+    s_channels[2] = 1000u;
+    s_navMode = NAV_MANUAL;
+    s_haveDistance = false;
+    s_distanceSq = 0u;
+    s_manualEmerg = false;
+    s_motorStop = false;
+    s_forcedRthState = RTH_IDLE;
+    s_forcedEmergState = EMERG_LAND_IDLE;
+    s_forcedRthActivations = 0;
+    s_forcedEmergActivations = 0;
+    s_disarmCalls = 0;
+    stateFlags = 0u;
+    flightModeFlags = 0u;
+
+    /*
+     * A service that is still active refuses failsafeReset() by design.  Walk
+     * any previous phase back to IDLE before installing the next fixture.
+     */
+    if (failsafeIsActive()) {
+        s_armed = false;
+        s_boxMask = 0u;
+        failsafeStartMonitoring();
+        fakeClockAdvanceMs(800u);
+        failsafeOnValidDataReceived();
+        s_channels[0] = RC_CHANNEL_CENTER_US + 100u;
+        failsafeUpdateState();
+        if (failsafeIsActive()) {
+            fakeClockAdvanceMs(PERIOD_OF_30_SECONDS + 1u);
+            failsafeUpdateState();
+        }
+    }
+
+    fakeClockReset(T0);
+    failsafeInit();
+    failsafeReset();
+}
+
+static void setLinkUp(void)
+{
+    fakeClockAdvanceMs(800u);
+    failsafeOnValidDataReceived();
+    TEST_ASSERT_TRUE(failsafeIsReceivingRxData());
+}
+
+static void setLinkDown(void)
+{
+    fakeClockAdvanceMs(800u);
+    failsafeOnValidDataFailed();
+    TEST_ASSERT_FALSE(failsafeIsReceivingRxData());
+}
+
+static void startArmed(void)
+{
+    failsafeStartMonitoring();
+    s_armed = true;
+}
+
+static void activateProcedure(failsafeProcedure_e procedure)
+{
+    resetWorld();
+    s_params.procedure = procedure;
+    s_params.delay = 1;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    fakeClockAdvanceMs(800u);
+    setLinkDown();
+    failsafeUpdateState();
 }
 
 void setUp(void)
 {
-    makeValidFrame(T0);
-    failsafeInit();
+    resetWorld();
 }
 
 void tearDown(void)
 {
 }
 
-void test_healthy_link_is_ok(void)
+void test_enums_match_inav_order(void)
 {
-    failsafeRequest_t request = failsafeEvaluate(&s_rc, T0, true, T0);
-    failsafeVerdict_t verdict = failsafeUpdate(&s_rc, T0, true, T0, false);
-
-    TEST_ASSERT_FALSE(request.rcLost);
-    TEST_ASSERT_FALSE(request.imuUnhealthy);
-    TEST_ASSERT_FALSE(request.navFault);
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_OK, verdict.state);
-    TEST_ASSERT_FALSE(failsafeRequestActive(&verdict.request));
+    TEST_ASSERT_EQUAL_INT(0, FAILSAFE_IDLE);
+    TEST_ASSERT_EQUAL_INT(1, FAILSAFE_RX_LOSS_DETECTED);
+    TEST_ASSERT_EQUAL_INT(2, FAILSAFE_RX_LOSS_IDLE);
+    TEST_ASSERT_EQUAL_INT(3, FAILSAFE_RETURN_TO_HOME);
+    TEST_ASSERT_EQUAL_INT(4, FAILSAFE_LANDING);
+    TEST_ASSERT_EQUAL_INT(5, FAILSAFE_LANDED);
+    TEST_ASSERT_EQUAL_INT(6, FAILSAFE_RX_LOSS_MONITORING);
+    TEST_ASSERT_EQUAL_INT(7, FAILSAFE_RX_LOSS_RECOVERED);
+    TEST_ASSERT_EQUAL_INT(0, FAILSAFE_PROCEDURE_AUTO_LANDING);
+    TEST_ASSERT_EQUAL_INT(1, FAILSAFE_PROCEDURE_DROP_IT);
+    TEST_ASSERT_EQUAL_INT(2, FAILSAFE_PROCEDURE_RTH);
+    TEST_ASSERT_EQUAL_INT(3, FAILSAFE_PROCEDURE_NONE);
 }
 
-void test_timeout_boundary_is_strictly_greater(void)
+void test_reset_loads_periods_and_last_good_throttle(void)
 {
-    failsafeRequest_t request;
+    failsafeRcCommand_t cmd;
 
-    request = failsafeEvaluate(&s_rc, T0 + TARGET_RC_FAILSAFE_MS, true, T0);
-    TEST_ASSERT_FALSE(request.rcLost);
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_OK,
-                          failsafeUpdate(&s_rc, T0 + TARGET_RC_FAILSAFE_MS,
-                                         true, T0, false).state);
+    s_params.delay = 5;
+    s_params.recovery = 5;
+    s_params.procedure = FAILSAFE_PROCEDURE_NONE;
+    failsafeReset();
 
-    request = failsafeEvaluate(&s_rc, T0 + TARGET_RC_FAILSAFE_MS + 1u,
-                               true, T0);
-    TEST_ASSERT_TRUE(request.rcLost);
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST,
-                          failsafeUpdate(&s_rc,
-                                         T0 + TARGET_RC_FAILSAFE_MS + 1u,
-                                         true, T0, false).state);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_IDLE, failsafePhase());
+    TEST_ASSERT_FALSE(failsafeIsActive());
+    TEST_ASSERT_FALSE(failsafeIsReceivingRxData());
+
+    memset(&cmd, 0x5A, sizeof(cmd));
+    failsafeApplyControlInput(&cmd);
+    TEST_ASSERT_EQUAL_INT16(0, cmd.roll);
+    TEST_ASSERT_EQUAL_INT16(0, cmd.pitch);
+    TEST_ASSERT_EQUAL_INT16(0, cmd.yaw);
+    TEST_ASSERT_EQUAL_UINT16(1000u, cmd.throttleUs);
 }
 
-void test_link_lost_confirms_to_failsafe_at_second_threshold(void)
+void test_link_hook_boundaries_and_recovery(void)
 {
-    uint32_t lostAt = T0 + TARGET_RC_FAILSAFE_MS + 1u;
+    s_params.delay = 5;
+    s_params.recovery = 5;
+    failsafeReset();
 
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST,
-                          failsafeUpdate(&s_rc, lostAt, true, T0, false).state);
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST,
-                          failsafeUpdate(&s_rc, lostAt + FAILSAFE_CONFIRM_MS,
-                                         true, T0, false).state);
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_FAILSAFE,
-                          failsafeUpdate(&s_rc,
-                                         lostAt + FAILSAFE_CONFIRM_MS + 1u,
-                                         true, T0, false).state);
+    fakeClockAdvanceMs(1000u);
+    failsafeOnValidDataReceived();
+    TEST_ASSERT_TRUE(failsafeIsReceivingRxData());
+
+    fakeClockAdvanceMs(699u);
+    failsafeOnValidDataFailed();
+    TEST_ASSERT_TRUE(failsafeIsReceivingRxData());
+
+    fakeClockAdvanceMs(1u);
+    failsafeOnValidDataFailed();
+    TEST_ASSERT_TRUE(failsafeIsReceivingRxData());
+
+    fakeClockAdvanceMs(1u);
+    failsafeOnValidDataFailed();
+    TEST_ASSERT_FALSE(failsafeIsReceivingRxData());
+
+    fakeClockAdvanceMs(699u);
+    failsafeOnValidDataReceived();
+    TEST_ASSERT_FALSE(failsafeIsReceivingRxData());
+
+    fakeClockAdvanceMs(2u);
+    failsafeOnValidDataReceived();
+    TEST_ASSERT_TRUE(failsafeIsReceivingRxData());
 }
 
-void test_invalid_frame_with_fresh_timestamp_is_lost(void)
+void test_suspend_gates_and_resume_forces_link_up(void)
 {
-    failsafeRequest_t request;
+    startArmed();
+    failsafeOnRxSuspend();
+    setLinkDown();
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_IDLE, failsafePhase());
+    TEST_ASSERT_FALSE(failsafeIsActive());
 
-    s_rc.valid = false;
-    request = failsafeEvaluate(&s_rc, T0, true, T0);
-    TEST_ASSERT_TRUE(request.rcLost);
+    failsafeOnRxResume();
+    TEST_ASSERT_TRUE(failsafeIsReceivingRxData());
+    TEST_ASSERT_FALSE(failsafeIsActive());
 }
 
-void test_short_frame_is_lost(void)
+void test_monitoring_is_required_before_any_phase(void)
 {
-    failsafeRequest_t request;
+    s_armed = true;
+    s_params.procedure = FAILSAFE_PROCEDURE_DROP_IT;
+    failsafeReset();
+    failsafeOnValidDataReceived();
+    setLinkDown();
 
-    s_rc.count = 3;
-    request = failsafeEvaluate(&s_rc, T0, true, T0);
-    TEST_ASSERT_TRUE(request.rcLost);
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_IDLE, failsafePhase());
+    TEST_ASSERT_FALSE(failsafeIsActive());
+
+    failsafeStartMonitoring();
+    failsafeUpdateState();
+    TEST_ASSERT_TRUE(failsafeIsActive());
 }
 
-void test_imu_validity_and_age(void)
+void test_disarmed_idle_tracks_failsafe_mode(void)
 {
-    failsafeRequest_t request;
+    startArmed();
+    setLinkUp();
+    s_armed = false;
+    failsafeUpdateState();
+    TEST_ASSERT_FALSE(FLIGHT_MODE(FAILSAFE_MODE));
 
-    request = failsafeEvaluate(&s_rc, T0, false, T0);
-    TEST_ASSERT_TRUE(request.imuUnhealthy);
+    s_boxMask = 1u << BOXFAILSAFE;
+    failsafeUpdateState();
+    TEST_ASSERT_TRUE(FLIGHT_MODE(FAILSAFE_MODE));
+    TEST_ASSERT_FALSE(failsafeIsActive());
 
-    request = failsafeEvaluate(&s_rc, T0, true, T0);
-    TEST_ASSERT_FALSE(request.imuUnhealthy);
-
-    request = failsafeEvaluate(&s_rc, T0 + FAILSAFE_IMU_TIMEOUT_MS, true, T0);
-    TEST_ASSERT_FALSE(request.imuUnhealthy);
-
-    request = failsafeEvaluate(&s_rc, T0 + FAILSAFE_IMU_TIMEOUT_MS + 1u,
-                               true, T0);
-    TEST_ASSERT_TRUE(request.imuUnhealthy);
+    s_boxMask = 0u;
+    failsafeUpdateState();
+    TEST_ASSERT_FALSE(FLIGHT_MODE(FAILSAFE_MODE));
 }
 
-void test_nav_fault_is_forwarded(void)
+void test_drop_procedure_lands_disarms_and_latches(void)
 {
-    failsafeVerdict_t verdict = failsafeUpdate(&s_rc, T0, true, T0, true);
+    activateProcedure(FAILSAFE_PROCEDURE_DROP_IT);
 
-    TEST_ASSERT_TRUE(verdict.request.navFault);
-    TEST_ASSERT_TRUE(failsafeRequestActive(&verdict.request));
-    TEST_ASSERT_NOT_EQUAL(FAILSAFE_STATE_OK, verdict.state);
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RX_LOSS_MONITORING, failsafePhase());
+    TEST_ASSERT_TRUE(failsafeIsActive());
+    TEST_ASSERT_FALSE(failsafeShouldApplyControlInput());
+    TEST_ASSERT_TRUE(failsafeArmingDisabledBySystem());
+    TEST_ASSERT_TRUE(failsafeArmingDisabledByRxLink());
+    TEST_ASSERT_EQUAL_INT(1, s_disarmCalls);
+    TEST_ASSERT_FALSE(s_armed);
+    TEST_ASSERT_TRUE(FLIGHT_MODE(FAILSAFE_MODE));
+
+    setLinkUp();
+    fakeClockAdvanceMs(PERIOD_OF_3_SECONDS + 1u);
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_IDLE, failsafePhase());
+    TEST_ASSERT_FALSE(failsafeIsActive());
+    TEST_ASSERT_FALSE(failsafeArmingDisabledBySystem());
+    TEST_ASSERT_FALSE(FLIGHT_MODE(FAILSAFE_MODE));
 }
 
-void test_null_inputs_are_unhealthy(void)
+void test_monitoring_requires_arm_switch_off(void)
 {
-    failsafeRequest_t request = failsafeEvaluate(NULL, T0, true, T0);
+    activateProcedure(FAILSAFE_PROCEDURE_DROP_IT);
 
-    TEST_ASSERT_TRUE(request.rcLost);
-    TEST_ASSERT_TRUE(failsafeRequestActive(NULL));
+    s_boxMask = 1u << BOXARM;
+    setLinkUp();
+    fakeClockAdvanceMs(PERIOD_OF_3_SECONDS + 1u);
+    failsafeUpdateState();
+    TEST_ASSERT_TRUE(failsafeArmingDisabledBySystem());
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RX_LOSS_MONITORING, failsafePhase());
+
+    s_boxMask = 0u;
+    failsafeUpdateState();
+    TEST_ASSERT_FALSE(failsafeArmingDisabledBySystem());
 }
 
-void test_zero_and_backwards_time_do_not_trigger(void)
+void test_just_disarm_uses_throttle_low_timer(void)
 {
-    failsafeRequest_t request;
-    failsafeVerdict_t verdict;
+    /* Before the timer expires the normal procedure runs, not JustDisarm. */
+    s_params.procedure = FAILSAFE_PROCEDURE_NONE;
+    s_params.throttle_low_delay = 10;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    s_throttleLow = false;
+    failsafeUpdateState();
+    s_throttleLow = true;
+    setLinkDown();
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RX_LOSS_IDLE, failsafePhase());
 
-    makeValidFrame(0u);
-    request = failsafeEvaluate(&s_rc, 0u, true, 0u);
-    TEST_ASSERT_FALSE(failsafeRequestActive(&request));
-    failsafeInit();
-    verdict = failsafeUpdate(&s_rc, 0u, true, 0u, false);
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_OK, verdict.state);
-
-    makeValidFrame(5000u);
-    request = failsafeEvaluate(&s_rc, 1000u, true, 5000u);
-    TEST_ASSERT_FALSE(failsafeRequestActive(&request));
-    failsafeInit();
-    verdict = failsafeUpdate(&s_rc, 1000u, true, 5000u, false);
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_OK, verdict.state);
+    /* After the timer the same loss activates DROP_IT at LANDED directly. */
+    resetWorld();
+    s_params.procedure = FAILSAFE_PROCEDURE_NONE;
+    s_params.throttle_low_delay = 10;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    s_throttleLow = false;
+    failsafeUpdateState();
+    fakeClockAdvanceMs(2001u);
+    s_throttleLow = true;
+    setLinkDown();
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RX_LOSS_MONITORING, failsafePhase());
+    TEST_ASSERT_TRUE(failsafeArmingDisabledBySystem());
 }
 
-void test_wrap_safe_timeout(void)
+void test_motor_stop_or_idle_triggers_just_disarm(void)
 {
-    failsafeRequest_t request;
-
-    makeValidFrame(0xFFFFFFF0u);
-    request = failsafeEvaluate(&s_rc, 0x00000010u, true, 0xFFFFFFF0u);
-    TEST_ASSERT_FALSE(request.rcLost);
-    TEST_ASSERT_FALSE(request.imuUnhealthy);
-
-    request = failsafeEvaluate(&s_rc, 0x00000080u, true, 0xFFFFFFF0u);
-    TEST_ASSERT_TRUE(request.rcLost);
+    s_params.procedure = FAILSAFE_PROCEDURE_NONE;
+    s_params.throttle_low_delay = 0;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    s_motorStop = true;
+    setLinkDown();
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RX_LOSS_MONITORING, failsafePhase());
 }
 
-void test_recovery_requires_fresh_frame_and_holds_safe_output(void)
+void test_procedure_selection_mission_delay(void)
 {
-    failsafeVerdict_t verdict;
-    uint32_t lostAt = T0 + TARGET_RC_FAILSAFE_MS + 1u;
-    uint32_t freshAt = lostAt + 50u;
+    s_navMode = NAV_WP;
+    s_params.procedure = FAILSAFE_PROCEDURE_RTH;
+    s_params.mission_delay = 3;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    setLinkDown();
 
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST,
-                          failsafeUpdate(&s_rc, lostAt, true, T0, false).state);
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RX_LOSS_IDLE, failsafePhase());
 
-    /* A fresh valid frame starts recovery, but safe output is held. */
-    s_rc.lastUpdateMs = freshAt;
-    verdict = failsafeUpdate(&s_rc, freshAt, true, freshAt, false);
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_RECOVERING, verdict.state);
-    TEST_ASSERT_TRUE(failsafeRequestActive(&verdict.request));
+    fakeClockAdvanceMs(2999u);
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RX_LOSS_IDLE, failsafePhase());
 
-    verdict = failsafeUpdate(&s_rc, freshAt + FAILSAFE_RECOVERY_MS,
-                             true, freshAt + FAILSAFE_RECOVERY_MS, false);
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_RECOVERING, verdict.state);
-    TEST_ASSERT_TRUE(failsafeRequestActive(&verdict.request));
-
-    s_rc.lastUpdateMs = freshAt + FAILSAFE_RECOVERY_MS + 1u;
-    verdict = failsafeUpdate(&s_rc, freshAt + FAILSAFE_RECOVERY_MS + 1u,
-                             true, freshAt + FAILSAFE_RECOVERY_MS + 1u, false);
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_OK, verdict.state);
-    TEST_ASSERT_FALSE(failsafeRequestActive(&verdict.request));
+    fakeClockAdvanceMs(2u);
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RETURN_TO_HOME, failsafePhase());
+    TEST_ASSERT_EQUAL_INT(1, s_forcedRthActivations);
 }
 
-void test_recovery_does_not_complete_without_fresh_frame(void)
+void test_procedure_selection_mission_delay_minus_one_never_fires(void)
 {
-    failsafeVerdict_t verdict;
-    uint32_t lostAt = T0 + TARGET_RC_FAILSAFE_MS + 1u;
+    s_navMode = NAV_WP;
+    s_params.procedure = FAILSAFE_PROCEDURE_RTH;
+    s_params.mission_delay = -1;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    setLinkDown();
 
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST,
-                          failsafeUpdate(&s_rc, lostAt, true, T0, false).state);
-    s_rc.valid = false;
-    verdict = failsafeUpdate(&s_rc, lostAt + FAILSAFE_RECOVERY_MS + 1u,
-                             true, T0, false);
-    TEST_ASSERT_NOT_EQUAL(FAILSAFE_STATE_OK, verdict.state);
-    TEST_ASSERT_TRUE(failsafeRequestActive(&verdict.request));
+    failsafeUpdateState();
+    fakeClockAdvanceMs(600000u);
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RX_LOSS_IDLE, failsafePhase());
 }
 
-void test_no_flapping_at_the_recovery_boundary(void)
+void test_procedure_selection_landing_and_manual_emergency_are_none(void)
 {
-    failsafeVerdict_t verdict;
-    uint32_t lostAt = T0 + TARGET_RC_FAILSAFE_MS + 1u;
-    uint32_t freshAt = lostAt + 10u;
+    s_params.procedure = FAILSAFE_PROCEDURE_RTH;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    setLinkDown();
 
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST,
-                          failsafeUpdate(&s_rc, lostAt, true, T0, false).state);
+    ENABLE_STATE(LANDING_DETECTED);
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RX_LOSS_IDLE, failsafePhase());
 
-    s_rc.lastUpdateMs = freshAt;
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_RECOVERING,
-                          failsafeUpdate(&s_rc, freshAt, true, freshAt,
-                                         false).state);
-
-    /* The frame goes stale again inside the recovery window: back to lost. */
-    verdict = failsafeUpdate(&s_rc, freshAt + TARGET_RC_FAILSAFE_MS + 1u,
-                             true, freshAt, false);
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST, verdict.state);
-
-    s_rc.lastUpdateMs = freshAt + TARGET_RC_FAILSAFE_MS + 2u;
-    verdict = failsafeUpdate(&s_rc, freshAt + TARGET_RC_FAILSAFE_MS + 2u,
-                             true, freshAt, false);
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_RECOVERING, verdict.state);
-    TEST_ASSERT_TRUE(failsafeRequestActive(&verdict.request));
+    DISABLE_STATE(LANDING_DETECTED);
+    s_manualEmerg = true;
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RX_LOSS_IDLE, failsafePhase());
 }
 
-void test_disarmed_frame_stays_ok_and_still_failsafes(void)
+void test_procedure_selection_min_distance_and_estimated_fix(void)
 {
-    failsafeVerdict_t verdict;
+    s_params.procedure = FAILSAFE_PROCEDURE_RTH;
+    s_params.min_distance = 100; /* 100 cm -> 10000 cm^2 */
+    s_params.min_distance_procedure = FAILSAFE_PROCEDURE_DROP_IT;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    setLinkDown();
 
-    s_rc.us[4] = 1000u;
-    verdict = failsafeUpdate(&s_rc, T0, true, T0, false);
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_OK, verdict.state);
-    TEST_ASSERT_FALSE(failsafeRequestActive(&verdict.request));
+    s_haveDistance = true;
+    s_distanceSq = 9999u;
+    ENABLE_STATE(GPS_FIX);
+    ENABLE_STATE(GPS_FIX_HOME);
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RX_LOSS_MONITORING, failsafePhase());
+    TEST_ASSERT_TRUE(failsafeArmingDisabledBySystem());
 
-    verdict = failsafeUpdate(&s_rc, T0 + TARGET_RC_FAILSAFE_MS + 1u,
-                             true, T0, false);
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST, verdict.state);
-    TEST_ASSERT_TRUE(failsafeRequestActive(&verdict.request));
+    resetWorld();
+    s_params.procedure = FAILSAFE_PROCEDURE_RTH;
+    s_params.min_distance = 100;
+    s_params.min_distance_procedure = FAILSAFE_PROCEDURE_DROP_IT;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    setLinkDown();
+    s_haveDistance = true;
+    s_distanceSq = 1u;
+    ENABLE_STATE(GPS_ESTIMATED_FIX);
+    ENABLE_STATE(GPS_FIX_HOME);
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RX_LOSS_MONITORING, failsafePhase());
+
+    resetWorld();
+    s_params.procedure = FAILSAFE_PROCEDURE_RTH;
+    s_params.min_distance = 100;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    setLinkDown();
+    s_haveDistance = true;
+    s_distanceSq = 10000u;
+    ENABLE_STATE(GPS_FIX);
+    ENABLE_STATE(GPS_FIX_HOME);
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RETURN_TO_HOME, failsafePhase());
 }
 
-void test_injection_matrix(void)
+void test_rth_phase_and_abort_by_stick_motion(void)
 {
-    for (uint8_t mask = 0; mask < 8u; mask++) {
-        bool rcLost = (mask & 0x01u) != 0u;
-        bool imuBad = (mask & 0x02u) != 0u;
-        bool navBad = (mask & 0x04u) != 0u;
-        failsafeVerdict_t verdict;
+    s_params.procedure = FAILSAFE_PROCEDURE_RTH;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    setLinkDown();
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RETURN_TO_HOME, failsafePhase());
+    TEST_ASSERT_TRUE(failsafeShouldApplyControlInput());
 
-        makeValidFrame(T0);
-        failsafeInit();
-        s_rc.valid = !rcLost;
-        verdict = failsafeUpdate(&s_rc, T0, !imuBad, T0, navBad);
-
-        TEST_ASSERT_EQUAL_INT(rcLost, verdict.request.rcLost);
-        TEST_ASSERT_EQUAL_INT(imuBad, verdict.request.imuUnhealthy);
-        TEST_ASSERT_EQUAL_INT(navBad, verdict.request.navFault);
-        TEST_ASSERT_EQUAL_INT(!(rcLost || navBad),
-                              verdict.state == FAILSAFE_STATE_OK);
-        TEST_ASSERT_EQUAL_INT(rcLost || navBad,
-                              failsafeRequestActive(&verdict.request));
-    }
+    s_armed = true;
+    setLinkUp();
+    s_channels[0] = RC_CHANNEL_CENTER_US + 60u;
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_IDLE, failsafePhase());
+    TEST_ASSERT_FALSE(FLIGHT_MODE(FAILSAFE_MODE));
+    TEST_ASSERT_EQUAL_INT(RTH_IDLE, s_forcedRthState);
 }
 
-void test_imu_fault_alone_is_advisory(void)
+void test_rth_has_landed_goes_to_landed(void)
 {
-    failsafeVerdict_t verdict = failsafeUpdate(&s_rc, T0, false, T0, false);
+    s_params.procedure = FAILSAFE_PROCEDURE_RTH;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    setLinkDown();
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RETURN_TO_HOME, failsafePhase());
 
-    TEST_ASSERT_TRUE(verdict.request.imuUnhealthy);
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_OK, verdict.state);
-    TEST_ASSERT_FALSE(failsafeRequestActive(&verdict.request));
+    s_forcedRthState = RTH_HAS_LANDED;
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RX_LOSS_MONITORING, failsafePhase());
 }
 
-void test_rc_loss_triggers_with_healthy_or_missing_imu(void)
+void test_rth_idle_fallback_switches_to_landing(void)
 {
-    failsafeVerdict_t healthy = failsafeUpdate(
-        &s_rc, T0 + TARGET_RC_FAILSAFE_MS + 1u, true, T0, false);
-    failsafeVerdict_t noImu;
+    s_params.procedure = FAILSAFE_PROCEDURE_RTH;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    setLinkDown();
+    failsafeUpdateState();
 
-    TEST_ASSERT_TRUE(healthy.request.rcLost);
-    TEST_ASSERT_FALSE(healthy.request.imuUnhealthy);
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST, healthy.state);
-    TEST_ASSERT_TRUE(failsafeRequestActive(&healthy.request));
-
-    failsafeInit();
-    noImu = failsafeUpdate(&s_rc, T0 + TARGET_RC_FAILSAFE_MS + 1u,
-                           false, T0, false);
-    TEST_ASSERT_TRUE(noImu.request.rcLost);
-    TEST_ASSERT_TRUE(noImu.request.imuUnhealthy);
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST, noImu.state);
-    TEST_ASSERT_TRUE(failsafeRequestActive(&noImu.request));
+    s_forcedRthState = RTH_IDLE;
+    s_forcedEmergState = EMERG_LAND_IN_PROGRESS;
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_LANDING, failsafePhase());
+    /* iNav's RTH_IDLE fallback only switches the procedure and phase. */
+    TEST_ASSERT_EQUAL_INT(0, s_forcedEmergActivations);
 }
 
-void test_stale_rc_and_stale_imu_together(void)
+void test_autolanding_has_landed_and_off_delay(void)
 {
-    failsafeRequest_t request = failsafeEvaluate(
-        &s_rc, T0 + FAILSAFE_IMU_TIMEOUT_MS + 1u, true,
-        T0);
+    s_params.procedure = FAILSAFE_PROCEDURE_AUTO_LANDING;
+    s_params.off_delay = 5;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    setLinkDown();
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_LANDING, failsafePhase());
+    TEST_ASSERT_EQUAL_INT(1, s_forcedEmergActivations);
 
-    TEST_ASSERT_TRUE(request.rcLost);
-    TEST_ASSERT_TRUE(request.imuUnhealthy);
+    fakeClockAdvanceMs(501u);
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RX_LOSS_MONITORING, failsafePhase());
+
+    resetWorld();
+    s_params.procedure = FAILSAFE_PROCEDURE_AUTO_LANDING;
+    s_params.off_delay = 0;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    setLinkDown();
+    failsafeUpdateState();
+    fakeClockAdvanceMs(600000u);
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_LANDING, failsafePhase());
 }
 
-void test_stick_motion_uses_the_roll_pitch_yaw_sum(void)
+void test_control_policy_per_procedure(void)
 {
-    TEST_ASSERT_FALSE(failsafeSticksMoving(&s_rc));
-    TEST_ASSERT_FALSE(failsafeSticksMoving(NULL));
-
-    s_rc.us[0] = RC_CHANNEL_CENTER_US + 49;
-    TEST_ASSERT_FALSE(failsafeSticksMoving(&s_rc));
-
-    s_rc.us[0] = RC_CHANNEL_CENTER_US + 50;
-    TEST_ASSERT_TRUE(failsafeSticksMoving(&s_rc));
-
-    s_rc.us[0] = RC_CHANNEL_CENTER_US;
-    s_rc.us[1] = RC_CHANNEL_CENTER_US - 25;
-    s_rc.us[3] = RC_CHANNEL_CENTER_US + 25;
-    TEST_ASSERT_TRUE(failsafeSticksMoving(&s_rc));
-
-    s_fakeStickThreshold = 0;
-    s_fakeStickActive = true;
-    failsafeInit();
-    TEST_ASSERT_TRUE(failsafeSticksMoving(&s_rc));
-    s_fakeStickActive = false;
-    failsafeInit();
-}
-
-void test_configured_delay_is_loaded(void)
-{
-    s_fakeDelayDs = 5;
-    s_fakeRecoveryDs = 5;
-    s_fakeParamActive = true;
-    failsafeInit();
-    makeValidFrame(T0);
-
-    TEST_ASSERT_FALSE(failsafeEvaluate(&s_rc, T0 + 400u, true, T0).rcLost);
-    TEST_ASSERT_TRUE(failsafeEvaluate(&s_rc, T0 + 501u, true, T0).rcLost);
-
-    s_fakeParamActive = false;
-}
-
-static void driveToConfirmedFailsafe(void)
-{
-    uint32_t lostAt = T0 + TARGET_RC_FAILSAFE_MS + 1u;
-
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST,
-                          failsafeUpdate(&s_rc, lostAt, true, T0, false).state);
-    TEST_ASSERT_EQUAL_INT(
-        FAILSAFE_STATE_FAILSAFE,
-        failsafeUpdate(&s_rc, lostAt + FAILSAFE_CONFIRM_MS + 1u, true, T0,
-                       false).state);
-}
-
-void test_navigation_requires_confirmed_rth(void)
-{
-    failsafeInit();
-    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_RTH;
-    s_failsafeConfig.failsafe_min_distance_procedure =
-        FAILSAFE_PROCEDURE_DROP_IT;
-
-    TEST_ASSERT_FALSE(failsafeNavigationActive());
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_OK,
-                          failsafeUpdate(&s_rc, T0, true, T0, false).state);
-    TEST_ASSERT_FALSE(failsafeNavigationActive());
-
-    uint32_t lostAt = T0 + TARGET_RC_FAILSAFE_MS + 1u;
-
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_LINK_LOST,
-                          failsafeUpdate(&s_rc, lostAt, true, T0, false).state);
-    TEST_ASSERT_FALSE(failsafeNavigationActive());
-
-    TEST_ASSERT_EQUAL_INT(
-        FAILSAFE_STATE_FAILSAFE,
-        failsafeUpdate(&s_rc, lostAt + FAILSAFE_CONFIRM_MS + 1u, true, T0,
-                       false).state);
-    TEST_ASSERT_TRUE(failsafeNavigationActive());
-
-    uint32_t freshAt = lostAt + FAILSAFE_CONFIRM_MS + 2u;
-
-    s_rc.lastUpdateMs = freshAt;
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_STATE_RECOVERING,
-                          failsafeUpdate(&s_rc, freshAt, true, freshAt,
-                                         false).state);
-    TEST_ASSERT_FALSE(failsafeNavigationActive());
-}
-
-void test_navigation_inactive_for_non_rth_procedures(void)
-{
-    static const uint8_t procedures[] = {
-        FAILSAFE_PROCEDURE_AUTO_LANDING,
-        FAILSAFE_PROCEDURE_DROP_IT,
-        FAILSAFE_PROCEDURE_NONE,
+    static const struct {
+        failsafeProcedure_e procedure;
+        int16_t roll;
+        int16_t pitch;
+        int16_t yaw;
+        uint16_t throttle;
+        bool angle;
+        bool bypass;
+    } cases[] = {
+        { FAILSAFE_PROCEDURE_AUTO_LANDING, 0, 0, 0, 1500u, true, false },
+        /* DROP reaches LANDED in the same service tick, releasing control. */
+        { FAILSAFE_PROCEDURE_DROP_IT, 0, 0, 0, 1100u, false, false },
+        { FAILSAFE_PROCEDURE_RTH, 0, 0, 0, 1500u, true, false },
+        { FAILSAFE_PROCEDURE_NONE, 100, 200, 300, 1500u, false, false },
     };
 
-    for (uint8_t i = 0; i < sizeof(procedures) / sizeof(procedures[0]); i++) {
-        failsafeInit();
-        s_failsafeConfig.failsafe_procedure = procedures[i];
-        s_failsafeConfig.failsafe_min_distance_procedure =
-            FAILSAFE_PROCEDURE_DROP_IT;
-        driveToConfirmedFailsafe();
-        TEST_ASSERT_FALSE(failsafeNavigationActive());
+    for (uint8_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        failsafeRcCommand_t cmd = { 100, 200, 300, 1500u };
+
+        resetWorld();
+        s_params.procedure = cases[i].procedure;
+        s_params.delay = 1;
+        failsafeReset();
+        startArmed();
+        setLinkUp();
+        failsafeUpdateRcCommandValues(&cmd);
+        setLinkDown();
+        failsafeUpdateState();
+
+        failsafeApplyControlInput(&cmd);
+        TEST_ASSERT_EQUAL_INT16(cases[i].roll, cmd.roll);
+        TEST_ASSERT_EQUAL_INT16(cases[i].pitch, cmd.pitch);
+        TEST_ASSERT_EQUAL_INT16(cases[i].yaw, cmd.yaw);
+        TEST_ASSERT_EQUAL_UINT16(cases[i].throttle, cmd.throttleUs);
+        TEST_ASSERT_EQUAL_INT(cases[i].angle, failsafeRequiresAngleMode());
+        TEST_ASSERT_EQUAL_INT(cases[i].bypass, failsafeBypassNavigation());
     }
 }
 
-/*
- * The getter reports the configured procedure until the confirmation window
- * latches one.  iNav failsafeSetActiveProcedure() (flight/failsafe.c:234-236)
- * makes that latch independent of later configuration writes.
- */
-void test_active_procedure_tracks_config_then_latches(void)
+void test_last_good_command_only_updates_while_inactive(void)
 {
-    failsafeInit();
-    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_DROP_IT;
-    s_failsafeConfig.failsafe_min_distance_procedure =
-        FAILSAFE_PROCEDURE_DROP_IT;
+    failsafeRcCommand_t first = { 10, 20, 30, 1400u };
+    failsafeRcCommand_t second = { 40, 50, 60, 1600u };
+    failsafeRcCommand_t applied = second;
 
+    s_params.procedure = FAILSAFE_PROCEDURE_NONE;
+    s_params.delay = 1;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    failsafeUpdateRcCommandValues(&first);
+    setLinkDown();
+    failsafeUpdateState();
+    TEST_ASSERT_TRUE(failsafeIsActive());
+
+    failsafeUpdateRcCommandValues(&second);
+    failsafeApplyControlInput(&applied);
+    TEST_ASSERT_EQUAL_INT16(10, applied.roll);
+    TEST_ASSERT_EQUAL_INT16(20, applied.pitch);
+    TEST_ASSERT_EQUAL_INT16(30, applied.yaw);
+    TEST_ASSERT_EQUAL_UINT16(1400u, applied.throttleUs);
+}
+
+void test_stick_motion_zero_disables_and_sum_is_used(void)
+{
+    s_params.stick_threshold = 50;
+    failsafeReset();
+    s_channels[0] = RC_CHANNEL_CENTER_US + 49u;
+    TEST_ASSERT_FALSE(failsafeIsActive());
+
+    s_params.stick_threshold = 0;
+    failsafeReset();
+
+    s_params.procedure = FAILSAFE_PROCEDURE_NONE;
+    s_params.throttle_low_delay = 0;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    setLinkDown();
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RX_LOSS_IDLE, failsafePhase());
+    setLinkUp();
+    s_channels[0] = RC_CHANNEL_CENTER_US + 60u;
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_IDLE, failsafePhase());
+}
+
+void test_gps_fix_failsafe_minimum_delay_and_no_duplicate(void)
+{
+    s_params.procedure = FAILSAFE_PROCEDURE_NONE;
+    s_params.gps_est_delay = 0;
+    s_navMode = NAV_WP;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    ENABLE_STATE(GPS_ESTIMATED_FIX);
+
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_IDLE, failsafePhase());
+    fakeClockAdvanceMs(6999u);
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_IDLE, failsafePhase());
+    fakeClockAdvanceMs(2u);
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RETURN_TO_HOME, failsafePhase());
+    TEST_ASSERT_EQUAL_INT(1, s_forcedRthActivations);
+
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(1, s_forcedRthActivations);
+}
+
+void test_gps_fix_failsafe_minus_one_never_triggers(void)
+{
+    s_params.procedure = FAILSAFE_PROCEDURE_NONE;
+    s_params.gps_est_delay = -1;
+    s_navMode = NAV_WP;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    ENABLE_STATE(GPS_ESTIMATED_FIX);
+
+    failsafeUpdateState();
+    fakeClockAdvanceMs(600000u);
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_IDLE, failsafePhase());
+}
+
+void test_gps_fix_failsafe_rx_loss_idle_insertion(void)
+{
+    s_params.procedure = FAILSAFE_PROCEDURE_NONE;
+    s_params.gps_est_delay = 0;
+    s_navMode = NAV_WP;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    setLinkDown();
+    ENABLE_STATE(GPS_ESTIMATED_FIX);
+
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RX_LOSS_IDLE, failsafePhase());
+    fakeClockAdvanceMs(7001u);
+    failsafeUpdateState();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RETURN_TO_HOME, failsafePhase());
+    TEST_ASSERT_EQUAL_INT(1, s_forcedRthActivations);
+}
+
+void test_reset_is_refused_while_active(void)
+{
+    activateProcedure(FAILSAFE_PROCEDURE_DROP_IT);
+    TEST_ASSERT_TRUE(failsafeIsActive());
+
+    s_params.procedure = FAILSAFE_PROCEDURE_RTH;
+    failsafeReset();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_RX_LOSS_MONITORING, failsafePhase());
+    TEST_ASSERT_TRUE(failsafeIsActive());
+}
+
+void test_live_config_change_reloads_while_inactive(void)
+{
+    s_params.procedure = FAILSAFE_PROCEDURE_NONE;
+    failsafeReset();
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_IDLE, failsafePhase());
+
+    s_params.procedure = FAILSAFE_PROCEDURE_DROP_IT;
+    s_paramChanges++;
+    failsafeUpdateState();
     TEST_ASSERT_EQUAL_INT(FAILSAFE_PROCEDURE_DROP_IT,
-                          failsafeGetActiveProcedure());
-
-    driveToConfirmedFailsafe();
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_PROCEDURE_DROP_IT,
-                          failsafeGetActiveProcedure());
-
-    /* A later configuration write cannot rewrite the active procedure. */
-    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_RTH;
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_PROCEDURE_DROP_IT,
-                          failsafeGetActiveProcedure());
-    TEST_ASSERT_FALSE(failsafeNavigationActive());
-}
-
-void test_procedure_active_helpers_match_four_values(void)
-{
-    static const uint8_t procedures[] = {
-        FAILSAFE_PROCEDURE_AUTO_LANDING,
-        FAILSAFE_PROCEDURE_DROP_IT,
-        FAILSAFE_PROCEDURE_RTH,
-        FAILSAFE_PROCEDURE_NONE,
-    };
-
-    for (uint8_t i = 0; i < sizeof(procedures) / sizeof(procedures[0]); i++) {
-        failsafeInit();
-        s_failsafeConfig.failsafe_procedure = procedures[i];
-        s_failsafeConfig.failsafe_min_distance_procedure =
-            FAILSAFE_PROCEDURE_DROP_IT;
-        driveToConfirmedFailsafe();
-
-        TEST_ASSERT_EQUAL_INT(procedures[i],
-                              failsafeGetActiveProcedure());
-        for (uint8_t p = 0; p < 4u; p++) {
-            TEST_ASSERT_EQUAL_INT(p == procedures[i],
-                                  failsafeProcedureActive(
-                                      (failsafeProcedure_e)p));
-        }
-        TEST_ASSERT_EQUAL_INT(procedures[i] == FAILSAFE_PROCEDURE_RTH,
-                              failsafeNavigationActive());
-    }
-}
-
-void test_navigation_ignores_unselected_min_distance_procedure(void)
-{
-    failsafeInit();
-    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_DROP_IT;
-    s_failsafeConfig.failsafe_min_distance_procedure =
-        FAILSAFE_PROCEDURE_RTH;
-    driveToConfirmedFailsafe();
-
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_PROCEDURE_DROP_IT,
-                          failsafeGetActiveProcedure());
-    TEST_ASSERT_FALSE(failsafeNavigationActive());
-}
-
-static void setGpsContext(bool gpsFix, bool homeSet, uint32_t distanceCm)
-{
-    failsafeGpsContext_t context = { gpsFix, homeSet, distanceCm };
-
-    failsafeSetGpsContext(&context);
-}
-
-static void configureMinDistance(uint16_t minDistanceCm)
-{
-    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_DROP_IT;
-    s_failsafeConfig.failsafe_min_distance_procedure =
-        FAILSAFE_PROCEDURE_RTH;
-    s_failsafeConfig.failsafe_min_distance = minDistanceCm;
-}
-
-void test_gps_context_is_cleared_by_init(void)
-{
-    failsafeInit();
-    setGpsContext(true, true, 1u);
-    failsafeInit();
-    configureMinDistance(1000u);
-
-    driveToConfirmedFailsafe();
-
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_PROCEDURE_DROP_IT,
-                          failsafeGetActiveProcedure());
-    TEST_ASSERT_FALSE(failsafeNavigationActive());
-}
-
-void test_min_distance_requires_gps_fix_and_home(void)
-{
-    static const bool pairs[][2] = {
-        { false, false },
-        { false, true },
-        { true, false },
-    };
-
-    for (uint8_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); i++) {
-        failsafeInit();
-        configureMinDistance(1000u);
-        setGpsContext(pairs[i][0], pairs[i][1], 1u);
-
-        driveToConfirmedFailsafe();
-
-        TEST_ASSERT_EQUAL_INT(FAILSAFE_PROCEDURE_DROP_IT,
-                              failsafeGetActiveProcedure());
-        TEST_ASSERT_FALSE(failsafeNavigationActive());
-    }
-}
-
-void test_min_distance_below_threshold_selects_alternate(void)
-{
-    failsafeInit();
-    configureMinDistance(1000u);
-    setGpsContext(true, true, 999u);
-
-    driveToConfirmedFailsafe();
-
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_PROCEDURE_RTH,
-                          failsafeGetActiveProcedure());
-    TEST_ASSERT_TRUE(failsafeNavigationActive());
-}
-
-void test_min_distance_boundary_equal_keeps_default(void)
-{
-    failsafeInit();
-    configureMinDistance(1000u);
-    setGpsContext(true, true, 1000u);
-
-    driveToConfirmedFailsafe();
-
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_PROCEDURE_DROP_IT,
-                          failsafeGetActiveProcedure());
-    TEST_ASSERT_FALSE(failsafeNavigationActive());
-}
-
-void test_zero_min_distance_disables_alternate(void)
-{
-    failsafeInit();
-    configureMinDistance(0u);
-    setGpsContext(true, true, 0u);
-
-    driveToConfirmedFailsafe();
-
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_PROCEDURE_DROP_IT,
-                          failsafeGetActiveProcedure());
-    TEST_ASSERT_FALSE(failsafeNavigationActive());
-}
-
-void test_rth_owner_prefers_confirmed_failsafe(void)
-{
-    failsafeInit();
-    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_RTH;
-    s_failsafeConfig.failsafe_min_distance_procedure =
-        FAILSAFE_PROCEDURE_DROP_IT;
-
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_NAV_OWNER_NONE,
-                          failsafeResolveNavOwner(false));
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_NAV_OWNER_RC_MODE,
-                          failsafeResolveNavOwner(true));
-
-    driveToConfirmedFailsafe();
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_NAV_OWNER_FAILSAFE,
-                          failsafeResolveNavOwner(false));
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_NAV_OWNER_FAILSAFE,
-                          failsafeResolveNavOwner(true));
-}
-
-void test_rth_owner_not_rewritten_by_non_rth_procedures(void)
-{
-    failsafeInit();
-    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_AUTO_LANDING;
-    s_failsafeConfig.failsafe_min_distance_procedure =
-        FAILSAFE_PROCEDURE_DROP_IT;
-    driveToConfirmedFailsafe();
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_NAV_OWNER_FAILSAFE,
-                          failsafeResolveNavOwner(true));
-
-    failsafeInit();
-    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_DROP_IT;
-    s_failsafeConfig.failsafe_min_distance_procedure =
-        FAILSAFE_PROCEDURE_DROP_IT;
-    driveToConfirmedFailsafe();
-    TEST_ASSERT_EQUAL_INT(FAILSAFE_NAV_OWNER_NONE,
-                          failsafeResolveNavOwner(true));
-    TEST_ASSERT_FALSE(failsafeNavigationActive());
+                          s_failsafeConfig.failsafe_procedure);
 }
 
 int main(void)
 {
     UNITY_BEGIN();
-    RUN_TEST(test_healthy_link_is_ok);
-    RUN_TEST(test_timeout_boundary_is_strictly_greater);
-    RUN_TEST(test_link_lost_confirms_to_failsafe_at_second_threshold);
-    RUN_TEST(test_invalid_frame_with_fresh_timestamp_is_lost);
-    RUN_TEST(test_short_frame_is_lost);
-    RUN_TEST(test_imu_validity_and_age);
-    RUN_TEST(test_nav_fault_is_forwarded);
-    RUN_TEST(test_null_inputs_are_unhealthy);
-    RUN_TEST(test_zero_and_backwards_time_do_not_trigger);
-    RUN_TEST(test_wrap_safe_timeout);
-    RUN_TEST(test_recovery_requires_fresh_frame_and_holds_safe_output);
-    RUN_TEST(test_recovery_does_not_complete_without_fresh_frame);
-    RUN_TEST(test_no_flapping_at_the_recovery_boundary);
-    RUN_TEST(test_disarmed_frame_stays_ok_and_still_failsafes);
-    RUN_TEST(test_injection_matrix);
-    RUN_TEST(test_imu_fault_alone_is_advisory);
-    RUN_TEST(test_rc_loss_triggers_with_healthy_or_missing_imu);
-    RUN_TEST(test_stale_rc_and_stale_imu_together);
-    RUN_TEST(test_stick_motion_uses_the_roll_pitch_yaw_sum);
-    RUN_TEST(test_configured_delay_is_loaded);
-    RUN_TEST(test_navigation_requires_confirmed_rth);
-    RUN_TEST(test_navigation_inactive_for_non_rth_procedures);
-    RUN_TEST(test_active_procedure_tracks_config_then_latches);
-    RUN_TEST(test_procedure_active_helpers_match_four_values);
-    RUN_TEST(test_navigation_ignores_unselected_min_distance_procedure);
-    RUN_TEST(test_gps_context_is_cleared_by_init);
-    RUN_TEST(test_min_distance_requires_gps_fix_and_home);
-    RUN_TEST(test_min_distance_below_threshold_selects_alternate);
-    RUN_TEST(test_min_distance_boundary_equal_keeps_default);
-    RUN_TEST(test_zero_min_distance_disables_alternate);
-    RUN_TEST(test_rth_owner_prefers_confirmed_failsafe);
-    RUN_TEST(test_rth_owner_not_rewritten_by_non_rth_procedures);
+    RUN_TEST(test_enums_match_inav_order);
+    RUN_TEST(test_reset_loads_periods_and_last_good_throttle);
+    RUN_TEST(test_link_hook_boundaries_and_recovery);
+    RUN_TEST(test_suspend_gates_and_resume_forces_link_up);
+    RUN_TEST(test_monitoring_is_required_before_any_phase);
+    RUN_TEST(test_disarmed_idle_tracks_failsafe_mode);
+    RUN_TEST(test_drop_procedure_lands_disarms_and_latches);
+    RUN_TEST(test_monitoring_requires_arm_switch_off);
+    RUN_TEST(test_just_disarm_uses_throttle_low_timer);
+    RUN_TEST(test_motor_stop_or_idle_triggers_just_disarm);
+    RUN_TEST(test_procedure_selection_mission_delay);
+    RUN_TEST(test_procedure_selection_mission_delay_minus_one_never_fires);
+    RUN_TEST(test_procedure_selection_landing_and_manual_emergency_are_none);
+    RUN_TEST(test_procedure_selection_min_distance_and_estimated_fix);
+    RUN_TEST(test_rth_phase_and_abort_by_stick_motion);
+    RUN_TEST(test_rth_has_landed_goes_to_landed);
+    RUN_TEST(test_rth_idle_fallback_switches_to_landing);
+    RUN_TEST(test_autolanding_has_landed_and_off_delay);
+    RUN_TEST(test_control_policy_per_procedure);
+    RUN_TEST(test_last_good_command_only_updates_while_inactive);
+    RUN_TEST(test_stick_motion_zero_disables_and_sum_is_used);
+    RUN_TEST(test_gps_fix_failsafe_minimum_delay_and_no_duplicate);
+    RUN_TEST(test_gps_fix_failsafe_minus_one_never_triggers);
+    RUN_TEST(test_gps_fix_failsafe_rx_loss_idle_insertion);
+    RUN_TEST(test_reset_is_refused_while_active);
+    RUN_TEST(test_live_config_change_reloads_while_inactive);
     return UNITY_END();
 }

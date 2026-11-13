@@ -14,6 +14,7 @@
 #include "mock_serial_platform.h"
 #include "uart/serial_port.h"
 #include "protocol/crsf/crsf_protocol.h"
+#include "rc/failsafe.h"
 #include "rx/rx.h"
 
 #include <stdint.h>
@@ -431,7 +432,7 @@ void test_channel_value_clamps_and_reports_missing_channels(void)
     TEST_ASSERT_EQUAL_UINT16(0, rxGetChannelValue(200u));
 
     for (int i = 0; i < TEST_CHANNEL_COUNT; i++) {
-        raw[i] = 2000u;
+        raw[i] = 1811u; /* CRSF raw maximum maps to 2000 us */
     }
     selectProvider(PORT_PROVIDER_CRSF, 0u);
     length = buildCrsfChannelFrame(raw, frame);
@@ -441,6 +442,31 @@ void test_channel_value_clamps_and_reports_missing_channels(void)
     TEST_ASSERT_EQUAL_UINT16(2000, rxGetChannelValue(0u));
     TEST_ASSERT_EQUAL_UINT16(2000, rxGetChannelValue(15u));
     TEST_ASSERT_EQUAL_UINT16(0, rxGetChannelValue(16u));
+}
+
+void test_failsafe_hooks_follow_aggregation(void)
+{
+    uint16_t raw[TEST_CHANNEL_COUNT];
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+    int length;
+
+    failsafeInit();
+    failsafeReset();
+    failsafeStartMonitoring();
+    fakeClockSetMs(1000u);
+
+    fillRaw(raw, 1200u);
+    selectProvider(PORT_PROVIDER_CRSF, 0u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(failsafeIsReceivingRxData());
+
+    /* No new frame past the signal timeout: the aggregation calls Failed once
+     * and the service leaves FAILSAFE_RXLINK_UP after the failure period. */
+    fakeClockSetMs(2000u);
+    rxProcess();
+    TEST_ASSERT_FALSE(failsafeIsReceivingRxData());
 }
 
 void test_provider_switch_replaces_decoder_at_runtime(void)
@@ -1085,6 +1111,7 @@ int main(void)
     RUN_TEST(test_crsf_frame_unpacks_sixteen_channels);
     RUN_TEST(test_crsf_link_statistics_sets_quality);
     RUN_TEST(test_channel_value_clamps_and_reports_missing_channels);
+    RUN_TEST(test_failsafe_hooks_follow_aggregation);
     RUN_TEST(test_provider_switch_replaces_decoder_at_runtime);
     RUN_TEST(test_aux_index_maps_past_aetr);
     RUN_TEST(test_two_crsf_instances_bind_by_ascending_port_and_take_over);

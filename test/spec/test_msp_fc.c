@@ -93,8 +93,7 @@ static uint32_t s_activeBoxes;
 static uint32_t s_armingFlags;
 static outputMode_t s_testOutputMode;
 static bool s_testArmed;
-static bool s_testRearmRequired;
-static failsafeState_t s_testFailsafeState;
+static bool s_testFailsafeActive;
 static osdLayoutsConfig_t s_testOsdLayouts;
 static bool s_testOsdLayoutsPresent;
 static int s_testOsdSetLayoutCalls;
@@ -590,14 +589,9 @@ bool rcOutputIsArmed(void)
     return s_testArmed;
 }
 
-bool rcOutputRearmRequired(void)
+bool failsafeIsActive(void)
 {
-    return s_testRearmRequired;
-}
-
-failsafeState_t failsafeGetState(void)
-{
-    return s_testFailsafeState;
+    return s_testFailsafeActive;
 }
 
 osdLayoutsConfig_t *osdLayouts(void)
@@ -842,8 +836,7 @@ void setUp(void)
     s_armingFlags = 0;
     s_testOutputMode = OUTPUT_MODE_MANUAL;
     s_testArmed = false;
-    s_testRearmRequired = false;
-    s_testFailsafeState = FAILSAFE_STATE_OK;
+    s_testFailsafeActive = false;
     memset(&s_testOsdLayouts, 0, sizeof(s_testOsdLayouts));
     s_testOsdLayoutsPresent = false;
     s_testOsdSetLayoutCalls = 0;
@@ -3210,6 +3203,7 @@ static void test_status_ex_payload(void)
     s_cycleTimeUs = 4000;
     systemConfig.current_profile_index = 1;
     s_statusFlags = MSP_FC_FLAG_ARM;
+    s_armingFlags = MSP_FC_ARMING_FLAG_ARMED;
     expectReply(MSP_FC_STATUS_EX, expected, (int)sizeof(expected));
 }
 
@@ -5203,8 +5197,8 @@ static void test_inav_misc_payload(void)
     expected[5] = 0x07;
     expected[6] = 0xE8;
     expected[7] = 0x03;
-    expected[8] = 0xDC;
-    expected[9] = 0x05;
+    expected[8] = 0xE8;
+    expected[9] = 0x03; /* default failsafe_throttle 1000 */
     expected[10] = 0x00; /* gps_provider default is UBLOX (0) */
     expected[12] = 0x06; /* gps_sbas_mode default NONE */
     expected[20] = 0xA9;
@@ -7475,13 +7469,12 @@ static void test_simulator_debug_word_reports_state(void)
     s_yawCdeg = 300;
     s_testOutputMode = OUTPUT_MODE_STAB;
     s_testArmed = true;
-    s_testRearmRequired = true;
-    s_testFailsafeState = FAILSAFE_STATE_FAILSAFE;
+    s_testFailsafeActive = true;
 
     initSimulatorRequest(&request, 0x01, SIMULATOR_BASE_PAYLOAD_SIZE);
     collectSimulatorDebug(&request, dbg, seen);
 
-    TEST_ASSERT_EQUAL_UINT32(((uint32_t)OUTPUT_MODE_STAB << 8) | 0x0Fu, dbg[7]);
+    TEST_ASSERT_EQUAL_UINT32(((uint32_t)OUTPUT_MODE_STAB << 8) | 0x07u, dbg[7]);
     TEST_ASSERT_EQUAL_UINT32(0, dbg[0]);
     hilSetActive(false);
 }

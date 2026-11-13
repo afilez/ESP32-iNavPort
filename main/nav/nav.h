@@ -69,6 +69,27 @@ typedef enum {
     NAV_STATE_EMERGENCY_LANDING_FINISHED
 } navEmergencyLandingState_t;
 
+/* iNav navigation_private.h: activation cause.  PROJECT_INTEGRATION name. */
+typedef enum {
+    NAV_EMERG_CAUSE_NONE = 0,
+    NAV_EMERG_CAUSE_MANUAL,
+    NAV_EMERG_CAUSE_RTH,
+    NAV_EMERG_CAUSE_FAILSAFE
+} navEmergencyCause_e;
+
+/* iNav flight/failsafe.h:128-139. */
+typedef enum {
+    RTH_IDLE = 0,
+    RTH_IN_PROGRESS,
+    RTH_HAS_LANDED
+} rthState_e;
+
+typedef enum {
+    EMERG_LAND_IDLE = 0,
+    EMERG_LAND_IN_PROGRESS,
+    EMERG_LAND_HAS_LANDED
+} emergLandState_e;
+
 bool navInit(void);
 
 /* iNav navigation.c:4457-4460: GNSS fix, local position and home all valid. */
@@ -167,8 +188,35 @@ int32_t navAutolandApproachLengthCm(void);
  * INITIALIZE state; the FSM advances to IN_PROGRESS on the next navigation
  * step and to FINISHED on the STATE(LANDING_DETECTED) event.
  */
-void navEmergencyLandingRequest(void);
+void navEmergencyLandingRequest(navEmergencyCause_e cause);
 void navEmergencyLandingAbort(void);
 bool navEmergencyLandingActive(void);
+bool navManualEmergLandingActive(void);
+navEmergencyCause_e navEmergencyLandingCause(void);
 navEmergencyLandingState_t navEmergencyLandingGetState(void);
 void navEmergencyLandingSetLandingDetected(bool detected);
+
+/*
+ * iNav navigation.c:4821-4887 forced-navigation entry points.  The forced
+ * flags distinguish a pilot RTH/emergency request from the failsafe request;
+ * the state getters are what failsafe polls.
+ */
+void navActivateForcedRth(void);
+void navAbortForcedRth(void);
+rthState_e navGetForcedRthState(void);
+void navActivateForcedEmergLanding(void);
+void navAbortForcedEmergLanding(void);
+emergLandState_e navGetForcedEmergLandingState(void);
+
+/*
+ * iNav STATE(NAV_MOTOR_STOP_OR_IDLE) equivalent.  This tree has no motor-stop
+ * box, so the persistent autoland idle latch is the single producer.
+ */
+bool navMotorStopOrIdleRequested(void);
+
+/*
+ * Distance from the current local position to the captured origin, squared and
+ * saturated.  False when the position is unusable.  The failsafe minimum
+ * distance procedure compares against failsafe_min_distance squared.
+ */
+bool navGetDistanceToHomeSq(uint32_t *distanceSqCm2);

@@ -138,6 +138,12 @@ void rcModesUpdateActivated(const rcChannels_t *rc);
 bool IS_RC_MODE_ACTIVE(boxId_e boxId);
 
 /*
+ * iNav fc/rc_controls.c:111-133 throttleStickIsLow().  Shared by the
+ * anti-windup machine and the failsafe JustDisarm timer.
+ */
+bool rcModesThrottleStickIsLow(void);
+
+/*
  * iNav navigation.c:4944-4947 isNavLaunchEnabled(): the box OR the
  * FEATURE_FW_LAUNCH bit, and only on the airplane platform.  The box is
  * registered only while the feature is off (fc/fc_msp_box.c:271-274), so the

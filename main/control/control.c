@@ -165,6 +165,67 @@ static uint16_t controlThrottleUs(const rcChannels_t *rc)
     return value;
 }
 
+static uint16_t controlChannelUs(const rcChannels_t *rc, uint8_t index)
+{
+    if (rc == NULL || index >= rc->count) {
+        return (uint16_t)RC_CHANNEL_CENTER_US;
+    }
+    return rc->us[index];
+}
+
+void controlComputeRcCommand(const rcChannels_t *rc, outputMode_t mode,
+                             failsafeRcCommand_t *out)
+{
+    const controlRateConfig_t *rateProfile = controlRateProfileActive();
+    int16_t roll;
+    int16_t pitch;
+    int16_t yaw;
+
+    if (out == NULL) {
+        return;
+    }
+
+    if (mode == OUTPUT_MODE_MANUAL) {
+        roll = getAxisRcCommand((int16_t)controlChannelUs(rc, 0),
+                                rateProfile->manual.rcExpo8, 0);
+        pitch = getAxisRcCommand((int16_t)controlChannelUs(rc, 1),
+                                 rateProfile->manual.rcExpo8, 0);
+        yaw = -getAxisRcCommand((int16_t)controlChannelUs(rc, 3),
+                                rateProfile->manual.rcYawExpo8, 0);
+        roll = (int16_t)(((int32_t)roll *
+                          (int32_t)rateProfile->manual.rates[0]) / 100);
+        pitch = (int16_t)(((int32_t)pitch *
+                           (int32_t)rateProfile->manual.rates[1]) / 100);
+        yaw = (int16_t)(((int32_t)yaw *
+                         (int32_t)rateProfile->manual.rates[2]) / 100);
+    } else {
+        roll = getAxisRcCommand((int16_t)controlChannelUs(rc, 0),
+                                rateProfile->stabilized.rcExpo8, 0);
+        pitch = getAxisRcCommand((int16_t)controlChannelUs(rc, 1),
+                                 rateProfile->stabilized.rcExpo8, 0);
+        yaw = -getAxisRcCommand((int16_t)controlChannelUs(rc, 3),
+                                rateProfile->stabilized.rcYawExpo8, 0);
+    }
+
+    out->roll = roll;
+    out->pitch = pitch;
+    out->yaw = yaw;
+    out->throttleUs = controlThrottleUs(rc);
+}
+
+static q15_t controlCommandThrottleQ15(uint16_t throttleUs)
+{
+    int32_t value = (int32_t)throttleUs - 1000;
+
+    if (value <= 0) {
+        return 0;
+    }
+    if (value >= 1000) {
+        return (q15_t)(Q15_ONE - 1);
+    }
+    return (q15_t)(value * Q15_ONE / 1000);
+}
+
 static void controlLoadFwRateConfig(pidFixedWingRateConfig_t *config)
 {
     config->itermLockTimeMaxMs =
@@ -731,48 +792,33 @@ static void controlApplyCoordinatedTurn(const attitudeSnapshot_t *attitude,
         q16Mul(-q16Mul(turnRad, RAD_TO_DEG_Q16), cosPitch);
 }
 
-static void controlBuildStabSetpoint(const rcChannels_t *rc,
+static void controlBuildStabSetpoint(const failsafeRcCommand_t *cmd,
                                      const attitudeSnapshot_t *attitude,
                                      uint32_t dtUs,
                                      controlSetpoint_t *ctl)
 {
-    controlSetpoint_t manual;
     const controlRateConfig_t *rateProfile = controlRateProfileActive();
     controlAngleCommand_t command;
-    int16_t cmd;
     int16_t rollCmd;
     int16_t pitchCmd;
+    int16_t yawCmd;
     int32_t trim;
 
     controlClearSetpoint(ctl);
 
-    rcOutputBuildManualSetpoint(rc, &manual);
-    ctl->axis[3] = manual.axis[3];
+    if (cmd == NULL) {
+        return;
+    }
+    ctl->axis[3] = controlCommandThrottleQ15(cmd->throttleUs);
 
     if (attitude == NULL || !attitude->valid) {
         controlResetState();
         return;
     }
 
-    /*
-     * A frame shorter than four channels cannot carry AETR sticks; the
-     * setpoint stays invalid and the output layer falls back to the manual
-     * path instead of reading rc->us[] out of range.
-     */
-    if (rc == NULL || rc->count < 4U) {
-        return;
-    }
-
-    /*
-     * iNav fc_core.c:393-395 with the AETR wire order of this tree
-     * (us[0] roll, us[1] pitch, us[3] yaw).  Deadband is fixed at 0 this round:
-     * this tree has no rcControlsConfig, so no parameter is added.  Yaw keeps
-     * iNav's negative sign.
-     */
-    rollCmd = getAxisRcCommand((int16_t)rc->us[0],
-                               rateProfile->stabilized.rcExpo8, 0);
-    pitchCmd = getAxisRcCommand((int16_t)rc->us[1],
-                                rateProfile->stabilized.rcExpo8, 0);
+    rollCmd = cmd->roll;
+    pitchCmd = cmd->pitch;
+    yawCmd = cmd->yaw;
 
     command.desiredRoll =
         (q16_t)pidLevelComputeTarget(rollCmd,
@@ -785,10 +831,9 @@ static void controlBuildStabSetpoint(const rcChannels_t *rc,
                                      false, 0) *
         Q16_ONE / 10;
 
-    cmd = -getAxisRcCommand((int16_t)rc->us[3],
-                            rateProfile->stabilized.rcYawExpo8, 0);
     command.desiredYawRate =
-        (q16_t)pidRcCommandToAngle(cmd, (int16_t)(s_yawRateLimit / Q16_ONE)) *
+        (q16_t)pidRcCommandToAngle(yawCmd,
+                                   (int16_t)(s_yawRateLimit / Q16_ONE)) *
         Q16_ONE;
 
     if (s_mode == OUTPUT_MODE_STAB) {
@@ -797,11 +842,6 @@ static void controlBuildStabSetpoint(const rcChannels_t *rc,
                                     &command.desiredYawRate);
     }
 
-    /*
-     * iNav pid.c:619-635 applies fixedWingLevelTrim after the coordinated turn
-     * has consumed the untrimmed target.  The target is iNav positive
-     * nose-down, so a positive (nose-up) trim is subtracted there.
-     */
     trim = levelTrimGetDecidegrees();
     command.desiredPitch =
         (q16_t)pidLevelComputeTarget(pitchCmd,
@@ -809,12 +849,6 @@ static void controlBuildStabSetpoint(const rcChannels_t *rc,
                                      true, trim) *
         Q16_ONE / 10;
 
-    /*
-     * iNav step 2 (pid.c:1152-1210) keeps the rate-mode stick target per axis;
-     * HORIZON blends it with the level target.  The rate axis uses
-     * pidRcCommandToRate(), not the angle map: the stored rate is tens of
-     * deg/s and the result is deg/s.
-     */
     command.rawRollRateDps =
         pidRcCommandToRate(rollCmd, rateProfile->stabilized.rates[0]);
     command.rawPitchRateDps =
@@ -824,8 +858,7 @@ static void controlBuildStabSetpoint(const rcChannels_t *rc,
             ? pidHorizonRateMagnitude(rollCmd, pitchCmd, s_fwDLevel)
             : 0;
 
-    controlRunAttitudeLoop(attitude, dtUs, controlThrottleUs(rc), &command,
-                           ctl);
+    controlRunAttitudeLoop(attitude, dtUs, cmd->throttleUs, &command, ctl);
 }
 
 static void controlBuildNavSetpoint(const rcChannels_t *rc,
@@ -857,14 +890,50 @@ static void controlBuildNavSetpoint(const rcChannels_t *rc,
                            ctl);
 }
 
-void controlProcess(const rcChannels_t *rc,
-                    const attitudeSnapshot_t *attitude,
-                    const failsafeVerdict_t *failsafe,
-                    uint32_t dtUs)
+static void controlRunMode(const rcChannels_t *rc,
+                           const attitudeSnapshot_t *attitude,
+                           uint32_t dtUs,
+                           const failsafeRcCommand_t *cmd,
+                           bool navFresh)
 {
     controlSetpoint_t ctl;
+
+    if (s_mode == OUTPUT_MODE_MANUAL) {
+        rcOutputBuildManualSetpointFromCommand(cmd, &ctl);
+        rcOutputProcess(rc, &ctl, OUTPUT_MODE_MANUAL, dtUs);
+    } else if (s_mode == OUTPUT_MODE_STAB) {
+        controlBuildStabSetpoint(cmd, attitude, dtUs, &ctl);
+        if (!ctl.valid) {
+            controlClearSetpoint(&ctl);
+            rcOutputBuildManualSetpointFromCommand(cmd, &ctl);
+            rcOutputProcess(rc, &ctl, OUTPUT_MODE_MANUAL, dtUs);
+        } else {
+            rcOutputProcess(rc, &ctl, OUTPUT_MODE_STAB, dtUs);
+        }
+    } else if (s_mode == OUTPUT_MODE_NAV) {
+        if (!navFresh) {
+            s_mode = OUTPUT_MODE_MANUAL;
+            controlResetState();
+            rcOutputBuildManualSetpointFromCommand(cmd, &ctl);
+            rcOutputProcess(rc, &ctl, OUTPUT_MODE_MANUAL, dtUs);
+        } else {
+            controlBuildNavSetpoint(rc, attitude, dtUs, &ctl);
+            rcOutputProcess(rc, &ctl, OUTPUT_MODE_NAV, dtUs);
+        }
+    } else {
+        s_mode = OUTPUT_MODE_MANUAL;
+        controlResetState();
+        rcOutputBuildManualSetpointFromCommand(cmd, &ctl);
+        rcOutputProcess(rc, &ctl, OUTPUT_MODE_MANUAL, dtUs);
+    }
+}
+
+void controlProcess(const rcChannels_t *rc,
+                    const attitudeSnapshot_t *attitude,
+                    uint32_t dtUs)
+{
+    failsafeRcCommand_t cmd;
     bool armedBefore;
-    bool failsafeActive;
     bool navFresh;
 
     if (!s_initialized) {
@@ -877,13 +946,12 @@ void controlProcess(const rcChannels_t *rc,
     s_navSetpointAgeUs = controlNavAgeAdd(dtUs);
     navFresh = controlNavSetpointFresh();
 
-    if (failsafe != NULL) {
-        rcOutputSetFailsafeRequest(&failsafe->request);
+    controlComputeRcCommand(rc, s_mode, &cmd);
+    if (failsafeShouldApplyControlInput()) {
+        failsafeApplyControlInput(&cmd);
     } else {
-        rcOutputSetFailsafeRequest(NULL);
+        failsafeUpdateRcCommandValues(&cmd);
     }
-    failsafeActive = failsafe != NULL &&
-                     failsafeRequestActive(&failsafe->request);
 
     armedBefore = rcOutputIsArmed();
     if (armedBefore != s_armedSeen) {
@@ -894,47 +962,30 @@ void controlProcess(const rcChannels_t *rc,
         controlResetState();
     }
 
-    if (failsafeActive && failsafeProcedureActive(FAILSAFE_PROCEDURE_NONE)) {
-        /*
-         * iNav NONE is a do-nothing procedure (flight/failsafe.c:487-490):
-         * do not reset the loop and do not turn it into safe pulses/RTH.
-         * rcOutputProcess() holds the last written outputs for this case.
-         */
-        rcOutputProcess(rc, NULL, s_mode, dtUs);
-    } else if (failsafeActive &&
-               (failsafeProcedureActive(FAILSAFE_PROCEDURE_RTH) ||
-                failsafeProcedureActive(FAILSAFE_PROCEDURE_AUTO_LANDING)) &&
-               s_mode == OUTPUT_MODE_NAV && navFresh) {
-        /*
-         * iNav keeps navigation in charge of a confirmed RTH failsafe
-         * (flight/failsafe.c:460-495, navigation.c:4217-4280) and of the
-         * AUTO_LANDING forced emergency landing (:471-473).  The loop is not
-         * reset here: the request stays rcLost, but the NAV setpoint is fresh
-         * and owns the aircraft.
-         */
-        controlBuildNavSetpoint(rc, attitude, dtUs, &ctl);
-        rcOutputProcess(rc, &ctl, OUTPUT_MODE_NAV, dtUs);
-    } else if (failsafeActive) {
-        controlResetState();
-        rcOutputProcess(rc, NULL, s_mode, dtUs);
-    } else if (s_mode == OUTPUT_MODE_MANUAL) {
-        rcOutputProcess(rc, NULL, OUTPUT_MODE_MANUAL, dtUs);
-    } else if (s_mode == OUTPUT_MODE_STAB) {
-        controlBuildStabSetpoint(rc, attitude, dtUs, &ctl);
-        rcOutputProcess(rc, &ctl, OUTPUT_MODE_STAB, dtUs);
-    } else if (s_mode == OUTPUT_MODE_NAV) {
-        if (!navFresh) {
-            s_mode = OUTPUT_MODE_MANUAL;
+    if (failsafeShouldApplyControlInput()) {
+        controlSetpoint_t ctl;
+
+        if (failsafeBypassNavigation()) {
             controlResetState();
-            rcOutputProcess(rc, NULL, OUTPUT_MODE_MANUAL, dtUs);
+            rcOutputBuildManualSetpointFromCommand(&cmd, &ctl);
+            rcOutputProcess(rc, &ctl, OUTPUT_MODE_MANUAL, dtUs);
+        } else if (failsafeRequiresAngleMode()) {
+            if (s_mode == OUTPUT_MODE_NAV && navFresh) {
+                controlBuildNavSetpoint(rc, attitude, dtUs, &ctl);
+                rcOutputProcess(rc, &ctl, OUTPUT_MODE_NAV, dtUs);
+            } else {
+                controlBuildStabSetpoint(&cmd, attitude, dtUs, &ctl);
+                if (!ctl.valid) {
+                    rcOutputBuildManualSetpointFromCommand(&cmd, &ctl);
+                }
+                rcOutputProcess(rc, &ctl, OUTPUT_MODE_STAB, dtUs);
+            }
         } else {
-            controlBuildNavSetpoint(rc, attitude, dtUs, &ctl);
-            rcOutputProcess(rc, &ctl, OUTPUT_MODE_NAV, dtUs);
+            rcOutputBuildManualSetpointFromCommand(&cmd, &ctl);
+            rcOutputProcess(rc, &ctl, OUTPUT_MODE_MANUAL, dtUs);
         }
     } else {
-        s_mode = OUTPUT_MODE_MANUAL;
-        controlResetState();
-        rcOutputProcess(rc, NULL, OUTPUT_MODE_MANUAL, dtUs);
+        controlRunMode(rc, attitude, dtUs, &cmd, navFresh);
     }
 
     {

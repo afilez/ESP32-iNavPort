@@ -102,7 +102,5 @@
 #define TARGET_PWM_SAFE_US       TARGET_THROTTLE_ZERO_US
 #define TARGET_PWM_MIN_US       1000
 #define TARGET_PWM_MAX_US       2000
-#define TARGET_RC_FAILSAFE_MS   100
-#define TARGET_PWM_FAILSAFE_US  1500
 #define TARGET_PWM_CHANNELS     TARGET_OUTPUT_SLOT_COUNT
 #define TARGET_MAX_RC_COUNT     2   /* primary + back-up receiver instance */

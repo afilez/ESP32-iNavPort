@@ -33,22 +33,25 @@ void rcOutputProcess(const rcChannels_t *rc,
                      outputMode_t mode,
                      uint32_t dtUs);
 
-/* O4 override hook: latch the latest failsafe verdict. While latched, the O4
- * rcLost/navFault fields force failsafe pulses. NULL clears the latch. O4 owns
- * the link timeout; O3 never evaluates it locally. */
-void rcOutputSetFailsafeRequest(const failsafeRequest_t *request);
-
 /* Pure conversion used by MANUAL on the FC target and reusable by O5. */
 void rcOutputBuildManualSetpoint(const rcChannels_t *rc,
                                  controlSetpoint_t *out);
+
+/* Same mapping, but from the iNav rcCommand domain (RPY -500..+500,
+ * throttle 1000..2000 us) that controlComputeRcCommand() produces. */
+void rcOutputBuildManualSetpointFromCommand(const failsafeRcCommand_t *cmd,
+                                            controlSetpoint_t *out);
+
+/* iNav getThrottleIdleValue(): min_command + idle% of the throttle range. */
+uint16_t rcOutputThrottleIdleUs(void);
 
 /* ARM state exported for consumers such as the ESC frame builder. */
 bool rcOutputIsArmed(void);
 
 /*
  * Failsafe disarm entry (iNav disarm(DISARM_FAILSAFE), flight/failsafe.c:588):
- * clears the arm state and requires a fresh ARM edge.  The next
- * rcOutputProcess() writes the existing disarmed outputs.
+ * clears the arm state.  The next rcOutputProcess() writes the existing
+ * disarmed outputs.
  */
 void rcOutputForceDisarm(void);
 

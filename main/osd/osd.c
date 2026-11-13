@@ -46,10 +46,14 @@ extern bool mspFcSnapshotAttitude(int32_t *rollCdeg, int32_t *pitchCdeg,
  * symbols.  An absent output service reads as disarmed / no rearm latch.
  */
 extern bool rcOutputIsArmed(void) __attribute__((weak));
-extern bool rcOutputRearmRequired(void) __attribute__((weak));
 extern bool navEmergencyLandingActive(void) __attribute__((weak));
 extern fwAutolandStage_t navAutolandGetStage(void) __attribute__((weak));
 extern navState_t navGetMode(void) __attribute__((weak));
+extern failsafePhase_e failsafePhase(void) __attribute__((weak));
+extern bool failsafeIsActive(void) __attribute__((weak));
+extern bool failsafeIsReceivingRxData(void) __attribute__((weak));
+extern bool failsafeArmingDisabledBySystem(void) __attribute__((weak));
+extern bool failsafeArmingDisabledByRxLink(void) __attribute__((weak));
 extern bool waypointListValid(void) __attribute__((weak));
 extern bool gnssGetFix(gnssFix_t *out) __attribute__((weak));
 extern uint8_t gnssSolutionHwStatus(void) __attribute__((weak));
@@ -144,9 +148,9 @@ static const char *osdFlightModeString(void)
 {
     uint32_t mask = rcModesGetBoxMask();
 
-    /* INAV io/osd.c:2385 keys "!FS!" on the failsafe state machine, not on
-     * the FAILSAFE RC box (that box only blocks arming, fc_core.c:303-308). */
-    if (failsafeGetState() == FAILSAFE_STATE_FAILSAFE) {
+    /* INAV io/osd.c:2385 keys "!FS!" on FAILSAFE_MODE, not on the FAILSAFE RC
+     * box (that box only blocks arming, fc_core.c:303-308). */
+    if (FLIGHT_MODE(FAILSAFE_MODE)) {
         return "!FS!";
     }
     if (mask & (1u << BOXMANUAL)) {
@@ -607,6 +611,41 @@ static bool osdArmed(void)
 static const char *osdSystemMessage(void)
 {
     fwAutolandStage_t stage;
+    failsafePhase_e phase;
+
+    if (failsafePhase == NULL) {
+        phase = FAILSAFE_IDLE;
+    } else {
+        phase = failsafePhase();
+    }
+
+    /* iNav io/osd.c:893-925: failsafe phases take priority. */
+    if (phase == FAILSAFE_RETURN_TO_HOME) {
+        return "(RTH)";
+    }
+    if (phase == FAILSAFE_LANDING) {
+        return "(EMERGENCY LANDING)";
+    }
+    if (phase == FAILSAFE_RX_LOSS_MONITORING || phase == FAILSAFE_LANDED) {
+        bool receiving = failsafeIsReceivingRxData != NULL &&
+                         failsafeIsReceivingRxData();
+
+        if (phase == FAILSAFE_RX_LOSS_MONITORING && receiving &&
+            (rcModesGetBoxMask() & (1u << BOXARM)) != 0u) {
+            return "TURN ARM SWITCH OFF";
+        }
+        if (phase == FAILSAFE_RX_LOSS_MONITORING && !receiving) {
+            return "!RC RX LINK LOST!";
+        }
+        return "DISABLED BY FAILSAFE";
+    }
+    if (failsafeIsActive != NULL && failsafeIsActive()) {
+        if (failsafeIsReceivingRxData != NULL &&
+            failsafeIsReceivingRxData()) {
+            return "!MOVE STICKS TO EXIT FS!";
+        }
+        return "!RC RX LINK LOST!";
+    }
 
     if (navEmergencyLandingActive != NULL && navEmergencyLandingActive()) {
         return "EMERGENCY LANDING";
@@ -619,18 +658,16 @@ static const char *osdSystemMessage(void)
             return "LANDING";
         }
     }
-    if (failsafeGetState() == FAILSAFE_STATE_FAILSAFE) {
-        return "!RC RX LINK LOST!";
-    }
-    if (rcOutputRearmRequired != NULL && rcOutputRearmRequired()) {
-        return "TURN ARM SWITCH OFF";
-    }
-    if (!osdArmed() &&
-        (rcModesGetBoxMask() & (1u << BOXFAILSAFE)) != 0u) {
-        return "FAILSAFE MODE ENABLED";
-    }
     if (navGetMode != NULL && navGetMode() == NAV_RTH) {
         return "EN ROUTE TO HOME";
+    }
+    if (failsafeArmingDisabledByRxLink != NULL &&
+        !osdArmed() && failsafeArmingDisabledByRxLink()) {
+        return "NO RC LINK";
+    }
+    if (failsafeArmingDisabledBySystem != NULL &&
+        failsafeArmingDisabledBySystem()) {
+        return "DISABLED BY FAILSAFE";
     }
     if (!osdArmed() && waypointListValid != NULL && waypointListValid()) {
         return "* MISSION LOADED *";

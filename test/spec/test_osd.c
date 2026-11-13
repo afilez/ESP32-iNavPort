@@ -33,8 +33,11 @@ static bool s_attValid;
 static rxRuntimeState_t s_rxState;
 static uint32_t s_boxMask;
 static bool s_armed;
-static bool s_rearmRequired;
-static failsafeState_t s_failsafeState;
+
+static failsafePhase_e s_failsafePhase;
+static bool s_failsafeActive;
+static bool s_failsafeReceiving;
+static bool s_failsafeLatch;
 static bool s_emergencyLanding;
 static fwAutolandStage_t s_autolandStage;
 static navState_t s_navMode;
@@ -44,6 +47,7 @@ static gnssFix_t s_gnssFix;
 static uint8_t s_gnssHwStatus;
 
 uint32_t stateFlags;
+uint32_t flightModeFlags;
 
 bool gnssGetFix(gnssFix_t *out)
 {
@@ -123,19 +127,34 @@ bool isFwAutoModeActive(boxId_e mode)
     return false;
 }
 
-failsafeState_t failsafeGetState(void)
+failsafePhase_e failsafePhase(void)
 {
-    return s_failsafeState;
+    return s_failsafePhase;
+}
+
+bool failsafeIsActive(void)
+{
+    return s_failsafeActive;
+}
+
+bool failsafeIsReceivingRxData(void)
+{
+    return s_failsafeReceiving;
+}
+
+bool failsafeArmingDisabledBySystem(void)
+{
+    return s_failsafeLatch;
+}
+
+bool failsafeArmingDisabledByRxLink(void)
+{
+    return !s_failsafeReceiving;
 }
 
 bool rcOutputIsArmed(void)
 {
     return s_armed;
-}
-
-bool rcOutputRearmRequired(void)
-{
-    return s_rearmRequired;
 }
 
 bool navEmergencyLandingActive(void)
@@ -187,8 +206,10 @@ void setUp(void)
     s_attValid = true;
     s_boxMask = 0;
     s_armed = false;
-    s_rearmRequired = false;
-    s_failsafeState = FAILSAFE_STATE_OK;
+    s_failsafePhase = FAILSAFE_IDLE;
+    s_failsafeActive = false;
+    s_failsafeReceiving = true;
+    s_failsafeLatch = false;
     s_emergencyLanding = false;
     s_autolandStage = FW_AUTOLAND_STAGE_NONE;
     s_navMode = NAV_MANUAL;
@@ -333,7 +354,8 @@ static void test_messages_blank_when_idle(void)
 static void test_messages_failsafe_shows_link_lost(void)
 {
     showSystemMessages();
-    s_failsafeState = FAILSAFE_STATE_FAILSAFE;
+    s_failsafeActive = true;
+    s_failsafeReceiving = false;
 
     osdRender();
 
@@ -343,11 +365,11 @@ static void test_messages_failsafe_shows_link_lost(void)
 static void test_messages_rearm_shows_turn_arm_switch_off(void)
 {
     showSystemMessages();
-    s_rearmRequired = true;
+    s_failsafeLatch = true;
 
     osdRender();
 
-    assertSystemMessage("TURN ARM SWITCH OFF");
+    assertSystemMessage("DISABLED BY FAILSAFE");
 }
 
 static void test_messages_boxfailsafe_shows_failsafe_enabled(void)
@@ -357,7 +379,8 @@ static void test_messages_boxfailsafe_shows_failsafe_enabled(void)
 
     osdRender();
 
-    assertSystemMessage("FAILSAFE MODE ENABLED");
+    /* The project-only BOXFAILSAFE system message is removed. */
+    assertSystemMessage("");
 }
 
 static void test_messages_emergency_landing(void)
@@ -452,20 +475,22 @@ static void test_messages_autotune_preserves_precedence(void)
     assertSystemMessage("LANDING");
 
     s_autolandStage = FW_AUTOLAND_STAGE_NONE;
-    s_failsafeState = FAILSAFE_STATE_FAILSAFE;
+    s_failsafeActive = true;
+    s_failsafeReceiving = false;
     osdRender();
     assertSystemMessage("!RC RX LINK LOST!");
 
-    s_failsafeState = FAILSAFE_STATE_OK;
-    s_rearmRequired = true;
+    s_failsafeActive = false;
+    s_failsafeReceiving = true;
+    s_failsafeLatch = true;
     osdRender();
-    assertSystemMessage("TURN ARM SWITCH OFF");
+    assertSystemMessage("DISABLED BY FAILSAFE");
 
-    s_rearmRequired = false;
+    s_failsafeLatch = false;
     s_armed = false;
-    s_boxMask |= (1u << BOXFAILSAFE);
+    s_boxMask = (1u << BOXFAILSAFE);
     osdRender();
-    assertSystemMessage("FAILSAFE MODE ENABLED");
+    assertSystemMessage("");
 
     s_boxMask = (1u << BOXAUTOTUNE);
     s_armed = true;
@@ -491,6 +516,61 @@ static void assertRowText(uint8_t x, uint8_t y, const char *expected)
         TEST_ASSERT_EQUAL_HEX16((uint16_t)(uint8_t)expected[i],
                                 osdCharAt((uint8_t)(x + i), y));
     }
+}
+
+static void assertOsdAt(uint8_t x, uint8_t y, const char *text)
+{
+    for (size_t i = 0; i < strlen(text); i++) {
+        TEST_ASSERT_EQUAL_HEX16((uint16_t)(uint8_t)text[i],
+                                osdCharAt((uint8_t)(x + i), y));
+    }
+}
+
+static void test_flight_mode_failsafe_uses_failsafe_mode(void)
+{
+    osdLayoutsReset();
+    osdLayouts()->item_pos[0][OSD_FLYMODE] = OSD_POS(0, 5) | OSD_VISIBLE_FLAG;
+    osdSetLayout(0);
+    flightModeFlags = FAILSAFE_MODE;
+
+    osdRender();
+
+    assertOsdAt(0, 5, "!FS!");
+    flightModeFlags = 0u;
+}
+
+static void test_system_message_failsafe_phases(void)
+{
+    showSystemMessages();
+    s_failsafeActive = true;
+    s_failsafeReceiving = false;
+
+    s_failsafePhase = FAILSAFE_RETURN_TO_HOME;
+    osdRender();
+    assertSystemMessage("(RTH)");
+
+    s_failsafePhase = FAILSAFE_LANDING;
+    osdRender();
+    assertSystemMessage("(EMERGENCY LANDING)");
+
+    s_failsafePhase = FAILSAFE_RX_LOSS_IDLE;
+    s_failsafeReceiving = true;
+    osdRender();
+    assertSystemMessage("!MOVE STICKS TO EXIT FS!");
+
+    s_failsafePhase = FAILSAFE_RX_LOSS_MONITORING;
+    s_failsafeReceiving = false;
+    osdRender();
+    assertSystemMessage("!RC RX LINK LOST!");
+
+    s_failsafeReceiving = true;
+    s_boxMask = 1u << BOXARM;
+    osdRender();
+    assertSystemMessage("TURN ARM SWITCH OFF");
+
+    s_boxMask = 0u;
+    s_failsafePhase = FAILSAFE_IDLE;
+    s_failsafeActive = false;
 }
 
 static void test_heading_numeric_uses_centidegrees(void)
@@ -728,6 +808,8 @@ int main(void)
     RUN_TEST(test_messages_autotune_shows_active_switch);
     RUN_TEST(test_messages_autotune_requires_airplane);
     RUN_TEST(test_messages_autotune_preserves_precedence);
+    RUN_TEST(test_flight_mode_failsafe_uses_failsafe_mode);
+    RUN_TEST(test_system_message_failsafe_phases);
     RUN_TEST(test_heading_numeric_uses_centidegrees);
     RUN_TEST(test_heading_numeric_invalid_draws_dashes);
     RUN_TEST(test_heading_graph_starts_west_and_centers_north_at_zero);

@@ -28,7 +28,7 @@ extern uint16_t ledStripLength(void) __attribute__((weak));
 extern bool rcOutputIsArmed(void) __attribute__((weak));
 extern uint32_t rcModesGetBoxMask(void) __attribute__((weak));
 extern const rcChannels_t *fcBridgeGetChannels(void) __attribute__((weak));
-extern failsafeState_t failsafeGetState(void) __attribute__((weak));
+extern bool failsafeIsActive(void) __attribute__((weak));
 extern bool gnssGetFix(gnssFix_t *out) __attribute__((weak));
 extern bool gnssSolutionHasCommunication(void) __attribute__((weak));
 extern bool isBatteryVoltageConfigured(void) __attribute__((weak));
@@ -781,8 +781,7 @@ static void applyWarningLayer(bool updateNow, uint32_t nowMs)
 
         if (s_warningFlashCounter == 0u) {
             s_warningFlags = 0;
-            if (failsafeGetState != NULL &&
-                failsafeGetState() != FAILSAFE_STATE_OK) {
+            if (failsafeIsActive != NULL && failsafeIsActive()) {
                 s_warningFlags |= (uint8_t)(1u << LED_WARN_FAILSAFE);
             }
         }

@@ -570,9 +570,10 @@ void processAirmode(void)
 /*
  * iNav fc/rc_controls.c:111-133 throttleStickIsLow(): the raw THROTTLE
  * channel below rxConfig.mincheck.  Unlike the airmode threshold read, this
- * comparison is on the unclamped value.
+ * comparison is on the unclamped value.  The failsafe service shares this
+ * predicate.
  */
-static bool antiWindupThrottleIsLow(void)
+bool rcModesThrottleStickIsLow(void)
 {
     uint16_t mincheck;
 
@@ -582,6 +583,11 @@ static bool antiWindupThrottleIsLow(void)
     mincheck = rxConfigMincheck != NULL ? rxConfigMincheck()
                                         : AIRMODE_RX_MIN_DEFAULT_US;
     return rxGetChannelValue(AIRMODE_THROTTLE_CHANNEL) < mincheck;
+}
+
+static bool antiWindupThrottleIsLow(void)
+{
+    return rcModesThrottleStickIsLow();
 }
 
 /*

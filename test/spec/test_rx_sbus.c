@@ -226,7 +226,9 @@ void test_failsafe_flag_marks_frame_invalid(void)
     TEST_ASSERT_FALSE(rxGetRuntimeState()->valid);
     TEST_ASSERT_FALSE(rxGetChannels()->valid);
     TEST_ASSERT_EQUAL_UINT8(0, rxGetRuntimeState()->linkQuality);
-    TEST_ASSERT_EQUAL_UINT16(1627, rxGetChannelValue(0u));
+    /* The invalid instance keeps the last good published value (initial
+     * PWM min), exactly as iNav retains rcChannels[].data. */
+    TEST_ASSERT_EQUAL_UINT16(1000, rxGetChannelValue(0u));
 }
 
 void test_frame_lost_flag_keeps_frame_valid(void)

@@ -22,6 +22,7 @@
 #include "fc/hil.h"
 #include "fc_log.h"
 #include "platform.h"
+#include "rc/failsafe.h"
 #include "uart/serial_port.h"
 #include "uart/uart_config.h"
 
@@ -535,22 +536,6 @@ static void publishMapped(const uint16_t *mapped, uint8_t count, bool valid,
                    instanceLinkQuality(instance));
 }
 
-static void publishInstance(uint8_t instance, bool valid, uint32_t lastUpdateMs)
-{
-    rxRuntimeConfig_t *runtime = runtimeAt(instance);
-    uint16_t staging[RC_CHANNEL_COUNT];
-    uint8_t count = runtime->channelCount;
-
-    if (count > RC_CHANNEL_COUNT) {
-        count = RC_CHANNEL_COUNT;
-    }
-    for (uint8_t channel = 0; channel < count; ++channel) {
-        staging[channel] = runtime->rcReadRawFn(runtime, channel);
-    }
-    publishAppChannels(staging, count, valid, lastUpdateMs,
-                       instanceLinkQuality(instance));
-}
-
 static void syncState(void)
 {
     bool haveActive = s_activeInstance >= 0;
@@ -629,11 +614,12 @@ static void calculateChannels(uint32_t nowMs)
     uint16_t mapped[RC_CHANNEL_COUNT];
     uint8_t hilCount;
     bool anyValid = false;
-    int8_t failsafeData = -1;
     bool systemValid = false;
+    bool published = false;
 
     if (hilIsActive() && hilGetRc(staging, &hilCount)) {
         publishAppChannels(staging, hilCount, true, nowMs, 100);
+        failsafeOnValidDataReceived();
         return;
     }
 
@@ -654,7 +640,6 @@ static void calculateChannels(uint32_t nowMs)
 
         if (!data->rxSignalReceived || !s_opened[instance]) {
             data->rxFlightChannelsValid = false;
-            failsafeData = (int8_t)instance;
             continue;
         }
 
@@ -669,7 +654,6 @@ static void calculateChannels(uint32_t nowMs)
 
         if (!applyPulseValidity(instance, mapped, count, nowMs)) {
             data->rxFlightChannelsValid = false;
-            failsafeData = (int8_t)instance;
             continue;
         }
 
@@ -683,36 +667,44 @@ static void calculateChannels(uint32_t nowMs)
             continue;
         }
 
-        s_lastActivateRx = instance;
-        s_lastActivateMs = nowMs;
-        s_activeInstance = (int8_t)instance;
-        publishMapped(mapped, count, true, data->lastUpdateMs, instance);
-        anyValid = true;
-        break;
+        systemValid = true;
+        if (!published) {
+            s_lastActivateRx = instance;
+            s_lastActivateMs = nowMs;
+            s_activeInstance = (int8_t)instance;
+            publishMapped(mapped, count, true, data->lastUpdateMs, instance);
+            anyValid = true;
+            published = true;
+        }
     }
 
-    if (anyValid) {
-        s_channels.valid = true;
-    } else {
+    /*
+     * iNav rx/rx.c:770-781: the aggregation, not any single driver, decides the
+     * link.  An invalid instance must not overwrite the retained last-good
+     * published frame; the RX service only reports validity.
+     */
+    if (!anyValid) {
         for (uint8_t instance = 0; instance < RX_INSTANCE_MAX; ++instance) {
-        if (instance >= s_configCount) {
-            break;
-        }
+            if (instance >= s_configCount) {
+                break;
+            }
             if (s_rcData[instance].rxSignalReceived &&
                 s_rcData[instance].rxFlightChannelsValid &&
                 s_opened[instance]) {
                 systemValid = true;
             }
         }
-        if (failsafeData >= 0 && !systemValid) {
-            publishInstance((uint8_t)failsafeData, false,
-                            s_rcData[failsafeData].lastUpdateMs);
-        }
-        s_channels.valid = systemValid;
     }
+    s_channels.valid = systemValid;
 
     if (s_activeInstance >= 0) {
         s_channels.linkQuality = instanceLinkQuality((uint8_t)s_activeInstance);
+    }
+
+    if (systemValid) {
+        failsafeOnValidDataReceived();
+    } else {
+        failsafeOnValidDataFailed();
     }
 }
 

@@ -20,6 +20,7 @@
 
 #include "attitude/attitude.h"
 #include "fc/rc_modes.h"
+#include "fc/runtime_config.h"
 #include "nav/alt_estimator.h"
 #include "nav/nav.h"
 #include "nav/nmea.h"
@@ -71,7 +72,7 @@ static ibusFlightMode_e ibusTelemetryFlightMode(void)
     const uint32_t mask = rcModesGetBoxMask();
     const navState_t nav = navGetMode();
 
-    if (failsafeGetState() == FAILSAFE_STATE_FAILSAFE) {
+    if (FLIGHT_MODE(FAILSAFE_MODE)) {
         return IBUS_FLM_FAILSAFE;
     }
     if (mask & (1u << BOXMANUAL)) {

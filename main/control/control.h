@@ -7,9 +7,9 @@
  *
  * Contract: docs/fc/components/o5-control-service.md sections 3, 4 and 5.
  *
- * The 100 Hz slot supplies the RC frame, the M4 attitude snapshot and the O4
- * failsafe verdict through controlProcess(rc, attitude, failsafe, dtUs). The
- * setpoint type and the mode API are unchanged.
+ * The 100 Hz slot supplies the RC frame and the M4 attitude snapshot through
+ * controlProcess(rc, attitude, dtUs).  The O4 service is consulted through its
+ * public phase/control queries.
  */
 #pragma once
 
@@ -156,11 +156,14 @@ void controlReducePidAccumulator(pidIndex_e axis, int16_t deltaMixerUnits);
 #define CONTROL_NAV_TIMEOUT_MS 250U
 void controlSetNavSetpoint(const controlSetpoint_t *setpoint);
 
-/* One 100 Hz step. rc, attitude or failsafe may be NULL. dtUs is the elapsed
- * time from the scheduler and is passed unchanged to the PID instances. */
+/* iNav rcCommand capture: RPY -500..+500, throttle 1000..2000 us. */
+void controlComputeRcCommand(const rcChannels_t *rc, outputMode_t mode,
+                             failsafeRcCommand_t *out);
+
+/* One 100 Hz step. rc or attitude may be NULL. dtUs is the elapsed time from
+ * the scheduler and is passed unchanged to the PID instances. */
 void controlProcess(const rcChannels_t *rc,
                     const attitudeSnapshot_t *attitude,
-                    const failsafeVerdict_t *failsafe,
                     uint32_t dtUs);
 
 void controlSetMode(outputMode_t mode);

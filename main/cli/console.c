@@ -62,7 +62,8 @@ extern bool saveNonVolatileWaypointList(void) __attribute__((weak));
 
 /* Host console targets do not link the output layer. */
 extern bool rcOutputIsArmed(void) __attribute__((weak));
-extern bool rcOutputRearmRequired(void) __attribute__((weak));
+extern void failsafeOnRxSuspend(void) __attribute__((weak));
+extern void failsafeOnRxResume(void) __attribute__((weak));
 extern uint32_t autotuneUpdateCount(uint8_t axis) __attribute__((weak));
 
 /* Host console targets do not link the platform boot-record backend. */
@@ -3176,7 +3177,6 @@ static bool cmdMode(int argc, char **argv)
     char line[128];
     bool haveActiveBox = false;
     bool armed = (rcOutputIsArmed != NULL) && rcOutputIsArmed();
-    bool rearm = (rcOutputRearmRequired != NULL) && rcOutputRearmRequired();
     int n;
 
     (void)argc;
@@ -3198,10 +3198,6 @@ static bool cmdMode(int argc, char **argv)
         writeStr(line);
     }
     n = snprintf(line, sizeof(line), "armed %u\r\n", armed ? 1u : 0u);
-    if (n > 0 && n < (int)sizeof(line)) {
-        writeStr(line);
-    }
-    n = snprintf(line, sizeof(line), "rearm_required %u\r\n", rearm ? 1u : 0u);
     if (n > 0 && n < (int)sizeof(line)) {
         writeStr(line);
     }
@@ -4076,11 +4072,21 @@ static bool cmdSave(int argc, char **argv)
 
     /* iNav's `save` commits immediately.  storageSave() is debounced for
      * periodic/disarm saves; using it here can return success without writing
-     * and then this function reboots, silently discarding the CLI changes. */
+     * and then this function reboots, silently discarding the CLI changes.
+     * The RX detector is suspended across the blocking flash write. */
+    if (failsafeOnRxSuspend != NULL) {
+        failsafeOnRxSuspend();
+    }
     if (!storageSaveForce()) {
+        if (failsafeOnRxResume != NULL) {
+            failsafeOnRxResume();
+        }
         ++s_errors;
         writeStr(CLI_UNAVAILABLE);
         return false;
+    }
+    if (failsafeOnRxResume != NULL) {
+        failsafeOnRxResume();
     }
     writeStr("Saving\r\nRebooting");
     leaveCli();

@@ -192,6 +192,7 @@ uint16_t mspFcCommandIdAt(uint16_t index);
 #define MSP_FC_ARMING_DISABLED_FAILSAFE_SYSTEM   0x00000080u
 #define MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE 0x00000800u
 #define MSP_FC_ARMING_DISABLED_BOXFAILSAFE       0x00010000u
+#define MSP_FC_ARMING_DISABLED_RC_LINK           0x00040000u
 
 /*
  * Per-sensor health as MSP_SENSOR_STATUS reports it. 0 = absent, 1 = healthy,

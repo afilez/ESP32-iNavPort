@@ -18,6 +18,7 @@
 #include "nav/waypoint.h"
 #include "protocol/ibus/ibus_slave.h"
 #include "rc/failsafe.h"
+#include "fc/runtime_config.h"
 #include "sensors/battery.h"
 #include "sensors/sensor_bus.h"
 
@@ -25,7 +26,7 @@ static gnssFix_t s_fix;
 static bool s_haveFix;
 static bool s_communication;
 static bool s_haveOrigin;
-static failsafeState_t s_failsafeState;
+uint32_t flightModeFlags;
 static uint32_t s_boxMask;
 static navState_t s_navMode;
 static uint16_t s_battery01V;
@@ -130,10 +131,6 @@ uint32_t rcModesGetBoxMask(void)
     return s_boxMask;
 }
 
-failsafeState_t failsafeGetState(void)
-{
-    return s_failsafeState;
-}
 
 navState_t navGetMode(void)
 {
@@ -171,7 +168,7 @@ void setUp(void)
     s_fix.satellites = 12;
     s_fix.hdop = 150;
     s_haveOrigin = true;
-    s_failsafeState = FAILSAFE_STATE_OK;
+    flightModeFlags = 0u;
     s_boxMask = 0;
     s_navMode = NAV_MANUAL;
     s_battery01V = 1200;
@@ -218,7 +215,7 @@ static void test_rth_box_status_uses_mode_one(void)
 
 static void test_failsafe_status_wins(void)
 {
-    s_failsafeState = FAILSAFE_STATE_FAILSAFE;
+    flightModeFlags = FAILSAFE_MODE;
     s_boxMask = 1u << BOXANGLE;
     TEST_ASSERT_EQUAL_UINT32(9u + 12u * 1000u + 3u * 100u + 500u,
                              measurement(3));

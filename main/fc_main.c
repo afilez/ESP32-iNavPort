@@ -100,7 +100,7 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
                       const attitudeSnapshot_t *attitude,
                       const controlSetpoint_t *navSetpoint, bool navValid,
                       outputMode_t mode, navState_t navState,
-                      failsafeState_t failsafeState,
+                      bool failsafeActive,
                       const altitudeHold_t *altHold);
 #endif
 /*
@@ -159,8 +159,6 @@ static fwLandingDetector_t s_landingDetector;
 static fwLaunch_t s_launch;
 static bool s_launchActive;
 static bool s_launchControlling;
-static bool s_emergencyFromFailsafe;
-static failsafeNavOwner_t s_navOwner;
 static q16_t s_altThrottle;
 #if !defined(SIL_HOST)
 static uint32_t s_bootRecordLastS;
@@ -236,13 +234,13 @@ static void fcStatusLedInit(void)
     statusLedTick(platformMillis());
 }
 
-static void fcStatusLedService(calibState_t calib, failsafeState_t failsafe)
+static void fcStatusLedService(calibState_t calib, bool failsafeActive)
 {
     statusLedState_t state;
 
     if (calib == CALIB_GYRO || calib == CALIB_ACCEL || calib == CALIB_MAG) {
         state = STATUS_LED_CALIBRATING;
-    } else if (failsafe == FAILSAFE_STATE_FAILSAFE) {
+    } else if (failsafeActive) {
         state = STATUS_LED_FAILSAFE;
     } else if (rcOutputIsArmed()) {
         state = STATUS_LED_ARMED;
@@ -339,11 +337,7 @@ uint8_t mspFcSnapshotRc(uint16_t *us, uint8_t *rssi)
         *rssi = 0;
     }
     rc = fcBridgeGetChannels();
-    if (rc == NULL || !rc->valid) {
-        return 0;
-    }
-    if ((uint32_t)(platformMillis() - rc->lastUpdateMs) >
-        TARGET_RC_FAILSAFE_MS) {
+    if (rc == NULL) {
         return 0;
     }
     count = rc->count > MSP_FC_RC_CHANNELS ? MSP_FC_RC_CHANNELS : rc->count;
@@ -549,8 +543,11 @@ uint32_t mspFcSnapshotArmingFlags(void)
     if (IS_RC_MODE_ACTIVE(BOXFAILSAFE)) {
         flags |= MSP_FC_ARMING_DISABLED_BOXFAILSAFE;
     }
-    if (failsafeGetState() != FAILSAFE_STATE_OK) {
+    if (failsafeArmingDisabledBySystem()) {
         flags |= MSP_FC_ARMING_DISABLED_FAILSAFE_SYSTEM;
+    }
+    if (!rcOutputIsArmed() && failsafeArmingDisabledByRxLink()) {
+        flags |= MSP_FC_ARMING_DISABLED_RC_LINK;
     }
     if (navigationIsBlockingArming()) {
         flags |= MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE;
@@ -663,70 +660,32 @@ static bool fcNavSolutionValid(void)
     return pos != NULL && pos->valid;
 }
 
-/*
- * iNav flight/failsafe.c:363-367 GPS inputs.  northCm/eastCm are already
- * relative to the captured origin, so the distance needs no origin lat/lon.
- */
-static void fcUpdateFailsafeGpsContext(void)
-{
-    failsafeGpsContext_t context = { false, false, 0u };
-    gnssFix_t fix;
-    const position_t *pos;
-
-    if (gnssGetFix(&fix) && fix.valid) {
-        context.gpsFix = true;
-    }
-    pos = positionGet();
-    if (pos != NULL && pos->originSet) {
-        int64_t north = pos->northCm;
-        int64_t east = pos->eastCm;
-        int64_t distance = sqrtI64(north * north + east * east);
-
-        context.homeSet = true;
-        context.distanceToHomeCm = distance > 0 ? (uint32_t)distance : 0u;
-    }
-    failsafeSetGpsContext(&context);
-}
-
 static void fcApplyModeSwitch(bool navValid)
 {
     outputMode_t mode;
     boxId_e navBox;
 
-    /*
-     * AUTO_LANDING is iNav's activateForcedEmergLanding(): the navigation
-     * emergency-landing controller owns the aircraft even though the RC link
-     * is gone (flight/failsafe.c:471-473).
-     */
-    if (STATE(AIRPLANE) &&
-        failsafeProcedureActive(FAILSAFE_PROCEDURE_AUTO_LANDING)) {
-        controlSetMode(OUTPUT_MODE_NAV);
-        return;
-    }
-
-    /*
-     * A confirmed RTH procedure owns the flight mode: iNav activates forced
-     * RTH (flight/failsafe.c:481-483) and the navigation FSM drives the
-     * aircraft without an RC NAV box or a valid GNSS solution.  s_navOwner
-     * records that the failsafe requester won over a simultaneous BOXNAVRTH
-     * selection instead of the two being merged.
-     */
-    if (STATE(AIRPLANE) &&
-        s_navOwner == FAILSAFE_NAV_OWNER_FAILSAFE &&
-        failsafeProcedureActive(FAILSAFE_PROCEDURE_RTH)) {
-        (void)navSetMode(NAV_RTH);
-        controlSetMode(OUTPUT_MODE_NAV);
-        return;
-    }
-
-    /* DROP_IT is a neutral drop, never a navigation or landing mode. */
-    if (failsafeProcedureActive(FAILSAFE_PROCEDURE_DROP_IT)) {
-        controlSetMode(OUTPUT_MODE_MANUAL);
-        return;
-    }
-
-    /* NONE is a do-nothing procedure: keep the last selected mode. */
-    if (failsafeProcedureActive(FAILSAFE_PROCEDURE_NONE)) {
+    if (failsafeShouldApplyControlInput()) {
+        if (failsafeBypassNavigation()) {
+            controlSetMode(OUTPUT_MODE_MANUAL);
+            return;
+        }
+        if (failsafeRequiresAngleMode()) {
+            if (failsafePhase() == FAILSAFE_RETURN_TO_HOME ||
+                failsafePhase() == FAILSAFE_LANDING) {
+                /*
+                 * The service already called navActivateForcedRth() or
+                 * navActivateForcedEmergLanding(); navigation owns the
+                 * trajectory and the control service uses s_navSetpoint when
+                 * it is fresh.
+                 */
+                controlSetMode(OUTPUT_MODE_NAV);
+            } else {
+                controlSetMode(OUTPUT_MODE_STAB);
+            }
+            return;
+        }
+        /* FAILSAFE_PROCEDURE_NONE holds the last pilot command. */
         return;
     }
 
@@ -803,11 +762,8 @@ static void controlMotorOutputs(bool failsafeActive)
 static void controlSlot(void *arg)
 {
     const rcChannels_t *rc;
-    failsafeVerdict_t verdict;
     attitudeSnapshot_t attitude;
     const attitudeSnapshot_t *attitudePtr = NULL;
-    bool navFault = false;
-    outputMode_t mode;
     uint32_t nowMs;
     uint32_t nowUs;
     uint32_t dtUs;
@@ -851,45 +807,10 @@ static void controlSlot(void *arg)
     /* Explicit HIL timeout in the existing 100 Hz slot: no busy wait.  A
      * timeout drops the injected samples but leaves the O3 arm state alone. */
     hilTick(nowMs);
-    mode = controlGetMode();
-    fcUpdateFailsafeGpsContext();
-    verdict = failsafeUpdate(rc, nowMs, s_imuValid, s_imuLastMs,
-                             mode == OUTPUT_MODE_NAV && navFault);
-    /*
-     * Record which RTH requester owns NAV this tick.  A confirmed failsafe RTH
-     * wins over BOXNAVRTH; the RC-mode source stays a distinct request instead
-     * of being reinterpreted as the failsafe procedure.  rcModesUpdateActivated()
-     * runs below, so this uses the previous tick's box mask exactly like the
-     * normal mode derivation in fcApplyModeSwitch().
-     */
-    s_navOwner = failsafeResolveNavOwner(rcModesSelectedNavBox() == BOXNAVRTH);
-    if (STATE(AIRPLANE) &&
-        failsafeProcedureActive(FAILSAFE_PROCEDURE_AUTO_LANDING) &&
-        navAutolandGetStage() == FW_AUTOLAND_STAGE_NONE) {
-        if (!navEmergencyLandingActive()) {
-            navEmergencyLandingRequest();
-            s_emergencyFromFailsafe = true;
-        }
-    } else if (s_emergencyFromFailsafe &&
-               verdict.state != FAILSAFE_STATE_FAILSAFE &&
-               failsafeSticksMoving(rc)) {
-        navEmergencyLandingAbort();
-        s_emergencyFromFailsafe = false;
+    if (nowUs > FAILSAFE_POWER_ON_DELAY_US && !failsafeIsMonitoring()) {
+        failsafeStartMonitoring();
     }
-    if (STATE(AIRPLANE) && failsafeNavigationActive()) {
-        (void)navSetMode(NAV_RTH);
-        /*
-         * iNav activateForcedRTH() expects a usable navigation estimate.  When
-         * it is missing, follow the same forced-emergency transition the
-         * AUTO_LANDING procedure uses instead of driving MANUAL with a stale
-         * setpoint (flight/failsafe.c:460-495).
-         */
-        if (!fcNavSolutionValid() && !navEmergencyLandingActive() &&
-            navAutolandGetStage() == FW_AUTOLAND_STAGE_NONE) {
-            navEmergencyLandingRequest();
-            s_emergencyFromFailsafe = true;
-        }
-    }
+    failsafeUpdateState();
     if (attitudeGetSnapshot(&attitude)) {
         attitudePtr = &attitude;
     }
@@ -917,7 +838,7 @@ static void controlSlot(void *arg)
     processRcAdjustments(rc, nowUs);
     consoleSetModeStatus(controlGetMode(), s_navOutputValid,
                          attitudePtr != NULL && attitudePtr->valid);
-    controlProcess(rc, attitudePtr, &verdict, dtUs);
+    controlProcess(rc, attitudePtr, dtUs);
     /*
      * iNav rc_controls.c:188-345 evaluates the stick commands after the RC
      * frame and after the arm state is known; the save-config combination is
@@ -931,12 +852,12 @@ static void controlSlot(void *arg)
      * tick, one control period later.
      */
     processServoAutotrim(dtUs / 1000U);
-    controlMotorOutputs(failsafeRequestActive(&verdict.request));
+    controlMotorOutputs(failsafeIsActive());
     sbusOutputProcess();
-    fcStatusLedService(calibGetState(), verdict.state);
+    fcStatusLedService(calibGetState(), failsafeIsActive());
 #if defined(SIL_HOST)
     silHostTelemetry(nowMs, rc, attitudePtr, &s_navSetpoint, s_navOutputValid,
-                     controlGetMode(), navGetMode(), verdict.state,
+                     controlGetMode(), navGetMode(), failsafeIsActive(),
                      &s_altHold);
 #endif
     consoleProcess();
@@ -967,10 +888,8 @@ static void batterySlot(void *arg)
 
 static bool fcTelemetryLinkUp(uint32_t nowMs)
 {
-    const rcChannels_t *rc = fcBridgeGetChannels();
-
-    return rc != NULL && rc->valid && rc->count > 0U &&
-           (uint32_t)(nowMs - rc->lastUpdateMs) <= TARGET_RC_FAILSAFE_MS;
+    (void)nowMs;
+    return failsafeIsReceivingRxData();
 }
 
 /*
@@ -1090,7 +1009,7 @@ static bool fcUpdateLandingDetector(const attitudeSnapshot_t *att)
     memset(&in, 0, sizeof(in));
     in.controlLand = navAutolandLandThrottle();
     in.controlEmerg = emergency;
-    in.failsafeMode = failsafeGetState() == FAILSAFE_STATE_FAILSAFE;
+    in.failsafeMode = FLIGHT_MODE(FAILSAFE_MODE) != 0u;
     in.navFwAutoland = autoland;
     in.navigationControllingThrottle =
         navGetMode() != NAV_MANUAL || emergency || autoland;
@@ -1756,12 +1675,11 @@ void fcMain(void)
 #endif
     altitudeInit(&s_altHold, 0);
     fwLandingDetectorReset(&s_landingDetector);
-    s_emergencyFromFailsafe = false;
-    s_navOwner = FAILSAFE_NAV_OWNER_NONE;
     if (!fcBridgeInit()) {
         FC_LOG_ERROR("Bridge init failed\n");
     }
     failsafeInit();
+    failsafeReset();
     if (!rcOutputInit()) {
         FC_LOG_ERROR("PWM init failed\n");
         for (;;) {

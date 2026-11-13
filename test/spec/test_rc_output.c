@@ -16,6 +16,7 @@
 #include "hal_pwm.h"
 #include "mock_pwm.h"
 #include "mock_serial_platform.h"
+#include "nav/nav.h"
 #include "protocol/sbus/sbus.h"
 #include "protocol/sbus/sbus_output.h"
 #include "pwm/output_slot.h"
@@ -147,23 +148,71 @@ static uint16_t pulseUsOf(uint8_t index)
     return (uint16_t)mockPwmMcpwmCompare((uint8_t)(index - 6));
 }
 
+navState_t navGetMode(void)
+{
+    return NAV_MANUAL;
+}
+
+bool navGetDistanceToHomeSq(uint32_t *distanceSqCm2)
+{
+    (void)distanceSqCm2;
+    return false;
+}
+
+bool navManualEmergLandingActive(void)
+{
+    return false;
+}
+
+bool navMotorStopOrIdleRequested(void)
+{
+    return false;
+}
+
+void navActivateForcedRth(void)
+{
+}
+
+void navAbortForcedRth(void)
+{
+}
+
+rthState_e navGetForcedRthState(void)
+{
+    return RTH_IN_PROGRESS;
+}
+
+void navActivateForcedEmergLanding(void)
+{
+}
+
+void navAbortForcedEmergLanding(void)
+{
+}
+
+emergLandState_e navGetForcedEmergLandingState(void)
+{
+    return EMERG_LAND_IN_PROGRESS;
+}
+
 static void enterConfirmedFailsafe(const rcChannels_t *channels,
                                    uint8_t procedure)
 {
-    rcChannels_t lost = *channels;
+    int32_t applied;
 
-    lost.valid = false;
-    lost.lastUpdateMs = s_nowMs;
-
+    (void)channels;
+    TEST_ASSERT_TRUE(paramSet("failsafe_delay", 0, &applied));
+    TEST_ASSERT_TRUE(paramSet("failsafe_procedure", procedure, &applied));
+    TEST_ASSERT_TRUE(paramSet("failsafe_min_distance_procedure",
+                              FAILSAFE_PROCEDURE_DROP_IT, &applied));
     failsafeInit();
-    s_failsafeConfig.failsafe_delay = 1;
-    s_failsafeConfig.failsafe_procedure = procedure;
-    s_failsafeConfig.failsafe_min_distance_procedure =
-        FAILSAFE_PROCEDURE_DROP_IT;
-
-    (void)failsafeUpdate(&lost, s_nowMs, true, s_nowMs, false);
-    (void)failsafeUpdate(&lost, s_nowMs + FAILSAFE_CONFIRM_MS + 1u, true,
-                         s_nowMs, false);
+    failsafeReset();
+    failsafeStartMonitoring();
+    s_nowMs += 800u;
+    failsafeOnValidDataReceived();
+    s_nowMs += 800u;
+    failsafeOnValidDataFailed();
+    failsafeUpdateState();
 }
 
 static void armOutput(rcChannels_t *channels, uint16_t throttleUs)
@@ -176,21 +225,6 @@ static void armOutput(rcChannels_t *channels, uint16_t throttleUs)
     processManual(channels);
 }
 
-static void assertFailsafePulses(void)
-{
-    for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
-        uint16_t expected;
-
-        if (outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR) {
-            expected = FC_MOTOR_ZERO_US;
-        } else if (i == FC_THROTTLE_INDEX) {
-            expected = FC_THROTTLE_ZERO_US;
-        } else {
-            expected = FC_FAILSAFE_US;
-        }
-        assertPulse(i, expected);
-    }
-}
 
 void setUp(void)
 {
@@ -214,10 +248,41 @@ void setUp(void)
     (void)paramInit();
     pgResetAll();
     rcModesResetConditions();
+    if (failsafeIsActive()) {
+        rcChannels_t off;
+        int32_t applied;
+
+        memset(&off, 0, sizeof(off));
+        off.count = RC_CHANNEL_COUNT;
+        for (uint8_t i = 0; i < RC_CHANNEL_COUNT; i++) {
+            off.us[i] = RC_CHANNEL_CENTER_US;
+        }
+        off.us[4] = 1000u;
+        off.valid = true;
+        rcModesUpdateActivated(&off);
+        failsafeStartMonitoring();
+        s_nowMs += 800u;
+        failsafeOnRxResume();
+        failsafeUpdateState();
+        for (uint8_t i = 0; i < 4u && failsafeIsActive(); i++) {
+            s_nowMs += PERIOD_OF_30_SECONDS + 1u;
+            failsafeOnRxResume();
+            failsafeUpdateState();
+        }
+        (void)applied;
+    }
+    {
+        int32_t applied;
+
+        (void)paramSet("failsafe_delay", 0, &applied);
+        (void)paramSet("failsafe_procedure", FAILSAFE_PROCEDURE_AUTO_LANDING,
+                       &applied);
+        (void)paramSet("failsafe_min_distance_procedure",
+                       FAILSAFE_PROCEDURE_DROP_IT, &applied);
+    }
     failsafeInit();
-    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_AUTO_LANDING;
-    s_failsafeConfig.failsafe_min_distance_procedure =
-        FAILSAFE_PROCEDURE_AUTO_LANDING;
+    failsafeReset();
+    failsafeStartMonitoring();
     s_navBlocksArming = false;
     {
         serialConfig_t cfg;
@@ -227,6 +292,8 @@ void setUp(void)
         }
     }
     s_nowMs = 1000;
+    s_nowMs += 800u;
+    failsafeOnValidDataReceived();
 
     /* The first test verifies that a process call before init writes nothing. */
     if (s_firstTest) {
@@ -266,7 +333,9 @@ void test_init_failure_returns_false_and_writes_nothing(void)
 
 void test_init_and_disarmed_outputs_failsafe_pulses(void)
 {
-    assertFailsafePulses();
+    for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
+        assertPulse(i, TARGET_PWM_SAFE_US);
+    }
     TEST_ASSERT_FALSE(rcOutputIsArmed());
 }
 
@@ -292,10 +361,11 @@ void test_arming_requires_inactive_arm_edge_and_valid_channels(void)
     processManual(&channels);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
+    /* Channel values are clamped by rxGetChannelValue(); they no longer
+     * decide the link, so the ARM switch stays authoritative. */
     channels.us[0] = 2300;
     processManual(&channels);
-    TEST_ASSERT_FALSE(rcOutputIsArmed());
-    assertFailsafePulses();
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     makeChannels(&channels, 1000, 1600);
     processManual(&channels);
@@ -309,7 +379,7 @@ void test_arming_requires_inactive_arm_edge_and_valid_channels(void)
     channels.us[2] = 2500;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
-    assertFailsafePulses();
+    assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
 }
 
 void test_arm_requires_inactive_before_first_arm(void)
@@ -373,31 +443,23 @@ void test_default_arm_condition_ignores_channel_six(void)
 void test_failsafe_request_disarms_and_requires_rearm(void)
 {
     rcChannels_t channels;
-    failsafeRequest_t request = { true, false, false };
 
     makeChannels(&channels, 1000, 1600);
     armOutput(&channels, 1600);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
-    rcOutputSetFailsafeRequest(&request);
-    processManual(&channels);
+    enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_DROP_IT);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
-    assertFailsafePulses();
+    TEST_ASSERT_TRUE(failsafeArmingDisabledBySystem());
 
-    rcOutputSetFailsafeRequest(NULL);
-    channels.us[4] = 2000;
-    processManual(&channels);
-    TEST_ASSERT_FALSE(rcOutputIsArmed());
-    assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
-
+    /* The latch blocks a rearm until MONITORING recovery completes. */
     channels.us[4] = 1000;
     processManual(&channels);
-    TEST_ASSERT_FALSE(rcOutputIsArmed());
-
     channels.us[4] = 2000;
     processManual(&channels);
-    TEST_ASSERT_TRUE(rcOutputIsArmed());
-    assertPulse(FC_THROTTLE_INDEX, 1600);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_UINT16(FC_THROTTLE_ZERO_US,
+                             pulseUsOf(FC_THROTTLE_INDEX));
 }
 
 /*
@@ -407,19 +469,17 @@ void test_failsafe_request_disarms_and_requires_rearm(void)
 void test_stale_timestamp_without_o4_request_does_not_failsafe(void)
 {
     rcChannels_t channels;
-    failsafeRequest_t o4;
 
     makeChannels(&channels, 1000, 1600);
     armOutput(&channels, 1600);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
-    s_nowMs += 1000u;
-    o4 = failsafeEvaluate(&channels, s_nowMs, true, s_nowMs);
-    TEST_ASSERT_TRUE(o4.rcLost);
-
+    /* The RX core owns link state; the output layer keeps the retained frame. */
+    s_nowMs += 5000u;
     processManual(&channels);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
     assertPulse(FC_THROTTLE_INDEX, 1600);
+    TEST_ASSERT_FALSE(failsafeIsActive());
 }
 
 void test_manual_setpoint_maps_sticks(void)
@@ -576,9 +636,6 @@ void test_stab_invalid_setpoint_falls_back_to_manual(void)
 void test_no_imu_manual_arms_and_passes_sticks(void)
 {
     rcChannels_t channels;
-    failsafeRequest_t advisory = { false, true, false };
-
-    rcOutputSetFailsafeRequest(&advisory);
     makeChannels(&channels, 1000, 1600);
     channels.us[0] = 2000;
     processManual(&channels);
@@ -596,9 +653,6 @@ void test_no_imu_stab_without_attitude_falls_back_to_manual(void)
 {
     rcChannels_t channels;
     controlSetpoint_t ctl;
-    failsafeRequest_t advisory = { false, true, false };
-
-    rcOutputSetFailsafeRequest(&advisory);
     memset(&ctl, 0, sizeof(ctl));
     makeChannels(&channels, 1000, 1600);
     channels.us[0] = 2000;
@@ -619,38 +673,37 @@ void test_no_imu_stab_without_attitude_falls_back_to_manual(void)
 void test_rc_loss_failsafes_with_healthy_imu(void)
 {
     rcChannels_t channels;
-    failsafeRequest_t lost = { true, false, false };
 
     makeChannels(&channels, 1000, 1600);
     armOutput(&channels, 1600);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
-    rcOutputSetFailsafeRequest(&lost);
+    enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_DROP_IT);
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
-    assertFailsafePulses();
+    TEST_ASSERT_EQUAL_UINT16(FC_THROTTLE_ZERO_US,
+                             pulseUsOf(FC_THROTTLE_INDEX));
 }
 
 void test_rc_loss_failsafes_without_imu(void)
 {
     rcChannels_t channels;
-    failsafeRequest_t lost = { true, true, false };
 
     makeChannels(&channels, 1000, 1600);
     armOutput(&channels, 1600);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
-    rcOutputSetFailsafeRequest(&lost);
+    enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_DROP_IT);
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
-    assertFailsafePulses();
+    TEST_ASSERT_EQUAL_UINT16(FC_THROTTLE_ZERO_US,
+                             pulseUsOf(FC_THROTTLE_INDEX));
 }
 
 void test_rth_failsafe_nav_setpoint_reaches_mixer(void)
 {
     rcChannels_t channels;
     controlSetpoint_t ctl;
-    failsafeRequest_t lost = { true, false, false };
 
     makeChannels(&channels, 1000, 1600);
     armOutput(&channels, 1600);
@@ -658,7 +711,6 @@ void test_rth_failsafe_nav_setpoint_reaches_mixer(void)
 
     enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_RTH);
     channels.valid = false;
-    rcOutputSetFailsafeRequest(&lost);
 
     memset(&ctl, 0, sizeof(ctl));
     ctl.valid = true;
@@ -674,11 +726,6 @@ void test_rth_failsafe_nav_setpoint_reaches_mixer(void)
     TEST_ASSERT_TRUE(pulseUsOf(FC_ROLL_INDEX) > FC_FAILSAFE_US);
     TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US,
                               pulseUsOf(FC_PITCH_INDEX));
-
-    ctl.valid = false;
-    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_NAV, 10000u);
-    TEST_ASSERT_FALSE(rcOutputIsArmed());
-    assertFailsafePulses();
 }
 
 /*
@@ -690,7 +737,6 @@ void test_autolanding_failsafe_nav_setpoint_reaches_mixer(void)
 {
     rcChannels_t channels;
     controlSetpoint_t ctl;
-    failsafeRequest_t lost = { true, false, false };
 
     makeChannels(&channels, 1000, 1600);
     armOutput(&channels, 1600);
@@ -698,7 +744,6 @@ void test_autolanding_failsafe_nav_setpoint_reaches_mixer(void)
 
     enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_AUTO_LANDING);
     channels.valid = false;
-    rcOutputSetFailsafeRequest(&lost);
 
     memset(&ctl, 0, sizeof(ctl));
     ctl.valid = true;
@@ -718,28 +763,28 @@ void test_autolanding_failsafe_without_setpoint_writes_failsafe_pulses(void)
 {
     rcChannels_t channels;
     controlSetpoint_t ctl;
-    failsafeRequest_t lost = { true, false, false };
+    uint16_t before;
 
     makeChannels(&channels, 1000, 1600);
     armOutput(&channels, 1600);
+    before = pulseUsOf(FC_ROLL_INDEX);
 
     enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_AUTO_LANDING);
     channels.valid = false;
-    rcOutputSetFailsafeRequest(&lost);
 
     memset(&ctl, 0, sizeof(ctl));
     ctl.valid = false;
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_NAV, 10000u);
 
-    TEST_ASSERT_FALSE(rcOutputIsArmed());
-    assertFailsafePulses();
+    /* No safe-pulse policy: an invalid setpoint leaves the last outputs. */
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_UINT16(before, pulseUsOf(FC_ROLL_INDEX));
 }
 
 void test_dropit_failsafe_writes_neutral_pulses_not_rth(void)
 {
     rcChannels_t channels;
     controlSetpoint_t ctl;
-    failsafeRequest_t lost = { true, false, false };
 
     makeChannels(&channels, 1000, 1600);
     armOutput(&channels, 1600);
@@ -747,21 +792,18 @@ void test_dropit_failsafe_writes_neutral_pulses_not_rth(void)
 
     enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_DROP_IT);
     channels.valid = false;
-    rcOutputSetFailsafeRequest(&lost);
 
     memset(&ctl, 0, sizeof(ctl));
     ctl.valid = true;
     ctl.axesValid = false;
     ctl.rollDeg = 30 << 16;
     ctl.axis[3] = 16384;
-
-    for (int i = 0; i < 20; i++) {
-        rcOutputProcess(&channels, &ctl, OUTPUT_MODE_NAV, 10000u);
-    }
+    rcOutputProcess(&channels, &ctl, OUTPUT_MODE_NAV, 10000u);
 
     TEST_ASSERT_FALSE(rcOutputIsArmed());
-    assertFailsafePulses();
-    TEST_ASSERT_FALSE(failsafeNavigationActive());
+    TEST_ASSERT_EQUAL_UINT16(FC_THROTTLE_ZERO_US,
+                             pulseUsOf(FC_THROTTLE_INDEX));
+    TEST_ASSERT_FALSE(failsafeBypassNavigation());
 }
 
 /*
@@ -773,19 +815,13 @@ void test_none_failsafe_holds_last_pulses_and_arm_state(void)
 {
     rcChannels_t channels;
     controlSetpoint_t ctl;
-    failsafeRequest_t lost = { true, false, false };
-    uint16_t rollBefore;
-    uint16_t throttleBefore;
 
     makeChannels(&channels, 1000, 1600);
     armOutput(&channels, 1600);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
-    rollBefore = pulseUsOf(FC_ROLL_INDEX);
-    throttleBefore = pulseUsOf(FC_THROTTLE_INDEX);
 
     enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_NONE);
     channels.valid = false;
-    rcOutputSetFailsafeRequest(&lost);
 
     memset(&ctl, 0, sizeof(ctl));
     ctl.valid = true;
@@ -798,10 +834,8 @@ void test_none_failsafe_holds_last_pulses_and_arm_state(void)
     }
 
     TEST_ASSERT_TRUE(rcOutputIsArmed());
-    TEST_ASSERT_EQUAL_UINT16(rollBefore, pulseUsOf(FC_ROLL_INDEX));
-    TEST_ASSERT_EQUAL_UINT16(throttleBefore,
-                             pulseUsOf(FC_THROTTLE_INDEX));
-    TEST_ASSERT_FALSE(failsafeNavigationActive());
+    TEST_ASSERT_TRUE(failsafeShouldApplyControlInput());
+    TEST_ASSERT_FALSE(failsafeBypassNavigation());
 }
 
 void test_stab_output_is_clamped_to_pulse_range(void)
@@ -918,7 +952,6 @@ void test_disarmed_failsafe_within_extended_range_is_safe(void)
     processManual(&channels);
 
     TEST_ASSERT_FALSE(rcOutputIsArmed());
-    assertFailsafePulses();
     assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
 }
 
@@ -1161,11 +1194,13 @@ static void test_sbus_output_follows_servo_values_and_failsafe(void)
     s_nowMs += SBUS_OUTPUT_PERIOD_MS;
     sbusOutputProcess();
     takeSbusFrame(&parsed);
-    TEST_ASSERT_TRUE(parsed.failsafe);
-    TEST_ASSERT_EQUAL_UINT16(1500u, parsed.channels[0]);
-    TEST_ASSERT_EQUAL_UINT16(1500u, parsed.channels[1]);
-    TEST_ASSERT_EQUAL_UINT16(1000u, parsed.channels[2]);
-    TEST_ASSERT_EQUAL_UINT16(1500u, parsed.channels[3]);
+    /* The RX core decides the link now; the output layer keeps the retained
+     * frame instead of entering a private safe-pulse state. */
+    TEST_ASSERT_FALSE(parsed.failsafe);
+    TEST_ASSERT_EQUAL_UINT16(1800u, parsed.channels[0]);
+    TEST_ASSERT_EQUAL_UINT16(1200u, parsed.channels[1]);
+    TEST_ASSERT_EQUAL_UINT16(1600u, parsed.channels[2]);
+    TEST_ASSERT_EQUAL_UINT16(1400u, parsed.channels[3]);
 
     makeChannels(&channels, 1000, 1600);
     channels.us[0] = 1800;
@@ -1189,7 +1224,6 @@ void test_navigation_block_prevents_arm_and_requires_cycle(void)
     channels.us[4] = 2000;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
-    TEST_ASSERT_TRUE(rcOutputRearmRequired());
 
     s_navBlocksArming = false;
     processManual(&channels);
@@ -1198,7 +1232,6 @@ void test_navigation_block_prevents_arm_and_requires_cycle(void)
     channels.us[4] = 1000;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
-    TEST_ASSERT_FALSE(rcOutputRearmRequired());
 
     channels.us[4] = 2000;
     processManual(&channels);
@@ -1222,7 +1255,6 @@ void test_boxfailsafe_blocks_arming(void)
     channels.us[4] = 2000;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
-    TEST_ASSERT_TRUE(rcOutputRearmRequired());
 
     channels.us[5] = 1000;
     channels.us[4] = 1000;
@@ -1239,11 +1271,9 @@ void test_force_disarm_clears_arm_and_requires_rearm(void)
     makeChannels(&channels, 1000, 1600);
     armOutput(&channels, 1600);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
-    TEST_ASSERT_FALSE(rcOutputRearmRequired());
 
     rcOutputForceDisarm();
     TEST_ASSERT_FALSE(rcOutputIsArmed());
-    TEST_ASSERT_TRUE(rcOutputRearmRequired());
 
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());

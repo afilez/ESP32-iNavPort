@@ -9,6 +9,7 @@
 
 #include "config/param.h"
 #include "fc/rc_modes.h"
+#include "fc/runtime_config.h"
 #include "nav/alt_hold.h"
 #include "nav/fw_altitude.h"
 #include "nav/fw_position.h"
@@ -32,12 +33,11 @@
  * navigation library still links there; the firmware always provides all
  * three.
  */
-extern failsafeConfig_t s_failsafeConfig __attribute__((weak));
 extern modeActivationCondition_t
     modeActivationConditions[MAX_MODE_ACTIVATION_CONDITION_COUNT]
         __attribute__((weak));
 extern uint16_t rxGetChannelValue(uint8_t channel) __attribute__((weak));
-#pragma weak failsafeNavigationActive
+extern bool failsafeMayRequireNavigationMode(void) __attribute__((weak));
 
 /* iNav navigation.c:4798-4801 loads the stored mission during navigationInit
  * when nav_wp_load_on_boot is ON.  Reduced host targets do not link the
@@ -124,7 +124,10 @@ static bool s_loiterAltValid;
 
 static bool s_emergencyActive;
 static navEmergencyLandingState_t s_emergencyState;
-static bool s_landingDetected;
+static navEmergencyCause_e s_emergencyCause;
+static bool s_manualEmergLandActive;
+static bool s_forcedEmergLanding;
+static bool s_forcedRth;
 static waypoint_t s_emergencyHold;
 static bool s_emergencyHoldSet;
 
@@ -552,8 +555,7 @@ static bool navRthLandingAllowed(void)
         return true;
     }
     if (allow == NAV_RTH_ALLOW_LANDING_FS_ONLY) {
-        return failsafeNavigationActive != NULL &&
-               failsafeNavigationActive();
+        return navGetForcedRthState() != RTH_IDLE;
     }
     return false;
 }
@@ -563,7 +565,7 @@ static void navRthLand(const position_t *pos)
     (void)pos;
     s_rthPhase = NAV_RTH_PHASE_LANDING;
     if (!navEmergencyLandingActive()) {
-        navEmergencyLandingRequest();
+        navEmergencyLandingRequest(NAV_EMERG_CAUSE_RTH);
     }
 }
 
@@ -579,7 +581,7 @@ static bool navRthStickOverride(uint8_t axis, const position_t *pos,
     uint32_t heldMs;
 
     if (navParamOr("nav_rth_alt_control_override", 0) == 0 ||
-        (failsafeNavigationActive != NULL && failsafeNavigationActive())) {
+        navGetForcedRthState() != RTH_IDLE) {
         if (axis < 2U) {
             s_rthOverrideHoldStartMs[axis] = 0U;
         }
@@ -764,7 +766,7 @@ static void navRunAutoland(const position_t *pos, uint32_t nowMs)
     }
 
     stage = fwAutolandUpdate(pos, windValid, windSpeedCms, windCourseCdeg,
-                             nowMs, s_landingDetected,
+                             nowMs, STATE(LANDING_DETECTED) != 0u,
                              (uint16_t)((navWaypointRadiusCm() + 99) / 100),
                              &s_autolandOutput);
     if (stage == FW_AUTOLAND_STAGE_ABORT) {
@@ -800,7 +802,7 @@ static void navEmergencyStep(const position_t *pos, const gnssFix_t *fix)
         s_emergencyState = NAV_STATE_EMERGENCY_LANDING_IN_PROGRESS;
         break;
     case NAV_STATE_EMERGENCY_LANDING_IN_PROGRESS:
-        if (s_landingDetected) {
+        if (STATE(LANDING_DETECTED)) {
             s_emergencyState = NAV_STATE_EMERGENCY_LANDING_FINISHED;
         }
         break;
@@ -958,7 +960,11 @@ bool navInit(void)
     s_loiterAltValid = false;
     s_emergencyActive = false;
     s_emergencyState = NAV_STATE_EMERGENCY_LANDING_INITIALIZE;
-    s_landingDetected = false;
+    s_emergencyCause = NAV_EMERG_CAUSE_NONE;
+    s_manualEmergLandActive = false;
+    s_forcedEmergLanding = false;
+    s_forcedRth = false;
+    DISABLE_STATE(LANDING_DETECTED);
     s_emergencyHoldSet = false;
     memset(&s_emergencyHold, 0, sizeof(s_emergencyHold));
     s_rthActive = false;
@@ -1010,12 +1016,8 @@ static bool navUsesNavigationModes(void)
 
 static bool navFailsafeMayRequireNavigationMode(void)
 {
-    if (&s_failsafeConfig == NULL) {
-        return false;
-    }
-    return s_failsafeConfig.failsafe_procedure == FAILSAFE_PROCEDURE_RTH ||
-           s_failsafeConfig.failsafe_min_distance_procedure ==
-               FAILSAFE_PROCEDURE_RTH;
+    return failsafeMayRequireNavigationMode != NULL &&
+           failsafeMayRequireNavigationMode();
 }
 
 /* iNav navigation.c:4457-4460. */
@@ -1084,10 +1086,14 @@ bool navSetMode(navState_t mode)
     if (mode != NAV_RTH) {
         s_rthActive = false;
         s_rthPhase = NAV_RTH_PHASE_IDLE;
+        /* Leaving RTH ends the forced request; RTH_HAS_LANDED was already
+         * consumed by the failsafe phase machine. */
+        s_forcedRth = false;
     }
     if (mode != previousMode) {
         s_autolandActive = false;
         s_autolandIdleLatched = false;
+        DISABLE_STATE(LANDING_DETECTED);
         fwAutolandReset();
     }
     s_lossActive = false;
@@ -1424,14 +1430,19 @@ int32_t navAutolandApproachLengthCm(void)
     return (int32_t)fwAutolandConfig()->approachLength;
 }
 
-void navEmergencyLandingRequest(void)
+void navEmergencyLandingRequest(navEmergencyCause_e cause)
 {
+    bool manual = cause == NAV_EMERG_CAUSE_MANUAL;
+
+    s_emergencyCause = cause;
+    s_manualEmergLandActive = manual;
+
     if (s_emergencyActive) {
         return;
     }
     s_emergencyActive = true;
     s_emergencyState = NAV_STATE_EMERGENCY_LANDING_INITIALIZE;
-    s_landingDetected = false;
+    DISABLE_STATE(LANDING_DETECTED);
     s_emergencyHoldSet = false;
     s_autolandActive = false;
     s_autolandIdleLatched = false;
@@ -1443,7 +1454,10 @@ void navEmergencyLandingRequest(void)
 void navEmergencyLandingAbort(void)
 {
     s_emergencyActive = false;
-    s_landingDetected = false;
+    s_emergencyCause = NAV_EMERG_CAUSE_NONE;
+    s_manualEmergLandActive = false;
+    s_forcedEmergLanding = false;
+    DISABLE_STATE(LANDING_DETECTED);
     s_emergencyHoldSet = false;
     fwAltitudeSetEmergencyActive(false);
     fwAltitudeReset();
@@ -1455,6 +1469,16 @@ bool navEmergencyLandingActive(void)
     return s_emergencyActive;
 }
 
+bool navManualEmergLandingActive(void)
+{
+    return s_emergencyActive && s_manualEmergLandActive;
+}
+
+navEmergencyCause_e navEmergencyLandingCause(void)
+{
+    return s_emergencyCause;
+}
+
 navEmergencyLandingState_t navEmergencyLandingGetState(void)
 {
     return s_emergencyState;
@@ -1462,5 +1486,90 @@ navEmergencyLandingState_t navEmergencyLandingGetState(void)
 
 void navEmergencyLandingSetLandingDetected(bool detected)
 {
-    s_landingDetected = detected;
+    if (detected) {
+        ENABLE_STATE(LANDING_DETECTED);
+    } else {
+        DISABLE_STATE(LANDING_DETECTED);
+    }
+}
+
+void navActivateForcedRth(void)
+{
+    s_forcedRth = true;
+    (void)navSetMode(NAV_RTH);
+}
+
+void navAbortForcedRth(void)
+{
+    s_forcedRth = false;
+    if (s_mode == NAV_RTH) {
+        (void)navSetMode(NAV_MANUAL);
+    }
+}
+
+rthState_e navGetForcedRthState(void)
+{
+    if (!s_forcedRth) {
+        return RTH_IDLE;
+    }
+    if (STATE(LANDING_DETECTED) ||
+        (s_emergencyCause == NAV_EMERG_CAUSE_RTH &&
+         s_emergencyState == NAV_STATE_EMERGENCY_LANDING_FINISHED)) {
+        return RTH_HAS_LANDED;
+    }
+    return RTH_IN_PROGRESS;
+}
+
+void navActivateForcedEmergLanding(void)
+{
+    s_forcedEmergLanding = true;
+    navEmergencyLandingRequest(NAV_EMERG_CAUSE_FAILSAFE);
+}
+
+void navAbortForcedEmergLanding(void)
+{
+    s_forcedEmergLanding = false;
+    navEmergencyLandingAbort();
+}
+
+emergLandState_e navGetForcedEmergLandingState(void)
+{
+    if (!s_forcedEmergLanding) {
+        return EMERG_LAND_IDLE;
+    }
+    if (s_emergencyState == NAV_STATE_EMERGENCY_LANDING_FINISHED) {
+        return EMERG_LAND_HAS_LANDED;
+    }
+    return EMERG_LAND_IN_PROGRESS;
+}
+
+bool navMotorStopOrIdleRequested(void)
+{
+    return navAutolandThrottleIdleLatched();
+}
+
+bool navGetDistanceToHomeSq(uint32_t *distanceSqCm2)
+{
+    const position_t *pos = positionGet();
+    int64_t north;
+    int64_t east;
+    int64_t distanceSq;
+
+    if (pos == NULL || !pos->valid ||
+        !positionGetOrigin(NULL, NULL)) {
+        return false;
+    }
+    north = pos->northCm;
+    east = pos->eastCm;
+    distanceSq = north * north + east * east;
+    if (distanceSq < 0) {
+        distanceSq = -distanceSq;
+    }
+    if (distanceSq > (int64_t)UINT32_MAX) {
+        distanceSq = (int64_t)UINT32_MAX;
+    }
+    if (distanceSqCm2 != NULL) {
+        *distanceSqCm2 = (uint32_t)distanceSq;
+    }
+    return true;
 }

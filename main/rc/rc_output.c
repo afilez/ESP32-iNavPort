@@ -20,6 +20,7 @@
 #include "config/port_config.h"
 #include "control/mixer.h"
 #include "fc/input_table.h"
+#include "fc/legacy_config.h"
 #include "fc/rc_modes.h"
 #include "hal_pwm.h"
 #include "protocol/sbus/sbus_output.h"
@@ -100,6 +101,62 @@ void rcOutputBuildManualSetpoint(const rcChannels_t *rc, controlSetpoint_t *out)
     out->valid = rc->valid;
 }
 
+static q15_t rcOutputCommandToQ15(int16_t value)
+{
+    int32_t scaled = ((int32_t)value * 32767) / 500;
+
+    if (scaled < -32768) {
+        scaled = -32768;
+    } else if (scaled > 32767) {
+        scaled = 32767;
+    }
+    return (q15_t)scaled;
+}
+
+void rcOutputBuildManualSetpointFromCommand(const failsafeRcCommand_t *cmd,
+                                            controlSetpoint_t *out)
+{
+    int32_t throttle;
+
+    if (out == NULL) {
+        return;
+    }
+
+    out->axis[0] = 0;
+    out->axis[1] = 0;
+    out->axis[2] = 0;
+    out->axis[3] = 0;
+    out->rollDeg = 0;
+    out->pitchDeg = 0;
+    out->yawRateDps = 0;
+    out->axesValid = false;
+    out->valid = false;
+
+    if (cmd == NULL) {
+        return;
+    }
+
+    out->axis[0] = rcOutputCommandToQ15(cmd->roll);
+    out->axis[1] = rcOutputCommandToQ15(cmd->pitch);
+    /* inputTableBuild() applies iNav's yaw negation (fc_core.c:392), so the
+     * already-negated rcCommand yaw is flipped back at this boundary. */
+    out->axis[2] = rcOutputCommandToQ15((int16_t)-cmd->yaw);
+    throttle = (int32_t)cmd->throttleUs - 1000;
+    if (throttle < 0) {
+        throttle = 0;
+    } else if (throttle > 1000) {
+        throttle = 1000;
+    }
+    out->axis[3] = (q15_t)((throttle * 32767) / 1000);
+    out->axesValid = true;
+    out->valid = true;
+}
+
+uint16_t rcOutputThrottleIdleUs(void)
+{
+    return getThrottleIdleValue();
+}
+
 #if defined(TARGET_PWM_CHANNELS)
 
 #include "platform.h"
@@ -170,20 +227,6 @@ static bool s_poolOwned;
 static bool s_initialized;
 static bool s_armed;
 static bool s_armPrevious;
-static bool s_rearmRequired;
-static bool s_failsafe;
-static bool s_requestLatched;
-static failsafeRequest_t s_request;
-
-void rcOutputSetFailsafeRequest(const failsafeRequest_t *request)
-{
-    if (request == NULL) {
-        s_requestLatched = false;
-        return;
-    }
-    s_request = *request;
-    s_requestLatched = true;
-}
 
 static uint16_t rcOutputClampUs(uint16_t pulseUs)
 {
@@ -431,52 +474,6 @@ static bool rcOutputChannelValid(const rcChannels_t *rc, uint8_t channel)
     return us >= RC_OUTPUT_MIN_VALID_US && us <= RC_OUTPUT_MAX_VALID_US;
 }
 
-static bool rcOutputLinkValid(const rcChannels_t *rc)
-{
-    if (rc == NULL || !rc->valid) {
-        return false;
-    }
-
-    if (s_requestLatched &&
-        (s_request.rcLost || s_request.navFault)) {
-        return false;
-    }
-    if (!rcOutputChannelValid(rc, TARGET_THROTTLE_CHANNEL)) {
-        return false;
-    }
-#if RC_OUTPUT_MIXER
-    for (uint8_t channel = 1; channel <= RC_OUTPUT_AXIS_CHANNELS; channel++) {
-        if (!rcOutputChannelValid(rc, channel)) {
-            return false;
-        }
-    }
-#else
-    for (uint8_t i = 0; i < s_outputCount; i++) {
-        if (s_outputSlots[i] == 0 ||
-            !rcOutputChannelValid(rc, s_outputSlots[i])) {
-            return false;
-        }
-    }
-#endif
-    return true;
-}
-
-/*
- * A confirmed RTH or AUTO_LANDING failsafe replaces the RC link with
- * navigation.  The request stays rcLost, so the normal link gate would reject
- * the frame and write the failsafe pulses; iNav instead lets the navigation
- * FSM own the aircraft (flight/failsafe.c:460-495).  AUTO_LANDING activates
- * forced emergency landing (:471-473) and RTH activates forced RTH (:481-483),
- * so both own NAV.  Only a valid NAV setpoint unlocks this path.
- */
-static bool rcOutputFailsafeNavigation(outputMode_t mode, bool setpointValid)
-{
-    return mode == OUTPUT_MODE_NAV && setpointValid && s_requestLatched &&
-           s_request.rcLost &&
-           (failsafeProcedureActive(FAILSAFE_PROCEDURE_RTH) ||
-            failsafeProcedureActive(FAILSAFE_PROCEDURE_AUTO_LANDING));
-}
-
 static uint16_t rcOutputMotorZeroUs(void)
 {
     int32_t value = 0;
@@ -485,49 +482,33 @@ static uint16_t rcOutputMotorZeroUs(void)
     return (uint16_t)value;
 }
 
-static void rcOutputWriteFailsafe(void)
+static void rcOutputWriteDisarmedOutputs(void)
 {
-    int throttleIndex;
-
     for (uint8_t i = 0; i < s_outputCount; i++) {
         if (outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR) {
-            /* A motor slot never sees the servo failsafe centre pulse. */
             rcOutputWriteChannel(i, rcOutputMotorZeroUs());
         } else {
-            rcOutputWriteChannel(i, rcOutputClampUs(TARGET_PWM_FAILSAFE_US));
+            rcOutputWriteChannel(i, rcOutputClampUs(TARGET_PWM_SAFE_US));
         }
     }
 
-    throttleIndex = rcOutputThrottleServoIndex();
-    if (throttleIndex >= 0) {
-        rcOutputWriteChannel(s_servoSlots[throttleIndex],
-                             rcOutputClampUs(TARGET_THROTTLE_ZERO_US));
-    }
-
     for (uint8_t k = 0; k < s_servoSlotCount; ++k) {
-        uint16_t safeUs =
-            throttleIndex >= 0 && k == (uint8_t)throttleIndex
-                ? TARGET_THROTTLE_ZERO_US
-                : TARGET_PWM_FAILSAFE_US;
+        uint16_t safeUs = rcOutputClampUs(TARGET_PWM_SAFE_US);
 
-        rcOutputSbusSetChannel(k, rcOutputClampUs(safeUs));
+        rcOutputSbusSetChannel(k, safeUs);
     }
     rcOutputSbusSetFailsafe(true);
 
     s_armed = false;
     s_armPrevious = false;
-    s_failsafe = true;
-    s_rearmRequired = true;
 }
 
 bool rcOutputInit(void)
 {
     s_initialized = false;
     s_armed = false;
-    s_failsafe = false;
-    s_rearmRequired = false;
-    s_requestLatched = false;
-    s_armPrevious = false;
+    /* A switch already high at boot is not an arming edge. */
+    s_armPrevious = true;
     s_outputCount = 0;
     s_poolOwned = false;
 
@@ -548,7 +529,8 @@ bool rcOutputInit(void)
 #endif
 
     s_initialized = true;
-    rcOutputWriteFailsafe();
+    rcOutputWriteDisarmedOutputs();
+    s_armPrevious = true;
     return true;
 }
 
@@ -591,20 +573,10 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
 {
     uint16_t pulses[RC_OUTPUT_MAX_OUTPUTS];
     bool setpointValid;
-    bool navFailsafe;
     bool armActive;
+    bool blocked;
 
     if (!s_initialized) {
-        return;
-    }
-
-    /*
-     * iNav NONE is a do-nothing procedure (flight/failsafe.c:487-490).  This
-     * output model has no held-RC replay path, so hold the last written pulses
-     * and arm state instead of turning NONE into failsafe pulses or RTH.  The
-     * unavoidable limit is documented in docs/fc/fix-list.md OPEN-034.
-     */
-    if (failsafeProcedureActive(FAILSAFE_PROCEDURE_NONE)) {
         return;
     }
 
@@ -614,66 +586,36 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
     }
 
     if (mode == OUTPUT_MODE_MANUAL) {
-        setpointValid = ctl == NULL || ctl->valid;
+        setpointValid = ctl == NULL ? rc != NULL : ctl->valid;
     } else {
         setpointValid = ctl != NULL && ctl->valid;
     }
 
-    navFailsafe = rcOutputFailsafeNavigation(mode, setpointValid);
-
-    if ((!rcOutputLinkValid(rc) && !navFailsafe) || !setpointValid) {
-        if (!s_failsafe) {
-            rcOutputWriteFailsafe();
-        }
+    /*
+     * No link-age gate and no safe-pulse policy: the RX core publishes the
+     * retained last-good frame and the failsafe service supplies the held or
+     * neutral command when it is controlling.  An absent frame here means
+     * there is nothing to mix; keep the last outputs (iNav's disarmed/boot
+     * output has already been written).
+     */
+    if (rc == NULL || !setpointValid) {
         return;
     }
 
-#if !RC_OUTPUT_MIXER
-    if (!navFailsafe && (mode != OUTPUT_MODE_MANUAL || ctl != NULL)) {
-        if (!s_failsafe) {
-            rcOutputWriteFailsafe();
-        }
-        return;
-    }
-#endif
-
-    if (s_failsafe) {
-        if (!navFailsafe) {
-            s_failsafe = false;
-            s_armed = false;
-            s_armPrevious = false;
-            s_rearmRequired = true;
-        } else {
-            /*
-             * RTH owns navigation: leave the arm state and the mixer outputs
-             * alone instead of replaying the failsafe pulse state.
-             */
-            s_failsafe = false;
-        }
-    }
     rcOutputSbusSetFailsafe(false);
 
     rcModesUpdateActivated(rc);
     armActive = IS_RC_MODE_ACTIVE(BOXARM);
-    if (s_rearmRequired) {
-        if (!armActive) {
-            s_rearmRequired = false;
-        }
-        s_armed = false;
-    } else if (armActive && !s_armPrevious) {
-        bool blocked = IS_RC_MODE_ACTIVE(BOXFAILSAFE) ||
-                       (navigationIsBlockingArming != NULL &&
-                        navigationIsBlockingArming());
+    blocked = IS_RC_MODE_ACTIVE(BOXFAILSAFE) ||
+              failsafeArmingDisabledBySystem() ||
+              failsafeArmingDisabledByRxLink() ||
+              (navigationIsBlockingArming != NULL &&
+               navigationIsBlockingArming());
 
-        if (blocked) {
-            s_rearmRequired = true;
-            s_armed = false;
-        } else {
-            s_armed = true;
-        }
-    } else if (!armActive && s_armPrevious) {
+    if (armActive && !s_armPrevious) {
+        s_armed = !blocked;
+    } else if (!armActive) {
         s_armed = false;
-        s_rearmRequired = false;
     }
     s_armPrevious = armActive;
 
@@ -685,6 +627,9 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
 
         if (mode == OUTPUT_MODE_MANUAL && mixCtl == NULL) {
             rcOutputBuildManualSetpoint(rc, &manual);
+            /* rcChannels_t.valid is RX bookkeeping; the retained channels are
+             * what the output layer mixes. */
+            manual.valid = true;
             mixCtl = &manual;
         }
 
@@ -723,16 +668,12 @@ bool rcOutputIsArmed(void)
     return s_armed;
 }
 
-bool rcOutputRearmRequired(void)
-{
-    return s_rearmRequired;
-}
-
 void rcOutputForceDisarm(void)
 {
     s_armed = false;
-    s_armPrevious = false;
-    s_rearmRequired = true;
+    /* Keep a held ARM switch from re-arming on the next tick; a low->high
+     * edge is still required. */
+    s_armPrevious = true;
 }
 
 void rcOutputHilSetActive(bool active)
@@ -744,8 +685,7 @@ void rcOutputHilSetActive(bool active)
     /* A HIL session must never arm or leave an armed state behind, and a
      * resumed session needs a fresh low-to-high ARM edge. */
     s_armed = false;
-    s_armPrevious = false;
-    s_rearmRequired = true;
+    s_armPrevious = true;
 }
 
 #else
@@ -760,14 +700,8 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
     (void)dtUs;
 }
 bool rcOutputIsArmed(void) { return false; }
-bool rcOutputRearmRequired(void) { return false; }
 void rcOutputForceDisarm(void) {}
 void rcOutputHilSetActive(bool active) { (void)active; }
 uint8_t rcOutputCount(void) { return 0; }
 bool rcOutputReconfigurePwm(void) { return false; }
-void rcOutputSetFailsafeRequest(const failsafeRequest_t *request)
-{
-    (void)request;
-}
-
 #endif

@@ -149,6 +149,10 @@ void setUp(void)
     TEST_ASSERT_TRUE(rcOutputInit());
     TEST_ASSERT_TRUE(controlInit());
     controlSetMode(OUTPUT_MODE_MANUAL);
+    failsafeInit();
+    failsafeReset();
+    failsafeStartMonitoring();
+    failsafeOnRxResume();
 }
 
 void tearDown(void)
@@ -322,7 +326,6 @@ static void test_inactive_window_does_not_step(void)
 static void test_yaw_p_adjustment_changes_control_output(void)
 {
     rcChannels_t rc;
-    failsafeVerdict_t verdict;
     attitudeSnapshot_t attitude;
     uint32_t now;
     uint32_t beforeDuty;
@@ -341,8 +344,6 @@ static void test_yaw_p_adjustment_changes_control_output(void)
     setConfigProfile(0);
 
     makeChannels(&rc);
-    memset(&verdict, 0, sizeof(verdict));
-    verdict.state = FAILSAFE_STATE_OK;
     memset(&attitude, 0, sizeof(attitude));
     attitude.timestampMs = fakeClockNowMs();
     attitude.valid = true;
@@ -351,15 +352,15 @@ static void test_yaw_p_adjustment_changes_control_output(void)
      * yaw authority so the P term is not clamped. */
     controlSetMode(OUTPUT_MODE_MANUAL);
     rc.us[ARM_CHANNEL] = 1000;
-    controlProcess(&rc, NULL, &verdict, CONTROL_DT_US);
+    controlProcess(&rc, NULL, CONTROL_DT_US);
     rc.us[ARM_CHANNEL] = 2000;
-    controlProcess(&rc, NULL, &verdict, CONTROL_DT_US);
+    controlProcess(&rc, NULL, CONTROL_DT_US);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     rc.us[3] = YAW_STICK_US;
     setGyroRaw(0, 0, -2703);
     controlSetMode(OUTPUT_MODE_STAB);
-    controlProcess(&rc, &attitude, &verdict, CONTROL_DT_US);
+    controlProcess(&rc, &attitude, CONTROL_DT_US);
     beforeDuty = mockPwmLedcDuty(YAW_PWM_INDEX);
     TEST_ASSERT_TRUE(beforeDuty > 0U);
 
@@ -372,7 +373,7 @@ static void test_yaw_p_adjustment_changes_control_output(void)
     TEST_ASSERT_EQUAL_INT32(CONTROL_DEFAULT_YAW_P_Q16 + 66,
                             pidProfiles[0].bank_mc.pid[PID_YAW].P);
 
-    controlProcess(&rc, &attitude, &verdict, CONTROL_DT_US);
+    controlProcess(&rc, &attitude, CONTROL_DT_US);
     afterDuty = mockPwmLedcDuty(YAW_PWM_INDEX);
 
     /* iNav flight/pid.c:1189-1192 feeds gyro.gyroADCf straight into the rate

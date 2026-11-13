@@ -455,7 +455,7 @@ void silHostConfigure(void)
     configureTestModeTable();
 
     if (s_scenario != NULL && s_scenario->requireEmergencyLanding) {
-        navEmergencyLandingRequest();
+        navEmergencyLandingRequest(NAV_EMERG_CAUSE_MANUAL);
     }
     if (s_scenario == NULL || s_scenario->waypointCount == 0U) {
         return;
@@ -915,7 +915,7 @@ static void recordCsv(uint32_t nowMs, const rcChannels_t *rc,
                       const attitudeSnapshot_t *att,
                       const controlSetpoint_t *navSetpoint, bool navValid,
                       outputMode_t mode, navState_t navState,
-                      failsafeState_t failsafeState,
+                      bool failsafeActive,
                       const altitudeHold_t *altHold)
 {
     baroSample_t baro;
@@ -931,7 +931,7 @@ static void recordCsv(uint32_t nowMs, const rcChannels_t *rc,
     fprintf(s_csv,
             "%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%ld,%ld,%ld,%ld,%d,%d",
             nowMs, attValid ? 1 : 0, roll, pitch, yaw,
-            navValid ? 1 : 0, (int)navState, (int)mode, (int)failsafeState,
+            navValid ? 1 : 0, (int)navState, (int)mode, failsafeActive ? 1 : 0,
             rc != NULL && rc->valid ? 1 : 0,
             rc != NULL ? (int)rc->us[6] : 0,
             haveBaro ? (int)baro.pressurePa : 0,
@@ -1009,7 +1009,7 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
                       const attitudeSnapshot_t *attitude,
                       const controlSetpoint_t *navSetpoint, bool navValid,
                       outputMode_t mode, navState_t navState,
-                      failsafeState_t failsafeState,
+                      bool failsafeActive,
                       const altitudeHold_t *altHold)
 {
     const silImuRow_t *imuRow;
@@ -1155,29 +1155,17 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
             s_lastPwm[i] = (int32_t)commandedPulseUs((uint8_t)i);
         }
         s_lastThrottleUs = index >= 0 ? s_lastPwm[index] : 0;
-        s_lastFailsafeState = (int32_t)failsafeState;
+        s_lastFailsafeState = failsafeActive ? 1 : 0;
         s_lastRcRoll = rc != NULL ? (int32_t)rc->us[0] : 1500;
         s_lastTruthLevel = imuRow != NULL && imuRow->truthRollCdeg == 0 &&
                            imuRow->truthPitchCdeg == 0;
-        if (failsafeState != FAILSAFE_STATE_OK) {
-            int throttleSlot = failsafeThrottleIndex();
-
+        if (failsafeActive) {
             s_sawFailsafe = true;
+            /* The service no longer has a safe-pulse policy: the output is the
+             * held/neutral command or the navigation setpoint, and the mixer
+             * clamp/disarm owns the rest.  Only range validity is checked. */
             for (int i = 0; i < TARGET_PWM_CHANNELS; i++) {
-                uint16_t expected;
-
-                /*
-                 * A motor slot never sees the servo centre pulse; its safe
-                 * value is the throttle-zero pulse.  The throttle-bearing
-                 * servo output is zeroed by the same override.
-                 */
-                if (i == throttleSlot ||
-                    outputSlotDomain((uint8_t)i) == OUTPUT_DOMAIN_MOTOR) {
-                    expected = TARGET_THROTTLE_ZERO_US;
-                } else {
-                    expected = TARGET_PWM_FAILSAFE_US;
-                }
-                if ((uint16_t)s_lastPwm[i] != expected) {
+                if (s_lastPwm[i] < 900 || s_lastPwm[i] > 2100) {
                     s_failsafeOutputBad = true;
                 }
             }
@@ -1207,7 +1195,7 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
              * In failsafe the output is governed by the failsafe pattern, not
              * by the ARM gate, so only normal-operation samples count here.
              */
-            if (failsafeState == FAILSAFE_STATE_OK) {
+            if (!failsafeActive) {
                 if (armed) {
                     s_sawArmed = true;
                     s_armedThrottleMaxDevUs = maxI32(
@@ -1289,7 +1277,7 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
 
     updateStepMetrics(nowMs, rc);
     recordCsv(relativeMs, rc, attitude, navSetpoint, navValid, mode, navState,
-              failsafeState, altHold);
+              failsafeActive, altHold);
     s_samples++;
 }
 
