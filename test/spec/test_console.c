@@ -880,6 +880,8 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("gps_dyn_model", 3);
     expectedAppendSetLine("gps_min_sats", 6);
     expectedAppendSetLine("gps_auto_baud_max_supported", 5);
+    expectedAppendSetLine("failsafe_gps_fix_estimation_delay", 7);
+    expectedAppendSetLine("inav_allow_gps_fix_estimation", 0);
 }
 
 /*
@@ -3791,6 +3793,10 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("5", "10");
     expectedAppendParamLine("gps_auto_baud_max_supported", 5);
     expectedAppendGetValues("115200, 57600, 38400, 19200, 9600, 230400, 460800, 921600");
+    expectedAppendParamLine("failsafe_gps_fix_estimation_delay", 7);
+    expectedAppendGetRange("-1", "600");
+    expectedAppendParamLine("inav_allow_gps_fix_estimation", 0);
+    expectedAppendGetRange("0", "1");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4454,6 +4460,8 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("gps_dyn_model", 3);
     expectedAppendParamLine("gps_min_sats", 6);
     expectedAppendParamLine("gps_auto_baud_max_supported", 5);
+    expectedAppendParamLine("failsafe_gps_fix_estimation_delay", 7);
+    expectedAppendParamLine("inav_allow_gps_fix_estimation", 0);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4653,6 +4661,8 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("gps_dyn_model = AIR_2G\r\n");
     expectedAppend("gps_min_sats = 6 5 10\r\n");
     expectedAppend("gps_auto_baud_max_supported = 230400\r\n");
+    expectedAppend("failsafe_gps_fix_estimation_delay = 7 -1 600\r\n");
+    expectedAppend("inav_allow_gps_fix_estimation = 0 0 1\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -5259,6 +5269,8 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("gps_dyn_model", 3);
     expectedAppendSetLine("gps_min_sats", 6);
     expectedAppendSetLine("gps_auto_baud_max_supported", 5);
+    expectedAppendSetLine("failsafe_gps_fix_estimation_delay", 7);
+    expectedAppendSetLine("inav_allow_gps_fix_estimation", 0);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();

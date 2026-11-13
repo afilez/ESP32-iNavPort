@@ -429,6 +429,27 @@ static void test_origin_accessor_and_e7_projection(void)
     TEST_ASSERT_FALSE(positionProjectE7(0, 0, &north, &east));
 }
 
+static void test_unproject_round_trip(void)
+{
+    gnssFix_t origin;
+    int32_t lat;
+    int32_t lon;
+    int32_t north;
+    int32_t east;
+
+    makeFix(&origin, 480000000, 110000000, 500000, 1000U, true);
+    s_nowMs = 1000U;
+    positionInit(&origin);
+
+    TEST_ASSERT_TRUE(positionUnprojectCm(1000, -500, &lat, &lon));
+    TEST_ASSERT_TRUE(positionProjectE7(lat, lon, &north, &east));
+    TEST_ASSERT_INT_WITHIN(2, 1000, north);
+    TEST_ASSERT_INT_WITHIN(2, -500, east);
+
+    positionInit(NULL);
+    TEST_ASSERT_FALSE(positionUnprojectCm(0, 0, &lat, &lon));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -447,5 +468,6 @@ int main(void)
     RUN_TEST(test_out_of_range_fix_rejected);
     RUN_TEST(test_extreme_coordinates_no_overflow);
     RUN_TEST(test_origin_accessor_and_e7_projection);
+    RUN_TEST(test_unproject_round_trip);
     return UNITY_END();
 }

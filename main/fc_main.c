@@ -1225,12 +1225,6 @@ static void housekeepingSlot(void *arg)
 #if defined(SIL_HOST)
     silHostGnssFix(&fix);
 #endif
-    /* iNav io/gps.c:368-391: GPS_FIX follows a valid published 3D solution. */
-    if (haveFix && fix.valid) {
-        ENABLE_STATE(GPS_FIX);
-    } else {
-        DISABLE_STATE(GPS_FIX);
-    }
     /* HIL samples are fed to the barometer service here; the hardware path is
      * fed by baroService(). */
     (void)sensorBusGetBaro(&baro);
@@ -1241,10 +1235,6 @@ static void housekeepingSlot(void *arg)
     navEmergencyLandingSetLandingDetected(
         fcUpdateLandingDetector(attitudePtr));
     navUpdate(haveFix ? &fix : NULL, attitudePtr, &s_navSetpoint);
-    /* iNav navigation.c:3050: the captured origin is the home fix. */
-    if (positionGetOrigin(NULL, NULL)) {
-        ENABLE_STATE(GPS_FIX_HOME);
-    }
     /*
      * iNav navigation owns posControl.desiredState.pos.z: RTH resolves its
      * phase target, NAV_WP the waypoint leg profile and non-RTH LOITER the

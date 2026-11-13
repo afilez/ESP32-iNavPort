@@ -19,8 +19,9 @@
  *
  * AUTO_TUNE lives in flightModeFlags bit 10 (fc/runtime_config.h:100), not in
  * stateFlags, so GPS_ESTIMATED_FIX keeps its iNav state bit 10
- * (fc/runtime_config.h:128-130).  GPS_FIX and GPS_FIX_HOME are published by
- * the navigation update path; GPS_ESTIMATED_FIX has no producer in F1.
+ * (fc/runtime_config.h:128-130).  N3 position publishes GPS_FIX_HOME when the
+ * origin is captured; the GNSS solution pipeline publishes GPS_FIX and
+ * GPS_ESTIMATED_FIX.
  */
 #pragma once
 

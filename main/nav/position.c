@@ -8,6 +8,7 @@
 
 #include "nav/position.h"
 
+#include "fc/runtime_config.h"
 #include "nav/gnss_solution.h"
 #include "platform.h"
 
@@ -112,6 +113,8 @@ static void adoptOrigin(const gnssFix_t *origin)
     s_originAltMm = origin->altMm;
     s_originSet = true;
     clearLocalState();
+    /* iNav navigation.c:3050: the captured origin is the home fix. */
+    ENABLE_STATE(GPS_FIX_HOME);
 }
 
 static int64_t projectNorthCm(int32_t latE7)
@@ -121,22 +124,26 @@ static int64_t projectNorthCm(int32_t latE7)
     return divRoundS64(deltaE7 * CM_PER_E7_NUM, CM_PER_E7_DEN);
 }
 
-static int64_t projectEastCm(int32_t lonE7)
+static int64_t eastCmPerE7(void)
 {
-    int64_t deltaE7 = (int64_t)lonE7 - (int64_t)s_originLonE7;
     int64_t radQ16 = divRoundS64((int64_t)s_originLatE7 * DEG_TO_RAD_Q16,
                                  E7_SCALE);
     q15_t sinLat;
     q15_t cosLat;
-    int64_t cmPerE7;
 
     radSinCos((rad_t)radQ16, &sinLat, &cosLat);
     (void)sinLat;
     if (cosLat < 0) {
         cosLat = 0;
     }
-    cmPerE7 = ((int64_t)CM_PER_E7_NUM * (int64_t)cosLat) / Q15_ONE;
-    return divRoundS64(deltaE7 * cmPerE7, CM_PER_E7_DEN);
+    return ((int64_t)CM_PER_E7_NUM * (int64_t)cosLat) / Q15_ONE;
+}
+
+static int64_t projectEastCm(int32_t lonE7)
+{
+    int64_t deltaE7 = (int64_t)lonE7 - (int64_t)s_originLonE7;
+
+    return divRoundS64(deltaE7 * eastCmPerE7(), CM_PER_E7_DEN);
 }
 
 static bool stepIsGlitch(int64_t northCm, int64_t eastCm)
@@ -178,6 +185,7 @@ void positionInit(const gnssFix_t *origin)
     s_originLatE7 = 0;
     s_originLonE7 = 0;
     s_originAltMm = 0;
+    DISABLE_STATE(GPS_FIX_HOME);
     clearLocalState();
 
     if (origin != NULL && coordsInRange(origin->latE7, origin->lonE7)) {
@@ -336,6 +344,43 @@ bool positionProjectE7(int32_t latE7, int32_t lonE7, int32_t *northCm,
     }
     if (eastCm != NULL) {
         *eastCm = saturateInt32(projectEastCm(lonE7));
+    }
+    return true;
+}
+
+bool positionUnprojectCm(int32_t northCm, int32_t eastCm, int32_t *latE7,
+                         int32_t *lonE7)
+{
+    int64_t deltaLatE7;
+    int64_t deltaLonE7;
+    int64_t cmPerE7;
+    int64_t lat;
+    int64_t lon;
+
+    if (!s_originSet) {
+        return false;
+    }
+
+    deltaLatE7 = divRoundS64((int64_t)northCm * CM_PER_E7_DEN,
+                             CM_PER_E7_NUM);
+    cmPerE7 = eastCmPerE7();
+    if (cmPerE7 <= 0) {
+        return false;
+    }
+    deltaLonE7 = divRoundS64((int64_t)eastCm * CM_PER_E7_DEN, cmPerE7);
+
+    lat = (int64_t)s_originLatE7 + deltaLatE7;
+    lon = (int64_t)s_originLonE7 + deltaLonE7;
+    if (lat < LAT_E7_MIN || lat > LAT_E7_MAX || lon < LON_E7_MIN ||
+        lon > LON_E7_MAX) {
+        return false;
+    }
+
+    if (latE7 != NULL) {
+        *latE7 = (int32_t)lat;
+    }
+    if (lonE7 != NULL) {
+        *lonE7 = (int32_t)lon;
     }
     return true;
 }

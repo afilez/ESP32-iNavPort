@@ -270,6 +270,12 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "inav_allow_gps_fix_estimation") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(0, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(0, p->min);
+            TEST_ASSERT_EQUAL_INT32(1, p->max);
+            TEST_ASSERT_EQUAL_STRING("-", p->unit);
         } else if (strcmp(p->name, "gps_provider") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
             TEST_ASSERT_EQUAL_INT32(0, p->defaultValue);

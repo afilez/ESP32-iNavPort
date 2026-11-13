@@ -10,12 +10,18 @@
 
 #include "config/feature_map.h"
 #include "config/param.h"
+#include "fc/runtime_config.h"
 #include "platform.h"
 
 #include <stddef.h>
 
 /* Targets that do not link feature_map.c resolve this to NULL. */
 __attribute__((weak)) bool feature(uint32_t mask);
+
+/* N3 estimator producer; host suites without it resolve to NULL. */
+__attribute__((weak)) bool updateEstimatedGPSFix(gnssFix_t *fix,
+                                                uint32_t nowMs);
+__attribute__((weak)) void gpsFixEstimatorReset(void);
 
 #define GNSS_INIT_DELAY_MS 500U
 #define GNSS_MIN_SATS_DEFAULT 6
@@ -58,10 +64,45 @@ static void resetSolution(gnssFix_t *fix)
     fix->validTime = false;
 }
 
+static int32_t minSatelliteCount(void)
+{
+    int32_t minSats = GNSS_MIN_SATS_DEFAULT;
+
+    (void)paramGet("gps_min_sats", &minSats);
+    return minSats;
+}
+
+/* iNav gps.c:368-391: the estimate sentinel wins over the measured fix bit. */
+static void publishFixState(const gnssFix_t *fix, int32_t minSats)
+{
+    if (fix->satellites == 99U) {
+        ENABLE_STATE(GPS_ESTIMATED_FIX);
+        DISABLE_STATE(GPS_FIX);
+    } else {
+        DISABLE_STATE(GPS_ESTIMATED_FIX);
+        if (fix->fixType == 2U && fix->satellites >= (uint8_t)minSats) {
+            ENABLE_STATE(GPS_FIX);
+        } else {
+            DISABLE_STATE(GPS_FIX);
+        }
+    }
+}
+
+static bool applyEstimator(gnssFix_t *fix, uint32_t nowMs)
+{
+    return updateEstimatedGPSFix != NULL &&
+           updateEstimatedGPSFix(fix, nowMs);
+}
+
 void gnssSolutionReset(void)
 {
     resetSolution(&s_driver);
     resetSolution(&s_published);
+    DISABLE_STATE(GPS_FIX);
+    DISABLE_STATE(GPS_ESTIMATED_FIX);
+    if (gpsFixEstimatorReset != NULL) {
+        gpsFixEstimatorReset();
+    }
     s_havePublished = true;
     s_communication = false;
     s_state = GNSS_STATE_INITIALIZING;
@@ -89,13 +130,14 @@ void gnssSolutionSetRestart(void (*fn)(void))
 
 void gnssSolutionPublish(bool timeout)
 {
-    int32_t minSats = GNSS_MIN_SATS_DEFAULT;
+    uint32_t nowMs = platformMillis();
+    int32_t minSats;
 
-    if (platformMillis() < GNSS_BOOT_DELAY_MS) {
+    if (nowMs < GNSS_BOOT_DELAY_MS) {
         return;
     }
 
-    (void)paramGet("gps_min_sats", &minSats);
+    minSats = minSatelliteCount();
 
     s_published = s_driver;
     s_published.valid = s_published.fixType == 2U &&
@@ -107,11 +149,15 @@ void gnssSolutionPublish(bool timeout)
     }
 
     if (!timeout) {
-        gnssSolutionSetProtocolTimeout(platformMillis());
+        gnssSolutionSetProtocolTimeout(nowMs);
         s_stats.lastMessageDt = (uint16_t)(s_lastMessageMs - s_lastLastMs);
         s_published.timestampMs = s_lastMessageMs;
         s_communication = true;
     }
+
+    /* iNav gps.c:353-360 runs the estimator after the driver copy. */
+    (void)applyEstimator(&s_published, nowMs);
+    publishFixState(&s_published, minSats);
 
     s_havePublished = true;
 }
@@ -163,6 +209,7 @@ bool gnssSolutionGetDriver(gnssFix_t *out)
 void gnssSolutionTick(void)
 {
     uint32_t nowMs = platformMillis();
+    int32_t minSats;
 
     if (nowMs < GNSS_BOOT_DELAY_MS) {
         s_communication = false;
@@ -174,8 +221,6 @@ void gnssSolutionTick(void)
     switch (s_state) {
     case GNSS_STATE_RUNNING:
         if ((nowMs - s_lastMessageMs) > GPS_TIMEOUT_MS) {
-            s_published.fixType = 0U;
-            s_published.valid = false;
             s_communication = false;
             s_state = GNSS_STATE_LOST;
             s_lastStateSwitchMs = nowMs;
@@ -204,6 +249,20 @@ void gnssSolutionTick(void)
         s_state = GNSS_STATE_RUNNING;
         s_lastStateSwitchMs = nowMs;
         break;
+    }
+
+    minSats = minSatelliteCount();
+    if (!s_communication) {
+        /* iNav gps.c:430-444 resets, then gps.c:596-598 estimates on every
+         * update without SENSOR_GPS.  A stopped estimate must leave no fix. */
+        resetSolution(&s_published);
+        if (applyEstimator(&s_published, nowMs) &&
+            s_published.fixType == 2U) {
+            /* The 1 s project age gate needs a fresh timestamp; iNav has none
+             * and gnssSolutionHasCommunication() deliberately stays false. */
+            s_published.timestampMs = nowMs;
+        }
+        publishFixState(&s_published, minSats);
     }
 }
 

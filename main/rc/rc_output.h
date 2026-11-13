@@ -48,6 +48,9 @@ uint16_t rcOutputThrottleIdleUs(void);
 /* ARM state exported for consumers such as the ESC frame builder. */
 bool rcOutputIsArmed(void);
 
+/* Latches on the first arm and never clears on disarm (iNav WAS_EVER_ARMED). */
+bool rcOutputWasEverArmed(void);
+
 /*
  * Failsafe disarm entry (iNav disarm(DISARM_FAILSAFE), flight/failsafe.c:588):
  * clears the arm state.  The next rcOutputProcess() writes the existing

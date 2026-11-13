@@ -696,6 +696,13 @@ const paramDefault_t g_paramDefaults[] = {
     { "gps_dyn_model",        PARAM_DEF_U8, 3, 0, 6, "-" },
     { "gps_min_sats",         PARAM_DEF_U8, 6, 5, 10, "-" },
     { "gps_auto_baud_max_supported", PARAM_DEF_U8, 5, 0, 7, "-" },
+    /*
+     * iNav 8.0 settings.yaml:1070-1075 and :2539-2544.  Appended at the table
+     * tail so every earlier storage index is unchanged; the 20-byte MSP
+     * failsafe layout does not carry the estimation delay.
+     */
+    { "failsafe_gps_fix_estimation_delay", PARAM_DEF_I16, 7, -1, 600, "s" },
+    { "inav_allow_gps_fix_estimation",     PARAM_DEF_U8,  0,  0,   1, "-" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

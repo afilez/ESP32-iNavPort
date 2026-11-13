@@ -99,6 +99,7 @@ idf_component_register(
         "nav/gps_fake.c"
         "nav/ubx_parse.c"
         "nav/position.c"
+        "nav/gps_fix_estimator.c"
         "nav/waypoint.c"
         "nav/mission.c"
         "nav/nav.c"

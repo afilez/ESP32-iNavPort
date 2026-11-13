@@ -94,6 +94,7 @@ static uint8_t controlActivePidProfileIndex(void);
 static outputMode_t s_mode;
 static bool s_initialized;
 static bool s_armedSeen;
+static uint16_t s_throttleUs = RC_CHANNEL_MIN_US;
 
 static controlSetpoint_t s_navSetpoint;
 static bool s_navSetpointValid;
@@ -391,6 +392,7 @@ bool controlInit(void)
     s_mode = OUTPUT_MODE_MANUAL;
     s_initialized = true;
     s_armedSeen = rcOutputIsArmed();
+    s_throttleUs = RC_CHANNEL_MIN_US;
     s_navSetpointValid = false;
     s_navSetpointAgeUs = 0U;
     s_paramChangeCount = paramChangeCount();
@@ -429,6 +431,17 @@ static bool controlNavSetpointFresh(void)
 {
     return s_navSetpointValid &&
            s_navSetpointAgeUs <= (CONTROL_NAV_TIMEOUT_MS * 1000U);
+}
+
+uint16_t controlGetThrottleUs(void)
+{
+    return s_throttleUs;
+}
+
+int16_t controlGetFixedWingReferenceAirspeed(void)
+{
+    return pidProfiles[controlActivePidProfileIndex()]
+        .fixedWingReferenceAirspeed;
 }
 
 void controlSetMode(outputMode_t mode)
@@ -952,6 +965,7 @@ void controlProcess(const rcChannels_t *rc,
     } else {
         failsafeUpdateRcCommandValues(&cmd);
     }
+    s_throttleUs = cmd.throttleUs;
 
     armedBefore = rcOutputIsArmed();
     if (armedBefore != s_armedSeen) {

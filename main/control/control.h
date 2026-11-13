@@ -169,6 +169,12 @@ void controlProcess(const rcChannels_t *rc,
 void controlSetMode(outputMode_t mode);
 outputMode_t controlGetMode(void);
 
+/* Last RC command throttle in microseconds (iNav getThrottlePercent source). */
+uint16_t controlGetThrottleUs(void);
+
+/* Active PID profile's fixed-wing reference airspeed, cm/s. */
+int16_t controlGetFixedWingReferenceAirspeed(void);
+
 /*
  * iNav flight/pid.c:390-398 pidResetErrorAccumulators() over roll, pitch and
  * yaw.  The anti-windup state machine calls it on the paths where iNav resets

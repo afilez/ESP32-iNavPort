@@ -227,6 +227,7 @@ static bool s_poolOwned;
 static bool s_initialized;
 static bool s_armed;
 static bool s_armPrevious;
+static bool s_wasEverArmed;
 
 static uint16_t rcOutputClampUs(uint16_t pulseUs)
 {
@@ -507,6 +508,7 @@ bool rcOutputInit(void)
 {
     s_initialized = false;
     s_armed = false;
+    s_wasEverArmed = false;
     /* A switch already high at boot is not an arming edge. */
     s_armPrevious = true;
     s_outputCount = 0;
@@ -614,6 +616,9 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
 
     if (armActive && !s_armPrevious) {
         s_armed = !blocked;
+        if (s_armed) {
+            s_wasEverArmed = true;
+        }
     } else if (!armActive) {
         s_armed = false;
     }
@@ -668,6 +673,11 @@ bool rcOutputIsArmed(void)
     return s_armed;
 }
 
+bool rcOutputWasEverArmed(void)
+{
+    return s_wasEverArmed;
+}
+
 void rcOutputForceDisarm(void)
 {
     s_armed = false;
@@ -700,6 +710,7 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
     (void)dtUs;
 }
 bool rcOutputIsArmed(void) { return false; }
+bool rcOutputWasEverArmed(void) { return false; }
 void rcOutputForceDisarm(void) {}
 void rcOutputHilSetActive(bool active) { (void)active; }
 uint8_t rcOutputCount(void) { return 0; }

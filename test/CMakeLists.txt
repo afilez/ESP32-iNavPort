@@ -1243,6 +1243,7 @@ add_executable(test_gnss_uart
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
     ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_gnss_uart PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
@@ -1264,6 +1265,7 @@ add_executable(test_nmea
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
     ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_nmea PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
@@ -1276,10 +1278,29 @@ add_executable(test_gnss_solution
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_gnss_solution PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
 add_test(NAME test_gnss_solution COMMAND test_gnss_solution)
+
+add_executable(test_gps_fix_estimator
+    spec/test_gps_fix_estimator.c
+    spec/mocks/fake_clock.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/gps_fix_estimator.c
+    ${CMAKE_SOURCE_DIR}/../main/attitude/quat.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/gnss_solution.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/position.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_gps_fix_estimator PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
+target_link_libraries(test_gps_fix_estimator fixmath_host m)
+add_test(NAME test_gps_fix_estimator COMMAND test_gps_fix_estimator)
 
 add_executable(test_serial_baud
     spec/test_serial_baud.c
@@ -1295,6 +1316,7 @@ add_executable(test_position
     ${CMAKE_SOURCE_DIR}/spec/mocks/float_ref.c
     ${CMAKE_SOURCE_DIR}/../main/nav/position.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_position PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
@@ -1306,6 +1328,7 @@ add_executable(test_waypoint
     ${CMAKE_SOURCE_DIR}/../main/nav/waypoint.c
     ${CMAKE_SOURCE_DIR}/../main/nav/position.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_waypoint PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
@@ -1318,6 +1341,7 @@ add_executable(test_mission
     ${CMAKE_SOURCE_DIR}/../main/nav/waypoint.c
     ${CMAKE_SOURCE_DIR}/../main/nav/position.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_mission PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
@@ -1332,6 +1356,7 @@ add_executable(test_gps_fake
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_gps_fake PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
@@ -1345,6 +1370,7 @@ add_executable(test_gps_msp
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_gps_msp PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
@@ -1359,6 +1385,7 @@ add_executable(test_ubx_parse
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_ubx_parse PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
@@ -1380,6 +1407,7 @@ add_executable(test_ubx_cfg
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_ubx_cfg PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
@@ -1424,6 +1452,7 @@ add_executable(test_alt_estimator
     ${CMAKE_SOURCE_DIR}/../main/sensors/barometer.c
     ${CMAKE_SOURCE_DIR}/../main/nav/position.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_alt_estimator PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
@@ -1477,6 +1506,7 @@ add_executable(test_fw_autoland
     ${CMAKE_SOURCE_DIR}/../main/nav/waypoint.c
     ${CMAKE_SOURCE_DIR}/../main/nav/position.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_fw_autoland PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
@@ -1565,6 +1595,7 @@ add_executable(test_float_ref
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/../main/math/attitude_math.c
     ${CMAKE_SOURCE_DIR}/../main/nav/position.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_include_directories(test_float_ref PRIVATE ${CMAKE_SOURCE_DIR}/sil)
@@ -1627,6 +1658,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/nav/nav.c
     ${CMAKE_SOURCE_DIR}/../main/nav/waypoint.c
     ${CMAKE_SOURCE_DIR}/../main/nav/position.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/gps_fix_estimator.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nmea.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_solution.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c

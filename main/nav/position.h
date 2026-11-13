@@ -108,6 +108,15 @@ bool positionProjectE7(int32_t latE7, int32_t lonE7, int32_t *northCm,
                        int32_t *eastCm);
 
 /*
+ * Inverse of positionProjectE7(): convert local centimetres around the
+ * captured origin back to E7 coordinates with the same projection constants.
+ * Returns false when the origin is not set or the result is out of range.
+ * NULL outputs are ignored.
+ */
+bool positionUnprojectCm(int32_t northCm, int32_t eastCm, int32_t *latE7,
+                         int32_t *lonE7);
+
+/*
  * Squared distance in cm^2.  The result saturates at INT64_MAX for extreme
  * positions; below the 1000 km contract it never overflows.  NULL arguments
  * return 0.

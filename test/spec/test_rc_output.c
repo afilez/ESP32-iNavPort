@@ -382,6 +382,30 @@ void test_arming_requires_inactive_arm_edge_and_valid_channels(void)
     assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
 }
 
+void test_was_ever_armed_latches_across_disarm(void)
+{
+    rcChannels_t channels;
+
+    TEST_ASSERT_FALSE(rcOutputWasEverArmed());
+    makeChannels(&channels, 1000, 1600);
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputWasEverArmed());
+
+    channels.us[4] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_TRUE(rcOutputWasEverArmed());
+
+    channels.us[4] = 1000;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_TRUE(rcOutputWasEverArmed());
+
+    channels.us[4] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputWasEverArmed());
+}
+
 void test_arm_requires_inactive_before_first_arm(void)
 {
     rcChannels_t channels;
@@ -1297,6 +1321,7 @@ int main(void)
     RUN_TEST(test_init_failure_returns_false_and_writes_nothing);
     RUN_TEST(test_init_and_disarmed_outputs_failsafe_pulses);
     RUN_TEST(test_arming_requires_inactive_arm_edge_and_valid_channels);
+    RUN_TEST(test_was_ever_armed_latches_across_disarm);
     RUN_TEST(test_arm_requires_inactive_before_first_arm);
     RUN_TEST(test_mode_activation_arm_aux_moves_switch);
     RUN_TEST(test_default_arm_condition_ignores_channel_six);

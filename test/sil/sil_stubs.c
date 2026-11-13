@@ -95,6 +95,16 @@ float bridgeGetAirspeedKmh(void)
     return 0.0f;
 }
 
+float bridgeGetAirspeedCms(void)
+{
+    return 0.0f;
+}
+
+bool bridgeHasValidReading(void)
+{
+    return false;
+}
+
 void crsfTelemProcess(uint32_t nowMs, const attitudeSnapshot_t *att,
                       const gnssFix_t *fix, bool linkUp, float airspeedKmh)
 {
