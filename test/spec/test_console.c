@@ -1900,11 +1900,71 @@ static void test_i2cscan_lists_acknowledging_addresses(void)
 
     expectedReset();
     expectedAppend("i2cscan\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_INT(0, mockI2cCallCount());
+
+    fcConsoleStubClearCapture();
+    consoleI2cService();
+    TEST_ASSERT_TRUE(mockI2cCallCount() > 0);
+    expectedReset();
     expectedAppend("0x1E: 48 34 33 00\r\n");
     expectedAppend("0x68: 68 00 00 00\r\n");
     expectedAppend("i2cscan: 2 device(s)\r\n");
+    assertExpected();
+}
+
+static void test_i2cscan_rejects_request_while_pending(void)
+{
+    mockI2cSetDevice(0x68U, true);
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("i2cscan\r\ni2cscan\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("i2cscan\r\n");
+    expectedAppend("i2cscan\r\n");
+    expectedAppend("### ERROR: i2cscan already pending\r\n");
     expectedAppend(s_prompt);
     assertExpected();
+
+    fcConsoleStubClearCapture();
+    consoleI2cService();
+    expectedReset();
+    expectedAppend("0x68: 00 00 00 00\r\n");
+    expectedAppend("i2cscan: 1 device(s)\r\n");
+    assertExpected();
+}
+
+static void test_i2cscan_pending_is_dropped_when_cli_exits(void)
+{
+    mockI2cSetDevice(0x68U, true);
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("i2cscan\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("i2cscan\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("exit\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("exit\r\n");
+    expectedAppend("\r\nLeaving CLI mode, unsaved changes lost.\r\n\r\nRebooting");
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    consoleI2cService();
+    TEST_ASSERT_EQUAL_INT(0, fcConsoleStubCaptureLen());
 }
 
 static void test_i2cread_parses_args_and_rejects_bad_length(void)
@@ -6411,6 +6471,8 @@ int main(void)
     RUN_TEST(test_sensors_reports_imu_sample_count);
     RUN_TEST(test_sensors_reports_imu_soak_metrics);
     RUN_TEST(test_i2cscan_lists_acknowledging_addresses);
+    RUN_TEST(test_i2cscan_rejects_request_while_pending);
+    RUN_TEST(test_i2cscan_pending_is_dropped_when_cli_exits);
     RUN_TEST(test_i2cread_parses_args_and_rejects_bad_length);
     RUN_TEST(test_tasks_reports_stats_and_cpu_estimate);
     RUN_TEST(test_exit_command);

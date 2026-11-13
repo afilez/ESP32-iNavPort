@@ -160,6 +160,14 @@ static bool s_passthroughActive;
 static uint32_t s_lastByteMs;
 static uint32_t s_errors;
 static uint32_t s_mspDrops;
+static uint32_t s_cliGeneration;
+#ifndef CONSOLE_NO_SENSOR_TASKS
+/* Deferred i2cscan: the CLI command only records the request and
+ * consoleI2cService() runs the scan from the housekeeping slot. Both slots
+ * share the scheduler task, so the flag needs no cross-task lock. */
+static bool s_i2cScanPending;
+static uint32_t s_i2cScanGeneration;
+#endif
 static outputMode_t s_modeOutputMode = OUTPUT_MODE_MANUAL;
 static bool s_modeNavValid;
 static bool s_modeAttitudeValid;
@@ -841,6 +849,7 @@ static bool cmdWp(int argc, char **argv)
 
 static void leaveCli(void)
 {
+    s_cliGeneration++;
     s_mode = CONSOLE_MODE_IDLE;
     s_uartCliIdentifier = SERIAL_PORT_NONE;
     s_cliPending = false;
@@ -1245,11 +1254,33 @@ static void writeSensorRow(sensorDevice_t device)
 #ifndef CONSOLE_NO_SENSOR_TASKS
 static bool cmdI2cScan(int argc, char **argv)
 {
+    (void)argc;
+    (void)argv;
+
+    if (s_i2cScanPending) {
+        writeStr("### ERROR: i2cscan already pending\r\n");
+        return false;
+    }
+    s_i2cScanPending = true;
+    s_i2cScanGeneration = s_cliGeneration;
+    return true;
+}
+
+void consoleI2cService(void)
+{
+#ifndef CONSOLE_NO_SENSOR_TASKS
     char line[64];
     unsigned found = 0;
 
-    (void)argc;
-    (void)argv;
+    if (!s_i2cScanPending) {
+        return;
+    }
+    if (!consoleIsActive() || s_passthroughActive || s_dumpActive ||
+        s_i2cScanGeneration != s_cliGeneration) {
+        s_i2cScanPending = false;
+        return;
+    }
+    s_i2cScanPending = false;
 
     /*
      * Read-only enumeration of the active bus: probe each 7-bit address and,
@@ -1278,7 +1309,7 @@ static bool cmdI2cScan(int argc, char **argv)
 
     snprintf(line, sizeof(line), "i2cscan: %u device(s)\r\n", found);
     writeStr(line);
-    return true;
+#endif
 }
 
 /*
@@ -1437,6 +1468,10 @@ static bool cmdTasks(int argc, char **argv)
         }
     }
     return true;
+}
+#else
+void consoleI2cService(void)
+{
 }
 #endif
 
@@ -4532,6 +4567,7 @@ static void flushPrompt(void)
 
 static void enterCli(void)
 {
+    s_cliGeneration++;
     s_cliPending = false;
     s_mode = CONSOLE_MODE_CLI;
     s_lineLen = 0;
@@ -4954,6 +4990,11 @@ bool consoleInit(void)
     s_lastByteMs = 0;
     s_errors = 0;
     s_mspDrops = 0;
+    s_cliGeneration = 0;
+#ifndef CONSOLE_NO_SENSOR_TASKS
+    s_i2cScanPending = false;
+    s_i2cScanGeneration = 0;
+#endif
     s_modeOutputMode = OUTPUT_MODE_MANUAL;
     s_modeNavValid = false;
     s_modeAttitudeValid = false;

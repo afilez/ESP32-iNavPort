@@ -1343,6 +1343,8 @@ static void housekeepingSlot(void *arg)
     fcBootRecordService(nowMs);
 #endif
     fcServiceResetRequest();
+    /* Deferred `i2cscan` work; the CLI command itself only queues it. */
+    consoleI2cService();
 }
 
 /*

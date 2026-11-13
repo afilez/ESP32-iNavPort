@@ -17,6 +17,8 @@ typedef enum {
 
 bool consoleInit(void);
 void consoleProcess(void);
+/* Run at most one deferred i2cscan request. Call from the housekeeping slot. */
+void consoleI2cService(void);
 int  consoleWrite(const uint8_t *buf, int len);
 
 /* Attach the single CLI session to a runtime MSP UART.  Returns false when a

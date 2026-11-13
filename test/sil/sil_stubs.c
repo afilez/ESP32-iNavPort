@@ -34,6 +34,10 @@ void consoleProcess(void)
 {
 }
 
+void consoleI2cService(void)
+{
+}
+
 void consoleSetModeStatus(outputMode_t mode, bool navValid,
                           bool attitudeValid)
 {
