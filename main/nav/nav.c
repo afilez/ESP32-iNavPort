@@ -8,6 +8,7 @@
 #include "nav/nav.h"
 
 #include "config/param.h"
+#include "sensors/battery.h"
 #include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
 #include "nav/alt_hold.h"
@@ -38,6 +39,7 @@ extern modeActivationCondition_t
         __attribute__((weak));
 extern uint16_t rxGetChannelValue(uint8_t channel) __attribute__((weak));
 extern bool failsafeMayRequireNavigationMode(void) __attribute__((weak));
+extern const batteryProfile_t *currentBatteryProfile(void) __attribute__((weak));
 
 /* iNav navigation.c:4798-4801 loads the stored mission during navigationInit
  * when nav_wp_load_on_boot is ON.  Reduced host targets do not link the
@@ -839,7 +841,10 @@ static void navBuildEmergencyOutput(const position_t *pos, const gnssFix_t *fix,
     int32_t currentHeading = navCurrentHeading(fix, att);
     q16_t rollDeg = 0;
     q16_t yawRateDps = 0;
-    int32_t throttleUs = navParamOr("failsafe_throttle", 1000);
+    const batteryProfile_t *profile = currentBatteryProfile != NULL
+                                         ? currentBatteryProfile()
+                                         : NULL;
+    int32_t throttleUs = profile != NULL ? profile->failsafe_throttle : 1000;
 
     if (pos != NULL && pos->valid) {
         if (s_emergencyHoldSet &&

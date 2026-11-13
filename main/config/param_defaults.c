@@ -136,7 +136,7 @@ const paramDefault_t g_paramDefaults[] = {
     { "failsafe_fw_pitch_angle",         PARAM_DEF_I32, 100,  -800, 800, "ddeg" },
     { "failsafe_fw_yaw_rate",            PARAM_DEF_I32, -45,  -1000, 1000, "dps" },
     { "failsafe_min_distance",           PARAM_DEF_I32, 0,    0,   65000, "cm" },
-    { "failsafe_min_distance_procedure", PARAM_DEF_U8,  0,    0,   3,    "-" },
+    { "failsafe_min_distance_procedure", PARAM_DEF_U8,  1,    0,   3,    "-" },
     { "failsafe_mission_delay",          PARAM_DEF_I32, 0,    -1,  600,  "s" },
     /*
      * iNav Configurator boot probe.  PG_GENERAL_SETTINGS 1019

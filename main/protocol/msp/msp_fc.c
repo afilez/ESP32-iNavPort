@@ -2465,11 +2465,28 @@ static bool batteryFieldsValid(uint8_t voltageSource, uint8_t unit)
  * MSP2_INAV_MISC (0x2003), 41 bytes (iNav/6.0/src/main/fc/fc_msp.c:808-856).
  * midrc is the fixed RC centre. maxthrottle/mincommand project the PWM output
  * range parameters (the throttle endpoints of this fixed-wing mixer).
- * failsafe_throttle is the standalone failsafe pulse. rssi_channel is zero
+ * failsafe_throttle comes from the active battery profile. rssi_channel is zero
  * because RSSI comes from the CRSF link quality, not an auxiliary channel.
  * The battery range at offsets 16..40 comes from the battery parameters and
  * the magnetometer declination has no source.
  */
+static uint16_t currentBatteryProfileFailsafeThrottle(void)
+{
+    uint16_t value =
+        batteryProfiles[currentBatteryProfileIndex()].failsafe_throttle;
+
+    /* A zero profile value is not a valid PWM pulse; the profile default is
+     * 1000 (iNav PWM_RANGE_MIN..MAX). */
+    return value != 0u ? value : 1000u;
+}
+
+static bool setFailsafeThrottle(uint16_t value)
+{
+    batteryProfiles[currentBatteryProfileIndex()].failsafe_throttle = value;
+    /* Keep the frozen legacy mirror coherent for older CLI/MSP readers. */
+    return setParameterValue("failsafe_throttle", value);
+}
+
 static void writeInavMisc(uint8_t *reply)
 {
     putU16(&reply[0], RC_CHANNEL_CENTER_US);
@@ -2478,7 +2495,7 @@ static void writeInavMisc(uint8_t *reply)
                                            MSP_FC_PULSE_RANGE_MAX_US));
     putU16(&reply[6], (uint16_t)paramValue("pwm_min_us",
                                            MSP_FC_PULSE_RANGE_MIN_US));
-    putU16(&reply[8], (uint16_t)paramValue("failsafe_throttle", 1000));
+    putU16(&reply[8], currentBatteryProfileFailsafeThrottle());
     reply[10] = (uint8_t)paramValue("gps_provider", 0);
     reply[11] = 0;
     reply[12] = (uint8_t)paramValue("gps_sbas_mode", 6);
@@ -3297,23 +3314,22 @@ static int handleRxMapSet(const mspPacket_t *request, uint8_t *reply,
  * MSP_FAILSAFE_CONFIG (75), 20 bytes
  * (iNav/6.0/src/main/fc/fc_msp.c:1031-1045).  The kill-switch byte at offset 4
  * has no meaning in iNav (it reads and discards it) and reads as 0 here.
- * Every other field maps onto the existing failsafe_* parameters; only
- * failsafe_throttle is new (r60), because iNav keeps it in the battery
- * profile rather than the failsafe group.
+ * Every other field maps onto the existing failsafe_* parameters;
+ * failsafe_throttle is the active battery-profile value, not a second owner.
  *
  * The reply is byte-compatible: fw angles and yaw rate are signed 16-bit
  * values on the wire, the rest are unsigned.
  */
 static void writeFailsafeConfig(uint8_t *reply)
 {
-    reply[0] = (uint8_t)paramValue("failsafe_delay", 1);
+    reply[0] = (uint8_t)paramValue("failsafe_delay", 5);
     reply[1] = (uint8_t)paramValue("failsafe_off_delay", 200);
-    putU16(&reply[2], (uint16_t)paramValue("failsafe_throttle", 1000));
+    putU16(&reply[2], currentBatteryProfileFailsafeThrottle());
     reply[4] = 0;
     putU16(&reply[5],
            (uint16_t)paramValue("failsafe_throttle_low_delay", 0));
     reply[7] = (uint8_t)paramValue("failsafe_procedure", 0);
-    reply[8] = (uint8_t)paramValue("failsafe_recovery_delay", 1);
+    reply[8] = (uint8_t)paramValue("failsafe_recovery_delay", 5);
     putI16(&reply[9], paramValue("failsafe_fw_roll_angle", -200));
     putI16(&reply[11], paramValue("failsafe_fw_pitch_angle", 100));
     putI16(&reply[13], paramValue("failsafe_fw_yaw_rate", -45));
@@ -3363,7 +3379,7 @@ static int handleFailsafeConfigSet(const mspPacket_t *request, uint8_t *reply,
     }
     if (!setParameterValue("failsafe_delay", payload[0]) ||
         !setParameterValue("failsafe_off_delay", payload[1]) ||
-        !setParameterValue("failsafe_throttle", readU16(&payload[2])) ||
+        !setFailsafeThrottle(readU16(&payload[2])) ||
         !setParameterValue("failsafe_throttle_low_delay",
                            readU16(&payload[5])) ||
         !setParameterValue("failsafe_procedure", payload[7]) ||

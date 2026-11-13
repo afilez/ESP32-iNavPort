@@ -5773,7 +5773,7 @@ static void test_failsafe_config_default(void)
         0xD3, 0xFF,             /* fw yaw rate -45 */
         0x32, 0x00,             /* stick threshold 50 */
         0x00, 0x00,             /* min distance 0 */
-        0x00,                   /* min distance procedure */
+        0x01,                   /* min distance procedure */
     };
 
     expectReply(MSP_FC_FAILSAFE_CONFIG, expected, (int)sizeof(expected));
