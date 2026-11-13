@@ -55,6 +55,7 @@
  *   42 servo           PG_SERVO_PARAMS                     parameter_group_ids.h:63
  *   44 rx_range        PG_RX_CHANNEL_RANGE_CONFIG          parameter_group_ids.h:65 (no C1 params)
  *   45 battery_meters  PG_BATTERY_METERS_CONFIG            parameter_group_ids.h:66
+ *   52 servo_config   PG_SERVO_CONFIG                     parameter_group_ids.h:74
  *
  * rx_range owns the v18 receiver input block (channelMap and rxrangeMin/Max).
  * It is block-only: the map/rxrange values are not in the C1 parameter table,
@@ -170,6 +171,9 @@ static const pgRegistryEntry_t s_groups[] = {
     {45,   PG_REGISTRY_VERSION_LAYOUT, "battery_meters",
      "vbat_meter_type,vbat_scale,current_meter_scale,current_meter_offset,"
      "current_meter_type,bat_voltage_src"},
+    /* iNav PG_SERVO_CONFIG (parameter_group_ids.h:74).  Only the appended
+     * servo_lpf_hz row is present here; PG 42 owns the autotrim setting. */
+    {52,   PG_REGISTRY_VERSION_LAYOUT, "servo_config",   "servo_lpf_hz"},
     {1003, PG_REGISTRY_VERSION_LAYOUT, "mode_operator",   "mode_operator"},
     {1011, PG_REGISTRY_VERSION_LAYOUT, "time",            "tz_offset,tz_automatic_dst"},
     {1016, PG_REGISTRY_VERSION_LAYOUT, "logic_conditions", NULL},

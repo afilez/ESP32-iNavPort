@@ -4647,10 +4647,10 @@ static void test_pg_list_all_groups(void)
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 46 broadcastable groups: board_alignment is block-only after the IMU
+    /* 47 broadcastable groups: board_alignment is block-only after the IMU
      * mount rows were removed, and the local tail groups own the appended
-     * PIFF/TPA, level, bank, declination and GPS settings. */
-    TEST_ASSERT_EQUAL_INT(46 * 6, replyLen);
+     * PIFF/TPA, level, bank, declination, GPS and servo-filter settings. */
+    TEST_ASSERT_EQUAL_INT(47 * 6, replyLen);
 }
 
 static void test_pg_list_single_group(void)
@@ -4742,8 +4742,8 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 52 registered groups; 46 advertise a parameter range. */
-    TEST_ASSERT_EQUAL_INT(52, pgRegistryCount());
+    /* 53 registered groups; 47 advertise a parameter range. */
+    TEST_ASSERT_EQUAL_INT(53, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -4795,6 +4795,7 @@ static void test_pg_registry_ids_and_versions(void)
         {40, "compass"},
         {41, "modes"},       {42, "servo"},          {44, "rx_range"},
         {45, "battery_meters"},
+        {52, "servo_config"},
         {1003, "mode_operator"},
         {1011, "time"},
         {1016, "logic_conditions"},

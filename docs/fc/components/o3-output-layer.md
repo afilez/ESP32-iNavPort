@@ -21,6 +21,9 @@ axis mixing and stabilised mixing, and owns ARM, rearm and failsafe output.
 - Apply failsafe: surfaces centre, throttle zero, disarm.
 - Clamp every output to the active PWM range (default 1000..2000 us, valid
   500..2500 us).
+- Low-pass filter each servo output with `servo_lpf_hz` (default 20 Hz, 0
+  disables) after the mixer and before the PWM/SBUS write; motor slots bypass
+  the filter.
 - Keep one ARM/failsafe state machine for the whole program.
 - Report the target's usable output count (`TARGET_PWM_CHANNELS`) to MSP: the
   nine mixer rule slots are not an output count (see §4).
@@ -52,6 +55,7 @@ void rcOutputBuildManualSetpoint(const rcChannels_t *rc,
 | `ctl->axis[i]` | `q15_t` | [-1, 1) | roll, pitch, yaw, throttle |
 | `ctl->rollDeg` | `q16_t` | +-45 deg | STAB/NAV only |
 | `ctl->throttle` | `q15_t` | [0, 1) | 0..32767 |
+| `servo_lpf_hz` | `uint16_t` | 0..400 Hz | servo LPF cutoff; 0 disables, default 20 |
 | output | `uint16_t` | active range: default 1000..2000 us, valid 500..2500 us | clamped to the active range |
 
 Range rule: the pulse range is a runtime, validated setting, not a fixed
@@ -88,6 +92,17 @@ Mode dispatch:
 - Failsafe pulses: surfaces centre at 1500 us, throttle zero, disarm. The
   1500 us failsafe pulse is clamped into the active range, and so is every
   other preset; a narrow range therefore never emits a pulse outside it.
+- Servo LPF: `main/control/servo_filter.c` implements iNav `filterServos()`
+  (`src/main/flight/servos.c:230-247`) with the biquad section from
+  `src/main/common/filter.c:208-224` and `:266-283`, using
+  `BIQUAD_Q = 1/sqrt(2)` (`src/main/common/filter.h:94`) and
+  `servo_lpf_hz` (`src/main/fc/settings.yaml:1472-1477`). The section is a
+  second-order Butterworth LPF in Q1.30; coefficients come from the parameter
+  and the output call's `dtUs`, the first sample after initialisation seeds the
+  state, and a cutoff of 0 or at/above Nyquist is a passthrough. The filtered
+  pulse is clamped to the active range, then the existing `rcOutputClampUs()`
+  clamp runs. `s_servoSlots[]` excludes `OUTPUT_DOMAIN_MOTOR`, so motor slots
+  never enter the filter.
 - Only this module calls `pwmOutputSetChannelUs`.
 - Output capability: PWM is a fixed candidate slot table (`TARGET_OUTPUT_SLOTS`,
   read through `outputSlotCount()` and `pinPlanPwmSlotPin()`).
@@ -122,7 +137,11 @@ Mode dispatch:
 
 - `test_rc_output` (existing): passthrough unchanged, ARM, failsafe, output
   count follows the fixed slot table, a plan hole keeps later slots, no remap
-  while armed.
+  while armed. The servo LPF rows cover zero-cutoff passthrough, 20 Hz step
+  smoothing and convergence, and the motor-slot bypass.
+- `test_servo_filter`: zero-cutoff and Nyquist/above-Nyquist passthrough,
+  first-sample initialisation, 25 Hz square-wave attenuation at a 20 Hz
+  cutoff, step convergence, and the Butterworth coefficient/DC-gain check.
 - `test_output_manual`: RC axes at centre, full deflection both signs, ARM
   off throttle zero, mode switch without a servo jump.
 - `test_output_stab`: STAB applies the mixer; invalid setpoint fails safe.

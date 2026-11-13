@@ -219,7 +219,7 @@ rad_t radWrapPi(rad_t angle)
     return r;
 }
 
-void radSinCos(rad_t angle, q15_t *s, q15_t *c)
+void radSinCosQ30(rad_t angle, int32_t *s, int32_t *c)
 {
     int32_t a = radWrapPi(angle);
     int negateSin = 0;
@@ -258,8 +258,18 @@ void radSinCos(rad_t angle, q15_t *s, q15_t *c)
         cv = -cv;
     }
 
-    *s = satQ15((sv + (1 << 14)) >> 15);
-    *c = satQ15((cv + (1 << 14)) >> 15);
+    *s = (int32_t)sv;
+    *c = (int32_t)cv;
+}
+
+void radSinCos(rad_t angle, q15_t *s, q15_t *c)
+{
+    int32_t sv;
+    int32_t cv;
+
+    radSinCosQ30(angle, &sv, &cv);
+    *s = satQ15(((int64_t)sv + (1 << 14)) >> 15);
+    *c = satQ15(((int64_t)cv + (1 << 14)) >> 15);
 }
 
 static const int32_t ATAN_Q30[20] = {

@@ -239,6 +239,15 @@ void setUp(void)
     (void)paramInit();
     pgResetAll();
     /*
+     * The cases assert the raw mixer pulse; the servo LPF has its own tests.
+     * The firmware default stays at iNav's 20 Hz.
+     */
+    {
+        int32_t applied;
+
+        TEST_ASSERT_TRUE(paramSet("servo_lpf_hz", 0, &applied));
+    }
+    /*
      * This fixture pins the legacy multicopter-shaped rate path; the PIFF
      * selection is covered by test_pid and the SIL scenarios.
      */

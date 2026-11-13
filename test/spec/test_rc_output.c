@@ -301,6 +301,16 @@ void setUp(void)
         return;
     }
 
+    /*
+     * The O3 behavioural cases assert the raw mixer pulse.  The servo LPF is
+     * covered by test_servo_filter and the dedicated cases below; the firmware
+     * default remains iNav's 20 Hz.
+     */
+    {
+        int32_t applied;
+
+        TEST_ASSERT_TRUE(paramSet("servo_lpf_hz", 0, &applied));
+    }
     TEST_ASSERT_TRUE(pwmOutputSetRange(TARGET_PWM_MIN_US, TARGET_PWM_MAX_US));
     TEST_ASSERT_TRUE(rcOutputInit());
 }
@@ -1314,6 +1324,66 @@ void test_force_disarm_clears_arm_and_requires_rearm(void)
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 }
 
+static void test_servo_lpf_zero_cutoff_is_passthrough(void)
+{
+    rcChannels_t channels;
+
+    makeChannels(&channels, 1000, 1500);
+    armOutput(&channels, 1500);
+
+    channels.us[0] = 2000;
+    processManual(&channels);
+
+    TEST_ASSERT_EQUAL_UINT16(2000, pulseUsOf(FC_ROLL_INDEX));
+}
+
+static void test_servo_lpf_20hz_smooths_and_converges(void)
+{
+    int32_t applied;
+    rcChannels_t channels;
+    uint16_t firstUs;
+
+    TEST_ASSERT_TRUE(paramSet("servo_lpf_hz", 20, &applied));
+
+    makeChannels(&channels, 1000, 1500);
+    armOutput(&channels, 1500);
+    /* The arm edge runs the first filtered sample on the 1500 us baseline. */
+    TEST_ASSERT_EQUAL_UINT16(1500, pulseUsOf(FC_ROLL_INDEX));
+
+    channels.us[0] = 2000;
+    processManual(&channels);
+    firstUs = pulseUsOf(FC_ROLL_INDEX);
+    TEST_ASSERT_GREATER_THAN_UINT16(1500, firstUs);
+    TEST_ASSERT_LESS_THAN_UINT16(2000, firstUs);
+
+    for (uint8_t i = 0; i < 20; i++) {
+        processManual(&channels);
+    }
+    TEST_ASSERT_EQUAL_UINT16(2000, pulseUsOf(FC_ROLL_INDEX));
+}
+
+static void test_servo_lpf_leaves_motor_slot_alone(void)
+{
+    int32_t applied;
+    rcChannels_t channels;
+    uint16_t motorBefore;
+
+    TEST_ASSERT_TRUE(paramSet("servo_lpf_hz", 20, &applied));
+
+    makeChannels(&channels, 1000, 1500);
+    armOutput(&channels, 1500);
+
+    motorBefore = pulseUsOf(0);
+    TEST_ASSERT_EQUAL_UINT16(FC_MOTOR_ZERO_US, motorBefore);
+
+    channels.us[0] = 2000;
+    channels.us[1] = 2000;
+    processManual(&channels);
+
+    TEST_ASSERT_EQUAL_UINT16(motorBefore, pulseUsOf(0));
+    TEST_ASSERT_LESS_THAN_UINT16(2000, pulseUsOf(FC_ROLL_INDEX));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1357,5 +1427,8 @@ int main(void)
     RUN_TEST(test_navigation_block_prevents_arm_and_requires_cycle);
     RUN_TEST(test_boxfailsafe_blocks_arming);
     RUN_TEST(test_force_disarm_clears_arm_and_requires_rearm);
+    RUN_TEST(test_servo_lpf_zero_cutoff_is_passthrough);
+    RUN_TEST(test_servo_lpf_20hz_smooths_and_converges);
+    RUN_TEST(test_servo_lpf_leaves_motor_slot_alone);
     return UNITY_END();
 }

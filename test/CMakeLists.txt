@@ -834,6 +834,17 @@ target_compile_definitions(test_mixer PRIVATE CONFIG_TARGET_FC_C6_GY87=1 OUTPUT_
 target_link_libraries(test_mixer fixmath_host m)
 add_test(NAME test_mixer COMMAND test_mixer)
 
+add_executable(test_servo_filter
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/control/servo_filter.c
+    spec/test_servo_filter.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_link_libraries(test_servo_filter fixmath_host m)
+add_test(NAME test_servo_filter COMMAND test_servo_filter)
+
 add_executable(test_servo_autotrim
     spec/test_servo_autotrim.c
     spec/mocks/fake_clock.c
@@ -920,6 +931,7 @@ add_executable(test_logic_conditions
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/control/servo_filter.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
@@ -953,6 +965,7 @@ set(LINK_GUARD_SOURCES
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/control/servo_filter.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
@@ -984,6 +997,7 @@ add_executable(test_rc_output
     ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/control/servo_filter.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/control/level_trim.c
@@ -1072,6 +1086,7 @@ add_executable(test_control
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/control/servo_filter.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/control/level_trim.c
@@ -1109,6 +1124,7 @@ add_executable(test_input_table
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/control/servo_filter.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/control/level_trim.c
@@ -1187,6 +1203,7 @@ add_executable(test_adjustments
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_adjustments.c
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/control/servo_filter.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/control/level_trim.c
@@ -1653,6 +1670,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_adjustments.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/control/servo_filter.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/sbus/sbus_output.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nav.c

@@ -117,6 +117,16 @@ void setUp(void)
     TEST_ASSERT_TRUE(paramInit());
     pgResetAll();
     /*
+     * The gain-step case reads the pulse after one control tick; the servo
+     * LPF would smooth that step.  Its own tests cover the filter, and the
+     * firmware default stays at iNav's 20 Hz.
+     */
+    {
+        int32_t applied;
+
+        TEST_ASSERT_TRUE(paramSet("servo_lpf_hz", 0, &applied));
+    }
+    /*
      * This fixture drives the adjustment into the live rate cache through a
      * one-gain-unit step.  AUTO selects PIFF on the AIRPLANE mixer profile and
      * the step saturates its output clamp at this fixture's rate error, so pin

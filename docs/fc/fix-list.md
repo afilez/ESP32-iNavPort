@@ -20,6 +20,34 @@ Status values: **fixed+verified** = re-tested and evidence recorded;
 | FIX-008 | Legacy/PG defaults | Ten defaults were self-chosen rather than taken from iNav 8.0 | fixed, bench pending | `legacy_config.c:59,63,66,75` and `param_defaults.c:168,169,178,391-393` now hold the `settings.yaml` values; `idf.py build` passes; no hardware read-back yet |
 | FIX-009 | Mixer/servo/motor MSP+CLI | 0x2010 reported the wired output count and a constant motorstop; 0x2021 used a 6-byte no-index frame; 0x2080 rejected out-of-range and armed requests; `mmix`/`motor`/`smix`/`mixer_profile` diverged | fixed, bench pending | 0x2010 now returns MAX_SUPPORTED_MOTORS and the stored motorstopOnLow; 0x2021 takes the 7-byte indexed record; 0x2080 clamps to 0; CLI mmix stops at the first zero throttle, motor lists all slots, mixer_profile is 1-based and persists, smix condition is optional; `idf.py build` and ctest 72/72 pass |
 
+## Servo output low-pass filter (2026-11-13)
+
+Status: fixed, bench pending.  iNav 8.0 runs every servo through
+`filterServos()` (`src/main/flight/servos.c:230-247`), a second-order
+Butterworth biquad initialised by `biquadFilterInitLPF()`
+(`src/main/common/filter.c:208-224`, apply/reset at `:266-283`) with
+`BIQUAD_Q = 1/sqrt(2)` (`src/main/common/filter.h:94`).  The setting is
+`servo_lpf_hz` (`src/main/fc/settings.yaml:1472-1477`, default 20 Hz,
+0..400 Hz, 0 disables).
+
+Local implementation:
+
+- `servo_lpf_hz` is a `PARAM_DEF_U16` at the parameter-table tail
+  (`main/config/param_defaults.c`), default 20, range 0..400, so earlier
+  storage indexes do not move.
+- `main/control/servo_filter.c` is the fixed-point Q1.30 DF1 core; it uses
+  `radSinCosQ30()` from `main/math/fixed.c` and contains no floating-point
+  operation.
+- `main/rc/rc_output.c` applies one filter state per logical servo after the
+  mixer and before PWM/SBUS writing, from the output call's `dtUs`; motor slots
+  never enter `s_servoSlots[]` and therefore bypass the filter.  The existing
+  `rcOutputClampUs()` clamp remains after the filter.
+- `PG_SERVO_CONFIG` id 52 is registered in `main/config/pg_registry.c` so the
+  appended row is covered by `MSP2_COMMON_PG_LIST`.
+
+Verification: host `ctest` 98/98 passed; `FC_C6_GY87` build passes.  Bench
+response and the effect on real servo jitter are not measured (`UNKNOWN`).
+
 ## Firmware deviations — v31 raw MAG contract (2026-11-12)
 
 These are deliberate local deviations from iNav 8.0.  They are recorded here,

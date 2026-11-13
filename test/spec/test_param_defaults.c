@@ -476,6 +476,12 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_Q16, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "servo_lpf_hz") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
+            TEST_ASSERT_EQUAL_INT32(20, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(0, p->min);
+            TEST_ASSERT_EQUAL_INT32(400, p->max);
+            TEST_ASSERT_EQUAL_STRING("Hz", p->unit);
         } else if (isAdvancedTuningCompat(p->name)) {
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);

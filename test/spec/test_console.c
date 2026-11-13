@@ -883,6 +883,7 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("failsafe_gps_fix_estimation_delay", 7);
     expectedAppendSetLine("inav_allow_gps_fix_estimation", 0);
     expectedAppendSetLine("nav_position_timeout", 5);
+    expectedAppendSetLine("servo_lpf_hz", 20);
 }
 
 /*
@@ -3860,6 +3861,8 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("0", "1");
     expectedAppendParamLine("nav_position_timeout", 5);
     expectedAppendGetRange("0", "10");
+    expectedAppendParamLine("servo_lpf_hz", 20);
+    expectedAppendGetRange("0", "400");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4526,6 +4529,7 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("failsafe_gps_fix_estimation_delay", 7);
     expectedAppendParamLine("inav_allow_gps_fix_estimation", 0);
     expectedAppendParamLine("nav_position_timeout", 5);
+    expectedAppendParamLine("servo_lpf_hz", 20);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4728,6 +4732,7 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("failsafe_gps_fix_estimation_delay = 7 -1 600\r\n");
     expectedAppend("inav_allow_gps_fix_estimation = 0 0 1\r\n");
     expectedAppend("nav_position_timeout = 5 0 10\r\n");
+    expectedAppend("servo_lpf_hz = 20 0 400\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -5337,6 +5342,7 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("failsafe_gps_fix_estimation_delay", 7);
     expectedAppendSetLine("inav_allow_gps_fix_estimation", 0);
     expectedAppendSetLine("nav_position_timeout", 5);
+    expectedAppendSetLine("servo_lpf_hz", 20);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();

@@ -52,6 +52,8 @@ int32_t sqrtI64(int64_t x);
 
 /* Radian boundary. */
 void radSinCos(rad_t angle, q15_t *s, q15_t *c);
+/* Same angle, full Q1.30 result for coefficient construction. */
+void radSinCosQ30(rad_t angle, int32_t *s, int32_t *c);
 rad_t radAtan2(q15_t y, q15_t x);
 rad_t radWrapPi(rad_t angle);
 rad_t cdegToRad(int32_t cdeg);

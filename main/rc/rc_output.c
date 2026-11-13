@@ -19,6 +19,7 @@
 #include "config/pin_plan.h"
 #include "config/port_config.h"
 #include "control/mixer.h"
+#include "control/servo_filter.h"
 #include "fc/input_table.h"
 #include "fc/legacy_config.h"
 #include "fc/rc_modes.h"
@@ -223,6 +224,12 @@ static uint8_t s_outputCount;
 static uint8_t s_servoSlots[RC_OUTPUT_MAX_OUTPUTS];
 static uint8_t s_servoSlotCount;
 static bool s_poolOwned;
+
+/* iNav filterServos(): one shared biquad coefficient set, per-servo state. */
+static servoFilterCoeffs_t s_servoFilterCoeffs;
+static servoFilterState_t s_servoFilterState[RC_OUTPUT_MAX_OUTPUTS];
+static bool s_servoFilterConfigured;
+static uint16_t s_servoFilterCutoff;
 
 static bool s_initialized;
 static bool s_armed;
@@ -475,6 +482,35 @@ static bool rcOutputChannelValid(const rcChannels_t *rc, uint8_t channel)
     return us >= RC_OUTPUT_MIN_VALID_US && us <= RC_OUTPUT_MAX_VALID_US;
 }
 
+static void rcOutputUpdateServoFilter(uint32_t dtUs)
+{
+    int32_t cutoff = 0;
+    uint16_t cutoffHz;
+
+    if (!paramGet("servo_lpf_hz", &cutoff)) {
+        cutoff = 0;
+    }
+    if (cutoff < 0) {
+        cutoff = 0;
+    } else if (cutoff > 400) {
+        cutoff = 400;
+    }
+    cutoffHz = (uint16_t)cutoff;
+
+    if (!s_servoFilterConfigured ||
+        s_servoFilterCoeffs.cutoffHz != cutoffHz ||
+        s_servoFilterCoeffs.dtUs != dtUs) {
+        servoFilterCoeffsInit(&s_servoFilterCoeffs, cutoffHz, dtUs);
+        if (!s_servoFilterConfigured || s_servoFilterCutoff != cutoffHz) {
+            for (uint8_t k = 0; k < RC_OUTPUT_MAX_OUTPUTS; k++) {
+                s_servoFilterState[k].initialized = false;
+            }
+            s_servoFilterCutoff = cutoffHz;
+        }
+        s_servoFilterConfigured = true;
+    }
+}
+
 static uint16_t rcOutputMotorZeroUs(void)
 {
     int32_t value = 0;
@@ -513,6 +549,11 @@ bool rcOutputInit(void)
     s_armPrevious = true;
     s_outputCount = 0;
     s_poolOwned = false;
+    s_servoFilterConfigured = false;
+    s_servoFilterCutoff = 0;
+    for (uint8_t k = 0; k < RC_OUTPUT_MAX_OUTPUTS; k++) {
+        s_servoFilterState[k].initialized = false;
+    }
 
     if (!pwmOutputInit()) {
         return false;
@@ -559,6 +600,11 @@ bool rcOutputReconfigurePwm(void)
     }
     if (mixerSetUsableOutputs != NULL) {
         mixerSetUsableOutputs(s_servoSlotCount);
+    }
+    s_servoFilterConfigured = false;
+    s_servoFilterCutoff = 0;
+    for (uint8_t k = 0; k < RC_OUTPUT_MAX_OUTPUTS; k++) {
+        s_servoFilterState[k].initialized = false;
     }
     for (uint8_t i = 0; i < s_outputCount; i++) {
         if (outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR) {
@@ -660,11 +706,21 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
         }
     }
 
-    for (uint8_t k = 0; k < s_servoSlotCount; k++) {
-        uint16_t pulseUs = rcOutputClampUs(pulses[k]);
+    rcOutputUpdateServoFilter(dtUs);
+    {
+        uint16_t minUs;
+        uint16_t maxUs;
 
-        rcOutputWriteChannel(s_servoSlots[k], pulseUs);
-        rcOutputSbusSetChannel(k, pulseUs);
+        pwmOutputGetRange(&minUs, &maxUs);
+        for (uint8_t k = 0; k < s_servoSlotCount; k++) {
+            int32_t filteredUs =
+                servoFilterApply(&s_servoFilterCoeffs, &s_servoFilterState[k],
+                                 (int32_t)pulses[k], minUs, maxUs);
+            uint16_t pulseUs = rcOutputClampUs((uint16_t)filteredUs);
+
+            rcOutputWriteChannel(s_servoSlots[k], pulseUs);
+            rcOutputSbusSetChannel(k, pulseUs);
+        }
     }
 }
 

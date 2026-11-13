@@ -710,6 +710,13 @@ const paramDefault_t g_paramDefaults[] = {
      * Appended at the table tail so every earlier storage index is unchanged.
      */
     { "nav_position_timeout",              PARAM_DEF_U8,  5,  0,  10, "s" },
+    /*
+     * iNav 8.0 settings.yaml:1472-1477 (servo_lpf_hz, field
+     * servoConfig()->servo_lowpass_freq).  Consumed by O3 through
+     * main/control/servo_filter.c.  Appended at the table tail so every
+     * earlier storage index is unchanged.
+     */
+    { "servo_lpf_hz",                      PARAM_DEF_U16, 20, 0, 400, "Hz" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

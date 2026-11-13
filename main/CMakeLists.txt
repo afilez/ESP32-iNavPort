@@ -47,6 +47,7 @@ idf_component_register(
         "attitude/gyro_analysis.c"
         "control/pid.c"
         "control/mixer.c"
+        "control/servo_filter.c"
         "control/servo_autotrim.c"
         "control/level_trim.c"
         "control/pid_autotune.c"
