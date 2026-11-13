@@ -70,11 +70,23 @@ void positionInit(const gnssFix_t *origin);
 void positionSetOrigin(const gnssFix_t *origin);
 
 /*
- * Feed the latest fix.  Invalid, stale, out-of-range or implausible (> 100 m
- * step) fixes leave the last position untouched.  Invalid/stale fixes set
- * `valid = false`; a glitch only increments the glitch counter.
+ * Feed the latest fix.  A valid, fresh fix updates the position and becomes
+ * the dead-reckoning anchor.  Invalid or stale fixes keep `valid = true` while
+ * the time since the anchor is within the valid timeout, extrapolating
+ * north/east from the last horizontal velocity; the timeout is GPS_TIMEOUT_MS
+ * unless positionSetValidTimeoutMs() overrides it.  Once the timeout expires
+ * (or when no anchor exists) `valid = false`.  An implausible (> 100 m step)
+ * fix only increments the glitch counter.  Altitude and vertical velocity are
+ * never extrapolated.
  */
 void positionUpdate(const gnssFix_t *fix);
+
+/*
+ * Set how long a dead-reckoned position stays valid after the last valid fix.
+ * The default is GPS_TIMEOUT_MS.  Zero disables dead reckoning: a fix that is
+ * not valid and fresh makes the position invalid immediately.
+ */
+void positionSetValidTimeoutMs(uint32_t timeoutMs);
 
 /*
  * Publish the fused Z estimate.  Called by the Z estimator after it consumes

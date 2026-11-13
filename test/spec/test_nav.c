@@ -744,7 +744,7 @@ static void test_rth_roll_override_cancels_climb_first(void)
     TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_HEAD_HOME, navRthGetPhase());
 }
 
-static void test_invalid_fix_holds_state_and_invalidates_output(void)
+static void test_invalid_fix_keeps_dead_reckoned_output(void)
 {
     attitudeSnapshot_t att;
     controlSetpoint_t out;
@@ -761,7 +761,8 @@ static void test_invalid_fix_holds_state_and_invalidates_output(void)
     navUpdate(&bad, &att, &out);
 
     TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
-    TEST_ASSERT_FALSE(out.valid);
+    TEST_ASSERT_TRUE(out.valid);
+    TEST_ASSERT_FALSE(navEmergencyLandingActive());
 
     navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_TRUE(out.valid);
@@ -784,7 +785,7 @@ static void test_invalid_attitude_invalidates_output(void)
     TEST_ASSERT_FALSE(out.valid);
 }
 
-static void test_gnss_loss_timeout_and_recovery(void)
+static void test_gnss_loss_dead_reckons_then_emergency(void)
 {
     attitudeSnapshot_t att;
     controlSetpoint_t out;
@@ -800,18 +801,51 @@ static void test_gnss_loss_timeout_and_recovery(void)
     fakeClockAdvanceMs(NAV_GNSS_LOSS_MS + 1U);
     navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_EQUAL_INT(NAV_RTH, navGetMode());
-    TEST_ASSERT_FALSE(out.valid);
+    TEST_ASSERT_TRUE(out.valid);
+    TEST_ASSERT_FALSE(navEmergencyLandingActive());
+
+    fakeClockAdvanceMs(2998U);
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_INT(NAV_RTH, navGetMode());
+    TEST_ASSERT_TRUE(out.valid);
+    TEST_ASSERT_FALSE(navEmergencyLandingActive());
 
     s_fix.valid = false;
-    fakeClockAdvanceMs(NAV_LOITER_TIMEOUT_MS);
+    fakeClockAdvanceMs(1002U);
     navUpdate(&s_fix, &att, &out);
-    TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
-    TEST_ASSERT_FALSE(out.valid);
-
-    makeFix(&s_fix, s_fix.latE7, s_fix.lonE7, 0, 0, fakeClockNowMs(), true);
-    navUpdate(&s_fix, &att, &out);
-    TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
+    TEST_ASSERT_TRUE(navEmergencyLandingActive());
+    TEST_ASSERT_EQUAL_INT(NAV_EMERG_CAUSE_FAILSAFE,
+                          navEmergencyLandingCause());
+    TEST_ASSERT_EQUAL_INT(EMERG_LAND_IN_PROGRESS,
+                          navGetForcedEmergLandingState());
     TEST_ASSERT_TRUE(out.valid);
+}
+
+static void test_position_timeout_zero_never_lands(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    const waypoint_t wp = makeWaypoint(5000, 0);
+
+    stubParamSet("nav_position_timeout", 0);
+    setPositionCm(0, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+    TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_TRUE(out.valid);
+
+    fakeClockAdvanceMs(NAV_GNSS_LOSS_MS + 1U);
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_INT(NAV_RTH, navGetMode());
+    TEST_ASSERT_FALSE(out.valid);
+    TEST_ASSERT_FALSE(navEmergencyLandingActive());
+
+    fakeClockAdvanceMs(30000U);
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_INT(NAV_RTH, navGetMode());
+    TEST_ASSERT_FALSE(out.valid);
+    TEST_ASSERT_FALSE(navEmergencyLandingActive());
 }
 
 static void test_waypoint_load_rejects_overflow(void)
@@ -901,6 +935,7 @@ static void configureNavBox(boxId_e box)
 
 static void makeEstimateUnhealthy(void)
 {
+    fakeClockAdvanceMs(6001U);
     positionUpdate(NULL);
 }
 
@@ -913,7 +948,7 @@ static void test_position_estimate_health_requires_fix_position_and_origin(void)
     TEST_ASSERT_FALSE(navigationPositionEstimateIsHealthy());
 
     s_fix.valid = true;
-    positionUpdate(NULL);
+    makeEstimateUnhealthy();
     TEST_ASSERT_FALSE(navigationPositionEstimateIsHealthy());
 
     setPositionCm(0, 0, 0, 0);
@@ -1067,9 +1102,10 @@ int main(void)
     RUN_TEST(test_rth_linear_descent_interpolates_to_home_altitude);
     RUN_TEST(test_rth_pitch_override_resets_target_to_current);
     RUN_TEST(test_rth_roll_override_cancels_climb_first);
-    RUN_TEST(test_invalid_fix_holds_state_and_invalidates_output);
+    RUN_TEST(test_invalid_fix_keeps_dead_reckoned_output);
     RUN_TEST(test_invalid_attitude_invalidates_output);
-    RUN_TEST(test_gnss_loss_timeout_and_recovery);
+    RUN_TEST(test_gnss_loss_dead_reckons_then_emergency);
+    RUN_TEST(test_position_timeout_zero_never_lands);
     RUN_TEST(test_waypoint_load_rejects_overflow);
     RUN_TEST(test_mode_transitions);
     RUN_TEST(test_emergency_fallback_runs_without_a_fix);

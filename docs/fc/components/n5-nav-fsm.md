@@ -79,16 +79,26 @@ int32_t navWaypointRadiusCm(void);
 - LOITER: circle at `nav_fw_loiter_radius` (cm); a non-RTH loiter holds the
   altitude captured when the mode was entered, an RTH loiter keeps the RTH
   phase target.
-- GNSS loss > 1 s: WP -> RTH-hold; if loss persists, LOITER after the timeout.
-  The selected fix and estimated-fix state come from N3; N5 does not create
+- GNSS loss > 1 s: WP -> RTH.  N3 keeps the horizontal position valid by dead
+  reckoning, so N5 continues to build a valid output while the time since the
+  last valid fix is within `nav_position_timeout` seconds.
+- When that timeout expires and `nav_position_timeout` is nonzero, N5 calls
+  `navEmergencyLandingRequest(NAV_EMERG_CAUSE_FAILSAFE)` once, latches
+  `s_forcedEmergLanding`, and runs the existing emergency output path
+  (iNav 8.0 `navigation.c:1496`, `:2601-2615`).  `nav_position_timeout = 0`
+  disables this transition.
+- The selected fix and estimated-fix state come from N3; N5 does not create
   either.
 - Below 3 m/s, use bearing to the target instead of course over ground.
-- `out->valid` is true only when the fix is valid and the state is not MANUAL.
+- `out->valid` is true when the state is not MANUAL and either the fix is
+  fresh or N3 still has a dead-reckoned position inside the position timeout.
 
 ## 5. Error handling
 
 - Empty waypoint list: WP rejected, stays MANUAL.
-- Invalid fix: state holds, output invalid, O4 may raise `navFault`.
+- Invalid fix inside the position timeout: state holds, output stays valid on
+  the dead-reckoned position.  After the timeout the forced emergency landing
+  takes over (unless `nav_position_timeout = 0`); O4 may raise `navFault`.
 - Attitude invalid: output invalid.
 - Altitude unavailable: climb command zero.
 
@@ -102,17 +112,20 @@ int32_t navWaypointRadiusCm(void);
 
 ## 7. Tests
 
-- `test_nav`: every transition, arrival, last waypoint, RTH, GNSS loss,
+- `test_nav`: every transition, arrival, last waypoint, RTH, GNSS loss inside
+  the position timeout, emergency landing after it, `nav_position_timeout = 0`,
   reacquisition, empty list.
 - SIL: four-waypoint mission, cross-track < 10 m; RTH < 15 m (acceptance
   tolerance; arrival itself uses `nav_wp_radius`).
 - Timeout behaviour.
 - Failure: `navLoadWaypoints(NULL, 0)` returns false and `navSetMode(NAV_WP)`
   leaves the state MANUAL with `out->valid = false`.
-- Failure: invalid fix (`fix->valid = false`): state holds, `out->valid = false`,
-  `navFault` may be raised.
-- Failure: GNSS loss past 1 s and past the loss timeout: WP -> RTH-hold ->
-  LOITER with `out->valid = false`; reacquisition recovers.
+- Failure: invalid fix (`fix->valid = false`) inside the position timeout:
+  state holds, `out->valid = true` from dead reckoning.
+- Failure: GNSS loss past 1 s then past `nav_position_timeout`: WP -> RTH,
+  then forced emergency landing with `NAV_EMERG_CAUSE_FAILSAFE`; there is no
+  30 s RTH -> LOITER rule.  With `nav_position_timeout = 0` the state stays in
+  RTH and no emergency landing is requested; reacquisition recovers output.
 
 ## 8. Acceptance evidence
 
@@ -123,7 +136,7 @@ Test output, SIL mission/RTH plots, flight log.
 | # | Question | Default |
 |---|---|---|
 | 1 | Waypoint radius | `nav_wp_radius`, default 100 cm |
-| 2 | Loiter radius and timeout | `nav_fw_loiter_radius` default 7500 cm, timeout 30 s |
+| 2 | Loiter radius | `nav_fw_loiter_radius` default 7500 cm |
 | 3 | Altitude source in WP | waypoint altitude, linear over the last 90% |
 | 4 | Out-of-range mode or waypoint count: reject (return false) or clamp | TBD |
 

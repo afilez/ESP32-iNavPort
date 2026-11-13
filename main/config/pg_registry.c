@@ -323,7 +323,8 @@ static const pgRegistryEntry_t s_groups[] = {
      */
     {2032, PG_REGISTRY_VERSION_LAYOUT, "gps_tail",
      "gps_dyn_model,gps_min_sats,gps_auto_baud_max_supported,"
-     "failsafe_gps_fix_estimation_delay,inav_allow_gps_fix_estimation"},
+     "failsafe_gps_fix_estimation_delay,inav_allow_gps_fix_estimation,"
+     "nav_position_timeout"},
 };
 
 static int groupCount(void)

@@ -39,6 +39,11 @@ static bool s_originSet;
 static bool s_haveSample;
 static bool s_haveVelocity;
 static uint32_t s_lastTimestampMs;
+static uint32_t s_validTimeoutMs = GPS_TIMEOUT_MS;
+static int32_t s_anchorNorthCm;
+static int32_t s_anchorEastCm;
+static uint32_t s_anchorTimestampMs;
+static bool s_anchorValid;
 
 static int32_t saturateInt32(int64_t value)
 {
@@ -103,6 +108,10 @@ static void clearLocalState(void)
     s_haveSample = false;
     s_haveVelocity = false;
     s_lastTimestampMs = 0U;
+    s_anchorNorthCm = 0;
+    s_anchorEastCm = 0;
+    s_anchorTimestampMs = 0U;
+    s_anchorValid = false;
     s_state.originSet = s_originSet;
 }
 
@@ -181,6 +190,7 @@ static void velocityFromFix(const gnssFix_t *fix, q16_t *vNorth, q16_t *vEast)
 
 void positionInit(const gnssFix_t *origin)
 {
+    s_validTimeoutMs = GPS_TIMEOUT_MS;
     s_originSet = false;
     s_originLatE7 = 0;
     s_originLonE7 = 0;
@@ -201,6 +211,53 @@ void positionSetOrigin(const gnssFix_t *origin)
     adoptOrigin(origin);
 }
 
+static void setAnchor(int32_t northCm, int32_t eastCm, uint32_t timestampMs)
+{
+    s_anchorNorthCm = northCm;
+    s_anchorEastCm = eastCm;
+    s_anchorTimestampMs = timestampMs;
+    s_anchorValid = true;
+}
+
+/*
+ * iNav 8.0 navigation.c:2601-2615 keeps lastValidPositionTimeMs and fails only
+ * after 1000 * pos_failure_timeout.  This project keeps the horizontal
+ * position usable for the same window by extrapolating the last velocity.
+ * Altitude and vertical velocity stay at their last published values.
+ */
+static void deadReckonPosition(uint32_t nowMs)
+{
+    uint32_t elapsedMs;
+    int64_t northCm;
+    int64_t eastCm;
+
+    if (!s_anchorValid) {
+        s_state.valid = false;
+        return;
+    }
+
+    elapsedMs = nowMs - s_anchorTimestampMs;
+    if (s_validTimeoutMs == 0U || elapsedMs > s_validTimeoutMs) {
+        s_state.valid = false;
+        return;
+    }
+
+    northCm = (int64_t)s_anchorNorthCm +
+              divRoundS64((int64_t)s_state.vNorth * (int64_t)elapsedMs,
+                          CMS_PER_MS_TO_Q16);
+    eastCm = (int64_t)s_anchorEastCm +
+             divRoundS64((int64_t)s_state.vEast * (int64_t)elapsedMs,
+                         CMS_PER_MS_TO_Q16);
+    s_state.northCm = saturateInt32(northCm);
+    s_state.eastCm = saturateInt32(eastCm);
+    s_state.valid = true;
+}
+
+void positionSetValidTimeoutMs(uint32_t timeoutMs)
+{
+    s_validTimeoutMs = timeoutMs;
+}
+
 void positionUpdate(const gnssFix_t *fix)
 {
     uint32_t nowMs;
@@ -215,7 +272,7 @@ void positionUpdate(const gnssFix_t *fix)
     int32_t previousAlt;
 
     if (fix == NULL) {
-        s_state.valid = false;
+        deadReckonPosition(platformMillis());
         return;
     }
 
@@ -226,7 +283,7 @@ void positionUpdate(const gnssFix_t *fix)
     if (!fix->valid || fix->fixType < 2U ||
         !coordsInRange(fix->latE7, fix->lonE7) ||
         ageMs > GPS_TIMEOUT_MS) {
-        s_state.valid = false;
+        deadReckonPosition(nowMs);
         return;
     }
 
@@ -241,6 +298,7 @@ void positionUpdate(const gnssFix_t *fix)
         s_state.gpsVDown = 0;
         s_haveSample = true;
         s_lastTimestampMs = fix->timestampMs;
+        setAnchor(0, 0, fix->timestampMs);
         return;
     }
 
@@ -296,6 +354,7 @@ void positionUpdate(const gnssFix_t *fix)
 
     s_haveSample = true;
     s_lastTimestampMs = fix->timestampMs;
+    setAnchor(northCm, eastCm, fix->timestampMs);
 }
 
 const position_t *positionGet(void)

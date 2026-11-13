@@ -12,10 +12,13 @@
  * on arrival; the last waypoint switches to LOITER. RTH targets home (the
  * local origin, north/east = 0) and switches to LOITER on arrival.
  *
- * GNSS loss (a valid fix older than 1 s) moves WP to RTH; when the loss lasts
- * longer than the loiter timeout the state becomes LOITER. Output is invalid
- * while no fresh fix or attitude is available. Reacquisition makes the output
- * valid again in the current state.
+ * GNSS loss (a valid fix older than 1 s) moves WP to RTH.  While N3 can
+ * dead-reckon the position within nav_position_timeout seconds the state keeps
+ * producing output; when that timeout expires (and the parameter is nonzero)
+ * the forced emergency-landing controller takes over.  nav_position_timeout=0
+ * disables the emergency transition.  Output stays invalid while no usable
+ * position or attitude is available.  Reacquisition makes the output valid
+ * again in the current state.
  *
  * Units: positions and waypoints are centimetres, headings centidegrees,
  * setpoint angles Q16.16 degrees and rates Q16.16 degrees per second. All
@@ -35,7 +38,6 @@
 #include "sensors/bmp180.h"
 
 #define NAV_GNSS_LOSS_MS       1000U
-#define NAV_LOITER_TIMEOUT_MS  30000U
 
 typedef enum {
     NAV_MANUAL,

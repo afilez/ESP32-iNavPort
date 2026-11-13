@@ -101,7 +101,7 @@ typedef enum {
 static navState_t s_mode;
 static bool s_initialized;
 static bool s_lossActive;
-static uint32_t s_lossStartMs;
+static bool s_positionEverValid;
 static waypoint_t s_home;
 static waypoint_t s_prevWp;
 static waypoint_t s_loiterCenter;
@@ -355,7 +355,7 @@ static void navEnterRth(void)
     navRthReset();
 }
 
-static void navHandleLoss(uint32_t nowMs)
+static void navHandleLoss(void)
 {
     if (s_autolandActive) {
         s_autolandActive = false;
@@ -363,17 +363,11 @@ static void navHandleLoss(uint32_t nowMs)
     }
     if (!s_lossActive) {
         s_lossActive = true;
-        s_lossStartMs = nowMs;
         fwPositionReset();
     }
 
     if (s_mode == NAV_WP) {
         navEnterRth();
-    }
-
-    if (s_mode == NAV_RTH &&
-        (uint32_t)(nowMs - s_lossStartMs) >= NAV_LOITER_TIMEOUT_MS) {
-        navEnterLoiter(&s_home);
     }
 }
 
@@ -948,7 +942,7 @@ bool navInit(void)
     s_loiterCenter = s_home;
     s_mode = NAV_MANUAL;
     s_lossActive = false;
-    s_lossStartMs = 0U;
+    s_positionEverValid = false;
     s_lastHeadingCdeg = 0;
     s_haveHeading = false;
     s_autolandActive = false;
@@ -1102,7 +1096,6 @@ bool navSetMode(navState_t mode)
         fwAutolandReset();
     }
     s_lossActive = false;
-    s_lossStartMs = 0U;
 
     if (mode == NAV_WP) {
         activeIndex = waypointActiveIndex();
@@ -1206,6 +1199,56 @@ navRthPhase_t navRthGetPhase(void)
     return s_rthActive ? s_rthPhase : NAV_RTH_PHASE_IDLE;
 }
 
+static uint32_t navPositionTimeoutMs(void)
+{
+    int32_t seconds = navParamOr("nav_position_timeout", 5);
+
+    if (seconds <= 0) {
+        return 0U;
+    }
+    if (seconds > 10) {
+        seconds = 10;
+    }
+    return (uint32_t)seconds * 1000U;
+}
+
+static bool navPositionTimeoutExpired(uint32_t nowMs)
+{
+    const position_t *pos = positionGet();
+    uint32_t timeoutMs = navPositionTimeoutMs();
+
+    if (timeoutMs == 0U || !s_positionEverValid || pos == NULL || pos->valid) {
+        return false;
+    }
+    return (uint32_t)(nowMs - pos->timestampMs) > timeoutMs;
+}
+
+/*
+ * iNav 8.0 navigation.c:1496 checks checkForPositionSensorTimeout() from the
+ * RTH states and switches to emergency landing.  The project keeps the same
+ * forced-landing surface: request it once, latch the forced state and run the
+ * existing emergency controller.
+ */
+static bool navRunPositionTimeoutEmergency(const position_t *pos,
+                                           const gnssFix_t *fix,
+                                           const attitudeSnapshot_t *att,
+                                           controlSetpoint_t *out,
+                                           uint32_t nowMs)
+{
+    if (!navPositionTimeoutExpired(nowMs)) {
+        return false;
+    }
+    if (!s_forcedEmergLanding && !s_emergencyActive) {
+        s_forcedEmergLanding = true;
+        navEmergencyLandingRequest(NAV_EMERG_CAUSE_FAILSAFE);
+    }
+    if (att != NULL && att->valid) {
+        navEmergencyStep(pos, fix);
+        navBuildEmergencyOutput(pos, fix, att, out);
+    }
+    return true;
+}
+
 void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
                controlSetpoint_t *out)
 {
@@ -1223,6 +1266,7 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
     }
 
     nowMs = platformMillis();
+    positionSetValidTimeoutMs(navPositionTimeoutMs());
 
     /*
      * iNav's applyFixedWingEmergencyLandingController() still produces the
@@ -1236,13 +1280,16 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
             altEstimatorUpdate(nowMs);
             if (!fix->valid &&
                 (uint32_t)(nowMs - fix->timestampMs) > NAV_GNSS_LOSS_MS) {
-                navHandleLoss(nowMs);
+                navHandleLoss();
             }
         } else {
             positionUpdate(NULL);
             altEstimatorUpdate(nowMs);
         }
         pos = positionGet();
+        if (pos != NULL && pos->valid) {
+            s_positionEverValid = true;
+        }
         navEmergencyStep(pos, fix);
         navBuildEmergencyOutput(pos, fix, att, out);
         return;
@@ -1251,34 +1298,47 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
     if (fix == NULL) {
         positionUpdate(NULL);
         altEstimatorUpdate(nowMs);
+        pos = positionGet();
+        if (pos != NULL && pos->valid) {
+            s_positionEverValid = true;
+        }
+        (void)navRunPositionTimeoutEmergency(pos, fix, att, out, nowMs);
         return;
     }
 
     ageMs = (uint32_t)(nowMs - fix->timestampMs);
 
-    if (!fix->valid) {
+    if (!fix->valid || ageMs > NAV_GNSS_LOSS_MS) {
         positionUpdate(fix);
         altEstimatorUpdate(nowMs);
-        if (ageMs > NAV_GNSS_LOSS_MS) {
-            navHandleLoss(nowMs);
+        pos = positionGet();
+        if (pos != NULL && pos->valid) {
+            s_positionEverValid = true;
         }
-        return;
-    }
-
-    if (ageMs > NAV_GNSS_LOSS_MS) {
+        if (ageMs > NAV_GNSS_LOSS_MS) {
+            navHandleLoss();
+        }
+        if (!fix->valid) {
+            fix = NULL;
+        }
+        if (navRunPositionTimeoutEmergency(pos, fix, att, out, nowMs)) {
+            return;
+        }
+        if (pos == NULL || !pos->valid) {
+            return;
+        }
+    } else {
+        s_lossActive = false;
+        positionUpdate(fix);
         altEstimatorUpdate(nowMs);
-        navHandleLoss(nowMs);
-        return;
+        navSyncHome();
+        pos = positionGet();
+        if (pos == NULL || !pos->valid) {
+            return;
+        }
+        s_positionEverValid = true;
     }
 
-    s_lossActive = false;
-    positionUpdate(fix);
-    altEstimatorUpdate(nowMs);
-    navSyncHome();
-    pos = positionGet();
-    if (pos == NULL || !pos->valid) {
-        return;
-    }
     if (pos->altMm / 10 > s_rthMaxAltCm) {
         s_rthMaxAltCm = pos->altMm / 10;
     }
@@ -1361,7 +1421,6 @@ bool navLoadWaypoints(const waypoint_t *list, uint8_t count)
     navSyncHome();
     s_prevWp = s_home;
     s_lossActive = false;
-    s_lossStartMs = 0U;
     s_autolandActive = false;
     s_autolandIdleLatched = false;
     s_wpSegmentValid = false;

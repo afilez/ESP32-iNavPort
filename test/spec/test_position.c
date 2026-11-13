@@ -327,9 +327,83 @@ static void test_no_fix_keeps_position(void)
 
     s_nowMs = 1100U;
     positionUpdate(&invalid);
-    TEST_ASSERT_FALSE(pos->valid);
+    TEST_ASSERT_TRUE(pos->valid);
     TEST_ASSERT_EQUAL_INT32(north, pos->northCm);
     TEST_ASSERT_EQUAL_INT32(east, pos->eastCm);
+
+    s_nowMs = 2000U;
+    positionUpdate(NULL);
+    TEST_ASSERT_TRUE(pos->valid);
+    s_nowMs = 2001U;
+    positionUpdate(NULL);
+    TEST_ASSERT_FALSE(pos->valid);
+}
+
+static void test_dead_reckoning_extrapolates_and_expires(void)
+{
+    gnssFix_t origin;
+    gnssFix_t move;
+    gnssFix_t invalid;
+    const position_t *pos;
+    int32_t northAtMove;
+
+    makeFix(&origin, 0, 0, 0, 1000U, true);
+    makeFix(&move, 4500, 0, 0, 2000U, true);
+    makeFix(&invalid, 0, 0, 0, 3000U, false);
+
+    s_nowMs = 1000U;
+    positionUpdate(&origin);
+    s_nowMs = 2000U;
+    positionUpdate(&move);
+    pos = positionGet();
+    northAtMove = pos->northCm;
+    TEST_ASSERT_TRUE(northAtMove > 4000);
+    TEST_ASSERT_TRUE(northAtMove < 6000);
+
+    positionSetValidTimeoutMs(5000U);
+    s_nowMs = 3000U;
+    positionUpdate(&invalid);
+    TEST_ASSERT_TRUE(pos->valid);
+    TEST_ASSERT_INT_WITHIN(2, 2 * northAtMove, pos->northCm);
+
+    s_nowMs = 7000U;
+    positionUpdate(NULL);
+    TEST_ASSERT_TRUE(pos->valid);
+    TEST_ASSERT_INT_WITHIN(3, 6 * northAtMove, pos->northCm);
+
+    s_nowMs = 7001U;
+    positionUpdate(NULL);
+    TEST_ASSERT_FALSE(pos->valid);
+}
+
+static void test_dead_reckoning_requires_prior_valid_sample(void)
+{
+    gnssFix_t invalid;
+    const position_t *pos;
+
+    makeFix(&invalid, 500, 500, 0, 1000U, false);
+    s_nowMs = 1000U;
+    positionSetValidTimeoutMs(5000U);
+    positionUpdate(&invalid);
+
+    pos = positionGet();
+    TEST_ASSERT_FALSE(pos->valid);
+}
+
+static void test_zero_timeout_invalidates_immediately(void)
+{
+    gnssFix_t origin;
+    const position_t *pos;
+
+    makeFix(&origin, 0, 0, 0, 1000U, true);
+    s_nowMs = 1000U;
+    positionUpdate(&origin);
+
+    positionSetValidTimeoutMs(0U);
+    positionUpdate(NULL);
+
+    pos = positionGet();
+    TEST_ASSERT_FALSE(pos->valid);
 }
 
 static void test_glitch_rejected(void)
@@ -365,11 +439,14 @@ static void test_out_of_range_fix_rejected(void)
     positionUpdate(&origin);
     s_nowMs = 1100U;
     positionUpdate(&bad);
-
     pos = positionGet();
-    TEST_ASSERT_FALSE(pos->valid);
+    TEST_ASSERT_TRUE(pos->valid);
     TEST_ASSERT_EQUAL_INT32(0, pos->northCm);
     TEST_ASSERT_EQUAL_INT32(0, pos->eastCm);
+
+    s_nowMs = 2001U;
+    positionUpdate(&bad);
+    TEST_ASSERT_FALSE(pos->valid);
 }
 
 static void test_extreme_coordinates_no_overflow(void)
@@ -464,6 +541,9 @@ int main(void)
     RUN_TEST(test_gnss_fallback_velocity_and_heading);
     RUN_TEST(test_stale_fix_keeps_position);
     RUN_TEST(test_no_fix_keeps_position);
+    RUN_TEST(test_dead_reckoning_extrapolates_and_expires);
+    RUN_TEST(test_dead_reckoning_requires_prior_valid_sample);
+    RUN_TEST(test_zero_timeout_invalidates_immediately);
     RUN_TEST(test_glitch_rejected);
     RUN_TEST(test_out_of_range_fix_rejected);
     RUN_TEST(test_extreme_coordinates_no_overflow);

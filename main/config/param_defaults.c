@@ -703,6 +703,13 @@ const paramDefault_t g_paramDefaults[] = {
      */
     { "failsafe_gps_fix_estimation_delay", PARAM_DEF_I16, 7, -1, 600, "s" },
     { "inav_allow_gps_fix_estimation",     PARAM_DEF_U8,  0,  0,   1, "-" },
+    /*
+     * iNav 8.0 settings.yaml:2698-2703 (navigation.h:296 pos_failure_timeout,
+     * navigation.c:2601-2615).  Seconds to wait for a valid position sensor
+     * before switching to emergency landing; 0 disables the transition.
+     * Appended at the table tail so every earlier storage index is unchanged.
+     */
+    { "nav_position_timeout",              PARAM_DEF_U8,  5,  0,  10, "s" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

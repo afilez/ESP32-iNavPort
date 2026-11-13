@@ -882,6 +882,7 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("gps_auto_baud_max_supported", 5);
     expectedAppendSetLine("failsafe_gps_fix_estimation_delay", 7);
     expectedAppendSetLine("inav_allow_gps_fix_estimation", 0);
+    expectedAppendSetLine("nav_position_timeout", 5);
 }
 
 /*
@@ -3857,6 +3858,8 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("-1", "600");
     expectedAppendParamLine("inav_allow_gps_fix_estimation", 0);
     expectedAppendGetRange("0", "1");
+    expectedAppendParamLine("nav_position_timeout", 5);
+    expectedAppendGetRange("0", "10");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4522,6 +4525,7 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("gps_auto_baud_max_supported", 5);
     expectedAppendParamLine("failsafe_gps_fix_estimation_delay", 7);
     expectedAppendParamLine("inav_allow_gps_fix_estimation", 0);
+    expectedAppendParamLine("nav_position_timeout", 5);
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4723,6 +4727,7 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("gps_auto_baud_max_supported = 230400\r\n");
     expectedAppend("failsafe_gps_fix_estimation_delay = 7 -1 600\r\n");
     expectedAppend("inav_allow_gps_fix_estimation = 0 0 1\r\n");
+    expectedAppend("nav_position_timeout = 5 0 10\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4959,7 +4964,7 @@ static void test_logic_gvar_adjrange_commands(void)
 
 static void test_dump_round_trip_restores_blocks(void)
 {
-    static char captured[8192];
+    static char captured[16384];
     servoParam_t servoBefore;
     servoMixer_t rule;
     modeActivationCondition_t condition;
@@ -5331,6 +5336,7 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("gps_auto_baud_max_supported", 5);
     expectedAppendSetLine("failsafe_gps_fix_estimation_delay", 7);
     expectedAppendSetLine("inav_allow_gps_fix_estimation", 0);
+    expectedAppendSetLine("nav_position_timeout", 5);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();
