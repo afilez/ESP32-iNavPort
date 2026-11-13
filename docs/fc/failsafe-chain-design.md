@@ -767,7 +767,7 @@ Phase exits are in §6.3. Additional required behavior:
 |---|---|---|
 | `MSP_ACTIVEBOXES` FAILSAFE bit | `FLIGHT_MODE(FAILSAFE_MODE)` via the box packer | `fc/fc_msp_box.c:409`, `fc/fc_msp.c:427-433` |
 | `MSP_STATUS` / `MSP_STATUS_EX` / `MSP2_INAV_STATUS` box bytes | same packer | `fc/fc_msp.c:435-444,459-465` |
-| Arming flag `ARMING_DISABLED_FAILSAFE_SYSTEM` | `LANDED` set / `MONITORING` clear latch | `flight/failsafe.c:586-612` |
+| Arming flag `ARMING_DISABLED_FAILSAFE_SYSTEM` | service latch: set in `FAILSAFE_LANDED`; cleared only in `FAILSAFE_RX_LOSS_MONITORING` when `failsafeIsReceivingRxData() && !IS_RC_MODE_ACTIVE(BOXFAILSAFE) && millis() > receivingRxDataPeriod && !IS_RC_MODE_ACTIVE(BOXARM)`; `failsafeReset()` is a no-op while the latch is active (no reset-side clearing) | `flight/failsafe.c:586-612` (set/clear), `:408` (condition), `:152-184` (reset) |
 | OSD flight mode | `!FS!` from `FAILSAFE_MODE` | `io/osd.c:2385` |
 | OSD system message | phase mapping (below) | `io/osd.c:772-791,893-925,928-936` |
 | LED warning | `failsafeIsActive()` | `io/ledstrip.c:533-534` |
@@ -1046,11 +1046,20 @@ Decision:
   iNav calls `failsafeReset()` from `activateConfig()`
   (`fc/config.c:332-340`); this tree has no equivalent single activation
   hook, so the param-change watch is the mechanical binding.
-- `UNKNOWN`: iNav's reset does not clear `ARMING_DISABLED_FAILSAFE_SYSTEM`.
-  A reset after `LANDED` would therefore leave the latch set with the phase
-  back at `IDLE`, where nothing clears it. The faithful implementation keeps
-  that behavior; whether the project must clear the latch on reset is an open
-  decision (§12 item 2).
+- **Resolved — reset cannot leave the latch stuck.** iNav's reset does not
+  clear `ARMING_DISABLED_FAILSAFE_SYSTEM`, and it does not touch the phase
+  while the latch is set: the reset returns early when
+  `failsafeState.active` is true (`flight/failsafe.c:154-156`), and the
+  latch is set only in `FAILSAFE_LANDED` / `FAILSAFE_RX_LOSS_MONITORING`,
+  where `active` is true. A reset during that window is a no-op (phase and
+  latch preserved; nothing is set to `IDLE`). A reset that actually runs
+  (`active` false) never sees the latch set, because the latch is cleared in
+  `MONITORING` before the phase reaches `IDLE`
+  (`flight/failsafe.c:595-625`). Hence "phase == `IDLE` with the latch
+  set" is unreachable — no deadlock and no reset-side latch clearing to
+  port. The latch persists until the `MONITORING` recovery condition is met
+  (RX good, 30 s, AUX `BOXFAILSAFE` off, ARM switch off) — intentional
+  ("To prevent accidently rearming by an intermittent rx link").
 
 ### 9.6 Suspend/resume
 
@@ -1169,7 +1178,7 @@ until §12 is resolved.
 | FS-CORE-07 | RTH phase polling, fallback to LANDING, landed/!armed exit | `flight/failsafe.c:515-549` | PI: forced-RTH state query | host `test_failsafe`; bench 4 |
 | FS-CORE-08 | LANDING phase polling, fallback to DROP, off-delay/landed/!armed exit | `flight/failsafe.c:551-584` | PI: emergency state query | host `test_failsafe`; bench 5 |
 | FS-CORE-09 | LANDED: latch, disarm, preset, `controlling=false` | `flight/failsafe.c:586-593` | PI: arming latch + `rcOutputForceDisarm()` | host `test_failsafe` |
-| FS-CORE-10 | MONITORING: preset + `BOXARM` off clears the latch | `flight/failsafe.c:595-612` | PI: latch + box query | host `test_failsafe`; bench 2/3 |
+| FS-CORE-10 | MONITORING: latch clears only when RX good + 30 s + `!BOXFAILSAFE` + `!BOXARM` | `flight/failsafe.c:408,595-612` | PI: latch + box/RX query | host `test_failsafe`; bench 2/3 |
 | FS-CORE-11 | RECOVERED clears active/controlling/`FAILSAFE_MODE`, re-arms timer | `flight/failsafe.c:614-625` | service | host `test_failsafe` |
 | FS-TRIG-01 | `BOXFAILSAFE` is part of the link predicate in every phase | `flight/failsafe.c:406` | PI: `IS_RC_MODE_ACTIVE` | host `test_failsafe`; bench 1/2 |
 | FS-TRIG-02 | `BOXFAILSAFE` remains an independent arming blocker | `main/rc/rc_output.c:658-678` (current, unchanged) | output arm gate | host `test_rc_output`; bench 1 |
@@ -1193,6 +1202,7 @@ until §12 is resolved.
 | FS-PUB-06 | IBUS telemetry failsafe priority | `fc/runtime_config.c:125-131`, `telemetry/ibus_shared.c:232` | `main/bridge/ibus_telemetry.c:68` | host `test_ibus_telemetry` |
 | FS-ARM-01 | `ARMING_DISABLED_FAILSAFE_SYSTEM` set at LANDED, cleared at MONITORING | `flight/failsafe.c:586-612` | PI: arming latch; MSP snapshot; output arm gate | host `test_failsafe`, `test_msp_fc`, `test_rc_output` |
 | FS-ARM-02 | Disarm at LANDED | `flight/failsafe.c:588` | PI: `rcOutputForceDisarm()` | host `test_rc_output`; bench 2 |
+| FS-ARM-03 | Reset is a no-op while the latch is active; latch persists across reset until MONITORING recovery | `flight/failsafe.c:154-156,595-625` | PI: `failsafeReset()` active guard + latch | host `test_failsafe`; bench 2/3 |
 | FS-CFG-01 | `failsafeConfig_t` field set, units, ranges | `flight/failsafe.h:32-50` | existing struct; add the estimation field only with its producer | host `test_param_defaults` |
 | FS-CFG-02 | Defaults: delay/recovery 5, min-distance procedure DROP | `fc/settings.yaml:1008-1073` | `param_defaults.c`, service/MSP fallbacks | host `test_param_defaults`, `test_msp_fc` |
 | FS-CFG-03 | 20-byte MSP layout, `failsafe_throttle` from the profile | `fc/fc_msp.c:1070-1084,2940-2956` | `main/protocol/msp/msp_fc.c:3288-3375` | host `test_msp_fc` |
@@ -1284,21 +1294,16 @@ or scope-decision items:
    producer. Decide: port the feature (out of this design's scope) or defer
    the parameter and the branch. Do not add `GPS_ESTIMATED_FIX` without a
    producer.
-2. **`ARMING_DISABLED_FAILSAFE_SYSTEM` on `failsafeReset()`.** iNav's reset
-   neither sets nor clears the flag (`flight/failsafe.c:152-175`). If a reset
-   occurs after `LANDED`, the latch stays set with the phase at `IDLE` and
-   nothing clears it. Decide whether the project reproduces this or clears the
-   latch on reset; the source does not.
-3. **`ARMING_DISABLED_RC_LINK`.** iNav drives it from
+2. **`ARMING_DISABLED_RC_LINK`.** iNav drives it from
    `failsafeIsReceivingRxData()` (`fc/fc_core.c:222-227`;
    `fc/runtime_config.h:33` = `(1 << 18)`). This tree publishes no such bit.
    After W4, a disarmed aircraft with no link may show no arming-disable text
    until `LANDED`. Record as an adjacent missing item; whether to port it in
    the same effort is a scope decision.
-4. **GNSS scheduling.** The GNSS work and this port share `fc_main.c` and
+3. **GNSS scheduling.** The GNSS work and this port share `fc_main.c` and
    `msp_fc.c` edit regions. The port is scheduled after the GNSS work (§9.7);
    there is no semantic dependency.
-5. **`MSP_STATUS_EX` armingFlags.** The project writes a single derived ARM
+4. **`MSP_STATUS_EX` armingFlags.** The project writes a single derived ARM
    bit (`msp_fc.c:867`) where iNav writes the full `armingFlags`
    (`fc/fc_msp.c:435-444`). Pre-existing; not part of this design's
    guarantee.
@@ -1315,7 +1320,11 @@ Resolved during this design, not `UNKNOWN`:
   `failsafe_throttle` ownership: §9.4. The absence of `applyRateDynamics()` is
   a recorded existing control-layer gap, not an unresolved failsafe decision.
 - Which states light `FAILSAFE_MODE`: resolved by iNav source (§4.4).
-
+- The reset-latch question (§9.5): `ARMING_DISABLED_FAILSAFE_SYSTEM` is a
+  service latch set in `FAILSAFE_LANDED`, cleared only in `MONITORING` under
+  the full recovery condition (RX good + 30 s + `!BOXFAILSAFE` + `!BOXARM`);
+  `failsafeReset()` is a no-op while the latch is active, so "IDLE + latch
+  set" is unreachable — no deadlock, no reset-side clearing to port.
 ## 13. Prohibited designs
 
 - No synthetic `FAILSAFE` mask bit, and no surface-only shim that ORs
