@@ -121,6 +121,17 @@ static waypoint_t makeWaypoint(int32_t northCm, int32_t eastCm)
     return makeWaypointAlt(northCm, eastCm, 0);
 }
 
+static waypoint_t makeWaypointAction(int32_t northCm, int32_t eastCm,
+                                     uint8_t action, int16_t p1, int16_t p2)
+{
+    waypoint_t wp = makeWaypoint(northCm, eastCm);
+
+    wp.action = action;
+    wp.p1 = p1;
+    wp.p2 = p2;
+    return wp;
+}
+
 static void setPositionCm(int32_t northCm, int32_t eastCm, int32_t speedCms,
                           int32_t courseCdeg)
 {
@@ -368,6 +379,168 @@ static void test_waypoint_radius_parameter_drives_arrival(void)
 
     navUpdate(&s_fix, &att, &out);
     TEST_ASSERT_EQUAL_INT(NAV_LOITER, navGetMode());
+}
+
+static void test_passed_by_bearing_advances(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    const waypoint_t list[2] = {
+        makeWaypoint(0, 1000),
+        makeWaypoint(20000, 0),
+    };
+
+    setPositionCm(0, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+    TEST_ASSERT_TRUE(navLoadWaypoints(list, 2U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_UINT16(1U, waypointActiveIndex());
+
+    setPositionCm(-1000, 5000, 0, 0);
+    navUpdate(&s_fix, &att, &out);
+
+    TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
+    TEST_ASSERT_EQUAL_UINT16(2U, waypointActiveIndex());
+}
+
+static void test_hold_time_waits_then_advances(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    waypoint_t list[2];
+
+    list[0] = makeWaypointAction(1000, 0, NAV_WP_ACTION_HOLD_TIME, 2, 0);
+    list[1] = makeWaypoint(2000, 0);
+
+    setPositionCm(1000, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+    TEST_ASSERT_TRUE(navLoadWaypoints(list, 2U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_UINT16(1U, waypointActiveIndex());
+
+    fakeClockAdvanceMs(1999U);
+    s_fix.timestampMs = fakeClockNowMs();
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_UINT16(1U, waypointActiveIndex());
+
+    fakeClockAdvanceMs(1U);
+    s_fix.timestampMs = fakeClockNowMs();
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_UINT16(2U, waypointActiveIndex());
+    TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
+}
+
+static void jumpMission(waypoint_t *list, int16_t repeat)
+{
+    list[0] = makeWaypointAction(10000, 0, NAV_WP_ACTION_JUMP, 2, repeat);
+    list[1] = makeWaypoint(20000, 0);
+    list[2] = makeWaypoint(30000, 0);
+}
+
+static void test_jump_goes_to_p1_and_repeats_p2(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    waypoint_t list[3];
+
+    jumpMission(list, 2);
+    setPositionCm(0, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+    TEST_ASSERT_TRUE(navLoadWaypoints(list, 3U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_UINT16(3U, waypointActiveIndex());
+
+    TEST_ASSERT_TRUE(waypointActivate(1U));
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_UINT16(3U, waypointActiveIndex());
+
+    TEST_ASSERT_TRUE(waypointActivate(1U));
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_UINT16(2U, waypointActiveIndex());
+}
+
+static void test_jump_zero_repeat_skips_and_infinite_repeats(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    waypoint_t list[3];
+
+    jumpMission(list, 0);
+    setPositionCm(0, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+    TEST_ASSERT_TRUE(navLoadWaypoints(list, 3U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_UINT16(2U, waypointActiveIndex());
+
+    jumpMission(list, -1);
+    TEST_ASSERT_TRUE(navLoadWaypoints(list, 3U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_UINT16(3U, waypointActiveIndex());
+    TEST_ASSERT_TRUE(waypointActivate(1U));
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_UINT16(3U, waypointActiveIndex());
+}
+
+static void test_self_jump_advances_instead_of_looping(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    const waypoint_t list[2] = {
+        makeWaypointAction(10000, 0, NAV_WP_ACTION_JUMP, 0, -1),
+        makeWaypoint(20000, 0),
+    };
+
+    setPositionCm(0, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+    TEST_ASSERT_TRUE(navLoadWaypoints(list, 2U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_UINT16(2U, waypointActiveIndex());
+}
+
+static void test_rth_action_switches_mode(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    const waypoint_t wp =
+        makeWaypointAction(10000, 0, NAV_WP_ACTION_RTH, 0, 0);
+
+    setPositionCm(0, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+    TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_INT(NAV_RTH, navGetMode());
+}
+
+static void test_set_head_and_poi_skip_on_fixed_wing(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    const waypoint_t list[3] = {
+        makeWaypointAction(1000, 0, NAV_WP_ACTION_SET_HEAD, 90, 0),
+        makeWaypointAction(1000, 0, NAV_WP_ACTION_SET_POI, 0, 0),
+        makeWaypoint(20000, 0),
+    };
+
+    setPositionCm(0, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+    TEST_ASSERT_TRUE(navLoadWaypoints(list, 3U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
+    TEST_ASSERT_EQUAL_UINT16(3U, waypointActiveIndex());
 }
 
 /* iNav navigationInit loads the stored mission when the setting is ON. */
@@ -1079,6 +1252,13 @@ int main(void)
     RUN_TEST(test_wp_enforce_altitude_holds_before_advance);
     RUN_TEST(test_loiter_holds_entry_altitude);
     RUN_TEST(test_waypoint_radius_parameter_drives_arrival);
+    RUN_TEST(test_passed_by_bearing_advances);
+    RUN_TEST(test_hold_time_waits_then_advances);
+    RUN_TEST(test_jump_goes_to_p1_and_repeats_p2);
+    RUN_TEST(test_jump_zero_repeat_skips_and_infinite_repeats);
+    RUN_TEST(test_self_jump_advances_instead_of_looping);
+    RUN_TEST(test_rth_action_switches_mode);
+    RUN_TEST(test_set_head_and_poi_skip_on_fixed_wing);
     RUN_TEST(test_boot_loads_mission_when_configured);
     RUN_TEST(test_last_waypoint_switches_to_loiter);
     RUN_TEST(test_cross_track_sign);

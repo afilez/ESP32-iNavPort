@@ -120,6 +120,20 @@ static void test_arrival_radius_boundary(void)
     TEST_ASSERT_TRUE(waypointReached(&pos, &wp, 0U));
 }
 
+static void test_passed_by_bearing_outside_radius(void)
+{
+    position_t pos = makePosition(-1000, 100);
+    waypoint_t wp = makeWaypoint(0, 0);
+
+    TEST_ASSERT_FALSE(waypointReachedPassedBy(&pos, &wp, 0, 0, true));
+
+    pos = makePosition(1000, 0);
+    TEST_ASSERT_EQUAL_INT32(1000, waypointDistanceCm(&pos, &wp));
+    TEST_ASSERT_TRUE(waypointReachedPassedBy(&pos, &wp, 0, 0, true));
+    TEST_ASSERT_FALSE(waypointReachedPassedBy(&pos, &wp, 0, 0, false));
+    TEST_ASSERT_TRUE(waypointReachedPassedBy(&pos, &wp, 1000, 0, false));
+}
+
 static void test_advance_order(void)
 {
     const waypoint_t list[3] = {
@@ -516,6 +530,7 @@ int main(void)
     RUN_TEST(test_load_and_clear_list);
     RUN_TEST(test_activation_selects_waypoint);
     RUN_TEST(test_arrival_radius_boundary);
+    RUN_TEST(test_passed_by_bearing_outside_radius);
     RUN_TEST(test_advance_order);
     RUN_TEST(test_last_waypoint_holds_only_after_arrival);
     RUN_TEST(test_bearing_cardinal_directions);

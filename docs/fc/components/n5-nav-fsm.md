@@ -71,9 +71,29 @@ int32_t navWaypointRadiusCm(void);
   cross-track correction; desired altitude follows iNav's leg profile: the
   altitude captured on waypoint entry ramps linearly to the waypoint altitude
   over the last 90% of the leg.
-- Arrival: advance at `nav_wp_radius` (cm); after the last waypoint, switch to
+- Arrival: advance at `nav_wp_radius` (cm), or when the bearing to the
+  waypoint has deviated more than 100 degrees from the leg's initial bearing
+  (iNav `isWaypointReached()`, `navigation/navigation.c:2852-2875`; no
+  turn-smoothing 60-degree variant).  After the last waypoint, switch to
   LOITER.  `nav_wp_enforce_altitude > 0` holds the active waypoint and
   commands its altitude until the aircraft is within that tolerance.
+- Mission actions (`navigation/navigation.c:1857-1910`, `:1940-2000`,
+  `:2826-2835`):
+  - `WAYPOINT`: fly to the point, then advance.
+  - `HOLD_TIME`: on arrival hold the active waypoint and its altitude for
+    `p1` seconds, then advance.  The timer starts once per arrival.
+  - `JUMP`: `p1` is the 0-based target mission index, `p2` the repeat count
+    (`-1` infinite, `0` none).  `p3` is the project's user-flag field and is
+    never used as the counter.  Self and out-of-range targets are skipped
+    instead of looping (project guard).
+  - `RTH`: switch to `NAV_RTH`.
+  - `LAND`: existing fixed-wing autoland path.
+  - `SET_HEAD` / `SET_POI`: iNav applies these only in `MULTIROTOR` state;
+    this fixed-wing target has no multicopter heading/POI state, so the
+    waypoint is skipped.
+  Jump and hold state is dropped on `navLoadWaypoints()`, on a mode change,
+  and when `waypointMissionGeneration()` reports a mission edit
+  (`waypointClear()`/`waypointSet()` from the CLI/MSP loaders).
 - RTH: target home; on arrival, LOITER.  The desired altitude comes from the
   iNav RTH phase target.
 - LOITER: circle at `nav_fw_loiter_radius` (cm); a non-RTH loiter holds the
@@ -112,9 +132,11 @@ int32_t navWaypointRadiusCm(void);
 
 ## 7. Tests
 
-- `test_nav`: every transition, arrival, last waypoint, RTH, GNSS loss inside
-  the position timeout, emergency landing after it, `nav_position_timeout = 0`,
-  reacquisition, empty list.
+- `test_nav`: every transition, radius arrival, passed-by arrival,
+  HOLD_TIME timing, JUMP target/repeat/zero/infinite and self-jump guard,
+  RTH action, SET_HEAD/SET_POI skip, last waypoint, RTH, GNSS loss inside
+  the position timeout, emergency landing after it,
+  `nav_position_timeout = 0`, reacquisition, empty list.
 - SIL: four-waypoint mission, cross-track < 10 m; RTH < 15 m (acceptance
   tolerance; arrival itself uses `nav_wp_radius`).
 - Timeout behaviour.

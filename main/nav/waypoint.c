@@ -16,14 +16,17 @@
 
 #define SQRT_LIMIT 3037000499LL
 #define CDEG_FULL 36000L
+#define CDEG_HALF 18000L
 #define CM_PER_M 100LL
 #define MM_PER_CM 10LL
+#define WP_PASSED_BY_CDEG 10000L
 
 static waypoint_t s_mission[NAV_MAX_WAYPOINTS];
 static waypoint_t s_home;
 static uint16_t s_count;
 static uint16_t s_active;
 static bool s_holding;
+static uint32_t s_generation;
 
 static int64_t satAddS64(int64_t a, int64_t b)
 {
@@ -140,6 +143,17 @@ static int32_t normalizeCdeg(int32_t cdeg)
 {
     cdeg %= CDEG_FULL;
     if (cdeg < 0) {
+        cdeg += CDEG_FULL;
+    }
+    return cdeg;
+}
+
+static int32_t wrapHalfCdeg(int32_t cdeg)
+{
+    cdeg %= CDEG_FULL;
+    if (cdeg > CDEG_HALF) {
+        cdeg -= CDEG_FULL;
+    } else if (cdeg < -CDEG_HALF) {
         cdeg += CDEG_FULL;
     }
     return cdeg;
@@ -269,6 +283,27 @@ bool waypointReachedCm(const position_t *pos, const waypoint_t *wp,
     return (int64_t)waypointDistanceCm(pos, wp) <= radiusCm;
 }
 
+bool waypointReachedPassedBy(const position_t *pos, const waypoint_t *wp,
+                             int32_t radiusCm, int32_t initialBearingCdeg,
+                             bool haveInitialBearing)
+{
+    int32_t relativeCdeg;
+
+    if (waypointReachedCm(pos, wp, radiusCm)) {
+        return true;
+    }
+    if (!haveInitialBearing) {
+        return false;
+    }
+
+    relativeCdeg = wrapHalfCdeg(waypointBearingCdeg(pos, wp) -
+                                initialBearingCdeg);
+    if (relativeCdeg < 0) {
+        relativeCdeg = -relativeCdeg;
+    }
+    return relativeCdeg > WP_PASSED_BY_CDEG;
+}
+
 int32_t waypointAltitudeMm(const waypoint_t *wp)
 {
     if (wp == NULL) {
@@ -286,6 +321,7 @@ void waypointInit(void)
     s_count = 0U;
     s_active = 0U;
     s_holding = false;
+    s_generation++;
 }
 
 bool waypointLoad(const waypoint_t *waypoints, uint16_t count)
@@ -305,6 +341,7 @@ bool waypointLoad(const waypoint_t *waypoints, uint16_t count)
     s_count = count;
     s_active = 0U;
     s_holding = false;
+    s_generation++;
     return true;
 }
 
@@ -314,6 +351,12 @@ void waypointClear(void)
     s_count = 0U;
     s_active = 0U;
     s_holding = false;
+    s_generation++;
+}
+
+uint32_t waypointMissionGeneration(void)
+{
+    return s_generation;
 }
 
 uint16_t waypointCount(void)
@@ -404,6 +447,7 @@ bool waypointSet(uint8_t number, const waypoint_t *wp)
         }
         s_count = number;
     }
+    s_generation++;
     return true;
 }
 
@@ -441,23 +485,29 @@ bool waypointAdvance(const position_t *pos, uint16_t radiusM)
 
 bool waypointAdvanceCm(const position_t *pos, int32_t radiusCm)
 {
-    const waypoint_t *active;
-
     if (s_count == 0U) {
         return false;
     }
-    active = &s_mission[s_active];
-    if (!waypointReachedCm(pos, active, radiusCm)) {
+    if (!waypointReachedCm(pos, &s_mission[s_active], radiusCm)) {
         return false;
     }
 
+    (void)waypointAdvanceNext();
+    return true;
+}
+
+bool waypointAdvanceNext(void)
+{
+    if (s_count == 0U) {
+        return false;
+    }
     if ((uint16_t)(s_active + 1U) < s_count) {
         s_active++;
         s_holding = false;
-    } else {
-        s_holding = true;
+        return true;
     }
-    return true;
+    s_holding = true;
+    return false;
 }
 
 bool waypointHolding(void)

@@ -91,6 +91,18 @@ bool waypointReachedCm(const position_t *pos, const waypoint_t *wp,
                        int32_t radiusCm);
 
 /*
+ * iNav isWaypointReached() (navigation/navigation.c:2852-2875): the radius
+ * test plus the passed-by test.  When `haveInitialBearing` is true and the
+ * bearing to the waypoint differs from `initialBearingCdeg` by more than
+ * 100 degrees, the waypoint counts as reached even outside the radius.
+ * iNav's fixed-wing turn-smoothing 60-degree variant is not ported
+ * (`nav_fw_wp_turn_smoothing` is absent).
+ */
+bool waypointReachedPassedBy(const position_t *pos, const waypoint_t *wp,
+                             int32_t radiusCm, int32_t initialBearingCdeg,
+                             bool haveInitialBearing);
+
+/*
  * Waypoint altitude is iNav centimetres while position_t and the altitude
  * controller use millimetres.  This is the single conversion boundary.
  */
@@ -170,6 +182,23 @@ void waypointSetHome(const waypoint_t *home);
  */
 bool waypointAdvance(const position_t *pos, uint16_t radiusM);
 bool waypointAdvanceCm(const position_t *pos, int32_t radiusCm);
+
+/*
+ * Move to the next mission waypoint without a reach test, as iNav's
+ * NAV_STATE_WAYPOINT_NEXT and nextForNonGeoStates() do
+ * (navigation/navigation.c:1844-1854, 2043-2058).  At the last waypoint the
+ * index stays and the hold flag is latched.  Returns true when the index
+ * advanced.
+ */
+bool waypointAdvanceNext(void);
+
+/*
+ * Monotonic token that changes whenever the live mission content is
+ * replaced (init, load, clear, set).  Navigation uses it to drop jump/hold
+ * state and the captured leg when the mission changes through a path other
+ * than navLoadWaypoints(), e.g. the CLI/MSP loaders calling waypointSet().
+ */
+uint32_t waypointMissionGeneration(void);
 
 /* True once the last waypoint has been reached. */
 bool waypointHolding(void);

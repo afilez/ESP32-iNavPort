@@ -41,7 +41,12 @@ bool waypointReached(const position_t *pos, const waypoint_t *wp,
                      uint16_t radiusM);
 bool waypointReachedCm(const position_t *pos, const waypoint_t *wp,
                        int32_t radiusCm);
+bool waypointReachedPassedBy(const position_t *pos, const waypoint_t *wp,
+                             int32_t radiusCm, int32_t initialBearingCdeg,
+                             bool haveInitialBearing);
 int32_t waypointAltitudeMm(const waypoint_t *wp);
+bool waypointAdvanceNext(void);
+uint32_t waypointMissionGeneration(void);
 ```
 
 ### 3.1 Numeric ranges
@@ -66,6 +71,17 @@ int32_t waypointAltitudeMm(const waypoint_t *wp);
 - Distance: integer sqrt of int64 squared distance, in centimetres.
 - Cross-track: perpendicular distance from the leg, signed right positive.
 - Arrival: distance <= radius; navigation passes `nav_wp_radius` in centimetres.
+  `waypointReachedPassedBy()` adds iNav's passed-by test
+  (`navigation/navigation.c:2852-2875`): once the leg's initial bearing is
+  known, a bearing to the waypoint that deviates by more than 100 degrees
+  also counts as reached.  The fixed-wing turn-smoothing 60-degree variant
+  is not ported because `nav_fw_wp_turn_smoothing` is absent.
+- `waypointAdvanceNext()` moves to the next mission waypoint without a reach
+  test, as iNav's `NAV_STATE_WAYPOINT_NEXT` / `nextForNonGeoStates()` do; the
+  last waypoint latches the hold flag.
+- `waypointMissionGeneration()` changes on init/load/clear/set so N5 can drop
+  captured leg, jump and hold state when the mission is edited through the
+  CLI/MSP loaders instead of `navLoadWaypoints()`.
 - All math is fixed point; no float.
 - The mission list itself is persisted by `nav/mission.c` through the storage
   block; this module only owns the live list and the math.
@@ -86,7 +102,7 @@ int32_t waypointAltitudeMm(const waypoint_t *wp);
 ## 7. Tests
 
 - `test_waypoint`: known geodesic pairs, cardinal directions, cross-track
-  sign, arrival boundary.
+  sign, arrival boundary, passed-by bearing boundary and the no-bearing case.
 - 1 km north/east legs produce the expected bearing and distance within 1 m.
 - Zero-length leg.
 - Failure: zero-length leg (`from == to`): cross-track falls back to the

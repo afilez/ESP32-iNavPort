@@ -119,6 +119,23 @@ static uint16_t s_wpSegmentIndex;
 static bool s_wpSegmentValid;
 static bool s_wpAltValid;
 static bool s_wpAltHold;
+static int32_t s_wpInitialBearingCdeg;
+static bool s_wpInitialBearingValid;
+
+/*
+ * Mission action state, iNav navigation.c:1857-1910 (PRE_ACTION), 1978-2030
+ * (REACHED/HOLD_TIME), 2826-2835 (JUMP) and 3524-3546 (jump counters).
+ * iNav keeps the volatile jump repeat counter in waypoint p3 and the hold
+ * start time in posControl; this project's p3 is the user flag field, so the
+ * counters live here, keyed by the 1-based active waypoint number.
+ */
+static uint32_t s_wpMissionGeneration;
+static uint16_t s_wpHoldIndex;
+static uint32_t s_wpHoldStartMs;
+static bool s_wpHoldActive;
+static uint16_t s_wpJumpIndex;
+static int32_t s_wpJumpRemaining;
+static bool s_wpJumpValid;
 
 /* iNav ALTHOLD/POSHOLD/WP-finished altitude target at loiter entry. */
 static int32_t s_loiterAltCm;
@@ -233,9 +250,39 @@ static bool navWaypointReached(const position_t *pos,
     return waypointReachedCm(pos, wp, navWaypointRadiusCm());
 }
 
+static void navResetWpActions(void)
+{
+    s_wpHoldActive = false;
+    s_wpHoldIndex = 0U;
+    s_wpHoldStartMs = 0U;
+    s_wpJumpValid = false;
+    s_wpJumpIndex = 0U;
+    s_wpJumpRemaining = 0;
+}
+
+static void navInvalidateWpSegment(void)
+{
+    s_wpSegmentValid = false;
+    s_wpAltValid = false;
+    s_wpAltHold = false;
+    s_wpHoldActive = false;
+    s_wpHoldIndex = 0U;
+}
+
+static bool navWpArrived(const position_t *pos, const waypoint_t *wp)
+{
+    const bool haveBearing =
+        s_wpInitialBearingValid && s_wpSegmentValid &&
+        s_wpSegmentIndex == waypointActiveIndex();
+
+    return waypointReachedPassedBy(pos, wp, navWaypointRadiusCm(),
+                                   s_wpInitialBearingCdeg, haveBearing);
+}
+
 static void navEnterLoiterAt(const waypoint_t *center, int32_t altCm,
                              bool haveAltitude)
 {
+    navResetWpActions();
     s_mode = NAV_LOITER;
     if (center != NULL) {
         s_loiterCenter = *center;
@@ -266,10 +313,13 @@ static void navCaptureWpSegment(const position_t *pos)
     if (pos == NULL || !pos->valid || wp == NULL) {
         s_wpSegmentValid = false;
         s_wpAltValid = false;
+        s_wpInitialBearingValid = false;
         return;
     }
     s_wpInitialAltCm = pos->altMm / 10;
     s_wpInitialDistanceCm = waypointDistanceCm(pos, wp);
+    s_wpInitialBearingCdeg = waypointBearingCdeg(pos, wp);
+    s_wpInitialBearingValid = true;
     s_wpDesiredAltCm = s_wpInitialAltCm;
     s_wpSegmentIndex = waypointActiveIndex();
     s_wpSegmentValid = true;
@@ -351,6 +401,7 @@ static void navRthReset(void)
 
 static void navEnterRth(void)
 {
+    navResetWpActions();
     s_mode = NAV_RTH;
     navRthReset();
 }
@@ -719,7 +770,7 @@ static bool navTryStartAutoland(const position_t *pos,
     if (active == NULL || active->action != NAV_WP_ACTION_LAND) {
         return false;
     }
-    if (!navWaypointReached(pos, active)) {
+    if (!navWpArrived(pos, active)) {
         return false;
     }
     if (!positionProjectE7(active->lat, active->lon, &landNorthCm,
@@ -955,6 +1006,9 @@ bool navInit(void)
     s_wpSegmentValid = false;
     s_wpAltValid = false;
     s_wpAltHold = false;
+    s_wpInitialBearingCdeg = 0;
+    s_wpInitialBearingValid = false;
+    navResetWpActions();
     s_loiterAltCm = 0;
     s_loiterAltValid = false;
     s_emergencyActive = false;
@@ -984,6 +1038,7 @@ bool navInit(void)
     altEstimatorReset();
     s_initialized = true;
     waypointInit();
+    s_wpMissionGeneration = waypointMissionGeneration();
     if (navParamOr("nav_wp_load_on_boot", 0) != 0 &&
         loadNonVolatileWaypointList != NULL) {
         (void)loadNonVolatileWaypointList(false);
@@ -1094,6 +1149,7 @@ bool navSetMode(navState_t mode)
         s_autolandIdleLatched = false;
         DISABLE_STATE(LANDING_DETECTED);
         fwAutolandReset();
+        navResetWpActions();
     }
     s_lossActive = false;
 
@@ -1108,6 +1164,7 @@ bool navSetMode(navState_t mode)
             s_wpSegmentValid = false;
             s_wpAltValid = false;
             s_wpAltHold = false;
+            s_wpInitialBearingValid = false;
         }
     } else if (mode == NAV_LOITER) {
         if (previousMode != NAV_LOITER) {
@@ -1249,6 +1306,145 @@ static bool navRunPositionTimeoutEmergency(const position_t *pos,
     return true;
 }
 
+static void navAdvanceWpIndex(const waypoint_t *reached)
+{
+    const waypoint_t *center;
+    int32_t altCm;
+
+    if (reached != NULL) {
+        s_prevWp = *reached;
+    }
+    (void)waypointAdvanceNext();
+    navInvalidateWpSegment();
+    if (!waypointHolding()) {
+        return;
+    }
+    center = waypointActive();
+    altCm = reached != NULL ? reached->alt : (center != NULL ? center->alt : 0);
+    navEnterLoiterAt(center, altCm, true);
+}
+
+static void navStartWpHold(const waypoint_t *wp, uint32_t nowMs)
+{
+    s_wpHoldActive = true;
+    s_wpHoldIndex = waypointActiveIndex();
+    s_wpHoldStartMs = nowMs;
+    s_wpDesiredAltCm = wp->alt;
+    s_wpAltValid = true;
+}
+
+static void navHoldTimeArrival(const waypoint_t *wp, uint32_t nowMs)
+{
+    if (wp->p1 <= 0) {
+        navAdvanceWpIndex(wp);
+        return;
+    }
+    navStartWpHold(wp, nowMs);
+}
+
+static bool navWpHoldActiveFor(const waypoint_t *active)
+{
+    return s_wpHoldActive && active != NULL &&
+           active->action == NAV_WP_ACTION_HOLD_TIME &&
+           s_wpHoldIndex == waypointActiveIndex();
+}
+
+static bool navWpHoldStillWaiting(const waypoint_t *active, uint32_t nowMs)
+{
+    const int32_t seconds = active->p1;
+
+    s_wpDesiredAltCm = active->alt;
+    s_wpAltValid = true;
+    if (seconds <= 0 ||
+        (uint32_t)(nowMs - s_wpHoldStartMs) >=
+            (uint32_t)seconds * 1000U) {
+        s_wpHoldActive = false;
+        navAdvanceWpIndex(active);
+        return false;
+    }
+    return true;
+}
+
+static void navUpdateWpTarget(const position_t *pos, const waypoint_t *active,
+                              uint32_t nowMs)
+{
+    waypoint_t previous;
+
+    if (!s_wpSegmentValid || s_wpSegmentIndex != waypointActiveIndex()) {
+        navCaptureWpSegment(pos);
+    }
+    if (!s_autolandActive && !navTryStartAutoland(pos, active, nowMs)) {
+        previous = *active;
+        navUpdateWpAltitude(pos);
+        if (s_wpAltHold) {
+            if (navWpAltitudeReached(pos, active)) {
+                s_wpAltHold = false;
+                if (active->action == NAV_WP_ACTION_HOLD_TIME) {
+                    navHoldTimeArrival(active, nowMs);
+                } else {
+                    navAdvanceWpIndex(&previous);
+                }
+            }
+        } else if (navWpArrived(pos, active)) {
+            if (navParamCm("nav_wp_enforce_altitude", 0) > 0 &&
+                !navWpAltitudeReached(pos, active)) {
+                s_wpAltHold = true;
+                s_wpDesiredAltCm = active->alt;
+                s_wpAltValid = true;
+            } else if (active->action == NAV_WP_ACTION_HOLD_TIME) {
+                navHoldTimeArrival(active, nowMs);
+            } else {
+                navAdvanceWpIndex(&previous);
+            }
+        }
+    }
+    if (s_autolandActive) {
+        navRunAutoland(pos, nowMs);
+    }
+}
+
+/*
+ * iNav navigation.c:1870-1883 NAV_WP_ACTION_JUMP.  p1 is the 0-based target
+ * mission index (iNav adds startWpIndex, which is 0 here), p2 is the repeat
+ * count (-1 infinite, 0 none), and p3 is not touched because this project
+ * uses p3 for the user flags.  iNav has no self/invalid-target guard; this
+ * reduced FSM skips such a jump instead of looping or reading out of range
+ * (PROJECT_INTEGRATION).
+ */
+static void navExecuteJump(const waypoint_t *wp, uint16_t activeNumber)
+{
+    const int32_t count = (int32_t)waypointCount();
+    int32_t target;
+
+    if (!s_wpJumpValid || s_wpJumpIndex != activeNumber) {
+        s_wpJumpIndex = activeNumber;
+        s_wpJumpRemaining = wp->p2;
+        s_wpJumpValid = true;
+    }
+    if (s_wpJumpRemaining == 0) {
+        s_wpJumpValid = false;
+        navAdvanceWpIndex(NULL);
+        return;
+    }
+
+    target = wp->p1;
+    if (target < 0 || target >= count ||
+        target == (int32_t)(activeNumber - 1U)) {
+        s_wpJumpValid = false;
+        navAdvanceWpIndex(NULL);
+        return;
+    }
+    if (s_wpJumpRemaining > 0) {
+        s_wpJumpRemaining--;
+    }
+    if (!waypointActivate((uint16_t)(target + 1))) {
+        s_wpJumpValid = false;
+        navAdvanceWpIndex(NULL);
+        return;
+    }
+    navInvalidateWpSegment();
+}
+
 void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
                controlSetpoint_t *out)
 {
@@ -1267,6 +1463,12 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
 
     nowMs = platformMillis();
     positionSetValidTimeoutMs(navPositionTimeoutMs());
+
+    if (waypointMissionGeneration() != s_wpMissionGeneration) {
+        s_wpMissionGeneration = waypointMissionGeneration();
+        navResetWpActions();
+        navInvalidateWpSegment();
+    }
 
     /*
      * iNav's applyFixedWingEmergencyLandingController() still produces the
@@ -1350,54 +1552,79 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
     }
 
     if (s_mode == NAV_WP) {
-        const waypoint_t *active = waypointActive();
-        waypoint_t previous;
+        uint16_t guard;
 
-        if (active == NULL) {
-            s_mode = NAV_MANUAL;
-            s_autolandActive = false;
-            fwAutolandReset();
-            return;
-        }
-        if (!s_autolandActive &&
-            !navTryStartAutoland(pos, active, nowMs)) {
-            previous = *active;
-            if (!s_wpSegmentValid ||
-                s_wpSegmentIndex != waypointActiveIndex()) {
-                navCaptureWpSegment(pos);
+        /*
+         * iNav WAYPOINT_PRE_ACTION reprocesses the FSM after a JUMP or a
+         * non-geographic skip (navigation.c:1844-1910).  The bound is a
+         * project guard against a malformed jump cycle.
+         */
+        for (guard = 0; guard < (uint16_t)(NAV_MAX_WAYPOINTS * 4U); guard++) {
+            const waypoint_t *active = waypointActive();
+
+            if (active == NULL) {
+                s_mode = NAV_MANUAL;
+                s_autolandActive = false;
+                fwAutolandReset();
+                navResetWpActions();
+                return;
             }
-            navUpdateWpAltitude(pos);
-            if (s_wpAltHold) {
-                if (navWpAltitudeReached(pos, active) &&
-                    waypointAdvanceCm(pos, navWaypointRadiusCm())) {
-                    s_wpAltHold = false;
-                    s_prevWp = previous;
-                    if (waypointHolding()) {
-                        navEnterLoiterAt(waypointActive(), previous.alt, true);
-                    } else {
-                        navCaptureWpSegment(pos);
-                    }
+            if (navWpHoldActiveFor(active)) {
+                if (navWpHoldStillWaiting(active, nowMs)) {
+                    break;
                 }
-            } else if (navWaypointReached(pos, active)) {
-                if (navParamCm("nav_wp_enforce_altitude", 0) > 0 &&
-                    !navWpAltitudeReached(pos, active)) {
-                    s_wpAltHold = true;
-                    s_wpDesiredAltCm = active->alt;
-                    s_wpAltValid = true;
-                } else if (waypointAdvanceCm(pos,
-                                             navWaypointRadiusCm())) {
-                    s_prevWp = previous;
-                    if (waypointHolding()) {
-                        navEnterLoiterAt(waypointActive(), previous.alt,
-                                         true);
-                    } else {
-                        navCaptureWpSegment(pos);
-                    }
+                if (s_mode != NAV_WP) {
+                    break;
                 }
+                continue;
             }
-        }
-        if (s_autolandActive) {
-            navRunAutoland(pos, nowMs);
+
+            switch (active->action) {
+            case NAV_WP_ACTION_JUMP:
+                navExecuteJump(active, waypointActiveIndex());
+                if (s_mode != NAV_WP) {
+                    return;
+                }
+                continue;
+
+            case NAV_WP_ACTION_RTH:
+                (void)navSetMode(NAV_RTH);
+                break;
+
+            case NAV_WP_ACTION_SET_HEAD:
+            case NAV_WP_ACTION_SET_POI:
+                /*
+                 * iNav sets heading/POI only in MULTIROTOR state and then
+                 * runs nextForNonGeoStates() (navigation.c:1885-1904,
+                 * 1844-1854).  STATE(MULTIROTOR) is never set in this
+                 * fixed-wing target, so no heading/POI is applied and the
+                 * waypoint is skipped.
+                 */
+                navAdvanceWpIndex(NULL);
+                if (s_mode != NAV_WP) {
+                    break;
+                }
+                continue;
+
+            case NAV_WP_ACTION_WAYPOINT:
+            case NAV_WP_ACTION_HOLD_TIME:
+            case NAV_WP_ACTION_LAND:
+                navUpdateWpTarget(pos, active, nowMs);
+                break;
+
+            default:
+                /*
+                 * iNav's switch is exhaustive (UNREACHABLE otherwise).  An
+                 * unknown action must never be flown as a geographic target,
+                 * so the project skips it (PROJECT_INTEGRATION).
+                 */
+                navAdvanceWpIndex(NULL);
+                if (s_mode != NAV_WP) {
+                    break;
+                }
+                continue;
+            }
+            break;
         }
     } else if (s_mode == NAV_RTH) {
         navRthStep(pos, fix);
@@ -1423,9 +1650,10 @@ bool navLoadWaypoints(const waypoint_t *list, uint8_t count)
     s_lossActive = false;
     s_autolandActive = false;
     s_autolandIdleLatched = false;
-    s_wpSegmentValid = false;
-    s_wpAltValid = false;
-    s_wpAltHold = false;
+    s_wpInitialBearingValid = false;
+    navInvalidateWpSegment();
+    navResetWpActions();
+    s_wpMissionGeneration = waypointMissionGeneration();
     s_loiterAltValid = false;
     fwAutolandReset();
 
