@@ -10,8 +10,10 @@
  */
 #include "unity.h"
 
+#include "config/feature_map.h"
 #include "crsf_protocol.h"
 #include "mock_serial_platform.h"
+#include "nav/position.h"
 #include "telemetry/crsf_telem.h"
 #include "uart/serial_port.h"
 
@@ -24,6 +26,18 @@
 
 static attitudeSnapshot_t s_att;
 static gnssFix_t s_fix;
+static position_t s_position;
+static bool s_featureGps;
+
+bool feature(uint32_t mask)
+{
+    return (mask & FEATURE_GPS) != 0U && s_featureGps;
+}
+
+const position_t *positionGet(void)
+{
+    return &s_position;
+}
 
 static uartFrameFormat_t frame8n1(void)
 {
@@ -95,6 +109,9 @@ void setUp(void)
     s_fix.courseCdeg = 27050;
     s_fix.satellites = 11;
 
+    memset(&s_position, 0, sizeof(s_position));
+    s_featureGps = true;
+
     resetSink();
     serialInit();
     mockSerialPlatformReset();
@@ -136,7 +153,7 @@ static void test_position_frame_is_byte_exact(void)
     uint8_t frame[CRSF_FRAME_SIZE_MAX];
     int len;
 
-    len = crsfBuildPositionFrame(&s_fix, frame, (int)sizeof(frame));
+    len = crsfBuildPositionFrame(&s_fix, 51234, frame, (int)sizeof(frame));
 
     TEST_ASSERT_EQUAL_INT((int)sizeof(expected), len);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, frame, sizeof(expected));
@@ -150,7 +167,7 @@ static void test_frames_have_valid_length_and_crc(void)
     int posLen;
 
     attLen = crsfBuildAttitudeFrame(&s_att, att, (int)sizeof(att));
-    posLen = crsfBuildPositionFrame(&s_fix, pos, (int)sizeof(pos));
+    posLen = crsfBuildPositionFrame(&s_fix, 0, pos, (int)sizeof(pos));
 
     TEST_ASSERT_EQUAL_HEX8(CRSF_ADDRESS_FLIGHT_CONTROLLER, att[0]);
     TEST_ASSERT_EQUAL_HEX8(0x08, att[1]);
@@ -196,10 +213,9 @@ static void test_position_scales_speed_altitude_and_course(void)
     s_fix.lonE7 = 0;
     s_fix.speedCms = 1000;       /* 36.0 km/h -> 360 */
     s_fix.courseCdeg = 35999;
-    s_fix.altMm = -500;          /* 0 m after truncation, +1000 offset */
     s_fix.satellites = 0;
 
-    len = crsfBuildPositionFrame(&s_fix, frame, (int)sizeof(frame));
+    len = crsfBuildPositionFrame(&s_fix, -50, frame, (int)sizeof(frame));
 
     TEST_ASSERT_EQUAL_INT(19, len);
     TEST_ASSERT_EQUAL_HEX8(0x01, frame[11]);
@@ -211,7 +227,64 @@ static void test_position_scales_speed_altitude_and_course(void)
     TEST_ASSERT_EQUAL_UINT8(0, frame[17]);
 }
 
-static void test_invalid_sources_produce_no_frame(void)
+/* Acceptance: iNav telemetry/crsf.c:471-476,508-511 schedules the GPS frame
+ * from feature(FEATURE_GPS) alone; a missing fix still produces a frame. */
+static void test_acceptance_gps_frame_without_fix_is_still_sent(void)
+{
+    s_featureGps = true;
+
+    crsfTelemProcess(0u, &s_att, NULL, true, 12.3f);
+    crsfTelemProcess(33u, &s_att, NULL, true, 12.3f);
+
+    TEST_ASSERT_EQUAL_INT(2, s_frameCount);
+    TEST_ASSERT_EQUAL_INT(19, s_frameLens[1]);
+    TEST_ASSERT_EQUAL_HEX8(CRSF_FRAMETYPE_GPS, s_frames[1][2]);
+}
+
+static void test_null_fix_with_feature_on_sends_zeroed_gps_frame(void)
+{
+    s_featureGps = true;
+
+    crsfTelemProcess(0u, &s_att, NULL, true, 12.3f);
+    crsfTelemProcess(33u, &s_att, NULL, true, 12.3f);
+
+    TEST_ASSERT_EQUAL_INT(2, s_frameCount);
+    TEST_ASSERT_EQUAL_INT(0, readBe32(&s_frames[1][3]));
+    TEST_ASSERT_EQUAL_INT(0, readBe32(&s_frames[1][7]));
+    TEST_ASSERT_EQUAL_INT(0, readBeU16(&s_frames[1][11]));
+    TEST_ASSERT_EQUAL_INT(0, readBeU16(&s_frames[1][13]));
+    TEST_ASSERT_EQUAL_INT(1000, readBeU16(&s_frames[1][15]));
+    TEST_ASSERT_EQUAL_UINT8(0, s_frames[1][17]);
+    TEST_ASSERT_EQUAL_HEX8(crsfCrc8(&s_frames[1][2], 16), s_frames[1][18]);
+}
+
+static void test_feature_gps_off_suppresses_gps_slot(void)
+{
+    s_featureGps = false;
+
+    crsfTelemProcess(0u, &s_att, &s_fix, true, 12.3f);
+    crsfTelemProcess(33u, &s_att, &s_fix, true, 12.3f);
+    TEST_ASSERT_EQUAL_INT(1, s_frameCount);
+
+    crsfTelemProcess(66u, &s_att, &s_fix, true, 12.3f);
+    TEST_ASSERT_EQUAL_INT(2, s_frameCount);
+    TEST_ASSERT_EQUAL_HEX8(CRSF_FRAMETYPE_AIRSPEED, s_frames[1][2]);
+}
+
+static void test_service_uses_estimated_position_altitude(void)
+{
+    s_position.altMm = 123000;
+    s_featureGps = true;
+
+    crsfTelemProcess(0u, &s_att, &s_fix, true, 12.3f);
+    crsfTelemProcess(33u, &s_att, &s_fix, true, 12.3f);
+
+    TEST_ASSERT_EQUAL_INT(2, s_frameCount);
+    TEST_ASSERT_EQUAL_HEX8(CRSF_FRAMETYPE_GPS, s_frames[1][2]);
+    TEST_ASSERT_EQUAL_INT(1123, readBeU16(&s_frames[1][15]));
+}
+
+static void test_invalid_attitude_suppressed_but_invalid_position_sent(void)
 {
     uint8_t frame[CRSF_FRAME_SIZE_MAX];
 
@@ -221,11 +294,11 @@ static void test_invalid_sources_produce_no_frame(void)
     TEST_ASSERT_EQUAL_INT(0, crsfBuildAttitudeFrame(&s_att, frame,
                                                     (int)sizeof(frame)));
 
-    TEST_ASSERT_EQUAL_INT(0, crsfBuildPositionFrame(NULL, frame,
+    TEST_ASSERT_EQUAL_INT(0, crsfBuildPositionFrame(NULL, 0, frame,
                                                     (int)sizeof(frame)));
     s_fix.valid = false;
-    TEST_ASSERT_EQUAL_INT(0, crsfBuildPositionFrame(&s_fix, frame,
-                                                    (int)sizeof(frame)));
+    TEST_ASSERT_EQUAL_INT(19, crsfBuildPositionFrame(&s_fix, 0, frame,
+                                                     (int)sizeof(frame)));
 }
 
 static void test_null_and_short_buffers_are_rejected(void)
@@ -239,27 +312,29 @@ static void test_null_and_short_buffers_are_rejected(void)
     TEST_ASSERT_EQUAL_INT(0, crsfBuildAttitudeFrame(&s_att, frame, 7));
     TEST_ASSERT_EQUAL_INT(0, crsfBuildAttitudeFrame(&s_att, frame, 9));
 
-    TEST_ASSERT_EQUAL_INT(0, crsfBuildPositionFrame(&s_fix, NULL,
+    TEST_ASSERT_EQUAL_INT(0, crsfBuildPositionFrame(&s_fix, 0, NULL,
                                                     (int)sizeof(frame)));
-    TEST_ASSERT_EQUAL_INT(0, crsfBuildPositionFrame(&s_fix, frame, 0));
-    TEST_ASSERT_EQUAL_INT(0, crsfBuildPositionFrame(&s_fix, frame, -1));
-    TEST_ASSERT_EQUAL_INT(0, crsfBuildPositionFrame(&s_fix, frame, 18));
+    TEST_ASSERT_EQUAL_INT(0, crsfBuildPositionFrame(&s_fix, 0, frame, 0));
+    TEST_ASSERT_EQUAL_INT(0, crsfBuildPositionFrame(&s_fix, 0, frame, -1));
+    TEST_ASSERT_EQUAL_INT(0, crsfBuildPositionFrame(&s_fix, 0, frame, 18));
 }
 
-static void test_out_of_range_fix_suppresses_position_only(void)
+static void test_out_of_range_coordinates_still_send_frame(void)
 {
     uint8_t frame[CRSF_FRAME_SIZE_MAX];
 
     s_fix.latE7 = 900000001;
-    TEST_ASSERT_EQUAL_INT(0, crsfBuildPositionFrame(&s_fix, frame,
-                                                    (int)sizeof(frame)));
+    TEST_ASSERT_EQUAL_INT(19, crsfBuildPositionFrame(&s_fix, 0, frame,
+                                                     (int)sizeof(frame)));
+    TEST_ASSERT_EQUAL_INT(900000001, readBe32(&frame[3]));
     s_fix.latE7 = -900000001;
-    TEST_ASSERT_EQUAL_INT(0, crsfBuildPositionFrame(&s_fix, frame,
-                                                    (int)sizeof(frame)));
+    TEST_ASSERT_EQUAL_INT(19, crsfBuildPositionFrame(&s_fix, 0, frame,
+                                                     (int)sizeof(frame)));
     s_fix.latE7 = 0;
     s_fix.lonE7 = 1800000001;
-    TEST_ASSERT_EQUAL_INT(0, crsfBuildPositionFrame(&s_fix, frame,
-                                                    (int)sizeof(frame)));
+    TEST_ASSERT_EQUAL_INT(19, crsfBuildPositionFrame(&s_fix, 0, frame,
+                                                     (int)sizeof(frame)));
+    TEST_ASSERT_EQUAL_INT(1800000001, readBe32(&frame[7]));
 
     TEST_ASSERT_EQUAL_INT(10, crsfBuildAttitudeFrame(&s_att, frame,
                                                      (int)sizeof(frame)));
@@ -271,11 +346,11 @@ static void test_geodetic_boundaries_are_accepted(void)
 
     s_fix.latE7 = 900000000;
     s_fix.lonE7 = 1800000000;
-    TEST_ASSERT_EQUAL_INT(19, crsfBuildPositionFrame(&s_fix, frame,
+    TEST_ASSERT_EQUAL_INT(19, crsfBuildPositionFrame(&s_fix, 0, frame,
                                                      (int)sizeof(frame)));
     s_fix.latE7 = -900000000;
     s_fix.lonE7 = -1800000000;
-    TEST_ASSERT_EQUAL_INT(19, crsfBuildPositionFrame(&s_fix, frame,
+    TEST_ASSERT_EQUAL_INT(19, crsfBuildPositionFrame(&s_fix, 0, frame,
                                                      (int)sizeof(frame)));
 }
 
@@ -321,9 +396,8 @@ static void test_position_boundary_values(void)
     s_fix.lonE7 = -1800000000;
     s_fix.speedCms = 0;
     s_fix.courseCdeg = 36000;
-    s_fix.altMm = -1000000;
     s_fix.satellites = 0;
-    len = crsfBuildPositionFrame(&s_fix, frame, (int)sizeof(frame));
+    len = crsfBuildPositionFrame(&s_fix, -100000, frame, (int)sizeof(frame));
     TEST_ASSERT_EQUAL_INT(19, len);
     TEST_ASSERT_EQUAL_INT(900000000, readBe32(&frame[3]));
     TEST_ASSERT_EQUAL_INT(-1800000000, readBe32(&frame[7]));
@@ -336,9 +410,8 @@ static void test_position_boundary_values(void)
     s_fix.lonE7 = 1800000000;
     s_fix.speedCms = 200000;
     s_fix.courseCdeg = 35999;
-    s_fix.altMm = 1234000;
     s_fix.satellites = 255;
-    len = crsfBuildPositionFrame(&s_fix, frame, (int)sizeof(frame));
+    len = crsfBuildPositionFrame(&s_fix, 123400, frame, (int)sizeof(frame));
     TEST_ASSERT_EQUAL_INT(19, len);
     TEST_ASSERT_EQUAL_INT(-900000000, readBe32(&frame[3]));
     TEST_ASSERT_EQUAL_INT(1800000000, readBe32(&frame[7]));
@@ -348,8 +421,8 @@ static void test_position_boundary_values(void)
     TEST_ASSERT_EQUAL_INT(255, frame[17]);
 
     s_fix.valid = false;
-    TEST_ASSERT_EQUAL_INT(0, crsfBuildPositionFrame(&s_fix, frame,
-                                                    (int)sizeof(frame)));
+    TEST_ASSERT_EQUAL_INT(19, crsfBuildPositionFrame(&s_fix, 0, frame,
+                                                     (int)sizeof(frame)));
 }
 
 static void test_failed_attitude_build_does_not_disturb_airspeed(void)
@@ -539,10 +612,14 @@ int main(void)
     RUN_TEST(test_position_frame_is_byte_exact);
     RUN_TEST(test_frames_have_valid_length_and_crc);
     RUN_TEST(test_attitude_angles_wrap_and_preserve_sign);
+    RUN_TEST(test_acceptance_gps_frame_without_fix_is_still_sent);
+    RUN_TEST(test_null_fix_with_feature_on_sends_zeroed_gps_frame);
+    RUN_TEST(test_feature_gps_off_suppresses_gps_slot);
+    RUN_TEST(test_service_uses_estimated_position_altitude);
     RUN_TEST(test_position_scales_speed_altitude_and_course);
-    RUN_TEST(test_invalid_sources_produce_no_frame);
+    RUN_TEST(test_invalid_attitude_suppressed_but_invalid_position_sent);
     RUN_TEST(test_null_and_short_buffers_are_rejected);
-    RUN_TEST(test_out_of_range_fix_suppresses_position_only);
+    RUN_TEST(test_out_of_range_coordinates_still_send_frame);
     RUN_TEST(test_geodetic_boundaries_are_accepted);
     RUN_TEST(test_attitude_boundary_values);
     RUN_TEST(test_position_boundary_values);

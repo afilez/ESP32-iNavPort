@@ -56,6 +56,16 @@
 #define SYM_WIND_VERTICAL 0x87u
 #define SYM_KMH 0x90u
 #define SYM_ZERO_HALF_TRAILING_DOT 0xA1u
+#define SYM_ZERO_HALF_LEADING_DOT 0xB1u
+
+/* INAV drivers/osd_symbols.h GPS and alert glyphs. */
+#define SYM_LAT 0x03u
+#define SYM_LON 0x04u
+#define SYM_SAT_L 0x08u
+#define SYM_SAT_R 0x09u
+#define SYM_HDP_L 0x0Eu
+#define SYM_HDP_R 0x0Fu
+#define SYM_ALERT 0xDDu
 #define OSD_POS(x, y) (((x) & 0x3Fu) | (((y) & 0x3Fu) << 6))
 #define OSD_X(pos) ((uint8_t)((pos) & 0x3Fu))
 #define OSD_Y(pos) ((uint8_t)(((pos) >> 6) & 0x3Fu))

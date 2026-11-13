@@ -36,11 +36,18 @@ bool gnssUbxStart(void);
  *
  * ubxCfgBuildRate: measRate = 1000 / navHz with navHz clamped to 5..200.
  * ubxCfgBuildSbas: gps_sbas_mode value (AUTO..NONE).
- * ubxCfgBuildGnss: CFG-GNSS with SBAS/Galileo/BeiDou/GLONASS blocks.
+ * ubxCfgBuildGnss: CFG-GNSS.  SBAS is always generated; Galileo, BeiDou and
+ *   GLONASS blocks only when the matching UBX_CAP_* bit is set in
+ *   supportedMask and the parameter is true.  out[3] is the block count.
+ * ubxCfgBuildGnss10: M10 CFG-VALSET with the 12 iNav constellation keys.
+ *   SBAS still comes from gps_sbas_mode; no capability gating.
  */
 uint16_t ubxCfgBuildRate(uint8_t *out, uint16_t navHz);
 uint16_t ubxCfgBuildSbas(uint8_t *out, uint8_t mode);
-uint16_t ubxCfgBuildGnss(uint8_t *out, bool galileo, bool beidou, bool glonass);
+uint16_t ubxCfgBuildGnss(uint8_t *out, bool galileo, bool beidou,
+                         bool glonass, uint8_t supportedMask);
+uint16_t ubxCfgBuildGnss10(uint8_t *out, bool galileo, bool beidou,
+                           bool glonass);
 
 /*
  * Advance the sequence by at most one step.  Never sleeps.  ACK/NAK frames

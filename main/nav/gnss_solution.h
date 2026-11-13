@@ -28,6 +28,9 @@
 /* A solution older than this is reported invalid. */
 #define GPS_TIMEOUT_MS 1000U
 
+/* iNav gps_private.h:31 GPS_BOOT_DELAY; gps.c:528-536 suppresses SENSOR_GPS. */
+#define GNSS_BOOT_DELAY_MS 3000U
+
 typedef struct {
     uint16_t year;
     uint8_t month;
@@ -62,6 +65,16 @@ void gnssSolutionSetRestart(void (*fn)(void));
 
 /* Advance the RUNNING/LOST/INITIALIZING timeout state machine. */
 void gnssSolutionTick(void);
+
+/*
+ * True when at least one solution has been published and it is still inside
+ * the GPS_TIMEOUT window.  This is the iNav SENSOR_GPS equivalent: data was
+ * received even when fixType is 0 (no fix yet).
+ */
+bool gnssSolutionHasCommunication(void);
+
+/* iNav getHwGPSStatus(): 0 none, 1 OK, 2 unavailable; UNHEALTHY is unreachable. */
+uint8_t gnssSolutionHwStatus(void);
 
 /* Snapshot of the unpublished driver buffer. */
 bool gnssSolutionGetDriver(gnssFix_t *out);

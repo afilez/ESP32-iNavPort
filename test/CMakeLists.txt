@@ -1227,6 +1227,7 @@ add_executable(test_gnss_uart
     spec/test_gnss_uart.c
     spec/mocks/fake_uart.c
     spec/mocks/mock_serial_platform.c
+    spec/mocks/mock_hal_task.c
     spec/mocks/mock_gnss_feed.c
     spec/fc_log_stub.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
@@ -1245,6 +1246,7 @@ add_executable(test_nmea
     spec/test_nmea.c
     spec/mocks/fake_uart.c
     spec/mocks/mock_serial_platform.c
+    spec/mocks/mock_hal_task.c
     spec/fc_log_stub.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nmea.c
@@ -1360,6 +1362,7 @@ add_executable(test_ubx_cfg
     spec/test_ubx_cfg.c
     spec/mocks/fake_uart.c
     spec/mocks/mock_serial_platform.c
+    spec/mocks/mock_hal_task.c
     spec/fc_log_stub.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_uart.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nmea.c
@@ -1653,6 +1656,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/spec/mocks/mock_gpio_led.c
     ${CMAKE_SOURCE_DIR}/spec/mocks/mock_i2c.c
     ${CMAKE_SOURCE_DIR}/spec/mocks/fake_storage.c
+    ${CMAKE_SOURCE_DIR}/spec/mocks/mock_hal_task.c
 )
 target_include_directories(sil_core PRIVATE
     ${SIL_DIR}

@@ -4,6 +4,8 @@
 #include "fc/logic_conditions.h"
 #include "fc/rc_modes.h"
 #include "fake_clock.h"
+#include "nav/nmea.h"
+#include "nav/position.h"
 #include "fake_rx.h"
 #include "rx/rx.h"
 #include "target_config.h"
@@ -18,6 +20,31 @@
 #define GVAR_OP  5
 #define VALUE_OP 0
 
+static gnssFix_t s_fix;
+static bool s_fixAvailable;
+static uint8_t s_hwStatus;
+static position_t s_position;
+static bool s_positionAvailable;
+
+bool gnssGetFix(gnssFix_t *out)
+{
+    if (out == NULL || !s_fixAvailable) {
+        return false;
+    }
+    *out = s_fix;
+    return true;
+}
+
+uint8_t gnssSolutionHwStatus(void)
+{
+    return s_hwStatus;
+}
+
+const position_t *positionGet(void)
+{
+    return s_positionAvailable ? &s_position : NULL;
+}
+
 void setUp(void)
 {
     rcChannels_t empty;
@@ -29,6 +56,13 @@ void setUp(void)
     memset(&empty, 0, sizeof(empty));
     rcModesResetConditions();
     rcModesUpdateActivated(&empty);
+    memset(&s_fix, 0, sizeof(s_fix));
+    s_fixAvailable = true;
+    s_fix.satellites = 12;
+    s_fix.valid = false;
+    s_hwStatus = 1;
+    memset(&s_position, 0, sizeof(s_position));
+    s_positionAvailable = false;
 }
 
 void tearDown(void)
@@ -248,6 +282,58 @@ static void test_flight_operands(void)
     TEST_ASSERT_EQUAL_INT32(1, runOnce(0));
 
     putCondition(0, 2, FLIGHT, 12, VALUE_OP, 1);
+    TEST_ASSERT_EQUAL_INT32(0, runOnce(0));
+}
+
+static void test_flight_gps_sats_operand(void)
+{
+    /* iNav logic_condition.c:690: HW unavailable/unhealthy reads 0. */
+    putCondition(0, 1, FLIGHT, 8, VALUE_OP, 12);
+    TEST_ASSERT_EQUAL_INT32(1, runOnce(0));
+
+    /* Communication without a fix still reports the satellite count. */
+    s_fix.valid = false;
+    putCondition(0, 1, FLIGHT, 8, VALUE_OP, 12);
+    TEST_ASSERT_EQUAL_INT32(1, runOnce(0));
+
+    s_hwStatus = 2;
+    putCondition(0, 1, FLIGHT, 8, VALUE_OP, 0);
+    TEST_ASSERT_EQUAL_INT32(1, runOnce(0));
+
+    s_hwStatus = 3;
+    putCondition(0, 1, FLIGHT, 8, VALUE_OP, 0);
+    TEST_ASSERT_EQUAL_INT32(1, runOnce(0));
+
+    s_hwStatus = 1;
+    s_fixAvailable = false;
+    putCondition(0, 1, FLIGHT, 8, VALUE_OP, 0);
+    TEST_ASSERT_EQUAL_INT32(1, runOnce(0));
+}
+
+static void test_flight_home_distance_operand(void)
+{
+    /* iNav logic_condition.c:658: whole metres from the home origin. */
+    s_positionAvailable = true;
+    s_position.originSet = true;
+    s_position.northCm = 300;
+    s_position.eastCm = 400;
+
+    putCondition(0, 1, FLIGHT, 1, VALUE_OP, 5);
+    TEST_ASSERT_EQUAL_INT32(1, runOnce(0));
+
+    s_position.northCm = -300;
+    putCondition(0, 1, FLIGHT, 1, VALUE_OP, 5);
+    TEST_ASSERT_EQUAL_INT32(1, runOnce(0));
+
+    s_position.originSet = false;
+    putCondition(0, 1, FLIGHT, 1, VALUE_OP, 0);
+    TEST_ASSERT_EQUAL_INT32(1, runOnce(0));
+}
+
+/* TRIP_DISTANCE (2) needs the odometer, which this firmware does not own. */
+static void test_flight_trip_distance_is_unsupported(void)
+{
+    putCondition(0, 1, FLIGHT, 2, VALUE_OP, 1234);
     TEST_ASSERT_EQUAL_INT32(0, runOnce(0));
 }
 
@@ -498,6 +584,9 @@ int main(void)
     RUN_TEST(test_deserialize_round_trip);
     RUN_TEST(test_rc_operand_is_one_based);
     RUN_TEST(test_flight_operands);
+    RUN_TEST(test_flight_gps_sats_operand);
+    RUN_TEST(test_flight_home_distance_operand);
+    RUN_TEST(test_flight_trip_distance_is_unsupported);
     RUN_TEST(test_flight_mode_operand_uses_permanent_id);
     RUN_TEST(test_t1_arithmetic_vector);
     RUN_TEST(test_low_mid_high_boundaries);

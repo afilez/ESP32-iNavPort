@@ -51,6 +51,8 @@ extern bool navEmergencyLandingActive(void) __attribute__((weak));
 extern fwAutolandStage_t navAutolandGetStage(void) __attribute__((weak));
 extern navState_t navGetMode(void) __attribute__((weak));
 extern bool waypointListValid(void) __attribute__((weak));
+extern bool gnssGetFix(gnssFix_t *out) __attribute__((weak));
+extern uint8_t gnssSolutionHwStatus(void) __attribute__((weak));
 
 static void gridClear(void)
 {
@@ -224,6 +226,186 @@ static uint8_t digitCount(int32_t value)
         digits++;
     }
     return digits;
+}
+
+/*
+ * iNav io/osd.c:368-391 metric branch of osdFormatVelocityStr(): a
+ * three-character right-aligned field followed by SYM_KMH.
+ */
+static void osdFormatVelocityStr(char *buff, int32_t velCms)
+{
+    int32_t kmh = (int32_t)(((int64_t)velCms * 36) / 1000);
+    int32_t magnitude;
+
+    if (kmh < -99) {
+        kmh = -99;
+    } else if (kmh > 999) {
+        kmh = 999;
+    }
+    magnitude = kmh < 0 ? -kmh : kmh;
+
+    buff[0] = ' ';
+    buff[1] = ' ';
+    buff[2] = ' ';
+    if (magnitude >= 100) {
+        buff[0] = (char)('0' + magnitude / 100);
+        buff[1] = (char)('0' + (magnitude / 10) % 10);
+        buff[2] = (char)('0' + magnitude % 10);
+    } else if (magnitude >= 10) {
+        buff[1] = (char)('0' + magnitude / 10);
+        buff[2] = (char)('0' + magnitude % 10);
+    } else {
+        buff[2] = (char)('0' + magnitude);
+    }
+    if (kmh < 0) {
+        if (magnitude >= 10) {
+            buff[0] = '-';
+        } else {
+            buff[1] = '-';
+        }
+    }
+    buff[3] = (char)SYM_KMH;
+    buff[4] = '\0';
+}
+
+/*
+ * iNav io/osd.c:706-741 osdFormatCoordinate() with the fixed
+ * coordinate_digits=9 default (settings.yaml:3758-3763).  The last integer
+ * digit and the first decimal digit absorb the dot glyph offsets.
+ */
+static void osdFormatCoordinate(char *buff, uint8_t sym, int32_t val)
+{
+    const int coordinateLength = 10;
+    int32_t integerPart = val / 10000000;
+    int32_t decimalPartSigned = val % 10000000;
+    uint32_t decimalPart =
+        (uint32_t)(decimalPartSigned < 0 ? -decimalPartSigned : decimalPartSigned);
+    int integerDigits;
+    int decimalDigits;
+    int total;
+
+    buff[0] = (char)sym;
+    if (integerPart == 0 && val < 0) {
+        integerDigits = snprintf(buff + 1, 6, "-0");
+    } else {
+        integerDigits = snprintf(buff + 1, 6, "%ld", (long)integerPart);
+    }
+    decimalDigits = snprintf(buff + 1 + integerDigits, 8, "%07lu",
+                             (unsigned long)decimalPart);
+    buff[1 + integerDigits - 1] =
+        (char)((uint8_t)buff[1 + integerDigits - 1] +
+               (uint8_t)(SYM_ZERO_HALF_TRAILING_DOT - '0'));
+    buff[1 + integerDigits] =
+        (char)((uint8_t)buff[1 + integerDigits] +
+               (uint8_t)(SYM_ZERO_HALF_LEADING_DOT - '0'));
+
+    total = 1 + integerDigits + decimalDigits;
+    while (total < coordinateLength) {
+        buff[total++] = '0';
+    }
+    buff[coordinateLength] = '\0';
+}
+
+/*
+ * iNav io/osd_utils.c:41-151 osdFormatCentiNumber(), integer path.  The
+ * trailing/leading dot glyphs are folded into the last integer digit and the
+ * first decimal digit.
+ */
+static void osdFormatCentiNumber(char *buff, int32_t centivalue,
+                                 uint32_t scale, int maxDecimals,
+                                 int maxScaledDecimals, int length,
+                                 bool leadingZeros)
+{
+    char digits[12];
+    char decimals[4];
+    char *ptr = buff;
+    int decimalCount = maxDecimals;
+    bool negative = centivalue < 0;
+    int32_t integerPart;
+    int32_t millis;
+    int digitLen;
+    int remaining;
+
+    if (negative) {
+        centivalue = -centivalue;
+        length--;
+    }
+    integerPart = centivalue / 100;
+    millis = (centivalue % 100) * 10;
+
+    digitLen = digitCount(integerPart);
+    remaining = length - digitLen;
+    if (remaining < 0 && scale > 0u) {
+        decimalCount = maxScaledDecimals;
+        integerPart /= (int32_t)scale;
+        millis = (int32_t)(((centivalue % (int32_t)(100 * scale)) * 10) /
+                           (int32_t)scale);
+        digitLen = digitCount(integerPart);
+        remaining = length - digitLen;
+    }
+    if (decimalCount > remaining) {
+        decimalCount = remaining;
+    }
+    if (decimalCount > 3) {
+        decimalCount = 3;
+    }
+    if (decimalCount < 0) {
+        decimalCount = 0;
+    }
+    remaining -= decimalCount;
+
+    while (remaining-- > 0) {
+        *ptr++ = leadingZeros ? '0' : (char)SYM_BLANK;
+    }
+    if (negative) {
+        *ptr++ = '-';
+    }
+
+    {
+        int n = 0;
+        int32_t value = integerPart;
+
+        if (value == 0) {
+            digits[n++] = '0';
+        }
+        while (value > 0) {
+            digits[n++] = (char)('0' + value % 10);
+            value /= 10;
+        }
+        while (n > 0) {
+            *ptr++ = digits[--n];
+        }
+    }
+
+    if (decimalCount > 0) {
+        int factor = 3;
+        int n = 0;
+        int32_t value = millis;
+
+        *(ptr - 1) = (char)((uint8_t)*(ptr - 1) +
+                           (uint8_t)(SYM_ZERO_HALF_TRAILING_DOT - '0'));
+        while (decimalCount < factor) {
+            factor--;
+            value /= 10;
+        }
+        if (value == 0) {
+            decimals[n++] = '0';
+        }
+        while (value > 0) {
+            decimals[n++] = (char)('0' + value % 10);
+            value /= 10;
+        }
+        while (n < decimalCount) {
+            decimals[n++] = '0';
+        }
+        for (int i = decimalCount - 1; i >= 0; --i) {
+            *ptr++ = decimals[i];
+        }
+        *(ptr - decimalCount) =
+            (char)((uint8_t)*(ptr - decimalCount) +
+                   (uint8_t)(SYM_ZERO_HALF_LEADING_DOT - '0'));
+    }
+    *ptr = '\0';
 }
 
 /*
@@ -558,6 +740,75 @@ static void renderItem(uint8_t item, int32_t rollCdeg, int32_t pitchCdeg,
         snprintf(buf, sizeof(buf), "AS %3ldkm/h", (long)airspeedKmh());
         putText(x, y, buf);
         break;
+    case OSD_GPS_SATS: {
+        gnssFix_t fix;
+        uint8_t satellites = 0;
+        bool fixValid = false;
+
+        if (gnssGetFix != NULL && gnssGetFix(&fix)) {
+            satellites = fix.satellites;
+            fixValid = fix.valid;
+        }
+        buf[0] = (char)SYM_SAT_L;
+        buf[1] = (char)SYM_SAT_R;
+        if (!fixValid && gnssSolutionHwStatus != NULL &&
+            gnssSolutionHwStatus() == 2u) {
+            buf[2] = (char)SYM_ALERT;
+            buf[3] = '\0';
+        } else {
+            snprintf(buf + 2, sizeof(buf) - 2u, "%2d", (int)satellites);
+        }
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_GPS_SPEED: {
+        gnssFix_t fix;
+        int32_t speedCms = 0;
+
+        if (gnssGetFix != NULL && gnssGetFix(&fix)) {
+            speedCms = fix.speedCms;
+        }
+        osdFormatVelocityStr(buf, speedCms);
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_GPS_LAT: {
+        gnssFix_t fix;
+        int32_t latE7 = 0;
+
+        if (gnssGetFix != NULL && gnssGetFix(&fix)) {
+            latE7 = fix.latE7;
+        }
+        osdFormatCoordinate(buf, (uint8_t)SYM_LAT, latE7);
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_GPS_LON: {
+        gnssFix_t fix;
+        int32_t lonE7 = 0;
+
+        if (gnssGetFix != NULL && gnssGetFix(&fix)) {
+            lonE7 = fix.lonE7;
+        }
+        osdFormatCoordinate(buf, (uint8_t)SYM_LON, lonE7);
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_GPS_HDOP: {
+        gnssFix_t fix;
+        int32_t hdop = 0;
+        int32_t centiHDOP;
+
+        if (gnssGetFix != NULL && gnssGetFix(&fix)) {
+            hdop = (int32_t)fix.hdop;
+        }
+        centiHDOP = 100 * hdop / 100;
+        buf[0] = (char)SYM_HDP_L;
+        buf[1] = (char)SYM_HDP_R;
+        osdFormatCentiNumber(&buf[2], centiHDOP, 0u, 1, 0, 2, false);
+        putText(x, y, buf);
+        break;
+    }
     case OSD_CROSSHAIRS:
         putText(x, y, "+");
         break;

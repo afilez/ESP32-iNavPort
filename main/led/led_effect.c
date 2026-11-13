@@ -30,8 +30,8 @@ extern uint32_t rcModesGetBoxMask(void) __attribute__((weak));
 extern const rcChannels_t *fcBridgeGetChannels(void) __attribute__((weak));
 extern failsafeState_t failsafeGetState(void) __attribute__((weak));
 extern bool gnssGetFix(gnssFix_t *out) __attribute__((weak));
+extern bool gnssSolutionHasCommunication(void) __attribute__((weak));
 extern bool isBatteryVoltageConfigured(void) __attribute__((weak));
-extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
 
 /*
  * Battery runtime hook.  No module in this tree provides a measured pack
@@ -46,7 +46,7 @@ extern bool ledEffectBatteryState(uint8_t *state) __attribute__((weak));
 #define LED_EFFECT_FRAME_BYTES    (LED_CONFIG_MAX_STRIP_LENGTH * 3u)
 #define LED_EFFECT_BASE_FUNCTIONS 8u
 #define LED_EFFECT_OVERLAYS       7u
-#define LED_EFFECT_GPS_LAYER_ACTIVE 0
+#define LED_EFFECT_GPS_LAYER_ACTIVE 1
 
 /* iNav ledstrip.c:225-227 order; the CLI codec depends on it. */
 static const char s_directionCodes[LED_CONFIG_DIRECTION_COUNT] = {
@@ -172,7 +172,6 @@ static bool s_batteryFlash;
 static bool s_rssiFlash;
 static uint8_t s_gpsFlashCounter;
 static uint8_t s_gpsPauseCounter;
-static bool s_gpsNoticeDone;
 static uint8_t s_warningFlashCounter;
 static uint8_t s_warningFlags;
 static bool s_indicatorFlash;
@@ -717,47 +716,25 @@ static void applyRssiLayer(bool updateNow, uint32_t nowMs)
     }
 }
 
-static bool gpsFunctionPresent(void)
-{
-    for (uint16_t i = 0; i < s_count; i++) {
-        const ledConfig_t *config = ledConfigGet(i);
-
-        if (config != NULL && (config->function & 0xFFu) == LED_FN_GPS) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static void gpsInactiveNotice(void)
-{
-    if (s_gpsNoticeDone || !gpsFunctionPresent()) {
-        return;
-    }
-    s_gpsNoticeDone = true;
-    if (fcLogPrintf != NULL) {
-        fcLogPrintf("led: GPS layer inactive until the GNSS consumers land "
-                    "(I5)\n");
-    }
-}
-
 static void applyGpsLayer(bool updateNow, uint32_t nowMs)
 {
     static const uint8_t blinkPauseLength = 4;
     gnssFix_t fix;
     bool haveFix;
+    bool hasCommunication;
+    uint8_t satellites;
     ledHsv_t color;
 
     if (!LED_EFFECT_GPS_LAYER_ACTIVE) {
-        gpsInactiveNotice();
         return;
     }
 
     haveFix = gnssGetFix != NULL && gnssGetFix(&fix);
+    hasCommunication = gnssSolutionHasCommunication != NULL &&
+                       gnssSolutionHasCommunication();
+    satellites = haveFix ? fix.satellites : 0u;
 
     if (updateNow) {
-        uint8_t satellites = haveFix ? fix.satellites : 0u;
-
         if (s_gpsPauseCounter > 0u) {
             s_gpsPauseCounter--;
         } else if (s_gpsFlashCounter >= (uint8_t)(satellites - 1u)) {
@@ -770,12 +747,12 @@ static void applyGpsLayer(bool updateNow, uint32_t nowMs)
         scheduleNext(LED_TIM_GPS, nowMs, 400u);
     }
 
-    if (!haveFix || fix.satellites == 0u) {
+    if (!hasCommunication || satellites == 0u) {
         color = specialColor(LED_SC_GPSNOSATS);
     } else {
         bool colorOn = s_gpsPauseCounter == 0u;
 
-        if (fix.valid) {
+        if (haveFix && fix.valid) {
             color = colorOn ? specialColor(LED_SC_GPSLOCKED)
                             : specialColor(LED_SC_BACKGROUND);
         } else {
@@ -1003,7 +980,6 @@ void ledEffectInit(void)
     s_rssiFlash = false;
     s_gpsFlashCounter = 0;
     s_gpsPauseCounter = 0;
-    s_gpsNoticeDone = false;
     s_warningFlashCounter = 0;
     s_warningFlags = 0;
     s_indicatorFlash = false;

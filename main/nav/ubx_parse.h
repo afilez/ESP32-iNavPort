@@ -60,3 +60,28 @@ uint8_t ubxParseProtocolMajor(void);
 uint8_t ubxParseProtocolMinor(void);
 uint8_t ubxParseGnssSupportedMask(void);
 uint8_t ubxParseCapMaxGnss(void);
+
+/*
+ * Satellite table, filled by UBX-NAV-SIG (class 0x01, id 0x43) and, when no
+ * NAV-SIG table is active, by UBX-NAV-SAT (class 0x01, id 0x35).
+ * Reference: iNav 8.0 gps_ublox.c:745-770 and gps_ublox_utils.c:93-112.
+ *
+ * Slots are the raw 0..63 indices of the received entries; a new table clears
+ * the old one and does not compact holes.  The count is always the fixed
+ * capacity; gnssUbxGetSatellite() reports false for empty and out-of-range
+ * slots.  The table is never written into gnssFix_t.
+ */
+#define GNSS_UBX_MAX_SATELLITES 64U
+
+typedef struct {
+    uint8_t gnssId;
+    uint8_t svId;
+    uint8_t sigId;
+    uint8_t cno;
+    uint8_t quality;
+    uint16_t sigFlags;
+} gnssUbxSatellite_t;
+
+uint8_t gnssUbxSatelliteCount(void);
+bool gnssUbxGetSatellite(uint8_t slot, gnssUbxSatellite_t *out);
+void gnssUbxSatellitesClear(void);

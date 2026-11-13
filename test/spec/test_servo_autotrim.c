@@ -65,6 +65,7 @@ static imuSample_t s_imu;
 static bool s_imuValid;
 static attitudeSnapshot_t s_attitude;
 static gnssFix_t s_fix;
+static bool s_fixAvailable;
 static outputMode_t s_controlMode;
 static int s_reduceCount;
 static pidIndex_e s_reduceAxis;
@@ -100,8 +101,11 @@ bool attitudeGetSnapshot(attitudeSnapshot_t *out)
 
 bool gnssGetFix(gnssFix_t *out)
 {
+    if (out == NULL || !s_fixAvailable) {
+        return false;
+    }
     *out = s_fix;
-    return s_fix.valid;
+    return true;
 }
 
 const rcChannels_t *rxGetChannels(void)
@@ -232,6 +236,7 @@ void setUp(void)
     memset(&s_attitude, 0, sizeof(s_attitude));
     s_attitude.valid = true;
     memset(&s_fix, 0, sizeof(s_fix));
+    s_fixAvailable = true;
     s_fix.valid = true;
     s_fix.fixType = 3;
     s_fix.satellites = 8;
@@ -544,6 +549,39 @@ static void test_continuous_gates_block_the_step(void)
     TEST_ASSERT_EQUAL_INT(0, s_reduceCount);
 }
 
+/*
+ * Continuous autotrim needs iNav's isGPSHeadingValid() state.  Three states:
+ * no solution at all, a timed-out solution (gnssGetFix true, valid false), and
+ * a recovered valid fix.
+ */
+static void test_continuous_requires_gps_fix_and_recovers(void)
+{
+    servoMixer_t rules[1];
+
+    rules[0] = rule(0, INPUT_STABILIZED_ROLL, 100);
+    install(rules, 1);
+    setFwAutotrimFeature(true);
+    setContinuousIterm(10 * Q16_ONE, 0);
+    s_armed = true;
+
+    nextContinuousWindow();
+    s_fixAvailable = false;
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT16(1500, servoParams[0].middle);
+
+    nextContinuousWindow();
+    s_fixAvailable = true;
+    s_fix.valid = false;
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT16(1500, servoParams[0].middle);
+
+    nextContinuousWindow();
+    s_fix.valid = true;
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT16(1505, servoParams[0].middle);
+    TEST_ASSERT_EQUAL_INT(1, s_reduceCount);
+}
+
 /* Without the feature the selector never reaches the continuous path. */
 static void test_feature_clear_uses_the_discrete_variant(void)
 {
@@ -604,6 +642,7 @@ int main(void)
     RUN_TEST(test_feature_set_selects_the_continuous_variant);
     RUN_TEST(test_continuous_clamps_at_the_center_bounds);
     RUN_TEST(test_continuous_gates_block_the_step);
+    RUN_TEST(test_continuous_requires_gps_fix_and_recovers);
     RUN_TEST(test_feature_clear_uses_the_discrete_variant);
     RUN_TEST(test_rotation_limit_parameter_owns_the_gate);
     return UNITY_END();

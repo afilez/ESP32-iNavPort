@@ -133,7 +133,7 @@ CLI, the Configurator or a ground station can observe.
 | O3 output layer | `rcOutputProcess`, compile-time channel map | `mixTable`/`writeMotors`/`writeServos` + runtime `servoParams` | INVENTED | `rcOutput*`; no runtime servo configuration | **yes** |
 | O4 failsafe | `failsafeRequest_t`, `failsafeEvaluate` | `failsafeConfig_t` (`flight/failsafe.h:32-46`) | INVENTED | no `failsafe_*` parameter; 100 ms hard-coded delay | **yes** |
 | O5 control service | `controlSetpoint_t`, `outputMode_t` | `rcCommand` setpoint + `boxId_e` mode activation | INVENTED | `outputMode_t { MANUAL, STAB, NAV }` (defined by no document) | no |
-| N1 NMEA | `gnssFix_t` | `gpsLocation_t` + `gpsSolutionData_t` (`io/gps.h:116-152`) | INVENTED | `latE7`, `lonE7`, `altMm`, `speedCms`, `courseCdeg` | no |
+| N1 NMEA | `gnssFix_t` | `gpsLocation_t` + `gpsSolutionData_t` (`io/gps.h:117-151`) | INVENTED | `latE7`, `lonE7`, `altMm`, `speedCms`, `courseCdeg` | no |
 | N2 UBX config | `gnssUbx*` | `io/gps_ublox.c` (u-blox wire spec) | NOT_APPLICABLE | — | no |
 | N3 position | `position_t` | `fpVector3_t` nav position — no common public surface | NOT_APPLICABLE | — | no |
 | N4 waypoint | `waypoint_t` | `navWaypoint_t` (`navigation/navigation.h:424-432`) | INVENTED | `latE7`, `lonE7`, `altMm`; no `action`/`flag` | no |
@@ -355,16 +355,20 @@ Configurator edits `min/max/middle/rate` at runtime.
 
 ### 2.15 N1 — NMEA parser (`INVENTED`)
 
+GPS rows below were re-checked against iNav 8.0.0
+(`/home/felix/Downloads/inav`) on 2026-11-13; non-GPS history keeps the
+original 7.1.0-RC1 reference tree.
+
 | Project symbol (doc:line) | iNav symbol (path:line) | Differs | Smallest alignment | Breaking change? |
 |---|---|---|---|---|
-| `gnssFix_t.latE7` / `.lonE7` (`n1:27-28`) | `gpsLocation_t.lat` / `.lon`, E7 (`io/gps.h:116-120`) | name only | rename to `lat`/`lon` | no |
-| `gnssFix_t.altMm` (`n1:29`) | `gpsLocation_t.alt`, **centimetres** (`io/gps.h:119`) | **unit**: mm vs cm | rename to `alt` and either store cm or document the ×10; do not keep a third unit in the chain | no (internal), but it feeds P4 |
-| `speedCms` (`n1:30`) | `gpsSolutionData_t.groundSpeed`, cm/s (`io/gps.h:139`) | name only | rename to `groundSpeed` | no |
-| `courseCdeg` (`n1:31`) | `gpsSolutionData_t.groundCourse`, 0.1 deg (`io/gps.h:140`; CRSF converts with `DECIDEGREES_TO_CENTIDEGREES`, `telemetry/crsf.c:216`) | **unit**: centideg vs decideg | rename to `groundCourse` and store decideg, or document the conversion at every use | no |
+| `gnssFix_t.latE7` / `.lonE7` (`n1:27-28`) | `gpsLocation_t.lat` / `.lon`, E7 (`io/gps.h:118-119`) | name only | rename to `lat`/`lon` | no |
+| `gnssFix_t.altMm` (`n1:29`) | `gpsLocation_t.alt`, **centimetres** (`io/gps.h:120`) | **unit**: mm vs cm | rename to `alt` and either store cm or document the ×10; do not keep a third unit in the chain | no (internal), but it feeds P4 |
+| `speedCms` (`n1:30`) | `gpsSolutionData_t.groundSpeed`, cm/s (`io/gps.h:141`) | name only | rename to `groundSpeed` | no |
+| `courseCdeg` (`n1:31`) | `gpsSolutionData_t.groundCourse`, 0.1 deg (`io/gps.h:142`; CRSF converts with `DECIDEGREES_TO_CENTIDEGREES`, `telemetry/crsf.c:216`) | **unit**: centideg vs decideg | rename to `groundCourse` and store decideg, or document the conversion at every use | no |
 | `fixType` (`n1:32`) | `gpsFixType_e fixType` (`io/gps.h:135`) | aligned spelling, different type width | cite `gpsFixType_e` | no |
 | `satellites` (`n1:33`) | `numSat` (`io/gps.h:136`) | name only | rename to `numSat` | no |
-| `hdop` `uint16` "scale TBD" (`n1:34`, open question `n1:113`) | `hdop` with `HDOP_SCALE = 100` (`io/gps.h:122`, `:146`) | **undefined scale** that iNav already fixes | set `HDOP_SCALE` to 100 and cite the line | no |
-| `valid` (`n1:36`) | `flags.hasNewData` / `validVelNE` etc. (`io/gps.h:125-132`) | iNav uses a flag set, not one bool | keep `valid` as a derived summary, mark `CUSTOM` | no |
+| `hdop` `uint16` "scale TBD" (`n1:34`, open question `n1:113`) | `hdop` with `HDOP_SCALE = 100` (`io/gps.h:123`, `:147`) | **undefined scale** that iNav already fixes | set `HDOP_SCALE` to 100 and cite the line | no |
+| `valid` (`n1:36`) | `flags.hasNewData` / `validVelNE` etc. (`io/gps.h:126-133`) | iNav uses a flag set, not one bool | keep `valid` as a derived summary, mark `CUSTOM` | no |
 
 ### 2.16 N4 — waypoint math (`INVENTED`)
 
@@ -603,9 +607,9 @@ Three unit decisions propagate into MSP/CRSF and are therefore public.
 #### 3.10.1 Altitude: millimetres vs centimetres
 
 `02-coordinate-and-units.md:123-125` fixes altitude in millimetres, positive up.
-iNav's `gpsLocation_t.alt` is centimetres (`io/gps.h:119`), CRSF altitude is
+iNav's `gpsLocation_t.alt` is centimetres (`io/gps.h:120`), CRSF altitude is
 metres + 1000 (`telemetry/crsf.c:217`), and `MSP_ALTITUDE` uses centimetres
-(`fc/fc_msp.c:618-620`). Consequences: `n1:29` (`altMm`), `n4:30`, `n6:26,28`,
+(`fc/fc_msp.c:634-639`). Consequences: `n1:29` (`altMm`), `n4:30`, `n6:26,28`,
 `p4:42`. This is not a reason to abandon millimetres internally; it is a reason
 to require an explicit conversion row at each wire boundary (the document
 currently says "TBD" at `p4:42`).

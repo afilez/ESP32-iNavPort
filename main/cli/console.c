@@ -27,6 +27,9 @@
 #include "led/led_config.h"
 #include "led/led_effect.h"
 #include "nav/mission.h"
+#include "nav/nav.h"
+#include "nav/gnss_uart.h"
+#include "nav/ubx_parse.h"
 #include "nav/waypoint.h"
 #include "platform.h"
 #include "pwm/output_slot.h"
@@ -65,6 +68,17 @@ extern uint32_t autotuneUpdateCount(uint8_t axis) __attribute__((weak));
 /* Host console targets do not link the platform boot-record backend. */
 extern bool halBootRecordGet(hal_boot_record_t *out) __attribute__((weak));
 
+/* Host console targets do not link the GNSS transport or UBX parser. */
+extern bool gnssUartIsReady(void) __attribute__((weak));
+extern bool gnssPassthroughStart(const cliPassthroughIo_t *cli)
+    __attribute__((weak));
+extern bool gnssUbxGetSatellite(uint8_t slot, gnssUbxSatellite_t *out)
+    __attribute__((weak));
+
+/* Host console targets do not link nav.c or the arming snapshot owner. */
+extern uint32_t navArmingBlockerMask(void) __attribute__((weak));
+extern uint32_t mspFcSnapshotArmingFlags(void) __attribute__((weak));
+
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -95,7 +109,7 @@ extern bool halBootRecordGet(hal_boot_record_t *out) __attribute__((weak));
 
 #define LINE_MAX            64
 #define LINE_DATA_MAX       (LINE_MAX - 1)
-#define MAX_COMMANDS        72
+#define MAX_COMMANDS        73
 #define MAX_ARGS            16
 #define CLI_ENTRY_QUIET_MS  100U
 /*
@@ -141,6 +155,7 @@ static int s_uartCliIdentifier = SERIAL_PORT_NONE;
 static bool s_promptPending;
 static bool s_promptRedraw;
 static bool s_resetRequested;
+static bool s_passthroughActive;
 static uint32_t s_lastByteMs;
 static uint32_t s_errors;
 static uint32_t s_mspDrops;
@@ -193,6 +208,8 @@ static int formatFixedQ(char *text, size_t size, int32_t raw, uint32_t scale);
 static void writeSerialError(const char *text);
 static bool cmdExit(int argc, char **argv);
 static bool cmdStub(int argc, char **argv);
+static bool cmdGpsPassthrough(int argc, char **argv);
+static bool cmdGpsSats(int argc, char **argv);
 static bool cmdGet(int argc, char **argv);
 static bool cmdFeature(int argc, char **argv);
 static bool cmdLed(int argc, char **argv);
@@ -281,7 +298,8 @@ static const consoleCmdDef_t s_defaultCommands[] = {
     { "flash_write", cmdStub, "\r\n\t<address> <message>" },
     { "fwapproach", cmdStub, " - Fixed Wing Approach Settings" },
     { "get", cmdGet, " - get variable value\r\n\t[name]" },
-    { "gpspassthrough", cmdStub, " - passthrough gps to serial" },
+    { "gpspassthrough", cmdGpsPassthrough, " - passthrough gps to serial" },
+    { "gpssats", cmdGpsSats, " - show GPS satellites" },
     { "help", cmdHelp, "" },
 #ifndef CONSOLE_NO_SENSOR_TASKS
     { "i2cread", cmdI2cRead,
@@ -571,6 +589,13 @@ static bool cmdStatus(int argc, char **argv)
              "System rate: %s\r\n", cycle, pidRate, rxRate, systemRate);
     writeStr(text);
     writeStr("Arming disabled flags:\r\n");
+    if (navArmingBlockerMask != NULL &&
+        mspFcSnapshotArmingFlags != NULL &&
+        (mspFcSnapshotArmingFlags() &
+         MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE) != 0u &&
+        (navArmingBlockerMask() & NAV_ARMING_BLOCKER_MISSING_GPS_FIX) != 0u) {
+        writeStr("  WAITING FOR GPS FIX\r\n");
+    }
     return true;
 }
 
@@ -841,6 +866,147 @@ static bool cmdStub(int argc, char **argv)
     (void)argv;
     writeStr(CLI_UNAVAILABLE);
     return false;
+}
+
+static bool cmdGpsPassthrough(int argc, char **argv)
+{
+    static const cliPassthroughIo_t io = { halConsoleRead, consoleWrite };
+
+    (void)argc;
+    (void)argv;
+
+    if (gnssUartIsReady == NULL || !gnssUartIsReady() ||
+        gnssPassthroughStart == NULL || !gnssPassthroughStart(&io)) {
+        writeStr(CLI_UNAVAILABLE);
+        return false;
+    }
+    s_passthroughActive = true;
+    return true;
+}
+
+static const char *ubloxSigIdName(uint8_t gnssId, uint8_t sigId)
+{
+    switch (gnssId) {
+    case 0:
+        switch (sigId) {
+        case 0: return "GPS L1C/A";
+        case 3: return "GPS L2 CL";
+        case 4: return "GPS L2 CM";
+        case 6: return "GPS L5 I";
+        case 7: return "GPS L5 Q";
+        default: return "GPS Unknown";
+        }
+    case 1:
+        return sigId == 0 ? "SBAS L1C/A" : "SBAS Unknown";
+    case 2:
+        switch (sigId) {
+        case 0: return "Galileo E1 C";
+        case 1: return "Galileo E1 B";
+        case 3: return "Galileo E5 al";
+        case 4: return "Galileo E5 aQ";
+        case 5: return "Galileo E5 bl";
+        case 6: return "Galileo E5 bQ";
+        default: return "Galileo Unknown";
+        }
+    case 3:
+        switch (sigId) {
+        case 0: return "BeiDou B1I D1";
+        case 1: return "BeiDou B1I D2";
+        case 2: return "BeiDou B2I D1";
+        case 3: return "BeiDou B2I D2";
+        case 5: return "BeiDou B1C";
+        case 7: return "BeiDou B2a";
+        default: return "BeiDou Unknown";
+        }
+    case 5:
+        switch (sigId) {
+        case 0: return "QZSS L1C/A";
+        case 1: return "QZSS L1S";
+        case 4: return "QZSS L2 CM";
+        case 5: return "QZSS L2 CL";
+        case 8: return "QZSS L5 I";
+        case 9: return "QZSS L5 Q";
+        default: return "QZSS Unknown";
+        }
+    case 6:
+        switch (sigId) {
+        case 0: return "GLONASS L1 OF";
+        case 2: return "GLONASS L2 OF";
+        default: return "GLONASS Unknown";
+        }
+    default:
+        return "Unknown GNSS/SigId";
+    }
+}
+
+static const char *ubloxQualityName(uint8_t quality)
+{
+    switch (quality) {
+    case 0: return "No signal";
+    case 1: return "Searching signal...";
+    case 2: return "Signal acquired";
+    case 3: return "Signal detected but unusable";
+    case 4: return "Code locked and time sync";
+    case 5:
+    case 6:
+    case 7:
+        return "Code and carrier locked and time sync";
+    default:
+        return "Unknown";
+    }
+}
+
+static bool cmdGpsSats(int argc, char **argv)
+{
+    int32_t provider = -1;
+    char line[128];
+
+    (void)argc;
+    (void)argv;
+
+    if (gnssUartIsReady == NULL || !gnssUartIsReady() ||
+        !paramGet("gps_provider", &provider) ||
+        provider != (int32_t)GPS_PROVIDER_UBLOX) {
+        writeStr("GPS is not UBLOX or does not report satelites.");
+        return false;
+    }
+
+    writeStr("UBLOX Satelites\r\n");
+    for (uint8_t slot = 0; slot < GNSS_UBX_MAX_SATELLITES; slot++) {
+        gnssUbxSatellite_t sat;
+        uint16_t health;
+
+        if (gnssUbxGetSatellite == NULL || !gnssUbxGetSatellite(slot, &sat)) {
+            continue;
+        }
+        snprintf(line, sizeof(line), "satelite[%d]: %d:%d\r\n",
+                 (int)slot + 1, (int)sat.gnssId, (int)sat.svId);
+        writeStr(line);
+        snprintf(line, sizeof(line), "sigId: %d (%s)\r\n", (int)sat.sigId,
+                 ubloxSigIdName(sat.gnssId, sat.sigId));
+        writeStr(line);
+        snprintf(line, sizeof(line), "signal strength: %i dbHz\r\n",
+                 (int)sat.cno);
+        writeStr(line);
+        snprintf(line, sizeof(line), "quality: %i (%s)\r\n", (int)sat.quality,
+                 ubloxQualityName(sat.quality));
+        writeStr(line);
+        snprintf(line, sizeof(line), "signal flags: 0x%02X\r\n",
+                 (unsigned)sat.sigFlags);
+        writeStr(line);
+        health = (uint16_t)(sat.sigFlags & 0x03U);
+        if (health == 1U) {
+            writeStr("signal: Healthy\r\n");
+        } else if (health == 2U) {
+            writeStr("signal: Unhealthy\r\n");
+        } else {
+            snprintf(line, sizeof(line), "signal: Unknown (0x%X)\r\n",
+                     (unsigned)health);
+            writeStr(line);
+        }
+        writeStr("\r\n");
+    }
+    return true;
 }
 
 static bool asciiEqualsIgnoreCase(const char *a, const char *b)
@@ -4478,7 +4644,7 @@ static void executeLine(void)
     }
     s_lineLen = 0;
     s_line[0] = '\0';
-    if (s_mode == CONSOLE_MODE_CLI && !s_dumpActive) {
+    if (s_mode == CONSOLE_MODE_CLI && !s_dumpActive && !s_passthroughActive) {
         s_promptPending = true;
     }
 }
@@ -4570,6 +4736,10 @@ void consoleProcess(void)
     uint8_t buf[CONSOLE_READ_BATCH];
     int n;
 
+    if (s_passthroughActive) {
+        return;
+    }
+
     serviceCliPending();
     serviceDump();
     if (s_dumpActive) {
@@ -4629,8 +4799,14 @@ void consoleProcess(void)
         }
 
         handleCliByte(byte);
+        if (s_passthroughActive) {
+            return;
+        }
     }
 
+    if (s_passthroughActive) {
+        return;
+    }
     serviceDump();
     flushPrompt();
 }
@@ -4767,6 +4943,7 @@ bool consoleInit(void)
     s_promptPending = false;
     s_promptRedraw = false;
     s_resetRequested = false;
+    s_passthroughActive = false;
     mspFcRebootPendingClear();
     s_lastByteMs = 0;
     s_errors = 0;

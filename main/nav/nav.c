@@ -1040,19 +1040,24 @@ bool navigationPositionEstimateIsHealthy(void)
  * nav_extra_arming_safety parameter, so the iNav default ALLOW_BYPASS applies:
  * holding yaw high bypasses the check (settings.yaml:2688-2692).
  */
-bool navigationIsBlockingArming(void)
+uint32_t navArmingBlockerMask(void)
 {
     if (!navUsesNavigationModes() && !navFailsafeMayRequireNavigationMode()) {
-        return false;
+        return 0u;
     }
     if (navigationPositionEstimateIsHealthy()) {
-        return false;
+        return 0u;
     }
     if (rxGetChannelValue != NULL &&
         rxGetChannelValue(3) > NAV_YAW_HIGH_US) {
-        return false;
+        return 0u;
     }
-    return true;
+    return NAV_ARMING_BLOCKER_MISSING_GPS_FIX;
+}
+
+bool navigationIsBlockingArming(void)
+{
+    return navArmingBlockerMask() != 0u;
 }
 
 bool navSetMode(navState_t mode)

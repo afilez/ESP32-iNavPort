@@ -38,6 +38,7 @@ static uint32_t s_stateSinceMs;
 static bool s_configLoaded;
 static failsafeProcedure_e s_activeProcedure;
 static bool s_activeProcedureLatched;
+static failsafeGpsContext_t s_gpsContext;
 
 static bool configGet(const char *name, int32_t *out)
 {
@@ -199,6 +200,35 @@ void failsafeInit(void)
     s_stateSinceMs = 0u;
     s_activeProcedure = (failsafeProcedure_e)s_failsafeConfig.failsafe_procedure;
     s_activeProcedureLatched = false;
+    s_gpsContext.gpsFix = false;
+    s_gpsContext.homeSet = false;
+    s_gpsContext.distanceToHomeCm = 0u;
+}
+
+void failsafeSetGpsContext(const failsafeGpsContext_t *ctx)
+{
+    if (ctx == NULL) {
+        s_gpsContext.gpsFix = false;
+        s_gpsContext.homeSet = false;
+        s_gpsContext.distanceToHomeCm = 0u;
+        return;
+    }
+    s_gpsContext = *ctx;
+}
+
+/* iNav flight/failsafe.c:363-367.  The alternate procedure needs a working
+ * GPS, home and a distance strictly below the configured minimum. */
+static failsafeProcedure_e failsafeSelectProcedure(void)
+{
+    if (s_failsafeConfig.failsafe_min_distance > 0u &&
+        s_gpsContext.gpsFix &&
+        s_gpsContext.homeSet &&
+        s_gpsContext.distanceToHomeCm <
+            s_failsafeConfig.failsafe_min_distance) {
+        return (failsafeProcedure_e)
+            s_failsafeConfig.failsafe_min_distance_procedure;
+    }
+    return (failsafeProcedure_e)s_failsafeConfig.failsafe_procedure;
 }
 
 static bool frameIsFresh(const rcChannels_t *rc, uint32_t nowMs)
@@ -312,8 +342,7 @@ failsafeVerdict_t failsafeUpdate(const rcChannels_t *rc,
         case FAILSAFE_STATE_LINK_LOST:
             if (elapsedMs(nowMs, s_stateSinceMs) > failsafeDelayMs()) {
                 s_state = FAILSAFE_STATE_FAILSAFE;
-                s_activeProcedure =
-                    (failsafeProcedure_e)s_failsafeConfig.failsafe_procedure;
+                s_activeProcedure = failsafeSelectProcedure();
                 s_activeProcedureLatched = true;
             }
             break;

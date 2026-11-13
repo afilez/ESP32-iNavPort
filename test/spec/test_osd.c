@@ -11,7 +11,9 @@
 #include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
 #include "math/fixed.h"
+#include "nav/gnss_solution.h"
 #include "nav/nav.h"
+#include "nav/nmea.h"
 #include "osd/osd.h"
 #include "rc/failsafe.h"
 #include "rc/rc_output.h"
@@ -37,8 +39,25 @@ static bool s_emergencyLanding;
 static fwAutolandStage_t s_autolandStage;
 static navState_t s_navMode;
 static bool s_waypointsValid;
+static bool s_gnssHaveFix;
+static gnssFix_t s_gnssFix;
+static uint8_t s_gnssHwStatus;
 
 uint32_t stateFlags;
+
+bool gnssGetFix(gnssFix_t *out)
+{
+    if (!s_gnssHaveFix) {
+        return false;
+    }
+    *out = s_gnssFix;
+    return true;
+}
+
+uint8_t gnssSolutionHwStatus(void)
+{
+    return s_gnssHwStatus;
+}
 
 bool windEstimatorValid(void)
 {
@@ -174,6 +193,9 @@ void setUp(void)
     s_autolandStage = FW_AUTOLAND_STAGE_NONE;
     s_navMode = NAV_MANUAL;
     s_waypointsValid = false;
+    s_gnssHaveFix = true;
+    memset(&s_gnssFix, 0, sizeof(s_gnssFix));
+    s_gnssHwStatus = 0;
     stateFlags = AIRPLANE;
     osdInit();
     memset(osdLayouts()->item_pos, 0, sizeof(osdLayouts()->item_pos));
@@ -566,6 +588,126 @@ static void test_attitude_pitch_uses_centidegrees(void)
     assertRowText(0, 6, "PITCH  0.6");
 }
 
+static void showGpsItem(osdItem_e item, uint8_t x, uint8_t y)
+{
+    osdLayouts()->item_pos[0][item] = OSD_POS(x, y) | OSD_VISIBLE_FLAG;
+    osdSetLayout(0);
+}
+
+static void assertRowBytes(uint8_t x, uint8_t y, const uint8_t *bytes,
+                           size_t count)
+{
+    for (size_t i = 0; i < count; ++i) {
+        TEST_ASSERT_EQUAL_HEX16((uint16_t)(uint8_t)bytes[i],
+                                osdCharAt((uint8_t)(x + i), y));
+    }
+}
+
+static void test_gps_sats_zero_no_alert(void)
+{
+    s_gnssFix.satellites = 0;
+    s_gnssFix.valid = false;
+    s_gnssHwStatus = 0;
+    showGpsItem(OSD_GPS_SATS, 0, 2);
+
+    osdRender();
+
+    TEST_ASSERT_EQUAL_HEX16(SYM_SAT_L, osdCharAt(0, 2));
+    TEST_ASSERT_EQUAL_HEX16(SYM_SAT_R, osdCharAt(1, 2));
+    TEST_ASSERT_EQUAL_HEX16(' ', osdCharAt(2, 2));
+    TEST_ASSERT_EQUAL_HEX16('0', osdCharAt(3, 2));
+    TEST_ASSERT_EQUAL_HEX16(SYM_BLANK, osdCharAt(4, 2));
+}
+
+static void test_gps_sats_seven_rendered(void)
+{
+    s_gnssFix.satellites = 7;
+    s_gnssFix.valid = true;
+    s_gnssHwStatus = 0;
+    showGpsItem(OSD_GPS_SATS, 0, 2);
+
+    osdRender();
+
+    TEST_ASSERT_EQUAL_HEX16(SYM_SAT_L, osdCharAt(0, 2));
+    TEST_ASSERT_EQUAL_HEX16(SYM_SAT_R, osdCharAt(1, 2));
+    TEST_ASSERT_EQUAL_HEX16(' ', osdCharAt(2, 2));
+    TEST_ASSERT_EQUAL_HEX16('7', osdCharAt(3, 2));
+}
+
+static void test_gps_sats_hw_unavailable_no_fix_shows_alert(void)
+{
+    s_gnssFix.satellites = 7;
+    s_gnssFix.valid = false;
+    s_gnssHwStatus = 2;
+    showGpsItem(OSD_GPS_SATS, 0, 2);
+
+    osdRender();
+
+    TEST_ASSERT_EQUAL_HEX16(SYM_SAT_L, osdCharAt(0, 2));
+    TEST_ASSERT_EQUAL_HEX16(SYM_SAT_R, osdCharAt(1, 2));
+    TEST_ASSERT_EQUAL_HEX16(SYM_ALERT, osdCharAt(2, 2));
+    TEST_ASSERT_EQUAL_HEX16(SYM_BLANK, osdCharAt(3, 2));
+}
+
+static void test_gps_speed_metric_kmh(void)
+{
+    s_gnssFix.speedCms = 1000;
+    showGpsItem(OSD_GPS_SPEED, 0, 3);
+
+    osdRender();
+
+    TEST_ASSERT_EQUAL_HEX16(' ', osdCharAt(0, 3));
+    TEST_ASSERT_EQUAL_HEX16('3', osdCharAt(1, 3));
+    TEST_ASSERT_EQUAL_HEX16('6', osdCharAt(2, 3));
+    TEST_ASSERT_EQUAL_HEX16(SYM_KMH, osdCharAt(3, 3));
+    TEST_ASSERT_EQUAL_HEX16(SYM_BLANK, osdCharAt(4, 3));
+}
+
+static void test_gps_lat_coordinate_bytes(void)
+{
+    static const uint8_t expected[] = {
+        SYM_LAT, 0x34, 0xA9, SYM_ZERO_HALF_LEADING_DOT,
+        '0', '0', '0', '0', '0', '0',
+    };
+
+    s_gnssFix.latE7 = 480000000;
+    showGpsItem(OSD_GPS_LAT, 0, 4);
+
+    osdRender();
+
+    assertRowBytes(0, 4, expected, sizeof(expected));
+    TEST_ASSERT_EQUAL_HEX16(SYM_BLANK, osdCharAt(10, 4));
+}
+
+static void test_gps_lon_coordinate_bytes(void)
+{
+    static const uint8_t expected[] = {
+        SYM_LON, 0x31, 0xA2, SYM_ZERO_HALF_LEADING_DOT,
+        '0', '0', '0', '0', '0', '0',
+    };
+
+    s_gnssFix.lonE7 = 110000000;
+    showGpsItem(OSD_GPS_LON, 0, 5);
+
+    osdRender();
+
+    assertRowBytes(0, 5, expected, sizeof(expected));
+    TEST_ASSERT_EQUAL_HEX16(SYM_BLANK, osdCharAt(10, 5));
+}
+
+static void test_gps_hdop_centi_bytes(void)
+{
+    static const uint8_t expected[] = {SYM_HDP_L, SYM_HDP_R, 0xA2, 0xB3};
+
+    s_gnssFix.hdop = 123;
+    showGpsItem(OSD_GPS_HDOP, 0, 6);
+
+    osdRender();
+
+    assertRowBytes(0, 6, expected, sizeof(expected));
+    TEST_ASSERT_EQUAL_HEX16(SYM_BLANK, osdCharAt(4, 6));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -593,5 +735,12 @@ int main(void)
     RUN_TEST(test_heading_graph_invalid_draws_alternating_lines);
     RUN_TEST(test_attitude_roll_uses_centidegrees);
     RUN_TEST(test_attitude_pitch_uses_centidegrees);
+    RUN_TEST(test_gps_sats_zero_no_alert);
+    RUN_TEST(test_gps_sats_seven_rendered);
+    RUN_TEST(test_gps_sats_hw_unavailable_no_fix_shows_alert);
+    RUN_TEST(test_gps_speed_metric_kmh);
+    RUN_TEST(test_gps_lat_coordinate_bytes);
+    RUN_TEST(test_gps_lon_coordinate_bytes);
+    RUN_TEST(test_gps_hdop_centi_bytes);
     return UNITY_END();
 }

@@ -12,6 +12,7 @@
 #include "led_effect.h"
 #include "led_strip.h"
 #include "mock_ws2812.h"
+#include "nav/nmea.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -52,9 +53,30 @@ bool paramSet(const char *name, int32_t in, int32_t *applied)
     return true;
 }
 
+static bool s_gnssHaveFix;
+static gnssFix_t s_gnssFix;
+static bool s_gnssHasCommunication;
+
+bool gnssGetFix(gnssFix_t *out)
+{
+    if (!s_gnssHaveFix) {
+        return false;
+    }
+    *out = s_gnssFix;
+    return true;
+}
+
+bool gnssSolutionHasCommunication(void)
+{
+    return s_gnssHasCommunication;
+}
+
 void setUp(void)
 {
     mockWs2812Reset();
+    s_gnssHaveFix = false;
+    memset(&s_gnssFix, 0, sizeof(s_gnssFix));
+    s_gnssHasCommunication = false;
 }
 
 void tearDown(void)
@@ -267,6 +289,113 @@ static void test_effect_repaints_at_5hz_and_skips_identical_frames(void)
     assertPixel(0, 255, 255, 255);
 }
 
+/*
+ * GPS layer fixtures.  iNav io/ledstrip.c:643-663 maps SENSOR_GPS to
+ * gnssSolutionHasCommunication(), GPS_FIX to gnssGetFix().valid, and paints
+ * GPSNOSATS/NOLOCK/LOCKED from the special-colour table.  The base function
+ * code 5 is LED_FUNCTION_GPS (led_effect.c ledBaseFunction_e order).
+ */
+static void configureGpsStrip(void)
+{
+    ledHsv_t red = {0, 0, 255};
+    ledHsv_t green = {120, 0, 255};
+    ledHsv_t blue = {240, 0, 255};
+    ledHsv_t black = {0, 0, 0};
+
+    ledConfigInit();
+    TEST_ASSERT_TRUE(ledConfigSetColor(0, &red));
+    TEST_ASSERT_TRUE(ledConfigSetColor(1, &green));
+    TEST_ASSERT_TRUE(ledConfigSetColor(2, &blue));
+    TEST_ASSERT_TRUE(ledConfigSetColor(3, &black));
+    /* Special-colour indexes follow ledSpecialColor_e: 3 BACKGROUND,
+     * 5 GPSNOSATS, 6 GPSNOLOCK, 7 GPSLOCKED. */
+    TEST_ASSERT_TRUE(ledConfigSetSpecialColor(3, 3));
+    TEST_ASSERT_TRUE(ledConfigSetSpecialColor(5, 0));
+    TEST_ASSERT_TRUE(ledConfigSetSpecialColor(6, 1));
+    TEST_ASSERT_TRUE(ledConfigSetSpecialColor(7, 2));
+
+    for (uint16_t i = 0; i < 4; i++) {
+        ledConfig_t config;
+
+        memset(&config, 0, sizeof(config));
+        config.position = i;
+        config.function = 5; /* LED_FUNCTION_GPS */
+        TEST_ASSERT_TRUE(ledConfigSet(i, &config));
+    }
+    TEST_ASSERT_TRUE(ledStripInit(8, 4));
+}
+
+static void gpsLayerTick(void)
+{
+    /* Repaint slots are the even tick counts; 400 ms is the GPS timer. */
+    ledEffectTick(0);
+    ledEffectTick(200);
+    ledEffectTick(400);
+}
+
+static void test_effect_gps_layer_active_without_communication(void)
+{
+    ledEffectInit();
+    configureGpsStrip();
+    s_gnssHaveFix = true;
+    s_gnssFix.satellites = 7;
+    s_gnssFix.valid = true;
+    s_gnssHasCommunication = false;
+
+    gpsLayerTick();
+
+    /* No communication wins over the stale 7-satellite fix. */
+    assertPixel(0, 0, 255, 0);
+}
+
+static void test_effect_gps_layer_no_satellites(void)
+{
+    ledEffectInit();
+    configureGpsStrip();
+    s_gnssHaveFix = true;
+    s_gnssFix.satellites = 0;
+    s_gnssFix.valid = false;
+    s_gnssHasCommunication = true;
+
+    gpsLayerTick();
+
+    assertPixel(0, 0, 255, 0);
+}
+
+static void test_effect_gps_layer_no_lock(void)
+{
+    ledEffectInit();
+    configureGpsStrip();
+    s_gnssHaveFix = true;
+    s_gnssFix.satellites = 7;
+    s_gnssFix.valid = false;
+    s_gnssHasCommunication = true;
+
+    ledEffectTick(0);
+    assertPixel(0, 0, 255, 0);
+    ledEffectTick(200);
+    ledEffectTick(400);
+
+    assertPixel(0, 255, 0, 0);
+}
+
+static void test_effect_gps_layer_locked(void)
+{
+    ledEffectInit();
+    configureGpsStrip();
+    s_gnssHaveFix = true;
+    s_gnssFix.satellites = 7;
+    s_gnssFix.valid = true;
+    s_gnssHasCommunication = true;
+
+    ledEffectTick(0);
+    assertPixel(0, 0, 0, 0);
+    ledEffectTick(200);
+    ledEffectTick(400);
+
+    assertPixel(0, 0, 0, 255);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -283,5 +412,9 @@ int main(void)
     RUN_TEST(test_reinit_updates_active_length);
     RUN_TEST(test_invalid_reinit_keeps_previous_length);
     RUN_TEST(test_effect_repaints_at_5hz_and_skips_identical_frames);
+    RUN_TEST(test_effect_gps_layer_active_without_communication);
+    RUN_TEST(test_effect_gps_layer_no_satellites);
+    RUN_TEST(test_effect_gps_layer_no_lock);
+    RUN_TEST(test_effect_gps_layer_locked);
     return UNITY_END();
 }

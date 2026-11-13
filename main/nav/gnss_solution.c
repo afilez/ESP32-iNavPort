@@ -8,10 +8,14 @@
 
 #include "nav/gnss_solution.h"
 
+#include "config/feature_map.h"
 #include "config/param.h"
 #include "platform.h"
 
 #include <stddef.h>
+
+/* Targets that do not link feature_map.c resolve this to NULL. */
+__attribute__((weak)) bool feature(uint32_t mask);
 
 #define GNSS_INIT_DELAY_MS 500U
 #define GNSS_MIN_SATS_DEFAULT 6
@@ -29,11 +33,12 @@ static gnssFix_t s_driver;
 static gnssFix_t s_published;
 static bool s_haveDriver;
 static bool s_havePublished;
+static bool s_communication;
 
 static uint32_t s_lastMessageMs;
 static uint32_t s_lastLastMs;
 static uint32_t s_lastStateSwitchMs;
-static gnssState_t s_state = GNSS_STATE_RUNNING;
+static gnssState_t s_state = GNSS_STATE_INITIALIZING;
 
 static void (*s_restartFn)(void);
 
@@ -57,6 +62,9 @@ void gnssSolutionReset(void)
 {
     resetSolution(&s_driver);
     resetSolution(&s_published);
+    s_havePublished = true;
+    s_communication = false;
+    s_state = GNSS_STATE_INITIALIZING;
 }
 
 void gnssSolutionWriteDriver(const gnssFix_t *fix)
@@ -83,6 +91,10 @@ void gnssSolutionPublish(bool timeout)
 {
     int32_t minSats = GNSS_MIN_SATS_DEFAULT;
 
+    if (platformMillis() < GNSS_BOOT_DELAY_MS) {
+        return;
+    }
+
     (void)paramGet("gps_min_sats", &minSats);
 
     s_published = s_driver;
@@ -98,6 +110,7 @@ void gnssSolutionPublish(bool timeout)
         gnssSolutionSetProtocolTimeout(platformMillis());
         s_stats.lastMessageDt = (uint16_t)(s_lastMessageMs - s_lastLastMs);
         s_published.timestampMs = s_lastMessageMs;
+        s_communication = true;
     }
 
     s_havePublished = true;
@@ -116,6 +129,28 @@ bool gnssGetFix(gnssFix_t *out)
     return true;
 }
 
+bool gnssSolutionHasCommunication(void)
+{
+    /* iNav gps.c:392-395 sets SENSOR_GPS on non-timeout data; gps.c:583
+       clears it when the protocol timeout fires. */
+    return s_communication;
+}
+
+uint8_t gnssSolutionHwStatus(void)
+{
+    /* iNav diagnostics.c:178-196; isGPSHealthy() is always true (gps.c:642). */
+    if (feature == NULL || !feature(FEATURE_GPS)) {
+        return 0U;
+    }
+    if (gnssSolutionHasCommunication()) {
+        return 1U;
+    }
+    if (gnssStatsSnapshot().timeouts > 4U) {
+        return 2U;
+    }
+    return 0U;
+}
+
 bool gnssSolutionGetDriver(gnssFix_t *out)
 {
     if (out == NULL || !s_haveDriver) {
@@ -129,11 +164,19 @@ void gnssSolutionTick(void)
 {
     uint32_t nowMs = platformMillis();
 
+    if (nowMs < GNSS_BOOT_DELAY_MS) {
+        s_communication = false;
+        s_published.fixType = 0U;
+        s_published.valid = false;
+        return;
+    }
+
     switch (s_state) {
     case GNSS_STATE_RUNNING:
         if ((nowMs - s_lastMessageMs) > GPS_TIMEOUT_MS) {
             s_published.fixType = 0U;
             s_published.valid = false;
+            s_communication = false;
             s_state = GNSS_STATE_LOST;
             s_lastStateSwitchMs = nowMs;
         }

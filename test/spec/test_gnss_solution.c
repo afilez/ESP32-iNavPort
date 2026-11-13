@@ -7,12 +7,19 @@
 
 #include "unity.h"
 
+#include "config/feature_map.h"
 #include "config/param.h"
 #include "fake_clock.h"
 #include "nav/gnss_solution.h"
 #include "nav/nmea.h"
 
 static int s_restartCount;
+static bool s_featureGps;
+
+bool feature(uint32_t mask)
+{
+    return (mask & FEATURE_GPS) != 0U && s_featureGps;
+}
 
 static void restartCallback(void)
 {
@@ -49,8 +56,9 @@ static void publishFix(const gnssFix_t *fix)
 void setUp(void)
 {
     TEST_ASSERT_TRUE(paramInit());
-    fakeClockReset(1000U);
+    fakeClockReset(3000U);
     s_restartCount = 0;
+    s_featureGps = true;
     gnssSolutionSetRestart(restartCallback);
     gnssSolutionReset();
 }
@@ -106,16 +114,70 @@ static void test_validity_requires_3d_fix_and_min_sats(void)
     TEST_ASSERT_FALSE(out.validEPE);
 }
 
+/* Acceptance: iNav gps.c:528-536 clears SENSOR_GPS until GPS_BOOT_DELAY
+ * (3000 ms).  The solution must not report communication before then, and the
+ * boot baseline stays the fixed platformMillis() epoch, not reset time. */
+static void test_acceptance_boot_delay_hides_communication(void)
+{
+    gnssFix_t fix = seedFix(2U);
+    gnssFix_t out;
+    gnssStats_t stats;
+
+    fakeClockReset(0U);
+    gnssSolutionReset();
+    s_restartCount = 0;
+
+    gnssSolutionTick();
+    publishFix(&fix);
+    TEST_ASSERT_FALSE(gnssSolutionHasCommunication());
+
+    fakeClockReset(1000U);
+    gnssSolutionTick();
+    publishFix(&fix);
+    TEST_ASSERT_FALSE(gnssSolutionHasCommunication());
+
+    fakeClockReset(2999U);
+    gnssSolutionTick();
+    publishFix(&fix);
+    TEST_ASSERT_FALSE(gnssSolutionHasCommunication());
+    TEST_ASSERT_TRUE(gnssGetFix(&out));
+    TEST_ASSERT_EQUAL_UINT8(0U, out.fixType);
+    TEST_ASSERT_FALSE(out.valid);
+    TEST_ASSERT_EQUAL_UINT16(9999U, out.hdop);
+    TEST_ASSERT_EQUAL_UINT16(9999U, out.ephCm);
+    TEST_ASSERT_EQUAL_UINT16(9999U, out.epvCm);
+    stats = gnssStatsSnapshot();
+    TEST_ASSERT_EQUAL_UINT32(0U, stats.timeouts);
+    TEST_ASSERT_EQUAL_INT(0, s_restartCount);
+
+    fakeClockReset(3000U);
+    gnssSolutionTick();
+    TEST_ASSERT_EQUAL_INT(1, s_restartCount);
+    stats = gnssStatsSnapshot();
+    TEST_ASSERT_EQUAL_UINT32(0U, stats.timeouts);
+
+    publishFix(&fix);
+    TEST_ASSERT_TRUE(gnssSolutionHasCommunication());
+
+    fakeClockReset(4001U);
+    gnssSolutionTick();
+    TEST_ASSERT_FALSE(gnssSolutionHasCommunication());
+}
+
 static void test_timeout_state_machine(void)
 {
     gnssFix_t fix = seedFix(8U);
     gnssFix_t out;
     gnssStats_t stats;
 
-    fakeClockReset(0U);
-    publishFix(&fix);
+    fakeClockReset(3000U);
+    gnssSolutionTick();
+    TEST_ASSERT_EQUAL_INT(1, s_restartCount);
+    stats = gnssStatsSnapshot();
+    TEST_ASSERT_EQUAL_UINT32(0U, stats.timeouts);
 
-    fakeClockReset(1001U);
+    publishFix(&fix);
+    fakeClockReset(4001U);
     gnssSolutionTick();
     TEST_ASSERT_TRUE(gnssGetFix(&out));
     TEST_ASSERT_EQUAL_UINT8(0U, out.fixType);
@@ -134,7 +196,21 @@ static void test_timeout_state_machine(void)
     TEST_ASSERT_EQUAL_UINT16(9999U, out.ephCm);
     TEST_ASSERT_EQUAL_UINT16(9999U, out.epvCm);
     TEST_ASSERT_EQUAL_INT32(fix.latE7, out.latE7);
-    TEST_ASSERT_EQUAL_INT(1, s_restartCount);
+    TEST_ASSERT_EQUAL_INT(2, s_restartCount);
+}
+
+static void test_communication_is_independent_of_fix(void)
+{
+    gnssFix_t fix = seedFix(0);
+
+    TEST_ASSERT_FALSE(gnssSolutionHasCommunication());
+    publishFix(&fix);
+    TEST_ASSERT_TRUE(gnssSolutionHasCommunication());
+    fakeClockAdvanceMs(1000U);
+    TEST_ASSERT_TRUE(gnssSolutionHasCommunication());
+    fakeClockAdvanceMs(1U);
+    gnssSolutionReset();
+    TEST_ASSERT_FALSE(gnssSolutionHasCommunication());
 }
 
 static void test_publish_records_message_delta_and_timestamp(void)
@@ -156,12 +232,40 @@ static void test_publish_records_message_delta_and_timestamp(void)
     TEST_ASSERT_EQUAL_UINT32(t0 + 100U, out.timestampMs);
 }
 
+static void test_hw_status_feature_communication_and_timeouts(void)
+{
+    gnssFix_t fix = seedFix(8U);
+
+    gnssSolutionReset();
+    TEST_ASSERT_EQUAL_UINT8(0U, gnssSolutionHwStatus());
+
+    publishFix(&fix);
+    TEST_ASSERT_EQUAL_UINT8(1U, gnssSolutionHwStatus());
+    s_featureGps = false;
+    TEST_ASSERT_EQUAL_UINT8(0U, gnssSolutionHwStatus());
+    s_featureGps = true;
+
+    gnssSolutionReset();
+    while (gnssStatsSnapshot().timeouts <= 4U) {
+        gnssStatsTimeout();
+    }
+    TEST_ASSERT_EQUAL_UINT8(2U, gnssSolutionHwStatus());
+    TEST_ASSERT_TRUE(gnssSolutionHwStatus() <= 2U);
+
+    s_featureGps = false;
+    TEST_ASSERT_EQUAL_UINT8(0U, gnssSolutionHwStatus());
+    s_featureGps = true;
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_reset_keeps_position_and_velocity_values);
     RUN_TEST(test_validity_requires_3d_fix_and_min_sats);
+    RUN_TEST(test_communication_is_independent_of_fix);
+    RUN_TEST(test_acceptance_boot_delay_hides_communication);
     RUN_TEST(test_timeout_state_machine);
     RUN_TEST(test_publish_records_message_delta_and_timestamp);
+    RUN_TEST(test_hw_status_feature_communication_and_timeouts);
     return UNITY_END();
 }

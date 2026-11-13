@@ -42,7 +42,7 @@ static uint16_t buildFrame(uint8_t cls, uint8_t id, const uint8_t *payload,
 void setUp(void)
 {
     TEST_ASSERT_TRUE(paramInit());
-    fakeClockReset(1000U);
+    fakeClockReset(3000U);
     ubxParseReset();
     gnssSolutionReset();
 }
@@ -356,6 +356,274 @@ void test_mon_ver_identifies_m9_and_capabilities(void)
     TEST_ASSERT_EQUAL_UINT8(11U, ubxParseProtocolMinor());
 }
 
+/* iNav gps_ublox.h:220-261: 16-byte UBX-NAV-SIG signal entry. */
+static void putNavSigEntry(uint8_t *e, uint8_t gnssId, uint8_t svId,
+                           uint8_t sigId, uint8_t cno, uint8_t quality,
+                           uint16_t sigFlags)
+{
+    memset(e, 0, 16U);
+    e[0] = gnssId;
+    e[1] = svId;
+    e[2] = sigId;
+    e[4] = 0xFFU; /* prRes low */
+    e[5] = 0xFFU; /* prRes high */
+    e[6] = cno;
+    e[7] = quality;
+    putU16(&e[10], sigFlags);
+}
+
+/* iNav gps_ublox.h:376-391: 12-byte UBX-NAV-SAT satellite entry. */
+static void putNavSatEntry(uint8_t *e, uint8_t gnssId, uint8_t svId,
+                           uint8_t cno, uint32_t flags)
+{
+    memset(e, 0, 12U);
+    e[0] = gnssId;
+    e[1] = svId;
+    e[2] = cno;
+    putU32(&e[8], flags);
+}
+
+void test_nav_sig_table_fields(void)
+{
+    uint8_t p[8U + (2U * 16U)] = {0};
+    gnssUbxSatellite_t sat;
+
+    putU32(&p[0], 123456U);
+    p[4] = 0U; /* version */
+    p[5] = 2U; /* numSigs */
+    putNavSigEntry(&p[8], 0U, 5U, 0U, 42U, 7U, 0x0003U);
+    putNavSigEntry(&p[8U + 16U], 6U, 12U, 1U, 35U, 4U, 0x0023U);
+
+    feedNav(0x43U, p, sizeof(p));
+
+    TEST_ASSERT_EQUAL_UINT8(GNSS_UBX_MAX_SATELLITES, gnssUbxSatelliteCount());
+
+    TEST_ASSERT_TRUE(gnssUbxGetSatellite(0U, &sat));
+    TEST_ASSERT_EQUAL_UINT8(0U, sat.gnssId);
+    TEST_ASSERT_EQUAL_UINT8(5U, sat.svId);
+    TEST_ASSERT_EQUAL_UINT8(0U, sat.sigId);
+    TEST_ASSERT_EQUAL_UINT8(42U, sat.cno);
+    TEST_ASSERT_EQUAL_UINT8(7U, sat.quality);
+    TEST_ASSERT_EQUAL_UINT16(0x0003U, sat.sigFlags);
+
+    TEST_ASSERT_TRUE(gnssUbxGetSatellite(1U, &sat));
+    TEST_ASSERT_EQUAL_UINT8(6U, sat.gnssId);
+    TEST_ASSERT_EQUAL_UINT8(12U, sat.svId);
+    TEST_ASSERT_EQUAL_UINT8(1U, sat.sigId);
+    TEST_ASSERT_EQUAL_UINT8(35U, sat.cno);
+    TEST_ASSERT_EQUAL_UINT8(4U, sat.quality);
+    TEST_ASSERT_EQUAL_UINT16(0x0023U, sat.sigFlags);
+
+    TEST_ASSERT_FALSE(gnssUbxGetSatellite(2U, &sat));
+    TEST_ASSERT_FALSE(gnssUbxGetSatellite(GNSS_UBX_MAX_SATELLITES, &sat));
+}
+
+void test_nav_sat_fallback_mapping(void)
+{
+    uint8_t p[8U + (2U * 12U)] = {0};
+    gnssUbxSatellite_t sat;
+
+    putU32(&p[0], 123456U);
+    p[4] = 0U; /* version */
+    p[5] = 2U; /* numSvs */
+    putNavSatEntry(&p[8], 2U, 9U, 20U, 0x00000022U);
+    putNavSatEntry(&p[8U + 12U], 6U, 31U, 11U, 0x00000015U);
+
+    feedNav(0x35U, p, sizeof(p));
+
+    TEST_ASSERT_EQUAL_UINT8(GNSS_UBX_MAX_SATELLITES, gnssUbxSatelliteCount());
+
+    TEST_ASSERT_TRUE(gnssUbxGetSatellite(0U, &sat));
+    TEST_ASSERT_EQUAL_UINT8(2U, sat.gnssId);
+    TEST_ASSERT_EQUAL_UINT8(9U, sat.svId);
+    TEST_ASSERT_EQUAL_UINT8(0U, sat.sigId);
+    TEST_ASSERT_EQUAL_UINT8(20U, sat.cno);
+    TEST_ASSERT_EQUAL_UINT8(2U, sat.quality);   /* flags & 0x07 */
+    TEST_ASSERT_EQUAL_UINT16(2U, sat.sigFlags); /* (flags >> 4) & 0x03 */
+
+    TEST_ASSERT_TRUE(gnssUbxGetSatellite(1U, &sat));
+    TEST_ASSERT_EQUAL_UINT8(6U, sat.gnssId);
+    TEST_ASSERT_EQUAL_UINT8(31U, sat.svId);
+    TEST_ASSERT_EQUAL_UINT8(0U, sat.sigId);
+    TEST_ASSERT_EQUAL_UINT8(11U, sat.cno);
+    TEST_ASSERT_EQUAL_UINT8(5U, sat.quality);
+    TEST_ASSERT_EQUAL_UINT16(1U, sat.sigFlags);
+
+    TEST_ASSERT_FALSE(gnssUbxGetSatellite(2U, &sat));
+}
+
+void test_nav_sig_is_priority_over_nav_sat(void)
+{
+    uint8_t satPayload[8U + 12U] = {0};
+    uint8_t sigPayload[8U + 16U] = {0};
+    gnssUbxSatellite_t sat;
+
+    satPayload[5] = 1U; /* numSvs */
+    putNavSatEntry(&satPayload[8], 2U, 9U, 20U, 0x00000031U);
+    feedNav(0x35U, satPayload, sizeof(satPayload));
+
+    TEST_ASSERT_TRUE(gnssUbxGetSatellite(0U, &sat));
+    TEST_ASSERT_EQUAL_UINT8(2U, sat.gnssId);
+    TEST_ASSERT_EQUAL_UINT8(9U, sat.svId);
+
+    sigPayload[5] = 1U; /* numSigs */
+    putNavSigEntry(&sigPayload[8], 0U, 5U, 3U, 42U, 7U, 0x0003U);
+    feedNav(0x43U, sigPayload, sizeof(sigPayload));
+
+    /* A later NAV-SAT must not overwrite the active NAV-SIG table. */
+    satPayload[5] = 1U;
+    putNavSatEntry(&satPayload[8], 4U, 30U, 10U, 0x00000044U);
+    feedNav(0x35U, satPayload, sizeof(satPayload));
+
+    TEST_ASSERT_TRUE(gnssUbxGetSatellite(0U, &sat));
+    TEST_ASSERT_EQUAL_UINT8(0U, sat.gnssId);
+    TEST_ASSERT_EQUAL_UINT8(5U, sat.svId);
+    TEST_ASSERT_EQUAL_UINT8(3U, sat.sigId);
+    TEST_ASSERT_EQUAL_UINT8(42U, sat.cno);
+    TEST_ASSERT_EQUAL_UINT8(7U, sat.quality);
+    TEST_ASSERT_EQUAL_UINT16(0x0003U, sat.sigFlags);
+}
+
+void test_nav_sig_truncates_at_capacity(void)
+{
+    uint8_t p[8U + (GNSS_UBX_MAX_SATELLITES * 16U)] = {0};
+    gnssUbxSatellite_t sat;
+
+    p[4] = 0U; /* version */
+    p[5] = (uint8_t)(GNSS_UBX_MAX_SATELLITES + 1U); /* declares 65 */
+    for (uint8_t i = 0U; i < GNSS_UBX_MAX_SATELLITES; i++) {
+        putNavSigEntry(&p[8U + (i * 16U)], 0U, i, 0U, 30U, 4U, 0x0001U);
+    }
+    /* The declared extra entry is not present in the payload. */
+    feedNav(0x43U, p, sizeof(p));
+
+    TEST_ASSERT_TRUE(gnssUbxGetSatellite(0U, &sat));
+    TEST_ASSERT_EQUAL_UINT8(0U, sat.svId);
+    TEST_ASSERT_TRUE(gnssUbxGetSatellite(GNSS_UBX_MAX_SATELLITES - 1U, &sat));
+    TEST_ASSERT_EQUAL_UINT8(GNSS_UBX_MAX_SATELLITES - 1U, sat.svId);
+    TEST_ASSERT_FALSE(gnssUbxGetSatellite(GNSS_UBX_MAX_SATELLITES, &sat));
+}
+
+void test_nav_sat_truncates_at_capacity(void)
+{
+    uint8_t p[8U + (70U * 12U)] = {0};
+    gnssUbxSatellite_t sat;
+
+    p[5] = 70U; /* numSvs */
+    for (uint8_t i = 0U; i < 70U; i++) {
+        putNavSatEntry(&p[8U + (i * 12U)], 0U, i, 30U, 0x00000014U);
+    }
+    feedNav(0x35U, p, sizeof(p));
+
+    TEST_ASSERT_TRUE(gnssUbxGetSatellite(0U, &sat));
+    TEST_ASSERT_EQUAL_UINT8(0U, sat.svId);
+    TEST_ASSERT_TRUE(gnssUbxGetSatellite(GNSS_UBX_MAX_SATELLITES - 1U, &sat));
+    TEST_ASSERT_EQUAL_UINT8(GNSS_UBX_MAX_SATELLITES - 1U, sat.svId);
+    TEST_ASSERT_FALSE(gnssUbxGetSatellite(GNSS_UBX_MAX_SATELLITES, &sat));
+}
+
+void test_new_satellite_table_clears_old_entries(void)
+{
+    uint8_t p[8U + (2U * 16U)] = {0};
+    gnssUbxSatellite_t sat;
+
+    p[4] = 0U;
+    p[5] = 2U;
+    putNavSigEntry(&p[8], 0U, 1U, 0U, 40U, 7U, 0x0003U);
+    putNavSigEntry(&p[8U + 16U], 0U, 2U, 0U, 41U, 7U, 0x0003U);
+    feedNav(0x43U, p, sizeof(p));
+    TEST_ASSERT_TRUE(gnssUbxGetSatellite(1U, &sat));
+
+    memset(p, 0, sizeof(p));
+    p[4] = 0U;
+    p[5] = 1U;
+    putNavSigEntry(&p[8], 0U, 7U, 0U, 44U, 5U, 0x0001U);
+    feedNav(0x43U, p, sizeof(p));
+
+    TEST_ASSERT_TRUE(gnssUbxGetSatellite(0U, &sat));
+    TEST_ASSERT_EQUAL_UINT8(7U, sat.svId);
+    TEST_ASSERT_FALSE(gnssUbxGetSatellite(1U, &sat));
+    TEST_ASSERT_FALSE(gnssUbxGetSatellite(2U, &sat));
+}
+
+void test_satellite_clear_and_parser_reset(void)
+{
+    uint8_t sigPayload[8U + 16U] = {0};
+    uint8_t satPayload[8U + 12U] = {0};
+    gnssUbxSatellite_t sat;
+
+    sigPayload[5] = 1U;
+    putNavSigEntry(&sigPayload[8], 0U, 5U, 0U, 42U, 7U, 0x0003U);
+    feedNav(0x43U, sigPayload, sizeof(sigPayload));
+    TEST_ASSERT_TRUE(gnssUbxGetSatellite(0U, &sat));
+
+    gnssUbxSatellitesClear();
+    TEST_ASSERT_EQUAL_UINT8(GNSS_UBX_MAX_SATELLITES, gnssUbxSatelliteCount());
+    TEST_ASSERT_FALSE(gnssUbxGetSatellite(0U, &sat));
+
+    /* Clearing the table also releases the NAV-SIG priority. */
+    satPayload[5] = 1U;
+    putNavSatEntry(&satPayload[8], 2U, 9U, 20U, 0x00000022U);
+    feedNav(0x35U, satPayload, sizeof(satPayload));
+    TEST_ASSERT_TRUE(gnssUbxGetSatellite(0U, &sat));
+    TEST_ASSERT_EQUAL_UINT8(2U, sat.gnssId);
+
+    ubxParseReset();
+    TEST_ASSERT_FALSE(gnssUbxGetSatellite(0U, &sat));
+}
+
+void test_satellite_short_payloads_are_safe(void)
+{
+    uint8_t sigHeader[6] = {0};
+    uint8_t satHeader[10] = {0};
+    gnssUbxSatellite_t sat;
+
+    sigHeader[4] = 0U;
+    sigHeader[5] = 2U; /* declares 2 entries, payload truncated */
+    feedNav(0x43U, sigHeader, sizeof(sigHeader));
+    TEST_ASSERT_FALSE(gnssUbxGetSatellite(0U, &sat));
+
+    satHeader[5] = 2U; /* declares 2 entries, payload truncated */
+    feedNav(0x35U, satHeader, sizeof(satHeader));
+    TEST_ASSERT_FALSE(gnssUbxGetSatellite(0U, &sat));
+}
+
+void test_satellite_frames_do_not_change_fix(void)
+{
+    uint8_t pvt[92] = {0};
+    uint8_t sigPayload[8U + 16U] = {0};
+    uint8_t satPayload[8U + 12U] = {0};
+    gnssFix_t before;
+    gnssFix_t after;
+    gnssFix_t pubBefore;
+    gnssFix_t pubAfter;
+
+    pvt[20] = 3U;
+    pvt[21] = 1U;
+    pvt[23] = 11U;
+    putI32(&pvt[24], 115166667);
+    putI32(&pvt[28], 481173000);
+    putI32(&pvt[36], 545400);
+    feedNav(0x07U, pvt, sizeof(pvt));
+    TEST_ASSERT_TRUE(gnssSolutionGetDriver(&before));
+    TEST_ASSERT_TRUE(gnssGetFix(&pubBefore));
+
+    sigPayload[5] = 1U;
+    putNavSigEntry(&sigPayload[8], 0U, 5U, 0U, 42U, 7U, 0x0003U);
+    feedNav(0x43U, sigPayload, sizeof(sigPayload));
+
+    satPayload[5] = 1U;
+    putNavSatEntry(&satPayload[8], 2U, 9U, 20U, 0x00000022U);
+    feedNav(0x35U, satPayload, sizeof(satPayload));
+
+    TEST_ASSERT_TRUE(gnssSolutionGetDriver(&after));
+    TEST_ASSERT_EQUAL_MEMORY(&before, &after, sizeof(before));
+    TEST_ASSERT_TRUE(gnssGetFix(&pubAfter));
+    TEST_ASSERT_EQUAL_MEMORY(&pubBefore, &pubAfter, sizeof(pubBefore));
+    TEST_ASSERT_EQUAL_UINT8(11U, after.satellites);
+    TEST_ASSERT_EQUAL_INT32(481173000, after.latE7);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -371,5 +639,14 @@ int main(void)
     RUN_TEST(test_nav_timeutc_invalid_sets_flag_false);
     RUN_TEST(test_nav_sol_hdop_is_raw_position_dop);
     RUN_TEST(test_mon_ver_identifies_m9_and_capabilities);
+    RUN_TEST(test_nav_sig_table_fields);
+    RUN_TEST(test_nav_sat_fallback_mapping);
+    RUN_TEST(test_nav_sig_is_priority_over_nav_sat);
+    RUN_TEST(test_nav_sig_truncates_at_capacity);
+    RUN_TEST(test_nav_sat_truncates_at_capacity);
+    RUN_TEST(test_new_satellite_table_clears_old_entries);
+    RUN_TEST(test_satellite_clear_and_parser_reset);
+    RUN_TEST(test_satellite_short_payloads_are_safe);
+    RUN_TEST(test_satellite_frames_do_not_change_fix);
     return UNITY_END();
 }

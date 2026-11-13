@@ -194,8 +194,9 @@ void test_valset_sequence_has_five_groups(void)
     expectFrame(frame, n, 0x06U, 0x16U, 8U);
     ackFrame(frame);
 
-    n = nextFrame(frame); /* M8/M9 CFG-GNSS, 4 blocks */
-    expectFrame(frame, n, 0x06U, 0x3EU, 36U);
+    n = nextFrame(frame); /* M8/M9 CFG-GNSS, SBAS only by default */
+    expectFrame(frame, n, 0x06U, 0x3EU, 12U);
+    TEST_ASSERT_EQUAL_UINT8(1U, frame[9]);
     ackFrame(frame);
     advance(20U);
     gnssUbxProcess();
@@ -246,7 +247,7 @@ void test_m8_sequence_uses_six_nmea_and_eight_ubx_frames(void)
     ackFrame(frame);
 
     n = nextFrame(frame);
-    expectFrame(frame, n, 0x06U, 0x3EU, 36U);
+    expectFrame(frame, n, 0x06U, 0x3EU, 12U);
     ackFrame(frame);
     advance(20U);
     gnssUbxProcess();
@@ -404,9 +405,211 @@ void test_builders_keep_documented_lengths(void)
 
     TEST_ASSERT_EQUAL_UINT16(6U, ubxCfgBuildRate(payload, 10U));
     TEST_ASSERT_EQUAL_UINT16(8U, ubxCfgBuildSbas(payload, 6U));
-    TEST_ASSERT_EQUAL_UINT16(36U, ubxCfgBuildGnss(payload, false, false, false));
+    TEST_ASSERT_EQUAL_UINT16(12U,
+        ubxCfgBuildGnss(payload, false, false, false, 0U));
+    TEST_ASSERT_EQUAL_UINT8(1U, payload[3]);
+    TEST_ASSERT_EQUAL_UINT16(20U,
+        ubxCfgBuildGnss(payload, true, false, false, UBX_CAP_GALILEO));
+    TEST_ASSERT_EQUAL_UINT8(2U, payload[3]);
+    TEST_ASSERT_EQUAL_UINT16(36U, ubxCfgBuildGnss(payload, true, true, true,
+        UBX_CAP_GALILEO | UBX_CAP_BEIDOU | UBX_CAP_GLONASS));
     TEST_ASSERT_EQUAL_UINT8(4U, payload[3]);
-    TEST_ASSERT_EQUAL_UINT16(36U, ubxCfgBuildGnss(payload, true, true, true));
+}
+
+void test_gnss_payload_sbas_only(void)
+{
+    uint8_t payload[128];
+    int32_t applied = -1;
+    static const uint8_t expected[12] = {
+        0x00U, 0x00U, 0xFFU, 0x01U,
+        0x01U, 0x01U, 0x03U, 0x00U, 0x01U, 0x00U, 0x01U, 0x00U
+    };
+
+    TEST_ASSERT_TRUE(paramSet("gps_sbas_mode", 0, &applied));
+    TEST_ASSERT_EQUAL_UINT16(12U,
+        ubxCfgBuildGnss(payload, true, true, true, 0U));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, payload, 12U);
+}
+
+void test_gnss_payload_gates_on_capability_and_parameter(void)
+{
+    uint8_t payload[128];
+    int32_t applied = -1;
+    static const uint8_t expected[20] = {
+        0x00U, 0x00U, 0xFFU, 0x02U,
+        0x01U, 0x01U, 0x03U, 0x00U, 0x01U, 0x00U, 0x01U, 0x00U,
+        0x02U, 0x04U, 0x08U, 0x00U, 0x01U, 0x00U, 0x01U, 0x00U
+    };
+
+    TEST_ASSERT_TRUE(paramSet("gps_sbas_mode", 0, &applied));
+    TEST_ASSERT_EQUAL_UINT16(12U,
+        ubxCfgBuildGnss(payload, false, false, false, UBX_CAP_GALILEO));
+    TEST_ASSERT_EQUAL_UINT8(1U, payload[3]);
+    TEST_ASSERT_EQUAL_UINT16(20U,
+        ubxCfgBuildGnss(payload, true, false, false, UBX_CAP_GALILEO));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, payload, 20U);
+}
+
+void test_gnss10_payload_is_twelve_keys(void)
+{
+    uint8_t payload[128];
+    int32_t applied = -1;
+    static const uint32_t keys[12] = {
+        0x10310020UL, 0x10310005UL, 0x10310021UL, 0x10310007UL,
+        0x10310022UL, 0x1031000DUL, 0x1031000FUL, 0x10310024UL,
+        0x10310012UL, 0x10310014UL, 0x10310025UL, 0x10310018UL};
+    static const uint8_t values[12] = {
+        0U, 0U, 1U, 1U, 1U, 1U, 0U, 1U, 1U, 1U, 0U, 0U};
+
+    TEST_ASSERT_TRUE(paramSet("gps_sbas_mode", 6, &applied));
+    TEST_ASSERT_EQUAL_UINT16(64U,
+        ubxCfgBuildGnss10(payload, true, true, false));
+    TEST_ASSERT_EQUAL_UINT8(0x01U, payload[0]);
+    TEST_ASSERT_EQUAL_UINT8(0x01U, payload[1]);
+    TEST_ASSERT_EQUAL_UINT8(0x00U, payload[2]);
+    TEST_ASSERT_EQUAL_UINT8(0x00U, payload[3]);
+    for (int i = 0; i < 12; i++) {
+        uint16_t base = (uint16_t)(4 + i * 5);
+
+        TEST_ASSERT_EQUAL_HEX8((uint8_t)(keys[i] & 0xFFU), payload[base]);
+        TEST_ASSERT_EQUAL_HEX8((uint8_t)((keys[i] >> 8) & 0xFFU),
+                               payload[base + 1]);
+        TEST_ASSERT_EQUAL_HEX8((uint8_t)((keys[i] >> 16) & 0xFFU),
+                               payload[base + 2]);
+        TEST_ASSERT_EQUAL_HEX8((uint8_t)((keys[i] >> 24) & 0xFFU),
+                               payload[base + 3]);
+        TEST_ASSERT_EQUAL_UINT8(values[i], payload[base + 4]);
+    }
+
+    TEST_ASSERT_TRUE(paramSet("gps_sbas_mode", 0, &applied));
+    TEST_ASSERT_EQUAL_UINT16(64U,
+        ubxCfgBuildGnss10(payload, false, true, true));
+    TEST_ASSERT_EQUAL_UINT8(1U, payload[4 + 0 * 5 + 4]);
+    TEST_ASSERT_EQUAL_UINT8(1U, payload[4 + 1 * 5 + 4]);
+    TEST_ASSERT_EQUAL_UINT8(0U, payload[4 + 2 * 5 + 4]);
+    TEST_ASSERT_EQUAL_UINT8(0U, payload[4 + 3 * 5 + 4]);
+    TEST_ASSERT_EQUAL_UINT8(0U, payload[4 + 5 * 5 + 4]);
+    TEST_ASSERT_EQUAL_UINT8(1U, payload[4 + 6 * 5 + 4]);
+    TEST_ASSERT_EQUAL_UINT8(1U, payload[4 + 10 * 5 + 4]);
+    TEST_ASSERT_EQUAL_UINT8(1U, payload[4 + 11 * 5 + 4]);
+}
+
+static void completeM8Configuration(uint8_t supported)
+{
+    uint8_t frame[FRAME_CAP];
+    int n;
+
+    TEST_ASSERT_TRUE(gnssUbxStart());
+    (void)nextFrame(frame);
+    feedMonVer("00080000", "PROTVER=15.00");
+    (void)nextFrame(frame);
+    feedMonGnss(supported, 3U);
+
+    n = nextFrame(frame);
+    expectFrame(frame, n, 0x06U, 0x24U, 36U);
+    ackFrame(frame);
+    for (int i = 0; i < 6; i++) {
+        (void)nextFrame(frame);
+        ackFrame(frame);
+    }
+    for (int i = 0; i < 8; i++) {
+        (void)nextFrame(frame);
+        ackFrame(frame);
+    }
+    n = nextFrame(frame);
+    expectFrame(frame, n, 0x06U, 0x08U, 6U);
+    ackFrame(frame);
+    n = nextFrame(frame);
+    expectFrame(frame, n, 0x06U, 0x16U, 8U);
+    ackFrame(frame);
+    (void)nextFrame(frame);
+    ackFrame(frame);
+    advance(20U);
+    gnssUbxProcess();
+    TEST_ASSERT_TRUE(gnssUbxIsConfigured());
+}
+
+void test_runtime_poll_known_version_uses_mon_gnss(void)
+{
+    uint8_t frame[FRAME_CAP];
+    int n;
+
+    completeM8Configuration(0x0EU);
+
+    advance(4000U);
+    gnssUbxProcess();
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTakeTx(GNSS_TEST_PORT, frame,
+                                                      FRAME_CAP));
+    advance(1000U);
+    gnssUbxProcess();
+    n = mockSerialPlatformTakeTx(GNSS_TEST_PORT, frame, FRAME_CAP);
+    expectFrame(frame, n, 0x0AU, 0x28U, 0U);
+
+    advance(2000U);
+    gnssUbxProcess();
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTakeTx(GNSS_TEST_PORT, frame,
+                                                      FRAME_CAP));
+    advance(3000U);
+    gnssUbxProcess();
+    n = mockSerialPlatformTakeTx(GNSS_TEST_PORT, frame, FRAME_CAP);
+    expectFrame(frame, n, 0x0AU, 0x28U, 0U);
+}
+
+void test_runtime_poll_unknown_version_polls_ver_then_gnss(void)
+{
+    uint8_t frame[FRAME_CAP];
+    int n;
+
+    completeM8Configuration(0x0EU);
+    ubxParseReset();
+
+    advance(4999U);
+    gnssUbxProcess();
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTakeTx(GNSS_TEST_PORT, frame,
+                                                      FRAME_CAP));
+    advance(1U);
+    gnssUbxProcess();
+    n = mockSerialPlatformTakeTx(GNSS_TEST_PORT, frame, FRAME_CAP);
+    expectFrame(frame, n, 0x0AU, 0x04U, 0U);
+
+    advance(20U);
+    gnssUbxProcess();
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTakeTx(GNSS_TEST_PORT, frame,
+                                                      FRAME_CAP));
+
+    feedMonVer("00080000", "PROTVER=15.00");
+    advance(20U);
+    gnssUbxProcess();
+    n = mockSerialPlatformTakeTx(GNSS_TEST_PORT, frame, FRAME_CAP);
+    expectFrame(frame, n, 0x0AU, 0x28U, 0U);
+
+    advance(2000U);
+    gnssUbxProcess();
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTakeTx(GNSS_TEST_PORT, frame,
+                                                      FRAME_CAP));
+}
+
+void test_runtime_poll_unknown_version_times_out_mon_ver(void)
+{
+    uint8_t frame[FRAME_CAP];
+    int n;
+
+    completeM8Configuration(0x0EU);
+    ubxParseReset();
+
+    advance(5000U);
+    gnssUbxProcess();
+    n = mockSerialPlatformTakeTx(GNSS_TEST_PORT, frame, FRAME_CAP);
+    expectFrame(frame, n, 0x0AU, 0x04U, 0U);
+
+    advance(499U);
+    gnssUbxProcess();
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTakeTx(GNSS_TEST_PORT, frame,
+                                                      FRAME_CAP));
+    advance(1U);
+    gnssUbxProcess();
+    n = mockSerialPlatformTakeTx(GNSS_TEST_PORT, frame, FRAME_CAP);
+    expectFrame(frame, n, 0x0AU, 0x28U, 0U);
 }
 
 int main(void)
@@ -420,5 +623,11 @@ int main(void)
     RUN_TEST(test_gnss_nak_resets_constellation_params);
     RUN_TEST(test_parse_feed_boundaries_are_unchanged);
     RUN_TEST(test_builders_keep_documented_lengths);
+    RUN_TEST(test_gnss_payload_sbas_only);
+    RUN_TEST(test_gnss_payload_gates_on_capability_and_parameter);
+    RUN_TEST(test_gnss10_payload_is_twelve_keys);
+    RUN_TEST(test_runtime_poll_known_version_uses_mon_gnss);
+    RUN_TEST(test_runtime_poll_unknown_version_polls_ver_then_gnss);
+    RUN_TEST(test_runtime_poll_unknown_version_times_out_mon_ver);
     return UNITY_END();
 }

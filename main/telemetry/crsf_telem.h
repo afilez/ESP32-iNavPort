@@ -22,11 +22,13 @@ typedef int (*crsfTelemWriteFn)(const uint8_t *data, int len);
 
 #define CRSF_TELEM_PORT_NONE 0xFFu
 
-/* Returns the frame length, or 0 for a NULL buffer/source, an invalid
- * source, a buffer shorter than the complete frame, or out-of-range fix. */
+/* Returns the frame length, or 0 for a NULL buffer/source or a buffer shorter
+ * than the complete frame.  The GPS altitude is the estimated local Z in
+ * centimetres, matching iNav getEstimatedActualPosition(Z). */
 int crsfBuildAttitudeFrame(const attitudeSnapshot_t *att, uint8_t *buf,
                            int bufSize);
-int crsfBuildPositionFrame(const gnssFix_t *fix, uint8_t *buf, int bufSize);
+int crsfBuildPositionFrame(const gnssFix_t *fix, int32_t estimatedZcm,
+                           uint8_t *buf, int bufSize);
 
 /*
  * Initialise the telemetry writer.  write is the legacy/test callback; the

@@ -18,6 +18,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "hal_uart.h"
+
 /*
  * gps_provider values, matching iNav 8.0 io/gps.h:33-39:
  *   GPS_UBLOX=0, GPS_MSP=1, GPS_FAKE=2, GPS_NMEA=3.
@@ -132,3 +134,42 @@ int gnssUartAvailable(void);
 
 /* Bytes discarded because the ring was full. */
 uint32_t gnssUartOverflowCount(void);
+
+/*
+ * CLI passthrough.  There is no exit path: the flag stays set until reboot.
+ */
+void gnssUartSetPassthrough(bool active);
+bool gnssUartPassthroughActive(void);
+
+/*
+ * Raw read used only by passthrough: pops the ring first, otherwise reads the
+ * port directly.  It bypasses the pump and the uartReadGNSS() guard.
+ */
+int gnssUartReadRaw(uint8_t *buf, int len);
+
+/*
+ * Start the never-returning passthrough task.  Returns false when no task was
+ * created; the caller reports CLI_UNAVAILABLE.
+ */
+bool gnssPassthroughStart(const cliPassthroughIo_t *cli);
+
+/*
+ * Single-step seam: at most one byte each direction.  The production task
+ * loops this forever; tests call it directly.
+ */
+static inline void cliGpsPassthroughStep(const cliPassthroughIo_t *gps,
+                                         const cliPassthroughIo_t *cli)
+{
+    uint8_t byte;
+
+    if (gps != NULL && cli != NULL && gps->read != NULL && cli->write != NULL) {
+        if (gps->read(&byte, 1) == 1) {
+            (void)cli->write(&byte, 1);
+        }
+    }
+    if (gps != NULL && cli != NULL && cli->read != NULL && gps->write != NULL) {
+        if (cli->read(&byte, 1) == 1) {
+            (void)gps->write(&byte, 1);
+        }
+    }
+}

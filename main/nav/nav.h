@@ -82,6 +82,17 @@ bool navigationPositionEstimateIsHealthy(void);
  */
 bool navigationIsBlockingArming(void);
 
+/* iNav navigation.c:4466-4480 navArmingBlocker_e bits, reduced to what this
+ * build can report. */
+#define NAV_ARMING_BLOCKER_MISSING_GPS_FIX (1u << 0)
+
+/*
+ * Bitmask form of the arming gate.  Zero when no navigation mode is configured
+ * and failsafe cannot require one, when the position estimate is healthy, or
+ * when the high-yaw bypass applies; otherwise the missing-GPS-fix bit.
+ */
+uint32_t navArmingBlockerMask(void);
+
 /*
  * Select a state. NAV_WP is rejected while the waypoint list is empty; the
  * state then stays MANUAL and false is returned. An out-of-range enum is

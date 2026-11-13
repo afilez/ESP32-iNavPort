@@ -67,31 +67,6 @@ static bool isDigit(char c)
     return c >= '0' && c <= '9';
 }
 
-static bool parseUnsigned(const char *s, uint16_t len, uint32_t max,
-                          uint32_t *out)
-{
-    uint32_t value = 0;
-    uint16_t i;
-
-    if (len == 0) {
-        return false;
-    }
-    for (i = 0; i < len; i++) {
-        uint32_t digit;
-
-        if (!isDigit(s[i])) {
-            return false;
-        }
-        digit = (uint32_t)(s[i] - '0');
-        if (digit > max || value > (max - digit) / 10U) {
-            return false;
-        }
-        value = value * 10U + digit;
-    }
-    *out = value;
-    return true;
-}
-
 static int32_t decimalPlaces(int32_t scale)
 {
     switch (scale) {
@@ -171,69 +146,6 @@ static bool parseDecimalScale(const char *s, uint16_t len, int32_t scale,
     }
     whole = whole * scale + frac;
     *out = negative ? -whole : whole;
-    return true;
-}
-
-static bool parseUtc(const char *s, uint16_t len, uint32_t *outMs)
-{
-    uint32_t hh;
-    uint32_t mm;
-    uint32_t ss;
-    uint32_t ms = 0;
-    uint16_t i;
-    bool roundUp = false;
-    int32_t got = 0;
-
-    if (len < 6) {
-        return false;
-    }
-    if (!parseUnsigned(s, 2, 23, &hh) ||
-        !parseUnsigned(s + 2, 2, 59, &mm) ||
-        !parseUnsigned(s + 4, 2, 60, &ss)) {
-        return false;
-    }
-    if (len > 6) {
-        if (s[6] != '.') {
-            return false;
-        }
-        for (i = 7; i < len; i++) {
-            if (!isDigit(s[i])) {
-                return false;
-            }
-            if (got < 3) {
-                ms = ms * 10U + (uint32_t)(s[i] - '0');
-                got++;
-            } else if (got == 3) {
-                if (s[i] >= '5') {
-                    roundUp = true;
-                }
-                got++;
-            }
-        }
-        if (got == 0) {
-            return false;
-        }
-        while (got < 3) {
-            ms *= 10U;
-            got++;
-        }
-        if (roundUp) {
-            ms++;
-            if (ms >= 1000U) {
-                ms -= 1000U;
-                ss++;
-                if (ss == 60U) {
-                    ss = 0;
-                    mm++;
-                    if (mm == 60U) {
-                        mm = 0;
-                        hh++;
-                    }
-                }
-            }
-        }
-    }
-    *outMs = ((hh * 3600U + mm * 60U + ss) * 1000U) + ms;
     return true;
 }
 
@@ -380,8 +292,6 @@ static bool sentenceIs(const nmeaField_t *field, const char *sentence)
 
 static bool applyGga(const nmeaField_t *f, uint16_t count)
 {
-    uint32_t utc = s_fix.utcMsOfDay;
-    bool haveUtc = false;
     bool fix;
     int32_t latE7;
     int32_t lonE7;
@@ -394,14 +304,8 @@ static bool applyGga(const nmeaField_t *f, uint16_t count)
         return false;
     }
 
-    /* Local compatibility: GGA time is still parsed.  iNav leaves the GGA
-       time case disabled (gps_nmea.c:134-135); RMC owns date/time. */
-    if (f[1].len > 0U) {
-        if (!parseUtc(f[1].ptr, f[1].len, &utc)) {
-            return false;
-        }
-        haveUtc = true;
-    }
+    /* iNav gps_nmea.c:134-135 leaves the GGA time case disabled; the RMC
+       sentence owns date/time.  Field 1 is ignored on purpose. */
 
     /* iNav gps_nmea.c:150-156: fix means field 6 starts above '0'. */
     fix = f[6].len > 0U && f[6].ptr[0] > '0';
@@ -416,9 +320,6 @@ static bool applyGga(const nmeaField_t *f, uint16_t count)
         /* iNav gps_nmea.c:221-223. */
         s_fix.validVelNE = false;
         s_fix.validVelD = false;
-        if (haveUtc) {
-            s_fix.utcMsOfDay = utc;
-        }
         return true;
     }
 
@@ -463,9 +364,6 @@ static bool applyGga(const nmeaField_t *f, uint16_t count)
     s_fix.validEPE = false;   /* iNav gps_nmea.c:215 */
     s_fix.validVelNE = false; /* iNav gps_nmea.c:221-223 */
     s_fix.validVelD = false;
-    if (haveUtc) {
-        s_fix.utcMsOfDay = utc;
-    }
     return true;
 }
 
@@ -559,15 +457,16 @@ static void finishSentence(uint16_t len)
     if (count == 0) {
         return;
     }
+    /* iNav gps_nmea.c:199: every checksum-valid sentence counts, including
+       undecoded ones such as VTG. */
+    gnssStatsPacket();
     if (sentenceIs(&fields[0], "GPGGA") ||
         sentenceIs(&fields[0], "GNGGA")) {
-        gnssStatsPacket();
         if (!applyGga(fields, count)) {
             return;
         }
     } else if (sentenceIs(&fields[0], "GPRMC") ||
                sentenceIs(&fields[0], "GNRMC")) {
-        gnssStatsPacket();
         if (!applyRmc(fields, count)) {
             return;
         }

@@ -663,6 +663,31 @@ static bool fcNavSolutionValid(void)
     return pos != NULL && pos->valid;
 }
 
+/*
+ * iNav flight/failsafe.c:363-367 GPS inputs.  northCm/eastCm are already
+ * relative to the captured origin, so the distance needs no origin lat/lon.
+ */
+static void fcUpdateFailsafeGpsContext(void)
+{
+    failsafeGpsContext_t context = { false, false, 0u };
+    gnssFix_t fix;
+    const position_t *pos;
+
+    if (gnssGetFix(&fix) && fix.valid) {
+        context.gpsFix = true;
+    }
+    pos = positionGet();
+    if (pos != NULL && pos->originSet) {
+        int64_t north = pos->northCm;
+        int64_t east = pos->eastCm;
+        int64_t distance = sqrtI64(north * north + east * east);
+
+        context.homeSet = true;
+        context.distanceToHomeCm = distance > 0 ? (uint32_t)distance : 0u;
+    }
+    failsafeSetGpsContext(&context);
+}
+
 static void fcApplyModeSwitch(bool navValid)
 {
     outputMode_t mode;
@@ -827,6 +852,7 @@ static void controlSlot(void *arg)
      * timeout drops the injected samples but leaves the O3 arm state alone. */
     hilTick(nowMs);
     mode = controlGetMode();
+    fcUpdateFailsafeGpsContext();
     verdict = failsafeUpdate(rc, nowMs, s_imuValid, s_imuLastMs,
                              mode == OUTPUT_MODE_NAV && navFault);
     /*
@@ -1001,6 +1027,9 @@ static void telemetrySlot(void *arg)
     bool haveFix = gnssGetFix(&fix);
 
     (void)arg;
+    if (!haveFix) {
+        memset(&fix, 0, sizeof(fix));
+    }
     if (attitudeGetSnapshot(&attitude)) {
         attitudePtr = &attitude;
     }
@@ -1011,7 +1040,7 @@ static void telemetrySlot(void *arg)
     ibusMasterProcess();
     ibusEscProcess(fcBridgeGetChannels(), rcOutputIsArmed());
     ibusTelemetryProcess();
-    crsfTelemProcess(nowMs, attitudePtr, haveFix ? &fix : NULL,
+    crsfTelemProcess(nowMs, attitudePtr, &fix,
                      fcTelemetryLinkUp(nowMs), bridgeGetAirspeedKmh());
 }
 

@@ -967,6 +967,72 @@ static void test_yaw_high_bypasses_arming_block(void)
     TEST_ASSERT_FALSE(navigationIsBlockingArming());
 }
 
+static void test_arming_blocker_mask_manual_mode_is_zero(void)
+{
+    makeEstimateUnhealthy();
+
+    TEST_ASSERT_EQUAL_UINT32(0u, navArmingBlockerMask());
+    TEST_ASSERT_FALSE(navigationIsBlockingArming());
+}
+
+static void test_arming_blocker_mask_nav_mode_without_fix(void)
+{
+    configureNavBox(BOXNAVRTH);
+    makeEstimateUnhealthy();
+
+    TEST_ASSERT_EQUAL_UINT32(NAV_ARMING_BLOCKER_MISSING_GPS_FIX,
+                             navArmingBlockerMask());
+    TEST_ASSERT_TRUE(navigationIsBlockingArming());
+}
+
+static void test_arming_blocker_mask_clears_after_recovery(void)
+{
+    configureNavBox(BOXNAVRTH);
+    setPositionCm(0, 0, 0, 0);
+
+    TEST_ASSERT_EQUAL_UINT32(0u, navArmingBlockerMask());
+    TEST_ASSERT_FALSE(navigationIsBlockingArming());
+
+    makeEstimateUnhealthy();
+    TEST_ASSERT_EQUAL_UINT32(NAV_ARMING_BLOCKER_MISSING_GPS_FIX,
+                             navArmingBlockerMask());
+    TEST_ASSERT_TRUE(navigationIsBlockingArming());
+
+    setPositionCm(0, 0, 0, 0);
+    TEST_ASSERT_EQUAL_UINT32(0u, navArmingBlockerMask());
+    TEST_ASSERT_FALSE(navigationIsBlockingArming());
+}
+
+static void test_arming_blocker_mask_failsafe_rth(void)
+{
+    makeEstimateUnhealthy();
+
+    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_RTH;
+    TEST_ASSERT_EQUAL_UINT32(NAV_ARMING_BLOCKER_MISSING_GPS_FIX,
+                             navArmingBlockerMask());
+
+    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_AUTO_LANDING;
+    s_failsafeConfig.failsafe_min_distance_procedure = FAILSAFE_PROCEDURE_RTH;
+    TEST_ASSERT_EQUAL_UINT32(NAV_ARMING_BLOCKER_MISSING_GPS_FIX,
+                             navArmingBlockerMask());
+
+    s_failsafeConfig.failsafe_min_distance_procedure =
+        FAILSAFE_PROCEDURE_AUTO_LANDING;
+    TEST_ASSERT_EQUAL_UINT32(0u, navArmingBlockerMask());
+}
+
+static void test_arming_blocker_mask_yaw_bypass(void)
+{
+    configureNavBox(BOXNAVRTH);
+    makeEstimateUnhealthy();
+
+    s_yawUs = 1750U;
+    TEST_ASSERT_EQUAL_UINT32(NAV_ARMING_BLOCKER_MISSING_GPS_FIX,
+                             navArmingBlockerMask());
+    s_yawUs = 1751U;
+    TEST_ASSERT_EQUAL_UINT32(0u, navArmingBlockerMask());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1012,5 +1078,10 @@ int main(void)
     RUN_TEST(test_arming_blocked_by_configured_nav_mode);
     RUN_TEST(test_arming_blocked_by_failsafe_rth);
     RUN_TEST(test_yaw_high_bypasses_arming_block);
+    RUN_TEST(test_arming_blocker_mask_manual_mode_is_zero);
+    RUN_TEST(test_arming_blocker_mask_nav_mode_without_fix);
+    RUN_TEST(test_arming_blocker_mask_clears_after_recovery);
+    RUN_TEST(test_arming_blocker_mask_failsafe_rth);
+    RUN_TEST(test_arming_blocker_mask_yaw_bypass);
     return UNITY_END();
 }

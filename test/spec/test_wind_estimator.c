@@ -202,6 +202,65 @@ static void test_estimator_drops_validity_after_the_timeout(void)
     TEST_ASSERT_INT_WITHIN(100, 0, windEstimatorHorizontalSpeed(&course));
 }
 
+static void test_estimator_ignores_missing_fix(void)
+{
+    windEstimatorUpdate(1000U, NULL, &s_att);
+
+    TEST_ASSERT_FALSE(windEstimatorValid());
+    TEST_ASSERT_EQUAL_INT32(0, windEstimatorSpeed(0));
+    TEST_ASSERT_EQUAL_INT32(0, windEstimatorSpeed(1));
+    TEST_ASSERT_EQUAL_INT32(0, windEstimatorSpeed(2));
+}
+
+/*
+ * iNav gps.c freezes the solution after the protocol timeout: gnssGetFix()
+ * still returns true, but fix.valid is false.  The estimator must not consume
+ * that sample and may resume once a valid fix returns.
+ */
+static void test_estimator_rejects_timeout_fix_and_recovers(void)
+{
+    unsigned int i;
+    uint32_t lastMs = 0;
+
+    for (i = 0U; i < 400U; i++) {
+        lastMs = 1000U + i * 100U;
+        if ((i & 1U) == 0U) {
+            makeEstimatorAttitude(&s_att, 0);
+            makeEstimatorFix(&s_fix, lastMs, 1200, -100, true);
+        } else {
+            makeEstimatorAttitude(&s_att, 9000);
+            makeEstimatorFix(&s_fix, lastMs, 200, 900, true);
+        }
+        windEstimatorUpdate(lastMs, &s_fix, &s_att);
+    }
+    TEST_ASSERT_TRUE(windEstimatorValid());
+
+    makeEstimatorFix(&s_fix, lastMs + 1U, 1200, -100, true);
+    s_fix.valid = false;
+    windEstimatorUpdate(lastMs + 900001U, &s_fix, &s_att);
+
+    TEST_ASSERT_FALSE(windEstimatorValid());
+    TEST_ASSERT_EQUAL_INT32(0, windEstimatorSpeed(0));
+    TEST_ASSERT_EQUAL_INT32(0, windEstimatorSpeed(1));
+
+    for (i = 0U; i < 400U; i++) {
+        uint32_t nowMs = lastMs + 900002U + i * 100U;
+
+        if ((i & 1U) == 0U) {
+            makeEstimatorAttitude(&s_att, 0);
+            makeEstimatorFix(&s_fix, nowMs, 1200, -100, true);
+        } else {
+            makeEstimatorAttitude(&s_att, 9000);
+            makeEstimatorFix(&s_fix, nowMs, 200, 900, true);
+        }
+        windEstimatorUpdate(nowMs, &s_fix, &s_att);
+    }
+    TEST_ASSERT_TRUE(windEstimatorValid());
+    TEST_ASSERT_INT_WITHIN(10 * Q16_ONE, 200 * Q16_ONE, windEstimatorSpeed(0));
+    TEST_ASSERT_INT_WITHIN(10 * Q16_ONE, -100 * Q16_ONE,
+                           windEstimatorSpeed(1));
+}
+
 static void test_estimator_requires_valid_vertical_velocity(void)
 {
     unsigned int i;
@@ -236,5 +295,7 @@ int main(void)
     RUN_TEST(test_estimator_converges_to_the_analytic_wind);
     RUN_TEST(test_estimator_drops_validity_after_the_timeout);
     RUN_TEST(test_estimator_requires_valid_vertical_velocity);
+    RUN_TEST(test_estimator_ignores_missing_fix);
+    RUN_TEST(test_estimator_rejects_timeout_fix_and_recovers);
     return UNITY_END();
 }

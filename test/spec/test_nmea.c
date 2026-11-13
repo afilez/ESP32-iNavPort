@@ -128,7 +128,7 @@ static void assertFix(const char *body, int32_t latE7, int32_t lonE7,
     TEST_ASSERT_FALSE(fix.validVelNE);
     TEST_ASSERT_FALSE(fix.validVelD);
     TEST_ASSERT_EQUAL_UINT32(utcMs, fix.utcMsOfDay);
-    TEST_ASSERT_EQUAL_UINT32(1000U, fix.timestampMs);
+    TEST_ASSERT_EQUAL_UINT32(3000U, fix.timestampMs);
 }
 
 static uint32_t s_errorsBase;
@@ -139,7 +139,7 @@ void setUp(void)
     fakeUartReset();
     serialInit();
     mockSerialPlatformReset();
-    fakeClockSetMs(1000U);
+    fakeClockSetMs(3000U);
     fakeClockSetUs(1000000U);
     TEST_ASSERT_TRUE(serialOpen(GNSS_TEST_PORT, PORT_FUNCTION_GNSS, 9600u,
                                 frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
@@ -155,7 +155,7 @@ void tearDown(void)
 void test_valid_gga_publishes_fix(void)
 {
     assertFix("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,",
-              481173000, 115166667, 545400, 2U, 8U, 90U, 180U, 180U, false, false, 45319000U);
+              481173000, 115166667, 545400, 2U, 8U, 90U, 180U, 180U, false, false, 0U);
     TEST_ASSERT_EQUAL_UINT32(s_errorsBase, gnssChecksumErrors());
 }
 
@@ -341,19 +341,19 @@ void test_short_gga_keeps_last_fix(void)
 void test_south_west_is_negative(void)
 {
     assertFix("GPGGA,123519,4807.038,S,01131.000,W,2,08,0.9,545.4,M,46.9,M,,",
-              -481173000, -115166667, 545400, 2U, 8U, 90U, 180U, 180U, false, false, 45319000U);
+              -481173000, -115166667, 545400, 2U, 8U, 90U, 180U, 180U, false, false, 0U);
 }
 
 void test_high_precision_fraction(void)
 {
     assertFix("GPGGA,123519,4807.0381234,N,01131.0000000,E,2,08,0.9,545.4,M,46.9,M,,",
-              481173021, 115166667, 545400, 2U, 8U, 90U, 180U, 180U, false, false, 45319000U);
+              481173021, 115166667, 545400, 2U, 8U, 90U, 180U, 180U, false, false, 0U);
 }
 
 void test_e7_rounding_and_carry(void)
 {
     assertFix("GPGGA,123519,4807.038,N,01131.99999995,E,2,08,0.9,545.4,M,46.9,M,,",
-              481173000, 115333333, 545400, 2U, 8U, 90U, 180U, 180U, false, false, 45319000U);
+              481173000, 115333333, 545400, 2U, 8U, 90U, 180U, 180U, false, false, 0U);
 }
 
 void test_no_fix_keeps_position_and_reports_invalid(void)
@@ -392,10 +392,10 @@ void test_timeout_invalidates_after_one_second(void)
     gnssFix_t fix;
 
     feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
-    fakeClockSetMs(2000U);
+    fakeClockSetMs(4000U);
     TEST_ASSERT_TRUE(gnssGetFix(&fix));
     TEST_ASSERT_TRUE(fix.valid);
-    fakeClockSetMs(2001U);
+    fakeClockSetMs(4001U);
     TEST_ASSERT_TRUE(gnssGetFix(&fix));
     TEST_ASSERT_FALSE(fix.valid);
     TEST_ASSERT_EQUAL_INT32(481173000, fix.latE7);
@@ -422,7 +422,7 @@ void test_inject_fix_publishes_valid_fix(void)
     seed.validVelNE = true;
     seed.validVelD = true;
 
-    fakeClockSetMs(1500U);
+    fakeClockSetMs(3500U);
     gnssInjectFix(&seed);
 
     TEST_ASSERT_TRUE(gnssGetFix(&fix));
@@ -440,7 +440,7 @@ void test_inject_fix_publishes_valid_fix(void)
     TEST_ASSERT_EQUAL_INT32(seed.velD_cms, fix.velD_cms);
     TEST_ASSERT_TRUE(fix.validVelNE);
     TEST_ASSERT_TRUE(fix.validVelD);
-    TEST_ASSERT_EQUAL_UINT32(1500U, fix.timestampMs);
+    TEST_ASSERT_EQUAL_UINT32(3500U, fix.timestampMs);
 }
 
 void test_inject_invalid_fix_is_not_valid(void)
@@ -571,6 +571,27 @@ void test_gnss_process_drains_transport(void)
     TEST_ASSERT_EQUAL_INT32(481173000, fix.latE7);
 }
 
+/* Acceptance: iNav gps_nmea.c:134-135 disables GGA time parsing; only RMC
+ * owns date/time. */
+void test_acceptance_gga_does_not_set_time(void)
+{
+    gnssFix_t fix;
+
+    feedBody("GPGGA,123519,4807.038,N,01131.000,E,2,08,0.9,545.4,M,46.9,M,,");
+    TEST_ASSERT_TRUE(gnssGetFix(&fix));
+    TEST_ASSERT_EQUAL_UINT32(0U, fix.utcMsOfDay);
+}
+
+/* Acceptance: iNav gps_nmea.c:199 increments packetCount for every frame with
+ * a valid checksum, including frames it does not decode (e.g. VTG). */
+void test_acceptance_vtg_still_counts_as_packet(void)
+{
+    uint32_t before = gnssStatsSnapshot().packetCount;
+
+    feedBody("GNVTG,90.0,T,,M,10.00,N,18.52,K,A");
+    TEST_ASSERT_EQUAL_UINT32(before + 1U, gnssStatsSnapshot().packetCount);
+}
+
 void test_talkers_gl_ga_are_rejected(void)
 {
     gnssFix_t before;
@@ -659,6 +680,8 @@ int main(void)
     RUN_TEST(test_overlong_sentence_is_dropped_without_overrun);
     RUN_TEST(test_null_and_empty_feed_are_safe);
     RUN_TEST(test_gnss_process_drains_transport);
+    RUN_TEST(test_acceptance_gga_does_not_set_time);
+    RUN_TEST(test_acceptance_vtg_still_counts_as_packet);
     RUN_TEST(test_talkers_gl_ga_are_rejected);
     RUN_TEST(test_talker_gn_is_accepted);
     RUN_TEST(test_rmc_millis_and_date_time);

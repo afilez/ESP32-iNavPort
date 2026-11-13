@@ -11,6 +11,7 @@
 
 #include "config/param.h"
 #include "fc_log.h"
+#include "hal_task.h"
 #include "nav/nmea.h"
 #include "nav/ubx_parse.h"
 #include "platform.h"
@@ -49,6 +50,9 @@ static bool s_ubxScanDone;
 static uint8_t s_ubxScanIndex;
 static uint32_t s_ubxScanNextMs;
 static uint32_t s_ubxTargetBaud;
+static bool s_passthroughActive;
+static cliPassthroughIo_t s_passthroughGps;
+static cliPassthroughIo_t s_passthroughCli;
 
 static void ringReset(void)
 {
@@ -70,6 +74,7 @@ bool gnssUartInit(bool uartReady)
     s_ubxScanDone = false;
     s_ubxScanIndex = 0U;
     s_ubxScanNextMs = 0U;
+    s_passthroughActive = false;
 
     if (!uartReady) {
         return false;
@@ -97,7 +102,7 @@ int gnssUartPump(void)
     uint8_t chunk[GNSS_PUMP_CHUNK];
     int appended = 0;
 
-    if (!s_ready || baudSettling()) {
+    if (s_passthroughActive || !s_ready || baudSettling()) {
         return 0;
     }
 
@@ -134,6 +139,9 @@ int uartReadGNSS(uint8_t *buf, int maxLen, int timeoutMs)
 {
     int count;
 
+    if (s_passthroughActive) {
+        return 0;
+    }
     if (!s_ready || buf == NULL || maxLen <= 0 || baudSettling()) {
         return 0;
     }
@@ -159,6 +167,77 @@ int uartReadGNSS(uint8_t *buf, int maxLen, int timeoutMs)
     }
     s_count -= count;
     return count;
+}
+
+int gnssUartReadRaw(uint8_t *buf, int len)
+{
+    int count;
+
+    if (!s_ready || buf == NULL || len <= 0) {
+        return 0;
+    }
+    if (len > GNSS_RING_SIZE) {
+        len = GNSS_RING_SIZE;
+    }
+    if (s_count == 0) {
+        int got = serialRead(s_portIdentifier, buf, len, 0);
+        return got > 0 ? got : 0;
+    }
+
+    count = s_count < len ? s_count : len;
+    for (int i = 0; i < count; i++) {
+        buf[i] = s_ring[s_head];
+        s_head = (s_head + 1) % GNSS_RING_SIZE;
+    }
+    s_count -= count;
+    return count;
+}
+
+void gnssUartSetPassthrough(bool active)
+{
+    s_passthroughActive = active;
+}
+
+bool gnssUartPassthroughActive(void)
+{
+    return s_passthroughActive;
+}
+
+static int passthroughGpsRead(uint8_t *buf, int cap)
+{
+    return gnssUartReadRaw(buf, cap);
+}
+
+static int passthroughGpsWrite(const uint8_t *buf, int len)
+{
+    return uartWriteGNSS(buf, len);
+}
+
+static void passthroughTask(void *arg)
+{
+    (void)arg;
+    while (1) {
+        for (int i = 0; i < 128; i++) {
+            cliGpsPassthroughStep(&s_passthroughGps, &s_passthroughCli);
+        }
+        platformDelayMs(1);
+    }
+}
+
+bool gnssPassthroughStart(const cliPassthroughIo_t *cli)
+{
+    if (cli == NULL || cli->read == NULL || cli->write == NULL || !s_ready) {
+        return false;
+    }
+    s_passthroughGps.read = passthroughGpsRead;
+    s_passthroughGps.write = passthroughGpsWrite;
+    s_passthroughCli = *cli;
+    gnssUartSetPassthrough(true);
+    if (!halTaskStart(passthroughTask, "gps_passthrough", 4096, 1, NULL)) {
+        gnssUartSetPassthrough(false);
+        return false;
+    }
+    return true;
 }
 
 int uartWriteGNSS(const uint8_t *data, int len)

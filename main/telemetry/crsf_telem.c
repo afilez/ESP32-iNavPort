@@ -1,7 +1,15 @@
 #include "crsf_telem.h"
 
+#include "config/feature_map.h"
+#include "nav/position.h"
 #include "protocol/crsf/crsf_protocol.h"
 #include "uart/serial_port.h"
+
+#include <string.h>
+
+/* The position estimator is optional in host test targets; a weak reference
+ * lets the service run with a zero estimate when it is not linked. */
+extern const position_t *positionGet(void) __attribute__((weak));
 
 #define CRSF_ATTITUDE_PAYLOAD_SIZE 6
 #define CRSF_GPS_PAYLOAD_SIZE      15
@@ -77,9 +85,9 @@ static uint16_t crsfCourse(int32_t courseCdeg)
     return (uint16_t)wrapped;
 }
 
-static uint16_t crsfAltitude(int32_t altMm)
+static uint16_t crsfAltitude(int32_t estimatedZcm)
 {
-    int64_t metres = (int64_t)altMm / 1000 + 1000;
+    int64_t metres = (int64_t)estimatedZcm / 100 + 1000;
 
     if (metres < 0) {
         return 0;
@@ -110,15 +118,12 @@ int crsfBuildAttitudeFrame(const attitudeSnapshot_t *att, uint8_t *buf,
                           buf, (size_t)bufSize);
 }
 
-int crsfBuildPositionFrame(const gnssFix_t *fix, uint8_t *buf, int bufSize)
+int crsfBuildPositionFrame(const gnssFix_t *fix, int32_t estimatedZcm,
+                           uint8_t *buf, int bufSize)
 {
     uint8_t payload[CRSF_GPS_PAYLOAD_SIZE];
 
-    if (fix == NULL || buf == NULL || !fix->valid || bufSize <= 0) {
-        return 0;
-    }
-    if (fix->latE7 < -900000000 || fix->latE7 > 900000000 ||
-        fix->lonE7 < -1800000000 || fix->lonE7 > 1800000000) {
+    if (fix == NULL || buf == NULL || bufSize <= 0) {
         return 0;
     }
 
@@ -126,7 +131,7 @@ int crsfBuildPositionFrame(const gnssFix_t *fix, uint8_t *buf, int bufSize)
     writeBe32(&payload[4], (uint32_t)fix->lonE7);
     writeBe16(&payload[8], crsfGroundSpeed(fix->speedCms));
     writeBe16(&payload[10], crsfCourse(fix->courseCdeg));
-    writeBe16(&payload[12], crsfAltitude(fix->altMm));
+    writeBe16(&payload[12], crsfAltitude(estimatedZcm));
     payload[14] = fix->satellites;
 
     return crsfBuildFrame(CRSF_ADDRESS_FLIGHT_CONTROLLER, CRSF_FRAMETYPE_GPS,
@@ -227,7 +232,19 @@ void crsfTelemProcess(uint32_t nowMs, const attitudeSnapshot_t *att,
         len = crsfBuildAttitudeFrame(att, frame, (int)sizeof(frame));
         break;
     case 1:
-        len = crsfBuildPositionFrame(fix, frame, (int)sizeof(frame));
+        if (feature(FEATURE_GPS)) {
+            const position_t *pos = positionGet();
+            int32_t estimatedZcm = pos != NULL ? pos->altMm / 10 : 0;
+            const gnssFix_t *gpsFix = fix;
+            gnssFix_t zeroFix;
+
+            if (gpsFix == NULL) {
+                memset(&zeroFix, 0, sizeof(zeroFix));
+                gpsFix = &zeroFix;
+            }
+            len = crsfBuildPositionFrame(gpsFix, estimatedZcm, frame,
+                                         (int)sizeof(frame));
+        }
         break;
     default:
         len = crsfBuildAirspeedFrame(CRSF_ADDRESS_FLIGHT_CONTROLLER,

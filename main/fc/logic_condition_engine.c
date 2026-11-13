@@ -18,6 +18,10 @@
 #include "fc/legacy_config.h"
 #include "fc/logic_conditions_internal.h"
 #include "fc/rc_modes.h"
+#include "math/fixed.h"
+#include "nav/gnss_solution.h"
+#include "nav/nmea.h"
+#include "nav/position.h"
 #include "platform.h"
 #include "rc/rc_channels.h"
 #include "rc/rc_output.h"
@@ -34,9 +38,16 @@
 #define OPERAND_LC          4
 #define OPERAND_GVAR        5
 
-#define FLIGHT_THROTTLE_POS 14
-#define FLIGHT_IS_ARMED     17
-#define FLIGHT_IS_FAILSAFE  24
+#define FLIGHT_HOME_DISTANCE 1
+#define FLIGHT_THROTTLE_POS  14
+#define FLIGHT_IS_ARMED      17
+#define FLIGHT_IS_FAILSAFE   24
+#define FLIGHT_GPS_SATS      8
+
+/* Navigation sources are referenced weakly on purpose (see msp_fc.c). */
+__attribute__((weak)) bool gnssGetFix(gnssFix_t *out);
+__attribute__((weak)) uint8_t gnssSolutionHwStatus(void);
+__attribute__((weak)) const position_t *positionGet(void);
 
 #define GVAR_LIMIT 1000
 #define LOGIC_DEGREES_TO_RADIANS 0.017453292519943295
@@ -122,6 +133,37 @@ static bool operandValue(const logicOperand_t *operand, int32_t *out)
             /* This target has no RC throttle channel; the condition is never true. */
             return false;
 #endif
+        case FLIGHT_GPS_SATS: {
+            /* iNav logic_condition.c:690: HW unavailable/unhealthy reads 0. */
+            uint8_t status = gnssSolutionHwStatus != NULL
+                                 ? gnssSolutionHwStatus()
+                                 : 0U;
+            gnssFix_t fix;
+
+            if (status == 2U || status == 3U) {
+                *out = 0;
+                return true;
+            }
+            *out = (gnssGetFix != NULL && gnssGetFix(&fix))
+                       ? (int32_t)fix.satellites
+                       : 0;
+            return true;
+        }
+        case FLIGHT_HOME_DISTANCE: {
+            /* iNav logic_condition.c:658: whole metres from the home origin. */
+            const position_t *pos =
+                positionGet != NULL ? positionGet() : NULL;
+            int64_t sq;
+
+            if (pos == NULL || !pos->originSet) {
+                *out = 0;
+                return true;
+            }
+            sq = (int64_t)pos->northCm * pos->northCm +
+                 (int64_t)pos->eastCm * pos->eastCm;
+            *out = (int32_t)(sqrtI64(sq) / 100);
+            return true;
+        }
         default:
             return false;
         }

@@ -27,6 +27,9 @@
 #include "mixer.h"
 #include "mock_i2c.h"
 #include "nav/mission.h"
+#include "nav/nav.h"
+#include "nav/gnss_uart.h"
+#include "nav/ubx_parse.h"
 #include "nav/waypoint.h"
 #include "param.h"
 #include "pwm/output_slot.h"
@@ -118,6 +121,77 @@ uint16_t rxGetChannelValue(uint8_t channel)
     return s_rxChannels.us[channel];
 }
 
+/*
+ * The console target does not link gnss_uart.c/ubx_parse.c.  These strong
+ * definitions replace the weak declarations in console.c so gpssats and
+ * gpspassthrough can be exercised without the GNSS transport.
+ */
+static bool s_gnssUartReady;
+static int s_passthroughStartCalls;
+static bool s_passthroughStartOk;
+static bool s_passthroughFlag;
+static gnssUbxSatellite_t s_ubxSats[GNSS_UBX_MAX_SATELLITES];
+static bool s_ubxSatValid[GNSS_UBX_MAX_SATELLITES];
+
+bool gnssUartIsReady(void)
+{
+    return s_gnssUartReady;
+}
+
+bool gnssPassthroughStart(const cliPassthroughIo_t *cli)
+{
+    (void)cli;
+    ++s_passthroughStartCalls;
+    return s_passthroughStartOk;
+}
+
+bool gnssUbxGetSatellite(uint8_t slot, gnssUbxSatellite_t *out)
+{
+    if (out == NULL || slot >= GNSS_UBX_MAX_SATELLITES || !s_ubxSatValid[slot]) {
+        return false;
+    }
+    *out = s_ubxSats[slot];
+    return true;
+}
+
+void gnssUartSetPassthrough(bool active)
+{
+    s_passthroughFlag = active;
+}
+
+static void gnssStubReset(void)
+{
+    s_gnssUartReady = false;
+    s_passthroughStartCalls = 0;
+    s_passthroughStartOk = false;
+    s_passthroughFlag = false;
+    memset(s_ubxSats, 0, sizeof(s_ubxSats));
+    memset(s_ubxSatValid, 0, sizeof(s_ubxSatValid));
+}
+
+/*
+ * The status command reads the arming flags and the navigation blocker mask.
+ * This target does not link nav.c, so both symbols are strong test seams.
+ */
+static uint32_t s_stubArmingFlags;
+static uint32_t s_stubArmingBlockerMask;
+
+uint32_t mspFcSnapshotArmingFlags(void)
+{
+    return s_stubArmingFlags;
+}
+
+uint32_t navArmingBlockerMask(void)
+{
+    return s_stubArmingBlockerMask;
+}
+
+static void armingStubReset(void)
+{
+    s_stubArmingFlags = 0u;
+    s_stubArmingBlockerMask = 0u;
+}
+
 static const char s_banner[] =
     "\r\nEntering CLI Mode, type 'exit' to return, or 'help'\r\n";
 static const char s_prompt[] = "\r\n# ";
@@ -173,6 +247,7 @@ static const struct {
     { "fwapproach", " - Fixed Wing Approach Settings" },
     { "get", " - get variable value\r\n\t[name]" },
     { "gpspassthrough", " - passthrough gps to serial" },
+    { "gpssats", " - show GPS satellites" },
     { "help", "" },
     { "i2cread",
       " - read I2C registers (project extension; no iNav counterpart)\r\n\t"
@@ -248,7 +323,7 @@ static const char *const s_stubNames[] = {
     "assert", "batch", "beeper", "bind_rx", "bootlog",
     "mode_color", "cli_delay", "dfu", "eleres_bind",
     "blackbox", "flash_erase", "flash_info", "flash_read", "flash_write",
-    "fwapproach", "gpspassthrough", "ledpinpwm", "memory",
+    "fwapproach", "ledpinpwm", "memory",
     "msc", "play_sound",
     "safehome",
     "serialpassthrough",
@@ -294,6 +369,8 @@ void setUp(void)
     sensorBusTestReset();
     schedulerTestReset();
     rxStubReset();
+    gnssStubReset();
+    armingStubReset();
     s_dispatchArgc = 0;
     s_dispatchArg0[0] = '\0';
     s_dispatchArg1[0] = '\0';
@@ -1149,6 +1226,76 @@ static void test_status_reports_registered_rates(void)
     expectedAppend("System Uptime: 0 seconds\r\n");
     expectedAppend("System load: n/a, cycle time: n/a, PID rate: 100, "
                    "RX rate: 100, System rate: 100\r\n");
+    expectedAppend("Arming disabled flags:\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_status_reports_waiting_for_gps_fix(void)
+{
+    s_stubArmingFlags = MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE;
+    s_stubArmingBlockerMask = NAV_ARMING_BLOCKER_MISSING_GPS_FIX;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("status\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("status\r\n");
+    expectedAppend("INAV/TEST 8.0.0 2026-01-01 / 00:00:00 (test)\r\n");
+    expectedAppend("GCC-test\r\n");
+    expectedAppend("System Uptime: 0 seconds\r\n");
+    expectedAppend("System load: n/a, cycle time: n/a, PID rate: n/a, "
+                   "RX rate: n/a, System rate: n/a\r\n");
+    expectedAppend("Arming disabled flags:\r\n");
+    expectedAppend("  WAITING FOR GPS FIX\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_status_omits_waiting_for_gps_fix_without_blocker(void)
+{
+    s_stubArmingFlags = MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE;
+    s_stubArmingBlockerMask = 0u;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("status\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("status\r\n");
+    expectedAppend("INAV/TEST 8.0.0 2026-01-01 / 00:00:00 (test)\r\n");
+    expectedAppend("GCC-test\r\n");
+    expectedAppend("System Uptime: 0 seconds\r\n");
+    expectedAppend("System load: n/a, cycle time: n/a, PID rate: n/a, "
+                   "RX rate: n/a, System rate: n/a\r\n");
+    expectedAppend("Arming disabled flags:\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_status_omits_waiting_for_gps_fix_without_nav_flag(void)
+{
+    s_stubArmingFlags = 0u;
+    s_stubArmingBlockerMask = NAV_ARMING_BLOCKER_MISSING_GPS_FIX;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("status\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("status\r\n");
+    expectedAppend("INAV/TEST 8.0.0 2026-01-01 / 00:00:00 (test)\r\n");
+    expectedAppend("GCC-test\r\n");
+    expectedAppend("System Uptime: 0 seconds\r\n");
+    expectedAppend("System load: n/a, cycle time: n/a, PID rate: n/a, "
+                   "RX rate: n/a, System rate: n/a\r\n");
     expectedAppend("Arming disabled flags:\r\n");
     expectedAppend(s_prompt);
     assertExpected();
@@ -5910,6 +6057,247 @@ static void test_only_one_cli_session_is_active(void)
 }
 
 #ifndef TEST_CONSOLE_NO_MAIN
+/* Acceptance: iNav fc/cli.c:4825 registers gpssats; the command must not be
+ * rejected as unknown. */
+static void test_acceptance_gpssats_is_registered(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+    feedText("gpssats\r\n");
+    processAll();
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "Unknown command"));
+}
+
+static void test_gpssats_rejects_non_ublox(void)
+{
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("gps_provider", GPS_PROVIDER_NMEA, &applied));
+    s_gnssUartReady = true;
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("gpssats\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("gpssats\r\n");
+    expectedAppend("GPS is not UBLOX or does not report satelites.");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_gpssats_rejects_closed_port(void)
+{
+    s_gnssUartReady = false;
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("gpssats\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("gpssats\r\n");
+    expectedAppend("GPS is not UBLOX or does not report satelites.");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_gpssats_empty_table_prints_header_only(void)
+{
+    s_gnssUartReady = true;
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("gpssats\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("gpssats\r\n");
+    expectedAppend("UBLOX Satelites\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_gpssats_prints_two_entries_in_inav_format(void)
+{
+    s_gnssUartReady = true;
+    s_ubxSatValid[0] = true;
+    s_ubxSats[0].gnssId = 0;
+    s_ubxSats[0].svId = 12;
+    s_ubxSats[0].sigId = 0;
+    s_ubxSats[0].cno = 45;
+    s_ubxSats[0].quality = 6;
+    s_ubxSats[0].sigFlags = 1;
+    s_ubxSatValid[1] = true;
+    s_ubxSats[1].gnssId = 6;
+    s_ubxSats[1].svId = 3;
+    s_ubxSats[1].sigId = 0;
+    s_ubxSats[1].cno = 33;
+    s_ubxSats[1].quality = 5;
+    s_ubxSats[1].sigFlags = 2;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    feedText("gpssats\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("gpssats\r\n");
+    expectedAppend("UBLOX Satelites\r\n");
+    expectedAppend("satelite[1]: 0:12\r\n");
+    expectedAppend("sigId: 0 (GPS L1C/A)\r\n");
+    expectedAppend("signal strength: 45 dbHz\r\n");
+    expectedAppend("quality: 6 (Code and carrier locked and time sync)\r\n");
+    expectedAppend("signal flags: 0x01\r\n");
+    expectedAppend("signal: Healthy\r\n");
+    expectedAppend("\r\n");
+    expectedAppend("satelite[2]: 6:3\r\n");
+    expectedAppend("sigId: 0 (GLONASS L1 OF)\r\n");
+    expectedAppend("signal strength: 33 dbHz\r\n");
+    expectedAppend("quality: 5 (Code and carrier locked and time sync)\r\n");
+    expectedAppend("signal flags: 0x02\r\n");
+    expectedAppend("signal: Unhealthy\r\n");
+    expectedAppend("\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_gpspassthrough_starts_task_and_stops_console(void)
+{
+    s_gnssUartReady = true;
+    s_passthroughStartOk = true;
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("gpspassthrough\r\n");
+    processAll();
+
+    TEST_ASSERT_EQUAL_INT(1, s_passthroughStartCalls);
+    expectedReset();
+    expectedAppend("gpspassthrough\r\n");
+    assertExpected();
+    TEST_ASSERT_FALSE(consolePromptPending());
+
+    fcConsoleStubClearCapture();
+    feedText("gpssats\r\n");
+    int pending = fcConsoleStubPending();
+    consoleProcess();
+    TEST_ASSERT_EQUAL_INT(pending, fcConsoleStubPending());
+    TEST_ASSERT_EQUAL_INT(0, fcConsoleStubCaptureLen());
+    TEST_ASSERT_EQUAL_INT(1, s_passthroughStartCalls);
+}
+
+static void test_gpspassthrough_unavailable_when_port_closed(void)
+{
+    s_gnssUartReady = false;
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("gpspassthrough\r\n");
+    processAll();
+
+    TEST_ASSERT_EQUAL_INT(0, s_passthroughStartCalls);
+    expectedReset();
+    expectedAppend("gpspassthrough\r\n");
+    expectedAppend("### ERROR: unavailable\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_gpspassthrough_unavailable_when_task_start_fails(void)
+{
+    s_gnssUartReady = true;
+    s_passthroughStartOk = false;
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("gpspassthrough\r\n");
+    processAll();
+
+    TEST_ASSERT_EQUAL_INT(1, s_passthroughStartCalls);
+    expectedReset();
+    expectedAppend("gpspassthrough\r\n");
+    expectedAppend("### ERROR: unavailable\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_FALSE(consolePromptPending());
+}
+
+static uint8_t s_seamGpsIn;
+static uint8_t s_seamCliIn;
+static bool s_seamGpsReadDone;
+static bool s_seamCliReadDone;
+static uint8_t s_seamGpsOut[8];
+static uint8_t s_seamCliOut[8];
+static int s_seamGpsOutLen;
+static int s_seamCliOutLen;
+
+static int seamGpsRead(uint8_t *buf, int cap)
+{
+    if (s_seamGpsReadDone || cap < 1) {
+        return 0;
+    }
+    s_seamGpsReadDone = true;
+    buf[0] = s_seamGpsIn;
+    return 1;
+}
+
+static int seamCliRead(uint8_t *buf, int cap)
+{
+    if (s_seamCliReadDone || cap < 1) {
+        return 0;
+    }
+    s_seamCliReadDone = true;
+    buf[0] = s_seamCliIn;
+    return 1;
+}
+
+static int seamCliWrite(const uint8_t *buf, int len)
+{
+    if (s_seamCliOutLen + len > (int)sizeof(s_seamCliOut)) {
+        return 0;
+    }
+    memcpy(&s_seamCliOut[s_seamCliOutLen], buf, (size_t)len);
+    s_seamCliOutLen += len;
+    return len;
+}
+
+static int seamGpsWrite(const uint8_t *buf, int len)
+{
+    if (s_seamGpsOutLen + len > (int)sizeof(s_seamGpsOut)) {
+        return 0;
+    }
+    memcpy(&s_seamGpsOut[s_seamGpsOutLen], buf, (size_t)len);
+    s_seamGpsOutLen += len;
+    return len;
+}
+
+static void test_gps_passthrough_step_forwards_one_byte_each_way(void)
+{
+    const cliPassthroughIo_t gps = { seamGpsRead, seamGpsWrite };
+    const cliPassthroughIo_t cli = { seamCliRead, seamCliWrite };
+
+    s_seamGpsIn = 'G';
+    s_seamCliIn = 'C';
+    s_seamGpsReadDone = false;
+    s_seamCliReadDone = false;
+    s_seamGpsOutLen = 0;
+    s_seamCliOutLen = 0;
+
+    cliGpsPassthroughStep(&gps, &cli);
+
+    TEST_ASSERT_EQUAL_INT(1, s_seamCliOutLen);
+    TEST_ASSERT_EQUAL_UINT8('G', s_seamCliOut[0]);
+    TEST_ASSERT_EQUAL_INT(1, s_seamGpsOutLen);
+    TEST_ASSERT_EQUAL_UINT8('C', s_seamGpsOut[0]);
+
+    cliGpsPassthroughStep(&gps, &cli);
+    TEST_ASSERT_EQUAL_INT(1, s_seamCliOutLen);
+    TEST_ASSERT_EQUAL_INT(1, s_seamGpsOutLen);
+}
+
 static void test_gps_get_text_matches_inav(void)
 {
     enterCli();
@@ -5993,6 +6381,9 @@ int main(void)
     RUN_TEST(test_boot_command_unavailable);
     RUN_TEST(test_status_command);
     RUN_TEST(test_status_reports_registered_rates);
+    RUN_TEST(test_status_reports_waiting_for_gps_fix);
+    RUN_TEST(test_status_omits_waiting_for_gps_fix_without_blocker);
+    RUN_TEST(test_status_omits_waiting_for_gps_fix_without_nav_flag);
     RUN_TEST(test_mode_command_reports_fields);
     RUN_TEST(test_mode_command_reports_active_arm_and_status);
     RUN_TEST(test_pid_lists_all_axes);
@@ -6077,6 +6468,15 @@ int main(void)
     RUN_TEST(test_get_single_parameter);
     RUN_TEST(test_get_substring_match);
     RUN_TEST(test_get_enum_parameter_prints_allowed_values);
+    RUN_TEST(test_acceptance_gpssats_is_registered);
+    RUN_TEST(test_gpssats_rejects_non_ublox);
+    RUN_TEST(test_gpssats_rejects_closed_port);
+    RUN_TEST(test_gpssats_empty_table_prints_header_only);
+    RUN_TEST(test_gpssats_prints_two_entries_in_inav_format);
+    RUN_TEST(test_gpspassthrough_starts_task_and_stops_console);
+    RUN_TEST(test_gpspassthrough_unavailable_when_port_closed);
+    RUN_TEST(test_gpspassthrough_unavailable_when_task_start_fails);
+    RUN_TEST(test_gps_passthrough_step_forwards_one_byte_each_way);
     RUN_TEST(test_gps_get_text_matches_inav);
     RUN_TEST(test_gps_set_names_and_bounds);
     RUN_TEST(test_enum_value_names_match_port_config);

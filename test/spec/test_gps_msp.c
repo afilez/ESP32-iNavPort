@@ -58,7 +58,7 @@ static void buildPayload(uint8_t wireFixType)
 void setUp(void)
 {
     TEST_ASSERT_TRUE(paramInit());
-    fakeClockReset(1000U);
+    fakeClockReset(3000U);
     gnssSolutionReset();
     buildPayload(3U);
 }

@@ -47,6 +47,7 @@
 #define UBX_MAX_PAYLOAD 128U
 #define UBX_TX_MAX (6U + UBX_MAX_PAYLOAD + 2U)
 #define UBX_CFG_TIMEOUT_MS 500U
+#define UBX_CAPA_INTERVAL_MS 5000U
 #define UBX_INTER_MESSAGE_MS 20U
 #define UBX_VERSION_RETRIES 3U
 
@@ -115,6 +116,12 @@
 #define KEY_GLO_L1    0x10310018UL
 
 typedef enum {
+    UBX_RUNTIME_IDLE = 0,
+    UBX_RUNTIME_VERSION,
+    UBX_RUNTIME_GNSS
+} ubxRuntimePoll_t;
+
+typedef enum {
     UBX_PHASE_IDLE = 0,
     UBX_PHASE_VERSION,
     UBX_PHASE_CAPABILITY,
@@ -177,6 +184,8 @@ static bool s_awaitingAck;
 static uint32_t s_lastTxMs;
 static uint8_t s_retries;
 static uint32_t s_lastCapaPollMs;
+static ubxRuntimePoll_t s_runtimePoll;
+static uint32_t s_runtimePollTxMs;
 
 static bool s_valset;
 static bool s_m8;
@@ -312,12 +321,13 @@ static uint16_t gnssBlock(uint8_t *out, uint8_t id, uint8_t resTrkCh,
     return UBX_GNSS_BLOCK_LEN;
 }
 
-/* iNav configureGNSS(): SBAS, Galileo, BeiDou, GLONASS blocks only. */
+/* iNav configureGNSS(): SBAS always, then capability-gated constellations. */
 uint16_t ubxCfgBuildGnss(uint8_t *out, bool galileo, bool beidou,
-                         bool glonass)
+                         bool glonass, uint8_t supportedMask)
 {
     uint16_t pos = 0U;
     bool sbas = false;
+    uint8_t blocks = 1U;
     int32_t mode = (int32_t)UBX_SBAS_NONE;
 
     if (out == NULL) {
@@ -329,15 +339,25 @@ uint16_t ubxCfgBuildGnss(uint8_t *out, bool galileo, bool beidou,
     out[pos++] = UBX_GNSS_MSG_VER;
     out[pos++] = UBX_GNSS_TRK_CH_HW_UNSET;
     out[pos++] = UBX_GNSS_TRK_CH_USE_HW_MAX;
-    out[pos++] = 4U;
+    out[pos++] = 0U;
     pos = (uint16_t)(pos + gnssBlock(&out[pos], UBX_GNSS_ID_SBAS,
                                      sbas ? 1U : 0U, 3U, sbas));
-    pos = (uint16_t)(pos + gnssBlock(&out[pos], UBX_GNSS_ID_GALILEO,
-                                     galileo ? 4U : 0U, 8U, galileo));
-    pos = (uint16_t)(pos + gnssBlock(&out[pos], UBX_GNSS_ID_BEIDOU,
-                                     beidou ? 4U : 0U, 8U, beidou));
-    pos = (uint16_t)(pos + gnssBlock(&out[pos], UBX_GNSS_ID_GLONASS,
-                                     glonass ? 4U : 0U, 8U, glonass));
+    if ((supportedMask & UBX_CAP_GALILEO) != 0U && galileo) {
+        pos = (uint16_t)(pos + gnssBlock(&out[pos], UBX_GNSS_ID_GALILEO,
+                                         4U, 8U, true));
+        blocks++;
+    }
+    if ((supportedMask & UBX_CAP_BEIDOU) != 0U && beidou) {
+        pos = (uint16_t)(pos + gnssBlock(&out[pos], UBX_GNSS_ID_BEIDOU,
+                                         4U, 8U, true));
+        blocks++;
+    }
+    if ((supportedMask & UBX_CAP_GLONASS) != 0U && glonass) {
+        pos = (uint16_t)(pos + gnssBlock(&out[pos], UBX_GNSS_ID_GLONASS,
+                                         4U, 8U, true));
+        blocks++;
+    }
+    out[3] = blocks;
     return pos;
 }
 
@@ -468,12 +488,11 @@ static bool paramBool(const char *name)
     return value != 0;
 }
 
-static uint16_t buildGnss10(uint8_t *out)
+/* iNav configureGNSS10(): 12 keys, SBAS from gps_sbas_mode, no capability gating. */
+uint16_t ubxCfgBuildGnss10(uint8_t *out, bool galileo, bool beidou,
+                           bool glonass)
 {
     bool sbas = false;
-    bool galileo = paramBool("gps_ublox_use_galileo");
-    bool beidou = paramBool("gps_ublox_use_beidou");
-    bool glonass = paramBool("gps_ublox_use_glonass");
     int32_t mode = (int32_t)UBX_SBAS_NONE;
     const uint32_t keys[12] = {
         KEY_SBAS_ENA, KEY_SBAS_L1, KEY_GAL_ENA, KEY_GAL_E1,
@@ -481,6 +500,9 @@ static uint16_t buildGnss10(uint8_t *out)
         KEY_QZSS_L1CA, KEY_QZSS_L1S, KEY_GLO_ENA, KEY_GLO_L1};
     uint8_t values[12];
 
+    if (out == NULL) {
+        return 0U;
+    }
     (void)paramGet("gps_sbas_mode", &mode);
     sbas = mode != (int32_t)UBX_SBAS_NONE;
 
@@ -506,9 +528,10 @@ static uint16_t buildGnss(uint8_t *out)
     bool glonass = paramBool("gps_ublox_use_glonass");
 
     if (s_valset && s_hwVersion >= UBX_HW_VERSION_M10) {
-        return buildGnss10(out);
+        return ubxCfgBuildGnss10(out, galileo, beidou, glonass);
     }
-    return ubxCfgBuildGnss(out, galileo, beidou, glonass);
+    return ubxCfgBuildGnss(out, galileo, beidou, glonass,
+                           ubxParseGnssSupportedMask());
 }
 
 static uint16_t buildStepPayload(ubxStep_t step)
@@ -816,6 +839,8 @@ bool gnssUbxStart(void)
     s_hwVersion = UBX_HW_VERSION_UNKNOWN;
     s_lastTxMs = platformMillis() - UBX_INTER_MESSAGE_MS;
     s_lastCapaPollMs = platformMillis();
+    s_runtimePoll = UBX_RUNTIME_IDLE;
+    s_runtimePollTxMs = 0U;
     return true;
 }
 
@@ -908,14 +933,45 @@ static void processConfigPhase(void)
 
 static void runtimeCapabilityPoll(void)
 {
-    if (!s_configured || ubxParseHwVersion() == UBX_HW_VERSION_UNKNOWN) {
+    uint32_t now = platformMillis();
+    uint32_t elapsed;
+
+    if (!s_configured) {
         return;
     }
-    if ((uint32_t)(platformMillis() - s_lastCapaPollMs) < 5000U) {
+
+    switch (s_runtimePoll) {
+    case UBX_RUNTIME_VERSION:
+        elapsed = (uint32_t)(now - s_runtimePollTxMs);
+        if (ubxParseHwVersion() != UBX_HW_VERSION_UNKNOWN ||
+            elapsed >= UBX_CFG_TIMEOUT_MS) {
+            sendPoll(UBX_ID_MON_GNSS);
+            s_runtimePollTxMs = now;
+            s_runtimePoll = UBX_RUNTIME_GNSS;
+        }
+        return;
+    case UBX_RUNTIME_GNSS:
+        elapsed = (uint32_t)(now - s_runtimePollTxMs);
+        if (ubxParseCapMaxGnss() != 0U || elapsed >= UBX_CFG_TIMEOUT_MS) {
+            s_runtimePoll = UBX_RUNTIME_IDLE;
+        }
+        return;
+    default:
+        break;
+    }
+
+    if ((uint32_t)(now - s_lastCapaPollMs) < UBX_CAPA_INTERVAL_MS) {
         return;
     }
-    s_lastCapaPollMs = platformMillis();
-    sendPoll(UBX_ID_MON_GNSS);
+    s_lastCapaPollMs = now;
+    s_runtimePollTxMs = now;
+    if (ubxParseHwVersion() == UBX_HW_VERSION_UNKNOWN) {
+        sendPoll(UBX_ID_MON_VER);
+        s_runtimePoll = UBX_RUNTIME_VERSION;
+    } else {
+        sendPoll(UBX_ID_MON_GNSS);
+        s_runtimePoll = UBX_RUNTIME_GNSS;
+    }
 }
 
 void gnssUbxProcess(void)

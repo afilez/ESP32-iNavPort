@@ -30,6 +30,12 @@
 #include "sensors/battery.h"
 #include "sensors/sensor_bus.h"
 
+/*
+ * iNav SENSOR_GPS (ibus_shared.c:141-149,291-330) is the IBUS communication
+ * gate, not GPS_FIX.  Weak so host tests can provide their own double.
+ */
+__attribute__((weak)) bool gnssSolutionHasCommunication(void);
+
 #define IBUS_TELEMETRY_TEMPERATURE_OFFSET 400 /* iNav ibus_shared.c:59 */
 #define IBUS_TELEMETRY_M_PER_CM 100
 
@@ -96,17 +102,32 @@ static ibusFlightMode_e ibusTelemetryFlightMode(void)
  * iNav IBUS_MEAS_VALUE_STATUS (ibus_shared.c:231-245): mode in the low
  * decimal digits, satellites x1000, fix x100, home flag 500, HDOP x10.
  */
-static uint16_t ibusTelemetryStatus(const gnssFix_t *fix, bool haveFix)
+static uint8_t ibusTelemetryFixByte(const gnssFix_t *fix)
 {
+    /* iNav ibus_shared.c:141-149: NO_FIX -> 1, 2D -> 2, 3D -> 3. */
+    if (fix->fixType >= 2U) {
+        return 3U;
+    }
+    return (uint8_t)(fix->fixType + 1U);
+}
+
+static uint16_t ibusTelemetryStatus(const gnssFix_t *fix,
+                                    bool hasCommunication)
+{
+    const gnssFix_t noFix = { 0 };
     uint16_t status = kIbusMode1[ibusTelemetryFlightMode()];
     uint8_t satellites;
 
-    if (fix == NULL) {
+    /* Without SENSOR_GPS the status word carries the mode only. */
+    if (!hasCommunication) {
         return status;
+    }
+    if (fix == NULL) {
+        fix = &noFix;
     }
     satellites = fix->satellites > 99U ? 99U : fix->satellites;
     status = (uint16_t)(status + (uint16_t)satellites * 1000U);
-    status = (uint16_t)(status + (haveFix ? 3U : 1U) * 100U);
+    status = (uint16_t)(status + ibusTelemetryFixByte(fix) * 100U);
     if (positionGetOrigin(NULL, NULL)) {
         status = (uint16_t)(status + 500U);
     }
@@ -256,13 +277,14 @@ void ibusTelemetryProcess(void)
 {
     gnssFix_t fix;
     bool haveFix;
-    bool fixValid;
+    bool hasCommunication;
     ibusSlaveState_t *state = ibusSlaveDefaultState();
     uint16_t gnss[7] = { 0 };
 
+    hasCommunication = gnssSolutionHasCommunication != NULL &&
+                       gnssSolutionHasCommunication();
     haveFix = gnssGetFix(&fix);
-    fixValid = haveFix && fix.valid;
-    if (fixValid) {
+    if (haveFix && hasCommunication) {
         gnss[0] = ibusTelemetryGnssCourseDeg(&fix);
         gnss[1] = ibusTelemetryGnssAltitudeM(&fix);
         gnss[2] = ibusTelemetryGnssLatSeconds(&fix);
@@ -276,7 +298,7 @@ void ibusTelemetryProcess(void)
     ibusSlaveSetMeasurementState(state, 1, getBatteryVoltage());
     ibusSlaveSetMeasurementState(state, 2, ibusTelemetryBaroTemperature());
     ibusSlaveSetMeasurementState(
-        state, 3, ibusTelemetryStatus(haveFix ? &fix : NULL, fixValid));
+        state, 3, ibusTelemetryStatus(haveFix ? &fix : NULL, hasCommunication));
     ibusSlaveSetMeasurementState(state, 4, ibusTelemetryYawCdeg());
     ibusSlaveSetMeasurementState(state, 5, ibusTelemetryCurrent01A());
     ibusSlaveSetMeasurementState(state, 6, ibusTelemetryBaroAltitudeCm());

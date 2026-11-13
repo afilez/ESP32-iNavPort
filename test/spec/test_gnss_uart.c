@@ -480,6 +480,34 @@ void test_uart_is_ready_reflects_usage(void)
     TEST_ASSERT_FALSE(gnssUartIsReady());
 }
 
+void test_passthrough_blocks_pump_and_normal_read_but_raw_reads_rx(void)
+{
+    uint8_t buf[8];
+
+    gnssUartSetPassthrough(true);
+    TEST_ASSERT_TRUE(gnssUartPassthroughActive());
+    mockSerialPlatformQueueRx(GNSS_TEST_PORT, s_pattern, 5);
+
+    TEST_ASSERT_EQUAL_INT(0, gnssUartPump());
+    TEST_ASSERT_EQUAL_INT(0, uartReadGNSS(buf, sizeof(buf), 0));
+    TEST_ASSERT_EQUAL_INT(5, gnssUartReadRaw(buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(s_pattern, buf, 5);
+}
+
+void test_passthrough_raw_read_pops_existing_ring_first(void)
+{
+    uint8_t buf[8];
+
+    mockSerialPlatformQueueRx(GNSS_TEST_PORT, s_pattern, 8);
+    TEST_ASSERT_EQUAL_INT(8, gnssUartPump());
+    gnssUartSetPassthrough(true);
+
+    TEST_ASSERT_EQUAL_INT(4, gnssUartReadRaw(buf, 4));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(s_pattern, buf, 4);
+    TEST_ASSERT_EQUAL_INT(4, gnssUartReadRaw(buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(&s_pattern[4], buf, 4);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -511,5 +539,7 @@ int main(void)
     RUN_TEST(test_ubx_autobaud_max_7_scans_all);
     RUN_TEST(test_ubx_autobaud_disabled_sends_nothing);
     RUN_TEST(test_uart_is_ready_reflects_usage);
+    RUN_TEST(test_passthrough_blocks_pump_and_normal_read_but_raw_reads_rx);
+    RUN_TEST(test_passthrough_raw_read_pops_existing_ring_first);
     return UNITY_END();
 }

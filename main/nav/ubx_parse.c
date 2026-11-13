@@ -24,6 +24,8 @@
 #define UBX_NAV_PVT    0x07U
 #define UBX_NAV_VELNED 0x12U
 #define UBX_NAV_TIMEUTC 0x21U
+#define UBX_NAV_SAT    0x35U
+#define UBX_NAV_SIG    0x43U
 #define UBX_MON_VER    0x04U
 #define UBX_MON_GNSS   0x28U
 #define UBX_ID_ACK    0x01U
@@ -70,6 +72,10 @@ static uint8_t s_protocolMinor;
 static uint8_t s_gnssSupportedMask;
 static uint8_t s_capMaxGnss;
 
+static gnssUbxSatellite_t s_satellites[GNSS_UBX_MAX_SATELLITES];
+static bool s_satValid[GNSS_UBX_MAX_SATELLITES];
+static bool s_satSigActive;
+
 static void checksumAccumulate(uint8_t byte)
 {
     s_calcA = (uint8_t)(s_calcA + byte);
@@ -92,6 +98,7 @@ void ubxParseReset(void)
     s_protocolMinor = 0U;
     s_gnssSupportedMask = 0U;
     s_capMaxGnss = 0U;
+    gnssUbxSatellitesClear();
 }
 
 static uint16_t getU16(const uint8_t *p)
@@ -397,6 +404,80 @@ static void decodePvt(const uint8_t *p, uint16_t len)
     s_newSpeed = true;
 }
 
+/* iNav gps_ublox.h:242-261: header 8 bytes, 16-byte signal entries. */
+static void decodeNavSig(const uint8_t *p, uint16_t len)
+{
+    uint8_t numSigs;
+    uint8_t available;
+    uint8_t count;
+
+    if (len < 8U || p[4] != 0U) {
+        return;
+    }
+    numSigs = p[5];
+    if (numSigs == 0U) {
+        return;
+    }
+    available = (uint8_t)((len - 8U) / 16U);
+    count = numSigs < available ? numSigs : available;
+    if (count > GNSS_UBX_MAX_SATELLITES) {
+        count = (uint8_t)GNSS_UBX_MAX_SATELLITES;
+    }
+    if (count == 0U) {
+        return;
+    }
+    gnssUbxSatellitesClear();
+    s_satSigActive = true;
+    for (uint8_t i = 0U; i < count; i++) {
+        const uint8_t *e = &p[8U + ((uint16_t)i * 16U)];
+
+        s_satellites[i].gnssId = e[0];
+        s_satellites[i].svId = e[1];
+        s_satellites[i].sigId = e[2];
+        s_satellites[i].cno = e[6];
+        s_satellites[i].quality = e[7];
+        s_satellites[i].sigFlags = getU16(&e[10]);
+        s_satValid[i] = true;
+    }
+}
+
+/* iNav gps_ublox.h:376-391 and gps_ublox_utils.c:93-112. */
+static void decodeNavSat(const uint8_t *p, uint16_t len)
+{
+    uint8_t numSvs;
+    uint8_t available;
+    uint8_t count;
+
+    if (s_satSigActive || len < 8U) {
+        return;
+    }
+    numSvs = p[5];
+    if (numSvs == 0U) {
+        return;
+    }
+    available = (uint8_t)((len - 8U) / 12U);
+    count = numSvs < available ? numSvs : available;
+    if (count > GNSS_UBX_MAX_SATELLITES) {
+        count = (uint8_t)GNSS_UBX_MAX_SATELLITES;
+    }
+    if (count == 0U) {
+        return;
+    }
+    gnssUbxSatellitesClear();
+    for (uint8_t i = 0U; i < count; i++) {
+        const uint8_t *e = &p[8U + ((uint16_t)i * 12U)];
+        uint32_t flags = getU32(&e[8]);
+
+        s_satellites[i].gnssId = e[0];
+        s_satellites[i].svId = e[1];
+        s_satellites[i].sigId = 0U;
+        s_satellites[i].cno = e[2];
+        s_satellites[i].quality = (uint8_t)(flags & 0x07U);
+        s_satellites[i].sigFlags = (uint16_t)((flags >> 4) & 0x03U);
+        s_satValid[i] = true;
+    }
+}
+
 static void decodeNav(uint8_t id, const uint8_t *p, uint16_t len)
 {
     switch (id) {
@@ -417,6 +498,12 @@ static void decodeNav(uint8_t id, const uint8_t *p, uint16_t len)
         break;
     case UBX_NAV_TIMEUTC:
         decodeTimeUtc(p, len);
+        break;
+    case UBX_NAV_SAT:
+        decodeNavSat(p, len);
+        break;
+    case UBX_NAV_SIG:
+        decodeNavSig(p, len);
         break;
     default:
         break;
@@ -615,4 +702,25 @@ uint8_t ubxParseGnssSupportedMask(void)
 uint8_t ubxParseCapMaxGnss(void)
 {
     return s_capMaxGnss;
+}
+
+uint8_t gnssUbxSatelliteCount(void)
+{
+    return GNSS_UBX_MAX_SATELLITES;
+}
+
+bool gnssUbxGetSatellite(uint8_t slot, gnssUbxSatellite_t *out)
+{
+    if (out == NULL || slot >= GNSS_UBX_MAX_SATELLITES || !s_satValid[slot]) {
+        return false;
+    }
+    *out = s_satellites[slot];
+    return true;
+}
+
+void gnssUbxSatellitesClear(void)
+{
+    memset(s_satellites, 0, sizeof(s_satellites));
+    memset(s_satValid, 0, sizeof(s_satValid));
+    s_satSigActive = false;
 }

@@ -1,7 +1,7 @@
 # 完整 GNSS 支持 — iNav 8.0 对齐方案
 
-状态：**已实施（host 验证通过；台架未执行）**
-日期：2026-11-12
+状态：**返工中（首轮实现的“完成”结论已撤回；台架用户确认部分通过，完整台架未完成）**
+日期：2026-11-13（修订 2）
 基线：`/home/felix/Downloads/inav`（iNav 8.0.0）
 上位机基准：iNav Configurator 8.0.1
 目标：实现与 iNav 8.0 行为集合一致的完整 GNSS 支持。**NMEA 与 UBX 都必须是完整实现**，
@@ -11,31 +11,64 @@
 
 ## 0. “完整”的定义
 
-以 iNav 8.0 的行为集合为准，包含：
+“完整”不是“解析器能出 fix”，也不是“计划任务全部勾选”。以 iNav 8.0 的行为集合为准，
+范围由机械枚举决定，见 `docs/fc/gnss-requirements-inventory.md`。必须同时满足四层：
 
-1. **四个 provider**：`UBLOX`、`MSP`、`FAKE`、`NMEA`（iNav 8.0 枚举顺序）。
-2. **NMEA provider**：GGA/RMC 解析（只接受 GP/GN talker）、RMC 日期/时间、autobaud 逐档
-   轮询、不向纯 NMEA 模块写配置；fix 非零按 iNav 置 `GPS_FIX_3D`（NMEA 不报告 fix 类型）；
-   GGA hdop × `GPS_HDOP_TO_EPH_MULTIPLIER(2)` 填 eph/epv 且 `validEPE=false`；
-   `validVelNE/validVelD=false`；fix 超时 `GPS_TIMEOUT=1000 ms`。不解析 VTG（iNav 不解析）。
-3. **UBX provider**：autobaud（PUBX 扫描，受 `gps_auto_baud_max` 限制）、MON-VER 版本识别、
-   按版本分支配置、解析 NAV-PVT / NAV-SOL / NAV-STATUS / NAV-VELNED / NAV-POSLLH /
-   NAV-TIMEUTC / MON-VER。
-4. **MSP provider**：解析 `mspSensorGpsDataMessage_t`（MSP2 sensor GPS）→ fix；
-   fixType 2→2D、>=3→3D（iNav `gps_msp.c`）。
-5. **FAKE provider**：实现 `gpsFakeSet()` 等价注入接口（iNav `gps_fake.c` 不是固定常量，
-   由调用者传入 fixType/numSat/llh/velNED/time）。
-6. **数据模型**：llh、velNED、groundSpeed/course、numSat、fixType（0/1/2 = NO/2D/3D）、
-   hdop、eph/epv、UTC 日期时间、valid 标志。内部航向保持本仓库 cdeg；对外 MSP
-   按 iNav 输出 `groundCourse = cdeg / 10`（deg×10）。
-7. **参数**：provider、sbas_mode、dyn_model、auto_config、auto_baud、auto_baud_max、
-   ublox_use_galileo/beidou/glonass、min_sats、ublox_nav_hz。
-8. **统计与遥测**：errors / timeouts / packetCount / lastMessageDt；`MSP_GPSSVINFO`
-   按 iNav 8.0 的 5 字节 stub 输出（`1, 0, 0, hdop/100, hdop/100`）；
-   `MSP_RAW_GPS` / `MSP_COMP_GPS` / `MSP_GPSSTATISTICS` 使用真实数据。
-9. **有效性判定**：3D fix 且 `numSat >= gps_min_sats`。
-10. **MSP 与 CLI**：GPS 相关 MSP 命令的编号、长度、字段偏移、单位与 iNav 8.0 一致；
-    CLI `get/set gps_*` 的输出格式、枚举名、范围与 iNav 一致。
+1. **生产层**：四个 provider（UBLOX/MSP/FAKE/NMEA）的接收、解析、按版本配置、autobaud、
+   单位与有效性。NMEA 只 GP/GN 的 GGA/RMC；UBX 解析 PVT/SOL/STATUS/VELNED/POSLLH/
+   TIMEUTC/MON-VER；MSP 解码 52 B sensor GPS；FAKE 注入接口。
+2. **消费层**：本固件已有的 GNSS 消费者必须按 iNav 使用同一数据和同一失效语义。
+   包括位置估计、导航模式/RTH、failsafe、解锁提示、CRSF/IBUS/MSP 遥测、OSD、LED、
+   风估计、自动配平、logic conditions。缺失的消费者不能由“计划没写”排除。
+3. **可观测层**：MSP/CLI/Configurator 必须能区分
+   - 未检测/无通讯；
+   - 已通讯但无 fix；
+   - 2D/3D fix 与卫星数不足；
+   - 超时/恢复。
+   `MSP_SENSOR_STATUS` 的 GPS 字节按 iNav `diagnostics.c:178-196` 输出 0/1/2；
+   packed bit3 跟随 `SENSOR_GPS`，不是 `fix.valid`。
+4. **失效层**：无接收机、错误波特率、无数据、超时、飞行中丢 fix、恢复、NAK、端口未开，
+   都必须有 iNav 对应行为，而不是“返回零/静默”。
+
+### 0.1 CLI 命令面与参数面
+
+二者不是一回事，不能互相替代：
+
+- 参数面：11 个 `gps_*` 的 `get/set`；
+- 命令面：iNav `cli.c:4822-4826` 的 `gpspassthrough`、`gpssats`。
+  `gpspassthrough` 进入双向透传泵；`gpssats` 打印 UBX 卫星。本仓库不得以参数面覆盖这两条。
+
+### 0.2 验收与证据规则
+
+1. **测试先于实现**：每条需求先有验收测试或明确的 `pending` 理由；测试不通过是证据，
+   不得为通过而弱化断言或按当前实现改写测试。
+2. **每条需求四维判定**：已实现 / 偏差 / 发明 / 过度设计。
+3. **发明**：iNav 没有、方案也没有明确要求的行为，禁止补设计；iNav 未定义处标 `UNKNOWN`。
+4. **过度设计**：CLI/MSP/参数表、字段长度、端口写入必须有“不得多”的精确断言；
+   额外分支、额外 API、死代码、泛化改动走来源审计，不能靠功能测试通过来豁免。
+5. **N/A 边界**：本固件没有的功能可以不做，但必须显式列出并说明理由；静默省略算缺陷。
+6. **完成判定**：`docs/fc/gnss-acceptance-tests.md` 的对应测试全绿，且四维审计无未解释项；
+   仅 `ctest` 全绿或计划勾完不算完成。
+
+### 0.3 返工结果（2026-11-13，host）
+
+状态仍为**返工中**：host 对齐已完成；S3 仅完成构建，runtime 未验证；台架由用户确认 GNSS 通讯/MSP/CLI 正常，但无原始捕获，其余消费面未逐项台架验证。
+
+- 验收：A1、A3–A8 host PASS；A2 已撤回（见 `gnss-acceptance-tests.md`，
+  保留撤回说明）；定向套件 6/6 PASS。
+- 全量 host：`100% tests passed, 0 tests failed out of 96`。
+- C6：`Project build complete.`；`sensor_converter.bin` 已生成。
+- S3：构建 **PASS**；`sensor_converter.bin` 0x90dc0 bytes，app 分区剩余
+  0x6f240 bytes（43%）。runtime 未验证。
+- 参数索引：282 行，唯一、名称可识别、round-trip clean。
+- `tools/verify.sh`：exit 1，仅 `check_fixed` 的非 GNSS 项（`main/sensors`
+  float/double、`msp_sensor.c` pitot/MSP 的 pi outside units）；host ctest PASS。
+- 台架：**用户确认部分通过（2026-11-13）** — GNSS 通讯、MSP、CLI 正常；无原始捕获；OSD/LED/arming/failsafe/CRSF/IBUS/logic 与 UBX 细节未验证。
+- 消费面：位置/RTH/failsafe/解锁/CRSF/IBUS/MSP/OSD/LED/风估计/自动配平/
+  logic conditions 的 host 测试见 `gnss-consumer-acceptance.md`。
+
+证据：`docs/fc/evidence/GNSS/rework/2026-11-13-host-tests.txt`。因此本方案
+不得写“返工完成”。
 
 ---
 
@@ -45,7 +78,7 @@
 |---|---|---|
 | provider 枚举 | `io/gps.h:35-41` | `UBLOX=0, MSP=1, FAKE=2, NMEA=3` |
 | 参数表 | `fc/settings.yaml:1845-1910` | 11 个 GPS 参数；默认 dyn_model=AIR_2G、min_sats=6、auto_baud_max=230400 |
-| NMEA | `io/gps_nmea.c`（340 行） | 只接受 GP/GN talker；GGA/RMC；fix 非零 → `GPS_FIX_3D`；eph/epv = hdop×2 且 `validEPE=false`；RMC `ddmmyy` + `hhmmss.sss` → `gpsSol.time`；autobaud 逐档轮询；`GPS_TIMEOUT=1000 ms`；**不写配置** |
+| NMEA | `io/gps_nmea.c:123-310` | 只接受 GP/GN talker；GGA/RMC；GGA 时间分支被注释掉；fix 非零 → `GPS_FIX_3D`；eph/epv = hdop×2 且 `validEPE=false`；RMC `ddmmyy` + `hhmmss.sss` → `gpsSol.time`；每次 protocol restart 只设一档并等待数据，超时重启推进下一档，8 档循环，每档 100 ms；`GPS_TIMEOUT=1000 ms`；**不写配置** |
 | UBX | `io/gps_ublox.c`（1316 行） | PUBX 扫描 autobaud；MON-VER 版本；按版本配置；解析 PVT/SOL/STATUS/VELNED/POSLLH/TIMEUTC/MON-VER；fix 映射 `fixValid && fix_type==2/3` |
 | UBX 配置 | `io/gps_ublox.c:980-1060` | M9+ 用 CFG-VALSET；M8 用 CFG-MSG；更老设备用旧 CFG-MSG |
 | MSP provider | `io/gps_msp.c`（114 行） | `mspSensorGpsDataMessage_t` → `gpsSol`；fixType 2→2D、>=3→3D |
@@ -70,39 +103,36 @@ autobaud：
 - UBX：遍历 `115200, 57600, 38400, 19200, 9600, 230400, 460800, 921600`，跳过高于
   `autoBaudMax` 的档位；每档切端口并发送 `$PUBX,41,1,0003,0001,<目标>,0*CS`；
   延时 `GPS_BAUD_CHANGE_DELAY=100 ms`；最后切回端口目标波特率。
-- NMEA：逐档轮询 `autoBaudrateIndex`，等待合法语句；纯 NMEA 模块不写配置。
+- NMEA：`gps_nmea.c:292-310` 每次 protocol restart 只按 `baudRates[]` 取一档，
+  `serialSetBaudRate` 后 `GPS_BAUD_CHANGE_DELAY=100 ms`，然后等待接收线程的合法语句；
+  若 `GPS_TIMEOUT` 超时，状态机回到 INITIALIZING，下一次 restart 才推进下一档；
+  8 档循环，纯 NMEA 模块不写配置。
 
 ---
 
-## 2. 本仓库现状与差距
+## 2. 返工前基线（历史；返工后结果见 §0.3）
 
-| 项 | 现状 | 差距 |
+首轮实现/计划的历史结论不再作为完成依据。当前基线由机械枚举与失败验收测试给出：
+
+| 面 | 已核实基数 | 当前状态 |
 |---|---|---|
-| provider | 5 项（含 UBLOX7），`NMEA=3` 但 `MSP_FC_GPS_PROVIDER_NMEA=4` | 改为 4 项；统一常量 |
-| NMEA | GGA/RMC/VTG；任意 talker；超时 2000 ms；无日期 | 按 iNav：只 GGA/RMC、GP/GN、超时 1000 ms；补 RMC 日期 |
-| NMEA fix 类型 | `applyGga` 直接存 GGA quality（1/2/4/5），`valid = quality>=2` | 按 iNav：非零 → `GPS_FIX_3D`，零 → `GPS_NO_FIX` |
-| NMEA eph/epv | 未填 | hdop×2 → eph/epv，`validEPE=false`；`validVelNE/D=false` |
-| NMEA provider 配置 | `fc_main` 无条件启动 UBX 配置 | iNav 的 NMEA provider 不写配置；仅在 UBLOX provider 启动 |
-| NMEA autobaud | 无；固定端口波特率 | 补逐档轮询 |
-| UBX 解析 | **无**，仅配置；UBLOX 下靠 NMEA 输出 | 补 7 类消息解析 |
-| UBX fix 映射 | 无 | `fixValid && fix_type==2/3` → 2D/3D，否则 NO_FIX |
-| UBX 配置 | 旧式 CFG-PRT/RATE/SBAS/GNSS/NAV5/CFG-MSG GGA+RMC | 补版本识别与 M9+/M8/老设备分支；dynModel 按分支写 |
-| UBX autobaud | 无，仅日志 | 补 PUBX 扫描 + autoBaudMax |
-| MSP provider | 无（`checkGpsProvider()` 拒绝） | 补 `mspSensorGpsDataMessage_t` 解析 |
-| FAKE provider | 无（拒绝） | 补 `gpsFakeSet()` 等价注入接口，不是固定常量 |
-| MSP 航向单位 | `MSP_RAW_GPS` 直接写 `courseCdeg`（deg×100） | iNav 写 `groundCourse`（deg×10），输出需 `/10` |
-| MSP_RAW_GPS no-fix | 无 fix 时零帧 | 按 iNav 写当前 solution；`gpsResetSolution` 置 fixType=NO_FIX、numSat=0、hdop/eph/epv=9999、flags=false，llh 不强制清零 |
-| MSP_SET_RAW_GPS | 未实现 | 按 iNav 14 字节注入 fix/numSat/lat/lon/alt/speed |
-| MSP2_INAV_GPS_UBLOX_COMMAND | 未实现 | 按 iNav：≥8 字节且 provider=UBLOX 时透传 |
-| MSP2_INAV_MISC 的 sbas | `reply[12]` 写 0 | 写 `gps_sbas_mode` |
-| CLI gps_* | 缺 dyn_model/min_sats/auto_baud_max 的枚举/范围 | 按 `settings.yaml` 补名称/范围/默认 |
-| 数据模型 | `gnssFix_t` 无 eph/epv/dateTime/validTime | 扩展字段 |
-| 参数 | 8 个；缺 dyn_model/min_sats/auto_baud_max | 补 3 个 |
-| min_sats | 无判定 | 加入 solution 有效性 |
-| GPSSTATISTICS | 全 0，注释误称无 GPS 驱动 | 接真实计数 |
-| GPSSVINFO | 命令不存在 | 加 iNav 5 字节 stub |
-| 串口 | 无运行时改波特率 | 增加 `serialSetBaudRate` 等价能力 |
-| 存储 | gps PG 块为 7.x 字段布局 | gps PG 块 version 1→2，按 iNav `PG_RESET_TEMPLATE` 语义重置为默认 |
+| CLI GPS 命令 | iNav 2 条 | `gpspassthrough`=stub；`gpssats`=缺失 |
+| MSP GPS/状态命令 | iNav 8 条 + MISC 3 字段 | 均有入口；`SET_RAW_GPS` hdop、`0x2050` 短写为偏差/发明 |
+| GPS 参数 | 11 个 | 均已注册；CLI 文本已对齐 |
+| iNav GNSS 引用文件 | 42 个（生产 5、消费 37） | 导航/遥测/OSD/LED/解锁/failsafe 多处缺失或部分实现 |
+| 驱动状态 | `MSP_SENSOR_STATUS` GPS 字节、packed bit3 | 已按 iNav 修正但未提交；原实现用 `fix.valid` |
+| 启动延迟 | `GPS_BOOT_DELAY=3000` | 未实现 |
+| NMEA autobaud | 每次 restart 一档，超时推进下一档，8 档循环 | 现有实现符合；不得改成一次 restart 扫 8 档 |
+| NMEA 统计 | 任意合法帧计数 | 当前只计 GGA/RMC |
+| GGA 时间 | iNav 注释掉 | 当前仍写入 UTC |
+| UBX 配置 | 按能力省略星座块 | 当前总发 4 块；运行期 hw 未知不 pollVersion |
+| CRSF | 有 GPS feature 即发帧；高度取估计 Z | 当前无 fix 不发；高度取 GPS alt |
+| OSD/LED | GPS 元素/层 | OSD 无消费；LED 层关闭 |
+| 解锁/failsafe | GPS fix/home 参与 | 无 GPS 专项 |
+| 验收 | 8 条用例失败 | 见 `docs/fc/gnss-acceptance-tests.md` |
+
+首轮 P1–P7 的“验收”文字只证明当时的计划执行，不再证明对齐。返工项必须逐条对照
+`docs/fc/gnss-requirements-inventory.md` 与失败测试。
 
 ---
 
@@ -124,7 +154,11 @@ UBX 驱动内部把 u-blox 单位转换为本仓库单位（alt → mm、速度 
 
 ---
 
-## 4. 分阶段实施
+## 4. 分阶段实施（历史草案）
+
+以下 P1–P7 保留为首轮实施记录，不代表当前完成标准；完成判定以 §0.2、需求清单和
+验收测试为准。任何与本修订冲突的旧“验收”语句均失效。
+
 
 ### P1 — provider、参数、存储（基础）
 
@@ -264,21 +298,17 @@ UBX 驱动内部把 u-blox 单位转换为本仓库单位（alt → mm、速度 
 
 ## 6. 验证门槛
 
-1. host `ctest` 全绿。
-2. `FC_C6_GY87`、`FC_S3_GY87` 构建通过。
-3. provider 4 项，Configurator 显示与保存一致。
-4. NMEA：只接受 GP/GN talker；GGA/RMC（含日期）；fix 非零为 3D；超时 1000 ms；非 9600 可 autobaud；NMEA provider 不写配置。
-5. UBX：M8/M9/M10 自动识别、配置、PVT 解析；fix 映射 2D/3D；autobaud 生效。
-6. MSP/FAKE provider 可选中并产生 fix。
-7. `gps_dyn_model`、`gps_min_sats`、`gps_auto_baud_max` 生效。
-8. `MSP_RAW_GPS` / `MSP_COMP_GPS` / `MSP_GPSSTATISTICS` 有真实数据；
-   `MSP_GPSSVINFO` 输出 iNav 的 5 字节 stub。
-9. 旧 gps PG 块按 version 重置为默认（provider=UBLOX）；不保留旧值映射。
-10. `MSP_RAW_GPS` 的 groundCourse = cdeg/10（iNav deg×10）；CRSF/IBUS 单位不变。
-11. MSP GPS 命令的长度、偏移、单位与 iNav 一致（含 `MSP_SET_RAW_GPS`、`0x2050`）。
-12. CLI `get gps_provider` 输出 `gps_provider = UBLOX` + range；`set gps_provider = NMEA` 生效；
-    新参数的枚举/范围与 iNav 一致。
-13. no fix 时 `MSP_RAW_GPS` 的 fixType=0、numSat=0、hdop/eph/epv=9999，与 iNav `gpsResetSolution` 一致。
+1. `docs/fc/gnss-acceptance-tests.md` 中对应需求的测试全绿；测试不得按当前实现放宽。
+2. 四维审计（实现/偏差/发明/过度设计）无未解释项；需求清单外的新增符号/分支必须有理由。
+3. `FC_C6_GY87`、`FC_S3_GY87` 构建通过只是必要条件，不是完成条件。
+4. 生产层：四 provider 行为按 iNav 行号逐条通过；NMEA/UBX/MSP/FAKE 不得互相替代。
+5. 可观测层：无接收机、通讯无 fix、2D/3D、卫星不足、超时/恢复在 Configurator/MSP/CLI
+   上的表现与 iNav 一致；`MSP_SENSOR_STATUS` 与 packed bit3 同源。
+6. 消费层：导航、failsafe、解锁提示、CRSF/IBUS/MSP 遥测、OSD/LED 至少覆盖
+   “无 fix / 超时 / 恢复”三类场景；没有 consumer-level 测试的项不算通过。
+7. CLI 命令面：`gpspassthrough`、`gpssats` 有可执行验收或明确的 pending 理由。
+8. 台架：无接收机或未接线时必须写“未执行”，不得写“已验证”。
+9. `ctest` 全绿只能证明测试集合通过；若测试集合缺少需求行，仍判不通过。
 
 ---
 
@@ -295,3 +325,16 @@ UBX 驱动内部把 u-blox 单位转换为本仓库单位（alt → mm、速度 
 - `src/main/fc/fc_msp.c:912-930,2783-2815,3339-3350`（RAW_GPS、SET_RAW_GPS、0x2050）
 - `src/main/msp/msp_protocol.h:239-261,294-295`（GPS 命令号）
 - `src/main/fc/cli.c:3687-3715,441-510`（`get` 输出与枚举名）
+- `src/main/fc/cli.c:4822-4826,3433-3438`（`gpspassthrough`、`gpssats`）
+- `src/main/sensors/diagnostics.c:178-196`（`getHwGPSStatus`）
+- `src/main/io/gps.c:392-395,583,528-536`（`SENSOR_GPS`、boot delay、超时）
+- `src/main/fc/fc_msp_box.c:486`（packed GPS bit）
+- `src/main/telemetry/crsf.c:208-219,471-476,508-511`（CRSF GPS 帧）
+- `src/main/telemetry/ibus_shared.c:141-149,234-242`（IBUS GPS 字段）
+- `src/main/fc/fc_core.c:597-601`（GPS fix 解锁提示）
+- `src/main/navigation/navigation.c`、`navigation_pos_estimator.c`、`flight/failsafe.c`（消费面）
+
+本仓库审计物：
+
+- `docs/fc/gnss-requirements-inventory.md`
+- `docs/fc/gnss-acceptance-tests.md`

@@ -508,6 +508,95 @@ void test_navigation_ignores_unselected_min_distance_procedure(void)
     TEST_ASSERT_FALSE(failsafeNavigationActive());
 }
 
+static void setGpsContext(bool gpsFix, bool homeSet, uint32_t distanceCm)
+{
+    failsafeGpsContext_t context = { gpsFix, homeSet, distanceCm };
+
+    failsafeSetGpsContext(&context);
+}
+
+static void configureMinDistance(uint16_t minDistanceCm)
+{
+    s_failsafeConfig.failsafe_procedure = FAILSAFE_PROCEDURE_DROP_IT;
+    s_failsafeConfig.failsafe_min_distance_procedure =
+        FAILSAFE_PROCEDURE_RTH;
+    s_failsafeConfig.failsafe_min_distance = minDistanceCm;
+}
+
+void test_gps_context_is_cleared_by_init(void)
+{
+    failsafeInit();
+    setGpsContext(true, true, 1u);
+    failsafeInit();
+    configureMinDistance(1000u);
+
+    driveToConfirmedFailsafe();
+
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_PROCEDURE_DROP_IT,
+                          failsafeGetActiveProcedure());
+    TEST_ASSERT_FALSE(failsafeNavigationActive());
+}
+
+void test_min_distance_requires_gps_fix_and_home(void)
+{
+    static const bool pairs[][2] = {
+        { false, false },
+        { false, true },
+        { true, false },
+    };
+
+    for (uint8_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); i++) {
+        failsafeInit();
+        configureMinDistance(1000u);
+        setGpsContext(pairs[i][0], pairs[i][1], 1u);
+
+        driveToConfirmedFailsafe();
+
+        TEST_ASSERT_EQUAL_INT(FAILSAFE_PROCEDURE_DROP_IT,
+                              failsafeGetActiveProcedure());
+        TEST_ASSERT_FALSE(failsafeNavigationActive());
+    }
+}
+
+void test_min_distance_below_threshold_selects_alternate(void)
+{
+    failsafeInit();
+    configureMinDistance(1000u);
+    setGpsContext(true, true, 999u);
+
+    driveToConfirmedFailsafe();
+
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_PROCEDURE_RTH,
+                          failsafeGetActiveProcedure());
+    TEST_ASSERT_TRUE(failsafeNavigationActive());
+}
+
+void test_min_distance_boundary_equal_keeps_default(void)
+{
+    failsafeInit();
+    configureMinDistance(1000u);
+    setGpsContext(true, true, 1000u);
+
+    driveToConfirmedFailsafe();
+
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_PROCEDURE_DROP_IT,
+                          failsafeGetActiveProcedure());
+    TEST_ASSERT_FALSE(failsafeNavigationActive());
+}
+
+void test_zero_min_distance_disables_alternate(void)
+{
+    failsafeInit();
+    configureMinDistance(0u);
+    setGpsContext(true, true, 0u);
+
+    driveToConfirmedFailsafe();
+
+    TEST_ASSERT_EQUAL_INT(FAILSAFE_PROCEDURE_DROP_IT,
+                          failsafeGetActiveProcedure());
+    TEST_ASSERT_FALSE(failsafeNavigationActive());
+}
+
 void test_rth_owner_prefers_confirmed_failsafe(void)
 {
     failsafeInit();
@@ -575,6 +664,11 @@ int main(void)
     RUN_TEST(test_active_procedure_tracks_config_then_latches);
     RUN_TEST(test_procedure_active_helpers_match_four_values);
     RUN_TEST(test_navigation_ignores_unselected_min_distance_procedure);
+    RUN_TEST(test_gps_context_is_cleared_by_init);
+    RUN_TEST(test_min_distance_requires_gps_fix_and_home);
+    RUN_TEST(test_min_distance_below_threshold_selects_alternate);
+    RUN_TEST(test_min_distance_boundary_equal_keeps_default);
+    RUN_TEST(test_zero_min_distance_disables_alternate);
     RUN_TEST(test_rth_owner_prefers_confirmed_failsafe);
     RUN_TEST(test_rth_owner_not_rewritten_by_non_rth_procedures);
     return UNITY_END();

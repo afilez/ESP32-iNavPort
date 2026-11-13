@@ -386,6 +386,7 @@ bool gnssGetFix(gnssFix_t *out)
 
 static gnssStats_t s_gnssStats;
 static bool s_gnssReady;
+static bool s_gnssComm;
 static uint8_t s_gnssTx[64];
 static int s_gnssTxLen;
 static bool s_driverWritten;
@@ -412,6 +413,25 @@ void gnssSolutionWriteDriver(const gnssFix_t *fix)
         s_writtenFix = *fix;
         s_driverWritten = true;
     }
+}
+
+bool gnssSolutionHasCommunication(void)
+{
+    return s_gnssComm;
+}
+
+uint8_t gnssSolutionHwStatus(void)
+{
+    if (!feature(FEATURE_GPS)) {
+        return 0U;
+    }
+    if (s_gnssComm) {
+        return 1U;
+    }
+    if (s_gnssStats.timeouts > 4U) {
+        return 2U;
+    }
+    return 0U;
 }
 
 bool gnssSolutionGetDriver(gnssFix_t *out)
@@ -799,6 +819,7 @@ void setUp(void)
     s_hasFix = false;
     memset(&s_gnssStats, 0, sizeof(s_gnssStats));
     s_gnssReady = false;
+    s_gnssComm = false;
     s_gnssTxLen = 0;
     s_driverWritten = false;
     memset(&s_fix, 0, sizeof(s_fix));
@@ -838,6 +859,7 @@ void setUp(void)
     waypointInit();
     waypointMissionReset();
     TEST_ASSERT_TRUE(paramInit());
+    featureClear(FEATURE_GPS);
     memset(&systemConfig, 0, sizeof(systemConfig));
     memset(batteryProfiles, 0, sizeof(batteryProfiles));
     memset(&batteryMetersConfig, 0, sizeof(batteryMetersConfig));
@@ -6574,6 +6596,29 @@ static void test_set_raw_gps_payload(void)
                                  (int)sizeof(reply), &replyLen));
 }
 
+/* Acceptance: iNav fc_msp.c:2783-2810 does not write hdop in SET_RAW_GPS;
+ * the previous solution value is preserved. */
+static void test_acceptance_set_raw_gps_preserves_hdop(void)
+{
+    uint8_t payload[14] = {0};
+    uint8_t reply[4];
+    int replyLen = -1;
+
+    /* iNav writes the published gpsSol; the driver solution is only a
+     * fallback when nothing has been published.  A stale driver hdop must
+     * not win over the published value. */
+    s_hasFix = true;
+    s_fix.hdop = 123U;
+    s_writtenFix.hdop = 9999U;
+    s_driverWritten = true;
+
+    payload[0] = 2U;
+    payload[1] = 7U;
+    TEST_ASSERT_TRUE(runCommand(MSP_FC_SET_RAW_GPS, payload, 14, reply,
+                                (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_UINT16(123U, s_writtenFix.hdop);
+}
+
 static void test_gps_ublox_command_gates(void)
 {
     uint8_t payload[8] = {1, 2, 3, 4, 5, 6, 7, 8};
@@ -6781,9 +6826,9 @@ static void test_configuration_page_chain_answers(void)
 
 static void test_sensor_status_payload(void)
 {
-    /* 1 + 8 bytes, iNav fc_msp.c:408-418. IMU ok, baro ok, mag absent, and a
-     * valid GNSS solution; rangefinder, airspeed status and optical flow have
-     * no source and stay 0. */
+    /* 1 + 8 bytes, iNav 8.0 fc_msp.c:415-423. IMU ok, baro ok, mag absent;
+     * GPS is healthy on communication even with fixType 0. Rangefinder,
+     * airspeed status and optical flow have no source and stay 0. */
     const uint8_t expected[] = {1, 1, 1, 0, 1, 1, 0, 0, 0};
 
     s_sensorHealthValid = true;
@@ -6793,9 +6838,65 @@ static void test_sensor_status_payload(void)
     s_sensorHealth.baro = 1;
     s_sensorHealth.imuHealthy = true;
     s_sensorHealth.wrongIdPresent = false;
+    featureSet(FEATURE_GPS);
+    s_gnssComm = true;
     s_hasFix = true;
     memset(&s_fix, 0, sizeof(s_fix));
-    s_fix.valid = true;
+    s_fix.fixType = 0U;
+    s_fix.valid = false;
+
+    expectReply(MSP_FC_SENSOR_STATUS, expected, (int)sizeof(expected));
+}
+
+static void test_sensor_status_gps_no_communication_without_timeouts(void)
+{
+    const uint8_t expected[] = {1, 1, 1, 0, 1, 0, 0, 0, 0};
+
+    s_sensorHealthValid = true;
+    s_sensorHealth.gyro = 1;
+    s_sensorHealth.acc = 1;
+    s_sensorHealth.mag = 0;
+    s_sensorHealth.baro = 1;
+    s_sensorHealth.imuHealthy = true;
+    s_sensorHealth.wrongIdPresent = false;
+    featureSet(FEATURE_GPS);
+    s_gnssComm = false;
+
+    expectReply(MSP_FC_SENSOR_STATUS, expected, (int)sizeof(expected));
+}
+
+static void test_sensor_status_gps_unavailable_after_timeouts(void)
+{
+    const uint8_t expected[] = {1, 1, 1, 0, 1, 2, 0, 0, 0};
+
+    s_sensorHealthValid = true;
+    s_sensorHealth.gyro = 1;
+    s_sensorHealth.acc = 1;
+    s_sensorHealth.mag = 0;
+    s_sensorHealth.baro = 1;
+    s_sensorHealth.imuHealthy = true;
+    s_sensorHealth.wrongIdPresent = false;
+    featureSet(FEATURE_GPS);
+    s_gnssComm = false;
+    s_gnssStats.timeouts = 5U;
+
+    expectReply(MSP_FC_SENSOR_STATUS, expected, (int)sizeof(expected));
+}
+
+static void test_sensor_status_gps_feature_off_reports_none(void)
+{
+    const uint8_t expected[] = {1, 1, 1, 0, 1, 0, 0, 0, 0};
+
+    s_sensorHealthValid = true;
+    s_sensorHealth.gyro = 1;
+    s_sensorHealth.acc = 1;
+    s_sensorHealth.mag = 0;
+    s_sensorHealth.baro = 1;
+    s_sensorHealth.imuHealthy = true;
+    s_sensorHealth.wrongIdPresent = false;
+    featureClear(FEATURE_GPS);
+    s_gnssComm = true;
+    s_gnssStats.timeouts = 5U;
 
     expectReply(MSP_FC_SENSOR_STATUS, expected, (int)sizeof(expected));
 }
@@ -6847,9 +6948,8 @@ static void test_inav_status_payload(void)
     s_sensorHealth.baro = 1;
     s_sensorHealth.imuHealthy = true;
     s_sensorHealth.wrongIdPresent = false;
-    s_hasFix = true;
-    memset(&s_fix, 0, sizeof(s_fix));
-    s_fix.valid = true;
+    featureSet(FEATURE_GPS);
+    s_gnssComm = true;
     s_cycleTimeUs = 4000;
     s_activeBoxes = 0x05;
     s_armingFlags = MSP_FC_ARMING_FLAG_ARMED;
@@ -7157,6 +7257,44 @@ static void test_simulator_gps_course_normalizes_and_invalid_injects(void)
     TEST_ASSERT_EQUAL_INT32(9000, s_injectedFix.courseCdeg);
     TEST_ASSERT_FALSE(s_injectedFix.validVelNE);
     TEST_ASSERT_FALSE(s_injectedFix.validVelD);
+    hilSetActive(false);
+}
+
+/* Acceptance: iNav fc_msp.c:4021-4023 only advances the buffer on fix=0;
+ * validVelNE/D/EPE keep their previous values. */
+static void test_acceptance_hitl_no_fix_keeps_valid_flags(void)
+{
+    mspPacket_t request;
+    uint8_t reply[512];
+    int replyLen = -1;
+    gnssFix_t seed;
+
+    featureSet(FEATURE_GPS);
+    memset(&seed, 0, sizeof(seed));
+    seed.fixType = 2U;
+    seed.satellites = 8U;
+    seed.latE7 = 481173000;
+    seed.lonE7 = 115166667;
+    seed.validVelNE = true;
+    seed.validVelD = true;
+    seed.validEPE = true;
+    gnssSolutionWriteDriver(&seed);
+
+    memset(reply, 0xAA, sizeof(reply));
+    initSimulatorRequest(&request, 0x01 | 0x10,
+                         SIMULATOR_BASE_PAYLOAD_SIZE);
+    fillSimulatorGpsBlock(&request.payload[2], 0U, 0U,
+                          0, 0, 0, 0, 0, 0, 0, 0);
+
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_UINT16(9999U, s_writtenFix.hdop);
+    TEST_ASSERT_EQUAL_UINT8(0U, s_writtenFix.satellites);
+    TEST_ASSERT_EQUAL_INT32(seed.latE7, s_writtenFix.latE7);
+    TEST_ASSERT_EQUAL_INT32(seed.lonE7, s_writtenFix.lonE7);
+    TEST_ASSERT_TRUE(s_writtenFix.validVelNE);
+    TEST_ASSERT_TRUE(s_writtenFix.validVelD);
+    TEST_ASSERT_TRUE(s_writtenFix.validEPE);
     hilSetActive(false);
 }
 
@@ -8254,6 +8392,9 @@ int main(void)
     RUN_TEST(test_configurator_connect_sequence_answers);
     RUN_TEST(test_configuration_page_chain_answers);
     RUN_TEST(test_sensor_status_payload);
+    RUN_TEST(test_sensor_status_gps_no_communication_without_timeouts);
+    RUN_TEST(test_sensor_status_gps_unavailable_after_timeouts);
+    RUN_TEST(test_sensor_status_gps_feature_off_reports_none);
     RUN_TEST(test_sensor_status_wrong_id_is_error);
     RUN_TEST(test_sensor_status_absent_imu);
     RUN_TEST(test_inav_status_payload);
@@ -8503,6 +8644,7 @@ int main(void)
     RUN_TEST(test_raw_gps_payload);
     RUN_TEST(test_raw_gps_without_fix_keeps_published_values);
     RUN_TEST(test_set_raw_gps_payload);
+    RUN_TEST(test_acceptance_set_raw_gps_preserves_hdop);
     RUN_TEST(test_gps_ublox_command_gates);
     RUN_TEST(test_comp_gps_payload);
     RUN_TEST(test_comp_gps_without_position_is_zero);
@@ -8512,6 +8654,7 @@ int main(void)
     RUN_TEST(test_simulator_injects_physics);
     RUN_TEST(test_simulator_injects_gps_fix);
     RUN_TEST(test_simulator_gps_course_normalizes_and_invalid_injects);
+    RUN_TEST(test_acceptance_hitl_no_fix_keeps_valid_flags);
     RUN_TEST(test_simulator_gps_requires_flag_and_feature);
     RUN_TEST(test_simulator_gps_timeout_bit_is_not_new_data);
     RUN_TEST(test_simulator_truth_used_without_use_imu);

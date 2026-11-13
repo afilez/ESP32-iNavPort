@@ -1,0 +1,49 @@
+GNSS rework host evidence (2026-11-13)
+
+$ cmake --build test/build -j
+exit 0
+
+$ (cd test/build && ctest --output-on-failure)
+100% tests passed, 0 tests failed out of 96
+
+$ (cd test/build && ctest -R 'test_gnss_solution|test_gnss_uart|test_nmea|test_crsf_telem|test_msp_fc|test_console' --output-on-failure)
+6/6 passed
+
+C6 build:
+  Project build complete.
+  sensor_converter.bin built.
+
+S3 build:
+  Creating esp32s3 image...
+  Successfully created esp32s3 image.
+  Generated .../build_s3/sensor_converter.bin
+  sensor_converter.bin binary size 0x90dc0 bytes. Smallest app partition is 0x100000 bytes. 0x6f240 bytes (43%) free.
+  Project build complete.
+  Command: . /home/felix/esp/esp-idf/export.sh && idf.py -B build_s3 -D SDKCONFIG=sdkconfig.fc_s3_gy87 build
+  Runtime/bench: not validated.
+
+$ python3 tools/param_inav_index_check.py
+282 rows, unique, names known to settings.yaml, round-trip clean
+
+$ tools/verify.sh
+exit 1
+FAIL: check_fixed - float/double in main/sensors; pi outside units
+      (main/sensors/msp_sensor.c, pitot/MSP sensor)
+host ctest: PASS
+
+Bench (user-confirmed, 2026-11-13):
+  GNSS communication: normal
+  MSP: normal
+  CLI: normal
+  No raw serial/MSP capture attached.
+  Not individually validated: OSD/LED/arming/failsafe/CRSF/IBUS/logic,
+  UBX capability details, S3 runtime.
+
+Acceptance tests now PASS:
+  A1 boot delay
+  A3 GGA no time
+  A4 VTG counts
+  A5 CRSF no fix
+  A6 SET_RAW_GPS hdop
+  A7 HITL flags
+  A8 gpssats

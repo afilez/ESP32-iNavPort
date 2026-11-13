@@ -51,6 +51,8 @@
 __attribute__((weak)) void gnssSolutionWriteDriver(const gnssFix_t *fix);
 __attribute__((weak)) void gnssSolutionPublish(bool timeout);
 __attribute__((weak)) bool gnssSolutionGetDriver(gnssFix_t *out);
+__attribute__((weak)) uint8_t gnssSolutionHwStatus(void);
+__attribute__((weak)) gnssStats_t gnssStatsSnapshot(void);
 __attribute__((weak)) bool gnssUartIsReady(void);
 __attribute__((weak)) int uartWriteGNSS(const uint8_t *data, int len);
 #include "nav/position.h"
@@ -868,14 +870,14 @@ static void writeStatusEx(uint8_t *reply)
 
 /*
  * MSP_SENSOR_STATUS (151), 9 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:408-418): isHardwareHealthy, then the gyro,
+ * (iNav 8.0/src/main/fc/fc_msp.c:415-423): isHardwareHealthy, then the gyro,
  * accelerometer, compass, barometer, GPS, rangefinder, pitot and optical-flow
  * hardware status bytes. The Configurator renders 0 as absent, 1 as healthy
  * and anything else as an error icon (js/serial_backend.js
  * sensor_status_update_icon).
  *
- * The first eight bytes come from the sensor-bus probe results; GPS is the
- * NMEA solution validity. No rangefinder, pitot-status or optical-flow driver
+ * The first eight bytes come from the sensor-bus probe results; GPS comes from
+ * gnssSolutionHwStatus(). No rangefinder, pitot-status or optical-flow driver
  * exists here, so those three report 0. Hardware health is 1 only when the
  * accgyro part is usable and no probed part ACKed with an unknown id: an
  * absent optional part (for example a board without a compass) is not a
@@ -883,13 +885,11 @@ static void writeStatusEx(uint8_t *reply)
  */
 static uint8_t gpsStatusCode(void)
 {
-    gnssFix_t fix;
-
-    if (gnssGetFix == NULL) {
-        return 0;
+    /* iNav 8.0 diagnostics.c:178-196 + gps.c:392-395,642-645. */
+    if (gnssSolutionHwStatus == NULL) {
+        return 0U;
     }
-    memset(&fix, 0, sizeof(fix));
-    return (gnssGetFix(&fix) && fix.valid) ? 1 : 0;
+    return gnssSolutionHwStatus();
 }
 
 static bool sensorHardwareHealthy(const mspFcSensorHealth_t *health)
@@ -920,7 +920,7 @@ static void writeSensorStatus(uint8_t *reply)
 }
 
 /*
- * iNav packSensorStatus() bitmap (iNav/6.0/src/main/fc/fc_msp_box.c:448-470):
+ * iNav packSensorStatus() bitmap (iNav 8.0/src/main/fc/fc_msp_box.c:479-499):
  * acc bit0, baro bit1, mag bit2, GPS bit3, rangefinder bit4, optical-flow
  * bit5, pitot bit6, temperature bit7 and hardware-failure bit15. Only the
  * sensors this firmware has a source for are set; rangefinder, optical flow
@@ -3047,20 +3047,34 @@ static int handleSetRawGps(const mspPacket_t *request, uint8_t *reply,
                            int replySize)
 {
     gnssFix_t fix;
+    bool haveFix = false;
 
     (void)reply;
     (void)replySize;
     if (request->dataSize != 14U) {
         return -1;
     }
+    /*
+     * iNav writes the published gpsSol and leaves hdop/groundCourse
+     * untouched.  Start from the published solution; the driver solution
+     * is only the fallback when nothing has been published.
+     */
     memset(&fix, 0, sizeof(fix));
+    if (gnssGetFix != NULL) {
+        haveFix = gnssGetFix(&fix);
+    }
+    if (!haveFix && gnssSolutionGetDriver != NULL) {
+        (void)gnssSolutionGetDriver(&fix);
+    }
     fix.fixType = request->payload[0];
     fix.satellites = request->payload[1];
     fix.latE7 = (int32_t)readU32(&request->payload[2]);
     fix.lonE7 = (int32_t)readU32(&request->payload[6]);
     fix.altMm = (int32_t)(1000U * readU16(&request->payload[10]));
     fix.speedCms = (int32_t)readU16(&request->payload[12]);
-    fix.hdop = 9999U;
+    fix.velNE_cms[0] = 0;
+    fix.velNE_cms[1] = 0;
+    fix.velD_cms = 0;
     fix.ephCm = 100U;
     fix.epvCm = 100U;
     fix.validEPE = false;
@@ -3764,10 +3778,9 @@ static void hitlInjectGpsBlock(const uint8_t *block)
     gnssFix_t fix;
     uint8_t fixType = block[0];
 
+    memset(&fix, 0, sizeof(fix));
     if (fixType == 0U && gnssSolutionGetDriver != NULL) {
         (void)gnssSolutionGetDriver(&fix);
-    } else {
-        memset(&fix, 0, sizeof(fix));
     }
 
     fix.fixType = fixType;
@@ -3802,12 +3815,11 @@ static void hitlInjectGpsBlock(const uint8_t *block)
         fix.validVelNE = true;
         fix.validVelD = true;
         fix.validEPE = true;
-    } else {
-        fix.validVelNE = false;
-        fix.validVelD = false;
-        fix.validEPE = false;
-        fix.validTime = false;
     }
+    /*
+     * fix=0: iNav fc_msp.c:4015-4026 only advances the buffer.  The valid
+     * flags and the position/velocity fields keep the driver values.
+     */
 
     if (gnssSolutionWriteDriver != NULL) {
         gnssSolutionWriteDriver(&fix);
@@ -5791,8 +5803,6 @@ static int handleInavRateDynamicsSet(const mspPacket_t *request, uint8_t *reply,
     controlRateDynamicsStore(request->payload);
     return 0;
 }
-
-__attribute__((weak)) gnssStats_t gnssStatsSnapshot(void);
 
 /*
  * MSP_GPSSTATISTICS (166), iNav 8.0 fc_msp.c:943-951: lastMessageDt u16,

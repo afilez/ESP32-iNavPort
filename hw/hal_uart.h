@@ -50,3 +50,8 @@ int  halUartWrite(hal_uart_num_t num, const uint8_t *data, size_t len);
 int  halUartRead(hal_uart_num_t num, uint8_t *buf, size_t bufLen, int timeoutMs);
 void halUartDeinit(hal_uart_num_t num);
 bool halUartSetBaudRate(hal_uart_num_t num, uint32_t baud);
+
+typedef struct {
+    int (*read)(uint8_t *buf, int cap);
+    int (*write)(const uint8_t *buf, int len);
+} cliPassthroughIo_t;

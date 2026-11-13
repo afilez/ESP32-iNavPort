@@ -14,7 +14,8 @@
  * (failsafeConfig_t, lines 32-46; failsafeProcedure_e, lines 119-123). The
  * implementation is project-local: the parameter store replaces iNav's
  * PG_REGISTER binding.  The four configured procedures are latched and exposed
- * to the output layer; minimum-distance selection is not implemented.
+ * to the output layer; the minimum-distance alternate uses the GPS context the
+ * caller supplies through failsafeSetGpsContext().
  */
 #pragma once
 
@@ -85,6 +86,15 @@ typedef struct {
     bool navFault;
 } failsafeRequest_t;
 
+/* iNav flight/failsafe.c:363-367 GPS inputs for the minimum-distance
+ * alternate procedure.  The navigation layer supplies them; this module never
+ * reads GNSS or position itself. */
+typedef struct {
+    bool gpsFix;            /* SENSOR_GPS && GPS_FIX */
+    bool homeSet;           /* GPS_FIX_HOME */
+    uint32_t distanceToHomeCm;
+} failsafeGpsContext_t;
+
 typedef enum {
     FAILSAFE_STATE_OK = 0,
     FAILSAFE_STATE_LINK_LOST,
@@ -110,6 +120,10 @@ failsafeRequest_t failsafeEvaluate(const rcChannels_t *rc,
 /* Stateful service used by the 100 Hz control slot. No side effects outside
  * its own state. */
 void failsafeInit(void);
+
+/* GPS context consumed when the failsafe procedure is latched.  A NULL
+ * pointer clears it; failsafeInit() resets it as well. */
+void failsafeSetGpsContext(const failsafeGpsContext_t *ctx);
 
 failsafeVerdict_t failsafeUpdate(const rcChannels_t *rc,
                                  uint32_t nowMs,
@@ -138,10 +152,10 @@ bool failsafeProcedureActive(failsafeProcedure_e procedure);
 
 /*
  * iNav flight/failsafe.c:191-195 failsafeMayRequireNavigationMode() reduced to
- * the confirmed state.  The minimum-distance alternate procedure is not
- * selected in this generation (docs/fc/components/o4-failsafe.md), so only the
- * active RTH procedure requests navigation.  LINK_LOST/RECOVERING/OK and
- * every non-RTH procedure stay false.
+ * the confirmed state.  The active procedure is the one latched from the
+ * configured or minimum-distance selection, so only a latched RTH procedure
+ * requests navigation.  LINK_LOST/RECOVERING/OK and every non-RTH procedure
+ * stay false.
  */
 bool failsafeNavigationActive(void);
 
