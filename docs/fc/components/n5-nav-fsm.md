@@ -3,7 +3,7 @@
 Status: draft
 Layer: L4
 Milestone: V5
-Depends on: N3, N4, O5
+Depends on: N3 (selected fix and position data), N4, O5
 
 ## 1. Purpose
 
@@ -16,6 +16,8 @@ never changes attitude directly.
 - Follow the waypoint list, advance on arrival, loiter after the last.
 - RTH towards home.
 - Handle GNSS loss and reacquisition.
+- Consume the selected fix state (`GPS_FIX` or `GPS_ESTIMATED_FIX`) from N3;
+  do not run the estimator or parse a GNSS provider.
 - Produce `controlSetpoint_t` for O5.
 
 ## 3. Interface
@@ -78,6 +80,8 @@ int32_t navWaypointRadiusCm(void);
   altitude captured when the mode was entered, an RTH loiter keeps the RTH
   phase target.
 - GNSS loss > 1 s: WP -> RTH-hold; if loss persists, LOITER after the timeout.
+  The selected fix and estimated-fix state come from N3; N5 does not create
+  either.
 - Below 3 m/s, use bearing to the target instead of course over ground.
 - `out->valid` is true only when the fix is valid and the state is not MANUAL.
 

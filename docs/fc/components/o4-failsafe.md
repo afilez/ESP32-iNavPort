@@ -1,6 +1,12 @@
 # O4 — Failsafe
 
-Status: draft
+Status: **superseded by the target design; consumer component only**
+Target: `docs/fc/failsafe-chain-design.md`
+Ownership: failsafe owns the phase machine, procedures, arming latch and
+publication. It does **not** own GNSS providers, position estimation or
+`GPS_ESTIMATED_FIX`. The historical iNav 6.0 notes below are retained for
+provenance only; implementation must follow the target design.
+
 Layer: L2
 Milestone: V4
 Depends on: `rc_channels.h`

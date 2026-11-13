@@ -1,7 +1,8 @@
 # Failsafe Chain — Target Design
 
 - Date: 2026-11-13
-- Status: **design / draft for review**
+- Status: **design / complete for implementation; estimated-fix branch restored
+  to scope; implementation not started**
 - Scope: `FC_C6_GY87` (the target instance; the code path is shared with
   `FC_S3_GY87` and is not platform-specific)
 - Source of truth: **iNav 8.0.0** at `/home/felix/Downloads/inav`
@@ -18,15 +19,44 @@
   whole memo; it cites it where the evidence is already collected.
 - The memo's §4.8 table is the authoritative list of current-only (Extra)
   items; §6 is the authoritative disposition policy. Both are adopted unchanged.
-- A GNSS plan is in progress in the same working tree. This design **does not
-  change GNSS behavior and does not depend on the GNSS work**. §9.7 lists the
-  files where the two efforts can collide and proposes sequencing.
-- No code, no existing document, and no configuration is changed by this
-  document.
+- The GNSS code is committed before this design is implemented (`89cafc5`); the
+  GNSS plan itself remains **返工中** for its remaining bench/Configurator
+  acceptance items. This design does **not** use that plan's scope exclusions to
+  shrink failsafe logic. The `USE_GPS_FIX_ESTIMATION` branch is in scope (§9.8,
+  §12.1); the remaining GNSS acceptance items are independent. §9.7 lists the
+  files where the two efforts can collide and records the sequencing constraint.
+- This document changes no code and no configuration.
 - Every behavioral statement below is traceable to an iNav 8.0 path. Statements
   that are not in iNav are marked `PROJECT_INTEGRATION` (a mechanical binding
   choice for this tree) or `UNKNOWN` (the source/tree does not establish it).
   There is no "equivalent" difference class and no invented behavior.
+
+### 1.1 Module ownership and document boundary
+
+Failsafe is a consumer of two separate modules; it owns neither their data
+source nor their position estimation.
+
+| Module | Owns | Does not own |
+|---|---|---|
+| GNSS driver | UART/provider selection, NMEA/UBX/MSP/FAKE parsing, measured `gnssFix_t`, communication/timeout, provider capability | `GPS_FIX`, `GPS_FIX_HOME`, `GPS_ESTIMATED_FIX`, estimated fix, failsafe |
+| Navigation | Position/altitude estimation, measured-vs-estimated fix selection, `GPS_FIX`/`GPS_FIX_HOME`/`GPS_ESTIMATED_FIX`, home, nav mode, forced RTH | GNSS protocol parsing, failsafe phase machine |
+| Failsafe | RX judgement, eight-phase machine, procedure selection/execution, arming latch, `FAILSAFE_MODE`, publication views | Estimator, GNSS provider, position estimation |
+| Shared kernel state | `flightModeFlags`, arming flags, W10 state migration | Module-private logic |
+
+Document ownership:
+
+- GNSS provider documents (`h4-uart-gnss.md`, `n1-nmea-parser.md`,
+  `n2-ubx-config.md`, `gps-provider-8.0-alignment-plan.md`) cover measured data
+  and transport only.
+- Navigation data-provision and estimator requirements belong in
+  `docs/fc/components/n3-position.md` §2.1; `n5-nav-fsm.md` consumes the
+  selected fix; `n6-altitude-hold.md` consumes altitude.
+- This document covers the failsafe side: the consumer contract, phase
+  machine, procedures and publication.
+- `o4-failsafe.md` is the component pointer to this design, not a second
+  source of truth.
+- `failsafe-chain-review.md` remains the difference analysis, not the target.
+
 
 ## 2. Problem and goals
 
@@ -64,7 +94,9 @@ The visibility symptoms follow from the state model, not from the Configurator:
 
 1. Port the iNav 8.0 failsafe chain faithfully: RX-level judgement, the
    eight-phase core state machine, procedure selection, procedure execution,
-   disarm/rearm, and publication.
+   disarm/rearm, publication, and the `USE_GPS_FIX_ESTIMATION` branch. No
+   internal-logic branch is deferred; hardware, protocol and peripheral support
+   may vary by TARGET, but the failsafe logic itself must be complete.
 2. Make the Configurator icon and the arming text follow from the ported
    `FAILSAFE_MODE` lifecycle, without any Configurator-side change and without
    a synthetic display bit.
@@ -83,6 +115,10 @@ The visibility symptoms follow from the state model, not from the Configurator:
 - No hardware change. Hardware-forced deviations require TARGET/schematic/test
   evidence (memo §4.8 default disposition) and are not proposed here.
 - No GNSS change (see §1 and §9.7).
+- No reduction of internal failsafe logic. Protocol/peripheral/ADC support and
+  performance may be TARGET-selected; missing hardware is not a reason to drop
+  a failsafe state, branch or recovery path. `USE_GPS_FIX_ESTIMATION` is ported
+  (§9.8), not excluded.
 
 ## 3. Principles and difference policy
 
@@ -212,21 +248,28 @@ This tree has `stateFlags` (`main/fc/runtime_config.h:23-33`) but **no**
 iNav keeps the two words separate (`fc/runtime_config.h:88-115`), and a
 `stateFlags` bit would collide with the iNav state-bit numbering.
 
+The existing `AUTO_TUNE = (1 << 10)` in `stateFlags` is a concrete collision:
+iNav puts `AUTO_TUNE` in `flightModeFlags` bit 10 (`fc/runtime_config.h:100`),
+while `GPS_ESTIMATED_FIX` occupies `stateFlags` bit 10
+(`fc/runtime_config.h:128-130`). This design therefore includes the migration
+(W10): move `AUTO_TUNE` to `flightModeFlags`, replace every
+`STATE(AUTO_TUNE)` with `FLIGHT_MODE(AUTO_TUNE)`, and remove the state bit.
+
 Target: port the iNav flight-mode substrate subset into
 `main/fc/runtime_config.h/.c`:
 
-- `flightModeFlags_e` with iNav's exact value for the ported bit:
-  `FAILSAFE_MODE = (1 << 9)` (`fc/runtime_config.h:99`);
+- `flightModeFlags_e` with iNav's exact values for the ported bits:
+  `FAILSAFE_MODE = (1 << 9)` and `AUTO_TUNE = (1 << 10)`
+  (`fc/runtime_config.h:99-100`);
 - `extern uint32_t flightModeFlags;` (`fc/runtime_config.h:111`);
 - `ENABLE_FLIGHT_MODE(mask)`, `DISABLE_FLIGHT_MODE(mask)`,
   `FLIGHT_MODE(mask)` (`fc/runtime_config.h:113-115`).
 
-Only `FAILSAFE_MODE` has a producer in this phase. The other iNav flight-mode
-bits are **not** declared until their iNav producers are ported; keeping the
-one bit at its iNav position is what prevents a later renumbering. Declaring
-unproduced bits would be invented state, so they are omitted and the omission
-is explicit here (`PROJECT_INTEGRATION`: subset declaration order and file
-placement; behavior is iNav's).
+`FAILSAFE_MODE` is owned by the failsafe service; `AUTO_TUNE` remains owned by
+`pid_autotune.c` (already produced). The other iNav flight-mode bits are **not**
+declared until their iNav producers are ported; declaring unproduced bits would
+be invented state. This subset is `PROJECT_INTEGRATION`: declaration order and
+file placement only; behavior and bit positions are iNav's.
 
 Set/clear points (exhaustive, from the source):
 
@@ -306,13 +349,14 @@ consistent.
 ### 5.1 Types (ported with iNav's names, order and units)
 
 `failsafeConfig_t` (`flight/failsafe.h:32-50`) — the existing project struct
-already matches field for field (`main/rc/failsafe.h:43-56`). Target additions:
+already matches iNav's field order (`main/rc/failsafe.h:43-56`). Target
+additions:
 
-- `int16_t failsafe_gps_fix_estimation_delay;` under
-  `USE_GPS_FIX_ESTIMATION` (`flight/failsafe.h:47-49`), **only** if the
-  estimated-fix feature is ported; otherwise the field and parameter stay
-  absent and the branch is deferred as a scope decision (§12 item 1). Do not add
-  the field without the producer.
+- `int16_t failsafe_gps_fix_estimation_delay;` is added under
+  `USE_GPS_FIX_ESTIMATION` (`flight/failsafe.h:47-49`), default `7`, range
+  `-1..600` (`fc/settings.yaml:1070-1075`). It is a settings-only field: the
+  fixed 20-byte `MSP_FAILSAFE_CONFIG` layout does not grow (`fc/fc_msp.c:1070-1084`).
+  The producer and the branch are part of this design (§9.8).
 
 `failsafeState_t` (`flight/failsafe.h:141-168`):
 
@@ -417,8 +461,9 @@ private timeout.
 | `activateForcedEmergLanding()` / `abortForcedEmergLanding()` / `getStateOfForcedEmergLanding()` | existing `navEmergencyLandingRequest/Abort/Active/GetState` (`main/nav/nav.h:159-162`) | same role, except the manual/forced distinction (§9.3) |
 | `STATE(NAV_MOTOR_STOP_OR_IDLE)` | derived from `navAutolandThrottleIdleLatched()` (`main/nav/nav.h:145-149`); the tree has no separate motor-stop box, so the autoland idle latch is the single producer (§9.3) | `PROJECT_INTEGRATION` |
 | `STATE(LANDING_DETECTED)` | add `LANDING_DETECTED = (1 << 26)` to `stateFlags_t` (`fc/runtime_config.h:146`) and set it from the single `fcUpdateLandingDetector()` result (`main/fc_main.c:1046-1078`); navigation may read the state instead of receiving a copy | `PROJECT_INTEGRATION` |
-| `STATE(GPS_FIX)` / `STATE(GPS_FIX_HOME)` | `gnssGetFix()` + `positionGetOrigin()` (`main/nav/position.h:88-99`) | `PROJECT_INTEGRATION` |
-| `STATE(GPS_ESTIMATED_FIX)` | no producer in this tree | `UNKNOWN` (§12 item 1) |
+| `STATE(GPS_FIX)` / `STATE(GPS_FIX_HOME)` | add `GPS_FIX = (1 << 1)` / `GPS_FIX_HOME = (1 << 0)`; producers are the published 3D fix and `positionGetOrigin()` (`main/nav/position.h:88-99`) | `PROJECT_INTEGRATION` |
+| `ARMING_FLAG(WAS_EVER_ARMED)` | add `WAS_EVER_ARMED = (1 << 3)` to the arming flags; latch on the first `ARMED`, clear only on explicit reset, not on disarm | `PROJECT_INTEGRATION` (§6.13, §9.8) |
+| `STATE(GPS_ESTIMATED_FIX)` | add `GPS_ESTIMATED_FIX = (1 << 10)`; producer is the estimator in §9.8, set only when the estimate is published | `PROJECT_INTEGRATION` (§9.8) |
 | `calculateDistanceToDestination(&posControl.rthState.originalHomePosition)` | `positionDistanceSqCm()` (`main/nav/position.h:110-115`) compared against `failsafe_min_distance²`, with saturation handled | `PROJECT_INTEGRATION` |
 | `FLIGHT_MODE(NAV_WP_MODE)` / `isWaypointMissionRTHActive()` | `navGetMode() == NAV_WP`; mission-RTH has no project state, so the second disjunct is unreachable today. Declared scope boundary (§9.3 item 4) | `PROJECT_INTEGRATION` |
 
@@ -547,14 +592,13 @@ events++;
 `failsafe_off_delay == 0` means "no timeout" and must never satisfy the
 predicate.
 
-Conditional and omitted source elements, stated explicitly:
+Conditional and platform elements, stated explicitly:
 
 - Under `USE_GPS_FIX_ESTIMATION`, the armed `FAILSAFE_IDLE` branch and
   `FAILSAFE_RX_LOSS_IDLE` additionally call `checkGPSFixFailsafe()`, which can
   activate forced RTH directly (`flight/failsafe.c:376-399,431-435,505-511`).
-  This tree has no estimated-fix producer, so the branch is deferred as a scope
-  decision (§12 item 1). If the feature is ported, the branch is inserted at
-  exactly those two points.
+  Both insertion points are required (§9.8). Do not omit or replace them with a
+  timeout-only path.
 - iNav's beeper calls (`BEEPER_RX_LOST` / `BEEPER_RX_LOST_LANDING`, gated by
   `ARMING_FLAG(WAS_EVER_ARMED)`, `flight/failsafe.c:409-413,519-523,556-560`)
   are omitted: this firmware has no beeper subsystem
@@ -626,7 +670,7 @@ link cannot immediately JustDisarm again (`flight/failsafe.c:614-618`).
    `1000 × failsafe_mission_delay`, or forever when the delay is `-1`.
 2. `posControl.flags.manualEmergLandActive` or `STATE(LANDING_DETECTED)`:
    return `NONE`.
-3. `failsafe_min_distance > 0` and GPS fix or estimated fix and
+3. `failsafe_min_distance > 0` and (GPS fix or `GPS_ESTIMATED_FIX`) and
    `GPS_FIX_HOME` set and distance to the original home below the minimum:
    return `failsafe_min_distance_procedure`.
 4. otherwise return `failsafe_procedure`.
@@ -649,8 +693,10 @@ Project bindings:
 - step 3's `sensors(SENSOR_GPS)` term maps to a valid `gnssGetFix()`; the
   project has no separate provider-active flag, and the design does not add a
   second fix-validity source. This is a declared project binding.
-- step 3's `GPS_ESTIMATED_FIX` alternative is deferred with the optional
-  estimated-fix feature (§12 item 1), not simulated.
+- step 3 includes the `GPS_ESTIMATED_FIX` alternative. The project condition is
+  `(gnssSolutionHasCommunication() && gnssGetFix().valid) ||
+  STATE(GPS_ESTIMATED_FIX)`, with `GPS_FIX_HOME` from `positionGetOrigin()`
+  (§9.8).
 
 ### 6.8 Activation, RTH, LANDING, LANDED, MONITORING, RECOVERED
 
@@ -876,14 +922,17 @@ replaced as part of the first change (memo §6).
 | W7 | Fallback values in the MSP replies | `failsafe_min_distance_procedure` reply fallback `1` while the registered default was `0` (`msp_fc.c:3341`); delay fallbacks `1` (`msp_fc.c:3296,3304`) | every reply/mirror fallback equals the registered default after W1/W2 (`1`, `5`, `5`), so a missing parameter store cannot re-introduce the old values | `fc/fc_msp.c:1070-1084` |
 | W8 | Stale `docs/fc/components/o4-failsafe.md` | says `failsafe_delay = 1`, `failsafe_recovery_delay = 1`, `failsafe_min_distance_procedure = 1`, and describes "1 vs iNav 5" as a deviation (`o4-failsafe.md:60-78`) | rewritten to the iNav values and to this design | `fc/settings.yaml:1008-1073`; `main/config/param_defaults.c:125-140` |
 | W9 | SBUS signal-loss frame status | returns `RX_FRAME_COMPLETE` only; `RX_SBUS_FLAG_FRAME_LOST` is decoded (`rx_sbus.c:106-107`) but not returned | return `RX_FRAME_COMPLETE \| RX_FRAME_DROPPED` for signal loss, leaving the failsafe bit untouched | `rx/sbus_channels.c:81-85` |
+| W10 | `AUTO_TUNE` is in `stateFlags` bit 10, colliding with `GPS_ESTIMATED_FIX` | `main/fc/runtime_config.h:25`; consumers use `STATE(AUTO_TUNE)` (`main/control/pid_autotune.c:190,207-217`, `main/control/control.c:619`, `main/cli/console.c:3209`, `main/protocol/msp/msp_fc.c:4012`) | move `AUTO_TUNE` to `flightModeFlags` bit 10; all consumers use `FLIGHT_MODE(AUTO_TUNE)`; remove the state bit | `fc/runtime_config.h:100`; `flight/pid_autotune.c:137-149` |
 
 ## 9. Integration decisions (`PROJECT_INTEGRATION`)
 
 ### 9.1 Flight-mode flags and `FAILSAFE_MODE`
 
 Decision: `main/fc/runtime_config.h/.c` gains `flightModeFlags`,
-`FAILSAFE_MODE = (1 << 9)` and the three macros (§4.4). There is no second
-container and no `stateFlags` reuse. Only the failsafe service writes the bit.
+`FAILSAFE_MODE = (1 << 9)`, `AUTO_TUNE = (1 << 10)` and the three macros (§4.4).
+There is no second container and no `stateFlags` reuse. The failsafe service
+owns `FAILSAFE_MODE`; `pid_autotune.c` remains the `AUTO_TUNE` producer. W10
+migrates the existing state bit and all consumers.
 
 ### 9.2 Box packer and MSP snapshots
 
@@ -1111,11 +1160,45 @@ touches the first two files. The overlapping edit regions are:
   and box packer vs GNSS/nav arming flags;
 - `fcApplyModeSwitch()` / `fcNavSolutionValid()`: forced RTH vs GNSS health.
 
-Sequencing decision: the port lands **after** the GNSS work. Where the files
-overlap, the failsafe change is rebased on the GNSS result; the failsafe work
-confines itself to the new service files plus the packer and latch functions
-and makes no GNSS-region edit. This design does not depend on any GNSS
-behavior; a conflict is a merge concern, not a semantic one.
+Sequencing decision: the GNSS **code** is already committed (`89cafc5`), so the
+failsafe port starts from that result. Where the files overlap, the failsafe
+change is based on the committed GNSS code; the failsafe work confines itself
+to the new service files plus the packer and latch functions and makes no
+GNSS-region edit. The GNSS plan's remaining acceptance items are independent;
+no semantic blocker remains for this design.
+
+### 9.8 GPS fix estimation — failsafe consumer contract
+
+Ownership: the estimator, the selected fix and `GPS_FIX` /
+`GPS_FIX_HOME` / `GPS_ESTIMATED_FIX` belong to the navigation module and are
+specified in `docs/fc/components/n3-position.md` §2.1. This section defines only
+what failsafe consumes.
+
+Required failsafe behavior:
+
+- `checkGPSFixFailsafe()` is called at exactly two points: armed
+  `FAILSAFE_IDLE` and `FAILSAFE_RX_LOSS_IDLE`
+  (`flight/failsafe.c:380-399,431-435,505-511`).
+- It acts only when `GPS_ESTIMATED_FIX` is set, the vehicle is in
+  `NAV_WP`/mission-RTH, and `failsafe_gps_fix_estimation_delay >= 0`
+  (`flight/failsafe.c:383-386`). A configured delay below 7 uses 7; `-1`
+  disables the trigger.
+- On activation it sets `RTH`, enters `RETURN_TO_HOME`, and requests forced RTH
+  once; it must not duplicate an already forced RTH
+  (`flight/failsafe.c:387-392`).
+- Procedure selection includes the estimated-fix alternative in the
+  min-distance gate (`flight/failsafe.c:364-375`).
+- Failsafe never creates or synthesizes `GPS_ESTIMATED_FIX`, never calls the
+  estimator, and never treats `gnssSolutionHasCommunication()` as a fix.
+
+Configuration consumed by failsafe:
+
+- `failsafe_gps_fix_estimation_delay` default 7, range -1..600, settings-only;
+  the fixed 20-byte MSP failsafe layout does not change.
+- The source and state transitions are in N3 §2.1; the host tests for the
+  producer live there, while the two insertion points are tested in
+  `test_failsafe`.
+
 
 ## 10. Acceptance and verification
 
@@ -1156,6 +1239,19 @@ Required coverage:
   while active; live reload applies the new procedure/delay; the MSP write
   path validates before the first write (existing behavior,
   `msp_fc.c:3327-3343`).
+- **GPS fix estimation**: `canEstimateGPSFix()` prerequisites; measured 3D
+  fix pass-through; timeout estimate; the exact sentinel fields
+  (`numSat=99`, `hdop=99`, `eph/epv=100`, `validVelNE/EPE=true`,
+  `validVelD/time=false`); lat/lon integration and home scale; airspeed vs
+  `fw_reference_airspeed`; wind addition; landing/RTH-landing zero velocity;
+  measured-fix clear; `GPS_FIX`/`GPS_ESTIMATED_FIX` mutual exclusion.
+- **Estimated-fix failsafe**: `checkGPSFixFailsafe()` at armed IDLE and
+  `RX_LOSS_IDLE`; min delay 7 when configured lower; `-1` never triggers;
+  timer reset when the condition clears; no duplicate forced-RTH activation;
+  min-distance selection includes `GPS_ESTIMATED_FIX` (§9.8).
+- **State/arming substrate**: W10 moves `AUTO_TUNE` to `flightModeFlags` bit 10;
+  `GPS_FIX_HOME`/`GPS_FIX`/`GPS_ESTIMATED_FIX` values and producers;
+  `WAS_EVER_ARMED` latches on first arm.
 
 ### 10.2 Bench
 
@@ -1180,8 +1276,9 @@ Required coverage:
 
 ### 10.3 Traceability / acceptance matrix
 
-`PI` marks a project integration point; `UNKNOWN` rows are not implementable
-until §12 is resolved.
+`PI` marks a project integration point. There are no `UNKNOWN` rows; the
+estimated-fix branch is a declared scope exclusion (§12.1), not an unresolved
+requirement.
 
 | ID | Requirement | iNav 8.0 source | Project integration point | Verification |
 |---|---|---|---|---|
@@ -1211,6 +1308,14 @@ until §12 is resolved.
 | FS-PROC-02 | Landing-detected/manual emergency → `NONE` | `flight/failsafe.c:365-368` | PI: `LANDING_DETECTED` + `NAV_EMERG_CAUSE_MANUAL` (§9.3) | host `test_failsafe`; bench |
 | FS-PROC-03 | Min distance + fix + home → alternate procedure | `flight/failsafe.c:370-378` | PI: squared distance, origin | host `test_failsafe` |
 | FS-PROC-04 | Fallback to configured procedure | `flight/failsafe.c:380` | service | host `test_failsafe` |
+| FS-PROC-05 | `checkGPSFixFailsafe()`: estimated fix + WP/RTH + delay >= 0; min 7; forced RTH once | `flight/failsafe.c:380-399,431-435,505-511` | PI: estimator state, `failsafe_gps_fix_estimation_delay`, `navActivateForcedRth()` (§9.8) | host `test_failsafe` |
+| FS-PROC-06 | Min-distance selection includes real or estimated fix | `flight/failsafe.c:364-375` | PI: `GPS_FIX` or `GPS_ESTIMATED_FIX` + `GPS_FIX_HOME` (§9.8) | host `test_failsafe` |
+| FS-GPS-01 | `canEstimateGPSFix()` prerequisites and measured-fix pass-through | `io/gps.c:226-242,273-293` | PI: `allow_gps_fix_estimation`, AIRPLANE, baro, `WAS_EVER_ARMED`, `GPS_FIX_HOME` | host `test_gps_fix_estimator` |
+| FS-GPS-02 | Estimated solution fields and sentinel | `io/gps.c:295-349,368-391` | PI: `gnssFix_t` fields; `GPS_ESTIMATED_FIX` bit | host `test_gps_fix_estimator` |
+| FS-GPS-03 | Timeout estimation path | `io/gps.c:430-444` | PI: `gnssSolutionTick()` timeout branch | host `test_gps_fix_estimator`, `test_gnss_solution` |
+| FS-GPS-04 | Timeout estimate freshness survives the project 1 s age gate; communication remains false | PI: `gnssGetFix()` age gate (`main/nav/gnss_solution.c:119-129`) | timestamp = now on estimated timeout publish | host `test_gnss_solution`, `test_gps_fix_estimator` |
+| FS-STATE-01 | `AUTO_TUNE` removed from `stateFlags` bit 10; `GPS_ESTIMATED_FIX` takes that iNav bit | `fc/runtime_config.h:100,128-130` | W10 migration; all `STATE(AUTO_TUNE)` consumers become `FLIGHT_MODE(AUTO_TUNE)` | host `test_pid_autotune`, `test_msp_fc`, `test_runtime_state` |
+| FS-STATE-02 | `GPS_FIX_HOME`, `GPS_FIX`, `GPS_ESTIMATED_FIX`, `WAS_EVER_ARMED` values and producers | `fc/runtime_config.h:118-130`; arming flag bit 3 | PI: position origin, published fix, estimator, arming latch | host `test_gps_fix_estimator`, `test_nav`, `test_msp_fc` |
 | FS-EXEC-01 | Per-procedure RPY/throttle policy | `flight/failsafe.c:103-146,263-282` | PI: `failsafeRcCommand_t` + setpoint map | host `test_failsafe`, `test_control` |
 | FS-EXEC-02 | Last-good capture only while inactive | `flight/failsafe.c:254-261` | PI: `controlComputeRcCommand()` capture (§9.4) | host `test_failsafe`, `test_control` |
 | FS-EXEC-03 | `forceAngleMode` selects the angle path | `flight/failsafe.c:217-222`, `fc/fc_core.c:676` | PI: STAB mode decision | host `test_control` |
@@ -1230,7 +1335,7 @@ until §12 is resolved.
 | FS-ARM-03 | Reset is a no-op while the latch is active; latch persists across reset until MONITORING recovery | `flight/failsafe.c:154-156,595-625` | PI: `failsafeReset()` active guard + latch | host `test_failsafe`; bench 2/3 |
 | FS-ARM-04 | `ARMING_DISABLED_RC_LINK` is live (not latched) while disarmed; clears on RX return | `fc/fc_core.c:222-227`, `flight/failsafe.c:289-292` | PI: armingFlags + `rc_output.c:658-678` arm gate; OSD `NO RC LINK` | host `test_failsafe`, `test_msp_fc`, `test_rc_output` |
 | FS-ARM-05 | `MSP_STATUS_EX` carries the low 16 bits of `armingFlags`; `MSP2_INAV_STATUS` the full 32 | `fc/fc_msp.c:435-444,459-465` | `msp_fc.c:856-872,957-991` | host `test_msp_fc` |
-| FS-CFG-01 | `failsafeConfig_t` field set, units, ranges | `flight/failsafe.h:32-50` | existing struct; add the estimation field only with its producer | host `test_param_defaults` |
+| FS-CFG-01 | `failsafeConfig_t` field set, units, ranges | `flight/failsafe.h:32-50` | add `failsafe_gps_fix_estimation_delay` (7, -1..600); `inav_allow_gps_fix_estimation` default OFF | host `test_param_defaults` |
 | FS-CFG-02 | Defaults: delay/recovery 5, min-distance procedure DROP | `fc/settings.yaml:1008-1073` | `param_defaults.c`, service/MSP fallbacks | host `test_param_defaults`, `test_msp_fc` |
 | FS-CFG-03 | 20-byte MSP layout, `failsafe_throttle` from the profile | `fc/fc_msp.c:1070-1084,2940-2956` | `main/protocol/msp/msp_fc.c:3288-3375` | host `test_msp_fc` |
 | FS-CFG-04 | Live reload; reset refused while active | `flight/failsafe.c:152-180` | PI: `paramChangeCount()` + `failsafeReset()` | host `test_failsafe` |
@@ -1250,7 +1355,9 @@ required bench evidence exist. No task IDs, commits or estimates.
 ### Phase A — Extras removed/replaced first
 
 - Introduce the `flightModeFlags` substrate, the arming latch, the box packer,
-  the forced-navigation entry points and `rcOutputForceDisarm()`.
+  the forced-navigation entry points and `rcOutputForceDisarm()`. Migrate
+  `AUTO_TUNE` to `flightModeFlags` bit 10 (W10) before adding
+  `GPS_ESTIMATED_FIX` to state bit 10.
 - Replace the four-state machine with the eight-phase machine **in the same
   phase** (the extras cannot be deleted before their replacement exists), then
   delete `failsafeRequest_t`/`failsafeVerdict_t`, `navFault`,
@@ -1283,7 +1390,10 @@ required bench evidence exist. No task IDs, commits or estimates.
 - Forced RTH/emergency navigation bindings (§9.3: forced flags, cause enum,
   `RTH_IDLE/IN_PROGRESS/HAS_LANDED`, `LANDING_DETECTED`).
 - Risk: mission-RTH is a declared scope boundary; do not simulate it. The
-  forced-RTH/emergency exits are defined by §9.3, not left `UNKNOWN`.
+  forced-RTH/emergency exits are defined by §9.3. GPS fix estimation is in
+  scope (§9.8): add the producer, `GPS_ESTIMATED_FIX`, the two
+  `checkGPSFixFailsafe()` insertion points, the min-distance alternative and the
+  timeout freshness rule in this phase, not a synthetic substitute.
 
 ### Phase D — Publication
 
@@ -1295,7 +1405,9 @@ required bench evidence exist. No task IDs, commits or estimates.
 ### Phase E — Wrong defaults, config and documentation
 
 - Defaults (W1/W2/W7), `failsafe_throttle` ownership (W5/W6), arming timing
-  (W4), live reload (E10/§9.5), and the `o4-failsafe.md` rewrite (W8).
+  (W4), live reload (E10/§9.5), the `o4-failsafe.md` rewrite (W8), and the
+  estimation parameters (`inav_allow_gps_fix_estimation` default OFF,
+  `failsafe_gps_fix_estimation_delay` default 7) with W10 migration.
 - Risk: changing the parameter backing store affects stored blobs and the
   Configurator's capability list. The MSP wire layout does not change; only
   the source of `failsafe_throttle` does. Verify the read path returns the
@@ -1308,25 +1420,61 @@ required bench evidence exist. No task IDs, commits or estimates.
 - Risk: the icon and the arming text are the visible acceptance, but they are
   side effects of Phase A/D; do not treat a green icon as chain acceptance.
 
-## 12. Open questions / `UNKNOWN`
+## 12. Resolved scope decisions
 
-After §9.3/§9.4 and the `ARMING_DISABLED_RC_LINK` / `MSP_STATUS_EX`
-investigations (§6.13), only the GPS-related items remain open; they are
-deferred with the GNSS work:
+All former open items are resolved. No implementation row remains `UNKNOWN`.
 
-1. **`USE_GPS_FIX_ESTIMATION`.** iNav 8.0 enables it
-   (`target/common.h:75`); the config field exists under the macro
-   (`flight/failsafe.h:47-49`), the parameter defaults to 7
-   (`fc/settings.yaml:1066-1073`) and the branch is
-   `flight/failsafe.c:376-399,431-435,505-511`. This tree has no estimated-fix
-   producer. Decide: port the feature (out of this design's scope) or defer
-   the parameter and the branch. Do not add `GPS_ESTIMATED_FIX` without a
-   producer.
-2. **GNSS scheduling.** The GNSS work and this port share `fc_main.c` and
-   `msp_fc.c` edit regions. The port is scheduled after the GNSS work (§9.7);
-   there is no semantic dependency.
+### 12.1 `USE_GPS_FIX_ESTIMATION` — in scope
 
-Resolved during this design, not `UNKNOWN`:
+Decision: port the complete iNav 8.0 estimated-fix branch. It is internal
+failsafe/position logic, not a TARGET peripheral or protocol selection.
+iNav compiles it by default (`target/common.h:75`); the project must define it
+as well. The runtime setting `inav_allow_gps_fix_estimation` defaults OFF
+(`fc/settings.yaml:2539-2544`), which disables estimation by configuration, not
+by deleting the logic.
+
+Required implementation basis (§9.8):
+
+- `canEstimateGPSFix()` prerequisites and the measured-fix pass-through
+  (`io/gps.c:226-293`).
+- The estimator output and sentinel values (`io/gps.c:295-349`).
+- Driver-data and timeout call sites (`io/gps.c:353-360,430-444`).
+- `GPS_FIX` / `GPS_ESTIMATED_FIX` selection (`io/gps.c:368-391`).
+- `failsafe_gps_fix_estimation_delay` default 7, range -1..600; minimum 7 s
+  when configured lower; `-1` never triggers (`fc/settings.yaml:1070-1075`,
+  `flight/failsafe.c:380-399`).
+- Both `checkGPSFixFailsafe()` insertion points
+  (`flight/failsafe.c:431-435,505-511`).
+- Min-distance selection includes `GPS_ESTIMATED_FIX`
+  (`flight/failsafe.c:364-375`).
+- W10 migration of `AUTO_TUNE` to `flightModeFlags` bit 10 so
+  `GPS_ESTIMATED_FIX` can occupy state bit 10 without collision.
+
+Consequences:
+
+- `GPS_ESTIMATED_FIX`, `GPS_FIX`, `GPS_FIX_HOME`, `WAS_EVER_ARMED`,
+  `failsafe_gps_fix_estimation_delay` and the estimator are mandatory design
+  elements.
+- `gnssSolutionHasCommunication()` remains the `SENSOR_GPS` equivalent and is
+  never a fix substitute.
+- The GNSS plan's §2.6 exclusion (`.sisyphus/plans/gnss-8.0-alignment.md:177`)
+  does **not** apply to failsafe completeness; a plan cannot override the iNav
+  source of truth.
+- The implementation plan must carry the producer, state wiring, both failsafe
+  insertion points, min-distance alternative, timeout freshness rule and their
+  tests; no completion claim is allowed before they exist.
+
+### 12.2 GNSS scheduling — resolved
+
+The GNSS **code** is committed as `89cafc5`; the GNSS plan still reports
+**返工中** because its full bench/Configurator acceptance is not complete. That
+remaining work is independent of this design. The failsafe port follows the
+committed code. The overlapping regions (`fc_main.c`, `msp_fc.c`, `nav.c`) are
+still a merge-order concern, not a semantic dependency; no GNSS behavior is
+changed by this design. "GNSS scheduling resolved" means edit ordering, not a
+claim that the GNSS plan is fully complete.
+
+### 12.3 Other previously resolved items
 
 - Forced RTH/emergency landing state mapping, the manual/RTH/failsafe cause
   distinction, `LANDING_DETECTED` and `NAV_MOTOR_STOP_OR_IDLE` producers:
@@ -1375,8 +1523,9 @@ Resolved during this design, not `UNKNOWN`:
 - No Configurator change (memo §6 option D).
 - No unverified hardware claim: no `TARGET_PWM_FAILSAFE_US` policy, no
   safe-pulse deviation, and no TARGET/schematic assertion without evidence.
-- No invented `GPS_ESTIMATED_FIX` or estimated-fix behavior without the
-  producer.
+- No invented estimated-fix substitute. The producer and both failsafe
+  insertion points are ported from iNav (§9.8); `gnssSolutionHasCommunication()`
+  is not a fix and must never be promoted to one.
 - No reuse of `stateFlags` for `FAILSAFE_MODE`; `flightModeFlags` is ported
   explicitly at bit 9.
 
@@ -1422,6 +1571,19 @@ Local firmware (line numbers as of 2026-11-13):
   latch), `:159-163` (emergency landing pair).
 - `main/nav/nav.c:555-556,561-568,571-583,840,1010-1019,1188-1191`.
 - `main/nav/position.h:57-115` (origin, distance).
+- `main/nav/gnss_solution.c:90-129` (published fix, age gate, communication),
+  `:163-199` (`RUNNING`/`LOST`/`INITIALIZING` timeout path).
+- `main/attitude/attitude.h:66` (`attitudeGetSnapshot`);
+  `main/attitude/quat.h:22-30` (`quatRotate` body->earth).
+- `main/sensors/barometer.h:58` (`baroIsHealthy`);
+  `main/sensors/sensor_bus.h:161-165` (`sensorBusGetBaro`,
+  `sensorBusBaroDetected`).
+- `main/bridge/msp_to_crsf.h:11-14` (`bridgeHasValidReading`,
+  `bridgeGetAirspeedCms`); `main/control/pid.h:325,351`
+  (`fixedWingReferenceAirspeed`); `main/nav/wind_estimator.h:47-50`
+  (`windEstimatorValid/Speed`).
+- `main/control/control.c:152-166` (`controlThrottleUs`);
+  `main/nav/nav.h:53-60` (`navRthPhase_t`).
 - `main/cli/console.c:2983,3895,3914` (save paths).
 
 iNav 8.0 (`/home/felix/Downloads/inav/src/main/`):
@@ -1430,6 +1592,11 @@ iNav 8.0 (`/home/felix/Downloads/inav/src/main/`):
   `:53-114` (phases), `:116-119` (link state), `:121-126` (procedures),
   `:128-139` (RTH/emergency states), `:141-168` (`failsafeState_t`),
   `:170-188` (API).
+- `io/gps.c:226-242` (`canEstimateGPSFix`), `:273-344`
+  (`updateEstimatedGPSFix`), `:368-391` (`GPS_ESTIMATED_FIX` marker).
+- `fc/settings.yaml:1070-1075` (`failsafe_gps_fix_estimation_delay`),
+  `:2539-2544` (`inav_allow_gps_fix_estimation`); `target/common.h:75`
+  (`USE_GPS_FIX_ESTIMATION`).
 - `flight/failsafe.c:72-89` (PG/defaults), `:92-146` (procedure logic),
   `:152-180` (`failsafeReset`), `:177-181` (`failsafeInit`), `:184-195`
   (bypass/may-require), `:197-227` (phase/monitoring/active/control queries),

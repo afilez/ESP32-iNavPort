@@ -332,6 +332,7 @@ UBX 驱动内部把 u-blox 单位转换为本仓库单位（alt → mm、速度 
 - `src/main/telemetry/crsf.c:208-219,471-476,508-511`（CRSF GPS 帧）
 - `src/main/telemetry/ibus_shared.c:141-149,234-242`（IBUS GPS 字段）
 - `src/main/fc/fc_core.c:597-601`（GPS fix 解锁提示）
+- `flight/failsafe.c:364-399,431-435,505-511`（failsafe 消费 estimated fix；估算器归导航模块）
 - `src/main/navigation/navigation.c`、`navigation_pos_estimator.c`、`flight/failsafe.c`（消费面）
 
 本仓库审计物：

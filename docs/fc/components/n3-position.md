@@ -1,14 +1,17 @@
 # N3 — Position
 
 Status: draft
-Layer: L1
+Layer: L1 conversion core / L4 data-provision contract
 Milestone: V5
-Depends on: N1 (fix type), F1
+Depends on: N1 (fix type), F1; data provision uses M4, S2, airspeed/wind and arming state
+Scope: position conversion plus navigation data provision
 
 ## 1. Purpose
 
 Convert GNSS fixes into a local tangent-plane position in centimetres and a
-velocity in Q16.16 m/s.
+velocity in Q16.16 m/s. This document also carries the navigation-module
+contract for selecting the measured or estimated navigation fix and owning the
+derived fix state.
 
 ## 2. Responsibilities
 
@@ -17,6 +20,71 @@ velocity in Q16.16 m/s.
 - Derive velocity from position differences, with a fallback to GNSS speed.
 - Reject fixes that are stale or invalid.
 - Never overflow within 1000 km.
+- Provide the selected navigation fix: measured fix or the estimated fix.
+- Own `GPS_FIX`, `GPS_FIX_HOME` and `GPS_ESTIMATED_FIX` transitions.
+- Never parse a provider protocol and never run a failsafe phase.
+
+### 2.1 Navigation data provision (measured / estimated fix)
+
+Ownership: this is a navigation-module contract, not a GNSS driver feature.
+The GNSS driver supplies a measured `gnssFix_t` and a timeout notification;
+this module selects the navigation fix and owns the derived state. Failsafe
+consumes that state and does not synthesize it.
+
+Reference behavior (iNav 8.0):
+
+- `canEstimateGPSFix()` requires `allow_gps_fix_estimation`, `AIRPLANE`, a
+  detected/healthy barometer, `WAS_EVER_ARMED` and `GPS_FIX_HOME`
+  (`io/gps.c:226-242`).
+- While a real 3D fix exists or estimation is not allowed, retain the measured
+  lat/lon/alt. Otherwise synthesize a 3D solution from the attitude forward
+  vector, airspeed or `fixedWingReferenceAirspeed`, wind, home altitude and
+  baro (`io/gps.c:273-344`).
+- Estimated fields: `fixType = 3D`, `hdop = 99`, `numSat = 99`,
+  `eph = 100`, `epv = 100`, `validVelNE = true`, `validVelD = false`,
+  `validEPE = true`, `validTime = false`; update llh, ground speed,
+  ground course and `velNED` (`io/gps.c:295-349`).
+- Force horizontal velocity to zero on `LANDING_DETECTED`, or on
+  `NAV_STATE_RTH_LANDING` with zero throttle (`io/gps.c:325-328`).
+- Driver-data path runs estimation after copying the measured solution
+  (`io/gps.c:353-360`); the timeout path resets the solution, disables
+  `GPS_FIX`, estimates, and publishes a timeout solution when 3D
+  (`io/gps.c:430-444`).
+- `GPS_ESTIMATED_FIX` is set from the `numSat == 99` sentinel and clears
+  `GPS_FIX`; otherwise `GPS_ESTIMATED_FIX` is cleared and `GPS_FIX` is set only
+  for a 3D fix with `numSat >= gps_min_sats` (`io/gps.c:368-391`).
+
+Project binding (`PROJECT_INTEGRATION`):
+
+1. `GPS_FIX_HOME = (1 << 0)`, `GPS_FIX = (1 << 1)` and
+   `GPS_ESTIMATED_FIX = (1 << 10)` live in the shared state flags. W10 moves
+   `AUTO_TUNE` from state bit 10 to `flightModeFlags` bit 10 first.
+2. `WAS_EVER_ARMED = (1 << 3)` in the arming flags; it latches on the first
+   arm and clears only on explicit reset.
+3. Inputs: measured fix and timeout from the GNSS driver; attitude snapshot
+   and `quatRotate()` for the earth-frame forward vector; baro detection and
+   altitude; `positionGetOrigin()` / origin altitude; airspeed via
+   `bridgeHasValidReading()`/`bridgeGetAirspeedCms()`; wind via
+   `windEstimatorValid()`/`windEstimatorSpeed()`; `navRthGetPhase()`; a
+   read-only `controlGetThrottleUs()`.
+4. `GPS_ESTIMATED_FIX` and `GPS_FIX` are mutually exclusive. A measured fix
+   clears the estimate; a timeout estimate sets it and publishes the sentinel
+   fields above.
+5. A timeout estimate updates the published timestamp to now while
+   `gnssSolutionHasCommunication()` remains false. This is required by the
+   project's 1 s age gate; iNav has no equivalent age gate.
+6. `allow_gps_fix_estimation` defaults OFF and
+   `failsafe_gps_fix_estimation_delay` defaults 7 (range -1..600, minimum
+   effective delay 7 s). The latter is settings-only; the 20-byte MSP failsafe
+   layout does not change.
+7. Consumers: N5 navigation uses the selected fix; O4 failsafe uses
+   `GPS_FIX`/`GPS_ESTIMATED_FIX` for min-distance and
+   `checkGPSFixFailsafe()`. No consumer may call `gnssSolutionHasCommunication()`
+   as a fix.
+
+Failsafe consumer details are in `docs/fc/failsafe-chain-design.md` §9.8;
+this section owns the producer and state behavior.
+
 
 ## 3. Interface
 
@@ -90,6 +158,11 @@ int64_t positionDistanceSqCm(const position_t *a, const position_t *b);
   fix gives non-zero north/east.
 - Failure: 100 m jump in one update (for example a 10001 cm step): rejected as a
   glitch, glitch counter incremented, position unchanged.
+- Data provision: `canEstimateGPSFix()` prerequisites; measured-fix pass-through;
+  timeout estimate; sentinel fields; measured-fix clear; `GPS_FIX`/
+  `GPS_ESTIMATED_FIX` mutual exclusion; timeout timestamp freshness.
+- Data provision: airspeed vs `fw_reference_airspeed`, wind addition, and
+  landing/RTH-landing zero velocity.
 
 ## 8. Acceptance evidence
 
