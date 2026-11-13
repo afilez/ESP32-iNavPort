@@ -11,7 +11,7 @@
  */
 bool lpMspInitPins(int txPin, int rxPin, uint32_t baud,
                    const uartFrameFormat_t *frame, bool rxInvert,
-                   bool txInvert);
+                   bool txInvert, bool openDrain);
 
 /* Compatibility wrapper: TARGET_LP_UART_TX_ENABLE gates the capability pad
  * and TARGET_LP_UART_BAUD supplies the rate. */

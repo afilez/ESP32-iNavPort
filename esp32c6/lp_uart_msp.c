@@ -15,6 +15,9 @@
 #include "ulp_lp_core.h"
 #include "lp_msp.h"
 
+#include "driver/gpio.h"
+#include "esp_private/gpio.h"
+
 #include "hal/uart_ll.h"
 #include "hal/uart_types.h"
 #include "soc/lp_uart_struct.h"
@@ -61,7 +64,7 @@ static uart_stop_bits_t lpMspStopBits(uint8_t stopBits)
 
 bool lpMspInitPins(int txPin, int rxPin, uint32_t baud,
                    const uartFrameFormat_t *frame, bool rxInvert,
-                   bool txInvert)
+                   bool txInvert, bool openDrain)
 {
     if (s_started) {
         return true;
@@ -89,6 +92,16 @@ bool lpMspInitPins(int txPin, int rxPin, uint32_t baud,
     }
 
     lpMspApplyInvert(rxInvert, txInvert);
+
+    if (openDrain && txPin >= 0) {
+        (void)gpio_set_pull_mode((gpio_num_t)txPin, GPIO_FLOATING);
+        if (gpio_od_enable((gpio_num_t)txPin) != ESP_OK) {
+            return false;
+        }
+    }
+    if (openDrain && rxPin >= 0) {
+        (void)gpio_set_pull_mode((gpio_num_t)rxPin, GPIO_FLOATING);
+    }
 
     extern const uint8_t lp_msp_bin_start[] asm("_binary_lp_msp_bin_start");
     extern const uint8_t lp_msp_bin_end[] asm("_binary_lp_msp_bin_end");
@@ -125,7 +138,7 @@ bool lpMspInit(bool rxInvert, bool txInvert)
     };
 
     return lpMspInitPins(txPin, TARGET_LP_UART_RX, TARGET_LP_UART_BAUD,
-                         &frame, rxInvert, txInvert);
+                         &frame, rxInvert, txInvert, false);
 }
 
 void lpMspDeinit(void)

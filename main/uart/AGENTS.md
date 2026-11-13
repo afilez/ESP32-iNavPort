@@ -22,7 +22,7 @@ uart/
 | 端口绑定 | `../target_config.h`（协议/引脚/波特率） |
 | 缓冲区常量 | `uart_config.h` |
 | 端口级 IBUS 写/读 | `uartWriteIBUSPort()`, `uartReadIBUSPort()` |
-| TX 缓冲/开漏配置 | `TARGET_PORTx_TX_BUF`, `TARGET_PORTx_OPEN_DRAIN` |
+| TX 缓冲/开漏配置 | `TARGET_PORTx_TX_BUF`；开漏由运行期 `portIsIbus(port)` 判定 |
 
 ## IBUS2 端口 API
 - `uartWriteIBUSPort(port, data, len)` / `uartReadIBUSPort(port, buf, maxLen,
@@ -31,10 +31,10 @@ uart/
   因此从站能在同一主循环拍内应答。
 - IBUS2 的 UART0/UART1 均配置 256 字节 TX 缓冲；`initUartPort()` 新增
   `txBufSize` 与 `openDrain` 参数。
-- 开漏通过 `gpio_od_enable()` 在 `uart_set_pin()` 之后启用；RX 启用内部上拉。
-  失败只记 `ESP_LOGW`，不中止初始化。
-- 旧目标未定义 `TARGET_PORTx_TX_BUF` / `TARGET_PORTx_OPEN_DRAIN` 时默认 0/false，
-  保持原有推挽 TX 与无 TX 缓冲行为。
+- 开漏通过 `gpio_od_enable()` 在 `uart_set_pin()` 之后启用；RX 浮空，依赖外部上拉。
+  HP UART 失败只记 `ESP_LOGW`；LP UART 开漏失败则中止打开，不静默降级为推挽。
+- `TARGET_PORTx_TX_BUF` 未定义时默认 0（无 TX 缓冲）；不再有 `TARGET_PORTx_OPEN_DRAIN`
+  宏，开漏只由运行期 IBUS 端口判定。
 
 ## CONVENTIONS (UART 特有)
 | Pattern | Rule | Example |

@@ -57,9 +57,6 @@
 #ifndef TARGET_PORT2_TX_BUF
 #define TARGET_PORT2_TX_BUF     0
 #endif
-#ifndef TARGET_PORT2_OPEN_DRAIN
-#define TARGET_PORT2_OPEN_DRAIN 0
-#endif
 
 /*
  * LP UART TX: capability and default request are separate facts.

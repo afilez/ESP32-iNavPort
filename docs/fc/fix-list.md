@@ -108,6 +108,47 @@ review. Each would have broken a live path.
 | OPEN-045 | MAG magnetic declination has no source | The ported iNav mag correction used `(1,0,0)` as corrected magnetic north because the project had no declination parameter. Status: **Fixed (host-tested, 2026-11-11)** — `mag_declination` is appended at the parameter-table tail (`PARAM_DEF_I32`, default 0, -18000..18000 cdeg, storage **v30**). `mahonyState_t` carries the Q15 north reference; `mahonySetMagDeclination()` follows iNav's `-DEGREES_TO_RADIANS(deg + min/60)` sign with integer `radSinCos()`, and `magBodyError()` uses `unit.x*north.y - unit.y*north.x`. Zero declination keeps the legacy `-unit.y` path bit-identical. Yaw is not seeded from the first magnetometer sample: iNav starts from unit-quaternion identity (roll/pitch/yaw 0) and Mahony converges. v29 blobs load with all existing rows unchanged and `mag_declination=0`. Host: `test_mahony` covers +1000/-1000 cdeg sign shifts and zero reference; `test_attitude` verifies the first valid mag sample still publishes yaw 0 and that subsequent Mahony steps converge to 90 deg; `test_storage` covers v29->v30 and v30 round-trip; full `ctest` 90/90. `FC_C6_GY87` 0x93b70 (605040 B), `FC_S3_GY87` 0x8df50 (581456 B) on 2026-11-11. |
 | OPEN-046 | MAG host-write unit hazard | The pre-v31 MSP/CLI surface exposed q15 scale/offset aliases, so a Configurator write could be mis-scaled. Status: **Fixed by the v31 raw contract (host-tested, 2026-11-12)** — `magzero_*`/`maggain_*` are real I16 settings (raw counts, 1024 unity); MSP2 reads/writes them directly, the CLI prints integers, and the old q15 names are unknown. Tests: `test_msp_fc` T8, `test_mag_gain_cli`, `test_param` T8, full `ctest` 91/91. |
 | OPEN-047 | MSP2 setting-info still exposes internal Q15/Q16 values | `MSP2_COMMON_SETTING_INFO`/`MSP2_COMMON_SETTING`/`MSP2_COMMON_SET_SETTING` used to publish project Q15/Q16 integer values for `att_kp`, `att_ki`, `att_accel_lpf`, `gyro_bias_*`, `accel_ofs_*`, `accel_scale_*`, `angle_kp` and `fw_turn_assist_*_gain`. Status: **Fixed (host-tested, 2026-11-11)** — after the raw MAG I16 migration, any remaining `PARAM_Q15`/`PARAM_Q16` setting is intentionally unavailable over MSP2: info/read/write return the normal `-1` error and never emit a partial reply or raw Q value. CLI remains the decimal surface; no float/decimal MSP2 encoding was added and storage/parameter types are unchanged. `maggain_*` / `magzero_*` are real I16 settings and continue to work. Tests: `test_msp_fc` rejects `att_kp`/`fw_turn_assist_yaw_gain` info and `gyro_bias_x` read/write while verifying the internal parameter is unchanged; MAG alias and non-Q `pwm_min_us`/`align_mag` tests remain green; full `ctest` 90/90. `FC_C6_GY87` 0x93c40 (605248 B), `FC_S3_GY87` 0x8dfe0 (581600 B) on 2026-11-11. |
+| OPEN-048 | IBUS UART0 TX open-drain lost in the unified target | The shared IBUS RX/telemetry single-wire bus runs UART0 TX push-pull, so the receiver cannot pull the bus low; 32-byte servo frames are never parsed while 4-byte telemetry requests still work. Correction: runtime per-port open-drain when the port carries IBUS; no compile-time UART macro and no half-duplex setting. | IMPLEMENTED (build-verified); hardware retest pending. Fix below. |
+
+### OPEN-048 — IBUS UART0 TX open-drain lost in the unified target
+
+Status: **FIXED (firmware, build-verified, 2026-11-13).** Bench note: the observed `ibus_servo=0` was a disconnected SERVO wire, not the push-pull mode. The runtime IBUS open-drain is the correct electrical mode and restores the pre-unification behavior.
+
+Observed on `FC_C6_GY87`, `/dev/ttyACM0`:
+
+```
+serial 1 0x240 0 0 0 0      # RX_SERIAL | TELEMETRY_IBUS
+get serialrx_provider       # IBUS
+rx: uart 0, baud 115200, valid 0
+    ibus_requests 1854, ibus_servo 0, ibus_last_len 4
+```
+
+- `USER_FACT`: the same single-wire circuit and IA10B receiver work with the old firmware; only the core board/firmware changed. No circuit defect.
+- Root cause: the old IBUS target carried `TARGET_PORT0_OPEN_DRAIN 1` (`a9cee40:main/targets/BRG_C6_LP_MSP_IBUS2_PWM.h:23`). The unified `FC_C6_GY87` target has no such define, and `main/uart/uart_manager.c:76-77` defaults it to 0. UART0 TX is therefore push-pull. On the shared single-wire bus the FC actively drives the line high, so the receiver cannot pull it low; 4-byte requests can still pass, but every 32-byte servo frame fails its checksum.
+- Reference: iNav 8.0 configures `SERIAL_BIDIR` as `IOCFG_AF_OD_UP` (`src/main/drivers/serial_uart_stm32f4xx.c:293-301`), and the IBUS RX and telemetry paths select `SERIAL_BIDIR` (`src/main/rx/ibus.c:237`, `src/main/telemetry/ibus.c:313`). iNav therefore uses open-drain for this shared link, not push-pull.
+- Correction direction: do not check half-duplex at all; use the **IBUS protocol** as the evidence and decide open-drain at runtime per port. No compile-time UART macro (the user may bind IBUS to UART0, UART1 or the LP UART), and no half-duplex setting (the project has no CLI/MSP surface for it).
+- Re-test with `rx` and require `ibus_servo` to increase on the same circuit after the fix.
+
+#### Fix (2026-11-13)
+
+- Evidence rule: the **IBUS protocol** is the open-drain evidence. IBUS is the
+  shared single-wire bus in this project (RX + telemetry, or the ESC chain),
+  so the TX pad must only pull low. No half-duplex setting is involved, and no
+  compile-time port macro decides it.
+- `main/uart/uart_manager.c`: `portIsIbus(identifier)` reads the runtime
+  serial table (`portConfigGetSerialConfig` + `portConfigMaskProvider`) and
+  returns true when that port's functionMask/provider is IBUS.
+  `serialPlatformOpen()` uses it for UART0, UART1 and the LP UART, so the same
+  firmware handles IBUS on any of them. The `TARGET_PORTx_OPEN_DRAIN` macros
+  and the `commMode` gate are removed.
+- `esp32c6/lp_uart_msp.c`: `lpMspInitPins()` takes the same `openDrain` flag
+  and applies `gpio_od_enable()` to the LP TX pad; failure aborts the open
+  instead of silently falling back to push-pull.
+- Build verification: host tests 96/96; `FC_C6_GY87` builds at `0x97080`.
+- Bench result: the channel stream returned after reconnecting the receiver's
+  SERVO wire. The open-drain change is the correct IBUS electrical mode on the
+  shared bus, not the cause of the original zero counter. CRSF remains
+  push-pull because `portIsIbus()` is false for a CRSF port.
 
 ### OPEN-026 — IBUS feasibility correction (2026-11-08)
 
