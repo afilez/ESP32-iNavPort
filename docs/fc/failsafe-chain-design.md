@@ -819,6 +819,31 @@ Renderer order (project `main/osd/osd.c:415-455`):
 
 No third string and no `UNKNOWN` remain.
 
+### 6.13 Arming flags (`armingFlags`)
+
+iNav keeps one 32-bit bitfield (`fc/runtime_config.h:21-40`): arm-state bits
+(OK_TO_ARM 0, PREVENT_ARMING 1, ARMED 2, WAS_EVER_ARMED 3) plus
+`ARMING_DISABLED_*` (7-30). `ARMED` is `(1 << 2)` within the same field, not
+a separate field.
+
+| Surface | iNav 8.0 | Project target |
+|---|---|---|
+| `MSP_STATUS_EX` | `sbufWriteU16(dst, armingFlags)` — low 16 bits (`fc/fc_msp.c:435-444`) | `putU16(&reply[13], (uint16_t)mspFcSnapshotArmingFlags())`; bit 16+ truncates, as in iNav |
+| `MSP2_INAV_STATUS` | `sbufWriteU32(dst, armingFlags)` — full 32 bits (`fc/fc_msp.c:459-465`) | already `putU32(&reply[9], mspFcSnapshotArmingFlags())` (`msp_fc.c:957-991`) |
+| Configurator 8.0.1 | `FC.CONFIG.armingFlags = getUint32` from `MSP2_INAV_STATUS` (`MSPHelper.js:76-100`) | unaffected by the `MSP_STATUS_EX` defect |
+
+`ARMING_DISABLED_RC_LINK` (bit 18) is live, not latched: set while
+`!failsafeIsReceivingRxData()` in the disarmed state (`fc/fc_core.c:222-227`),
+cleared as soon as RX data returns; `failsafeIsReceivingRxData()` is
+`rxLinkState == FAILSAFE_RXLINK_UP` (`flight/failsafe.c:289-292`). It is an
+arming blocker independent of the `ARMING_DISABLED_FAILSAFE_SYSTEM` latch. It
+does not fit `MSP_STATUS_EX`'s 16-bit field; `MSP2_INAV_STATUS` (U32) and the
+OSD (`"NO RC LINK"`, `OSD_MSG_NO_RC_LINK`, `io/osd.c:849`) carry it.
+`isArmingDisabledReason()` ranks it above NAVIGATION_UNSAFE/BOXFAILSAFE
+(`fc/runtime_config.c:44-90`); an arming-disabled renderer must follow that
+checklist order. The current OSD folds these into `osdSystemMessage()`
+instead (§6.12, item 10).
+
 ## 7. Extra removal / replacement
 
 Table from memo §4.8, with the target replacement. Extras are removed or
@@ -1203,6 +1228,8 @@ until §12 is resolved.
 | FS-ARM-01 | `ARMING_DISABLED_FAILSAFE_SYSTEM` set at LANDED, cleared at MONITORING | `flight/failsafe.c:586-612` | PI: arming latch; MSP snapshot; output arm gate | host `test_failsafe`, `test_msp_fc`, `test_rc_output` |
 | FS-ARM-02 | Disarm at LANDED | `flight/failsafe.c:588` | PI: `rcOutputForceDisarm()` | host `test_rc_output`; bench 2 |
 | FS-ARM-03 | Reset is a no-op while the latch is active; latch persists across reset until MONITORING recovery | `flight/failsafe.c:154-156,595-625` | PI: `failsafeReset()` active guard + latch | host `test_failsafe`; bench 2/3 |
+| FS-ARM-04 | `ARMING_DISABLED_RC_LINK` is live (not latched) while disarmed; clears on RX return | `fc/fc_core.c:222-227`, `flight/failsafe.c:289-292` | PI: armingFlags + `rc_output.c:658-678` arm gate; OSD `NO RC LINK` | host `test_failsafe`, `test_msp_fc`, `test_rc_output` |
+| FS-ARM-05 | `MSP_STATUS_EX` carries the low 16 bits of `armingFlags`; `MSP2_INAV_STATUS` the full 32 | `fc/fc_msp.c:435-444,459-465` | `msp_fc.c:856-872,957-991` | host `test_msp_fc` |
 | FS-CFG-01 | `failsafeConfig_t` field set, units, ranges | `flight/failsafe.h:32-50` | existing struct; add the estimation field only with its producer | host `test_param_defaults` |
 | FS-CFG-02 | Defaults: delay/recovery 5, min-distance procedure DROP | `fc/settings.yaml:1008-1073` | `param_defaults.c`, service/MSP fallbacks | host `test_param_defaults`, `test_msp_fc` |
 | FS-CFG-03 | 20-byte MSP layout, `failsafe_throttle` from the profile | `fc/fc_msp.c:1070-1084,2940-2956` | `main/protocol/msp/msp_fc.c:3288-3375` | host `test_msp_fc` |
@@ -1283,8 +1310,9 @@ required bench evidence exist. No task IDs, commits or estimates.
 
 ## 12. Open questions / `UNKNOWN`
 
-After §9.3/§9.4, these are the remaining genuinely source/tree-unestablished
-or scope-decision items:
+After §9.3/§9.4 and the `ARMING_DISABLED_RC_LINK` / `MSP_STATUS_EX`
+investigations (§6.13), only the GPS-related items remain open; they are
+deferred with the GNSS work:
 
 1. **`USE_GPS_FIX_ESTIMATION`.** iNav 8.0 enables it
    (`target/common.h:75`); the config field exists under the macro
@@ -1294,19 +1322,9 @@ or scope-decision items:
    producer. Decide: port the feature (out of this design's scope) or defer
    the parameter and the branch. Do not add `GPS_ESTIMATED_FIX` without a
    producer.
-2. **`ARMING_DISABLED_RC_LINK`.** iNav drives it from
-   `failsafeIsReceivingRxData()` (`fc/fc_core.c:222-227`;
-   `fc/runtime_config.h:33` = `(1 << 18)`). This tree publishes no such bit.
-   After W4, a disarmed aircraft with no link may show no arming-disable text
-   until `LANDED`. Record as an adjacent missing item; whether to port it in
-   the same effort is a scope decision.
-3. **GNSS scheduling.** The GNSS work and this port share `fc_main.c` and
+2. **GNSS scheduling.** The GNSS work and this port share `fc_main.c` and
    `msp_fc.c` edit regions. The port is scheduled after the GNSS work (§9.7);
    there is no semantic dependency.
-4. **`MSP_STATUS_EX` armingFlags.** The project writes a single derived ARM
-   bit (`msp_fc.c:867`) where iNav writes the full `armingFlags`
-   (`fc/fc_msp.c:435-444`). Pre-existing; not part of this design's
-   guarantee.
 
 Resolved during this design, not `UNKNOWN`:
 
@@ -1325,6 +1343,24 @@ Resolved during this design, not `UNKNOWN`:
   the full recovery condition (RX good + 30 s + `!BOXFAILSAFE` + `!BOXARM`);
   `failsafeReset()` is a no-op while the latch is active, so "IDLE + latch
   set" is unreachable — no deadlock, no reset-side clearing to port.
+- **`ARMING_DISABLED_RC_LINK` (bit 18).** Live, not latched: set while
+  disarmed and `!failsafeIsReceivingRxData()`, cleared as soon as RX data
+  returns (`fc/fc_core.c:222-227`, `flight/failsafe.c:289-292`). Add
+  `MSP_FC_ARMING_DISABLED_RC_LINK = 0x00040000u`; add the same predicate to
+  the `rc_output.c:658-678` arm gate; map it to `"NO RC LINK"`
+  (`OSD_MSG_NO_RC_LINK`, `io/osd.c:849`). It is independent of the
+  `ARMING_DISABLED_FAILSAFE_SYSTEM` latch and does not fit
+  `MSP_STATUS_EX`'s 16-bit field; `MSP2_INAV_STATUS` (U32) carries it.
+  Depends on W4's `failsafeIsReceivingRxData()`; §6.13.
+- **`MSP_STATUS_EX` armingFlags.** iNav writes the low 16 bits of the full
+  `armingFlags` (`sbufWriteU16(dst, armingFlags)`, `fc/fc_msp.c:435-444`);
+  the project writes only ARMED (`msp_fc.c:867`). One-line fix:
+  `putU16(&reply[13], (uint16_t)mspFcSnapshotArmingFlags())`. The cast drops
+  bit 16 (`BOXFAILSAFE`) and above exactly as iNav does;
+  `MSP2_INAV_STATUS` already writes the full U32 and needs no change.
+  Configurator 8.0.1 reads `MSP2_INAV_STATUS` (`MSPHelper.js:76-100`), so
+  its arming text is unaffected by the `MSP_STATUS_EX` defect. §6.13.
+
 ## 13. Prohibited designs
 
 - No synthetic `FAILSAFE` mask bit, and no surface-only shim that ORs
