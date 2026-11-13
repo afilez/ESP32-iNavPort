@@ -1,8 +1,7 @@
 # Failsafe Chain — Target Design
 
 - Date: 2026-11-13
-- Status: **design / complete for implementation; estimated-fix branch restored
-  to scope; implementation not started**
+- Status: **implemented; host/build verified, bench validation in progress**
 - Scope: `FC_C6_GY87` (the target instance; the code path is shared with
   `FC_S3_GY87` and is not platform-specific)
 - Source of truth: **iNav 8.0.0** at `/home/felix/Downloads/inav`
@@ -1277,8 +1276,7 @@ Required coverage:
 ### 10.3 Traceability / acceptance matrix
 
 `PI` marks a project integration point. There are no `UNKNOWN` rows; the
-estimated-fix branch is a declared scope exclusion (§12.1), not an unresolved
-requirement.
+estimated-fix branch is in scope (§12.1) and is implemented by the N3 producer.
 
 | ID | Requirement | iNav 8.0 source | Project integration point | Verification |
 |---|---|---|---|---|

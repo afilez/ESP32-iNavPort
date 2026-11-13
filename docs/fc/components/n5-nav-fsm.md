@@ -1,6 +1,6 @@
 # N5 — Navigation State Machine
 
-Status: draft
+Status: implemented (host/build; bench pending)
 Layer: L4
 Milestone: V5
 Depends on: N3 (selected fix and position data), N4, O5

@@ -1,6 +1,6 @@
 # N3 — Position
 
-Status: draft
+Status: implemented (host/build; bench pending)
 Layer: L1 conversion core / L4 data-provision contract
 Milestone: V5
 Depends on: N1 (fix type), F1; data provision uses M4, S2, airspeed/wind and arming state

@@ -3,7 +3,7 @@
 - Date: 2026-11-13
 - Target design: `docs/fc/failsafe-chain-design.md`
 - Rules: `docs/fc/round-2026-11-13-rules-and-scope.md`
-- Status: active
+- Status: implemented through F5; F6 bench in progress
 
 ## 0. Constraints
 
@@ -15,7 +15,7 @@
 
 ## 1. Checkpoints
 
-### F1 — State substrate and ownership
+### F1 — State substrate and ownership — DONE (`817c718`)
 
 - Add `flightModeFlags` with `FAILSAFE_MODE = 1 << 9`, `AUTO_TUNE = 1 << 10`
   and the ENABLE/DISABLE/FLIGHT_MODE macros.
@@ -31,7 +31,7 @@
 Verification: `test_runtime_state`, `test_pid_autotune`, `test_msp_fc`,
 `test_rc_output`, C6/S3 build.
 
-### F2 — RX judgement and failsafe service
+### F2 — RX judgement and failsafe service — DONE (`ab7e643`)
 
 - Port `failsafeConfig_t`, phases, link state and `failsafeState_t` exactly.
 - Port `failsafeReset/Init/StartMonitoring/UpdateState`, RX hooks, suspend/resume,
@@ -44,7 +44,7 @@ Verification: `test_runtime_state`, `test_pid_autotune`, `test_msp_fc`,
 
 Verification: rewritten `test_failsafe`, RX aggregation tests, C6/S3 build.
 
-### F3 — Navigation and control bindings
+### F3 — Navigation and control bindings — DONE (`ab7e643`, `5ca0cd7`)
 
 - Add forced-RTH and forced-emergency-landing state and cause distinction.
 - Add `LANDING_DETECTED` producer, `NAV_MOTOR_STOP_OR_IDLE` query and the
@@ -57,7 +57,7 @@ Verification: rewritten `test_failsafe`, RX aggregation tests, C6/S3 build.
 Verification: `test_nav`, `test_gps_fix_estimator`, `test_gnss_solution`,
 `test_control`, C6/S3 build.
 
-### F4 — Publication and consumers
+### F4 — Publication and consumers — DONE (`ab7e643`)
 
 - Route MSP_STATUS, MSP_STATUS_EX, MSP2_INAV_STATUS and MSP_ACTIVEBOXES through
   the single box packer.
@@ -69,7 +69,7 @@ Verification: `test_nav`, `test_gps_fix_estimator`, `test_gnss_solution`,
 Verification: `test_msp_fc`, `test_osd`, `test_led_effect`,
 `test_ibus_telemetry`, C6/S3 build.
 
-### F5 — Configuration, defaults and documentation
+### F5 — Configuration, defaults and documentation — DONE (`e25d671`)
 
 - Set delay/recovery defaults to 5, min-distance procedure to DROP.
 - Add `failsafe_gps_fix_estimation_delay` default 7 (-1..600) and
@@ -80,7 +80,7 @@ Verification: `test_msp_fc`, `test_osd`, `test_led_effect`,
 
 Verification: `test_param_defaults`, `test_msp_fc`, CLI/MSP readback.
 
-### F6 — Bench
+### F6 — Bench — IN PROGRESS
 
 - Box, link-loss, RTH, LAND, JustDisarm, NONE, persistence and MSP-surface
   scenarios from design §10.2.

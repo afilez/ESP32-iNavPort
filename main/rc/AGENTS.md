@@ -36,9 +36,11 @@ rc/
   `TARGET_THROTTLE_ZERO_US`
 - **ARM 状态导出**: `rcOutputIsArmed()` 供 ESC 帧构建使用；disarmed 时 ESC
   油门通道也强制 idle
-- **failsafe**: 无有效通道帧超过 `TARGET_RC_FAILSAFE_MS` 时全部输出
-  `TARGET_PWM_FAILSAFE_US`，throttle 归零，并保持 disarm
-- **不自动 re-arm**: failsafe 恢复后要求 ARM 先低再高
+- **failsafe**: `main/rc/failsafe.c` 的 iNav 八相位服务拥有链路判断、procedure、
+  `FAILSAFE_MODE` 和 arming latch；RX core 每 tick 调用 received/failed hook。
+  输出层不再有独立 safe-pulse 策略。
+- **不自动 re-arm**: `FAILSAFE_LANDED` 锁存 rearm gate；`MONITORING` 结束后仍需
+  ARM 先低再高
 - **不在此层解析协议**: CRSF/IBUS 细节留在各自 source
 
 ## VERIFIED
@@ -46,5 +48,5 @@ rc/
   re-arm 均通过。
 - `test_rx` / `test_rx_ibus` / `test_rx_sbus`：运行时 provider 选择、通道透传与
   failsafe 数据路径通过。
-- `FC_C6_GY87` 的 PWM 波形与整机 ARM/failsafe 行为以 host 测试为准，硬件台架
-  尚未逐项注入验证。
+- `FC_C6_GY87` 已烧录并启动；failsafe 的完整台架注入记录见
+  `docs/fc/evidence/FAILSAFE/`。
