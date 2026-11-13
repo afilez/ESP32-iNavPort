@@ -187,7 +187,7 @@ static void autotuneStart(void)
 
 bool autotuneActive(void)
 {
-    return STATE(AUTO_TUNE) != 0;
+    return FLIGHT_MODE(AUTO_TUNE) != 0;
 }
 
 uint32_t autotuneUpdateCount(uint8_t axis)
@@ -204,17 +204,17 @@ void autotuneUpdateState(void)
                   rcOutputIsArmed();
 
     if (wanted) {
-        if (!STATE(AUTO_TUNE)) {
+        if (!FLIGHT_MODE(AUTO_TUNE)) {
             autotuneStart();
-            ENABLE_STATE(AUTO_TUNE);
+            ENABLE_FLIGHT_MODE(AUTO_TUNE);
         } else {
             autotuneCheckUpdateGains();
         }
     } else {
-        if (STATE(AUTO_TUNE)) {
+        if (FLIGHT_MODE(AUTO_TUNE)) {
             autotuneUpdateGains(s_saved);
         }
-        DISABLE_STATE(AUTO_TUNE);
+        DISABLE_FLIGHT_MODE(AUTO_TUNE);
     }
 }
 

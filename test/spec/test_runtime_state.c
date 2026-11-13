@@ -165,6 +165,30 @@ static void test_level_trim_alone_and_unrelated_box(void)
     TEST_ASSERT_FALSE(isFwAutoModeActive(BOXARM));
 }
 
+static void test_flight_mode_and_state_bits_match_inav(void)
+{
+    flightModeFlags = 0;
+    ENABLE_FLIGHT_MODE(FAILSAFE_MODE);
+    TEST_ASSERT_EQUAL_UINT32(1u << 9, FLIGHT_MODE(FAILSAFE_MODE));
+    TEST_ASSERT_EQUAL_UINT32(0, FLIGHT_MODE(AUTO_TUNE));
+    DISABLE_FLIGHT_MODE(FAILSAFE_MODE);
+    TEST_ASSERT_EQUAL_UINT32(0, FLIGHT_MODE(FAILSAFE_MODE));
+
+    ENABLE_FLIGHT_MODE(AUTO_TUNE);
+    TEST_ASSERT_EQUAL_UINT32(1u << 10, flightModeFlags);
+    TEST_ASSERT_EQUAL_UINT32(0, stateFlags & (1u << 10));
+    DISABLE_FLIGHT_MODE(AUTO_TUNE);
+
+    ENABLE_STATE(GPS_ESTIMATED_FIX);
+    TEST_ASSERT_EQUAL_UINT32(1u << 10, STATE(GPS_ESTIMATED_FIX));
+    TEST_ASSERT_EQUAL_UINT32(0, FLIGHT_MODE(AUTO_TUNE));
+    DISABLE_STATE(GPS_ESTIMATED_FIX);
+
+    TEST_ASSERT_EQUAL_UINT32(1u << 0, GPS_FIX_HOME);
+    TEST_ASSERT_EQUAL_UINT32(1u << 1, GPS_FIX);
+    TEST_ASSERT_EQUAL_UINT32(1u << 26, LANDING_DETECTED);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -175,5 +199,6 @@ int main(void)
     RUN_TEST(test_autotune_wins_over_both_trims);
     RUN_TEST(test_servo_autotrim_wins_over_level_trim);
     RUN_TEST(test_level_trim_alone_and_unrelated_box);
+    RUN_TEST(test_flight_mode_and_state_bits_match_inav);
     return UNITY_END();
 }

@@ -21,7 +21,6 @@
 pidProfile_t pidProfiles[MAX_PID_PROFILE_COUNT];
 systemConfig_t systemConfig;
 controlRateConfig_t controlRateProfiles[MAX_CONTROL_RATE_PROFILE_COUNT];
-uint32_t stateFlags;
 
 static bool s_armed;
 static bool s_autoMode;
@@ -110,6 +109,7 @@ void setUp(void)
     pidProfiles[0].max_angle_inclination[1] = 450;
     pidProfiles[0].bank_fw.pid[PID_LEVEL].P = pidGainFromWire(20);
     stateFlags = AIRPLANE;
+    flightModeFlags = 0;
     s_armed = true;
     s_autoMode = true;
     s_angleMode = false;
@@ -135,7 +135,7 @@ static void runSamples(unsigned int count)
 static void test_gain_update_after_the_minimum_sample_count(void)
 {
     autotuneUpdateState();
-    TEST_ASSERT_TRUE(STATE(AUTO_TUNE));
+    TEST_ASSERT_TRUE(FLIGHT_MODE(AUTO_TUNE));
 
     runSamples(256U);
 
@@ -153,7 +153,7 @@ static void test_leaving_autotune_restores_the_saved_values(void)
     s_autoMode = false;
     autotuneUpdateState();
 
-    TEST_ASSERT_FALSE(STATE(AUTO_TUNE));
+    TEST_ASSERT_FALSE(FLIGHT_MODE(AUTO_TUNE));
     TEST_ASSERT_EQUAL_UINT8(
         0, pidGainToWire(pidProfiles[0].bank_fw.pid[PID_ROLL].FF));
     TEST_ASSERT_EQUAL_UINT8(20, controlRateProfiles[0].stabilized.rates[0]);
@@ -162,7 +162,7 @@ static void test_leaving_autotune_restores_the_saved_values(void)
 static void test_box_toggle_restarts_accumulation(void)
 {
     autotuneUpdateState();
-    TEST_ASSERT_TRUE(STATE(AUTO_TUNE));
+    TEST_ASSERT_TRUE(FLIGHT_MODE(AUTO_TUNE));
     runSamples(256U);
     TEST_ASSERT_EQUAL_UINT8(19, controlRateProfiles[0].stabilized.rates[0]);
     TEST_ASSERT_EQUAL_UINT8(
@@ -170,14 +170,14 @@ static void test_box_toggle_restarts_accumulation(void)
 
     s_autoMode = false;
     autotuneUpdateState();
-    TEST_ASSERT_FALSE(STATE(AUTO_TUNE));
+    TEST_ASSERT_FALSE(FLIGHT_MODE(AUTO_TUNE));
     TEST_ASSERT_EQUAL_UINT8(20, controlRateProfiles[0].stabilized.rates[0]);
     TEST_ASSERT_EQUAL_UINT8(
         0, pidGainToWire(pidProfiles[0].bank_fw.pid[PID_ROLL].FF));
 
     s_autoMode = true;
     autotuneUpdateState();
-    TEST_ASSERT_TRUE(STATE(AUTO_TUNE));
+    TEST_ASSERT_TRUE(FLIGHT_MODE(AUTO_TUNE));
 
     /* The old run's 256 samples had just reached a cadence point. A restarted
      * run must not update after two new samples; it needs 256 fresh ones. */
@@ -200,7 +200,7 @@ static void test_horizon_mode_adjusts_rates(void)
     s_mode = OUTPUT_MODE_STAB;
     s_angleMode = false;
     autotuneUpdateState();
-    TEST_ASSERT_TRUE(STATE(AUTO_TUNE));
+    TEST_ASSERT_TRUE(FLIGHT_MODE(AUTO_TUNE));
 
     runSamples(256U);
 
@@ -215,7 +215,7 @@ static void test_angle_mode_keeps_the_rate(void)
     s_mode = OUTPUT_MODE_STAB;
     s_angleMode = true;
     autotuneUpdateState();
-    TEST_ASSERT_TRUE(STATE(AUTO_TUNE));
+    TEST_ASSERT_TRUE(FLIGHT_MODE(AUTO_TUNE));
 
     runSamples(256U);
 
@@ -227,28 +227,28 @@ static void test_angle_mode_keeps_the_rate(void)
 static void test_priority_and_arming_gates(void)
 {
     autotuneUpdateState();
-    TEST_ASSERT_TRUE(STATE(AUTO_TUNE));
+    TEST_ASSERT_TRUE(FLIGHT_MODE(AUTO_TUNE));
 
     s_autoMode = false;
     autotuneUpdateState();
-    TEST_ASSERT_FALSE(STATE(AUTO_TUNE));
+    TEST_ASSERT_FALSE(FLIGHT_MODE(AUTO_TUNE));
 
     s_autoMode = true;
     s_armed = false;
     autotuneUpdateState();
-    TEST_ASSERT_FALSE(STATE(AUTO_TUNE));
+    TEST_ASSERT_FALSE(FLIGHT_MODE(AUTO_TUNE));
 
     s_armed = true;
     stateFlags = MULTIROTOR;
     autotuneUpdateState();
-    TEST_ASSERT_FALSE(STATE(AUTO_TUNE));
+    TEST_ASSERT_FALSE(FLIGHT_MODE(AUTO_TUNE));
 
     stateFlags = AIRPLANE;
     s_mode = OUTPUT_MODE_MANUAL;
     autotuneUpdateState();
     /* iNav latches AUTO_TUNE in MANUAL and only skips the per-axis sample at
      * the pid.c:828-829 call site. */
-    TEST_ASSERT_TRUE(STATE(AUTO_TUNE));
+    TEST_ASSERT_TRUE(FLIGHT_MODE(AUTO_TUNE));
 }
 
 static void test_updates_reach_the_parameter_mirror(void)

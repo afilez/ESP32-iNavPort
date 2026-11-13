@@ -616,7 +616,7 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
          * flight mode is not MANUAL_MODE.  The state itself still latches in
          * MANUAL (pid_autotune.c:171-185); only the per-axis sample is skipped.
          */
-        if (STATE(AUTO_TUNE) && controlGetMode() != OUTPUT_MODE_MANUAL) {
+        if (FLIGHT_MODE(AUTO_TUNE) && controlGetMode() != OUTPUT_MODE_MANUAL) {
             autotuneFixedWingUpdate(
                 PID_ROLL, rollRateSp, rollRate,
                 pidItermToMixerUnits(rollPff, s_rollState.limit));

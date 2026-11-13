@@ -329,6 +329,26 @@ uint32_t rcModesGetActiveBoxMask(void)
     return mask;
 }
 
+uint32_t rcModesPackBoxModeFlags(void)
+{
+    uint32_t mask = rcModesGetActiveBoxMask();
+
+    /* iNav fc/fc_msp_box.c:400 owns BOXFAILSAFE from FLIGHT_MODE(FAILSAFE_MODE)
+     * instead of IS_RC_MODE_ACTIVE(); the bit index is the active-list slot. */
+    for (uint8_t i = 0; i < s_activeBoxCount; i++) {
+        if (s_activeBoxes[i] != BOXFAILSAFE) {
+            continue;
+        }
+        if (FLIGHT_MODE(FAILSAFE_MODE)) {
+            mask |= (uint32_t)1u << i;
+        } else {
+            mask &= ~((uint32_t)1u << i);
+        }
+        break;
+    }
+    return mask;
+}
+
 static bool rangeActiveInSnapshot(const rcChannels_t *rc, uint8_t auxChannelIndex,
                                   const channelRange_t *range)
 {

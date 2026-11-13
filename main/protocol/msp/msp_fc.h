@@ -255,7 +255,7 @@ uint16_t mspFcSnapshotCycleTimeUs(void);
  * box at index i of the MSP_BOXIDS reply (iNav packBoxModeFlags,
  * iNav/6.0/src/main/fc/fc_msp_box.c:371-444). The console and the MSP writers
  * walk the runtime active list, so the strong implementation returns
- * rcModesGetActiveBoxMask(). */
+ * rcModesPackBoxModeFlags(). */
 uint32_t mspFcSnapshotActiveBoxes(void);
 
 /* MSP2_INAV_STATUS armingFlags. The strong implementation reports ARMED plus

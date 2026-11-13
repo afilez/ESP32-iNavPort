@@ -728,6 +728,13 @@ bool rcOutputRearmRequired(void)
     return s_rearmRequired;
 }
 
+void rcOutputForceDisarm(void)
+{
+    s_armed = false;
+    s_armPrevious = false;
+    s_rearmRequired = true;
+}
+
 void rcOutputHilSetActive(bool active)
 {
     (void)active;
@@ -754,6 +761,7 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
 }
 bool rcOutputIsArmed(void) { return false; }
 bool rcOutputRearmRequired(void) { return false; }
+void rcOutputForceDisarm(void) {}
 void rcOutputHilSetActive(bool active) { (void)active; }
 uint8_t rcOutputCount(void) { return 0; }
 bool rcOutputReconfigurePwm(void) { return false; }

@@ -7492,7 +7492,7 @@ static void test_simulator_debug_slots_report_autotune(void)
     uint32_t dbg[8] = { 0 };
     bool seen[8] = { false };
 
-    stateFlags |= AUTO_TUNE;
+    flightModeFlags |= AUTO_TUNE;
     s_testAutotuneCount[0] = 11;
     s_testAutotuneCount[1] = 22;
     s_testAutotuneCount[2] = 33;
@@ -7510,7 +7510,7 @@ static void test_simulator_debug_slots_report_autotune(void)
     TEST_ASSERT_EQUAL_UINT32(44, dbg[4]);
     TEST_ASSERT_EQUAL_UINT32(55, dbg[5]);
     TEST_ASSERT_EQUAL_UINT32(66, dbg[6]);
-    stateFlags &= ~AUTO_TUNE;
+    flightModeFlags &= ~AUTO_TUNE;
     hilSetActive(false);
 }
 

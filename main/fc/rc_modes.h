@@ -193,6 +193,14 @@ bool rcModesBoxIsActive(boxId_e boxId);
  * packBoxModeFlags(), fc/fc_msp_box.c:467-476). */
 uint32_t rcModesGetActiveBoxMask(void);
 
+/*
+ * MSP_STATUS/STATUS_EX/ACTIVEBOXES box mask (iNav fc/fc_msp_box.c:386-409).
+ * Every bit is the pilot box mask at the runtime active-list position; the
+ * BOXFAILSAFE bit is owned by FLIGHT_MODE(FAILSAFE_MODE) instead, exactly as
+ * iNav overrides it.  The active-list order is preserved.
+ */
+uint32_t rcModesPackBoxModeFlags(void);
+
 /* Map a wire/parameter permanent id to an internal box. 255 maps to false. */
 bool rcModesBoxFromPermanentId(uint8_t permanentId, boxId_e *out);
 

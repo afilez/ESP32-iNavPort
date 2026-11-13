@@ -1232,6 +1232,34 @@ void test_boxfailsafe_blocks_arming(void)
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 }
 
+void test_force_disarm_clears_arm_and_requires_rearm(void)
+{
+    rcChannels_t channels;
+
+    makeChannels(&channels, 1000, 1600);
+    armOutput(&channels, 1600);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_FALSE(rcOutputRearmRequired());
+
+    rcOutputForceDisarm();
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_TRUE(rcOutputRearmRequired());
+
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
+
+    channels.us[4] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+
+    channels.us[4] = 1000;
+    processManual(&channels);
+    channels.us[4] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1273,5 +1301,6 @@ int main(void)
     RUN_TEST(test_sbus_output_follows_servo_values_and_failsafe);
     RUN_TEST(test_navigation_block_prevents_arm_and_requires_cycle);
     RUN_TEST(test_boxfailsafe_blocks_arming);
+    RUN_TEST(test_force_disarm_clears_arm_and_requires_rearm);
     return UNITY_END();
 }

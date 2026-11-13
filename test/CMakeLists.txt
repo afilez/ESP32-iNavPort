@@ -340,6 +340,7 @@ add_executable(test_mag_cal
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
 )
 target_link_libraries(test_mag_cal fixmath_host m)
 target_compile_definitions(test_mag_cal PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
@@ -891,6 +892,7 @@ add_executable(test_storage
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
 )
 target_compile_definitions(test_storage PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_storage COMMAND test_storage)
@@ -950,6 +952,7 @@ set(LINK_GUARD_SOURCES
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
     ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
@@ -1499,6 +1502,7 @@ add_executable(test_pid_autotune
     spec/test_pid_autotune.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid_autotune.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
@@ -1707,6 +1711,7 @@ add_executable(test_pg
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
 )
 target_compile_definitions(test_pg PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_pg COMMAND test_pg)
@@ -1733,6 +1738,7 @@ add_executable(test_storage_v17
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
 )
 target_compile_definitions(test_storage_v17 PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_storage_v17 COMMAND test_storage_v17)

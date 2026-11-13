@@ -115,6 +115,7 @@ void setUp(void)
     s_baroPresent = true;
     featureClearAll();
     stateFlags = AIRPLANE;
+    flightModeFlags = 0;
     TEST_ASSERT_TRUE(rcModesInit());
     s_armed = false;
     s_mincheck = 885u;
@@ -637,6 +638,32 @@ static void test_active_box_mask_drops_an_inactive_box(void)
     rcModesRebuildActiveBoxes();
     TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXSERVOAUTOTRIM));
     TEST_ASSERT_EQUAL_UINT32(0, rcModesGetActiveBoxMask());
+}
+
+/* iNav fc/fc_msp_box.c:400: BOXFAILSAFE is FLIGHT_MODE(FAILSAFE_MODE), not
+ * the pilot box mask. */
+static void test_box_mode_mask_owns_failsafe_from_flight_mode(void)
+{
+    clearAllConditions();
+    setCondition(0, BOXFAILSAFE, 0, 0, 48);
+    setAux(0, 1500);
+    updateActivatedModes();
+
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXFAILSAFE));
+    TEST_ASSERT_EQUAL_UINT32(1u << 7, rcModesGetActiveBoxMask());
+    TEST_ASSERT_EQUAL_UINT32(0, rcModesPackBoxModeFlags());
+
+    ENABLE_FLIGHT_MODE(FAILSAFE_MODE);
+    TEST_ASSERT_EQUAL_UINT32(1u << 7, rcModesPackBoxModeFlags());
+    DISABLE_FLIGHT_MODE(FAILSAFE_MODE);
+
+    clearAllConditions();
+    setCondition(0, BOXAUTOTUNE, 0, 0, 48);
+    setAux(0, 1500);
+    updateActivatedModes();
+
+    TEST_ASSERT_EQUAL_UINT32(1u << 12, rcModesGetActiveBoxMask());
+    TEST_ASSERT_EQUAL_UINT32(1u << 12, rcModesPackBoxModeFlags());
 }
 
 /*
@@ -1196,6 +1223,7 @@ int main(void)
     RUN_TEST(test_active_box_list_drops_auto_level_trim_without_a_baro);
     RUN_TEST(test_active_box_mask_follows_the_active_index);
     RUN_TEST(test_active_box_mask_drops_an_inactive_box);
+    RUN_TEST(test_box_mode_mask_owns_failsafe_from_flight_mode);
     RUN_TEST(test_failsafe_box_does_not_select_stab);
     RUN_TEST(test_empty_box_slot_is_inactive);
     RUN_TEST(test_unusable_range_with_start_above_end);

@@ -45,6 +45,13 @@ void rcOutputBuildManualSetpoint(const rcChannels_t *rc,
 /* ARM state exported for consumers such as the ESC frame builder. */
 bool rcOutputIsArmed(void);
 
+/*
+ * Failsafe disarm entry (iNav disarm(DISARM_FAILSAFE), flight/failsafe.c:588):
+ * clears the arm state and requires a fresh ARM edge.  The next
+ * rcOutputProcess() writes the existing disarmed outputs.
+ */
+void rcOutputForceDisarm(void);
+
 /* HIL session hook: forces disarm and the rearm latch on either transition, so
  * a simulator session can never arm or keep outputs live.  Called by hil.c. */
 void rcOutputHilSetActive(bool active);

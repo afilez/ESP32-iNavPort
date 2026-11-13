@@ -4009,7 +4009,7 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
         uint32_t dbg[8] = { 0 };
         pidBank_t bank;
 
-        dbg[0] = STATE(AUTO_TUNE) ? 1u : 0u;
+        dbg[0] = FLIGHT_MODE(AUTO_TUNE) ? 1u : 0u;
         if (autotuneUpdateCount != NULL) {
             dbg[1] = autotuneUpdateCount(0);
             dbg[2] = autotuneUpdateCount(1);

@@ -3206,7 +3206,7 @@ static bool cmdMode(int argc, char **argv)
         writeStr(line);
     }
     n = snprintf(line, sizeof(line), "auto_tune %u\r\n",
-                 STATE(AUTO_TUNE) ? 1u : 0u);
+                 FLIGHT_MODE(AUTO_TUNE) ? 1u : 0u);
     if (n > 0 && n < (int)sizeof(line)) {
         writeStr(line);
     }
