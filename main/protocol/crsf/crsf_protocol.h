@@ -1,7 +1,7 @@
 /*
  * CRSF Protocol Definition Header
  *
- * Based on iNav 6.0 sources:
+ * Based on iNav 7.1.0-RC1 sources:
  *   src/main/rx/crsf.h
  *   src/main/telemetry/crsf.c
  *

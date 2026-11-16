@@ -1,8 +1,8 @@
 /*
  * Receiver provider dispatch and two-instance hot standby.
  *
- * serialRxInit() and rxRuntimeConfig follow iNav 6.0
- * (iNav/6.0/src/main/rx/rx.c:183-265): the provider is selected by a switch
+ * serialRxInit() and rxRuntimeConfig follow iNav 7.1.0-RC1
+ * (inav-6.0/src/main/rx/rx.c:183-265): the provider is selected by a switch
  * and its init installs rcReadRawFn / rcFrameStatusFn / rcProcessFrameFn on
  * the runtime.  rxUpdateCheck() and the selection loop follow the local fork
  * (/home/felix/Downloads/inav src/main/rx/rx.c:522-660, 720-780): one

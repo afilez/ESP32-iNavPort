@@ -7,7 +7,7 @@ Depends on: R1, C1, O3, O5, N5
 
 ## 0. Provenance
 
-iNav 6.0 is the reference for every public symbol in this component. The
+iNav 7.1.0-RC1 is the reference for every public symbol in this component. The
 project keeps the same table shape and the same 25 us wire representation;
 runtime parameter storage and the derived output mode are local additions.
 

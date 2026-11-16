@@ -5,7 +5,7 @@
  * the slave RX line:
  *   - 32-byte IA6B servo frame: 0x20 0x40, 14 uint16 LE channels, checksum LE.
  *     The upper nibbles of the first six channel high bytes carry channels
- *     15/16 (iNav 6.0 src/main/rx/ibus.c:171-178).  Channels 17/18 are not
+ *     15/16 (iNav 7.1.0-RC1 src/main/rx/ibus.c:171-178).  Channels 17/18 are not
  *     parsed because the shared rcChannels_t has only 16 slots.
  *   - 4-byte telemetry request: 0x04, cmd|addr, checksum LE.  Discovery is
  *     echoed, sensor type returns the type and size, measurement returns the

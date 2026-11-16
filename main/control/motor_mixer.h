@@ -1,7 +1,7 @@
 /*
  * O2 - motor mixer table (PG block 4, storage v19).
  *
- * Provenance: iNav 6.0 src/main/flight/mixer.h:25-27 (MAX_SUPPORTED_MOTORS)
+ * Provenance: iNav 7.1.0-RC1 src/main/flight/mixer.h:25-27 (MAX_SUPPORTED_MOTORS)
  * and :60-65 (motorMixer_t).  iNav stores the four throws as float; this tree
  * stores Q16.16 int32 so the PG wire layout is fixed-width and
  * tools/check_fixed.sh keeps main/control float-free.  Unit chain: the value

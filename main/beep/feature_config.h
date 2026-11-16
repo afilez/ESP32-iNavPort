@@ -2,7 +2,7 @@
  * r70 annunciation configuration features.
  *
  * feature_beeper / beeper_pin and feature_status_led are PROJECT EXTENSIONS:
- * iNav 6.0 keeps the beeper and the indicator LED as TARGET features
+ * iNav 7.1.0-RC1 keeps the beeper and the indicator LED as TARGET features
  * (src/main/fc/config.h:40-71 has no FEATURE_BEEPER / FEATURE_STATUS_LED;
  * targets own the pins through BEEPER / BEEPER_PIN and LED0).  Here they are
  * runtime parameters so the pins can be released to the PWM pool.

@@ -6,7 +6,7 @@ Base revision: `e8a348b` (task copy `r39-rx-diag`)
 Date: 2026-10-23
 
 Identity note: the identity was later corrected to `INAV`
-(`iNav/6.0/src/main/build/version.h:21`); the banner lines below show the
+(`inav-6.0/src/main/build/version.h:21`); the banner lines below show the
 current value.
 
 ## What was made observable

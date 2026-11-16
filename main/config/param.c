@@ -69,7 +69,7 @@ static const paramEnum_t s_portProviderEnum = {
 
 /*
  * Sensor hardware lookups, copied from iNav's settings.yaml tables
- * (iNav/6.0/src/main/fc/settings.yaml:6-22) and the sensor enums they name:
+ * (inav-6.0/src/main/fc/settings.yaml:6-22) and the sensor enums they name:
  * accelerationSensor_e (sensors/acceleration.h:35-49), baroSensor_e
  * (sensors/barometer.h:24-37), magSensor_e (sensors/compass.h:29-46),
  * pitotSensor_e (sensors/pitotmeter.h:31-40) and rangefinderType_e
@@ -174,7 +174,7 @@ static const paramEnum_t s_i2cSpeedEnum = {
 };
 
 /*
- * iNav 6.0 dynamic_gyro_notch_mode table, values verbatim
+ * iNav 7.1.0-RC1 dynamic_gyro_notch_mode table, values verbatim
  * (src/main/fc/settings.yaml:184-186).  Index 0 is the default 2D mode.
  */
 static const char *const s_dynamicNotchModeNames[] = {

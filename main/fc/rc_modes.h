@@ -5,7 +5,7 @@
  * A condition selects an auxiliary channel and a half-open step range; the
  * step width is 25 us so a range is expressed without floating point.
  *
- * Provenance: iNav 6.0 src/main/fc/rc_modes.h (boxId_e, channelRange_t,
+ * Provenance: iNav 7.1.0-RC1 src/main/fc/rc_modes.h (boxId_e, channelRange_t,
  * modeActivationCondition_t, CHANNEL_RANGE_MIN/MAX/STEP_WIDTH,
  * MODE_OPERATOR_OR/AND, IS_RC_MODE_ACTIVE) and src/main/fc/rc_modes.c
  * (isRangeActive, updateActivatedModes).  The public surface matches iNav;

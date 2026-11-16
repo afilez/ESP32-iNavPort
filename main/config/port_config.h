@@ -11,8 +11,8 @@
  *   0 = HP UART0, 1 = HP UART1, 2 = absent HP UART2, 3 = LP UART.
  * Use serialRowToPort()/serialPortToRow() instead of assuming row == port.
  *
- * The persisted form is the iNav 6.0 serialConfig_t
- * (iNav/6.0/src/main/io/serial.h:123-135): one function bitmask plus four
+ * The persisted form is the iNav 7.1.0-RC1 serialConfig_t
+ * (inav-6.0/src/main/io/serial.h:123-135): one function bitmask plus four
  * baud-rate indices (msp, gps, telemetry, peripheral) per port.  Validation
  * and commit are atomic: a caller mutates a copy and the whole table is
  * re-validated before it replaces the live configuration.
@@ -308,7 +308,7 @@ bool portConfigPortHasSbusOutput(uint8_t port);
 bool portConfigMaskAllowed(uint32_t mask, char *err, size_t errLen,
                            uint8_t port);
 
-/* iNav 6.0 baudRates[] (iNav/6.0/src/main/io/serial.c:104-105). */
+/* iNav 7.1.0-RC1 baudRates[] (inav-6.0/src/main/io/serial.c:104-105). */
 uint8_t serialBaudCount(void);
 uint32_t serialBaudRate(uint8_t index);
 uint8_t serialBaudIndex(uint32_t baud);
@@ -365,7 +365,7 @@ bool portProviderFromName(const char *text, portProvider_t *out);
 /*
  * Target pin-resource ownership and the computed PWM pool.
  *
- * iNav 6.0 records the peripheral that owns a pin in drivers/io.c (IOInit()
+ * iNav 7.1.0-RC1 records the peripheral that owns a pin in drivers/io.c (IOInit()
  * with resourceOwner_e / resourceType_e) and marks the PWM-capable pins with
  * TIM_USE_PWM / TIM_USE_SERVO in drivers/timer.h.  On ESP32-C6 there is no
  * pin-to-timer mapping: a pin is only a GPIO route and the PWM channel selects

@@ -2,7 +2,7 @@
 
 ## OVERVIEW
 MSP (MultiWii Serial Protocol) 解析器，支持 v1、v2 native、v2 over v1。
-基于 iNav 6.0 源码 (src/main/msp/)。
+基于 iNav 7.1.0-RC1 源码 (src/main/msp/)。
 
 ## OBSERVED ON-WIRE DATA (measured 2026-10-20)
 115200bps 8N1, adapter RX only, no bytes transmitted:
@@ -17,7 +17,7 @@ MSP (MultiWii Serial Protocol) 解析器，支持 v1、v2 native、v2 over v1。
   derived by Bernoulli, the field is NOT an airspeed
 - `temp` observed 3135..3141 → 31.35..31.41 °C
 - Authoritative struct: `mspSensorAirspeedDataMessage_t` in
-  `src/main/msp/msp_protocol_v2_sensor_msg.h` of the iNav 6.0 tree listed in
+  `src/main/msp/msp_protocol_v2_sensor_msg.h` of the iNav 7.1.0-RC1 tree listed in
   the root `AGENTS.md` REFERENCE SOURCES.
 
 ## PITOT ZERO CALIBRATION (iNav-compatible)

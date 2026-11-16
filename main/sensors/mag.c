@@ -5,7 +5,7 @@
  * here so the sensor bus has one owner for the probe order. The AK8963 stays in
  * compass_ak8963.c because it sits behind the MPU aux bus.
  *
- * Register sequences follow iNav 6.0:
+ * Register sequences follow iNav 7.1.0-RC1:
  *   - QMC5883L: reset CONF2, confirm standby CONF1, then 0x0B = 0x01 and
  *     CONF1 = continuous | 200 Hz | OSR512 | 8 G (compass_qmc5883l.c:75-142);
  *     8 G sensitivity is 3000 LSB/G.

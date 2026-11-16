@@ -22,7 +22,7 @@ the handler could not be located on that side.
 
 ## Relation to `docs/fc/cli-issues.md`
 
-That file records deviations found against the older iNav 6.0 tree. Of the
+That file records deviations found against the older iNav 7.1.0-RC1 tree. Of the
 entries it lists, this shard touches `aux` (CLI-001/CLI-002), `resource`
 (CLI-004) and `smix` (CLI-005). The current code no longer appends
 `idle`/`active` or an `aux operator` line in the interactive listing, and the

@@ -1,7 +1,7 @@
 /*
  * FlySky iBUS receiver instance.
  *
- * Follows iNav 6.0 src/main/rx/ibus.c:205-240 and the local fork
+ * Follows iNav 7.1.0-RC1 src/main/rx/ibus.c:205-240 and the local fork
  * feature/rx-runtime-data-unified src/main/rx/ibus.c:60-68,205: ibusInit()
  * installs the runtime callbacks and every instance owns its parser state.
  * The project keeps one ibusSlaveState_t inside rx_ibus_data_t, so two iBUS

@@ -1,5 +1,5 @@
 /*
- * RC stick curves, ported from iNav 6.0.
+ * RC stick curves, ported from iNav 7.1.0-RC1.
  *
  * Provenance:
  *   rcLookup              inav-6.0/src/main/fc/rc_curves.c:56

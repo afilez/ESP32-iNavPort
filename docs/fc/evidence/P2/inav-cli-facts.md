@@ -1,4 +1,4 @@
-# iNav 6.0 CLI contract facts (evidence)
+# iNav 7.1.0-RC1 CLI contract facts (evidence)
 
 Source tree: `/home/felix/Downloads/inav-6.0`
 Files read:
@@ -1053,7 +1053,7 @@ Notes:
 The following cannot be established from this source tree alone:
 
 1. **Runtime output capture.** Every quoted string above is a source literal or
-   format string. No UART transcript from a running iNav 6.0 board was read, so
+   format string. No UART transcript from a running iNav 7.1.0-RC1 board was read, so
    actual byte output (including prompt timing, echo ordering, and CRLF
    placement around reboot) is reconstructed from code, not observed.
 2. **Which conditional commands exist in a given binary.** `cmdTable` rows are

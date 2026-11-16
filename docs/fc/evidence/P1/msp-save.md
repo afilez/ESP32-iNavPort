@@ -44,7 +44,7 @@ returns to the transport.
   standalone link that calls the handler with command 250:
   `ok=1 replyLen=0 reply0=0xAA` (reply buffer untouched).
 
-Reference: iNav 6.0 `src/main/fc/fc_msp.c` `MSP_EEPROM_WRITE` ->
+Reference: iNav 7.1.0-RC1 `src/main/fc/fc_msp.c` `MSP_EEPROM_WRITE` ->
 `writeEEPROM()`, reply carries no payload.
 
 ## Commands

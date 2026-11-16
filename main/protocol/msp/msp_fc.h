@@ -41,7 +41,7 @@ bool mspFcHandle(const mspPacket_t *request, uint8_t *reply, int replySize,
 uint8_t mspFcServoCount(void);
 
 /*
- * Fill the 9-byte MSP2_INAV_MIXER payload (iNav/6.0 fc_msp.c:1493-1501):
+ * Fill the 9-byte MSP2_INAV_MIXER payload (inav-6.0 fc_msp.c:1493-1501):
  * zero motors, platformType airplane, preset 24 and MAX_SUPPORTED_SERVOS (16).
  */
 void mspFcWriteInavMixer(uint8_t *reply);
@@ -86,7 +86,7 @@ void mspFcWriteInavMixer(uint8_t *reply);
 
 /*
  * Configurator page commands (iNav MSP v1 ids unless the name carries MSP2).
- * Each id cites the iNav 6.0 definition; the payload layout and the firmware
+ * Each id cites the iNav 7.1.0-RC1 definition; the payload layout and the firmware
  * data source are documented at the writer in msp_fc.c.
  */
 #define MSP_FC_BOARD_ALIGNMENT      38  /* iNav msp_protocol.h:133 */
@@ -107,7 +107,7 @@ void mspFcWriteInavMixer(uint8_t *reply);
  * LED page.  The board has one onboard status WS2812 whose DOUT is not routed
  * (docs/fc/components/h6-ws2812-status-led.md), so there is no user strip and
  * the page answers with iNav's empty configuration.  Ids from
- * iNav/6.0/src/main/msp/msp_protocol.h and msp_protocol_v2_inav.h.
+ * inav-6.0/src/main/msp/msp_protocol.h and msp_protocol_v2_inav.h.
  */
 #define MSP_FC_LED_COLORS               46  /* iNav msp_protocol.h:145 */
 #define MSP_FC_SET_LED_COLORS           47  /* iNav msp_protocol.h:146 */
@@ -134,7 +134,7 @@ void mspFcWriteInavMixer(uint8_t *reply);
 #define MSP_FC_SENSOR_STATUS       151  /* iNav msp_protocol.h:297 */
 
 /*
- * MultiWii legacy battery ids 32/33 are deliberately NOT registered.  iNav 6.0
+ * MultiWii legacy battery ids 32/33 are deliberately NOT registered.  iNav 7.1.0-RC1
  * removed both (msp_protocol.h defines neither and fc_msp.c has no case), so
  * answering them with an empty ACK only made the Configurator parse a reply
  * that carries no fields.  With r51 an unregistered id gets the transport's
@@ -151,7 +151,7 @@ void mspFcWriteInavMixer(uint8_t *reply);
 #define MSP2_INAV_SET_RATE_PROFILE  0x2008  /* iNav msp_protocol_v2_inav.h:29 */
 #define MSP2_INAV_AIR_SPEED         0x2009  /* iNav msp_protocol_v2_inav.h:30 */
 #define MSP2_INAV_OUTPUT_MAPPING    0x200A  /* iNav msp_protocol_v2_inav.h:31 */
-#define MSP2_INAV_OUTPUT_MAPPING_EXT2 0x210D /* iNav 8.x; absent from the 6.0 tree */
+#define MSP2_INAV_OUTPUT_MAPPING_EXT2 0x210D /* iNav 8.x; absent from the legacy tree */
 #define MSP2_INAV_TIMER_OUTPUT_MODE 0x200E  /* iNav msp_protocol_v2_inav.h:35 */
 #define MSP2_INAV_SELECT_BATTERY_PROFILE 0x2018 /* iNav msp_protocol_v2_inav.h:48 */
 #define MSP2_INAV_DEBUG             0x2019  /* iNav msp_protocol_v2_inav.h:49 */
@@ -187,7 +187,7 @@ uint16_t mspFcCommandIdAt(uint16_t index);
 #define MSP_FC_FLAG_ANGLE   0x00000002u
 #define MSP_FC_FLAG_NAV_RTH 0x00004000u
 
-/* iNav armingFlags bits (iNav/6.0/src/main/fc/runtime_config.h:22-32). */
+/* iNav armingFlags bits (inav-6.0/src/main/fc/runtime_config.h:22-32). */
 #define MSP_FC_ARMING_FLAG_ARMED                 0x00000004u
 #define MSP_FC_ARMING_DISABLED_FAILSAFE_SYSTEM   0x00000080u
 #define MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE 0x00000800u
@@ -254,7 +254,7 @@ uint16_t mspFcSnapshotCycleTimeUs(void);
 
 /* MSP_ACTIVEBOXES (113) and the MSP2_INAV_STATUS box bitmap. Bit i is the
  * box at index i of the MSP_BOXIDS reply (iNav packBoxModeFlags,
- * iNav/6.0/src/main/fc/fc_msp_box.c:371-444). The console and the MSP writers
+ * inav-6.0/src/main/fc/fc_msp_box.c:371-444). The console and the MSP writers
  * walk the runtime active list, so the strong implementation returns
  * rcModesPackBoxModeFlags(). */
 uint32_t mspFcSnapshotActiveBoxes(void);

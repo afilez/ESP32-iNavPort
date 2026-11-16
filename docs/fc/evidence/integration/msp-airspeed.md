@@ -10,7 +10,7 @@ Hardware: none. No airspeed sensor was connected for this record.
 ## Question
 
 The MSP airspeed read path was reported broken ("no reading"). The claim was
-checked against the iNav 6.0 wire format, not against the report.
+checked against the iNav 7.1.0-RC1 wire format, not against the report.
 
 ## Six-point verdict
 

@@ -2,7 +2,7 @@
  * FlySky iBUS telemetry sensor protocol (device side).
  *
  * Reference: Betaflight src/main/telemetry/ibus_shared.c, EdgeTX
- * radio/src/telemetry/flysky_ibus.cpp, iNav 6.0 src/main/telemetry/ibus.c.
+ * radio/src/telemetry/flysky_ibus.cpp, iNav 7.1.0-RC1 src/main/telemetry/ibus.c.
  */
 
 #pragma once

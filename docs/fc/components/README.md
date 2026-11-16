@@ -12,7 +12,7 @@ generation task that produces it: header, behaviour, errors, tests, evidence.
 ## 0. Provenance
 
 This project is **iNav-shaped, independently implemented**. The public surface
-is copied in name and layout from iNav 6.0; the implementation underneath is
+follows the iNav 8.0.0 public surface; the implementation underneath is
 clean-room and original (this repository is MIT, iNav is GPL). Only the public
 surface has to be traceable.
 
@@ -26,9 +26,11 @@ spellings — needs one row in a provenance table:
 | `mixerChannel_t` | — | `CUSTOM`; `D8`, no iNav counterpart |
 
 The `iNav reference` column is a path under
-`/home/felix/Downloads/inav-6.0/src/main/` followed by `:line` (for example
-`inav-6.0/src/main/flight/pid.h:83`). It must point at the definition or the
-documentation of the symbol, not at a call site. The `Difference` column is
+`/home/felix/Downloads/inav/src/main/` followed by `:line` (for example
+`inav/src/main/flight/pid.h:83`). A row that still cites the legacy
+`inav-6.0/` tree must label it as iNav 7.1.0-RC1; that tree is not the 8.0
+baseline. The row must point at the definition or the documentation of the
+symbol, not at a call site. The `Difference` column is
 `same`, `rename`, `reshape` (with the difference named), or `CUSTOM` (with the
 `AGENTS.md` line or the `D<n>` decision that justifies it).
 

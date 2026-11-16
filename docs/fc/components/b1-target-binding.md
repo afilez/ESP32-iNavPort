@@ -238,7 +238,7 @@ its `conf0` register before the LP core starts).
 
 ## Runtime serial binding (r72)
 
-The persisted shape is the iNav 6.0 `serialConfig_t`
+The persisted shape is the iNav 7.1.0-RC1 `serialConfig_t`
 (`src/main/io/serial.h:123-135`): per port a `functionMask` plus four baud
 indices (msp, gps, telemetry, peripheral). `main/config/port_config.c` owns the
 live table, validates the whole table atomically and writes the legacy
@@ -310,7 +310,7 @@ timing and the real PWM/MCPWM pin waveforms remain HIL-pending.
 ## Runtime annunciation features (r70, project extension)
 
 `feature_beeper`, `beeper_pin` and `feature_status_led` are **project
-extensions**, not iNav settings. iNav 6.0 keeps both resources as TARGET
+extensions**, not iNav settings. iNav 7.1.0-RC1 keeps both resources as TARGET
 features: `featureConfig_e` (`src/main/fc/config.h:40-71`) has
 `FEATURE_LED_STRIP` (bit 16) but no `FEATURE_BEEPER` or `FEATURE_STATUS_LED`,
 and each target owns the pins with `BEEPER` / `BEEPER_PIN` plus

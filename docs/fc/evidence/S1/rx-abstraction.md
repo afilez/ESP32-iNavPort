@@ -45,7 +45,7 @@ Compile-time TARGET macros still supply the default provider, UART and baud.
 
 ## iNav correspondence (concepts, implemented independently)
 
-| iNav 6.0 | Local |
+| iNav 7.1.0-RC1 | Local |
 |---|---|
 | `rxConfig_t` (`serialrx_provider`, `serialrx_inverted`) | `rxConfig_t` |
 | `rxRuntimeConfig_s` / channel data | `rxRuntimeState_t` |

@@ -1,7 +1,7 @@
 /*
  * SBUS serial-receiver frame parser and channel decoder.
  *
- * Reference: iNav 6.0 src/main/rx/sbus.c (state machine and footer set),
+ * Reference: iNav 7.1.0-RC1 src/main/rx/sbus.c (state machine and footer set),
  * src/main/rx/sbus_channels.c (raw-to-microsecond scaling) and
  * src/main/rx/sbus_channels.h (wire layout and flag bits).
  */

@@ -2,7 +2,7 @@
  * iNav programming-framework logic-condition evaluation engine.
  *
  * The opcode numbering, operand numbering and stateful semantics are copied
- * from iNav 6.0 src/main/programming/logic_condition.c (STICKY :163-176,
+ * from iNav 7.1.0-RC1 src/main/programming/logic_condition.c (STICKY :163-176,
  * EDGE :177-199, DELAY :200-217, TIMER :218-228, DELTA :229-241,
  * GVAR_INC/DEC :242-253).  Unsupported (T3) opcodes evaluate 0 and are
  * reported by logicConditionOperationSupported(); they have no placeholder

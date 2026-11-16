@@ -1,7 +1,7 @@
 /*
  * iNav LED effect engine and LED CLI codec.
  *
- * Provenance: iNav 6.0 src/main/io/ledstrip.c (code tables and their order,
+ * Provenance: iNav 7.1.0-RC1 src/main/io/ledstrip.c (code tables and their order,
  * applyLed*Layer, parseLedStripConfig, generateLedConfig, parseColor).
  * led_strip.c owns the 128-pixel frame buffer and the WS2812 output;
  * led_config.c owns the stored configuration.  This module renders the iNav

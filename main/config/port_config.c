@@ -1,8 +1,8 @@
 /*
  * Runtime serial-port configuration implementation.
  *
- * The persisted shape follows iNav 6.0 serialConfig_t
- * (iNav/6.0/src/main/io/serial.h:123-135).  Validation is whole-table: a
+ * The persisted shape follows iNav 7.1.0-RC1 serialConfig_t
+ * (inav-6.0/src/main/io/serial.h:123-135).  Validation is whole-table: a
  * caller builds a candidate, this module validates it and only then replaces
  * the live serialConfig and the read-only legacy parameter mirrors.
  */
@@ -31,7 +31,7 @@ extern const char *pinPlanLastError(void) __attribute__((weak));
 
 serialConfig_t serialConfig;
 
-/* iNav 6.0 baudRates[] (iNav/6.0/src/main/io/serial.c:104-105). */
+/* iNav 7.1.0-RC1 baudRates[] (inav-6.0/src/main/io/serial.c:104-105). */
 static const uint32_t s_baudRates[] = {
     0u,     1200u,   2400u,   4800u,   9600u,   19200u,  38400u,
     57600u, 115200u, 230400u, 250000u, 460800u, 921600u, 1000000u,

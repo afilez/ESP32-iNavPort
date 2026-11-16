@@ -1,7 +1,7 @@
 /*
  * PG_ADJUSTMENT_RANGE_CONFIG payload.
  *
- * Provenance: iNav 6.0 src/main/fc/rc_adjustments.h:116-141
+ * Provenance: iNav 7.1.0-RC1 src/main/fc/rc_adjustments.h:116-141
  * (adjustmentRange_t, MAX_ADJUSTMENT_RANGE_COUNT).  iNav nests a channelRange_t
  * and orders the fields range/auxChannelIndex/adjustmentFunction/
  * auxSwitchChannelIndex/adjustmentIndex; this project keeps the v16
@@ -33,7 +33,7 @@ extern adjustmentRange_t adjustmentRanges[MAX_ADJUSTMENT_RANGE_COUNT];
 /*
  * In-flight adjustment executor.
  *
- * Provenance: iNav 6.0 src/main/fc/rc_adjustments.h:28-141
+ * Provenance: iNav 7.1.0-RC1 src/main/fc/rc_adjustments.h:28-141
  * (adjustmentFunction_e, adjustmentMode_e, adjustmentConfig_t,
  * MAX_SIMULTANEOUS_ADJUSTMENT_COUNT) and src/main/fc/rc_adjustments.c:68-160
  * (defaultAdjustmentConfigs[]; every STEP entry has step 1) plus :645-698

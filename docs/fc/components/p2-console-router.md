@@ -16,9 +16,9 @@ duplicating buffers or dropping MSP frames.
 The console has two jobs:
 
 1. Keep the existing `$M` (MSP v1) and `$X` (MSP v2) routing unchanged.
-2. Provide an iNav 6.0-compatible CLI surface on the same byte stream.
+2. Provide an iNav 7.1.0-RC1-compatible CLI surface on the same byte stream.
 
-The CLI contract in this document is derived from the local iNav 6.0 source
+The CLI contract in this document is derived from the local iNav 7.1.0-RC1 source
 (`src/main/fc/cli.c`) as recorded in
 `docs/fc/evidence/P2/inav-cli-facts.md`. Every output literal below is taken
 from that facts file; the iNav source line is cited in Appendix A. Values marked
@@ -326,7 +326,7 @@ In P2a the six deferred names (`get`, `set`, `dump`, `diff`, `defaults`,
 stable from the first segment. P2b replaces those six handlers with the real
 implementations. Until P2b they return `### ERROR: unavailable\r\n`.
 
-Commands not present in iNav 6.0 (`board_name`, `board_align`, `boot`, `flash`,
+Commands not present in iNav 7.1.0-RC1 (`board_name`, `board_align`, `boot`, `flash`,
 `mixer`) are **not registered**. Typing one produces the unknown-command error.
 They must not be invented.
 
@@ -763,7 +763,7 @@ Scope:
 - Do not include C1 headers; no real parameter commands (the six deferred names
   are placeholders).
 - Do not register `board_name`, `board_align`, `boot`, `flash`; these four are
-  absent from iNav 6.0 and from the command table. `mixer` is project-specific and
+  absent from iNav 7.1.0-RC1 and from the command table. `mixer` is project-specific and
   IS registered (`cmdMixer`); see Appendix B.
 
 Acceptance: `test_console` passes; no C1 dependency; MSP regression passes.
@@ -808,7 +808,7 @@ new strings are from §5 and the facts file.
 | Backspace accepts `byte == 8 \|\| byte == 127` and no echo | Accept only `0x7F`; echo `"\010 \010"`; ignore `0x08` (§4.3) |
 | `if (strcmp(argv[0], "#") == 0)` enters CLI as a text line | No `#` text command. `#` is handled at byte level before line editing (§4.1) |
 | `s_mspMode` enters on any `$` and leaves only on complete frame | Keep `$M`/`$X` routing, but CLI mode disables MSP until exit (§4.6) |
-| `consoleInit` registers only `help`, `version`, `status` | Register all 65 commands: 58 iNav-derived plus 7 project-specific; 43 are `cmdStub` placeholders and 22 have real handlers; names in the "Absent in iNav 6.0" table are not registered, except `mixer` (Appendix A) |
+| `consoleInit` registers only `help`, `version`, `status` | Register all 65 commands: 58 iNav-derived plus 7 project-specific; 43 are `cmdStub` placeholders and 22 have real handlers; names in the "Absent in iNav 7.1.0-RC1" table are not registered, except `mixer` (Appendix A) |
 | `consoleRegisterCommand` help strings `"list commands"`, `"show version"`, `"show status"` | Store the iNav help suffix, e.g. `""` for `help`, `" - show version"` for `version`, `" - show status"` for `status` (§3.4) |
 
 ## Appendix A — Full command matrix
@@ -887,7 +887,7 @@ emits no success output. Error `E` is exactly
 | `osd_layout` | `[<layout> [<item> [<col> <row> [<visible>]]]]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4397` |
 | `timer_output_mode` | `[<timer> [<AUTO\|MOTORS\|SERVOS>]]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4399` |
 
-### Absent in iNav 6.0 — do not register
+### Absent in iNav 7.1.0-RC1 — do not register
 
 | Name | iNav evidence | Contract action |
 |---|---|---|

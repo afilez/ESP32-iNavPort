@@ -1,5 +1,5 @@
 /*
- * Live control-rate profile, following iNav 6.0 fc/controlrate_profile.c.
+ * Live control-rate profile, following iNav 7.1.0-RC1 fc/controlrate_profile.c.
  *
  * iNav makes currentControlRateProfile point into controlRateProfiles[].  Here
  * the control law takes a private copy so a PG write is picked up only when

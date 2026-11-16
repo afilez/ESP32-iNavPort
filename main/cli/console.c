@@ -1680,7 +1680,7 @@ static void writeParamRange(const paramDef_t *p)
 
     /*
      * iNav CLI prints names for MODE_LOOKUP and the numeric window otherwise
-     * (iNav/6.0/src/main/fc/cli.c:534-556).  The separator is a comma followed
+     * (inav-6.0/src/main/fc/cli.c:534-556).  The separator is a comma followed
      * by one space, with no trailing comma.
      */
     if (p->enumTable != NULL && p->enumTable->count > 0) {
@@ -2021,7 +2021,7 @@ static bool cmdColor(int argc, char **argv)
 
 /*
  * iNav CLI accepts either a number or a lookup-table name for MODE_LOOKUP
- * settings (iNav/6.0/src/main/fc/cli.c:3620-3640, sl_strcasecmp).  The local
+ * settings (inav-6.0/src/main/fc/cli.c:3620-3640, sl_strcasecmp).  The local
  * parameter table already owns the names, so resolve through it instead of
  * duplicating a per-setting parser.
  */

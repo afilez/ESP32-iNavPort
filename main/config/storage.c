@@ -202,7 +202,7 @@ static const storagePgBlock_t s_pgBlocks[STORAGE_PG_BLOCK_COUNT] = {
     {45, 1, BATTERY_METERS_BLOB_SIZE, 0, batteryMetersStorageBlob,
      batteryMetersStorageLoad, batteryMetersReset},
     /* iNav PG_OSD_LAYOUTS_CONFIG is 1025, which cannot fit the 1-byte wire id;
-     * 57 is unassigned in iNav 6.0 parameter_group_ids.h (56 -> 4095). */
+     * 57 is unassigned in iNav 7.1.0-RC1 parameter_group_ids.h (56 -> 4095). */
     {57, 1, OSD_LAYOUTS_BLOB_SIZE, 0, osdLayoutsStorageBlob,
      osdLayoutsStorageLoad, osdLayoutsReset},
     /* PG_WAYPOINT_MISSION_STORAGE is 1007, which cannot fit the 1-byte wire

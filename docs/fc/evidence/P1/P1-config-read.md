@@ -43,12 +43,12 @@ gain. `MSP_RC_TUNING` rcRate8 is the iNav compatibility constant 100, not a
 snapshot field.
 
 Reference citations:
-- iNav 6.0 `src/main/fc/fc_msp.c:681-691` (`MSP_RC_TUNING`: u8 100, u8 rcExpo,
+- iNav 7.1.0-RC1 `src/main/fc/fc_msp.c:681-691` (`MSP_RC_TUNING`: u8 100, u8 rcExpo,
   3 x u8 rates, u8 dynPID, u8 rcMid8, u8 rcExpo8, u16 pa_breakpoint, u8 yawExpo)
-- iNav 6.0 `src/main/fc/fc_msp.c:978-982` (`MSP_BOARD_ALIGNMENT`: 3 x u16 from
+- iNav 7.1.0-RC1 `src/main/fc/fc_msp.c:978-982` (`MSP_BOARD_ALIGNMENT`: 3 x u16 from
   `boardAlignment()->*DeciDegrees`)
-- iNav 6.0 `src/main/fc/fc_msp.c:974-976` (`MSP_FEATURE`: u32 `featureMask()`)
-- iNav 6.0 `src/main/msp/msp_protocol.h:130,133,248` (command numbers 36, 38, 111)
+- iNav 7.1.0-RC1 `src/main/fc/fc_msp.c:974-976` (`MSP_FEATURE`: u32 `featureMask()`)
+- iNav 7.1.0-RC1 `src/main/msp/msp_protocol.h:130,133,248` (command numbers 36, 38, 111)
 - Cleanflight `src/main/msp/msp.c:1249-1255` (`MSP_PID`: 3 x u8 per PID item),
   `src/main/msp/msp_protocol.h:257` (112)
 - Cleanflight `src/main/msp/msp.c:1303-1310` (`MSP_MOTOR_CONFIG`: u16 min/max/
@@ -58,7 +58,7 @@ Reference citations:
 - Cleanflight `src/main/msp/msp.c:1208-1212` (board alignment, 3 x u16),
   `src/main/msp/msp_protocol.h:119` (38)
 
-iNav 6.0 no longer implements `MSP_PID` (112) or `MSP_MOTOR_CONFIG` (131), so
+iNav 7.1.0-RC1 no longer implements `MSP_PID` (112) or `MSP_MOTOR_CONFIG` (131), so
 their byte layout is taken from Cleanflight, which shares the MultiWii lineage
 and the same command numbers.
 
@@ -93,7 +93,7 @@ Q16->byte clamp (negative and `INT32_MIN` -> 0, `INT32_MAX` and > 2.55 -> 255).
 ## Deviations
 
 - `MSP_RC_TUNING` follows iNav's 11-byte v1 layout; the task text mentions
-  "3 x int16", which does not exist in the iNav 6.0 serializer. Only the TPA
+  "3 x int16", which does not exist in the iNav 7.1.0-RC1 serializer. Only the TPA
   breakpoint is 16-bit; yaw expo follows it as in `fc_msp.c:690`.
 - `MSP_BOARD_ALIGNMENT` carries deci-degrees (iNav `*DeciDegrees`), not whole
   degrees.

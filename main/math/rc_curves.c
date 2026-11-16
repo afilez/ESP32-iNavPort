@@ -1,5 +1,5 @@
 /*
- * RC stick curves, ported from iNav 6.0 (see rc_curves.h for provenance).
+ * RC stick curves, ported from iNav 7.1.0-RC1 (see rc_curves.h for provenance).
  *
  * rcLookup keeps iNav's arithmetic exact: the float form is
  *

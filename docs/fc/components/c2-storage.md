@@ -217,7 +217,7 @@ requires the full current payload plus block. Covered by
 
 The LED block is appended after the logic-condition block by
 `ledConfigStorageBlob()` / `ledConfigStorageLoad()` (`main/led/led_config.c`).
-It mirrors `PG_LED_STRIP_CONFIG` (`iNav/6.0/src/main/io/ledstrip.h:151-157`):
+It mirrors `PG_LED_STRIP_CONFIG` (`inav-6.0/src/main/io/ledstrip.h:151-157`):
 128 packed 5-byte `ledConfig_t` records, 16 `hsvColor_t` (h u16, s u8, v u8),
 six mode-colour rows of six direction indexes, nine special-colour indexes and
 the visual-beeper byte. The packed record layout is the gcc 40-bit layout used

@@ -93,7 +93,7 @@ the mixer does not carry its own 1000..2000 constant.
 The Configurator mixer page exchanges one six-byte rule per output
 (`MSP2_INAV_SERVO_MIXER` 0x2020 read, `MSP2_INAV_SET_SERVO_MIXER` 0x2021
 write): `targetChannel i8`, `inputSource i8`, `rate i16`, `speed u8`,
-`conditionId i8` (iNav 6.0 `src/main/flight/servos.h:107-115`).
+`conditionId i8` (iNav 7.1.0-RC1 `src/main/flight/servos.h:107-115`).
 
 - `targetChannel` is the output index 0..15; the 32 rules of each profile are
   emitted in output order.

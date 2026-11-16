@@ -1,9 +1,9 @@
 /*
- * Python reference: none.  iNav 6.0 is the reference.
+ * Python reference: none.  iNav 7.1.0-RC1 is the reference.
  *
  * In-flight adjustment executor, STEP mode only.
  *
- * Provenance: iNav 6.0 src/main/fc/rc_adjustments.c
+ * Provenance: iNav 7.1.0-RC1 src/main/fc/rc_adjustments.c
  *   :68-160   defaultAdjustmentConfigs[] (all STEP steps are 1)
  *   :343-370  applyAdjustmentU8/U16 (constrain to the target's own range)
  *   :372-460  applyStepAdjustment() RC_EXPO and PID cases

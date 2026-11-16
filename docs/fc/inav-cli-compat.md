@@ -107,7 +107,7 @@ but it is not a build-time restriction.
 
 - `rxRuntimeConfig` / `rxRuntimeConfig_2` and one `multi_rx_data_t` per
   instance; provider init sets `rcReadRawFn` / `rcFrameStatusFn` /
-  `rcProcessFrameFn` (iNav 6.0 shape, no driver vtable).
+  `rcProcessFrameFn` (iNav 7.1.0-RC1 shape, no driver vtable).
 - `rxApplyConfig()` collects the `FUNCTION_RX_SERIAL` ports from the resolved
   `portConfig_t` and binds instance 0 to the lowest identifier, instance 1 to
   the next. There is no `serialrx_uart_rx2` setting and no first-free-port
@@ -186,7 +186,7 @@ serial bits against `main/config/port_config.h` and the baud table against
 | other iNav `feature` names | nothing | Reported: no local feature bit |
 | `feature BEEPER` / `feature STATUS_LED` | `set feature_beeper` / `set feature_status_led` | Mapped to the project extension parameter, reported as a project extension; not an iNav feature bit |
 | `set feature_beeper/feature_status_led/beeper_pin` | same, with warning | Project extensions only; `feature_beeper=1` with `beeper_pin=255` rejects |
-| `set receiver2_type/serialrx_provider_rx2/failsafe_channel_rx2` | same, with warning | r73 fork extension, not iNav 6.0 |
+| `set receiver2_type/serialrx_provider_rx2/failsafe_channel_rx2` | same, with warning | r73 fork extension, not iNav 7.1.0-RC1 |
 | `resource`, `timer`, `dma`, `timer_output_mode` | nothing | P3 platform lines; every line is reported |
 | `led`, `color` | `led`, `color` | Implemented; the config chunk order follows `ledstrip.c` |
 | `mode_color` | nothing | No local CLI surface — still `cmdStub` (`console.c:214`); the effect engine's default colour table is not the `mode_color` surface |
@@ -231,8 +231,9 @@ while armed.
 
 ## 5. Import algorithm
 
-1. Detect the iNav version header. iNav 6.0 is the baseline; unknown versions
-   are parsed only in a best-effort mode and are reported.
+1. Detect the iNav version header. iNav 8.0.0 is the baseline; the legacy
+   7.1.0-RC1 tree and unknown versions are parsed only in a best-effort mode and
+   are reported.
 2. Parse commands into typed records; reject malformed core records.
 3. Build the core transaction (P0/P1). Validate PWM count, UART binding,
    profile count and feature availability against the target capability.

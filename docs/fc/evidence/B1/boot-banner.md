@@ -6,7 +6,7 @@ Build: none in this copy (FC image is built and flashed at merge)
 Tests: host syntax + banner probe, `ctest` 51/51
 
 Identity note: the firmware identity was later corrected to `INAV` (the value
-iNav Configurator keys on, `iNav/6.0/src/main/build/version.h:21`). The banner
+iNav Configurator keys on, `inav-6.0/src/main/build/version.h:21`). The banner
 lines below show the current value.
 
 ## Format

@@ -1,7 +1,7 @@
 /*
  * Battery configuration predicates and the measurement model.
  *
- * Provenance: iNav 6.0 src/main/sensors/battery.c:450-453 for the predicates;
+ * Provenance: iNav 7.1.0-RC1 src/main/sensors/battery.c:450-453 for the predicates;
  * iNav 8.0 sensors/battery.c:265-312,344-447,463-470,487-524 and
  * common/filter.c:47-50,93-104 for the model.
  *

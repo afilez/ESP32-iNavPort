@@ -7,7 +7,7 @@ FlySky iBUS 两套角色：
 富斯链上每个传感器可主从合一：上游传感器会先收集下游传感器，再向上游
 报告多个传感器。主站必须保存任意地址的帧，不能只保存当前轮询地址。
 标准依据：Betaflight `src/main/telemetry/ibus_shared.c`、EdgeTX
-`radio/src/telemetry/flysky_ibus.cpp`，与 iNav 6.0 `ibus.c` 交叉核对。
+`radio/src/telemetry/flysky_ibus.cpp`，与 iNav 7.1.0-RC1 `ibus.c` 交叉核对。
 
 ## STRUCTURE
 ```

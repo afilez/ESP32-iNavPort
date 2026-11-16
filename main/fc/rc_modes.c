@@ -1,7 +1,7 @@
 /*
  * RC mode activation table.
  *
- * Provenance: iNav 6.0 src/main/fc/rc_modes.c (isRangeActive,
+ * Provenance: iNav 7.1.0-RC1 src/main/fc/rc_modes.c (isRangeActive,
  * updateActivatedModes) and src/main/fc/rc_modes.h (table representation).
  * The condition table is flat and parameter-backed; the derived output mode
  * and NAV priority are project additions documented in rc-modes.md section 4.

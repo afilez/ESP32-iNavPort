@@ -1,7 +1,7 @@
 /*
  * PG_BATTERY_PROFILES and PG_BATTERY_METERS_CONFIG payloads.
  *
- * Provenance: iNav 6.0 src/main/sensors/battery_config_structs.h
+ * Provenance: iNav 7.1.0-RC1 src/main/sensors/battery_config_structs.h
  * (batteryProfile_t, batteryMetersConfig_t).  The ADC voltage section
  * (USE_ADC) and USE_POWER_LIMITS are not ported, so the stored structs are the
  * reduced shapes from the project's PG block width table.
@@ -34,7 +34,7 @@ typedef struct {
 
     uint16_t failsafe_throttle;
 
-    /* iNav 6.0 battery_config_structs.h: nav.fw, in declaration order
+    /* iNav 7.1.0-RC1 battery_config_structs.h: nav.fw, in declaration order
      * (cruise_throttle, min_throttle, max_throttle, pitch_to_throttle,
      * launch_idle_throttle, launch_throttle) = 11 bytes, padded to 12. */
     struct {

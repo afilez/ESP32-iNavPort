@@ -1,7 +1,7 @@
 /*
  * S.BUS receiver instance.
  *
- * Follows iNav 6.0 src/main/rx/sbus.c:226-310: sbusInit() installs the
+ * Follows iNav 7.1.0-RC1 src/main/rx/sbus.c:226-310: sbusInit() installs the
  * runtime callbacks and the decoder state lives with the instance.  The local
  * fork keeps one sbus_runtime_internal_t per rxRuntimeConfig
  * (src/main/rx/sbus.c:226-306); this port uses a static array indexed by

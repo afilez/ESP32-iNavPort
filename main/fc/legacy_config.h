@@ -5,7 +5,7 @@
  * MSP_ADJUSTMENT_RANGES, MSP2_INAV_GVAR_STATUS and the programming-PID
  * records.
  *
- * The field order and defaults follow the iNav 6.0 structures named in
+ * The field order and defaults follow the iNav 7.1.0-RC1 structures named in
  * main/protocol/msp/msp_fc.c.  Keeping them in one block gives every legacy
  * command the same persisted backing store instead of per-handler constants.
  */

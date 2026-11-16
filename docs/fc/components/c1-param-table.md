@@ -219,7 +219,7 @@ Allowed range: 0 - 255
 Allowed values: NONE, MSP, SERIAL_RX, IBUS_ESC, GNSS, ESC_SENSOR
 ```
 
-The grammar is iNav's (`iNav/6.0/src/main/fc/cli.c:534-556`): `Allowed values:`
+The grammar is iNav's (`inav-6.0/src/main/fc/cli.c:534-556`): `Allowed values:`
 followed by one space and each name, separated by `,` + one space, with no
 trailing comma, then `\r\n`. The same rendering covers the sensor-hardware
 tables, e.g. `get acc_hardware` prints
@@ -234,7 +234,7 @@ rather than printed as an empty name.
 A lookup parameter reports `MODE_LOOKUP` (0x40, iNav's
 `SETTING_MODE_OFFSET = 6`), `min = 0`, `max = count - 1`, and appends each value
 name NUL-terminated between the two profile bytes and the raw value
-(`iNav/6.0/src/main/fc/fc_msp.c:3428-3500`). `MSP2_COMMON_SET_SETTING` rejects a
+(`inav-6.0/src/main/fc/fc_msp.c:3428-3500`). `MSP2_COMMON_SET_SETTING` rejects a
 value outside `0..count-1` with `MSP_RESULT_ERROR` before touching storage,
 where iNav checks `settingGetMax()` (`fc_msp.c:3354-3372`). `paramSet()` still
 clamps the wider stored range, so a persisted unknown byte remains diagnosable
@@ -248,12 +248,12 @@ and the MSP2 field order are iNav's. The value *sets* are local:
 
 - iNav has no `serial_port_N_function` setting; it configures a port with the
   `serial <id> <functionMask> <bauds>` command and a bitmask
-  (`iNav/6.0/src/main/io/serial.h:31-60`, `fc/cli.c:789-880`). This firmware
+  (`inav-6.0/src/main/io/serial.h:31-60`, `fc/cli.c:789-880`). This firmware
   keeps a six-value enum, using iNav's `NONE`/`MSP` spellings and its
   `FUNCTION_RX_SERIAL` and `FUNCTION_GPS` concepts. `IBUS_ESC` is the local
   name for `FUNCTION_TELEMETRY_IBUS`; `ESC_SENSOR` maps `FUNCTION_ESCSERIAL`.
 - iNav's `serialrx_provider` uses the `serial_rx` table ordered
-  `SPEK1024 ... IBUS(4) ... CRSF(6)` (`iNav/6.0/src/main/fc/settings.yaml:27`).
+  `SPEK1024 ... IBUS(4) ... CRSF(6)` (`inav-6.0/src/main/fc/settings.yaml:27`).
   This firmware stores `CRSF=0, IBUS=1, SBUS=2`, so reusing iNav's order would
   misdecode every persisted value. The names CRSF/IBUS/SBUS are iNav's
   spellings for the same protocols, but the indices are not interchangeable; a
@@ -324,7 +324,7 @@ Two iNav parameter groups are appended, as two contiguous runs, after
 | `battery_capacity_critical` | U32 | 0 | 2147483647 | 0 | 11 |
 | `battery_capacity_unit` | U8 | 0 | 1 | 0 (MAH) | 11 |
 
-The names, ranges and defaults follow iNav 6.0
+The names, ranges and defaults follow iNav 7.1.0-RC1
 (`src/main/fc/settings.yaml:897-1040`); the PG ids are
 `parameter_group_ids.h:30` and `:66`. `PARAM_DEF_U16` and `PARAM_DEF_U32` were
 added to `paramDefaultType_t` and map onto the existing `PARAM_U16` /
@@ -381,7 +381,7 @@ block is appended after `battery_capacity_unit`:
 | `opflow_hardware` | U8 | 0 | 255 | 0 | none; no optical-flow driver exists |
 | `i2c_speed` | U8 | 0 | 3 | 0 | `I2CSpeed` index: 0 = 400 kHz, 1 = 800 kHz, 2 = 100 kHz, 3 = 200 kHz |
 
-The id values and defaults follow iNav 6.0
+The id values and defaults follow iNav 7.1.0-RC1
 (`src/main/sensors/acceleration.h:35-49`, `barometer.h:24-37`,
 `compass.h:29-46`, `pitotmeter.h:31-40`); the I2C index is iNav's deliberately
 "weird mapping to keep config compatible" (`src/main/drivers/bus_i2c.h:31-34`),
@@ -528,7 +528,7 @@ the six new names.
 
 ## 15. M5 dynamic gyro notch parameters (r63)
 
-Five iNav 6.0 filter settings are appended after `failsafe_throttle`, inside
+Five iNav 7.1.0-RC1 filter settings are appended after `failsafe_throttle`, inside
 the existing `PARAM_DEFAULTS_NO_MIXER` guard:
 
 | Name | Type | Min | Max | Default | Unit | Owning PG |
@@ -594,8 +594,8 @@ closing mixer guard, so `paramVersion()` becomes 10:
 | Parameter | Type | Default | Range | Source |
 |---|---|---|---|---|
 | `feature_led_strip` | U8 | 1 | 0..1 | project extension replacing iNav `featureConfig` bit 16 (`src/main/fc/config.h:68`) |
-| `ledstrip_length` | U8 | 1 | 1..128 | project extension (Betaflight-compatible name); iNav 6.0 keeps the length compile-time at `LED_MAX_STRIP_LENGTH` |
-| `ledstrip_visual_beeper` | U8 | 0 | 0..1 | `src/main/fc/settings.yaml:3101-3108`, the only `PG_LED_STRIP_CONFIG` setting iNav 6.0 exposes |
+| `ledstrip_length` | U8 | 1 | 1..128 | project extension (Betaflight-compatible name); iNav 7.1.0-RC1 keeps the length compile-time at `LED_MAX_STRIP_LENGTH` |
+| `ledstrip_visual_beeper` | U8 | 0 | 0..1 | `src/main/fc/settings.yaml:3101-3108`, the only `PG_LED_STRIP_CONFIG` setting iNav 7.1.0-RC1 exposes |
 
 ### 16.1 Append and version compatibility
 

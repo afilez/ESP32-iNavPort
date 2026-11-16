@@ -7,12 +7,12 @@ Depends on: P2 (transport), M4, B2
 
 ## 0. Provenance
 
-Line numbers refer to the iNav 6.0 tree named in the root `AGENTS.md`
+Line numbers refer to the iNav 7.1.0-RC1 tree named in the root `AGENTS.md`
 (`/home/felix/Downloads/inav-6.0`). The dispatcher is
 `inav-6.0/src/main/fc/fc_msp.c`; `mspFcHandle()` corresponds to its
 `mspFcProcessOutCommand()`.
 
-| Message | Id | iNav 6.0 reference | Difference |
+| Message | Id | iNav 7.1.0-RC1 reference | Difference |
 |---|---|---|---|
 | `MSP_API_VERSION` | 1 | `src/main/fc/fc_msp.c:352-356` | None: protocol 0, API 2.5 |
 | `MSP_FC_VARIANT` | 2 | `src/main/fc/fc_msp.c:358-360`, `src/main/msp/msp_protocol.h:70` (`INAV_IDENTIFIER`) | None: four bytes `INAV`, no NUL |
@@ -59,7 +59,7 @@ Line numbers refer to the iNav 6.0 tree named in the root `AGENTS.md`
 | `MSP2_INAV_BATTERY_CONFIG` | 0x2005 | `src/main/fc/fc_msp.c:869-893`, `src/main/msp/msp_protocol_v2_inav.h:26` | 29 bytes from the single battery profile and the meter parameters |
 | `MSP2_INAV_SET_BATTERY_CONFIG` | 0x2006 | `src/main/fc/fc_msp.c:2050-2086`, `src/main/msp/msp_protocol_v2_inav.h:27` | 29-byte request; validates length, voltage source 0/1 and capacity unit 0/1 before touching any parameter |
 | `MSP2_INAV_SELECT_BATTERY_PROFILE` | 0x2018 | `src/main/fc/fc_msp.c:3111-3116`, `src/main/msp/msp_protocol_v2_inav.h:48` | One-byte index 0..2 ACKed; every index selects the one profile and nothing is stored |
-| `MSP_BATTERY_CONFIG` / `MSP_SET_BATTERY_CONFIG` | 32 / 33 | no iNav 6.0 handler | Not registered. iNav 6.0 removed both ids, so an unregistered request gets the transport error frame instead of an empty ACK |
+| `MSP_BATTERY_CONFIG` / `MSP_SET_BATTERY_CONFIG` | 32 / 33 | no iNav 7.1.0-RC1 handler | Not registered. iNav 7.1.0-RC1 removed both ids, so an unregistered request gets the transport error frame instead of an empty ACK |
 | `MSP_FEATURE` | 36 | `src/main/fc/fc_msp.c:974-975`, `src/main/fc/config.h:50-68` | One `uint32` mask; bit 16 `FEATURE_LED_STRIP` follows the `feature_led_strip` parameter (project extension, default ON) |
 | `MSP_LED_COLORS` | 46 | `src/main/fc/fc_msp.c:1070-1077`, `src/main/io/ledstrip.h:25` | 16 × `{h u16, s u8, v u8}` = 64 bytes from `led_config.c`; defaults are iNav's 14-colour palette plus two black entries |
 | `MSP_SET_LED_COLORS` | 47 | `src/main/fc/fc_msp.c:2886-2896` | Exactly 64 bytes; all 16 colours are stored |
@@ -80,7 +80,7 @@ Line numbers refer to the iNav 6.0 tree named in the root `AGENTS.md`
 | `MSP2_COMMON_MOTOR_MIXER` | 0x1005 | `src/main/fc/fc_msp.c:584-596` | Empty payload: a fixed wing has no motor rules |
 | `MSP2_COMMON_SET_MOTOR_MIXER` | 0x1006 | `src/main/fc/fc_msp.c:2183-2192` | Accepts only an empty payload; any rule bytes are rejected |
 | `MSP2_INAV_TIMER_OUTPUT_MODE` | 0x200E | `src/main/fc/fc_msp.c:3935-3953`, `src/main/msp/msp_protocol_v2_inav.h:35` | Empty request ACKs with no pairs: iNav's loop over zero hardware timers emits nothing, which is the standard zero-timer result; a one-byte timer index is rejected |
-| `MSP2_INAV_OUTPUT_MAPPING_EXT2` | 0x210D | absent from the 6.0 tree (iNav 8.x addition) | Empty ACK: the standard zero-length result of iterating zero non-PWM timer entries; `MSP2_INAV_OUTPUT_MAPPING` (0x200A) already carries the complete per-target output mapping (5 or 9 entries) |
+| `MSP2_INAV_OUTPUT_MAPPING_EXT2` | 0x210D | absent from the legacy tree (iNav 8.x addition) | Empty ACK: the standard zero-length result of iterating zero non-PWM timer entries; `MSP2_INAV_OUTPUT_MAPPING` (0x200A) already carries the complete per-target output mapping (5 or 9 entries) |
 | `MSP2_INAV_LOGIC_CONDITIONS_SINGLE` | 0x203B | iNav master `fc_msp.c` `mspFcLogicConditionCommand`, `msp_protocol_v2_inav.h:88` | One-byte index 0..63 returns that PG record (14 bytes); index >= 64 is an error |
 | `MSP2_INAV_SET_LOGIC_CONDITIONS` | 0x2023 | iNav master `fc_msp.c` case `MSP2_INAV_SET_LOGIC_CONDITIONS`, `msp_protocol_v2_inav.h:65` | 15-byte request (index u8 + 14-byte record) writes the PG; invalid length or index is an error; `MSP_EEPROM_WRITE` persists |
 | `MSP2_INAV_LOGIC_CONDITIONS_STATUS` | 0x2026 | iNav master `fc_msp.c` case `MSP2_INAV_LOGIC_CONDITIONS_STATUS`, `msp_protocol_v2_inav.h:68` | 64 × u32 condition values (256 bytes) from `logicConditionGetValue(i)`; the cache is filled by the per-frame `logicConditionUpdateTask()` |
@@ -89,7 +89,7 @@ Line numbers refer to the iNav 6.0 tree named in the root `AGENTS.md`
 The reported `MSP_FC_VERSION` is a compatibility claim, currently 8.0.0 because
 that is the inclusive lower bound of the range iNav Configurator 8.0.1 accepts
 (`>= 8.0.0 && < 9.0.0`); the layouts implemented here were taken from a tree
-labelled 6.0 but actually iNav 7.1.0-RC1, so a mismatch on any page should be
+the legacy tree (`inav-6.0`, actually iNav 7.1.0-RC1), so a mismatch on any page should be
 diffed against the version the client claims to speak.
 
 ## 1. Purpose

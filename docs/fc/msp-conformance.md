@@ -9,12 +9,12 @@ Firmware authority: **`/home/felix/Downloads/inav` (iNav 8.0.0)**, verified by
 `CMakeLists.txt:54 project(INAV VERSION 8.0.0)` and branch
 `feature/rx-runtime-data-unified`.  The older tree named
 `/home/felix/Downloads/inav-6.0` is **iNav 7.1.0-RC1** (`VERSION` file, branch
-`local_7.1.0_rc1`); the directory name is misleading and it is not the 6.0
-authority.  No 6.0 tree exists on this machine.
+`local_7.1.0_rc1`); the directory name is misleading and it is not the 8.0
+authority.
 
 Verdicts below are therefore relative to **8.0.0**, which is also the version
 this firmware advertises (`MSP_FC_VERSION 8.0.0`).  Rows that were judged
-against 6.0 when this file was first written were re-checked on 2026-11-02; see
+against the legacy tree when this file was first written were re-checked on 2026-11-02; see
 section 19 for the corrected status of each defect.
 
 ## 0. How the command sets were derived
@@ -67,7 +67,7 @@ Basis: `tabs/setup.js` chain (`loadFeatures`, `queryFcStatus`,
 | Setup | 119 | MSP_BOXIDS | 0/N (:763-765) | 0/11 `000102030a0b0c1b1c1d26` | match | shape matches; N is the target box table (11 boxes) |
 | Setup | 160 | MSP_UID | 0/12 (:968-972) | 0/12 zero | match | no MCU UID plumbed; documented zero |
 | Setup | 36 | MSP_FEATURE | 0/4 (:974-975) | 0/4 `00 04 01 10` | match | bits 10/16/28; 8.0 `PWM_OUTPUT_ENABLE = 1<<28` |
-| Setup | 0x2000 | MSP2_INAV_STATUS | 6.0: 0/18 (:452-470) | 0/18 | length-differs (8.0) | 8.0 writes the 8-byte `boxBitmask_t` (:459-477) = **22 B**; local writes 4-byte mask (msp_fc.c:766-789). Client reads the last byte as mixer profile, so it survives; still not the 8.0 shape. |
+| Setup | 0x2000 | MSP2_INAV_STATUS | legacy: 0/18 (:452-470) | 0/18 | length-differs (8.0) | 8.0 writes the 8-byte `boxBitmask_t` (:459-477) = **22 B**; local writes 4-byte mask (msp_fc.c:766-789). Client reads the last byte as mixer profile, so it survives; still not the 8.0 shape. |
 | Setup | 0x2010 | MSP2_INAV_MIXER | 0/9 (:1493-1501) | 0/9 `000000 01 00 1800 0c 10` | match | byte 7 = 12 motors, byte 8 = 16 servos |
 | Setup | 0x2003 | MSP2_INAV_MISC | 0/41 (:808-856) | 0/41 | match | — |
 | Setup | 0x1009 | MSP2_COMMON_SERIAL_CONFIG | 0/9·ports (:1055-1066) | 0/36 (4 ports) | match | target has 4 ports incl. the LP UART |
@@ -113,9 +113,9 @@ fields are read/written through the settings API (`MSP2_COMMON_SETTING*`).
 | Configuration | 0x2004 | MSP2_INAV_SET_MISC | 41/0 (:1986-2048) | 41/0 ACK | match | — |
 | Configuration | 96 | MSP_SENSOR_CONFIG | 0/6 (:1283-1308) | 0/6 `01 01 01 06 00 00` | match | — |
 | Configuration | 97 | MSP_SET_SENSOR_CONFIG | 6/0 (:2330-2358) | 6/0 ACK | match | validated as a whole |
-| Configuration | 240 | MSP_ACC_TRIM | 0/4 (id only; no case in fc_msp.c) | 0/4 | extra | iNav 6.0/8.0 define the id but implement no handler; 8.0.1 still sends it from the Configuration save chain, so answering is required for the client and harmless |
+| Configuration | 240 | MSP_ACC_TRIM | 0/4 (id only; no case in fc_msp.c) | 0/4 | extra | iNav 7.1.0-RC1/8.0 define the id but implement no handler; 8.0.1 still sends it from the Configuration save chain, so answering is required for the client and harmless |
 | Configuration | 239 | MSP_SET_ACC_TRIM | 4/0 (id only) | 4/0 ACK | extra | same as above |
-| Configuration | 61 | MSP_ARMING_CONFIG | 0/2 (6.0 :672-675) | 0/2 | match | 8.0 removed the read and write; 8.0.1 does not request it. Harmless. |
+| Configuration | 61 | MSP_ARMING_CONFIG | 0/2 (legacy :672-675) | 0/2 | match | 8.0 removed the read and write; 8.0.1 does not request it. Harmless. |
 | Configuration | 73 | MSP_LOOP_TIME | 0/2 (:677-679) | — | missing | 8.0.1 Configuration page does not request it; scheduler period is not a parameter |
 | Configuration | 56 | MSP_VOLTAGE_METER_CONFIG | 0/4 (:984-996) | — | missing | superseded by MSP2_INAV_BATTERY_CONFIG in 8.0.1 |
 
@@ -254,7 +254,7 @@ Basis: `tabs/outputs.js:40-55` chain.
 | Outputs | 217 | MSP_SET_3D | 6/0 (:2194-2201) | 6/0 ACK | match | — |
 | Outputs | 214 | MSP_SET_MOTOR | 8·2/0 (:2089-2099) | — | missing | motor test sliders; no motor slot on this target, so the UI has nothing to drive |
 | Outputs | 0x200A | MSP2_INAV_OUTPUT_MAPPING | 0/outputs·1 (:1588-1595) | 0/5 `08 08 08 08 08` | match | obsolete in 8.0.1 (`loadOutputMapping` alerts) |
-| Outputs | 115 | MSP_MOTOR_PINS | 0/8 (6.0 :897-904) | — | not-applicable | removed in 8.0; never requested by 8.0.1 |
+| Outputs | 115 | MSP_MOTOR_PINS | 0/8 (legacy :897-904) | — | not-applicable | removed in 8.0; never requested by 8.0.1 |
 
 ## 12. LED Strip
 
@@ -329,16 +329,16 @@ Basis: `tabs/gps.js:252-266` polling chain.
 | D1 | **Fixed.** Outbound relay packet was sized for inputs (512 B), so the 640 B LED-EX and 896 B logic-condition replies were corrupted: the `$X>` header written into the overlapping `frame[]` landed in payload bytes 518..525, and the transmitted CRC no longer matched | LED Strip (never opened); also 0x2022 | before: `0x2048` 649 B, payload[518..]=`24 58 3e 00 48 20 80 02`, CRC `0x68` vs computed `0x7b`; after: payload[512..640]=0, CRC valid | console.c:4027-4040, msp_protocol.h:89 |
 | D2 | **MSP2_INAV_RATE_DYNAMICS (0x2060) missing** | PID Tuning (never opened; save also needs 0x2061) | `$X! 00 60 20 00 00 7c` (local 0 B, iNav 6 B) | iNav 8.0 fc_msp.c:1718-1727; local: no row in `msp_fc.c:3884-4105` |
 | D3 | **MSP2_INAV_SERVO_CONFIG (0x2200) missing** (+ setter 0x2201) | Outputs: opens with an empty servo table; servo configuration cannot be read or saved | `$X! 00 00 22 00 00 e1` (local 0 B, iNav 112 B reply / 8 B per-servo write) | iNav 8.0 :513-520, :2213; local: no row in `msp_fc.c:3884-4105` |
-| D4 | **MSP_GPSSTATISTICS (166) missing** | GPS data panel (lat/lon/sats never update) | `$M! 00 a6 a6` (local 0 B, iNav 20 B) | iNav 6.0 :943-951; local: no row in `msp_fc.c:3884-4105` |
+| D4 | **MSP_GPSSTATISTICS (166) missing** | GPS data panel (lat/lon/sats never update) | `$M! 00 a6 a6` (local 0 B, iNav 20 B) | iNav 7.1.0-RC1 :943-951; local: no row in `msp_fc.c:3884-4105` |
 | D5 | `MSP2_INAV_OUTPUT_MAPPING_EXT2` replies empty instead of 6 B/output | Mixer + Outputs: no pin labels, no timer overrides | expected 30 B for 5 outputs, measured 0 | iNav 8.0 :1608-1635; local msp_fc.c:2480-2493 |
 | D6 | `MSP2_INAV_SET_TIMER_OUTPUT_MODE` (0x200F) missing | Mixer/Outputs save of pin overrides | error frame (local 0 B, iNav 2 B request) | iNav 8.0 :4138; local: no row |
-| D7 | `MSP_ACTIVEBOXES` 4 B vs 8 B; `MSP2_INAV_STATUS` 18 B vs 22 B (8.0) | none today (11 boxes fit 32 bits; client reads mixer profile from the last byte); a target with >32 boxes would break | measured 4 / 18 | iNav 6.0 :420-426, :452-470; local msp_fc.c:766-795 |
-| D8 | `MSP_SET_RESET_CURR_PID` (219) and `MSP2_INAV_SET_RATE_DYNAMICS` (0x2061) missing | PID Tuning save/reset | error frame (219 = 0-byte ACK, 0x2061 = 6-byte ACK) | iNav 6.0 :2213; 8.0 :3380; local: no rows |
-| D9 | `MSP_SET_MOTOR` (214) missing | Outputs motor test (no motor slot on this target) | error frame (local 0 B, iNav 16 B request) | iNav 6.0 :2089-2099; local: no row |
-| D10 | `MSP_SET_RAW_RC` (200) missing | Receiver test | error frame (local 0 B, iNav 32 B request) | iNav 6.0 :1784-1799; local: no row |
+| D7 | `MSP_ACTIVEBOXES` 4 B vs 8 B; `MSP2_INAV_STATUS` 18 B vs 22 B (8.0) | none today (11 boxes fit 32 bits; client reads mixer profile from the last byte); a target with >32 boxes would break | measured 4 / 18 | iNav 7.1.0-RC1 :420-426, :452-470; local msp_fc.c:766-795 |
+| D8 | `MSP_SET_RESET_CURR_PID` (219) and `MSP2_INAV_SET_RATE_DYNAMICS` (0x2061) missing | PID Tuning save/reset | error frame (219 = 0-byte ACK, 0x2061 = 6-byte ACK) | iNav 7.1.0-RC1 :2213; 8.0 :3380; local: no rows |
+| D9 | `MSP_SET_MOTOR` (214) missing | Outputs motor test (no motor slot on this target) | error frame (local 0 B, iNav 16 B request) | iNav 7.1.0-RC1 :2089-2099; local: no row |
+| D10 | `MSP_SET_RAW_RC` (200) missing | Receiver test | error frame (local 0 B, iNav 32 B request) | iNav 7.1.0-RC1 :1784-1799; local: no row |
 | D11 | `MSP2_ADSB_VEHICLE_LIST` (0x2090) missing | GPS page, only with ADSB enabled | error frame (local 0 B, iNav 1+10·n) | iNav 8.0 :960; local: no row |
 | D12 | `MSP2_INAV_DEBUG` (0x2019) missing | Sensors debug graph, only when enabled | error frame (local 0 B, iNav 32 B) | iNav 8.0 :1000-1005; local: no row |
-| D13 | `MSP_NAME` 1 B NUL vs 0 B | none (client tolerates) | measured 1 | iNav 6.0 :1471-1478; local msp_fc.c:607-613 |
+| D13 | `MSP_NAME` 1 B NUL vs 0 B | none (client tolerates) | measured 1 | iNav 7.1.0-RC1 :1471-1478; local msp_fc.c:607-613 |
 | D14 | `MSP2_COMMON_PG_LIST` takes 1.74 s | settings UI (all tabs using `Settings`), and any 8.x tab enumeration; close to a reply timeout | measured 1.74 s, 168 B | local msp_fc.c:1749-1808 |
 | D15 | missing read-only ids unused by 8.0.1: `MSP_LOOP_TIME` (73), `MSP_VOLTAGE_METER_CONFIG` (56), `MSP_NAV_STATUS` (121), `MSP_WP_GETINFO` (20), `MSP_DEBUG` (254), `MSP_SERVO_MIX_RULES` (241), `MSP_MOTOR_PINS` (115, removed in 8.0) | none in the 15 pages | error frames | see page rows |
 | D16 | extra ids vs iNav 8.0: `MSP_ARMING_CONFIG` (61), `MSP_SET_ACC_TRIM` (239) | none — the 8.0.1 Configuration save chain still sends 239 | both ACK | iNav has the ids but no 8.0 cases |

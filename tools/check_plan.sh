@@ -80,15 +80,16 @@ fi
 
 # Provenance pass: advisory only, never touches gaps or the exit code.
 # A §3 that declares a type, a macro, an MSP symbol, a CLI token or a
-# parameter-like identifier without a single inav-6.0/ citation is exactly the
-# defect described in docs/fc/inav-provenance-audit.md §3.1.
+# parameter-like identifier without a single iNav citation is exactly the
+# defect described in docs/fc/inav-provenance-audit.md §3.1. The 8.0 tree is
+# `inav/`; `inav-6.0/` is the legacy 7.1.0-RC1 tree.
 provenance_warnings=0
 for f in "$COMP"/*.md; do
     base=$(basename "$f")
     [ "$base" = "README.md" ] && continue
     id=$(printf '%s' "${base%%-*}" | tr '[:lower:]' '[:upper:]')
 
-    grep -q 'inav-6\.0/' "$f" && continue
+    grep -Eq 'inav(-6\.0)?/' "$f" && continue
 
     # §3 runs from "## 3." to the next "## " heading. Bounded by the heading,
     # not by fence state, so a missing or unbalanced fence cannot swallow the

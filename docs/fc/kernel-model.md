@@ -66,7 +66,7 @@ CLI 与 MSP 的不兼容是**内核缺状态的表现**，不是接口问题：
 
 ## 3. 内核的五条断裂带
 
-| # | 断裂 | 现状（本树） | iNav 6.0 | 影响 |
+| # | 断裂 | 现状（本树） | iNav 7.1.0-RC1 | 影响 |
 |---|---|---|---|---|
 | K1 | **输入表已存在，单位契约分散** | `main/fc/input_table.c:28` 已有 `int16_t input[INPUT_SOURCE_COUNT]`，混控经 `inputTableGet()` 读取（`mixer.c:180,203-208`）；模式仍读 aux；LC 的 `RC_CHANNEL` 操作数是唯一直接读通道的例外（`logic_condition_engine.c:102-106`） | `INPUT_*` **39 槽**（`flight/servos.h:26-66`）；混控/LC/GVAR 共用一个索引空间，单位见 §10（轴/RC ±500、GVAR ±1000、`INPUT_MAX`=500） | 索引空间已统一；单位差异只写在 §10，未在类型层强制 |
 | K2 | 规则与目标绑定 | `mixerRuleSet(index)`，index == 输出（`mixer.c:332-341`） | rule 有独立 `targetChannel`，`servo[target] += input*rate/100`（`servos.c:392`） | 同一舵机不能叠两条规则 |
@@ -125,7 +125,7 @@ CLI 与 MSP 的不兼容是**内核缺状态的表现**，不是接口问题：
 
 | 不做 | 理由 |
 |---|---|
-| LC 驱动模式切换 | iNav 6.0 也没有（`rc_modes.c` 零引用）；标准即"LC 只门控混控与 OSD" |
+| LC 驱动模式切换 | iNav 7.1.0-RC1 也没有（`rc_modes.c` 零引用）；标准即"LC 只门控混控与 OSD" |
 | 新状态机 | 现有 aux-range 模型与 iNav 同构，够用 |
 | 多旋翼电机混控 | 本项目无此目标 |
 | 动态内存 / 运行时注册 | 441.5 KiB SRAM，编译期定长 |

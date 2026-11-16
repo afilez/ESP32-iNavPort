@@ -1,7 +1,7 @@
 /*
  * iNav-shaped input table (S2).
  *
- * Provenance: iNav 6.0 src/main/flight/servos.c:276-341 (servoMixer input[]
+ * Provenance: iNav 7.1.0-RC1 src/main/flight/servos.c:276-341 (servoMixer input[]
  * build) and src/main/flight/servos.h:26-67 (inputSource_e, declared in
  * control/mixer.h here).
  *

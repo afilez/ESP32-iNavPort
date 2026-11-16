@@ -3,8 +3,8 @@
 Status: **需求收集，未实现**
 Recorded: 2026-10-29
 Target: `FC_C6_GY87`
-Reference: `/home/felix/Downloads/inav-6.0/src/main/msp/msp_protocol.h`,
-`src/main/fc/fc_msp.c`
+Reference: `/home/felix/Downloads/inav/src/main/msp/msp_protocol.h`,
+`src/main/fc/fc_msp.c` (iNav 8.0.0)
 
 ## 目标
 
@@ -99,7 +99,7 @@ iNav 写实测 `cycleTime` 与当前 `current_profile_index`。
 **影响**：无（此前记录的“空白混控页”已消除）。
 
 ### MSP-004 `MSP_MIXER` 的返回值语义（P2）
-本树返回 `MSP_FC_MIXER_CUSTOM_AIRPLANE`。iNav 6.0：
+本树返回 `MSP_FC_MIXER_CUSTOM_AIRPLANE`。iNav 8.0.0：
 
 ```c
 case MSP_MIXER:

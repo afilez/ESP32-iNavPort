@@ -3,7 +3,7 @@
 ## OVERVIEW
 CRSF (Crossfire Serial Protocol) 帧解析与遥测编码。解析器按端口实例化，
 每个 CRSF 链路一个 `crsfParser_t`；CRC8/DVB-S2 校验通过后才暴露帧。
-参考 iNav 6.0 `src/main/rx/crsf.c`、`src/main/telemetry/crsf.c`，以及
+参考 iNav 7.1.0-RC1 `src/main/rx/crsf.c`、`src/main/telemetry/crsf.c`，以及
 EdgeTX `radio/src/telemetry/crossfire.cpp`。
 
 ## STRUCTURE

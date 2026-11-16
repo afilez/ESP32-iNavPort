@@ -13,7 +13,7 @@
 #include "msp_protocol.h"
 
 /* MSPv2 sensor airspeed message payload.
- * Mirrors mspSensorAirspeedDataMessage_t in iNav 6.0
+ * Mirrors mspSensorAirspeedDataMessage_t in iNav 7.1.0-RC1
  * src/main/msp/msp_protocol_v2_sensor_msg.h (11 bytes, packed). */
 typedef struct __attribute__((packed)) {
     uint8_t  instance;          /* Sensor instance number */

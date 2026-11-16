@@ -24,12 +24,12 @@
 
 ## 1. 唯一硬规则
 
-> 配置面的字段名、顺序、枚举值、单位、取值范围只能来自 iNav 6.0。
+> 配置面的字段名、顺序、枚举值、单位、取值范围只能来自 iNav 8.0.0。
 > iNav 没有时，只能登记为扩展，且扩展必须自证（capability 可查询），
 > 不得伪装成 iNav 的字段。
 
-**权威源码树**：`/home/felix/Downloads/inav-6.0`。
-`/home/felix/Downloads/inav` 是本地 fork（无 simulator/HIL/servo_sbus），仅作本地改动差异参考，不得作为配置面依据。
+**权威源码树**：`/home/felix/Downloads/inav`（iNav 8.0.0）。
+`/home/felix/Downloads/inav-6.0` 是 iNav 7.1.0-RC1（目录名有误导），仅作历史差异参考，不得作为配置面依据。
 
 **为什么不用"名字比对"作为判据**：iNav 一个概念有三个暴露面（`settings.yaml` / CLI 命令 / MSP 字段），名字互不相同。实测把本树 209 个参数名去 iNav 查，78% 查不到，其中绝大多数是同语义不同名。名字查不到既不等于发明，也不等于正确——`mix_0_src` 就是反例：名字不像发明，实际是 Betaflight 的命名习惯。
 

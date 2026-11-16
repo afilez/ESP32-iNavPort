@@ -98,7 +98,7 @@ Weak hooks added in `msp_fc.h` with zero-returning defaults in `msp_fc.c`:
 (count 0 -> 16 zero bytes). FC_GY87 has no motor outputs, so `MSP_MOTOR` is
 sixteen zero bytes and `MSP_UID` is twelve zero bytes.
 
-Note: iNav 6.0 defines `MSP_BOXNAMES` as 116 and `MSP_PIDNAMES` as 117. The
+Note: iNav 7.1.0-RC1 defines `MSP_BOXNAMES` as 116 and `MSP_PIDNAMES` as 117. The
 task specified 117 for `MSP_BOXNAMES`; this implementation follows the task
 number and leaves `MSP_PIDNAMES` unimplemented.
 
@@ -115,4 +115,4 @@ matching the iNav serializer, rather than NUL separators.
 
 Next: component complete for this extension
 Open questions: which command number Configurator builds use for BOXNAMES
-(116 in iNav 6.0 versus the 117 requested here).
+(116 in iNav 7.1.0-RC1 versus the 117 requested here).

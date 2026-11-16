@@ -311,7 +311,7 @@ host-validated core; r63 adds configuration, persistence and the call path.
 ### 11.1 Parameters
 
 The five `dynamic_gyro_notch_*` settings are appended to the C1 table with
-iNav 6.0 names, defaults and bounds
+iNav 7.1.0-RC1 names, defaults and bounds
 (`inav-6.0/src/main/fc/settings.yaml:272-304`). `dynamic_gyro_notch_mode`
 is a lookup table with iNav's spellings (`settings.yaml:184-186`).
 

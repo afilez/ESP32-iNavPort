@@ -21,7 +21,7 @@
 
 /*
  * Sensor hardware-id values shared by the MSP sensor-config handlers and the
- * probe path. They are iNav 6.0's sensor-type enums: acceleration.h:35-49,
+ * probe path. They are iNav 7.1.0-RC1's sensor-type enums: acceleration.h:35-49,
  * barometer.h:24-37 (BARO_BMP085 is the BMP180 register-map id), compass.h:29-46,
  * pitotmeter.h:31-40. The I2C speed order is iNav's deliberately compatible
  * index, drivers/bus_i2c.h:31-34.

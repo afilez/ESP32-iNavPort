@@ -1,10 +1,10 @@
 /*
  * Runtime serial-port usage table.
  *
- * Mirrors iNav 6.0 serialPortUsage_t (iNav/6.0/src/main/io/serial.h:113-116):
+ * Mirrors iNav 7.1.0-RC1 serialPortUsage_t (inav-6.0/src/main/io/serial.h:113-116):
  * a port identifier, the single function currently owning it and the opened
  * handle.  Sharing follows iNav's isSerialPortShared() rule
- * (iNav/6.0/src/main/io/serial.c:240-243): a second open is allowed only for
+ * (inav-6.0/src/main/io/serial.c:240-243): a second open is allowed only for
  * an allowed pair and returns the existing handle.
  *
  * The platform UART is opened through serialPlatformOpen/Close, implemented by

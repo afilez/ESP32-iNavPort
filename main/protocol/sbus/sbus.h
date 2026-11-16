@@ -1,7 +1,7 @@
 /*
  * SBUS serial-receiver frame parser and channel decoder.
  *
- * Reference: iNav 6.0 src/main/rx/sbus.c, src/main/rx/sbus_channels.c and
+ * Reference: iNav 7.1.0-RC1 src/main/rx/sbus.c, src/main/rx/sbus_channels.c and
  * src/main/rx/sbus_channels.h.
  *
  * Wire format (25 bytes, 100000 baud, 8E2, inverted):
@@ -32,7 +32,7 @@
 #define SBUS_FLAG_FAILSAFE   (1u << 3)
 
 /*
- * iNav 6.0 sbus_channels.c constants.  They come from the OpenTX-ppmus linear
+ * iNav 7.1.0-RC1 sbus_channels.c constants.  They come from the OpenTX-ppmus linear
  * fit documented in that file: raw 173 -> 988 us, raw 1812 -> 2012 us,
  * raw 993 -> 1500 us.  This parser applies the iNav safe-value formula and
  * then clamps the result to the 1000..2000 us output range.

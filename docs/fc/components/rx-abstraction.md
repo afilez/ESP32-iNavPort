@@ -17,7 +17,7 @@ conversion of wire values to microseconds. It does not own any protocol
 parser: CRSF, IBUS and SBUS decoding stay in their protocol or driver modules.
 There is no driver vtable: `serialRxInit()` switches on the provider and the
 provider init installs `rcReadRawFn` / `rcFrameStatusFn` / `rcProcessFrameFn`
-on that instance's runtime (iNav 6.0 `src/main/rx/rx.c:183-265`).
+on that instance's runtime (iNav 7.1.0-RC1 `src/main/rx/rx.c:183-265`).
 
 ## 2. Responsibilities
 
@@ -43,7 +43,7 @@ on that instance's runtime (iNav 6.0 `src/main/rx/rx.c:183-265`).
 |---|---|---|
 | `rxProvider_e` | `RX_PROVIDER_NONE`, `RX_PROVIDER_CRSF`, `RX_PROVIDER_IBUS`, `RX_PROVIDER_SBUS` | runtime provider id |
 | `rxConfig_t` | `provider`, `uartPort`, `baud`, `invertRx`, `invertSupported`, `failsafeChannel`, `failsafeMinUs`, `failsafeMaxUs` | resolved per-instance configuration |
-| `rxRuntimeConfig_t` | `channelCount`, `rxSignalTimeoutMs`, `rcReadRawFn`, `rcFrameStatusFn`, `rcProcessFrameFn`, `rcGetLinkQualityFn`, `instanceIndex`, `provider`, `uartPort`, `baud`, `frameData` | per-instance runtime (iNav 6.0 `rx.h:167-180` plus the fork's `protocolInstanceIndex`) |
+| `rxRuntimeConfig_t` | `channelCount`, `rxSignalTimeoutMs`, `rcReadRawFn`, `rcFrameStatusFn`, `rcProcessFrameFn`, `rcGetLinkQualityFn`, `instanceIndex`, `provider`, `uartPort`, `baud`, `frameData` | per-instance runtime (iNav 7.1.0-RC1 `rx.h:167-180` plus the fork's `protocolInstanceIndex`) |
 | `rxRuntimeState_t` | `provider`, `uartPort`, `baud`, `channelCount`, `valid`, `lastUpdateMs`, `linkQuality`, `activeInstance` | summary of the published snapshot |
 | `rcChannels_t` | `us[16]`, `count`, `valid`, `lastUpdateMs`, `linkQuality` | shared snapshot (`main/rc/rc_channels.h`) |
 

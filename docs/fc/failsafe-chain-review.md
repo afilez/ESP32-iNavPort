@@ -248,7 +248,7 @@ Defaults (`src/main/fc/settings.yaml:1008-1073`): `failsafe_delay = 5`,
 
 ## 4. Current firmware mapping and deviations
 
-The firmware's own source comments name iNav 6.0 as the porting reference. This
+The firmware's own source comments name iNav 7.1.0-RC1 as the porting reference. This
 memo compares the implemented behaviour against the iNav 8.0 tree, as
 instructed; where the two trees agree (the failsafe config layout, the
 procedure enum and the SBUS flag) the mapping is unaffected.

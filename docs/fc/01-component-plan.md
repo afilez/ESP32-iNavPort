@@ -27,13 +27,14 @@ the order of construction.
 ### 1.1 Provenance of the public surface
 
 The component contracts follow one rule: **iNav-shaped, independently
-implemented**. Every public symbol in a component's §3 must cite iNav 6.0 under
-`inav-6.0/src/main/<path>:<line>` in its `## 0. Provenance` table
+implemented**. Every public symbol in a component's §3 must cite iNav 8.0.0 under
+`inav/src/main/<path>:<line>` in its `## 0. Provenance` table
 (`docs/fc/components/README.md` §0). Aligning the public surface with iNav keeps
 a stock Configurator, `set` command or MSP client working against this
 firmware, while the implementation stays clean-room because this repository is
-MIT and iNav 6.0 is GPL. A component document without that section is not ready
-for implementation.
+MIT and iNav 8.0.0 is GPL. A component document without that section is not ready
+for implementation. Citations to the legacy `inav-6.0/` tree are accepted only
+when explicitly labelled iNav 7.1.0-RC1; that tree is not the 8.0 baseline.
 
 ---
 

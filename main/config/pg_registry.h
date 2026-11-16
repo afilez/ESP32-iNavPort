@@ -6,7 +6,7 @@
  * can report which group owns a setting and which setting indexes it spans.
  *
  * Ids reuse iNav's numbers where a counterpart exists
- * (iNav/6.0/src/main/config/parameter_group_ids.h:29-63). Groups without an
+ * (inav-6.0/src/main/config/parameter_group_ids.h:29-63). Groups without an
  * iNav counterpart use the private 2000..2999 range and are marked INVENTED;
  * they stay outside iNav's PG_ID_FIRST..PG_ID_LAST window on purpose.
  *
@@ -68,7 +68,7 @@ uint16_t pgRegistrySize(const pgRegistryEntry_t *entry);
  * Both indexes are absolute setting indexes: they count positions in the
  * single ordered table exposed by paramAt()/paramCount(), which is the same
  * space MSP2_COMMON_SETTING_INFO reports as the "absolute setting index"
- * (iNav/6.0/src/main/fc/settings.c:132-135, fc_msp.c:3454-3455) and the index
+ * (inav-6.0/src/main/fc/settings.c:132-135, fc_msp.c:3454-3455) and the index
  * form of MSP2_COMMON_SETTING accepts (fc_msp.c:3289-3317). iNav derives a
  * PG_LIST entry by accumulating per-PG setting counts
  * (settings.c:334-347) and writes (pgId, start, end)

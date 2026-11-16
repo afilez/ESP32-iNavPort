@@ -488,7 +488,7 @@ bool pgRegistryParamRange(const pgRegistryEntry_t *entry, uint16_t *start,
         } else if (i != last + 1) {
             /*
              * PG_LIST can carry one (start, end) span per pgId
-             * (iNav/6.0/src/main/fc/fc_msp.c:3502-3524) and the Configurator
+             * (inav-6.0/src/main/fc/fc_msp.c:3502-3524) and the Configurator
              * labels every index inside that span with this pgId, so a group
              * whose parameters are split must not be advertised at all. The
              * alternative, emitting the enclosing min..max range, is the

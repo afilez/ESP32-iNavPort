@@ -1,7 +1,7 @@
 /*
  * Receiver abstraction.
  *
- * The dispatch shape follows iNav 6.0 src/main/rx/rx.h:153-169 and
+ * The dispatch shape follows iNav 7.1.0-RC1 src/main/rx/rx.h:153-169 and
  * src/main/rx/rx.c:183-265: one rxRuntimeConfig_t per receiver instance,
  * provider init installs rcReadRawFn / rcFrameStatusFn / rcProcessFrameFn,
  * and serialRxInit() selects the provider with a switch.
@@ -65,7 +65,7 @@ typedef enum {
     RX_PROVIDER_SBUS
 } rxProvider_e;
 
-/* iNav 6.0 rxReceiverType_e (src/main/rx/rx.h:62-67).  Only SERIAL has a
+/* iNav 7.1.0-RC1 rxReceiverType_e (src/main/rx/rx.h:62-67).  Only SERIAL has a
  * backend here; NONE idles, and MSP/SIM are persisted for Configurator
  * parity without pretending to be a serial receiver. */
 typedef enum {
@@ -77,7 +77,7 @@ typedef enum {
 
 /*
  * Per-instance resolved configuration, the project subset of iNav rxConfig_t
- * (iNav/6.0/src/main/rx/rx.h:111-147) plus the fork failsafe-channel fields
+ * (inav-6.0/src/main/rx/rx.h:111-147) plus the fork failsafe-channel fields
  * (local fork rx.h:142-144).  failsafeChannel is zero-based, matching the
  * fork's rcStaging[select_config->failsafe_channel] lookup.  The primary
  * instance reads failsafe_channel/failsafe_min/failsafe_max and the back-up

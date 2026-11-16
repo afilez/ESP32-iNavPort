@@ -1,7 +1,7 @@
 /*
  * O2 - iNav servo mixer.
  *
- * Provenance: iNav 6.0 src/main/flight/servos.c:385-410, 206-220, 142-143 and
+ * Provenance: iNav 7.1.0-RC1 src/main/flight/servos.c:385-410, 206-220, 142-143 and
  * src/main/common/filter.c:183-194.
  *
  * Per frame:

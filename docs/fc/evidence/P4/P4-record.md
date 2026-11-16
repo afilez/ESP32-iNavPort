@@ -84,7 +84,7 @@ Exit code 0.
 
 - Path: the task allows `main/telemetry/crsf_telem.h/.c`; this was used instead
   of adding the declarations to `main/bridge/crsf_bridge.h`.
-- §3.1 lists the 0x1E fields as `int16, 0.1 deg`.  CRSF 0x1E (iNav 6.0
+- §3.1 lists the 0x1E fields as `int16, 0.1 deg`.  CRSF 0x1E (iNav 7.1.0-RC1
   `telemetry/crsf.c` and EdgeTX) carries `radians * 10000`; the implementation
   uses that wire format so a stock receiver and ground station decode it.  The
   source ranges in §3.1 still fit after wrapping to ±180°.

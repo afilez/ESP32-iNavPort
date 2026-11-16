@@ -368,7 +368,7 @@ existing checkpoint ids unchanged.
 | D4 | `rc_output.c` evolved into the single output layer | one ARM/failsafe state machine | yes |
 | D15 | FC MANUAL is RC -> axes -> mixer; `NULL` passthrough remains available | one physical layout, no servo jump | yes |
 | D16 | One segment per subagent session, 10k input budget | prevents truncated contracts and cross-session drift | yes |
-| D17 | Provenance rule is binding: every public symbol cites `inav-6.0/<path>:<line>` | iNav-shaped surface with a clean-room implementation (MIT vs GPL); prevents invented names such as `arm_channel` | yes |
+| D17 | Provenance rule is binding: every public symbol cites `inav/<path>:<line>` (iNav 8.0.0); legacy `inav-6.0/<path>:<line>` rows must label the tree as iNav 7.1.0-RC1 | iNav-shaped surface with a clean-room implementation (MIT vs GPL); prevents invented names such as `arm_channel` | yes |
 | D5 | IBUS master not bound on `FC_C6_GY87` | iNav has no IBUS master; UART1 is GNSS | yes |
 | D6 | `FC_C6_GY87` is the only target | single production build | yes |
 | D7 | LP program not extended | 8 KB reserve full | yes |
@@ -390,7 +390,7 @@ existing checkpoint ids unchanged.
 No interface listed in §1 may be merged until every public symbol in it has a
 provenance row in its component document (`docs/fc/components/README.md` §0).
 
-- A public symbol with no `inav-6.0/<path>:<line>` citation is `INVENTED` and
+- A public symbol with no iNav citation is `INVENTED` and
   must not be merged. Align it with iNav, or record it as `CUSTOM` with an
   `AGENTS.md` line or a `D<n>` row in this decision record.
 - A `NOT_APPLICABLE` component is exempt, but must say so with the exact

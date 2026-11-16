@@ -1,7 +1,7 @@
 /*
  * iNav-shaped input table (S2).
  *
- * Provenance: iNav 6.0 src/main/flight/servos.c:276-341.  The units are the
+ * Provenance: iNav 7.1.0-RC1 src/main/flight/servos.c:276-341.  The units are the
  * iNav mixer input units: +-500 for the stabilized and RC slots, +-1000 for the
  * GVAR slots, 500 for INPUT_MAX.  There is no mixer transition mix (no AT in
  * this tree), so INPUT_MIXER_TRANSITION stays 0, and there is no camera-stab

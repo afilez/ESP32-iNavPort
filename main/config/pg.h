@@ -6,7 +6,7 @@
  * state instances, the fixed-width wire blobs and the factory reset; it does
  * not touch storage.c, param.c or MSP.
  *
- * Provenance: iNav 6.0 src/main/config/parameter_group.h (PG_DECLARE /
+ * Provenance: iNav 7.1.0-RC1 src/main/config/parameter_group.h (PG_DECLARE /
  * PG_DECLARE_ARRAY and the reset hook) and the pg ids in
  * src/main/config/parameter_group_ids.h.  iNav keys blocks by a PG id inside
  * the blob header; here the blob functions are called directly and the caller
@@ -172,7 +172,7 @@ extern gpsConfig_t gpsConfig;
 
 /*
  * iNav PG_OSD_LAYOUTS_CONFIG is 1025, which cannot fit the 1-byte wire id, so
- * the layout block is persisted under id 57.  57 is unassigned in iNav 6.0
+ * the layout block is persisted under id 57.  57 is unassigned in iNav 7.1.0-RC1
  * parameter_group_ids.h (the file jumps from 56 to 4095).
  */
 #define OSD_LAYOUTS_BLOB_SIZE ((uint16_t)sizeof(osdLayoutsConfig_t))

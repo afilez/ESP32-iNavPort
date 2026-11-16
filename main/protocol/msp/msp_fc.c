@@ -272,7 +272,7 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_SENSOR_CONFIG_SIZE         6
 #define MSP_FC_RATE_PROFILE_SIZE         15
 /*
- * Rate wire limits from iNav 6.0 src/main/fc/settings.yaml: roll/pitch
+ * Rate wire limits from iNav 7.1.0-RC1 src/main/fc/settings.yaml: roll/pitch
  * ROLL_PITCH_RATE_MIN/MAX = 4/180, yaw yaw_rate min/max = 1/180.  fc_msp.c
  * applies them on every write.
  */
@@ -304,7 +304,7 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 
 /*
  * MSP2_COMMON_MOTOR_MIXER (0x1005) is always the two-segment dump iNav sends
- * when MAX_MIXER_PROFILE_COUNT > 1 (iNav/6.0/src/main/fc/fc_msp.c:584-598):
+ * when MAX_MIXER_PROFILE_COUNT > 1 (inav-6.0/src/main/fc/fc_msp.c:584-598):
  * 12 motors * 4 axes * u16 per segment, 96 bytes each.  This firmware stores
  * one motor profile, so the second segment is all zeros by design.
  */
@@ -339,12 +339,12 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
  * advanced-config default applies.  G5 rewrites the whole surface. */
 #define MSP_FC_SERVO_PWM_RATE_DEFAULT 50
 
-/* iNav rxSerialReceiverType_e (iNav/6.0/src/main/rx/rx.h:70-83). */
+/* iNav rxSerialReceiverType_e (inav-6.0/src/main/rx/rx.h:70-83). */
 #define MSP_FC_SERIALRX_SBUS  2
 #define MSP_FC_SERIALRX_IBUS  4
 #define MSP_FC_SERIALRX_CRSF  6
 
-/* iNav rxReceiverType_e (iNav/6.0/src/main/rx/rx.h:58-63). */
+/* iNav rxReceiverType_e (inav-6.0/src/main/rx/rx.h:58-63). */
 #define MSP_FC_RX_TYPE_SERIAL 1
 #define MSP_FC_RX_TYPE_SIM    3
 
@@ -354,15 +354,15 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_RX_MAX_USEC_DEFAULT 2115
 #define MSP_FC_MAX_CHECK_US        1900
 
-/* iNav pulse limits (iNav/6.0/src/main/rx/rx.h:34-35). */
+/* iNav pulse limits (inav-6.0/src/main/rx/rx.h:34-35). */
 #define MSP_FC_RX_PULSE_MIN_US 750
 #define MSP_FC_RX_PULSE_MAX_US 2250
 
-/* iNav pulse range (iNav/6.0/src/main/rx/rx.h:30-31). */
+/* iNav pulse range (inav-6.0/src/main/rx/rx.h:30-31). */
 #define MSP_FC_PULSE_RANGE_MIN_US 1000
 #define MSP_FC_PULSE_RANGE_MAX_US 2000
 
-/* iNav TIM_USE_SERVO (iNav/6.0/src/main/drivers/timer.h:118). */
+/* iNav TIM_USE_SERVO (inav-6.0/src/main/drivers/timer.h:118). */
 /* iNav 8.0 timer.h: TIM_USE_MOTOR (1<<2) | TIM_USE_SERVO (1<<3).  Every local
  * output is a PWM slot the mixer may drive either way, which is exactly what
  * TIM_USE_OUTPUT_AUTO means on an iNav target, so the mapping reports 0x0C
@@ -370,7 +370,7 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_TIM_USE_MOTOR 0x04
 #define MSP_FC_TIM_USE_SERVO 0x08
 
-/* iNav MAX_SAFE_HOMES (iNav/6.0/src/main/navigation/navigation.h:47). */
+/* iNav MAX_SAFE_HOMES (inav-6.0/src/main/navigation/navigation.h:47). */
 #define MSP_FC_MAX_SAFE_HOMES 8
 /* iNav MAX_FW_LAND_APPOACH_SETTINGS = MAX_SAFE_HOMES + 9 (navigation.h:74). */
 #define MSP_FC_FW_APPROACH_COUNT (MSP_FC_MAX_SAFE_HOMES + 9)
@@ -379,7 +379,7 @@ _Static_assert(FW_AUTOLAND_APPROACH_COUNT == MSP_FC_FW_APPROACH_COUNT,
 _Static_assert(FW_AUTOLAND_MISSION_APPROACH_BASE == MSP_FC_MAX_SAFE_HOMES,
                "mission approach base must match the safehome slots");
 
-/* iNav battery enums (iNav/6.0/src/main/sensors/battery_config_structs.h:35-45). */
+/* iNav battery enums (inav-6.0/src/main/sensors/battery_config_structs.h:35-45). */
 #define MSP_FC_BAT_VOLTAGE_RAW     0
 #define MSP_FC_BAT_VOLTAGE_SAG_COMP 1
 #define MSP_FC_BAT_CAPACITY_MAH    0
@@ -404,16 +404,16 @@ _Static_assert(FW_AUTOLAND_MISSION_APPROACH_BASE == MSP_FC_MAX_SAFE_HOMES,
 
 /*
  * Feature bits. Values come from iNav's feature flag enum
- * (iNav/6.0/src/main/fc/config.h:50,56,68); MSP_FEATURE itself reports a
- * single uint32 mask (iNav/6.0/src/main/fc/fc_msp.c:974).  Bit 16
+ * (inav-6.0/src/main/fc/config.h:50,56,68); MSP_FEATURE itself reports a
+ * single uint32 mask (inav-6.0/src/main/fc/fc_msp.c:974).  Bit 16
  * (FEATURE_LED_STRIP) is reported from the project feature_led_strip
  * parameter, which replaces iNav's featureConfig bit (config.h:68).
  */
 
 /*
- * iNav setting type codes (iNav/6.0/src/main/fc/settings.h:22-30). Section and
+ * iNav setting type codes (inav-6.0/src/main/fc/settings.h:22-30). Section and
  * mode are separate bytes in MSP2_COMMON_SETTING_INFO
- * (iNav/6.0/src/main/fc/fc_msp.c:3437-3441).
+ * (inav-6.0/src/main/fc/fc_msp.c:3437-3441).
  */
 #define MSP_SETTING_TYPE_U8     0
 #define MSP_SETTING_TYPE_U16    2
@@ -455,7 +455,7 @@ _Static_assert(FW_AUTOLAND_MISSION_APPROACH_BASE == MSP_FC_MAX_SAFE_HOMES,
 #define MSP_FC_DATAFLASH_SUMMARY_SIZE 13
 
 /*
- * iNav LED strip model (iNav/6.0/src/main/io/ledstrip.h:24-30).  The counts and
+ * iNav LED strip model (inav-6.0/src/main/io/ledstrip.h:24-30).  The counts and
  * wire sizes come from led/led_config.h so the MSP layout and the persisted
  * block cannot drift apart.
  */
@@ -496,7 +496,7 @@ _Static_assert(FW_AUTOLAND_MISSION_APPROACH_BASE == MSP_FC_MAX_SAFE_HOMES,
 #define MSP_FC_SIZE_DYNAMIC (-1)
 
 /* iNav family identifier; Configurator keys on these four bytes
- * (iNav/6.0/src/main/build/version.h:21, FC_FIRMWARE_NAME). */
+ * (inav-6.0/src/main/build/version.h:21, FC_FIRMWARE_NAME). */
 static const char s_fcVariant[4] = {'I', 'N', 'A', 'V'};
 static const char s_boardName[4] = {'G', 'Y', '8', '7'};
 static const char s_buildDate[12] = __DATE__;
@@ -671,7 +671,7 @@ static int16_t readI16(const uint8_t *src)
 /*
  * Motor mixer unit chain: the PG block stores a fraction of full throttle in
  * Q16.16 (65536 == 1.0), the wire stores iNav's (value + 2.0) * 1000 with
- * constrainf(.., 0, 4) applied (iNav/6.0/src/main/fc/fc_msp.c:584-598).
+ * constrainf(.., 0, 4) applied (inav-6.0/src/main/fc/fc_msp.c:584-598).
  */
 static uint16_t motorMixerToWire(int32_t q16)
 {
@@ -799,7 +799,7 @@ static int boardInfoLength(void)
 
 static void writeBoardInfo(uint8_t *reply)
 {
-    /* iNav/7.1/src/main/fc/fc_msp.c:368 (the checkout is the iNav/6.0
+    /* iNav/7.1/src/main/fc/fc_msp.c:368 (the checkout is the inav-6.0
      * directory) streams boardIdentifier, hardwareRevision, osdUsed,
      * commCapabilities, targetNameLength and targetName. Configurator 8.0.1
      * reads the trailing fields for any firmware newer than 4.1.0, so a short
@@ -851,7 +851,7 @@ static void writeStatus(uint8_t *reply)
 
 /*
  * MSP_STATUS_EX is MSP_STATUS plus load, arming flags and accelerometer
- * calibration bits (iNav/6.0/src/main/fc/fc_msp.c:428-449). There is no CPU
+ * calibration bits (inav-6.0/src/main/fc/fc_msp.c:428-449). There is no CPU
  * load accounting in this firmware, so averageSystemLoadPercent reports 0.
  */
 static void writeStatusEx(uint8_t *reply)
@@ -957,7 +957,7 @@ static uint16_t packSensorStatus(const mspFcSensorHealth_t *health)
 
 /*
  * MSP2_INAV_STATUS (0x2000), 18 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:452-470): cycleTime(u16), i2cErrorCounter
+ * (inav-6.0/src/main/fc/fc_msp.c:452-470): cycleTime(u16), i2cErrorCounter
  * (u16), packSensorStatus()(u16), averageSystemLoad(u16), profile byte,
  * armingFlags(u32), boxModeFlags and mixerProfile. Configurator 8.0.1 reads
  * the first 13 bytes positionally and takes the last byte as the mixer
@@ -990,7 +990,7 @@ static void writeInavStatus(uint8_t *reply)
 
 /*
  * MSP_ACTIVEBOXES (113), one u32
- * (iNav/6.0/src/main/fc/fc_msp.c:420-426). iNav packs bit i for the box at
+ * (inav-6.0/src/main/fc/fc_msp.c:420-426). iNav packs bit i for the box at
  * index i of the MSP_BOXIDS reply (fc_msp_box.c:371-444), and Configurator
  * 8.0.1 maps bit i back through its AUX_CONFIG list, which is built in the
  * same MSP_BOXIDS order (js/fc.js isModeBitSet). Both replies now walk the
@@ -1004,7 +1004,7 @@ static void writeActiveBoxes(uint8_t *reply)
 }
 
 /*
- * MSP_SERVO (103), always 32 bytes (iNav/6.0/src/main/fc/fc_msp.c:491-493,
+ * MSP_SERVO (103), always 32 bytes (inav-6.0/src/main/fc/fc_msp.c:491-493,
  * MAX_SUPPORTED_SERVOS 16).  Slots the mixer did not drive report
  * servoParams[i].middle, matching iNav flight/servos.c:357-416, instead of a
  * shorter frame the Configurator cannot index.
@@ -1198,7 +1198,7 @@ static void writeMotor(uint8_t *reply)
 }
 
 /*
- * MSP_MIXER (42), one byte (iNav/6.0/src/main/fc/fc_msp.c:1005-1007): iNav
+ * MSP_MIXER (42), one byte (inav-6.0/src/main/fc/fc_msp.c:1005-1007): iNav
  * writes the constant 3 because mixerMode is no longer configurable.  The local
  * fixed-wing preset value is internal only and must not leak onto this wire.
  */
@@ -1243,7 +1243,7 @@ static void writeFeature(uint8_t *reply)
 
 /*
  * MSP_SET_FEATURE (37), exactly 4 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:2741-2748): clear every feature, then set
+ * (inav-6.0/src/main/fc/fc_msp.c:2741-2748): clear every feature, then set
  * the bits present in the mask.  featureApplyMask() owns the mapping so the
  * CLI `feature` command and this handler cannot drift apart.
  */
@@ -1263,7 +1263,7 @@ static int handleSetFeature(const mspPacket_t *request, uint8_t *reply,
 }
 
 /*
- * iNav's MSP2_INAV_MIXER payload (iNav/6.0/src/main/fc/fc_msp.c:1493-1501):
+ * iNav's MSP2_INAV_MIXER payload (inav-6.0/src/main/fc/fc_msp.c:1493-1501):
  * motorDirectionInverted, padding, motorstopOnLow, platformType, hasFlaps,
  * appliedMixerPreset(u16), MAX_SUPPORTED_MOTORS, MAX_SUPPORTED_SERVOS.
  * The two counts are rule-table capacities, not the number of wired outputs.
@@ -1305,7 +1305,7 @@ static uint8_t mixerProfileIndex(uint8_t offset)
 
 /*
  * MSP2_INAV_SERVO_MIXER (0x2020), 2 * 32 * 6 = 384 bytes
- * (iNav/6.0/src/main/flight/servos.h:107-115 and fc_msp.c:517-543): each
+ * (inav-6.0/src/main/flight/servos.h:107-115 and fc_msp.c:517-543): each
  * profile is emitted rule by rule with targetChannel, inputSource, the signed
  * rate -1000..1000, speed and conditionId; the active profile comes first,
  * then the next profile index, exactly like iNav's nextMixerProfileIndex.
@@ -1380,7 +1380,7 @@ static int handleInavServoMixerSet(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP2_INAV_SELECT_MIXER_PROFILE (0x2080), one byte
- * (iNav/6.0/src/main/fc/fc_msp.c:3119-3125).
+ * (inav-6.0/src/main/fc/fc_msp.c:3119-3125).
  * Switches the active mixer profile.  The index lives in the systemConfig PG
  * block, so no parameter is added.  An out-of-range index is clamped to 0,
  * matching iNav.  loadCustomServoMixer() reloads the rule copy and
@@ -1409,7 +1409,7 @@ static int handleSelectMixerProfile(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP2_INAV_SET_MIXER (0x2011), 9 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:3005-3019).  Six writable fields; the two
+ * (inav-6.0/src/main/fc/fc_msp.c:3005-3019).  Six writable fields; the two
  * trailing counts are ignored.
  */
 static int handleInavMixerConfigSet(const mspPacket_t *request, uint8_t *reply,
@@ -1448,7 +1448,7 @@ static int handleInavMixerConfigSet(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP2_COMMON_SET_MOTOR_MIXER (0x1006), exactly 9 bytes: one u8 motor index
- * followed by throttle/roll/pitch/yaw as u16 (iNav/6.0/src/main/fc/fc_msp.c:
+ * followed by throttle/roll/pitch/yaw as u16 (inav-6.0/src/main/fc/fc_msp.c:
  * 2183-2192).  One motor per request; the read side is the 192-byte dump, so
  * the two directions deliberately differ.
  */
@@ -1591,8 +1591,8 @@ static void writePidBank(uint8_t *reply)
 
 /*
  * MSP2_SET_PID (0x2031): PID_ITEM_COUNT rows of { P, I, D, FF } as u8 in
- * pidIndex_e order (iNav/6.0/src/main/fc/fc_msp.c:1815-1827,
- * iNav/6.0/src/main/msp/msp_protocol_v2_inav.h:74). The wire value becomes
+ * pidIndex_e order (inav-6.0/src/main/fc/fc_msp.c:1815-1827,
+ * inav-6.0/src/main/msp/msp_protocol_v2_inav.h:74). The wire value becomes
  * Q16.16 through pidGainFromWire(), the O1 scale documented in
  * docs/fc/components/o1-pid.md section 3.1; no second scale is invented.
  *
@@ -1626,7 +1626,7 @@ static int handlePidWrite(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP_SERVO_CONFIGURATIONS, 16 entries x 14 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:494-505): min, max, middle, rate, two unused
+ * (inav-6.0/src/main/fc/fc_msp.c:494-505): min, max, middle, rate, two unused
  * bytes, the legacy forwardFromChannel byte (255) and a zero u32.  The source
  * is servoParams[], the same array the mixer scales through, so a read-back
  * always matches what the mixer uses.
@@ -1694,7 +1694,7 @@ static int handleSetName(const mspPacket_t *request, uint8_t *reply,
 }
 
 /*
- * iNav reads and ignores the one mixer byte (iNav/6.0/src/main/fc/fc_msp.c:
+ * iNav reads and ignores the one mixer byte (inav-6.0/src/main/fc/fc_msp.c:
  * 2786-2792, "sbufReadU8(src); // ignored").  Only the payload length matters,
  * because mixerMode is no longer configurable in either firmware.
  */
@@ -1708,7 +1708,7 @@ static int handleMixerSet(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP_SET_SERVO_CONFIGURATION is 1 + 14 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:2101-2117): a slot index followed by the same
+ * (inav-6.0/src/main/fc/fc_msp.c:2101-2117): a slot index followed by the same
  * 14-byte entry the read emits.  The trailing bytes are legacy and ignored
  * there as well.  min/max/middle/rate are stored verbatim in servoParams[].
  */
@@ -1769,7 +1769,7 @@ static bool settingTypeIsMspUnavailable(const paramDef_t *def)
 
 /*
  * MSP2_COMMON_SETTING request framing
- * (iNav/6.0/src/main/fc/fc_msp.c:3319-3330): either a NUL-terminated setting
+ * (inav-6.0/src/main/fc/fc_msp.c:3319-3330): either a NUL-terminated setting
  * name, or a zero byte followed by the absolute uint16 index. iNav resolves
  * names case-sensitively (settingFind), so exact strcmp is faithful.
  */
@@ -1893,7 +1893,7 @@ static int handleSettingRead(const mspPacket_t *request, uint8_t *reply,
 }
 
 /*
- * MSP2_COMMON_SETTING_INFO layout (iNav/6.0/src/main/fc/fc_msp.c:3428-3500):
+ * MSP2_COMMON_SETTING_INFO layout (inav-6.0/src/main/fc/fc_msp.c:3428-3500):
  * name, pgId(u16), type, section, mode, min(u32), max(u32), index(u16),
  * profile/count(u8,u8), then the raw value. MASTER_VALUE settings always send
  * two zero profile bytes, so the size is fixed per value type.
@@ -2001,7 +2001,7 @@ static int handleSettingInfo(const mspPacket_t *request, uint8_t *reply,
 /*
  * iNav routes writes through MSP2_COMMON_SET_SETTING and rejects an
  * out-of-range value with MSP_RESULT_ERROR without touching storage
- * (iNav/6.0/src/main/fc/fc_msp.c:3332-3425). paramSet() clamps instead, so the
+ * (inav-6.0/src/main/fc/fc_msp.c:3332-3425). paramSet() clamps instead, so the
  * bound check happens here first.
  */
 static int handleSettingWrite(const mspPacket_t *request, uint8_t *reply,
@@ -2067,7 +2067,7 @@ static int handleSettingWrite(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP2_COMMON_PG_LIST reports (pgId, firstSettingIndex, lastSettingIndex)
- * triples (iNav/6.0/src/main/fc/fc_msp.c:3502-3524). A request may carry one
+ * triples (inav-6.0/src/main/fc/fc_msp.c:3502-3524). A request may carry one
  * uint16 id to select a single group; without a payload every registered
  * group that owns parameters is reported.
  */
@@ -2124,7 +2124,7 @@ static int handlePgList(const mspPacket_t *request, uint8_t *reply, int replySiz
 /*
  * MSP2_COMMON_SERIAL_CONFIG (0x1009) / MSP2_COMMON_SET_SERIAL_CONFIG (0x100A).
  *
- * iNav/6.0/src/main/fc/fc_msp.c:1055-1066 writes one 9-byte record per port:
+ * inav-6.0/src/main/fc/fc_msp.c:1055-1066 writes one 9-byte record per port:
  * identifier u8, functionMask u32, then msp/gps/telemetry/peripheral baud
  * indices.  The write side is fc_msp.c:2857-2884.  This firmware owns the same
  * serialConfig_t table (main/config/port_config.h); rows are reported with the
@@ -2228,7 +2228,7 @@ static int handleSelectSetting(const mspPacket_t *request, uint8_t *reply,
 /*
  * Configurator page commands.
  *
- * Every payload is copied from the iNav 6.0 handler named at the writer, and
+ * Every payload is copied from the iNav 7.1.0-RC1 handler named at the writer, and
  * every value names the firmware state behind it. A field with no source in
  * this firmware reports the protocol's neutral value plus a comment naming the
  * missing source; no value is guessed.
@@ -2244,7 +2244,7 @@ static int32_t paramValue(const char *name, int32_t fallback)
 
 /*
  * iNav getAirspeedEstimate() is Bernoulli-derived cm/s
- * (iNav/6.0/src/main/sensors/pitotmeter.c:269) built from the calibrated
+ * (inav-6.0/src/main/sensors/pitotmeter.c:269) built from the calibrated
  * differential pressure. mspSensorCalculateAirspeedCms() is NOT used: its
  * int32 pressure is divided by 10000 while the sensor stores float Pa (see
  * main/protocol/msp/AGENTS.md KNOWN ISSUES). This rebuilds the same estimate
@@ -2272,17 +2272,17 @@ static int32_t airspeedCms(void)
 
 /*
  * MSP2_INAV_ANALOG (0x2002), 24 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:659-670): flags(u8), vbat(u16, 0.01 V),
+ * (inav-6.0/src/main/fc/fc_msp.c:659-670): flags(u8), vbat(u16, 0.01 V),
  * amperage(u16, 0.01 A), power(u32, 0.01 W), mAh drawn(u32), mWh drawn(u32),
  * remaining capacity(u32), percentage(u8), RSSI(u16).
  *
- * iNav keeps vbat in 0.01 V (iNav/6.0/src/main/sensors/battery.c:87) and
+ * iNav keeps vbat in 0.01 V (inav-6.0/src/main/sensors/battery.c:87) and
  * derives power as amperage * vbat / 100 (battery.c:633); mspFcSnapshotAnalog
  * carries 0.1 V and 0.01 A, so only the voltage needs rescaling.
  * The state flags, mWh counter, remaining capacity and percentage have no
  * source: this firmware has no battery/current sensor and no capacity
  * configuration, so they stay at the not-present neutral value.
- * iNav 6.0's handler has no airspeed field; airspeed is MSP2_INAV_AIR_SPEED.
+ * iNav 7.1.0-RC1's handler has no airspeed field; airspeed is MSP2_INAV_AIR_SPEED.
  */
 static void writeInavAnalog(uint8_t *reply)
 {
@@ -2311,7 +2311,7 @@ static void writeInavAnalog(uint8_t *reply)
 }
 
 /* MSP2_INAV_AIR_SPEED (0x2009), 4 bytes u32 cm/s
- * (iNav/6.0/src/main/fc/fc_msp.c:1485-1489). */
+ * (inav-6.0/src/main/fc/fc_msp.c:1485-1489). */
 static void writeAirSpeed(uint8_t *reply)
 {
     putU32(reply, (uint32_t)airspeedCms());
@@ -2339,7 +2339,7 @@ static uint8_t inavSerialRxProvider(void)
 }
 
 /*
- * MSP_RX_CONFIG (44), 24 bytes (iNav/6.0/src/main/fc/fc_msp.c:1009-1028).
+ * MSP_RX_CONFIG (44), 24 bytes (inav-6.0/src/main/fc/fc_msp.c:1009-1028).
  * The provider comes from the serialrx_provider parameter.  mincheck reports
  * rxConfig()->mincheck (rx_min_usec), exactly like iNav.  maxcheck has no local
  * parameter, so iNav's default is reported.  rx_min_usec/rx_max_usec report
@@ -2380,7 +2380,7 @@ static void writeRxConfig(uint8_t *reply)
 /*
  * The battery fields shared by MSP2_INAV_MISC and MSP2_INAV_BATTERY_CONFIG:
  * voltage scale/source, cell count, the four cell thresholds and the capacity
- * profile (iNav/6.0/src/main/fc/fc_msp.c:834-856,869-893).  The MISC frame
+ * profile (inav-6.0/src/main/fc/fc_msp.c:834-856,869-893).  The MISC frame
  * places them at offsets 16 and 28, the battery frame at 0 and 16.
  *
  * The voltage source and the capacity triple live in the PG blocks; the scale,
@@ -2462,7 +2462,7 @@ static bool batteryFieldsValid(uint8_t voltageSource, uint8_t unit)
 }
 
 /*
- * MSP2_INAV_MISC (0x2003), 41 bytes (iNav/6.0/src/main/fc/fc_msp.c:808-856).
+ * MSP2_INAV_MISC (0x2003), 41 bytes (inav-6.0/src/main/fc/fc_msp.c:808-856).
  * midrc is the fixed RC centre. maxthrottle/mincommand project the PWM output
  * range parameters (the throttle endpoints of this fixed-wing mixer).
  * failsafe_throttle comes from the active battery profile. rssi_channel is zero
@@ -2507,7 +2507,7 @@ static void writeInavMisc(uint8_t *reply)
 
 /*
  * MSP2_INAV_MISC2 (0x203A), 10 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:858-866): on time(u32 s), flight time(u32 s),
+ * (inav-6.0/src/main/fc/fc_msp.c:858-866): on time(u32 s), flight time(u32 s),
  * throttle percentage(u8), auto-throttle flag(u8).
  * On time comes from the monotonic platform clock. There is no flight timer,
  * so flight time stays zero. The percentage is the throttle stick position
@@ -2540,7 +2540,7 @@ static void writeInavMisc2(uint8_t *reply)
 
 /*
  * MSP2_INAV_BATTERY_CONFIG (0x2005), 29 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:869-893).
+ * (inav-6.0/src/main/fc/fc_msp.c:869-893).
  * Reads the active battery profile and batteryMetersConfig.  There is no
  * voltage or current sensor, so these values are configuration only and never
  * feed a measurement.
@@ -2554,7 +2554,7 @@ static void writeInavBatteryConfig(uint8_t *reply)
 }
 
 /*
- * MSP_ARMING_CONFIG (61), 2 bytes (iNav/6.0/src/main/fc/fc_msp.c:672-675).
+ * MSP_ARMING_CONFIG (61), 2 bytes (inav-6.0/src/main/fc/fc_msp.c:672-675).
  * The first byte is the legacy auto-disarm delay that iNav always sends as 0.
  * disarm_kill_switch has no parameter here, so the disabled value is reported.
  */
@@ -2565,7 +2565,7 @@ static void writeArmingConfig(uint8_t *reply)
 }
 
 /*
- * MSP_BOARD_ALIGNMENT (38), 6 bytes (iNav/6.0/src/main/fc/fc_msp.c:978-982).
+ * MSP_BOARD_ALIGNMENT (38), 6 bytes (inav-6.0/src/main/fc/fc_msp.c:978-982).
  * Returns align_board_roll/pitch/yaw as iNav's signed deci-degrees.  That
  * standard iNav board rotation is the only rotation layer; sensor_bus applies
  * no IMU axis permutation or sign map.
@@ -2618,7 +2618,7 @@ static uint16_t mspFcU16Param(const char *name, uint16_t fallback)
 
 /*
  * MSP_ADVANCED_CONFIG (90), 9 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:1221-1229): gyroSyncDenominator(1),
+ * (inav-6.0/src/main/fc/fc_msp.c:1221-1229): gyroSyncDenominator(1),
  * pidProcessDenom(1), useUnsyncedPwm(1), motorPwmProtocol(1),
  * motorPwmRate(u16), servoPwmRate(u16), trailing(1).  The first three and the
  * last byte are iNav hard-coded constants.  The protocol and both rates are
@@ -2708,7 +2708,7 @@ static void writeVtxConfig(uint8_t *reply)
 
 /*
  * MSP_CURRENT_METER_CONFIG (40), 7 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:998-1003): scale(i16), offset(i16),
+ * (inav-6.0/src/main/fc/fc_msp.c:998-1003): scale(i16), offset(i16),
  * type(u8), capacity(i16).  The meter fields come from batteryMetersConfig;
  * the capacity is the active profile's 32-bit value narrowed to the 16-bit
  * legacy slot by putI16's clamp.
@@ -2724,7 +2724,7 @@ static void writeCurrentMeterConfig(uint8_t *reply)
 }
 
 /*
- * MSP_SENSOR_CONFIG (96), 6 bytes (iNav/6.0/src/main/fc/fc_msp.c:1283-1308):
+ * MSP_SENSOR_CONFIG (96), 6 bytes (inav-6.0/src/main/fc/fc_msp.c:1283-1308):
  * acc, baro, mag, pitot, rangefinder and optical-flow hardware ids. Every
  * field is the C1 parameter of the same class, so the Configurator's Sensors
  * page round-trips the persisted selection instead of a compile-time guess.
@@ -2746,7 +2746,7 @@ static uint8_t mspClampU8(uint8_t value, uint8_t low, uint8_t high)
 
 /*
  * MSP2_INAV_RATE_PROFILE (0x2007), 15 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:694-714).  dynPID_on_YAW and
+ * (inav-6.0/src/main/fc/fc_msp.c:694-714).  dynPID_on_YAW and
  * fixedWingTauMs are not on the wire in iNav either: the Configurator edits
  * them through MSP2_COMMON_SETTING.
  */
@@ -2772,7 +2772,7 @@ static void writeRateProfile(uint8_t *reply)
 
 /*
  * MSP2_INAV_OUTPUT_MAPPING (0x200A): one usage-flags byte per output, with PPM
- * and PWM inputs skipped (iNav/6.0/src/main/fc/fc_msp.c:1540-1544). Every
+ * and PWM inputs skipped (inav-6.0/src/main/fc/fc_msp.c:1540-1544). Every
  * local output is a servo-class PWM channel driven by the mixer, so
  * TIM_USE_SERVO is reported for each.
  */
@@ -2793,7 +2793,7 @@ static int sizeOutputMapping(const mspPacket_t *request)
 
 /*
  * MSP2_INAV_SAFEHOME (0x2038): one request byte (the home index) and a reply
- * of index, enabled, lat, lon (iNav/6.0/src/main/fc/fc_msp.c:1672-1684).
+ * of index, enabled, lat, lon (inav-6.0/src/main/fc/fc_msp.c:1672-1684).
  * There is no safe-home store in this firmware, so a valid index reports a
  * disabled home at 0/0 and an out-of-range index is an error, as in iNav.
  */
@@ -2899,7 +2899,7 @@ static int handleSetFwApproach(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP2_INAV_TIMER_OUTPUT_MODE (0x200E)
- * (iNav/6.0/src/main/fc/fc_msp.c:3935-3953). This is the standard result of
+ * (inav-6.0/src/main/fc/fc_msp.c:3935-3953). This is the standard result of
  * iterating zero hardware timers: iNav writes one {timer index u8, output mode
  * u8} pair per timer and stops, so an empty request is an empty ACK and every
  * timer index is out of range. PWM outputs here are driven through the platform
@@ -3042,7 +3042,7 @@ static void writeAltitude(uint8_t *reply)
 }
 
 /*
- * MSP_RAW_GPS (106), 18 bytes (iNav/6.0/src/main/fc/fc_msp.c:905-914).
+ * MSP_RAW_GPS (106), 18 bytes (inav-6.0/src/main/fc/fc_msp.c:905-914).
  * The values come from the NMEA fix; with no fix (the bench case) or a stale
  * one the parser reports invalid and the neutral zero frame is sent rather
  * than a stale position. iNav packs gpsSol.llh.alt / 100 with alt in cm, which
@@ -3138,7 +3138,7 @@ static int handleGpsUbloxCommand(const mspPacket_t *request, uint8_t *reply,
 }
 
 /*
- * MSP_COMP_GPS (107), 5 bytes (iNav/6.0/src/main/fc/fc_msp.c:916-920):
+ * MSP_COMP_GPS (107), 5 bytes (inav-6.0/src/main/fc/fc_msp.c:916-920):
  * distance home (u16, metres), direction home (u16, whole degrees), heartbeat.
  * iNav stores GPS_directionToHome as int16 degrees derived from the
  * centidegree home direction (navigation/navigation.c:2886), so this field is
@@ -3182,7 +3182,7 @@ static void writeCompGps(uint8_t *reply)
 
 /*
  * MSP_SET_RX_CONFIG (45), 24 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:2794-2818). iNav validates the length only.
+ * (inav-6.0/src/main/fc/fc_msp.c:2794-2818). iNav validates the length only.
  * The provider is projected back onto the port enum and an unsupported
  * provider is rejected instead of silently ignored.  mincheck persists through
  * rx_min_usec and updates the resolved rxConfig; maxcheck has no local
@@ -3247,7 +3247,7 @@ static int handleRxConfigSet(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP_RSSI_CONFIG (50), one byte
- * (iNav/6.0/src/main/fc/fc_msp.c:1047-1049): rxConfig()->rssi_channel.
+ * (inav-6.0/src/main/fc/fc_msp.c:1047-1049): rxConfig()->rssi_channel.
  * 0 disables channel RSSI; the upper bound is
  * MAX_SUPPORTED_RC_CHANNEL_COUNT (rx/rx.h:88), i.e. 18 here.
  */
@@ -3270,7 +3270,7 @@ static int handleRssiConfigSet(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP_RX_MAP (64), MAX_MAPPABLE_RX_INPUTS bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:1052-1053, rx/rx.h:97).  Byte N is the input
+ * (inav-6.0/src/main/fc/fc_msp.c:1052-1053, rx/rx.h:97).  Byte N is the input
  * mapped to output channel N, 0..NON_AUX_CHANNEL_COUNT-1 (AETR); the
  * {0,1,2,3} default is the identity map.  The whole frame is range-checked
  * before the first write, so a rejected request changes nothing.
@@ -3312,7 +3312,7 @@ static int handleRxMapSet(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP_FAILSAFE_CONFIG (75), 20 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:1031-1045).  The kill-switch byte at offset 4
+ * (inav-6.0/src/main/fc/fc_msp.c:1031-1045).  The kill-switch byte at offset 4
  * has no meaning in iNav (it reads and discards it) and reads as 0 here.
  * Every other field maps onto the existing failsafe_* parameters;
  * failsafe_throttle is the active battery-profile value, not a second owner.
@@ -3400,7 +3400,7 @@ static int handleFailsafeConfigSet(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP2_INAV_SET_MISC (0x2004), 41 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:1986-2048).
+ * (inav-6.0/src/main/fc/fc_msp.c:1986-2048).
  * maxthrottle and mincommand map onto the PWM output range parameters, which
  * are the throttle endpoints of this fixed-wing mixer, and are rejected rather
  * than clamped when they would break the range the PWM HAL accepts
@@ -3452,7 +3452,7 @@ static int handleInavMiscSet(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP2_INAV_SET_BATTERY_CONFIG (0x2006), 29 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:2050-2086).
+ * (inav-6.0/src/main/fc/fc_msp.c:2050-2086).
  * iNav rejects an unknown voltage source or capacity unit after assigning the
  * frame; this firmware validates both first, so a bad frame leaves every
  * parameter untouched.  The current fields are int16 on the wire even though
@@ -3481,7 +3481,7 @@ static int handleInavBatteryConfigSet(const mspPacket_t *request,
 
 /*
  * MSP2_INAV_SELECT_BATTERY_PROFILE (0x2018), one byte
- * (iNav/6.0/src/main/fc/fc_msp.c:3111-3116).  The selected index lives in the
+ * (inav-6.0/src/main/fc/fc_msp.c:3111-3116).  The selected index lives in the
  * systemConfig PG block and is persisted immediately; an out-of-range index or
  * a different length is rejected.
  */
@@ -3505,7 +3505,7 @@ static int handleSelectBatteryProfile(const mspPacket_t *request,
 
 /*
  * MSP_SET_CURRENT_METER_CONFIG (41), 7 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:2776-2785).
+ * (inav-6.0/src/main/fc/fc_msp.c:2776-2785).
  * scale/offset/type go to batteryMetersConfig.current; the legacy 16-bit
  * capacity slot maps onto the active profile's 32-bit capacity value.
  */
@@ -3529,7 +3529,7 @@ static int handleCurrentMeterConfigSet(const mspPacket_t *request,
 
 /*
  * MSP_SET_ARMING_CONFIG (62), 2 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:1800-1806): the legacy auto-disarm byte is
+ * (inav-6.0/src/main/fc/fc_msp.c:1800-1806): the legacy auto-disarm byte is
  * swallowed and disarm_kill_switch must be 0 or 1. No arming configuration is
  * stored here, so a validated frame is acknowledged without changing state.
  */
@@ -3549,7 +3549,7 @@ static int handleArmingConfigSet(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP_SET_BOARD_ALIGNMENT (39), 6 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:2750-2758).  The three fields are plain
+ * (inav-6.0/src/main/fc/fc_msp.c:2750-2758).  The three fields are plain
  * ranged parameters, written with paramSet() (not paramSetChecked(), whose
  * cross-field rules do not apply here); a wrong length is still an error.
  */
@@ -3585,7 +3585,7 @@ static bool sensorConfigHardwareSupported(const uint8_t *payload)
 
 /*
  * MSP_SET_SENSOR_CONFIG (97), 6 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:2330-2358). The whole frame is validated
+ * (inav-6.0/src/main/fc/fc_msp.c:2330-2358). The whole frame is validated
  * before the first write, so an unsupported id leaves all six parameters
  * unchanged. Persistence is the C1 table; MSP_EEPROM_WRITE commits it.
  */
@@ -4893,7 +4893,7 @@ static int handleSensorConfigSet(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP_CALIBRATION_DATA (14), 27 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:1350-1388):
+ * (inav-6.0/src/main/fc/fc_msp.c:1350-1388):
  *   u8 axis flags, 3 x i16 accel zero, 3 x u16 accel gain,
  *   3 x u16 mag zero, u16 opflow scale, 3 x u16 mag gain.
  *
@@ -4945,7 +4945,7 @@ static void writeCalibrationData(uint8_t *reply)
 
 /*
  * MSP_SET_CALIBRATION_DATA (15), >= 18 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:2528-2560).  The request starts with the six
+ * (inav-6.0/src/main/fc/fc_msp.c:2528-2560).  The request starts with the six
  * accel fields and carries no axis-flag byte.  From 18 bytes the magZero and
  * opflow regions are present; the Configurator save path sends 27 bytes and
  * adds the three iNav magGain fields at 20..25.  The Configurator save payload
@@ -5089,7 +5089,7 @@ static int handleMagCalibration(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP_SET_REBOOT (68)
- * (iNav/6.0/src/main/fc/fc_msp.c:1400-1406).  iNav asks the transport for a
+ * (inav-6.0/src/main/fc/fc_msp.c:1400-1406).  iNav asks the transport for a
  * reboot after the reply.  The handler only requests it: the empty ACK is
  * written first and the delayed reset service in fc_main.c performs the
  * actual reboot afterwards.
@@ -5108,7 +5108,7 @@ static int handleReboot(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP2_INAV_SET_RATE_PROFILE (0x2008), 15 bytes
- * (iNav/6.0/src/main/fc/fc_msp.c:1899-1938).  Writes the active profile and
+ * (inav-6.0/src/main/fc/fc_msp.c:1899-1938).  Writes the active profile and
  * reloads the control-law copy, the role iNav gives its
  * currentControlRateProfile pointer.
  */
@@ -5162,7 +5162,7 @@ static int handleRateProfileSet(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP2_INAV_EZ_TUNE (0x2070) / SET (0x2071), 11 bytes.
- * iNav 6.0 sends ten bytes (flight/ez_tune.h:29-39); current Configurator also
+ * iNav 7.1.0-RC1 sends ten bytes (flight/ez_tune.h:29-39); current Configurator also
  * reads an eleventh "snappiness" byte, so the reply always carries the longer
  * form. No EZ-tune runtime engine exists here; the bytes are kept only for a
  * Configurator round-trip and are not applied to PID or filter state.
@@ -5188,7 +5188,7 @@ static int handleEzTuneSet(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * LED page read commands.  The layouts are iNav's
- * (iNav/6.0/src/main/fc/fc_msp.c:1070-1125): colours are 16 hsvColor_t,
+ * (inav-6.0/src/main/fc/fc_msp.c:1070-1125): colours are 16 hsvColor_t,
  * MSP_LED_STRIP_CONFIG is the legacy uint32 view of all 128 slots,
  * MSP2_INAV_LED_STRIP_CONFIG_EX is the packed 5-byte ledConfig_t view, and
  * mode colours are 6 x 6 triples followed by 9 special triples.
@@ -5578,7 +5578,7 @@ static int handleFilterConfigSet(const mspPacket_t *request, uint8_t *reply,
 }
 
 /*
- * MSP_RC_TUNING (111), 11 bytes (iNav/6.0/src/main/fc/fc_msp.c:681-692).
+ * MSP_RC_TUNING (111), 11 bytes (inav-6.0/src/main/fc/fc_msp.c:681-692).
  * Byte 0 is iNav's retired rcRate8 and always reads 100; the rest projects the
  * active control-rate profile.
  */
@@ -5612,7 +5612,7 @@ static int handleRcTuningSet(const mspPacket_t *request, uint8_t *reply,
     }
     profile = &controlRateProfiles[index];
 
-    /* request->payload[0] is rcRate8: retired in iNav 6.0, ignored by design. */
+    /* request->payload[0] is rcRate8: retired in iNav 7.1.0-RC1, ignored by design. */
     profile->stabilized.rcExpo8 = request->payload[1];
     for (uint8_t axis = 0; axis < 3; axis++) {
         uint8_t rate = request->payload[2 + axis];

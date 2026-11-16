@@ -7,7 +7,7 @@ Depends on: F1
 
 ## 0. Provenance
 
-| Public symbol | iNav 6.0 source | Note |
+| Public symbol | iNav 7.1.0-RC1 source | Note |
 |---|---|---|
 | `pidIndex_e` | `inav-6.0/src/main/flight/pid.h:58-72` | same 11 items, same order, plus `PID_ITEM_COUNT` |
 | `pidTerms_t` | `inav-6.0/src/main/flight/pid.h:82-87` | `pid8_t {P,I,D,FF}`; the `uint16_t` wire range widened to Q16.16 |

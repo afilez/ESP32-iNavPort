@@ -1,7 +1,7 @@
 /*
  * O2 - iNav servo mixer.
  *
- * Provenance: iNav 6.0 src/main/flight/servos.c:385-410 (accumulate every rule
+ * Provenance: iNav 7.1.0-RC1 src/main/flight/servos.c:385-410 (accumulate every rule
  * into servo[targetChannel], then scale the sum per output through
  * servoParams[]), servos.c:206-220 (rule iteration stops at the first rate ==
  * 0), servos.c:142-143 (scaleMax/scaleMin = travel / 500) and
@@ -49,7 +49,7 @@ void mixerSetUsableOutputs(uint8_t channels);
 #define MIXER_WIRE_RATE_MAX       1000
 
 /*
- * Provenance: iNav 6.0 src/main/flight/servos.h:107-131 (servoMixer_t,
+ * Provenance: iNav 7.1.0-RC1 src/main/flight/servos.h:107-131 (servoMixer_t,
  * servoParam_t, MAX_SUPPORTED_SERVOS, MAX_SERVO_RULES) and
  * src/main/flight/mixer_profile.h (mixerConfig_t, mixerProfile_t).  iNav stores
  * the motor mixers alongside the servo rules; this firmware drives servos
@@ -238,7 +238,7 @@ void mixerApply(const rcChannels_t *rc, const controlSetpoint_t *ctl,
 uint8_t mixerGetServoOutputs(uint16_t *out, uint8_t maxSlots);
 
 /*
- * Multirotor motor mixer (iNav 6.0 flight/mixer.c:600-655, integer port).
+ * Multirotor motor mixer (iNav 7.1.0-RC1 flight/mixer.c:600-655, integer port).
  * Reads input[INPUT_STABILIZED_THROTTLE/ROLL/PITCH/YAW] and
  * motorProfile.mixer[]; writes one microsecond command per motor index.
  * failsafeActive is supplied by the caller (controlSlot).  The function has

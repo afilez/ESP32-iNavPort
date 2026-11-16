@@ -12,7 +12,7 @@ checkout; see `docs/esp32c6_fixed_point_fc_feasibility.md` §2.1). The line
 numbers below are that working tree, matching the citation style of the other
 component documents.
 
-| Public symbol / field | iNav 6.0 reference | Difference |
+| Public symbol / field | iNav 7.1.0-RC1 reference | Difference |
 |---|---|---|
 | `crsfBuildAttitudeFrame` | `inav-6.0/src/main/telemetry/crsf.c:319-326` (`crsfFrameAttitude`) | iNav reads already-quantised decidegrees from `attitude.values`; this copy reads the M4 snapshot in centidegrees. The bytes on the wire are identical. |
 | 0x1E field order | `inav-6.0/src/main/telemetry/crsf.c:323-325` | Same order: **pitch, roll, yaw**, one big-endian int16 each in radians x 10000. The first payload field is pitch, not roll. |

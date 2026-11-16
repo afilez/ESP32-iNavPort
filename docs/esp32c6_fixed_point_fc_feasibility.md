@@ -34,7 +34,7 @@ This document records the findings. It is not an implementation plan.
 
 ### 2.1 Version caveat
 
-The reference tree at `/home/felix/Downloads/inav-6.0` is **not iNav 6.0**:
+The reference tree at `/home/felix/Downloads/inav-6.0` is **iNav 7.1.0-RC1** (the directory name is misleading):
 
 ```
 git describe --tags  ->  7.1.0-RC1
@@ -53,12 +53,13 @@ The local modifications include an F401-specific gyro task override
 #endif
 ```
 
-Upstream iNav 6.0.0 values (verified via `git show 6.0.0:...`) are used
-throughout this document unless explicitly marked "local tree".
+Values from the local iNav 7.1.0-RC1 tree are used throughout this document
+unless explicitly marked otherwise. The historical comparison is not a local reference tree and must not be used
+as the current baseline.
 
 ### 2.2 Loop rates
 
-| Item | Upstream 6.0.0 | Local tree |
+| Item | Historical upstream comparison | Local tree |
 |---|---|---|
 | PID loop | `looptime` default **1000 us -> 1 kHz** | same |
 | Gyro task | `TASK_GYRO_LOOPTIME 250` -> **4 kHz** | 1 kHz task period; sensor ODR 250 Hz on `STM32F401xx` (task still polls at 1 kHz) |
@@ -75,8 +76,8 @@ Notes:
 
 ### 2.3 Work performed per PID iteration
 
-Line numbers in this subsection refer to the local tree (7.1.0-RC1); upstream
-6.0.0 line numbers are offset by a few lines but the structure is the same.
+Line numbers in this subsection refer to the local tree (7.1.0-RC1); older
+reference line numbers may be offset by a few lines but the structure is the same.
 
 From the local tree `src/main/fc/fc_core.c`:
 
@@ -426,7 +427,7 @@ If the project stays MIT/Apache, a clean-room process is required:
 2. Do not translate GPL code into pseudo-code; that is still a derivative work.
 3. Keep parameter tables as ranges and tuning methods, not verbatim copies.
 4. Record provenance in the README ("behavioural specification informed by
-   iNav 6.0, implementation is an independent rewrite").
+   iNav 7.1.0-RC1, implementation is an independent rewrite").
 5. Verify against a floating-point reference implementation and synthetic
    stimuli, not against iNav output.
 
@@ -790,7 +791,7 @@ Fixed-point helpers compiled at `-O2`:
 
 ## Appendix B: Referenced locations
 
-iNav (upstream 6.0.0 unless noted):
+iNav (local 7.1.0-RC1 tree unless noted):
 
 - `src/main/fc/settings.yaml` - `looptime` default 1000 us
 - `src/main/fc/config.h:32` - `TASK_GYRO_LOOPTIME 250`

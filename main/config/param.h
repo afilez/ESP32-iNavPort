@@ -29,7 +29,7 @@ typedef enum {
 
 /*
  * Lookup metadata for an enum-valued parameter, i.e. iNav's MODE_LOOKUP
- * (iNav/6.0/src/main/fc/settings.h:43-45).  Value N is named by values[N], so
+ * (inav-6.0/src/main/fc/settings.h:43-45).  Value N is named by values[N], so
  * the valid range is 0..count-1 and min/max are derived instead of stored; this
  * is exactly how iNav's settings.yaml `tables:` and settingGetMin()/GetMax()
  * work (settings.c:262-275).  The names are local because the value sets are

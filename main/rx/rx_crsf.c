@@ -1,7 +1,7 @@
 /*
  * CRSF receiver instance.
  *
- * Follows iNav 6.0 src/main/rx/crsf.c:129-235: crsfRxInit() installs the
+ * Follows iNav 7.1.0-RC1 src/main/rx/crsf.c:129-235: crsfRxInit() installs the
  * runtime callbacks and each instance owns its protocol state.  The local
  * fork keeps one crsf_rx_data_t per rxRuntimeConfig (src/main/rx/crsf.c:
  * 55,275-365); this port does the same with a static array indexed by

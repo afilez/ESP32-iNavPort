@@ -1,7 +1,7 @@
 /*
  * MSP Protocol Definition Header
  *
- * Based on iNav 6.0 sources:
+ * Based on iNav 7.1.0-RC1 sources:
  *   src/main/msp/msp.h
  *   src/main/msp/msp_serial.h
  *   src/main/msp/msp_protocol.h
@@ -177,7 +177,7 @@ int mspEncodePacketV1(uint16_t cmd, const uint8_t *payload, int len,
 /* Encode an MSP error reply for a rejected request.  iNav answers a failed
  * command with the same header version as the request, the direction byte
  * '!' instead of '>' and an empty payload
- * (iNav/6.0/src/main/msp/msp_serial.c:300-340).  version is the request
+ * (inav-6.0/src/main/msp/msp_serial.c:300-340).  version is the request
  * packet version (0 = MSPv1, 2 = MSPv2 native); any other value is treated as
  * v1.  Returns the number of bytes written, or 0 when bufSize is too small.
  * Never allocates; the caller owns buf. */

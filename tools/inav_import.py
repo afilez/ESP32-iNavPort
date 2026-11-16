@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Host-side iNav 6.0 CLI importer/exporter for this project.
+"""Host-side iNav CLI importer/exporter for this project.
 
 The compatibility policy lives in docs/fc/inav-cli-compat.md.  This tool is
 deliberately host-only: it never opens a serial port and makes no hardware
@@ -38,7 +38,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# iNav 6.0 serialPortFunction_e values that this firmware implements
+# iNav serialPortFunction_e values that this firmware implements
 # (main/config/port_config.h).
 FUNCTION_MSP = 1 << 0
 FUNCTION_GPS = 1 << 1
@@ -63,7 +63,7 @@ FUNCTION_NAMES = {
     FUNCTION_ESCSERIAL: "ESCSERIAL",
 }
 
-# iNav 6.0 baudRates[] (main/config/port_config.c copies the same table).
+# iNav baudRates[] (main/config/port_config.c copies the same table).
 BAUD_RATES = [
     0,
     1200,
@@ -125,7 +125,7 @@ MIX_WIRE_RATE_MAX = 1000
 MIXER_SRC = {"NONE": 0, "ROLL": 1, "PITCH": 2, "YAW": 3, "THROTTLE": 4}
 MIXER_SRC_NAMES = {value: key for key, value in MIXER_SRC.items()}
 
-# iNav 6.0 inputSource_e used by smix (flight/servos.h).  This project's mixer
+# iNav inputSource_e used by smix (flight/servos.h).  This project's mixer
 # consumes the post-mode control axes, so only the stabilized inputs map
 # faithfully; RC_* and gimbal inputs are reported instead of re-interpreted.
 INAV_SOURCE_STABILIZED = {
@@ -143,7 +143,7 @@ LOGIC_SLOTS = 64
 LOGIC_OPERATION_LAST = 53
 LOGIC_OPERAND_TYPE_LAST = 8
 
-# iNav 6.0 featureConfig_e names (fc/config.h).  Only a real local equivalent
+# iNav featureConfig_e names (fc/config.h).  Only a real local equivalent
 # is mapped.
 INAV_FEATURES = {
     "THR_VBAT_COMP": 0,
@@ -763,7 +763,7 @@ class InavImporter:
                 "project-extension",
                 line_no,
                 line,
-                "serialrx_provider_rx2 is an r73 project extension, not iNav 6.0",
+                "serialrx_provider_rx2 is an r73 project extension, not iNav",
             )
             return
         if name == "serialrx_inverted":
@@ -1916,7 +1916,7 @@ def _read(path: str) -> str:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Import/export iNav 6.0 CLI text for this project (host only)."
+        description="Import/export iNav CLI text for this project (host only)."
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

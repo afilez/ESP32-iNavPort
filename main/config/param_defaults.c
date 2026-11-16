@@ -149,7 +149,7 @@ const paramDefault_t g_paramDefaults[] = {
      * Battery configuration (r50).  Two iNav parameter groups are appended as
      * two contiguous runs so pgRegistryParamRange() can advertise each one:
      * PG_BATTERY_METERS_CONFIG 45 first, then PG_BATTERY_PROFILES 11
-     * (iNav/6.0/src/main/fc/settings.yaml:897-1040,
+     * (inav-6.0/src/main/fc/settings.yaml:897-1040,
      * src/main/config/parameter_group_ids.h:30,66).
      *
      * Only the meter selection and the calibration/threshold values are
@@ -179,9 +179,9 @@ const paramDefault_t g_paramDefaults[] = {
      * Sensor hardware selection (r52).  The Configurator's Sensors page polls
      * these through MSP2_COMMON_SETTING_INFO; the ids are iNav's
      * accelerationSensor_e, baroSensor_e, magSensor_e and pitotSensor_e
-     * (iNav/6.0/src/main/sensors/acceleration.h:35-49, barometer.h:24-37,
+     * (inav-6.0/src/main/sensors/acceleration.h:35-49, barometer.h:24-37,
      * compass.h:29-46, pitotmeter.h:31-40).  i2c_speed is iNav's I2CSpeed
-     * index (iNav/6.0/src/main/drivers/bus_i2c.h:31-34), not a raw Hz value:
+     * index (inav-6.0/src/main/drivers/bus_i2c.h:31-34), not a raw Hz value:
      * 0 = 400 kHz, 1 = 800 kHz, 2 = 100 kHz, 3 = 200 kHz.
      *
      * Appended as one contiguous block after the battery parameters, so the
@@ -216,7 +216,7 @@ const paramDefault_t g_paramDefaults[] = {
     { "rx_map_3",         PARAM_DEF_U8,  3,    0,    3,    "-" },
     { "failsafe_throttle", PARAM_DEF_U16, 1000, 1000, 2000, "us" },
     /*
-     * M5 dynamic gyro notch (r63).  Names, defaults and bounds are iNav 6.0
+     * M5 dynamic gyro notch (r63).  Names, defaults and bounds are iNav 7.1.0-RC1
      * src/main/fc/settings.yaml:272-304:
      *   dynamic_gyro_notch_enabled  bool  ON
      *   dynamic_gyro_notch_q        U16   120 1..1000   (Q * 100)
@@ -243,7 +243,7 @@ const paramDefault_t g_paramDefaults[] = {
      * LED strip scalars (r65b).  ledstrip_length is a read-only mirror: the
      * length is derived from the LED configuration (iNav updateLedCount), and
      * the value is kept here only so an older blob still has its slot.  iNav
-     * 6.0 keeps the length compile-time at LED_MAX_STRIP_LENGTH and only
+     * The legacy tree keeps the length compile-time at LED_MAX_STRIP_LENGTH and only
      * exposes ledstrip_visual_beeper for PG_LED_STRIP_CONFIG
      * (src/main/fc/settings.yaml:3101-3108).  The 128 ledConfig records, 16 HSV
      * colours and 45 mode-colour indexes live in the C2 LED block
@@ -284,7 +284,7 @@ const paramDefault_t g_paramDefaults[] = {
     { "failsafe_channel_rx2",  PARAM_DEF_U8, 0, 0,  16, "-" },
     /*
      * Annunciation features (r70).  These are explicit PROJECT EXTENSIONS:
-     * iNav 6.0 keeps the beeper and the indicator LED as TARGET features, not
+     * iNav 7.1.0-RC1 keeps the beeper and the indicator LED as TARGET features, not
      * runtime featureConfig bits.  featureConfig_e (src/main/fc/config.h:40-71)
      * has FEATURE_LED_STRIP (bit 16) but no FEATURE_BEEPER and no
      * FEATURE_STATUS_LED, and each target owns the pins through BEEPER /
@@ -313,7 +313,7 @@ const paramDefault_t g_paramDefaults[] = {
 #ifndef PARAM_DEFAULTS_NO_MIXER
     { "beeper_pin",         PARAM_DEF_U8, 255, 0, 255, "-" },
     /*
-     * iNav 6.0 PG_RX_CONFIG.receiver_type (src/main/rx/rx.h:112,
+     * iNav 7.1.0-RC1 PG_RX_CONFIG.receiver_type (src/main/rx/rx.h:112,
      * src/main/fc/settings.yaml:24,608-616).  Appended last for a safe
      * parameter-prefix migration: old storage blobs keep every earlier index.
      * NONE=0, SERIAL=1, MSP=2, SIM=3; only SERIAL has a serial backend here.
@@ -357,7 +357,7 @@ const paramDefault_t g_paramDefaults[] = {
     { "gps_ublox_use_glonass", PARAM_DEF_U8, 0, 0, 1, "-" },
     { "gps_ublox_nav_hz",  PARAM_DEF_U8,  10, 5, 200, "-" },
     /*
-     * Output/PWM block (iNav 6.0 settings.yaml:753-776, 1239-1245).  Appended
+     * Output/PWM block (iNav 7.1.0-RC1 settings.yaml:753-776, 1239-1245).  Appended
      * at the tail and outside the mixer guard so the reduced console fixture
      * (PARAM_DEFAULTS_NO_MIXER) still sees them.  motor_pwm_protocol defaults
      * to STANDARD here, a deliberate deviation from iNav's ONESHOT125: this
