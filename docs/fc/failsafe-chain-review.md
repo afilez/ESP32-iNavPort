@@ -259,7 +259,7 @@ procedure enum and the SBUS flag) the mapping is unaffected.
 |---|---|---|---|
 | SBUS bit 2 | `RX_SBUS_FLAG_FAILSAFE (1u << 2)`; decoded and returned as `RX_FRAME_COMPLETE \| RX_FRAME_FAILSAFE` (`main/rx/rx_sbus.c:34,106,169-173`) | same (`sbus_channels.c:73-85`) | aligned |
 | CRSF | no flag; timeout returns `RX_FRAME_FAILSAFE` (`main/rx/rx_crsf.c:101-119`) | no flag; timeout in RX core | aligned in shape |
-| IBUS | no flag; timeout returns `RX_FRAME_FAILSAFE` (`main/rx/rx_ibus.c:65-91`) | no flag; timeout in RX core | aligned in shape |
+| IBUS | no driver failsafe flag or timeout; the generic RX timeout owns loss (`main/rx/rx_ibus.c`) | no flag; timeout in RX core | aligned |
 | SBUS stale frame | timeout also returns `RX_FRAME_FAILSAFE` (`rx_sbus.c:174-179`) | relies on RX core timeout | equivalent |
 
 ### 4.2 RX core

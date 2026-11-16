@@ -55,18 +55,23 @@ ibus/
 ## HALF-DUPLEX MODEL
 - Half-duplex is a protocol/communication mode, not a single-wire or native
   controller requirement. See `docs/fc/uart-half-duplex-design.md`.
-- This IBUS path is the existing software-half-duplex reference: normal
-  full-duplex UART, echo filtering, request/response timing.
+- This IBUS path is the software-half-duplex reference: a normal full-duplex
+  UART, TX-done before echo accounting, and count-based echo discard.
+- Bus direction and turnaround are owned by the external circuit / TARGET.
+  Firmware waits only for TX completion; it adds no fixed turnaround delay.
 - Do not model IBUS RX + telemetry as TX-only or as requiring
   `UART_MODE_RS485_HALF_DUPLEX`.
 
-## SINGLE-WIRE ECHO
+## LOCAL ECHO (COUNT-BASED)
 - 单线总线会把发送帧回灌到 RX；发现回显与请求字节完全相同，不处理会自激
-- `sendFrame()` 在 `uartWriteIBUS()`（等待 TX done）之后用
-  `uartReadIBUSExact()` 精确读回本次发送长度：内容一致则丢弃
-- 不一致的字节存入 `s_pending`，在下一次 `ibusProcess()` 解析，
-  避免全双工总线把紧随其后的下一请求吞掉
-- 回显过滤不改变 712 µs 收发切换时序；单线实例仍需在应答前补该延时（当前两线实例不冲突）
+- `sendFrame()` 写应答后先 `serialWaitTxDone()`（`serialWrite()` 只入队），
+  再把已写长度赋给 `ignoreRxBytes`
+- `ibusSlaveProcessState()` 每次 `serialRead()` 只取 1 字节：先按
+  `ignoreRxBytes` 递减丢弃，减到 0 后的字节才进解析器
+- 这是 iNav 8.0 `src/main/rx/ibus.c:191` 的
+  `rxBytesToIgnore = respondToIbusRequest(...)` 模型；不再做内容匹配或前缀回放
+- `serialWrite()` 写入不足 `len` 时不装回显计数，避免吞掉真实流量
+- 回显计数不改变总线收发切换；turnaround 属外部电路/TARGET，固件不实现固定延时
 
 ## MASTER (IBUS_MASTER)
 - IBUS 主站可绑定到任意业务 UART，115200，全双工；`FC_C6_GY87` 默认不绑定 IBUS 主站。
@@ -87,15 +92,15 @@ ibus/
   地址表与 iNav 8.0 `ibus_shared.c:74-91` 一致：1 = EXTV 电压（0.01 V），
   2 = 温度（0.1 °C + 400 偏移），3 = STATUS（模式 + 卫星/定位/home/HDOP 打包），
   15 = SPE（GNSS 地速 km/h），其余行同 iNav。
-  **收到有效请求立即在同一调用内写应答，无固定 500 µs 延时**；16 通道
-  模式下遥测窗口更紧，固定延时会被下一帧挤掉。
+  **收到有效请求立即在同一调用内写应答，固件不实现固定 turnaround 延时**；
+  总线方向由外部电路/TARGET 负责。
 - `ibus_esc.*`：电调主站，115200，端口由运行时绑定决定。每 7 ms 发 32 字节伺服帧；帧后 3 ms
   再发请求，请求超时 4 ms；扫描地址 1..15 找 EXTV（type 0x03），发现后每
   100 ms 轮询；电压 500 ms 未更新视为无效；发起交换前要求总线空闲 300 µs。
   disarmed 时油门通道强制 `TARGET_THROTTLE_ZERO_US`；无有效通道时发 failsafe
   帧（油门 1000、ARM 1000、其余 1500）。
 - 接收机 SERVO 与 SENSOR 经两枚 1N4148 或到 UART0 RX；UART0 TX（开漏）只驱动
-  SENSOR；UART1 只接电调。本地回显按应答长度过滤，不能吞掉紧随的下一请求。
+  SENSOR；UART1 只接电调。本地回显按应答长度计数丢弃，不能吞掉紧随的下一请求。
 - `main/bridge/ibus_telemetry.*` 把电池/温度/姿态/电流/GNSS/导航数据写入从站 16 地址测量集
   （iNav `ibus_shared.c:151-375`）；这是唯一连接 IBUS 遥测与项目数据源的模块。
 
@@ -107,9 +112,9 @@ ibus/
   15 项、`ibus_dual_endpoint_tests` 5 项全过。硬件台架尚未验证。
 
 ## KNOWN ISSUES
-- 半双工单线的本地回显已过滤；712 µs 收发切换延时仍未实现。当前实例 TX/RX
-  分离（全双工），不冲突；改单线时必须确认主机释放时序。
-- IBUS2 的 SENSOR 总线是开漏单线，从站依赖回显过滤；实际接收机请求/应答时序、
+- 半双工单线的本地回显按计数丢弃；总线 turnaround 由外部电路/TARGET 负责，
+  固件不实现固定延时。改单线时必须确认外部方向电路的释放时序。
+- IBUS2 的 SENSOR 总线是开漏单线，从站依赖计数回显过滤；实际接收机请求/应答时序、
   二极管或波形、真实电调链均待台架验证。
 - iNav 与 Betaflight/EdgeTX 的类型表在 0x0B 之后不一致；0x7E 三边一致。
 - 主站未接入真实链；若实际传感器把多个传感器的类型/计数打包在**同一地址的单帧**内，

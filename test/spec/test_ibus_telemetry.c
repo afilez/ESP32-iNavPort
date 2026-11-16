@@ -142,11 +142,18 @@ uint32_t platformMillis(void)
     return 0;
 }
 
-void serialWrite(uint8_t identifier, const uint8_t *data, int len)
+int serialWrite(uint8_t identifier, const uint8_t *data, int len)
 {
     (void)identifier;
     (void)data;
-    (void)len;
+    return len;
+}
+
+bool serialWaitTxDone(uint8_t identifier, uint32_t timeoutMs)
+{
+    (void)identifier;
+    (void)timeoutMs;
+    return true;
 }
 
 int serialRead(uint8_t identifier, uint8_t *buf, int maxLen, int timeoutMs)

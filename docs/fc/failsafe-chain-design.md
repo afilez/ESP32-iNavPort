@@ -486,9 +486,11 @@ inferred by the RX core: no `RX_FRAME_COMPLETE` within the instance timeout,
 plus invalid-pulse expiry and the `failsafe_channel` window. A driver may
 report `RX_FRAME_FAILSAFE` without `RX_FRAME_COMPLETE` to drop an
 already-received link, but may not raise it (comment at `rx/rx.c:562-566`).
-The project's SBUS/CRSF/IBUS timeout returns `RX_FRAME_FAILSAFE` without
-`COMPLETE` (`main/rx/rx_sbus.c:174-179`, `rx_crsf.c:113-118`,
-`rx_ibus.c:86-90`), which is exactly that permitted "drop" shape; keep it.
+The project's SBUS/CRSF timeout returns `RX_FRAME_FAILSAFE` without
+`COMPLETE` (`main/rx/rx_sbus.c:174-179`, `rx_crsf.c:113-118`), which is
+exactly that permitted "drop" shape; keep it. IBUS has no driver-level
+timeout: the generic `rxSignalTimeoutMs` (100 ms) in `rxUpdateCheck()` owns
+the loss, so `rx_ibus.c` never returns `RX_FRAME_FAILSAFE`.
 
 ### 6.2 RX core aggregation
 

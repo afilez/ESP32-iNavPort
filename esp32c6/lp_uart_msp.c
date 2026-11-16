@@ -186,6 +186,38 @@ int lpMspRead(uint8_t *buf, int maxLen, int timeoutMs)
     return count;
 }
 
+bool lpMspWaitTxDone(uint32_t timeoutMs)
+{
+    volatile uint32_t *head;
+    volatile uint32_t *tail;
+    TickType_t start;
+
+    if (!s_started) {
+        return false;
+    }
+
+    head = (volatile uint32_t *)&ulp_lp_msp_tx_head;
+    tail = (volatile uint32_t *)&ulp_lp_msp_tx_tail;
+    start = xTaskGetTickCount();
+
+    /*
+     * Ring drain only, not the final stop bit on the wire.  The LP core
+     * advances tail after writing to the LP UART FIFO, so the last byte may
+     * still be shifting out.  This is enough to bound echo ordering for the
+     * count-based filter; the LP IBUS path remains unverified on hardware.
+     */
+    for (;;) {
+        __sync_synchronize();
+        if (*head == *tail) {
+            return true;
+        }
+        if ((xTaskGetTickCount() - start) >= pdMS_TO_TICKS(timeoutMs)) {
+            return false;
+        }
+        vTaskDelay(1);
+    }
+}
+
 int lpMspWrite(const uint8_t *data, int len)
 {
     if (!s_started || data == NULL || len <= 0) {

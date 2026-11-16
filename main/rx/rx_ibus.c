@@ -11,7 +11,6 @@
 
 #include "rx/rx.h"
 
-#include "platform.h"
 #include "protocol/ibus/ibus_slave.h"
 
 #include <string.h>
@@ -20,7 +19,6 @@ typedef struct {
     ibusSlaveState_t slave;
     bool     haveSeen;
     uint32_t servoCount;
-    uint32_t lastFrameMs;
 } rx_ibus_data_t;
 
 static rx_ibus_data_t s_data[RX_INSTANCE_MAX];
@@ -62,11 +60,16 @@ static uint16_t ibusReadRawRC(const rxRuntimeConfig_t *runtime, uint8_t chan)
     return slave->raw[chan];
 }
 
+/*
+ * IBUS has no protocol failsafe bit (iNav 8.0 src/main/rx/ibus.c:169-196
+ * returns RX_FRAME_COMPLETE only after a checksum-valid frame).  Loss is
+ * owned by the generic rxUpdateCheck() timeout, so this driver never returns
+ * RX_FRAME_FAILSAFE.
+ */
 static uint8_t ibusFrameStatus(rxRuntimeConfig_t *runtime)
 {
     rx_ibus_data_t *data = (rx_ibus_data_t *)runtime->frameData;
     const ibusSlaveChannels_t *slave;
-    uint32_t nowMs;
 
     if (data == NULL) {
         return RX_FRAME_PENDING;
@@ -79,21 +82,9 @@ static uint8_t ibusFrameStatus(rxRuntimeConfig_t *runtime)
     if (!data->haveSeen || data->servoCount != data->slave.servoCount) {
         data->haveSeen = true;
         data->servoCount = data->slave.servoCount;
-        data->lastFrameMs = slave->lastUpdateMs;
         return RX_FRAME_COMPLETE;
     }
-
-    nowMs = platformMillis();
-    if ((uint32_t)(nowMs - data->lastFrameMs) > runtime->rxSignalTimeoutMs) {
-        return RX_FRAME_FAILSAFE;
-    }
     return RX_FRAME_PENDING;
-}
-
-static uint8_t ibusGetLinkQuality(const rxRuntimeConfig_t *runtime)
-{
-    (void)runtime;
-    return 0u;
 }
 
 bool ibusRxInit(const rxConfig_t *cfg, rxRuntimeConfig_t *runtime)
@@ -110,7 +101,6 @@ bool ibusRxInit(const rxConfig_t *cfg, rxRuntimeConfig_t *runtime)
     if (!ibusSlaveInitState(&data->slave, cfg->uartPort)) {
         return false;
     }
-    data->lastFrameMs = platformMillis();
 
     if (instance == 0u) {
         /* WS5 bridge compatibility: the contextless bridge parser is the
@@ -123,6 +113,6 @@ bool ibusRxInit(const rxConfig_t *cfg, rxRuntimeConfig_t *runtime)
     runtime->rcReadRawFn = ibusReadRawRC;
     runtime->rcFrameStatusFn = ibusFrameStatus;
     runtime->rcProcessFrameFn = ibusProcess;
-    runtime->rcGetLinkQualityFn = ibusGetLinkQuality;
+    /* IBUS has no link-quality metric; leave the generic null callback. */
     return true;
 }

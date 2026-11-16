@@ -22,7 +22,6 @@
 #define IBUS_SLAVE_REQUEST_LEN   4
 #define IBUS_SLAVE_RESPONSE_LEN  6
 #define IBUS_SLAVE_RESPONSE4_LEN 8
-#define IBUS_SLAVE_ECHO_MAX      IBUS_SLAVE_RESPONSE4_LEN
 #define IBUS_SLAVE_RX_BUF_LEN    (IBUS_SLAVE_SERVO_LEN * 2)
 
 /* iNav 8.0 ibus_shared.c:74-91: addresses 0..15. */
@@ -63,9 +62,14 @@ typedef struct ibusSlaveState_s {
     uint8_t rxBuf[IBUS_SLAVE_RX_BUF_LEN];
     uint8_t rxLen;
 
-    uint8_t echoBuf[IBUS_SLAVE_ECHO_MAX];
-    uint8_t echoLen;
-    uint8_t echoIndex;
+    /*
+     * Locally looped-back response bytes still waiting to be dropped.
+     * iNav's count model: outboundBytesToIgnoreOnRxCount (telemetry) and
+     * rxBytesToIgnore (rx) are set to the reply length
+     * (src/main/telemetry/ibus.c:283, src/main/rx/ibus.c:191).  The external
+     * half-duplex circuit owns direction and bus turnaround.
+     */
+    uint16_t ignoreRxBytes;
 
     uint32_t byteCount;
     uint32_t servoCount;

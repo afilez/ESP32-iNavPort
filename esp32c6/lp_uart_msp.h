@@ -23,3 +23,10 @@ int  lpMspRead(uint8_t *buf, int maxLen, int timeoutMs);
  * accepted count (0 when the ring is full or the core is stopped); never
  * blocks. */
 int  lpMspWrite(const uint8_t *data, int len);
+
+/*
+ * Wait until the LP TX ring is empty.  This observes ring drain, not the final
+ * wire bit: the LP core has already handed the bytes to the LP UART FIFO when
+ * it advances tail.  The LP IBUS path is not bench-verified yet.
+ */
+bool lpMspWaitTxDone(uint32_t timeoutMs);

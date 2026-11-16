@@ -80,14 +80,26 @@ static int buildRequest(uint8_t commandAndAddress, uint8_t *out)
     return 4;
 }
 
+/*
+ * Drive one telemetry request through the RX path and consume its local echo.
+ * The known external half-duplex circuit loops TX into RX, so the response is
+ * queued back and rxProcess() drops exactly the armed count.  This models the
+ * bus, not a driver shortcut.
+ */
 static int sendRequest(uint8_t commandAndAddress, uint8_t *tx, int maxLen)
 {
     uint8_t req[4];
+    int len;
 
     (void)buildRequest(commandAndAddress, req);
     mockSerialPlatformQueueRx(TEST_PORT, req, (int)sizeof(req));
     rxProcess();
-    return mockSerialPlatformTakeTx(TEST_PORT, tx, maxLen);
+    len = mockSerialPlatformTakeTx(TEST_PORT, tx, maxLen);
+    if (len > 0) {
+        mockSerialPlatformQueueRx(TEST_PORT, tx, len);
+        rxProcess();
+    }
+    return len;
 }
 
 static void assertFrameChecksum(const uint8_t *frame, int len)
@@ -292,6 +304,74 @@ void test_initial_state_is_invalid_with_sixteen_channels(void)
     TEST_ASSERT_EQUAL_UINT16(1000, rxGetChannelValue(0u));
 }
 
+/*
+ * A response echo and the next 32-byte servo frame can be queued together.
+ * The count-based filter must drop only the echo length and still decode the
+ * servo frame behind it.
+ */
+void test_request_echo_before_servo_frame_is_discarded(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[IBUS_FRAME_LEN];
+    uint8_t req[4];
+    uint8_t tx[IBUS_SLAVE_RESPONSE4_LEN];
+    int len;
+
+    for (int i = 0; i < 16; i++) {
+        raw[i] = 1500u;
+    }
+    raw[0] = 1200u;
+    raw[1] = 1300u;
+
+    (void)buildFrame(raw, frame);
+    (void)buildRequest((uint8_t)(IBUS_MEASUREMENT | 1u), req);
+    fakeClockSetMs(0);
+
+    mockSerialPlatformQueueRx(TEST_PORT, req, (int)sizeof(req));
+    rxProcess();
+    len = mockSerialPlatformTakeTx(TEST_PORT, tx, sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(IBUS_SLAVE_RESPONSE_LEN, len);
+
+    mockSerialPlatformQueueRx(TEST_PORT, tx, len);
+    mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
+    rxProcess();
+
+    TEST_ASSERT_TRUE(rxGetRuntimeState()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1200, rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT16(1300, rxGetChannelValue(1u));
+}
+
+/*
+ * IBUS has no frame failsafe flag.  Once no new servo frame arrives inside
+ * the generic 100 ms rxSignalTimeoutMs, the RX core invalidates the link; the
+ * driver status stays PENDING, never RX_FRAME_FAILSAFE.
+ */
+void test_no_new_frame_times_out_in_generic_rx_layer(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[IBUS_FRAME_LEN];
+
+    for (int i = 0; i < 16; i++) {
+        raw[i] = 1500u;
+    }
+    raw[0] = 1100u;
+
+    fakeClockSetMs(0);
+    (void)buildFrame(raw, frame);
+    mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT32(0, rxGetChannels()->lastUpdateMs);
+
+    fakeClockSetMs(150);
+    rxProcess();
+
+    TEST_ASSERT_FALSE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT32(0, rxGetChannels()->lastUpdateMs);
+    TEST_ASSERT_EQUAL_UINT8(RX_FRAME_PENDING,
+                            rxRuntimeConfig.rcFrameStatusFn(&rxRuntimeConfig));
+}
+
 void test_two_ibus_instances_keep_independent_channels(void)
 {
     uint16_t firstRaw[16];
@@ -421,6 +501,8 @@ int main(void)
     RUN_TEST(test_checksum_error_keeps_previous_frame);
     RUN_TEST(test_initial_state_is_invalid_with_sixteen_channels);
     RUN_TEST(test_two_ibus_instances_keep_independent_channels);
+    RUN_TEST(test_request_echo_before_servo_frame_is_discarded);
+    RUN_TEST(test_no_new_frame_times_out_in_generic_rx_layer);
     RUN_TEST(test_type_address_two_is_temperature);
     RUN_TEST(test_type_address_fifteen_is_speed_row);
     RUN_TEST(test_measurement_address_fifteen_uses_setter);

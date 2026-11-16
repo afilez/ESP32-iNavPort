@@ -77,6 +77,15 @@ bool serialSetBaudRate(uint8_t identifier, uint32_t baud);
 int serialRead(uint8_t identifier, uint8_t *buf, int maxLen, int timeoutMs);
 int serialWrite(uint8_t identifier, const uint8_t *data, int len);
 
+/*
+ * Wait until the port's previously enqueued TX bytes have left the
+ * peripheral.  serialWrite() only enqueues.  A half-duplex protocol needs this
+ * before it can trust that the locally looped-back echo has arrived and can
+ * arm a count of bytes to discard.  Returns false when the port is not open or
+ * the drain times out.
+ */
+bool serialWaitTxDone(uint8_t identifier, uint32_t timeoutMs);
+
 /* Platform contract, implemented by uart_manager.c (or a host mock). */
 bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
                         const uartFrameFormat_t *frame, bool rxInvert,
@@ -87,3 +96,5 @@ int serialPlatformRead(uint8_t identifier, int handle, uint8_t *buf,
                        int maxLen, int timeoutMs);
 int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
                         int len);
+bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
+                              uint32_t timeoutMs);

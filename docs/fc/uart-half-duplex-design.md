@@ -154,11 +154,16 @@ UART; this is the reference implementation for the model.
 - `main/rx/rx_ibus.c` binds the IBUS receiver instance to `ibusSlaveState_t`
   and reads through the serial usage table.
 - `main/protocol/ibus/ibus_slave.c`:
-  - `sendFrame()` writes the response and records `echoBuf` / `echoLen`;
-  - `rxByte()` consumes a matching local echo;
-  - if the next byte does not match the expected echo (full-duplex circuit
-    with no echo), the matched prefix is parsed as real traffic rather than
-    discarded;
+  - `sendFrame()` writes through `serialWrite()` (enqueue only), waits for TX
+    completion with `serialWaitTxDone()`, then arms `ignoreRxBytes` with the
+    written length;
+  - `ibusSlaveProcessState()` reads one byte at a time and discards exactly
+    that many bytes before parsing, mirroring iNav 8.0
+    `src/main/rx/ibus.c:191` `rxBytesToIgnore = respondToIbusRequest(...)`;
+  - a short `serialWrite()` arms no count, so real traffic is not swallowed;
+  - no content matching or prefix replay exists, and the firmware adds no
+    fixed turnaround delay; bus direction/turnaround belongs to the external
+    circuit and TARGET;
   - the parser handles both the 32-byte servo frame and the 4-byte telemetry
     request.
 - `main/protocol/ibus/ibus_protocol.c` (the other sensor path) makes the same

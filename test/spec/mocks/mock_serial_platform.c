@@ -248,3 +248,13 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
     }
     return len;
 }
+
+bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
+                              uint32_t timeoutMs)
+{
+    (void)handle;
+    (void)timeoutMs;
+
+    /* The mock has no wire delay: a successful write is already "done". */
+    return identifier < PORT_CONFIG_PORT_COUNT && s_open[identifier];
+}

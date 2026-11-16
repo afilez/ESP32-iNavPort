@@ -477,6 +477,29 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
     return total;
 }
 
+bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
+                              uint32_t timeoutMs)
+{
+    (void)handle;
+
+#if TARGET_LP_UART
+    if (identifier == UART_PORT_LP) {
+        return lpMspWaitTxDone(timeoutMs);
+    }
+#endif
+    if (identifier > 2) {
+        return false;
+    }
+    if (identifier == 1 && !s_port1Init) {
+        return false;
+    }
+    if (identifier == 2 && !s_port2Init) {
+        return false;
+    }
+    return uart_wait_tx_done((uart_port_t)identifier,
+                             pdMS_TO_TICKS(timeoutMs)) == ESP_OK;
+}
+
 void uartDeinit(void)
 {
 #if TARGET_LP_UART
@@ -781,6 +804,24 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
         return 0;
     }
     return halUartWrite((hal_uart_num_t)identifier, data, (size_t)len);
+}
+
+bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
+                              uint32_t timeoutMs)
+{
+    (void)handle;
+    (void)timeoutMs;
+
+    /* halUartWrite() already blocks until the transmission-complete flag. */
+    if (identifier == 0) {
+        return s_port0Init;
+    }
+#if TARGET_PORT1_ENABLE
+    if (identifier == 1) {
+        return s_port1Init;
+    }
+#endif
+    return false;
 }
 
 void uartDeinit(void)

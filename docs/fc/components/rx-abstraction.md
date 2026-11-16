@@ -146,9 +146,9 @@ failsafe. A failsafe frame still carries channel data but publishes
 valid and sets `linkQuality` to 0. The accepted footer set is `0x00`, `0x04`,
 `0x14`, `0x24`, `0x34`.
 
-IBUS publishes `linkQuality = 0` unconditionally until the slave exposes a
-link metric; CRSF publishes the `0x14` link-quality byte (0 when no such frame
-has been seen).
+IBUS has no link-quality metric; `rx_ibus.c` leaves the generic null
+link-quality callback, and CRSF publishes the `0x14` link-quality byte (0 when
+no such frame has been seen).
 
 ### 4.1 SBUS inverter caveat
 
@@ -333,7 +333,7 @@ indirectly by the leading-noise test.
 | # | Question | Default |
 |---|---|---|
 | 1 | Add an invert capability to `hal_uart_config_t` so SBUS no longer needs an external inverter | not in V0 |
-| 2 | Give IBUS a real link-quality metric instead of the constant 0 | V1 |
+| 2 | IBUS has no protocol link-quality metric; synthesize one from frame timing if needed | V1 |
 | 3 | Can the LP UART (port 3) sustain a given SBUS/CRSF stream once accepted as a runtime serial receiver | runtime open/throughput decides, no config ban |
 | 4 | Should `auxChannelIndex > 11` be an error rather than a silent 0 read | silent 0 |
 | 5 | Should a receiver-invalid snapshot also zero `linkQuality`, or keep the last value | keep last value |
