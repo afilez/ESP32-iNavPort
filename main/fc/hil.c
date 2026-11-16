@@ -13,6 +13,10 @@ typedef struct {
  * test binaries link hil.c without rc_output.c, so the hook is weak. */
 extern void rcOutputHilSetActive(bool active) __attribute__((weak));
 
+/* The GNSS pipeline owns HIL source ownership; hil.c only signals session
+ * boundaries.  Weak so narrow test binaries and other HIL users still link. */
+extern void gnssSolutionHilReset(void) __attribute__((weak));
+
 static bool s_active;
 /* A timeout exit leaves the outputs untouched; the next live frame must resume
  * the session without driving the O3 disarm/rearm hook again. */
@@ -77,6 +81,13 @@ void hilInit(void)
     clearSamples();
 }
 
+static void notifyGnssHilReset(void)
+{
+    if (gnssSolutionHilReset != NULL) {
+        gnssSolutionHilReset();
+    }
+}
+
 bool hilSetActive(bool active)
 {
     if (active) {
@@ -87,6 +98,7 @@ bool hilSetActive(bool active)
             clearSamples();
             s_active = true;
             s_resumeAfterTimeout = false;
+            notifyGnssHilReset();
             /* An initial entry starts disarmed; a resume after a timeout must
              * preserve the arm state and not force a second disarm. */
             if (!resume && rcOutputHilSetActive != NULL) {
@@ -101,6 +113,7 @@ bool hilSetActive(bool active)
     clearSamples();
     s_active = false;
     s_resumeAfterTimeout = false;
+    notifyGnssHilReset();
     if (rcOutputHilSetActive != NULL) {
         rcOutputHilSetActive(false);
     }
@@ -125,6 +138,9 @@ void hilTick(uint32_t nowMs)
     clearSamples();
     s_active = false;
     s_resumeAfterTimeout = true;
+    /* A timeout ends the session without a disconnect frame, so the GNSS
+     * source must be released here or it would stay on the stale HIL fix. */
+    notifyGnssHilReset();
 }
 
 uint32_t hilTimeoutCount(void)

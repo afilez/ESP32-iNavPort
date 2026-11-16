@@ -390,6 +390,8 @@ static uint8_t s_gnssTx[64];
 static int s_gnssTxLen;
 static bool s_driverWritten;
 static gnssFix_t s_writtenFix;
+static bool s_hilWritten;
+static gnssFix_t s_hilFix;
 
 bool gnssUartIsReady(void)
 {
@@ -446,6 +448,27 @@ void gnssSolutionPublish(bool timeout)
 {
     (void)timeout;
     s_fix = s_writtenFix;
+    s_fix.valid = s_fix.fixType == 2U && s_fix.satellites >= 6U;
+    s_hasFix = true;
+    s_hasInjectedFix = true;
+    s_injectedFix = s_fix;
+}
+
+void gnssSolutionWriteHil(const gnssFix_t *fix)
+{
+    if (fix != NULL) {
+        s_hilFix = *fix;
+        s_hilWritten = true;
+    }
+}
+
+void gnssSolutionPublishHil(bool timeout)
+{
+    (void)timeout;
+    if (!s_hilWritten) {
+        return;
+    }
+    s_fix = s_hilFix;
     s_fix.valid = s_fix.fixType == 2U && s_fix.satellites >= 6U;
     s_hasFix = true;
     s_hasInjectedFix = true;
@@ -817,6 +840,8 @@ void setUp(void)
     s_gnssTxLen = 0;
     s_driverWritten = false;
     memset(&s_fix, 0, sizeof(s_fix));
+    s_hilWritten = false;
+    memset(&s_hilFix, 0, sizeof(s_hilFix));
     s_hasInjectedFix = false;
     memset(&s_injectedFix, 0, sizeof(s_injectedFix));
     s_hasPosition = false;
@@ -7245,24 +7270,27 @@ static void test_simulator_gps_course_normalizes_and_invalid_injects(void)
     TEST_ASSERT_FALSE(s_injectedFix.valid);
     TEST_ASSERT_EQUAL_UINT8(0U, s_injectedFix.fixType);
     TEST_ASSERT_EQUAL_UINT16(9999U, s_injectedFix.hdop);
-    TEST_ASSERT_EQUAL_INT32(111, s_injectedFix.latE7);
-    TEST_ASSERT_EQUAL_INT32(222, s_injectedFix.lonE7);
-    TEST_ASSERT_EQUAL_INT32(333, s_injectedFix.altMm);
-    TEST_ASSERT_EQUAL_INT32(444, s_injectedFix.speedCms);
-    TEST_ASSERT_EQUAL_INT32(9000, s_injectedFix.courseCdeg);
+    TEST_ASSERT_EQUAL_UINT8(0U, s_injectedFix.satellites);
+    TEST_ASSERT_EQUAL_INT32(0, s_injectedFix.latE7);
+    TEST_ASSERT_EQUAL_INT32(0, s_injectedFix.lonE7);
+    TEST_ASSERT_EQUAL_INT32(0, s_injectedFix.altMm);
+    TEST_ASSERT_EQUAL_INT32(0, s_injectedFix.speedCms);
+    TEST_ASSERT_EQUAL_INT32(0, s_injectedFix.courseCdeg);
     TEST_ASSERT_FALSE(s_injectedFix.validVelNE);
     TEST_ASSERT_FALSE(s_injectedFix.validVelD);
+    TEST_ASSERT_FALSE(s_injectedFix.validEPE);
     hilSetActive(false);
 }
 
-/* Acceptance: iNav fc_msp.c:4021-4023 only advances the buffer on fix=0;
- * validVelNE/D/EPE keep their previous values. */
-static void test_acceptance_hitl_no_fix_keeps_valid_flags(void)
+/* A HIL no-fix frame publishes a complete no-fix; the real driver buffer must
+ * not be overwritten because HIL is an alternate source, not a second writer. */
+static void test_acceptance_hitl_no_fix_leaves_real_driver_untouched(void)
 {
     mspPacket_t request;
     uint8_t reply[512];
     int replyLen = -1;
     gnssFix_t seed;
+    gnssFix_t driver;
 
     featureSet(FEATURE_GPS);
     memset(&seed, 0, sizeof(seed));
@@ -7283,13 +7311,20 @@ static void test_acceptance_hitl_no_fix_keeps_valid_flags(void)
 
     TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
                                  &replyLen));
-    TEST_ASSERT_EQUAL_UINT16(9999U, s_writtenFix.hdop);
-    TEST_ASSERT_EQUAL_UINT8(0U, s_writtenFix.satellites);
-    TEST_ASSERT_EQUAL_INT32(seed.latE7, s_writtenFix.latE7);
-    TEST_ASSERT_EQUAL_INT32(seed.lonE7, s_writtenFix.lonE7);
-    TEST_ASSERT_TRUE(s_writtenFix.validVelNE);
-    TEST_ASSERT_TRUE(s_writtenFix.validVelD);
-    TEST_ASSERT_TRUE(s_writtenFix.validEPE);
+    TEST_ASSERT_TRUE(gnssSolutionGetDriver(&driver));
+    TEST_ASSERT_EQUAL_INT32(seed.latE7, driver.latE7);
+    TEST_ASSERT_EQUAL_INT32(seed.lonE7, driver.lonE7);
+    TEST_ASSERT_TRUE(driver.validVelNE);
+    TEST_ASSERT_TRUE(driver.validVelD);
+    TEST_ASSERT_TRUE(driver.validEPE);
+
+    TEST_ASSERT_EQUAL_UINT8(0U, s_injectedFix.fixType);
+    TEST_ASSERT_FALSE(s_injectedFix.valid);
+    TEST_ASSERT_EQUAL_INT32(0, s_injectedFix.latE7);
+    TEST_ASSERT_EQUAL_INT32(0, s_injectedFix.lonE7);
+    TEST_ASSERT_FALSE(s_injectedFix.validVelNE);
+    TEST_ASSERT_FALSE(s_injectedFix.validVelD);
+    TEST_ASSERT_FALSE(s_injectedFix.validEPE);
     hilSetActive(false);
 }
 
@@ -8648,7 +8683,7 @@ int main(void)
     RUN_TEST(test_simulator_injects_physics);
     RUN_TEST(test_simulator_injects_gps_fix);
     RUN_TEST(test_simulator_gps_course_normalizes_and_invalid_injects);
-    RUN_TEST(test_acceptance_hitl_no_fix_keeps_valid_flags);
+    RUN_TEST(test_acceptance_hitl_no_fix_leaves_real_driver_untouched);
     RUN_TEST(test_simulator_gps_requires_flag_and_feature);
     RUN_TEST(test_simulator_gps_timeout_bit_is_not_new_data);
     RUN_TEST(test_simulator_truth_used_without_use_imu);

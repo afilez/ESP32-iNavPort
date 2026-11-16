@@ -51,11 +51,30 @@ typedef struct {
 /* Reset precision, counters and validity flags; llh and velocity values stay. */
 void gnssSolutionReset(void);
 
-/* Driver entry point: write the unpublished driver buffer. */
+/* Driver entry point: write the unpublished driver buffer.  Real writes are
+ * ignored while a HIL session owns the GNSS source. */
 void gnssSolutionWriteDriver(const gnssFix_t *fix);
 
-/* Copy driver -> published solution and re-evaluate the validity flags. */
+/* Copy driver -> published solution and re-evaluate the validity flags.  This
+ * is the real-provider path; it is a no-op while HIL owns the source. */
 void gnssSolutionPublish(bool timeout);
+
+/*
+ * HIL source entry points.
+ *
+ * HIL is an alternate GNSS provider, not a second writer to the real driver
+ * buffer.  Once gnssSolutionWriteHil() runs, the real driver writes and the
+ * real publish path are ignored until gnssSolutionHilReset() ends the session;
+ * this keeps a HIL position and a real no-fix/position from alternating in the
+ * published solution.
+ */
+void gnssSolutionWriteHil(const gnssFix_t *fix);
+void gnssSolutionPublishHil(bool timeout);
+
+/* End HIL ownership and invalidate the published solution immediately.  This
+ * is the explicit session hook; gnssSolutionReset()/the timeout path do not
+ * clear HIL ownership. */
+void gnssSolutionHilReset(void);
 
 /* Sole writer of lastMessageMs/lastLastMs (iNav gps.c:219-222). */
 void gnssSolutionSetProtocolTimeout(uint32_t nowMs);

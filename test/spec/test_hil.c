@@ -7,6 +7,7 @@
 
 static int s_hookCalls;
 static bool s_hookLastActive;
+static int s_gnssResetCalls;
 
 /* Strong definition overrides the weak O3 hook in hil.c so the test observes
  * whether a transition drives the disarm/rearm latch. */
@@ -16,12 +17,19 @@ void rcOutputHilSetActive(bool active)
     s_hookLastActive = active;
 }
 
+/* Strong definition overrides the weak GNSS session hook in hil.c. */
+void gnssSolutionHilReset(void)
+{
+    s_gnssResetCalls++;
+}
+
 void setUp(void)
 {
     fakeClockReset(1000);
     hilInit();
     s_hookCalls = 0;
     s_hookLastActive = false;
+    s_gnssResetCalls = 0;
 }
 
 void tearDown(void)
@@ -271,6 +279,39 @@ void testT10NormalizedMagRoundTripAndStale(void)
     hilSetActive(false);
 }
 
+void testHilEntryCallsGnssResetOnce(void)
+{
+    TEST_ASSERT_TRUE(hilSetActive(true));
+    TEST_ASSERT_EQUAL_INT(1, s_gnssResetCalls);
+}
+
+void testHilExplicitExitCallsGnssReset(void)
+{
+    hilSetActive(true);
+    TEST_ASSERT_EQUAL_INT(1, s_gnssResetCalls);
+    TEST_ASSERT_FALSE(hilSetActive(false));
+    TEST_ASSERT_EQUAL_INT(2, s_gnssResetCalls);
+}
+
+void testHilTimeoutCallsGnssReset(void)
+{
+    hilSetActive(true);
+    fakeClockAdvanceMs(HIL_TIMEOUT_MS);
+    hilTick(fakeClockNowMs());
+    TEST_ASSERT_FALSE(hilIsActive());
+    TEST_ASSERT_EQUAL_INT(2, s_gnssResetCalls);
+}
+
+void testActiveFrameDoesNotCallGnssResetAgain(void)
+{
+    hilSetActive(true);
+    TEST_ASSERT_EQUAL_INT(1, s_gnssResetCalls);
+    hilSetActive(true);
+    hilSetActive(true);
+    TEST_ASSERT_TRUE(hilIsActive());
+    TEST_ASSERT_EQUAL_INT(1, s_gnssResetCalls);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -292,5 +333,9 @@ int main(void)
     RUN_TEST(testSessionExitsAtHilTimeout);
     RUN_TEST(testLiveFrameRefreshesTimeout);
     RUN_TEST(testTimeoutExitSkipsDisarmHookAndResumeDoesNotRepeatIt);
+    RUN_TEST(testHilEntryCallsGnssResetOnce);
+    RUN_TEST(testHilExplicitExitCallsGnssReset);
+    RUN_TEST(testHilTimeoutCallsGnssReset);
+    RUN_TEST(testActiveFrameDoesNotCallGnssResetAgain);
     return UNITY_END();
 }

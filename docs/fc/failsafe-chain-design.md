@@ -37,7 +37,7 @@ source nor their position estimation.
 
 | Module | Owns | Does not own |
 |---|---|---|
-| GNSS driver | UART/provider selection, NMEA/UBX/MSP/FAKE parsing, measured `gnssFix_t`, communication/timeout, provider capability | `GPS_FIX`, `GPS_FIX_HOME`, `GPS_ESTIMATED_FIX`, estimated fix, failsafe |
+| GNSS driver | UART/provider selection, NMEA/UBX/MSP/FAKE parsing, measured `gnssFix_t`, communication/timeout, provider capability; HIL is an alternate GNSS source, not a second writer to the real driver buffer | `GPS_FIX`, `GPS_FIX_HOME`, `GPS_ESTIMATED_FIX`, estimated fix, failsafe |
 | Navigation | Position/altitude estimation, measured-vs-estimated fix selection, `GPS_FIX`/`GPS_FIX_HOME`/`GPS_ESTIMATED_FIX`, home, nav mode, forced RTH | GNSS protocol parsing, failsafe phase machine |
 | Failsafe | RX judgement, eight-phase machine, procedure selection/execution, arming latch, `FAILSAFE_MODE`, publication views | Estimator, GNSS provider, position estimation |
 | Shared kernel state | `flightModeFlags`, arming flags, W10 state migration | Module-private logic |

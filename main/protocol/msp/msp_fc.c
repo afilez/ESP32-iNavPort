@@ -50,6 +50,8 @@
  * ERROR instead of crashing. */
 __attribute__((weak)) void gnssSolutionWriteDriver(const gnssFix_t *fix);
 __attribute__((weak)) void gnssSolutionPublish(bool timeout);
+__attribute__((weak)) void gnssSolutionWriteHil(const gnssFix_t *fix);
+__attribute__((weak)) void gnssSolutionPublishHil(bool timeout);
 __attribute__((weak)) bool gnssSolutionGetDriver(gnssFix_t *out);
 __attribute__((weak)) uint8_t gnssSolutionHwStatus(void);
 __attribute__((weak)) gnssStats_t gnssStatsSnapshot(void);
@@ -3801,13 +3803,14 @@ static void hitlInjectGpsBlock(const uint8_t *block)
     gnssFix_t fix;
     uint8_t fixType = block[0];
 
+    /*
+     * HIL owns the GNSS source for the session (project source-ownership
+     * rule), so it must never seed from the real driver.  iNav fc_msp.c:
+     * 4015-4026 only advances the buffer, but that would let a HIL no-fix
+     * inherit the real position; here the zeroed fix is a complete no-fix.
+     */
     memset(&fix, 0, sizeof(fix));
-    if (fixType == 0U && gnssSolutionGetDriver != NULL) {
-        (void)gnssSolutionGetDriver(&fix);
-    }
-
     fix.fixType = fixType;
-    fix.satellites = block[1];
     fix.hdop = (fixType == 0U) ? 9999U : 100U;
 
     if (fixType != 0U) {
@@ -3819,6 +3822,7 @@ static void hitlInjectGpsBlock(const uint8_t *block)
         if (courseCdeg < 0) {
             courseCdeg += 36000;
         }
+        fix.satellites = block[1];
         fix.latE7 = (int32_t)readLeU32(&block[2]);
         fix.lonE7 = (int32_t)readLeU32(&block[6]);
         if (altMm > INT32_MAX) {
@@ -3839,16 +3843,12 @@ static void hitlInjectGpsBlock(const uint8_t *block)
         fix.validVelD = true;
         fix.validEPE = true;
     }
-    /*
-     * fix=0: iNav fc_msp.c:4015-4026 only advances the buffer.  The valid
-     * flags and the position/velocity fields keep the driver values.
-     */
 
-    if (gnssSolutionWriteDriver != NULL) {
-        gnssSolutionWriteDriver(&fix);
+    if (gnssSolutionWriteHil != NULL) {
+        gnssSolutionWriteHil(&fix);
     }
-    if (gnssSolutionPublish != NULL) {
-        gnssSolutionPublish(false);
+    if (gnssSolutionPublishHil != NULL) {
+        gnssSolutionPublishHil(false);
     }
 }
 

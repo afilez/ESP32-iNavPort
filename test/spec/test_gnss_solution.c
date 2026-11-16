@@ -7,9 +7,12 @@
 
 #include "unity.h"
 
+#include <string.h>
+
 #include "config/feature_map.h"
 #include "config/param.h"
 #include "fake_clock.h"
+#include "fc/runtime_config.h"
 #include "nav/gnss_solution.h"
 #include "nav/nmea.h"
 
@@ -53,6 +56,12 @@ static void publishFix(const gnssFix_t *fix)
     gnssSolutionPublish(false);
 }
 
+static void publishHilFix(const gnssFix_t *fix)
+{
+    gnssSolutionWriteHil(fix);
+    gnssSolutionPublishHil(false);
+}
+
 void setUp(void)
 {
     TEST_ASSERT_TRUE(paramInit());
@@ -60,6 +69,7 @@ void setUp(void)
     s_restartCount = 0;
     s_featureGps = true;
     gnssSolutionSetRestart(restartCallback);
+    gnssSolutionHilReset();
     gnssSolutionReset();
 }
 
@@ -257,6 +267,120 @@ static void test_hw_status_feature_communication_and_timeouts(void)
     s_featureGps = true;
 }
 
+static void test_hil_fix_publishes_and_wins_over_real(void)
+{
+    gnssFix_t real = seedFix(8U);
+    gnssFix_t hil = seedFix(10U);
+    gnssFix_t out;
+
+    hil.latE7 = 123456789;
+    hil.lonE7 = 987654321;
+
+    publishFix(&real);
+    publishHilFix(&hil);
+
+    TEST_ASSERT_TRUE(gnssGetFix(&out));
+    TEST_ASSERT_TRUE(out.valid);
+    TEST_ASSERT_EQUAL_INT32(hil.latE7, out.latE7);
+    TEST_ASSERT_EQUAL_INT32(hil.lonE7, out.lonE7);
+    TEST_ASSERT_EQUAL_UINT8(10U, out.satellites);
+}
+
+static void test_real_fix_is_ignored_while_hil_owns(void)
+{
+    gnssFix_t real = seedFix(8U);
+    gnssFix_t hil = seedFix(10U);
+    gnssFix_t later = seedFix(8U);
+    gnssFix_t out;
+    gnssStats_t stats;
+
+    hil.latE7 = 123456789;
+    later.latE7 = 111;
+    later.lonE7 = 222;
+
+    publishFix(&real);
+    publishHilFix(&hil);
+    stats = gnssStatsSnapshot();
+
+    fakeClockAdvanceMs(50U);
+    publishFix(&later);
+
+    TEST_ASSERT_TRUE(gnssGetFix(&out));
+    TEST_ASSERT_EQUAL_INT32(hil.latE7, out.latE7);
+    TEST_ASSERT_EQUAL_UINT32(3000U, out.timestampMs);
+    TEST_ASSERT_EQUAL_UINT16(stats.lastMessageDt, gnssStatsSnapshot().lastMessageDt);
+}
+
+static void test_hil_entry_without_sample_preserves_real(void)
+{
+    gnssFix_t real = seedFix(8U);
+    gnssFix_t out;
+
+    publishFix(&real);
+    gnssSolutionHilReset();
+
+    TEST_ASSERT_TRUE(gnssGetFix(&out));
+    TEST_ASSERT_TRUE(out.valid);
+    TEST_ASSERT_EQUAL_INT32(real.latE7, out.latE7);
+    TEST_ASSERT_TRUE(gnssSolutionHasCommunication());
+}
+
+static void test_hil_no_fix_does_not_expose_real_position(void)
+{
+    gnssFix_t real = seedFix(8U);
+    gnssFix_t noFix;
+    gnssFix_t out;
+
+    memset(&noFix, 0, sizeof(noFix));
+
+    publishFix(&real);
+    publishHilFix(&noFix);
+
+    TEST_ASSERT_TRUE(gnssGetFix(&out));
+    TEST_ASSERT_EQUAL_UINT8(0U, out.fixType);
+    TEST_ASSERT_FALSE(out.valid);
+    TEST_ASSERT_FALSE(out.validVelNE);
+    TEST_ASSERT_FALSE(out.validVelD);
+    TEST_ASSERT_FALSE(out.validEPE);
+    TEST_ASSERT_EQUAL_INT32(0, out.latE7);
+    TEST_ASSERT_EQUAL_INT32(0, out.lonE7);
+    TEST_ASSERT_EQUAL_INT32(0, out.altMm);
+    TEST_ASSERT_EQUAL_INT32(0, out.speedCms);
+}
+
+static void test_hil_reset_invalidates_and_real_source_resumes(void)
+{
+    gnssFix_t real = seedFix(8U);
+    gnssFix_t hil = seedFix(10U);
+    gnssFix_t resumed = seedFix(7U);
+    gnssFix_t out;
+
+    hil.latE7 = 123456789;
+    resumed.latE7 = 456789012;
+
+    publishFix(&real);
+    publishHilFix(&hil);
+    TEST_ASSERT_TRUE(STATE(GPS_FIX) != 0U);
+
+    gnssSolutionHilReset();
+
+    TEST_ASSERT_TRUE(gnssGetFix(&out));
+    TEST_ASSERT_EQUAL_UINT8(0U, out.fixType);
+    TEST_ASSERT_FALSE(out.valid);
+    TEST_ASSERT_EQUAL_INT32(0, out.latE7);
+    TEST_ASSERT_EQUAL_INT32(0, out.lonE7);
+    TEST_ASSERT_EQUAL_UINT16(9999U, out.hdop);
+    TEST_ASSERT_EQUAL_UINT32(0U, STATE(GPS_FIX));
+    TEST_ASSERT_EQUAL_UINT32(0U, STATE(GPS_ESTIMATED_FIX));
+    TEST_ASSERT_FALSE(gnssSolutionHasCommunication());
+
+    publishFix(&resumed);
+    TEST_ASSERT_TRUE(gnssGetFix(&out));
+    TEST_ASSERT_TRUE(out.valid);
+    TEST_ASSERT_EQUAL_INT32(resumed.latE7, out.latE7);
+    TEST_ASSERT_TRUE(gnssSolutionHasCommunication());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -267,5 +391,10 @@ int main(void)
     RUN_TEST(test_timeout_state_machine);
     RUN_TEST(test_publish_records_message_delta_and_timestamp);
     RUN_TEST(test_hw_status_feature_communication_and_timeouts);
+    RUN_TEST(test_hil_fix_publishes_and_wins_over_real);
+    RUN_TEST(test_real_fix_is_ignored_while_hil_owns);
+    RUN_TEST(test_hil_entry_without_sample_preserves_real);
+    RUN_TEST(test_hil_no_fix_does_not_expose_real_position);
+    RUN_TEST(test_hil_reset_invalidates_and_real_source_resumes);
     return UNITY_END();
 }

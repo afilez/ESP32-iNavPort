@@ -14,6 +14,7 @@
 #include "platform.h"
 
 #include <stddef.h>
+#include <string.h>
 
 /* Targets that do not link feature_map.c resolve this to NULL. */
 __attribute__((weak)) bool feature(uint32_t mask);
@@ -40,6 +41,14 @@ static gnssFix_t s_published;
 static bool s_haveDriver;
 static bool s_havePublished;
 static bool s_communication;
+
+/* HIL is an alternate GNSS source.  While s_hilOwns is true the real driver
+ * writes and the real publish path are ignored, so the published solution can
+ * never alternate between a HIL fix and a real no-fix/position.  Ownership is
+ * ended explicitly by gnssSolutionHilReset() (HIL entry/exit/timeout hook). */
+static gnssFix_t s_hil;
+static bool s_haveHil;
+static bool s_hilOwns;
 
 static uint32_t s_lastMessageMs;
 static uint32_t s_lastLastMs;
@@ -110,7 +119,7 @@ void gnssSolutionReset(void)
 
 void gnssSolutionWriteDriver(const gnssFix_t *fix)
 {
-    if (fix == NULL) {
+    if (fix == NULL || s_hilOwns) {
         return;
     }
     s_driver = *fix;
@@ -128,9 +137,14 @@ void gnssSolutionSetRestart(void (*fn)(void))
     s_restartFn = fn;
 }
 
-void gnssSolutionPublish(bool timeout)
+/*
+ * Common publish body for both GNSS sources.  iNav gps.c:353-360 runs the
+ * estimator after the driver copy, and gps.c:368-391 derives GPS_FIX from the
+ * copied solution; the source only changes which buffer is copied.
+ */
+static void publishSource(const gnssFix_t *source, uint32_t nowMs,
+                          bool timeout)
 {
-    uint32_t nowMs = platformMillis();
     int32_t minSats;
 
     if (nowMs < GNSS_BOOT_DELAY_MS) {
@@ -139,7 +153,7 @@ void gnssSolutionPublish(bool timeout)
 
     minSats = minSatelliteCount();
 
-    s_published = s_driver;
+    s_published = *source;
     s_published.valid = s_published.fixType == 2U &&
                         s_published.satellites >= (uint8_t)minSats;
     if (!s_published.valid) {
@@ -155,10 +169,61 @@ void gnssSolutionPublish(bool timeout)
         s_communication = true;
     }
 
-    /* iNav gps.c:353-360 runs the estimator after the driver copy. */
     (void)applyEstimator(&s_published, nowMs);
     publishFixState(&s_published, minSats);
 
+    s_havePublished = true;
+}
+
+void gnssSolutionPublish(bool timeout)
+{
+    if (s_hilOwns) {
+        return;
+    }
+    publishSource(&s_driver, platformMillis(), timeout);
+}
+
+void gnssSolutionWriteHil(const gnssFix_t *fix)
+{
+    if (fix == NULL) {
+        return;
+    }
+    s_hil = *fix;
+    s_haveHil = true;
+    s_hilOwns = true;
+}
+
+void gnssSolutionPublishHil(bool timeout)
+{
+    if (!s_hilOwns || !s_haveHil) {
+        return;
+    }
+    publishSource(&s_hil, platformMillis(), timeout);
+}
+
+void gnssSolutionHilReset(void)
+{
+    bool hadHil = s_hilOwns;
+
+    memset(&s_hil, 0, sizeof(s_hil));
+    s_haveHil = false;
+    s_hilOwns = false;
+
+    /*
+     * Entry without a HIL GPS block must not disturb a live real solution.
+     * Only a source that actually owned the published solution is invalidated.
+     * When it did, drop the HIL position, not just its valid bit: MSP_RAW_GPS
+     * and other readers copy lat/lon without checking valid, so keeping them
+     * would leave a HIL ghost after the session ends.
+     */
+    if (!hadHil) {
+        return;
+    }
+    memset(&s_published, 0, sizeof(s_published));
+    resetSolution(&s_published);
+    DISABLE_STATE(GPS_FIX);
+    DISABLE_STATE(GPS_ESTIMATED_FIX);
+    s_communication = false;
     s_havePublished = true;
 }
 

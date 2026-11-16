@@ -79,7 +79,23 @@ Project binding (`PROJECT_INTEGRATION`):
    `failsafe_gps_fix_estimation_delay` defaults 7 (range -1..600, minimum
    effective delay 7 s). The latter is settings-only; the 20-byte MSP failsafe
    layout does not change.
-7. Consumers: N5 navigation uses the selected fix; O4 failsafe uses
+7. GNSS source ownership: the real provider (`gnssSolutionWriteDriver()` /
+   `gnssSolutionPublish()`) and the MSP `MSP_SIMULATOR` HIL block
+   (`gnssSolutionWriteHil()` / `gnssSolutionPublishHil()`) are alternate
+   sources, never two writers to one buffer. While a HIL session owns the
+   source, real driver writes and the real publish path are ignored, so a HIL
+   position and a real no-fix/position cannot alternate in the published
+   solution. A HIL no-fix frame is a complete zeroed no-fix and never inherits
+   the real lat/lon/velocity from the driver (iNav `fc_msp.c:3998-4028`
+   advances a single buffer; the project splits the sources).
+8. `gnssSolutionHilReset()` ends HIL ownership on HIL entry, explicit
+   disconnect and the `hilTick()` timeout. If HIL actually owned the published
+   solution, it clears the HIL data, invalidates that published solution
+   immediately (no HIL ghost), disables `GPS_FIX`/`GPS_ESTIMATED_FIX` and
+   clears communication. A HIL entry without a HIL GPS sample leaves a live
+   real solution untouched. The generic `gnssSolutionReset()` and timeout path
+   never clear HIL ownership.
+9. Consumers: N5 navigation uses the selected fix; O4 failsafe uses
    `GPS_FIX`/`GPS_ESTIMATED_FIX` for min-distance and
    `checkGPSFixFailsafe()`. No consumer may call `gnssSolutionHasCommunication()`
    as a fix.

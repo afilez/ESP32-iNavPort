@@ -184,7 +184,7 @@ Rules:
 | `yaw` | i16 | **deci-deg**, 0..3600 | ×10; 3600 normalizes to 0 |
 | `accel_*` | i16 | 1 g = 1000 | stage 2 only |
 | `gyro_*` | i16 | dps × 16 | `raw = wire * 32768 / (2000 * 16)` = ×1.024 |
-| GPS block (offset 2) | 24 B: `fix u8, numSat u8, lat i32, lon i32, altCm i32, speedCms i16, courseDdeg i16, velNED[3] i16` | — | parsed and injected via `gnssInjectFix()` when `FEATURE_GPS` and `HITL_HAS_NEW_GPS_DATA` are set; see §4.2a |
+| GPS block (offset 2) | 24 B: `fix u8, numSat u8, lat i32, lon i32, altCm i32, speedCms i16, courseDdeg i16, velNED[3] i16` | — | parsed and published through `gnssSolutionWriteHil()` / `gnssSolutionPublishHil()` when `FEATURE_GPS` and `HITL_HAS_NEW_GPS_DATA` are set; see §4.2a |
 | `baro`, `mag_*`, `vbat`, `airspeed` | — | — | injected through `hilInjectBaro`/`hilInjectMag`/`hilInjectVbat`/`hilInjectAirspeed` |
 | reply `roll`..`throttle` | i16 | -500..500 | clamped |
 | reply `debugIndex` | u8 | low 3 bits rotate 0..7; 0x80 airplane, 0x40 armed, 0x20 OSD disabled, 0x10 OSD missing | 0x80 always set |
@@ -232,8 +232,19 @@ ignored in full and does not refresh the session.
 
 After `version` and `flags`, the payload carries a 24-byte GPS block at offset
 2. It is parsed and published only when `FEATURE_GPS` is enabled and
-`HITL_HAS_NEW_GPS_DATA` (bit 4) is set; the fix is then injected through
-`gnssInjectFix()`. Without that flag the GNSS state is left untouched.
+`HITL_HAS_NEW_GPS_DATA` (bit 4) is set; the fix is written through
+`gnssSolutionWriteHil()` and published with `gnssSolutionPublishHil(false)`.
+Without that flag the GNSS state is left untouched.
+
+Source ownership: HIL is an alternate GNSS source, not a second writer to the
+real driver buffer. Once a HIL GPS block is written, `gnssSolutionWriteDriver()`
+and `gnssSolutionPublish()` are ignored for the rest of the session, so a HIL
+position and a real no-fix/position cannot alternate. HIL entry, explicit
+disconnect and `hilTick()` timeout call the weak `gnssSolutionHilReset()` hook.
+If HIL actually owned the published solution, it invalidates that solution and
+restores the real source; a HIL entry without a GPS sample leaves a live real
+solution untouched. A HIL `fix == 0` frame publishes a complete zeroed no-fix
+and never inherits the real lat/lon/velocity.
 
 Field layout (little-endian, packed):
 
@@ -262,8 +273,9 @@ satisfied from the HIL GPS block.
 Evidence for this path is host tests plus one synthetic board check: a
 `MSP_SIMULATOR` v2 frame with `HITL_HAS_NEW_GPS_DATA` sent to `/dev/ttyACM0`
 made `MSP_RAW_GPS` return `fix=3`, `satellites=11` and the injected
-latitude/longitude, confirming the parse -> `gnssInjectFix()` -> `gnssGetFix()`
-path on the board. A >1 h X-Plane 12 HIL session on 2026-11-08 then confirmed
+latitude/longitude, confirming the parse ->
+`gnssSolutionWriteHil()`/`gnssSolutionPublishHil()` -> `gnssGetFix()` path on
+the board. A >1 h X-Plane 12 HIL session on 2026-11-08 then confirmed
 the live path: HIL navigation health no longer blocked, launch assist and RTH
 worked, the attitude loop stayed normal, and the run had no false HIL timeout.
 Real GNSS hardware and real flight are still pending.
@@ -512,9 +524,10 @@ the test constructs the 67 bytes and asserts each field.
 - parse a frame with `version = 3` and assert it is ignored;
 - parse a version-1, flags-0 frame and assert the session exits;
 - parse a frame shorter than 58 bytes and assert it is ignored;
-- assert the HIL GPS block is parsed and published through `gnssInjectFix()`
-  only when `FEATURE_GPS` and `HITL_HAS_NEW_GPS_DATA` are set, and that a
-  frame without the flag leaves the GNSS state untouched;
+- assert the HIL GPS block is parsed and published through
+  `gnssSolutionWriteHil()` / `gnssSolutionPublishHil()` only when `FEATURE_GPS`
+  and `HITL_HAS_NEW_GPS_DATA` are set, and that a frame without the flag
+  leaves the GNSS state untouched;
 - reject a bad CRC at the MSP layer and assert no dispatch;
 - assert `hilActive()` is false at boot and true only after `HITL_ENABLE`;
 - assert timeout exit at 501 ms and no exit at 499 ms;
