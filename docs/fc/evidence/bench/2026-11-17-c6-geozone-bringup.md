@@ -29,11 +29,68 @@ Plan: `.sisyphus/plans/fc-control-config-geozone-remediation.md` §4 Bench
 
 | Item | Reason |
 |---|---|
-| Geozone enters/exits a zone, avoid/pos-hold/RTH action, OSD fence messages | Requires a healthy position estimate. `gpssats` reports one satellite, `quality: 3 (Signal detected but unusable)`; `sensors`/`GPS` reports no fix, so `navigationPositionEstimateIsHealthy()` is false and `geozoneInit()` has no origin. |
-| Arming blocked by geozone (`0x40`) | Same prerequisite. Observed arming flags with HIL injection attempts stayed `0x00040000` (`RC_LINK`, no receiver wired). |
-| Turn-assistant rate comparison, manual-vs-STAB yaw direction | Needs a receiver link (no receiver attached: `RX rate: n/a`) and physical surface observation. |
+| Geozone avoid / pos-hold / RTH execution and the OSD fence messages | Need an armed flight state with attitude and an active navigation mode; the bench is disarmed, has no receiver (`RX rate: n/a`) and no attitude truth. |
+| Turn-assistant rate comparison, manual-vs-STAB yaw direction | Needs a receiver link and physical surface observation. |
 
-### What was tried for the GPS prerequisite (and what it proved)
+The two position-dependent items that used to be listed here (arming block
+`0x40`, zone entry/exit) are now verified through HIL; see the next section.
+
+## HIL GNSS path and the geozone arming gate (verified)
+
+Reference (project authority, `/home/felix/Downloads/inav`):
+
+- `src/main/io/gps.c:541-553`: under `ARMING_FLAG(SIMULATOR_MODE_HITL)` the GPS
+  task forces `GPS_RUNNING`/`SENSOR_GPS` and returns; the protocol timeout and
+  every reset are skipped. `HITL_GPS_TIMEOUT` selects the timeout path instead.
+- `src/main/io/gps.c:566-573`: without HIL, a solution older than the protocol
+  timeout is cleared (`fixType = GPS_NO_FIX`).
+- `src/main/fc/fc_msp.c:2783-2810`: `MSP_SET_RAW_GPS` writes the solution
+  directly and leaves the timeout clock alone.
+
+The project had the HIL source (`s_hilOwns`) and the state machine, but
+`gnssSolutionTick()` ran `RUNNING -> LOST -> INITIALIZING -> gnssSolutionReset()`
+unconditionally, so an injected solution was wiped. Fixed by porting the
+`gps.c:541-553` branch (`main/nav/gnss_solution.c`), with the HIL flag bits moved
+next to the other runtime flags (`main/fc/runtime_config.h`, official values from
+`runtime_config.h:185-194`).
+
+Test procedure (one serial session per phase):
+
+1. Enable the feature: CLI `feature +GPS`, `save` (also keeps `GEOZONE` from the
+   earlier provisioning round).
+2. Drive HIL at 30 Hz with MSP_SIMULATOR (0x201F), format 2, flags
+   `0x11` (`HITL_ENABLE | HITL_HAS_NEW_GPS_DATA`), 54-byte payload; the 24-byte
+   GPS block is `fix u8 = 2` (project convention: 2 = 3D), `sats = 10`,
+   `lat/lon i32`, `altCm = 5000`, speed 0.
+3. Zone 0 from the earlier round: polygon, INCLUSIVE, AVOID, minAlt 0,
+   maxAlt 30000 cm, vertices `(48.0000,11.0000)`, `(48.0001,11.0000)`,
+   `(48.0000,11.0001)`.
+4. Move the injected position in 60 interpolation steps (≈9 m each) so the
+   position layer's 100 m per-sample glitch limit is not tripped
+   (`main/nav/position.c:29`, `GLITCH_LIMIT_CM 10000`).
+5. Read the arming word from MSP2_INAV_STATUS (0x2000), offset 9.
+
+Result (production build, no debug logging):
+
+```text
+outside inclusive zone : arming=0x00040040 GEOZONE=1
+after flying inside    : arming=0x00040000 GEOZONE=0
+after flying back out  : arming=0x00040040 GEOZONE=1
+```
+
+`0x40000` is `ARMING_DISABLED_RC_LINK` (no receiver wired); `0x40` is
+`ARMING_DISABLED_GEOZONE` and it follows the official inclusive-zone rule:
+outside blocks, inside clears.
+
+Two test-side corrections made during this round, not firmware defects:
+
+- an inclusive zone farther than `GEOZONE_INCLUSE_IGNORE_DISTANCE` (2 km,
+  official `navigation_geozone.c:62,1696-1712`) is disabled at init, so the
+  first attempt at a zone 111 km away could never block;
+- teleporting the position between samples is rejected by the glitch filter, so
+  the position must be walked continuously.
+
+### Earlier attempt for the GPS prerequisite (superseded)
 
 `MSP_SET_RAW_GPS` (201) injections were used to create a synthetic fix.
 

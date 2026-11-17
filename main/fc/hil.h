@@ -48,13 +48,8 @@
  */
 #define HIL_MAX_SAMPLE_AGE_MS   50U
 
-/* Simulator flags word bits used by this tree.
- * iNav runtime_config.h:186-197:
- *   HITL_SIMULATE_BATTERY = 1 << 1
- *   HITL_USE_IMU          = 1 << 3
- */
-#define HIL_FLAG_SIMULATE_BATTERY (1u << 1)
-#define HIL_FLAG_USE_IMU          (1u << 3)
+/* Simulator flags word: the bit values live with the runtime flags. */
+#include "fc/runtime_config.h"
 
 /*
  * Injected attitude truth (deci-degrees on the wire, centi-degrees here).

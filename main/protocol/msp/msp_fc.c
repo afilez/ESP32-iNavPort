@@ -135,8 +135,6 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_HITL_EXT_BATTERY_VOLTAGE (1u << 5)
 #define MSP_FC_HITL_AIRSPEED     (1u << 6)
 #define MSP_FC_HITL_EXTENDED_FLAGS (1u << 7)
-/* Bit 8 of the extended flags word; never an alias for new GPS data. */
-#define MSP_FC_HITL_GPS_TIMEOUT  (1u << 8)
 /* version+flags, GPS, attitude, accel, gyro, baro and mag (fc_msp.c:3990-4065). */
 #define MSP_FC_SIMULATOR_BASE_SIZE (2 + 24 + 6 + 6 + 6 + 4 + 6)
 #define MSP_FC_SIMULATOR_OSD_SIZE 400u

@@ -24,6 +24,15 @@ __attribute__((weak)) bool updateEstimatedGPSFix(gnssFix_t *fix,
                                                 uint32_t nowMs);
 __attribute__((weak)) void gpsFixEstimatorReset(void);
 
+/*
+ * HIL state, read only by gnssSolutionTick().  iNav gps.c:541-553 keys the
+ * HIL bypass on ARMING_FLAG(SIMULATOR_MODE_HITL) and HITL_GPS_TIMEOUT; host
+ * suites that do not link fc/hil.c resolve both to NULL and keep the normal
+ * protocol timeout, exactly as before.
+ */
+__attribute__((weak)) bool hilIsActive(void);
+__attribute__((weak)) uint16_t hilGetSimulatorFlags(void);
+
 #define GNSS_INIT_DELAY_MS 500U
 #define GNSS_MIN_SATS_DEFAULT 6
 
@@ -280,6 +289,35 @@ void gnssSolutionTick(void)
         s_communication = false;
         s_published.fixType = 0U;
         s_published.valid = false;
+        return;
+    }
+
+    /*
+     * iNav gps.c:541-553: under HITL the GPS task owns the solution, so
+     * gpsUpdate() skips the protocol timeout and every reset.  HITL_GPS_TIMEOUT
+     * selects the timeout path instead.  The project's consumers age the
+     * solution by timestampMs, which iNav does not have, so the held solution
+     * is stamped "now" while HIL owns it.
+     */
+    if (hilIsActive != NULL && hilIsActive()) {
+        if (hilGetSimulatorFlags != NULL &&
+            (hilGetSimulatorFlags() & HIL_FLAG_GPS_TIMEOUT) != 0U) {
+            gnssStatsTimeout();
+            s_state = GNSS_STATE_LOST;
+            s_lastStateSwitchMs = nowMs;
+            s_communication = false;
+            resetSolution(&s_published);
+            if (applyEstimator(&s_published, nowMs) &&
+                s_published.fixType == 2U) {
+                s_published.timestampMs = nowMs;
+            }
+            publishFixState(&s_published, minSatelliteCount());
+            return;
+        }
+        s_state = GNSS_STATE_RUNNING;
+        s_lastStateSwitchMs = nowMs;
+        s_communication = true;
+        s_published.timestampMs = nowMs;
         return;
     }
 

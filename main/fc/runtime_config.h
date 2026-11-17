@@ -56,3 +56,12 @@ typedef enum {
 #define STATE(mask)         (stateFlags & (mask))
 
 extern uint32_t stateFlags;
+
+/*
+ * MSP_SIMULATOR flags word (HITL).  Bit values are iNav 8.0
+ * runtime_config.h:185-197; HITL_GPS_TIMEOUT is bit 8 of the flags word,
+ * which is why the extended-flags byte has to be present.
+ */
+#define HIL_FLAG_SIMULATE_BATTERY (1u << 1)  /* HITL_SIMULATE_BATTERY */
+#define HIL_FLAG_USE_IMU          (1u << 3)  /* HITL_USE_IMU */
+#define HIL_FLAG_GPS_TIMEOUT      (1u << 8)  /* HITL_GPS_TIMEOUT */
