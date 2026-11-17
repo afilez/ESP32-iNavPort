@@ -1704,6 +1704,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_position.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_throttle.c
     ${CMAKE_SOURCE_DIR}/../main/nav/wind_estimator.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/safehome.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
@@ -1851,7 +1852,10 @@ add_test(NAME test_geozone COMMAND test_geozone)
 
 add_executable(test_safehome
     spec/test_safehome.c
+    spec/mocks/fake_clock.c
     ${CMAKE_SOURCE_DIR}/../main/nav/safehome.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/position.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
@@ -1861,7 +1865,7 @@ add_executable(test_safehome
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_safehome PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
+target_compile_definitions(test_safehome PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
 target_link_libraries(test_safehome fixmath_host m)
 add_test(NAME test_safehome COMMAND test_safehome)
 

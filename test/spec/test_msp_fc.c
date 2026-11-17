@@ -28,6 +28,7 @@
 #include "nav/geozone.h"
 #include "nav/mission.h"
 #include "nav/position.h"
+#include "nav/safehome.h"
 #include "nav/waypoint.h"
 #include "osd/osd.h"
 #include "pwm/output_slot.h"
@@ -6378,6 +6379,7 @@ static void test_safehome_payload(void)
     uint8_t reply[16];
     int replyLen = -1;
 
+    safehomeReset();
     memset(reply, 0xAA, sizeof(reply));
     TEST_ASSERT_TRUE(runCommand(0x2038, inRange, 1, reply, (int)sizeof(reply),
                                 &replyLen));
@@ -6391,6 +6393,83 @@ static void test_safehome_payload(void)
                                  &replyLen));
     TEST_ASSERT_FALSE(runCommand(0x2038, outOfRange, 1, reply,
                                  (int)sizeof(reply), &replyLen));
+}
+
+static void test_set_safehome_round_trip(void)
+{
+    uint8_t payload[10];
+    uint8_t readback[1] = {3};
+    uint8_t reply[16];
+    int replyLen;
+
+    safehomeReset();
+    memset(payload, 0, sizeof(payload));
+    payload[0] = 3;
+    payload[1] = 1;
+    payload[2] = 0x80; /* lat 450000000 = 0x1AD27480, little endian */
+    payload[3] = 0x74;
+    payload[4] = 0xD2;
+    payload[5] = 0x1A;
+    payload[9] = 0xE0; /* lon 0xE0000000 */
+
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_SAFEHOME, payload, 10,
+                                        reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(1, safeHomeConfig[3].enabled);
+    TEST_ASSERT_EQUAL_INT32(450000000, safeHomeConfig[3].lat);
+    TEST_ASSERT_EQUAL_INT32((int32_t)0xE0000000U, safeHomeConfig[3].lon);
+
+    replyLen = runRequest(MSP2_INAV_SAFEHOME, readback, 1, reply,
+                          sizeof(reply));
+    TEST_ASSERT_EQUAL_INT(10, replyLen);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(payload, reply, 10);
+}
+
+static void test_set_safehome_rejects_bad_size_or_index(void)
+{
+    uint8_t payload[10];
+    uint8_t reply[16];
+
+    safehomeReset();
+    memset(payload, 0, sizeof(payload));
+    payload[0] = 0;
+    payload[1] = 1;
+
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_SAFEHOME, payload, 9,
+                                         reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(0, safeHomeConfig[0].enabled);
+
+    payload[0] = MAX_SAFE_HOMES;
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_SAFEHOME, payload, 10,
+                                         reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(0, safeHomeConfig[0].enabled);
+}
+
+static void test_set_safehome_clears_fw_approach_slot(void)
+{
+    uint8_t payload[10];
+    uint8_t reply[16];
+    navFwAutolandApproach_t approach;
+
+    safehomeReset();
+    resetFwAutolandApproach(-1);
+    memset(&approach, 0, sizeof(approach));
+    approach.approachAlt = 12000;
+    approach.landAlt = 3000;
+    approach.landApproachHeading1 = 180;
+    approach.landApproachHeading2 = 270;
+    TEST_ASSERT_TRUE(fwAutolandSetApproach(2, &approach));
+    TEST_ASSERT_EQUAL_INT32(12000, fwAutolandApproach(2)->approachAlt);
+
+    memset(payload, 0, sizeof(payload));
+    payload[0] = 2;
+    payload[1] = 1;
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_SAFEHOME, payload, 10,
+                                        reply, sizeof(reply)));
+
+    TEST_ASSERT_EQUAL_INT32(0, fwAutolandApproach(2)->approachAlt);
+    TEST_ASSERT_EQUAL_INT32(0, fwAutolandApproach(2)->landAlt);
+    TEST_ASSERT_EQUAL_INT16(0, fwAutolandApproach(2)->landApproachHeading1);
+    TEST_ASSERT_EQUAL_INT16(0, fwAutolandApproach(2)->landApproachHeading2);
 }
 
 static void test_altitude_payload(void)
@@ -8096,15 +8175,19 @@ static void test_fw_approach_configurator_sequence(void)
                                 ->approachAlt);
 }
 
-/* No safehome store exists: safehome slots accept writes but always read zero. */
-static void test_fw_approach_safehome_slots_have_no_store(void)
+/*
+ * Slots 0..7 are the safehome-indexed approaches.  They share the 17-entry
+ * fw_autoland array, so MSP2_INAV_SET_FW_APPROACH round-trips and
+ * MSP2_INAV_SET_SAFEHOME clears the matching slot.
+ */
+static void test_fw_approach_safehome_slots_round_trip(void)
 {
     uint8_t payload[MSP_FC_FW_APPROACH_SIZE];
     uint8_t reply[32];
     uint8_t index = 0;
     int replyLen;
-    int i;
 
+    resetFwAutolandApproach(-1);
     memset(payload, 0, sizeof(payload));
     putLe32(&payload[1], 4321U);
     putLe32(&payload[5], 1234U);
@@ -8121,10 +8204,7 @@ static void test_fw_approach_safehome_slots_have_no_store(void)
         replyLen = runRequest(MSP2_INAV_FW_APPROACH, &index, 1, reply,
                               sizeof(reply));
         TEST_ASSERT_EQUAL_INT(MSP_FC_FW_APPROACH_SIZE, replyLen);
-        TEST_ASSERT_EQUAL_HEX8(index, reply[0]);
-        for (i = 1; i < MSP_FC_FW_APPROACH_SIZE; i++) {
-            TEST_ASSERT_EQUAL_HEX8(0, reply[i]);
-        }
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(payload, reply, MSP_FC_FW_APPROACH_SIZE);
     }
 }
 
@@ -8773,7 +8853,7 @@ int main(void)
     RUN_TEST(test_wp_getinfo_reports_count_and_validity);
     RUN_TEST(test_fw_approach_command_names);
     RUN_TEST(test_fw_approach_configurator_sequence);
-    RUN_TEST(test_fw_approach_safehome_slots_have_no_store);
+    RUN_TEST(test_fw_approach_safehome_slots_round_trip);
     RUN_TEST(test_fw_approach_rejects_bad_length_and_index);
     RUN_TEST(test_mission_save_then_load_round_trip);
     RUN_TEST(test_mission_commands_reject_wrong_payload_length);
@@ -8905,6 +8985,9 @@ int main(void)
     RUN_TEST(test_logic_conditions_set_round_trip);
     RUN_TEST(test_logic_conditions_status_is_256_zero_bytes);
     RUN_TEST(test_safehome_payload);
+    RUN_TEST(test_set_safehome_round_trip);
+    RUN_TEST(test_set_safehome_rejects_bad_size_or_index);
+    RUN_TEST(test_set_safehome_clears_fw_approach_slot);
     RUN_TEST(test_altitude_payload);
     RUN_TEST(test_altitude_without_estimate_is_zero);
     RUN_TEST(test_altitude_barometer_value_tracks_ground_relative_altitude);

@@ -42,6 +42,7 @@
 #include "osd/osd.h"
 #include "nav/fw_autoland.h"
 #include "nav/geozone.h"
+#include "nav/safehome.h"
 #include "nav/alt_estimator.h"
 #include "nav/gnss_solution.h"
 #include "nav/gnss_uart.h"
@@ -88,6 +89,9 @@ __attribute__((weak)) const navFwAutolandApproach_t *fwAutolandApproach(
     uint8_t index);
 __attribute__((weak)) bool fwAutolandSetApproach(
     uint8_t index, const navFwAutolandApproach_t *approach);
+__attribute__((weak)) void resetFwAutolandApproach(int8_t index);
+__attribute__((weak)) const navSafeHome_t *safeHomeConfigAt(uint8_t index);
+__attribute__((weak)) navSafeHome_t *safeHomeConfigMutable(uint8_t index);
 __attribute__((weak)) bool loadNonVolatileWaypointList(bool clearIfLoaded);
 __attribute__((weak)) bool saveNonVolatileWaypointList(void);
 __attribute__((weak)) bool sensorBusGetBaro(baroSample_t *out);
@@ -381,6 +385,8 @@ _Static_assert(FW_AUTOLAND_APPROACH_COUNT == MSP_FC_FW_APPROACH_COUNT,
                "MSP approach slots must match the autoland array");
 _Static_assert(FW_AUTOLAND_MISSION_APPROACH_BASE == MSP_FC_MAX_SAFE_HOMES,
                "mission approach base must match the safehome slots");
+_Static_assert(MAX_SAFE_HOMES == MSP_FC_MAX_SAFE_HOMES,
+               "safehome store width must match the MSP record width");
 
 /* iNav battery enums (inav-6.0/src/main/sensors/battery_config_structs.h:35-45). */
 #define MSP_FC_BAT_VOLTAGE_RAW     0
@@ -2796,34 +2802,74 @@ static int sizeOutputMapping(const mspPacket_t *request)
 
 /*
  * MSP2_INAV_SAFEHOME (0x2038): one request byte (the home index) and a reply
- * of index, enabled, lat, lon (inav-6.0/src/main/fc/fc_msp.c:1672-1684).
- * There is no safe-home store in this firmware, so a valid index reports a
- * disabled home at 0/0 and an out-of-range index is an error, as in iNav.
+ * of index, enabled, lat, lon (inav-8.0 fc_msp.c:1748-1760).  An index past
+ * MAX_SAFE_HOMES - 1 is an error.
  */
 static int handleSafeHome(const mspPacket_t *request, uint8_t *reply,
                           int replySize)
 {
+    const navSafeHome_t *home;
     uint8_t index;
 
     if (request->dataSize < 1 || replySize < MSP_FC_SAFEHOME_SIZE) {
         return -1;
     }
     index = request->payload[0];
-    if (index >= MSP_FC_MAX_SAFE_HOMES) {
+    if (index >= MAX_SAFE_HOMES || safeHomeConfigAt == NULL) {
         return -1;
     }
-    memset(reply, 0, MSP_FC_SAFEHOME_SIZE);
+    home = safeHomeConfigAt(index);
+    if (home == NULL) {
+        return -1;
+    }
     reply[0] = index;
+    reply[1] = home->enabled;
+    putU32(&reply[2], (uint32_t)home->lat);
+    putU32(&reply[6], (uint32_t)home->lon);
     return MSP_FC_SAFEHOME_SIZE;
+}
+
+/*
+ * MSP2_INAV_SET_SAFEHOME (0x2039), inav-8.0 fc_msp.c:3377-3391.  Exactly ten
+ * bytes in the read field order; the matching FW autoland approach slot is
+ * cleared, so a new safehome cannot keep stale approach geometry.
+ */
+static int handleSetSafeHome(const mspPacket_t *request, uint8_t *reply,
+                             int replySize)
+{
+    const uint8_t *payload = request->payload;
+    navSafeHome_t *home;
+    uint8_t index;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_SAFEHOME_SIZE) {
+        return -1;
+    }
+    index = payload[0];
+    if (index >= MAX_SAFE_HOMES || safeHomeConfigMutable == NULL) {
+        return -1;
+    }
+    home = safeHomeConfigMutable(index);
+    if (home == NULL) {
+        return -1;
+    }
+    home->enabled = payload[1];
+    home->lat = (int32_t)readU32(&payload[2]);
+    home->lon = (int32_t)readU32(&payload[6]);
+    if (resetFwAutolandApproach != NULL) {
+        resetFwAutolandApproach((int8_t)index);
+    }
+    return 0;
 }
 
 /*
  * MSP2_INAV_FW_APPROACH (0x204A), iNav 8.0 fc_msp.c:1766-1782.  One request
  * byte selects the slot; the 15-byte reply keeps iNav's field order and
- * widths.  Slots 0..7 are safehome approaches: this firmware has no safehome
- * store, so they always read as a zero entry.  Slots 8..16 are the mission
- * approaches owned by nav/fw_autoland.c.  The Configurator's load chain
- * requests every slot 0..16 before MSP_WP.
+ * widths.  Slots 0..7 are the safehome-indexed approaches and slots 8..16 are
+ * the mission approaches; both live in nav/fw_autoland.c's 17-entry PG array.
+ * MSP2_INAV_SET_SAFEHOME clears the matching slot.  The Configurator's load
+ * chain requests every slot 0..16 before MSP_WP.
  */
 static int handleFwApproach(const mspPacket_t *request, uint8_t *reply,
                             int replySize)
@@ -2839,16 +2885,12 @@ static int handleFwApproach(const mspPacket_t *request, uint8_t *reply,
         return -1;
     }
 
-    memset(reply, 0, MSP_FC_FW_APPROACH_SIZE);
-    reply[0] = index;
-    if (index < FW_AUTOLAND_MISSION_APPROACH_BASE) {
-        return MSP_FC_FW_APPROACH_SIZE;
-    }
-
     approach = fwAutolandApproach != NULL ? fwAutolandApproach(index) : NULL;
     if (approach == NULL) {
         return -1;
     }
+    memset(reply, 0, MSP_FC_FW_APPROACH_SIZE);
+    reply[0] = index;
     putU32(&reply[1], (uint32_t)approach->approachAlt);
     putU32(&reply[5], (uint32_t)approach->landAlt);
     reply[9] = (uint8_t)approach->approachDirection;
@@ -2860,9 +2902,9 @@ static int handleFwApproach(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP2_INAV_SET_FW_APPROACH (0x204B), iNav 8.0 fc_msp.c:3314-3334.  Exactly
- * 15 bytes in the read field order; an index past 16 is an error.  Safehome
- * slots are accepted and discarded because there is no safehome store, while
- * mission slots 8..16 reach fwAutolandSetApproach().
+ * 15 bytes in the read field order; an index past 16 is an error.  Every slot
+ * reaches fwAutolandSetApproach(); MSP2_INAV_SET_SAFEHOME owns clearing the
+ * safehome-indexed slots 0..7.
  */
 static int handleSetFwApproach(const mspPacket_t *request, uint8_t *reply,
                                int replySize)
@@ -2879,9 +2921,6 @@ static int handleSetFwApproach(const mspPacket_t *request, uint8_t *reply,
     index = payload[0];
     if (index >= MSP_FC_FW_APPROACH_COUNT) {
         return -1;
-    }
-    if (index < FW_AUTOLAND_MISSION_APPROACH_BASE) {
-        return 0;
     }
 
     memset(&approach, 0, sizeof(approach));
@@ -6366,6 +6405,8 @@ static const mspFcCommand_t s_commands[] = {
      NULL},
     {MSP2_SET_PID, "MSP2_SET_PID", 0, NULL, NULL, handlePidWrite},
     {MSP2_INAV_SAFEHOME, "MSP2_INAV_SAFEHOME", 0, NULL, NULL, handleSafeHome},
+    {MSP2_INAV_SET_SAFEHOME, "MSP2_INAV_SET_SAFEHOME", 0, NULL, NULL,
+     handleSetSafeHome},
     {MSP2_INAV_FW_APPROACH, "MSP2_INAV_FW_APPROACH", 0, NULL, NULL,
      handleFwApproach},
     {MSP2_INAV_SET_FW_APPROACH, "MSP2_INAV_SET_FW_APPROACH", 0, NULL, NULL,

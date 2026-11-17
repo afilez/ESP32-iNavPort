@@ -23,6 +23,7 @@
 #include "fixed.h"
 #include "nav/alt_estimator.h"
 #include "nav/position.h"
+#include "nav/safehome.h"
 #include "platform.h"
 
 #pragma weak windEstimatorValid
@@ -220,12 +221,29 @@ static void navClearOutput(controlSetpoint_t *out)
 
 static void navSyncHome(void)
 {
+    static int32_t s_safehomeOriginLatE7;
+    static int32_t s_safehomeOriginLonE7;
+    static bool s_safehomeOriginValid;
     int32_t latE7;
     int32_t lonE7;
 
     if (!positionGetOrigin(&latE7, &lonE7)) {
         return;
     }
+    /*
+     * iNav captures the nearest safehome when home (the origin) is set
+     * (navigation.c:3385-3387) and applies safehome_usage_mode on every
+     * navigation pass (checkSafeHomeState, navigation.c:3261-3291).
+     */
+    if (!s_safehomeOriginValid || latE7 != s_safehomeOriginLatE7 ||
+        lonE7 != s_safehomeOriginLonE7) {
+        s_safehomeOriginLatE7 = latE7;
+        s_safehomeOriginLonE7 = lonE7;
+        s_safehomeOriginValid = true;
+        (void)safehomeFindNearest();
+    }
+    safehomeCheckState(s_rthActive || s_forcedRth, s_forcedRth);
+    (void)safehomeAppliedHomeE7(&latE7, &lonE7);
     s_home.lat = latE7;
     s_home.lon = lonE7;
     s_home.alt = 0;

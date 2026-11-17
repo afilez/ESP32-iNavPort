@@ -29,6 +29,7 @@
 #include "nav/geozone.h"
 #include "nav/mission.h"
 #include "nav/nav.h"
+#include "nav/safehome.h"
 #include "nav/gnss_uart.h"
 #include "nav/ubx_parse.h"
 #include "nav/waypoint.h"
@@ -76,6 +77,13 @@ extern bool geozoneSetVertex(uint8_t zoneId, uint8_t vertexId, int32_t lat,
 extern int8_t geozoneGetVertexIdx(uint8_t zoneId, uint8_t vertexId)
     __attribute__((weak));
 extern uint8_t geozoneGetUsedVerticesCount(void) __attribute__((weak));
+
+/* Host console targets may compile this file without nav/safehome.c. */
+extern void safehomeReset(void) __attribute__((weak));
+extern const navSafeHome_t *safeHomeConfigAt(uint8_t index)
+    __attribute__((weak));
+extern navSafeHome_t *safeHomeConfigMutable(uint8_t index)
+    __attribute__((weak));
 
 /* Host console targets do not link the platform boot-record backend. */
 extern bool halBootRecordGet(hal_boot_record_t *out) __attribute__((weak));
@@ -199,6 +207,7 @@ typedef enum {
     DUMP_BLOCK_ADJRANGE,
     DUMP_BLOCK_SMIX,
     DUMP_BLOCK_SERVO,
+    DUMP_BLOCK_SAFEHOME,
     DUMP_BLOCK_GEOZONE,
     DUMP_BLOCK_GEOZONE_VERTICES,
     DUMP_BLOCK_SET,
@@ -262,6 +271,7 @@ static bool cmdMixerProfile(int argc, char **argv);
 static bool cmdSmix(int argc, char **argv);
 static bool cmdServo(int argc, char **argv);
 static bool cmdGeozone(int argc, char **argv);
+static bool cmdSafehome(int argc, char **argv);
 static bool cmdMap(int argc, char **argv);
 static bool cmdRxRange(int argc, char **argv);
 static bool cmdMixer(int argc, char **argv);
@@ -365,7 +375,7 @@ static const consoleCmdDef_t s_defaultCommands[] = {
       " - show receiver provider, link state and channels" },
 #endif
     { "rxrange", cmdRxRange, " - configure rx channel ranges" },
-    { "safehome", cmdStub, " - safe home list" },
+    { "safehome", cmdSafehome, " - safe home list" },
     { "save", cmdSave, " - save and reboot" },
 #ifndef CONSOLE_NO_SENSOR_TASKS
     { "sensors", cmdSensors, " - show sensor status" },
@@ -2792,6 +2802,78 @@ static bool cmdGeozone(int argc, char **argv)
 }
 
 /*
+ * Safehome rows, ported from iNav 8.0.0 fc/cli.c:1504-1519 (`printSafeHomes`)
+ * and 1521-1563 (`cliSafeHomes`).  Row format is the official
+ * "safehome %u %u %d %d" (index, enabled, lat, lon).
+ */
+#define CLI_SAFEHOME_ERROR                                                    \
+    "### ERROR: safehome expects <index 0..7> <enabled 0|1> <lat> <lon>, "    \
+    "or reset\r\n"
+
+static void writeSafehomeLine(uint8_t index)
+{
+    const navSafeHome_t *home =
+        safeHomeConfigAt != NULL ? safeHomeConfigAt(index) : NULL;
+    char line[80];
+    int n;
+
+    if (home == NULL) {
+        return;
+    }
+    n = snprintf(line, sizeof(line), "safehome %u %u %d %d\r\n",
+                 (unsigned)index, (unsigned)home->enabled, (int)home->lat,
+                 (int)home->lon);
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+}
+
+static bool cmdSafehome(int argc, char **argv)
+{
+    navSafeHome_t *home;
+    long long index;
+    long long enabled;
+    long long lat;
+    long long lon;
+
+    if (safeHomeConfigAt == NULL || safeHomeConfigMutable == NULL) {
+        writeStr(CLI_UNAVAILABLE);
+        return false;
+    }
+    if (argc == 1) {
+        for (uint8_t i = 0; i < MAX_SAFE_HOMES; i++) {
+            writeSafehomeLine(i);
+        }
+        return true;
+    }
+    if (asciiEqualsIgnoreCase(argv[1], "reset")) {
+        if (safehomeReset == NULL) {
+            writeStr(CLI_UNAVAILABLE);
+            return false;
+        }
+        safehomeReset();
+        return true;
+    }
+    if (argc != 5 ||
+        !parseBounded(argv[1], 0, MAX_SAFE_HOMES - 1, &index) ||
+        !parseBounded(argv[2], 0, 1, &enabled) ||
+        !parseBounded(argv[3], INT32_MIN, INT32_MAX, &lat) ||
+        !parseBounded(argv[4], INT32_MIN, INT32_MAX, &lon)) {
+        writeStr(CLI_SAFEHOME_ERROR);
+        return false;
+    }
+    home = safeHomeConfigMutable((uint8_t)index);
+    if (home == NULL) {
+        writeStr(CLI_SAFEHOME_ERROR);
+        return false;
+    }
+    home->enabled = (uint8_t)enabled;
+    home->lat = (int32_t)lat;
+    home->lon = (int32_t)lon;
+    return true;
+}
+
+/*
  * Receiver map vocabulary, in app-visible order: AETR1234.  The map string is
  * indexed by physical receiver channel and names the function on that channel,
  * matching iNav's printMap()/parseRcChannels() convention.
@@ -4185,6 +4267,56 @@ static bool geozoneDumpHasVertices(void)
     return false;
 }
 
+static bool safehomeDumpHasRows(void)
+{
+    for (uint8_t i = 0; i < MAX_SAFE_HOMES; i++) {
+        const navSafeHome_t *home =
+            safeHomeConfigAt != NULL ? safeHomeConfigAt(i) : NULL;
+
+        if (home == NULL) {
+            return false;
+        }
+        if (home->enabled != 0 || home->lat != 0 || home->lon != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/*
+ * iNav prints all eight safehome rows (fc/cli.c:4449-4451); `diff` skips the
+ * block when every row is at the factory zero, which keeps `diff all`
+ * idempotent while replaying a configured block reproduces the same load.
+ */
+static dumpStep_t dumpNextSafehome(int *lines)
+{
+    if (!s_dumpBlockStarted) {
+        if (safeHomeConfigAt == NULL) {
+            return DUMP_STEP_DONE;
+        }
+        if (s_dumpIsDiff && !safehomeDumpHasRows()) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# safehome\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (s_dumpIndex < MAX_SAFE_HOMES) {
+        uint8_t index = (uint8_t)s_dumpIndex;
+
+        ++s_dumpIndex;
+        if (*lines + 1 > 4) {
+            --s_dumpIndex;
+            return DUMP_STEP_PAUSED;
+        }
+        writeSafehomeLine(index);
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    return DUMP_STEP_DONE;
+}
+
 /*
  * iNav dumps the whole 63/126 record arrays but its CLI refuses a zone with
  * vertexCount 0, so the unused rows cannot be replayed.  Only configured
@@ -4396,6 +4528,9 @@ static void serviceDump(void)
             break;
         case DUMP_BLOCK_SERVO:
             step = dumpNextServo(&lines);
+            break;
+        case DUMP_BLOCK_SAFEHOME:
+            step = dumpNextSafehome(&lines);
             break;
         case DUMP_BLOCK_GEOZONE:
             step = dumpNextGeozone(&lines);

@@ -164,7 +164,8 @@ void mspFcWriteInavMixer(uint8_t *reply);
 #define MSP2_INAV_GEOZONE_VERTEX    0x2212  /* iNav msp_protocol_v2_inav.h:121 */
 #define MSP2_INAV_SET_GEOZONE_VERTEX 0x2213 /* iNav msp_protocol_v2_inav.h:122 */
 #define MSP2_INAV_SET_TIMER_OUTPUT_MODE 0x200F /* iNav msp_protocol_v2_inav.h:36 */
-#define MSP2_INAV_SAFEHOME          0x2038  /* iNav msp_protocol_v2_inav.h:84 */
+#define MSP2_INAV_SAFEHOME          0x2038  /* iNav msp_protocol_v2_inav.h:85 */
+#define MSP2_INAV_SET_SAFEHOME      0x2039  /* iNav msp_protocol_v2_inav.h:86 */
 #define MSP2_INAV_FW_APPROACH       0x204A  /* iNav msp_protocol_v2_inav.h:97 */
 #define MSP2_INAV_SET_FW_APPROACH   0x204B  /* iNav msp_protocol_v2_inav.h:98 */
 #define MSP_FC_FW_APPROACH_SIZE     15

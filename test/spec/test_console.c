@@ -29,6 +29,7 @@
 #include "nav/mission.h"
 #include "nav/geozone.h"
 #include "nav/nav.h"
+#include "nav/safehome.h"
 #include "nav/gnss_uart.h"
 #include "nav/ubx_parse.h"
 #include "nav/waypoint.h"
@@ -333,7 +334,6 @@ static const char *const s_stubNames[] = {
     "blackbox", "flash_erase", "flash_info", "flash_read", "flash_write",
     "fwapproach", "ledpinpwm", "memory",
     "msc", "play_sound",
-    "safehome",
     "serialpassthrough",
     "osd_custom_elements", "sd_info", "temp_sensor",
     "osd_layout", "timer_output_mode"
@@ -374,6 +374,7 @@ void setUp(void)
     mockMspSerialReset();
     serialInit();
     mspSerialInit();
+    safehomeReset();
     sensorBusTestReset();
     schedulerTestReset();
     rxStubReset();
@@ -1034,6 +1035,14 @@ static void expectedAppendDumpBlocks(void)
                  (unsigned)i, (int)servoParams[i].min,
                  (int)servoParams[i].max, (int)servoParams[i].middle,
                  (int)servoParams[i].rate);
+        expectedAppend(line);
+    }
+
+    expectedAppend("\r\n# safehome\r\n");
+    for (uint8_t i = 0; i < MAX_SAFE_HOMES; i++) {
+        snprintf(line, sizeof(line), "safehome %u %u %d %d\r\n",
+                 (unsigned)i, (unsigned)safeHomeConfig[i].enabled,
+                 (int)safeHomeConfig[i].lat, (int)safeHomeConfig[i].lon);
         expectedAppend(line);
     }
 
@@ -6814,6 +6823,146 @@ static void test_geozone_dump_and_diff_round_trip(void)
     TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "geozone"));
 }
 
+static void test_safehome_cli_lists_and_writes(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+    safehomeReset();
+
+    feedText("safehome\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "safehome 0 0 0 0\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "safehome 7 0 0 0\r\n"));
+
+    fcConsoleStubClearCapture();
+    feedText("safehome 2 1 12345 -67890\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT8(1, safeHomeConfig[2].enabled);
+    TEST_ASSERT_EQUAL_INT32(12345, safeHomeConfig[2].lat);
+    TEST_ASSERT_EQUAL_INT32(-67890, safeHomeConfig[2].lon);
+
+    fcConsoleStubClearCapture();
+    feedText("safehome\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "safehome 2 1 12345 -67890\r\n"));
+
+    fcConsoleStubClearCapture();
+    feedText("safehome 8 1 0 0\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "### ERROR: safehome expects"));
+    TEST_ASSERT_EQUAL_UINT8(0, safeHomeConfig[0].enabled);
+}
+
+static void test_safehome_cli_reset_is_idempotent(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+    safehomeReset();
+
+    feedText("safehome 1 1 1000 2000\r\n");
+    feedText("safehome 5 1 -1000 -2000\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT8(1, safeHomeConfig[1].enabled);
+
+    fcConsoleStubClearCapture();
+    feedText("safehome reset\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT8(0, safeHomeConfig[1].enabled);
+    TEST_ASSERT_EQUAL_INT32(0, safeHomeConfig[1].lat);
+    TEST_ASSERT_EQUAL_UINT8(0, safeHomeConfig[5].enabled);
+
+    fcConsoleStubClearCapture();
+    feedText("safehome reset\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT8(0, safeHomeConfig[1].enabled);
+
+    fcConsoleStubClearCapture();
+    feedText("diff all\r\n");
+    processAll();
+    processExtra(80);
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "safehome"));
+}
+
+static void test_safehome_dump_diff_round_trip(void)
+{
+    static char first[2048];
+    static char second[2048];
+    static char lines[2048];
+    const char *p;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    safehomeReset();
+
+    feedText("safehome 0 1 10000000 20000000\r\n");
+    feedText("safehome 4 0 0 0\r\n");
+    feedText("safehome 7 1 -450000000 0\r\n");
+    processAll();
+
+    fcConsoleStubClearCapture();
+    feedText("diff all\r\n");
+    processAll();
+    processExtra(80);
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "# safehome\r\n"));
+
+    fcConsoleStubClearCapture();
+    feedText("dump\r\n");
+    processAll();
+    processExtra(80);
+    snprintf(first, sizeof(first), "%s", (const char *)fcConsoleStubCapture());
+    TEST_ASSERT_NOT_NULL(strstr(first, "safehome 0 1 10000000 20000000\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(first, "safehome 7 1 -450000000 0\r\n"));
+
+    safehomeReset();
+    fcConsoleStubClearCapture();
+    p = first;
+    lines[0] = '\0';
+    while (*p != '\0') {
+        const char *eol = strchr(p, '\n');
+        size_t used = strlen(lines);
+        size_t len;
+
+        if (eol == NULL) {
+            break;
+        }
+        len = (size_t)(eol - p);
+        if (len > 0 && p[len - 1] == '\r') {
+            len--;
+        }
+        if (len > 9 && strncmp(p, "safehome ", 9) == 0 &&
+            used + len + 2 < sizeof(lines)) {
+            memcpy(&lines[used], p, len);
+            used += len;
+            lines[used++] = '\r';
+            lines[used++] = '\n';
+            lines[used] = '\0';
+        }
+        p = eol + 1;
+    }
+    TEST_ASSERT_GREATER_THAN(0, (int)strlen(lines));
+    feedText(lines);
+    processAll();
+
+    TEST_ASSERT_EQUAL_UINT8(1, safeHomeConfig[0].enabled);
+    TEST_ASSERT_EQUAL_INT32(10000000, safeHomeConfig[0].lat);
+    TEST_ASSERT_EQUAL_INT32(20000000, safeHomeConfig[0].lon);
+    TEST_ASSERT_EQUAL_UINT8(1, safeHomeConfig[7].enabled);
+    TEST_ASSERT_EQUAL_INT32(-450000000, safeHomeConfig[7].lat);
+
+    fcConsoleStubClearCapture();
+    feedText("dump\r\n");
+    processAll();
+    processExtra(80);
+    snprintf(second, sizeof(second), "%s",
+             (const char *)fcConsoleStubCapture());
+    TEST_ASSERT_EQUAL_STRING(first, second);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -6876,6 +7025,9 @@ int main(void)
     RUN_TEST(test_geozone_cli_resets_zones_and_vertices);
     RUN_TEST(test_geozone_cli_rejects_out_of_range_arguments);
     RUN_TEST(test_geozone_dump_and_diff_round_trip);
+    RUN_TEST(test_safehome_cli_lists_and_writes);
+    RUN_TEST(test_safehome_cli_reset_is_idempotent);
+    RUN_TEST(test_safehome_dump_diff_round_trip);
     RUN_TEST(test_unknown_command);
     RUN_TEST(test_aux_lists_twelve_conditions);
     RUN_TEST(test_aux_writes_condition);
