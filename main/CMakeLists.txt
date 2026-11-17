@@ -52,6 +52,7 @@ idf_component_register(
         "control/level_trim.c"
         "control/pid_autotune.c"
         "control/control.c"
+        "control/rate_dynamics.c"
         ${SCHEDULER_SOURCES}
         "fc_log.c"
         "fc/hil.c"
@@ -104,6 +105,10 @@ idf_component_register(
         "nav/waypoint.c"
         "nav/mission.c"
         "nav/nav.c"
+        "nav/geozone_math.c"
+        "nav/geozone.c"
+        "nav/geozone_config.c"
+        "nav/safehome.c"
         "nav/alt_estimator.c"
         "nav/alt_hold.c"
         "nav/fw_altitude.c"

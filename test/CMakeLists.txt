@@ -448,6 +448,12 @@ add_test(NAME test_runtime_state COMMAND test_runtime_state)
 add_executable(test_msp_fc
     spec/test_msp_fc.c
     spec/mocks/fake_rx.c
+    spec/mocks/geozone_pg_stub.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/geozone_config.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/safehome.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/geozone.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
     ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
@@ -514,6 +520,9 @@ set(CONSOLE_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/../main/nav/waypoint.c
     ${CMAKE_SOURCE_DIR}/../main/nav/position.c
     ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/geozone_config.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/safehome.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/geozone.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
@@ -530,6 +539,8 @@ set(CONSOLE_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_serial.c
     ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
     spec/mocks/mock_msp_serial_platform.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 
@@ -1435,6 +1446,8 @@ add_executable(test_nav
     spec/mocks/fake_clock.c
     spec/mocks/stub_fw_nav_deps.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nav.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/safehome.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/geozone.c
     ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/nav/alt_estimator.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/barometer.c
@@ -1769,6 +1782,104 @@ add_executable(test_pg
 )
 target_compile_definitions(test_pg PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_pg COMMAND test_pg)
+
+add_executable(test_geozone_config
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    spec/test_geozone_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/geozone_config.c
+    ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
+)
+target_compile_definitions(test_geozone_config PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
+target_link_libraries(test_geozone_config m)
+add_test(NAME test_geozone_config COMMAND test_geozone_config)
+
+add_executable(test_geozone_math
+    spec/test_geozone_math.c
+    spec/mocks/geozone_float_ref.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/geozone_math.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_geozone_math PRIVATE CONFIG_TARGET_FC_C6_GY87=1 UNITY_INCLUDE_DOUBLE)
+target_link_libraries(test_geozone_math fixmath_host m)
+add_test(NAME test_geozone_math COMMAND test_geozone_math)
+
+add_executable(test_geozone
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    spec/test_geozone.c
+    spec/mocks/geozone_float_ref.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/geozone.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/geozone_math.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/geozone_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
+    ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
+)
+target_compile_definitions(test_geozone PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE UNITY_INCLUDE_DOUBLE)
+target_link_libraries(test_geozone m)
+add_test(NAME test_geozone COMMAND test_geozone)
+
+add_executable(test_safehome
+    spec/test_safehome.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/safehome.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_safehome PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
+target_link_libraries(test_safehome fixmath_host m)
+add_test(NAME test_safehome COMMAND test_safehome)
+
+add_executable(test_rate_dynamics
+    spec/test_rate_dynamics.c
+    ${CMAKE_SOURCE_DIR}/../main/control/rate_dynamics.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_rate_dynamics PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
+target_link_libraries(test_rate_dynamics fixmath_host m)
+add_test(NAME test_rate_dynamics COMMAND test_rate_dynamics)
 
 add_executable(test_storage_v17
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
