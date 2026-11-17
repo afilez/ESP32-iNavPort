@@ -414,27 +414,6 @@ static void test_rc_controls_defaults_and_round_trip(void)
     TEST_ASSERT_EQUAL_UINT16(1300u, rcControlsConfig.airmodeThrottleThreshold);
 }
 
-static void test_control_rate_profiles_v19_width_migrates(void)
-{
-    uint8_t legacy[3 * 20];
-
-    memset(legacy, 0, sizeof(legacy));
-    legacy[0] = 55;          /* profile 0 thr_mid */
-    legacy[10] = 21;         /* profile 0 stabilized roll rate */
-    legacy[20 + 0] = 77;     /* profile 1 thr_mid */
-
-    controlRateProfilesReset();
-    TEST_ASSERT_TRUE(controlRateProfilesStorageLoad(legacy, sizeof(legacy)));
-    TEST_ASSERT_EQUAL_UINT8(55, controlRateProfiles[0].throttle.rcMid8);
-    TEST_ASSERT_EQUAL_UINT8(21, controlRateProfiles[0].stabilized.rates[0]);
-    TEST_ASSERT_EQUAL_UINT8(77, controlRateProfiles[1].throttle.rcMid8);
-    /* The six new bytes did not exist in v19, so they take the factory value. */
-    TEST_ASSERT_EQUAL_UINT8(
-        100, controlRateProfiles[0].rateDynamics.sensitivityCenter);
-    TEST_ASSERT_EQUAL_UINT8(10,
-                            controlRateProfiles[2].rateDynamics.correctionEnd);
-}
-
 static void test_load_rejects_wrong_length(void)
 {
     TEST_ASSERT_EQUAL_UINT32(
@@ -513,7 +492,6 @@ int main(void)
     RUN_TEST(test_v19_blocks_round_trip);
     RUN_TEST(test_blob_round_trips);
     RUN_TEST(test_rc_controls_defaults_and_round_trip);
-    RUN_TEST(test_control_rate_profiles_v19_width_migrates);
     RUN_TEST(test_load_rejects_wrong_length);
     RUN_TEST(test_profile_activation);
     RUN_TEST(test_bad_block_resets_only_itself);

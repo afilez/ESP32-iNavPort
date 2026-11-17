@@ -158,7 +158,6 @@ extern gpsConfig_t gpsConfig;
 #define MIXER_PROFILES_BLOB_SIZE            400u
 #define PID_PROFILES_BLOB_SIZE              1080u
 /* v25 and older PG 14 wire width: three 56-byte pre-bank profiles. */
-#define PID_PROFILES_V25_BLOB_SIZE           168u
 #define CONTROL_RATE_PROFILES_BLOB_SIZE     78u
 #define BATTERY_PROFILES_BLOB_SIZE          132u
 #define BATTERY_METERS_BLOB_SIZE            24u
@@ -220,13 +219,9 @@ void mixerProfilesReset(void);
 
 size_t pidProfilesStorageBlob(uint8_t *out, size_t capacity);
 bool pidProfilesStorageLoad(const uint8_t *in, size_t length);
-/* v25 and older PG 14 payload: migrates the three pre-bank profiles into
- * bank_mc and keeps the limits and pidControllerType. */
-bool pidProfilesStorageLoadV25(const uint8_t *in, size_t length);
 void pidProfilesReset(void);
 void pidProfilesSyncControllerTypeFromParam(void);
 void pidProfilesControllerTypeStoreToParam(void);
-void pidProfilesMigrateControllerType(void);
 void pidProfilesSyncLimitsFromParams(void);
 void pidProfilesLimitsStoreToParam(void);
 void pidProfilesSyncGainsFromParams(void);
