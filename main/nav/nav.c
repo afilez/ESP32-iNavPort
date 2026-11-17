@@ -494,7 +494,6 @@ void navSendToActivate(void)
     s_forcedPosHoldActive = false;
     s_sendToActive = true;
     s_sendToPhase = SEND_TO_INITIALIZE;
-    s_sendToTarget.lockSticks = false;
     s_sendToStartMs = platformMillis();
 }
 

@@ -692,6 +692,31 @@ static void test_pos_hold_locks_sticks_until_timeout_then_stick_abort(void)
     TEST_ASSERT_FALSE(s_posHoldActive);
 }
 
+static void test_end_action_recaptures_altitude_in_althold(void)
+{
+    modeActivationConditions[2].modeId = BOXNAVALTHOLD;
+    modeActivationConditions[2].auxChannelIndex = 2;
+    modeActivationConditions[2].range.startStep = 32;
+    modeActivationConditions[2].range.endStep = 48;
+    s_rc.us[6] = 2000U;
+    rcModesUpdateActivated(&s_rc);
+
+    setAirplanePlatform();
+    setSquare(0, GEOZONE_TYPE_INCLUSIVE, 0, 20000, GEOFENCE_ACTION_POS_HOLD);
+    TEST_ASSERT_TRUE(geozoneInit());
+    setPosition(4000, 0, 100000, 0, 0);
+    updateDetection();
+    TEST_ASSERT_EQUAL_INT(1, s_posHoldActivations);
+
+    updateAt(2600U);
+    s_rc.us[0] = 1600U;
+    rcModesUpdateActivated(&s_rc);
+    updateAt(2610U);
+
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(1, s_posHoldAborts);
+    TEST_ASSERT_EQUAL_INT(1, s_holdAltitudeCalls);
+}
+
 static void test_rth_action_activates_forced_rth(void)
 {
     setSquare(0, GEOZONE_TYPE_INCLUSIVE, 0, 20000, GEOFENCE_ACTION_RTH);
@@ -844,6 +869,7 @@ int main(void)
     RUN_TEST(test_avoid_target_matches_oracle_polygon);
     RUN_TEST(test_avoid_target_matches_oracle_circle);
     RUN_TEST(test_pos_hold_locks_sticks_until_timeout_then_stick_abort);
+    RUN_TEST(test_end_action_recaptures_altitude_in_althold);
     RUN_TEST(test_rth_action_activates_forced_rth);
     RUN_TEST(test_rth_switch_short_press_cancels_avoidance_path);
     RUN_TEST(test_rth_avoid_path_polygon_order);
