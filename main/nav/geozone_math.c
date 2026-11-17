@@ -772,16 +772,22 @@ bool geoCalcLineCylinderIntersection(geoPoint3_t *intersection,
     if (!geoCalcLineCircleIntersection(&i1, &i2, &s2, &e2, &c2, radius)) {
         return false;
     }
-    chosen = (geoDist2Sq(&s2, &i1) < geoDist2Sq(&s2, &i2)) ? i1 : i2;
+    chosen = (geoDist2(&s2, &i1) < geoDist2(&s2, &i2)) ? i1 : i2;
     hit.x = chosen.x;
     hit.y = chosen.y;
     hit.z = 0;
-    dist1 = geoDist2Sq(&chosen, &e2);
-    dist2 = geoDist2Sq(&s2, &e2);
-    if (dist1 > 0 && dist1 < dist2) {
-        hit.z = satI32((int64_t)endPos->z + mulDivI64(dz, dist1, dist2));
-        if (isInFront(startPos, &hit, endPos)) {
-            distToHit = geoDist3(startPos, &hit);
+    dist1 = geoDist2(&chosen, &e2);
+    dist2 = geoDist2(&s2, &e2);
+    if (dist1 > 0 && dist1 < dist2 && height != 0) {
+        int64_t zHit = (int64_t)endPos->z + mulDivI64(dz, dist1, dist2);
+        int64_t zTop = (int64_t)circleCenter->z + height;
+        bool withinHeight = (zHit > circleCenter->z && zHit < zTop) ||
+                            (zHit < circleCenter->z && zHit > zTop);
+        if (withinHeight && zHit >= INT32_MIN && zHit <= INT32_MAX) {
+            hit.z = (int32_t)zHit;
+            if (isInFront(startPos, &hit, endPos)) {
+                distToHit = geoDist3(startPos, &hit);
+            }
         }
     }
     dir.x = startPos->x - endPos->x;
