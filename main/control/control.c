@@ -849,12 +849,6 @@ static void controlBuildStabSetpoint(const failsafeRcCommand_t *cmd,
                                    (int16_t)(s_yawRateLimit / Q16_ONE)) *
         Q16_ONE;
 
-    if (s_mode == OUTPUT_MODE_STAB) {
-        controlApplyCoordinatedTurn(attitude, command.desiredRoll,
-                                    command.desiredPitch,
-                                    &command.desiredYawRate);
-    }
-
     trim = levelTrimGetDecidegrees();
     command.desiredPitch =
         (q16_t)pidLevelComputeTarget(pitchCmd,

@@ -12,6 +12,7 @@
 #include "config/param.h"
 #include "config/pg.h"
 #include "config/pin_plan.h"
+#include "control/mixer.h"
 #include "fc/rc_modes.h"
 #include "hal_pwm.h"
 #include "mock_pwm.h"
@@ -226,6 +227,28 @@ static void armOutput(rcChannels_t *channels, uint16_t throttleUs)
 }
 
 
+/* The factory mixer is empty by design; provision the four stabilized axes on
+ * servos 0..3 so the output chain has a table to drive. */
+static void installFixtureMixer(void)
+{
+    static const uint8_t fixtureInput[4] = {
+        INPUT_STABILIZED_ROLL, INPUT_STABILIZED_PITCH,
+        INPUT_STABILIZED_THROTTLE, INPUT_STABILIZED_YAW};
+    servoMixer_t terminator = {0, INPUT_STABILIZED_ROLL, 0, 0, -1};
+
+    for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
+        servoMixer_t entry = terminator;
+
+        if (i < 4) {
+            entry.targetChannel = i;
+            entry.inputSource = fixtureInput[i];
+            entry.rate = 100;
+        }
+        TEST_ASSERT_TRUE(servoMixerSet(i, &entry));
+    }
+    loadCustomServoMixer();
+}
+
 void setUp(void)
 {
     static uint8_t s_slotDomains[FC_PWM_CHANNELS];
@@ -247,6 +270,7 @@ void setUp(void)
     mockPwmReset();
     (void)paramInit();
     pgResetAll();
+    installFixtureMixer();
     rcModesResetConditions();
     if (failsafeIsActive()) {
         rcChannels_t off;

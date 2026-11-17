@@ -239,22 +239,36 @@ static void test_zero_rate_outputs_middle(void)
     TEST_ASSERT_EQUAL_UINT16(1300, out[1]);
 }
 
-static void test_default_table_targets_and_throttle_curve(void)
+static void test_default_mixer_table_is_empty(void)
 {
-    servoMixer_t entry;
+    mixerProfilesReset();
+
+    TEST_ASSERT_EQUAL_UINT8(0, mixerLoadTable());
+    TEST_ASSERT_EQUAL_UINT8(PLATFORM_AIRPLANE,
+                            mixerProfiles[0].mixer_config.platformType);
+    TEST_ASSERT_EQUAL_HEX16(0xFFFF,
+                            mixerProfiles[0].mixer_config.appliedMixerPreset);
+    for (uint8_t profile = 0; profile < MAX_MIXER_PROFILE_COUNT; ++profile) {
+        for (uint8_t i = 0; i < MAX_SERVO_RULES; ++i) {
+            TEST_ASSERT_EQUAL_INT16(0, mixerProfiles[profile].ServoMixers[i].rate);
+            TEST_ASSERT_EQUAL_INT8(-1,
+                                   mixerProfiles[profile].ServoMixers[i].conditionId);
+        }
+    }
+}
+
+static void test_throttle_curve_with_explicit_rules(void)
+{
+    servoMixer_t rules[4] = {
+        rule(0, INPUT_STABILIZED_ROLL, 100, 0, -1),
+        rule(1, INPUT_STABILIZED_PITCH, 100, 0, -1),
+        rule(2, INPUT_STABILIZED_THROTTLE, 100, 0, -1),
+        rule(3, INPUT_STABILIZED_YAW, 100, 0, -1),
+    };
     uint16_t out[5];
 
+    install(rules, 4);
     TEST_ASSERT_EQUAL_UINT8(4, mixerLoadTable());
-    for (uint8_t i = 0; i < 4; ++i) {
-        TEST_ASSERT_TRUE(servoMixerGet(i, &entry));
-        TEST_ASSERT_EQUAL_UINT8(i, entry.targetChannel);
-        TEST_ASSERT_EQUAL_INT16(100, entry.rate);
-        TEST_ASSERT_EQUAL_INT8(-1, entry.conditionId);
-    }
-    TEST_ASSERT_TRUE(servoMixerGet(0, &entry));
-    TEST_ASSERT_EQUAL_UINT8(INPUT_STABILIZED_ROLL, entry.inputSource);
-    TEST_ASSERT_TRUE(servoMixerGet(2, &entry));
-    TEST_ASSERT_EQUAL_UINT8(INPUT_STABILIZED_THROTTLE, entry.inputSource);
 
     TEST_ASSERT_EQUAL_INT16(1000, servoParams[2].min);
     TEST_ASSERT_EQUAL_INT16(2000, servoParams[2].max);
@@ -301,14 +315,21 @@ static void test_throttle_index(void)
     TEST_ASSERT_EQUAL_INT8(5, rcOutputThrottleIndex());
 
     setUp();
-    TEST_ASSERT_EQUAL_INT8(2, rcOutputThrottleIndex());
+    TEST_ASSERT_EQUAL_INT8(-1, rcOutputThrottleIndex());
 }
 
 static void test_rule_get_set_pg_backed(void)
 {
+    servoMixer_t prefix[4] = {
+        rule(0, INPUT_STABILIZED_ROLL, 100, 0, -1),
+        rule(1, INPUT_STABILIZED_PITCH, 100, 0, -1),
+        rule(2, INPUT_STABILIZED_THROTTLE, 100, 0, -1),
+        rule(3, INPUT_STABILIZED_YAW, 100, 0, -1),
+    };
     servoMixer_t entry;
     servoMixer_t readback;
 
+    install(prefix, 4);
     entry = rule(4, INPUT_RC_CH5, -75, 3, -1);
     TEST_ASSERT_TRUE(servoMixerSet(4, &entry));
     TEST_ASSERT_TRUE(servoMixerGet(4, &readback));
@@ -371,8 +392,15 @@ static void test_usable_outputs(void)
  */
 static void test_apply_writes_only_requested_outputs(void)
 {
+    servoMixer_t rules[4] = {
+        rule(0, INPUT_STABILIZED_ROLL, 100, 0, -1),
+        rule(1, INPUT_STABILIZED_PITCH, 100, 0, -1),
+        rule(2, INPUT_STABILIZED_THROTTLE, 100, 0, -1),
+        rule(3, INPUT_STABILIZED_YAW, 100, 0, -1),
+    };
     uint16_t out[4];
 
+    install(rules, 4);
     out[0] = 0xAAAA;
     out[1] = 0xAAAA;
     out[2] = 0xAAAA;
@@ -595,7 +623,8 @@ int main(void)
     RUN_TEST(test_condition_false_contributes_zero);
     RUN_TEST(test_speed_limiter_slope_and_reload);
     RUN_TEST(test_zero_rate_outputs_middle);
-    RUN_TEST(test_default_table_targets_and_throttle_curve);
+    RUN_TEST(test_default_mixer_table_is_empty);
+    RUN_TEST(test_throttle_curve_with_explicit_rules);
     RUN_TEST(test_effective_rule_count_stops_at_zero_rate);
     RUN_TEST(test_throttle_index);
     RUN_TEST(test_rule_get_set_pg_backed);

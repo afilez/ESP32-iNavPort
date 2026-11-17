@@ -29,22 +29,24 @@ void tearDown(void)
 
 /*
  * A compiled-default parameter table must reproduce the documented factory
- * table through the migration path: the mix_* parameters carry exactly the
- * same four rules, servo travel and PID limits.
+ * table through the migration path: the mixer is empty (the operator
+ * provisions an airframe mixer), servo travel and PID limits are the
+ * documented defaults.
  */
 static void test_factory_defaults(void)
 {
     const servoMixer_t *rules = mixerProfiles[0].ServoMixers;
-    static const uint8_t expectedTarget[4] = {0, 1, 2, 3};
-    static const uint8_t expectedInput[4] = {
-        INPUT_STABILIZED_ROLL, INPUT_STABILIZED_PITCH,
-        INPUT_STABILIZED_THROTTLE, INPUT_STABILIZED_YAW};
 
-    for (uint8_t i = 0; i < 4; i++) {
-        TEST_ASSERT_EQUAL_UINT8(expectedTarget[i], rules[i].targetChannel);
-        TEST_ASSERT_EQUAL_UINT8(expectedInput[i], rules[i].inputSource);
-        TEST_ASSERT_EQUAL_INT16(100, rules[i].rate);
-        TEST_ASSERT_EQUAL_INT8(-1, rules[i].conditionId);
+    TEST_ASSERT_EQUAL_UINT8(PLATFORM_AIRPLANE,
+                            mixerProfiles[0].mixer_config.platformType);
+    TEST_ASSERT_EQUAL_HEX16(0xFFFF,
+                            mixerProfiles[0].mixer_config.appliedMixerPreset);
+    for (uint8_t profile = 0; profile < MAX_MIXER_PROFILE_COUNT; profile++) {
+        for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
+            TEST_ASSERT_EQUAL_INT16(0, mixerProfiles[profile].ServoMixers[i].rate);
+            TEST_ASSERT_EQUAL_INT8(
+                -1, mixerProfiles[profile].ServoMixers[i].conditionId);
+        }
     }
     TEST_ASSERT_EQUAL_INT16(0, rules[4].rate);
     TEST_ASSERT_EQUAL_INT8(-1, rules[MAX_SERVO_RULES - 1].conditionId);
@@ -476,7 +478,8 @@ static void test_bad_block_resets_only_itself(void)
         400u, mixerProfilesStorageBlob(s_blob, sizeof(s_blob)));
 
     TEST_ASSERT_FALSE(mixerProfilesStorageLoad(s_blob, 399u));
-    TEST_ASSERT_EQUAL_INT16(100, mixerProfiles[0].ServoMixers[0].rate);
+    TEST_ASSERT_EQUAL_INT16(0, mixerProfiles[0].ServoMixers[0].rate);
+    TEST_ASSERT_EQUAL_INT8(-1, mixerProfiles[0].ServoMixers[0].conditionId);
     TEST_ASSERT_EQUAL_INT32(12345, pidProfiles[0].bank_mc.pid[PID_ROLL].P);
 }
 

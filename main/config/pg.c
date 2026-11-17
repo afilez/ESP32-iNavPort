@@ -324,9 +324,10 @@ void pidProfileResetActive(uint8_t index)
 }
 
 /*
- * The compiled factory table.  Rule rate 100 over the +-500 us input domain is
- * +-500 us of travel; profile 1 is all-zero with conditionId -1, matching iNav
- * Reset_servoMixers().
+ * iNav Reset_servoMixers() leaves the rule table empty: the operator must
+ * provision a mixer for the airframe before any servo output is driven.  Only
+ * the profile metadata is a factory value; both profiles carry zero rules with
+ * conditionId -1 ("condition always true") in every slot.
  */
 static void resetMixerFactory(void)
 {
@@ -337,23 +338,10 @@ static void resetMixerFactory(void)
     primary->mixer_config.platformType = PLATFORM_AIRPLANE;
     primary->mixer_config.appliedMixerPreset = 0xFFFF; /* iNav default -1 */
 
-    primary->ServoMixers[0].targetChannel = 0;
-    primary->ServoMixers[0].inputSource = INPUT_STABILIZED_ROLL;
-    primary->ServoMixers[0].rate = 100;
-    primary->ServoMixers[1].targetChannel = 1;
-    primary->ServoMixers[1].inputSource = INPUT_STABILIZED_PITCH;
-    primary->ServoMixers[1].rate = 100;
-    primary->ServoMixers[2].targetChannel = 2;
-    primary->ServoMixers[2].inputSource = INPUT_STABILIZED_THROTTLE;
-    primary->ServoMixers[2].rate = 100;
-    primary->ServoMixers[3].targetChannel = 3;
-    primary->ServoMixers[3].inputSource = INPUT_STABILIZED_YAW;
-    primary->ServoMixers[3].rate = 100;
-
-    /* iNav Reset_servoMixers(): -1 means "condition always true". */
-    for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
-        primary->ServoMixers[i].conditionId = -1;
-        mixerProfiles[1].ServoMixers[i].conditionId = -1;
+    for (uint8_t profile = 0; profile < MAX_MIXER_PROFILE_COUNT; profile++) {
+        for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
+            mixerProfiles[profile].ServoMixers[i].conditionId = -1;
+        }
     }
 }
 

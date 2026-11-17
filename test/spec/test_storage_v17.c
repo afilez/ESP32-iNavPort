@@ -251,7 +251,7 @@ static void test_v17_blob_is_discarded(void)
     TEST_ASSERT_EQUAL_UINT16(1, storageBlockResetCount());
 
     assertAllParamsDefault();
-    TEST_ASSERT_EQUAL_INT16(100, mixerProfiles[0].ServoMixers[3].rate);
+    TEST_ASSERT_EQUAL_INT16(0, mixerProfiles[0].ServoMixers[3].rate);
     assertRxInputDefault();
 
     logicCondition_t condition;
@@ -349,7 +349,7 @@ static void test_corrupt_legacy_crc_rejects_everything(void)
     TEST_ASSERT_TRUE(paramGet("att_kp", &value));
     TEST_ASSERT_EQUAL_INT32(32768, value);
     TEST_ASSERT_EQUAL_INT16(450, pidProfiles[0].max_angle_inclination[0]);
-    TEST_ASSERT_EQUAL_INT16(100, mixerProfiles[0].ServoMixers[0].rate);
+    TEST_ASSERT_EQUAL_INT16(0, mixerProfiles[0].ServoMixers[0].rate);
 }
 
 static void test_corrupt_block_resets_only_that_block(void)
@@ -369,12 +369,12 @@ static void test_corrupt_block_resets_only_that_block(void)
     TEST_ASSERT_TRUE(halStorageWrite(s_raw, length));
 
     pgResetAll();
-    TEST_ASSERT_EQUAL_INT16(100, mixerProfiles[0].ServoMixers[3].rate);
+    TEST_ASSERT_EQUAL_INT16(0, mixerProfiles[0].ServoMixers[3].rate);
 
     TEST_ASSERT_TRUE(storageLoad());
     TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
     TEST_ASSERT_EQUAL_UINT16(1, storageBlockResetCount());
-    TEST_ASSERT_EQUAL_INT16(100, mixerProfiles[0].ServoMixers[3].rate);
+    TEST_ASSERT_EQUAL_INT16(0, mixerProfiles[0].ServoMixers[3].rate);
     TEST_ASSERT_EQUAL_INT32(999, pidProfiles[2].bank_mc.pid[PID_ROLL].P);
 }
 

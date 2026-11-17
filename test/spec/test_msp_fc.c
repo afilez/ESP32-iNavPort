@@ -150,9 +150,9 @@ static const char *const s_failsafeParamNames[] = {
  * test_msp_fc intentionally does not link main/control/mixer.c or pg.c, so
  * these strong doubles stand in for the PG blocks the MSP layer writes:
  * systemConfig (active mixer profile), mixerProfiles[] and servoParams[].
- * They mirror pg.c's factory state: profile 0 rules 0..3 drive servos 0..3
- * from the stabilized axes at rate 100, every other rule slot is zeroed with
- * conditionId -1, and every servo is {1000, 2000, 1500, 100}.
+ * They mirror pg.c's factory state: both mixer profiles are empty (every rule
+ * slot zeroed with conditionId -1), profile 0 carries the airplane metadata,
+ * and every servo is {1000, 2000, 1500, 100}.
  */
 systemConfig_t systemConfig;
 batteryProfile_t batteryProfiles[MAX_BATTERY_PROFILE_COUNT];
@@ -189,57 +189,17 @@ static void resetControlRateProfiles(void)
     }
 }
 
-static servoMixer_t defaultMixerRule(uint8_t index)
-{
-    servoMixer_t rule;
-
-    rule.targetChannel = 0;
-    rule.inputSource = INPUT_STABILIZED_ROLL;
-    rule.rate = 0;
-    rule.speed = 0;
-    rule.conditionId = -1;
-
-    switch (index) {
-    case 0:
-        rule.targetChannel = 0;
-        rule.inputSource = INPUT_STABILIZED_ROLL;
-        rule.rate = 100;
-        break;
-    case 1:
-        rule.targetChannel = 1;
-        rule.inputSource = INPUT_STABILIZED_PITCH;
-        rule.rate = 100;
-        break;
-    case 2:
-        rule.targetChannel = 2;
-        rule.inputSource = INPUT_STABILIZED_THROTTLE;
-        rule.rate = 100;
-        break;
-    case 3:
-        rule.targetChannel = 3;
-        rule.inputSource = INPUT_STABILIZED_YAW;
-        rule.rate = 100;
-        break;
-    default:
-        break;
-    }
-    return rule;
-}
-
 static void resetMixerDoubles(void)
 {
     memset(&systemConfig, 0, sizeof(systemConfig));
     memset(&motorProfile, 0, sizeof(motorProfile));
     memset(mixerProfiles, 0, sizeof(mixerProfiles));
+    mixerProfiles[0].mixer_config.platformType = PLATFORM_AIRPLANE;
+    mixerProfiles[0].mixer_config.appliedMixerPreset = 0xFFFF;
     for (uint8_t profile = 0; profile < MAX_MIXER_PROFILE_COUNT; profile++) {
         for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
-            mixerProfiles[profile].ServoMixers[i] = defaultMixerRule(i);
+            mixerProfiles[profile].ServoMixers[i].conditionId = -1;
         }
-    }
-    memset(mixerProfiles[1].ServoMixers, 0,
-           sizeof(mixerProfiles[1].ServoMixers));
-    for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
-        mixerProfiles[1].ServoMixers[i].conditionId = -1;
     }
     for (uint8_t i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
         servoParams[i].min = 1000;
@@ -3487,23 +3447,15 @@ static void assertMixerRulesUnchanged(const servoMixer_t *before)
 }
 
 /*
- * 0x2020 dump: active profile first, then the next profile index.  Profile 0
- * carries the factory rules 0..3, profile 1 is fully zeroed, and both segments
- * always carry all 32 rule slots.
+ * 0x2020 dump: active profile first, then the next profile index.  Both
+ * factory profiles are empty and both segments always carry all 32 rule slots.
  */
 static void test_inav_servo_mixer_default_payload(void)
 {
-    const uint8_t head[] = {
-        0, 0, 0x64, 0x00, 0, 0xFF,
-        1, 1, 0x64, 0x00, 0, 0xFF,
-        2, 3, 0x64, 0x00, 0, 0xFF,
-        3, 2, 0x64, 0x00, 0, 0xFF
-    };
     uint8_t expected[SERVO_MIX_DUMP_SIZE];
 
     memset(expected, 0, sizeof(expected));
     expectAllRulesAlways(expected);
-    memcpy(expected, head, sizeof(head));
 
     TEST_ASSERT_EQUAL(SERVO_MIX_DUMP_SIZE, 384);
     TEST_ASSERT_EQUAL_UINT8(0, systemConfig.current_mixer_profile_index);
@@ -3512,19 +3464,12 @@ static void test_inav_servo_mixer_default_payload(void)
 
 static void test_inav_servo_mixer_dump_active_profile_first(void)
 {
-    const uint8_t head[] = {
-        0, 0, 0x64, 0x00, 0, 0xFF,
-        1, 1, 0x64, 0x00, 0, 0xFF,
-        2, 3, 0x64, 0x00, 0, 0xFF,
-        3, 2, 0x64, 0x00, 0, 0xFF
-    };
     uint8_t expected[SERVO_MIX_DUMP_SIZE];
 
-    /* Active profile 1 comes first (all zeroed), then profile 0 at +192. */
+    /* Both profiles are empty; the two segments are still independent. */
     systemConfig.current_mixer_profile_index = 1;
     memset(expected, 0, sizeof(expected));
     expectAllRulesAlways(expected);
-    memcpy(&expected[SERVO_MIX_PROFILE_SIZE], head, sizeof(head));
 
     expectReply(MSP2_INAV_SERVO_MIXER, expected, (int)sizeof(expected));
     systemConfig.current_mixer_profile_index = 0;
@@ -3560,9 +3505,7 @@ static void test_inav_set_servo_mixer_round_trip(void)
 
     const uint8_t head[] = {
         0, 2, 0x6A, 0xFF, 42, 3,
-        3, 0, 0x64, 0x00, 255, 0xFF,
-        2, 3, 0x64, 0x00, 0, 0xFF,
-        3, 2, 0x64, 0x00, 0, 0xFF
+        3, 0, 0x64, 0x00, 255, 0xFF
     };
     uint8_t expected[SERVO_MIX_DUMP_SIZE];
 
@@ -3692,16 +3635,15 @@ static void test_select_mixer_profile_switches_apply_path(void)
     servoMixer_t rule;
     int dumpLen;
 
-    /* Profile 1 carries one rule that is distinguishable from profile 0's
-     * four factory rules. */
+    /* The factory table is empty; profile 1 carries one distinguishable rule. */
     mixerProfiles[1].ServoMixers[0].targetChannel = 6;
     mixerProfiles[1].ServoMixers[0].inputSource = INPUT_STABILIZED_PITCH;
     mixerProfiles[1].ServoMixers[0].rate = -250;
 
-    TEST_ASSERT_EQUAL_UINT8(4, mixerLoadTable());
+    TEST_ASSERT_EQUAL_UINT8(0, mixerLoadTable());
     TEST_ASSERT_TRUE(servoMixerGet(0, &rule));
-    TEST_ASSERT_EQUAL_UINT8(INPUT_STABILIZED_ROLL, rule.inputSource);
-    TEST_ASSERT_EQUAL_INT16(100, rule.rate);
+    TEST_ASSERT_EQUAL_UINT8(0, rule.targetChannel);
+    TEST_ASSERT_EQUAL_INT16(0, rule.rate);
 
     TEST_ASSERT_EQUAL_INT(0,
                           runRequest(MSP2_INAV_SELECT_MIXER_PROFILE,
@@ -3734,10 +3676,10 @@ static void test_select_mixer_profile_switches_apply_path(void)
                           runRequest(MSP2_INAV_SELECT_MIXER_PROFILE,
                                      selectProfile0, sizeof(selectProfile0),
                                      reply, sizeof(reply)));
-    TEST_ASSERT_EQUAL_UINT8(4, mixerLoadTable());
+    TEST_ASSERT_EQUAL_UINT8(0, mixerLoadTable());
     TEST_ASSERT_TRUE(servoMixerGet(0, &rule));
     TEST_ASSERT_EQUAL_UINT8(0, rule.targetChannel);
-    TEST_ASSERT_EQUAL_INT16(100, rule.rate);
+    TEST_ASSERT_EQUAL_INT16(0, rule.rate);
     TEST_ASSERT_EQUAL_UINT8(6, mixerProfiles[1].ServoMixers[0].targetChannel);
     TEST_ASSERT_EQUAL_INT16(-250, mixerProfiles[1].ServoMixers[0].rate);
 }
@@ -7751,7 +7693,7 @@ static void test_servo_mix_rules_dump_and_set(void)
     TEST_ASSERT_EQUAL_INT(32 * 8, replyLen);
     TEST_ASSERT_EQUAL_HEX8(0, reply[0]);
     TEST_ASSERT_EQUAL_HEX8(0, reply[1]);
-    TEST_ASSERT_EQUAL_UINT16(100, (uint16_t)(reply[2] | (reply[3] << 8)));
+    TEST_ASSERT_EQUAL_UINT16(0, (uint16_t)(reply[2] | (reply[3] << 8)));
     TEST_ASSERT_EQUAL_HEX8(0, reply[4]);
     TEST_ASSERT_EQUAL_HEX8(100, reply[6]);
 

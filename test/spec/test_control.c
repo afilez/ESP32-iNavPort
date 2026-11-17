@@ -80,6 +80,28 @@ static void setGyroRaw(int16_t gx, int16_t gy, int16_t gz)
     s_imuSampleValid = true;
 }
 
+/* The factory mixer is empty by design; these fixtures provision the four
+ * stabilized axes on servos 0..3 so the output chain has a table to drive. */
+static void installFixtureMixer(void)
+{
+    static const uint8_t fixtureInput[4] = {
+        INPUT_STABILIZED_ROLL, INPUT_STABILIZED_PITCH,
+        INPUT_STABILIZED_THROTTLE, INPUT_STABILIZED_YAW};
+    servoMixer_t terminator = {0, INPUT_STABILIZED_ROLL, 0, 0, -1};
+
+    for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
+        servoMixer_t entry = terminator;
+
+        if (i < 4) {
+            entry.targetChannel = i;
+            entry.inputSource = fixtureInput[i];
+            entry.rate = 100;
+        }
+        TEST_ASSERT_TRUE(servoMixerSet(i, &entry));
+    }
+    loadCustomServoMixer();
+}
+
 static void makeChannels(rcChannels_t *channels, uint16_t armUs,
                          uint16_t throttleUs)
 {
@@ -238,6 +260,7 @@ void setUp(void)
     mockPwmReset();
     (void)paramInit();
     pgResetAll();
+    installFixtureMixer();
     /*
      * The cases assert the raw mixer pulse; the servo LPF has its own tests.
      * The firmware default stays at iNav's 20 Hz.
@@ -1496,24 +1519,10 @@ static void test_stab_short_frame_does_not_read_sticks(void)
 }
 
 /*
- * Fixed-wing coordinated turn fixture: yaw P of 1.0 so the first step's rate
- * command reaches the mixer unchanged, 60 deg roll authority so a 1750 us
- * stick is exactly 30 deg, and no expo so the stick map is linear.
+ * The unconditional turn term was removed: STAB fixed-wing only yields a yaw
+ * offset once the official TURN_ASSISTANT-gated term is ported (C5).
  */
-static void setupCoordinatedTurnProfile(void)
-{
-    pidProfiles[0].bank_mc.pid[PID_YAW].P = (int32_t)Q16_ONE;
-    pidProfiles[0].bank_mc.pid[PID_YAW].I = 0;
-    pidProfiles[0].bank_mc.pid[PID_YAW].D = 0;
-    pidProfiles[0].bank_mc.pid[PID_YAW].FF = 0;
-    pidProfiles[0].max_angle_inclination[0] = 600;
-    controlRateProfiles[0].stabilized.rcExpo8 = 0;
-    controlRateProfiles[0].stabilized.rcYawExpo8 = 0;
-    setConfigProfile(0);
-}
-
-/* bank 30 deg, airspeed 1500 cm/s, level pitch -> -21.64 deg/s (iNav). */
-static void test_coordinated_turn_matches_inav_sample(void)
+static void test_stab_airplane_has_no_turn_assist_offset(void)
 {
     rcChannels_t channels;
     attitudeSnapshot_t attitude;
@@ -1521,93 +1530,10 @@ static void test_coordinated_turn_matches_inav_sample(void)
     makeChannels(&channels, 1000, 1000);
     makeLevelAttitude(&attitude);
     armManual(&channels);
-    setupCoordinatedTurnProfile();
-
-    channels.us[0] = 1750;
-    controlSetMode(OUTPUT_MODE_STAB);
-    processControl(&channels, &attitude, CONTROL_DT_US);
-
-    /* -21.64 dps over the 200 dps normalisation is 54 us below neutral. */
-    TEST_ASSERT_UINT16_WITHIN(2, 1446, pulseUs(FC_YAW_INDEX));
-}
-
-/*
- * The pitch factor must come from the desired pitch, not the measured one:
- * level attitude (measured pitch 0) with a 30 deg pitch target changes the
- * yaw term by cos(30), so the pulse is 7 us higher than the level-pitch case.
- */
-static void test_coordinated_turn_uses_desired_pitch_factor(void)
-{
-    rcChannels_t channels;
-    attitudeSnapshot_t attitude;
-
-    makeChannels(&channels, 1000, 1000);
-    makeLevelAttitude(&attitude);
-    armManual(&channels);
-    setupCoordinatedTurnProfile();
 
     channels.us[0] = 1750;
     channels.us[1] = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
-    processControl(&channels, &attitude, CONTROL_DT_US);
-
-    /* The full pitch stick now maps to 45 deg, so -21.64 * cos(45) =
-     * -15.30 dps -> 38 us below neutral. */
-    TEST_ASSERT_UINT16_WITHIN(2, 1463, pulseUs(FC_YAW_INDEX));
-}
-
-/* cosTilt below 0.173648 (85 deg of measured roll) disables the turn term. */
-static void test_coordinated_turn_skips_at_steep_tilt(void)
-{
-    rcChannels_t channels;
-    attitudeSnapshot_t attitude;
-
-    makeChannels(&channels, 1000, 1000);
-    makeLevelAttitude(&attitude);
-    attitude.rollCentideg = 8500;
-    armManual(&channels);
-    setupCoordinatedTurnProfile();
-
-    channels.us[0] = 2000;
-    controlSetMode(OUTPUT_MODE_STAB);
-    processControl(&channels, &attitude, CONTROL_DT_US);
-
-    TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US, pulseUs(FC_YAW_INDEX));
-}
-
-/* A multirotor platform never gets the fixed-wing turn term. */
-static void test_coordinated_turn_requires_airplane_platform(void)
-{
-    rcChannels_t channels;
-    attitudeSnapshot_t attitude;
-
-    makeChannels(&channels, 1000, 1000);
-    makeLevelAttitude(&attitude);
-    armManual(&channels);
-    setupCoordinatedTurnProfile();
-    mixerProfiles[0].mixer_config.platformType = PLATFORM_MULTIROTOR;
-
-    channels.us[0] = 2000;
-    controlSetMode(OUTPUT_MODE_STAB);
-    processControl(&channels, &attitude, CONTROL_DT_US);
-
-    TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US, pulseUs(FC_YAW_INDEX));
-}
-
-/* NAV shares the attitude loop but never gets the STAB turn term. */
-static void test_coordinated_turn_requires_stab_mode(void)
-{
-    rcChannels_t channels;
-    attitudeSnapshot_t attitude;
-    controlSetpoint_t nav = makeNavSetpoint((q16_t)(60L << 16), 0, 0, 0);
-
-    makeChannels(&channels, 1000, 1000);
-    makeLevelAttitude(&attitude);
-    armManual(&channels);
-    setupCoordinatedTurnProfile();
-
-    controlSetMode(OUTPUT_MODE_NAV);
-    controlSetNavSetpoint(&nav);
     processControl(&channels, &attitude, CONTROL_DT_US);
 
     TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US, pulseUs(FC_YAW_INDEX));
@@ -1965,11 +1891,7 @@ int main(void)
     RUN_TEST(test_set_control_rate_profile_switches_live_copy);
     RUN_TEST(test_stab_yaw_follows_active_yaw_expo);
     RUN_TEST(test_stab_short_frame_does_not_read_sticks);
-    RUN_TEST(test_coordinated_turn_matches_inav_sample);
-    RUN_TEST(test_coordinated_turn_uses_desired_pitch_factor);
-    RUN_TEST(test_coordinated_turn_skips_at_steep_tilt);
-    RUN_TEST(test_coordinated_turn_requires_airplane_platform);
-    RUN_TEST(test_coordinated_turn_requires_stab_mode);
+    RUN_TEST(test_stab_airplane_has_no_turn_assist_offset);
     RUN_TEST(test_set_config_profile_loads_active_pid_and_limits);
     RUN_TEST(test_piff_horizon_full_stick_uses_the_rate_command);
     RUN_TEST(test_piff_angle_mode_uses_the_level_controller);

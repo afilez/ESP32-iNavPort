@@ -106,6 +106,28 @@ static void configureRange(uint8_t index, uint8_t slot, uint8_t auxChannel,
     adjustmentRanges[index].auxSwitchChannelIndex = switchChannel;
 }
 
+/* The factory mixer is empty by design; provision the four stabilized axes on
+ * servos 0..3 so the output chain has a table to drive. */
+static void installFixtureMixer(void)
+{
+    static const uint8_t fixtureInput[4] = {
+        INPUT_STABILIZED_ROLL, INPUT_STABILIZED_PITCH,
+        INPUT_STABILIZED_THROTTLE, INPUT_STABILIZED_YAW};
+    servoMixer_t terminator = {0, INPUT_STABILIZED_ROLL, 0, 0, -1};
+
+    for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
+        servoMixer_t entry = terminator;
+
+        if (i < 4) {
+            entry.targetChannel = i;
+            entry.inputSource = fixtureInput[i];
+            entry.rate = 100;
+        }
+        TEST_ASSERT_TRUE(servoMixerSet(i, &entry));
+    }
+    loadCustomServoMixer();
+}
+
 void setUp(void)
 {
     /* Algorithm fixture: pin the slot table to all-servo. */
@@ -116,6 +138,7 @@ void setUp(void)
     fakeStorageReset();
     TEST_ASSERT_TRUE(paramInit());
     pgResetAll();
+    installFixtureMixer();
     /*
      * The gain-step case reads the pulse after one control tick; the servo
      * LPF would smooth that step.  Its own tests cover the filter, and the

@@ -894,10 +894,32 @@ static void expectedAppendDumpDefaults(void)
  */
 static void expectedAppendDumpSmixRows(void)
 {
-    expectedAppend("smix 0 0 0 100 0 -1\r\n");
-    expectedAppend("smix 1 1 1 100 0 -1\r\n");
-    expectedAppend("smix 2 2 3 100 0 -1\r\n");
-    expectedAppend("smix 3 3 2 100 0 -1\r\n");
+    servoMixer_t rule;
+    char line[96];
+    uint8_t count = mixerLoadTable();
+
+    for (uint8_t i = 0; i < count; i++) {
+        TEST_ASSERT_TRUE(servoMixerGet(i, &rule));
+        snprintf(line, sizeof(line), "smix %u %u %u %d %u %d\r\n",
+                 (unsigned)i, (unsigned)rule.targetChannel,
+                 (unsigned)rule.inputSource, (int)rule.rate,
+                 (unsigned)rule.speed, (int)rule.conditionId);
+        expectedAppend(line);
+    }
+}
+
+static void expectedAppendDumpSmixBlock(void)
+{
+    expectedAppend("\r\n# smix\r\n");
+    expectedAppendDumpSmixRows();
+}
+
+static void expectedAppendDiffSmixBlock(void)
+{
+    if (mixerLoadTable() == 0) {
+        return;
+    }
+    expectedAppendDumpSmixBlock();
 }
 
 static void expectedAppendDumpBlocks(void)
@@ -955,8 +977,7 @@ static void expectedAppendDumpBlocks(void)
 
     expectedAppend("\r\n# adjrange\r\n");
 
-    expectedAppend("\r\n# smix\r\n");
-    expectedAppendDumpSmixRows();
+    expectedAppendDumpSmixBlock();
 
     expectedAppend("\r\n# servo\r\n");
     for (uint8_t i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
@@ -5403,8 +5424,7 @@ static void test_diff_without_changes(void)
     expectedReset();
     expectedAppend("diff\r\n");
     expectedAppendDumpHeader();
-    expectedAppend("\r\n# smix\r\n");
-    expectedAppendDumpSmixRows();
+    expectedAppendDiffSmixBlock();
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();
@@ -5424,8 +5444,7 @@ static void test_diff_lists_only_changed_values(void)
     expectedReset();
     expectedAppend("diff\r\n");
     expectedAppendDumpHeader();
-    expectedAppend("\r\n# smix\r\n");
-    expectedAppendDumpSmixRows();
+    expectedAppendDiffSmixBlock();
     expectedAppendSetLine("att_ki", 99);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
@@ -5446,8 +5465,7 @@ static void test_diff_showdefaults_marks_changed_values(void)
     expectedReset();
     expectedAppend("diff showdefaults\r\n");
     expectedAppendDumpHeader();
-    expectedAppend("\r\n# smix\r\n");
-    expectedAppendDumpSmixRows();
+    expectedAppendDiffSmixBlock();
     expectedAppendDefaultSetLine("att_ki", 1311);
     expectedAppendSetLine("att_ki", 99);
     expectedAppendDumpTail();
@@ -5475,8 +5493,7 @@ static void test_diff_scope_selectors_accepted(void)
         expectedReset();
         expectedAppend(command);
         expectedAppendDumpHeader();
-        expectedAppend("\r\n# smix\r\n");
-        expectedAppendDumpSmixRows();
+        expectedAppendDiffSmixBlock();
         expectedAppendDumpTail();
         expectedAppend(s_prompt);
         assertExpected();
