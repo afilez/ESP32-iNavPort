@@ -499,6 +499,39 @@ void test_aux_index_maps_past_aetr(void)
     TEST_ASSERT_EQUAL_UINT8(4, NON_AUX_CHANNEL_COUNT);
 }
 
+void test_channel_map_permutes_receiver_inputs(void)
+{
+    uint16_t raw[TEST_CHANNEL_COUNT];
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+    int length;
+
+    /* roll<-ch2, pitch<-ch1, throttle<-ch4, yaw<-ch3 */
+    s_rxInput.channelMap[0] = 2;
+    s_rxInput.channelMap[1] = 1;
+    s_rxInput.channelMap[2] = 4;
+    s_rxInput.channelMap[3] = 3;
+
+    fillRaw(raw, 991u); /* 1500 us */
+    raw[0] = 172u;      /* 1000 us on physical channel 1 */
+    raw[1] = 1811u;     /* 2000 us on physical channel 2 */
+    raw[2] = 991u;      /* 1500 us on physical channel 3 */
+    raw[3] = 1811u;     /* 2000 us on physical channel 4 */
+
+    selectProvider(PORT_PROVIDER_CRSF, 0u);
+    length = buildCrsfChannelFrame(raw, frame);
+    TEST_ASSERT_GREATER_THAN_INT(0, length);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+
+    const rcChannels_t *channels = rxGetChannels();
+
+    TEST_ASSERT_TRUE(channels->valid);
+    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[1]);
+    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[2]);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[3]);
+}
+
 void test_two_crsf_instances_bind_by_ascending_port_and_take_over(void)
 {
     portConfig_t cfg;
@@ -1114,6 +1147,7 @@ int main(void)
     RUN_TEST(test_failsafe_hooks_follow_aggregation);
     RUN_TEST(test_provider_switch_replaces_decoder_at_runtime);
     RUN_TEST(test_aux_index_maps_past_aetr);
+    RUN_TEST(test_channel_map_permutes_receiver_inputs);
     RUN_TEST(test_two_crsf_instances_bind_by_ascending_port_and_take_over);
     RUN_TEST(test_crsf_instances_do_not_share_parser_state);
     RUN_TEST(test_receiver2_type_gates_the_second_instance);

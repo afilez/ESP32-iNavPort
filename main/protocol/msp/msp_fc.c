@@ -3276,18 +3276,16 @@ static int handleRssiConfigSet(const mspPacket_t *request, uint8_t *reply,
  * mapped to output channel N, 0..NON_AUX_CHANNEL_COUNT-1 (AETR); the
  * {0,1,2,3} default is the identity map.  The whole frame is range-checked
  * before the first write, so a rejected request changes nothing.
+ *
+ * The persisted owner is rxInputConfig.channelMap (pg.h), which stores the
+ * 1-based physical receiver channel for each app-visible position.  MSP is
+ * 0-based, hence the -1/+1 conversion.  MSP covers the four AETR positions
+ * only, so channels 5..8 keep their factory (or CLI/loaded) values.
  */
-static const char *const s_rxMapParams[MSP_FC_RX_MAP_SIZE] = {
-    "rx_map_0",
-    "rx_map_1",
-    "rx_map_2",
-    "rx_map_3",
-};
-
 static void writeRxMap(uint8_t *reply)
 {
     for (size_t i = 0; i < MSP_FC_RX_MAP_SIZE; ++i) {
-        reply[i] = (uint8_t)paramValue(s_rxMapParams[i], (int32_t)i);
+        reply[i] = (uint8_t)(rxInputConfig.channelMap[i] - 1u);
     }
 }
 
@@ -3305,9 +3303,7 @@ static int handleRxMapSet(const mspPacket_t *request, uint8_t *reply,
         }
     }
     for (size_t i = 0; i < MSP_FC_RX_MAP_SIZE; ++i) {
-        if (!setParameterValue(s_rxMapParams[i], request->payload[i])) {
-            return -1;
-        }
+        rxInputConfig.channelMap[i] = (uint8_t)(request->payload[i] + 1u);
     }
     return 0;
 }

@@ -2881,6 +2881,52 @@ static void test_map_usage_and_rejects(void)
                                 "### ERROR: map expects"));
 }
 
+static void test_msp_channel_map_and_cli_map_share_channel_map(void)
+{
+    mspPacket_t request;
+    uint8_t reply[8];
+    int replyLen = -1;
+    const uint8_t payload[] = {1, 0, 3, 2};
+    uint8_t blob[RX_INPUT_CONFIG_BLOB_SIZE];
+
+    memset(&request, 0, sizeof(request));
+    request.cmd = MSP_FC_SET_RX_MAP;
+    request.dataSize = (uint16_t)sizeof(payload);
+    memcpy(request.payload, payload, sizeof(payload));
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    feedText("map\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("map\r\n");
+    expectedAppend("map EART1234\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    /* Simulated reboot: re-init the PG block, then load its saved blob. */
+    TEST_ASSERT_EQUAL_UINT(RX_INPUT_CONFIG_BLOB_SIZE,
+                           rxInputConfigStorageBlob(blob, sizeof(blob)));
+    rxInputConfigReset();
+    TEST_ASSERT_TRUE(rxInputConfigStorageLoad(blob, sizeof(blob)));
+
+    fcConsoleStubClearCapture();
+    feedText("map\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("map\r\n");
+    expectedAppend("map EART1234\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_UINT8(2, rxInputConfig.channelMap[0]);
+    TEST_ASSERT_EQUAL_UINT8(1, rxInputConfig.channelMap[1]);
+    TEST_ASSERT_EQUAL_UINT8(5, rxInputConfig.channelMap[4]);
+    TEST_ASSERT_EQUAL_UINT8(8, rxInputConfig.channelMap[7]);
+}
+
 static void test_rxrange_write_print_and_reset(void)
 {
     enterCli();
@@ -6583,6 +6629,7 @@ int main(void)
     RUN_TEST(test_rx_reports_none_provider);
     RUN_TEST(test_map_print_parse_round_trip);
     RUN_TEST(test_map_usage_and_rejects);
+    RUN_TEST(test_msp_channel_map_and_cli_map_share_channel_map);
     RUN_TEST(test_rxrange_write_print_and_reset);
     RUN_TEST(test_rxrange_rejects_invalid_entries);
     RUN_TEST(test_diff_skips_default_map_and_rxrange);
