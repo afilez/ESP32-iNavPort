@@ -897,6 +897,31 @@ static void batterySlot(void *arg)
 
 /* SIL/host targets link fc_main without nav/geozone.c. */
 extern void geozoneUpdate(uint32_t nowMs) __attribute__((weak));
+extern void geozoneSetRuntimeFlags(const geozoneRuntimeFlags_t *flags)
+    __attribute__((weak));
+
+/*
+ * The geozone runtime reads the state that official geozoneUpdate() takes from
+ * posControl and navGetCurrentStateFlags(); the project publishes it once per
+ * task tick instead.  Without this call every flag stays false, geozoneInit()
+ * never runs and the whole feature is inert while the task still ticks.
+ */
+static void geozonePublishRuntimeFlags(void)
+{
+    geozoneRuntimeFlags_t flags = {
+        .armed = rcOutputIsArmed(),
+        .positionHealthy = navigationPositionEstimateIsHealthy(),
+        .launchActive = fcLaunchIsActive(),
+        .rthActive = navGetMode() == NAV_RTH ||
+                     navRthGetPhase() != NAV_RTH_PHASE_IDLE ||
+                     navGetForcedRthState() != RTH_IDLE ||
+                     IS_RC_MODE_ACTIVE(BOXNAVRTH),
+    };
+
+    if (geozoneSetRuntimeFlags != NULL) {
+        geozoneSetRuntimeFlags(&flags);
+    }
+}
 
 /*
  * iNav fc_tasks.c:464 enables TASK_GEOZONE only while FEATURE_GEOZONE is set.
@@ -910,6 +935,7 @@ static void geozoneSlot(void *arg)
     if (!feature(FEATURE_GEOZONE) || geozoneUpdate == NULL) {
         return;
     }
+    geozonePublishRuntimeFlags();
     geozoneUpdate(platformMillis());
 }
 
