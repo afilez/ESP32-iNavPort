@@ -1575,9 +1575,195 @@ static void test_stab_short_frame_does_not_read_sticks(void)
 }
 
 /*
- * The unconditional turn term was removed: STAB fixed-wing only yields a yaw
- * offset once the official TURN_ASSISTANT-gated term is ported (C5).
+ * TURN ASSIST fixture (iNav flight/pid.c:1011-1066).  ANGLE keeps STAB
+ * selected; the TURN ASSIST box rides the same auxiliary channel so a case can
+ * leave either one out.  The measured attitude is the commanded bank, so the
+ * level loop contributes no rate of its own and controlGetPidDebug() reports
+ * the assist offsets alone.
  */
+static void setupTurnAssist(int16_t bankDecideg, int16_t airspeed,
+                            bool angleBox, bool turnBox)
+{
+    modeActivationCondition_t angle = { BOXANGLE, 1, { 0, 48 } };
+    modeActivationCondition_t turn = { BOXTURNASSIST, 1, { 0, 48 } };
+
+    if (angleBox) {
+        TEST_ASSERT_TRUE(rcModesSetCondition(21, &angle));
+    }
+    if (turnBox) {
+        TEST_ASSERT_TRUE(rcModesSetCondition(22, &turn));
+    }
+    stateFlags = AIRPLANE;
+    TEST_ASSERT_TRUE(paramSet("max_angle_inclination_rll", bankDecideg, NULL));
+    TEST_ASSERT_TRUE(paramSet("fw_reference_airspeed", airspeed, NULL));
+    pidProfilesSyncGainsFromParams();
+    controlRateProfiles[0].stabilized.rates[0] = 100;
+    controlRateProfiles[0].stabilized.rates[1] = 100;
+    controlRateProfiles[0].stabilized.rates[2] = 100;
+    setControlRateProfile(0);
+}
+
+static void runTurnAssist(rcChannels_t *channels, attitudeSnapshot_t *attitude,
+                          int16_t bankDecideg)
+{
+    makeChannels(channels, 1000, 1000);
+    makeLevelAttitude(attitude);
+    armManual(channels);
+    channels->us[5] = 2000;
+    attitude->rollCentideg = bankDecideg * 10;
+    setGyroRaw(0, 0, 0);
+    channels->us[0] = 2000;
+    controlSetMode(OUTPUT_MODE_STAB);
+    processControl(channels, attitude, CONTROL_DT_US);
+}
+
+/*
+ * Golden vectors generated from the official float formula
+ * (flight/pid.c:1019-1032) evaluated in double on the same Q16.16 trig-boundary
+ * angles this firmware uses (centidegrees -> cdegToRad -> sin/cos/tan ->
+ * RAD_TO_DEG_Q16), then rounded to Q16.16 deg/s:
+ *
+ *   rz = 980.665 * tan(-bankRad) / airspeed * cos(|pitchAngleTarget|)
+ *   body = R(q)^T (0, 0, rz)
+ *
+ * Pitch target 0, so the pitch factor is 1 and the roll offset is 0.  The
+ * +-1 LSB acceptance is measured, not widened: the worst case below is 1 LSB.
+ */
+typedef struct {
+    int16_t bankDecideg;
+    int16_t airspeed;
+    int32_t rollQ16;
+    int32_t pitchQ16;
+    int32_t yawQ16;
+} turnAssistGolden_t;
+
+static const turnAssistGolden_t s_turnAssistGoldens[] = {
+    { 150, 1000, 0, -255453, -953206 },
+    { 150, 1500, 0, -170302, -635470 },
+    { 300, 1000, 0, -1063354, -1841431 },
+    { 300, 1500, 0, -708903, -1227621 },
+    { 450, 1000, 0, -2604775, -2604127 },
+    { 450, 1500, 0, -1736516, -1736085 },
+};
+
+static void test_turn_assist_matches_the_official_golden_vectors(void)
+{
+    for (size_t i = 0; i < sizeof(s_turnAssistGoldens) /
+                               sizeof(s_turnAssistGoldens[0]);
+         i++) {
+        const turnAssistGolden_t *golden = &s_turnAssistGoldens[i];
+        rcChannels_t channels;
+        attitudeSnapshot_t attitude;
+        controlPidDebug_t debug;
+
+        setupTurnAssist(golden->bankDecideg, golden->airspeed, true, true);
+        runTurnAssist(&channels, &attitude, golden->bankDecideg);
+        TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXTURNASSIST));
+        TEST_ASSERT_TRUE(controlGetPidDebug(&debug));
+
+        TEST_ASSERT_INT32_WITHIN(1, golden->rollQ16, debug.roll.rateSp);
+        TEST_ASSERT_INT32_WITHIN(1, golden->pitchQ16, debug.pitch.rateSp);
+        TEST_ASSERT_INT32_WITHIN(1, golden->yawQ16, debug.yaw.rateSp);
+    }
+}
+
+/*
+ * The assist offsets are clamped to stabilized.rates[axis] * 10 deg/s after the
+ * addition (pid.c:1055-1063).  A 1 dps authority makes the 45 deg / 1000 cm/s
+ * vector exceed every clamp, so each target must sit exactly on its limit.
+ */
+static void test_turn_assist_clamps_to_the_rate_authority(void)
+{
+    rcChannels_t channels;
+    attitudeSnapshot_t attitude;
+    controlPidDebug_t debug;
+
+    setupTurnAssist(450, 1000, true, true);
+    controlRateProfiles[0].stabilized.rates[0] = 1;
+    controlRateProfiles[0].stabilized.rates[1] = 1;
+    controlRateProfiles[0].stabilized.rates[2] = 1;
+    setControlRateProfile(0);
+
+    runTurnAssist(&channels, &attitude, 450);
+    TEST_ASSERT_TRUE(controlGetPidDebug(&debug));
+
+    TEST_ASSERT_EQUAL_INT32(0, debug.roll.rateSp);
+    TEST_ASSERT_EQUAL_INT32(-10L * Q16_ONE, debug.pitch.rateSp);
+    TEST_ASSERT_EQUAL_INT32(-10L * Q16_ONE, debug.yaw.rateSp);
+}
+
+/* ANGLE alone must not engage the assistant: the box is the mode switch. */
+static void test_turn_assist_requires_the_box(void)
+{
+    rcChannels_t channels;
+    attitudeSnapshot_t attitude;
+    controlPidDebug_t debug;
+
+    setupTurnAssist(300, 1000, true, false);
+    runTurnAssist(&channels, &attitude, 300);
+    TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXTURNASSIST));
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXANGLE));
+    TEST_ASSERT_TRUE(controlGetPidDebug(&debug));
+
+    TEST_ASSERT_EQUAL_INT32(0, debug.roll.rateSp);
+    TEST_ASSERT_EQUAL_INT32(0, debug.pitch.rateSp);
+    TEST_ASSERT_EQUAL_INT32(0, debug.yaw.rateSp);
+}
+
+/* The box alone must not engage it either: the gate also needs ANGLE/HORIZON. */
+static void test_turn_assist_requires_an_angle_mode(void)
+{
+    rcChannels_t channels;
+    attitudeSnapshot_t attitude;
+    controlPidDebug_t debug;
+
+    setupTurnAssist(300, 1000, false, true);
+    runTurnAssist(&channels, &attitude, 300);
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXTURNASSIST));
+    TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXANGLE));
+    TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXHORIZON));
+    TEST_ASSERT_TRUE(controlGetPidDebug(&debug));
+
+    TEST_ASSERT_EQUAL_INT32(0, debug.pitch.rateSp);
+    TEST_ASSERT_EQUAL_INT32(0, debug.yaw.rateSp);
+}
+
+/*
+ * A hard bank fails calculateCosTiltAngle()'s 0.173648 gate (pid.c:1019).  The
+ * level loop still answers the attitude error, so the case compares the gated
+ * run with the same attitude and the box switched off: no difference.
+ */
+static void test_turn_assist_skips_at_steep_tilt(void)
+{
+    rcChannels_t channels;
+    attitudeSnapshot_t attitude;
+    controlPidDebug_t withBox;
+    controlPidDebug_t withoutBox;
+
+    setupTurnAssist(450, 1000, true, true);
+    makeChannels(&channels, 1000, 1000);
+    makeLevelAttitude(&attitude);
+    armManual(&channels);
+    channels.us[5] = 2000;
+    channels.us[0] = 2000;
+    attitude.rollCentideg = 8000;
+    attitude.pitchCentideg = 4000;
+    setGyroRaw(0, 0, 0);
+    controlSetMode(OUTPUT_MODE_STAB);
+    processControl(&channels, &attitude, CONTROL_DT_US);
+    TEST_ASSERT_TRUE(controlGetPidDebug(&withBox));
+
+    TEST_ASSERT_TRUE(rcModesClearCondition(22));
+    setGyroRaw(0, 0, 0);
+    processControl(&channels, &attitude, CONTROL_DT_US);
+    TEST_ASSERT_TRUE(controlGetPidDebug(&withoutBox));
+
+    TEST_ASSERT_EQUAL_INT32(withoutBox.roll.rateSp, withBox.roll.rateSp);
+    TEST_ASSERT_EQUAL_INT32(withoutBox.pitch.rateSp, withBox.pitch.rateSp);
+    TEST_ASSERT_EQUAL_INT32(withoutBox.yaw.rateSp, withBox.yaw.rateSp);
+}
+
+/* The original regression: STAB with no TURN ASSIST box keeps the yaw quiet. */
 static void test_stab_airplane_has_no_turn_assist_offset(void)
 {
     rcChannels_t channels;
@@ -1948,6 +2134,11 @@ int main(void)
     RUN_TEST(test_set_control_rate_profile_switches_live_copy);
     RUN_TEST(test_stab_yaw_follows_active_yaw_expo);
     RUN_TEST(test_stab_short_frame_does_not_read_sticks);
+    RUN_TEST(test_turn_assist_matches_the_official_golden_vectors);
+    RUN_TEST(test_turn_assist_clamps_to_the_rate_authority);
+    RUN_TEST(test_turn_assist_requires_the_box);
+    RUN_TEST(test_turn_assist_requires_an_angle_mode);
+    RUN_TEST(test_turn_assist_skips_at_steep_tilt);
     RUN_TEST(test_stab_airplane_has_no_turn_assist_offset);
     RUN_TEST(test_set_config_profile_loads_active_pid_and_limits);
     RUN_TEST(test_piff_horizon_full_stick_uses_the_rate_command);

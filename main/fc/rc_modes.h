@@ -11,9 +11,11 @@
  * (isRangeActive, updateActivatedModes).  The public surface matches iNav;
  * the derived output mode and NAV priority below are project additions.
  *
- * Exactly 14 boxes are represented.  The internal boxId_e order is the
+ * Exactly 15 boxes are represented.  The internal boxId_e order is the
  * BOXNAMES/BOXIDS order and therefore the MSP_STATUS bit order; the permanent
- * id is the value stored in parameters and sent over MSP_MODE_RANGES.
+ * id is the value stored in parameters and sent over MSP_MODE_RANGES.  The
+ * dense index and the permanent id are independent: TURN ASSIST is the last
+ * dense entry (bit 14) with permanent id 35 (iNav fc/fc_msp_box.c:79).
  */
 #pragma once
 
@@ -39,10 +41,11 @@ typedef enum {
     BOXNAVLAUNCH,
     BOXSERVOAUTOTRIM,
     BOXAUTOTUNE,
-    BOXAUTOLEVELTRIM
+    BOXAUTOLEVELTRIM,
+    BOXTURNASSIST
 } boxId_e;
 
-#define RC_MODES_BOX_COUNT 14
+#define RC_MODES_BOX_COUNT 15
 
 /*
  * iNav 8.0 fc/rc_controls.h:78-82 airmodeHandlingType_e.  The stored value is
@@ -230,7 +233,7 @@ uint8_t rcModesUsedConditionCount(void);
 modeOperator_e rcModesGetOperator(void);
 bool rcModesSetOperator(modeOperator_e op);
 
-/* 32-bit mask indexed by boxId_e (14 bits used). */
+/* 32-bit mask indexed by boxId_e (15 bits used). */
 uint32_t rcModesGetBoxMask(void);
 
 /*

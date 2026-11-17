@@ -66,11 +66,24 @@ extern bool hilIsActive(void) __attribute__((weak));
 extern q16_t rateDynamicsApply(int32_t rcCommand, uint8_t axis, uint32_t dtUs)
     __attribute__((weak));
 
-/* iNav flight/pid.c:977 cos(80 deg) threshold and :993/:996 turn limits. */
-#define CONTROL_TURN_MIN_COS_TILT_Q16  ((q16_t)11380)
-#define CONTROL_TURN_MAX_BANK_Q16      ((q16_t)(60L << 16))
+/*
+ * TURN ASSIST (iNav 8.0 flight/pid.c:1011-1066 pidTurnAssistant).  The tilt
+ * gate, the airspeed clamp and the +-60 deg bank clamp are the official limits
+ * (pid.c:1019-1030); the rate-target clamp is stabilized.rates[axis] * 10
+ * (pid.c:1055-1065).
+ */
+#define CONTROL_TURN_MIN_COS_TILT_Q30  ((int32_t)186453120) /* cos(80 deg) */
+#define CONTROL_TURN_MAX_BANK_RAD      ((rad_t)(60L * DEG_TO_RAD_Q16))
 #define CONTROL_TURN_MIN_AIRSPEED_CMSS 300
 #define CONTROL_TURN_MAX_AIRSPEED_CMSS 6000
+/*
+ * iNav's GRAVITY_CMSS is 980.665f, kept here in milli-cm/s^2.  units.h's
+ * GRAVITY_CMSS_Q16 rounds it to 981 cm/s^2, a 0.03 % error that is 1300 LSB of
+ * the 45 deg turn rate and cannot meet the golden-vector acceptance.
+ */
+#define CONTROL_TURN_GRAVITY_MILLI     980665L
+/* 2^-16 rad (one Q16.16 LSB) in Q1.30: sin of the odd last half-angle bit. */
+#define CONTROL_TURN_SIN_LSB_Q30       ((int64_t)16384)
 
 static pidTerms_t s_rollTerms;
 static pidTerms_t s_pitchTerms;
@@ -98,9 +111,21 @@ static uint8_t s_fwDLevel;
 static pidLevelFilter_t s_rollLevelFilter;
 static pidLevelFilter_t s_pitchLevelFilter;
 
+/* fw_turn_assist_pitch_gain / fw_turn_assist_yaw_gain, cached like the level
+ * gains so the 100 Hz loop does not hit the parameter table every tick. */
+static q16_t s_turnPitchGain;
+static q16_t s_turnYawGain;
+
 static uint32_t s_paramChangeCount;
 
 static uint8_t controlActivePidProfileIndex(void);
+
+static void controlApplyTurnAssist(const attitudeSnapshot_t *attitude,
+                                   int16_t rollCommand,
+                                   int16_t pitchCommand,
+                                   q16_t *rollRateTarget,
+                                   q16_t *pitchRateTarget,
+                                   q16_t *yawRateTarget);
 
 static outputMode_t s_mode;
 static bool s_initialized;
@@ -604,6 +629,8 @@ typedef struct {
     q16_t rawRollRateDps;
     q16_t rawPitchRateDps;
     q16_t horizonMagnitude;
+    int16_t rollCommand;
+    int16_t pitchCommand;
 } controlAngleCommand_t;
 
 static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
@@ -632,6 +659,7 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
     q16_t yawRate;
     q16_t rollRateSp;
     q16_t pitchRateSp;
+    q16_t yawRateSp = command->desiredYawRate;
     q16_t rollMaxRate;
     q16_t pitchMaxRate;
     q16_t rollOut;
@@ -699,6 +727,18 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
             -s_pitchRateLimit, s_pitchRateLimit);
     }
 
+    /*
+     * iNav flight/pid.c:1250: FLIGHT_MODE(TURN_ASSISTANT) && (ANGLE_MODE ||
+     * HORIZON_MODE).  Applied between pidLevel() and the rate controller,
+     * exactly where the official pidController() does it.
+     */
+    if (IS_RC_MODE_ACTIVE(BOXTURNASSIST) &&
+        (IS_RC_MODE_ACTIVE(BOXANGLE) || IS_RC_MODE_ACTIVE(BOXHORIZON))) {
+        controlApplyTurnAssist(attitude, command->rollCommand,
+                               command->pitchCommand, &rollRateSp,
+                               &pitchRateSp, &yawRateSp);
+    }
+
     if (piff) {
         tpaConfig.tpaRate = rateProfile->throttle.dynPID;
         tpaConfig.tpaBreakpoint = rateProfile->throttle.pa_breakpoint;
@@ -732,7 +772,7 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
             &s_pitchState, &pitchGains, pitchRateSp, pitchRate, dtUs, nowMs,
             &pitchConfig, &pitchPff);
         yawOut = pidApplyFixedWingRateControllerEx(
-            &s_yawState, &yawGains, command->desiredYawRate, yawRate, dtUs, nowMs,
+            &s_yawState, &yawGains, yawRateSp, yawRate, dtUs, nowMs,
             &yawConfig, &yawPff);
 #ifdef USE_AUTOTUNE_FIXED_WING
         /*
@@ -748,7 +788,7 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
                 PID_PITCH, pitchRateSp, pitchRate,
                 pidItermToMixerUnits(pitchPff, s_pitchState.limit));
             autotuneFixedWingUpdate(
-                PID_YAW, command->desiredYawRate, yawRate,
+                PID_YAW, yawRateSp, yawRate,
                 pidItermToMixerUnits(yawPff, s_yawState.limit));
         }
 #endif
@@ -757,7 +797,7 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
                             rollRate, dtUs);
         pitchOut = pidUpdate(&s_pitchState, &s_pitchTerms,
                              pitchRateSp - pitchRate, pitchRate, dtUs);
-        yawOut = pidUpdate(&s_yawState, &s_yawTerms, command->desiredYawRate - yawRate,
+        yawOut = pidUpdate(&s_yawState, &s_yawTerms, yawRateSp - yawRate,
                            yawRate, dtUs);
     }
 
@@ -769,7 +809,7 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
     s_pidDebug.pitch.rateMeasured = pitchRate;
     s_pidDebug.pitch.output = pitchOut;
     s_pidDebug.pitch.integ = s_pitchState.integ;
-    s_pidDebug.yaw.rateSp = command->desiredYawRate;
+    s_pidDebug.yaw.rateSp = yawRateSp;
     s_pidDebug.yaw.rateMeasured = yawRate;
     s_pidDebug.yaw.output = yawOut;
     s_pidDebug.yaw.integ = s_yawState.integ;
@@ -780,61 +820,147 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
     ctl->axis[2] = controlMixerUnitsFromQ16(yawOut);
     ctl->rollDeg = command->desiredRoll;
     ctl->pitchDeg = command->desiredPitch;
-    ctl->yawRateDps = command->desiredYawRate;
+    ctl->yawRateDps = yawRateSp;
     ctl->axesValid = true;
     ctl->valid = true;
 }
 
 /*
- * iNav pidTurnAssistant() (flight/pid.c:971-1010) reduced to the fixed-wing
- * yaw term.  iNav additionally gates on the TURN_ASSISTANT box; this firmware
- * has no such box, so STAB plus an airplane platform is the whole trigger.
- *
- * The tilt gate uses the measured attitude snapshot (calculateCosTiltAngle),
- * while the pitch factor uses the desired pitch (pid.c:997 cos_approx of
- * pitchAngleTarget).  They must not share a source.
+ * iNav ratDivide(): a Q30 numerator over a plain integer denominator with the
+ * same half-away-from-zero rounding F1's q16Div/q30Div use.
  */
-static void controlApplyCoordinatedTurn(const attitudeSnapshot_t *attitude,
-                                        q16_t desiredRoll,
-                                        q16_t desiredPitch,
-                                        q16_t *desiredYawRate)
+static int64_t controlDivideRound(int64_t numerator, int64_t denominator)
 {
-    uint8_t mixerIndex = systemConfig.current_mixer_profile_index;
-    const pidProfile_t *profile;
-    q15_t sr;
-    q15_t cr;
-    q15_t sp;
-    q15_t cp;
-    q15_t sBank;
-    q15_t cBank;
-    q15_t sPitch;
-    q15_t cPitch;
-    q16_t cosTilt;
-    q16_t maxBank;
-    q16_t bank;
-    q16_t tanBank;
-    q16_t turnRad;
-    q16_t cosPitch;
+    int64_t q;
+    int64_t r;
+
+    if (denominator == 0) {
+        return 0;
+    }
+    if (numerator >= 0) {
+        q = numerator / denominator;
+        r = numerator % denominator;
+        return (r * 2 >= denominator) ? q + 1 : q;
+    }
+    q = numerator / denominator;
+    r = -numerator % denominator;
+    return (r * 2 >= denominator) ? q - 1 : q;
+}
+
+/*
+ * sin/cos of a Q16.16 radian angle in Q1.30 for the turn assistant.
+ *
+ * radSinCosQ30() folds angles above pi/4 by an integer RAD_PI/2, which costs
+ * up to one Q16.16 LSB of the argument; the tangent built from that pair is
+ * ~1.5e-5 relative off (84 LSB of dps at a 45 deg bank).  Evaluating the same
+ * F1 primitive at the half angle and applying sin(2h) = 2 sin h cos h,
+ * cos(2h) = cos^2 h - sin^2 h keeps the F1 call inside [0, pi/4] for every
+ * angle this loop sees (|roll| <= 80 deg inside the tilt gate, |pitch| <= 90,
+ * |bank| <= 60).  The odd Q16.16 last bit is folded back with
+ * sin(a+r) = sin a + r cos a, cos(a+r) = cos a - r sin a, r = 2^-16 rad.
+ */
+static void controlTurnSinCos(rad_t angle, int32_t *sinQ30, int32_t *cosQ30)
+{
+    int32_t half = angle / 2;
+    int32_t remainder = angle - 2 * half;
+    int32_t sinHalf;
+    int32_t cosHalf;
+    int64_t s;
+    int64_t c;
+
+    radSinCosQ30(half, &sinHalf, &cosHalf);
+    s = ((int64_t)sinHalf * cosHalf * 2 + (Q30_ONE / 2)) >> 30;
+    c = ((int64_t)cosHalf * cosHalf - (int64_t)sinHalf * sinHalf +
+         (Q30_ONE / 2)) >> 30;
+
+    if (remainder != 0) {
+        int64_t dSin =
+            ((int64_t)c * CONTROL_TURN_SIN_LSB_Q30 + (Q30_ONE / 2)) >> 30;
+        int64_t dCos =
+            ((int64_t)s * CONTROL_TURN_SIN_LSB_Q30 + (Q30_ONE / 2)) >> 30;
+
+        if (remainder > 0) {
+            s += dSin;
+            c -= dCos;
+        } else {
+            s -= dSin;
+            c += dCos;
+        }
+    }
+    *sinQ30 = (int32_t)s;
+    *cosQ30 = (int32_t)c;
+}
+
+static q16_t controlClampTurnRate(q16_t target, uint8_t axis)
+{
+    q16_t limit = (q16_t)((int32_t)controlRateProfileActive()
+                              ->stabilized.rates[axis] *
+                          10 * Q16_ONE);
+
+    if (target > limit) {
+        return limit;
+    }
+    if (target < -limit) {
+        return -limit;
+    }
+    return target;
+}
+
+/*
+ * iNav pidTurnAssistant() (flight/pid.c:1011-1066), airplane branch, in the
+ * fixed +-500 mixer domain.  targetRates starts as the earth-frame z rate
+ * (the only component the coordinated-turn equation produces), is rotated
+ * earth->body with imuTransformVectorEarthToBody()'s quaternion, and adds the
+ * roll offset plus the pitch/yaw offsets scaled by the two turn-assist gains.
+ *
+ * Only the measured-earth-vector z component exists, so the quaternion
+ * transform R(q)^T (0,0,rz) reduces to the third row of the body->earth
+ * matrix: (-sin pitch, sin roll cos pitch, cos roll cos pitch).  The roll and
+ * pitch Euler angles of the same snapshot reproduce iNav's orientation
+ * quaternion exactly (flight/imu.c:244-251), and the y-negation in
+ * imuTransformVectorEarthToBody() is a no-op on a z-only vector.
+ */
+static void controlApplyTurnAssist(const attitudeSnapshot_t *attitude,
+                                   int16_t rollCommand,
+                                   int16_t pitchCommand,
+                                   q16_t *rollRateTarget,
+                                   q16_t *pitchRateTarget,
+                                   q16_t *yawRateTarget)
+{
+    const pidProfile_t *profile =
+        &pidProfiles[controlActivePidProfileIndex()];
+    rad_t rollRad = cdegToRad(attitude->rollCentideg);
+    rad_t pitchRad = cdegToRad(attitude->pitchCentideg);
+    rad_t bankRad;
+    rad_t pitchTargetRad;
+    int32_t sinRoll;
+    int32_t cosRoll;
+    int32_t sinPitch;
+    int32_t cosPitch;
+    int32_t sinBank;
+    int32_t cosBank;
+    int32_t sinPitchTarget;
+    int32_t cosPitchTarget;
+    int32_t cosTilt;
     int32_t airspeed;
+    int64_t tanQ30;
+    int64_t rateQ30;
+    int64_t rollOffset;
+    int64_t pitchOffset;
+    int64_t yawOffset;
 
-    if (mixerIndex >= MAX_MIXER_PROFILE_COUNT) {
-        mixerIndex = 0;
-    }
-    if (mixerProfiles[mixerIndex].mixer_config.platformType !=
-        PLATFORM_AIRPLANE) {
+    if (!STATE(AIRPLANE)) {
         return;
     }
 
-    radSinCos(cdegToRad(attitude->rollCentideg), &sr, &cr);
-    radSinCos(cdegToRad(attitude->pitchCentideg), &sp, &cp);
-    (void)sr;
-    (void)sp;
-    cosTilt = q16Mul((q16_t)cr << 1, (q16_t)cp << 1);
-    if (cosTilt < CONTROL_TURN_MIN_COS_TILT_Q16) {
+    controlTurnSinCos(rollRad, &sinRoll, &cosRoll);
+    controlTurnSinCos(pitchRad, &sinPitch, &cosPitch);
+    /* calculateCosTiltAngle(): 1 - 2 q1^2 - 2 q2^2 = cos(roll) cos(pitch). */
+    cosTilt = (int32_t)(((int64_t)cosRoll * cosPitch + (Q30_ONE / 2)) >> 30);
+    if (cosTilt < CONTROL_TURN_MIN_COS_TILT_Q30) {
         return;
     }
 
-    profile = &pidProfiles[controlActivePidProfileIndex()];
     airspeed = profile->fixedWingReferenceAirspeed;
     if (airspeed < CONTROL_TURN_MIN_AIRSPEED_CMSS) {
         airspeed = CONTROL_TURN_MIN_AIRSPEED_CMSS;
@@ -842,21 +968,53 @@ static void controlApplyCoordinatedTurn(const attitudeSnapshot_t *attitude,
         airspeed = CONTROL_TURN_MAX_AIRSPEED_CMSS;
     }
 
-    maxBank = (q16_t)(controlInclination(0) * Q16_ONE / 10);
-    if (maxBank > CONTROL_TURN_MAX_BANK_Q16) {
-        maxBank = CONTROL_TURN_MAX_BANK_Q16;
+    bankRad = cdegToRad(pidRcCommandToAngle(rollCommand,
+                                            controlInclination(0)) * 10);
+    if (bankRad > CONTROL_TURN_MAX_BANK_RAD) {
+        bankRad = CONTROL_TURN_MAX_BANK_RAD;
+    } else if (bankRad < -CONTROL_TURN_MAX_BANK_RAD) {
+        bankRad = -CONTROL_TURN_MAX_BANK_RAD;
     }
-    bank = q16Clamp(desiredRoll, -maxBank, maxBank);
-    radSinCos(q16Mul(bank, DEG_TO_RAD_Q16), &sBank, &cBank);
-    tanBank = q16Div((q16_t)sBank << 1, (q16_t)cBank << 1);
-    turnRad = q16Mul(GRAVITY_CMSS_Q16, tanBank) / airspeed;
+    controlTurnSinCos(bankRad, &sinBank, &cosBank);
+    tanQ30 = controlDivideRound(-(int64_t)sinBank << 30, cosBank);
 
-    radSinCos(q16Mul(desiredPitch, DEG_TO_RAD_Q16), &sPitch, &cPitch);
-    (void)sPitch;
-    cosPitch = (q16_t)cPitch << 1;
+    /*
+     * coordinatedTurnRateEarthFrame =
+     *     GRAVITY_CMSS * tan(-bankAngleTarget) / airspeed
+     *     * cos(|pitchAngleTarget|)
+     */
+    rateQ30 = controlDivideRound(CONTROL_TURN_GRAVITY_MILLI * tanQ30,
+                                 (int64_t)1000 * airspeed);
+    pitchTargetRad = cdegToRad(pidRcCommandToAngle(pitchCommand,
+                                                   controlInclination(1)) * 10);
+    controlTurnSinCos(pitchTargetRad, &sinPitchTarget, &cosPitchTarget);
+    (void)sinPitchTarget;
+    rateQ30 = controlDivideRound(rateQ30 * cosPitchTarget, Q30_ONE);
 
-    *desiredYawRate +=
-        q16Mul(-q16Mul(turnRad, RAD_TO_DEG_Q16), cosPitch);
+    rollOffset = controlDivideRound(-(int64_t)sinPitch * rateQ30, Q30_ONE);
+    pitchOffset = controlDivideRound(
+        (int64_t)(((int64_t)sinRoll * cosPitch + (Q30_ONE / 2)) >> 30) *
+            rateQ30,
+        Q30_ONE);
+    yawOffset = controlDivideRound(
+        (int64_t)(((int64_t)cosRoll * cosPitch + (Q30_ONE / 2)) >> 30) *
+            rateQ30,
+        Q30_ONE);
+
+    rollOffset = controlDivideRound(rollOffset * RAD_TO_DEG_Q16, Q30_ONE);
+    pitchOffset = controlDivideRound(pitchOffset * RAD_TO_DEG_Q16, Q30_ONE);
+    yawOffset = controlDivideRound(yawOffset * RAD_TO_DEG_Q16, Q30_ONE);
+
+    *rollRateTarget = controlClampTurnRate(
+        (q16_t)((int64_t)*rollRateTarget + rollOffset), 0);
+    *pitchRateTarget = controlClampTurnRate(
+        (q16_t)((int64_t)*pitchRateTarget +
+                q16Mul((q16_t)pitchOffset, s_turnPitchGain)),
+        1);
+    *yawRateTarget = controlClampTurnRate(
+        (q16_t)((int64_t)*yawRateTarget +
+                q16Mul((q16_t)yawOffset, s_turnYawGain)),
+        2);
 }
 
 static void controlBuildStabSetpoint(const failsafeRcCommand_t *cmd,
@@ -918,6 +1076,8 @@ static void controlBuildStabSetpoint(const failsafeRcCommand_t *cmd,
         IS_RC_MODE_ACTIVE(BOXHORIZON)
             ? pidHorizonRateMagnitude(rollCmd, pitchCmd, s_fwDLevel)
             : 0;
+    command.rollCommand = rollCmd;
+    command.pitchCommand = pitchCmd;
 
     controlRunAttitudeLoop(attitude, dtUs, cmd->throttleUs, &command, ctl);
 }
@@ -946,6 +1106,8 @@ static void controlBuildNavSetpoint(const rcChannels_t *rc,
     command.rawRollRateDps = 0;
     command.rawPitchRateDps = 0;
     command.horizonMagnitude = 0;
+    command.rollCommand = 0;
+    command.pitchCommand = 0;
 
     controlRunAttitudeLoop(attitude, dtUs, controlThrottleUs(rc), &command,
                            ctl);
@@ -1097,6 +1259,9 @@ static void controlRefreshLimits(void)
         yawRateLimit > 0 ? yawRateLimit : CONTROL_DEFAULT_YAW_LIMIT_Q16;
 
     controlLoadLevelConfig();
+
+    s_turnPitchGain = controlLoadQ16("fw_turn_assist_pitch_gain", Q16_ONE);
+    s_turnYawGain = controlLoadQ16("fw_turn_assist_yaw_gain", Q16_ONE);
 
     /*
      * C3: the rate PID runs in iNav's +-500 mixer domain on every axis, so the

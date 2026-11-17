@@ -140,7 +140,7 @@ static void test_box_table_order(void)
 {
     boxId_e box;
 
-    TEST_ASSERT_EQUAL_UINT8(14, RC_MODES_BOX_COUNT);
+    TEST_ASSERT_EQUAL_UINT8(15, RC_MODES_BOX_COUNT);
 
     TEST_ASSERT_EQUAL_UINT8(0, rcModesBoxPermanentId(BOXARM));
     TEST_ASSERT_EQUAL_UINT8(1, rcModesBoxPermanentId(BOXANGLE));
@@ -156,6 +156,8 @@ static void test_box_table_order(void)
     TEST_ASSERT_EQUAL_UINT8(37, rcModesBoxPermanentId((boxId_e)11));
     TEST_ASSERT_EQUAL_UINT8(21, rcModesBoxPermanentId((boxId_e)12));
     TEST_ASSERT_EQUAL_UINT8(54, rcModesBoxPermanentId((boxId_e)13));
+    TEST_ASSERT_EQUAL_UINT8(35, rcModesBoxPermanentId(BOXTURNASSIST));
+    TEST_ASSERT_EQUAL_UINT8(14, (uint8_t)BOXTURNASSIST);
 
     TEST_ASSERT_EQUAL_STRING("ARM", rcModesBoxName(BOXARM));
     TEST_ASSERT_EQUAL_STRING("NAV RTH", rcModesBoxName(BOXNAVRTH));
@@ -163,6 +165,7 @@ static void test_box_table_order(void)
     TEST_ASSERT_EQUAL_STRING("SERVO AUTOTRIM", rcModesBoxName((boxId_e)11));
     TEST_ASSERT_EQUAL_STRING("AUTO TUNE", rcModesBoxName((boxId_e)12));
     TEST_ASSERT_EQUAL_STRING("AUTO LEVEL TRIM", rcModesBoxName((boxId_e)13));
+    TEST_ASSERT_EQUAL_STRING("TURN ASSIST", rcModesBoxName(BOXTURNASSIST));
 
     TEST_ASSERT_TRUE(rcModesBoxFromPermanentId(36, &box));
     TEST_ASSERT_EQUAL_UINT8(10, (uint8_t)box);
@@ -172,6 +175,8 @@ static void test_box_table_order(void)
     TEST_ASSERT_EQUAL_UINT8(12, (uint8_t)box);
     TEST_ASSERT_TRUE(rcModesBoxFromPermanentId(54, &box));
     TEST_ASSERT_EQUAL_UINT8(13, (uint8_t)box);
+    TEST_ASSERT_TRUE(rcModesBoxFromPermanentId(35, &box));
+    TEST_ASSERT_EQUAL_UINT8(14, (uint8_t)box);
 
     /* Permanent id 38 belongs to no box in INAV 8.0. */
     TEST_ASSERT_FALSE(rcModesBoxFromPermanentId(38, &box));
@@ -475,7 +480,7 @@ static void test_manual_box_overrides_angle_and_horizon(void)
 /*
  * The MSP_STATUS/ACTIVEBOXES bit of a box is its index in the BOXNAMES order,
  * not its permanent id.  INAV packs bit i for activeBoxIds[i] and the
- * Configurator reads it back through the same list, so every one of the 14
+ * Configurator reads it back through the same list, so every one of the 15
  * boxes must map to bit boxId_e.
  */
 static void test_box_mask_bit_is_list_index(void)
@@ -492,13 +497,17 @@ static void test_box_mask_bit_is_list_index(void)
         TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE((boxId_e)box));
     }
 
-    /* The four fixed-wing boxes are bits 10..13, clear of the 32-bit edge. */
+    /*
+     * The four fixed-wing boxes keep bits 10..13 and TURN ASSIST takes bit 14:
+     * appending a box must not renumber an existing one.
+     */
     TEST_ASSERT_EQUAL_UINT32(0x3C00u, rcModesGetBoxMask() & 0x3C00u);
+    TEST_ASSERT_EQUAL_UINT32(0x4000u, rcModesGetBoxMask() & 0x4000u);
 }
 
 /*
  * iNav fc/fc_msp_box.c:185-290: the runtime activeBoxIds[] follows the
- * feature gates.  A clean feature mask keeps all 14 boxes in table order.
+ * feature gates.  A clean feature mask keeps all 15 boxes in table order.
  */
 static void test_active_box_list_feature_clean_is_the_full_table(void)
 {
@@ -520,7 +529,7 @@ static void test_active_box_list_drops_nav_launch_with_the_feature(void)
     TEST_ASSERT_TRUE(featureApplyMask(FEATURE_FW_LAUNCH));
     rcModesRebuildActiveBoxes();
 
-    TEST_ASSERT_EQUAL_UINT8(13, rcModesActiveBoxCount());
+    TEST_ASSERT_EQUAL_UINT8(14, rcModesActiveBoxCount());
     TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXNAVLAUNCH));
     TEST_ASSERT_TRUE(rcModesActiveBoxAt(10, &box));
     TEST_ASSERT_EQUAL(BOXSERVOAUTOTRIM, box);
@@ -528,6 +537,8 @@ static void test_active_box_list_drops_nav_launch_with_the_feature(void)
     TEST_ASSERT_EQUAL(BOXAUTOTUNE, box);
     TEST_ASSERT_TRUE(rcModesActiveBoxAt(12, &box));
     TEST_ASSERT_EQUAL(BOXAUTOLEVELTRIM, box);
+    TEST_ASSERT_TRUE(rcModesActiveBoxAt(13, &box));
+    TEST_ASSERT_EQUAL(BOXTURNASSIST, box);
 }
 
 /* FEATURE_FW_AUTOTRIM removes SERVO AUTOTRIM. */
@@ -538,12 +549,14 @@ static void test_active_box_list_drops_servo_autotrim_with_the_feature(void)
     TEST_ASSERT_TRUE(featureApplyMask(FEATURE_FW_AUTOTRIM));
     rcModesRebuildActiveBoxes();
 
-    TEST_ASSERT_EQUAL_UINT8(13, rcModesActiveBoxCount());
+    TEST_ASSERT_EQUAL_UINT8(14, rcModesActiveBoxCount());
     TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXSERVOAUTOTRIM));
     TEST_ASSERT_TRUE(rcModesActiveBoxAt(11, &box));
     TEST_ASSERT_EQUAL(BOXAUTOTUNE, box);
     TEST_ASSERT_TRUE(rcModesActiveBoxAt(12, &box));
     TEST_ASSERT_EQUAL(BOXAUTOLEVELTRIM, box);
+    TEST_ASSERT_TRUE(rcModesActiveBoxAt(13, &box));
+    TEST_ASSERT_EQUAL(BOXTURNASSIST, box);
 }
 
 static void test_active_box_list_drops_both_gated_boxes(void)
@@ -551,7 +564,7 @@ static void test_active_box_list_drops_both_gated_boxes(void)
     TEST_ASSERT_TRUE(featureApplyMask(FEATURE_FW_LAUNCH | FEATURE_FW_AUTOTRIM));
     rcModesRebuildActiveBoxes();
 
-    TEST_ASSERT_EQUAL_UINT8(12, rcModesActiveBoxCount());
+    TEST_ASSERT_EQUAL_UINT8(13, rcModesActiveBoxCount());
     TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXNAVLAUNCH));
     TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXSERVOAUTOTRIM));
 }
@@ -596,15 +609,17 @@ static void test_active_box_list_drops_auto_level_trim_without_a_baro(void)
     s_baroPresent = false;
     rcModesRebuildActiveBoxes();
 
-    TEST_ASSERT_EQUAL_UINT8(13, rcModesActiveBoxCount());
+    TEST_ASSERT_EQUAL_UINT8(14, rcModesActiveBoxCount());
     TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXAUTOLEVELTRIM));
     TEST_ASSERT_TRUE(rcModesActiveBoxAt(12, &box));
     TEST_ASSERT_EQUAL(BOXAUTOTUNE, box);
+    TEST_ASSERT_TRUE(rcModesActiveBoxAt(13, &box));
+    TEST_ASSERT_EQUAL(BOXTURNASSIST, box);
 
     s_baroPresent = true;
     rcModesRebuildActiveBoxes();
 
-    TEST_ASSERT_EQUAL_UINT8(14, rcModesActiveBoxCount());
+    TEST_ASSERT_EQUAL_UINT8(15, rcModesActiveBoxCount());
     TEST_ASSERT_TRUE(rcModesBoxIsActive(BOXAUTOLEVELTRIM));
 }
 

@@ -69,6 +69,7 @@ static const rcModesBoxDef_t s_boxes[RC_MODES_BOX_COUNT] = {
     {"SERVO AUTOTRIM", 37},
     {"AUTO TUNE", 21},
     {"AUTO LEVEL TRIM", 54},
+    {"TURN ASSIST", 35},
 };
 
 /*

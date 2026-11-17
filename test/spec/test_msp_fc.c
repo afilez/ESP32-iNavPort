@@ -1321,15 +1321,15 @@ static void test_box_names(void)
     const uint8_t expected[] =
         "ARM;ANGLE;HORIZON;NAV ALTHOLD;NAV RTH;NAV POSHOLD;MANUAL;"
         "FAILSAFE;NAV WP;AIR MODE;NAV LAUNCH;SERVO AUTOTRIM;AUTO TUNE;"
-        "AUTO LEVEL TRIM;";
+        "AUTO LEVEL TRIM;TURN ASSIST;";
 
     expectReply(116, expected, (int)sizeof(expected) - 1);
 }
 
 static void test_box_ids_match_names_order(void)
 {
-    const uint8_t expected[] = {0,  1,  2,  3,  10, 11, 12,
-                                27, 28, 29, 36, 37, 21, 54};
+    const uint8_t expected[] = {0,  1,  2,  3,  10, 11, 12, 27,
+                                28, 29, 36, 37, 21, 54, 35};
 
     expectReply(119, expected, (int)sizeof(expected));
 }
@@ -1353,6 +1353,7 @@ static void test_box_names_include_supported_boxes(void)
     TEST_ASSERT_NOT_NULL(strstr(names, "SERVO AUTOTRIM"));
     TEST_ASSERT_NOT_NULL(strstr(names, "AUTO TUNE"));
     TEST_ASSERT_NOT_NULL(strstr(names, "AUTO LEVEL TRIM"));
+    TEST_ASSERT_NOT_NULL(strstr(names, "TURN ASSIST"));
     TEST_ASSERT_NULL(strstr(names, "USER"));
 }
 
@@ -1405,13 +1406,13 @@ static void test_box_names_drop_nav_launch_with_launch_feature(void)
             nameCount++;
         }
     }
-    TEST_ASSERT_EQUAL_INT(13, nameCount);
+    TEST_ASSERT_EQUAL_INT(14, nameCount);
 }
 
 static void test_box_ids_shift_after_nav_launch(void)
 {
     const uint8_t expected[] = {0, 1, 2, 3, 10, 11, 12,
-                                27, 28, 29, 37, 21, 54};
+                                27, 28, 29, 37, 21, 54, 35};
 
     TEST_ASSERT_TRUE(featureApplyMask(FEATURE_FW_LAUNCH));
     rcModesRebuildActiveBoxes();
@@ -1420,7 +1421,8 @@ static void test_box_ids_shift_after_nav_launch(void)
 
 static void test_box_list_drops_servo_autotrim_with_autotrim_feature(void)
 {
-    const uint8_t ids[] = {0, 1, 2, 3, 10, 11, 12, 27, 28, 29, 36, 21, 54};
+    const uint8_t ids[] = {0, 1, 2, 3, 10, 11, 12, 27, 28, 29, 36,
+                           21, 54, 35};
     mspPacket_t request;
     char names[160];
     int replyLen = -1;
@@ -1441,7 +1443,7 @@ static void test_box_list_drops_servo_autotrim_with_autotrim_feature(void)
 
 static void test_box_list_drops_both_gated_boxes(void)
 {
-    const uint8_t ids[] = {0, 1, 2, 3, 10, 11, 12, 27, 28, 29, 21, 54};
+    const uint8_t ids[] = {0, 1, 2, 3, 10, 11, 12, 27, 28, 29, 21, 54, 35};
 
     TEST_ASSERT_TRUE(
         featureApplyMask(FEATURE_FW_LAUNCH | FEATURE_FW_AUTOTRIM));
