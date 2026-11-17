@@ -127,7 +127,7 @@ esp32c6/hal_uart.c (ESP-IDF)  ←  STM32F401/hal_uart.c (STM32 HAL)
 - 绑定需通过能力校验（波特率/FIFO/DMA/半双工/引脚）
 - 控制台仅 debug 构建存在，不占业务端口；本实例控制台走 USB Serial/JTAG
 - 协议集合开放，已实现项只是当前实例
-- 串口配置的持久化形态是 iNav 6.0 `serialConfig_t`：每端口一个 functionMask + 4 个波特率索引（msp/gps/telemetry/peripheral，0=AUTO），由 `main/config/port_config.c` 拥有；`serial_port_N_*` 八个旧参数只是只读镜像，写入被 CLI 与 MSP 拒绝
+- 串口配置的持久化形态是 iNav 7.1.0-RC1 `serialConfig_t`：每端口一个 functionMask + 4 个波特率索引（msp/gps/telemetry/peripheral，0=AUTO），由 `main/config/port_config.c` 拥有；`serial_port_N_*` 八个旧参数只是只读镜像，写入被 CLI 与 MSP 拒绝
 - `main/uart/serial_port.c` 是运行时 usage 表（identifier/function/handle）：`serialOpen`/`serialClose` 按需打开，`uart_manager` 提供平台 `serialPlatformOpen/Close`；RX 在 `rxInit()` 打开 FUNCTION_RX_SERIAL，CRSF 420000、SBUS 100000 8E2 + RX 反相、IBUS 115200
 - `serial` CLI 只改 RAM；`save` 才落盘。LP 端口 3 是普通运行时端口，出厂默认 MSP/115200
 - 详见 `docs/hardware_design.md`
@@ -140,6 +140,7 @@ esp32c6/hal_uart.c (ESP-IDF)  ←  STM32F401/hal_uart.c (STM32 HAL)
 - **接收缓冲区**: 各协议驱动需按自身最大帧长配置缓冲区
 - **证据与行为准则见 `docs/fc/engineering-rules.md`；禁止无证据的“用户未配置/硬件不支持/硬件差异/不可能”结论**
 - **板子在线时必须先读实际配置（MSP/CLI）；禁止用默认值或“用户可能没配置”代替板上证据**
+- **禁止自行发明**：任何行为、时序、电气属性、配置字段或硬件能力，必须有 iNav 8.0 源码、TARGET/原理图或测试证据；参考未定义时标 `UNKNOWN` 并解决，不得用“看起来合理”的设计填空。每次自行发明都曾造成灾难性后果（例：target 重构丢失 `TARGET_PORT0_OPEN_DRAIN`，IBUS 32 字节帧被推挽 TX 破坏）。
 
 ## REFERENCE SOURCES
 | Source | Local path |

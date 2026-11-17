@@ -3,6 +3,32 @@
 Status: mandatory
 Applies to: every agent and every implementation task in this repository.
 
+## 0. Prime rule: no self-invention
+
+Every behavior, timing, electrical property, configuration field, wire format
+or hardware capability must be extracted from one of the allowed evidence
+sources. A plausible design is not evidence. When the reference is silent,
+mark the item `UNKNOWN` and resolve it; never fill the gap with an invented
+assumption.
+
+Self-invention is not a shortcut; it is a defect class with catastrophic
+potential. Treat any unsourced behavior or hardware assumption as a P0
+blocker. A refactor that drops a `TARGET_*` electrical contract is incomplete,
+even if the code still compiles and the runtime configuration looks correct.
+
+### Case: IBUS shared-link open-drain regression
+
+The IBUS-specific target carried `TARGET_PORT0_OPEN_DRAIN 1`. The target
+refactor merged it into `FC_C6_GY87` without carrying that property, and the
+UART TX became push-pull. iNav's STM32F4 driver uses `IOCFG_AF_OD_UP`
+(open-drain with pull-up) for `SERIAL_BIDIR`
+(`src/main/drivers/serial_uart_stm32f4xx.c:293-301`), and iNav selects
+`SERIAL_BIDIR` for the shared IBUS RX/telemetry port
+(`src/main/rx/ibus.c:225-238`, `src/main/telemetry/ibus.c:313`). The result:
+4-byte telemetry requests still passed, 32-byte servo frames were corrupted,
+and the receiver showed no channel input. The invented assumption "push-pull
+is fine because the port is runtime-configurable" was the defect.
+
 ## 1. Purpose
 
 These rules exist because unsupported assumptions have repeatedly been turned
