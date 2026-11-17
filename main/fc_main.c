@@ -751,8 +751,21 @@ static void controlMotorOutputs(bool failsafeActive)
         return;
     }
 
-    mmixApply(failsafeActive, motorUs, MAX_SUPPORTED_MOTORS);
-    mixerApplyDisarmedOverride(rcOutputIsArmed(), motorUs, motorCount);
+    {
+        const disarmedOutputPolicy_t *motorPolicy =
+            disarmedOutputPolicy(DISARMED_OUTPUT_MOTOR_SLOT);
+
+        mmixApply(failsafeActive, motorUs, MAX_SUPPORTED_MOTORS);
+        if (!rcOutputIsArmed() && motorPolicy != NULL &&
+            motorPolicy->action == DISARMED_OUTPUT_THROTTLE_ZERO) {
+            for (uint8_t i = 0; i < motorCount; ++i) {
+                motorUs[i] = TARGET_THROTTLE_ZERO_US;
+            }
+        }
+        if (motorPolicy == NULL || motorPolicy->applyDisarmedOverride) {
+            mixerApplyDisarmedOverride(rcOutputIsArmed(), motorUs, motorCount);
+        }
+    }
     for (uint8_t i = 0; i < motorCount; ++i) {
         pwmOutputSetSlotUs(motorSlots[i], motorUs[i]);
     }

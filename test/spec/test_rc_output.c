@@ -636,6 +636,29 @@ void test_armed_applies_mixer_and_disarmed_zeroes_throttle(void)
     assertPulse(5, 1500);
 }
 
+void test_disarmed_policy_uses_min_command_for_the_throttle_servo(void)
+{
+    rcChannels_t channels;
+    int32_t applied;
+
+    TEST_ASSERT_TRUE(paramSet("min_command", 1050, &applied));
+    TEST_ASSERT_TRUE(rcOutputReconfigurePwm());
+
+    makeChannels(&channels, 1000, 1600);
+    channels.us[0] = 2000;
+    channels.us[1] = 2000;
+    channels.us[3] = 2000;
+    processManual(&channels);
+
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_UINT16(1050, mixerMinCommandUs());
+    assertPulse(FC_MOTOR_INDEX, 1050);    /* motor row: min_command slot zero */
+    assertPulse(FC_ROLL_INDEX, 2000);     /* servo row: normal mixer output */
+    assertPulse(FC_PITCH_INDEX, 2000);    /* servo row: not globally zeroed */
+    assertPulse(FC_THROTTLE_INDEX, 1050); /* throttle-mixed servo: min_command */
+    assertPulse(FC_YAW_INDEX, 1000);
+}
+
 void test_default_mixer_maps_distinct_axes(void)
 {
     rcChannels_t channels;
@@ -982,6 +1005,35 @@ void test_seven_channel_target_binds_all_outputs(void)
     TEST_ASSERT_FALSE(mockPwmConfiguredLedc(6));
     TEST_ASSERT_TRUE(mockPwmConfiguredMcpwm(0));
     TEST_ASSERT_FALSE(mockPwmConfiguredLedc(7));
+}
+
+void test_target_output_slots_pin_the_servo_gpio_order(void)
+{
+    /* Servo ordinal k (motor slots filtered out) -> fixed C6 GPIO. */
+    static const int8_t expectedServoPins[6] = {19, 18, 14, 9, 6, 7};
+    uint8_t servos = 0;
+
+    TEST_ASSERT_EQUAL_UINT8(7, outputSlotCount());
+    TEST_ASSERT_EQUAL_UINT8(1, TARGET_MOTOR_OUTPUT_COUNT);
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_DOMAIN_MOTOR, outputSlotDomain(0));
+    TEST_ASSERT_EQUAL_INT(20, outputSlotPin(0));
+
+    for (uint8_t slot = 1; slot < outputSlotCount(); ++slot) {
+        TEST_ASSERT_EQUAL_UINT8(OUTPUT_DOMAIN_SERVO, outputSlotDomain(slot));
+        TEST_ASSERT_TRUE(servos < 6);
+        TEST_ASSERT_EQUAL_INT(expectedServoPins[servos], outputSlotPin(slot));
+        servos++;
+    }
+    TEST_ASSERT_EQUAL_UINT8(6, servos);
+
+    /* The same order reaches the HAL: slots 0..5 are LEDC, slot 6 is MCPWM. */
+    for (uint8_t channel = 0; channel < 6; ++channel) {
+        int8_t expectedPin =
+            channel == 0 ? 20 : expectedServoPins[channel - 1];
+
+        TEST_ASSERT_EQUAL_INT(expectedPin, mockPwmLedcPin(channel));
+    }
+    TEST_ASSERT_EQUAL_INT(7, mockPwmMcpwmPin(0));
 }
 
 void test_output_count_and_no_remap_while_armed(void)
@@ -1446,6 +1498,7 @@ int main(void)
     RUN_TEST(test_stale_timestamp_without_o4_request_does_not_failsafe);
     RUN_TEST(test_manual_setpoint_from_command_domain);
     RUN_TEST(test_armed_applies_mixer_and_disarmed_zeroes_throttle);
+    RUN_TEST(test_disarmed_policy_uses_min_command_for_the_throttle_servo);
     RUN_TEST(test_default_mixer_maps_distinct_axes);
     RUN_TEST(test_stab_invalid_setpoint_falls_back_to_manual);
     RUN_TEST(test_no_imu_manual_arms_and_passes_sticks);
@@ -1460,6 +1513,7 @@ int main(void)
     RUN_TEST(test_stab_output_is_clamped_to_pulse_range);
     RUN_TEST(test_manual_and_stab_equivalent_inputs_have_no_servo_jump);
     RUN_TEST(test_seven_channel_target_binds_all_outputs);
+    RUN_TEST(test_target_output_slots_pin_the_servo_gpio_order);
     RUN_TEST(test_output_count_and_no_remap_while_armed);
     RUN_TEST(test_disarmed_failsafe_within_extended_range_is_safe);
     RUN_TEST(test_pwm_output_failsafe_is_clamped_to_narrow_range);

@@ -258,6 +258,51 @@ void mixerApplyDisarmedOverride(bool armed, uint16_t *motorUs,
                                 uint8_t maxMotors);
 
 /*
+ * Disarmed output policy, the single description of what each output domain
+ * emits while disarmed.  rcOutputProcess() and controlMotorOutputs() read this
+ * table at runtime and the host tests assert it directly, so the behaviour
+ * cannot drift from the documented rows.
+ *
+ * Provenance (official iNav 8.0.0, third_party/inav-8.0.0):
+ *   - motor slots: flight/mixer.c:262-265 seeds motor_disarmed[] from the motor
+ *     zero command; flight/mixer.c:505-516 (mixTable) writes motor_disarmed[]
+ *     while disarmed.  Project: TARGET_THROTTLE_ZERO_US for the target's slot
+ *     zero, then mixerApplyDisarmedOverride() (the motor_disarmed[] port).
+ *   - servo slots: flight/servos.c:243-244 constrains each servo to
+ *     servoParams min/max only; there is no global zeroing of servo outputs.
+ *     Project: a normal mixerApply() pass with the throttle axis forced to 0.
+ *   - throttle-mixed servo: flight/servos.c:459-471 (servoMixer), "When not
+ *     armed, apply servo low position to all outputs that include a throttle
+ *     or stabilized throttle in the mix" -> servo[target] = mincommand.
+ *     Project: the target fed by INPUT_RC/STABILIZED_THROTTLE is written to
+ *     the min_command parameter (mixerMinCommandUs()).
+ */
+typedef enum {
+    DISARMED_OUTPUT_MOTOR_SLOT = 0,       /* motor slot: zero pulse, then override */
+    DISARMED_OUTPUT_SERVO_SLOT,           /* servo slot: mixer output, throttle 0 */
+    DISARMED_OUTPUT_THROTTLE_MIXED_SERVO, /* servo fed by throttle: min_command */
+    DISARMED_OUTPUT_DOMAIN_COUNT
+} disarmedOutputDomain_e;
+
+typedef enum {
+    DISARMED_OUTPUT_THROTTLE_ZERO = 0, /* TARGET_THROTTLE_ZERO_US */
+    DISARMED_OUTPUT_MIXER_THROTTLE_AXIS_ZERO, /* mixerApply() with axis[3] = 0 */
+    DISARMED_OUTPUT_MIN_COMMAND,       /* min_command parameter */
+} disarmedOutputAction_e;
+
+typedef struct {
+    disarmedOutputDomain_e domain;
+    disarmedOutputAction_e action;
+    bool applyDisarmedOverride; /* motor slots: run the disarmed override table */
+} disarmedOutputPolicy_t;
+
+/* NULL when domain >= DISARMED_OUTPUT_DOMAIN_COUNT. */
+const disarmedOutputPolicy_t *disarmedOutputPolicy(disarmedOutputDomain_e domain);
+
+/* min_command parameter in microseconds, i.e. official motorConfig()->mincommand. */
+uint16_t mixerMinCommandUs(void);
+
+/*
  * Cached motor commands written by the same control pass that drives the
  * motor slots.  Returns the number of cached entries (<= maxSlots).
  */

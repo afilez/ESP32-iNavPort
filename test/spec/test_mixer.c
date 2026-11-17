@@ -628,6 +628,62 @@ static void test_motor_disarmed_override_and_cache(void)
     TEST_ASSERT_EQUAL_UINT16(1100, cached[0]);
 }
 
+static void test_disarmed_output_policy_table(void)
+{
+    const disarmedOutputPolicy_t *motor =
+        disarmedOutputPolicy(DISARMED_OUTPUT_MOTOR_SLOT);
+    const disarmedOutputPolicy_t *servo =
+        disarmedOutputPolicy(DISARMED_OUTPUT_SERVO_SLOT);
+    const disarmedOutputPolicy_t *throttle =
+        disarmedOutputPolicy(DISARMED_OUTPUT_THROTTLE_MIXED_SERVO);
+
+    TEST_ASSERT_NOT_NULL(motor);
+    TEST_ASSERT_NOT_NULL(servo);
+    TEST_ASSERT_NOT_NULL(throttle);
+
+    TEST_ASSERT_EQUAL_INT(DISARMED_OUTPUT_MOTOR_SLOT, motor->domain);
+    TEST_ASSERT_EQUAL_INT(DISARMED_OUTPUT_THROTTLE_ZERO, motor->action);
+    TEST_ASSERT_TRUE(motor->applyDisarmedOverride);
+
+    TEST_ASSERT_EQUAL_INT(DISARMED_OUTPUT_SERVO_SLOT, servo->domain);
+    TEST_ASSERT_EQUAL_INT(DISARMED_OUTPUT_MIXER_THROTTLE_AXIS_ZERO,
+                          servo->action);
+    TEST_ASSERT_FALSE(servo->applyDisarmedOverride);
+
+    TEST_ASSERT_EQUAL_INT(DISARMED_OUTPUT_THROTTLE_MIXED_SERVO,
+                          throttle->domain);
+    TEST_ASSERT_EQUAL_INT(DISARMED_OUTPUT_MIN_COMMAND, throttle->action);
+    TEST_ASSERT_FALSE(throttle->applyDisarmedOverride);
+
+    TEST_ASSERT_NULL(disarmedOutputPolicy(DISARMED_OUTPUT_DOMAIN_COUNT));
+}
+
+static void test_disarmed_motor_slot_zero_then_override(void)
+{
+    uint16_t motorUs[MAX_SUPPORTED_MOTORS];
+    int32_t *slot = motorDisarmedMutable(0);
+
+    TEST_ASSERT_NOT_NULL(slot);
+    setMotorMix(0, 1000, 0, 0, 0);
+    setStabilizedInputs(500, 0, 0, 0);
+    mmixApply(false, motorUs, MAX_SUPPORTED_MOTORS);
+    TEST_ASSERT_TRUE(motorUs[0] > 1000);
+
+    *slot = 1050;
+    mixerApplyDisarmedOverride(false, motorUs, 1);
+    TEST_ASSERT_EQUAL_UINT16(1050, motorUs[0]);
+}
+
+static void test_min_command_reader_is_the_disarmed_throttle_pulse(void)
+{
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("min_command", 1040, &applied));
+    TEST_ASSERT_EQUAL_UINT16(1040, mixerMinCommandUs());
+    TEST_ASSERT_TRUE(paramSet("min_command", 1000, &applied));
+    TEST_ASSERT_EQUAL_UINT16(1000, mixerMinCommandUs());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -655,5 +711,8 @@ int main(void)
     RUN_TEST(test_min_command_equal_max_throttle_rejected);
     RUN_TEST(test_failsafe_keeps_motor_slot_at_min_command);
     RUN_TEST(test_motor_disarmed_override_and_cache);
+    RUN_TEST(test_disarmed_output_policy_table);
+    RUN_TEST(test_disarmed_motor_slot_zero_then_override);
+    RUN_TEST(test_min_command_reader_is_the_disarmed_throttle_pulse);
     return UNITY_END();
 }

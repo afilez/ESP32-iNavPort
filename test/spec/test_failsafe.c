@@ -732,6 +732,25 @@ void test_command_domain_is_not_rewritten(void)
     TEST_ASSERT_EQUAL_UINT16(2000u, cmd.throttleUs);
 }
 
+/*
+ * Wrapper row of the disarmed output policy: the neutral throttle command is
+ * the project's idle source (min_command + throttle_idle), not a literal.  The
+ * double returns 1100 us, so a hardcoded 1000 would fail.
+ */
+void test_disarmed_throttle_uses_the_idle_source(void)
+{
+    failsafeRcCommand_t cmd = { 123, -45, 7, 1600u };
+
+    activateProcedure(FAILSAFE_PROCEDURE_DROP_IT);
+    TEST_ASSERT_FALSE(s_armed);
+
+    failsafeApplyControlInput(&cmd);
+    TEST_ASSERT_EQUAL_INT16(0, cmd.roll);
+    TEST_ASSERT_EQUAL_INT16(0, cmd.pitch);
+    TEST_ASSERT_EQUAL_INT16(0, cmd.yaw);
+    TEST_ASSERT_EQUAL_UINT16(1100u, cmd.throttleUs);
+}
+
 void test_last_good_command_only_updates_while_inactive(void)
 {
     failsafeRcCommand_t first = { 10, 20, 30, 1400u };
@@ -886,6 +905,7 @@ int main(void)
     RUN_TEST(test_autolanding_has_landed_and_off_delay);
     RUN_TEST(test_control_policy_per_procedure);
     RUN_TEST(test_command_domain_is_not_rewritten);
+    RUN_TEST(test_disarmed_throttle_uses_the_idle_source);
     RUN_TEST(test_last_good_command_only_updates_while_inactive);
     RUN_TEST(test_stick_motion_zero_disables_and_sum_is_used);
     RUN_TEST(test_gps_fix_failsafe_minimum_delay_and_no_duplicate);

@@ -4301,8 +4301,35 @@ static void resourceWritePin(int pin)
     writeStr(line);
 }
 
+/*
+ * `resource output` - one diagnostic line with the TARGET's output slot ->
+ * GPIO mapping, in TARGET_OUTPUT_SLOTS order.  This is the table the output
+ * layer builds its servo list from; `resource` itself prints the same pins
+ * per pin number.
+ */
+static void resourceWriteOutputMap(void)
+{
+    char token[16];
+
+    writeStr("OUT:");
+    for (uint8_t slot = 0; slot < outputSlotCount(); ++slot) {
+        const char *domain =
+            outputSlotDomain(slot) == OUTPUT_DOMAIN_MOTOR ? "MOTOR" : "SERVO";
+
+        (void)snprintf(token, sizeof(token), " %d=", (int)outputSlotPin(slot));
+        writeStr(token);
+        writeStr(domain);
+    }
+    writeStr("\r\n");
+}
+
 static bool cmdResource(int argc, char **argv)
 {
+    if (argc == 2 && asciiEqualsIgnoreCase(argv[1], "output")) {
+        resourceWriteOutputMap();
+        return true;
+    }
+
     if (argc == 2 && !asciiEqualsIgnoreCase(argv[1], "list")) {
         long long pin = -1;
 

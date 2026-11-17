@@ -673,8 +673,15 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
         if (s_armed) {
             mixerApply(rc, mixCtl, pulses, s_outputCount, dtUs);
         } else {
+            const disarmedOutputPolicy_t *servoPolicy =
+                disarmedOutputPolicy(DISARMED_OUTPUT_SERVO_SLOT);
+
             gated = *mixCtl;
-            gated.axis[3] = 0;
+            if (servoPolicy != NULL &&
+                servoPolicy->action ==
+                    DISARMED_OUTPUT_MIXER_THROTTLE_AXIS_ZERO) {
+                gated.axis[3] = 0;
+            }
             mixerApply(rc, &gated, pulses, s_outputCount, dtUs);
         }
     }
@@ -685,10 +692,13 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
 #endif
 
     if (!s_armed) {
+        const disarmedOutputPolicy_t *throttlePolicy =
+            disarmedOutputPolicy(DISARMED_OUTPUT_THROTTLE_MIXED_SERVO);
         int throttleIndex = rcOutputThrottleServoIndex();
 
-        if (throttleIndex >= 0) {
-            pulses[throttleIndex] = TARGET_THROTTLE_ZERO_US;
+        if (throttleIndex >= 0 && throttlePolicy != NULL &&
+            throttlePolicy->action == DISARMED_OUTPUT_MIN_COMMAND) {
+            pulses[throttleIndex] = mixerMinCommandUs();
         }
     }
 

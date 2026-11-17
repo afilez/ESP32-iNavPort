@@ -311,6 +311,11 @@ static uint16_t mmixMotorZeroUs(void)
     return (uint16_t)value;
 }
 
+uint16_t mixerMinCommandUs(void)
+{
+    return mmixMotorZeroUs();
+}
+
 static bool mmixReadRange(int32_t *minUs, int32_t *maxUs)
 {
     int32_t low = 0;
@@ -513,6 +518,26 @@ void mixerResetDisarmedMotors(void)
         s_motorDisarmed[i] = zero;
     }
     s_motorDisarmedReady = true;
+}
+
+static const disarmedOutputPolicy_t s_disarmedOutputPolicy
+    [DISARMED_OUTPUT_DOMAIN_COUNT] = {
+        [DISARMED_OUTPUT_MOTOR_SLOT] =
+            { DISARMED_OUTPUT_MOTOR_SLOT, DISARMED_OUTPUT_THROTTLE_ZERO, true },
+        [DISARMED_OUTPUT_SERVO_SLOT] =
+            { DISARMED_OUTPUT_SERVO_SLOT,
+              DISARMED_OUTPUT_MIXER_THROTTLE_AXIS_ZERO, false },
+        [DISARMED_OUTPUT_THROTTLE_MIXED_SERVO] =
+            { DISARMED_OUTPUT_THROTTLE_MIXED_SERVO, DISARMED_OUTPUT_MIN_COMMAND,
+              false },
+};
+
+const disarmedOutputPolicy_t *disarmedOutputPolicy(disarmedOutputDomain_e domain)
+{
+    if ((unsigned)domain >= (unsigned)DISARMED_OUTPUT_DOMAIN_COUNT) {
+        return NULL;
+    }
+    return &s_disarmedOutputPolicy[domain];
 }
 
 void mixerApplyDisarmedOverride(bool armed, uint16_t *motorUs,
