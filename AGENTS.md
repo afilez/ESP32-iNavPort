@@ -17,7 +17,7 @@ Verified with `esptool.py flash_id` on 2026-11-17; do not quote the bare
 |---|---|---|
 | Flash (chip) | 4 MiB in-package | `ESP32-C6FH4`; `Detected flash size: 4MB` |
 | Flash (allocated) | 4 MiB, no OTA | `partitions.csv`: bootloader 32 KiB (0x0), table 4 KiB (0x8000), nvs 64 KiB (0x9000), phy 4 KiB (0x19000), factory 3968 KiB (0x20000..0x400000); see `docs/fc/partition-layout.md` |
-| Flash (app) | 663392 B, 84% of factory free | C6 image on 2026-11-17; S3 image 648048 B |
+| Flash (app) | 663568 B, 84% of factory free | C6 image on 2026-11-17; S3 image 648048 B |
 | SRAM (chip) | 512 KiB HP + 16 KiB LP | no PSRAM support |
 | SRAM (app usable) | **441.5 KiB** | `0x40800000-0x4086E610`; the last 70.5 KiB serves the 2nd-stage bootloader; IRAM and DRAM share the pool |
 | SRAM (LP) | 8 KiB reserved | `CONFIG_ULP_COPROC_RESERVE_MEM=8192`; LP app text+data+bss ≈2.7 KiB |
