@@ -229,6 +229,15 @@ def run_self_test(
             "a geozone_-prefixed unknown name was not reported (exemption regressed)"
         )
 
+    project_names = names_by_source.get(str(PROJECT_REFERENCE), set())
+    project_surface = [name for name in setting_names if name in project_names]
+    missing_nav_fw = missing_group_names(text, project_surface, "nav_fw")
+    if missing_nav_fw:
+        failures.append(
+            "the nav_fw group gate is not scoped to the project authority: "
+            + ", ".join(missing_nav_fw)
+        )
+
     failures.extend(check_name_sets(names_by_source, setting_names))
 
     if failures:
@@ -241,6 +250,33 @@ def run_self_test(
         f"{len(OFFICIAL_ONLY_NAMES)} official-only names resolve through the union)"
     )
     return 0
+
+
+def missing_group_names(
+    table_text: str, setting_names: Sequence[str], prefix: str
+) -> List[str]:
+    table_names = {name for _, name in parse_table(table_text)}
+    return [
+        name
+        for name in setting_names
+        if name.startswith(prefix) and name not in table_names
+    ]
+
+
+def explicit_settings_given(args: argparse.Namespace) -> bool:
+    return bool(
+        args.settings_yamls
+        or args.extra_settings_yamls
+        or os.environ.get("INAV_SETTINGS_YAML")
+    )
+
+
+def resolve_group_settings_paths(args: argparse.Namespace) -> List[Path]:
+    # Group completeness is measured against the project's declared authority;
+    # official-only settings (geozone) live outside these project groups.
+    if explicit_settings_given(args):
+        return resolve_settings_paths(args)
+    return [PROJECT_REFERENCE]
 
 
 def resolve_settings_paths(args: argparse.Namespace) -> List[Path]:
@@ -285,7 +321,11 @@ def main(argv: Sequence[str]) -> int:
     parser.add_argument(
         "--group",
         metavar="PREFIX",
-        help="report settings names with this prefix missing from the table",
+        help=(
+            "report settings names with this prefix missing from the table; "
+            "defaults to tools/reference/project-authority-settings.yaml "
+            "(explicit --settings-yaml/--extra-settings-yaml overrides)"
+        ),
     )
     parser.add_argument(
         "--self-test",
@@ -326,12 +366,21 @@ def main(argv: Sequence[str]) -> int:
 
     rows = parse_table(text)
     if args.group is not None:
-        table_names = {name for _, name in rows}
-        missing = [
-            name
-            for name in setting_names
-            if name.startswith(args.group) and name not in table_names
-        ]
+        group_paths = resolve_group_settings_paths(args)
+        try:
+            group_per_reference = [load_reference(path) for path in group_paths]
+        except OSError as error:
+            print(f"param_inav_index_check: {error}", file=sys.stderr)
+            return 2
+        for path, names in zip(group_paths, group_per_reference):
+            if not names:
+                print(
+                    f"param_inav_index_check: no settings found in {path}",
+                    file=sys.stderr,
+                )
+                return 2
+        group_setting_names = union_names(group_per_reference)
+        missing = missing_group_names(text, group_setting_names, args.group)
         for name in missing:
             print(f"param_inav_index_check: missing {name}", file=sys.stderr)
         if missing:
