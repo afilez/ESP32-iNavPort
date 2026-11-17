@@ -86,6 +86,8 @@ No BOOT press is needed: the USB-Serial/JTAG port enters download mode
 automatically. The app starts from flash after flashing; if the console stays
 silent, press RST/EN once (not BOOT).
 
+Post-`erase-flash` setup: re-provision the bench per `docs/fc/provisioning.md`.
+
 ## Host tools
 
 - `tools/crsf_host/` sends CRSF 0x16 channel frames and parses 0x0A airspeed
