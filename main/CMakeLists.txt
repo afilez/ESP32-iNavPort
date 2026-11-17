@@ -170,6 +170,18 @@ if(CONFIG_TARGET_FC_C6_GY87 OR CONFIG_TARGET_FC_S3_GY87)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE USE_AUTOTUNE_FIXED_WING=1)
 endif()
 
+# The geozone runtime/store and the rate-dynamics filter are reached only
+# through weak externs: link-guard host fixtures omit those objects, so every
+# reference site must tolerate a NULL.  A weak reference does not pull an
+# archive member, so without these anchors the firmware would link and run
+# with the features silently absent.  Force the members into the image; the
+# weak references then resolve to the real implementations.
+target_link_options(${COMPONENT_LIB} INTERFACE
+    "-Wl,-u,rateDynamicsApply"
+    "-Wl,-u,geozoneUpdate"
+    "-Wl,-u,geozoneSetVertex"
+)
+
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Werror=all -Wno-error=unused-function -Wno-error=unused-const-variable)
 
 target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_SOURCE_DIR}/third_party/libfixmath")
