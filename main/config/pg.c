@@ -25,6 +25,7 @@
 #include "fc/legacy_config.h"
 #include "fc/rc_adjustments.h"
 #include "fc/rc_modes.h"
+#include "nav/geozone.h"
 #include "osd/osd.h"
 #include "sensors/battery.h"
 
@@ -42,6 +43,9 @@ boardAlignment_t boardAlignment;
 compassConfig_t compassConfig;
 gpsConfig_t gpsConfig;
 rcControlsConfig_t rcControlsConfig;
+geozone_config_t geoZoneConfig;
+geoZoneConfig_t geoZonesConfig[MAX_GEOZONES_IN_CONFIG];
+vertexConfig_t geoZoneVertices[MAX_VERTICES_IN_CONFIG];
 
 _Static_assert(SYSTEM_CONFIG_BLOB_SIZE == sizeof(systemConfig),
                "SYSTEM_CONFIG_BLOB_SIZE must follow systemConfig_t");
@@ -744,6 +748,48 @@ bool rcControlsConfigStorageLoad(const uint8_t *in, size_t length)
     return true;
 }
 
+/*
+ * iNav 8.0.0 geozone reset templates (navigation_geozone.c:122-167).  The
+ * official geoZonesConfig template names the two fields crosswise
+ * (shape = GEOZONE_TYPE_EXCLUSIVE, type = GEOZONE_SHAPE_CIRCULAR); both
+ * constants are zero, so the stored values are 0 either way.
+ */
+void geoZoneConfigReset(void)
+{
+    memset(&geoZoneConfig, 0, sizeof(geoZoneConfig));
+    geoZoneConfig.fenceDetectionDistance = 50000;
+    geoZoneConfig.avoidAltitudeRange = 5000;
+    geoZoneConfig.safeAltitudeDistance = 1000;
+    geoZoneConfig.nearestSafeHomeAsInclusivZone = false;
+    geoZoneConfig.copterFenceStopDistance = 15000;
+    geoZoneConfig.noWayHomeAction = NO_WAY_HOME_ACTION_RTH;
+}
+
+void geoZonesConfigReset(void)
+{
+    for (uint8_t i = 0; i < MAX_GEOZONES_IN_CONFIG; i++) {
+        memset(&geoZonesConfig[i], 0, sizeof(geoZonesConfig[i]));
+        geoZonesConfig[i].shape = GEOZONE_TYPE_EXCLUSIVE;
+        geoZonesConfig[i].type = GEOZONE_SHAPE_CIRCULAR;
+        geoZonesConfig[i].minAltitude = 0;
+        geoZonesConfig[i].maxAltitude = 0;
+        geoZonesConfig[i].isSealevelRef = false;
+        geoZonesConfig[i].fenceAction = GEOFENCE_ACTION_NONE;
+        geoZonesConfig[i].vertexCount = 0;
+    }
+}
+
+void geoZoneVerticesReset(void)
+{
+    for (uint8_t i = 0; i < MAX_VERTICES_IN_CONFIG; i++) {
+        memset(&geoZoneVertices[i], 0, sizeof(geoZoneVertices[i]));
+        geoZoneVertices[i].zoneId = -1;
+        geoZoneVertices[i].idx = 0;
+        geoZoneVertices[i].lat = 0;
+        geoZoneVertices[i].lon = 0;
+    }
+}
+
 #define DEFINE_PG_BLOCK(name, instance, blobSize)                            \
     size_t name##StorageBlob(uint8_t *out, size_t capacity)                  \
     {                                                                        \
@@ -915,6 +961,9 @@ void pgResetAll(void)
     compassConfigReset();
     gpsConfigReset();
     rcControlsConfigReset();
+    geoZoneConfigReset();
+    geoZonesConfigReset();
+    geoZoneVerticesReset();
     osdLayoutsReset();
 }
 
