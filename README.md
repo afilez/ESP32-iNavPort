@@ -9,6 +9,12 @@ build-time TARGETs exist: `FC_C6_GY87` (ESP32-C6) and `FC_S3_GY87` (ESP32-S3).
 Board on the bench: **ESP32-C6FH4** (QFN32), single HP RISC-V core + LP core,
 160 MHz, 4 MiB in-package flash, 512 KiB HP SRAM + 16 KiB LP SRAM.
 
+The full 4 MiB flash is used by a single custom, no-OTA partition table
+(`partitions.csv`): NVS 64 KiB at `0x9000`, `phy_init` 4 KiB at `0x19000`, and
+one factory app partition of `0x3E0000` (3.875 MiB) at `0x20000`. There is no
+`otadata`, no OTA slot and no coredump partition; see
+`docs/fc/partition-layout.md`.
+
 `FC_C6_GY87` pin and port assignment:
 
 | Link | Protocol | Pins | Direction |
@@ -52,7 +58,7 @@ idf.py set-target esp32c6
 idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_c6_gy87 build
 
 # ESP32-S3
-idf.py -B build_s3 -D SDKCONFIG=sdkconfig.fc_s3_gy87 build
+idf.py -B build_s3 -D SDKCONFIG=sdkconfig.fc_s3_gy87 -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.fc_s3_gy87" build
 ```
 
 `tools/target.sh build FC_C6_GY87` builds the same target into

@@ -51,6 +51,7 @@ build_s3/
 build-targets/
 sdkconfig.*
 !sdkconfig.defaults
+!sdkconfig.defaults.fc_s3_gy87
 
 # Parallel task copies (tools/work.sh)
 .work/

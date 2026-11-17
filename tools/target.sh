@@ -15,9 +15,10 @@
 #   tools/target.sh clean FC_C6_GY87
 #
 # A build tree lives in build-targets/<TARGET>/ and its sdkconfig in
-# sdkconfig.<target-lowercase>.  When that file is missing it is derived from
-# sdkconfig by replacing the TARGET_INSTANCE choice, so no TARGET is ever
-# selected implicitly.
+# sdkconfig.<target-lowercase>.  The sdkconfig is generated from the tracked
+# defaults for that TARGET (sdkconfig.defaults, plus a per-target overlay such
+# as sdkconfig.defaults.fc_s3_gy87).  No ignored sdkconfig is used as an input,
+# so a fresh checkout is reproducible and no TARGET is selected implicitly.
 #
 set -euo pipefail
 
@@ -52,31 +53,19 @@ require_target() {
     target_names | grep -qx "$target" || die "unknown TARGET: $target"
 }
 
-sdkconfig_for() {
+sdkconfig_defaults_for() {
     local target=$1
-    local lower
-    lower=$(printf '%s' "$target" | tr '[:upper:]' '[:lower:]')
-
-    if [ "$target" = "FC_C6_GY87" ] && [ -f "$ROOT/sdkconfig.fc_c6_gy87" ]; then
-        printf '%s\n' "$ROOT/sdkconfig.fc_c6_gy87"
-        return 0
-    fi
-
-    local out=$ROOT/sdkconfig.$lower
-    if [ ! -f "$out" ]; then
-        [ -f "$ROOT/sdkconfig" ] || die "no sdkconfig to derive $out from"
-        printf 'deriving %s from sdkconfig (choice -> %s)\n' "$(basename "$out")" "$target" >&2
-        python3 - "$ROOT/sdkconfig" "$out" "$target" <<'PY'
-import re, sys
-src, dst, target = sys.argv[1], sys.argv[2], sys.argv[3]
-lines = open(src).read().splitlines()
-keep = [l for l in lines
-        if not re.match(r'^(CONFIG_TARGET_[A-Za-z0-9_]+=y|# CONFIG_TARGET_.* is not set)$', l)]
-keep.append(f'CONFIG_TARGET_{target}=y')
-open(dst, 'w').write('\n'.join(keep) + '\n')
-PY
-    fi
-    printf '%s\n' "$out"
+    case "$target" in
+        FC_C6_GY87)
+            printf '%s\n' "$ROOT/sdkconfig.defaults"
+            ;;
+        FC_S3_GY87)
+            printf '%s\n' "$ROOT/sdkconfig.defaults;$ROOT/sdkconfig.defaults.fc_s3_gy87"
+            ;;
+        *)
+            die "no sdkconfig defaults for TARGET: $target"
+            ;;
+    esac
 }
 
 cmd_list() {
@@ -87,11 +76,14 @@ cmd_build() {
     local target=${1:-}
     require_target "$target"
     load_idf
-    local sdkconfig
-    sdkconfig=$(sdkconfig_for "$target")
+    local lower sdkconfig defaults
+    lower=$(printf '%s' "$target" | tr '[:upper:]' '[:lower:]')
+    sdkconfig=$ROOT/sdkconfig.$lower
+    defaults=$(sdkconfig_defaults_for "$target")
     mkdir -p "$BUILD_ROOT"
     printf 'building %s -> %s\n' "$target" "$BUILD_ROOT/$target"
-    idf.py -B "$BUILD_ROOT/$target" -D SDKCONFIG="$sdkconfig" build
+    idf.py -B "$BUILD_ROOT/$target" -D SDKCONFIG="$sdkconfig" \
+        -D SDKCONFIG_DEFAULTS="$defaults" build
 }
 
 cmd_build_all() {

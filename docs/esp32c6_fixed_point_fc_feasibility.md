@@ -347,15 +347,15 @@ loop** (about 25% bus occupancy). See §11 for the device-level budget.
 
 | Item | Value |
 |---|---|
-| Flash | 2 MB configured (`CONFIG_ESPTOOLPY_FLASHSIZE="2MB"`) |
-| Partition table | `CONFIG_PARTITION_TABLE_SINGLE_APP` -> 1 MB app partition |
+| Flash | 4 MiB configured (`CONFIG_ESPTOOLPY_FLASHSIZE="4MB"`), full chip |
+| Partition table | Custom, no OTA (`partitions.csv`): NVS 64 KiB at `0x9000`, `phy_init` 4 KiB at `0x19000`, factory app `0x3E0000` (3.875 MiB) at `0x20000` |
 | Current firmware | `build/sensor_converter.bin` = 224832 bytes (~220 KiB) |
 | HP SRAM | 512 KB |
 | PSRAM | not supported (`SOC_SPIRAM_SUPPORTED` undefined) |
 
-Estimated control firmware (estimate, not measured): 450-650 KB. This fits the
-1 MB app partition but leaves little headroom; switching to
-`CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE` (1.5 MB) is recommended.
+Estimated control firmware (estimate, not measured): 450-650 KB. The single
+factory app partition is `0x3E0000` (3.875 MiB), so even the upper estimate
+fits with several MiB of flash headroom. See `docs/fc/partition-layout.md`.
 
 WiFi and BT must be disabled in the control firmware:
 
