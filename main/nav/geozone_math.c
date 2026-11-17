@@ -420,7 +420,10 @@ rad_t geoAngleFromSideLengthRad(int32_t a, int32_t b, int32_t c)
     cosQ30 = divFracI64(bb + cc - aa, den, 30, GZ_Q30_ONE);
     sq = GZ_Q30_ONE * GZ_Q30_ONE - cosQ30 * cosQ30;
     rootQ30 = sqrtI64(sq);
-    return radAtan2((q15_t)(rootQ30 >> 15), (q15_t)(cosQ30 >> 15));
+    /* A Q30 value of exactly +1.0 shifts to 32768, which wraps to -32768 in
+     * q15_t and inverts the angle; saturate the positive end instead. */
+    return radAtan2((q15_t)((rootQ30 >= GZ_Q30_ONE) ? 32767 : (rootQ30 >> 15)),
+                    (q15_t)((cosQ30 >= GZ_Q30_ONE) ? 32767 : (cosQ30 >> 15)));
 }
 
 int32_t geoAngleCdegFrom3Points(const geoPoint2_t *a, const geoPoint2_t *b,
@@ -917,10 +920,18 @@ void geoGeneratePolygonFromCircle(geoPoint2_t *polygon,
         return;
     }
     for (i = 0, j = sides - 1; i < sides; i++, j--) {
-        rad_t angle = cdegToRad((int32_t)GZ_CDEG_FULL * j / sides);
+        int32_t angleCdeg = (int32_t)GZ_CDEG_FULL * j / sides;
+        rad_t angle;
         int32_t s;
         int32_t c;
 
+        /* cdegToRad() clamps to +-180 deg, so bring the vertex angle into
+         * that domain before converting; the circle angle itself is not
+         * limited to a half turn. */
+        if (angleCdeg > GZ_CDEG_FULL / 2) {
+            angleCdeg -= GZ_CDEG_FULL;
+        }
+        angle = cdegToRad(angleCdeg);
         radSinCosQ30(angle, &s, &c);
         polygon[i].x = satI32((int64_t)center->x + mulQ30I64(radius, c));
         polygon[i].y = satI32((int64_t)center->y + mulQ30I64(radius, s));
