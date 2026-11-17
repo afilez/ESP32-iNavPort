@@ -101,4 +101,5 @@ silent, press RST/EN once (not BOOT).
 
 ## License
 
-MIT
+This firmware is licensed under GPL-3.0 because it contains code derived from
+iNav, which is GPL-3.0. The full license text is in `COPYING`.
