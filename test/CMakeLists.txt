@@ -453,6 +453,7 @@ add_executable(test_msp_fc
     ${CMAKE_SOURCE_DIR}/../main/nav/geozone_config.c
     ${CMAKE_SOURCE_DIR}/../main/nav/safehome.c
     ${CMAKE_SOURCE_DIR}/../main/nav/geozone.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/geozone_math.c
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
@@ -523,6 +524,7 @@ set(CONSOLE_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/../main/nav/geozone_config.c
     ${CMAKE_SOURCE_DIR}/../main/nav/safehome.c
     ${CMAKE_SOURCE_DIR}/../main/nav/geozone.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/geozone_math.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
@@ -1448,6 +1450,7 @@ add_executable(test_nav
     ${CMAKE_SOURCE_DIR}/../main/nav/nav.c
     ${CMAKE_SOURCE_DIR}/../main/nav/safehome.c
     ${CMAKE_SOURCE_DIR}/../main/nav/geozone.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/geozone_math.c
     ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/nav/alt_estimator.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/barometer.c
