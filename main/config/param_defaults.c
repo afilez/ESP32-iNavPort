@@ -196,24 +196,20 @@ const paramDefault_t g_paramDefaults[] = {
     { "opflow_hardware",      PARAM_DEF_U8, 0, 0, 255, "-" },
     { "i2c_speed",            PARAM_DEF_U8, 0, 0, 3,   "-" },
     /*
-     * Receiver-page configuration (r60).  The first five entries mirror
-     * iNav's RX_CONFIG: rssi_channel 0..MAX_SUPPORTED_RC_CHANNEL_COUNT with
-     * 0 = disabled (rx/rx.h:88, settings.yaml:634-638) and rcmap, whose
-     * MAX_MAPPABLE_RX_INPUTS is 4 (rx.h:97); each byte selects the input
-     * mapped to an output channel and the AETR default is {0,1,2,3}.
+     * Receiver-page configuration (r60).  rssi_channel mirrors iNav's
+     * RX_CONFIG 0..MAX_SUPPORTED_RC_CHANNEL_COUNT with 0 = disabled
+     * (rx/rx.h:88, settings.yaml:634-638).  The four rcmap rows were removed
+     * in favour of the runtime channel map; MSP_RX_MAP keeps its handler and
+     * Task C1 rewrites it onto rxInputConfig.channelMap.
      * failsafe_throttle is iNav's battery-profile value, PWM_RANGE_MIN..MAX
      * (settings.yaml:1050-1057) and is new here; it shares the failsafe_
      * prefix with PG 1 but is owned by the local rx_display group 2011 by
      * exact name (pg_registry.c).
      *
      * Appended after i2c_speed, one contiguous run, so the earlier table
-     * stays a prefix and the blob gains six values (storage version 11).
+     * stays a prefix and the blob gains two values (storage version 11).
      */
     { "rssi_channel",     PARAM_DEF_U8,  0,    0,    18,   "-" },
-    { "rx_map_0",         PARAM_DEF_U8,  0,    0,    3,    "-" },
-    { "rx_map_1",         PARAM_DEF_U8,  1,    0,    3,    "-" },
-    { "rx_map_2",         PARAM_DEF_U8,  2,    0,    3,    "-" },
-    { "rx_map_3",         PARAM_DEF_U8,  3,    0,    3,    "-" },
     { "failsafe_throttle", PARAM_DEF_U16, 1000, 1000, 2000, "us" },
     /*
      * M5 dynamic gyro notch (r63).  Names, defaults and bounds are iNav 7.1.0-RC1
@@ -618,7 +614,7 @@ const paramDefault_t g_paramDefaults[] = {
     { "nav_rth_trackback_mode",         PARAM_DEF_U8,  0,    0,   2,       "-" },
     { "nav_rth_trackback_distance",     PARAM_DEF_U16, 500,  50,  2000,    "m" },
     { "rth_energy_margin",              PARAM_DEF_U8,  5,    0,   100,     "%" },
-    { "safehome_usage_mode",            PARAM_DEF_U8,  0,    0,   2,       "-" },
+    { "safehome_usage_mode",            PARAM_DEF_U8,  1,    0,   2,       "-" },
     { "nav_wp_enforce_altitude",        PARAM_DEF_U16, 0,    0,   2000,    "cm" },
     { "nav_wp_load_on_boot",            PARAM_DEF_U8,  0,    0,   1,       "-" },
     { "nav_wp_max_safe_distance",       PARAM_DEF_U16, 100,  0,   1500,    "m" },
@@ -638,11 +634,11 @@ const paramDefault_t g_paramDefaults[] = {
     { "nav_mc_hover_thr",               PARAM_DEF_U16, 1300, 1000, 2000,   "us" },
     { "nav_mc_manual_climb_rate",       PARAM_DEF_U16, 200,  10,  2000,    "cm/s" },
     { "nav_mc_wp_slowdown",             PARAM_DEF_U8,  1,    0,   1,       "-" },
-    { "geozone_detection_distance",     PARAM_DEF_U32, 0,    0,   1000000, "cm" },
-    { "geozone_avoid_altitude_range",   PARAM_DEF_U32, 0,    0,   1000000, "cm" },
-    { "geozone_mr_stop_distance",       PARAM_DEF_U32, 0,    0,   1000000, "cm" },
-    { "geozone_safe_altitude_distance", PARAM_DEF_U32, 0,    0,   1000000, "cm" },
-    { "geozone_no_way_home_action",     PARAM_DEF_U8,  0,    0,   3,       "-" },
+    { "geozone_detection_distance",     PARAM_DEF_U32, 50000, 0,   1000000, "cm" },
+    { "geozone_avoid_altitude_range",   PARAM_DEF_U32, 5000,  0,   1000000, "cm" },
+    { "geozone_mr_stop_distance",       PARAM_DEF_U32, 15000, 0,   100000,  "cm" },
+    { "geozone_safe_altitude_distance", PARAM_DEF_U32, 1000,  0,   10000,   "cm" },
+    { "geozone_no_way_home_action",     PARAM_DEF_U8,  0,    0,   1,       "-" },
     { "geozone_safehome_zone_action",   PARAM_DEF_U8,  0,    0,   3,       "-" },
     { "geozone_safehome_as_inclusive",  PARAM_DEF_U8,  0,    0,   1,       "-" },
 #ifndef PARAM_DEFAULTS_NO_MIXER

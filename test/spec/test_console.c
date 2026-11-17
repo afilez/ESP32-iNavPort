@@ -616,6 +616,30 @@ typedef struct {
 } compatParam_t;
 
 static void expectedAppendGetRange(const char *min, const char *max);
+static void expectedAppendGetValues(const char *values);
+
+static void expectedAppendEnumValues(const paramEnum_t *enums)
+{
+    char values[256];
+    size_t used = 0;
+
+    values[0] = '\0';
+    for (uint16_t i = 0; i < enums->count && used + 1 < sizeof(values); ++i) {
+        const char *name = paramEnumValueName(enums, (int32_t)i);
+        int written;
+
+        if (name == NULL) {
+            continue;
+        }
+        written = snprintf(&values[used], sizeof(values) - used, "%s%s",
+                           used > 0 ? ", " : "", name);
+        if (written < 0) {
+            break;
+        }
+        used += (size_t)written;
+    }
+    expectedAppendGetValues(values);
+}
 
 static const compatParam_t s_compatParams[] = {
     {"cruise_power", 0, 0, 1000000},
@@ -634,7 +658,7 @@ static const compatParam_t s_compatParams[] = {
     {"nav_rth_trackback_mode", 0, 0, 2},
     {"nav_rth_trackback_distance", 500, 50, 2000},
     {"rth_energy_margin", 5, 0, 100},
-    {"safehome_usage_mode", 0, 0, 2},
+    {"safehome_usage_mode", 1, 0, 2},
     {"nav_wp_enforce_altitude", 0, 0, 2000},
     {"nav_wp_load_on_boot", 0, 0, 1},
     {"nav_wp_max_safe_distance", 100, 0, 1500},
@@ -654,11 +678,11 @@ static const compatParam_t s_compatParams[] = {
     {"nav_mc_hover_thr", 1300, 1000, 2000},
     {"nav_mc_manual_climb_rate", 200, 10, 2000},
     {"nav_mc_wp_slowdown", 1, 0, 1},
-    {"geozone_detection_distance", 0, 0, 1000000},
-    {"geozone_avoid_altitude_range", 0, 0, 1000000},
-    {"geozone_mr_stop_distance", 0, 0, 1000000},
-    {"geozone_safe_altitude_distance", 0, 0, 1000000},
-    {"geozone_no_way_home_action", 0, 0, 3},
+    {"geozone_detection_distance", 50000, 0, 1000000},
+    {"geozone_avoid_altitude_range", 5000, 0, 1000000},
+    {"geozone_mr_stop_distance", 15000, 0, 100000},
+    {"geozone_safe_altitude_distance", 1000, 0, 10000},
+    {"geozone_no_way_home_action", 0, 0, 1},
     {"geozone_safehome_zone_action", 0, 0, 3},
     {"geozone_safehome_as_inclusive", 0, 0, 1},
 };
@@ -669,10 +693,16 @@ static void expectedAppendCompatGet(void)
     char max[16];
 
     for (size_t i = 0; i < sizeof(s_compatParams) / sizeof(s_compatParams[0]); ++i) {
+        const paramDef_t *p = findExpectedParam(s_compatParams[i].name);
+
         snprintf(min, sizeof(min), "%ld", (long)s_compatParams[i].min);
         snprintf(max, sizeof(max), "%ld", (long)s_compatParams[i].max);
         expectedAppendParamLine(s_compatParams[i].name, s_compatParams[i].value);
-        expectedAppendGetRange(min, max);
+        if (p != NULL && p->enumTable != NULL && p->enumTable->count > 0) {
+            expectedAppendEnumValues(p->enumTable);
+        } else {
+            expectedAppendGetRange(min, max);
+        }
     }
 }
 
@@ -688,9 +718,20 @@ static void expectedAppendCompatSetStar(void)
     char line[96];
 
     for (size_t i = 0; i < sizeof(s_compatParams) / sizeof(s_compatParams[0]); ++i) {
-        snprintf(line, sizeof(line), "%s = %ld %ld %ld\r\n",
-                 s_compatParams[i].name, (long)s_compatParams[i].value,
-                 (long)s_compatParams[i].min, (long)s_compatParams[i].max);
+        const paramDef_t *p = findExpectedParam(s_compatParams[i].name);
+
+        if (p != NULL && p->enumTable != NULL && p->enumTable->count > 0) {
+            const char *lookup = paramEnumValueName(p->enumTable,
+                                                    s_compatParams[i].value);
+
+            TEST_ASSERT_NOT_NULL(lookup);
+            snprintf(line, sizeof(line), "%s = %s\r\n",
+                     s_compatParams[i].name, lookup);
+        } else {
+            snprintf(line, sizeof(line), "%s = %ld %ld %ld\r\n",
+                     s_compatParams[i].name, (long)s_compatParams[i].value,
+                     (long)s_compatParams[i].min, (long)s_compatParams[i].max);
+        }
         expectedAppend(line);
     }
 }
@@ -3718,7 +3759,7 @@ static void test_get_all_parameters(void)
     expectedAppendParamLine("nav_fw_pitch2thr_threshold", 50);
     expectedAppendGetRange("0", "900");
     expectedAppendParamLine("nav_fw_allow_manual_thr_increase", 0);
-    expectedAppendGetRange("0", "1");
+    expectedAppendGetValues("OFF, ON");
     expectedAppendParamLine("nav_min_ground_speed", 7);
     expectedAppendGetRange("6", "50");
     expectedAppendParamLine("nav_fw_bank_angle", 35);
@@ -3750,9 +3791,9 @@ static void test_get_all_parameters(void)
     expectedAppendParamLine("nav_fw_wp_tracking_max_angle", 60);
     expectedAppendGetRange("30", "80");
     expectedAppendParamLine("nav_fw_wp_turn_smoothing", 0);
-    expectedAppendGetRange("0", "2");
+    expectedAppendGetValues("OFF, ON, ON-CUT");
     expectedAppendParamLine("nav_fw_soaring_motor_stop", 0);
-    expectedAppendGetRange("0", "1");
+    expectedAppendGetValues("OFF, ON");
     expectedAppendParamLine("nav_fw_soaring_pitch_deadband", 5);
     expectedAppendGetRange("0", "15");
     expectedAppendParamLine("nav_fw_loiter_radius", 7500);
@@ -4670,7 +4711,7 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("nav_fw_pitch2thr = 10 0 100\r\n");
     expectedAppend("nav_fw_pitch2thr_smoothing = 6 0 9\r\n");
     expectedAppend("nav_fw_pitch2thr_threshold = 50 0 900\r\n");
-    expectedAppend("nav_fw_allow_manual_thr_increase = 0 0 1\r\n");
+    expectedAppend("nav_fw_allow_manual_thr_increase = OFF\r\n");
     expectedAppend("nav_min_ground_speed = 7 6 50\r\n");
     expectedAppend("nav_fw_bank_angle = 35 5 80\r\n");
     expectedAppend("nav_fw_pos_z_p = 40 0 255\r\n");
@@ -4686,8 +4727,8 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("nav_fw_pos_hdg_pidsum_limit = 350 100 1000\r\n");
     expectedAppend("nav_fw_wp_tracking_accuracy = 0 0 10\r\n");
     expectedAppend("nav_fw_wp_tracking_max_angle = 60 30 80\r\n");
-    expectedAppend("nav_fw_wp_turn_smoothing = 0 0 2\r\n");
-    expectedAppend("nav_fw_soaring_motor_stop = 0 0 1\r\n");
+    expectedAppend("nav_fw_wp_turn_smoothing = OFF\r\n");
+    expectedAppend("nav_fw_soaring_motor_stop = OFF\r\n");
     expectedAppend("nav_fw_soaring_pitch_deadband = 5 0 15\r\n");
     expectedAppend("nav_fw_loiter_radius = 7500 0 30000\r\n");
     expectedAppend("nav_fw_cruise_speed = 0 0 65535\r\n");

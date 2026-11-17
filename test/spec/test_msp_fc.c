@@ -124,8 +124,7 @@ static const char *const s_sensorParamNames[] = {
     ((int)(sizeof(s_sensorParamNames) / sizeof(s_sensorParamNames[0])))
 
 static const char *const s_rxDisplayParamNames[] = {
-    "rssi_channel", "rx_map_0", "rx_map_1", "rx_map_2", "rx_map_3",
-    "failsafe_throttle",
+    "rssi_channel", "failsafe_throttle",
 };
 
 #define RX_DISPLAY_PARAM_COUNT \
@@ -4614,10 +4613,11 @@ static void test_pg_list_all_groups(void)
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 47 broadcastable groups: board_alignment is block-only after the IMU
+    /* 48 broadcastable groups: board_alignment is block-only after the IMU
      * mount rows were removed, and the local tail groups own the appended
-     * PIFF/TPA, level, bank, declination, GPS and servo-filter settings. */
-    TEST_ASSERT_EQUAL_INT(47 * 6, replyLen);
+     * PIFF/TPA, level, bank, declination, GPS and servo-filter settings;
+     * geozone_config is the new range-bearing group. */
+    TEST_ASSERT_EQUAL_INT(48 * 6, replyLen);
 }
 
 static void test_pg_list_single_group(void)
@@ -4709,8 +4709,8 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 53 registered groups; 47 advertise a parameter range. */
-    TEST_ASSERT_EQUAL_INT(53, pgRegistryCount());
+    /* 57 registered groups; 48 advertise a parameter range. */
+    TEST_ASSERT_EQUAL_INT(57, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -4767,6 +4767,9 @@ static void test_pg_registry_ids_and_versions(void)
         {1011, "time"},
         {1016, "logic_conditions"},
         {1019, "general_settings"},
+        {1026, "safehome"},
+        {1042, "geozone_config"}, {1043, "geozones"},
+        {1044, "geozone_vertices"},
         {2001, "attitude"},  {2002, "pwm"},  {2003, "sensor_hardware"},
         {2004, "status_led"}, {2011, "rx_display"}, {2012, "gyro_analysis"},
         {2013, "rx2"},        {2014, "receiver_primary"},
@@ -5687,44 +5690,6 @@ static void test_set_rssi_config_persists(void)
     TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_RSSI_CONFIG, NULL, 0));
     TEST_ASSERT_TRUE(paramGet("rssi_channel", &value));
     TEST_ASSERT_EQUAL_INT32(18, value);
-}
-
-static void test_rx_map_default(void)
-{
-    const uint8_t expected[] = {0, 1, 2, 3};
-
-    expectReply(MSP_FC_RX_MAP, expected, (int)sizeof(expected));
-}
-
-static void test_set_rx_map_round_trip(void)
-{
-    const uint8_t reverse[] = {3, 2, 1, 0};
-    const uint8_t invalid[] = {3, 2, 1, 4};
-    const uint8_t shortFrame[] = {3, 2, 1};
-    const uint8_t longFrame[] = {3, 2, 1, 0, 0};
-    const char *const names[] = {"rx_map_0", "rx_map_1", "rx_map_2", "rx_map_3"};
-    int32_t before[4];
-    int32_t value = 0;
-
-    snapshotParamNames(names, 4, before);
-    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_RX_MAP, reverse,
-                                 (int)sizeof(reverse)));
-    expectReply(MSP_FC_RX_MAP, reverse, (int)sizeof(reverse));
-    for (int i = 0; i < 4; i++) {
-        TEST_ASSERT_TRUE(paramGet(names[i], &value));
-        TEST_ASSERT_EQUAL_INT32(reverse[i], value);
-    }
-
-    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_RX_MAP, invalid,
-                                  (int)sizeof(invalid)));
-    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_RX_MAP, shortFrame,
-                                  (int)sizeof(shortFrame)));
-    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_RX_MAP, longFrame,
-                                  (int)sizeof(longFrame)));
-    for (int i = 0; i < 4; i++) {
-        TEST_ASSERT_TRUE(paramGet(names[i], &value));
-        TEST_ASSERT_EQUAL_INT32(reverse[i], value);
-    }
 }
 
 static void test_failsafe_config_default(void)
@@ -8579,8 +8544,6 @@ int main(void)
     RUN_TEST(test_set_sensor_config_rejects_unsupported_ids);
     RUN_TEST(test_rssi_config_default);
     RUN_TEST(test_set_rssi_config_persists);
-    RUN_TEST(test_rx_map_default);
-    RUN_TEST(test_set_rx_map_round_trip);
     RUN_TEST(test_failsafe_config_default);
     RUN_TEST(test_set_failsafe_config_round_trip);
     RUN_TEST(test_set_failsafe_config_rejects_without_change);

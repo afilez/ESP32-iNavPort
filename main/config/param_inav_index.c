@@ -275,6 +275,10 @@ static const paramInavIndex_t s_inavIndex[] = {
     {1033u, "nav_mc_hover_thr"},
     {1034u, "nav_mc_manual_climb_rate"},
     {1035u, "nav_mc_wp_slowdown"},
+    /* Setting indexes 1036..1042 are local MSP2 keys, not PG ids.  The seven
+     * rows belong to official PG_GEOZONE_CONFIG (1042), which pg_registry.c
+     * owns; reusing 1042 here would break the unique-index/round-trip
+     * invariant documented in param_inav_index.h. */
     {1036u, "geozone_detection_distance"},
     {1037u, "geozone_avoid_altitude_range"},
     {1038u, "geozone_mr_stop_distance"},

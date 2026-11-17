@@ -380,6 +380,103 @@ static const paramEnum_t s_rthOffOnEnum = {
 };
 
 /*
+ * iNav 8.0.0 lookup tables for the appended Advanced Tuning block and the
+ * geozone selection settings (settings.yaml:57-58,157-159,165-167,171-179,
+ * 183-191,207-211,2529,2519,2753,2770,2652,2587,2563,3049,4387-4426).
+ * Index N is the stored parameter value; only the MSP2/CLI enum surfaces use
+ * count-1 as their bound.
+ */
+static const char *const s_navUserControlModeNames[] = {
+    "ATTI", "CRUISE",
+};
+
+static const paramEnum_t s_navUserControlModeEnum = {
+    s_navUserControlModeNames,
+    (uint16_t)(sizeof(s_navUserControlModeNames)
+               / sizeof(s_navUserControlModeNames[0])),
+};
+
+static const char *const s_navMcAltHoldThrottleNames[] = {
+    "STICK", "MID_STICK", "HOVER",
+};
+
+static const paramEnum_t s_navMcAltHoldThrottleEnum = {
+    s_navMcAltHoldThrottleNames,
+    (uint16_t)(sizeof(s_navMcAltHoldThrottleNames)
+               / sizeof(s_navMcAltHoldThrottleNames[0])),
+};
+
+static const char *const s_rthTrackbackModeNames[] = {
+    "OFF", "ON", "FS",
+};
+
+static const paramEnum_t s_rthTrackbackModeEnum = {
+    s_rthTrackbackModeNames,
+    (uint16_t)(sizeof(s_rthTrackbackModeNames)
+               / sizeof(s_rthTrackbackModeNames[0])),
+};
+
+static const char *const s_safehomeUsageModeNames[] = {
+    "OFF", "RTH", "RTH_FS",
+};
+
+static const paramEnum_t s_safehomeUsageModeEnum = {
+    s_safehomeUsageModeNames,
+    (uint16_t)(sizeof(s_safehomeUsageModeNames)
+               / sizeof(s_safehomeUsageModeNames[0])),
+};
+
+static const char *const s_navOverridesMotorStopNames[] = {
+    "OFF_ALWAYS", "OFF", "AUTO_ONLY", "ALL_NAV",
+};
+
+static const paramEnum_t s_navOverridesMotorStopEnum = {
+    s_navOverridesMotorStopNames,
+    (uint16_t)(sizeof(s_navOverridesMotorStopNames)
+               / sizeof(s_navOverridesMotorStopNames[0])),
+};
+
+static const char *const s_navFwWpTurnSmoothingNames[] = {
+    "OFF", "ON", "ON-CUT",
+};
+
+static const paramEnum_t s_navFwWpTurnSmoothingEnum = {
+    s_navFwWpTurnSmoothingNames,
+    (uint16_t)(sizeof(s_navFwWpTurnSmoothingNames)
+               / sizeof(s_navFwWpTurnSmoothingNames[0])),
+};
+
+static const char *const s_navWpMissionRestartNames[] = {
+    "START", "RESUME", "SWITCH",
+};
+
+static const paramEnum_t s_navWpMissionRestartEnum = {
+    s_navWpMissionRestartNames,
+    (uint16_t)(sizeof(s_navWpMissionRestartNames)
+               / sizeof(s_navWpMissionRestartNames[0])),
+};
+
+static const char *const s_geozoneSafehomeZoneActionNames[] = {
+    "NONE", "AVOID", "POS_HOLD", "RTH",
+};
+
+static const paramEnum_t s_geozoneSafehomeZoneActionEnum = {
+    s_geozoneSafehomeZoneActionNames,
+    (uint16_t)(sizeof(s_geozoneSafehomeZoneActionNames)
+               / sizeof(s_geozoneSafehomeZoneActionNames[0])),
+};
+
+static const char *const s_geozoneNoWayHomeActionNames[] = {
+    "RTH", "EMRG_LAND",
+};
+
+static const paramEnum_t s_geozoneNoWayHomeActionEnum = {
+    s_geozoneNoWayHomeActionNames,
+    (uint16_t)(sizeof(s_geozoneNoWayHomeActionNames)
+               / sizeof(s_geozoneNoWayHomeActionNames[0])),
+};
+
+/*
  * Enum metadata is bound by parameter name; the value, bounds and default stay
  * in param_defaults.c, so the two tables cannot disagree about a value.
  * paramInit() refuses a binding whose parameter is absent, so a typo fails at
@@ -433,6 +530,22 @@ static const paramEnumBinding_t s_enumBindings[] = {
     {"nav_rth_climb_first", &s_rthClimbFirstEnum},
     {"nav_rth_alt_control_override", &s_rthOffOnEnum},
     {"nav_rth_use_linear_descent", &s_rthOffOnEnum},
+    {"nav_user_control_mode", &s_navUserControlModeEnum},
+    {"nav_mc_althold_throttle", &s_navMcAltHoldThrottleEnum},
+    {"nav_rth_trackback_mode", &s_rthTrackbackModeEnum},
+    {"safehome_usage_mode", &s_safehomeUsageModeEnum},
+    {"nav_overrides_motor_stop", &s_navOverridesMotorStopEnum},
+    {"nav_fw_wp_turn_smoothing", &s_navFwWpTurnSmoothingEnum},
+    {"nav_wp_mission_restart", &s_navWpMissionRestartEnum},
+    {"geozone_safehome_zone_action", &s_geozoneSafehomeZoneActionEnum},
+    {"geozone_no_way_home_action", &s_geozoneNoWayHomeActionEnum},
+    {"nav_fw_allow_manual_thr_increase", &s_offOnEnum},
+    {"nav_fw_soaring_motor_stop", &s_offOnEnum},
+    {"nav_mc_wp_slowdown", &s_offOnEnum},
+    {"nav_rth_climb_ignore_emerg", &s_offOnEnum},
+    {"nav_rth_tail_first", &s_offOnEnum},
+    {"nav_wp_load_on_boot", &s_offOnEnum},
+    {"geozone_safehome_as_inclusive", &s_offOnEnum},
 };
 
 static char lowerAscii(char c)

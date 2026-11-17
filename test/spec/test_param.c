@@ -504,19 +504,12 @@ static void test_battery_parameters(void)
 
 static void test_rx_display_parameters(void)
 {
-    static const char *const names[] = {
-        "rssi_channel", "rx_map_0", "rx_map_1", "rx_map_2", "rx_map_3",
-    };
     int32_t v = 0;
     int32_t applied = 0;
 
     TEST_ASSERT_EQUAL_INT(PARAM_U8, paramAt(indexOf("rssi_channel"))->type);
     TEST_ASSERT_EQUAL_INT(PARAM_U16,
                           paramAt(indexOf("failsafe_throttle"))->type);
-    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
-        TEST_ASSERT_NOT_NULL(paramAt(indexOf(names[i])));
-        TEST_ASSERT_EQUAL_INT(PARAM_U8, paramAt(indexOf(names[i]))->type);
-    }
 
     TEST_ASSERT_TRUE(paramGet("rssi_channel", &v));
     TEST_ASSERT_EQUAL_INT32(0, v);
@@ -526,13 +519,6 @@ static void test_rx_display_parameters(void)
     TEST_ASSERT_EQUAL_INT32(18, applied);
     TEST_ASSERT_TRUE(paramSet("rssi_channel", -1, &applied));
     TEST_ASSERT_EQUAL_INT32(0, applied);
-
-    for (size_t i = 1; i < sizeof(names) / sizeof(names[0]); ++i) {
-        TEST_ASSERT_TRUE(paramSet(names[i], (int32_t)(i - 1), &applied));
-        TEST_ASSERT_EQUAL_INT32((int32_t)(i - 1), applied);
-    }
-    TEST_ASSERT_TRUE(paramSet("rx_map_3", 4, &applied));
-    TEST_ASSERT_EQUAL_INT32(3, applied);
 
     TEST_ASSERT_TRUE(paramGet("failsafe_throttle", &v));
     TEST_ASSERT_EQUAL_INT32(1000, v);
@@ -546,13 +532,6 @@ static void test_rx_display_parameters(void)
     TEST_ASSERT_TRUE(paramDefaults());
     TEST_ASSERT_TRUE(paramGet("failsafe_throttle", &v));
     TEST_ASSERT_EQUAL_INT32(1000, v);
-    for (int32_t ch = 0; ch < 4; ++ch) {
-        char name[16];
-
-        snprintf(name, sizeof(name), "rx_map_%d", (int)ch);
-        TEST_ASSERT_TRUE(paramGet(name, &v));
-        TEST_ASSERT_EQUAL_INT32(ch, v);
-    }
 }
 
 static void test_gyro_notch_parameters(void)
@@ -796,6 +775,90 @@ static void test_dynamic_notch_mode_enum(void)
 
     assertEnumNames("dynamic_gyro_notch_mode", modes,
                     (uint16_t)(sizeof(modes) / sizeof(modes[0])));
+}
+
+static void test_advanced_tuning_select_enum_tables(void)
+{
+    static const char *const userControlMode[] = { "ATTI", "CRUISE" };
+    static const char *const altHoldThrottle[] = {
+        "STICK", "MID_STICK", "HOVER",
+    };
+    static const char *const trackbackMode[] = { "OFF", "ON", "FS" };
+    static const char *const safehomeUsage[] = { "OFF", "RTH", "RTH_FS" };
+    static const char *const overridesMotorStop[] = {
+        "OFF_ALWAYS", "OFF", "AUTO_ONLY", "ALL_NAV",
+    };
+    static const char *const turnSmoothing[] = { "OFF", "ON", "ON-CUT" };
+    static const char *const missionRestart[] = {
+        "START", "RESUME", "SWITCH",
+    };
+    static const char *const safehomeZoneAction[] = {
+        "NONE", "AVOID", "POS_HOLD", "RTH",
+    };
+    static const char *const noWayHomeAction[] = { "RTH", "EMRG_LAND" };
+
+    assertEnumNames("nav_user_control_mode", userControlMode,
+                    (uint16_t)(sizeof(userControlMode)
+                               / sizeof(userControlMode[0])));
+    assertEnumNames("nav_mc_althold_throttle", altHoldThrottle,
+                    (uint16_t)(sizeof(altHoldThrottle)
+                               / sizeof(altHoldThrottle[0])));
+    assertEnumNames("nav_rth_trackback_mode", trackbackMode,
+                    (uint16_t)(sizeof(trackbackMode)
+                               / sizeof(trackbackMode[0])));
+    assertEnumNames("safehome_usage_mode", safehomeUsage,
+                    (uint16_t)(sizeof(safehomeUsage)
+                               / sizeof(safehomeUsage[0])));
+    assertEnumNames("nav_overrides_motor_stop", overridesMotorStop,
+                    (uint16_t)(sizeof(overridesMotorStop)
+                               / sizeof(overridesMotorStop[0])));
+    assertEnumNames("nav_fw_wp_turn_smoothing", turnSmoothing,
+                    (uint16_t)(sizeof(turnSmoothing)
+                               / sizeof(turnSmoothing[0])));
+    assertEnumNames("nav_wp_mission_restart", missionRestart,
+                    (uint16_t)(sizeof(missionRestart)
+                               / sizeof(missionRestart[0])));
+    assertEnumNames("geozone_safehome_zone_action", safehomeZoneAction,
+                    (uint16_t)(sizeof(safehomeZoneAction)
+                               / sizeof(safehomeZoneAction[0])));
+    assertEnumNames("geozone_no_way_home_action", noWayHomeAction,
+                    (uint16_t)(sizeof(noWayHomeAction)
+                               / sizeof(noWayHomeAction[0])));
+}
+
+static void test_advanced_tuning_bool_enum_tables(void)
+{
+    static const char *const bools[] = {
+        "nav_fw_allow_manual_thr_increase",
+        "nav_fw_soaring_motor_stop",
+        "nav_mc_wp_slowdown",
+        "nav_rth_climb_ignore_emerg",
+        "nav_rth_tail_first",
+        "nav_wp_load_on_boot",
+        "geozone_safehome_as_inclusive",
+    };
+    static const char *const offOn[] = { "OFF", "ON" };
+
+    for (size_t i = 0; i < sizeof(bools) / sizeof(bools[0]); ++i) {
+        assertEnumNames(bools[i], offOn,
+                        (uint16_t)(sizeof(offOn) / sizeof(offOn[0])));
+    }
+}
+
+static void test_geozone_no_way_home_stored_max_is_two_values(void)
+{
+    const paramDef_t *def = lookupParam("geozone_no_way_home_action");
+    int32_t applied = -1;
+
+    TEST_ASSERT_NOT_NULL(def);
+    TEST_ASSERT_EQUAL_INT32(0, def->min);
+    TEST_ASSERT_EQUAL_INT32(1, def->max);
+    TEST_ASSERT_TRUE(paramSet("geozone_no_way_home_action", 2, &applied));
+    TEST_ASSERT_EQUAL_INT32(1, applied);
+
+    applied = -1;
+    TEST_ASSERT_TRUE(paramSet("geozone_no_way_home_action", 0, &applied));
+    TEST_ASSERT_EQUAL_INT32(0, applied);
 }
 
 static void test_capacity_has_headroom(void)
@@ -1081,6 +1144,9 @@ int main(void)
     RUN_TEST(test_sensor_enum_tables_bound);
     RUN_TEST(test_sensor_enum_names_match_inav);
     RUN_TEST(test_dynamic_notch_mode_enum);
+    RUN_TEST(test_advanced_tuning_select_enum_tables);
+    RUN_TEST(test_advanced_tuning_bool_enum_tables);
+    RUN_TEST(test_geozone_no_way_home_stored_max_is_two_values);
     RUN_TEST(test_motor_control_parameters);
     return UNITY_END();
 }

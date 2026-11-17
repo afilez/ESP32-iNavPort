@@ -212,8 +212,7 @@ static void test_v1_values(void)
         } else if (strncmp(p->name, "dynamic_gyro_notch_", 19) == 0) {
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
-        } else if (strcmp(p->name, "rssi_channel") == 0 ||
-                   strncmp(p->name, "rx_map_", 7) == 0) {
+        } else if (strcmp(p->name, "rssi_channel") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
@@ -859,10 +858,6 @@ static void test_rx_display_default_table(void)
         int32_t max;
     } expected[] = {
         { "rssi_channel", 0, 0, 18 },
-        { "rx_map_0",     0, 0, 3 },
-        { "rx_map_1",     1, 0, 3 },
-        { "rx_map_2",     2, 0, 3 },
-        { "rx_map_3",     3, 0, 3 },
     };
 
     for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
@@ -875,6 +870,48 @@ static void test_rx_display_default_table(void)
         TEST_ASSERT_EQUAL_INT32(expected[i].max, p->max);
         TEST_ASSERT_EQUAL_STRING("-", p->unit);
     }
+}
+
+static void test_geozone_default_table(void)
+{
+    static const struct {
+        const char *name;
+        paramDefaultType_t type;
+        int32_t defaultValue;
+        int32_t min;
+        int32_t max;
+        const char *unit;
+    } expected[] = {
+        { "geozone_detection_distance",     PARAM_DEF_U32, 50000, 0, 1000000, "cm" },
+        { "geozone_avoid_altitude_range",   PARAM_DEF_U32, 5000,  0, 1000000, "cm" },
+        { "geozone_mr_stop_distance",       PARAM_DEF_U32, 15000, 0, 100000,  "cm" },
+        { "geozone_safe_altitude_distance", PARAM_DEF_U32, 1000,  0, 10000,   "cm" },
+        { "geozone_no_way_home_action",     PARAM_DEF_U8,  0,     0, 1,       "-" },
+        { "geozone_safehome_zone_action",   PARAM_DEF_U8,  0,     0, 3,       "-" },
+        { "geozone_safehome_as_inclusive",  PARAM_DEF_U8,  0,     0, 1,       "-" },
+    };
+
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+        const paramDefault_t *p = findDefault(expected[i].name);
+
+        TEST_ASSERT_NOT_NULL(p);
+        TEST_ASSERT_EQUAL_INT(expected[i].type, p->type);
+        TEST_ASSERT_EQUAL_INT32(expected[i].defaultValue, p->defaultValue);
+        TEST_ASSERT_EQUAL_INT32(expected[i].min, p->min);
+        TEST_ASSERT_EQUAL_INT32(expected[i].max, p->max);
+        TEST_ASSERT_EQUAL_STRING(expected[i].unit, p->unit);
+    }
+}
+
+static void test_safehome_usage_mode_default_is_rth(void)
+{
+    const paramDefault_t *p = findDefault("safehome_usage_mode");
+
+    TEST_ASSERT_NOT_NULL(p);
+    TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+    TEST_ASSERT_EQUAL_INT32(1, p->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, p->min);
+    TEST_ASSERT_EQUAL_INT32(2, p->max);
 }
 
 static void test_gyro_notch_default_table(void)
@@ -1000,6 +1037,8 @@ int main(void)
     RUN_TEST(test_battery_default_table);
     RUN_TEST(test_sensor_hardware_default_table);
     RUN_TEST(test_rx_display_default_table);
+    RUN_TEST(test_geozone_default_table);
+    RUN_TEST(test_safehome_usage_mode_default_is_rth);
     RUN_TEST(test_gyro_notch_default_table);
     return UNITY_END();
 }

@@ -63,6 +63,10 @@
  * 1003 mode_operator   PG_MODE_ACTIVATION_OPERATOR_CONFIG  parameter_group_ids.h:93
  * 1016 logic_conditions PG_LOGIC_CONDITIONS             parameter_group_ids.h:106 (no C1 params)
  * 1019 general_settings PG_GENERAL_SETTINGS                 parameter_group_ids.h:109
+ * 1026 safehome        PG_SAFE_HOME_CONFIG                 parameter_group_ids.h:116 (no C1 params)
+ * 1042 geozone_config   PG_GEOZONE_CONFIG                   parameter_group_ids.h:132
+ * 1043 geozones         PG_GEOZONES                         parameter_group_ids.h:133 (no C1 params)
+ * 1044 geozone_vertices PG_GEOZONE_VERTICES                 parameter_group_ids.h:134 (no C1 params)
  *   2001 attitude        INVENTED: attitude gains have no iNav PG
  *   2002 pwm             INVENTED: pulse range has no iNav PG
  *   2004 status_led      INVENTED: H6's led_enable/led_brightness block is
@@ -75,11 +79,11 @@
  *                      groups into two runs, and pgRegistryParamRange()
  *                      refuses a split group, so the whole sensor-hardware
  *                      block uses one local group instead.
- *   2011 rx_display      INVENTED: iNav owns rssi_channel and rcmap in
- *                      PG_RX_CONFIG and failsafe_throttle in the battery
- *                      profile, but this firmware appends them as one
- *                      receiver-page block; listing the five names exactly
- *                      keeps PG 1 (failsafe_) and PG 24 (serialrx_) intact.
+ *   2011 rx_display      INVENTED: iNav owns rssi_channel in PG_RX_CONFIG
+ *                      and failsafe_throttle in the battery profile, but
+ *                      this firmware appends them as one receiver-page
+ *                      block; listing the two names exactly keeps PG 1
+ *                      (failsafe_) and PG 24 (serialrx_) intact.
  *   2012 gyro_analysis   INVENTED: iNav owns dynamic_gyro_notch_* in
  *                      PG_GYRO_CONFIG (10), but the parameters are appended
  *                      after the receiver block; adding them to group 10 would
@@ -178,6 +182,20 @@ static const pgRegistryEntry_t s_groups[] = {
     {1011, PG_REGISTRY_VERSION_LAYOUT, "time",            "tz_offset,tz_automatic_dst"},
     {1016, PG_REGISTRY_VERSION_LAYOUT, "logic_conditions", NULL},
     {1019, PG_REGISTRY_VERSION_LAYOUT, "general_settings", "applied_defaults"},
+    /* Official PG ids: PG_SAFE_HOME_CONFIG 1026, PG_GEOZONE_CONFIG 1042,
+     * PG_GEOZONES 1043, PG_GEOZONE_VERTICES 1044
+     * (parameter_group_ids.h:116,132-134).  The geozone settings sit at the
+     * tail of the appended Advanced Tuning run, so PG_GEOZONE_CONFIG owns
+     * exactly that contiguous seven-name run; the two block-only groups have
+     * no C1 parameters and therefore no prefix. */
+    {1026, PG_REGISTRY_VERSION_LAYOUT, "safehome",         NULL},
+    {1042, PG_REGISTRY_VERSION_LAYOUT, "geozone_config",
+     "geozone_detection_distance,geozone_avoid_altitude_range,"
+     "geozone_mr_stop_distance,geozone_safe_altitude_distance,"
+     "geozone_no_way_home_action,geozone_safehome_zone_action,"
+     "geozone_safehome_as_inclusive"},
+    {1043, PG_REGISTRY_VERSION_LAYOUT, "geozones",        NULL},
+    {1044, PG_REGISTRY_VERSION_LAYOUT, "geozone_vertices", NULL},
     {2001, PG_REGISTRY_VERSION_LAYOUT, "attitude",        "att_"},
     {2002, PG_REGISTRY_VERSION_LAYOUT, "pwm",             "pwm_"},
     {2003, PG_REGISTRY_VERSION_LAYOUT, "sensor_hardware",
@@ -185,8 +203,7 @@ static const pgRegistryEntry_t s_groups[] = {
      "rangefinder_hardware,opflow_hardware,i2c_speed"},
     {2004, PG_REGISTRY_VERSION_LAYOUT, "status_led",     "led_"},
     {2011, PG_REGISTRY_VERSION_LAYOUT, "rx_display",
-     "rssi_channel,rx_map_0,rx_map_1,rx_map_2,rx_map_3,"
-     "failsafe_throttle"},
+     "rssi_channel,failsafe_throttle"},
     {2012, PG_REGISTRY_VERSION_LAYOUT, "gyro_analysis",
      "dynamic_gyro_notch_enabled,dynamic_gyro_notch_q,"
      "dynamic_gyro_notch_min_hz,dynamic_gyro_notch_mode,"
@@ -296,11 +313,7 @@ static const pgRegistryEntry_t s_groups[] = {
      "nav_mc_braking_boost_factor,nav_mc_braking_boost_speed_threshold,"
      "nav_mc_braking_boost_timeout,nav_mc_braking_disengage_speed,"
      "nav_mc_braking_speed_threshold,nav_mc_braking_timeout,"
-     "nav_mc_hover_thr,nav_mc_manual_climb_rate,nav_mc_wp_slowdown,"
-     "geozone_detection_distance,geozone_avoid_altitude_range,"
-     "geozone_mr_stop_distance,geozone_safe_altitude_distance,"
-     "geozone_no_way_home_action,geozone_safehome_zone_action,"
-     "geozone_safehome_as_inclusive"},
+     "nav_mc_hover_thr,nav_mc_manual_climb_rate,nav_mc_wp_slowdown"},
     /*
      * iNav owns the primary window in PG_RX_CONFIG (24) and the _rx2 trio in
      * PG_RX2_CONFIG (129).  Both source groups sit mid-table while these five
