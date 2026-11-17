@@ -1,0 +1,23 @@
+reference: iNavFlight/inav
+tag: 8.0.0
+commit: ec2106af46720453f46855b23e4781f07fe79a93
+commit_date: 2025-01-21 17:09:57 +0100
+commit_subject: Merge pull request #10600 from villivateur/master
+source_url: https://github.com/iNavFlight/inav
+clone_path: third_party/inav-8.0.0
+clone_command: git clone --depth 1 --branch 8.0.0 https://github.com/iNavFlight/inav third_party/inav-8.0.0
+cloned: 2026-11-17
+license: GPL-3.0
+role: geozone authority (official tag). Not used for non-geozone behaviour.
+source_settings_yaml: src/main/fc/settings.yaml
+source_settings_yaml_sha256: fe3490e5edb3cf9ab9ce181b63fa8f91c4cb0ab41656abdae3edc0d75246185e
+vendored_settings_yaml: tools/reference/inav-8.0.0-settings.yaml
+vendored_note: the vendored copy prepends an 8-line provenance comment and is otherwise byte-identical
+
+project_authority:
+  source_path: /home/felix/Downloads/inav/src/main/fc/settings.yaml
+  source_commit: 87c503bceda9fc6d2fdc1c7d10d43caeac06610b
+  source_commit_date: 2026-04-23 21:05:27 +0800
+  source_settings_yaml_sha256: bfe53c081dcb1c11c6ad5c20881a4fd1e3e670ef44685b4ea4b88dba08741ff4
+  vendored_settings_yaml: tools/reference/project-authority-settings.yaml
+  role: non-geozone authority; contains no geozone code or geozone_* settings

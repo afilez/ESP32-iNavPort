@@ -57,6 +57,9 @@ sdkconfig.*
 .work/
 .work-smoke/
 
+# Official iNav reference checkout (Task 2, reproducibility only)
+third_party/inav-8.0.0/
+
 # Local agent/tooling state
 .sisyphus/
 .hermes-engine
