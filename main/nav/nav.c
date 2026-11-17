@@ -65,6 +65,29 @@ extern bool loadNonVolatileWaypointList(bool clearIfLoaded)
 #define NAV_CRUISE_THROTTLE_Q15 ((q15_t)16384)
 
 /*
+ * iNav rc_controls.c:104-107 areSticksDeflected() uses CONTROL_DEADBAND 10 on
+ * rcCommand; this tree's command domain is 1 us of stick travel per command
+ * unit (500 us = 500 units), so the SEND_TO abort deadband is 10 us per
+ * roll/pitch/yaw axis.
+ */
+#define NAV_STICK_DEADBAND_US 10
+
+/*
+ * The geozone RTH avoidance half lives in nav/geozone.c.  Reduced host
+ * targets (and the SIL core) link nav.c without it, so every reference stays
+ * weak and is NULL-guarded.
+ */
+extern void geozoneResetRTH(void) __attribute__((weak));
+extern void geozoneSetupRTH(void) __attribute__((weak));
+extern int8_t geozoneCheckForNFZAtCourse(bool isRTH) __attribute__((weak));
+extern bool geozoneGetCurrentRthAvoidWaypoint(int32_t *northCm,
+                                              int32_t *eastCm,
+                                              int32_t *altCm)
+    __attribute__((weak));
+extern void geozoneAdvanceRthAvoidWaypoint(void) __attribute__((weak));
+extern bool geoZoneIsLastRthWaypoint(void) __attribute__((weak));
+
+/*
  * iNav 8.0 navigation.h:136-145, 147-149, 164-167, 190-193.  The names and
  * values are iNav's enums; the parameter table stores the enum index.
  */
@@ -171,6 +194,28 @@ static uint32_t s_rthOverrideHoldStartMs[2];
 static waypoint_t s_rthClimbCenter;
 static bool s_rthClimbCenterSet;
 
+/* RTH NFZ avoidance (official navigation.c:1688-1712, geozone RTH waypoints). */
+static bool s_rthAvoidActive;
+static int32_t s_rthAvoidNorthCm;
+static int32_t s_rthAvoidEastCm;
+static int32_t s_rthAvoidAltCm;
+
+/*
+ * Internal geozone fence action state.  SEND_TO is not a navState_t: the
+ * geozone action fills navSendToTarget() and calls navSendToActivate();
+ * while either flag is set navUpdate() flies the target and reports it as the
+ * altitude target, without changing s_mode.
+ */
+static navSendToPhase_t s_sendToPhase;
+static navSendToState_t s_sendToTarget;
+static bool s_sendToActive;
+static uint32_t s_sendToStartMs;
+static bool s_forcedPosHoldActive;
+static waypoint_t s_posHoldCenter;
+static bool s_posHoldCenterValid;
+static int32_t s_posHoldAltCm;
+static bool s_posHoldAltValid;
+
 static int32_t navParamOr(const char *name, int32_t fallback)
 {
     int32_t value;
@@ -257,6 +302,51 @@ static int32_t navAbsI32(int32_t value)
     return value < 0 ? -value : value;
 }
 
+/* iNav calculateDistanceToDestination() (navigation.c:2964-2971), horizontal. */
+static int32_t navDistanceToLocalCm(const position_t *pos, int32_t northCm,
+                                    int32_t eastCm)
+{
+    int64_t north = (int64_t)northCm - pos->northCm;
+    int64_t east = (int64_t)eastCm - pos->eastCm;
+
+    return sqrtI64(north * north + east * east);
+}
+
+/* calculateBearingToDestination() in the local frame, centidegrees. */
+static int32_t navBearingToLocalCmCdeg(const position_t *pos, int32_t northCm,
+                                       int32_t eastCm)
+{
+    int32_t deltaNorth = northCm - pos->northCm;
+    int32_t deltaEast = eastCm - pos->eastCm;
+    int32_t maxAxis = navAbsI32(deltaNorth) > navAbsI32(deltaEast)
+                          ? navAbsI32(deltaNorth)
+                          : navAbsI32(deltaEast);
+    q15_t y;
+    q15_t x;
+
+    if (maxAxis == 0) {
+        return s_haveHeading ? s_lastHeadingCdeg : 0;
+    }
+    y = (q15_t)(((int64_t)deltaEast * 32767) / maxAxis);
+    x = (q15_t)(((int64_t)deltaNorth * 32767) / maxAxis);
+    return navNormalizeCdeg(radToCdeg(radAtan2(y, x)));
+}
+
+/* iNav areSticksDeflected(): roll/pitch/yaw per-axis deadband.  This tree is
+ * AETR, so yaw is channel 3 (iNav's RPYT order puts yaw at 2). */
+static bool navSticksDeflected(void)
+{
+    if (rxGetChannelValue == NULL) {
+        return false;
+    }
+    return navAbsI32((int32_t)rxGetChannelValue(0) - 1500) >
+               NAV_STICK_DEADBAND_US ||
+           navAbsI32((int32_t)rxGetChannelValue(1) - 1500) >
+               NAV_STICK_DEADBAND_US ||
+           navAbsI32((int32_t)rxGetChannelValue(3) - 1500) >
+               NAV_STICK_DEADBAND_US;
+}
+
 int32_t navWaypointRadiusCm(void)
 {
     return navParamCm("nav_wp_radius", 100);
@@ -317,6 +407,155 @@ static void navEnterLoiter(const waypoint_t *center)
 
     navEnterLoiterAt(center, haveAltitude ? pos->altMm / 10 : 0,
                      haveAltitude);
+}
+
+/*
+ * iNav navOnEnteringState_NAV_STATE_POSHOLD_3D_INITIALIZE holds the position
+ * the aircraft is at when the forced pos-hold activates.  This tree has no
+ * position controller, so the hold is flown as a loiter around the captured
+ * point (the same heading primitive NAV_LOITER uses).
+ */
+static void navCapturePosHold(void)
+{
+    const position_t *pos = positionGet();
+
+    memset(&s_posHoldCenter, 0, sizeof(s_posHoldCenter));
+    s_posHoldCenter.action = NAV_WP_ACTION_WAYPOINT;
+    s_posHoldCenter.flag = NAV_WP_FLAG_HOME;
+    s_posHoldCenterValid = false;
+    s_posHoldAltCm = 0;
+    s_posHoldAltValid = false;
+    if (pos == NULL || !pos->valid) {
+        return;
+    }
+    s_posHoldAltCm = pos->altMm / 10;
+    s_posHoldAltValid = true;
+    s_posHoldCenter.alt = s_posHoldAltCm;
+    s_posHoldCenterValid = positionUnprojectCm(
+        pos->northCm, pos->eastCm, &s_posHoldCenter.lat, &s_posHoldCenter.lon);
+}
+
+/*
+ * iNav navOnEnteringState_NAV_STATE_SEND_TO_IN_PROGRESS (navigation.c:2589-2614).
+ * The lock timer protects the activation from a pilot input that was already
+ * present, then any stick deflection aborts.  Arrival needs the horizontal
+ * range and, when altitudeTargetRangeCm is set, the vertical window.
+ */
+static void navSendToStep(const position_t *pos, uint32_t nowMs)
+{
+    int32_t distance;
+
+    if (!s_sendToActive) {
+        return;
+    }
+    if (s_sendToPhase == SEND_TO_INITIALIZE) {
+        s_sendToStartMs = nowMs;
+        s_sendToPhase = SEND_TO_IN_PROGRESS;
+        return;
+    }
+    if (s_sendToPhase != SEND_TO_IN_PROGRESS) {
+        return;
+    }
+    if (s_sendToTarget.lockSticks &&
+        (uint32_t)(nowMs - s_sendToStartMs) > s_sendToTarget.lockStickTimeMs) {
+        s_sendToTarget.lockSticks = false;
+    }
+    if (!s_sendToTarget.lockSticks && navSticksDeflected()) {
+        navSendToAbort();
+        return;
+    }
+    distance = navDistanceToLocalCm(pos, s_sendToTarget.northCm,
+                                    s_sendToTarget.eastCm);
+    if (distance <= s_sendToTarget.targetRangeCm) {
+        if (s_sendToTarget.altitudeTargetRangeCm > 0) {
+            int32_t delta = pos->altMm / 10 - s_sendToTarget.altCm;
+
+            if (navAbsI32(delta) < s_sendToTarget.altitudeTargetRangeCm) {
+                s_sendToTarget.lockSticks = false;
+                s_sendToActive = false;
+                s_sendToPhase = SEND_TO_FINISHED;
+            }
+        } else {
+            s_sendToTarget.lockSticks = false;
+            s_sendToActive = false;
+            s_sendToPhase = SEND_TO_FINISHED;
+        }
+    }
+}
+
+navSendToState_t *navSendToTarget(void)
+{
+    return &s_sendToTarget;
+}
+
+void navSendToActivate(void)
+{
+    /* iNav activateSendTo() aborts fixed-wing launch before the FSM switch. */
+    s_forcedPosHoldActive = false;
+    s_sendToActive = true;
+    s_sendToPhase = SEND_TO_INITIALIZE;
+    s_sendToTarget.lockSticks = false;
+    s_sendToStartMs = platformMillis();
+}
+
+void navSendToAbort(void)
+{
+    s_sendToActive = false;
+    s_sendToPhase = SEND_TO_IDLE;
+    s_sendToTarget.lockSticks = false;
+}
+
+bool navSendToIsActive(void)
+{
+    return s_sendToActive;
+}
+
+navSendToPhase_t navSendToGetPhase(void)
+{
+    return s_sendToPhase;
+}
+
+void navForcedPosHoldActivate(void)
+{
+    s_sendToActive = false;
+    s_sendToPhase = SEND_TO_IDLE;
+    s_forcedPosHoldActive = true;
+    navCapturePosHold();
+}
+
+void navForcedPosHoldAbort(void)
+{
+    s_forcedPosHoldActive = false;
+}
+
+bool navForcedPosHoldActive(void)
+{
+    return s_forcedPosHoldActive;
+}
+
+void navHoldCurrentAltitude(void)
+{
+    const position_t *pos = positionGet();
+
+    if (pos == NULL || !pos->valid) {
+        return;
+    }
+    if (s_mode == NAV_LOITER) {
+        s_loiterAltCm = pos->altMm / 10;
+        s_loiterAltValid = true;
+    } else if (s_mode == NAV_WP) {
+        s_wpDesiredAltCm = pos->altMm / 10;
+        s_wpAltValid = true;
+    }
+}
+
+/* Forced RTH and emergency landing outrank every fence action. */
+static void navAbortFenceActions(void)
+{
+    s_sendToActive = false;
+    s_sendToPhase = SEND_TO_IDLE;
+    s_sendToTarget.lockSticks = false;
+    s_forcedPosHoldActive = false;
 }
 
 /*
@@ -415,6 +654,68 @@ static void navRthReset(void)
     s_rthOverrideHoldStartMs[0] = 0U;
     s_rthOverrideHoldStartMs[1] = 0U;
     s_rthClimbCenterSet = false;
+    /* iNav RTH_INITIALIZE onEntry: geozoneResetRTH() (navigation.c:1519). */
+    s_rthAvoidActive = false;
+    s_rthAvoidNorthCm = 0;
+    s_rthAvoidEastCm = 0;
+    s_rthAvoidAltCm = 0;
+    if (geozoneResetRTH != NULL) {
+        geozoneResetRTH();
+    }
+}
+
+/* Capture the geozone-selected RTH avoidance waypoint in local centimetres. */
+static bool navRthAvoidCapture(void)
+{
+    if (geozoneGetCurrentRthAvoidWaypoint == NULL) {
+        return false;
+    }
+    if (!geozoneGetCurrentRthAvoidWaypoint(&s_rthAvoidNorthCm,
+                                           &s_rthAvoidEastCm,
+                                           &s_rthAvoidAltCm)) {
+        return false;
+    }
+    s_rthAvoidActive = true;
+    return true;
+}
+
+/*
+ * iNav RTH_HEAD_HOME NFZ check (navigation.c:1688-1712): the first call asks
+ * the geozone for an avoidance path, later calls advance it on arrival.  When
+ * the last waypoint is reached the official FSM re-initializes and homes
+ * directly; this reduced head-home phase clears the path and targets home,
+ * which is the same trajectory.
+ */
+static bool navRthAvoidStep(const position_t *pos)
+{
+    int8_t waypointCount;
+
+    if (geozoneCheckForNFZAtCourse == NULL) {
+        return false;
+    }
+    if (!s_rthAvoidActive) {
+        waypointCount = geozoneCheckForNFZAtCourse(true);
+        if (waypointCount > 0) {
+            return navRthAvoidCapture();
+        }
+        return false;
+    }
+    if (navDistanceToLocalCm(pos, s_rthAvoidNorthCm, s_rthAvoidEastCm) >
+        navWaypointRadiusCm()) {
+        return true;
+    }
+    if (geoZoneIsLastRthWaypoint != NULL && geoZoneIsLastRthWaypoint()) {
+        s_rthAvoidActive = false;
+        return false;
+    }
+    if (geozoneAdvanceRthAvoidWaypoint != NULL) {
+        geozoneAdvanceRthAvoidWaypoint();
+    }
+    if (!navRthAvoidCapture()) {
+        s_rthAvoidActive = false;
+        return false;
+    }
+    return true;
 }
 
 static void navEnterRth(void)
@@ -702,6 +1003,10 @@ static void navRthStep(const position_t *pos, const gnssFix_t *fix)
     }
     if (s_rthPhase == NAV_RTH_PHASE_INITIALIZE) {
         navRthInitialize(pos, fix);
+        /* iNav RTH_INITIALIZE onEntry: geozoneSetupRTH() (navigation.c:1520). */
+        if (geozoneSetupRTH != NULL) {
+            geozoneSetupRTH();
+        }
     }
     if (s_rthPhase == NAV_RTH_PHASE_CLIMB && navRthClimbComplete(pos)) {
         s_rthPhase = NAV_RTH_PHASE_HEAD_HOME;
@@ -718,8 +1023,15 @@ static void navRthStep(const position_t *pos, const gnssFix_t *fix)
             return;
         }
     }
+    if (s_rthPhase == NAV_RTH_PHASE_HEAD_HOME && navRthAvoidStep(pos)) {
+        return;
+    }
     if (s_rthPhase == NAV_RTH_PHASE_HEAD_HOME &&
         navWaypointReached(pos, &s_home)) {
+        s_rthAvoidActive = false;
+        if (geozoneResetRTH != NULL) {
+            geozoneResetRTH();
+        }
         if (navRthLandingAllowed()) {
             navRthLand(pos);
         } else {
@@ -758,6 +1070,10 @@ static int32_t navTargetHeading(const position_t *pos)
             }
             /* Linear climb: keep the current course instead of turning home. */
             return s_haveHeading ? s_lastHeadingCdeg : 0;
+        }
+        if (s_rthPhase == NAV_RTH_PHASE_HEAD_HOME && s_rthAvoidActive) {
+            return navBearingToLocalCmCdeg(pos, s_rthAvoidNorthCm,
+                                           s_rthAvoidEastCm);
         }
         return waypointBearingCdeg(pos, &s_home);
     }
@@ -965,31 +1281,19 @@ static void navBuildEmergencyOutput(const position_t *pos, const gnssFix_t *fix,
     s_haveHeading = true;
 }
 
-static void navBuildOutput(const position_t *pos, const gnssFix_t *fix,
-                           const attitudeSnapshot_t *att,
-                           controlSetpoint_t *out)
+static void navBuildHeadingOutput(int32_t targetHeading, const gnssFix_t *fix,
+                                  const attitudeSnapshot_t *att,
+                                  controlSetpoint_t *out)
 {
-    int32_t targetHeading;
-    int32_t currentHeading;
+    int32_t currentHeading = navCurrentHeading(fix, att);
     q16_t rollDeg;
     q16_t yawRateDps;
 
-    targetHeading = s_autolandActive ? s_autolandOutput.targetHeadingCdeg
-                                     : navTargetHeading(pos);
-    currentHeading = navCurrentHeading(fix, att);
     fwPositionUpdate(100000U, targetHeading, currentHeading, &rollDeg,
                      &yawRateDps);
 
     out->rollDeg = rollDeg;
     out->pitchDeg = 0;
-    if (s_autolandActive && s_autolandOutput.havePitchOverride) {
-        /*
-         * iNav navigation_fixedwing.c:669-675 negates the positive-nose-up
-         * glide/flare pitch into the nose-down-positive rcCommand frame.
-         */
-        out->pitchDeg = (q16_t)(-(int32_t)s_autolandOutput.pitchOverrideDdeg *
-                                Q16_ONE / 10);
-    }
     out->yawRateDps = yawRateDps;
     out->axis[0] = 0;
     out->axis[1] = 0;
@@ -1000,6 +1304,47 @@ static void navBuildOutput(const position_t *pos, const gnssFix_t *fix,
 
     s_lastHeadingCdeg = targetHeading;
     s_haveHeading = true;
+}
+
+static void navBuildOutput(const position_t *pos, const gnssFix_t *fix,
+                           const attitudeSnapshot_t *att,
+                           controlSetpoint_t *out)
+{
+    int32_t targetHeading;
+
+    targetHeading = s_autolandActive ? s_autolandOutput.targetHeadingCdeg
+                                     : navTargetHeading(pos);
+    navBuildHeadingOutput(targetHeading, fix, att, out);
+    if (s_autolandActive && s_autolandOutput.havePitchOverride) {
+        /*
+         * iNav navigation_fixedwing.c:669-675 negates the positive-nose-up
+         * glide/flare pitch into the nose-down-positive rcCommand frame.
+         */
+        out->pitchDeg = (q16_t)(-(int32_t)s_autolandOutput.pitchOverrideDdeg *
+                                Q16_ONE / 10);
+    }
+}
+
+/*
+ * iNav SEND_TO / POSHOLD_3D output: NAV_CTL_POS|NAV_CTL_ALT with
+ * setDesiredPosition(..., NAV_POS_UPDATE_BEARING), i.e. the heading points at
+ * the target (send-to) or flies the hold circle (forced pos-hold).
+ */
+static void navBuildFenceOutput(const position_t *pos, const gnssFix_t *fix,
+                                const attitudeSnapshot_t *att,
+                                controlSetpoint_t *out)
+{
+    int32_t targetHeading;
+
+    if (s_forcedPosHoldActive) {
+        targetHeading = s_posHoldCenterValid
+                            ? navLoiterHeadingAround(pos, &s_posHoldCenter)
+                            : (s_haveHeading ? s_lastHeadingCdeg : 0);
+    } else {
+        targetHeading = navBearingToLocalCmCdeg(pos, s_sendToTarget.northCm,
+                                               s_sendToTarget.eastCm);
+    }
+    navBuildHeadingOutput(targetHeading, fix, att, out);
 }
 
 bool navInit(void)
@@ -1050,6 +1395,19 @@ bool navInit(void)
     s_rthMaxAltCm = 0;
     s_rthClimbCenterSet = false;
     memset(&s_rthClimbCenter, 0, sizeof(s_rthClimbCenter));
+    s_rthAvoidActive = false;
+    s_rthAvoidNorthCm = 0;
+    s_rthAvoidEastCm = 0;
+    s_rthAvoidAltCm = 0;
+    memset(&s_sendToTarget, 0, sizeof(s_sendToTarget));
+    s_sendToActive = false;
+    s_sendToPhase = SEND_TO_IDLE;
+    s_sendToStartMs = 0U;
+    s_forcedPosHoldActive = false;
+    memset(&s_posHoldCenter, 0, sizeof(s_posHoldCenter));
+    s_posHoldCenterValid = false;
+    s_posHoldAltCm = 0;
+    s_posHoldAltValid = false;
     fwAltitudeSetEmergencyActive(false);
     fwPositionReset();
     fwAutolandReset();
@@ -1221,6 +1579,10 @@ bool navRthGetAltitudeTarget(int32_t *targetAltCm)
         value = s_rthInitialAltCm;
         break;
     case NAV_RTH_PHASE_HEAD_HOME:
+        if (s_rthAvoidActive) {
+            value = s_rthAvoidAltCm;
+            break;
+        }
         pos = positionGet();
         value = (pos != NULL && pos->valid) ? navRthEnrouteAltitude(pos)
                                             : s_rthFinalAltCm;
@@ -1254,6 +1616,17 @@ bool navGetAltitudeTargetCm(int32_t *targetAltCm)
 {
     if (targetAltCm == NULL) {
         return false;
+    }
+    if (s_sendToActive) {
+        *targetAltCm = s_sendToTarget.altCm;
+        return true;
+    }
+    if (s_forcedPosHoldActive) {
+        if (!s_posHoldAltValid) {
+            return false;
+        }
+        *targetAltCm = s_posHoldAltCm;
+        return true;
     }
     if (s_rthActive) {
         return navRthGetAltitudeTarget(targetAltCm);
@@ -1565,6 +1938,18 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
     if (att == NULL || !att->valid) {
         return;
     }
+    /*
+     * A geozone fence action owns the output independently of the pilot's
+     * selected mode (iNav SEND_TO / POSHOLD_3D outrank the box input).  The
+     * public navState_t is deliberately not touched.
+     */
+    if (s_sendToActive) {
+        navSendToStep(pos, nowMs);
+    }
+    if (s_sendToActive || s_forcedPosHoldActive) {
+        navBuildFenceOutput(pos, fix, att, out);
+        return;
+    }
     if (s_mode == NAV_MANUAL) {
         return;
     }
@@ -1756,6 +2141,7 @@ void navEmergencyLandingRequest(navEmergencyCause_e cause)
     s_emergencyHoldSet = false;
     s_autolandActive = false;
     s_autolandIdleLatched = false;
+    navAbortFenceActions();
     fwAutolandReset();
     fwPositionReset();
     fwAltitudeReset();
@@ -1805,6 +2191,7 @@ void navEmergencyLandingSetLandingDetected(bool detected)
 
 void navActivateForcedRth(void)
 {
+    navAbortFenceActions();
     s_forcedRth = true;
     (void)navSetMode(NAV_RTH);
 }

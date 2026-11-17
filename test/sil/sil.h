@@ -59,6 +59,9 @@ typedef struct {
      * state.  The trigger is the same activateForcedEmergLanding() event
      * failsafe landing uses. */
     bool requireEmergencyLanding;
+    /* G5: activate the internal send-to FSM through navSendToActivate() and
+     * require INITIALIZE/IN_PROGRESS/FINISHED without a public nav mode. */
+    bool requireSendToPhase;
 } silScenario_t;
 
 typedef enum {
@@ -84,7 +87,8 @@ typedef enum {
     SIL_FAIL_MODE_TABLE,
     SIL_FAIL_ANGLE_TRACKING,
     SIL_FAIL_AUTOLAND_TOUCHDOWN,
-    SIL_FAIL_EMERGENCY_LANDING
+    SIL_FAIL_EMERGENCY_LANDING,
+    SIL_FAIL_SEND_TO_PHASE
 } silFailure_t;
 
 typedef struct {
@@ -136,6 +140,12 @@ typedef struct {
 
     /* Closed-loop ANGLE follow check, centidegrees. */
     int32_t angleTrackErrorCdeg;
+
+    /* G5 internal send-to phase mask (1 << navSendToPhase_t) and the
+     * number of ticks that flew send-to while a public nav mode was set. */
+    uint32_t sendToPhaseMask;
+    int32_t sendToPublicModeViolations;
+    bool sendToActiveSeen;
 
     /* P10 autoland touchdown relative to the LAND waypoint, centimetres. */
     bool touchdownSeen;

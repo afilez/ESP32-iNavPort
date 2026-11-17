@@ -44,6 +44,12 @@ static void printReport(const silScenarioEntry_t *entry,
            result->stepSteadyUs[0], result->stepSteadyUs[1],
            result->stepSteadyUs[2]);
     printf("  angle_track_error_cdeg=%d\n", result->angleTrackErrorCdeg);
+    if (scenario->requireSendToPhase) {
+        printf("  send_to_phase_mask=%u send_to_active_seen=%d "
+               "public_mode_violations=%d\n",
+               result->sendToPhaseMask, result->sendToActiveSeen ? 1 : 0,
+               result->sendToPublicModeViolations);
+    }
     if (result->touchdownSeen) {
         printf("  touchdown distance_cm=%d lateral_cm=%d along_cm=%d\n",
                result->touchdownDistanceCm, result->touchdownLateralCm,

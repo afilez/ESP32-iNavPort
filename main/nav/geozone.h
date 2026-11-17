@@ -191,8 +191,9 @@ uint8_t geozoneGetUsedVerticesCount(void);
  *   - isNonGeozoneModeFromBoxInput(): the project has no NAVCRUISE and no
  *     NAVCOURSEHOLD box, so the test is
  *     !(IS_RC_MODE_ACTIVE(BOXHORIZON) || IS_RC_MODE_ACTIVE(BOXANGLE)).
- *   - detection and fence actions are split: G4 owns zone state/messages,
- *     G5 owns the actions, NAV_STATE_SEND_TO, pos-hold and RTH avoidance.
+ *   - the fence actions (G5) drive nav's internal SEND_TO phase and the
+ *     forced pos-hold through nav.h; there is no posControl and no public
+ *     SEND_TO mode.
  *   - activeGeoZones keeps an explicit config-index -> runtime-index map so a
  *     sparse zone store cannot index past activeGeoZonesCount.  Dense stores
  *     (the official assumption) behave identically.
@@ -222,7 +223,11 @@ bool geozoneInit(void);
  */
 void geozoneSetRuntimeFlags(const geozoneRuntimeFlags_t *flags);
 
-/* One detection step.  G5 extends this with the fence action state machine. */
+/*
+ * One 5 Hz detection + action step, official geozoneUpdate()
+ * (navigation_geozone.c:1739-1987).  `nowMs` is iNav millis(): the action
+ * timeouts, stick-lock windows and the RTH-override window use it.
+ */
 void geozoneUpdate(uint32_t nowMs);
 
 /* Official isGeozoneActive() (2051). */
@@ -236,6 +241,29 @@ uint32_t geozoneGetDetectionDistance(void);
 
 /* Official geozoneUpdateMaxHomeAltitude() (2056-2072). */
 void geozoneUpdateMaxHomeAltitude(void);
+
+/*
+ * RTH NFZ avoidance, official navigation_geozone.c:1989-2049.  The waypoints
+ * are local centimetres in the same frame as the position estimate
+ * (northCm/eastCm/altCm, z positive up); altCm is the altitude the path point
+ * was planned for (checkPathPointOrSetAlt()).
+ *
+ * geozoneGetCurrentRthAvoidWaypoint() returns false when no path is active.
+ * nav.c consumes these from its RTH_HEAD_HOME phase: it asks
+ * geozoneCheckForNFZAtCourse(true) once, then advances with
+ * geozoneAdvanceRthAvoidWaypoint()/geoZoneIsLastRthWaypoint().
+ *
+ * geozoneCheckForNFZAtCourse() return value (official): -1 no way,
+ * 0 nothing to avoid, 1 a new avoidance path was installed.
+ */
+void geozoneResetRTH(void);
+void geozoneSetupRTH(void);
+bool geozoneRthAvoidInProgress(void);
+bool geozoneGetCurrentRthAvoidWaypoint(int32_t *northCm, int32_t *eastCm,
+                                       int32_t *altCm);
+void geozoneAdvanceRthAvoidWaypoint(void);
+bool geoZoneIsLastRthWaypoint(void);
+int8_t geozoneCheckForNFZAtCourse(bool isRTH);
 
 /*
  * Official geozoneIsBlockingArming() (2074-2101).  Feature off, not

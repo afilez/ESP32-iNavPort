@@ -62,6 +62,37 @@ typedef enum {
 } navRthPhase_t;
 
 /*
+ * iNav 8.0 NAV_STATE_SEND_TO_INITALIZE / _IN_PROGESS / _FINISHED
+ * (navigation.c:1196-1245, 2567-2635).  SEND_TO is activated only by the
+ * geozone fence actions; it is an internal FSM phase, never a navState_t and
+ * never selectable through navSetMode().  The official misspelling
+ * "INITALIZE" is not copied here because this enum is a project surface.
+ */
+typedef enum {
+    SEND_TO_IDLE = 0,
+    SEND_TO_INITIALIZE,
+    SEND_TO_IN_PROGRESS,
+    SEND_TO_FINISHED
+} navSendToPhase_t;
+
+/*
+ * iNav 8.0 posControl.sendTo (navigation_private.h "sendTo" block): the
+ * target the geozone action state machine fills in before it calls
+ * navSendToActivate().  Positions are local centimetres (northCm/eastCm),
+ * altCm is centimetres above home (positive up), ranges are centimetres and
+ * lockStickTimeMs is milliseconds.
+ */
+typedef struct navSendToState_s {
+    int32_t northCm;
+    int32_t eastCm;
+    int32_t altCm;
+    bool lockSticks;
+    uint32_t lockStickTimeMs;
+    int32_t targetRangeCm;
+    int32_t altitudeTargetRangeCm;
+} navSendToState_t;
+
+/*
  * iNav 8.0 navigation_private.h:280-282, exact names and order.  The three
  * states are only meaningful while navEmergencyLandingActive() is true.
  */
@@ -209,6 +240,38 @@ rthState_e navGetForcedRthState(void);
 void navActivateForcedEmergLanding(void);
 void navAbortForcedEmergLanding(void);
 emergLandState_e navGetForcedEmergLandingState(void);
+
+/*
+ * iNav navigation.c:5097-5122 geozone "send to" / forced position hold entry
+ * points.  They are called only by the geozone action state machine, never by
+ * a user mode selector: the send-to target lives in the internal FSM and
+ * navSetMode() keeps accepting exactly NAV_MANUAL/NAV_WP/NAV_RTH/NAV_LOITER.
+ *
+ * navSendToTarget() returns the mutable target the caller fills in before
+ * navSendToActivate() (iNav writes posControl.sendTo fields directly).
+ * navSendToIsActive() is iNav posControl.flags.sendToActive: the geozone
+ * action state machine ends its action when this goes false.
+ * navSendToGetPhase() keeps reporting SEND_TO_FINISHED after arrival, exactly
+ * as iNav stays in NAV_STATE_SEND_TO_FINISHED until a new event; IDLE is the
+ * never-activated / aborted phase.
+ */
+navSendToState_t *navSendToTarget(void);
+void navSendToActivate(void);
+void navSendToAbort(void);
+bool navSendToIsActive(void);
+navSendToPhase_t navSendToGetPhase(void);
+void navForcedPosHoldActivate(void);
+void navForcedPosHoldAbort(void);
+bool navForcedPosHoldActive(void);
+
+/*
+ * iNav endFenceAction() ends an action with
+ * setDesiredPosition(&posControl.sendTo.targetPos, 0, NAV_POS_UPDATE_Z) when
+ * the pilot's box is ALTHOLD.  The project equivalent re-captures the active
+ * mode's altitude target from the actual position (NAV_LOITER entry value and
+ * the NAV_WP desired altitude).
+ */
+void navHoldCurrentAltitude(void);
 
 /*
  * iNav STATE(NAV_MOTOR_STOP_OR_IDLE) equivalent.  This tree has no motor-stop

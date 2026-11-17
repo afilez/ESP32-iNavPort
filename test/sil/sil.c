@@ -138,6 +138,9 @@ static int32_t s_angleCmdRollCdeg;
 static int32_t s_angleCmdPitchCdeg;
 static bool s_angleCmdValid;
 static int32_t s_angleTrackMaxCdeg;
+static uint32_t s_sendToPhaseMask;
+static int32_t s_sendToPublicModeViolations;
+static bool s_sendToActiveSeen;
 static int16_t s_plantRollSpCdeg;
 static int16_t s_plantPitchSpCdeg;
 static int16_t s_plantThrottlePermille;
@@ -456,6 +459,24 @@ void silHostConfigure(void)
 
     if (s_scenario != NULL && s_scenario->requireEmergencyLanding) {
         navEmergencyLandingRequest(NAV_EMERG_CAUSE_MANUAL);
+    }
+    if (s_scenario != NULL && s_scenario->requireSendToPhase) {
+        navSendToState_t *target = navSendToTarget();
+
+        /*
+         * 20 m north of the origin at the replay's 40 m/s, i.e. arrival near
+         * 5 s.  targetRangeCm is small enough that IN_PROGRESS is observable,
+         * and altitudeTargetRangeCm = 0 disables the vertical window (the
+         * replay flies at origin altitude).
+         */
+        target->northCm = 20000;
+        target->eastCm = 0;
+        target->altCm = 0;
+        target->lockSticks = false;
+        target->lockStickTimeMs = 0U;
+        target->targetRangeCm = 500;
+        target->altitudeTargetRangeCm = 0;
+        navSendToActivate();
     }
     if (s_scenario == NULL || s_scenario->waypointCount == 0U) {
         return;
@@ -1025,6 +1046,16 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
     imuRow = silCurrentImuRow();
     relativeMs = nowMs - s_startMs;
     refreshCommandedPulses();
+
+    if (s_scenario->requireSendToPhase) {
+        s_sendToPhaseMask |= 1u << (unsigned)navSendToGetPhase();
+        if (navSendToIsActive()) {
+            s_sendToActiveSeen = true;
+            if (navGetMode() != NAV_MANUAL) {
+                s_sendToPublicModeViolations++;
+            }
+        }
+    }
 
     s_steps++;
     if (s_scenario->requireAutolandTouchdown) {
@@ -1596,6 +1627,35 @@ static void evaluate(void)
         }
     }
 
+    if (s_scenario->requireSendToPhase) {
+        const uint32_t initialized = 1u << (unsigned)SEND_TO_INITIALIZE;
+        const uint32_t idle = 1u << (unsigned)SEND_TO_IDLE;
+        const uint32_t inProgress = 1u << (unsigned)SEND_TO_IN_PROGRESS;
+        const uint32_t finished = 1u << (unsigned)SEND_TO_FINISHED;
+
+        s_result->sendToPhaseMask = s_sendToPhaseMask;
+        s_result->sendToPublicModeViolations = s_sendToPublicModeViolations;
+        s_result->sendToActiveSeen = s_sendToActiveSeen;
+        if (!s_sendToActiveSeen) {
+            setFailure(s_result, SIL_FAIL_SEND_TO_PHASE,
+                       "the internal send-to phase never activated");
+        } else if ((s_sendToPhaseMask & idle) != 0U) {
+            setFailure(s_result, SIL_FAIL_SEND_TO_PHASE,
+                       "send-to was aborted while its target was unreached");
+        } else if ((s_sendToPhaseMask & initialized) == 0U) {
+            setFailure(s_result, SIL_FAIL_SEND_TO_PHASE,
+                       "send-to never entered INITIALIZE");
+        } else if ((s_sendToPhaseMask & inProgress) != 0U &&
+                   ((s_sendToPhaseMask & finished) == 0U ||
+                    navSendToIsActive())) {
+            setFailure(s_result, SIL_FAIL_SEND_TO_PHASE,
+                       "send-to began but never reached FINISHED");
+        } else if (s_sendToPublicModeViolations != 0) {
+            setFailure(s_result, SIL_FAIL_SEND_TO_PHASE,
+                       "send-to changed the public navigation mode");
+        }
+    }
+
     {
 #if !TARGET_MANUAL_MIXER
         int rollIndex = axisPwmIndex(0);
@@ -1718,6 +1778,9 @@ bool silRun(const silScenario_t *scenario, silResult_t *result)
     s_angleCmdPitchCdeg = 0;
     s_angleCmdValid = false;
     s_angleTrackMaxCdeg = 0;
+    s_sendToPhaseMask = 0U;
+    s_sendToPublicModeViolations = 0;
+    s_sendToActiveSeen = false;
     s_plantLastStepMs = 0U;
     s_plantTickReady = false;
     s_plantGnssNextMs = 0U;
