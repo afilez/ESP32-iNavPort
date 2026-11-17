@@ -179,3 +179,21 @@ binary, and the 9-channel wire shape goes through the same writer
 |---|---|---|---|---|
 | O3a | init, ARM/rearm, failsafe, passthrough, manual setpoint | `rc_channels.h`, `hal_pwm.h`, `setpoint.h` | `test_rc_output`, `test_output_manual` | 260 |
 | O3b | STAB/NAV mixer path, mode dispatch guard | O3a header, `mixer.h`, `setpoint.h` | `test_output_stab`, parity | 220 |
+
+## 12. 2026-11-17 changes (geozone remediation plan, C0/C2/C6)
+
+- One setpoint domain: `axis[0..2]` carry the signed iNav command domain
+  ±500 and `axis[3]` is Q15 throttle. `controlComputeRcCommand()` is the only
+  stick-to-axis conversion; the old public `rcOutputBuildManualSetpoint()` is
+  gone, and the `ctl == NULL` path (link-guard targets only) uses a weak seam
+  with a static raw-µs fallback.
+- The default mixer rule table is empty (`resetMixerFactory()`), so bench
+  servo output requires the provisioning checklist
+  (`docs/fc/provisioning.md`).
+- The disarmed policy is a fixed table: motor slots get
+  `TARGET_THROTTLE_ZERO_US` then `mixerApplyDisarmedOverride()`, servo slots
+  keep the normal `mixerApply()` output with the throttle axis forced to 0,
+  and throttle-mixed servos use `mincommand`.
+- Geozone arming reports `ARMING_DISABLED_GEOZONE` (0x40) only when
+  `geozoneIsBlockingArming()` is true and the feature is enabled; navigation
+  blockers keep reporting 0x800 independently.

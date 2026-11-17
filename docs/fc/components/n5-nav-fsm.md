@@ -168,3 +168,17 @@ Test output, SIL mission/RTH plots, flight log.
 |---|---|---|---|---|
 | N5a | state machine, MANUAL/WP, arrival, waypoint advance | `position.h`, `waypoint.h`, `setpoint.h` | `test_nav` transitions | 240 |
 | N5b | RTH, LOITER, GNSS loss and timeout, output validity | N5a header, `position.h`, `waypoint.h` | SIL mission and RTH | 260 |
+
+## 11. 2026-11-17 changes (geozone remediation plan, G5)
+
+- SEND_TO is an internal FSM phase (`navSendToPhase_t`, `navSendToTarget()`),
+  not a `navState_t`. `navSetMode()` still accepts exactly
+  `NAV_MANUAL/WP/RTH/LOITER`; geozone activates send-to through
+  `navSendToActivate()`.
+- `navSendToActivate()` sets only the phase and the start time. The caller
+  (geozone action) owns `lockSticks`/`lockStickTimeMs`, matching official
+  `activateSendTo()`, which leaves the lock fields untouched.
+- Forced pos-hold captures the current altitude (`navHoldCurrentAltitude()`),
+  so leaving the hold keeps the altitude target instead of dropping it.
+- `navGetForcedRthState()` exposes the forced-RTH state to the geozone runtime
+  flags publisher in `fc_main.c`.

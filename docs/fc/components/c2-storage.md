@@ -106,6 +106,13 @@ The CRC covers the parameter values and the logic block.
 
 - NVS namespace `fc`, key `params`.
 - Load validates magic, length, version and CRC before applying.
+- **Current policy (2026-11-17)**: only `STORAGE_VERSION` 31 is accepted, and a
+  v31 blob is accepted only when its stored row count equals `paramCount()`.
+  Every other version, and every current-version blob with a different row
+  count, goes through `rejectLoad()` (defaults, error counter +1, one
+  block-reset count); no value crosses a table change. There is no migration
+  path. The blob ceiling is 12288 bytes with 22 PG blocks (`storage.c`); the
+  historical version rules below describe the formats that are now rejected.
 - Version 12 requires exactly `191 * 4 + 64 * 14 + 750` bytes and restores the
   three blocks in order; a truncated or padded payload is rejected before any
   value is applied.
@@ -241,7 +248,9 @@ legacy-load tests.
 
 ## 12. Version 21 through 31 containers
 
-`STORAGE_VERSION` is 31. Version 31 replaces the invented q15 MAG rows with the
+`STORAGE_VERSION` is 31 and it is the **only** accepted version; the notes
+below are historical and describe formats that now take `rejectLoad()`
+(defaults, no value carried over). Version 31 replaces the invented q15 MAG rows with the
 iNav raw `magzero_x/y/z` and `maggain_x/y/z` rows appended at the parameter
 payload tail (outside `PARAM_DEFAULTS_NO_MIXER`, after `mag_declination`). The
 six old MAG rows sat immediately before `serial_port_0_function`, so a
@@ -269,15 +278,15 @@ p2 i16, p3 i16, action u8, flag u8`) and grows the block region to seventeen
 records. Version 23 appended the rc controls block (PG 25, 10 bytes) for
 sixteen records. Version 22 added no block. Save always writes version 31.
 
-The loader accepts 31 through 19: version 31 applies the raw MAG tail rows,
-v29/v30 apply the 6-row run, v28–v25 apply the 8-row run plus the IMU/PID runs,
-version 24 and older through the unchanged layout with the missing mission
-block reset to the empty mission, version 22 with the missing rc controls block
-reset to its parameter-derived defaults, version 21 likewise, version 20 with
-the OSD layouts block reset to factory, and version 19 with the 60-byte PG 12
-record. Any other version is still discarded wholesale (defaults, one error and
-one block-reset count). `STORAGE_VERSION_V30`..`STORAGE_VERSION_V19` name the
-accepted predecessors.
+The loader accepts version 31 only, and only when `layout.storedCount ==
+paramCount()`; every other version or row count is discarded wholesale
+(defaults, one error and one block-reset count). A pre-change 375-row v31 blob
+is rejected the same way (`test_storage.test_pre_change_blob_invalid`). The
+container ceiling is 12288 bytes and the PG block set is 22 blocks: ids
+`60` geozone config (20 B), `61` geozones (63 × 16 B), `62` geozone vertices
+(126 × 12 B) and `63` safehomes (8 × 12 B), all version 1. `PG_BLOCK_BLOB_SIZE_TOTAL`
+is 7116 and the PG wire total is 7292. `STORAGE_VERSION_V30`..`STORAGE_VERSION_V19`
+remain defined only so the rejection tests can spell the old version words.
 
 Tests: `test_storage.test_v21_blob_loads_unchanged` (a v21 header keeps every
 parameter, legacy logic record, PG block and OSD layout unchanged with no block

@@ -99,7 +99,7 @@ Post-`erase-flash` setup: re-provision the bench per `docs/fc/provisioning.md`.
 
 - `FC_C6_GY87` is the only production target; host tests and the ESP-IDF build
   are the acceptance gate.
-- `FC_S3_GY87` builds (577120-byte binary, 2026-11-10) but its runtime is
+- `FC_S3_GY87` builds (648048-byte binary, 2026-11-17) but its runtime is
   unverified: nothing has been flashed and no serial port has been opened. See
   `docs/fc/evidence/ESP32S3/bringup/p01-build.md`.
 - The FC entry point is `main/main.c` -> `fcMain()`; sensor, attitude, control,

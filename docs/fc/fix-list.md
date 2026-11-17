@@ -1291,3 +1291,17 @@ surface first would produce another invented layer.
 - Build one board: `tools/target.sh build FC_C6_GY87`.
 - Verify a change: `tools/verify-change.sh` (host ctest + the changed platform
   only; `build-all` is the release gate).
+---
+
+## 2026-11-17 — geozone / control-config remediation round
+
+Plan: `.sisyphus/plans/fc-control-config-geozone-remediation.md`
+
+| ID | Area | Symptom | Status | Evidence |
+|---|---|---|---|---|
+| GZ-01 | build/link | `rate_dynamics.c`, `geozone.c`, `geozone_math.c`, `geozone_config.c` compiled into `libmain.a` but absent from the image: every reference went through a weak extern, which does not pull an archive member, so the firmware ran without rate dynamics, the geozone runtime and the geozone store while host tests passed | fixed+verified (`47c77ca`) | `docs/fc/evidence/storage/p02-firmware-linkage.md` (linker-map audit, `nm` before/after) |
+| GZ-02 | fc_main | `geozoneSetRuntimeFlags()` had no caller: `armed`/`positionHealthy`/`launchActive`/`rthActive` stayed false, so `geozoneInit()` never ran and the feature was inert while the 5 Hz task ticked | fixed, bench pending (`079c6a6`) | `docs/fc/evidence/bench/2026-11-17-c6-geozone-bringup.md` |
+| GZ-03 | tools | `tools/provision_bench.sh` waited 30 s for a prompt: the console boots in MSP mode and needs a `#` byte to enter the CLI | fixed+verified (`abd0d97`) | same bench record, provisioning rows |
+| GZ-04 | storage | `STORAGE_BLOB_MAX` 8192 and 18 PG blocks could not hold the geozone/safehome configuration; `PG_BLOCK_BLOB_SIZE_TOTAL` 4416 was stale after the OSD block grew to 1336 | fixed+verified (`a118a75`) | `docs/fc/evidence/storage/p01-container-freeze.md` |
+| GZ-05 | GNSS/HIL | `MSP_SET_RAW_GPS` / HIL injected solutions do not persist (`MSP_RAW_GPS` reads the neutral frame); position-dependent geozone bench checks are blocked | open, belongs to `gnss-8.0-alignment` | `docs/fc/evidence/bench/2026-11-17-c6-geozone-bringup.md` §Not verified |
+| GZ-06 | build rule | Host targets list `.c` files directly, so "builds + tests pass" never proved the firmware links the module. B1's single-writer CMake rule allowed only a `-Wl,-u` anchor as the remedy | open (policy), recorded | `docs/fc/evidence/storage/p02-firmware-linkage.md` §Remaining orphan objects |

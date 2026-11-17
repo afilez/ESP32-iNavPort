@@ -10,14 +10,14 @@ ESP32-C6 飞控（FC）固件。端口与协议解耦，协议在运行时配置
 
 ## HARDWARE LIMITS
 Board on the bench: **ESP32-C6FH4** (QFN32), single HP RISC-V core + LP core, 160 MHz.
-Verified with `esptool.py flash_id` on 2026-10-27; do not quote the bare
+Verified with `esptool.py flash_id` on 2026-11-17; do not quote the bare
 "4 MB / 512 KB" numbers without the qualifiers below.
 
 | Layer | Value | Note |
 |---|---|---|
 | Flash (chip) | 4 MiB in-package | `ESP32-C6FH4`; `Detected flash size: 4MB` |
-| Flash (declared) | 2 MiB | `sdkconfig:608`, stale; the upper 2 MiB is unreachable until raised to `FLASHSIZE_4MB` |
-| Flash (allocated) | 1.0625 MiB | bootloader 32 KiB, table 4 KiB, nvs 24 KiB, phy 4 KiB, factory 1 MiB; `0x110000-0x400000` is free |
+| Flash (allocated) | 4 MiB, no OTA | `partitions.csv`: bootloader 32 KiB (0x0), table 4 KiB (0x8000), nvs 64 KiB (0x9000), phy 4 KiB (0x19000), factory 3968 KiB (0x20000..0x400000); see `docs/fc/partition-layout.md` |
+| Flash (app) | 663392 B, 84% of factory free | C6 image on 2026-11-17; S3 image 648048 B |
 | SRAM (chip) | 512 KiB HP + 16 KiB LP | no PSRAM support |
 | SRAM (app usable) | **441.5 KiB** | `0x40800000-0x4086E610`; the last 70.5 KiB serves the 2nd-stage bootloader; IRAM and DRAM share the pool |
 | SRAM (LP) | 8 KiB reserved | `CONFIG_ULP_COPROC_RESERVE_MEM=8192`; LP app text+data+bss ≈2.7 KiB |
@@ -27,7 +27,7 @@ Verified with `esptool.py flash_id` on 2026-10-27; do not quote the bare
 
 Second active platform: **ESP32-S3FH4R2 SuperMini**, target `FC_S3_GY87`.
 `esp32s3/` is wired and the target builds (`sdkconfig.fc_s3_gy87`,
-binary 577120 bytes on 2026-11-10); runtime and bench validation are pending
+binary 648048 bytes on 2026-11-17); runtime and bench validation are pending
 and nothing has been flashed. See `docs/esp32s3_supermini_platform.md` and
 `docs/fc/evidence/ESP32S3/bringup/p01-build.md`.
 

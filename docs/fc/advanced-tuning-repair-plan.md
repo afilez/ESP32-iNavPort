@@ -1,6 +1,9 @@
 # Advanced Tuning 配置面修复方案
 
-Status: proposal, not implemented
+Status: **superseded** 2026-11-17 by `.sisyphus/plans/fc-control-config-geozone-remediation.md` (Workstream G/Task 3).
+The geozone-deletion sections of this document are void: geozone is implemented
+from the official iNav 8.0.0 tag, `rx_map_0..3` are removed, and old blobs are
+rejected instead of migrated. Earlier status line: proposal, not implemented
 Date: 2026-11-17
 Scope: `FC_C6_GY87` / `FC_S3_GY87` 的 Advanced Tuning 配置面
 Reference: iNav 8.0.0 (`/home/felix/Downloads/inav`) 与 iNav Configurator 8.0.1

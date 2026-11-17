@@ -632,3 +632,26 @@ parameters and `MSP2_COMMON_PG_LIST` is 132 bytes.
   checks that a version-11 blob loads LED defaults.
 - `test_param` / `test_param_defaults` pin the three defaults, ranges and the
   191-entry count.
+
+## 17. 2026-11-17 changes (geozone remediation plan, Task 3)
+
+- `rx_map_0..3` are removed from the table. `rxInputConfig.channelMap`
+  (PG 44, 1-based, `RX_MAP_COUNT` 8) is the only RX-map owner; MSP
+  `MSP_SET_RX_MAP` and CLI `map` convert with ±1 on the first four channels.
+  There is no value migration: a pre-change blob is rejected by the storage
+  validity rule (`c2-storage.md` §4).
+- The seven `geozone_*` parameters moved from local group 2029 to
+  `PG_GEOZONE_CONFIG` 1042; the value-less groups 1043 (`geozones`) and 1044
+  (`geozone_vertices`) and 1026 (`safehome`) are registered beside it.
+- Defaults now follow the official tag: detection 50000, avoid altitude 5000,
+  safe altitude 1000, safehome-as-inclusive OFF, safehome-zone-action NONE,
+  mr-stop 15000, no-way-home RTH. `safehome_usage_mode` defaults to RTH (1).
+- Range fixes: `geozone_no_way_home_action` max 1, `geozone_safe_altitude_distance`
+  max 10000, `geozone_mr_stop_distance` max 100000.
+- Select tables exist for `nav_user_control_mode`, `nav_mc_althold_throttle`,
+  `nav_rth_trackback_mode`, `safehome_usage_mode`, `nav_overrides_motor_stop`,
+  `nav_fw_wp_turn_smoothing`, `nav_wp_mission_restart`,
+  `geozone_safehome_zone_action`, `geozone_no_way_home_action`; seven bools use
+  the OFF/ON table, including `geozone_safehome_as_inclusive`.
+- The table holds 371 rows (`paramCount()`), which is the row count the storage
+  loader requires for a version-31 blob.

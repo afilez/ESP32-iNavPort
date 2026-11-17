@@ -319,3 +319,26 @@ Cost is counted in components and layers. O1 and O2 are accepted in L1/L2
 against synthetic inputs; O5 (the 100 Hz service) is accepted in L3 as soon as
 an RC source exists, because MANUAL needs no attitude service (§4.2). The
 STAB/NAV paths through O5 still wait for the attitude service.
+
+---
+
+## 2026-11-17 amendment (geozone remediation plan, C0–C6)
+
+- **Setpoint domain**: `controlSetpoint_t.axis[0..2]` are the signed iNav
+  command domain **±500**, `axis[3]` is Q15 throttle; `axesValid` marks a
+  usable roll/pitch/yaw triple. Manual sticks are converted once, in
+  `controlComputeRcCommand()`. The previous Q15 manual builder is removed.
+- **PID domain**: fixed-wing PID limits are `PID_MIXER_FULL_AUTHORITY_Q16`
+  (500 << 16). `PID_TERM_LIMIT_Q16` no longer caps at 100. Stored gains are
+  not rescaled: a bench retune is required.
+- **Rate dynamics**: the official curve is ported behind
+  `control/rate_dynamics.*` and applied to ROLL/PITCH/YAW in non-manual modes
+  only; the default profile is the bit-exact no-op path.
+- **Turn assistant**: full official `pidTurnAssistant()` behind the
+  `TURN ASSIST` box (`BOXTURNASSIST`, permanent id 35), gated on ANGLE or
+  HORIZON; there is no unconditional yaw assist.
+- **Arming/output**: geozone blocking is reported as `0x40` and never as
+  `NAVIGATION_UNSAFE` (0x800); the disarmed output policy is the table in
+  `o3-output-layer.md` §12.
+- **Channel map**: `rxInputConfig.channelMap` is the only owner; `rx_map_0..3`
+  are deleted.
