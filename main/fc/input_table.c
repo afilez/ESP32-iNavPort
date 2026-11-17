@@ -9,6 +9,11 @@
  *
  * This tree is AETR: us[0] roll, us[1] pitch, us[2] throttle, us[3] yaw.
  * iNav's RPYT channel order must not be copied mechanically.
+ *
+ * A setpoint with axesValid set already carries axis[0..2] in this +-500
+ * command domain - controlComputeRcCommand() applied iNav's yaw negation
+ * (fc_core.c:392) - so the manual path copies them unchanged and must not
+ * rescale or negate them again.
  */
 #include "fc/input_table.h"
 
@@ -36,11 +41,6 @@ static int16_t inputConstrain(int32_t value, int16_t low, int16_t high)
         return high;
     }
     return (int16_t)value;
-}
-
-static int16_t inputStickToDomain(q15_t axis)
-{
-    return (int16_t)(((int32_t)axis * INPUT_SCALE_UNIT + Q15_ONE / 2) >> 15);
 }
 
 static int16_t inputAngleToDomain(q16_t value, q16_t limit)
@@ -118,10 +118,9 @@ static void inputBuildStabilized(const controlSetpoint_t *ctl)
         input[INPUT_STABILIZED_PITCH] = 0;
         input[INPUT_STABILIZED_YAW] = 0;
     } else if (ctl->axesValid) {
-        input[INPUT_STABILIZED_ROLL] = inputStickToDomain(ctl->axis[0]);
-        input[INPUT_STABILIZED_PITCH] = inputStickToDomain(ctl->axis[1]);
-        /* iNav fc_core.c:392: rcCommand[YAW] = -getAxisRcCommand(). */
-        input[INPUT_STABILIZED_YAW] = -inputStickToDomain(ctl->axis[2]);
+        input[INPUT_STABILIZED_ROLL] = ctl->axis[0];
+        input[INPUT_STABILIZED_PITCH] = ctl->axis[1];
+        input[INPUT_STABILIZED_YAW] = ctl->axis[2];
     } else {
         controlGetLimits(&rollLimit, &pitchLimit, &yawRateLimit);
         input[INPUT_STABILIZED_ROLL] = inputAngleToDomain(ctl->rollDeg, rollLimit);

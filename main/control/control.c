@@ -2,7 +2,8 @@
  * O5 - control service.
  *
  * Mode dispatch:
- *   MANUAL  rcOutputProcess(rc, NULL, MANUAL); O3 builds the RC axes.
+ *   MANUAL  controlComputeRcCommand() -> rcOutputBuildManualSetpointFromCommand()
+ *           -> rcOutputProcess(rc, ctl, MANUAL).
  *   STAB    stick -> desired angle -> outer loop -> rate setpoint -> rate PID
  *           -> controlSetpoint_t -> rcOutputProcess(STAB).
  *   NAV     N5 setpoint -> desired angle/rate -> the same outer loop and rate
@@ -174,6 +175,13 @@ static uint16_t controlChannelUs(const rcChannels_t *rc, uint8_t index)
     return rc->us[index];
 }
 
+/*
+ * The single sticks-to-axis conversion (control P2): channel microseconds ->
+ * iNav rcCommand, RPY in the signed -500..+500 domain with the yaw negation
+ * (fc_core.c:392) applied exactly once, throttle kept in microseconds until
+ * controlCommandThrottleQ15() / rcOutputBuildManualSetpointFromCommand() turn
+ * it into axis[3].  No other module may re-derive or rescale axis[0..2].
+ */
 void controlComputeRcCommand(const rcChannels_t *rc, outputMode_t mode,
                              failsafeRcCommand_t *out)
 {

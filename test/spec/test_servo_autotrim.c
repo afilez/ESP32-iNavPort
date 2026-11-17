@@ -142,10 +142,10 @@ static void install(const servoMixer_t *rules, uint8_t count)
     loadCustomServoMixer();
 }
 
-/* Exact Q15 stick for a wanted mixer input unit (+-500). */
+/* axis[0..2] already are the +-500 iNav command domain (Task C2). */
 static q15_t axisForInput(int16_t units)
 {
-    return (q15_t)(((int32_t)units * Q15_ONE) / 500);
+    return (q15_t)units;
 }
 
 /*
@@ -169,7 +169,8 @@ static void applyMixer(int16_t roll, int16_t pitch, int16_t yaw)
     ctl.axesValid = true;
     ctl.axis[0] = axisForInput(roll);
     ctl.axis[1] = axisForInput(pitch);
-    ctl.axis[2] = axisForInput(yaw);
+    /* The yaw axis already holds iNav's negated command (fc_core.c:392). */
+    ctl.axis[2] = (q15_t)-axisForInput(yaw);
     ctl.axis[3] = 0;
 
     mixerApply(&rc, &ctl, out, AUTOTRIM_SERVOS, 10000u);

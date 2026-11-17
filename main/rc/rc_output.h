@@ -6,7 +6,10 @@
  * selected mode:
  *
  *   MANUAL, ctl == NULL, TARGET_MANUAL_MIXER == 0   passthrough (bridge)
- *   MANUAL, ctl == NULL, TARGET_MANUAL_MIXER == 1   RC -> axes -> mixer
+ *   MANUAL, ctl == NULL, TARGET_MANUAL_MIXER == 1   controlComputeRcCommand()
+ *                                                   -> rcCommand -> axes
+ *                                                   (weak-seam raw-us fallback
+ *                                                   only for host link guards)
  *   MANUAL, ctl != NULL                             ctl axes -> mixer
  *   STAB / NAV                                      ctl -> mixer
  *   STAB / NAV, ctl NULL or invalid                 manual fallback
@@ -33,12 +36,11 @@ void rcOutputProcess(const rcChannels_t *rc,
                      outputMode_t mode,
                      uint32_t dtUs);
 
-/* Pure conversion used by MANUAL on the FC target and reusable by O5. */
-void rcOutputBuildManualSetpoint(const rcChannels_t *rc,
-                                 controlSetpoint_t *out);
-
-/* Same mapping, but from the iNav rcCommand domain (RPY -500..+500,
- * throttle 1000..2000 us) that controlComputeRcCommand() produces. */
+/*
+ * The only public manual setpoint builder.  axis[0..2] are copied unchanged
+ * from the iNav rcCommand domain (RPY -500..+500, yaw already negated by
+ * controlComputeRcCommand()); throttleUs is converted to axis[3] in Q15 here.
+ */
 void rcOutputBuildManualSetpointFromCommand(const failsafeRcCommand_t *cmd,
                                             controlSetpoint_t *out);
 

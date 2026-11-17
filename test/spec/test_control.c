@@ -521,6 +521,43 @@ static void test_stab_yaw_step_direction_and_saturation(void)
     TEST_ASSERT_TRUE(pulseUs(FC_YAW_INDEX) > FC_FAILSAFE_US);
 }
 
+/*
+ * Task C2: the ch4 stick reaches the mixer with the same sign in MANUAL and in
+ * stationary STAB.  MANUAL applies the command directly; STAB turns the same
+ * command into a yaw-rate target, so the servo must deflect the same way.
+ */
+static void test_manual_and_stab_ch4_have_same_direction(void)
+{
+    static const uint16_t stick[] = { 1000u, 1500u, 2000u };
+    rcChannels_t channels;
+    attitudeSnapshot_t attitude;
+
+    for (uint8_t i = 0; i < 3u; i++) {
+        uint16_t manualPulse;
+        uint16_t stabPulse;
+
+        makeChannels(&channels, 1000, 1000);
+        makeLevelAttitude(&attitude);
+        armManual(&channels);
+        channels.us[3] = stick[i];
+
+        controlSetMode(OUTPUT_MODE_MANUAL);
+        processControl(&channels, NULL, CONTROL_DT_US);
+        manualPulse = pulseUs(FC_YAW_INDEX);
+
+        controlSetMode(OUTPUT_MODE_STAB);
+        for (int k = 0; k < 400; k++) {
+            processControl(&channels, &attitude, CONTROL_DT_US);
+        }
+        stabPulse = pulseUs(FC_YAW_INDEX);
+
+        TEST_ASSERT_EQUAL_INT(manualPulse > FC_FAILSAFE_US,
+                              stabPulse > FC_FAILSAFE_US);
+        TEST_ASSERT_EQUAL_INT(manualPulse < FC_FAILSAFE_US,
+                              stabPulse < FC_FAILSAFE_US);
+    }
+}
+
 /* The pitch axis uses its own 30 deg authority for anti-windup. */
 static void test_stab_pitch_anti_windup_after_saturation(void)
 {
@@ -1850,6 +1887,7 @@ int main(void)
     RUN_TEST(test_stab_pitch_step_direction_and_saturation);
     RUN_TEST(test_stab_nose_up_attitude_commands_nose_down);
     RUN_TEST(test_stab_yaw_step_direction_and_saturation);
+    RUN_TEST(test_manual_and_stab_ch4_have_same_direction);
     RUN_TEST(test_stab_pitch_anti_windup_after_saturation);
     RUN_TEST(test_manual_after_stab_has_no_stale_setpoint);
     RUN_TEST(test_invalid_attitude_resets_stab_state);

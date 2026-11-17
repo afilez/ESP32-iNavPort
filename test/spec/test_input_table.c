@@ -95,36 +95,55 @@ static void test_manual_rc_three_point(void)
     TEST_ASSERT_EQUAL_INT16(500, input[INPUT_RC_ROLL]);
 }
 
-static void test_manual_stabilized_uses_q15_axes(void)
+/*
+ * Task C2 contract: with axesValid the axis[0..2] values ARE the mixer input
+ * domain, so they are copied exactly - no Q15 rescale, no second negation.
+ * axis[3] stays Q15 0..1.
+ */
+static void test_manual_axes_use_the_command_domain(void)
 {
-    s_ctl.axis[0] = 32767;
-    s_ctl.axis[1] = -32767;
-    s_ctl.axis[2] = 16384;
+    s_ctl.axis[0] = 500;
+    s_ctl.axis[1] = -500;
+    s_ctl.axis[2] = 250;
     inputTableBuild(&s_rc, &s_ctl);
 
     TEST_ASSERT_EQUAL_INT16(500, input[INPUT_STABILIZED_ROLL]);
     TEST_ASSERT_EQUAL_INT16(-500, input[INPUT_STABILIZED_PITCH]);
-    /* iNav fc_core.c:392 negates the yaw stick, so +0.5 stick is -250. */
-    TEST_ASSERT_EQUAL_INT16(-250, input[INPUT_STABILIZED_YAW]);
+    TEST_ASSERT_EQUAL_INT16(250, input[INPUT_STABILIZED_YAW]);
+
+    s_ctl.axis[0] = -500;
+    s_ctl.axis[1] = 500;
+    s_ctl.axis[2] = -500;
+    inputTableBuild(&s_rc, &s_ctl);
+
+    TEST_ASSERT_EQUAL_INT16(-500, input[INPUT_STABILIZED_ROLL]);
+    TEST_ASSERT_EQUAL_INT16(500, input[INPUT_STABILIZED_PITCH]);
+    TEST_ASSERT_EQUAL_INT16(-500, input[INPUT_STABILIZED_YAW]);
+
+    /* axis[3] is Q15 on the manual branch too. */
+    s_ctl.axis[3] = 32767;
+    inputTableBuild(&s_rc, &s_ctl);
+    TEST_ASSERT_EQUAL_INT16(500, input[INPUT_STABILIZED_THROTTLE]);
 }
 
 /*
  * iNav fc_core.c:391-392: high pitch stick is positive and means nose-down,
- * while high yaw stick is negated.  These are the manual-path contracts that
- * the old project tests had backwards.
+ * while the yaw stick is negated once, in controlComputeRcCommand().  The
+ * input table therefore sees the negated yaw command and must pass it through.
  */
 static void test_manual_pitch_and_yaw_follow_inav_sign(void)
 {
     s_ctl.axis[0] = 0;
-    s_ctl.axis[1] = 32767;
-    s_ctl.axis[2] = 32767;
+    s_ctl.axis[1] = 500;
+    /* A high yaw stick arrives here already negated. */
+    s_ctl.axis[2] = -500;
     inputTableBuild(&s_rc, &s_ctl);
 
     TEST_ASSERT_EQUAL_INT16(500, input[INPUT_STABILIZED_PITCH]);
     TEST_ASSERT_EQUAL_INT16(-500, input[INPUT_STABILIZED_YAW]);
 
-    s_ctl.axis[1] = -32767;
-    s_ctl.axis[2] = -32767;
+    s_ctl.axis[1] = -500;
+    s_ctl.axis[2] = 500;
     inputTableBuild(&s_rc, &s_ctl);
 
     TEST_ASSERT_EQUAL_INT16(-500, input[INPUT_STABILIZED_PITCH]);
@@ -227,9 +246,9 @@ static void test_throttle_three_point(void)
 
 static void test_max_and_plus_minus_slots(void)
 {
-    s_ctl.axis[0] = 32767;
-    s_ctl.axis[1] = -32768;
-    s_ctl.axis[2] = 16384;
+    s_ctl.axis[0] = 500;
+    s_ctl.axis[1] = -500;
+    s_ctl.axis[2] = -250;
 
     inputTableBuild(&s_rc, &s_ctl);
 
@@ -280,9 +299,8 @@ static void test_input_table_get_bounds(void)
 {
     int16_t value;
 
-    s_ctl.axis[0] = 32767;
+    s_ctl.axis[0] = 500;
     inputTableBuild(&s_rc, &s_ctl);
-
     TEST_ASSERT_TRUE(inputTableGet(INPUT_STABILIZED_ROLL, &value));
     TEST_ASSERT_EQUAL_INT16(500, value);
     TEST_ASSERT_TRUE(inputTableGet(INPUT_MIXER_TRANSITION, &value));
@@ -295,7 +313,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_manual_rc_three_point);
-    RUN_TEST(test_manual_stabilized_uses_q15_axes);
+    RUN_TEST(test_manual_axes_use_the_command_domain);
     RUN_TEST(test_manual_pitch_and_yaw_follow_inav_sign);
     RUN_TEST(test_null_ctl_zeroes_stabilized_only);
     RUN_TEST(test_null_rc_zeroes_every_slot);

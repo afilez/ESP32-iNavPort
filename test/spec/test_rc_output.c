@@ -12,7 +12,9 @@
 #include "config/param.h"
 #include "config/pg.h"
 #include "config/pin_plan.h"
+#include "control/control.h"
 #include "control/mixer.h"
+#include "fc/controlrate_profile.h"
 #include "fc/rc_modes.h"
 #include "hal_pwm.h"
 #include "mock_pwm.h"
@@ -540,13 +542,21 @@ void test_stale_timestamp_without_o4_request_does_not_failsafe(void)
     TEST_ASSERT_FALSE(failsafeIsActive());
 }
 
-void test_manual_setpoint_maps_sticks(void)
+/*
+ * Task C2 contract: controlComputeRcCommand() is the only sticks-to-command
+ * conversion (endpoints are exactly +-500, yaw already negated once) and
+ * rcOutputBuildManualSetpointFromCommand() copies axis[0..2] unchanged while
+ * turning throttle microseconds into axis[3] Q15.
+ */
+void test_manual_setpoint_from_command_domain(void)
 {
     rcChannels_t channels;
+    failsafeRcCommand_t cmd;
     controlSetpoint_t out;
 
     makeChannels(&channels, 1500, 1500);
-    rcOutputBuildManualSetpoint(&channels, &out);
+    controlComputeRcCommand(&channels, OUTPUT_MODE_MANUAL, &cmd);
+    rcOutputBuildManualSetpointFromCommand(&cmd, &out);
     TEST_ASSERT_TRUE(out.axesValid);
     TEST_ASSERT_TRUE(out.valid);
     TEST_ASSERT_EQUAL_INT16(0, out.axis[0]);
@@ -558,24 +568,29 @@ void test_manual_setpoint_maps_sticks(void)
     channels.us[1] = 1000;
     channels.us[3] = 2000;
     channels.us[2] = 1000;
-    rcOutputBuildManualSetpoint(&channels, &out);
-    TEST_ASSERT_EQUAL_INT16(32767, out.axis[0]);
-    TEST_ASSERT_EQUAL_INT16(-32767, out.axis[1]);
-    TEST_ASSERT_EQUAL_INT16(32767, out.axis[2]);
+    controlComputeRcCommand(&channels, OUTPUT_MODE_MANUAL, &cmd);
+    TEST_ASSERT_EQUAL_INT16(500, cmd.roll);
+    TEST_ASSERT_EQUAL_INT16(-500, cmd.pitch);
+    TEST_ASSERT_EQUAL_INT16(-500, cmd.yaw);
+    rcOutputBuildManualSetpointFromCommand(&cmd, &out);
+    TEST_ASSERT_EQUAL_INT16(500, out.axis[0]);
+    TEST_ASSERT_EQUAL_INT16(-500, out.axis[1]);
+    TEST_ASSERT_EQUAL_INT16(-500, out.axis[2]);
     TEST_ASSERT_EQUAL_INT16(0, out.axis[3]);
 
     channels.us[0] = 1000;
+    channels.us[1] = 2000;
+    channels.us[3] = 1000;
     channels.us[2] = 2000;
-    rcOutputBuildManualSetpoint(&channels, &out);
-    TEST_ASSERT_EQUAL_INT16(-32767, out.axis[0]);
+    controlComputeRcCommand(&channels, OUTPUT_MODE_MANUAL, &cmd);
+    rcOutputBuildManualSetpointFromCommand(&cmd, &out);
+    TEST_ASSERT_EQUAL_INT16(-500, out.axis[0]);
+    TEST_ASSERT_EQUAL_INT16(500, out.axis[1]);
+    TEST_ASSERT_EQUAL_INT16(500, out.axis[2]);
     TEST_ASSERT_EQUAL_INT16(32767, out.axis[3]);
 
-    channels.valid = false;
-    rcOutputBuildManualSetpoint(&channels, &out);
-    TEST_ASSERT_FALSE(out.valid);
-
     memset(&out, 0xFF, sizeof(out));
-    rcOutputBuildManualSetpoint(NULL, &out);
+    rcOutputBuildManualSetpointFromCommand(NULL, &out);
     TEST_ASSERT_FALSE(out.valid);
     TEST_ASSERT_FALSE(out.axesValid);
     TEST_ASSERT_EQUAL_INT16(0, out.axis[0]);
@@ -625,6 +640,11 @@ void test_default_mixer_maps_distinct_axes(void)
 {
     rcChannels_t channels;
     uint16_t disarmed[FC_PWM_CHANNELS];
+
+    /* This case asserts the axis-to-servo mapping, so it pins the linear
+     * stick path; the RC expo curve has its own coverage. */
+    controlRateProfiles[0].manual.rcExpo8 = 0;
+    controlRateProfiles[0].manual.rcYawExpo8 = 0;
 
     makeChannels(&channels, 1000, 1500);
     channels.us[0] = 1800;
@@ -1228,6 +1248,10 @@ static void test_sbus_output_follows_servo_values_and_failsafe(void)
     rcChannels_t channels;
     sbusFrame_t parsed;
 
+    /* Linear stick path so the frame values are the mixer mapping only. */
+    controlRateProfiles[0].manual.rcExpo8 = 0;
+    controlRateProfiles[0].manual.rcYawExpo8 = 0;
+
     bindSbusOutput();
     makeChannels(&channels, 1000, 1600);
     channels.us[0] = 1800;
@@ -1420,7 +1444,7 @@ int main(void)
     RUN_TEST(test_mode_activation_arm_aux_moves_switch);
     RUN_TEST(test_default_arm_condition_ignores_channel_six);
     RUN_TEST(test_stale_timestamp_without_o4_request_does_not_failsafe);
-    RUN_TEST(test_manual_setpoint_maps_sticks);
+    RUN_TEST(test_manual_setpoint_from_command_domain);
     RUN_TEST(test_armed_applies_mixer_and_disarmed_zeroes_throttle);
     RUN_TEST(test_default_mixer_maps_distinct_axes);
     RUN_TEST(test_stab_invalid_setpoint_falls_back_to_manual);

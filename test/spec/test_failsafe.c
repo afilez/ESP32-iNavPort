@@ -707,6 +707,31 @@ void test_control_policy_per_procedure(void)
     }
 }
 
+/*
+ * Task C2: failsafeRcCommand_t already carries the signed iNav command domain
+ * (yaw negated once upstream); the service must pass it through unchanged and
+ * not rescale or flip an axis.
+ */
+void test_command_domain_is_not_rewritten(void)
+{
+    failsafeRcCommand_t cmd = { 500, -500, -500, 2000u };
+
+    s_params.procedure = FAILSAFE_PROCEDURE_NONE;
+    s_params.delay = 1;
+    failsafeReset();
+    startArmed();
+    setLinkUp();
+    failsafeUpdateRcCommandValues(&cmd);
+    setLinkDown();
+    failsafeUpdateState();
+
+    failsafeApplyControlInput(&cmd);
+    TEST_ASSERT_EQUAL_INT16(500, cmd.roll);
+    TEST_ASSERT_EQUAL_INT16(-500, cmd.pitch);
+    TEST_ASSERT_EQUAL_INT16(-500, cmd.yaw);
+    TEST_ASSERT_EQUAL_UINT16(2000u, cmd.throttleUs);
+}
+
 void test_last_good_command_only_updates_while_inactive(void)
 {
     failsafeRcCommand_t first = { 10, 20, 30, 1400u };
@@ -860,6 +885,7 @@ int main(void)
     RUN_TEST(test_rth_idle_fallback_switches_to_landing);
     RUN_TEST(test_autolanding_has_landed_and_off_delay);
     RUN_TEST(test_control_policy_per_procedure);
+    RUN_TEST(test_command_domain_is_not_rewritten);
     RUN_TEST(test_last_good_command_only_updates_while_inactive);
     RUN_TEST(test_stick_motion_zero_disables_and_sum_is_used);
     RUN_TEST(test_gps_fix_failsafe_minimum_delay_and_no_duplicate);

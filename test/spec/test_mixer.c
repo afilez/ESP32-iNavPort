@@ -92,6 +92,19 @@ static q15_t stick(uint16_t us, uint16_t centre, uint16_t half)
     return (q15_t)((delta * 32767) / (int32_t)half);
 }
 
+/* axis[0..2] carry the +-500 iNav command domain directly (Task C2). */
+static int16_t stickCommand(uint16_t us, uint16_t centre, uint16_t half)
+{
+    int32_t delta = (int32_t)us - (int32_t)centre;
+
+    if (delta < -(int32_t)half) {
+        delta = -(int32_t)half;
+    } else if (delta > (int32_t)half) {
+        delta = (int32_t)half;
+    }
+    return (int16_t)delta;
+}
+
 static void buildFrame(uint16_t rollUs, uint16_t pitchUs, uint16_t throttleUs,
                        uint16_t yawUs, rcChannels_t *rc,
                        controlSetpoint_t *ctl)
@@ -111,9 +124,10 @@ static void buildFrame(uint16_t rollUs, uint16_t pitchUs, uint16_t throttleUs,
 
     ctl->valid = true;
     ctl->axesValid = true;
-    ctl->axis[0] = stick(rollUs, RC_CHANNEL_CENTER_US, 500);
-    ctl->axis[1] = stick(pitchUs, RC_CHANNEL_CENTER_US, 500);
-    ctl->axis[2] = stick(yawUs, RC_CHANNEL_CENTER_US, 500);
+    ctl->axis[0] = stickCommand(rollUs, RC_CHANNEL_CENTER_US, 500);
+    ctl->axis[1] = stickCommand(pitchUs, RC_CHANNEL_CENTER_US, 500);
+    /* axis[2] already holds iNav's negated yaw command (fc_core.c:392). */
+    ctl->axis[2] = (q15_t)-stickCommand(yawUs, RC_CHANNEL_CENTER_US, 500);
     ctl->axis[3] = stick(throttleUs, RC_CHANNEL_MIN_US, 1000);
 }
 

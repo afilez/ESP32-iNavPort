@@ -41,77 +41,56 @@ extern bool navigationIsBlockingArming(void) __attribute__((weak));
 #define RC_OUTPUT_MAX_VALID_US  2200u
 #define RC_OUTPUT_STICK_HALF_US 500u
 
-static q15_t rcOutputStickToQ15(uint16_t us, uint16_t centre, uint16_t halfRange)
-{
-    int32_t delta = (int32_t)us - (int32_t)centre;
-    int32_t value;
+/*
+ * Host link-guard targets (test_logic_conditions, link_guard_probe) compile
+ * this file without control.c.  Declaring the conversion weak keeps those
+ * binaries linkable; the firmware and every behaviour test resolve the real
+ * controlComputeRcCommand(), which owns the sticks-to-command conversion.
+ */
+extern void controlComputeRcCommand(const rcChannels_t *rc,
+                                   outputMode_t mode,
+                                   failsafeRcCommand_t *out)
+    __attribute__((weak));
 
-    if (delta < -(int32_t)halfRange) {
-        delta = -(int32_t)halfRange;
-    } else if (delta > (int32_t)halfRange) {
-        delta = (int32_t)halfRange;
+static int16_t rcOutputStickToCommand(const rcChannels_t *rc, uint8_t index)
+{
+    int32_t delta;
+
+    if (rc == NULL || index >= rc->count) {
+        return 0;
     }
-    value = (delta * 32767) / (int32_t)halfRange;
-    if (value < -32768) {
-        value = -32768;
-    } else if (value > 32767) {
-        value = 32767;
+
+    delta = (int32_t)rc->us[index] - (int32_t)RC_CHANNEL_CENTER_US;
+    if (delta < -(int32_t)RC_OUTPUT_STICK_HALF_US) {
+        delta = -(int32_t)RC_OUTPUT_STICK_HALF_US;
+    } else if (delta > (int32_t)RC_OUTPUT_STICK_HALF_US) {
+        delta = (int32_t)RC_OUTPUT_STICK_HALF_US;
     }
-    return (q15_t)value;
+    return (int16_t)delta;
 }
 
-void rcOutputBuildManualSetpoint(const rcChannels_t *rc, controlSetpoint_t *out)
+/*
+ * Weak-seam fallback, reachable only when control.c is not linked.  It builds
+ * the same iNav rcCommand (linear expo/rates, single yaw negation) so the one
+ * public builder below stays the only place that fills a manual setpoint.
+ */
+static void rcOutputBuildManualCommandFallback(const rcChannels_t *rc,
+                                               failsafeRcCommand_t *cmd)
 {
-    if (out == NULL) {
-        return;
-    }
+    uint16_t throttleUs = RC_CHANNEL_CENTER_US;
 
-    out->axis[0] = 0;
-    out->axis[1] = 0;
-    out->axis[2] = 0;
-    out->axis[3] = 0;
-    out->rollDeg = 0;
-    out->pitchDeg = 0;
-    out->yawRateDps = 0;
-    out->axesValid = false;
-    out->valid = false;
-
-    if (rc == NULL) {
-        return;
+    cmd->roll = rcOutputStickToCommand(rc, 0);
+    cmd->pitch = rcOutputStickToCommand(rc, 1);
+    cmd->yaw = (int16_t)-rcOutputStickToCommand(rc, 3);
+    if (rc != NULL && rc->count >= 3) {
+        throttleUs = rc->us[2];
+        if (throttleUs < RC_CHANNEL_MIN_US) {
+            throttleUs = RC_CHANNEL_MIN_US;
+        } else if (throttleUs > RC_CHANNEL_MAX_US) {
+            throttleUs = RC_CHANNEL_MAX_US;
+        }
     }
-
-    if (rc->count >= 1) {
-        out->axis[0] = rcOutputStickToQ15(rc->us[0], RC_CHANNEL_CENTER_US,
-                                          RC_OUTPUT_STICK_HALF_US);
-    }
-    if (rc->count >= 2) {
-        out->axis[1] = rcOutputStickToQ15(rc->us[1], RC_CHANNEL_CENTER_US,
-                                          RC_OUTPUT_STICK_HALF_US);
-    }
-    if (rc->count >= 4) {
-        out->axis[2] = rcOutputStickToQ15(rc->us[3], RC_CHANNEL_CENTER_US,
-                                          RC_OUTPUT_STICK_HALF_US);
-    }
-    if (rc->count >= 3) {
-        out->axis[3] = rcOutputStickToQ15(rc->us[2], RC_CHANNEL_MIN_US,
-                                          (uint16_t)(RC_CHANNEL_MAX_US -
-                                                     RC_CHANNEL_MIN_US));
-    }
-
-    out->axesValid = true;
-    out->valid = rc->valid;
-}
-
-static q15_t rcOutputCommandToQ15(int16_t value)
-{
-    int32_t scaled = ((int32_t)value * 32767) / 500;
-
-    if (scaled < -32768) {
-        scaled = -32768;
-    } else if (scaled > 32767) {
-        scaled = 32767;
-    }
-    return (q15_t)scaled;
+    cmd->throttleUs = throttleUs;
 }
 
 void rcOutputBuildManualSetpointFromCommand(const failsafeRcCommand_t *cmd,
@@ -137,11 +116,11 @@ void rcOutputBuildManualSetpointFromCommand(const failsafeRcCommand_t *cmd,
         return;
     }
 
-    out->axis[0] = rcOutputCommandToQ15(cmd->roll);
-    out->axis[1] = rcOutputCommandToQ15(cmd->pitch);
-    /* inputTableBuild() applies iNav's yaw negation (fc_core.c:392), so the
-     * already-negated rcCommand yaw is flipped back at this boundary. */
-    out->axis[2] = rcOutputCommandToQ15((int16_t)-cmd->yaw);
+    /* axis[0..2] are the command domain unchanged; controlComputeRcCommand()
+     * already applied iNav's yaw negation (fc_core.c:392). */
+    out->axis[0] = cmd->roll;
+    out->axis[1] = cmd->pitch;
+    out->axis[2] = cmd->yaw;
     throttle = (int32_t)cmd->throttleUs - 1000;
     if (throttle < 0) {
         throttle = 0;
@@ -677,7 +656,14 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
         const controlSetpoint_t *mixCtl = ctl;
 
         if (mode == OUTPUT_MODE_MANUAL && mixCtl == NULL) {
-            rcOutputBuildManualSetpoint(rc, &manual);
+            failsafeRcCommand_t cmd;
+
+            if (controlComputeRcCommand != NULL) {
+                controlComputeRcCommand(rc, OUTPUT_MODE_MANUAL, &cmd);
+            } else {
+                rcOutputBuildManualCommandFallback(rc, &cmd);
+            }
+            rcOutputBuildManualSetpointFromCommand(&cmd, &manual);
             /* rcChannels_t.valid is RX bookkeeping; the retained channels are
              * what the output layer mixes. */
             manual.valid = true;
