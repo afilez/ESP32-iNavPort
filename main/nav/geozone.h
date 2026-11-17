@@ -173,3 +173,74 @@ void geozoneResetVertices(int8_t zoneId, int16_t idx);
 bool geozoneSetVertex(uint8_t zoneId, uint8_t vertexId, int32_t lat, int32_t lon);
 int8_t geozoneGetVertexIdx(uint8_t zoneId, uint8_t vertexId);
 uint8_t geozoneGetUsedVerticesCount(void);
+
+/*
+ * Runtime detection (G4), ported from navigation_geozone.c:730-1016,
+ * 1278-1457, 1606-1738, 1739-1989 (detection half), 2051-2101.
+ *
+ * Coordinate contract (project position_t):
+ *   local x = eastCm, local y = northCm, local z = altMm / 100
+ *   z is positive up; position_t.vDown (NED, down positive) is never used as
+ *   a geozone altitude.  The only vertical velocity use converts
+ *   vDown -> up cm/s for the predicted point.
+ *   Each configured vertex lat/lon (E7) is converted ONCE by
+ *   positionProjectE7() during geozoneInit(); geometry only sees local cm.
+ *
+ * Divergences from the official file, recorded in the file header and in
+ * .sisyphus/notepads/fc-control-config-geozone-remediation/decisions.md:
+ *   - isNonGeozoneModeFromBoxInput(): the project has no NAVCRUISE and no
+ *     NAVCOURSEHOLD box, so the test is
+ *     !(IS_RC_MODE_ACTIVE(BOXHORIZON) || IS_RC_MODE_ACTIVE(BOXANGLE)).
+ *   - detection and fence actions are split: G4 owns zone state/messages,
+ *     G5 owns the actions, NAV_STATE_SEND_TO, pos-hold and RTH avoidance.
+ *   - activeGeoZones keeps an explicit config-index -> runtime-index map so a
+ *     sparse zone store cannot index past activeGeoZonesCount.  Dense stores
+ *     (the official assumption) behave identically.
+ */
+typedef struct geozoneRuntimeFlags_s {
+    bool armed;           /* official ARMING_FLAG(ARMED) */
+    bool positionHealthy; /* official navigationPositionEstimateIsHealthy() */
+    bool launchActive;    /* official STATE(AIRPLANE) && NAV_CTL_LAUNCH */
+    bool rthActive;       /* NAV_AUTO_RTH | BOXNAVRTH | forced RTH | autoland */
+} geozoneRuntimeFlags_t;
+
+/* Clear every runtime zone, message and derived flag (test/production reset). */
+void geozoneRuntimeReset(void);
+
+/*
+ * Build activeGeoZones from the persisted store.  Conversion uses the current
+ * origin and origin altitude, so the position estimate must already have an
+ * origin.  Returns true when at least one valid zone is active; the zone set
+ * is disabled when the projected vertex count does not match vertexCount.
+ * Does nothing and returns false while FEATURE_GEOZONE is off.
+ */
+bool geozoneInit(void);
+
+/*
+ * Inputs that the navigation task supplies once per update.  Passing NULL
+ * restores the all-false defaults.  geozoneUpdate() copies the struct.
+ */
+void geozoneSetRuntimeFlags(const geozoneRuntimeFlags_t *flags);
+
+/* One detection step.  G5 extends this with the fence action state machine. */
+void geozoneUpdate(uint32_t nowMs);
+
+/* Official isGeozoneActive() (2051). */
+bool geozoneIsActive(void);
+
+/* True after a successful geozoneInit() with at least one active zone. */
+bool geozoneIsEnabled(void);
+
+/* Official geozoneGetDetectionDistance(). */
+uint32_t geozoneGetDetectionDistance(void);
+
+/* Official geozoneUpdateMaxHomeAltitude() (2056-2072). */
+void geozoneUpdateMaxHomeAltitude(void);
+
+/*
+ * Official geozoneIsBlockingArming() (2074-2101).  Feature off, not
+ * initialised, disabled or no active zone never blocks; inside an EXCLUSIVE
+ * zone blocks; inside an INCLUSIVE zone does not; outside every zone with at
+ * least one active INCLUSIVE zone blocks.
+ */
+bool geozoneIsBlockingArming(void);
