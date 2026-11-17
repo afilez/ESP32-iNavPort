@@ -25,6 +25,11 @@ the rule table empty"), so there is no servo output until provisioned.
 - **Opening the port toggles DTR/RTS and resets the chip**
   (`tools/tcp_serial_bridge.py` docstring). Use one session for the whole
   checklist; do not reopen per command.
+- **The console boots in MSP mode, not CLI.** A `#` byte in
+  `CONSOLE_MODE_IDLE` moves it to `CONSOLE_MODE_CLI_PENDING` and prints the
+  `# ` prompt (`main/cli/console.c` `consoleProcess` / `consoleEnterUart`); a
+  bare newline is ignored. Send `#\r\n` once after the open-reset before the
+  first command, as `tools/provision_bench.sh` does.
 - **`save` reboots the board** (`{ "save", cmdSave, " - save and reboot" }`,
   `main/cli/console.c:348`). Run it once at the end, then reopen the port for
   the readback in §6.

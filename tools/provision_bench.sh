@@ -154,10 +154,13 @@ send_cmd() {
     fail_on_error "$1"
 }
 
-# Wake the console: the board may still be booting after the open-reset.
+# Wake the console: the board may still be booting after the open-reset, and
+# the port opens in MSP mode.  '#' switches it to the CLI (console.c: a '#'
+# byte in CONSOLE_MODE_IDLE sets CONSOLE_MODE_CLI_PENDING); a bare newline does
+# nothing, so every wake attempt sends the CLI entry sequence.
 boot_deadline=$((SECONDS + BOOT_TIMEOUT))
 while ! read_until_prompt 2; do
-    printf '\r\n' >&3
+    printf '#\r\n' >&3
     if [ "$SECONDS" -ge "$boot_deadline" ]; then
         echo "error: no CLI prompt on $PORT within ${BOOT_TIMEOUT}s" >&2
         exit 1
