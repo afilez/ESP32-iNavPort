@@ -437,8 +437,8 @@ static void setContinuousIterm(q16_t roll, q16_t pitch)
 {
     s_autotrimState.iterm[PID_ROLL] = roll;
     s_autotrimState.iterm[PID_PITCH] = pitch;
-    s_autotrimState.limit[PID_ROLL] = 45 * Q16_ONE;
-    s_autotrimState.limit[PID_PITCH] = 30 * Q16_ONE;
+    s_autotrimState.limit[PID_ROLL] = PID_MIXER_FULL_AUTHORITY_Q16;
+    s_autotrimState.limit[PID_PITCH] = PID_MIXER_FULL_AUTHORITY_Q16;
     s_autotrimState.valid = true;
 }
 

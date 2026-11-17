@@ -548,6 +548,17 @@ static q15_t controlClampThrottle(q15_t axis)
     return axis;
 }
 
+/* Q16.16 PID output -> signed +-500 mixer units, truncated toward zero. */
+static q15_t controlMixerUnitsFromQ16(q16_t value)
+{
+    if (value > PID_MIXER_FULL_AUTHORITY_Q16) {
+        value = PID_MIXER_FULL_AUTHORITY_Q16;
+    } else if (value < -PID_MIXER_FULL_AUTHORITY_Q16) {
+        value = -PID_MIXER_FULL_AUTHORITY_Q16;
+    }
+    return (q15_t)(value / Q16_ONE);
+}
+
 /*
  * ANGLE/HORIZON inputs of the STAB path.  desiredRoll/desiredPitch are the
  * angle targets in degrees Q16.16, rawRoll/rawPitchRateDps the rate-mode stick
@@ -665,12 +676,12 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
         tpaConfig.autoTune = IS_RC_MODE_ACTIVE(BOXAUTOTUNE);
         tpaFactor = pidFixedWingTPAFactor(&tpaConfig, throttleUs);
 
-        pidFixedWingGainsUpdate(&rollGains, &s_rollTerms, s_rollLimit,
-                                tpaFactor);
-        pidFixedWingGainsUpdate(&pitchGains, &s_pitchTerms, s_pitchLimit,
-                                tpaFactor);
-        pidFixedWingGainsUpdate(&yawGains, &s_yawTerms, s_yawRateLimit,
-                                tpaFactor);
+        pidFixedWingGainsUpdate(&rollGains, &s_rollTerms,
+                                PID_MIXER_FULL_AUTHORITY_Q16, tpaFactor);
+        pidFixedWingGainsUpdate(&pitchGains, &s_pitchTerms,
+                                PID_MIXER_FULL_AUTHORITY_Q16, tpaFactor);
+        pidFixedWingGainsUpdate(&yawGains, &s_yawTerms,
+                                PID_MIXER_FULL_AUTHORITY_Q16, tpaFactor);
 
         controlLoadFwRateConfig(&baseConfig);
         rollConfig = baseConfig;
@@ -733,9 +744,13 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
     s_pidDebug.yaw.integ = s_yawState.integ;
     s_pidDebug.valid = true;
 
-    ctl->rollDeg = q16Clamp(rollOut, -s_rollLimit, s_rollLimit);
-    ctl->pitchDeg = q16Clamp(pitchOut, -s_pitchLimit, s_pitchLimit);
-    ctl->yawRateDps = q16Clamp(yawOut, -s_yawRateLimit, s_yawRateLimit);
+    ctl->axis[0] = controlMixerUnitsFromQ16(rollOut);
+    ctl->axis[1] = controlMixerUnitsFromQ16(pitchOut);
+    ctl->axis[2] = controlMixerUnitsFromQ16(yawOut);
+    ctl->rollDeg = command->desiredRoll;
+    ctl->pitchDeg = command->desiredPitch;
+    ctl->yawRateDps = command->desiredYawRate;
+    ctl->axesValid = true;
     ctl->valid = true;
 }
 
@@ -1051,9 +1066,14 @@ static void controlRefreshLimits(void)
 
     controlLoadLevelConfig();
 
-    pidStateSetLimit(&s_rollState, s_rollLimit);
-    pidStateSetLimit(&s_pitchState, s_pitchLimit);
-    pidStateSetLimit(&s_yawState, s_yawRateLimit);
+    /*
+     * C3: the rate PID runs in iNav's +-500 mixer domain on every axis, so the
+     * angle/rate limits above stay only as the angle and rate targets; they no
+     * longer bound the PID state.
+     */
+    pidStateSetLimit(&s_rollState, PID_MIXER_FULL_AUTHORITY_Q16);
+    pidStateSetLimit(&s_pitchState, PID_MIXER_FULL_AUTHORITY_Q16);
+    pidStateSetLimit(&s_yawState, PID_MIXER_FULL_AUTHORITY_Q16);
 }
 
 bool controlSnapshotPidProfile(pidBank_t *out)

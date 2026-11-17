@@ -216,15 +216,20 @@ static void test_aux_channels_map_from_index_four(void)
     TEST_ASSERT_EQUAL_INT16(150, input[INPUT_RC_CH16]);
 }
 
-static void test_stab_angles_use_their_own_limits(void)
+/*
+ * C3: the stabilization path publishes axis[0..2] directly, so a setpoint
+ * without axesValid has no command to copy.  The old angle/rate rescale is
+ * gone; these slots must be zero rather than re-derived from rollDeg.
+ */
+static void test_stab_without_axes_is_not_rescaled(void)
 {
     makeStabCtl(DEG_Q16(30), DEG_Q16(15), DPS_Q16(200));
 
     inputTableBuild(&s_rc, &s_ctl);
 
-    TEST_ASSERT_EQUAL_INT16(333, input[INPUT_STABILIZED_ROLL]);
-    TEST_ASSERT_EQUAL_INT16(250, input[INPUT_STABILIZED_PITCH]);
-    TEST_ASSERT_EQUAL_INT16(500, input[INPUT_STABILIZED_YAW]);
+    TEST_ASSERT_EQUAL_INT16(0, input[INPUT_STABILIZED_ROLL]);
+    TEST_ASSERT_EQUAL_INT16(0, input[INPUT_STABILIZED_PITCH]);
+    TEST_ASSERT_EQUAL_INT16(0, input[INPUT_STABILIZED_YAW]);
 }
 
 static void test_throttle_three_point(void)
@@ -319,7 +324,7 @@ int main(void)
     RUN_TEST(test_null_rc_zeroes_every_slot);
     RUN_TEST(test_aetr_mapping_is_required);
     RUN_TEST(test_aux_channels_map_from_index_four);
-    RUN_TEST(test_stab_angles_use_their_own_limits);
+    RUN_TEST(test_stab_without_axes_is_not_rescaled);
     RUN_TEST(test_throttle_three_point);
     RUN_TEST(test_max_and_plus_minus_slots);
     RUN_TEST(test_gvar_slots_are_clamped_to_pm_1000);

@@ -686,8 +686,8 @@ void test_stab_invalid_setpoint_falls_back_to_manual(void)
 
     memset(&ctl, 0, sizeof(ctl));
     ctl.valid = true;
-    ctl.axesValid = false;
-    ctl.rollDeg = 60 << 16;
+    ctl.axesValid = true;
+    ctl.axis[0] = 500;
     ctl.axis[3] = 16384;
 
     makeChannels(&channels, 1000, 1600);
@@ -792,8 +792,8 @@ void test_rth_failsafe_nav_setpoint_reaches_mixer(void)
 
     memset(&ctl, 0, sizeof(ctl));
     ctl.valid = true;
-    ctl.axesValid = false;
-    ctl.rollDeg = 30 << 16;
+    ctl.axesValid = true;
+    ctl.axis[0] = 250;
     ctl.axis[3] = 16384;
 
     for (int i = 0; i < 20; i++) {
@@ -825,8 +825,8 @@ void test_autolanding_failsafe_nav_setpoint_reaches_mixer(void)
 
     memset(&ctl, 0, sizeof(ctl));
     ctl.valid = true;
-    ctl.axesValid = false;
-    ctl.rollDeg = 30 << 16;
+    ctl.axesValid = true;
+    ctl.axis[0] = 250;
     ctl.axis[3] = 16384;
 
     for (int i = 0; i < 20; i++) {
@@ -873,8 +873,8 @@ void test_dropit_failsafe_writes_neutral_pulses_not_rth(void)
 
     memset(&ctl, 0, sizeof(ctl));
     ctl.valid = true;
-    ctl.axesValid = false;
-    ctl.rollDeg = 30 << 16;
+    ctl.axesValid = true;
+    ctl.axis[0] = 250;
     ctl.axis[3] = 16384;
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_NAV, 10000u);
 
@@ -903,8 +903,8 @@ void test_none_failsafe_holds_last_pulses_and_arm_state(void)
 
     memset(&ctl, 0, sizeof(ctl));
     ctl.valid = true;
-    ctl.axesValid = false;
-    ctl.rollDeg = 30 << 16;
+    ctl.axesValid = true;
+    ctl.axis[0] = 250;
     ctl.axis[3] = 16384;
 
     for (int i = 0; i < 20; i++) {
@@ -923,8 +923,8 @@ void test_stab_output_is_clamped_to_pulse_range(void)
 
     memset(&ctl, 0, sizeof(ctl));
     ctl.valid = true;
-    ctl.axesValid = false;
-    ctl.rollDeg = 90 << 16;
+    ctl.axesValid = true;
+    ctl.axis[0] = 500;
 
     makeChannels(&channels, 1000, 1600);
     armOutput(&channels, 1600);
@@ -933,7 +933,7 @@ void test_stab_output_is_clamped_to_pulse_range(void)
     assertPulse(FC_ROLL_INDEX, 2000);
     assertPulse(FC_PITCH_INDEX, 1500);
 
-    ctl.rollDeg = -90 << 16;
+    ctl.axis[0] = -500;
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB, 10000u);
     assertPulse(FC_ROLL_INDEX, 1000);
     assertPulse(FC_PITCH_INDEX, 1500);
@@ -947,8 +947,8 @@ void test_manual_and_stab_equivalent_inputs_have_no_servo_jump(void)
 
     memset(&ctl, 0, sizeof(ctl));
     ctl.valid = true;
-    ctl.axesValid = false;
-    ctl.rollDeg = 60 << 16;
+    ctl.axesValid = true;
+    ctl.axis[0] = 500;
 
     makeChannels(&channels, 1000, 1000);
     channels.us[0] = 2000;

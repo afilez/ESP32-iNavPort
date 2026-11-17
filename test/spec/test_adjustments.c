@@ -256,12 +256,12 @@ static void test_step_clamps_at_target_limits(void)
 
     controlRateProfiles[0].stabilized.rcExpo8 = 100;
     setControlRateProfile(0);
-    pidProfiles[0].bank_mc.pid[PID_YAW].P = PID_TERM_LIMIT_Q16;
+    pidProfiles[0].bank_mc.pid[PID_YAW].P = PID_MIXER_FULL_AUTHORITY_Q16;
     controlLoadPidProfile();
 
     processRcAdjustments(&rc, now);
     TEST_ASSERT_EQUAL_UINT8(100, controlRateProfileActive()->stabilized.rcExpo8);
-    TEST_ASSERT_EQUAL_INT32(PID_TERM_LIMIT_Q16,
+    TEST_ASSERT_EQUAL_INT32(PID_MIXER_FULL_AUTHORITY_Q16,
                             pidProfiles[0].bank_mc.pid[PID_YAW].P);
 
     rc.us[AUX2_CHANNEL] = 1299;
@@ -391,7 +391,7 @@ static void test_yaw_p_adjustment_changes_control_output(void)
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     rc.us[3] = YAW_STICK_US;
-    setGyroRaw(0, 0, -2703);
+    setGyroRaw(0, 0, -20000);
     controlSetMode(OUTPUT_MODE_STAB);
     controlProcess(&rc, &attitude, CONTROL_DT_US);
     beforeDuty = mockPwmLedcDuty(YAW_PWM_INDEX);
@@ -410,9 +410,10 @@ static void test_yaw_p_adjustment_changes_control_output(void)
     afterDuty = mockPwmLedcDuty(YAW_PWM_INDEX);
 
     /* iNav flight/pid.c:1189-1192 feeds gyro.gyroADCf straight into the rate
-     * PID.  With centred yaw stick gz = -2703 is a negative measured yaw rate,
-     * the error is positive and the yaw output drives above neutral; a larger
-     * P gain must make that positive output larger. */
+     * PID.  With centred yaw stick gz = -20000 is a large negative measured
+     * yaw rate, the error is positive and the yaw output drives above neutral;
+     * a larger P gain must raise it by enough to move the 14-bit PWM duty
+     * (about 1.2 us per step). */
     TEST_ASSERT_TRUE(afterDuty > beforeDuty);
     TEST_ASSERT_TRUE(pulseUs(YAW_PWM_INDEX) > 1500);
 }

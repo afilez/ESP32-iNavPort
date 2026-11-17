@@ -12,8 +12,10 @@
  *
  * A setpoint with axesValid set already carries axis[0..2] in this +-500
  * command domain - controlComputeRcCommand() applied iNav's yaw negation
- * (fc_core.c:392) - so the manual path copies them unchanged and must not
- * rescale or negate them again.
+ * (fc_core.c:392) for MANUAL and the rate PID writes the same domain for
+ * STAB/NAV - so the stabilized slots copy them unchanged and must not rescale
+ * or negate them again.  A setpoint without axesValid publishes zeros instead
+ * of re-deriving a command from rollDeg/pitchDeg/yawRateDps.
  */
 #include "fc/input_table.h"
 
@@ -41,14 +43,6 @@ static int16_t inputConstrain(int32_t value, int16_t low, int16_t high)
         return high;
     }
     return (int16_t)value;
-}
-
-static int16_t inputAngleToDomain(q16_t value, q16_t limit)
-{
-    if (limit <= 0) {
-        return 0;
-    }
-    return (int16_t)(((int64_t)value * INPUT_SCALE_UNIT + (limit >> 1)) / limit);
 }
 
 /*
@@ -101,35 +95,20 @@ static int16_t inputRcDomain(const rcChannels_t *rc, uint8_t index)
 
 static void inputBuildStabilized(const controlSetpoint_t *ctl)
 {
-    q16_t rollLimit;
-    q16_t pitchLimit;
-    q16_t yawRateLimit;
-
-    if (ctl == NULL) {
+    if (ctl == NULL || !ctl->valid || !ctl->axesValid) {
         input[INPUT_STABILIZED_ROLL] = 0;
         input[INPUT_STABILIZED_PITCH] = 0;
         input[INPUT_STABILIZED_YAW] = 0;
-        input[INPUT_STABILIZED_THROTTLE] = 0;
-        return;
-    }
-
-    if (!ctl->valid) {
-        input[INPUT_STABILIZED_ROLL] = 0;
-        input[INPUT_STABILIZED_PITCH] = 0;
-        input[INPUT_STABILIZED_YAW] = 0;
-    } else if (ctl->axesValid) {
+    } else {
         input[INPUT_STABILIZED_ROLL] = ctl->axis[0];
         input[INPUT_STABILIZED_PITCH] = ctl->axis[1];
         input[INPUT_STABILIZED_YAW] = ctl->axis[2];
-    } else {
-        controlGetLimits(&rollLimit, &pitchLimit, &yawRateLimit);
-        input[INPUT_STABILIZED_ROLL] = inputAngleToDomain(ctl->rollDeg, rollLimit);
-        input[INPUT_STABILIZED_PITCH] =
-            inputAngleToDomain(ctl->pitchDeg, pitchLimit);
-        input[INPUT_STABILIZED_YAW] =
-            inputAngleToDomain(ctl->yawRateDps, yawRateLimit);
     }
 
+    if (ctl == NULL) {
+        input[INPUT_STABILIZED_THROTTLE] = 0;
+        return;
+    }
     input[INPUT_STABILIZED_THROTTLE] = inputThrottleToDomain(ctl->axis[3]);
 }
 

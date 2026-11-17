@@ -22,8 +22,9 @@
  * rates.  This firmware keeps the same quantities in Q16.16: the gyro
  * magnitude and the rate-target magnitude in deg/s (the filter is linear, so
  * the rad/s vs deg/s scaling cancels in the <= comparison), and the integrator
- * through pidItermToMixerUnits(), the single loop-unit -> +-500 mixer-unit
- * conversion in main/control/pid.c.
+ * through pidItermToMixerUnits().  After control P3 both sides already live in
+ * iNav's +-500 mixer domain, so that call is the identity when the axis limit
+ * is PID_MIXER_FULL_AUTHORITY_Q16.
  */
 #include "control/servo_autotrim.h"
 

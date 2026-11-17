@@ -248,6 +248,18 @@ static void enterConfirmedFailsafe(uint8_t procedure)
 }
 
 
+/*
+ * C3 moved the rate PID into iNav's +-500 mixer domain.  These output-shape
+ * cases pin the legacy controller, so scale their fixture gains by
+ * 500/authority to keep exercising the same physical authority; the firmware
+ * defaults themselves are not rescaled.
+ */
+#define FIXTURE_ROLL_AUTHORITY_DEG  45
+#define FIXTURE_PITCH_AUTHORITY_DEG 45
+#define FIXTURE_YAW_AUTHORITY_DPS   200
+#define FIXTURE_GAIN(gain, authority) \
+    ((q16_t)(((int64_t)(gain) * PID_MIXER_FULL_AUTHORITY) / (authority)))
+
 void setUp(void)
 {
     /* These fixtures exercise the mixer/output algorithm; pin the slot table to
@@ -280,13 +292,20 @@ void setUp(void)
 
     for (uint8_t i = 0; i < MAX_PID_PROFILE_COUNT; i++) {
         pidProfiles[i].bank_mc.pid[PID_ROLL] = (pidTerms_t){
-            CONTROL_DEFAULT_ROLL_P_Q16, CONTROL_DEFAULT_ROLL_I_Q16,
+            FIXTURE_GAIN(CONTROL_DEFAULT_ROLL_P_Q16,
+                         FIXTURE_ROLL_AUTHORITY_DEG),
+            FIXTURE_GAIN(CONTROL_DEFAULT_ROLL_I_Q16,
+                         FIXTURE_ROLL_AUTHORITY_DEG),
             CONTROL_DEFAULT_ROLL_D_Q16, CONTROL_DEFAULT_ROLL_FF_Q16};
         pidProfiles[i].bank_mc.pid[PID_PITCH] = (pidTerms_t){
-            CONTROL_DEFAULT_PITCH_P_Q16, CONTROL_DEFAULT_PITCH_I_Q16,
+            FIXTURE_GAIN(CONTROL_DEFAULT_PITCH_P_Q16,
+                         FIXTURE_PITCH_AUTHORITY_DEG),
+            FIXTURE_GAIN(CONTROL_DEFAULT_PITCH_I_Q16,
+                         FIXTURE_PITCH_AUTHORITY_DEG),
             CONTROL_DEFAULT_PITCH_D_Q16, CONTROL_DEFAULT_PITCH_FF_Q16};
         pidProfiles[i].bank_mc.pid[PID_YAW] = (pidTerms_t){
-            CONTROL_DEFAULT_YAW_P_Q16, CONTROL_DEFAULT_YAW_I_Q16,
+            FIXTURE_GAIN(CONTROL_DEFAULT_YAW_P_Q16, FIXTURE_YAW_AUTHORITY_DPS),
+            FIXTURE_GAIN(CONTROL_DEFAULT_YAW_I_Q16, FIXTURE_YAW_AUTHORITY_DPS),
             CONTROL_DEFAULT_YAW_D_Q16, CONTROL_DEFAULT_YAW_FF_Q16};
     }
     fakeClockReset(1000U);
@@ -381,15 +400,15 @@ static void test_stab_roll_command_sign_and_saturation(void)
         processControl(&channels, &attitude, CONTROL_DT_US);
     }
 
-    /* roll limit 45 deg over the 45 deg profile normalisation: +500 us. */
+    /* Full roll command saturates the 500-unit mixer authority: +500 us. */
     TEST_ASSERT_UINT16_WITHIN(2, 2000, pulseUs(FC_ROLL_INDEX));
     TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US, pulseUs(FC_PITCH_INDEX));
 }
 
 /*
- * A saturated roll command must not wind the integrator past the axis
- * authority clamp (45 deg). Reversing the stick has to leave the rail at once
- * instead of waiting for an integrator charged to the module-wide 100.
+ * A saturated roll command must not wind the integrator past the 500-unit
+ * mixer authority. Reversing the stick has to leave the rail at once instead
+ * of waiting for an integrator charged to the same full-scale clamp.
  */
 static void test_stab_roll_anti_windup_after_saturation(void)
 {
@@ -483,8 +502,8 @@ static void test_stab_nose_up_attitude_commands_nose_down(void)
 
 /*
  * iNav negates the yaw stick (fc_core.c:395), so a positive yaw channel drives
- * a negative rate target.  The magnitude is unchanged: 100 dps (the PID axis
- * clamp) over the mixer's 200 dps normalisation is 250 us.
+ * a negative rate target.  The 200 dps rate target saturates the 500-unit
+ * mixer authority, 500 us below neutral.
  */
 static void test_stab_yaw_step_direction_and_saturation(void)
 {
@@ -512,7 +531,7 @@ static void test_stab_yaw_step_direction_and_saturation(void)
     for (int i = 0; i < 800; i++) {
         processControl(&channels, &attitude, CONTROL_DT_US);
     }
-    TEST_ASSERT_UINT16_WITHIN(2, 1250, pulseUs(FC_YAW_INDEX));
+    TEST_ASSERT_UINT16_WITHIN(2, 1000, pulseUs(FC_YAW_INDEX));
 
     channels.us[3] = 1000;
     for (int i = 0; i < 800; i++) {
@@ -1298,7 +1317,7 @@ static void test_pid_bank_gains_drive_control_output(void)
     TEST_ASSERT_TRUE(controlSetPidBank(&bank));
     processControl(&channels, &attitude, CONTROL_DT_US);
     TEST_ASSERT_TRUE(pulseUs(FC_ROLL_INDEX) >
-                     (uint16_t)(FC_FAILSAFE_US + 100));
+                     (uint16_t)(FC_FAILSAFE_US + 50));
 }
 
 /* Changing a gain clears that axis' integral state (service reset rule). */

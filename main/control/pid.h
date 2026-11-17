@@ -14,10 +14,11 @@
  *
  * A pidState_t is the runtime state of one axis. It carries no gains: the
  * gains come from the caller's pidTerms_t on every update. The output and
- * integrator limit defaults to the module-wide PID_TERM_LIMIT_Q16, which plays
- * the role of iNav's pidSumLimit; pidStateSetLimit() lowers it to the caller's
- * per-axis authority so conditional integration stops at the clamp the
- * consumer actually applies. A zero limit means the module default.
+ * integrator limit defaults to the module-wide PID_MIXER_FULL_AUTHORITY_Q16
+ * (500 mixer units), which plays the role of iNav's pidSumLimit; every axis now
+ * runs in that same +-500 mixer domain, so the limit is the full authority the
+ * mixer applies and conditional integration stops where the surface saturates.
+ * A zero limit means the module default.
  *
  * All arithmetic goes through F1 (`q16Mul`); no floating point and no local
  * fixed-point primitives. The caller passes the measured rate in deg/s, so the
@@ -79,7 +80,7 @@ typedef struct {
     q16_t prevError;       /* last error, Q16.16 loop unit */
     q16_t prevMeasurement; /* last measured rate, deg/s, Q16.16 */
     q16_t prevDterm;       /* last applied D term, loop unit, Q16.16 */
-    q16_t limit;           /* per-axis clamp, Q16.16; 0 = PID_TERM_LIMIT_Q16 */
+    q16_t limit;           /* per-axis clamp, Q16.16 mixer units; 0 = default */
     q16_t integLimit;      /* frozen |integ| while itermLimitActive */
     pidAttenuation_t attenuation; /* iNav pid.c:96-101, PIFF only */
     bool  itermLimitActive;/* iNav itermLimitActive (pid.c:1087-1096) */
@@ -92,12 +93,22 @@ typedef struct {
 } pidBank_t;
 
 /*
- * Module-wide term limit, Q16.16. Bounds the D term, the I accumulator and the
- * returned sum, like iNav's pidSumLimit. 100 equals the largest per-axis
- * authority in the control service (yaw rate), so no axis loses range; the
- * service clamps roll and pitch tighter on the returned value.
+ * iNav's mixer input domain: every stabilized slot is +-500, and a PID output
+ * at that magnitude is full surface authority (flight/servos.c:278-297,
+ * main/fc/input_table.c). PID_MIN/MAX in iNav are the same numbers.
  */
-#define PID_TERM_LIMIT_Q16 ((q16_t)(100L << 16))
+#define PID_MIXER_FULL_AUTHORITY 500
+
+/*
+ * Module-wide output and integrator limit, Q16.16, in the mixer domain above.
+ * Bounds the D term, the I accumulator and the returned sum, like iNav's
+ * pidSumLimit. Every fixed-wing axis runs at this full authority, so no axis
+ * loses range. PID_TERM_LIMIT_Q16 is kept as the historical name for the same
+ * value; both mean 500 << 16, never 100 << 16.
+ */
+#define PID_MIXER_FULL_AUTHORITY_Q16 \
+    ((q16_t)((int32_t)PID_MIXER_FULL_AUTHORITY << 16))
+#define PID_TERM_LIMIT_Q16 PID_MIXER_FULL_AUTHORITY_Q16
 
 /* MSP2_PID wire scale: wire = clamp(round(gain * 1000 / 65536), 0, 255). */
 #define PID_WIRE_MAX   255
@@ -106,10 +117,10 @@ typedef struct {
 void pidStateReset(pidState_t *state);
 
 /*
- * Set the output and integrator clamp for one axis. The value is Q16.16 and is
- * accepted only in (0, PID_TERM_LIMIT_Q16]; anything else restores the module
- * default. pidStateReset() keeps the configured limit so a mode change does
- * not silently widen the axis authority.
+ * Set the output and integrator clamp for one axis. The value is Q16.16 mixer
+ * units and is accepted only in (0, PID_MIXER_FULL_AUTHORITY_Q16]; anything
+ * else restores the module default. pidStateReset() keeps the configured limit
+ * so a mode change does not silently widen the axis authority.
  */
 void pidStateSetLimit(pidState_t *state, q16_t limit);
 
@@ -148,8 +159,9 @@ q16_t pidFixedWingTPAFactor(const pidFixedWingTpaConfig_t *config,
 /*
  * iNav flight/pid.c:531-541 PIFF gain cache.  The pidTerms_t bank byte is the
  * iNav wire gain (0.001 per unit, see pidGainFromWire); the fixed-point
- * multipliers are applied here and the result is mapped from iNav's +-500
- * mixer domain into this project's loop domain (full authority = limit).
+ * multipliers are applied here and the result is normalized by `limit`, the
+ * loop's full authority.  Callers pass PID_MIXER_FULL_AUTHORITY_Q16, so the
+ * gains are iNav's wire gain divided only by the multiplier.
  */
 typedef struct {
     q16_t kP;
@@ -200,16 +212,13 @@ q16_t pidApplyFixedWingRateControllerEx(pidState_t *state,
                                         q16_t *pffOut);
 
 /*
- * iNav's mixer input domain is +-500 for the stabilized slots
- * (flight/servos.c:278-297, main/fc/input_table.c inputAngleToDomain(), which
- * maps the axis authority onto INPUT_SCALE_UNIT = 500).  iNav's
- * errorGyroIf/getAxisIterm() already lives in that domain (flight/pid.c:410-413,
- * 807-819); this project's pidState_t.integ lives in the control-law domain,
- * where pidState_t.limit is the full authority in degrees (roll/pitch) or
- * degrees/second (yaw).  The conversion below is the single place that maps one
- * onto the other, so a 5-unit autotrim step means 1 % of authority in both.
+ * pidState_t.integ and pidState_t.limit now live in the same +-500 mixer
+ * domain as iNav's errorGyroIf/getAxisIterm() (flight/pid.c:410-413, 807-819),
+ * so the two conversions below are the identity when limit is the full
+ * authority.  They stay as the named seam because callers may still pass a
+ * narrower per-axis limit, and keeping one conversion point makes a 5-unit
+ * autotrim step mean the same fraction of authority either way.
  */
-#define PID_MIXER_FULL_AUTHORITY 500
 
 /* loop units -> iNav mixer units (+-500 full authority). 0 when limit <= 0. */
 q16_t pidItermToMixerUnits(q16_t integ, q16_t limit);

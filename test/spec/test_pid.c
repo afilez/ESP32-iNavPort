@@ -18,7 +18,7 @@
 #include "float_ref.h"
 
 #define Q16(x) ((q16_t)floatRefQ16FromDouble((double)(x)))
-#define LIMIT Q16(100.0)
+#define LIMIT Q16(500.0)
 
 void setUp(void)
 {
@@ -89,13 +89,13 @@ static void test_i_term_windup_clamp(void)
     pidTerms(&terms, 0.0, 1.0, 0.0, 0.0);
     pidStateReset(&state);
 
-    for (int i = 0; i < 2000; i++) {
+    for (int i = 0; i < 6000; i++) {
         q16_t out = pidUpdate(&state, &terms, Q16(1.0), 0, 100000);
 
         TEST_ASSERT_TRUE(out <= LIMIT);
         TEST_ASSERT_TRUE(state.integ <= LIMIT);
     }
-    assertNear(toD(state.integ), 100.0, 1e-3, "integ stuck at the term clamp");
+    assertNear(toD(state.integ), 500.0, 1e-3, "integ stuck at the term clamp");
     TEST_ASSERT_EQUAL_INT32(LIMIT, pidUpdate(&state, &terms, Q16(1.0), 0, 100000));
 
     pidUpdate(&state, &terms, Q16(-1.0), 0, 100000);
@@ -427,10 +427,45 @@ static void test_out_of_range_limit_uses_module_default(void)
     pidState_t state;
 
     memset(&state, 0, sizeof(state));
-    pidStateSetLimit(&state, Q16(200.0));
+    pidStateSetLimit(&state, Q16(600.0));
     TEST_ASSERT_EQUAL_INT32(0, state.limit);
     pidStateSetLimit(&state, -Q16_ONE);
     TEST_ASSERT_EQUAL_INT32(0, state.limit);
+}
+
+/* The module default and the accepted maximum are the 500-unit mixer domain. */
+static void test_module_limit_is_the_mixer_full_authority(void)
+{
+    pidState_t state;
+    pidTerms_t terms;
+
+    memset(&state, 0, sizeof(state));
+    pidStateSetLimit(&state, PID_MIXER_FULL_AUTHORITY_Q16);
+    TEST_ASSERT_EQUAL_INT32(500L << 16, state.limit);
+    TEST_ASSERT_TRUE(state.limit != 0);
+
+    pidTerms(&terms, 1.0, 0.0, 0.0, 0.0);
+    pidStateReset(&state);
+    TEST_ASSERT_EQUAL_INT32(500L << 16,
+                            pidUpdate(&state, &terms, Q16(1000.0), 0, 10000));
+    TEST_ASSERT_EQUAL_INT32(-(500L << 16),
+                            pidUpdate(&state, &terms, Q16(-1000.0), 0, 10000));
+}
+
+/* A default-limit axis saturates at +500/-500, not at the old 100. */
+static void test_default_limit_clamps_at_pm_500(void)
+{
+    pidState_t state;
+    pidTerms_t terms;
+
+    memset(&state, 0, sizeof(state));
+    pidTerms(&terms, 1.0, 0.0, 0.0, 0.0);
+    pidStateReset(&state);
+
+    TEST_ASSERT_EQUAL_INT32(PID_MIXER_FULL_AUTHORITY_Q16,
+                            pidUpdate(&state, &terms, Q16(700.0), 0, 10000));
+    TEST_ASSERT_EQUAL_INT32(-PID_MIXER_FULL_AUTHORITY_Q16,
+                            pidUpdate(&state, &terms, Q16(-700.0), 0, 10000));
 }
 
 static void test_per_axis_limit_applies_to_zero_dt_output(void)
@@ -902,6 +937,39 @@ static void test_iterm_limit_percent_clamps_at_33_percent(void)
                                                             1000, &config));
 }
 
+/* The percentage clamp is a fraction of the 500-unit limit, not of 45. */
+static void test_iterm_limit_uses_the_mixer_authority_base(void)
+{
+    pidState_t state;
+    pidTerms_t terms;
+    pidFixedWingGains_t gains;
+    pidFixedWingRateConfig_t config;
+    q16_t expected =
+        (q16_t)(((int64_t)PID_MIXER_FULL_AUTHORITY_Q16 * 33) / 100);
+
+    memset(&state, 0, sizeof(state));
+    memset(&config, 0, sizeof(config));
+    terms.P = 0;
+    terms.I = pidGainFromWire(255);
+    terms.D = 0;
+    terms.FF = 0;
+    pidStateReset(&state);
+    pidStateSetLimit(&state, PID_MIXER_FULL_AUTHORITY_Q16);
+    config.maxRate = Q16(200.0);
+    config.itermLockRateLimit = 100;
+    config.itermLimitPercent = 33;
+    pidFixedWingGainsUpdate(&gains, &terms, PID_MIXER_FULL_AUTHORITY_Q16,
+                            Q16(1.0));
+
+    for (int i = 0; i < 100; i++) {
+        pidApplyFixedWingRateController(&state, &gains, 0, Q16(-10.0), 10000,
+                                        1000, &config);
+    }
+    TEST_ASSERT_INT32_WITHIN(1, expected, state.integ);
+    TEST_ASSERT_TRUE(state.integ > Q16(45.0));
+    TEST_ASSERT_TRUE(state.integ <= PID_MIXER_FULL_AUTHORITY_Q16);
+}
+
 static void test_fw_rate_attenuation_follows_the_gaussian(void)
 {
     pidState_t state;
@@ -1143,6 +1211,8 @@ int main(void)
     RUN_TEST(test_per_axis_limit_clamps_both_rails);
     RUN_TEST(test_reset_preserves_per_axis_limit);
     RUN_TEST(test_out_of_range_limit_uses_module_default);
+    RUN_TEST(test_module_limit_is_the_mixer_full_authority);
+    RUN_TEST(test_default_limit_clamps_at_pm_500);
     RUN_TEST(test_per_axis_limit_applies_to_zero_dt_output);
     RUN_TEST(test_iterm_limit_freezes_at_the_captured_magnitude);
     RUN_TEST(test_iterm_limit_active_before_any_windup_holds_zero);
@@ -1157,6 +1227,7 @@ int main(void)
     RUN_TEST(test_d_acts_on_the_measurement_only);
     RUN_TEST(test_piff_iterm_freezes_while_the_antiwindup_flag_is_active);
     RUN_TEST(test_iterm_limit_percent_clamps_at_33_percent);
+    RUN_TEST(test_iterm_limit_uses_the_mixer_authority_base);
     RUN_TEST(test_fw_rate_attenuation_follows_the_gaussian);
     RUN_TEST(test_fw_iterm_lock_needs_error_and_a_recent_stick_move);
     RUN_TEST(test_level_target_maps_full_stick_to_the_inclination);

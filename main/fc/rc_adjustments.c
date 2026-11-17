@@ -58,12 +58,12 @@ enum { ADJUSTMENT_TERM_P = 0, ADJUSTMENT_TERM_I, ADJUSTMENT_TERM_D };
 
 /*
  * Upper gain bound.  A pid_<axis>_<term> parameter is INT32_MIN..INT32_MAX, so
- * the only configured gain ceiling is the O1 term limit the control service
- * itself uses: no axis ever consumes a gain above PID_TERM_LIMIT_Q16.  iNav's
- * 0..255 wire domain would clamp the factory YAW_P (19661 = wire 300) on the
- * first up-step, so it cannot be the bound here.
+ * the only configured gain ceiling is the O1 output authority: no axis ever
+ * consumes a gain above PID_MIXER_FULL_AUTHORITY_Q16 (the 500-unit mixer
+ * limit).  iNav's 0..255 wire domain would clamp the factory YAW_P (19661 =
+ * wire 300) on the first up-step, so it cannot be the bound here.
  */
-#define ADJUSTMENT_PID_GAIN_MAX_Q16 PID_TERM_LIMIT_Q16
+#define ADJUSTMENT_PID_GAIN_MAX_Q16 PID_MIXER_FULL_AUTHORITY_Q16
 
 static const adjustmentConfig_t s_defaultConfigs[] = {
     { ADJUSTMENT_RC_EXPO,      ADJUSTMENT_MODE_STEP, 1 },

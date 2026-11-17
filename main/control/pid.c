@@ -5,9 +5,10 @@
  * (derivative on measurement), FF = FF * (error + rate) = FF * rate setpoint,
  * matching inav-6.0/src/main/flight/pid.c:764 (`rateTarget * kFF`).
  *
- * The returned sum and the integrator are clamped to +-PID_TERM_LIMIT_Q16 on
- * every update. The integrator is held when the output is already saturated in
- * the direction the error pushes, which bounds windup during long saturation.
+ * The returned sum and the integrator are clamped to
+ * +-PID_MIXER_FULL_AUTHORITY_Q16 (+-500 mixer units) on every update. The
+ * integrator is held when the output is already saturated in the direction the
+ * error pushes, which bounds windup during long saturation.
  *
  * Contract: docs/fc/components/o1-pid.md.
  */
@@ -33,7 +34,7 @@ static q16_t pidClampTerm(int64_t value, q16_t limit)
 
 static q16_t pidLimit(const pidState_t *state)
 {
-    return state->limit > 0 ? state->limit : PID_TERM_LIMIT_Q16;
+    return state->limit > 0 ? state->limit : PID_MIXER_FULL_AUTHORITY_Q16;
 }
 
 /* dt in Q16.16 seconds, computed once per update. */
@@ -65,7 +66,9 @@ void pidStateSetLimit(pidState_t *state, q16_t limit)
     if (state == NULL) {
         return;
     }
-    state->limit = (limit > 0 && limit <= PID_TERM_LIMIT_Q16) ? limit : 0;
+    state->limit = (limit > 0 && limit <= PID_MIXER_FULL_AUTHORITY_Q16)
+                       ? limit
+                       : 0;
 }
 
 void pidStateSetItermLimitActive(pidState_t *state, bool active)
@@ -507,7 +510,8 @@ static q16_t pidFixedWingGain(q16_t term, q16_t limit, int32_t multiplier)
         return 0;
     }
     scaled = ((int64_t)term * limit) / Q16_ONE;
-    return (q16_t)(scaled * PID_FW_WIRE_SCALE / (500 * multiplier));
+    return (q16_t)(scaled * PID_FW_WIRE_SCALE /
+                   (PID_MIXER_FULL_AUTHORITY * multiplier));
 }
 
 q16_t pidFixedWingTPAFactor(const pidFixedWingTpaConfig_t *config,
