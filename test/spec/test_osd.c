@@ -11,6 +11,7 @@
 #include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
 #include "math/fixed.h"
+#include "nav/geozone.h"
 #include "nav/gnss_solution.h"
 #include "nav/nav.h"
 #include "nav/nmea.h"
@@ -20,6 +21,7 @@
 #include "rx/rx.h"
 #include "sensors/bmp180.h"
 
+#include <stdio.h>
 #include <string.h>
 
 static bool s_valid;
@@ -45,6 +47,27 @@ static bool s_waypointsValid;
 static bool s_gnssHaveFix;
 static gnssFix_t s_gnssFix;
 static uint8_t s_gnssHwStatus;
+
+/* osd.c holds weak geozone seams; this target supplies the real shapes. */
+geozone_t geozone;
+static bool s_geozoneActive;
+static bool s_geozoneHealthy;
+static bool s_geozoneBlocksArming;
+
+bool geozoneIsActive(void)
+{
+    return s_geozoneActive;
+}
+
+bool navigationPositionEstimateIsHealthy(void)
+{
+    return s_geozoneHealthy;
+}
+
+bool geozoneIsBlockingArming(void)
+{
+    return s_geozoneBlocksArming;
+}
 
 uint32_t stateFlags;
 uint32_t flightModeFlags;
@@ -217,6 +240,10 @@ void setUp(void)
     s_gnssHaveFix = true;
     memset(&s_gnssFix, 0, sizeof(s_gnssFix));
     s_gnssHwStatus = 0;
+    memset(&geozone, 0, sizeof(geozone));
+    s_geozoneActive = false;
+    s_geozoneHealthy = false;
+    s_geozoneBlocksArming = false;
     stateFlags = AIRPLANE;
     osdInit();
     memset(osdLayouts()->item_pos, 0, sizeof(osdLayouts()->item_pos));
@@ -788,6 +815,114 @@ static void test_gps_hdop_centi_bytes(void)
     TEST_ASSERT_EQUAL_HEX16(SYM_BLANK, osdCharAt(4, 6));
 }
 
+static void showGeozoneMessage(geozoneMessageState_e state)
+{
+    showSystemMessages();
+    s_geozoneActive = true;
+    geozone.messageState = state;
+}
+
+static void test_osd_item_count_and_layout_blob_are_pinned(void)
+{
+    TEST_ASSERT_EQUAL_INT(167, OSD_ITEM_COUNT);
+    TEST_ASSERT_EQUAL_UINT32(1336u, (uint32_t)sizeof(osdLayoutsConfig_t));
+    TEST_ASSERT_EQUAL_INT(OSD_NAV_FW_ALT_CONTROL_RESPONSE,
+                          OSD_ITEM_COUNT - 1);
+}
+
+static void test_geozone_messages_match_states(void)
+{
+    showGeozoneMessage(GEOZONE_MESSAGE_STATE_NFZ);
+    osdRender();
+    assertSystemMessage("NO FLY ZONE");
+
+    showGeozoneMessage(GEOZONE_MESSAGE_STATE_OUTSIDE_FZ);
+    osdRender();
+    assertSystemMessage("OUTSIDE FZ");
+
+    showGeozoneMessage(GEOZONE_MESSAGE_STATE_AVOIDING_FB);
+    osdRender();
+    assertSystemMessage("AVOIDING FENCE BREACH");
+
+    showGeozoneMessage(GEOZONE_MESSAGE_STATE_RETURN_TO_ZONE);
+    osdRender();
+    assertSystemMessage("RETURN TO FZ");
+
+    showGeozoneMessage(GEOZONE_MESSAGE_STATE_AVOIDING_ALTITUDE_BREACH);
+    osdRender();
+    assertSystemMessage("REACHED ZONE ALTITUDE LIMIT");
+
+    showGeozoneMessage(GEOZONE_MESSAGE_STATE_FLYOUT_NFZ);
+    osdRender();
+    assertSystemMessage("FLY OUT NFZ");
+
+    showGeozoneMessage(GEOZONE_MESSAGE_STATE_POS_HOLD);
+    osdRender();
+    assertSystemMessage("AVOIDING FENCE BREACH");
+}
+
+static void test_geozone_messages_include_distance_and_altitude(void)
+{
+    char expected[32];
+
+    showGeozoneMessage(GEOZONE_MESSAGE_STATE_LEAVING_FZ);
+    geozone.distanceToZoneBorder3d = 12345u;
+    snprintf(expected, sizeof(expected), "LEAVING FZ IN 123%c",
+             (char)SYM_DIST_M);
+    osdRender();
+    assertSystemMessage(expected);
+
+    showGeozoneMessage(GEOZONE_MESSAGE_STATE_ENTERING_NFZ);
+    geozone.distanceToZoneBorder3d = 5000u;
+    geozone.zoneInfo = 3000;
+    snprintf(expected, sizeof(expected), "ENTERING NFZ IN  50%c   30%c",
+             (char)SYM_DIST_M, (char)SYM_ALT_M);
+    osdRender();
+    assertSystemMessage(expected);
+}
+
+static void test_geozone_arming_block_shows_nfz(void)
+{
+    showSystemMessages();
+    s_geozoneBlocksArming = true;
+
+    osdRender();
+
+    assertSystemMessage("NO FLY ZONE");
+}
+
+static void test_geozone_fence_elements_render(void)
+{
+    char expected[16];
+
+    s_geozoneActive = true;
+    s_geozoneHealthy = true;
+
+    showGpsItem(OSD_COURSE_TO_FENCE, 0, 8);
+    showGpsItem(OSD_H_DIST_TO_FENCE, 0, 9);
+    showGpsItem(OSD_V_DIST_TO_FENCE, 0, 10);
+    geozone.directionToNearestZone = 9000;
+    geozone.distanceHorToNearestZone = 12345;
+    geozone.distanceVertToNearestZone = -5000;
+
+    osdRender();
+
+    TEST_ASSERT_EQUAL_HEX16((uint16_t)(SYM_ARROW_UP + 4u),
+                            osdCharAt(0, 8));
+    snprintf(expected, sizeof(expected), "FD 123%c", (char)SYM_DIST_M);
+    assertRowText(0, 9, expected);
+    snprintf(expected, sizeof(expected), "FD  50%c", (char)SYM_ALT_M);
+    assertRowText(0, 10, expected);
+    TEST_ASSERT_EQUAL_HEX16((uint16_t)(SYM_DECORATION + 4u),
+                            osdCharAt(8, 10));
+
+    s_geozoneActive = false;
+    osdRender();
+    TEST_ASSERT_EQUAL_HEX16((uint16_t)'-', osdCharAt(0, 8));
+    assertRowText(0, 9, "FD ---");
+    assertRowText(0, 10, "FD ---");
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -824,5 +959,10 @@ int main(void)
     RUN_TEST(test_gps_lat_coordinate_bytes);
     RUN_TEST(test_gps_lon_coordinate_bytes);
     RUN_TEST(test_gps_hdop_centi_bytes);
+    RUN_TEST(test_osd_item_count_and_layout_blob_are_pinned);
+    RUN_TEST(test_geozone_messages_match_states);
+    RUN_TEST(test_geozone_messages_include_distance_and_altitude);
+    RUN_TEST(test_geozone_arming_block_shows_nfz);
+    RUN_TEST(test_geozone_fence_elements_render);
     return UNITY_END();
 }

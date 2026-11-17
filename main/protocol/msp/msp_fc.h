@@ -194,10 +194,48 @@ uint16_t mspFcCommandIdAt(uint16_t index);
 
 /* iNav armingFlags bits (inav-6.0/src/main/fc/runtime_config.h:22-32). */
 #define MSP_FC_ARMING_FLAG_ARMED                 0x00000004u
+/* iNav 8.0.0 runtime_config.h:26 ARMING_DISABLED_GEOZONE = (1 << 6). */
+#define MSP_FC_ARMING_DISABLED_GEOZONE           0x00000040u
 #define MSP_FC_ARMING_DISABLED_FAILSAFE_SYSTEM   0x00000080u
 #define MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE 0x00000800u
 #define MSP_FC_ARMING_DISABLED_BOXFAILSAFE       0x00010000u
 #define MSP_FC_ARMING_DISABLED_RC_LINK           0x00040000u
+
+/*
+ * Single arming-mask composition used by mspFcSnapshotArmingFlags().  The
+ * geozone bit is independent of NAVIGATION_UNSAFE: iNav fc_core.c:282-286
+ * sets ARMING_DISABLED_GEOZONE from geozoneIsBlockingArming() while
+ * fc_core.c:264-269 owns the navigation blocker.  Kept here so host targets
+ * that do not link fc_main.c can pin the exact precedence.
+ */
+static inline uint32_t mspFcComposeArmingFlags(bool armed, bool boxFailsafe,
+                                               bool failsafeSystem,
+                                               bool rcLink,
+                                               bool navigationUnsafe,
+                                               bool geozoneBlocking)
+{
+    uint32_t flags = 0;
+
+    if (armed) {
+        flags |= MSP_FC_ARMING_FLAG_ARMED;
+    }
+    if (boxFailsafe) {
+        flags |= MSP_FC_ARMING_DISABLED_BOXFAILSAFE;
+    }
+    if (failsafeSystem) {
+        flags |= MSP_FC_ARMING_DISABLED_FAILSAFE_SYSTEM;
+    }
+    if (rcLink) {
+        flags |= MSP_FC_ARMING_DISABLED_RC_LINK;
+    }
+    if (navigationUnsafe) {
+        flags |= MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE;
+    }
+    if (geozoneBlocking) {
+        flags |= MSP_FC_ARMING_DISABLED_GEOZONE;
+    }
+    return flags;
+}
 
 /*
  * Per-sensor health as MSP_SENSOR_STATUS reports it. 0 = absent, 1 = healthy,

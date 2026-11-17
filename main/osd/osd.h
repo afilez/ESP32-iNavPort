@@ -21,6 +21,17 @@
 /* iNav io/osd.c:149; the system-message field is exactly this wide. */
 #define OSD_MESSAGE_LENGTH 28
 
+/* iNav io/osd.h:132-145 geozone system-message strings. */
+#define OSD_MSG_NFZ                 "NO FLY ZONE"
+#define OSD_MSG_LEAVING_FZ          "LEAVING FZ IN %s"
+#define OSD_MSG_OUTSIDE_FZ          "OUTSIDE FZ"
+#define OSD_MSG_ENTERING_NFZ        "ENTERING NFZ IN %s %s"
+#define OSD_MSG_AVOIDING_FB         "AVOIDING FENCE BREACH"
+#define OSD_MSG_RETURN_TO_ZONE      "RETURN TO FZ"
+#define OSD_MSG_FLYOUT_NFZ          "FLY OUT NFZ"
+#define OSD_MSG_AVOIDING_ALT_BREACH "REACHED ZONE ALTITUDE LIMIT"
+#define OSD_MSG_MOVE_STICKS         "MOVE STICKS TO ABORT"
+
 /*
  * Artificial horizon geometry, INAV io/osd_common.h:55-59.  The AHI symbols
  * live in the high font bank (osd_symbols.h:218-219), so the character grid
@@ -66,6 +77,17 @@
 #define SYM_HDP_L 0x0Eu
 #define SYM_HDP_R 0x0Fu
 #define SYM_ALERT 0xDDu
+
+/*
+ * INAV drivers/osd_symbols.h values used by the geozone elements and their
+ * system messages (altitude/distance units and the direction arrow).
+ */
+#define SYM_ALT_M 0x76u
+#define SYM_ALT_KM 0x77u
+#define SYM_DIST_M 0x7Au
+#define SYM_DIST_KM 0x7Eu
+#define SYM_ARROW_UP 0x13Cu
+
 #define OSD_POS(x, y) (((x) & 0x3Fu) | (((y) & 0x3Fu) << 6))
 #define OSD_X(pos) ((uint8_t)((pos) & 0x3Fu))
 #define OSD_Y(pos) ((uint8_t)(((pos) >> 6) & 0x3Fu))
@@ -230,12 +252,35 @@ typedef enum {
     OSD_CUSTOM_ELEMENT_6,
     OSD_CUSTOM_ELEMENT_7,
     OSD_CUSTOM_ELEMENT_8,
+    /* iNav io/osd.h:308-315, the official tail items. */
+    OSD_LQ_DOWNLINK,
+    OSD_RX_POWER_DOWNLINK,
+    OSD_RX_BAND,
+    OSD_RX_MODE,
+    OSD_COURSE_TO_FENCE,
+    OSD_H_DIST_TO_FENCE,
+    OSD_V_DIST_TO_FENCE,
+    OSD_NAV_FW_ALT_CONTROL_RESPONSE,
     OSD_ITEM_COUNT
 } osdItem_e;
+
+/*
+ * Item count and persisted layout size are frozen here: Task 4 registers the
+ * storage block against OSD_LAYOUTS_BLOB_SIZE (config/pg.h), so a change to
+ * the enum or OSD_LAYOUT_COUNT must be an explicit storage decision.
+ * 8 items x 4 layouts x uint16_t = 64 B over the previous 1272 B.
+ */
+#define OSD_ITEM_COUNT_PINNED 167
+#define OSD_LAYOUTS_BLOB_BYTES_PINNED 1336u
 
 typedef struct {
     uint16_t item_pos[OSD_LAYOUT_COUNT][OSD_ITEM_COUNT];
 } osdLayoutsConfig_t;
+
+_Static_assert(OSD_ITEM_COUNT == OSD_ITEM_COUNT_PINNED,
+               "OSD_ITEM_COUNT changed without a storage decision");
+_Static_assert(sizeof(osdLayoutsConfig_t) == OSD_LAYOUTS_BLOB_BYTES_PINNED,
+               "OSD layout blob size changed without a storage decision");
 
 typedef struct {
     uint8_t video_system;

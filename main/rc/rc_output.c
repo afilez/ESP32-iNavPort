@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "config/feature_map.h"
 #include "config/param.h"
 #include "config/pin_plan.h"
 #include "config/port_config.h"
@@ -36,6 +37,13 @@ extern void sbusOutputSetFailsafe(bool failsafe) __attribute__((weak));
 
 /* N5 links its arming-health gate only in builds that include navigation. */
 extern bool navigationIsBlockingArming(void) __attribute__((weak));
+
+/*
+ * Geozone lives in nav/geozone.c, which the link-guard targets do not build;
+ * the runtime feature gate keeps the feature-off build from consulting it.
+ */
+extern bool geozoneIsBlockingArming(void) __attribute__((weak));
+extern bool feature(uint32_t mask) __attribute__((weak));
 
 #define RC_OUTPUT_MIN_VALID_US  800u
 #define RC_OUTPUT_MAX_VALID_US  2200u
@@ -637,7 +645,10 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
               failsafeArmingDisabledBySystem() ||
               failsafeArmingDisabledByRxLink() ||
               (navigationIsBlockingArming != NULL &&
-               navigationIsBlockingArming());
+               navigationIsBlockingArming()) ||
+              (feature != NULL && feature(FEATURE_GEOZONE) &&
+               geozoneIsBlockingArming != NULL &&
+               geozoneIsBlockingArming());
 
     if (armActive && !s_armPrevious) {
         s_armed = !blocked;

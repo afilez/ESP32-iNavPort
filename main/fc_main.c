@@ -47,6 +47,7 @@
 #include "nav/fw_emergency.h"
 #include "nav/fw_launch.h"
 #include "nav/fw_throttle.h"
+#include "nav/geozone.h"
 #include "nav/gnss_uart.h"
 #include "nav/nav.h"
 #include "nav/gnss_solution.h"
@@ -117,6 +118,9 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
 #define FC_BOOT_RECORD_INTERVAL_S 60U
 /* iNav fc_tasks.c:644-649 schedules the battery task at 50 Hz. */
 #define FC_BATTERY_HZ      50U
+/* iNav fc_tasks.c:755-759 schedules TASK_GEOZONE at 5 Hz. */
+#define FC_GEOZONE_HZ      5U
+_Static_assert(FC_GEOZONE_HZ == 5U, "iNav TASK_GEOZONE period is 5 Hz");
 #define FC_ATTITUDE_HZ     250U /* matches the I2C sample rate */ /* iNav TASK_TELEMETRY checks at 500 Hz; 100 Hz is
                                  * enough for the 33 ms slot spacing */
 
@@ -533,26 +537,18 @@ uint32_t mspFcSnapshotActiveBoxes(void)
     return rcModesPackBoxModeFlags();
 }
 
+extern bool geozoneIsBlockingArming(void) __attribute__((weak));
+
 uint32_t mspFcSnapshotArmingFlags(void)
 {
-    uint32_t flags = 0;
+    bool armed = rcOutputIsArmed();
 
-    if (rcOutputIsArmed()) {
-        flags |= MSP_FC_ARMING_FLAG_ARMED;
-    }
-    if (IS_RC_MODE_ACTIVE(BOXFAILSAFE)) {
-        flags |= MSP_FC_ARMING_DISABLED_BOXFAILSAFE;
-    }
-    if (failsafeArmingDisabledBySystem()) {
-        flags |= MSP_FC_ARMING_DISABLED_FAILSAFE_SYSTEM;
-    }
-    if (!rcOutputIsArmed() && failsafeArmingDisabledByRxLink()) {
-        flags |= MSP_FC_ARMING_DISABLED_RC_LINK;
-    }
-    if (navigationIsBlockingArming()) {
-        flags |= MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE;
-    }
-    return flags;
+    return mspFcComposeArmingFlags(
+        armed, IS_RC_MODE_ACTIVE(BOXFAILSAFE), failsafeArmingDisabledBySystem(),
+        !armed && failsafeArmingDisabledByRxLink(),
+        navigationIsBlockingArming(),
+        feature(FEATURE_GEOZONE) && geozoneIsBlockingArming != NULL &&
+            geozoneIsBlockingArming());
 }
 
 bool mspFcSaveConfig(void)
@@ -897,6 +893,24 @@ static void batterySlot(void *arg)
     s_batteryLastUs = nowUs;
     s_batteryHaveLastUs = true;
     batteryUpdate(dtUs);
+}
+
+/* SIL/host targets link fc_main without nav/geozone.c. */
+extern void geozoneUpdate(uint32_t nowMs) __attribute__((weak));
+
+/*
+ * iNav fc_tasks.c:464 enables TASK_GEOZONE only while FEATURE_GEOZONE is set.
+ * The project scheduler table is fixed at boot (like the battery slot), so
+ * the feature gate lives in the callback and geozoneUpdate() never runs with
+ * the feature off.
+ */
+static void geozoneSlot(void *arg)
+{
+    (void)arg;
+    if (!feature(FEATURE_GEOZONE) || geozoneUpdate == NULL) {
+        return;
+    }
+    geozoneUpdate(platformMillis());
 }
 
 static bool fcTelemetryLinkUp(uint32_t nowMs)
@@ -1729,6 +1743,7 @@ void fcMain(void)
                             NULL);
     (void)schedulerRegister("housekeeping", FC_HOUSEKEEPING_HZ,
                             housekeepingSlot, NULL);
+    (void)schedulerRegister("geozone", FC_GEOZONE_HZ, geozoneSlot, NULL);
 
     if (!schedulerStart()) {
         for (;;) {

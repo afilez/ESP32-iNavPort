@@ -9,6 +9,7 @@
  */
 #include "unity.h"
 
+#include "config/feature_map.h"
 #include "config/param.h"
 #include "config/pg.h"
 #include "config/pin_plan.h"
@@ -24,6 +25,7 @@
 #include "protocol/sbus/sbus_output.h"
 #include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
+#include "protocol/msp/msp_fc.h"
 #include "rc_output.h"
 #include "rc_channels.h"
 #include "rx/rx.h"
@@ -68,10 +70,24 @@ uint16_t rxGetChannelValue(uint8_t channel)
 }
 
 static bool s_navBlocksArming;
+static bool s_geozoneBlocksArming;
+static bool s_featureGeozone;
+static uint32_t s_geozoneBlockCalls;
 
 bool navigationIsBlockingArming(void)
 {
     return s_navBlocksArming;
+}
+
+bool geozoneIsBlockingArming(void)
+{
+    s_geozoneBlockCalls++;
+    return s_geozoneBlocksArming;
+}
+
+bool feature(uint32_t mask)
+{
+    return (mask & FEATURE_GEOZONE) != 0u && s_featureGeozone;
 }
 static int s_logCount;
 
@@ -310,6 +326,9 @@ void setUp(void)
     failsafeReset();
     failsafeStartMonitoring();
     s_navBlocksArming = false;
+    s_geozoneBlocksArming = false;
+    s_featureGeozone = false;
+    s_geozoneBlockCalls = 0;
     {
         serialConfig_t cfg;
 
@@ -1372,6 +1391,61 @@ void test_navigation_block_prevents_arm_and_requires_cycle(void)
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 }
 
+void test_geozone_block_prevents_arm_and_requires_cycle(void)
+{
+    rcChannels_t channels;
+
+    s_featureGeozone = true;
+    s_geozoneBlocksArming = true;
+    makeChannels(&channels, 1000, 1600);
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+
+    channels.us[4] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+
+    s_geozoneBlocksArming = false;
+    channels.us[4] = 1000;
+    processManual(&channels);
+    channels.us[4] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+}
+
+void test_geozone_feature_off_never_blocks_arming_or_consults_geozone(void)
+{
+    rcChannels_t channels;
+
+    s_featureGeozone = false;
+    s_geozoneBlocksArming = true;
+    s_geozoneBlockCalls = 0;
+
+    makeChannels(&channels, 1000, 1600);
+    processManual(&channels);
+    channels.us[4] = 2000;
+    processManual(&channels);
+
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_UINT32(0u, s_geozoneBlockCalls);
+}
+
+void test_arming_flags_keep_geozone_and_navigation_independent(void)
+{
+    TEST_ASSERT_EQUAL_HEX32(MSP_FC_ARMING_DISABLED_GEOZONE,
+                            mspFcComposeArmingFlags(false, false, false, false,
+                                                    false, true));
+    TEST_ASSERT_EQUAL_HEX32(
+        MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE,
+        mspFcComposeArmingFlags(false, false, false, false, true, false));
+    TEST_ASSERT_EQUAL_HEX32(0u, mspFcComposeArmingFlags(false, false, false,
+                                                        false, false, false));
+    TEST_ASSERT_EQUAL_HEX32(
+        MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE |
+            MSP_FC_ARMING_DISABLED_GEOZONE,
+        mspFcComposeArmingFlags(false, false, false, false, true, true));
+}
+
 void test_boxfailsafe_blocks_arming(void)
 {
     rcChannels_t channels;
@@ -1527,6 +1601,9 @@ int main(void)
     RUN_TEST(test_plan_hole_keeps_later_slots);
     RUN_TEST(test_sbus_output_follows_servo_values_and_failsafe);
     RUN_TEST(test_navigation_block_prevents_arm_and_requires_cycle);
+    RUN_TEST(test_geozone_block_prevents_arm_and_requires_cycle);
+    RUN_TEST(test_geozone_feature_off_never_blocks_arming_or_consults_geozone);
+    RUN_TEST(test_arming_flags_keep_geozone_and_navigation_independent);
     RUN_TEST(test_boxfailsafe_blocks_arming);
     RUN_TEST(test_force_disarm_clears_arm_and_requires_rearm);
     RUN_TEST(test_servo_lpf_zero_cutoff_is_passthrough);
