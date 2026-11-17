@@ -27,6 +27,7 @@
 #include "mixer.h"
 #include "mock_i2c.h"
 #include "nav/mission.h"
+#include "nav/geozone.h"
 #include "nav/nav.h"
 #include "nav/gnss_uart.h"
 #include "nav/ubx_parse.h"
@@ -245,6 +246,13 @@ static const struct {
     { "flash_read", "\r\n\t<length> <address>" },
     { "flash_write", "\r\n\t<address> <message>" },
     { "fwapproach", " - Fixed Wing Approach Settings" },
+    { "geozone",
+      " - geozone configuration\r\n\t"
+      "[<zone> <polygon> <inclusive> <minAlt> <maxAlt> <seaLevelRef> "
+      "<fenceAction> <vertexCount>]\r\n\t"
+      "[vertex [<zone> <vertex> <lat> <lon>]]\r\n\t"
+      "[vertex reset [<zone> [<vertex>]]]\r\n\t"
+      "[reset [<zone>]]" },
     { "get", " - get variable value\r\n\t[name]" },
     { "gpspassthrough", " - passthrough gps to serial" },
     { "gpssats", " - show GPS satellites" },
@@ -1028,6 +1036,9 @@ static void expectedAppendDumpBlocks(void)
                  (int)servoParams[i].rate);
         expectedAppend(line);
     }
+
+    expectedAppend("\r\n# geozone\r\n");
+    expectedAppend("\r\n# geozone vertices\r\n");
 }
 
 static void expectedAppendGetRange(const char *min, const char *max)
@@ -4199,7 +4210,7 @@ static void test_feature_list_names(void)
 
     expectedReset();
     expectedAppend("feature list\r\n");
-    expectedAppend("Available: RX_PPM VBAT GPS TELEMETRY CURRENT_METER "
+    expectedAppend("Available: RX_PPM GEOZONE VBAT GPS TELEMETRY CURRENT_METER "
                    "REVERSIBLE_MOTORS RSSI_ADC LED_STRIP DASHBOARD BLACKBOX "
                    "TRANSPONDER AIRMODE SUPEREXPO_RATES VTX PWM_OUTPUT_ENABLE "
                    "OSD FW_LAUNCH FW_AUTOTRIM STATUS_LED BEEPER\r\n");
@@ -6540,6 +6551,269 @@ static void test_gps_set_names_and_bounds(void)
     TEST_ASSERT_EQUAL_INT32(0, value);
 }
 
+static void resetGeozoneCli(void)
+{
+    geoZonesConfigReset();
+    geoZoneVerticesReset();
+}
+
+static void captureGeozoneLines(char *out, size_t capacity)
+{
+    const char *capture = (const char *)fcConsoleStubCapture();
+    size_t used = 0;
+
+    out[0] = '\0';
+    while (*capture != '\0') {
+        const char *eol = strchr(capture, '\n');
+        size_t len;
+
+        if (eol == NULL) {
+            break;
+        }
+        len = (size_t)(eol - capture);
+        if (len > 0 && capture[len - 1] == '\r') {
+            len--;
+        }
+        if (len > 8 && strncmp(capture, "geozone ", 8) == 0 &&
+            used + len + 2 < capacity) {
+            memcpy(&out[used], capture, len);
+            used += len;
+            out[used++] = '\n';
+            out[used] = '\0';
+        }
+        capture = eol + 1;
+    }
+}
+
+static void test_feature_geozone_toggles_bit(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    TEST_ASSERT_FALSE((featureMask() & FEATURE_GEOZONE) != 0);
+
+    feedText("feature GEOZONE\r\n");
+    processAll();
+    TEST_ASSERT_TRUE((featureMask() & FEATURE_GEOZONE) != 0);
+
+    feedText("feature -GEOZONE\r\n");
+    processAll();
+    TEST_ASSERT_FALSE((featureMask() & FEATURE_GEOZONE) != 0);
+}
+
+static void test_geozone_cli_creates_zone_and_vertices(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+    resetGeozoneCli();
+
+    feedText("geozone 2 1 0 1000 2000 0 2 3\r\n");
+    feedText("geozone vertex 2 0 10000000 20000000\r\n");
+    feedText("geozone vertex 2 1 10000100 20000100\r\n");
+    feedText("geozone vertex 2 2 10000200 20000200\r\n");
+    processAll();
+
+    TEST_ASSERT_EQUAL_UINT8(GEOZONE_SHAPE_POLYGON,
+                            geoZonesConfigAt(2)->shape);
+    TEST_ASSERT_EQUAL_UINT8(GEOZONE_TYPE_EXCLUSIVE,
+                            geoZonesConfigAt(2)->type);
+    TEST_ASSERT_EQUAL_INT32(1000, geoZonesConfigAt(2)->minAltitude);
+    TEST_ASSERT_EQUAL_INT32(2000, geoZonesConfigAt(2)->maxAltitude);
+    TEST_ASSERT_FALSE(geoZonesConfigAt(2)->isSealevelRef);
+    TEST_ASSERT_EQUAL_UINT8(GEOFENCE_ACTION_POS_HOLD,
+                            geoZonesConfigAt(2)->fenceAction);
+    TEST_ASSERT_EQUAL_UINT8(3, geoZonesConfigAt(2)->vertexCount);
+    TEST_ASSERT_EQUAL_UINT8(3, geozoneGetUsedVerticesCount());
+    TEST_ASSERT_TRUE(geozoneGetVertexIdx(2, 0) >= 0);
+    TEST_ASSERT_TRUE(geozoneGetVertexIdx(2, 2) >= 0);
+
+    fcConsoleStubClearCapture();
+    feedText("geozone\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "geozone 2 1 0 1000 2000 0 2 3\r\n"));
+
+    fcConsoleStubClearCapture();
+    feedText("geozone vertex\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "geozone vertex 2 0 10000000 20000000\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "geozone vertex 2 2 10000200 20000200\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "# 123 vertices free (Used 3 of 126)\r\n"));
+}
+
+static void test_geozone_cli_resets_zones_and_vertices(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+    resetGeozoneCli();
+
+    feedText("geozone 0 0 1 0 5000 1 1 2\r\n");
+    feedText("geozone vertex 0 0 1000 2000\r\n");
+    feedText("geozone vertex 0 1 3000 4000\r\n");
+    feedText("geozone 1 1 0 0 0 0 0 1\r\n");
+    feedText("geozone vertex 1 0 5000 6000\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT8(3, geozoneGetUsedVerticesCount());
+
+    feedText("geozone vertex reset 0 0\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_INT(-1, geozoneGetVertexIdx(0, 0));
+    TEST_ASSERT_TRUE(geozoneGetVertexIdx(0, 1) >= 0);
+    TEST_ASSERT_EQUAL_UINT8(1, geoZonesConfigAt(0)->vertexCount);
+    TEST_ASSERT_EQUAL_UINT8(2, geozoneGetUsedVerticesCount());
+
+    feedText("geozone vertex reset 0\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_INT(-1, geozoneGetVertexIdx(0, 1));
+    TEST_ASSERT_EQUAL_UINT8(0, geoZonesConfigAt(0)->vertexCount);
+    TEST_ASSERT_EQUAL_UINT8(1, geozoneGetUsedVerticesCount());
+
+    feedText("geozone reset 1\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_INT(-1, geozoneGetVertexIdx(1, 0));
+    TEST_ASSERT_EQUAL_UINT8(GEOZONE_SHAPE_CIRCULAR,
+                            geoZonesConfigAt(1)->shape);
+    TEST_ASSERT_EQUAL_UINT8(GEOZONE_TYPE_EXCLUSIVE,
+                            geoZonesConfigAt(1)->type);
+    TEST_ASSERT_EQUAL_UINT8(GEOFENCE_ACTION_NONE,
+                            geoZonesConfigAt(1)->fenceAction);
+    TEST_ASSERT_EQUAL_UINT8(0, geoZonesConfigAt(1)->vertexCount);
+    TEST_ASSERT_EQUAL_UINT8(0, geozoneGetUsedVerticesCount());
+
+    feedText("geozone reset\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT8(GEOZONE_SHAPE_CIRCULAR,
+                            geoZonesConfigAt(0)->shape);
+    TEST_ASSERT_EQUAL_UINT8(GEOZONE_TYPE_EXCLUSIVE,
+                            geoZonesConfigAt(0)->type);
+    TEST_ASSERT_EQUAL_UINT8(GEOFENCE_ACTION_NONE,
+                            geoZonesConfigAt(0)->fenceAction);
+    TEST_ASSERT_EQUAL_UINT8(0, geoZonesConfigAt(0)->vertexCount);
+}
+
+static void test_geozone_cli_rejects_out_of_range_arguments(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+    resetGeozoneCli();
+
+    feedText("geozone 63 0 0 0 0 0 0 1\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "### ERROR: geozone expects"));
+
+    fcConsoleStubClearCapture();
+    feedText("geozone 0 0 0 0 0 0 4 1\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "### ERROR: geozone expects"));
+
+    fcConsoleStubClearCapture();
+    feedText("geozone vertex 0 0 1\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "### ERROR: geozone vertex expects"));
+
+    fcConsoleStubClearCapture();
+    feedText("geozone vertex reset 99\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "### ERROR: geozone vertex reset expects"));
+
+    TEST_ASSERT_EQUAL_UINT8(GEOZONE_SHAPE_CIRCULAR,
+                            geoZonesConfigAt(0)->shape);
+    TEST_ASSERT_EQUAL_UINT8(0, geoZonesConfigAt(0)->vertexCount);
+    TEST_ASSERT_EQUAL_UINT8(0, geozoneGetUsedVerticesCount());
+}
+
+static void test_geozone_dump_and_diff_round_trip(void)
+{
+    static char first[2048];
+    static char second[2048];
+    static char lines[2048];
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    resetGeozoneCli();
+
+    feedText("geozone 0 1 0 1000 2000 0 2 3\r\n");
+    feedText("geozone vertex 0 0 10000000 20000000\r\n");
+    feedText("geozone vertex 0 1 10000100 20000100\r\n");
+    feedText("geozone vertex 0 2 10000200 20000200\r\n");
+    feedText("geozone 1 0 1 0 0 1 0 2\r\n");
+    feedText("geozone vertex 1 0 30000000 40000000\r\n");
+    feedText("geozone vertex 1 1 5000 0\r\n");
+    processAll();
+
+    fcConsoleStubClearCapture();
+    feedText("diff all\r\n");
+    processAll();
+    processExtra(80);
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "# geozone\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "# geozone vertices\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "geozone 0 1 0 1000 2000 0 2 3\r\n"));
+
+    fcConsoleStubClearCapture();
+    feedText("dump\r\n");
+    processAll();
+    processExtra(80);
+    captureGeozoneLines(first, sizeof(first));
+    TEST_ASSERT_GREATER_THAN(0, (int)strlen(first));
+    TEST_ASSERT_NOT_NULL(strstr(first, "geozone 0 1 0 1000 2000 0 2 3\n"));
+    TEST_ASSERT_NOT_NULL(strstr(first, "geozone 1 0 1 0 0 1 0 2\n"));
+    TEST_ASSERT_NOT_NULL(strstr(first, "geozone vertex 1 1 5000 0\n"));
+
+    resetGeozoneCli();
+    fcConsoleStubClearCapture();
+    {
+        const char *p = lines;
+        size_t used = 0;
+
+        p = first;
+        while (*p != '\0') {
+            const char *eol = strchr(p, '\n');
+            size_t len;
+
+            if (eol == NULL) {
+                break;
+            }
+            len = (size_t)(eol - p);
+            if (used + len + 3 < sizeof(lines)) {
+                memcpy(&lines[used], p, len);
+                used += len;
+                lines[used++] = '\r';
+                lines[used++] = '\n';
+                lines[used] = '\0';
+            }
+            p = eol + 1;
+        }
+        feedText(lines);
+        processAll();
+    }
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "### ERROR"));
+
+    fcConsoleStubClearCapture();
+    feedText("dump\r\n");
+    processAll();
+    processExtra(80);
+    captureGeozoneLines(second, sizeof(second));
+    TEST_ASSERT_EQUAL_STRING(first, second);
+
+    resetGeozoneCli();
+    fcConsoleStubClearCapture();
+    feedText("diff all\r\n");
+    processAll();
+    processExtra(80);
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "geozone"));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -6597,6 +6871,11 @@ int main(void)
     RUN_TEST(test_calib_accel_refused_without_sample);
     RUN_TEST(test_calib_abort_not_running);
     RUN_TEST(test_calib_invalid_argument);
+    RUN_TEST(test_feature_geozone_toggles_bit);
+    RUN_TEST(test_geozone_cli_creates_zone_and_vertices);
+    RUN_TEST(test_geozone_cli_resets_zones_and_vertices);
+    RUN_TEST(test_geozone_cli_rejects_out_of_range_arguments);
+    RUN_TEST(test_geozone_dump_and_diff_round_trip);
     RUN_TEST(test_unknown_command);
     RUN_TEST(test_aux_lists_twelve_conditions);
     RUN_TEST(test_aux_writes_condition);

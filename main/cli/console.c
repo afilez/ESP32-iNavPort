@@ -26,6 +26,7 @@
 #include "hal_i2c.h"
 #include "led/led_config.h"
 #include "led/led_effect.h"
+#include "nav/geozone.h"
 #include "nav/mission.h"
 #include "nav/nav.h"
 #include "nav/gnss_uart.h"
@@ -65,6 +66,16 @@ extern bool rcOutputIsArmed(void) __attribute__((weak));
 extern void failsafeOnRxSuspend(void) __attribute__((weak));
 extern void failsafeOnRxResume(void) __attribute__((weak));
 extern uint32_t autotuneUpdateCount(uint8_t axis) __attribute__((weak));
+
+/* Host console targets may compile this file without nav/geozone_config.c. */
+extern void geozoneReset(int8_t idx) __attribute__((weak));
+extern void geozoneResetVertices(int8_t zoneId, int16_t idx)
+    __attribute__((weak));
+extern bool geozoneSetVertex(uint8_t zoneId, uint8_t vertexId, int32_t lat,
+                             int32_t lon) __attribute__((weak));
+extern int8_t geozoneGetVertexIdx(uint8_t zoneId, uint8_t vertexId)
+    __attribute__((weak));
+extern uint8_t geozoneGetUsedVerticesCount(void) __attribute__((weak));
 
 /* Host console targets do not link the platform boot-record backend. */
 extern bool halBootRecordGet(hal_boot_record_t *out) __attribute__((weak));
@@ -110,7 +121,7 @@ extern uint32_t mspFcSnapshotArmingFlags(void) __attribute__((weak));
 
 #define LINE_MAX            64
 #define LINE_DATA_MAX       (LINE_MAX - 1)
-#define MAX_COMMANDS        73
+#define MAX_COMMANDS        74
 #define MAX_ARGS            16
 #define CLI_ENTRY_QUIET_MS  100U
 /*
@@ -188,6 +199,8 @@ typedef enum {
     DUMP_BLOCK_ADJRANGE,
     DUMP_BLOCK_SMIX,
     DUMP_BLOCK_SERVO,
+    DUMP_BLOCK_GEOZONE,
+    DUMP_BLOCK_GEOZONE_VERTICES,
     DUMP_BLOCK_SET,
     DUMP_BLOCK_SAVE,
     DUMP_BLOCK_COUNT
@@ -248,6 +261,7 @@ static bool cmdBatteryProfile(int argc, char **argv);
 static bool cmdMixerProfile(int argc, char **argv);
 static bool cmdSmix(int argc, char **argv);
 static bool cmdServo(int argc, char **argv);
+static bool cmdGeozone(int argc, char **argv);
 static bool cmdMap(int argc, char **argv);
 static bool cmdRxRange(int argc, char **argv);
 static bool cmdMixer(int argc, char **argv);
@@ -306,6 +320,13 @@ static const consoleCmdDef_t s_defaultCommands[] = {
     { "flash_read", cmdStub, "\r\n\t<length> <address>" },
     { "flash_write", cmdStub, "\r\n\t<address> <message>" },
     { "fwapproach", cmdStub, " - Fixed Wing Approach Settings" },
+    { "geozone", cmdGeozone,
+      " - geozone configuration\r\n\t"
+      "[<zone> <polygon> <inclusive> <minAlt> <maxAlt> <seaLevelRef> "
+      "<fenceAction> <vertexCount>]\r\n\t"
+      "[vertex [<zone> <vertex> <lat> <lon>]]\r\n\t"
+      "[vertex reset [<zone> [<vertex>]]]\r\n\t"
+      "[reset [<zone>]]" },
     { "get", cmdGet, " - get variable value\r\n\t[name]" },
     { "gpspassthrough", cmdGpsPassthrough, " - passthrough gps to serial" },
     { "gpssats", cmdGpsSats, " - show GPS satellites" },
@@ -1793,6 +1814,7 @@ typedef struct {
 
 static const featureNameDef_t s_featureNames[] = {
     { "RX_PPM", FEATURE_RX_PPM, NULL },
+    { "GEOZONE", FEATURE_GEOZONE, NULL },
     { "VBAT", FEATURE_VBAT, NULL },
     { "GPS", FEATURE_GPS, NULL },
     { "TELEMETRY", FEATURE_TELEMETRY, NULL },
@@ -2514,6 +2536,258 @@ static bool cmdServo(int argc, char **argv)
     }
 
     writeStr(CLI_SERVO_ERROR);
+    return false;
+}
+
+/*
+ * Geozone configuration, ported from iNav 8.0.0 fc/cli.c:1610-1884
+ * (`cliGeozone`); the row formats are `printGeozones` (1566) and
+ * `printGeozoneVertices` (1587).
+ *
+ * The record syntax is the official argument order: the two flags are
+ * "isPolygon" then "isInclusive".  The dump prints the stored "shape" then
+ * "type"; both are 0/1 and the stored shape is POLYGON exactly when the flag
+ * was set, so a dumped row replays through this command unchanged.
+ *
+ * A circular zone stores its radius as the `lat` of vertex index+1 (official
+ * `cliGeozone` vertex branch); there is no radius argument on the vertex line.
+ */
+#define CLI_GEOZONE_ZONE_ERROR                                                \
+    "### ERROR: geozone expects <zone 0..62> <polygon 0|1> <inclusive 0|1> "  \
+    "<minAlt> <maxAlt> <seaLevelRef 0|1> <fenceAction 0..3> "                 \
+    "<vertexCount 1..126>\r\n"
+#define CLI_GEOZONE_VERTEX_ERROR                                              \
+    "### ERROR: geozone vertex expects <zone 0..62> <vertex 0..125> <lat> "   \
+    "<lon>\r\n"
+#define CLI_GEOZONE_RESET_ERROR                                               \
+    "### ERROR: geozone reset expects [<zone 0..62>]\r\n"
+#define CLI_GEOZONE_VERTEX_RESET_ERROR                                        \
+    "### ERROR: geozone vertex reset expects "                                \
+    "[<zone 0..62> [<vertex 0..125>]]\r\n"
+#define CLI_GEOZONE_VERTEX_FULL                                               \
+    "### ERROR: Maximum number of vertices reached.\r\n"
+
+static void writeGeozoneZoneLine(uint8_t index)
+{
+    const geoZoneConfig_t *zone = geoZonesConfigAt(index);
+    char line[80];
+    int n = snprintf(line, sizeof(line), "geozone %u %u %u %d %d %u %u %u\r\n",
+                     (unsigned)index, (unsigned)zone->shape,
+                     (unsigned)zone->type, (int)zone->minAltitude,
+                     (int)zone->maxAltitude,
+                     zone->isSealevelRef ? 1u : 0u,
+                     (unsigned)zone->fenceAction,
+                     (unsigned)zone->vertexCount);
+
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+}
+
+static void writeGeozoneVertexLine(uint8_t index)
+{
+    const vertexConfig_t *vertex = geoZoneVerticesAt(index);
+    char line[80];
+    int n = snprintf(line, sizeof(line), "geozone vertex %d %u %d %d\r\n",
+                     (int)vertex->zoneId, (unsigned)vertex->idx,
+                     (int)vertex->lat, (int)vertex->lon);
+
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+}
+
+/* Official printGeozoneVertices trailing comment (cli.c:1602-1604). */
+static void writeGeozoneVertexCount(void)
+{
+    uint8_t used;
+    char line[64];
+    int n;
+
+    if (geozoneGetUsedVerticesCount == NULL) {
+        return;
+    }
+    used = geozoneGetUsedVerticesCount();
+    n = snprintf(line, sizeof(line), "# %u vertices free (Used %u of %u)\r\n",
+                 (unsigned)(MAX_VERTICES_IN_CONFIG - used), (unsigned)used,
+                 (unsigned)MAX_VERTICES_IN_CONFIG);
+
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+}
+
+static bool parseBounded(const char *text, long long min, long long max,
+                         long long *out)
+{
+    long long value;
+
+    if (!parseNumeric(text, &value) || value < min || value > max) {
+        return false;
+    }
+    *out = value;
+    return true;
+}
+
+/*
+ * Official vertex write branch: update the matching (zoneId, idx) record in
+ * place, otherwise append into the first free slot and report the new count.
+ */
+static void cliGeozoneSetVertex(uint8_t zoneId, uint8_t vertexIdx, int32_t lat,
+                                int32_t lon)
+{
+    int8_t existing;
+
+    if (geozoneGetVertexIdx == NULL) {
+        writeStr(CLI_UNAVAILABLE);
+        return;
+    }
+    existing = geozoneGetVertexIdx(zoneId, vertexIdx);
+    if (existing >= 0) {
+        geoZoneVerticesMutable((uint8_t)existing)->lat = lat;
+        geoZoneVerticesMutable((uint8_t)existing)->lon = lon;
+        return;
+    }
+
+    for (uint8_t i = 0; i < MAX_VERTICES_IN_CONFIG; i++) {
+        if (geoZoneVerticesAt(i)->zoneId == -1) {
+            geoZoneVerticesMutable(i)->lat = lat;
+            geoZoneVerticesMutable(i)->lon = lon;
+            geoZoneVerticesMutable(i)->zoneId = (int8_t)zoneId;
+            geoZoneVerticesMutable(i)->idx = vertexIdx;
+            writeGeozoneVertexCount();
+            return;
+        }
+    }
+
+    writeStr(CLI_GEOZONE_VERTEX_FULL);
+}
+
+static bool geozoneArgsSetZone(int argc, char **argv)
+{
+    long long zoneIdx;
+    long long isPolygon;
+    long long isInclusive;
+    long long minAltitude;
+    long long maxAltitude;
+    long long seaLevelRef;
+    long long fenceAction;
+    long long vertexCount;
+    geoZoneConfig_t *zone;
+
+    if (argc != 9 ||
+        !parseBounded(argv[1], 0, MAX_GEOZONES_IN_CONFIG - 1, &zoneIdx) ||
+        !parseBounded(argv[2], 0, 1, &isPolygon) ||
+        !parseBounded(argv[3], 0, 1, &isInclusive) ||
+        !parseBounded(argv[4], INT32_MIN, INT32_MAX, &minAltitude) ||
+        !parseBounded(argv[5], INT32_MIN, INT32_MAX, &maxAltitude) ||
+        !parseBounded(argv[6], 0, 1, &seaLevelRef) ||
+        !parseBounded(argv[7], 0, GEOFENCE_ACTION_RTH, &fenceAction) ||
+        !parseBounded(argv[8], 1, MAX_VERTICES_IN_CONFIG, &vertexCount)) {
+        return false;
+    }
+
+    zone = geoZonesConfigMutable((uint8_t)zoneIdx);
+    zone->shape = isPolygon ? GEOZONE_SHAPE_POLYGON : GEOZONE_SHAPE_CIRCULAR;
+    zone->type =
+        isInclusive ? GEOZONE_TYPE_INCLUSIVE : GEOZONE_TYPE_EXCLUSIVE;
+    zone->maxAltitude = (int32_t)maxAltitude;
+    zone->minAltitude = (int32_t)minAltitude;
+    zone->isSealevelRef = seaLevelRef != 0;
+    zone->fenceAction = (uint8_t)fenceAction;
+    zone->vertexCount = (uint8_t)vertexCount;
+    return true;
+}
+
+static bool cmdGeozone(int argc, char **argv)
+{
+    long long zoneIdx;
+    long long vertexIdx;
+
+    if (argc == 1) {
+        for (uint8_t i = 0; i < MAX_GEOZONES_IN_CONFIG; i++) {
+            writeGeozoneZoneLine(i);
+        }
+        return true;
+    }
+
+    if (asciiEqualsIgnoreCase(argv[1], "vertex")) {
+        if (argc == 2) {
+            for (uint8_t i = 0; i < MAX_VERTICES_IN_CONFIG; i++) {
+                writeGeozoneVertexLine(i);
+            }
+            writeGeozoneVertexCount();
+            return true;
+        }
+        if (asciiEqualsIgnoreCase(argv[2], "reset")) {
+            if (geozoneResetVertices == NULL) {
+                writeStr(CLI_UNAVAILABLE);
+                return false;
+            }
+            if (argc == 3) {
+                geozoneResetVertices(-1, -1);
+                return true;
+            }
+            if (argc == 4 &&
+                parseBounded(argv[3], 0, MAX_GEOZONES_IN_CONFIG - 1,
+                             &zoneIdx)) {
+                geozoneResetVertices((int8_t)zoneIdx, -1);
+                return true;
+            }
+            if (argc == 5 &&
+                parseBounded(argv[3], 0, MAX_GEOZONES_IN_CONFIG - 1,
+                             &zoneIdx) &&
+                parseBounded(argv[4], 0, MAX_VERTICES_IN_CONFIG - 1,
+                             &vertexIdx)) {
+                geozoneResetVertices((int8_t)zoneIdx, (int16_t)vertexIdx);
+                return true;
+            }
+            writeStr(CLI_GEOZONE_VERTEX_RESET_ERROR);
+            return false;
+        }
+        if (argc == 6) {
+            long long lat;
+            long long lon;
+
+            if (parseBounded(argv[2], 0, MAX_GEOZONES_IN_CONFIG - 1,
+                             &zoneIdx) &&
+                parseBounded(argv[3], 0, MAX_VERTICES_IN_CONFIG - 1,
+                             &vertexIdx) &&
+                parseBounded(argv[4], INT32_MIN, INT32_MAX, &lat) &&
+                parseBounded(argv[5], INT32_MIN, INT32_MAX, &lon)) {
+                cliGeozoneSetVertex((uint8_t)zoneIdx, (uint8_t)vertexIdx,
+                                    (int32_t)lat, (int32_t)lon);
+                return true;
+            }
+        }
+        writeStr(CLI_GEOZONE_VERTEX_ERROR);
+        return false;
+    }
+
+    if (asciiEqualsIgnoreCase(argv[1], "reset")) {
+        if (geozoneReset == NULL || geozoneResetVertices == NULL) {
+            writeStr(CLI_UNAVAILABLE);
+            return false;
+        }
+        if (argc == 2) {
+            geozoneReset(-1);
+            geozoneResetVertices(-1, -1);
+            return true;
+        }
+        if (argc == 3 &&
+            parseBounded(argv[2], 0, MAX_GEOZONES_IN_CONFIG - 1, &zoneIdx)) {
+            geozoneReset((int8_t)zoneIdx);
+            geozoneResetVertices((int8_t)zoneIdx, -1);
+            return true;
+        }
+        writeStr(CLI_GEOZONE_RESET_ERROR);
+        return false;
+    }
+
+    if (geozoneArgsSetZone(argc, argv)) {
+        return true;
+    }
+    writeStr(CLI_GEOZONE_ZONE_ERROR);
     return false;
 }
 
@@ -3891,6 +4165,89 @@ static dumpStep_t dumpNextServo(int *lines)
     return DUMP_STEP_DONE;
 }
 
+static bool geozoneDumpHasZones(void)
+{
+    for (uint8_t i = 0; i < MAX_GEOZONES_IN_CONFIG; i++) {
+        if (geoZonesConfigAt(i)->vertexCount > 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool geozoneDumpHasVertices(void)
+{
+    for (uint8_t i = 0; i < MAX_VERTICES_IN_CONFIG; i++) {
+        if (geoZoneVerticesAt(i)->zoneId >= 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/*
+ * iNav dumps the whole 63/126 record arrays but its CLI refuses a zone with
+ * vertexCount 0, so the unused rows cannot be replayed.  Only configured
+ * records are emitted here, which keeps `dump`/`diff all` idempotent.
+ */
+static dumpStep_t dumpNextGeozone(int *lines)
+{
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff && !geozoneDumpHasZones()) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# geozone\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    while (s_dumpIndex < MAX_GEOZONES_IN_CONFIG) {
+        uint8_t index = (uint8_t)s_dumpIndex;
+
+        ++s_dumpIndex;
+        if (geoZonesConfigAt(index)->vertexCount == 0) {
+            continue;
+        }
+        if (*lines + 1 > 4) {
+            --s_dumpIndex;
+            return DUMP_STEP_PAUSED;
+        }
+        writeGeozoneZoneLine(index);
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    return DUMP_STEP_DONE;
+}
+
+static dumpStep_t dumpNextGeozoneVertices(int *lines)
+{
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff && !geozoneDumpHasVertices()) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# geozone vertices\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    while (s_dumpIndex < MAX_VERTICES_IN_CONFIG) {
+        uint8_t index = (uint8_t)s_dumpIndex;
+
+        ++s_dumpIndex;
+        if (geoZoneVerticesAt(index)->zoneId < 0) {
+            continue;
+        }
+        if (*lines + 1 > 4) {
+            --s_dumpIndex;
+            return DUMP_STEP_PAUSED;
+        }
+        writeGeozoneVertexLine(index);
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    return DUMP_STEP_DONE;
+}
+
 static dumpStep_t dumpNextSet(int *lines)
 {
     while (s_dumpIndex < (unsigned)paramCount()) {
@@ -4039,6 +4396,12 @@ static void serviceDump(void)
             break;
         case DUMP_BLOCK_SERVO:
             step = dumpNextServo(&lines);
+            break;
+        case DUMP_BLOCK_GEOZONE:
+            step = dumpNextGeozone(&lines);
+            break;
+        case DUMP_BLOCK_GEOZONE_VERTICES:
+            step = dumpNextGeozoneVertices(&lines);
             break;
         case DUMP_BLOCK_SET:
             step = dumpNextSet(&lines);

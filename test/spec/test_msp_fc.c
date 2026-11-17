@@ -25,6 +25,7 @@
 #include "nav/nmea.h"
 #include "fc/legacy_config.h"
 #include "nav/fw_autoland.h"
+#include "nav/geozone.h"
 #include "nav/mission.h"
 #include "nav/position.h"
 #include "nav/waypoint.h"
@@ -8365,10 +8366,275 @@ static void test_mag_calibration_disarmed_acks_without_length_gate(void)
     }
 }
 
+static void resetGeozoneStore(void)
+{
+    geoZonesConfigReset();
+    geoZoneVerticesReset();
+}
+
+static void test_geozone_command_names(void)
+{
+    TEST_ASSERT_EQUAL_STRING("MSP2_INAV_GEOZONE",
+                             mspFcCommandName(MSP2_INAV_GEOZONE));
+    TEST_ASSERT_EQUAL_STRING("MSP2_INAV_SET_GEOZONE",
+                             mspFcCommandName(MSP2_INAV_SET_GEOZONE));
+    TEST_ASSERT_EQUAL_STRING("MSP2_INAV_GEOZONE_VERTEX",
+                             mspFcCommandName(MSP2_INAV_GEOZONE_VERTEX));
+    TEST_ASSERT_EQUAL_STRING("MSP2_INAV_SET_GEOZONE_VERTEX",
+                             mspFcCommandName(MSP2_INAV_SET_GEOZONE_VERTEX));
+    TEST_ASSERT_EQUAL_HEX16(0x2210, MSP2_INAV_GEOZONE);
+    TEST_ASSERT_EQUAL_HEX16(0x2211, MSP2_INAV_SET_GEOZONE);
+    TEST_ASSERT_EQUAL_HEX16(0x2212, MSP2_INAV_GEOZONE_VERTEX);
+    TEST_ASSERT_EQUAL_HEX16(0x2213, MSP2_INAV_SET_GEOZONE_VERTEX);
+}
+
+static void test_geozone_payload(void)
+{
+    const uint8_t request[1] = { 7 };
+    const uint8_t expected[] = {
+        7,
+        GEOZONE_TYPE_INCLUSIVE,
+        GEOZONE_SHAPE_POLYGON,
+        0x40, 0xE2, 0x01, 0x00,
+        0x80, 0xC3, 0xC9, 0x01,
+        1,
+        GEOFENCE_ACTION_POS_HOLD,
+        4,
+    };
+
+    resetGeozoneStore();
+    geoZonesConfigMutable(7)->type = GEOZONE_TYPE_INCLUSIVE;
+    geoZonesConfigMutable(7)->shape = GEOZONE_SHAPE_POLYGON;
+    geoZonesConfigMutable(7)->minAltitude = 123456;
+    geoZonesConfigMutable(7)->maxAltitude = 30000000;
+    geoZonesConfigMutable(7)->isSealevelRef = true;
+    geoZonesConfigMutable(7)->fenceAction = GEOFENCE_ACTION_POS_HOLD;
+    geoZonesConfigMutable(7)->vertexCount = 4;
+
+    expectReplyWithPayload(MSP2_INAV_GEOZONE, request, 1, expected,
+                           (int)sizeof(expected));
+}
+
+static void test_geozone_payload_rejects_bad_index_or_length(void)
+{
+    const uint8_t outOfRange[1] = { MAX_GEOZONES_IN_CONFIG };
+    const uint8_t valid[1] = { 0 };
+    uint8_t reply[32];
+
+    resetGeozoneStore();
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_GEOZONE, NULL, 0, reply,
+                                         (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_GEOZONE, outOfRange, 1,
+                                         reply, (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(14, runRequest(MSP2_INAV_GEOZONE, valid, 1, reply,
+                                         (int)sizeof(reply)));
+}
+
+static void test_set_geozone_round_trip_resets_vertices(void)
+{
+    const uint8_t request[] = {
+        3,
+        GEOZONE_TYPE_EXCLUSIVE,
+        GEOZONE_SHAPE_CIRCULAR,
+        0x10, 0x27, 0x00, 0x00,
+        0x20, 0x4E, 0x00, 0x00,
+        0,
+        GEOFENCE_ACTION_RTH,
+        2,
+    };
+    uint8_t reply[32];
+
+    resetGeozoneStore();
+    TEST_ASSERT_TRUE(geozoneSetVertex(3, 0, 100, 200));
+
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_GEOZONE, request,
+                                        (uint16_t)sizeof(request), reply,
+                                        (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(GEOZONE_TYPE_EXCLUSIVE,
+                            geoZonesConfigAt(3)->type);
+    TEST_ASSERT_EQUAL_UINT8(GEOZONE_SHAPE_CIRCULAR,
+                            geoZonesConfigAt(3)->shape);
+    TEST_ASSERT_EQUAL_INT32(10000, geoZonesConfigAt(3)->minAltitude);
+    TEST_ASSERT_EQUAL_INT32(20000, geoZonesConfigAt(3)->maxAltitude);
+    TEST_ASSERT_FALSE(geoZonesConfigAt(3)->isSealevelRef);
+    TEST_ASSERT_EQUAL_UINT8(GEOFENCE_ACTION_RTH,
+                            geoZonesConfigAt(3)->fenceAction);
+    TEST_ASSERT_EQUAL_UINT8(2, geoZonesConfigAt(3)->vertexCount);
+    TEST_ASSERT_EQUAL_INT(-1, geozoneGetVertexIdx(3, 0));
+
+    {
+        const uint8_t readRequest[1] = { 3 };
+        const uint8_t expected[] = {
+            3,
+            GEOZONE_TYPE_EXCLUSIVE,
+            GEOZONE_SHAPE_CIRCULAR,
+            0x10, 0x27, 0x00, 0x00,
+            0x20, 0x4E, 0x00, 0x00,
+            0,
+            GEOFENCE_ACTION_RTH,
+            2,
+        };
+
+        expectReplyWithPayload(MSP2_INAV_GEOZONE, readRequest, 1, expected,
+                               (int)sizeof(expected));
+    }
+}
+
+static void test_set_geozone_rejects_bad_size_or_index(void)
+{
+    const uint8_t shortFrame[13] = { 0 };
+    const uint8_t outOfRange[14] = { MAX_GEOZONES_IN_CONFIG };
+    uint8_t reply[32];
+
+    resetGeozoneStore();
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_GEOZONE, shortFrame,
+                                         (uint16_t)sizeof(shortFrame), reply,
+                                         (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_GEOZONE, outOfRange,
+                                         (uint16_t)sizeof(outOfRange), reply,
+                                         (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(0, geoZonesConfigAt(0)->vertexCount);
+}
+
+static void test_geozone_vertex_polygon_reply_is_ten_bytes(void)
+{
+    const uint8_t request[2] = { 0, 1 };
+    const uint8_t expected[] = {
+        0,
+        1,
+        0x40, 0xE2, 0x01, 0x00,
+        0x80, 0xC3, 0xC9, 0x01,
+    };
+
+    resetGeozoneStore();
+    geoZonesConfigMutable(0)->shape = GEOZONE_SHAPE_POLYGON;
+    TEST_ASSERT_TRUE(geozoneSetVertex(0, 1, 123456, 30000000));
+
+    expectReplyWithPayload(MSP2_INAV_GEOZONE_VERTEX, request, 2, expected,
+                           (int)sizeof(expected));
+}
+
+static void test_geozone_vertex_circular_reply_appends_radius(void)
+{
+    const uint8_t request[2] = { 2, 0 };
+    const uint8_t expected[] = {
+        2,
+        0,
+        0x40, 0xE2, 0x01, 0x00,
+        0x80, 0xC3, 0xC9, 0x01,
+        0xF0, 0xD8, 0xFF, 0xFF,
+    };
+
+    resetGeozoneStore();
+    geoZonesConfigMutable(2)->shape = GEOZONE_SHAPE_CIRCULAR;
+    TEST_ASSERT_TRUE(geozoneSetVertex(2, 0, 123456, 30000000));
+    TEST_ASSERT_TRUE(geozoneSetVertex(2, 1, -10000, 0));
+
+    expectReplyWithPayload(MSP2_INAV_GEOZONE_VERTEX, request, 2, expected,
+                           (int)sizeof(expected));
+}
+
+static void test_geozone_vertex_reply_rejects_missing_records(void)
+{
+    const uint8_t missingVertex[2] = { 0, 5 };
+    const uint8_t outOfRange[2] = { MAX_GEOZONES_IN_CONFIG, 0 };
+    const uint8_t noRadius[2] = { 4, 0 };
+    uint8_t reply[32];
+
+    resetGeozoneStore();
+    geoZonesConfigMutable(4)->shape = GEOZONE_SHAPE_CIRCULAR;
+    TEST_ASSERT_TRUE(geozoneSetVertex(4, 0, 10, 20));
+
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_GEOZONE_VERTEX, missingVertex,
+                                         2, reply, (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_GEOZONE_VERTEX, outOfRange,
+                                         2, reply, (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_GEOZONE_VERTEX, noRadius, 2,
+                                         reply, (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_GEOZONE_VERTEX, NULL, 0,
+                                         reply, (int)sizeof(reply)));
+}
+
+static void test_set_geozone_vertex_polygon(void)
+{
+    const uint8_t request[] = {
+        1,
+        2,
+        0x40, 0xE2, 0x01, 0x00,
+        0x80, 0xC3, 0xC9, 0x01,
+    };
+    const uint8_t longFrame[14] = { 1, 2 };
+    uint8_t reply[32];
+    int8_t vertexIdx;
+
+    resetGeozoneStore();
+    geoZonesConfigMutable(1)->shape = GEOZONE_SHAPE_POLYGON;
+
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_GEOZONE_VERTEX, request,
+                                        (uint16_t)sizeof(request), reply,
+                                        (int)sizeof(reply)));
+    vertexIdx = geozoneGetVertexIdx(1, 2);
+    TEST_ASSERT_TRUE(vertexIdx >= 0);
+    TEST_ASSERT_EQUAL_INT32(123456, geoZoneVerticesAt((uint8_t)vertexIdx)->lat);
+    TEST_ASSERT_EQUAL_INT32(30000000,
+                            geoZoneVerticesAt((uint8_t)vertexIdx)->lon);
+
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_GEOZONE_VERTEX,
+                                        longFrame,
+                                        (uint16_t)sizeof(longFrame), reply,
+                                        (int)sizeof(reply)));
+
+    {
+        const uint8_t shortFrame[9] = { 0 };
+        const uint8_t outOfRange[10] = { MAX_GEOZONES_IN_CONFIG };
+
+        TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_GEOZONE_VERTEX,
+                                             shortFrame,
+                                             (uint16_t)sizeof(shortFrame),
+                                             reply, (int)sizeof(reply)));
+        TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_GEOZONE_VERTEX,
+                                             outOfRange,
+                                             (uint16_t)sizeof(outOfRange),
+                                             reply, (int)sizeof(reply)));
+    }
+}
+
+static void test_set_geozone_vertex_circular_stores_radius(void)
+{
+    const uint8_t request[] = {
+        5,
+        0,
+        0x10, 0x27, 0x00, 0x00,
+        0x20, 0x4E, 0x00, 0x00,
+        0xF0, 0xD8, 0xFF, 0xFF,
+    };
+    const uint8_t tenBytes[10] = { 5, 0 };
+    uint8_t reply[32];
+    int8_t radiusIdx;
+
+    resetGeozoneStore();
+    geoZonesConfigMutable(5)->shape = GEOZONE_SHAPE_CIRCULAR;
+
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_GEOZONE_VERTEX, request,
+                                        (uint16_t)sizeof(request), reply,
+                                        (int)sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT32(10000, geoZoneVerticesAt(0)->lat);
+    TEST_ASSERT_EQUAL_INT32(20000, geoZoneVerticesAt(0)->lon);
+    radiusIdx = geozoneGetVertexIdx(5, 1);
+    TEST_ASSERT_TRUE(radiusIdx >= 0);
+    TEST_ASSERT_EQUAL_INT32(-10000, geoZoneVerticesAt((uint8_t)radiusIdx)->lat);
+    TEST_ASSERT_EQUAL_INT32(0, geoZoneVerticesAt((uint8_t)radiusIdx)->lon);
+
+    resetGeozoneStore();
+    geoZonesConfigMutable(5)->shape = GEOZONE_SHAPE_CIRCULAR;
+    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_GEOZONE_VERTEX, tenBytes,
+                                         (uint16_t)sizeof(tenBytes), reply,
+                                         (int)sizeof(reply)));
+}
+
 int main(void)
 {
-    UNITY_BEGIN();
-    RUN_TEST(test_sensor_message_is_not_a_command_table_entry);
+    UNITY_BEGIN();    RUN_TEST(test_sensor_message_is_not_a_command_table_entry);
     RUN_TEST(test_api_version);
     RUN_TEST(test_fc_variant);
     RUN_TEST(test_fc_version);
@@ -8619,6 +8885,16 @@ int main(void)
     RUN_TEST(test_mixer_page_output_mapping_ext2_records);
     RUN_TEST(test_inav_servo_config_records);
     RUN_TEST(test_inav_servo_config_set_round_trip);
+    RUN_TEST(test_geozone_command_names);
+    RUN_TEST(test_geozone_payload);
+    RUN_TEST(test_geozone_payload_rejects_bad_index_or_length);
+    RUN_TEST(test_set_geozone_round_trip_resets_vertices);
+    RUN_TEST(test_set_geozone_rejects_bad_size_or_index);
+    RUN_TEST(test_geozone_vertex_polygon_reply_is_ten_bytes);
+    RUN_TEST(test_geozone_vertex_circular_reply_appends_radius);
+    RUN_TEST(test_geozone_vertex_reply_rejects_missing_records);
+    RUN_TEST(test_set_geozone_vertex_polygon);
+    RUN_TEST(test_set_geozone_vertex_circular_stores_radius);
     RUN_TEST(test_inav_rate_dynamics_round_trip);
     RUN_TEST(test_gps_statistics_payload);
     RUN_TEST(test_gps_svinfo_payload);

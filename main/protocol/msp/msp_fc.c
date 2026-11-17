@@ -41,6 +41,7 @@
 #include "msp_sensor.h"
 #include "osd/osd.h"
 #include "nav/fw_autoland.h"
+#include "nav/geozone.h"
 #include "nav/alt_estimator.h"
 #include "nav/gnss_solution.h"
 #include "nav/gnss_uart.h"
@@ -2895,6 +2896,175 @@ static int handleSetFwApproach(const mspPacket_t *request, uint8_t *reply,
     if (fwAutolandSetApproach == NULL ||
         !fwAutolandSetApproach(index, &approach)) {
         return -1;
+    }
+    return 0;
+}
+
+/*
+ * Geozone MSP2.  Ids: msp_protocol_v2_inav.h:119-122.  Handlers: fc_msp.c
+ * `mspFcGeozoneOutCommand` 1783-1799, `mspFcGeozoneVerteciesOutCommand`
+ * 1801-1827, `case MSP2_INAV_SET_GEOZONE` 3428-3446 and
+ * `case MSP2_INAV_SET_GEOZONE_VERTEX` 3447-3466.
+ *
+ * The zone reply is exactly 14 bytes.  The vertex reply is 10 bytes and grows
+ * to 14 when the zone is circular: the radius is stored as the lat of vertex
+ * index+1, which is the official convention used by both CLI and MSP.
+ */
+#define MSP_FC_GEOZONE_REPLY_SIZE        14
+#define MSP_FC_GEOZONE_VERTEX_REPLY_SIZE 10
+#define MSP_FC_GEOZONE_VERTEX_RADIUS_SIZE 14
+
+/*
+ * Host binaries that compile this file without nav/geozone_config.c keep
+ * linking; the firmware resolves the strong definitions.
+ */
+extern void geozoneResetVertices(int8_t zoneId, int16_t idx)
+    __attribute__((weak));
+extern bool geozoneSetVertex(uint8_t zoneId, uint8_t vertexId, int32_t lat,
+                             int32_t lon) __attribute__((weak));
+extern int8_t geozoneGetVertexIdx(uint8_t zoneId, uint8_t vertexId)
+    __attribute__((weak));
+
+static bool geozoneIndexValid(uint8_t index)
+{
+    return index < MAX_GEOZONES_IN_CONFIG;
+}
+
+static int handleGeozoneRead(const mspPacket_t *request, uint8_t *reply,
+                             int replySize)
+{
+    const geoZoneConfig_t *zone;
+    uint8_t index;
+
+    if (request->dataSize < 1 || replySize < MSP_FC_GEOZONE_REPLY_SIZE) {
+        return -1;
+    }
+    index = request->payload[0];
+    if (!geozoneIndexValid(index)) {
+        return -1;
+    }
+    zone = geoZonesConfigAt(index);
+    reply[0] = index;
+    reply[1] = zone->type;
+    reply[2] = zone->shape;
+    putU32(&reply[3], (uint32_t)zone->minAltitude);
+    putU32(&reply[7], (uint32_t)zone->maxAltitude);
+    reply[11] = zone->isSealevelRef ? 1U : 0U;
+    reply[12] = zone->fenceAction;
+    reply[13] = zone->vertexCount;
+    return MSP_FC_GEOZONE_REPLY_SIZE;
+}
+
+static int handleGeozoneSet(const mspPacket_t *request, uint8_t *reply,
+                            int replySize)
+{
+    const uint8_t *payload = request->payload;
+    geoZoneConfig_t *zone;
+    uint8_t index;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_GEOZONE_REPLY_SIZE) {
+        return -1;
+    }
+    index = payload[0];
+    if (!geozoneIndexValid(index) || geozoneResetVertices == NULL) {
+        return -1;
+    }
+    geozoneResetVertices((int8_t)index, -1);
+    zone = geoZonesConfigMutable(index);
+    zone->type = payload[1];
+    zone->shape = payload[2];
+    zone->minAltitude = (int32_t)readU32(&payload[3]);
+    zone->maxAltitude = (int32_t)readU32(&payload[7]);
+    zone->isSealevelRef = payload[11] != 0;
+    zone->fenceAction = payload[12];
+    zone->vertexCount = payload[13];
+    return 0;
+}
+
+static int handleGeozoneVertexRead(const mspPacket_t *request, uint8_t *reply,
+                                   int replySize)
+{
+    const geoZoneConfig_t *zone;
+    const vertexConfig_t *vertex;
+    int8_t vertexIdx;
+    int8_t radiusIdx;
+    uint8_t zoneId;
+    uint8_t vertexId;
+    int needed;
+
+    if (request->dataSize < 2 || replySize < MSP_FC_GEOZONE_VERTEX_REPLY_SIZE) {
+        return -1;
+    }
+    zoneId = request->payload[0];
+    vertexId = request->payload[1];
+    if (!geozoneIndexValid(zoneId) || geozoneGetVertexIdx == NULL) {
+        return -1;
+    }
+    vertexIdx = geozoneGetVertexIdx(zoneId, vertexId);
+    if (vertexIdx < 0) {
+        return -1;
+    }
+    zone = geoZonesConfigAt(zoneId);
+    needed = zone->shape == GEOZONE_SHAPE_CIRCULAR
+                 ? MSP_FC_GEOZONE_VERTEX_RADIUS_SIZE
+                 : MSP_FC_GEOZONE_VERTEX_REPLY_SIZE;
+    if (replySize < needed) {
+        return -1;
+    }
+    radiusIdx = -1;
+    if (zone->shape == GEOZONE_SHAPE_CIRCULAR) {
+        radiusIdx = geozoneGetVertexIdx(zoneId, (uint8_t)(vertexId + 1));
+        if (radiusIdx < 0) {
+            return -1;
+        }
+    }
+    vertex = geoZoneVerticesAt((uint8_t)vertexIdx);
+    reply[0] = (uint8_t)vertex->zoneId;
+    reply[1] = vertex->idx;
+    putU32(&reply[2], (uint32_t)vertex->lat);
+    putU32(&reply[6], (uint32_t)vertex->lon);
+    if (radiusIdx >= 0) {
+        putU32(&reply[10],
+               (uint32_t)geoZoneVerticesAt((uint8_t)radiusIdx)->lat);
+    }
+    return needed;
+}
+
+static int handleGeozoneVertexSet(const mspPacket_t *request, uint8_t *reply,
+                                  int replySize)
+{
+    const uint8_t *payload = request->payload;
+    uint8_t zoneId;
+    uint8_t vertexId;
+    int32_t lat;
+    int32_t lon;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != MSP_FC_GEOZONE_VERTEX_REPLY_SIZE &&
+        request->dataSize != MSP_FC_GEOZONE_VERTEX_RADIUS_SIZE) {
+        return -1;
+    }
+    zoneId = payload[0];
+    if (!geozoneIndexValid(zoneId) || geozoneSetVertex == NULL) {
+        return -1;
+    }
+    vertexId = payload[1];
+    lat = (int32_t)readU32(&payload[2]);
+    lon = (int32_t)readU32(&payload[6]);
+    if (!geozoneSetVertex(zoneId, vertexId, lat, lon)) {
+        return -1;
+    }
+    if (geoZonesConfigAt(zoneId)->shape == GEOZONE_SHAPE_CIRCULAR) {
+        if (request->dataSize != MSP_FC_GEOZONE_VERTEX_RADIUS_SIZE) {
+            return -1;
+        }
+        if (!geozoneSetVertex(zoneId, (uint8_t)(vertexId + 1),
+                              (int32_t)readU32(&payload[10]), 0)) {
+            return -1;
+        }
     }
     return 0;
 }
@@ -6150,6 +6320,14 @@ static const mspFcCommand_t s_commands[] = {
      sizeInavServoConfig, writeInavServoConfig, NULL},
     {MSP2_INAV_SET_SERVO_CONFIG, "MSP2_INAV_SET_SERVO_CONFIG", 0, NULL, NULL,
      handleInavServoConfigSet},
+    {MSP2_INAV_GEOZONE, "MSP2_INAV_GEOZONE", MSP_FC_SIZE_DYNAMIC, NULL, NULL,
+     handleGeozoneRead},
+    {MSP2_INAV_SET_GEOZONE, "MSP2_INAV_SET_GEOZONE", 0, NULL, NULL,
+     handleGeozoneSet},
+    {MSP2_INAV_GEOZONE_VERTEX, "MSP2_INAV_GEOZONE_VERTEX", MSP_FC_SIZE_DYNAMIC,
+     NULL, NULL, handleGeozoneVertexRead},
+    {MSP2_INAV_SET_GEOZONE_VERTEX, "MSP2_INAV_SET_GEOZONE_VERTEX", 0, NULL,
+     NULL, handleGeozoneVertexSet},
     {MSP2_INAV_SET_RATE_PROFILE, "MSP2_INAV_SET_RATE_PROFILE", 0, NULL, NULL,
      handleRateProfileSet},
     {MSP2_INAV_AIR_SPEED, "MSP2_INAV_AIR_SPEED", MSP_FC_AIR_SPEED_SIZE, NULL,
