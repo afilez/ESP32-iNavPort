@@ -129,12 +129,6 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 /* X-Plane plugin disconnect frame: simulator version 1 with flags 0. */
 #define MSP_FC_SIMULATOR_DISCONNECT_VERSION 1
 #define MSP_FC_SIMULATOR_FULL_BATTERY 126u
-#define MSP_FC_HITL_ENABLE       (1u << 0)
-#define MSP_FC_HITL_USE_IMU      (1u << 3)
-#define MSP_FC_HITL_HAS_NEW_GPS_DATA (1u << 4)
-#define MSP_FC_HITL_EXT_BATTERY_VOLTAGE (1u << 5)
-#define MSP_FC_HITL_AIRSPEED     (1u << 6)
-#define MSP_FC_HITL_EXTENDED_FLAGS (1u << 7)
 /* version+flags, GPS, attitude, accel, gyro, baro and mag (fc_msp.c:3990-4065). */
 #define MSP_FC_SIMULATOR_BASE_SIZE (2 + 24 + 6 + 6 + 6 + 4 + 6)
 #define MSP_FC_SIMULATOR_OSD_SIZE 400u
@@ -3981,15 +3975,15 @@ static uint16_t simulatorPayloadSize(uint8_t flags)
 {
     uint16_t size = MSP_FC_SIMULATOR_BASE_SIZE;
 
-    if ((flags & MSP_FC_HITL_EXT_BATTERY_VOLTAGE) != 0) {
+    if ((flags & HIL_FLAG_EXT_BATTERY_VOLTAGE) != 0) {
         size += 1;
     }
-    if ((flags & MSP_FC_HITL_AIRSPEED) != 0) {
+    if ((flags & HIL_FLAG_AIRSPEED) != 0) {
         size += 2;
-    } else if ((flags & MSP_FC_HITL_EXTENDED_FLAGS) != 0) {
+    } else if ((flags & HIL_FLAG_EXTENDED_FLAGS) != 0) {
         size += 2;
     }
-    if ((flags & MSP_FC_HITL_EXTENDED_FLAGS) != 0) {
+    if ((flags & HIL_FLAG_EXTENDED_FLAGS) != 0) {
         size += 1;
     }
     return size;
@@ -4096,7 +4090,7 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
     if (size != simulatorPayloadSize(flags)) {
         return -1;
     }
-    active = (flags & MSP_FC_HITL_ENABLE) != 0;
+    active = (flags & HIL_FLAG_ENABLE) != 0;
     (void)hilSetActive(active);
 
     if (active) {
@@ -4106,12 +4100,12 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
          * acceleration therefore always starts 6 bytes later.
          */
         hilSetSimulatorFlags(flags);
-        if ((flags & MSP_FC_HITL_HAS_NEW_GPS_DATA) != 0 &&
+        if ((flags & HIL_FLAG_HAS_NEW_GPS_DATA) != 0 &&
             feature(FEATURE_GPS) && (uint32_t)2u + 24u <= size) {
             hitlInjectGpsBlock(&p[2]);
         }
         offset = 2 + 24;
-        if ((flags & MSP_FC_HITL_USE_IMU) == 0 &&
+        if ((flags & HIL_FLAG_USE_IMU) == 0 &&
             (uint32_t)offset + 6u <= size) {
             int16_t truthRoll = (int16_t)readLeU16(&p[offset]);
             int16_t truthPitch = (int16_t)readLeU16(&p[offset + 2]);
@@ -4168,23 +4162,23 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
         }
 
         offset = MSP_FC_SIMULATOR_BASE_SIZE;
-        if ((flags & MSP_FC_HITL_EXT_BATTERY_VOLTAGE) != 0) {
+        if ((flags & HIL_FLAG_EXT_BATTERY_VOLTAGE) != 0) {
             hilInjectVbat(p[offset++]);
         } else {
             hilInjectVbat(MSP_FC_SIMULATOR_FULL_BATTERY);
         }
 
-        if ((flags & MSP_FC_HITL_AIRSPEED) != 0) {
+        if ((flags & HIL_FLAG_AIRSPEED) != 0) {
             uint16_t airspeed = readLeU16(&p[offset]);
 
             offset += 2;
             hilInjectAirspeed(airspeed);
             mspSensorInjectAirspeedCms(airspeed);
-        } else if ((flags & MSP_FC_HITL_EXTENDED_FLAGS) != 0) {
+        } else if ((flags & HIL_FLAG_EXTENDED_FLAGS) != 0) {
             offset += 2;
         }
 
-        if ((flags & MSP_FC_HITL_EXTENDED_FLAGS) != 0) {
+        if ((flags & HIL_FLAG_EXTENDED_FLAGS) != 0) {
             uint16_t simulatorFlags = (uint16_t)flags |
                                       ((uint16_t)p[offset] << 8);
 

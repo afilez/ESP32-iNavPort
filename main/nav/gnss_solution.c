@@ -302,6 +302,9 @@ void gnssSolutionTick(void)
     if (hilIsActive != NULL && hilIsActive()) {
         if (hilGetSimulatorFlags != NULL &&
             (hilGetSimulatorFlags() & HIL_FLAG_GPS_TIMEOUT) != 0U) {
+            /* iNav assigns gpsStats.timeouts = 5 here; this tree only exposes
+             * an increment, so the HIL timeout counts once (declared
+             * divergence, no functional effect). */
             gnssStatsTimeout();
             s_state = GNSS_STATE_LOST;
             s_lastStateSwitchMs = nowMs;
