@@ -4,7 +4,9 @@
 #include "control/pid.h"
 #include "fc/logic_conditions.h"
 #include "hal_storage.h"
+#include "nav/geozone.h"
 #include "nav/mission.h"
+#include "nav/safehome.h"
 #include "nav/waypoint.h"
 #include "param.h"
 #include "osd/osd.h"
@@ -18,9 +20,9 @@
 
 #define BLOB_HEADER_SIZE 12u
 #define LEGACY_OFFSET    (BLOB_HEADER_SIZE + 2u)
-#define BLOB_MAX         8192u
+#define BLOB_MAX         12288u
 
-static uint8_t s_raw[5000];
+static uint8_t s_raw[BLOB_MAX];
 
 void setUp(void)
 {
@@ -73,12 +75,6 @@ static void writeU16(uint8_t *p, uint16_t v)
     p[1] = (uint8_t)((v >> 8) & 0xFFu);
 }
 
-static uint32_t readU32(const uint8_t *p)
-{
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
 static void writeU32(uint8_t *p, uint32_t v)
 {
     p[0] = (uint8_t)(v & 0xFFu);
@@ -124,16 +120,6 @@ static size_t findPgBlock(const uint8_t *blob, size_t length, uint8_t id,
     return 0u;
 }
 
-static void removePgBlock(uint8_t *blob, size_t *length, uint8_t id)
-{
-    size_t wire = 0u;
-    size_t offset = findPgBlock(blob, *length, id, &wire);
-
-    TEST_ASSERT_TRUE(offset != 0u);
-    memmove(blob + offset, blob + offset + wire, *length - offset - wire);
-    *length -= wire;
-    writeU16(blob + 6, (uint16_t)(*length - BLOB_HEADER_SIZE));
-}
 
 static void writeMissionRecord(uint8_t *dst, const waypoint_t *wp)
 {
@@ -170,21 +156,6 @@ static void buildThreePointMission(uint8_t *block)
     writeMissionRecord(block + 2U * WAYPOINT_MISSION_RECORD_SIZE, &wp);
 }
 
-/* A true older blob lacks the appended parameters; rewrite them to their
- * compiled defaults before recomputing both CRCs. */
-static void writeLegacyParam(uint8_t *blob, size_t paramCount, size_t row,
-                             uint32_t value)
-{
-    size_t legacyOffset = BLOB_HEADER_SIZE + 2u;
-    uint16_t legacyLength = readU16(blob + BLOB_HEADER_SIZE);
-    uint32_t legacyCrc;
-
-    TEST_ASSERT_TRUE(row < paramCount);
-    writeU32(blob + legacyOffset + row * 4u, value);
-    legacyCrc = crc32(blob + legacyOffset, legacyLength);
-    writeU32(blob + legacyOffset + legacyLength, legacyCrc);
-    writeU32(blob + 8, crc32(blob + BLOB_HEADER_SIZE, 2u + legacyLength));
-}
 
 static void assertMagNeutral(void)
 {
@@ -206,189 +177,14 @@ static void assertMagNeutral(void)
     TEST_ASSERT_FALSE(paramGet("mag_ofs_x", &value));
 }
 
-static size_t paramRow(const char *name)
-{
-    for (int i = 0; i < paramCount(); ++i) {
-        const paramDef_t *p = paramAt(i);
 
-        if (p != NULL && strcmp(p->name, name) == 0) {
-            return (size_t)i;
-        }
-    }
-    TEST_FAIL_MESSAGE("parameter not found");
-    return 0;
-}
 
-static void insertLegacyValue(uint32_t *values, size_t *count, size_t at,
-                              uint32_t value)
-{
-    TEST_ASSERT_TRUE(at <= *count);
-    memmove(&values[at + 1u], &values[at],
-            (*count - at) * sizeof(values[0]));
-    values[at] = value;
-    ++(*count);
-}
 
-/*
- * Rewrite the current v31 legacy segment as an older parameter layout.
- * baseEnd is the last v31 row copied; the six old MAG rows are inserted before
- * serial_port_0_function, the v28 axis pair after them, the v25 pid run after
- * that, and the v27 imu pair after led_brightness.
- */
-static void convertBlobToLegacy(uint8_t *blob, size_t *length, size_t baseEnd,
-                                bool insertAxis, bool insertPid,
-                                bool insertImu)
-{
-    static const uint32_t magDefaults[6] = {
-        12345, 12345, 12345, 12345, 12345, 12345
-    };
-    static const uint32_t axisDefaults[2] = { 0, 4 };
-    static const uint32_t pidDefaults[12] = {
-        3277, 6554, 0, 0, 3277, 6554, 0, 0, 19661, 6554, 0, 0
-    };
-    static const uint32_t imuDefaults[2] = { 0, 6 };
-    const size_t legacyOffset = BLOB_HEADER_SIZE + 2u;
-    uint16_t legacyLength = readU16(blob + BLOB_HEADER_SIZE);
-    size_t oldParamBytes = (size_t)paramCount() * 4u;
-    size_t count = baseEnd + 1u;
-    size_t newParamBytes;
-    size_t fixedBytes;
-    size_t newLegacyLength;
-    uint32_t values[384];
-    size_t serial = paramRow("serial_port_0_function");
-    size_t led = paramRow("led_brightness");
 
-    TEST_ASSERT_TRUE(count <= sizeof(values) / sizeof(values[0]));
-    TEST_ASSERT_TRUE((size_t)legacyLength >= oldParamBytes);
-    for (size_t i = 0; i < count; ++i) {
-        values[i] = readU32(blob + legacyOffset + i * 4u);
-    }
 
-    for (size_t i = 0; i < 6u; ++i) {
-        insertLegacyValue(values, &count, serial + i, magDefaults[i]);
-    }
-    if (insertAxis) {
-        for (size_t i = 0; i < 2u; ++i) {
-            insertLegacyValue(values, &count, serial + 6u + i,
-                              axisDefaults[i]);
-        }
-    }
-    if (insertPid) {
-        for (size_t i = 0; i < 12u; ++i) {
-            insertLegacyValue(values, &count, serial + 8u + i,
-                              pidDefaults[i]);
-        }
-    }
-    if (insertImu) {
-        size_t imuAt = led + 6u + (insertAxis ? 2u : 0u) +
-                       (insertPid ? 12u : 0u) + 1u;
 
-        for (size_t i = 0; i < 2u; ++i) {
-            insertLegacyValue(values, &count, imuAt + i, imuDefaults[i]);
-        }
-    }
 
-    newParamBytes = count * 4u;
-    fixedBytes = (size_t)legacyLength - oldParamBytes;
-    newLegacyLength = newParamBytes + fixedBytes;
-    memmove(blob + legacyOffset + newParamBytes,
-            blob + legacyOffset + oldParamBytes,
-            *length - (legacyOffset + oldParamBytes));
-    for (size_t i = 0; i < count; ++i) {
-        writeU32(blob + legacyOffset + i * 4u, values[i]);
-    }
-    writeU16(blob + BLOB_HEADER_SIZE, (uint16_t)newLegacyLength);
-    writeU32(blob + legacyOffset + newLegacyLength,
-             crc32(blob + legacyOffset, newLegacyLength));
-    *length += newParamBytes - oldParamBytes;
-    writeU16(blob + 6, (uint16_t)(*length - BLOB_HEADER_SIZE));
-    writeU32(blob + 8, crc32(blob + BLOB_HEADER_SIZE, 2u + newLegacyLength));
-}
 
-static void convertBlobToV25Params(uint8_t *blob, size_t *length)
-{
-    convertBlobToLegacy(blob, length,
-                        paramRow("geozone_safehome_as_inclusive"),
-                        true, true, true);
-}
-
-static void convertBlobToV27Params(uint8_t *blob, size_t *length)
-{
-    convertBlobToLegacy(blob, length,
-                        paramRow("geozone_safehome_as_inclusive"),
-                        true, false, true);
-}
-
-static void convertBlobToV28Params(uint8_t *blob, size_t *length)
-{
-    convertBlobToLegacy(blob, length,
-                        paramRow("geozone_safehome_as_inclusive"),
-                        true, false, false);
-}
-
-static void convertBlobToV29Params(uint8_t *blob, size_t *length)
-{
-    convertBlobToLegacy(blob, length, paramRow("mag_declination") - 1u,
-                        false, false, false);
-}
-
-static void convertBlobToV30Params(uint8_t *blob, size_t *length)
-{
-    convertBlobToLegacy(blob, length, paramRow("mag_declination"),
-                        false, false, false);
-}
-
-/*
- * Narrow the current 1080-byte PG 14 record to the 168-byte v25 record.  The
- * gains come from bank_mc; v24 and older leave pidControllerType as the
- * padding byte it was, v25 keeps it.
- */
-static void convertPidBlockToV25(uint8_t *blob, size_t *length,
-                                 bool keepControllerType)
-{
-    size_t wire = 0;
-    size_t offset = findPgBlock(blob, *length, 14u, &wire);
-    size_t newWire = STORAGE_PG_HEADER_SIZE + PID_PROFILES_V25_BLOB_SIZE;
-    uint8_t legacy[PID_PROFILES_V25_BLOB_SIZE];
-
-    TEST_ASSERT_TRUE(offset != 0u);
-    TEST_ASSERT_EQUAL_UINT16(PID_PROFILES_BLOB_SIZE,
-                             readU16(blob + offset + 2u));
-    memset(legacy, 0, sizeof(legacy));
-    for (int i = 0; i < MAX_PID_PROFILE_COUNT; i++) {
-        pidProfile_t profile;
-        uint8_t *dst = legacy + (size_t)i * 56u;
-
-        memcpy(&profile,
-               blob + offset + STORAGE_PG_HEADER_SIZE +
-                   (size_t)i * sizeof(profile),
-               sizeof(profile));
-        writeU32(dst + 0u, (uint32_t)profile.bank_mc.pid[PID_ROLL].P);
-        writeU32(dst + 4u, (uint32_t)profile.bank_mc.pid[PID_ROLL].I);
-        writeU32(dst + 8u, (uint32_t)profile.bank_mc.pid[PID_ROLL].D);
-        writeU32(dst + 12u, (uint32_t)profile.bank_mc.pid[PID_ROLL].FF);
-        writeU32(dst + 16u, (uint32_t)profile.bank_mc.pid[PID_PITCH].P);
-        writeU32(dst + 20u, (uint32_t)profile.bank_mc.pid[PID_PITCH].I);
-        writeU32(dst + 24u, (uint32_t)profile.bank_mc.pid[PID_PITCH].D);
-        writeU32(dst + 28u, (uint32_t)profile.bank_mc.pid[PID_PITCH].FF);
-        writeU32(dst + 32u, (uint32_t)profile.bank_mc.pid[PID_YAW].P);
-        writeU32(dst + 36u, (uint32_t)profile.bank_mc.pid[PID_YAW].I);
-        writeU32(dst + 40u, (uint32_t)profile.bank_mc.pid[PID_YAW].D);
-        writeU32(dst + 44u, (uint32_t)profile.bank_mc.pid[PID_YAW].FF);
-        writeU16(dst + 48u, (uint16_t)profile.max_angle_inclination[0]);
-        writeU16(dst + 50u, (uint16_t)profile.max_angle_inclination[1]);
-        writeU16(dst + 52u, (uint16_t)profile.fixedWingReferenceAirspeed);
-        dst[54] = keepControllerType ? profile.pidControllerType : 0u;
-    }
-
-    memmove(blob + offset + newWire, blob + offset + wire,
-            *length - offset - wire);
-    memcpy(blob + offset + STORAGE_PG_HEADER_SIZE, legacy, sizeof(legacy));
-    writeU16(blob + offset + 2u, (uint16_t)PID_PROFILES_V25_BLOB_SIZE);
-    writeU32(blob + offset + 4u, crc32(legacy, sizeof(legacy)));
-    *length -= wire - newWire;
-    writeU16(blob + 6, (uint16_t)(*length - BLOB_HEADER_SIZE));
-}
 
 static void test_empty_store_keeps_defaults(void)
 {
@@ -679,111 +475,7 @@ static void test_pwm_range_round_trip(void)
     TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
 }
 
-static void test_v11_blob_carries_logic_conditions(void)
-{
-    uint8_t blob[BLOB_MAX];
-    size_t length = 0;
-    int32_t applied = 0;
-    int32_t value = 0;
-    logicCondition_t written;
-    logicCondition_t readBack;
-    size_t expectedLength;
 
-    memset(&written, 0, sizeof(written));
-    written.enabled = 1;
-    written.activatorId = 4;
-    written.operation = 14;
-    written.operandA.type = 2;
-    written.operandA.value = -1234;
-    written.operandB.type = 3;
-    written.operandB.value = 98765;
-    written.flags = 0x02;
-
-    TEST_ASSERT_TRUE(logicConditionsSet(12, &written));
-    TEST_ASSERT_TRUE(paramSet("att_kp", 4321, &applied));
-    TEST_ASSERT_TRUE(storageSave());
-
-    length = readStored(blob, sizeof(blob));
-    expectedLength = BLOB_HEADER_SIZE + 2u +
-                     (size_t)paramCount() * 4u +
-                     LOGIC_CONDITION_BLOB_SIZE + LED_CONFIG_BLOB_SIZE +
-                     STORAGE_SERIAL_BLOCK_SIZE + STORAGE_RX2_BLOCK_SIZE +
-                     MSP_LEGACY_CONFIG_BLOB_SIZE + 4u +
-                     PG_BLOCK_BLOB_SIZE_TOTAL + STORAGE_PG_BLOCK_COUNT * 8u;
-    TEST_ASSERT_EQUAL_size_t(expectedLength, length);
-    TEST_ASSERT_EQUAL_UINT16(STORAGE_VERSION, (uint16_t)(blob[4] | (blob[5] << 8)));
-    TEST_ASSERT_EQUAL_UINT16((uint16_t)(expectedLength - BLOB_HEADER_SIZE),
-                             (uint16_t)(blob[6] | (blob[7] << 8)));
-
-    TEST_ASSERT_TRUE(paramDefaults());
-    logicConditionsInit();
-    TEST_ASSERT_TRUE(storageLoad());
-
-    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(4321, value);
-    TEST_ASSERT_TRUE(logicConditionsGet(12, &readBack));
-    TEST_ASSERT_EQUAL_MEMORY(&written, &readBack, sizeof(written));
-    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
-}
-
-static void test_v12_led_block_round_trip(void)
-{
-    uint8_t blob[BLOB_MAX];
-    size_t length = 0;
-    ledConfig_t config;
-    ledConfig_t readBack;
-    ledHsv_t color = {123, 45, 67};
-    const ledConfig_t *stored;
-
-    memset(&config, 0, sizeof(config));
-    config.position = 0x2A;
-    config.function = 0x11;
-    config.overlay = 0x05;
-    config.color = 0x0D;
-    config.direction = 0x21;
-    config.params = 0x33;
-
-    TEST_ASSERT_TRUE(ledConfigSet(7, &config));
-    TEST_ASSERT_TRUE(ledConfigSetColor(3, &color));
-    TEST_ASSERT_TRUE(ledConfigSetModeColor(2, 4, 9));
-    TEST_ASSERT_TRUE(ledConfigSetSpecialColor(8, 12));
-    TEST_ASSERT_TRUE(ledConfigSetVisualBeeper(true));
-
-    TEST_ASSERT_TRUE(storageSave());
-    length = readStored(blob, sizeof(blob));
-    TEST_ASSERT_EQUAL_size_t(BLOB_HEADER_SIZE + 2u +
-                                 (size_t)paramCount() * 4u +
-                                 LOGIC_CONDITION_BLOB_SIZE +
-                                 LED_CONFIG_BLOB_SIZE +
-                                 STORAGE_SERIAL_BLOCK_SIZE +
-                                 STORAGE_RX2_BLOCK_SIZE +
-                                 MSP_LEGACY_CONFIG_BLOB_SIZE +
-                                 4u + PG_BLOCK_BLOB_SIZE_TOTAL + STORAGE_PG_BLOCK_COUNT * 8u,
-                             length);
-
-    ledConfigInit();
-    TEST_ASSERT_TRUE(ledConfigSetVisualBeeper(false));
-    TEST_ASSERT_TRUE(paramDefaults());
-    TEST_ASSERT_TRUE(storageLoad());
-    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
-
-    stored = ledConfigGet(7);
-    TEST_ASSERT_NOT_NULL(stored);
-    TEST_ASSERT_EQUAL_UINT16(0x2A, stored->position);
-    TEST_ASSERT_EQUAL_UINT16(0x11, stored->function);
-    TEST_ASSERT_EQUAL_UINT16(0x05, stored->overlay);
-    TEST_ASSERT_EQUAL_UINT16(0x0D, stored->color);
-    TEST_ASSERT_EQUAL_UINT16(0x21, stored->direction);
-    TEST_ASSERT_EQUAL_UINT16(0x33, stored->params);
-    TEST_ASSERT_EQUAL_UINT16(123, ledConfigColor(3)->h);
-    TEST_ASSERT_EQUAL_UINT8(45, ledConfigColor(3)->s);
-    TEST_ASSERT_EQUAL_UINT8(67, ledConfigColor(3)->v);
-    TEST_ASSERT_EQUAL_UINT8(9, ledConfigModeColor(2, 4));
-    TEST_ASSERT_EQUAL_UINT8(12, ledConfigSpecialColor(8));
-    TEST_ASSERT_TRUE(ledConfigVisualBeeper());
-
-    (void)readBack;
-}
 
 static void test_truncated_led_block_rejected(void)
 {
@@ -799,29 +491,6 @@ static void test_truncated_led_block_rejected(void)
     TEST_ASSERT_EQUAL_UINT32(1, storageErrorCount());
 }
 
-static void test_v10_blob_without_logic_block_rejected(void)
-{
-    uint8_t blob[BLOB_MAX];
-    uint8_t v10[BLOB_MAX];
-    size_t length = 0;
-    const size_t v10Payload = 177u * 4u;
-    int32_t applied = 0;
-
-    TEST_ASSERT_TRUE(paramSet("att_kp", 1357, &applied));
-    TEST_ASSERT_TRUE(storageSave());
-    length = readStored(blob, sizeof(blob));
-    TEST_ASSERT_TRUE(length > BLOB_HEADER_SIZE + v10Payload);
-
-    memcpy(v10, blob, BLOB_HEADER_SIZE + v10Payload);
-    writeU16(v10 + 4, STORAGE_VERSION_LOGIC_BLOCK);
-    writeU16(v10 + 6, (uint16_t)v10Payload);
-    writeU32(v10 + 8, crc32(v10 + BLOB_HEADER_SIZE, v10Payload));
-    writeStored(v10, BLOB_HEADER_SIZE + v10Payload);
-
-    TEST_ASSERT_FALSE(storageLoad());
-    TEST_ASSERT_EQUAL_UINT32(1, storageErrorCount());
-    assertDefaults();
-}
 
 /*
  * The 0x2023 handler validates `index` and the 14-byte record and then calls
@@ -938,7 +607,6 @@ static void test_rx2_block_round_trip(void)
 static void test_osd_layout_round_trip(void)
 {
     osdLayoutsConfig_t *layouts;
-    int32_t applied = 0;
 
     layouts = osdLayouts();
     TEST_ASSERT_NOT_NULL(layouts);
@@ -963,97 +631,7 @@ static void test_osd_layout_round_trip(void)
     TEST_ASSERT_EQUAL_UINT16(OSD_POS(7, 9), layouts->item_pos[2][OSD_ALTITUDE]);
 }
 
-/*
- * A version 20 blob carries fourteen PG blocks and no OSD layout.  It must
- * still load: the other blocks keep their values and the missing layout block
- * falls back to the factory positions instead of keeping stale RAM.
- */
-static void test_v20_blob_without_osd_block_loads(void)
-{
-    uint8_t blob[BLOB_MAX];
-    size_t length = 0;
-    size_t v20Length;
-    int32_t applied = 0;
-    int32_t value = 0;
 
-    TEST_ASSERT_TRUE(paramSet("att_kp", 777, &applied));
-    systemConfig.current_profile_index = 2;
-    osdLayouts()->item_pos[0][OSD_ALTITUDE] = OSD_POS(5, 5) | OSD_VISIBLE_FLAG;
-    TEST_ASSERT_TRUE(storageSave());
-    length = readStored(blob, sizeof(blob));
-
-    /* A version 20 blob carries neither the OSD block nor the mission block. */
-    convertBlobToV25Params(blob, &length);
-    removePgBlock(blob, &length, 57u);
-    removePgBlock(blob, &length, 58u);
-    v20Length = length;
-    writeU16(blob + 4, STORAGE_VERSION_OSD_LAYOUTS);
-    writeU16(blob + 6, (uint16_t)(v20Length - BLOB_HEADER_SIZE));
-    writeStored(blob, v20Length);
-
-    TEST_ASSERT_TRUE(storageLoad());
-    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
-    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
-
-    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(777, value);
-    TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_profile_index);
-    TEST_ASSERT_EQUAL_UINT16(OSD_POS(1, 0) | OSD_VISIBLE_FLAG,
-                             osdLayouts()->item_pos[0][OSD_ALTITUDE]);
-}
-
-/*
- * A version 21 blob shares the container and the block set with version 22.
- * It must load without any block being reset: the parameter payload, the
- * legacy logic block, a PG block carried in a PG record and the OSD layouts
- * block all keep their values.
- */
-static void test_v21_blob_loads_unchanged(void)
-{
-    uint8_t blob[BLOB_MAX];
-    size_t length = 0;
-    int32_t applied = 0;
-    int32_t value = 0;
-    logicCondition_t condition;
-    logicCondition_t readBack;
-
-    memset(&condition, 0, sizeof(condition));
-    condition.enabled = 1;
-    condition.activatorId = 4;
-    condition.operation = 14;
-    condition.operandA.type = 2;
-    condition.operandA.value = -1234;
-    condition.operandB.type = 3;
-    condition.operandB.value = 98765;
-    condition.flags = 0x02;
-
-    TEST_ASSERT_TRUE(logicConditionsSet(3, &condition));
-    TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
-    systemConfig.current_profile_index = 2;
-    osdLayouts()->item_pos[0][OSD_ALTITUDE] = OSD_POS(6, 7) | OSD_VISIBLE_FLAG;
-    TEST_ASSERT_TRUE(storageSave());
-
-    length = readStored(blob, sizeof(blob));
-    convertBlobToV25Params(blob, &length);
-    writeU16(blob + 4, STORAGE_VERSION_V21);
-    writeStored(blob, length);
-
-    TEST_ASSERT_TRUE(paramDefaults());
-    logicConditionsInit();
-    pgResetAll();
-
-    TEST_ASSERT_TRUE(storageLoad());
-    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
-    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
-
-    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(4242, value);
-    TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_profile_index);
-    TEST_ASSERT_EQUAL_UINT16(OSD_POS(6, 7) | OSD_VISIBLE_FLAG,
-                             osdLayouts()->item_pos[0][OSD_ALTITUDE]);
-    TEST_ASSERT_TRUE(logicConditionsGet(3, &readBack));
-    TEST_ASSERT_EQUAL_MEMORY(&condition, &readBack, sizeof(condition));
-}
 
 /* The current blob round-trips every block, including the rc controls one. */
 static void test_current_blob_loads_identically(void)
@@ -1096,59 +674,159 @@ static void test_current_blob_loads_identically(void)
 }
 
 /*
- * A version 22 blob predates both the rc controls block and the three appended
- * parameters.  Removing the block and restoring their compiled values in the
- * legacy segment models that blob: every pre-existing value keeps its value,
- * the missing block loads its defaults and no block reset is counted.
+ * The pre-change table had 375 rows while the current one has 371.  A blob
+ * that still claims version 31 but carries the old row count must be rejected
+ * wholesale instead of being read positionally.
  */
-static void test_v22_blob_loads_with_rc_controls_defaults(void)
+static void test_pre_change_blob_invalid(void)
 {
+    static const size_t preChangeRows = 375u;
     uint8_t blob[BLOB_MAX];
-    size_t length = 0;
-    size_t count = (size_t)paramCount();
+    size_t length;
+    const size_t legacyOffset = BLOB_HEADER_SIZE + 2u;
+    uint16_t oldLegacyLength;
+    size_t oldParamBytes;
+    size_t newParamBytes;
+    size_t delta;
+    uint16_t newLegacyLength;
     int32_t applied = 0;
     int32_t value = 0;
 
-    TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
-    TEST_ASSERT_TRUE(paramSet("airmode_type", 2, &applied));
-    TEST_ASSERT_TRUE(paramSet("airmode_throttle_threshold", 1300, &applied));
-    TEST_ASSERT_TRUE(paramSet("rx_min_usec", 1000, &applied));
-    systemConfig.current_profile_index = 2;
-    osdLayouts()->item_pos[0][OSD_ALTITUDE] = OSD_POS(6, 7) | OSD_VISIBLE_FLAG;
+    TEST_ASSERT_TRUE(paramSet("att_kp", 12345, &applied));
     TEST_ASSERT_TRUE(storageSave());
     length = readStored(blob, sizeof(blob));
 
-    writeLegacyParam(blob, count, paramRow("airmode_type"), 0u);
-    writeLegacyParam(blob, count, paramRow("airmode_throttle_threshold"), 1150u);
-    writeLegacyParam(blob, count, paramRow("rx_min_usec"), 885u);
-    convertBlobToV25Params(blob, &length);
-    removePgBlock(blob, &length, 25u);
-    writeU16(blob + 4, STORAGE_VERSION_V22);
+    oldLegacyLength = readU16(blob + BLOB_HEADER_SIZE);
+    oldParamBytes = (size_t)paramCount() * 4u;
+    newParamBytes = preChangeRows * 4u;
+    TEST_ASSERT_TRUE(oldLegacyLength > oldParamBytes);
+    TEST_ASSERT_TRUE(newParamBytes > oldParamBytes);
+    delta = newParamBytes - oldParamBytes;
+
+    memmove(blob + legacyOffset + newParamBytes,
+            blob + legacyOffset + oldParamBytes,
+            length - (legacyOffset + oldParamBytes));
+    memset(blob + legacyOffset + oldParamBytes, 0, delta);
+
+    newLegacyLength = (uint16_t)(oldLegacyLength + delta);
+    writeU16(blob + BLOB_HEADER_SIZE, newLegacyLength);
+    writeU32(blob + legacyOffset + newLegacyLength,
+             crc32(blob + legacyOffset, newLegacyLength));
+
+    length += delta;
+    writeU16(blob + 6, (uint16_t)(length - BLOB_HEADER_SIZE));
+    writeU32(blob + 8, crc32(blob + BLOB_HEADER_SIZE, 2u + newLegacyLength));
     writeStored(blob, length);
+
+    TEST_ASSERT_FALSE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(1, storageErrorCount());
+    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
+    TEST_ASSERT_EQUAL_INT32(32768, value);
+}
+
+/*
+ * The current container must round-trip the full geozone and safehome stores:
+ * 63 zone records, 126 vertices, 8 safehomes and the seven geozone_*
+ * parameters.
+ */
+static void test_current_geozone_and_safehome_round_trip(void)
+{
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    for (uint8_t i = 0; i < MAX_GEOZONES_IN_CONFIG; ++i) {
+        geoZoneConfig_t *zone = geoZonesConfigMutable(i);
+
+        zone->shape = (uint8_t)(i & 1u);
+        zone->type = (uint8_t)((i + 1u) & 1u);
+        zone->minAltitude = 100 + (int32_t)i;
+        zone->maxAltitude = 1000 + (int32_t)i;
+        zone->isSealevelRef = (i & 1u) != 0u;
+        zone->fenceAction = (uint8_t)(i % 4u);
+        zone->vertexCount = (uint8_t)(i % 3u);
+    }
+    for (uint8_t i = 0; i < MAX_VERTICES_IN_CONFIG; ++i) {
+        vertexConfig_t *vertex = geoZoneVerticesMutable(i);
+
+        vertex->zoneId = (int8_t)(i % MAX_GEOZONES_IN_CONFIG);
+        vertex->idx = (uint8_t)(i % 4u);
+        vertex->lat = 1000000 + (int32_t)i;
+        vertex->lon = -2000000 - (int32_t)i;
+    }
+    for (uint8_t i = 0; i < MAX_SAFE_HOMES; ++i) {
+        navSafeHome_t *home = &safeHomeConfig[i];
+
+        home->enabled = (uint8_t)(i & 1u);
+        home->lat = 3000000 + (int32_t)i;
+        home->lon = 4000000 + (int32_t)i;
+    }
+
+    TEST_ASSERT_TRUE(paramSet("geozone_detection_distance", 123456, &applied));
+    TEST_ASSERT_TRUE(paramSet("geozone_avoid_altitude_range", 6000, &applied));
+    TEST_ASSERT_TRUE(
+        paramSet("geozone_safe_altitude_distance", 2500, &applied));
+    TEST_ASSERT_TRUE(paramSet("geozone_safehome_as_inclusive", 1, &applied));
+    TEST_ASSERT_TRUE(paramSet("geozone_safehome_zone_action", 3, &applied));
+    TEST_ASSERT_TRUE(paramSet("geozone_mr_stop_distance", 9000, &applied));
+    TEST_ASSERT_TRUE(paramSet("geozone_no_way_home_action", 1, &applied));
+
+    TEST_ASSERT_TRUE(storageSave());
 
     TEST_ASSERT_TRUE(paramDefaults());
     pgResetAll();
+    safehomeReset();
+    TEST_ASSERT_EQUAL_UINT8(0, geoZonesConfigMutable(1)->shape);
+    TEST_ASSERT_EQUAL_INT8(-1, geoZoneVerticesMutable(1)->zoneId);
+    TEST_ASSERT_EQUAL_UINT8(0, safeHomeConfig[1].enabled);
 
     TEST_ASSERT_TRUE(storageLoad());
     TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
     TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
 
-    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(4242, value);
-    TEST_ASSERT_TRUE(paramGet("airmode_type", &value));
-    TEST_ASSERT_EQUAL_INT32(0, value);
-    TEST_ASSERT_TRUE(paramGet("airmode_throttle_threshold", &value));
-    TEST_ASSERT_EQUAL_INT32(1150, value);
-    TEST_ASSERT_TRUE(paramGet("rx_min_usec", &value));
-    TEST_ASSERT_EQUAL_INT32(885, value);
-    TEST_ASSERT_TRUE(paramGet("servo_autotrim_rotation_limit", &value));
-    TEST_ASSERT_EQUAL_INT32(15, value);
-    TEST_ASSERT_EQUAL_UINT8(0, rcControlsConfig.airmodeHandlingType);
-    TEST_ASSERT_EQUAL_UINT16(1150, rcControlsConfig.airmodeThrottleThreshold);
-    TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_profile_index);
-    TEST_ASSERT_EQUAL_UINT16(OSD_POS(6, 7) | OSD_VISIBLE_FLAG,
-                             osdLayouts()->item_pos[0][OSD_ALTITUDE]);
+    for (uint8_t i = 0; i < MAX_GEOZONES_IN_CONFIG; ++i) {
+        const geoZoneConfig_t *zone = geoZonesConfigAt(i);
+
+        TEST_ASSERT_EQUAL_UINT8((uint8_t)(i & 1u), zone->shape);
+        TEST_ASSERT_EQUAL_UINT8((uint8_t)((i + 1u) & 1u), zone->type);
+        TEST_ASSERT_EQUAL_INT32(100 + (int32_t)i, zone->minAltitude);
+        TEST_ASSERT_EQUAL_INT32(1000 + (int32_t)i, zone->maxAltitude);
+        TEST_ASSERT_EQUAL((i & 1u) != 0u, zone->isSealevelRef);
+        TEST_ASSERT_EQUAL_UINT8((uint8_t)(i % 4u), zone->fenceAction);
+        TEST_ASSERT_EQUAL_UINT8((uint8_t)(i % 3u), zone->vertexCount);
+    }
+    for (uint8_t i = 0; i < MAX_VERTICES_IN_CONFIG; ++i) {
+        const vertexConfig_t *vertex = geoZoneVerticesAt(i);
+
+        TEST_ASSERT_EQUAL_INT8((int8_t)(i % MAX_GEOZONES_IN_CONFIG),
+                               vertex->zoneId);
+        TEST_ASSERT_EQUAL_UINT8((uint8_t)(i % 4u), vertex->idx);
+        TEST_ASSERT_EQUAL_INT32(1000000 + (int32_t)i, vertex->lat);
+        TEST_ASSERT_EQUAL_INT32(-2000000 - (int32_t)i, vertex->lon);
+    }
+    for (uint8_t i = 0; i < MAX_SAFE_HOMES; ++i) {
+        const navSafeHome_t *home = &safeHomeConfig[i];
+
+        TEST_ASSERT_EQUAL_UINT8((uint8_t)(i & 1u), home->enabled);
+        TEST_ASSERT_EQUAL_INT32(3000000 + (int32_t)i, home->lat);
+        TEST_ASSERT_EQUAL_INT32(4000000 + (int32_t)i, home->lon);
+    }
+
+    TEST_ASSERT_TRUE(paramGet("geozone_detection_distance", &value));
+    TEST_ASSERT_EQUAL_INT32(123456, value);
+    TEST_ASSERT_TRUE(paramGet("geozone_avoid_altitude_range", &value));
+    TEST_ASSERT_EQUAL_INT32(6000, value);
+    TEST_ASSERT_TRUE(paramGet("geozone_safe_altitude_distance", &value));
+    TEST_ASSERT_EQUAL_INT32(2500, value);
+    TEST_ASSERT_TRUE(paramGet("geozone_safehome_as_inclusive", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+    TEST_ASSERT_TRUE(paramGet("geozone_safehome_zone_action", &value));
+    TEST_ASSERT_EQUAL_INT32(3, value);
+    TEST_ASSERT_TRUE(paramGet("geozone_mr_stop_distance", &value));
+    TEST_ASSERT_EQUAL_INT32(9000, value);
+    TEST_ASSERT_TRUE(paramGet("geozone_no_way_home_action", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
 }
+
 
 /*
  * The rc controls block resets only itself.  deadband is block-only, so a
@@ -1242,274 +920,10 @@ static void test_corrupt_osd_block_resets_only_that_block(void)
                              osdLayouts()->item_pos[0][OSD_ALTITUDE]);
 }
 
-/* The current PID block round-trips pidControllerType and the active bank. */
-static void test_v24_blob_defaults_pid_controller_type_to_auto(void)
-{
-    uint8_t blob[BLOB_MAX];
-    size_t length = 0;
-    int32_t applied = -1;
-    int32_t value = -1;
 
-    pidProfiles[0].bank_mc.pid[PID_ROLL].P = 12345;
-    pidProfilesGainsStoreToParam();
-    TEST_ASSERT_TRUE(paramSet("max_angle_inclination_rll", 600, &applied));
-    TEST_ASSERT_TRUE(paramSet("angle_kp", 9999, &applied));
-    TEST_ASSERT_TRUE(paramSet("pid_type", PID_TYPE_PIFF, NULL));
-    pidProfilesSyncControllerTypeFromParam();
 
-    {
-        const int32_t fwDefault = pidProfiles[0].bank_fw.pid[PID_ROLL].P;
 
-        TEST_ASSERT_TRUE(storageSave());
-        length = readStored(blob, sizeof(blob));
-        convertBlobToV25Params(blob, &length);
-        convertPidBlockToV25(blob, &length, false);
-        writeU16(blob + 4, STORAGE_VERSION_V24);
-        writeStored(blob, length);
 
-        TEST_ASSERT_TRUE(paramDefaults());
-        pgResetAll();
-        TEST_ASSERT_TRUE(storageLoad());
-        TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
-        TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
-
-        TEST_ASSERT_EQUAL_UINT8(PID_TYPE_AUTO,
-                                pidProfiles[0].pidControllerType);
-        TEST_ASSERT_EQUAL_INT32(pidGainFromWire(pidGainToWire(12345)),
-                                pidProfiles[0].bank_mc.pid[PID_ROLL].P);
-        TEST_ASSERT_EQUAL_INT32(fwDefault,
-                                pidProfiles[0].bank_fw.pid[PID_ROLL].P);
-        TEST_ASSERT_EQUAL_INT16(600, pidProfiles[0].max_angle_inclination[0]);
-        TEST_ASSERT_TRUE(paramGet("pid_type", &value));
-        TEST_ASSERT_EQUAL_INT32(PID_TYPE_AUTO, value);
-        TEST_ASSERT_TRUE(paramGet("angle_kp", &value));
-        TEST_ASSERT_EQUAL_INT32(9999, value);
-        assertMagNeutral();
-    }
-}
-
-/*
- * A version 29 blob carries the six old q15 MAG rows but lacks the new tail
- * mag_declination parameter.  Every surviving row keeps its stored value, the
- * old MAG rows are dropped to neutral raw zero/gain, mag_declination falls back
- * to 0, and a save after the load writes v31.
- */
-static void test_v29_blob_loads_with_default_declination(void)
-{
-    uint8_t blob[BLOB_MAX];
-    size_t length = 0;
-    int32_t applied = 0;
-    int32_t value = -1;
-
-    TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
-    TEST_ASSERT_TRUE(paramSet("accel_scale_z", 4242, &applied));
-    TEST_ASSERT_TRUE(paramSet("align_mag", 3, &applied));
-    TEST_ASSERT_TRUE(paramSet("led_brightness", 77, &applied));
-    TEST_ASSERT_TRUE(paramSet("mode_operator", 1, &applied));
-    TEST_ASSERT_TRUE(paramSet("mag_declination", 1234, &applied));
-    TEST_ASSERT_TRUE(storageSave());
-    length = readStored(blob, sizeof(blob));
-
-    convertBlobToV29Params(blob, &length);
-    writeU16(blob + 4, STORAGE_VERSION_V29);
-    writeStored(blob, length);
-
-    TEST_ASSERT_TRUE(paramDefaults());
-    pgResetAll();
-    TEST_ASSERT_TRUE(storageLoad());
-    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
-    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
-
-    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(4242, value);
-    TEST_ASSERT_TRUE(paramGet("accel_scale_z", &value));
-    TEST_ASSERT_EQUAL_INT32(4242, value);
-    TEST_ASSERT_TRUE(paramGet("align_mag", &value));
-    TEST_ASSERT_EQUAL_INT32(3, value);
-    TEST_ASSERT_TRUE(paramGet("magzero_x", &value));
-    TEST_ASSERT_EQUAL_INT32(0, value);
-    TEST_ASSERT_TRUE(paramGet("maggain_x", &value));
-    TEST_ASSERT_EQUAL_INT32(1024, value);
-    TEST_ASSERT_FALSE(paramGet("mag_scale_z", &value));
-    TEST_ASSERT_FALSE(paramGet("mag_ofs_x", &value));
-    TEST_ASSERT_TRUE(paramGet("led_brightness", &value));
-    TEST_ASSERT_EQUAL_INT32(77, value);
-    TEST_ASSERT_TRUE(paramGet("mode_operator", &value));
-    TEST_ASSERT_EQUAL_INT32(1, value);
-    TEST_ASSERT_TRUE(paramGet("mag_declination", &value));
-    TEST_ASSERT_EQUAL_INT32(0, value);
-
-    TEST_ASSERT_TRUE(storageSaveForce());
-    length = readStored(blob, sizeof(blob));
-    TEST_ASSERT_EQUAL_UINT16(STORAGE_VERSION, readU16(blob + 4));
-    TEST_ASSERT_TRUE(paramSet("mag_declination", -637, &applied));
-    TEST_ASSERT_TRUE(storageSaveForce());
-    TEST_ASSERT_TRUE(paramDefaults());
-    TEST_ASSERT_TRUE(storageLoad());
-    TEST_ASSERT_TRUE(paramGet("mag_declination", &value));
-    TEST_ASSERT_EQUAL_INT32(-637, value);
-}
-
-/*
- * A version 28 blob carries the six old q15 MAG rows and the two removed
- * mag_axis rows.  Loading it must drop that whole run, keep every surviving
- * value (including later parameters), leave no mag_axis_* parameter behind and
- * store neutral raw magzero/maggain.  Saving the migrated result writes v31.
- */
-static void test_v28_blob_maps_after_removed_mag_rows(void)
-{
-    uint8_t blob[BLOB_MAX];
-    size_t length = 0;
-    int32_t applied = 0;
-    int32_t value = -1;
-    int magFirst = (int)paramRow("serial_port_0_function");
-    size_t v28Count = (size_t)paramCount() - 3u + 2u;
-
-    TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
-    TEST_ASSERT_TRUE(paramSet("accel_scale_z", 4242, &applied));
-    TEST_ASSERT_TRUE(paramSet("align_mag", 3, &applied));
-    TEST_ASSERT_TRUE(paramSet("led_brightness", 77, &applied));
-    TEST_ASSERT_TRUE(paramSet("mode_operator", 1, &applied));
-    TEST_ASSERT_TRUE(storageSave());
-    length = readStored(blob, sizeof(blob));
-
-    convertBlobToV28Params(blob, &length);
-    writeLegacyParam(blob, v28Count, (size_t)magFirst + 6u, 5u);
-    writeLegacyParam(blob, v28Count, (size_t)magFirst + 7u, 7u);
-    writeU16(blob + 4, STORAGE_VERSION_V28);
-    writeStored(blob, length);
-
-    TEST_ASSERT_TRUE(paramDefaults());
-    pgResetAll();
-    TEST_ASSERT_TRUE(storageLoad());
-    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
-    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
-
-    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(4242, value);
-    TEST_ASSERT_TRUE(paramGet("accel_scale_z", &value));
-    TEST_ASSERT_EQUAL_INT32(4242, value);
-    TEST_ASSERT_TRUE(paramGet("align_mag", &value));
-    TEST_ASSERT_EQUAL_INT32(3, value);
-    TEST_ASSERT_TRUE(paramGet("magzero_x", &value));
-    TEST_ASSERT_EQUAL_INT32(0, value);
-    TEST_ASSERT_TRUE(paramGet("maggain_x", &value));
-    TEST_ASSERT_EQUAL_INT32(1024, value);
-    TEST_ASSERT_FALSE(paramGet("mag_scale_z", &value));
-    TEST_ASSERT_FALSE(paramGet("mag_ofs_x", &value));
-    TEST_ASSERT_TRUE(paramGet("led_brightness", &value));
-    TEST_ASSERT_EQUAL_INT32(77, value);
-    TEST_ASSERT_TRUE(paramGet("mode_operator", &value));
-    TEST_ASSERT_EQUAL_INT32(1, value);
-    TEST_ASSERT_FALSE(paramGet("mag_axis_perm", &value));
-    TEST_ASSERT_FALSE(paramGet("mag_axis_sign", &value));
-
-    TEST_ASSERT_TRUE(storageSaveForce());
-    length = readStored(blob, sizeof(blob));
-    TEST_ASSERT_EQUAL_UINT16(STORAGE_VERSION, readU16(blob + 4));
-    TEST_ASSERT_TRUE(paramDefaults());
-    TEST_ASSERT_TRUE(storageLoad());
-    TEST_ASSERT_TRUE(paramGet("align_mag", &value));
-    TEST_ASSERT_EQUAL_INT32(3, value);
-    TEST_ASSERT_TRUE(paramGet("mode_operator", &value));
-    TEST_ASSERT_EQUAL_INT32(1, value);
-    TEST_ASSERT_FALSE(paramGet("mag_axis_perm", &value));
-}
-
-/*
- * A version 27 blob carries the six old MAG rows, the removed mag_axis rows
- * and the imu_axis rows.  Loading it must drop all three runs, keep every later
- * parameter at its stored value, leave no mount parameter behind and store
- * neutral raw magzero/maggain.
- */
-static void test_v27_blob_maps_after_removed_imu_rows(void)
-{
-    uint8_t blob[BLOB_MAX];
-    size_t length = 0;
-    int32_t applied = 0;
-    int32_t value = -1;
-
-    TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
-    TEST_ASSERT_TRUE(paramSet("led_brightness", 77, &applied));
-    TEST_ASSERT_TRUE(paramSet("mode_operator", 1, &applied));
-    TEST_ASSERT_TRUE(paramSet("align_board_roll", 1800, &applied));
-    TEST_ASSERT_TRUE(storageSave());
-    length = readStored(blob, sizeof(blob));
-
-    convertBlobToV27Params(blob, &length);
-    writeU16(blob + 4, STORAGE_VERSION_V27);
-    writeStored(blob, length);
-
-    TEST_ASSERT_TRUE(paramDefaults());
-    pgResetAll();
-    TEST_ASSERT_TRUE(storageLoad());
-    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
-    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
-
-    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(4242, value);
-    TEST_ASSERT_TRUE(paramGet("led_brightness", &value));
-    TEST_ASSERT_EQUAL_INT32(77, value);
-    TEST_ASSERT_TRUE(paramGet("mode_operator", &value));
-    TEST_ASSERT_EQUAL_INT32(1, value);
-    TEST_ASSERT_TRUE(paramGet("align_board_roll", &value));
-    TEST_ASSERT_EQUAL_INT32(1800, value);
-    assertMagNeutral();
-    TEST_ASSERT_FALSE(paramGet("imu_axis_perm", &value));
-    TEST_ASSERT_FALSE(paramGet("imu_axis_sign", &value));
-    TEST_ASSERT_FALSE(paramGet("mag_axis_perm", &value));
-    TEST_ASSERT_FALSE(paramGet("mag_axis_sign", &value));
-}
-
-/*
- * A version 25 blob is the last pre-bank layout: it carries the same 168-byte
- * PG 14 record and keeps pidControllerType.  Its multicopter gains migrate to
- * bank_mc, bank_fw takes factory values, and the parameters after the removed
- * pid_* run keep their values.
- */
-static void test_v25_blob_migrates_gains_and_keeps_the_controller_type(void)
-{
-    uint8_t blob[BLOB_MAX];
-    size_t length = 0;
-    int32_t applied = -1;
-    int32_t value = -1;
-    int32_t fwDefault;
-
-    pidProfiles[0].bank_mc.pid[PID_ROLL].P = 12345;
-    pidProfilesGainsStoreToParam();
-    fwDefault = pidProfiles[0].bank_fw.pid[PID_ROLL].P;
-    TEST_ASSERT_TRUE(paramSet("max_angle_inclination_rll", 600, &applied));
-    TEST_ASSERT_TRUE(paramSet("angle_kp", 9999, &applied));
-    TEST_ASSERT_TRUE(paramSet("led_brightness", 99, &applied));
-    TEST_ASSERT_TRUE(paramSet("pid_type", PID_TYPE_PIFF, NULL));
-    pidProfilesSyncControllerTypeFromParam();
-
-    TEST_ASSERT_TRUE(storageSave());
-    length = readStored(blob, sizeof(blob));
-    convertBlobToV25Params(blob, &length);
-    convertPidBlockToV25(blob, &length, true);
-    writeU16(blob + 4, STORAGE_VERSION_V25);
-    writeStored(blob, length);
-
-    TEST_ASSERT_TRUE(paramDefaults());
-    pgResetAll();
-    TEST_ASSERT_TRUE(storageLoad());
-    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
-    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
-
-    TEST_ASSERT_EQUAL_UINT8(PID_TYPE_PIFF, pidProfiles[0].pidControllerType);
-    TEST_ASSERT_EQUAL_INT32(pidGainFromWire(pidGainToWire(12345)),
-                                pidProfiles[0].bank_mc.pid[PID_ROLL].P);
-    TEST_ASSERT_EQUAL_INT32(fwDefault, pidProfiles[0].bank_fw.pid[PID_ROLL].P);
-    TEST_ASSERT_EQUAL_INT16(600, pidProfiles[0].max_angle_inclination[0]);
-    TEST_ASSERT_TRUE(paramGet("pid_type", &value));
-    TEST_ASSERT_EQUAL_INT32(PID_TYPE_PIFF, value);
-    TEST_ASSERT_TRUE(paramGet("angle_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(9999, value);
-    TEST_ASSERT_TRUE(paramGet("led_brightness", &value));
-    TEST_ASSERT_EQUAL_INT32(99, value);
-    assertMagNeutral();
-}
 
 /* The factory layout is the INAV pgResetFn_osdLayoutsConfig position table. */
 static void test_osd_layout_factory_defaults(void)
@@ -1523,6 +937,8 @@ static void test_osd_layout_factory_defaults(void)
     TEST_ASSERT_EQUAL_UINT16(OSD_POS(12, 0) | OSD_VISIBLE_FLAG,
                              osdLayouts()->item_pos[0][OSD_MAIN_BATT_VOLTAGE]);
     TEST_ASSERT_EQUAL_UINT16(0, osdLayouts()->item_pos[0][OSD_GPS_SPEED]);
+    TEST_ASSERT_EQUAL_INT(167, (int)OSD_ITEM_COUNT);
+    TEST_ASSERT_EQUAL_UINT32(1336u, OSD_LAYOUTS_BLOB_SIZE);
 }
 
 static void assertMissionRecordsEmpty(void)
@@ -1554,6 +970,7 @@ static void test_v24_mission_block_round_trip(void)
 
     length = readStored(blob, sizeof(blob));
     TEST_ASSERT_EQUAL_UINT16(STORAGE_VERSION, readU16(blob + 4));
+    (void)length;
 
     waypointMissionReset();
     assertMissionRecordsEmpty();
@@ -1567,44 +984,6 @@ static void test_v24_mission_block_round_trip(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(mission, readBack, sizeof(mission));
 }
 
-/*
- * A version 23 blob predates the mission block.  Every pre-existing value keeps
- * its value, the missing block loads the empty mission and no block reset is
- * counted.
- */
-static void test_v23_blob_loads_with_an_empty_mission(void)
-{
-    uint8_t blob[BLOB_MAX];
-    uint8_t mission[WAYPOINT_MISSION_BLOB_SIZE];
-    size_t length = 0;
-    int32_t applied = 0;
-    int32_t value = 0;
-
-    buildThreePointMission(mission);
-    TEST_ASSERT_TRUE(waypointMissionStorageLoad(mission, sizeof(mission)));
-    TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
-    systemConfig.current_profile_index = 2;
-    TEST_ASSERT_TRUE(storageSave());
-    length = readStored(blob, sizeof(blob));
-
-    removePgBlock(blob, &length, 58u);
-    convertBlobToV25Params(blob, &length);
-    writeU16(blob + 4, STORAGE_VERSION_V23);
-    writeStored(blob, length);
-
-    TEST_ASSERT_TRUE(paramDefaults());
-    pgResetAll();
-    waypointMissionReset();
-
-    TEST_ASSERT_TRUE(storageLoad());
-    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
-    TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
-
-    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(4242, value);
-    TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_profile_index);
-    assertMissionRecordsEmpty();
-}
 
 /*
  * A corrupt mission block resets only itself: a sentinel mission in RAM must
@@ -1648,82 +1027,6 @@ static void test_corrupt_mission_block_resets_only_that_block(void)
     assertMissionRecordsEmpty();
 }
 
-/*
- * T9: every accepted older layout drops the removed MAG run, never
- * reinterprets the old q15 values as raw counts, keeps the sentinels before and
- * after the run, and preserves mag_declination only from v30 onward.  A save
- * after the load writes a v31 blob that reloads identically.
- */
-static void test_t9_mag_neutral_across_v19_to_v30(void)
-{
-    static const uint16_t versions[] = {
-        STORAGE_VERSION_V19, STORAGE_VERSION_OSD_LAYOUTS, STORAGE_VERSION_V21,
-        STORAGE_VERSION_V22, STORAGE_VERSION_V23, STORAGE_VERSION_V24,
-        STORAGE_VERSION_V25, STORAGE_VERSION_V26, STORAGE_VERSION_V27,
-        STORAGE_VERSION_V28, STORAGE_VERSION_V29, STORAGE_VERSION_V30,
-    };
-
-    for (size_t i = 0; i < sizeof(versions) / sizeof(versions[0]); ++i) {
-        uint8_t blob[BLOB_MAX];
-        size_t length;
-        int32_t value = -1;
-        int32_t applied = 0;
-        uint16_t version = versions[i];
-
-        TEST_ASSERT_TRUE(paramDefaults());
-        pgResetAll();
-        TEST_ASSERT_TRUE(paramSet("att_kp", 4242, &applied));
-        TEST_ASSERT_TRUE(paramSet("accel_scale_z", 4242, &applied));
-        TEST_ASSERT_TRUE(paramSet("align_mag", 3, &applied));
-        TEST_ASSERT_TRUE(paramSet("mag_declination", 1234, &applied));
-        TEST_ASSERT_TRUE(storageSaveForce());
-        length = readStored(blob, sizeof(blob));
-
-        if (version <= STORAGE_VERSION_V25) {
-            convertBlobToV25Params(blob, &length);
-        } else if (version <= STORAGE_VERSION_V27) {
-            convertBlobToV27Params(blob, &length);
-        } else if (version == STORAGE_VERSION_V28) {
-            convertBlobToV28Params(blob, &length);
-        } else if (version == STORAGE_VERSION_V29) {
-            convertBlobToV29Params(blob, &length);
-        } else {
-            convertBlobToV30Params(blob, &length);
-        }
-        writeU16(blob + 4, version);
-        writeStored(blob, length);
-
-        TEST_ASSERT_TRUE(paramDefaults());
-        pgResetAll();
-        TEST_ASSERT_TRUE(storageLoad());
-        TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-        TEST_ASSERT_EQUAL_INT32(4242, value);
-        TEST_ASSERT_TRUE(paramGet("accel_scale_z", &value));
-        TEST_ASSERT_EQUAL_INT32(4242, value);
-        TEST_ASSERT_TRUE(paramGet("align_mag", &value));
-        TEST_ASSERT_EQUAL_INT32(3, value);
-        assertMagNeutral();
-        TEST_ASSERT_TRUE(paramGet("mag_declination", &value));
-        if (version >= STORAGE_VERSION_V30) {
-            TEST_ASSERT_EQUAL_INT32(1234, value);
-        } else {
-            TEST_ASSERT_EQUAL_INT32(0, value);
-        }
-
-        TEST_ASSERT_TRUE(storageSaveForce());
-        length = readStored(blob, sizeof(blob));
-        TEST_ASSERT_EQUAL_UINT16(STORAGE_VERSION, readU16(blob + 4));
-        TEST_ASSERT_TRUE(paramDefaults());
-        TEST_ASSERT_TRUE(storageLoad());
-        TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-        TEST_ASSERT_EQUAL_INT32(4242, value);
-        TEST_ASSERT_TRUE(paramGet("accel_scale_z", &value));
-        TEST_ASSERT_EQUAL_INT32(4242, value);
-        TEST_ASSERT_TRUE(paramGet("align_mag", &value));
-        TEST_ASSERT_EQUAL_INT32(3, value);
-        assertMagNeutral();
-    }
-}
 
 static void assertGpsParamsDefault(void)
 {
@@ -1757,12 +1060,37 @@ static void setNonDefaultGpsParams(void)
 
 static void test_pg_block_versions_written(void)
 {
+    static const struct {
+        uint8_t id;
+        uint16_t size;
+    } expected[] = {
+        {60u, GEOZONE_CONFIG_BLOB_SIZE},
+        {61u, GEOZONES_BLOB_SIZE},
+        {62u, GEOZONE_VERTICES_BLOB_SIZE},
+        {63u, SAFEHOME_BLOB_SIZE},
+    };
     uint8_t blob[BLOB_MAX];
     size_t length;
     size_t wire = 0;
+    size_t offset;
+    size_t blocks = 0;
 
     TEST_ASSERT_TRUE(storageSave());
     length = readStored(blob, sizeof(blob));
+
+    TEST_ASSERT_EQUAL_UINT32(22u, STORAGE_PG_BLOCK_COUNT);
+    offset = BLOB_HEADER_SIZE + 2u + (size_t)readU16(blob + BLOB_HEADER_SIZE) +
+             4u;
+    while (offset + STORAGE_PG_HEADER_SIZE <= length) {
+        uint16_t blockLength = readU16(blob + offset + 2u);
+
+        if (offset + STORAGE_PG_HEADER_SIZE + blockLength > length) {
+            break;
+        }
+        ++blocks;
+        offset += STORAGE_PG_HEADER_SIZE + blockLength;
+    }
+    TEST_ASSERT_EQUAL_size_t(STORAGE_PG_BLOCK_COUNT, blocks);
 
     size_t gps = findPgBlock(blob, length, 30u, &wire);
     TEST_ASSERT_TRUE(gps != 0u);
@@ -1771,6 +1099,18 @@ static void test_pg_block_versions_written(void)
     size_t align = findPgBlock(blob, length, 2u, &wire);
     TEST_ASSERT_TRUE(align != 0u);
     TEST_ASSERT_EQUAL_UINT8(1u, blob[align + 1u]);
+
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i) {
+        size_t block = findPgBlock(blob, length, expected[i].id, &wire);
+
+        TEST_ASSERT_TRUE(block != 0u);
+        TEST_ASSERT_EQUAL_UINT8(1u, blob[block + 1u]);
+        TEST_ASSERT_EQUAL_UINT16(expected[i].size,
+                                 readU16(blob + block + 2u));
+        TEST_ASSERT_EQUAL_size_t((size_t)STORAGE_PG_HEADER_SIZE +
+                                     expected[i].size,
+                                 wire);
+    }
 }
 
 static void test_gps_block_version_mismatch_resets_params(void)
@@ -1852,32 +1192,21 @@ int main(void)
     RUN_TEST(test_force_save_ignores_debounce);
     RUN_TEST(test_storage_crc_tracks_values);
     RUN_TEST(test_pwm_range_round_trip);
-    RUN_TEST(test_v12_led_block_round_trip);
     RUN_TEST(test_rx2_block_round_trip);
     RUN_TEST(test_corrupt_serial_block_keeps_params_and_led);
     RUN_TEST(test_truncated_led_block_rejected);
-    RUN_TEST(test_v11_blob_carries_logic_conditions);
-    RUN_TEST(test_v10_blob_without_logic_block_rejected);
     RUN_TEST(test_msp_write_then_save_load_read_back);
     RUN_TEST(test_osd_layout_round_trip);
-    RUN_TEST(test_v20_blob_without_osd_block_loads);
-    RUN_TEST(test_v21_blob_loads_unchanged);
     RUN_TEST(test_current_blob_loads_identically);
-    RUN_TEST(test_v22_blob_loads_with_rc_controls_defaults);
+    RUN_TEST(test_current_geozone_and_safehome_round_trip);
+    RUN_TEST(test_pre_change_blob_invalid);
     RUN_TEST(test_corrupt_rc_controls_block_resets_only_that_block);
     RUN_TEST(test_corrupt_osd_block_resets_only_that_block);
     RUN_TEST(test_osd_layout_factory_defaults);
     RUN_TEST(test_v24_mission_block_round_trip);
-    RUN_TEST(test_v24_blob_defaults_pid_controller_type_to_auto);
-    RUN_TEST(test_v25_blob_migrates_gains_and_keeps_the_controller_type);
-    RUN_TEST(test_v29_blob_loads_with_default_declination);
-    RUN_TEST(test_v28_blob_maps_after_removed_mag_rows);
     RUN_TEST(test_pg_block_versions_written);
     RUN_TEST(test_gps_block_version_mismatch_resets_params);
     RUN_TEST(test_gps_block_version_two_preserves_params);
-    RUN_TEST(test_v27_blob_maps_after_removed_imu_rows);
-    RUN_TEST(test_t9_mag_neutral_across_v19_to_v30);
-    RUN_TEST(test_v23_blob_loads_with_an_empty_mission);
     RUN_TEST(test_corrupt_mission_block_resets_only_that_block);
     return UNITY_END();
 }

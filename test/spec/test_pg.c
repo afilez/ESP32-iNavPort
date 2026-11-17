@@ -129,12 +129,12 @@ static void test_blob_sizes(void)
                              gpsConfigStorageBlob(s_blob, sizeof(s_blob)));
     TEST_ASSERT_EQUAL_UINT32(
         10u, rcControlsConfigStorageBlob(s_blob, sizeof(s_blob)));
-    TEST_ASSERT_EQUAL_UINT32(1272u,
+    TEST_ASSERT_EQUAL_UINT32(1336u,
                              osdLayoutsStorageBlob(s_blob, sizeof(s_blob)));
 
-    TEST_ASSERT_EQUAL_UINT32(4416u, PG_BLOCK_BLOB_SIZE_TOTAL);
-    TEST_ASSERT_EQUAL_UINT32(4560u,
-                             PG_BLOCK_BLOB_SIZE_TOTAL + 18u * 8u);
+    TEST_ASSERT_EQUAL_UINT32(7116u, PG_BLOCK_BLOB_SIZE_TOTAL);
+    TEST_ASSERT_EQUAL_UINT32(7292u,
+                             PG_BLOCK_BLOB_SIZE_TOTAL + 22u * 8u);
 }
 
 static int32_t gpsParamDefault(const char *name)

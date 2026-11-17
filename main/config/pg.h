@@ -22,6 +22,8 @@
 #include <stdint.h>
 
 #include "control/motor_mixer.h"
+#include "nav/geozone.h"
+#include "nav/safehome.h"
 #include "osd/osd.h"
 
 #define MAX_PROFILE_COUNT 3
@@ -177,14 +179,35 @@ extern gpsConfig_t gpsConfig;
  */
 #define OSD_LAYOUTS_BLOB_SIZE ((uint16_t)sizeof(osdLayoutsConfig_t))
 
-#define PG_BLOCK_BLOB_SIZE_TOTAL            4416u
+/*
+ * Block widths owned by nav/mission.h and nav/fw_autoland.h.  Those headers
+ * are not included here because they pull the math include chain, which not
+ * every storage fixture provides; storage.c pins these two macros back to the
+ * owning headers with _Static_assert.
+ */
+#define WAYPOINT_MISSION_STORAGE_BLOB_SIZE  300u
+#define FW_APPROACH_STORAGE_BLOB_SIZE       255u
 
 /*
- * Payload total above, including the 300-byte waypoint mission block that
- * storage v24 appends from nav/mission.c; the storage container adds one
- * 8-byte header per block, so the seventeen blocks occupy
- * 3249 + 17 * 8 = 3385 bytes on the wire.
+ * Sum of the 22 PG block payload widths.  Every term is a named macro so a
+ * width change in an owning header surfaces here as a compile error instead of
+ * silently overrunning the container.
  */
+#define PG_BLOCK_BLOB_SIZE_TOTAL                                              \
+    (SYSTEM_CONFIG_BLOB_SIZE + MIXER_PROFILES_BLOB_SIZE +                     \
+     PID_PROFILES_BLOB_SIZE + CONTROL_RATE_PROFILES_BLOB_SIZE +               \
+     BATTERY_PROFILES_BLOB_SIZE + BATTERY_METERS_BLOB_SIZE +                  \
+     MODE_CONDITIONS_BLOB_SIZE + SERVO_PARAMS_BLOB_SIZE +                     \
+     ADJUSTMENT_RANGES_BLOB_SIZE + RX_INPUT_CONFIG_BLOB_SIZE +                \
+     MOTOR_MIXER_BLOB_SIZE + BOARD_ALIGNMENT_BLOB_SIZE +                      \
+     COMPASS_CONFIG_BLOB_SIZE + GPS_CONFIG_BLOB_SIZE +                        \
+     RC_CONTROLS_CONFIG_BLOB_SIZE + OSD_LAYOUTS_BLOB_SIZE +                   \
+     WAYPOINT_MISSION_STORAGE_BLOB_SIZE + FW_APPROACH_STORAGE_BLOB_SIZE +     \
+     GEOZONE_CONFIG_BLOB_SIZE + GEOZONES_BLOB_SIZE +                          \
+     GEOZONE_VERTICES_BLOB_SIZE + SAFEHOME_BLOB_SIZE)
+
+_Static_assert(PG_BLOCK_BLOB_SIZE_TOTAL == 7116u,
+               "PG_BLOCK_BLOB_SIZE_TOTAL must match storage.c's frozen size");
 
 /* Wire encoding is memcpy of the padded instance; 0 means "no room". */
 size_t systemConfigStorageBlob(uint8_t *out, size_t capacity);

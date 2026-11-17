@@ -25,7 +25,7 @@
 #define BLOCK_COUNT STORAGE_PG_BLOCK_COUNT
 #define BLOCK_WIRE_BYTES (PG_BLOCK_BLOB_SIZE_TOTAL + BLOCK_COUNT * BLOCK_HEADER_SIZE)
 
-static uint8_t s_raw[8192];
+static uint8_t s_raw[12288];
 
 void setUp(void)
 {
@@ -142,7 +142,7 @@ static void assertRxInputDefault(void)
     }
 }
 
-static void test_v19_round_trip_field_by_field(void)
+static void test_current_round_trip_field_by_field(void)
 {
     size_t length;
 
@@ -198,7 +198,7 @@ static void test_v19_round_trip_field_by_field(void)
     (void)length;
 }
 
-static void test_v19_payload_sizes(void)
+static void test_current_payload_sizes(void)
 {
     size_t length;
     uint16_t payloadLength;
@@ -210,7 +210,7 @@ static void test_v19_payload_sizes(void)
     payloadLength = readU16(s_raw + 6);
     legacyLength = readU16(s_raw + BLOB_HEADER_SIZE);
 
-    printf("v19 payload=%u blob=%zu legacy=%u blocks=%u\n",
+    printf("current payload=%u blob=%zu legacy=%u blocks=%u\n",
            (unsigned)payloadLength, length, (unsigned)legacyLength,
            (unsigned)(payloadLength - 2u - legacyLength - 4u));
 
@@ -276,6 +276,24 @@ static void test_v18_blob_is_discarded(void)
     assertRxInputDefault();
 }
 
+static void test_v19_blob_is_discarded(void)
+{
+    size_t length;
+
+    TEST_ASSERT_TRUE(paramSet("att_kp", 555, NULL));
+    TEST_ASSERT_TRUE(storageSave());
+    length = readStored(s_raw, sizeof(s_raw));
+
+    writeU16(s_raw + 4, STORAGE_VERSION_V19);
+    TEST_ASSERT_TRUE(halStorageWrite(s_raw, length));
+
+    TEST_ASSERT_FALSE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(1, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT16(1, storageBlockResetCount());
+    assertAllParamsDefault();
+    assertRxInputDefault();
+}
+
 static void test_v9_blob_is_discarded(void)
 {
     size_t length;
@@ -302,7 +320,7 @@ static void test_v9_blob_is_discarded(void)
  * version gate accepts it and PG 12 accepts its 60-byte record.  The width path
  * itself is covered by test_pg's controlRateProfilesStorageLoad(60).
  */
-static void test_v19_container_still_loads(void)
+static void test_current_container_still_loads(void)
 {
     size_t length;
 
@@ -381,12 +399,13 @@ static void test_corrupt_block_resets_only_that_block(void)
 int main(void)
 {
     UNITY_BEGIN();
-    RUN_TEST(test_v19_round_trip_field_by_field);
-    RUN_TEST(test_v19_payload_sizes);
+    RUN_TEST(test_current_round_trip_field_by_field);
+    RUN_TEST(test_current_payload_sizes);
     RUN_TEST(test_v17_blob_is_discarded);
     RUN_TEST(test_v18_blob_is_discarded);
+    RUN_TEST(test_v19_blob_is_discarded);
     RUN_TEST(test_v9_blob_is_discarded);
-    RUN_TEST(test_v19_container_still_loads);
+    RUN_TEST(test_current_container_still_loads);
     RUN_TEST(test_corrupt_legacy_crc_rejects_everything);
     RUN_TEST(test_corrupt_block_resets_only_that_block);
     return UNITY_END();

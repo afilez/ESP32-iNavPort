@@ -1,11 +1,13 @@
 #include "fake_storage.h"
 
+#include "config/storage.h"
 #include "hal_storage.h"
 #include "platform.h"
 
 #include <string.h>
 
-#define FAKE_STORAGE_CAPACITY 8192u
+/* Must stay >= STORAGE_BLOB_MAX from main/config/storage.c (12288 bytes). */
+#define FAKE_STORAGE_CAPACITY 12288u
 
 static uint8_t s_store[FAKE_STORAGE_CAPACITY];
 static size_t s_length;
@@ -83,13 +85,21 @@ int halStorageRead(uint8_t *buf, size_t bufSize, size_t *outLen)
     if (s_length == 0) {
         return 0;
     }
-    if (s_length > bufSize) {
-        return -1;
-    }
 
-    memcpy(buf, s_store, s_length);
-    *outLen = s_length;
-    return (int)s_length;
+    /*
+     * The mock behaves like a file read: it fills the caller's buffer and
+     * reports the copied count.  Legacy fixtures inspect the blob prefix with
+     * an 8 KiB buffer, which is smaller than the current blob; the storage
+     * loader itself always passes a buffer of STORAGE_BLOB_MAX, so it never
+     * sees a short read.
+     */
+    {
+        size_t copied = s_length > bufSize ? bufSize : s_length;
+
+        memcpy(buf, s_store, copied);
+        *outLen = copied;
+        return (int)copied;
+    }
 }
 
 bool halStorageWrite(const uint8_t *buf, size_t len)

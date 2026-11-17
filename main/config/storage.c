@@ -6,23 +6,20 @@
  *   4  uint16 version
  *   6  uint16 payload length in bytes
  *   8  uint32 CRC32 of the payload
- *  12  payload (version 19+):
+ *  12  payload:
  *        u16 legacyLen, the legacy segment below, u32 CRC of that segment,
- *        then seventeen PG blocks as {id u8, ver u8, len u16, crc32 u32} + data
- *        (version 24 adds the waypoint mission block under id 58, version 23
- *        adds the rc controls block under id 25, version 21 adds the OSD
- *        layouts block under id 57; a version 20 blob carries fourteen blocks
- *        and the absent blocks reset to factory)
+ *        then the 22 PG blocks as {id u8, ver u8, len u16, crc32 u32} + data
  *
  * The legacy segment is the version 16 payload: one int32 per parameter in
  * table order, the 64 logic-condition records (14 bytes each, index order),
  * the 750-byte r65b LED strip block, the 32-byte serialConfig block and the
  * 12-byte r73 rx2 block, then the 336-byte legacy MSP config block.
  *
- * The loader accepts 27, 26, 25, 24, 23, 22, 21, 20 and 19.  Versions 9..18 are discarded
- * wholesale: the parameters, PG blocks and the receiver input block all reset
- * to factory defaults and the discard is counted in the error and block-reset
- * counters.
+ * Only STORAGE_VERSION is accepted.  Any other version, and a current-version
+ * blob whose stored row count differs from paramCount(), is discarded
+ * wholesale: the parameters, PG blocks and receiver input block reset to
+ * factory defaults and the discard is counted in the error and block-reset
+ * counters.  There is no migration path.
  *
  * The parameter payload uses a fixed four-byte signed value per entry.  C1
  * stores every supported type in an int32-sized slot and exposes it through
@@ -36,7 +33,9 @@
 #include "hal_storage.h"
 #include "led/led_config.h"
 #include "nav/fw_autoland.h"
+#include "nav/geozone.h"
 #include "nav/mission.h"
+#include "nav/safehome.h"
 
 #include <string.h>
 
@@ -72,26 +71,187 @@ __attribute__((weak)) void fwAutolandApproachReset(void)
 #include <stddef.h>
 #include <string.h>
 
+/*
+ * Narrow storage fixtures link storage.c without the nav owners.  The firmware
+ * supplies the strong implementations from nav/geozone_config.c and
+ * nav/safehome.c; these weak fallbacks mirror their wire encoding so the
+ * container round-trip stays testable where those objects are not linked.
+ */
+static int32_t paramOr(const char *name, int32_t fallback)
+{
+    int32_t value = fallback;
+
+    (void)paramGet(name, &value);
+    return value;
+}
+
+static uint16_t paramOrU16(const char *name, int32_t fallback)
+{
+    int32_t value = paramOr(name, fallback);
+
+    return value > (int32_t)UINT16_MAX ? (uint16_t)UINT16_MAX : (uint16_t)value;
+}
+
+__attribute__((weak)) size_t
+geoZoneConfigStorageBlob(uint8_t *out, size_t capacity)
+{
+    if (out == NULL || capacity < GEOZONE_CONFIG_BLOB_SIZE) {
+        return 0;
+    }
+    memset(&geoZoneConfig, 0, sizeof(geoZoneConfig));
+    geoZoneConfig.fenceDetectionDistance =
+        (uint32_t)paramOr("geozone_detection_distance", 50000);
+    geoZoneConfig.avoidAltitudeRange =
+        paramOrU16("geozone_avoid_altitude_range", 5000);
+    geoZoneConfig.safeAltitudeDistance =
+        paramOrU16("geozone_safe_altitude_distance", 1000);
+    geoZoneConfig.nearestSafeHomeAsInclusivZone =
+        paramOr("geozone_safehome_as_inclusive", 0) != 0;
+    geoZoneConfig.safeHomeFenceAction =
+        (uint8_t)paramOr("geozone_safehome_zone_action", 0);
+    geoZoneConfig.copterFenceStopDistance =
+        (uint32_t)paramOr("geozone_mr_stop_distance", 15000);
+    geoZoneConfig.noWayHomeAction =
+        (uint8_t)paramOr("geozone_no_way_home_action", 0);
+    memcpy(out, &geoZoneConfig, GEOZONE_CONFIG_BLOB_SIZE);
+    return GEOZONE_CONFIG_BLOB_SIZE;
+}
+
+__attribute__((weak)) bool
+geoZoneConfigStorageLoad(const uint8_t *in, size_t length)
+{
+    if (in == NULL || length != GEOZONE_CONFIG_BLOB_SIZE) {
+        geoZoneConfigReset();
+        return false;
+    }
+    memcpy(&geoZoneConfig, in, GEOZONE_CONFIG_BLOB_SIZE);
+    (void)paramSet("geozone_detection_distance",
+                   (int32_t)geoZoneConfig.fenceDetectionDistance, NULL);
+    (void)paramSet("geozone_avoid_altitude_range",
+                   (int32_t)geoZoneConfig.avoidAltitudeRange, NULL);
+    (void)paramSet("geozone_safe_altitude_distance",
+                   (int32_t)geoZoneConfig.safeAltitudeDistance, NULL);
+    (void)paramSet("geozone_safehome_as_inclusive",
+                   geoZoneConfig.nearestSafeHomeAsInclusivZone ? 1 : 0, NULL);
+    (void)paramSet("geozone_safehome_zone_action",
+                   (int32_t)geoZoneConfig.safeHomeFenceAction, NULL);
+    (void)paramSet("geozone_mr_stop_distance",
+                   (int32_t)geoZoneConfig.copterFenceStopDistance, NULL);
+    (void)paramSet("geozone_no_way_home_action",
+                   (int32_t)geoZoneConfig.noWayHomeAction, NULL);
+    return true;
+}
+
+__attribute__((weak)) size_t geoZonesStorageBlob(uint8_t *out,
+                                                 size_t capacity)
+{
+    if (out == NULL || capacity < GEOZONES_BLOB_SIZE) {
+        return 0;
+    }
+    memcpy(out, geoZonesConfig, GEOZONES_BLOB_SIZE);
+    return GEOZONES_BLOB_SIZE;
+}
+
+__attribute__((weak)) bool geoZonesStorageLoad(const uint8_t *in,
+                                               size_t length)
+{
+    if (in == NULL || length != GEOZONES_BLOB_SIZE) {
+        geoZonesConfigReset();
+        return false;
+    }
+    memcpy(geoZonesConfig, in, GEOZONES_BLOB_SIZE);
+    return true;
+}
+
+__attribute__((weak)) size_t geoZoneVerticesStorageBlob(uint8_t *out,
+                                                        size_t capacity)
+{
+    if (out == NULL || capacity < GEOZONE_VERTICES_BLOB_SIZE) {
+        return 0;
+    }
+    memcpy(out, geoZoneVertices, GEOZONE_VERTICES_BLOB_SIZE);
+    return GEOZONE_VERTICES_BLOB_SIZE;
+}
+
+__attribute__((weak)) bool geoZoneVerticesStorageLoad(const uint8_t *in,
+                                                      size_t length)
+{
+    if (in == NULL || length != GEOZONE_VERTICES_BLOB_SIZE) {
+        geoZoneVerticesReset();
+        return false;
+    }
+    memcpy(geoZoneVertices, in, GEOZONE_VERTICES_BLOB_SIZE);
+    return true;
+}
+
+__attribute__((weak)) navSafeHome_t safeHomeConfig[MAX_SAFE_HOMES];
+
+__attribute__((weak)) size_t safehomeStorageBlob(uint8_t *out, size_t capacity)
+{
+    size_t offset = 0;
+
+    if (out == NULL || capacity < SAFEHOME_BLOB_SIZE) {
+        return 0;
+    }
+    for (uint8_t i = 0; i < MAX_SAFE_HOMES; ++i) {
+        const navSafeHome_t *home = &safeHomeConfig[i];
+
+        out[offset++] = home->enabled;
+        out[offset++] = 0;
+        out[offset++] = 0;
+        out[offset++] = 0;
+        memcpy(&out[offset], &home->lat, sizeof(home->lat));
+        offset += sizeof(home->lat);
+        memcpy(&out[offset], &home->lon, sizeof(home->lon));
+        offset += sizeof(home->lon);
+    }
+    return offset;
+}
+
+__attribute__((weak)) bool safehomeStorageLoad(const uint8_t *in,
+                                               size_t length)
+{
+    if (in == NULL || length != SAFEHOME_BLOB_SIZE) {
+        safehomeReset();
+        return false;
+    }
+    for (uint8_t i = 0; i < MAX_SAFE_HOMES; ++i) {
+        size_t offset = (size_t)i * 12u;
+
+        safeHomeConfig[i].enabled = in[offset];
+        memcpy(&safeHomeConfig[i].lat, &in[offset + 4u],
+               sizeof(safeHomeConfig[i].lat));
+        memcpy(&safeHomeConfig[i].lon, &in[offset + 8u],
+               sizeof(safeHomeConfig[i].lon));
+    }
+    return true;
+}
+
+__attribute__((weak)) void safehomeReset(void)
+{
+    memset(safeHomeConfig, 0, sizeof(safeHomeConfig));
+}
+
 #define STORAGE_MAGIC          "FCGY"
 #define STORAGE_MAGIC_SIZE     4u
 #define STORAGE_HEADER_SIZE    12u
 #define STORAGE_VALUE_SIZE     4u
-#define STORAGE_V27_IMU_COUNT  2u
-#define STORAGE_V28_MAG_COUNT  8
-#define STORAGE_V30_MAG_COUNT  6
-#define STORAGE_V25_PID_COUNT  12
-#define STORAGE_BLOB_MAX       8192u
+#define STORAGE_BLOB_MAX       12288u
 #define STORAGE_PAYLOAD_MAX    (STORAGE_BLOB_MAX - STORAGE_HEADER_SIZE)
 #define STORAGE_DEBOUNCE_MS    1000u
 #define STORAGE_PG_WIRE_BYTES                                                 \
     (PG_BLOCK_BLOB_SIZE_TOTAL + STORAGE_PG_BLOCK_COUNT * STORAGE_PG_HEADER_SIZE)
 
-_Static_assert(STORAGE_HEADER_SIZE + STORAGE_V20_PAYLOAD_MAX <= STORAGE_BLOB_MAX,
-               "v20 payload exceeds blob");
-_Static_assert(STORAGE_HEADER_SIZE + STORAGE_V21_PAYLOAD_MAX <= STORAGE_BLOB_MAX,
-               "v21 payload exceeds blob");
-_Static_assert(STORAGE_PG_WIRE_BYTES == 4560u,
-               "eighteen PG blocks must occupy 4416 + 18*8 bytes");
+_Static_assert(STORAGE_HEADER_SIZE + STORAGE_WORST_CASE_PAYLOAD_MAX <=
+                   STORAGE_BLOB_MAX,
+               "worst-case payload exceeds the blob ceiling");
+_Static_assert(STORAGE_PG_WIRE_BYTES == 7292u,
+               "22 PG blocks must occupy 7116 + 22*8 bytes");
+_Static_assert(WAYPOINT_MISSION_STORAGE_BLOB_SIZE == WAYPOINT_MISSION_BLOB_SIZE,
+               "mission block width drifted from nav/mission.h");
+_Static_assert(FW_APPROACH_STORAGE_BLOB_SIZE ==
+                   FW_AUTOLAND_APPROACH_BLOB_SIZE,
+               "FW approach block width drifted from nav/fw_autoland.h");
 
 static uint8_t s_blob[STORAGE_BLOB_MAX];
 static bool s_initialized;
@@ -213,6 +373,18 @@ static const storagePgBlock_t s_pgBlocks[STORAGE_PG_BLOCK_COUNT] = {
      * id; 59 is unassigned in iNav 8.0 parameter_group_ids.h. */
     {59, 1, FW_AUTOLAND_APPROACH_BLOB_SIZE, 0, fwAutolandApproachStorageBlob,
      fwAutolandApproachStorageLoad, fwAutolandApproachReset},
+    /* iNav PG_GEOZONE_CONFIG (1042), PG_GEOZONES (1043),
+     * PG_GEOZONE_VERTICES (1044) and PG_NAV_SAFEHOMES (1026) do not fit the
+     * 1-byte wire id; 60..63 are unassigned in iNav 8.0
+     * parameter_group_ids.h. */
+    {60, 1, GEOZONE_CONFIG_BLOB_SIZE, 0, geoZoneConfigStorageBlob,
+     geoZoneConfigStorageLoad, geoZoneConfigReset},
+    {61, 1, GEOZONES_BLOB_SIZE, 0, geoZonesStorageBlob, geoZonesStorageLoad,
+     geoZonesConfigReset},
+    {62, 1, GEOZONE_VERTICES_BLOB_SIZE, 0, geoZoneVerticesStorageBlob,
+     geoZoneVerticesStorageLoad, geoZoneVerticesReset},
+    {63, 1, SAFEHOME_BLOB_SIZE, 0, safehomeStorageBlob, safehomeStorageLoad,
+     safehomeReset},
 };
 
 static uint16_t fullPayloadLength(void)
@@ -371,193 +543,41 @@ typedef struct {
     bool hasLegacyBlock;
 } legacyLayout_t;
 
-/* Layout rules for the version-18 legacy segment, which is a v16 payload. */
+/*
+ * Layout of the embedded version-16 segment, which is the internal layout of
+ * the current blob.  Only the parameter row count and the presence of the four
+ * fixed blocks are derived here; the caller compares the row count with
+ * paramCount() because a mismatch makes the blob a different format, not a
+ * shorter table.
+ */
 static bool decodeLegacyLayout(uint16_t version, uint16_t storedLength,
-                               uint16_t expectedParams, legacyLayout_t *layout)
+                               legacyLayout_t *layout)
 {
     memset(layout, 0, sizeof(*layout));
 
-    if (version == STORAGE_VERSION_V16) {
-        layout->storedCount = storedParamCount(storedLength,
-                                               STORAGE_V16_BLOB_LENGTH(0));
-        /* v28 carries the six q15 MAG rows plus the two mag_axis rows, and
-         * v27/v26 also carry the two IMU rows removed by v28. */
-        if (layout->storedCount < 0 ||
-            layout->storedCount >
-                (int)(expectedParams / STORAGE_VALUE_SIZE) +
-                    (int)STORAGE_V28_MAG_COUNT +
-                    (int)STORAGE_V27_IMU_COUNT) {
-            return false;
-        }
-        layout->hasLogicBlock = true;
-        layout->hasLedBlock = true;
-        layout->hasSerialBlock = true;
-        layout->hasRx2Block = true;
-        layout->hasLegacyBlock = true;
-    } else if (version == STORAGE_VERSION_LEGACY_CONFIG) {
-        layout->storedCount = storedParamCount(storedLength,
-                                               STORAGE_V15_BLOB_LENGTH(0));
-        if (layout->storedCount < 0 ||
-            layout->storedCount >
-                (int)(expectedParams / STORAGE_VALUE_SIZE)) {
-            return false;
-        }
-        layout->hasLogicBlock = true;
-        layout->hasLedBlock = true;
-        layout->hasSerialBlock = true;
-        layout->hasRx2Block = true;
-    } else if (version == STORAGE_VERSION_PRE_LEGACY) {
-        layout->storedCount = storedParamCount(storedLength,
-                                               STORAGE_V14_BLOB_LENGTH(0));
-        if (layout->storedCount < 0 ||
-            layout->storedCount >
-                (int)(expectedParams / STORAGE_VALUE_SIZE)) {
-            return false;
-        }
-        layout->hasLogicBlock = true;
-        layout->hasLedBlock = true;
-        layout->hasSerialBlock = true;
-        layout->hasRx2Block = true;
-    } else if (version == STORAGE_VERSION_RX2_PARAMS) {
-        if (storedLength != STORAGE_V13_BLOB_LENGTH(STORAGE_V13_PARAM_COUNT)) {
-            return false;
-        }
-        layout->hasLogicBlock = true;
-        layout->hasLedBlock = true;
-        layout->hasSerialBlock = true;
-        layout->storedCount = (int)STORAGE_V13_PARAM_COUNT;
-    } else if (version == STORAGE_VERSION_SERIAL_BLOCK) {
-        if (storedLength != STORAGE_V12_BLOB_LENGTH(STORAGE_V12_PARAM_COUNT)) {
-            return false;
-        }
-        layout->hasLogicBlock = true;
-        layout->hasLedBlock = true;
-        layout->storedCount = (int)STORAGE_V12_PARAM_COUNT;
-    } else if (version == STORAGE_VERSION_LED_PARAMS) {
-        if (storedLength !=
-            STORAGE_V11_PARAM_COUNT * STORAGE_VALUE_SIZE +
-                LOGIC_CONDITION_BLOB_SIZE) {
-            return false;
-        }
-        layout->hasLogicBlock = true;
-        layout->storedCount = (int)STORAGE_V11_PARAM_COUNT;
-    } else if (version == STORAGE_VERSION_LOGIC_BLOCK) {
-        if (storedLength !=
-            STORAGE_V10_PARAM_COUNT * STORAGE_VALUE_SIZE +
-                LOGIC_CONDITION_BLOB_SIZE) {
-            return false;
-        }
-        layout->hasLogicBlock = true;
-        layout->storedCount = (int)STORAGE_V10_PARAM_COUNT;
-    } else if (version == STORAGE_VERSION_PARAMS_ONLY) {
-        if (storedLength > expectedParams ||
-            (storedLength % STORAGE_VALUE_SIZE) != 0u) {
-            return false;
-        }
-        layout->storedCount = (int)(storedLength / STORAGE_VALUE_SIZE);
-    } else {
+    if (version != STORAGE_VERSION_V16) {
         return false;
     }
+    layout->storedCount =
+        storedParamCount(storedLength, STORAGE_V16_BLOB_LENGTH(0));
+    if (layout->storedCount < 0) {
+        return false;
+    }
+    layout->hasLogicBlock = true;
+    layout->hasLedBlock = true;
+    layout->hasSerialBlock = true;
+    layout->hasRx2Block = true;
+    layout->hasLegacyBlock = true;
     return true;
 }
 
 /*
- * Parameter-row migrations.  Each removed run is anchored by the name of the
- * first surviving row that followed it, so the mapping never depends on a
- * numeric index.
- *
- * v31 removed the six invented q15 MAG rows that sat immediately
- * before serial_port_0_function; v29 had already removed the two
- * mag_axis_perm/mag_axis_sign rows from the same block; v28 had removed the
- * two imu_axis rows that sat after led_brightness; v26 removed the twelve
- * invented pid_<axis>_<term> rows that sat between the mag block and the
- * serial block.  A v29/v30 blob has the six-row MAG run, a v28 blob has the
- * combined eight-row MAG+axis run, a v27/v26 blob also has the IMU run, and a
- * v25-or-older blob has all runs.  Removed MAG values are dropped: their
- * meaning changed from q15 to raw counts, so reinterpreting them would corrupt
- * the calibration.
+ * The current container stores rows in table order, so a stored row is the
+ * same table row.  No other blob shape reaches this function: the caller has
+ * already required the stored row count to equal paramCount().
  */
-typedef struct {
-    const char *anchorName;
-    int count;
-} removedParamRun_t;
-
-static const removedParamRun_t k_v30Removed[] = {
-    { "serial_port_0_function", STORAGE_V30_MAG_COUNT },
-};
-
-static const removedParamRun_t k_v28Removed[] = {
-    { "serial_port_0_function", STORAGE_V28_MAG_COUNT },
-};
-
-static const removedParamRun_t k_v27Removed[] = {
-    { "serial_port_0_function", STORAGE_V28_MAG_COUNT },
-    { "mode_operator", STORAGE_V27_IMU_COUNT },
-};
-
-static const removedParamRun_t k_v25Removed[] = {
-    { "serial_port_0_function", STORAGE_V28_MAG_COUNT },
-    { "serial_port_0_function", STORAGE_V25_PID_COUNT },
-    { "mode_operator", STORAGE_V27_IMU_COUNT },
-};
-
-static int tableRowNamed(const char *name)
-{
-    for (int i = 0; i < paramCount(); ++i) {
-        const paramDef_t *p = paramAt(i);
-
-        if (p != NULL && p->name != NULL && strcmp(p->name, name) == 0) {
-            return i;
-        }
-    }
-    return -1;
-}
-
-static int storedParamIndex(uint16_t version, int storedRow)
-{
-    const removedParamRun_t *runs;
-    size_t runCount;
-    int shift = 0;
-
-    if (version >= STORAGE_VERSION) {
-        return storedRow;
-    }
-    if (version >= STORAGE_VERSION_V29) {
-        runs = k_v30Removed;
-        runCount = sizeof(k_v30Removed) / sizeof(k_v30Removed[0]);
-    } else if (version >= STORAGE_VERSION_V28) {
-        runs = k_v28Removed;
-        runCount = sizeof(k_v28Removed) / sizeof(k_v28Removed[0]);
-    } else if (version >= STORAGE_VERSION_V26) {
-        runs = k_v27Removed;
-        runCount = sizeof(k_v27Removed) / sizeof(k_v27Removed[0]);
-    } else {
-        runs = k_v25Removed;
-        runCount = sizeof(k_v25Removed) / sizeof(k_v25Removed[0]);
-    }
-
-    for (size_t i = 0; i < runCount; ++i) {
-        int anchor = tableRowNamed(runs[i].anchorName);
-        int start;
-
-        if (anchor < 0) {
-            return storedRow;
-        }
-        start = anchor + shift;
-        if (storedRow < start) {
-            break;
-        }
-        if (storedRow < start + runs[i].count) {
-            return -1;
-        }
-        shift += runs[i].count;
-    }
-    return storedRow - shift;
-}
-
 static bool applyLegacyPayload(const uint8_t *payload,
-                               const legacyLayout_t *layout,
-                               uint16_t version)
+                               const legacyLayout_t *layout)
 {
     int32_t values[STORAGE_MAX_PARAMS];
     const size_t paramBytes =
@@ -573,13 +593,8 @@ static bool applyLegacyPayload(const uint8_t *payload,
     mspLegacyConfigInit();
 
     for (int i = 0; i < layout->storedCount; ++i) {
-        int row = storedParamIndex(version, i);
-        const paramDef_t *p;
+        const paramDef_t *p = paramAt(i);
 
-        if (row < 0) {
-            continue;
-        }
-        p = paramAt(row);
         if (p == NULL || p->name == NULL ||
             !paramSetFromStorage(p->name, values[i])) {
             return false;
@@ -791,6 +806,7 @@ static bool rejectLoad(void)
     pgResetAll();
     waypointMissionReset();
     fwAutolandApproachReset();
+    safehomeReset();
     return false;
 }
 
@@ -827,6 +843,7 @@ bool storageLoad(void)
         portConfigInit();
         pgResetAll();
         waypointMissionReset();
+        safehomeReset();
         return true;
     }
     if ((size_t)read != len || len < STORAGE_HEADER_SIZE) {
@@ -851,20 +868,8 @@ bool storageLoad(void)
         return rejectLoad();
     }
 
-    if (version != STORAGE_VERSION &&
-        version != STORAGE_VERSION_V30 &&
-        version != STORAGE_VERSION_V29 &&
-        version != STORAGE_VERSION_V28 &&
-        version != STORAGE_VERSION_V27 &&
-        version != STORAGE_VERSION_V26 &&
-        version != STORAGE_VERSION_V25 &&
-        version != STORAGE_VERSION_V24 &&
-        version != STORAGE_VERSION_V23 &&
-        version != STORAGE_VERSION_V22 &&
-        version != STORAGE_VERSION_V21 &&
-        version != STORAGE_VERSION_OSD_LAYOUTS &&
-        version != STORAGE_VERSION_V19) {
-        /* No migration: a pre-v19 blob is discarded wholesale. */
+    if (version != STORAGE_VERSION) {
+        /* No migration: any other container version is discarded wholesale. */
         ++s_blockResetCount;
         return rejectLoad();
     }
@@ -888,9 +893,18 @@ bool storageLoad(void)
         if (crc32(payload + 2u, legacyLength) != legacyCrc) {
             return rejectLoad();
         }
-        if (!decodeLegacyLayout(STORAGE_VERSION_V16, legacyLength,
-                                expectedParams, &layout) ||
-            !applyLegacyPayload(payload + 2u, &layout, version)) {
+        if (!decodeLegacyLayout(STORAGE_VERSION_V16, legacyLength, &layout)) {
+            return rejectLoad();
+        }
+        /*
+         * A current-version blob must carry exactly today's table: a stored
+         * row count from an older table would shift every value.  Reject
+         * instead of reading positionally.
+         */
+        if (layout.storedCount != paramCount()) {
+            return rejectLoad();
+        }
+        if (!applyLegacyPayload(payload + 2u, &layout)) {
             return rejectLoad();
         }
 
