@@ -56,6 +56,16 @@
 /* HIL is linked in the firmware but not in every narrow host test binary. */
 extern bool hilIsActive(void) __attribute__((weak));
 
+/*
+ * Rate dynamics (control P4).  test/CMakeLists.txt lists sources explicitly and
+ * owns its own writer (task B1), so the narrow host binaries that link control.c
+ * without control/rate_dynamics.c see a NULL reference and skip the curve;
+ * the firmware and test_rate_dynamics resolve the real port.  Same pattern as
+ * hilIsActive above.
+ */
+extern q16_t rateDynamicsApply(int32_t rcCommand, uint8_t axis, uint32_t dtUs)
+    __attribute__((weak));
+
 /* iNav flight/pid.c:977 cos(80 deg) threshold and :993/:996 turn limits. */
 #define CONTROL_TURN_MIN_COS_TILT_Q16  ((q16_t)11380)
 #define CONTROL_TURN_MAX_BANK_Q16      ((q16_t)(60L << 16))
@@ -100,6 +110,10 @@ static uint16_t s_throttleUs = RC_CHANNEL_MIN_US;
 static controlSetpoint_t s_navSetpoint;
 static bool s_navSetpointValid;
 static uint32_t s_navSetpointAgeUs;
+
+/* Tick interval of the current controlProcess() step; controlComputeRcCommand()
+ * has no dtUs argument (its other caller, rc_output.c, is MANUAL-only). */
+static uint32_t s_commandDtUs;
 
 static q16_t controlLoadQ16(const char *name, q16_t fallback)
 {
@@ -175,6 +189,17 @@ static uint16_t controlChannelUs(const rcChannels_t *rc, uint8_t index)
     return rc->us[index];
 }
 
+static int16_t controlRateDynamicsCommand(int16_t rcCommand, uint8_t axis)
+{
+    q16_t value;
+
+    if (rateDynamicsApply == NULL) {
+        return rcCommand;
+    }
+    value = rateDynamicsApply(rcCommand, axis, s_commandDtUs);
+    return (int16_t)(value / Q16_ONE);
+}
+
 /*
  * The single sticks-to-axis conversion (control P2): channel microseconds ->
  * iNav rcCommand, RPY in the signed -500..+500 domain with the yaw negation
@@ -214,6 +239,12 @@ void controlComputeRcCommand(const rcChannels_t *rc, outputMode_t mode,
                                  rateProfile->stabilized.rcExpo8, 0);
         yaw = -getAxisRcCommand((int16_t)controlChannelUs(rc, 3),
                                 rateProfile->stabilized.rcYawExpo8, 0);
+
+        /* iNav fc_core.c:401-419: rate dynamics run on ROLL/PITCH/YAW in the
+         * non-MANUAL branch only, before the command feeds angle/rate targets. */
+        roll = controlRateDynamicsCommand(roll, 0);
+        pitch = controlRateDynamicsCommand(pitch, 1);
+        yaw = controlRateDynamicsCommand(yaw, 2);
     }
 
     out->roll = roll;
@@ -976,6 +1007,7 @@ void controlProcess(const rcChannels_t *rc,
     s_navSetpointAgeUs = controlNavAgeAdd(dtUs);
     navFresh = controlNavSetpointFresh();
 
+    s_commandDtUs = dtUs;
     controlComputeRcCommand(rc, s_mode, &cmd);
     if (failsafeShouldApplyControlInput()) {
         failsafeApplyControlInput(&cmd);
