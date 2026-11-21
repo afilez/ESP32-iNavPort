@@ -64,9 +64,7 @@
  * 1016 logic_conditions PG_LOGIC_CONDITIONS             parameter_group_ids.h:106 (no C1 params)
  * 1019 general_settings PG_GENERAL_SETTINGS                 parameter_group_ids.h:109
  * 1026 safehome        PG_SAFE_HOME_CONFIG                 parameter_group_ids.h:116 (no C1 params)
- * 1042 geozone_config   PG_GEOZONE_CONFIG                   parameter_group_ids.h:132
- * 1043 geozones         PG_GEOZONES                         parameter_group_ids.h:133 (no C1 params)
- * 1044 geozone_vertices PG_GEOZONE_VERTICES                 parameter_group_ids.h:134 (no C1 params)
+ * 1006 rangefinder     PG_RANGEFINDER_CONFIG               parameter_group_ids.h:96
  *   2001 attitude        INVENTED: attitude gains have no iNav PG
  *   2002 pwm             INVENTED: pulse range has no iNav PG
  *   2004 status_led      INVENTED: H6's led_enable/led_brightness block is
@@ -179,23 +177,23 @@ static const pgRegistryEntry_t s_groups[] = {
      * servo_lpf_hz row is present here; PG 42 owns the autotrim setting. */
     {52,   PG_REGISTRY_VERSION_LAYOUT, "servo_config",   "servo_lpf_hz"},
     {1003, PG_REGISTRY_VERSION_LAYOUT, "mode_operator",   "mode_operator"},
+    /* iNav PG_RANGEFINDER_CONFIG (parameter_group_ids.h:96).  The hardware
+     * row already belongs to the sensor_hardware block; this group advertises
+     * the appended median-filter row. */
+    {1006, PG_REGISTRY_VERSION_LAYOUT, "rangefinder",
+     "rangefinder_median_filter"},
+    /* iNav PG_ADC_CHANNEL_CONFIG (parameter_group_ids.h:96 is rangefinder;
+     * ADC channel config is PG 1010 in the same iNav id range).  The parameter
+     * table carries the two members; a separate PG struct would create a
+     * second writable owner. */
+    {1010, PG_REGISTRY_VERSION_LAYOUT, "adc_channel",
+     "vbat_adc_channel,current_adc_channel"},
     {1011, PG_REGISTRY_VERSION_LAYOUT, "time",            "tz_offset,tz_automatic_dst"},
     {1016, PG_REGISTRY_VERSION_LAYOUT, "logic_conditions", NULL},
     {1019, PG_REGISTRY_VERSION_LAYOUT, "general_settings", "applied_defaults"},
-    /* Official PG ids: PG_SAFE_HOME_CONFIG 1026, PG_GEOZONE_CONFIG 1042,
-     * PG_GEOZONES 1043, PG_GEOZONE_VERTICES 1044
-     * (parameter_group_ids.h:116,132-134).  The geozone settings sit at the
-     * tail of the appended Advanced Tuning run, so PG_GEOZONE_CONFIG owns
-     * exactly that contiguous seven-name run; the two block-only groups have
-     * no C1 parameters and therefore no prefix. */
+    /* Official PG id PG_SAFE_HOME_CONFIG 1026 (parameter_group_ids.h:116);
+     * the block-only group has no C1 parameters and therefore no prefix. */
     {1026, PG_REGISTRY_VERSION_LAYOUT, "safehome",         NULL},
-    {1042, PG_REGISTRY_VERSION_LAYOUT, "geozone_config",
-     "geozone_detection_distance,geozone_avoid_altitude_range,"
-     "geozone_mr_stop_distance,geozone_safe_altitude_distance,"
-     "geozone_no_way_home_action,geozone_safehome_zone_action,"
-     "geozone_safehome_as_inclusive"},
-    {1043, PG_REGISTRY_VERSION_LAYOUT, "geozones",        NULL},
-    {1044, PG_REGISTRY_VERSION_LAYOUT, "geozone_vertices", NULL},
     {2001, PG_REGISTRY_VERSION_LAYOUT, "attitude",        "att_"},
     {2002, PG_REGISTRY_VERSION_LAYOUT, "pwm",             "pwm_"},
     {2003, PG_REGISTRY_VERSION_LAYOUT, "sensor_hardware",
@@ -342,6 +340,20 @@ static const pgRegistryEntry_t s_groups[] = {
      "gps_dyn_model,gps_min_sats,gps_auto_baud_max_supported,"
      "failsafe_gps_fix_estimation_delay,inav_allow_gps_fix_estimation,"
      "nav_position_timeout"},
+    /* iNav PG_ARMING_CONFIG tail names (settings.yaml:1545-1559). */
+    {2033, PG_REGISTRY_VERSION_LAYOUT, "arming_config",
+     "fixed_wing_auto_arm,disarm_always,switch_disarm_delay"},
+    /*
+     * iNav owns min_check/max_check/rx_max_usec in PG_RX_CONFIG (24), but the
+     * append-only table puts them after the rangefinder tail while
+     * serialrx_/rx_min_usec sit mid-table.  PG 24 and rx_bounds would then be
+     * split, so the final contiguous run takes a local group.
+     */
+    {2034, PG_REGISTRY_VERSION_LAYOUT, "rx_bounds_tail",
+     "min_check,max_check,rx_max_usec"},
+    {2035, PG_REGISTRY_VERSION_LAYOUT, "arming_calibration_tail",
+     "init_gyro_cal,baro_cal_tolerance,small_angle,prearm_timeout,"
+     "nav_use_fw_yaw_control,ibus_telemetry_type"},
 };
 
 static int groupCount(void)

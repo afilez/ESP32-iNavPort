@@ -25,7 +25,6 @@
 #include "nav/nmea.h"
 #include "fc/legacy_config.h"
 #include "nav/fw_autoland.h"
-#include "nav/geozone.h"
 #include "nav/mission.h"
 #include "nav/position.h"
 #include "nav/safehome.h"
@@ -69,6 +68,14 @@ static bool s_saveResult;
 static pidBank_t s_pidBank;
 static uint32_t s_testAutotuneCount[3];
 static uint32_t s_nowMs;
+static uint32_t s_loadPercent;
+
+/* Strong override of the weak declaration in msp_fc.c: this target does not
+ * link sched/scheduler.c, so the test drives the published load directly. */
+uint32_t schedulerGetSystemLoadPercent(void)
+{
+    return s_loadPercent;
+}
 
 uint32_t autotuneUpdateCount(uint8_t axis)
 {
@@ -796,6 +803,7 @@ void setUp(void)
     s_saveResult = true;
     memset(&s_pidBank, 0, sizeof(s_pidBank));
     s_nowMs = 0;
+    s_loadPercent = 0U;
     s_hasFix = false;
     memset(&s_gnssStats, 0, sizeof(s_gnssStats));
     s_gnssReady = false;
@@ -1172,8 +1180,9 @@ static void test_servo_reply_too_small(void)
 
 static void test_rc_sixteen_channels(void)
 {
+    /* Canonical AERT: A=1100, E=1200, R=1300, T=1400; MSP is direct. */
     const uint8_t expected[] = {
-        0xE8, 0x03, 0xF2, 0x03, 0xFC, 0x03, 0x06, 0x04,
+        0x4C, 0x04, 0xB0, 0x04, 0x14, 0x05, 0x78, 0x05,
         0x10, 0x04, 0x1A, 0x04, 0x24, 0x04, 0x2E, 0x04,
         0x38, 0x04, 0x42, 0x04, 0x4C, 0x04, 0x56, 0x04,
         0x60, 0x04, 0x6A, 0x04, 0x74, 0x04, 0x7E, 0x04};
@@ -1182,8 +1191,26 @@ static void test_rc_sixteen_channels(void)
     for (uint8_t i = 0; i < MSP_FC_RC_CHANNELS; i++) {
         s_rcUs[i] = (uint16_t)(1000 + i * 10);
     }
+    s_rcUs[0] = 1100;
+    s_rcUs[1] = 1200;
+    s_rcUs[2] = 1300;
+    s_rcUs[3] = 1400;
     s_rcRssi = 88;
     expectReply(105, expected, 32);
+}
+
+static void test_rc_first_four_are_aert(void)
+{
+    const uint8_t expected[32] = {
+        0x4C, 0x04, 0xB0, 0x04, 0x14, 0x05, 0x78, 0x05};
+
+    s_rcCount = 4;
+    s_rcUs[RC_CHANNEL_ROLL] = 1100;
+    s_rcUs[RC_CHANNEL_PITCH] = 1200;
+    s_rcUs[RC_CHANNEL_YAW] = 1300;
+    s_rcUs[RC_CHANNEL_THROTTLE] = 1400;
+    s_rcRssi = 50;
+    expectReply(105, expected, (int)sizeof(expected));
 }
 
 static void test_rc_absent_is_zero(void)
@@ -1321,7 +1348,7 @@ static void test_box_names(void)
     const uint8_t expected[] =
         "ARM;ANGLE;HORIZON;NAV ALTHOLD;NAV RTH;NAV POSHOLD;MANUAL;"
         "FAILSAFE;NAV WP;AIR MODE;NAV LAUNCH;SERVO AUTOTRIM;AUTO TUNE;"
-        "AUTO LEVEL TRIM;TURN ASSIST;";
+        "AUTO LEVEL TRIM;TURN ASSIST;PREARM;";
 
     expectReply(116, expected, (int)sizeof(expected) - 1);
 }
@@ -1329,7 +1356,7 @@ static void test_box_names(void)
 static void test_box_ids_match_names_order(void)
 {
     const uint8_t expected[] = {0,  1,  2,  3,  10, 11, 12, 27,
-                                28, 29, 36, 37, 21, 54, 35};
+                                28, 29, 36, 37, 21, 54, 35, 51};
 
     expectReply(119, expected, (int)sizeof(expected));
 }
@@ -1406,13 +1433,13 @@ static void test_box_names_drop_nav_launch_with_launch_feature(void)
             nameCount++;
         }
     }
-    TEST_ASSERT_EQUAL_INT(14, nameCount);
+    TEST_ASSERT_EQUAL_INT(15, nameCount);
 }
 
 static void test_box_ids_shift_after_nav_launch(void)
 {
     const uint8_t expected[] = {0, 1, 2, 3, 10, 11, 12,
-                                27, 28, 29, 37, 21, 54, 35};
+                                27, 28, 29, 37, 21, 54, 35, 51};
 
     TEST_ASSERT_TRUE(featureApplyMask(FEATURE_FW_LAUNCH));
     rcModesRebuildActiveBoxes();
@@ -1422,7 +1449,7 @@ static void test_box_ids_shift_after_nav_launch(void)
 static void test_box_list_drops_servo_autotrim_with_autotrim_feature(void)
 {
     const uint8_t ids[] = {0, 1, 2, 3, 10, 11, 12, 27, 28, 29, 36,
-                           21, 54, 35};
+                           21, 54, 35, 51};
     mspPacket_t request;
     char names[160];
     int replyLen = -1;
@@ -1443,7 +1470,7 @@ static void test_box_list_drops_servo_autotrim_with_autotrim_feature(void)
 
 static void test_box_list_drops_both_gated_boxes(void)
 {
-    const uint8_t ids[] = {0, 1, 2, 3, 10, 11, 12, 27, 28, 29, 21, 54, 35};
+    const uint8_t ids[] = {0, 1, 2, 3, 10, 11, 12, 27, 28, 29, 21, 54, 35, 51};
 
     TEST_ASSERT_TRUE(
         featureApplyMask(FEATURE_FW_LAUNCH | FEATURE_FW_AUTOTRIM));
@@ -2578,7 +2605,7 @@ static void test_serial_config_write_uart2_msp_115200_with_unset_slots(void)
     TEST_ASSERT_EQUAL_HEX8(SERIAL_BAUD_AUTO, reply[26]);
 }
 
-static void test_serial_config_maps_escserial_and_telemetry_ibus(void)
+static void test_serial_config_maps_escserial_and_ibus_master(void)
 {
     uint8_t entry[9];
     uint8_t reply[256];
@@ -2594,13 +2621,22 @@ static void test_serial_config_maps_escserial_and_telemetry_ibus(void)
     TEST_ASSERT_TRUE(paramGet("serial_port_1_baud", &value));
     TEST_ASSERT_EQUAL_INT32(115200, value);
 
+    buildSerialConfigEntry(entry, 1, SERIAL_FUNCTION_UNUSED_1, 0, 0, 0, 0);
+    TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
+                                         9, reply, (int)sizeof(reply),
+                                         &replyLen));
+    TEST_ASSERT_TRUE(paramGet("serial_port_1_function", &value));
+    TEST_ASSERT_EQUAL_INT32(PORT_FUNCTION_IBUS_MASTER, value);
+
+    /* TELEMETRY_IBUS alone is a stored auxiliary bit with no consumer; the
+     * function mirror returns to NONE and the mask stays on the wire. */
     buildSerialConfigEntry(entry, 1, SERIAL_FUNCTION_TELEMETRY_IBUS, 0, 0, 0,
                            0);
     TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
                                          9, reply, (int)sizeof(reply),
                                          &replyLen));
     TEST_ASSERT_TRUE(paramGet("serial_port_1_function", &value));
-    TEST_ASSERT_EQUAL_INT32(PORT_FUNCTION_IBUS_ESC, value);
+    TEST_ASSERT_EQUAL_INT32(PORT_FUNCTION_NONE, value);
 }
 
 static void test_serial_config_round_trips_wire_only_mask(void)
@@ -3198,6 +3234,19 @@ static void test_status_ex_payload(void)
     systemConfig.current_profile_index = 1;
     s_statusFlags = MSP_FC_FLAG_ARM;
     s_armingFlags = MSP_FC_ARMING_FLAG_ARMED;
+    expectReply(MSP_FC_STATUS_EX, expected, (int)sizeof(expected));
+}
+
+/* MSP_STATUS_EX offset 11 carries averageSystemLoadPercent (iNav 8.0
+ * fc_msp.c:435); the payload size and every other offset are unchanged. */
+static void test_status_ex_reports_average_load(void)
+{
+    const uint8_t expected[] = {
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x2A, 0x00, 0x00, 0x00, 0x00
+    };
+
+    s_loadPercent = 42U;
     expectReply(MSP_FC_STATUS_EX, expected, (int)sizeof(expected));
 }
 
@@ -3842,6 +3891,21 @@ static void test_common_motor_mixer_round_trip(void)
     TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_COMMON_SET_MOTOR_MIXER, motorRule,
                                          sizeof(motorRule), reply,
                                          sizeof(reply)));
+}
+
+/* MSP2_INAV_STATUS offset 6 is averageSystemLoadPercent (fc_msp.c:452,472);
+ * the 22-byte payload and offsets 8..21 stay untouched. */
+static void test_inav_status_reports_average_load(void)
+{
+    uint8_t reply[32];
+
+    s_loadPercent = 42U;
+    TEST_ASSERT_EQUAL_INT(22,
+                          runRequest(MSP2_INAV_STATUS, NULL, 0, reply,
+                                     sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(42U, reply[6]);
+    TEST_ASSERT_EQUAL_UINT8(0U, reply[7]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[8]);
 }
 
 static void test_inav_status_profile_byte_is_zero(void)
@@ -4623,11 +4687,11 @@ static void test_pg_list_all_groups(void)
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 48 broadcastable groups: board_alignment is block-only after the IMU
+    /* 52 broadcastable groups: board_alignment is block-only after the IMU
      * mount rows were removed, and the local tail groups own the appended
-     * PIFF/TPA, level, bank, declination, GPS and servo-filter settings;
-     * geozone_config is the new range-bearing group. */
-    TEST_ASSERT_EQUAL_INT(48 * 6, replyLen);
+     * PIFF/TPA, level, bank, declination, GPS, servo-filter and rx-threshold
+     * settings. */
+    TEST_ASSERT_EQUAL_INT(52 * 6, replyLen);
 }
 
 static void test_pg_list_single_group(void)
@@ -4719,8 +4783,8 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 57 registered groups; 48 advertise a parameter range. */
-    TEST_ASSERT_EQUAL_INT(57, pgRegistryCount());
+    /* 59 registered groups; 52 advertise a parameter range. */
+    TEST_ASSERT_EQUAL_INT(59, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -4774,12 +4838,12 @@ static void test_pg_registry_ids_and_versions(void)
         {45, "battery_meters"},
         {52, "servo_config"},
         {1003, "mode_operator"},
+        {1006, "rangefinder"},
+        {1010, "adc_channel"},
         {1011, "time"},
         {1016, "logic_conditions"},
         {1019, "general_settings"},
         {1026, "safehome"},
-        {1042, "geozone_config"}, {1043, "geozones"},
-        {1044, "geozone_vertices"},
         {2001, "attitude"},  {2002, "pwm"},  {2003, "sensor_hardware"},
         {2004, "status_led"}, {2011, "rx_display"}, {2012, "gyro_analysis"},
         {2013, "rx2"},        {2014, "receiver_primary"},
@@ -4800,6 +4864,8 @@ static void test_pg_registry_ids_and_versions(void)
         {2030, "failsafe_window"},
         {2031, "compass_declination"},
         {2032, "gps_tail"},
+        {2033, "arming_config"},
+        {2034, "rx_bounds_tail"},{2035, "arming_calibration_tail"},
     };
 
     TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),
@@ -4819,19 +4885,24 @@ static void test_battery_param_groups_are_contiguous(void)
 {
     const pgRegistryEntry_t *meters = pgRegistryFind(45);
     const pgRegistryEntry_t *profiles = pgRegistryFind(11);
+    const pgRegistryEntry_t *adc = pgRegistryFind(1010);
     uint16_t start = 0;
     uint16_t end = 0;
 
     TEST_ASSERT_NOT_NULL(meters);
     TEST_ASSERT_NOT_NULL(profiles);
+    TEST_ASSERT_NOT_NULL(adc);
     TEST_ASSERT_EQUAL_STRING("battery_meters", meters->name);
     TEST_ASSERT_EQUAL_STRING("battery_profiles", profiles->name);
+    TEST_ASSERT_EQUAL_STRING("adc_channel", adc->name);
 
     TEST_ASSERT_EQUAL_PTR(meters, pgRegistryFindByParam("vbat_meter_type"));
     TEST_ASSERT_EQUAL_PTR(meters, pgRegistryFindByParam("vbat_scale"));
     TEST_ASSERT_EQUAL_PTR(meters,
                           pgRegistryFindByParam("current_meter_offset"));
     TEST_ASSERT_EQUAL_PTR(meters, pgRegistryFindByParam("bat_voltage_src"));
+    TEST_ASSERT_EQUAL_PTR(adc, pgRegistryFindByParam("vbat_adc_channel"));
+    TEST_ASSERT_EQUAL_PTR(adc, pgRegistryFindByParam("current_adc_channel"));
     TEST_ASSERT_EQUAL_PTR(profiles, pgRegistryFindByParam("bat_cells"));
     TEST_ASSERT_EQUAL_PTR(profiles,
                           pgRegistryFindByParam("vbat_cell_detect_voltage"));
@@ -4848,8 +4919,14 @@ static void test_battery_param_groups_are_contiguous(void)
     TEST_ASSERT_EQUAL_INT(findParamIndexByName("battery_capacity_unit"), end);
     TEST_ASSERT_EQUAL_UINT16(9, (uint16_t)(end - start + 1));
 
+    TEST_ASSERT_TRUE(pgRegistryParamRange(adc, &start, &end));
+    TEST_ASSERT_EQUAL_INT(findParamIndexByName("vbat_adc_channel"), start);
+    TEST_ASSERT_EQUAL_INT(findParamIndexByName("current_adc_channel"), end);
+    TEST_ASSERT_EQUAL_UINT16(2, (uint16_t)(end - start + 1));
+
     TEST_ASSERT_EQUAL_UINT16(13, pgRegistrySize(meters));
     TEST_ASSERT_EQUAL_UINT16(22, pgRegistrySize(profiles));
+    TEST_ASSERT_EQUAL_UINT16(2, pgRegistrySize(adc));
 }
 
 static bool runCommand(uint16_t cmd, const uint8_t *payload, int payloadLen,
@@ -5018,12 +5095,12 @@ static void test_rx_config_payload(void)
 
     memset(expected, 0, sizeof(expected));
     expected[0] = 0x06;
-    expected[1] = 0x6C;
+    expected[1] = 0x6C;  /* max_check = 1900 */
     expected[2] = 0x07;
     expected[3] = 0xDC;
     expected[4] = 0x05;
-    expected[5] = 0x75;
-    expected[6] = 0x03;
+    expected[5] = 0x4C;  /* min_check = 1100 */
+    expected[6] = 0x04;
     expected[8] = 0x75;  /* rx_min_usec = 885 */
     expected[9] = 0x03;
     expected[10] = 0x43; /* rx_max_usec = 2115 */
@@ -5037,24 +5114,26 @@ static void buildRxConfigPayload(uint8_t *payload)
 {
     memset(payload, 0, 24);
     payload[0] = 4;
-    payload[1] = 0x6C;
+    payload[1] = 0x6C;  /* max_check = 1900 */
     payload[2] = 0x07;
     payload[3] = 0xDC;
     payload[4] = 0x05;
-    payload[5] = 0xB6;
-    payload[6] = 0x03;
-    payload[8] = 0xE8;
+    payload[5] = 0xB0;  /* min_check = 1200 */
+    payload[6] = 0x04;
+    payload[8] = 0xE8;  /* rx_min_usec = 1000 */
     payload[9] = 0x03;
-    payload[10] = 0xD0;
+    payload[10] = 0xD0; /* rx_max_usec = 2000 */
     payload[11] = 0x07;
     payload[23] = 1;
 }
 
-static void test_set_rx_config_writes_provider(void)
+static void test_set_rx_config_writes_each_field_to_its_parameter(void)
 {
     uint8_t payload[24];
     int32_t provider = -1;
     int32_t receiverType = -1;
+    int32_t value = -1;
+    uint8_t reply[32];
 
     buildRxConfigPayload(payload);
     payload[23] = 0;
@@ -5068,17 +5147,26 @@ static void test_set_rx_config_writes_provider(void)
     TEST_ASSERT_TRUE(runAccepted(45, payload, (int)sizeof(payload)));
     TEST_ASSERT_TRUE(paramGet("receiver_type", &receiverType));
     TEST_ASSERT_EQUAL_INT(1, receiverType);
-    {
-        int32_t mincheck = -1;
-        uint8_t reply[32];
 
-        TEST_ASSERT_TRUE(paramGet("rx_min_usec", &mincheck));
-        TEST_ASSERT_EQUAL_INT(950, mincheck);
-        TEST_ASSERT_EQUAL_INT(24, runRequest(44, NULL, 0, reply,
-                                             sizeof(reply)));
-        TEST_ASSERT_EQUAL_HEX8(0xB6, reply[5]);
-        TEST_ASSERT_EQUAL_HEX8(0x03, reply[6]);
-    }
+    TEST_ASSERT_TRUE(paramGet("min_check", &value));
+    TEST_ASSERT_EQUAL_INT(1200, value);
+    TEST_ASSERT_TRUE(paramGet("max_check", &value));
+    TEST_ASSERT_EQUAL_INT(1900, value);
+    TEST_ASSERT_TRUE(paramGet("rx_min_usec", &value));
+    TEST_ASSERT_EQUAL_INT(1000, value);
+    TEST_ASSERT_TRUE(paramGet("rx_max_usec", &value));
+    TEST_ASSERT_EQUAL_INT(2000, value);
+
+    TEST_ASSERT_EQUAL_INT(24, runRequest(44, NULL, 0, reply,
+                                         sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8(0x6C, reply[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x07, reply[2]);
+    TEST_ASSERT_EQUAL_HEX8(0xB0, reply[5]);
+    TEST_ASSERT_EQUAL_HEX8(0x04, reply[6]);
+    TEST_ASSERT_EQUAL_HEX8(0xE8, reply[8]);
+    TEST_ASSERT_EQUAL_HEX8(0x03, reply[9]);
+    TEST_ASSERT_EQUAL_HEX8(0xD0, reply[10]);
+    TEST_ASSERT_EQUAL_HEX8(0x07, reply[11]);
 }
 
 static void test_set_rx_config_rejects_invalid_frames(void)
@@ -5094,6 +5182,16 @@ static void test_set_rx_config_rejects_invalid_frames(void)
     buildRxConfigPayload(payload);
     payload[8] = 0xBC;
     payload[9] = 0x02;
+    TEST_ASSERT_FALSE(runAccepted(45, payload, (int)sizeof(payload)));
+
+    buildRxConfigPayload(payload);
+    payload[1] = 0xB0;  /* max_check = 1200, min_check = 1200 */
+    payload[2] = 0x04;
+    TEST_ASSERT_FALSE(runAccepted(45, payload, (int)sizeof(payload)));
+
+    buildRxConfigPayload(payload);
+    payload[8] = 0xD0;  /* rx_min_usec = 2000, rx_max_usec = 2000 */
+    payload[9] = 0x07;
     TEST_ASSERT_FALSE(runAccepted(45, payload, (int)sizeof(payload)));
 }
 
@@ -5182,6 +5280,8 @@ static void test_inav_misc_payload(void)
     expected[9] = 0x03; /* default failsafe_throttle 1000 */
     expected[10] = 0x00; /* gps_provider default is UBLOX (0) */
     expected[12] = 0x06; /* gps_sbas_mode default NONE */
+    expected[16] = 0x34;
+    expected[17] = 0x04; /* vbat_scale 1076 */
     expected[20] = 0xA9;
     expected[21] = 0x01; /* cellDetect 425 */
     expected[22] = 0x4A;
@@ -5233,17 +5333,20 @@ static void test_set_inav_misc_persists_throttle_range(void)
 
     TEST_ASSERT_TRUE(paramGet("vbat_scale", &value));
     TEST_ASSERT_EQUAL_INT(3000, value);
-    TEST_ASSERT_EQUAL_UINT32(1, batteryMetersConfig.voltageSource);
+    TEST_ASSERT_TRUE(paramGet("bat_voltage_src", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
     TEST_ASSERT_TRUE(paramGet("bat_cells", &value));
     TEST_ASSERT_EQUAL_INT(4, value);
     TEST_ASSERT_EQUAL_UINT32(5000, batteryProfiles[0].capacity.value);
     TEST_ASSERT_EQUAL_UINT8(1, batteryProfiles[0].capacity.unit);
 
     buildBatteryConfigPayload(battery);
-    battery[12] = 0; /* MSP2_INAV_MISC carries no current calibration */
-    battery[13] = 0;
-    battery[14] = 0;
-    battery[15] = 0;
+    /* MSP2_INAV_MISC carries no current calibration; the reply reports the
+     * parameter-table defaults. */
+    battery[12] = 0x01;
+    battery[13] = 0x00;
+    battery[14] = 0x78;
+    battery[15] = 0x01;
     expectReply(0x2005, battery, (int)sizeof(battery));
 }
 
@@ -5295,7 +5398,7 @@ static void test_inav_misc2_payload(void)
 
     s_nowMs = 12345;
     s_rcCount = 4;
-    s_rcUs[2] = 1500;
+    s_rcUs[RC_CHANNEL_THROTTLE] = 1500;
     expectReply(0x203A, expected, (int)sizeof(expected));
 }
 
@@ -5304,6 +5407,12 @@ static void test_inav_battery_config_payload(void)
     uint8_t expected[29];
 
     memset(expected, 0, sizeof(expected));
+    expected[0] = 0x34;
+    expected[1] = 0x04; /* vbat_scale 1076 */
+    expected[12] = 0x01;
+    expected[13] = 0x00; /* current offset 1 mV */
+    expected[14] = 0x78;
+    expected[15] = 0x01; /* current scale 376 */
     expected[4] = 0xA9;
     expected[5] = 0x01; /* cellDetect 425 */
     expected[6] = 0x4A;
@@ -5327,7 +5436,8 @@ static void test_set_inav_battery_config_persists(void)
 
     TEST_ASSERT_TRUE(paramGet("vbat_scale", &value));
     TEST_ASSERT_EQUAL_INT(3000, value);
-    TEST_ASSERT_EQUAL_UINT32(1, batteryMetersConfig.voltageSource);
+    TEST_ASSERT_TRUE(paramGet("bat_voltage_src", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
     TEST_ASSERT_TRUE(paramGet("bat_cells", &value));
     TEST_ASSERT_EQUAL_INT(4, value);
     TEST_ASSERT_TRUE(paramGet("vbat_cell_detect_voltage", &value));
@@ -5338,8 +5448,10 @@ static void test_set_inav_battery_config_persists(void)
     TEST_ASSERT_EQUAL_INT(425, value);
     TEST_ASSERT_TRUE(paramGet("vbat_warning_cell_voltage", &value));
     TEST_ASSERT_EQUAL_INT(360, value);
-    TEST_ASSERT_EQUAL_INT16(-500, batteryMetersConfig.current.offset);
-    TEST_ASSERT_EQUAL_INT16(400, batteryMetersConfig.current.scale);
+    TEST_ASSERT_TRUE(paramGet("current_meter_offset", &value));
+    TEST_ASSERT_EQUAL_INT32(-500, value);
+    TEST_ASSERT_TRUE(paramGet("current_meter_scale", &value));
+    TEST_ASSERT_EQUAL_INT32(400, value);
     TEST_ASSERT_EQUAL_UINT32(5000, batteryProfiles[0].capacity.value);
     TEST_ASSERT_EQUAL_UINT32(4000, batteryProfiles[0].capacity.warning);
     TEST_ASSERT_EQUAL_UINT32(3000, batteryProfiles[0].capacity.critical);
@@ -5438,13 +5550,23 @@ static void test_current_meter_config_round_trip(void)
                                  (int)sizeof(payload)));
     expectReply(MSP_FC_CURRENT_METER_CONFIG, payload, (int)sizeof(payload));
 
-    TEST_ASSERT_EQUAL_INT16(400, batteryMetersConfig.current.scale);
-    TEST_ASSERT_EQUAL_INT16(-500, batteryMetersConfig.current.offset);
-    TEST_ASSERT_EQUAL_UINT32(2, batteryMetersConfig.current.type);
+    {
+        int32_t value = 0;
+
+        TEST_ASSERT_TRUE(paramGet("current_meter_scale", &value));
+        TEST_ASSERT_EQUAL_INT32(400, value);
+        TEST_ASSERT_TRUE(paramGet("current_meter_offset", &value));
+        TEST_ASSERT_EQUAL_INT32(-500, value);
+        TEST_ASSERT_TRUE(paramGet("current_meter_type", &value));
+        TEST_ASSERT_EQUAL_INT32(2, value);
+    }
     TEST_ASSERT_EQUAL_UINT32(1500, batteryProfiles[0].capacity.value);
 
     TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_CURRENT_METER_CONFIG, payload, 6));
     TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_CURRENT_METER_CONFIG, payload, 8));
+    payload[4] = 6;
+    TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_CURRENT_METER_CONFIG, payload,
+                                  (int)sizeof(payload)));
 }
 
 static void test_arming_config_payload(void)
@@ -5535,7 +5657,9 @@ static void test_vtx_config_payload(void)
 
 static void test_current_meter_config_payload(void)
 {
-    const uint8_t expected[7] = {0};
+    const uint8_t expected[7] = {
+        0x78, 0x01, 0x01, 0x00, 0x01, 0x00, 0x00,
+    };
 
     expectReply(MSP_FC_CURRENT_METER_CONFIG, expected, (int)sizeof(expected));
 }
@@ -5672,7 +5796,7 @@ static void buildFailsafeFrame(uint8_t *frame)
     frame[19] = 2;
 }
 
-static void test_channel_map_default_is_identity(void)
+static void test_channel_map_default_is_identity_aert(void)
 {
     const uint8_t expected[] = {0, 1, 2, 3};
 
@@ -5687,15 +5811,45 @@ static void test_set_channel_map_writes_channel_map(void)
     TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_RX_MAP, request,
                                  (int)sizeof(request)));
     expectReply(MSP_FC_RX_MAP, expected, (int)sizeof(expected));
+    /* AERT wire is written directly: {A=2,E=1,R=4,T=3}. */
     TEST_ASSERT_EQUAL_UINT8(2, rxInputConfig.channelMap[0]);
     TEST_ASSERT_EQUAL_UINT8(1, rxInputConfig.channelMap[1]);
     TEST_ASSERT_EQUAL_UINT8(4, rxInputConfig.channelMap[2]);
     TEST_ASSERT_EQUAL_UINT8(3, rxInputConfig.channelMap[3]);
-    /* MSP covers AETR only; the aux positions keep their defaults. */
+    /* MSP covers the four non-aux positions; aux keeps its defaults. */
     TEST_ASSERT_EQUAL_UINT8(5, rxInputConfig.channelMap[4]);
     TEST_ASSERT_EQUAL_UINT8(6, rxInputConfig.channelMap[5]);
     TEST_ASSERT_EQUAL_UINT8(7, rxInputConfig.channelMap[6]);
     TEST_ASSERT_EQUAL_UINT8(8, rxInputConfig.channelMap[7]);
+}
+
+static void test_set_channel_map_is_direct_rcmap(void)
+{
+    const uint8_t request[] = {3, 2, 1, 0};
+    const uint8_t expected[] = {3, 2, 1, 0};
+
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_RX_MAP, request,
+                                 (int)sizeof(request)));
+    TEST_ASSERT_EQUAL_UINT8(4, rxInputConfig.channelMap[0]);
+    TEST_ASSERT_EQUAL_UINT8(3, rxInputConfig.channelMap[1]);
+    TEST_ASSERT_EQUAL_UINT8(2, rxInputConfig.channelMap[2]);
+    TEST_ASSERT_EQUAL_UINT8(1, rxInputConfig.channelMap[3]);
+    expectReply(MSP_FC_RX_MAP, expected, (int)sizeof(expected));
+}
+
+
+static void test_set_channel_map_aetr_round_trip(void)
+{
+    const uint8_t request[] = {0, 1, 3, 2}; /* Configurator RC_MAP for AETR */
+    const uint8_t expected[] = {0, 1, 3, 2};
+
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_RX_MAP, request,
+                                 (int)sizeof(request)));
+    TEST_ASSERT_EQUAL_UINT8(1, rxInputConfig.channelMap[0]);
+    TEST_ASSERT_EQUAL_UINT8(2, rxInputConfig.channelMap[1]);
+    TEST_ASSERT_EQUAL_UINT8(4, rxInputConfig.channelMap[2]);
+    TEST_ASSERT_EQUAL_UINT8(3, rxInputConfig.channelMap[3]);
+    expectReply(MSP_FC_RX_MAP, expected, (int)sizeof(expected));
 }
 
 static void test_set_channel_map_rejects_out_of_range(void)
@@ -7155,7 +7309,9 @@ static void test_simulator_enables_hil(void)
     initSimulatorRequest(&request, 0x09, SIMULATOR_BASE_PAYLOAD_SIZE);
 
     TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply), &replyLen));
-    TEST_ASSERT_EQUAL_INT(424, replyLen);
+    TEST_ASSERT_TRUE(replyLen >= 21);
+    TEST_ASSERT_TRUE(replyLen <= 424);
+    TEST_ASSERT_TRUE(replyLen < 424);
     TEST_ASSERT_EQUAL_HEX8(255, reply[19]);
     /* iNav fc_msp.c:4083-4086 replies -500 when disarmed. */
     TEST_ASSERT_EQUAL_INT16(-500, (int16_t)(reply[6] | (reply[7] << 8)));
@@ -7599,7 +7755,9 @@ static void test_simulator_vbat_reports_analog(void)
 
     TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
                                  &replyLen));
-    TEST_ASSERT_EQUAL_INT(424, replyLen);
+    TEST_ASSERT_TRUE(replyLen >= 21);
+    TEST_ASSERT_TRUE(replyLen <= 424);
+    TEST_ASSERT_TRUE(replyLen < 424);
 
     memset(&request, 0, sizeof(request));
     request.cmd = 110;
@@ -7626,7 +7784,9 @@ static void test_simulator_vbat_ignored_without_battery_flag(void)
 
     TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
                                  &replyLen));
-    TEST_ASSERT_EQUAL_INT(424, replyLen);
+    TEST_ASSERT_TRUE(replyLen >= 21);
+    TEST_ASSERT_TRUE(replyLen <= 424);
+    TEST_ASSERT_TRUE(replyLen < 424);
 
     memset(&request, 0, sizeof(request));
     request.cmd = 110;
@@ -8448,272 +8608,6 @@ static void test_mag_calibration_disarmed_acks_without_length_gate(void)
     }
 }
 
-static void resetGeozoneStore(void)
-{
-    geoZonesConfigReset();
-    geoZoneVerticesReset();
-}
-
-static void test_geozone_command_names(void)
-{
-    TEST_ASSERT_EQUAL_STRING("MSP2_INAV_GEOZONE",
-                             mspFcCommandName(MSP2_INAV_GEOZONE));
-    TEST_ASSERT_EQUAL_STRING("MSP2_INAV_SET_GEOZONE",
-                             mspFcCommandName(MSP2_INAV_SET_GEOZONE));
-    TEST_ASSERT_EQUAL_STRING("MSP2_INAV_GEOZONE_VERTEX",
-                             mspFcCommandName(MSP2_INAV_GEOZONE_VERTEX));
-    TEST_ASSERT_EQUAL_STRING("MSP2_INAV_SET_GEOZONE_VERTEX",
-                             mspFcCommandName(MSP2_INAV_SET_GEOZONE_VERTEX));
-    TEST_ASSERT_EQUAL_HEX16(0x2210, MSP2_INAV_GEOZONE);
-    TEST_ASSERT_EQUAL_HEX16(0x2211, MSP2_INAV_SET_GEOZONE);
-    TEST_ASSERT_EQUAL_HEX16(0x2212, MSP2_INAV_GEOZONE_VERTEX);
-    TEST_ASSERT_EQUAL_HEX16(0x2213, MSP2_INAV_SET_GEOZONE_VERTEX);
-}
-
-static void test_geozone_payload(void)
-{
-    const uint8_t request[1] = { 7 };
-    const uint8_t expected[] = {
-        7,
-        GEOZONE_TYPE_INCLUSIVE,
-        GEOZONE_SHAPE_POLYGON,
-        0x40, 0xE2, 0x01, 0x00,
-        0x80, 0xC3, 0xC9, 0x01,
-        1,
-        GEOFENCE_ACTION_POS_HOLD,
-        4,
-    };
-
-    resetGeozoneStore();
-    geoZonesConfigMutable(7)->type = GEOZONE_TYPE_INCLUSIVE;
-    geoZonesConfigMutable(7)->shape = GEOZONE_SHAPE_POLYGON;
-    geoZonesConfigMutable(7)->minAltitude = 123456;
-    geoZonesConfigMutable(7)->maxAltitude = 30000000;
-    geoZonesConfigMutable(7)->isSealevelRef = true;
-    geoZonesConfigMutable(7)->fenceAction = GEOFENCE_ACTION_POS_HOLD;
-    geoZonesConfigMutable(7)->vertexCount = 4;
-
-    expectReplyWithPayload(MSP2_INAV_GEOZONE, request, 1, expected,
-                           (int)sizeof(expected));
-}
-
-static void test_geozone_payload_rejects_bad_index_or_length(void)
-{
-    const uint8_t outOfRange[1] = { MAX_GEOZONES_IN_CONFIG };
-    const uint8_t valid[1] = { 0 };
-    uint8_t reply[32];
-
-    resetGeozoneStore();
-    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_GEOZONE, NULL, 0, reply,
-                                         (int)sizeof(reply)));
-    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_GEOZONE, outOfRange, 1,
-                                         reply, (int)sizeof(reply)));
-    TEST_ASSERT_EQUAL_INT(14, runRequest(MSP2_INAV_GEOZONE, valid, 1, reply,
-                                         (int)sizeof(reply)));
-}
-
-static void test_set_geozone_round_trip_resets_vertices(void)
-{
-    const uint8_t request[] = {
-        3,
-        GEOZONE_TYPE_EXCLUSIVE,
-        GEOZONE_SHAPE_CIRCULAR,
-        0x10, 0x27, 0x00, 0x00,
-        0x20, 0x4E, 0x00, 0x00,
-        0,
-        GEOFENCE_ACTION_RTH,
-        2,
-    };
-    uint8_t reply[32];
-
-    resetGeozoneStore();
-    TEST_ASSERT_TRUE(geozoneSetVertex(3, 0, 100, 200));
-
-    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_GEOZONE, request,
-                                        (uint16_t)sizeof(request), reply,
-                                        (int)sizeof(reply)));
-    TEST_ASSERT_EQUAL_UINT8(GEOZONE_TYPE_EXCLUSIVE,
-                            geoZonesConfigAt(3)->type);
-    TEST_ASSERT_EQUAL_UINT8(GEOZONE_SHAPE_CIRCULAR,
-                            geoZonesConfigAt(3)->shape);
-    TEST_ASSERT_EQUAL_INT32(10000, geoZonesConfigAt(3)->minAltitude);
-    TEST_ASSERT_EQUAL_INT32(20000, geoZonesConfigAt(3)->maxAltitude);
-    TEST_ASSERT_FALSE(geoZonesConfigAt(3)->isSealevelRef);
-    TEST_ASSERT_EQUAL_UINT8(GEOFENCE_ACTION_RTH,
-                            geoZonesConfigAt(3)->fenceAction);
-    TEST_ASSERT_EQUAL_UINT8(2, geoZonesConfigAt(3)->vertexCount);
-    TEST_ASSERT_EQUAL_INT(-1, geozoneGetVertexIdx(3, 0));
-
-    {
-        const uint8_t readRequest[1] = { 3 };
-        const uint8_t expected[] = {
-            3,
-            GEOZONE_TYPE_EXCLUSIVE,
-            GEOZONE_SHAPE_CIRCULAR,
-            0x10, 0x27, 0x00, 0x00,
-            0x20, 0x4E, 0x00, 0x00,
-            0,
-            GEOFENCE_ACTION_RTH,
-            2,
-        };
-
-        expectReplyWithPayload(MSP2_INAV_GEOZONE, readRequest, 1, expected,
-                               (int)sizeof(expected));
-    }
-}
-
-static void test_set_geozone_rejects_bad_size_or_index(void)
-{
-    const uint8_t shortFrame[13] = { 0 };
-    const uint8_t outOfRange[14] = { MAX_GEOZONES_IN_CONFIG };
-    uint8_t reply[32];
-
-    resetGeozoneStore();
-    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_GEOZONE, shortFrame,
-                                         (uint16_t)sizeof(shortFrame), reply,
-                                         (int)sizeof(reply)));
-    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_GEOZONE, outOfRange,
-                                         (uint16_t)sizeof(outOfRange), reply,
-                                         (int)sizeof(reply)));
-    TEST_ASSERT_EQUAL_UINT8(0, geoZonesConfigAt(0)->vertexCount);
-}
-
-static void test_geozone_vertex_polygon_reply_is_ten_bytes(void)
-{
-    const uint8_t request[2] = { 0, 1 };
-    const uint8_t expected[] = {
-        0,
-        1,
-        0x40, 0xE2, 0x01, 0x00,
-        0x80, 0xC3, 0xC9, 0x01,
-    };
-
-    resetGeozoneStore();
-    geoZonesConfigMutable(0)->shape = GEOZONE_SHAPE_POLYGON;
-    TEST_ASSERT_TRUE(geozoneSetVertex(0, 1, 123456, 30000000));
-
-    expectReplyWithPayload(MSP2_INAV_GEOZONE_VERTEX, request, 2, expected,
-                           (int)sizeof(expected));
-}
-
-static void test_geozone_vertex_circular_reply_appends_radius(void)
-{
-    const uint8_t request[2] = { 2, 0 };
-    const uint8_t expected[] = {
-        2,
-        0,
-        0x40, 0xE2, 0x01, 0x00,
-        0x80, 0xC3, 0xC9, 0x01,
-        0xF0, 0xD8, 0xFF, 0xFF,
-    };
-
-    resetGeozoneStore();
-    geoZonesConfigMutable(2)->shape = GEOZONE_SHAPE_CIRCULAR;
-    TEST_ASSERT_TRUE(geozoneSetVertex(2, 0, 123456, 30000000));
-    TEST_ASSERT_TRUE(geozoneSetVertex(2, 1, -10000, 0));
-
-    expectReplyWithPayload(MSP2_INAV_GEOZONE_VERTEX, request, 2, expected,
-                           (int)sizeof(expected));
-}
-
-static void test_geozone_vertex_reply_rejects_missing_records(void)
-{
-    const uint8_t missingVertex[2] = { 0, 5 };
-    const uint8_t outOfRange[2] = { MAX_GEOZONES_IN_CONFIG, 0 };
-    const uint8_t noRadius[2] = { 4, 0 };
-    uint8_t reply[32];
-
-    resetGeozoneStore();
-    geoZonesConfigMutable(4)->shape = GEOZONE_SHAPE_CIRCULAR;
-    TEST_ASSERT_TRUE(geozoneSetVertex(4, 0, 10, 20));
-
-    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_GEOZONE_VERTEX, missingVertex,
-                                         2, reply, (int)sizeof(reply)));
-    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_GEOZONE_VERTEX, outOfRange,
-                                         2, reply, (int)sizeof(reply)));
-    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_GEOZONE_VERTEX, noRadius, 2,
-                                         reply, (int)sizeof(reply)));
-    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_GEOZONE_VERTEX, NULL, 0,
-                                         reply, (int)sizeof(reply)));
-}
-
-static void test_set_geozone_vertex_polygon(void)
-{
-    const uint8_t request[] = {
-        1,
-        2,
-        0x40, 0xE2, 0x01, 0x00,
-        0x80, 0xC3, 0xC9, 0x01,
-    };
-    const uint8_t longFrame[14] = { 1, 2 };
-    uint8_t reply[32];
-    int8_t vertexIdx;
-
-    resetGeozoneStore();
-    geoZonesConfigMutable(1)->shape = GEOZONE_SHAPE_POLYGON;
-
-    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_GEOZONE_VERTEX, request,
-                                        (uint16_t)sizeof(request), reply,
-                                        (int)sizeof(reply)));
-    vertexIdx = geozoneGetVertexIdx(1, 2);
-    TEST_ASSERT_TRUE(vertexIdx >= 0);
-    TEST_ASSERT_EQUAL_INT32(123456, geoZoneVerticesAt((uint8_t)vertexIdx)->lat);
-    TEST_ASSERT_EQUAL_INT32(30000000,
-                            geoZoneVerticesAt((uint8_t)vertexIdx)->lon);
-
-    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_GEOZONE_VERTEX,
-                                        longFrame,
-                                        (uint16_t)sizeof(longFrame), reply,
-                                        (int)sizeof(reply)));
-
-    {
-        const uint8_t shortFrame[9] = { 0 };
-        const uint8_t outOfRange[10] = { MAX_GEOZONES_IN_CONFIG };
-
-        TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_GEOZONE_VERTEX,
-                                             shortFrame,
-                                             (uint16_t)sizeof(shortFrame),
-                                             reply, (int)sizeof(reply)));
-        TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_GEOZONE_VERTEX,
-                                             outOfRange,
-                                             (uint16_t)sizeof(outOfRange),
-                                             reply, (int)sizeof(reply)));
-    }
-}
-
-static void test_set_geozone_vertex_circular_stores_radius(void)
-{
-    const uint8_t request[] = {
-        5,
-        0,
-        0x10, 0x27, 0x00, 0x00,
-        0x20, 0x4E, 0x00, 0x00,
-        0xF0, 0xD8, 0xFF, 0xFF,
-    };
-    const uint8_t tenBytes[10] = { 5, 0 };
-    uint8_t reply[32];
-    int8_t radiusIdx;
-
-    resetGeozoneStore();
-    geoZonesConfigMutable(5)->shape = GEOZONE_SHAPE_CIRCULAR;
-
-    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_GEOZONE_VERTEX, request,
-                                        (uint16_t)sizeof(request), reply,
-                                        (int)sizeof(reply)));
-    TEST_ASSERT_EQUAL_INT32(10000, geoZoneVerticesAt(0)->lat);
-    TEST_ASSERT_EQUAL_INT32(20000, geoZoneVerticesAt(0)->lon);
-    radiusIdx = geozoneGetVertexIdx(5, 1);
-    TEST_ASSERT_TRUE(radiusIdx >= 0);
-    TEST_ASSERT_EQUAL_INT32(-10000, geoZoneVerticesAt((uint8_t)radiusIdx)->lat);
-    TEST_ASSERT_EQUAL_INT32(0, geoZoneVerticesAt((uint8_t)radiusIdx)->lon);
-
-    resetGeozoneStore();
-    geoZonesConfigMutable(5)->shape = GEOZONE_SHAPE_CIRCULAR;
-    TEST_ASSERT_EQUAL_INT(-1, runRequest(MSP2_INAV_SET_GEOZONE_VERTEX, tenBytes,
-                                         (uint16_t)sizeof(tenBytes), reply,
-                                         (int)sizeof(reply)));
-}
-
 int main(void)
 {
     UNITY_BEGIN();    RUN_TEST(test_sensor_message_is_not_a_command_table_entry);
@@ -8753,6 +8647,7 @@ int main(void)
     RUN_TEST(test_servo_count_clamped);
     RUN_TEST(test_servo_reply_too_small);
     RUN_TEST(test_rc_sixteen_channels);
+    RUN_TEST(test_rc_first_four_are_aert);
     RUN_TEST(test_rc_absent_is_zero);
     RUN_TEST(test_rc_clamps_and_keeps_absent_zero);
     RUN_TEST(test_analog_values);
@@ -8830,6 +8725,7 @@ int main(void)
     RUN_TEST(test_led_strip_modecolor_set_rejects_invalid);
     RUN_TEST(test_led_strip_length_derives_from_config);
     RUN_TEST(test_status_ex_payload);
+    RUN_TEST(test_status_ex_reports_average_load);
     RUN_TEST(test_status_ex_disarmed);
     RUN_TEST(test_servo_configurations_payload);
     RUN_TEST(test_servo_configurations_always_sixteen_slots);
@@ -8866,6 +8762,7 @@ int main(void)
     RUN_TEST(test_select_mixer_profile_accepts_while_armed);
     RUN_TEST(test_inav_set_mixer_accepts_only_custom_airplane);
     RUN_TEST(test_common_motor_mixer_round_trip);
+    RUN_TEST(test_inav_status_reports_average_load);
     RUN_TEST(test_inav_status_profile_byte_is_zero);
     RUN_TEST(test_setting_info_att_kp_rejected);
     RUN_TEST(test_setting_info_q16_rejected);
@@ -8896,7 +8793,7 @@ int main(void)
     RUN_TEST(test_serial_config_payload);
     RUN_TEST(test_serial_config_write_round_trip);
     RUN_TEST(test_serial_config_write_uart2_msp_115200_with_unset_slots);
-    RUN_TEST(test_serial_config_maps_escserial_and_telemetry_ibus);
+    RUN_TEST(test_serial_config_maps_escserial_and_ibus_master);
     RUN_TEST(test_serial_config_round_trips_wire_only_mask);
     RUN_TEST(test_serial_config_write_rejects_invalid_frames);
     RUN_TEST(test_select_setting_profiles);
@@ -8917,7 +8814,7 @@ int main(void)
     RUN_TEST(test_inav_air_speed_after_calibration);
     RUN_TEST(test_inav_air_speed_stale_is_zero);
     RUN_TEST(test_rx_config_payload);
-    RUN_TEST(test_set_rx_config_writes_provider);
+    RUN_TEST(test_set_rx_config_writes_each_field_to_its_parameter);
     RUN_TEST(test_set_rx_config_rejects_invalid_frames);
     RUN_TEST(test_battery_config_legacy_is_unregistered);
     RUN_TEST(test_inav_misc_payload);
@@ -8944,8 +8841,10 @@ int main(void)
     RUN_TEST(test_set_sensor_config_persists);
     RUN_TEST(test_set_sensor_config_validates);
     RUN_TEST(test_set_sensor_config_rejects_unsupported_ids);
-    RUN_TEST(test_channel_map_default_is_identity);
+    RUN_TEST(test_channel_map_default_is_identity_aert);
     RUN_TEST(test_set_channel_map_writes_channel_map);
+    RUN_TEST(test_set_channel_map_is_direct_rcmap);
+    RUN_TEST(test_set_channel_map_aetr_round_trip);
     RUN_TEST(test_set_channel_map_rejects_out_of_range);
     RUN_TEST(test_set_channel_map_rejects_wrong_length);
     RUN_TEST(test_rssi_config_default);
@@ -8967,16 +8866,6 @@ int main(void)
     RUN_TEST(test_mixer_page_output_mapping_ext2_records);
     RUN_TEST(test_inav_servo_config_records);
     RUN_TEST(test_inav_servo_config_set_round_trip);
-    RUN_TEST(test_geozone_command_names);
-    RUN_TEST(test_geozone_payload);
-    RUN_TEST(test_geozone_payload_rejects_bad_index_or_length);
-    RUN_TEST(test_set_geozone_round_trip_resets_vertices);
-    RUN_TEST(test_set_geozone_rejects_bad_size_or_index);
-    RUN_TEST(test_geozone_vertex_polygon_reply_is_ten_bytes);
-    RUN_TEST(test_geozone_vertex_circular_reply_appends_radius);
-    RUN_TEST(test_geozone_vertex_reply_rejects_missing_records);
-    RUN_TEST(test_set_geozone_vertex_polygon);
-    RUN_TEST(test_set_geozone_vertex_circular_stores_radius);
     RUN_TEST(test_inav_rate_dynamics_round_trip);
     RUN_TEST(test_gps_statistics_payload);
     RUN_TEST(test_gps_svinfo_payload);

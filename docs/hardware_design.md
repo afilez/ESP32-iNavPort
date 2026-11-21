@@ -2,8 +2,8 @@
 
 ## Purpose
 
-Sensor Converter is an ESP32-C6 flight controller (FC) firmware. The only
-build-time TARGET is `FC_C6_GY87`.
+Sensor Converter is an ESP32 flight controller (FC) firmware. There are two
+build-time TARGETs: `FC_C6_GY87` (ESP32-C6) and `FC_S3_GY87` (ESP32-S3).
 
 Ports are resources, not protocol identities. Any protocol driver may be bound to
 any port at runtime.
@@ -18,7 +18,7 @@ any port at runtime.
    instances, not an exhaustive list.
 4. A binding is valid only if the port capability satisfies the link requirements
    (baud rate, buffering/DMA, half-duplex or inverted signalling, available pins).
-5. Console output is a **debug build option**, not a business port allocation.
+5. Console output is a dedicated USB Serial/JTAG service, not a business port allocation; it is present in release/`-O2` builds.
 
 ## Known protocol instances (not exhaustive)
 
@@ -50,12 +50,12 @@ port capability.
 ## TARGET instances
 
 A TARGET instance fixes the board pins and the default pins/capabilities for
-each link; the protocol function is assigned at runtime. `FC_C6_GY87` is the
-only entry in the `TARGET_INSTANCE` Kconfig choice and is selected by
-`CONFIG_TARGET_FC_C6_GY87`.
+each link; the protocol function is assigned at runtime. The
+`TARGET_INSTANCE` Kconfig choice contains `FC_C6_GY87`
+(`CONFIG_TARGET_FC_C6_GY87`) and `FC_S3_GY87` (`CONFIG_TARGET_FC_S3_GY87`).
 
 The board-level pin map (which GPIOs have header pins, which are pads only, and
-the pin budget) is in `docs/crsf_pwm_target_design.md` §2.2 "Board pinout and
+the pin budget) is in `docs/archive/crsf_pwm_target_design.md` §2.2 "Board pinout and
 pin budget".
 
 ### FC_C6_GY87
@@ -63,16 +63,18 @@ pin budget".
 | Link | Protocol | Pins | Direction |
 |---|---|---|---|
 | UART0 | Receiver CRSF | TX GPIO16, RX GPIO17 | full duplex, 420000 |
-| UART1 | GNSS | TX GPIO0, RX GPIO1 | full duplex, 9600 |
-| LP UART | MSP airspeed sensor | RX GPIO4; TX pad GPIO5 (capability, not requested) | receive only |
+| UART1 | GNSS | TX GPIO6, RX GPIO7 | full duplex, 9600 |
+| ADC | Battery voltage / current | ADC input 1 GPIO0, input 2 GPIO1 | ADC1_CH0/ADC1_CH1, 12-bit, 12 dB |
+| LP UART | MSP airspeed sensor | TX GPIO5, RX GPIO4 | full duplex, 115200 |
 | I2C | GY-87 IMU / baro / compass | SCL GPIO2, SDA GPIO3 | 400 kHz |
-| PWM 0..6 | Actuator output | GPIO20, 19, 18, 14, 9, 6, 7 | 50 Hz, pulse range configurable (default 1000–2000 µs) |
+| PWM 0..8 (candidates) | Actuator output | GPIO20, 19, 18, 14, 9, 0, 1, 6, 7 | 50 Hz, pulse range configurable; 0/1/6/7 only when their UART/ADC functions are not active |
 
 - The receiver link is bound at runtime through the serial usage table: CRSF at
   420000, SBUS at 100000 8E2 with RX inversion, IBUS at 115200.
 - GPIO8 carries the WS2812 DIN net; GPIO15 is the discrete status LED; GPIO13 is
   USB D+. GPIO21/22/23 are spare pads without header pins.
-- `TARGET_LP_UART_TX_ENABLE=0` leaves GPIO5 unrequested by the LP UART driver.
+- `TARGET_LP_UART_TX_ENABLE=1` claims GPIO5 as the LP UART TX pad, so the LP
+  path is dual-duplex.
 - The LP UART is read by the LP core: the LP program copies received bytes into
   an LP SRAM ring buffer, and the HP core drains it through `lpMspRead()`.
 - GPIO4/GPIO5 are MTMS/MTDI strapping pins; they are sampled at reset, so the
@@ -83,21 +85,26 @@ pin budget".
 
 ## Console
 
-Console output is a debug-only build option (`none | usb_cdc | swo | uart(...)`).
-It is not part of the port table and must not consume a business port in release
-builds.
+Console I/O is initialized unconditionally by `fcMain()` and routed to the USB
+Serial/JTAG peripheral on this target; it is not gated by the optimization level
+and is not part of the port table. It must not consume a business UART. Platform
+console backends may differ (`usb_cdc | swo | uart(...)`); log verbosity is
+independent of console availability.
 
 ## Current implementation status
 
 This section describes status, not design:
 
-- `FC_C6_GY87` is the only production target. `main/main.c` calls `fcMain()`;
+- `FC_C6_GY87` and `FC_S3_GY87` are both build targets; `FC_C6_GY87` is the
+  bench-validated one. `main/main.c` calls `fcMain()`;
   sensor, attitude, control, navigation, OSD, logging, MSP/CRSF telemetry and
   PWM output run from the FC scheduler.
-- `uart_manager.c` initializes the four-port view and the protocols named by
-  the selected TARGET; the port functions themselves are runtime configuration.
+- `uart_manager.c` initialises the four-port runtime view from `serialConfig`;
+  the selected TARGET only supplies pins and default bindings, and the port
+  functions themselves are runtime configuration.
 - The LP core program reads the LP UART and the HP core drains an LP SRAM ring
-  buffer. The LP program currently fills the 8192-byte reserve.
+  buffer. The LP program text+data+bss is about 2.7 KiB inside the 8192-byte
+  reserve (`CONFIG_ULP_COPROC_RESERVE_MEM`).
 - Console is on USB Serial/JTAG.
 - The `stm32f401/` platform sources are retained for reference, but there is no
   STM32 target selector and they are not part of the ESP-IDF build.
@@ -107,10 +114,12 @@ This section describes status, not design:
 Each physical port is a resource; its function and baud slots are runtime
 configuration owned by `serialConfig_t` (`main/config/port_config.h`), not
 compile-time protocol macros. The six `serial_port_N_*` parameters are
-read-only mirrors for `get`/`dump`/MSP settings. Port 3 (LP UART) is
-TARGET-fixed as the MSP airspeed input. Opens go through
+read-only mirrors for `get`/`dump`/MSP settings. Port 3 (LP UART) is an
+ordinary runtime port whose factory default is the MSP airspeed input. Opens
+go through
 `main/uart/serial_port.c` and the platform `serialPlatformOpen/Close`
 (`uart_manager`); the LP path always uses `lpMspInit`/`lpMspRead`, never
-`uart_driver_install`. CLI edits are RAM-only until `save`. Storage v13 appends
-a 32-byte serial block after the LED block; v12 and older blobs rebuild it from
-the legacy mirrors once, and a corrupt serial block resets only that block.
+`uart_driver_install`. CLI edits are RAM-only until `save`. Storage version 31
+is the only accepted container; every other version is rejected wholesale and
+the parameter table, PG blocks and serial block return to compiled defaults
+(`main/config/storage.h`).

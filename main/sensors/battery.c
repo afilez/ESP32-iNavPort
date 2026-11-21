@@ -7,8 +7,8 @@
  *
  * iNav stores the cell count, the four cell thresholds and the capacity
  * triple in batteryProfile_t under USE_ADC (battery_config_structs.h:63-137);
- * that section is not ported, so this tree keeps them in ordinary parameters
- * and in the battery profile PG block.  Field ownership:
+ * this tree keeps them in ordinary parameters and in the battery profile PG
+ * block.  Field ownership:
  *
  *   batteryProfile_t.cells            -> parameter bat_cells
  *   batteryProfile_t.voltage.cellDetect  -> parameter vbat_cell_detect_voltage
@@ -21,8 +21,12 @@
  *   batteryProfile_t.capacity.critical   -> batteryProfiles[].capacity.critical
  *   batteryMetersConfig_t.capacity_unit -> batteryProfiles[].capacity.unit
  *                                          (single owner, also the wire field)
+ *   vbat_scale/vbat_meter_type/vbat_adc_channel
+ *   current_meter_scale/offset/type/current_adc_channel/bat_voltage_src
+ *                                     -> parameter table (writable authority)
  *   batteryMetersConfig_t.current.*, voltageSource
- *                                     -> batteryMetersConfig
+ *                                     -> runtime projection refreshed from the
+ *                                        parameter table
  */
 #include "sensors/battery.h"
 
@@ -32,6 +36,7 @@
 #include "fc/hil.h"
 #include "platform.h"
 #include "units.h"
+#include "sensors/adc.h"
 #include "sensors/esc_sensor.h"
 
 /* iNav sensors/battery.c:66-72 */
@@ -47,17 +52,20 @@
 /* iNav sensors/esc_sensor.h:42 */
 #define ESC_DATA_MAX_AGE        10
 
-/* iNav sensors/battery_config_structs.h:38-43 */
-#define VOLTAGE_SENSOR_NONE     0
-#define VOLTAGE_SENSOR_ADC      1
-#define VOLTAGE_SENSOR_ESC      2
-
-/* iNav sensors/battery_config_structs.h:29-35 */
-#define CURRENT_SENSOR_NONE     0
-#define CURRENT_SENSOR_ESC      4
-
 /* iNav sensors/battery.c:73 */
 #define AMPERAGE_LPF_FREQ       1
+
+/* iNav sensors/battery.c:66 */
+#define ADCVREF                 3300
+
+/* Host tests provide a fake adcGetChannel(); the firmware links sensors/adc.c. */
+extern uint16_t adcGetChannel(uint8_t channel) __attribute__((weak));
+
+/* Projection values without a field in batteryMetersConfig_t. */
+static uint16_t s_vbatScale;
+static uint8_t s_vbatMeterType;
+static uint8_t s_vbatAdcChannel;
+static uint8_t s_currentAdcChannel;
 
 static uint16_t s_vbat;
 static batteryState_e s_batteryState = BATTERY_NOT_PRESENT;
@@ -85,6 +93,75 @@ static int64_t s_mAhDrawnRaw;
 static int32_t s_mAhDrawn;
 static int32_t s_mWhDrawn;
 
+static int32_t readParamOr(const char *name, int32_t fallback)
+{
+    int32_t value = fallback;
+
+    (void)paramGet(name, &value);
+    return value;
+}
+
+void batteryMetersSyncFromParams(void)
+{
+    batteryMetersConfig.current.scale =
+        (int16_t)readParamOr("current_meter_scale", 0);
+    batteryMetersConfig.current.offset =
+        (int16_t)readParamOr("current_meter_offset", 0);
+    batteryMetersConfig.current.type =
+        (uint32_t)readParamOr("current_meter_type", CURRENT_SENSOR_NONE);
+    batteryMetersConfig.voltageSource =
+        (uint32_t)readParamOr("bat_voltage_src", BAT_VOLTAGE_RAW);
+    s_vbatScale = (uint16_t)readParamOr("vbat_scale", 0);
+    s_vbatMeterType = (uint8_t)readParamOr("vbat_meter_type", VOLTAGE_SENSOR_NONE);
+    s_vbatAdcChannel = (uint8_t)readParamOr("vbat_adc_channel", ADC_CHN_NONE);
+    s_currentAdcChannel =
+        (uint8_t)readParamOr("current_adc_channel", ADC_CHN_NONE);
+}
+
+static uint16_t readAdcChannel(uint8_t channel)
+{
+    if (adcGetChannel == NULL) {
+        return 0;
+    }
+    return adcGetChannel(channel);
+}
+
+/* iNav sensors/battery.c:456-460: 0.01 V, 12-bit raw, no voltage offset. */
+static uint16_t getVBatSample(void)
+{
+    uint16_t raw = readAdcChannel(s_vbatAdcChannel);
+
+    return (uint16_t)(((uint64_t)raw * (uint32_t)s_vbatScale * ADCVREF) /
+                      (0xFFFULL * 1000ULL));
+}
+
+/*
+ * iNav sensors/battery.c:531-535: current in 0.01 A.  scale is 0.1 mV/A and
+ * offset is mV; the multiply/divide order is preserved verbatim.
+ */
+static int16_t getAmperageSample(void)
+{
+    int32_t scale = batteryMetersConfig.current.scale;
+    int32_t offset = batteryMetersConfig.current.offset;
+    uint16_t raw = readAdcChannel(s_currentAdcChannel);
+    int32_t microvolts;
+    int32_t amperage;
+
+    if (scale == 0) {
+        return 0;
+    }
+
+    microvolts = ((uint32_t)raw * ADCVREF * 100) / 0xFFF * 10 -
+                 offset * 100;
+    amperage = microvolts / scale;
+    if (amperage > INT16_MAX) {
+        amperage = INT16_MAX;
+    } else if (amperage < INT16_MIN) {
+        amperage = INT16_MIN;
+    }
+    return (int16_t)amperage;
+}
+
 static uint8_t readCellsParam(void)
 {
     int32_t value = 0;
@@ -106,8 +183,8 @@ static uint16_t readCellVoltageParam(const char *name, uint16_t fallback)
  * rc = 1/(2*pi*fCut) seconds, alpha = dT/(rc+dT); the integer rounding is
  * below one 0.01 V step for the 50 Hz tick, and the state stays in volts.
  */
-static uint16_t pt1FilterApply4(int64_t *state, int32_t *rc, uint16_t input,
-                                uint16_t fCut, uint32_t dTUs)
+static int32_t pt1FilterApply4(int64_t *state, int32_t *rc, int32_t input,
+                               uint16_t fCut, uint32_t dTUs)
 {
     int64_t sample = (int64_t)input << 16;
     int32_t dT;
@@ -120,19 +197,13 @@ static uint16_t pt1FilterApply4(int64_t *state, int32_t *rc, uint16_t input,
     dT = (int32_t)(((int64_t)dTUs * Q16_ONE) / 1000000);
     alpha = (int32_t)(((int64_t)dT * Q16_ONE) / (int64_t)(*rc + dT));
     *state += ((sample - *state) * alpha) >> 16;
-    return (uint16_t)((*state + (Q16_ONE / 2)) >> 16);
+    return (int32_t)((*state + (Q16_ONE / 2)) >> 16);
 }
 
-/*
- * iNav sensors/battery.c:265-297 source switch, reading the parameter that
- * currently owns vbat_meter_type.  The PG block migration is task 2.2.
- */
+/* iNav sensors/battery.c:265-297 voltage source switch. */
 static uint16_t sampleBatteryVoltage(void)
 {
-    int32_t meterType = VOLTAGE_SENSOR_NONE;
-
-    (void)paramGet("vbat_meter_type", &meterType);
-    switch (meterType) {
+    switch (s_vbatMeterType) {
         case VOLTAGE_SENSOR_ESC:
             {
                 escSensorData_t *esc = escSensorGetData();
@@ -145,8 +216,7 @@ static uint16_t sampleBatteryVoltage(void)
                 return 0u;
             }
         case VOLTAGE_SENSOR_ADC:
-            /* iNav battery.c:267-271 calls getVBatSample(); this board has no
-             * ADC voltage meter, so the sample is zero. */
+            return getVBatSample();
         case VOLTAGE_SENSOR_NONE:
         default:
             return 0u;
@@ -154,22 +224,46 @@ static uint16_t sampleBatteryVoltage(void)
 }
 
 /*
- * iNav sensors/battery.c:551-617.  Only the ESC source exists on this board;
- * the ADC/virtual/fake meter branches have no hardware behind them.
+ * iNav sensors/battery.c:551-617.  ADC and HALL_ADC share the raw ADC formula;
+ * VIRTUAL and FAKE have no source in this firmware and report zero.
  */
 static void currentMeterUpdate(uint32_t timeDeltaUs)
 {
-    if (feature(FEATURE_CURRENT_METER) &&
-        batteryMetersConfig.current.type == CURRENT_SENSOR_ESC) {
-        escSensorData_t *esc = escSensorGetData();
+    bool haveSample = false;
+    int32_t sample = 0;
 
-        if (esc != NULL && esc->dataAge <= ESC_DATA_MAX_AGE) {
-            uint16_t filtered = pt1FilterApply4(
-                &s_amperageFilterState, &s_amperageFilterRc,
-                (uint16_t)esc->current, AMPERAGE_LPF_FREQ, timeDeltaUs);
+    if (feature(FEATURE_CURRENT_METER)) {
+        switch (batteryMetersConfig.current.type) {
+            case CURRENT_SENSOR_ADC:
+            case CURRENT_SENSOR_HALL_ADC:
+                sample = getAmperageSample();
+                haveSample = true;
+                break;
+            case CURRENT_SENSOR_ESC:
+                {
+                    escSensorData_t *esc = escSensorGetData();
 
-            s_amperage = filtered > INT16_MAX ? INT16_MAX : (int16_t)filtered;
-        } else {
+                    if (esc != NULL && esc->dataAge <= ESC_DATA_MAX_AGE) {
+                        sample = (int32_t)esc->current;
+                        haveSample = true;
+                    }
+                }
+                break;
+            case CURRENT_SENSOR_VIRTUAL:
+            case CURRENT_SENSOR_FAKE:
+            case CURRENT_SENSOR_NONE:
+            default:
+                break;
+        }
+    }
+
+    if (haveSample) {
+        int32_t filtered = pt1FilterApply4(
+            &s_amperageFilterState, &s_amperageFilterRc, sample,
+            AMPERAGE_LPF_FREQ, timeDeltaUs);
+
+        s_amperage = filtered > INT16_MAX ? INT16_MAX : (int16_t)filtered;
+        if (s_amperage < 0) {
             s_amperage = 0;
         }
     } else {
@@ -205,8 +299,9 @@ static void updateBatteryVoltage(uint32_t timeDeltaUs, bool justConnected)
     if (justConnected) {
         s_vbatFilterState = (int64_t)sample << 16;
     } else {
-        s_vbat = pt1FilterApply4(&s_vbatFilterState, &s_vbatFilterRc, sample,
-                                 VBATT_LPF_FREQ, timeDeltaUs);
+        s_vbat = (uint16_t)pt1FilterApply4(&s_vbatFilterState, &s_vbatFilterRc,
+                                           sample, VBATT_LPF_FREQ,
+                                           timeDeltaUs);
     }
 }
 
@@ -302,6 +397,7 @@ void batteryInit(void)
     /* iNav battery.c:198-205 clears the state machine; the filter is a
      * function-static in iNav and starts at zero, which this module state has
      * to do explicitly. */
+    batteryMetersSyncFromParams();
     s_batteryState = BATTERY_NOT_PRESENT;
     s_vbat = 0;
     s_vbatFilterState = 0.0f;
@@ -322,6 +418,7 @@ void batteryInit(void)
 
 void batteryUpdate(uint32_t timeDeltaUs)
 {
+    batteryMetersSyncFromParams();
     currentMeterUpdate(timeDeltaUs);
 
     if (s_batteryState == BATTERY_NOT_PRESENT &&
@@ -443,14 +540,17 @@ bool batteryUsesCapacityThresholds(void)
 
 bool isBatteryVoltageConfigured(void)
 {
-    return batteryMetersConfig.voltageSource != 0u;
+    int32_t meterType = readParamOr("vbat_meter_type", VOLTAGE_SENSOR_NONE);
+
+    return feature(FEATURE_VBAT) && meterType != VOLTAGE_SENSOR_NONE;
 }
 
 bool isAmperageConfigured(void)
 {
+    int32_t meterType = readParamOr("current_meter_type", CURRENT_SENSOR_NONE);
+
     /* iNav sensors/battery.c:521-524. */
-    return feature(FEATURE_CURRENT_METER) &&
-           batteryMetersConfig.current.type != 0u;
+    return feature(FEATURE_CURRENT_METER) && meterType != CURRENT_SENSOR_NONE;
 }
 
 const batteryProfile_t *batteryProfileGet(uint8_t index)

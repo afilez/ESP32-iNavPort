@@ -29,6 +29,20 @@ UART TX became push-pull. iNav's STM32F4 driver uses `IOCFG_AF_OD_UP`
 and the receiver showed no channel input. The invented assumption "push-pull
 is fine because the port is runtime-configurable" was the defect.
 
+### Case: candidate output table mistaken for active mixer demand
+
+A target lists PWM-capable candidate pins. The active mixer may use only a
+subset. Treating every candidate as an active SERVO request made a four-output
+airframe reserve eight servo slots, reported false ADC/UART conflicts, and made
+`resource` print candidate pins as allocated outputs.
+
+Rule: a candidate is not an allocation. PWM pin requests come from the active
+motor/servo mixer demand; unused candidates stay FREE and do not conflict. A
+conflict on an active output is resolved by priority, and if the accepted output
+count becomes insufficient the firmware sets `ARMING_DISABLED_PWM_OUTPUT_ERROR`
+and refuses arming. It must not invent extra outputs, move/compact slots, or
+silently ignore the shortage.
+
 ## 1. Purpose
 
 These rules exist because unsupported assumptions have repeatedly been turned

@@ -39,7 +39,8 @@
 #define DUTY_AT_50HZ(us) \
     ((uint32_t)(((uint64_t)(us) * 16384ULL) / 20000ULL))
 
-#define FC_PWM_CHANNELS 7
+#define FC_PWM_CHANNELS 9
+#define FC_ACTIVE_OUTPUTS 5
 /* FC_C6_GY87: slot 0 is the motor; servo slots 1..6 are roll, pitch, throttle,
  * yaw, spare, spare.  The mixer names the throttle servo by its logical index
  * (2), which is physical slot 3. */
@@ -70,25 +71,12 @@ uint16_t rxGetChannelValue(uint8_t channel)
 }
 
 static bool s_navBlocksArming;
-static bool s_geozoneBlocksArming;
-static bool s_featureGeozone;
-static uint32_t s_geozoneBlockCalls;
 
 bool navigationIsBlockingArming(void)
 {
     return s_navBlocksArming;
 }
 
-bool geozoneIsBlockingArming(void)
-{
-    s_geozoneBlockCalls++;
-    return s_geozoneBlocksArming;
-}
-
-bool feature(uint32_t mask)
-{
-    return (mask & FEATURE_GEOZONE) != 0u && s_featureGeozone;
-}
 static int s_logCount;
 
 void fcLogPrintf(const char *fmt, ...)
@@ -144,7 +132,7 @@ static void makeChannels(rcChannels_t *channels, uint16_t armUs, uint16_t thrott
     for (int i = 0; i < RC_CHANNEL_COUNT; i++) {
         channels->us[i] = RC_CHANNEL_CENTER_US;
     }
-    channels->us[2] = throttleUs;
+    channels->us[3] = throttleUs;
     channels->us[4] = armUs;
     channels->valid = true;
     channels->lastUpdateMs = s_nowMs;
@@ -236,7 +224,7 @@ static void enterConfirmedFailsafe(const rcChannels_t *channels,
 
 static void armOutput(rcChannels_t *channels, uint16_t throttleUs)
 {
-    channels->us[2] = throttleUs;
+    channels->us[3] = throttleUs;
     channels->us[4] = 1000;
     channels->lastUpdateMs = s_nowMs;
     processManual(channels);
@@ -253,7 +241,9 @@ static void installFixtureMixer(void)
         INPUT_STABILIZED_ROLL, INPUT_STABILIZED_PITCH,
         INPUT_STABILIZED_THROTTLE, INPUT_STABILIZED_YAW};
     servoMixer_t terminator = {0, INPUT_STABILIZED_ROLL, 0, 0, -1};
+    motorMixer_t motor = {65536, 0, 0, 0};
 
+    TEST_ASSERT_TRUE(motorMixerSet(0, &motor));
     for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
         servoMixer_t entry = terminator;
 
@@ -289,6 +279,12 @@ void setUp(void)
     (void)paramInit();
     pgResetAll();
     installFixtureMixer();
+    {
+        serialConfig_t cfg;
+
+        TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
+        TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+    }
     rcModesResetConditions();
     if (failsafeIsActive()) {
         rcChannels_t off;
@@ -326,13 +322,16 @@ void setUp(void)
     failsafeReset();
     failsafeStartMonitoring();
     s_navBlocksArming = false;
-    s_geozoneBlocksArming = false;
-    s_featureGeozone = false;
-    s_geozoneBlockCalls = 0;
     {
         serialConfig_t cfg;
+        int32_t applied;
 
+        /* Keep the full nine-slot pool available: ADC and UART1 are exercised
+         * by test_pin_plan, this fixture needs every candidate slot bound. */
+        (void)paramSet("vbat_adc_channel", 0, &applied);
+        (void)paramSet("current_adc_channel", 0, &applied);
         if (portConfigGetSerialConfig(&cfg)) {
+            cfg.portConfigs[serialPortToRow(1u)].functionMask = 0u;
             (void)pinPlanRefresh(&cfg);
         }
     }
@@ -388,30 +387,38 @@ void test_init_failure_returns_false_and_writes_nothing(void)
 
 void test_init_and_disarmed_outputs_failsafe_pulses(void)
 {
-    for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
+    for (uint8_t i = 0; i < FC_ACTIVE_OUTPUTS; i++) {
         assertPulse(i, TARGET_PWM_SAFE_US);
     }
     TEST_ASSERT_FALSE(rcOutputIsArmed());
 }
 
-void test_arming_requires_inactive_arm_edge_and_valid_channels(void)
+void test_arming_holds_while_switch_held_and_disarms_after_delay(void)
 {
     rcChannels_t channels;
 
-    makeChannels(&channels, 1000, 1600);
+    makeChannels(&channels, 1000, 1000);
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
     assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
 
+    /* iNav fc_core.c:361-364 evaluates the ARM box every loop, so a held
+     * switch arms on this tick without an inactive edge. */
     channels.us[4] = 2000;
     processManual(&channels);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
-    assertPulse(FC_THROTTLE_INDEX, 1600);
+    assertPulse(FC_THROTTLE_INDEX, 1000);
 
+    /* iNav rc_controls.c:226-236 waits switch_disarm_delay (250 ms default)
+     * after the switch goes low before disarming. */
     channels.us[4] = 1000;
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    s_nowMs += 251u;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
 
+    /* A held switch re-arms immediately; no inactive edge is required. */
     channels.us[4] = 2000;
     processManual(&channels);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
@@ -422,16 +429,20 @@ void test_arming_requires_inactive_arm_edge_and_valid_channels(void)
     processManual(&channels);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
-    makeChannels(&channels, 1000, 1600);
+    /* An ARM switch outside the box range still disarms after the delay. */
+    makeChannels(&channels, 1000, 1000);
     processManual(&channels);
+    s_nowMs += 251u;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
     channels.us[4] = 2500;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
     assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
 
-    makeChannels(&channels, 1000, 1600);
+    makeChannels(&channels, 1000, 1000);
     processManual(&channels);
-    channels.us[2] = 2500;
+    channels.us[3] = 2500;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
     assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
@@ -451,7 +462,9 @@ void test_was_ever_armed_latches_across_disarm(void)
     TEST_ASSERT_TRUE(rcOutputIsArmed());
     TEST_ASSERT_TRUE(rcOutputWasEverArmed());
 
+    /* iNav rc_controls.c:226-236 delays a switch disarm by 250 ms. */
     channels.us[4] = 1000;
+    s_nowMs += 251u;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
     TEST_ASSERT_TRUE(rcOutputWasEverArmed());
@@ -461,17 +474,20 @@ void test_was_ever_armed_latches_across_disarm(void)
     TEST_ASSERT_TRUE(rcOutputWasEverArmed());
 }
 
-void test_arm_requires_inactive_before_first_arm(void)
+void test_arm_switch_arms_without_inactive_edge(void)
 {
     rcChannels_t channels;
 
-    makeChannels(&channels, 2000, 1600);
+    /* iNav fc_core.c:361-364: tryArm runs every loop, so the first tick with
+     * the switch high arms; an inactive edge is not required. */
+    makeChannels(&channels, 2000, 1000);
     processManual(&channels);
-    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
     processManual(&channels);
-    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     channels.us[4] = 1000;
+    s_nowMs += 251u;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
 
@@ -523,8 +539,8 @@ void test_failsafe_request_disarms_and_requires_rearm(void)
 {
     rcChannels_t channels;
 
-    makeChannels(&channels, 1000, 1600);
-    armOutput(&channels, 1600);
+    makeChannels(&channels, 1000, 1000);
+    armOutput(&channels, 1000);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_DROP_IT);
@@ -549,15 +565,15 @@ void test_stale_timestamp_without_o4_request_does_not_failsafe(void)
 {
     rcChannels_t channels;
 
-    makeChannels(&channels, 1000, 1600);
-    armOutput(&channels, 1600);
+    makeChannels(&channels, 1000, 1000);
+    armOutput(&channels, 1000);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     /* The RX core owns link state; the output layer keeps the retained frame. */
     s_nowMs += 5000u;
     processManual(&channels);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
-    assertPulse(FC_THROTTLE_INDEX, 1600);
+    assertPulse(FC_THROTTLE_INDEX, 1000);
     TEST_ASSERT_FALSE(failsafeIsActive());
 }
 
@@ -585,8 +601,8 @@ void test_manual_setpoint_from_command_domain(void)
 
     channels.us[0] = 2000;
     channels.us[1] = 1000;
-    channels.us[3] = 2000;
-    channels.us[2] = 1000;
+    channels.us[2] = 2000;
+    channels.us[3] = 1000;
     controlComputeRcCommand(&channels, OUTPUT_MODE_MANUAL, &cmd);
     TEST_ASSERT_EQUAL_INT16(500, cmd.roll);
     TEST_ASSERT_EQUAL_INT16(-500, cmd.pitch);
@@ -599,8 +615,8 @@ void test_manual_setpoint_from_command_domain(void)
 
     channels.us[0] = 1000;
     channels.us[1] = 2000;
-    channels.us[3] = 1000;
-    channels.us[2] = 2000;
+    channels.us[2] = 1000;
+    channels.us[3] = 2000;
     controlComputeRcCommand(&channels, OUTPUT_MODE_MANUAL, &cmd);
     rcOutputBuildManualSetpointFromCommand(&cmd, &out);
     TEST_ASSERT_EQUAL_INT16(-500, out.axis[0]);
@@ -622,7 +638,7 @@ void test_armed_applies_mixer_and_disarmed_zeroes_throttle(void)
     makeChannels(&channels, 1000, 1600);
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
-    for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
+    for (uint8_t i = 0; i < FC_ACTIVE_OUTPUTS; i++) {
         uint16_t expected = FC_FAILSAFE_US;
 
         if (i == FC_THROTTLE_INDEX || i == FC_MOTOR_INDEX) {
@@ -638,7 +654,7 @@ void test_armed_applies_mixer_and_disarmed_zeroes_throttle(void)
 
     channels.us[0] = 2000;
     channels.us[1] = 2000;
-    channels.us[3] = 2000;
+    channels.us[2] = 2000;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
     assertPulse(FC_PITCH_INDEX, 2000);
@@ -652,7 +668,6 @@ void test_armed_applies_mixer_and_disarmed_zeroes_throttle(void)
     assertPulse(FC_THROTTLE_INDEX, 1600);
     /* iNav fc_core.c:392 negates the manual yaw stick: high yaw -> 1000 us. */
     assertPulse(FC_YAW_INDEX, 1000);
-    assertPulse(5, 1500);
 }
 
 void test_disarmed_policy_uses_min_command_for_the_throttle_servo(void)
@@ -666,7 +681,7 @@ void test_disarmed_policy_uses_min_command_for_the_throttle_servo(void)
     makeChannels(&channels, 1000, 1600);
     channels.us[0] = 2000;
     channels.us[1] = 2000;
-    channels.us[3] = 2000;
+    channels.us[2] = 2000;
     processManual(&channels);
 
     TEST_ASSERT_FALSE(rcOutputIsArmed());
@@ -691,8 +706,8 @@ void test_default_mixer_maps_distinct_axes(void)
     makeChannels(&channels, 1000, 1500);
     channels.us[0] = 1800;
     channels.us[1] = 1200;
-    channels.us[2] = 1700;
-    channels.us[3] = 1600;
+    channels.us[3] = 1700;
+    channels.us[2] = 1600;
     processManual(&channels);
 
     assertPulse(FC_ROLL_INDEX, 1800);
@@ -700,9 +715,8 @@ void test_default_mixer_maps_distinct_axes(void)
     assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
     /* +100 yaw stick becomes -100 after iNav fc_core.c:392 negation. */
     assertPulse(FC_YAW_INDEX, 1400);
-    assertPulse(5, 1500);
 
-    for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
+    for (uint8_t i = 0; i < FC_ACTIVE_OUTPUTS; i++) {
         disarmed[i] = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL + 16383ULL) / 16384ULL);
     }
 
@@ -710,7 +724,7 @@ void test_default_mixer_maps_distinct_axes(void)
     processManual(&channels);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
     assertPulse(FC_THROTTLE_INDEX, 1700);
-    for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
+    for (uint8_t i = 0; i < FC_ACTIVE_OUTPUTS; i++) {
         uint16_t armedUs = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL + 16383ULL) / 16384ULL);
 
         if (i == FC_THROTTLE_INDEX) {
@@ -732,8 +746,8 @@ void test_stab_invalid_setpoint_falls_back_to_manual(void)
     ctl.axis[0] = 500;
     ctl.axis[3] = 16384;
 
-    makeChannels(&channels, 1000, 1600);
-    armOutput(&channels, 1600);
+    makeChannels(&channels, 1000, 1000);
+    armOutput(&channels, 1000);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB, 10000u);
@@ -745,12 +759,12 @@ void test_stab_invalid_setpoint_falls_back_to_manual(void)
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB, 10000u);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
     assertPulse(FC_ROLL_INDEX, 1500);
-    assertPulse(FC_THROTTLE_INDEX, 1600);
+    assertPulse(FC_THROTTLE_INDEX, 1000);
 
     rcOutputProcess(&channels, NULL, OUTPUT_MODE_STAB, 10000u);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
     assertPulse(FC_ROLL_INDEX, 1500);
-    assertPulse(FC_THROTTLE_INDEX, 1600);
+    assertPulse(FC_THROTTLE_INDEX, 1000);
 }
 
 void test_no_imu_manual_arms_and_passes_sticks(void)
@@ -794,8 +808,8 @@ void test_rc_loss_failsafes_with_healthy_imu(void)
 {
     rcChannels_t channels;
 
-    makeChannels(&channels, 1000, 1600);
-    armOutput(&channels, 1600);
+    makeChannels(&channels, 1000, 1000);
+    armOutput(&channels, 1000);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_DROP_IT);
@@ -809,8 +823,8 @@ void test_rc_loss_failsafes_without_imu(void)
 {
     rcChannels_t channels;
 
-    makeChannels(&channels, 1000, 1600);
-    armOutput(&channels, 1600);
+    makeChannels(&channels, 1000, 1000);
+    armOutput(&channels, 1000);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_DROP_IT);
@@ -825,8 +839,8 @@ void test_rth_failsafe_nav_setpoint_reaches_mixer(void)
     rcChannels_t channels;
     controlSetpoint_t ctl;
 
-    makeChannels(&channels, 1000, 1600);
-    armOutput(&channels, 1600);
+    makeChannels(&channels, 1000, 1000);
+    armOutput(&channels, 1000);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_RTH);
@@ -858,8 +872,8 @@ void test_autolanding_failsafe_nav_setpoint_reaches_mixer(void)
     rcChannels_t channels;
     controlSetpoint_t ctl;
 
-    makeChannels(&channels, 1000, 1600);
-    armOutput(&channels, 1600);
+    makeChannels(&channels, 1000, 1000);
+    armOutput(&channels, 1000);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_AUTO_LANDING);
@@ -885,8 +899,8 @@ void test_autolanding_failsafe_without_setpoint_writes_failsafe_pulses(void)
     controlSetpoint_t ctl;
     uint16_t before;
 
-    makeChannels(&channels, 1000, 1600);
-    armOutput(&channels, 1600);
+    makeChannels(&channels, 1000, 1000);
+    armOutput(&channels, 1000);
     before = pulseUsOf(FC_ROLL_INDEX);
 
     enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_AUTO_LANDING);
@@ -906,8 +920,8 @@ void test_dropit_failsafe_writes_neutral_pulses_not_rth(void)
     rcChannels_t channels;
     controlSetpoint_t ctl;
 
-    makeChannels(&channels, 1000, 1600);
-    armOutput(&channels, 1600);
+    makeChannels(&channels, 1000, 1000);
+    armOutput(&channels, 1000);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_DROP_IT);
@@ -936,8 +950,8 @@ void test_none_failsafe_holds_last_pulses_and_arm_state(void)
     rcChannels_t channels;
     controlSetpoint_t ctl;
 
-    makeChannels(&channels, 1000, 1600);
-    armOutput(&channels, 1600);
+    makeChannels(&channels, 1000, 1000);
+    armOutput(&channels, 1000);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     enterConfirmedFailsafe(&channels, FAILSAFE_PROCEDURE_NONE);
@@ -968,8 +982,8 @@ void test_stab_output_is_clamped_to_pulse_range(void)
     ctl.axesValid = true;
     ctl.axis[0] = 500;
 
-    makeChannels(&channels, 1000, 1600);
-    armOutput(&channels, 1600);
+    makeChannels(&channels, 1000, 1000);
+    armOutput(&channels, 1000);
 
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB, 10000u);
     assertPulse(FC_ROLL_INDEX, 2000);
@@ -985,7 +999,7 @@ void test_manual_and_stab_equivalent_inputs_have_no_servo_jump(void)
 {
     rcChannels_t channels;
     controlSetpoint_t ctl;
-    uint16_t manualPulses[FC_PWM_CHANNELS];
+    uint16_t manualPulses[FC_ACTIVE_OUTPUTS];
 
     memset(&ctl, 0, sizeof(ctl));
     ctl.valid = true;
@@ -997,62 +1011,65 @@ void test_manual_and_stab_equivalent_inputs_have_no_servo_jump(void)
     armOutput(&channels, 1000);
 
     processManual(&channels);
-    for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
+    for (uint8_t i = 0; i < FC_ACTIVE_OUTPUTS; i++) {
         manualPulses[i] = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL + 16383ULL) / 16384ULL);
     }
     assertPulse(FC_ROLL_INDEX, 2000);
     assertPulse(FC_PITCH_INDEX, 1500);
 
     rcOutputProcess(&channels, &ctl, OUTPUT_MODE_STAB, 10000u);
-    for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
+    for (uint8_t i = 0; i < FC_ACTIVE_OUTPUTS; i++) {
         uint16_t stabUs = (uint16_t)((mockPwmLedcDuty(i) * 20000ULL + 16383ULL) / 16384ULL);
         TEST_ASSERT_UINT16_WITHIN(1, manualPulses[i], stabUs);
     }
 }
 
-void test_seven_channel_target_binds_all_outputs(void)
+void test_nine_channel_target_binds_all_outputs(void)
 {
-    /* slots 0..5 are LEDC, slot 6 falls on MCPWM channel 0 */
-    static const int8_t expectedPins[6] = {20, 19, 18, 14, 9, 6};
+    static const int8_t expectedPins[FC_ACTIVE_OUTPUTS] = {20, 19, 18, 14, 9};
 
     TEST_ASSERT_EQUAL_INT(FC_PWM_CHANNELS, TARGET_PWM_CHANNELS);
-    TEST_ASSERT_EQUAL_INT(7, FC_PWM_CHANNELS);
-    for (uint8_t channel = 0; channel < 6; channel++) {
+    TEST_ASSERT_EQUAL_INT(9, FC_PWM_CHANNELS);
+    for (uint8_t channel = 0; channel < FC_ACTIVE_OUTPUTS; channel++) {
         TEST_ASSERT_TRUE(mockPwmConfiguredLedc(channel));
         TEST_ASSERT_EQUAL_INT(expectedPins[channel], mockPwmLedcPin(channel));
     }
-    TEST_ASSERT_FALSE(mockPwmConfiguredLedc(6));
-    TEST_ASSERT_TRUE(mockPwmConfiguredMcpwm(0));
-    TEST_ASSERT_FALSE(mockPwmConfiguredLedc(7));
+    TEST_ASSERT_FALSE(mockPwmConfiguredLedc(5));
+    TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(0));
+    TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(1));
+    TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(2));
 }
 
 void test_target_output_slots_pin_the_servo_gpio_order(void)
 {
     /* Servo ordinal k (motor slots filtered out) -> fixed C6 GPIO. */
-    static const int8_t expectedServoPins[6] = {19, 18, 14, 9, 6, 7};
+    static const int8_t expectedServoPins[8] = {19, 18, 14, 9, 0, 1, 6, 7};
     uint8_t servos = 0;
 
-    TEST_ASSERT_EQUAL_UINT8(7, outputSlotCount());
+    TEST_ASSERT_EQUAL_UINT8(9, outputSlotCount());
     TEST_ASSERT_EQUAL_UINT8(1, TARGET_MOTOR_OUTPUT_COUNT);
     TEST_ASSERT_EQUAL_UINT8(OUTPUT_DOMAIN_MOTOR, outputSlotDomain(0));
     TEST_ASSERT_EQUAL_INT(20, outputSlotPin(0));
 
     for (uint8_t slot = 1; slot < outputSlotCount(); ++slot) {
         TEST_ASSERT_EQUAL_UINT8(OUTPUT_DOMAIN_SERVO, outputSlotDomain(slot));
-        TEST_ASSERT_TRUE(servos < 6);
+        TEST_ASSERT_TRUE(servos < 8);
         TEST_ASSERT_EQUAL_INT(expectedServoPins[servos], outputSlotPin(slot));
         servos++;
     }
-    TEST_ASSERT_EQUAL_UINT8(6, servos);
+    TEST_ASSERT_EQUAL_UINT8(8, servos);
 
-    /* The same order reaches the HAL: slots 0..5 are LEDC, slot 6 is MCPWM. */
-    for (uint8_t channel = 0; channel < 6; ++channel) {
+    /* Only active outputs reach the HAL: motor + four servo rules. */
+    for (uint8_t channel = 0; channel < FC_ACTIVE_OUTPUTS; ++channel) {
         int8_t expectedPin =
             channel == 0 ? 20 : expectedServoPins[channel - 1];
 
         TEST_ASSERT_EQUAL_INT(expectedPin, mockPwmLedcPin(channel));
     }
-    TEST_ASSERT_EQUAL_INT(7, mockPwmMcpwmPin(0));
+    TEST_ASSERT_FALSE(mockPwmConfiguredLedc(5));
+    TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(0));
+    TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(1));
+    TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(2));
 }
 
 void test_output_count_and_no_remap_while_armed(void)
@@ -1077,7 +1094,9 @@ void test_output_count_and_no_remap_while_armed(void)
     TEST_ASSERT_EQUAL_UINT8((uint8_t)(motorMixerRuleCount() + mixerLoadTable()),
                             rcOutputCount());
 
+    /* iNav rc_controls.c:226-236: the switch disarm takes 250 ms. */
     channels.us[4] = 1000;
+    s_nowMs += 251u;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
     TEST_ASSERT_TRUE(rcOutputReconfigurePwm());
@@ -1113,7 +1132,7 @@ void test_pwm_output_failsafe_is_clamped_to_narrow_range(void)
     channels.valid = false;
     processManual(&channels);
 
-    for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
+    for (uint8_t i = 0; i < FC_ACTIVE_OUTPUTS; i++) {
         assertPulse(i, 1600);
     }
 }
@@ -1155,7 +1174,7 @@ void test_pwm_output_init_applies_param_range(void)
     makeChannels(&channels, 1000, 1600);
     channels.valid = false;
     processManual(&channels);
-    for (uint8_t i = 0; i < FC_PWM_CHANNELS; i++) {
+    for (uint8_t i = 0; i < FC_ACTIVE_OUTPUTS; i++) {
         uint16_t expected = 1500;
 
         if (i == FC_THROTTLE_INDEX ||
@@ -1327,7 +1346,7 @@ static void test_sbus_output_follows_servo_values_and_failsafe(void)
     makeChannels(&channels, 1000, 1600);
     channels.us[0] = 1800;
     channels.us[1] = 1200;
-    channels.us[3] = 1600;
+    channels.us[2] = 1600;
     armOutput(&channels, 1600);
 
     s_nowMs += SBUS_OUTPUT_PERIOD_MS;
@@ -1365,11 +1384,11 @@ static void test_sbus_output_follows_servo_values_and_failsafe(void)
     TEST_ASSERT_EQUAL_UINT16(1800u, parsed.channels[0]);
 }
 
-void test_navigation_block_prevents_arm_and_requires_cycle(void)
+void test_navigation_block_prevents_arm_and_releases_while_held(void)
 {
     rcChannels_t channels;
 
-    makeChannels(&channels, 1000, 1600);
+    makeChannels(&channels, 1000, 1000);
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
 
@@ -1378,11 +1397,14 @@ void test_navigation_block_prevents_arm_and_requires_cycle(void)
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
 
+    /* iNav fc_core.c:361-364 re-evaluates the ARM box every loop: once the
+     * blocker clears, the held switch arms without an off/on cycle. */
     s_navBlocksArming = false;
     processManual(&channels);
-    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     channels.us[4] = 1000;
+    s_nowMs += 251u;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
 
@@ -1391,59 +1413,174 @@ void test_navigation_block_prevents_arm_and_requires_cycle(void)
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 }
 
-void test_geozone_block_prevents_arm_and_requires_cycle(void)
+void test_arming_flags_navigation_bit_is_independent(void)
 {
-    rcChannels_t channels;
-
-    s_featureGeozone = true;
-    s_geozoneBlocksArming = true;
-    makeChannels(&channels, 1000, 1600);
-    processManual(&channels);
-    TEST_ASSERT_FALSE(rcOutputIsArmed());
-
-    channels.us[4] = 2000;
-    processManual(&channels);
-    TEST_ASSERT_FALSE(rcOutputIsArmed());
-
-    s_geozoneBlocksArming = false;
-    channels.us[4] = 1000;
-    processManual(&channels);
-    channels.us[4] = 2000;
-    processManual(&channels);
-    TEST_ASSERT_TRUE(rcOutputIsArmed());
-}
-
-void test_geozone_feature_off_never_blocks_arming_or_consults_geozone(void)
-{
-    rcChannels_t channels;
-
-    s_featureGeozone = false;
-    s_geozoneBlocksArming = true;
-    s_geozoneBlockCalls = 0;
-
-    makeChannels(&channels, 1000, 1600);
-    processManual(&channels);
-    channels.us[4] = 2000;
-    processManual(&channels);
-
-    TEST_ASSERT_TRUE(rcOutputIsArmed());
-    TEST_ASSERT_EQUAL_UINT32(0u, s_geozoneBlockCalls);
-}
-
-void test_arming_flags_keep_geozone_and_navigation_independent(void)
-{
-    TEST_ASSERT_EQUAL_HEX32(MSP_FC_ARMING_DISABLED_GEOZONE,
-                            mspFcComposeArmingFlags(false, false, false, false,
-                                                    false, true));
     TEST_ASSERT_EQUAL_HEX32(
         MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE,
         mspFcComposeArmingFlags(false, false, false, false, true, false));
     TEST_ASSERT_EQUAL_HEX32(0u, mspFcComposeArmingFlags(false, false, false,
                                                         false, false, false));
+}
+
+void test_arming_flags_throttle_bit_is_inav_bit_19(void)
+{
+    TEST_ASSERT_EQUAL_HEX32(0x00080000u,
+                            (uint32_t)MSP_FC_ARMING_DISABLED_THROTTLE);
     TEST_ASSERT_EQUAL_HEX32(
-        MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE |
-            MSP_FC_ARMING_DISABLED_GEOZONE,
-        mspFcComposeArmingFlags(false, false, false, false, true, true));
+        MSP_FC_ARMING_DISABLED_THROTTLE,
+        mspFcComposeArmingFlags(false, false, false, false, false, true));
+    TEST_ASSERT_EQUAL_HEX32(
+        MSP_FC_ARMING_DISABLED_RC_LINK | MSP_FC_ARMING_DISABLED_THROTTLE,
+        mspFcComposeArmingFlags(false, false, false, true, false, true));
+}
+
+/*
+ * The reported mask and the ARM decision are the same value (iNav
+ * fc_core.c:208-300): every case below holds the switch on, so an armed
+ * result must read back as an empty mask and a blocked result as a non-empty
+ * one.
+ */
+static void assertMaskAgreesWithDecision(void)
+{
+    if (rcOutputIsArmed()) {
+        TEST_ASSERT_EQUAL_HEX32(0u, rcOutputArmingDisableFlags());
+    } else {
+        TEST_ASSERT_NOT_EQUAL(0u, rcOutputArmingDisableFlags());
+    }
+}
+
+void test_arming_disable_mask_is_empty_when_armed(void)
+{
+    rcChannels_t channels;
+
+    makeChannels(&channels, 1000, 1000);
+    processManual(&channels);
+    channels.us[4] = 2000;
+    processManual(&channels);
+
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_HEX32(0u, rcOutputArmingDisableFlags());
+    assertMaskAgreesWithDecision();
+}
+
+/*
+ * iNav fc_core.c:200-204 returns from updateArmingStatus() as soon as the
+ * ARMED flag is set, so the disable mask keeps the value it had at arming
+ * time.  Raising the throttle while armed must not re-add the THROTTLE bit;
+ * the stick is still read for the disarm rule (fc_core.c:361-364).
+ */
+void test_arming_disable_mask_stays_empty_when_throttle_raised_while_armed(void)
+{
+    rcChannels_t channels;
+    rcChannels_t savedRx = s_rx;
+
+    makeChannels(&channels, 1000, 1000);
+    s_rx = channels;
+    processManual(&channels);
+    channels.us[4] = 2000;
+    processManual(&channels);
+    s_rx = savedRx;
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_HEX32(0u, rcOutputArmingDisableFlags());
+
+    makeChannels(&channels, 2000, 1500);
+    s_rx = channels;
+    processManual(&channels);
+    s_rx = savedRx;
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_HEX32(0u, rcOutputArmingDisableFlags());
+
+    /* The switch disarm path runs with the throttle still raised
+     * (disarm_always defaults to 1); the tick that flips ARMED still reports
+     * the armed-time mask, the following tick reports the current state. */
+    makeChannels(&channels, 1000, 1500);
+    s_rx = channels;
+    processManual(&channels);
+    s_nowMs += 251u;
+    processManual(&channels);
+    processManual(&channels);
+    s_rx = savedRx;
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_HEX32(MSP_FC_ARMING_DISABLED_THROTTLE,
+                            rcOutputArmingDisableFlags());
+    assertMaskAgreesWithDecision();
+}
+
+void test_arming_disable_mask_reports_non_low_throttle(void)
+{
+    rcChannels_t channels;
+    rcChannels_t savedRx = s_rx;
+
+    /*
+     * rcModesThrottleStickIsLow() reads the published RX snapshot
+     * (iNav rc_controls.c:111-133), not the frame passed to rcOutputProcess.
+     */
+    makeChannels(&channels, 1000, 1600);
+    channels.us[4] = 2000;
+    s_rx = channels;
+    processManual(&channels);
+
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_HEX32(MSP_FC_ARMING_DISABLED_THROTTLE |
+                            ARMING_DISABLED_ARM_SWITCH,
+                            rcOutputArmingDisableFlags());
+    assertMaskAgreesWithDecision();
+    s_rx = savedRx;
+}
+
+void test_arming_disable_mask_reports_boxfailsafe(void)
+{
+    rcChannels_t channels;
+
+    modeActivationConditions[1].modeId = BOXFAILSAFE;
+    modeActivationConditions[1].auxChannelIndex = 1U;
+    modeActivationConditions[1].range.startStep = 24U;
+    modeActivationConditions[1].range.endStep = 48U;
+
+    makeChannels(&channels, 1000, 1000);
+    channels.us[5] = 2000;
+    processManual(&channels);
+    channels.us[4] = 2000;
+    processManual(&channels);
+
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_HEX32(MSP_FC_ARMING_DISABLED_BOXFAILSAFE |
+                            ARMING_DISABLED_ARM_SWITCH,
+                            rcOutputArmingDisableFlags());
+    assertMaskAgreesWithDecision();
+}
+
+void test_arming_disable_mask_reports_navigation(void)
+{
+    rcChannels_t channels;
+
+    s_navBlocksArming = true;
+    makeChannels(&channels, 1000, 1000);
+    channels.us[4] = 2000;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_HEX32(MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE |
+                            ARMING_DISABLED_ARM_SWITCH,
+                            rcOutputArmingDisableFlags());
+    assertMaskAgreesWithDecision();
+}
+
+void test_arming_disable_mask_reports_rc_link(void)
+{
+    rcChannels_t channels;
+
+    failsafeReset();
+    TEST_ASSERT_FALSE(failsafeIsReceivingRxData());
+
+    makeChannels(&channels, 1000, 1000);
+    channels.us[4] = 2000;
+    processManual(&channels);
+
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_HEX32(MSP_FC_ARMING_DISABLED_RC_LINK |
+                            ARMING_DISABLED_ARM_SWITCH,
+                            rcOutputArmingDisableFlags());
+    assertMaskAgreesWithDecision();
 }
 
 void test_boxfailsafe_blocks_arming(void)
@@ -1455,7 +1592,7 @@ void test_boxfailsafe_blocks_arming(void)
     modeActivationConditions[1].range.startStep = 24U;
     modeActivationConditions[1].range.endStep = 48U;
 
-    makeChannels(&channels, 1000, 1600);
+    makeChannels(&channels, 1000, 1000);
     channels.us[5] = 2000;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
@@ -1472,27 +1609,28 @@ void test_boxfailsafe_blocks_arming(void)
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 }
 
-void test_force_disarm_clears_arm_and_requires_rearm(void)
+void test_force_disarm_clears_arm_and_held_switch_rearms(void)
 {
     rcChannels_t channels;
 
-    makeChannels(&channels, 1000, 1600);
-    armOutput(&channels, 1600);
+    makeChannels(&channels, 1000, 1000);
+    armOutput(&channels, 1000);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     rcOutputForceDisarm();
     TEST_ASSERT_FALSE(rcOutputIsArmed());
 
+    /* iNav fc_core.c:361-364 evaluates the ARM box every loop; a force
+     * disarm cannot latch against a switch that is still held high. */
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+
+    channels.us[4] = 1000;
+    s_nowMs += 251u;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
     assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
 
-    channels.us[4] = 2000;
-    processManual(&channels);
-    TEST_ASSERT_FALSE(rcOutputIsArmed());
-
-    channels.us[4] = 1000;
-    processManual(&channels);
     channels.us[4] = 2000;
     processManual(&channels);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
@@ -1564,9 +1702,9 @@ int main(void)
     RUN_TEST(test_no_pwm_write_before_init);
     RUN_TEST(test_init_failure_returns_false_and_writes_nothing);
     RUN_TEST(test_init_and_disarmed_outputs_failsafe_pulses);
-    RUN_TEST(test_arming_requires_inactive_arm_edge_and_valid_channels);
+    RUN_TEST(test_arming_holds_while_switch_held_and_disarms_after_delay);
     RUN_TEST(test_was_ever_armed_latches_across_disarm);
-    RUN_TEST(test_arm_requires_inactive_before_first_arm);
+    RUN_TEST(test_arm_switch_arms_without_inactive_edge);
     RUN_TEST(test_mode_activation_arm_aux_moves_switch);
     RUN_TEST(test_default_arm_condition_ignores_channel_six);
     RUN_TEST(test_stale_timestamp_without_o4_request_does_not_failsafe);
@@ -1586,7 +1724,7 @@ int main(void)
     RUN_TEST(test_none_failsafe_holds_last_pulses_and_arm_state);
     RUN_TEST(test_stab_output_is_clamped_to_pulse_range);
     RUN_TEST(test_manual_and_stab_equivalent_inputs_have_no_servo_jump);
-    RUN_TEST(test_seven_channel_target_binds_all_outputs);
+    RUN_TEST(test_nine_channel_target_binds_all_outputs);
     RUN_TEST(test_target_output_slots_pin_the_servo_gpio_order);
     RUN_TEST(test_output_count_and_no_remap_while_armed);
     RUN_TEST(test_disarmed_failsafe_within_extended_range_is_safe);
@@ -1600,12 +1738,17 @@ int main(void)
     RUN_TEST(test_pwm_output_refuses_non_standard_motor_protocol);
     RUN_TEST(test_plan_hole_keeps_later_slots);
     RUN_TEST(test_sbus_output_follows_servo_values_and_failsafe);
-    RUN_TEST(test_navigation_block_prevents_arm_and_requires_cycle);
-    RUN_TEST(test_geozone_block_prevents_arm_and_requires_cycle);
-    RUN_TEST(test_geozone_feature_off_never_blocks_arming_or_consults_geozone);
-    RUN_TEST(test_arming_flags_keep_geozone_and_navigation_independent);
+    RUN_TEST(test_navigation_block_prevents_arm_and_releases_while_held);
+    RUN_TEST(test_arming_flags_navigation_bit_is_independent);
+    RUN_TEST(test_arming_flags_throttle_bit_is_inav_bit_19);
+    RUN_TEST(test_arming_disable_mask_is_empty_when_armed);
+    RUN_TEST(test_arming_disable_mask_stays_empty_when_throttle_raised_while_armed);
+    RUN_TEST(test_arming_disable_mask_reports_non_low_throttle);
+    RUN_TEST(test_arming_disable_mask_reports_boxfailsafe);
+    RUN_TEST(test_arming_disable_mask_reports_navigation);
+    RUN_TEST(test_arming_disable_mask_reports_rc_link);
     RUN_TEST(test_boxfailsafe_blocks_arming);
-    RUN_TEST(test_force_disarm_clears_arm_and_requires_rearm);
+    RUN_TEST(test_force_disarm_clears_arm_and_held_switch_rearms);
     RUN_TEST(test_servo_lpf_zero_cutoff_is_passthrough);
     RUN_TEST(test_servo_lpf_20hz_smooths_and_converges);
     RUN_TEST(test_servo_lpf_leaves_motor_slot_alone);

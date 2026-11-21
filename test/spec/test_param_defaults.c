@@ -91,10 +91,7 @@ static bool isAdvancedTuningCompat(const char *name)
         "nav_mc_braking_disengage_speed",
         "nav_mc_braking_speed_threshold", "nav_mc_braking_timeout",
         "nav_mc_hover_thr", "nav_mc_manual_climb_rate",
-        "nav_mc_wp_slowdown", "geozone_detection_distance",
-        "geozone_avoid_altitude_range", "geozone_mr_stop_distance",
-        "geozone_safe_altitude_distance", "geozone_no_way_home_action",
-        "geozone_safehome_zone_action", "geozone_safehome_as_inclusive"
+        "nav_mc_wp_slowdown"
     };
 
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
@@ -111,10 +108,12 @@ static void test_v1_values(void)
         const paramDefault_t *p = &g_paramDefaults[i];
         if (strcmp(p->name, "att_kp") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_Q16, p->type);
-            TEST_ASSERT_EQUAL_INT32(32768, p->defaultValue);
+            /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 -> 0.2 */
+            TEST_ASSERT_EQUAL_INT32(13107, p->defaultValue);
         } else if (strcmp(p->name, "att_ki") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_Q16, p->type);
-            TEST_ASSERT_EQUAL_INT32(1311, p->defaultValue);
+            /* iNav 8.0 settings.yaml ahrs_dcm_ki 50 / imu.c 10000 */
+            TEST_ASSERT_EQUAL_INT32(328, p->defaultValue);
         } else if (strcmp(p->name, "att_accel_lpf") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_Q15, p->type);
             TEST_ASSERT_EQUAL_INT32(7282, p->defaultValue);
@@ -154,6 +153,11 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_Q16, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "rangefinder_median_filter") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(0, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(0, p->min);
+            TEST_ASSERT_EQUAL_INT32(1, p->max);
         } else if (strncmp(p->name, "serial_port_", 12) == 0) {
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
@@ -219,6 +223,8 @@ static void test_v1_values(void)
         } else if (strcmp(p->name, "vbat_meter_type") == 0 ||
                    strcmp(p->name, "current_meter_type") == 0 ||
                    strcmp(p->name, "bat_voltage_src") == 0 ||
+                   strcmp(p->name, "vbat_adc_channel") == 0 ||
+                   strcmp(p->name, "current_adc_channel") == 0 ||
                    strcmp(p->name, "bat_cells") == 0 ||
                    strcmp(p->name, "battery_capacity_unit") == 0) {
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
@@ -253,11 +259,20 @@ static void test_v1_values(void)
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
             TEST_ASSERT_EQUAL_STRING("-", p->unit);
+        } else if (strcmp(p->name, "min_check") == 0 ||
+                   strcmp(p->name, "max_check") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
+            TEST_ASSERT_EQUAL_INT32(1000, p->min);
+            TEST_ASSERT_EQUAL_INT32(2000, p->max);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+            TEST_ASSERT_EQUAL_STRING("us", p->unit);
         } else if (strcmp(p->name, "motor_pwm_rate") == 0 ||
                    strcmp(p->name, "servo_pwm_rate") == 0 ||
                    strcmp(p->name, "min_command") == 0 ||
                    strcmp(p->name, "airmode_throttle_threshold") == 0 ||
                    strcmp(p->name, "rx_min_usec") == 0 ||
+                   strcmp(p->name, "rx_max_usec") == 0 ||
                    strcmp(p->name, "max_throttle") == 0 ||
                    strcmp(p->name, "fw_iterm_lock_time_max_ms") == 0 ||
                    strcmp(p->name, "pid_iterm_limit_percent") == 0 ||
@@ -481,6 +496,54 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT32(0, p->min);
             TEST_ASSERT_EQUAL_INT32(400, p->max);
             TEST_ASSERT_EQUAL_STRING("Hz", p->unit);
+        } else if (strcmp(p->name, "fixed_wing_auto_arm") == 0) {
+            /* iNav 8.0 rc_controls.c SETTING_FIXED_WING_AUTO_ARM_DEFAULT */
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(0, p->defaultValue);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "disarm_always") == 0) {
+            /* iNav 8.0 rc_controls.c SETTING_DISARM_ALWAYS_DEFAULT */
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(1, p->defaultValue);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "switch_disarm_delay") == 0) {
+            /* iNav 8.0 rc_controls.c SETTING_SWITCH_DISARM_DELAY_DEFAULT */
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
+            TEST_ASSERT_EQUAL_INT32(250, p->defaultValue);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+        } else if (strcmp(p->name, "init_gyro_cal") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(1, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(0, p->min);
+            TEST_ASSERT_EQUAL_INT32(1, p->max);
+        } else if (strcmp(p->name, "baro_cal_tolerance") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
+            TEST_ASSERT_EQUAL_INT32(150, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(0, p->min);
+            TEST_ASSERT_EQUAL_INT32(1000, p->max);
+        } else if (strcmp(p->name, "small_angle") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(25, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(0, p->min);
+            TEST_ASSERT_EQUAL_INT32(180, p->max);
+        } else if (strcmp(p->name, "prearm_timeout") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
+            TEST_ASSERT_EQUAL_INT32(10000, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(0, p->min);
+            TEST_ASSERT_EQUAL_INT32(10000, p->max);
+        } else if (strcmp(p->name, "nav_use_fw_yaw_control") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(0, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(0, p->min);
+            TEST_ASSERT_EQUAL_INT32(1, p->max);
+        } else if (strcmp(p->name, "ibus_telemetry_type") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(0, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(0, p->min);
+            TEST_ASSERT_EQUAL_INT32(255, p->max);
         } else if (isAdvancedTuningCompat(p->name)) {
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
@@ -498,6 +561,31 @@ static const paramDefault_t *findDefault(const char *name)
         }
     }
     return NULL;
+}
+
+static void test_rx_check_default_table(void)
+{
+    static const struct {
+        const char *name;
+        int32_t defaultValue;
+        int32_t min;
+        int32_t max;
+    } expected[] = {
+        { "min_check", 1100, 1000, 2000 },
+        { "max_check", 1900, 1000, 2000 },
+        { "rx_max_usec", 2115, 750, 2250 },
+    };
+
+    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
+        const paramDefault_t *p = findDefault(expected[i].name);
+
+        TEST_ASSERT_NOT_NULL(p);
+        TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
+        TEST_ASSERT_EQUAL_INT32(expected[i].defaultValue, p->defaultValue);
+        TEST_ASSERT_EQUAL_INT32(expected[i].min, p->min);
+        TEST_ASSERT_EQUAL_INT32(expected[i].max, p->max);
+        TEST_ASSERT_EQUAL_STRING("us", p->unit);
+    }
 }
 
 static void test_mag_default_table(void)
@@ -792,12 +880,14 @@ static void test_battery_default_table(void)
         int32_t max;
         const char *unit;
     } expected[] = {
-        { "vbat_meter_type",           PARAM_DEF_U8,  0,   0,     2,          "-" },
-        { "vbat_scale",                PARAM_DEF_U16, 0,   0,     65535,      "-" },
-        { "current_meter_scale",       PARAM_DEF_I32, 0,   -10000, 10000,     "-" },
-        { "current_meter_offset",      PARAM_DEF_I32, 0,   -32768, 32767,     "mV" },
-        { "current_meter_type",        PARAM_DEF_U8,  0,   0,     2,          "-" },
+        { "vbat_meter_type",           PARAM_DEF_U8,  1,   0,     2,          "-" },
+        { "vbat_scale",                PARAM_DEF_U16, 1076, 0,    65535,      "-" },
+        { "current_meter_scale",       PARAM_DEF_I32, 376, -10000, 10000,     "-" },
+        { "current_meter_offset",      PARAM_DEF_I32, 1,   -32768, 32767,     "mV" },
+        { "current_meter_type",        PARAM_DEF_U8,  1,   0,     5,          "-" },
         { "bat_voltage_src",           PARAM_DEF_U8,  0,   0,     1,          "-" },
+        { "vbat_adc_channel",          PARAM_DEF_U8,  1,   0,     2,          "-" },
+        { "current_adc_channel",       PARAM_DEF_U8,  2,   0,     2,          "-" },
         { "bat_cells",                 PARAM_DEF_U8,  0,   0,     12,         "-" },
         { "vbat_cell_detect_voltage",  PARAM_DEF_U16, 425, 100,   500,        "0.01V" },
         { "vbat_max_cell_voltage",     PARAM_DEF_U16, 420, 100,   500,        "0.01V" },
@@ -872,37 +962,6 @@ static void test_rx_display_default_table(void)
     }
 }
 
-static void test_geozone_default_table(void)
-{
-    static const struct {
-        const char *name;
-        paramDefaultType_t type;
-        int32_t defaultValue;
-        int32_t min;
-        int32_t max;
-        const char *unit;
-    } expected[] = {
-        { "geozone_detection_distance",     PARAM_DEF_U32, 50000, 0, 1000000, "cm" },
-        { "geozone_avoid_altitude_range",   PARAM_DEF_U32, 5000,  0, 1000000, "cm" },
-        { "geozone_mr_stop_distance",       PARAM_DEF_U32, 15000, 0, 100000,  "cm" },
-        { "geozone_safe_altitude_distance", PARAM_DEF_U32, 1000,  0, 10000,   "cm" },
-        { "geozone_no_way_home_action",     PARAM_DEF_U8,  0,     0, 1,       "-" },
-        { "geozone_safehome_zone_action",   PARAM_DEF_U8,  0,     0, 3,       "-" },
-        { "geozone_safehome_as_inclusive",  PARAM_DEF_U8,  0,     0, 1,       "-" },
-    };
-
-    for (size_t i = 0; i < sizeof(expected) / sizeof(expected[0]); i++) {
-        const paramDefault_t *p = findDefault(expected[i].name);
-
-        TEST_ASSERT_NOT_NULL(p);
-        TEST_ASSERT_EQUAL_INT(expected[i].type, p->type);
-        TEST_ASSERT_EQUAL_INT32(expected[i].defaultValue, p->defaultValue);
-        TEST_ASSERT_EQUAL_INT32(expected[i].min, p->min);
-        TEST_ASSERT_EQUAL_INT32(expected[i].max, p->max);
-        TEST_ASSERT_EQUAL_STRING(expected[i].unit, p->unit);
-    }
-}
-
 static void test_safehome_usage_mode_default_is_rth(void)
 {
     const paramDefault_t *p = findDefault("safehome_usage_mode");
@@ -941,6 +1000,18 @@ static void test_gyro_notch_default_table(void)
         TEST_ASSERT_EQUAL_INT32(expected[i].max, p->max);
         TEST_ASSERT_EQUAL_STRING(expected[i].unit, p->unit);
     }
+}
+
+
+static void test_ibus_telemetry_type_default(void)
+{
+    const paramDefault_t *p = findDefault("ibus_telemetry_type");
+
+    TEST_ASSERT_NOT_NULL(p);
+    TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+    TEST_ASSERT_EQUAL_INT32(0, p->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, p->min);
+    TEST_ASSERT_EQUAL_INT32(255, p->max);
 }
 
 static void test_rx2_defaults(void)
@@ -1025,6 +1096,7 @@ int main(void)
     RUN_TEST(test_rx2_defaults);
     RUN_TEST(test_feature_defaults);
     RUN_TEST(test_v1_values);
+    RUN_TEST(test_rx_check_default_table);
     RUN_TEST(test_mag_default_table);
     RUN_TEST(test_target_mag_align_defaults_are_explicit);
     RUN_TEST(test_pid_default_table);
@@ -1037,8 +1109,8 @@ int main(void)
     RUN_TEST(test_battery_default_table);
     RUN_TEST(test_sensor_hardware_default_table);
     RUN_TEST(test_rx_display_default_table);
-    RUN_TEST(test_geozone_default_table);
     RUN_TEST(test_safehome_usage_mode_default_is_rth);
     RUN_TEST(test_gyro_notch_default_table);
+    RUN_TEST(test_ibus_telemetry_type_default);
     return UNITY_END();
 }

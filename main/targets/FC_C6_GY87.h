@@ -4,12 +4,12 @@
  * ESP32-C6 FC_C6_GY87, unified header layout (docs/fc/s3-platform-float-kernel-plan.md
  * §3.3.2): USB up, component side to the viewer, digital column top to bottom.
  *   pin 1/2  UART0 TX/RX   GPIO16 / GPIO17
- *   pin 3/4  UART1 TX/RX   GPIO0  / GPIO1
+ *   pin 3/4  ADC1 CH0/CH1  GPIO0  / GPIO1  (logical ADC channels 1 and 2)
  *   pin 5/6  I2C SCL/SDA   GPIO2  / GPIO3   (400 kHz)
  *   pin 7/8  LP UART RX/TX GPIO4  / GPIO5  (duplex byte path; GPIO5 is not a
  *            default PWM slot here)
- *   pin 9    high-index PWM GPIO6
- *   pin 10   high-index PWM GPIO7
+ *   pin 9    UART1 TX + default PWM GPIO6
+ *   pin 10   UART1 RX + default PWM GPIO7
  *   right    PWM0..4        GPIO20, 19, 18, 14, 9
  *   WS2812   GPIO8, status LED GPIO15
  * Protocol is not part of the layout: any UART role is bound at runtime.
@@ -33,8 +33,8 @@
 
 #define TARGET_PORT1_ENABLE     1
 #define TARGET_PORT1_BAUD       9600
-#define TARGET_PORT1_TX         0
-#define TARGET_PORT1_RX         1
+#define TARGET_PORT1_TX         6
+#define TARGET_PORT1_RX         7
 #define TARGET_PORT1_RX_BUF     UART_BUF_GNSS_SIZE
 
 #define TARGET_MSP_PORT         (-1)
@@ -59,20 +59,47 @@
 #define TARGET_LP_UART_TX_ENABLE 1        /* claim the pad: LP duplex byte path */
 #define TARGET_LP_UART_RX       4         /* C6 LP UART default RX pad */
 
+/*
+ * Default PWM request candidates.  Pins 0/1 and 6/7 are also ADC/UART
+ * capabilities; pin_plan resolves the runtime owner by priority (UART > ADC >
+ * motor > servo).  The table itself is never rewritten when ADC or UART is
+ * enabled or disabled.
+ */
 #define TARGET_OUTPUT_SLOTS { \
     { 20, OUTPUT_DOMAIN_MOTOR, 0, 0 }, \
     { 19, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
     { 18, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
     { 14, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
     {  9, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    {  0, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    {  1, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
     {  6, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
     {  7, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
 }
-#define TARGET_OUTPUT_SLOT_COUNT 7
+#define TARGET_OUTPUT_SLOT_COUNT 9
 #define TARGET_MOTOR_OUTPUT_COUNT 1
 
-/* ch5 is ARM and is skipped, as on the existing targets */
-#define TARGET_PWM_CHANNEL_MAP  { 1, 2, 3, 4, 6, 7, 8 }
+/* ch5 is ARM and is skipped, as on the existing targets.  The map follows the
+ * nine default candidate slots above, not the old seven. */
+#define TARGET_PWM_CHANNEL_MAP  { 1, 2, 3, 4, 6, 7, 8, 9, 10 }
+
+/*
+ * ADC capability: logical ADC channel -> physical GPIO and ESP32 ADC1
+ * hardware channel.  "1"/"2" are logical inputs, not ADC unit numbers; both
+ * C6 pins are ADC1 channels.  ADC2 is deliberately absent.
+ */
+#define ADC_CHANNEL_1_PIN          0
+#define ADC_CHANNEL_1_UNIT         0   /* HAL_ADC_UNIT_1 */
+#define ADC_CHANNEL_1_ADC_CHANNEL  0   /* ADC1_CH0 */
+#define ADC_CHANNEL_2_PIN          1
+#define ADC_CHANNEL_2_UNIT         0
+#define ADC_CHANNEL_2_ADC_CHANNEL  1   /* ADC1_CH1 */
+
+/* Parameter-table defaults (main/config/param_defaults.c). */
+#define TARGET_VBAT_ADC_CHANNEL_DEFAULT     1
+#define TARGET_CURRENT_ADC_CHANNEL_DEFAULT  2
+#define TARGET_VBAT_METER_TYPE_DEFAULT      1   /* VOLTAGE_SENSOR_ADC */
+#define TARGET_CURRENT_METER_TYPE_DEFAULT   1   /* CURRENT_SENSOR_ADC */
 
 /* GPIO8 drives the WS2812 DIN net (strip); GPIO15 is the discrete status LED. */
 #define TARGET_LED_STRIP_GPIO   8

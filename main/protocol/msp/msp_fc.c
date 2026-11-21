@@ -21,6 +21,7 @@
 
 #include "config/feature_map.h"
 #include "config/param.h"
+#include "config/param_defaults.h"
 #include "config/param_inav_index.h"
 #include "config/pg.h"
 #include "fc/controlrate_profile.h"
@@ -41,12 +42,22 @@
 #include "msp_sensor.h"
 #include "osd/osd.h"
 #include "nav/fw_autoland.h"
-#include "nav/geozone.h"
 #include "nav/safehome.h"
 #include "nav/alt_estimator.h"
 #include "nav/gnss_solution.h"
 #include "nav/gnss_uart.h"
 #include "nav/nmea.h"
+#include "sensors/diagnostics.h"
+
+/* Optional scheduler load getter. Host targets that do not link the scheduler
+ * fall back to 0 instead of failing the whole MSP layer. */
+uint32_t schedulerGetSystemLoadPercent(void) __attribute__((weak));
+
+/* Optional rangefinder service.  Targets that do not link it keep the old
+ * zero-status/zero-bit behaviour instead of failing the whole MSP layer. */
+__attribute__((weak)) bool rangefinderIsDetected(void);
+__attribute__((weak)) hardwareSensorStatus_e getHwRangefinderStatus(void);
+__attribute__((weak)) void mspRangefinderReceiveNewData(uint8_t *bufferPtr);
 
 /* Optional GNSS pipeline for MSP commands: targets that do not link it reply
  * ERROR instead of crashing. */
@@ -66,6 +77,18 @@ __attribute__((weak)) int uartWriteGNSS(const uint8_t *data, int len);
 #include "rc/rc_output.h"
 #include "rx/rx.h"
 #include "sensors/battery.h"
+
+
+/* The battery monitor is shared with host MSP fixtures that do not link
+ * sensors/battery.c.  Missing symbols read as the not-present neutral value;
+ * the firmware resolves every one of them. */
+extern bool batteryWasFullWhenPluggedIn(void) __attribute__((weak));
+extern bool batteryUsesCapacityThresholds(void) __attribute__((weak));
+extern batteryState_e getBatteryState(void) __attribute__((weak));
+extern uint8_t getBatteryCellCount(void) __attribute__((weak));
+extern uint32_t getBatteryRemainingCapacity(void) __attribute__((weak));
+extern void batteryMetersSyncFromParams(void) __attribute__((weak));
+
 #include "sensors/calibration.h"
 #include "sensors/sensor_bus.h"
 #include "target_config.h"
@@ -99,6 +122,10 @@ __attribute__((weak)) const altEstimate_t *altEstimatorGet(void);
 __attribute__((weak)) int32_t baroGetLatestAltitude(void);
 uint16_t rxConfigMincheck(void) __attribute__((weak));
 void rxConfigSetMincheck(uint16_t mincheck) __attribute__((weak));
+uint16_t rxConfigMaxcheck(void) __attribute__((weak));
+void rxConfigSetMaxcheck(uint16_t maxcheck) __attribute__((weak));
+uint16_t rxConfigMinUs(void) __attribute__((weak));
+void rxConfigSetMinUs(uint16_t rxMinUs) __attribute__((weak));
 uint16_t rxConfigMaxUs(void) __attribute__((weak));
 void rxConfigSetMaxUs(uint16_t maxUs) __attribute__((weak));
 
@@ -132,6 +159,8 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 /* version+flags, GPS, attitude, accel, gyro, baro and mag (fc_msp.c:3990-4065). */
 #define MSP_FC_SIMULATOR_BASE_SIZE (2 + 24 + 6 + 6 + 6 + 4 + 6)
 #define MSP_FC_SIMULATOR_OSD_SIZE 400u
+/* Maximum reply capacity, not the transmitted length: handleSimulator()
+ * returns 19 + osdLen. */
 #define MSP_FC_SIMULATOR_REPLY_SIZE 424u
 #define MSP_FC_SERVO         103
 #define MSP_FC_MOTOR         104
@@ -347,11 +376,12 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_RX_TYPE_SERIAL 1
 #define MSP_FC_RX_TYPE_SIM    3
 
-/* iNav stick-check default (settings.yaml:764-768, rx_min_usec=885) and the
- * maxcheck default, which has no local parameter. */
-#define MSP_FC_RX_MIN_USEC_DEFAULT 885
-#define MSP_FC_RX_MAX_USEC_DEFAULT 2115
-#define MSP_FC_MAX_CHECK_US        1900
+/* iNav settings.yaml:675-687 min_check/max_check and :757-766
+ * rx_min_usec/rx_max_usec defaults. */
+#define MSP_FC_MIN_CHECK_DEFAULT    PARAM_MIN_CHECK_DEFAULT_US
+#define MSP_FC_MAX_CHECK_DEFAULT    PARAM_MAX_CHECK_DEFAULT_US
+#define MSP_FC_RX_MIN_USEC_DEFAULT  PARAM_RX_MIN_USEC_DEFAULT_US
+#define MSP_FC_RX_MAX_USEC_DEFAULT  PARAM_RX_MAX_USEC_DEFAULT_US
 
 /* iNav pulse limits (inav-6.0/src/main/rx/rx.h:34-35). */
 #define MSP_FC_RX_PULSE_MIN_US 750
@@ -385,6 +415,8 @@ _Static_assert(MAX_SAFE_HOMES == MSP_FC_MAX_SAFE_HOMES,
 #define MSP_FC_BAT_VOLTAGE_SAG_COMP 1
 #define MSP_FC_BAT_CAPACITY_MAH    0
 #define MSP_FC_BAT_CAPACITY_MWH    1
+/* iNav currentSensor_e max (HALL_ADC) accepted by MSP_CURRENT_METER_CONFIG. */
+#define MSP_FC_CURRENT_METER_TYPE_MAX 5
 
 /* iNav MAX_SUPPORTED_RC_CHANNEL_COUNT without USE_24CHANNELS (rx/rx.h:88). */
 #define MSP_FC_MAX_RC_CHANNEL_COUNT 18
@@ -839,6 +871,23 @@ static bool imuAvailable(void)
     return mspFcSnapshotImu(&sample);
 }
 
+/* averageSystemLoadPercent comes from the scheduler's completed busy window
+ * (sched/scheduler.c); a target without the scheduler has no measurement. */
+static uint16_t averageSystemLoadPercent(void)
+{
+    uint32_t load = schedulerGetSystemLoadPercent != NULL
+                        ? schedulerGetSystemLoadPercent()
+                        : 0U;
+
+#if defined(TARGET_ESP32S3)
+    /* The S3 scheduler sums both shard cores into one single-core-equivalent
+     * load. MSP reports the per-core average expected by the Configurator, so
+     * halve that aggregate on S3. CLI status/tasks keep the raw aggregate. */
+    load /= 2U;
+#endif
+    return (uint16_t)load;
+}
+
 static void writeStatus(uint8_t *reply)
 {
     uint16_t sensorStatus = imuAvailable() ? MSP_FC_SENSOR_IMU : 0;
@@ -852,8 +901,10 @@ static void writeStatus(uint8_t *reply)
 
 /*
  * MSP_STATUS_EX is MSP_STATUS plus load, arming flags and accelerometer
- * calibration bits (inav-6.0/src/main/fc/fc_msp.c:428-449). There is no CPU
- * load accounting in this firmware, so averageSystemLoadPercent reports 0.
+ * calibration bits (inav-6.0/src/main/fc/fc_msp.c:428-449). Offset 11 carries
+ * averageSystemLoadPercent, which iNav publishes from its scheduler window
+ * (iNav 8.0 fc_msp.c:452, scheduler.c:120-128); here it is the last completed
+ * busy window from sched/scheduler.c, in percent.
  */
 static void writeStatusEx(uint8_t *reply)
 {
@@ -865,7 +916,7 @@ static void writeStatusEx(uint8_t *reply)
     putU16(&reply[4], sensorStatus);
     putU32(&reply[6], flags);
     reply[10] = systemConfig.current_profile_index;
-    putU16(&reply[11], 0);
+    putU16(&reply[11], averageSystemLoadPercent());
     /* iNav fc_msp.c:435-444 writes the low 16 bits of armingFlags. */
     putU16(&reply[13], (uint16_t)mspFcSnapshotArmingFlags());
     reply[15] = calibAccelFaceMask();
@@ -880,11 +931,12 @@ static void writeStatusEx(uint8_t *reply)
  * sensor_status_update_icon).
  *
  * The first eight bytes come from the sensor-bus probe results; GPS comes from
- * gnssSolutionHwStatus(). No rangefinder, pitot-status or optical-flow driver
- * exists here, so those three report 0. Hardware health is 1 only when the
- * accgyro part is usable and no probed part ACKed with an unknown id: an
- * absent optional part (for example a board without a compass) is not a
- * hardware fault, while a part that answers but cannot be identified is.
+ * gnssSolutionHwStatus() and the rangefinder from getHwRangefinderStatus().
+ * No pitot-status or optical-flow driver exists here, so those two report 0.
+ * Hardware health is 1 only when the accgyro part is usable and no probed part
+ * ACKed with an unknown id: an absent optional part (for example a board
+ * without a compass) is not a hardware fault, while a part that answers but
+ * cannot be identified is.
  */
 static uint8_t gpsStatusCode(void)
 {
@@ -917,7 +969,9 @@ static void writeSensorStatus(uint8_t *reply)
     reply[3] = health.mag;
     reply[4] = health.baro;
     reply[5] = gpsStatusCode();
-    reply[6] = 0;
+    reply[6] = getHwRangefinderStatus != NULL
+                   ? (uint8_t)getHwRangefinderStatus()
+                   : 0;
     reply[7] = health.pitot;
     reply[8] = 0;
 }
@@ -926,10 +980,11 @@ static void writeSensorStatus(uint8_t *reply)
  * iNav packSensorStatus() bitmap (iNav 8.0/src/main/fc/fc_msp_box.c:479-499):
  * acc bit0, baro bit1, mag bit2, GPS bit3, rangefinder bit4, optical-flow
  * bit5, pitot bit6, temperature bit7 and hardware-failure bit15. Only the
- * sensors this firmware has a source for are set; rangefinder, optical flow
- * and temperature have no driver, so those bits stay clear. The pitot bit
- * follows the accepted MSP airspeed frame count, the local equivalent of
- * iNav's "configured and detected" sensors() test.
+ * sensors this firmware has a source for are set; optical flow and temperature
+ * have no driver, so those bits stay clear. The rangefinder bit follows a
+ * detected rangefinder (rangefinderIsDetected(), iNav sensors(SENSOR_RANGEFINDER)),
+ * and the pitot bit follows the accepted MSP airspeed frame count, the local
+ * equivalent of iNav's "configured and detected" sensors() test.
  */
 static uint16_t packSensorStatus(const mspFcSensorHealth_t *health)
 {
@@ -946,6 +1001,9 @@ static uint16_t packSensorStatus(const mspFcSensorHealth_t *health)
     }
     if (gpsStatusCode() == 1) {
         status |= 1u << 3;
+    }
+    if (rangefinderIsDetected != NULL && rangefinderIsDetected()) {
+        status |= 1u << 4;
     }
     if (health->pitot == 1) {
         status |= 1u << 6;
@@ -966,7 +1024,8 @@ static uint16_t packSensorStatus(const mspFcSensorHealth_t *health)
  * any width below that. This firmware has 11 boxes, which fits one u32.
  *
  * i2cErrorCounter has no source: hw/hal_i2c.h exposes no error counter.
- * averageSystemLoad has no source: there is no CPU-load estimator.
+ * averageSystemLoad (offset 6) is the scheduler's completed busy window, as
+ * iNav publishes averageSystemLoadPercent (fc_msp.c:452,472).
  * The Configurator takes the low nibble as a 0-based control-profile index and
  * the high nibble as a 0-based battery-profile index. This firmware has one of
  * each, so both nibbles are 0; the trailing mixer-profile byte is unchanged.
@@ -981,7 +1040,7 @@ static void writeInavStatus(uint8_t *reply)
     putU16(&reply[0], mspFcSnapshotCycleTimeUs());
     putU16(&reply[2], 0);
     putU16(&reply[4], packSensorStatus(&health));
-    putU16(&reply[6], 0);
+    putU16(&reply[6], averageSystemLoadPercent());
     reply[8] = 0;
     putU32(&reply[9], mspFcSnapshotArmingFlags());
     putU32(&reply[13], mspFcSnapshotActiveBoxes());
@@ -1043,6 +1102,8 @@ static void writeRc(uint8_t *reply)
         count = MSP_FC_RC_CHANNELS;
     }
     for (uint8_t i = 0; i < MSP_FC_RC_CHANNELS; i++) {
+        /* Canonical rcChannels_t is already A, E, R, T (iNav
+         * rx/rx.c:72, fc_msp.c:621-625): no wire conversion. */
         uint16_t value = i < count ? us[i] : 0;
 
         if (value != 0) {
@@ -2277,22 +2338,37 @@ static int32_t airspeedCms(void)
  * amperage(u16, 0.01 A), power(u32, 0.01 W), mAh drawn(u32), mWh drawn(u32),
  * remaining capacity(u32), percentage(u8), RSSI(u16).
  *
- * iNav keeps vbat in 0.01 V (inav-6.0/src/main/sensors/battery.c:87) and
- * derives power as amperage * vbat / 100 (battery.c:633); mspFcSnapshotAnalog
- * carries 0.1 V and 0.01 A, so only the voltage needs rescaling.
- * The state flags, mWh counter, remaining capacity and percentage have no
- * source: this firmware has no battery/current sensor and no capacity
- * configuration, so they stay at the not-present neutral value.
- * iNav 7.1.0-RC1's handler has no airspeed field; airspeed is MSP2_INAV_AIR_SPEED.
+ * iNav keeps vbat in 0.01 V and derives power as amperage * vbat / 100
+ * (battery.c:633); mspFcSnapshotAnalog carries 0.1 V and 0.01 A, so only the
+ * voltage needs rescaling.  The flag byte follows iNav fc_msp.c:678: bit 0
+ * full, bit 1 capacity thresholds, bits 2-3 state, bits 4-7 cell count.
+ * mWh drawn needs the power meter and the percentage needs
+ * calculateBatteryPercentage(), neither of which is ported; both stay zero.
  */
 static void writeInavAnalog(uint8_t *reply)
 {
     mspFcAnalog_t analog;
     int32_t vbatCentiVolt;
     int32_t power;
+    uint8_t flags = 0;
 
     memset(&analog, 0, sizeof(analog));
     (void)mspFcSnapshotAnalog(&analog);
+
+    if (batteryWasFullWhenPluggedIn != NULL &&
+        batteryWasFullWhenPluggedIn()) {
+        flags |= 1u << 0;
+    }
+    if (batteryUsesCapacityThresholds != NULL &&
+        batteryUsesCapacityThresholds()) {
+        flags |= 1u << 1;
+    }
+    if (getBatteryState != NULL) {
+        flags |= (uint8_t)((uint32_t)getBatteryState() & 0x3u) << 2;
+    }
+    if (getBatteryCellCount != NULL) {
+        flags |= (uint8_t)(getBatteryCellCount() & 0x0Fu) << 4;
+    }
 
     vbatCentiVolt = (int32_t)analog.vbatDeciVolt * 10;
     if (vbatCentiVolt > (int32_t)UINT16_MAX) {
@@ -2300,13 +2376,17 @@ static void writeInavAnalog(uint8_t *reply)
     }
     power = ((int32_t)analog.ampsCentiAmp * vbatCentiVolt) / 100;
 
-    reply[0] = 0;
+    reply[0] = flags;
     putU16(&reply[1], (uint16_t)vbatCentiVolt);
     putU16(&reply[3], analog.ampsCentiAmp);
     putU32(&reply[5], (uint32_t)power);
     putU32(&reply[9], analog.mahDrawn);
+    /* mWhDrawn needs the power meter, which this firmware does not have. */
     putU32(&reply[13], 0);
-    putU32(&reply[17], 0);
+    putU32(&reply[17], getBatteryRemainingCapacity != NULL
+                           ? getBatteryRemainingCapacity()
+                           : 0u);
+    /* calculateBatteryPercentage() has no ported counterpart. */
     reply[21] = 0;
     putU16(&reply[22], analog.rssi);
 }
@@ -2340,17 +2420,22 @@ static uint8_t inavSerialRxProvider(void)
 }
 
 /*
- * MSP_RX_CONFIG (44), 24 bytes (inav-6.0/src/main/fc/fc_msp.c:1009-1028).
- * The provider comes from the serialrx_provider parameter.  mincheck reports
- * rxConfig()->mincheck (rx_min_usec), exactly like iNav.  maxcheck has no local
- * parameter, so iNav's default is reported.  rx_min_usec/rx_max_usec report
- * the receiver pulse window in use (settings.yaml:764-775).
+ * MSP_RX_CONFIG (44), 24 bytes.  iNav fills the frame from four separate
+ * fields (fc/fc_msp.c:1009-1028):
+ *   [1..2] maxcheck      -> max_check
+ *   [5..6] mincheck      -> min_check
+ *   [8..9] rx_min_usec   -> rx_min_usec
+ *   [10..11] rx_max_usec -> rx_max_usec
  * spektrum_sat_bind, the Betaflight compatibility bytes and the camera angle
  * stay zero.
  */
 static void writeRxConfig(uint8_t *reply)
 {
     uint16_t mincheck =
+        (uint16_t)paramValue("min_check", MSP_FC_MIN_CHECK_DEFAULT);
+    uint16_t maxcheck =
+        (uint16_t)paramValue("max_check", MSP_FC_MAX_CHECK_DEFAULT);
+    uint16_t rxMin =
         (uint16_t)paramValue("rx_min_usec", MSP_FC_RX_MIN_USEC_DEFAULT);
     uint16_t rxMax =
         (uint16_t)paramValue("rx_max_usec", MSP_FC_RX_MAX_USEC_DEFAULT);
@@ -2358,15 +2443,21 @@ static void writeRxConfig(uint8_t *reply)
     if (rxConfigMincheck != NULL) {
         mincheck = rxConfigMincheck();
     }
+    if (rxConfigMaxcheck != NULL) {
+        maxcheck = rxConfigMaxcheck();
+    }
+    if (rxConfigMinUs != NULL) {
+        rxMin = rxConfigMinUs();
+    }
     if (rxConfigMaxUs != NULL) {
         rxMax = rxConfigMaxUs();
     }
     reply[0] = inavSerialRxProvider();
-    putU16(&reply[1], MSP_FC_MAX_CHECK_US);
+    putU16(&reply[1], maxcheck);
     putU16(&reply[3], RC_CHANNEL_CENTER_US);
     putU16(&reply[5], mincheck);
     reply[7] = 0;
-    putU16(&reply[8], mincheck);
+    putU16(&reply[8], rxMin);
     putU16(&reply[10], rxMax);
     reply[12] = 0;
     reply[13] = 0;
@@ -2385,9 +2476,9 @@ static void writeRxConfig(uint8_t *reply)
  * places them at offsets 16 and 28, the battery frame at 0 and 16.
  *
  * The voltage source and the capacity triple live in the PG blocks; the scale,
- * cell count and cell thresholds stay ordinary parameters because iNav keeps
- * them behind USE_ADC, which this tree does not port.  The measurement path
- * still reports zero volts and zero amps because the board has no meter.
+ * cell count, cell thresholds and ADC channel selection stay in the C1
+ * parameter table.  The measurement path reads the selected ADC channels when
+ * the C6 target has them; an unconfigured or unavailable source reports zero.
  */
 static uint8_t currentBatteryProfileIndex(void)
 {
@@ -2399,7 +2490,7 @@ static uint8_t currentBatteryProfileIndex(void)
 static void putBatteryVoltage(uint8_t *reply, size_t offset)
 {
     putU16(&reply[offset], (uint16_t)paramValue("vbat_scale", 0));
-    reply[offset + 2] = (uint8_t)batteryMetersConfig.voltageSource;
+    reply[offset + 2] = (uint8_t)paramValue("bat_voltage_src", 0);
     reply[offset + 3] = (uint8_t)paramValue("bat_cells", 0);
     putU16(&reply[offset + 4],
            (uint16_t)paramValue("vbat_cell_detect_voltage", 425));
@@ -2436,7 +2527,12 @@ static bool setBatteryVoltage(const uint8_t *payload, size_t offset)
                            readU16(&payload[offset + 10]))) {
         return false;
     }
-    batteryMetersConfig.voltageSource = payload[offset + 2];
+    if (!setParameterValue("bat_voltage_src", payload[offset + 2])) {
+        return false;
+    }
+    if (batteryMetersSyncFromParams != NULL) {
+        batteryMetersSyncFromParams();
+    }
     return true;
 }
 
@@ -2512,7 +2608,8 @@ static void writeInavMisc(uint8_t *reply)
  * throttle percentage(u8), auto-throttle flag(u8).
  * On time comes from the monotonic platform clock. There is no flight timer,
  * so flight time stays zero. The percentage is the throttle stick position
- * from the RC snapshot (AETR index 2); no motor telemetry exists. Navigation
+ * from the RC snapshot (canonical AERT throttle index 3); no motor telemetry
+ * exists. Navigation
  * never owns the throttle here, so the auto flag is zero.
  */
 static void writeInavMisc2(uint8_t *reply)
@@ -2523,8 +2620,8 @@ static void writeInavMisc2(uint8_t *reply)
 
     memset(us, 0, sizeof(us));
     count = mspFcSnapshotRc(us, NULL);
-    if (count > 2 && us[2] != 0) {
-        percent = ((int32_t)us[2] - RC_CHANNEL_MIN_US) * 100 /
+    if (count > RC_CHANNEL_THROTTLE && us[RC_CHANNEL_THROTTLE] != 0) {
+        percent = ((int32_t)us[RC_CHANNEL_THROTTLE] - RC_CHANNEL_MIN_US) * 100 /
                   (RC_CHANNEL_MAX_US - RC_CHANNEL_MIN_US);
         if (percent < 0) {
             percent = 0;
@@ -2542,15 +2639,15 @@ static void writeInavMisc2(uint8_t *reply)
 /*
  * MSP2_INAV_BATTERY_CONFIG (0x2005), 29 bytes
  * (inav-6.0/src/main/fc/fc_msp.c:869-893).
- * Reads the active battery profile and batteryMetersConfig.  There is no
- * voltage or current sensor, so these values are configuration only and never
- * feed a measurement.
+ * Reads the active battery profile and the parameter table.  The voltage source
+ * stays RAW/SAG_COMP; the voltage/current sensor type is not a wire field in
+ * this message.
  */
 static void writeInavBatteryConfig(uint8_t *reply)
 {
     putBatteryVoltage(reply, 0);
-    putU16(&reply[12], (uint16_t)batteryMetersConfig.current.offset);
-    putU16(&reply[14], (uint16_t)batteryMetersConfig.current.scale);
+    putU16(&reply[12], (uint16_t)paramValue("current_meter_offset", 0));
+    putU16(&reply[14], (uint16_t)paramValue("current_meter_scale", 0));
     putBatteryCapacity(reply, 16);
 }
 
@@ -2593,7 +2690,7 @@ static void writeBoardAlignment(uint8_t *reply)
  * alignment.  Only the magnetometer byte has a local source: align_mag, the
  * 90-degree step map applied in sensor_bus.c.  This tree has no gyro, accel
  * or opflow alignment surface, so those three bytes stay zero; that is a
- * documented capability gap in docs/fc/requirements-msp.md, not a constant
+ * documented capability gap in docs/archive/fc/requirements-msp.md, not a constant
  * standing in for a measured value.
  */
 static void writeSensorAlignment(uint8_t *reply)
@@ -2710,15 +2807,15 @@ static void writeVtxConfig(uint8_t *reply)
 /*
  * MSP_CURRENT_METER_CONFIG (40), 7 bytes
  * (inav-6.0/src/main/fc/fc_msp.c:998-1003): scale(i16), offset(i16),
- * type(u8), capacity(i16).  The meter fields come from batteryMetersConfig;
- * the capacity is the active profile's 32-bit value narrowed to the 16-bit
- * legacy slot by putI16's clamp.
+ * type(u8), capacity(i16).  The meter fields come from the parameter table,
+ * which is the only writable owner; the capacity is the active profile's
+ * 32-bit value narrowed to the 16-bit legacy slot by putI16's clamp.
  */
 static void writeCurrentMeterConfig(uint8_t *reply)
 {
-    putI16(&reply[0], batteryMetersConfig.current.scale);
-    putI16(&reply[2], batteryMetersConfig.current.offset);
-    reply[4] = (uint8_t)batteryMetersConfig.current.type;
+    putI16(&reply[0], paramValue("current_meter_scale", 0));
+    putI16(&reply[2], paramValue("current_meter_offset", 0));
+    reply[4] = (uint8_t)paramValue("current_meter_type", 0);
     putI16(&reply[5],
            (int32_t)batteryProfiles[currentBatteryProfileIndex()]
                .capacity.value);
@@ -2927,175 +3024,6 @@ static int handleSetFwApproach(const mspPacket_t *request, uint8_t *reply,
     if (fwAutolandSetApproach == NULL ||
         !fwAutolandSetApproach(index, &approach)) {
         return -1;
-    }
-    return 0;
-}
-
-/*
- * Geozone MSP2.  Ids: msp_protocol_v2_inav.h:119-122.  Handlers: fc_msp.c
- * `mspFcGeozoneOutCommand` 1783-1799, `mspFcGeozoneVerteciesOutCommand`
- * 1801-1827, `case MSP2_INAV_SET_GEOZONE` 3428-3446 and
- * `case MSP2_INAV_SET_GEOZONE_VERTEX` 3447-3466.
- *
- * The zone reply is exactly 14 bytes.  The vertex reply is 10 bytes and grows
- * to 14 when the zone is circular: the radius is stored as the lat of vertex
- * index+1, which is the official convention used by both CLI and MSP.
- */
-#define MSP_FC_GEOZONE_REPLY_SIZE        14
-#define MSP_FC_GEOZONE_VERTEX_REPLY_SIZE 10
-#define MSP_FC_GEOZONE_VERTEX_RADIUS_SIZE 14
-
-/*
- * Host binaries that compile this file without nav/geozone_config.c keep
- * linking; the firmware resolves the strong definitions.
- */
-extern void geozoneResetVertices(int8_t zoneId, int16_t idx)
-    __attribute__((weak));
-extern bool geozoneSetVertex(uint8_t zoneId, uint8_t vertexId, int32_t lat,
-                             int32_t lon) __attribute__((weak));
-extern int8_t geozoneGetVertexIdx(uint8_t zoneId, uint8_t vertexId)
-    __attribute__((weak));
-
-static bool geozoneIndexValid(uint8_t index)
-{
-    return index < MAX_GEOZONES_IN_CONFIG;
-}
-
-static int handleGeozoneRead(const mspPacket_t *request, uint8_t *reply,
-                             int replySize)
-{
-    const geoZoneConfig_t *zone;
-    uint8_t index;
-
-    if (request->dataSize < 1 || replySize < MSP_FC_GEOZONE_REPLY_SIZE) {
-        return -1;
-    }
-    index = request->payload[0];
-    if (!geozoneIndexValid(index)) {
-        return -1;
-    }
-    zone = geoZonesConfigAt(index);
-    reply[0] = index;
-    reply[1] = zone->type;
-    reply[2] = zone->shape;
-    putU32(&reply[3], (uint32_t)zone->minAltitude);
-    putU32(&reply[7], (uint32_t)zone->maxAltitude);
-    reply[11] = zone->isSealevelRef ? 1U : 0U;
-    reply[12] = zone->fenceAction;
-    reply[13] = zone->vertexCount;
-    return MSP_FC_GEOZONE_REPLY_SIZE;
-}
-
-static int handleGeozoneSet(const mspPacket_t *request, uint8_t *reply,
-                            int replySize)
-{
-    const uint8_t *payload = request->payload;
-    geoZoneConfig_t *zone;
-    uint8_t index;
-
-    (void)reply;
-    (void)replySize;
-    if (request->dataSize != MSP_FC_GEOZONE_REPLY_SIZE) {
-        return -1;
-    }
-    index = payload[0];
-    if (!geozoneIndexValid(index) || geozoneResetVertices == NULL) {
-        return -1;
-    }
-    geozoneResetVertices((int8_t)index, -1);
-    zone = geoZonesConfigMutable(index);
-    zone->type = payload[1];
-    zone->shape = payload[2];
-    zone->minAltitude = (int32_t)readU32(&payload[3]);
-    zone->maxAltitude = (int32_t)readU32(&payload[7]);
-    zone->isSealevelRef = payload[11] != 0;
-    zone->fenceAction = payload[12];
-    zone->vertexCount = payload[13];
-    return 0;
-}
-
-static int handleGeozoneVertexRead(const mspPacket_t *request, uint8_t *reply,
-                                   int replySize)
-{
-    const geoZoneConfig_t *zone;
-    const vertexConfig_t *vertex;
-    int8_t vertexIdx;
-    int8_t radiusIdx;
-    uint8_t zoneId;
-    uint8_t vertexId;
-    int needed;
-
-    if (request->dataSize < 2 || replySize < MSP_FC_GEOZONE_VERTEX_REPLY_SIZE) {
-        return -1;
-    }
-    zoneId = request->payload[0];
-    vertexId = request->payload[1];
-    if (!geozoneIndexValid(zoneId) || geozoneGetVertexIdx == NULL) {
-        return -1;
-    }
-    vertexIdx = geozoneGetVertexIdx(zoneId, vertexId);
-    if (vertexIdx < 0) {
-        return -1;
-    }
-    zone = geoZonesConfigAt(zoneId);
-    needed = zone->shape == GEOZONE_SHAPE_CIRCULAR
-                 ? MSP_FC_GEOZONE_VERTEX_RADIUS_SIZE
-                 : MSP_FC_GEOZONE_VERTEX_REPLY_SIZE;
-    if (replySize < needed) {
-        return -1;
-    }
-    radiusIdx = -1;
-    if (zone->shape == GEOZONE_SHAPE_CIRCULAR) {
-        radiusIdx = geozoneGetVertexIdx(zoneId, (uint8_t)(vertexId + 1));
-        if (radiusIdx < 0) {
-            return -1;
-        }
-    }
-    vertex = geoZoneVerticesAt((uint8_t)vertexIdx);
-    reply[0] = (uint8_t)vertex->zoneId;
-    reply[1] = vertex->idx;
-    putU32(&reply[2], (uint32_t)vertex->lat);
-    putU32(&reply[6], (uint32_t)vertex->lon);
-    if (radiusIdx >= 0) {
-        putU32(&reply[10],
-               (uint32_t)geoZoneVerticesAt((uint8_t)radiusIdx)->lat);
-    }
-    return needed;
-}
-
-static int handleGeozoneVertexSet(const mspPacket_t *request, uint8_t *reply,
-                                  int replySize)
-{
-    const uint8_t *payload = request->payload;
-    uint8_t zoneId;
-    uint8_t vertexId;
-    int32_t lat;
-    int32_t lon;
-
-    (void)reply;
-    (void)replySize;
-    if (request->dataSize != MSP_FC_GEOZONE_VERTEX_REPLY_SIZE &&
-        request->dataSize != MSP_FC_GEOZONE_VERTEX_RADIUS_SIZE) {
-        return -1;
-    }
-    zoneId = payload[0];
-    if (!geozoneIndexValid(zoneId) || geozoneSetVertex == NULL) {
-        return -1;
-    }
-    vertexId = payload[1];
-    lat = (int32_t)readU32(&payload[2]);
-    lon = (int32_t)readU32(&payload[6]);
-    if (!geozoneSetVertex(zoneId, vertexId, lat, lon)) {
-        return -1;
-    }
-    if (geoZonesConfigAt(zoneId)->shape == GEOZONE_SHAPE_CIRCULAR) {
-        if (request->dataSize != MSP_FC_GEOZONE_VERTEX_RADIUS_SIZE) {
-            return -1;
-        }
-        if (!geozoneSetVertex(zoneId, (uint8_t)(vertexId + 1),
-                              (int32_t)readU32(&payload[10]), 0)) {
-            return -1;
-        }
     }
     return 0;
 }
@@ -3384,14 +3312,11 @@ static void writeCompGps(uint8_t *reply)
 }
 
 /*
- * MSP_SET_RX_CONFIG (45), 24 bytes
- * (inav-6.0/src/main/fc/fc_msp.c:2794-2818). iNav validates the length only.
- * The provider is projected back onto the port enum and an unsupported
- * provider is rejected instead of silently ignored.  mincheck persists through
- * rx_min_usec and updates the resolved rxConfig; maxcheck has no local
- * parameter, so it stays range-checked and unpersisted.  The rx_max_usec field
- * updates the resolved pulse window at runtime but has no CLI parameter to
- * persist, mirroring maxcheck's treatment.
+ * MSP_SET_RX_CONFIG (45), 24 bytes (fc/fc_msp.c:2951-2974).  iNav validates
+ * the length only.  The provider is projected back onto the port enum and an
+ * unsupported provider is rejected instead of silently ignored.  Each of the
+ * four threshold fields is persisted to its own parameter and applied to the
+ * resolved receiver config.
  */
 static int handleRxConfigSet(const mspPacket_t *request, uint8_t *reply,
                              int replySize)
@@ -3436,11 +3361,20 @@ static int handleRxConfigSet(const mspPacket_t *request, uint8_t *reply,
     }
     if (!paramSet("serialrx_provider", provider, NULL) ||
         !paramSet("receiver_type", (int32_t)payload[23], NULL) ||
-        !paramSet("rx_min_usec", (int32_t)mincheck, NULL)) {
+        !paramSet("max_check", (int32_t)maxcheck, NULL) ||
+        !paramSet("min_check", (int32_t)mincheck, NULL) ||
+        !paramSet("rx_min_usec", (int32_t)rxMin, NULL) ||
+        !paramSet("rx_max_usec", (int32_t)rxMax, NULL)) {
         return -1;
     }
     if (rxConfigSetMincheck != NULL) {
         rxConfigSetMincheck(mincheck);
+    }
+    if (rxConfigSetMaxcheck != NULL) {
+        rxConfigSetMaxcheck(maxcheck);
+    }
+    if (rxConfigSetMinUs != NULL) {
+        rxConfigSetMinUs(rxMin);
     }
     if (rxConfigSetMaxUs != NULL) {
         rxConfigSetMaxUs(rxMax);
@@ -3473,15 +3407,11 @@ static int handleRssiConfigSet(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP_RX_MAP (64), MAX_MAPPABLE_RX_INPUTS bytes
- * (inav-6.0/src/main/fc/fc_msp.c:1052-1053, rx/rx.h:97).  Byte N is the input
- * mapped to output channel N, 0..NON_AUX_CHANNEL_COUNT-1 (AETR); the
- * {0,1,2,3} default is the identity map.  The whole frame is range-checked
- * before the first write, so a rejected request changes nothing.
- *
- * The persisted owner is rxInputConfig.channelMap (pg.h), which stores the
- * 1-based physical receiver channel for each app-visible position.  MSP is
- * 0-based, hence the -1/+1 conversion.  MSP covers the four AETR positions
- * only, so channels 5..8 keep their factory (or CLI/loaded) values.
+ * (inav-6.0/src/main/fc/fc_msp.c:1052-1053, rx/rx.h:97).  iNav rcmap and
+ * rxInputConfig.channelMap are both indexed A, E, R, T and store the raw
+ * receiver slot for each function; iNav is 0-based, the persisted project map
+ * is 1-based.  Only that bias is converted here: the order is direct, with no
+ * AETR/AERT transposition.  MSP covers the four non-aux functions only.
  */
 static void writeRxMap(uint8_t *reply)
 {
@@ -3673,8 +3603,13 @@ static int handleInavBatteryConfigSet(const mspPacket_t *request,
     if (!setBatteryVoltage(payload, 0)) {
         return -1;
     }
-    batteryMetersConfig.current.offset = readI16(&payload[12]);
-    batteryMetersConfig.current.scale = readI16(&payload[14]);
+    if (!setParameterValue("current_meter_offset", readI16(&payload[12])) ||
+        !setParameterValue("current_meter_scale", readI16(&payload[14]))) {
+        return -1;
+    }
+    if (batteryMetersSyncFromParams != NULL) {
+        batteryMetersSyncFromParams();
+    }
     return setBatteryCapacity(payload, 16) ? 0 : -1;
 }
 
@@ -3705,8 +3640,9 @@ static int handleSelectBatteryProfile(const mspPacket_t *request,
 /*
  * MSP_SET_CURRENT_METER_CONFIG (41), 7 bytes
  * (inav-6.0/src/main/fc/fc_msp.c:2776-2785).
- * scale/offset/type go to batteryMetersConfig.current; the legacy 16-bit
- * capacity slot maps onto the active profile's 32-bit capacity value.
+ * scale/offset/type are written to the parameter table and projected into
+ * batteryMetersConfig; the legacy 16-bit capacity slot maps onto the active
+ * profile's 32-bit capacity value.
  */
 static int handleCurrentMeterConfigSet(const mspPacket_t *request,
                                        uint8_t *reply, int replySize)
@@ -3718,9 +3654,17 @@ static int handleCurrentMeterConfigSet(const mspPacket_t *request,
     if (request->dataSize != MSP_FC_CURRENT_METER_CONFIG_SIZE) {
         return -1;
     }
-    batteryMetersConfig.current.scale = readI16(&payload[0]);
-    batteryMetersConfig.current.offset = readI16(&payload[2]);
-    batteryMetersConfig.current.type = payload[4];
+    if (payload[4] > MSP_FC_CURRENT_METER_TYPE_MAX) {
+        return -1;
+    }
+    if (!setParameterValue("current_meter_scale", readI16(&payload[0])) ||
+        !setParameterValue("current_meter_offset", readI16(&payload[2])) ||
+        !setParameterValue("current_meter_type", payload[4])) {
+        return -1;
+    }
+    if (batteryMetersSyncFromParams != NULL) {
+        batteryMetersSyncFromParams();
+    }
     batteryProfiles[currentBatteryProfileIndex()].capacity.value =
         (uint32_t)(int32_t)readI16(&payload[5]);
     return 0;
@@ -3770,6 +3714,24 @@ static int handleBoardAlignmentSet(const mspPacket_t *request, uint8_t *reply,
     ok = paramSet("align_board_yaw", (int32_t)readI16(&payload[4]), NULL) &&
          ok;
     return ok ? 0 : -1;
+}
+
+/*
+ * MSP2_SENSOR_RANGEFINDER request (iNav fc_msp.c:4310-4313): the packed
+ * { u8 quality; i32 distanceMm; } payload is forwarded unchanged to the
+ * driver, which stores distanceMm / 10 centimetres.
+ */
+static int handleRangefinderSensor(const mspPacket_t *request, uint8_t *reply,
+                                   int replySize)
+{
+    (void)reply;
+    (void)replySize;
+    if (mspRangefinderReceiveNewData == NULL ||
+        request->dataSize != sizeof(mspSensorRangefinderDataMessage_t)) {
+        return -1;
+    }
+    mspRangefinderReceiveNewData((uint8_t *)request->payload);
+    return 0;
 }
 
 static bool sensorConfigHardwareSupported(const uint8_t *payload)
@@ -3850,9 +3812,10 @@ static int16_t hitlGyroToLsb(uint16_t value)
  * MSP_SIMULATOR (0x201F).
  *
  * Request  = TMSPSimulatorToINAV, 58 bytes packed (inav fc_msp.c:3941-4085).
- * Response = TMSPSimulatorFromINAV, 424 bytes packed (fc_msp.c:4089-4112 and
- * mspWriteSimulatorOSD at 3697).  The X-Plane plugin rejects any other
- * length as "unsupported firmware" (INAV-X-Plane-HITL main.cpp:65).
+ * Response = TMSPSimulatorFromINAV, variable length: 19 bytes of state plus
+ * the OSD run (fc_msp.c:4089-4112 and mspWriteSimulatorOSD at 3697), min 21,
+ * bounded by MSP_FC_SIMULATOR_REPLY_SIZE (424).  iNav sends the encoded
+ * length, not a fixed padded frame.
  */
 /*
  * OSD stream for the HITL reply, iNav fc_msp.c mspWriteSimulatorOSD.  The
@@ -4264,10 +4227,8 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
         int osdLen = writeSimulatorOsd(
             &reply[19], (int)(MSP_FC_SIMULATOR_REPLY_SIZE - 19));
 
-        memset(&reply[19 + osdLen], 0,
-               (size_t)((int)(MSP_FC_SIMULATOR_REPLY_SIZE - 19) - osdLen));
+        return 19 + osdLen;
     }
-    return MSP_FC_SIMULATOR_REPLY_SIZE;
 }
 
 /* iNav fc_msp.c:689-691 writes gyroConfig()->looptime. */
@@ -6351,14 +6312,6 @@ static const mspFcCommand_t s_commands[] = {
      sizeInavServoConfig, writeInavServoConfig, NULL},
     {MSP2_INAV_SET_SERVO_CONFIG, "MSP2_INAV_SET_SERVO_CONFIG", 0, NULL, NULL,
      handleInavServoConfigSet},
-    {MSP2_INAV_GEOZONE, "MSP2_INAV_GEOZONE", MSP_FC_SIZE_DYNAMIC, NULL, NULL,
-     handleGeozoneRead},
-    {MSP2_INAV_SET_GEOZONE, "MSP2_INAV_SET_GEOZONE", 0, NULL, NULL,
-     handleGeozoneSet},
-    {MSP2_INAV_GEOZONE_VERTEX, "MSP2_INAV_GEOZONE_VERTEX", MSP_FC_SIZE_DYNAMIC,
-     NULL, NULL, handleGeozoneVertexRead},
-    {MSP2_INAV_SET_GEOZONE_VERTEX, "MSP2_INAV_SET_GEOZONE_VERTEX", 0, NULL,
-     NULL, handleGeozoneVertexSet},
     {MSP2_INAV_SET_RATE_PROFILE, "MSP2_INAV_SET_RATE_PROFILE", 0, NULL, NULL,
      handleRateProfileSet},
     {MSP2_INAV_AIR_SPEED, "MSP2_INAV_AIR_SPEED", MSP_FC_AIR_SPEED_SIZE, NULL,
@@ -6533,6 +6486,8 @@ static const mspFcCommand_t s_commands[] = {
     {MSP_FC_SET_TX_INFO, "MSP_SET_TX_INFO", 0, NULL, NULL, handleSetTxInfo},
     {MSP2_INAV_OPTICAL_FLOW, "MSP2_INAV_OPTICAL_FLOW", 9, NULL,
      writeOpticalFlow, NULL},
+    {MSP2_SENSOR_RANGEFINDER, "MSP2_SENSOR_RANGEFINDER", 0, NULL, NULL,
+     handleRangefinderSensor},
     {MSP2_INAV_MC_BRAKING, "MSP2_INAV_MC_BRAKING", 0, NULL, writeNothing, NULL},
     {MSP2_ADSB_VEHICLE_LIST, "MSP2_ADSB_VEHICLE_LIST", 10, NULL,
      writeAdsbVehicleList, NULL},

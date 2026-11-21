@@ -2,12 +2,14 @@
  * PG_BATTERY_PROFILES and PG_BATTERY_METERS_CONFIG payloads.
  *
  * Provenance: iNav 7.1.0-RC1 src/main/sensors/battery_config_structs.h
- * (batteryProfile_t, batteryMetersConfig_t).  The ADC voltage section
- * (USE_ADC) and USE_POWER_LIMITS are not ported, so the stored structs are the
- * reduced shapes from the project's PG block width table.
+ * (batteryProfile_t, batteryMetersConfig_t).  USE_POWER_LIMITS is not ported;
+ * the ADC voltage configuration lives in the C1 parameter table rather than a
+ * new field in this reduced PG struct.
  *
  * current.type and voltageSource are iNav enums; the wire layout needs four
- * bytes for each, so they are stored as uint32_t here.  The trailing byte of
+ * bytes for each, so they are stored as uint32_t here.  They are a runtime
+ * projection of the parameter table, refreshed by
+ * batteryMetersSyncFromParams().  The trailing byte of
  * batteryMetersConfig_t is implicit struct padding, not a field.
  */
 #pragma once
@@ -69,12 +71,43 @@ _Static_assert(sizeof(batteryMetersConfig_t) == 24,
 extern batteryProfile_t batteryProfiles[MAX_BATTERY_PROFILE_COUNT];
 extern batteryMetersConfig_t batteryMetersConfig;
 
+/* iNav 8.0 sensors/battery_config_structs.h:25-43, values are the CLI/MSP
+ * contract.  VOLTAGE_SENSOR_FAKE exists in iNav but is not implemented here and
+ * is not accepted by the parameter table. */
+typedef enum {
+    VOLTAGE_SENSOR_NONE = 0,
+    VOLTAGE_SENSOR_ADC,
+    VOLTAGE_SENSOR_ESC,
+} voltageSensor_e;
+
+typedef enum {
+    CURRENT_SENSOR_NONE = 0,
+    CURRENT_SENSOR_ADC,
+    CURRENT_SENSOR_VIRTUAL,
+    CURRENT_SENSOR_FAKE,
+    CURRENT_SENSOR_ESC,
+    CURRENT_SENSOR_HALL_ADC,
+} currentSensor_e;
+
+typedef enum {
+    BAT_VOLTAGE_RAW = 0,
+    BAT_VOLTAGE_SAG_COMP,
+} batVoltageSource_e;
+
 /*
- * iNav 8.0 src/main/sensors/battery.h:66,78 predicates, reduced to the sources
- * this board can have.  USE_ADC is not ported, so the only selectable sources
- * are "none" and the ESC telemetry link: voltageSource 0 is the unconfigured
- * value (BAT_VOLTAGE_RAW) and current.type 0 is CURRENT_SENSOR_NONE.  The
- * amperage predicate also requires FEATURE_CURRENT_METER (battery.c:521-524).
+ * Copy the parameter-table battery values into the runtime projection used by
+ * existing consumers.  The parameter table is the writable authority; the PG
+ * struct layout does not change.  vbat_scale and vbat_meter_type have no field
+ * in batteryMetersConfig_t, so they are cached in this module and read only
+ * through this sync.
+ */
+void batteryMetersSyncFromParams(void);
+
+/*
+ * iNav 8.0 src/main/sensors/battery.h:66,78 predicates.  isBatteryVoltageConfigured()
+ * is feature(FEATURE_VBAT) with a non-NONE vbat_meter_type;
+ * isAmperageConfigured() is feature(FEATURE_CURRENT_METER) with a non-NONE
+ * current_meter_type (battery.c:521-524).
  */
 bool isBatteryVoltageConfigured(void);
 bool isAmperageConfigured(void);

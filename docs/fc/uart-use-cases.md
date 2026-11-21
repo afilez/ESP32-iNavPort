@@ -3,17 +3,16 @@
 Status: reference for deployment profiles only. The runtime port/protocol
 binding, per-instance parser state and multi-instance model are defined in
 `docs/fc/uart-port-decoupling.md`; that document supersedes the boot-time
-single-provider statements and the "MSP = receive-only airspeed" wording below
-where they conflict.
+single-provider statements below where they conflict.
 
 Half-duplex semantics are defined in
 `docs/fc/uart-half-duplex-design.md`. The direction labels in this deployment
 table are shorthand; half-duplex is a communication mode, not a single-wire or
 native-controller requirement. Protocol half-duplex may run on any port with
 the required TX/RX pads, using software echo/turnaround handling.
-Applies to: ESP32-C6 (ESP-IDF); `FC_C6_GY87` is the only target
+Applies to: ESP32-C6 (ESP-IDF); `FC_C6_GY87` is the ESP32-C6 target
 Related: `docs/fc/components/rx-abstraction.md`,
-`docs/crsf_pwm_target_design.md` §2.2
+`docs/archive/crsf_pwm_target_design.md` §2.2
 
 The firmware has three business UARTs on ESP32-C6 and two on STM32F401/F411.
 Which role each port carries is a deployment choice made from persisted
@@ -29,21 +28,19 @@ the implementation.
 |---|---|---|---|---|---|
 | ESP32-C6 | 0 | `UART0` | GPIO16 TX / GPIO17 RX | full duplex | receiver link |
 | ESP32-C6 | 1 | `UART1` | GPIO6 TX / GPIO7 RX | full duplex | ESC, GNSS or second receiver |
-| ESP32-C6 | 3 | `LP UART` | GPIO4 RX; GPIO5 TX pad (capability, not requested by default) | RX by default; duplex when the TX pad is requested | MSP airspeed input (default RX-only) |
+| ESP32-C6 | 3 | `LP UART` | GPIO5 TX / GPIO4 RX | full duplex | MSP airspeed input |
 | STM32F401/F411 | 0 | `USART1` (`HAL_UART_NUM_0`) | PA9 TX / PA10 RX (AF7) | full duplex | MSP or receiver |
 | STM32F401/F411 | 1 | `USART2` (`HAL_UART_NUM_1`) | PA2 TX / PA3 RX (AF7) | full duplex | receiver or telemetry |
 
 The ESP32-C6 has exactly two high-performance UARTs plus the LP UART. The
-implementation numbers logical ports 0..3: 0/1/2 are the HP UARTs and 3 is the
-LP UART. The LP UART has fixed LP IO MUX pads RX=GPIO4 and TX=GPIO5. On the
-LP-MSP targets `TARGET_LP_UART_TX` is `5` because the TX pad exists and is
-configurable, while `TARGET_LP_UART_TX_ENABLE` is `0` because the default
-airspeed request is receive-only. GPIO5 therefore stays a default PWM candidate
-slot until a duplex request enables the TX pad; the allocator then marks that
-slot unavailable by UART priority. `TARGET_LP_UART_TX = -1` would mean the board
-has no TX pad or cannot configure one, not that GPIO5 is PWM4. The deployment
-tables below label it `LP UART`; on the LP-MSP targets port 3 is fixed to MSP and
-has no writable `serial_port_N_*` mirror.
+implementation numbers logical ports 0..3; 0/1 are the C6 HP UARTs, 2 is the
+S3 UART2 row, and 3 is the LP UART. The LP UART has fixed LP IO MUX pads
+RX=GPIO4 and TX=GPIO5. On `FC_C6_GY87` `TARGET_LP_UART_TX` is `5` and
+`TARGET_LP_UART_TX_ENABLE` is `1`, so GPIO5 is claimed as the UART TX pad and
+the LP path is full duplex. `TARGET_LP_UART_TX = -1` would mean the board has
+no TX pad or cannot configure one, not that GPIO5 is PWM4. The deployment
+tables below label it `LP UART`; port 3 is an ordinary runtime port in
+`serialConfig_t`, and its factory default is MSP.
 
 STM32F401/F411 has only these two business UARTs; both are full duplex on AF7 pins.
 
@@ -64,15 +61,15 @@ accept the console sharing it.
 
 The live binding is the iNav-shaped `serialConfig` table: one function mask per
 port, owned by `main/config/port_config.c`. The six `serial_port_N_*`
-parameters are read-only mirrors of ports 0..2; writes are rejected. On the
-LP-MSP targets logical port 3 is the LP UART and is fixed to MSP.
+parameters are read-only legacy mirrors; writes are rejected. Port 3 is an
+ordinary runtime port whose factory default is MSP.
 
 | Value | Function | Direction | Typical rate | Carries |
 |---|---|---|---|---|
 | 0 | `NONE` | — | 0 | port disabled |
 | 1 | `MSP` | bidirectional | 115200 | MSP airspeed sensor input or Configurator link |
 | 2 | `SERIAL_RX` | full/half/simplex RX by provider | provider rate | RC channels; telemetry in-band where supported |
-| 3 | `IBUS_ESC` | half duplex | 115200 | IBUS ESC chain (master) |
+| 3 | `IBUS_MASTER` | half duplex | 115200 | IBUS accessory master: sensor/ESC chain on iNav wire bit 13 |
 | 4 | `GNSS` | full duplex | 9600 8N1 | NMEA in, UBX configuration out |
 | 5 | `ESC_SENSOR` | simplex RX | 115200 | ESC telemetry input |
 | 6 | `SBUS_OUTPUT` | simplex TX | 100000 8E2 | SBUS servo output |
@@ -85,7 +82,7 @@ the runtime view from `serialConfig`:
 |---|---|---|---|
 | `serial_port_0_function` | U8 | 0..6 | mirror of the UART0 function |
 | `serial_port_1_function` | U8 | 0..6 | mirror of the UART1 function |
-| `serial_port_2_function` | U8 | 0..6 | mirror of the HP UART2 function |
+| `serial_port_2_function` | U8 | 0..6 | mirror of the LP UART (port 3) function |
 | `serial_port_0_baud` | I32 | 0, or 1200..5000000 | 0 = auto (target rate) |
 | `serial_port_1_baud` | I32 | 0, or 1200..5000000 | 0 = auto (target rate) |
 | `serial_port_2_baud` | I32 | 0, or 1200..5000000 | 0 = auto (target rate) |
@@ -95,9 +92,8 @@ the runtime view from `serialConfig`:
 `serialrx_provider` selects the primary provider. The optional second receiver
 uses `receiver2_type` and `serialrx_provider_rx2`; production targets keep
 `TARGET_MAX_RC_COUNT` at 1, so only the host tests exercise two independent
-instances. The LP UART cannot be a channel source: `rx.c` accepts UART ports
-0..1, and the LP-MSP targets fix port 3 to MSP, because the LP UART is
-receive-only and carries the airspeed sensor.
+instances. The LP UART is not the default receiver source; it carries the
+airspeed sensor.
 
 Telemetry is not a separate function. CRSF and IBUS telemetry is in-band on the
 receiver link and costs no extra port. A separate downlink would have to spend
@@ -114,7 +110,7 @@ count, not a disabled feature in the image.
 | Port | Function | Role | Baud |
 |---|---|---|---|
 | UART0 | 2 `SERIAL_RX` | receiver: CRSF, IBUS or SBUS | 420000 / 115200 / 100000 |
-| UART1 | 3 `IBUS_ESC` or 0 `NONE` | ESC chain, or spare for a separate telemetry downlink | 115200 / 0 |
+| UART1 | 3 `IBUS_MASTER` or 0 `NONE` | ESC chain, or spare for a separate telemetry downlink | 115200 / 0 |
 | LP UART | 1 `MSP` | MSP airspeed input | 115200 |
 
 Lost: the second receiver, GNSS/navigation, and a spare full-duplex port when
@@ -126,8 +122,9 @@ invert RX in software, so no external inverter is needed there; the
 STM32F401/F411 HAL has no inversion control and needs an external inverter.
 SBUS RX is receive-only and has no in-band telemetry. SBUS servo output is a separate simplex-TX function (100000 8E2, inverted).
 
-The ESC-chain row is a deployment option: bind UART1 to `IBUS_ESC` through
-runtime configuration. The `FC_C6_GY87` default binds UART1 to GNSS.
+The accessory-master row is a deployment option: bind UART1 to `IBUS_MASTER`
+(function value 3, iNav wire bit 13) through runtime configuration. The
+`FC_C6_GY87` default binds UART1 to GNSS.
 
 ### Profile B — two receivers, telemetry in-band, airspeed
 
@@ -166,9 +163,9 @@ in-band, but this profile does not provision a telemetry feed.
 |---|---|---|---|
 | `serial_port_0_function` | 2 (`SERIAL_RX`) | 2 (`SERIAL_RX`) | 2 (`SERIAL_RX`) |
 | `serial_port_0_baud` | 420000 / 115200 / 100000 | 420000 | 420000 / 115200 / 100000 |
-| `serial_port_1_function` | 3 (`IBUS_ESC`) or 0 (`NONE`) | 2 (`SERIAL_RX`) | 4 (`GNSS`) |
+| `serial_port_1_function` | 3 (`IBUS_MASTER`) or 0 (`NONE`) | 2 (`SERIAL_RX`) | 4 (`GNSS`) |
 | `serial_port_1_baud` | 115200 or 0 | 420000 | 9600 |
-| LP UART (port 3, fixed) | MSP | MSP | MSP |
+| LP UART (port 3, runtime) | MSP | MSP | MSP |
 | `serialrx_provider` | 0 / 1 / 2 | 0 (CRSF) | 0 / 1 / 2 |
 | `serialrx_uart` | 0 | 0 (primary) or 1 (secondary) | 0 |
 
@@ -233,9 +230,9 @@ Two things are hardware or boot-configuration facts, not missing code:
 The receiver provider selection and the `rxInit` binding are described in
 `docs/fc/components/rx-abstraction.md` (S1 evidence draft:
 `docs/fc/evidence/S1/rx-abstraction.md`). The pin budget is in
-`docs/crsf_pwm_target_design.md` §2.2. The parallel worktree and gate process
+`docs/archive/crsf_pwm_target_design.md` §2.2. The parallel worktree and gate process
 that produced the host and bench evidence was retired on 2026-11-03; its
-records remain in the `docs/fc/TASKS.md` history and in git history.
+records remain in the `docs/archive/fc/TASKS.md` history and in git history.
 
 ## 7. Host-side TCP bridge for the Configurator
 

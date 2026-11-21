@@ -19,6 +19,7 @@
 #include "fc/input_table.h"
 #include "msp_fc.h"
 #include "platform.h"
+#include "sensors/adc.h"
 #include "sensors/battery.h"
 #include "sensors/esc_sensor.h"
 
@@ -30,6 +31,16 @@
  * one tick is 20 ms. */
 #define VBAT_TICK_US 20000u
 #define VOLTAGE_SENSOR_ESC_PARAM 2
+
+static uint16_t s_adcRaw[ADC_CHN_COUNT];
+
+uint16_t adcGetChannel(uint8_t channel)
+{
+    if (channel >= ADC_CHN_COUNT) {
+        return 0;
+    }
+    return s_adcRaw[channel];
+}
 
 static void buildRc(rcChannels_t *rc)
 {
@@ -78,6 +89,8 @@ void setUp(void)
     TEST_ASSERT_TRUE(storageLoad());
     TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_ESC_PARAM,
                               NULL));
+    s_adcRaw[ADC_CHN_1] = 0;
+    s_adcRaw[ADC_CHN_2] = 0;
     fakeEscSensorReset();
     hilInit();
     hilSetSimulatorFlags(0);
@@ -160,11 +173,15 @@ static void test_select_battery_profile_validates_and_persists(void)
 
 static void test_no_configured_source(void)
 {
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 0, NULL));
+    batteryInit();
     TEST_ASSERT_FALSE(isBatteryVoltageConfigured());
     TEST_ASSERT_FALSE(isAmperageConfigured());
 
-    batteryMetersConfig.voltageSource = 2; /* VOLTAGE_SENSOR_ESC */
-    batteryMetersConfig.current.type = 4;  /* CURRENT_SENSOR_ESC */
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_ESC_PARAM,
+                              NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 4, NULL));
     TEST_ASSERT_TRUE(isBatteryVoltageConfigured());
     TEST_ASSERT_TRUE(isAmperageConfigured());
 
@@ -323,7 +340,7 @@ static void test_esc_current_meter_sample(void)
     uint8_t i;
 
     featureSet(FEATURE_CURRENT_METER);
-    batteryMetersConfig.current.type = 4; /* CURRENT_SENSOR_ESC */
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 4, NULL));
     batteryInit();
 
     for (i = 0; i < 200; i++) {
@@ -462,7 +479,7 @@ static void test_capacity_thresholds_require_all_conditions(void)
     batteryProfiles[0].capacity.warning = 2500;
     batteryProfiles[0].capacity.critical = 2000;
     batteryProfiles[0].capacity.unit = 0;
-    batteryMetersConfig.current.type = 4; /* CURRENT_SENSOR_ESC */
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 4, NULL));
 
     bringUp(1260);
     TEST_ASSERT_TRUE(batteryWasFullWhenPluggedIn());
@@ -475,12 +492,12 @@ static void test_capacity_thresholds_require_all_conditions(void)
     TEST_ASSERT_FALSE(batteryUsesCapacityThresholds());
 
     featureSet(FEATURE_CURRENT_METER);
-    batteryMetersConfig.current.type = 0; /* CURRENT_SENSOR_NONE */
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 0, NULL));
     batteryInit();
     bringUp(1260);
     TEST_ASSERT_FALSE(batteryUsesCapacityThresholds());
 
-    batteryMetersConfig.current.type = 4;
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 4, NULL));
     batteryInit();
     bringUp(1200);
     TEST_ASSERT_FALSE(batteryWasFullWhenPluggedIn());
@@ -504,6 +521,91 @@ static void test_capacity_thresholds_require_all_conditions(void)
     TEST_ASSERT_FALSE(batteryUsesCapacityThresholds());
 }
 
+static void adcTicks(uint8_t count)
+{
+    for (uint8_t i = 0; i < count; i++) {
+        fakeStorageAdvanceMs(VBAT_TICK_US / 1000u);
+        batteryUpdate(VBAT_TICK_US);
+    }
+}
+
+static void test_adc_voltage_formula(void)
+{
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", ADC_CHN_1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_scale", 1076, NULL));
+    s_adcRaw[ADC_CHN_1] = 2048;
+    batteryInit();
+    adcTicks(8);
+    TEST_ASSERT_EQUAL_UINT16(1775, getBatteryVoltage());
+
+    batteryInit();
+    s_adcRaw[ADC_CHN_1] = 4095;
+    adcTicks(8);
+    TEST_ASSERT_EQUAL_UINT16(3550, getBatteryVoltage());
+
+    batteryInit();
+    s_adcRaw[ADC_CHN_1] = 0;
+    adcTicks(8);
+    TEST_ASSERT_EQUAL_UINT16(0, getBatteryVoltage());
+}
+
+static void test_adc_current_formula(void)
+{
+    uint8_t i;
+
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", ADC_CHN_2, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_scale", 376, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_offset", 1, NULL));
+    featureSet(FEATURE_CURRENT_METER);
+    s_adcRaw[ADC_CHN_2] = 2048;
+    batteryInit();
+
+    for (i = 0; i < 200; i++) {
+        batteryUpdate(VBAT_TICK_US);
+    }
+    TEST_ASSERT_INT_WITHIN(1, 4389, getAmperage());
+    TEST_ASSERT_TRUE(getMAhDrawn() > 0);
+
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 0, NULL));
+    batteryInit();
+    for (i = 0; i < 20; i++) {
+        batteryUpdate(VBAT_TICK_US);
+    }
+    TEST_ASSERT_EQUAL_INT16(0, getAmperage());
+}
+
+static void test_current_meter_sources(void)
+{
+    uint8_t i;
+
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 4, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_ESC_PARAM,
+                              NULL));
+    featureSet(FEATURE_CURRENT_METER);
+    batteryInit();
+    for (i = 0; i < 200; i++) {
+        fakeStorageAdvanceMs(VBAT_TICK_US / 1000u);
+        fakeEscSensorSet(1260, 1234, 0);
+        batteryUpdate(VBAT_TICK_US);
+    }
+    TEST_ASSERT_INT_WITHIN(1, 1234, getAmperage());
+
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 5, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", ADC_CHN_2, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_scale", 376, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_offset", 1, NULL));
+    s_adcRaw[ADC_CHN_2] = 2048;
+    batteryInit();
+    for (i = 0; i < 200; i++) {
+        batteryUpdate(VBAT_TICK_US);
+    }
+    TEST_ASSERT_INT_WITHIN(1, 4389, getAmperage());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -525,5 +627,8 @@ int main(void)
     RUN_TEST(test_voltage_state_hysteresis);
     RUN_TEST(test_no_pack_reports_zero_cells);
     RUN_TEST(test_capacity_thresholds_require_all_conditions);
+    RUN_TEST(test_adc_voltage_formula);
+    RUN_TEST(test_adc_current_formula);
+    RUN_TEST(test_current_meter_sources);
     return UNITY_END();
 }

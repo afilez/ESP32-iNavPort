@@ -4,7 +4,6 @@
 #include "control/pid.h"
 #include "fc/logic_conditions.h"
 #include "hal_storage.h"
-#include "nav/geozone.h"
 #include "nav/mission.h"
 #include "nav/safehome.h"
 #include "nav/waypoint.h"
@@ -214,6 +213,20 @@ static void test_save_load_round_trip(void)
     TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
 }
 
+static void test_ibus_telemetry_type_persists(void)
+{
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(paramSet("ibus_telemetry_type", 0x87, &applied));
+    TEST_ASSERT_EQUAL_INT32(0x87, applied);
+    TEST_ASSERT_TRUE(storageSave());
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_TRUE(paramGet("ibus_telemetry_type", &value));
+    TEST_ASSERT_EQUAL_INT32(0x87, value);
+}
+
 static void test_round_trip_every_param(void)
 {
     int32_t expected[384];
@@ -267,7 +280,8 @@ static void test_crc_corruption_rejected(void)
     TEST_ASSERT_FALSE(storageLoad());
     TEST_ASSERT_EQUAL_UINT32(1, storageErrorCount());
     TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(32768, value);
+    /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
+    TEST_ASSERT_EQUAL_INT32(13107, value);
     assertDefaults();
 }
 
@@ -287,7 +301,8 @@ static void test_truncated_blob_rejected(void)
     TEST_ASSERT_FALSE(storageLoad());
     TEST_ASSERT_EQUAL_UINT32(1, storageErrorCount());
     TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(32768, value);
+    /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
+    TEST_ASSERT_EQUAL_INT32(13107, value);
     assertDefaults();
 }
 
@@ -301,7 +316,8 @@ static void test_oversized_blob_rejected(void)
     TEST_ASSERT_FALSE(storageLoad());
     TEST_ASSERT_EQUAL_UINT32(1, storageErrorCount());
     TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(32768, value);
+    /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
+    TEST_ASSERT_EQUAL_INT32(13107, value);
     assertDefaults();
 }
 
@@ -337,8 +353,10 @@ static void test_version_mismatch_rejected(void)
 
     TEST_ASSERT_FALSE(storageLoad());
     TEST_ASSERT_EQUAL_UINT32(1, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT32(1, storageBlockResetCount());
     TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(32768, value);
+    /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
+    TEST_ASSERT_EQUAL_INT32(13107, value);
     assertDefaults();
 }
 
@@ -359,7 +377,8 @@ static void test_magic_mismatch_rejected(void)
     TEST_ASSERT_FALSE(storageLoad());
     TEST_ASSERT_EQUAL_UINT32(1, storageErrorCount());
     TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(32768, value);
+    /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
+    TEST_ASSERT_EQUAL_INT32(13107, value);
     assertDefaults();
 }
 
@@ -385,7 +404,8 @@ static void test_erase_then_load_defaults_silently(void)
     TEST_ASSERT_TRUE(storageLoad());
     TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
     TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(32768, value);
+    /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
+    TEST_ASSERT_EQUAL_INT32(13107, value);
     assertDefaults();
 }
 
@@ -449,7 +469,7 @@ static void test_storage_crc_tracks_values(void)
     changed = storageCrc();
     TEST_ASSERT_TRUE(initial != changed);
 
-    TEST_ASSERT_TRUE(paramSet("att_kp", 32768, &applied));
+    TEST_ASSERT_TRUE(paramSet("att_kp", 13107, &applied));
     restored = storageCrc();
     TEST_ASSERT_EQUAL_UINT32(initial, restored);
 }
@@ -674,13 +694,14 @@ static void test_current_blob_loads_identically(void)
 }
 
 /*
- * The pre-change table had 375 rows while the current one has 371.  A blob
- * that still claims version 31 but carries the old row count must be rejected
- * wholesale instead of being read positionally.
+ * A blob that still claims the current version but carries a different row
+ * count resets the parameter/legacy unit, like iNav resetting one PG; the
+ * independent PG block region still loads.  The fixture uses 390 rows, more
+ * than the current table.
  */
 static void test_pre_change_blob_invalid(void)
 {
-    static const size_t preChangeRows = 375u;
+    static const size_t preChangeRows = 390u;
     uint8_t blob[BLOB_MAX];
     size_t length;
     const size_t legacyOffset = BLOB_HEADER_SIZE + 2u;
@@ -718,41 +739,19 @@ static void test_pre_change_blob_invalid(void)
     writeU32(blob + 8, crc32(blob + BLOB_HEADER_SIZE, 2u + newLegacyLength));
     writeStored(blob, length);
 
-    TEST_ASSERT_FALSE(storageLoad());
-    TEST_ASSERT_EQUAL_UINT32(1, storageErrorCount());
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT32(1, storageBlockResetCount());
     TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(32768, value);
+    /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
+    TEST_ASSERT_EQUAL_INT32(13107, value);
 }
 
 /*
- * The current container must round-trip the full geozone and safehome stores:
- * 63 zone records, 126 vertices, 8 safehomes and the seven geozone_*
- * parameters.
+ * The current container must round-trip the full safehome store: 8 records.
  */
-static void test_current_geozone_and_safehome_round_trip(void)
+static void test_current_safehome_round_trip(void)
 {
-    int32_t applied = 0;
-    int32_t value = 0;
-
-    for (uint8_t i = 0; i < MAX_GEOZONES_IN_CONFIG; ++i) {
-        geoZoneConfig_t *zone = geoZonesConfigMutable(i);
-
-        zone->shape = (uint8_t)(i & 1u);
-        zone->type = (uint8_t)((i + 1u) & 1u);
-        zone->minAltitude = 100 + (int32_t)i;
-        zone->maxAltitude = 1000 + (int32_t)i;
-        zone->isSealevelRef = (i & 1u) != 0u;
-        zone->fenceAction = (uint8_t)(i % 4u);
-        zone->vertexCount = (uint8_t)(i % 3u);
-    }
-    for (uint8_t i = 0; i < MAX_VERTICES_IN_CONFIG; ++i) {
-        vertexConfig_t *vertex = geoZoneVerticesMutable(i);
-
-        vertex->zoneId = (int8_t)(i % MAX_GEOZONES_IN_CONFIG);
-        vertex->idx = (uint8_t)(i % 4u);
-        vertex->lat = 1000000 + (int32_t)i;
-        vertex->lon = -2000000 - (int32_t)i;
-    }
     for (uint8_t i = 0; i < MAX_SAFE_HOMES; ++i) {
         navSafeHome_t *home = &safeHomeConfig[i];
 
@@ -761,48 +760,17 @@ static void test_current_geozone_and_safehome_round_trip(void)
         home->lon = 4000000 + (int32_t)i;
     }
 
-    TEST_ASSERT_TRUE(paramSet("geozone_detection_distance", 123456, &applied));
-    TEST_ASSERT_TRUE(paramSet("geozone_avoid_altitude_range", 6000, &applied));
-    TEST_ASSERT_TRUE(
-        paramSet("geozone_safe_altitude_distance", 2500, &applied));
-    TEST_ASSERT_TRUE(paramSet("geozone_safehome_as_inclusive", 1, &applied));
-    TEST_ASSERT_TRUE(paramSet("geozone_safehome_zone_action", 3, &applied));
-    TEST_ASSERT_TRUE(paramSet("geozone_mr_stop_distance", 9000, &applied));
-    TEST_ASSERT_TRUE(paramSet("geozone_no_way_home_action", 1, &applied));
-
     TEST_ASSERT_TRUE(storageSave());
 
     TEST_ASSERT_TRUE(paramDefaults());
     pgResetAll();
     safehomeReset();
-    TEST_ASSERT_EQUAL_UINT8(0, geoZonesConfigMutable(1)->shape);
-    TEST_ASSERT_EQUAL_INT8(-1, geoZoneVerticesMutable(1)->zoneId);
     TEST_ASSERT_EQUAL_UINT8(0, safeHomeConfig[1].enabled);
 
     TEST_ASSERT_TRUE(storageLoad());
     TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
     TEST_ASSERT_EQUAL_UINT16(0, storageBlockResetCount());
 
-    for (uint8_t i = 0; i < MAX_GEOZONES_IN_CONFIG; ++i) {
-        const geoZoneConfig_t *zone = geoZonesConfigAt(i);
-
-        TEST_ASSERT_EQUAL_UINT8((uint8_t)(i & 1u), zone->shape);
-        TEST_ASSERT_EQUAL_UINT8((uint8_t)((i + 1u) & 1u), zone->type);
-        TEST_ASSERT_EQUAL_INT32(100 + (int32_t)i, zone->minAltitude);
-        TEST_ASSERT_EQUAL_INT32(1000 + (int32_t)i, zone->maxAltitude);
-        TEST_ASSERT_EQUAL((i & 1u) != 0u, zone->isSealevelRef);
-        TEST_ASSERT_EQUAL_UINT8((uint8_t)(i % 4u), zone->fenceAction);
-        TEST_ASSERT_EQUAL_UINT8((uint8_t)(i % 3u), zone->vertexCount);
-    }
-    for (uint8_t i = 0; i < MAX_VERTICES_IN_CONFIG; ++i) {
-        const vertexConfig_t *vertex = geoZoneVerticesAt(i);
-
-        TEST_ASSERT_EQUAL_INT8((int8_t)(i % MAX_GEOZONES_IN_CONFIG),
-                               vertex->zoneId);
-        TEST_ASSERT_EQUAL_UINT8((uint8_t)(i % 4u), vertex->idx);
-        TEST_ASSERT_EQUAL_INT32(1000000 + (int32_t)i, vertex->lat);
-        TEST_ASSERT_EQUAL_INT32(-2000000 - (int32_t)i, vertex->lon);
-    }
     for (uint8_t i = 0; i < MAX_SAFE_HOMES; ++i) {
         const navSafeHome_t *home = &safeHomeConfig[i];
 
@@ -810,21 +778,6 @@ static void test_current_geozone_and_safehome_round_trip(void)
         TEST_ASSERT_EQUAL_INT32(3000000 + (int32_t)i, home->lat);
         TEST_ASSERT_EQUAL_INT32(4000000 + (int32_t)i, home->lon);
     }
-
-    TEST_ASSERT_TRUE(paramGet("geozone_detection_distance", &value));
-    TEST_ASSERT_EQUAL_INT32(123456, value);
-    TEST_ASSERT_TRUE(paramGet("geozone_avoid_altitude_range", &value));
-    TEST_ASSERT_EQUAL_INT32(6000, value);
-    TEST_ASSERT_TRUE(paramGet("geozone_safe_altitude_distance", &value));
-    TEST_ASSERT_EQUAL_INT32(2500, value);
-    TEST_ASSERT_TRUE(paramGet("geozone_safehome_as_inclusive", &value));
-    TEST_ASSERT_EQUAL_INT32(1, value);
-    TEST_ASSERT_TRUE(paramGet("geozone_safehome_zone_action", &value));
-    TEST_ASSERT_EQUAL_INT32(3, value);
-    TEST_ASSERT_TRUE(paramGet("geozone_mr_stop_distance", &value));
-    TEST_ASSERT_EQUAL_INT32(9000, value);
-    TEST_ASSERT_TRUE(paramGet("geozone_no_way_home_action", &value));
-    TEST_ASSERT_EQUAL_INT32(1, value);
 }
 
 
@@ -1064,9 +1017,6 @@ static void test_pg_block_versions_written(void)
         uint8_t id;
         uint16_t size;
     } expected[] = {
-        {60u, GEOZONE_CONFIG_BLOB_SIZE},
-        {61u, GEOZONES_BLOB_SIZE},
-        {62u, GEOZONE_VERTICES_BLOB_SIZE},
         {63u, SAFEHOME_BLOB_SIZE},
     };
     uint8_t blob[BLOB_MAX];
@@ -1078,7 +1028,7 @@ static void test_pg_block_versions_written(void)
     TEST_ASSERT_TRUE(storageSave());
     length = readStored(blob, sizeof(blob));
 
-    TEST_ASSERT_EQUAL_UINT32(22u, STORAGE_PG_BLOCK_COUNT);
+    TEST_ASSERT_EQUAL_UINT32(19u, STORAGE_PG_BLOCK_COUNT);
     offset = BLOB_HEADER_SIZE + 2u + (size_t)readU16(blob + BLOB_HEADER_SIZE) +
              4u;
     while (offset + STORAGE_PG_HEADER_SIZE <= length) {
@@ -1192,13 +1142,14 @@ int main(void)
     RUN_TEST(test_force_save_ignores_debounce);
     RUN_TEST(test_storage_crc_tracks_values);
     RUN_TEST(test_pwm_range_round_trip);
+    RUN_TEST(test_ibus_telemetry_type_persists);
     RUN_TEST(test_rx2_block_round_trip);
     RUN_TEST(test_corrupt_serial_block_keeps_params_and_led);
     RUN_TEST(test_truncated_led_block_rejected);
     RUN_TEST(test_msp_write_then_save_load_read_back);
     RUN_TEST(test_osd_layout_round_trip);
     RUN_TEST(test_current_blob_loads_identically);
-    RUN_TEST(test_current_geozone_and_safehome_round_trip);
+    RUN_TEST(test_current_safehome_round_trip);
     RUN_TEST(test_pre_change_blob_invalid);
     RUN_TEST(test_corrupt_rc_controls_block_resets_only_that_block);
     RUN_TEST(test_corrupt_osd_block_resets_only_that_block);

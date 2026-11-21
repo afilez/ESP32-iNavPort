@@ -15,6 +15,7 @@
 #include "control/pid_autotune.h"
 #include "fc/runtime_config.h"
 #include "control/mixer.h"
+#include "config/pin_plan.h"
 #include "fc/controlrate_profile.h"
 #include "fc/legacy_config.h"
 #include "fc/logic_conditions.h"
@@ -26,7 +27,7 @@
 #include "hal_i2c.h"
 #include "led/led_config.h"
 #include "led/led_effect.h"
-#include "nav/geozone.h"
+#include "nav/fw_autoland.h"
 #include "nav/mission.h"
 #include "nav/nav.h"
 #include "nav/safehome.h"
@@ -58,6 +59,8 @@ extern void waypointClear(void) __attribute__((weak));
 extern bool waypointListValid(void) __attribute__((weak));
 extern bool waypointSlotGet(uint8_t slot, waypoint_t *out)
     __attribute__((weak));
+extern bool waypointSet(uint8_t number, const waypoint_t *wp)
+    __attribute__((weak));
 extern bool loadNonVolatileWaypointList(bool clearIfLoaded)
     __attribute__((weak));
 extern bool saveNonVolatileWaypointList(void) __attribute__((weak));
@@ -67,16 +70,8 @@ extern bool rcOutputIsArmed(void) __attribute__((weak));
 extern void failsafeOnRxSuspend(void) __attribute__((weak));
 extern void failsafeOnRxResume(void) __attribute__((weak));
 extern uint32_t autotuneUpdateCount(uint8_t axis) __attribute__((weak));
-
-/* Host console targets may compile this file without nav/geozone_config.c. */
-extern void geozoneReset(int8_t idx) __attribute__((weak));
-extern void geozoneResetVertices(int8_t zoneId, int16_t idx)
-    __attribute__((weak));
-extern bool geozoneSetVertex(uint8_t zoneId, uint8_t vertexId, int32_t lat,
-                             int32_t lon) __attribute__((weak));
-extern int8_t geozoneGetVertexIdx(uint8_t zoneId, uint8_t vertexId)
-    __attribute__((weak));
-extern uint8_t geozoneGetUsedVerticesCount(void) __attribute__((weak));
+/* Host console targets do not link fc_main.c. */
+extern uint32_t fcControlLateTicks(void) __attribute__((weak));
 
 /* Host console targets may compile this file without nav/safehome.c. */
 extern void safehomeReset(void) __attribute__((weak));
@@ -195,9 +190,14 @@ static bool s_modeAttitudeValid;
 typedef enum {
     DUMP_BLOCK_VERSION = 0,
     DUMP_BLOCK_MASTER,
-    DUMP_BLOCK_PROFILE,
+    DUMP_BLOCK_CONTROL_PROFILE,
     DUMP_BLOCK_RATEPROFILE,
     DUMP_BLOCK_MIXER_PROFILE,
+    DUMP_BLOCK_MIXER_CONFIG,
+    DUMP_BLOCK_MMIX,
+    DUMP_BLOCK_LED,
+    DUMP_BLOCK_LED_COLOR,
+    DUMP_BLOCK_LED_MODE_COLOR,
     DUMP_BLOCK_SERIAL,
     DUMP_BLOCK_AUX,
     DUMP_BLOCK_MAP,
@@ -208,12 +208,22 @@ typedef enum {
     DUMP_BLOCK_SMIX,
     DUMP_BLOCK_SERVO,
     DUMP_BLOCK_SAFEHOME,
-    DUMP_BLOCK_GEOZONE,
-    DUMP_BLOCK_GEOZONE_VERTICES,
+    DUMP_BLOCK_WP,
+    DUMP_BLOCK_FWAPPROACH,
+    DUMP_BLOCK_OSD_LAYOUT,
+    DUMP_BLOCK_BATTERY_PROFILE,
     DUMP_BLOCK_SET,
     DUMP_BLOCK_SAVE,
     DUMP_BLOCK_COUNT
 } dumpBlock_t;
+
+typedef enum {
+    DUMP_SCOPE_MASTER = 0,
+    DUMP_SCOPE_CONTROL_PROFILE,
+    DUMP_SCOPE_MIXER_PROFILE,
+    DUMP_SCOPE_BATTERY_PROFILE,
+    DUMP_SCOPE_ALL
+} dumpScope_t;
 
 typedef enum {
     DUMP_STEP_WROTE = 0,
@@ -224,6 +234,7 @@ typedef enum {
 static bool s_dumpActive;
 static bool s_dumpIsDiff;
 static bool s_dumpShowDefaults;
+static dumpScope_t s_dumpScope = DUMP_SCOPE_MASTER;
 static uint8_t s_dumpBlock;
 static unsigned s_dumpIndex;
 static bool s_dumpBlockStarted;
@@ -234,6 +245,7 @@ static bool cmdBoot(int argc, char **argv);
 static bool cmdStatus(int argc, char **argv);
 static bool cmdPid(int argc, char **argv);
 static bool cmdWp(int argc, char **argv);
+static bool parseNumeric(const char *text, long long *out);
 static bool asciiEqualsIgnoreCase(const char *a, const char *b);
 static int formatFixedQ(char *text, size_t size, int32_t raw, uint32_t scale);
 static void writeSerialError(const char *text);
@@ -245,6 +257,9 @@ static bool cmdGet(int argc, char **argv);
 static bool cmdFeature(int argc, char **argv);
 static bool cmdLed(int argc, char **argv);
 static bool cmdColor(int argc, char **argv);
+static bool cmdModeColor(int argc, char **argv);
+static bool cmdFwApproach(int argc, char **argv);
+static bool cmdOsdLayout(int argc, char **argv);
 static bool cmdSet(int argc, char **argv);
 static bool cmdDump(int argc, char **argv);
 static bool cmdDiff(int argc, char **argv);
@@ -270,7 +285,6 @@ static bool cmdBatteryProfile(int argc, char **argv);
 static bool cmdMixerProfile(int argc, char **argv);
 static bool cmdSmix(int argc, char **argv);
 static bool cmdServo(int argc, char **argv);
-static bool cmdGeozone(int argc, char **argv);
 static bool cmdSafehome(int argc, char **argv);
 static bool cmdMap(int argc, char **argv);
 static bool cmdRxRange(int argc, char **argv);
@@ -308,7 +322,7 @@ static const consoleCmdDef_t s_defaultCommands[] = {
     { "calib", cmdCalib,
       " - run sensor calibration\r\n\t[accel|gyro|mag|abort|status]" },
     { "color", cmdColor, " - configure colors" },
-    { "mode_color", cmdStub, " - configure mode and special colors" },
+    { "mode_color", cmdModeColor, " - configure mode and special colors" },
     { "cli_delay", cmdStub, " - CLI Delay\r\n\tDelay in ms" },
     { "control_profile", cmdControlProfile,
       " - change control profile\r\n\t[<index>]" },
@@ -316,10 +330,12 @@ static const consoleCmdDef_t s_defaultCommands[] = {
     { "dfu", cmdStub, " - DFU mode on reboot" },
     { "diff", cmdDiff,
       " - list configuration changes from default\r\n\t"
-      "[master|battery_profile|profile|rates|all] {showdefaults}" },
+      "[master|control_profile|mixer_profile|battery_profile|profile|rates|all] "
+      "{showdefaults}" },
     { "dump", cmdDump,
       " - dump configuration\r\n\t"
-      "[master|battery_profile|profile|rates|all] {showdefaults}" },
+      "[master|control_profile|mixer_profile|battery_profile|profile|rates|all] "
+      "{showdefaults}" },
     { "eleres_bind", cmdStub, "" },
     { "exit", cmdExit, "" },
     { "feature", cmdFeature, " - configure features\r\n\tlist\r\n\t<+|->[name]" },
@@ -329,14 +345,7 @@ static const consoleCmdDef_t s_defaultCommands[] = {
     { "flash_info", cmdStub, " - show flash chip info" },
     { "flash_read", cmdStub, "\r\n\t<length> <address>" },
     { "flash_write", cmdStub, "\r\n\t<address> <message>" },
-    { "fwapproach", cmdStub, " - Fixed Wing Approach Settings" },
-    { "geozone", cmdGeozone,
-      " - geozone configuration\r\n\t"
-      "[<zone> <polygon> <inclusive> <minAlt> <maxAlt> <seaLevelRef> "
-      "<fenceAction> <vertexCount>]\r\n\t"
-      "[vertex [<zone> <vertex> <lat> <lon>]]\r\n\t"
-      "[vertex reset [<zone> [<vertex>]]]\r\n\t"
-      "[reset [<zone>]]" },
+    { "fwapproach", cmdFwApproach, " - Fixed Wing Approach Settings" },
     { "get", cmdGet, " - get variable value\r\n\t[name]" },
     { "gpspassthrough", cmdGpsPassthrough, " - passthrough gps to serial" },
     { "gpssats", cmdGpsSats, " - show GPS satellites" },
@@ -420,7 +429,7 @@ static const consoleCmdDef_t s_defaultCommands[] = {
     { "temp_sensor", cmdStub, " - change temp sensor settings" },
     { "version", cmdVersion, " - show version" },
     { "wp", cmdWp, " - waypoint list" },
-    { "osd_layout", cmdStub,
+    { "osd_layout", cmdOsdLayout,
       " - get or set the layout of OSD items\r\n\t"
       "[<layout> [<item> [<col> <row> [<visible>]]]]" },
     { "timer_output_mode", cmdStub,
@@ -594,6 +603,81 @@ static void formatSchedulerRate(char *out, size_t size, const char *taskName)
     }
 }
 
+/*
+ * iNav fc/cli.c:4172-4201 and the io/osd.h:63-70 strings: one line per set
+ * flag, resolved through the same mask the arm decision used.  The nav flag
+ * expands into the blocker-specific message, as iNav cli.c:4188-4201 does.
+ */
+static void writeArmingDisabledReasons(uint32_t flags)
+{
+    if ((flags & ARMING_DISABLED_NAVIGATION_UNSAFE) != 0u) {
+        uint32_t navMask = navArmingBlockerMask != NULL
+                               ? navArmingBlockerMask()
+                               : 0u;
+
+        if ((navMask & NAV_ARMING_BLOCKER_MISSING_GPS_FIX) != 0u) {
+            writeStr("  WAITING FOR GPS FIX\r\n");
+        }
+        if ((navMask & NAV_ARMING_BLOCKER_NAV_IS_ALREADY_ACTIVE) != 0u) {
+            writeStr("  DISABLE NAVIGATION FIRST\r\n");
+        }
+        if ((navMask & NAV_ARMING_BLOCKER_FIRST_WAYPOINT_TOO_FAR) != 0u) {
+            writeStr("  FIRST WP TOO FAR\r\n");
+        }
+    }
+    if ((flags & ARMING_DISABLED_NOT_LEVEL) != 0u) {
+        writeStr("  AIRCRAFT IS NOT LEVEL\r\n");
+    }
+    if ((flags & ARMING_DISABLED_SENSORS_CALIBRATING) != 0u) {
+        writeStr("  SENSORS CALIBRATING\r\n");
+    }
+    if ((flags & ARMING_DISABLED_SYSTEM_OVERLOADED) != 0u) {
+        writeStr("  SYSTEM OVERLOADED\r\n");
+    }
+    if ((flags & ARMING_DISABLED_COMPASS_NOT_CALIBRATED) != 0u) {
+        writeStr("  COMPASS NOT CALIBRATED\r\n");
+    }
+    if ((flags & ARMING_DISABLED_ACCELEROMETER_NOT_CALIBRATED) != 0u) {
+        writeStr("  ACCELEROMETER NOT CALIBRATED\r\n");
+    }
+    if ((flags & ARMING_DISABLED_ARM_SWITCH) != 0u) {
+        writeStr("  DISABLE ARM SWITCH FIRST\r\n");
+    }
+    if ((flags & ARMING_DISABLED_HARDWARE_FAILURE) != 0u) {
+        writeStr("  HARDWARE FAILURE\r\n");
+    }
+    if ((flags & ARMING_DISABLED_ROLLPITCH_NOT_CENTERED) != 0u) {
+        writeStr("  ROLLPITCH NOT CENTERED\r\n");
+    }
+    if ((flags & ARMING_DISABLED_SERVO_AUTOTRIM) != 0u) {
+        writeStr("  AUTOTRIM IS ACTIVE\r\n");
+    }
+    if ((flags & ARMING_DISABLED_CLI) != 0u) {
+        writeStr("  CLI IS ACTIVE\r\n");
+    }
+    if ((flags & ARMING_DISABLED_NO_PREARM) != 0u) {
+        writeStr("  NO PREARM\r\n");
+    }
+    if ((flags & ARMING_DISABLED_LANDING_DETECTED) != 0u) {
+        writeStr("  LANDING\r\n");
+    }
+    if ((flags & ARMING_DISABLED_THROTTLE) != 0u) {
+        writeStr("  THROTTLE IS NOT LOW\r\n");
+    }
+    if ((flags & ARMING_DISABLED_RC_LINK) != 0u) {
+        writeStr("  NO RC LINK\r\n");
+    }
+    if ((flags & ARMING_DISABLED_BOXFAILSAFE) != 0u) {
+        writeStr("  FAILSAFE MODE ENABLED\r\n");
+    }
+    if ((flags & ARMING_DISABLED_FAILSAFE_SYSTEM) != 0u) {
+        writeStr("  DISABLED BY FAILSAFE\r\n");
+    }
+    if (flags == 0u) {
+        writeStr("  none\r\n");
+    }
+}
+
 static bool cmdStatus(int argc, char **argv)
 {
     char text[128];
@@ -613,8 +697,8 @@ static bool cmdStatus(int argc, char **argv)
     /*
      * The control loop carries both PID processing and the RX bridge pass, so
      * all three rates come from that one registered slot; a missing slot has
-     * no measurement and prints n/a.  System load has no estimator in this
-     * firmware (see the G2 note in fc-full-alignment/learnings.md).
+     * no measurement and prints n/a. System load is the scheduler's busy
+     * percentage for the last completed averaging window.
      */
     if (cycleUs != 0U) {
         snprintf(cycle, sizeof(cycle), "%u", (unsigned)cycleUs);
@@ -625,16 +709,21 @@ static bool cmdStatus(int argc, char **argv)
     formatSchedulerRate(rxRate, sizeof(rxRate), "control+console");
     formatSchedulerRate(systemRate, sizeof(systemRate), "control+console");
     snprintf(text, sizeof(text),
-             "System load: n/a, cycle time: %s, PID rate: %s, RX rate: %s, "
-             "System rate: %s\r\n", cycle, pidRate, rxRate, systemRate);
+             "System load: %lu%%, cycle time: %s, PID rate: %s, RX rate: %s, "
+             "System rate: %s\r\n",
+             (unsigned long)schedulerGetSystemLoadPercent(), cycle, pidRate,
+             rxRate, systemRate);
     writeStr(text);
-    writeStr("Arming disabled flags:\r\n");
-    if (navArmingBlockerMask != NULL &&
-        mspFcSnapshotArmingFlags != NULL &&
-        (mspFcSnapshotArmingFlags() &
-         MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE) != 0u &&
-        (navArmingBlockerMask() & NAV_ARMING_BLOCKER_MISSING_GPS_FIX) != 0u) {
-        writeStr("  WAITING FOR GPS FIX\r\n");
+    {
+        uint32_t flags = mspFcSnapshotArmingFlags != NULL
+                             ? (mspFcSnapshotArmingFlags() &
+                                (uint32_t)ARMING_DISABLED_ALL_FLAGS)
+                             : 0u;
+
+        snprintf(text, sizeof(text), "Arming disabled flags: 0x%08lx\r\n",
+                 (unsigned long)flags);
+        writeStr(text);
+        writeArmingDisabledReasons(flags);
     }
     return true;
 }
@@ -792,9 +881,9 @@ static bool cmdPid(int argc, char **argv)
  * iNav printWaypoints (fc/cli.c:1593-1632): one header plus one line per
  * waypointList[] slot, format "wp %u %u %d %d %d %d %d %d %u".
  */
-static void printWaypoints(void)
+static void writeWaypointHeader(void)
 {
-    char line[96];
+    char line[48];
     uint16_t count = (waypointCount != NULL) ? waypointCount() : 0U;
     bool valid = (waypointListValid != NULL) && waypointListValid();
     int n = snprintf(line, sizeof(line), "#wp %u %svalid\r\n",
@@ -803,21 +892,32 @@ static void printWaypoints(void)
     if (n > 0 && n < (int)sizeof(line)) {
         writeStr(line);
     }
-    for (uint8_t i = 0; i < NAV_MAX_WAYPOINTS; i++) {
-        waypoint_t wp;
+}
 
-        memset(&wp, 0, sizeof(wp));
-        if (waypointSlotGet != NULL) {
-            (void)waypointSlotGet(i, &wp);
-        }
-        n = snprintf(line, sizeof(line),
-                     "wp %u %u %ld %ld %ld %d %d %d %u\r\n",
-                     (unsigned)i, (unsigned)wp.action, (long)wp.lat,
-                     (long)wp.lon, (long)wp.alt, (int)wp.p1, (int)wp.p2,
-                     (int)wp.p3, (unsigned)wp.flag);
-        if (n > 0 && n < (int)sizeof(line)) {
-            writeStr(line);
-        }
+static void writeWaypointLine(uint8_t slot)
+{
+    char line[96];
+    waypoint_t wp;
+    int n;
+
+    memset(&wp, 0, sizeof(wp));
+    if (waypointSlotGet != NULL) {
+        (void)waypointSlotGet(slot, &wp);
+    }
+    n = snprintf(line, sizeof(line), "wp %u %u %ld %ld %ld %d %d %d %u\r\n",
+                 (unsigned)slot, (unsigned)wp.action, (long)wp.lat,
+                 (long)wp.lon, (long)wp.alt, (int)wp.p1, (int)wp.p2,
+                 (int)wp.p3, (unsigned)wp.flag);
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+}
+
+static void printWaypoints(void)
+{
+    writeWaypointHeader();
+    for (uint8_t i = 0; i < NAV_MAX_WAYPOINTS; i++) {
+        writeWaypointLine(i);
     }
 }
 
@@ -858,6 +958,17 @@ static void saveWaypoints(void)
     writeStr("### ERROR: Parse error\r\n");
 }
 
+#define CLI_WP_ERROR                                                          \
+    "### ERROR: wp expects <slot> <action> <lat> <lon> <alt> <p1> <p2> "      \
+    "<p3> <flag>\r\n"
+
+/* True when a dumped slot holds no mission point (all fields zero). */
+static bool waypointRecordEmpty(const waypoint_t *wp)
+{
+    return wp->action == 0 && wp->lat == 0 && wp->lon == 0 && wp->alt == 0 &&
+           wp->p1 == 0 && wp->p2 == 0 && wp->p3 == 0 && wp->flag == 0;
+}
+
 static bool cmdWp(int argc, char **argv)
 {
     if (argc < 2) {
@@ -868,12 +979,91 @@ static bool cmdWp(int argc, char **argv)
         if (waypointClear != NULL) {
             waypointClear();
         }
-    } else if (asciiEqualsIgnoreCase(argv[1], "load")) {
+        return true;
+    }
+    if (asciiEqualsIgnoreCase(argv[1], "load")) {
         if (loadNonVolatileWaypointList != NULL) {
             (void)loadNonVolatileWaypointList(true);
         }
-    } else if (asciiEqualsIgnoreCase(argv[1], "save")) {
+        return true;
+    }
+    if (asciiEqualsIgnoreCase(argv[1], "save")) {
         saveWaypoints();
+        return true;
+    }
+    {
+        long long firstArgument;
+
+        if (!parseNumeric(argv[1], &firstArgument) && argc != 10) {
+            return true;
+        }
+    }
+
+    {
+        long long slotValue;
+        long long actionValue;
+        long long latValue;
+        long long lonValue;
+        long long altValue;
+        long long p1Value;
+        long long p2Value;
+        long long p3Value;
+        long long flagValue;
+        waypoint_t wp;
+
+        if (argc != 10 ||
+            !parseNumeric(argv[1], &slotValue) ||
+            !parseNumeric(argv[2], &actionValue) ||
+            !parseNumeric(argv[3], &latValue) ||
+            !parseNumeric(argv[4], &lonValue) ||
+            !parseNumeric(argv[5], &altValue) ||
+            !parseNumeric(argv[6], &p1Value) ||
+            !parseNumeric(argv[7], &p2Value) ||
+            !parseNumeric(argv[8], &p3Value) ||
+            !parseNumeric(argv[9], &flagValue) ||
+            slotValue < 0 || slotValue >= NAV_MAX_WAYPOINTS ||
+            actionValue < 0 || actionValue > UINT8_MAX ||
+            latValue < -900000000LL || latValue > 900000000LL ||
+            lonValue < -1800000000LL || lonValue > 1800000000LL ||
+            altValue < INT32_MIN || altValue > INT32_MAX ||
+            p1Value < INT16_MIN || p1Value > INT16_MAX ||
+            p2Value < INT16_MIN || p2Value > INT16_MAX ||
+            p3Value < INT16_MIN || p3Value > INT16_MAX ||
+            flagValue < 0 || flagValue > UINT8_MAX) {
+            writeStr(CLI_WP_ERROR);
+            return false;
+        }
+
+        memset(&wp, 0, sizeof(wp));
+        wp.action = (uint8_t)actionValue;
+        wp.lat = (int32_t)latValue;
+        wp.lon = (int32_t)lonValue;
+        wp.alt = (int32_t)altValue;
+        wp.p1 = (int16_t)p1Value;
+        wp.p2 = (int16_t)p2Value;
+        wp.p3 = (int16_t)p3Value;
+        wp.flag = (uint8_t)flagValue;
+
+        /*
+         * A full dump prints every mission slot.  Trailing slots are all-zero
+         * records; storing them would extend the mission, so they are ignored.
+         */
+        if (wp.action == 0) {
+            if (!waypointRecordEmpty(&wp)) {
+                writeStr(CLI_WP_ERROR);
+                return false;
+            }
+            return true;
+        }
+        if (!waypointActionSaved(wp.action)) {
+            writeStr(CLI_WP_ERROR);
+            return false;
+        }
+        if (waypointSet == NULL ||
+            !waypointSet((uint8_t)(slotValue + 1), &wp)) {
+            writeStr(CLI_WP_ERROR);
+            return false;
+        }
     }
     return true;
 }
@@ -1456,28 +1646,21 @@ static bool cmdTasks(int argc, char **argv)
     (void)argc;
     (void)argv;
 
-    writeStr("Task                 Rate  Runs      Overruns  Int(us)  CPU%\r\n");
+    writeStr("Task                 Rate  Runs      Overruns  Int(us)  CPU%(1s)\r\n");
     for (uint32_t i = 0U; i < count; i++) {
         schedulerTaskInfo_t info;
-        uint32_t periodUs;
-        uint32_t permille;
         int n;
 
         if (!schedulerGetTaskInfo(i, &info) || info.name == NULL) {
             continue;
         }
-        periodUs = (info.hz != 0U) ? 1000000U / info.hz : 0U;
-        permille = (periodUs != 0U)
-                       ? (uint32_t)(((uint64_t)info.lastRunUs * 1000U) /
-                                    periodUs)
-                       : 0U;
         n = snprintf(line, sizeof(line),
                      "%-20s %4lu  %8lu  %8lu  %8lu  %lu.%lu%%\r\n",
                      info.name, (unsigned long)info.hz,
                      (unsigned long)info.runs, (unsigned long)info.overruns,
                      (unsigned long)info.lastIntervalUs,
-                     (unsigned long)(permille / 10U),
-                     (unsigned long)(permille % 10U));
+                     (unsigned long)(info.loadPermille / 10U),
+                     (unsigned long)(info.loadPermille % 10U));
         if (n > 0 && n < (int)sizeof(line)) {
             writeStr(line);
         }
@@ -1493,6 +1676,18 @@ static bool cmdTasks(int argc, char **argv)
                              "sched_periodic",
                              (unsigned long)stackFreeBytes,
                              (unsigned long)priority);
+            if (n > 0 && n < (int)sizeof(line)) {
+                writeStr(line);
+            }
+        }
+    }
+    if (fcControlLateTicks != NULL) {
+        uint32_t lateTicks = fcControlLateTicks();
+
+        if (lateTicks != 0U) {
+            int n = snprintf(line, sizeof(line),
+                             "control late ticks: %lu\r\n",
+                             (unsigned long)lateTicks);
             if (n > 0 && n < (int)sizeof(line)) {
                 writeStr(line);
             }
@@ -1767,6 +1962,248 @@ static bool paramEqualsDefault(const paramDef_t *p)
     return value == p->defaultValue;
 }
 
+/*
+ * The five mixer-profile settings below are PG-owned fields, not C1
+ * parameters.  iNav exposes them through settings.yaml; this CLI resolves them
+ * explicitly so dump/get/set keep the same spelling.
+ */
+typedef enum {
+    PG_SETTING_NONE = 0,
+    PG_SETTING_PLATFORM_TYPE,
+    PG_SETTING_HAS_FLAPS,
+    PG_SETTING_MOTORSTOP_ON_LOW,
+    PG_SETTING_MODEL_PREVIEW_TYPE,
+    PG_SETTING_MIXER_SWITCH_TRANS_TIMER
+} pgSetting_t;
+
+static const char *const s_platformTypeNames[] = {
+    "MULTIROTOR", "AIRPLANE", "HELICOPTER", "TRICOPTER",
+    "ROVER", "BOAT", "OTHER"
+};
+
+static mixerConfig_t *activeMixerConfigMutable(void)
+{
+    uint8_t index = systemConfig.current_mixer_profile_index;
+
+    if (index >= MAX_MIXER_PROFILE_COUNT) {
+        index = 0;
+    }
+    return &mixerProfiles[index].mixer_config;
+}
+
+static const mixerConfig_t *activeMixerConfigConst(void)
+{
+    return activeMixerConfigMutable();
+}
+
+static const char *platformTypeName(uint8_t value)
+{
+    if (value >= sizeof(s_platformTypeNames) / sizeof(s_platformTypeNames[0])) {
+        return NULL;
+    }
+    return s_platformTypeNames[value];
+}
+
+static pgSetting_t pgSettingByName(const char *name)
+{
+    if (strcmp(name, "platform_type") == 0) {
+        return PG_SETTING_PLATFORM_TYPE;
+    }
+    if (strcmp(name, "has_flaps") == 0) {
+        return PG_SETTING_HAS_FLAPS;
+    }
+    if (strcmp(name, "motorstop_on_low") == 0) {
+        return PG_SETTING_MOTORSTOP_ON_LOW;
+    }
+    if (strcmp(name, "model_preview_type") == 0) {
+        return PG_SETTING_MODEL_PREVIEW_TYPE;
+    }
+    if (strcmp(name, "mixer_switch_trans_timer") == 0) {
+        return PG_SETTING_MIXER_SWITCH_TRANS_TIMER;
+    }
+    return PG_SETTING_NONE;
+}
+
+static const char *pgSettingName(pgSetting_t setting)
+{
+    switch (setting) {
+    case PG_SETTING_PLATFORM_TYPE:
+        return "platform_type";
+    case PG_SETTING_HAS_FLAPS:
+        return "has_flaps";
+    case PG_SETTING_MOTORSTOP_ON_LOW:
+        return "motorstop_on_low";
+    case PG_SETTING_MODEL_PREVIEW_TYPE:
+        return "model_preview_type";
+    case PG_SETTING_MIXER_SWITCH_TRANS_TIMER:
+        return "mixer_switch_trans_timer";
+    default:
+        return "";
+    }
+}
+
+static int32_t pgSettingGetValue(pgSetting_t setting)
+{
+    const mixerConfig_t *config = activeMixerConfigConst();
+
+    switch (setting) {
+    case PG_SETTING_PLATFORM_TYPE:
+        return (int32_t)config->platformType;
+    case PG_SETTING_HAS_FLAPS:
+        return (int32_t)config->hasFlaps;
+    case PG_SETTING_MOTORSTOP_ON_LOW:
+        return (int32_t)config->motorstopOnLow;
+    case PG_SETTING_MODEL_PREVIEW_TYPE:
+        return (int32_t)(int16_t)config->appliedMixerPreset;
+    case PG_SETTING_MIXER_SWITCH_TRANS_TIMER:
+        return (int32_t)config->switchTransitionTimer;
+    default:
+        return 0;
+    }
+}
+
+static bool parseOnOff(const char *text, long long *out)
+{
+    if (asciiEqualsIgnoreCase(text, "ON")) {
+        *out = 1;
+        return true;
+    }
+    if (asciiEqualsIgnoreCase(text, "OFF")) {
+        *out = 0;
+        return true;
+    }
+    return false;
+}
+
+static bool pgSettingParseValue(pgSetting_t setting, const char *text,
+                                long long *out)
+{
+    long long value;
+
+    if (setting == PG_SETTING_PLATFORM_TYPE) {
+        for (size_t i = 0;
+             i < sizeof(s_platformTypeNames) / sizeof(s_platformTypeNames[0]);
+             ++i) {
+            if (asciiEqualsIgnoreCase(text, s_platformTypeNames[i])) {
+                *out = (long long)i;
+                return true;
+            }
+        }
+    }
+    if ((setting == PG_SETTING_HAS_FLAPS ||
+         setting == PG_SETTING_MOTORSTOP_ON_LOW) &&
+        parseOnOff(text, &value)) {
+        *out = value;
+        return true;
+    }
+    if (!parseNumeric(text, &value)) {
+        return false;
+    }
+    *out = value;
+    return true;
+}
+
+static bool pgSettingSetValue(pgSetting_t setting, long long value)
+{
+    mixerConfig_t *config = activeMixerConfigMutable();
+
+    switch (setting) {
+    case PG_SETTING_PLATFORM_TYPE:
+        if (value < PLATFORM_MULTIROTOR || value > PLATFORM_OTHER) {
+            return false;
+        }
+        config->platformType = (uint8_t)value;
+        mixerUpdateStateFlags();
+        return true;
+    case PG_SETTING_HAS_FLAPS:
+        if (value < 0 || value > 1) {
+            return false;
+        }
+        config->hasFlaps = (uint8_t)value;
+        return true;
+    case PG_SETTING_MOTORSTOP_ON_LOW:
+        if (value < 0 || value > 1) {
+            return false;
+        }
+        config->motorstopOnLow = (uint8_t)value;
+        return true;
+    case PG_SETTING_MODEL_PREVIEW_TYPE:
+        if (value < -1 || value > 32767) {
+            return false;
+        }
+        config->appliedMixerPreset = (uint16_t)(int16_t)value;
+        return true;
+    case PG_SETTING_MIXER_SWITCH_TRANS_TIMER:
+        if (value < 0 || value > 200) {
+            return false;
+        }
+        config->switchTransitionTimer = (uint16_t)value;
+        return true;
+    default:
+        return false;
+    }
+}
+
+static void writePgSettingValue(pgSetting_t setting)
+{
+    char text[32];
+
+    if (setting == PG_SETTING_PLATFORM_TYPE) {
+        const char *name =
+            platformTypeName((uint8_t)pgSettingGetValue(setting));
+
+        if (name != NULL) {
+            writeStr(name);
+            return;
+        }
+    }
+    (void)snprintf(text, sizeof(text), "%d", (int)pgSettingGetValue(setting));
+    writeStr(text);
+}
+
+static void writePgSettingRange(pgSetting_t setting)
+{
+    if (setting == PG_SETTING_PLATFORM_TYPE) {
+        writeStr("Allowed values:");
+        for (size_t i = 0;
+             i < sizeof(s_platformTypeNames) / sizeof(s_platformTypeNames[0]);
+             ++i) {
+            writeStr(i == 0 ? " " : ", ");
+            writeStr(s_platformTypeNames[i]);
+        }
+        writeStr("\r\n");
+        return;
+    }
+    writeStr("Allowed range: ");
+    switch (setting) {
+    case PG_SETTING_HAS_FLAPS:
+    case PG_SETTING_MOTORSTOP_ON_LOW:
+        writeStr("0 - 1\r\n");
+        break;
+    case PG_SETTING_MODEL_PREVIEW_TYPE:
+        writeStr("-1 - 32767\r\n");
+        break;
+    case PG_SETTING_MIXER_SWITCH_TRANS_TIMER:
+        writeStr("0 - 200\r\n");
+        break;
+    default:
+        writeStr("0 - 0\r\n");
+        break;
+    }
+}
+
+static void writePgSettingLine(pgSetting_t setting, bool full)
+{
+    writeStr(pgSettingName(setting));
+    writeStr(" = ");
+    writePgSettingValue(setting);
+    writeStr("\r\n");
+    if (full) {
+        writePgSettingRange(setting);
+        writeStr("\r\n");
+    }
+}
+
 static bool printParamsContaining(const char *filter)
 {
     int count = paramCount();
@@ -1794,6 +2231,24 @@ static bool printParamsContaining(const char *filter)
         writeParamRange(p);
         writeStr("\r\n");
         ++matched;
+    }
+
+    if (filter[0] != '\0') {
+        static const pgSetting_t specials[] = {
+            PG_SETTING_PLATFORM_TYPE,
+            PG_SETTING_HAS_FLAPS,
+            PG_SETTING_MOTORSTOP_ON_LOW,
+            PG_SETTING_MODEL_PREVIEW_TYPE,
+            PG_SETTING_MIXER_SWITCH_TRANS_TIMER
+        };
+
+        for (size_t i = 0; i < sizeof(specials) / sizeof(specials[0]); ++i) {
+            if (strstr(pgSettingName(specials[i]), filter) == NULL) {
+                continue;
+            }
+            writePgSettingLine(specials[i], true);
+            ++matched;
+        }
     }
 
     if (matched == 0) {
@@ -1824,7 +2279,6 @@ typedef struct {
 
 static const featureNameDef_t s_featureNames[] = {
     { "RX_PPM", FEATURE_RX_PPM, NULL },
-    { "GEOZONE", FEATURE_GEOZONE, NULL },
     { "VBAT", FEATURE_VBAT, NULL },
     { "GPS", FEATURE_GPS, NULL },
     { "TELEMETRY", FEATURE_TELEMETRY, NULL },
@@ -2051,6 +2505,245 @@ static bool cmdColor(int argc, char **argv)
     return true;
 }
 
+static void writeModeColorLine(uint8_t mode, uint8_t function)
+{
+    char line[48];
+    uint8_t color = (mode == LED_CONFIG_SPECIAL_MODE)
+                        ? ledConfigSpecialColor(function)
+                        : ledConfigModeColor(mode, function);
+
+    (void)snprintf(line, sizeof(line), "mode_color %u %u %u\r\n",
+                   (unsigned)mode, (unsigned)function, (unsigned)color);
+    writeStr(line);
+}
+
+static void printModeColors(void)
+{
+    for (uint8_t mode = 0; mode < LED_CONFIG_MODE_COUNT; mode++) {
+        for (uint8_t function = 0; function < LED_CONFIG_DIRECTION_COUNT;
+             function++) {
+            writeModeColorLine(mode, function);
+        }
+    }
+    for (uint8_t special = 0; special < LED_CONFIG_SPECIAL_COLOR_COUNT;
+         special++) {
+        writeModeColorLine(LED_CONFIG_SPECIAL_MODE, special);
+    }
+}
+
+static bool cmdModeColor(int argc, char **argv)
+{
+    long long mode;
+    long long function;
+    long long color;
+
+    if (argc <= 1) {
+        printModeColors();
+        return true;
+    }
+    if (argc != 4 ||
+        !parseNumeric(argv[1], &mode) ||
+        !parseNumeric(argv[2], &function) ||
+        !parseNumeric(argv[3], &color) ||
+        mode < 0 || mode > LED_CONFIG_SPECIAL_MODE ||
+        color < 0 || color >= (long long)LED_CONFIG_COLOR_COUNT) {
+        writeStr("### ERROR: mode_color expects <mode 0..6> <function> "
+                 "<color 0..15>\r\n");
+        return false;
+    }
+
+    if (mode == LED_CONFIG_SPECIAL_MODE) {
+        if (function < 0 ||
+            function >= (long long)LED_CONFIG_SPECIAL_COLOR_COUNT ||
+            !ledConfigSetSpecialColor((uint8_t)function, (uint8_t)color)) {
+            writeStr("### ERROR: mode_color expects <mode 0..6> <function> "
+                     "<color 0..15>\r\n");
+            return false;
+        }
+    } else if (function < 0 ||
+               function >= (long long)LED_CONFIG_DIRECTION_COUNT ||
+               !ledConfigSetModeColor((uint8_t)mode, (uint8_t)function,
+                                      (uint8_t)color)) {
+        writeStr("### ERROR: mode_color expects <mode 0..6> <function> "
+                 "<color 0..15>\r\n");
+        return false;
+    }
+
+    writeModeColorLine((uint8_t)mode, (uint8_t)function);
+    return true;
+}
+
+static void writeFwApproachLine(uint8_t index)
+{
+    const navFwAutolandApproach_t *approach = fwAutolandApproach(index);
+    char line[96];
+    int n;
+
+    if (approach == NULL) {
+        return;
+    }
+    n = snprintf(line, sizeof(line), "fwapproach %u %d %d %u %d %d %u\r\n",
+                 (unsigned)index, (int)approach->approachAlt,
+                 (int)approach->landAlt,
+                 (unsigned)approach->approachDirection,
+                 (int)approach->landApproachHeading1,
+                 (int)approach->landApproachHeading2,
+                 (unsigned)approach->isSeaLevelRef);
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+}
+
+static void printFwApproaches(void)
+{
+    for (uint8_t i = 0; i < FW_AUTOLAND_APPROACH_COUNT; ++i) {
+        writeFwApproachLine(i);
+    }
+}
+
+static bool cmdFwApproach(int argc, char **argv)
+{
+    if (argc <= 1) {
+        printFwApproaches();
+        return true;
+    }
+    if (argc == 2 && asciiEqualsIgnoreCase(argv[1], "reset")) {
+        resetFwAutolandApproach(-1);
+        return true;
+    }
+    if (argc == 8) {
+        long long index;
+        long long approachAlt;
+        long long landAlt;
+        long long direction;
+        long long heading1;
+        long long heading2;
+        long long seaLevel;
+        navFwAutolandApproach_t approach;
+
+        if (parseNumeric(argv[1], &index) &&
+            parseNumeric(argv[2], &approachAlt) &&
+            parseNumeric(argv[3], &landAlt) &&
+            parseNumeric(argv[4], &direction) &&
+            parseNumeric(argv[5], &heading1) &&
+            parseNumeric(argv[6], &heading2) &&
+            parseNumeric(argv[7], &seaLevel) &&
+            index >= 0 && index < FW_AUTOLAND_APPROACH_COUNT &&
+            approachAlt >= INT32_MIN && approachAlt <= INT32_MAX &&
+            landAlt >= INT32_MIN && landAlt <= INT32_MAX &&
+            (direction == 0 || direction == 1) &&
+            heading1 >= -360 && heading1 <= 360 &&
+            heading2 >= -360 && heading2 <= 360 &&
+            (seaLevel == 0 || seaLevel == 1)) {
+            approach.approachAlt = (int32_t)approachAlt;
+            approach.landAlt = (int32_t)landAlt;
+            approach.approachDirection =
+                (fwAutolandApproachDirection_e)direction;
+            approach.landApproachHeading1 = (int16_t)heading1;
+            approach.landApproachHeading2 = (int16_t)heading2;
+            approach.isSeaLevelRef = seaLevel != 0;
+            if (fwAutolandSetApproach((uint8_t)index, &approach)) {
+                return true;
+            }
+        }
+    }
+
+    writeStr("### ERROR: fwapproach expects <index> <approachAlt> <landAlt> "
+             "<direction> <heading1> <heading2> <isSeaLevelRef>\r\n");
+    return false;
+}
+
+static void writeOsdLayoutLine(uint8_t layout, uint8_t item)
+{
+    uint16_t position = osdLayouts()->item_pos[layout][item];
+    char line[64];
+    int n;
+
+    n = snprintf(line, sizeof(line), "osd_layout %u %u %u %u %c\r\n",
+                 (unsigned)layout, (unsigned)item, (unsigned)OSD_X(position),
+                 (unsigned)OSD_Y(position),
+                 (position & OSD_VISIBLE_FLAG) != 0 ? 'V' : 'H');
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+}
+
+static void printOsdLayout(int layout, int item)
+{
+    for (int currentLayout = 0; currentLayout < OSD_LAYOUT_COUNT;
+         ++currentLayout) {
+        if (layout >= 0 && layout != currentLayout) {
+            continue;
+        }
+        for (int currentItem = 0; currentItem < OSD_ITEM_COUNT; ++currentItem) {
+            if (item >= 0 && item != currentItem) {
+                continue;
+            }
+            writeOsdLayoutLine((uint8_t)currentLayout, (uint8_t)currentItem);
+        }
+    }
+}
+
+static bool cmdOsdLayout(int argc, char **argv)
+{
+    long long layout;
+    long long item;
+    long long col;
+    long long row;
+
+    if (argc <= 1) {
+        printOsdLayout(-1, -1);
+        return true;
+    }
+    if (!parseNumeric(argv[1], &layout) || layout < 0 ||
+        layout >= OSD_LAYOUT_COUNT) {
+        writeStr("### ERROR: osd_layout expects <layout 0..3> "
+                 "[<item 0..166> [<col 0..29> <row 0..15> [V|H]]]\r\n");
+        return false;
+    }
+    if (argc == 2) {
+        printOsdLayout((int)layout, -1);
+        return true;
+    }
+    if (!parseNumeric(argv[2], &item) || item < 0 ||
+        item >= OSD_ITEM_COUNT) {
+        writeStr("### ERROR: osd_layout expects <layout 0..3> "
+                 "[<item 0..166> [<col 0..29> <row 0..15> [V|H]]]\r\n");
+        return false;
+    }
+    if (argc == 3) {
+        printOsdLayout((int)layout, (int)item);
+        return true;
+    }
+    if ((argc == 5 || argc == 6) &&
+        parseNumeric(argv[3], &col) && parseNumeric(argv[4], &row) &&
+        col >= 0 && col < OSD_COLS && row >= 0 && row < OSD_ROWS) {
+        uint16_t position;
+        bool visible;
+
+        position = osdLayouts()->item_pos[layout][item];
+        visible = (position & OSD_VISIBLE_FLAG) != 0;
+        if (argc == 6) {
+            if (asciiEqualsIgnoreCase(argv[5], "V")) {
+                visible = true;
+            } else if (asciiEqualsIgnoreCase(argv[5], "H")) {
+                visible = false;
+            } else {
+                writeStr("### ERROR: osd_layout visibility expects V or H\r\n");
+                return false;
+            }
+        }
+        osdLayouts()->item_pos[layout][item] =
+            (uint16_t)(OSD_POS(col, row) |
+                       (visible ? OSD_VISIBLE_FLAG : 0));
+        return true;
+    }
+
+    writeStr("### ERROR: osd_layout expects <layout 0..3> "
+             "[<item 0..166> [<col 0..29> <row 0..15> [V|H]]]\r\n");
+    return false;
+}
+
 /*
  * iNav CLI accepts either a number or a lookup-table name for MODE_LOOKUP
  * settings (inav-6.0/src/main/fc/cli.c:3620-3640, sl_strcasecmp).  The local
@@ -2227,7 +2920,7 @@ static bool cmdMixer(int argc, char **argv)
 }
 
 /*
- * mmix unit chain (see docs/fc/PLAN-full-alignment.md):
+ * mmix unit chain (see docs/archive/fc/PLAN-full-alignment.md):
  *   CLI thousandths -> storage  q16 = milli * 65536 / 1000
  *   storage -> CLI              milli = q16 * 1000 / 65536
  *   storage -> MSP wire         wire = clamp(q16 * 1000 / 65536 + 2000, 0, 4000)
@@ -2549,84 +3242,6 @@ static bool cmdServo(int argc, char **argv)
     return false;
 }
 
-/*
- * Geozone configuration, ported from iNav 8.0.0 fc/cli.c:1610-1884
- * (`cliGeozone`); the row formats are `printGeozones` (1566) and
- * `printGeozoneVertices` (1587).
- *
- * The record syntax is the official argument order: the two flags are
- * "isPolygon" then "isInclusive".  The dump prints the stored "shape" then
- * "type"; both are 0/1 and the stored shape is POLYGON exactly when the flag
- * was set, so a dumped row replays through this command unchanged.
- *
- * A circular zone stores its radius as the `lat` of vertex index+1 (official
- * `cliGeozone` vertex branch); there is no radius argument on the vertex line.
- */
-#define CLI_GEOZONE_ZONE_ERROR                                                \
-    "### ERROR: geozone expects <zone 0..62> <polygon 0|1> <inclusive 0|1> "  \
-    "<minAlt> <maxAlt> <seaLevelRef 0|1> <fenceAction 0..3> "                 \
-    "<vertexCount 1..126>\r\n"
-#define CLI_GEOZONE_VERTEX_ERROR                                              \
-    "### ERROR: geozone vertex expects <zone 0..62> <vertex 0..125> <lat> "   \
-    "<lon>\r\n"
-#define CLI_GEOZONE_RESET_ERROR                                               \
-    "### ERROR: geozone reset expects [<zone 0..62>]\r\n"
-#define CLI_GEOZONE_VERTEX_RESET_ERROR                                        \
-    "### ERROR: geozone vertex reset expects "                                \
-    "[<zone 0..62> [<vertex 0..125>]]\r\n"
-#define CLI_GEOZONE_VERTEX_FULL                                               \
-    "### ERROR: Maximum number of vertices reached.\r\n"
-
-static void writeGeozoneZoneLine(uint8_t index)
-{
-    const geoZoneConfig_t *zone = geoZonesConfigAt(index);
-    char line[80];
-    int n = snprintf(line, sizeof(line), "geozone %u %u %u %d %d %u %u %u\r\n",
-                     (unsigned)index, (unsigned)zone->shape,
-                     (unsigned)zone->type, (int)zone->minAltitude,
-                     (int)zone->maxAltitude,
-                     zone->isSealevelRef ? 1u : 0u,
-                     (unsigned)zone->fenceAction,
-                     (unsigned)zone->vertexCount);
-
-    if (n > 0 && n < (int)sizeof(line)) {
-        writeStr(line);
-    }
-}
-
-static void writeGeozoneVertexLine(uint8_t index)
-{
-    const vertexConfig_t *vertex = geoZoneVerticesAt(index);
-    char line[80];
-    int n = snprintf(line, sizeof(line), "geozone vertex %d %u %d %d\r\n",
-                     (int)vertex->zoneId, (unsigned)vertex->idx,
-                     (int)vertex->lat, (int)vertex->lon);
-
-    if (n > 0 && n < (int)sizeof(line)) {
-        writeStr(line);
-    }
-}
-
-/* Official printGeozoneVertices trailing comment (cli.c:1602-1604). */
-static void writeGeozoneVertexCount(void)
-{
-    uint8_t used;
-    char line[64];
-    int n;
-
-    if (geozoneGetUsedVerticesCount == NULL) {
-        return;
-    }
-    used = geozoneGetUsedVerticesCount();
-    n = snprintf(line, sizeof(line), "# %u vertices free (Used %u of %u)\r\n",
-                 (unsigned)(MAX_VERTICES_IN_CONFIG - used), (unsigned)used,
-                 (unsigned)MAX_VERTICES_IN_CONFIG);
-
-    if (n > 0 && n < (int)sizeof(line)) {
-        writeStr(line);
-    }
-}
-
 static bool parseBounded(const char *text, long long min, long long max,
                          long long *out)
 {
@@ -2637,168 +3252,6 @@ static bool parseBounded(const char *text, long long min, long long max,
     }
     *out = value;
     return true;
-}
-
-/*
- * Official vertex write branch: update the matching (zoneId, idx) record in
- * place, otherwise append into the first free slot and report the new count.
- */
-static void cliGeozoneSetVertex(uint8_t zoneId, uint8_t vertexIdx, int32_t lat,
-                                int32_t lon)
-{
-    int8_t existing;
-
-    if (geozoneGetVertexIdx == NULL) {
-        writeStr(CLI_UNAVAILABLE);
-        return;
-    }
-    existing = geozoneGetVertexIdx(zoneId, vertexIdx);
-    if (existing >= 0) {
-        geoZoneVerticesMutable((uint8_t)existing)->lat = lat;
-        geoZoneVerticesMutable((uint8_t)existing)->lon = lon;
-        return;
-    }
-
-    for (uint8_t i = 0; i < MAX_VERTICES_IN_CONFIG; i++) {
-        if (geoZoneVerticesAt(i)->zoneId == -1) {
-            geoZoneVerticesMutable(i)->lat = lat;
-            geoZoneVerticesMutable(i)->lon = lon;
-            geoZoneVerticesMutable(i)->zoneId = (int8_t)zoneId;
-            geoZoneVerticesMutable(i)->idx = vertexIdx;
-            writeGeozoneVertexCount();
-            return;
-        }
-    }
-
-    writeStr(CLI_GEOZONE_VERTEX_FULL);
-}
-
-static bool geozoneArgsSetZone(int argc, char **argv)
-{
-    long long zoneIdx;
-    long long isPolygon;
-    long long isInclusive;
-    long long minAltitude;
-    long long maxAltitude;
-    long long seaLevelRef;
-    long long fenceAction;
-    long long vertexCount;
-    geoZoneConfig_t *zone;
-
-    if (argc != 9 ||
-        !parseBounded(argv[1], 0, MAX_GEOZONES_IN_CONFIG - 1, &zoneIdx) ||
-        !parseBounded(argv[2], 0, 1, &isPolygon) ||
-        !parseBounded(argv[3], 0, 1, &isInclusive) ||
-        !parseBounded(argv[4], INT32_MIN, INT32_MAX, &minAltitude) ||
-        !parseBounded(argv[5], INT32_MIN, INT32_MAX, &maxAltitude) ||
-        !parseBounded(argv[6], 0, 1, &seaLevelRef) ||
-        !parseBounded(argv[7], 0, GEOFENCE_ACTION_RTH, &fenceAction) ||
-        !parseBounded(argv[8], 1, MAX_VERTICES_IN_CONFIG, &vertexCount)) {
-        return false;
-    }
-
-    zone = geoZonesConfigMutable((uint8_t)zoneIdx);
-    zone->shape = isPolygon ? GEOZONE_SHAPE_POLYGON : GEOZONE_SHAPE_CIRCULAR;
-    zone->type =
-        isInclusive ? GEOZONE_TYPE_INCLUSIVE : GEOZONE_TYPE_EXCLUSIVE;
-    zone->maxAltitude = (int32_t)maxAltitude;
-    zone->minAltitude = (int32_t)minAltitude;
-    zone->isSealevelRef = seaLevelRef != 0;
-    zone->fenceAction = (uint8_t)fenceAction;
-    zone->vertexCount = (uint8_t)vertexCount;
-    return true;
-}
-
-static bool cmdGeozone(int argc, char **argv)
-{
-    long long zoneIdx;
-    long long vertexIdx;
-
-    if (argc == 1) {
-        for (uint8_t i = 0; i < MAX_GEOZONES_IN_CONFIG; i++) {
-            writeGeozoneZoneLine(i);
-        }
-        return true;
-    }
-
-    if (asciiEqualsIgnoreCase(argv[1], "vertex")) {
-        if (argc == 2) {
-            for (uint8_t i = 0; i < MAX_VERTICES_IN_CONFIG; i++) {
-                writeGeozoneVertexLine(i);
-            }
-            writeGeozoneVertexCount();
-            return true;
-        }
-        if (asciiEqualsIgnoreCase(argv[2], "reset")) {
-            if (geozoneResetVertices == NULL) {
-                writeStr(CLI_UNAVAILABLE);
-                return false;
-            }
-            if (argc == 3) {
-                geozoneResetVertices(-1, -1);
-                return true;
-            }
-            if (argc == 4 &&
-                parseBounded(argv[3], 0, MAX_GEOZONES_IN_CONFIG - 1,
-                             &zoneIdx)) {
-                geozoneResetVertices((int8_t)zoneIdx, -1);
-                return true;
-            }
-            if (argc == 5 &&
-                parseBounded(argv[3], 0, MAX_GEOZONES_IN_CONFIG - 1,
-                             &zoneIdx) &&
-                parseBounded(argv[4], 0, MAX_VERTICES_IN_CONFIG - 1,
-                             &vertexIdx)) {
-                geozoneResetVertices((int8_t)zoneIdx, (int16_t)vertexIdx);
-                return true;
-            }
-            writeStr(CLI_GEOZONE_VERTEX_RESET_ERROR);
-            return false;
-        }
-        if (argc == 6) {
-            long long lat;
-            long long lon;
-
-            if (parseBounded(argv[2], 0, MAX_GEOZONES_IN_CONFIG - 1,
-                             &zoneIdx) &&
-                parseBounded(argv[3], 0, MAX_VERTICES_IN_CONFIG - 1,
-                             &vertexIdx) &&
-                parseBounded(argv[4], INT32_MIN, INT32_MAX, &lat) &&
-                parseBounded(argv[5], INT32_MIN, INT32_MAX, &lon)) {
-                cliGeozoneSetVertex((uint8_t)zoneIdx, (uint8_t)vertexIdx,
-                                    (int32_t)lat, (int32_t)lon);
-                return true;
-            }
-        }
-        writeStr(CLI_GEOZONE_VERTEX_ERROR);
-        return false;
-    }
-
-    if (asciiEqualsIgnoreCase(argv[1], "reset")) {
-        if (geozoneReset == NULL || geozoneResetVertices == NULL) {
-            writeStr(CLI_UNAVAILABLE);
-            return false;
-        }
-        if (argc == 2) {
-            geozoneReset(-1);
-            geozoneResetVertices(-1, -1);
-            return true;
-        }
-        if (argc == 3 &&
-            parseBounded(argv[2], 0, MAX_GEOZONES_IN_CONFIG - 1, &zoneIdx)) {
-            geozoneReset((int8_t)zoneIdx);
-            geozoneResetVertices((int8_t)zoneIdx, -1);
-            return true;
-        }
-        writeStr(CLI_GEOZONE_RESET_ERROR);
-        return false;
-    }
-
-    if (geozoneArgsSetZone(argc, argv)) {
-        return true;
-    }
-    writeStr(CLI_GEOZONE_ZONE_ERROR);
-    return false;
 }
 
 /*
@@ -2874,15 +3327,15 @@ static bool cmdSafehome(int argc, char **argv)
 }
 
 /*
- * Receiver map vocabulary, in app-visible order: AETR1234.  The map string is
- * indexed by physical receiver channel and names the function on that channel,
- * matching iNav's printMap()/parseRcChannels() convention.
+ * Receiver map vocabulary in iNav's canonical AERT order: AERT1234.  The
+ * string is indexed by raw receiver slot and names the function on that slot,
+ * matching iNav printMap()/parseRcChannels() (rx/rx.c:72,800).
  */
-static const char s_mapVocab[] = "AETR1234";
+static const char s_mapVocab[] = "AERT1234";
 
 #define CLI_MAP_USAGE "map <7-char-or-8-char string>\r\n"
 #define CLI_MAP_ERROR                                                        \
-    "### ERROR: map expects a 4-8 character AETR1234 permutation\r\n"
+    "### ERROR: map expects a 4-8 character AERT1234 permutation\r\n"
 #define CLI_RXRANGE_ERROR                                                    \
     "### ERROR: rxrange expects <channel 0..15> <min> <max>\r\n"
 
@@ -3490,33 +3943,30 @@ static bool cmdRateProfile(int argc, char **argv)
     return false;
 }
 
-/*
- * No battery-profile setter exists outside the MSP handler, so this command
- * validates the index and reports the live one without writing state.
- */
+/* Mirrors MSP2_INAV_SELECT_BATTERY_PROFILE: the CLI index is 1-based. */
 static bool cmdBatteryProfile(int argc, char **argv)
 {
-    char line[80];
+    char line[32];
 
     if (argc == 1) {
         snprintf(line, sizeof(line), "battery_profile %u\r\n",
-                 (unsigned)systemConfig.current_battery_profile_index);
+                 (unsigned)(systemConfig.current_battery_profile_index + 1u));
         writeStr(line);
         return true;
     }
     if (argc == 2) {
         long long index;
 
-        if (parseNumeric(argv[1], &index) &&
-            index >= 0 && index < MAX_BATTERY_PROFILE_COUNT) {
-            snprintf(line, sizeof(line),
-                     "### ERROR: battery_profile read-only, current %u\r\n",
-                     (unsigned)systemConfig.current_battery_profile_index);
+        if (parseNumeric(argv[1], &index) && index >= 1 &&
+            index <= MAX_BATTERY_PROFILE_COUNT) {
+            systemConfig.current_battery_profile_index =
+                (uint8_t)(index - 1);
+            snprintf(line, sizeof(line), "battery_profile %lld\r\n", index);
             writeStr(line);
-            return false;
+            return true;
         }
     }
-    writeStr("### ERROR: battery_profile expects <index 0..2>\r\n");
+    writeStr("### ERROR: battery_profile expects <index 1..3>\r\n");
     return false;
 }
 
@@ -3706,6 +4156,27 @@ static bool cmdSet(int argc, char **argv)
     valueText = eq + 1;
     while (*valueText == ' ') {
         ++valueText;
+    }
+
+    {
+        pgSetting_t setting = pgSettingByName(name);
+
+        if (setting != PG_SETTING_NONE) {
+            long long specialValue;
+
+            if (!pgSettingParseValue(setting, valueText, &specialValue) ||
+                !pgSettingSetValue(setting, specialValue)) {
+                writeStr("### ERROR: Invalid value. ");
+                writePgSettingRange(setting);
+                writeStr("\r\n");
+                return false;
+            }
+            writeStr(name);
+            writeStr(" set to ");
+            writePgSettingValue(setting);
+            writeStr("\r\n");
+            return true;
+        }
     }
 
     p = findParam(name);
@@ -3902,7 +4373,7 @@ static dumpStep_t dumpNextMaster(int *lines)
     return DUMP_STEP_WROTE;
 }
 
-static dumpStep_t dumpNextProfile(int *lines)
+static dumpStep_t dumpNextControlProfile(int *lines)
 {
     char line[32];
 
@@ -3910,7 +4381,7 @@ static dumpStep_t dumpNextProfile(int *lines)
         if (s_dumpIsDiff && systemConfig.current_profile_index == 0) {
             return DUMP_STEP_DONE;
         }
-        writeStr("\r\n# profile\r\n");
+        writeStr("\r\n# control_profile\r\n");
         s_dumpBlockStarted = true;
         *lines += 1;
         return DUMP_STEP_WROTE;
@@ -3918,8 +4389,8 @@ static dumpStep_t dumpNextProfile(int *lines)
     if (s_dumpIndex >= 1) {
         return DUMP_STEP_DONE;
     }
-    snprintf(line, sizeof(line), "profile %u\r\n",
-             (unsigned)systemConfig.current_profile_index);
+    snprintf(line, sizeof(line), "control_profile %u\r\n",
+             (unsigned)(systemConfig.current_profile_index + 1u));
     writeStr(line);
     ++s_dumpIndex;
     *lines += 1;
@@ -3968,6 +4439,346 @@ static dumpStep_t dumpNextMixerProfile(int *lines)
     }
     snprintf(line, sizeof(line), "mixer_profile %u\r\n",
              (unsigned)systemConfig.current_mixer_profile_index + 1u);
+    writeStr(line);
+    ++s_dumpIndex;
+    *lines += 1;
+    return DUMP_STEP_WROTE;
+}
+
+static bool mixerConfigIsDefault(void)
+{
+    const mixerConfig_t *config = activeMixerConfigConst();
+
+    return config->platformType == PLATFORM_AIRPLANE &&
+           config->hasFlaps == 0 && config->motorstopOnLow == 0 &&
+           config->appliedMixerPreset == 0xFFFFu &&
+           config->switchTransitionTimer == 0;
+}
+
+static dumpStep_t dumpNextMixerConfig(int *lines)
+{
+    const mixerConfig_t *config = activeMixerConfigConst();
+    char line[64];
+    const char *platformName;
+
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff && mixerConfigIsDefault()) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# mixer_config\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (s_dumpIndex >= 5) {
+        return DUMP_STEP_DONE;
+    }
+    if (*lines + 1 > 4) {
+        return DUMP_STEP_PAUSED;
+    }
+
+    switch (s_dumpIndex) {
+    case 0:
+        platformName = platformTypeName(config->platformType);
+        snprintf(line, sizeof(line), "set platform_type = %s\r\n",
+                 platformName != NULL ? platformName : "OTHER");
+        break;
+    case 1:
+        snprintf(line, sizeof(line), "set has_flaps = %u\r\n",
+                 (unsigned)(config->hasFlaps != 0 ? 1u : 0u));
+        break;
+    case 2:
+        snprintf(line, sizeof(line), "set motorstop_on_low = %u\r\n",
+                 (unsigned)(config->motorstopOnLow != 0 ? 1u : 0u));
+        break;
+    case 3:
+        snprintf(line, sizeof(line), "set model_preview_type = %d\r\n",
+                 (int)(int16_t)config->appliedMixerPreset);
+        break;
+    default:
+        snprintf(line, sizeof(line),
+                 "set mixer_switch_trans_timer = %u\r\n",
+                 (unsigned)config->switchTransitionTimer);
+        break;
+    }
+    writeStr(line);
+    ++s_dumpIndex;
+    *lines += 1;
+    return DUMP_STEP_WROTE;
+}
+
+static dumpStep_t dumpNextMmix(int *lines)
+{
+    char line[96];
+    uint8_t count;
+
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff && motorMixerRuleCount() == 0) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# Mixer: motor mixer\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (s_dumpIndex == 0) {
+        if (*lines + 1 > 4) {
+            return DUMP_STEP_PAUSED;
+        }
+        writeStr("mmix reset\r\n");
+        ++s_dumpIndex;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+
+    count = motorMixerRuleCount();
+    while (s_dumpIndex - 1u < count) {
+        uint8_t index = (uint8_t)(s_dumpIndex - 1u);
+        motorMixer_t entry;
+        int n;
+
+        if (*lines + 1 > 4) {
+            return DUMP_STEP_PAUSED;
+        }
+        if (!motorMixerGet(index, &entry)) {
+            ++s_dumpIndex;
+            continue;
+        }
+        n = snprintf(line, sizeof(line), "mmix %u %ld %ld %ld %ld\r\n",
+                     (unsigned)index,
+                     (long)mmixQ16ToMilli(entry.throttle),
+                     (long)mmixQ16ToMilli(entry.roll),
+                     (long)mmixQ16ToMilli(entry.pitch),
+                     (long)mmixQ16ToMilli(entry.yaw));
+        if (n > 0 && n < (int)sizeof(line)) {
+            writeStr(line);
+            *lines += 1;
+        }
+        ++s_dumpIndex;
+        return DUMP_STEP_WROTE;
+    }
+    return DUMP_STEP_DONE;
+}
+
+static dumpStep_t dumpNextLed(int *lines)
+{
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# LEDs\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (s_dumpIndex >= LED_CONFIG_MAX_STRIP_LENGTH) {
+        return DUMP_STEP_DONE;
+    }
+    if (*lines + 1 > 4) {
+        return DUMP_STEP_PAUSED;
+    }
+    writeLedConfigLine((uint16_t)s_dumpIndex);
+    ++s_dumpIndex;
+    *lines += 1;
+    return DUMP_STEP_WROTE;
+}
+
+static dumpStep_t dumpNextLedColor(int *lines)
+{
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# LED color\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (s_dumpIndex >= LED_CONFIG_COLOR_COUNT) {
+        return DUMP_STEP_DONE;
+    }
+    if (*lines + 1 > 4) {
+        return DUMP_STEP_PAUSED;
+    }
+    writeColorLine((uint8_t)s_dumpIndex);
+    ++s_dumpIndex;
+    *lines += 1;
+    return DUMP_STEP_WROTE;
+}
+
+static dumpStep_t dumpNextLedModeColor(int *lines)
+{
+    unsigned total = (unsigned)LED_CONFIG_MODE_COUNT *
+                     LED_CONFIG_DIRECTION_COUNT +
+                     LED_CONFIG_SPECIAL_COLOR_COUNT;
+
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# LED mode_color\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (s_dumpIndex >= total) {
+        return DUMP_STEP_DONE;
+    }
+    if (*lines + 1 > 4) {
+        return DUMP_STEP_PAUSED;
+    }
+    if (s_dumpIndex < (unsigned)LED_CONFIG_MODE_COUNT *
+                          LED_CONFIG_DIRECTION_COUNT) {
+        uint8_t mode = (uint8_t)(s_dumpIndex /
+                                 LED_CONFIG_DIRECTION_COUNT);
+        uint8_t function = (uint8_t)(s_dumpIndex %
+                                     LED_CONFIG_DIRECTION_COUNT);
+
+        writeModeColorLine(mode, function);
+    } else {
+        writeModeColorLine(
+            LED_CONFIG_SPECIAL_MODE,
+            (uint8_t)(s_dumpIndex -
+                      (unsigned)LED_CONFIG_MODE_COUNT *
+                          LED_CONFIG_DIRECTION_COUNT));
+    }
+    ++s_dumpIndex;
+    *lines += 1;
+    return DUMP_STEP_WROTE;
+}
+
+static bool waypointDumpHasData(void)
+{
+    if (waypointCount != NULL && waypointCount() > 0) {
+        return true;
+    }
+    for (uint8_t i = 0; i < NAV_MAX_WAYPOINTS; ++i) {
+        waypoint_t wp;
+
+        memset(&wp, 0, sizeof(wp));
+        if (waypointSlotGet != NULL && waypointSlotGet(i, &wp) &&
+            !waypointRecordEmpty(&wp)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static dumpStep_t dumpNextWaypoints(int *lines)
+{
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff && !waypointDumpHasData()) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# Mission Control Waypoints [wp]\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (s_dumpIndex == 0) {
+        if (*lines + 1 > 4) {
+            return DUMP_STEP_PAUSED;
+        }
+        writeWaypointHeader();
+        ++s_dumpIndex;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (s_dumpIndex <= NAV_MAX_WAYPOINTS) {
+        if (*lines + 1 > 4) {
+            return DUMP_STEP_PAUSED;
+        }
+        writeWaypointLine((uint8_t)(s_dumpIndex - 1u));
+        ++s_dumpIndex;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    return DUMP_STEP_DONE;
+}
+
+static bool fwApproachHasData(void)
+{
+    for (uint8_t i = 0; i < FW_AUTOLAND_APPROACH_COUNT; ++i) {
+        const navFwAutolandApproach_t *approach = fwAutolandApproach(i);
+
+        if (approach != NULL &&
+            (approach->approachAlt != 0 || approach->landAlt != 0 ||
+             approach->approachDirection != FW_AUTOLAND_APPROACH_DIRECTION_LEFT ||
+             approach->landApproachHeading1 != 0 ||
+             approach->landApproachHeading2 != 0 ||
+             approach->isSeaLevelRef)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static dumpStep_t dumpNextFwApproach(int *lines)
+{
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff && !fwApproachHasData()) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# Fixed Wing Approach\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (s_dumpIndex >= FW_AUTOLAND_APPROACH_COUNT) {
+        return DUMP_STEP_DONE;
+    }
+    if (*lines + 1 > 4) {
+        return DUMP_STEP_PAUSED;
+    }
+    writeFwApproachLine((uint8_t)s_dumpIndex);
+    ++s_dumpIndex;
+    *lines += 1;
+    return DUMP_STEP_WROTE;
+}
+
+static dumpStep_t dumpNextOsdLayout(int *lines)
+{
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# OSD [osd_layout]\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (s_dumpIndex >= (unsigned)OSD_LAYOUT_COUNT * OSD_ITEM_COUNT) {
+        return DUMP_STEP_DONE;
+    }
+    if (*lines + 1 > 4) {
+        return DUMP_STEP_PAUSED;
+    }
+    writeOsdLayoutLine((uint8_t)(s_dumpIndex / OSD_ITEM_COUNT),
+                       (uint8_t)(s_dumpIndex % OSD_ITEM_COUNT));
+    ++s_dumpIndex;
+    *lines += 1;
+    return DUMP_STEP_WROTE;
+}
+
+static dumpStep_t dumpNextBatteryProfile(int *lines)
+{
+    char line[32];
+
+    if (!s_dumpBlockStarted) {
+        if (s_dumpIsDiff &&
+            systemConfig.current_battery_profile_index == 0) {
+            return DUMP_STEP_DONE;
+        }
+        writeStr("\r\n# battery_profile\r\n");
+        s_dumpBlockStarted = true;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
+    }
+    if (s_dumpIndex >= 1) {
+        return DUMP_STEP_DONE;
+    }
+    snprintf(line, sizeof(line), "battery_profile %u\r\n",
+             (unsigned)(systemConfig.current_battery_profile_index + 1u));
     writeStr(line);
     ++s_dumpIndex;
     *lines += 1;
@@ -4247,26 +5058,6 @@ static dumpStep_t dumpNextServo(int *lines)
     return DUMP_STEP_DONE;
 }
 
-static bool geozoneDumpHasZones(void)
-{
-    for (uint8_t i = 0; i < MAX_GEOZONES_IN_CONFIG; i++) {
-        if (geoZonesConfigAt(i)->vertexCount > 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool geozoneDumpHasVertices(void)
-{
-    for (uint8_t i = 0; i < MAX_VERTICES_IN_CONFIG; i++) {
-        if (geoZoneVerticesAt(i)->zoneId >= 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
 static bool safehomeDumpHasRows(void)
 {
     for (uint8_t i = 0; i < MAX_SAFE_HOMES; i++) {
@@ -4311,69 +5102,6 @@ static dumpStep_t dumpNextSafehome(int *lines)
             return DUMP_STEP_PAUSED;
         }
         writeSafehomeLine(index);
-        *lines += 1;
-        return DUMP_STEP_WROTE;
-    }
-    return DUMP_STEP_DONE;
-}
-
-/*
- * iNav dumps the whole 63/126 record arrays but its CLI refuses a zone with
- * vertexCount 0, so the unused rows cannot be replayed.  Only configured
- * records are emitted here, which keeps `dump`/`diff all` idempotent.
- */
-static dumpStep_t dumpNextGeozone(int *lines)
-{
-    if (!s_dumpBlockStarted) {
-        if (s_dumpIsDiff && !geozoneDumpHasZones()) {
-            return DUMP_STEP_DONE;
-        }
-        writeStr("\r\n# geozone\r\n");
-        s_dumpBlockStarted = true;
-        *lines += 1;
-        return DUMP_STEP_WROTE;
-    }
-    while (s_dumpIndex < MAX_GEOZONES_IN_CONFIG) {
-        uint8_t index = (uint8_t)s_dumpIndex;
-
-        ++s_dumpIndex;
-        if (geoZonesConfigAt(index)->vertexCount == 0) {
-            continue;
-        }
-        if (*lines + 1 > 4) {
-            --s_dumpIndex;
-            return DUMP_STEP_PAUSED;
-        }
-        writeGeozoneZoneLine(index);
-        *lines += 1;
-        return DUMP_STEP_WROTE;
-    }
-    return DUMP_STEP_DONE;
-}
-
-static dumpStep_t dumpNextGeozoneVertices(int *lines)
-{
-    if (!s_dumpBlockStarted) {
-        if (s_dumpIsDiff && !geozoneDumpHasVertices()) {
-            return DUMP_STEP_DONE;
-        }
-        writeStr("\r\n# geozone vertices\r\n");
-        s_dumpBlockStarted = true;
-        *lines += 1;
-        return DUMP_STEP_WROTE;
-    }
-    while (s_dumpIndex < MAX_VERTICES_IN_CONFIG) {
-        uint8_t index = (uint8_t)s_dumpIndex;
-
-        ++s_dumpIndex;
-        if (geoZoneVerticesAt(index)->zoneId < 0) {
-            continue;
-        }
-        if (*lines + 1 > 4) {
-            --s_dumpIndex;
-            return DUMP_STEP_PAUSED;
-        }
-        writeGeozoneVertexLine(index);
         *lines += 1;
         return DUMP_STEP_WROTE;
     }
@@ -4440,24 +5168,54 @@ static dumpStep_t dumpNextSave(int *lines)
     return DUMP_STEP_WROTE;
 }
 
+static bool dumpBlockSelected(dumpBlock_t block)
+{
+    switch (s_dumpScope) {
+    case DUMP_SCOPE_MASTER:
+    case DUMP_SCOPE_ALL:
+        return true;
+    case DUMP_SCOPE_CONTROL_PROFILE:
+        return block == DUMP_BLOCK_CONTROL_PROFILE ||
+               block == DUMP_BLOCK_RATEPROFILE ||
+               block == DUMP_BLOCK_SET;
+    case DUMP_SCOPE_MIXER_PROFILE:
+        return block == DUMP_BLOCK_MIXER_PROFILE ||
+               block == DUMP_BLOCK_MIXER_CONFIG ||
+               block == DUMP_BLOCK_MMIX ||
+               block == DUMP_BLOCK_SMIX ||
+               block == DUMP_BLOCK_SET;
+    case DUMP_SCOPE_BATTERY_PROFILE:
+        return block == DUMP_BLOCK_BATTERY_PROFILE ||
+               block == DUMP_BLOCK_SET;
+    default:
+        return false;
+    }
+}
+
 static bool startDump(bool isDiff, int argc, char **argv)
 {
     bool showDefaults = false;
 
+    s_dumpScope = DUMP_SCOPE_MASTER;
     for (int i = 1; i < argc; ++i) {
-        if (asciiEqualsIgnoreCase(argv[i], "master") ||
-            asciiEqualsIgnoreCase(argv[i], "profile") ||
-            asciiEqualsIgnoreCase(argv[i], "rates") ||
-            asciiEqualsIgnoreCase(argv[i], "battery_profile") ||
-            asciiEqualsIgnoreCase(argv[i], "all")) {
-            continue;
-        }
-        if (asciiEqualsIgnoreCase(argv[i], "showdefaults")) {
+        if (asciiEqualsIgnoreCase(argv[i], "master")) {
+            s_dumpScope = DUMP_SCOPE_MASTER;
+        } else if (asciiEqualsIgnoreCase(argv[i], "control_profile") ||
+                   asciiEqualsIgnoreCase(argv[i], "profile") ||
+                   asciiEqualsIgnoreCase(argv[i], "rates")) {
+            s_dumpScope = DUMP_SCOPE_CONTROL_PROFILE;
+        } else if (asciiEqualsIgnoreCase(argv[i], "mixer_profile")) {
+            s_dumpScope = DUMP_SCOPE_MIXER_PROFILE;
+        } else if (asciiEqualsIgnoreCase(argv[i], "battery_profile")) {
+            s_dumpScope = DUMP_SCOPE_BATTERY_PROFILE;
+        } else if (asciiEqualsIgnoreCase(argv[i], "all")) {
+            s_dumpScope = DUMP_SCOPE_ALL;
+        } else if (asciiEqualsIgnoreCase(argv[i], "showdefaults")) {
             showDefaults = true;
-            continue;
+        } else {
+            writeStr(CLI_UNAVAILABLE);
+            return false;
         }
-        writeStr(CLI_UNAVAILABLE);
-        return false;
     }
 
     s_dumpActive = true;
@@ -4486,6 +5244,18 @@ static void serviceDump(void)
     while (s_dumpActive && lines < 4) {
         dumpStep_t step;
 
+        if (s_dumpBlock >= (uint8_t)DUMP_BLOCK_COUNT) {
+            s_dumpActive = false;
+            s_promptPending = true;
+            break;
+        }
+        if (!dumpBlockSelected((dumpBlock_t)s_dumpBlock)) {
+            ++s_dumpBlock;
+            s_dumpIndex = 0;
+            s_dumpBlockStarted = false;
+            continue;
+        }
+
         switch ((dumpBlock_t)s_dumpBlock) {
         case DUMP_BLOCK_VERSION:
             step = dumpNextVersion(&lines);
@@ -4493,14 +5263,29 @@ static void serviceDump(void)
         case DUMP_BLOCK_MASTER:
             step = dumpNextMaster(&lines);
             break;
-        case DUMP_BLOCK_PROFILE:
-            step = dumpNextProfile(&lines);
+        case DUMP_BLOCK_CONTROL_PROFILE:
+            step = dumpNextControlProfile(&lines);
             break;
         case DUMP_BLOCK_RATEPROFILE:
             step = dumpNextRateProfile(&lines);
             break;
         case DUMP_BLOCK_MIXER_PROFILE:
             step = dumpNextMixerProfile(&lines);
+            break;
+        case DUMP_BLOCK_MIXER_CONFIG:
+            step = dumpNextMixerConfig(&lines);
+            break;
+        case DUMP_BLOCK_MMIX:
+            step = dumpNextMmix(&lines);
+            break;
+        case DUMP_BLOCK_LED:
+            step = dumpNextLed(&lines);
+            break;
+        case DUMP_BLOCK_LED_COLOR:
+            step = dumpNextLedColor(&lines);
+            break;
+        case DUMP_BLOCK_LED_MODE_COLOR:
+            step = dumpNextLedModeColor(&lines);
             break;
         case DUMP_BLOCK_SERIAL:
             step = dumpNextSerial(&lines);
@@ -4532,11 +5317,17 @@ static void serviceDump(void)
         case DUMP_BLOCK_SAFEHOME:
             step = dumpNextSafehome(&lines);
             break;
-        case DUMP_BLOCK_GEOZONE:
-            step = dumpNextGeozone(&lines);
+        case DUMP_BLOCK_WP:
+            step = dumpNextWaypoints(&lines);
             break;
-        case DUMP_BLOCK_GEOZONE_VERTICES:
-            step = dumpNextGeozoneVertices(&lines);
+        case DUMP_BLOCK_FWAPPROACH:
+            step = dumpNextFwApproach(&lines);
+            break;
+        case DUMP_BLOCK_OSD_LAYOUT:
+            step = dumpNextOsdLayout(&lines);
+            break;
+        case DUMP_BLOCK_BATTERY_PROFILE:
+            step = dumpNextBatteryProfile(&lines);
             break;
         case DUMP_BLOCK_SET:
             step = dumpNextSet(&lines);
@@ -4642,6 +5433,9 @@ static void writeSerialError(const char *text)
  * bindings plus the live serialConfig and beeper state.  It is compile-time
  * state, so it is deliberately absent from dump/diff.
  */
+extern const pinPlan_t *pinPlanGet(void) __attribute__((weak));
+extern int8_t pinPlanPwmSlotPin(uint8_t slot) __attribute__((weak));
+
 #define RESOURCE_NAME_MAX  24
 #define RESOURCE_LINE_MAX  96
 
@@ -4683,80 +5477,116 @@ static void resourceAddUartClaim(resourceClaim_t *claim, uint8_t port, bool tx)
 
 static void resourceClaimPin(int pin, resourceClaim_t *claim)
 {
+    const pinPlan_t *plan = pinPlanGet != NULL ? pinPlanGet() : NULL;
+    bool usePlan = plan != NULL && plan->valid && pinPlanPwmSlotPin != NULL;
+
     memset(claim, 0, sizeof(*claim));
 
-    for (uint8_t i = 0; i < outputSlotCount(); ++i) {
-        if (outputSlotPin(i) == pin) {
-            const char *owner =
-                outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR ? "MOTOR" : "SERVO";
-            resourceAddClaim(claim, owner, (int)i + 1, "OUT");
+    if (usePlan) {
+        for (uint8_t i = 0; i < outputSlotCount(); ++i) {
+            if (pinPlanPwmSlotPin(i) == pin) {
+                const char *owner = outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR
+                                        ? "MOTOR"
+                                        : "SERVO";
+                resourceAddClaim(claim, owner, (int)i + 1, "OUT");
+            }
         }
-    }
-
+        for (uint8_t i = 0; i < PIN_PLAN_UART_COUNT; ++i) {
+            if (plan->uartTxEnabled[i] && plan->uartTx[i] == pin) {
+                resourceAddUartClaim(claim, i, true);
+            }
+            if (plan->uartRxEnabled[i] && plan->uartRx[i] == pin) {
+                resourceAddUartClaim(claim, i, false);
+            }
+        }
+        if (plan->i2cSda == pin) {
+            resourceAddClaim(claim, "I2C", 1, "SDA");
+        }
+        if (plan->i2cScl == pin) {
+            resourceAddClaim(claim, "I2C", 1, "SCL");
+        }
+        for (uint8_t i = ADC_CHN_1; i < ADC_CHN_COUNT; ++i) {
+            if (plan->adcPins[i] == pin) {
+                resourceAddClaim(claim, "ADC", (int)i, "IN");
+            }
+        }
+        if (plan->statusLed == pin) {
+            resourceAddClaim(claim, "STATUS LED", 0, "");
+        }
+        if (plan->ledStrip == pin) {
+            resourceAddClaim(claim, "LED STRIP", 0, "");
+        }
+    } else {
+        for (uint8_t i = 0; i < outputSlotCount(); ++i) {
+            if (outputSlotPin(i) == pin) {
+                const char *owner = outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR
+                                        ? "MOTOR"
+                                        : "SERVO";
+                resourceAddClaim(claim, owner, (int)i + 1, "OUT");
+            }
+        }
 #ifdef TARGET_PORT0_TX
-    if (pin == TARGET_PORT0_TX) {
-        resourceAddUartClaim(claim, 0, true);
-    }
+        if (pin == TARGET_PORT0_TX) {
+            resourceAddUartClaim(claim, 0, true);
+        }
 #endif
 #ifdef TARGET_PORT0_RX
-    if (pin == TARGET_PORT0_RX) {
-        resourceAddUartClaim(claim, 0, false);
-    }
+        if (pin == TARGET_PORT0_RX) {
+            resourceAddUartClaim(claim, 0, false);
+        }
 #endif
 #ifdef TARGET_PORT1_TX
-    if (pin == TARGET_PORT1_TX) {
-        resourceAddUartClaim(claim, 1, true);
-    }
+        if (pin == TARGET_PORT1_TX) {
+            resourceAddUartClaim(claim, 1, true);
+        }
 #endif
 #ifdef TARGET_PORT1_RX
-    if (pin == TARGET_PORT1_RX) {
-        resourceAddUartClaim(claim, 1, false);
-    }
+        if (pin == TARGET_PORT1_RX) {
+            resourceAddUartClaim(claim, 1, false);
+        }
 #endif
 #ifdef TARGET_PORT2_TX
-    if (pin == TARGET_PORT2_TX) {
-        resourceAddUartClaim(claim, 2, true);
-    }
+        if (pin == TARGET_PORT2_TX) {
+            resourceAddUartClaim(claim, 2, true);
+        }
 #endif
 #ifdef TARGET_PORT2_RX
-    if (pin == TARGET_PORT2_RX) {
-        resourceAddUartClaim(claim, 2, false);
-    }
+        if (pin == TARGET_PORT2_RX) {
+            resourceAddUartClaim(claim, 2, false);
+        }
 #endif
-
 #ifdef TARGET_I2C_SDA
-    if (pin == TARGET_I2C_SDA) {
-        resourceAddClaim(claim, "I2C", 1, "SDA");
-    }
+        if (pin == TARGET_I2C_SDA) {
+            resourceAddClaim(claim, "I2C", 1, "SDA");
+        }
 #endif
 #ifdef TARGET_I2C_SCL
-    if (pin == TARGET_I2C_SCL) {
-        resourceAddClaim(claim, "I2C", 1, "SCL");
-    }
+        if (pin == TARGET_I2C_SCL) {
+            resourceAddClaim(claim, "I2C", 1, "SCL");
+        }
 #endif
-
 #ifdef TARGET_LP_UART_TX
-    if (TARGET_LP_UART_TX_ENABLE && TARGET_LP_UART_TX >= 0 &&
-        pin == TARGET_LP_UART_TX) {
-        resourceAddClaim(claim, "SERIAL", 3, "UART TX");
-    }
+        if (TARGET_LP_UART_TX_ENABLE && TARGET_LP_UART_TX >= 0 &&
+            pin == TARGET_LP_UART_TX) {
+            resourceAddClaim(claim, "SERIAL", 3, "UART TX");
+        }
 #endif
 #ifdef TARGET_LP_UART_RX
-    if (TARGET_LP_UART_RX >= 0 && pin == TARGET_LP_UART_RX) {
-        resourceAddClaim(claim, "SERIAL", 3, "UART RX");
-    }
+        if (TARGET_LP_UART_RX >= 0 && pin == TARGET_LP_UART_RX) {
+            resourceAddClaim(claim, "SERIAL", 3, "UART RX");
+        }
 #endif
-
 #ifdef TARGET_STATUS_LED_GPIO
-    if (pin == TARGET_STATUS_LED_GPIO) {
-        resourceAddClaim(claim, "STATUS LED", 0, "");
-    }
+        if (pin == TARGET_STATUS_LED_GPIO) {
+            resourceAddClaim(claim, "STATUS LED", 0, "");
+        }
 #endif
 #ifdef TARGET_LED_STRIP_GPIO
-    if (pin == TARGET_LED_STRIP_GPIO) {
-        resourceAddClaim(claim, "LED STRIP", 0, "");
-    }
+        if (pin == TARGET_LED_STRIP_GPIO) {
+            resourceAddClaim(claim, "LED STRIP", 0, "");
+        }
 #endif
+    }
 
     {
         int32_t beeperEnabled = 0;

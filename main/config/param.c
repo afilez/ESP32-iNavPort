@@ -45,7 +45,7 @@ static const char *const s_portFunctionNames[] = {
     "NONE",
     "MSP",
     "SERIAL_RX",
-    "IBUS_ESC",
+    "IBUS_MASTER",
     "GNSS",
     "ESC_SENSOR",
     "SBUS_OUTPUT",
@@ -124,7 +124,7 @@ static const char *const s_pitotHardwareNames[] = {
 
 static const char *const s_rangefinderHardwareNames[] = {
     "NONE", "SRF10", "VL53L0X", "MSP", "BENEWAKE", "VL53L1X", "US42",
-    "TOF10120_I2C", "FAKE",
+    "TOF10120_I2C", "FAKE", "TERARANGER_EVO", "USD1_V0", "NRA",
 };
 
 static const char *const s_opflowHardwareNames[] = {
@@ -195,6 +195,46 @@ static const paramEnum_t s_dynamicNotchModeEnum = {
  */
 static const char *const s_offOnNames[] = {
     "OFF", "ON",
+};
+
+/* iNav 8.0 battery_config_structs.h:25-43 value names.  FAKE stays in the
+ * current-sensor enum for parity but has no source in this firmware. */
+static const char *const s_voltageSensorNames[] = {
+    "NONE",
+    "ADC",
+    "ESC",
+};
+
+static const paramEnum_t s_voltageSensorEnum = {
+    s_voltageSensorNames,
+    (uint16_t)(sizeof(s_voltageSensorNames) /
+               sizeof(s_voltageSensorNames[0])),
+};
+
+static const char *const s_currentSensorNames[] = {
+    "NONE",
+    "ADC",
+    "VIRTUAL",
+    "FAKE",
+    "ESC",
+    "HALL_ADC",
+};
+
+static const paramEnum_t s_currentSensorEnum = {
+    s_currentSensorNames,
+    (uint16_t)(sizeof(s_currentSensorNames) /
+               sizeof(s_currentSensorNames[0])),
+};
+
+static const char *const s_batVoltageSourceNames[] = {
+    "RAW",
+    "SAG_COMP",
+};
+
+static const paramEnum_t s_batVoltageSourceEnum = {
+    s_batVoltageSourceNames,
+    (uint16_t)(sizeof(s_batVoltageSourceNames) /
+               sizeof(s_batVoltageSourceNames[0])),
 };
 
 static const paramEnum_t s_offOnEnum = {
@@ -380,11 +420,10 @@ static const paramEnum_t s_rthOffOnEnum = {
 };
 
 /*
- * iNav 8.0.0 lookup tables for the appended Advanced Tuning block and the
- * geozone selection settings (settings.yaml:57-58,157-159,165-167,171-179,
- * 183-191,207-211,2529,2519,2753,2770,2652,2587,2563,3049,4387-4426).
- * Index N is the stored parameter value; only the MSP2/CLI enum surfaces use
- * count-1 as their bound.
+ * iNav 8.0.0 lookup tables for the appended Advanced Tuning block
+ * (settings.yaml:57-58,157-159,165-167,171-179,183-191,207-211,2529,2519,
+ * 2753,2770,2652,2587,2563,3049).  Index N is the stored parameter value; only
+ * the MSP2/CLI enum surfaces use count-1 as their bound.
  */
 static const char *const s_navUserControlModeNames[] = {
     "ATTI", "CRUISE",
@@ -456,26 +495,6 @@ static const paramEnum_t s_navWpMissionRestartEnum = {
                / sizeof(s_navWpMissionRestartNames[0])),
 };
 
-static const char *const s_geozoneSafehomeZoneActionNames[] = {
-    "NONE", "AVOID", "POS_HOLD", "RTH",
-};
-
-static const paramEnum_t s_geozoneSafehomeZoneActionEnum = {
-    s_geozoneSafehomeZoneActionNames,
-    (uint16_t)(sizeof(s_geozoneSafehomeZoneActionNames)
-               / sizeof(s_geozoneSafehomeZoneActionNames[0])),
-};
-
-static const char *const s_geozoneNoWayHomeActionNames[] = {
-    "RTH", "EMRG_LAND",
-};
-
-static const paramEnum_t s_geozoneNoWayHomeActionEnum = {
-    s_geozoneNoWayHomeActionNames,
-    (uint16_t)(sizeof(s_geozoneNoWayHomeActionNames)
-               / sizeof(s_geozoneNoWayHomeActionNames[0])),
-};
-
 /*
  * Enum metadata is bound by parameter name; the value, bounds and default stay
  * in param_defaults.c, so the two tables cannot disagree about a value.
@@ -506,6 +525,9 @@ static const paramEnumBinding_t s_enumBindings[] = {
     {"i2c_speed", &s_i2cSpeedEnum},
     {"dynamic_gyro_notch_mode", &s_dynamicNotchModeEnum},
     {"ledstrip_visual_beeper", &s_offOnEnum},
+    {"vbat_meter_type", &s_voltageSensorEnum},
+    {"current_meter_type", &s_currentSensorEnum},
+    {"bat_voltage_src", &s_batVoltageSourceEnum},
     {"feature_beeper", &s_offOnEnum},
     {"feature_status_led", &s_offOnEnum},
 #endif
@@ -537,15 +559,12 @@ static const paramEnumBinding_t s_enumBindings[] = {
     {"nav_overrides_motor_stop", &s_navOverridesMotorStopEnum},
     {"nav_fw_wp_turn_smoothing", &s_navFwWpTurnSmoothingEnum},
     {"nav_wp_mission_restart", &s_navWpMissionRestartEnum},
-    {"geozone_safehome_zone_action", &s_geozoneSafehomeZoneActionEnum},
-    {"geozone_no_way_home_action", &s_geozoneNoWayHomeActionEnum},
     {"nav_fw_allow_manual_thr_increase", &s_offOnEnum},
     {"nav_fw_soaring_motor_stop", &s_offOnEnum},
     {"nav_mc_wp_slowdown", &s_offOnEnum},
     {"nav_rth_climb_ignore_emerg", &s_offOnEnum},
     {"nav_rth_tail_first", &s_offOnEnum},
     {"nav_wp_load_on_boot", &s_offOnEnum},
-    {"geozone_safehome_as_inclusive", &s_offOnEnum},
 };
 
 static char lowerAscii(char c)
@@ -788,7 +807,8 @@ bool paramInit(void)
 
     s_count = 0;
     s_initialized = false;
-    s_changeCount = 0;
+    /* Monotonic: cached snapshots survive a re-init and must refresh. */
+    s_changeCount++;
     for (int i = 0; i < PARAM_MAX_ENTRIES; ++i) {
         s_channelFallbackLogged[i] = false;
     }

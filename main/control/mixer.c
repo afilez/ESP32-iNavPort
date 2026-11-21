@@ -113,6 +113,27 @@ uint8_t motorMixerRuleCount(void)
     return count;
 }
 
+uint8_t mixerGetRequiredMotorOutputs(void)
+{
+    return motorMixerRuleCount();
+}
+
+uint8_t mixerGetRequiredServoOutputs(void)
+{
+    const servoMixer_t *rules = mixerActiveRules();
+    uint8_t count = mixerLoadTable();
+    uint8_t required = 0;
+
+    for (uint8_t i = 0; i < count; ++i) {
+        uint8_t target = (uint8_t)(rules[i].targetChannel + 1u);
+
+        if (target > required) {
+            required = target;
+        }
+    }
+    return required;
+}
+
 void loadCustomServoMixer(void)
 {
     for (uint8_t i = 0; i < MAX_SERVO_RULES; ++i) {
@@ -303,12 +324,30 @@ void mixerApply(const rcChannels_t *rc, const controlSetpoint_t *ctl,
     s_servoOutputCount = MAX_SUPPORTED_SERVOS;
 }
 
+/* Cached like rc_output.c: iNav reads the PG struct, not a string-keyed
+ * linear scan, on every mixer pass. */
+static uint32_t s_mixCfgChange;
+static int32_t s_mixMinCommand;
+static int32_t s_mixMaxThrottle;
+
+static void mixerRefreshConfig(void)
+{
+    uint32_t change = paramChangeCount();
+
+    if (change == s_mixCfgChange) {
+        return;
+    }
+    s_mixCfgChange = change;
+    s_mixMinCommand = 0;
+    s_mixMaxThrottle = 0;
+    (void)paramGet("min_command", &s_mixMinCommand);
+    (void)paramGet("max_throttle", &s_mixMaxThrottle);
+}
+
 static uint16_t mmixMotorZeroUs(void)
 {
-    int32_t value = 0;
-
-    (void)paramGet("min_command", &value);
-    return (uint16_t)value;
+    mixerRefreshConfig();
+    return (uint16_t)s_mixMinCommand;
 }
 
 uint16_t mixerMinCommandUs(void)
@@ -318,11 +357,12 @@ uint16_t mixerMinCommandUs(void)
 
 static bool mmixReadRange(int32_t *minUs, int32_t *maxUs)
 {
-    int32_t low = 0;
-    int32_t high = 0;
+    int32_t low;
+    int32_t high;
 
-    (void)paramGet("min_command", &low);
-    (void)paramGet("max_throttle", &high);
+    mixerRefreshConfig();
+    low = s_mixMinCommand;
+    high = s_mixMaxThrottle;
     if (high <= low) {
         return false;
     }

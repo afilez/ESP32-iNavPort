@@ -178,6 +178,12 @@ extern servoParam_t servoParams[MAX_SUPPORTED_SERVOS];
  */
 uint8_t mixerLoadTable(void);
 
+/* Active mixer demand, not the target's candidate slot count.  Motor count is
+ * the effective motor rules; servo count is the highest configured target
+ * channel plus one.  The pin plan requests only these outputs. */
+uint8_t mixerGetRequiredMotorOutputs(void);
+uint8_t mixerGetRequiredServoOutputs(void);
+
 /* Effective motor rule count of the active motor profile: the index of the
  * first rule with throttle == 0 (iNav's mmix terminal test).  The PWM output
  * count is motors + servos, clamped to the target's slot pool; the pool is a
@@ -263,7 +269,7 @@ void mixerApplyDisarmedOverride(bool armed, uint16_t *motorUs,
  * table at runtime and the host tests assert it directly, so the behaviour
  * cannot drift from the documented rows.
  *
- * Provenance (official iNav 8.0.0, third_party/inav-8.0.0):
+ * Provenance (official iNav 8.0.0, /home/felix/Downloads/inav):
  *   - motor slots: flight/mixer.c:262-265 seeds motor_disarmed[] from the motor
  *     zero command; flight/mixer.c:505-516 (mixTable) writes motor_disarmed[]
  *     while disarmed.  Project: TARGET_THROTTLE_ZERO_US for the target's slot

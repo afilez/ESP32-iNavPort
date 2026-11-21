@@ -17,6 +17,8 @@
 
 extern bool halI2cIsReady(void) __attribute__((weak));
 extern bool paramGet(const char *name, int32_t *out) __attribute__((weak));
+extern uint8_t mixerGetRequiredMotorOutputs(void) __attribute__((weak));
+extern uint8_t mixerGetRequiredServoOutputs(void) __attribute__((weak));
 
 typedef struct {
     pinOwner_t    owner;
@@ -81,6 +83,9 @@ static void initPlan(pinPlan_t *plan)
     for (size_t i = 0; i < PIN_RESOURCE_MAX_OUTPUTS; ++i) {
         plan->pwmSlotPins[i] = -1;
     }
+    for (size_t i = 0; i < ADC_CHN_COUNT; ++i) {
+        plan->adcPins[i] = -1;
+    }
     plan->i2cSda = -1;
     plan->i2cScl = -1;
     plan->statusLed = -1;
@@ -97,6 +102,11 @@ static void applyClaim(pinPlan_t *plan, const pinPlanRequest_t *req)
     case PIN_OWNER_UART_RX:
         plan->uartRx[req->index] = req->pin;
         plan->uartRxEnabled[req->index] = true;
+        break;
+    case PIN_OWNER_ADC:
+        if (req->index > ADC_CHN_NONE && req->index < ADC_CHN_COUNT) {
+            plan->adcPins[req->index] = req->pin;
+        }
         break;
     case PIN_OWNER_I2C:
         if (req->index == 0u) {
@@ -131,6 +141,12 @@ static void releaseClaim(pinPlan_t *plan, int8_t pin, const pinClaim_t *claim)
             plan->uartRx[claim->index] == pin) {
             plan->uartRx[claim->index] = -1;
             plan->uartRxEnabled[claim->index] = false;
+        }
+        break;
+    case PIN_OWNER_ADC:
+        if (claim->index > ADC_CHN_NONE && claim->index < ADC_CHN_COUNT &&
+            plan->adcPins[claim->index] == pin) {
+            plan->adcPins[claim->index] = -1;
         }
         break;
     case PIN_OWNER_I2C:
@@ -174,6 +190,12 @@ static bool validateRequest(const pinPlanRequest_t *req, char *err,
          req->owner == PIN_OWNER_UART_RX) &&
         (uint32_t)req->index >= PIN_PLAN_UART_COUNT) {
         return fail(err, errLen, "Pin %d request %s[%u] has invalid UART port",
+                    (int)req->pin, pinOwnerName(req->owner),
+                    (unsigned)req->index);
+    }
+    if (req->owner == PIN_OWNER_ADC &&
+        (req->index <= ADC_CHN_NONE || req->index >= ADC_CHN_COUNT)) {
+        return fail(err, errLen, "Pin %d request %s[%u] has invalid ADC channel",
                     (int)req->pin, pinOwnerName(req->owner),
                     (unsigned)req->index);
     }
@@ -384,6 +406,47 @@ static bool addUartRequests(pinPlanRequest_t *requests, size_t maxRequests,
     return true;
 }
 
+static bool addAdcRequests(pinPlanRequest_t *requests, size_t maxRequests,
+                           size_t *count, char *err, size_t errLen)
+{
+    static const char *const channelParams[] = {
+        "vbat_adc_channel",
+        "current_adc_channel",
+    };
+
+    if (paramGet == NULL) {
+        return true;
+    }
+
+    for (size_t i = 0; i < sizeof(channelParams) / sizeof(channelParams[0]);
+         ++i) {
+        int32_t value = ADC_CHN_NONE;
+        int pin;
+
+        if (!paramGet(channelParams[i], &value) ||
+            value <= ADC_CHN_NONE) {
+            continue;
+        }
+        if (value > ADC_CHN_MAX) {
+            return fail(err, errLen,
+                        "Invalid ADC channel %ld for %s", (long)value,
+                        channelParams[i]);
+        }
+        pin = adcChannelPin((uint8_t)value);
+        if (pin < 0) {
+            return fail(err, errLen,
+                        "ADC channel %ld for %s has no pin on this board",
+                        (long)value, channelParams[i]);
+        }
+        if (!addRequest(requests, maxRequests, count, pin, PIN_OWNER_ADC,
+                        (uint8_t)value, PIN_PRIORITY_ADC, false, false, err,
+                        errLen)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool pinPlanBuild(const serialConfig_t *cfg, pinPlanRequest_t *requests,
                   size_t maxRequests, size_t *outCount, char *err,
                   size_t errLen)
@@ -509,17 +572,50 @@ bool pinPlanBuild(const serialConfig_t *cfg, pinPlanRequest_t *requests,
     }
 #endif
 
-    for (uint8_t slot = 0; slot < outputSlotCount(); ++slot) {
-        uint8_t domain = outputSlotDomain(slot);
-        pinOwner_t owner = domain == OUTPUT_DOMAIN_MOTOR ? PIN_OWNER_MOTOR
-                                                        : PIN_OWNER_SERVO;
-        pinPriority_t priority = domain == OUTPUT_DOMAIN_MOTOR
-                                     ? PIN_PRIORITY_MOTOR
-                                     : PIN_PRIORITY_SERVO;
+    if (!addAdcRequests(requests, maxRequests, outCount, err, errLen)) {
+        return false;
+    }
 
-        if (!addRequest(requests, maxRequests, outCount, outputSlotPin(slot),
-                        owner, slot, priority, false, false, err, errLen)) {
-            return false;
+    {
+        uint8_t motorNeeded =
+            mixerGetRequiredMotorOutputs != NULL
+                ? mixerGetRequiredMotorOutputs()
+#ifdef TARGET_MOTOR_OUTPUT_COUNT
+                : TARGET_MOTOR_OUTPUT_COUNT;
+#else
+                : 1u;
+#endif
+        uint8_t servoNeeded =
+            mixerGetRequiredServoOutputs != NULL
+                ? mixerGetRequiredServoOutputs()
+                : outputSlotCount();
+        uint8_t motorSeen = 0;
+        uint8_t servoSeen = 0;
+
+        for (uint8_t slot = 0; slot < outputSlotCount(); ++slot) {
+            uint8_t domain = outputSlotDomain(slot);
+            pinOwner_t owner;
+            pinPriority_t priority;
+
+            if (domain == OUTPUT_DOMAIN_MOTOR) {
+                if (motorSeen++ >= motorNeeded) {
+                    continue;
+                }
+                owner = PIN_OWNER_MOTOR;
+                priority = PIN_PRIORITY_MOTOR;
+            } else {
+                if (servoSeen++ >= servoNeeded) {
+                    continue;
+                }
+                owner = PIN_OWNER_SERVO;
+                priority = PIN_PRIORITY_SERVO;
+            }
+
+            if (!addRequest(requests, maxRequests, outCount,
+                            outputSlotPin(slot), owner, slot, priority, false,
+                            false, err, errLen)) {
+                return false;
+            }
         }
     }
 
@@ -580,6 +676,15 @@ int8_t pinPlanPwmSlotPin(uint8_t slot)
         return -1;
     }
     return s_plan.pwmSlotPins[slot];
+}
+
+int8_t pinPlanAdcPin(uint8_t channel)
+{
+    if (!s_plan.valid || channel <= ADC_CHN_NONE ||
+        channel >= ADC_CHN_COUNT) {
+        return -1;
+    }
+    return s_plan.adcPins[channel];
 }
 
 #if defined(PIN_PLAN_TEST_HOOKS)

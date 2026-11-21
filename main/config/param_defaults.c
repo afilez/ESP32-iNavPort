@@ -34,6 +34,24 @@
 #define TARGET_MAG_ALIGN_YAW 0
 #endif
 
+/*
+ * Target-selected battery/ADC defaults.  A target without ADC capability
+ * (FC_S3_GY87 today) sets these to NONE so no build can select a nonexistent
+ * channel.
+ */
+#ifndef TARGET_VBAT_ADC_CHANNEL_DEFAULT
+#define TARGET_VBAT_ADC_CHANNEL_DEFAULT 0
+#endif
+#ifndef TARGET_CURRENT_ADC_CHANNEL_DEFAULT
+#define TARGET_CURRENT_ADC_CHANNEL_DEFAULT 0
+#endif
+#ifndef TARGET_VBAT_METER_TYPE_DEFAULT
+#define TARGET_VBAT_METER_TYPE_DEFAULT 0
+#endif
+#ifndef TARGET_CURRENT_METER_TYPE_DEFAULT
+#define TARGET_CURRENT_METER_TYPE_DEFAULT 0
+#endif
+
 #define MODE_CONDITION(n, boxValue, auxValue, startValue, endValue) \
     { "mode_activation_" #n "_box",   PARAM_DEF_U8, (boxValue),   0, 255, "-" }, \
     { "mode_activation_" #n "_aux",   PARAM_DEF_U8, (auxValue),   0, 11,  "-" }, \
@@ -41,8 +59,8 @@
     { "mode_activation_" #n "_end",   PARAM_DEF_U8, (endValue),   0, 48,  "-" },
 
 const paramDefault_t g_paramDefaults[] = {
-    { "att_kp",        PARAM_DEF_Q16, 32768, INT32_MIN, INT32_MAX, "-" },
-    { "att_ki",        PARAM_DEF_Q16, 1311,  INT32_MIN, INT32_MAX, "-" },
+    { "att_kp",        PARAM_DEF_Q16, 13107, INT32_MIN, INT32_MAX, "-" },
+    { "att_ki",        PARAM_DEF_Q16, 328,   INT32_MIN, INT32_MAX, "-" },
     { "att_accel_lpf", PARAM_DEF_Q15, 7282,  INT32_MIN, INT32_MAX, "ratio" },
     { "att_yaw_ref",   PARAM_DEF_I32, 0,     -18000,    18000,     "cdeg" },
 #ifndef PARAM_DEFAULTS_NO_MIXER
@@ -138,6 +156,9 @@ const paramDefault_t g_paramDefaults[] = {
     { "failsafe_min_distance",           PARAM_DEF_I32, 0,    0,   65000, "cm" },
     { "failsafe_min_distance_procedure", PARAM_DEF_U8,  1,    0,   3,    "-" },
     { "failsafe_mission_delay",          PARAM_DEF_I32, 0,    -1,  600,  "s" },
+    { "fixed_wing_auto_arm",           PARAM_DEF_U8,  0,   0,   1,    "-" },
+    { "disarm_always",                 PARAM_DEF_U8,  1,   0,   1,    "-" },
+    { "switch_disarm_delay",           PARAM_DEF_U16, 250, 0, 1000, "ms" },
     /*
      * iNav Configurator boot probe.  PG_GENERAL_SETTINGS 1019
      * (parameter_group_ids.h:109); settings.yaml:1512-1519 declares it U8
@@ -152,20 +173,26 @@ const paramDefault_t g_paramDefaults[] = {
      * (inav-6.0/src/main/fc/settings.yaml:897-1040,
      * src/main/config/parameter_group_ids.h:30,66).
      *
-     * Only the meter selection and the calibration/threshold values are
-     * stored.  The board has no voltage or current sensor, so the measurement
-     * path keeps reporting zero; these parameters exist so the Configurator's
-     * battery page round-trips instead of writing into nothing.
+     * Only the meter selection, the ADC channel selection and the
+     * calibration/threshold values are stored.  The parameter table is the
+     * writable owner; batteryMetersConfig is a runtime projection.
      *
-     * Appended after applied_defaults so the stored blob stays a prefix and
-     * paramVersion() stays 9.
+     * Appended after applied_defaults so earlier indexes stay stable for the
+     * parameter-prefix migration.  The row count changes, so a v33 blob from
+     * before this block is rejected as a whole (no migration path).
      */
-    { "vbat_meter_type",        PARAM_DEF_U8,  0, 0,     2,          "-" },
-    { "vbat_scale",             PARAM_DEF_U16, 0, 0,     65535,      "-" },
-    { "current_meter_scale",    PARAM_DEF_I32, 0, -10000, 10000,     "-" },
-    { "current_meter_offset",   PARAM_DEF_I32, 0, -32768, 32767,     "mV" },
-    { "current_meter_type",     PARAM_DEF_U8,  0, 0,     2,          "-" },
+    { "vbat_meter_type",        PARAM_DEF_U8,  TARGET_VBAT_METER_TYPE_DEFAULT,
+      0, 2, "-" },
+    { "vbat_scale",             PARAM_DEF_U16, 1076, 0, 65535,       "-" },
+    { "current_meter_scale",    PARAM_DEF_I32, 376, -10000, 10000,   "-" },
+    { "current_meter_offset",   PARAM_DEF_I32, 1, -32768, 32767,     "mV" },
+    { "current_meter_type",     PARAM_DEF_U8,  TARGET_CURRENT_METER_TYPE_DEFAULT,
+      0, 5, "-" },
     { "bat_voltage_src",        PARAM_DEF_U8,  0, 0,     1,          "-" },
+    { "vbat_adc_channel",       PARAM_DEF_U8, TARGET_VBAT_ADC_CHANNEL_DEFAULT,
+      0, 2, "-" },
+    { "current_adc_channel",    PARAM_DEF_U8, TARGET_CURRENT_ADC_CHANNEL_DEFAULT,
+      0, 2, "-" },
     { "bat_cells",              PARAM_DEF_U8,  0, 0,     12,         "-" },
     { "vbat_cell_detect_voltage", PARAM_DEF_U16, 425, 100, 500,      "0.01V" },
     { "vbat_max_cell_voltage",  PARAM_DEF_U16, 420, 100, 500,        "0.01V" },
@@ -357,7 +384,7 @@ const paramDefault_t g_paramDefaults[] = {
      * at the tail and outside the mixer guard so the reduced console fixture
      * (PARAM_DEFAULTS_NO_MIXER) still sees them.  motor_pwm_protocol defaults
      * to STANDARD here, a deliberate deviation from iNav's ONESHOT125: this
-     * firmware only implements STANDARD, see docs/fc/requirements-output-feature.md.
+     * firmware only implements STANDARD, see docs/archive/fc/requirements-output-feature.md.
      * Values follow the settings.yaml:31-32 table order, so DSHOT600 is 6.
      */
     { "motor_pwm_protocol", PARAM_DEF_U8,  0,     0,     6,     "-" },
@@ -413,9 +440,10 @@ const paramDefault_t g_paramDefaults[] = {
       INT32_MAX, "-" },
     /*
      * iNav 8.0 PG_RC_CONTROLS_CONFIG and PG_RX_CONFIG (settings.yaml:1943-1953,
-     * 764-768).  Appended so an older blob's parameter payload stays a strict
-     * prefix.  airmode_type is the CLI view of rcControlsConfig.airmodeHandlingType
-     * and rx_min_usec writes rxConfig.mincheck; both are the single owner.
+     * 757-766).  Appended so an older blob's parameter payload stays a strict
+     * prefix.  airmode_type is the CLI view of
+     * rcControlsConfig.airmodeHandlingType; rx_min_usec is the lower end of
+     * the pulse-validity window.
      */
     { "airmode_type",        PARAM_DEF_U8,  0,     0,     2,     "-" },
     { "airmode_throttle_threshold", PARAM_DEF_U16, 1150, 1000, 2000, "us" },
@@ -498,7 +526,7 @@ const paramDefault_t g_paramDefaults[] = {
     { "nav_fw_manual_climb_rate",  PARAM_DEF_U16, 300, 10, 2500, "cm/s" },
     { "nav_fw_climb_angle",        PARAM_DEF_U8,  20,  5,  80,  "deg" },
     { "nav_fw_dive_angle",         PARAM_DEF_U8,  15,  5,  80,  "deg" },
-    { "nav_fw_alt_control_response", PARAM_DEF_U8, 20, 5, 100, "%" },
+    { "nav_fw_alt_control_response", PARAM_DEF_U8, 40, 5, 100, "%" },
     { "nav_fw_control_smoothness", PARAM_DEF_U8,  0,   0,  9,   "-" },
     /* iNav battery-profile nav.fw throttle group (task 8.2). */
     { "nav_fw_cruise_thr",         PARAM_DEF_U16, 1400, 1000, 2000, "us" },
@@ -510,9 +538,10 @@ const paramDefault_t g_paramDefaults[] = {
     { "nav_fw_allow_manual_thr_increase", PARAM_DEF_U8, 0, 0, 1, "-" },
     { "nav_min_ground_speed",      PARAM_DEF_U8,  7,   6,  50,  "m/s" },
     { "nav_fw_bank_angle",         PARAM_DEF_U8,  35,  5,  80,  "deg" },
-    { "nav_fw_pos_z_p",                PARAM_DEF_U8, 40, 0, 255, "-" },
+    { "nav_fw_pos_z_p",                PARAM_DEF_U8, 30, 0, 255, "-" },
     { "nav_fw_pos_z_i",                PARAM_DEF_U8, 5, 0, 255, "-" },
     { "nav_fw_pos_z_d",                PARAM_DEF_U8, 10, 0, 255, "-" },
+    { "nav_fw_pos_z_ff",               PARAM_DEF_U8, 10, 0, 255, "-" },
     { "nav_fw_pos_xy_p",               PARAM_DEF_U8, 75, 0, 255, "-" },
     { "nav_fw_pos_xy_i",               PARAM_DEF_U8, 5, 0, 255, "-" },
     { "nav_fw_pos_xy_d",               PARAM_DEF_U8, 8, 0, 255, "-" },
@@ -552,7 +581,7 @@ const paramDefault_t g_paramDefaults[] = {
     { "nav_fw_launch_max_altitude",    PARAM_DEF_U16, 0, 0, 60000, "cm" },
     { "nav_fw_launch_climb_angle",     PARAM_DEF_U8, 18, 5, 45, "deg" },
     { "nav_fw_launch_manual_throttle", PARAM_DEF_U8, 0, 0, 1, "-" },
-    { "nav_fw_launch_land_abort_deadband", PARAM_DEF_U16, 100, 2, 250, "cm" },
+    { "nav_fw_launch_land_abort_deadband", PARAM_DEF_U16, 100, 2, 250, "-" },
     { "nav_fw_yaw_deadband",           PARAM_DEF_U8, 0, 0, 90, "deg" },
     /* iNav PG_NAV_CONFIG general.rth_altitude (settings.yaml:2896-2901). */
     /* iNav PG_NAV_CONFIG general landing-detection/descent settings (task 10.1). */
@@ -634,13 +663,6 @@ const paramDefault_t g_paramDefaults[] = {
     { "nav_mc_hover_thr",               PARAM_DEF_U16, 1300, 1000, 2000,   "us" },
     { "nav_mc_manual_climb_rate",       PARAM_DEF_U16, 200,  10,  2000,    "cm/s" },
     { "nav_mc_wp_slowdown",             PARAM_DEF_U8,  1,    0,   1,       "-" },
-    { "geozone_detection_distance",     PARAM_DEF_U32, 50000, 0,   1000000, "cm" },
-    { "geozone_avoid_altitude_range",   PARAM_DEF_U32, 5000,  0,   1000000, "cm" },
-    { "geozone_mr_stop_distance",       PARAM_DEF_U32, 15000, 0,   100000,  "cm" },
-    { "geozone_safe_altitude_distance", PARAM_DEF_U32, 1000,  0,   10000,   "cm" },
-    { "geozone_no_way_home_action",     PARAM_DEF_U8,  0,    0,   1,       "-" },
-    { "geozone_safehome_zone_action",   PARAM_DEF_U8,  0,    0,   3,       "-" },
-    { "geozone_safehome_as_inclusive",  PARAM_DEF_U8,  0,    0,   1,       "-" },
 #ifndef PARAM_DEFAULTS_NO_MIXER
     /*
      * Multi-RX failsafe-channel windows (iNav 8.0 settings.yaml:786-806 and
@@ -713,6 +735,39 @@ const paramDefault_t g_paramDefaults[] = {
      * earlier storage index is unchanged.
      */
     { "servo_lpf_hz",                      PARAM_DEF_U16, 20, 0, 400, "Hz" },
+    /*
+     * iNav PG_RANGEFINDER_CONFIG use_median_filtering (settings.yaml:523-524,
+     * default OFF).  rangefinder_hardware already exists in the sensor_hardware
+     * block above, so only the missing member is appended here; re-adding it
+     * would duplicate a parameter name.
+     */
+    { "rangefinder_median_filter",         PARAM_DEF_U8,  0,  0,   1, "-" },
+    /*
+     * iNav 8.0 fc/settings.yaml:675-687 PG_RX_CONFIG: min_check (field
+     * mincheck, 1100) and max_check (field maxcheck, 1900), range
+     * PWM_RANGE_MIN..PWM_RANGE_MAX (1000..2000).  These are the RC command
+     * thresholds; rx_min_usec/rx_max_usec above remain the pulse window.
+     * Appended at the table tail so every earlier storage index is unchanged.
+     */
+    { "min_check",                         PARAM_DEF_U16, PARAM_MIN_CHECK_DEFAULT_US, 1000, 2000, "us" },
+    { "max_check",                         PARAM_DEF_U16, PARAM_MAX_CHECK_DEFAULT_US, 1000, 2000, "us" },
+    /* iNav 8.0 fc/settings.yaml:762-766: rx_max_usec, the upper end of the
+     * pulse-validity window; rx_min_usec already exists above. */
+    { "rx_max_usec",                       PARAM_DEF_U16, PARAM_RX_MAX_USEC_DEFAULT_US, 750, 2250, "us" },
+    /* iNav 8.0 fc/settings.yaml:333-338 PG_GYRO_CONFIG init_gyro_cal. */
+    { "init_gyro_cal",                     PARAM_DEF_U8,  1,   0,   1, "-" },
+    /* iNav 8.0 fc/settings.yaml:648-653 PG_BAROMETER_CONFIG baro_cal_tolerance. */
+    { "baro_cal_tolerance",                PARAM_DEF_U16, 150, 0, 1000, "cm" },
+    /* iNav 8.0 fc/settings.yaml:1678-1682 PG_IMU_CONFIG small_angle. */
+    { "small_angle",                       PARAM_DEF_U8,  25,  0, 180, "deg" },
+    /* iNav 8.0 fc/settings.yaml:1730-1735 PG_ARMING_CONFIG prearm_timeout. */
+    { "prearm_timeout",                    PARAM_DEF_U16, 10000, 0, 10000, "ms" },
+    /* iNav 8.0 fc/settings.yaml:3218-3222 PG_NAV_CONFIG fw.useFwNavYawControl. */
+    { "nav_use_fw_yaw_control",            PARAM_DEF_U8,  0,   0,   1, "-" },
+    /* iNav 8.0 fc/settings.yaml:3273-3278 PG_TELEMETRY_CONFIG
+     * ibus_telemetry_type: default 0, range 0..255.  Bit 7 is the "speed"
+     * flag; bits 0..6 select the iBUS address-table branch. */
+    { "ibus_telemetry_type",               PARAM_DEF_U8,  0,   0, 255, "-" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

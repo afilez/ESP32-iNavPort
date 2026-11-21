@@ -233,6 +233,11 @@ static const paramInavIndex_t s_inavIndex[] = {
     {848u, "nav_fw_yaw_deadband"},
     {849u, "nav_land_detect_sensitivity"},
     {850u, "nav_landing_bump_detection"},
+    {1120u, "init_gyro_cal"},
+    {1121u, "baro_cal_tolerance"},
+    {1122u, "small_angle"},
+    {1123u, "prearm_timeout"},
+    {1124u, "nav_use_fw_yaw_control"},
     {851u, "nav_land_minalt_vspd"},
     {852u, "nav_land_maxalt_vspd"},
     {853u, "nav_land_slowdown_minalt"},
@@ -275,17 +280,6 @@ static const paramInavIndex_t s_inavIndex[] = {
     {1033u, "nav_mc_hover_thr"},
     {1034u, "nav_mc_manual_climb_rate"},
     {1035u, "nav_mc_wp_slowdown"},
-    /* Setting indexes 1036..1042 are local MSP2 keys, not PG ids.  The seven
-     * rows belong to official PG_GEOZONE_CONFIG (1042), which pg_registry.c
-     * owns; reusing 1042 here would break the unique-index/round-trip
-     * invariant documented in param_inav_index.h. */
-    {1036u, "geozone_detection_distance"},
-    {1037u, "geozone_avoid_altitude_range"},
-    {1038u, "geozone_mr_stop_distance"},
-    {1039u, "geozone_safe_altitude_distance"},
-    {1040u, "geozone_no_way_home_action"},
-    {1041u, "geozone_safehome_zone_action"},
-    {1042u, "geozone_safehome_as_inclusive"},
     {1100u, "nav_rth_altitude"},
     {1101u, "nav_rth_alt_mode"},
     {1102u, "nav_rth_home_altitude"},
@@ -298,6 +292,27 @@ static const paramInavIndex_t s_inavIndex[] = {
     {1109u, "nav_rth_use_linear_descent"},
     {1110u, "nav_rth_linear_descent_start_distance"},
     {1111u, "safehome_max_distance"},
+    /* Appended by hand: iNav 8.0.0 settings.yaml:2150. The index is this
+     * firmware's own key, so a new row takes the next free value. */
+    {1112u, "nav_fw_pos_z_ff"},
+    {1113u, "fixed_wing_auto_arm"},
+    {1114u, "disarm_always"},
+    {1115u, "switch_disarm_delay"},
+    /* Appended by hand after the r73 arming block: the index is this
+     * firmware's own key, so the new row takes the next free value. */
+    {1116u, "rangefinder_median_filter"},
+    /* Appended by hand for the iNav 8.0 PG_RX_CONFIG min_check/max_check
+     * settings (fc/settings.yaml:675-687); the index is this firmware's own
+     * key, so a new row takes the next free value. */
+    {1117u, "min_check"},
+    {1118u, "max_check"},
+    /* iNav 8.0 fc/settings.yaml:762-766 rx_max_usec; next free key. */
+    {1119u, "rx_max_usec"},
+    /* iNav 8.0 fc/settings.yaml:3273-3278 ibus_telemetry_type; next free key. */
+    {1125u, "ibus_telemetry_type"},
+    /* iNav 8.0 PG_ADC_CHANNEL_CONFIG members (settings.yaml:421-447). */
+    {1126u, "vbat_adc_channel"},
+    {1127u, "current_adc_channel"},
 };
 
 const char *paramNameFromInavIndex(uint16_t index)

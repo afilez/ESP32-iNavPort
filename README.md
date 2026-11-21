@@ -20,15 +20,33 @@ one factory app partition of `0x3E0000` (3.875 MiB) at `0x20000`. There is no
 | Link | Protocol | Pins | Direction |
 |---|---|---|---|
 | UART0 | Receiver CRSF | TX GPIO16, RX GPIO17 | full duplex, 420000 |
-| UART1 | GNSS | TX GPIO0, RX GPIO1 | full duplex, 9600 |
-| LP UART | MSP airspeed sensor | RX GPIO4; TX pad GPIO5 (capability, not requested) | receive only |
+| UART1 | GNSS | TX GPIO6, RX GPIO7 | full duplex, 9600 |
+| ADC | Battery voltage/current | ADC input 1 GPIO0, input 2 GPIO1 | ADC1_CH0/CH1, 12-bit, 12 dB |
+| LP UART | MSP airspeed sensor | TX GPIO5, RX GPIO4 | full duplex, 115200 |
 | I2C | GY-87 IMU / baro / compass | SCL GPIO2, SDA GPIO3 | 400 kHz |
-| PWM 0..6 | Actuator output | GPIO20, 19, 18, 14, 9, 6, 7 | 50 Hz, range configurable (default 1000-2000 us) |
+| PWM candidates 0..8 | Actuator output | GPIO20, 19, 18, 14, 9, 0, 1, 6, 7 | 50 Hz; 0/1/6/7 only when ADC/UART1 functions are inactive |
 
 Reserved board pins: GPIO8 (WS2812 DIN), GPIO15 (status LED), GPIO13 (USB D+).
-GPIO5 is the LP UART TX pad capability; `TARGET_LP_UART_TX_ENABLE=0` leaves it
-unrequested in the default configuration. Console output and flashing use the
+GPIO5 is claimed by the LP UART TX pad (`TARGET_LP_UART_TX_ENABLE=1`), so the
+LP path is dual-duplex. Console output and flashing use the
 ESP32-C6 USB-Serial/JTAG port, so UART0 stays free for the receiver.
+
+`FC_S3_GY87` pin and port assignment:
+
+| Link | Protocol | Pins | Direction |
+|---|---|---|---|
+| UART0 | Receiver CRSF | TX GPIO43, RX GPIO44 | full duplex, 420000 |
+| UART1 | GNSS | TX GPIO1, RX GPIO2 | full duplex, 9600 |
+| I2C | GY-87 IMU / baro / compass | SCL GPIO3, SDA GPIO4 | 400 kHz |
+| UART2 | MSP airspeed sensor | TX GPIO5, RX GPIO6 | full duplex, 115200 |
+| PWM 0..6 | Actuator output | GPIO9, 10, 11, 12, 13, 8, 7 | 50 Hz, range configurable |
+| WS2812 | Onboard strip | GPIO48 | data |
+
+The S3 digital-side 9-pin mapping follows
+`docs/fc/s3-platform-float-kernel-plan.md` §3.3.2. The right-side header
+GPIO8..GPIO13 supplies six of the seven PWM slots; GPIO7 is the high-index
+slot. The back-side solder pads remain reserved and are not part of this
+binding.
 
 The receiver link is bound at runtime through the serial usage table: CRSF at
 420000, SBUS at 100000 8E2 with RX inversion, IBUS at 115200. The LP UART is
@@ -43,7 +61,8 @@ targets.
 
 `sdkconfig` and `sdkconfig.fc_c6_gy87` both select `CONFIG_TARGET_FC_C6_GY87=y`.
 `sdkconfig.fc_s3_gy87` selects `CONFIG_TARGET_FC_S3_GY87=y`; `FC_S3_GY87`
-builds but is not yet bench-validated (nothing has been flashed). `TARGET_ESP32C6`
+builds and has been flashed; it boots to the CLI at 240 MHz, but runtime/bench
+validation is still pending. `TARGET_ESP32C6`
 and `TARGET_ESP32S3` are the platform macros. The `stm32f401/` platform sources
 are retained for reference but there is no STM32 target selector and they are
 not part of the ESP-IDF build.
@@ -99,9 +118,10 @@ Post-`erase-flash` setup: re-provision the bench per `docs/fc/provisioning.md`.
 
 - `FC_C6_GY87` is the only production target; host tests and the ESP-IDF build
   are the acceptance gate.
-- `FC_S3_GY87` builds (648048-byte binary, 2026-11-17) but its runtime is
-  unverified: nothing has been flashed and no serial port has been opened. See
-  `docs/fc/evidence/ESP32S3/bringup/p01-build.md`.
+- `FC_S3_GY87` builds as esp32s3 (609840-byte binary, 2026-11-19, application
+  `-O2`); flashed on 2026-11-19 and verified to boot to the CLI at 240 MHz.
+  HIL, peripheral bench tests and flight validation are still pending. See
+  `docs/fc/evidence/ESP32S3/bringup/p02-flash-240.md`.
 - The FC entry point is `main/main.c` -> `fcMain()`; sensor, attitude, control,
   navigation, OSD, logging, MSP/CRSF telemetry and PWM output run from the FC
   scheduler.

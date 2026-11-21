@@ -4,8 +4,13 @@ Status: Stage A+B contract plus Stage C/D implementation notes and Stage E
 fixed-slot PWM output. Defines the resource model and the split between pin
 capability and the default request; Stage C implements the priority allocator,
 Stage D wires it into the UART and PWM consumers, and Stage E removes the
-compacted PWM pin pool in favour of fixed output slots. Applies to every TARGET
-on ESP32-C6 and STM32F401/F411.
+compacted PWM pin pool in favour of fixed output slots. Applies to the ESP32-C6
+and ESP32-S3 targets. The STM32F401/F411 platform sources are retained but are
+not a build target or design constraint; they may be removed if the project
+becomes ESP32-only. For now this design reserves no STM32 compatibility
+mechanism. `pin_plan`, fixed PWM slots and the LEDC/MCPWM model are
+ESP32-specific. If STM32 support is revived, it requires a separate
+`timerHardware`/AF/timer allocator; do not extend this model to STM32.
 
 ## 1. Why this document exists
 
@@ -65,6 +70,26 @@ be enabled or disabled without changing the board.
   expressed by `TARGET_LP_UART_TX_ENABLE=1`, not by redefining
   `TARGET_LP_UART_TX`.
 
+### 2.2.1 Active output demand is the request source
+
+`TARGET_OUTPUT_SLOTS` is a candidate/default request table. It is **not** a
+request for every candidate to become an active servo or motor output.
+
+The pin plan must derive the PWM request set from the active mixer:
+
+- motor requests = effective motor mixer rules;
+- servo requests = highest configured servo `targetChannel + 1`;
+- only those active slots are claimed;
+- every unused candidate slot remains `FREE` and does not participate in an
+  ADC/UART conflict.
+
+If an active PWM output loses its pin to a higher-priority request, the fixed
+slot stays unavailable and is not compacted or replaced by an extra candidate.
+If the accepted motor/servo slots are fewer than the active mixer requires,
+set `ARMING_DISABLED_PWM_OUTPUT_ERROR` and refuse arming. The `resource`
+command must render the pin plan and active output set, not the compile-time
+candidate table.
+
 ### 2.3 Priority allocation
 
 When two requests want the same pad, the allocator decides the owner. The
@@ -83,9 +108,9 @@ priority order, highest first:
 
 Notes:
 
-- SPI/I2C/ADC are listed for completeness of the model; this project has no
-  SPI or ADC drivers, and an I2C request is only real when a bus is
-  initialised.
+- SPI is listed for completeness; this project has no SPI driver.  The ADC
+  driver and `PIN_OWNER_ADC` requests now exist for the C6 battery monitor, and
+  an I2C request is only real when a bus is initialised.
 - The status LED is an exclusive reservation. It may be reclaimed only by an
   explicit rare policy, never by normal output-slot allocation.
 - The LED strip is a timer-channel request (WS2812 needs a timer/RMT-style
@@ -104,8 +129,9 @@ timer.  A pin may be moved without changing the timer group, and a channel
 may remain unusable even when its pin is free when the channel's LEDC timer
 group or MCPWM operator cannot express the requested base frequency.  Timer
 groups are derived from the fixed channel slot and requested frequency by
-`halPwmInit()`.  This differs from STM32, where a pin's alternate function
-selects `TIMx_CHy`; do not carry that model to C6.
+`halPwmInit()`.  For contrast, on STM32 a pin's alternate function selects
+`TIMx_CHy`; that model is out of scope for this ESP32-only contract. Do not
+carry either model to the other platform.
 
 ### 2.4 Consumers
 
@@ -116,10 +142,26 @@ still supplies the default request, which the plan consumes. A `SERIAL_RX`
 port requests TX optionally for CRSF/IBUS telemetry or slave replies; SBUS is
 RX-only.
 
+### 2.5 Platform scope
+
+This contract is ESP32-only: ESP32-C6 and ESP32-S3. The STM32F401/F411 sources
+under `stm32f401/` are retained but are not a build target and are not a design
+constraint. No STM32 compatibility mechanism is reserved for now: no
+`timerHardware` table, no AF/timer-channel allocator, no STM32 `hal_pwm`
+backend, and `pin_plan` does not claim to be platform-neutral.
+
+If STM32 support is revived, it must be designed separately with its own
+`timerHardware`/AF/timer-channel allocator; the fixed PWM slot model and the
+LEDC/MCPWM channel grouping must not be reused as if they were universal.
+
 ## 3. iNav mapping
 
 iNav expresses the same four layers with a compile-time mask, a tag type and a
 runtime owner record.
+
+> The STM32 examples below are iNav reference material, not a project
+> compatibility commitment. This project currently has no STM32 target
+> selector and reserves no STM32 portability layer.
 
 ### 3.1 `TARGET_IO_PORTx` masks — capability
 

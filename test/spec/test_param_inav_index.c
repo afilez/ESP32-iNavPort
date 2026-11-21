@@ -13,7 +13,11 @@
 #include <string.h>
 
 /* Changing the table requires updating this pin. */
-#define EXPECTED_ROW_COUNT 282u
+/* 275 iNav rows plus nav_fw_pos_z_ff (1112), the arming block
+ * fixed_wing_auto_arm/disarm_always/switch_disarm_delay (1113-1115),
+ * rangefinder_median_filter (1116), min_check/max_check (1117-1118),
+ * rx_max_usec (1119) and ibus_telemetry_type (1125). */
+#define EXPECTED_ROW_COUNT 291u
 
 void setUp(void)
 {
@@ -27,6 +31,35 @@ static void test_row_count_is_pinned(void)
 {
     TEST_ASSERT_EQUAL_UINT32(EXPECTED_ROW_COUNT,
                              (uint32_t)paramInavIndexCount());
+
+    /* New arming rows must round-trip at their pinned indexes. */
+    TEST_ASSERT_EQUAL_UINT16(1113u,
+                             (uint16_t)paramInavIndexForName(
+                                 "fixed_wing_auto_arm"));
+    TEST_ASSERT_EQUAL_STRING("fixed_wing_auto_arm",
+                             paramNameFromInavIndex(1113u));
+    TEST_ASSERT_EQUAL_UINT16(1114u,
+                             (uint16_t)paramInavIndexForName("disarm_always"));
+    TEST_ASSERT_EQUAL_STRING("disarm_always",
+                             paramNameFromInavIndex(1114u));
+    TEST_ASSERT_EQUAL_UINT16(1115u,
+                             (uint16_t)paramInavIndexForName(
+                                 "switch_disarm_delay"));
+    TEST_ASSERT_EQUAL_STRING("switch_disarm_delay",
+                             paramNameFromInavIndex(1115u));
+    TEST_ASSERT_EQUAL_UINT16(1117u,
+                             (uint16_t)paramInavIndexForName("min_check"));
+    TEST_ASSERT_EQUAL_STRING("min_check", paramNameFromInavIndex(1117u));
+    TEST_ASSERT_EQUAL_UINT16(1118u,
+                             (uint16_t)paramInavIndexForName("max_check"));
+    TEST_ASSERT_EQUAL_STRING("max_check", paramNameFromInavIndex(1118u));
+    TEST_ASSERT_EQUAL_UINT16(1119u,
+                             (uint16_t)paramInavIndexForName("rx_max_usec"));
+    TEST_ASSERT_EQUAL_STRING("rx_max_usec", paramNameFromInavIndex(1119u));
+    TEST_ASSERT_EQUAL_UINT16(1125u, (uint16_t)paramInavIndexForName(
+                                        "ibus_telemetry_type"));
+    TEST_ASSERT_EQUAL_STRING("ibus_telemetry_type",
+                             paramNameFromInavIndex(1125u));
 }
 
 static void test_every_row_round_trips(void)

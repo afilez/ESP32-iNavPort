@@ -88,11 +88,17 @@ idf_component_register(
         "sensors/baro_bmp180.c"
         "sensors/baro_bmp280.c"
         "sensors/barometer.c"
+        "sensors/rangefinder.c"
+        "sensors/rangefinder_virtual.c"
+        "sensors/rangefinder_msp.c"
+        "sensors/rangefinder_fake.c"
+        "sensors/diagnostics.c"
         "sensors/mag.c"
         "sensors/mag_cal.c"
         "sensors/calibration.c"
         "sensors/sensor_bus.c"
         "sensors/battery.c"
+        "sensors/adc.c"
         "sensors/esc_sensor.c"
         "nav/gnss_uart.c"
         "nav/nmea.c"
@@ -105,9 +111,6 @@ idf_component_register(
         "nav/waypoint.c"
         "nav/mission.c"
         "nav/nav.c"
-        "nav/geozone_math.c"
-        "nav/geozone.c"
-        "nav/geozone_config.c"
         "nav/safehome.c"
         "nav/alt_estimator.c"
         "nav/alt_hold.c"
@@ -137,6 +140,7 @@ idf_component_register(
         "protocol/ibus/ibus_master.c"
         "protocol/ibus/ibus_slave.c"
         "protocol/ibus/ibus_esc.c"
+        "protocol/ibus/ibus_master_service.c"
         "protocol/sbus/sbus.c"
         "protocol/sbus/sbus_output.c"
         "bridge/ibus_telemetry.c"
@@ -156,7 +160,7 @@ idf_component_register(
         "beep/feature_config.c"
         ${PLATFORM_SOURCES}
     INCLUDE_DIRS "." "math" "../hw" "${PLATFORM_INCLUDE_DIRS}"
-    REQUIRES driver ulp esp_driver_ledc esp_driver_mcpwm esp_timer esp_driver_i2c esp_driver_usb_serial_jtag esp_driver_rmt nvs_flash
+    REQUIRES driver ulp esp_adc esp_driver_ledc esp_driver_mcpwm esp_timer esp_driver_i2c esp_driver_usb_serial_jtag esp_driver_rmt nvs_flash
 )
 
 if(CONFIG_ULP_COPROC_ENABLED AND CONFIG_ULP_COPROC_TYPE_LP_CORE)
@@ -170,16 +174,16 @@ if(CONFIG_TARGET_FC_C6_GY87 OR CONFIG_TARGET_FC_S3_GY87)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE USE_AUTOTUNE_FIXED_WING=1)
 endif()
 
-# The geozone runtime/store and the rate-dynamics filter are reached only
-# through weak externs: link-guard host fixtures omit those objects, so every
-# reference site must tolerate a NULL.  A weak reference does not pull an
-# archive member, so without these anchors the firmware would link and run
-# with the features silently absent.  Force the members into the image; the
-# weak references then resolve to the real implementations.
+# The rate-dynamics filter is reached only through a weak extern: link-guard
+# host fixtures omit that object, so every reference site must tolerate a NULL.
+# A weak reference does not pull an archive member, so without this anchor the
+# firmware would link and run with the filter silently absent.  Force the
+# member into the image; the weak reference then resolves to the real
+# implementation.
 target_link_options(${COMPONENT_LIB} INTERFACE
     "-Wl,-u,rateDynamicsApply"
-    "-Wl,-u,geozoneUpdate"
-    "-Wl,-u,geozoneSetVertex"
+    "-Wl,-u,adcInit"
+    "-Wl,-u,adcGetChannel"
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Werror=all -Wno-error=unused-function -Wno-error=unused-const-variable)

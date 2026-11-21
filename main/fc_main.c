@@ -47,7 +47,6 @@
 #include "nav/fw_emergency.h"
 #include "nav/fw_launch.h"
 #include "nav/fw_throttle.h"
-#include "nav/geozone.h"
 #include "nav/gnss_uart.h"
 #include "nav/nav.h"
 #include "nav/gnss_solution.h"
@@ -59,7 +58,7 @@
 #include "protocol/msp/msp_fc.h"
 #include "osd/osd.h"
 #include "protocol/ibus/ibus_esc.h"
-#include "protocol/ibus/ibus_master.h"
+#include "protocol/ibus/ibus_master_service.h"
 #include "protocol/msp/msp_serial.h"
 #include "protocol/msp/msp_sensor.h"
 #include "protocol/sbus/sbus_output.h"
@@ -70,8 +69,13 @@
 #include "rc/stick_commands.h"
 #include "rx/rx.h"
 #include "sched/scheduler.h"
+#include "sensors/adc.h"
 #include "sensors/battery.h"
+
+/* Host/SIL fixtures that only exercise fcMain() omit the ADC driver. */
+extern bool adcInit(void) __attribute__((weak));
 #include "sensors/barometer.h"
+#include "sensors/rangefinder.h"
 #include "sensors/calibration.h"
 #include "sensors/driver_registry.h"
 #include "sensors/esc_sensor.h"
@@ -109,18 +113,41 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
  * one 14-byte burst costs ~360 us of bus time; at 500 Hz that alone was a fifth
  * of the frame budget.  A fixed-wing attitude loop does not need more.
  */
-#define FC_SENSOR_HZ       250U
+#define FC_IMU_HZ          250U
+/* Slow sensor services: the barometer start due is 100 ms and the magnetometer
+ * slot is 20 ms, so 50 Hz still services every mag period with margin. */
+#define FC_SENSOR_SLOW_HZ  50U
 #define FC_CONTROL_HZ      100U
+/*
+ * iNav runs updateWaypointsAndNavigationMode() and the navigation FSM inside
+ * taskMainPidLoop (fc_core.c:930-940), i.e. at the PID rate, not at the GNSS
+ * parse rate.  The navigation/altitude/landing block therefore gets its own
+ * slot at the control rate and is registered ahead of `control`.
+ */
+#define FC_NAV_HZ          100U
+/* GNSS parsing stays at the 9600-baud sentence rate; navigation no longer
+ * lives here. */
 #define FC_HOUSEKEEPING_HZ 10U
 #define FC_TELEMETRY_HZ    100U
 #define FC_IBUS_SERVICE_HZ 1000U
+/* iNav TASK_SERIAL: 100 Hz, LOW priority (fc_tasks.c:488-493). */
+#define FC_SERIAL_HZ       100U
+
+/* Fixed control-law period.  iNav initialises the servo filter with the
+ * nominal looptime (flight/servos.c:122,229-234); the control law uses the
+ * same period so tick jitter cannot change the gains or recompute filters. */
+#define FC_CONTROL_PERIOD_US (1000000U / FC_CONTROL_HZ)
 /* Boot-record NVS write period.  One write per minute keeps NVS wear low. */
 #define FC_BOOT_RECORD_INTERVAL_S 60U
+/* Servo autotrim keeps its own 500 ms update cadence
+ * (SERVO_AUTOTRIM_UPDATE_INTERVAL_MS, control/servo_autotrim.c:68), so a 10 Hz
+ * service polls it five times per own step; the discrete path accumulates the
+ * 100 ms dtMs and the PT1 filter uses the same dtMs. */
+#define FC_SERVO_TRIM_HZ   10U
 /* iNav fc_tasks.c:644-649 schedules the battery task at 50 Hz. */
 #define FC_BATTERY_HZ      50U
-/* iNav fc_tasks.c:755-759 schedules TASK_GEOZONE at 5 Hz. */
-#define FC_GEOZONE_HZ      5U
-_Static_assert(FC_GEOZONE_HZ == 5U, "iNav TASK_GEOZONE period is 5 Hz");
+/* iNav fc_tasks.c:580-586, TASK_RANGEFINDER desiredPeriod 70 ms. */
+#define FC_RANGEFINDER_TASK_PERIOD_MS 70U
 #define FC_ATTITUDE_HZ     250U /* matches the I2C sample rate */ /* iNav TASK_TELEMETRY checks at 500 Hz; 100 Hz is
                                  * enough for the 33 ms slot spacing */
 
@@ -154,11 +181,15 @@ static calibState_t s_lastCalibState;
 static uint32_t s_imuLastMs;
 static uint32_t s_controlLastUs;
 static bool s_controlHaveLastUs;
+static uint32_t s_controlLateTicks;
 static uint32_t s_batteryLastUs;
 static bool s_batteryHaveLastUs;
 static controlSetpoint_t s_navSetpoint;
 static bool s_navOutputValid;
 static altitudeHold_t s_altHold;
+static uint32_t s_rangefinderNextMs;
+static bool s_rxIbusSlotRegistered;
+static bool s_ibusMasterSlotRegistered;
 static fwLandingDetector_t s_landingDetector;
 static fwLaunch_t s_launch;
 static bool s_launchActive;
@@ -523,7 +554,7 @@ uint16_t mspFcSnapshotCycleTimeUs(void)
     if (mspFcTaskIntervalUs("control+console", &us)) {
         return us;
     }
-    if (mspFcTaskIntervalUs("sensor-bus", &us)) {
+    if (mspFcTaskIntervalUs("imu", &us)) {
         return us;
     }
     return 0;
@@ -537,18 +568,15 @@ uint32_t mspFcSnapshotActiveBoxes(void)
     return rcModesPackBoxModeFlags();
 }
 
-extern bool geozoneIsBlockingArming(void) __attribute__((weak));
-
 uint32_t mspFcSnapshotArmingFlags(void)
 {
-    bool armed = rcOutputIsArmed();
-
-    return mspFcComposeArmingFlags(
-        armed, IS_RC_MODE_ACTIVE(BOXFAILSAFE), failsafeArmingDisabledBySystem(),
-        !armed && failsafeArmingDisabledByRxLink(),
-        navigationIsBlockingArming(),
-        feature(FEATURE_GEOZONE) && geozoneIsBlockingArming != NULL &&
-            geozoneIsBlockingArming());
+    /*
+     * O3 owns the disable mask (iNav fc_core.c:208-300 keeps the decision and
+     * the reported reasons in one flag word), so MSP_STATUS cannot disagree
+     * with the ARM evaluation.
+     */
+    return (rcOutputIsArmed() ? MSP_FC_ARMING_FLAG_ARMED : 0u) |
+           rcOutputArmingDisableFlags();
 }
 
 bool mspFcSaveConfig(void)
@@ -605,23 +633,35 @@ static void fcApplyCalibration(void)
 }
 
 /*
- * IMU slot (FC_SENSOR_HZ).  Only the IMU read and the attitude update need this
+ * IMU slot (FC_IMU_HZ).  Only the IMU read and the attitude update need this
  * rate; the MSP airspeed poll and the bridge pump are not sensor work and were
  * moved to controlSlot() so the I2C wait is not multiplied by the sensor rate.
+ * The barometer and magnetometer services live in sensorSlowSlot().
  */
-static void sensorSlot(void *arg)
+static void imuSlot(void *arg)
 {
     (void)arg;
-    sensorBusProcess500Hz();
+    sensorBusProcessImu();
     (void)imuPoll();
     attitudeUpdate();
+}
+
+/*
+ * Slow-sensor slot (FC_SENSOR_SLOW_HZ).  The barometer and magnetometer keep
+ * their own internal due times; this task only decides how often the state
+ * machines are polled.
+ */
+static void sensorSlowSlot(void *arg)
+{
+    (void)arg;
+    sensorBusProcessSlow();
 }
 
 /*
  * Attitude integration is pure math on the last published sample
  * (attitudeUpdate() returns early when the timestamp did not change), so it can
  * run above the I2C rate without adding bus traffic
- * (docs/fc/sensor-sampling-loop-decoupling.md section 5.3).
+ * (docs/archive/fc/sensor-sampling-loop-decoupling.md section 5.3).
  */
 
 /*
@@ -768,6 +808,26 @@ static void controlMotorOutputs(bool failsafeActive)
     mixerSetMotorOutputs(motorUs, motorCount);
 }
 
+/*
+ * iNav flight/imu.c:886-889: cosTilt = 1 - 2*q1^2 - 2*q2^2, where iNav q1/q2
+ * are the x/y quaternion components (attitudeSnapshot_t.q).  Q30 input and
+ * q16 output, no float.
+ */
+static q16_t calculateCosTiltAngle_q16(void)
+{
+    attitudeSnapshot_t attitude;
+    int64_t cosQ30;
+
+    if (!attitudeGetSnapshot(&attitude) || !attitude.valid) {
+        return (q16_t)65536;
+    }
+
+    cosQ30 = (1LL << 30)
+             - 2 * ((((int64_t)attitude.q.x * attitude.q.x) >> 30))
+             - 2 * ((((int64_t)attitude.q.y * attitude.q.y) >> 30));
+    return (q16_t)((cosQ30 * 65536) >> 30);
+}
+
 static void controlSlot(void *arg)
 {
     const rcChannels_t *rc;
@@ -778,9 +838,15 @@ static void controlSlot(void *arg)
     uint32_t dtUs;
 
     (void)arg;
-#if !defined(SIL_HOST)
-    mspSerialProcess();
-#endif
+    /*
+     * iNav runs TASK_RX every scheduler cycle (fc_tasks.c:528-534 ->
+     * fc_core.c:1017-1021 -> processRx), independent of any serial port.  The
+     * receiver snapshot therefore has to be pumped here as well: a HIL
+     * session publishes its RC frame through rx/rx.c:611-624, which is
+     * unreachable if rxProcess() only runs from a configured SERIAL_RX
+     * bridge endpoint.
+     */
+    rxProcess();
     fcBridgeProcess();
     {
         magRawSample_t magRaw;
@@ -809,10 +875,27 @@ static void controlSlot(void *arg)
     rc = fcBridgeGetChannels();
     nowUs = platformMicros();
     nowMs = nowUs / 1000u;
+    if (rangefinderIsDetected() &&
+        (int32_t)(nowMs - s_rangefinderNextMs) >= 0) {
+        int32_t driverDelayMs = rangefinderUpdate();
+        uint32_t periodMs = FC_RANGEFINDER_TASK_PERIOD_MS;
+
+        (void)rangefinderProcess(calculateCosTiltAngle_q16());
+        if (driverDelayMs > (int32_t)periodMs) {
+            periodMs = (uint32_t)driverDelayMs;
+        }
+        s_rangefinderNextMs += periodMs;
+        if ((int32_t)(nowMs - s_rangefinderNextMs) >= 0) {
+            s_rangefinderNextMs = nowMs + periodMs;
+        }
+    }
     dtUs = s_controlHaveLastUs ? (nowUs - s_controlLastUs)
-                               : (1000000U / FC_CONTROL_HZ);
+                               : FC_CONTROL_PERIOD_US;
     s_controlLastUs = nowUs;
     s_controlHaveLastUs = true;
+    if (dtUs > (3U * FC_CONTROL_PERIOD_US) / 2U) {
+        s_controlLateTicks++;
+    }
     /* Explicit HIL timeout in the existing 100 Hz slot: no busy wait.  A
      * timeout drops the injected samples but leaves the O3 arm state alone. */
     hilTick(nowMs);
@@ -847,7 +930,7 @@ static void controlSlot(void *arg)
     processRcAdjustments(rc, nowUs);
     consoleSetModeStatus(controlGetMode(), s_navOutputValid,
                          attitudePtr != NULL && attitudePtr->valid);
-    controlProcess(rc, attitudePtr, dtUs);
+    controlProcess(rc, attitudePtr, FC_CONTROL_PERIOD_US);
     /*
      * iNav rc_controls.c:188-345 evaluates the stick commands after the RC
      * frame and after the arm state is known; the save-config combination is
@@ -855,12 +938,10 @@ static void controlSlot(void *arg)
      */
     stickCommandsProcess(rc, nowMs);
     /*
-     * iNav fc_core.c:948-957: servoMixer(dT) -> processServoAutotrim(dT) ->
-     * writeServos().  controlProcess() has just run the mixer, so the cached
-     * pulses are this tick's; a new `middle` only reaches the wire on the next
-     * tick, one control period later.
+     * iNav fc_core.c:948-957 orders servoMixer(dT) -> processServoAutotrim(dT)
+     * -> writeServos(); autotrim now runs in the 10 Hz `servo-trim` task, so
+     * this slot only writes the motor outputs from the fresh mixer state.
      */
-    processServoAutotrim(dtUs / 1000U);
     controlMotorOutputs(failsafeIsActive());
     sbusOutputProcess();
     fcStatusLedService(calibGetState(), failsafeIsActive());
@@ -868,6 +949,41 @@ static void controlSlot(void *arg)
     silHostTelemetry(nowMs, rc, attitudePtr, &s_navSetpoint, s_navOutputValid,
                      controlGetMode(), navGetMode(), failsafeIsActive(),
                      &s_altHold);
+#endif
+}
+
+/*
+ * Servo autotrim service (FC_SERVO_TRIM_HZ).  processServoAutotrim() only
+ * steps its discrete state machine on SERVO_AUTOTRIM_UPDATE_INTERVAL_MS (500)
+ * and the continuous PT1 integrates the supplied dtMs, so 100 ms steps are
+ * five times finer than its own cadence and keep the filter coefficient exact.
+ * iNav fc_core.c:948-957 keeps it adjacent to the mixer; here it only reads
+ * the pulses the control slot cached, so the ordering across ticks is intact.
+ */
+static void servoTrimSlot(void *arg)
+{
+    (void)arg;
+    processServoAutotrim(1000U / FC_SERVO_TRIM_HZ);
+}
+
+uint32_t fcControlLateTicks(void)
+{
+    return s_controlLateTicks;
+}
+
+/*
+ * iNav fc_tasks.c:488-493 and :109: TASK_SERIAL owns cliProcess() and the MSP
+ * port at 100 Hz on a LOW priority.  Keeping console/USB I/O out of the control
+ * slot is what lets iNav run the PID at 1 kHz; a CDC write must never stretch
+ * the control period.
+ */
+static void serialSlot(void *arg)
+{
+    (void)arg;
+#if !defined(SIL_HOST)
+    /* iNav taskHandleSerial() owns the MSP port in TASK_SERIAL
+     * (fc_tasks.c:488-493), at 100 Hz on LOW priority. */
+    mspSerialProcess();
 #endif
     consoleProcess();
 }
@@ -893,50 +1009,6 @@ static void batterySlot(void *arg)
     s_batteryLastUs = nowUs;
     s_batteryHaveLastUs = true;
     batteryUpdate(dtUs);
-}
-
-/* SIL/host targets link fc_main without nav/geozone.c. */
-extern void geozoneUpdate(uint32_t nowMs) __attribute__((weak));
-extern void geozoneSetRuntimeFlags(const geozoneRuntimeFlags_t *flags)
-    __attribute__((weak));
-
-/*
- * The geozone runtime reads the state that official geozoneUpdate() takes from
- * posControl and navGetCurrentStateFlags(); the project publishes it once per
- * task tick instead.  Without this call every flag stays false, geozoneInit()
- * never runs and the whole feature is inert while the task still ticks.
- */
-static void geozonePublishRuntimeFlags(void)
-{
-    geozoneRuntimeFlags_t flags = {
-        .armed = rcOutputIsArmed(),
-        .positionHealthy = navigationPositionEstimateIsHealthy(),
-        .launchActive = fcLaunchIsActive(),
-        .rthActive = navGetMode() == NAV_RTH ||
-                     navRthGetPhase() != NAV_RTH_PHASE_IDLE ||
-                     navGetForcedRthState() != RTH_IDLE ||
-                     IS_RC_MODE_ACTIVE(BOXNAVRTH),
-    };
-
-    if (geozoneSetRuntimeFlags != NULL) {
-        geozoneSetRuntimeFlags(&flags);
-    }
-}
-
-/*
- * iNav fc_tasks.c:464 enables TASK_GEOZONE only while FEATURE_GEOZONE is set.
- * The project scheduler table is fixed at boot (like the battery slot), so
- * the feature gate lives in the callback and geozoneUpdate() never runs with
- * the feature off.
- */
-static void geozoneSlot(void *arg)
-{
-    (void)arg;
-    if (!feature(FEATURE_GEOZONE) || geozoneUpdate == NULL) {
-        return;
-    }
-    geozonePublishRuntimeFlags();
-    geozoneUpdate(platformMillis());
 }
 
 static bool fcTelemetryLinkUp(uint32_t nowMs)
@@ -982,12 +1054,18 @@ static void fcServiceResetRequest(void)
 /* Reduced SIL/host targets link fc_main without main/rx/rx.c. */
 extern void rxServiceIbus(void) __attribute__((weak));
 
-static void ibusServiceSlot(void *arg)
+static void rxIbusSlot(void *arg)
 {
     (void)arg;
     if (rxServiceIbus != NULL) {
         rxServiceIbus();
     }
+}
+
+static void ibusMasterSlot(void *arg)
+{
+    (void)arg;
+    ibusMasterServiceProcess();
 }
 
 static void telemetrySlot(void *arg)
@@ -1006,12 +1084,6 @@ static void telemetrySlot(void *arg)
         attitudePtr = &attitude;
     }
     escSensorUpdate(nowMs);
-    /* IBUS masters are non-blocking and gated by their target macros; the
-     * disabled build reduces both calls to no-ops.  fcBridgeGetChannels()
-     * may be NULL and ibusEscProcess() handles that as a failsafe frame. */
-    ibusMasterProcess();
-    ibusEscProcess(fcBridgeGetChannels(), rcOutputIsArmed());
-    ibusTelemetryProcess();
     crsfTelemProcess(nowMs, attitudePtr, &fix,
                      fcTelemetryLinkUp(nowMs), bridgeGetAirspeedKmh());
 }
@@ -1126,8 +1198,10 @@ static void fcBuildLaunchInput(const gnssFix_t *fix,
 
     in->gpsHeadingValid = fcGpsHeadingValid(fix);
     in->gpsGroundSpeedCms = fix != NULL ? fix->speedCms : 0;
-    in->throttleStickUs = rxGetChannelValue(2);
-    in->throttleStickLow = in->throttleStickUs < rxConfigMincheck();
+    in->throttleStickUs = rxGetChannelValue(RC_CHANNEL_THROTTLE);
+    /* iNav fc/rc_controls.c:111-133: the min_check parameter decides
+     * throttle-low for both stick commands and arming. */
+    in->throttleStickLow = rcModesThrottleStickIsLow();
     in->rollStickUs = rxGetChannelValue(0);
     in->pitchStickUs = rxGetChannelValue(1);
     in->actualAltCm = (pos != NULL && pos->valid) ? pos->altMm / 10 : 0;
@@ -1259,33 +1333,26 @@ static void fcBootRecordService(uint32_t nowMs)
 }
 #endif
 
-static void housekeepingSlot(void *arg)
+/*
+ * Navigation / altitude / landing / launch block.
+ *
+ * iNav steps updateWaypointsAndNavigationMode() and the navigation FSM from
+ * taskMainPidLoop (fc_core.c:930-940), so the outer loop runs at the PID rate.
+ * Running it at the 10 Hz GNSS parse rate left the control slot consuming a
+ * pitch/throttle command up to 100 ms old.  Registered before `control`: both
+ * are 100 Hz REALTIME, the dispatcher picks the earliest deadline among
+ * overdue REALTIME tasks and keeps the first match, so the earlier
+ * registration runs first inside a tick and `control` always sees the setpoint
+ * published by this slot.
+ */
+static void navSlot(void *arg)
 {
-    uint8_t gnssBuf[FC_GNSS_CHUNK_SIZE];
     gnssFix_t fix;
-    baroSample_t baro;
     attitudeSnapshot_t attitude;
     const attitudeSnapshot_t *attitudePtr = NULL;
-    bool haveFix;
-    int count;
-    uint32_t nowMs;
+    bool haveFix = gnssGetFix(&fix);
 
     (void)arg;
-    while ((count = uartReadGNSS(gnssBuf, (int)sizeof(gnssBuf), 0)) > 0) {
-        gnssDispatchBytes(fcGpsProvider(), gnssBuf, count);
-    }
-    if (gnssUartUbxAutobaudTick()) {
-        fcGnssUbxRestart();
-    }
-    gnssUbxProcess();
-    gnssSolutionTick();
-    haveFix = gnssGetFix(&fix);
-#if defined(SIL_HOST)
-    silHostGnssFix(&fix);
-#endif
-    /* HIL samples are fed to the barometer service here; the hardware path is
-     * fed by baroService(). */
-    (void)sensorBusGetBaro(&baro);
     if (attitudeGetSnapshot(&attitude)) {
         attitudePtr = &attitude;
     }
@@ -1335,19 +1402,41 @@ static void housekeepingSlot(void *arg)
 
             fwNowUs = platformMicros();
             dtUs = s_fwAltHaveLast ? (fwNowUs - s_fwAltLastUs)
-                                   : (1000000U / FC_HOUSEKEEPING_HZ);
+                                   : (1000000U / FC_NAV_HZ);
             s_fwAltLastUs = fwNowUs;
             s_fwAltHaveLast = true;
             if (navAutolandPitchOverride(&autolandPitchDdeg)) {
                 fwPitchDdeg = autolandPitchDdeg;
             } else {
                 int32_t currentAltCm = altEstimatorGet()->altitudeCm;
+                int32_t descentCms;
 
-                if (navAutolandAltitudeTarget(&autolandAltCm, NULL)) {
+                if (navGetLandingDescentRateCmS(&descentCms)) {
+                    /*
+                     * navigation.c:1862-1877: the no-approach RTH landing
+                     * ramp owns the descent; the getter is positive.
+                     */
+                    fwAltitudeSetClimbRate(-descentCms, 0, FW_ALT_CONSTANT);
+                } else if (navAutolandAltitudeTarget(&autolandAltCm, NULL)) {
                     fwAltitudeSetClimbRate(0, autolandAltCm, FW_ALT_TARGET);
                 } else {
-                    fwAltitudeSetClimbRate(s_altHold.climbCmd / Q16_ONE, 0,
-                                           FW_ALT_CONSTANT);
+                    int32_t navTargetCm;
+
+                    /*
+                     * navigation.c:3610-3651 getDesiredClimbRate(): navigation
+                     * owns the altitude target and the response factor builds
+                     * the climb rate.  The local alt-hold PI is only the
+                     * non-navigation fallback.
+                     */
+                    if (navGetAltitudeTargetCm(&navTargetCm)) {
+                        fwAltitudeSetClimbRate(0, navTargetCm, FW_ALT_TARGET);
+                    } else {
+                        int32_t climbCms = s_altHold.climbCmd / Q16_ONE;
+
+                        climbCms = navLimitClimbRateCms(climbCms,
+                                                        currentAltCm);
+                        fwAltitudeSetClimbRate(climbCms, 0, FW_ALT_CONSTANT);
+                    }
                 }
                 fwPitchDdeg = fwAltitudeUpdate(dtUs, currentAltCm,
                                                altEstimatorGet()->climbCms);
@@ -1392,6 +1481,39 @@ static void housekeepingSlot(void *arg)
         }
     }
     controlSetNavSetpoint(&s_navSetpoint);
+}
+
+static void housekeepingSlot(void *arg)
+{
+    uint8_t gnssBuf[FC_GNSS_CHUNK_SIZE];
+    uint32_t nowMs;
+    int count;
+
+    (void)arg;
+    while ((count = uartReadGNSS(gnssBuf, (int)sizeof(gnssBuf), 0)) > 0) {
+        gnssDispatchBytes(fcGpsProvider(), gnssBuf, count);
+    }
+    if (gnssUartUbxAutobaudTick()) {
+        fcGnssUbxRestart();
+    }
+    gnssUbxProcess();
+    gnssSolutionTick();
+#if defined(SIL_HOST)
+    {
+        gnssFix_t fix;
+
+        if (gnssGetFix(&fix)) {
+            silHostGnssFix(&fix);
+        }
+    }
+#endif
+    {
+        baroSample_t baro;
+
+        /* HIL samples are fed to the barometer service here; the hardware path
+         * is fed by baroService(). */
+        (void)sensorBusGetBaro(&baro);
+    }
     featureConfigService(rcOutputIsArmed());
 
     nowMs = platformMillis();
@@ -1570,7 +1692,25 @@ static void serialRuntimeApply(const serialConfig_t *config)
         FC_LOG_ERROR("Serial runtime apply rejected: %s\n", err);
         return;
     }
+    /*
+     * Both IBUS 1 kHz services are registered once at boot.  Enabling one that
+     * was never registered would open a port that nothing polls, so refuse the
+     * remap; iNav likewise requires a reboot after a serial change.  Moving
+     * away from IBUS is always allowed.
+     */
+    if (serialRxProviderActive(&view, PORT_PROVIDER_IBUS) &&
+        !s_rxIbusSlotRegistered) {
+        FC_LOG_ERROR("Serial runtime apply: IBUS RX requires a reboot\n");
+        return;
+    }
+    if (portFunctionActive(&view, PORT_FUNCTION_IBUS_MASTER) &&
+        !s_ibusMasterSlotRegistered) {
+        FC_LOG_ERROR("Serial runtime apply: IBUS master requires a reboot\n");
+        return;
+    }
     uartSetPortConfig(&view);
+    ibusMasterServiceConfigure(
+        portFunctionActive(&view, PORT_FUNCTION_IBUS_MASTER));
     if (!serialApplyConfig(&view)) {
         FC_LOG_ERROR("Serial runtime apply: a port failed to open\n");
     }
@@ -1589,7 +1729,7 @@ static void serialRuntimeApply(const serialConfig_t *config)
     if (portFunctionActive(&view, PORT_FUNCTION_GNSS)) {
         (void)gnssUartInit(s_uartReady);
     }
-    if (portFunctionActive(&view, PORT_FUNCTION_IBUS_ESC)) {
+    if (portFunctionActive(&view, PORT_FUNCTION_IBUS_MASTER)) {
         (void)ibusEscInit();
     }
     if (portFunctionActive(&view, PORT_FUNCTION_ESC_SENSOR)) {
@@ -1675,7 +1815,13 @@ void fcMain(void)
     portConfigDefaults(&portCfg);
 #endif
 
+    ibusMasterServiceConfigure(
+        portFunctionActive(&portCfg, PORT_FUNCTION_IBUS_MASTER));
+
     (void)calibInit();
+    if (!calibGyroCalibrationComplete()) {
+        (void)calibStartBootGyro();
+    }
     consoleInit();
 
     s_uartReady = uartInit();
@@ -1685,7 +1831,17 @@ void fcMain(void)
     if (portFunctionActive(&portCfg, PORT_FUNCTION_ESC_SENSOR)) {
         (void)escSensorInit();
     }
-    (void)ibusMasterInit();
+    ibusMasterServiceInit();
+    /*
+     * Strong call keeps bridge/ibus_telemetry.c out of the archive's dead
+     * member set: rx.c references ibusTelemetryProcess() weakly so RX-only
+     * host fixtures can omit the bridge, and a weak undefined symbol does not
+     * extract a static-archive member.  Initialization is independent of
+     * PORT_FUNCTION_IBUS_MASTER.
+     */
+    if (!ibusTelemetryInit()) {
+        FC_LOG_ERROR("IBUS telemetry init failed\n");
+    }
 #if !defined(SIL_HOST)
     mspSerialInit();
     if (portFunctionActive(&portCfg, PORT_FUNCTION_SERIAL_RX) && !rxInit()) {
@@ -1758,18 +1914,65 @@ void fcMain(void)
     baroStartCalibration();
     (void)attitudeInit();
     fcApplyCalibration();
+    (void)rangefinderInit();
+    s_rangefinderNextMs = platformMillis() + FC_RANGEFINDER_TASK_PERIOD_MS;
+    if (adcInit != NULL && !adcInit()) {
+        FC_LOG_ERROR("ADC init failed; affected channels read 0\n");
+    }
     batteryInit();
 
-    (void)schedulerRegister("sensor-bus", FC_SENSOR_HZ, sensorSlot,
-                            NULL);
-    (void)schedulerRegister("control", FC_CONTROL_HZ, controlSlot, NULL);
-    (void)schedulerRegister("battery", FC_BATTERY_HZ, batterySlot, NULL);
-    (void)schedulerRegister("telemetry", FC_TELEMETRY_HZ, telemetrySlot, NULL);
-    (void)schedulerRegister("ibus-service", FC_IBUS_SERVICE_HZ, ibusServiceSlot,
-                            NULL);
+    (void)schedulerRegister("imu", FC_IMU_HZ,
+                            SCHEDULER_PRIORITY_REALTIME, imuSlot, NULL);
+    (void)schedulerRegister("sensor-slow", FC_SENSOR_SLOW_HZ,
+                            SCHEDULER_PRIORITY_MEDIUM, sensorSlowSlot, NULL);
+    /*
+     * `nav` is registered before `control` on purpose: both are 100 Hz
+     * REALTIME, the dispatcher selects the earliest deadline among overdue
+     * REALTIME tasks and keeps the first match, so nav runs first in the tick
+     * and control consumes the setpoint published by that same tick.
+     */
+    (void)schedulerRegister("nav", FC_NAV_HZ,
+                            SCHEDULER_PRIORITY_REALTIME, navSlot, NULL);
+    (void)schedulerRegister("control", FC_CONTROL_HZ,
+                            SCHEDULER_PRIORITY_REALTIME, controlSlot, NULL);
+    (void)schedulerRegister("serial", FC_SERIAL_HZ, SCHEDULER_PRIORITY_LOW,
+                            serialSlot, NULL);
+    (void)schedulerRegister("servo-trim", FC_SERVO_TRIM_HZ,
+                            SCHEDULER_PRIORITY_LOW, servoTrimSlot, NULL);
+    (void)schedulerRegister("battery", FC_BATTERY_HZ,
+                            SCHEDULER_PRIORITY_MEDIUM, batterySlot, NULL);
+    (void)schedulerRegister("telemetry", FC_TELEMETRY_HZ,
+                            SCHEDULER_PRIORITY_IDLE, telemetrySlot, NULL);
+    /*
+     * The IBUS services are the only 1 kHz tasks; registering one makes the
+     * whole scheduler run at 1 kHz (schedulerStart uses the highest rate).
+     * Register each only for its own port usage, otherwise the scheduler tops
+     * out at the 250 Hz IMU/attitude rate.  RX and the accessory master are
+     * separate components on separate ports and separate tasks.
+     */
+    if (serialRxProviderActive(&portCfg, PORT_PROVIDER_IBUS)) {
+        s_rxIbusSlotRegistered =
+            schedulerRegister("rx-ibus", FC_IBUS_SERVICE_HZ,
+                              SCHEDULER_PRIORITY_HIGH, rxIbusSlot, NULL);
+        if (!s_rxIbusSlotRegistered) {
+            FC_LOG_ERROR("IBUS RX service registration failed\n");
+        }
+    } else {
+        FC_LOG_INFO("IBUS RX: no IBUS RX port, task not registered\n");
+    }
+    if (portFunctionActive(&portCfg, PORT_FUNCTION_IBUS_MASTER)) {
+        s_ibusMasterSlotRegistered =
+            schedulerRegister("ibus-master", FC_IBUS_SERVICE_HZ,
+                              SCHEDULER_PRIORITY_MEDIUM, ibusMasterSlot,
+                              NULL);
+        if (!s_ibusMasterSlotRegistered) {
+            FC_LOG_ERROR("IBUS master registration failed\n");
+        }
+    } else {
+        FC_LOG_INFO("IBUS master: no IBUS master port, task not registered\n");
+    }
     (void)schedulerRegister("housekeeping", FC_HOUSEKEEPING_HZ,
-                            housekeepingSlot, NULL);
-    (void)schedulerRegister("geozone", FC_GEOZONE_HZ, geozoneSlot, NULL);
+                            SCHEDULER_PRIORITY_HIGH, housekeepingSlot, NULL);
 
     if (!schedulerStart()) {
         for (;;) {

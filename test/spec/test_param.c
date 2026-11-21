@@ -86,10 +86,11 @@ static void test_get_known_and_unknown(void)
     int32_t v = 0;
 
     TEST_ASSERT_TRUE(paramGet("att_kp", &v));
-    TEST_ASSERT_EQUAL_INT32(32768, v);
+    /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
+    TEST_ASSERT_EQUAL_INT32(13107, v);
 
     TEST_ASSERT_TRUE(paramGet("ATT_KP", &v));
-    TEST_ASSERT_EQUAL_INT32(32768, v);
+    TEST_ASSERT_EQUAL_INT32(13107, v);
 
     v = -12345;
     TEST_ASSERT_FALSE(paramGet("no_such", &v));
@@ -475,7 +476,7 @@ static void test_battery_parameters(void)
                           paramAt(indexOf("current_meter_scale"))->type);
 
     TEST_ASSERT_TRUE(paramGet("vbat_scale", &v));
-    TEST_ASSERT_EQUAL_INT32(0, v);
+    TEST_ASSERT_EQUAL_INT32(1076, v);
     TEST_ASSERT_TRUE(paramSet("vbat_scale", 65535, &applied));
     TEST_ASSERT_EQUAL_INT32(65535, applied);
     TEST_ASSERT_TRUE(paramSet("vbat_scale", -1, &applied));
@@ -487,6 +488,42 @@ static void test_battery_parameters(void)
     TEST_ASSERT_EQUAL_INT32(-10000, applied);
     TEST_ASSERT_TRUE(paramSet("current_meter_offset", 40000, &applied));
     TEST_ASSERT_EQUAL_INT32(32767, applied);
+
+    TEST_ASSERT_EQUAL_INT(PARAM_U8, paramAt(indexOf("vbat_adc_channel"))->type);
+    TEST_ASSERT_EQUAL_INT(PARAM_U8,
+                          paramAt(indexOf("current_adc_channel"))->type);
+    TEST_ASSERT_TRUE(paramGet("vbat_adc_channel", &v));
+    TEST_ASSERT_EQUAL_INT32(1, v);
+    TEST_ASSERT_TRUE(paramGet("current_adc_channel", &v));
+    TEST_ASSERT_EQUAL_INT32(2, v);
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 9, &applied));
+    TEST_ASSERT_EQUAL_INT32(2, applied);
+
+    {
+        const paramEnum_t *voltage = paramEnumByName("vbat_meter_type");
+        const paramEnum_t *current = paramEnumByName("current_meter_type");
+        const paramEnum_t *source = paramEnumByName("bat_voltage_src");
+
+        TEST_ASSERT_NOT_NULL(voltage);
+        TEST_ASSERT_EQUAL_UINT16(3, voltage->count);
+        TEST_ASSERT_EQUAL_STRING("NONE", paramEnumValueName(voltage, 0));
+        TEST_ASSERT_EQUAL_STRING("ADC", paramEnumValueName(voltage, 1));
+        TEST_ASSERT_EQUAL_STRING("ESC", paramEnumValueName(voltage, 2));
+
+        TEST_ASSERT_NOT_NULL(current);
+        TEST_ASSERT_EQUAL_UINT16(6, current->count);
+        TEST_ASSERT_EQUAL_STRING("NONE", paramEnumValueName(current, 0));
+        TEST_ASSERT_EQUAL_STRING("ADC", paramEnumValueName(current, 1));
+        TEST_ASSERT_EQUAL_STRING("VIRTUAL", paramEnumValueName(current, 2));
+        TEST_ASSERT_EQUAL_STRING("FAKE", paramEnumValueName(current, 3));
+        TEST_ASSERT_EQUAL_STRING("ESC", paramEnumValueName(current, 4));
+        TEST_ASSERT_EQUAL_STRING("HALL_ADC", paramEnumValueName(current, 5));
+
+        TEST_ASSERT_NOT_NULL(source);
+        TEST_ASSERT_EQUAL_UINT16(2, source->count);
+        TEST_ASSERT_EQUAL_STRING("RAW", paramEnumValueName(source, 0));
+        TEST_ASSERT_EQUAL_STRING("SAG_COMP", paramEnumValueName(source, 1));
+    }
 
     TEST_ASSERT_TRUE(paramSet("battery_capacity", -5, &applied));
     TEST_ASSERT_EQUAL_INT32(0, applied);
@@ -623,7 +660,7 @@ static void test_missing_channel_param_uses_fallback(void)
 static void test_enum_metadata_present_and_dense(void)
 {
     static const char *const functionNames[] = {
-        "NONE", "MSP", "SERIAL_RX", "IBUS_ESC", "GNSS", "ESC_SENSOR",
+        "NONE", "MSP", "SERIAL_RX", "IBUS_MASTER", "GNSS", "ESC_SENSOR",
         "SBUS_OUTPUT",
     };
     static const char *const providerNames[] = {"CRSF", "IBUS", "SBUS"};
@@ -687,7 +724,7 @@ static void test_sensor_enum_tables_bound(void)
         {"baro_hardware", 13, "NONE", "FAKE"},
         {"mag_hardware", 16, "NONE", "FAKE"},
         {"pitot_hardware", 8, "NONE", "DLVR-L10D"},
-        {"rangefinder_hardware", 9, "NONE", "FAKE"},
+        {"rangefinder_hardware", 12, "NONE", "NRA"},
         {"opflow_hardware", 4, "NONE", "FAKE"},
         {"i2c_speed", 4, "400KHZ", "200KHZ"},
     };
@@ -744,7 +781,7 @@ static void test_sensor_enum_names_match_inav(void)
     };
     static const char *const rangefinder[] = {
         "NONE", "SRF10", "VL53L0X", "MSP", "BENEWAKE", "VL53L1X", "US42",
-        "TOF10120_I2C", "FAKE",
+        "TOF10120_I2C", "FAKE", "TERARANGER_EVO", "USD1_V0", "NRA",
     };
     static const char *const opflow[] = {"NONE", "CXOF", "MSP", "FAKE"};
     static const char *const i2cSpeed[] = {
@@ -792,10 +829,6 @@ static void test_advanced_tuning_select_enum_tables(void)
     static const char *const missionRestart[] = {
         "START", "RESUME", "SWITCH",
     };
-    static const char *const safehomeZoneAction[] = {
-        "NONE", "AVOID", "POS_HOLD", "RTH",
-    };
-    static const char *const noWayHomeAction[] = { "RTH", "EMRG_LAND" };
 
     assertEnumNames("nav_user_control_mode", userControlMode,
                     (uint16_t)(sizeof(userControlMode)
@@ -818,12 +851,6 @@ static void test_advanced_tuning_select_enum_tables(void)
     assertEnumNames("nav_wp_mission_restart", missionRestart,
                     (uint16_t)(sizeof(missionRestart)
                                / sizeof(missionRestart[0])));
-    assertEnumNames("geozone_safehome_zone_action", safehomeZoneAction,
-                    (uint16_t)(sizeof(safehomeZoneAction)
-                               / sizeof(safehomeZoneAction[0])));
-    assertEnumNames("geozone_no_way_home_action", noWayHomeAction,
-                    (uint16_t)(sizeof(noWayHomeAction)
-                               / sizeof(noWayHomeAction[0])));
 }
 
 static void test_advanced_tuning_bool_enum_tables(void)
@@ -835,7 +862,6 @@ static void test_advanced_tuning_bool_enum_tables(void)
         "nav_rth_climb_ignore_emerg",
         "nav_rth_tail_first",
         "nav_wp_load_on_boot",
-        "geozone_safehome_as_inclusive",
     };
     static const char *const offOn[] = { "OFF", "ON" };
 
@@ -843,22 +869,6 @@ static void test_advanced_tuning_bool_enum_tables(void)
         assertEnumNames(bools[i], offOn,
                         (uint16_t)(sizeof(offOn) / sizeof(offOn[0])));
     }
-}
-
-static void test_geozone_no_way_home_stored_max_is_two_values(void)
-{
-    const paramDef_t *def = lookupParam("geozone_no_way_home_action");
-    int32_t applied = -1;
-
-    TEST_ASSERT_NOT_NULL(def);
-    TEST_ASSERT_EQUAL_INT32(0, def->min);
-    TEST_ASSERT_EQUAL_INT32(1, def->max);
-    TEST_ASSERT_TRUE(paramSet("geozone_no_way_home_action", 2, &applied));
-    TEST_ASSERT_EQUAL_INT32(1, applied);
-
-    applied = -1;
-    TEST_ASSERT_TRUE(paramSet("geozone_no_way_home_action", 0, &applied));
-    TEST_ASSERT_EQUAL_INT32(0, applied);
 }
 
 static void test_capacity_has_headroom(void)
@@ -1146,7 +1156,6 @@ int main(void)
     RUN_TEST(test_dynamic_notch_mode_enum);
     RUN_TEST(test_advanced_tuning_select_enum_tables);
     RUN_TEST(test_advanced_tuning_bool_enum_tables);
-    RUN_TEST(test_geozone_no_way_home_stored_max_is_two_values);
     RUN_TEST(test_motor_control_parameters);
     return UNITY_END();
 }

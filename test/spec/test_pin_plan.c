@@ -15,8 +15,23 @@
 
 #include <string.h>
 
+static uint8_t s_requiredMotor = 1;
+static uint8_t s_requiredServo = 8;
+
+uint8_t mixerGetRequiredMotorOutputs(void)
+{
+    return s_requiredMotor;
+}
+
+uint8_t mixerGetRequiredServoOutputs(void)
+{
+    return s_requiredServo;
+}
+
 void setUp(void)
 {
+    s_requiredMotor = 1;
+    s_requiredServo = 8;
     TEST_ASSERT_TRUE(paramInit());
 }
 
@@ -398,24 +413,185 @@ static void test_lp_half_duplex_requests_both_pads(void)
     TEST_ASSERT_TRUE(plan.uartTxEnabled[3]);
 }
 
-static void test_pwm_slots_follow_slot_order(void)
+static uint8_t acceptedPwmSlots(const pinPlan_t *plan)
+{
+    uint8_t accepted = 0;
+
+    for (uint8_t i = 0; i < plan->pwmSlotCount; ++i) {
+        if (plan->pwmSlotPins[i] != -1) {
+            ++accepted;
+        }
+    }
+    return accepted;
+}
+
+static int8_t slotForPin(const pinPlan_t *plan, int pin)
+{
+    for (uint8_t i = 0; i < plan->pwmSlotCount; ++i) {
+        if (outputSlotPin(i) == pin) {
+            return (int8_t)i;
+        }
+    }
+    return -1;
+}
+
+static void test_target_output_slots_are_nine_candidates(void)
+{
+#if defined(TARGET_OUTPUT_SLOT_COUNT)
+    static const int8_t expectedPins[9] = {20, 19, 18, 14, 9, 0, 1, 6, 7};
+
+    TEST_ASSERT_EQUAL_UINT8(9, outputSlotCount());
+    TEST_ASSERT_EQUAL_UINT8(9, TARGET_OUTPUT_SLOT_COUNT);
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_DOMAIN_MOTOR, outputSlotDomain(0));
+    for (uint8_t i = 0; i < 9; ++i) {
+        TEST_ASSERT_EQUAL_INT(expectedPins[i], outputSlotPin(i));
+        if (i > 0) {
+            TEST_ASSERT_EQUAL_UINT8(OUTPUT_DOMAIN_SERVO, outputSlotDomain(i));
+        }
+    }
+#else
+    TEST_IGNORE_MESSAGE("target has no output slots");
+#endif
+}
+
+static void test_pwm_slots_follow_slot_order_when_unblocked(void)
 {
 #if defined(TARGET_OUTPUT_SLOT_COUNT)
     serialConfig_t cfg;
     uint8_t count;
 
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
     TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
+    cfg.portConfigs[serialPortToRow(1u)].functionMask = 0u;
     TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
     count = outputSlotCount();
     TEST_ASSERT_EQUAL_UINT8(count, pinPlanGet()->pwmSlotCount);
     for (uint8_t i = 0; i < count; ++i) {
         TEST_ASSERT_EQUAL_INT8(outputSlotPin(i), pinPlanPwmSlotPin(i));
     }
+    TEST_ASSERT_EQUAL_UINT8(count, acceptedPwmSlots(pinPlanGet()));
     TEST_ASSERT_EQUAL_INT8(-1,
                            pinPlanPwmSlotPin((uint8_t)PIN_RESOURCE_MAX_OUTPUTS));
 #else
     TEST_IGNORE_MESSAGE("target has no output slots");
 #endif
+}
+
+static void test_active_mixer_demand_limits_pwm_requests(void)
+{
+#if defined(ADC_CHANNEL_1_PIN) && defined(TARGET_PORT1_TX)
+    serialConfig_t cfg;
+    const pinPlan_t *plan;
+
+    s_requiredMotor = 1;
+    s_requiredServo = 3;
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
+    TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+    plan = pinPlanGet();
+
+    TEST_ASSERT_EQUAL_UINT8(4u, acceptedPwmSlots(plan));
+    TEST_ASSERT_EQUAL_INT8(ADC_CHANNEL_1_PIN, pinPlanAdcPin(ADC_CHN_1));
+    TEST_ASSERT_EQUAL_INT8(ADC_CHANNEL_2_PIN, pinPlanAdcPin(ADC_CHN_2));
+    TEST_ASSERT_EQUAL_INT(20, pinPlanPwmSlotPin(0));
+    TEST_ASSERT_EQUAL_INT(19, pinPlanPwmSlotPin(1));
+    TEST_ASSERT_EQUAL_INT(18, pinPlanPwmSlotPin(2));
+    TEST_ASSERT_EQUAL_INT(14, pinPlanPwmSlotPin(3));
+    TEST_ASSERT_EQUAL_INT(-1, pinPlanPwmSlotPin(4));
+    TEST_ASSERT_EQUAL_INT(-1, pinPlanPwmSlotPin(5));
+    TEST_ASSERT_EQUAL_INT(-1, pinPlanPwmSlotPin(6));
+    TEST_ASSERT_EQUAL_INT(-1, pinPlanPwmSlotPin(7));
+    TEST_ASSERT_EQUAL_INT(-1, pinPlanPwmSlotPin(8));
+
+    s_requiredServo = 0;
+    TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+    TEST_ASSERT_EQUAL_UINT8(1u, acceptedPwmSlots(pinPlanGet()));
+    s_requiredServo = 8;
+#else
+    TEST_IGNORE_MESSAGE("target has no ADC channel mapping");
+#endif
+}
+
+static void test_adc_and_uart_consume_candidate_slots(void)
+{
+#if defined(ADC_CHANNEL_1_PIN) && defined(TARGET_PORT1_TX)
+    serialConfig_t cfg;
+    const pinPlan_t *plan;
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
+    TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+    plan = pinPlanGet();
+    TEST_ASSERT_TRUE(plan->valid);
+    TEST_ASSERT_EQUAL_INT8(ADC_CHANNEL_1_PIN, pinPlanAdcPin(ADC_CHN_1));
+    TEST_ASSERT_EQUAL_INT8(ADC_CHANNEL_2_PIN, pinPlanAdcPin(ADC_CHN_2));
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanAdcPin(ADC_CHN_NONE));
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanAdcPin(ADC_CHN_COUNT));
+    TEST_ASSERT_EQUAL_UINT8(5u, acceptedPwmSlots(plan));
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanPwmSlotPin((uint8_t)slotForPin(plan, 0)));
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanPwmSlotPin((uint8_t)slotForPin(plan, 1)));
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanPwmSlotPin((uint8_t)slotForPin(plan, 6)));
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanPwmSlotPin((uint8_t)slotForPin(plan, 7)));
+
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+    plan = pinPlanGet();
+    TEST_ASSERT_EQUAL_INT8(ADC_CHANNEL_1_PIN, pinPlanAdcPin(ADC_CHN_1));
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanAdcPin(ADC_CHN_2));
+    TEST_ASSERT_EQUAL_UINT8(6u, acceptedPwmSlots(plan));
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanPwmSlotPin((uint8_t)slotForPin(plan, 0)));
+    TEST_ASSERT_EQUAL_INT(1, pinPlanPwmSlotPin((uint8_t)slotForPin(plan, 1)));
+
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+    plan = pinPlanGet();
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanAdcPin(ADC_CHN_1));
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanAdcPin(ADC_CHN_2));
+    TEST_ASSERT_EQUAL_UINT8(7u, acceptedPwmSlots(plan));
+    TEST_ASSERT_EQUAL_INT(0, pinPlanPwmSlotPin((uint8_t)slotForPin(plan, 0)));
+    TEST_ASSERT_EQUAL_INT(1, pinPlanPwmSlotPin((uint8_t)slotForPin(plan, 1)));
+
+    cfg.portConfigs[serialPortToRow(1u)].functionMask = 0u;
+    TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+    plan = pinPlanGet();
+    TEST_ASSERT_EQUAL_UINT8(9u, acceptedPwmSlots(plan));
+    TEST_ASSERT_EQUAL_INT(6, pinPlanPwmSlotPin((uint8_t)slotForPin(plan, 6)));
+    TEST_ASSERT_EQUAL_INT(7, pinPlanPwmSlotPin((uint8_t)slotForPin(plan, 7)));
+#else
+    TEST_IGNORE_MESSAGE("target has no ADC channel mapping");
+#endif
+}
+
+static void test_uart_blocks_adc_channel_of_equal_pin(void)
+{
+    pinPlanRequest_t requests[] = {
+        { 0, PIN_OWNER_UART_TX, 1u, PIN_PRIORITY_UART, true, false },
+        { 0, PIN_OWNER_ADC, ADC_CHN_1, PIN_PRIORITY_ADC, false, false },
+        { 1, PIN_OWNER_ADC, ADC_CHN_2, PIN_PRIORITY_ADC, false, false },
+    };
+    pinPlan_t plan;
+    char err[160] = "";
+
+    TEST_ASSERT_TRUE(pinPlanResolve(requests, 3u, &plan, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PIN_OWNER_UART_TX, plan.owner[0]);
+    TEST_ASSERT_EQUAL_INT8(-1, plan.adcPins[ADC_CHN_1]);
+    TEST_ASSERT_EQUAL_INT8(1, plan.adcPins[ADC_CHN_2]);
+}
+
+static void test_adc_channel_priority_beats_pwm_slot(void)
+{
+    pinPlanRequest_t requests[] = {
+        { 19, PIN_OWNER_SERVO, 0u, PIN_PRIORITY_SERVO, false, false },
+        { 19, PIN_OWNER_ADC, ADC_CHN_1, PIN_PRIORITY_ADC, false, false },
+    };
+    pinPlan_t plan;
+    char err[160] = "";
+
+    TEST_ASSERT_TRUE(pinPlanResolve(requests, 2u, &plan, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PIN_OWNER_ADC, plan.owner[19]);
+    TEST_ASSERT_EQUAL_INT8(19, plan.adcPins[ADC_CHN_1]);
+    TEST_ASSERT_EQUAL_INT8(-1, plan.pwmSlotPins[0]);
 }
 
 static void test_port_config_commit_rejects_plan_failure(void)
@@ -522,7 +698,12 @@ int main(void)
     RUN_TEST(test_builder_lp_tx_request_is_plan_driven);
     RUN_TEST(test_builder_emits_required_missing_rx_and_tx);
     RUN_TEST(test_builder_skips_wire_only_function);
-    RUN_TEST(test_pwm_slots_follow_slot_order);
+    RUN_TEST(test_target_output_slots_are_nine_candidates);
+    RUN_TEST(test_pwm_slots_follow_slot_order_when_unblocked);
+    RUN_TEST(test_active_mixer_demand_limits_pwm_requests);
+    RUN_TEST(test_adc_and_uart_consume_candidate_slots);
+    RUN_TEST(test_uart_blocks_adc_channel_of_equal_pin);
+    RUN_TEST(test_adc_channel_priority_beats_pwm_slot);
     RUN_TEST(test_port_config_commit_rejects_plan_failure);
     RUN_TEST(test_same_owner_and_index_is_idempotent);
     RUN_TEST(test_middle_slot_hole_preserves_later_slots);

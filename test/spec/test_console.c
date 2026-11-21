@@ -14,6 +14,9 @@
 #include "fc/rc_adjustments.h"
 #include "fc/rc_modes.h"
 #include "led/led_config.h"
+#include "led/led_effect.h"
+#include "nav/fw_autoland.h"
+#include "osd/osd.h"
 #include "msp_protocol.h"
 #include "msp_sensor.h"
 #include "msp_serial.h"
@@ -27,7 +30,6 @@
 #include "mixer.h"
 #include "mock_i2c.h"
 #include "nav/mission.h"
-#include "nav/geozone.h"
 #include "nav/nav.h"
 #include "nav/safehome.h"
 #include "nav/gnss_uart.h"
@@ -207,8 +209,9 @@ static char s_dispatchArg0[16];
 static char s_dispatchArg1[16];
 static char s_dispatchArg2[16];
 
-static char s_expected[16384];
+static char s_expected[131072];
 static int s_expectedLen;
+static char s_dumpCapture[131072];
 
 static const struct {
     const char *name;
@@ -234,10 +237,12 @@ static const struct {
     { "dfu", " - DFU mode on reboot" },
     { "diff",
       " - list configuration changes from default\r\n\t"
-      "[master|battery_profile|profile|rates|all] {showdefaults}" },
+      "[master|control_profile|mixer_profile|battery_profile|profile|rates|all] "
+      "{showdefaults}" },
     { "dump",
       " - dump configuration\r\n\t"
-      "[master|battery_profile|profile|rates|all] {showdefaults}" },
+      "[master|control_profile|mixer_profile|battery_profile|profile|rates|all] "
+      "{showdefaults}" },
     { "eleres_bind", "" },
     { "exit", "" },
     { "feature", " - configure features\r\n\tlist\r\n\t<+|->[name]" },
@@ -247,13 +252,6 @@ static const struct {
     { "flash_read", "\r\n\t<length> <address>" },
     { "flash_write", "\r\n\t<address> <message>" },
     { "fwapproach", " - Fixed Wing Approach Settings" },
-    { "geozone",
-      " - geozone configuration\r\n\t"
-      "[<zone> <polygon> <inclusive> <minAlt> <maxAlt> <seaLevelRef> "
-      "<fenceAction> <vertexCount>]\r\n\t"
-      "[vertex [<zone> <vertex> <lat> <lon>]]\r\n\t"
-      "[vertex reset [<zone> [<vertex>]]]\r\n\t"
-      "[reset [<zone>]]" },
     { "get", " - get variable value\r\n\t[name]" },
     { "gpspassthrough", " - passthrough gps to serial" },
     { "gpssats", " - show GPS satellites" },
@@ -330,13 +328,13 @@ static const struct {
 
 static const char *const s_stubNames[] = {
     "assert", "batch", "beeper", "bind_rx", "bootlog",
-    "mode_color", "cli_delay", "dfu", "eleres_bind",
+    "cli_delay", "dfu", "eleres_bind",
     "blackbox", "flash_erase", "flash_info", "flash_read", "flash_write",
-    "fwapproach", "ledpinpwm", "memory",
+    "ledpinpwm", "memory",
     "msc", "play_sound",
     "serialpassthrough",
     "osd_custom_elements", "sd_info", "temp_sensor",
-    "osd_layout", "timer_output_mode"
+    "timer_output_mode"
 };
 
 static bool dispatchCommand(int argc, char **argv)
@@ -389,6 +387,12 @@ void setUp(void)
     TEST_ASSERT_TRUE(paramInit());
     TEST_ASSERT_TRUE(storageInit());
     TEST_ASSERT_TRUE(storageLoad());
+    ledConfigInit();
+    motorProfileReset();
+    mixerProfilesReset();
+    osdLayoutsReset();
+    resetFwAutolandApproach(-1);
+    systemConfig.current_battery_profile_index = 0;
     logicConditionsInit();
     for (uint8_t i = 0; i < MSP_LEGACY_GVAR_COUNT; i++) {
         mspLegacyConfig()->globalVariables[i] = 0;
@@ -479,6 +483,76 @@ static void processExtra(int count)
     for (int i = 0; i < count; ++i) {
         consoleProcess();
     }
+}
+
+static void processUntilDumpComplete(void)
+{
+    processAll();
+    for (int i = 0; i < 8192; ++i) {
+        consoleProcess();
+    }
+}
+
+static void replayCapturedLines(const char *capture, int captureLen,
+                                const char *const *prefixes,
+                                size_t prefixCount)
+{
+    int start = 0;
+
+    for (int i = 0; i <= captureLen; ++i) {
+        char line[160];
+        int end = i;
+        int len;
+        size_t prefix;
+
+        if (i < captureLen && capture[i] != '\n') {
+            continue;
+        }
+        len = end - start;
+        if (len > 0 && capture[start + len - 1] == '\r') {
+            --len;
+        }
+        if (len > 0 && len < (int)sizeof(line)) {
+            bool replay = prefixCount == 0;
+
+            memcpy(line, &capture[start], (size_t)len);
+            line[len] = '\0';
+            for (prefix = 0; !replay && prefix < prefixCount; ++prefix) {
+                if (strncmp(line, prefixes[prefix],
+                            strlen(prefixes[prefix])) == 0) {
+                    replay = true;
+                    break;
+                }
+            }
+            if (prefixCount == 0 &&
+                (line[0] == '#' || strcmp(line, "save") == 0)) {
+                replay = false;
+            }
+            if (replay) {
+                feedText(line);
+                feedText("\r\n");
+                processAll();
+            }
+        }
+        start = i + 1;
+        if (i == captureLen) {
+            break;
+        }
+    }
+}
+
+static int captureFullDump(void)
+{
+    int len;
+
+    fcConsoleStubClearCapture();
+    feedText("dump\r\n");
+    processUntilDumpComplete();
+    len = fcConsoleStubCaptureLen();
+    TEST_ASSERT_LESS_THAN_INT((int)sizeof(s_dumpCapture), len);
+    memcpy(s_dumpCapture, fcConsoleStubCapture(), (size_t)len);
+    s_dumpCapture[len] = '\0';
+    return len;
 }
 
 static const paramDef_t *findExpectedParam(const char *name)
@@ -625,6 +699,10 @@ typedef struct {
 } compatParam_t;
 
 static void expectedAppendGetRange(const char *min, const char *max);
+static void expectedAppendArmingCalibrationGet(void);
+static void expectedAppendArmingCalibrationLines(void);
+static void expectedAppendArmingCalibrationSet(void);
+static void expectedAppendArmingCalibrationStar(void);
 static void expectedAppendGetValues(const char *values);
 
 static void expectedAppendEnumValues(const paramEnum_t *enums)
@@ -687,13 +765,6 @@ static const compatParam_t s_compatParams[] = {
     {"nav_mc_hover_thr", 1300, 1000, 2000},
     {"nav_mc_manual_climb_rate", 200, 10, 2000},
     {"nav_mc_wp_slowdown", 1, 0, 1},
-    {"geozone_detection_distance", 50000, 0, 1000000},
-    {"geozone_avoid_altitude_range", 5000, 0, 1000000},
-    {"geozone_mr_stop_distance", 15000, 0, 100000},
-    {"geozone_safe_altitude_distance", 1000, 0, 10000},
-    {"geozone_no_way_home_action", 0, 0, 1},
-    {"geozone_safehome_zone_action", 0, 0, 3},
-    {"geozone_safehome_as_inclusive", 0, 0, 1},
 };
 
 static void expectedAppendCompatGet(void)
@@ -754,8 +825,10 @@ static void expectedAppendCompatDump(void)
 
 static void expectedAppendDumpDefaults(void)
 {
-    expectedAppendSetLine("att_kp", 32768);
-    expectedAppendSetLine("att_ki", 1311);
+    /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
+    expectedAppendSetLine("att_kp", 13107);
+    /* iNav 8.0 settings.yaml ahrs_dcm_ki 50 / imu.c 10000 */
+    expectedAppendSetLine("att_ki", 328);
     expectedAppendSetLine("att_accel_lpf", 7282);
     expectedAppendSetLine("att_yaw_ref", 0);
     expectedAppendSetLine("serialrx_provider", 0);
@@ -844,7 +917,7 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("nav_fw_manual_climb_rate", 300);
     expectedAppendSetLine("nav_fw_climb_angle", 20);
     expectedAppendSetLine("nav_fw_dive_angle", 15);
-    expectedAppendSetLine("nav_fw_alt_control_response", 20);
+    expectedAppendSetLine("nav_fw_alt_control_response", 40);
     expectedAppendSetLine("nav_fw_control_smoothness", 0);
     expectedAppendSetLine("nav_fw_cruise_thr", 1400);
     expectedAppendSetLine("nav_fw_min_thr", 1200);
@@ -855,9 +928,10 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("nav_fw_allow_manual_thr_increase", 0);
     expectedAppendSetLine("nav_min_ground_speed", 7);
     expectedAppendSetLine("nav_fw_bank_angle", 35);
-    expectedAppendSetLine("nav_fw_pos_z_p", 40);
+    expectedAppendSetLine("nav_fw_pos_z_p", 30);
     expectedAppendSetLine("nav_fw_pos_z_i", 5);
     expectedAppendSetLine("nav_fw_pos_z_d", 10);
+    expectedAppendSetLine("nav_fw_pos_z_ff", 10);
     expectedAppendSetLine("nav_fw_pos_xy_p", 75);
     expectedAppendSetLine("nav_fw_pos_xy_i", 5);
     expectedAppendSetLine("nav_fw_pos_xy_d", 8);
@@ -934,6 +1008,11 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("inav_allow_gps_fix_estimation", 0);
     expectedAppendSetLine("nav_position_timeout", 5);
     expectedAppendSetLine("servo_lpf_hz", 20);
+    expectedAppendSetLine("rangefinder_median_filter", 0);
+    expectedAppendSetLine("min_check", 1100);
+    expectedAppendSetLine("max_check", 1900);
+    expectedAppendSetLine("rx_max_usec", 2115);
+    expectedAppendArmingCalibrationSet();
 }
 
 /*
@@ -972,26 +1051,278 @@ static void expectedAppendDiffSmixBlock(void)
     expectedAppendDumpSmixBlock();
 }
 
+static void expectedAppendArmingCalibrationGet(void)
+{
+    expectedAppendParamLine("init_gyro_cal", 1);
+    expectedAppendGetRange("0", "1");
+    expectedAppendParamLine("baro_cal_tolerance", 150);
+    expectedAppendGetRange("0", "1000");
+    expectedAppendParamLine("small_angle", 25);
+    expectedAppendGetRange("0", "180");
+    expectedAppendParamLine("prearm_timeout", 10000);
+    expectedAppendGetRange("0", "10000");
+    expectedAppendParamLine("nav_use_fw_yaw_control", 0);
+    expectedAppendGetRange("0", "1");
+    expectedAppendParamLine("ibus_telemetry_type", 0);
+    expectedAppendGetRange("0", "255");
+}
+
+static void expectedAppendArmingCalibrationLines(void)
+{
+    expectedAppendParamLine("init_gyro_cal", 1);
+    expectedAppendParamLine("baro_cal_tolerance", 150);
+    expectedAppendParamLine("small_angle", 25);
+    expectedAppendParamLine("prearm_timeout", 10000);
+    expectedAppendParamLine("nav_use_fw_yaw_control", 0);
+    expectedAppendParamLine("ibus_telemetry_type", 0);
+}
+
+static void expectedAppendArmingCalibrationSet(void)
+{
+    expectedAppendSetLine("init_gyro_cal", 1);
+    expectedAppendSetLine("baro_cal_tolerance", 150);
+    expectedAppendSetLine("small_angle", 25);
+    expectedAppendSetLine("prearm_timeout", 10000);
+    expectedAppendSetLine("nav_use_fw_yaw_control", 0);
+    expectedAppendSetLine("ibus_telemetry_type", 0);
+}
+
+static void expectedAppendArmingCalibrationStar(void)
+{
+    expectedAppend("init_gyro_cal = 1 0 1\r\n");
+    expectedAppend("baro_cal_tolerance = 150 0 1000\r\n");
+    expectedAppend("small_angle = 25 0 180\r\n");
+    expectedAppend("prearm_timeout = 10000 0 10000\r\n");
+    expectedAppend("nav_use_fw_yaw_control = 0 0 1\r\n");
+    expectedAppend("ibus_telemetry_type = 0 0 255\r\n");
+}
+
+static const char *expectedPlatformTypeName(uint8_t value)
+{
+    static const char *const names[] = {
+        "MULTIROTOR", "AIRPLANE", "HELICOPTER", "TRICOPTER",
+        "ROVER", "BOAT", "OTHER"
+    };
+
+    if (value >= sizeof(names) / sizeof(names[0])) {
+        return "OTHER";
+    }
+    return names[value];
+}
+
+static void expectedAppendDumpControlProfileBlock(void)
+{
+    char line[32];
+
+    expectedAppend("\r\n# control_profile\r\n");
+    snprintf(line, sizeof(line), "control_profile %u\r\n",
+             (unsigned)(systemConfig.current_profile_index + 1u));
+    expectedAppend(line);
+}
+
+static void expectedAppendDumpRateProfileBlock(void)
+{
+    char line[32];
+
+    expectedAppend("\r\n# rateprofile\r\n");
+    snprintf(line, sizeof(line), "rateprofile %u\r\n",
+             (unsigned)controlRateProfileIndex());
+    expectedAppend(line);
+}
+
+static void expectedAppendDumpMixerProfileBlock(void)
+{
+    char line[32];
+
+    expectedAppend("\r\n# mixer_profile\r\n");
+    snprintf(line, sizeof(line), "mixer_profile %u\r\n",
+             (unsigned)systemConfig.current_mixer_profile_index + 1u);
+    expectedAppend(line);
+}
+
+static void expectedAppendDumpMixerConfigBlock(void)
+{
+    const mixerConfig_t *config =
+        &mixerProfiles[systemConfig.current_mixer_profile_index]
+             .mixer_config;
+    char line[96];
+
+    expectedAppend("\r\n# mixer_config\r\n");
+    snprintf(line, sizeof(line), "set platform_type = %s\r\n",
+             expectedPlatformTypeName(config->platformType));
+    expectedAppend(line);
+    snprintf(line, sizeof(line), "set has_flaps = %u\r\n",
+             (unsigned)(config->hasFlaps != 0 ? 1u : 0u));
+    expectedAppend(line);
+    snprintf(line, sizeof(line), "set motorstop_on_low = %u\r\n",
+             (unsigned)(config->motorstopOnLow != 0 ? 1u : 0u));
+    expectedAppend(line);
+    snprintf(line, sizeof(line), "set model_preview_type = %d\r\n",
+             (int)(int16_t)config->appliedMixerPreset);
+    expectedAppend(line);
+    snprintf(line, sizeof(line), "set mixer_switch_trans_timer = %u\r\n",
+             (unsigned)config->switchTransitionTimer);
+    expectedAppend(line);
+}
+
+static void expectedAppendDumpMmixBlock(void)
+{
+    char line[96];
+    uint8_t count = motorMixerRuleCount();
+
+    expectedAppend("\r\n# Mixer: motor mixer\r\nmmix reset\r\n");
+    for (uint8_t i = 0; i < count; i++) {
+        motorMixer_t entry;
+
+        TEST_ASSERT_TRUE(motorMixerGet(i, &entry));
+        snprintf(line, sizeof(line), "mmix %u %ld %ld %ld %ld\r\n",
+                 (unsigned)i,
+                 (long)(((int64_t)entry.throttle * 1000) / 65536),
+                 (long)(((int64_t)entry.roll * 1000) / 65536),
+                 (long)(((int64_t)entry.pitch * 1000) / 65536),
+                 (long)(((int64_t)entry.yaw * 1000) / 65536));
+        expectedAppend(line);
+    }
+}
+
+static void expectedAppendDumpLedBlock(void)
+{
+    char serialized[32];
+    char line[64];
+
+    expectedAppend("\r\n# LEDs\r\n");
+    for (uint16_t i = 0; i < LED_CONFIG_MAX_STRIP_LENGTH; i++) {
+        ledEffectGenerateConfig(ledConfigGet(i), serialized,
+                                sizeof(serialized));
+        snprintf(line, sizeof(line), "led %u %s\r\n", (unsigned)i,
+                 serialized);
+        expectedAppend(line);
+    }
+}
+
+static void expectedAppendDumpLedColorBlock(void)
+{
+    char line[48];
+
+    expectedAppend("\r\n# LED color\r\n");
+    for (uint8_t i = 0; i < LED_CONFIG_COLOR_COUNT; i++) {
+        const ledHsv_t *color = ledConfigColor(i);
+
+        snprintf(line, sizeof(line), "color %u %d,%u,%u\r\n",
+                 (unsigned)i, (int)color->h, (unsigned)color->s,
+                 (unsigned)color->v);
+        expectedAppend(line);
+    }
+}
+
+static void expectedAppendDumpLedModeColorBlock(void)
+{
+    char line[48];
+
+    expectedAppend("\r\n# LED mode_color\r\n");
+    for (uint8_t mode = 0; mode < LED_CONFIG_MODE_COUNT; mode++) {
+        for (uint8_t function = 0; function < LED_CONFIG_DIRECTION_COUNT;
+             function++) {
+            snprintf(line, sizeof(line), "mode_color %u %u %u\r\n",
+                     (unsigned)mode, (unsigned)function,
+                     (unsigned)ledConfigModeColor(mode, function));
+            expectedAppend(line);
+        }
+    }
+    for (uint8_t special = 0; special < LED_CONFIG_SPECIAL_COLOR_COUNT;
+         special++) {
+        snprintf(line, sizeof(line), "mode_color %u %u %u\r\n",
+                 (unsigned)LED_CONFIG_SPECIAL_MODE, (unsigned)special,
+                 (unsigned)ledConfigSpecialColor(special));
+        expectedAppend(line);
+    }
+}
+
+static void expectedAppendDumpWaypointBlock(void)
+{
+    char line[96];
+    uint16_t count = waypointCount();
+    bool valid = waypointListValid();
+
+    expectedAppend("\r\n# Mission Control Waypoints [wp]\r\n");
+    snprintf(line, sizeof(line), "#wp %u %svalid\r\n", (unsigned)count,
+             valid ? "" : "in");
+    expectedAppend(line);
+    for (uint8_t i = 0; i < NAV_MAX_WAYPOINTS; i++) {
+        waypoint_t wp;
+
+        memset(&wp, 0, sizeof(wp));
+        (void)waypointSlotGet(i, &wp);
+        snprintf(line, sizeof(line),
+                 "wp %u %u %ld %ld %ld %d %d %d %u\r\n",
+                 (unsigned)i, (unsigned)wp.action, (long)wp.lat,
+                 (long)wp.lon, (long)wp.alt, (int)wp.p1, (int)wp.p2,
+                 (int)wp.p3, (unsigned)wp.flag);
+        expectedAppend(line);
+    }
+}
+
+static void expectedAppendDumpFwApproachBlock(void)
+{
+    char line[96];
+
+    expectedAppend("\r\n# Fixed Wing Approach\r\n");
+    for (uint8_t i = 0; i < FW_AUTOLAND_APPROACH_COUNT; i++) {
+        const navFwAutolandApproach_t *approach = fwAutolandApproach(i);
+
+        snprintf(line, sizeof(line), "fwapproach %u %d %d %u %d %d %u\r\n",
+                 (unsigned)i, (int)approach->approachAlt,
+                 (int)approach->landAlt,
+                 (unsigned)approach->approachDirection,
+                 (int)approach->landApproachHeading1,
+                 (int)approach->landApproachHeading2,
+                 (unsigned)approach->isSeaLevelRef);
+        expectedAppend(line);
+    }
+}
+
+static void expectedAppendDumpOsdLayoutBlock(void)
+{
+    char line[64];
+
+    expectedAppend("\r\n# OSD [osd_layout]\r\n");
+    for (uint8_t layout = 0; layout < OSD_LAYOUT_COUNT; layout++) {
+        for (int item = 0; item < OSD_ITEM_COUNT; item++) {
+            uint16_t position = osdLayouts()->item_pos[layout][item];
+
+            snprintf(line, sizeof(line), "osd_layout %u %d %u %u %c\r\n",
+                     (unsigned)layout, item, (unsigned)OSD_X(position),
+                     (unsigned)OSD_Y(position),
+                     (position & OSD_VISIBLE_FLAG) != 0 ? 'V' : 'H');
+            expectedAppend(line);
+        }
+    }
+}
+
+static void expectedAppendDumpBatteryProfileBlock(void)
+{
+    char line[32];
+
+    expectedAppend("\r\n# battery_profile\r\n");
+    snprintf(line, sizeof(line), "battery_profile %u\r\n",
+             (unsigned)(systemConfig.current_battery_profile_index + 1u));
+    expectedAppend(line);
+}
+
 static void expectedAppendDumpBlocks(void)
 {
     portConfig_t cfg;
     char err[96];
     char line[96];
 
-    expectedAppend("\r\n# profile\r\n");
-    snprintf(line, sizeof(line), "profile %u\r\n",
-             (unsigned)systemConfig.current_profile_index);
-    expectedAppend(line);
-
-    expectedAppend("\r\n# rateprofile\r\n");
-    snprintf(line, sizeof(line), "rateprofile %u\r\n",
-             (unsigned)controlRateProfileIndex());
-    expectedAppend(line);
-
-    expectedAppend("\r\n# mixer_profile\r\n");
-    snprintf(line, sizeof(line), "mixer_profile %u\r\n",
-             (unsigned)systemConfig.current_mixer_profile_index + 1u);
-    expectedAppend(line);
+    expectedAppendDumpControlProfileBlock();
+    expectedAppendDumpRateProfileBlock();
+    expectedAppendDumpMixerProfileBlock();
+    expectedAppendDumpMixerConfigBlock();
+    expectedAppendDumpMmixBlock();
+    expectedAppendDumpLedBlock();
+    expectedAppendDumpLedColorBlock();
+    expectedAppendDumpLedModeColorBlock();
 
     expectedAppend("\r\n# serial\r\n");
     TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
@@ -1006,7 +1337,7 @@ static void expectedAppendDumpBlocks(void)
     expectedAppend("aux 0 0 0 1500 2100\r\n");
 
     expectedAppend("\r\n# map\r\n");
-    expectedAppend("map AETR1234\r\n");
+    expectedAppend("map AERT1234\r\n");
 
     expectedAppend("\r\n# rxrange\r\n");
     for (uint8_t i = 0; i < RX_RANGE_CHANNEL_COUNT; i++) {
@@ -1046,8 +1377,10 @@ static void expectedAppendDumpBlocks(void)
         expectedAppend(line);
     }
 
-    expectedAppend("\r\n# geozone\r\n");
-    expectedAppend("\r\n# geozone vertices\r\n");
+    expectedAppendDumpWaypointBlock();
+    expectedAppendDumpFwApproachBlock();
+    expectedAppendDumpOsdLayoutBlock();
+    expectedAppendDumpBatteryProfileBlock();
 }
 
 static void expectedAppendGetRange(const char *min, const char *max)
@@ -1277,9 +1610,10 @@ static void test_status_command(void)
     expectedAppend("INAV/TEST 8.0.0 2026-01-01 / 00:00:00 (test)\r\n");
     expectedAppend("GCC-test\r\n");
     expectedAppend("System Uptime: 0 seconds\r\n");
-    expectedAppend("System load: n/a, cycle time: n/a, PID rate: n/a, "
+    expectedAppend("System load: 0%, cycle time: n/a, PID rate: n/a, "
                    "RX rate: n/a, System rate: n/a\r\n");
-    expectedAppend("Arming disabled flags:\r\n");
+    expectedAppend("Arming disabled flags: 0x00000000\r\n");
+    expectedAppend("  none\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -1297,6 +1631,7 @@ static void statusNoopTask(void *arg)
 static void test_status_reports_registered_rates(void)
 {
     TEST_ASSERT_TRUE(schedulerRegister("control+console", 100U,
+                                       SCHEDULER_PRIORITY_MEDIUM,
                                        statusNoopTask, NULL));
 
     enterCli();
@@ -1310,9 +1645,10 @@ static void test_status_reports_registered_rates(void)
     expectedAppend("INAV/TEST 8.0.0 2026-01-01 / 00:00:00 (test)\r\n");
     expectedAppend("GCC-test\r\n");
     expectedAppend("System Uptime: 0 seconds\r\n");
-    expectedAppend("System load: n/a, cycle time: n/a, PID rate: 100, "
+    expectedAppend("System load: 0%, cycle time: n/a, PID rate: 100, "
                    "RX rate: 100, System rate: 100\r\n");
-    expectedAppend("Arming disabled flags:\r\n");
+    expectedAppend("Arming disabled flags: 0x00000000\r\n");
+    expectedAppend("  none\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -1333,9 +1669,9 @@ static void test_status_reports_waiting_for_gps_fix(void)
     expectedAppend("INAV/TEST 8.0.0 2026-01-01 / 00:00:00 (test)\r\n");
     expectedAppend("GCC-test\r\n");
     expectedAppend("System Uptime: 0 seconds\r\n");
-    expectedAppend("System load: n/a, cycle time: n/a, PID rate: n/a, "
+    expectedAppend("System load: 0%, cycle time: n/a, PID rate: n/a, "
                    "RX rate: n/a, System rate: n/a\r\n");
-    expectedAppend("Arming disabled flags:\r\n");
+    expectedAppend("Arming disabled flags: 0x00000800\r\n");
     expectedAppend("  WAITING FOR GPS FIX\r\n");
     expectedAppend(s_prompt);
     assertExpected();
@@ -1357,9 +1693,9 @@ static void test_status_omits_waiting_for_gps_fix_without_blocker(void)
     expectedAppend("INAV/TEST 8.0.0 2026-01-01 / 00:00:00 (test)\r\n");
     expectedAppend("GCC-test\r\n");
     expectedAppend("System Uptime: 0 seconds\r\n");
-    expectedAppend("System load: n/a, cycle time: n/a, PID rate: n/a, "
+    expectedAppend("System load: 0%, cycle time: n/a, PID rate: n/a, "
                    "RX rate: n/a, System rate: n/a\r\n");
-    expectedAppend("Arming disabled flags:\r\n");
+    expectedAppend("Arming disabled flags: 0x00000800\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -1380,11 +1716,70 @@ static void test_status_omits_waiting_for_gps_fix_without_nav_flag(void)
     expectedAppend("INAV/TEST 8.0.0 2026-01-01 / 00:00:00 (test)\r\n");
     expectedAppend("GCC-test\r\n");
     expectedAppend("System Uptime: 0 seconds\r\n");
-    expectedAppend("System load: n/a, cycle time: n/a, PID rate: n/a, "
+    expectedAppend("System load: 0%, cycle time: n/a, PID rate: n/a, "
                    "RX rate: n/a, System rate: n/a\r\n");
-    expectedAppend("Arming disabled flags:\r\n");
+    expectedAppend("Arming disabled flags: 0x00000000\r\n");
+    expectedAppend("  none\r\n");
     expectedAppend(s_prompt);
     assertExpected();
+}
+
+static void expectedStatusPreamble(uint32_t flags)
+{
+    char line[64];
+
+    expectedReset();
+    expectedAppend("status\r\n");
+    expectedAppend("INAV/TEST 8.0.0 2026-01-01 / 00:00:00 (test)\r\n");
+    expectedAppend("GCC-test\r\n");
+    expectedAppend("System Uptime: 0 seconds\r\n");
+    expectedAppend("System load: 0%, cycle time: n/a, PID rate: n/a, "
+                   "RX rate: n/a, System rate: n/a\r\n");
+    snprintf(line, sizeof(line), "Arming disabled flags: 0x%08lx\r\n",
+             (unsigned long)flags);
+    expectedAppend(line);
+}
+
+/*
+ * iNav fc/cli.c:4188-4201 and io/osd.h:59-79: each producible flag resolves
+ * to its own line, and the NAVIGATION_UNSAFE flag expands through the blocker
+ * mask.
+ */
+static void test_status_prints_each_producible_reason(void)
+{
+    static const struct {
+        uint32_t flags;
+        uint32_t navMask;
+        const char *line;
+    } cases[] = {
+        { MSP_FC_ARMING_DISABLED_THROTTLE, 0u, "THROTTLE IS NOT LOW" },
+        { MSP_FC_ARMING_DISABLED_RC_LINK, 0u, "NO RC LINK" },
+        { MSP_FC_ARMING_DISABLED_BOXFAILSAFE, 0u, "FAILSAFE MODE ENABLED" },
+        { MSP_FC_ARMING_DISABLED_FAILSAFE_SYSTEM, 0u, "DISABLED BY FAILSAFE" },
+        { MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE,
+          NAV_ARMING_BLOCKER_MISSING_GPS_FIX, "WAITING FOR GPS FIX" },
+        { MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE,
+          NAV_ARMING_BLOCKER_NAV_IS_ALREADY_ACTIVE,
+          "DISABLE NAVIGATION FIRST" },
+        { MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE,
+          NAV_ARMING_BLOCKER_FIRST_WAYPOINT_TOO_FAR, "FIRST WP TOO FAR" },
+    };
+
+    enterCli();
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        s_stubArmingFlags = cases[i].flags;
+        s_stubArmingBlockerMask = cases[i].navMask;
+        fcConsoleStubClearCapture();
+        feedText("status\r\n");
+        processAll();
+
+        expectedStatusPreamble(cases[i].flags);
+        expectedAppend("  ");
+        expectedAppend(cases[i].line);
+        expectedAppend("\r\n");
+        expectedAppend(s_prompt);
+        assertExpected();
+    }
 }
 
 static void test_mode_command_reports_fields(void)
@@ -2081,9 +2476,23 @@ static void test_i2cread_parses_args_and_rejects_bad_length(void)
     assertExpected();
 }
 
-static void test_tasks_reports_stats_and_cpu_estimate(void)
+static uint32_t s_consoleBurnUs;
+
+static void burnConsoleTask(void *arg)
 {
-    TEST_ASSERT_TRUE(schedulerRegister("slow", 100U, slowConsoleTask, NULL));
+    (void)arg;
+    fcConsoleStubAdvanceMicros(s_consoleBurnUs);
+}
+
+/*
+ * The CPU column is the scheduler's averaged busy window, never the
+ * instantaneous lastRunUs/period ratio: this run takes 110% of its period but
+ * the first one-second window has not closed yet.
+ */
+static void test_tasks_shows_average_not_instantaneous(void)
+{
+    TEST_ASSERT_TRUE(schedulerRegister("slow", 100U, SCHEDULER_PRIORITY_MEDIUM, slowConsoleTask,
+                                       NULL));
     TEST_ASSERT_TRUE(schedulerStart());
 
     fcConsoleStubAdvanceMicros(10000U);
@@ -2097,8 +2506,64 @@ static void test_tasks_reports_stats_and_cpu_estimate(void)
 
     expectedReset();
     expectedAppend("tasks\r\n");
-    expectedAppend("Task                 Rate  Runs      Overruns  Int(us)  CPU%\r\n");
-    expectedAppend("slow                  100         1         1     10000  110.0%\r\n");
+    expectedAppend("Task                 Rate  Runs      Overruns  Int(us)  CPU%(1s)\r\n");
+    expectedAppend("slow                  100         1         1     10000  0.0%\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_tasks_reports_averaged_cpu(void)
+{
+    TEST_ASSERT_TRUE(schedulerRegister("burn", 100U, SCHEDULER_PRIORITY_MEDIUM, burnConsoleTask,
+                                       NULL));
+    TEST_ASSERT_TRUE(schedulerStart());
+
+    /* One 10 ms run inside a window that measures exactly 1 s. */
+    s_consoleBurnUs = 10000U;
+    fcConsoleStubAdvanceMicros(990000U);
+    schedulerTick();
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("tasks\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("tasks\r\n");
+    expectedAppend("Task                 Rate  Runs      Overruns  Int(us)  CPU%(1s)\r\n");
+    expectedAppend("burn                  100         1         0    990000  1.0%\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+/* Same window semantics as `tasks`: the status bar value is the scheduler's
+ * completed busy window (25 ms busy in a 1 s window is 25%). */
+static void test_status_reports_measured_system_load(void)
+{
+    TEST_ASSERT_TRUE(schedulerRegister("burn", 100U, SCHEDULER_PRIORITY_MEDIUM, burnConsoleTask,
+                                       NULL));
+    TEST_ASSERT_TRUE(schedulerStart());
+
+    s_consoleBurnUs = 250000U;
+    fcConsoleStubAdvanceMicros(750000U);
+    schedulerTick();
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("status\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("status\r\n");
+    expectedAppend("INAV/TEST 8.0.0 2026-01-01 / 00:00:00 (test)\r\n");
+    expectedAppend("GCC-test\r\n");
+    expectedAppend("System Uptime: 0 seconds\r\n");
+    expectedAppend("System load: 25%, cycle time: n/a, PID rate: n/a, "
+                   "RX rate: n/a, System rate: n/a\r\n");
+    expectedAppend("Arming disabled flags: 0x00000000\r\n");
+    expectedAppend("  none\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -2668,14 +3133,14 @@ static void test_resource_lists_pins(void)
     expectedAppend("resource\r\n");
     expectedAppend("IO:\r\n");
     expectedAppend("----------------------\r\n");
-    expectedAppend("A00: SERIAL2 UART TX\r\n");
-    expectedAppend("A01: SERIAL2 UART RX\r\n");
+    expectedAppend("A00: SERVO6 OUT\r\n");
+    expectedAppend("A01: SERVO7 OUT\r\n");
     expectedAppend("A02: I2C1 SCL\r\n");
     expectedAppend("A03: I2C1 SDA\r\n");
     expectedAppend("A04: SERIAL3 UART RX\r\n");
     expectedAppend("A05: SERIAL3 UART TX\r\n");
-    expectedAppend("A06: SERVO6 OUT\r\n");
-    expectedAppend("A07: SERVO7 OUT\r\n");
+    expectedAppend("A06: SERVO8 OUT !CONFLICT\r\n");
+    expectedAppend("A07: SERVO9 OUT !CONFLICT\r\n");
     expectedAppend("A08: LED STRIP \r\n");
     expectedAppend("A09: SERVO5 OUT\r\n");
     expectedAppend("A10: FREE \r\n");
@@ -2845,8 +3310,8 @@ static void test_map_print_parse_round_trip(void)
     assertExpected();
     TEST_ASSERT_EQUAL_UINT8(1, rxInputConfig.channelMap[0]);
     TEST_ASSERT_EQUAL_UINT8(2, rxInputConfig.channelMap[1]);
-    TEST_ASSERT_EQUAL_UINT8(3, rxInputConfig.channelMap[2]);
-    TEST_ASSERT_EQUAL_UINT8(4, rxInputConfig.channelMap[3]);
+    TEST_ASSERT_EQUAL_UINT8(4, rxInputConfig.channelMap[2]);
+    TEST_ASSERT_EQUAL_UINT8(3, rxInputConfig.channelMap[3]);
     TEST_ASSERT_EQUAL_UINT8(6, rxInputConfig.channelMap[4]);
     TEST_ASSERT_EQUAL_UINT8(5, rxInputConfig.channelMap[5]);
     TEST_ASSERT_EQUAL_UINT8(7, rxInputConfig.channelMap[6]);
@@ -2863,10 +3328,44 @@ static void test_map_print_parse_round_trip(void)
 
     fcConsoleStubClearCapture();
     feedText("dump\r\n");
-    processAll();
-    processExtra(48);
+    processUntilDumpComplete();
     TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
                                 "map AETR2134\r\n"));
+}
+
+
+static void test_map_arbitrary_aert_permutations(void)
+{
+    static const struct {
+        const char *text;
+        uint8_t map[4];
+    } cases[] = {
+        { "AETR1234", { 1, 2, 4, 3 } },
+        { "ATER1234", { 1, 3, 4, 2 } },
+        { "ARTE1234", { 1, 4, 2, 3 } },
+        { "TEAR1234", { 3, 2, 4, 1 } },
+    };
+
+    enterCli();
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char line[32];
+
+        snprintf(line, sizeof(line), "map %s\r\n", cases[i].text);
+        fcConsoleStubClearCapture();
+        feedText(line);
+        processAll();
+
+        TEST_ASSERT_EQUAL_UINT8(cases[i].map[0], rxInputConfig.channelMap[0]);
+        TEST_ASSERT_EQUAL_UINT8(cases[i].map[1], rxInputConfig.channelMap[1]);
+        TEST_ASSERT_EQUAL_UINT8(cases[i].map[2], rxInputConfig.channelMap[2]);
+        TEST_ASSERT_EQUAL_UINT8(cases[i].map[3], rxInputConfig.channelMap[3]);
+
+        fcConsoleStubClearCapture();
+        feedText("map\r\n");
+        processAll();
+        TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                    cases[i].text));
+    }
 }
 
 static void test_map_usage_and_rejects(void)
@@ -2878,7 +3377,7 @@ static void test_map_usage_and_rejects(void)
     processAll();
     expectedReset();
     expectedAppend("map\r\n");
-    expectedAppend("map AETR1234\r\n");
+    expectedAppend("map AERT1234\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 
@@ -2923,7 +3422,7 @@ static void test_msp_channel_map_and_cli_map_share_channel_map(void)
     processAll();
     expectedReset();
     expectedAppend("map\r\n");
-    expectedAppend("map EART1234\r\n");
+    expectedAppend("map EATR1234\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 
@@ -2938,11 +3437,13 @@ static void test_msp_channel_map_and_cli_map_share_channel_map(void)
     processAll();
     expectedReset();
     expectedAppend("map\r\n");
-    expectedAppend("map EART1234\r\n");
+    expectedAppend("map EATR1234\r\n");
     expectedAppend(s_prompt);
     assertExpected();
     TEST_ASSERT_EQUAL_UINT8(2, rxInputConfig.channelMap[0]);
     TEST_ASSERT_EQUAL_UINT8(1, rxInputConfig.channelMap[1]);
+    TEST_ASSERT_EQUAL_UINT8(4, rxInputConfig.channelMap[2]);
+    TEST_ASSERT_EQUAL_UINT8(3, rxInputConfig.channelMap[3]);
     TEST_ASSERT_EQUAL_UINT8(5, rxInputConfig.channelMap[4]);
     TEST_ASSERT_EQUAL_UINT8(8, rxInputConfig.channelMap[7]);
 }
@@ -3520,7 +4021,8 @@ static void test_get_single_parameter(void)
 
     expectedReset();
     expectedAppend("get att_kp\r\n");
-    expectedAppendParamLine("att_kp", 32768);
+    /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
+    expectedAppendParamLine("att_kp", 13107);
     expectedAppendGetRange("-32768.000000", "32767.999985");
     expectedAppend(s_prompt);
     assertExpected();
@@ -3566,6 +4068,8 @@ static void test_get_substring_match(void)
     expectedAppendGetRange("0", "90");
     expectedAppendParamLine("nav_cruise_yaw_rate", 60);
     expectedAppendGetRange("0", "120");
+    expectedAppendParamLine("nav_use_fw_yaw_control", 0);
+    expectedAppendGetRange("0", "1");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3616,20 +4120,22 @@ static void test_get_all_parameters(void)
 
     expectedReset();
     expectedAppend("get\r\n");
-    expectedAppendParamLine("att_kp", 32768);
+    /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
+    expectedAppendParamLine("att_kp", 13107);
     expectedAppendGetRange("-32768.000000", "32767.999985");
-    expectedAppendParamLine("att_ki", 1311);
+    /* iNav 8.0 settings.yaml ahrs_dcm_ki 50 / imu.c 10000 */
+    expectedAppendParamLine("att_ki", 328);
     expectedAppendGetRange("-32768.000000", "32767.999985");
     expectedAppendParamLine("att_accel_lpf", 7282);
     expectedAppendGetRange("-1.000000", "0.999969");
     expectedAppendParamLine("att_yaw_ref", 0);
     expectedAppendGetRange("-18000", "18000");
     expectedAppendParamLine("serial_port_0_function", 2);
-    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_ESC, GNSS, ESC_SENSOR, SBUS_OUTPUT");
+    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_MASTER, GNSS, ESC_SENSOR, SBUS_OUTPUT");
     expectedAppendParamLine("serial_port_1_function", 4);
-    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_ESC, GNSS, ESC_SENSOR, SBUS_OUTPUT");
+    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_MASTER, GNSS, ESC_SENSOR, SBUS_OUTPUT");
     expectedAppendParamLine("serial_port_2_function", 1);
-    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_ESC, GNSS, ESC_SENSOR, SBUS_OUTPUT");
+    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_MASTER, GNSS, ESC_SENSOR, SBUS_OUTPUT");
     expectedAppendParamLine("serial_port_0_baud", 420000);
     expectedAppendGetRange("0", "10000000");
     expectedAppendParamLine("serial_port_1_baud", 9600);
@@ -3808,7 +4314,7 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("5", "80");
     expectedAppendParamLine("nav_fw_dive_angle", 15);
     expectedAppendGetRange("5", "80");
-    expectedAppendParamLine("nav_fw_alt_control_response", 20);
+    expectedAppendParamLine("nav_fw_alt_control_response", 40);
     expectedAppendGetRange("5", "100");
     expectedAppendParamLine("nav_fw_control_smoothness", 0);
     expectedAppendGetRange("0", "9");
@@ -3830,11 +4336,13 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("6", "50");
     expectedAppendParamLine("nav_fw_bank_angle", 35);
     expectedAppendGetRange("5", "80");
-    expectedAppendParamLine("nav_fw_pos_z_p", 40);
+    expectedAppendParamLine("nav_fw_pos_z_p", 30);
     expectedAppendGetRange("0", "255");
     expectedAppendParamLine("nav_fw_pos_z_i", 5);
     expectedAppendGetRange("0", "255");
     expectedAppendParamLine("nav_fw_pos_z_d", 10);
+    expectedAppendGetRange("0", "255");
+    expectedAppendParamLine("nav_fw_pos_z_ff", 10);
     expectedAppendGetRange("0", "255");
     expectedAppendParamLine("nav_fw_pos_xy_p", 75);
     expectedAppendGetRange("0", "255");
@@ -3935,7 +4443,7 @@ static void test_get_all_parameters(void)
     expectedAppendParamLine("nav_auto_disarm_delay", 1000);
     expectedAppendGetRange("100", "10000");
     expectedAppendParamLine("serial_port_3_function", 1);
-    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_ESC, GNSS, ESC_SENSOR, SBUS_OUTPUT");
+    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_MASTER, GNSS, ESC_SENSOR, SBUS_OUTPUT");
     expectedAppendParamLine("serial_port_3_baud", 115200);
     expectedAppendGetRange("0", "10000000");
     expectedAppendParamLine("nav_rth_altitude", 1000);
@@ -3991,6 +4499,15 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("0", "10");
     expectedAppendParamLine("servo_lpf_hz", 20);
     expectedAppendGetRange("0", "400");
+    expectedAppendParamLine("rangefinder_median_filter", 0);
+    expectedAppendGetRange("0", "1");
+    expectedAppendParamLine("min_check", 1100);
+    expectedAppendGetRange("1000", "2000");
+    expectedAppendParamLine("max_check", 1900);
+    expectedAppendGetRange("1000", "2000");
+    expectedAppendParamLine("rx_max_usec", 2115);
+    expectedAppendGetRange("750", "2250");
+    expectedAppendArmingCalibrationGet();
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4090,6 +4607,8 @@ static void test_set_no_equals_behaves_like_get(void)
     expectedAppendGetRange("0", "90");
     expectedAppendParamLine("nav_cruise_yaw_rate", 60);
     expectedAppendGetRange("0", "120");
+    expectedAppendParamLine("nav_use_fw_yaw_control", 0);
+    expectedAppendGetRange("0", "1");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4128,8 +4647,7 @@ static void test_dump_reports_airmode_enum_name(void)
 
     fcConsoleStubClearCapture();
     feedText("dump\r\n");
-    processAll();
-    processExtra(200);
+    processUntilDumpComplete();
     TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
                                 "set airmode_type = STICK_CENTER_ONCE\r\n"));
 }
@@ -4167,8 +4685,7 @@ static void test_pid_type_cli_round_trip_and_dump(void)
 
     fcConsoleStubClearCapture();
     feedText("dump\r\n");
-    processAll();
-    processExtra(200);
+    processUntilDumpComplete();
     TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
                                 "set pid_type = PIFF\r\n"));
 }
@@ -4219,7 +4736,7 @@ static void test_feature_list_names(void)
 
     expectedReset();
     expectedAppend("feature list\r\n");
-    expectedAppend("Available: RX_PPM GEOZONE VBAT GPS TELEMETRY CURRENT_METER "
+    expectedAppend("Available: RX_PPM VBAT GPS TELEMETRY CURRENT_METER "
                    "REVERSIBLE_MOTORS RSSI_ADC LED_STRIP DASHBOARD BLACKBOX "
                    "TRANSPONDER AIRMODE SUPEREXPO_RATES VTX PWM_OUTPUT_ENABLE "
                    "OSD FW_LAUNCH FW_AUTOTRIM STATUS_LED BEEPER\r\n");
@@ -4470,8 +4987,10 @@ static void test_set_without_argument_lists_settings(void)
     expectedReset();
     expectedAppend("set\r\n");
     expectedAppend("Current settings:\r\n");
-    expectedAppendParamLine("att_kp", 32768);
-    expectedAppendParamLine("att_ki", 1311);
+    /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
+    expectedAppendParamLine("att_kp", 13107);
+    /* iNav 8.0 settings.yaml ahrs_dcm_ki 50 / imu.c 10000 */
+    expectedAppendParamLine("att_ki", 328);
     expectedAppendParamLine("att_accel_lpf", 7282);
     expectedAppendParamLine("att_yaw_ref", 0);
     expectedAppendParamLine("serial_port_0_function", 2);
@@ -4566,7 +5085,7 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("nav_fw_manual_climb_rate", 300);
     expectedAppendParamLine("nav_fw_climb_angle", 20);
     expectedAppendParamLine("nav_fw_dive_angle", 15);
-    expectedAppendParamLine("nav_fw_alt_control_response", 20);
+    expectedAppendParamLine("nav_fw_alt_control_response", 40);
     expectedAppendParamLine("nav_fw_control_smoothness", 0);
     expectedAppendParamLine("nav_fw_cruise_thr", 1400);
     expectedAppendParamLine("nav_fw_min_thr", 1200);
@@ -4577,9 +5096,10 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("nav_fw_allow_manual_thr_increase", 0);
     expectedAppendParamLine("nav_min_ground_speed", 7);
     expectedAppendParamLine("nav_fw_bank_angle", 35);
-    expectedAppendParamLine("nav_fw_pos_z_p", 40);
+    expectedAppendParamLine("nav_fw_pos_z_p", 30);
     expectedAppendParamLine("nav_fw_pos_z_i", 5);
     expectedAppendParamLine("nav_fw_pos_z_d", 10);
+    expectedAppendParamLine("nav_fw_pos_z_ff", 10);
     expectedAppendParamLine("nav_fw_pos_xy_p", 75);
     expectedAppendParamLine("nav_fw_pos_xy_i", 5);
     expectedAppendParamLine("nav_fw_pos_xy_d", 8);
@@ -4658,6 +5178,11 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("inav_allow_gps_fix_estimation", 0);
     expectedAppendParamLine("nav_position_timeout", 5);
     expectedAppendParamLine("servo_lpf_hz", 20);
+    expectedAppendParamLine("rangefinder_median_filter", 0);
+    expectedAppendParamLine("min_check", 1100);
+    expectedAppendParamLine("max_check", 1900);
+    expectedAppendParamLine("rx_max_usec", 2115);
+    expectedAppendArmingCalibrationLines();
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4673,8 +5198,8 @@ static void test_set_star_lists_full_values(void)
     expectedReset();
     expectedAppend("set *\r\n");
     expectedAppend("Current settings:\r\n");
-    expectedAppend("att_kp = 0.500000 -32768.000000 32767.999985\r\n");
-    expectedAppend("att_ki = 0.020004 -32768.000000 32767.999985\r\n");
+    expectedAppend("att_kp = 0.199997 -32768.000000 32767.999985\r\n");
+    expectedAppend("att_ki = 0.005005 -32768.000000 32767.999985\r\n");
     expectedAppend("att_accel_lpf = 0.222229 -1.000000 0.999969\r\n");
     expectedAppend("att_yaw_ref = 0 -18000 18000\r\n");
     expectedAppend("serial_port_0_function = SERIAL_RX\r\n");
@@ -4769,7 +5294,7 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("nav_fw_manual_climb_rate = 300 10 2500\r\n");
     expectedAppend("nav_fw_climb_angle = 20 5 80\r\n");
     expectedAppend("nav_fw_dive_angle = 15 5 80\r\n");
-    expectedAppend("nav_fw_alt_control_response = 20 5 100\r\n");
+    expectedAppend("nav_fw_alt_control_response = 40 5 100\r\n");
     expectedAppend("nav_fw_control_smoothness = 0 0 9\r\n");
     expectedAppend("nav_fw_cruise_thr = 1400 1000 2000\r\n");
     expectedAppend("nav_fw_min_thr = 1200 1000 2000\r\n");
@@ -4780,9 +5305,10 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("nav_fw_allow_manual_thr_increase = OFF\r\n");
     expectedAppend("nav_min_ground_speed = 7 6 50\r\n");
     expectedAppend("nav_fw_bank_angle = 35 5 80\r\n");
-    expectedAppend("nav_fw_pos_z_p = 40 0 255\r\n");
+    expectedAppend("nav_fw_pos_z_p = 30 0 255\r\n");
     expectedAppend("nav_fw_pos_z_i = 5 0 255\r\n");
     expectedAppend("nav_fw_pos_z_d = 10 0 255\r\n");
+    expectedAppend("nav_fw_pos_z_ff = 10 0 255\r\n");
     expectedAppend("nav_fw_pos_xy_p = 75 0 255\r\n");
     expectedAppend("nav_fw_pos_xy_i = 5 0 255\r\n");
     expectedAppend("nav_fw_pos_xy_d = 8 0 255\r\n");
@@ -4861,6 +5387,11 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("inav_allow_gps_fix_estimation = 0 0 1\r\n");
     expectedAppend("nav_position_timeout = 5 0 10\r\n");
     expectedAppend("servo_lpf_hz = 20 0 400\r\n");
+    expectedAppend("rangefinder_median_filter = 0 0 1\r\n");
+    expectedAppend("min_check = 1100 1000 2000\r\n");
+    expectedAppend("max_check = 1900 1000 2000\r\n");
+    expectedAppend("rx_max_usec = 2115 750 2250\r\n");
+    expectedAppendArmingCalibrationStar();
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -5097,7 +5628,7 @@ static void test_logic_gvar_adjrange_commands(void)
 
 static void test_dump_round_trip_restores_blocks(void)
 {
-    static char captured[16384];
+    static char captured[131072];
     servoParam_t servoBefore;
     servoMixer_t rule;
     modeActivationCondition_t condition;
@@ -5124,8 +5655,7 @@ static void test_dump_round_trip_restores_blocks(void)
 
     fcConsoleStubClearCapture();
     feedText("dump\r\n");
-    processAll();
-    processExtra(80);
+    processUntilDumpComplete();
 
     capturedLen = fcConsoleStubCaptureLen();
     TEST_ASSERT_GREATER_THAN(0, capturedLen);
@@ -5184,7 +5714,7 @@ static void test_dump_round_trip_restores_blocks(void)
                 strncmp(line, "logic ", 6) != 0 &&
                 strncmp(line, "gvar ", 5) != 0 &&
                 strncmp(line, "adjrange ", 9) != 0 &&
-                strncmp(line, "profile ", 8) != 0 &&
+                strncmp(line, "control_profile ", 16) != 0 &&
                 strncmp(line, "rateprofile ", 12) != 0 &&
                 strncmp(line, "mixer_profile ", 14) != 0) {
                 continue;
@@ -5260,8 +5790,7 @@ static void test_dump_master_skeleton(void)
     fcConsoleStubClearCapture();
 
     feedText("dump\r\n");
-    processAll();
-    processExtra(80);
+    processUntilDumpComplete();
 
     expectedReset();
     expectedAppend("dump\r\n");
@@ -5283,15 +5812,16 @@ static void test_dump_showdefaults_marks_changed_values(void)
     fcConsoleStubClearCapture();
 
     feedText("dump showdefaults\r\n");
-    processAll();
-    processExtra(80);
+    processUntilDumpComplete();
 
     expectedReset();
     expectedAppend("dump showdefaults\r\n");
     expectedAppendDumpHeader();
     expectedAppendDumpBlocks();
-    expectedAppendSetLine("att_kp", 32768);
-    expectedAppendSetLine("att_ki", 1311);
+    /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
+    expectedAppendSetLine("att_kp", 13107);
+    /* iNav 8.0 settings.yaml ahrs_dcm_ki 50 / imu.c 10000 */
+    expectedAppendSetLine("att_ki", 328);
     expectedAppendSetLine("att_accel_lpf", 7282);
     expectedAppendDefaultSetLine("att_yaw_ref", 0);
     expectedAppendSetLine("att_yaw_ref", 1234);
@@ -5381,7 +5911,7 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("nav_fw_manual_climb_rate", 300);
     expectedAppendSetLine("nav_fw_climb_angle", 20);
     expectedAppendSetLine("nav_fw_dive_angle", 15);
-    expectedAppendSetLine("nav_fw_alt_control_response", 20);
+    expectedAppendSetLine("nav_fw_alt_control_response", 40);
     expectedAppendSetLine("nav_fw_control_smoothness", 0);
     expectedAppendSetLine("nav_fw_cruise_thr", 1400);
     expectedAppendSetLine("nav_fw_min_thr", 1200);
@@ -5392,9 +5922,10 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("nav_fw_allow_manual_thr_increase", 0);
     expectedAppendSetLine("nav_min_ground_speed", 7);
     expectedAppendSetLine("nav_fw_bank_angle", 35);
-    expectedAppendSetLine("nav_fw_pos_z_p", 40);
+    expectedAppendSetLine("nav_fw_pos_z_p", 30);
     expectedAppendSetLine("nav_fw_pos_z_i", 5);
     expectedAppendSetLine("nav_fw_pos_z_d", 10);
+    expectedAppendSetLine("nav_fw_pos_z_ff", 10);
     expectedAppendSetLine("nav_fw_pos_xy_p", 75);
     expectedAppendSetLine("nav_fw_pos_xy_i", 5);
     expectedAppendSetLine("nav_fw_pos_xy_d", 8);
@@ -5471,6 +6002,11 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("inav_allow_gps_fix_estimation", 0);
     expectedAppendSetLine("nav_position_timeout", 5);
     expectedAppendSetLine("servo_lpf_hz", 20);
+    expectedAppendSetLine("rangefinder_median_filter", 0);
+    expectedAppendSetLine("min_check", 1100);
+    expectedAppendSetLine("max_check", 1900);
+    expectedAppendSetLine("rx_max_usec", 2115);
+    expectedAppendArmingCalibrationSet();
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
     assertExpected();
@@ -5479,26 +6015,47 @@ static void test_dump_showdefaults_marks_changed_values(void)
 static void test_dump_scope_selectors_accepted(void)
 {
     static const char *const selectors[] = {
-        "master", "profile", "rates", "battery_profile", "all"
+        "master", "control_profile", "mixer_profile", "battery_profile",
+        "all", "profile", "rates"
     };
 
     enterCli();
 
     for (size_t i = 0; i < sizeof(selectors) / sizeof(selectors[0]); i++) {
         char command[48];
+        bool full = strcmp(selectors[i], "master") == 0 ||
+                    strcmp(selectors[i], "all") == 0;
+        bool control = strcmp(selectors[i], "control_profile") == 0 ||
+                       strcmp(selectors[i], "profile") == 0 ||
+                       strcmp(selectors[i], "rates") == 0;
+        bool mixer = strcmp(selectors[i], "mixer_profile") == 0;
 
         snprintf(command, sizeof(command), "dump %s\r\n", selectors[i]);
         fcConsoleStubClearCapture();
         feedText(command);
-        processAll();
-        processExtra(80);
+        processUntilDumpComplete();
 
         expectedReset();
         expectedAppend(command);
-        expectedAppendDumpHeader();
-        expectedAppendDumpBlocks();
-        expectedAppendDumpDefaults();
-        expectedAppendDumpTail();
+        if (full) {
+            expectedAppendDumpHeader();
+            expectedAppendDumpBlocks();
+            expectedAppendDumpDefaults();
+            expectedAppendDumpTail();
+        } else if (control) {
+            expectedAppendDumpControlProfileBlock();
+            expectedAppendDumpRateProfileBlock();
+            expectedAppendDumpDefaults();
+        } else if (mixer) {
+            expectedAppendDumpMixerProfileBlock();
+            expectedAppendDumpMixerConfigBlock();
+            expectedAppendDumpMmixBlock();
+            expectedAppendDumpSmixBlock();
+            expectedAppendDumpDefaults();
+        } else {
+            expectedAppendDumpBatteryProfileBlock();
+            expectedAppendDumpDefaults();
+        }
         expectedAppend(s_prompt);
         assertExpected();
     }
@@ -5573,7 +6130,8 @@ static void test_diff_showdefaults_marks_changed_values(void)
     expectedAppend("diff showdefaults\r\n");
     expectedAppendDumpHeader();
     expectedAppendDiffSmixBlock();
-    expectedAppendDefaultSetLine("att_ki", 1311);
+    /* iNav 8.0 settings.yaml ahrs_dcm_ki 50 / imu.c 10000 */
+    expectedAppendDefaultSetLine("att_ki", 328);
     expectedAppendSetLine("att_ki", 99);
     expectedAppendDumpTail();
     expectedAppend(s_prompt);
@@ -5583,13 +6141,16 @@ static void test_diff_showdefaults_marks_changed_values(void)
 static void test_diff_scope_selectors_accepted(void)
 {
     static const char *const selectors[] = {
-        "master", "profile", "rates", "battery_profile", "all"
+        "master", "control_profile", "mixer_profile", "battery_profile",
+        "all", "profile", "rates"
     };
 
     enterCli();
 
     for (size_t i = 0; i < sizeof(selectors) / sizeof(selectors[0]); i++) {
         char command[48];
+        bool full = strcmp(selectors[i], "master") == 0 ||
+                    strcmp(selectors[i], "all") == 0;
 
         snprintf(command, sizeof(command), "diff %s\r\n", selectors[i]);
         fcConsoleStubClearCapture();
@@ -5599,9 +6160,11 @@ static void test_diff_scope_selectors_accepted(void)
 
         expectedReset();
         expectedAppend(command);
-        expectedAppendDumpHeader();
-        expectedAppendDiffSmixBlock();
-        expectedAppendDumpTail();
+        if (full) {
+            expectedAppendDumpHeader();
+            expectedAppendDiffSmixBlock();
+            expectedAppendDumpTail();
+        }
         expectedAppend(s_prompt);
         assertExpected();
     }
@@ -5898,7 +6461,7 @@ static void test_console_accepts_67_byte_hil_frame_in_one_slot(void)
 
     TEST_ASSERT_EQUAL_INT(0, fcConsoleStubPending());
     TEST_ASSERT_EQUAL(CONSOLE_MODE_IDLE, consoleMode());
-    TEST_ASSERT_EQUAL_INT(433, fcConsoleStubCaptureLen());
+    TEST_ASSERT_EQUAL_INT(9 + 19 + 2, fcConsoleStubCaptureLen());
     TEST_ASSERT_EQUAL_UINT32(0, consoleMspDropCount());
     TEST_ASSERT_TRUE(hilIsActive());
     hilSetActive(false);
@@ -5910,7 +6473,7 @@ static void test_hil_reply_dropped_whole_when_ring_full(void)
     int len = buildSimulatorRequest(frame);
 
     fcConsoleStubClearCapture();
-    fcConsoleStubSetWriteLimit(100);
+    fcConsoleStubSetWriteLimit(20);
     feedBytes(frame, len);
     consoleProcess();
 
@@ -6560,269 +7123,6 @@ static void test_gps_set_names_and_bounds(void)
     TEST_ASSERT_EQUAL_INT32(0, value);
 }
 
-static void resetGeozoneCli(void)
-{
-    geoZonesConfigReset();
-    geoZoneVerticesReset();
-}
-
-static void captureGeozoneLines(char *out, size_t capacity)
-{
-    const char *capture = (const char *)fcConsoleStubCapture();
-    size_t used = 0;
-
-    out[0] = '\0';
-    while (*capture != '\0') {
-        const char *eol = strchr(capture, '\n');
-        size_t len;
-
-        if (eol == NULL) {
-            break;
-        }
-        len = (size_t)(eol - capture);
-        if (len > 0 && capture[len - 1] == '\r') {
-            len--;
-        }
-        if (len > 8 && strncmp(capture, "geozone ", 8) == 0 &&
-            used + len + 2 < capacity) {
-            memcpy(&out[used], capture, len);
-            used += len;
-            out[used++] = '\n';
-            out[used] = '\0';
-        }
-        capture = eol + 1;
-    }
-}
-
-static void test_feature_geozone_toggles_bit(void)
-{
-    enterCli();
-    fcConsoleStubClearCapture();
-
-    TEST_ASSERT_FALSE((featureMask() & FEATURE_GEOZONE) != 0);
-
-    feedText("feature GEOZONE\r\n");
-    processAll();
-    TEST_ASSERT_TRUE((featureMask() & FEATURE_GEOZONE) != 0);
-
-    feedText("feature -GEOZONE\r\n");
-    processAll();
-    TEST_ASSERT_FALSE((featureMask() & FEATURE_GEOZONE) != 0);
-}
-
-static void test_geozone_cli_creates_zone_and_vertices(void)
-{
-    enterCli();
-    fcConsoleStubClearCapture();
-    resetGeozoneCli();
-
-    feedText("geozone 2 1 0 1000 2000 0 2 3\r\n");
-    feedText("geozone vertex 2 0 10000000 20000000\r\n");
-    feedText("geozone vertex 2 1 10000100 20000100\r\n");
-    feedText("geozone vertex 2 2 10000200 20000200\r\n");
-    processAll();
-
-    TEST_ASSERT_EQUAL_UINT8(GEOZONE_SHAPE_POLYGON,
-                            geoZonesConfigAt(2)->shape);
-    TEST_ASSERT_EQUAL_UINT8(GEOZONE_TYPE_EXCLUSIVE,
-                            geoZonesConfigAt(2)->type);
-    TEST_ASSERT_EQUAL_INT32(1000, geoZonesConfigAt(2)->minAltitude);
-    TEST_ASSERT_EQUAL_INT32(2000, geoZonesConfigAt(2)->maxAltitude);
-    TEST_ASSERT_FALSE(geoZonesConfigAt(2)->isSealevelRef);
-    TEST_ASSERT_EQUAL_UINT8(GEOFENCE_ACTION_POS_HOLD,
-                            geoZonesConfigAt(2)->fenceAction);
-    TEST_ASSERT_EQUAL_UINT8(3, geoZonesConfigAt(2)->vertexCount);
-    TEST_ASSERT_EQUAL_UINT8(3, geozoneGetUsedVerticesCount());
-    TEST_ASSERT_TRUE(geozoneGetVertexIdx(2, 0) >= 0);
-    TEST_ASSERT_TRUE(geozoneGetVertexIdx(2, 2) >= 0);
-
-    fcConsoleStubClearCapture();
-    feedText("geozone\r\n");
-    processAll();
-    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
-                                "geozone 2 1 0 1000 2000 0 2 3\r\n"));
-
-    fcConsoleStubClearCapture();
-    feedText("geozone vertex\r\n");
-    processAll();
-    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
-                                "geozone vertex 2 0 10000000 20000000\r\n"));
-    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
-                                "geozone vertex 2 2 10000200 20000200\r\n"));
-    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
-                                "# 123 vertices free (Used 3 of 126)\r\n"));
-}
-
-static void test_geozone_cli_resets_zones_and_vertices(void)
-{
-    enterCli();
-    fcConsoleStubClearCapture();
-    resetGeozoneCli();
-
-    feedText("geozone 0 0 1 0 5000 1 1 2\r\n");
-    feedText("geozone vertex 0 0 1000 2000\r\n");
-    feedText("geozone vertex 0 1 3000 4000\r\n");
-    feedText("geozone 1 1 0 0 0 0 0 1\r\n");
-    feedText("geozone vertex 1 0 5000 6000\r\n");
-    processAll();
-    TEST_ASSERT_EQUAL_UINT8(3, geozoneGetUsedVerticesCount());
-
-    feedText("geozone vertex reset 0 0\r\n");
-    processAll();
-    TEST_ASSERT_EQUAL_INT(-1, geozoneGetVertexIdx(0, 0));
-    TEST_ASSERT_TRUE(geozoneGetVertexIdx(0, 1) >= 0);
-    TEST_ASSERT_EQUAL_UINT8(1, geoZonesConfigAt(0)->vertexCount);
-    TEST_ASSERT_EQUAL_UINT8(2, geozoneGetUsedVerticesCount());
-
-    feedText("geozone vertex reset 0\r\n");
-    processAll();
-    TEST_ASSERT_EQUAL_INT(-1, geozoneGetVertexIdx(0, 1));
-    TEST_ASSERT_EQUAL_UINT8(0, geoZonesConfigAt(0)->vertexCount);
-    TEST_ASSERT_EQUAL_UINT8(1, geozoneGetUsedVerticesCount());
-
-    feedText("geozone reset 1\r\n");
-    processAll();
-    TEST_ASSERT_EQUAL_INT(-1, geozoneGetVertexIdx(1, 0));
-    TEST_ASSERT_EQUAL_UINT8(GEOZONE_SHAPE_CIRCULAR,
-                            geoZonesConfigAt(1)->shape);
-    TEST_ASSERT_EQUAL_UINT8(GEOZONE_TYPE_EXCLUSIVE,
-                            geoZonesConfigAt(1)->type);
-    TEST_ASSERT_EQUAL_UINT8(GEOFENCE_ACTION_NONE,
-                            geoZonesConfigAt(1)->fenceAction);
-    TEST_ASSERT_EQUAL_UINT8(0, geoZonesConfigAt(1)->vertexCount);
-    TEST_ASSERT_EQUAL_UINT8(0, geozoneGetUsedVerticesCount());
-
-    feedText("geozone reset\r\n");
-    processAll();
-    TEST_ASSERT_EQUAL_UINT8(GEOZONE_SHAPE_CIRCULAR,
-                            geoZonesConfigAt(0)->shape);
-    TEST_ASSERT_EQUAL_UINT8(GEOZONE_TYPE_EXCLUSIVE,
-                            geoZonesConfigAt(0)->type);
-    TEST_ASSERT_EQUAL_UINT8(GEOFENCE_ACTION_NONE,
-                            geoZonesConfigAt(0)->fenceAction);
-    TEST_ASSERT_EQUAL_UINT8(0, geoZonesConfigAt(0)->vertexCount);
-}
-
-static void test_geozone_cli_rejects_out_of_range_arguments(void)
-{
-    enterCli();
-    fcConsoleStubClearCapture();
-    resetGeozoneCli();
-
-    feedText("geozone 63 0 0 0 0 0 0 1\r\n");
-    processAll();
-    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
-                                "### ERROR: geozone expects"));
-
-    fcConsoleStubClearCapture();
-    feedText("geozone 0 0 0 0 0 0 4 1\r\n");
-    processAll();
-    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
-                                "### ERROR: geozone expects"));
-
-    fcConsoleStubClearCapture();
-    feedText("geozone vertex 0 0 1\r\n");
-    processAll();
-    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
-                                "### ERROR: geozone vertex expects"));
-
-    fcConsoleStubClearCapture();
-    feedText("geozone vertex reset 99\r\n");
-    processAll();
-    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
-                                "### ERROR: geozone vertex reset expects"));
-
-    TEST_ASSERT_EQUAL_UINT8(GEOZONE_SHAPE_CIRCULAR,
-                            geoZonesConfigAt(0)->shape);
-    TEST_ASSERT_EQUAL_UINT8(0, geoZonesConfigAt(0)->vertexCount);
-    TEST_ASSERT_EQUAL_UINT8(0, geozoneGetUsedVerticesCount());
-}
-
-static void test_geozone_dump_and_diff_round_trip(void)
-{
-    static char first[2048];
-    static char second[2048];
-    static char lines[2048];
-
-    enterCli();
-    fcConsoleStubClearCapture();
-    resetGeozoneCli();
-
-    feedText("geozone 0 1 0 1000 2000 0 2 3\r\n");
-    feedText("geozone vertex 0 0 10000000 20000000\r\n");
-    feedText("geozone vertex 0 1 10000100 20000100\r\n");
-    feedText("geozone vertex 0 2 10000200 20000200\r\n");
-    feedText("geozone 1 0 1 0 0 1 0 2\r\n");
-    feedText("geozone vertex 1 0 30000000 40000000\r\n");
-    feedText("geozone vertex 1 1 5000 0\r\n");
-    processAll();
-
-    fcConsoleStubClearCapture();
-    feedText("diff all\r\n");
-    processAll();
-    processExtra(80);
-    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
-                                "# geozone\r\n"));
-    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
-                                "# geozone vertices\r\n"));
-    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
-                                "geozone 0 1 0 1000 2000 0 2 3\r\n"));
-
-    fcConsoleStubClearCapture();
-    feedText("dump\r\n");
-    processAll();
-    processExtra(80);
-    captureGeozoneLines(first, sizeof(first));
-    TEST_ASSERT_GREATER_THAN(0, (int)strlen(first));
-    TEST_ASSERT_NOT_NULL(strstr(first, "geozone 0 1 0 1000 2000 0 2 3\n"));
-    TEST_ASSERT_NOT_NULL(strstr(first, "geozone 1 0 1 0 0 1 0 2\n"));
-    TEST_ASSERT_NOT_NULL(strstr(first, "geozone vertex 1 1 5000 0\n"));
-
-    resetGeozoneCli();
-    fcConsoleStubClearCapture();
-    {
-        const char *p = lines;
-        size_t used = 0;
-
-        p = first;
-        while (*p != '\0') {
-            const char *eol = strchr(p, '\n');
-            size_t len;
-
-            if (eol == NULL) {
-                break;
-            }
-            len = (size_t)(eol - p);
-            if (used + len + 3 < sizeof(lines)) {
-                memcpy(&lines[used], p, len);
-                used += len;
-                lines[used++] = '\r';
-                lines[used++] = '\n';
-                lines[used] = '\0';
-            }
-            p = eol + 1;
-        }
-        feedText(lines);
-        processAll();
-    }
-    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
-                            "### ERROR"));
-
-    fcConsoleStubClearCapture();
-    feedText("dump\r\n");
-    processAll();
-    processExtra(80);
-    captureGeozoneLines(second, sizeof(second));
-    TEST_ASSERT_EQUAL_STRING(first, second);
-
-    resetGeozoneCli();
-    fcConsoleStubClearCapture();
-    feedText("diff all\r\n");
-    processAll();
-    processExtra(80);
-    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "geozone"));
-}
-
 static void test_safehome_cli_lists_and_writes(void)
 {
     enterCli();
@@ -6889,8 +7189,8 @@ static void test_safehome_cli_reset_is_idempotent(void)
 
 static void test_safehome_dump_diff_round_trip(void)
 {
-    static char first[2048];
-    static char second[2048];
+    static char first[131072];
+    static char second[131072];
     static char lines[2048];
     const char *p;
 
@@ -6912,8 +7212,7 @@ static void test_safehome_dump_diff_round_trip(void)
 
     fcConsoleStubClearCapture();
     feedText("dump\r\n");
-    processAll();
-    processExtra(80);
+    processUntilDumpComplete();
     snprintf(first, sizeof(first), "%s", (const char *)fcConsoleStubCapture());
     TEST_ASSERT_NOT_NULL(strstr(first, "safehome 0 1 10000000 20000000\r\n"));
     TEST_ASSERT_NOT_NULL(strstr(first, "safehome 7 1 -450000000 0\r\n"));
@@ -6956,11 +7255,371 @@ static void test_safehome_dump_diff_round_trip(void)
 
     fcConsoleStubClearCapture();
     feedText("dump\r\n");
-    processAll();
-    processExtra(80);
+    processUntilDumpComplete();
     snprintf(second, sizeof(second), "%s",
              (const char *)fcConsoleStubCapture());
     TEST_ASSERT_EQUAL_STRING(first, second);
+}
+
+static void test_dump_led_round_trip(void)
+{
+    static const char *const prefixes[] = {
+        "led ", "color ", "mode_color "
+    };
+    ledConfig_t configBefore;
+    ledConfig_t configAfter;
+    ledHsv_t colorBefore;
+    ledHsv_t colorAfter;
+    int len;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    feedText("led 1 0,1::C:2\r\n");
+    feedText("color 3 120,200,210\r\n");
+    feedText("mode_color 0 1 5\r\n");
+    feedText("mode_color 6 2 7\r\n");
+    processAll();
+
+    configBefore = *ledConfigGet(1);
+    colorBefore = *ledConfigColor(3);
+
+    len = captureFullDump();
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "\r\n# LEDs\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "\r\n# LED color\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "\r\n# LED mode_color\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "led 1 "));
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "color 3 120,200,210\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "mode_color 0 1 5\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "mode_color 6 2 7\r\n"));
+
+    ledConfigInit();
+    fcConsoleStubClearCapture();
+    replayCapturedLines(s_dumpCapture, len, prefixes,
+                        sizeof(prefixes) / sizeof(prefixes[0]));
+
+    configAfter = *ledConfigGet(1);
+    colorAfter = *ledConfigColor(3);
+    TEST_ASSERT_EQUAL_MEMORY(&configBefore, &configAfter,
+                             sizeof(configBefore));
+    TEST_ASSERT_EQUAL_UINT16(colorBefore.h, colorAfter.h);
+    TEST_ASSERT_EQUAL_UINT8(colorBefore.s, colorAfter.s);
+    TEST_ASSERT_EQUAL_UINT8(colorBefore.v, colorAfter.v);
+    TEST_ASSERT_EQUAL_UINT8(5, ledConfigModeColor(0, 1));
+    TEST_ASSERT_EQUAL_UINT8(7, ledConfigSpecialColor(2));
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "### ERROR"));
+}
+
+static void test_dump_mmix_round_trip(void)
+{
+    static const char *const prefixes[] = { "mmix " };
+    motorMixer_t before0;
+    motorMixer_t before1;
+    motorMixer_t after0;
+    motorMixer_t after1;
+    int len;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    feedText("mmix 0 1500 0 0 0\r\n");
+    feedText("mmix 1 1000 500 -500 250\r\n");
+    processAll();
+
+    TEST_ASSERT_TRUE(motorMixerGet(0, &before0));
+    TEST_ASSERT_TRUE(motorMixerGet(1, &before1));
+
+    len = captureFullDump();
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture,
+                                "\r\n# Mixer: motor mixer\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "mmix 0 1500 0 0 0\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "mmix 1 1000 500 -500 250\r\n"));
+
+    motorProfileReset();
+    fcConsoleStubClearCapture();
+    replayCapturedLines(s_dumpCapture, len, prefixes,
+                        sizeof(prefixes) / sizeof(prefixes[0]));
+
+    TEST_ASSERT_TRUE(motorMixerGet(0, &after0));
+    TEST_ASSERT_TRUE(motorMixerGet(1, &after1));
+    TEST_ASSERT_EQUAL_INT32(before0.throttle, after0.throttle);
+    TEST_ASSERT_EQUAL_INT32(before0.roll, after0.roll);
+    TEST_ASSERT_EQUAL_INT32(before0.pitch, after0.pitch);
+    TEST_ASSERT_EQUAL_INT32(before0.yaw, after0.yaw);
+    TEST_ASSERT_EQUAL_INT32(before1.throttle, after1.throttle);
+    TEST_ASSERT_EQUAL_INT32(before1.roll, after1.roll);
+    TEST_ASSERT_EQUAL_INT32(before1.pitch, after1.pitch);
+    TEST_ASSERT_EQUAL_INT32(before1.yaw, after1.yaw);
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "### ERROR"));
+}
+
+static void test_dump_mixer_config_round_trip(void)
+{
+    static const char *const prefixes[] = {
+        "set platform_type", "set has_flaps", "set motorstop_on_low",
+        "set model_preview_type", "set mixer_switch_trans_timer"
+    };
+    const mixerConfig_t *config;
+    int len;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    feedText("set platform_type=1\r\n");
+    processAll();
+    config = &mixerProfiles[systemConfig.current_mixer_profile_index]
+                 .mixer_config;
+    TEST_ASSERT_EQUAL_UINT8(PLATFORM_AIRPLANE, config->platformType);
+    fcConsoleStubClearCapture();
+    feedText("set platform_type = MULTIROTOR\r\n");
+    feedText("set has_flaps = ON\r\n");
+    feedText("set motorstop_on_low = 1\r\n");
+    feedText("set model_preview_type = 42\r\n");
+    feedText("set mixer_switch_trans_timer = 77\r\n");
+    processAll();
+
+    config = &mixerProfiles[systemConfig.current_mixer_profile_index]
+                 .mixer_config;
+    TEST_ASSERT_EQUAL_UINT8(PLATFORM_MULTIROTOR, config->platformType);
+    TEST_ASSERT_EQUAL_UINT8(1, config->hasFlaps);
+    TEST_ASSERT_EQUAL_UINT8(1, config->motorstopOnLow);
+    TEST_ASSERT_EQUAL_UINT16(42, config->appliedMixerPreset);
+    TEST_ASSERT_EQUAL_UINT16(77, config->switchTransitionTimer);
+
+    fcConsoleStubClearCapture();
+    feedText("get platform_type\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "platform_type = MULTIROTOR\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "Allowed values: MULTIROTOR, AIRPLANE"));
+
+    len = captureFullDump();
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "\r\n# mixer_config\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture,
+                                "set platform_type = MULTIROTOR\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "set has_flaps = 1\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture,
+                                "set motorstop_on_low = 1\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture,
+                                "set model_preview_type = 42\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture,
+                                "set mixer_switch_trans_timer = 77\r\n"));
+
+    mixerProfilesReset();
+    fcConsoleStubClearCapture();
+    replayCapturedLines(s_dumpCapture, len, prefixes,
+                        sizeof(prefixes) / sizeof(prefixes[0]));
+
+    config = &mixerProfiles[systemConfig.current_mixer_profile_index]
+                 .mixer_config;
+    TEST_ASSERT_EQUAL_UINT8(PLATFORM_MULTIROTOR, config->platformType);
+    TEST_ASSERT_EQUAL_UINT8(1, config->hasFlaps);
+    TEST_ASSERT_EQUAL_UINT8(1, config->motorstopOnLow);
+    TEST_ASSERT_EQUAL_UINT16(42, config->appliedMixerPreset);
+    TEST_ASSERT_EQUAL_UINT16(77, config->switchTransitionTimer);
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "### ERROR"));
+}
+
+static void test_dump_battery_profile_round_trip(void)
+{
+    static const char *const prefixes[] = { "battery_profile " };
+    int len;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    feedText("battery_profile 3\r\n");
+    processAll();
+
+    TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_battery_profile_index);
+
+    len = captureFullDump();
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "\r\n# battery_profile\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "battery_profile 3\r\n"));
+
+    systemConfig.current_battery_profile_index = 0;
+    fcConsoleStubClearCapture();
+    replayCapturedLines(s_dumpCapture, len, prefixes,
+                        sizeof(prefixes) / sizeof(prefixes[0]));
+
+    TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_battery_profile_index);
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "### ERROR"));
+}
+
+static void test_dump_waypoint_round_trip(void)
+{
+    static const char *const prefixes[] = { "wp " };
+    waypoint_t wp;
+    int len;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    feedText("wp 0 1 470000000 80000000 50000 0 0 0 0\r\n");
+    feedText("wp 1 8 471000000 81000000 1000 0 0 0 165\r\n");
+    processAll();
+
+    TEST_ASSERT_EQUAL_UINT16(2, waypointCount());
+
+    len = captureFullDump();
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture,
+                                "\r\n# Mission Control Waypoints [wp]\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "#wp 2 valid\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(
+        s_dumpCapture, "wp 0 1 470000000 80000000 50000 0 0 0 0\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(
+        s_dumpCapture, "wp 1 8 471000000 81000000 1000 0 0 0 165\r\n"));
+
+    waypointClear();
+    fcConsoleStubClearCapture();
+    replayCapturedLines(s_dumpCapture, len, prefixes,
+                        sizeof(prefixes) / sizeof(prefixes[0]));
+
+    TEST_ASSERT_EQUAL_UINT16(2, waypointCount());
+    TEST_ASSERT_TRUE(waypointSlotGet(0, &wp));
+    TEST_ASSERT_EQUAL_UINT8(NAV_WP_ACTION_WAYPOINT, wp.action);
+    TEST_ASSERT_EQUAL_INT32(470000000, wp.lat);
+    TEST_ASSERT_EQUAL_INT32(80000000, wp.lon);
+    TEST_ASSERT_EQUAL_INT32(50000, wp.alt);
+    TEST_ASSERT_TRUE(waypointSlotGet(1, &wp));
+    TEST_ASSERT_EQUAL_UINT8(NAV_WP_ACTION_LAND, wp.action);
+    TEST_ASSERT_EQUAL_INT32(471000000, wp.lat);
+    TEST_ASSERT_EQUAL_INT32(81000000, wp.lon);
+    TEST_ASSERT_EQUAL_INT32(1000, wp.alt);
+    TEST_ASSERT_EQUAL_UINT8(NAV_WP_FLAG_LAST, wp.flag);
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "### ERROR"));
+}
+
+static void test_dump_fw_approach_round_trip(void)
+{
+    static const char *const prefixes[] = { "fwapproach " };
+    const navFwAutolandApproach_t *approach;
+    int len;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    feedText("fwapproach 0 1000 500 1 -90 90 1\r\n");
+    feedText("fwapproach 8 -200 -100 0 10 -20 0\r\n");
+    processAll();
+
+    approach = fwAutolandApproach(0);
+    TEST_ASSERT_NOT_NULL(approach);
+    TEST_ASSERT_EQUAL_INT32(1000, approach->approachAlt);
+    TEST_ASSERT_EQUAL_INT32(500, approach->landAlt);
+    TEST_ASSERT_EQUAL_UINT8(FW_AUTOLAND_APPROACH_DIRECTION_RIGHT,
+                            approach->approachDirection);
+    TEST_ASSERT_TRUE(approach->isSeaLevelRef);
+
+    len = captureFullDump();
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture,
+                                "\r\n# Fixed Wing Approach\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(
+        s_dumpCapture, "fwapproach 0 1000 500 1 -90 90 1\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(
+        s_dumpCapture, "fwapproach 8 -200 -100 0 10 -20 0\r\n"));
+
+    resetFwAutolandApproach(-1);
+    fcConsoleStubClearCapture();
+    replayCapturedLines(s_dumpCapture, len, prefixes,
+                        sizeof(prefixes) / sizeof(prefixes[0]));
+
+    approach = fwAutolandApproach(0);
+    TEST_ASSERT_NOT_NULL(approach);
+    TEST_ASSERT_EQUAL_INT32(1000, approach->approachAlt);
+    TEST_ASSERT_EQUAL_INT32(500, approach->landAlt);
+    TEST_ASSERT_EQUAL_UINT8(FW_AUTOLAND_APPROACH_DIRECTION_RIGHT,
+                            approach->approachDirection);
+    TEST_ASSERT_EQUAL_INT16(-90, approach->landApproachHeading1);
+    TEST_ASSERT_EQUAL_INT16(90, approach->landApproachHeading2);
+    TEST_ASSERT_TRUE(approach->isSeaLevelRef);
+    approach = fwAutolandApproach(8);
+    TEST_ASSERT_NOT_NULL(approach);
+    TEST_ASSERT_EQUAL_INT32(-200, approach->approachAlt);
+    TEST_ASSERT_EQUAL_INT32(-100, approach->landAlt);
+    TEST_ASSERT_EQUAL_UINT8(FW_AUTOLAND_APPROACH_DIRECTION_LEFT,
+                            approach->approachDirection);
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "### ERROR"));
+}
+
+static void test_dump_osd_layout_round_trip(void)
+{
+    static const char *const prefixes[] = { "osd_layout " };
+    uint16_t position;
+    int len;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    feedText("osd_layout 1 5 7 8 V\r\n");
+    feedText("osd_layout 1 5 9 10\r\n");
+    feedText("osd_layout 2 6 11 12 H\r\n");
+    processAll();
+
+    position = osdLayouts()->item_pos[1][5];
+    TEST_ASSERT_EQUAL_UINT8(9, OSD_X(position));
+    TEST_ASSERT_EQUAL_UINT8(10, OSD_Y(position));
+    TEST_ASSERT_TRUE((position & OSD_VISIBLE_FLAG) != 0);
+    position = osdLayouts()->item_pos[2][6];
+    TEST_ASSERT_EQUAL_UINT8(11, OSD_X(position));
+    TEST_ASSERT_EQUAL_UINT8(12, OSD_Y(position));
+    TEST_ASSERT_FALSE((position & OSD_VISIBLE_FLAG) != 0);
+
+    len = captureFullDump();
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "\r\n# OSD [osd_layout]\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "osd_layout 1 5 9 10 V\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "osd_layout 2 6 11 12 H\r\n"));
+
+    osdLayoutsReset();
+    fcConsoleStubClearCapture();
+    replayCapturedLines(s_dumpCapture, len, prefixes,
+                        sizeof(prefixes) / sizeof(prefixes[0]));
+
+    position = osdLayouts()->item_pos[1][5];
+    TEST_ASSERT_EQUAL_UINT8(9, OSD_X(position));
+    TEST_ASSERT_EQUAL_UINT8(10, OSD_Y(position));
+    TEST_ASSERT_TRUE((position & OSD_VISIBLE_FLAG) != 0);
+    position = osdLayouts()->item_pos[2][6];
+    TEST_ASSERT_EQUAL_UINT8(11, OSD_X(position));
+    TEST_ASSERT_EQUAL_UINT8(12, OSD_Y(position));
+    TEST_ASSERT_FALSE((position & OSD_VISIBLE_FLAG) != 0);
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "### ERROR"));
+}
+
+static void test_dump_defaults_replay_has_no_errors(void)
+{
+    int len;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    feedText("led 1 0,1::C:2\r\n");
+    feedText("color 3 120,200,210\r\n");
+    feedText("mode_color 0 1 5\r\n");
+    feedText("mmix 0 1500 0 0 0\r\n");
+    feedText("set platform_type = MULTIROTOR\r\n");
+    feedText("battery_profile 3\r\n");
+    feedText("wp 0 1 470000000 80000000 50000 0 0 0 0\r\n");
+    feedText("fwapproach 0 1000 500 1 -90 90 1\r\n");
+    feedText("osd_layout 1 5 9 10 V\r\n");
+    processAll();
+
+    len = captureFullDump();
+    feedText("defaults noreboot\r\n");
+    processAll();
+
+    fcConsoleStubClearCapture();
+    replayCapturedLines(s_dumpCapture, len, NULL, 0);
+
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "### ERROR"));
+    TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_battery_profile_index);
+    TEST_ASSERT_TRUE((osdLayouts()->item_pos[1][5] & OSD_VISIBLE_FLAG) != 0);
+    TEST_ASSERT_EQUAL_UINT8(
+        PLATFORM_MULTIROTOR,
+        mixerProfiles[systemConfig.current_mixer_profile_index]
+            .mixer_config.platformType);
+    TEST_ASSERT_EQUAL_UINT16(1, waypointCount());
 }
 
 int main(void)
@@ -6988,6 +7647,7 @@ int main(void)
     RUN_TEST(test_version_command);
     RUN_TEST(test_boot_command_unavailable);
     RUN_TEST(test_status_command);
+    RUN_TEST(test_status_prints_each_producible_reason);
     RUN_TEST(test_status_reports_registered_rates);
     RUN_TEST(test_status_reports_waiting_for_gps_fix);
     RUN_TEST(test_status_omits_waiting_for_gps_fix_without_blocker);
@@ -7013,21 +7673,26 @@ int main(void)
     RUN_TEST(test_i2cscan_rejects_request_while_pending);
     RUN_TEST(test_i2cscan_pending_is_dropped_when_cli_exits);
     RUN_TEST(test_i2cread_parses_args_and_rejects_bad_length);
-    RUN_TEST(test_tasks_reports_stats_and_cpu_estimate);
+    RUN_TEST(test_tasks_shows_average_not_instantaneous);
+    RUN_TEST(test_tasks_reports_averaged_cpu);
+    RUN_TEST(test_status_reports_measured_system_load);
     RUN_TEST(test_exit_command);
     RUN_TEST(test_stub_sweep);
     RUN_TEST(test_calib_status_idle);
     RUN_TEST(test_calib_accel_refused_without_sample);
     RUN_TEST(test_calib_abort_not_running);
     RUN_TEST(test_calib_invalid_argument);
-    RUN_TEST(test_feature_geozone_toggles_bit);
-    RUN_TEST(test_geozone_cli_creates_zone_and_vertices);
-    RUN_TEST(test_geozone_cli_resets_zones_and_vertices);
-    RUN_TEST(test_geozone_cli_rejects_out_of_range_arguments);
-    RUN_TEST(test_geozone_dump_and_diff_round_trip);
     RUN_TEST(test_safehome_cli_lists_and_writes);
     RUN_TEST(test_safehome_cli_reset_is_idempotent);
     RUN_TEST(test_safehome_dump_diff_round_trip);
+    RUN_TEST(test_dump_led_round_trip);
+    RUN_TEST(test_dump_mmix_round_trip);
+    RUN_TEST(test_dump_mixer_config_round_trip);
+    RUN_TEST(test_dump_battery_profile_round_trip);
+    RUN_TEST(test_dump_waypoint_round_trip);
+    RUN_TEST(test_dump_fw_approach_round_trip);
+    RUN_TEST(test_dump_osd_layout_round_trip);
+    RUN_TEST(test_dump_defaults_replay_has_no_errors);
     RUN_TEST(test_unknown_command);
     RUN_TEST(test_aux_lists_twelve_conditions);
     RUN_TEST(test_aux_writes_condition);
@@ -7059,6 +7724,7 @@ int main(void)
     RUN_TEST(test_rx_reports_ibus_snapshot);
     RUN_TEST(test_rx_reports_none_provider);
     RUN_TEST(test_map_print_parse_round_trip);
+    RUN_TEST(test_map_arbitrary_aert_permutations);
     RUN_TEST(test_map_usage_and_rejects);
     RUN_TEST(test_msp_channel_map_and_cli_map_share_channel_map);
     RUN_TEST(test_rxrange_write_print_and_reset);

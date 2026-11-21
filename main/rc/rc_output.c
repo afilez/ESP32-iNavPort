@@ -12,9 +12,11 @@
  */
 #include "rc_output.h"
 
+#include <math.h>
 #include <stddef.h>
 #include <string.h>
 
+#include "attitude/attitude.h"
 #include "config/feature_map.h"
 #include "config/param.h"
 #include "config/pin_plan.h"
@@ -24,10 +26,12 @@
 #include "fc/input_table.h"
 #include "fc/legacy_config.h"
 #include "fc/rc_modes.h"
+#include "fc/runtime_config.h"
 #include "hal_pwm.h"
 #include "protocol/sbus/sbus_output.h"
 #include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
+#include "sensors/sensor_bus.h"
 #include "target_config.h"
 
 /* Host fixtures without the SBUS output module keep the PWM-only behaviour. */
@@ -38,12 +42,20 @@ extern void sbusOutputSetFailsafe(bool failsafe) __attribute__((weak));
 /* N5 links its arming-health gate only in builds that include navigation. */
 extern bool navigationIsBlockingArming(void) __attribute__((weak));
 
-/*
- * Geozone lives in nav/geozone.c, which the link-guard targets do not build;
- * the runtime feature gate keeps the feature-off build from consulting it.
- */
-extern bool geozoneIsBlockingArming(void) __attribute__((weak));
-extern bool feature(uint32_t mask) __attribute__((weak));
+extern bool attitudeGetSnapshot(attitudeSnapshot_t *out)
+    __attribute__((weak));
+extern bool calibIsAnyCalibrating(void) __attribute__((weak));
+extern bool calibGyroCalibrationComplete(void) __attribute__((weak));
+extern bool calibAccelCalibrationComplete(void) __attribute__((weak));
+extern bool calibMagCalibrationComplete(void) __attribute__((weak));
+extern bool baroIsCalibrationComplete(void) __attribute__((weak));
+extern bool sensorBusBaroDetected(void) __attribute__((weak));
+extern bool mspSensorIsCalibrated(void) __attribute__((weak));
+extern uint32_t mspSensorGetFrameCount(void) __attribute__((weak));
+extern uint32_t schedulerGetSystemLoadPercent(void) __attribute__((weak));
+extern int consoleMode(void) __attribute__((weak));
+extern const sensorHealth_t *sensorBusHealth(void) __attribute__((weak));
+extern bool sensorBusHardwareHealthy(void) __attribute__((weak));
 
 #define RC_OUTPUT_MIN_VALID_US  800u
 #define RC_OUTPUT_MAX_VALID_US  2200u
@@ -87,11 +99,11 @@ static void rcOutputBuildManualCommandFallback(const rcChannels_t *rc,
 {
     uint16_t throttleUs = RC_CHANNEL_CENTER_US;
 
-    cmd->roll = rcOutputStickToCommand(rc, 0);
-    cmd->pitch = rcOutputStickToCommand(rc, 1);
-    cmd->yaw = (int16_t)-rcOutputStickToCommand(rc, 3);
-    if (rc != NULL && rc->count >= 3) {
-        throttleUs = rc->us[2];
+    cmd->roll = rcOutputStickToCommand(rc, RC_CHANNEL_ROLL);
+    cmd->pitch = rcOutputStickToCommand(rc, RC_CHANNEL_PITCH);
+    cmd->yaw = (int16_t)-rcOutputStickToCommand(rc, RC_CHANNEL_YAW);
+    if (rc != NULL && rc->count > RC_CHANNEL_THROTTLE) {
+        throttleUs = rc->us[RC_CHANNEL_THROTTLE];
         if (throttleUs < RC_CHANNEL_MIN_US) {
             throttleUs = RC_CHANNEL_MIN_US;
         } else if (throttleUs > RC_CHANNEL_MAX_US) {
@@ -179,6 +191,7 @@ extern uint8_t pinResourcePwmPins(const pinResourceUsage_t *usage,
 extern int8_t pinPlanPwmSlotPin(uint8_t slot) __attribute__((weak));
 extern const pinPlan_t *pinPlanGet(void) __attribute__((weak));
 extern void mixerSetUsableOutputs(uint8_t channels) __attribute__((weak));
+extern uint8_t mixerGetRequiredServoOutputs(void) __attribute__((weak));
 
 static uint8_t rcOutputBuildPins(int8_t *pins, uint8_t maxPins)
 {
@@ -220,8 +233,15 @@ static uint16_t s_servoFilterCutoff;
 
 static bool s_initialized;
 static bool s_armed;
+static uint32_t s_armSwitchMs;
 static bool s_armPrevious;
 static bool s_wasEverArmed;
+static uint32_t s_armingDisableFlags;
+static bool s_prearmWasReset;
+static uint32_t s_prearmActivationMs;
+static uint32_t s_emergencyArmingTimeoutMs;
+static int8_t s_emergencyArmingCounter;
+static bool s_emergencyArmingToggle;
 
 static uint16_t rcOutputClampUs(uint16_t pulseUs)
 {
@@ -458,15 +478,42 @@ static int rcOutputThrottleServoIndex(void)
 #endif
 }
 
-static bool rcOutputChannelValid(const rcChannels_t *rc, uint8_t channel)
+static int32_t rcOutputParamOr(const char *name, int32_t fallback)
 {
-    uint16_t us;
+    int32_t value;
 
-    if (channel < 1 || channel > rc->count) {
-        return false;
+    if (!paramGet(name, &value)) {
+        return fallback;
     }
-    us = rc->us[channel - 1];
-    return us >= RC_OUTPUT_MIN_VALID_US && us <= RC_OUTPUT_MAX_VALID_US;
+    return value;
+}
+
+/*
+ * iNav reads the PG structs directly in the control path; this tree's params
+ * are string-keyed, and findIndex() is a linear scan (config/param.c:706-714).
+ * Cache the hot values and refresh only when the parameter store changes, the
+ * same gate controlRefreshCachedConfig() uses (control/control.c:357-366).
+ */
+static uint32_t s_cfgChangeCount;
+static int32_t s_cfgServoLpfHz;
+static int32_t s_cfgMinCommand;
+static int32_t s_cfgFixedWingAutoArm;
+static int32_t s_cfgDisarmAlways;
+static int32_t s_cfgSwitchDisarmDelayMs;
+
+static void rcOutputRefreshConfig(void)
+{
+    uint32_t change = paramChangeCount();
+
+    if (change == s_cfgChangeCount) {
+        return;
+    }
+    s_cfgChangeCount = change;
+    s_cfgServoLpfHz = rcOutputParamOr("servo_lpf_hz", 0);
+    s_cfgMinCommand = rcOutputParamOr("min_command", 0);
+    s_cfgFixedWingAutoArm = rcOutputParamOr("fixed_wing_auto_arm", 0);
+    s_cfgDisarmAlways = rcOutputParamOr("disarm_always", 1);
+    s_cfgSwitchDisarmDelayMs = rcOutputParamOr("switch_disarm_delay", 250);
 }
 
 static void rcOutputUpdateServoFilter(uint32_t dtUs)
@@ -474,9 +521,9 @@ static void rcOutputUpdateServoFilter(uint32_t dtUs)
     int32_t cutoff = 0;
     uint16_t cutoffHz;
 
-    if (!paramGet("servo_lpf_hz", &cutoff)) {
-        cutoff = 0;
-    }
+    /* iNav flight/servos.c:122,229-234 initialises the servo low-pass filter
+     * once with the nominal looptime; it is not rebuilt when the tick jitters. */
+    cutoff = s_cfgServoLpfHz;
     if (cutoff < 0) {
         cutoff = 0;
     } else if (cutoff > 400) {
@@ -500,10 +547,7 @@ static void rcOutputUpdateServoFilter(uint32_t dtUs)
 
 static uint16_t rcOutputMotorZeroUs(void)
 {
-    int32_t value = 0;
-
-    (void)paramGet("min_command", &value);
-    return (uint16_t)value;
+    return (uint16_t)s_cfgMinCommand;
 }
 
 static void rcOutputWriteDisarmedOutputs(void)
@@ -532,6 +576,11 @@ bool rcOutputInit(void)
     s_initialized = false;
     s_armed = false;
     s_wasEverArmed = false;
+    s_prearmWasReset = false;
+    s_prearmActivationMs = 0U;
+    s_emergencyArmingTimeoutMs = 0U;
+    s_emergencyArmingCounter = 0;
+    s_emergencyArmingToggle = false;
     /* A switch already high at boot is not an arming edge. */
     s_armPrevious = true;
     s_outputCount = 0;
@@ -559,6 +608,7 @@ bool rcOutputInit(void)
 #endif
 
     s_initialized = true;
+    rcOutputRefreshConfig();
     rcOutputWriteDisarmedOutputs();
     s_armPrevious = true;
     return true;
@@ -582,6 +632,7 @@ bool rcOutputReconfigurePwm(void)
     if (!s_initialized || s_armed) {
         return false;
     }
+    rcOutputRefreshConfig();
     if (!rcOutputApplyPool()) {
         return false;
     }
@@ -603,6 +654,237 @@ bool rcOutputReconfigurePwm(void)
     return true;
 }
 
+/*
+ * iNav fc/fc_core.c:208-300 updateArmingStatus(): the ARM decision and the
+ * reported reason are the same flag word, so the mask is the single owner.
+ * The checks below are the subset this firmware can produce; their order in
+ * the word follows iNav runtime_config.h:21-40.
+ */
+static int rcOutputSmallAngleState(void)
+{
+    attitudeSnapshot_t attitude;
+    int32_t angleDeg = 25;
+    int64_t cosQ30;
+    int64_t cosLimit;
+
+    if (attitudeGetSnapshot == NULL || !attitudeGetSnapshot(&attitude)) {
+        return -1;
+    }
+    if (!attitude.valid) {
+        DISABLE_STATE(SMALL_ANGLE);
+        return 0;
+    }
+
+    (void)paramGet("small_angle", &angleDeg);
+    cosQ30 = (1LL << 30)
+             - 2 * ((((int64_t)attitude.q.x * attitude.q.x) >> 30))
+             - 2 * ((((int64_t)attitude.q.y * attitude.q.y) >> 30));
+    cosLimit = (int64_t)(cosf((float)angleDeg * 0.017453292519943295f) *
+                         65536.0f);
+    if (cosQ30 >= cosLimit) {
+        ENABLE_STATE(SMALL_ANGLE);
+        return 1;
+    }
+    DISABLE_STATE(SMALL_ANGLE);
+    return 0;
+}
+
+static bool rcOutputPrearmBlocks(void)
+{
+    int32_t timeoutMs = 10000;
+    uint32_t nowMs;
+
+    if (!rcModesIsConditionPresent(BOXPREARM)) {
+        return false;
+    }
+
+    (void)paramGet("prearm_timeout", &timeoutMs);
+    nowMs = platformMillis();
+    if (IS_RC_MODE_ACTIVE(BOXPREARM)) {
+        if (s_prearmWasReset &&
+            (timeoutMs == 0 ||
+             (uint32_t)(nowMs - s_prearmActivationMs) < (uint32_t)timeoutMs)) {
+            return false;
+        }
+        return true;
+    }
+
+    s_prearmWasReset = true;
+    s_prearmActivationMs = nowMs;
+    return true;
+}
+
+static bool rcOutputEmergencyArmingUpdate(bool armingSwitchIsOn)
+{
+    uint32_t nowMs = platformMillis();
+
+    if (s_emergencyArmingTimeoutMs != 0U &&
+        nowMs > s_emergencyArmingTimeoutMs) {
+        s_emergencyArmingTimeoutMs += 1000U;
+        if (s_emergencyArmingCounter > 0) {
+            --s_emergencyArmingCounter;
+        }
+        if (s_emergencyArmingCounter == 0) {
+            s_emergencyArmingTimeoutMs = 0U;
+        }
+    }
+
+    if (armingSwitchIsOn) {
+        if (s_emergencyArmingTimeoutMs == 0U && s_emergencyArmingToggle) {
+            s_emergencyArmingTimeoutMs = nowMs + 10000U;
+        }
+        if (s_emergencyArmingToggle) {
+            ++s_emergencyArmingCounter;
+        }
+        s_emergencyArmingToggle = false;
+    } else {
+        s_emergencyArmingToggle = true;
+    }
+
+    return s_emergencyArmingCounter >= 10;
+}
+
+static bool rcOutputEmergencyArmingCanOverride(void)
+{
+    return (s_armingDisableFlags & ARMING_DISABLED_ALL_FLAGS &
+            ~(uint32_t)ARMING_DISABLED_EMERGENCY_OVERRIDE) == 0U;
+}
+
+static bool rcOutputPwmOutputsAvailable(void)
+{
+    uint8_t motorNeed;
+    uint8_t servoNeed;
+    uint8_t motorHave = 0;
+    uint8_t servoHave = 0;
+
+    if (pinPlanPwmSlotPin == NULL) {
+        return true;
+    }
+    motorNeed = motorMixerRuleCount();
+    servoNeed = mixerGetRequiredServoOutputs != NULL
+                    ? mixerGetRequiredServoOutputs()
+                    : mixerLoadTable();
+    for (uint8_t slot = 0; slot < s_outputCount; ++slot) {
+        if (pinPlanPwmSlotPin(slot) < 0) {
+            continue;
+        }
+        if (outputSlotDomain(slot) == OUTPUT_DOMAIN_MOTOR) {
+            ++motorHave;
+        } else {
+            ++servoHave;
+        }
+    }
+    return motorHave >= motorNeed && servoHave >= servoNeed;
+}
+
+static uint32_t rcOutputComputeArmingDisableFlags(const rcChannels_t *rc,
+                                                  bool throttleLow,
+                                                  bool armActive)
+{
+    uint32_t flags = 0;
+    const sensorHealth_t *health =
+        sensorBusHealth != NULL ? sensorBusHealth() : NULL;
+
+    if (IS_RC_MODE_ACTIVE(BOXFAILSAFE)) {
+        flags |= ARMING_DISABLED_BOXFAILSAFE;
+    }
+    if (failsafeArmingDisabledBySystem()) {
+        flags |= ARMING_DISABLED_FAILSAFE_SYSTEM;
+    }
+    if (failsafeArmingDisabledByRxLink()) {
+        flags |= ARMING_DISABLED_RC_LINK;
+    }
+    if (s_cfgFixedWingAutoArm == 0 && !throttleLow) {
+        flags |= ARMING_DISABLED_THROTTLE;
+    }
+
+    if (health != NULL && calibGyroCalibrationComplete != NULL &&
+        !calibGyroCalibrationComplete()) {
+        flags |= ARMING_DISABLED_SENSORS_CALIBRATING;
+    }
+    if (health != NULL && calibIsAnyCalibrating != NULL &&
+        calibIsAnyCalibrating()) {
+        flags |= ARMING_DISABLED_SENSORS_CALIBRATING;
+    }
+    if (baroIsCalibrationComplete != NULL &&
+        (sensorBusBaroDetected == NULL || sensorBusBaroDetected()) &&
+        !baroIsCalibrationComplete()) {
+        flags |= ARMING_DISABLED_SENSORS_CALIBRATING;
+    }
+    if (mspSensorGetFrameCount != NULL &&
+        mspSensorGetFrameCount() != 0U &&
+        mspSensorIsCalibrated != NULL && !mspSensorIsCalibrated()) {
+        flags |= ARMING_DISABLED_SENSORS_CALIBRATING;
+    }
+    if (health != NULL && health->imuPresent &&
+        calibAccelCalibrationComplete != NULL &&
+        !calibAccelCalibrationComplete()) {
+        flags |= ARMING_DISABLED_ACCELEROMETER_NOT_CALIBRATED;
+    }
+    if (health != NULL && health->magPresent &&
+        calibMagCalibrationComplete != NULL &&
+        !calibMagCalibrationComplete()) {
+        flags |= ARMING_DISABLED_COMPASS_NOT_CALIBRATED;
+    }
+
+    if (rcOutputSmallAngleState() == 0) {
+        flags |= ARMING_DISABLED_NOT_LEVEL;
+    }
+
+    if (schedulerGetSystemLoadPercent != NULL &&
+        schedulerGetSystemLoadPercent() >= 100U) {
+        flags |= ARMING_DISABLED_SYSTEM_OVERLOADED;
+    }
+    if (health != NULL && sensorBusHardwareHealthy != NULL &&
+        !sensorBusHardwareHealthy()) {
+        flags |= ARMING_DISABLED_HARDWARE_FAILURE;
+    }
+    if (consoleMode != NULL && consoleMode() == 2) {
+        flags |= ARMING_DISABLED_CLI;
+    }
+    if (IS_RC_MODE_ACTIVE(BOXSERVOAUTOTRIM)) {
+        flags |= ARMING_DISABLED_SERVO_AUTOTRIM;
+    }
+
+    if (isNavLaunchEnabled() && rc != NULL) {
+        int32_t roll = (int32_t)rc->us[0] - RC_CHANNEL_CENTER_US;
+        int32_t pitch = (int32_t)rc->us[1] - RC_CHANNEL_CENTER_US;
+
+        if (controlComputeRcCommand != NULL) {
+            failsafeRcCommand_t command;
+
+            controlComputeRcCommand(rc, OUTPUT_MODE_MANUAL, &command);
+            roll = command.roll;
+            pitch = command.pitch;
+        }
+        if (roll > 10 || roll < -10 || pitch > 10 || pitch < -10) {
+            flags |= ARMING_DISABLED_ROLLPITCH_NOT_CENTERED;
+        }
+    }
+
+    if (navigationIsBlockingArming != NULL && navigationIsBlockingArming()) {
+        flags |= ARMING_DISABLED_NAVIGATION_UNSAFE;
+    }
+    if (!rcOutputPwmOutputsAvailable()) {
+        flags |= ARMING_DISABLED_PWM_OUTPUT_ERROR;
+    }
+    if (rcOutputPrearmBlocks()) {
+        flags |= ARMING_DISABLED_NO_PREARM;
+    }
+    if (STATE(LANDING_DETECTED) && armActive) {
+        flags |= ARMING_DISABLED_LANDING_DETECTED;
+    }
+    if (flags != 0U && armActive) {
+        flags |= ARMING_DISABLED_ARM_SWITCH;
+    }
+    return flags;
+}
+
+uint32_t rcOutputArmingDisableFlags(void)
+{
+    return s_armingDisableFlags;
+}
+
 void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
                      outputMode_t mode, uint32_t dtUs)
 {
@@ -610,10 +892,12 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
     bool setpointValid;
     bool armActive;
     bool blocked;
+    bool throttleLow;
 
     if (!s_initialized) {
         return;
     }
+    rcOutputRefreshConfig();
 
     if (mode != OUTPUT_MODE_MANUAL && (ctl == NULL || !ctl->valid)) {
         mode = OUTPUT_MODE_MANUAL;
@@ -625,6 +909,22 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
     } else {
         setpointValid = ctl != NULL && ctl->valid;
     }
+
+    /*
+     * iNav fc/fc_core.c:200-204: updateArmingStatus() returns immediately
+     * once ARMING_FLAG(ARMED) is set, so the disable checks only run while
+     * disarmed.  While armed the reported mask stays empty; the throttle
+     * stick is still sampled below because the disarm rule (fc_core.c:361-364,
+     * rc_controls.c:213-240) needs throttleLow.
+     */
+    if (rc != NULL) {
+        rcModesUpdateActivated(rc);
+    }
+    throttleLow = rcModesThrottleStickIsLow();
+    armActive = IS_RC_MODE_ACTIVE(BOXARM);
+    s_armingDisableFlags =
+        s_armed ? 0u
+                : rcOutputComputeArmingDisableFlags(rc, throttleLow, armActive);
 
     /*
      * No link-age gate and no safe-pulse policy: the RX core publishes the
@@ -639,24 +939,44 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
 
     rcOutputSbusSetFailsafe(false);
 
-    rcModesUpdateActivated(rc);
-    armActive = IS_RC_MODE_ACTIVE(BOXARM);
-    blocked = IS_RC_MODE_ACTIVE(BOXFAILSAFE) ||
-              failsafeArmingDisabledBySystem() ||
-              failsafeArmingDisabledByRxLink() ||
-              (navigationIsBlockingArming != NULL &&
-               navigationIsBlockingArming()) ||
-              (feature != NULL && feature(FEATURE_GEOZONE) &&
-               geozoneIsBlockingArming != NULL &&
-               geozoneIsBlockingArming());
+    blocked = s_armingDisableFlags != 0u;
 
-    if (armActive && !s_armPrevious) {
-        s_armed = !blocked;
-        if (s_armed) {
-            s_wasEverArmed = true;
+    /*
+     * fc/fc_core.c:361-364 and rc_controls.c:213-240: the ARM box is
+     * evaluated every loop (tryArm), the throttle must be low unless
+     * fixed_wing_auto_arm is set, and the switch may only disarm after
+     * switch_disarm_delay with a trusted receiver and no active failsafe.
+     */
+    {
+        uint32_t nowMs = platformMillis();
+        bool disarmAlways = s_cfgDisarmAlways != 0;
+        int32_t disarmDelayMs = s_cfgSwitchDisarmDelayMs;
+        bool emergency = false;
+
+        if (!s_armed) {
+            emergency = rcOutputEmergencyArmingUpdate(armActive) &&
+                        rcOutputEmergencyArmingCanOverride();
         }
-    } else if (!armActive) {
-        s_armed = false;
+
+        if (armActive) {
+            s_armSwitchMs = nowMs;
+            if ((!blocked || emergency) && !s_armed) {
+                s_armed = true;
+                s_wasEverArmed = true;
+            }
+        } else if (!s_armed) {
+            s_armSwitchMs = nowMs;
+        } else if (!IS_RC_MODE_ACTIVE(BOXFAILSAFE) &&
+                   failsafeIsReceivingRxData() && !failsafeIsActive()) {
+            if ((uint32_t)(nowMs - s_armSwitchMs) >
+                    (uint32_t)(disarmDelayMs < 0 ? 0 : disarmDelayMs) &&
+                (disarmAlways || throttleLow)) {
+                s_armed = false;
+                s_prearmWasReset = false;
+            }
+        } else {
+            s_armSwitchMs = nowMs;
+        }
     }
     s_armPrevious = armActive;
 
@@ -744,6 +1064,7 @@ bool rcOutputWasEverArmed(void)
 void rcOutputForceDisarm(void)
 {
     s_armed = false;
+    s_prearmWasReset = false;
     /* Keep a held ARM switch from re-arming on the next tick; a low->high
      * edge is still required. */
     s_armPrevious = true;
@@ -774,6 +1095,7 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
 }
 bool rcOutputIsArmed(void) { return false; }
 bool rcOutputWasEverArmed(void) { return false; }
+uint32_t rcOutputArmingDisableFlags(void) { return 0u; }
 void rcOutputForceDisarm(void) {}
 void rcOutputHilSetActive(bool active) { (void)active; }
 uint8_t rcOutputCount(void) { return 0; }

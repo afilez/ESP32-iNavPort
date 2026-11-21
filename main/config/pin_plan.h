@@ -21,6 +21,7 @@
 #include <stdint.h>
 
 #include "port_config.h"
+#include "sensors/adc.h"
 
 #define PIN_PLAN_PIN_COUNT      64u
 #define PIN_PLAN_UART_COUNT     4u
@@ -76,6 +77,10 @@ typedef struct {
      * rejected/absent/conflicted slot keeps -1; slots are never compacted. */
     int8_t     pwmSlotPins[PIN_RESOURCE_MAX_OUTPUTS];
     uint8_t    pwmSlotCount;   /* fixed candidate slot count, not available count */
+    /* Logical ADC channel -> currently owned GPIO, indexed by adcChannel_e.
+     * Index 0 is ADC_CHN_NONE and stays -1; a blocked or disabled channel is
+     * -1 and the shared ADC layer reads 0 for it. */
+    int8_t     adcPins[ADC_CHN_COUNT];
     int8_t     i2cSda;
     int8_t     i2cScl;
     int8_t     statusLed;
@@ -115,6 +120,13 @@ const pinPlan_t *pinPlanGet(void);
  * to an LEDC channel / MCPWM operator and groups channels by base frequency.
  * Slots are indexed like TARGET_OUTPUT_SLOTS; there is no compaction. */
 int8_t pinPlanPwmSlotPin(uint8_t slot);
+
+/*
+ * GPIO currently owned by a logical ADC channel (ADC_CHN_1..ADC_CHN_MAX), or
+ * -1 when the channel is not requested, was blocked by a higher-priority
+ * request, or the plan is invalid.
+ */
+int8_t pinPlanAdcPin(uint8_t channel);
 
 #if defined(PIN_PLAN_TEST_HOOKS)
 /* Test-only: override one fixed slot entry after pinPlanRefresh(). */

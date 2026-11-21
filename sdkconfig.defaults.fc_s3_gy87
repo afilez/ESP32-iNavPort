@@ -1,9 +1,14 @@
 # ESP32-S3 overlay, applied after sdkconfig.defaults.
 # Usage: -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.fc_s3_gy87"
 CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_ESP32S3_DEFAULT_CPU_FREQ_240=y
 # CONFIG_TARGET_FC_C6_GY87 is not set
 CONFIG_TARGET_FC_S3_GY87=y
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# Pin-plan resolution uses several fixed-size local tables during boot.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

@@ -9,22 +9,32 @@
  * defaults U0TXD=GPIO43 / U0RXD=GPIO44
  * (components/soc/esp32s3/include/soc/uart_pins.h:23-24): the silkscreened
  * TX/RX pads are UART0. The console runs on USB Serial/JTAG, so UART0 is free
- * for the CRSF receiver and GPIO1/GPIO2 stay in the PWM pool, giving 7 slots.
- *
- * This is the SuperMini bring-up binding, not the unified PCB layout of
- * docs/fc/s3-platform-float-kernel-plan.md section 3.3.2, which is a separate
- * design; this header does not mirror it.
+ * for the CRSF receiver. The digital-side 9-pin mapping follows
+ * docs/fc/s3-platform-float-kernel-plan.md section 3.3.2: UART1 takes
+ * GPIO1/2, I2C takes GPIO3/4, UART2 takes GPIO5/6, and GPIO7 is the
+ * high-index PWM. The remaining six PWM slots come from the right header
+ * GPIO8..GPIO13.
  *
  *   UART0 CRSF receiver   TX GPIO43  RX GPIO44  420000
- *   UART1 GNSS            TX GPIO3   RX GPIO4   9600
- *   I2C                   SCL GPIO5  SDA GPIO6  400 kHz
- *   UART2 MSP airspeed    TX GPIO7   RX GPIO8   115200
- *   PWM0..6 (motor/servo) GPIO9, GPIO10, GPIO11, GPIO12, GPIO13, GPIO1, GPIO2
+ *   UART1 GNSS            TX GPIO1   RX GPIO2   9600
+ *   I2C                   SCL GPIO3  SDA GPIO4   400 kHz
+ *   UART2 MSP airspeed    TX GPIO5   RX GPIO6   115200
+ *   PWM0..6 (motor/servo) GPIO9, GPIO10, GPIO11, GPIO12, GPIO13, GPIO8, GPIO7
  *   WS2812 strip          GPIO48 (onboard, not on a header)
  *   Status LED            none (the board has no discrete status LED)
  *
+ * The digital-side 9-pin layout is the one in
+ * docs/fc/s3-platform-float-kernel-plan.md section 3.3.2: UART0, UART1, I2C,
+ * UART2, then the high-index PWM on pin 9. The remaining six PWM slots come
+ * from the right-side header GPIO8..GPIO13; GPIO7 is the high-index slot.
+ *
+ * Back-side solder pads are reserved and are not part of this binding:
+ * 34/33/21/18/17/16/15/14, 38/37/36/35, 48/47/46/45/42/41/40/39.
+ * GPIO48 is the onboard WS2812 DIN; the other pads include JTAG, strapping
+ * and PSRAM-related signals and must not be assigned without a board check.
+ *
  * GPIO48 requires HAL_WS2812_GPIO_MAX to be raised from 30 in phase 2;
- * until then the strip init returns false. No code runs yet in phase 1.
+ * until then the strip init returns false.
  */
 
 #pragma once
@@ -46,15 +56,15 @@
 
 #define TARGET_PORT1_ENABLE     1
 #define TARGET_PORT1_BAUD       9600
-#define TARGET_PORT1_TX         3
-#define TARGET_PORT1_RX         4
+#define TARGET_PORT1_TX         1
+#define TARGET_PORT1_RX         2
 #define TARGET_PORT1_RX_BUF     UART_BUF_GNSS_SIZE
 
 /* Logical port 2 is the third HP UART on S3 (UART_NUM_2). */
 #define TARGET_PORT2_ENABLE     1
 #define TARGET_PORT2_BAUD       115200
-#define TARGET_PORT2_TX         7
-#define TARGET_PORT2_RX         8
+#define TARGET_PORT2_TX         5
+#define TARGET_PORT2_RX         6
 #define TARGET_PORT2_RX_BUF     UART_BUF_MSP_SIZE
 
 #define TARGET_MSP_PORT         2
@@ -67,8 +77,8 @@
 #define TARGET_MANUAL_MIXER     1
 
 #define TARGET_I2C_PORT         0
-#define TARGET_I2C_SDA          6
-#define TARGET_I2C_SCL          5
+#define TARGET_I2C_SDA          4
+#define TARGET_I2C_SCL          3
 #define TARGET_I2C_HZ           400000
 
 /* S3 has no LP UART peripheral. */
@@ -80,14 +90,24 @@
     { 11, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
     { 12, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
     { 13, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
-    {  1, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
-    {  2, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    {  8, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
+    {  7, OUTPUT_DOMAIN_SERVO, 0, 0 }, \
 }
 #define TARGET_OUTPUT_SLOT_COUNT 7
 #define TARGET_MOTOR_OUTPUT_COUNT 1
 
 /* ch5 is ARM and is skipped. */
 #define TARGET_PWM_CHANNEL_MAP  { 1, 2, 3, 4, 6, 7, 8 }
+
+/*
+ * ADC capability is UNKNOWN on this board: no schematic or target evidence
+ * maps a GPIO to an ADC input, so no ADC_CHANNEL_n_PIN is defined and the
+ * parameter defaults stay NONE.  Do not invent a pin here.
+ */
+#define TARGET_VBAT_ADC_CHANNEL_DEFAULT     0
+#define TARGET_CURRENT_ADC_CHANNEL_DEFAULT  0
+#define TARGET_VBAT_METER_TYPE_DEFAULT      0   /* VOLTAGE_SENSOR_NONE */
+#define TARGET_CURRENT_METER_TYPE_DEFAULT   0   /* CURRENT_SENSOR_NONE */
 
 #define TARGET_LED_STRIP_GPIO   48
 #define TARGET_GPIO_COUNT       49

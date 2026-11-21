@@ -1,6 +1,6 @@
 # H4 — GNSS UART Accessors
 
-Status: draft
+Status: implemented; current contract
 Layer: L1
 Milestone: V0
 Depends on: B1
@@ -12,7 +12,7 @@ IBUS names for a GNSS port.
 
 ## 2. Responsibilities
 
-- Initialise UART1 from `TARGET_PORT1_*` (9600, GPIO6/7).
+- Initialise UART1 from `TARGET_PORT1_*` (9600, TX GPIO6 / RX GPIO7).
 - Expose read and write accessors with GNSS names.
 - Add a GNSS receive buffer size.
 - Leave the existing MSP, CRSF and IBUS accessors unchanged.
