@@ -90,6 +90,13 @@ uint16_t halAdcReadRaw(uint8_t unit, uint8_t channel)
     return (uint16_t)raw;
 }
 
+uint32_t halAdcReadMillivolts(uint8_t unit, uint8_t channel)
+{
+    (void)unit;
+    (void)channel;
+    return 0;
+}
+
 #else
 
 /*
@@ -108,6 +115,13 @@ void halAdcDeinit(void)
 }
 
 uint16_t halAdcReadRaw(uint8_t unit, uint8_t channel)
+{
+    (void)unit;
+    (void)channel;
+    return 0;
+}
+
+uint32_t halAdcReadMillivolts(uint8_t unit, uint8_t channel)
 {
     (void)unit;
     (void)channel;

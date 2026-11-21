@@ -55,11 +55,12 @@
 /* iNav sensors/battery.c:73 */
 #define AMPERAGE_LPF_FREQ       1
 
-/* iNav sensors/battery.c:66 */
-#define ADCVREF                 3300
-
-/* Host tests provide a fake adcGetChannel(); the firmware links sensors/adc.c. */
-extern uint16_t adcGetChannel(uint8_t channel) __attribute__((weak));
+/*
+ * Host tests provide a fake adcGetMillivolts(); the firmware links
+ * sensors/adc.c.  The sample is already calibrated pin voltage, so the
+ * formulas below keep vbat_scale as the divider ratio only.
+ */
+extern uint32_t adcGetMillivolts(uint8_t channel) __attribute__((weak));
 
 /* Projection values without a field in batteryMetersConfig_t. */
 static uint16_t s_vbatScale;
@@ -118,32 +119,36 @@ void batteryMetersSyncFromParams(void)
         (uint8_t)readParamOr("current_adc_channel", ADC_CHN_NONE);
 }
 
-static uint16_t readAdcChannel(uint8_t channel)
+static uint32_t readAdcMillivolts(uint8_t channel)
 {
-    if (adcGetChannel == NULL) {
+    if (adcGetMillivolts == NULL) {
         return 0;
     }
-    return adcGetChannel(channel);
+    return adcGetMillivolts(channel);
 }
 
-/* iNav sensors/battery.c:456-460: 0.01 V, 12-bit raw, no voltage offset. */
+/*
+ * iNav sensors/battery.c:456-460: 0.01 V, no voltage offset.  The ESP32 raw
+ * conversion is replaced by calibrated pin millivolts; vbat_scale stays the
+ * divider ratio and never absorbs ADC chip error.
+ */
 static uint16_t getVBatSample(void)
 {
-    uint16_t raw = readAdcChannel(s_vbatAdcChannel);
+    uint32_t pinMv = readAdcMillivolts(s_vbatAdcChannel);
 
-    return (uint16_t)(((uint64_t)raw * (uint32_t)s_vbatScale * ADCVREF) /
-                      (0xFFFULL * 1000ULL));
+    return (uint16_t)(((uint64_t)pinMv * (uint32_t)s_vbatScale) / 1000ULL);
 }
 
 /*
  * iNav sensors/battery.c:531-535: current in 0.01 A.  scale is 0.1 mV/A and
- * offset is mV; the multiply/divide order is preserved verbatim.
+ * offset is mV.  The pin millivolts come from the calibrated ADC path, so the
+ * raw-count scaling of iNav is replaced by the calibrated voltage.
  */
 static int16_t getAmperageSample(void)
 {
     int32_t scale = batteryMetersConfig.current.scale;
     int32_t offset = batteryMetersConfig.current.offset;
-    uint16_t raw = readAdcChannel(s_currentAdcChannel);
+    uint32_t pinMv = readAdcMillivolts(s_currentAdcChannel);
     int32_t microvolts;
     int32_t amperage;
 
@@ -151,8 +156,7 @@ static int16_t getAmperageSample(void)
         return 0;
     }
 
-    microvolts = ((uint32_t)raw * ADCVREF * 100) / 0xFFF * 10 -
-                 offset * 100;
+    microvolts = (int32_t)pinMv * 1000 - offset * 1000;
     amperage = microvolts / scale;
     if (amperage > INT16_MAX) {
         amperage = INT16_MAX;

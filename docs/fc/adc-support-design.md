@@ -83,11 +83,11 @@ Implementation status (2026-11-22):
 | `adcInit` 的通道 claim | `src/main/drivers/adc.c:132-235`；`src/main/drivers/adc_stm32f4xx.c:127-190` | 只初始化被使用的通道；`IOInit(..., OWNER_ADC, RESOURCE_ADC_CH1 + ...)` 静态 claim |
 | CLI 名称 `vbat_adc_channel`、`current_adc_channel`、`rssi_adc_channel`、`airspeed_adc_channel`、`current_hall_adc_mid_channel` | `src/main/fc/settings.yaml:413-447` | 0 = disabled；范围 `ADC_CHN_NONE..ADC_CHN_MAX` |
 | `vbat_meter_type`、`vbat_scale`、`current_meter_scale`、`current_meter_offset`、`current_meter_type` | `src/main/fc/settings.yaml:1124-1163` | 电压只有 scale，没有 offset；电流有 scale 与 offset |
-| 电压公式 `getVBatSample()` | `src/main/sensors/battery.c:456-460` | `ADCVREF=3300`、`0xFFF`、0.01 V |
+| 电压公式 `getVBatSample()` | `src/main/sensors/battery.c:456-460` | iNav 侧 `ADCVREF=3300`、`0xFFF`、0.01 V；本树改用校准引脚 mV（§5.4） |
 | 电流公式 `getAmperageSample()` | `src/main/sensors/battery.c:531-535` | 0.01 A；`scale` 单位 0.1 mV/A，`offset` 单位 mV |
 | 电压源切换、PT1、justConnected | `src/main/sensors/battery.c:265-312` | `VOLTAGE_SENSOR_ADC` → `getVBatSample()`；HIL 覆盖在其后；1 Hz PT1 |
 | 电流源切换、钳位、mAh 积分 | `src/main/sensors/battery.c:552-616` | `ADC`/`HALL_ADC` → `getAmperageSample()`；`MAX(0, amperage)`；`mAh = raw/(3600*100)` |
-| `ADCVREF`、`AMPERAGE_LPF_FREQ` | `src/main/sensors/battery.c:66,73` | 3300 mV；1 Hz |
+| `ADCVREF`、`AMPERAGE_LPF_FREQ` | `src/main/sensors/battery.c:66,73` | iNav 侧 3300 mV；1 Hz（本树不保留 `ADCVREF`，见 §5.4） |
 | `MSP_ANALOG`（0x6E） | `src/main/fc/fc_msp.c:669-676` | 电压 /10 后以 u8 发送，电流为 int16 0.01 A |
 | `MSP2_INAV_MISC`（0x2003） | `src/main/fc/fc_msp.c:820-863` | 41 字节；电池块在偏移 16..40 |
 | `MSP_VOLTAGE_METER_CONFIG`（0x38）/ `MSP_SET_VOLTAGE_METER_CONFIG`（0x39） | `src/main/fc/fc_msp.c:1022-1034,2879-2894` | 4 字节；scale/10 与 cell 阈值/10；**无通道字段** |
@@ -115,7 +115,7 @@ Implementation status (2026-11-22):
 | PWM 输出数量 | **运行时结果，不是设计常量** | iNav 由 `pwmBuildTimerOutputList()` 计算；项目由 `pin_plan` 接受数计算；“5 路”只是特定配置的示例 |
 | `hw/hal_adc.h` + `esp32c6/hal_adc.c` + `esp32s3/hal_adc.c` | **CUSTOM** | 平台实现，iNav 无对应物；行为必须与 MIRROR 层一致 |
 | ESP-IDF `adc_oneshot`、`ADC_ATTEN_DB_12`、12-bit | **CUSTOM** | 平台采样手段；不改变公式与单位 |
-| ESP-IDF `adc_cali` 逐芯片校准 | **CUSTOM，默认不采用** | 采用即偏离 iNav 的 raw+3300 mV 模型，必须单独登记（见 §5.4） |
+| ESP-IDF `adc_cali` 逐芯片校准 | **CUSTOM（已采用）** | 平台层把 raw 转为引脚 mV；业务公式因此不再使用 `ADCVREF`/`0xFFF`，`vbat_scale` 仍是分压比，不吸收 ADC 增益误差（见 §5.4） |
 | RSSI / AIRSPEED / HALL_ADC 的枚举与配置位 | **MAP（保留位）** | 枚举保留；消费者不实现，默认 NONE |
 | 电压 offset | **不存在** | iNav 没有；禁止新增 |
 | 新 MSP 命令、新 wire 字段 | **禁止** | 不登记为 MIRROR/MAP/EXT |
@@ -249,9 +249,11 @@ CLI / MSP:           main/config/param.*, main/cli, main/protocol/msp
   - C6 只有 ADC1；
   - S3 的 ADC2 在 WiFi 开启时不可用，因此即使未启用 WiFi 也不把 ADC2 作为设计选项。
 - 平均采样 `ADC_AVERAGE_N_SAMPLES = 20`，在共享 ADC 层或 HAL 内完成；无论放在哪层，
-  `adcGetChannel()` 返回的必须是 20 次采样的平均值。
-- **无 DMA 要求。** iNav 的 DMA 是 STM32 平台实现细节；本移植的契约是“raw 样本 +
-  20 次平均”。将来若使用 DMA，结果必须逐位一致。
+  `adcGetMillivolts()` 必须返回 20 次校准采样的平均值；`adcGetChannel()` 保留 20 次
+  raw 采样的平均值供诊断。
+- **无 DMA 要求。** iNav 的 DMA 是 STM32 平台实现细节；本移植的契约是“校准 mV 样本 +
+  20 次平均”（`adcGetChannel()` 的 raw 平均值仅供诊断）。将来若使用 DMA，结果必须
+  逐位一致。
 
 ### 2.2 API 语义
 
@@ -602,14 +604,16 @@ typedef enum {
 
 bool adcInit(void);
 void adcDeinit(void);
-uint16_t adcGetChannel(uint8_t channel);
+uint16_t adcGetChannel(uint8_t channel);       /* raw 0..4095，诊断用 */
+uint32_t adcGetMillivolts(uint8_t channel);    /* 校准后的引脚电压，mV */
 ```
 
 `adcInit()` 从 `vbat_adc_channel`/`current_adc_channel` 读取选择，只初始化 pin plan
 中确实由 `PIN_OWNER_ADC` 拥有的逻辑通道；HAL 初始化失败返回 `false`，未初始化或被
-UART 挡住的通道读 0。`adcGetChannel()` 接收**逻辑通道号**（1/2），不是 iNav 的功能
-号；电压/电流到通道的映射由 battery 层按参数完成。每次读取取 20 个 12-bit 样本的
-平均。
+UART 挡住的通道读 0。两个读取函数都接收**逻辑通道号**（1/2），不是 iNav 的功能号；
+电压/电流到通道的映射由 battery 层按参数完成。每次读取取 20 个样本的平均：
+`adcGetChannel()` 返回 raw，`adcGetMillivolts()` 返回经 `adc_cali_raw_to_voltage`
+转换后的毫伏。
 
 ### 5.2 target 宏
 
@@ -656,29 +660,38 @@ S3 当前没有定义任何 `ADC_CHANNEL_n_PIN`，因此 `ADC_CHN_1..2` 全为 `
 ```c
 bool halAdcInit(uint8_t unit, uint8_t channel);
 void halAdcDeinit(void);
-uint16_t halAdcReadRaw(uint8_t unit, uint8_t channel); /* 0..4095；失败返回 0 */
+uint16_t halAdcReadRaw(uint8_t unit, uint8_t channel);        /* 0..4095；失败返回 0 */
+uint32_t halAdcReadMillivolts(uint8_t unit, uint8_t channel); /* mV；失败返回 0 */
 ```
 
 平台实现：
 
 - `esp32c6/hal_adc.c`：`unit` 只接受 0（ADC1）；用 `adc_oneshot` 配置硬件通道，
   `ADC_ATTEN_DB_12`、`ADC_BITWIDTH_12`。C6 只有一个 ADC 控制器，逻辑 ADC 输入 1/2
-  对应 ADC1_CH0/CH1。
+  对应 ADC1_CH0/CH1。每个已配置通道同时建立 curve-fitting 校准句柄
+  （`adc_cali_create_scheme_curve_fitting`，`ADC_UNIT_1` / 该通道 / 12 dB / 12-bit），
+  校准创建失败则 `halAdcInit()` 失败；`halAdcDeinit()` 先删校准句柄再删 ADC unit。
 - `esp32s3/hal_adc.c`：同上，只接受 unit 0；当前 S3 target 未定义任何 ADC 引脚，
-  所以 HAL 不初始化任何通道。若将来 target 映射到 ADC2，必须先有板级证据并显式
-  扩展该接口，不能在 WiFi 可能开启时静默使用 ADC2。
+  所以 HAL 不初始化任何通道，`halAdcReadMillivolts()` 作为无硬件 stub 返回 0。若将来
+  target 映射到 ADC2，必须先有板级证据并显式扩展该接口，不能在 WiFi 可能开启时静默
+  使用 ADC2。
 - `adcInit()` 只为 `vbat_adc_channel`/`current_adc_channel` 选中且
   `pinPlanAdcPin()` 确认由 ADC 拥有的通道调用 `halAdcInit()`；被 UART 挡住或未分配
   的通道不配置、不读。
-- `adcGetChannel()` 连续读 20 个样本并取平均；单次读失败计 0，不保留上一次值。
+- `adcGetChannel()` / `adcGetMillivolts()` 各连续读 20 个样本并取平均；单次读失败
+  计 0，不保留上一次值。
+- `halAdcReadMillivolts()` 先读 raw，再调用
+  `adc_cali_raw_to_voltage(handle, raw, &mv)`；任一步失败返回 0。
 - 无效通道号、未分配通道、HAL 未初始化 → 0。
 
 ### 5.4 raw 与校准
 
-- `adcGetChannel()` 的契约是 **12-bit raw 0..4095**，对应 iNav 的 `0xFFF`。
-- 业务逻辑使用 `ADCVREF = 3300`（mV），不做逐芯片 mV 校准。
-- 默认不启用 ESP-IDF `adc_cali`。若将来启用，必须作为一次显式 deviation 登记：
-  CLI/MSP 的单位、scale 语义、公式都不能改变，否则会与 iNav 的配置面失去可比性。
+- `adcGetChannel()` 的契约仍是 **12-bit raw 0..4095**，只用于诊断。
+- 业务逻辑使用 `adcGetMillivolts()`，即 ESP-IDF 工厂校准
+  （`adc_cali_raw_to_voltage`）把 raw 转换后的引脚毫伏。
+- 这是一次**显式 deviation**（MIRROR 层的 iNav 公式改用平台校准值）：CLI/MSP 的
+  单位、scale 语义与 wire 布局不变，`vbat_scale` 仍是分压比，绝不用于补偿 ADC
+  芯片增益误差。
 - 不得把“3.3 V 满量程”写成固件假设；分压比与输入上限由用户保证。
 
 ---
@@ -689,12 +702,12 @@ uint16_t halAdcReadRaw(uint8_t unit, uint8_t channel); /* 0..4095；失败返回
 
 ```
 getVBatSample():
-  (uint64_t)adcGetChannel(vbat_adc_channel) * vbat_scale * 3300 / (0xFFF * 1000)
+  (uint64_t)adcGetMillivolts(vbat_adc_channel) * vbat_scale / 1000
 ```
 
-- 输出单位 0.01 V。
-- 整数截断顺序与 iNav 一致：先乘后除，使用 64 位中间值。
-- 只使用 `vbat_scale`；**没有电压 offset**。
+- 输出单位 0.01 V；`adcGetMillivolts()` 已是校准后的引脚 mV。
+- 先乘后除，使用 64 位中间值，整数截断。
+- 只使用 `vbat_scale`（分压比）；**没有电压 offset**，也不含 ADC 增益补偿。
 - 在唯一 owner 规则下，本树的 `vbat_scale` 就是 iNav
   `batteryMetersConfig()->voltage.scale` 的等价值（见 §6.5）。
 
@@ -710,13 +723,13 @@ getVBatSample():
 
 ```
 getAmperageSample():
-  microvolts = ((uint32_t)adcGetChannel(current_adc_channel) * 3300 * 100) / 0xFFF * 10
-               - current_meter_offset * 100
+  microvolts = adcGetMillivolts(current_adc_channel) * 1000
+               - current_meter_offset * 1000
   amperage   = microvolts / current_meter_scale      /* 0.01 A */
 ```
 
 - `current_meter_scale` 单位 0.1 mV/A，`current_meter_offset` 单位 mV。
-- 运算符顺序必须与 iNav 一致：`* 3300 * 100` → `/ 0xFFF` → `* 10` → 减 offset。
+- 引脚毫伏来自校准后的 ADC 路径；raw 计数换算已由 HAL 取代。
 - `current_meter_scale == 0` 时采样函数返回 0；绝不允许执行除法。
 - 这两个参数分别等价于 iNav `batteryMetersConfig()->current.scale` 与
   `batteryMetersConfig()->current.offset`（见 §6.5）。
@@ -1005,7 +1018,7 @@ virtual 电流模型。
 | S3 ADC 引脚映射 | 当前 **UNKNOWN**；等板级原理图/target 证据 | 在证据出现前 `ADC_CHN_1..2` 全为 `NONE`，不损失 PWM，也不产生 ADC | 拿到确定 GPIO 后定义 `ADC_CHANNEL_n_PIN`，按运行时请求/优先级模型验证与 PWM/UART/I2C 的共存 |
 | `current_meter_type` 默认值（已实现） | C6 `ADC`；S3 `NONE` | C6 有明确 ADC 引脚；S3 映射 UNKNOWN，不能默认 ADC | C6 台架确认 scale/offset；S3 等证据 |
 | 默认 scale 与外部器件（已实现初始值） | `vbat_scale=1076`（实测约 10.76:1）；`current_meter_scale=376`（37.6 mV/A）；`current_meter_offset=1`（整数 mV，0.5 mV 无法在 iNav int16 字段中精确表示） | 直接影响读数 | 台架校准后用实测值确认；不得引入分数 wire 字段 |
-| raw 还是校准后的 mV | 默认 raw+3300（MIRROR）；若启用 `adc_cali` 则为 deviation | 校准会改变原始值分布但不得改变 CLI/MSP 单位 | 默认 raw；启用校准需单独立项 |
+| raw 还是校准后的 mV（已定） | 业务公式使用 `adc_cali` 校准后的引脚 mV；raw 仅供诊断 | 这是相对 iNav raw+3300 的 deviation，但 CLI/MSP 单位与 `vbat_scale` 语义不变 | 已实现；台架确认校准后读数与 DMM 一致 |
 | 存储重置的接受方式 | 保持 `STORAGE_VERSION 33`（行数不匹配重置）或提升到 34（整体拒绝） | 都是无迁移的一次性配置丢失 | 记录首启默认值快照并经用户确认 |
 | `ADC_CHN_3..6` | 现在不定义 | 任何选择都报错/返回未分配 | 未来 target 定义时再打开 |
 

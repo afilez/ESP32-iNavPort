@@ -3,8 +3,9 @@
  *
  * Mirrors iNav 8.0 drivers/adc.c:132-235 semantics: only channels selected by
  * the battery monitor are configured, ADC_CHN_NONE reads 0, and a channel whose
- * pin is blocked by a higher-priority request reads 0.  The actual sample is
- * the uncalibrated 12-bit raw value; business formulas live in battery.c.
+ * pin is blocked by a higher-priority request reads 0.  The business-facing
+ * sample is the calibrated pin voltage in millivolts; the raw 12-bit value is
+ * retained for diagnostics.  Business formulas live in battery.c.
  */
 #include "sensors/adc.h"
 
@@ -131,4 +132,23 @@ uint16_t adcGetChannel(uint8_t channel)
                              s_channels[channel].hardwareChannel);
     }
     return (uint16_t)(sum / ADC_AVERAGE_N_SAMPLES);
+}
+
+uint32_t adcGetMillivolts(uint8_t channel)
+{
+    uint64_t sum = 0;
+
+    if (!s_initialized || channel <= ADC_CHN_NONE ||
+        channel >= ADC_CHN_COUNT || !s_channels[channel].enabled) {
+        return 0;
+    }
+    if (!channelOwnedByAdc(channel)) {
+        return 0;
+    }
+
+    for (uint8_t i = 0; i < ADC_AVERAGE_N_SAMPLES; ++i) {
+        sum += halAdcReadMillivolts(s_channels[channel].unit,
+                                    s_channels[channel].hardwareChannel);
+    }
+    return (uint32_t)(sum / ADC_AVERAGE_N_SAMPLES);
 }

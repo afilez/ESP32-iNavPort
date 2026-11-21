@@ -32,14 +32,14 @@
 #define VBAT_TICK_US 20000u
 #define VOLTAGE_SENSOR_ESC_PARAM 2
 
-static uint16_t s_adcRaw[ADC_CHN_COUNT];
+static uint32_t s_adcMv[ADC_CHN_COUNT];
 
-uint16_t adcGetChannel(uint8_t channel)
+uint32_t adcGetMillivolts(uint8_t channel)
 {
     if (channel >= ADC_CHN_COUNT) {
         return 0;
     }
-    return s_adcRaw[channel];
+    return s_adcMv[channel];
 }
 
 static void buildRc(rcChannels_t *rc)
@@ -89,8 +89,8 @@ void setUp(void)
     TEST_ASSERT_TRUE(storageLoad());
     TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_ESC_PARAM,
                               NULL));
-    s_adcRaw[ADC_CHN_1] = 0;
-    s_adcRaw[ADC_CHN_2] = 0;
+    s_adcMv[ADC_CHN_1] = 0;
+    s_adcMv[ADC_CHN_2] = 0;
     fakeEscSensorReset();
     hilInit();
     hilSetSimulatorFlags(0);
@@ -535,18 +535,19 @@ static void test_adc_voltage_formula(void)
     TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", ADC_CHN_1, NULL));
     TEST_ASSERT_TRUE(paramSet("current_meter_type", 0, NULL));
     TEST_ASSERT_TRUE(paramSet("vbat_scale", 1076, NULL));
-    s_adcRaw[ADC_CHN_1] = 2048;
+    /* 1650 mV * 1076 / 1000 = 1775.4 -> 1775 (0.01 V). */
+    s_adcMv[ADC_CHN_1] = 1650;
     batteryInit();
     adcTicks(8);
     TEST_ASSERT_EQUAL_UINT16(1775, getBatteryVoltage());
 
     batteryInit();
-    s_adcRaw[ADC_CHN_1] = 4095;
+    s_adcMv[ADC_CHN_1] = 3000;
     adcTicks(8);
-    TEST_ASSERT_EQUAL_UINT16(3550, getBatteryVoltage());
+    TEST_ASSERT_EQUAL_UINT16(3228, getBatteryVoltage());
 
     batteryInit();
-    s_adcRaw[ADC_CHN_1] = 0;
+    s_adcMv[ADC_CHN_1] = 0;
     adcTicks(8);
     TEST_ASSERT_EQUAL_UINT16(0, getBatteryVoltage());
 }
@@ -561,13 +562,14 @@ static void test_adc_current_formula(void)
     TEST_ASSERT_TRUE(paramSet("current_meter_scale", 376, NULL));
     TEST_ASSERT_TRUE(paramSet("current_meter_offset", 1, NULL));
     featureSet(FEATURE_CURRENT_METER);
-    s_adcRaw[ADC_CHN_2] = 2048;
+    /* 1650 mV * 1000 - 1 mV * 1000 = 1649000 uV; / 376 = 4385.6 -> 4385. */
+    s_adcMv[ADC_CHN_2] = 1650;
     batteryInit();
 
     for (i = 0; i < 200; i++) {
         batteryUpdate(VBAT_TICK_US);
     }
-    TEST_ASSERT_INT_WITHIN(1, 4389, getAmperage());
+    TEST_ASSERT_INT_WITHIN(1, 4385, getAmperage());
     TEST_ASSERT_TRUE(getMAhDrawn() > 0);
 
     TEST_ASSERT_TRUE(paramSet("current_meter_type", 0, NULL));
@@ -598,12 +600,12 @@ static void test_current_meter_sources(void)
     TEST_ASSERT_TRUE(paramSet("current_adc_channel", ADC_CHN_2, NULL));
     TEST_ASSERT_TRUE(paramSet("current_meter_scale", 376, NULL));
     TEST_ASSERT_TRUE(paramSet("current_meter_offset", 1, NULL));
-    s_adcRaw[ADC_CHN_2] = 2048;
+    s_adcMv[ADC_CHN_2] = 1650;
     batteryInit();
     for (i = 0; i < 200; i++) {
         batteryUpdate(VBAT_TICK_US);
     }
-    TEST_ASSERT_INT_WITHIN(1, 4389, getAmperage());
+    TEST_ASSERT_INT_WITHIN(1, 4385, getAmperage());
 }
 
 int main(void)

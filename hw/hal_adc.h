@@ -7,8 +7,11 @@
  * map their ADC pins to ADC1 only; ADC2 has no confirmed board pin in this
  * project and must not be assumed.
  *
- * Values are uncalibrated 12-bit raw samples (0..4095), matching iNav's
- * ADCVREF/0xFFF model.  No per-chip calibration curve is applied.
+ * Raw 12-bit samples (0..4095) stay available for diagnostics.  The
+ * business-facing value is calibrated millivolts: the ESP32 implementations
+ * convert raw counts through the per-chip factory calibration curve
+ * (adc_cali_raw_to_voltage), so the shared battery formulas consume the
+ * calibrated pin voltage and keep vbat_scale as the divider ratio.
  */
 #pragma once
 
@@ -27,3 +30,10 @@ void halAdcDeinit(void);
  * is never returned.
  */
 uint16_t halAdcReadRaw(uint8_t unit, uint8_t channel);
+
+/*
+ * Read one calibrated sample from a configured channel in millivolts.
+ * Returns 0 for an unconfigured channel, an unsupported unit, a missing
+ * calibration handle or an ESP-IDF error; a stale value is never returned.
+ */
+uint32_t halAdcReadMillivolts(uint8_t unit, uint8_t channel);

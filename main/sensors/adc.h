@@ -91,6 +91,13 @@ void adcDeinit(void);
 
 /*
  * Averaged 12-bit raw sample for a logical ADC channel (0..4095), or 0 when
- * the channel is disabled, unavailable or no longer owned by ADC.
+ * the channel is disabled, unavailable or no longer owned by ADC.  Retained
+ * for diagnostics; business formulas use adcGetMillivolts().
  */
 uint16_t adcGetChannel(uint8_t channel);
+
+/*
+ * Averaged calibrated pin voltage for a logical ADC channel in millivolts,
+ * or 0 when the channel is disabled, unavailable or no longer owned by ADC.
+ */
+uint32_t adcGetMillivolts(uint8_t channel);

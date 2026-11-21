@@ -184,6 +184,7 @@ target_link_options(${COMPONENT_LIB} INTERFACE
     "-Wl,-u,rateDynamicsApply"
     "-Wl,-u,adcInit"
     "-Wl,-u,adcGetChannel"
+    "-Wl,-u,adcGetMillivolts"
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Werror=all -Wno-error=unused-function -Wno-error=unused-const-variable)
