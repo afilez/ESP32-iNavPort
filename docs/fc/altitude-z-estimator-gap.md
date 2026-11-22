@@ -98,7 +98,7 @@ The Z subset is implemented in `main/nav/alt_estimator.c/.h`.
   `baroCalculateAltitude()` applies the iNav ISA relation
   `(1 - (p/101325)^0.190295) * 4433000` minus `baroGroundAltitude`, and
   `baroGetLatestAltitude()` returns the ground-relative centimetres.
-- `altEstimatorUpdate()` runs once per 10 Hz housekeeping step from
+- `altEstimatorUpdate()` runs once per 100 Hz `nav` slot step from
   `navUpdate()` after `positionUpdate()`.  It consumes the raw GNSS fields now
   kept in `position_t.gpsAltMm` / `gpsVDown` and `baroGetLatestAltitude()`
   (exactly the iNav `updatePositionEstimator_BaroTopic()` input), and it

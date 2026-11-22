@@ -15,7 +15,6 @@
 #include <stdint.h>
 
 #define FEATURE_RX_PPM              (1u << 0)
-#define FEATURE_GEOZONE             (1u << 4)
 #define FEATURE_VBAT                (1u << 6)
 #define FEATURE_GPS                 (1u << 7)
 #define FEATURE_TELEMETRY           (1u << 10)

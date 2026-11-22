@@ -365,7 +365,8 @@ static void test_corrupt_legacy_crc_rejects_everything(void)
     TEST_ASSERT_FALSE(storageLoad());
     TEST_ASSERT_EQUAL_UINT32(1, storageErrorCount());
     TEST_ASSERT_TRUE(paramGet("att_kp", &value));
-    TEST_ASSERT_EQUAL_INT32(32768, value);
+    /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
+    TEST_ASSERT_EQUAL_INT32(13107, value);
     TEST_ASSERT_EQUAL_INT16(450, pidProfiles[0].max_angle_inclination[0]);
     TEST_ASSERT_EQUAL_INT16(0, mixerProfiles[0].ServoMixers[0].rate);
 }

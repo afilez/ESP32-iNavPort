@@ -376,7 +376,7 @@ static void test_rc_operand_is_one_based(void)
 
 static void test_flight_operands(void)
 {
-    fakeRxSetChannel((uint8_t)(TARGET_THROTTLE_CHANNEL - 1), 1100);
+    fakeRxSetChannel(RC_CHANNEL_THROTTLE, 1100);
 
     putCondition(0, 1, FLIGHT, 14, VALUE_OP, 1100);
     TEST_ASSERT_EQUAL_INT32(1, runOnce(0));

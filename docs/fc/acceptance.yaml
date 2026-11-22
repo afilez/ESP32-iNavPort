@@ -214,12 +214,12 @@ checkpoints:
     phase: V0
     track: foundation
     group: V0
-    criterion: "10-minute soak: `sensors` I2C error count stays 0; `tasks` shows 0 overruns for the 500 Hz task; the largest gap between consecutive IMU sample timestamps stays under 3 ms (1.5 x the 2 ms period); the stream stays live (gyro noise non-zero, accel not constant)"
+    criterion: "10-minute soak: `sensors` I2C error count stays 0; `tasks` shows 0 overruns for the `imu` task (250 Hz, 4 ms) and the `sensor-slow` task (50 Hz); the largest gap between consecutive IMU sample timestamps stays under 6 ms (1.5 x the 4 ms period); the stream stays live (gyro noise non-zero, accel not constant)"
     required: [HIL, UT]
     status: {HIL: missing, UT: pass}
     blocked: false
     reason: "the UT half passes; run the 10 minute soak for the HIL half"
-    note: "2026-10-23 review: the 10-minute sample count was dropped because a decode counter can pass while timestamps freeze, so it proved neither freshness nor bus stability. The criterion now reads the I2C error count, the 500 Hz task overrun count, the largest IMU timestamp gap and the liveness of the sample values; `sensors` still prints the sample counter for reference. UT covers the error and overrun counter plumbing (test_sensor_bus, test_scheduler); the soak itself is the missing HIL evidence, so the soak is the outstanding item."
+    note: "2026-10-23 review: the 10-minute sample count was dropped because a decode counter can pass while timestamps freeze, so it proved neither freshness nor bus stability. The criterion now reads the I2C error count, the `imu` task overrun count, the largest IMU timestamp gap and the liveness of the sample values; `sensors` still prints the sample counter for reference. UT covers the error and overrun counter plumbing (test_sensor_bus, test_scheduler); the soak itself is the missing HIL evidence, so the soak is the outstanding item."
     applicable: true
     applicable_reason: "IMU is fitted and selected by configuration; the 10-minute capture is what is missing"
     evidence: [docs/fc/evidence/S4/S4-record.md]
@@ -317,11 +317,11 @@ checkpoints:
     phase: V1
     track: attitude
     group: V1
-    criterion: "attitude task CPU < 10% at 500 Hz"
+    criterion: "attitude task CPU < 10% at 250 Hz"
     required: [HIL]
     status: {HIL: pass}
     blocked: false
-    note: "2026-10-23 HIL: sensor-bus+attitude at 500 Hz uses 1.4% CPU with zero overruns."
+    note: "2026-10-23 HIL (historical 500 Hz run): sensor-bus+attitude at 500 Hz uses 1.4% CPU with zero overruns; the current `imu` task runs at 250 Hz."
     applicable: true
     evidence: [docs/fc/evidence/M4/M4-record.md, docs/fc/evidence/H3/H3-record.md, docs/fc/evidence/integration/hil-2026-10-23.md]
   - id: V1-5
@@ -500,11 +500,11 @@ checkpoints:
     phase: V4
     track: manual
     group: V4
-    criterion: "PWM 50 Hz, 1000-2000 us on all five channels"
+    criterion: "PWM 50 Hz, 1000-2000 us on all seven outputs"
     required: [SCOPE]
     status: {SCOPE: missing}
     blocked: false
-    note: "Scope is target-specific. `ESP32C6_LP_MSP_CRSF_IBUS_PWM`: 9 PWM outputs verified with an oscilloscope at 50 Hz over the default 1000-2000 us range (docs/crsf_pwm_target_design.md M3). `ESP32C6_LP_MSP_IBUS2_PWM`: 9-channel map bound, but the 2026-10-23 run is a functional observation only (servo on channel 1 followed aileron) and ibus2-hardware.md row 10 records that no oscilloscope capture was taken. `FC_GY87` binds five channels (GPIO0/1/2/3/5) because I2C uses GPIO19/20; no waveform capture exists for those five, so this checkpoint stays missing."
+    note: "Scope is target-specific. `ESP32C6_LP_MSP_CRSF_IBUS_PWM`: 9 PWM outputs verified with an oscilloscope at 50 Hz over the default 1000-2000 us range (docs/archive/crsf_pwm_target_design.md M3). `ESP32C6_LP_MSP_IBUS2_PWM`: 9-channel map bound, but the 2026-10-23 run is a functional observation only (servo on channel 1 followed aileron) and ibus2-hardware.md row 10 records that no oscilloscope capture was taken. `FC_C6_GY87` binds seven outputs (GPIO20/19/18/14/9/6/7) with I2C on GPIO2/3; no waveform capture exists for those seven, so this checkpoint stays missing."
     evidence: [docs/fc/evidence/H5/H5-record.md, docs/fc/evidence/O3/O3-record.md, docs/fc/evidence/integration/ibus2-hardware.md]
   - id: V4-4a
     phase: V4

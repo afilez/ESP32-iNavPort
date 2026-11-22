@@ -20,16 +20,19 @@ typedef struct {
 
 static stubParam_t s_params[STUB_PARAM_MAX];
 static int s_paramCount;
+static uint32_t s_paramChangeCount;
 
 void stubParamReset(void)
 {
     s_paramCount = 0;
+    ++s_paramChangeCount;
 }
 
 void stubParamSet(const char *name, int32_t value)
 {
     int index;
 
+    ++s_paramChangeCount;
     for (index = 0; index < s_paramCount; index++) {
         if (strcmp(s_params[index].name, name) == 0) {
             s_params[index].value = value;
@@ -41,6 +44,11 @@ void stubParamSet(const char *name, int32_t value)
         s_params[s_paramCount].value = value;
         s_paramCount++;
     }
+}
+
+uint32_t paramChangeCount(void)
+{
+    return s_paramChangeCount;
 }
 
 bool paramGet(const char *name, int32_t *out)

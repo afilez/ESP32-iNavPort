@@ -974,8 +974,9 @@ void silHostHousekeeping(void)
     gnssFix_t fix;
 
     /*
-     * The navigation FSM runs in this 10 Hz slot, not in the 100 Hz control
-     * slot, so waypoint holding is observed here as well.
+     * The navigation FSM runs in the 100 Hz `nav` slot, ahead of `control`,
+     * not in the 10 Hz housekeeping slot, so waypoint holding is observed
+     * here as well.
      */
     if (waypointHolding()) {
         s_wpHoldingSeen = true;

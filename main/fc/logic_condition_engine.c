@@ -317,8 +317,7 @@ static bool flightOperandValue(int32_t operand, int32_t *out)
     }
     case FLIGHT_THROTTLE_POS:
 #ifdef TARGET_THROTTLE_CHANNEL
-        *out = (int32_t)rxGetChannelValue(
-            (uint8_t)(TARGET_THROTTLE_CHANNEL - 1));
+        *out = (int32_t)rxGetChannelValue(RC_CHANNEL_THROTTLE);
         return true;
 #else
         /* This target has no RC throttle channel; the condition is never true. */

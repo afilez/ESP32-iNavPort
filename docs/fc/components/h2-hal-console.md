@@ -39,8 +39,8 @@ uint32_t halConsoleResetReason(void);
 ## 4. Behaviour
 
 - `halConsoleRead` returns immediately; 0 means no data.
-- `halConsoleWrite` may block up to 5 ms; callers must not use it in the
-  500 Hz callback.
+- `halConsoleWrite` may block up to 5 ms; console/CLI runs in the 100 Hz
+  `serial` task, so callers must not use it in the 250 Hz `imu` slot.
 - The console is the only ground-station link on this target; no business
   UART is consumed.
 - `halConsoleResetReason` returns an encoded reason from the platform.

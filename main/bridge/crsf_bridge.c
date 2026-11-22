@@ -15,8 +15,8 @@
  * iNav serialPortFunction_e has no CRSF-ESC telemetry bit, so this link keeps
  * the TARGET-provided port as a documented bridge default.  It is still read
  * through the runtime usage table; a target without the link leaves the slot
- * closed and the parser idle.  Do not reuse FUNCTION_IBUS_ESC for it: that bit
- * names the IBUS ESC chain, not a CRSF ESC.
+ * closed and the parser idle.  Do not reuse SERIAL_FUNCTION_UNUSED_1 for it:
+ * that bit names the IBUS accessory master, not a CRSF ESC.
  */
 #if defined(TARGET_CRSF_ESC_PORT) && (TARGET_CRSF_ESC_PORT >= 0)
 #define CRSF_BRIDGE_ESC_PORT ((uint8_t)TARGET_CRSF_ESC_PORT)

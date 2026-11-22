@@ -1,6 +1,6 @@
 # O3 — Output Layer
 
-Status: draft
+Status: implemented; current contract
 Layer: L2
 Milestone: V0 (MANUAL) / V4 (STAB/NAV)
 Depends on: F1, O2, H5, `rc_channels.h`, L0 `setpoint.h`
@@ -8,7 +8,9 @@ Depends on: F1, O2, H5, `rc_channels.h`, L0 `setpoint.h`
 ## 1. Purpose
 
 Be the only module that writes PWM. It selects between passthrough, manual
-axis mixing and stabilised mixing, and owns ARM, rearm and failsafe output.
+axis mixing and stabilised mixing. The arm gate is the `BOXARM` mode, read the
+way iNav reads it; the armed/disarmed output policy and every failsafe reaction
+belong to `docs/fc/failsafe-chain-design.md`.
 
 ## 2. Responsibilities
 
@@ -17,16 +19,24 @@ axis mixing and stabilised mixing, and owns ARM, rearm and failsafe output.
 - Manual mixing: build axes from RC and run the mixer (`TARGET_MANUAL_MIXER
   == 1`), so MANUAL and STAB share one physical channel layout.
 - STAB/NAV: take a `controlSetpoint_t`, mix it, write PWM.
-- ARM gating on channel 5; rearm after failsafe.
-- Apply failsafe: surfaces centre, throttle zero, disarm.
+- Honour `BOXARM` as the arm switch (`src/main/fc/rc_modes.h:29`,
+  `src/main/fc/rc_controls.c:213`); there is no channel-5 gate and no
+  `TARGET_ARM_THRESHOLD_US` threshold.
+- Refuse to arm while a blocker is active: `BOXFAILSAFE`, the failsafe arming
+  latch or a navigation blocker.
+- Apply the disarmed output policy (this document §12); it is not a failsafe
+  pulse table.
 - Clamp every output to the active PWM range (default 1000..2000 us, valid
   500..2500 us).
 - Low-pass filter each servo output with `servo_lpf_hz` (default 20 Hz, 0
   disables) after the mixer and before the PWM/SBUS write; motor slots bypass
   the filter.
-- Keep one ARM/failsafe state machine for the whole program.
-- Report the target's usable output count (`TARGET_PWM_CHANNELS`) to MSP: the
-  nine mixer rule slots are not an output count (see §4).
+- Report the logical servo ceiling (`MAX_SUPPORTED_SERVOS`, 16) to MSP; neither
+  the wired output count nor the mixer rule slots are that number (see §4).
+
+References: `src/main/fc/rc_modes.h:29` (`BOXARM`),
+`src/main/fc/rc_controls.c:213`, `src/main/fc/fc_core.c:359-364`;
+`docs/fc/failsafe-chain-design.md` §§6.5, 6.9.
 
 ## 3. Interface
 
@@ -85,13 +95,32 @@ Mode dispatch:
   ch4 -> yaw axis, ch3 -> throttle; centre 1500 us maps to 0, full deflection
   to +-32767; `axesValid = true`, `valid = rc->valid`.
 - MANUAL never runs a PID; the axes go straight to the mixer.
-- ARM: `armUs > TARGET_ARM_THRESHOLD_US`. After failsafe, a low ARM channel is
-  required before arming again.
-- Throttle is forced to `TARGET_THROTTLE_ZERO_US` when disarmed.
-- Failsafe request (from O4) overrides the mode.
-- Failsafe pulses: surfaces centre at 1500 us, throttle zero, disarm. The
-  1500 us failsafe pulse is clamped into the active range, and so is every
-  other preset; a narrow range therefore never emits a pulse outside it.
+- Arm switch: `IS_RC_MODE_ACTIVE(BOXARM)` (`src/main/fc/rc_modes.h:29`). The
+  arm request is refused while any blocker is active: `BOXFAILSAFE`, the
+  failsafe service's arming latch, or `navigationIsBlockingArming()`. iNav's
+  arming gate is
+  `src/main/fc/fc_core.c:359-364`; the latch's set/clear points are
+  `src/main/flight/failsafe.c:585-611`, adopted in `docs/fc/failsafe-chain-design.md`
+  §6.9. There is no channel-5 threshold and no safe-pulse/rearm cycle: the
+  former `s_rearmRequired` latch is an iNav "Extra" and is removed
+  (`docs/fc/failsafe-chain-design.md` §§3, 6.9).
+- Arming-disable report: the armed/disarmed state and the reported reason share
+  one flag word. iNav `updateArmingStatus()` returns immediately once
+  `ARMING_FLAG(ARMED)` is set (`src/main/fc/fc_core.c:200-204`), so blockers are
+  computed only while disarmed and the reported mask is empty while armed. The
+  Configurator therefore cannot show ARMED together with
+  `ARMING_DISABLED_THROTTLE`; the throttle stick is still sampled while armed
+  because the disarm rule needs `throttleLow` (`src/main/fc/fc_core.c:361-364`,
+  `src/main/fc/rc_controls.c:213-242`).
+- Failsafe output is owned by the failsafe chain, not by this layer:
+  `failsafeProcedureLogic` selects roll/pitch/yaw/throttle per procedure
+  (`src/main/flight/failsafe.c:101-144`, adopted in
+  `docs/fc/failsafe-chain-design.md` §6.10) and the armed/disarmed slot policy
+  is the table in §12 below. This layer never emits a private "failsafe pulse
+  table"; a narrower active range clamps whatever the chain commands.
+- While disarmed, an output fed by `INPUT_STABILIZED_THROTTLE` or
+  `INPUT_RC_THROTTLE` is set to `mincommand`
+  (`src/main/flight/servos.c:458-471`).
 - Servo LPF: `main/control/servo_filter.c` implements iNav `filterServos()`
   (`src/main/flight/servos.c:230-247`) with the biquad section from
   `src/main/common/filter.c:208-224` and `:266-283`, using
@@ -108,14 +137,20 @@ Mode dispatch:
   read through `outputSlotCount()` and `pinPlanPwmSlotPin()`).
   `rcOutputCount()` follows the fixed slot count; a slot with no planned pin
   stays `-1`, is not driven, and is skipped in the servo list. Slots are never
-  compacted or reindexed. `mixerInit()` receives the same capacity, so the
-  mixer's rule slots are never mistaken for outputs. The MSP servo report is
-  `MIXER_USABLE_OUTPUTS`, clamped to the nine-rule C1 table (`o2-mixer.md` §4.2).
+  compacted or reindexed. `mixerSetUsableOutputs()` receives the same capacity,
+  so the mixer's rule slots are never mistaken for outputs. The MSP servo report
+  is the logical `MAX_SUPPORTED_SERVOS` (16); the usable-output capacity only
+  decides which mixes are driven (`o2-mixer.md` §4.2).
 - Reconfiguration: a committed serial configuration asks the output layer to
   reinstall the fixed slots. While armed the request is refused and the HAL is
   not touched; while disarmed `pwmOutputInit()` reinstalls the slot table and
-  every output returns to the safe pulse. A hole does not fail init; timer or
-  frequency-group exhaustion is reported by `halPwmInit()`.
+  every output returns to the disarmed policy (§12). A hole does not fail init;
+  timer or frequency-group exhaustion is reported by `halPwmInit()`.
+
+References: `src/main/fc/rc_modes.h:29`, `src/main/fc/rc_controls.c:213`,
+`src/main/fc/fc_core.c:359-364`, `src/main/flight/failsafe.c:101-144`,
+`:585-611`, `src/main/flight/servos.c:458-471`;
+`docs/fc/failsafe-chain-design.md` §§3, 6.9, 6.10.
 
 ## 5. Error handling
 
@@ -135,36 +170,43 @@ Mode dispatch:
 
 ## 7. Tests
 
-- `test_rc_output` (existing): passthrough unchanged, ARM, failsafe, output
-  count follows the fixed slot table, a plan hole keeps later slots, no remap
-  while armed. The servo LPF rows cover zero-cutoff passthrough, 20 Hz step
-  smoothing and convergence, and the motor-slot bypass.
+- `test_rc_output` (existing): passthrough unchanged, the `BOXARM` gate, the
+  arm blockers, the failsafe service's held command, output count follows the
+  fixed slot table, a plan hole keeps later slots, no remap while armed. The
+  servo LPF rows cover zero-cutoff passthrough, 20 Hz step smoothing and
+  convergence, and the motor-slot bypass.
 - `test_servo_filter`: zero-cutoff and Nyquist/above-Nyquist passthrough,
   first-sample initialisation, 25 Hz square-wave attenuation at a 20 Hz
   cutoff, step convergence, and the Butterworth coefficient/DC-gain check.
-- `test_output_manual`: RC axes at centre, full deflection both signs, ARM
-  off throttle zero, mode switch without a servo jump.
+- `test_output_manual`: RC axes at centre, full deflection both signs, `BOXARM`
+  off throttle at `mincommand`, mode switch without a servo jump.
 - `test_output_stab`: STAB applies the mixer; invalid setpoint fails safe.
-- Range: with 500..2500 active, full deflection and failsafe pulses stay inside
-  it; with 1000..2000 active, the same input is clamped to 1000/2000; an
-  invalid pair leaves the previous range unchanged and the failsafe 1500 us is
-  clamped into the active range.
+- Range: with 500..2500 active, full deflection and the failsafe command stay
+  inside it; with 1000..2000 active, the same input is clamped to 1000/2000; an
+  invalid pair leaves the previous range unchanged.
 - Parity: bridge target passthrough equals the pre-change output; FC MANUAL
   equals the mixer applied to the RC axes.
 - Fault injection: `rc->valid = false`, stale `lastUpdateMs`, `ctl->valid =
-  false`, ARM toggled mid-frame, PWM write failure counter; each must reach
-  safe output within the configured delay and must not re-arm by itself.
+  false`, `BOXARM` toggled mid-frame, PWM write failure counter; each must reach
+  the failsafe chain's output within the configured delay. Arming stays refused
+  while the failsafe latch is set, and a link glitch that never reaches
+  `FAILSAFE_LANDED` does not force a rearm cycle
+  (`docs/fc/failsafe-chain-design.md` §6.9).
+
+References: `src/main/fc/rc_modes.h:29`, `src/main/flight/servos.c:458-471`,
+`src/main/flight/failsafe.c:585-611`;
+`docs/fc/failsafe-chain-design.md` §§6.9, 6.10.
 
 ## 8. Acceptance evidence
 
 Existing tests green, parity table, scope capture in MANUAL and STAB.
 
-r64 capability evidence: `FC_C6_GY87` drives and reports 5 outputs
-(`MSP2_INAV_MIXER` byte 8 = 5, `MSP_SERVO_CONFIGURATIONS` = 70 bytes); the three
-9-PWM targets drive and report 9 (byte 8 = 9, 126 bytes). `test_mixer` and
-`test_msp_fc` assert both shapes; the 5-output path is the compiled FC_C6_GY87 test
-binary, and the 9-channel wire shape goes through the same writer
-(`mspFcWriteInavMixer()`).
+r64 capability evidence: `FC_C6_GY87` drives 7 wired outputs
+(`TARGET_OUTPUT_SLOT_COUNT` = 7). The MSP servo reports are the logical
+`MAX_SUPPORTED_SERVOS` ceiling on every target: `MSP2_INAV_MIXER` byte 8 = 16
+and `MSP_SERVO_CONFIGURATIONS` = 224 bytes (16 × 14). `test_mixer` and
+`test_msp_fc` assert that shape; the seven wired outputs and the sixteen logical
+servo slots are separate facts.
 
 ## 9. Open questions
 
@@ -177,10 +219,10 @@ binary, and the 9-channel wire shape goes through the same writer
 
 | Seg | Produces | Reads (beyond §3) | Acceptance | Est. lines |
 |---|---|---|---|---|
-| O3a | init, ARM/rearm, failsafe, passthrough, manual setpoint | `rc_channels.h`, `hal_pwm.h`, `setpoint.h` | `test_rc_output`, `test_output_manual` | 260 |
+| O3a | init, `BOXARM` gate and blockers, failsafe-service command plumbing, passthrough, manual setpoint | `rc_channels.h`, `hal_pwm.h`, `setpoint.h` | `test_rc_output`, `test_output_manual` | 260 |
 | O3b | STAB/NAV mixer path, mode dispatch guard | O3a header, `mixer.h`, `setpoint.h` | `test_output_stab`, parity | 220 |
 
-## 12. 2026-11-17 changes (geozone remediation plan, C0/C2/C6)
+## 12. 2026-11-17 changes
 
 - One setpoint domain: `axis[0..2]` carry the signed iNav command domain
   ±500 and `axis[3]` is Q15 throttle. `controlComputeRcCommand()` is the only
@@ -194,6 +236,3 @@ binary, and the 9-channel wire shape goes through the same writer
   `TARGET_THROTTLE_ZERO_US` then `mixerApplyDisarmedOverride()`, servo slots
   keep the normal `mixerApply()` output with the throttle axis forced to 0,
   and throttle-mixed servos use `mincommand`.
-- Geozone arming reports `ARMING_DISABLED_GEOZONE` (0x40) only when
-  `geozoneIsBlockingArming()` is true and the feature is enabled; navigation
-  blockers keep reporting 0x800 independently.

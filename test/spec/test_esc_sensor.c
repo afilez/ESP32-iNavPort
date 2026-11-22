@@ -1,7 +1,7 @@
 /*
  * iNav ESC telemetry (BLHeli/KISS 10-byte frame) host tests.
  *
- * Contract: docs/fc/repair-plan-2026-11-07.md U1e.  The driver binds through
+ * Contract: docs/archive/fc/repair-plan-2026-11-07.md U1e.  The driver binds through
  * the serial usage table; the platform mock supplies RX bytes and records any
  * TX so the listen-only property is observable.
  */

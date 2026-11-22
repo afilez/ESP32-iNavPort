@@ -7,13 +7,15 @@ Depends on: S4, C1
 
 ## 1. Purpose
 
-Estimate gyro bias at boot, track it while disarmed, and calibrate the
-accelerometer on six faces.
+Store a gyro bias and accelerometer trim, apply the stored result at boot,
+run the iNav boot gyro window, and calibrate the accelerometer on six faces.
+Explicit `calib gyro` / MSP calibration remains available; no background bias
+tracking runs while disarmed.
 
 ## 2. Responsibilities
 
-- L1: stationary gyro bias at boot.
-- L2: runtime bias tracking while disarmed.
+- L1: apply the stored result at boot, then run the iNav `init_gyro_cal` boot window unless disabled.
+- L2: explicit `calib gyro` / MSP calibration remains available; no runtime bias tracking.
 - L3: six-face accelerometer offset and scale (iNav 500 ms per-face windows).
 - State machine: start, per-face progress, abort, result.
 - Persist results through C1/C2.
@@ -81,7 +83,11 @@ unity (range 1..32767).
 
 ## 4. Behaviour
 
-- `calibStart(CALIB_GYRO)` refuses while the board moves: each gyro axis < 2 dps
+- `fcMain()` calls `calibStartBootGyro()` after `calibInit()` when
+  `init_gyro_cal` is on. The window follows iNav `gyroStartCalibration()`
+  (`fc_init.c:1277`), `CALIBRATING_GYRO_TIME_MS` 2000 ms and the 32 LSB
+  variance threshold. `calib gyro` remains an explicit operation.
+- The explicit `calibStart(CALIB_GYRO)` refuses while the board moves: each gyro axis < 2 dps
   and `|accel|` within 0.9..1.1 g. The accelerometer run has **no motion gate**;
   face detection is the only start condition.
 - The accelerometer flow follows iNav `accStartCalibration()`
@@ -105,7 +111,7 @@ unity (range 1..32767).
   no separate persisted flag exists.
 - The iNav completion beep is omitted because this project has no beeper
   subsystem (the same omission as battery beeps).
-- `calibProcess` runs in housekeeping, never in the 500 Hz callback.
+- `calibProcess` runs in the 100 Hz `control` slot, not in the 250 Hz `imu` slot.
 - `calibSetAccelCalibration()` validates both arrays against the C1 ranges
   (offset +-2048, scale 1..32767) before changing anything. On success it sets
   the live `calibResult_t`, keeps `CALIB_VALID_ACCEL` and writes the

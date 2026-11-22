@@ -1,6 +1,6 @@
 # T4 — Float Reference
 
-Status: draft
+Status: implemented; current contract
 Layer: L4
 Milestone: V1 / V5
 Depends on: M1-M4, N3-N5

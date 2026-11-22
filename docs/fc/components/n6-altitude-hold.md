@@ -1,6 +1,6 @@
 # N6 — Altitude Hold
 
-Status: draft
+Status: implemented; current contract
 Layer: L4
 Milestone: V5
 Depends on: S2, O5
@@ -67,7 +67,7 @@ means "capture the first valid altitude".
 - On an invalid estimate (both baro and GNSS stale, see
   `alt_estimator.h`), `climbCmd = 0`, throttle holds the base.
 - `navGetAltitudeTargetCm()` supplies the RTH/WP/loiter target; the loop runs
-  in the housekeeping slot with the navigation task.
+  in the 100 Hz `nav` slot with the navigation task.
 
 ## 5. Error handling
 

@@ -369,7 +369,7 @@ which convention navigation uses after the core migration.
 | `MSP_RAW_GPS` | alt m, speed cm/s, course cdeg | same fields; course cdeg | `msp_fc.c:2987-3004`; iNav `fc_msp.c:913-920` | likely MATCH |
 | `MSP_COMP_GPS` | direction u16 degrees | direction whole degrees | `msp_fc.c:3027-3050`; iNav `fc_msp.c:923-926` | MATCH (host-tested) |
 | `MSP_ALTITUDE` | Z cm down-positive; velocity down-positive | altMm negated to down; `vDown` direct | `msp_fc.c:2956-2977`; iNav `fc_msp.c:634-641` | likely MATCH |
-| `MSP_RC` | raw channel pulse widths | raw `rcChannels_t.us[]` | `msp_fc.c:5795`; iNav `fc_msp.c:621-625` | MATCH |
+| `MSP_RC` | raw channel pulse widths, wire order A,E,R,T | canonical `rcChannels_t.us[]` is also A,E,R,T; no MSP conversion | `msp_fc.c` `writeRc()`; iNav `fc_msp.c:621-625`; Configurator `tabs/receiver.js` | MATCH (host-tested) |
 | `MSP_SERVO` | servo pulses | servo pulses | `msp_fc.c` | MATCH |
 | CRSF attitude | iNav pitch positive-down | snapshot pitch sent unchanged | `main/telemetry/crsf_telem.c:102-104` | MATCH (host-tested) |
 | CRSF GPS | lat/lon/speed/course/alt | likely same | `crsf_telem.c:114-135` | likely MATCH |

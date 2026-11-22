@@ -48,7 +48,7 @@ int32_t navWaypointRadiusCm(void);
 | `fix->latE7` | `int32` E7 degrees | -900000000 | 900000000 | 1e-7 deg | invalid fix: `out->valid = false`, state holds |
 | `fix->lonE7` | `int32` E7 degrees | -1800000000 | 1800000000 | 1e-7 deg | as the latitude row |
 | `fix->altMm` | `int32` mm | -2147483648 | 2147483647 | 1 mm | invalid fix: output invalid |
-| `fix->speedCms` | `int32` cm/s | 0 | 2147483647 | 1 cm/s | input only; compared against the 3 m/s threshold |
+| `fix->speedCms` | `int32` cm/s | 0 | 2147483647 | 1 cm/s | input only; feeds the look-ahead floor `MAX(velXY, 100 cm/s)` |
 | `fix->courseCdeg` | `int32` centidegrees | 0 | 35999 | 0.01 deg | input only; wrap normalised by N1 |
 | `fix->timestampMs` | `uint32` ms | 0 | 4294967295 | 1 ms | wraps modulo 2^32 ms (49.7 days) |
 | `att->rollCentideg` | `int32` centidegrees | -18000 | 18000 | 0.01 deg | input only |
@@ -67,10 +67,32 @@ int32_t navWaypointRadiusCm(void);
 ## 4. Behaviour
 
 - MANUAL: `out->valid = false`, O5 keeps manual control.
-- WP: target the active waypoint; heading command from bearing plus
-  cross-track correction; desired altitude follows iNav's leg profile: the
-  altitude captured on waypoint entry ramps linearly to the waypoint altitude
-  over the last 90% of the leg.
+- WP: the heading command comes from iNav's fixed-wing position controller, not
+  from a direct bearing:
+  1. a **virtual look-ahead target** is placed on the line to the active
+     waypoint at `trackingPeriod * MAX(velXY, 100 cm/s)` — the forward velocity
+     is floored at 1 m/s, so the target never collapses onto the aircraft when
+     ground speed is low (`navigation/navigation_fixedwing.c:274`, `:342-343`);
+  2. the heading error is the bearing to that virtual target against **course
+     over ground**, not against the waypoint bearing
+     (`navigation/navigation_fixedwing.c:405`, `:458`);
+  3. cross-track correction is **gated**, not unconditional:
+     - `nav_fw_wp_tracking_accuracy` must be non-zero; the default is 0, which
+       disables the whole correction (`src/main/fc/settings.yaml:2575-2580`);
+     - no circular loiter may be active (`!needToCalculateCircularLoiter`);
+     - the bearing to the virtual target must be within 90 degrees of course
+       over ground, or the waypoint closer than 10 m;
+     - the absolute cross-track error must exceed the
+       `nav_fw_wp_tracking_accuracy` deadband (metres converted to centimetres).
+     Only then is the virtual bearing adjusted toward the course line, limited
+     by `nav_fw_wp_tracking_max_angle` (default 60 deg, valid 30..80) and by a
+     convergence rate of `crossTrackError / 3 s`, floored at 50 cm/s and capped
+     at `velXY * sin(max_angle)`
+     (`navigation/navigation_fixedwing.c:420-450`;
+     `src/main/fc/settings.yaml:2575-2586`).
+  The desired altitude follows iNav's leg profile: the altitude captured on
+  waypoint entry ramps linearly to the waypoint altitude over the last 90% of
+  the leg.
 - Arrival: advance at `nav_wp_radius` (cm), or when the bearing to the
   waypoint has deviated more than 100 degrees from the leg's initial bearing
   (iNav `isWaypointReached()`, `navigation/navigation.c:2852-2875`; no
@@ -96,9 +118,18 @@ int32_t navWaypointRadiusCm(void);
   (`waypointClear()`/`waypointSet()` from the CLI/MSP loaders).
 - RTH: target home; on arrival, LOITER.  The desired altitude comes from the
   iNav RTH phase target.
-- LOITER: circle at `nav_fw_loiter_radius` (cm); a non-RTH loiter holds the
-  altitude captured when the mode was entered, an RTH loiter keeps the RTH
-  phase target.
+- LOITER: a circular hold, not a direct heading to the centre. The centre is the
+  hold position; a circular target is only computed when the aircraft is inside
+  angular visibility (distance <= `nav_fw_loiter_radius / tan 15 deg` and more
+  than 50 cm away) or the state has `NAV_CTL_HOLD`
+  (`navigation/navigation_fixedwing.c:284-288`). The target sits on the circle
+  at **45 degrees** ahead of the bearing to the centre, on the turn-direction
+  side: `loiterAngle = atan2(-posErrorY, -posErrorX) +
+  loiterTurnDirection * 45 deg` (`navigation/navigation_fixedwing.c:331-334`),
+  and the look-ahead point is then rebuilt from that target
+  (`:342-343`). `nav_fw_loiter_radius` default 7500 cm
+  (`src/main/fc/settings.yaml:2931-2936`). A non-RTH loiter holds the altitude
+  captured when the mode was entered, an RTH loiter keeps the RTH phase target.
 - GNSS loss > 1 s: WP -> RTH.  N3 keeps the horizontal position valid by dead
   reckoning, so N5 continues to build a valid output while the time since the
   last valid fix is within `nav_position_timeout` seconds.
@@ -109,9 +140,18 @@ int32_t navWaypointRadiusCm(void);
   disables this transition.
 - The selected fix and estimated-fix state come from N3; N5 does not create
   either.
-- Below 3 m/s, use bearing to the target instead of course over ground.
+- There is no low-speed heading-source switch: the heading error is always
+  taken against course over ground (`navigation/navigation_fixedwing.c:458`).
+  iNav has one 3 m/s test, and it gates the whole position/altitude controller
+  behind the compile-time flag `NAV_FW_LIMIT_MIN_FLY_VELOCITY`
+  (`navigation/navigation_fixedwing.c:67` commented out, `:838-841`); it is
+  disabled by default and is not a bearing fallback.
 - `out->valid` is true when the state is not MANUAL and either the fix is
   fresh or N3 still has a dead-reckoned position inside the position timeout.
+
+References: `navigation/navigation_fixedwing.c:67`, `:274`, `:284-288`,
+`:331-334`, `:342-343`, `:405`, `:420-450`, `:458`, `:838-841`;
+`src/main/fc/settings.yaml:2575-2586`, `:2931-2936`.
 
 ## 5. Error handling
 
@@ -169,16 +209,15 @@ Test output, SIL mission/RTH plots, flight log.
 | N5a | state machine, MANUAL/WP, arrival, waypoint advance | `position.h`, `waypoint.h`, `setpoint.h` | `test_nav` transitions | 240 |
 | N5b | RTH, LOITER, GNSS loss and timeout, output validity | N5a header, `position.h`, `waypoint.h` | SIL mission and RTH | 260 |
 
-## 11. 2026-11-17 changes (geozone remediation plan, G5)
+## 11. 2026-11-17 changes
 
 - SEND_TO is an internal FSM phase (`navSendToPhase_t`, `navSendToTarget()`),
   not a `navState_t`. `navSetMode()` still accepts exactly
-  `NAV_MANUAL/WP/RTH/LOITER`; geozone activates send-to through
-  `navSendToActivate()`.
+  `NAV_MANUAL/WP/RTH/LOITER`.
 - `navSendToActivate()` sets only the phase and the start time. The caller
-  (geozone action) owns `lockSticks`/`lockStickTimeMs`, matching official
-  `activateSendTo()`, which leaves the lock fields untouched.
+  owns `lockSticks`/`lockStickTimeMs`, matching official `activateSendTo()`,
+  which leaves the lock fields untouched.
 - Forced pos-hold captures the current altitude (`navHoldCurrentAltitude()`),
   so leaving the hold keeps the altitude target instead of dropping it.
-- `navGetForcedRthState()` exposes the forced-RTH state to the geozone runtime
-  flags publisher in `fc_main.c`.
+- `navGetForcedRthState()` exposes the forced-RTH state to the runtime-flag
+  publisher in `fc_main.c`.

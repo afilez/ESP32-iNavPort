@@ -69,16 +69,13 @@ void test_same_function_returns_existing_handle(void)
     TEST_ASSERT_EQUAL_PTR(first, second);
 }
 
-void test_msp_and_ibus_telemetry_share_a_port(void)
+void test_msp_and_ibus_master_do_not_share_a_port(void)
 {
-    serialPortUsage_t *first = NULL;
-    serialPortUsage_t *shared = NULL;
-
     TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_MSP, 115200u, frame8n1(),
-                                false, false, SERIAL_COMM_FULL_DUPLEX, &first));
-    TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_IBUS_ESC, 115200u,
-                                frame8n1(), false, false, SERIAL_COMM_HALF_DUPLEX, &shared));
-    TEST_ASSERT_EQUAL_PTR(first, shared);
+                                false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
+    TEST_ASSERT_FALSE(serialOpen(0u, PORT_FUNCTION_IBUS_MASTER, 115200u,
+                                 frame8n1(), false, false,
+                                 SERIAL_COMM_HALF_DUPLEX, NULL));
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, serialFindUsage(0u)->function);
 }
 
@@ -273,7 +270,7 @@ void test_apply_config_failed_open_leaves_slot_empty(void)
     TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_MSP, 115200u, frame8n1(),
                                 false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
 
-    viewSet(&view, 0u, PORT_FUNCTION_IBUS_ESC, 115200u);
+    viewSet(&view, 0u, PORT_FUNCTION_IBUS_MASTER, 115200u);
     mockSerialPlatformSetOpenFailure(true);
     TEST_ASSERT_FALSE(serialApplyConfig(&view));
 
@@ -378,7 +375,7 @@ void test_half_duplex_allows_both_directions(void)
     uint8_t data[2] = { 0x33u, 0x44u };
     uint8_t out[2];
 
-    TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_IBUS_ESC, 115200u,
+    TEST_ASSERT_TRUE(serialOpen(0u, PORT_FUNCTION_IBUS_MASTER, 115200u,
                                 frame8n1(), false, false,
                                 SERIAL_COMM_HALF_DUPLEX, NULL));
     TEST_ASSERT_EQUAL_INT(2, serialWrite(0u, data, 2));
@@ -395,7 +392,7 @@ int main(void)
     RUN_TEST(test_open_close_and_reentrant_close);
     RUN_TEST(test_failed_open_leaves_slot_empty);
     RUN_TEST(test_same_function_returns_existing_handle);
-    RUN_TEST(test_msp_and_ibus_telemetry_share_a_port);
+    RUN_TEST(test_msp_and_ibus_master_do_not_share_a_port);
     RUN_TEST(test_esc_sensor_opens_receive_only);
     RUN_TEST(test_other_pairs_are_rejected);
     RUN_TEST(test_read_write_route_by_identifier);

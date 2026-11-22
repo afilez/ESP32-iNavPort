@@ -20,7 +20,7 @@ placeholder, not an implementation.
 `none found` means the logic was compared and is equivalent. `UNVERIFIED` means
 the handler could not be located on that side.
 
-## Relation to `docs/fc/cli-issues.md`
+## Relation to `docs/archive/fc/cli-issues.md`
 
 That file records deviations found against the older iNav 7.1.0-RC1 tree. Of the
 entries it lists, this shard touches `aux` (CLI-001/CLI-002), `resource`

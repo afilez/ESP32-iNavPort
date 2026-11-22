@@ -43,6 +43,17 @@ bool mspFcHandle(const mspPacket_t *request, uint8_t *reply, int replySize,
         *replyLen = 2;
         return true;
     }
+    if (request->cmd == 0x201F) {
+        if (replySize < 64) {
+            *replyLen = 0;
+            return false;
+        }
+        for (int i = 0; i < 64; i++) {
+            reply[i] = (uint8_t)i;
+        }
+        *replyLen = 64;
+        return true;
+    }
     *replyLen = 0;
     return false;
 }
@@ -520,6 +531,54 @@ void test_v2_reply_uses_v2_framing(void)
     TEST_ASSERT_EQUAL_HEX8(0x20, tx[5]);
 }
 
+void test_uart_hil_reply_uses_try_write(void)
+{
+    uint8_t frame[32];
+    const uint8_t payload[2] = {2, 0x01};
+    const uint8_t *tx;
+    int len;
+    int frameLen;
+
+    TEST_ASSERT_TRUE(openMspPort(0u));
+    mspSerialAllocatePorts();
+
+    frameLen = buildV2(frame, '<', 0x201F, payload, sizeof(payload));
+    mockMspSerialFeed(0u, frame, frameLen);
+    mspSerialProcess();
+
+    TEST_ASSERT_EQUAL_UINT32(1u, mockMspSerialTryWriteCount(0u));
+    TEST_ASSERT_EQUAL_UINT32(0u, mockMspSerialWriteCount(0u));
+
+    tx = mockMspSerialWritten(0u, &len);
+    TEST_ASSERT_EQUAL_INT(9 + 64, len);
+    TEST_ASSERT_EQUAL_HEX8('$', tx[0]);
+    TEST_ASSERT_EQUAL_HEX8('X', tx[1]);
+    TEST_ASSERT_EQUAL_HEX8('>', tx[2]);
+}
+
+void test_uart_hil_try_write_failure_drops_frame(void)
+{
+    uint8_t frame[32];
+    const uint8_t payload[2] = {2, 0x01};
+    const uint8_t *tx;
+    int len;
+    int frameLen;
+
+    TEST_ASSERT_TRUE(openMspPort(0u));
+    mspSerialAllocatePorts();
+    mockMspSerialSetTryWriteFailure(true);
+
+    frameLen = buildV2(frame, '<', 0x201F, payload, sizeof(payload));
+    mockMspSerialFeed(0u, frame, frameLen);
+    mspSerialProcess();
+
+    TEST_ASSERT_EQUAL_UINT32(1u, mockMspSerialTryWriteCount(0u));
+    TEST_ASSERT_EQUAL_UINT32(0u, mockMspSerialWriteCount(0u));
+
+    tx = mockMspSerialWritten(0u, &len);
+    TEST_ASSERT_EQUAL_INT(0, len);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -536,5 +595,7 @@ int main(void)
     RUN_TEST(test_unsupported_command_gets_error_frame_on_its_port);
     RUN_TEST(test_v1_reply_uses_v1_framing);
     RUN_TEST(test_v2_reply_uses_v2_framing);
+    RUN_TEST(test_uart_hil_reply_uses_try_write);
+    RUN_TEST(test_uart_hil_try_write_failure_drops_frame);
     return UNITY_END();
 }

@@ -10,8 +10,11 @@
 
 #include "fake_clock.h"
 #include "fc/rc_modes.h"
+#include "fc/runtime_config.h"
 #include "nav/alt_estimator.h"
+#include "nav/fw_autoland.h"
 #include "nav/nav.h"
+#include "nav/safehome.h"
 #include "rc/failsafe.h"
 
 #include <string.h>
@@ -67,7 +70,7 @@ uint16_t rxGetChannelValue(uint8_t channel)
     if (channel == 1U) {
         return s_pitchUs;
     }
-    return channel == 3U ? s_yawUs : 1500U;
+    return channel == RC_CHANNEL_YAW ? s_yawUs : 1500U;
 }
 
 static int32_t cmToE7(int32_t cm)
@@ -182,6 +185,8 @@ void setUp(void)
     s_rollUs = 1500U;
     s_pitchUs = 1500U;
     stubParamReset();
+    safehomeReset();
+    fwAutolandApproachReset();
     positionInit(NULL);
     navInit();
     waypointInit();
@@ -235,8 +240,10 @@ static void test_heading_error_sign(void)
     controlSetpoint_t out;
     const waypoint_t wp = makeWaypoint(0, 2000);
 
-    setPositionCm(0, 0, 0, 0);
+    setPositionCm(10000, 0, 0, 0);
     makeAttitude(&att, 0, true);
+    /* Stay outside nav_min_rth_distance so the waypoint RTH action is not
+     * suppressed by navigation.c:1510-1513. */
     TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
     TEST_ASSERT_TRUE(navSetMode(NAV_WP));
 
@@ -405,6 +412,110 @@ static void test_passed_by_bearing_advances(void)
     TEST_ASSERT_EQUAL_UINT16(2U, waypointActiveIndex());
 }
 
+/*
+ * navigation_fixedwing.c:301-331 arms the smoothing turn inside
+ * velXY + radius * factor of the waypoint; navigation.c:3047-3056 keeps the
+ * 100 deg passed-by limit when it is off and lowers it to 60 deg when on.
+ */
+static void test_wp_turn_smoothing_off_keeps_100_degree_limit(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    const waypoint_t list[2] = {
+        makeWaypoint(0, 3000),
+        makeWaypoint(3000, 3000),
+    };
+
+    setPositionCm(0, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+    stubParamSet("nav_fw_wp_turn_smoothing", 0);
+    TEST_ASSERT_TRUE(navLoadWaypoints(list, 2U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_UINT16(1U, waypointActiveIndex());
+
+    setPositionCm(1000, 3000, 0, 0);
+    navUpdate(&s_fix, &att, &out);
+
+    TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
+    TEST_ASSERT_EQUAL_UINT16(1U, waypointActiveIndex());
+}
+
+static void test_wp_turn_smoothing_on_lowers_passed_by_limit(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    const waypoint_t list[2] = {
+        makeWaypoint(0, 3000),
+        makeWaypoint(3000, 3000),
+    };
+
+    setPositionCm(0, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+    stubParamSet("nav_fw_wp_turn_smoothing", 1);
+    TEST_ASSERT_TRUE(navLoadWaypoints(list, 2U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_UINT16(1U, waypointActiveIndex());
+
+    setPositionCm(1000, 3000, 0, 0);
+    navUpdate(&s_fix, &att, &out);
+
+    TEST_ASSERT_EQUAL_UINT16(2U, waypointActiveIndex());
+}
+
+static void test_wp_turn_smoothing_on_cut_reaches_at_turn_start(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    const waypoint_t list[2] = {
+        makeWaypoint(0, 3000),
+        makeWaypoint(3000, 3000),
+    };
+
+    setPositionCm(0, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+    stubParamSet("nav_fw_wp_turn_smoothing", 2);
+    stubParamSet("nav_fw_loiter_radius", 500);
+    TEST_ASSERT_TRUE(navLoadWaypoints(list, 2U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_UINT16(1U, waypointActiveIndex());
+
+    /* 300 cm from the waypoint: inside the 500 cm turn start radius but
+     * outside the 100 cm nav_wp_radius.  ON-CUT counts it as reached. */
+    setPositionCm(0, 2700, 0, 0);
+    navUpdate(&s_fix, &att, &out);
+
+    TEST_ASSERT_EQUAL_UINT16(2U, waypointActiveIndex());
+}
+
+static void test_wp_turn_smoothing_on_keeps_waypoint_inside_turn(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    const waypoint_t list[2] = {
+        makeWaypoint(0, 3000),
+        makeWaypoint(3000, 3000),
+    };
+
+    setPositionCm(0, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+    stubParamSet("nav_fw_wp_turn_smoothing", 1);
+    stubParamSet("nav_fw_loiter_radius", 500);
+    TEST_ASSERT_TRUE(navLoadWaypoints(list, 2U));
+    TEST_ASSERT_TRUE(navSetMode(NAV_WP));
+    navUpdate(&s_fix, &att, &out);
+
+    setPositionCm(0, 2700, 0, 0);
+    navUpdate(&s_fix, &att, &out);
+
+    TEST_ASSERT_EQUAL_INT(NAV_WP, navGetMode());
+    TEST_ASSERT_EQUAL_UINT16(1U, waypointActiveIndex());
+}
+
 static void test_hold_time_waits_then_advances(void)
 {
     attitudeSnapshot_t att;
@@ -514,8 +625,10 @@ static void test_rth_action_switches_mode(void)
     const waypoint_t wp =
         makeWaypointAction(10000, 0, NAV_WP_ACTION_RTH, 0, 0);
 
-    setPositionCm(0, 0, 0, 0);
+    setPositionCm(10000, 0, 0, 0);
     makeAttitude(&att, 0, true);
+    /* Outside nav_min_rth_distance so navigation.c:1510-1513 does not turn
+     * the waypoint RTH action into an immediate MANUAL switch. */
     TEST_ASSERT_TRUE(navLoadWaypoints(&wp, 1U));
     TEST_ASSERT_TRUE(navSetMode(NAV_WP));
 
@@ -648,6 +761,23 @@ static void moveTo(int32_t northCm, int32_t eastCm, int32_t altCm)
     navUpdate(&s_fix, &att, &out);
 }
 
+/* Move without a 10 Hz sanity sample, so the sanity gate is visible.  A
+ * position change is a new fix, so the clock advances 1 ms to keep the fix
+ * timestamp unique while staying inside the 100 ms gate window. */
+static void moveFixTo(int32_t northCm, int32_t eastCm, int32_t altCm)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+
+    makeAttitude(&att, 0, true);
+    fakeClockAdvanceMs(1U);
+    s_fix.timestampMs = fakeClockNowMs();
+    s_fix.latE7 = cmToE7(northCm);
+    s_fix.lonE7 = cmToE7(eastCm);
+    s_fix.altMm = altCm * 10;
+    navUpdate(&s_fix, &att, &out);
+}
+
 static void configureRth(int32_t mode, int32_t altitudeCm, int32_t climbFirst,
                          int32_t stageMode, int32_t stageAltitudeCm,
                          int32_t allowLanding, int32_t homeAltitudeCm)
@@ -706,7 +836,8 @@ static void test_rth_extra_mode_adds_altitude_to_current(void)
     enterRthAt(3000, 0, 500, &phase, &target);
 
     TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_CLIMB, phase);
-    TEST_ASSERT_EQUAL_INT32(1500, target);
+    /* navigation.c:1629: the climb target carries the 100 cm overshoot. */
+    TEST_ASSERT_EQUAL_INT32(1600, target);
 }
 
 static void test_rth_max_mode_tracks_the_high_water_altitude(void)
@@ -724,7 +855,7 @@ static void test_rth_max_mode_tracks_the_high_water_altitude(void)
     enterRthAt(3000, 0, 500, &phase, &target);
 
     TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_CLIMB, phase);
-    TEST_ASSERT_EQUAL_INT32(2000, target);
+    TEST_ASSERT_EQUAL_INT32(2100, target);
 }
 
 static void test_rth_climb_first_on_climbs_before_head_home(void)
@@ -736,7 +867,7 @@ static void test_rth_climb_first_on_climbs_before_head_home(void)
     enterRthAt(3000, 0, 200, &phase, &target);
 
     TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_CLIMB, phase);
-    TEST_ASSERT_EQUAL_INT32(1000, target);
+    TEST_ASSERT_EQUAL_INT32(1100, target);
 
     moveTo(3000, 0, 1000);
     TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_HEAD_HOME, navRthGetPhase());
@@ -777,7 +908,7 @@ static void test_rth_climb_stage_extra_adds_current_altitude(void)
     enterRthAt(3000, 0, 500, &phase, &target);
 
     TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_CLIMB, phase);
-    TEST_ASSERT_EQUAL_INT32(1000, target);
+    TEST_ASSERT_EQUAL_INT32(1100, target);
 }
 
 static void test_rth_home_altitude_applies_after_arrival(void)
@@ -817,9 +948,221 @@ static void test_rth_landing_always_enters_landing_phase(void)
 
     TEST_ASSERT_EQUAL_INT(NAV_RTH, navGetMode());
     TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_LANDING, navRthGetPhase());
-    TEST_ASSERT_TRUE(navEmergencyLandingActive());
+    TEST_ASSERT_FALSE(navEmergencyLandingActive());
+    TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STAGE_NONE, navAutolandGetStage());
+    TEST_ASSERT_TRUE(navAutolandLandThrottle());
     TEST_ASSERT_TRUE(navRthGetAltitudeTarget(&target));
     TEST_ASSERT_EQUAL_INT32(0, target);
+}
+
+/*
+ * navigation.c:1699-1783: with no FW approach configured the landing descent
+ * ramps linearly from nav_land_minalt_vspd at nav_land_slowdown_minalt to
+ * nav_land_maxalt_vspd at nav_land_slowdown_maxalt and clamps outside.
+ */
+static void test_rth_landing_descent_rate_ramp(void)
+{
+    int32_t descent = -1;
+    int32_t previous = 0;
+    int32_t altitudeCm;
+
+    stubParamSet("nav_land_slowdown_minalt", 200);
+    stubParamSet("nav_land_slowdown_maxalt", 1000);
+    stubParamSet("nav_land_minalt_vspd", 50);
+    stubParamSet("nav_land_maxalt_vspd", 300);
+
+    TEST_ASSERT_EQUAL_INT32(50, navRthLandingDescentRateCmS(100));
+    TEST_ASSERT_EQUAL_INT32(50, navRthLandingDescentRateCmS(200));
+    TEST_ASSERT_EQUAL_INT32(175, navRthLandingDescentRateCmS(600));
+    TEST_ASSERT_EQUAL_INT32(300, navRthLandingDescentRateCmS(1000));
+    TEST_ASSERT_EQUAL_INT32(300, navRthLandingDescentRateCmS(2000));
+
+    for (altitudeCm = 0; altitudeCm <= 1200; altitudeCm += 25) {
+        const int32_t rate = navRthLandingDescentRateCmS(altitudeCm);
+
+        TEST_ASSERT_GREATER_OR_EQUAL_INT32(50, rate);
+        TEST_ASSERT_LESS_OR_EQUAL_INT32(300, rate);
+        TEST_ASSERT_TRUE(rate >= previous);
+        previous = rate;
+    }
+
+    /* MANUAL is not the no-approach RTH landing path. */
+    TEST_ASSERT_FALSE(navGetLandingDescentRateCmS(&descent));
+    TEST_ASSERT_EQUAL_INT32(-1, descent);
+
+    configureRth(4, 1000, 1, 0, 0, 1, 0);
+    enterRthAt(3000, 0, 1000, NULL, NULL);
+    moveTo(0, 0, 1000);
+    moveTo(0, 0, 1000);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_LANDING, navRthGetPhase());
+    TEST_ASSERT_TRUE(navGetLandingDescentRateCmS(&descent));
+    TEST_ASSERT_EQUAL_INT32(300, descent);
+}
+
+/*
+ * navigation.c:1526-1531: a forced RTH inside nav_min_rth_distance re-anchors
+ * home to the current point and goes straight to landing.  The test runs on
+ * entry only, so the landing is not restarted by the per-tick navSetMode.
+ */
+static void test_forced_rth_inside_min_distance_lands_once(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+
+    configureRth(4, 1000, 1, 0, 0, 1, 0);
+    makeAttitude(&att, 0, true);
+    setPositionCm(0, 0, 0, 0);
+    navActivateForcedRth();
+    TEST_ASSERT_TRUE(navSetMode(NAV_RTH));
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_LANDING, navRthGetPhase());
+
+    TEST_ASSERT_TRUE(navSetMode(NAV_RTH));
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_INT(NAV_RTH, navGetMode());
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_LANDING, navRthGetPhase());
+}
+
+/*
+ * navigation.c:1491-1531: the minimum-distance test runs only on entry to
+ * RTH_INITIALIZE.  Once the aircraft arrives (nav_wp_radius, 100 cm by
+ * default, is smaller than nav_min_rth_distance, 500 cm), the per-tick
+ * navSetMode(NAV_RTH) must not cancel the landing.
+ */
+static void test_rth_arrival_survives_the_per_tick_mode_call(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+
+    configureRth(4, 1000, 1, 0, 0, 1, 0);
+    enterRthAt(3000, 0, 1000, NULL, NULL);
+    moveTo(0, 0, 1000);
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_LANDING, navRthGetPhase());
+
+    makeAttitude(&att, 0, true);
+    TEST_ASSERT_TRUE(navSetMode(NAV_RTH));
+    navUpdate(&s_fix, &att, &out);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH, navGetMode());
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_LANDING, navRthGetPhase());
+}
+
+/* navigation.c:1826-1857: the safehome approach configuration selects the FW
+ * autoland handover instead of the emergency-landing controller. */
+static void test_rth_landing_hands_over_to_fw_autoland(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+    navFwAutolandApproach_t approach;
+    int32_t target = 0;
+
+    configureRth(4, 1000, 1, 0, 0, 1, 0);
+    makeAttitude(&att, 0, true);
+    safeHomeConfig[0].enabled = 1;
+    safeHomeConfig[0].lat = 0;
+    safeHomeConfig[0].lon = 0;
+    memset(&approach, 0, sizeof(approach));
+    approach.landApproachHeading1 = 9000;
+    approach.approachAlt = 5000;
+    TEST_ASSERT_TRUE(fwAutolandSetApproach(0, &approach));
+
+    setPositionCmAlt(3000, 0, 1000, 0, 0);
+    TEST_ASSERT_TRUE(safehomeFindNearest());
+    TEST_ASSERT_TRUE(navSetMode(NAV_RTH));
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_HEAD_HOME, navRthGetPhase());
+
+    setPositionCmAlt(0, 0, 1000, 0, 0);
+    navUpdate(&s_fix, &att, &out);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_LANDING, navRthGetPhase());
+    TEST_ASSERT_FALSE(navEmergencyLandingActive());
+    TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STAGE_CLIMB_TO_LOITER,
+                          navAutolandGetStage());
+
+    navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STAGE_CLIMB_TO_LOITER,
+                          navAutolandGetStage());
+    TEST_ASSERT_TRUE(navRthGetAltitudeTarget(&target));
+    TEST_ASSERT_EQUAL_INT32(5000, target);
+}
+
+/* navigation.c:1812-1813 and 1883-1905: LANDING succeeds on the landing
+ * detector and the finished phase keeps the motor idle. */
+static void test_rth_landing_finished_latches_idle(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+
+    configureRth(4, 1000, 1, 0, 0, 1, 0);
+    enterRthAt(3000, 0, 1000, NULL, NULL);
+    moveTo(0, 0, 1000);
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_LANDING, navRthGetPhase());
+    TEST_ASSERT_FALSE(navEmergencyLandingActive());
+
+    navEmergencyLandingSetLandingDetected(true);
+    makeAttitude(&att, 0, true);
+    navUpdate(&s_fix, &att, &out);
+
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_FINISHED, navRthGetPhase());
+    TEST_ASSERT_TRUE(navAutolandThrottleIdleLatched());
+    TEST_ASSERT_TRUE(out.valid);
+    TEST_ASSERT_EQUAL_INT(0, out.axis[3]);
+}
+
+/* navigation.c:3158-3190 validateRTHSanityChecker(): 10 Hz sample of the
+ * current home distance against the closest distance seen so far. */
+static void test_rth_sanity_check_samples_at_10hz(void)
+{
+    configureRth(4, 1000, 0, 0, 0, 0, 0);
+    stubParamSet("nav_rth_abort_threshold", 500);
+    enterRthAt(3000, 0, 1000, NULL, NULL);
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_HEAD_HOME, navRthGetPhase());
+
+    /* Inside the 100 ms sanity gate: a 20 m swing must not be sampled,
+     * otherwise the 500 cm threshold would trip on the return to 30 m. */
+    moveFixTo(1000, 0, 1000);
+    moveFixTo(3000, 0, 1000);
+    TEST_ASSERT_FALSE(navEmergencyLandingActive());
+
+    fakeClockAdvanceMs(101U);
+    moveFixTo(3000, 0, 1000);
+    TEST_ASSERT_FALSE(navEmergencyLandingActive());
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_HEAD_HOME, navRthGetPhase());
+}
+
+static void test_rth_sanity_check_bypassed_with_estimated_fix(void)
+{
+    configureRth(4, 1000, 0, 0, 0, 0, 0);
+    stubParamSet("nav_rth_abort_threshold", 500);
+    enterRthAt(3000, 0, 1000, NULL, NULL);
+    TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_HEAD_HOME, navRthGetPhase());
+
+    ENABLE_STATE(GPS_ESTIMATED_FIX);
+    fakeClockAdvanceMs(101U);
+    moveFixTo(0, 0, 1000);
+    fakeClockAdvanceMs(101U);
+    moveFixTo(3000, 0, 1000);
+    DISABLE_STATE(GPS_ESTIMATED_FIX);
+
+    TEST_ASSERT_FALSE(navEmergencyLandingActive());
+}
+
+static void test_rth_sanity_abort_distance_switches_to_emergency(void)
+{
+    configureRth(4, 1000, 0, 0, 0, 0, 0);
+    stubParamSet("nav_rth_abort_threshold", 500);
+    enterRthAt(3000, 0, 1000, NULL, NULL);
+
+    fakeClockAdvanceMs(101U);
+    moveFixTo(2000, 0, 1000);
+    TEST_ASSERT_FALSE(navEmergencyLandingActive());
+
+    fakeClockAdvanceMs(101U);
+    moveFixTo(2800, 0, 1000);
+    TEST_ASSERT_TRUE(navEmergencyLandingActive());
+    TEST_ASSERT_EQUAL_INT(NAV_EMERG_CAUSE_RTH, navEmergencyLandingCause());
 }
 
 static void test_rth_landing_never_keeps_home_loiter(void)
@@ -866,7 +1209,9 @@ static void test_rth_linear_descent_interpolates_to_home_altitude(void)
 
     TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_HEAD_HOME, navRthGetPhase());
     TEST_ASSERT_TRUE(navRthGetAltitudeTarget(&target));
-    TEST_ASSERT_EQUAL_INT32(680, target);
+    /* navigation.c:2721-2726: with initialDistance - loiterRadius < 100 cm
+     * the proportional profile falls back to the final altitude. */
+    TEST_ASSERT_EQUAL_INT32(200, target);
 }
 
 static void test_rth_pitch_override_resets_target_to_current(void)
@@ -878,7 +1223,7 @@ static void test_rth_pitch_override_resets_target_to_current(void)
     stubParamSet("nav_rth_alt_control_override", 1);
     enterRthAt(3000, 0, 500, &phase, &target);
     TEST_ASSERT_EQUAL_INT(NAV_RTH_PHASE_CLIMB, phase);
-    TEST_ASSERT_EQUAL_INT32(1000, target);
+    TEST_ASSERT_EQUAL_INT32(1100, target);
 
     s_pitchUs = 2000U;
     {
@@ -886,8 +1231,15 @@ static void test_rth_pitch_override_resets_target_to_current(void)
         controlSetpoint_t out;
 
         moveTo(3000, 0, 500); /* start the 1 s hold */
-        fakeClockAdvanceMs(1000U);
+        /* Re-seed the altitude estimator from a fix at the held altitude: the
+           500 cm teleport must not leave a 5 m/s climb seed behind. */
+        altEstimatorReset();
         makeAttitude(&att, 0, true);
+        fakeClockAdvanceMs(1U);
+        s_fix.timestampMs = fakeClockNowMs();
+        navUpdate(&s_fix, &att, &out);
+        fakeClockAdvanceMs(1000U);
+        s_fix.timestampMs = fakeClockNowMs();
         navUpdate(&s_fix, &att, &out);
     }
     TEST_ASSERT_TRUE(navRthGetAltitudeTarget(&target));
@@ -1253,6 +1605,10 @@ int main(void)
     RUN_TEST(test_loiter_holds_entry_altitude);
     RUN_TEST(test_waypoint_radius_parameter_drives_arrival);
     RUN_TEST(test_passed_by_bearing_advances);
+    RUN_TEST(test_wp_turn_smoothing_off_keeps_100_degree_limit);
+    RUN_TEST(test_wp_turn_smoothing_on_lowers_passed_by_limit);
+    RUN_TEST(test_wp_turn_smoothing_on_cut_reaches_at_turn_start);
+    RUN_TEST(test_wp_turn_smoothing_on_keeps_waypoint_inside_turn);
     RUN_TEST(test_hold_time_waits_then_advances);
     RUN_TEST(test_jump_goes_to_p1_and_repeats_p2);
     RUN_TEST(test_jump_zero_repeat_skips_and_infinite_repeats);
@@ -1276,6 +1632,14 @@ int main(void)
     RUN_TEST(test_rth_home_altitude_applies_after_arrival);
     RUN_TEST(test_rth_home_altitude_zero_keeps_final_enroute_altitude);
     RUN_TEST(test_rth_landing_always_enters_landing_phase);
+    RUN_TEST(test_rth_landing_descent_rate_ramp);
+    RUN_TEST(test_rth_arrival_survives_the_per_tick_mode_call);
+    RUN_TEST(test_forced_rth_inside_min_distance_lands_once);
+    RUN_TEST(test_rth_landing_hands_over_to_fw_autoland);
+    RUN_TEST(test_rth_landing_finished_latches_idle);
+    RUN_TEST(test_rth_sanity_check_samples_at_10hz);
+    RUN_TEST(test_rth_sanity_check_bypassed_with_estimated_fix);
+    RUN_TEST(test_rth_sanity_abort_distance_switches_to_emergency);
     RUN_TEST(test_rth_landing_never_keeps_home_loiter);
     RUN_TEST(test_rth_landing_fs_only_waits_without_failsafe);
     RUN_TEST(test_rth_landing_fs_only_lands_during_failsafe);

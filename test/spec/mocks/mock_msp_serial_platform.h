@@ -18,4 +18,12 @@ void mockMspSerialFeed(uint8_t identifier, const uint8_t *data, int len);
 const uint8_t *mockMspSerialWritten(uint8_t identifier, int *len);
 void mockMspSerialClearWritten(uint8_t identifier);
 
+/* Transport-path counters: a HIL reply must go through try-write only. */
+uint32_t mockMspSerialTryWriteCount(uint8_t identifier);
+uint32_t mockMspSerialWriteCount(uint8_t identifier);
+
+/* Force serialPlatformTryWrite() to report no room, so a test can prove the
+ * HIL path drops the frame instead of falling back to a blocking write. */
+void mockMspSerialSetTryWriteFailure(bool fail);
+
 bool mockMspSerialIsOpen(uint8_t identifier);

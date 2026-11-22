@@ -1,6 +1,6 @@
 # P3 — Bridge Base (Existing, Contract Only)
 
-Status: draft
+Status: implemented; current contract
 Layer: L2
 Milestone: V0
 Depends on: none (existing code)
@@ -55,7 +55,7 @@ link suppresses telemetry, parser CRC errors are counted by the host tools.
 
 | Item | Value |
 |---|---|
-| CPU | < 0.3% at 500 Hz pump |
+| CPU | < 0.3% at the 100 Hz control-slot pump |
 | RAM | existing buffers |
 
 ## 7. Tests

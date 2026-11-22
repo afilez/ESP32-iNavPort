@@ -21,16 +21,33 @@
 /* iNav io/osd.c:149; the system-message field is exactly this wide. */
 #define OSD_MESSAGE_LENGTH 28
 
-/* iNav io/osd.h:132-145 geozone system-message strings. */
-#define OSD_MSG_NFZ                 "NO FLY ZONE"
-#define OSD_MSG_LEAVING_FZ          "LEAVING FZ IN %s"
-#define OSD_MSG_OUTSIDE_FZ          "OUTSIDE FZ"
-#define OSD_MSG_ENTERING_NFZ        "ENTERING NFZ IN %s %s"
-#define OSD_MSG_AVOIDING_FB         "AVOIDING FENCE BREACH"
-#define OSD_MSG_RETURN_TO_ZONE      "RETURN TO FZ"
-#define OSD_MSG_FLYOUT_NFZ          "FLY OUT NFZ"
-#define OSD_MSG_AVOIDING_ALT_BREACH "REACHED ZONE ALTITUDE LIMIT"
-#define OSD_MSG_MOVE_STICKS         "MOVE STICKS TO ABORT"
+/*
+ * iNav io/osd.h arming-disabled strings, at their exact upstream lines.
+ * FIRST WP TOO FAR is built with a distance suffix by io/osd.c:809-811; this
+ * tree's message field has no room for the suffix, so the reason is reported
+ * without it.
+ */
+#define OSD_MSG_DISABLED_BY_FS      "DISABLED BY FAILSAFE"   /* osd.h:59 */
+#define OSD_MSG_WAITING_GPS_FIX     "WAITING FOR GPS FIX"    /* osd.h:63 */
+#define OSD_MSG_DISABLE_NAV_FIRST   "DISABLE NAVIGATION FIRST" /* osd.h:64 */
+#define OSD_MSG_FIRST_WP_TOO_FAR    "FIRST WP TOO FAR"       /* osd.c:809-811 */
+#define OSD_MSG_FS_EN               "FAILSAFE MODE ENABLED"  /* osd.h:77 */
+#define OSD_MSG_NO_RC_LINK          "NO RC LINK"             /* osd.h:78 */
+#define OSD_MSG_THROTTLE_NOT_LOW    "THROTTLE IS NOT LOW"    /* osd.h:79 */
+#define OSD_MSG_AIRCRAFT_UNLEVEL    "AIRCRAFT IS NOT LEVEL"
+#define OSD_MSG_SENSORS_CAL         "SENSORS CALIBRATING"
+#define OSD_MSG_SYS_OVERLOADED      "SYSTEM OVERLOADED"
+#define OSD_MSG_MAG_NOT_CAL         "COMPASS NOT CALIBRATED"
+#define OSD_MSG_ACC_NOT_CAL         "ACCELEROMETER NOT CALIBRATED"
+#define OSD_MSG_DISARM_1ST          "DISABLE ARM SWITCH FIRST"
+#define OSD_MSG_HW_FAIL             "HARDWARE FAILURE"
+#define OSD_MSG_ROLLPITCH_OFFCENTER "ROLLPITCH NOT CENTERED"
+#define OSD_MSG_AUTOTRIM_ACTIVE     "AUTOTRIM IS ACTIVE"
+#define OSD_MSG_CLI_ACTIVE          "CLI IS ACTIVE"
+#define OSD_MSG_PWM_INIT_ERROR      "PWM INIT ERROR"
+#define OSD_MSG_NO_PREARM           "NO PREARM"
+#define OSD_MSG_LANDING             "LANDING"
+
 
 /*
  * Artificial horizon geometry, INAV io/osd_common.h:55-59.  The AHI symbols
@@ -77,16 +94,6 @@
 #define SYM_HDP_L 0x0Eu
 #define SYM_HDP_R 0x0Fu
 #define SYM_ALERT 0xDDu
-
-/*
- * INAV drivers/osd_symbols.h values used by the geozone elements and their
- * system messages (altitude/distance units and the direction arrow).
- */
-#define SYM_ALT_M 0x76u
-#define SYM_ALT_KM 0x77u
-#define SYM_DIST_M 0x7Au
-#define SYM_DIST_KM 0x7Eu
-#define SYM_ARROW_UP 0x13Cu
 
 #define OSD_POS(x, y) (((x) & 0x3Fu) | (((y) & 0x3Fu) << 6))
 #define OSD_X(pos) ((uint8_t)((pos) & 0x3Fu))

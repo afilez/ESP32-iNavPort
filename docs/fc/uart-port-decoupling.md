@@ -7,8 +7,8 @@ Date: 2026-11-06; implementation note 2026-11-07.
 Scope: the FC application (`main/fc_main.c`) and the common serial layer.
 The bridge application (`main/main.c`) is a peer consumer and must use the same
 runtime bindings; its fixed defaults are not a contract for the FC.
-Related: `docs/fc/uart-use-cases.md`, `docs/fc/sensor-transport.md`,
-`docs/fc/port-deviations.md`, `docs/fc/port-audit-2026-11-06.md`,
+Related: `docs/fc/uart-use-cases.md`, `docs/archive/fc/sensor-transport.md`,
+`docs/fc/port-deviations.md`, `docs/archive/fc/port-audit-2026-11-06.md`,
 `docs/fc/uart-half-duplex-design.md`.
 
 Half-duplex is a protocol/communication mode, not a port direction or
@@ -44,7 +44,7 @@ new debt:
 
 - no new protocols or sensors;
 - no new serial-function bit without an iNav citation and explicit confirmation;
-- no second transport abstraction parallel to `docs/fc/sensor-transport.md`;
+- no second transport abstraction parallel to `docs/archive/fc/sensor-transport.md`;
 - no `TARGET_*` port macro in a driver;
 - no mutable file-scope parser state;
 - no "temporary" duplicated parser in a new module.
@@ -267,7 +267,7 @@ Parallelization rules:
   `TARGET_*` in driver code;
 - the bridge workstream (WS5) runs after WS2's `ibus_slave` API merge; its fixed
   port values are defaults, never a contract for the FC;
-- `docs/fc/sensor-transport.md` remains the sensor transport contract; WS1/WS4
+- `docs/archive/fc/sensor-transport.md` remains the sensor transport contract; WS1/WS4
   reuse or extend it, they do not clone it.
 
 ## 5. Verification
@@ -291,7 +291,7 @@ Parallelization rules:
   branch; not in scope unless explicitly requested.
 - A dedicated CRSF telemetry function bit: use the receiver port if sufficient;
   adding a new bit requires an iNav citation and confirmation.
-- Capability-profile field set: align with `docs/fc/sensor-transport.md`
+- Capability-profile field set: align with `docs/archive/fc/sensor-transport.md`
   `sensorTransportCaps_t` where the concepts overlap; do not create a second
   capability type without a mapping.
 - The non-migrated iNav RX protocols (GHST/JetiExBus/MAVLink/MSP/Spektrum/
@@ -314,7 +314,7 @@ portConfigResolve -> uartSetPortConfig -> serialInit
 - `uartInit()` opens every non-RX runtime port through `serialOpen()`;
   `mspSerialInit()` then allocates one `mspPort_t` per live `FUNCTION_MSP`
   record.
-- `controlSlot()` calls `mspSerialProcess()`.  It dispatches
+- `serialSlot()` calls `mspSerialProcess()`.  It dispatches
   `MSP2_SENSOR_AIRSPEED` to `mspSensorProcessPacket()` and Configurator
   requests to `mspFcHandle()`; the old `uartReadMSP()` pitot loop is gone.
   The USB console keeps its own `MSP_TRANSPORT_CONSOLE` context, so console
@@ -396,3 +396,62 @@ CRSF/IBUS links, GNSS, the IBUS ESC chain and the armed-refusal bench behaviour
 remain hardware/HIL acceptance items.  The FC target still builds with
 `TARGET_MAX_RC_COUNT == 1` outside `TEST_MODE`, so two independent RX instances
 are exercised only by the host tests and targets that raise the limit.
+
+### 7.6 IBUS receiver and accessory master are separate usages
+
+The IBUS receiver ("slave": decode receiver frames and answer sensor requests
+on that RX link) and the IBUS accessory master ("master": discover and poll a
+FlySky sensor/ESC chain) are different components on different ports.  iNav has
+only the receiver side; the master is a project extension.  The split is a
+runtime configuration choice, not a target default.
+
+- **Receiver.** `SERIAL_RX` plus provider `IBUS` on a port.  `fc_main.c`
+  registers the 1 kHz `rx-ibus` task only when such a port exists and the task
+  body calls `rxServiceIbus()` directly.  `SERIAL_FUNCTION_TELEMETRY_IBUS`
+  (bit 9) is only an auxiliary capability of that port: with `RX_SERIAL` it
+  decodes to `PORT_FUNCTION_SERIAL_RX`, alone it decodes to
+  `PORT_FUNCTION_NONE` and is stored without a consumer.
+- **Accessory master.** `PORT_FUNCTION_IBUS_MASTER` is its own UART usage.  It
+  encodes the already-reserved iNav wire bit `SERIAL_FUNCTION_UNUSED_1`,
+  `1 << 13` (`/home/felix/Downloads/inav/src/main/io/serial.h:47`, the former
+  UAV_INTERCONNECT), and is listed in `SERIAL_FUNCTION_LOCAL_PRIMARY_MASK`
+  (`main/config/port_config.h`), which is the project rule that a local
+  consumer must name an existing iNav bit; no bit above 27 is invented and no
+  parameter selects the port.  `fc_main.c` registers a second 1 kHz
+  `ibus-master` task only when that usage exists; the task body is
+  `ibus_master_service.c` (`configure/init/process`), which runs
+  `ibusMasterInit`, `ibusMasterProcess` and `ibusEscProcess`.  It must run at
+  1 kHz because `ibus_master.c:20-21` uses a 2 ms inter-action gap and a 10 ms
+  reply timeout; the 100 Hz telemetry slot cannot meet that timing.
+  `ibusTelemetryProcess()` is not part of this slot: it runs from
+  `rxServiceIbus()` while an iBUS RX instance is open.
+- **Remap safety.**  Both tasks are registered once at boot.  A committed
+  `serialRuntimeApply()` that newly enables IBUS RX or IBUS_MASTER while its
+  task was never registered is refused with "requires a reboot"; moving away
+  from IBUS is always allowed.
+
+#### Configurator limitation (verified, not modified)
+
+The Configurator function list is static: `/home/felix/Downloads/inav-configurator`
+tag `8.0.1`, `js/serialPortHelper.js:15` (`privateScope.rules`, the offered
+names) and `:138-168` (`privateScope.functionIDs`, the name-to-bit map).
+`functionIDs` jumps from `'IRC_TRAMP': 12` to `'OPFLOW': 14`; there is no id 13,
+and `maskToFunctions()` (same file, around line 272) only iterates that map, so
+an unknown bit is dropped when a mask is displayed.  There is no
+firmware-side registration mechanism: the firmware cannot add the enum to the
+Configurator.  With bit 13 set the Configurator will not offer or name
+`IBUS_MASTER`, so configuration is CLI-only and uses the existing numeric
+mask grammar, which this project does not extend with names:
+
+```
+serial <port> 0x2000          # set bit 13 (IBUS master), resolver uses the
+                              # IBUS 115200 fallback for the peripheral slot
+serial <port> -13             # clear it
+```
+
+The `serial` listing prints numeric masks; the name `IBUS_MASTER` appears only
+in diagnostics that decode a function.  An edit to another function on the
+same port in the Configurator rebuilds the mask from its known ids and would
+drop bit 13; use the CLI or patch the fork.  Offering the
+entry requires patching the fork to add `'IBUS_MASTER': 13` to both tables;
+the external repository is read-only for this project.

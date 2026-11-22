@@ -140,6 +140,15 @@ void setUp(void)
     pgResetAll();
     installFixtureMixer();
     /*
+     * These cases are about adjustments, not the ARM throttle gate
+     * (iNav fc_core.c:225-240); auto-arm bypasses the low-throttle check.
+     */
+    {
+        int32_t applied;
+
+        TEST_ASSERT_TRUE(paramSet("fixed_wing_auto_arm", 1, &applied));
+    }
+    /*
      * The gain-step case reads the pulse after one control tick; the servo
      * LPF would smooth that step.  Its own tests cover the filter, and the
      * firmware default stays at iNav's 20 Hz.

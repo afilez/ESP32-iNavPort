@@ -1,6 +1,6 @@
 # H6 — Status LED and WS2812 Strip
 
-Status: draft
+Status: implemented; current contract
 Layer: L1
 Milestone: V0
 Depends on: B1, H3
@@ -224,7 +224,7 @@ r65b restores the page against `main/led/led_config.c`:
   initialises on the status-LED pin. A length change while armed is stored but
   not applied.
 - `ledstrip_visual_beeper` (C1 U8, default OFF) is the one
-  `PG_LED_STRIP_CONFIG` setting iNav 7.1.0-RC1 still exposes.
+  `PG_LED_STRIP_CONFIG` setting iNav 8.0.0 still exposes.
 - The 128 configs, 16 HSV colours and 45 mode-colour indexes live in the
   version-12 C2 LED block, not in the parameter table.
 
@@ -327,7 +327,7 @@ status LED through `statusLedInit()` / `statusLedTick()`, `led_enable` and
 `led_brightness`. GPIO8 and the r65b strip block are independent; turning
 `feature_status_led` off does not touch the strip path.
 
-The feature is a project extension: iNav 7.1.0-RC1 has no `FEATURE_STATUS_LED` bit in
+The feature is a project extension: iNav 8.0.0 has no `FEATURE_STATUS_LED` bit in
 `featureConfig_e` (`src/main/fc/config.h:40-71`); the indicator pin is a target
 constant (`LED0`, for example `src/main/target/AIKONF4/target.h:26`). Making it
 runtime-configurable is what lets the pin return to the PWM pool.

@@ -266,16 +266,18 @@ static void test_fsm_reaches_stages_in_inav_order(void)
 
     makePosition(&pos, 0, 0, 150);
     s_nowMs = 30040U;
-    TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STAGE_FLARE,
+    /* iNav navigation.c:2526-2529: no hardware rangefinder, so GLIDE never
+     * switches to FLARE; the glide continues until landing is detected. */
+    TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STAGE_GLIDE,
                           fwAutolandUpdate(&pos, true, 0, 0, s_nowMs, false,
                                            15U, &output));
-    TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STATE_FLARE, output.subState);
+    TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STATE_GLIDE, output.subState);
     TEST_ASSERT_TRUE(output.throttleIdle);
     s_nowMs = 30050U;
-    TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STAGE_FLARE,
+    TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STAGE_GLIDE,
                           fwAutolandUpdate(&pos, true, 0, 0, s_nowMs, false,
                                            15U, &output));
-    TEST_ASSERT_EQUAL_INT16(80, output.pitchOverrideDdeg);
+    TEST_ASSERT_TRUE(output.havePitchOverride);
 
     TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STAGE_FINISHED,
                           fwAutolandUpdate(&pos, true, 0, 0, s_nowMs, true,

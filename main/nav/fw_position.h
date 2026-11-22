@@ -16,6 +16,11 @@
 
 void fwPositionReset(void);
 
+/* iNav navigation_fixedwing.c:228-255 loiterDirection(): +1 right, -1 left.
+ * Shared with the navigation layer so the loiter target and the forced turn
+ * use one direction source. */
+int8_t fwPositionLoiterDirection(void);
+
 /* One position/heading update.  targetHeadingCdeg is the virtual-target
  * bearing and courseCdeg the current ground course.  Returns the roll
  * command in degrees Q16.16 and the yaw-rate command in deg/s Q16.16. */

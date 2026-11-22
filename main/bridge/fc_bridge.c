@@ -16,11 +16,6 @@
 #include "protocol/msp/msp_sensor.h"
 #include "rx/rx.h"
 
-static void fcBridgeRcProcess(void)
-{
-    rxProcess();
-}
-
 static bool fcBridgeRcRead(rcChannels_t *out)
 {
     const rcChannels_t *channels = rxGetChannels();
@@ -175,7 +170,7 @@ bool fcBridgeInit(void)
 {
 #if !defined(TEST_MODE) && defined(CONFIG_TARGET_FC_C6_GY87)
     bool ok = true;
-    fcBridgeEndpoint_t endpoints[2];
+    fcBridgeEndpoint_t endpoints[2] = { 0 };
     uint8_t count = 0u;
     uint8_t port;
 
@@ -197,7 +192,6 @@ bool fcBridgeInit(void)
         endpoints[count].role = FC_BRIDGE_ROLE_CHANNELS;
         endpoints[count].port = port;
         endpoints[count].readChannels = fcBridgeRcRead;
-        endpoints[count].process = fcBridgeRcProcess;
         ++count;
     }
     if (fcBridgeFindRuntimePort(FC_BRIDGE_ROLE_TELEMETRY, &port)) {

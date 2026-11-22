@@ -1,6 +1,6 @@
 # O5 — Control Service
 
-Status: draft
+Status: implemented; current contract
 Layer: L3
 Milestone: V4
 Depends on: O1, O2, O3, M4
@@ -65,15 +65,19 @@ typedef struct {
 bool controlInit(void);
 void controlProcess(const rcChannels_t *rc,
                     const attitudeSnapshot_t *attitude,
-                    const failsafeVerdict_t *failsafe,
-                    uint32_t dtUs);          /* 100 Hz */
+                    uint32_t dtUs);          /* 100 Hz slot; nominal period */
 void controlSetMode(outputMode_t mode);
 outputMode_t controlGetMode(void);
 ```
 
-The integration build passes the RC frame, the M4 attitude snapshot and the O4
-failsafe verdict into the 100 Hz slot; any of the three may be NULL. `dtUs` is
-the elapsed time from the scheduler and is forwarded unchanged to the PID.
+The 100 Hz slot supplies the RC frame and the M4 attitude snapshot; `rc` or
+`attitude` may be NULL, and the O4 service is consulted through its public
+phase/control queries. The control slot calls
+`controlProcess(rc, attitude, FC_CONTROL_PERIOD_US)`: the
+control law always sees the nominal 10 ms period, so tick jitter cannot change
+the gains or recompute the servo filters. The measured interval is used only to
+count late ticks (`dtUs > 1.5 × FC_CONTROL_PERIOD_US`); it is not forwarded to
+the PID.
 
 ### 3.1 Numeric ranges
 

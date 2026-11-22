@@ -1,19 +1,19 @@
 # M4 — Attitude Service
 
-Status: draft
+Status: implemented; current contract
 Layer: L3
 Milestone: V1
 Depends on: F1, M3, S4, H3
 
 ## 1. Purpose
 
-Run the attitude loop at 500 Hz and publish a consistent snapshot to control,
+Run the attitude loop at 250 Hz and publish a consistent snapshot to control,
 MSP and telemetry.
 
 ## 2. Responsibilities
 
 - Initialise the filter with calibrated bias and the first valid sample.
-- Run `sensorBusProcess500Hz` then `mahonyUpdate` in one callback.
+- Run `sensorBusProcessImu` then `attitudeUpdate` in the `imu` task.
 - Publish roll, pitch, yaw, quaternion, timestamp and validity.
 - Apply calibration results once before the loop starts.
 - Count missed deadlines.
@@ -33,7 +33,7 @@ typedef struct {
 } attitudeSnapshot_t;
 
 bool attitudeInit(void);
-void attitudeUpdate(void);                       /* 500 Hz callback */
+void attitudeUpdate(void);                       /* 250 Hz imu task callback */
 bool attitudeGetSnapshot(attitudeSnapshot_t *out);
 uint32_t attitudeMissedDeadlines(void);
 void attitudeApplyCalibration(const q16_t gyroBias[3],
@@ -52,7 +52,7 @@ void attitudeApplyCalibration(const q16_t gyroBias[3],
 | `timestampMs` | `uint32_t` | 0 | 4294967295 | 1 ms | wraps; sample age is computed by subtraction |
 | `valid` | `bool` | 0 | 1 | — | never overflows; only 0 or 1 is assigned |
 | seqlock `seq` | `uint32_t` | 0 | 4294967295 | 1 | wraps; the reader retries on an odd or changed value, so a wrap cannot produce a torn snapshot |
-| Callback period | `uint32_t` us | 2000 | 2000 | 1 us | fixed at 500 Hz by H3 |
+| Callback period | `uint32_t` us | 4000 | 4000 | 1 us | fixed at 250 Hz by the `imu` task registration |
 | Deadline | `uint32_t` us | 2000 | 2000 | 1 us | overrun increments `attitudeMissedDeadlines` once and the snapshot is still published |
 | Sample validity age | `uint32_t` us | 0 | 20000 | 1 us | an older sample sets `valid = false`; the age value itself is not stored |
 | `gyroBias[i]` | `q16_t` | -2147483648 | 2147483647 | 2^-16 dps | saturates; usable range is [-32768, 32768) dps |
@@ -85,7 +85,7 @@ void attitudeApplyCalibration(const q16_t gyroBias[3],
 
 | Item | Value |
 |---|---|
-| CPU at 500 Hz | < 10% (expected ~2%) |
+| CPU at 250 Hz | < 10% (expected ~2%) |
 | RAM | < 128 B |
 | Deadline | 2 ms |
 

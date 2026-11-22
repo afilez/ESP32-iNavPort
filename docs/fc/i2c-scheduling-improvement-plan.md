@@ -40,7 +40,7 @@
 
 | 槽 | 频率 | 周期 | 主要 I2C 动作 |
 |---|---|---|---|
-| `sensor-bus` | 250 Hz | 4 ms | IMU 读 14 B |
+| `imu` | 250 Hz | 4 ms | IMU 读 14 B（`sensor-slow` 50 Hz 负责气压计/磁力计） |
 | `control` | 100 Hz | 10 ms | 末尾调用 `consoleProcess()`（`fc_main.c:859`） |
 | `battery` | 50 Hz | 20 ms | 无 I2C |
 | `telemetry` | 100 Hz | 10 ms | 无 I2C |
@@ -210,10 +210,10 @@ START/STOP/重复 START 各按 1 bit 计。
 | RMT 每通道 48 symbol（192 B），C6 无 RMT DMA | `[代码]` `SOC_RMT_MEM_WORDS_PER_CHANNEL = 48`；无 `SOC_RMT_SUPPORT_DMA` |
 | WS2812 已占 1 个 TX 通道 | `[代码]` `esp32c6/hal_ws2812.c` |
 | 本板无空闲排针 | `[代码]` `main/targets/FC_C6_GY87.h` 全部排针已分配；`[文档]` `docs/fc/components/b1-target-binding.md:109-113` |
-| 板间互联备忘已判定 USB 不适合做数据面 | `[文档]` `docs/fc/inter-board-link-notes.md` §3（"USB … ms 级 … 高 … 不推荐做数据面"） |
+| 板间互联备忘已判定 USB 不适合做数据面 | `[文档]` `docs/archive/fc/inter-board-link-notes.md` §3（"USB … ms 级 … 高 … 不推荐做数据面"） |
 
 引脚现状：GPIO21/22/23 仅焊盘、无排针；GPIO10/11/12 不在排针上，其中
-`b1-target-binding.md` 记为"本板不存在"，而 `esp32c6_fixed_point_fc_feasibility.md:310`
+`b1-target-binding.md` 记为"本板不存在"，而 `docs/archive/esp32c6_fixed_point_fc_feasibility.md:310`
 记为 "GPIO12/13 (USB D-/D+)" —— **两处文档冲突，实施前必须查原理图确认，不得据任一方下结论**。
 
 ### 5.2 支配关系
@@ -232,7 +232,7 @@ START/STOP/重复 START 各按 1 bit 计。
 "加一块桥板 = 加一块扩展板"在 BOM 上不严格：裸 SC16IS750 + 晶振约 ¥10 量级，
 第二块 MCU 板要 ¥30 起。真正的等价在**工程成本**——两者都是"多一块板 + 一个连接器 +
 一条线 + 一份采购/焊接/测试"。而第二块板买到的是 N 个口加姿态环卸载
-（`inter-board-link-notes.md` §1 的角色分配），I2C 桥只买到 1 个口。
+（`docs/archive/fc/inter-board-link-notes.md` §1 的角色分配），I2C 桥只买到 1 个口。
 因此结论不依赖价格，而依赖**单位工程成本买到的能力**。
 
 ### 5.4 RMT 方案的能力上限
@@ -270,7 +270,7 @@ RMT RX 记录的是边沿时长，不是位，必须按位周期 104.1667 µs �
 |---|---|
 | I2C 转 UART（SC16IS750 等） | 单位工程成本买到的能力最少：多一片、一晶振、一连接器、一份驱动，只换 1 个口。比 RMT 简单性差，比第二块板扩展性差。唯一优势是 0 个 MCU 引脚，但该优势只在"一路 PWM 都不能让且不许焊焊盘"时成立，而那种情形下第二块板同样不动 PWM 且更划算 |
 | USB HUB + N 颗桥 | C6 无 OTG，物理不可行；即使换 S3，HUB 也不产生 UART，每口仍需桥片，且 ms 级抖动、热插拔与枚举语义与飞控不符；板间互联备忘已独立否掉 USB 做数据面 |
-| 第二块板（S3 ↔ C6） | **未被否**。它是"需要多口 + 需要姿态环卸载"时的正解，见 `docs/fc/inter-board-link-notes.md`。当前需求只是 1 个低速口，不触发 |
+| 第二块板（S3 ↔ C6） | **未被否**。它是"需要多口 + 需要姿态环卸载"时的正解，见 `docs/archive/fc/inter-board-link-notes.md`。当前需求只是 1 个低速口，不触发 |
 
 ### 5.8 与 P0–P3 的关系
 
@@ -295,7 +295,7 @@ RMT RX 记录的是边沿时长，不是位，必须按位周期 104.1667 µs �
 ## 7. 不做什么
 
 - 不引入 SPI 传感器总线。
-- 不改 `scheduler` 的单任务模型（见 `docs/fc/sensor-sampling-loop-decoupling.md` 的既有方向，另立计划）。
+- 不改 `scheduler` 的单任务模型（见 `docs/archive/fc/sensor-sampling-loop-decoupling.md` 的既有方向，另立计划）。
 - 不新增 MCU / 外设以解决本次问题。
 - 不实施 RMT 软串口或任何端口扩展；§5 只记录已定型的选型决策。
 

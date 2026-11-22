@@ -72,12 +72,21 @@ void positionSetOrigin(const gnssFix_t *origin);
 /*
  * Feed the latest fix.  A valid, fresh fix updates the position and becomes
  * the dead-reckoning anchor.  Invalid or stale fixes keep `valid = true` while
- * the time since the anchor is within the valid timeout, extrapolating
- * north/east from the last horizontal velocity; the timeout is GPS_TIMEOUT_MS
- * unless positionSetValidTimeoutMs() overrides it.  Once the timeout expires
- * (or when no anchor exists) `valid = false`.  An implausible (> 100 m step)
- * fix only increments the glitch counter.  Altitude and vertical velocity are
- * never extrapolated.
+ * the time since the anchor is within the valid timeout, predicting
+ * north/east with the iNav 8.0 prediction step: the estimate is integrated
+ * from the estimated horizontal velocity at every update
+ * (navigation_pos_estimator.c:534-545), and when the attitude service reports
+ * a valid compass heading (attitudeHeadingValid(), iNav flight/imu.c:881-884)
+ * the earth-frame horizontal acceleration is integrated too
+ * (navigation_pos_estimator.c:541-545), using the prepared IMU sample and the
+ * attitude quaternion exactly as imuTransformVectorBodyToEarth()
+ * (flight/imu.c:215-222).  Once the GPS topic is older than
+ * INAV_GPS_TIMEOUT_MS that velocity is decayed with inav_w_xy_res_v
+ * (navigation_pos_estimator.c:762-766).  The timeout is GPS_TIMEOUT_MS unless
+ * positionSetValidTimeoutMs() overrides it.  Once the timeout expires (or
+ * when no anchor exists) `valid = false`.  An implausible (> 100 m step) fix
+ * only increments the glitch counter.  Altitude and vertical velocity are
+ * never predicted.
  */
 void positionUpdate(const gnssFix_t *fix);
 

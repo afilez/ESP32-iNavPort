@@ -26,6 +26,9 @@ static uint32_t s_stopCalls;
 static uint32_t s_count500;
 static uint32_t s_count100;
 static uint32_t s_count10;
+static uint32_t s_burnUs;
+static char s_order[8];
+static uint32_t s_orderCount;
 
 uint32_t platformMicros(void)
 {
@@ -82,6 +85,22 @@ static void slowTask(void *arg)
     s_nowUs += 3000U;
 }
 
+/* Consumes s_burnUs of the fake clock so load assertions use exact numbers. */
+static void burnTask(void *arg)
+{
+    countTask(arg);
+    s_nowUs += s_burnUs;
+}
+
+static void recordOrderTask(void *arg)
+{
+    const char *tag = (const char *)arg;
+
+    if (s_orderCount < sizeof(s_order)) {
+        s_order[s_orderCount++] = tag[0];
+    }
+}
+
 static void tickAt(uint32_t nowUs)
 {
     s_nowUs = nowUs;
@@ -92,11 +111,11 @@ static void tickAt(uint32_t nowUs)
 
 static void registerThree(void)
 {
-    TEST_ASSERT_TRUE(schedulerRegister("sensor", 500U, countTask,
+    TEST_ASSERT_TRUE(schedulerRegister("sensor", 500U, SCHEDULER_PRIORITY_MEDIUM, countTask,
                                        &s_count500));
-    TEST_ASSERT_TRUE(schedulerRegister("control", 100U, countTask,
+    TEST_ASSERT_TRUE(schedulerRegister("control", 100U, SCHEDULER_PRIORITY_MEDIUM, countTask,
                                        &s_count100));
-    TEST_ASSERT_TRUE(schedulerRegister("housekeeping", 10U, countTask,
+    TEST_ASSERT_TRUE(schedulerRegister("housekeeping", 10U, SCHEDULER_PRIORITY_MEDIUM, countTask,
                                        &s_count10));
 }
 
@@ -123,6 +142,8 @@ void setUp(void)
     s_count500 = 0U;
     s_count100 = 0U;
     s_count10 = 0U;
+    s_burnUs = 0U;
+    s_orderCount = 0U;
 }
 
 void tearDown(void)
@@ -134,10 +155,12 @@ static void test_rejects_invalid_registration(void)
 {
     schedulerTaskStats_t stats;
 
-    TEST_ASSERT_FALSE(schedulerRegister("zero", 0U, countTask, &s_count500));
-    TEST_ASSERT_FALSE(schedulerRegister("null", 500U, NULL, NULL));
+    TEST_ASSERT_FALSE(schedulerRegister("zero", 0U, SCHEDULER_PRIORITY_MEDIUM, countTask,
+                                       &s_count500));
+    TEST_ASSERT_FALSE(schedulerRegister("null", 500U, SCHEDULER_PRIORITY_MEDIUM, NULL, NULL));
     TEST_ASSERT_FALSE(schedulerRegister("fast", SCHEDULER_MAX_HZ + 1U,
-                                        countTask, &s_count500));
+                                        SCHEDULER_PRIORITY_MEDIUM, countTask,
+                                        &s_count500));
     TEST_ASSERT_EQUAL_UINT32(0U, schedulerTaskCount());
     TEST_ASSERT_FALSE(schedulerGetTaskStats(0U, &stats));
     TEST_ASSERT_FALSE(schedulerGetTaskStats(0U, NULL));
@@ -174,7 +197,8 @@ static void test_second_start_and_register_while_running_rejected(void)
 
     TEST_ASSERT_FALSE(schedulerStart());
     TEST_ASSERT_EQUAL_UINT32(1U, s_startCalls);
-    TEST_ASSERT_FALSE(schedulerRegister("late", 50U, countTask, &s_count10));
+    TEST_ASSERT_FALSE(schedulerRegister("late", 50U, SCHEDULER_PRIORITY_MEDIUM, countTask,
+                                       &s_count10));
     TEST_ASSERT_EQUAL_UINT32(3U, schedulerTaskCount());
 }
 
@@ -215,7 +239,7 @@ static void test_no_drift_over_ten_seconds(void)
 
 static void test_missed_deadline_no_burst_and_phase_kept(void)
 {
-    TEST_ASSERT_TRUE(schedulerRegister("sensor", 500U, countTask,
+    TEST_ASSERT_TRUE(schedulerRegister("sensor", 500U, SCHEDULER_PRIORITY_MEDIUM, countTask,
                                        &s_count500));
     TEST_ASSERT_TRUE(schedulerStart());
 
@@ -225,14 +249,21 @@ static void test_missed_deadline_no_burst_and_phase_kept(void)
     schedulerTick();
     TEST_ASSERT_EQUAL_UINT32(1U, s_count500);
 
+    /* Age is measured from the start of the last run (iNav scheduler.c:254),
+     * so the run at 7 ms makes the next one due at 9 ms even though the
+     * absolute deadline advanced to 8 ms. */
     tickAt(8000U);
+    TEST_ASSERT_EQUAL_UINT32(1U, s_count500);
+
+    tickAt(9000U);
     TEST_ASSERT_EQUAL_UINT32(2U, s_count500);
     assertStats(0U, 2U, 0U);
 }
 
 static void test_overrun_counter(void)
 {
-    TEST_ASSERT_TRUE(schedulerRegister("slow", 500U, slowTask, &s_count500));
+    TEST_ASSERT_TRUE(schedulerRegister("slow", 500U, SCHEDULER_PRIORITY_MEDIUM, slowTask,
+                                       &s_count500));
     TEST_ASSERT_TRUE(schedulerStart());
 
     tickAt(2000U);
@@ -240,16 +271,21 @@ static void test_overrun_counter(void)
     assertStats(0U, 1U, 1U);
 
     tickAt(5000U);
-    TEST_ASSERT_EQUAL_UINT32(1U, s_count500);
+    TEST_ASSERT_EQUAL_UINT32(2U, s_count500);
+    assertStats(0U, 2U, 2U);
 
     tickAt(6000U);
     TEST_ASSERT_EQUAL_UINT32(2U, s_count500);
-    assertStats(0U, 2U, 2U);
+
+    tickAt(7000U);
+    TEST_ASSERT_EQUAL_UINT32(3U, s_count500);
+    assertStats(0U, 3U, 3U);
 }
 
 static void assertInfo(uint32_t index, const char *name, uint32_t hz,
                        uint32_t runs, uint32_t overruns,
-                       uint32_t lastIntervalUs, uint32_t lastRunUs)
+                       uint32_t lastIntervalUs, uint32_t lastRunUs,
+                       uint16_t loadPermille, uint32_t loadWindowUs)
 {
     schedulerTaskInfo_t info;
 
@@ -261,6 +297,19 @@ static void assertInfo(uint32_t index, const char *name, uint32_t hz,
     TEST_ASSERT_EQUAL_UINT32(overruns, info.overruns);
     TEST_ASSERT_EQUAL_UINT32(lastIntervalUs, info.lastIntervalUs);
     TEST_ASSERT_EQUAL_UINT32(lastRunUs, info.lastRunUs);
+    TEST_ASSERT_EQUAL_UINT16(loadPermille, info.loadPermille);
+    TEST_ASSERT_EQUAL_UINT32(loadWindowUs, info.loadWindowUs);
+}
+
+static void assertLoad(uint16_t loadPermille, uint32_t loadWindowUs,
+                       uint32_t systemPercent)
+{
+    schedulerTaskInfo_t info;
+
+    TEST_ASSERT_TRUE(schedulerGetTaskInfo(0U, &info));
+    TEST_ASSERT_EQUAL_UINT16(loadPermille, info.loadPermille);
+    TEST_ASSERT_EQUAL_UINT32(loadWindowUs, info.loadWindowUs);
+    TEST_ASSERT_EQUAL_UINT32(systemPercent, schedulerGetSystemLoadPercent());
 }
 
 static void test_info_rejects_invalid_index_and_null(void)
@@ -270,7 +319,7 @@ static void test_info_rejects_invalid_index_and_null(void)
     TEST_ASSERT_FALSE(schedulerGetTaskInfo(0U, &info));
     TEST_ASSERT_FALSE(schedulerGetTaskInfo(0U, NULL));
 
-    TEST_ASSERT_TRUE(schedulerRegister("sensor", 500U, countTask,
+    TEST_ASSERT_TRUE(schedulerRegister("sensor", 500U, SCHEDULER_PRIORITY_MEDIUM, countTask,
                                        &s_count500));
     TEST_ASSERT_FALSE(schedulerGetTaskInfo(1U, &info));
     TEST_ASSERT_FALSE(schedulerGetTaskInfo(0U, NULL));
@@ -278,32 +327,76 @@ static void test_info_rejects_invalid_index_and_null(void)
 
 static void test_info_reports_name_rate_and_interval(void)
 {
-    TEST_ASSERT_TRUE(schedulerRegister("sensor", 500U, countTask,
+    TEST_ASSERT_TRUE(schedulerRegister("sensor", 500U, SCHEDULER_PRIORITY_MEDIUM, countTask,
                                        &s_count500));
     TEST_ASSERT_TRUE(schedulerStart());
 
     tickAt(2000U);
-    assertInfo(0U, "sensor", 500U, 1U, 0U, 2000U, 0U);
+    assertInfo(0U, "sensor", 500U, 1U, 0U, 2000U, 0U, 0U, 0U);
 
     tickAt(4000U);
-    assertInfo(0U, "sensor", 500U, 2U, 0U, 2000U, 0U);
+    assertInfo(0U, "sensor", 500U, 2U, 0U, 2000U, 0U, 0U, 0U);
 }
 
 static void test_info_tracks_run_time_and_overrun(void)
 {
-    TEST_ASSERT_TRUE(schedulerRegister("slow", 500U, slowTask, &s_count500));
+    TEST_ASSERT_TRUE(schedulerRegister("slow", 500U, SCHEDULER_PRIORITY_MEDIUM, slowTask,
+                                       &s_count500));
     TEST_ASSERT_TRUE(schedulerStart());
 
     tickAt(2000U);
-    assertInfo(0U, "slow", 500U, 1U, 1U, 2000U, 3000U);
+    assertInfo(0U, "slow", 500U, 1U, 1U, 2000U, 3000U, 0U, 0U);
 
     tickAt(8000U);
-    assertInfo(0U, "slow", 500U, 2U, 2U, 6000U, 3000U);
+    assertInfo(0U, "slow", 500U, 2U, 2U, 6000U, 3000U, 0U, 0U);
+}
+
+/*
+ * iNav's averageSystemLoadPercent is windowed (scheduler.c:120-128). This
+ * scheduler never queues tasks, so the window closes on elapsed time and each
+ * completed window publishes busy/elapsed.
+ */
+static void test_load_stays_zero_before_first_window(void)
+{
+    TEST_ASSERT_TRUE(schedulerRegister("burn", 100U, SCHEDULER_PRIORITY_MEDIUM, burnTask,
+                                       &s_count100));
+    TEST_ASSERT_TRUE(schedulerStart());
+
+    s_burnUs = 250000U;
+    tickAt(250000U);
+    TEST_ASSERT_EQUAL_UINT32(1U, s_count100);
+    assertLoad(0U, 0U, 0U);
+    TEST_ASSERT_EQUAL_UINT32(0U, schedulerGetSystemLoadPercent());
+}
+
+static void test_load_window_averages_busy_time(void)
+{
+    TEST_ASSERT_TRUE(schedulerRegister("burn", 100U, SCHEDULER_PRIORITY_MEDIUM, burnTask,
+                                       &s_count100));
+    TEST_ASSERT_TRUE(schedulerStart());
+
+    /* Two 250 ms runs inside the first second: 500 ms busy of 1 s elapsed. */
+    s_burnUs = 250000U;
+    tickAt(250000U);
+    tickAt(750000U);
+    TEST_ASSERT_EQUAL_UINT32(2U, s_count100);
+    assertLoad(500U, 1000000U, 50U);
+
+    /* The published values belong to the completed window and must not drift
+     * while the next one is still filling. */
+    tickAt(1100000U);
+    TEST_ASSERT_EQUAL_UINT32(3U, s_count100);
+    assertLoad(500U, 1000000U, 50U);
+
+    /* The next window holds two runs over 1.25 s elapsed: 500/1250 = 400. */
+    tickAt(2000000U);
+    TEST_ASSERT_EQUAL_UINT32(4U, s_count100);
+    assertLoad(400U, 1250000U, 40U);
 }
 
 static void test_stop_flag_blocks_dispatch(void)
 {
-    TEST_ASSERT_TRUE(schedulerRegister("sensor", 500U, countTask,
+    TEST_ASSERT_TRUE(schedulerRegister("sensor", 500U, SCHEDULER_PRIORITY_MEDIUM, countTask,
                                        &s_count500));
     TEST_ASSERT_TRUE(schedulerStart());
 
@@ -327,7 +420,7 @@ static void test_deadlines_wrap_at_uint32(void)
     uint32_t firstDeadline = startUs + 2000U;
 
     s_nowUs = startUs;
-    TEST_ASSERT_TRUE(schedulerRegister("sensor", 500U, countTask,
+    TEST_ASSERT_TRUE(schedulerRegister("sensor", 500U, SCHEDULER_PRIORITY_MEDIUM, countTask,
                                        &s_count500));
     TEST_ASSERT_TRUE(schedulerStart());
 
@@ -337,6 +430,100 @@ static void test_deadlines_wrap_at_uint32(void)
     tickAt(firstDeadline + 2000U);
     TEST_ASSERT_EQUAL_UINT32(2U, s_count500);
     assertStats(0U, 2U, 0U);
+}
+
+static void test_realtime_runs_before_due_medium(void)
+{
+    TEST_ASSERT_TRUE(schedulerRegister("medium", 100U,
+                                       SCHEDULER_PRIORITY_MEDIUM,
+                                       recordOrderTask, "M"));
+    TEST_ASSERT_TRUE(schedulerRegister("rt", 100U,
+                                       SCHEDULER_PRIORITY_REALTIME,
+                                       recordOrderTask, "R"));
+    TEST_ASSERT_TRUE(schedulerStart());
+
+    tickAt(20000U);
+
+    TEST_ASSERT_EQUAL_UINT32(2U, s_orderCount);
+    TEST_ASSERT_EQUAL_INT('R', (int)s_order[0]);
+    TEST_ASSERT_EQUAL_INT('M', (int)s_order[1]);
+}
+
+static void test_higher_dynamic_priority_runs_first(void)
+{
+    /* Both are due at t=20 ms: the 1 kHz LOW task has age 20 (dynamic 21) and
+     * the 100 Hz MEDIUM task has age 2 (dynamic 7), so the older LOW task is
+     * selected first even though it was registered second. */
+    TEST_ASSERT_TRUE(schedulerRegister("medium", 100U,
+                                       SCHEDULER_PRIORITY_MEDIUM,
+                                       recordOrderTask, "M"));
+    TEST_ASSERT_TRUE(schedulerRegister("low", 1000U,
+                                       SCHEDULER_PRIORITY_LOW,
+                                       recordOrderTask, "L"));
+    TEST_ASSERT_TRUE(schedulerStart());
+
+    tickAt(20000U);
+
+    TEST_ASSERT_EQUAL_UINT32(2U, s_orderCount);
+    TEST_ASSERT_EQUAL_INT('L', (int)s_order[0]);
+    TEST_ASSERT_EQUAL_INT('M', (int)s_order[1]);
+}
+
+static void test_rejects_priority_above_realtime(void)
+{
+    TEST_ASSERT_FALSE(schedulerRegister(
+        "bad", 100U, (schedulerPriority_t)(SCHEDULER_PRIORITY_REALTIME + 1),
+        countTask, &s_count100));
+    TEST_ASSERT_EQUAL_UINT32(0U, schedulerTaskCount());
+}
+
+static void test_info_indices_follow_registration_order(void)
+{
+    schedulerTaskInfo_t info;
+
+    TEST_ASSERT_TRUE(schedulerRegister("first", 400U,
+                                       SCHEDULER_PRIORITY_HIGH, countTask,
+                                       &s_count500));
+    TEST_ASSERT_TRUE(schedulerRegister("second", 200U,
+                                       SCHEDULER_PRIORITY_IDLE, countTask,
+                                       &s_count100));
+    TEST_ASSERT_TRUE(schedulerRegister("third", 100U,
+                                       SCHEDULER_PRIORITY_MEDIUM, countTask,
+                                       &s_count10));
+    TEST_ASSERT_EQUAL_UINT32(3U, schedulerTaskCount());
+
+    TEST_ASSERT_TRUE(schedulerGetTaskInfo(0U, &info));
+    TEST_ASSERT_EQUAL_STRING("first", info.name);
+    TEST_ASSERT_EQUAL_UINT32(400U, info.hz);
+    TEST_ASSERT_EQUAL_UINT8(SCHEDULER_PRIORITY_HIGH, info.priority);
+
+    TEST_ASSERT_TRUE(schedulerGetTaskInfo(1U, &info));
+    TEST_ASSERT_EQUAL_STRING("second", info.name);
+    TEST_ASSERT_EQUAL_UINT32(200U, info.hz);
+    TEST_ASSERT_EQUAL_UINT8(SCHEDULER_PRIORITY_IDLE, info.priority);
+
+    TEST_ASSERT_TRUE(schedulerGetTaskInfo(2U, &info));
+    TEST_ASSERT_EQUAL_STRING("third", info.name);
+    TEST_ASSERT_EQUAL_UINT32(100U, info.hz);
+    TEST_ASSERT_EQUAL_UINT8(SCHEDULER_PRIORITY_MEDIUM, info.priority);
+}
+
+static void test_overrun_task_runs_once_per_tick(void)
+{
+    /* The HIGH task overruns by more than one period; it must not consume the
+     * second dispatch slot and starve the LOW task in the same tick. */
+    TEST_ASSERT_TRUE(schedulerRegister("slow", 500U, SCHEDULER_PRIORITY_HIGH,
+                                       slowTask, &s_count500));
+    TEST_ASSERT_TRUE(schedulerRegister("fast", 500U, SCHEDULER_PRIORITY_LOW,
+                                       countTask, &s_count100));
+    TEST_ASSERT_TRUE(schedulerStart());
+
+    tickAt(2000U);
+
+    TEST_ASSERT_EQUAL_UINT32(1U, s_count500);
+    TEST_ASSERT_EQUAL_UINT32(1U, s_count100);
+    assertStats(0U, 1U, 1U);
+    assertStats(1U, 1U, 0U);
 }
 
 int main(void)
@@ -353,7 +540,14 @@ int main(void)
     RUN_TEST(test_info_rejects_invalid_index_and_null);
     RUN_TEST(test_info_reports_name_rate_and_interval);
     RUN_TEST(test_info_tracks_run_time_and_overrun);
+    RUN_TEST(test_load_stays_zero_before_first_window);
+    RUN_TEST(test_load_window_averages_busy_time);
     RUN_TEST(test_stop_flag_blocks_dispatch);
     RUN_TEST(test_deadlines_wrap_at_uint32);
+    RUN_TEST(test_realtime_runs_before_due_medium);
+    RUN_TEST(test_higher_dynamic_priority_runs_first);
+    RUN_TEST(test_rejects_priority_above_realtime);
+    RUN_TEST(test_info_indices_follow_registration_order);
+    RUN_TEST(test_overrun_task_runs_once_per_tick);
     return UNITY_END();
 }

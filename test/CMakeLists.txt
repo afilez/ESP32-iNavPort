@@ -448,12 +448,8 @@ add_test(NAME test_runtime_state COMMAND test_runtime_state)
 add_executable(test_msp_fc
     spec/test_msp_fc.c
     spec/mocks/fake_rx.c
-    spec/mocks/geozone_pg_stub.c
     spec/fc_log_stub.c
-    ${CMAKE_SOURCE_DIR}/../main/nav/geozone_config.c
     ${CMAKE_SOURCE_DIR}/../main/nav/safehome.c
-    ${CMAKE_SOURCE_DIR}/../main/nav/geozone.c
-    ${CMAKE_SOURCE_DIR}/../main/nav/geozone_math.c
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
@@ -492,6 +488,53 @@ target_link_libraries(test_msp_fc m)
 target_compile_definitions(test_msp_fc PRIVATE CONFIG_TARGET_FC_C6_GY87=1 OUTPUT_SLOT_TEST_HOOKS)
 add_test(NAME test_msp_fc COMMAND test_msp_fc)
 
+add_executable(test_rangefinder
+    spec/test_rangefinder.c
+    spec/mocks/fake_rx.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/safehome.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
+    ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
+    ${CMAKE_SOURCE_DIR}/../main/led/led_strip.c
+    spec/mocks/mock_ws2812.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/rangefinder.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/rangefinder_virtual.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/rangefinder_msp.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/rangefinder_fake.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/diagnostics.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/waypoint.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/fw_autoland.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_include_directories(test_rangefinder PRIVATE
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
+target_link_libraries(test_rangefinder m)
+target_compile_definitions(test_rangefinder PRIVATE CONFIG_TARGET_FC_C6_GY87=1 OUTPUT_SLOT_TEST_HOOKS)
+add_test(NAME test_rangefinder COMMAND test_rangefinder)
+
 set(CONSOLE_TEST_SOURCES
     spec/fc_console_stub.c
     spec/mocks/fake_storage.c
@@ -521,10 +564,8 @@ set(CONSOLE_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/../main/nav/waypoint.c
     ${CMAKE_SOURCE_DIR}/../main/nav/position.c
     ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
-    ${CMAKE_SOURCE_DIR}/../main/nav/geozone_config.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/fw_autoland.c
     ${CMAKE_SOURCE_DIR}/../main/nav/safehome.c
-    ${CMAKE_SOURCE_DIR}/../main/nav/geozone.c
-    ${CMAKE_SOURCE_DIR}/../main/nav/geozone_math.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
@@ -606,6 +647,7 @@ foreach(port_target ${PORT_CONFIG_TARGETS})
         ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
     ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/fw_autoland.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
@@ -1044,6 +1086,66 @@ target_compile_definitions(test_rc_output PRIVATE CONFIG_TARGET_FC_C6_GY87=1 OUT
 target_link_libraries(test_rc_output fixmath_host m)
 add_test(NAME test_rc_output COMMAND test_rc_output)
 
+# HIL receiver-to-arm path: real rx/rx.c HIL branch + failsafe + O3 output.
+add_executable(test_hil_arming
+    spec/test_hil_arming.c
+    spec/mocks/mock_pwm.c
+    spec/mocks/fake_uart.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
+    ${CMAKE_SOURCE_DIR}/../main/rx/rx.c
+    ${CMAKE_SOURCE_DIR}/../main/rx/rx_crsf.c
+    ${CMAKE_SOURCE_DIR}/../main/rx/rx_ibus.c
+    ${CMAKE_SOURCE_DIR}/../main/rx/rx_sbus.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/crsf/crsf_protocol.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_slave.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/control/servo_filter.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+    ${CMAKE_SOURCE_DIR}/../main/control/level_trim.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid_autotune.c
+    ${CMAKE_SOURCE_DIR}/../main/control/control.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
+    ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
+    ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
+    ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pin_plan.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/sbus/sbus_output.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/sbus/sbus.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
+    ${CMAKE_SOURCE_DIR}/spec/mocks/mock_serial_platform.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_include_directories(test_hil_arming PRIVATE
+    ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
+target_compile_definitions(test_hil_arming PRIVATE
+    CONFIG_TARGET_FC_C6_GY87=1 OUTPUT_SLOT_TEST_HOOKS PIN_PLAN_TEST_HOOKS)
+target_link_libraries(test_hil_arming fixmath_host m)
+add_test(NAME test_hil_arming COMMAND test_hil_arming)
+
+add_executable(test_ibus_master_service
+    spec/test_ibus_master_service.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_master_service.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+add_test(NAME test_ibus_master_service COMMAND test_ibus_master_service)
+
 add_executable(test_fc_bridge
     spec/test_fc_bridge.c
     spec/mocks/mock_serial_platform.c
@@ -1345,6 +1447,7 @@ add_executable(test_position
     spec/test_position.c
     ${CMAKE_SOURCE_DIR}/spec/mocks/float_ref.c
     ${CMAKE_SOURCE_DIR}/../main/nav/position.c
+    ${CMAKE_SOURCE_DIR}/../main/attitude/quat.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
@@ -1449,8 +1552,6 @@ add_executable(test_nav
     spec/mocks/stub_fw_nav_deps.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nav.c
     ${CMAKE_SOURCE_DIR}/../main/nav/safehome.c
-    ${CMAKE_SOURCE_DIR}/../main/nav/geozone.c
-    ${CMAKE_SOURCE_DIR}/../main/nav/geozone_math.c
     ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/nav/alt_estimator.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/barometer.c
@@ -1657,8 +1758,14 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${SENSOR_DRIVER_SOURCES}
     ${CMAKE_SOURCE_DIR}/../main/sensors/battery.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/rangefinder.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/rangefinder_virtual.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/rangefinder_msp.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/rangefinder_fake.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/diagnostics.c
     ${CMAKE_SOURCE_DIR}/../main/sensors/esc_sensor.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_esc.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_master_service.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_master.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_slave.c
     ${CMAKE_SOURCE_DIR}/../main/bridge/ibus_telemetry.c
@@ -1786,72 +1893,6 @@ add_executable(test_pg
 )
 target_compile_definitions(test_pg PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_pg COMMAND test_pg)
-
-add_executable(test_geozone_config
-    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
-    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
-    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
-    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
-    spec/test_geozone_config.c
-    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
-    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
-    ${CMAKE_SOURCE_DIR}/../main/nav/geozone_config.c
-    ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
-    ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
-    ${CMAKE_SOURCE_DIR}/../main/config/param.c
-    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
-    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
-    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
-    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
-    spec/fc_log_stub.c
-    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
-    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
-)
-target_compile_definitions(test_geozone_config PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
-target_link_libraries(test_geozone_config m)
-add_test(NAME test_geozone_config COMMAND test_geozone_config)
-
-add_executable(test_geozone_math
-    spec/test_geozone_math.c
-    spec/mocks/geozone_float_ref.c
-    ${CMAKE_SOURCE_DIR}/../main/nav/geozone_math.c
-    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
-    spec/fc_log_stub.c
-    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
-    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
-target_compile_definitions(test_geozone_math PRIVATE CONFIG_TARGET_FC_C6_GY87=1 UNITY_INCLUDE_DOUBLE)
-target_link_libraries(test_geozone_math fixmath_host m)
-add_test(NAME test_geozone_math COMMAND test_geozone_math)
-
-add_executable(test_geozone
-    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
-    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
-    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
-    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
-    spec/test_geozone.c
-    spec/mocks/geozone_float_ref.c
-    ${CMAKE_SOURCE_DIR}/../main/nav/geozone.c
-    ${CMAKE_SOURCE_DIR}/../main/nav/geozone_math.c
-    ${CMAKE_SOURCE_DIR}/../main/nav/geozone_config.c
-    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
-    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
-    ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
-    ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
-    ${CMAKE_SOURCE_DIR}/../main/config/param.c
-    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
-    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
-    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
-    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
-    spec/fc_log_stub.c
-    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
-    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
-)
-target_compile_definitions(test_geozone PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE UNITY_INCLUDE_DOUBLE)
-target_link_libraries(test_geozone m)
-add_test(NAME test_geozone COMMAND test_geozone)
 
 add_executable(test_safehome
     spec/test_safehome.c

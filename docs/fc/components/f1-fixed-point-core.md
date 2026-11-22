@@ -187,7 +187,11 @@ No error codes; the API is total.
 Measured on the ESP32-C6 at 160 MHz during G-F1b. Each figure is one
 out-of-line call with the empty-loop baseline subtracted; it includes call
 overhead and saturation. The earlier estimates assumed inlining and 32-bit
-intermediates and are superseded.
+intermediates and are superseded. The cycle table below and the conservative
+values in §6.1 were taken on an `-Og` build and are **historical**; the current
+default build is `-O2` (`CONFIG_COMPILER_OPTIMIZATION_PERF=y` in
+`sdkconfig.defaults` and both target sdkconfigs), so `-O2` cycle counts are not
+claimed by this table.
 
 | Function | Measured cycles | Ratio to estimate |
 |---|---|---|
@@ -209,10 +213,13 @@ call), not by the arithmetic itself.
 
 ### 6.1 Loop budget
 
-The attitude callback runs at 500 Hz: 320000 cycles per 2 ms period. The
-repository's current sdkconfig is DEBUG (`-Og`), where the same calls measure
+The attitude callback runs at 250 Hz: 640000 cycles per 4 ms period. At the
+time of the G-F1b measurement the repository's sdkconfig was DEBUG (`-Og`),
+where the same calls measure
 34 / 65 / 43 / 45 / 162 / 172 / 232 / 701 / 1138 / 918 / 1544 cycles in the
-order of the table above. The budget below uses those conservative values.
+order of the table above. The budget below uses those conservative `-Og`
+values; the current default build is `-O2`, so the budget is an upper bound,
+not a current measurement.
 
 | Work per period | Assumed calls | Cycles |
 |---|---|---|
@@ -223,16 +230,19 @@ order of the table above. The budget below uses those conservative values.
 | Euler snapshot | 3 `radAtan2`, 1 `q30SqrtFromSq` | 4115 |
 | total | | ~7744 |
 
-That is 2.4% of the 2 ms period. Control at 100 Hz adds about 2600 cycles per
-period (0.16%), navigation at 10 Hz about 3200 (0.02%), UART parsing and
-telemetry about 0.1%. Whole-firmware CPU load is therefore around 2.7%, before
-the I2C transaction, which costs 0.39 ms of wall time per period (19.5%) and is
-interrupt-driven in the ESP-IDF driver, not a CPU burn. The remaining deadline
-margin is 1.6 ms.
+This table covers the attitude math only: 7744 cycles is 1.2% of the 4 ms
+period. The I2C transaction costs 0.39 ms of wall time per period (9.75%) and
+is interrupt-driven in the ESP-IDF driver, not a CPU burn; after it the
+attitude task has about 3.6 ms left before its own deadline. Whole-firmware CPU
+load is not derived from this table. Current O2 image (`0xa8590`): 56% system
+load, `control` 12.6–12.9%, `imu` 23.8–24.0% (three 1 s windows). Historical
+`-Og` captures: pre-nav-rate (10 Hz nav) 48% system load, `control` 14.7/14.8%,
+`imu` 22.6/22.8% (two 1 s windows); post-nav-rate (100 Hz nav) `control`
+15.3–15.5%, `imu` 24.0–24.2% (three 1 s windows). See `docs/fc/README.md` §3.
 
-The dominant item is the Euler snapshot at 500 Hz (53% of the attitude cycle).
+The dominant item is the Euler snapshot at 250 Hz (53% of the attitude cycle).
 If it ever needs to shrink, M4 can publish angles at 100 Hz while the
-quaternion stays at 500 Hz; it is not required at the current load.
+quaternion stays at 250 Hz; it is not required at the current load.
 
 Flash: 5992 B of `.text` at `-Og` (fixed 4986, libfixmath 1006), 8.6 KB at
 `-O2` where the wrappers inline. RAM: zero data/bss in `fixed.c`; the CORDIC
@@ -259,7 +269,7 @@ table is `const` and lives in flash.
 
 | Test | Pass |
 |---|---|
-| cycle budget | measured table in §6; loop budget in §6.1 stays below 5% of the 500 Hz period |
+| cycle budget | measured table in §6; loop budget in §6.1 stays below 5% of the 250 Hz period |
 | linked image | no float call from F1 code; `nm` and `objdump` show integer F1 symbols only |
 
 G-F1a is a hard gate: L0 does not start until every row passes.

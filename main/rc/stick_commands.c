@@ -9,23 +9,28 @@
 #include "rc/stick_commands.h"
 
 #include "cli/console.h"
+#include "config/param_defaults.h"
 #include "config/storage.h"
 #include "rc/rc_output.h"
 
-/* iNav min_check/max_check defaults (settings.yaml:684-692).  This tree does
- * not expose those two settings; rx_min_usec/rx_max_usec are the pulse
- * validity window and must not be reused here. */
-#define STICK_MINCHECK_US 1100u
-#define STICK_MAXCHECK_US 1900u
+/* iNav fc/rc_controls.c:173-183 compares every stick against
+ * rxConfig()->mincheck/maxcheck (settings.yaml:675-687).  The receiver owns
+ * the resolved values; the parameter defaults keep reduced host targets
+ * working without rx.c. */
+#define STICK_MINCHECK_US PARAM_MIN_CHECK_DEFAULT_US
+#define STICK_MAXCHECK_US PARAM_MAX_CHECK_DEFAULT_US
+
+extern uint16_t rxConfigMincheck(void) __attribute__((weak));
+extern uint16_t rxConfigMaxcheck(void) __attribute__((weak));
 
 #define STICK_TICK_MS     20u
 #define STICK_HOLD_TICKS  20u
 
-/* AETR channel order used by rcChannels_t (input_table.c:10). */
-#define RC_INDEX_ROLL     0u
-#define RC_INDEX_PITCH    1u
-#define RC_INDEX_THROTTLE 2u
-#define RC_INDEX_YAW      3u
+/* Canonical iNav AERT order used by rcChannels_t. */
+#define RC_INDEX_ROLL     RC_CHANNEL_ROLL
+#define RC_INDEX_PITCH    RC_CHANNEL_PITCH
+#define RC_INDEX_THROTTLE RC_CHANNEL_THROTTLE
+#define RC_INDEX_YAW      RC_CHANNEL_YAW
 
 /* Same bit layout as iNav stickPositions_e: two bits per channel. */
 #define STICK_BIT(channel) (1u << (2u * (channel)))
@@ -49,11 +54,15 @@ static uint8_t s_delay;
 static uint32_t channelBits(uint16_t us, uint8_t channel)
 {
     uint32_t bits = 0;
+    uint16_t mincheck = rxConfigMincheck != NULL ? rxConfigMincheck()
+                                                 : STICK_MINCHECK_US;
+    uint16_t maxcheck = rxConfigMaxcheck != NULL ? rxConfigMaxcheck()
+                                                 : STICK_MAXCHECK_US;
 
-    if (us > STICK_MINCHECK_US) {
+    if (us > mincheck) {
         bits |= STICK_HI(channel);
     }
-    if (us < STICK_MAXCHECK_US) {
+    if (us < maxcheck) {
         bits |= STICK_LO(channel);
     }
     return bits;

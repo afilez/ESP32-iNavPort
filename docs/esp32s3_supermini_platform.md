@@ -5,9 +5,11 @@ Status: **platform bring-up, board in hand (2026-10-28); wired and building
 flash (XMC), **2 MiB quad PSRAM** (init OK under a quad configuration,
 GPIO33-37 therefore free), 40 MHz crystal, native USB-Serial/JTAG console,
 WS2812 on GPIO48 off-header, 13 named GPIO on the headers (§1.1). `esp32s3/`
-and the `FC_S3_GY87` target are now wired and build; runtime/bench validation
-and flashing are pending, and the strap pads remain unmeasured. Build facts:
-`docs/fc/evidence/ESP32S3/bringup/p01-build.md`. This document records the
+and the `FC_S3_GY87` target are now wired and building. The target was flashed
+on 2026-11-19 and boots to the CLI at 240 MHz; HIL/peripheral bench validation
+and the strap measurements are still pending. Build facts:
+`docs/fc/evidence/ESP32S3/bringup/p01-build.md`; flash/runtime smoke test:
+`docs/fc/evidence/ESP32S3/bringup/p02-flash-240.md`. This document records the
 decisions taken so the port does not re-litigate them later.
 
 Reference for every capability claim below: ESP-IDF v5.5.6 headers under
@@ -120,7 +122,7 @@ board**):
 
 ## 2. Differences that change the architecture
 
-1. **No LP UART.** `esp32c6/lp_core/` and `esp32c6/lp_uart_msp.*` cannot be
+1. **No LP UART.** `esp32c6/lp_core/` and `esp32c6/hal_lp_uart.*` cannot be
    ported. The C6 MSP airspeed path depends on the LP core moving bytes into an
    LP SRAM ring; on S3 the same data must arrive on an HP UART. The
    "consume on completion" rule from `AGENTS.md` still applies.
@@ -140,7 +142,7 @@ board**):
 
 ## 3. Pin budget
 
-The current instance needs 3 UART x 2 = 6 pins, I2C = 2, PWM = 9, total 17.
+The current S3 instance needs 3 UART x 2 = 6 pins, I2C = 2, PWM = 7, total 15.
 
 Measured header (§1.1): **13 named GPIO** plus `TX`/`RX`, which are UART0 on
 GPIO43/GPIO44. The earlier 14-16 estimate was optimistic — power/ground cost 5
@@ -159,13 +161,29 @@ of these must hold:
 - use a board with more exposed pins (DevKitC-1 class).
 
 This is a board-level constraint, not a firmware one. The adopted S3
-configuration uses `TX`/`RX` for UART0 (GPIO43/GPIO44, console on USB
-Serial/JTAG), returns GPIO1/GPIO2 to the PWM pool, and therefore has **7 PWM
-slots**; see `main/targets/FC_S3_GY87.h`.
+configuration follows `docs/fc/s3-platform-float-kernel-plan.md` §3.3.2:
+UART0 = GPIO43/44, UART1 = GPIO1/2, I2C = GPIO3/4, UART2 = GPIO5/6, and the
+left-column pin 9 = GPIO7 is the high-index PWM. The right-side header
+GPIO8..GPIO13 supplies the other six PWM slots, giving **7 PWM slots**:
+
+| Output slot | GPIO | Header position |
+|---:|---:|---|
+| PWM0 / MOTOR | 9 | right column, position 8 |
+| PWM1..4 / SERVO | 10, 11, 12, 13 | right column, positions 7..4 |
+| PWM5 / SERVO | 8 | right column, position 9 |
+| PWM6 / SERVO | 7 | left column, position 9 |
+
+The back-side solder pads (§1.2) remain reserved and are not part of this
+binding. GPIO48 is the onboard WS2812 DIN.
 
 The back-side solder pads in §1.2 are deliberately excluded from this budget.
 Soldering 20 more signals would close the PWM gap on paper, but it is not the
 planned path and the pad pitch is unmeasured.
+
+CPU load: the S3 scheduler reports the single-core-equivalent aggregate from
+both shards to the CLI (`status`/`tasks`). MSP `STATUS_EX` and
+`MSP2_INAV_STATUS` divide that aggregate by two, so the Configurator sees the
+per-core average (for example the 2026-11-19 capture: CLI 64% -> MSP 31%). CLI output is unchanged.
 
 ## 4. UART line inversion (correction of a previous claim)
 
@@ -223,13 +241,14 @@ OTG is an auxiliary bus, not a flight link.
 | 3 | Header pinout measured: usable GPIO count, RGB LED pin, PSRAM pin usage | **PARTIAL** — 13 named GPIO counted (§1.1); WS2812 on GPIO48 (not on a header, no budget cost); PSRAM usage settled by item 2; `TX`/`RX` settled as UART0 GPIO43/44; strap pads still unknown |
 | 4 | The C6 target has passed its own acceptance gate; porting must not split attention | **N/A** — the IBUS2 target no longer exists (removed in the target refactor), so this gate has no object; the S3 port is independent of it |
 
-## 8. Out of scope in this revision
+## 8. Out of scope in this revision (historical 2026-10-28)
 
-Runtime validation and flashing remain out of scope: nothing has been flashed,
-no serial port has been opened, and boot, console output, NVS, the 500 Hz
-counter and peripheral behaviour are unverified. The wiring and the build now
-exist: `esp32s3/` and `FC_S3_GY87` build, and the build facts are recorded in
-`docs/fc/evidence/ESP32S3/bringup/p01-build.md`.
+Runtime validation and flashing were out of scope for this revision. That state
+changed on 2026-11-19: `FC_S3_GY87` was flashed, boots to the CLI at 240 MHz,
+and `status`/`tasks` were read (see
+`docs/fc/evidence/ESP32S3/bringup/p02-flash-240.md`). NVS, peripheral
+behaviour and HIL/flight validation remain unverified. The wiring and build
+facts are in `docs/fc/evidence/ESP32S3/bringup/p01-build.md`.
 
 ## 9. Bench notes (2026-10-28)
 

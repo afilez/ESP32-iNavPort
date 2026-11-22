@@ -71,6 +71,17 @@ bool attitudeGetSnapshot(attitudeSnapshot_t *out);
  * false for a NULL output or before the first prepared sample. */
 bool attitudeGetPreparedImu(imuSample_t *out);
 
+/* iNav 8.0 flight/imu.c:881-884 isImuHeadingValid(): a detected compass with
+ * a stored non-neutral calibration.  iNav derives STATE(COMPASS_CALIBRATED)
+ * from the zero/gain values in sensors/compass.c:369-381, so the local
+ * magCalibLoadParams().valid test is the same predicate; sensorBusHealth()
+ * supplies the sensors(SENSOR_MAG) term.  The other iNav term,
+ * gpsHeadingInitialized (imu.c:742-768), has no local producer because this
+ * Mahony service has no GPS course-over-ground yaw correction.  Consumers
+ * that need an earth-frame acceleration vector gate on this, matching
+ * navigation_pos_estimator.c:461-477. */
+bool attitudeHeadingValid(void);
+
 /* Number of updates whose measured duration exceeded the 2 ms deadline. */
 uint32_t attitudeMissedDeadlines(void);
 

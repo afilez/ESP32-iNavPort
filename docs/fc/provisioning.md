@@ -1,8 +1,7 @@
 # Post-erase Bench Provisioning Checklist (FC_C6_GY87)
 
-Status: bench prerequisite for the geozone/control-chain remediation plan
-(`.sisyphus/plans/fc-control-config-geozone-remediation.md`, Task 0.2,
-referenced by its §4 bench prerequisite). Written 2026-11-17.
+Status: bench provisioning checklist for the FC_C6_GY87 bench. Written
+2026-11-17.
 
 Every CLI command name and syntax below was verified against the command
 table in `main/cli/console.c` (row cited in §8). Commands that are `cmdStub`
@@ -185,22 +184,13 @@ set align_mag=0
 Non-zero values are **[BENCH]** decisions from how the board is actually
 mounted (cdeg units, range −1800..3600).
 
-## 5. Safehome slots and geozone zones
+## 5. Safehome slots
 
-- **Safehome**: CLI `safehome` is `cmdStub` (`console.c:347`) — **UNKNOWN /
-  not implemented**; plan workstream G6 replaces it. After erase the store is
-  empty, which is the expected provisioning state; do not script
-  `safehome` writes.
-- **Geozone zones**: there is **no `geozone` CLI command** in this firmware
-  (verified absent from the table at `console.c:272-398`). Zone create/edit
-  paths arrive with plan workstream G4/G5 (MSP/Configurator). After erase the
-  zone set is **empty by design** — that is the correct bench starting state
-  (plan §4: zones "start empty").
-- The seven `geozone_*` parameters already exist with all-zero defaults
-  (`param_defaults.c:641-647`); plan Fact F9 defers default correction to
-  workstream G1. **Leave them untouched in provisioning** — do not pre-set
-  values that G1 will redefine. `feature` list does not include `GEOZONE`
-  yet (feature table `console.c:1794-1815`); the gate arrives with G-work.
+- **Safehome**: CLI `safehome` is implemented (`console.c:380`, `cmdSafehome`)
+  over the `nav/safehome.c` store; MSP 0x2038/0x2039 read and write the same
+  eight slots. After erase the store is empty, which is the expected
+  provisioning state. Script writes only when the mission actually needs a
+  safehome.
 
 ## 6. Final verification
 
@@ -265,11 +255,10 @@ script prints the reminder instead of pretending to perform them.
 | `set` / `get` | :378 / :309 | implemented (§3–§4) |
 | `feature` | :301 `cmdFeature` | implemented (§3) |
 | `calib` | :284 `cmdCalib` | implemented (§4) |
-| `map` | :322 `cmdMap` | implemented; factory `channelMap` is the identity permutation printed as `AETR1234` (`mapStringIsDefault()`, `console.c:2533-2541`; `RX_MAP_COUNT` 8, `main/config/pg.h:54`) — assert only if the transmitter disagrees |
+| `map` | :322 `cmdMap` | implemented; factory `channelMap` is the identity permutation printed as `AERT1234` (`mapStringIsDefault()`, `console.c:2533-2541`; `RX_MAP_COUNT` 8, `main/config/pg.h:54`) — assert only if the transmitter disagrees |
 | `status` / `mode` / `rx` | :384 / :328 / :343 | implemented (§6; `rx`/`sensors` hidden in `CONSOLE_NO_SENSOR_TASKS` debug-cut builds) |
 | `dump` / `diff` | :296 / :293 | implemented (§6) |
 | `save` | :348 `cmdSave` | implemented (save + reboot) |
 | `defaults` | :291 | implemented (wipes back to this checklist's start state) |
-| `safehome` | :347 | **STUB** — UNKNOWN, wait for G6 (§5) |
-| geozone CLI | absent from :272-398 | **UNKNOWN** — arrives with G4/G5 (§5) |
+| `safehome` | :380 `cmdSafehome` | implemented (§5), backed by `nav/safehome.c`; MSP 0x2038/0x2039 |
 | mixer preset CLI | absent (`cmdMixer` arg-less) | not available — explicit `smix` only (§2) |

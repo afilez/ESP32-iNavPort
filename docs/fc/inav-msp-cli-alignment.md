@@ -75,7 +75,7 @@ iNav header        : 242
 | `MSP2_INAV_TEMP_SENSOR_CONFIG` / `_SET_` (0x201C/0x201D) | `USE_TEMPERATURE_SENSOR` | 无温度传感器 |
 | `MSP2_INAV_OPFLOW_CALIBRATION` (0x2032) | `USE_OPFLOW` | 无光流 |
 | `MSP2_INAV_FWUPDT_*` (0x2033..0x2037) | `MSP_FIRMWARE_UPDATE` | 无该更新通道 |
-| `MSP2_INAV_SET_SAFEHOME` (0x2039) | `USE_SAFE_HOME` | 无 safe home |
+| `MSP2_INAV_SET_SAFEHOME` (0x2039) | `USE_SAFE_HOME` | implemented: `main/nav/safehome.c` store; CLI `safehome` and MSP 0x2038/0x2039 |
 | `MSP2_INAV_ESC_RPM` / `_TELEM` (0x2040/0x2041) | `USE_ESC_SENSOR` | 无 iNav ESC sensor 框架 |
 | `MSP2_INAV_FW_APPROACH` / `_SET_` (0x204A/0x204B) | `USE_FW_AUTOLAND` | 无固定翼自动着陆 |
 | `MSP2_INAV_GPS_UBLOX_COMMAND` (0x2050) | `USE_GPS_PROTO_UBLOX` | 无 GPS |

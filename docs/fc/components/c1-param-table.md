@@ -6,7 +6,7 @@ Milestone: V2
 Depends on: B2
 Current table version: **14** (2026-11-11, `imu_axis_*` removal). The
 `paramVersion()` / storage-version numbers in the historical sections below
-describe earlier layouts; the current storage version is **31**.
+describe earlier layouts; the current storage version is **32**.
 
 ## 1. Purpose
 
@@ -101,7 +101,7 @@ zero gain would divide by zero.
 - `PARAM_Q16` stores int32 Q16.16; display converts to decimal.
 - The table is static; no allocation.
 - Duplicate names make `paramInit` fail with a log.
-- Parameters used in the 500 Hz path are cached by their owner after load.
+- Parameters used in the current hot path (`imu` 250 Hz / `control` 100 Hz) are cached by their owner after load.
 
 ## 5. Error handling
 
@@ -166,12 +166,16 @@ enum parameters keep an 8-bit range.
 | `serialrx_uart` | U8 | 0 | 255 | port carrying SERIAL_RX |
 | `receiver_type` | U8 | 0 | 3 | target `PORT_CFG_DEFAULT_RX_TYPE` (`SERIAL` when a port is `SERIAL_RX`) |
 
-Function values: NONE=0, MSP=1, SERIAL_RX=2, IBUS_ESC=3, GNSS=4,
-ESC_SENSOR=5. Provider values: CRSF=0, IBUS=1, SBUS=2. `IBUS_ESC` is the local
-name for iNav `FUNCTION_TELEMETRY_IBUS` (`io/serial.h`), the IBUS master/ESC
-chain. `ESC_SENSOR` is iNav `FUNCTION_ESCSERIAL`, the receive-only
-BLHeli/KISS ESC telemetry link. Neither is a receiver type and neither selects
-a receiver backend. Receiver selection
+Function values: NONE=0, MSP=1, SERIAL_RX=2, IBUS_MASTER=3, GNSS=4,
+ESC_SENSOR=5, SBUS_OUTPUT=6. Provider values: CRSF=0, IBUS=1, SBUS=2.
+`IBUS_MASTER` is the local name for the IBUS accessory master; it persists
+iNav `SERIAL_FUNCTION_UNUSED_1` (`io/serial.h:47`, wire bit 13, the former
+UAV_INTERCONNECT) because the Configurator has no id 13. `TELEMETRY_IBUS`
+(`1 << 9`) is only an auxiliary capability of an IBUS receiver port: with
+`RX_SERIAL` it decodes to `SERIAL_RX`, alone it has no consumer. `ESC_SENSOR`
+is iNav `FUNCTION_ESCSERIAL`, the receive-only BLHeli/KISS ESC telemetry link.
+None of these is a receiver type and none selects a receiver backend.
+Receiver selection
 is `receiver_type` plus `serialrx_provider` on a `SERIAL_RX` port. Baud 0 means
 auto and resolves to the target rate in `portConfigResolve`; the validator
 accepts only 0 or 1200..5000000. The stored enum maxima (255) are deliberately
@@ -201,7 +205,7 @@ instead of silently dropping the table.
 
 | Parameter | Values (index = stored value) |
 |---|---|
-| `serial_port_0_function`, `serial_port_1_function`, `serial_port_2_function` | `NONE`, `MSP`, `SERIAL_RX`, `IBUS_ESC`, `GNSS`, `ESC_SENSOR` |
+| `serial_port_0_function`, `serial_port_1_function`, `serial_port_2_function` | `NONE`, `MSP`, `SERIAL_RX`, `IBUS_MASTER`, `GNSS`, `ESC_SENSOR`, `SBUS_OUTPUT` |
 | `serialrx_provider` | `CRSF`, `IBUS`, `SBUS` |
 | `receiver_type` | `NONE`, `SERIAL`, `MSP`, `SIM (SITL)` |
 
@@ -216,10 +220,10 @@ numeric window or the value names:
 
 ```
 Allowed range: 0 - 255
-Allowed values: NONE, MSP, SERIAL_RX, IBUS_ESC, GNSS, ESC_SENSOR
+Allowed values: NONE, MSP, SERIAL_RX, IBUS_MASTER, GNSS, ESC_SENSOR, SBUS_OUTPUT
 ```
 
-The grammar is iNav's (`inav-6.0/src/main/fc/cli.c:534-556`): `Allowed values:`
+The grammar is iNav's (`inav/src/main/fc/cli.c:585-607`): `Allowed values:`
 followed by one space and each name, separated by `,` + one space, with no
 trailing comma, then `\r\n`. The same rendering covers the sensor-hardware
 tables, e.g. `get acc_hardware` prints
@@ -234,9 +238,9 @@ rather than printed as an empty name.
 A lookup parameter reports `MODE_LOOKUP` (0x40, iNav's
 `SETTING_MODE_OFFSET = 6`), `min = 0`, `max = count - 1`, and appends each value
 name NUL-terminated between the two profile bytes and the raw value
-(`inav-6.0/src/main/fc/fc_msp.c:3428-3500`). `MSP2_COMMON_SET_SETTING` rejects a
+(`inav/src/main/fc/fc_msp.c:3588-3660`). `MSP2_COMMON_SET_SETTING` rejects a
 value outside `0..count-1` with `MSP_RESULT_ERROR` before touching storage,
-where iNav checks `settingGetMax()` (`fc_msp.c:3354-3372`). `paramSet()` still
+where iNav checks `settingGetMax()` (`fc_msp.c:3354-3377`). `paramSet()` still
 clamps the wider stored range, so a persisted unknown byte remains diagnosable
 by `portConfigResolve`; only the MSP2 and CLI surfaces treat the lookup bound as
 authoritative.
@@ -248,12 +252,13 @@ and the MSP2 field order are iNav's. The value *sets* are local:
 
 - iNav has no `serial_port_N_function` setting; it configures a port with the
   `serial <id> <functionMask> <bauds>` command and a bitmask
-  (`inav-6.0/src/main/io/serial.h:31-60`, `fc/cli.c:789-880`). This firmware
+  (`inav/src/main/io/serial.h:32-61`, `fc/cli.c:789-880`). This firmware
   keeps a six-value enum, using iNav's `NONE`/`MSP` spellings and its
-  `FUNCTION_RX_SERIAL` and `FUNCTION_GPS` concepts. `IBUS_ESC` is the local
-  name for `FUNCTION_TELEMETRY_IBUS`; `ESC_SENSOR` maps `FUNCTION_ESCSERIAL`.
+  `FUNCTION_RX_SERIAL` and `FUNCTION_GPS` concepts. `IBUS_MASTER` is a project
+  extension on `FUNCTION_UNUSED_1` (bit 13); `ESC_SENSOR` maps
+  `FUNCTION_ESCSERIAL` and `SBUS_OUTPUT` maps `FUNCTION_SERVO_SERIAL`.
 - iNav's `serialrx_provider` uses the `serial_rx` table ordered
-  `SPEK1024 ... IBUS(4) ... CRSF(6)` (`inav-6.0/src/main/fc/settings.yaml:27`).
+  `SPEK1024 ... IBUS(4) ... CRSF(6)` (`inav/src/main/fc/settings.yaml:31`).
   This firmware stores `CRSF=0, IBUS=1, SBUS=2`, so reusing iNav's order would
   misdecode every persisted value. The names CRSF/IBUS/SBUS are iNav's
   spellings for the same protocols, but the indices are not interchangeable; a
@@ -324,8 +329,8 @@ Two iNav parameter groups are appended, as two contiguous runs, after
 | `battery_capacity_critical` | U32 | 0 | 2147483647 | 0 | 11 |
 | `battery_capacity_unit` | U8 | 0 | 1 | 0 (MAH) | 11 |
 
-The names, ranges and defaults follow iNav 7.1.0-RC1
-(`src/main/fc/settings.yaml:897-1040`); the PG ids are
+The names, ranges and defaults follow iNav 8.0.0
+(`src/main/fc/settings.yaml:1141` and the surrounding battery-meter group); the PG ids are
 `parameter_group_ids.h:30` and `:66`. `PARAM_DEF_U16` and `PARAM_DEF_U32` were
 added to `paramDefaultType_t` and map onto the existing `PARAM_U16` /
 `PARAM_U32` storage types, so the table stays the single owner of the values.
@@ -381,9 +386,9 @@ block is appended after `battery_capacity_unit`:
 | `opflow_hardware` | U8 | 0 | 255 | 0 | none; no optical-flow driver exists |
 | `i2c_speed` | U8 | 0 | 3 | 0 | `I2CSpeed` index: 0 = 400 kHz, 1 = 800 kHz, 2 = 100 kHz, 3 = 200 kHz |
 
-The id values and defaults follow iNav 7.1.0-RC1
-(`src/main/sensors/acceleration.h:35-49`, `barometer.h:24-37`,
-`compass.h:29-46`, `pitotmeter.h:31-40`); the I2C index is iNav's deliberately
+The id values and defaults follow iNav 8.0.0
+(`src/main/sensors/acceleration.h:71-82`, `barometer.h:52-60`,
+`compass.h:59-70`, `pitotmeter.h:40-46`); the I2C index is iNav's deliberately
 "weird mapping to keep config compatible" (`src/main/drivers/bus_i2c.h:31-34`),
 so the stored value is the index and `halI2cSetSpeed()` receives the mapped Hz
 at bus init. The supported set is defined once in
@@ -477,7 +482,7 @@ configuration. One contiguous block is appended after `i2c_speed`:
 `rx/rx.h:88`, 0 = disabled, maximum `MAX_SUPPORTED_RC_CHANNEL_COUNT` = 18).
 `rx_map_N` is `RX_CONFIG.rcmap`; `MAX_MAPPABLE_RX_INPUTS` is 4 (`rx/rx.h:97`),
 byte N selects the input mapped to output channel N, each value is 0..3, and
-`{0,1,2,3}` is AETR. `failsafe_throttle` is the battery-profile value with
+`{0,1,2,3}` is the identity map in the canonical AERT order. `failsafe_throttle` is the battery-profile value with
 `PWM_RANGE_MIN..PWM_RANGE_MAX` (`settings.yaml:1050-1057`); it is stored here
 because the existing failsafe parameters cover the rest of the 20-byte
 `MSP_FAILSAFE_CONFIG` frame (`fc_msp.c:1031-1045`). See `p1-msp-fc.md` for the
@@ -528,7 +533,7 @@ the six new names.
 
 ## 15. M5 dynamic gyro notch parameters (r63)
 
-Five iNav 7.1.0-RC1 filter settings are appended after `failsafe_throttle`, inside
+Five iNav 8.0.0 filter settings are appended after `failsafe_throttle`, inside
 the existing `PARAM_DEFAULTS_NO_MIXER` guard:
 
 | Name | Type | Min | Max | Default | Unit | Owning PG |
@@ -540,7 +545,7 @@ the existing `PARAM_DEFAULTS_NO_MIXER` guard:
 | `dynamic_gyro_notch_3d_q` | U16 | 1 | 1000 | 200 | `-` (Q * 100) | 2012 |
 
 The names, defaults and bounds are iNav's
-(`src/main/fc/settings.yaml:272-304`); the mode lookup uses the verbatim
+(`src/main/fc/settings.yaml:282-314`); the mode lookup uses the verbatim
 `dynamic_gyro_notch_mode` table (`settings.yaml:184-186`): `2D`, `3D_R`, `3D_P`,
 `3D_Y`, `3D_RP`, `3D_RY`, `3D_PY`, `3D`. iNav derives the analysis maximum
 frequency and the peak count, so there is no `dynamic_gyro_notch_max_hz`
@@ -593,9 +598,25 @@ closing mixer guard, so `paramVersion()` becomes 10:
 
 | Parameter | Type | Default | Range | Source |
 |---|---|---|---|---|
-| `feature_led_strip` | U8 | 1 | 0..1 | project extension replacing iNav `featureConfig` bit 16 (`src/main/fc/config.h:68`) |
-| `ledstrip_length` | U8 | 1 | 1..128 | project extension (Betaflight-compatible name); iNav 7.1.0-RC1 keeps the length compile-time at `LED_MAX_STRIP_LENGTH` |
-| `ledstrip_visual_beeper` | U8 | 0 | 0..1 | `src/main/fc/settings.yaml:3101-3108`, the only `PG_LED_STRIP_CONFIG` setting iNav 7.1.0-RC1 exposes |
+| `feature_led_strip` | U8 | 1 | 0..1 | project extension replacing iNav `featureConfig` bit 16 (`FEATURE_LED_STRIP`, `src/main/fc/config.h:54`) |
+| `ledstrip_length` | U8 | 1 | 1..128 | project extension (Betaflight-compatible name); iNav 8.0.0 keeps the length compile-time at `LED_MAX_STRIP_LENGTH` |
+| `ledstrip_visual_beeper` | U8 | 0 | 0..1 | iNav 8.0.0 has no such setting; it registers the PG (`src/main/io/ledstrip.c:76`) but exposes no `ledstrip_*` setting in `settings.yaml` |
+
+Governing rule for the two `project extension` rows. A `CUSTOM` public surface
+needs a `D<n>` decision or an `AGENTS.md` line (`README.md` §0 of this
+directory). Neither `feature_led_strip` nor `ledstrip_length` has one:
+
+- `ledstrip_length` — **`UNRESOLVED`**: no `D<n>` row in
+  `docs/fc/03-interface-and-acceptance.md` §4 and no `AGENTS.md` line covers a
+  runtime strip length. `main/led/led_config.h:77` and
+  `main/config/param_defaults.c:239-256` present it as a read-only mirror of the
+  LED block, which is a project binding, not a decision record.
+- `feature_led_strip` — **`UNRESOLVED`** for the same reason: replacing an iNav
+  `featureConfig` bit with a scalar is `CUSTOM`, and the choice has no recorded
+  decision. It is not accepted merely because the code ships it.
+
+Both facts stay as they are; the missing record is the open item, not the
+behaviour.
 
 ### 16.1 Append and version compatibility
 
@@ -619,7 +640,9 @@ is the runtime source of truth and the block byte mirrors it on save/load.
 
 Group 27 (`PG_LED_STRIP_CONFIG`, iNav `parameter_group_ids.h:46`) owns the
 three names through the prefix list `ledstrip_,feature_led_strip`. The
-invented status-LED group 2004 keeps `led_enable` and `led_brightness`. Because
+status-LED group 2004 keeps `led_enable` and `led_brightness`; it is an
+invented local group and has no `D<n>` decision or `AGENTS.md` line, so it is
+`UNRESOLVED` under the same rule (`README.md` §0). Because
 `feature_led_strip` joins group 27, 22 of the 25 registered groups own
 parameters and `MSP2_COMMON_PG_LIST` is 132 bytes.
 
@@ -633,25 +656,17 @@ parameters and `MSP2_COMMON_PG_LIST` is 132 bytes.
 - `test_param` / `test_param_defaults` pin the three defaults, ranges and the
   191-entry count.
 
-## 17. 2026-11-17 changes (geozone remediation plan, Task 3)
+## 17. Recent table changes
 
 - `rx_map_0..3` are removed from the table. `rxInputConfig.channelMap`
   (PG 44, 1-based, `RX_MAP_COUNT` 8) is the only RX-map owner; MSP
   `MSP_SET_RX_MAP` and CLI `map` convert with ±1 on the first four channels.
   There is no value migration: a pre-change blob is rejected by the storage
   validity rule (`c2-storage.md` §4).
-- The seven `geozone_*` parameters moved from local group 2029 to
-  `PG_GEOZONE_CONFIG` 1042; the value-less groups 1043 (`geozones`) and 1044
-  (`geozone_vertices`) and 1026 (`safehome`) are registered beside it.
-- Defaults now follow the official tag: detection 50000, avoid altitude 5000,
-  safe altitude 1000, safehome-as-inclusive OFF, safehome-zone-action NONE,
-  mr-stop 15000, no-way-home RTH. `safehome_usage_mode` defaults to RTH (1).
-- Range fixes: `geozone_no_way_home_action` max 1, `geozone_safe_altitude_distance`
-  max 10000, `geozone_mr_stop_distance` max 100000.
+- `safehome_usage_mode` defaults to RTH (1).
 - Select tables exist for `nav_user_control_mode`, `nav_mc_althold_throttle`,
   `nav_rth_trackback_mode`, `safehome_usage_mode`, `nav_overrides_motor_stop`,
-  `nav_fw_wp_turn_smoothing`, `nav_wp_mission_restart`,
-  `geozone_safehome_zone_action`, `geozone_no_way_home_action`; seven bools use
-  the OFF/ON table, including `geozone_safehome_as_inclusive`.
-- The table holds 371 rows (`paramCount()`), which is the row count the storage
-  loader requires for a version-31 blob.
+  `nav_fw_wp_turn_smoothing`, `nav_wp_mission_restart`; seven bools use
+  the OFF/ON table.
+- The table holds 377 rows (`paramCount()`), which is the row count the storage
+  loader requires for a version-32 blob.

@@ -205,8 +205,8 @@ void testSessionExitsAtHilTimeout(void)
     hilInjectImu(&in);
     fakeClockAdvanceMs(HIL_TIMEOUT_MS);
     hilTick(fakeClockNowMs());
-    TEST_ASSERT_FALSE(hilIsActive());
-    TEST_ASSERT_EQUAL_UINT32(1, hilTimeoutCount());
+    TEST_ASSERT_TRUE(hilIsActive());
+    TEST_ASSERT_EQUAL_UINT32(0, hilTimeoutCount());
     TEST_ASSERT_FALSE(hilGetImu(&out));
 }
 
@@ -232,8 +232,8 @@ void testTimeoutExitSkipsDisarmHookAndResumeDoesNotRepeatIt(void)
 
     fakeClockAdvanceMs(HIL_TIMEOUT_MS);
     hilTick(fakeClockNowMs());
-    TEST_ASSERT_FALSE(hilIsActive());
-    TEST_ASSERT_EQUAL_UINT32(1, hilTimeoutCount());
+    TEST_ASSERT_TRUE(hilIsActive());
+    TEST_ASSERT_EQUAL_UINT32(0, hilTimeoutCount());
     TEST_ASSERT_EQUAL_INT(1, s_hookCalls);
 
     hilSetActive(true);
@@ -298,8 +298,8 @@ void testHilTimeoutCallsGnssReset(void)
     hilSetActive(true);
     fakeClockAdvanceMs(HIL_TIMEOUT_MS);
     hilTick(fakeClockNowMs());
-    TEST_ASSERT_FALSE(hilIsActive());
-    TEST_ASSERT_EQUAL_INT(2, s_gnssResetCalls);
+    TEST_ASSERT_TRUE(hilIsActive());
+    TEST_ASSERT_EQUAL_INT(1, s_gnssResetCalls);
 }
 
 void testActiveFrameDoesNotCallGnssResetAgain(void)

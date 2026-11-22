@@ -41,6 +41,10 @@ extern modeActivationCondition_t
 extern uint16_t rxGetChannelValue(uint8_t channel) __attribute__((weak));
 extern bool failsafeMayRequireNavigationMode(void) __attribute__((weak));
 extern const batteryProfile_t *currentBatteryProfile(void) __attribute__((weak));
+extern bool rcOutputIsArmed(void) __attribute__((weak));
+extern const rcChannels_t *rxGetChannels(void) __attribute__((weak));
+/* Reduced host targets do not link the RC-mode table. */
+extern bool IS_RC_MODE_ACTIVE(boxId_e boxId) __attribute__((weak));
 
 /* iNav navigation.c:4798-4801 loads the stored mission during navigationInit
  * when nav_wp_load_on_boot is ON.  Reduced host targets do not link the
@@ -55,12 +59,30 @@ extern bool loadNonVolatileWaypointList(bool clearIfLoaded)
 #define NAV_CDEG_HALF_REV     18000L
 #define NAV_LOW_SPEED_CMS     300
 
-#define NAV_CROSS_TRACK_GAIN  2L              /* cdeg per cm of cross-track */
-#define NAV_CROSS_TRACK_LIMIT 9000L
-#define NAV_LOITER_GAIN       1L
-#define NAV_LOITER_LIMIT      9000L
+/*
+ * navigation_private.h:30 MIN_POSITION_UPDATE_RATE_HZ = 5 and
+ * navigation_fixedwing.c:526 trackingPeriod = 2 / MIN_POSITION_UPDATE_RATE_HZ.
+ * navigation_fixedwing.c:274 trackingDistance = trackingPeriod *
+ * MAX(velXY, 100 cm/s).  A virtual target on the straight leg has the same
+ * bearing as the leg target, so the ported bearing differs only through the
+ * cross-track term below.
+ */
+#define NAV_FW_MIN_TRACKING_VEL_CMS   100L
+/* navigation_fixedwing.c:426-450 cross-track correction. */
+#define NAV_FW_CROSS_TRACK_PERIOD_MS  50L    /* HZ2US(20) */
+#define NAV_FW_CROSS_TRACK_MIN_STEP_CM 10L
+#define NAV_FW_CROSS_TRACK_MAX_STEP_CM 500L
+#define NAV_FW_CROSS_TRACK_FILTER_MILLIHZ 3000L /* pt1FilterApply4(..., 3 Hz, dt) */
+/* navigation_fixedwing.c:292 TAN_15DEG = 0.26795. */
+#define NAV_FW_LOITER_TAN15_X100000   26795L
 #define NAV_LOITER_INNER_CM   100L
-#define NAV_LOITER_DIRECT_CM  2000L
+
+/* navigation_fixedwing.c:301-331 waypoint turn smoothing. */
+#define NAV_FW_TURN_SMOOTH_MIN_CDEG    3000L
+#define NAV_FW_TURN_SMOOTH_MAX_CDEG    16000L
+/* navigation.c:3050-3055: smoothing lowers the passed-by limit to 60 deg. */
+#define NAV_WP_PASSED_BY_CDEG          10000L
+#define NAV_WP_PASSED_BY_SMOOTH_CDEG   6000L
 
 #define NAV_CRUISE_THROTTLE_Q15 ((q15_t)16384)
 
@@ -71,21 +93,6 @@ extern bool loadNonVolatileWaypointList(bool clearIfLoaded)
  * roll/pitch/yaw axis.
  */
 #define NAV_STICK_DEADBAND_US 10
-
-/*
- * The geozone RTH avoidance half lives in nav/geozone.c.  Reduced host
- * targets (and the SIL core) link nav.c without it, so every reference stays
- * weak and is NULL-guarded.
- */
-extern void geozoneResetRTH(void) __attribute__((weak));
-extern void geozoneSetupRTH(void) __attribute__((weak));
-extern int8_t geozoneCheckForNFZAtCourse(bool isRTH) __attribute__((weak));
-extern bool geozoneGetCurrentRthAvoidWaypoint(int32_t *northCm,
-                                              int32_t *eastCm,
-                                              int32_t *altCm)
-    __attribute__((weak));
-extern void geozoneAdvanceRthAvoidWaypoint(void) __attribute__((weak));
-extern bool geoZoneIsLastRthWaypoint(void) __attribute__((weak));
 
 /*
  * iNav 8.0 navigation.h:136-145, 147-149, 164-167, 190-193.  The names and
@@ -127,6 +134,10 @@ static bool s_initialized;
 static bool s_lossActive;
 static bool s_positionEverValid;
 static waypoint_t s_home;
+static int32_t s_homeHeadingCdeg;      /* iNav homePosition.heading */
+static bool s_homeHeadingValid;
+static int32_t s_landingHeadingCdeg;   /* heading fixed on RTH arrival */
+static int32_t s_lastAttYawCdeg;
 static waypoint_t s_prevWp;
 static waypoint_t s_loiterCenter;
 static int32_t s_lastHeadingCdeg;
@@ -134,6 +145,7 @@ static bool s_haveHeading;
 static bool s_autolandActive;
 static fwAutolandOutput_t s_autolandOutput;
 static bool s_autolandIdleLatched;
+static bool s_autolandLanded;
 
 /* WP altitude flow, iNav navigation.c:1918-1940 and 2011-2022. */
 static int32_t s_wpInitialAltCm;
@@ -145,6 +157,12 @@ static bool s_wpAltValid;
 static bool s_wpAltHold;
 static int32_t s_wpInitialBearingCdeg;
 static bool s_wpInitialBearingValid;
+/* navigation.c:4176-4183 nextTurnAngle and navigation_fixedwing.c:301
+ * wpTurnSmoothingActive. */
+static int32_t s_wpNextTurnAngleCdeg;
+static bool s_wpNextTurnAngleValid;
+static int32_t s_wpLegCourseCdeg;
+static bool s_wpTurnSmoothingActive;
 
 /*
  * Mission action state, iNav navigation.c:1857-1910 (PRE_ACTION), 1978-2030
@@ -188,23 +206,39 @@ static int32_t s_rthHomeAltitudeCm;
 static int32_t s_rthLinearStartDistanceCm;
 static bool s_rthLinearDescent;
 static int32_t s_rthMaxAltCm;
-static int32_t s_rthLastDistanceCm;
-static bool s_rthAbortLatched;
 static uint32_t s_rthOverrideHoldStartMs[2];
 static waypoint_t s_rthClimbCenter;
 static bool s_rthClimbCenterSet;
-
-/* RTH NFZ avoidance (official navigation.c:1688-1712, geozone RTH waypoints). */
-static bool s_rthAvoidActive;
-static int32_t s_rthAvoidNorthCm;
-static int32_t s_rthAvoidEastCm;
-static int32_t s_rthAvoidAltCm;
+/* navigation.c:3148-3190 rthSanityChecker_t, sampled at 10 Hz. */
+static uint32_t s_rthSanityLastCheckMs;
+static int32_t s_rthSanityMinDistanceCm;
+static bool s_rthSanityOk;
+static bool s_rthSanityInitialized;
+/* navigation.c:1811, 2560: fwLandState.landAborted gates the RTH handover. */
+static bool s_rthAutolandAborted;
 
 /*
- * Internal geozone fence action state.  SEND_TO is not a navState_t: the
- * geozone action fills navSendToTarget() and calls navSendToActivate();
- * while either flag is set navUpdate() flies the target and reports it as the
- * altitude target, without changing s_mode.
+ * navigation.c:1862-1877: the no-approach RTH landing ramp.  The four
+ * nav_land_* parameters are string-keyed, so they are cached and refreshed
+ * by paramChangeCount() instead of being read in the 100 Hz nav slot.
+ */
+typedef struct {
+    int32_t minaltVspd;
+    int32_t maxaltVspd;
+    int32_t slowdownMinaltCm;
+    int32_t slowdownMaxaltCm;
+} navLandingRamp_t;
+
+static navLandingRamp_t s_landingRamp;
+static uint32_t s_landingRampChange;
+static bool s_landingRampValid;
+static int32_t s_rthLandingDescentCms;
+
+/*
+ * Internal SEND_TO action state.  SEND_TO is not a navState_t: the caller
+ * fills navSendToTarget() and calls navSendToActivate(); while either flag is
+ * set navUpdate() flies the target and reports it as the altitude target,
+ * without changing s_mode.
  */
 static navSendToPhase_t s_sendToPhase;
 static navSendToState_t s_sendToTarget;
@@ -215,6 +249,21 @@ static waypoint_t s_posHoldCenter;
 static bool s_posHoldCenterValid;
 static int32_t s_posHoldAltCm;
 static bool s_posHoldAltValid;
+
+static int32_t navWrap18000(int32_t cdeg);
+static int32_t navBearingBetweenLocalCdeg(int32_t fromNorthCm,
+                                          int32_t fromEastCm,
+                                          int32_t toNorthCm,
+                                          int32_t toEastCm);
+static int32_t navBearingBetweenWaypointsCdeg(const waypoint_t *from,
+                                              const waypoint_t *to);
+static bool navNextWpLocalCm(int32_t *northCm, int32_t *eastCm);
+static void navWpTurnSmoothingStep(const position_t *pos);
+static int32_t navLoiterTargetBearingLocalDir(const position_t *pos,
+                                              int32_t centerNorthCm,
+                                              int32_t centerEastCm,
+                                              bool forceCircular,
+                                              int8_t direction);
 
 static int32_t navParamOr(const char *name, int32_t fallback)
 {
@@ -239,6 +288,59 @@ static int32_t navParamCm(const char *name, int32_t fallback)
     return value;
 }
 
+static void navLandingRampRefresh(void)
+{
+    const uint32_t change = paramChangeCount();
+
+    if (s_landingRampValid && change == s_landingRampChange) {
+        return;
+    }
+    s_landingRampChange = change;
+    s_landingRampValid = true;
+    s_landingRamp.minaltVspd = navParamOr("nav_land_minalt_vspd", 50);
+    s_landingRamp.maxaltVspd = navParamOr("nav_land_maxalt_vspd", 200);
+    s_landingRamp.slowdownMinaltCm =
+        navParamOr("nav_land_slowdown_minalt", 500);
+    s_landingRamp.slowdownMaxaltCm =
+        navParamOr("nav_land_slowdown_maxalt", 2000);
+}
+
+/*
+ * navigation.c:1868-1876: scale the descent speed between the slowdown
+ * altitudes and clamp it to the configured min/max.  The result is positive;
+ * the caller feeds -rate to the climb controller.
+ */
+int32_t navRthLandingDescentRateCmS(int32_t altitudeCm)
+{
+    const navLandingRamp_t *ramp;
+    int32_t span;
+    int32_t rate;
+
+    navLandingRampRefresh();
+    ramp = &s_landingRamp;
+    if (altitudeCm <= ramp->slowdownMinaltCm) {
+        return ramp->minaltVspd;
+    }
+    if (altitudeCm >= ramp->slowdownMaxaltCm) {
+        return ramp->maxaltVspd;
+    }
+    span = ramp->slowdownMaxaltCm - ramp->slowdownMinaltCm;
+    if (span <= 0) {
+        return ramp->minaltVspd;
+    }
+    rate = ramp->minaltVspd +
+           (int32_t)(((int64_t)(ramp->maxaltVspd - ramp->minaltVspd) *
+                      (altitudeCm - ramp->slowdownMinaltCm)) /
+                     span);
+    /* constrainf(descentVelScaled, minalt_vspd, maxalt_vspd). */
+    if (rate < ramp->minaltVspd) {
+        rate = ramp->minaltVspd;
+    } else if (rate > ramp->maxaltVspd) {
+        rate = ramp->maxaltVspd;
+    }
+    return rate;
+}
+
 static int32_t navNormalizeCdeg(int32_t cdeg)
 {
     cdeg %= NAV_CDEG_PER_REV;
@@ -246,17 +348,6 @@ static int32_t navNormalizeCdeg(int32_t cdeg)
         cdeg += NAV_CDEG_PER_REV;
     }
     return cdeg;
-}
-
-static int32_t navClampI32(int32_t value, int32_t limit)
-{
-    if (value > limit) {
-        return limit;
-    }
-    if (value < -limit) {
-        return -limit;
-    }
-    return value;
 }
 
 static void navClearOutput(controlSetpoint_t *out)
@@ -295,6 +386,13 @@ static void navSyncHome(void)
     s_home.action = NAV_WP_ACTION_WAYPOINT;
     s_home.flag = NAV_WP_FLAG_HOME;
     waypointSetHome(&s_home);
+    if (!s_homeHeadingValid) {
+        /* navigation.c:1722 keeps homePosition.heading as the desired
+         * heading once the aircraft arrives; the heading is the yaw at the
+         * moment home was captured (setHomePosition). */
+        s_homeHeadingCdeg = s_lastAttYawCdeg;
+        s_homeHeadingValid = true;
+    }
 }
 
 static int32_t navAbsI32(int32_t value)
@@ -332,8 +430,8 @@ static int32_t navBearingToLocalCmCdeg(const position_t *pos, int32_t northCm,
     return navNormalizeCdeg(radToCdeg(radAtan2(y, x)));
 }
 
-/* iNav areSticksDeflected(): roll/pitch/yaw per-axis deadband.  This tree is
- * AETR, so yaw is channel 3 (iNav's RPYT order puts yaw at 2). */
+/* iNav areSticksDeflected(): roll/pitch/yaw per-axis deadband in the canonical
+ * AERT order, so yaw is channel 2. */
 static bool navSticksDeflected(void)
 {
     if (rxGetChannelValue == NULL) {
@@ -343,7 +441,7 @@ static bool navSticksDeflected(void)
                NAV_STICK_DEADBAND_US ||
            navAbsI32((int32_t)rxGetChannelValue(1) - 1500) >
                NAV_STICK_DEADBAND_US ||
-           navAbsI32((int32_t)rxGetChannelValue(3) - 1500) >
+           navAbsI32((int32_t)rxGetChannelValue(RC_CHANNEL_YAW) - 1500) >
                NAV_STICK_DEADBAND_US;
 }
 
@@ -375,6 +473,8 @@ static void navInvalidateWpSegment(void)
     s_wpAltHold = false;
     s_wpHoldActive = false;
     s_wpHoldIndex = 0U;
+    s_wpTurnSmoothingActive = false;
+    s_wpNextTurnAngleValid = false;
 }
 
 static bool navWpArrived(const position_t *pos, const waypoint_t *wp)
@@ -382,9 +482,28 @@ static bool navWpArrived(const position_t *pos, const waypoint_t *wp)
     const bool haveBearing =
         s_wpInitialBearingValid && s_wpSegmentValid &&
         s_wpSegmentIndex == waypointActiveIndex();
+    int32_t limit = NAV_WP_PASSED_BY_CDEG;
 
-    return waypointReachedPassedBy(pos, wp, navWaypointRadiusCm(),
-                                   s_wpInitialBearingCdeg, haveBearing);
+    if (wp == NULL) {
+        return false;
+    }
+    if (s_mode == NAV_WP && s_wpTurnSmoothingActive) {
+        /* navigation.c:3047-3056: ON-CUT reaches the waypoint when the turn
+         * starts; otherwise the passed-by limit drops to 60 degrees. */
+        if (navParamOr("nav_fw_wp_turn_smoothing", 0) == 2) {
+            s_wpTurnSmoothingActive = false;
+            return true;
+        }
+        limit = NAV_WP_PASSED_BY_SMOOTH_CDEG;
+    }
+    if (waypointReachedCm(pos, wp, navWaypointRadiusCm())) {
+        return true;
+    }
+    if (!haveBearing) {
+        return false;
+    }
+    return navAbsI32(navWrap18000(waypointBearingCdeg(pos, wp) -
+                                  s_wpInitialBearingCdeg)) > limit;
 }
 
 static void navEnterLoiterAt(const waypoint_t *center, int32_t altCm,
@@ -566,6 +685,9 @@ static void navCaptureWpSegment(const position_t *pos)
     const waypoint_t *wp = waypointActive();
 
     s_wpAltHold = false;
+    s_wpTurnSmoothingActive = false;
+    s_wpNextTurnAngleCdeg = -1;
+    s_wpNextTurnAngleValid = false;
     if (pos == NULL || !pos->valid || wp == NULL) {
         s_wpSegmentValid = false;
         s_wpAltValid = false;
@@ -580,6 +702,24 @@ static void navCaptureWpSegment(const position_t *pos)
     s_wpSegmentIndex = waypointActiveIndex();
     s_wpSegmentValid = true;
     s_wpAltValid = true;
+    s_wpLegCourseCdeg = navBearingBetweenWaypointsCdeg(&s_prevWp, wp);
+    if (navParamOr("nav_fw_wp_turn_smoothing", 0) != 0) {
+        int32_t wpNorthCm;
+        int32_t wpEastCm;
+        int32_t nextNorthCm;
+        int32_t nextEastCm;
+
+        /* navigation.c:4176-4183: nextTurnAngle is the signed angle between
+         * the leg into this waypoint and the leg to the next one. */
+        if (positionProjectE7(wp->lat, wp->lon, &wpNorthCm, &wpEastCm) &&
+            navNextWpLocalCm(&nextNorthCm, &nextEastCm)) {
+            s_wpNextTurnAngleCdeg = navWrap18000(
+                navBearingBetweenLocalCdeg(wpNorthCm, wpEastCm, nextNorthCm,
+                                           nextEastCm) -
+                s_wpLegCourseCdeg);
+            s_wpNextTurnAngleValid = true;
+        }
+    }
 }
 
 static bool navWpAltitudeReached(const position_t *pos,
@@ -648,73 +788,77 @@ static void navRthReset(void)
     s_rthHomeAltitudeCm = 0;
     s_rthLinearStartDistanceCm = 0;
     s_rthLinearDescent = false;
-    s_rthLastDistanceCm = 0;
-    s_rthAbortLatched = false;
     s_rthOverrideHoldStartMs[0] = 0U;
     s_rthOverrideHoldStartMs[1] = 0U;
     s_rthClimbCenterSet = false;
-    /* iNav RTH_INITIALIZE onEntry: geozoneResetRTH() (navigation.c:1519). */
-    s_rthAvoidActive = false;
-    s_rthAvoidNorthCm = 0;
-    s_rthAvoidEastCm = 0;
-    s_rthAvoidAltCm = 0;
-    if (geozoneResetRTH != NULL) {
-        geozoneResetRTH();
+    /* navigation.c:1505-1507 clears landAborted when RTH_INITIALIZE is
+     * entered from a state other than FW_LANDING_ABORT.  This reset runs only
+     * on a fresh RTH activation (navSetMode with !wasRthActive), so the latch
+     * survives the abort->RTH re-entry, which is the iNav behaviour. */
+    s_rthAutolandAborted = false;
+    s_rthSanityInitialized = false;
+    s_rthSanityOk = true;
+    s_rthSanityLastCheckMs = 0U;
+    s_rthSanityMinDistanceCm = 0;
+    s_autolandActive = false;
+    s_autolandIdleLatched = false;
+    s_autolandLanded = false;
+    s_rthLandingDescentCms = 0;
+    if (fwAutolandStage() != FW_AUTOLAND_STAGE_NONE) {
+        fwAutolandReset();
     }
 }
 
-/* Capture the geozone-selected RTH avoidance waypoint in local centimetres. */
-static bool navRthAvoidCapture(void)
+/* navigation.c:3148-3156 initializeRTHSanityChecker(). */
+static void navRthSanityInit(const position_t *pos)
 {
-    if (geozoneGetCurrentRthAvoidWaypoint == NULL) {
-        return false;
+    s_rthSanityLastCheckMs = platformMillis();
+    s_rthSanityOk = true;
+    s_rthSanityMinDistanceCm =
+        (pos != NULL && pos->valid) ? waypointDistanceCm(pos, &s_home) : 0;
+}
+
+/* navigation.c:3158-3190 validateRTHSanityChecker(): 10 Hz, compares the
+ * current distance to the closest distance seen so far. */
+static bool navRthSanityValidate(const position_t *pos, uint32_t nowMs)
+{
+    const int32_t thresholdCm = navParamOr("nav_rth_abort_threshold", 50000);
+    int32_t distanceCm;
+
+    if (thresholdCm == 0) {
+        return true;
     }
-    if (!geozoneGetCurrentRthAvoidWaypoint(&s_rthAvoidNorthCm,
-                                           &s_rthAvoidEastCm,
-                                           &s_rthAvoidAltCm)) {
-        return false;
+    /* navigation.c:3161-3175: an estimated fix may jump after the real fix
+     * returns, so the checker is bypassed and rescheduled 5 s later. */
+    if (STATE(GPS_ESTIMATED_FIX)) {
+        s_rthSanityMinDistanceCm = INT32_MAX;
+        s_rthSanityLastCheckMs = nowMs + 5000U;
+        return true;
     }
-    s_rthAvoidActive = true;
-    return true;
+    if ((int32_t)(nowMs - s_rthSanityLastCheckMs) <= 100) {
+        return s_rthSanityOk;
+    }
+    s_rthSanityLastCheckMs = nowMs;
+    if (pos == NULL || !pos->valid) {
+        return s_rthSanityOk;
+    }
+    distanceCm = waypointDistanceCm(pos, &s_home);
+    if (distanceCm < s_rthSanityMinDistanceCm) {
+        s_rthSanityMinDistanceCm = distanceCm;
+    } else {
+        s_rthSanityOk =
+            (distanceCm - s_rthSanityMinDistanceCm) < thresholdCm;
+    }
+    return s_rthSanityOk;
 }
 
 /*
- * iNav RTH_HEAD_HOME NFZ check (navigation.c:1688-1712): the first call asks
- * the geozone for an avoidance path, later calls advance it on arrival.  When
- * the last waypoint is reached the official FSM re-initializes and homes
- * directly; this reduced head-home phase clears the path and targets home,
- * which is the same trajectory.
+ * The RTH enroute target is the initial altitude target unchanged; no zone
+ * altitude coupling applies in this reduced navigation model.
  */
-static bool navRthAvoidStep(const position_t *pos)
+static int32_t navRthSafeAltitudeTarget(int32_t targetAltCm)
 {
-    int8_t waypointCount;
-
-    if (geozoneCheckForNFZAtCourse == NULL) {
-        return false;
-    }
-    if (!s_rthAvoidActive) {
-        waypointCount = geozoneCheckForNFZAtCourse(true);
-        if (waypointCount > 0) {
-            return navRthAvoidCapture();
-        }
-        return false;
-    }
-    if (navDistanceToLocalCm(pos, s_rthAvoidNorthCm, s_rthAvoidEastCm) >
-        navWaypointRadiusCm()) {
-        return true;
-    }
-    if (geoZoneIsLastRthWaypoint != NULL && geoZoneIsLastRthWaypoint()) {
-        s_rthAvoidActive = false;
-        return false;
-    }
-    if (geozoneAdvanceRthAvoidWaypoint != NULL) {
-        geozoneAdvanceRthAvoidWaypoint();
-    }
-    if (!navRthAvoidCapture()) {
-        s_rthAvoidActive = false;
-        return false;
-    }
-    return true;
+    return targetAltCm;
 }
 
 static void navEnterRth(void)
@@ -740,32 +884,419 @@ static void navHandleLoss(void)
     }
 }
 
-static int32_t navLoiterHeadingAround(const position_t *pos,
-                                      const waypoint_t *center)
+static int32_t navWrap18000(int32_t cdeg)
 {
-    int32_t distanceCm = waypointDistanceCm(pos, center);
-    int32_t bearing = waypointBearingCdeg(pos, center);
-    int32_t radiusCm = navParamCm("nav_fw_loiter_radius", 7500);
-    int32_t heading;
-    int32_t radialCm;
-    int32_t correction;
-
-    if (distanceCm < NAV_LOITER_INNER_CM) {
-        return s_haveHeading ? s_lastHeadingCdeg : 0;
+    cdeg %= NAV_CDEG_PER_REV;
+    if (cdeg > NAV_CDEG_HALF_REV) {
+        cdeg -= NAV_CDEG_PER_REV;
+    } else if (cdeg < -NAV_CDEG_HALF_REV) {
+        cdeg += NAV_CDEG_PER_REV;
     }
-    if (distanceCm > radiusCm + NAV_LOITER_DIRECT_CM) {
+    return cdeg;
+}
+
+static q15_t navSinCdeg(int32_t cdeg)
+{
+    q15_t sine;
+    q15_t cosine;
+
+    radSinCos(cdegToRad(navNormalizeCdeg(cdeg)), &sine, &cosine);
+    return sine;
+}
+
+typedef struct {
+    int32_t previousCm;
+    uint32_t previousMs;
+    q16_t rateCms; /* Q16.16 cm/s, filtered */
+} navCrossTrackState_t;
+
+static navCrossTrackState_t s_crossTrack;
+
+static void navCrossTrackReset(void)
+{
+    memset(&s_crossTrack, 0, sizeof(s_crossTrack));
+}
+
+/*
+ * navigation_fixedwing.c:426-450: the cross-track rate is sampled at 20 Hz,
+ * ignores steps of 10 cm or less, rejects steps of 500 cm or more and is
+ * smoothed with a 3 Hz PT1 filter.
+ */
+static void navCrossTrackUpdate(uint32_t nowMs, int32_t crossTrackCm)
+{
+    int32_t delta;
+    uint32_t elapsed;
+    q16_t dt;
+    q16_t rate;
+    q16_t rc;
+    q16_t alpha;
+
+    if (s_crossTrack.previousMs == 0U) {
+        s_crossTrack.previousCm = crossTrackCm;
+        s_crossTrack.previousMs = nowMs;
+        return;
+    }
+    elapsed = nowMs - s_crossTrack.previousMs;
+    if (elapsed < (uint32_t)NAV_FW_CROSS_TRACK_PERIOD_MS) {
+        return;
+    }
+    delta = s_crossTrack.previousCm - crossTrackCm;
+    if (navAbsI32(delta) <= NAV_FW_CROSS_TRACK_MIN_STEP_CM) {
+        return;
+    }
+    dt = (q16_t)(((int64_t)elapsed * Q16_ONE) / 1000);
+    rate = s_crossTrack.rateCms;
+    if (navAbsI32(delta) < NAV_FW_CROSS_TRACK_MAX_STEP_CM) {
+        rate = (q16_t)(((int64_t)delta * 1000 * Q16_ONE) / elapsed);
+    }
+    rc = (q16_t)(((int64_t)1000 * Q16_ONE * Q16_ONE) /
+                 ((int64_t)RAD_2PI * NAV_FW_CROSS_TRACK_FILTER_MILLIHZ));
+    alpha = (rc + dt > 0)
+                ? (q16_t)(((int64_t)dt * Q16_ONE) / (rc + dt))
+                : (q16_t)Q16_ONE;
+    s_crossTrack.rateCms =
+        (q16_t)((int64_t)s_crossTrack.rateCms +
+                q16Mul(alpha, rate - s_crossTrack.rateCms));
+    s_crossTrack.previousCm = crossTrackCm;
+    s_crossTrack.previousMs = nowMs;
+}
+
+/*
+ * navigation_fixedwing.c:396-412: the virtual course point is the active
+ * waypoint shifted back along the leg course by the remaining waypoint
+ * distance; the cross-track error is the distance from the aircraft to it.
+ */
+static int32_t navWpCrossTrackCm(const position_t *pos, const waypoint_t *wp,
+                                 int32_t courseCdeg, int32_t wpDistanceCm)
+{
+    int32_t wpNorth;
+    int32_t wpEast;
+    q15_t sine;
+    q15_t cosine;
+    int64_t virtualNorth;
+    int64_t virtualEast;
+
+    if (!positionProjectE7(wp->lat, wp->lon, &wpNorth, &wpEast)) {
+        return 0;
+    }
+    radSinCos(cdegToRad(courseCdeg), &sine, &cosine);
+    virtualNorth = (int64_t)wpNorth - ((int64_t)wpDistanceCm * cosine) / 32768;
+    virtualEast = (int64_t)wpEast - ((int64_t)wpDistanceCm * sine) / 32768;
+    return navDistanceToLocalCm(pos, (int32_t)virtualNorth,
+                                (int32_t)virtualEast);
+}
+
+static int32_t navBearingBetweenLocalCdeg(int32_t fromNorthCm,
+                                          int32_t fromEastCm,
+                                          int32_t toNorthCm,
+                                          int32_t toEastCm)
+{
+    int64_t deltaNorth = (int64_t)toNorthCm - fromNorthCm;
+    int64_t deltaEast = (int64_t)toEastCm - fromEastCm;
+    int64_t scale = navAbsI32((int32_t)deltaNorth);
+    q15_t x;
+    q15_t y;
+
+    if (navAbsI32((int32_t)deltaEast) > scale) {
+        scale = navAbsI32((int32_t)deltaEast);
+    }
+    if (scale <= 0) {
+        return 0;
+    }
+    x = (q15_t)((deltaNorth * 32767) / scale);
+    y = (q15_t)((deltaEast * 32767) / scale);
+    return navNormalizeCdeg(radToCdeg(radAtan2(y, x)));
+}
+
+/* Bearing between two stored waypoints, centidegrees (leg course). */
+static int32_t navBearingBetweenWaypointsCdeg(const waypoint_t *from,
+                                              const waypoint_t *to)
+{
+    int32_t fromNorth;
+    int32_t fromEast;
+    int32_t toNorth;
+    int32_t toEast;
+
+    if (from == NULL || to == NULL ||
+        !positionProjectE7(from->lat, from->lon, &fromNorth, &fromEast) ||
+        !positionProjectE7(to->lat, to->lon, &toNorth, &toEast)) {
+        return 0;
+    }
+    return navBearingBetweenLocalCdeg(fromNorth, fromEast, toNorth, toEast);
+}
+
+/*
+ * navigation.c:3007-3030 getLocalPosNextWaypoint(): the next geographic
+ * waypoint.  The project does not resolve JUMP chains and gives up like the
+ * official "too complicated" branch (navigation.c:3023); SET_POI and SET_HEAD
+ * are not geographic targets.
+ */
+static bool navNextWpLocalCm(int32_t *northCm, int32_t *eastCm)
+{
+    const uint16_t next = (uint16_t)(waypointActiveIndex() + 1U);
+    waypoint_t wp;
+
+    if (next > waypointCount() || !waypointGet(next, &wp)) {
+        return false;
+    }
+    if (wp.action == NAV_WP_ACTION_SET_POI ||
+        wp.action == NAV_WP_ACTION_SET_HEAD ||
+        wp.action == NAV_WP_ACTION_JUMP ||
+        wp.action == NAV_WP_ACTION_RTH ||
+        wp.action == NAV_WP_ACTION_LAND) {
+        return false;
+    }
+    return positionProjectE7(wp.lat, wp.lon, northCm, eastCm);
+}
+
+/*
+ * navigation_fixedwing.c:301-331: turn smoothing is armed once the distance
+ * to the waypoint drops below velXY + navLoiterRadius * turnStartFactor.
+ * ON uses turnAngle / 6000 as the factor, ON-CUT the tangent factor clamped
+ * to 1..2.  Matches turns wider than 30 deg and narrower than 160 deg.
+ */
+static void navWpTurnSmoothingStep(const position_t *pos)
+{
+    const waypoint_t *active = waypointActive();
+    const int32_t mode = navParamOr("nav_fw_wp_turn_smoothing", 0);
+    int32_t angleCdeg;
+    int32_t radiusCm;
+    int32_t factorQ16;
+    int64_t triggerCm;
+
+    s_wpTurnSmoothingActive = false;
+    if (mode == 0 || s_mode != NAV_WP || pos == NULL || !pos->valid ||
+        active == NULL || !s_wpNextTurnAngleValid) {
+        return;
+    }
+    if (active->action != NAV_WP_ACTION_WAYPOINT &&
+        active->action != NAV_WP_ACTION_HOLD_TIME) {
+        return;
+    }
+    angleCdeg = navAbsI32(s_wpNextTurnAngleCdeg);
+    if (angleCdeg <= NAV_FW_TURN_SMOOTH_MIN_CDEG ||
+        angleCdeg >= NAV_FW_TURN_SMOOTH_MAX_CDEG) {
+        return;
+    }
+    radiusCm = navParamCm("nav_fw_loiter_radius", 7500);
+    if (mode == 1) {
+        factorQ16 = (int32_t)(((int64_t)angleCdeg * Q16_ONE) / 6000);
+    } else {
+        q15_t sine;
+        q15_t cosine;
+
+        radSinCos(cdegToRad(angleCdeg / 2), &sine, &cosine);
+        factorQ16 = cosine > 0
+                        ? (int32_t)(((int64_t)sine * Q16_ONE) / cosine)
+                        : 2 * Q16_ONE;
+        if (factorQ16 < Q16_ONE) {
+            factorQ16 = Q16_ONE;
+        } else if (factorQ16 > 2 * Q16_ONE) {
+            factorQ16 = 2 * Q16_ONE;
+        }
+    }
+    triggerCm = (int64_t)pos->groundSpeedCms +
+                ((int64_t)radiusCm * factorQ16) / Q16_ONE;
+    if ((int64_t)waypointDistanceCm(pos, active) < triggerCm) {
+        s_wpTurnSmoothingActive = true;
+    }
+}
+
+/*
+ * navigation_fixedwing.c:312-321: the loiter centre sits one radius from the
+ * waypoint on the bisector of the turn, and the turn direction follows the
+ * sign of nextTurnAngle (positive = right).
+ */
+static int32_t navWpSmoothedHeading(const position_t *pos,
+                                    const waypoint_t *active)
+{
+    int32_t wpNorthCm;
+    int32_t wpEastCm;
+    int32_t radiusCm = navParamCm("nav_fw_loiter_radius", 7500);
+    int32_t centerBearingCdeg;
+    int32_t centerNorthCm;
+    int32_t centerEastCm;
+    q15_t sine;
+    q15_t cosine;
+
+    if (!positionProjectE7(active->lat, active->lon, &wpNorthCm,
+                           &wpEastCm)) {
+        return waypointBearingCdeg(pos, active);
+    }
+    centerBearingCdeg = navNormalizeCdeg(
+        navWrap18000(s_wpNextTurnAngleCdeg - NAV_CDEG_HALF_REV) / 2 +
+        s_wpLegCourseCdeg + NAV_CDEG_HALF_REV);
+    radSinCos(cdegToRad(centerBearingCdeg), &sine, &cosine);
+    centerNorthCm =
+        wpNorthCm + (int32_t)(((int64_t)radiusCm * cosine) / 32768);
+    centerEastCm =
+        wpEastCm + (int32_t)(((int64_t)radiusCm * sine) / 32768);
+    return navLoiterTargetBearingLocalDir(
+        pos, centerNorthCm, centerEastCm, true,
+        s_wpNextTurnAngleCdeg > 0 ? 1 : -1);
+}
+
+/*
+ * navigation_fixedwing.c:405-463: waypoint tracking is off unless
+ * nav_fw_wp_tracking_accuracy is non-zero; the aircraft is then pulled toward
+ * the course line with a rate-matched convergence that is clipped to the
+ * cross-track error and to nav_fw_wp_tracking_max_angle.
+ */
+static int32_t navWaypointHeading(const position_t *pos,
+                                  const waypoint_t *active, int32_t cogCdeg,
+                                  uint32_t nowMs)
+{
+    int32_t wpDistanceCm = waypointDistanceCm(pos, active);
+    int32_t bearing = waypointBearingCdeg(pos, active);
+    int32_t accuracy = navParamOr("nav_fw_wp_tracking_accuracy", 0);
+    int32_t courseBearing;
+    int32_t crossTrackCm;
+    int32_t angleLimit;
+    int32_t maxApproachCms;
+    int32_t desiredCms;
+    int64_t factor;
+    int32_t limit;
+
+    /* navigation_fixedwing.c:311-330: ON flies the loiter turn, ON-CUT keeps
+     * the normal target and only changes the arrival test. */
+    if (s_wpTurnSmoothingActive &&
+        navParamOr("nav_fw_wp_turn_smoothing", 0) == 1) {
+        return navWpSmoothedHeading(pos, active);
+    }
+    if (accuracy <= 0) {
+        return bearing;
+    }
+    courseBearing = navBearingBetweenWaypointsCdeg(&s_prevWp, active);
+    crossTrackCm = navWpCrossTrackCm(pos, active, courseBearing, wpDistanceCm);
+    navCrossTrackUpdate(nowMs, crossTrackCm);
+
+    if (!(navAbsI32(navWrap18000(bearing - cogCdeg)) < 9000 ||
+          wpDistanceCm < 1000) ||
+        crossTrackCm <= accuracy * 100) {
         return bearing;
     }
 
-    heading = navNormalizeCdeg(bearing + 9000L);
-    radialCm = distanceCm - radiusCm;
-    correction = navClampI32(radialCm * NAV_LOITER_GAIN, NAV_LOITER_LIMIT);
-    return navNormalizeCdeg(heading - correction);
+    angleLimit = navParamOr("nav_fw_wp_tracking_max_angle", 60) * 100;
+    maxApproachCms = (int32_t)(((int64_t)pos->groundSpeedCms *
+                                navSinCdeg(angleLimit)) / 32768);
+    desiredCms = crossTrackCm / 3;
+    if (desiredCms < 50) {
+        desiredCms = 50;
+    }
+    if (desiredCms > maxApproachCms) {
+        desiredCms = maxApproachCms;
+    }
+    if (desiredCms <= 0) {
+        return bearing;
+    }
+
+    factor = ((int64_t)crossTrackCm *
+              ((int64_t)desiredCms * Q16_ONE - s_crossTrack.rateCms)) /
+             ((int64_t)desiredCms * Q16_ONE);
+    if (factor < 0) {
+        factor = -factor;
+    }
+    if (navWrap18000(courseBearing - bearing) < 0) {
+        factor = -factor;
+    }
+    limit = crossTrackCm < 1000 ? 1000 : crossTrackCm;
+    if (limit > angleLimit) {
+        limit = angleLimit;
+    }
+    if (factor > limit) {
+        factor = limit;
+    } else if (factor < -limit) {
+        factor = -limit;
+    }
+    return navNormalizeCdeg(courseBearing - (int32_t)factor);
+}
+
+/*
+ * navigation_fixedwing.c:284-340: the loiter target sits on the loiter circle
+ * 45 degrees ahead of the aircraft in the turn direction; outside the
+ * radius / TAN_15DEG capture distance the aircraft heads straight at the
+ * center.
+ */
+static int32_t navLoiterTargetBearingLocalDir(const position_t *pos,
+                                               int32_t centerNorthCm,
+                                               int32_t centerEastCm,
+                                               bool forceCircular,
+                                               int8_t direction)
+{
+    int32_t distanceCm = navDistanceToLocalCm(pos, centerNorthCm, centerEastCm);
+    int32_t radiusCm = navParamCm("nav_fw_loiter_radius", 7500);
+    int64_t captureCm;
+    int32_t wpNorth = centerNorthCm;
+    int32_t wpEast = centerEastCm;
+    int64_t offsetNorth;
+    int64_t offsetEast;
+    int64_t scale;
+    q15_t x;
+    q15_t y;
+    int32_t angleCdeg;
+    int32_t targetNorth;
+    int32_t targetEast;
+    q15_t sine;
+    q15_t cosine;
+
+    if (!forceCircular) {
+        captureCm = ((int64_t)radiusCm * 100000) / NAV_FW_LOITER_TAN15_X100000;
+        if (distanceCm <= 50 || (int64_t)distanceCm > captureCm) {
+            return navBearingToLocalCmCdeg(pos, wpNorth, wpEast);
+        }
+    }
+    if (distanceCm <= 50) {
+        return s_haveHeading ? s_lastHeadingCdeg : 0;
+    }
+
+    offsetNorth = (int64_t)pos->northCm - wpNorth;
+    offsetEast = (int64_t)pos->eastCm - wpEast;
+    scale = navAbsI32((int32_t)offsetNorth);
+    if (navAbsI32((int32_t)offsetEast) > scale) {
+        scale = navAbsI32((int32_t)offsetEast);
+    }
+    if (scale <= 0) {
+        return navBearingToLocalCmCdeg(pos, wpNorth, wpEast);
+    }
+    x = (q15_t)((offsetNorth * 32767) / scale);
+    y = (q15_t)((offsetEast * 32767) / scale);
+    angleCdeg = navNormalizeCdeg(radToCdeg(radAtan2(y, x)));
+    angleCdeg = navNormalizeCdeg(angleCdeg + (int32_t)direction * 4500);
+    radSinCos(cdegToRad(angleCdeg), &sine, &cosine);
+    targetNorth = wpNorth + (int32_t)(((int64_t)radiusCm * cosine) / 32768);
+    targetEast = wpEast + (int32_t)(((int64_t)radiusCm * sine) / 32768);
+    return navBearingToLocalCmCdeg(pos, targetNorth, targetEast);
+}
+
+static int32_t navLoiterTargetBearingLocal(const position_t *pos,
+                                           int32_t centerNorthCm,
+                                           int32_t centerEastCm,
+                                           bool forceCircular)
+{
+    return navLoiterTargetBearingLocalDir(pos, centerNorthCm, centerEastCm,
+                                          forceCircular,
+                                          fwPositionLoiterDirection());
+}
+
+static int32_t navLoiterTargetBearing(const position_t *pos,
+                                      const waypoint_t *center,
+                                      bool forceCircular)
+{
+    int32_t centerNorth;
+    int32_t centerEast;
+
+    if (center == NULL ||
+        !positionProjectE7(center->lat, center->lon, &centerNorth,
+                           &centerEast)) {
+        return waypointBearingCdeg(pos, center);
+    }
+    return navLoiterTargetBearingLocal(pos, centerNorth, centerEast,
+                                       forceCircular);
 }
 
 static int32_t navLoiterHeading(const position_t *pos)
 {
-    return navLoiterHeadingAround(pos, &s_loiterCenter);
+    return navLoiterTargetBearing(pos, &s_loiterCenter, true);
 }
 
 /*
@@ -827,7 +1358,6 @@ static void navRthInitialize(const position_t *pos, const gnssFix_t *fix)
         s_rthFinalAltCm = homeAltCm + homeAltitudeCm;
     }
     s_rthInitialDistanceCm = waypointDistanceCm(pos, &s_home);
-    s_rthLastDistanceCm = s_rthInitialDistanceCm;
 
     if (stageAltCm > 0) {
         if (stageMode == NAV_RTH_CLIMB_STAGE_EXTRA) {
@@ -882,19 +1412,22 @@ static int32_t navRthEnrouteAltitude(const position_t *pos)
     int32_t distanceCm;
     int32_t spanCm;
     int64_t target;
+    int32_t radiusCm;
 
     if (!s_rthLinearDescent) {
-        return s_rthFinalAltCm;
+        return navRthSafeAltitudeTarget(s_rthFinalAltCm);
     }
 
     distanceCm = waypointDistanceCm(pos, &s_home);
-    spanCm = s_rthLinearStartDistanceCm > 0 ? s_rthLinearStartDistanceCm
-                                            : s_rthInitialDistanceCm;
-    if (spanCm <= 0) {
-        return s_rthFinalAltCm;
-    }
-    if (s_rthLinearStartDistanceCm > 0 && distanceCm > spanCm) {
-        return s_rthInitialAltCm;
+    /*
+     * navigation.c:1700-1712 rthGetHomeTargetPosition(): the proportional
+     * profile is measured over the initial distance minus the loiter radius,
+     * so the descent reaches the final altitude at the loiter circle.
+     */
+    radiusCm = navParamCm("nav_fw_loiter_radius", 7500);
+    spanCm = s_rthInitialDistanceCm - radiusCm;
+    if (spanCm < 100) {
+        return navRthSafeAltitudeTarget(s_rthFinalAltCm);
     }
     if (distanceCm < 0) {
         distanceCm = 0;
@@ -904,7 +1437,7 @@ static int32_t navRthEnrouteAltitude(const position_t *pos)
     target = (int64_t)s_rthFinalAltCm +
              ((int64_t)(s_rthInitialAltCm - s_rthFinalAltCm) * distanceCm) /
                  spanCm;
-    return (int32_t)target;
+    return navRthSafeAltitudeTarget((int32_t)target);
 }
 
 /* iNav navigation.c:4925-4940 navigationRTHAllowsLanding(). */
@@ -925,13 +1458,61 @@ static bool navRthLandingAllowed(void)
     return false;
 }
 
+/*
+ * navigation.c:1826-1857: a fixed wing enters FW autoland from RTH_LANDING
+ * when the safehome selected by findNearestSafeHome() has an approach
+ * configuration.  The landing position is safehomeState.nearestSafeHome
+ * (navigation.c:1849), whose altitude is the relative zero of
+ * findNearestSafeHome() (navigation.c:3304-3311).
+ */
+static bool navStartRthAutoland(void)
+{
+    const safehomeState_t *state = safehomeStateGet();
+    const navFwAutolandApproach_t *approach;
+    int32_t homeAltCm = 0;
+    int32_t originAltMm;
+    int32_t landAltAgl;
+    int32_t approachAltAgl;
+
+    if (state == NULL || state->index < 0) {
+        return false;
+    }
+    approach = fwAutolandApproach((uint8_t)state->index);
+    if (approach == NULL ||
+        (approach->landApproachHeading1 == 0 &&
+         approach->landApproachHeading2 == 0)) {
+        return false;
+    }
+    if (approach->isSeaLevelRef && positionGetOriginAlt(&originAltMm)) {
+        homeAltCm = originAltMm / 10;
+    }
+    landAltAgl = approach->landAlt - homeAltCm;
+    approachAltAgl = approach->approachAlt - homeAltCm;
+    fwAutolandStart(state->northCm, state->eastCm, 0,
+                    (uint8_t)state->index, landAltAgl, approachAltAgl,
+                    platformMillis());
+    s_autolandIdleLatched = false;
+    s_autolandLanded = false;
+    s_autolandActive = true;
+    return true;
+}
+
 static void navRthLand(const position_t *pos)
 {
     (void)pos;
     s_rthPhase = NAV_RTH_PHASE_LANDING;
-    if (!navEmergencyLandingActive()) {
-        navEmergencyLandingRequest(NAV_EMERG_CAUSE_RTH);
+    s_landingHeadingCdeg = s_homeHeadingCdeg;
+    s_autolandLanded = false;
+    s_autolandIdleLatched = false;
+    if (!s_rthAutolandAborted && navStartRthAutoland()) {
+        return;
     }
+    /*
+     * navigation.c:1860-1880 descends with the land profile when no FW
+     * approach is configured.  navRthLandingStep() stores the ramp and
+     * navGetLandingDescentRateCmS() hands it to navSlot(); the altitude
+     * target remains the RTH_HOME_FINAL_LAND elevation.
+     */
 }
 
 /*
@@ -975,6 +1556,54 @@ static bool navRthStickOverride(uint8_t axis, const position_t *pos,
     return true;
 }
 
+static void navRunAutoland(const position_t *pos, uint32_t nowMs,
+                           bool missionApproach);
+
+/* navigation.c:1756-1767 navOnEnteringState_NAV_STATE_RTH_LOITER_PRIOR_TO_LANDING
+ * and navigation.c:1793-1801 NAV_STATE_RTH_LOITER_ABOVE_HOME. */
+static void navRthLoiterStep(const position_t *pos, uint32_t nowMs)
+{
+    if (!navRthSanityValidate(pos, nowMs)) {
+        navEmergencyLandingRequest(NAV_EMERG_CAUSE_RTH);
+        return;
+    }
+    navEnterLoiter(&s_home);
+}
+
+/* navigation.c:1803-1880 navOnEnteringState_NAV_STATE_RTH_LANDING. */
+static void navRthLandingStep(const position_t *pos, uint32_t nowMs)
+{
+    if (!s_autolandActive) {
+        s_rthLandingDescentCms = navRthLandingDescentRateCmS(
+            pos != NULL ? pos->altMm / 10 : 0);
+    }
+    if (s_autolandActive) {
+        /* The FSM left RTH_LANDING for FW_LANDING (navigation.c:1856), so the
+         * RTH sanity check no longer applies to this phase. */
+        navRunAutoland(pos, nowMs, false);
+        if (!s_autolandActive) {
+            /* navigation.c:2557-2564 FW_LANDING_ABORT returns to RTH. */
+            s_rthAutolandAborted = true;
+            s_rthSanityInitialized = false;
+            s_rthPhase = NAV_RTH_PHASE_INITIALIZE;
+        } else if (s_autolandLanded) {
+            s_rthPhase = NAV_RTH_PHASE_FINISHED;
+        }
+        return;
+    }
+    if (!navRthSanityValidate(pos, nowMs)) {
+        navEmergencyLandingRequest(NAV_EMERG_CAUSE_RTH);
+        return;
+    }
+    /* navigation.c:1812-1813 SUCCESS -> RTH_FINISHING -> RTH_FINISHED. */
+    if ((rcOutputIsArmed != NULL && !rcOutputIsArmed()) ||
+        STATE(LANDING_DETECTED)) {
+        s_rthPhase = NAV_RTH_PHASE_FINISHED;
+        s_autolandIdleLatched = true;
+        s_autolandLanded = true;
+    }
+}
+
 static void navRthStep(const position_t *pos, const gnssFix_t *fix)
 {
     uint32_t nowMs = platformMillis();
@@ -987,50 +1616,35 @@ static void navRthStep(const position_t *pos, const gnssFix_t *fix)
             s_rthPhase = NAV_RTH_PHASE_HEAD_HOME;
         }
     }
-    if (s_rthPhase == NAV_RTH_PHASE_LOITER ||
-        s_rthPhase == NAV_RTH_PHASE_LANDING) {
-        if (s_rthPhase == NAV_RTH_PHASE_LOITER && s_mode == NAV_RTH) {
-            navEnterLoiter(&s_home);
-        }
-        /* Landing is owned by the forced emergency-landing controller. */
-        if (s_rthPhase == NAV_RTH_PHASE_LANDING &&
-            !navEmergencyLandingActive()) {
-            s_rthPhase = NAV_RTH_PHASE_LOITER;
-            navEnterLoiter(&s_home);
-        }
+    if (s_rthPhase == NAV_RTH_PHASE_FINISHED) {
+        return;
+    }
+    if (s_rthPhase == NAV_RTH_PHASE_LOITER && s_mode == NAV_RTH) {
+        navRthLoiterStep(pos, nowMs);
+        return;
+    }
+    if (s_rthPhase == NAV_RTH_PHASE_LANDING) {
+        navRthLandingStep(pos, nowMs);
         return;
     }
     if (s_rthPhase == NAV_RTH_PHASE_INITIALIZE) {
         navRthInitialize(pos, fix);
-        /* iNav RTH_INITIALIZE onEntry: geozoneSetupRTH() (navigation.c:1520). */
-        if (geozoneSetupRTH != NULL) {
-            geozoneSetupRTH();
-        }
     }
     if (s_rthPhase == NAV_RTH_PHASE_CLIMB && navRthClimbComplete(pos)) {
         s_rthPhase = NAV_RTH_PHASE_HEAD_HOME;
     }
-    if (s_rthPhase == NAV_RTH_PHASE_HEAD_HOME && !s_rthAbortLatched) {
-        int32_t distanceCm = waypointDistanceCm(pos, &s_home);
-        int32_t thresholdCm = navParamCm("nav_rth_abort_threshold", 50000);
-
-        s_rthLastDistanceCm = distanceCm;
-        if (thresholdCm > 0 &&
-            distanceCm > s_rthInitialDistanceCm + thresholdCm) {
-            s_rthAbortLatched = true;
-            navRthLand(pos);
-            return;
-        }
+    if (s_rthPhase == NAV_RTH_PHASE_HEAD_HOME && !s_rthSanityInitialized) {
+        /* navigation.c:1597-1600: the sanity checker starts after climb-out. */
+        navRthSanityInit(pos);
+        s_rthSanityInitialized = true;
     }
-    if (s_rthPhase == NAV_RTH_PHASE_HEAD_HOME && navRthAvoidStep(pos)) {
+    if (s_rthPhase == NAV_RTH_PHASE_HEAD_HOME &&
+        !navRthSanityValidate(pos, nowMs)) {
+        navEmergencyLandingRequest(NAV_EMERG_CAUSE_RTH);
         return;
     }
     if (s_rthPhase == NAV_RTH_PHASE_HEAD_HOME &&
         navWaypointReached(pos, &s_home)) {
-        s_rthAvoidActive = false;
-        if (geozoneResetRTH != NULL) {
-            geozoneResetRTH();
-        }
         if (navRthLandingAllowed()) {
             navRthLand(pos);
         } else {
@@ -1040,22 +1654,16 @@ static void navRthStep(const position_t *pos, const gnssFix_t *fix)
     }
 }
 
-static int32_t navTargetHeading(const position_t *pos)
+static int32_t navTargetHeading(const position_t *pos, int32_t cogCdeg,
+                                uint32_t nowMs)
 {
     if (s_mode == NAV_WP) {
         const waypoint_t *active = waypointActive();
-        int32_t bearing;
-        int32_t crossTrackCm;
-        int32_t correction;
 
         if (active == NULL) {
             return 0;
         }
-        bearing = waypointBearingCdeg(pos, active);
-        crossTrackCm = waypointCrossTrackCm(pos, &s_prevWp, active);
-        correction = navClampI32(crossTrackCm * NAV_CROSS_TRACK_GAIN,
-                                 NAV_CROSS_TRACK_LIMIT);
-        return navNormalizeCdeg(bearing - correction);
+        return navWaypointHeading(pos, active, cogCdeg, nowMs);
     }
 
     if (s_mode == NAV_RTH) {
@@ -1065,14 +1673,16 @@ static int32_t navTargetHeading(const position_t *pos)
 
             if (climbFirst == NAV_RTH_CLIMB_ON_FW_SPIRAL &&
                 s_rthClimbCenterSet) {
-                return navLoiterHeadingAround(pos, &s_rthClimbCenter);
+                return navLoiterTargetBearing(pos, &s_rthClimbCenter, true);
             }
-            /* Linear climb: keep the current course instead of turning home. */
-            return s_haveHeading ? s_lastHeadingCdeg : 0;
+            /* navigation.c:1626-1631: the climb stage sets only the Z
+             * target, so the desired heading remains the actual course. */
+            return cogCdeg;
         }
-        if (s_rthPhase == NAV_RTH_PHASE_HEAD_HOME && s_rthAvoidActive) {
-            return navBearingToLocalCmCdeg(pos, s_rthAvoidNorthCm,
-                                           s_rthAvoidEastCm);
+        if (s_rthPhase == NAV_RTH_PHASE_LANDING) {
+            /* navigation.c:1722: on arrival the desired heading stays
+             * homePosition.heading; the landing state only updates Z. */
+            return s_landingHeadingCdeg;
         }
         return waypointBearingCdeg(pos, &s_home);
     }
@@ -1127,11 +1737,32 @@ static bool navTryStartAutoland(const position_t *pos,
                     FW_AUTOLAND_MISSION_APPROACH_BASE, landAltAgl,
                     approachAltAgl, nowMs);
     s_autolandIdleLatched = false;
+    s_autolandLanded = false;
     s_autolandActive = true;
     return true;
 }
 
-static void navRunAutoland(const position_t *pos, uint32_t nowMs)
+/* navigation_fixedwing.c:2351-2355: a roll/pitch stick beyond
+ * nav_fw_launch_land_abort_deadband aborts the landing approach. */
+static bool navLandAbortStick(void)
+{
+    const rcChannels_t *rc = rxGetChannels != NULL ? rxGetChannels() : NULL;
+    int32_t deadband = navParamOr("nav_fw_launch_land_abort_deadband", 100);
+    int32_t roll;
+    int32_t pitch;
+
+    if (rc == NULL || rc->count < 2U) {
+        return false;
+    }
+    roll = (int32_t)rc->us[0] - 1500;
+    pitch = (int32_t)rc->us[1] - 1500;
+    if (roll < 0) roll = -roll;
+    if (pitch < 0) pitch = -pitch;
+    return roll > deadband || pitch > deadband;
+}
+
+static void navRunAutoland(const position_t *pos, uint32_t nowMs,
+                           bool missionApproach)
 {
     bool windValid =
         windEstimatorValid != NULL && windEstimatorValid();
@@ -1149,17 +1780,44 @@ static void navRunAutoland(const position_t *pos, uint32_t nowMs)
                              nowMs, STATE(LANDING_DETECTED) != 0u,
                              (uint16_t)((navWaypointRadiusCm() + 99) / 100),
                              &s_autolandOutput);
+    if (!s_autolandLanded &&
+        (stage == FW_AUTOLAND_STAGE_CLIMB_TO_LOITER ||
+         stage == FW_AUTOLAND_STAGE_LOITER ||
+         stage == FW_AUTOLAND_STAGE_APPROACH ||
+         stage == FW_AUTOLAND_STAGE_GLIDE) &&
+        navLandAbortStick()) {
+        fwAutolandAbort();
+        stage = FW_AUTOLAND_STAGE_ABORT;
+    }
     if (stage == FW_AUTOLAND_STAGE_ABORT) {
+        /*
+         * navigation.c:2557-2564 FW_LANDING_ABORT: a mission approach
+         * returns to the waypoint mission (landWp); the RTH caller restarts
+         * RTH_INITIALIZE instead (navigation.c:1189).
+         */
         s_autolandActive = false;
         s_autolandIdleLatched = false;
+        s_autolandLanded = false;
         fwAutolandReset();
-        navEnterRth();
-    } else if (stage == FW_AUTOLAND_STAGE_FINISHED ||
-               stage == FW_AUTOLAND_STAGE_NONE) {
-        s_autolandIdleLatched = s_autolandOutput.throttleIdle;
+        /* navigation.c:1843/2560 fwLandState.landAborted: latch the abort so
+         * the same approach is not started again on the next tick. */
+        s_rthAutolandAborted = true;
+        if (missionApproach) {
+            (void)navSetMode(NAV_WP);
+        }
+    } else if (stage == FW_AUTOLAND_STAGE_FINISHED) {
+        /*
+         * navigation.c:1164-1174 (state table) and :2548-2554 (onEntry)
+         * FW_LANDING_FINISHED: stay landed.  The previous code switched to
+         * LOITER and resumed cruise throttle.
+         */
+        s_autolandIdleLatched = true;
+        s_autolandLanded = true;
+    } else if (stage == FW_AUTOLAND_STAGE_NONE) {
+        s_autolandIdleLatched = false;
+        s_autolandLanded = false;
         s_autolandActive = false;
         fwAutolandReset();
-        navEnterLoiter(&s_home);
     }
 }
 
@@ -1280,6 +1938,22 @@ static void navBuildEmergencyOutput(const position_t *pos, const gnssFix_t *fix,
     s_haveHeading = true;
 }
 
+static uint32_t s_lastNavUs;
+
+/* navigation_fixedwing.c:505-530 uses the real position-update interval,
+ * clamped to MAX_POSITION_UPDATE_INTERVAL_US (navigation_private.h:48). */
+static uint32_t navPositionDeltaUs(void)
+{
+    uint32_t nowUs = platformMicros();
+    uint32_t deltaUs = s_lastNavUs == 0U ? 100000U : nowUs - s_lastNavUs;
+
+    s_lastNavUs = nowUs;
+    if (deltaUs == 0U || deltaUs > 200000U) {
+        return 100000U;
+    }
+    return deltaUs;
+}
+
 static void navBuildHeadingOutput(int32_t targetHeading, const gnssFix_t *fix,
                                   const attitudeSnapshot_t *att,
                                   controlSetpoint_t *out)
@@ -1288,8 +1962,8 @@ static void navBuildHeadingOutput(int32_t targetHeading, const gnssFix_t *fix,
     q16_t rollDeg;
     q16_t yawRateDps;
 
-    fwPositionUpdate(100000U, targetHeading, currentHeading, &rollDeg,
-                     &yawRateDps);
+    fwPositionUpdate(navPositionDeltaUs(), targetHeading, currentHeading,
+                     &rollDeg, &yawRateDps);
 
     out->rollDeg = rollDeg;
     out->pitchDeg = 0;
@@ -1309,10 +1983,40 @@ static void navBuildOutput(const position_t *pos, const gnssFix_t *fix,
                            const attitudeSnapshot_t *att,
                            controlSetpoint_t *out)
 {
+    int32_t currentHeading = navCurrentHeading(fix, att);
     int32_t targetHeading;
 
-    targetHeading = s_autolandActive ? s_autolandOutput.targetHeadingCdeg
-                                     : navTargetHeading(pos);
+    if (s_autolandLanded) {
+        /* FW_LANDING_FINISHED keeps the motor idle and commands no attitude. */
+        navClearOutput(out);
+        out->valid = true;
+        out->axesValid = false;
+        out->axis[3] = 0;
+        return;
+    }
+    if (s_autolandActive &&
+        s_autolandOutput.stage == FW_AUTOLAND_STAGE_LOITER) {
+        int32_t landNorth;
+        int32_t landEast;
+        int32_t landAlt;
+
+        /* navigation.c:2459-2462: LOITER holds the land point with
+         * NAV_CTL_POS, so the fixed-wing controller flies the 45-degree
+         * circular target instead of straight at the centre. */
+        if (fwAutolandWaypointPosition(FW_AUTOLAND_WP_LAND, &landNorth,
+                                       &landEast, &landAlt) &&
+            pos != NULL) {
+            targetHeading = navLoiterTargetBearingLocal(pos, landNorth,
+                                                        landEast, true);
+        } else {
+            targetHeading = s_autolandOutput.targetHeadingCdeg;
+        }
+    } else {
+        targetHeading = (s_autolandActive && s_autolandOutput.active)
+                            ? s_autolandOutput.targetHeadingCdeg
+                            : navTargetHeading(pos, currentHeading,
+                                               platformMillis());
+    }
     navBuildHeadingOutput(targetHeading, fix, att, out);
     if (s_autolandActive && s_autolandOutput.havePitchOverride) {
         /*
@@ -1337,7 +2041,8 @@ static void navBuildFenceOutput(const position_t *pos, const gnssFix_t *fix,
 
     if (s_forcedPosHoldActive) {
         targetHeading = s_posHoldCenterValid
-                            ? navLoiterHeadingAround(pos, &s_posHoldCenter)
+                            ? navLoiterTargetBearing(pos, &s_posHoldCenter,
+                                                     true)
                             : (s_haveHeading ? s_lastHeadingCdeg : 0);
     } else {
         targetHeading = navBearingToLocalCmCdeg(pos, s_sendToTarget.northCm,
@@ -1361,6 +2066,8 @@ bool navInit(void)
     s_autolandActive = false;
     memset(&s_autolandOutput, 0, sizeof(s_autolandOutput));
     s_autolandIdleLatched = false;
+    s_landingRampValid = false;
+    s_rthLandingDescentCms = 0;
     s_wpInitialAltCm = 0;
     s_wpInitialDistanceCm = 0;
     s_wpDesiredAltCm = 0;
@@ -1370,6 +2077,9 @@ bool navInit(void)
     s_wpAltHold = false;
     s_wpInitialBearingCdeg = 0;
     s_wpInitialBearingValid = false;
+    s_wpNextTurnAngleCdeg = -1;
+    s_wpNextTurnAngleValid = false;
+    s_wpTurnSmoothingActive = false;
     navResetWpActions();
     s_loiterAltCm = 0;
     s_loiterAltValid = false;
@@ -1383,6 +2093,7 @@ bool navInit(void)
     s_emergencyHoldSet = false;
     memset(&s_emergencyHold, 0, sizeof(s_emergencyHold));
     s_rthActive = false;
+    s_homeHeadingValid = false;
     s_rthPhase = NAV_RTH_PHASE_IDLE;
     s_rthInitialAltCm = 0;
     s_rthFinalAltCm = 0;
@@ -1393,11 +2104,13 @@ bool navInit(void)
     s_rthLinearDescent = false;
     s_rthMaxAltCm = 0;
     s_rthClimbCenterSet = false;
+    s_rthAutolandAborted = false;
+    s_rthSanityInitialized = false;
+    s_rthSanityOk = true;
+    s_rthSanityLastCheckMs = 0U;
+    s_rthSanityMinDistanceCm = 0;
+    s_autolandLanded = false;
     memset(&s_rthClimbCenter, 0, sizeof(s_rthClimbCenter));
-    s_rthAvoidActive = false;
-    s_rthAvoidNorthCm = 0;
-    s_rthAvoidEastCm = 0;
-    s_rthAvoidAltCm = 0;
     memset(&s_sendToTarget, 0, sizeof(s_sendToTarget));
     s_sendToActive = false;
     s_sendToPhase = SEND_TO_IDLE;
@@ -1409,6 +2122,7 @@ bool navInit(void)
     s_posHoldAltValid = false;
     fwAltitudeSetEmergencyActive(false);
     fwPositionReset();
+    navCrossTrackReset();
     fwAutolandReset();
     altEstimatorReset();
     s_initialized = true;
@@ -1471,19 +2185,78 @@ bool navigationPositionEstimateIsHealthy(void)
  * nav_extra_arming_safety parameter, so the iNav default ALLOW_BYPASS applies:
  * holding yaw high bypasses the check (settings.yaml:2688-2692).
  */
+static bool navBoxActive(void)
+{
+    if (IS_RC_MODE_ACTIVE == NULL) {
+        return false;
+    }
+    return IS_RC_MODE_ACTIVE(BOXNAVRTH) || IS_RC_MODE_ACTIVE(BOXNAVWP) ||
+           IS_RC_MODE_ACTIVE(BOXNAVPOSHOLD) || IS_RC_MODE_ACTIVE(BOXNAVALTHOLD);
+}
+
+static bool navYawHigh(void)
+{
+    return rxGetChannelValue != NULL && rxGetChannelValue(RC_CHANNEL_YAW) > NAV_YAW_HIGH_US;
+}
+
+static bool navFirstWaypointTooFar(void)
+{
+    const position_t *pos;
+    waypoint_t first;
+    int32_t safeDistanceM = navParamOr("nav_wp_max_safe_distance", 100);
+
+    if (safeDistanceM <= 0 || waypointCount() == 0U) {
+        return false;
+    }
+    pos = positionGet();
+    if (pos == NULL || !pos->valid || !waypointGet(1U, &first)) {
+        return false;
+    }
+    return waypointDistanceCm(pos, &first) > safeDistanceM * 100;
+}
+
 uint32_t navArmingBlockerMask(void)
 {
     if (!navUsesNavigationModes() && !navFailsafeMayRequireNavigationMode()) {
         return 0u;
     }
-    if (navigationPositionEstimateIsHealthy()) {
-        return 0u;
+    if (!navigationPositionEstimateIsHealthy()) {
+        if (navYawHigh()) {
+            return 0u;
+        }
+        return NAV_ARMING_BLOCKER_MISSING_GPS_FIX;
     }
-    if (rxGetChannelValue != NULL &&
-        rxGetChannelValue(3) > NAV_YAW_HIGH_US) {
-        return 0u;
+    /* navigation.c:4708-4711: nav boxes must be deselected before arming. */
+    if ((rcOutputIsArmed == NULL || !rcOutputIsArmed()) && navBoxActive()) {
+        return NAV_ARMING_BLOCKER_NAV_IS_ALREADY_ACTIVE;
     }
-    return NAV_ARMING_BLOCKER_MISSING_GPS_FIX;
+    /*
+     * navigation.c:4715-4721: refuse arming when the first mission waypoint
+     * is farther than nav_wp_max_safe_distance, unless the yaw stick bypasses.
+     */
+    if (navFirstWaypointTooFar() && !navYawHigh()) {
+        return NAV_ARMING_BLOCKER_FIRST_WAYPOINT_TOO_FAR;
+    }
+    return 0u;
+}
+
+static bool navMaxAltitudeExempt(void)
+{
+    return s_rthActive ||
+           (s_mode == NAV_WP && navParamCm("nav_wp_enforce_altitude", 0) > 0);
+}
+
+int32_t navLimitClimbRateCms(int32_t climbCms, int32_t currentAltCm)
+{
+    int32_t maxAltCm = navParamCm("nav_max_altitude", 0);
+
+    if (maxAltCm <= 0 || navMaxAltitudeExempt()) {
+        return climbCms;
+    }
+    if (climbCms > 0 && currentAltCm >= maxAltCm) {
+        return 0;
+    }
+    return climbCms;
 }
 
 bool navigationIsBlockingArming(void)
@@ -1525,6 +2298,7 @@ bool navSetMode(navState_t mode)
         DISABLE_STATE(LANDING_DETECTED);
         fwAutolandReset();
         navResetWpActions();
+        navCrossTrackReset();
     }
     s_lossActive = false;
 
@@ -1551,7 +2325,46 @@ bool navSetMode(navState_t mode)
         }
     } else if (mode == NAV_RTH) {
         if (!wasRthActive) {
+            const position_t *pos = positionGet();
+            int32_t minDistCm = navParamCm("nav_min_rth_distance", 500);
+            bool tooClose = pos != NULL && pos->valid && minDistCm > 0 &&
+                            waypointDistanceCm(pos, &s_home) < minDistCm;
+
             navRthReset();
+            /*
+             * navigation.c:1491-1531: the minimum-distance test runs in
+             * navOnEnteringState_NAV_STATE_RTH_INITIALIZE, once per entry.  A
+             * pilot RTH inside the radius is refused (navigation.c:1508-1513);
+             * a forced one re-anchors home and goes straight to landing
+             * (navigation.c:1526-1531).  Testing it on every tick would cancel
+             * a pilot RTH as soon as the aircraft reaches home (nav_wp_radius
+             * is smaller than nav_min_rth_distance by default).
+             */
+            if (tooClose) {
+                if (!s_forcedRth) {
+                    s_mode = NAV_MANUAL;
+                    s_rthActive = false;
+                    s_rthPhase = NAV_RTH_PHASE_IDLE;
+                    return false;
+                }
+                {
+                    gnssFix_t fix;
+
+                    if (gnssGetFix(&fix) && fix.valid) {
+                        s_home.lat = fix.latE7;
+                        s_home.lon = fix.lonE7;
+                        s_home.alt = 0;
+                        s_home.action = NAV_WP_ACTION_WAYPOINT;
+                        s_home.flag = NAV_WP_FLAG_HOME;
+                        waypointSetHome(&s_home);
+                        /* setHomePosition(..., posControl.actualState.yaw, ...). */
+                        s_homeHeadingCdeg = s_lastAttYawCdeg;
+                        s_homeHeadingValid = true;
+                        s_loiterCenter = s_home;
+                    }
+                    navRthLand(pos);
+                }
+            }
         }
         s_loiterCenter = s_home;
     }
@@ -1575,13 +2388,11 @@ bool navRthGetAltitudeTarget(int32_t *targetAltCm)
 
     switch (s_rthPhase) {
     case NAV_RTH_PHASE_CLIMB:
-        value = s_rthInitialAltCm;
+        /* navigation.c:80,1629: aim 100 cm above the target so the climb
+         * finishes with a positive vertical speed. */
+        value = s_rthInitialAltCm + 100;
         break;
     case NAV_RTH_PHASE_HEAD_HOME:
-        if (s_rthAvoidActive) {
-            value = s_rthAvoidAltCm;
-            break;
-        }
         pos = positionGet();
         value = (pos != NULL && pos->valid) ? navRthEnrouteAltitude(pos)
                                             : s_rthFinalAltCm;
@@ -1591,7 +2402,12 @@ bool navRthGetAltitudeTarget(int32_t *targetAltCm)
                                         : s_rthFinalAltCm;
         break;
     case NAV_RTH_PHASE_LANDING:
-        /* Home altitude is zero in the local frame. */
+    case NAV_RTH_PHASE_FINISHED:
+        if (s_autolandActive && s_autolandOutput.haveAltitudeTarget) {
+            value = s_autolandOutput.targetAltCm;
+            break;
+        }
+        /* RTH_HOME_FINAL_LAND elevation, home z = 0 (navigation.c:2747-2758). */
         value = 0;
         break;
     case NAV_RTH_PHASE_INITIALIZE:
@@ -1605,37 +2421,59 @@ bool navRthGetAltitudeTarget(int32_t *targetAltCm)
     return true;
 }
 
+bool navGetLandingDescentRateCmS(int32_t *descentCms)
+{
+    if (!s_rthActive || s_rthPhase != NAV_RTH_PHASE_LANDING ||
+        s_autolandActive) {
+        return false;
+    }
+    if (descentCms != NULL) {
+        *descentCms = s_rthLandingDescentCms;
+    }
+    return true;
+}
+
 /*
  * iNav's fixed-wing altitude controller consumes posControl.desiredState.pos.z.
  * RTH owns that Z through navRthGetPhase(); WP uses the waypoint leg profile;
  * LOITER holds the altitude captured when the mode was entered (iNav
  * ALTHOLD/POSHOLD setDesiredPosition(..., NAV_POS_UPDATE_Z)).
  */
+static int32_t navLimitTargetAltitude(int32_t targetAltCm)
+{
+    int32_t maxAltCm = navParamCm("nav_max_altitude", 0);
+
+    if (maxAltCm <= 0 || navMaxAltitudeExempt() || targetAltCm <= maxAltCm) {
+        return targetAltCm;
+    }
+    return maxAltCm;
+}
+
 bool navGetAltitudeTargetCm(int32_t *targetAltCm)
 {
     if (targetAltCm == NULL) {
         return false;
     }
     if (s_sendToActive) {
-        *targetAltCm = s_sendToTarget.altCm;
+        *targetAltCm = navLimitTargetAltitude(s_sendToTarget.altCm);
         return true;
     }
     if (s_forcedPosHoldActive) {
         if (!s_posHoldAltValid) {
             return false;
         }
-        *targetAltCm = s_posHoldAltCm;
+        *targetAltCm = navLimitTargetAltitude(s_posHoldAltCm);
         return true;
     }
     if (s_rthActive) {
         return navRthGetAltitudeTarget(targetAltCm);
     }
     if (s_mode == NAV_WP && s_wpAltValid) {
-        *targetAltCm = s_wpDesiredAltCm;
+        *targetAltCm = navLimitTargetAltitude(s_wpDesiredAltCm);
         return true;
     }
     if (s_mode == NAV_LOITER && s_loiterAltValid) {
-        *targetAltCm = s_loiterAltCm;
+        *targetAltCm = navLimitTargetAltitude(s_loiterAltCm);
         return true;
     }
     return false;
@@ -1704,6 +2542,9 @@ static void navAdvanceWpIndex(const waypoint_t *reached)
     if (reached != NULL) {
         s_prevWp = *reached;
     }
+    /* A new waypoint is a new approach; navigation.c:1929-1931 clears
+     * landAborted when the landing state is entered normally. */
+    s_rthAutolandAborted = false;
     (void)waypointAdvanceNext();
     navInvalidateWpSegment();
     if (!waypointHolding()) {
@@ -1763,7 +2604,11 @@ static void navUpdateWpTarget(const position_t *pos, const waypoint_t *active,
     if (!s_wpSegmentValid || s_wpSegmentIndex != waypointActiveIndex()) {
         navCaptureWpSegment(pos);
     }
-    if (!s_autolandActive && !navTryStartAutoland(pos, active, nowMs)) {
+    if (!s_autolandActive) {
+        navWpTurnSmoothingStep(pos);
+    }
+    if (!s_autolandActive && !s_rthAutolandAborted &&
+        !navTryStartAutoland(pos, active, nowMs)) {
         previous = *active;
         navUpdateWpAltitude(pos);
         if (s_wpAltHold) {
@@ -1789,7 +2634,7 @@ static void navUpdateWpTarget(const position_t *pos, const waypoint_t *active,
         }
     }
     if (s_autolandActive) {
-        navRunAutoland(pos, nowMs);
+        navRunAutoland(pos, nowMs, true);
     }
 }
 
@@ -1852,6 +2697,9 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
     }
 
     nowMs = platformMillis();
+    if (att != NULL) {
+        s_lastAttYawCdeg = att->yawCentideg;
+    }
     positionSetValidTimeoutMs(navPositionTimeoutMs());
 
     if (waypointMissionGeneration() != s_wpMissionGeneration) {
@@ -1938,7 +2786,7 @@ void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
         return;
     }
     /*
-     * A geozone fence action owns the output independently of the pilot's
+     * An internal fence action owns the output independently of the pilot's
      * selected mode (iNav SEND_TO / POSHOLD_3D outrank the box input).  The
      * public navState_t is deliberately not touched.
      */
@@ -2110,6 +2958,13 @@ bool navAutolandPitchOverride(int16_t *pitchDdeg)
 
 bool navAutolandLandThrottle(void)
 {
+    /* navigation.c:708: NAV_STATE_RTH_LANDING carries NAV_CTL_LAND, which
+     * clamps the pitch -> throttle correction to non-positive
+     * (navigation_fixedwing.c:1003-1015). */
+    if (s_rthActive && s_rthPhase == NAV_RTH_PHASE_LANDING &&
+        !s_autolandActive) {
+        return true;
+    }
     return s_autolandActive && s_autolandOutput.active &&
            s_autolandOutput.landThrottle;
 }

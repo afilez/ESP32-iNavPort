@@ -58,6 +58,7 @@ void pidStateReset(pidState_t *state)
     state->attenuation.aD = Q16_ONE;
     state->attenuation.targetOverThresholdTimeMs = 0;
     state->itermLimitActive = false;
+    state->itermFreezeActive = false;
     state->initialised = true;
 }
 
@@ -77,6 +78,15 @@ void pidStateSetItermLimitActive(pidState_t *state, bool active)
         return;
     }
     state->itermLimitActive = active;
+}
+
+/* iNav flight/pid.c:1098-1112 checkItermFreezingActive(). */
+void pidStateSetItermFreezeActive(pidState_t *state, bool active)
+{
+    if (state == NULL) {
+        return;
+    }
+    state->itermFreezeActive = active;
 }
 
 q16_t pidUpdate(pidState_t *state, const pidTerms_t *terms, q16_t error,
@@ -311,6 +321,30 @@ int16_t pidLevelComputeTarget(int16_t stick, int16_t maxInclination,
         return INT16_MIN;
     }
     return (int16_t)target;
+}
+
+int16_t pidLevelThrottlePitchDown(int16_t throttleUs, int16_t cruiseThrottleUs,
+                                  int16_t minThrottleDownPitchDecideg)
+{
+    int32_t below;
+    int32_t span;
+
+    if (minThrottleDownPitchDecideg <= 0) {
+        return 0;
+    }
+    /* iNav: MAX(0, currentBatteryProfile->nav.fw.cruise_throttle -
+     * rcCommand[THROTTLE]) (pid.c:611). */
+    below = (int32_t)cruiseThrottleUs - throttleUs;
+    if (below < 0) {
+        below = 0;
+    }
+    span = (int32_t)cruiseThrottleUs - PID_THROTTLE_RANGE_MIN;
+    if (span <= 0) {
+        return 0;
+    }
+    /* scaleRange(..., 0, span, 0, minThrottleDownPitchAngle): destMin and
+     * srcMin are both 0, so only the proportional term remains. */
+    return (int16_t)((below * minThrottleDownPitchDecideg) / span);
 }
 
 q16_t pidHorizonRateMagnitude(int16_t rollStick, int16_t pitchStick,
@@ -663,7 +697,7 @@ q16_t pidApplyFixedWingRateControllerEx(pidState_t *state,
         dTerm = q16Mul(pidSaturateI32(dTerm), state->attenuation.aD);
     }
 
-    if (!state->itermLimitActive) {
+    if (!state->itermFreezeActive && !state->itermLimitActive) {
         iStep = q16Mul(rateError, gains->kI);
         iStep = iStep * (int64_t)dtUs / PID_US_PER_S;
         iStep = q16Mul((q16_t)iStep, state->attenuation.aI);

@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include "control/pid.h"
+#include "fc/runtime_config.h"
 #include "msp_protocol.h"
 #include "sensors/mag.h"
 #include "sensors/mpu6050.h"
@@ -159,10 +160,6 @@ void mspFcWriteInavMixer(uint8_t *reply);
 #define MSP2_INAV_SET_RATE_DYNAMICS 0x2061  /* iNav msp_protocol_v2_inav.h:103 */
 #define MSP2_INAV_SERVO_CONFIG      0x2200  /* iNav msp_protocol_v2_inav.h:116 */
 #define MSP2_INAV_SET_SERVO_CONFIG  0x2201  /* iNav msp_protocol_v2_inav.h:117 */
-#define MSP2_INAV_GEOZONE           0x2210  /* iNav msp_protocol_v2_inav.h:119 */
-#define MSP2_INAV_SET_GEOZONE       0x2211  /* iNav msp_protocol_v2_inav.h:120 */
-#define MSP2_INAV_GEOZONE_VERTEX    0x2212  /* iNav msp_protocol_v2_inav.h:121 */
-#define MSP2_INAV_SET_GEOZONE_VERTEX 0x2213 /* iNav msp_protocol_v2_inav.h:122 */
 #define MSP2_INAV_SET_TIMER_OUTPUT_MODE 0x200F /* iNav msp_protocol_v2_inav.h:36 */
 #define MSP2_INAV_SAFEHOME          0x2038  /* iNav msp_protocol_v2_inav.h:85 */
 #define MSP2_INAV_SET_SAFEHOME      0x2039  /* iNav msp_protocol_v2_inav.h:86 */
@@ -192,19 +189,21 @@ uint16_t mspFcCommandIdAt(uint16_t index);
 #define MSP_FC_FLAG_ANGLE   0x00000002u
 #define MSP_FC_FLAG_NAV_RTH 0x00004000u
 
-/* iNav armingFlags bits (inav-6.0/src/main/fc/runtime_config.h:22-32). */
-#define MSP_FC_ARMING_FLAG_ARMED                 0x00000004u
-/* iNav 8.0.0 runtime_config.h:26 ARMING_DISABLED_GEOZONE = (1 << 6). */
-#define MSP_FC_ARMING_DISABLED_GEOZONE           0x00000040u
-#define MSP_FC_ARMING_DISABLED_FAILSAFE_SYSTEM   0x00000080u
-#define MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE 0x00000800u
-#define MSP_FC_ARMING_DISABLED_BOXFAILSAFE       0x00010000u
-#define MSP_FC_ARMING_DISABLED_RC_LINK           0x00040000u
+/*
+ * iNav armingFlags bits, now shared with the flag owner in
+ * fc/runtime_config.h (iNav 8.0.0 runtime_config.h:21-40).  The MSP names are
+ * kept because the wire surfaces and host tests already use them.
+ */
+#define MSP_FC_ARMING_FLAG_ARMED                 ((uint32_t)ARMED)
+#define MSP_FC_ARMING_DISABLED_FAILSAFE_SYSTEM   ((uint32_t)ARMING_DISABLED_FAILSAFE_SYSTEM)
+#define MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE ((uint32_t)ARMING_DISABLED_NAVIGATION_UNSAFE)
+#define MSP_FC_ARMING_DISABLED_BOXFAILSAFE       ((uint32_t)ARMING_DISABLED_BOXFAILSAFE)
+#define MSP_FC_ARMING_DISABLED_RC_LINK           ((uint32_t)ARMING_DISABLED_RC_LINK)
+/* iNav runtime_config.h:39 ARMING_DISABLED_THROTTLE = (1 << 19). */
+#define MSP_FC_ARMING_DISABLED_THROTTLE          ((uint32_t)ARMING_DISABLED_THROTTLE)
 
 /*
- * Single arming-mask composition used by mspFcSnapshotArmingFlags().  The
- * geozone bit is independent of NAVIGATION_UNSAFE: iNav fc_core.c:282-286
- * sets ARMING_DISABLED_GEOZONE from geozoneIsBlockingArming() while
+ * Single arming-mask composition used by mspFcSnapshotArmingFlags().  iNav
  * fc_core.c:264-269 owns the navigation blocker.  Kept here so host targets
  * that do not link fc_main.c can pin the exact precedence.
  */
@@ -212,7 +211,7 @@ static inline uint32_t mspFcComposeArmingFlags(bool armed, bool boxFailsafe,
                                                bool failsafeSystem,
                                                bool rcLink,
                                                bool navigationUnsafe,
-                                               bool geozoneBlocking)
+                                               bool throttle)
 {
     uint32_t flags = 0;
 
@@ -231,8 +230,10 @@ static inline uint32_t mspFcComposeArmingFlags(bool armed, bool boxFailsafe,
     if (navigationUnsafe) {
         flags |= MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE;
     }
-    if (geozoneBlocking) {
-        flags |= MSP_FC_ARMING_DISABLED_GEOZONE;
+    /* iNav fc_core.c:228-236: the throttle blocks arming only when
+     * fixed_wing_auto_arm is clear. */
+    if (throttle) {
+        flags |= MSP_FC_ARMING_DISABLED_THROTTLE;
     }
     return flags;
 }
@@ -302,8 +303,11 @@ uint16_t mspFcSnapshotCycleTimeUs(void);
  * rcModesPackBoxModeFlags(). */
 uint32_t mspFcSnapshotActiveBoxes(void);
 
-/* MSP2_INAV_STATUS armingFlags. The strong implementation reports ARMED plus
- * the box-driven arming block reasons; 0 means disarmed with no block. */
+/* MSP2_INAV_STATUS and MSP_STATUS_EX armingFlags. The strong implementation
+ * reports ARMED plus the output layer's disable mask
+ * (rcOutputArmingDisableFlags(), iNav fc/fc_core.c:208-300).  MSP_STATUS_EX
+ * keeps its 16-bit field and therefore drops bits 16 and above, as iNav
+ * fc_msp.c:451-455 does. */
 uint32_t mspFcSnapshotArmingFlags(void);
 
 /* MSP_ANALOG source. False means every field is reported as zero. */

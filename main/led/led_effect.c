@@ -416,7 +416,7 @@ static int computeScaledThrottle(void)
     if (!armedState()) {
         return 10;
     }
-    us = clampInt(channelUs((uint8_t)(TARGET_THROTTLE_CHANNEL - 1)),
+    us = clampInt(channelUs(RC_CHANNEL_THROTTLE),
                   RC_CHANNEL_MIN_US, RC_CHANNEL_MAX_US);
     return scaleRange(us, RC_CHANNEL_MIN_US, RC_CHANNEL_MAX_US, 10, 100);
 }

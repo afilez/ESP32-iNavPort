@@ -4,7 +4,7 @@
 #
 # Default output is a human table; --json is machine-readable; --summary prints
 # one line for tools/verify.sh. The same numbers are written to
-# docs/fc/PROGRESS.md on every run. Low progress exits 0; only a malformed
+# docs/archive/fc/PROGRESS.md on every run. Low progress exits 0; only a malformed
 # ledger (or missing PyYAML) exits non-zero.
 #
 set -euo pipefail
@@ -445,7 +445,7 @@ def main():
     parser.add_argument("--json", action="store_true", help="print machine-readable JSON")
     parser.add_argument("--summary", action="store_true", help="print one line (used by verify.sh)")
     parser.add_argument("--ledger", default="docs/fc/acceptance.yaml")
-    parser.add_argument("--out", default="docs/fc/PROGRESS.md")
+    parser.add_argument("--out", default="docs/archive/fc/PROGRESS.md")
     args = parser.parse_args()
 
     data, cps = load_ledger(args.ledger)

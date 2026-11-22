@@ -98,7 +98,7 @@ static void test_dump_and_set_star_use_maggain(void)
 
     feedText("dump\r\n");
     processAll();
-    processExtra(400);
+    processExtra(2000);
 
     TEST_ASSERT_NOT_NULL(strstr(captureText(), "set maggain_x = 1024\r\n"));
     TEST_ASSERT_NOT_NULL(strstr(captureText(), "set maggain_y = 1024\r\n"));
@@ -140,7 +140,7 @@ static void test_q16_decimal_get_and_set(void)
     processAll();
 
     TEST_ASSERT_NOT_NULL(strstr(captureText(),
-                                "att_kp = 0.500000\r\n"
+                                "att_kp = 0.199997\r\n"
                                 "Allowed range: -32768.000000 - 32767.999985\r\n"));
     TEST_ASSERT_NULL(strstr(captureText(), "att_kp = 32768"));
 
@@ -156,7 +156,8 @@ static void test_q16_decimal_get_and_set(void)
     feedText("get att_ki\r\n");
     processAll();
 
-    TEST_ASSERT_NOT_NULL(strstr(captureText(), "att_ki = 0.020004\r\n"));
+    /* iNav 8.0 settings.yaml ahrs_dcm_ki 50 / imu.c 10000 */
+    TEST_ASSERT_NOT_NULL(strstr(captureText(), "att_ki = 0.005005\r\n"));
 
     fcConsoleStubClearCapture();
     feedText("set att_ki = 0.020004\r\n");
@@ -236,9 +237,9 @@ static void test_dump_and_set_star_use_decimal_q_values(void)
 
     feedText("dump\r\n");
     processAll();
-    processExtra(120);
+    processExtra(2000);
 
-    TEST_ASSERT_NOT_NULL(strstr(captureText(), "set att_kp = 0.500000\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(captureText(), "set att_kp = 0.199997\r\n"));
     TEST_ASSERT_NOT_NULL(strstr(captureText(),
                                 "set att_accel_lpf = 0.222229\r\n"));
     TEST_ASSERT_NOT_NULL(strstr(captureText(),
@@ -256,7 +257,7 @@ static void test_dump_and_set_star_use_decimal_q_values(void)
     processAll();
 
     TEST_ASSERT_NOT_NULL(strstr(captureText(),
-                                "att_kp = 0.500000 -32768.000000 32767.999985\r\n"));
+                                "att_kp = 0.199997 -32768.000000 32767.999985\r\n"));
     TEST_ASSERT_NOT_NULL(strstr(captureText(),
                                 "accel_scale_x = 0.999969 0.000000 0.999969\r\n"));
     TEST_ASSERT_NOT_NULL(strstr(captureText(),

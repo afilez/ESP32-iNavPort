@@ -12,9 +12,10 @@ Two references are unioned because neither tree is complete:
 
 * ``tools/reference/project-authority-settings.yaml`` - copy of the declared
   local authority (``/home/felix/Downloads/inav``), which knows the
-  receiver2/failsafe names but has no geozone code at all.
+  receiver2/failsafe names.
 * ``tools/reference/inav-8.0.0-settings.yaml`` - copy of the official
-  iNavFlight/inav tag 8.0.0, the only source of the 7 ``geozone_*`` names.
+  iNavFlight/inav tag 8.0.0, which knows names absent from the local
+  authority (for example ``nav_fw_pos_z_ff``).
 
 There is no name-only allowlist: a name must appear in one of the references.
 """
@@ -48,16 +49,10 @@ PROJECT_ONLY_NAMES: Tuple[str, ...] = (
     "failsafe_max_rx2",
 )
 
-# Names that only the official tag 8.0.0 knows; the project authority has no
-# geozone code.  The self-test proves the official reference resolves them.
+# Names that only the official tag 8.0.0 knows.  The self-test proves the
+# official reference resolves them.
 OFFICIAL_ONLY_NAMES: Tuple[str, ...] = (
-    "geozone_detection_distance",
-    "geozone_avoid_altitude_range",
-    "geozone_safe_altitude_distance",
-    "geozone_safehome_as_inclusive",
-    "geozone_safehome_zone_action",
-    "geozone_mr_stop_distance",
-    "geozone_no_way_home_action",
+    "nav_fw_pos_z_ff",
 )
 
 ROW_RE = r"\{\s*(\d+)u\s*,\s*\"([^\"]+)\"\s*\}"
@@ -221,14 +216,6 @@ def run_self_test(
     if not any("is not a setting" in problem for problem in renamed):
         failures.append("an unknown setting name was not reported")
 
-    geozone_renamed = validate(
-        mutated_name(text, "geozone_no_such_setting_xyz"), setting_names
-    )
-    if not any("is not a setting" in problem for problem in geozone_renamed):
-        failures.append(
-            "a geozone_-prefixed unknown name was not reported (exemption regressed)"
-        )
-
     project_names = names_by_source.get(str(PROJECT_REFERENCE), set())
     project_surface = [name for name in setting_names if name in project_names]
     missing_nav_fw = missing_group_names(text, project_surface, "nav_fw")
@@ -245,7 +232,7 @@ def run_self_test(
             print(f"self-test: FAIL: {failure}", file=sys.stderr)
         return 1
     print(
-        "self-test: OK (mutations detected, no geozone_ exemption, "
+        "self-test: OK (mutations detected, "
         f"{len(PROJECT_ONLY_NAMES)} project-only and "
         f"{len(OFFICIAL_ONLY_NAMES)} official-only names resolve through the union)"
     )
@@ -273,7 +260,7 @@ def explicit_settings_given(args: argparse.Namespace) -> bool:
 
 def resolve_group_settings_paths(args: argparse.Namespace) -> List[Path]:
     # Group completeness is measured against the project's declared authority;
-    # official-only settings (geozone) live outside these project groups.
+    # official-only settings live outside these project groups.
     if explicit_settings_given(args):
         return resolve_settings_paths(args)
     return [PROJECT_REFERENCE]

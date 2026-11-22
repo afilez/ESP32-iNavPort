@@ -38,9 +38,12 @@ int halConsoleWrite(const uint8_t *buf, int len)
     if (buf == NULL || len <= 0 || !s_ready) {
         return 0;
     }
-    /* USB Serial/JTAG accepts a bounded amount per call.  MSP replies such as
-     * MSP2_INAV_LOGIC_CONDITIONS are larger than that ring, so drain the whole
-     * frame instead of silently reporting only the first chunk. */
+    /* iNav drivers/serial_uart.c:258 uartWrite only copies into the TX ring
+     * buffer; it never waits for the wire.  The USB Serial/JTAG TX ring is
+     * 1024 bytes, enough for the largest reply, so a zero timeout queues a
+     * frame atomically and a full ring drops the remainder instead of blocking
+     * the caller (the caller is the 100 Hz SERIAL task, never the PID path).
+     */
     while (written < len) {
         size_t chunk = (size_t)(len - written);
         int n;
@@ -48,8 +51,7 @@ int halConsoleWrite(const uint8_t *buf, int len)
         if (chunk > 64u) {
             chunk = 64u;
         }
-        n = (int)usb_serial_jtag_write_bytes(buf + written, chunk,
-                                             pdMS_TO_TICKS(20));
+        n = (int)usb_serial_jtag_write_bytes(buf + written, chunk, 0);
         if (n <= 0) {
             break;
         }

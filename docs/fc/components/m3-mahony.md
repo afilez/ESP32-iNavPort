@@ -1,6 +1,6 @@
 # M3 — Mahony Complementary Filter
 
-Status: draft
+Status: implemented; current contract
 Layer: L2
 Milestone: V1
 Depends on: F1, M2
@@ -62,7 +62,7 @@ physical or normalized accessor explicitly.
 | `dtUs` | `uint32_t` | 1..50000 | 2 ms nominal |
 | `integral[i]` | `q16_t` | +-5 dps | accelerometer clamp |
 | `magIntegral[i]` | `q16_t` | +-0.4 dps | iNav magnetic anti-windup |
-| `kp`, `ki` | `q16_t` | 0..1 | defaults 32768, 1311 |
+| `kp`, `ki` | `q16_t` | 0 .. 32767 (0.49998 in Q16.16) | defaults 13107 (`kp`), 328 (`ki`) |
 
 ## 4. Behaviour
 
@@ -95,7 +95,17 @@ physical or normalized accessor explicitly.
   clamp. The resulting q15 error is rotated back with `quatRotateInverse()`.
 - Correction is applied continuously; yaw is never snapped to a measured
   heading.
-- Gains are Q16.16; `kp = 0.5` (32768), `ki = 0.02` (1311).
+- Gains are iNav's accelerometer AHRS gains: `ahrs_dcm_kp` 2000 and
+  `ahrs_dcm_ki` 50 (`src/main/fc/settings.yaml:1488-1497`), divided by 10000 at
+  configure time → 0.20 and 0.005 (`src/main/flight/imu.c:163-164`). In Q16.16
+  the project defaults are `ATTITUDE_KP_DEFAULT = 13107` and
+  `ATTITUDE_KI_DEFAULT = 328` (`main/attitude/attitude.c:28-29`), overridable
+  by the `att_kp` / `att_ki` parameters. The Q16.16 field tops out just below
+  0.5, while iNav's setting allows `UINT16_MAX` raw (6.5535); the factory value
+  is far inside the representable range.
+
+References: `src/main/fc/settings.yaml:1488-1497`,
+`src/main/flight/imu.c:163-164`, `:123-124`.
 
 ### 4.1 Magnetic declination
 
@@ -153,7 +163,7 @@ Test output, convergence plots, and SIL peak/RMS error.
 | # | Question | Default |
 |---|---|---|
 | 1 | Gain schedule for high rates | fixed gains in V1 |
-| 2 | Accel LPF cut-off | 20 Hz, alpha 7282 at 500 Hz |
+| 2 | Accel LPF cut-off | code default `ATTITUDE_ACCEL_LPF_DEFAULT 7282` (`main/attitude/attitude.c:31`); whether 7282 still equals a 20 Hz cut-off at the current 250 Hz rate is unverified (open check) |
 
 ## 10. Generation segments
 

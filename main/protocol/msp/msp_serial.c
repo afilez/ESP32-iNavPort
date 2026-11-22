@@ -115,18 +115,26 @@ static int mspPortWrite(mspPort_t *port, const uint8_t *buf, int len)
 }
 
 /*
- * HIL replies carry a 424-byte payload and must not stall the control slot, so
- * a transport that provides tryWrite uses it for MSP_SIMULATOR only.  Every
- * other command keeps the existing blocking transport semantics.
+ * HIL replies carry the simulator state and must not stall the control slot.
+ * A transport callback (the USB console) provides its own tryWrite; a UART
+ * MSP port has none, so route MSP_SIMULATOR through the all-or-nothing
+ * serialTryWrite() instead of the blocking serialWrite().  Every other
+ * command keeps the existing blocking transport semantics.
  */
 static void mspPortWriteFrame(mspPort_t *port, const uint8_t *buf, int len)
 {
     if (len <= 0) {
         return;
     }
-    if (port->packet.cmd == MSP_FC_SIMULATOR && port->tryWrite != NULL) {
-        (void)port->tryWrite(buf, len);
-        return;
+    if (port->packet.cmd == MSP_FC_SIMULATOR) {
+        if (port->tryWrite != NULL) {
+            (void)port->tryWrite(buf, len);
+            return;
+        }
+        if (port->transport == MSP_TRANSPORT_UART && port->identifier >= 0) {
+            (void)serialTryWrite((uint8_t)port->identifier, buf, len);
+            return;
+        }
     }
     (void)mspPortWrite(port, buf, len);
 }

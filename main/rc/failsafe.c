@@ -487,7 +487,7 @@ static bool failsafeCheckStickMotion(void)
 
     roll = (int32_t)rxGetChannelValue(0) - RC_CHANNEL_CENTER_US;
     pitch = (int32_t)rxGetChannelValue(1) - RC_CHANNEL_CENTER_US;
-    yaw = (int32_t)rxGetChannelValue(3) - RC_CHANNEL_CENTER_US;
+    yaw = (int32_t)rxGetChannelValue(RC_CHANNEL_YAW) - RC_CHANNEL_CENTER_US;
     totalRcDelta = (uint32_t)(roll < 0 ? -roll : roll);
     totalRcDelta += (uint32_t)(pitch < 0 ? -pitch : pitch);
     totalRcDelta += (uint32_t)(yaw < 0 ? -yaw : yaw);
@@ -753,6 +753,12 @@ void failsafeUpdateState(void)
                     failsafeSetActiveProcedure(
                         FAILSAFE_PROCEDURE_AUTO_LANDING);
                     failsafeActivate(FAILSAFE_LANDING);
+                    /* failsafe.c:534-536: start the emergency landing so the
+                     * LANDING phase sees EMERG_LAND_IN_PROGRESS instead of
+                     * falling through to DROP_IT. */
+                    if (navActivateForcedEmergLanding != NULL) {
+                        navActivateForcedEmergLanding();
+                    }
                     reprocessState = true;
                     break;
                 }

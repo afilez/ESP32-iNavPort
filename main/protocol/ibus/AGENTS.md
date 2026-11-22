@@ -20,6 +20,8 @@ ibus/
 ├── ibus_esc.c       # 7 ms 伺服帧、地址扫描、EXTV 轮询
 ├── ibus_master.h    # 主站传感器描述与查询 API
 ├── ibus_master.c    # 主站地址扫描、类型/测量轮询、链式多帧收集
+├── ibus_master_service.h # 附件主站门控（configure/init/process）
+├── ibus_master_service.c # 1 kHz ibus-master 任务体，不引用 RX 状态
 └── ibus_api.h       # 旧 API 头（未被引用，待合并）
 ```
 
@@ -34,6 +36,7 @@ ibus/
 | 主站结果 | `ibusMasterGetSensor()` / `ibusMasterGetValue()` |
 | IBUS2 从站 | `ibus_slave.c` (`ibusSlaveProcess`, `ibusSlaveGetChannels`) |
 | IBUS2 电调主站 | `ibus_esc.c` (`ibusEscProcess`, `ibusEscGetVoltage`) |
+| 附件主站门控 | `ibus_master_service.c` (`ibusMasterServiceConfigure/Init/Process`) |
 
 ## CONVENTIONS (IBUS 特有)
 | Pattern | Rule | Example |
@@ -51,27 +54,49 @@ ibus/
 - **测量应答**：`0xA0|addr` 按该地址 size 回 6 字节（2 字节值）或 8 字节（4 字节值），小端
 - **不再主动发送**：只有收到请求才应答
 - **轮询时限**：接收机约每 7–8 ms 询问一次，主循环需在此窗口内完成应答
+- **地址表所有权**：`main/bridge/ibus_telemetry.c` 持有 iNav
+  `SENSOR_ADDRESS_TYPE_LOOKUP`（16 行 `{type,size,value}`，
+  `ibus_shared.c:74-91`）及 `initIbusTelemetry()` 的 type 分支
+  （`telemetry/ibus.c:185-286`）；从站只负责 `type/size` 应答与 6/8 字节框架
+- **类型参数**：`ibus_telemetry_type`（默认 0，0..255）；bit7 = speed 标志，
+  bit0..6 = base type。类型 0..8 按 iNav 改写表；`GPS_LAT/GPS_LON/ALT4/GALT4`
+  行 `size=4`，其余 2。参数变化后表重建（`paramChangeCount()` 检测）
+- **值语义**：`dispatchMeasurementRequest()`（`ibus_shared.c:138-388`）移植到
+  同一模块：ARMED/MODE、ACC_Z、CURRENT、STATUS、ALT/ALT4、GALT/GALT4、
+  HEADING、DIST、COG、GPS_STATUS、GPS_LAT/LON 与 LAT1/LON1/LAT2/LON2、
+  SPE/SPEED、CLIMB、PRES、VSPEED、FUEL；无数据源写 0，不自行发明。
+  type 4 地址 11 / type 6 地址 9：运行时 `pitot_hardware=MSP` 或 HIL 空速
+  新鲜时选 VSPEED（cm/s，来自 MSP/HIL bridge），否则 PRES。
 
 ## HALF-DUPLEX MODEL
 - Half-duplex is a protocol/communication mode, not a single-wire or native
   controller requirement. See `docs/fc/uart-half-duplex-design.md`.
-- This IBUS path is the software-half-duplex reference: a normal full-duplex
-  UART, TX-done before echo accounting, and count-based echo discard.
+- This IBUS path is software half-duplex over a normal full-duplex UART: the
+  FC is an answer-only telemetry slave, parses every received byte, and never
+  drops a byte because it transmitted a response.
 - Bus direction and turnaround are owned by the external circuit / TARGET.
-  Firmware waits only for TX completion; it adds no fixed turnaround delay.
+  Firmware does not wait for TX completion and adds no fixed turnaround delay.
 - Do not model IBUS RX + telemetry as TX-only or as requiring
   `UART_MODE_RS485_HALF_DUPLEX`.
 
-## LOCAL ECHO (COUNT-BASED)
-- 单线总线会把发送帧回灌到 RX；发现回显与请求字节完全相同，不处理会自激
-- `sendFrame()` 写应答后先 `serialWaitTxDone()`（`serialWrite()` 只入队），
-  再把已写长度赋给 `ignoreRxBytes`
-- `ibusSlaveProcessState()` 每次 `serialRead()` 只取 1 字节：先按
-  `ignoreRxBytes` 递减丢弃，减到 0 后的字节才进解析器
-- 这是 iNav 8.0 `src/main/rx/ibus.c:191` 的
-  `rxBytesToIgnore = respondToIbusRequest(...)` 模型；不再做内容匹配或前缀回放
-- `serialWrite()` 写入不足 `len` 时不装回显计数，避免吞掉真实流量
-- 回显计数不改变总线收发切换；turnaround 属外部电路/TARGET，固件不实现固定延时
+## NO LOCAL ECHO FILTER
+- 硬件半双工 UART 不一定把自身 TX 回灌到 RX；C6/S3 是普通 UART 加开漏 TX，
+  是否回显取决于板级电路，不得假设。
+- 固件不做按发送长度计数丢弃，不做内容匹配，也不加转发延时；收到的每个字节
+  都进入解析器。
+- 遥测是共享总线上的 best-effort：SERVO/RX 帧优先，应答可能被抢占或丢失，
+  由接收机下一次轮询重试；固件不主动重发。
+- 禁止以“已发送 N 字节”为由丢弃任何 RX 字节。
+
+## TIMING
+- 字节间隔超过 500 µs 时丢弃未完成的解析缓冲（iNav
+  `src/main/rx/ibus.c:56,79` `IBUS_FRAME_GAP`，严格 `>`）；只清 `rxLen`，
+  不清通道、`servoCount`、`lastUpdateMs` 或遥测测量值。
+- 测量表刷新由 `rx-ibus` 1 kHz 服务（`main/rx/rx.c` `rxServiceIbus()`）拥有，
+  只要 iBUS RX 实例打开就运行，与 `PORT_FUNCTION_IBUS_MASTER` 解耦。
+  iNav 在启用 iBUS 遥测时把 `TASK_TELEMETRY` 重排到 500 µs；本机
+  `SCHEDULER_MAX_HZ` 为 1000，因此 1 kHz 只是当前最接近的可支持速率，
+  不是等价。改速率需带计时的硬件证据。
 
 ## MASTER (IBUS_MASTER)
 - IBUS 主站可绑定到任意业务 UART，115200，全双工；`FC_C6_GY87` 默认不绑定 IBUS 主站。
@@ -89,9 +114,10 @@ ibus/
   通道高字节的高半字节（iNav `ibus.c:171-178`）；17/18 不解析（`rcChannels_t`
   只有 16 槽）。
 - 应答：发现 `0x8X` 回显 4 字节；类型 `0x9X`、测量 `0xA0|addr` 按地址表 size 回 6/8 字节。
-  地址表与 iNav 8.0 `ibus_shared.c:74-91` 一致：1 = EXTV 电压（0.01 V），
-  2 = 温度（0.1 °C + 400 偏移），3 = STATUS（模式 + 卫星/定位/home/HDOP 打包），
-  15 = SPE（GNSS 地速 km/h），其余行同 iNav。
+  默认 type 0 的地址表与 iNav 8.0 `ibus_shared.c:74-91` 一致：1 = EXTV 电压
+  （0.01 V），2 = 温度（0.1 °C + 400 偏移），3 = STATUS（模式 + 卫星/定位/home/HDOP
+  打包），15 = SPE（GNSS 地速 km/h），其余行同 iNav；非 0 的
+  `ibus_telemetry_type` 会按 iNav `initIbusTelemetry()` 分支重写整张表。
   **收到有效请求立即在同一调用内写应答，固件不实现固定 turnaround 延时**；
   总线方向由外部电路/TARGET 负责。
 - `ibus_esc.*`：电调主站，115200，端口由运行时绑定决定。每 7 ms 发 32 字节伺服帧；帧后 3 ms
@@ -100,7 +126,7 @@ ibus/
   disarmed 时油门通道强制 `TARGET_THROTTLE_ZERO_US`；无有效通道时发 failsafe
   帧（油门 1000、ARM 1000、其余 1500）。
 - 接收机 SERVO 与 SENSOR 经两枚 1N4148 或到 UART0 RX；UART0 TX（开漏）只驱动
-  SENSOR；UART1 只接电调。本地回显按应答长度计数丢弃，不能吞掉紧随的下一请求。
+  SENSOR；UART1 只接电调。固件不按发送长度丢弃 RX 字节。
 - `main/bridge/ibus_telemetry.*` 把电池/温度/姿态/电流/GNSS/导航数据写入从站 16 地址测量集
   （iNav `ibus_shared.c:151-375`）；这是唯一连接 IBUS 遥测与项目数据源的模块。
 
@@ -108,14 +134,20 @@ ibus/
 - 从站 16 地址表与 2/4 字节应答：主机单测通过（`test_rx_ibus`，含地址 2/15、4 字节覆盖、
   发现回显、越界忽略）；改造前的台架扫描（addr=1、type=0x7E）已不适用，新表未上硬件台架。
 - 主站：模拟链式多传感器单测通过；真实富斯电调/传感器链尚未验证。
-- IBUS2：目标构建通过（bin 0x375d0）；`ibus_slave_tests` 14 项、`ibus_esc_tests`
-  15 项、`ibus_dual_endpoint_tests` 5 项全过。硬件台架尚未验证。
+- IBUS2：目标构建通过；`test_rx_ibus` 21 项全过，含无回显 telemetry→servo 帧、
+  响应样式噪声重同步、重复应答下 servo 计数递增；`test_ibus_telemetry` 24 项全过，
+  覆盖 type 0/3/5/7/8 表、ARMED/MODE、ACC_Z、4 字节行与 GNSS 值。
+  `ibus_telemetry_type` 的默认值/范围与存储 round-trip 由 `test_param_defaults`
+  和 `test_storage` 覆盖。硬件台架尚未验证。
 
 ## KNOWN ISSUES
-- 半双工单线的本地回显按计数丢弃；总线 turnaround 由外部电路/TARGET 负责，
-  固件不实现固定延时。改单线时必须确认外部方向电路的释放时序。
-- IBUS2 的 SENSOR 总线是开漏单线，从站依赖计数回显过滤；实际接收机请求/应答时序、
-  二极管或波形、真实电调链均待台架验证。
+- iBUS SENSOR 总线由接收机轮询；SERVO/RX 帧有优先级，应答可能丢失，
+  遥测更新率在 16 通道帧下可能偏低。这是总线仲裁的预期结果，固件不重发。
+- 默认 type 0 表的地址 0 是 iNav 保留的内部电压行（value NONE，回 0）；
+  非默认 `ibus_telemetry_type` 的真实发射机/接收机组合尚未上硬件台架。
+- 硬件是否把自身 TX 回灌到 RX 取决于板级电路；固件按无回显模型解析全部
+  字节，不依赖也不假设回显。真实接收机请求/应答时序、二极管波形与
+  真实电调链仍待台架验证。
 - iNav 与 Betaflight/EdgeTX 的类型表在 0x0B 之后不一致；0x7E 三边一致。
 - 主站未接入真实链；若实际传感器把多个传感器的类型/计数打包在**同一地址的单帧**内，
   需要抓取真实帧后扩展解析。

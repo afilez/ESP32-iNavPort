@@ -1,6 +1,6 @@
 # OSD renderer gap — what the port actually draws
 
-Recorded: 2026-11-04
+Updated: 2026-11-19 (original record 2026-11-04)
 Reference: `/home/felix/Downloads/inav` (iNav 8.0.0)
 Target: `FC_C6_GY87`
 
@@ -8,11 +8,12 @@ Target: `FC_C6_GY87`
 
 The OSD **element table** is a faithful copy of iNav 8.0.0: 160 enum entries,
 zero index differences. The **renderer** is not: `renderItem()` in
-`main/osd/osd.c` implements 14 of the 159 elements. The remaining 145 can be
-placed in a layout, are transmitted to the Configurator, and are streamed to
-the X-Plane HIL through the MSP_SIMULATOR reply (`writeSimulatorOsd()`,
-`msp_fc.c:3266`, 400-byte OSD segment). They then stay blank forever because no
-case exists. For some of them a data source already exists but is never read;
+`main/osd/osd.c` currently has 29 `OSD_*` cases against the 167-entry
+`OSD_ITEM_COUNT` table (the 2026-11-04 record had 14 of 159; the table and
+renderer have grown). The remaining elements can be placed in a layout, are
+transmitted to the Configurator, and are streamed to the X-Plane HIL through
+the MSP_SIMULATOR reply (`writeSimulatorOsd()`, `msp_fc.c:3266`, 400-byte OSD
+segment). They then stay blank forever because no case exists. For some of them a data source already exists but is never read;
 for others no accessor exists at all.
 
 This is a port-coverage gap, not a protocol mismatch. Layout editing is
@@ -22,9 +23,9 @@ therefore capable of producing an OSD that looks almost empty.
 
 | Metric | Value |
 |---|---|
-| Elements declared | 159 |
-| Elements rendered | **14** |
-| Elements never rendered | **145 (91.2 %)** |
+| Elements declared | 167 (`OSD_ITEM_COUNT`) |
+| Elements rendered | **29** (`case OSD_*` in `renderItem`) |
+| Elements never rendered | **138 (82.6 %)** |
 
 Rendered: `RSSI_VALUE`, `MAIN_BATT_VOLTAGE`, `CROSSHAIRS`, `ARTIFICIAL_HORIZON`,
 `THROTTLE_POS`, `CURRENT_DRAW`, `MAH_DRAWN`, `ONTIME_FLYTIME`, `FLYMODE`,
@@ -56,7 +57,7 @@ Rendered: `RSSI_VALUE`, `MAIN_BATT_VOLTAGE`, `CROSSHAIRS`, `ARTIFICIAL_HORIZON`,
 
 ```bash
 # Elements rendered by renderItem()
-grep -oE 'case OSD_[A-Z0-9_]+' main/osd/osd.c | sort -u | wc -l   # 14
+grep -oE 'case OSD_[A-Z0-9_]+' main/osd/osd.c | sort -u | wc -l   # 29
 
 # Elements declared, minus the sentinel
 python3 - <<'PY'
@@ -64,11 +65,11 @@ import re
 src = open('main/osd/osd.h').read()
 body = re.search(r'typedef enum \{(.*?)\}\s*osdItem_e;', src, re.S).group(1)
 names = re.findall(r'^\s*(OSD_[A-Z0-9_]+)\s*(?:=[^,]*)?,', body, re.M)
-print(len([n for n in names if n != 'OSD_ITEM_COUNT']))   # 159
+print(len([n for n in names if n != 'OSD_ITEM_COUNT']))   # 167
 PY
 
-# Enumeration comparison against iNav 8.0.0 (expect: local 159, inav8 159,
-# mismatches 0)
+# Enumeration comparison against iNav 8.0.0 (expect: local 167; the iNav
+# parser below is historical and needs revalidation before quoting a count)
 python3 - <<'PY'
 import re
 def items(path, enum):

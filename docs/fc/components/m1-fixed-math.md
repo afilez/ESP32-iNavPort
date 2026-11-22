@@ -1,6 +1,6 @@
 # M1 — Attitude Math Utilities
 
-Status: draft
+Status: implemented; current contract
 Layer: L1
 Milestone: V1
 Depends on: F1
@@ -71,7 +71,7 @@ can exceed the type range.
 ## 8. Acceptance evidence
 
 `test_attitude_math` output and the static check from
-`04-foundation-bootstrap.md` §8.
+`docs/archive/fc/04-foundation-bootstrap.md` §8.
 
 ## 9. Open questions
 

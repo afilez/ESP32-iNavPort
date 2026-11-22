@@ -5,6 +5,11 @@ Layer: L2
 Milestone: V0 (P2a), V2 (P2b)
 Depends on: H2, P1; P2b also depends on C1 and (for `save`) C2
 
+> Appendix A is a **V1 snapshot**, not the current command matrix. Several
+> rows marked "stub" have since been implemented (`safehome`, `serial`, `smix`,
+> `servo`, `calib`, and others). Use the command table in
+> `main/cli/console.c` and the current tests as the authority.
+
 This document is self-contained. A generation session must be able to implement
 a segment from this file alone.
 
@@ -16,9 +21,9 @@ duplicating buffers or dropping MSP frames.
 The console has two jobs:
 
 1. Keep the existing `$M` (MSP v1) and `$X` (MSP v2) routing unchanged.
-2. Provide an iNav 7.1.0-RC1-compatible CLI surface on the same byte stream.
+2. Provide an iNav 8.0.0-compatible CLI surface on the same byte stream.
 
-The CLI contract in this document is derived from the local iNav 7.1.0-RC1 source
+The CLI contract in this document is derived from the local iNav 8.0.0 source
 (`src/main/fc/cli.c`) as recorded in
 `docs/fc/evidence/P2/inav-cli-facts.md`. Every output literal below is taken
 from that facts file; the iNav source line is cited in Appendix A. Values marked
@@ -70,7 +75,7 @@ Non-responsibilities:
 typedef bool (*consoleCmdFn)(int argc, char **argv);
 
 bool consoleInit(void);
-void consoleProcess(void);              /* called from housekeeping */
+void consoleProcess(void);              /* called from the 100 Hz serial task */
 int  consoleWrite(const uint8_t *buf, int len);
 bool consoleRegisterCommand(const char *name, consoleCmdFn fn,
                             const char *help);
@@ -326,7 +331,7 @@ In P2a the six deferred names (`get`, `set`, `dump`, `diff`, `defaults`,
 stable from the first segment. P2b replaces those six handlers with the real
 implementations. Until P2b they return `### ERROR: unavailable\r\n`.
 
-Commands not present in iNav 7.1.0-RC1 (`board_name`, `board_align`, `boot`, `flash`,
+Commands not present in iNav 8.0.0 (`board_name`, `board_align`, `boot`, `flash`,
 `mixer`) are **not registered**. Typing one produces the unknown-command error.
 They must not be invented.
 
@@ -763,7 +768,7 @@ Scope:
 - Do not include C1 headers; no real parameter commands (the six deferred names
   are placeholders).
 - Do not register `board_name`, `board_align`, `boot`, `flash`; these four are
-  absent from iNav 7.1.0-RC1 and from the command table. `mixer` is project-specific and
+  absent from iNav 8.0.0 and from the command table. `mixer` is project-specific and
   IS registered (`cmdMixer`); see Appendix B.
 
 Acceptance: `test_console` passes; no C1 dependency; MSP regression passes.
@@ -808,7 +813,7 @@ new strings are from §5 and the facts file.
 | Backspace accepts `byte == 8 \|\| byte == 127` and no echo | Accept only `0x7F`; echo `"\010 \010"`; ignore `0x08` (§4.3) |
 | `if (strcmp(argv[0], "#") == 0)` enters CLI as a text line | No `#` text command. `#` is handled at byte level before line editing (§4.1) |
 | `s_mspMode` enters on any `$` and leaves only on complete frame | Keep `$M`/`$X` routing, but CLI mode disables MSP until exit (§4.6) |
-| `consoleInit` registers only `help`, `version`, `status` | Register all 65 commands: 58 iNav-derived plus 7 project-specific; 43 are `cmdStub` placeholders and 22 have real handlers; names in the "Absent in iNav 7.1.0-RC1" table are not registered, except `mixer` (Appendix A) |
+| `consoleInit` registers only `help`, `version`, `status` | Register all 65 commands: 58 iNav-derived plus 7 project-specific; 43 are `cmdStub` placeholders and 22 have real handlers; names in the "Absent in iNav 8.0.0" table are not registered, except `mixer` (Appendix A) |
 | `consoleRegisterCommand` help strings `"list commands"`, `"show version"`, `"show status"` | Store the iNav help suffix, e.g. `""` for `help`, `" - show version"` for `version`, `" - show status"` for `status` (§3.4) |
 
 ## Appendix A — Full command matrix
@@ -828,72 +833,72 @@ emits no success output. Error `E` is exactly
 
 | Command | Syntax | Success output | Error output | Data dependency | Status | Segment | iNav source |
 |---|---|---|---|---|---|---|---|
-| `adjrange` | no table grammar (`NULL`) | — | `E` | none in V1 (adjustment model absent) | stub: iNav-style error | P2a | `cli.c:4276` |
-| `assert` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4278` |
-| `aux` | `<index> <permanent mode id> <aux channel> <range start> <range end>` or `operator [OR\|AND]` | 12 lines `aux <slot> <permanentId> <auxChannel> <startUs> <endUs> <active\|idle>` then `aux operator OR\|AND` (§5.10) | `### ERROR: invalid aux argument, slot cleared\r\n` (§5.10) | `fc/rc_modes.h` activation table | implemented now | P2a | `cli.c:4280`, `712-753` |
-| `batch` | `start \| end` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4282` |
-| `beeper` | `list` or `<+\|->[name]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4285` |
-| `bind_rx` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4289` |
-| `bootlog` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4292` |
-| `color` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4295` |
-| `mode_color` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4296` |
-| `cli_delay` | `Delay in ms` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4298` |
-| `defaults` | none; optional `noreboot` | normal: `Resetting to defaults\r\nRebooting` (IDLE, no prompt); `noreboot`: `Resetting to defaults` + `P` | none | `C1 paramDefaults` | deferred to C1 | P2b | `cli.c:4299`, `3506`, `3516` |
-| `dfu` | none | — | `E` | none in V1 (reset hook absent) | stub: iNav-style error | P2a | `cli.c:4300` |
-| `diff` | `[master\|battery_profile\|profile\|rates\|all] {showdefaults}` | master skeleton §5.5, only changed `set` lines | `E` for unsupported scope | `C1 paramCount/paramAt` | deferred to C1 | P2b | `cli.c:4301`, `4214` |
-| `dump` | `[master\|battery_profile\|profile\|rates\|all] {showdefaults}` | master skeleton §5.5 | `E` for unsupported scope | `C1 paramCount/paramAt` | deferred to C1 | P2b | `cli.c:4303`, `4209` |
-| `eleres_bind` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4306` |
-| `exit` | none | `\r\nLeaving CLI mode, unsaved changes lost.\r\n\r\nRebooting` | none | none | implemented now | P2a | `cli.c:4308`, `3252-3270` |
-| `feature` | `list` or `<+\|->[name]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4309`, `2905` |
-| `blackbox` | `list` or `<+\|->[name]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4313` |
-| `flash_erase` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4318` |
-| `flash_info` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4319` |
-| `flash_read` | `<length> <address>` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4321` |
-| `flash_write` | `<address> <message>` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4322` |
-| `fwapproach` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4326` |
-| `get` | `[name]`; no name = all | `<name> = <value>\r\n<range>\r\n\r\n` | `### ERROR: Invalid name\r\n` | `C1 paramCount/paramAt` | deferred to C1 | P2b | `cli.c:4328`, `3520-3554` |
-| `gpspassthrough` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4330` |
-| `help` | none; args ignored | `<name><help suffix>\r\n` for all rows | none | command table | implemented now | P2a | `cli.c:4332`, `4402-4418` |
-| `led` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4334` |
-| `ledpinpwm` | `[<value>]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4335` |
-| `map` | `[<map>]` (4 chars from `AERT`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4337`, `3168-3197` |
-| `memory` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4338` |
-| `mmix` | `reset` or `<index> <throttle> <roll> <pitch> <yaw>` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4339`, `1098-1140` |
-| `motor` | `<index> [<value>]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4340` |
-| `msc` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4342` |
-| `play_sound` | `[<index>]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4344` |
-| `profile` | `[<index>]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4345` |
-| `battery_profile` | `[<index>]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4347` |
-| `mixer_profile` | `[<index>]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4349` |
-| `resource` | none; args ignored | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4351` |
-| `rxrange` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4352` |
-| `safehome` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4354` |
-| `save` | none | `Saving\r\nRebooting` (IDLE, no prompt) | none (batch warnings unreachable) | `C1 paramVersion`; `C2` persist | deferred to C1 | P2b | `cli.c:4356`, `3482` |
-| `serial` | `<id> [<functionMask>\|+<function>\|-<function>] [mspBaud] [gpsBaud] [telemetryBaud] [peripheralBaud]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4357`, `791-880` |
-| `serialpassthrough` | `<id> [baud] [mode] : passthrough to serial` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4359` |
-| `servo` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4361` |
-| `logic` | `<rule> <enabled> <activatorId> <operation> <operand A type> <operand A value> <operand B type> <operand B value> <flags>` or `reset` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4363` |
-| `gvar` | `<gvar> <default> <min> <max>` or `reset` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4367` |
-| `pid` | `<#> <enabled> <setpoint type> <setpoint value> <measurement type> <measurement value> <P gain> <I gain> <D gain> <FF gain>` or `reset` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4371` |
-| `osd_custom_elements` | `<#> <part0 type> <part0 value> <part1 type> <part1 value> <part2 type> <part2 value> <visibility type> <visibility value> <text>` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4375` |
-| `set` | `[<name>=<value>]`; no arg or `*` = all | `<name> set to <value>`; no arg: `Current settings:\r\n...` | `### ERROR: Invalid value. <range>\r\n\r\n` or `### ERROR: Invalid name\r\n` | `C1 paramGet/paramSet` | deferred to C1 | P2b | `cli.c:4380`, `3556-3662` |
-| `smix` | `<rule> <servo> <source> <rate> <speed> <conditionId>` or `reset` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4381` |
-| `sd_info` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4385` |
-| `status` | none; args ignored | five-line subset §5.2 | none | build macros, `platformMillis()` | implemented now | P2a | `cli.c:4387`, `3674-3890` |
-| `tasks` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4388` |
-| `temp_sensor` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4390` |
-| `version` | none; args ignored | exact two lines in §5.2 | none | build macros | implemented now | P2a | `cli.c:4392`, `3922-3937` |
-| `wp` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4394` |
-| `osd_layout` | `[<layout> [<item> [<col> <row> [<visible>]]]]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4397` |
-| `timer_output_mode` | `[<timer> [<AUTO\|MOTORS\|SERVOS>]]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4399` |
+| `adjrange` | no table grammar (`NULL`) | — | `E` | none in V1 (adjustment model absent) | stub: iNav-style error | P2a | `cli.c:4758` |
+| `assert` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4760` |
+| `aux` | `<index> <permanent mode id> <aux channel> <range start> <range end>` or `operator [OR\|AND]` | 12 lines `aux <slot> <permanentId> <auxChannel> <startUs> <endUs> <active\|idle>` then `aux operator OR\|AND` (§5.10) | `### ERROR: invalid aux argument, slot cleared\r\n` (§5.10) | `fc/rc_modes.h` activation table | implemented now | P2a | `cli.c:4762`, `712-753` |
+| `batch` | `start \| end` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4764` |
+| `beeper` | `list` or `<+\|->[name]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4767` |
+| `bind_rx` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4771` |
+| `bootlog` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4774` |
+| `color` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4777` |
+| `mode_color` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4778` |
+| `cli_delay` | `Delay in ms` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4780` |
+| `defaults` | none; optional `noreboot` | normal: `Resetting to defaults\r\nRebooting` (IDLE, no prompt); `noreboot`: `Resetting to defaults` + `P` | none | `C1 paramDefaults` | deferred to C1 | P2b | `cli.c:4781`, `3506`, `3516` |
+| `dfu` | none | — | `E` | none in V1 (reset hook absent) | stub: iNav-style error | P2a | `cli.c:4782` |
+| `diff` | `[master\|battery_profile\|profile\|rates\|all] {showdefaults}` | master skeleton §5.5, only changed `set` lines | `E` for unsupported scope | `C1 paramCount/paramAt` | deferred to C1 | P2b | `cli.c:4783`, `4214` |
+| `dump` | `[master\|battery_profile\|profile\|rates\|all] {showdefaults}` | master skeleton §5.5 | `E` for unsupported scope | `C1 paramCount/paramAt` | deferred to C1 | P2b | `cli.c:4785`, `4209` |
+| `eleres_bind` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4788` |
+| `exit` | none | `\r\nLeaving CLI mode, unsaved changes lost.\r\n\r\nRebooting` | none | none | implemented now | P2a | `cli.c:4790`, `3252-3270` |
+| `feature` | `list` or `<+\|->[name]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4791`, `2905` |
+| `blackbox` | `list` or `<+\|->[name]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4795` |
+| `flash_erase` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4800` |
+| `flash_info` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4801` |
+| `flash_read` | `<length> <address>` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4804` |
+| `flash_write` | `<address> <message>` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4805` |
+| `fwapproach` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4819` |
+| `get` | `[name]`; no name = all | `<name> = <value>\r\n<range>\r\n\r\n` | `### ERROR: Invalid name\r\n` | `C1 paramCount/paramAt` | deferred to C1 | P2b | `cli.c:4821`, `3520-3554` |
+| `gpspassthrough` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4823` |
+| `help` | none; args ignored | `<name><help suffix>\r\n` for all rows | none | command table | implemented now | P2a | `cli.c:4828`, `4402-4418` |
+| `led` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4830` |
+| `ledpinpwm` | `[<value>]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4831` |
+| `map` | `[<map>]` (4 chars from `AERT`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4833`, `3168-3197` |
+| `memory` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4834` |
+| `mmix` | `reset` or `<index> <throttle> <roll> <pitch> <yaw>` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4835`, `1098-1140` |
+| `motor` | `<index> [<value>]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4836` |
+| `msc` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4838` |
+| `play_sound` | `[<index>]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4840` |
+| `profile` | `[<index>]` | — | `E` | none in V1 | stub: iNav-style error | P2a | no `CLI_COMMAND_DEF` in 8.0 `cli.c` |
+| `battery_profile` | `[<index>]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4843` |
+| `mixer_profile` | `[<index>]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4842` |
+| `resource` | none; args ignored | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4844` |
+| `rxrange` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4845` |
+| `safehome` | `<index> <enabled> <lat> <lon>` / `reset` | safehome rows | `### ERROR` | `nav/safehome.c` | implemented now | P2a | `cli.c:4847` |
+| `save` | none | `Saving\r\nRebooting` (IDLE, no prompt) | none (batch warnings unreachable) | `C1 paramVersion`; `C2` persist | deferred to C1 | P2b | `cli.c:4849`, `3482` |
+| `serial` | `<id> [<functionMask>\|+<function>\|-<function>] [mspBaud] [gpsBaud] [telemetryBaud] [peripheralBaud]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4850`, `791-880` |
+| `serialpassthrough` | `<id> [baud] [mode] : passthrough to serial` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4852` |
+| `servo` | no table grammar (`NULL`) | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4854` |
+| `logic` | `<rule> <enabled> <activatorId> <operation> <operand A type> <operand A value> <operand B type> <operand B value> <flags>` or `reset` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4856` |
+| `gvar` | `<gvar> <default> <min> <max>` or `reset` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4860` |
+| `pid` | `<#> <enabled> <setpoint type> <setpoint value> <measurement type> <measurement value> <P gain> <I gain> <D gain> <FF gain>` or `reset` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4864` |
+| `osd_custom_elements` | `<#> <part0 type> <part0 value> <part1 type> <part1 value> <part2 type> <part2 value> <visibility type> <visibility value> <text>` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4869` |
+| `set` | `[<name>=<value>]`; no arg or `*` = all | `<name> set to <value>`; no arg: `Current settings:\r\n...` | `### ERROR: Invalid value. <range>\r\n\r\n` or `### ERROR: Invalid name\r\n` | `C1 paramGet/paramSet` | deferred to C1 | P2b | `cli.c:4874`, `3556-3662` |
+| `smix` | `<rule> <servo> <source> <rate> <speed> <conditionId>` or `reset` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4875` |
+| `sd_info` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4879` |
+| `status` | none; args ignored | five-line subset §5.2 | none | build macros, `platformMillis()` | implemented now | P2a | `cli.c:4882`, `3674-3890` |
+| `tasks` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4883` |
+| `temp_sensor` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4886` |
+| `version` | none; args ignored | exact two lines in §5.2 | none | build macros | implemented now | P2a | `cli.c:4888`, `3922-3937` |
+| `wp` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4891` |
+| `osd_layout` | `[<layout> [<item> [<col> <row> [<visible>]]]]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4895` |
+| `timer_output_mode` | `[<timer> [<AUTO\|MOTORS\|SERVOS>]]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4900` |
 
-### Absent in iNav 7.1.0-RC1 — do not register
+### Absent in iNav 8.0.0 — do not register
 
 | Name | iNav evidence | Contract action |
 |---|---|---|
 | `board_name` | no match in `src/main`; no `CLI_COMMAND_DEF("board_name", ...)` | not registered; unknown-command error |
 | `board_align` | no match in `src/main`; no `CLI_COMMAND_DEF("board_align", ...)` | not registered; unknown-command error |
-| `boot` | only `bootlog` exists (`cli.c:4292`); no `boot` command | not registered; unknown-command error |
+| `boot` | no `CLI_COMMAND_DEF` in 8.0 `cli.c` | not registered; unknown-command error |
 | `flash` | only `flash_erase`/`flash_info`/`flash_read`/`flash_write`; no bare `flash` | not registered; unknown-command error |
 | `mixer` | only `mmix`/`smix`/`mixer_profile`; no bare `mixer` | registered anyway as a project-specific command (` - show per-channel mixer table`); see Appendix B |
 
@@ -979,16 +984,24 @@ commands carry their own strings.
 Listing: `serial <port> <mask> <mspBaud> <gpsBaud> <telemetryBaud>
 <peripheralBaud>` with rates, including the LP port 3. Set:
 `serial <port> <mask> [<msp> <gps> <telemetry> <peripheral>]`, plus iNav-style
-`+<bit>` / `-<bit>` on the mask. The whole table is validated before commit, so
-an invalid row leaves both RAM and the legacy mirrors unchanged. Errors use the
-existing `### ERROR:` prefix: parse error, invalid port ID, port 3 fixed,
-invalid/unknown mask, duplicate primary function, incompatible share, baud not
-in table. There is no success ACK; changes stay in RAM until `save`. `set
-serial_port_*` is rejected as read-only and must use `serial`.
+`+<bit>` / `-<bit>` on the mask. The mask is numeric only: decimal, `0x`-prefixed
+hex (the `strtoul` base is 0) or the `+bit` / `-bit` form. Function names are
+not accepted. The whole table is validated before commit, so an invalid row
+leaves both RAM and the legacy mirrors unchanged. Errors use the existing
+`### ERROR:` prefix: parse error, invalid port ID, read-only USB VCP row,
+invalid/unknown mask (including more than two functions), disallowed sharing,
+duplicate function, baud not in table. There is no success ACK; changes stay in
+RAM until `save`. `set serial_port_*` is rejected as read-only and must use
+`serial`.
 
 The r71 host importer (`tools/inav_import.py`) emits exactly this row:
 `serial <port> <mask> <msp> <gps> <telemetry> <peripheral>` with decimal mask
 and table baud rates. It emits no inversion field because this CLI has none;
-inversion is fixed by the RX provider. Port 3 is never written: a matching
-fixed-MSP line is reported and skipped, any other port-3 line is rejected.
-See `docs/fc/inav-cli-compat.md` section 3.3 for the full map.
+inversion is fixed by the RX provider. Port 3 is an ordinary runtime row:
+a line for it is applied like any other port. Baud rates come only from the
+table in `main/config/port_config.c`. See `docs/fc/inav-cli-compat.md`
+section 3.3 for the full map.
+
+`consoleProcess()` runs in the 100 Hz `serial` task (`serialSlot()` in
+`main/fc_main.c`), which also owns `mspSerialProcess()`; the control slot does
+not pump MSP or the console.

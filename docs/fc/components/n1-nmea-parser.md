@@ -1,6 +1,6 @@
 # N1 — NMEA Parser
 
-Status: draft
+Status: implemented; current contract
 Layer: L1
 Milestone: V5
 Depends on: H4

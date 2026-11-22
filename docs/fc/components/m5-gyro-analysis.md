@@ -9,21 +9,23 @@ Depends on: F1 (fixed-point primitives), H3 (monotonic time), C1 (parameters)
 
 | Public symbol | iNav reference (path:line) | Difference |
 |---|---|---|
-| `gyroAnalysisState_t` | `inav-6.0/src/main/flight/gyroanalyse.h:30` | `reshape`: float buffers become `q15_t`/`q31_t`; same field intent |
-| `gyroPeak_t` | `inav-6.0/src/main/flight/gyroanalyse.h:58` | `rename`: `peak_t` -> `gyroPeak_t`, `float value` -> `q15_t` |
-| `GYRO_FFT_WINDOW_SIZE` | `inav-6.0/src/main/flight/gyroanalyse.h:32` | `rename`: `FFT_WINDOW_SIZE`, same value 64 |
-| `GYRO_NOTCH_PEAK_COUNT` | `inav-6.0/src/main/flight/dynamic_gyro_notch.h:36` | `rename`: `DYN_NOTCH_PEAK_COUNT`, same value 3 |
-| `gyroAnalysisPush` | `inav-6.0/src/main/flight/gyroanalyse.c:104` | `rename`: `gyroDataAnalysePush`, same push-one-sample semantics |
-| `gyroAnalysisStep` | `inav-6.0/src/main/flight/gyroanalyse.c:114` | `rename`: `gyroDataAnalyse`, one step per gyro cycle |
-| `gyroAnalysisInit` | `inav-6.0/src/main/flight/gyroanalyse.c:72` | `rename`: `gyroDataAnalyseStateInit` |
-| `gyroNotchConfig_t` | `inav-6.0/src/main/fc/settings.yaml:272` | `reshape`: `dynamic_gyro_notch_*` settings collected into one struct |
-| `biquadFilter_t` | `inav-6.0/src/main/common/filter.h:43` | `reshape`: coefficients `q31_t` instead of `float` |
-| `pt1Filter_t` | `inav-6.0/src/main/common/filter.h:24` | `same` shape, `q15_t` state |
+| `gyroAnalysisState_t` | `inav/src/main/flight/gyroanalyse.h:30` | `reshape`: float buffers become `q15_t`/`q31_t`; same field intent |
+| `gyroPeak_t` | `inav/src/main/flight/gyroanalyse.h:58` | `rename`: `peak_t` -> `gyroPeak_t`, `float value` -> `q15_t` |
+| `GYRO_FFT_WINDOW_SIZE` | `inav/src/main/flight/gyroanalyse.h:32` | `rename`: `FFT_WINDOW_SIZE`, same value 64 |
+| `GYRO_NOTCH_PEAK_COUNT` | `inav/src/main/flight/dynamic_gyro_notch.h:36` | `rename`: `DYN_NOTCH_PEAK_COUNT`, same value 3 |
+| `gyroAnalysisPush` | `inav/src/main/flight/gyroanalyse.c:104` | `rename`: `gyroDataAnalysePush`, same push-one-sample semantics |
+| `gyroAnalysisStep` | `inav/src/main/flight/gyroanalyse.c:114` | `rename`: `gyroDataAnalyse`, one step per gyro cycle |
+| `gyroAnalysisInit` | `inav/src/main/flight/gyroanalyse.c:72` | `rename`: `gyroDataAnalyseStateInit` |
+| `gyroNotchConfig_t` | `inav/src/main/fc/settings.yaml:312` | `reshape`: `dynamic_gyro_notch_*` settings collected into one struct |
+| `biquadFilter_t` | `inav/src/main/common/filter.h:45` | `reshape`: coefficients `q31_t` instead of `float` |
+| `pt1Filter_t` | `inav/src/main/common/filter.h:26` | `same` shape, `q15_t` state |
 | 64-point Q15 radix-2 FFT | — | `CUSTOM`; `D19`: iNav uses CMSIS-DSP float, which has no C6 counterpart. Implemented as a 32-point packed complex FFT plus the real-FFT split |
 | 16-entry W32 + 33-entry W64 Q15 twiddle tables | — | `CUSTOM`; `D19`, generated at compile time |
 
-The FFT is independently implemented from the radix-2 definition. No iNav or
-CMSIS source is copied (iNav is GPL, this repository is MIT).
+The FFT is written from the radix-2 definition; no iNav or CMSIS source is
+copied for it. (Licence note: this repository is GPL-3.0, the same licence as
+iNav; the earlier "this repository is MIT" statement in this document was wrong.
+Copying is permitted, and the FFT simply did not need a reference.)
 
 ## 1. Purpose
 
@@ -273,8 +275,8 @@ stage (`CFFT`) extrapolates to ~8-16 us, inside the 20 us step budget.
 **HIL status: V1-7b PASS (2026-10-27).** The `-O2` board run measured 9.042 us
 per stage (threshold 20 us), 1.8% of the 6 ms three-axis window (threshold 3%),
 and a 250 Hz centre held at 250 Hz for four consecutive 128-cycle windows. The
-debug (`-Og`) build is not used for performance acceptance. Raw capture:
-`docs/fc/evidence/V1/V1-7b-record.md`.
+current build is `-O2`; the historical `-Og` figures are not used for performance
+acceptance. Raw capture: `docs/fc/evidence/V1/V1-7b-record.md`.
 
 ## 9. Open questions
 
@@ -311,8 +313,8 @@ host-validated core; r63 adds configuration, persistence and the call path.
 ### 11.1 Parameters
 
 The five `dynamic_gyro_notch_*` settings are appended to the C1 table with
-iNav 7.1.0-RC1 names, defaults and bounds
-(`inav-6.0/src/main/fc/settings.yaml:272-304`). `dynamic_gyro_notch_mode`
+iNav 8.0.0 names, defaults and bounds
+(`inav/src/main/fc/settings.yaml:282-314`). `dynamic_gyro_notch_mode`
 is a lookup table with iNav's spellings (`settings.yaml:184-186`).
 
 | Parameter | Type | Min | Max | Default | Runtime use |
@@ -365,8 +367,8 @@ order is roll, pitch, yaw.
 
 ### 11.3 Sample-rate caveat
 
-The service pushes at the physical sensor cadence, currently 500 Hz
-(`FC_SENSOR_HZ`). `GYRO_ANALYSIS_SAMPLE_RATE_HZ` remains the 2 kHz design point
+The service pushes at the physical sensor cadence, currently 250 Hz
+(`FC_IMU_HZ`). `GYRO_ANALYSIS_SAMPLE_RATE_HZ` remains the 2 kHz design point
 because rebinding it is a build-time definition (`main/CMakeLists.txt`), which
 r63 is not allowed to change. FFT bin mapping and the notch biquad share that
 constant, so the digital attenuation works, but the frequency labels reported

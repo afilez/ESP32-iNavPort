@@ -100,7 +100,7 @@ gps_ublox_use_glonass, gps_min_sats, gps_ublox_nav_hz`
 | iNav 消费者 | iNav 行为 | 本仓库 | 状态 |
 |---|---|---|---|
 | `telemetry/crsf.c:208-219,471-476` | 有 GPS feature 就发 GPS 帧；高度取估计位置 Z | `telemetry/crsf_telem.c` | 偏差：无 fix 不发帧；高度取 GPS alt |
-| `telemetry/ibus_shared.c:141-149,234-242` | fix 0/2D/3D 映射、home、HDOP | `bridge/ibus_telemetry.c` | 部分：无 fix 全零，缺 home/HDOP 语义 |
+| `telemetry/ibus_shared.c:141-149,234-242` | fix 0/2D/3D 映射、home、HDOP | `bridge/ibus_telemetry.c` | 已实现（host）：SENSOR_GPS 通信门控、fix 0/2D/3D、home 500、HDOP*10；无通信时 status 仅 mode |
 | `telemetry/ltm.c`、`hott.c`、`mavlink.c`、`smartport.c`、`srxl.c`、`ghst.c`、`jetiexbus.c`、`sbus2.c`、`sim.c` | 各自 GPS 字段 | 本仓库未实现这些遥测 | N/A |
 
 ### 3.4 OSD/LED/Dashboard

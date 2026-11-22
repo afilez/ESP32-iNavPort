@@ -273,7 +273,7 @@ UBX 驱动内部把 u-blox 单位转换为本仓库单位（alt → mm、速度 
 | 构建 | `FC_C6_GY87`、`FC_S3_GY87` |
 | 台架 | NMEA 接收机、u-blox M8/M9/M10 各一轮（接线由硬件方确认） |
 | 上位机 | Configurator 8.0.1：provider 4 项、GPS 页、统计页、卫星页 |
-| 文档 | `inav-provenance-audit.md` 的旧树注为 iNav 7.1.0-RC1；`n1/n2/n3` 状态更新；本方案状态更新 |
+| 文档 | `docs/archive/fc/inav-provenance-audit.md` 的旧树注为 iNav 8.0.0；`n1/n2/n3` 状态更新；本方案状态更新 |
 
 ---
 

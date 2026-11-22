@@ -1006,7 +1006,7 @@ bool sensorBusInit(void)
     return s_initResult;
 }
 
-void sensorBusProcess500Hz(void)
+void sensorBusProcessImu(void)
 {
     if (!s_initialized) {
         return;
@@ -1023,15 +1023,38 @@ void sensorBusProcess500Hz(void)
     }
 
     imuService();
+}
+
+void sensorBusProcessSlow(void)
+{
+    if (!s_initialized) {
+        return;
+    }
+
+    /* Same init/HIL gate as sensorBusProcessImu(): the injected samples are
+     * the only sensor source while HITL owns them. */
+    if (hilIsActive()) {
+        return;
+    }
+
     baroService();
     magService();
+}
+
+void sensorBusProcess500Hz(void)
+{
+    /* Compatibility entry point: keeps the historical single-callback order
+     * (IMU first, then the slow devices) for existing host tests and callers.
+     * The firmware runs the two halves from separate scheduled tasks. */
+    sensorBusProcessImu();
+    sensorBusProcessSlow();
 }
 
 void sensorBusProcess10Hz(void)
 {
     /* Retired: baroService() only advances a conversion that the 250 Hz slot
      * already polls inside its 5-27 ms read window
-     * (docs/fc/sensor-sampling-loop-decoupling.md section 2 and decision 2). */
+     * (docs/archive/fc/sensor-sampling-loop-decoupling.md section 2 and decision 2). */
 }
 
 bool sensorBusGetImu(imuSample_t *out)
@@ -1113,6 +1136,30 @@ bool sensorBusGetMagNormalized(magNormalizedSample_t *out)
 const sensorHealth_t *sensorBusHealth(void)
 {
     return &s_health;
+}
+
+static bool configured(const char *name)
+{
+    int32_t value = 0;
+
+    return paramGet(name, &value) && value != SENSOR_HARDWARE_NONE;
+}
+
+bool sensorBusHardwareHealthy(void)
+{
+    if (hilIsActive()) {
+        return true;
+    }
+    if (configured("acc_hardware") && !s_health.imuPresent) {
+        return false;
+    }
+    if (configured("baro_hardware") && !s_health.baroPresent) {
+        return false;
+    }
+    if (configured("mag_hardware") && !s_health.magPresent) {
+        return false;
+    }
+    return true;
 }
 
 bool sensorBusGetStatus(sensorDevice_t device, sensorStatus_t *out)

@@ -3,8 +3,11 @@
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "driver/mcpwm_prelude.h"
+#include "soc/ledc_struct.h"
 
 #include <string.h>
+
+ledc_dev_t LEDC;
 
 typedef struct {
     bool used;
@@ -37,6 +40,7 @@ static mock_obj_t s_generators[MOCK_PWM_MCPWM_CHANNELS];
 static int s_ledcStops;
 static int s_gpioResets;
 static int s_pulseWrites;
+static uint32_t s_ledcDutySnapshot[MOCK_PWM_LEDC_CHANNELS];
 static bool s_gpioSeen[32];
 
 static bool s_failLedcTimer;
@@ -86,6 +90,8 @@ void mockPwmReset(void)
     memset(s_comparators, 0, sizeof(s_comparators));
     memset(s_generators, 0, sizeof(s_generators));
     memset(s_gpioSeen, 0, sizeof(s_gpioSeen));
+    memset(&LEDC, 0, sizeof(LEDC));
+    memset(s_ledcDutySnapshot, 0, sizeof(s_ledcDutySnapshot));
     s_ledcStops = 0;
     s_gpioResets = 0;
     s_pulseWrites = 0;
@@ -124,7 +130,10 @@ int mockPwmLedcPin(uint8_t channel)
 
 uint32_t mockPwmLedcDuty(uint8_t channel)
 {
-    return channel < MOCK_PWM_LEDC_CHANNELS ? s_ledcDuty[channel] : 0;
+    if (channel >= MOCK_PWM_LEDC_CHANNELS) {
+        return 0;
+    }
+    return LEDC.channel_group[0].channel[channel].duty.duty >> 4;
 }
 
 int mockPwmLedcTimerIndex(uint8_t channel)
@@ -202,12 +211,22 @@ uint32_t mockPwmMcpwmPeriodTicks(uint8_t index)
 
 int mockPwmPulseWrites(void)
 {
-    return s_pulseWrites;
+    int writes = s_pulseWrites;
+
+    for (uint8_t ch = 0; ch < MOCK_PWM_LEDC_CHANNELS; ch++) {
+        if (mockPwmLedcDuty(ch) != s_ledcDutySnapshot[ch]) {
+            writes++;
+        }
+    }
+    return writes;
 }
 
 void mockPwmResetPulseWrites(void)
 {
     s_pulseWrites = 0;
+    for (uint8_t ch = 0; ch < MOCK_PWM_LEDC_CHANNELS; ch++) {
+        s_ledcDutySnapshot[ch] = mockPwmLedcDuty(ch);
+    }
 }
 
 int mockPwmLedcStops(void)
@@ -259,6 +278,8 @@ esp_err_t ledc_channel_config(const ledc_channel_config_t *config)
         s_ledcConfigured[channel] = true;
         s_ledcPin[channel] = config->gpio_num;
         s_ledcDuty[channel] = config->duty;
+        LEDC.channel_group[0].channel[channel].duty.duty =
+            config->duty << 4;
         s_ledcTimerOfChannel[channel] = (int)config->timer_sel;
     }
     return ESP_OK;
@@ -270,6 +291,7 @@ esp_err_t ledc_set_duty(ledc_mode_t speed_mode, ledc_channel_t channel, uint32_t
     s_pulseWrites++;
     if (channel >= 0 && channel < MOCK_PWM_LEDC_CHANNELS) {
         s_ledcDuty[channel] = duty;
+        LEDC.channel_group[0].channel[channel].duty.duty = duty << 4;
     }
     return ESP_OK;
 }
@@ -288,6 +310,7 @@ esp_err_t ledc_stop(ledc_mode_t speed_mode, ledc_channel_t channel, uint32_t idl
     if (channel >= 0 && channel < MOCK_PWM_LEDC_CHANNELS) {
         s_ledcConfigured[channel] = false;
         s_ledcDuty[channel] = 0;
+        LEDC.channel_group[0].channel[channel].duty.duty = 0;
         s_ledcStops++;
     }
     return ESP_OK;

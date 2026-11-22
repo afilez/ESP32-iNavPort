@@ -62,7 +62,7 @@ static bool levelTrimSticksDeflected(void)
     profile = controlRateProfileActive();
     roll = getAxisRcCommand((int16_t)rc->us[0], profile->stabilized.rcExpo8, 0);
     pitch = getAxisRcCommand((int16_t)rc->us[1], profile->stabilized.rcExpo8, 0);
-    yaw = getAxisRcCommand((int16_t)rc->us[3],
+    yaw = getAxisRcCommand((int16_t)rc->us[RC_CHANNEL_YAW],
                            profile->stabilized.rcYawExpo8, 0);
     return roll > LEVEL_TRIM_STICK_DEADBAND ||
            roll < -LEVEL_TRIM_STICK_DEADBAND ||

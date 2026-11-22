@@ -280,6 +280,27 @@ static uint16_t clampPulse(uint16_t us)
     return us;
 }
 
+/*
+ * iBUS servo frames are wire-ordered A, E, T, R (channel 3 is throttle).  The
+ * canonical rcChannels_t is iNav A, E, R, T, so the first four slots are
+ * reordered when emulating the receiver; auxiliary slots are positional.
+ */
+static uint16_t frameChannelUs(const rcChannels_t *channels, uint8_t index)
+{
+    switch (index) {
+    case 0:
+        return channels->us[RC_CHANNEL_ROLL];
+    case 1:
+        return channels->us[RC_CHANNEL_PITCH];
+    case 2:
+        return channels->us[RC_CHANNEL_THROTTLE];
+    case 3:
+        return channels->us[RC_CHANNEL_YAW];
+    default:
+        return channels->us[index];
+    }
+}
+
 static void buildServoFrame(const rcChannels_t *channels, bool armed,
                             uint32_t now, uint8_t frame[IBUS_ESC_FRAME_LEN])
 {
@@ -302,7 +323,7 @@ static void buildServoFrame(const rcChannels_t *channels, bool armed,
         }
     } else {
         for (uint8_t i = 0; i < IBUS_ESC_SERVO_CHANNELS; i++) {
-            values[i] = clampPulse(channels->us[i]);
+            values[i] = clampPulse(frameChannelUs(channels, i));
         }
         if (!armed && throttle < IBUS_ESC_SERVO_CHANNELS) {
             values[throttle] = IBUS_ESC_THROTTLE_ZERO_US;
@@ -419,7 +440,7 @@ bool ibusEscInit(void)
     s_initialized = false;
     s_portIdentifier = (uint8_t)SERIAL_PORT_NONE;
 
-    usage = serialFindFirstByFunction(PORT_FUNCTION_IBUS_ESC);
+    usage = serialFindFirstByFunction(PORT_FUNCTION_IBUS_MASTER);
     if (usage == NULL) {
         return false;
     }

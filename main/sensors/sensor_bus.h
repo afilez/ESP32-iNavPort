@@ -44,6 +44,10 @@
 
 #define SENSOR_PITOT_MSP 6
 
+/* iNav sensors/rangefinder.h:24-37; only the ported drivers are selectable. */
+#define SENSOR_RANGEFINDER_MSP  3
+#define SENSOR_RANGEFINDER_FAKE 8
+
 #define SENSOR_I2C_SPEED_400KHZ 0
 #define SENSOR_I2C_SPEED_800KHZ 1
 #define SENSOR_I2C_SPEED_100KHZ 2
@@ -76,7 +80,8 @@ static inline bool sensorHardwarePitotSupported(uint8_t id)
 
 static inline bool sensorHardwareRangeSupported(uint8_t id)
 {
-    return id == SENSOR_HARDWARE_NONE;
+    return id == SENSOR_HARDWARE_NONE || id == SENSOR_RANGEFINDER_MSP ||
+           id == SENSOR_RANGEFINDER_FAKE;
 }
 
 static inline bool sensorHardwareOpflowSupported(uint8_t id)
@@ -148,8 +153,16 @@ typedef struct {
  * a no-op returning the first result. */
 bool sensorBusInit(void);
 
-/* 500 Hz entry point: read the IMU, advance the barometer state machine and
- * service the 50 Hz magnetometer slot. */
+/* IMU/attitude entry point: read the IMU once per call. */
+void sensorBusProcessImu(void);
+
+/* Slow-sensor entry point: advance the barometer state machine (100 ms starts,
+ * read polled) and service the 20 ms magnetometer slot. */
+void sensorBusProcessSlow(void);
+
+/* Compatibility entry point: sensorBusProcessImu() followed by
+ * sensorBusProcessSlow(), preserving the historical single-callback order.
+ * Firmware callers use the two split entry points. */
 void sensorBusProcess500Hz(void);
 
 /* 10 Hz entry point used by the housekeeping schedule. */
@@ -183,6 +196,10 @@ bool sensorBusSetMagAlign(int32_t align);
 
 /* Never NULL; the returned storage is owned by the bus. */
 const sensorHealth_t *sensorBusHealth(void);
+
+/* iNav isHardwareHealthy() for the bus-owned sensors: a configured but absent
+ * device is a hardware failure.  HIL substitutes the simulator. */
+bool sensorBusHardwareHealthy(void);
 
 /* Copy the diagnostic snapshot for one device. Returns false for a NULL
  * output or an unknown device index; never reports a sample for a device that

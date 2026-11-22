@@ -1,6 +1,6 @@
 # N4 — Waypoint Math
 
-Status: draft
+Status: implemented; current contract
 Layer: L1
 Milestone: V5
 Depends on: N3

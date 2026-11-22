@@ -33,7 +33,6 @@
 #include "hal_storage.h"
 #include "led/led_config.h"
 #include "nav/fw_autoland.h"
-#include "nav/geozone.h"
 #include "nav/mission.h"
 #include "nav/safehome.h"
 
@@ -73,117 +72,10 @@ __attribute__((weak)) void fwAutolandApproachReset(void)
 
 /*
  * Narrow storage fixtures link storage.c without the nav owners.  The firmware
- * supplies the strong implementations from nav/geozone_config.c and
- * nav/safehome.c; these weak fallbacks mirror their wire encoding so the
- * container round-trip stays testable where those objects are not linked.
+ * supplies the strong safehome implementation from nav/safehome.c; this weak
+ * fallback mirrors its wire encoding so the container round-trip stays testable
+ * where that object is not linked.
  */
-static int32_t paramOr(const char *name, int32_t fallback)
-{
-    int32_t value = fallback;
-
-    (void)paramGet(name, &value);
-    return value;
-}
-
-static uint16_t paramOrU16(const char *name, int32_t fallback)
-{
-    int32_t value = paramOr(name, fallback);
-
-    return value > (int32_t)UINT16_MAX ? (uint16_t)UINT16_MAX : (uint16_t)value;
-}
-
-__attribute__((weak)) size_t
-geoZoneConfigStorageBlob(uint8_t *out, size_t capacity)
-{
-    if (out == NULL || capacity < GEOZONE_CONFIG_BLOB_SIZE) {
-        return 0;
-    }
-    memset(&geoZoneConfig, 0, sizeof(geoZoneConfig));
-    geoZoneConfig.fenceDetectionDistance =
-        (uint32_t)paramOr("geozone_detection_distance", 50000);
-    geoZoneConfig.avoidAltitudeRange =
-        paramOrU16("geozone_avoid_altitude_range", 5000);
-    geoZoneConfig.safeAltitudeDistance =
-        paramOrU16("geozone_safe_altitude_distance", 1000);
-    geoZoneConfig.nearestSafeHomeAsInclusivZone =
-        paramOr("geozone_safehome_as_inclusive", 0) != 0;
-    geoZoneConfig.safeHomeFenceAction =
-        (uint8_t)paramOr("geozone_safehome_zone_action", 0);
-    geoZoneConfig.copterFenceStopDistance =
-        (uint32_t)paramOr("geozone_mr_stop_distance", 15000);
-    geoZoneConfig.noWayHomeAction =
-        (uint8_t)paramOr("geozone_no_way_home_action", 0);
-    memcpy(out, &geoZoneConfig, GEOZONE_CONFIG_BLOB_SIZE);
-    return GEOZONE_CONFIG_BLOB_SIZE;
-}
-
-__attribute__((weak)) bool
-geoZoneConfigStorageLoad(const uint8_t *in, size_t length)
-{
-    if (in == NULL || length != GEOZONE_CONFIG_BLOB_SIZE) {
-        geoZoneConfigReset();
-        return false;
-    }
-    memcpy(&geoZoneConfig, in, GEOZONE_CONFIG_BLOB_SIZE);
-    (void)paramSet("geozone_detection_distance",
-                   (int32_t)geoZoneConfig.fenceDetectionDistance, NULL);
-    (void)paramSet("geozone_avoid_altitude_range",
-                   (int32_t)geoZoneConfig.avoidAltitudeRange, NULL);
-    (void)paramSet("geozone_safe_altitude_distance",
-                   (int32_t)geoZoneConfig.safeAltitudeDistance, NULL);
-    (void)paramSet("geozone_safehome_as_inclusive",
-                   geoZoneConfig.nearestSafeHomeAsInclusivZone ? 1 : 0, NULL);
-    (void)paramSet("geozone_safehome_zone_action",
-                   (int32_t)geoZoneConfig.safeHomeFenceAction, NULL);
-    (void)paramSet("geozone_mr_stop_distance",
-                   (int32_t)geoZoneConfig.copterFenceStopDistance, NULL);
-    (void)paramSet("geozone_no_way_home_action",
-                   (int32_t)geoZoneConfig.noWayHomeAction, NULL);
-    return true;
-}
-
-__attribute__((weak)) size_t geoZonesStorageBlob(uint8_t *out,
-                                                 size_t capacity)
-{
-    if (out == NULL || capacity < GEOZONES_BLOB_SIZE) {
-        return 0;
-    }
-    memcpy(out, geoZonesConfig, GEOZONES_BLOB_SIZE);
-    return GEOZONES_BLOB_SIZE;
-}
-
-__attribute__((weak)) bool geoZonesStorageLoad(const uint8_t *in,
-                                               size_t length)
-{
-    if (in == NULL || length != GEOZONES_BLOB_SIZE) {
-        geoZonesConfigReset();
-        return false;
-    }
-    memcpy(geoZonesConfig, in, GEOZONES_BLOB_SIZE);
-    return true;
-}
-
-__attribute__((weak)) size_t geoZoneVerticesStorageBlob(uint8_t *out,
-                                                        size_t capacity)
-{
-    if (out == NULL || capacity < GEOZONE_VERTICES_BLOB_SIZE) {
-        return 0;
-    }
-    memcpy(out, geoZoneVertices, GEOZONE_VERTICES_BLOB_SIZE);
-    return GEOZONE_VERTICES_BLOB_SIZE;
-}
-
-__attribute__((weak)) bool geoZoneVerticesStorageLoad(const uint8_t *in,
-                                                      size_t length)
-{
-    if (in == NULL || length != GEOZONE_VERTICES_BLOB_SIZE) {
-        geoZoneVerticesReset();
-        return false;
-    }
-    memcpy(geoZoneVertices, in, GEOZONE_VERTICES_BLOB_SIZE);
-    return true;
-}
-
 __attribute__((weak)) navSafeHome_t safeHomeConfig[MAX_SAFE_HOMES];
 
 __attribute__((weak)) size_t safehomeStorageBlob(uint8_t *out, size_t capacity)
@@ -245,8 +137,8 @@ __attribute__((weak)) void safehomeReset(void)
 _Static_assert(STORAGE_HEADER_SIZE + STORAGE_WORST_CASE_PAYLOAD_MAX <=
                    STORAGE_BLOB_MAX,
                "worst-case payload exceeds the blob ceiling");
-_Static_assert(STORAGE_PG_WIRE_BYTES == 7292u,
-               "22 PG blocks must occupy 7116 + 22*8 bytes");
+_Static_assert(STORAGE_PG_WIRE_BYTES == 4728u,
+               "19 PG blocks must occupy 4576 + 19*8 bytes");
 _Static_assert(WAYPOINT_MISSION_STORAGE_BLOB_SIZE == WAYPOINT_MISSION_BLOB_SIZE,
                "mission block width drifted from nav/mission.h");
 _Static_assert(FW_APPROACH_STORAGE_BLOB_SIZE ==
@@ -372,16 +264,8 @@ static const storagePgBlock_t s_pgBlocks[STORAGE_PG_BLOCK_COUNT] = {
      * id; 59 is unassigned in iNav 8.0 parameter_group_ids.h. */
     {59, 1, FW_AUTOLAND_APPROACH_BLOB_SIZE, fwAutolandApproachStorageBlob,
      fwAutolandApproachStorageLoad, fwAutolandApproachReset},
-    /* iNav PG_GEOZONE_CONFIG (1042), PG_GEOZONES (1043),
-     * PG_GEOZONE_VERTICES (1044) and PG_NAV_SAFEHOMES (1026) do not fit the
-     * 1-byte wire id; 60..63 are unassigned in iNav 8.0
-     * parameter_group_ids.h. */
-    {60, 1, GEOZONE_CONFIG_BLOB_SIZE, geoZoneConfigStorageBlob,
-     geoZoneConfigStorageLoad, geoZoneConfigReset},
-    {61, 1, GEOZONES_BLOB_SIZE, geoZonesStorageBlob, geoZonesStorageLoad,
-     geoZonesConfigReset},
-    {62, 1, GEOZONE_VERTICES_BLOB_SIZE, geoZoneVerticesStorageBlob,
-     geoZoneVerticesStorageLoad, geoZoneVerticesReset},
+    /* iNav PG_NAV_SAFEHOMES (1026) does not fit the 1-byte wire id; 63 is
+     * unassigned in iNav 8.0 parameter_group_ids.h. */
     {63, 1, SAFEHOME_BLOB_SIZE, safehomeStorageBlob, safehomeStorageLoad,
      safehomeReset},
 };
@@ -395,26 +279,6 @@ static uint16_t fullPayloadLength(void)
     }
     return (uint16_t)(2u + STORAGE_V16_BLOB_LENGTH(count) + 4u +
                       STORAGE_PG_WIRE_BYTES);
-}
-
-/*
- * Append-only parameter tables make an older blob a strict prefix of the
- * current value array.  Derive the stored count from the layout instead of
- * requiring today's paramCount(): adding receiver_type must not discard a
- * valid v14/v15/v16 blob written before that append.
- */
-static int storedParamCount(uint16_t storedLength, size_t blockBytes)
-{
-    uint16_t valueBytes;
-
-    if (storedLength < blockBytes) {
-        return -1;
-    }
-    valueBytes = (uint16_t)(storedLength - blockBytes);
-    if ((valueBytes % STORAGE_VALUE_SIZE) != 0u) {
-        return -1;
-    }
-    return (int)(valueBytes / STORAGE_VALUE_SIZE);
 }
 
 static bool buildPayload(uint8_t *payload, uint16_t length)
@@ -540,7 +404,7 @@ typedef struct {
     bool hasSerialBlock;
     bool hasRx2Block;
     bool hasLegacyBlock;
-} legacyLayout_t;
+} storagePayloadLayout_t;
 
 /*
  * Layout of the embedded version-16 segment, which is the internal layout of
@@ -549,19 +413,18 @@ typedef struct {
  * paramCount() because a mismatch makes the blob a different format, not a
  * shorter table.
  */
-static bool decodeLegacyLayout(uint16_t version, uint16_t storedLength,
-                               legacyLayout_t *layout)
+static bool decodeCurrentPayload(uint16_t version, uint16_t storedLength,
+                               storagePayloadLayout_t *layout)
 {
+    int count = paramCount();
+
     memset(layout, 0, sizeof(*layout));
 
-    if (version != STORAGE_VERSION_V16) {
+    if (version != STORAGE_VERSION_V16 || count <= 0 ||
+        storedLength != (uint16_t)STORAGE_V16_BLOB_LENGTH(count)) {
         return false;
     }
-    layout->storedCount =
-        storedParamCount(storedLength, STORAGE_V16_BLOB_LENGTH(0));
-    if (layout->storedCount < 0) {
-        return false;
-    }
+    layout->storedCount = count;
     layout->hasLogicBlock = true;
     layout->hasLedBlock = true;
     layout->hasSerialBlock = true;
@@ -575,8 +438,8 @@ static bool decodeLegacyLayout(uint16_t version, uint16_t storedLength,
  * same table row.  No other blob shape reaches this function: the caller has
  * already required the stored row count to equal paramCount().
  */
-static bool applyLegacyPayload(const uint8_t *payload,
-                               const legacyLayout_t *layout)
+static bool applyCurrentPayload(const uint8_t *payload,
+                               const storagePayloadLayout_t *layout)
 {
     int32_t values[STORAGE_MAX_PARAMS];
     const size_t paramBytes =
@@ -636,7 +499,7 @@ static bool applyLegacyPayload(const uint8_t *payload,
     return true;
 }
 
-static bool buildLegacySegment(uint8_t *segment, uint16_t length)
+static bool buildParamSegment(uint8_t *segment, uint16_t length)
 {
     uint16_t paramLength = paramPayloadLength();
     size_t offset;
@@ -757,6 +620,7 @@ static bool loadPGBlockRegion(const uint8_t *in, size_t length)
             ++s_blockResetCount;
         } else if (!block->load(in + offset + STORAGE_PG_HEADER_SIZE,
                                 blockLength)) {
+            block->reset();
             ++s_blockResetCount;
         }
         offset += (size_t)STORAGE_PG_HEADER_SIZE + blockLength;
@@ -857,7 +721,7 @@ bool storageLoad(void)
     {
         uint16_t legacyLength;
         uint32_t legacyCrc;
-        legacyLayout_t layout;
+        storagePayloadLayout_t layout;
 
         if (storedLength < 2u + 4u) {
             return rejectLoad();
@@ -873,18 +737,34 @@ bool storageLoad(void)
         if (crc32(payload + 2u, legacyLength) != legacyCrc) {
             return rejectLoad();
         }
-        if (!decodeLegacyLayout(STORAGE_VERSION_V16, legacyLength, &layout)) {
-            return rejectLoad();
-        }
         /*
-         * A current-version blob must carry exactly today's table: a stored
-         * row count from an older table would shift every value.  Reject
-         * instead of reading positionally.
+         * iNav resets a PG whose record version does not match and keeps the
+         * other PG records.  This parameter/logic/LED/serial segment is one
+         * versioned unit: a differing row count resets that unit, while the
+         * independent PG block region is still allowed to load.  No stored
+         * parameter value is read when the row count differs.
          */
-        if (layout.storedCount != paramCount()) {
+        if (legacyLength !=
+            (uint16_t)STORAGE_V16_BLOB_LENGTH(paramCount())) {
+            paramDefaults();
+            logicConditionsInit();
+            ledConfigInit();
+            mspLegacyConfigInit();
+            portConfigInit();
+            pgResetAll();
+            if (!loadPGBlockRegion(payload + 2u + legacyLength + 4u,
+                                   (size_t)storedLength - 2u - legacyLength -
+                                       4u)) {
+                return rejectLoad();
+            }
+            pidProfilesControllerTypeStoreToParam();
+            ++s_blockResetCount;
+            return true;
+        }
+        if (!decodeCurrentPayload(STORAGE_VERSION_V16, legacyLength, &layout)) {
             return rejectLoad();
         }
-        if (!applyLegacyPayload(payload + 2u, &layout)) {
+        if (!applyCurrentPayload(payload + 2u, &layout)) {
             return rejectLoad();
         }
 
@@ -921,7 +801,7 @@ static bool storageWrite(bool force)
     }
 
     writeU16(payload, legacyLength);
-    if (!buildLegacySegment(payload + 2u, legacyLength)) {
+    if (!buildParamSegment(payload + 2u, legacyLength)) {
         ++s_errorCount;
         return false;
     }
@@ -985,7 +865,7 @@ uint32_t storageCrc(void)
     }
 
     writeU16(payload, legacyLength);
-    if (!buildLegacySegment(payload + 2u, legacyLength)) {
+    if (!buildParamSegment(payload + 2u, legacyLength)) {
         return 0;
     }
     return crc32(payload, 2u + legacyLength);

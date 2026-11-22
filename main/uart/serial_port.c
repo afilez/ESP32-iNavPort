@@ -8,15 +8,6 @@
 static serialPortUsage_t s_usage[PORT_CONFIG_PORT_COUNT];
 static bool s_initialized;
 
-static bool sharedPair(portFunction_t a, portFunction_t b)
-{
-    /* iNav's allowed sharing for this port model: MSP with the IBUS telemetry
-     * function.  TELEMETRY_IBUS maps to PORT_FUNCTION_IBUS_ESC, so the pair is
-     * expressed with the local function enum. */
-    return (a == PORT_FUNCTION_MSP && b == PORT_FUNCTION_IBUS_ESC) ||
-           (a == PORT_FUNCTION_IBUS_ESC && b == PORT_FUNCTION_MSP);
-}
-
 void serialInit(void)
 {
     for (uint8_t i = 0; i < PORT_CONFIG_PORT_COUNT; ++i) {
@@ -93,7 +84,7 @@ bool serialOpen(uint8_t identifier, portFunction_t function, uint32_t baud,
 
     slot = &s_usage[identifier];
     if (slot->function != PORT_FUNCTION_NONE) {
-        if (slot->function == function || sharedPair(slot->function, function)) {
+        if (slot->function == function) {
             if (usageOut != NULL) {
                 *usageOut = slot;
             }
@@ -184,6 +175,18 @@ int serialWrite(uint8_t identifier, const uint8_t *data, int len)
         return 0;
     }
     return serialPlatformWrite(identifier, slot->handle, data, len);
+}
+
+int serialTryWrite(uint8_t identifier, const uint8_t *data, int len)
+{
+    serialPortUsage_t *slot = serialFindUsage(identifier);
+
+    if (slot == NULL || slot->function == PORT_FUNCTION_NONE ||
+        slot->handle == SERIAL_PORT_NONE ||
+        slot->commMode == SERIAL_COMM_SIMPLEX_RX || data == NULL || len <= 0) {
+        return 0;
+    }
+    return serialPlatformTryWrite(identifier, slot->handle, data, len);
 }
 
 bool serialWaitTxDone(uint8_t identifier, uint32_t timeoutMs)

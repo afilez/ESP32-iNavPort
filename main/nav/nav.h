@@ -51,6 +51,12 @@ typedef enum {
  * RTH_INITIALIZE, then RTH_CLIMB_TO_SAFE_ALT or directly RTH_HEAD_HOME, then
  * RTH_LOITER_PRIOR_TO_LANDING and RTH_LANDING.  This project keeps the public
  * mode as NAV_RTH/NAV_LOITER and exposes the altitude-flow phase separately.
+ * LANDING follows navOnEnteringState_NAV_STATE_RTH_LANDING
+ * (navigation.c:1803-1880): a fixed wing hands over to FW autoland when the
+ * safehome approach is configured (navigation.c:1826-1857), otherwise it
+ * descends towards the RTH_HOME_FINAL_LAND elevation.  FINISHED is
+ * RTH_FINISHING/RTH_FINISHED (navigation.c:1883-1905), entered on
+ * STATE(LANDING_DETECTED).
  */
 typedef enum {
     NAV_RTH_PHASE_IDLE = 0,
@@ -58,13 +64,14 @@ typedef enum {
     NAV_RTH_PHASE_CLIMB,
     NAV_RTH_PHASE_HEAD_HOME,
     NAV_RTH_PHASE_LOITER,
-    NAV_RTH_PHASE_LANDING
+    NAV_RTH_PHASE_LANDING,
+    NAV_RTH_PHASE_FINISHED
 } navRthPhase_t;
 
 /*
  * iNav 8.0 NAV_STATE_SEND_TO_INITALIZE / _IN_PROGESS / _FINISHED
  * (navigation.c:1196-1245, 2567-2635).  SEND_TO is activated only by the
- * geozone fence actions; it is an internal FSM phase, never a navState_t and
+ * internal fence actions; it is an internal FSM phase, never a navState_t and
  * never selectable through navSetMode().  The official misspelling
  * "INITALIZE" is not copied here because this enum is a project surface.
  */
@@ -77,7 +84,7 @@ typedef enum {
 
 /*
  * iNav 8.0 posControl.sendTo (navigation_private.h "sendTo" block): the
- * target the geozone action state machine fills in before it calls
+ * target the internal action state machine fills in before it calls
  * navSendToActivate().  Positions are local centimetres (northCm/eastCm),
  * altCm is centimetres above home (positive up), ranges are centimetres and
  * lockStickTimeMs is milliseconds.
@@ -139,6 +146,10 @@ bool navigationIsBlockingArming(void);
 /* iNav navigation.c:4466-4480 navArmingBlocker_e bits, reduced to what this
  * build can report. */
 #define NAV_ARMING_BLOCKER_MISSING_GPS_FIX (1u << 0)
+/* navigation.h:295 NAV_ARMING_BLOCKER_FIRST_WAYPOINT_TOO_FAR. */
+#define NAV_ARMING_BLOCKER_FIRST_WAYPOINT_TOO_FAR (1u << 1)
+/* navigation.h:294 NAV_ARMING_BLOCKER_NAV_IS_ALREADY_ACTIVE. */
+#define NAV_ARMING_BLOCKER_NAV_IS_ALREADY_ACTIVE (1u << 2)
 
 /*
  * Bitmask form of the arming gate.  Zero when no navigation mode is configured
@@ -185,12 +196,30 @@ bool navRthGetAltitudeTarget(int32_t *targetAltCm);
 navRthPhase_t navRthGetPhase(void);
 
 /*
+ * navigation.c:1868-1876: the no-approach RTH landing ramp.  Returns a
+ * positive descent speed for an altitude above home.
+ */
+int32_t navRthLandingDescentRateCmS(int32_t altitudeCm);
+
+/*
+ * True only on the no-approach RTH landing path: RTH active, LANDING phase,
+ * FW autoland not active.  Reports the positive descent speed stored by the
+ * last navUpdate(); the caller feeds -rate to the climb controller.
+ */
+bool navGetLandingDescentRateCmS(int32_t *descentCms);
+
+/*
  * iNav posControl.desiredState.pos.z for the active navigation state.  RTH
  * returns the RTH phase target; NAV_WP returns the leg altitude profile; a
  * non-RTH NAV_LOITER returns the altitude captured at entry.  False means the
  * current state has no altitude target (MANUAL) or none has been captured.
  */
 bool navGetAltitudeTargetCm(int32_t *targetAltCm);
+
+/* navigation.c:3674-3689: nav_max_altitude clamps a climb-rate request.
+ * RTH and waypoint-enforced altitude are exempt.  Returns climbCms
+ * unchanged when the limit is off or does not apply. */
+int32_t navLimitClimbRateCms(int32_t climbCms, int32_t currentAltCm);
 
 /* iNav nav_wp_radius in centimetres (default 100). */
 int32_t navWaypointRadiusCm(void);
@@ -205,6 +234,11 @@ fwAutolandStage_t navAutolandGetStage(void);
 fwAutolandState_t navAutolandSubState(void);
 bool navAutolandAltitudeTarget(int32_t *targetAltCm, bool *holdCurrent);
 bool navAutolandPitchOverride(int16_t *pitchDdeg);
+/*
+ * iNav NAV_CTL_LAND request consumed as the fixed-wing throttle land clamp
+ * (navigation_fixedwing.c:637-648).  True in the autoland land sub-states and
+ * in the RTH landing phase (navigation.c:708).
+ */
 bool navAutolandLandThrottle(void);
 /*
  * Persistent iNav NAV_MOTOR_STOP_OR_IDLE latch after STATE(LANDING_DETECTED).
@@ -242,14 +276,14 @@ void navAbortForcedEmergLanding(void);
 emergLandState_e navGetForcedEmergLandingState(void);
 
 /*
- * iNav navigation.c:5097-5122 geozone "send to" / forced position hold entry
- * points.  They are called only by the geozone action state machine, never by
+ * iNav navigation.c:5097-5122 internal "send to" / forced position hold entry
+ * points.  They are called only by the internal action state machine, never by
  * a user mode selector: the send-to target lives in the internal FSM and
  * navSetMode() keeps accepting exactly NAV_MANUAL/NAV_WP/NAV_RTH/NAV_LOITER.
  *
  * navSendToTarget() returns the mutable target the caller fills in before
  * navSendToActivate() (iNav writes posControl.sendTo fields directly).
- * navSendToIsActive() is iNav posControl.flags.sendToActive: the geozone
+ * navSendToIsActive() is iNav posControl.flags.sendToActive: the internal
  * action state machine ends its action when this goes false.
  * navSendToGetPhase() keeps reporting SEND_TO_FINISHED after arrival, exactly
  * as iNav stays in NAV_STATE_SEND_TO_FINISHED until a new event; IDLE is the

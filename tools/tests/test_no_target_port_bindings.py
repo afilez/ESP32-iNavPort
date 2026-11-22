@@ -122,17 +122,66 @@ class TestFcMspWiring(unittest.TestCase):
         self.assertNotIn("uartWriteCRSFReceiver(", text)
 
 
-class TestFcIbusWiring(unittest.TestCase):
-    def test_fc_main_wires_the_ibus_masters(self):
+class TestFcRxWiring(unittest.TestCase):
+    def test_fc_main_pumps_the_receiver_every_control_cycle(self):
         text = strip_comments(
             (ROOT / "main" / "fc_main.c").read_text(encoding="utf-8")
         )
-        self.assertIn("ibusMasterInit(", text)
-        self.assertIn("ibusMasterProcess(", text)
-        self.assertIn(
-            "ibusEscProcess(fcBridgeGetChannels(), rcOutputIsArmed())", text
+        # iNav TASK_RX (fc_tasks.c:528-534) runs every scheduler cycle, so the
+        # HIL RC frame reaches the output layer without a SERIAL_RX endpoint.
+        self.assertIn("rxProcess();", text)
+
+
+class TestFcIbusWiring(unittest.TestCase):
+    def test_fc_main_keeps_the_ibus_receiver_and_master_separate(self):
+        text = strip_comments(
+            (ROOT / "main" / "fc_main.c").read_text(encoding="utf-8")
         )
+        # Accessory gating is a module; fc_main never calls the master
+        # primitives directly.
+        self.assertIn("ibusMasterServiceConfigure(", text)
+        self.assertIn("ibusMasterServiceInit(", text)
+        self.assertIn("ibusMasterServiceProcess(", text)
+        self.assertNotIn("ibusMasterInit(", text)
+        self.assertNotIn("ibusMasterProcess(", text)
+        self.assertNotIn("ibusService", text)
         self.assertIn("escSensorUpdate(", text)
+
+        # The receiver slot calls rxServiceIbus directly, on its own task.
+        self.assertIn("rxServiceIbus();", text)
+        self.assertIn('schedulerRegister("rx-ibus"', text)
+        self.assertIn('schedulerRegister("ibus-master"', text)
+        rx_guard = text.index('"rx-ibus"')
+        master_guard = text.index('"ibus-master"')
+        self.assertLess(
+            text.index("serialRxProviderActive(&portCfg, PORT_PROVIDER_IBUS)"),
+            rx_guard,
+        )
+        self.assertLess(
+            text.index(
+                "portFunctionActive(&portCfg, PORT_FUNCTION_IBUS_MASTER)"
+            ),
+            master_guard,
+        )
+
+    def test_fc_main_refuses_a_remap_that_needs_an_unregistered_task(self):
+        text = strip_comments(
+            (ROOT / "main" / "fc_main.c").read_text(encoding="utf-8")
+        )
+        self.assertIn("!s_rxIbusSlotRegistered", text)
+        self.assertIn("IBUS RX requires a reboot", text)
+        self.assertIn("!s_ibusMasterSlotRegistered", text)
+        self.assertIn("IBUS master requires a reboot", text)
+
+    def test_ibus_master_service_is_not_in_the_telemetry_slot(self):
+        text = strip_comments(
+            (ROOT / "main" / "fc_main.c").read_text(encoding="utf-8")
+        )
+        telemetry = text.index("static void telemetrySlot")
+        next_function = text.index("static uint32_t s_fwAltLastUs")
+        self.assertNotIn(
+            "ibusMasterServiceProcess(", text[telemetry:next_function]
+        )
 
 
 if __name__ == "__main__":

@@ -1140,6 +1140,153 @@ static void test_accel_calibrated_ignores_non_topup_start(void)
 
 /* 0x000E byte 0 and 0x0096 byte 15 both carry accGetCalibrationAxisFlags()
  * (iNav fc_msp.c:1389-1424, :435-454). */
+static void test_boot_gyro_calibration_runs_without_a_prior_sample(void)
+{
+    imuSample_t sample = levelSample();
+
+    sample.gx = GYRO_BIAS_3_5_DPS;
+    TEST_ASSERT_TRUE(calibStartBootGyro());
+    TEST_ASSERT_FALSE(calibGyroCalibrationComplete());
+
+    for (uint16_t i = 0; i < 205U; ++i) {
+        s_nowMs += 10U;
+        sample.timestampMs = s_nowMs;
+        calibProcess(&sample, NULL);
+    }
+
+    TEST_ASSERT_EQUAL(CALIB_DONE, calibGetState());
+    TEST_ASSERT_TRUE(calibGyroCalibrationComplete());
+    TEST_ASSERT_INT16_WITHIN(1, GYRO_BIAS_3_5_DPS,
+                             calibGetResult()->gyroBias[0]);
+}
+
+static void feedBootGyroSamples(uint16_t count)
+{
+    imuSample_t sample = levelSample();
+
+    sample.gx = GYRO_BIAS_3_5_DPS;
+    for (uint16_t i = 0; i < count; ++i) {
+        s_nowMs += 10U;
+        sample.timestampMs = s_nowMs;
+        calibProcess(&sample, NULL);
+    }
+}
+
+static void test_hil_skips_in_progress_boot_gyro(void)
+{
+    calibResult_t before;
+
+    TEST_ASSERT_TRUE(calibStartBootGyro());
+    feedBootGyroSamples(10U);
+    TEST_ASSERT_EQUAL(CALIB_GYRO, calibGetState());
+    TEST_ASSERT_FALSE(calibGyroCalibrationComplete());
+    before = *calibGetResult();
+
+    calibHilSetActive(true);
+
+    TEST_ASSERT_TRUE(calibGyroCalibrationComplete());
+    TEST_ASSERT_EQUAL(CALIB_DONE, calibGetState());
+    TEST_ASSERT_FALSE(calibIsAnyCalibrating());
+    TEST_ASSERT_EQUAL_UINT8(0U, calibGetProgress());
+    TEST_ASSERT_EQUAL_STRING("hil", calibLastReason());
+    TEST_ASSERT_EQUAL_INT16(before.gyroBias[0],
+                            calibGetResult()->gyroBias[0]);
+    TEST_ASSERT_EQUAL_INT16(before.gyroBias[1],
+                            calibGetResult()->gyroBias[1]);
+    TEST_ASSERT_EQUAL_INT16(before.gyroBias[2],
+                            calibGetResult()->gyroBias[2]);
+    TEST_ASSERT_EQUAL_UINT8(before.validMask, calibGetResult()->validMask);
+}
+
+static void test_hil_skips_timed_out_boot_gyro(void)
+{
+    calibResult_t before;
+
+    TEST_ASSERT_TRUE(calibStartBootGyro());
+    s_nowMs += CALIB_TIMEOUT_MS + 1U;
+    calibProcess(NULL, NULL);
+    TEST_ASSERT_EQUAL(CALIB_ERROR, calibGetState());
+    TEST_ASSERT_FALSE(calibGyroCalibrationComplete());
+    before = *calibGetResult();
+
+    calibHilSetActive(true);
+
+    TEST_ASSERT_TRUE(calibGyroCalibrationComplete());
+    TEST_ASSERT_EQUAL(CALIB_DONE, calibGetState());
+    TEST_ASSERT_FALSE(calibIsAnyCalibrating());
+    TEST_ASSERT_EQUAL_STRING("hil", calibLastReason());
+    TEST_ASSERT_EQUAL_INT16(before.gyroBias[0],
+                            calibGetResult()->gyroBias[0]);
+    TEST_ASSERT_EQUAL_INT16(before.gyroBias[1],
+                            calibGetResult()->gyroBias[1]);
+    TEST_ASSERT_EQUAL_INT16(before.gyroBias[2],
+                            calibGetResult()->gyroBias[2]);
+    TEST_ASSERT_EQUAL_UINT8(before.validMask, calibGetResult()->validMask);
+}
+
+static void test_hil_disconnect_restarts_skipped_boot_gyro(void)
+{
+    TEST_ASSERT_TRUE(calibStartBootGyro());
+    feedBootGyroSamples(10U);
+    calibHilSetActive(true);
+
+    calibHilSetActive(false);
+
+    TEST_ASSERT_FALSE(calibGyroCalibrationComplete());
+    TEST_ASSERT_EQUAL(CALIB_GYRO, calibGetState());
+    TEST_ASSERT_TRUE(calibIsAnyCalibrating());
+    TEST_ASSERT_EQUAL_UINT8(0U, calibGetProgress());
+
+    feedBootGyroSamples(205U);
+
+    TEST_ASSERT_EQUAL(CALIB_DONE, calibGetState());
+    TEST_ASSERT_TRUE(calibGyroCalibrationComplete());
+    TEST_ASSERT_INT16_WITHIN(1, GYRO_BIAS_3_5_DPS,
+                             calibGetResult()->gyroBias[0]);
+}
+
+static void test_hil_does_not_invalidate_completed_boot_gyro(void)
+{
+    int16_t bias;
+
+    TEST_ASSERT_TRUE(calibStartBootGyro());
+    feedBootGyroSamples(205U);
+    TEST_ASSERT_EQUAL(CALIB_DONE, calibGetState());
+    TEST_ASSERT_TRUE(calibGyroCalibrationComplete());
+    bias = calibGetResult()->gyroBias[0];
+
+    calibHilSetActive(true);
+    TEST_ASSERT_TRUE(calibGyroCalibrationComplete());
+    TEST_ASSERT_EQUAL(CALIB_DONE, calibGetState());
+
+    calibHilSetActive(false);
+    TEST_ASSERT_TRUE(calibGyroCalibrationComplete());
+    TEST_ASSERT_EQUAL(CALIB_DONE, calibGetState());
+    TEST_ASSERT_EQUAL_INT16(bias, calibGetResult()->gyroBias[0]);
+}
+
+static void test_hil_entry_aborts_accel_and_mag(void)
+{
+    imuSample_t s = levelSample();
+
+    calibProcess(&s, NULL);
+    TEST_ASSERT_TRUE(calibStart(CALIB_ACCEL));
+    TEST_ASSERT_TRUE(calibIsAnyCalibrating());
+
+    calibHilSetActive(true);
+
+    TEST_ASSERT_FALSE(calibIsAnyCalibrating());
+    TEST_ASSERT_EQUAL(CALIB_IDLE, calibGetState());
+
+    TEST_ASSERT_TRUE(calibStart(CALIB_MAG));
+    TEST_ASSERT_TRUE(calibIsAnyCalibrating());
+
+    calibHilSetActive(true);
+
+    TEST_ASSERT_FALSE(calibIsAnyCalibrating());
+    TEST_ASSERT_EQUAL(CALIB_IDLE, calibGetState());
+}
+
 static void test_face_flags_bit_order_reaches_msp(void)
 {
     uint8_t reply[27];
@@ -1200,5 +1347,11 @@ int main(void)
     RUN_TEST(test_accel_failed_stddev_face_does_not_complete);
     RUN_TEST(test_accel_calibrated_ignores_non_topup_start);
     RUN_TEST(test_face_flags_bit_order_reaches_msp);
+    RUN_TEST(test_boot_gyro_calibration_runs_without_a_prior_sample);
+    RUN_TEST(test_hil_skips_in_progress_boot_gyro);
+    RUN_TEST(test_hil_skips_timed_out_boot_gyro);
+    RUN_TEST(test_hil_disconnect_restarts_skipped_boot_gyro);
+    RUN_TEST(test_hil_does_not_invalidate_completed_boot_gyro);
+    RUN_TEST(test_hil_entry_aborts_accel_and_mag);
     return UNITY_END();
 }

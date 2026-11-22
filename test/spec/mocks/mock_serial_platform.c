@@ -249,6 +249,28 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
     return len;
 }
 
+int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
+                           int len)
+{
+    mockSerialData_t *port;
+
+    (void)handle;
+    if (identifier >= PORT_CONFIG_PORT_COUNT || !s_open[identifier] ||
+        data == NULL || len <= 0) {
+        return 0;
+    }
+    port = &s_data[identifier];
+    if (MOCK_SERIAL_DATA_SIZE - 1 - queueCount(port->txHead, port->txTail) <
+        len) {
+        return 0;
+    }
+    for (int i = 0; i < len; ++i) {
+        port->tx[port->txTail] = data[i];
+        port->txTail = (port->txTail + 1) % MOCK_SERIAL_DATA_SIZE;
+    }
+    return len;
+}
+
 bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
                               uint32_t timeoutMs)
 {

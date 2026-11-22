@@ -21,6 +21,7 @@
  * still compile msp_sensor.c and reject the GPS command explicitly. */
 __attribute__((weak)) bool gpsMspProcessMessage(const uint8_t *payload,
                                                 size_t len);
+__attribute__((weak)) void mspRangefinderReceiveNewData(uint8_t *bufferPtr);
 
 /*
  * iNav pitotmeter.c:73-74 defaults pitot_lpf_milli_hz to 350 and
@@ -84,10 +85,14 @@ static void updateZeroCalibration(float diffPressurePa, uint32_t nowMs) {
 
     if (!s_sensorData.calibrating) {
         s_sensorData.calibrating = true;
-        s_sensorData.calibrationStartMs = nowMs;
+        s_sensorData.calibrationStartMs = 0U;
         s_sensorData.calibrationSamples = 0;
         s_sensorData.calibrationMean = 0.0f;
         s_sensorData.calibrationM2 = 0.0f;
+    }
+    if (s_sensorData.calibrationSamples == 0U &&
+        s_sensorData.calibrationStartMs == 0U) {
+        s_sensorData.calibrationStartMs = nowMs;
     }
 
     s_sensorData.calibrationSamples++;
@@ -128,6 +133,7 @@ bool mspSensorInit(void) {
     memset(&s_sensorData, 0, sizeof(s_sensorData));
     memset(&s_hilAirspeed, 0, sizeof(s_hilAirspeed));
     s_sensorData.initMs = platformMillis();
+    s_sensorData.calibrating = true;
     return true;
 }
 
@@ -139,6 +145,11 @@ static bool hilAirspeedFresh(void) {
     return s_hilAirspeed.have &&
            (uint32_t)(platformMillis() - s_hilAirspeed.timestampMs) <=
                HIL_SAMPLE_TIMEOUT_MS;
+}
+
+bool mspSensorHilAirspeedFresh(void)
+{
+    return hilAirspeedFresh();
 }
 
 static void acceptAirspeed(const uint8_t *payload, uint16_t size)
@@ -235,6 +246,16 @@ bool mspSensorProcessPacket(const mspPacket_t *packet) {
      * so refuse anything that is not a native v2 frame instead of aliasing a
      * misparsed v1 command onto the airspeed id. */
     if (packet->version != 2) {
+        s_sensorData.framesRejected++;
+        return false;
+    }
+
+    if (packet->cmd == MSP2_SENSOR_RANGEFINDER) {
+        if (mspRangefinderReceiveNewData != NULL &&
+            packet->dataSize == sizeof(mspSensorRangefinderDataMessage_t)) {
+            mspRangefinderReceiveNewData((uint8_t *)packet->payload);
+            return true;
+        }
         s_sensorData.framesRejected++;
         return false;
     }

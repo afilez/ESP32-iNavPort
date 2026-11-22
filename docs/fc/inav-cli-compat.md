@@ -48,7 +48,7 @@ iNav parity.
 
 ## 3.1 iNav runtime serial model (reference)
 
-The local iNav 7.1 tree uses one runtime usage table, not a per-port protocol
+The local iNav 8.0 tree uses one runtime usage table, not a per-port protocol
 compiled into the target:
 
 - `src/main/io/serial.c`: `serialPortUsageList[SERIAL_PORT_COUNT]` holds
@@ -79,8 +79,8 @@ but it is not a build-time restriction.
 
 ### 3.2 Local iNav multi-RX extension (hot standby)
 
-`/home/felix/Downloads/inav` (branch `feature/rx-runtime-data-unified`, not
-`inav-6.0`) adds a separate two-receiver hot-standby path:
+`/home/felix/Downloads/inav` (branch `feature/rx-runtime-data-unified`) adds a
+separate two-receiver hot-standby path:
 
 - Targets define `USE_MULTI_RX` and `MAX_RC_COUNT 2`.
 - `rxConfig` and `rxConfig_2` are separate PG groups (`PG_RX2_CONFIG`);
@@ -107,7 +107,7 @@ but it is not a build-time restriction.
 
 - `rxRuntimeConfig` / `rxRuntimeConfig_2` and one `multi_rx_data_t` per
   instance; provider init sets `rcReadRawFn` / `rcFrameStatusFn` /
-  `rcProcessFrameFn` (iNav 7.1.0-RC1 shape, no driver vtable).
+  `rcProcessFrameFn` (iNav 8.0.0 shape, no driver vtable).
 - `rxApplyConfig()` collects the `FUNCTION_RX_SERIAL` ports from the resolved
   `portConfig_t` and binds instance 0 to the lowest identifier, instance 1 to
   the next. There is no `serialrx_uart_rx2` setting and no first-free-port
@@ -138,11 +138,11 @@ but it is not a build-time restriction.
 `TARGET_MAX_RC_COUNT` is the only build switch. The RX layer defaults it to 1
 and to 2 in host tests; a target with two RX ports must define it to 2.
 
-Known gap: `port_config.c` still refuses two `SERIAL_RX` ports unless one is
-`TARGET_CRSF_ESC_PORT`. The CRSF2_PWM target's second RX port satisfies that,
-so the two-instance path is usable there. `ESP32C6_4UART` needs a follow-up
-port-config change before `serial 1 64` can create its second RX port; r73 does
-not claim that CLI path.
+Known gap: duplicate `SERIAL_RX` is accepted — `duplicateIsAllowed()` in
+`port_config.c` allows a repeated `PORT_FUNCTION_SERIAL_RX` on any ports. The
+remaining limitation is the port/row table: UART2 has no serial row
+(`serialPortToRow(2)` returns `-1`), so it cannot be bound, and the LP UART row
+is absent on S3. r73 does not claim a CLI path onto UART2.
 
 
 ### 3.3 r71 host tool: exact maps and skips
@@ -176,17 +176,17 @@ serial bits against `main/config/port_config.h` and the baud table against
 | `set fw_{p,i,d,ff}_{roll,pitch,yaw} = <0..255>` | `set pid_*` | Q16.16 = value * 65536 / 100; only the active profile (`profile <n>` sections, last selection wins) transfers; other profiles are reported |
 | `set mc_*`, programming `pid ...` | nothing | Reported: no multicopter/programming PID bank |
 | rate settings (`roll_rc_rate`, `rates_*`, expo, throttle curve) | nothing | Reported: this firmware has no rate/expo parameter |
-| `serial <port> <mask> <msp> <gps> <telem> <periph>` | same, decimal mask | Ports 0..2 only; mask bits 0/1/6/9/18 (MSP, GPS, RX_SERIAL, TELEMETRY_IBUS, ESCSERIAL); one primary per mask and per table; baud must be in the iNav table; port 3 is the TARGET-fixed LP MSP and a matching line is skipped, any other write rejects; inert lines on ports >= 4 are skipped, non-zero ones reject |
+| `serial <port> <mask> <msp> <gps> <telem> <periph>` | same, decimal mask | Logical ports 0..3; UART2 (port 2) has no serial row, so it cannot be bound; mask bits 0/1/6/9/13/18 (MSP, GPS, RX_SERIAL, TELEMETRY_IBUS, IBUS_MASTER on iNav UNUSED_1, ESCSERIAL); bit 9 is auxiliary and only meaningful with RX_SERIAL; bit 13 is CLI-only because the Configurator has no id 13; one primary per mask and per table; baud must be in the iNav table; port 3 is the LP UART, a runtime port whose factory-default binding is MSP, so a matching line is skipped and any other write rejects; inert lines on ports >= 4 are skipped, non-zero ones reject |
 | `set serialrx_provider = <name>` | `set serialrx_provider = <local index>` | Local enum order is CRSF, IBUS, SBUS; iNav table order is not reused numerically. Numeric project input is a local enum index |
 | `set serialrx_inverted = ON\|OFF` | nothing | Provider-fixed: SBUS is always inverted locally, CRSF/IBUS have no inversion setting; mismatches are reported |
 | `set receiver_type = ...` | nothing | Reported: local RX selection is FUNCTION_RX_SERIAL plus the provider |
-| `map AETR...` | `set rx_map_0..3` | First four letters A/E/T/R; duplicates/non-AETR reject |
+| `map AERT...` | `set rx_map_0..3` | First four letters A/E/R/T; duplicates/non-AERT reject |
 | `set failsafe_*`, `set rssi_channel` | same names | Only the local parameter ranges from `param_defaults.c`; `failsafe_procedure` also accepts LAND/DROP/RTH/NONE |
 | `feature LED_STRIP` / `feature -LED_STRIP` | `set feature_led_strip = 1/0` | Last occurrence wins, as iNav's dump disables then enables |
 | other iNav `feature` names | nothing | Reported: no local feature bit |
 | `feature BEEPER` / `feature STATUS_LED` | `set feature_beeper` / `set feature_status_led` | Mapped to the project extension parameter, reported as a project extension; not an iNav feature bit |
 | `set feature_beeper/feature_status_led/beeper_pin` | same, with warning | Project extensions only; `feature_beeper=1` with `beeper_pin=255` rejects |
-| `set receiver2_type/serialrx_provider_rx2/failsafe_channel_rx2` | same, with warning | r73 fork extension, not iNav 7.1.0-RC1 |
+| `set receiver2_type/serialrx_provider_rx2/failsafe_channel_rx2` | same, with warning | r73 fork extension, not iNav 8.0.0 |
 | `resource`, `timer`, `dma`, `timer_output_mode` | nothing | P3 platform lines; every line is reported |
 | `led`, `color` | `led`, `color` | Implemented; the config chunk order follows `ledstrip.c` |
 | `mode_color` | nothing | No local CLI surface — still `cmdStub` (`console.c:214`); the effect engine's default colour table is not the `mode_color` surface |
@@ -231,9 +231,8 @@ while armed.
 
 ## 5. Import algorithm
 
-1. Detect the iNav version header. iNav 8.0.0 is the baseline; the legacy
-   7.1.0-RC1 tree and unknown versions are parsed only in a best-effort mode and
-   are reported.
+1. Detect the iNav version header. iNav 8.0.0 is the baseline; unknown
+   versions are parsed only in a best-effort mode and are reported.
 2. Parse commands into typed records; reject malformed core records.
 3. Build the core transaction (P0/P1). Validate PWM count, UART binding,
    profile count and feature availability against the target capability.

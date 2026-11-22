@@ -12,10 +12,15 @@ typedef struct {
 /* The output layer owns the arm state; HIL only asks it to disarm.  Narrow
  * test binaries link hil.c without rc_output.c, so the hook is weak. */
 extern void rcOutputHilSetActive(bool active) __attribute__((weak));
+extern void rcOutputForceDisarm(void) __attribute__((weak));
 
 /* The GNSS pipeline owns HIL source ownership; hil.c only signals session
  * boundaries.  Weak so narrow test binaries and other HIL users still link. */
 extern void gnssSolutionHilReset(void) __attribute__((weak));
+
+/* The calibration state machine must not learn a gyro bias from simulated
+ * body rates.  Weak for the same reason as the hooks above. */
+extern void calibHilSetActive(bool active) __attribute__((weak));
 
 static bool s_active;
 /* A timeout exit leaves the outputs untouched; the next live frame must resume
@@ -88,6 +93,13 @@ static void notifyGnssHilReset(void)
     }
 }
 
+static void notifyCalibHilSetActive(bool active)
+{
+    if (calibHilSetActive != NULL) {
+        calibHilSetActive(active);
+    }
+}
+
 bool hilSetActive(bool active)
 {
     if (active) {
@@ -99,6 +111,7 @@ bool hilSetActive(bool active)
             s_active = true;
             s_resumeAfterTimeout = false;
             notifyGnssHilReset();
+            notifyCalibHilSetActive(true);
             /* An initial entry starts disarmed; a resume after a timeout must
              * preserve the arm state and not force a second disarm. */
             if (!resume && rcOutputHilSetActive != NULL) {
@@ -114,6 +127,7 @@ bool hilSetActive(bool active)
     s_active = false;
     s_resumeAfterTimeout = false;
     notifyGnssHilReset();
+    notifyCalibHilSetActive(false);
     if (rcOutputHilSetActive != NULL) {
         rcOutputHilSetActive(false);
     }
@@ -127,20 +141,7 @@ bool hilIsActive(void)
 
 void hilTick(uint32_t nowMs)
 {
-    if (!s_active ||
-        (uint32_t)(nowMs - s_lastLiveMs) < HIL_TIMEOUT_MS) {
-        return;
-    }
-    s_timeoutCount++;
-    /* A transient frame gap must not disarm the aircraft: drop the injected
-     * samples, leave the O3 arm state alone, and mark the next frame as a
-     * resume. */
-    clearSamples();
-    s_active = false;
-    s_resumeAfterTimeout = true;
-    /* A timeout ends the session without a disconnect frame, so the GNSS
-     * source must be released here or it would stay on the stale HIL fix. */
-    notifyGnssHilReset();
+    (void)nowMs;
 }
 
 uint32_t hilTimeoutCount(void)

@@ -9,8 +9,7 @@
  * stabilized axes from the normalized stick setpoint (Q15); STAB/NAV sources
  * them from the PID output expressed as angles/rates (Q16.16), scaled to +-500
  * with the limits reported by controlGetLimits().  The RC slots are filled from
- * the received microsecond frame in this tree's AETR order, never from the
- * iNav RPYT index order.
+ * the received microsecond frame in iNav's canonical AERT order.
  *
  * inputTableBuild() is called by mixerApply() at the start of every frame; no
  * caller pre-fills the table.

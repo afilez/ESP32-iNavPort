@@ -25,6 +25,10 @@ static bool s_forceTurn;
 static int32_t s_previousError;
 static bool s_errorDecreasing;
 static uint32_t s_monitorUs;
+static q16_t s_yawInteg;
+static q16_t s_yawLastError;
+static q16_t s_yawDFilter;
+static bool s_yawHaveLast;
 
 static int32_t paramOr(const char *name, int32_t fallback)
 {
@@ -100,7 +104,7 @@ static pidProfile_t *positionProfile(void)
     return &pidProfiles[index];
 }
 
-static int8_t loiterDirection(void)
+int8_t fwPositionLoiterDirection(void)
 {
     int32_t direction = paramOr("fw_loiter_direction", 0);
 
@@ -111,10 +115,12 @@ static int8_t loiterDirection(void)
         const rcChannels_t *rc = rxGetChannels != NULL ? rxGetChannels() : NULL;
 
         if (rc != NULL && rc->count >= 4U) {
-            if (rc->us[3] < 1250U) {
+            /* navigation_fixedwing.c:238-246: rcCommand[YAW] is the negated
+             * stick, so stick right (< -250) is RIGHT (+1), stick left is -1. */
+            if (rc->us[RC_CHANNEL_YAW] > 1750U) {
                 return 1;
             }
-            if (rc->us[3] > 1750U) {
+            if (rc->us[RC_CHANNEL_YAW] < 1250U) {
                 return -1;
             }
         }
@@ -133,6 +139,10 @@ void fwPositionReset(void)
     s_previousError = 0;
     s_errorDecreasing = false;
     s_monitorUs = 0;
+    s_yawInteg = 0;
+    s_yawLastError = 0;
+    s_yawDFilter = 0;
+    s_yawHaveLast = false;
 }
 
 void fwPositionUpdate(uint32_t dtUs, int32_t targetHeadingCdeg,
@@ -171,7 +181,7 @@ void fwPositionUpdate(uint32_t dtUs, int32_t targetHeadingCdeg,
         s_forceTurn = false;
     }
     if (s_forceTurn) {
-        errorCdeg = loiterDirection() * (errorCdeg < 0 ? -errorCdeg : errorCdeg);
+        errorCdeg = fwPositionLoiterDirection() * (errorCdeg < 0 ? -errorCdeg : errorCdeg);
     }
 
     s_monitorUs += dtUs;
@@ -247,8 +257,84 @@ void fwPositionUpdate(uint32_t dtUs, int32_t targetHeadingCdeg,
     }
 
     *rollDeg = (q16_t)((int64_t)s_rollFilter / 100);
-    /* iNav nav_use_fw_yaw_control defaults off, so the yaw write is zero. */
+
+    /*
+     * navigation_fixedwing.c:364-392 processHeadingYawController(), gated by
+     * nav_use_fw_yaw_control (settings.yaml:3054, default OFF).  The heading
+     * PID runs on the forced-turn heading error with the yaw deadband, and
+     * its output is the yaw-rate command in deg/s.
+     */
     *yawRateDps = 0;
+    if (paramOr("nav_use_fw_yaw_control", 0) != 0) {
+        int32_t deadband = paramOr("nav_fw_yaw_deadband", 0) * 100;
+        int32_t yawErrorCdeg = errorCdeg;
+        q16_t yawError;
+        q16_t pWireH = pidGainToWire(bank->pid[PID_POS_HEADING].P);
+        q16_t iWireH = pidGainToWire(bank->pid[PID_POS_HEADING].I);
+        q16_t dWireH = pidGainToWire(bank->pid[PID_POS_HEADING].D);
+        q16_t kPH = (q16_t)((int32_t)pWireH * Q16_ONE / 10);
+        q16_t kIH = (q16_t)((int32_t)iWireH * Q16_ONE / 10);
+        q16_t kDH = (q16_t)((int32_t)dWireH * Q16_ONE / 100);
+        q16_t kTH = 0;
+        q16_t yawLimit = (q16_t)((int64_t)paramOr(
+                                      "nav_fw_pos_hdg_pidsum_limit", 350) *
+                                  Q16_ONE);
+        q16_t yawOut;
+        q16_t yawD = 0;
+        q16_t yawBack;
+
+        if (yawErrorCdeg > deadband) {
+            yawErrorCdeg -= deadband;
+        } else if (yawErrorCdeg < -deadband) {
+            yawErrorCdeg += deadband;
+        } else {
+            yawErrorCdeg = 0;
+        }
+        if (pWireH > 0 && iWireH > 0) {
+            int64_t ti = ((int64_t)pWireH << 16) / iWireH;
+            int64_t td = ((int64_t)dWireH << 16) / pWireH;
+
+            if (ti + td > 0) {
+                kTH = (q16_t)(((int64_t)2 * Q16_ONE * Q16_ONE) / (ti + td));
+            }
+        }
+        /* The heading PID is kept in degrees so the 350 deg sum limit fits
+         * Q16.16; the iNav centidegree ratios are preserved. */
+        yawError = satQ16((int64_t)yawErrorCdeg * Q16_ONE / 100);
+        if (s_yawHaveLast) {
+            q16_t rawD = (q16_t)(((int64_t)yawError - s_yawLastError) *
+                                 Q16_ONE / dtQ16);
+            q16_t alphaD = pt1Alpha(2000L, dtUs);
+
+            s_yawDFilter = pt1Apply(s_yawDFilter, rawD, alphaD);
+            yawD = q16Mul(kDH, s_yawDFilter);
+        }
+        yawOut = satQ16((int64_t)q16Mul(yawError, kPH) + s_yawInteg + yawD);
+        {
+            q16_t clampedYaw = clampQ16(yawOut, -yawLimit, yawLimit);
+            q16_t backYaw = satQ16((int64_t)clampedYaw - yawOut);
+
+            if (backYaw != 0 && ((backYaw < 0) == (s_yawInteg < 0))) {
+                backYaw = 0;
+            }
+            {
+                int64_t oldInteg = s_yawInteg;
+                int64_t newInteg = (int64_t)s_yawInteg +
+                                   q16Mul(q16Mul(yawError, kIH), dtQ16) +
+                                   q16Mul(q16Mul(backYaw, kTH), dtQ16);
+
+                if (s_errorDecreasing &&
+                    (newInteg < 0 ? -newInteg : newInteg) >=
+                        (oldInteg < 0 ? -oldInteg : oldInteg)) {
+                    newInteg = oldInteg;
+                }
+                s_yawInteg = satQ16(newInteg);
+            }
+            *yawRateDps = clampedYaw;
+        }
+        s_yawLastError = yawError;
+        s_yawHaveLast = true;
+    }
 
     s_lastError = error;
     s_haveLast = true;

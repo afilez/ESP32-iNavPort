@@ -201,7 +201,7 @@ static void resetWorld(void)
     for (uint8_t i = 0; i < RC_CHANNEL_COUNT; i++) {
         s_channels[i] = RC_CHANNEL_CENTER_US;
     }
-    s_channels[2] = 1000u;
+    s_channels[RC_CHANNEL_THROTTLE] = 1000u;
     s_navMode = NAV_MANUAL;
     s_haveDistance = false;
     s_distanceSq = 0u;
@@ -633,8 +633,9 @@ void test_rth_idle_fallback_switches_to_landing(void)
     s_forcedEmergState = EMERG_LAND_IN_PROGRESS;
     failsafeUpdateState();
     TEST_ASSERT_EQUAL_INT(FAILSAFE_LANDING, failsafePhase());
-    /* iNav's RTH_IDLE fallback only switches the procedure and phase. */
-    TEST_ASSERT_EQUAL_INT(0, s_forcedEmergActivations);
+    /* flight/failsafe.c:534-536: the RTH_IDLE fallback sets AUTO_LANDING,
+     * activates FAILSAFE_LANDING and calls activateForcedEmergLanding(). */
+    TEST_ASSERT_EQUAL_INT(1, s_forcedEmergActivations);
 }
 
 void test_autolanding_has_landed_and_off_delay(void)

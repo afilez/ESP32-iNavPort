@@ -116,6 +116,15 @@ static pidLevelFilter_t s_pitchLevelFilter;
 static q16_t s_turnPitchGain;
 static q16_t s_turnYawGain;
 
+/* fw_yaw_iterm_freeze_bank_angle, degrees; 0 disables the freeze. */
+static uint16_t s_fwYawItermFreezeBankAngle;
+
+/* iNav navConfig()->fw.minThrottleDownPitchAngle (decidegrees) and
+ * currentBatteryProfile->nav.fw.cruise_throttle (us), cached for the
+ * automatic pitch-down stage of flight/pid.c:604-612. */
+static uint16_t s_fwMinThrottleDownPitch;
+static uint16_t s_navFwCruiseThr;
+
 static uint32_t s_paramChangeCount;
 
 static uint8_t controlActivePidProfileIndex(void);
@@ -194,10 +203,10 @@ static uint16_t controlThrottleUs(const rcChannels_t *rc)
 {
     uint16_t value;
 
-    if (rc == NULL || rc->count <= 2U) {
+    if (rc == NULL || rc->count <= RC_CHANNEL_THROTTLE) {
         return (uint16_t)RC_CHANNEL_CENTER_US;
     }
-    value = rc->us[2];
+    value = rc->us[RC_CHANNEL_THROTTLE];
     if (value < RC_CHANNEL_MIN_US) {
         value = RC_CHANNEL_MIN_US;
     } else if (value > RC_CHANNEL_MAX_US) {
@@ -249,7 +258,7 @@ void controlComputeRcCommand(const rcChannels_t *rc, outputMode_t mode,
                                 rateProfile->manual.rcExpo8, 0);
         pitch = getAxisRcCommand((int16_t)controlChannelUs(rc, 1),
                                  rateProfile->manual.rcExpo8, 0);
-        yaw = -getAxisRcCommand((int16_t)controlChannelUs(rc, 3),
+        yaw = -getAxisRcCommand((int16_t)controlChannelUs(rc, RC_CHANNEL_YAW),
                                 rateProfile->manual.rcYawExpo8, 0);
         roll = (int16_t)(((int32_t)roll *
                           (int32_t)rateProfile->manual.rates[0]) / 100);
@@ -262,7 +271,7 @@ void controlComputeRcCommand(const rcChannels_t *rc, outputMode_t mode,
                                 rateProfile->stabilized.rcExpo8, 0);
         pitch = getAxisRcCommand((int16_t)controlChannelUs(rc, 1),
                                  rateProfile->stabilized.rcExpo8, 0);
-        yaw = -getAxisRcCommand((int16_t)controlChannelUs(rc, 3),
+        yaw = -getAxisRcCommand((int16_t)controlChannelUs(rc, RC_CHANNEL_YAW),
                                 rateProfile->stabilized.rcYawExpo8, 0);
 
         /* iNav fc_core.c:401-419: rate dynamics run on ROLL/PITCH/YAW in the
@@ -669,6 +678,7 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
     q16_t pitchPff = 0;
     q16_t yawPff = 0;
     bool piff = controllerType == PID_TYPE_PIFF;
+    bool yawItermFreeze;
 
     nowMs = platformMillis();
     if (!attitudeGetPreparedImu(&imu) || !controlImuFresh(&imu, nowMs)) {
@@ -764,6 +774,21 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
             (q16_t)((int32_t)rateProfile->stabilized.rates[1] * 10 * Q16_ONE);
         yawConfig.maxRate =
             (q16_t)((int32_t)rateProfile->stabilized.rates[2] * 10 * Q16_ONE);
+
+        /*
+         * iNav flight/pid.c:1098-1112 checkItermFreezingActive(): on PIFF the
+         * yaw I-term stops accumulating while |bank| exceeds
+         * fw_yaw_iterm_freeze_bank_angle, with AUTO TUNE and TURN ASSISTANT
+         * keeping it live.  iNav evaluates it before the rate controller
+         * (pid.c:1270-1272).
+         */
+        yawItermFreeze =
+            s_fwYawItermFreezeBankAngle != 0 &&
+            (measuredRoll < 0 ? -measuredRoll : measuredRoll) >
+                (q16_t)((int64_t)s_fwYawItermFreezeBankAngle * Q16_ONE) &&
+            !IS_RC_MODE_ACTIVE(BOXAUTOTUNE) &&
+            !IS_RC_MODE_ACTIVE(BOXTURNASSIST);
+        pidStateSetItermFreezeActive(&s_yawState, yawItermFreeze);
 
         rollOut = pidApplyFixedWingRateControllerEx(
             &s_rollState, &rollGains, rollRateSp, rollRate, dtUs, nowMs,
@@ -1068,6 +1093,25 @@ static void controlBuildStabSetpoint(const failsafeRcCommand_t *cmd,
                                      true, trim) *
         Q16_ONE / 10;
 
+    /*
+     * iNav flight/pid.c:604-612: automatic pitch down while the pilot holds
+     * throttle below cruise.  The iNav gate is (axis == FD_PITCH) &&
+     * STATE(AIRPLANE) && FLIGHT_MODE(ANGLE_MODE) &&
+     * !navigationIsControllingThrottle().  OUTPUT_MODE_STAB is this tree's
+     * manual-throttle stabilized path, so navigation never owns the throttle
+     * here; HORIZON-only is excluded because iNav tests FLIGHT_MODE(ANGLE_MODE)
+     * alone.  The addition is nose-down positive, exactly like iNav's
+     * angleTarget (setpoint.h: pitchDeg is iNav nose-down +).
+     */
+    if (STATE(AIRPLANE) && IS_RC_MODE_ACTIVE(BOXANGLE)) {
+        int16_t pitchDown = pidLevelThrottlePitchDown(
+            (int16_t)cmd->throttleUs, (int16_t)s_navFwCruiseThr,
+            (int16_t)s_fwMinThrottleDownPitch);
+
+        command.desiredPitch = (q16_t)(
+            (int64_t)command.desiredPitch + (int64_t)pitchDown * Q16_ONE / 10);
+    }
+
     command.rawRollRateDps =
         pidRcCommandToRate(rollCmd, rateProfile->stabilized.rates[0]);
     command.rawPitchRateDps =
@@ -1262,6 +1306,14 @@ static void controlRefreshLimits(void)
 
     s_turnPitchGain = controlLoadQ16("fw_turn_assist_pitch_gain", Q16_ONE);
     s_turnYawGain = controlLoadQ16("fw_turn_assist_yaw_gain", Q16_ONE);
+
+    s_fwYawItermFreezeBankAngle =
+        controlLoadU16("fw_yaw_iterm_freeze_bank_angle", 0, 0, 90);
+
+    /* settings.yaml:2919-2924 (0..450 ddeg) and :1120-1125 (1000..2000 us). */
+    s_fwMinThrottleDownPitch =
+        controlLoadU16("fw_min_throttle_down_pitch", 0, 0, 450);
+    s_navFwCruiseThr = controlLoadU16("nav_fw_cruise_thr", 1400, 1000, 2000);
 
     /*
      * C3: the rate PID runs in iNav's +-500 mixer domain on every axis, so the

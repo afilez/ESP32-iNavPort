@@ -121,9 +121,12 @@ int16_t fwAltitudeUpdate(uint32_t dtUs, int32_t currentAltCm,
     uint8_t pWire = pidGainToWire(bank->pid[PID_POS_Z].P);
     uint8_t iWire = pidGainToWire(bank->pid[PID_POS_Z].I);
     uint8_t dWire = pidGainToWire(bank->pid[PID_POS_Z].D);
+    uint8_t ffWire = pidGainToWire(bank->pid[PID_POS_Z].FF);
+    /* navigation.c:4961-4966: POS_Z is P/100, I/100, D/300, FF/100. */
     q16_t kP = (q16_t)((int32_t)pWire * Q16_ONE / 100);
     q16_t kI = (q16_t)((int32_t)iWire * Q16_ONE / 100);
-    q16_t kD = (q16_t)((int32_t)dWire * Q16_ONE / 100);
+    q16_t kD = (q16_t)((int32_t)dWire * Q16_ONE / 300);
+    q16_t kFF = (q16_t)((int32_t)ffWire * Q16_ONE / 100);
     q16_t kT = 0;
     q16_t maxAuto;
     q16_t desired;
@@ -201,7 +204,8 @@ int16_t fwAltitudeUpdate(uint32_t dtUs, int32_t currentAltCm,
         dTerm = q16Mul(kD, s_dFilter);
     }
 
-    out = satQ16((int64_t)pTerm + s_integ + dTerm);
+    /* fp_pid.c navPidApply3: feed-forward is setpoint * kFF. */
+    out = satQ16((int64_t)pTerm + s_integ + dTerm + q16Mul(desired, kFF));
     maxClimbDdeg = paramOr("nav_fw_climb_angle", 20) * FW_ALT_INCLINATION_DEG;
     minDiveDdeg = -paramOr("nav_fw_dive_angle", 15) * FW_ALT_INCLINATION_DEG;
     maxClimbQ16 = (q16_t)((int64_t)maxClimbDdeg * Q16_ONE);

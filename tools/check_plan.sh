@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Plan convergence checker. Read-only. Writes docs/fc/PLAN-STATUS.md.
+# Plan convergence checker. Read-only. Writes docs/archive/fc/PLAN-STATUS.md.
 # Exit 0 when the plan is structurally complete, 1 otherwise.
 
 set -u
@@ -53,15 +53,22 @@ for id in f1-fixed-point-core o3-output-layer n5-nav-fsm n2-ubx-config; do
 done
 
 stale=$(grep -rnE 'per mille|deg/s Q15|g Q15|rad Q30|38 component' \
-        "$DOCS" docs/fc_development_scheme.md 2>/dev/null)
+        "$DOCS" docs/archive/fc_development_scheme.md 2>/dev/null)
 [ -z "$stale" ] || gap DOC STALE "$(printf '%s' "$stale" | head -1)"
 
 # TASKS.md is a board, not a contract: it names files that later tasks create.
 # PLAN-STATUS.md is this script's own output; scanning it self-locks on old gaps.
 # Every other document must only reference files that already exist.
+# The programme scheme lives in docs/archive/ and is historical; it is not
+# scanned for references, only for stale wording above.
+# Historical/archived subtrees are frozen records, not active documentation:
+# alignment/, evidence/, logic-audit/ and any archive/ directory still name
+# paths that were valid when written, so they are excluded from this scan.
 missing_refs=$(grep -rho --exclude=TASKS.md --exclude=PLAN-STATUS.md \
+        --exclude-dir=alignment --exclude-dir=evidence \
+        --exclude-dir=logic-audit --exclude-dir=archive \
         'docs/fc/[A-Za-z0-9/._-]*\.md' \
-        "$DOCS" docs/fc_development_scheme.md \
+        "$DOCS" \
     | sort -u \
     | while read -r p; do
         case "$p" in docs/fc/evidence/*) continue ;; esac
@@ -136,7 +143,7 @@ echo "provenance warnings: $provenance_warnings"
         echo "|---|---|---|"
         awk '{printf "| %s | %s | %s |\n", $3, $2, substr($0, index($0,$4))}' "$TMP"
     fi
-} > "$DOCS/PLAN-STATUS.md"
+} > docs/archive/fc/PLAN-STATUS.md
 
 echo "SUMMARY components=$comps checkpoints=$checkpoints sessions=$sessions gaps=$gaps"
 [ "$gaps" -eq 0 ]

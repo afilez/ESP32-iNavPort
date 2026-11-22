@@ -31,6 +31,10 @@ static int32_t s_paramFailsafeMax;
 static int32_t s_paramFailsafeChannelRx2;
 static int32_t s_paramFailsafeMinRx2;
 static int32_t s_paramFailsafeMaxRx2;
+static int32_t s_paramMinCheck = 1100;
+static int32_t s_paramMaxCheck = 1900;
+static int32_t s_paramRxMinUs = 885;
+static int32_t s_paramRxMaxUs = 2115;
 
 bool paramGet(const char *name, int32_t *value)
 {
@@ -68,6 +72,22 @@ bool paramGet(const char *name, int32_t *value)
     }
     if (strcmp(name, "failsafe_max_rx2") == 0) {
         *value = s_paramFailsafeMaxRx2;
+        return true;
+    }
+    if (strcmp(name, "min_check") == 0) {
+        *value = s_paramMinCheck;
+        return true;
+    }
+    if (strcmp(name, "max_check") == 0) {
+        *value = s_paramMaxCheck;
+        return true;
+    }
+    if (strcmp(name, "rx_min_usec") == 0) {
+        *value = s_paramRxMinUs;
+        return true;
+    }
+    if (strcmp(name, "rx_max_usec") == 0) {
+        *value = s_paramRxMaxUs;
         return true;
     }
     return false;
@@ -198,6 +218,10 @@ void setUp(void)
     s_paramFailsafeChannelRx2 = 0;
     s_paramFailsafeMinRx2 = 0;
     s_paramFailsafeMaxRx2 = 0;
+    s_paramMinCheck = 1100;
+    s_paramMaxCheck = 1900;
+    s_paramRxMinUs = 885;
+    s_paramRxMaxUs = 2115;
     TEST_ASSERT_TRUE(rxApplyConfig(NULL));
     TEST_ASSERT_TRUE(rxInit());
 }
@@ -380,6 +404,10 @@ void test_crsf_frame_unpacks_sixteen_channels(void)
     raw[3] = 172u;
     raw[4] = 1811u;
 
+    /* CRSF wire order is A,E,T,R, so the matching map names raw slots
+     * AETR.  The canonical result is A,E,R,T. */
+    s_rxInput.channelMap[2] = 4; /* yaw <- raw slot 4 */
+    s_rxInput.channelMap[3] = 3; /* throttle <- raw slot 3 */
     selectProvider(PORT_PROVIDER_CRSF, 0u);
     fakeClockSetMs(1200);
     length = buildCrsfChannelFrame(raw, frame);
@@ -395,7 +423,8 @@ void test_crsf_frame_unpacks_sixteen_channels(void)
     TEST_ASSERT_EQUAL_UINT32(1200, channels->lastUpdateMs);
     TEST_ASSERT_EQUAL_UINT16(1000, channels->us[0]);
     TEST_ASSERT_EQUAL_UINT16(1500, channels->us[1]);
-    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[2]);
+    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[2]); /* yaw from raw 4 */
+    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[3]); /* throttle from raw 3 */
     TEST_ASSERT_EQUAL_UINT16(2000, channels->us[4]);
 
     TEST_ASSERT_EQUAL_UINT8(TEST_CHANNEL_COUNT, state->channelCount);
@@ -494,7 +523,7 @@ void test_provider_switch_replaces_decoder_at_runtime(void)
     TEST_ASSERT_EQUAL_UINT16(1000, rxGetChannelValue(0u));
 }
 
-void test_aux_index_maps_past_aetr(void)
+void test_aux_index_maps_past_aert(void)
 {
     TEST_ASSERT_EQUAL_UINT8(4, NON_AUX_CHANNEL_COUNT);
 }
@@ -505,7 +534,7 @@ void test_channel_map_permutes_receiver_inputs(void)
     uint8_t frame[CRSF_FRAME_SIZE_MAX];
     int length;
 
-    /* roll<-ch2, pitch<-ch1, throttle<-ch4, yaw<-ch3 */
+    /* AERT map: yaw<-raw slot 4, throttle<-raw slot 3, roll/pitch swapped. */
     s_rxInput.channelMap[0] = 2;
     s_rxInput.channelMap[1] = 1;
     s_rxInput.channelMap[2] = 4;
@@ -530,6 +559,56 @@ void test_channel_map_permutes_receiver_inputs(void)
     TEST_ASSERT_EQUAL_UINT16(1000, channels->us[1]);
     TEST_ASSERT_EQUAL_UINT16(2000, channels->us[2]);
     TEST_ASSERT_EQUAL_UINT16(1500, channels->us[3]);
+}
+
+
+/* The map is a pure permutation of raw slots over canonical A,E,R,T. */
+void test_channel_map_supports_arbitrary_aert_permutations(void)
+{
+    static const struct {
+        const char *name;
+        uint8_t map[4];
+    } cases[] = {
+        { "AETR", { 1, 2, 4, 3 } },
+        { "ATER", { 1, 3, 4, 2 } },
+        { "ARTE", { 1, 4, 2, 3 } },
+        { "TEAR", { 3, 2, 4, 1 } },
+    };
+    uint16_t raw[TEST_CHANNEL_COUNT];
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+    uint16_t rawUs[4];
+    int length;
+
+    fillRaw(raw, 991u);
+    raw[0] = 200u;
+    raw[1] = 400u;
+    raw[2] = 600u;
+    raw[3] = 800u;
+
+    resetRxInputConfig();
+    selectProvider(PORT_PROVIDER_CRSF, 0u);
+    length = buildCrsfChannelFrame(raw, frame);
+    TEST_ASSERT_GREATER_THAN_INT(0, length);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    for (uint8_t i = 0; i < 4; i++) {
+        rawUs[i] = rxGetChannelValue(i);
+    }
+    TEST_ASSERT_TRUE(rawUs[0] < rawUs[1] && rawUs[1] < rawUs[2] &&
+                     rawUs[2] < rawUs[3]);
+
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        resetRxInputConfig();
+        for (uint8_t i = 0; i < 4; i++) {
+            s_rxInput.channelMap[i] = cases[c].map[i];
+        }
+        fakeUartQueueRx(0u, frame, length);
+        rxProcess();
+
+        TEST_ASSERT_EQUAL_UINT16(
+            rawUs[cases[c].map[RC_CHANNEL_THROTTLE] - 1u],
+            rxGetChannelValue(RC_CHANNEL_THROTTLE));
+    }
 }
 
 void test_two_crsf_instances_bind_by_ascending_port_and_take_over(void)
@@ -817,17 +896,57 @@ void test_backup_rx2_failsafe_window_uses_own_channel_and_bounds(void)
     TEST_ASSERT_EQUAL_UINT8(1u, rxGetRuntimeState()->activeInstance);
 }
 
-static void test_mincheck_defaults_to_rx_min_usec_and_follows_updates(void)
+static void test_mincheck_reads_min_check_and_follows_updates(void)
 {
-    TEST_ASSERT_EQUAL_UINT16(885, rxConfigMincheck());
+    TEST_ASSERT_EQUAL_UINT16(1100, rxConfigMincheck());
+    TEST_ASSERT_EQUAL_UINT16(1900, rxConfigMaxcheck());
+    TEST_ASSERT_EQUAL_UINT16(885, rxConfigMinUs());
     TEST_ASSERT_EQUAL_UINT16(2115, rxConfigMaxUs());
-    rxConfigSetMincheck(950);
+    rxConfigSetMincheck(1200);
+    rxConfigSetMaxcheck(1800);
+    rxConfigSetMinUs(950);
     rxConfigSetMaxUs(2050);
-    TEST_ASSERT_EQUAL_UINT16(950, rxConfigMincheck());
+    TEST_ASSERT_EQUAL_UINT16(1200, rxConfigMincheck());
+    TEST_ASSERT_EQUAL_UINT16(1800, rxConfigMaxcheck());
+    TEST_ASSERT_EQUAL_UINT16(950, rxConfigMinUs());
     TEST_ASSERT_EQUAL_UINT16(2050, rxConfigMaxUs());
     TEST_ASSERT_TRUE(rxApplyConfig(NULL));
-    TEST_ASSERT_EQUAL_UINT16(885, rxConfigMincheck());
+    TEST_ASSERT_EQUAL_UINT16(1100, rxConfigMincheck());
+    TEST_ASSERT_EQUAL_UINT16(1900, rxConfigMaxcheck());
+    TEST_ASSERT_EQUAL_UINT16(885, rxConfigMinUs());
     TEST_ASSERT_EQUAL_UINT16(2115, rxConfigMaxUs());
+}
+
+static void test_min_check_parameter_drives_mincheck(void)
+{
+    s_paramMinCheck = 1250;
+    TEST_ASSERT_TRUE(rxApplyConfig(NULL));
+    TEST_ASSERT_EQUAL_UINT16(1250, rxConfigMincheck());
+    TEST_ASSERT_EQUAL_UINT16(885, rxConfigMinUs());
+    TEST_ASSERT_EQUAL_UINT16(2115, rxConfigMaxUs());
+}
+
+static void test_min_check_does_not_change_the_pulse_window(void)
+{
+    uint16_t raw[TEST_CHANNEL_COUNT];
+    uint8_t frame[CRSF_FRAME_SIZE_MAX];
+    int length;
+
+    selectProvider(PORT_PROVIDER_CRSF, 0u);
+    s_paramMinCheck = 1200;
+    s_paramRxMinUs = 885;
+    TEST_ASSERT_TRUE(rxApplyConfig(NULL));
+
+    /* 1100 us is inside rx_min_usec..rx_max_usec (885..2115), so it is a
+     * valid pulse even though it is below min_check. */
+    fillRaw(raw, 991u);
+    raw[0] = 336u; /* 1100 us */
+    fakeClockSetMs(0u);
+    length = buildCrsfChannelFrame(raw, frame);
+    fakeUartQueueRx(0u, frame, length);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetChannels()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1100u, rxGetChannelValue(0u));
 }
 
 /*
@@ -844,7 +963,7 @@ void test_invalid_low_flight_pulse_is_held_then_expires_and_recovers(void)
     int length;
 
     selectProvider(PORT_PROVIDER_CRSF, 0u);
-    rxConfigSetMincheck(1200);
+    rxConfigSetMinUs(1200);
 
     fillRaw(raw, 991u); /* 1500 us */
     fakeClockSetMs(0u);
@@ -943,9 +1062,9 @@ void test_invalid_aux_pulse_does_not_invalidate_flight_channels(void)
     int length;
 
     selectProvider(PORT_PROVIDER_CRSF, 0u);
-    rxConfigSetMincheck(1200);
+    rxConfigSetMinUs(1200);
 
-    fillRaw(raw, 991u); /* 1500 us on AETR and aux */
+    fillRaw(raw, 991u); /* 1500 us on canonical/aux channels */
     fakeClockSetMs(0u);
     length = buildCrsfChannelFrame(raw, frame);
     fakeUartQueueRx(0u, frame, length);
@@ -1126,7 +1245,9 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_all_providers_are_accepted_on_both_business_ports);
-    RUN_TEST(test_mincheck_defaults_to_rx_min_usec_and_follows_updates);
+    RUN_TEST(test_mincheck_reads_min_check_and_follows_updates);
+    RUN_TEST(test_min_check_parameter_drives_mincheck);
+    RUN_TEST(test_min_check_does_not_change_the_pulse_window);
     RUN_TEST(test_valid_flight_pulses_stay_valid_at_default_bounds);
     RUN_TEST(test_invalid_low_flight_pulse_is_held_then_expires_and_recovers);
     RUN_TEST(test_invalid_high_flight_pulse_is_held_then_expires);
@@ -1146,8 +1267,9 @@ int main(void)
     RUN_TEST(test_channel_value_clamps_and_reports_missing_channels);
     RUN_TEST(test_failsafe_hooks_follow_aggregation);
     RUN_TEST(test_provider_switch_replaces_decoder_at_runtime);
-    RUN_TEST(test_aux_index_maps_past_aetr);
+    RUN_TEST(test_aux_index_maps_past_aert);
     RUN_TEST(test_channel_map_permutes_receiver_inputs);
+    RUN_TEST(test_channel_map_supports_arbitrary_aert_permutations);
     RUN_TEST(test_two_crsf_instances_bind_by_ascending_port_and_take_over);
     RUN_TEST(test_crsf_instances_do_not_share_parser_state);
     RUN_TEST(test_receiver2_type_gates_the_second_instance);

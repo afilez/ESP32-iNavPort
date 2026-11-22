@@ -13,6 +13,9 @@ static int s_rxLen[PORT_CONFIG_PORT_COUNT];
 static int s_rxPos[PORT_CONFIG_PORT_COUNT];
 static uint8_t s_tx[PORT_CONFIG_PORT_COUNT][MOCK_MSP_WRITE_SIZE];
 static int s_txLen[PORT_CONFIG_PORT_COUNT];
+static uint32_t s_tryWriteCount[PORT_CONFIG_PORT_COUNT];
+static uint32_t s_writeCount[PORT_CONFIG_PORT_COUNT];
+static bool s_failTryWrite;
 
 void mockMspSerialReset(void)
 {
@@ -20,6 +23,9 @@ void mockMspSerialReset(void)
     memset(s_rxLen, 0, sizeof(s_rxLen));
     memset(s_rxPos, 0, sizeof(s_rxPos));
     memset(s_txLen, 0, sizeof(s_txLen));
+    memset(s_tryWriteCount, 0, sizeof(s_tryWriteCount));
+    memset(s_writeCount, 0, sizeof(s_writeCount));
+    s_failTryWrite = false;
 }
 
 void mockMspSerialFeed(uint8_t identifier, const uint8_t *data, int len)
@@ -54,6 +60,22 @@ void mockMspSerialClearWritten(uint8_t identifier)
     if (identifier < PORT_CONFIG_PORT_COUNT) {
         s_txLen[identifier] = 0;
     }
+}
+
+uint32_t mockMspSerialTryWriteCount(uint8_t identifier)
+{
+    return identifier < PORT_CONFIG_PORT_COUNT ? s_tryWriteCount[identifier]
+                                               : 0u;
+}
+
+uint32_t mockMspSerialWriteCount(uint8_t identifier)
+{
+    return identifier < PORT_CONFIG_PORT_COUNT ? s_writeCount[identifier] : 0u;
+}
+
+void mockMspSerialSetTryWriteFailure(bool fail)
+{
+    s_failTryWrite = fail;
 }
 
 bool mockMspSerialIsOpen(uint8_t identifier)
@@ -113,12 +135,32 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
                         int len)
 {
     (void)handle;
-    if (identifier >= PORT_CONFIG_PORT_COUNT || data == NULL || len <= 0 ||
-        !s_open[identifier]) {
+    if (identifier >= PORT_CONFIG_PORT_COUNT) {
+        return 0;
+    }
+    s_writeCount[identifier]++;
+    if (data == NULL || len <= 0 || !s_open[identifier]) {
         return 0;
     }
     if (s_txLen[identifier] + len > MOCK_MSP_WRITE_SIZE) {
         len = MOCK_MSP_WRITE_SIZE - s_txLen[identifier];
+    }
+    memcpy(&s_tx[identifier][s_txLen[identifier]], data, (size_t)len);
+    s_txLen[identifier] += len;
+    return len;
+}
+
+int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
+                           int len)
+{
+    (void)handle;
+    if (identifier >= PORT_CONFIG_PORT_COUNT) {
+        return 0;
+    }
+    s_tryWriteCount[identifier]++;
+    if (s_failTryWrite || data == NULL || len <= 0 || !s_open[identifier] ||
+        s_txLen[identifier] + len > MOCK_MSP_WRITE_SIZE) {
+        return 0;
     }
     memcpy(&s_tx[identifier][s_txLen[identifier]], data, (size_t)len);
     s_txLen[identifier] += len;

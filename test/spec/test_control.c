@@ -110,7 +110,7 @@ static void makeChannels(rcChannels_t *channels, uint16_t armUs,
     for (int i = 0; i < RC_CHANNEL_COUNT; i++) {
         channels->us[i] = RC_CHANNEL_CENTER_US;
     }
-    channels->us[2] = throttleUs;
+    channels->us[3] = throttleUs;
     channels->us[4] = armUs;
     channels->valid = true;
     channels->lastUpdateMs = fakeClockNowMs();
@@ -148,6 +148,8 @@ static controlSetpoint_t makeNavSetpoint(q16_t rollDeg, q16_t pitchDeg,
 static void armManual(rcChannels_t *channels)
 {
     controlSetMode(OUTPUT_MODE_MANUAL);
+    /* iNav fc_core.c:225-240: the arm attempt needs a low throttle stick. */
+    fakeRxSetChannel(2, 800);
     channels->us[4] = 1000;
     processControl(channels, NULL, CONTROL_DT_US);
     channels->us[4] = 2000;
@@ -310,6 +312,9 @@ void setUp(void)
     }
     fakeClockReset(1000U);
     fakeRxReset();
+    /* iNav fc_core.c:225-240 blocks arming unless the throttle stick is low;
+     * the fixture's neutral stick would otherwise keep every ARM attempt off. */
+    fakeRxSetChannel(2, 800);
     hilInit();
     memset(&s_imuSample, 0, sizeof(s_imuSample));
     s_imuSample.timestampMs = fakeClockNowMs();
@@ -343,8 +348,8 @@ static void test_manual_passes_rc_to_output_layer(void)
 
     channels.us[0] = 2000;
     channels.us[1] = 2000;
-    channels.us[2] = 1600;
-    channels.us[3] = 2000;
+    channels.us[3] = 1600;
+    channels.us[2] = 2000;
     channels.us[4] = 2000;
     processControl(&channels, NULL, CONTROL_DT_US);
 
@@ -515,7 +520,7 @@ static void test_stab_yaw_step_direction_and_saturation(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[3] = 2000;
+    channels.us[2] = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     processControl(&channels, &attitude, CONTROL_DT_US);
     first = pulseUs(FC_YAW_INDEX);
@@ -533,7 +538,7 @@ static void test_stab_yaw_step_direction_and_saturation(void)
     }
     TEST_ASSERT_UINT16_WITHIN(2, 1000, pulseUs(FC_YAW_INDEX));
 
-    channels.us[3] = 1000;
+    channels.us[2] = 1000;
     for (int i = 0; i < 800; i++) {
         processControl(&channels, &attitude, CONTROL_DT_US);
     }
@@ -558,7 +563,7 @@ static void test_manual_and_stab_ch4_have_same_direction(void)
         makeChannels(&channels, 1000, 1000);
         makeLevelAttitude(&attitude);
         armManual(&channels);
-        channels.us[3] = stick[i];
+        channels.us[2] = stick[i];
 
         controlSetMode(OUTPUT_MODE_MANUAL);
         processControl(&channels, NULL, CONTROL_DT_US);
@@ -813,6 +818,9 @@ static void test_arming_transition_resets_integrators(void)
     TEST_ASSERT_TRUE(pulseUs(FC_ROLL_INDEX) >
                      (uint16_t)(freshPulse + 50));
 
+    /* iNav rc_controls.c:226-236: switch_disarm_delay defaults to 250 ms. */
+    fakeClockAdvanceMs(251U);
+    s_imuSample.timestampMs = fakeClockNowMs();
     channels.us[4] = 1000;
     processControl(&channels, &attitude, CONTROL_DT_US);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
@@ -933,7 +941,7 @@ static void test_stale_nav_setpoint_falls_back_to_manual(void)
 
     channels.us[0] = 2000;
     channels.us[1] = 1500;
-    channels.us[2] = 1600;
+    channels.us[3] = 1600;
     processControl(&channels, &attitude, (CONTROL_NAV_TIMEOUT_MS + 10U) * 1000U);
 
     TEST_ASSERT_EQUAL_INT(OUTPUT_MODE_MANUAL, controlGetMode());
@@ -1162,10 +1170,13 @@ static void test_hil_imu_25ms_stays_fresh(void)
 
     makeChannels(&channels, 1000, 1000);
     makeLevelAttitude(&attitude);
+    /* iNav re-evaluates the ARM box every loop, so arm inside the HIL session;
+     * hilSetActive() would otherwise force a disarm/rearm transition that
+     * clears the PID debug snapshot this case reads. */
+    hilSetActive(true);
     armManual(&channels);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
-    hilSetActive(true);
     s_imuSample.timestampMs = fakeClockNowMs() - 25U;
     controlSetMode(OUTPUT_MODE_STAB);
     processControl(&channels, &attitude, CONTROL_DT_US);
@@ -1194,7 +1205,7 @@ static void test_hil_forces_disarm_and_rearm_latch(void)
     TEST_ASSERT_FALSE(rcOutputIsArmed());
 }
 
-static void test_hil_timeout_keeps_armed_and_resume_does_not_disarm(void)
+static void test_hil_timeout_disarms_and_resume_stays_disarmed(void)
 {
     rcChannels_t channels;
 
@@ -1211,8 +1222,8 @@ static void test_hil_timeout_keeps_armed_and_resume_does_not_disarm(void)
 
     fakeClockAdvanceMs(HIL_TIMEOUT_MS + 1U);
     hilTick(fakeClockNowMs());
-    TEST_ASSERT_FALSE(hilIsActive());
-    TEST_ASSERT_EQUAL_UINT32(1U, hilTimeoutCount());
+    TEST_ASSERT_TRUE(hilIsActive());
+    TEST_ASSERT_EQUAL_UINT32(0U, hilTimeoutCount());
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
     hilSetActive(true);
@@ -1532,7 +1543,7 @@ static void test_stab_yaw_follows_active_yaw_expo(void)
     makeChannels(&channels, 1000, 1000);
     makeLevelAttitude(&attitude);
     armManual(&channels);
-    channels.us[3] = 1750;
+    channels.us[2] = 1750;
 
     controlSetMode(OUTPUT_MODE_STAB);
     processControl(&channels, &attitude, CONTROL_DT_US);
@@ -1988,7 +1999,7 @@ typedef struct {
 
 #define AW_RX_ROLL     0
 #define AW_RX_PITCH    1
-#define AW_RX_THROTTLE 2
+#define AW_RX_THROTTLE RC_CHANNEL_THROTTLE
 
 static const awCase_t s_awCases[] = {
     /* STICK_CENTER (fc_core.c:765-783). */
@@ -2034,7 +2045,7 @@ static void runAntiWindupCase(const awCase_t *testCase)
     /* A sustained roll error gives the integrator something to wind. */
     channels.us[0] = 1700;
     channels.us[1] = RC_CHANNEL_CENTER_US;
-    channels.us[2] = 1000;
+    channels.us[3] = 1000;
     channels.us[4] = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
 
@@ -2082,6 +2093,134 @@ static void test_antiwindup_matrix_moves_the_live_integrator(void)
     }
 }
 
+/*
+ * iNav flight/pid.c:604-612 automatic pitch down (ANGLE mode):
+ *
+ *   angleTarget += scaleRange(MAX(0, cruise - throttle), 0, cruise - 1000,
+ *                             0, fw_min_throttle_down_pitch)
+ *
+ * The ANGLE box uses a high-only aux range so the case controls the gate
+ * explicitly; setUp() resets the condition table.  The legacy angle_kp fixture
+ * (4.0) turns the decidegree target into the observable pitch rate setpoint.
+ */
+#define ATP_AUX_INDEX    1
+#define ATP_AUX_HIGH_US  2000
+
+static void setupAngleThrottlePitch(bool angleBox, int16_t cruiseUs,
+                                    int16_t minDownDdeg)
+{
+    modeActivationCondition_t angle = { BOXANGLE, ATP_AUX_INDEX, { 40, 48 } };
+    rcChannels_t neutral;
+
+    if (angleBox) {
+        TEST_ASSERT_TRUE(rcModesSetCondition(21, &angle));
+    }
+    stateFlags = AIRPLANE;
+    TEST_ASSERT_TRUE(paramSet("nav_fw_cruise_thr", cruiseUs, NULL));
+    TEST_ASSERT_TRUE(paramSet("fw_min_throttle_down_pitch", minDownDdeg, NULL));
+
+    /* pgResetAll() restores the table but not the box mask; start from a
+     * neutral snapshot so the gate assertions below are this fixture's. */
+    memset(&neutral, 0, sizeof(neutral));
+    neutral.count = RC_CHANNEL_COUNT;
+    for (uint8_t i = 0; i < RC_CHANNEL_COUNT; i++) {
+        neutral.us[i] = RC_CHANNEL_CENTER_US;
+    }
+    neutral.valid = true;
+    rcModesUpdateActivated(&neutral);
+}
+
+static void runAngleThrottlePitch(uint16_t throttleUs,
+                                  controlPidDebug_t *debug)
+{
+    rcChannels_t channels;
+    attitudeSnapshot_t attitude;
+
+    makeChannels(&channels, 1000, 1000);
+    makeLevelAttitude(&attitude);
+    armManual(&channels);
+    channels.us[3] = throttleUs;
+    channels.us[5] = ATP_AUX_HIGH_US;
+    setGyroRaw(0, 0, 0);
+    rcModesUpdateActivated(&channels);
+    controlSetMode(OUTPUT_MODE_STAB);
+    processControl(&channels, &attitude, CONTROL_DT_US);
+    TEST_ASSERT_TRUE(controlGetPidDebug(debug));
+}
+
+/* 200 ddeg at zero throttle, 100 ddeg at 1200 us of a 1400 us cruise. */
+static void test_angle_throttle_below_cruise_pitches_down(void)
+{
+    controlPidDebug_t debug;
+
+    setupAngleThrottlePitch(true, 1400, 200);
+
+    runAngleThrottlePitch(1000, &debug);
+    TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXANGLE));
+    TEST_ASSERT_EQUAL_INT32(80L << 16, debug.pitch.rateSp);
+    TEST_ASSERT_EQUAL_INT32(0, debug.roll.rateSp);
+
+    runAngleThrottlePitch(1200, &debug);
+    TEST_ASSERT_EQUAL_INT32(40L << 16, debug.pitch.rateSp);
+}
+
+/* At and above cruise throttle MAX(0, cruise - throttle) is 0. */
+static void test_angle_throttle_at_cruise_is_neutral(void)
+{
+    controlPidDebug_t debug;
+
+    setupAngleThrottlePitch(true, 1400, 200);
+
+    runAngleThrottlePitch(1400, &debug);
+    TEST_ASSERT_EQUAL_INT32(0, debug.pitch.rateSp);
+
+    runAngleThrottlePitch(1600, &debug);
+    TEST_ASSERT_EQUAL_INT32(0, debug.pitch.rateSp);
+}
+
+/* fw_min_throttle_down_pitch = 0 disables the whole stage. */
+static void test_angle_throttle_zero_parameter_disables_the_stage(void)
+{
+    controlPidDebug_t debug;
+
+    setupAngleThrottlePitch(true, 1400, 0);
+    runAngleThrottlePitch(1000, &debug);
+    TEST_ASSERT_EQUAL_INT32(0, debug.pitch.rateSp);
+}
+
+/*
+ * iNav gates the stage on FLIGHT_MODE(ANGLE_MODE) alone, so an angle-target
+ * run without the ANGLE box must not add it; iNav's HORIZON never does.
+ */
+static void test_angle_throttle_requires_the_angle_box(void)
+{
+    controlPidDebug_t debug;
+
+    setupAngleThrottlePitch(false, 1400, 200);
+    TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXANGLE));
+
+    runAngleThrottlePitch(1000, &debug);
+    TEST_ASSERT_EQUAL_INT32(0, debug.pitch.rateSp);
+}
+
+/* MANUAL is this tree's rate path: it never runs the angle target. */
+static void test_angle_throttle_not_applied_in_rate_mode(void)
+{
+    rcChannels_t channels;
+    controlPidDebug_t debug;
+
+    setupAngleThrottlePitch(true, 1400, 200);
+    makeChannels(&channels, 1000, 1000);
+    armManual(&channels);
+    channels.us[3] = 1000;
+    controlSetMode(OUTPUT_MODE_MANUAL);
+    processControl(&channels, NULL, CONTROL_DT_US);
+
+    TEST_ASSERT_EQUAL_INT(OUTPUT_MODE_MANUAL, controlGetMode());
+    TEST_ASSERT_FALSE(controlGetPidDebug(&debug));
+    TEST_ASSERT_UINT16_WITHIN(1, FC_FAILSAFE_US, pulseUs(FC_PITCH_INDEX));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -2117,7 +2256,7 @@ int main(void)
     RUN_TEST(test_stale_imu_falls_back_to_manual);
     RUN_TEST(test_hil_imu_25ms_stays_fresh);
     RUN_TEST(test_hil_forces_disarm_and_rearm_latch);
-    RUN_TEST(test_hil_timeout_keeps_armed_and_resume_does_not_disarm);
+    RUN_TEST(test_hil_timeout_disarms_and_resume_stays_disarmed);
     RUN_TEST(test_hil_suppresses_motor_and_servo_writes);
     RUN_TEST(test_pid_bank_round_trips_live_axes);
     RUN_TEST(test_pid_bank_ignores_unimplemented_axes);
@@ -2146,5 +2285,10 @@ int main(void)
     RUN_TEST(test_store_pid_profile_only_touches_active_copy);
     RUN_TEST(test_pid_store_and_snapshot_follow_the_selected_bank);
     RUN_TEST(test_antiwindup_matrix_moves_the_live_integrator);
+    RUN_TEST(test_angle_throttle_below_cruise_pitches_down);
+    RUN_TEST(test_angle_throttle_at_cruise_is_neutral);
+    RUN_TEST(test_angle_throttle_zero_parameter_disables_the_stage);
+    RUN_TEST(test_angle_throttle_requires_the_angle_box);
+    RUN_TEST(test_angle_throttle_not_applied_in_rate_mode);
     return UNITY_END();
 }

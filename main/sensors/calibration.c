@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "config/param.h"
+#include "fc/runtime_config.h"
 #include "mag_cal.h"
 #include "platform.h"
 
@@ -81,6 +82,14 @@ static uint16_t s_magAccepted;
 
 static int64_t s_gyroSum[CALIB_AXES];
 static uint16_t s_gyroCount;
+
+static bool s_bootGyro;
+static bool s_gyroCalibrationComplete;
+static bool s_bootGyroSkippedForHil;
+static bool s_accelCalibrationComplete;
+static uint32_t s_bootGyroStartMs;
+static uint32_t s_bootGyroSamples;
+static int64_t s_bootGyroSumSq[CALIB_AXES];
 
 static int16_t s_gyroWindow[GYRO_STILL_WINDOW][CALIB_AXES];
 static uint8_t s_gyroWindowCount;
@@ -158,6 +167,22 @@ static void identityResult(calibResult_t *r)
     }
 }
 
+static void syncCalibrationStates(void)
+{
+    s_accelCalibrationComplete =
+        (s_result.validMask & CALIB_VALID_ACCEL) != 0U;
+    if (s_accelCalibrationComplete) {
+        ENABLE_STATE(ACCELEROMETER_CALIBRATED);
+    } else {
+        DISABLE_STATE(ACCELEROMETER_CALIBRATED);
+    }
+    if ((s_result.validMask & CALIB_VALID_MAG) != 0U) {
+        ENABLE_STATE(COMPASS_CALIBRATED);
+    } else {
+        DISABLE_STATE(COMPASS_CALIBRATED);
+    }
+}
+
 /*
  * iNav keeps no separate persisted "accelerometer calibrated" flag: it derives
  * STATE(ACCELEROMETER_CALIBRATED) from the stored trim, and the neutral trim
@@ -195,7 +220,9 @@ static bool activeState(void)
 static void resetRun(void)
 {
     memset(s_gyroSum, 0, sizeof(s_gyroSum));
+    memset(s_bootGyroSumSq, 0, sizeof(s_bootGyroSumSq));
     s_gyroCount = 0;
+    s_bootGyroSamples = 0;
     s_progress = 0;
 }
 
@@ -367,9 +394,90 @@ static void accWindowAdd(const float value[CALIB_AXES])
     }
 }
 
+static void finishGyroCalibration(uint32_t sampleCount)
+{
+    calibResult_t next = s_result;
+
+    for (int axis = 0; axis < CALIB_AXES; ++axis) {
+        int64_t mean = divRound(s_gyroSum[axis], sampleCount);
+        next.gyroBias[axis] = satQ15(mean);
+        if (next.gyroBias[axis] > CALIB_GYRO_BIAS_LIMIT_Q15) {
+            next.gyroBias[axis] = CALIB_GYRO_BIAS_LIMIT_Q15;
+        }
+        if (next.gyroBias[axis] < -CALIB_GYRO_BIAS_LIMIT_Q15) {
+            next.gyroBias[axis] = -CALIB_GYRO_BIAS_LIMIT_Q15;
+        }
+    }
+    next.validMask |= CALIB_VALID_GYRO;
+
+    if (!calibStoreParams(&next)) {
+        s_state = CALIB_ERROR;
+        s_gyroCalibrationComplete = false;
+        s_reason = "parameter store failed";
+        return;
+    }
+
+    persistCalibration();
+
+    s_result = next;
+    s_state = CALIB_DONE;
+    s_gyroCalibrationComplete = true;
+    s_bootGyro = false;
+    s_progress = 100U;
+    s_reason = "done";
+}
+
+static void processBootGyro(const imuSample_t *s)
+{
+    uint32_t nowMs = platformMillis();
+
+    if (s_bootGyroSamples == 0U) {
+        s_bootGyroStartMs = nowMs;
+    }
+    s_gyroSum[0] += s->gx;
+    s_gyroSum[1] += s->gy;
+    s_gyroSum[2] += s->gz;
+    s_bootGyroSumSq[0] += (int64_t)s->gx * s->gx;
+    s_bootGyroSumSq[1] += (int64_t)s->gy * s->gy;
+    s_bootGyroSumSq[2] += (int64_t)s->gz * s->gz;
+    ++s_bootGyroSamples;
+    s_progress = (uint8_t)(((uint32_t)(nowMs - s_bootGyroStartMs) * 100U) /
+                           CALIB_GYRO_BOOT_WINDOW_MS);
+
+    if ((uint32_t)(nowMs - s_bootGyroStartMs) <= CALIB_GYRO_BOOT_WINDOW_MS) {
+        return;
+    }
+
+    for (int axis = 0; axis < CALIB_AXES; ++axis) {
+        double n = (double)s_bootGyroSamples;
+        double sum = (double)s_gyroSum[axis];
+        double variance = (n * (double)s_bootGyroSumSq[axis] - sum * sum) /
+                          (n * n);
+
+        if (variance < 0.0) {
+            variance = 0.0;
+        }
+        if (sqrt(variance) > CALIB_GYRO_BOOT_STDDEV) {
+            memset(s_gyroSum, 0, sizeof(s_gyroSum));
+            memset(s_bootGyroSumSq, 0, sizeof(s_bootGyroSumSq));
+            s_bootGyroSamples = 0U;
+            s_bootGyroStartMs = nowMs;
+            s_progress = 0U;
+            return;
+        }
+    }
+
+    finishGyroCalibration(s_bootGyroSamples);
+}
+
 static void processGyro(const imuSample_t *s)
 {
     int16_t raw[CALIB_AXES] = { s->gx, s->gy, s->gz };
+
+    if (s_bootGyro) {
+        processBootGyro(s);
+        return;
+    }
 
     if (!imuStationary(s) || s_gyroCount >= CALIB_GYRO_SAMPLES) {
         return;
@@ -385,32 +493,7 @@ static void processGyro(const imuSample_t *s)
         return;
     }
 
-    calibResult_t next = s_result;
-
-    for (int axis = 0; axis < CALIB_AXES; ++axis) {
-        int64_t mean = divRound(s_gyroSum[axis], s_gyroCount);
-        next.gyroBias[axis] = satQ15(mean);
-        if (next.gyroBias[axis] > CALIB_GYRO_BIAS_LIMIT_Q15) {
-            next.gyroBias[axis] = CALIB_GYRO_BIAS_LIMIT_Q15;
-        }
-        if (next.gyroBias[axis] < -CALIB_GYRO_BIAS_LIMIT_Q15) {
-            next.gyroBias[axis] = -CALIB_GYRO_BIAS_LIMIT_Q15;
-        }
-    }
-    next.validMask |= CALIB_VALID_GYRO;
-
-    if (!calibStoreParams(&next)) {
-        s_state = CALIB_ERROR;
-        s_reason = "parameter store failed";
-        return;
-    }
-
-    persistCalibration();
-
-    s_result = next;
-    s_state = CALIB_DONE;
-    s_progress = 100U;
-    s_reason = "done";
+    finishGyroCalibration(s_gyroCount);
 }
 
 /*
@@ -741,6 +824,7 @@ static void processAccel(const imuSample_t *s)
         }
 
         s_result = next;
+        syncCalibrationStates();
         s_state = CALIB_DONE;
         s_progress = 100U;
         s_reason = "done";
@@ -853,6 +937,7 @@ static void completeMagCalibration(void)
     }
 
     s_result = next;
+    syncCalibrationStates();
     s_state = CALIB_DONE;
     s_progress = 100U;
     s_reason = "done";
@@ -1067,6 +1152,7 @@ bool calibSetAccelCalibration(const calibAccelCalibration_t *in)
     }
 
     s_result = next;
+    syncCalibrationStates();
     return true;
 }
 
@@ -1106,6 +1192,7 @@ bool calibSetMagCalibration(const calibMagCalibration_t *in)
     }
 
     s_result = next;
+    syncCalibrationStates();
     return true;
 }
 
@@ -1117,6 +1204,13 @@ bool calibInit(void)
     s_startMs = 0;
     s_rejectCount = 0;
     s_reason = "idle";
+    s_bootGyro = false;
+    s_gyroCalibrationComplete = false;
+    s_bootGyroSkippedForHil = false;
+    s_accelCalibrationComplete = false;
+    DISABLE_STATE(SMALL_ANGLE);
+    DISABLE_STATE(ACCELEROMETER_CALIBRATED);
+    DISABLE_STATE(COMPASS_CALIBRATED);
     s_haveImu = false;
     memset(&s_lastImu, 0, sizeof(s_lastImu));
     s_haveMag = false;
@@ -1136,6 +1230,13 @@ bool calibInit(void)
             memcpy(s_result.magZero, mag.zero, sizeof(s_result.magZero));
             memcpy(s_result.magGain, mag.gain, sizeof(s_result.magGain));
             s_result.validMask |= CALIB_VALID_MAG;
+        }
+        syncCalibrationStates();
+        {
+            int32_t initGyroCal = 1;
+
+            (void)paramGet("init_gyro_cal", &initGyroCal);
+            s_gyroCalibrationComplete = initGyroCal == 0;
         }
         return paramsOk;
     }
@@ -1174,6 +1275,7 @@ static bool startAccelCalibration(void)
          * without touching the stored trim; the flag is re-derived only after
          * a successful solve. */
         s_result.validMask &= (uint8_t)~CALIB_VALID_ACCEL;
+        syncCalibrationStates();
         resetAccelRun();
     }
 
@@ -1206,6 +1308,23 @@ static bool startMagCalibration(void)
     return true;
 }
 
+bool calibStartBootGyro(void)
+{
+    if (activeState()) {
+        s_reason = "busy";
+        return false;
+    }
+
+    resetRun();
+    s_bootGyro = true;
+    s_gyroCalibrationComplete = false;
+    s_state = CALIB_GYRO;
+    s_startMs = platformMillis();
+    s_bootGyroStartMs = s_startMs;
+    s_reason = "running";
+    return true;
+}
+
 bool calibStart(calibState_t kind)
 {
     if (kind == CALIB_ACCEL) {
@@ -1222,6 +1341,8 @@ bool calibStart(calibState_t kind)
         s_reason = "invalid calibration";
         return false;
     }
+    s_bootGyro = false;
+    s_gyroCalibrationComplete = false;
     if (!s_haveImu) {
         s_reason = "no imu sample";
         return false;
@@ -1254,6 +1375,45 @@ void calibAbort(void)
     resetRun();
     s_state = CALIB_IDLE;
     s_reason = "aborted";
+}
+
+void calibHilSetActive(bool active)
+{
+    if (!active) {
+        if (!s_bootGyroSkippedForHil) {
+            return;
+        }
+        s_bootGyroSkippedForHil = false;
+        s_gyroCalibrationComplete = false;
+        s_state = CALIB_IDLE;
+        s_reason = "hil disconnected";
+        (void)calibStartBootGyro();
+        return;
+    }
+
+    bool abortedRun = s_state == CALIB_ACCEL || s_state == CALIB_MAG;
+
+    if (abortedRun) {
+        calibAbort();
+        s_reason = "hil";
+    }
+
+    if (!s_gyroCalibrationComplete) {
+        /* A HIL sample is a calibrated body rate, so the boot bias estimator
+         * must not consume it (iNav gyro.c:579-586 bypasses the hardware gyro
+         * update under HITL).  Leave the stored result untouched. */
+        s_bootGyroSkippedForHil = true;
+        resetRun();
+        resetGyroWindow();
+        s_bootGyro = false;
+        /* calibAbort() already chose CALIB_IDLE as the terminal state. */
+        if (!abortedRun) {
+            s_state = CALIB_DONE;
+        }
+        s_gyroCalibrationComplete = true;
+        s_progress = 0U;
+        s_reason = "hil";
+    }
 }
 
 void calibProcess(const imuSample_t *imu, const magRawSample_t *mag)
@@ -1331,6 +1491,26 @@ uint8_t calibAccelFaceMask(void)
 uint8_t calibGetProgress(void)
 {
     return s_progress;
+}
+
+bool calibGyroCalibrationComplete(void)
+{
+    return s_gyroCalibrationComplete;
+}
+
+bool calibAccelCalibrationComplete(void)
+{
+    return s_accelCalibrationComplete;
+}
+
+bool calibMagCalibrationComplete(void)
+{
+    return (s_result.validMask & CALIB_VALID_MAG) != 0U;
+}
+
+bool calibIsAnyCalibrating(void)
+{
+    return activeState();
 }
 
 uint16_t calibMagSampleCount(void)

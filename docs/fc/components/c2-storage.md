@@ -45,7 +45,7 @@ debounce.
 
 | Parameter | Type | Min | Max | Resolution | Overflow behaviour |
 |---|---|---|---|---|---|
-| Blob `version` | `uint16` | 0 | 65535 | 1 | 12 is current; 11 (188 parameter values plus the logic block), 10 (177 values plus logic) and 9 (parameters only) still load; any other version loads defaults and logs; no truncation |
+| Blob `version` | `uint16` | 0 | 65535 | 1 | 33 is current and the only accepted container version; any other version is rejected wholesale (defaults, no value carried over); no truncation |
 | Blob `payload length` | `uint16` bytes | 0 | TBD | 1 byte | TBD: bounded by the < 4 KB blob buffer, but the exact payload cap is not stated (§9); a longer length is rejected as corrupt |
 | Blob `crc32` | `uint32` | 0 | 4294967295 | 1 | a mismatch with the payload rejects the blob and defaults apply |
 | `storageCrc` return | `uint32` | 0 | 4294967295 | 1 | no arithmetic beyond the CRC, so the full `uint32` range is returned |
@@ -65,6 +65,16 @@ offset  size  field
 8       4     crc32 of payload
 12      N     payload
 ```
+
+Current payload: a 2-byte legacy length, the legacy segment (the embedded
+version-16 layout: parameter values in table order, logic-condition records,
+LED block, serial block, rx2 block and legacy MSP config), a 4-byte CRC of that
+segment, then the PG block region. The region is 19 blocks: 4576 payload bytes
+plus one 8-byte header per block, 4728 wire bytes in total.
+
+Historical embedded layouts (not accepted container versions): the
+version-12/11/10/9 descriptions below document the old legacy payload shapes.
+Only version 33 is accepted now.
 
 Version 12 payload:
 
@@ -89,8 +99,7 @@ offset            size                     field
 188 * 4           64 * 14                  logic-condition records, index order
 ```
 
-Version 10 payload carries the same logic block after the older 177-value
-parameter block, so its values are a prefix of the current table:
+Version 10 was a historical 177-value payload. It is not accepted:
 
 ```
 offset            size                     field
@@ -98,38 +107,25 @@ offset            size                     field
 177 * 4           64 * 14                  logic-condition records, index order
 ```
 
-Version 9 payload carries only the parameter values (a prefix of the current
-table, no logic block). Each logic-condition record is the 14-byte iNav wire
+Version 9 was a historical parameter-only payload. It is not accepted. Each logic-condition record is the 14-byte iNav wire
 layout (enabled u8, activatorId i8, operation u8, operandA.type u8,
 operandA.value u32 LE, operandB.type u8, operandB.value u32 LE, flags u8).
 The CRC covers the parameter values and the logic block.
 
 - NVS namespace `fc`, key `params`.
 - Load validates magic, length, version and CRC before applying.
-- **Current policy (2026-11-17)**: only `STORAGE_VERSION` 31 is accepted, and a
-  v31 blob is accepted only when its stored row count equals `paramCount()`.
-  Every other version, and every current-version blob with a different row
-  count, goes through `rejectLoad()` (defaults, error counter +1, one
-  block-reset count); no value crosses a table change. There is no migration
-  path. The blob ceiling is 12288 bytes with 22 PG blocks (`storage.c`); the
-  historical version rules below describe the formats that are now rejected.
-- Version 12 requires exactly `191 * 4 + 64 * 14 + 750` bytes and restores the
-  three blocks in order; a truncated or padded payload is rejected before any
-  value is applied.
-- Version 11 carries the full 188-value parameter payload plus the full logic
-  block; any other length is rejected, so a truncated v11 blob never applies a
-  partial table.
-- Version 10 carries exactly the 177-value block plus the full logic block
-  (the r56 format). It loads by applying the compiled defaults, overwriting the
-  177 stored values and restoring the logic records; the six r60 parameters
-  therefore keep their defaults. A v10 payload with no logic block, a shorter
-  prefix or a truncated block is rejected.
-- Version 9 carries parameter values only and keeps the parameter-prefix rule;
-  every logic condition resets to its default (`enabled 0`, `activatorId -1`,
-  operands 0, `flags 0`).
-- Any other version loads defaults and logs; migrations are 9/10/11 -> 12 and
-  older payloads keep their compiled LED defaults. Save always writes
-  version 12.
+- **Current policy (2026-11-20)**: only `STORAGE_VERSION` 33 is accepted.
+  A different container version, bad magic, bad CRC, or an impossible payload
+  length goes through `rejectLoad()`: the parameter table, every PG block and
+  the receiver input block return to compiled defaults.
+- A current container whose embedded parameter row count differs resets that
+  legacy unit (parameters, logic, LED, serial, rx2, legacy MSP) and then loads
+  the independent PG block region.  This mirrors iNav `pgLoad()`: a PG record
+  whose version does not match is reset; matching records still load.
+- A PG block with a wrong version, width or CRC resets only that block.  A
+  `load()` failure now also resets that block before returning.
+- There is no migration path, no prefix load, no field re-indexing and no
+  partial apply.  Re-import the configuration with iNav Configurator.
 - Save is explicit or on clean disarm; repeated `storageSave()` calls within
   1 s are debounced.
 - `storageSaveForce()` always writes, even inside the window. The MSP save hook
@@ -193,38 +189,24 @@ Test output and a power-cycle capture showing the saved value.
 | 1 | Whether to keep two slots for atomic updates | no in V2; NVS handles power loss |
 | 2 | Exact maximum blob payload length inside the < 4 KB buffer (header included); the §3.1 `payload length` max stays TBD | TBD; the blob buffer budget bounds it |
 
-## 10. Prefix blob load and capacity
+## 10. Capacity and re-import policy
 
-`STORAGE_MAX_PARAMS` is 192, matching the C1 table capacity (191 entries);
-`PARAM_MAX_ENTRIES` was raised with it. The blob version is 12.
+`STORAGE_MAX_PARAMS` is 384, matching the C1 table capacity
+(`PARAM_MAX_ENTRIES` 384; the current table holds 377 entries). The container
+version is 33; the embedded parameter segment keeps the version-16 internal
+layout. None of the older 9/10/11/12 payload shapes is accepted.
 
-A version-9 stored payload shorter than the current table is accepted when its
-length is a non-zero multiple of four and does not exceed the table payload.
-Load applies `paramDefaults()` and `logicConditionsInit()` first and then
-overwrites only the parameter entries present in the blob, so a parameter added
-after the blob was written receives its compiled default without rewriting the
-user's existing values. Lengths above the table, non-multiple-of-four lengths,
-and magic/version/CRC mismatches still reject the blob and fall back to
-defaults.
-
-Version 10 is the only older layout that carries a logic block: its payload is
-exactly `177 * 4 + 64 * 14` bytes. Load uses the first 177 values as the prefix
-and the block at offset `177 * 4`, so `rssi_channel`, `rx_map_0..3` and
-`failsafe_throttle` (the r60 append) receive their compiled defaults. A v10
-payload of any other length is rejected; the previous "parameter-only v10"
-prefix rule is gone because no writer ever produced that shape. Version 11
-requires the full current payload plus block. Covered by
-`test_storage.test_prefix_blob_keeps_stored_values`,
-`test_storage.test_v9_blob_defaults_logic_conditions`,
-`test_storage.test_v10_blob_loads_with_new_defaults`,
-`test_storage.test_v10_blob_without_logic_block_rejected` and
-`test_port_config_*` (which converts a v11 save into a v9 prefix blob).
+There is no prefix load and no partial table update. A blob must carry exactly
+the current parameter count and the current fixed blocks; otherwise the whole
+blob is rejected and compiled defaults apply. The supported recovery path is
+to re-import the configuration with iNav Configurator, not to migrate the NVS
+image.
 
 ## 11. Version 12 LED block (r65b)
 
 The LED block is appended after the logic-condition block by
 `ledConfigStorageBlob()` / `ledConfigStorageLoad()` (`main/led/led_config.c`).
-It mirrors `PG_LED_STRIP_CONFIG` (`inav-6.0/src/main/io/ledstrip.h:151-157`):
+It mirrors `PG_LED_STRIP_CONFIG` (`inav/src/main/io/ledstrip.h:151-157`):
 128 packed 5-byte `ledConfig_t` records, 16 `hsvColor_t` (h u16, s u8, v u8),
 six mode-colour rows of six direction indexes, nine special-colour indexes and
 the visual-beeper byte. The packed record layout is the gcc 40-bit layout used
@@ -246,59 +228,37 @@ mode colour, special colour and beeper survive save/load),
 `test_storage.test_truncated_led_block_rejected` and the existing v10/v9
 legacy-load tests.
 
-## 12. Version 21 through 31 containers
+## 12. Version 21 through 33 containers
 
-`STORAGE_VERSION` is 31 and it is the **only** accepted version; the notes
+`STORAGE_VERSION` is 33 and it is the **only** accepted version; the notes
 below are historical and describe formats that now take `rejectLoad()`
-(defaults, no value carried over). Version 31 replaces the invented q15 MAG rows with the
+(defaults, no value carried over). Version 33 is the current container; its PG
+region holds the 19 blocks listed in `storage.c`. Version 31 replaced the
+invented q15 MAG rows with the
 iNav raw `magzero_x/y/z` and `maggain_x/y/z` rows appended at the parameter
 payload tail (outside `PARAM_DEFAULTS_NO_MIXER`, after `mag_declination`). The
-six old MAG rows sat immediately before `serial_port_0_function`, so a
-v29/v30 payload uses a 6-row removed run; v25–v28 use the combined 8-row run
-(six old MAG rows plus `mag_axis_perm`/`mag_axis_sign`), plus the existing IMU
-and PID runs. Removed MAG values are dropped, never reinterpreted as raw:
-after any v19–v30 load `magzero_* = 0` and `maggain_* = 1024`. Only
-`mag_declination`, `align_board_*`, `align_mag*` and non-MAG parameters
-survive.
+six old MAG rows sat immediately before `serial_port_0_function` in historical
+layouts. Those layouts are not accepted now; no row is re-indexed and no old
+MAG value is reinterpreted. A rejected blob leaves every MAG setting at its
+compiled default.
 
-Version 30 appended `mag_declination` at the parameter payload tail; a v29
-payload keeps every existing index and the new setting takes its default 0.
-Version 29 removed the two invented `mag_axis_perm`/`mag_axis_sign` rows; v28
-blobs drop that pair, v27/v26 blobs drop the mag and IMU mount rows, and
-v25-or-older blobs keep the existing PID/IMU mapping plus the mag-run offset.
-Version 28 removed the two invented `imu_axis_*` rows. Version 26 removed the
-twelve invented `pid_*` rows. Version 25 adds
-`pidProfile_t.pidControllerType` inside the existing 56-byte PID profile
-record; the byte was struct padding in version 24, so the block width and every
-other wire size are unchanged. A version 24 or older blob loads through the
-same layout and only that field takes its `AUTO` default. Version 24 appended
-the waypoint mission block (PG_WAYPOINT_MISSION_STORAGE 1007 persisted under
-wire id 58, 300 bytes: 15 records of `lat i32, lon i32, alt i32, p1 i16,
-p2 i16, p3 i16, action u8, flag u8`) and grows the block region to seventeen
-records. Version 23 appended the rc controls block (PG 25, 10 bytes) for
-sixteen records. Version 22 added no block. Save always writes version 31.
+Historical v19–v32 layouts are documentation only: they are not load paths
+and no field is re-indexed or reinterpreted. The current policy is one exact
+format, one exact row count.
 
-The loader accepts version 31 only, and only when `layout.storedCount ==
+The loader accepts version 33 only, and only when `layout.storedCount ==
 paramCount()`; every other version or row count is discarded wholesale
-(defaults, one error and one block-reset count). A pre-change 375-row v31 blob
+(defaults, one error and one block-reset count). A pre-change 372-row v32 blob
 is rejected the same way (`test_storage.test_pre_change_blob_invalid`). The
-container ceiling is 12288 bytes and the PG block set is 22 blocks: ids
-`60` geozone config (20 B), `61` geozones (63 × 16 B), `62` geozone vertices
-(126 × 12 B) and `63` safehomes (8 × 12 B), all version 1. `PG_BLOCK_BLOB_SIZE_TOTAL`
-is 7116 and the PG wire total is 7292. `STORAGE_VERSION_V30`..`STORAGE_VERSION_V19`
-remain defined only so the rejection tests can spell the old version words.
+container ceiling is 12288 bytes and the PG block set is 19 blocks, with
+`PG_BLOCK_BLOB_SIZE_TOTAL` 4576 and the PG wire total 4728 (4576 payload bytes
+plus 19 eight-byte headers). The last block is `63` safehomes (8 × 12 B,
+version 1); ids 60/61/62 are unused in the current block set.
+`STORAGE_VERSION_V31`..`STORAGE_VERSION_V9` remain defined only so the
+rejection tests can spell the old version words.
 
-Tests: `test_storage.test_v21_blob_loads_unchanged` (a v21 header keeps every
-parameter, legacy logic record, PG block and OSD layout unchanged with no block
-reset), `test_storage.test_current_blob_loads_identically`,
-`test_storage.test_v24_mission_block_round_trip` (three records survive save
-and load), `test_storage.test_v23_blob_loads_with_an_empty_mission` (the
-missing block is empty and every pre-existing value is unchanged),
-`test_storage.test_v22_blob_loads_with_rc_controls_defaults` (the absent block
-resets while pre-existing blocks keep their values),
-`test_storage.test_corrupt_mission_block_resets_only_that_block`,
-`test_storage.test_corrupt_rc_controls_block_resets_only_that_block`,
-`test_storage.test_corrupt_osd_block_resets_only_that_block`, and the existing
-`test_storage.test_version_mismatch_rejected` (a v26 header is rejected), and
-`test_storage.test_v24_blob_defaults_pid_controller_type_to_auto` (a v24 PID
-block keeps its gains and defaults only the controller type to `AUTO`).
+Tests: `test_storage.test_version_mismatch_rejected`,
+`test_storage.test_pre_change_blob_invalid`, `test_storage.test_current_blob_loads_identically`,
+`test_storage.test_current_safehome_round_trip`, `test_storage.test_pg_block_versions_written`,
+`test_storage.test_gps_block_version_two_preserves_params`, and the corrupt-block
+reset cases. Older-version fixtures now assert rejection, not migration.

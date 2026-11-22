@@ -1,6 +1,6 @@
 # T3 — SIL Harness
 
-Status: draft
+Status: implemented; current contract
 Layer: L4
 Milestone: V1 / V5
 Depends on: M1-M4, O1-O5, N3-N5, T2, T4

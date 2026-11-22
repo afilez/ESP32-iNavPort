@@ -1,5 +1,14 @@
 #include "nav/fw_autoland.h"
 
+#include "sensors/diagnostics.h"
+#include "sensors/rangefinder.h"
+
+/* Optional at link time: targets without the rangefinder sources keep the
+ * no-rangefinder iNav behaviour (status NONE). */
+__attribute__((weak)) bool rangefinderIsHealthy(void);
+__attribute__((weak)) int32_t rangefinderGetLatestAltitude(void);
+__attribute__((weak)) hardwareSensorStatus_e getHwRangefinderStatus(void);
+
 #include <stddef.h>
 #include <string.h>
 
@@ -384,6 +393,21 @@ const navFwAutolandConfig_t *fwAutolandConfig(void)
     return &s_config;
 }
 
+/*
+ * iNav navigation.c:5313-5327.  A healthy rangefinder wins; otherwise the
+ * absolute altitude is used.  This tree has no EST_USABLE AGL estimate, so the
+ * AGL branch has no counterpart and only the ABS fallback exists.
+ */
+static int32_t getLandAltitude(const position_t *pos)
+{
+    if (rangefinderIsHealthy != NULL &&
+        rangefinderGetLatestAltitude != NULL && rangefinderIsHealthy() &&
+        rangefinderGetLatestAltitude() > RANGEFINDER_OUT_OF_RANGE) {
+        return rangefinderGetLatestAltitude();
+    }
+    return currentAltitudeCm(pos);
+}
+
 void fwAutolandConfigReload(void)
 {
     s_config.approachLength = (uint32_t)paramOr(
@@ -626,10 +650,19 @@ fwAutolandStage_t fwAutolandUpdate(const position_t *pos, bool windValid,
             s_loiterStarted = true;
             s_loiterStartMs = nowMs;
         }
-        if (absI32(altitudeCm - s_approachAltAgl) <
-            FW_LAND_LOITER_ALT_TOLERANCE) {
-            s_subState = FW_AUTOLAND_STATE_LOITER;
-            s_stage = FW_AUTOLAND_STAGE_LOITER;
+        {
+            /*
+             * navigation.c:2357-2360: waypoint_enforce_altitude replaces the
+             * 150 cm tolerance when it is configured.
+             */
+            int32_t enforceCm = paramOr("nav_wp_enforce_altitude", 0);
+            int32_t tolerance = enforceCm > 0 ? enforceCm
+                                              : FW_LAND_LOITER_ALT_TOLERANCE;
+
+            if (absI32(altitudeCm - s_approachAltAgl) < tolerance) {
+                s_subState = FW_AUTOLAND_STATE_LOITER;
+                s_stage = FW_AUTOLAND_STAGE_LOITER;
+            }
         }
         out->targetHeadingCdeg = landBearingCdeg(pos, &s_landPos);
         out->haveAltitudeTarget = true;
@@ -694,7 +727,14 @@ fwAutolandStage_t fwAutolandUpdate(const position_t *pos, bool windValid,
         break;
 
     case FW_AUTOLAND_STAGE_GLIDE:
-        if (altitudeCm <= s_landAltAgl + (int32_t)s_config.flareAltitude) {
+        /* iNav navigation.c:2526-2529: GLIDE -> FLARE requires
+         * getHwRangefinderStatus() == HW_SENSOR_OK in addition to the height
+         * test.  Without a detected or healthy rangefinder the glide continues
+         * until LANDING_DETECTED (navigation.c:2521-2523). */
+        if (getHwRangefinderStatus != NULL &&
+            getHwRangefinderStatus() == HW_SENSOR_OK &&
+            getLandAltitude(pos) <=
+                s_landAltAgl + (int32_t)s_config.flareAltitude) {
             s_subState = FW_AUTOLAND_STATE_FLARE;
             s_stage = FW_AUTOLAND_STAGE_FLARE;
         }

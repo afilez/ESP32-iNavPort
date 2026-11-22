@@ -266,6 +266,7 @@ void test_hil_airspeed_overrides_uart_reading(void) {
      * sqrtf(2 * dp / rho). */
     TEST_ASSERT_TRUE(mspSensorIsValid());
     TEST_ASSERT_TRUE(mspSensorIsCalibrated());
+    TEST_ASSERT_TRUE(mspSensorHilAirspeedFresh());
     TEST_ASSERT_EQUAL_FLOAT(0.0f, mspSensorGetPressureZero());
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 61.25f, mspSensorGetDiffPressure());
     TEST_ASSERT_FLOAT_WITHIN(1.0f, 1000.0f,
@@ -279,6 +280,7 @@ void test_hil_airspeed_overrides_uart_reading(void) {
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 61.25f, mspSensorGetDiffPressure());
 
     hilSetActive(false);
+    TEST_ASSERT_FALSE(mspSensorHilAirspeedFresh());
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 1000.0f, mspSensorGetDiffPressure());
     TEST_ASSERT_FALSE(mspSensorIsCalibrated());
 }
@@ -292,6 +294,7 @@ void test_hil_airspeed_stale_falls_back_to_uart(void) {
     mspSensorInjectAirspeedCms(1000);
     s_nowMs = 100 + HIL_SAMPLE_TIMEOUT_MS + 1;
 
+    TEST_ASSERT_FALSE(mspSensorHilAirspeedFresh());
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 90.5f, mspSensorGetDiffPressure());
     TEST_ASSERT_FALSE(mspSensorIsCalibrated());
 }

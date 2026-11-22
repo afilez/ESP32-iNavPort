@@ -11,7 +11,6 @@
 #include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
 #include "math/fixed.h"
-#include "nav/geozone.h"
 #include "nav/gnss_solution.h"
 #include "nav/nav.h"
 #include "nav/nmea.h"
@@ -44,29 +43,18 @@ static bool s_emergencyLanding;
 static fwAutolandStage_t s_autolandStage;
 static navState_t s_navMode;
 static bool s_waypointsValid;
+static bool s_throttleNotLow;
+static bool s_navBlocksArming;
+static uint32_t s_navBlockerMask;
 static bool s_gnssHaveFix;
 static gnssFix_t s_gnssFix;
 static uint8_t s_gnssHwStatus;
 
-/* osd.c holds weak geozone seams; this target supplies the real shapes. */
-geozone_t geozone;
-static bool s_geozoneActive;
-static bool s_geozoneHealthy;
-static bool s_geozoneBlocksArming;
-
-bool geozoneIsActive(void)
-{
-    return s_geozoneActive;
-}
+static bool s_positionHealthy;
 
 bool navigationPositionEstimateIsHealthy(void)
 {
-    return s_geozoneHealthy;
-}
-
-bool geozoneIsBlockingArming(void)
-{
-    return s_geozoneBlocksArming;
+    return s_positionHealthy;
 }
 
 uint32_t stateFlags;
@@ -180,6 +168,38 @@ bool rcOutputIsArmed(void)
     return s_armed;
 }
 
+/*
+ * The arm decision owner is not linked here; this double reproduces the same
+ * flag word from the test state, using the iNav bit positions
+ * (fc/runtime_config.h:21-40).
+ */
+uint32_t rcOutputArmingDisableFlags(void)
+{
+    uint32_t flags = 0;
+
+    if ((s_boxMask & (1u << BOXFAILSAFE)) != 0u) {
+        flags |= ARMING_DISABLED_BOXFAILSAFE;
+    }
+    if (!s_failsafeReceiving) {
+        flags |= ARMING_DISABLED_RC_LINK;
+    }
+    if (s_throttleNotLow) {
+        flags |= ARMING_DISABLED_THROTTLE;
+    }
+    if (s_navBlocksArming) {
+        flags |= ARMING_DISABLED_NAVIGATION_UNSAFE;
+    }
+    if (s_failsafeLatch) {
+        flags |= ARMING_DISABLED_FAILSAFE_SYSTEM;
+    }
+    return flags;
+}
+
+uint32_t navArmingBlockerMask(void)
+{
+    return s_navBlockerMask;
+}
+
 bool navEmergencyLandingActive(void)
 {
     return s_emergencyLanding;
@@ -237,13 +257,13 @@ void setUp(void)
     s_autolandStage = FW_AUTOLAND_STAGE_NONE;
     s_navMode = NAV_MANUAL;
     s_waypointsValid = false;
+    s_throttleNotLow = false;
+    s_navBlocksArming = false;
+    s_navBlockerMask = 0u;
     s_gnssHaveFix = true;
     memset(&s_gnssFix, 0, sizeof(s_gnssFix));
     s_gnssHwStatus = 0;
-    memset(&geozone, 0, sizeof(geozone));
-    s_geozoneActive = false;
-    s_geozoneHealthy = false;
-    s_geozoneBlocksArming = false;
+    s_positionHealthy = false;
     stateFlags = AIRPLANE;
     osdInit();
     memset(osdLayouts()->item_pos, 0, sizeof(osdLayouts()->item_pos));
@@ -406,7 +426,72 @@ static void test_messages_boxfailsafe_shows_failsafe_enabled(void)
 
     osdRender();
 
-    /* The project-only BOXFAILSAFE system message is removed. */
+    /* iNav io/osd.c:866 maps ARMING_DISABLED_BOXFAILSAFE to this string. */
+    assertSystemMessage("FAILSAFE MODE ENABLED");
+}
+
+static void test_messages_throttle_shows_not_low(void)
+{
+    showSystemMessages();
+    s_throttleNotLow = true;
+
+    osdRender();
+
+    /* iNav io/osd.c:870 maps ARMING_DISABLED_THROTTLE to this string. */
+    assertSystemMessage("THROTTLE IS NOT LOW");
+}
+
+static void test_messages_navigation_unsafe_maps_each_blocker(void)
+{
+    showSystemMessages();
+    s_navBlocksArming = true;
+
+    s_navBlockerMask = NAV_ARMING_BLOCKER_MISSING_GPS_FIX;
+    osdRender();
+    /* iNav io/osd.c:805-806. */
+    assertSystemMessage("WAITING FOR GPS FIX");
+
+    s_navBlockerMask = NAV_ARMING_BLOCKER_NAV_IS_ALREADY_ACTIVE;
+    osdRender();
+    /* iNav io/osd.c:807-808. */
+    assertSystemMessage("DISABLE NAVIGATION FIRST");
+
+    s_navBlockerMask = NAV_ARMING_BLOCKER_FIRST_WAYPOINT_TOO_FAR;
+    osdRender();
+    /* iNav io/osd.c:809-811, distance suffix omitted. */
+    assertSystemMessage("FIRST WP TOO FAR");
+}
+
+static void test_messages_arming_reasons_follow_inav_priority(void)
+{
+    showSystemMessages();
+
+    s_failsafeReceiving = false;
+    s_boxMask = 1u << BOXFAILSAFE;
+    s_throttleNotLow = true;
+    osdRender();
+    /* io/osd.c:773-897: BOXFAILSAFE is the first reported reason. */
+    assertSystemMessage("FAILSAFE MODE ENABLED");
+
+    s_boxMask = 0u;
+    osdRender();
+    /* RC_LINK outranks THROTTLE. */
+    assertSystemMessage("NO RC LINK");
+
+    s_failsafeReceiving = true;
+    osdRender();
+    assertSystemMessage("THROTTLE IS NOT LOW");
+}
+
+static void test_messages_arming_reasons_hidden_when_armed(void)
+{
+    showSystemMessages();
+    s_armed = true;
+    s_throttleNotLow = true;
+    s_boxMask = 1u << BOXFAILSAFE;
+
+    osdRender();
+
     assertSystemMessage("");
 }
 
@@ -510,6 +595,8 @@ static void test_messages_autotune_preserves_precedence(void)
     s_failsafeActive = false;
     s_failsafeReceiving = true;
     s_failsafeLatch = true;
+    /* iNav io/osd.c:6165 shows arming reasons only while disarmed. */
+    s_armed = false;
     osdRender();
     assertSystemMessage("DISABLED BY FAILSAFE");
 
@@ -517,7 +604,7 @@ static void test_messages_autotune_preserves_precedence(void)
     s_armed = false;
     s_boxMask = (1u << BOXFAILSAFE);
     osdRender();
-    assertSystemMessage("");
+    assertSystemMessage("FAILSAFE MODE ENABLED");
 
     s_boxMask = (1u << BOXAUTOTUNE);
     s_armed = true;
@@ -815,13 +902,6 @@ static void test_gps_hdop_centi_bytes(void)
     TEST_ASSERT_EQUAL_HEX16(SYM_BLANK, osdCharAt(4, 6));
 }
 
-static void showGeozoneMessage(geozoneMessageState_e state)
-{
-    showSystemMessages();
-    s_geozoneActive = true;
-    geozone.messageState = state;
-}
-
 static void test_osd_item_count_and_layout_blob_are_pinned(void)
 {
     TEST_ASSERT_EQUAL_INT(167, OSD_ITEM_COUNT);
@@ -830,94 +910,14 @@ static void test_osd_item_count_and_layout_blob_are_pinned(void)
                           OSD_ITEM_COUNT - 1);
 }
 
-static void test_geozone_messages_match_states(void)
+static void test_fence_elements_render_placeholders(void)
 {
-    showGeozoneMessage(GEOZONE_MESSAGE_STATE_NFZ);
-    osdRender();
-    assertSystemMessage("NO FLY ZONE");
-
-    showGeozoneMessage(GEOZONE_MESSAGE_STATE_OUTSIDE_FZ);
-    osdRender();
-    assertSystemMessage("OUTSIDE FZ");
-
-    showGeozoneMessage(GEOZONE_MESSAGE_STATE_AVOIDING_FB);
-    osdRender();
-    assertSystemMessage("AVOIDING FENCE BREACH");
-
-    showGeozoneMessage(GEOZONE_MESSAGE_STATE_RETURN_TO_ZONE);
-    osdRender();
-    assertSystemMessage("RETURN TO FZ");
-
-    showGeozoneMessage(GEOZONE_MESSAGE_STATE_AVOIDING_ALTITUDE_BREACH);
-    osdRender();
-    assertSystemMessage("REACHED ZONE ALTITUDE LIMIT");
-
-    showGeozoneMessage(GEOZONE_MESSAGE_STATE_FLYOUT_NFZ);
-    osdRender();
-    assertSystemMessage("FLY OUT NFZ");
-
-    showGeozoneMessage(GEOZONE_MESSAGE_STATE_POS_HOLD);
-    osdRender();
-    assertSystemMessage("AVOIDING FENCE BREACH");
-}
-
-static void test_geozone_messages_include_distance_and_altitude(void)
-{
-    char expected[32];
-
-    showGeozoneMessage(GEOZONE_MESSAGE_STATE_LEAVING_FZ);
-    geozone.distanceToZoneBorder3d = 12345u;
-    snprintf(expected, sizeof(expected), "LEAVING FZ IN 123%c",
-             (char)SYM_DIST_M);
-    osdRender();
-    assertSystemMessage(expected);
-
-    showGeozoneMessage(GEOZONE_MESSAGE_STATE_ENTERING_NFZ);
-    geozone.distanceToZoneBorder3d = 5000u;
-    geozone.zoneInfo = 3000;
-    snprintf(expected, sizeof(expected), "ENTERING NFZ IN  50%c   30%c",
-             (char)SYM_DIST_M, (char)SYM_ALT_M);
-    osdRender();
-    assertSystemMessage(expected);
-}
-
-static void test_geozone_arming_block_shows_nfz(void)
-{
-    showSystemMessages();
-    s_geozoneBlocksArming = true;
-
-    osdRender();
-
-    assertSystemMessage("NO FLY ZONE");
-}
-
-static void test_geozone_fence_elements_render(void)
-{
-    char expected[16];
-
-    s_geozoneActive = true;
-    s_geozoneHealthy = true;
-
     showGpsItem(OSD_COURSE_TO_FENCE, 0, 8);
     showGpsItem(OSD_H_DIST_TO_FENCE, 0, 9);
     showGpsItem(OSD_V_DIST_TO_FENCE, 0, 10);
-    geozone.directionToNearestZone = 9000;
-    geozone.distanceHorToNearestZone = 12345;
-    geozone.distanceVertToNearestZone = -5000;
 
     osdRender();
 
-    TEST_ASSERT_EQUAL_HEX16((uint16_t)(SYM_ARROW_UP + 4u),
-                            osdCharAt(0, 8));
-    snprintf(expected, sizeof(expected), "FD 123%c", (char)SYM_DIST_M);
-    assertRowText(0, 9, expected);
-    snprintf(expected, sizeof(expected), "FD  50%c", (char)SYM_ALT_M);
-    assertRowText(0, 10, expected);
-    TEST_ASSERT_EQUAL_HEX16((uint16_t)(SYM_DECORATION + 4u),
-                            osdCharAt(8, 10));
-
-    s_geozoneActive = false;
-    osdRender();
     TEST_ASSERT_EQUAL_HEX16((uint16_t)'-', osdCharAt(0, 8));
     assertRowText(0, 9, "FD ---");
     assertRowText(0, 10, "FD ---");
@@ -935,6 +935,10 @@ int main(void)
     RUN_TEST(test_messages_failsafe_shows_link_lost);
     RUN_TEST(test_messages_rearm_shows_turn_arm_switch_off);
     RUN_TEST(test_messages_boxfailsafe_shows_failsafe_enabled);
+    RUN_TEST(test_messages_throttle_shows_not_low);
+    RUN_TEST(test_messages_navigation_unsafe_maps_each_blocker);
+    RUN_TEST(test_messages_arming_reasons_follow_inav_priority);
+    RUN_TEST(test_messages_arming_reasons_hidden_when_armed);
     RUN_TEST(test_messages_emergency_landing);
     RUN_TEST(test_messages_autoland_shows_landing);
     RUN_TEST(test_messages_rth_shows_en_route_home);
@@ -960,9 +964,6 @@ int main(void)
     RUN_TEST(test_gps_lon_coordinate_bytes);
     RUN_TEST(test_gps_hdop_centi_bytes);
     RUN_TEST(test_osd_item_count_and_layout_blob_are_pinned);
-    RUN_TEST(test_geozone_messages_match_states);
-    RUN_TEST(test_geozone_messages_include_distance_and_altitude);
-    RUN_TEST(test_geozone_arming_block_shows_nfz);
-    RUN_TEST(test_geozone_fence_elements_render);
+    RUN_TEST(test_fence_elements_render_placeholders);
     return UNITY_END();
 }

@@ -631,6 +631,62 @@ static void test_rotation_limit_parameter_owns_the_gate(void)
     TEST_ASSERT_EQUAL_INT16(1505, servoParams[0].middle);
 }
 
+/*
+ * Idle gate: neither FEATURE_FW_AUTOTRIM nor BOXSERVOAUTOTRIM active must not
+ * enter either variant, even while armed; activating the box afterwards still
+ * runs the discrete window.  iNav servos.c:650-667.
+ */
+static void test_idle_without_feature_or_box_does_nothing(void)
+{
+    servoMixer_t rules[1];
+    int16_t before;
+
+    rules[0] = rule(0, INPUT_STABILIZED_ROLL, 100);
+    install(rules, 1);
+    setFwAutotrimFeature(false);
+    setContinuousIterm(10 * Q16_ONE, 0);
+    s_armed = true;
+    before = servoParams[0].middle;
+
+    for (unsigned i = 0; i < AUTOTRIM_COLLECT_CALLS + 10u; ++i) {
+        applyMixer(100, 0, 0);
+        continuousTick();
+    }
+
+    TEST_ASSERT_EQUAL_INT16(before, servoParams[0].middle);
+    TEST_ASSERT_EQUAL_INT(0, fakeStorageWriteCount());
+    TEST_ASSERT_EQUAL_INT(0, s_pidResetCount);
+    TEST_ASSERT_EQUAL_INT(0, s_reduceCount);
+
+    setAutotrimBox(true);
+    for (unsigned i = 0; i < AUTOTRIM_COLLECT_CALLS; ++i) {
+        applyMixer(100, 0, 0);
+        continuousTick();
+    }
+    TEST_ASSERT_EQUAL_INT16(1600, servoParams[0].middle);
+    TEST_ASSERT_EQUAL_INT(1, s_pidResetCount);
+
+    /*
+     * iNav servos.c:566-580: toggling the mode off resets a completed window
+     * to IDLE, so turning it back on starts a fresh one.
+     */
+    s_armed = false;
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT(1, fakeStorageWriteCount());
+
+    setAutotrimBox(false);
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT(1, fakeStorageWriteCount());
+
+    setAutotrimBox(true);
+    s_armed = true;
+    for (unsigned i = 0; i < AUTOTRIM_COLLECT_CALLS; ++i) {
+        applyMixer(-100, 0, 0);
+        continuousTick();
+    }
+    TEST_ASSERT_EQUAL_INT16(1480, servoParams[0].middle);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -645,6 +701,7 @@ int main(void)
     RUN_TEST(test_continuous_gates_block_the_step);
     RUN_TEST(test_continuous_requires_gps_fix_and_recovers);
     RUN_TEST(test_feature_clear_uses_the_discrete_variant);
+    RUN_TEST(test_idle_without_feature_or_box_does_nothing);
     RUN_TEST(test_rotation_limit_parameter_owns_the_gate);
     return UNITY_END();
 }

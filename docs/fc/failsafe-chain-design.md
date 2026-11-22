@@ -5,7 +5,7 @@
 - Scope: `FC_C6_GY87` (the target instance; the code path is shared with
   `FC_S3_GY87` and is not platform-specific)
 - Source of truth: **iNav 8.0.0** at `/home/felix/Downloads/inav`
-- Analysis input: `docs/fc/failsafe-chain-review.md` (the differences memo,
+- Analysis input: `docs/archive/fc/failsafe-chain-review.md` (the differences memo,
   including §4.8 Extra items and §6 disposition policy)
 - Downstream: a separate implementation plan is derived from this document.
   This document is not that plan: it contains no task IDs, no file-by-file
@@ -54,7 +54,7 @@ Document ownership:
   machine, procedures and publication.
 - `o4-failsafe.md` is the component pointer to this design, not a second
   source of truth.
-- `failsafe-chain-review.md` remains the difference analysis, not the target.
+- `docs/archive/fc/failsafe-chain-review.md` remains the difference analysis, not the target.
 
 
 ## 2. Problem and goals

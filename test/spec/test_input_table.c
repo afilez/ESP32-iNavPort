@@ -3,7 +3,7 @@
  *
  * Links the real input table, the real control service (controlGetLimits) and
  * the profile blocks that back the limits, so the three-mode source rules and
- * the AETR RC mapping are checked against iNav's input-domain semantics
+ * the canonical AERT RC mapping are checked against iNav's input-domain semantics
  * (servos.c:276-341).
  */
 #include "unity.h"
@@ -180,26 +180,25 @@ static void test_null_rc_zeroes_every_slot(void)
     }
 }
 
-static void test_aetr_mapping_is_required(void)
+static void test_aert_mapping_is_required(void)
 {
-    int16_t inavOrderYaw;
-    int16_t inavOrderThrottle;
+    int16_t aetrOrderYaw;
+    int16_t aetrOrderThrottle;
 
-    s_rc.us[2] = 1200;
-    s_rc.us[3] = 1800;
+    s_rc.us[RC_CHANNEL_YAW] = 1200;
+    s_rc.us[RC_CHANNEL_THROTTLE] = 1800;
 
     inputTableBuild(&s_rc, &s_ctl);
 
-    TEST_ASSERT_EQUAL_INT16(300, input[INPUT_RC_YAW]);
-    TEST_ASSERT_EQUAL_INT16(-300, input[INPUT_RC_THROTTLE]);
+    TEST_ASSERT_EQUAL_INT16(-300, input[INPUT_RC_YAW]);
+    TEST_ASSERT_EQUAL_INT16(300, input[INPUT_RC_THROTTLE]);
 
-    inavOrderYaw = (int16_t)(s_rc.us[2] - RC_CHANNEL_CENTER_US);
-    inavOrderThrottle = (int16_t)(s_rc.us[3] - RC_CHANNEL_CENTER_US);
+    aetrOrderYaw = (int16_t)(s_rc.us[RC_CHANNEL_YAW] - RC_CHANNEL_CENTER_US);
+    aetrOrderThrottle =
+        (int16_t)(s_rc.us[RC_CHANNEL_THROTTLE] - RC_CHANNEL_CENTER_US);
 
-    TEST_ASSERT_NOT_EQUAL(inavOrderYaw, input[INPUT_RC_YAW]);
-    TEST_ASSERT_NOT_EQUAL(inavOrderThrottle, input[INPUT_RC_THROTTLE]);
-    TEST_ASSERT_EQUAL_INT16(-300, inavOrderYaw);
-    TEST_ASSERT_EQUAL_INT16(300, inavOrderThrottle);
+    TEST_ASSERT_EQUAL_INT16(aetrOrderYaw, input[INPUT_RC_YAW]);
+    TEST_ASSERT_EQUAL_INT16(aetrOrderThrottle, input[INPUT_RC_THROTTLE]);
 }
 
 static void test_aux_channels_map_from_index_four(void)
@@ -322,7 +321,7 @@ int main(void)
     RUN_TEST(test_manual_pitch_and_yaw_follow_inav_sign);
     RUN_TEST(test_null_ctl_zeroes_stabilized_only);
     RUN_TEST(test_null_rc_zeroes_every_slot);
-    RUN_TEST(test_aetr_mapping_is_required);
+    RUN_TEST(test_aert_mapping_is_required);
     RUN_TEST(test_aux_channels_map_from_index_four);
     RUN_TEST(test_stab_without_axes_is_not_rescaled);
     RUN_TEST(test_throttle_three_point);

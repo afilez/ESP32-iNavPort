@@ -1,6 +1,6 @@
 # N2 — UBX Auto-Configuration
 
-Status: draft
+Status: implemented; current contract
 Layer: L2
 Milestone: V5
 Depends on: H4, N1

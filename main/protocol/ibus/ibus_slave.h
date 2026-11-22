@@ -27,11 +27,128 @@
 /* iNav 8.0 ibus_shared.c:74-91: addresses 0..15. */
 #define IBUS_SLAVE_ADDRESS_COUNT 16
 
-/* iNav 8.0 ibus_shared.h ibusSensorType_e. */
-#define IBUS_SLAVE_TYPE_INTERNAL_VOLTAGE 0x00
-#define IBUS_SLAVE_TYPE_TEMPERATURE      0x01
-#define IBUS_SLAVE_TYPE_RPM              0x02
-#define IBUS_SLAVE_TYPE_EXTERNAL_VOLTAGE 0x03
+/*
+ * iNav 8.0.0 telemetry/ibus_shared.h:115-163 sensor type, type1 and value
+ * enums.  The names are kept identical so the address table can be compared
+ * line by line with the reference.
+ */
+typedef enum {
+    IBUS_MEAS_TYPE_INTERNAL_VOLTAGE = 0x00,
+    IBUS_MEAS_TYPE_TEMPERATURE      = 0x01,
+    IBUS_MEAS_TYPE_RPM              = 0x02,
+    IBUS_MEAS_TYPE_EXTERNAL_VOLTAGE = 0x03,
+    IBUS_MEAS_TYPE_HEADING          = 0x04,
+    IBUS_MEAS_TYPE_CURRENT          = 0x05,
+    IBUS_MEAS_TYPE_CLIMB            = 0x06,
+    IBUS_MEAS_TYPE_ACC_Z            = 0x07,
+    IBUS_MEAS_TYPE_ACC_Y            = 0x08,
+    IBUS_MEAS_TYPE_ACC_X            = 0x09,
+    IBUS_MEAS_TYPE_VSPEED           = 0x0a,
+    IBUS_MEAS_TYPE_SPEED            = 0x0b,
+    IBUS_MEAS_TYPE_DIST             = 0x0c,
+    IBUS_MEAS_TYPE_ARMED            = 0x0d,
+    IBUS_MEAS_TYPE_MODE             = 0x0e,
+    IBUS_MEAS_TYPE_PRES             = 0x41,
+    IBUS_MEAS_TYPE_SPE              = 0x7e,
+    IBUS_MEAS_TYPE_COG              = 0x80,
+    IBUS_MEAS_TYPE_GPS_STATUS       = 0x81,
+    IBUS_MEAS_TYPE_GPS_LON          = 0x82,
+    IBUS_MEAS_TYPE_GPS_LAT          = 0x83,
+    IBUS_MEAS_TYPE_ALT              = 0x84,
+    IBUS_MEAS_TYPE_S85              = 0x85,
+    IBUS_MEAS_TYPE_S86              = 0x86,
+    IBUS_MEAS_TYPE_S87              = 0x87,
+    IBUS_MEAS_TYPE_S88              = 0x88,
+    IBUS_MEAS_TYPE_S89              = 0x89,
+    IBUS_MEAS_TYPE_S8A              = 0x8a,
+    IBUS_MEAS_TYPE_GALT             = 0xf9,
+    IBUS_MEAS_TYPE_GPS              = 0xfd
+} ibusSensorType_e;
+
+typedef enum {
+    IBUS_MEAS_TYPE1_INTV           = 0x00,
+    IBUS_MEAS_TYPE1_TEM            = 0x01,
+    IBUS_MEAS_TYPE1_MOT            = 0x02,
+    IBUS_MEAS_TYPE1_EXTV           = 0x03,
+    IBUS_MEAS_TYPE1_CELL           = 0x04,
+    IBUS_MEAS_TYPE1_BAT_CURR       = 0x05,
+    IBUS_MEAS_TYPE1_FUEL           = 0x06,
+    IBUS_MEAS_TYPE1_RPM            = 0x07,
+    IBUS_MEAS_TYPE1_CMP_HEAD       = 0x08,
+    IBUS_MEAS_TYPE1_CLIMB_RATE     = 0x09,
+    IBUS_MEAS_TYPE1_COG            = 0x0a,
+    IBUS_MEAS_TYPE1_GPS_STATUS     = 0x0b,
+    IBUS_MEAS_TYPE1_ACC_X          = 0x0c,
+    IBUS_MEAS_TYPE1_ACC_Y          = 0x0d,
+    IBUS_MEAS_TYPE1_ACC_Z          = 0x0e,
+    IBUS_MEAS_TYPE1_ROLL           = 0x0f,
+    IBUS_MEAS_TYPE1_PITCH          = 0x10,
+    IBUS_MEAS_TYPE1_YAW            = 0x11,
+    IBUS_MEAS_TYPE1_VERTICAL_SPEED = 0x12,
+    IBUS_MEAS_TYPE1_GROUND_SPEED   = 0x13,
+    IBUS_MEAS_TYPE1_GPS_DIST       = 0x14,
+    IBUS_MEAS_TYPE1_ARMED          = 0x15,
+    IBUS_MEAS_TYPE1_FLIGHT_MODE    = 0x16,
+    IBUS_MEAS_TYPE1_PRES           = 0x41,
+    IBUS_MEAS_TYPE1_SPE            = 0x7e,
+    IBUS_MEAS_TYPE1_GPS_LAT        = 0x80,
+    IBUS_MEAS_TYPE1_GPS_LON        = 0x81,
+    IBUS_MEAS_TYPE1_GPS_ALT        = 0x82,
+    IBUS_MEAS_TYPE1_ALT            = 0x83,
+    IBUS_MEAS_TYPE1_S84            = 0x84,
+    IBUS_MEAS_TYPE1_S85            = 0x85,
+    IBUS_MEAS_TYPE1_S86            = 0x86,
+    IBUS_MEAS_TYPE1_S87            = 0x87,
+    IBUS_MEAS_TYPE1_S88            = 0x88,
+    IBUS_MEAS_TYPE1_S89            = 0x89,
+    IBUS_MEAS_TYPE1_S8a            = 0x8a
+} ibusSensorType1_e;
+
+typedef enum {
+    IBUS_MEAS_VALUE_NONE             = 0x00,
+    IBUS_MEAS_VALUE_TEMPERATURE      = 0x01,
+    IBUS_MEAS_VALUE_MOT              = 0x02,
+    IBUS_MEAS_VALUE_EXTERNAL_VOLTAGE = 0x03,
+    IBUS_MEAS_VALUE_CELL             = 0x04,
+    IBUS_MEAS_VALUE_CURRENT          = 0x05,
+    IBUS_MEAS_VALUE_FUEL             = 0x06,
+    IBUS_MEAS_VALUE_RPM              = 0x07,
+    IBUS_MEAS_VALUE_HEADING          = 0x08,
+    IBUS_MEAS_VALUE_CLIMB            = 0x09,
+    IBUS_MEAS_VALUE_COG              = 0x0a,
+    IBUS_MEAS_VALUE_GPS_STATUS       = 0x0b,
+    IBUS_MEAS_VALUE_ACC_X            = 0x0c,
+    IBUS_MEAS_VALUE_ACC_Y            = 0x0d,
+    IBUS_MEAS_VALUE_ACC_Z            = 0x0e,
+    IBUS_MEAS_VALUE_ROLL             = 0x0f,
+    IBUS_MEAS_VALUE_PITCH            = 0x10,
+    IBUS_MEAS_VALUE_YAW              = 0x11,
+    IBUS_MEAS_VALUE_VSPEED           = 0x12,
+    IBUS_MEAS_VALUE_SPEED            = 0x13,
+    IBUS_MEAS_VALUE_DIST             = 0x14,
+    IBUS_MEAS_VALUE_ARMED            = 0x15,
+    IBUS_MEAS_VALUE_MODE             = 0x16,
+    IBUS_MEAS_VALUE_PRES             = 0x41,
+    IBUS_MEAS_VALUE_SPE              = 0x7e,
+    IBUS_MEAS_VALUE_GPS_LAT          = 0x80,
+    IBUS_MEAS_VALUE_GPS_LON          = 0x81,
+    IBUS_MEAS_VALUE_GALT4            = 0x82,
+    IBUS_MEAS_VALUE_ALT4             = 0x83,
+    IBUS_MEAS_VALUE_GALT             = 0x84,
+    IBUS_MEAS_VALUE_ALT              = 0x85,
+    IBUS_MEAS_VALUE_STATUS           = 0x87,
+    IBUS_MEAS_VALUE_GPS_LAT1         = 0x88,
+    IBUS_MEAS_VALUE_GPS_LON1         = 0x89,
+    IBUS_MEAS_VALUE_GPS_LAT2         = 0x90,
+    IBUS_MEAS_VALUE_GPS_LON2         = 0x91,
+    IBUS_MEAS_VALUE_GPS              = 0xfd
+} ibusSensorValue_e;
+
+/* Legacy slave aliases, kept for the existing call sites and tests. */
+#define IBUS_SLAVE_TYPE_INTERNAL_VOLTAGE IBUS_MEAS_TYPE_INTERNAL_VOLTAGE
+#define IBUS_SLAVE_TYPE_TEMPERATURE      IBUS_MEAS_TYPE_TEMPERATURE
+#define IBUS_SLAVE_TYPE_RPM              IBUS_MEAS_TYPE_RPM
+#define IBUS_SLAVE_TYPE_EXTERNAL_VOLTAGE IBUS_MEAS_TYPE_EXTERNAL_VOLTAGE
 
 /*
  * Diagnostic counters.  They mirror the default context for the CLI status
@@ -61,15 +178,9 @@ typedef struct ibusSlaveState_s {
 
     uint8_t rxBuf[IBUS_SLAVE_RX_BUF_LEN];
     uint8_t rxLen;
-
-    /*
-     * Locally looped-back response bytes still waiting to be dropped.
-     * iNav's count model: outboundBytesToIgnoreOnRxCount (telemetry) and
-     * rxBytesToIgnore (rx) are set to the reply length
-     * (src/main/telemetry/ibus.c:283, src/main/rx/ibus.c:191).  The external
-     * half-duplex circuit owns direction and bus turnaround.
-     */
-    uint16_t ignoreRxBytes;
+    /* Microsecond timestamp of the last received byte; frames separated by
+     * more than IBUS_FRAME_GAP are restarted (rx/ibus.c:56,79). */
+    uint32_t lastByteUs;
 
     uint32_t byteCount;
     uint32_t servoCount;

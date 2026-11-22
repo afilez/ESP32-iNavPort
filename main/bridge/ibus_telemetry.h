@@ -1,12 +1,12 @@
 /*
  * IBUS telemetry policy.
  *
- * Fills the iNav 8.0 default 16-address measurement table that the
- * receiver-facing IBUS slave answers with: battery voltage, baro temperature
- * and altitude, attitude yaw, current, home bearing/distance, GNSS position
- * and speed, and the address-3 flight-controller status word (mode, satellites,
- * fix, home, HDOP).  This module only owns the value policy; it never parses
- * protocol frames and never touches a UART.
+ * Owns the iNav 8.0 `SENSOR_ADDRESS_TYPE_LOOKUP` table ({type, size, value}
+ * for addresses 0..15), the `initIbusTelemetry()` type branches selected by
+ * the `ibus_telemetry_type` parameter (0..255, bit7 = speed), and the
+ * `dispatchMeasurementRequest()` value policy.  The receiver-facing IBUS slave
+ * answers with the resulting type/size and the stored 2- or 4-byte value.
+ * This module never parses protocol frames and never touches a UART.
  */
 
 #pragma once

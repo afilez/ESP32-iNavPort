@@ -8,6 +8,8 @@
 
 #include "nav/position.h"
 
+#include "attitude/attitude.h"
+#include "attitude/quat.h"
 #include "fc/runtime_config.h"
 #include "nav/gnss_solution.h"
 #include "platform.h"
@@ -31,19 +33,58 @@
 /* Q16.16 m/s per cm/ms: 1 cm/ms == 10 m/s. */
 #define CMS_PER_MS_TO_Q16 655360LL
 
+/*
+ * iNav 8.0 navigation_pos_estimator_private.h:43.  The position estimate
+ * keeps using the last GPS topic for this long after the last valid update;
+ * afterwards no XY correction is available and the estimated velocity is
+ * decayed (navigation_pos_estimator.c:762-766).
+ */
+#define INAV_GPS_TIMEOUT_MS 1500U
+
+/*
+ * iNav 8.0 settings.yaml:2463-2466, inav_w_xy_res_v default 0.5 (1/s).
+ * Applied as vel += (0 - vel) * w * dt (navigation_pos_estimator.c:762-766).
+ */
+#define INAV_W_XY_RES_V_Q15 16384 /* 0.5 in Q15 */
+
+/* Q16.16 centimetres at the int32 centimetre limit. */
+#define POSITION_Q16_CM_MAX ((int64_t)INT32_MAX << 16)
+
+/*
+ * MPU-family accelerometer scale at the configured +-16 g full scale:
+ * 2048 counts per g.  The same conversion is used at the launch input
+ * boundary, main/fc_main.c:1117-1118 (* 981 / 2048), with iNav's
+ * GRAVITY_CMSS (main/math/units.h:29-33).
+ */
+#define ACCEL_COUNTS_PER_G 2048
+#define GRAVITY_CMSS (GRAVITY_CMSS_Q16 >> 16)
+
+/* Reduced host targets link the position estimator without the attitude
+ * service; the FC target links the real owners. */
+extern bool attitudeGetSnapshot(attitudeSnapshot_t *out) __attribute__((weak));
+extern bool attitudeGetPreparedImu(imuSample_t *out) __attribute__((weak));
+extern bool attitudeHeadingValid(void) __attribute__((weak));
+extern void quatRotateI32(const quat_t *q, const int32_t v[3],
+                          int32_t out[3]) __attribute__((weak));
+
 static position_t s_state;
 static int32_t s_originLatE7;
 static int32_t s_originLonE7;
 static int32_t s_originAltMm;
 static bool s_originSet;
 static bool s_haveSample;
-static bool s_haveVelocity;
 static uint32_t s_lastTimestampMs;
 static uint32_t s_validTimeoutMs = GPS_TIMEOUT_MS;
-static int32_t s_anchorNorthCm;
-static int32_t s_anchorEastCm;
-static uint32_t s_anchorTimestampMs;
-static bool s_anchorValid;
+
+/*
+ * Prediction state of the iNav estimator: the horizontal estimate is
+ * integrated in Q16.16 centimetres at every update (so sub-centimetre
+ * velocity steps are preserved across many short ticks) and the timestamp of
+ * the last prediction tick is the integration base.
+ */
+static int64_t s_predictNorthQ16Cm;
+static int64_t s_predictEastQ16Cm;
+static uint32_t s_predictTimestampMs;
 
 static int32_t saturateInt32(int64_t value)
 {
@@ -106,12 +147,10 @@ static void clearLocalState(void)
 {
     memset(&s_state, 0, sizeof(s_state));
     s_haveSample = false;
-    s_haveVelocity = false;
     s_lastTimestampMs = 0U;
-    s_anchorNorthCm = 0;
-    s_anchorEastCm = 0;
-    s_anchorTimestampMs = 0U;
-    s_anchorValid = false;
+    s_predictNorthQ16Cm = 0;
+    s_predictEastQ16Cm = 0;
+    s_predictTimestampMs = 0U;
     s_state.originSet = s_originSet;
 }
 
@@ -168,11 +207,37 @@ static bool stepIsGlitch(int64_t northCm, int64_t eastCm)
            (GLITCH_LIMIT_CM * GLITCH_LIMIT_CM);
 }
 
-static q16_t filterQuarter(q16_t previous, q16_t current)
+static q16_t cmPerSecToQ16(int32_t cms)
 {
-    int64_t delta = divRoundS64((int64_t)current - (int64_t)previous, 4);
+    return saturateQ16(divRoundS64((int64_t)cms * Q16_ONE, 100));
+}
 
-    return saturateQ16((int64_t)previous + delta);
+/* Q16.16 m/s * ms, keeping the int64 product in range. */
+static int64_t velocityDistanceQ16(q16_t velocity, uint32_t dtMs)
+{
+    int64_t magnitude = (int64_t)velocity;
+
+    if (magnitude == 0 || dtMs == 0U) {
+        return 0;
+    }
+    if (magnitude < 0) {
+        magnitude = -magnitude;
+    }
+    if ((int64_t)dtMs > INT64_MAX / magnitude) {
+        return velocity > 0 ? INT64_MAX : -INT64_MAX;
+    }
+    return (int64_t)velocity * (int64_t)dtMs;
+}
+
+static int64_t addQ16CmSat(int64_t acc, int64_t delta)
+{
+    if (delta > 0 && acc > POSITION_Q16_CM_MAX - delta) {
+        return POSITION_Q16_CM_MAX;
+    }
+    if (delta < 0 && delta < -POSITION_Q16_CM_MAX - acc) {
+        return -POSITION_Q16_CM_MAX;
+    }
+    return acc + delta;
 }
 
 static void velocityFromFix(const gnssFix_t *fix, q16_t *vNorth, q16_t *vEast)
@@ -211,45 +276,193 @@ void positionSetOrigin(const gnssFix_t *origin)
     adoptOrigin(origin);
 }
 
-static void setAnchor(int32_t northCm, int32_t eastCm, uint32_t timestampMs)
+static void startPrediction(int32_t northCm, int32_t eastCm, uint32_t nowMs)
 {
-    s_anchorNorthCm = northCm;
-    s_anchorEastCm = eastCm;
-    s_anchorTimestampMs = timestampMs;
-    s_anchorValid = true;
+    s_predictNorthQ16Cm = (int64_t)northCm << 16;
+    s_predictEastQ16Cm = (int64_t)eastCm << 16;
+    s_predictTimestampMs = nowMs;
+}
+
+static int32_t accelCountsToCms(int32_t counts)
+{
+    return saturateInt32(divRoundS64((int64_t)counts * GRAVITY_CMSS,
+                                     ACCEL_COUNTS_PER_G));
 }
 
 /*
- * iNav 8.0 navigation.c:2601-2615 keeps lastValidPositionTimeMs and fails only
- * after 1000 * pos_failure_timeout.  This project keeps the horizontal
- * position usable for the same window by extrapolating the last velocity.
- * Altitude and vertical velocity stay at their last published values.
+ * Earth-frame horizontal acceleration for the iNav prediction branch.
+ * attitudeGetPreparedImu() is the calibrated, board-aligned body vector
+ * (attitude.h:69-72), the local analogue of acc.accADCf in
+ * navigation_pos_estimator.c:398-406.  quatRotateI32() applies the attitude
+ * orientation, then the -Y conversion matches
+ * imuTransformVectorBodyToEarth() (flight/imu.c:215-222).
+ */
+static bool attitudeAccelHorizontalCms(int32_t *northCms2, int32_t *eastCms2)
+{
+    attitudeSnapshot_t snapshot;
+    imuSample_t sample;
+    int32_t body[3];
+    int32_t earth[3];
+
+    if (attitudeHeadingValid == NULL || !attitudeHeadingValid() ||
+        attitudeGetSnapshot == NULL || !attitudeGetSnapshot(&snapshot) ||
+        !snapshot.valid || attitudeGetPreparedImu == NULL ||
+        !attitudeGetPreparedImu(&sample) || quatRotateI32 == NULL) {
+        return false;
+    }
+
+    body[0] = sample.ax;
+    body[1] = sample.ay;
+    body[2] = sample.az;
+    quatRotateI32(&snapshot.q, body, earth);
+    *northCms2 = accelCountsToCms(earth[0]);
+    *eastCms2 = accelCountsToCms(-earth[1]);
+    return true;
+}
+
+/* accel * dt^2 / 2, in Q16.16 centimetres, saturated to the position range. */
+static int64_t accelPositionDeltaQ16(int32_t accelCms2, uint32_t dtMs)
+{
+    int64_t dt = (int64_t)dtMs;
+    int64_t magnitude;
+    int64_t dtSq;
+    int64_t product;
+
+    if (accelCms2 == 0 || dt == 0) {
+        return 0;
+    }
+    if (dt > 3037000499LL) {
+        return accelCms2 > 0 ? POSITION_Q16_CM_MAX : -POSITION_Q16_CM_MAX;
+    }
+    dtSq = dt * dt;
+    magnitude = accelCms2 > 0 ? accelCms2 : -(int64_t)accelCms2;
+    if (dtSq > INT64_MAX / magnitude) {
+        return accelCms2 > 0 ? POSITION_Q16_CM_MAX : -POSITION_Q16_CM_MAX;
+    }
+    product = (int64_t)accelCms2 * dtSq;
+    if (product > INT64_MAX / Q16_ONE ||
+        product < -(INT64_MAX / Q16_ONE)) {
+        return product > 0 ? POSITION_Q16_CM_MAX : -POSITION_Q16_CM_MAX;
+    }
+    return divRoundS64(product * Q16_ONE, 2000000);
+}
+
+/* accel * dt, converted from cm/s to Q16.16 m/s. */
+static q16_t accelVelocityDeltaQ16(int32_t accelCms2, uint32_t dtMs)
+{
+    int64_t product = (int64_t)accelCms2 * (int64_t)dtMs;
+
+    return saturateQ16(divRoundS64(product * Q16_ONE, 100000));
+}
+
+static void predictionStep(uint32_t dtMs)
+{
+    int32_t accelNorthCms2;
+    int32_t accelEastCms2;
+
+    s_predictNorthQ16Cm = addQ16CmSat(
+        s_predictNorthQ16Cm,
+        divRoundS64(velocityDistanceQ16(s_state.vNorth, dtMs), 10));
+    s_predictEastQ16Cm = addQ16CmSat(
+        s_predictEastQ16Cm,
+        divRoundS64(velocityDistanceQ16(s_state.vEast, dtMs), 10));
+
+    /* iNav navigation_pos_estimator.c:541-545: with a usable heading the
+     * horizontal acceleration predicts both position and velocity. */
+    if (attitudeAccelHorizontalCms(&accelNorthCms2, &accelEastCms2)) {
+        s_predictNorthQ16Cm = addQ16CmSat(
+            s_predictNorthQ16Cm,
+            accelPositionDeltaQ16(accelNorthCms2, dtMs));
+        s_predictEastQ16Cm = addQ16CmSat(
+            s_predictEastQ16Cm,
+            accelPositionDeltaQ16(accelEastCms2, dtMs));
+        s_state.vNorth = saturateQ16(
+            (int64_t)s_state.vNorth +
+            accelVelocityDeltaQ16(accelNorthCms2, dtMs));
+        s_state.vEast = saturateQ16(
+            (int64_t)s_state.vEast +
+            accelVelocityDeltaQ16(accelEastCms2, dtMs));
+    }
+
+    s_state.northCm = saturateInt32(divRoundS64(s_predictNorthQ16Cm, Q16_ONE));
+    s_state.eastCm = saturateInt32(divRoundS64(s_predictEastQ16Cm, Q16_ONE));
+}
+
+static void decayVelocity(uint32_t dtMs)
+{
+    q15_t factor;
+
+    if (dtMs == 0U) {
+        return;
+    }
+    if (dtMs >= 2000U) {
+        s_state.vNorth = 0;
+        s_state.vEast = 0;
+        return;
+    }
+    factor = (q15_t)((int64_t)Q15_ONE -
+                     divRoundS64((int64_t)INAV_W_XY_RES_V_Q15 * (int64_t)dtMs,
+                                 1000));
+    s_state.vNorth = q16MulQ15(s_state.vNorth, factor);
+    s_state.vEast = q16MulQ15(s_state.vEast, factor);
+}
+
+/*
+ * iNav 8.0 navigation_pos_estimator.c:534-545 (prediction) and
+ * :762-766 (velocity decay when no XY correction is available).  The
+ * acceleration branch at :541-545 is guarded by navIsHeadingUsable() &&
+ * navIsAccelerationUsable(); navIsAccelerationUsable() is unconditionally
+ * true (:456-459), and with a GPS fix navIsHeadingUsable() reduces to
+ * isImuHeadingValid() (:461-477).  isImuHeadingValid() is
+ * "(SENSOR_MAG && COMPASS_CALIBRATED) || gpsHeadingInitialized"
+ * (flight/imu.c:881-884).
+ *
+ * Local inputs to that branch:
+ *   - attitudeHeadingValid() supplies the compass term from the detected and
+ *     stored-calibrated MAG (sensors/compass.c:369-381).  The tree has no
+ *     GPS-COG yaw initialisation, so iNav's gpsHeadingInitialized term has no
+ *     producer here;
+ *   - attitudeGetPreparedImu() supplies the calibrated, board-aligned body
+ *     acceleration, the analogue of acc.accADCf (:398-406);
+ *   - attitudeGetSnapshot() supplies the orientation, and quatRotateI32()
+ *     applies imuTransformVectorBodyToEarth() (flight/imu.c:215-222),
+ *     including its -Y NED-to-NEU conversion.
+ * When the heading is not valid the branch is skipped exactly as in iNav and
+ * only pos += vel*dt (:536-538) remains.  The wider estimator gates on
+ * isImuReady() (:730-735); the GNSS velocity/position path here does not, so
+ * the acceleration term is additive: absent when its attitude inputs are
+ * unavailable, present when they are.
+ *
+ * Horizontal validity keeps the project contract: the position stays usable
+ * for positionSetValidTimeoutMs() after the last valid fix, the window the
+ * navigation layer binds to nav_position_timeout (iNav navigation.c:2779-2790
+ * pos_failure_timeout).  Altitude and vertical velocity are not predicted.
  */
 static void deadReckonPosition(uint32_t nowMs)
 {
     uint32_t elapsedMs;
-    int64_t northCm;
-    int64_t eastCm;
+    uint32_t dtMs;
 
-    if (!s_anchorValid) {
+    if (!s_haveSample) {
         s_state.valid = false;
         return;
     }
 
-    elapsedMs = nowMs - s_anchorTimestampMs;
+    elapsedMs = nowMs - s_lastTimestampMs;
+    dtMs = nowMs - s_predictTimestampMs;
+    s_predictTimestampMs = nowMs;
+
     if (s_validTimeoutMs == 0U || elapsedMs > s_validTimeoutMs) {
         s_state.valid = false;
         return;
     }
 
-    northCm = (int64_t)s_anchorNorthCm +
-              divRoundS64((int64_t)s_state.vNorth * (int64_t)elapsedMs,
-                          CMS_PER_MS_TO_Q16);
-    eastCm = (int64_t)s_anchorEastCm +
-             divRoundS64((int64_t)s_state.vEast * (int64_t)elapsedMs,
-                         CMS_PER_MS_TO_Q16);
-    s_state.northCm = saturateInt32(northCm);
-    s_state.eastCm = saturateInt32(eastCm);
+    if (dtMs != 0U) {
+        predictionStep(dtMs);
+        if (elapsedMs > INAV_GPS_TIMEOUT_MS) {
+            decayVelocity(dtMs);
+        }
+    }
     s_state.valid = true;
 }
 
@@ -287,6 +500,17 @@ void positionUpdate(const gnssFix_t *fix)
         return;
     }
 
+    /*
+     * navUpdate() calls this at 100 Hz while GNSS delivers fixes at 10 Hz, so
+     * the same fix arrives again between updates.  Reprocessing it would see
+     * dtMs == 0 and zero the vertical estimate.  Keep the last fix state and
+     * only refresh the age until a new timestamp arrives.  adoptOrigin() also
+     * records its timestamp here, so a repeat of the first fix is ignored too.
+     */
+    if (s_haveSample && fix->timestampMs == s_lastTimestampMs) {
+        return;
+    }
+
     if (!s_originSet) {
         adoptOrigin(fix);
         s_state.timestampMs = fix->timestampMs;
@@ -298,7 +522,7 @@ void positionUpdate(const gnssFix_t *fix)
         s_state.gpsVDown = 0;
         s_haveSample = true;
         s_lastTimestampMs = fix->timestampMs;
-        setAnchor(0, 0, fix->timestampMs);
+        startPrediction(0, 0, nowMs);
         return;
     }
 
@@ -328,33 +552,44 @@ void positionUpdate(const gnssFix_t *fix)
     dtValid = s_haveSample && dtMs > 0U && dtMs <= GPS_TIMEOUT_MS;
 
     if (dtValid) {
-        q16_t newNorth = saturateQ16(divRoundS64(
-            ((int64_t)northCm - previousNorth) * CMS_PER_MS_TO_Q16,
-            (int64_t)dtMs));
-        q16_t newEast = saturateQ16(divRoundS64(
-            ((int64_t)eastCm - previousEast) * CMS_PER_MS_TO_Q16,
-            (int64_t)dtMs));
-
-        if (s_haveVelocity) {
-            s_state.vNorth = filterQuarter(s_state.vNorth, newNorth);
-            s_state.vEast = filterQuarter(s_state.vEast, newEast);
-        } else {
-            s_state.vNorth = newNorth;
-            s_state.vEast = newEast;
-            s_haveVelocity = true;
-        }
         s_state.vDown = saturateQ16(divRoundS64(
             -((int64_t)altMm - previousAlt) * Q16_ONE, (int64_t)dtMs));
     } else {
-        velocityFromFix(fix, &s_state.vNorth, &s_state.vEast);
-        s_haveVelocity = true;
         s_state.vDown = 0;
+    }
+
+    if (fix->validVelNE) {
+        /* iNav 8.0 navigation_pos_estimator.c:232-237: the receiver NED
+           velocity is the primary GPS velocity source. */
+        s_state.vNorth = cmPerSecToQ16(fix->velNE_cms[0]);
+        s_state.vEast = cmPerSecToQ16(fix->velNE_cms[1]);
+    } else if (dtValid) {
+        /* iNav 8.0 navigation_pos_estimator.c:238-239: without a receiver
+           velocity, average the coordinate-derived velocity with the
+           previous estimate. */
+        const q16_t newNorth = saturateQ16(divRoundS64(
+            ((int64_t)northCm - previousNorth) * CMS_PER_MS_TO_Q16,
+            (int64_t)dtMs));
+        const q16_t newEast = saturateQ16(divRoundS64(
+            ((int64_t)eastCm - previousEast) * CMS_PER_MS_TO_Q16,
+            (int64_t)dtMs));
+
+        s_state.vNorth = saturateQ16(divRoundS64(
+            (int64_t)s_state.vNorth + (int64_t)newNorth, 2));
+        s_state.vEast = saturateQ16(divRoundS64(
+            (int64_t)s_state.vEast + (int64_t)newEast, 2));
+    } else {
+        /* iNav measures dT on message arrival (navigation_pos_estimator.c:231),
+           so it never needs a zero-delta fallback; a fix timestamp delta can
+           be zero here, and GNSS ground speed/course then supplies the
+           velocity. */
+        velocityFromFix(fix, &s_state.vNorth, &s_state.vEast);
     }
     s_state.gpsVDown = s_state.vDown;
 
     s_haveSample = true;
     s_lastTimestampMs = fix->timestampMs;
-    setAnchor(northCm, eastCm, fix->timestampMs);
+    startPrediction(northCm, eastCm, nowMs);
 }
 
 const position_t *positionGet(void)

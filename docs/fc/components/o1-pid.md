@@ -1,23 +1,31 @@
 # O1 — PID
 
-Status: draft
+Status: implemented; current contract
 Layer: L1
 Milestone: V4
 Depends on: F1
 
 ## 0. Provenance
 
-| Public symbol | iNav 7.1.0-RC1 source | Note |
+All symbol and behaviour rows cite `/home/felix/Downloads/inav/src/main/`
+(iNav 8.0.0, `CMakeLists.txt` `project(INAV VERSION 8.0.0)`).
+
+| Public symbol | iNav reference (path:line) | Difference |
 |---|---|---|
-| `pidIndex_e` | `inav-6.0/src/main/flight/pid.h:58-72` | same 11 items, same order, plus `PID_ITEM_COUNT` |
-| `pidTerms_t` | `inav-6.0/src/main/flight/pid.h:82-87` | `pid8_t {P,I,D,FF}`; the `uint16_t` wire range widened to Q16.16 |
-| `pidBank_t` | `inav-6.0/src/main/flight/pid.h:89-91` | one `pidTerms_t` per `pidIndex_e` item |
-| `pidState_t` | `inav-6.0/src/main/flight/pid.c:68-110` | runtime state split out of the configuration, as iNav splits `pidProfile_t` from `pidState_t` |
-| `PID_TERM_LIMIT_Q16` | `inav-6.0/src/main/flight/pid.c:780` | iNav constrains the sum to ±`pidSumLimit`; the module limit plays that role |
-| `pidStateReset` | `inav-6.0/src/main/flight/pid.c:380` | iNav `pidResetErrorAccumulators` |
-| `pidUpdate` | `inav-6.0/src/main/flight/pid.c:688-798` | project-specific decomposition of iNav's per-axis controller; the algorithm is out of provenance scope |
-| `pidGainToWire`, `pidGainFromWire` | `inav-6.0/src/main/fc/fc_msp.c:716-727` | `MSP2_PID` writes `constrain(value, 0, 255)`; the Q16.16 ↔ u8 scale is documented in §3.1 |
-| `MSP2_PID` id | `inav-6.0/src/main/msp/msp_protocol_v2_inav.h:73` | `0x2030`, 44-byte payload |
+| `pidIndex_e` | `src/main/flight/pid.h:58-72` | `same`: 11 items, same order, plus `PID_ITEM_COUNT` |
+| `pidTerms_t` | `src/main/flight/pid.h:82-87` (`pid8_t`) | `rename`: `pid8_t {P,I,D,FF}`, spelling kept as `pidTerms_t`; the `uint16_t` wire range widened to Q16.16 |
+| `pidBank_t` | `src/main/flight/pid.h:89-91` | `same`: one `pidTerms_t` per `pidIndex_e` item |
+| `pidState_t` | `src/main/flight/pid.c:77-120` | `reshape`: runtime state split out of the configuration, as iNav splits `pidProfile_t` from `pidState_t`; Q16.16 fields, no `float` |
+| rate-loop form (`P`, `D`, `FF`, `I`) | `src/main/flight/pid.c:791-843` (`pidApplyFixedWingRateController`) | `reshape`: Q16.16 fixed point, one axis per state |
+| `dTermProcess` branching | `src/main/flight/pid.c:721-736` | `reshape`: `kD == 0` short-circuit, measurement delta, LPF, `* kD * dT_inv`; the port drops the `dT_inv` factor (deviation, §4) |
+| I-term freeze | `src/main/flight/pid.c:806-808`, `:1098-1112` | `reshape`: iNav freezes accumulation through `itermFreezeActive`; the port has no freeze input |
+| `pidItermLimitPercent` | `src/main/fc/settings.yaml:2027-2032`, applied at `src/main/flight/pid.c:814-816` | `reshape`: the port carries the boolean `integLimit`/`itermLimitActive` path (`src/main/flight/pid.c:738-745`) without the percentage setting |
+| `PID_TERM_LIMIT_Q16` | `src/main/flight/pid.c:1451-1457` (`getPidSumLimit`) | `reshape`: named for the historical 100-unit limit but now 500 mixer units, the fixed-wing `pidSumLimit` |
+| `pidStateReset` | `src/main/flight/pid.c:390` (`pidResetErrorAccumulators`) | `same` intent: clears the accumulators; the port also keeps `limit` |
+| `pidUpdate` | `inav/src/main/flight/pid.c:685-795` (iNav 8.0.0) | project decomposition of the iNav per-axis controller; one axis per call, iNav 8.0.0 form at `src/main/flight/pid.c:791-843` |
+| nav/common PID form | `src/main/common/fp_pid.c:36-130` (`navPidApply3`), `:132-135` (`navPidApply2`), `:137-148` (`navPidReset`) | `reshape`: iNav navigation uses this controller; §3.1 applies to the rate loop only |
+| `pidGainToWire`, `pidGainFromWire` | `src/main/fc/fc_msp.c:726-736` (`MSP2_PID`) | `MSP2_PID` writes `constrain(value, 0, 255)`; the Q16.16 ↔ u8 scale is documented in §3.1 |
+| `MSP2_PID` id | `src/main/msp/msp_protocol_v2_inav.h:74` | `0x2030`, 44-byte payload (11 items x 4 u8); write id `MSP2_SET_PID` `0x2031` at `:75` |
 
 ## 1. Purpose
 
@@ -59,7 +67,8 @@ typedef struct {
     pidTerms_t pid[PID_ITEM_COUNT];
 } pidBank_t;
 
-#define PID_TERM_LIMIT_Q16 ((q16_t)(100L << 16))
+#define PID_MIXER_FULL_AUTHORITY_Q16 ((q16_t)(500L << 16))
+#define PID_TERM_LIMIT_Q16 PID_MIXER_FULL_AUTHORITY_Q16
 
 void pidStateReset(pidState_t *state);
 void pidStateSetLimit(pidState_t *state, q16_t limit);
@@ -72,8 +81,8 @@ q16_t pidGainFromWire(uint8_t wire);
 
 `pidBank_t` is configuration; `pidState_t` is the runtime state of one axis.
 The state carries no gains. Its output and integrator clamp defaults to
-`PID_TERM_LIMIT_Q16`; `pidStateSetLimit()` lowers it to the per-axis authority
-the consumer actually applies. The control service fills
+`PID_TERM_LIMIT_Q16` (500 mixer units); `pidStateSetLimit()` narrows it when a
+consumer applies less than full authority. The control service fills
 `PID_ROLL`, `PID_PITCH` and `PID_YAW`; the other eight items stay zero until
 their controllers exist. Values are persisted as `pid_roll_p` … `pid_yaw_ff`
 (Q16.16) and read into the bank at init.
@@ -93,12 +102,15 @@ their controllers exist. Values are persisted as `pid_roll_p` … `pid_yaw_ff`
 | `dtUs` | `uint32` us | 0 | 4294967295 (used 1..100000) | 1 us | 0 returns the P + I part; above 100000 us clamped |
 | return | `q16_t` Q16.16 | -limit | limit | 1.526e-5 | saturated to `±limit` (default `±PID_TERM_LIMIT_Q16`) |
 
-`PID_TERM_LIMIT_Q16` is 100, the largest per-axis authority in the control
-service (yaw rate 100 deg/s). The control service calls `pidStateSetLimit()`
-with its own authority (roll 45, pitch 30, yaw 100), so conditional integration
-stops at the clamp the mixer actually receives. Without that, the integrator
-could charge to 100 while the service clamped the output to 45 or 30 and then
-needed several seconds to unwind after a stick reversal.
+`PID_TERM_LIMIT_Q16` is 500 mixer units, iNav's fixed-wing `pidSumLimit`
+(`src/main/flight/pid.c:1451-1457`: 500 on roll and pitch, 500 on yaw for a
+fixed wing, 400 on yaw for a multirotor). It is the full authority the mixer
+receives, not a tuning value: iNav constrains the same sum with the same
+number (`src/main/flight/pid.c:812`, `:819`). Every fixed-wing axis runs at
+that authority, so no axis loses range; a narrower limit is an explicit
+per-consumer choice, not a default.
+
+References: `src/main/flight/pid.c:812`, `:819`, `:1451-1457`.
 
 #### Q16.16 ↔ `uint8` (`MSP2_PID`)
 
@@ -142,26 +154,53 @@ Per-axis consistency follows the service's existing configure rule
   same bank does not disturb a running loop.
 
 Both functions return `false` for a NULL bank/output or before `controlInit()`;
-a rejected set leaves the live bank untouched. The per-axis authority clamps
-(roll 45, pitch 30, yaw 100) and `PID_TERM_LIMIT_Q16` still bound the output;
-they are not part of the gain bank.
+a rejected set leaves the live bank untouched. `PID_TERM_LIMIT_Q16`
+(500 mixer units, `src/main/flight/pid.c:1451-1457`) bounds the output and is
+not part of the gain bank. The control service runs every axis at that full
+authority (`main/control/control.c:1267-1273`, `PROJECT_INTEGRATION`).
 
 ## 4. Behaviour
 
-- P = `P * error`.
+The rate loop is iNav `pidApplyFixedWingRateController`
+(`src/main/flight/pid.c:791-843`). The project form is:
+
+- `rateTarget` is the caller's setpoint; `rateError = rateTarget - rate`.
+- P = `P * error`; iNav `pTermProcess()` multiplies `rateError * kP` and then
+  runs the per-axis P filter, which is a PT1 only on the yaw axis when a yaw
+  LPF is configured and a null filter otherwise
+  (`src/main/flight/pid.c:685-689`, `:1327-1334`), called at `:799`.
+- D: iNav branches on `kD == 0` and returns 0 without touching the filter
+  (`src/main/flight/pid.c:724-726`); otherwise `delta = previousRateGyro -
+  gyroRate` (`:728`), the delta is low-passed by `dterm_lpf_hz` (`:730`), and
+  `D = delta * kD * dT_inv` (`:733`). The port keeps `D = -D * rate`
+  (derivative on measurement, no `dT` division): that is a **deviation** from
+  `src/main/flight/pid.c:733`, has no `D<n>` decision, and is `UNRESOLVED`
+  (§9). Derivative on measurement means a setpoint step does not kick the D
+  term; `prevMeasurement` and `prevDterm` record the last rate and applied term
+  for a filtered differentiator.
 - I accumulates `I * error * dt`, clamped to `±limit`, where `dt` is Q16.16
-  seconds computed once as `dtUs * 65536 / 1000000`.
-- D = `-D * rate`: derivative on **measurement**, so a setpoint step does not
-  kick the D term. D is not divided by `dt`; it is a rate feedback gain, the
-  behaviour the project already had. `prevMeasurement` and `prevDterm` record
-  the last rate and applied term for a future filtered differentiator.
-- FF = `FF * (error + rate)` = `FF * rate setpoint`, matching iNav
-  `newFFTerm = rateTarget * kFF` (`inav-6.0/src/main/flight/pid.c:764`).
-- Output = clamp(P + I + D + FF, ±`limit`).
-- Conditional integration: the integrator is held when the output is already at
-  the axis limit in the direction the error pushes. This bounds windup both when
-  the PID reaches `PID_TERM_LIMIT_Q16` and when the control service lowers the
-  limit to its own authority.
+  seconds computed once as `dtUs * 65536 / 1000000`. iNav skips the
+  accumulation while `itermFreezeActive` is set
+  (`src/main/flight/pid.c:806-808`); it is set only for the fixed-wing yaw bank
+  freeze, whose threshold `fw_yaw_iterm_freeze_bank_angle` defaults to 0
+  (disabled) (`src/main/flight/pid.c:1098-1112`,
+  `src/main/fc/settings.yaml:2015-2020`). The port has no freeze input.
+- FF = `FF * rateTarget`; the project writes `FF * (error + rate)`, which is
+  the same quantity. iNav: `newFFTerm = rateTarget * kFF`
+  (`src/main/flight/pid.c:801`).
+- Output = clamp(P + I + D + FF, ±`limit`); iNav applies `getPidSumLimit()`
+  (`src/main/flight/pid.c:812`, `:819`).
+- iNav applies `pidItermLimitPercent` (default 33, 0 disables) as a separate
+  integrator clamp of `limit * percent / 100` before the sum
+  (`src/main/flight/pid.c:814-816`, `src/main/fc/settings.yaml:2027-2032`).
+  The port carries the boolean accumulator hold instead
+  (`src/main/flight/pid.c:738-745`), driven by `pidStateSetItermLimitActive()`.
+- Windup: iNav holds the accumulator while `itermLimitActive` at the magnitude
+  captured on the last unfrozen update (`applyItermLimiting`,
+  `src/main/flight/pid.c:738-745`) and, with `pidItermLimitPercent` non-zero,
+  clamps it to `limit * percent / 100` (`:814-816`). The port additionally holds
+  the integrator when the output is already saturated in the direction the
+  error pushes — an Extra with no `D<n>` record (§9).
 - `dtUs` is clamped to 1..100000 us.
 - A zero `dtUs` returns `P + I` and leaves every state field untouched.
 - `pidStateReset` clears `integ`, `prevError`, `prevMeasurement`, `prevDterm`
@@ -169,6 +208,18 @@ they are not part of the gain bank.
   axis authority. A zero-initialised state is reset lazily on first use.
 - `pidStateSetLimit` accepts `(0, PID_TERM_LIMIT_Q16]`; anything else stores 0
   (the module default).
+
+The navigation PID is a different controller: iNav applies `navPidApply2()` /
+`navPidApply3()` for every navigation loop, with P on `setpoint - measurement`,
+a D term selectable from error or measurement (`PID_DTERM_FROM_ERROR`), an
+optional `dTermLpfHz` and `errorLpfHz`, and back-calculation anti-windup that
+can only shrink the integrator (`src/main/common/fp_pid.c:36-130`;
+wrapper `:132-135`; reset `:137-148`). §3.1 (Q16.16, ±500 mixer units) does
+not apply to the navigation loops.
+
+References: `src/main/flight/pid.c:721-736`, `:738-745`, `:791-843`,
+`:1098-1112`, `:1451-1457`; `src/main/common/fp_pid.c:36-148`;
+`src/main/fc/settings.yaml:2015-2020`, `:2027-2032`.
 
 ## 5. Error handling
 
@@ -213,7 +264,10 @@ Test output and a step-response table per axis.
 
 | # | Question | Default |
 |---|---|---|
-| 1 | Derivative on measurement vs error | measurement |
-| 2 | Filtered D term using `prevMeasurement` | not in V4 |
-| 3 | Per-axis term limit instead of the module-wide 100 | implemented: `pidStateSetLimit()` lowers the output/integrator clamp to the control service's 45/30/100 authority; 0 keeps the module-wide 100 |
-| 4 | `MSP2_SET_PID` write path | implemented: `controlSetPidBank` applies the three live axes and ignores the other eight; only those three axes persist across reboot |
+| 1 | Derivative on measurement vs error | measurement (`src/main/flight/pid.c:728-733`) |
+| 2 | Filtered D term using `prevMeasurement` | `dterm_lpf_hz` in iNav (`src/main/flight/pid.c:730`); not in V4 |
+| 3 | D term omits the `dT_inv` factor that iNav applies (`src/main/flight/pid.c:733`) | `UNRESOLVED`: keep the project form as a recorded deviation with its own `D<n>` row, or divide by `dt` |
+| 4 | `pidItermLimitPercent` (iNav default 33) is not implemented; the port has only the boolean accumulator hold | `UNRESOLVED`: add the setting (`src/main/flight/pid.c:814-816`) or record the omission |
+| 5 | `fw_yaw_iterm_freeze_bank_angle` (iNav default 0 = disabled) has no freeze input in the port | `UNRESOLVED`: needs a decision only if the feature is enabled |
+| 6 | The port's conditional-integration hold is not in iNav 8.0.0 (`src/main/flight/pid.c:738-745`, `:814-816` are the only windup paths) | `UNRESOLVED`: keep it as a recorded deviation or align with `applyItermLimiting()` alone |
+| 7 | `MSP2_SET_PID` write path | implemented: `controlSetPidBank` applies the three live axes and ignores the other eight; only those three axes persist across reboot |

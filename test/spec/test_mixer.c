@@ -119,8 +119,8 @@ static void buildFrame(uint16_t rollUs, uint16_t pitchUs, uint16_t throttleUs,
     }
     rc->us[0] = rollUs;
     rc->us[1] = pitchUs;
-    rc->us[2] = throttleUs;
-    rc->us[3] = yawUs;
+    rc->us[3] = throttleUs;
+    rc->us[2] = yawUs;
 
     ctl->valid = true;
     ctl->axesValid = true;

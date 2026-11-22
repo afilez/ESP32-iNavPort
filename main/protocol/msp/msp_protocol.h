@@ -34,9 +34,16 @@
 /* MSPv2 sensor message range */
 #define MSP2_IS_SENSOR_MSG(cmd) ((cmd) >= 0x1F00 && (cmd) <= 0x1FFF)
 
-/* MSPv2 sensor commands */
+/* MSPv2 sensor commands (iNav msp/msp_protocol_v2_sensor.h:20-21). */
+#define MSP2_SENSOR_RANGEFINDER 0x1F01
 #define MSP2_SENSOR_GPS         0x1F03
 #define MSP2_SENSOR_AIRSPEED    0x1F06
+
+/* iNav msp/msp_protocol_v2_sensor_msg.h:33-36. */
+typedef struct __attribute__((packed)) {
+    uint8_t quality;    /* [0;255] */
+    int32_t distanceMm; /* Negative value for out of range */
+} mspSensorRangefinderDataMessage_t;
 
 /* MSP message sizes */
 #define MSP_HEADER_V1_SIZE      2   /* size + cmd */

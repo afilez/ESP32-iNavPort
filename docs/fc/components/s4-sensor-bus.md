@@ -1,20 +1,21 @@
 # S4 — Sensor Bus
 
-Status: draft
+Status: implemented; current contract
 Layer: L3
 Milestone: V0
 Depends on: S1, S2, S3, H3
 
 ## 1. Purpose
 
-Own the sensor schedule: read the IMU at 500 Hz, poll the barometer state
-machine, sample the magnetometer at 50 Hz, and publish samples plus health
-counters.
+Own the sensor schedule: read the IMU at 250 Hz, poll the barometer state
+machine and sample the magnetometer at 50 Hz from a separate slow-sensor entry
+point, and publish samples plus health counters.
 
 ## 2. Responsibilities
 
 - Initialise S1, S2, S3 in order.
-- Provide the 500 Hz entry point used by the attitude callback.
+- Provide the IMU entry point used by the `imu` task and the slow-sensor entry
+  point used by the `sensor-slow` task.
 - Poll the barometer without blocking.
 - Sample the magnetometer at a lower rate on the same bus.
 - Maintain per-device counters: samples, errors, last timestamp.
@@ -38,7 +39,9 @@ typedef struct {
 } sensorHealth_t;
 
 bool sensorBusInit(void);
-void sensorBusProcess500Hz(void);
+void sensorBusProcessImu(void);
+void sensorBusProcessSlow(void);
+void sensorBusProcess500Hz(void);   /* compatibility entry point */
 void sensorBusProcess10Hz(void);
 bool sensorBusGetImu(imuSample_t *out);
 bool sensorBusGetBaro(baroSample_t *out);
@@ -54,9 +57,10 @@ const sensorHealth_t *sensorBusHealth(void);
 |---|---|---|---|---|---|
 | `imuSamples`, `imuErrors`, `baroSamples`, `baroErrors`, `magSamples`, `magErrors` | `uint32_t` | 0 | 4294967295 | 1 sample / 1 error | wraps modulo 2^32; counters are diagnostic and a wrap does not affect scheduling |
 | `imuPresent`, `baroPresent`, `magPresent` | `bool` | 0 | 1 | — | never overflows; only 0 or 1 is assigned |
-| 500 Hz callback period | `uint32_t` us | 2000 | 2000 | 1 us | fixed; a late callback is counted as a missed deadline by M4, not accumulated here |
+| IMU callback period | `uint32_t` us | 4000 | 4000 | 1 us | fixed; a late callback is counted as a missed deadline by M4, not accumulated here |
+| Slow-sensor callback period | `uint32_t` us | 20000 | 20000 | 1 us | fixed; the barometer and magnetometer keep their own due times inside it |
 | 10 Hz callback period | `uint32_t` us | 100000 | 100000 | 1 us | fixed |
-| Magnetometer slot | `uint32_t` us | 20000 | 20000 | 1 us | fixed; 50 Hz, serviced inside the 500 Hz cycle |
+| Magnetometer slot | `uint32_t` us | 20000 | 20000 | 1 us | fixed; 50 Hz, serviced by the `sensor-slow` task |
 | Device retry interval | `uint32_t` ms | 1000 | 1000 | 1 ms | fixed; at most one retry per second per device |
 | `imuSample_t.gx..az` | `int16_t` Q15 | -32768 | 32767 | 2^-15 of full scale | saturates in S1; the getter copies the value unchanged; the Q15 value range is [-1, 1) |
 | `imuSample_t.tempCentiC` | `int16_t` | -32768 | 32767 | 0.01 C | saturates in S1 |
@@ -69,8 +73,18 @@ const sensorHealth_t *sensorBusHealth(void);
 
 ## 4. Behaviour
 
-- `sensorBusProcess500Hz` reads the IMU first, then advances the barometer
-  state machine, then samples the magnetometer if its 20 ms slot elapsed.
+- `sensorBusProcessImu` reads the IMU once per call; the `imu` task runs it at
+  250 Hz immediately before `imuPoll()` and `attitudeUpdate()`.
+- `sensorBusProcessSlow` advances the barometer state machine and samples the
+  magnetometer; the `sensor-slow` task runs it at 50 Hz. The barometer start
+  due (100 ms) and the magnetometer slot (20 ms) are unchanged inside the
+  service.
+- Both entry points apply the same init guard and the same HIL early-out:
+  nothing touches the hardware while HIL owns the sensors.
+- `sensorBusProcess500Hz` is compatibility-only: it calls
+  `sensorBusProcessImu()` then `sensorBusProcessSlow()`, preserving the
+  historical single-callback order for host tests and old callers. Firmware
+  callers use the two split entry points.
 - The IMU sample is the one used by the attitude callback in the same cycle.
 - Bus access order is fixed to keep worst-case timing predictable.
 - A failed device is not retried more than once per second.
@@ -132,7 +146,7 @@ abort the sensors that are already up.
 
 | Item | Value |
 |---|---|
-| Bus | ~26% at 500 Hz with barometer and mag |
+| Bus | ~13.6% at 250 Hz with barometer and mag (the retired 500 Hz schedule was ~26%) |
 | RAM | < 256 B |
 | CPU | < 3% |
 
@@ -159,7 +173,7 @@ abort the sensors that are already up.
 ## 8. Acceptance evidence
 
 Test output, `sensors` counters over 10 minutes, and a timing trace of the
-500 Hz cycle.
+250 Hz `imu` cycle and the 50 Hz `sensor-slow` cycle.
 
 ## 9. Open questions
 

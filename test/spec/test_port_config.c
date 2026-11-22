@@ -250,8 +250,14 @@ static void test_mask_map(void)
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_GNSS, fn);
     TEST_ASSERT_TRUE(portFunctionFromMask(SERIAL_FUNCTION_RX_SERIAL, &fn));
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, fn);
+    TEST_ASSERT_TRUE(portFunctionFromMask(SERIAL_FUNCTION_UNUSED_1, &fn));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_IBUS_MASTER, fn);
+    TEST_ASSERT_EQUAL_STRING("IBUS_MASTER",
+                             portFunctionName(PORT_FUNCTION_IBUS_MASTER));
+    TEST_ASSERT_TRUE(portFunctionFromName("ibus_master", &fn));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_IBUS_MASTER, fn);
     TEST_ASSERT_TRUE(portFunctionFromMask(SERIAL_FUNCTION_TELEMETRY_IBUS, &fn));
-    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_IBUS_ESC, fn);
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, fn);
     TEST_ASSERT_TRUE(portFunctionFromMask(SERIAL_FUNCTION_ESCSERIAL, &fn));
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_ESC_SENSOR, fn);
     TEST_ASSERT_TRUE(portFunctionFromMask(SERIAL_FUNCTION_SERVO_SERIAL, &fn));
@@ -277,13 +283,18 @@ static void test_mask_map(void)
     TEST_ASSERT_TRUE(portFunctionFromMask(
         SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_TELEMETRY_LTM, &fn));
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, fn);
+    TEST_ASSERT_TRUE(portFunctionFromMask(
+        SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_TELEMETRY_IBUS, &fn));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, fn);
     TEST_ASSERT_FALSE(portFunctionFromMask(1u << 30, &fn));
     TEST_ASSERT_FALSE(portFunctionFromMask(
         SERIAL_FUNCTION_MSP | SERIAL_FUNCTION_GPS, &fn));
+    TEST_ASSERT_FALSE(portFunctionFromMask(
+        SERIAL_FUNCTION_UNUSED_1 | SERIAL_FUNCTION_RX_SERIAL, &fn));
     TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_RX_SERIAL,
                              portFunctionMask(PORT_FUNCTION_SERIAL_RX));
-    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_TELEMETRY_IBUS,
-                             portFunctionMask(PORT_FUNCTION_IBUS_ESC));
+    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_UNUSED_1,
+                             portFunctionMask(PORT_FUNCTION_IBUS_MASTER));
     TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_ESCSERIAL,
                              portFunctionMask(PORT_FUNCTION_ESC_SENSOR));
     TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_SERVO_SERIAL,
@@ -369,10 +380,10 @@ static void test_lp_port_accepts_runtime_functions(void)
     TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, cfg.ports[3].function);
 
-    TEST_ASSERT_TRUE(portConfigApplyPort(3u, SERIAL_FUNCTION_TELEMETRY_IBUS,
+    TEST_ASSERT_TRUE(portConfigApplyPort(3u, SERIAL_FUNCTION_UNUSED_1,
                                          NULL, err, sizeof(err)));
     TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
-    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_IBUS_ESC, cfg.ports[3].function);
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_IBUS_MASTER, cfg.ports[3].function);
     TEST_ASSERT_EQUAL_UINT32(115200u, cfg.ports[3].baud);
 }
 
@@ -403,6 +414,11 @@ static void test_unknown_and_disallowed_masks_rejected(void)
 
     TEST_ASSERT_FALSE(portConfigApplyPort(
         1, SERIAL_FUNCTION_MSP | SERIAL_FUNCTION_GPS, NULL, err,
+        sizeof(err)));
+    TEST_ASSERT_NOT_NULL(strstr(err, "mask"));
+
+    TEST_ASSERT_FALSE(portConfigApplyPort(
+        1, SERIAL_FUNCTION_UNUSED_1 | SERIAL_FUNCTION_RX_SERIAL, NULL, err,
         sizeof(err)));
     TEST_ASSERT_NOT_NULL(strstr(err, "mask"));
 
@@ -543,7 +559,7 @@ static void test_escserial_selects_esc_sensor(void)
     assertParamValue("serial_port_2_baud", 115200);
 }
 
-static void test_telemetry_ibus_selects_ibus_esc(void)
+static void test_telemetry_ibus_alone_has_no_consumer(void)
 {
     portConfig_t cfg;
     char err[96] = "";
@@ -552,7 +568,20 @@ static void test_telemetry_ibus_selects_ibus_esc(void)
     TEST_ASSERT_TRUE(portConfigApplyPort(port, SERIAL_FUNCTION_TELEMETRY_IBUS,
                                          NULL, err, sizeof(err)));
     TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
-    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_IBUS_ESC, cfg.ports[port].function);
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, cfg.ports[port].function);
+    TEST_ASSERT_EQUAL_UINT32(0u, cfg.ports[port].baud);
+}
+
+static void test_unused_1_selects_ibus_master(void)
+{
+    portConfig_t cfg;
+    char err[96] = "";
+    uint8_t port = 3u;
+
+    TEST_ASSERT_TRUE(portConfigApplyPort(port, SERIAL_FUNCTION_UNUSED_1, NULL,
+                                         err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_IBUS_MASTER, cfg.ports[port].function);
     TEST_ASSERT_EQUAL_INT(PORT_PROVIDER_IBUS, cfg.ports[port].provider);
     TEST_ASSERT_EQUAL_UINT32(115200u, cfg.ports[port].baud);
     TEST_ASSERT_EQUAL_INT(SERIAL_COMM_HALF_DUPLEX, cfg.ports[port].commMode);
@@ -781,7 +810,8 @@ static void test_storage_v12_blob_is_discarded(void)
     TEST_ASSERT_EQUAL_UINT32(1, storageErrorCount());
     TEST_ASSERT_EQUAL_UINT16(1, storageBlockResetCount());
     TEST_ASSERT_TRUE(paramGet("att_kp", &attKp));
-    TEST_ASSERT_EQUAL_INT32(32768, attKp);
+    /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
+    TEST_ASSERT_EQUAL_INT32(13107, attKp);
     TEST_ASSERT_TRUE(portConfigGetSerialConfig(&resolved));
     TEST_ASSERT_TRUE(portFunctionFromMask(
         resolved.portConfigs[serialPortToRow(1u)].functionMask, &fn));
@@ -821,7 +851,7 @@ static void appendExpectedSerialRows(void)
         case PORT_FUNCTION_GNSS:
             gps = e->baud;
             break;
-        case PORT_FUNCTION_IBUS_ESC:
+        case PORT_FUNCTION_IBUS_MASTER:
         case PORT_FUNCTION_ESC_SENSOR:
             peripheral = e->baud;
             break;
@@ -904,6 +934,38 @@ static void test_cli_serial_accepts_wire_only_function(void)
     TEST_ASSERT_EQUAL_UINT32(0u, cfg.ports[1].baud);
 }
 
+static void test_cli_serial_accepts_accessory_mask(void)
+{
+    serialConfig_t stored;
+    portConfig_t cfg;
+    char err[96] = "";
+    int row = serialPortToRow(3u);
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("serial 3 0x2000 115200\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("serial 3 0x2000 115200\r\n");
+    expectedAppend("\r\n# ");
+    assertExpected();
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&stored));
+    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_UNUSED_1,
+                             stored.portConfigs[row].functionMask);
+    /* The numeric form writes the baud to the first slot, as before; the
+     * resolver falls back to the IBUS baud for the peripheral slot. */
+    TEST_ASSERT_EQUAL_UINT8(8u, stored.portConfigs[row]
+                                   .baudIndex[SERIAL_BAUD_SLOT_MSP]);
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_IBUS_MASTER, cfg.ports[3].function);
+    TEST_ASSERT_EQUAL_INT(PORT_PROVIDER_IBUS, cfg.ports[3].provider);
+    TEST_ASSERT_EQUAL_UINT32(115200u, cfg.ports[3].baud);
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_HALF_DUPLEX, cfg.ports[3].commMode);
+}
+
 static void test_cli_serial_rejects_invalid_input(void)
 {
     int32_t before = 0;
@@ -981,7 +1043,7 @@ static int expectedSerialBaudSlot(portFunction_t fn)
         return SERIAL_BAUD_SLOT_MSP;
     case PORT_FUNCTION_GNSS:
         return SERIAL_BAUD_SLOT_GPS;
-    case PORT_FUNCTION_IBUS_ESC:
+    case PORT_FUNCTION_IBUS_MASTER:
     case PORT_FUNCTION_ESC_SENSOR:
         return SERIAL_BAUD_SLOT_PERIPHERAL;
     default:
@@ -1538,13 +1600,15 @@ int main(void)
     RUN_TEST(test_supported_shares_keep_their_consumer);
     RUN_TEST(test_msp_port_count_rule);
     RUN_TEST(test_escserial_selects_esc_sensor);
-    RUN_TEST(test_telemetry_ibus_selects_ibus_esc);
+    RUN_TEST(test_telemetry_ibus_alone_has_no_consumer);
+    RUN_TEST(test_unused_1_selects_ibus_master);
     RUN_TEST(test_describe_uses_rates);
     RUN_TEST(test_storage_round_trip);
     RUN_TEST(test_storage_v12_blob_is_discarded);
     RUN_TEST(test_cli_serial_output);
     RUN_TEST(test_cli_serial_set_and_save);
     RUN_TEST(test_cli_serial_accepts_wire_only_function);
+    RUN_TEST(test_cli_serial_accepts_accessory_mask);
     RUN_TEST(test_cli_serial_rejects_invalid_input);
     RUN_TEST(test_cli_serial_set_is_read_only);
     RUN_TEST(test_serial_config_payload_matches_expected);

@@ -20,6 +20,7 @@
 
 #include "config/feature_map.h"
 #include "config/param.h"
+#include "config/param_defaults.h"
 #include "config/pg.h"
 #include "fc/runtime_config.h"
 #include "rx/rx.h"
@@ -36,9 +37,10 @@ extern outputMode_t controlGetMode(void) __attribute__((weak));
 extern void controlResetPidAccumulators(void) __attribute__((weak));
 extern bool sensorBusBaroDetected(void) __attribute__((weak));
 
-/* iNav THROTTLE channel index (AETR order) and rx.c:72 default. */
-#define AIRMODE_THROTTLE_CHANNEL 2u
-#define AIRMODE_RX_MIN_DEFAULT_US 885u
+/* iNav THROTTLE channel index in the canonical AERT order and the min_check
+ * fallback used only when the receiver service is not linked. */
+#define AIRMODE_THROTTLE_CHANNEL RC_CHANNEL_THROTTLE
+#define AIRMODE_RX_MIN_DEFAULT_US PARAM_MIN_CHECK_DEFAULT_US
 
 /* iNav fc/rc_controls.c:69 AIRMODE_DEADBAND and PWM_RANGE_MIDDLE. */
 #define AIRMODE_DEADBAND_US 25u
@@ -70,6 +72,7 @@ static const rcModesBoxDef_t s_boxes[RC_MODES_BOX_COUNT] = {
     {"AUTO TUNE", 21},
     {"AUTO LEVEL TRIM", 54},
     {"TURN ASSIST", 35},
+    {"PREARM", 51},
 };
 
 /*
@@ -573,6 +576,12 @@ void processAirmode(void)
  * channel below rxConfig.mincheck.  Unlike the airmode threshold read, this
  * comparison is on the unclamped value.  The failsafe service shares this
  * predicate.
+ *
+ * mincheck comes from the min_check setting (rx/rx.h:122-125,
+ * fc/settings.yaml:675-680); rx_min_usec is the separate pulse-validity
+ * window (settings.yaml:757-761).  Read the resolved receiver config exactly
+ * like the airmode path; rx.c falls back to the parameter default when the
+ * parameter store is unavailable.
  */
 bool rcModesThrottleStickIsLow(void)
 {
@@ -839,6 +848,16 @@ uint8_t rcModesUsedConditionCount(void)
     /* MSP_MODE_RANGES always reports the full iNav table, empty slots
      * included, so the reply length is fixed at 40 * 4 bytes. */
     return MAX_MODE_ACTIVATION_CONDITION_COUNT;
+}
+
+bool rcModesIsConditionPresent(boxId_e box)
+{
+    for (uint8_t i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; ++i) {
+        if (modeActivationConditions[i].modeId == box) {
+            return true;
+        }
+    }
+    return false;
 }
 
 modeOperator_e rcModesGetOperator(void)

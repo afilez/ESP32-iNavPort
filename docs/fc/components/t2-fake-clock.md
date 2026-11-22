@@ -1,6 +1,6 @@
 # T2 — Fake Clock
 
-Status: draft
+Status: implemented; current contract
 Layer: L0
 Milestone: V0
 Depends on: B2

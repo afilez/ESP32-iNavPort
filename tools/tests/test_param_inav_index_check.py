@@ -57,14 +57,6 @@ class ReferenceUnionTest(unittest.TestCase):
     def test_table_validates_against_union(self) -> None:
         self.assertEqual(checker.validate(self.table_text, self.union), [])
 
-    def test_geozone_prefix_is_not_exempt(self) -> None:
-        mutated = checker.mutated_name(self.table_text, "geozone_no_such_setting_xyz")
-        problems = checker.validate(mutated, self.union)
-        self.assertTrue(
-            any("is not a setting" in problem for problem in problems),
-            f"geozone_-prefixed unknown name was accepted: {problems}",
-        )
-
     def test_group_gate_is_scoped_to_the_project_authority(self) -> None:
         self.assertIn("nav_fw_pos_z_ff", set(self.official_names))
         self.assertNotIn("nav_fw_pos_z_ff", set(self.project_names))

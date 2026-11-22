@@ -25,6 +25,7 @@
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "driver/mcpwm_prelude.h"
+#include "soc/ledc_struct.h"
 
 #include <stddef.h>
 #include <stdio.h>
@@ -53,6 +54,8 @@ typedef struct {
     uint8_t ledcTimerOfChannel[PWM_LEDC_CHANNELS];
 
     bool ledcUsed[PWM_LEDC_CHANNELS];
+    uint32_t ledcDuty[PWM_LEDC_CHANNELS];
+    bool ledcDutyValid[PWM_LEDC_CHANNELS];
     bool mcpwmUsed[PWM_MCPWM_CHANNELS];
     bool mcpwmEnabled[PWM_MCPWM_OPERATORS];
     mcpwm_timer_handle_t timers[PWM_MCPWM_OPERATORS];
@@ -439,8 +442,18 @@ void halPwmSetPulseUs(uint8_t channel, uint16_t pulseUs)
 
         uint32_t duty = pulseToDuty(pulseUs, s_pwm.periodUs[timerIndex],
                                     s_pwm.ledcBits[timerIndex]);
-        ledc_set_duty(PWM_LEDC_MODE, (ledc_channel_t)channel, duty);
-        ledc_update_duty(PWM_LEDC_MODE, (ledc_channel_t)channel);
+        if (s_pwm.ledcDutyValid[channel] &&
+            s_pwm.ledcDuty[channel] == duty) {
+            return;
+        }
+        /* Platform register path, the equivalent of iNav writing servo
+         * registers directly.  ledc_set_duty_and_update() needs the fade
+         * service, which is not installed here. */
+        LEDC.channel_group[PWM_LEDC_MODE].channel[channel].duty.duty =
+            duty << 4;
+        LEDC.channel_group[PWM_LEDC_MODE].channel[channel].conf0.para_up = 1;
+        s_pwm.ledcDuty[channel] = duty;
+        s_pwm.ledcDutyValid[channel] = true;
         return;
     }
 
@@ -453,6 +466,9 @@ void halPwmSetPulseUs(uint8_t channel, uint16_t pulseUs)
 
 void halPwmDeinit(void)
 {
+    for (uint8_t ch = 0; ch < PWM_LEDC_CHANNELS; ch++) {
+        s_pwm.ledcDutyValid[ch] = false;
+    }
     for (uint8_t ch = 0; ch < PWM_LEDC_CHANNELS; ch++) {
         if (s_pwm.ledcUsed[ch]) {
             ledc_stop(PWM_LEDC_MODE, (ledc_channel_t)ch, 0);

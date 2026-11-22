@@ -13,13 +13,12 @@
  *     table (src/main/telemetry/ibus_shared.c:74-91); every row can carry a
  *     2- or 4-byte measurement.
  * Responses are written through serialWrite(), which only enqueues them.
- * After a full write the slave waits for TX completion and then arms
- * ignoreRxBytes with the written length: the external half-duplex circuit
- * owns direction and loops those bytes back onto RX, so they must be dropped
- * by count before parsing.  This is iNav's count model: the telemetry path
- * increments outboundBytesToIgnoreOnRxCount by the returned length
- * (src/main/telemetry/ibus.c:172,283) and the RX path assigns rxBytesToIgnore
- * (src/main/rx/ibus.c:191).  There is no fixed turnaround delay in firmware.
+ * Telemetry is best-effort on the shared bus: the SERVO/RX traffic has
+ * priority, so a response may be preempted or lost, and the receiver simply
+ * polls again.  The firmware never retries and never predicts an echo:
+ * hardware half-duplex UARTs do not necessarily loop their own TX back into
+ * RX, so no received byte may be dropped merely because the slave transmitted
+ * a response.  Every received byte goes through the parser.
  *
  * Parser state is per instance.  The contextless entry points at the end are a
  * WS5 compatibility shim over one default context.
@@ -44,9 +43,9 @@
 
 #define IBUS_SLAVE_SERVO_HEADER    0x40
 #define IBUS_SLAVE_DIRECT_CHANNELS 14
-/* Upper bound for waiting on the final stop bit after a response write.
- * This is a TX-drain bound, not a bus turnaround delay. */
-#define IBUS_SLAVE_TX_TIMEOUT_MS   50u
+/* iNav src/main/rx/ibus.c:56,79: a gap greater than 500 us restarts the
+ * in-progress frame position.  iNav uses the strict '>', not '>='. */
+#define IBUS_SLAVE_FRAME_GAP_US    500u
 
 /*
  * iNav 8.0 src/main/telemetry/ibus_shared.c:74-91 default type rows.  Address
@@ -102,26 +101,9 @@ static bool frameValid(const uint8_t *buf, uint8_t len)
 static void sendFrame(ibusSlaveState_t *state, const uint8_t *frame,
                       uint8_t len)
 {
-    int written = serialWrite(state->identifier, frame, (int)len);
-
-    if (written != (int)len) {
-        /* A partial or failed write has no complete echo on the wire; do not
-         * arm a count that would swallow real traffic. */
-        return;
-    }
-
-    /*
-     * serialWrite() only enqueues.  Wait until the frame has left the
-     * peripheral before counting the locally looped-back bytes, so the
-     * count cannot be consumed by bytes that were already buffered before
-     * this response existed.
-     */
-    (void)serialWaitTxDone(state->identifier, IBUS_SLAVE_TX_TIMEOUT_MS);
-
-    /* iNav's outboundBytesToIgnoreOnRxCount / rxBytesToIgnore model: the
-     * count is the written length (src/main/telemetry/ibus.c:283,
-     * src/main/rx/ibus.c:191).  6- and 8-byte responses fit uint16_t. */
-    state->ignoreRxBytes = (uint16_t)written;
+    /* Enqueue only: no RX state is armed, so a short or lost write cannot
+     * swallow incoming servo/request bytes.  Retry is the receiver's poll. */
+    (void)serialWrite(state->identifier, frame, (int)len);
 }
 
 static void storeServoFrame(ibusSlaveState_t *state, const uint8_t *buf)
@@ -231,6 +213,20 @@ static void consumeFrame(ibusSlaveState_t *state, uint8_t len)
 
 static void parserByte(ibusSlaveState_t *state, uint8_t byte)
 {
+    const uint32_t nowUs = platformMicros();
+
+    /*
+     * iNav rx/ibus.c:79 restarts the frame position after a >500 us gap.
+     * Subtracting unsigned 32-bit timestamps handles the micros() wrap.
+     * Only the partial byte buffer is dropped; decoded channels, servoCount,
+     * lastUpdateMs and the telemetry table stay untouched.
+     */
+    if (state->rxLen > 0 &&
+        (uint32_t)(nowUs - state->lastByteUs) > IBUS_SLAVE_FRAME_GAP_US) {
+        state->rxLen = 0;
+    }
+    state->lastByteUs = nowUs;
+
     if (state->rxLen >= IBUS_SLAVE_RX_BUF_LEN) {
         memmove(state->rxBuf, state->rxBuf + 1,
                 (size_t)(IBUS_SLAVE_RX_BUF_LEN - 1));
@@ -306,19 +302,15 @@ void ibusSlaveProcessState(ibusSlaveState_t *state)
     }
 
     /*
-     * Read one byte at a time.  A response generated while parsing the last
-     * request byte arms ignoreRxBytes inside this loop; any bytes already
-     * fetched into a larger local buffer would then be misclassified as echo.
-     * At 115200 baud a 32-byte frame takes ~2.8 ms, so byte-at-a-time reads
-     * are not a throughput problem.
+     * Read one byte at a time and parse every byte.  No count of previously
+     * transmitted bytes is subtracted here: a hardware half-duplex UART does
+     * not necessarily loop TX into RX, and even a loopback must not make the
+     * parser drop real servo/request traffic.  At 115200 baud a 32-byte frame
+     * takes ~2.8 ms, so byte-at-a-time reads are not a throughput problem.
      */
     while (serialRead(state->identifier, &byte, 1, 0) > 0) {
         state->byteCount++;
         ibusSlaveByteCount++;
-        if (state->ignoreRxBytes > 0u) {
-            state->ignoreRxBytes--;
-            continue;
-        }
         parserByte(state, byte);
     }
 }

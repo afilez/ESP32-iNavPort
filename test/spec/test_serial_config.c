@@ -130,6 +130,35 @@ void test_storage_blob_round_trip(void)
                                  .functionMask);
 }
 
+void test_unused_1_mask_round_trips_through_storage(void)
+{
+    serialConfig_t written;
+    serialConfig_t restored;
+    uint8_t blob[32];
+    char err[96] = "";
+    uint8_t slots[SERIAL_BAUD_SLOT_COUNT] = { 0u, 0u, 0u, 8u };
+
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_UNUSED_1, slots,
+                                         err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&written));
+    TEST_ASSERT_EQUAL_UINT32(0x2000u,
+                             written.portConfigs[SERIAL_ROW_UART1]
+                                 .functionMask);
+    TEST_ASSERT_EQUAL_size_t(sizeof(blob),
+                             portConfigStorageBlob(blob, sizeof(blob)));
+    TEST_ASSERT_EQUAL_HEX8(0x00u, blob[8]);
+    TEST_ASSERT_EQUAL_HEX8(0x20u, blob[9]);
+    TEST_ASSERT_EQUAL_HEX8(0x00u, blob[10]);
+    TEST_ASSERT_EQUAL_HEX8(0x00u, blob[11]);
+
+    TEST_ASSERT_TRUE(portConfigStorageLoad(blob, sizeof(blob)));
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&restored));
+    TEST_ASSERT_EQUAL_MEMORY(&written, &restored, sizeof(written));
+    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_UNUSED_1,
+                             restored.portConfigs[SERIAL_ROW_UART1]
+                                 .functionMask);
+}
+
 void test_mirrors_follow_commit(void)
 {
     int32_t value = 0;
@@ -182,6 +211,7 @@ int main(void)
     RUN_TEST(test_atomic_reject_keeps_table);
     RUN_TEST(test_lp_row_is_runtime_configurable);
     RUN_TEST(test_storage_blob_round_trip);
+    RUN_TEST(test_unused_1_mask_round_trips_through_storage);
     RUN_TEST(test_storage_legacy_physical_slots_migrate);
     RUN_TEST(test_mirrors_follow_commit);
     return UNITY_END();

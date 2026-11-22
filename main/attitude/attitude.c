@@ -14,6 +14,7 @@
 #include "gyro_analysis.h"
 #include "mahony.h"
 #include "sensors/mag.h"
+#include "sensors/mag_cal.h"
 #include "platform.h"
 #include "units.h"
 #include "config/param.h"
@@ -25,8 +26,8 @@
 #define ATTITUDE_DEADLINE_US 2000U
 #define ATTITUDE_SAMPLE_MAX_AGE_MS 20U
 
-#define ATTITUDE_KP_DEFAULT 32768
-#define ATTITUDE_KI_DEFAULT 1311
+#define ATTITUDE_KP_DEFAULT 13107 /* ahrs_dcm_kp 2000 / 10000 = 0.20 */
+#define ATTITUDE_KI_DEFAULT 328   /* ahrs_dcm_ki 50 / 10000 = 0.005 */
 #define ATTITUDE_ACCEL_LPF_DEFAULT 7282
 #define ATTITUDE_ACCEL_SCALE_UNITY 32767
 #define ATTITUDE_MAG_DECLINATION_DEFAULT 0
@@ -652,6 +653,17 @@ bool attitudeGetPreparedImu(imuSample_t *out)
     }
     *out = s_preparedImu;
     return true;
+}
+
+bool attitudeHeadingValid(void)
+{
+    const sensorHealth_t *health = sensorBusHealth();
+    magCalib_t calib;
+
+    if (!health->magPresent) {
+        return false;
+    }
+    return magCalibLoadParams(&calib) && calib.valid;
 }
 
 uint32_t attitudeMissedDeadlines(void)

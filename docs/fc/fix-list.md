@@ -1,5 +1,9 @@
 # Fix List — OSD, mixer, HIL, tooling
 
+> Historical defect log, not current status. Measurements, line numbers and
+> build sizes are as recorded at the time; current behaviour lives in the code
+> and in the component contracts.
+
 Recorded: 2026-11-04
 Target: `FC_C6_GY87` (ESP32-C6), firmware commit `5604e8b`
 Status values: **fixed+verified** = re-tested and evidence recorded;
@@ -19,6 +23,12 @@ Status values: **fixed+verified** = re-tested and evidence recorded;
 | FIX-007 | Serial bridge | Unplug/replug left the bridge on a stale device path | fixed+verified | `--device '/dev/ttyACM*'` re-resolved after loss; pty plug/unplug test passed all six checks |
 | FIX-008 | Legacy/PG defaults | Ten defaults were self-chosen rather than taken from iNav 8.0 | fixed, bench pending | `legacy_config.c:59,63,66,75` and `param_defaults.c:168,169,178,391-393` now hold the `settings.yaml` values; `idf.py build` passes; no hardware read-back yet |
 | FIX-009 | Mixer/servo/motor MSP+CLI | 0x2010 reported the wired output count and a constant motorstop; 0x2021 used a 6-byte no-index frame; 0x2080 rejected out-of-range and armed requests; `mmix`/`motor`/`smix`/`mixer_profile` diverged | fixed, bench pending | 0x2010 now returns MAX_SUPPORTED_MOTORS and the stored motorstopOnLow; 0x2021 takes the 7-byte indexed record; 0x2080 clamps to 0; CLI mmix stops at the first zero throttle, motor lists all slots, mixer_profile is 1-based and persists, smix condition is optional; `idf.py build` and ctest 72/72 pass |
+
+## Servo autotrim rate (2026-11-18)
+
+`processServoAutotrim()` moved out of the 100 Hz control slot into its own
+10 Hz `servo-trim` task: the function's own update interval is 500 ms, so
+100 ms steps are 5× finer than its cadence.
 
 ## Servo output low-pass filter (2026-11-13)
 
@@ -99,14 +109,14 @@ review. Each would have broken a live path.
 | OPEN-008 | FIXED 2026-11-04: `MSP2_COMMON_MOTOR_MIXER` second segment now carries the neutral wire value 2000 | Zero bytes in the second segment decoded to `-2.0` in the Configurator and were counted as real motor rules, which broke the mixer page render. `writeCommonMotorMixer()` now fills segment 2 with `motorMixerToWire(0)` = 2000; ctest asserts every second-segment word is 2000. |
 | OPEN-009 | `appliedMixerPreset` hard-coded to 24 | iNav 8.0 defaults `model_preview_type` to `-1` and documents it as Configurator-preview only (`src/main/fc/settings.yaml:1396-1401`). The project sets 24 in `pg.c:183` and exposes it through `MSP2_INAV_MIXER`; a Configurator may then render a preset view instead of the stored table. |
 | OPEN-010 | FIXED 2026-11-04: Outputs motor table row offset | `MSP2_INAV_MIXER` (0x2010) now reports `MAX_SUPPORTED_MOTORS` (12) in the motorCount byte — iNav `fc_msp.c:1541`. The project previously reported the physical MOTOR slot count (1 on `FC_C6_GY87`); it now reports 12. The Configurator combines that field with the fixed 0x1005 dump, so the row count and entry position cannot match. `mmix 0 1000 0 0 0` confirms the rule itself is stored at index 0, so the write path is not at fault. OPEN-008 (second segment zeroed) and OPEN-009 (preset 24) are additional deviations on the same reply. |
-| OPEN-011 | feature storage and `dump` are not iNav-shaped | iNav keeps a `featureConfig` bitmask, configures it through `feature [+/-]NAME`, and dumps one line per feature (`cli.c:3042-3054`, block at `:4409`). The project stores a `feature_mask` parameter (`param_defaults.c:455`), has no `feature` dump lines (`# master` is header-only, `console.c:2916-2925`), and routes BEEPER/STATUS_LED through separate parameters. Under `HANDOFF-2026-11-02-surface-alignment.md` §1 (data model, storage location, naming, three-axis rule) this is a defect, not a format preference; the value surviving as `set feature_mask` does not make it aligned. |
+| OPEN-011 | feature storage and `dump` are not iNav-shaped | iNav keeps a `featureConfig` bitmask, configures it through `feature [+/-]NAME`, and dumps one line per feature (`cli.c:3042-3054`, block at `:4409`). The project stores a `feature_mask` parameter (`param_defaults.c:455`), has no `feature` dump lines (`# master` is header-only, `console.c:2916-2925`), and routes BEEPER/STATUS_LED through separate parameters. Under `docs/archive/fc/HANDOFF-2026-11-02-surface-alignment.md` §1 (data model, storage location, naming, three-axis rule) this is a defect, not a format preference; the value surviving as `set feature_mask` does not make it aligned. |
 | OPEN-012 | `dump` omits the LED strip and colors | iNav dumps `led` rows (`cli.c:1796`, block at `:4429`), `color` rows (`:1834`, block at `:4432`) and `mode_color` (`:1868`, block at `:4435`). The project stores `ledConfig` (geometry, colors, mode colors) in its own blob, not in the parameter table (`param_defaults.c:289-297`; blob at `storage.c:442-458,491-495`), and `dumpBlock_t` has no LED block (`console.c:124-141`). `led_enable`, `led_brightness` and `feature_led_strip` are parameters and survive, but the geometry and colors are lost on backup. |
 | OPEN-013 | `dump` omits the OSD layout | iNav dumps `osd_layout` (`cli.c:4461`). The project has PG block 57 and MSP 0x2012/0x2013, but `osd_layout` is registered as `cmdStub` (`console.c:329`-ish) and there is no dump block, so a backup cannot restore layouts. |
 | OPEN-014 | `dump` omits battery/control profiles, resources, timer overrides and waypoints | iNav emits `control_profile` (`cli.c:3541`), `battery_profile` (`:3570`), `resources` (`:4389`), timer overrides (`:4392`) and `wp` (`:4455`). The project's `dumpBlock_t` (`console.c:124-141`) has none of these; `cmdWp` exists without a dump block. `beeper` is not listed: the project has no beeper-sound table, and `feature_beeper`/`beeper_pin` are parameters already emitted by `dumpNextSet()`. |
 | OPEN-015 | `MSP_FEATURE` bit layout is legacy, not iNav 8 | The project uses `FEATURE_RX_PPM = 1<<0` and `FEATURE_VBAT = 1<<6` (`main/config/feature_map.h:17-18`). iNav 8.0 uses `THR_VBAT_COMP = 1<<0`, `VBAT = 1<<1`, `SOFTSERIAL = 1<<6` (`src/main/fc/config.h:38-44`). The project default sets bit 6, so an iNav-8 host decodes it as SOFTSERIAL enabled; bit 0 decodes as THR_VBAT_COMP. This is independent of the storage-model defect in OPEN-011. |
 | OPEN-016 | `MSP_ADVANCED_CONFIG` protocol default | The project reports `motor_pwm_protocol = 0` (STANDARD, `param_defaults.c:406`); iNav's setting default is `ONESHOT125` (`src/main/fc/settings.yaml:995-999`). The same reply also carries `motor_pwm_rate`, which the project stores but never consumes (`pwm_output.c` resolves a fixed rate). |
 | OPEN-017 | `MSP_MODE_RANGES` factory default | Project slot 0 defaults to `{BOXARM, 0, {24,48}}` (`main/fc/rc_modes.c:50-52` and its param mirror); iNav's PG array has no reset template, so the reference default wire record is `{0,0,0,0}` (`src/main/fc/rc_modes.c:55`). Out of the box the two replies differ in slot 0. |
-| OPEN-018 | Feature-disabled branches stand in for enabled features | `USE_MR_BRAKING_MODE` (`src/main/target/common.h:84`) and `USE_OPFLOW` (`:107`) are enabled in the reference build; the only `#undef`s are inside the `QSPI_BOOT_LOADER` block. The project implements the disabled branch for 0x200B (0 bytes vs 14) and 0x200C (always ERROR vs stored ACK), and a zero fill for 0x2001 (9 zero bytes vs live `rawQuality` + four u16 rates). The earlier "none found" verdicts for these three ids are refuted in `alignment-report.md`. |
+| OPEN-018 | Feature-disabled branches stand in for enabled features | `USE_MR_BRAKING_MODE` (`src/main/target/common.h:84`) and `USE_OPFLOW` (`:107`) are enabled in the reference build; the only `#undef`s are inside the `QSPI_BOOT_LOADER` block. The project implements the disabled branch for 0x200B (0 bytes vs 14) and 0x200C (always ERROR vs stored ACK), and a zero fill for 0x2001 (9 zero bytes vs live `rawQuality` + four u16 rates). The earlier "none found" verdicts for these three ids are refuted in `docs/archive/fc/alignment-report.md`. |
 | OPEN-019 | `MSP_SET_RESET_CURR_PID` is undone by the legacy mirror | `pidProfileResetActive()` restores defaults and then calls `pidProfileApplyLegacyParams(..., false)` (`main/config/pg.c:162-169`, `:136-150`), overwriting the restored gains with the 12 `pid_*` parameters. Those parameters are writable via `MSP2_COMMON_SET_SETTING`/CLI `set` and are loaded from storage, so after an imported or edited config a "reset" restores the imported values instead of the compiled defaults. iNav's `PG_RESET_CURRENT` restores the template only. |
 | OPEN-020 | `MSP2_INAV_SET_RATE_PROFILE` writes the wrong profile when CLI has switched it | The handler uses `systemConfig.current_profile_index` (`msp_fc.c:4276`); `rateprofile N` moves only the live index through `setControlRateProfile()` (`console.c:2560`, see `controlrate_profile.h:71-78`). 0x2007 then reads profile N while 0x2008 writes and activates profile `current_profile_index`. iNav has a single `currentControlRateProfile` pointer. |
 | OPEN-021 | Logic-condition STATUS lacks latch and CLI gating | iNav freezes a latched condition (`LOGIC_CONDITION_FLAG_LATCH`, `logic_condition.c:526`, `:542-543`) and forces all values to 0 while the CLI is active. Status: **Fixed (host-tested, 2026-11-13)** — `main/fc/logic_condition_engine.c` now implements `logicConditionProcess()` exactly: `LOGIC_CONDITION_FLAG_LATCH` in the record freezes a true value until an inactive activator, a disabled record or the CLI forces the value to 0 (the state latch flag is not cleared), and `logicConditionUpdateTask()` gates on `consoleIsActive()` so every cached status value is 0 during a session. `test_logic_conditions` covers latch-freeze, activator-off, CLI zeroing and the STATUS cache; full `ctest` 97/97; `FC_C6_GY87` builds (0x98880). |
@@ -114,7 +124,7 @@ review. Each would have broken a live path.
 | OPEN-023 | Multiple motor-mix profiles | Deferred feature, not an implementation error. iNav's 0x1005 second segment carries the next mixer profile's motor rules; this firmware stores one motor profile (`motorProfile`, PG 4). Revisit when multi-profile motor mixers are adopted. |
 | OPEN-024 | OSD attitude scaling | ROLL/PITCH were displayed 10x too large (Configurator ROLL 0.6 deg vs OSD 6), and the artificial-horizon pitch/roll were also 10x. Status: **Fixed (host-tested, 2026-11-08)** — OSD roll/pitch and AHI now use centidegrees; roll/pitch display one decimal; `test_osd` covers `0.6` not `6`. AHI visual validation on the HIL/OSD display is still pending. |
 | OPEN-025 | OSD heading/compass | The OSD had no heading/compass rendering. Status: **Fixed for the board's enabled heading graph (host-tested, 2026-11-08)** — numeric heading uses centidegrees; `OSD_HEADING_GRAPH` implements the iNav `osd_grid.c:197-240` window with `0xC8..0xCD` symbols and invalid-pattern fallback. Board readback on `/dev/ttyACM0`: `layout_count=4`, `item_count=159`, layout 0 item 24 `raw=0x008C visible=false`, item 34 `raw=0x208A visible=true`; layouts 1..3 empty. HIL/visual OSD validation is pending. |
-| OPEN-026 | IBUS telemetry in the bridge | The IBUS telemetry implemented inside the bridge conflicts with iNav's native implementation; it cannot transmit the FC's other telemetry values. Status: **Partially fixed (host-tested, 2026-11-08)** — 16-address iNav default type table, 2/4-byte responses, runtime `ibusTelemetryProcess()` call, address 2 temperature, address 15 `SPE` GNSS ground speed. No real IBUS receiver/ESC hardware validation yet. |
+| OPEN-026 | IBUS telemetry in the bridge | The IBUS telemetry implemented inside the bridge conflicts with iNav's native implementation; it cannot transmit the FC's other telemetry values. Status: **Partially fixed (host-tested, 2026-11-20)** — iNav `SENSOR_ADDRESS_TYPE_LOOKUP` table and `initIbusTelemetry()` type 0..8 branches ported to `bridge/ibus_telemetry.c`, selected by the `ibus_telemetry_type` parameter (0..255, bit7 speed); 2- and 4-byte rows; runtime `ibusTelemetryProcess()` from the 1 kHz rx-ibus service. No real IBUS receiver/ESC hardware validation yet. |
 | OPEN-027 | Fixed-wing navigation | Non-functional. Launch assist ("抛飞辅助") does not enter automatic launch; RTH does not work; failsafe RTH does not work; selecting FAILSAFE mode only shows FAILSAFE in the OSD when throttle is minimum/disarmed, and it only displays, never executes RTH; the launch-assist flow differs from iNav (no OSD prompt on entry, wrong unlock response/throttle behaviour, and 4G acceleration does not enter auto-launch). Status: **Partially fixed (host/build-tested, 2026-11-08)** — launch now selects NAV while launch owns the output; `navigationIsBlockingArming()`/`ARMING_DISABLED_NAVIGATION_UNSAFE`/yaw-high bypass added; confirmed failsafe RTH keeps NAV output and AUTO_LANDING still overrides. 2026-11-08 X-Plane HIL >1 h: HIL navigation health no longer blocked, launch assist effective, RTH effective, attitude loop normal, no false HIL timeout. Real flight and real GNSS hardware still pending. Still `UNKNOWN`: post-arm GNSS loss with both position and attitude invalid cannot produce a valid NAV setpoint in the current state machine. |
 | OPEN-028 | Auto Tune incomplete | Auto Tune was run without an OSD system message showing that it was active; the user could not confirm the run or reliably restart it. Gain calculation was suspect. Status: **Partially fixed (host-tested, 2026-11-08)** — `(AUTOTUNE)` OSD message added; box-off/box-on restart regression test proves fresh accumulation; HORIZON was incorrectly treated as ANGLE and now uses `BOXANGLE` explicitly; fixed-wing gain comparison still needs HIL capture. `SWITCH TO ACRO` remains `UNKNOWN` because this tree has no first-class iNav `FLIGHT_MODE(MANUAL_MODE)`. The self-invented MANUAL veto was removed (2026-11-09): `AUTO_TUNE` now latches like iNav and only the per-axis sample is skipped in MANUAL. Parameter-surface and save-path defect found and fixed (2026-11-09): Auto Tune wrote only the live PG arrays, never the parameter table, so settings reads stayed old, a later pid/rate write copied the old parameters back, and `pidProfilesStorageBlob()` would have persisted the stale parameters at save; `autotuneUpdateGains()` now mirrors both. This does **not** explain a zero flight effect: a setting GET is read-only, and HIL sends only MSP_SIMULATOR. HIL confirmation of `STATE(AUTO_TUNE)`/`updateCount` and live-bank FF is still pending. |
 | OPEN-029 | RTH control quality | HIL RTH returned home, but the automatic pitch response looked unnatural and unstable. Confirmed cause (2026-11-09): a pitch-rate feedback **ratio (scale) error**, not a sign error. Status: **Fixed (2026-11-09)** — the feedback ratio is corrected; host 85/85, C6 build, and `USER_FACT` HIL confirms the pitch response is normal. The RTH altitude block (modes, climb-first, home altitude, linear descent, landing gate, abort, stick override) is implemented and host-tested. Remaining: the landing phase uses forced emergency landing rather than iNav's descent-rate/landing-detector sequence; that is a separate deviation, not a pitch-response defect. |
@@ -196,9 +206,9 @@ The current tree has the 16-address table, 2/4-byte responses and the runtime ca
   row; pitot airspeed is not in the default iNav IBUS address table.
 - `main/protocol/ibus/ibus_protocol.c` is a second, dead sensor path with only
   address 1.
-- There is no `ibusTelemetryType`/address-type table and no 4-byte measurement
-  response path.
-- Only voltage and airspeed are populated.
+- There was no `ibusTelemetryType`/address-type table and no 4-byte measurement
+  response path (fixed 2026-11-20; see the post-fix note below).
+- Only voltage and airspeed were populated.
 
 Feasible iNav-shaped implementation:
 
@@ -208,6 +218,26 @@ Feasible iNav-shaped implementation:
 - source values from attitude, position, battery, GNSS, armed state and flight mode;
 - extend the response path to support 4-byte measurements;
 - retire or remove the duplicate `ibus_protocol.c` sensor path.
+
+Post-fix status (2026-11-20):
+
+- `ibus_telemetry_type` is a persisted parameter (default 0, 0..255); bit7 is
+  the iNav speed flag and bits 0..6 select the type branch.
+- `main/bridge/ibus_telemetry.c` owns the iNav `SENSOR_ADDRESS_TYPE_LOOKUP`
+  `{type,size,value}` rows and the `changeTypeIbusTelemetry()` size rules;
+  types 0..8 match `telemetry/ibus.c:185-286`.
+- ARMED/MODE, ACC_Z, CURRENT/FUEL, STATUS, ALT/ALT4, GALT/GALT4, HEADING,
+  DIST, COG, GPS_STATUS, GPS_LAT/LON, GPS_LAT1/LON1/LAT2/LON2, SPE/SPEED,
+  CLIMB, PRES and VSPEED are dispatched from project sources; missing sources
+  write 0.  Type 4 address 11 and type 6 address 9 select VSPEED when the
+  runtime `pitot_hardware` is MSP or a fresh HIL airspeed exists, else PRES
+  (iNav telemetry/ibus.c:210-214,250-254).
+- `GPS_LAT/GPS_LON/ALT4/GALT4` rows use size 4 (8-byte response).
+- `test_ibus_telemetry` compares the type 0/3/5/7/8 rows against iNav and proves
+  type 5 ARMED@2/MODE@3 and type 7/8 ARMED@9/MODE@15.
+- Still open: real receiver/transmitter validation for non-default types,
+  hardware capture of the iBUS poll cadence, and the duplicate
+  `ibus_protocol.c` sensor path (not the active RX parser).
 
 Remaining limits are data availability, not protocol capability. Values with no
 sensor source must be reported invalid/zero exactly as iNav does. Memory and UART
@@ -459,12 +489,14 @@ Implementation:
   hold and is blocked while armed or in CLI.
 - On fire: `storageSaveForce()` plus a `stick: save config ok|failed` log.
   There is no beeper on this board, so no iNav beep.
-- Channel order is the project AETR (roll/pitch/throttle/yaw); the save combo
-  therefore reads roll `us[0]`, pitch `us[1]`, throttle `us[2]`, yaw `us[3]`.
-- Thresholds use the iNav `min_check`/`max_check` defaults 1100/1900.  Those
-  two settings are not exposed in this tree; `rx_min_usec`/`rx_max_usec` are
-  the pulse-validity window and must not be reused as stick-command
-  thresholds.
+- Channel order is the canonical iNav AERT (roll/pitch/yaw/throttle); the save
+  combo therefore reads roll `us[0]`, pitch `us[1]`, yaw `us[2]`, throttle
+  `us[3]`.
+- Thresholds are the iNav `min_check`/`max_check` settings
+  (`fc/settings.yaml:675-687`), now exposed as parameters and read through
+  `rxConfigMincheck()`/`rxConfigMaxcheck()`.  `rx_min_usec`/`rx_max_usec`
+  remain the separate pulse-validity window (`settings.yaml:757-766`) and are
+  never reused as stick-command thresholds.
 - Only save-config is implemented.  iNav's other stick commands (arming,
   gyro/accel/mag calibration, profile selection) remain on their existing
   project paths or are not present.
@@ -1258,7 +1290,7 @@ RTH/elevator re-flight.
 ## Alignment debt — software model choices, not hardware limits
 
 These are self-invented structures. No hardware constraint requires any of them.
-Per `HANDOFF-2026-11-02-surface-alignment.md` §1, the declared version's
+Per `docs/archive/fc/HANDOFF-2026-11-02-surface-alignment.md` §1, the declared version's
 contract must match in data model, storage location, naming, ranges, defaults,
 wire bytes, timing and error behaviour; "it works" is not the criterion.
 
@@ -1278,7 +1310,6 @@ surface first would produce another invented layer.
 | Fact | Value |
 |---|---|
 | Authoritative tree | `/home/felix/Downloads/inav`, `CMakeLists.txt` declares `project(INAV VERSION 8.0.0)` |
-| `inav-6.0` tree | actually **iNav 7.1.0-RC1** (`git describe`), despite the directory name |
 | Project OSD enum vs iNav 8.0.0 | 160 entries each, **0 index differences** |
 | Configurator OSD element table | not in this repository; page-side mapping still needs a live check against the 8.0.1 build |
 
@@ -1293,15 +1324,249 @@ surface first would produce another invented layer.
   only; `build-all` is the release gate).
 ---
 
-## 2026-11-17 — geozone / control-config remediation round
+## 2026-11-17 — control-config remediation round (historical)
 
-Plan: `.sisyphus/plans/fc-control-config-geozone-remediation.md`
+The feature this round added has since been removed from the tree; the rows
+below are retained as a historical defect log, not current guidance.
 
 | ID | Area | Symptom | Status | Evidence |
 |---|---|---|---|---|
-| GZ-01 | build/link | `rate_dynamics.c`, `geozone.c`, `geozone_math.c`, `geozone_config.c` compiled into `libmain.a` but absent from the image: every reference went through a weak extern, which does not pull an archive member, so the firmware ran without rate dynamics, the geozone runtime and the geozone store while host tests passed | fixed+verified (`47c77ca`) | `docs/fc/evidence/storage/p02-firmware-linkage.md` (linker-map audit, `nm` before/after) |
-| GZ-02 | fc_main | `geozoneSetRuntimeFlags()` had no caller: `armed`/`positionHealthy`/`launchActive`/`rthActive` stayed false, so `geozoneInit()` never ran and the feature was inert while the 5 Hz task ticked | fixed, bench pending (`079c6a6`) | `docs/fc/evidence/bench/2026-11-17-c6-geozone-bringup.md` |
-| GZ-03 | tools | `tools/provision_bench.sh` waited 30 s for a prompt: the console boots in MSP mode and needs a `#` byte to enter the CLI | fixed+verified (`abd0d97`) | same bench record, provisioning rows |
-| GZ-04 | storage | `STORAGE_BLOB_MAX` 8192 and 18 PG blocks could not hold the geozone/safehome configuration; `PG_BLOCK_BLOB_SIZE_TOTAL` 4416 was stale after the OSD block grew to 1336 | fixed+verified (`a118a75`) | `docs/fc/evidence/storage/p01-container-freeze.md` |
-| GZ-05 | GNSS/HIL | Injected GNSS solutions were cleared by the protocol timeout because `gnssSolutionTick()` lacked the official HIL bypass (`gps.c:541-553`); position-dependent geozone bench checks were blocked | fixed+verified (`b8323d3`): HIL keeps the solution, geozone `0x40` follows the inclusive-zone rule on the bench | `docs/fc/evidence/bench/2026-11-17-c6-geozone-bringup.md` §HIL GNSS path |
+| GZ-01 | build/link | `rate_dynamics.c` compiled into `libmain.a` but absent from the image: every reference went through a weak extern, which does not pull an archive member, so the firmware ran without rate dynamics while host tests passed | fixed+verified (`47c77ca`) | `docs/fc/evidence/storage/p02-firmware-linkage.md` (linker-map audit, `nm` before/after) |
+| GZ-03 | tools | `tools/provision_bench.sh` waited 30 s for a prompt: the console boots in MSP mode and needs a `#` byte to enter the CLI | fixed+verified (`abd0d97`) | `docs/fc/evidence/bench/` provisioning rows |
+| GZ-04 | storage | `STORAGE_BLOB_MAX` 8192 and 18 PG blocks could not hold the round's configuration; `PG_BLOCK_BLOB_SIZE_TOTAL` 4416 was stale after the OSD block grew to 1336 | fixed+verified (`a118a75`) | `docs/fc/evidence/storage/p01-container-freeze.md` |
+| GZ-05 | GNSS/HIL | Injected GNSS solutions were cleared by the protocol timeout because `gnssSolutionTick()` lacked the official HIL bypass (`gps.c:541-553`) | fixed+verified (`b8323d3`): HIL keeps the solution | `docs/fc/task-scheduling-remediation.md` HIL/GNSS notes |
 | GZ-06 | build rule | Host targets list `.c` files directly, so "builds + tests pass" never proved the firmware links the module. B1's single-writer CMake rule allowed only a `-Wl,-u` anchor as the remedy | open (policy), recorded | `docs/fc/evidence/storage/p02-firmware-linkage.md` §Remaining orphan objects |
+
+
+## Port fidelity round (2026-11-17)
+
+The control/navigation chain was re-ported from iNav 8.0.0; the invented laws
+were removed. Record: `docs/fc/port-fidelity-findings.md` §6 and
+`docs/fc/evidence/port/2026-11-17-inav-port.md`.
+
+Closed:
+
+- heading law (virtual look-ahead target, gated cross-track, 45-degree loiter,
+  loiter direction) — `navigation_fixedwing.c:264-343,396-463`;
+- nav PID wiring, altitude D/300 + FF, altitude owner `getDesiredClimbRate`;
+- `nav_wp_max_safe_distance`, `nav_max_altitude`, `NAV_IS_ALREADY_ACTIVE`;
+- arming throttle gate, continuous tryArm, switch-disarm delay/suppression,
+  `disarm_always`, `fixed_wing_auto_arm`;
+- failsafe RTH_IDLE -> forced emergency landing;
+- HIL timeout disarm;
+- autoland FINISHED/LOITER/abort;
+- short RTH, climb overshoot, proportional descent;
+- `fw_yaw_iterm_freeze_bank_angle` (control PID);
+- Mahony gain defaults.
+
+Second pass closed every remaining behaviour item: RTH landing, autoland flare
+(iNav's hardware-rangefinder gate), INS dead reckoning (acceleration term under
+heading validity), waypoint turn smoothing, angle-mode
+throttle->pitch, RTH sanity sampling, parameter disposition (Appendix A of the
+findings). An independent oracle review of the second-pass diffs found one HIGH
+(pilot RTH cancelled at home arrival by a per-tick minimum-distance test), two
+MEDIUM (mission-abort latch, landing heading) and three citation defects; all
+are fixed and the HIGH has a regression test.
+
+## Rangefinder (2026-11-18)
+
+The autoland flare gate previously used a local stub (`fwAutolandRangefinderHealthy`
+returning false) because no rangefinder existed. iNav's subsystem is now ported
+verbatim: `sensors/rangefinder`, `drivers/rangefinder/rangefinder_virtual`,
+`io/rangefinder_msp`, `io/rangefinder_fake` and `getHwRangefinderStatus`.
+GLIDE -> FLARE is `navigation.c:2526-2529` unchanged. `rangefinder_median_filter`
+is appended to the parameter table; PG group 1006; MSP command 0x1F01.
+Record: `docs/fc/evidence/port/2026-11-18-rangefinder.md`.
+
+Remaining hardware item: no physical rangefinder is wired on either target, so
+FLARE is unreachable outside SIL unless a device or the HIL MSP sensor feed is
+provided. This is iNav's own no-rangefinder behaviour, not a port gap.
+
+## Arming reasons, the HIL arm block, and IBUS load (2026-11-18)
+
+Three defects shared one root cause: the arm decision and the reported reason
+lived in different modules.  `main/rc/rc_output.c` now owns the whole
+`ARMING_DISABLED_*` mask (iNav `fc/runtime_config.h:21-40`,
+`fc/fc_core.c:201-368`), `rcOutputArmingDisableFlags()` exports it, and
+`mspFcSnapshotArmingFlags()` is `ARMED | mask`; the mask is empty while
+armed: iNav `updateArmingStatus()` returns before the blocker checks once
+`ARMING_FLAG(ARMED)` is set (`fc/fc_core.c:200-204`), so the reasons are
+evaluated only while disarmed.  `ARMING_DISABLED_THROTTLE`
+(1<<19) was missing; the throttle check is now iNav's
+`!fixed_wing_auto_arm && !throttleStickIsLow()` (`fc_core.c:228-236`).  CLI
+`status` and `osdSystemMessage()` print the iNav `io/osd.h` strings, one per
+set flag, in iNav's priority order.
+
+HIL could not arm because `rcModesThrottleStickIsLow()` reused `rx_min_usec`
+(885, the pulse-validity window) as iNav's `mincheck` (the `min_check` setting,
+default 1100, `fc/settings.yaml:675-680`).  A throttle at 1000 therefore read
+as "not low" and `ARMING_DISABLED_THROTTLE` blocked arming with no message.
+`test_hil_arming` reproduces it: pre-fix the mask after the 700 ms recovery
+window is `0x000C0000` (`RC_LINK | THROTTLE`), post-fix `0x00000000`.
+
+Correction (2026-11-18): the first fix hardcoded 1100 in `rc_modes.c` because
+this tree had collapsed iNav's two threshold pairs into one field.  The
+receiver/config port now carries all four iNav fields: `mincheck` (min_check,
+1100), `maxcheck` (max_check, 1900), `rx_min_usec` (885) and `rx_max_usec`
+(2115).  `rcModesThrottleStickIsLow()` reads `rxConfigMincheck()`, the stick
+commands read both check getters, and MSP_RX_CONFIG/MS_SET_RX_CONFIG use the
+iNav layout `[1..2] maxcheck, [5..6] mincheck, [8..9] rx_min_usec,
+[10..11] rx_max_usec`.  `test_hil_throttle_low_follows_min_check_parameter`
+sets `min_check` to 1200 and verifies 1150 is low while 1250 is not.
+
+The same HIL test found a second path: `rxProcess()` only ran from a
+configured SERIAL_RX bridge endpoint, so a HIL session without such a port
+never published its frames.  The receiver is now pumped from the control slot
+like iNav `TASK_RX` (`fc_tasks.c:528-534`).
+
+IBUS masters, ESC polling and telemetry ran at 100 Hz/1000 Hz with no IBUS
+port configured.  `main/protocol/ibus/ibus_service.c` caches the ESC/RX
+activity from the resolved port table and each slot returns after one branch
+when neither is set (`telemetry/ibus.c:266-269`).
+
+Record: `docs/fc/evidence/port/2026-11-18-arming-ibus.md`.
+
+## IBUS load, second pass (2026-11-18)
+
+Bench `tasks` before: `ibus-service 1000 Hz, 87.8% CPU, 639 overruns`, control
+37.7%. Two causes, both fixed:
+
+- `ibus_slave.c` waited for TX-done after every response inside the 1 kHz
+  service, blocking ~0.9 ms per response. iNav's `transmitIbusPacket()`
+  (`telemetry/ibus_shared.c:96-101`) only enqueues; the wait is removed and the
+  echo-ignore count is armed immediately, as iNav does.
+- `ibusServiceProcess()/Init()` ran the ESC master and telemetry whenever an
+  IBUS **RX** provider existed. `telemetry/ibus.c:266` ties those to a
+  TELEMETRY_IBUS port; they required the then-named
+  `PORT_FUNCTION_IBUS_ESC` (now `PORT_FUNCTION_IBUS_MASTER`). An RX-only
+  configuration runs only the 1 kHz poll.
+
+Bench `tasks` after: `ibus-service 0.7% CPU, 1 overrun`; the slot is registered
+only when an IBUS serial RX port exists, so a board without one keeps the
+scheduler at 250 Hz instead of forcing the 1 kHz tick.
+
+## IBUS receiver / accessory master split (2026-11-18)
+
+The merged `ibus_service` gate conflated two components.  The IBUS receiver
+(decode receiver frames and answer sensor requests on the RX link) and the
+IBUS accessory master (discover/poll a FlySky sensor or ESC chain) now have
+separate UART usages, separate 1 kHz tasks and separate modules.
+
+- `PORT_FUNCTION_IBUS_ESC` became `PORT_FUNCTION_IBUS_MASTER` at the same
+  runtime enum value 3.  The wire value is iNav `SERIAL_FUNCTION_UNUSED_1`,
+  `1 << 13` (`/home/felix/Downloads/inav/src/main/io/serial.h:47`, former
+  UAV_INTERCONNECT).  The persisted `serialConfig_t.functionMask` format is
+  unchanged; the new enum is listed in `SERIAL_FUNCTION_LOCAL_PRIMARY_MASK`.
+- `TELEMETRY_IBUS` (bit 9) is no longer a master binding.  `RX_SERIAL |
+  TELEMETRY_IBUS` decodes to `PORT_FUNCTION_SERIAL_RX`; `TELEMETRY_IBUS` alone
+  decodes to `PORT_FUNCTION_NONE` (stored, no consumer).
+- `main/protocol/ibus/ibus_service.{c,h}` is deleted.  The receiver side is
+  the `rx-ibus` task in `fc_main.c`, registered only for an IBUS provider and
+  calling `rxServiceIbus()` directly.  The accessory side is the `ibus-master`
+  task calling `ibus_master_service.c`.  Its 1 kHz rate is required by the
+  2 ms gap / 10 ms timeout in `ibus_master.c:20-21`; the 100 Hz telemetry slot
+  cannot meet it.
+- A runtime remap that newly enables IBUS RX or IBUS_MASTER without the task
+  having been registered at boot is refused with "requires a reboot".
+- `main/uart/serial_port.c` no longer shares MSP with the old master function;
+  no runtime function pair is shared.
+- Configurator limitation (verified): the external 8.0.1
+  `js/serialPortHelper.js` keeps a static function list at line 15 and the
+  name-to-bit map at lines 138-168.  The map jumps from id 12 to id 14, and
+  `maskToFunctions()` only iterates that map, so bit 13 is neither offered nor
+  named.  There is no firmware registration hook.  Configuration is therefore
+  CLI-only with a numeric mask: `serial <row> 0x2000 0 0 0 115200` (bit 13;
+  decimal, `0x` hex and `+13`/`-13` bit edits are accepted).  The firmware
+  prints the name `IBUS_MASTER`.  Offering it in the Configurator requires
+  patching that fork to add `'IBUS_MASTER': 13`; the fork was not modified.
+- Host tests: `UNUSED_1` encode/decode and storage round-trip, RX_SERIAL |
+  TELEMETRY_IBUS → SERIAL_RX, TELEMETRY_IBUS alone → NONE, ambiguous double
+  primary rejected, name parse, accessory gating call counts, and the fc_main
+  wiring/remap guard.  `/tmp/sc_build_t2`: 106/106 pass.
+- Firmware sizes: `FC_C6_GY87` 0xa4be0 (674784 B), `FC_S3_GY87` 0x9c980
+  (641408 B).  Both targets build; no hardware was flashed.
+
+## Task cost and fixed-rate control (2026-11-18)
+
+### Analysis (pre-fix baseline)
+
+Measured on the bench with a temporary per-section profiler (removed with the
+fix): a 100 Hz control run costs ~3.4 ms. Servo PWM through the ESP-IDF LEDC
+API is ~1.04 ms of that (~150 us per channel), servo-filter coefficient
+recompute ~140 us, and the rest is pre/mixer/motor/autotrim. Short-circuiting
+the LEDC calls drops that section to 94 us, so the cost is the platform API,
+not control math.
+
+Agreed work (no frequency change): nominal-period coefficients instead of
+per-tick dt, a bounded/register-level LEDC write with unchanged-duty skip,
+autotrim early-out before the mixer scan, and removal of the temporary
+profiler. Acceptance: control under 15% at 100 Hz, zero overruns over 60 s,
+CLI/MSP unchanged. Plan: `docs/fc/task-scheduling-remediation.md`.
+
+### Applied result (bench, 2026-11-18)
+
+Status: fixed and measured. The scheduler now runs
+iNav-style priorities; the sensor bucket is `imu` (250 Hz, REALTIME) plus
+`sensor-slow` (50 Hz, MEDIUM) and MSP runs in `serial` (100 Hz, LOW). The
+control slot uses the nominal `1/FC_CONTROL_HZ` period, so gains and the servo
+filter no longer follow tick jitter; a late run (`dt > 1.5·T`) only increments
+`control late ticks:`. `halPwmSetPulseUs()` writes the LEDC registers directly
+(`duty.duty = duty << 4`, `conf0.para_up = 1`, ESP-IDF
+`hal/esp32c6/include/hal/ledc_ll.h:330,285`) and skips an unchanged duty.
+`ledc_set_duty_and_update()` was rejected: the board logs `Fade service not
+installed` on every call and the duty never updates. Autotrim moved out of the
+control slot to the 10 Hz `servo-trim` task; its disabled path also tests
+`STATE(AIRPLANE)` before `mixerLoadTable()`.
+
+Initial capture, pre-autotrim (`FC_C6_GY87`, MAC `c8:da:29:0b:54:54`):
+`System load: 50%` (was 71%), `control` 17.5% (was ~38.5%) with **0** overruns,
+`imu` 22.8%, `sensor-slow` 2.2%, `rx-ibus` 1 overrun. That image was
+`FC_C6_GY87` 0xa4c60 (674912 B), `FC_S3_GY87` 0x9c920 (641312 B); host tests
+106/106. Evidence: `docs/fc/evidence/port/2026-11-18-scheduler.md`.
+
+Historical gap: at this pre-autotrim capture control was 17.5%, not
+below the 15% acceptance target. The autotrim move then brought it to 14.7% /
+14.8% on the historical pre-nav-rate `-Og` image (10 Hz nav), so the < 15%
+target was met in that single capture, not guaranteed. The historical
+post-nav-rate `-Og` image read 15.3–15.5% (see below), so the target was not met
+there. Raising the rate (250–400 Hz) stays deferred and unauthorised.
+
+Follow-up: `processServoAutotrim()` (130 µs measured per control run) moved to
+the 10 Hz `servo-trim` task. Current image sizes: `FC_C6_GY87` 651200 B,
+`FC_S3_GY87` 605728 B. The two-window `-Og` capture read
+`control` 14.7% / 14.8% on the pre-nav-rate image (10 Hz nav); the historical
+post-nav-rate `-Og` image read 15.3–15.5%. The current `-O2` image reads
+12.6–12.9% (below), so the < 15% target is met there.
+
+### Post-nav-rate capture — historical (`-Og`, 2026-11-18)
+
+The 100 Hz-nav `-Og` image `0xa4ee0` (675552 B) was captured after flashing
+(`/dev/ttyACM0`, MAC `c8:da:29:0b:54:54`). `status`: `System load: 61%,
+cycle time: 4689`. Three 1 s `tasks` windows read `nav` 12.4–12.6% (9.23–10.72
+ms), `control` 15.3–15.5% (9.15–10.93 ms), `imu` 24.0–24.2%, `rx-ibus` 3.0–3.2%
+with 1 cumulative overrun; zero `nav` and zero `control` overruns;
+`sched_periodic` stack free 4788 B. **`control` 15.3–15.5% is above the < 15%
+target, so the target is NOT met on this historical `-Og` image** — the 14.7% /
+14.8% figure belongs to the pre-nav-rate image (10 Hz nav). The nav-rate
+behaviour change is flashed but **not HIL- or flight-verified** (no HIL RTH
+run). Record: `docs/fc/evidence/port/2026-11-18-nav-rate.md`.
+
+### O2 default capture — current image (2026-11-18)
+
+The application now builds at `-O2` (`CONFIG_COMPILER_OPTIMIZATION_PERF=y` in
+`sdkconfig.defaults` and both target sdkconfigs); the bootloader remains `-Os`
+(`CONFIG_BOOTLOADER_COMPILER_OPTIMIZATION_SIZE=y`). Current images:
+`FC_C6_GY87` 651200 B, `FC_S3_GY87` 605728 B.
+
+The C6 image `0xa8590` was captured after flashing (`/dev/ttyACM0`, MAC
+`c8:da:29:0b:54:54`). `status`: `System load: 56%, cycle time: ~4186`. Three
+1 s `tasks` windows read `imu` 23.8–24.0%, `nav` 9.4–9.5%, `control` 12.6–12.9%,
+`serial` 0.6%, `servo-trim` 0.1–0.2%, `battery` 1.1–1.3%, `telemetry` 0.2%,
+`rx-ibus` 4.8–5.1% with 2 cumulative overruns, `housekeeping` 1.3–1.4%;
+zero `nav` and zero `control` overruns; `sched_periodic` stack
+free 4648–6004 B; `control late ticks` 0. **Control 12.6–12.9% is below the
+< 15% target, so the target is met on the current O2 image.** The O2 build
+initially exposed an OSD `formatWindSpeed` range warning; a defensive
+`if (ptr > 0)` guard was added and host tests pass 103/103. The image is
+flashed but **not HIL- or flight-verified** (no HIL RTH run). Record:
+`docs/fc/evidence/port/2026-11-18-o2.md`.

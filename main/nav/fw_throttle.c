@@ -209,8 +209,8 @@ void fwApplyThrottle(int16_t pitchCorrectionDdeg, uint16_t navFlags,
     if (paramOr("nav_fw_allow_manual_thr_increase", 0) != 0) {
         const rcChannels_t *rc = rxGetChannels != NULL ? rxGetChannels() : NULL;
 
-        if (rc != NULL && rc->count >= 3U) {
-            int32_t manual = rc->us[2];
+        if (rc != NULL && rc->count > RC_CHANNEL_THROTTLE) {
+            int32_t manual = rc->us[RC_CHANNEL_THROTTLE];
 
             if (manual < 1950) {
                 if (manual > cruise) {

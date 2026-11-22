@@ -154,23 +154,25 @@ UART; this is the reference implementation for the model.
 - `main/rx/rx_ibus.c` binds the IBUS receiver instance to `ibusSlaveState_t`
   and reads through the serial usage table.
 - `main/protocol/ibus/ibus_slave.c`:
-  - `sendFrame()` writes through `serialWrite()` (enqueue only), waits for TX
-    completion with `serialWaitTxDone()`, then arms `ignoreRxBytes` with the
-    written length;
-  - `ibusSlaveProcessState()` reads one byte at a time and discards exactly
-    that many bytes before parsing, mirroring iNav 8.0
-    `src/main/rx/ibus.c:191` `rxBytesToIgnore = respondToIbusRequest(...)`;
-  - a short `serialWrite()` arms no count, so real traffic is not swallowed;
-  - no content matching or prefix replay exists, and the firmware adds no
-    fixed turnaround delay; bus direction/turnaround belongs to the external
-    circuit and TARGET;
+  - `sendFrame()` writes through `serialWrite()` (enqueue only) and arms no
+    RX state; telemetry is best-effort and the firmware never retries;
+  - `ibusSlaveProcessState()` reads one byte at a time and feeds every byte to
+    the parser; no received byte is dropped because the slave transmitted a
+    response;
+  - a hardware half-duplex UART does not necessarily loop its own TX back into
+    RX; whether an echo exists depends on the board circuit and must not be
+    assumed;
+  - no count-based discard, content matching or prefix replay exists, and the
+    firmware adds no fixed turnaround delay; bus direction/turnaround belongs
+    to the external circuit and TARGET;
   - the parser handles both the 32-byte servo frame and the 4-byte telemetry
-    request.
-- `main/protocol/ibus/ibus_protocol.c` (the other sensor path) makes the same
-  behavior explicit: `uartWriteIBUS()`, then `uartReadIBUSExact()` with a
-  short timeout, compare and drop the echo, queue non-matching bytes.
+    request, resynchronising after response-shaped noise.
+- `main/protocol/ibus/ibus_protocol.c` (a separate sensor path, not the active
+  RX parser) writes through `uartWriteIBUS()` and then does exact-match echo
+  handling.  That is a circuit-specific heuristic for that path; it is not
+  evidence that the hardware echoes, and it is not the active RX model.
 - `main/uart/uart_manager.c` `uartWriteIBUS()` waits for TX done before the
-  caller inspects RX.
+  caller inspects RX; the `ibus_slave` RX path does not use it.
 - `main/config/pin_plan.c` requests TX for `SERIAL_RX` when the provider is
   IBUS, because telemetry responses need TX even though the primary traffic is
   RX. This is not TX-only.
@@ -302,8 +304,9 @@ The following are explicitly rejected:
   required pads exist.
 - A half-duplex request is not rejected solely for lack of native controller
   mode.
-- IBUS RX + telemetry still passes with a single-wire/echo circuit and with a
-  full-duplex/no-echo circuit.
+- IBUS RX + telemetry keeps parsing every received byte on a no-echo circuit;
+  the design does not assume a local echo and does not drop bytes by a
+  transmitted-length count.
 - Half-duplex uses both TX and RX; no `txOnly`/`rxOnly` shortcut is introduced.
 - Simplex TX and simplex RX still work without allocating an unused direction.
 - Existing serial function masks and iNav wire behavior remain unchanged.
@@ -344,7 +347,7 @@ Implemented in the working tree:
   not request TX, half/full duplex requests both.
 - Function/provider derivation:
   - ESC_SENSOR and SBUS RX: SIMPLEX_RX;
-  - IBUS RX and IBUS_ESC: HALF_DUPLEX;
+  - IBUS RX and IBUS_MASTER: HALF_DUPLEX;
   - CRSF RX, MSP, GNSS: FULL_DUPLEX;
   - SBUS_OUTPUT alone: SIMPLEX_TX;
   - RX_SERIAL + SBUS_OUTPUT: FULL_DUPLEX, 100000 both ways, otherwise
@@ -368,8 +371,8 @@ Remaining gaps:
 
 - No bench verification of the 100000 8E2 inverted TX waveform, external
   single-wire circuit, or a real SBUS servo.
-- The IBUS echo/turnaround behavior is still protocol-specific; a generic
-  reusable half-duplex helper was not extracted.
+- The IBUS RX path's no-echo parsing and bus-turnaround ownership are still
+  protocol-specific; a generic reusable half-duplex helper was not extracted.
 - No explicit user-facing persisted duplex field; mode is derived from the
   function/provider, preserving iNav wire compatibility. A local explicit
   override remains an open extension.

@@ -122,5 +122,5 @@ Mock tests pass; HIL scan output; a timeout case measured under 5 ms.
 | # | Question | Default |
 |---|---|---|
 | 1 | Pull-ups present on the GY-87 board | assumed 4.7 kOhm |
-| 2 | Fallback pins if 20/19 are used by the board | GPIO14/18, the free header pins per `docs/crsf_pwm_target_design.md` §2.2 |
+| 2 | Fallback I2C pin pair | retired: the current binding is SCL GPIO2 / SDA GPIO3 (`main/targets/FC_C6_GY87.h`); no fallback pair is assigned |
 | 3 | Maximum `len` accepted by `halI2cRead`/`halI2cWrite` (§3.1 is TBD) | TBD; at least the largest sensor transaction, 22 bytes (BMP180) |

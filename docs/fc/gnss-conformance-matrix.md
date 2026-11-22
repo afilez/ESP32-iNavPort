@@ -120,11 +120,11 @@ Full consumer mapping: `docs/fc/gnss-consumer-acceptance.md`.
 | Bench | **用户确认部分通过（2026-11-13）** — GNSS 通讯、MSP、CLI 正常；无原始 capture；其余消费面未验证 |
 | `grep -rn UBLOX7 main/ test/` | remaining hits are `UBX_HW_VERSION_M7` (u-blox hardware version), not the removed `GPS_PROVIDER_UBLOX7` |
 
-## 3. "iNav 7.1.0-RC1" audit (GPS scope)
+## 3. "iNav 8.0.0" audit (GPS scope)
 
 GPS-related hits: `main/nav/nmea.c` was updated in T6 to cite
 `iNav 8.0 src/main/io/gps_nmea.c`. No GPS file cites the legacy tree.
-`docs/fc/inav-provenance-audit.md` GPS rows were re-checked against iNav 8.0.0
+`docs/archive/fc/inav-provenance-audit.md` GPS rows were re-checked against iNav 8.0.0
 on 2026-11-13; non-GPS legacy history is retained unchanged.
 
 Non-GPS hits retained verbatim (outside this plan's scope):

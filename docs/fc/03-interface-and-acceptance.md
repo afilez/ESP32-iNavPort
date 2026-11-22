@@ -1,7 +1,7 @@
 # Interface Index, Acceptance Matrix and Decisions
 
-Status: draft for approval
-Parent: `docs/fc_development_scheme.md`
+Status: current acceptance ledger
+Parent: `docs/archive/fc_development_scheme.md` (programme scheme, historical)
 Component documents: `docs/fc/components/*.md`
 
 This document is the single lookup for three things that were previously
@@ -26,7 +26,7 @@ that must not be re-litigated during generation.
 | S1 | `main/sensors/mpu6050.h` | `mpu6050Init`, `mpu6050Read`, `mpu6050ErrorCount` | L2 |
 | S2 | `main/sensors/bmp180.h` | `bmp180Init`, `bmp180StartConversion`, `bmp180Poll` | L2 |
 | S3 | `main/sensors/mag.h` | `magInit`, `magGetType`, `magRead` | L2 |
-| S4 | `main/sensors/sensor_bus.h` | `sensorBusInit`, `sensorBusProcess500Hz`, `sensorBusProcess10Hz`, getters | L3 |
+| S4 | `main/sensors/sensor_bus.h` | `sensorBusInit`, `sensorBusProcessImu`, `sensorBusProcessSlow`, `sensorBusProcess500Hz` (compatibility), `sensorBusProcess10Hz`, getters | L3 |
 | M1 | `main/math/attitude_math.h` | `q15Lpf`, `q15RateLimit`, `cdegWrap180`, `cdegWrap360` | L1 |
 | M2 | `main/attitude/quat.h` | `quatIdentity`, `quatNormalize`, `quatRotate`, `quatIntegrate`, `quatToEuler` | L2 |
 | M3 | `main/attitude/mahony.h` | `mahonyInit`, `mahonyUpdate`, `mahonyReset` | L2 |
@@ -122,7 +122,7 @@ angle; see "Acceptance tracks are independent" below.
 | V0-1 | menuconfig lists `FC_C6_GY87`; boot prints target, reset reason, banner | BLD, HIL |
 | V0-2 | three device IDs and the magnetometer type are reported | HIL |
 | V0-3 | `sensors` prints counters and last raw sample | HIL |
-| V0-4 | 10-minute soak: `sensors` I2C error count stays 0; `tasks` shows 0 overruns for the 500 Hz task; the largest gap between consecutive IMU sample timestamps stays under 3 ms (1.5 x the 2 ms period); the stream stays live (gyro noise non-zero, accel not constant) | HIL, UT |
+| V0-4 | 10-minute soak: `sensors` I2C error count stays 0; `tasks` shows 0 overruns for the `imu` task (250 Hz, 4 ms) and the `sensor-slow` task (50 Hz); the largest gap between consecutive IMU sample timestamps stays under 6 ms (1.5 x the 4 ms period); the stream stays live (gyro noise non-zero, accel not constant) | HIL, UT |
 | V0-5 | `pwm` drives 1000/1500/2000 us | SCOPE |
 | V0-6 | bridge regression: CRSF channels, MSP airspeed, 0x0A at 10 Hz, safe PWM | HIL |
 
@@ -136,7 +136,7 @@ angle; see "Acceptance tracks are independent" below.
 | V1-2a | +-90 deg step sequence returns within 3 deg | UT, SIL |
 | V1-2b | +-90 deg physical rotations return within 3 deg (optional HIL evidence) | HIL |
 | V1-3 | SIL vs float: peak < 5 deg, RMS < 2 deg | SIL, UT |
-| V1-4 | attitude task CPU < 10% at 500 Hz | HIL |
+| V1-4 | attitude task CPU < 10% at 250 Hz | HIL |
 | V1-5 | Configurator shows correct orientation for 10 min | CFG |
 | V1-6 | **C6 only**: no `float`/`double` in math and attitude; no libm symbols. S3 keeps a separate float baseline (D18) | BLD, UT |
 | V1-7a | gyro filtering + dynamic notch: 64-point Q15 FFT finds at least 2 of the 3 peaks within +-1 bin of the float reference; the notch centre update does not wind up | UT, SIL |
@@ -172,7 +172,7 @@ work and never waits on the `b` half.
 |---|---|---|
 | V4-1 | SIL step response recorded per axis, no windup | SIL, UT |
 | V4-2 | every source x channel and both rate signs verified | UT |
-| V4-3 | PWM 50 Hz, 1000-2000 us on all five channels | SCOPE |
+| V4-3 | PWM 50 Hz, 1000-2000 us on all seven outputs | SCOPE |
 | V4-4a | ARM off keeps throttle at 1000 us, ARM on follows the RC throttle, and the aux table switches MANUAL/STAB/NAV | UT, SIL |
 | V4-4b | ARM and mode switch verified on a live RC receiver (optional HIL evidence) | HIL |
 | V4-5 | RC loss and IMU failure to safe output within 100 ms + 20 ms | HIL, UT |
@@ -230,7 +230,7 @@ also excludes items blocked by an externally unavailable condition: a flight
 that has not happened, or hardware that has not arrived. A capture that has not
 been taken yet, a defect under investigation, and a protocol or device the
 current configuration does not use are not blockers; they stay in the
-denominator as `missing`. See `docs/fc/PROGRESS.md`.
+denominator as `missing`. See `docs/fc/acceptance.yaml`.
 
 ### Runtime configuration is not a gate
 
@@ -301,7 +301,7 @@ at (V1-1b). Absolute levelling is never required.
 
 Each row is a commit-sized unit and a dispatchable segment. The second column
 names the segment(s): one segment = one subagent session
-(`05-single-session-generation.md`). The main session only dispatches and
+(`docs/archive/fc/05-single-session-generation.md`). The main session only dispatches and
 verifies; it never implements a row.
 
 H6 (WS2812 status LED) has no dedicated row here: it is an indicator with no
@@ -368,15 +368,15 @@ existing checkpoint ids unchanged.
 | D4 | `rc_output.c` evolved into the single output layer | one ARM/failsafe state machine | yes |
 | D15 | FC MANUAL is RC -> axes -> mixer; `NULL` passthrough remains available | one physical layout, no servo jump | yes |
 | D16 | One segment per subagent session, 10k input budget | prevents truncated contracts and cross-session drift | yes |
-| D17 | Provenance rule is binding: every public symbol cites `inav/<path>:<line>` (iNav 8.0.0); legacy `inav-6.0/<path>:<line>` rows must label the tree as iNav 7.1.0-RC1 | iNav-shaped surface with a clean-room implementation (MIT vs GPL); prevents invented names such as `arm_channel` | yes |
+| D17 | Provenance rule is binding: every public symbol cites `inav/<path>:<line>` from the local iNav 8.0.0 tree | iNav-shaped, ported from iNav; prevents invented names and invented behaviour such as `arm_channel` | yes |
 | D5 | IBUS master not bound on `FC_C6_GY87` | iNav has no IBUS master; UART1 is GNSS | yes |
 | D6 | `FC_C6_GY87` is the only target | single production build | yes |
 | D7 | LP program not extended | 8 KB reserve full | yes |
 | D8 | Free per-channel mixer with a default table | airframe change is a parameter change | yes |
 | D9 | Magnetometer auto-enabled when detected | no manual switch question | yes |
-| D10 | Attitude loop at 500 Hz | I2C bus load and DLPF delay | yes |
+| D10 | Attitude loop at 250 Hz | I2C bus load and DLPF delay | yes |
 | D11 | Fixed-point formats in `02-coordinate-and-units.md` | single source for units and signs | yes |
-| D12 | MIT with clean-room rules | repository licence today | yes |
+| D12 | GPL-3.0 (`COPYING`); iNav is GPL-3.0 as well, so porting is permitted | licence decision taken 2026-11; supersedes the earlier MIT/clean-room row | yes |
 | D13 | Bridge is a subset of the flight controller | capability superset, instance subset | yes |
 | D14 | Transcendental functions from libfixmath (MIT), vendored | do not reimplement proven math; Q15/Q30 adapters are the only hand-written layer | yes |
 | D18 | Acceptance is split by platform: V1-6 applies to C6 only; S3 uses a float baseline | S3 has an FPU and C6 does not, so one numeric gate cannot cover both; keeping V1-6 on C6 preserves the fixed-point proof where it matters | yes |

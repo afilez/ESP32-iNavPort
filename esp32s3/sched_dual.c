@@ -33,11 +33,15 @@
 typedef struct {
     const char *name;
     uint32_t hz;
+    schedulerPriority_t priority;
     uint32_t periodUs;
     uint32_t nextUs;
     uint32_t lastStartUs;
     uint32_t lastIntervalUs;
     uint32_t lastRunUs;
+    uint32_t loadBusyUs;
+    uint16_t loadPermille;
+    uint32_t loadWindowUs;
     schedulerTaskFn fn;
     void *arg;
     schedulerTaskStats_t stats;
@@ -51,42 +55,129 @@ static volatile bool s_running;
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static TaskHandle_t s_shardTask[SCHED_SHARD_COUNT];
 static uint32_t s_shardHz[SCHED_SHARD_COUNT];
+static uint32_t s_windowStartUs;
+static uint32_t s_totalBusyUs;
+static uint32_t s_systemLoadPercent;
 
 static bool deadlineReached(uint32_t nowUs, uint32_t deadlineUs)
 {
     return (int32_t)(nowUs - deadlineUs) >= 0;
 }
 
-/* Run every task assigned to `core` whose deadline has been reached, at most
- * once per task. The callback runs without the lock; only the scheduling state
- * and the stats/last-run fields are guarded. */
-static void runShardTasks(uint8_t core)
+static uint32_t ratioPermille(uint32_t busyUs, uint32_t elapsedUs)
 {
+    uint32_t permille;
+
+    if (elapsedUs == 0U) {
+        return 0U;
+    }
+    permille = (uint32_t)(((uint64_t)busyUs * 1000U) / elapsedUs);
+    return permille > 1000U ? 1000U : permille;
+}
+
+/* Single-core accounting: both shards contribute their measured run time to
+ * the same busy total. The existing CLI contract is a 0..100 percentage, so a
+ * fully parallel dual-core workload is capped rather than reported above 100.
+ * Called with s_lock held; only one shard closes a window. */
+static void updateLoadWindowLocked(uint32_t nowUs)
+{
+    uint32_t elapsedUs = (uint32_t)(nowUs - s_windowStartUs);
+
+    if (elapsedUs < SCHEDULER_LOAD_WINDOW_US) {
+        return;
+    }
+
     for (uint32_t i = 0U; i < s_taskCount; i++) {
         schedulerTask_t *task = &s_tasks[i];
+
+        task->loadPermille =
+            (uint16_t)ratioPermille(task->loadBusyUs, elapsedUs);
+        task->loadWindowUs = elapsedUs;
+        task->loadBusyUs = 0U;
+    }
+
+    s_systemLoadPercent =
+        (uint32_t)(((uint64_t)s_totalBusyUs * 100U) / elapsedUs);
+    if (s_systemLoadPercent > 100U) {
+        s_systemLoadPercent = 100U;
+    }
+    s_totalBusyUs = 0U;
+    s_windowStartUs = nowUs;
+}
+
+/* Same selection rule as selectNextTask() in main/sched/scheduler.c, applied to
+ * the tasks pinned to one shard core. Called with s_lock held; inRun excludes a
+ * task this shard is already executing. */
+static schedulerTask_t *selectShardTask(uint8_t core, uint32_t nowUs,
+                                        uint32_t ranMask)
+{
+    schedulerTask_t *best = NULL;
+    schedulerTask_t *bestRealTime = NULL;
+    uint32_t bestDynamicPriority = 0U;
+
+    for (uint32_t i = 0U; i < s_taskCount; i++) {
+        schedulerTask_t *task = &s_tasks[i];
+        uint32_t age;
+        uint32_t dynamicPriority;
+
+        if (task->core != core || task->inRun ||
+            (ranMask & (1U << i)) != 0U) {
+            continue;
+        }
+
+        if (task->priority == SCHEDULER_PRIORITY_REALTIME) {
+            if ((int32_t)(nowUs - task->nextUs) >= 0) {
+                if (bestRealTime == NULL ||
+                    (int32_t)(task->nextUs - bestRealTime->nextUs) < 0) {
+                    bestRealTime = task;
+                }
+            }
+            continue;
+        }
+
+        age = (uint32_t)(nowUs - task->lastStartUs) / task->periodUs;
+        if (age == 0U) {
+            continue;
+        }
+        dynamicPriority = 1U + (uint32_t)task->priority * age;
+        if (dynamicPriority > bestDynamicPriority) {
+            bestDynamicPriority = dynamicPriority;
+            best = task;
+        }
+    }
+
+    return bestRealTime != NULL ? bestRealTime : best;
+}
+
+/* Run the highest dynamic-priority due task assigned to `core`, repeat until no
+ * task is due, bounded by the table size. ranMask keeps an overrun task from
+ * being selected twice in one tick. The callback runs without the lock; only
+ * the scheduling state and the stats/last-run fields are guarded. */
+static void runShardTasks(uint8_t core)
+{
+    uint32_t ranMask = 0U;
+
+    for (uint32_t i = 0U; i < s_taskCount; i++) {
+        schedulerTask_t *task;
         uint32_t startUs;
         uint32_t endUs;
-        bool due = false;
 
         if (!s_running) {
             return;
         }
-        if (task->core != core) {
-            continue;
-        }
-
-        startUs = platformMicros();
 
         portENTER_CRITICAL(&s_lock);
-        if (!task->inRun && deadlineReached(startUs, task->nextUs)) {
+        startUs = platformMicros();
+        task = selectShardTask(core, startUs, ranMask);
+        if (task != NULL) {
             task->inRun = true;
-            due = true;
         }
         portEXIT_CRITICAL(&s_lock);
 
-        if (!due) {
-            continue;
+        if (task == NULL) {
+            break;
         }
+        ranMask |= 1U << (uint32_t)(task - s_tasks);
 
         task->fn(task->arg);
         endUs = platformMicros();
@@ -95,17 +186,27 @@ static void runShardTasks(uint8_t core)
         task->lastIntervalUs = (uint32_t)(startUs - task->lastStartUs);
         task->lastStartUs = startUs;
         task->lastRunUs = (uint32_t)(endUs - startUs);
+        task->loadBusyUs += task->lastRunUs;
+        s_totalBusyUs += task->lastRunUs;
         task->stats.runs++;
         if (task->lastRunUs > task->periodUs) {
             task->stats.overruns++;
         }
-
-        do {
+        /* Anchor the next deadline to this run's actual start. Deriving it
+         * from the old deadline preserves the shard-wake phase offset; when
+         * that offset is a few hundred microseconds, every other 10 ms wake
+         * sees the task as not-yet-due and control settles at 50 Hz. */
+        task->nextUs = startUs + task->periodUs;
+        while (deadlineReached(endUs, task->nextUs)) {
             task->nextUs += task->periodUs;
-        } while (deadlineReached(endUs, task->nextUs));
+        }
         task->inRun = false;
         portEXIT_CRITICAL(&s_lock);
     }
+
+    portENTER_CRITICAL(&s_lock);
+    updateLoadWindowLocked(platformMicros());
+    portEXIT_CRITICAL(&s_lock);
 }
 
 static void shardTask(void *arg)
@@ -197,12 +298,13 @@ static bool waitForShards(uint32_t timeoutMs)
     }
 }
 
-bool schedulerRegister(const char *name, uint32_t hz, schedulerTaskFn fn,
-                       void *arg)
+bool schedulerRegister(const char *name, uint32_t hz, schedulerPriority_t priority,
+                       schedulerTaskFn fn, void *arg)
 {
     schedulerTask_t *task;
 
     if (hz == 0U || hz > SCHEDULER_MAX_HZ || fn == NULL || s_running ||
+        priority > SCHEDULER_PRIORITY_REALTIME ||
         s_taskCount >= SCHEDULER_MAX_TASKS) {
         return false;
     }
@@ -210,11 +312,15 @@ bool schedulerRegister(const char *name, uint32_t hz, schedulerTaskFn fn,
     task = &s_tasks[s_taskCount];
     task->name = name;
     task->hz = hz;
+    task->priority = priority;
     task->periodUs = 1000000U / hz;
     task->nextUs = 0U;
     task->lastStartUs = 0U;
     task->lastIntervalUs = 0U;
     task->lastRunUs = 0U;
+    task->loadBusyUs = 0U;
+    task->loadPermille = 0U;
+    task->loadWindowUs = 0U;
     task->fn = fn;
     task->arg = arg;
     task->stats.runs = 0U;
@@ -249,6 +355,9 @@ bool schedulerStart(void)
         task->lastStartUs = nowUs;
         task->lastIntervalUs = 0U;
         task->lastRunUs = 0U;
+        task->loadBusyUs = 0U;
+        task->loadPermille = 0U;
+        task->loadWindowUs = 0U;
         task->inRun = false;
         task->stats.runs = 0U;
         task->stats.overruns = 0U;
@@ -261,6 +370,9 @@ bool schedulerStart(void)
     for (uint32_t core = 0U; core < SCHED_SHARD_COUNT; core++) {
         s_shardHz[core] = maxHz[core];
     }
+    s_windowStartUs = nowUs;
+    s_totalBusyUs = 0U;
+    s_systemLoadPercent = 0U;
     s_running = true;
     portEXIT_CRITICAL(&s_lock);
 
@@ -332,10 +444,23 @@ bool schedulerGetTaskInfo(uint32_t index, schedulerTaskInfo_t *out)
     portENTER_CRITICAL(&s_lock);
     out->name = s_tasks[index].name;
     out->hz = s_tasks[index].hz;
+    out->priority = (uint8_t)s_tasks[index].priority;
     out->runs = s_tasks[index].stats.runs;
     out->overruns = s_tasks[index].stats.overruns;
     out->lastIntervalUs = s_tasks[index].lastIntervalUs;
     out->lastRunUs = s_tasks[index].lastRunUs;
+    out->loadPermille = s_tasks[index].loadPermille;
+    out->loadWindowUs = s_tasks[index].loadWindowUs;
     portEXIT_CRITICAL(&s_lock);
     return true;
+}
+
+uint32_t schedulerGetSystemLoadPercent(void)
+{
+    uint32_t percent;
+
+    portENTER_CRITICAL(&s_lock);
+    percent = s_systemLoadPercent;
+    portEXIT_CRITICAL(&s_lock);
+    return percent;
 }

@@ -16,18 +16,18 @@ vendor interface, not an iNav symbol, and it is not copied into this tree.
 
 | Public symbol | iNav reference (path:line) | Difference |
 |---|---|---|
-| `MSP_SIMULATOR` (0x201F) | `inav-6.0/src/main/msp/msp_protocol_v2_inav.h:59` | same id |
-| `SIMULATOR_MSP_VERSION` (2) | `inav-6.0/src/main/fc/runtime_config.h:175` | same value |
-| `SIMULATOR_MODE_HITL` | `inav-6.0/src/main/fc/runtime_config.h:24` | same bit (1 << 4) |
-| `HITL_ENABLE` … `HITL_EXTENDED_FLAGS` | `inav-6.0/src/main/fc/runtime_config.h:180-190` | same bit positions |
-| `simulatorData_t` | `inav-6.0/src/main/fc/runtime_config.h:193-200` | reshape: only `flags` and `input[4]` are stored |
-| `INPUT_STABILIZED_ROLL/PITCH/YAW/THROTTLE` | `inav-6.0/src/main/flight/servos.h:27-30` | same index order |
-| request payload order | `inav-6.0/src/main/fc/fc_msp.c:3812-3900` | same field order and scale |
-| reply payload order | `inav-6.0/src/main/fc/fc_msp.c:3905-3930` | same field order |
-| `mspWriteSimulatorOSD` RLE grammar | `inav-6.0/src/main/fc/fc_msp.c:3537-3670` | same byte grammar; stage 2 only |
-| `isOSDTypeSupportedBySimulator` | `inav-6.0/src/main/fc/fc_msp.c:3527-3537` | reshape: a local "canvas has data" predicate |
-| HITL suppresses servo/motor writes | `inav-6.0/src/main/fc/fc_core.c:955-968` | same intent; this project suppresses the PWM HAL call, not `writeServos()` |
-| `attitude.values` deci-degree scale | `inav-6.0/src/main/fc/fc_msp.c:3925-3927` | same unit in the simulator reply |
+| `MSP_SIMULATOR` (0x201F) | `inav/src/main/msp/msp_protocol_v2_inav.h:60` | same id |
+| `SIMULATOR_MSP_VERSION` (2) | `inav/src/main/fc/runtime_config.h:179` | same value |
+| `SIMULATOR_MODE_HITL` | `inav/src/main/fc/runtime_config.h:24` | same bit (1 << 4) |
+| `HITL_ENABLE` … `HITL_EXTENDED_FLAGS` | `inav/src/main/fc/runtime_config.h:184-196` | same bit positions |
+| `simulatorData_t` | `inav/src/main/fc/runtime_config.h:198-204` | reshape: only `flags` and `input[4]` are stored |
+| `INPUT_STABILIZED_ROLL/PITCH/YAW/THROTTLE` | `inav/src/main/flight/servos.h:27-30` | same index order |
+| request payload order | `inav/src/main/fc/fc_msp.c:3941-4080` | same field order and scale |
+| reply payload order | `inav/src/main/fc/fc_msp.c:4088-4112` | same field order |
+| `mspWriteSimulatorOSD` RLE grammar | `inav/src/main/fc/fc_msp.c:3697-3830` | same byte grammar; stage 2 only |
+| `isOSDTypeSupportedBySimulator` | `inav/src/main/fc/fc_msp.c:3687-3697` | reshape: a local "canvas has data" predicate |
+| HITL suppresses servo/motor writes | `inav/src/main/fc/fc_core.c:961-974` | same intent; this project suppresses the PWM HAL call, not `writeServos()` |
+| `attitude.values` deci-degree scale | `inav/src/main/fc/fc_msp.c:4108-4110` | same unit in the simulator reply |
 
 Plugin facts that constrain this design:
 
@@ -55,9 +55,9 @@ Resolved facts that remove former open questions:
 | plugin iNav-facing sign | plugin truth pitch is positive nose-down (`data.pitch = -theta * 10`), gyro y/z are negated, and control pitch/yaw are negated again before X-Plane | `HITL-plugin/src/simData.cpp:160-166,318-320,335-337` |
 | gyro wire → raw counts | `raw = wire * 32768 / (2000 * 16) = wire * 1.024`, because `controlGyroToQ16` treats raw as Q15 over 2000 dps | `main/control/control.c:115-118`; `main/sensors/calibration.h:8-12` |
 | OSD canvas sizes | PAL 30×16; plugin internal max 60×22 | `HITL-plugin/src/osd.h:13-14,29-33` |
-| OSD character code | 0..511; font atlas is 16 columns; digits and letters are ASCII ('0'..'9', 'A'..'Z') | `HITL-plugin/src/fontanalog.cpp:90-104`; `inav-6.0/src/main/io/osd.c:794`; `inav-6.0/src/main/io/osd_utils.c:90` |
-| OSD special symbols | `osd_symbols.h` codes, e.g. blank 0x20, degree 0x0B | `inav-6.0/src/main/drivers/osd_symbols.h:36,124` |
-| OSD framing | each reply carries one RLE run of at most ~85 bytes; a static cursor advances across replies | `inav-6.0/src/main/fc/fc_msp.c:3571-3610` |
+| OSD character code | 0..511; font atlas is 16 columns; digits and letters are ASCII ('0'..'9', 'A'..'Z') | `HITL-plugin/src/fontanalog.cpp:90-104`; `inav/src/main/io/osd.c:740`; `inav/src/main/io/osd_utils.c:90` |
+| OSD special symbols | `osd_symbols.h` codes, e.g. blank 0x20, degree 0x0B | `inav/src/main/drivers/osd_symbols.h:36,124` |
+| OSD framing | each reply carries one RLE run of at most ~85 bytes; a static cursor advances across replies | `inav/src/main/fc/fc_msp.c:3697-3830` |
 | USB RX overflow | the IDF ring drops new bytes when full; the visible symptom is a truncated frame and a CRC failure | `esp-idf/components/esp_driver_usb_serial_jtag/src/usb_serial_jtag.c:147-151` |
 | ROM log port on C6 | `ESP_ROM_USB_SERIAL_DEVICE_NUM = 3`, and `CONFIG_ESP_CONSOLE_ROM_SERIAL_PORT_NUM = 3`, so `esp_rom_printf` shares USB with MSP | `esp-idf/components/esp_rom/esp32c6/esp_rom_caps.h:13`; `sdkconfig:1338` |
 
@@ -207,7 +207,7 @@ Rules:
 - A live frame (version 2) with bit 0 set enters or refreshes the session.
 - Exit paths:
   1. a version-1 frame with flags 0 (the plugin's disconnect frame), and
-  2. `HIL_TIMEOUT_MS` (500 ms) without a live frame.
+  2. `HIL_TIMEOUT_MS` (explicit disconnect) without a live frame.
   A version-2 frame with bit 0 clear does not occur in the plugin and is treated
   as an invalid frame, not as an exit.
 - Initial entry calls `rcOutputHilSetActive(true)` before the first injection.
@@ -339,7 +339,7 @@ Hardware thresholds are unchanged. HITL uses `HIL_ATTITUDE_MAX_AGE_MS = 30` and
 X-Plane can drop to 40 FPS. Entry calls `controlSetImuMaxAgeMs(30)`; exit
 restores 20. The hardware default is never changed at build time.
 
-If X-Plane pauses, the plugin stops sending. After 500 ms the session exits,
+If X-Plane pauses, the plugin stops sending. After explicit disconnect the session exits,
 the injected samples are dropped, and the arm state is left untouched. A
 transient USB/console stall therefore does not disarm an in-air aircraft. When
 frames resume the session re-enters without driving the O3 disarm hook, so the
@@ -434,9 +434,10 @@ CDC port.
 
 ### 4.10 Non-blocking reply write
 
-The MSP pump runs in the 100 Hz control slot. The console HAL write blocks up to
-5 ms when the USB FIFO is full (`esp32c6/hal_console.c:33`), which would inject
-jitter into `controlProcess`. The reply uses `halConsoleTryWrite`: it writes
+The MSP pump runs in the 100 Hz `serial` task, not in the control slot. The
+console HAL write blocks up to 5 ms when the USB FIFO is full
+(`esp32c6/hal_console.c:33`), which would stretch the 10 ms serial tick. The
+reply uses `halConsoleTryWrite`: it writes
 what fits, and an incomplete frame is dropped whole and counted. The pump never
 waits.
 
@@ -457,7 +458,7 @@ channel is the rotating `debug[8]` reply slot, not the log and not the CLI
 
 The canvas is 30×16 PAL cells, codes 0..511. Digits and letters use ASCII; the
 remaining symbols use the codes in
-`inav-6.0/src/main/drivers/osd_symbols.h` (blank 0x20, degree 0x0B).
+`inav/src/main/drivers/osd_symbols.h` (blank 0x20, degree 0x0B).
 
 A reply carries one run, not a whole screen. Starting at the saved cursor, scan
 rows and encode runs with the iNav grammar: `255` marker, `0` command with

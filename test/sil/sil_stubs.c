@@ -138,6 +138,15 @@ int uartReadIBUSPort(int port, uint8_t *buf, int maxLen, int timeoutMs)
     return silTakeGnss(buf, maxLen);
 }
 
+/*
+ * fc_main.c pumps the receiver every control cycle like iNav TASK_RX
+ * (fc_tasks.c:528-534).  The SIL supplies channels through the bridge and
+ * does not link rx/rx.c, so the pump has nothing to read here.
+ */
+void rxProcess(void)
+{
+}
+
 uint16_t rxGetChannelValue(uint8_t channel)
 {
     const rcChannels_t *rc = fcBridgeGetChannels();

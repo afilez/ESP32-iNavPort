@@ -202,12 +202,12 @@ void servoAutotrimInit(void)
 
 void processServoAutotrimDiscrete(uint32_t dtMs)
 {
-    const uint8_t ruleCount = mixerLoadTable();
-
     /* iNav servos.c:663-667: HITL and non-airplane frames never trim. */
     if (hilIsActive() || !STATE(AIRPLANE)) {
         return;
     }
+
+    const uint8_t ruleCount = mixerLoadTable();
 
     if (!isFwAutoModeActive(BOXSERVOAUTOTRIM)) {
         /* iNav servos.c:566-580: restore the backed-up middles on the way out. */
@@ -346,7 +346,7 @@ static bool autotrimSticksDeflected(void)
     profile = controlRateProfileActive();
     roll = getAxisRcCommand((int16_t)rc->us[0], profile->stabilized.rcExpo8, 0);
     pitch = getAxisRcCommand((int16_t)rc->us[1], profile->stabilized.rcExpo8, 0);
-    yaw = getAxisRcCommand((int16_t)rc->us[3], profile->stabilized.rcYawExpo8, 0);
+    yaw = getAxisRcCommand((int16_t)rc->us[RC_CHANNEL_YAW], profile->stabilized.rcYawExpo8, 0);
     return roll > SERVO_AUTOTRIM_STICK_DEADBAND ||
            roll < -SERVO_AUTOTRIM_STICK_DEADBAND ||
            pitch > SERVO_AUTOTRIM_STICK_DEADBAND ||
@@ -429,7 +429,6 @@ static void autotrimContinuousStep(uint8_t ruleCount, uint8_t axis,
 
 void processContinuousServoAutotrim(uint32_t dtMs)
 {
-    const uint8_t ruleCount = mixerLoadTable();
     controlAutotrimState_t state;
     q16_t limit;
     q16_t rotationMagnitude;
@@ -451,6 +450,8 @@ void processContinuousServoAutotrim(uint32_t dtMs)
         s_continuousState = AUTOTRIM_COLLECTING;
         if ((platformMillis() - s_continuousLastUpdateMs) >
             SERVO_AUTOTRIM_UPDATE_INTERVAL_MS) {
+            const uint8_t ruleCount = mixerLoadTable();
+
             limit = autotrimRotationLimitDps();
             if (stateValid && rotationFiltered <= limit &&
                 targetFiltered <= limit && autotrimLevelFlight() &&
@@ -484,11 +485,31 @@ void processContinuousServoAutotrim(uint32_t dtMs)
 
 void processServoAutotrim(uint32_t dtMs)
 {
+    const bool continuous = feature(FEATURE_FW_AUTOTRIM) != 0;
+    const bool modeActive = isFwAutoModeActive(BOXSERVOAUTOTRIM);
+
     /* iNav servos.c:663-667. */
     if (hilIsActive() || !STATE(AIRPLANE)) {
         return;
     }
-    if (feature(FEATURE_FW_AUTOTRIM)) {
+    /*
+     * iNav servos.c:650-667 dispatches by FEATURE_FW_AUTOTRIM, else by the
+     * BOXSERVOAUTOTRIM mode.  With neither active there is no trim work at
+     * all; a pending save still enters the discrete path so the restore runs
+     * when the mode is turned off, and any other in-flight window is reset to
+     * IDLE as iNav's deactivation branch does (servos.c:566-580).  The task
+     * stays registered at 10 Hz because the RC mode can be activated at
+     * runtime; the idle cost is this gate.
+     */
+    if (!continuous && !modeActive) {
+        if (s_trimState == AUTOTRIM_SAVE_PENDING) {
+            processServoAutotrimDiscrete(dtMs);
+        } else {
+            s_trimState = AUTOTRIM_IDLE;
+        }
+        return;
+    }
+    if (continuous) {
         processContinuousServoAutotrim(dtMs);
     } else {
         processServoAutotrimDiscrete(dtMs);

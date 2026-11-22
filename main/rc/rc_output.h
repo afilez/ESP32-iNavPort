@@ -50,6 +50,13 @@ uint16_t rcOutputThrottleIdleUs(void);
 /* ARM state exported for consumers such as the ESC frame builder. */
 bool rcOutputIsArmed(void);
 
+/*
+ * The cached arming-disable mask (iNav runtime_config.h:21-40 bit positions)
+ * refreshed by every rcOutputProcess() call.  The arm decision is
+ * "mask == 0", so a reported reason can never disagree with it.
+ */
+uint32_t rcOutputArmingDisableFlags(void);
+
 /* Latches on the first arm and never clears on disarm (iNav WAS_EVER_ARMED). */
 bool rcOutputWasEverArmed(void);
 

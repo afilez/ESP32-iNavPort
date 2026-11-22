@@ -141,6 +141,14 @@ static inline int serialRowFromIdentifier(uint8_t identifier)
 #define SERIAL_FUNCTION_RCDEVICE                   (1u << 10)
 #define SERIAL_FUNCTION_VTX_SMARTAUDIO             (1u << 11)
 #define SERIAL_FUNCTION_VTX_TRAMP                  (1u << 12)
+/*
+ * Project extension: bit 13 is iNav SERIAL_FUNCTION_UNUSED_1, the former
+ * UAV_INTERCONNECT (/home/felix/Downloads/inav/src/main/io/serial.h:47).  This
+ * firmware reuses that already-reserved wire bit for the IBUS accessory
+ * master.  The persisted functionMask keeps the iNav value; nothing above bit
+ * 27 is invented.  The Configurator has no entry for id 13, so this usage is
+ * CLI-only (see docs/fc/uart-port-decoupling.md).
+ */
 #define SERIAL_FUNCTION_UNUSED_1                   (1u << 13)
 #define SERIAL_FUNCTION_OPTICAL_FLOW               (1u << 14)
 #define SERIAL_FUNCTION_LOG                        (1u << 15)
@@ -161,12 +169,16 @@ static inline int serialRowFromIdentifier(uint8_t identifier)
 #define SERIAL_FUNCTION_WIRE_MASK                  0x0FFFFFFFu
 
 /*
- * Functions this firmware has a real consumer for.  TELEMETRY_IBUS is the
- * IBUS telemetry/ESC-master link and is not a port-owning primary.
+ * Functions this firmware has a real consumer for.  The IBUS accessory master
+ * is a port-owning primary on iNav's reserved bit 13 (project extension).
+ * TELEMETRY_IBUS is only an auxiliary capability of an IBUS RX port: with
+ * RX_SERIAL it decodes to SERIAL_RX, alone it has no consumer and decodes to
+ * PORT_FUNCTION_NONE.
  */
 #define SERIAL_FUNCTION_LOCAL_PRIMARY_MASK                                    \
     (SERIAL_FUNCTION_MSP | SERIAL_FUNCTION_GPS |                              \
-     SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_ESCSERIAL)
+     SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_ESCSERIAL |                   \
+     SERIAL_FUNCTION_UNUSED_1)
 #define SERIAL_FUNCTION_LOCAL_MASK                                            \
     (SERIAL_FUNCTION_LOCAL_PRIMARY_MASK | SERIAL_FUNCTION_TELEMETRY_IBUS |    \
      SERIAL_FUNCTION_SERVO_SERIAL)
@@ -209,7 +221,8 @@ typedef enum {
     PORT_FUNCTION_NONE = 0,
     PORT_FUNCTION_MSP,
     PORT_FUNCTION_SERIAL_RX,
-    PORT_FUNCTION_IBUS_ESC,
+    /* Same value as the former IBUS_ESC; runtime enum, nothing stored. */
+    PORT_FUNCTION_IBUS_MASTER,
     PORT_FUNCTION_GNSS,
     /* Appended so the stored values of the existing functions do not move. */
     PORT_FUNCTION_ESC_SENSOR,
@@ -283,10 +296,14 @@ void portConfigInit(void);
 bool portFunctionFromMask(uint32_t mask, portFunction_t *out);
 uint32_t portFunctionMask(portFunction_t fn);
 
+/* Baud slot owned by a function, or SERIAL_BAUD_SLOT_COUNT when the function
+ * has no user-selectable rate (RX pins the provider rate). */
+
 /*
  * Provider implied by a port mask: RX_SERIAL uses serialRxProvider,
- * SERVO_SERIAL alone is SBUS, the IBUS telemetry function is IBUS, and the
- * remaining local functions keep the legacy CRSF default.
+ * SERVO_SERIAL alone is SBUS, the IBUS master bit (UNUSED_1) is IBUS, and the
+ * remaining local functions keep the legacy CRSF default.  TELEMETRY_IBUS is
+ * not a provider selector; it is auxiliary to an IBUS RX port.
  */
 portProvider_t portConfigMaskProvider(uint32_t functionMask,
                                       portProvider_t serialRxProvider);

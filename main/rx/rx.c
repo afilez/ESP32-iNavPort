@@ -17,6 +17,7 @@
 
 #include "rx/rx.h"
 
+#include "config/param_defaults.h"
 #include "config/pg.h"
 #include "config/port_config_defaults.h"
 #include "fc/hil.h"
@@ -35,6 +36,15 @@ bool sbusRxInit(const rxConfig_t *cfg, rxRuntimeConfig_t *runtime);
 extern bool paramGet(const char *name, int32_t *value) __attribute__((weak));
 /* Host fixtures that link rx.c without config/pg.c keep the raw channels. */
 extern const rxInputConfig_t *rxInputConfigGet(void) __attribute__((weak));
+/*
+ * IBUS measurement refresh is owned by the RX service that parses the slave,
+ * not by the accessory IBUS_MASTER.  iNav responds to iBUS telemetry from
+ * TASK_TELEMETRY rescheduled to 500 us while it is enabled
+ * (telemetry/ibus.c:296); this scheduler caps at 1000 Hz, so the 1 kHz
+ * rx-ibus service is the closest supported rate.  Weak so RX-only host
+ * binaries can omit the bridge.
+ */
+extern void ibusTelemetryProcess(void) __attribute__((weak));
 
 static int32_t readRxParam(const char *name, int32_t fallback)
 {
@@ -68,9 +78,12 @@ static int32_t readRx2Param(const char *name, int32_t fallback)
 #define RX_ANTI_FLAP_MS           200u
 /* settings.yaml:786-806,930-947 defaults: channel 0 with a 0/0 window. */
 #define RX_FAILSAFE_WINDOW_DEFAULT 0
-/* settings.yaml:764-775 rx_min_usec/rx_max_usec defaults. */
-#define RX_MIN_USEC_DEFAULT 885u
-#define RX_MAX_USEC_DEFAULT 2115u
+/* iNav settings.yaml:675-687 min_check/max_check and :757-766
+ * rx_min_usec/rx_max_usec defaults. */
+#define RX_MIN_CHECK_DEFAULT PARAM_MIN_CHECK_DEFAULT_US
+#define RX_MAX_CHECK_DEFAULT PARAM_MAX_CHECK_DEFAULT_US
+#define RX_MIN_USEC_DEFAULT PARAM_RX_MIN_USEC_DEFAULT_US
+#define RX_MAX_USEC_DEFAULT PARAM_RX_MAX_USEC_DEFAULT_US
 /* iNav MAX_INVALID_RX_PULSE_TIME (src/main/rx/rx.h:139). */
 #define RX_INVALID_PULSE_HOLD_MS 300u
 /* iNav PWM_PULSE_MIN/MAX (src/main/rx/rx.h:189-190): the widest pulse the
@@ -278,10 +291,14 @@ static void fillInstanceConfig(rxConfig_t *out, const portConfig_t *cfg,
         out->failsafeMinUs = rxFailsafeBound("failsafe_min");
         out->failsafeMaxUs = rxFailsafeBound("failsafe_max");
     }
-    out->mincheck = (uint16_t)readRxParam("rx_min_usec",
-                                          (int32_t)RX_MIN_USEC_DEFAULT);
-    out->maxUs = (uint16_t)readRxParam("rx_max_usec",
-                                       (int32_t)RX_MAX_USEC_DEFAULT);
+    out->mincheck = (uint16_t)readRxParam("min_check",
+                                          (int32_t)RX_MIN_CHECK_DEFAULT);
+    out->maxcheck = (uint16_t)readRxParam("max_check",
+                                          (int32_t)RX_MAX_CHECK_DEFAULT);
+    out->rxMinUs = (uint16_t)readRxParam("rx_min_usec",
+                                         (int32_t)RX_MIN_USEC_DEFAULT);
+    out->rxMaxUs = (uint16_t)readRxParam("rx_max_usec",
+                                         (int32_t)RX_MAX_USEC_DEFAULT);
 }
 
 static bool configFromPort(const portConfig_t *cfg, rxConfig_t *out,
@@ -343,10 +360,14 @@ static void compiledDefaults(rxConfig_t *out, uint8_t *outCount)
     out[0].failsafeChannel = rxFailsafeChannel("failsafe_channel");
     out[0].failsafeMinUs = rxFailsafeBound("failsafe_min");
     out[0].failsafeMaxUs = rxFailsafeBound("failsafe_max");
-    out[0].mincheck = (uint16_t)readRxParam("rx_min_usec",
-                                            (int32_t)RX_MIN_USEC_DEFAULT);
-    out[0].maxUs = (uint16_t)readRxParam("rx_max_usec",
-                                         (int32_t)RX_MAX_USEC_DEFAULT);
+    out[0].mincheck = (uint16_t)readRxParam("min_check",
+                                            (int32_t)RX_MIN_CHECK_DEFAULT);
+    out[0].maxcheck = (uint16_t)readRxParam("max_check",
+                                            (int32_t)RX_MAX_CHECK_DEFAULT);
+    out[0].rxMinUs = (uint16_t)readRxParam("rx_min_usec",
+                                           (int32_t)RX_MIN_USEC_DEFAULT);
+    out[0].rxMaxUs = (uint16_t)readRxParam("rx_max_usec",
+                                           (int32_t)RX_MAX_USEC_DEFAULT);
     *outCount = 1u;
 }
 
@@ -424,10 +445,11 @@ static uint16_t applyRxRange(uint16_t us, uint16_t minUs, uint16_t maxUs)
 }
 
 /*
- * The single boundary where raw receiver pulses become app-visible channels.
- * The map selects the physical channel feeding each of the first eight
- * positions and the range calibrates the first sixteen positions; every
- * consumer reads the result through rxGetChannels().
+ * The single boundary where raw receiver slots become app-visible channels.
+ * rcInputConfig.channelMap is indexed in the canonical AERT order (iNav
+ * rcChannelLetters[] = "AERT") and stores the 1-based raw slot feeding each
+ * position; the range then calibrates the first sixteen positions.  Every
+ * consumer reads the result through rxGetChannels() / rxGetChannelValue().
  */
 static void mapAndCalibrate(const uint16_t *raw, uint8_t count,
                             uint16_t *mapped)
@@ -486,8 +508,8 @@ static bool applyPulseValidity(uint8_t instance, uint16_t *channels,
     bool flightValid = true;
 
     for (uint8_t channel = 0; channel < count; ++channel) {
-        if (channels[channel] >= cfg->mincheck &&
-            channels[channel] <= cfg->maxUs) {
+        if (channels[channel] >= cfg->rxMinUs &&
+            channels[channel] <= cfg->rxMaxUs) {
             history->lastUs[channel] = channels[channel];
             history->expiresAtMs[channel] = nowMs + RX_INVALID_PULSE_HOLD_MS;
             history->have[channel] = true;
@@ -733,7 +755,8 @@ uint16_t rxConfigMincheck(void)
     if (s_configured && s_configCount > 0u) {
         return s_config[0].mincheck;
     }
-    return (uint16_t)readRxParam("rx_min_usec", (int32_t)RX_MIN_USEC_DEFAULT);
+    return (uint16_t)readRxParam("min_check",
+                                 (int32_t)RX_MIN_CHECK_DEFAULT);
 }
 
 void rxConfigSetMincheck(uint16_t mincheck)
@@ -743,10 +766,41 @@ void rxConfigSetMincheck(uint16_t mincheck)
     }
 }
 
+uint16_t rxConfigMaxcheck(void)
+{
+    if (s_configured && s_configCount > 0u) {
+        return s_config[0].maxcheck;
+    }
+    return (uint16_t)readRxParam("max_check",
+                                 (int32_t)RX_MAX_CHECK_DEFAULT);
+}
+
+void rxConfigSetMaxcheck(uint16_t maxcheck)
+{
+    for (uint8_t instance = 0; instance < s_configCount; ++instance) {
+        s_config[instance].maxcheck = maxcheck;
+    }
+}
+
+uint16_t rxConfigMinUs(void)
+{
+    if (s_configured && s_configCount > 0u) {
+        return s_config[0].rxMinUs;
+    }
+    return (uint16_t)readRxParam("rx_min_usec", (int32_t)RX_MIN_USEC_DEFAULT);
+}
+
+void rxConfigSetMinUs(uint16_t rxMinUs)
+{
+    for (uint8_t instance = 0; instance < s_configCount; ++instance) {
+        s_config[instance].rxMinUs = rxMinUs;
+    }
+}
+
 uint16_t rxConfigMaxUs(void)
 {
     if (s_configured && s_configCount > 0u) {
-        return s_config[0].maxUs;
+        return s_config[0].rxMaxUs;
     }
     return (uint16_t)readRxParam("rx_max_usec", (int32_t)RX_MAX_USEC_DEFAULT);
 }
@@ -754,7 +808,7 @@ uint16_t rxConfigMaxUs(void)
 void rxConfigSetMaxUs(uint16_t maxUs)
 {
     for (uint8_t instance = 0; instance < s_configCount; ++instance) {
-        s_config[instance].maxUs = maxUs;
+        s_config[instance].rxMaxUs = maxUs;
     }
 }
 
@@ -922,6 +976,8 @@ void rxProcess(void)
 
 void rxServiceIbus(void)
 {
+    bool serviced = false;
+
     for (uint8_t instance = 0; instance < RX_INSTANCE_MAX; ++instance) {
         rxRuntimeConfig_t *runtime;
 
@@ -932,7 +988,11 @@ void rxServiceIbus(void)
         if (s_opened[instance] && runtime->provider == RX_PROVIDER_IBUS &&
             runtime->rcProcessFrameFn != NULL) {
             (void)runtime->rcProcessFrameFn(runtime);
+            serviced = true;
         }
+    }
+    if (serviced && ibusTelemetryProcess != NULL) {
+        ibusTelemetryProcess();
     }
 }
 

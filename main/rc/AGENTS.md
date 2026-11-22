@@ -2,7 +2,9 @@
 
 ## OVERVIEW
 协议无关的 RC 通道层：协议源把线格式转换为 `rcChannels_t`（1000–2000 µs），
-输出层只消费该结构，不感知 CRSF/IBUS 编码。
+输出层只消费该结构，不感知 CRSF/IBUS 编码。规范通道顺序与 iNav 一致：
+A、E、R、T（`rcChannels_t.us[0..3]`；yaw=2，throttle=3，
+iNav `rx/rx.c:72` `rcChannelLetters[] = "AERT"`）。
 
 ## STRUCTURE
 ```
@@ -32,8 +34,9 @@ rc/
   `rc_source.c` 内转换，IBUS 原始 12-bit 值截断到 1000–2000 µs
 - **IBUS 通道数**: `IBUS_SLAVE_CHANNEL_COUNT` 为 16；通道 5 = ARM
 - **通道 5 = ARM**: 不作为 PWM 输出
-- **通道 3 = throttle**: 映射到 PWM2；disarmed/failsafe 强制
-  `TARGET_THROTTLE_ZERO_US`
+- **throttle = `us[3]`**: 规范顺序的第四个非 aux 通道；yaw = `us[2]`。
+  PWM 输出槽由 `TARGET_THROTTLE_CHANNEL` 决定，与 RC 输入索引无关；
+  disarmed/failsafe 强制 `TARGET_THROTTLE_ZERO_US`
 - **ARM 状态导出**: `rcOutputIsArmed()` 供 ESC 帧构建使用；disarmed 时 ESC
   油门通道也强制 idle
 - **failsafe**: `main/rc/failsafe.c` 的 iNav 八相位服务拥有链路判断、procedure、

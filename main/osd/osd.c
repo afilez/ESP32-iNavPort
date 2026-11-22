@@ -19,7 +19,6 @@
 #include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
 #include "nav/alt_estimator.h"
-#include "nav/geozone.h"
 #include "nav/nav.h"
 #include "nav/wind_estimator.h"
 #include "rc/failsafe.h"
@@ -55,13 +54,12 @@ extern bool failsafeIsActive(void) __attribute__((weak));
 extern bool failsafeIsReceivingRxData(void) __attribute__((weak));
 extern bool failsafeArmingDisabledBySystem(void) __attribute__((weak));
 extern bool failsafeArmingDisabledByRxLink(void) __attribute__((weak));
+extern uint32_t rcOutputArmingDisableFlags(void) __attribute__((weak));
+extern uint32_t navArmingBlockerMask(void) __attribute__((weak));
 extern bool waypointListValid(void) __attribute__((weak));
 extern bool gnssGetFix(gnssFix_t *out) __attribute__((weak));
 extern uint8_t gnssSolutionHwStatus(void) __attribute__((weak));
 extern bool navigationPositionEstimateIsHealthy(void) __attribute__((weak));
-extern bool geozoneIsActive(void) __attribute__((weak));
-extern bool geozoneIsBlockingArming(void) __attribute__((weak));
-extern geozone_t geozone __attribute__((weak));
 
 static void gridClear(void)
 {
@@ -418,44 +416,6 @@ static void osdFormatCentiNumber(char *buff, int32_t centivalue,
 }
 
 /*
- * iNav io/osd.c:262-321 osdFormatDistanceSymbol(), metric branch.  The
- * project stores no osdConfig()->units, so this is the OSD_UNIT_METRIC path.
- */
-static void osdFormatDistanceSymbol(char *buff, int32_t distCm)
-{
-    const int digits = 3;
-    int32_t magnitude = distCm < 0 ? -distCm : distCm;
-    bool scaled = magnitude >= 100 * 1000;
-
-    osdFormatCentiNumber(buff, distCm, 1000u, 0u, 3u, digits, false);
-    buff[digits] = (char)(scaled ? SYM_DIST_KM : SYM_DIST_M);
-    buff[digits + 1] = '\0';
-}
-
-/*
- * iNav io/osd.c:487-538 osdFormatAltitudeSymbol(), metric branch, with the
- * official default osd_decimals_altitude = 3 (settings.yaml:3580-3586); the
- * project has no altitude-decimals setting.
- */
-static void osdFormatAltitudeSymbol(char *buff, int32_t altCm)
-{
-    const uint8_t totalDigits = 4;
-    uint8_t digits = totalDigits;
-    uint8_t symbolIndex = totalDigits;
-    int32_t magnitude = altCm < 0 ? -altCm : altCm;
-    bool scaled = magnitude >= 100 * 1000;
-
-    if (altCm >= 0) {
-        digits--;
-        buff[0] = (char)SYM_BLANK;
-    }
-    osdFormatCentiNumber(buff + totalDigits - digits, altCm, 1000u, 0u, 2u,
-                         (int)digits, false);
-    buff[symbolIndex] = (char)(scaled ? SYM_ALT_KM : SYM_ALT_M);
-    buff[symbolIndex + 1] = '\0';
-}
-
-/*
  * iNav osdFormatCentiNumber(buff, centi, 0, 2, 0, 3, false) followed by
  * SYM_KMH: three characters, the last integer digit carries the trailing-dot
  * glyph, then the available decimals.
@@ -496,8 +456,12 @@ static void formatWindSpeed(uint8_t x, uint8_t y, int32_t centiValue)
         int decimalDigits;
         int i;
 
-        buff[ptr - 1] =
-            (char)((buff[ptr - 1] - '0') + SYM_ZERO_HALF_TRAILING_DOT);
+        /* Guard for the compiler's range analysis (and degenerate input),
+         * not a normal branch: the integer digits always leave ptr >= 1. */
+        if (ptr > 0) {
+            buff[ptr - 1] =
+                (char)((buff[ptr - 1] - '0') + SYM_ZERO_HALF_TRAILING_DOT);
+        }
         while (decimals < factor) {
             factor--;
             millis /= 10;
@@ -646,60 +610,82 @@ static bool osdArmed(void)
     return rcOutputIsArmed != NULL && rcOutputIsArmed();
 }
 
-static bool osdGeozoneActive(void)
-{
-    return &geozone != NULL && geozoneIsActive != NULL && geozoneIsActive();
-}
-
 /*
- * iNav io/osd.c:6042-6096 disarmed geozone message switch.  This tree has a
- * single message field, so the secondary "MOVE STICKS TO ABORT" prompt of the
- * action states is omitted.
+ * iNav io/osd.c:773-897 osdArmingDisabledReasonMessage(): one reason from the
+ * highest-priority set flag, gated on the disarmed state.  This tree produces
+ * the BOXFAILSAFE / RC_LINK / THROTTLE / NAVIGATION_UNSAFE / FAILSAFE_SYSTEM
+ * subset; the NAVIGATION_UNSAFE case expands into the blocker mask exactly as
+ * io/osd.c:800-816 does.  Strings: io/osd.h:59-136.
  */
-static const char *osdGeozoneMessage(void)
+static const char *osdArmingDisabledMessage(uint32_t flags)
 {
-    static char message[64];
-    char distance[12];
-    char altitude[12];
+    if ((flags & ARMING_DISABLED_NOT_LEVEL) != 0u) {
+        return OSD_MSG_AIRCRAFT_UNLEVEL;
+    }
+    if ((flags & ARMING_DISABLED_SENSORS_CALIBRATING) != 0u) {
+        return OSD_MSG_SENSORS_CAL;
+    }
+    if ((flags & ARMING_DISABLED_SYSTEM_OVERLOADED) != 0u) {
+        return OSD_MSG_SYS_OVERLOADED;
+    }
+    if ((flags & ARMING_DISABLED_COMPASS_NOT_CALIBRATED) != 0u) {
+        return OSD_MSG_MAG_NOT_CAL;
+    }
+    if ((flags & ARMING_DISABLED_ACCELEROMETER_NOT_CALIBRATED) != 0u) {
+        return OSD_MSG_ACC_NOT_CAL;
+    }
+    if ((flags & ARMING_DISABLED_ARM_SWITCH) != 0u) {
+        return OSD_MSG_DISARM_1ST;
+    }
+    if ((flags & ARMING_DISABLED_HARDWARE_FAILURE) != 0u) {
+        return OSD_MSG_HW_FAIL;
+    }
+    if ((flags & ARMING_DISABLED_BOXFAILSAFE) != 0u) {
+        return OSD_MSG_FS_EN;
+    }
+    if ((flags & ARMING_DISABLED_RC_LINK) != 0u) {
+        return OSD_MSG_NO_RC_LINK;
+    }
+    if ((flags & ARMING_DISABLED_THROTTLE) != 0u) {
+        return OSD_MSG_THROTTLE_NOT_LOW;
+    }
+    if ((flags & ARMING_DISABLED_NAVIGATION_UNSAFE) != 0u) {
+        uint32_t navMask = navArmingBlockerMask != NULL
+                               ? navArmingBlockerMask()
+                               : 0u;
 
-    if (!osdGeozoneActive()) {
-        return NULL;
-    }
-    switch (geozone.messageState) {
-    case GEOZONE_MESSAGE_STATE_NFZ:
-        return OSD_MSG_NFZ;
-    case GEOZONE_MESSAGE_STATE_LEAVING_FZ:
-        osdFormatDistanceSymbol(distance,
-                                (int32_t)geozone.distanceToZoneBorder3d);
-        snprintf(message, sizeof(message), OSD_MSG_LEAVING_FZ, distance);
-        return message;
-    case GEOZONE_MESSAGE_STATE_OUTSIDE_FZ:
-        return OSD_MSG_OUTSIDE_FZ;
-    case GEOZONE_MESSAGE_STATE_ENTERING_NFZ:
-        osdFormatDistanceSymbol(distance,
-                                (int32_t)geozone.distanceToZoneBorder3d);
-        if (geozone.zoneInfo == INT32_MAX) {
-            snprintf(altitude, sizeof(altitude), "INF%c", (char)SYM_ALT_M);
-        } else {
-            osdFormatAltitudeSymbol(altitude, geozone.zoneInfo);
+        if ((navMask & NAV_ARMING_BLOCKER_MISSING_GPS_FIX) != 0u) {
+            return OSD_MSG_WAITING_GPS_FIX;
         }
-        snprintf(message, sizeof(message), OSD_MSG_ENTERING_NFZ, distance,
-                 altitude);
-        return message;
-    case GEOZONE_MESSAGE_STATE_AVOIDING_FB:
-        return OSD_MSG_AVOIDING_FB;
-    case GEOZONE_MESSAGE_STATE_RETURN_TO_ZONE:
-        return OSD_MSG_RETURN_TO_ZONE;
-    case GEOZONE_MESSAGE_STATE_FLYOUT_NFZ:
-        return OSD_MSG_FLYOUT_NFZ;
-    case GEOZONE_MESSAGE_STATE_AVOIDING_ALTITUDE_BREACH:
-        return OSD_MSG_AVOIDING_ALT_BREACH;
-    case GEOZONE_MESSAGE_STATE_POS_HOLD:
-        return OSD_MSG_AVOIDING_FB;
-    case GEOZONE_MESSAGE_STATE_NONE:
-    default:
-        return NULL;
+        if ((navMask & NAV_ARMING_BLOCKER_NAV_IS_ALREADY_ACTIVE) != 0u) {
+            return OSD_MSG_DISABLE_NAV_FIRST;
+        }
+        if ((navMask & NAV_ARMING_BLOCKER_FIRST_WAYPOINT_TOO_FAR) != 0u) {
+            return OSD_MSG_FIRST_WP_TOO_FAR;
+        }
     }
+    if ((flags & ARMING_DISABLED_FAILSAFE_SYSTEM) != 0u) {
+        return OSD_MSG_DISABLED_BY_FS;
+    }
+    if ((flags & ARMING_DISABLED_ROLLPITCH_NOT_CENTERED) != 0u) {
+        return OSD_MSG_ROLLPITCH_OFFCENTER;
+    }
+    if ((flags & ARMING_DISABLED_SERVO_AUTOTRIM) != 0u) {
+        return OSD_MSG_AUTOTRIM_ACTIVE;
+    }
+    if ((flags & ARMING_DISABLED_CLI) != 0u) {
+        return OSD_MSG_CLI_ACTIVE;
+    }
+    if ((flags & ARMING_DISABLED_PWM_OUTPUT_ERROR) != 0u) {
+        return OSD_MSG_PWM_INIT_ERROR;
+    }
+    if ((flags & ARMING_DISABLED_NO_PREARM) != 0u) {
+        return OSD_MSG_NO_PREARM;
+    }
+    if ((flags & ARMING_DISABLED_LANDING_DETECTED) != 0u) {
+        return OSD_MSG_LANDING;
+    }
+    return NULL;
 }
 
 /*
@@ -760,28 +746,21 @@ static const char *osdSystemMessage(void)
     if (navGetMode != NULL && navGetMode() == NAV_RTH) {
         return "EN ROUTE TO HOME";
     }
-    if (failsafeArmingDisabledByRxLink != NULL &&
-        !osdArmed() && failsafeArmingDisabledByRxLink()) {
-        return "NO RC LINK";
-    }
-    if (failsafeArmingDisabledBySystem != NULL &&
-        failsafeArmingDisabledBySystem()) {
-        return "DISABLED BY FAILSAFE";
+    if (!osdArmed()) {
+        uint32_t flags = rcOutputArmingDisableFlags != NULL
+                             ? (rcOutputArmingDisableFlags() &
+                                (uint32_t)ARMING_DISABLED_ALL_FLAGS)
+                             : 0u;
+        const char *arming = osdArmingDisabledMessage(flags);
+
+        /* iNav io/osd.c:6162-6181: the arming reasons come before the
+         * disarmed mission message. */
+        if (arming != NULL) {
+            return arming;
+        }
     }
     if (!osdArmed() && waypointListValid != NULL && waypointListValid()) {
         return "* MISSION LOADED *";
-    }
-    /* iNav io/osd.c:871 maps ARMING_DISABLED_GEOZONE to the NFZ string. */
-    if (!osdArmed() && geozoneIsBlockingArming != NULL &&
-        geozoneIsBlockingArming()) {
-        return OSD_MSG_NFZ;
-    }
-    if (!osdArmed()) {
-        const char *geozoneMessage = osdGeozoneMessage();
-
-        if (geozoneMessage != NULL) {
-            return geozoneMessage;
-        }
     }
     if (STATE(AIRPLANE) && isFwAutoModeActive(BOXAUTOTUNE)) {
         return "(AUTOTUNE)";
@@ -835,7 +814,7 @@ static void renderItem(uint8_t item, int32_t rollCdeg, int32_t pitchCdeg,
         break;
     case OSD_THROTTLE_POS:
         snprintf(buf, sizeof(buf), "THR %3u%%",
-                 (unsigned)((rxGetChannelValue(2) - 1000u) / 10u));
+                 (unsigned)((rxGetChannelValue(RC_CHANNEL_THROTTLE) - 1000u) / 10u));
         putText(x, y, buf);
         break;
     case OSD_CURRENT_DRAW:
@@ -988,52 +967,14 @@ static void renderItem(uint8_t item, int32_t rollCdeg, int32_t pitchCdeg,
         break;
     }
     case OSD_COURSE_TO_FENCE:
-        if (osdGeozoneActive() && navigationPositionEstimateIsHealthy != NULL &&
-            navigationPositionEstimateIsHealthy()) {
-            int32_t direction =
-                geozone.directionToNearestZone / 100 - yawCdeg / 100;
-            int32_t arrow;
-
-            direction += 11;
-            while (direction < 0) {
-                direction += 360;
-            }
-            while (direction >= 360) {
-                direction -= 360;
-            }
-            arrow = (direction * 2) / 45;
-            putChar(x, y, (uint16_t)(SYM_ARROW_UP + arrow));
-        } else {
-            putText(x, y, "-");
-        }
+        putText(x, y, "-");
         break;
     case OSD_H_DIST_TO_FENCE:
-        if (osdGeozoneActive() && navigationPositionEstimateIsHealthy != NULL &&
-            navigationPositionEstimateIsHealthy()) {
-            char distance[12];
-
-            osdFormatDistanceSymbol(distance, geozone.distanceHorToNearestZone);
-            snprintf(buf, sizeof(buf), "FD %s", distance);
-        } else {
-            snprintf(buf, sizeof(buf), "FD ---");
-        }
+        snprintf(buf, sizeof(buf), "FD ---");
         putText(x, y, buf);
         break;
     case OSD_V_DIST_TO_FENCE:
-        if (osdGeozoneActive() && navigationPositionEstimateIsHealthy != NULL &&
-            navigationPositionEstimateIsHealthy()) {
-            char altitude[12];
-            int32_t vertical = geozone.distanceVertToNearestZone;
-
-            osdFormatAltitudeSymbol(altitude, vertical < 0 ? -vertical : vertical);
-            snprintf(buf, sizeof(buf), "FD%s", altitude);
-            putText(x, y, buf);
-            putChar((uint8_t)(x + 8u), y,
-                    vertical < 0 ? (uint16_t)(SYM_DECORATION + 4u)
-                                 : (uint16_t)SYM_DECORATION);
-        } else {
-            putText(x, y, "FD ---");
-        }
+        putText(x, y, "FD ---");
         break;
     default:
         break;

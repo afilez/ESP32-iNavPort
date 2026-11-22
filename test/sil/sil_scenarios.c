@@ -180,18 +180,6 @@ static const silScenarioEntry_t s_scenarios[] = {
         true, SIL_FAIL_NONE
     },
     {
-        /* G5: the geozone action's internal SEND_TO phase, exercised through
-         * navSendToActivate() on the nav_1km inputs (40 m/s northbound, a
-         * 20 m target, so arrival lands inside the 12 s window). */
-        { .name = "geozone_send_to",
-          .durationMs = 12000U,
-          .imuFile = SIL_PATH("nav_1km", "imu"),
-          .gnssFile = SIL_PATH("nav_1km", "gnss"),
-          .rcFile = SIL_PATH("nav_1km", "rc"),
-          .requireSendToPhase = true },
-        true, SIL_FAIL_NONE
-    },
-    {
         { "nav_emergency", 70000U,
           NULL,
           SIL_PATH("nav_emergency", "gnss"),

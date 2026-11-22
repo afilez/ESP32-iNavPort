@@ -458,7 +458,8 @@ static void test_disabled_gyro_filter_is_bit_exact_bypass(void)
     setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
     startBus();
 
-    mahonyInit(&ref, 32768, 1311, 7282);
+    /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000, ahrs_dcm_ki 50 */
+    mahonyInit(&ref, 13107, 328, 7282);
     quatIdentity(&refQ);
     refAccel[0] = 0;
     refAccel[1] = 0;
@@ -862,6 +863,45 @@ static void test_hil_truth_ignores_magnetometer(void)
     hilSetActive(false);
 }
 
+static void test_heading_invalid_with_neutral_compass_calibration(void)
+{
+    addQmcMag(0, 6000, 0);
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+    step(DT_US);
+
+    TEST_ASSERT_TRUE(sensorBusHealth()->magPresent);
+    TEST_ASSERT_FALSE(attitudeHeadingValid());
+}
+
+static void test_heading_valid_with_stored_compass_calibration(void)
+{
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("magzero_x", 100, &applied));
+    TEST_ASSERT_EQUAL_INT32(100, applied);
+    addQmcMag(0, 6000, 0);
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+    step(DT_US);
+
+    TEST_ASSERT_TRUE(sensorBusHealth()->magPresent);
+    TEST_ASSERT_TRUE(attitudeHeadingValid());
+}
+
+static void test_heading_invalid_when_compass_absent(void)
+{
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("magzero_x", 100, &applied));
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+    step(DT_US);
+
+    TEST_ASSERT_FALSE(sensorBusHealth()->magPresent);
+    TEST_ASSERT_FALSE(attitudeHeadingValid());
+}
+
 static void test_inav_pitch_helpers_are_identity(void)
 {
     /* attitudeSnapshot_t.pitchCentideg is already iNav nose-down
@@ -903,6 +943,9 @@ int main(void)
     RUN_TEST(test_mag_east_converges_in_attitude_update);
     RUN_TEST(test_t6_wrong_mount_is_a_fixed_90_degree_offset);
     RUN_TEST(test_hil_truth_ignores_magnetometer);
+    RUN_TEST(test_heading_invalid_with_neutral_compass_calibration);
+    RUN_TEST(test_heading_valid_with_stored_compass_calibration);
+    RUN_TEST(test_heading_invalid_when_compass_absent);
     RUN_TEST(test_inav_pitch_helpers_are_identity);
     return UNITY_END();
 }

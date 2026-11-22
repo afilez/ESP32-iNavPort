@@ -1,6 +1,6 @@
 # M2 — Quaternion
 
-Status: draft
+Status: implemented; current contract
 Layer: L2
 Milestone: V1
 Depends on: F1

@@ -4,15 +4,16 @@
 日期：2026-11-02
 范围：在不改变 ESP32-C6 构建输入与运行时行为的前提下，引入 ESP32-S3 平台
 与单精度浮点数学内核。
-前置分析：`docs/fc/s3-float-kernel-feasibility.md`
+前置分析：`docs/archive/fc/s3-float-kernel-feasibility.md`
 实测证据：`docs/fc/evidence/S3/S3-bench-record.md`
 前置条件：S3FH4R2 已在台架（4 MB flash / 2 MB PSRAM，240 MHz）；C6 侧
-acceptance gate 的结论以 `docs/fc/PLAN-STATUS.md` 为准，本方案不代为宣称通过。
+acceptance gate 的结论以 `docs/fc/acceptance.yaml` 为准，本方案不代为宣称通过。
 
 实施说明（2026-11-10）：实际 target 是 `FC_S3_GY87`（`sdkconfig.fc_s3_gy87`），
-`TARGET_ESP32S3_BRINGUP` 未创建；P0.1 的接线与构建已完成，P0.2 的 HAL 自检与
-P1 及之后的 float 内核未实施。产物从未烧录，运行时行为未验证。构建证据见
-`docs/fc/evidence/ESP32S3/bringup/p01-build.md`。
+`TARGET_ESP32S3_BRINGUP` 未创建；P0.1 的接线、构建与烧录已完成，2026-11-19
+已在 240 MHz 启动到 CLI；P0.2 的 HAL 自检与 P1 及之后的 float 内核未实施。
+构建证据见 `docs/fc/evidence/ESP32S3/bringup/p01-build.md`，烧录/启动证据见
+`docs/fc/evidence/ESP32S3/bringup/p02-flash-240.md`。
 
 ---
 
@@ -40,7 +41,7 @@ PCB 引脚、不要求外设角色绑定。
 - 不引入 SPI、DMA、异步 I2C。采样与总线策略维持现状。
 - 不启用 PSRAM 作为实时路径内存。
 - 不改变 C6 的调度频率与循环结构。
-- 不设计 S3 ↔ C6 板间互联协议；相关讨论见 `inter-board-link-notes.md`。
+- 不设计 S3 ↔ C6 板间互联协议；相关讨论见 `docs/archive/fc/inter-board-link-notes.md`。
 
 ---
 
@@ -73,7 +74,7 @@ PCB 引脚、不要求外设角色绑定。
 | `esp32c6/hal_console.c` | 58 | USB Serial/JTAG 通用 |
 | `esp32c6/hal_ws2812.c` | 151 | RMT 通用 |
 | `esp32c6/fc_log_port.c` | 8 | 通用 |
-| `esp32c6/lp_uart_msp.*` + `lp_core/` | 128 | **不适用**，S3 无 LP UART 外设 |
+| `esp32c6/hal_lp_uart.*` + `lp_core/` | 128 | **不适用**，S3 无 LP UART 外设 |
 
 `hw/` 的 7 个头文件是平台接口，S3 不修改。
 
@@ -116,7 +117,7 @@ esp32s3/
 └── fc_log_port.c       # 原样复制
 ```
 
-不复制 `lp_uart_msp.*` 与 `lp_core/`；`TARGET_LP_UART` 在 S3 目标上恒为 0。
+不复制 `hal_lp_uart.*` 与 `lp_core/`；`TARGET_LP_UART` 在 S3 目标上恒为 0。
 
 接受约 900 行复制，换来 `esp32c6/` 零改动。`hal_storage.c`、`hal_console.c`、
 `hal_ws2812.c`、`fc_log_port.c` 与芯片无关，是未来抽取 `esp32_common/` 的候选，
@@ -216,7 +217,7 @@ fallback 仍指向 C6，未定义任何 target 时行为不变。
 | `hw/platform.h:21` | `#ifdef TARGET_ESP32C6` | 加 `TARGET_ESP32S3` |
 
 bringup 的 `app_main` 最小路径：`platformInit` → console → `storageInit`/
-`storageLoad` → `platformPeriodicStart(500 Hz)` → 打印计数。不调用
+`storageLoad` → `platformPeriodicStart(250 Hz)` → 打印计数。不调用
 `portConfigResolve`、不初始化 UART/I2C/PWM、不启动协议。验收只看平台层。
 
 ### 3.3.2 统一数字侧布局（PCB 阶段，不阻塞 P0.1/P0.2）
@@ -263,8 +264,24 @@ S3 左列 GPIO1..7）：
 S3 的 `TX`/`RX` 丝印脚就是 UART0 的 IOMUX 默认焊盘：ESP32-S3 上 U0TXD =
 GPIO43、U0RXD = GPIO44
 （`components/soc/esp32s3/include/soc/uart_pins.h:23-24`），控制台走 USB
-Serial/JTAG，UART0 因此可用于接收机。采纳的 SuperMini 绑定以
-`main/targets/FC_S3_GY87.h` 为准：GPIO1/2 留在 PWM 池，共 7 个输出槽。
+Serial/JTAG，UART0 因此可用于接收机。
+
+S3 右侧排针除 5V/GND/3.3V 外为 GPIO13..8。左侧第 9 针 GPIO7 是高索引 PWM，
+右侧 GPIO8..13 提供其余 6 路；当前 7 路输出槽的顺序为：
+
+| 输出槽 | GPIO | 排针位置 |
+|---:|---:|---|
+| PWM0 / MOTOR | 9 | 右列第 8 针 |
+| PWM1 / SERVO | 10 | 右列第 7 针 |
+| PWM2 / SERVO | 11 | 右列第 6 针 |
+| PWM3 / SERVO | 12 | 右列第 5 针 |
+| PWM4 / SERVO | 13 | 右列第 4 针 |
+| PWM5 / SERVO | 8 | 右列第 9 针 |
+| PWM6 / SERVO | 7 | 左列第 9 针（高索引） |
+
+背面预留焊盘不参与当前绑定：34/33/21/18/17/16/15/14、38/37/36/35、
+48/47/46/45/42/41/40/39。GPIO48 是板载 WS2812 DIN；其余包含 JTAG、
+strapping 与 PSRAM 相关信号，未核对前不得分配。
 
 能力差异必须写进绑定校验，不能因为“用途等同”就当成同一能力：
 
@@ -297,8 +314,8 @@ Serial/JTAG，UART0 因此可用于接收机。采纳的 SuperMini 绑定以
 这一差异只影响 `target_config.h` 的两个分支，`uart_manager` 与协议层不变。
 
 C6 的 GPIO 映射沿用 `docs/hardware_design.md` 与
-`docs/crsf_pwm_target_design.md` §2.2，本方案不重复。S3 的 GPIO 在实施时按
-本布局落到 `target_config.h`，本文不预填。
+`docs/archive/crsf_pwm_target_design.md` §2.2，本方案不重复。S3 的 GPIO 已按本布局
+落到 `target_config.h`；右侧 PWM 与背面预留焊盘的边界见本节上表。
 
 ### 3.3.3 PWM 引脚预算
 
@@ -349,8 +366,9 @@ CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 CONFIG_SPIRAM=n
 ```
 
-优化级别：P0 使用与 C6 相同的 `CONFIG_COMPILER_OPTIMIZATION_DEBUG`，用于行为
-对拍；P2 完成后再切 `CONFIG_COMPILER_OPTIMIZATION_PERF`，并重跑全部对比。
+优化级别：P0 使用与 C6 相同的 `CONFIG_COMPILER_OPTIMIZATION_PERF`（`-O2`）；
+原计划“P0 用 DEBUG 对拍、P2 再切 PERF”已由 2026-11-18 的全局默认切换提前执行，
+后续行为对拍以 `-O2` 为基准。
 
 根 `CMakeLists.txt` 第 3 行 `set(PROJECT_TARGET "esp32c6")` 不是 ESP-IDF 的
 标准变量（grep 仅在本项目与 `.work/` 快照中出现，IDF 使用 `IDF_TARGET`）。
@@ -515,7 +533,7 @@ float 化不会提高精度（最终仍 `lrintf` 到 µs），却会把浮点扩
 
 | 阶段 | 内容 | 出口条件 |
 |---|---|---|
-| P0.1 | S3 平台支持：`esp32s3/` 的 platform/console/storage/fc_log + `FC_S3_GY87` / `sdkconfig.fc_s3_gy87`；共享层 5 处加分支 | 构建通过；启动/console/NVS/500 Hz 未验证（未烧录） |
+| P0.1 | S3 平台支持：`esp32s3/` 的 platform/console/storage/fc_log + `FC_S3_GY87` / `sdkconfig.fc_s3_gy87`；共享层 5 处加分支 | 构建通过；已烧录并启动到 CLI（240 MHz）；NVS/外设/台架未验证（当前基准 250 Hz，注册 1 kHz IBUS 任务时为 1 kHz） |
 | P0.2 | 外设 HAL：uart/i2c/pwm/ws2812，用开发板默认引脚，loopback/示波器自检 | 各 HAL 自检通过；仍不绑定业务角色 |
 | P0.3 | FC_C6_GY87 角色绑定 + 定点内核 | 与 C6 功能一致；快照/输出一致；C6 回归全过 |
 | P1 | `math_float/` 原语 + 主机单测 | 与 fixed 对拍，四元数/角度误差在阈值内；无 double 提升警告 |
@@ -544,7 +562,7 @@ P0.1 是硬门槛：平台层未跑通前不引入任何 float 文件，也不�
 | A10 | S3 功能 | CRSF/GNSS/MSP/GY-87/PWM/存储全通 |
 | A11 | S3 性能 | 姿态单步 ≤ 1.5 ms；控制单步 ≤ 2 ms（100 Hz 槽） |
 | A12 | 边界完整性 | 快照/混控/PWM 全部整数；协议与 NVS 格式不变 |
-| A13 | S3 平台启动 | bringup 构建通过；console 打印；500 Hz 计数递增；NVS 读写成功；无 watchdog |
+| A13 | S3 平台启动 | bringup 构建通过；console 打印；周期计数递增（基准 250 Hz，注册 1 kHz IBUS 任务时为 1 kHz）；NVS 读写成功；无 watchdog |
 | A14 | S3 外设 HAL | UART loopback、I2C 扫描、PWM 示波器；不依赖最终 PCB |
 
 ---
@@ -570,8 +588,8 @@ P0.1 是硬门槛：平台层未跑通前不引入任何 float 文件，也不�
 
 1. S3 的 GPIO 编号：按 3.3.2 布局在 `target_config.h` 落表时确认。
 2. C6 第 10P、另一面 PWM：未分配，需要时再定义。
-3. 控制任务 pin 核、P2 后的优化级别：P2/P3 实测后决定。
-4. C6 acceptance gate：以 `PLAN-STATUS.md` 为准。
+3. 控制任务 pin 核；优化级别已于 2026-11-18 切到 `-O2`，P2/P3 只决定是否进一步调整。
+4. C6 acceptance gate：以 `docs/fc/acceptance.yaml` 为准。
 
 ---
 
@@ -630,9 +648,9 @@ idf.py -B build_s3 -p /dev/ttyACM2 flash
 
 ### 12.4 相关文档
 
-- `docs/fc/s3-float-kernel-feasibility.md`：性能、精度、硬件约束的实测结论。
+- `docs/archive/fc/s3-float-kernel-feasibility.md`：性能、精度、硬件约束的实测结论。
 - `docs/fc/evidence/S3/S3-bench-record.md`：S3 基准原始数据。
 - `docs/fc/02-coordinate-and-units.md`：单位与整型边界。
-- `docs/fc/kernel-model.md`：调度槽与循环结构。
+- `docs/archive/fc/kernel-model.md`：调度槽与循环结构。
 - `AGENTS.md`：平台目录与 target 的约束。
-- `docs/fc/inter-board-link-notes.md`：S3 ↔ C6 板间互联讨论备忘（未决策）。
+- `docs/archive/fc/inter-board-link-notes.md`：S3 ↔ C6 板间互联讨论备忘（未决策）。

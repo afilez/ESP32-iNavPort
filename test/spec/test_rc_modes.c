@@ -140,7 +140,7 @@ static void test_box_table_order(void)
 {
     boxId_e box;
 
-    TEST_ASSERT_EQUAL_UINT8(15, RC_MODES_BOX_COUNT);
+    TEST_ASSERT_EQUAL_UINT8(16, RC_MODES_BOX_COUNT);
 
     TEST_ASSERT_EQUAL_UINT8(0, rcModesBoxPermanentId(BOXARM));
     TEST_ASSERT_EQUAL_UINT8(1, rcModesBoxPermanentId(BOXANGLE));
@@ -529,7 +529,7 @@ static void test_active_box_list_drops_nav_launch_with_the_feature(void)
     TEST_ASSERT_TRUE(featureApplyMask(FEATURE_FW_LAUNCH));
     rcModesRebuildActiveBoxes();
 
-    TEST_ASSERT_EQUAL_UINT8(14, rcModesActiveBoxCount());
+    TEST_ASSERT_EQUAL_UINT8(15, rcModesActiveBoxCount());
     TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXNAVLAUNCH));
     TEST_ASSERT_TRUE(rcModesActiveBoxAt(10, &box));
     TEST_ASSERT_EQUAL(BOXSERVOAUTOTRIM, box);
@@ -549,7 +549,7 @@ static void test_active_box_list_drops_servo_autotrim_with_the_feature(void)
     TEST_ASSERT_TRUE(featureApplyMask(FEATURE_FW_AUTOTRIM));
     rcModesRebuildActiveBoxes();
 
-    TEST_ASSERT_EQUAL_UINT8(14, rcModesActiveBoxCount());
+    TEST_ASSERT_EQUAL_UINT8(15, rcModesActiveBoxCount());
     TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXSERVOAUTOTRIM));
     TEST_ASSERT_TRUE(rcModesActiveBoxAt(11, &box));
     TEST_ASSERT_EQUAL(BOXAUTOTUNE, box);
@@ -564,7 +564,7 @@ static void test_active_box_list_drops_both_gated_boxes(void)
     TEST_ASSERT_TRUE(featureApplyMask(FEATURE_FW_LAUNCH | FEATURE_FW_AUTOTRIM));
     rcModesRebuildActiveBoxes();
 
-    TEST_ASSERT_EQUAL_UINT8(13, rcModesActiveBoxCount());
+    TEST_ASSERT_EQUAL_UINT8(14, rcModesActiveBoxCount());
     TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXNAVLAUNCH));
     TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXSERVOAUTOTRIM));
 }
@@ -609,7 +609,7 @@ static void test_active_box_list_drops_auto_level_trim_without_a_baro(void)
     s_baroPresent = false;
     rcModesRebuildActiveBoxes();
 
-    TEST_ASSERT_EQUAL_UINT8(14, rcModesActiveBoxCount());
+    TEST_ASSERT_EQUAL_UINT8(15, rcModesActiveBoxCount());
     TEST_ASSERT_FALSE(rcModesBoxIsActive(BOXAUTOLEVELTRIM));
     TEST_ASSERT_TRUE(rcModesActiveBoxAt(12, &box));
     TEST_ASSERT_EQUAL(BOXAUTOTUNE, box);
@@ -619,7 +619,7 @@ static void test_active_box_list_drops_auto_level_trim_without_a_baro(void)
     s_baroPresent = true;
     rcModesRebuildActiveBoxes();
 
-    TEST_ASSERT_EQUAL_UINT8(15, rcModesActiveBoxCount());
+    TEST_ASSERT_EQUAL_UINT8(16, rcModesActiveBoxCount());
     TEST_ASSERT_TRUE(rcModesBoxIsActive(BOXAUTOLEVELTRIM));
 }
 
@@ -751,7 +751,7 @@ static void test_aux_index_beyond_channel_count(void)
     setCondition(0, BOXANGLE, UINT8_MAX, 0, 48);
     s_rx.count = RC_CHANNEL_COUNT;
     s_rx.us[0] = 1500;
-    s_rx.us[3] = 1500;
+    s_rx.us[2] = 1500;
     TEST_ASSERT_FALSE(isRangeActive(UINT8_MAX, &full));
     updateActivatedModes();
     TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXANGLE));
@@ -909,7 +909,7 @@ static void test_airmode_airplane_ignores_handling_and_threshold(void)
     rcControlsConfig.airmodeHandlingType = AIRMODE_THROTTLE_THRESHOLD;
     rcControlsConfig.airmodeThrottleThreshold = 2000u;
     s_armed = false;
-    s_rx.us[2] = 1000;
+    s_rx.us[3] = 1000;
 
     setAux(0, 1500);
     updateAirmode();
@@ -944,6 +944,21 @@ static void test_airmode_reads_the_previous_box_mask(void)
     TEST_ASSERT_TRUE(STATE(AIRMODE_ACTIVE));
 }
 
+static void test_throttle_stick_low_reads_receiver_mincheck(void)
+{
+    s_mincheck = 1200;
+    s_rx.us[RC_CHANNEL_THROTTLE] = 1150;
+    TEST_ASSERT_TRUE(rcModesThrottleStickIsLow());
+
+    s_rx.us[RC_CHANNEL_THROTTLE] = 1250;
+    TEST_ASSERT_FALSE(rcModesThrottleStickIsLow());
+
+    /* Canonical yaw at index 2 must not be mistaken for throttle. */
+    s_rx.us[RC_CHANNEL_YAW] = 800;
+    s_rx.us[RC_CHANNEL_THROTTLE] = 1250;
+    TEST_ASSERT_FALSE(rcModesThrottleStickIsLow());
+}
+
 static void test_airmode_multirotor_threshold_state_machine(void)
 {
     clearAllConditions();
@@ -954,26 +969,26 @@ static void test_airmode_multirotor_threshold_state_machine(void)
     setAux(0, 1500);
 
     s_armed = false;
-    s_rx.us[2] = 1200;
+    s_rx.us[3] = 1200;
     updateAirmode();
     TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
 
     s_armed = true;
-    s_rx.us[2] = 1100;
+    s_rx.us[3] = 1100;
     updateAirmode();
     TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
 
     /* 800 is clamped to mincheck 885 before the threshold comparison. */
-    s_rx.us[2] = 800;
+    s_rx.us[3] = 800;
     updateAirmode();
     TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
 
-    s_rx.us[2] = 1200;
+    s_rx.us[3] = 1200;
     updateAirmode();
     TEST_ASSERT_TRUE(STATE(AIRMODE_ACTIVE));
 
     /* Once active it latches: a lower throttle does not disable it. */
-    s_rx.us[2] = 1000;
+    s_rx.us[3] = 1000;
     updateAirmode();
     TEST_ASSERT_TRUE(STATE(AIRMODE_ACTIVE));
 
@@ -985,7 +1000,7 @@ static void test_airmode_multirotor_threshold_state_machine(void)
     updateAirmode();
     TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
 
-    s_rx.us[2] = 1200;
+    s_rx.us[3] = 1200;
     updateAirmode();
     TEST_ASSERT_TRUE(STATE(AIRMODE_ACTIVE));
 
@@ -1010,7 +1025,7 @@ static void test_airmode_multirotor_stick_center_uses_switch(void)
     rcControlsConfig.airmodeHandlingType = AIRMODE_STICK_CENTER;
     rcControlsConfig.airmodeThrottleThreshold = 2000u;
     s_armed = false;
-    s_rx.us[2] = 1000;
+    s_rx.us[3] = 1000;
 
     updateAirmode();
     TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
@@ -1045,7 +1060,7 @@ static void test_airmode_multirotor_unknown_handling_disables(void)
     stateFlags = MULTIROTOR;
     rcControlsConfig.airmodeHandlingType = 3u;
     s_armed = true;
-    s_rx.us[2] = 2000;
+    s_rx.us[3] = 2000;
     featureSet(FEATURE_AIRMODE);
 
     setAux(0, 1500);
@@ -1056,7 +1071,7 @@ static void test_airmode_multirotor_unknown_handling_disables(void)
 static void setAntiWindupInputs(uint16_t throttle, uint16_t roll,
                                 uint16_t pitch)
 {
-    s_rx.us[2] = throttle;
+    s_rx.us[3] = throttle;
     s_rx.us[0] = roll;
     s_rx.us[1] = pitch;
 }
@@ -1251,6 +1266,7 @@ int main(void)
     RUN_TEST(test_airmode_airplane_box_sets_and_clears_state);
     RUN_TEST(test_airmode_airplane_ignores_handling_and_threshold);
     RUN_TEST(test_airmode_reads_the_previous_box_mask);
+    RUN_TEST(test_throttle_stick_low_reads_receiver_mincheck);
     RUN_TEST(test_airmode_multirotor_threshold_state_machine);
     RUN_TEST(test_airmode_multirotor_stick_center_uses_switch);
     RUN_TEST(test_airmode_multirotor_unknown_handling_disables);

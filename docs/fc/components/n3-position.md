@@ -17,10 +17,12 @@ derived fix state.
 
 - Set the origin from the first valid fix or from home.
 - Convert each fix to north/east centimetres.
-- Derive velocity from position differences, with a fallback to GNSS speed.
+- Derive velocity from the receiver NED velocity or position differences,
+  with a fallback to GNSS speed.
 - Reject fixes that are stale or invalid.
-- Dead-reckon north/east from the last horizontal velocity for
-  `nav_position_timeout` seconds after the last valid fix.
+- Dead-reckon north/east with the iNav prediction step from the estimated
+  horizontal velocity, for `nav_position_timeout` seconds after the last valid
+  fix, decaying the velocity once the GPS topic times out.
 - Never overflow within 1000 km.
 - Provide the selected navigation fix: measured fix or the estimated fix.
 - Own `GPS_FIX`, `GPS_FIX_HOME` and `GPS_ESTIMATED_FIX` transitions.
@@ -154,23 +156,38 @@ targets that never call the setter keep the 1 s freshness gate.
 - Origin: first valid fix after boot, or `positionSetOrigin`.
 - Conversion: E7 degrees to `rad_t` (Q16.16), then a local flat-earth
   approximation with the origin latitude; error < 1 m over 10 km.
-- Velocities: position delta / dt, low-pass filtered; if dt is invalid, use
-  GNSS speed and course.
-- Dead reckoning (iNav 8.0 `navigation.c:2601-2615`): while the last valid
-  fix is older than the freshness gate but younger than the configured valid
-  timeout, `positionUpdate()` sets `valid = true` and extrapolates
-  `northCm/eastCm` from the anchor sample plus `vNorth/vEast` times elapsed
-  milliseconds (`q16 * ms / 655360`). The extrapolation saturates at the int32
-  centimetre limits. Altitude (`altMm`, `gpsAltMm`) and vertical velocity
-  (`vDown`, `gpsVDown`) keep their last values; no vertical model is invented.
+- Velocities: the receiver NED velocity when `validVelNE` is set
+  (iNav 8.0 `navigation_pos_estimator.c:232-237`); otherwise the position
+  delta / dt averaged with the previous estimate
+  (`navigation_pos_estimator.c:238-239`); when the fix-timestamp delta is zero,
+  the GNSS speed and course are used instead.
+- Dead reckoning (iNav 8.0 `navigation_pos_estimator.c:534-545`): while the
+  last valid fix is older than the freshness gate but younger than the
+  configured valid timeout, `positionUpdate()` sets `valid = true` and runs the
+  iNav prediction step: the estimate is integrated from `vNorth/vEast` at every
+  update (`pos += vel * dt`, `:536-538`). The acceleration term (`:539-545`) is
+  skipped because it requires `navIsHeadingUsable()`, which with a GNSS fix
+  requires `isImuHeadingValid()` (`:469-480`, `flight/imu.c:881-884`); this
+  target has no INS and no compass, so the velocity-only branch is the iNav
+  fallback that applies. Integration runs in Q16.16 centimetres, saturating at
+  the int32 centimetre limits. Once the GPS topic is older than
+  `INAV_GPS_TIMEOUT_MS` (`navigation_pos_estimator_private.h:43`) no XY
+  correction is available and the velocity is decayed with `inav_w_xy_res_v`
+  = 0.5 /s (`:762-766`, `settings.yaml:2463-2466`). The valid window stays the
+  `nav_position_timeout` contract (`iNav navigation.c:2779-2790`,
+  `pos_failure_timeout`), which the navigation layer binds through
+  `positionSetValidTimeoutMs()`. Altitude (`altMm`, `gpsAltMm`) and vertical
+  velocity (`vDown`, `gpsVDown`) keep their last values; no vertical model is
+  invented.
 - `positionGet` returns a pointer to static state; readers copy.
 - Distance squared uses int64; no overflow below 1000 km.
 
 ## 5. Error handling
 
-- Invalid or stale fix: horizontal position is dead-reckoned while the valid
-  timeout has not expired; after expiry (or with no prior valid sample)
-  `valid = false` and the last horizontal value is held.
+- Invalid or stale fix: horizontal position is predicted (integrated from the
+  estimated velocity) while the valid timeout has not expired; the velocity
+  decays after the GPS topic times out. After expiry (or with no prior valid
+  sample) `valid = false` and the last horizontal value is held.
 - Origin not set: `positionUpdate` sets it from the first valid fix.
 - Large jump (> 100 m in one update): rejected as a glitch, counter
   incremented.
@@ -179,7 +196,7 @@ targets that never call the setter keep the 1 s freshness gate.
 
 | Item | Value |
 |---|---|
-| RAM | 32 B |
+| RAM | 104 B (60 B `position_t` + 44 B static state) |
 | CPU | < 0.5% at 5 Hz |
 
 ## 7. Tests
@@ -188,8 +205,15 @@ targets that never call the setter keep the 1 s freshness gate.
 - 1 km track reconstruction within 2 m.
 - Distance squared vs a reference for 1 m, 1 km, 100 km.
 - Glitch rejection and stale fix.
-- Dead reckoning: invalid fix keeps `valid = true` and extrapolates from the
-  last velocity; expiry and `positionSetValidTimeoutMs(0)` clear `valid`.
+- Dead reckoning: invalid fix keeps `valid = true` and predicts from the
+  estimated velocity; expiry and `positionSetValidTimeoutMs(0)` clear `valid`.
+- Prediction: `test_prediction_integrates_gps_ned_velocity` (receiver NED
+  velocity, iNav `navigation_pos_estimator.c:232-237` + `:536-538`),
+  `test_prediction_falls_back_to_coordinate_velocity` (`:238-239`),
+  `test_prediction_decays_velocity_after_gps_timeout` (`:762-766`,
+  `navigation_pos_estimator_private.h:43`),
+  `test_prediction_expires_at_valid_timeout` (`nav_position_timeout` window)
+  and `test_prediction_reanchors_on_new_fix`.
 - Failure: stale fix (timestamp older than the freshness window): horizontals
   are dead-reckoned, `valid = true` until the configured timeout, then
   `valid = false` with the last position held.

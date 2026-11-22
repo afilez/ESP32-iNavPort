@@ -20,7 +20,8 @@
  *   - only the project's provider set is linked, and all of it is always
  *     linked (selection is a runtime decision).
  *
- * AETR channels occupy indices 0..3.  Auxiliary channel N (0-based) is
+ * AERT channels occupy indices 0..3 (iNav rcChannelLetters[] = "AERT").
+ * Auxiliary channel N (0-based) is
  * channel (NON_AUX_CHANNEL_COUNT + N), i.e. aux 0 is channel 4.
  */
 
@@ -48,7 +49,7 @@
 
 #define RX_INSTANCE_MAX TARGET_MAX_RC_COUNT
 
-/* AETR occupy channels 0..3; aux index 0 is channel 4. */
+/* AERT occupy channels 0..3; aux index 0 is channel 4. */
 #define NON_AUX_CHANNEL_COUNT 4
 
 /* iNav rc_frame_status_t bits (rx.h:190-196), used by rcFrameStatusFn. */
@@ -93,11 +94,13 @@ typedef struct {
     uint8_t      failsafeChannel;
     uint16_t     failsafeMinUs;
     uint16_t     failsafeMaxUs;
-    /* iNav rx_min_usec/rx_max_usec: the pulse window a flight channel must
-     * fall inside to count as a valid sample.  mincheck is the same
-     * rx_min_usec parameter; maxUs defaults to 2115. */
+    /* iNav rxConfig_t (rx/rx.h:122-125): mincheck/maxcheck are the RC command
+     * thresholds from settings min_check/max_check; rxMinUs/rxMaxUs are the
+     * pulse-validity window from rx_min_usec/rx_max_usec. */
     uint16_t     mincheck;
-    uint16_t     maxUs;
+    uint16_t     maxcheck;
+    uint16_t     rxMinUs;
+    uint16_t     rxMaxUs;
 } rxConfig_t;
 
 typedef struct rxRuntimeConfig_s rxRuntimeConfig_t;
@@ -165,17 +168,24 @@ extern rxRuntimeConfig_t rxRuntimeConfig_2;
 bool rxApplyConfig(const portConfig_t *cfg);
 
 /*
- * iNav reads throttle-low from rxConfig()->mincheck, whose CLI setting name is
- * rx_min_usec.  The getter reports the primary instance and falls back to the
- * parameter before the first rxApplyConfig(); the setter keeps a runtime
+ * iNav reads throttle-low from rxConfig()->mincheck, which is the min_check
+ * setting (fc/settings.yaml:675-680).  maxcheck is the companion max_check
+ * setting (settings.yaml:681-687).
+ * The getters report the primary instance and fall back to the parameter
+ * before the first rxApplyConfig(); the setters keep a runtime
  * MSP_SET_RX_CONFIG write in step with every resolved instance.
  */
 uint16_t rxConfigMincheck(void);
 void rxConfigSetMincheck(uint16_t mincheck);
+uint16_t rxConfigMaxcheck(void);
+void rxConfigSetMaxcheck(uint16_t maxcheck);
 
-/* iNav rx_max_usec: upper end of the pulse window, default 2115 us. */
+/* iNav rx_min_usec/rx_max_usec: the pulse-validity window (settings.yaml:
+ * 757-766, defaults 885/2115 us).  These setters update that window only. */
+uint16_t rxConfigMinUs(void);
+void rxConfigSetMinUs(uint16_t rxMinUs);
 uint16_t rxConfigMaxUs(void);
-void rxConfigSetMaxUs(uint16_t maxUs);
+void rxConfigSetMaxUs(uint16_t rxMaxUs);
 
 /* (Re)initialise the configured instances; false when no receiver is usable. */
 bool rxInit(void);
@@ -184,9 +194,11 @@ bool rxInit(void);
 void rxProcess(void);
 
 /* Service the IBUS slave parser at the high-rate telemetry cadence without
- * republishing channels.  iNav reschedules TASK_TELEMETRY to 500 us while IBUS
+ * republishing channels.  This is also the owner of the IBUS measurement-table
+ * refresh whenever an IBUS RX instance is open; it no longer depends on the
+ * accessory IBUS_MASTER.  iNav reschedules TASK_TELEMETRY to 500 us while IBUS
  * telemetry is enabled (telemetry/ibus.c:296); the project scheduler caps at
- * 1000 Hz, so this is the closest supported rate. */
+ * 1000 Hz, so this is the closest supported rate, not an equivalent one. */
 void rxServiceIbus(void);
 
 /* iNav serialRxInit(): provider switch that installs the runtime callbacks. */
@@ -201,7 +213,7 @@ const rcChannels_t *rxGetChannels(void);
 /*
  * Clamped channel access.  Values below 1000 us read as 1000, values above
  * 2000 us read as 2000, and an index beyond the published channel count reads
- * as 0.  `channel` is 0-based (AETR = 0..3).
+ * as 0.  `channel` is 0-based (AERT = 0..3).
  */
 uint16_t rxGetChannelValue(uint8_t channel);
 

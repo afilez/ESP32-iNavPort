@@ -84,6 +84,7 @@ typedef struct {
     q16_t integLimit;      /* frozen |integ| while itermLimitActive */
     pidAttenuation_t attenuation; /* iNav pid.c:96-101, PIFF only */
     bool  itermLimitActive;/* iNav itermLimitActive (pid.c:1087-1096) */
+    bool  itermFreezeActive;/* iNav itermFreezeActive (pid.c:113, 1098-1112) */
     bool  initialised;     /* pidStateReset() has run */
 } pidState_t;
 
@@ -130,6 +131,14 @@ void pidStateSetLimit(pidState_t *state, q16_t limit);
  * anti-windup state bit.  The flag is consumed by pidUpdate().
  */
 void pidStateSetItermLimitActive(pidState_t *state, bool active);
+
+/*
+ * iNav flight/pid.c:1098-1112 checkItermFreezingActive(): the freeze flag
+ * stops the integrator from accumulating, independent of the anti-windup
+ * limit.  The caller evaluates the bank-angle gate (yaw axis only, PIFF only)
+ * and sets it once per tick before the rate controller, as pid.c:1270-1272.
+ */
+void pidStateSetItermFreezeActive(pidState_t *state, bool active);
 
 /*
  * One update. error is the loop-unit error (deg or deg/s) and rate the measured
@@ -272,6 +281,27 @@ q16_t pidRcCommandToRate(int16_t stick, uint8_t rate);
  */
 int16_t pidLevelComputeTarget(int16_t stick, int16_t maxInclination,
                               bool pitchAxis, int32_t pitchTrimDecidegrees);
+
+/*
+ * iNav flight/pid.c:604-612 automatic pitch down in ANGLE mode:
+ *
+ *   angleTarget += scaleRange(MAX(0, cruise_throttle - rcCommand[THROTTLE]),
+ *                             0, cruise_throttle - PWM_RANGE_MIN,
+ *                             0, fw.minThrottleDownPitchAngle);
+ *
+ * Returns the pitch-target addition in decidegrees, iNav's positive
+ * nose-down frame, and 0 at or above cruise throttle or when the parameter
+ * is 0.  scaleRange() (common/maths.c:222-226) uses integer division, so the
+ * proportional part truncates toward zero here as well.
+ *
+ * iNav does not guard cruise_throttle == PWM_RANGE_MIN, where its srcMax is 0
+ * and scaleRange() divides by zero; the parameter minimum is 1000 us, so that
+ * corner is reachable.  This port returns 0 there, the limit of the mapping
+ * as the source span collapses.
+ */
+#define PID_THROTTLE_RANGE_MIN 1000
+int16_t pidLevelThrottlePitchDown(int16_t throttleUs, int16_t cruiseThrottleUs,
+                                  int16_t minThrottleDownPitchDecideg);
 
 /*
  * iNav flight/pid.c:564-584 calcHorizonRateMagnitude(), Q16.16 0..1.

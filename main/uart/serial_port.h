@@ -78,6 +78,15 @@ int serialRead(uint8_t identifier, uint8_t *buf, int maxLen, int timeoutMs);
 int serialWrite(uint8_t identifier, const uint8_t *data, int len);
 
 /*
+ * All-or-nothing, non-blocking write.  Returns len only when the whole frame
+ * was accepted by the platform; returns 0 when the port cannot take all of it
+ * now.  It never blocks and never leaves a partial frame behind.  Used for
+ * MSP_SIMULATOR (HIL) replies so an external client can never stall the
+ * control slot.
+ */
+int serialTryWrite(uint8_t identifier, const uint8_t *data, int len);
+
+/*
  * Wait until the port's previously enqueued TX bytes have left the
  * peripheral.  serialWrite() only enqueues.  A half-duplex protocol needs this
  * before it can trust that the locally looped-back echo has arrived and can
@@ -96,5 +105,9 @@ int serialPlatformRead(uint8_t identifier, int handle, uint8_t *buf,
                        int maxLen, int timeoutMs);
 int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
                         int len);
+/* Whole-frame variant of serialPlatformWrite; returns len or 0, never blocks.
+ * A platform without a non-blocking primitive returns 0. */
+int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
+                           int len);
 bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
                               uint32_t timeoutMs);

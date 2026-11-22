@@ -7,25 +7,25 @@ Depends on: R1, C1, O3, O5, N5
 
 ## 0. Provenance
 
-iNav 7.1.0-RC1 is the reference for every public symbol in this component. The
-project keeps the same table shape and the same 25 us wire representation;
-runtime parameter storage and the derived output mode are local additions.
+iNav 8.0.0 is the reference for this component. The project keeps the same
+table shape and the same 25 us wire representation; runtime parameter storage
+and the derived output mode are local additions.
 
 | Symbol | iNav reference | Difference |
 |---|---|---|
-| `boxId_e` | `inav-6.0/src/main/fc/rc_modes.h:24-69` | only 11 boxes are represented (ARM, ANGLE, HORIZON, NAVALTHOLD, NAVRTH, NAVPOSHOLD, MANUAL, FAILSAFE, NAVWP, AIRMODE, KILLSWITCH); internal values are 0..10 in table order, not iNav's full enum values; `BOXID_NONE` stays 255 |
-| `channelRange_t` | `inav-6.0/src/main/fc/rc_modes.h:103-108` | identical (`startStep`, `endStep`) |
-| `MODE_STEP_TO_CHANNEL_VALUE` / `CHANNEL_VALUE_TO_STEP` | `inav-6.0/src/main/fc/rc_modes.h:98-99` | same 25 us step and truncating conversion; the value-to-step direction clamps to `[0, 48]` exactly like iNav's `constrain()` |
-| `modeActivationCondition_t` | `inav-6.0/src/main/fc/rc_modes.h:110-114` | identical field order (`modeId`, `auxChannelIndex`, `range`) |
-| `MAX_MODE_ACTIVATION_CONDITION_COUNT` | `inav-6.0/src/main/fc/rc_modes.h:101` | 12 instead of 40; 12 parameter slots are persisted |
-| `MODE_OPERATOR_*` | `inav-6.0/src/main/fc/rc_modes.h:119-122` | name `MODE_OPERATOR_OR/AND` kept; the operator is a parameter (`mode_operator`) instead of a parameter-group struct |
-| `isRangeActive` | `inav-6.0/src/main/fc/rc_modes.c:140-152` | same half-open comparison over `rxGetChannelValue(auxChannelIndex + NON_AUX_CHANNEL_COUNT)`; an index beyond the published channel count returns false explicitly, and the offset is computed unsigned so a large index cannot wrap onto a non-aux channel |
-| `updateActivatedModes` | `inav-6.0/src/main/fc/rc_modes.c:154-195` | same per-box specified/active counting and OR/AND rule; the mask is a `uint32_t` box mask instead of a bit array |
-| `IS_RC_MODE_ACTIVE` | `inav-6.0/src/main/fc/rc_modes.h:125-128` | a function rather than a macro; reads the stored mask |
-| `aux` CLI grammar | `inav-6.0/src/main/fc/cli.c:712-753`, range parsing `:627-646` | same `aux <index> <permanentId> <auxChannel> <start> <end>`; `start`/`end` accept 900..2100 us or 0..48 steps; `aux operator` is a project extension |
-| `MSP_MODE_RANGES` (34) | `inav-6.0/src/main/fc/fc_msp.c:734-743` | same 4-byte records `{permanentId, auxChannelIndex, startStep, endStep}`; unused slots are omitted |
-| `MSP_SET_MODE_RANGE` (35) | `inav-6.0/src/main/fc/fc_msp.c:1829-1848` | **declared deviation**: iNav takes 5 bytes (`slotIndex` + `{permanentId, auxChannelIndex, startStep, endStep}`) and writes the addressed slot; this firmware takes 4 bytes and derives the slot (first existing condition for the box, else the first unused slot). The 4-byte path is validated: payload size exactly 4, known permanent id, `auxChannelIndex < 12`, `startStep`/`endStep` <= 48. Follow-up MSP task: move the handler to the 5-byte iNav form in `main/protocol/msp/msp_fc.c` (component `p1-msp-fc`; suggested id `r59-msp-set-mode-range`) and update `MSP_MODE_RANGES`/Configurator expectations with it. R2 does not change MSP code. |
-| default mode activation table | `inav-6.0/src/main/fc/rc_modes.h` (table shape) | the project default binds only `BOXARM` on aux 0; every other slot is `BOXID_NONE`, so power-on cannot select an attitude mode |
+| `boxId_e` | `inav/src/main/fc/rc_modes.h` (`boxId_e`) | 16 boxes are represented (ARM, ANGLE, HORIZON, NAV ALTHOLD, NAV RTH, NAV POSHOLD, MANUAL, FAILSAFE, NAV WP, AIR MODE, NAV LAUNCH, SERVO AUTOTRIM, AUTO TUNE, AUTO LEVEL TRIM, TURN ASSIST, PREARM); internal values are 0..15 in table order, not iNav's full 60-box enum; `BOXID_NONE` stays 255. KILLSWITCH is absent because iNav 8.0 removed it. |
+| `channelRange_t` | `inav/src/main/fc/rc_modes.h:113-116` | identical (`startStep`, `endStep`) |
+| `MODE_STEP_TO_CHANNEL_VALUE` / `CHANNEL_VALUE_TO_STEP` | `inav/src/main/fc/rc_modes.h:101-102` | same 25 us step and truncating conversion; the value-to-step direction clamps to `[0, 48]` exactly like iNav's `constrain()` |
+| `modeActivationCondition_t` | `inav/src/main/fc/rc_modes.h:113-121` | identical field order (`modeId`, `auxChannelIndex`, `range`) |
+| `MAX_MODE_ACTIVATION_CONDITION_COUNT` | `inav/src/main/fc/rc_modes.h` | 40 runtime slots; 12 slots are mirrored through the parameter table (`RC_MODES_PARAM_CONDITION_COUNT`) |
+| `MODE_OPERATOR_*` | `inav/src/main/fc/rc_modes.h:124-127` | name `MODE_OPERATOR_OR/AND` kept; the operator is a parameter (`mode_operator`) instead of a parameter-group struct |
+| `isRangeActive` | `inav/src/main/fc/rc_modes.c:154-166` | same half-open comparison over `rxGetChannelValue(auxChannelIndex + NON_AUX_CHANNEL_COUNT)`; an index beyond the published channel count returns false explicitly, and the offset is computed unsigned so a large index cannot wrap onto a non-aux channel |
+| `updateActivatedModes` | `inav/src/main/fc/rc_modes.c:168-209` | same per-box specified/active counting and OR/AND rule; the mask is a `uint32_t` box mask instead of a bit array |
+| `IS_RC_MODE_ACTIVE` | `inav/src/main/fc/rc_modes.h:136-139` | a function rather than a macro; reads the stored mask |
+| `aux` CLI grammar | `inav/src/main/fc/cli.c:763-804` | same `aux <index> <permanentId> <auxChannel> <start> <end>`; `start`/`end` accept 900..2100 us or 0..48 steps; `aux operator` is a project extension |
+| `MSP_MODE_RANGES` (34) | `inav/src/main/fc/fc_msp.c:746-755` | same 4-byte records `{permanentId, auxChannelIndex, startStep, endStep}`; unused slots are omitted |
+| `MSP_SET_MODE_RANGE` (35) | `inav/src/main/fc/fc_msp.c` | 5-byte request (`slotIndex` + `{permanentId, auxChannelIndex, startStep, endStep}`), same as iNav; the handler validates the slot, permanent id, auxiliary index and both steps. |
+| default mode activation table | `inav/src/main/fc/rc_modes.h` (table shape) | the project default binds only `BOXARM` on aux 0; every other slot is `BOXID_NONE`, so power-on cannot select an attitude mode |
 | manual-first derivation guard | project addition (no iNav symbol) | `rcModesDeriveOutputMode()` returns STAB only for an active ANGLE/HORIZON box (plus NAV for an active NAV box with a valid solution); ARM, FAILSAFE, AIR MODE, MANUAL or no box all derive MANUAL |
 
 ## 1. Purpose
@@ -37,13 +37,13 @@ cannot disagree about which channel or range means what.
 
 ## 2. Responsibilities
 
-- Store 12 `modeActivationCondition_t` rows and one OR/AND operator.
+- Store 40 runtime `modeActivationCondition_t` rows (12 parameter-backed) and one OR/AND operator.
 - Evaluate a row against the receiver snapshot at 25 us resolution.
 - Combine rows per box with the configured operator and publish a 32-bit mask.
 - Map the mask onto `outputMode_t` and the NAV state using the documented
   project priority.
 - Persist the table through C1 parameters and expose it through MSP and CLI.
-- Own the 11-box name/permanent-id table used by `MSP_BOXNAMES`/`MSP_BOXIDS`.
+- Own the 15-box name/permanent-id table used by `MSP_BOXNAMES`/`MSP_BOXIDS`.
 
 It does not parse RC protocols (R1), run the navigation algorithms (N5) or
 write PWM (O3).
@@ -103,7 +103,11 @@ The box table, in order, is also the `MSP_BOXIDS` order and the
 | `BOXFAILSAFE` (7) | `FAILSAFE` | 27 |
 | `BOXNAVWP` (8) | `NAV WP` | 28 |
 | `BOXAIRMODE` (9) | `AIR MODE` | 29 |
-| `BOXKILLSWITCH` (10) | `KILLSWITCH` | 38 |
+| `BOXNAVLAUNCH` (10) | `NAV LAUNCH` | 36 |
+| `BOXSERVOAUTOTRIM` (11) | `SERVO AUTOTRIM` | 37 |
+| `BOXAUTOTUNE` (12) | `AUTO TUNE` | 21 |
+| `BOXAUTOLEVELTRIM` (13) | `AUTO LEVEL TRIM` | 54 |
+| `BOXTURNASSIST` (14) | `TURN ASSIST` | 35 |
 
 ### 3.1 Numeric ranges
 
@@ -114,7 +118,7 @@ The box table, in order, is also the `MSP_BOXIDS` order and the
 | channel value for `startStep` | `uint16_t` us | 900 | 2100 | 25 us | the row is active at `900 + startStep * 25` and above |
 | channel value for `endStep` | `uint16_t` us | 900 | 2100 | 25 us | the row is active below `900 + endStep * 25`; the upper bound is exclusive |
 | `auxChannelIndex` | `uint8_t` | 0 | 11 | 1 | maps to channel `4 + N`; `N >= channelCount - 4` is inactive |
-| `modeId` | `boxId_e` | 0 | 10 | 1 | `BOXID_NONE` (255) marks an unused slot |
+| `modeId` | `boxId_e` | 0 | 14 | 1 | `BOXID_NONE` (255) marks an unused slot |
 | `mode_operator` | `modeOperator_e` | 0 (OR) | 1 (AND) | 1 | anything else falls back to OR when loaded |
 | `START`/`END` CLI and MSP input | integer | 0 | 48 steps, or 900 | 2100 us | invalid input clears the addressed slot |
 
@@ -141,7 +145,7 @@ row:
 | `MODE_OPERATOR_OR` | at least one specified row is active |
 | `MODE_OPERATOR_AND` | every specified row is active |
 
-The result is a 32-bit mask indexed by the internal `boxId_e` (11 bits used).
+The result is a 32-bit mask indexed by the internal `boxId_e` (15 bits used).
 `IS_RC_MODE_ACTIVE()` reads that mask. `rcModesUpdateActivated()` evaluates a
 caller-supplied frame (the O3 path); `updateActivatedModes()` evaluates the
 current receiver snapshot.
@@ -150,15 +154,14 @@ The flight mode is a project choice, not an iNav symbol:
 
 | Priority | Condition | Result |
 |---|---|---|
-| 1 | `BOXKILLSWITCH` active | `OUTPUT_MODE_MANUAL`; O3 also forces disarm |
 | 2 | a NAV box active *and* `navValid` | `OUTPUT_MODE_NAV` (RTH > WP > POSHOLD > ALTHOLD) |
 | 3 | `BOXMANUAL` active | `OUTPUT_MODE_MANUAL`; a pilot override over ANGLE/HORIZON |
 | 4 | `BOXANGLE` or `BOXHORIZON` active | `OUTPUT_MODE_STAB` |
 | 5 | otherwise (no box, ARM, FAILSAFE or AIR MODE only) | `OUTPUT_MODE_MANUAL` |
 
-`BOXKILLSWITCH` is the highest override. Navigation stays above `BOXMANUAL`
+KILLSWITCH no longer exists in iNav 8.0 and is not part of this table. Navigation stays above `BOXMANUAL`
 because iNav only enables manual passthrough while
-`navigationRequiresAngleMode()` is false (`inav-6.0/src/main/fc/fc_core.c:743`);
+`navigationRequiresAngleMode()` is false (`inav/src/main/fc/fc_core.c:740`);
 `BOXMANUAL` still wins over ANGLE/HORIZON. `BOXFAILSAFE` is deliberately not
 read by the derivation: on its own it falls through to MANUAL, and output
 override during a link loss belongs to the failsafe layer (O4). Only ARM,
@@ -184,16 +187,17 @@ ALTHOLD, and `NAV_MANUAL` when no NAV box is active. Without a valid navigation
 solution a NAV box does not reach `OUTPUT_MODE_NAV`: the mode falls back to
 STAB while ANGLE or HORIZON is active, otherwise to MANUAL.
 
-O3 consumes `BOXARM` only. Arming requires an inactive-to-active edge; a
-failsafe clears the edge state and requires a low ARM frame. `BOXKILLSWITCH`
-forces disarm immediately. Throttle gating and failsafe pulses are unchanged.
+O3 consumes `BOXARM` only. The ARM box is evaluated on every output tick; a
+held-high switch can arm as soon as the blockers clear. `s_armPrevious` is
+written but not read, so there is no enforced low-to-high edge. A failsafe
+clears the arm state; throttle gating and failsafe pulses are unchanged.
 
 The compiled defaults are manual-first:
 
 | Slot | Box | Aux | Start | End | Meaning |
 |---|---|---|---|---|---|
 | 1 | `BOXARM` | 0 (channel 5) | 24 (1500 us) | 48 (2100 us) | arm above 1500 us |
-| 2..12 | `BOXID_NONE` | 0 | 0 | 0 | unused; no attitude or NAV mode |
+| 2..40 | `BOXID_NONE` | 0 | 0 | 0 | unused; no attitude or NAV mode |
 
 Nothing except ARM is active out of the box, and the derivation guard keeps
 MANUAL even if an unused slot is later given a range without an attitude box.
@@ -204,13 +208,13 @@ MANUAL even if an unused slot is later given a range without an attitude box.
 - An auxiliary index beyond the published channel count returns false; the
   `auxChannelIndex + NON_AUX_CHANNEL_COUNT` offset is computed unsigned, so an
   index near 255 cannot wrap onto a low channel.
-- A row whose `modeId` is `BOXID_NONE` (or outside the 11-box table) is never
+- A row whose `modeId` is `BOXID_NONE` (or outside the 15-box table) is never
   specified and contributes no bit; a box with no conditions is inactive.
 - A parameter that is absent leaves the compiled default in place; a value
   outside the box table loads as `BOXID_NONE`.
-- `rcModesSetCondition()` rejects an index at or above 12 and a NULL condition.
-- `MSP_SET_MODE_RANGE` rejects a payload that is not 4 bytes, an unknown
-  permanent id, an auxiliary index above 11, or a step above 48.
+- `rcModesSetCondition()` rejects an index at or above 40 and a NULL condition.
+- `MSP_SET_MODE_RANGE` rejects a payload that is not 5 bytes, an unknown
+  permanent id, an auxiliary index outside the published channel count, or a step above 48.
 - An invalid CLI `aux` argument clears the addressed slot and prints the
   reason.
 
@@ -218,9 +222,9 @@ MANUAL even if an unused slot is later given a range without an attitude box.
 
 | Item | Value |
 |---|---|
-| RAM | 12 conditions (36 bytes) + operator + mask |
-| Flash | 11 name/id rows, one evaluation loop |
-| CPU | O(12) comparisons per 100 Hz control tick |
+| RAM | 40 conditions (120 bytes) + operator + mask |
+| Flash | 15 name/id rows, one evaluation loop |
+| CPU | O(40) comparisons per 100 Hz control tick |
 
 No allocation, no floating point.
 
@@ -229,7 +233,7 @@ No allocation, no floating point.
 `test_rc_modes` runs 26 cases and covers the table, the numeric boundaries and
 the priority:
 
-- box order/name/permanent-id table unchanged (11 boxes, no renumbering);
+- box order/name/permanent-id table extended with PREARM (16 boxes, no renumbering);
 - default table: one ARM condition, `rcModesUsedConditionCount() == 1`, and
   power-on with every auxiliary channel at 2000 us derives MANUAL (never STAB);
 - range boundaries 899/900/1299/1300/1699/1700/2099/2100 us on both
@@ -247,13 +251,12 @@ the priority:
 - NAV with a valid solution overriding ANGLE/HORIZON, falling back to STAB
   without one;
 - `BOXMANUAL` overriding ANGLE/HORIZON while NAV still wins over MANUAL;
-- `BOXKILLSWITCH` and `BOXFAILSAFE` behaviour (kill forces MANUAL even with
-  ANGLE/HORIZON; failsafe alone is MANUAL, not STAB);
+- `BOXFAILSAFE` behaviour (failsafe alone is MANUAL, not STAB);
 - ARM-only and no-condition tables derive MANUAL;
 - slot clearing.
 
-`test_rc_output` covers the arming edge, a first-frame-active ARM input,
-kill-switch force-disarm, a moved ARM aux channel and the unchanged failsafe
+`test_rc_output` covers a first-frame-active ARM input, a held ARM input,
+a moved ARM aux channel and the unchanged failsafe
 paths. `test_param`, `test_param_defaults`, `test_console` and `test_msp_fc`
 cover the 49 new parameters, the `aux` grammar and the MSP wire form.
 
@@ -269,13 +272,11 @@ Failing-input cases required from these tests:
 | aux 255 with all 16 channels published | inactive (no wrap onto channel 3) |
 | `MANUAL` and `ANGLE` both active | MANUAL, not STAB |
 | `MANUAL` + `ANGLE` + valid `NAV RTH` | NAV (iNav keeps navigation above manual passthrough) |
-| `KILLSWITCH` with `ANGLE` active | MANUAL |
 | `FAILSAFE` active alone | MANUAL, not STAB |
 | unused `BOXID_NONE` slot with range 0..48 | no bit set |
 | AND with one of two conditions active | inactive |
 | `CHANNEL_VALUE_TO_STEP(0)` | 0 (clamped) |
-| ARM active on the first frame | not armed until a low frame is seen |
-| kill switch active while armed | disarmed, throttle zero |
+| ARM active on the first frame | may arm once blockers clear; no edge latch |
 | NAV valid but `navValid == false` with ANGLE active | STAB |
 | `MSP_SET_MODE_RANGE` with start 49 | rejected |
 | `MSP_SET_MODE_RANGE` with unknown permanent id | rejected |
@@ -284,8 +285,8 @@ Failing-input cases required from these tests:
 ## 8. Acceptance evidence
 
 - `test_rc_modes` (26 cases), `test_rc_output`, `test_param`, `test_param_defaults`,
-  `test_console` and `test_msp_fc` pass under host ctest; the r58 audit run is
-  57/57 ctest executables with a warning-free build.
+  `test_console` and `test_msp_fc` pass under host ctest; the current
+  host ctest run is 106/106. This document does not claim warning-free build status.
 - `idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_c6_gy87 build` exits 0.
 - Production code, tests and the current component contracts contain no
   reference to the removed single-channel parameters. Historical audit and
@@ -295,15 +296,10 @@ Failing-input cases required from these tests:
 
 ## 9. Open questions
 
-- **TODO (declared deviation, follow-up MSP task):** `MSP_SET_MODE_RANGE`
-  omits iNav's slot-index byte (`inav-6.0/src/main/fc/fc_msp.c:1829-1848` takes
-  5 bytes). The 4-byte form validates the permanent id, the auxiliary index and
-  both steps, and picks the slot (first existing condition for the box, else the
-  first unused slot), so it cannot corrupt another box's row. Growing the wire
-  form to 5 bytes and addressing an arbitrary slot belongs to the MSP component
-  (`main/protocol/msp/msp_fc.c`, `p1-msp-fc`; suggested task
-  `r59-msp-set-mode-range`) together with any Configurator expectation change;
-  R2 intentionally does not touch MSP code.
+- **Closed (2026-11-19):** `MSP_SET_MODE_RANGE` now takes the 5-byte iNav
+  form `{slot, permanentId, auxChannelIndex, startStep, endStep}` and writes
+  the addressed slot (`main/protocol/msp/msp_fc.c`). The old 4-byte
+  derivation is no longer current.
 - `BOXFAILSAFE` is a table box but plays no part in mode derivation; the
   failsafe layer (O4) owns output override. If a future failsafe policy needs
   to force MANUAL in the derivation, it must be specified there rather than

@@ -28,6 +28,8 @@
 #include "mpu6050.h"
 
 #define CALIB_GYRO_SAMPLES          200U
+#define CALIB_GYRO_BOOT_WINDOW_MS   2000U
+#define CALIB_GYRO_BOOT_STDDEV     32.0f
 #define CALIB_ACCEL_FACES           6U
 #define CALIB_TIMEOUT_MS            60000U
 
@@ -92,8 +94,23 @@ bool calibInit(void);
  * start while the accel run is active is accepted. */
 bool calibStart(calibState_t kind);
 
+/* iNav gyroStartCalibration(): start the boot bias window without requiring a
+ * sample yet.  Samples are added by calibProcess(); the window is complete
+ * after CALIBRATING_GYRO_TIME_MS and the iNav variance gate. */
+bool calibStartBootGyro(void);
+
 /* Abort the active run.  The previous result and its validMask are kept. */
 void calibAbort(void);
+
+/* HIL owns the sensor stream and feeds already-calibrated body rates, so the
+ * board calibration must not learn a bias from simulated motion.
+ *   active=true  : skip an in-progress boot gyro run without writing a bias
+ *                  (state CALIB_DONE, gyro complete, reason "hil") and abort
+ *                  an ACCEL/MAG run;
+ *   active=false : if the boot gyro run was skipped for HIL, mark the gyro
+ *                  incomplete again and restart boot calibration; otherwise
+ *                  leave a normally completed calibration untouched. */
+void calibHilSetActive(bool active);
 
 /* Feed one raw IMU sample.  Only the active state consumes data; the last
  * sample is retained so calibStart() can gate on motion and detect the accel
@@ -104,6 +121,10 @@ void calibProcess(const imuSample_t *imu, const magRawSample_t *mag);
 
 calibState_t calibGetState(void);
 uint8_t calibGetProgress(void);
+bool calibGyroCalibrationComplete(void);
+bool calibAccelCalibrationComplete(void);
+bool calibMagCalibrationComplete(void);
+bool calibIsAnyCalibrating(void);
 /* Accepted magnetometer samples in the current or last MAG run.  iNav has no
  * such counter; it exists so host tests and the CLI can observe the 8-degree
  * rotation gate. */

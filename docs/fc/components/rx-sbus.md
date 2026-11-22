@@ -11,8 +11,8 @@ Decode an SBUS serial-receiver stream into 16 PWM-width channels plus link
 flags, independently of the UART driver. The parser consumes bytes and a caller
 supplied millisecond timestamp only.
 
-Reference: `inav-6.0/src/main/rx/sbus.c`, `inav-6.0/src/main/rx/sbus_channels.c`
-and `inav-6.0/src/main/rx/sbus_channels.h`.
+Reference: `inav/src/main/rx/sbus.c`, `inav/src/main/rx/sbus_channels.c` and
+`inav/src/main/rx/sbus_channels.h` in the local iNav 8.0.0 tree.
 
 ## 2. Responsibilities
 
@@ -99,10 +99,10 @@ Frame layout, 25 bytes, no checksum beyond delimiters and flags:
 | 24 | 1 | Footer |
 
 Flags: bit 0 channel 17 and bit 1 channel 18 are ignored; bit 2 is frame lost;
-bit 3 is failsafe. Accepted footers are `0x00` (classic SBUS) and the iNav 7.1.0-RC1
+bit 3 is failsafe. Accepted footers are `0x00` (classic SBUS) and the iNav 8.0.0
 SBUS2 telemetry markers `0x04`, `0x14`, `0x24`, `0x34`.
 
-Channel scaling uses iNav 7.1.0-RC1 `sbusDecodeChannelValue(value, true)`:
+Channel scaling uses iNav 8.0.0 `sbusDecodeChannelValue(value, true)`:
 
 ```text
 us = (5 * clamp(raw, 173, 1812) / 8) + 880
@@ -195,7 +195,7 @@ truncated-frame and timeout tests.
 - r68 must confirm the C6 HP UART RX inversion and 8E2 framing on the bench.
 - The iNav 173..1812 fit versus receivers that emit 172..1811 is handled by
   endpoint clamping; no per-receiver calibration is planned.
-- The footer set follows iNav 7.1.0-RC1. A receiver using an unlisted SBUS2 marker
+- The footer set follows iNav 8.0.0. A receiver using an unlisted SBUS2 marker
   would be rejected until the set is extended.
 - The 100 ms parser timeout is a health threshold; the flight failsafe remains
   in the RC/output layer.

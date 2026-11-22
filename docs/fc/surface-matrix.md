@@ -48,6 +48,6 @@ after `save` + reboot (see `msp-conformance.md` 19.3).
 
 ## Persistence
 
-`STORAGE_VERSION 31`, PG 12 = 78 bytes.  Versions 19..30 load; the legacy
-MAG rows are dropped and `magzero_*`/`maggain_*` take their raw defaults.  The
-v20 rate-dynamics migration keeps the 60-byte PG 12 record working.
+`STORAGE_VERSION 33`, PG 12 = 78 bytes.  Only the current format is accepted;
+older blobs are rejected wholesale.  Configuration recovery is a Configurator
+re-import, not a storage migration.

@@ -8,6 +8,7 @@
 
 #include "unity.h"
 
+#include "config/pg.h"
 #include "config/port_config.h"
 #include "fake_uart.h"
 #include "mock_serial_platform.h"
@@ -24,6 +25,23 @@
 
 static int32_t s_paramReceiver2Type;
 static int32_t s_paramProviderRx2 = PORT_PROVIDER_IBUS;
+static int s_ibusTelemetryCalls;
+static rxInputConfig_t s_rxInput;
+
+/*
+ * iBUS wire frames are A,E,T,R.  The test configures the matching AETR map so
+ * the published channels are canonical A,E,R,T.
+ */
+const rxInputConfig_t *rxInputConfigGet(void)
+{
+    return &s_rxInput;
+}
+
+/* The RX owner test does not link the bridge; record the weak owner call. */
+void ibusTelemetryProcess(void)
+{
+    s_ibusTelemetryCalls++;
+}
 
 bool paramGet(const char *name, int32_t *value)
 {
@@ -81,25 +99,19 @@ static int buildRequest(uint8_t commandAndAddress, uint8_t *out)
 }
 
 /*
- * Drive one telemetry request through the RX path and consume its local echo.
- * The known external half-duplex circuit loops TX into RX, so the response is
- * queued back and rxProcess() drops exactly the armed count.  This models the
- * bus, not a driver shortcut.
+ * Drive one telemetry request through the RX path and collect the response.
+ * The hardware model is a half-duplex UART that does not loop its own TX back
+ * into RX, so the response is not injected into the RX queue: every queued
+ * byte is real bus traffic that the parser must see.
  */
 static int sendRequest(uint8_t commandAndAddress, uint8_t *tx, int maxLen)
 {
     uint8_t req[4];
-    int len;
 
     (void)buildRequest(commandAndAddress, req);
     mockSerialPlatformQueueRx(TEST_PORT, req, (int)sizeof(req));
     rxProcess();
-    len = mockSerialPlatformTakeTx(TEST_PORT, tx, maxLen);
-    if (len > 0) {
-        mockSerialPlatformQueueRx(TEST_PORT, tx, len);
-        rxProcess();
-    }
-    return len;
+    return mockSerialPlatformTakeTx(TEST_PORT, tx, maxLen);
 }
 
 static void assertFrameChecksum(const uint8_t *frame, int len)
@@ -148,6 +160,16 @@ void setUp(void)
     fakeClockSetMs(0);
     s_paramReceiver2Type = 0;
     s_paramProviderRx2 = PORT_PROVIDER_IBUS;
+    memset(&s_rxInput, 0, sizeof(s_rxInput));
+    for (uint8_t i = 0; i < RX_MAP_COUNT; i++) {
+        s_rxInput.channelMap[i] = (uint8_t)(i + 1u);
+    }
+    for (uint8_t i = 0; i < RX_RANGE_CHANNEL_COUNT; i++) {
+        s_rxInput.rxrangeMin[i] = 1000u;
+        s_rxInput.rxrangeMax[i] = 2000u;
+    }
+    s_rxInput.channelMap[2] = 4; /* yaw <- wire slot 4 */
+    s_rxInput.channelMap[3] = 3; /* throttle <- wire slot 3 */
     TEST_ASSERT_TRUE(ibusSlaveInit());
     selectIbus();
 }
@@ -183,18 +205,19 @@ void test_frame_passes_microseconds_through(void)
     TEST_ASSERT_EQUAL_UINT32(500, channels->lastUpdateMs);
     TEST_ASSERT_EQUAL_UINT16(1000, channels->us[0]);
     TEST_ASSERT_EQUAL_UINT16(1100, channels->us[1]);
-    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[2]);
-    TEST_ASSERT_EQUAL_UINT16(1900, channels->us[3]);
+    TEST_ASSERT_EQUAL_UINT16(1900, channels->us[2]); /* yaw wire slot 4 */
+    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[3]); /* throttle wire slot 3 */
     TEST_ASSERT_EQUAL_UINT16(1057, channels->us[14]);
     TEST_ASSERT_EQUAL_UINT16(1100, channels->us[15]);
     TEST_ASSERT_EQUAL_UINT16(1000, rxGetChannelValue(0u));
-    TEST_ASSERT_EQUAL_UINT16(1900, rxGetChannelValue(3u));
+    TEST_ASSERT_EQUAL_UINT16(1900, rxGetChannelValue(RC_CHANNEL_YAW));
+    TEST_ASSERT_EQUAL_UINT16(2000, rxGetChannelValue(RC_CHANNEL_THROTTLE));
 }
 
 /*
  * The iBUS wire value is microseconds and must reach the generic validity
  * layer unclamped: 0 us and 2200 us are receiver-failsafe values, not valid
- * 1000/2000 us pulses.  They hold the last good value, invalidate the AETR
+ * 1000/2000 us pulses.  They hold the last good value, invalidate the flight
  * channels after 300 ms, and recover on the next in-range frame.
  */
 void test_out_of_range_flight_pulse_is_held_then_expires_and_recovers(void)
@@ -305,16 +328,17 @@ void test_initial_state_is_invalid_with_sixteen_channels(void)
 }
 
 /*
- * A response echo and the next 32-byte servo frame can be queued together.
- * The count-based filter must drop only the echo length and still decode the
- * servo frame behind it.
+ * No-echo hardware model: the response leaves through TX but never appears on
+ * RX.  The servo frame that follows the request must still be parsed; no
+ * received byte may be dropped because the slave transmitted a response.
  */
-void test_request_echo_before_servo_frame_is_discarded(void)
+void test_telemetry_response_then_servo_frame_parses_without_echo(void)
 {
     uint16_t raw[16];
     uint8_t frame[IBUS_FRAME_LEN];
     uint8_t req[4];
     uint8_t tx[IBUS_SLAVE_RESPONSE4_LEN];
+    uint32_t servoBefore;
     int len;
 
     for (int i = 0; i < 16; i++) {
@@ -326,19 +350,217 @@ void test_request_echo_before_servo_frame_is_discarded(void)
     (void)buildFrame(raw, frame);
     (void)buildRequest((uint8_t)(IBUS_MEASUREMENT | 1u), req);
     fakeClockSetMs(0);
+    servoBefore = ibusSlaveServoCount;
 
     mockSerialPlatformQueueRx(TEST_PORT, req, (int)sizeof(req));
     rxProcess();
     len = mockSerialPlatformTakeTx(TEST_PORT, tx, sizeof(tx));
     TEST_ASSERT_EQUAL_INT(IBUS_SLAVE_RESPONSE_LEN, len);
 
-    mockSerialPlatformQueueRx(TEST_PORT, tx, len);
     mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
     rxProcess();
 
+    TEST_ASSERT_EQUAL_UINT32(servoBefore + 1u, ibusSlaveServoCount);
     TEST_ASSERT_TRUE(rxGetRuntimeState()->valid);
     TEST_ASSERT_EQUAL_UINT16(1200, rxGetChannelValue(0u));
     TEST_ASSERT_EQUAL_UINT16(1300, rxGetChannelValue(1u));
+}
+
+/*
+ * Response-shaped data can share the wire (another slave's answer, or a
+ * partial/interleaved frame).  The parser must resynchronise and still decode
+ * the servo frame behind it.
+ */
+void test_response_like_bytes_before_servo_frame_are_resynced(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[IBUS_FRAME_LEN];
+    uint8_t noise[IBUS_SLAVE_RESPONSE4_LEN];
+    uint32_t servoBefore;
+
+    for (int i = 0; i < 16; i++) {
+        raw[i] = 1450u;
+    }
+    raw[0] = 1100u;
+    (void)buildFrame(raw, frame);
+
+    noise[0] = IBUS_SLAVE_RESPONSE4_LEN;
+    noise[1] = (uint8_t)(IBUS_MEASUREMENT | 1u);
+    noise[2] = 0x11u;
+    noise[3] = 0x22u;
+    noise[4] = 0x33u;
+    noise[5] = 0x44u;
+    {
+        uint16_t chk = checksum(noise, 6);
+        noise[6] = (uint8_t)(chk & 0xFFu);
+        noise[7] = (uint8_t)(chk >> 8);
+    }
+
+    fakeClockSetMs(0);
+    servoBefore = ibusSlaveServoCount;
+    mockSerialPlatformQueueRx(TEST_PORT, noise, (int)sizeof(noise));
+    mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
+    rxProcess();
+
+    TEST_ASSERT_EQUAL_UINT32(servoBefore + 1u, ibusSlaveServoCount);
+    TEST_ASSERT_TRUE(rxGetRuntimeState()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1100, rxGetChannelValue(0u));
+}
+
+void test_partial_response_prefix_does_not_poison_parser(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[IBUS_FRAME_LEN];
+    const uint8_t partial[3] = { IBUS_SLAVE_RESPONSE_LEN,
+                                 (uint8_t)(IBUS_SENSOR_TYPE | 1u),
+                                 0x03u };
+    uint32_t servoBefore;
+
+    for (int i = 0; i < 16; i++) {
+        raw[i] = 1350u;
+    }
+    raw[0] = 1050u;
+    (void)buildFrame(raw, frame);
+
+    fakeClockSetMs(0);
+    servoBefore = ibusSlaveServoCount;
+    mockSerialPlatformQueueRx(TEST_PORT, partial, (int)sizeof(partial));
+    mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
+    rxProcess();
+    mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
+    rxProcess();
+
+    TEST_ASSERT_TRUE(ibusSlaveServoCount > servoBefore);
+    TEST_ASSERT_TRUE(rxGetRuntimeState()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1050, rxGetChannelValue(0u));
+}
+
+void test_servo_count_advances_across_repeated_telemetry_responses(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[IBUS_FRAME_LEN];
+    uint8_t req[4];
+    uint8_t tx[IBUS_SLAVE_RESPONSE4_LEN];
+    uint32_t servoBefore;
+
+    for (int i = 0; i < 16; i++) {
+        raw[i] = 1500u;
+    }
+    (void)buildRequest((uint8_t)(IBUS_MEASUREMENT | 1u), req);
+    fakeClockSetMs(0);
+    servoBefore = ibusSlaveServoCount;
+
+    for (int cycle = 0; cycle < 3; cycle++) {
+        mockSerialPlatformQueueRx(TEST_PORT, req, (int)sizeof(req));
+        rxProcess();
+        TEST_ASSERT_EQUAL_INT(IBUS_SLAVE_RESPONSE_LEN,
+                              mockSerialPlatformTakeTx(TEST_PORT, tx,
+                                                       sizeof(tx)));
+
+        raw[0] = (uint16_t)(1200 + cycle);
+        (void)buildFrame(raw, frame);
+        mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
+        rxProcess();
+
+        TEST_ASSERT_EQUAL_UINT32(servoBefore + (uint32_t)cycle + 1u,
+                                 ibusSlaveServoCount);
+        TEST_ASSERT_TRUE(rxGetRuntimeState()->valid);
+        TEST_ASSERT_EQUAL_UINT16(raw[0], rxGetChannelValue(0u));
+    }
+}
+
+/*
+ * iNav rx/ibus.c:56,79: a gap greater than IBUS_FRAME_GAP (500 us) discards the
+ * partial frame position.  The stalled prefix must not consume the next valid
+ * servo frame.
+ */
+void test_stalled_partial_frame_is_discarded_after_frame_gap(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[IBUS_FRAME_LEN];
+    uint32_t servoBefore;
+
+    for (int i = 0; i < 16; i++) {
+        raw[i] = 1500u;
+    }
+    raw[0] = 1150u;
+    (void)buildFrame(raw, frame);
+
+    fakeClockSetUs(1000u);
+    servoBefore = ibusSlaveServoCount;
+    mockSerialPlatformQueueRx(TEST_PORT, frame, 10);
+    rxProcess();
+    TEST_ASSERT_EQUAL_UINT8(10, ibusSlaveDefaultState()->rxLen);
+
+    fakeClockSetUs(1501u);
+    mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
+    rxProcess();
+
+    TEST_ASSERT_EQUAL_UINT32(servoBefore + 1u, ibusSlaveServoCount);
+    TEST_ASSERT_TRUE(rxGetRuntimeState()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1150, rxGetChannelValue(0u));
+}
+
+/* The gap clears the partial buffer itself, not just a later resync. */
+void test_frame_gap_clears_partial_buffer(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[IBUS_FRAME_LEN];
+    uint8_t next = 0x20u;
+
+    for (int i = 0; i < 16; i++) {
+        raw[i] = 1500u;
+    }
+    (void)buildFrame(raw, frame);
+
+    fakeClockSetUs(1000u);
+    mockSerialPlatformQueueRx(TEST_PORT, frame, 10);
+    rxProcess();
+    TEST_ASSERT_EQUAL_UINT8(10, ibusSlaveDefaultState()->rxLen);
+
+    fakeClockSetUs(1501u);
+    mockSerialPlatformQueueRx(TEST_PORT, &next, 1);
+    rxProcess();
+    TEST_ASSERT_EQUAL_UINT8(1, ibusSlaveDefaultState()->rxLen);
+}
+
+/*
+ * Exactly 500 us is not "greater than 500 us": the partial bytes stay in the
+ * buffer and the existing length/checksum resynchronisation decodes the frame
+ * that follows.
+ */
+void test_partial_frame_within_gap_uses_existing_resync(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[IBUS_FRAME_LEN];
+    uint32_t servoBefore;
+
+    for (int i = 0; i < 16; i++) {
+        raw[i] = 1420u;
+    }
+    raw[0] = 1180u;
+    (void)buildFrame(raw, frame);
+
+    fakeClockSetUs(1000u);
+    servoBefore = ibusSlaveServoCount;
+    mockSerialPlatformQueueRx(TEST_PORT, frame, 10);
+    rxProcess();
+
+    fakeClockSetUs(1500u);
+    mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
+    rxProcess();
+
+    TEST_ASSERT_EQUAL_UINT32(servoBefore + 1u, ibusSlaveServoCount);
+    TEST_ASSERT_TRUE(rxGetRuntimeState()->valid);
+    TEST_ASSERT_EQUAL_UINT16(1180, rxGetChannelValue(0u));
+}
+
+/* Measurement refresh is owned by the RX service, not by IBUS_MASTER. */
+void test_ibus_telemetry_runs_from_rx_service_without_master(void)
+{
+    s_ibusTelemetryCalls = 0;
+    rxServiceIbus();
+    TEST_ASSERT_EQUAL_INT(1, s_ibusTelemetryCalls);
 }
 
 /*
@@ -501,7 +723,14 @@ int main(void)
     RUN_TEST(test_checksum_error_keeps_previous_frame);
     RUN_TEST(test_initial_state_is_invalid_with_sixteen_channels);
     RUN_TEST(test_two_ibus_instances_keep_independent_channels);
-    RUN_TEST(test_request_echo_before_servo_frame_is_discarded);
+    RUN_TEST(test_telemetry_response_then_servo_frame_parses_without_echo);
+    RUN_TEST(test_response_like_bytes_before_servo_frame_are_resynced);
+    RUN_TEST(test_partial_response_prefix_does_not_poison_parser);
+    RUN_TEST(test_servo_count_advances_across_repeated_telemetry_responses);
+    RUN_TEST(test_stalled_partial_frame_is_discarded_after_frame_gap);
+    RUN_TEST(test_frame_gap_clears_partial_buffer);
+    RUN_TEST(test_partial_frame_within_gap_uses_existing_resync);
+    RUN_TEST(test_ibus_telemetry_runs_from_rx_service_without_master);
     RUN_TEST(test_no_new_frame_times_out_in_generic_rx_layer);
     RUN_TEST(test_type_address_two_is_temperature);
     RUN_TEST(test_type_address_fifteen_is_speed_row);

@@ -1,10 +1,10 @@
 # Project authority settings.yaml (vendored copy for offline index checks)
 # Source: /home/felix/Downloads/inav/src/main/fc/settings.yaml
 # Source commit: 87c503bceda9fc6d2fdc1c7d10d43caeac06610b (2026-04-23)
-# The source CMakeLists declares project(INAV VERSION 8.0.0), but the tree has no
-# geozone code and is not the official tag. It is the authority for NON-GEOZONE
-# behaviour only; geozone citations resolve against the official tag copy.
-# Vendored: 2026-11-17 (Task 2, fc-control-config-geozone-remediation)
+# The source CMakeLists declares project(INAV VERSION 8.0.0). This file is a
+# historical snapshot used as a setting-name reference by the offline index
+# checker; it is not the official tag.
+# Vendored: 2026-11-17
 # SPDX-License-Identifier: GPL-3.0
 
 tables:

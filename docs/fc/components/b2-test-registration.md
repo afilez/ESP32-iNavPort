@@ -1,6 +1,6 @@
 # B2 — Test Registration
 
-Status: draft
+Status: implemented; current contract
 Layer: L0
 Milestone: V0
 Depends on: B1

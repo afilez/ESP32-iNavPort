@@ -7,8 +7,8 @@
  * this tree), so INPUT_MIXER_TRANSITION stays 0, and there is no camera-stab
  * gimbal source, so the two INPUT_GIMBAL_* slots stay 0.
  *
- * This tree is AETR: us[0] roll, us[1] pitch, us[2] throttle, us[3] yaw.
- * iNav's RPYT channel order must not be copied mechanically.
+ * Canonical order is iNav's AERT: us[0] roll, us[1] pitch, us[2] yaw,
+ * us[3] throttle (rx/rx.c:72 rcChannelLetters[] = "AERT").
  *
  * A setpoint with axesValid set already carries axis[0..2] in this +-500
  * command domain - controlComputeRcCommand() applied iNav's yaw negation
@@ -116,8 +116,8 @@ static void inputBuildRc(const rcChannels_t *rc)
 {
     input[INPUT_RC_ROLL] = inputRcDomain(rc, 0);
     input[INPUT_RC_PITCH] = inputRcDomain(rc, 1);
-    input[INPUT_RC_YAW] = inputRcDomain(rc, 3);
-    input[INPUT_RC_THROTTLE] = inputRcDomain(rc, 2);
+    input[INPUT_RC_YAW] = inputRcDomain(rc, RC_CHANNEL_YAW);
+    input[INPUT_RC_THROTTLE] = inputRcDomain(rc, RC_CHANNEL_THROTTLE);
 
     input[INPUT_RC_CH5] = inputRcDomain(rc, 4);
     input[INPUT_RC_CH6] = inputRcDomain(rc, 5);

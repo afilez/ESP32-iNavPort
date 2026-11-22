@@ -22,9 +22,9 @@
 #include <stdint.h>
 
 #include "control/motor_mixer.h"
-#include "nav/geozone.h"
 #include "nav/safehome.h"
 #include "osd/osd.h"
+#include "sensors/rangefinder.h"
 
 #define MAX_PROFILE_COUNT 3
 
@@ -43,9 +43,10 @@ extern systemConfig_t systemConfig;
  * Receiver input map and per-channel range, persisted as PG 44
  * (iNav PG_RX_CHANNEL_RANGE_CONFIG; see pg_registry.c).
  *
- * channelMap maps the app-visible channel position to the 1-based physical
- * receiver channel: channelMap[0] feeds roll, [1] pitch, [2] throttle, [3] yaw,
- * [4..7] aux 1..4.  The factory map is the identity {1..8}.
+ * channelMap is indexed in the canonical AERT order and maps each app-visible
+ * position to the 1-based raw receiver slot: channelMap[0] feeds roll,
+ * [1] pitch, [2] yaw, [3] throttle, [4..7] aux 1..4.  The factory map is the
+ * identity {1..8}.
  *
  * rxrangeMin/Max calibrate the raw pulse window of channel i onto the canonical
  * 1000..2000 us domain.  The factory values are the identity window.
@@ -188,7 +189,7 @@ extern gpsConfig_t gpsConfig;
 #define FW_APPROACH_STORAGE_BLOB_SIZE       255u
 
 /*
- * Sum of the 22 PG block payload widths.  Every term is a named macro so a
+ * Sum of the 19 PG block payload widths.  Every term is a named macro so a
  * width change in an owning header surfaces here as a compile error instead of
  * silently overrunning the container.
  */
@@ -202,10 +203,9 @@ extern gpsConfig_t gpsConfig;
      COMPASS_CONFIG_BLOB_SIZE + GPS_CONFIG_BLOB_SIZE +                        \
      RC_CONTROLS_CONFIG_BLOB_SIZE + OSD_LAYOUTS_BLOB_SIZE +                   \
      WAYPOINT_MISSION_STORAGE_BLOB_SIZE + FW_APPROACH_STORAGE_BLOB_SIZE +     \
-     GEOZONE_CONFIG_BLOB_SIZE + GEOZONES_BLOB_SIZE +                          \
-     GEOZONE_VERTICES_BLOB_SIZE + SAFEHOME_BLOB_SIZE)
+     SAFEHOME_BLOB_SIZE)
 
-_Static_assert(PG_BLOCK_BLOB_SIZE_TOTAL == 7116u,
+_Static_assert(PG_BLOCK_BLOB_SIZE_TOTAL == 4576u,
                "PG_BLOCK_BLOB_SIZE_TOTAL must match storage.c's frozen size");
 
 /* Wire encoding is memcpy of the padded instance; 0 means "no room". */
@@ -285,6 +285,10 @@ void gpsConfigResetToDefaults(void);
 size_t rcControlsConfigStorageBlob(uint8_t *out, size_t capacity);
 bool rcControlsConfigStorageLoad(const uint8_t *in, size_t length);
 void rcControlsConfigReset(void);
+
+/* iNav PG_RANGEFINDER_CONFIG (parameter_group_ids.h:96), reset from the C1
+ * parameters rangefinder_hardware and rangefinder_median_filter. */
+void rangefinderConfigReset(void);
 
 size_t osdLayoutsStorageBlob(uint8_t *out, size_t capacity);
 bool osdLayoutsStorageLoad(const uint8_t *in, size_t length);

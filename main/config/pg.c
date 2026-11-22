@@ -25,7 +25,6 @@
 #include "fc/legacy_config.h"
 #include "fc/rc_adjustments.h"
 #include "fc/rc_modes.h"
-#include "nav/geozone.h"
 #include "osd/osd.h"
 #include "sensors/battery.h"
 
@@ -42,10 +41,8 @@ motorProfile_t motorProfile;
 boardAlignment_t boardAlignment;
 compassConfig_t compassConfig;
 gpsConfig_t gpsConfig;
+rangefinderConfig_t rangefinderConfig;
 rcControlsConfig_t rcControlsConfig;
-geozone_config_t geoZoneConfig;
-geoZoneConfig_t geoZonesConfig[MAX_GEOZONES_IN_CONFIG];
-vertexConfig_t geoZoneVertices[MAX_VERTICES_IN_CONFIG];
 
 _Static_assert(SYSTEM_CONFIG_BLOB_SIZE == sizeof(systemConfig),
                "SYSTEM_CONFIG_BLOB_SIZE must follow systemConfig_t");
@@ -127,6 +124,19 @@ static const pidGainParam_t s_pidGainParams[] = {
     {"fw_p_level", 1, PID_LEVEL, PID_TERM_P},
     {"fw_i_level", 1, PID_LEVEL, PID_TERM_I},
     {"fw_d_level", 1, PID_LEVEL, PID_TERM_D},
+    /* iNav settings.yaml: nav_fw_pos_xy_* -> bank_fw.pid[PID_POS_XY],
+     * nav_fw_pos_z_* -> bank_fw.pid[PID_POS_Z],
+     * nav_fw_pos_hdg_* -> bank_fw.pid[PID_POS_HEADING]. */
+    {"nav_fw_pos_xy_p", 1, PID_POS_XY, PID_TERM_P},
+    {"nav_fw_pos_xy_i", 1, PID_POS_XY, PID_TERM_I},
+    {"nav_fw_pos_xy_d", 1, PID_POS_XY, PID_TERM_D},
+    {"nav_fw_pos_z_p", 1, PID_POS_Z, PID_TERM_P},
+    {"nav_fw_pos_z_i", 1, PID_POS_Z, PID_TERM_I},
+    {"nav_fw_pos_z_d", 1, PID_POS_Z, PID_TERM_D},
+    {"nav_fw_pos_z_ff", 1, PID_POS_Z, PID_TERM_FF},
+    {"nav_fw_pos_hdg_p", 1, PID_POS_HEADING, PID_TERM_P},
+    {"nav_fw_pos_hdg_i", 1, PID_POS_HEADING, PID_TERM_I},
+    {"nav_fw_pos_hdg_d", 1, PID_POS_HEADING, PID_TERM_D},
 };
 
 static int32_t paramOrDefault(const char *name, int32_t fallback)
@@ -187,8 +197,8 @@ static void pidProfileSetDefaults(pidProfile_t *profile)
     profile->bank_fw.pid[PID_HEADING] =
         (pidTerms_t){pidGainFromWire(60), 0, 0, 0};
     profile->bank_fw.pid[PID_POS_Z] =
-        (pidTerms_t){pidGainFromWire(40), pidGainFromWire(5),
-                     pidGainFromWire(10), 0};
+        (pidTerms_t){pidGainFromWire(30), pidGainFromWire(5),
+                     pidGainFromWire(10), pidGainFromWire(10)};
     profile->bank_fw.pid[PID_POS_XY] =
         (pidTerms_t){pidGainFromWire(75), pidGainFromWire(5),
                      pidGainFromWire(8), 0};
@@ -741,46 +751,14 @@ bool rcControlsConfigStorageLoad(const uint8_t *in, size_t length)
     return true;
 }
 
-/*
- * iNav 8.0.0 geozone reset templates (navigation_geozone.c:122-167).  The
- * official geoZonesConfig template names the two fields crosswise
- * (shape = GEOZONE_TYPE_EXCLUSIVE, type = GEOZONE_SHAPE_CIRCULAR); both
- * constants are zero, so the stored values are 0 either way.
- */
-void geoZoneConfigReset(void)
+/* iNav PG_RANGEFINDER_CONFIG (parameter_group_ids.h:96). */
+void rangefinderConfigReset(void)
 {
-    memset(&geoZoneConfig, 0, sizeof(geoZoneConfig));
-    geoZoneConfig.fenceDetectionDistance = 50000;
-    geoZoneConfig.avoidAltitudeRange = 5000;
-    geoZoneConfig.safeAltitudeDistance = 1000;
-    geoZoneConfig.nearestSafeHomeAsInclusivZone = false;
-    geoZoneConfig.copterFenceStopDistance = 15000;
-    geoZoneConfig.noWayHomeAction = NO_WAY_HOME_ACTION_RTH;
-}
-
-void geoZonesConfigReset(void)
-{
-    for (uint8_t i = 0; i < MAX_GEOZONES_IN_CONFIG; i++) {
-        memset(&geoZonesConfig[i], 0, sizeof(geoZonesConfig[i]));
-        geoZonesConfig[i].shape = GEOZONE_TYPE_EXCLUSIVE;
-        geoZonesConfig[i].type = GEOZONE_SHAPE_CIRCULAR;
-        geoZonesConfig[i].minAltitude = 0;
-        geoZonesConfig[i].maxAltitude = 0;
-        geoZonesConfig[i].isSealevelRef = false;
-        geoZonesConfig[i].fenceAction = GEOFENCE_ACTION_NONE;
-        geoZonesConfig[i].vertexCount = 0;
-    }
-}
-
-void geoZoneVerticesReset(void)
-{
-    for (uint8_t i = 0; i < MAX_VERTICES_IN_CONFIG; i++) {
-        memset(&geoZoneVertices[i], 0, sizeof(geoZoneVertices[i]));
-        geoZoneVertices[i].zoneId = -1;
-        geoZoneVertices[i].idx = 0;
-        geoZoneVertices[i].lat = 0;
-        geoZoneVertices[i].lon = 0;
-    }
+    rangefinderConfig.rangefinder_hardware =
+        (uint8_t)paramOrDefault("rangefinder_hardware",
+                                RANGEFINDER_NONE);
+    rangefinderConfig.use_median_filtering =
+        (uint8_t)paramOrDefault("rangefinder_median_filter", 0);
 }
 
 #define DEFINE_PG_BLOCK(name, instance, blobSize)                            \
@@ -878,10 +856,8 @@ void pgResetAll(void)
     boardAlignmentReset();
     compassConfigReset();
     gpsConfigReset();
+    rangefinderConfigReset();
     rcControlsConfigReset();
-    geoZoneConfigReset();
-    geoZonesConfigReset();
-    geoZoneVerticesReset();
     osdLayoutsReset();
 }
 

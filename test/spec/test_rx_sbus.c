@@ -8,6 +8,7 @@
 
 #include "unity.h"
 
+#include "config/pg.h"
 #include "config/port_config.h"
 #include "fake_uart.h"
 #include "mock_serial_platform.h"
@@ -20,6 +21,14 @@
 #define SBUS_FRAME_LEN 25
 
 static int32_t s_paramReceiver2Type;
+static rxInputConfig_t s_rxInput;
+
+/* S.BUS wire frames are A,E,T,R; map AETR so the result is canonical AERT. */
+const rxInputConfig_t *rxInputConfigGet(void)
+{
+    return &s_rxInput;
+}
+
 static int32_t s_paramProviderRx2 = PORT_PROVIDER_SBUS;
 
 bool paramGet(const char *name, int32_t *value)
@@ -101,6 +110,16 @@ void setUp(void)
     fakeClockSetMs(0);
     s_paramReceiver2Type = 0;
     s_paramProviderRx2 = PORT_PROVIDER_SBUS;
+    memset(&s_rxInput, 0, sizeof(s_rxInput));
+    for (uint8_t i = 0; i < RX_MAP_COUNT; i++) {
+        s_rxInput.channelMap[i] = (uint8_t)(i + 1u);
+    }
+    for (uint8_t i = 0; i < RX_RANGE_CHANNEL_COUNT; i++) {
+        s_rxInput.rxrangeMin[i] = 1000u;
+        s_rxInput.rxrangeMax[i] = 2000u;
+    }
+    s_rxInput.channelMap[2] = 4;
+    s_rxInput.channelMap[3] = 3;
     selectSbus(TEST_PORT, false);
 }
 
@@ -134,8 +153,8 @@ void test_frame_unpacks_eleven_bit_channels(void)
     TEST_ASSERT_EQUAL_UINT8(100, channels->linkQuality);
     TEST_ASSERT_EQUAL_UINT16(1000, channels->us[0]);
     TEST_ASSERT_EQUAL_UINT16(1500, channels->us[1]);
-    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[2]);
-    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[3]);
+    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[2]); /* yaw wire slot 4 */
+    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[3]); /* throttle wire slot 3 */
     TEST_ASSERT_EQUAL_UINT16(2000, channels->us[4]);
     TEST_ASSERT_EQUAL_UINT8(16, state->channelCount);
     TEST_ASSERT_TRUE(state->valid);
@@ -144,7 +163,7 @@ void test_frame_unpacks_eleven_bit_channels(void)
 /*
  * S.BUS wire values 0 and 2047 expand outside the default 885..2115 us pulse
  * window.  They must not be saturated to 1000/2000 before validity runs, so
- * the AETR channel holds, expires after 300 ms and recovers.
+ * the affected channel holds, expires after 300 ms and recovers.
  */
 void test_out_of_range_flight_pulse_is_held_then_expires_and_recovers(void)
 {

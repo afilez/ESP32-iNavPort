@@ -1,9 +1,8 @@
 /*
  * L0 control setpoint shared by the control, mixer and output layers.
- * Contract: docs/fc/v4-control.md section 3.1 (setpoint) and 3.2 (mode).
+ * Contract: docs/archive/fc/v4-control.md section 3.1 (setpoint) and 3.2 (mode).
  *
- * One domain for axis[] (control P2, plan fc-control-config-geozone-remediation
- * Task C2):
+ * One domain for axis[] (control P2, Task C2):
  *
  *   Field        Type           Unit/range                       Producer
  *   ----------------------------------------------------------------------

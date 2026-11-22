@@ -27,9 +27,9 @@ iNav 在 STM32 上对热点函数做 fastmem：链接时放 FLASH，启动/运�
    不建议为此关闭内存保护。
 4. **收益判断**：热点函数合计约 6.1 KB，小于 I-cache（C6 32 KB / S3 16 KB），
    250 Hz 采样与 100 Hz 控制下 fastmem 的吞吐收益有限，主要在抖动/确定性。
-5. **编译优化等级一项按用户判断暂不列入方案**；当前两个 target 都是
-   `CONFIG_COMPILER_OPTIMIZATION_DEBUG=y`（`-Og`，断言启用）。是否需要改动留待
-   板上调度耗时数据。
+5. **编译优化等级**：原 memo 按当时判断暂不列入；2026-11-18 用户决定改用
+   `-O2`，两个 target 已切到 `CONFIG_COMPILER_OPTIMIZATION_PERF=y`（断言仍启用）。
+   下文的 `-Og` 数字保留为历史基线；fastmem 仍暂不列入方案。
 
 ---
 
@@ -131,14 +131,15 @@ C6 的 441.5 KiB 与 `AGENTS.md` 的 SRAM 说明一致；S3 的 333.75 KiB 来�
 
 ---
 
-## 7. 编译优化等级（按用户判断暂不列入）
+## 7. 编译优化等级（2026-11-18 已切 O2）
 
-- 现状：两个 target 均为 `CONFIG_COMPILER_OPTIMIZATION_DEBUG=y`（`-Og`），
-  `CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE=y`。`-Og` 并非 `-O0`。
-- 用户判断：在单片机上选择 Debug 级别，优化等级意义不大，暂不列入方案。
+- 现状：两个 target 均为 `CONFIG_COMPILER_OPTIMIZATION_PERF=y`（`-O2`），
+  `CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE=y`；bootloader 仍为 `-Os`。
+- 历史：此前为 `DEBUG`（`-Og`），下面分路径判断是当时记录。
 - 分路径看：sensor 任务主耗时是 GY-87 的 400 kHz I2C 等待，与 `-O` 级别无关；
-  attitude/control 数学循环可能受优化等级影响，但当前无本项目实测数据支撑。
-- 结论：保留现状；是否调整留待板上调度耗时数据。
+  attitude/control 数学循环可能受优化等级影响，C6 台架已测到 control 从
+  `-Og` 的 17.0–17.3% 降到 `-O2` 的 12.6–12.9%（100 Hz，系统 56%）。
+- 结论：已切 O2；S3 只完成构建，运行时/台架仍待验证。fastmem 仍暂不列入方案。
 
 ---
 
