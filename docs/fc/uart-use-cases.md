@@ -28,7 +28,7 @@ the implementation.
 |---|---|---|---|---|---|
 | ESP32-C6 | 0 | `UART0` | GPIO16 TX / GPIO17 RX | full duplex | receiver link |
 | ESP32-C6 | 1 | `UART1` | GPIO6 TX / GPIO7 RX | full duplex | ESC, GNSS or second receiver |
-| ESP32-C6 | 3 | `LP UART` | GPIO5 TX / GPIO4 RX | full duplex | MSP airspeed input |
+| ESP32-C6 | 3 | `LP UART` | GPIO5 TX / GPIO4 RX | full duplex | factory default: MSP airspeed input; runtime-selectable |
 | STM32F401/F411 | 0 | `USART1` (`HAL_UART_NUM_0`) | PA9 TX / PA10 RX (AF7) | full duplex | MSP or receiver |
 | STM32F401/F411 | 1 | `USART2` (`HAL_UART_NUM_1`) | PA2 TX / PA3 RX (AF7) | full duplex | receiver or telemetry |
 
@@ -87,13 +87,16 @@ the runtime view from `serialConfig`:
 | `serial_port_1_baud` | I32 | 0, or 1200..5000000 | 0 = auto (target rate) |
 | `serial_port_2_baud` | I32 | 0, or 1200..5000000 | 0 = auto (target rate) |
 | `serialrx_provider` | U8 | 0 = CRSF, 1 = IBUS, 2 = SBUS | primary receiver protocol |
-| `serialrx_uart` | U8 | 0 or 1 | legacy fallback when no port carries `SERIAL_RX` |
+| `serialrx_uart` | U8 | 0..3, or 4 when no port carries `SERIAL_RX` | legacy hint; RX instances bind by ascending `PORT_FUNCTION_SERIAL_RX` identifier |
 
 `serialrx_provider` selects the primary provider. The optional second receiver
-uses `receiver2_type` and `serialrx_provider_rx2`; production targets keep
-`TARGET_MAX_RC_COUNT` at 1, so only the host tests exercise two independent
-instances. The LP UART is not the default receiver source; it carries the
-airspeed sensor.
+uses `receiver2_type` and `serialrx_provider_rx2`. The RX layer defaults
+`TARGET_MAX_RC_COUNT` to 1, but both current targets (`FC_C6_GY87`,
+`FC_S3_GY87`) set it to 2, so both instances are polled and selection takes
+over after the 200 ms anti-flap window. The 2026-11-22 bench report had
+UART0 = IBUS and UART1 = CRSF, with either receiver taking over when the other
+disconnected — a bench observation, not HIL or oscilloscope proof. The LP UART
+is not the default receiver source; it carries the airspeed sensor.
 
 Telemetry is not a separate function. CRSF and IBUS telemetry is in-band on the
 receiver link and costs no extra port. A separate downlink would have to spend
@@ -111,7 +114,7 @@ count, not a disabled feature in the image.
 |---|---|---|---|
 | UART0 | 2 `SERIAL_RX` | receiver: CRSF, IBUS or SBUS | 420000 / 115200 / 100000 |
 | UART1 | 3 `IBUS_MASTER` or 0 `NONE` | ESC chain, or spare for a separate telemetry downlink | 115200 / 0 |
-| LP UART | 1 `MSP` | MSP airspeed input | 115200 |
+| LP UART | 1 `MSP` | factory default: MSP airspeed input; runtime-selectable | 115200 |
 
 Lost: the second receiver, GNSS/navigation, and a spare full-duplex port when
 UART1 carries the ESC chain. CRSF and IBUS telemetry is in-band on UART0, so
@@ -132,18 +135,23 @@ The accessory-master row is a deployment option: bind UART1 to `IBUS_MASTER`
 |---|---|---|---|
 | UART0 | 2 `SERIAL_RX` | primary receiver | provider rate |
 | UART1 | 2 `SERIAL_RX` | secondary receiver | provider rate |
-| LP UART | 1 `MSP` | MSP airspeed input | 115200 |
+| LP UART | 1 `MSP` | factory default: MSP airspeed input; runtime-selectable | 115200 |
 
-Lost: GNSS/navigation, the ESC chain, a dedicated telemetry port, and hot
-failover between the two receivers. Both receivers must use the same provider.
-The selected receiver is polled; the other is a cold spare. Telemetry, if used,
-is in-band on the selected receiver link.
+Lost: GNSS/navigation, the ESC chain and a dedicated telemetry port. Both
+receivers must use the same provider. The primary is selected and the back-up
+is polled; selection takes over after the 200 ms anti-flap window. The
+2026-11-22 bench report had UART0 = IBUS and UART1 = CRSF, and either receiver
+took over when the other disconnected; HIL and oscilloscope validation are still
+pending. Telemetry, if used, is in-band on the selected receiver link.
 
-The current validator admits a duplicate `SERIAL_RX` only on a target that
-binds a second receiver-class port (`TARGET_CRSF_ESC_PORT >= 0`, e.g. the CRSF2
-image). On the IBUS2 image UART1 is the ESC master, so the same parameter set
-is rejected with "Duplicate SERIAL_RX". That is a target-binding check, not a
-missing receiver driver.
+The validator accepts a duplicate `SERIAL_RX`: `duplicateIsAllowed()` in
+`port_config.c` allows a repeated `PORT_FUNCTION_SERIAL_RX` on any ports, so
+this profile is not rejected by the duplicate rule. The remaining limitation is
+the port/row table: UART2 has no serial row (`serialPortToRow(2)` returns `-1`),
+so it cannot be bound, while the LP UART row exists in the table (it is absent
+on S3, which has no LP UART). A target with two usable rows — `FC_C6_GY87` has
+UART0/UART1/LP UART — can therefore carry the primary and the back-up receiver.
+That is a port-table check, not a missing receiver driver.
 
 ### Profile C — single receiver, GNSS, airspeed
 
@@ -151,7 +159,7 @@ missing receiver driver.
 |---|---|---|---|
 | UART0 | 2 `SERIAL_RX` | receiver: CRSF, IBUS or SBUS | 420000 / 115200 / 100000 |
 | UART1 | 4 `GNSS` | NMEA in, UBX configuration out | 9600 8N1 |
-| LP UART | 1 `MSP` | MSP airspeed input | 115200 |
+| LP UART | 1 `MSP` | factory default: MSP airspeed input; runtime-selectable | 115200 |
 
 Lost: the telemetry feed, the ESC chain, the second receiver, and the spare
 port. UART1 is spent on GNSS. A CRSF receiver can still carry telemetry
@@ -167,7 +175,7 @@ in-band, but this profile does not provision a telemetry feed.
 | `serial_port_1_baud` | 115200 or 0 | 420000 | 9600 |
 | LP UART (port 3, runtime) | MSP | MSP | MSP |
 | `serialrx_provider` | 0 / 1 / 2 | 0 (CRSF) | 0 / 1 / 2 |
-| `serialrx_uart` | 0 | 0 (primary) or 1 (secondary) | 0 |
+| `serialrx_uart` | 0 | 0 (legacy hint) | 0 |
 
 ## 4. Why a profile change is not a rebuild
 
@@ -204,18 +212,23 @@ supported way to disable it.
 
 ## 5. What is genuinely impossible
 
-Two things are hardware or boot-configuration facts, not missing code:
+Two constraints that are configuration or behaviour facts, not missing code:
 
-1. **Automatic primary/secondary receiver failover.** Production images keep
-   `TARGET_MAX_RC_COUNT` at 1, so only one receiver instance is polled. A
-   committed serial-table change can rebind the provider/port at runtime while
-   disarmed (the commit hook re-runs `rxApplyConfig`/`rxInit`), but that is a
-   deliberate rebind, not autonomous failover. Two independent instances are
-   exercised only by the host tests and by targets that raise the limit.
+1. **A rebind without a second configured instance.** The RX layer defaults
+   `TARGET_MAX_RC_COUNT` to 1, but both current targets set it to 2, so two
+   receiver instances are polled and selection takes over after the 200 ms
+   anti-flap window. The 2026-11-22 bench report had UART0 = IBUS and
+   UART1 = CRSF, and either receiver took over when the other disconnected (a
+   bench observation; HIL and oscilloscope validation are still pending). What
+   remains non-automatic is rebinding a port when only one instance is
+   configured: a committed serial-table change can rebind the provider/port at
+   runtime while disarmed (the commit hook re-runs `rxApplyConfig`/`rxInit`),
+   but that is a deliberate rebind, not failover.
 2. **A fourth full-duplex port on ESP32-C6.** The chip exposes UART0, UART1 and
-   the LP UART. The LP UART has only the GPIO4 receive pad wired and its TX is
-   disabled, so there is no third full-duplex pair. A fourth full-duplex link
-   needs another MCU, an external UART, or a mux that shares an existing port.
+   the LP UART, and `FC_C6_GY87` claims all three: `TARGET_LP_UART_TX` is `5`
+   and `TARGET_LP_UART_TX_ENABLE` is `1`, so the LP UART is a full-duplex pair
+   on GPIO4/GPIO5. A fourth full-duplex link needs another MCU, an external
+   UART, or a mux that shares an existing port.
 
 ## 6. Verification status
 
@@ -224,7 +237,7 @@ Two things are hardware or boot-configuration facts, not missing code:
 | A — IBUS 115200 + IBUS ESC | historical bench evidence | Earlier IBUS bridge bench run (target since removed); not reproducible with the `FC_C6_GY87` default |
 | A — CRSF 420000 | verified with host injector | `tools/crsf_host` on a CH340 at 420000; occasional CRC errors, valid frames still decode |
 | A — SBUS 100000 inverted | host-test only | `test_rx_sbus`; no hardware capture; external inverter required |
-| B — two receivers | unverified | parameter set only; needs a target that admits a second receiver-class port |
+| B — two receivers | bench-observed 2026-11-22 | UART0 = IBUS and UART1 = CRSF; either receiver took over when the other disconnected; HIL and oscilloscope pending |
 | C — GNSS NMEA | unverified | parameter set only; GNSS role not yet exercised on the C6 PWM images |
 
 The receiver provider selection and the `rxInit` binding are described in

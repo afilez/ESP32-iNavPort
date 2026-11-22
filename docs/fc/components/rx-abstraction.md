@@ -32,8 +32,15 @@ on that instance's runtime (iNav 7.1.0-RC1 `src/main/rx/rx.c:183-265`).
 - Run up to two receiver instances, optionally the same protocol, with the
   local fork's priority, failsafe-channel window and 200 ms anti-flap rule.
 - Clamp channel reads and report an index beyond the published count as 0.
-- Keep AETR on channel indices 0..3 and map auxiliary index `N` onto channel
-  `NON_AUX_CHANNEL_COUNT + N`.
+- Keep the canonical AERT order on channel indices 0..3 and map auxiliary
+  index `N` onto channel `NON_AUX_CHANNEL_COUNT + N`.
+
+The pump rate is not uniform. `rxProcess()` is called from the 100 Hz `control`
+slot (`main/fc_main.c`), and that call is what drains every open instance's
+UART and refreshes the snapshot. `rxServiceIbus()` is a separate conditional
+1 kHz task (scheduler slot `rx-ibus`, registered at boot only when an IBUS RX
+port is active) that polls the IBUS slave decoder and the IBUS telemetry
+output.
 
 ## 3. Interface
 
@@ -69,7 +76,7 @@ above 2000 us read as 2000, and an index at or beyond the published channel
 count reads as 0. `rxGetChannels()` and `rxGetRuntimeState()` never return
 `NULL`.
 
-`NON_AUX_CHANNEL_COUNT` is 4. AETR occupy channel indices 0..3; auxiliary
+`NON_AUX_CHANNEL_COUNT` is 4. AERT occupy channel indices 0..3; auxiliary
 channel `N` (0-based) is channel `NON_AUX_CHANNEL_COUNT + N`, so aux 0 is
 channel 4.
 
@@ -323,10 +330,9 @@ indirectly by the leading-noise test.
   after another 200 ms proves neither instance was reset.
 - Two S.BUS instances decode 1000 us and 2000 us frames on separate ports and
   swap the published snapshot on takeover/return.
-- Not yet covered: any hardware or HIL run of the two-instance path, a real
-  dual-receiver bench, the iBUS shared-decoder limitation, the (absent)
-  failsafe min/max window settings, and the CRSF bad-CRC drop at the rx layer.
-  These remain bench/follow-up items.
+- Not yet covered: any HIL or oscilloscope run of the two-instance path, the
+  iBUS shared-decoder limitation, the (absent) failsafe min/max window settings,
+  and the CRSF bad-CRC drop at the rx layer. These remain bench/follow-up items.
 
 ## 9. Open questions
 
@@ -337,6 +343,12 @@ indirectly by the leading-noise test.
 | 3 | Can the LP UART (port 3) sustain a given SBUS/CRSF stream once accepted as a runtime serial receiver | runtime open/throughput decides, no config ban |
 | 4 | Should `auxChannelIndex > 11` be an error rather than a silent 0 read | silent 0 |
 | 5 | Should a receiver-invalid snapshot also zero `linkQuality`, or keep the last value | keep last value |
+
+Bench note for question 3 (2026-11-22, bench report — not a code guarantee): the
+bench ran UART0 = IBUS receiver, UART1 = CRSF receiver and LP UART = GNSS, all
+three decoding, with dual-receiver failover working: either receiver took over
+after the other dropped. The LP UART at CRSF 420000 baud is still unmeasured and
+LP ring/FIFO throughput is still unproven, so question 3 stays open.
 
 ## Runtime binding (r72)
 
@@ -359,9 +371,11 @@ stub. `receiver_type` gates the primary serial instance exactly as iNav's
 second instance as before. This keeps the parameter, storage and port-config
 owners untouched.
 
-Known integration gap: `port_config.c` still rejects two `SERIAL_RX` ports
-unless one of them is `TARGET_CRSF_ESC_PORT`. The CRSF2_PWM target exposes its
-second RX port through that rule, so the two-instance path is usable there. A
-generic target needs a follow-up port-config change
-before a second `SERIAL_RX` port can be written through the `serial` CLI; r73
-does not claim that path.
+Remaining integration limitation (port/row table, not the duplicate rule):
+`duplicateIsAllowed()` in `port_config.c` allows repeated
+`PORT_FUNCTION_SERIAL_RX`, so two `SERIAL_RX` ports pass validation. What still
+limits a second receiver is the port/row table: UART2 has no serial row
+(`serialPortToRow(2)` returns `-1`), so it cannot be bound at all, and the LP
+UART row exists in the table but S3 has no LP UART peripheral. The two-instance
+path is therefore usable on `FC_C6_GY87` (UART0/UART1/LP UART rows) but not on a
+target that would have to reach UART2. r73 does not claim the S3 UART2 path.

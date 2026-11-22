@@ -66,7 +66,7 @@ sensor_converter/              # 项目根
 | 通道抽象/输出 | `main/rc/` | 协议源 → `rcChannels_t` → PWM/ARM/failsafe |
 | UART管理 | `main/uart/uart_manager.*` | 平台条件编译 |
 | TARGET 绑定 | `main/target_config.h`, `main/targets/`, `main/Kconfig.projbuild` | 端口/协议/引脚/波特率 |
-| LP UART | `esp32c6/lp_uart_msp.*`, `esp32c6/lp_core/` | LP core 程序 + 共享环形缓冲 |
+| LP UART | `esp32c6/hal_lp_uart.*`, `esp32c6/lp_core/` | LP core 程序 + 共享环形缓冲 |
 | IBUS 上位机 | `tools/ibus_host/` | 主机扫描/轮询，协议见 `ibus_protocol.py` |
 | CRSF 上位机 | `tools/crsf_host/` | 发送 0x16 通道帧，解析 0x0A 空速遥测 |
 | 平台抽象 | `hw/` | hal_uart.h (接口), platform.h (宏) |
@@ -126,7 +126,7 @@ esp32c6/hal_uart.c (ESP-IDF)  ←  esp32s3/hal_uart.c (ESP-IDF)  ←  stm32f401/
 ## PORT MODEL
 - 端口是资源（0..3），只有角色（传感器输入/接收机输出）与能力画像
 - 协议是独立驱动模块；TARGET 只提供引脚、能力与默认绑定，协议绑定在运行时配置
-- `FC_C6_GY87`：UART0 = 接收机 CRSF（420000，GPIO16/17），UART1 = GNSS（9600，GPIO6/7），ADC 电压/电流 = GPIO0/1（ADC1_CH0/CH1），LP UART = 逻辑端口 3（默认 MSP 空速，双工 RX/TX GPIO4/5，`TARGET_LP_UART_TX_ENABLE=1`），I2C GPIO2/3（400 kHz），PWM 候选 9 路（GPIO20/19/18/14/9/0/1/6/7；ADC/UART1 活跃时基准 5 路）
+- `FC_C6_GY87`：UART0 = 接收机 CRSF（420000，GPIO16/17），UART1 = GNSS（9600，GPIO6/7），ADC 电压/电流 = GPIO0/1（ADC1_CH0/CH1），LP UART = 逻辑端口 3（资源；出厂默认绑定 MSP 空速，双工 RX/TX GPIO4/5，`TARGET_LP_UART_TX_ENABLE=1`；运行时任意绑定），I2C GPIO2/3（400 kHz），PWM 候选 9 路（GPIO20/19/18/14/9/0/1/6/7；ADC/UART1 活跃时基准 5 路）
 - `FC_S3_GY87`：UART0 = 接收机 CRSF（420000，TX GPIO43 / RX GPIO44），UART1 = GNSS（9600，TX GPIO1 / RX GPIO2），I2C SCL GPIO3 / SDA GPIO4（400 kHz），UART2 = MSP 空速（115200，TX GPIO5 / RX GPIO6），7 路 PWM（GPIO9/10/11/12/13/8/7），WS2812 GPIO48，无独立状态 LED，无 LP UART
 - S3 右侧排针除电源外为 GPIO13..8，其中 GPIO8..13 与左侧第 9 针 GPIO7 组成 7 路 PWM；背面预留焊盘不参与当前绑定
 - `TARGET_LP_UART_TX` 表达能力：LP IO MUX TX 焊盘存在且可配置时为引脚号（C6 为 GPIO5），`-1` 仅表示板级无此焊盘或不可配置；是否默认请求由 `TARGET_LP_UART_TX_ENABLE`（0/1，默认 0）决定，本 TARGET 为 1

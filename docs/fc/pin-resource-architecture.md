@@ -241,7 +241,7 @@ tracked by the resource/PWM layer.
 
 The C6 LP UART has fixed LP IO MUX pads: RX=GPIO4, TX=GPIO5 (RTS=GPIO2,
 CTS=GPIO3). See `docs/hardware_design.md` "Pin facts (chip level)" and
-`esp32c6/lp_uart_msp.c`.
+`esp32c6/hal_lp_uart.c`.
 
 Case A — airspeed sensor, receive-only default:
 
@@ -251,7 +251,7 @@ TARGET_LP_UART_TX_ENABLE 0    /* default request: do not claim it */
 TARGET_OUTPUT_SLOTS      ... 5 ... /* GPIO5 stays a default PWM request */
 ```
 
-`lp_uart_msp.c` computes `tx_io_num = -1`, so the LP UART configures only RX.
+`hal_lp_uart.c` computes `tx_io_num = -1`, so the LP UART configures only RX.
 `resource 5` reports the PWM owner (or FREE), never `SERIAL3 UART TX`.
 
 Case B — duplex request on the same board:
@@ -262,7 +262,7 @@ TARGET_LP_UART_TX_ENABLE 1    /* new functional request */
 ```
 
 The allocator must mark the GPIO5 PWM slot unavailable because UART outranks
-the servo mixer; later slots keep their pins. `lp_uart_msp.c` passes `tx_io_num = 5`, and `resource 5` reports
+the servo mixer; later slots keep their pins. `hal_lp_uart.c` passes `tx_io_num = 5`, and `resource 5` reports
 `SERIAL3 UART TX`. The target header does not change, because the pad did not
 change.
 
@@ -280,7 +280,7 @@ target is in this case.
 ### 5.1 Stage D/E status
 
 - `pinPlanRefresh()`/`pinPlanGet()` are wired into the platform UART paths
-  (`main/uart/uart_manager.c`, including `esp32c6/lp_uart_msp.c`) and the PWM
+  (`main/uart/uart_manager.c`, including `esp32c6/hal_lp_uart.c`) and the PWM
   consumer (`main/pwm/pwm_output.c`, used by `main/rc/rc_output.c`). `port_config`
   commits refresh the plan and reject a configuration the allocator cannot
   satisfy.
@@ -307,9 +307,12 @@ target is in this case.
   fail PWM init.  Writes to a hole are harmless no-ops.
 - The dynamic PWM pool remains disabled (`RC_OUTPUT_DYNAMIC_POOL` is 0); no
   consumer appends, compacts or reindexes slots.
-- LP UART TX is still receive-only in software: `lpMspInitPins()` can leave
-  TX unconfigured (`txPin < 0`), but no LP TX write path is implemented or
-  claimed.
+- LP UART TX is implemented but not bench-verified: `lpUartInitPins()` can leave
+  TX unconfigured (`txPin < 0`); when the pad is claimed,
+  `lpUartWrite()`/`lpUartTryWrite()` enqueue into the 512-byte LP TX ring, the
+  LP core drains it into the LP UART FIFO, and `lpUartWaitTxDone()` observes
+  ring drain. There is no wire-level TX-done observation and no bench run at
+  420000 baud.
 - `targetPinResource_t` and its `pinResource*` compatibility helpers still
   exist for old consumers; they are not the plan and must not be treated as
   the allocation result.
@@ -320,7 +323,7 @@ target is in this case.
 |---|---|---|---|
 | LP UART TX pad | `TARGET_LP_UART_TX` in `main/targets/*.h` | used to be `-1` with comment "GPIO5 is PWM4" | now `5` = capability; `TARGET_LP_UART_TX_ENABLE` = request |
 | LP UART TX claim | `main/cli/console.c` `resourceClaimPin()` | claimed the pin whenever `TARGET_LP_UART_TX >= 0` | now gated by `TARGET_LP_UART_TX_ENABLE` |
-| LP UART driver | `esp32c6/lp_uart_msp.c` | passed `TARGET_LP_UART_TX` straight to the driver | now gated by `TARGET_LP_UART_TX_ENABLE` |
+| LP UART driver | `esp32c6/hal_lp_uart.c` | passed `TARGET_LP_UART_TX` straight to the driver | now gated by `TARGET_LP_UART_TX_ENABLE` |
 | Pin resource table | `targetPinResource_t` + `port_config` helpers (`pinResourcePwmPins`, `pinResourcePinAvailable`) | table mixes capability, active-resource state and PWM reclaim; currently compiled out (`PIN_RESOURCE_TABLE_AVAILABLE 0`) | compatibility only; `pin_plan` is the allocator |
 | UART platform layer | `main/uart/uart_manager.c` reads `TARGET_PORTn_*` / `TARGET_LP_UART_*` | target macros are capability/fallback after the plan is valid | implemented: plan-first, macro fallback |
 | PWM default | `main/pwm/output_slot.c` + `TARGET_OUTPUT_SLOTS` | a default request is stored where capability is sometimes expected | keep as the default request; allocator consumes it |
@@ -328,8 +331,10 @@ target is in this case.
 
 ## 7. Remaining gaps
 
-- LP UART TX software write is still unsupported; the capability/request split
-  exists, but there is no LP TX write path.
+- LP UART TX software write exists but is not bench-verified; the
+  capability/request split is in place, and the write path
+  (`lpUartWrite()`/`lpUartTryWrite()` -> 512-byte LP TX ring -> LP core -> LP
+  UART FIFO) has no bench run and no wire-level TX-done evidence.
 - PWM uses a fixed candidate slot table; a slot that loses its pin stays `-1`
   and is not replaced.  The plan does not track timer groups: `halPwmInit()`
   reports a timer/frequency-group shortage as an init failure because the

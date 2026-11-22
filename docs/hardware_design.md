@@ -65,7 +65,7 @@ pin budget".
 | UART0 | Receiver CRSF | TX GPIO16, RX GPIO17 | full duplex, 420000 |
 | UART1 | GNSS | TX GPIO6, RX GPIO7 | full duplex, 9600 |
 | ADC | Battery voltage / current | ADC input 1 GPIO0, input 2 GPIO1 | ADC1_CH0/ADC1_CH1, 12-bit, 12 dB |
-| LP UART | MSP airspeed sensor | TX GPIO5, RX GPIO4 | full duplex, 115200 |
+| LP UART | resource port 3 (factory default: MSP airspeed) | TX GPIO5, RX GPIO4 | full duplex, runtime-selectable |
 | I2C | GY-87 IMU / baro / compass | SCL GPIO2, SDA GPIO3 | 400 kHz |
 | PWM 0..8 (candidates) | Actuator output | GPIO20, 19, 18, 14, 9, 0, 1, 6, 7 | 50 Hz, pulse range configurable; 0/1/6/7 only when their UART/ADC functions are not active |
 
@@ -76,7 +76,7 @@ pin budget".
 - `TARGET_LP_UART_TX_ENABLE=1` claims GPIO5 as the LP UART TX pad, so the LP
   path is dual-duplex.
 - The LP UART is read by the LP core: the LP program copies received bytes into
-  an LP SRAM ring buffer, and the HP core drains it through `lpMspRead()`.
+  an LP SRAM ring buffer, and the HP core drains it through `lpUartRead()`.
 - GPIO4/GPIO5 are MTMS/MTDI strapping pins; they are sampled at reset, so the
   sensor idle level and any external pull must match the board's strapping
   requirement (see the board schematic and Datasheet Section 2.3.5).
@@ -118,7 +118,7 @@ read-only mirrors for `get`/`dump`/MSP settings. Port 3 (LP UART) is an
 ordinary runtime port whose factory default is the MSP airspeed input. Opens
 go through
 `main/uart/serial_port.c` and the platform `serialPlatformOpen/Close`
-(`uart_manager`); the LP path always uses `lpMspInit`/`lpMspRead`, never
+(`uart_manager`); the LP path always uses `lpUartInitPins`/`lpUartRead`, never
 `uart_driver_install`. CLI edits are RAM-only until `save`. Storage version 31
 is the only accepted container; every other version is rejected wholesale and
 the parameter table, PG blocks and serial block return to compiled defaults

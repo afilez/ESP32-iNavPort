@@ -3,7 +3,7 @@
 ## OVERVIEW
 UART 管理层负责双平台 (ESP32-C6 / STM32F401) 的平台相关 UART 操作。
 `uart_manager.c` 包含完整的双平台实现。
-端口是资源，协议在构建期绑定；端口模型见 `docs/hardware_design.md`。
+端口是资源，协议在运行时绑定；端口模型见 `docs/hardware_design.md`。
 
 ## STRUCTURE
 ```
@@ -26,7 +26,8 @@ uart/
 
 ## IBUS2 端口 API
 - `uartWriteIBUSPort(port, data, len)` / `uartReadIBUSPort(port, buf, maxLen,
-  timeoutMs)` 只接受端口 0/1，非法端口返回 0。
+  timeoutMs)` 接受端口 0/1，并在 C6 上额外接受 LP UART（逻辑端口 3）；
+  不存在的端口返回 0。
 - 写操作非阻塞：ESP32 实现只调用 `uart_write_bytes()`，不等待 TX done，
   因此从站能在同一主循环拍内应答。
 - IBUS2 的 UART0/UART1 均配置 256 字节 TX 缓冲；`initUartPort()` 新增
@@ -41,14 +42,14 @@ uart/
 |---------|-------|---------|
 | ESP32-C6 | ESP-IDF driver/uart.h | `uart_param_config()`, `uart_driver_install()` |
 | STM32 | `hal_uart.h` | `halUartWrite()`, `halUartRead()` |
-| 端口号 | `0..2`，与协议解耦 | 绑定由构建期配置决定 |
+| 端口号 | `0..3`，与协议解耦 | 0/1 = HP UART；2 = 平台相关（C6 无此口，S3 为 HP UART2 且无 serial row）；3 = C6 LP UART |
 
 ## CRITICAL RULES
 - **半双工**: 半双工是协议/通讯方式，不是单线物理或芯片原生模式；配置必须接受并传递，普通全双工 UART 可用软件回显/转向实现。见 `docs/fc/uart-half-duplex-design.md`
 - **入口点**: `uartInit()` 按 TARGET 绑定初始化端口；未绑定的协议访问器返回 0
 - **写操作**: `uartWrite*()` 返回写入字节数
 - **读操作**: `uartRead*()` 返回读取字节数或 0 (错误/超时)
-- **端口模型**: 0..2 均为业务口；TARGET 只给默认绑定，协议绑定属运行期配置
-- **当前实现状态**: `FC_C6_GY87` 使用 UART0（接收机 CRSF，420000）、UART1（GNSS，9600）+ LP UART（MSP RX，115200）；STM32 平台源码保留但没有 target selector
-- **控制台**: 仅 debug 构建存在，不占业务端口；本实例走 USB Serial/JTAG
+- **端口模型**: 逻辑端口 0..3 均为业务口（0/1 = HP UART；2 = 平台相关：C6 无此口，S3 为 HP UART2 且无 serial row；3 = C6 LP UART）；TARGET 只给默认绑定，协议绑定属运行期配置
+- **当前实现状态**: `FC_C6_GY87` 使用 UART0、UART1 + LP UART（逻辑端口 3，出厂默认 MSP RX 115200，运行时可绑定任意受支持功能）；STM32 平台源码保留但没有 target selector
+- **控制台**: 由 `fcMain()` 无条件初始化，走 USB Serial/JTAG，不占业务端口；与优化等级（当前 `-O2`）无关
 - **平台切换**: 通过 `#ifdef TARGET_ESP32C6` / `#elif defined(TARGET_STM32F401)` 条件编译
