@@ -203,12 +203,12 @@ void test_frame_passes_microseconds_through(void)
     TEST_ASSERT_TRUE(channels->valid);
     TEST_ASSERT_EQUAL_UINT8(16, channels->count);
     TEST_ASSERT_EQUAL_UINT32(500, channels->lastUpdateMs);
-    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[0]);
-    TEST_ASSERT_EQUAL_UINT16(1100, channels->us[1]);
-    TEST_ASSERT_EQUAL_UINT16(1900, channels->us[2]); /* yaw wire slot 4 */
-    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[3]); /* throttle wire slot 3 */
-    TEST_ASSERT_EQUAL_UINT16(1057, channels->us[14]);
-    TEST_ASSERT_EQUAL_UINT16(1100, channels->us[15]);
+    TEST_ASSERT_EQUAL_UINT16(1000, channels->channel[0].data);
+    TEST_ASSERT_EQUAL_UINT16(1100, channels->channel[1].data);
+    TEST_ASSERT_EQUAL_UINT16(1900, channels->channel[2].data); /* yaw wire slot 4 */
+    TEST_ASSERT_EQUAL_UINT16(2000, channels->channel[3].data); /* throttle wire slot 3 */
+    TEST_ASSERT_EQUAL_UINT16(1057, channels->channel[14].data);
+    TEST_ASSERT_EQUAL_UINT16(1100, channels->channel[15].data);
     TEST_ASSERT_EQUAL_UINT16(1000, rxGetChannelValue(0u));
     TEST_ASSERT_EQUAL_UINT16(1900, rxGetChannelValue(RC_CHANNEL_YAW));
     TEST_ASSERT_EQUAL_UINT16(2000, rxGetChannelValue(RC_CHANNEL_THROTTLE));
@@ -238,8 +238,8 @@ void test_out_of_range_flight_pulse_is_held_then_expires_and_recovers(void)
     rxProcess();
     channels = rxGetChannels();
     TEST_ASSERT_TRUE(channels->valid);
-    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[0]);
-    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[1]);
+    TEST_ASSERT_EQUAL_UINT16(1000, channels->channel[0].data);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->channel[1].data);
 
     raw[0] = 2200u;
     raw[1] = 0u;
@@ -249,8 +249,8 @@ void test_out_of_range_flight_pulse_is_held_then_expires_and_recovers(void)
     rxProcess();
     channels = rxGetChannels();
     TEST_ASSERT_TRUE(channels->valid);
-    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[0]);
-    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[1]);
+    TEST_ASSERT_EQUAL_UINT16(1000, channels->channel[0].data);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->channel[1].data);
 
     fakeClockSetMs(250);
     (void)buildFrame(raw, frame);
@@ -273,8 +273,8 @@ void test_out_of_range_flight_pulse_is_held_then_expires_and_recovers(void)
     rxProcess();
     channels = rxGetChannels();
     TEST_ASSERT_TRUE(channels->valid);
-    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[0]);
-    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[1]);
+    TEST_ASSERT_EQUAL_UINT16(1000, channels->channel[0].data);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->channel[1].data);
 }
 
 void test_fragmented_frame_is_reassembled(void)
@@ -324,7 +324,8 @@ void test_initial_state_is_invalid_with_sixteen_channels(void)
 {
     TEST_ASSERT_FALSE(rxGetRuntimeState()->valid);
     TEST_ASSERT_EQUAL_UINT8(16, rxGetRuntimeState()->channelCount);
-    TEST_ASSERT_EQUAL_UINT16(1000, rxGetChannelValue(0u));
+    /* Before the first frame iNav publishes the centred default, not 0. */
+    TEST_ASSERT_EQUAL_UINT16(1500, rxGetChannelValue(0u));
 }
 
 /*

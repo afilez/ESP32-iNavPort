@@ -210,7 +210,7 @@ void fwApplyThrottle(int16_t pitchCorrectionDdeg, uint16_t navFlags,
         const rcChannels_t *rc = rxGetChannels != NULL ? rxGetChannels() : NULL;
 
         if (rc != NULL && rc->count > RC_CHANNEL_THROTTLE) {
-            int32_t manual = rc->us[RC_CHANNEL_THROTTLE];
+            int32_t manual = rc->channel[RC_CHANNEL_THROTTLE].data;
 
             if (manual < 1950) {
                 if (manual > cruise) {

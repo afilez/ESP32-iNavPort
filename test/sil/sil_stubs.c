@@ -81,7 +81,7 @@ const rcChannels_t *fcBridgeGetChannels(void)
     memset(&s_rc, 0, sizeof(s_rc));
     s_rc.count = row->count;
     for (uint8_t i = 0; i < row->count && i < RC_CHANNEL_COUNT; i++) {
-        s_rc.us[i] = row->us[i];
+        s_rc.channel[i].data = row->us[i];
     }
     s_rc.valid = true;
     s_rc.lastUpdateMs = silClockStartMs() + row->timeMs;
@@ -154,11 +154,11 @@ uint16_t rxGetChannelValue(uint8_t channel)
     if (rc == NULL || channel >= rc->count) {
         return 0;
     }
-    if (rc->us[channel] < RC_CHANNEL_MIN_US ||
-        rc->us[channel] > RC_CHANNEL_MAX_US) {
+    if (rc->channel[channel].data < RC_CHANNEL_MIN_US ||
+        rc->channel[channel].data > RC_CHANNEL_MAX_US) {
         return 0;
     }
-    return rc->us[channel];
+    return rc->channel[channel].data;
 }
 
 uint16_t rxConfigMincheck(void)

@@ -215,12 +215,12 @@ void processRcAdjustments(const rcChannels_t *rc, uint32_t nowUs)
             continue;
         }
 
-        if (!rangeActive(rc->us[auxChannel], &window)) {
+        if (!rangeActive(rc->channel[auxChannel].data, &window)) {
             s_slots[slot].busy = false;
             continue;
         }
 
-        switchUs = rc->us[switchChannel];
+        switchUs = rc->channel[switchChannel].data;
         if (switchUs > ADJUSTMENT_SWITCH_UP_US) {
             delta = config->step;
         } else if (switchUs < ADJUSTMENT_SWITCH_DOWN_US) {

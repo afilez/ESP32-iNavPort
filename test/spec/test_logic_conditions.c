@@ -455,7 +455,7 @@ static void activateBox(boxId_e box)
     modeActivationConditions[1].auxChannelIndex = 1;
     modeActivationConditions[1].range.startStep = 0;
     modeActivationConditions[1].range.endStep = 48;
-    rc.us[NON_AUX_CHANNEL_COUNT + 1] = 1500;
+    rc.channel[NON_AUX_CHANNEL_COUNT + 1].data = 1500;
     rcModesUpdateActivated(&rc);
 }
 

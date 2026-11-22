@@ -33,7 +33,7 @@ uint16_t rxGetChannelValue(uint8_t channel)
     if (channel >= s_rx.count) {
         return 0;
     }
-    return s_rx.us[channel];
+    return s_rx.channel[channel].data;
 }
 
 static void setPlatform(uint8_t platform)
@@ -62,7 +62,7 @@ static void setCondition(uint8_t index, boxId_e box, uint8_t aux,
 /* Step range 24..48 spans 1500..2100 us on auxiliary channel `aux`. */
 static void driveAux(uint8_t aux, uint16_t us)
 {
-    s_rx.us[NON_AUX_CHANNEL_COUNT + aux] = us;
+    s_rx.channel[NON_AUX_CHANNEL_COUNT + aux].data = us;
     rcModesUpdateActivated(&s_rx);
 }
 

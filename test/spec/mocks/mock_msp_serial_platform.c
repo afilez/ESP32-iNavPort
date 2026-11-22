@@ -4,6 +4,12 @@
 
 #include <string.h>
 
+/* The console fixtures link their USB transport as halConsole*; msp-only
+ * fixtures do not, so the USB branch degrades to no transport there. */
+extern int halConsoleRead(uint8_t *buf, int maxLen) __attribute__((weak));
+extern int halConsoleWrite(const uint8_t *buf, int len) __attribute__((weak));
+extern int halConsoleTryWrite(const uint8_t *buf, int len) __attribute__((weak));
+
 #define MOCK_MSP_QUEUE_SIZE 512
 #define MOCK_MSP_WRITE_SIZE 2048
 
@@ -92,7 +98,14 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
     (void)rxInvert;
     (void)txInvert;
     (void)commMode;
-    if (identifier >= PORT_CONFIG_PORT_COUNT || handle == NULL) {
+    if (handle == NULL) {
+        return false;
+    }
+    if (identifier == SERIAL_PORT_USB) {
+        *handle = (int)identifier;
+        return true;
+    }
+    if (identifier >= PORT_CONFIG_PORT_COUNT) {
         return false;
     }
     s_open[identifier] = true;
@@ -103,6 +116,9 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
 void serialPlatformClose(uint8_t identifier, int handle)
 {
     (void)handle;
+    if (identifier == SERIAL_PORT_USB) {
+        return;
+    }
     if (identifier < PORT_CONFIG_PORT_COUNT) {
         s_open[identifier] = false;
     }
@@ -113,6 +129,9 @@ int serialPlatformRead(uint8_t identifier, int handle, uint8_t *buf,
 {
     (void)handle;
     (void)timeoutMs;
+    if (identifier == SERIAL_PORT_USB) {
+        return halConsoleRead != NULL ? halConsoleRead(buf, maxLen) : 0;
+    }
     if (identifier >= PORT_CONFIG_PORT_COUNT || buf == NULL || maxLen <= 0 ||
         !s_open[identifier]) {
         return 0;
@@ -135,6 +154,9 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
                         int len)
 {
     (void)handle;
+    if (identifier == SERIAL_PORT_USB) {
+        return halConsoleWrite != NULL ? halConsoleWrite(data, len) : 0;
+    }
     if (identifier >= PORT_CONFIG_PORT_COUNT) {
         return 0;
     }
@@ -154,6 +176,9 @@ int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
                            int len)
 {
     (void)handle;
+    if (identifier == SERIAL_PORT_USB) {
+        return halConsoleTryWrite != NULL ? halConsoleTryWrite(data, len) : 0;
+    }
     if (identifier >= PORT_CONFIG_PORT_COUNT) {
         return 0;
     }
@@ -173,12 +198,18 @@ bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
     (void)handle;
     (void)timeoutMs;
 
+    if (identifier == SERIAL_PORT_USB) {
+        return true;
+    }
     return identifier < PORT_CONFIG_PORT_COUNT && s_open[identifier];
 }
 
 bool serialPlatformSetBaudRate(uint8_t identifier, int handle, uint32_t baud)
 {
     (void)handle;
+    if (identifier == SERIAL_PORT_USB) {
+        return baud != 0u;
+    }
     if (identifier >= PORT_CONFIG_PORT_COUNT || !s_open[identifier] ||
         baud == 0u) {
         return false;

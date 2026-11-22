@@ -88,7 +88,7 @@ static void makeChannels(rcChannels_t *rc)
     memset(rc, 0, sizeof(*rc));
     rc->count = RC_CHANNEL_COUNT;
     for (uint8_t i = 0; i < RC_CHANNEL_COUNT; i++) {
-        rc->us[i] = RC_CHANNEL_CENTER_US;
+        rc->channel[i].data = RC_CHANNEL_CENTER_US;
     }
     rc->valid = true;
     rc->lastUpdateMs = fakeClockNowMs();
@@ -212,16 +212,16 @@ static void test_step_switch_thresholds(void)
     controlRateProfiles[0].stabilized.rcExpo8 = 50;
     setControlRateProfile(0);
 
-    rc.us[AUX1_CHANNEL] = 1500;
-    rc.us[AUX2_CHANNEL] = 1299;
+    rc.channel[AUX1_CHANNEL].data = 1500;
+    rc.channel[AUX2_CHANNEL].data = 1299;
     processRcAdjustments(&rc, now);
     TEST_ASSERT_EQUAL_UINT8(49, controlRateProfileActive()->stabilized.rcExpo8);
 
-    rc.us[AUX2_CHANNEL] = 1500;
+    rc.channel[AUX2_CHANNEL].data = 1500;
     processRcAdjustments(&rc, now + 10U);
     TEST_ASSERT_EQUAL_UINT8(49, controlRateProfileActive()->stabilized.rcExpo8);
 
-    rc.us[AUX2_CHANNEL] = 1701;
+    rc.channel[AUX2_CHANNEL].data = 1701;
     processRcAdjustments(&rc, now + 20U);
     TEST_ASSERT_EQUAL_UINT8(50, controlRateProfileActive()->stabilized.rcExpo8);
 }
@@ -237,8 +237,8 @@ static void test_step_repeat_gate_uses_now_us(void)
     controlRateProfiles[0].stabilized.rcExpo8 = 50;
     setControlRateProfile(0);
 
-    rc.us[AUX1_CHANNEL] = 1500;
-    rc.us[AUX2_CHANNEL] = 1701;
+    rc.channel[AUX1_CHANNEL].data = 1500;
+    rc.channel[AUX2_CHANNEL].data = 1701;
 
     processRcAdjustments(&rc, now);
     TEST_ASSERT_EQUAL_UINT8(51, controlRateProfileActive()->stabilized.rcExpo8);
@@ -260,8 +260,8 @@ static void test_step_clamps_at_target_limits(void)
     configureRange(0, 0, 1, 0, 48, ADJUSTMENT_RC_EXPO, 2);
     configureRange(1, 1, 1, 0, 48, ADJUSTMENT_YAW_P, 2);
 
-    rc.us[AUX1_CHANNEL] = 1500;
-    rc.us[AUX2_CHANNEL] = 1701;
+    rc.channel[AUX1_CHANNEL].data = 1500;
+    rc.channel[AUX2_CHANNEL].data = 1701;
 
     controlRateProfiles[0].stabilized.rcExpo8 = 100;
     setControlRateProfile(0);
@@ -273,7 +273,7 @@ static void test_step_clamps_at_target_limits(void)
     TEST_ASSERT_EQUAL_INT32(PID_MIXER_FULL_AUTHORITY_Q16,
                             pidProfiles[0].bank_mc.pid[PID_YAW].P);
 
-    rc.us[AUX2_CHANNEL] = 1299;
+    rc.channel[AUX2_CHANNEL].data = 1299;
     controlRateProfiles[0].stabilized.rcExpo8 = 0;
     setControlRateProfile(0);
     pidProfiles[0].bank_mc.pid[PID_YAW].P = 0;
@@ -297,8 +297,8 @@ static void test_four_slots_and_limits_of_the_scan(void)
     int32_t rollIBefore = pidProfiles[0].bank_mc.pid[PID_ROLL].I;
 
     makeChannels(&rc);
-    rc.us[AUX1_CHANNEL] = 1500;
-    rc.us[AUX2_CHANNEL] = 1701;
+    rc.channel[AUX1_CHANNEL].data = 1500;
+    rc.channel[AUX2_CHANNEL].data = 1701;
 
     controlRateProfiles[0].stabilized.rcExpo8 = 40;
     setControlRateProfile(0);
@@ -352,8 +352,8 @@ static void test_inactive_window_does_not_step(void)
     controlRateProfiles[0].stabilized.rcExpo8 = 60;
     setControlRateProfile(0);
 
-    rc.us[AUX1_CHANNEL] = 1500;
-    rc.us[AUX2_CHANNEL] = 1701;
+    rc.channel[AUX1_CHANNEL].data = 1500;
+    rc.channel[AUX2_CHANNEL].data = 1701;
     processRcAdjustments(&rc, now);
 
     TEST_ASSERT_EQUAL_UINT8(60, controlRateProfileActive()->stabilized.rcExpo8);
@@ -393,13 +393,13 @@ static void test_yaw_p_adjustment_changes_control_output(void)
     /* Arm through the mode table, then hold a rate error well inside the
      * yaw authority so the P term is not clamped. */
     controlSetMode(OUTPUT_MODE_MANUAL);
-    rc.us[ARM_CHANNEL] = 1000;
+    rc.channel[ARM_CHANNEL].data = 1000;
     controlProcess(&rc, NULL, CONTROL_DT_US);
-    rc.us[ARM_CHANNEL] = 2000;
+    rc.channel[ARM_CHANNEL].data = 2000;
     controlProcess(&rc, NULL, CONTROL_DT_US);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
-    rc.us[3] = YAW_STICK_US;
+    rc.channel[3].data = YAW_STICK_US;
     setGyroRaw(0, 0, -20000);
     controlSetMode(OUTPUT_MODE_STAB);
     controlProcess(&rc, &attitude, CONTROL_DT_US);
@@ -409,8 +409,8 @@ static void test_yaw_p_adjustment_changes_control_output(void)
     /* The aux window and switch live above the ARM channel. */
     now = fakeClockNowUs();
     configureRange(0, 0, 1, 0, 48, ADJUSTMENT_YAW_P, 2);
-    rc.us[AUX1_CHANNEL] = 1500;
-    rc.us[AUX2_CHANNEL] = 1701;
+    rc.channel[AUX1_CHANNEL].data = 1500;
+    rc.channel[AUX2_CHANNEL].data = 1701;
     processRcAdjustments(&rc, now);
     TEST_ASSERT_EQUAL_INT32(CONTROL_DEFAULT_YAW_P_Q16 + 66,
                             pidProfiles[0].bank_mc.pid[PID_YAW].P);

@@ -70,7 +70,7 @@ void setUp(void)
     s_pos.groundSpeedCms = 700;
     s_rx.count = 3;
     s_rx.valid = true;
-    s_rx.us[2] = 1500;
+    s_rx.channel[2].data = 1500;
     s_nowUs = 1000000U;
     s_p2tMod = 100;
     fwThrottleReset();

@@ -57,6 +57,7 @@ void uartSetPortConfig(const portConfig_t *cfg)
 #include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_private/gpio.h"
+#include "hal_console.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #if TARGET_LP_UART
@@ -260,6 +261,13 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
     if (handle == NULL || frame == NULL) {
         return false;
     }
+    if (identifier == SERIAL_PORT_USB) {
+        if (!halConsoleInit()) {
+            return false;
+        }
+        *handle = num;
+        return true;
+    }
 
     /*
      * HALF_DUPLEX configures both pads on a normal UART; the protocol owns
@@ -358,6 +366,10 @@ void serialPlatformClose(uint8_t identifier, int handle)
 {
     (void)handle;
 
+    if (identifier == SERIAL_PORT_USB) {
+        return;
+    }
+
     switch (identifier) {
     case 0:
         if (s_port0Init) { uart_driver_delete(UART_NUM_0); s_port0Init = false; }
@@ -388,6 +400,9 @@ void serialPlatformClose(uint8_t identifier, int handle)
 bool serialPlatformSetBaudRate(uint8_t identifier, int handle, uint32_t baud)
 {
     (void)handle;
+    if (identifier == SERIAL_PORT_USB) {
+        return true;
+    }
 #if defined(TARGET_ESP32C6)
     if (identifier == UART_PORT_LP) {
 #if TARGET_LP_UART
@@ -433,6 +448,9 @@ int serialPlatformRead(uint8_t identifier, int handle, uint8_t *buf,
 {
     (void)handle;
 
+    if (identifier == SERIAL_PORT_USB) {
+        return halConsoleRead(buf, maxLen);
+    }
 #if TARGET_LP_UART
     if (identifier == UART_PORT_LP) {
         return lpUartRead(buf, maxLen, timeoutMs);
@@ -458,6 +476,9 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
 
     (void)handle;
 
+    if (identifier == SERIAL_PORT_USB) {
+        return halConsoleWrite(data, len);
+    }
 #if TARGET_LP_UART
     if (identifier == UART_PORT_LP) {
         /* lpUartWrite only enqueues what currently fits in the shared TX
@@ -509,6 +530,9 @@ int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
 {
     (void)handle;
 
+    if (identifier == SERIAL_PORT_USB) {
+        return halConsoleTryWrite(data, len);
+    }
 #if TARGET_LP_UART
     if (identifier == UART_PORT_LP) {
         return lpUartTryWrite(data, len);
@@ -543,6 +567,9 @@ bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
 {
     (void)handle;
 
+    if (identifier == SERIAL_PORT_USB) {
+        return true;
+    }
 #if TARGET_LP_UART
     if (identifier == UART_PORT_LP) {
         return lpUartWaitTxDone(timeoutMs);

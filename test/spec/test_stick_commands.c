@@ -36,10 +36,10 @@ static rcChannels_t combo(void)
     rcChannels_t rc;
 
     memset(&rc, 0, sizeof(rc));
-    rc.us[0] = 2000;  /* roll right */
-    rc.us[1] = 1000;  /* pitch down */
-    rc.us[2] = 1000;  /* throttle low */
-    rc.us[3] = 1000;  /* yaw left */
+    rc.channel[0].data = 2000;  /* roll right */
+    rc.channel[1].data = 1000;  /* pitch down */
+    rc.channel[2].data = 1000;  /* throttle low */
+    rc.channel[3].data = 1000;  /* yaw left */
     rc.count = 4;
     rc.valid = true;
     return rc;
@@ -50,10 +50,10 @@ static rcChannels_t center(void)
     rcChannels_t rc;
 
     memset(&rc, 0, sizeof(rc));
-    rc.us[0] = 1500;
-    rc.us[1] = 1500;
-    rc.us[2] = 1500;
-    rc.us[3] = 1500;
+    rc.channel[0].data = 1500;
+    rc.channel[1].data = 1500;
+    rc.channel[2].data = 1500;
+    rc.channel[3].data = 1500;
     rc.count = 4;
     rc.valid = true;
     return rc;

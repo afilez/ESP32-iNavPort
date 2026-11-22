@@ -344,9 +344,9 @@ static bool autotrimSticksDeflected(void)
         return true;
     }
     profile = controlRateProfileActive();
-    roll = getAxisRcCommand((int16_t)rc->us[0], profile->stabilized.rcExpo8, 0);
-    pitch = getAxisRcCommand((int16_t)rc->us[1], profile->stabilized.rcExpo8, 0);
-    yaw = getAxisRcCommand((int16_t)rc->us[RC_CHANNEL_YAW], profile->stabilized.rcYawExpo8, 0);
+    roll = getAxisRcCommand((int16_t)rc->channel[0].data, profile->stabilized.rcExpo8, 0);
+    pitch = getAxisRcCommand((int16_t)rc->channel[1].data, profile->stabilized.rcExpo8, 0);
+    yaw = getAxisRcCommand((int16_t)rc->channel[RC_CHANNEL_YAW].data, profile->stabilized.rcYawExpo8, 0);
     return roll > SERVO_AUTOTRIM_STICK_DEADBAND ||
            roll < -SERVO_AUTOTRIM_STICK_DEADBAND ||
            pitch > SERVO_AUTOTRIM_STICK_DEADBAND ||

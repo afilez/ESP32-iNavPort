@@ -1100,9 +1100,14 @@ static bool cmdStub(int argc, char **argv)
     return false;
 }
 
+static int consoleReadUsb(uint8_t *buf, int cap)
+{
+    return serialRead(SERIAL_PORT_USB, buf, cap, 0);
+}
+
 static bool cmdGpsPassthrough(int argc, char **argv)
 {
-    static const cliPassthroughIo_t io = { halConsoleRead, consoleWrite };
+    static const cliPassthroughIo_t io = { consoleReadUsb, consoleWrite };
 
     (void)argc;
     (void)argv;
@@ -5875,7 +5880,7 @@ static bool cmdRx(int argc, char **argv)
 
     for (uint8_t ch = 0; ch < count; ch++) {
         snprintf(line, sizeof(line), "ch %u %u\r\n", (unsigned)ch,
-                 (unsigned)channels->us[ch]);
+                 (unsigned)channels->channel[ch].data);
         writeStr(line);
     }
     return true;
@@ -6159,7 +6164,7 @@ void consoleProcess(void)
     if (s_uartCliIdentifier != SERIAL_PORT_NONE) {
         n = serialRead((uint8_t)s_uartCliIdentifier, buf, sizeof(buf), 0);
     } else {
-        n = halConsoleRead(buf, sizeof(buf));
+        n = serialRead(SERIAL_PORT_USB, buf, sizeof(buf), 0);
     }
     if (n <= 0) {
         flushPrompt();
@@ -6230,7 +6235,7 @@ int consoleWrite(const uint8_t *buf, int len)
     if (s_uartCliIdentifier != SERIAL_PORT_NONE) {
         n = serialWrite((uint8_t)s_uartCliIdentifier, buf, len);
     } else {
-        n = halConsoleWrite(buf, len);
+        n = serialWrite(SERIAL_PORT_USB, buf, len);
     }
     if (n != len) {
         s_errors++;
@@ -6278,7 +6283,7 @@ static int consoleMspTryWrite(const uint8_t *buf, int len)
     if (len <= 0) {
         return 0;
     }
-    n = halConsoleTryWrite(buf, len);
+    n = serialTryWrite(SERIAL_PORT_USB, buf, len);
     if (n != len) {
         s_mspDrops++;
     }
@@ -6371,8 +6376,18 @@ bool consoleInit(void)
     s_dumpBlock = (uint8_t)DUMP_BLOCK_VERSION;
     s_dumpIndex = 0;
     s_dumpBlockStarted = false;
-    mspPortInit(&s_consoleMsp, MSP_SERIAL_IDENTIFIER_CONSOLE,
-                MSP_TRANSPORT_CONSOLE, consoleWrite);
+    {
+        uartFrameFormat_t usbFrame = {
+            (uint8_t)HAL_UART_DATA_BITS_8,
+            (uint8_t)HAL_UART_PARITY_NONE,
+            (uint8_t)HAL_UART_STOP_BITS_1,
+        };
+
+        (void)serialOpen(SERIAL_PORT_USB, PORT_FUNCTION_MSP, 0u, usbFrame,
+                         false, false, SERIAL_COMM_FULL_DUPLEX, NULL);
+    }
+    mspPortInit(&s_consoleMsp, SERIAL_PORT_USB, MSP_TRANSPORT_CONSOLE,
+                consoleWrite);
     s_consoleMsp.tryWrite = consoleMspTryWrite;
 
     for (size_t i = 0; i < sizeof(s_defaultCommands) / sizeof(s_defaultCommands[0]);

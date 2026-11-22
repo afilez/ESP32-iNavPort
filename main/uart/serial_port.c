@@ -5,12 +5,16 @@
 
 #include <stddef.h>
 
-static serialPortUsage_t s_usage[PORT_CONFIG_PORT_COUNT];
+static serialPortUsage_t s_usage[SERIAL_PORT_COUNT];
 static bool s_initialized;
 
 void serialInit(void)
 {
-    for (uint8_t i = 0; i < PORT_CONFIG_PORT_COUNT; ++i) {
+    for (uint8_t i = 0; i < SERIAL_PORT_COUNT; ++i) {
+        if (i == SERIAL_PORT_USB &&
+            s_usage[i].function != PORT_FUNCTION_NONE) {
+            continue;
+        }
         s_usage[i].identifier = i;
         s_usage[i].function = PORT_FUNCTION_NONE;
         s_usage[i].handle = SERIAL_PORT_NONE;
@@ -27,7 +31,7 @@ void serialInit(void)
 
 serialPortUsage_t *serialFindUsage(uint8_t identifier)
 {
-    if (identifier >= PORT_CONFIG_PORT_COUNT) {
+    if (identifier >= SERIAL_PORT_COUNT) {
         return NULL;
     }
     return &s_usage[identifier];
@@ -76,7 +80,7 @@ bool serialOpen(uint8_t identifier, portFunction_t function, uint32_t baud,
     if (!s_initialized) {
         serialInit();
     }
-    if (identifier >= PORT_CONFIG_PORT_COUNT ||
+    if (identifier >= SERIAL_PORT_COUNT ||
         function == PORT_FUNCTION_NONE ||
         (uint32_t)function >= (uint32_t)PORT_FUNCTION_COUNT) {
         return false;
@@ -115,7 +119,7 @@ bool serialOpen(uint8_t identifier, portFunction_t function, uint32_t baud,
 
 void serialClose(uint8_t identifier)
 {
-    if (!s_initialized || identifier >= PORT_CONFIG_PORT_COUNT) {
+    if (!s_initialized || identifier >= SERIAL_PORT_COUNT) {
         return;
     }
 

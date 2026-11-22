@@ -49,7 +49,7 @@ static void buildRc(rcChannels_t *rc)
     memset(rc, 0, sizeof(*rc));
     rc->count = 4;
     for (i = 0; i < 4; i++) {
-        rc->us[i] = RC_CHANNEL_CENTER_US;
+        rc->channel[i].data = RC_CHANNEL_CENTER_US;
     }
 }
 

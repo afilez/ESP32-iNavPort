@@ -376,7 +376,9 @@ uint8_t mspFcSnapshotRc(uint16_t *us, uint8_t *rssi)
         return 0;
     }
     count = rc->count > MSP_FC_RC_CHANNELS ? MSP_FC_RC_CHANNELS : rc->count;
-    memcpy(us, rc->us, (size_t)count * sizeof(uint16_t));
+    for (uint8_t i = 0; i < count; i++) {
+        us[i] = rc->channel[i].data;
+    }
     if (rssi != NULL) {
         *rssi = rc->linkQuality;
     }
@@ -1530,11 +1532,12 @@ static void housekeepingSlot(void *arg)
 /*
  * Boot banner, printed once before the scheduler starts.
  *
- * Only the console HAL writes it, so it lands on USB Serial/JTAG without a
- * second driver. The reset reason is the raw halConsoleResetReason() value;
- * names follow esp_reset_reason_t (ESP-IDF v5.x) and an unmapped value is
- * printed as a number instead of being guessed. SIL_HOST stubs neither
- * halConsoleWrite nor halConsoleResetReason, so the banner is firmware-only.
+ * It is written through the console router, so it lands on USB Serial/JTAG
+ * without a second driver. The reset reason is the raw
+ * halConsoleResetReason() value; names follow esp_reset_reason_t (ESP-IDF
+ * v5.x) and an unmapped value is printed as a number instead of being guessed.
+ * SIL_HOST stubs neither consoleWrite nor halConsoleResetReason, so the banner
+ * is firmware-only.
  *
  * Output (one line per fact, three lines):
  *   TARGET: <TARGET_NAME>
@@ -1606,7 +1609,7 @@ static void fcPrintBanner(void)
     if (n > 0) {
         int len = n < (int)sizeof(text) ? n : (int)sizeof(text) - 1;
 
-        (void)halConsoleWrite((const uint8_t *)text, len);
+        (void)consoleWrite((const uint8_t *)text, len);
     }
 }
 #endif /* !SIL_HOST */
@@ -1763,7 +1766,6 @@ void fcMain(void)
     halConsoleInit();
 #if !defined(SIL_HOST)
     (void)halBootRecordInit(halConsoleResetReason());
-    fcPrintBanner();
 #endif
     (void)paramInit();
     (void)featureInit();
@@ -1823,6 +1825,9 @@ void fcMain(void)
         (void)calibStartBootGyro();
     }
     consoleInit();
+#if !defined(SIL_HOST)
+    fcPrintBanner();
+#endif
 
     s_uartReady = uartInit();
     if (!s_uartReady) {

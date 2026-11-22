@@ -102,18 +102,6 @@ typedef struct {
     uint32_t lastUpdateMs;
 } multi_rx_data_t;
 
-/*
- * iNav keeps the last good pulse and its expiry beside each published
- * channel (rcChannels[].data / expiresAt) and only the first four channels
- * may invalidate the receiver.  The public rcChannels_t stays untouched, so
- * the per-instance history lives here.
- */
-typedef struct {
-    uint16_t lastUs[RC_CHANNEL_COUNT];
-    uint32_t expiresAtMs[RC_CHANNEL_COUNT];
-    bool     have[RC_CHANNEL_COUNT];
-} rxPulseHistory_t;
-
 rxRuntimeConfig_t rxRuntimeConfig;
 #if RX_INSTANCE_MAX > 1
 rxRuntimeConfig_t rxRuntimeConfig_2;
@@ -132,7 +120,7 @@ static uint32_t s_openBaud[RX_INSTANCE_MAX];
 static bool s_openInvert[RX_INSTANCE_MAX];
 
 static multi_rx_data_t s_rcData[RX_INSTANCE_MAX];
-static rxPulseHistory_t s_pulseHistory[RX_INSTANCE_MAX];
+static rcChannel_t s_rxChannels[RX_INSTANCE_MAX][RC_CHANNEL_COUNT];
 static int8_t s_activeInstance = -1;
 static uint8_t s_lastActivateRx = 0xFFu;
 static uint32_t s_lastActivateMs;
@@ -478,12 +466,31 @@ static void mapAndCalibrate(const uint16_t *raw, uint8_t count,
     }
 }
 
+/*
+ * iNav 8.0 publishes rcChannel[i].data = 1500 and the throttle at
+ * rx_min_usec until a frame commits a value (src/main/rx/rx.c).  A zero slot
+ * here means "no history", never a real pulse, so it must resolve to the same
+ * neutral value instead of commanding a full-scale stick deflection.
+ */
+static uint16_t channelDefaultUs(uint8_t channel)
+{
+    return channel == RC_CHANNEL_THROTTLE ? RC_CHANNEL_MIN_US
+                                          : RC_CHANNEL_CENTER_US;
+}
+
 static void writePublished(const uint16_t *mapped, uint8_t count, bool valid,
                            uint32_t lastUpdateMs, uint8_t linkQuality)
 {
-    memset(s_channels.us, 0, sizeof(s_channels.us));
-    for (uint8_t i = 0; i < count; ++i) {
-        s_channels.us[i] = mapped[i];
+    memset(&s_channels, 0, sizeof(s_channels));
+    for (uint8_t i = 0; i < RC_CHANNEL_COUNT; ++i) {
+        uint16_t value = i < count ? mapped[i] : 0u;
+        uint16_t resolved = value != 0u ? value : channelDefaultUs(i);
+
+        s_channels.channel[i].raw = resolved;
+        s_channels.channel[i].data = resolved;
+        s_channels.channel[i].expiresAt =
+            (valid && value != 0u) ? lastUpdateMs + RX_INVALID_PULSE_HOLD_MS
+                                   : 0u;
     }
     s_channels.count = count;
     s_channels.valid = valid;
@@ -503,25 +510,30 @@ static void publishAppChannels(const uint16_t *raw, uint8_t count, bool valid,
 static bool applyPulseValidity(uint8_t instance, uint16_t *channels,
                                uint8_t count, uint32_t nowMs)
 {
-    rxPulseHistory_t *history = &s_pulseHistory[instance];
+    rcChannel_t *state = s_rxChannels[instance];
     const rxConfig_t *cfg = &s_config[instance];
     bool flightValid = true;
 
     for (uint8_t channel = 0; channel < count; ++channel) {
-        if (channels[channel] >= cfg->rxMinUs &&
-            channels[channel] <= cfg->rxMaxUs) {
-            history->lastUs[channel] = channels[channel];
-            history->expiresAtMs[channel] = nowMs + RX_INVALID_PULSE_HOLD_MS;
-            history->have[channel] = true;
+        uint16_t sample = channels[channel];
+
+        state[channel].raw = sample;
+        if (sample >= cfg->rxMinUs && sample <= cfg->rxMaxUs) {
+            state[channel].data = sample;
+            state[channel].expiresAt = nowMs + RX_INVALID_PULSE_HOLD_MS;
             continue;
         }
 
-        channels[channel] = history->have[channel]
-                                ? history->lastUs[channel]
-                                : 0u;
+        if (state[channel].expiresAt != 0u &&
+            nowMs <= state[channel].expiresAt) {
+            channels[channel] = state[channel].data;
+        } else {
+            state[channel].data = channelDefaultUs(channel);
+            channels[channel] = state[channel].data;
+        }
         if (channel < NON_AUX_CHANNEL_COUNT &&
-            (!history->have[channel] ||
-             nowMs > history->expiresAtMs[channel])) {
+            (state[channel].expiresAt == 0u ||
+             nowMs > state[channel].expiresAt)) {
             flightValid = false;
         }
     }
@@ -539,10 +551,12 @@ static void publishInitial(uint8_t instance)
     {
         uint16_t raw[RC_CHANNEL_COUNT];
 
+        /*
+         * iNav 8.0 rxInit() seeds rcChannels[] with the neutral defaults and
+         * does not sample the provider before the first complete frame; a
+         * provider's zero/uninitialised raw slot is not a valid pulse.
+         */
         memset(raw, 0, sizeof(raw));
-        for (uint8_t channel = 0; channel < count; ++channel) {
-            raw[channel] = runtime->rcReadRawFn(runtime, channel);
-        }
         publishAppChannels(raw, count, false, 0u,
                            instanceLinkQuality(instance));
     }
@@ -926,7 +940,7 @@ bool rxInit(void)
     }
 
     memset(s_rcData, 0, sizeof(s_rcData));
-    memset(s_pulseHistory, 0, sizeof(s_pulseHistory));
+    memset(s_rxChannels, 0, sizeof(s_rxChannels));
     s_lastActivateRx = 0xFFu;
     s_lastActivateMs = 0u;
     s_activeInstance = -1;
@@ -944,6 +958,12 @@ bool rxInit(void)
         publishInitial((uint8_t)s_activeInstance);
     } else {
         memset(&s_channels, 0, sizeof(s_channels));
+        for (uint8_t channel = 0; channel < RC_CHANNEL_COUNT; ++channel) {
+            uint16_t value = channelDefaultUs(channel);
+
+            s_channels.channel[channel].raw = value;
+            s_channels.channel[channel].data = value;
+        }
     }
     syncState();
     /* RX_TYPE_NONE is a valid configuration, not a failed driver open. */
@@ -1006,9 +1026,12 @@ uint16_t rxGetChannelValue(uint8_t channel)
     uint16_t value;
 
     if (channel >= s_channels.count) {
-        return 0;
+        return channelDefaultUs(channel);
     }
-    value = s_channels.us[channel];
+    value = s_channels.channel[channel].data;
+    if (value == 0u) {
+        return channelDefaultUs(channel);
+    }
     if (value < RC_CHANNEL_MIN_US) {
         return RC_CHANNEL_MIN_US;
     }

@@ -151,11 +151,11 @@ void test_frame_unpacks_eleven_bit_channels(void)
     TEST_ASSERT_EQUAL_UINT8(16, channels->count);
     TEST_ASSERT_EQUAL_UINT32(700, channels->lastUpdateMs);
     TEST_ASSERT_EQUAL_UINT8(100, channels->linkQuality);
-    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[0]);
-    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[1]);
-    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[2]); /* yaw wire slot 4 */
-    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[3]); /* throttle wire slot 3 */
-    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[4]);
+    TEST_ASSERT_EQUAL_UINT16(1000, channels->channel[0].data);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->channel[1].data);
+    TEST_ASSERT_EQUAL_UINT16(1000, channels->channel[2].data); /* yaw wire slot 4 */
+    TEST_ASSERT_EQUAL_UINT16(2000, channels->channel[3].data); /* throttle wire slot 3 */
+    TEST_ASSERT_EQUAL_UINT16(2000, channels->channel[4].data);
     TEST_ASSERT_EQUAL_UINT8(16, state->channelCount);
     TEST_ASSERT_TRUE(state->valid);
 }
@@ -178,8 +178,8 @@ void test_out_of_range_flight_pulse_is_held_then_expires_and_recovers(void)
     rxProcess();
     channels = rxGetChannels();
     TEST_ASSERT_TRUE(channels->valid);
-    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[0]);
-    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[1]);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->channel[0].data);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->channel[1].data);
 
     raw[0] = 2047u;
     raw[1] = 0u;
@@ -189,8 +189,8 @@ void test_out_of_range_flight_pulse_is_held_then_expires_and_recovers(void)
     rxProcess();
     channels = rxGetChannels();
     TEST_ASSERT_TRUE(channels->valid);
-    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[0]);
-    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[1]);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->channel[0].data);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->channel[1].data);
 
     fakeClockSetMs(250);
     packChannels(raw, 0x00u, 0x00u, frame);
@@ -212,7 +212,7 @@ void test_out_of_range_flight_pulse_is_held_then_expires_and_recovers(void)
     rxProcess();
     channels = rxGetChannels();
     TEST_ASSERT_TRUE(channels->valid);
-    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->channel[0].data);
 }
 
 void test_all_footer_values_are_accepted(void)
@@ -245,9 +245,9 @@ void test_failsafe_flag_marks_frame_invalid(void)
     TEST_ASSERT_FALSE(rxGetRuntimeState()->valid);
     TEST_ASSERT_FALSE(rxGetChannels()->valid);
     TEST_ASSERT_EQUAL_UINT8(0, rxGetRuntimeState()->linkQuality);
-    /* The invalid instance keeps the last good published value (initial
-     * PWM min), exactly as iNav retains rcChannels[].data. */
-    TEST_ASSERT_EQUAL_UINT16(1000, rxGetChannelValue(0u));
+    /* The invalid instance keeps the initial centred default, exactly as
+     * iNav retains rcChannels[].data (1500) until a valid frame commits. */
+    TEST_ASSERT_EQUAL_UINT16(1500, rxGetChannelValue(0u));
 }
 
 void test_frame_lost_flag_keeps_frame_valid(void)

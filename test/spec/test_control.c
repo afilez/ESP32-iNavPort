@@ -108,10 +108,10 @@ static void makeChannels(rcChannels_t *channels, uint16_t armUs,
     memset(channels, 0, sizeof(*channels));
     channels->count = RC_CHANNEL_COUNT;
     for (int i = 0; i < RC_CHANNEL_COUNT; i++) {
-        channels->us[i] = RC_CHANNEL_CENTER_US;
+        channels->channel[i].data = RC_CHANNEL_CENTER_US;
     }
-    channels->us[3] = throttleUs;
-    channels->us[4] = armUs;
+    channels->channel[3].data = throttleUs;
+    channels->channel[4].data = armUs;
     channels->valid = true;
     channels->lastUpdateMs = fakeClockNowMs();
 }
@@ -150,9 +150,9 @@ static void armManual(rcChannels_t *channels)
     controlSetMode(OUTPUT_MODE_MANUAL);
     /* iNav fc_core.c:225-240: the arm attempt needs a low throttle stick. */
     fakeRxSetChannel(2, 800);
-    channels->us[4] = 1000;
+    channels->channel[4].data = 1000;
     processControl(channels, NULL, CONTROL_DT_US);
-    channels->us[4] = 2000;
+    channels->channel[4].data = 2000;
     processControl(channels, NULL, CONTROL_DT_US);
 }
 
@@ -211,9 +211,9 @@ static void clearFailsafeState(void)
         memset(&off, 0, sizeof(off));
         off.count = RC_CHANNEL_COUNT;
         for (uint8_t i = 0; i < RC_CHANNEL_COUNT; i++) {
-            off.us[i] = RC_CHANNEL_CENTER_US;
+            off.channel[i].data = RC_CHANNEL_CENTER_US;
         }
-        off.us[4] = 1000u;
+        off.channel[4].data = 1000u;
         off.valid = true;
         rcModesUpdateActivated(&off);
         failsafeStartMonitoring();
@@ -346,11 +346,11 @@ static void test_manual_passes_rc_to_output_layer(void)
     armManual(&channels);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
-    channels.us[0] = 2000;
-    channels.us[1] = 2000;
-    channels.us[3] = 1600;
-    channels.us[2] = 2000;
-    channels.us[4] = 2000;
+    channels.channel[0].data = 2000;
+    channels.channel[1].data = 2000;
+    channels.channel[3].data = 1600;
+    channels.channel[2].data = 2000;
+    channels.channel[4].data = 2000;
     processControl(&channels, NULL, CONTROL_DT_US);
 
     TEST_ASSERT_EQUAL_UINT16(2000, pulseUs(FC_ROLL_INDEX));
@@ -395,7 +395,7 @@ static void test_stab_roll_command_sign_and_saturation(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[0] = 2000;
+    channels.channel[0].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     processControl(&channels, &attitude, CONTROL_DT_US);
     TEST_ASSERT_TRUE(pulseUs(FC_ROLL_INDEX) > FC_FAILSAFE_US);
@@ -424,14 +424,14 @@ static void test_stab_roll_anti_windup_after_saturation(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[0] = 2000;
+    channels.channel[0].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     for (int i = 0; i < 400; i++) {
         processControl(&channels, &attitude, CONTROL_DT_US);
     }
     TEST_ASSERT_UINT16_WITHIN(2, 2000, pulseUs(FC_ROLL_INDEX));
 
-    channels.us[0] = 1000;
+    channels.channel[0].data = 1000;
     for (int i = 0; i < 100; i++) {
         processControl(&channels, &attitude, CONTROL_DT_US);
     }
@@ -455,7 +455,7 @@ static void test_stab_pitch_step_direction_and_saturation(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[1] = 2000;
+    channels.channel[1].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     processControl(&channels, &attitude, CONTROL_DT_US);
     first = pulseUs(FC_PITCH_INDEX);
@@ -474,7 +474,7 @@ static void test_stab_pitch_step_direction_and_saturation(void)
     TEST_ASSERT_UINT16_WITHIN(2, 2000, pulseUs(FC_PITCH_INDEX));
     TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US, pulseUs(FC_ROLL_INDEX));
 
-    channels.us[1] = 1000;
+    channels.channel[1].data = 1000;
     for (int i = 0; i < 200; i++) {
         processControl(&channels, &attitude, CONTROL_DT_US);
     }
@@ -520,7 +520,7 @@ static void test_stab_yaw_step_direction_and_saturation(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[2] = 2000;
+    channels.channel[2].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     processControl(&channels, &attitude, CONTROL_DT_US);
     first = pulseUs(FC_YAW_INDEX);
@@ -538,7 +538,7 @@ static void test_stab_yaw_step_direction_and_saturation(void)
     }
     TEST_ASSERT_UINT16_WITHIN(2, 1000, pulseUs(FC_YAW_INDEX));
 
-    channels.us[2] = 1000;
+    channels.channel[2].data = 1000;
     for (int i = 0; i < 800; i++) {
         processControl(&channels, &attitude, CONTROL_DT_US);
     }
@@ -563,7 +563,7 @@ static void test_manual_and_stab_ch4_have_same_direction(void)
         makeChannels(&channels, 1000, 1000);
         makeLevelAttitude(&attitude);
         armManual(&channels);
-        channels.us[2] = stick[i];
+        channels.channel[2].data = stick[i];
 
         controlSetMode(OUTPUT_MODE_MANUAL);
         processControl(&channels, NULL, CONTROL_DT_US);
@@ -592,14 +592,14 @@ static void test_stab_pitch_anti_windup_after_saturation(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[1] = 2000;
+    channels.channel[1].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     for (int i = 0; i < 400; i++) {
         processControl(&channels, &attitude, CONTROL_DT_US);
     }
     TEST_ASSERT_UINT16_WITHIN(2, 2000, pulseUs(FC_PITCH_INDEX));
 
-    channels.us[1] = 1000;
+    channels.channel[1].data = 1000;
     for (int i = 0; i < 120; i++) {
         processControl(&channels, &attitude, CONTROL_DT_US);
     }
@@ -621,14 +621,14 @@ static void test_manual_after_stab_has_no_stale_setpoint(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[0] = 2000;
+    channels.channel[0].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     for (int i = 0; i < 400; i++) {
         processControl(&channels, &attitude, CONTROL_DT_US);
     }
     TEST_ASSERT_UINT16_WITHIN(2, 2000, pulseUs(FC_ROLL_INDEX));
 
-    channels.us[0] = FC_FAILSAFE_US;
+    channels.channel[0].data = FC_FAILSAFE_US;
     controlSetMode(OUTPUT_MODE_MANUAL);
     processControl(&channels, NULL, CONTROL_DT_US);
 
@@ -646,7 +646,7 @@ static void test_invalid_attitude_resets_stab_state(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[0] = 2000;
+    channels.channel[0].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     for (int i = 0; i < 400; i++) {
         processControl(&channels, &attitude, CONTROL_DT_US);
@@ -659,7 +659,7 @@ static void test_invalid_attitude_resets_stab_state(void)
     TEST_ASSERT_EQUAL_UINT16(2000, pulseUs(FC_ROLL_INDEX));
 
     attitude.valid = true;
-    channels.us[0] = FC_FAILSAFE_US;
+    channels.channel[0].data = FC_FAILSAFE_US;
     processControl(&channels, &attitude, CONTROL_DT_US);
     TEST_ASSERT_UINT16_WITHIN(2, FC_FAILSAFE_US, pulseUs(FC_ROLL_INDEX));
 }
@@ -674,7 +674,7 @@ static void test_failsafe_clears_pid_state(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[0] = 2000;
+    channels.channel[0].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     for (int i = 0; i < 400; i++) {
         processControl(&channels, &attitude, CONTROL_DT_US);
@@ -698,7 +698,7 @@ static void test_stab_without_attitude_falls_back_to_manual(void)
     armManual(&channels);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
-    channels.us[0] = 2000;
+    channels.channel[0].data = 2000;
     attitude.valid = false;
     controlSetMode(OUTPUT_MODE_STAB);
     processControl(&channels, &attitude, CONTROL_DT_US);
@@ -707,7 +707,7 @@ static void test_stab_without_attitude_falls_back_to_manual(void)
     TEST_ASSERT_EQUAL_UINT16(2000, pulseUs(FC_ROLL_INDEX));
 
     /* NULL is treated exactly like an invalid snapshot. */
-    channels.us[0] = 1000;
+    channels.channel[0].data = 1000;
     processControl(&channels, NULL, CONTROL_DT_US);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
     TEST_ASSERT_EQUAL_UINT16(1000, pulseUs(FC_ROLL_INDEX));
@@ -745,7 +745,7 @@ static void test_failsafe_verdict_overrides_stab(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[0] = 2000;
+    channels.channel[0].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     for (int i = 0; i < 20; i++) {
         processControl(&channels, &attitude, CONTROL_DT_US);
@@ -772,7 +772,7 @@ static void test_mode_change_resets_integrators(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[0] = 2000;
+    channels.channel[0].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
 
     processControl(&channels, &attitude, CONTROL_DT_US);
@@ -806,7 +806,7 @@ static void test_arming_transition_resets_integrators(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[0] = 2000;
+    channels.channel[0].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
 
     processControl(&channels, &attitude, CONTROL_DT_US);
@@ -821,11 +821,11 @@ static void test_arming_transition_resets_integrators(void)
     /* iNav rc_controls.c:226-236: switch_disarm_delay defaults to 250 ms. */
     fakeClockAdvanceMs(251U);
     s_imuSample.timestampMs = fakeClockNowMs();
-    channels.us[4] = 1000;
+    channels.channel[4].data = 1000;
     processControl(&channels, &attitude, CONTROL_DT_US);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
 
-    channels.us[4] = 2000;
+    channels.channel[4].data = 2000;
     processControl(&channels, &attitude, CONTROL_DT_US);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
     rearmPulse = pulseUs(FC_ROLL_INDEX);
@@ -845,7 +845,7 @@ static void test_zero_dt_holds_control_state(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[0] = 2000;
+    channels.channel[0].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
 
     processControl(&channels, &attitude, 0);
@@ -870,7 +870,7 @@ static void test_armed_and_disarmed_throttle_gating(void)
     TEST_ASSERT_EQUAL_UINT16(FC_THROTTLE_ZERO_US,
                              pulseUs(FC_THROTTLE_INDEX));
 
-    channels.us[4] = 2000;
+    channels.channel[4].data = 2000;
     processControl(&channels, NULL, CONTROL_DT_US);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
     TEST_ASSERT_EQUAL_UINT16(1600, pulseUs(FC_THROTTLE_INDEX));
@@ -939,9 +939,9 @@ static void test_stale_nav_setpoint_falls_back_to_manual(void)
     processControl(&channels, &attitude, CONTROL_DT_US);
     TEST_ASSERT_EQUAL_INT(OUTPUT_MODE_NAV, controlGetMode());
 
-    channels.us[0] = 2000;
-    channels.us[1] = 1500;
-    channels.us[3] = 1600;
+    channels.channel[0].data = 2000;
+    channels.channel[1].data = 1500;
+    channels.channel[3].data = 1600;
     processControl(&channels, &attitude, (CONTROL_NAV_TIMEOUT_MS + 10U) * 1000U);
 
     TEST_ASSERT_EQUAL_INT(OUTPUT_MODE_MANUAL, controlGetMode());
@@ -1214,9 +1214,9 @@ static void test_hil_timeout_disarms_and_resume_stays_disarmed(void)
     hilSetActive(true);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
 
-    channels.us[4] = 1000;
+    channels.channel[4].data = 1000;
     processControl(&channels, NULL, CONTROL_DT_US);
-    channels.us[4] = 2000;
+    channels.channel[4].data = 2000;
     processControl(&channels, NULL, CONTROL_DT_US);
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 
@@ -1314,7 +1314,7 @@ static void test_pid_bank_gains_drive_control_output(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[0] = 2000;
+    channels.channel[0].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
 
     /* Zero roll gains: the stick builds a setpoint but the loop cannot act. */
@@ -1342,7 +1342,7 @@ static void test_pid_bank_change_clears_stale_integrator(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[0] = 2000;
+    channels.channel[0].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     for (int i = 0; i < 100; i++) {
         processControl(&channels, &attitude, CONTROL_DT_US);
@@ -1368,7 +1368,7 @@ static void test_reload_pid_gains_keeps_the_integrator(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[0] = 2000;
+    channels.channel[0].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     for (int i = 0; i < 100; i++) {
         processControl(&channels, &attitude, CONTROL_DT_US);
@@ -1394,7 +1394,7 @@ static void test_pid_bank_unchanged_keeps_integrator(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[0] = 2000;
+    channels.channel[0].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     for (int i = 0; i < 100; i++) {
         processControl(&channels, &attitude, CONTROL_DT_US);
@@ -1543,7 +1543,7 @@ static void test_stab_yaw_follows_active_yaw_expo(void)
     makeChannels(&channels, 1000, 1000);
     makeLevelAttitude(&attitude);
     armManual(&channels);
-    channels.us[2] = 1750;
+    channels.channel[2].data = 1750;
 
     controlSetMode(OUTPUT_MODE_STAB);
     processControl(&channels, &attitude, CONTROL_DT_US);
@@ -1574,7 +1574,7 @@ static void test_stab_short_frame_does_not_read_sticks(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[0] = 2000;
+    channels.channel[0].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     processControl(&channels, &attitude, CONTROL_DT_US);
     TEST_ASSERT_TRUE(pulseUs(FC_ROLL_INDEX) > FC_FAILSAFE_US);
@@ -1620,10 +1620,10 @@ static void runTurnAssist(rcChannels_t *channels, attitudeSnapshot_t *attitude,
     makeChannels(channels, 1000, 1000);
     makeLevelAttitude(attitude);
     armManual(channels);
-    channels->us[5] = 2000;
+    channels->channel[5].data = 2000;
     attitude->rollCentideg = bankDecideg * 10;
     setGyroRaw(0, 0, 0);
-    channels->us[0] = 2000;
+    channels->channel[0].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     processControl(channels, attitude, CONTROL_DT_US);
 }
@@ -1755,8 +1755,8 @@ static void test_turn_assist_skips_at_steep_tilt(void)
     makeChannels(&channels, 1000, 1000);
     makeLevelAttitude(&attitude);
     armManual(&channels);
-    channels.us[5] = 2000;
-    channels.us[0] = 2000;
+    channels.channel[5].data = 2000;
+    channels.channel[0].data = 2000;
     attitude.rollCentideg = 8000;
     attitude.pitchCentideg = 4000;
     setGyroRaw(0, 0, 0);
@@ -1784,8 +1784,8 @@ static void test_stab_airplane_has_no_turn_assist_offset(void)
     makeLevelAttitude(&attitude);
     armManual(&channels);
 
-    channels.us[0] = 1750;
-    channels.us[1] = 2000;
+    channels.channel[0].data = 1750;
+    channels.channel[1].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     processControl(&channels, &attitude, CONTROL_DT_US);
 
@@ -1850,11 +1850,11 @@ static void test_piff_horizon_full_stick_uses_the_rate_command(void)
     setControlRateProfile(0);
 
     TEST_ASSERT_TRUE(rcModesSetCondition(20, &condition));
-    channels.us[5] = 2000;
+    channels.channel[5].data = 2000;
     rcModesUpdateActivated(&channels);
     TEST_ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXHORIZON));
 
-    channels.us[0] = 2000;
+    channels.channel[0].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     processControl(&channels, &attitude, CONTROL_DT_US);
 
@@ -1883,7 +1883,7 @@ static void test_piff_angle_mode_uses_the_level_controller(void)
     /* fw_i_level 0 leaves the P law itself on the first tick. */
     TEST_ASSERT_TRUE(paramSet("fw_i_level", 0, NULL));
     pidProfilesSyncGainsFromParams();
-    channels.us[0] = 2000;
+    channels.channel[0].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
     processControl(&channels, &attitude, CONTROL_DT_US);
 
@@ -2043,10 +2043,10 @@ static void runAntiWindupCase(const awCase_t *testCase)
     armManual(&channels);
 
     /* A sustained roll error gives the integrator something to wind. */
-    channels.us[0] = 1700;
-    channels.us[1] = RC_CHANNEL_CENTER_US;
-    channels.us[3] = 1000;
-    channels.us[4] = 2000;
+    channels.channel[0].data = 1700;
+    channels.channel[1].data = RC_CHANNEL_CENTER_US;
+    channels.channel[3].data = 1000;
+    channels.channel[4].data = 2000;
     controlSetMode(OUTPUT_MODE_STAB);
 
     rcControlsConfig.airmodeHandlingType = (uint8_t)testCase->handling;
@@ -2124,7 +2124,7 @@ static void setupAngleThrottlePitch(bool angleBox, int16_t cruiseUs,
     memset(&neutral, 0, sizeof(neutral));
     neutral.count = RC_CHANNEL_COUNT;
     for (uint8_t i = 0; i < RC_CHANNEL_COUNT; i++) {
-        neutral.us[i] = RC_CHANNEL_CENTER_US;
+        neutral.channel[i].data = RC_CHANNEL_CENTER_US;
     }
     neutral.valid = true;
     rcModesUpdateActivated(&neutral);
@@ -2139,8 +2139,8 @@ static void runAngleThrottlePitch(uint16_t throttleUs,
     makeChannels(&channels, 1000, 1000);
     makeLevelAttitude(&attitude);
     armManual(&channels);
-    channels.us[3] = throttleUs;
-    channels.us[5] = ATP_AUX_HIGH_US;
+    channels.channel[3].data = throttleUs;
+    channels.channel[5].data = ATP_AUX_HIGH_US;
     setGyroRaw(0, 0, 0);
     rcModesUpdateActivated(&channels);
     controlSetMode(OUTPUT_MODE_STAB);
@@ -2212,7 +2212,7 @@ static void test_angle_throttle_not_applied_in_rate_mode(void)
     setupAngleThrottlePitch(true, 1400, 200);
     makeChannels(&channels, 1000, 1000);
     armManual(&channels);
-    channels.us[3] = 1000;
+    channels.channel[3].data = 1000;
     controlSetMode(OUTPUT_MODE_MANUAL);
     processControl(&channels, NULL, CONTROL_DT_US);
 

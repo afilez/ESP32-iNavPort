@@ -34,7 +34,7 @@ static void makeRc(void)
     s_rc.count = RC_CHANNEL_COUNT;
     s_rc.valid = true;
     for (int i = 0; i < RC_CHANNEL_COUNT; i++) {
-        s_rc.us[i] = RC_CHANNEL_CENTER_US;
+        s_rc.channel[i].data = RC_CHANNEL_CENTER_US;
     }
 }
 
@@ -82,15 +82,15 @@ bool attitudeGetPreparedImu(imuSample_t *out)
 
 static void test_manual_rc_three_point(void)
 {
-    s_rc.us[0] = 1000;
+    s_rc.channel[0].data = 1000;
     inputTableBuild(&s_rc, &s_ctl);
     TEST_ASSERT_EQUAL_INT16(-500, input[INPUT_RC_ROLL]);
 
-    s_rc.us[0] = 1500;
+    s_rc.channel[0].data = 1500;
     inputTableBuild(&s_rc, &s_ctl);
     TEST_ASSERT_EQUAL_INT16(0, input[INPUT_RC_ROLL]);
 
-    s_rc.us[0] = 2000;
+    s_rc.channel[0].data = 2000;
     inputTableBuild(&s_rc, &s_ctl);
     TEST_ASSERT_EQUAL_INT16(500, input[INPUT_RC_ROLL]);
 }
@@ -152,10 +152,10 @@ static void test_manual_pitch_and_yaw_follow_inav_sign(void)
 
 static void test_null_ctl_zeroes_stabilized_only(void)
 {
-    s_rc.us[0] = 2000;
-    s_rc.us[1] = 1000;
-    s_rc.us[2] = 1200;
-    s_rc.us[3] = 1800;
+    s_rc.channel[0].data = 2000;
+    s_rc.channel[1].data = 1000;
+    s_rc.channel[2].data = 1200;
+    s_rc.channel[3].data = 1800;
     mspLegacyConfig()->globalVariables[0] = 750;
 
     inputTableBuild(&s_rc, NULL);
@@ -185,17 +185,17 @@ static void test_aert_mapping_is_required(void)
     int16_t aetrOrderYaw;
     int16_t aetrOrderThrottle;
 
-    s_rc.us[RC_CHANNEL_YAW] = 1200;
-    s_rc.us[RC_CHANNEL_THROTTLE] = 1800;
+    s_rc.channel[RC_CHANNEL_YAW].data = 1200;
+    s_rc.channel[RC_CHANNEL_THROTTLE].data = 1800;
 
     inputTableBuild(&s_rc, &s_ctl);
 
     TEST_ASSERT_EQUAL_INT16(-300, input[INPUT_RC_YAW]);
     TEST_ASSERT_EQUAL_INT16(300, input[INPUT_RC_THROTTLE]);
 
-    aetrOrderYaw = (int16_t)(s_rc.us[RC_CHANNEL_YAW] - RC_CHANNEL_CENTER_US);
+    aetrOrderYaw = (int16_t)(s_rc.channel[RC_CHANNEL_YAW].data - RC_CHANNEL_CENTER_US);
     aetrOrderThrottle =
-        (int16_t)(s_rc.us[RC_CHANNEL_THROTTLE] - RC_CHANNEL_CENTER_US);
+        (int16_t)(s_rc.channel[RC_CHANNEL_THROTTLE].data - RC_CHANNEL_CENTER_US);
 
     TEST_ASSERT_EQUAL_INT16(aetrOrderYaw, input[INPUT_RC_YAW]);
     TEST_ASSERT_EQUAL_INT16(aetrOrderThrottle, input[INPUT_RC_THROTTLE]);
@@ -204,7 +204,7 @@ static void test_aert_mapping_is_required(void)
 static void test_aux_channels_map_from_index_four(void)
 {
     for (int i = 4; i < RC_CHANNEL_COUNT; i++) {
-        s_rc.us[i] = 1500 + (uint16_t)(i * 10);
+        s_rc.channel[i].data = 1500 + (uint16_t)(i * 10);
     }
 
     inputTableBuild(&s_rc, &s_ctl);

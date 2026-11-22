@@ -375,7 +375,7 @@ static bool rangeActiveInSnapshot(const rcChannels_t *rc, uint8_t auxChannelInde
 
     startUs = (uint16_t)MODE_STEP_TO_CHANNEL_VALUE(range->startStep);
     endUs = (uint16_t)MODE_STEP_TO_CHANNEL_VALUE(range->endStep);
-    return rc->us[channel] >= startUs && rc->us[channel] < endUs;
+    return rc->channel[channel].data >= startUs && rc->channel[channel].data < endUs;
 }
 
 bool isRangeActive(uint8_t auxChannelIndex, const channelRange_t *range)
@@ -505,7 +505,7 @@ static uint16_t airmodeThrottleUs(void)
     }
     mincheck = rxConfigMincheck != NULL ? rxConfigMincheck()
                                         : AIRMODE_RX_MIN_DEFAULT_US;
-    value = rc->us[AIRMODE_THROTTLE_CHANNEL];
+    value = rc->channel[AIRMODE_THROTTLE_CHANNEL].data;
     if (value < mincheck) {
         value = mincheck;
     }

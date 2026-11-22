@@ -50,7 +50,7 @@ uint16_t rxGetChannelValue(uint8_t channel)
     if (channel >= s_rx.count) {
         return 0;
     }
-    return s_rx.us[channel];
+    return s_rx.channel[channel].data;
 }
 
 /*
@@ -81,7 +81,7 @@ bool sensorBusBaroDetected(void)
 
 static void setAux(uint8_t auxIndex, uint16_t us)
 {
-    s_rx.us[NON_AUX_CHANNEL_COUNT + auxIndex] = us;
+    s_rx.channel[NON_AUX_CHANNEL_COUNT + auxIndex].data = us;
 }
 
 static void clearRx(void)
@@ -750,8 +750,8 @@ static void test_aux_index_beyond_channel_count(void)
     clearAllConditions();
     setCondition(0, BOXANGLE, UINT8_MAX, 0, 48);
     s_rx.count = RC_CHANNEL_COUNT;
-    s_rx.us[0] = 1500;
-    s_rx.us[2] = 1500;
+    s_rx.channel[0].data = 1500;
+    s_rx.channel[2].data = 1500;
     TEST_ASSERT_FALSE(isRangeActive(UINT8_MAX, &full));
     updateActivatedModes();
     TEST_ASSERT_FALSE(IS_RC_MODE_ACTIVE(BOXANGLE));
@@ -791,7 +791,7 @@ static void test_default_table_is_manual_first(void)
 
     /*
      * The aux index is a channel offset, not a condition slot: setAux() writes
-     * s_rx.us[NON_AUX_CHANNEL_COUNT + aux] and us[] holds RC_CHANNEL_COUNT(16)
+     * s_rx.channel[NON_AUX_CHANNEL_COUNT + aux].data and us[] holds RC_CHANNEL_COUNT(16)
      * entries, so only 0..11 are addressable.  Using
      * MAX_MODE_ACTIVATION_CONDITION_COUNT(40) here would write us[16..43].
      */
@@ -909,7 +909,7 @@ static void test_airmode_airplane_ignores_handling_and_threshold(void)
     rcControlsConfig.airmodeHandlingType = AIRMODE_THROTTLE_THRESHOLD;
     rcControlsConfig.airmodeThrottleThreshold = 2000u;
     s_armed = false;
-    s_rx.us[3] = 1000;
+    s_rx.channel[3].data = 1000;
 
     setAux(0, 1500);
     updateAirmode();
@@ -947,15 +947,15 @@ static void test_airmode_reads_the_previous_box_mask(void)
 static void test_throttle_stick_low_reads_receiver_mincheck(void)
 {
     s_mincheck = 1200;
-    s_rx.us[RC_CHANNEL_THROTTLE] = 1150;
+    s_rx.channel[RC_CHANNEL_THROTTLE].data = 1150;
     TEST_ASSERT_TRUE(rcModesThrottleStickIsLow());
 
-    s_rx.us[RC_CHANNEL_THROTTLE] = 1250;
+    s_rx.channel[RC_CHANNEL_THROTTLE].data = 1250;
     TEST_ASSERT_FALSE(rcModesThrottleStickIsLow());
 
     /* Canonical yaw at index 2 must not be mistaken for throttle. */
-    s_rx.us[RC_CHANNEL_YAW] = 800;
-    s_rx.us[RC_CHANNEL_THROTTLE] = 1250;
+    s_rx.channel[RC_CHANNEL_YAW].data = 800;
+    s_rx.channel[RC_CHANNEL_THROTTLE].data = 1250;
     TEST_ASSERT_FALSE(rcModesThrottleStickIsLow());
 }
 
@@ -969,26 +969,26 @@ static void test_airmode_multirotor_threshold_state_machine(void)
     setAux(0, 1500);
 
     s_armed = false;
-    s_rx.us[3] = 1200;
+    s_rx.channel[3].data = 1200;
     updateAirmode();
     TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
 
     s_armed = true;
-    s_rx.us[3] = 1100;
+    s_rx.channel[3].data = 1100;
     updateAirmode();
     TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
 
     /* 800 is clamped to mincheck 885 before the threshold comparison. */
-    s_rx.us[3] = 800;
+    s_rx.channel[3].data = 800;
     updateAirmode();
     TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
 
-    s_rx.us[3] = 1200;
+    s_rx.channel[3].data = 1200;
     updateAirmode();
     TEST_ASSERT_TRUE(STATE(AIRMODE_ACTIVE));
 
     /* Once active it latches: a lower throttle does not disable it. */
-    s_rx.us[3] = 1000;
+    s_rx.channel[3].data = 1000;
     updateAirmode();
     TEST_ASSERT_TRUE(STATE(AIRMODE_ACTIVE));
 
@@ -1000,7 +1000,7 @@ static void test_airmode_multirotor_threshold_state_machine(void)
     updateAirmode();
     TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
 
-    s_rx.us[3] = 1200;
+    s_rx.channel[3].data = 1200;
     updateAirmode();
     TEST_ASSERT_TRUE(STATE(AIRMODE_ACTIVE));
 
@@ -1025,7 +1025,7 @@ static void test_airmode_multirotor_stick_center_uses_switch(void)
     rcControlsConfig.airmodeHandlingType = AIRMODE_STICK_CENTER;
     rcControlsConfig.airmodeThrottleThreshold = 2000u;
     s_armed = false;
-    s_rx.us[3] = 1000;
+    s_rx.channel[3].data = 1000;
 
     updateAirmode();
     TEST_ASSERT_FALSE(STATE(AIRMODE_ACTIVE));
@@ -1060,7 +1060,7 @@ static void test_airmode_multirotor_unknown_handling_disables(void)
     stateFlags = MULTIROTOR;
     rcControlsConfig.airmodeHandlingType = 3u;
     s_armed = true;
-    s_rx.us[3] = 2000;
+    s_rx.channel[3].data = 2000;
     featureSet(FEATURE_AIRMODE);
 
     setAux(0, 1500);
@@ -1071,9 +1071,9 @@ static void test_airmode_multirotor_unknown_handling_disables(void)
 static void setAntiWindupInputs(uint16_t throttle, uint16_t roll,
                                 uint16_t pitch)
 {
-    s_rx.us[3] = throttle;
-    s_rx.us[0] = roll;
-    s_rx.us[1] = pitch;
+    s_rx.channel[3].data = throttle;
+    s_rx.channel[0].data = roll;
+    s_rx.channel[1].data = pitch;
 }
 
 static void test_antiwindup_stick_center_matrix(void)

@@ -397,7 +397,7 @@ static int channelUs(uint8_t channel)
         channel >= RC_CHANNEL_COUNT) {
         return RC_CHANNEL_MIN_US;
     }
-    return (int)rc->us[channel];
+    return (int)rc->channel[channel].data;
 }
 
 static uint8_t linkQualityPercent(void)
@@ -842,7 +842,7 @@ static void applyIndicatorLayer(bool updateNow, uint32_t nowMs)
      */
     if (updateNow) {
         if (receiving) {
-            int roll = rc->count > 0 ? (int)rc->us[0] - 1500 : 0;
+            int roll = rc->count > 0 ? (int)rc->channel[0].data - 1500 : 0;
             int scale = (roll < 0 ? -roll : roll) + 50;
 
             if (scale < 50) {

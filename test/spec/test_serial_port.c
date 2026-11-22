@@ -143,11 +143,11 @@ void test_port3_write_and_baud_frame_propagation(void)
 
 void test_bad_identifier_is_rejected(void)
 {
-    TEST_ASSERT_FALSE(serialOpen(PORT_CONFIG_PORT_COUNT, PORT_FUNCTION_MSP,
+    TEST_ASSERT_FALSE(serialOpen(SERIAL_PORT_COUNT, PORT_FUNCTION_MSP,
                                  115200u, frame8n1(), false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
     TEST_ASSERT_FALSE(serialOpen(0u, PORT_FUNCTION_NONE, 115200u, frame8n1(),
                                  false, false, SERIAL_COMM_FULL_DUPLEX, NULL));
-    TEST_ASSERT_NULL(serialFindUsage(PORT_CONFIG_PORT_COUNT));
+    TEST_ASSERT_NULL(serialFindUsage(SERIAL_PORT_COUNT));
 }
 
 

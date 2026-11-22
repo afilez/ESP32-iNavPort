@@ -25,8 +25,19 @@
 #define RC_CHANNEL_YAW      2u
 #define RC_CHANNEL_THROTTLE 3u
 
+/*
+ * iNav 8.0 rcChannel_t (src/main/rx/rx.h:393-396): raw is the mapped pulse of
+ * the latest frame, data is the committed control value, expiresAt bounds how
+ * long an invalid pulse may hold the previous data.
+ */
 typedef struct {
-    uint16_t us[RC_CHANNEL_COUNT];
+    uint16_t raw;
+    uint16_t data;
+    uint32_t expiresAt;
+} rcChannel_t;
+
+typedef struct {
+    rcChannel_t channel[RC_CHANNEL_COUNT];
     uint8_t count;
     bool valid;
     uint32_t lastUpdateMs;

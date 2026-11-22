@@ -82,7 +82,7 @@ static uint16_t inputChannelUs(const rcChannels_t *rc, uint8_t index)
     if (index >= rc->count) {
         return RC_CHANNEL_CENTER_US;
     }
-    return rc->us[index];
+    return rc->channel[index].data;
 }
 
 static int16_t inputRcDomain(const rcChannels_t *rc, uint8_t index)

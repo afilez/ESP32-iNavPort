@@ -42,7 +42,7 @@ static void makeChannels(rcChannels_t *channels, uint16_t baseUs,
     memset(channels, 0, sizeof(*channels));
     channels->count = RC_CHANNEL_COUNT;
     for (uint8_t i = 0; i < RC_CHANNEL_COUNT; i++) {
-        channels->us[i] = (uint16_t)(baseUs + i);
+        channels->channel[i].data = (uint16_t)(baseUs + i);
     }
     channels->valid = true;
     channels->lastUpdateMs = timestampMs;
@@ -166,11 +166,11 @@ static void test_freshest_valid_source_wins(void)
     TEST_ASSERT_TRUE(fcBridgeConfigure(endpoints, 2u));
 
     fcBridgeProcess();
-    TEST_ASSERT_EQUAL_UINT16(1200u, fcBridgeGetChannels()->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1200u, fcBridgeGetChannels()->channel[0].data);
 
     makeChannels(&s_sourceA, 1300u, 300u);
     fcBridgeProcess();
-    TEST_ASSERT_EQUAL_UINT16(1300u, fcBridgeGetChannels()->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1300u, fcBridgeGetChannels()->channel[0].data);
 }
 
 static void test_timestamp_wrap_selects_newer_source(void)
@@ -183,7 +183,7 @@ static void test_timestamp_wrap_selects_newer_source(void)
 
     fcBridgeProcess();
 
-    TEST_ASSERT_EQUAL_UINT16(1200u, fcBridgeGetChannels()->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1200u, fcBridgeGetChannels()->channel[0].data);
 }
 
 static void test_equal_timestamp_prefers_lower_port(void)
@@ -201,7 +201,7 @@ static void test_equal_timestamp_prefers_lower_port(void)
 
     fcBridgeProcess();
 
-    TEST_ASSERT_EQUAL_UINT16(1200u, fcBridgeGetChannels()->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1200u, fcBridgeGetChannels()->channel[0].data);
 }
 
 static void test_invalid_source_is_skipped(void)
@@ -214,12 +214,12 @@ static void test_invalid_source_is_skipped(void)
     TEST_ASSERT_TRUE(fcBridgeConfigure(endpoints, 2u));
 
     fcBridgeProcess();
-    TEST_ASSERT_EQUAL_UINT16(1200u, fcBridgeGetChannels()->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1200u, fcBridgeGetChannels()->channel[0].data);
 
     s_readA = true;
     s_sourceA.valid = false;
     fcBridgeProcess();
-    TEST_ASSERT_EQUAL_UINT16(1200u, fcBridgeGetChannels()->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1200u, fcBridgeGetChannels()->channel[0].data);
 }
 
 static void test_lost_sources_keep_last_frame(void)
@@ -230,21 +230,21 @@ static void test_lost_sources_keep_last_frame(void)
     TEST_ASSERT_TRUE(fcBridgeConfigure(endpoints, 1u));
     fcBridgeProcess();
     TEST_ASSERT_TRUE(fcBridgeGetChannels()->valid);
-    TEST_ASSERT_EQUAL_UINT16(1100u, fcBridgeGetChannels()->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1100u, fcBridgeGetChannels()->channel[0].data);
 
     s_readA = false;
     fcBridgeProcess();
 
     TEST_ASSERT_TRUE(fcBridgeGetChannels()->valid);
     TEST_ASSERT_EQUAL_UINT8(RC_CHANNEL_COUNT, fcBridgeGetChannels()->count);
-    TEST_ASSERT_EQUAL_UINT16(1100u, fcBridgeGetChannels()->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1100u, fcBridgeGetChannels()->channel[0].data);
 
     s_readA = true;
     s_sourceA.valid = false;
     fcBridgeProcess();
 
     TEST_ASSERT_TRUE(fcBridgeGetChannels()->valid);
-    TEST_ASSERT_EQUAL_UINT16(1100u, fcBridgeGetChannels()->us[0]);
+    TEST_ASSERT_EQUAL_UINT16(1100u, fcBridgeGetChannels()->channel[0].data);
 }
 
 static void test_empty_configuration_is_invalid(void)

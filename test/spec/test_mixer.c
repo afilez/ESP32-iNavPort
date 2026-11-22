@@ -115,12 +115,12 @@ static void buildFrame(uint16_t rollUs, uint16_t pitchUs, uint16_t throttleUs,
     rc->count = RC_CHANNEL_COUNT;
     rc->valid = true;
     for (uint8_t i = 0; i < RC_CHANNEL_COUNT; ++i) {
-        rc->us[i] = RC_CHANNEL_CENTER_US;
+        rc->channel[i].data = RC_CHANNEL_CENTER_US;
     }
-    rc->us[0] = rollUs;
-    rc->us[1] = pitchUs;
-    rc->us[3] = throttleUs;
-    rc->us[2] = yawUs;
+    rc->channel[0].data = rollUs;
+    rc->channel[1].data = pitchUs;
+    rc->channel[3].data = throttleUs;
+    rc->channel[2].data = yawUs;
 
     ctl->valid = true;
     ctl->axesValid = true;

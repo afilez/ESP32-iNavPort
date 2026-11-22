@@ -906,7 +906,7 @@ static void updateStepMetrics(uint32_t nowMs, const rcChannels_t *rc)
             continue;
         }
         outUs = commandedPulseUs((uint8_t)pwmIndex);
-        delta = (int32_t)rc->us[stickIndex] - SIL_NEUTRAL_US;
+        delta = (int32_t)rc->channel[stickIndex].data - SIL_NEUTRAL_US;
         engaged = absI32(delta) > SIL_STEP_DEADBAND_US;
 
         if (window->active && (!engaged || delta * window->direction < 0)) {
@@ -954,7 +954,7 @@ static void recordCsv(uint32_t nowMs, const rcChannels_t *rc,
             nowMs, attValid ? 1 : 0, roll, pitch, yaw,
             navValid ? 1 : 0, (int)navState, (int)mode, failsafeActive ? 1 : 0,
             rc != NULL && rc->valid ? 1 : 0,
-            rc != NULL ? (int)rc->us[6] : 0,
+            rc != NULL ? (int)rc->channel[6].data : 0,
             haveBaro ? (int)baro.pressurePa : 0,
             (long)navSetpoint->rollDeg, (long)navSetpoint->pitchDeg,
             (long)navSetpoint->yawRateDps, (long)navSetpoint->axis[3],
@@ -1118,11 +1118,11 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
          * mapped with this firmware's 45 deg inclination.  This is the
          * closed-loop model of task 5.3, not a firmware default.
          */
-        int32_t rollCdeg = ((int32_t)rc->us[0] - 1500) *
+        int32_t rollCdeg = ((int32_t)rc->channel[0].data - 1500) *
                            SIL_ANGLE_AUTHORITY_CDEG / 500;
-        int32_t pitchCdeg = ((int32_t)rc->us[1] - 1500) *
+        int32_t pitchCdeg = ((int32_t)rc->channel[1].data - 1500) *
                             SIL_ANGLE_AUTHORITY_CDEG / 500;
-        int32_t throttle = ((int32_t)rc->us[2] - 1000);
+        int32_t throttle = ((int32_t)rc->channel[2].data - 1000);
 
         if (rollCdeg > 4500) {
             rollCdeg = 4500;
@@ -1188,7 +1188,7 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
         }
         s_lastThrottleUs = index >= 0 ? s_lastPwm[index] : 0;
         s_lastFailsafeState = failsafeActive ? 1 : 0;
-        s_lastRcRoll = rc != NULL ? (int32_t)rc->us[0] : 1500;
+        s_lastRcRoll = rc != NULL ? (int32_t)rc->channel[0].data : 1500;
         s_lastTruthLevel = imuRow != NULL && imuRow->truthRollCdeg == 0 &&
                            imuRow->truthPitchCdeg == 0;
         if (failsafeActive) {
@@ -1205,9 +1205,9 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
         if (s_scenario->requireManualNoImu && rc != NULL &&
             rc->count > (uint8_t)(SIL_MODE_AUX_INDEX + NON_AUX_CHANNEL_COUNT) &&
             index >= 0) {
-            uint16_t auxUs = rc->us[SIL_MODE_AUX_INDEX + NON_AUX_CHANNEL_COUNT];
+            uint16_t auxUs = rc->channel[SIL_MODE_AUX_INDEX + NON_AUX_CHANNEL_COUNT].data;
             bool armed =
-                rc->us[TARGET_ARM_CHANNEL - 1] >= TARGET_ARM_THRESHOLD_US;
+                rc->channel[TARGET_ARM_CHANNEL - 1].data >= TARGET_ARM_THRESHOLD_US;
             int32_t throttleUs = s_lastPwm[index];
 
             if (auxUs < SIL_MODE_STAB_US) {
@@ -1233,7 +1233,7 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
                     s_armedThrottleMaxDevUs = maxI32(
                         s_armedThrottleMaxDevUs,
                         absI32(throttleUs -
-                               (int32_t)rc->us[TARGET_THROTTLE_CHANNEL - 1]));
+                               (int32_t)rc->channel[TARGET_THROTTLE_CHANNEL - 1].data));
                 } else {
                     s_sawDisarmed = true;
                     s_disarmedThrottleMaxDevUs = maxI32(

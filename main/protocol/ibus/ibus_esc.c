@@ -289,15 +289,15 @@ static uint16_t frameChannelUs(const rcChannels_t *channels, uint8_t index)
 {
     switch (index) {
     case 0:
-        return channels->us[RC_CHANNEL_ROLL];
+        return channels->channel[RC_CHANNEL_ROLL].data;
     case 1:
-        return channels->us[RC_CHANNEL_PITCH];
+        return channels->channel[RC_CHANNEL_PITCH].data;
     case 2:
-        return channels->us[RC_CHANNEL_THROTTLE];
+        return channels->channel[RC_CHANNEL_THROTTLE].data;
     case 3:
-        return channels->us[RC_CHANNEL_YAW];
+        return channels->channel[RC_CHANNEL_YAW].data;
     default:
-        return channels->us[index];
+        return channels->channel[index].data;
     }
 }
 

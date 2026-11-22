@@ -421,11 +421,11 @@ void test_crsf_frame_unpacks_sixteen_channels(void)
     TEST_ASSERT_TRUE(channels->valid);
     TEST_ASSERT_EQUAL_UINT8(TEST_CHANNEL_COUNT, channels->count);
     TEST_ASSERT_EQUAL_UINT32(1200, channels->lastUpdateMs);
-    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[0]);
-    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[1]);
-    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[2]); /* yaw from raw 4 */
-    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[3]); /* throttle from raw 3 */
-    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[4]);
+    TEST_ASSERT_EQUAL_UINT16(1000, channels->channel[0].data);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->channel[1].data);
+    TEST_ASSERT_EQUAL_UINT16(1000, channels->channel[2].data); /* yaw from raw 4 */
+    TEST_ASSERT_EQUAL_UINT16(2000, channels->channel[3].data); /* throttle from raw 3 */
+    TEST_ASSERT_EQUAL_UINT16(2000, channels->channel[4].data);
 
     TEST_ASSERT_EQUAL_UINT8(TEST_CHANNEL_COUNT, state->channelCount);
     TEST_ASSERT_TRUE(state->valid);
@@ -456,9 +456,10 @@ void test_channel_value_clamps_and_reports_missing_channels(void)
     uint8_t frame[CRSF_FRAME_SIZE_MAX];
     int length;
 
-    TEST_ASSERT_EQUAL_UINT16(1000, rxGetChannelValue(0u));
-    TEST_ASSERT_EQUAL_UINT16(0, rxGetChannelValue(TEST_CHANNEL_COUNT));
-    TEST_ASSERT_EQUAL_UINT16(0, rxGetChannelValue(200u));
+    /* No valid frame yet: iNav publishes the centred default, not 0. */
+    TEST_ASSERT_EQUAL_UINT16(1500, rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT16(1500, rxGetChannelValue(TEST_CHANNEL_COUNT));
+    TEST_ASSERT_EQUAL_UINT16(1500, rxGetChannelValue(200u));
 
     for (int i = 0; i < TEST_CHANNEL_COUNT; i++) {
         raw[i] = 1811u; /* CRSF raw maximum maps to 2000 us */
@@ -470,7 +471,8 @@ void test_channel_value_clamps_and_reports_missing_channels(void)
 
     TEST_ASSERT_EQUAL_UINT16(2000, rxGetChannelValue(0u));
     TEST_ASSERT_EQUAL_UINT16(2000, rxGetChannelValue(15u));
-    TEST_ASSERT_EQUAL_UINT16(0, rxGetChannelValue(16u));
+    /* Index beyond the published count has no history: centred default. */
+    TEST_ASSERT_EQUAL_UINT16(1500, rxGetChannelValue(16u));
 }
 
 void test_failsafe_hooks_follow_aggregation(void)
@@ -555,10 +557,10 @@ void test_channel_map_permutes_receiver_inputs(void)
     const rcChannels_t *channels = rxGetChannels();
 
     TEST_ASSERT_TRUE(channels->valid);
-    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[0]);
-    TEST_ASSERT_EQUAL_UINT16(1000, channels->us[1]);
-    TEST_ASSERT_EQUAL_UINT16(2000, channels->us[2]);
-    TEST_ASSERT_EQUAL_UINT16(1500, channels->us[3]);
+    TEST_ASSERT_EQUAL_UINT16(2000, channels->channel[0].data);
+    TEST_ASSERT_EQUAL_UINT16(1000, channels->channel[1].data);
+    TEST_ASSERT_EQUAL_UINT16(2000, channels->channel[2].data);
+    TEST_ASSERT_EQUAL_UINT16(1500, channels->channel[3].data);
 }
 
 

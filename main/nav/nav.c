@@ -1754,8 +1754,8 @@ static bool navLandAbortStick(void)
     if (rc == NULL || rc->count < 2U) {
         return false;
     }
-    roll = (int32_t)rc->us[0] - 1500;
-    pitch = (int32_t)rc->us[1] - 1500;
+    roll = (int32_t)rc->channel[0].data - 1500;
+    pitch = (int32_t)rc->channel[1].data - 1500;
     if (roll < 0) roll = -roll;
     if (pitch < 0) pitch = -pitch;
     return roll > deadband || pitch > deadband;

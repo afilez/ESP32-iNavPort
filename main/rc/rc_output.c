@@ -80,7 +80,7 @@ static int16_t rcOutputStickToCommand(const rcChannels_t *rc, uint8_t index)
         return 0;
     }
 
-    delta = (int32_t)rc->us[index] - (int32_t)RC_CHANNEL_CENTER_US;
+    delta = (int32_t)rc->channel[index].data - (int32_t)RC_CHANNEL_CENTER_US;
     if (delta < -(int32_t)RC_OUTPUT_STICK_HALF_US) {
         delta = -(int32_t)RC_OUTPUT_STICK_HALF_US;
     } else if (delta > (int32_t)RC_OUTPUT_STICK_HALF_US) {
@@ -103,7 +103,7 @@ static void rcOutputBuildManualCommandFallback(const rcChannels_t *rc,
     cmd->pitch = rcOutputStickToCommand(rc, RC_CHANNEL_PITCH);
     cmd->yaw = (int16_t)-rcOutputStickToCommand(rc, RC_CHANNEL_YAW);
     if (rc != NULL && rc->count > RC_CHANNEL_THROTTLE) {
-        throttleUs = rc->us[RC_CHANNEL_THROTTLE];
+        throttleUs = rc->channel[RC_CHANNEL_THROTTLE].data;
         if (throttleUs < RC_CHANNEL_MIN_US) {
             throttleUs = RC_CHANNEL_MIN_US;
         } else if (throttleUs > RC_CHANNEL_MAX_US) {
@@ -617,7 +617,10 @@ bool rcOutputInit(void)
 uint8_t rcOutputCount(void)
 {
 #if RC_OUTPUT_MIXER
-    uint8_t wanted = motorMixerRuleCount() + mixerLoadTable();
+    uint8_t servoWanted = mixerGetRequiredServoOutputs != NULL
+                              ? mixerGetRequiredServoOutputs()
+                              : mixerLoadTable();
+    uint8_t wanted = motorMixerRuleCount() + servoWanted;
 
     /* The slot pool is the capacity (target pins); the number of driven
      * outputs is whatever the mixer profile defines, which may be fewer. */
@@ -847,8 +850,8 @@ static uint32_t rcOutputComputeArmingDisableFlags(const rcChannels_t *rc,
     }
 
     if (isNavLaunchEnabled() && rc != NULL) {
-        int32_t roll = (int32_t)rc->us[0] - RC_CHANNEL_CENTER_US;
-        int32_t pitch = (int32_t)rc->us[1] - RC_CHANNEL_CENTER_US;
+        int32_t roll = (int32_t)rc->channel[0].data - RC_CHANNEL_CENTER_US;
+        int32_t pitch = (int32_t)rc->channel[1].data - RC_CHANNEL_CENTER_US;
 
         if (controlComputeRcCommand != NULL) {
             failsafeRcCommand_t command;
@@ -1018,7 +1021,7 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
     }
 #else
     for (uint8_t i = 0; i < s_outputCount; i++) {
-        pulses[i] = rc->us[s_outputSlots[i] - 1];
+        pulses[i] = rc->channel[s_outputSlots[i] - 1].data;
     }
 #endif
 

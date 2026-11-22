@@ -163,7 +163,7 @@ static void applyMixer(int16_t roll, int16_t pitch, int16_t yaw)
     rc.count = RC_CHANNEL_COUNT;
     rc.valid = true;
     for (uint8_t i = 0; i < RC_CHANNEL_COUNT; ++i) {
-        rc.us[i] = RC_CHANNEL_CENTER_US;
+        rc.channel[i].data = RC_CHANNEL_CENTER_US;
     }
     ctl.valid = true;
     ctl.axesValid = true;
@@ -178,7 +178,7 @@ static void applyMixer(int16_t roll, int16_t pitch, int16_t yaw)
 
 static void setAutotrimBox(bool active)
 {
-    s_rx.us[NON_AUX_CHANNEL_COUNT] = active ? 1500u : 1100u;
+    s_rx.channel[NON_AUX_CHANNEL_COUNT].data = active ? 1500u : 1100u;
     rcModesUpdateActivated(&s_rx);
 }
 
@@ -227,7 +227,7 @@ void setUp(void)
     s_rx.count = RC_CHANNEL_COUNT;
     s_rx.valid = true;
     for (uint8_t i = 0; i < RC_CHANNEL_COUNT; ++i) {
-        s_rx.us[i] = RC_CHANNEL_CENTER_US;
+        s_rx.channel[i].data = RC_CHANNEL_CENTER_US;
     }
 
     s_armed = false;
@@ -518,10 +518,10 @@ static void test_continuous_gates_block_the_step(void)
     s_imu.gx = 0;
 
     nextContinuousWindow();
-    s_rx.us[0] = 1700;
+    s_rx.channel[0].data = 1700;
     continuousTick();
     TEST_ASSERT_EQUAL_INT16(1500, servoParams[0].middle);
-    s_rx.us[0] = RC_CHANNEL_CENTER_US;
+    s_rx.channel[0].data = RC_CHANNEL_CENTER_US;
 
     nextContinuousWindow();
     s_attitude.rollCentideg = 600;

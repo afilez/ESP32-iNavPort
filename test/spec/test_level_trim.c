@@ -110,10 +110,10 @@ void setUp(void)
     memset(&s_rate, 0, sizeof(s_rate));
     s_rx.count = 4;
     s_rx.valid = true;
-    s_rx.us[0] = 1500;
-    s_rx.us[1] = 1500;
-    s_rx.us[2] = 1500;
-    s_rx.us[3] = 1500;
+    s_rx.channel[0].data = 1500;
+    s_rx.channel[1].data = 1500;
+    s_rx.channel[2].data = 1500;
+    s_rx.channel[3].data = 1500;
     s_armed = false;
     s_autoMode = true;
     s_mode = OUTPUT_MODE_STAB;
@@ -165,11 +165,11 @@ static void test_sticks_deflected_freeze_the_integrator(void)
     held = levelTrimGetDecidegrees();
     TEST_ASSERT_TRUE(held < 0);
 
-    s_rx.us[1] = 1600;
+    s_rx.channel[1].data = 1600;
     runTicks(1000U);
     TEST_ASSERT_EQUAL_INT32(held, levelTrimGetDecidegrees());
 
-    s_rx.us[1] = 1500;
+    s_rx.channel[1].data = 1500;
     runTicks(1000U);
     TEST_ASSERT_TRUE(levelTrimGetDecidegrees() < held);
 }

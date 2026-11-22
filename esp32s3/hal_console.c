@@ -15,6 +15,10 @@ bool halConsoleInit(void)
 {
     usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
 
+    if (s_ready) {
+        return true;
+    }
+
     cfg.tx_buffer_size = HAL_CONSOLE_TX_BUFFER_SIZE;
     if (usb_serial_jtag_driver_install(&cfg) != ESP_OK) {
         return false;

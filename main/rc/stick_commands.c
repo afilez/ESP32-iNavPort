@@ -70,10 +70,10 @@ static uint32_t channelBits(uint16_t us, uint8_t channel)
 
 static uint32_t stickPositions(const rcChannels_t *rc)
 {
-    return channelBits(rc->us[RC_INDEX_ROLL], RC_INDEX_ROLL) |
-           channelBits(rc->us[RC_INDEX_PITCH], RC_INDEX_PITCH) |
-           channelBits(rc->us[RC_INDEX_THROTTLE], RC_INDEX_THROTTLE) |
-           channelBits(rc->us[RC_INDEX_YAW], RC_INDEX_YAW);
+    return channelBits(rc->channel[RC_INDEX_ROLL].data, RC_INDEX_ROLL) |
+           channelBits(rc->channel[RC_INDEX_PITCH].data, RC_INDEX_PITCH) |
+           channelBits(rc->channel[RC_INDEX_THROTTLE].data, RC_INDEX_THROTTLE) |
+           channelBits(rc->channel[RC_INDEX_YAW].data, RC_INDEX_YAW);
 }
 
 void stickCommandsReset(void)

@@ -94,7 +94,7 @@ static void rxStubSetState(rxProvider_e provider, uint8_t uartPort,
 static void rxStubSetChannel(uint8_t channel, uint16_t us)
 {
     if (channel < RC_CHANNEL_COUNT) {
-        s_rxChannels.us[channel] = us;
+        s_rxChannels.channel[channel].data = us;
     }
 }
 
@@ -122,7 +122,7 @@ uint16_t rxGetChannelValue(uint8_t channel)
     if (channel >= s_rxChannels.count) {
         return 0;
     }
-    return s_rxChannels.us[channel];
+    return s_rxChannels.channel[channel].data;
 }
 
 /*

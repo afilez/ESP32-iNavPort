@@ -117,10 +117,10 @@ int8_t fwPositionLoiterDirection(void)
         if (rc != NULL && rc->count >= 4U) {
             /* navigation_fixedwing.c:238-246: rcCommand[YAW] is the negated
              * stick, so stick right (< -250) is RIGHT (+1), stick left is -1. */
-            if (rc->us[RC_CHANNEL_YAW] > 1750U) {
+            if (rc->channel[RC_CHANNEL_YAW].data > 1750U) {
                 return 1;
             }
-            if (rc->us[RC_CHANNEL_YAW] < 1250U) {
+            if (rc->channel[RC_CHANNEL_YAW].data < 1250U) {
                 return -1;
             }
         }

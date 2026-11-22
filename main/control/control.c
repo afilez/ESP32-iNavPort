@@ -199,14 +199,25 @@ static void controlLoadLevelConfig(void)
     s_fwDLevel = pidGainToWire(bank->pid[PID_LEVEL].D);
 }
 
+/* iNav 8.0 keeps the published channel at 1500 (throttle rx_min_usec) until a
+ * frame commits a value; a zero slot means "no history", not a stick input. */
+static uint16_t controlChannelDefaultUs(uint8_t channel)
+{
+    return channel == RC_CHANNEL_THROTTLE ? (uint16_t)RC_CHANNEL_MIN_US
+                                          : (uint16_t)RC_CHANNEL_CENTER_US;
+}
+
 static uint16_t controlThrottleUs(const rcChannels_t *rc)
 {
     uint16_t value;
 
     if (rc == NULL || rc->count <= RC_CHANNEL_THROTTLE) {
-        return (uint16_t)RC_CHANNEL_CENTER_US;
+        return (uint16_t)RC_CHANNEL_MIN_US;
     }
-    value = rc->us[RC_CHANNEL_THROTTLE];
+    value = rc->channel[RC_CHANNEL_THROTTLE].data;
+    if (value == 0u) {
+        return (uint16_t)RC_CHANNEL_MIN_US;
+    }
     if (value < RC_CHANNEL_MIN_US) {
         value = RC_CHANNEL_MIN_US;
     } else if (value > RC_CHANNEL_MAX_US) {
@@ -220,7 +231,8 @@ static uint16_t controlChannelUs(const rcChannels_t *rc, uint8_t index)
     if (rc == NULL || index >= rc->count) {
         return (uint16_t)RC_CHANNEL_CENTER_US;
     }
-    return rc->us[index];
+    return rc->channel[index].data != 0u ? rc->channel[index].data
+                               : controlChannelDefaultUs(index);
 }
 
 static int16_t controlRateDynamicsCommand(int16_t rcCommand, uint8_t axis)
