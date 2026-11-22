@@ -429,55 +429,6 @@ static void rcOutputSbusSetFailsafe(bool failsafe)
     }
 }
 
-#if !RC_OUTPUT_MIXER
-static int rcOutputIndexForChannel(uint8_t channel)
-{
-    for (uint8_t i = 0; i < s_outputCount; i++) {
-        if (s_outputSlots[i] == channel) {
-            return (int)i;
-        }
-    }
-    return -1;
-}
-#endif
-
-static int rcOutputThrottleSlot(void)
-{
-#if RC_OUTPUT_MIXER
-    return rcOutputThrottleIndex();
-#else
-    return rcOutputIndexForChannel(TARGET_THROTTLE_CHANNEL);
-#endif
-}
-
-/*
- * Index of the throttle servo in pulses[] (the mixer's logical servo list), or
- * -1.  Under the mixer build rcOutputThrottleSlot() already is that logical
- * index; the positional (bridge) build returns a physical output slot, which is
- * matched back to its servo-list position through s_servoSlots[].
- */
-static int rcOutputThrottleServoIndex(void)
-{
-    int slot = rcOutputThrottleSlot();
-
-    if (slot < 0) {
-        return -1;
-    }
-#if RC_OUTPUT_MIXER
-    if (slot >= (int)s_servoSlotCount) {
-        return -1;
-    }
-    return slot;
-#else
-    for (uint8_t k = 0; k < s_servoSlotCount; k++) {
-        if (s_servoSlots[k] == (uint8_t)slot) {
-            return (int)k;
-        }
-    }
-    return -1;
-#endif
-}
-
 static int32_t rcOutputParamOr(const char *name, int32_t fallback)
 {
     int32_t value;
@@ -550,21 +501,49 @@ static uint16_t rcOutputMotorZeroUs(void)
     return (uint16_t)s_cfgMinCommand;
 }
 
-static void rcOutputWriteDisarmedOutputs(void)
+/*
+ * Real disarmed pulses, matching iNav servos.c:440-475: the motor gets
+ * motorConfig()->mincommand while every servo is a neutral mixerApply() pass
+ * (servoParams[].middle, and mincommand for the throttle-mixed targets).
+ */
+static void rcOutputWriteDisarmedPulses(void)
 {
+#if RC_OUTPUT_MIXER
+    uint16_t servoUs[MAX_SUPPORTED_SERVOS];
+    uint8_t servoCount = s_servoSlotCount > MAX_SUPPORTED_SERVOS
+                             ? MAX_SUPPORTED_SERVOS
+                             : s_servoSlotCount;
+
+    for (uint8_t i = 0; i < s_outputCount; i++) {
+        if (outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR) {
+            rcOutputWriteChannel(i, rcOutputMotorZeroUs());
+        }
+    }
+    mixerApply(NULL, NULL, servoUs, servoCount, 0, false);
+    for (uint8_t k = 0; k < servoCount; ++k) {
+        uint16_t pulseUs = rcOutputClampUs(servoUs[k]);
+
+        rcOutputWriteChannel(s_servoSlots[k], pulseUs);
+        rcOutputSbusSetChannel(k, pulseUs);
+    }
+#else
+    /* Without the mixer the servo fallback is the neutral centre pulse. */
     for (uint8_t i = 0; i < s_outputCount; i++) {
         if (outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR) {
             rcOutputWriteChannel(i, rcOutputMotorZeroUs());
         } else {
-            rcOutputWriteChannel(i, rcOutputClampUs(TARGET_PWM_SAFE_US));
+            rcOutputWriteChannel(i, rcOutputClampUs(RC_CHANNEL_CENTER_US));
         }
     }
-
     for (uint8_t k = 0; k < s_servoSlotCount; ++k) {
-        uint16_t safeUs = rcOutputClampUs(TARGET_PWM_SAFE_US);
-
-        rcOutputSbusSetChannel(k, safeUs);
+        rcOutputSbusSetChannel(k, rcOutputClampUs(RC_CHANNEL_CENTER_US));
     }
+#endif
+}
+
+static void rcOutputWriteDisarmedOutputs(void)
+{
+    rcOutputWriteDisarmedPulses();
     rcOutputSbusSetFailsafe(true);
 
     s_armed = false;
@@ -647,13 +626,7 @@ bool rcOutputReconfigurePwm(void)
     for (uint8_t k = 0; k < RC_OUTPUT_MAX_OUTPUTS; k++) {
         s_servoFilterState[k].initialized = false;
     }
-    for (uint8_t i = 0; i < s_outputCount; i++) {
-        if (outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR) {
-            rcOutputWriteChannel(i, rcOutputMotorZeroUs());
-        } else {
-            rcOutputWriteChannel(i, rcOutputClampUs(TARGET_PWM_SAFE_US));
-        }
-    }
+    rcOutputWriteDisarmedPulses();
     return true;
 }
 
@@ -986,7 +959,6 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
 #if RC_OUTPUT_MIXER
     {
         controlSetpoint_t manual;
-        controlSetpoint_t gated;
         const controlSetpoint_t *mixCtl = ctl;
 
         if (mode == OUTPUT_MODE_MANUAL && mixCtl == NULL) {
@@ -1004,37 +976,13 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
             mixCtl = &manual;
         }
 
-        if (s_armed) {
-            mixerApply(rc, mixCtl, pulses, s_outputCount, dtUs);
-        } else {
-            const disarmedOutputPolicy_t *servoPolicy =
-                disarmedOutputPolicy(DISARMED_OUTPUT_SERVO_SLOT);
-
-            gated = *mixCtl;
-            if (servoPolicy != NULL &&
-                servoPolicy->action ==
-                    DISARMED_OUTPUT_MIXER_THROTTLE_AXIS_ZERO) {
-                gated.axis[3] = 0;
-            }
-            mixerApply(rc, &gated, pulses, s_outputCount, dtUs);
-        }
+        mixerApply(rc, mixCtl, pulses, s_outputCount, dtUs, s_armed);
     }
 #else
     for (uint8_t i = 0; i < s_outputCount; i++) {
         pulses[i] = rc->channel[s_outputSlots[i] - 1].data;
     }
 #endif
-
-    if (!s_armed) {
-        const disarmedOutputPolicy_t *throttlePolicy =
-            disarmedOutputPolicy(DISARMED_OUTPUT_THROTTLE_MIXED_SERVO);
-        int throttleIndex = rcOutputThrottleServoIndex();
-
-        if (throttleIndex >= 0 && throttlePolicy != NULL &&
-            throttlePolicy->action == DISARMED_OUTPUT_MIN_COMMAND) {
-            pulses[throttleIndex] = mixerMinCommandUs();
-        }
-    }
 
     rcOutputUpdateServoFilter(dtUs);
     {

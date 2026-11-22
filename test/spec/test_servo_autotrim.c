@@ -173,7 +173,7 @@ static void applyMixer(int16_t roll, int16_t pitch, int16_t yaw)
     ctl.axis[2] = (q15_t)-axisForInput(yaw);
     ctl.axis[3] = 0;
 
-    mixerApply(&rc, &ctl, out, AUTOTRIM_SERVOS, 10000u);
+    mixerApply(&rc, &ctl, out, AUTOTRIM_SERVOS, 10000u, true);
 }
 
 static void setAutotrimBox(bool active)

@@ -269,7 +269,7 @@ uint8_t mixerGetServoOutputs(uint16_t *out, uint8_t maxSlots)
 }
 
 void mixerApply(const rcChannels_t *rc, const controlSetpoint_t *ctl,
-                uint16_t outUs[], uint8_t count, uint32_t dtUs)
+                uint16_t outUs[], uint8_t count, uint32_t dtUs, bool armed)
 {
     int32_t servo[MAX_SUPPORTED_SERVOS] = { 0 };
     const servoMixer_t *rules;
@@ -319,6 +319,34 @@ void mixerApply(const rcChannels_t *rc, const controlSetpoint_t *ctl,
         s_servoOutputs[i] = (uint16_t)pulse;
         if (i < outputs) {
             outUs[i] = (uint16_t)pulse;
+        }
+    }
+
+    /*
+     * iNav 8.0 flight/servos.c:462-475 applies the low throttle position inside
+     * servoMixer(): while disarmed, every output fed by INPUT_RC_THROTTLE or
+     * INPUT_STABILIZED_THROTTLE becomes motorConfig()->mincommand.  This runs
+     * after the normal scaling so it also lands in the cache read by
+     * mixerGetServoOutputs(), and the neutral pass mixerApply(NULL, NULL, ...)
+     * still yields servoParams[].middle for every ordinary servo.
+     */
+    if (!armed) {
+        uint16_t minCommand = mixerMinCommandUs();
+
+        for (uint8_t i = 0; i < ruleCount; ++i) {
+            uint8_t target = rules[i].targetChannel;
+
+            if (target >= MAX_SUPPORTED_SERVOS) {
+                continue;
+            }
+            if (rules[i].inputSource != INPUT_RC_THROTTLE &&
+                rules[i].inputSource != INPUT_STABILIZED_THROTTLE) {
+                continue;
+            }
+            s_servoOutputs[target] = minCommand;
+            if (target < outputs) {
+                outUs[target] = minCommand;
+            }
         }
     }
     s_servoOutputCount = MAX_SUPPORTED_SERVOS;
@@ -558,26 +586,6 @@ void mixerResetDisarmedMotors(void)
         s_motorDisarmed[i] = zero;
     }
     s_motorDisarmedReady = true;
-}
-
-static const disarmedOutputPolicy_t s_disarmedOutputPolicy
-    [DISARMED_OUTPUT_DOMAIN_COUNT] = {
-        [DISARMED_OUTPUT_MOTOR_SLOT] =
-            { DISARMED_OUTPUT_MOTOR_SLOT, DISARMED_OUTPUT_THROTTLE_ZERO, true },
-        [DISARMED_OUTPUT_SERVO_SLOT] =
-            { DISARMED_OUTPUT_SERVO_SLOT,
-              DISARMED_OUTPUT_MIXER_THROTTLE_AXIS_ZERO, false },
-        [DISARMED_OUTPUT_THROTTLE_MIXED_SERVO] =
-            { DISARMED_OUTPUT_THROTTLE_MIXED_SERVO, DISARMED_OUTPUT_MIN_COMMAND,
-              false },
-};
-
-const disarmedOutputPolicy_t *disarmedOutputPolicy(disarmedOutputDomain_e domain)
-{
-    if ((unsigned)domain >= (unsigned)DISARMED_OUTPUT_DOMAIN_COUNT) {
-        return NULL;
-    }
-    return &s_disarmedOutputPolicy[domain];
 }
 
 void mixerApplyDisarmedOverride(bool armed, uint16_t *motorUs,

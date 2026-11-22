@@ -448,9 +448,12 @@ void halPwmSetPulseUs(uint8_t channel, uint16_t pulseUs)
         }
         /* Platform register path, the equivalent of iNav writing servo
          * registers directly.  ledc_set_duty_and_update() needs the fade
-         * service, which is not installed here. */
+         * service, which is not installed here.  Mirror ledc_update_duty():
+         * latch the shadow duty (duty_start) before committing it (para_up),
+         * otherwise the write stays in the shadow register. */
         LEDC.channel_group[PWM_LEDC_MODE].channel[channel].duty.duty =
             duty << 4;
+        LEDC.channel_group[PWM_LEDC_MODE].channel[channel].conf1.duty_start = 1;
         LEDC.channel_group[PWM_LEDC_MODE].channel[channel].conf0.para_up = 1;
         s_pwm.ledcDuty[channel] = duty;
         s_pwm.ledcDutyValid[channel] = true;

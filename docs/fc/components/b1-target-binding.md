@@ -87,8 +87,8 @@ This component exposes macros only.
 
 The pulse range (`TARGET_PWM_MIN_US` / `TARGET_PWM_MAX_US`), the arm threshold
 and the ESC zero (`TARGET_ARM_CHANNEL`, `TARGET_ARM_THRESHOLD_US`,
-`TARGET_THROTTLE_CHANNEL`, `TARGET_ESC_BIDIRECTIONAL`, `TARGET_THROTTLE_ZERO_US`,
-`TARGET_PWM_SAFE_US`) come from `main/targets/esp32c6_common.h`. The PWM
+`TARGET_THROTTLE_CHANNEL`, `TARGET_ESC_BIDIRECTIONAL`, `TARGET_THROTTLE_ZERO_US`)
+come from `main/targets/esp32c6_common.h`. The PWM
 frequency is not a target macro: the output layer resolves it at runtime from
 `servo_pwm_rate` and the motor slot's standard PWM rate.
 
@@ -108,7 +108,6 @@ time, not a runtime range.
 | `TARGET_PWM_MAX_US` | `uint16_t` | 2000 | 2000 | 1 us | fits `uint16_t`; a wider literal is a compile diagnostic |
 | `TARGET_ARM_THRESHOLD_US` | `uint16_t` | 1500 | 1500 | 1 us | fits `uint16_t`; a wider literal is a compile diagnostic |
 | `TARGET_THROTTLE_ZERO_US` | `uint16_t` | 1000 | 1000 | 1 us | derived from `TARGET_ESC_BIDIRECTIONAL` (0 here, so 1000); always fits `uint16_t` |
-| `TARGET_PWM_SAFE_US` | `uint16_t` | 1000 | 1000 | 1 us | alias of `TARGET_THROTTLE_ZERO_US`; no separate range |
 
 ### 3.2 Board pin constraints
 

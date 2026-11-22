@@ -387,9 +387,11 @@ void test_init_failure_returns_false_and_writes_nothing(void)
 
 void test_init_and_disarmed_outputs_failsafe_pulses(void)
 {
-    for (uint8_t i = 0; i < FC_ACTIVE_OUTPUTS; i++) {
-        assertPulse(i, TARGET_PWM_SAFE_US);
-    }
+    assertPulse(FC_MOTOR_INDEX, FC_MOTOR_ZERO_US);
+    assertPulse(FC_ROLL_INDEX, 1500);
+    assertPulse(FC_PITCH_INDEX, 1500);
+    assertPulse(FC_THROTTLE_INDEX, FC_THROTTLE_ZERO_US);
+    assertPulse(FC_YAW_INDEX, 1500);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
 }
 
@@ -691,6 +693,18 @@ void test_disarmed_policy_uses_min_command_for_the_throttle_servo(void)
     assertPulse(FC_PITCH_INDEX, 2000);    /* servo row: not globally zeroed */
     assertPulse(FC_THROTTLE_INDEX, 1050); /* throttle-mixed servo: min_command */
     assertPulse(FC_YAW_INDEX, 1000);
+
+    {
+        uint16_t cached[MAX_SUPPORTED_SERVOS];
+        uint8_t cachedCount =
+            mixerGetServoOutputs(cached, MAX_SUPPORTED_SERVOS);
+
+        TEST_ASSERT_EQUAL_UINT8(MAX_SUPPORTED_SERVOS, cachedCount);
+        TEST_ASSERT_EQUAL_UINT16(2000, cached[0]); /* roll */
+        TEST_ASSERT_EQUAL_UINT16(2000, cached[1]); /* pitch */
+        TEST_ASSERT_EQUAL_UINT16(1050, cached[2]); /* throttle-mixed override */
+        TEST_ASSERT_EQUAL_UINT16(1000, cached[3]); /* yaw */
+    }
 }
 
 void test_default_mixer_maps_distinct_axes(void)

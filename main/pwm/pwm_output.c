@@ -273,7 +273,11 @@ bool pwmOutputInit(void)
     if (!startHal()) {
         return false;
     }
-    pwmOutputSetAllUs(TARGET_PWM_SAFE_US);
+    /*
+     * iNav drivers/pwm_output.c does not preload a global safe pulse: the
+     * output layer writes the real disarmed values (motor min_command, servo
+     * servoParams[].middle) right after init.
+     */
     return true;
 }
 

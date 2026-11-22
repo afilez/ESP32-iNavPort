@@ -138,7 +138,7 @@ static void applySticks(uint16_t rollUs, uint16_t pitchUs, uint16_t throttleUs,
     controlSetpoint_t ctl;
 
     buildFrame(rollUs, pitchUs, throttleUs, yawUs, &rc, &ctl);
-    mixerApply(&rc, &ctl, out, count, 10000u);
+    mixerApply(&rc, &ctl, out, count, 10000u, true);
 }
 
 static void test_single_rule_identity(void)
@@ -225,17 +225,17 @@ static void test_speed_limiter_slope_and_reload(void)
     buildFrame(2000, 1500, 1000, 1500, &rc, &ctl);
 
     /* speed 10 = 100 us/s; 100 ms adds at most 10 us to the limited input. */
-    mixerApply(&rc, &ctl, out, 1, 100000u);
+    mixerApply(&rc, &ctl, out, 1, 100000u, true);
     TEST_ASSERT_EQUAL_UINT16(1510, out[0]);
 
-    mixerApply(&rc, &ctl, out, 1, 100000u);
+    mixerApply(&rc, &ctl, out, 1, 100000u, true);
     TEST_ASSERT_EQUAL_UINT16(1520, out[0]);
 
-    mixerApply(&rc, &ctl, out, 1, 0u);
+    mixerApply(&rc, &ctl, out, 1, 0u, true);
     TEST_ASSERT_EQUAL_UINT16(1520, out[0]);
 
     loadCustomServoMixer();
-    mixerApply(&rc, &ctl, out, 1, 100000u);
+    mixerApply(&rc, &ctl, out, 1, 100000u, true);
     TEST_ASSERT_EQUAL_UINT16(1510, out[0]);
 }
 
@@ -628,36 +628,6 @@ static void test_motor_disarmed_override_and_cache(void)
     TEST_ASSERT_EQUAL_UINT16(1100, cached[0]);
 }
 
-static void test_disarmed_output_policy_table(void)
-{
-    const disarmedOutputPolicy_t *motor =
-        disarmedOutputPolicy(DISARMED_OUTPUT_MOTOR_SLOT);
-    const disarmedOutputPolicy_t *servo =
-        disarmedOutputPolicy(DISARMED_OUTPUT_SERVO_SLOT);
-    const disarmedOutputPolicy_t *throttle =
-        disarmedOutputPolicy(DISARMED_OUTPUT_THROTTLE_MIXED_SERVO);
-
-    TEST_ASSERT_NOT_NULL(motor);
-    TEST_ASSERT_NOT_NULL(servo);
-    TEST_ASSERT_NOT_NULL(throttle);
-
-    TEST_ASSERT_EQUAL_INT(DISARMED_OUTPUT_MOTOR_SLOT, motor->domain);
-    TEST_ASSERT_EQUAL_INT(DISARMED_OUTPUT_THROTTLE_ZERO, motor->action);
-    TEST_ASSERT_TRUE(motor->applyDisarmedOverride);
-
-    TEST_ASSERT_EQUAL_INT(DISARMED_OUTPUT_SERVO_SLOT, servo->domain);
-    TEST_ASSERT_EQUAL_INT(DISARMED_OUTPUT_MIXER_THROTTLE_AXIS_ZERO,
-                          servo->action);
-    TEST_ASSERT_FALSE(servo->applyDisarmedOverride);
-
-    TEST_ASSERT_EQUAL_INT(DISARMED_OUTPUT_THROTTLE_MIXED_SERVO,
-                          throttle->domain);
-    TEST_ASSERT_EQUAL_INT(DISARMED_OUTPUT_MIN_COMMAND, throttle->action);
-    TEST_ASSERT_FALSE(throttle->applyDisarmedOverride);
-
-    TEST_ASSERT_NULL(disarmedOutputPolicy(DISARMED_OUTPUT_DOMAIN_COUNT));
-}
-
 static void test_disarmed_motor_slot_zero_then_override(void)
 {
     uint16_t motorUs[MAX_SUPPORTED_MOTORS];
@@ -683,6 +653,38 @@ static void test_min_command_reader_is_the_disarmed_throttle_pulse(void)
     TEST_ASSERT_TRUE(paramSet("min_command", 1000, &applied));
     TEST_ASSERT_EQUAL_UINT16(1000, mixerMinCommandUs());
 }
+
+static void test_disarmed_neutral_pass_uses_middle_and_min_command(void)
+{
+    servoMixer_t rules[2];
+    uint16_t out[MAX_SUPPORTED_SERVOS];
+    uint16_t cached[MAX_SUPPORTED_SERVOS];
+    int32_t applied = 0;
+
+    setServoParam(0, 1000, 2000, 1500, 100);
+    setServoParam(1, 1000, 2000, 1500, 100);
+    rules[0] = rule(0, INPUT_STABILIZED_ROLL, 100, 0, -1);
+    rules[1] = rule(1, INPUT_RC_THROTTLE, 100, 0, -1);
+    install(rules, 2);
+
+    TEST_ASSERT_TRUE(paramSet("min_command", 1080, &applied));
+
+    mixerApply(NULL, NULL, out, MAX_SUPPORTED_SERVOS, 0, false);
+
+    /* inputTableBuild(NULL, NULL) zeroes every input: the ordinary servo sits
+     * at its middle while the throttle-mixed target becomes mincommand. */
+    TEST_ASSERT_EQUAL_UINT16(1500, out[0]);
+    TEST_ASSERT_EQUAL_UINT16(1080, out[1]);
+    TEST_ASSERT_EQUAL_UINT16(1500, out[2]);
+
+    TEST_ASSERT_EQUAL_UINT8(
+        MAX_SUPPORTED_SERVOS,
+        mixerGetServoOutputs(cached, MAX_SUPPORTED_SERVOS));
+    TEST_ASSERT_EQUAL_UINT16(1500, cached[0]);
+    TEST_ASSERT_EQUAL_UINT16(1080, cached[1]);
+    TEST_ASSERT_EQUAL_UINT16(1500, cached[2]);
+}
+
 
 int main(void)
 {
@@ -711,8 +713,8 @@ int main(void)
     RUN_TEST(test_min_command_equal_max_throttle_rejected);
     RUN_TEST(test_failsafe_keeps_motor_slot_at_min_command);
     RUN_TEST(test_motor_disarmed_override_and_cache);
-    RUN_TEST(test_disarmed_output_policy_table);
     RUN_TEST(test_disarmed_motor_slot_zero_then_override);
     RUN_TEST(test_min_command_reader_is_the_disarmed_throttle_pulse);
+    RUN_TEST(test_disarmed_neutral_pass_uses_middle_and_min_command);
     return UNITY_END();
 }

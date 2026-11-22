@@ -17,7 +17,6 @@
  * 1 = bidirectional (zero/neutral 1500 us). */
 #define TARGET_ESC_BIDIRECTIONAL 0
 #define TARGET_THROTTLE_ZERO_US  (TARGET_ESC_BIDIRECTIONAL ? 1500 : 1000)
-#define TARGET_PWM_SAFE_US       TARGET_THROTTLE_ZERO_US
 
 #define TARGET_PWM_MIN_US       1000
 #define TARGET_PWM_MAX_US       2000
