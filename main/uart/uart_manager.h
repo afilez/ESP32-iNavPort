@@ -47,3 +47,11 @@ static inline int uartWritePort(int port, const uint8_t *data, int len)
 {
     return uartWriteIBUSPort(port, data, len);
 }
+
+/* Cumulative RX bytes the LP producer read from the FIFO on the given port;
+ * 0 for ports without an LP RX path or when port is out of range. */
+uint32_t uartPortRxBytes(uint8_t port);
+
+/* Cumulative RX bytes the LP producer dropped on the given port; 0 for ports
+ * without an LP RX path or when port is out of range. */
+uint32_t uartPortRxDropped(uint8_t port);

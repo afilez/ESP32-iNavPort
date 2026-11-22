@@ -60,7 +60,7 @@ void uartSetPortConfig(const portConfig_t *cfg)
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #if TARGET_LP_UART
-#include "lp_uart_msp.h"
+#include "hal_lp_uart.h"
 #endif
 
 /* Legacy targets do not define these; the defaults keep their UART setup
@@ -338,7 +338,7 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
         } else if (commMode == SERIAL_COMM_SIMPLEX_RX) {
             pinTx = -1;
         }
-        ok = lpMspInitPins(pinTx, pinRx, baud, frame, rxInvert, txInvert,
+        ok = lpUartInitPins(pinTx, pinRx, baud, frame, rxInvert, txInvert,
                            portIsIbus(identifier));
         break;
     }
@@ -377,7 +377,7 @@ void serialPlatformClose(uint8_t identifier, int handle)
 #endif
 #if TARGET_LP_UART
     case UART_PORT_LP:
-        lpMspDeinit();
+        lpUartDeinit();
         break;
 #endif
     default:
@@ -389,9 +389,12 @@ bool serialPlatformSetBaudRate(uint8_t identifier, int handle, uint32_t baud)
 {
     (void)handle;
 #if defined(TARGET_ESP32C6)
-    /* On ESP32-C6 port 2 is the LP UART; only the HP UARTs can be retuned. */
-    if (identifier == 2u) {
+    if (identifier == UART_PORT_LP) {
+#if TARGET_LP_UART
+        return lpUartReconfigure(baud);
+#else
         return false;
+#endif
     }
 #else
     if (identifier >= HAL_UART_NUM_MAX) {
@@ -401,6 +404,30 @@ bool serialPlatformSetBaudRate(uint8_t identifier, int handle, uint32_t baud)
     return halUartSetBaudRate((hal_uart_num_t)identifier, baud);
 }
 
+uint32_t uartPortRxBytes(uint8_t port)
+{
+#if TARGET_LP_UART
+    if (port == UART_PORT_LP) {
+        return lpUartRxBytes();
+    }
+#else
+    (void)port;
+#endif
+    return 0;
+}
+
+uint32_t uartPortRxDropped(uint8_t port)
+{
+#if TARGET_LP_UART
+    if (port == UART_PORT_LP) {
+        return lpUartRxDropped();
+    }
+#else
+    (void)port;
+#endif
+    return 0;
+}
+
 int serialPlatformRead(uint8_t identifier, int handle, uint8_t *buf,
                        int maxLen, int timeoutMs)
 {
@@ -408,7 +435,7 @@ int serialPlatformRead(uint8_t identifier, int handle, uint8_t *buf,
 
 #if TARGET_LP_UART
     if (identifier == UART_PORT_LP) {
-        return lpMspRead(buf, maxLen, timeoutMs);
+        return lpUartRead(buf, maxLen, timeoutMs);
     }
 #endif
     if (identifier > 2) {
@@ -433,7 +460,7 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
 
 #if TARGET_LP_UART
     if (identifier == UART_PORT_LP) {
-        /* lpMspWrite only enqueues what currently fits in the shared TX
+        /* lpUartWrite only enqueues what currently fits in the shared TX
          * ring.  A CLI help/completion burst can exceed it, so retry the
          * remainder while the LP core drains the ring.  Bound the wait so a
          * stopped LP core cannot hang the control task forever. */
@@ -441,7 +468,7 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
         TickType_t start = xTaskGetTickCount();
 
         while (written < len) {
-            int n = lpMspWrite(data + written, len - written);
+            int n = lpUartWrite(data + written, len - written);
 
             if (n > 0) {
                 written += n;
@@ -477,6 +504,40 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
     return total;
 }
 
+int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
+                           int len)
+{
+    (void)handle;
+
+#if TARGET_LP_UART
+    if (identifier == UART_PORT_LP) {
+        return lpUartTryWrite(data, len);
+    }
+#endif
+    if (identifier >= UART_PORT_COUNT || data == NULL || len <= 0) {
+        return 0;
+    }
+    if (identifier == 1 && !s_port1Init) {
+        return 0;
+    }
+    if (identifier == 2 && !s_port2Init) {
+        return 0;
+    }
+    {
+        size_t freeSize = 0;
+
+        if (uart_get_tx_buffer_free_size((uart_port_t)identifier, &freeSize) !=
+                ESP_OK ||
+            freeSize < (size_t)len) {
+            return 0;
+        }
+    }
+    if (uart_write_bytes((uart_port_t)identifier, data, (size_t)len) != len) {
+        return 0;
+    }
+    return len;
+}
+
 bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
                               uint32_t timeoutMs)
 {
@@ -484,7 +545,7 @@ bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
 
 #if TARGET_LP_UART
     if (identifier == UART_PORT_LP) {
-        return lpMspWaitTxDone(timeoutMs);
+        return lpUartWaitTxDone(timeoutMs);
     }
 #endif
     if (identifier > 2) {
@@ -503,7 +564,7 @@ bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
 void uartDeinit(void)
 {
 #if TARGET_LP_UART
-    lpMspDeinit();
+    lpUartDeinit();
 #endif
     if (s_port0Init) { uart_driver_delete(UART_NUM_0); s_port0Init = false; }
     if (s_port1Init) { uart_driver_delete(UART_NUM_1); s_port1Init = false; }
@@ -533,7 +594,7 @@ int uartWriteIBUSPort(int port, const uint8_t *data, int len)
 {
     if (port >= UART_PORT_COUNT) return 0;
 #if TARGET_LP_UART
-    if (port == UART_PORT_LP) return lpMspWrite(data, len);
+    if (port == UART_PORT_LP) return lpUartWrite(data, len);
 #else
     if (port == UART_PORT_LP) return 0;
 #endif
@@ -583,7 +644,7 @@ int uartReadIBUSPort(int port, uint8_t *buf, int maxLen, int timeoutMs)
     if (port >= UART_PORT_COUNT) return 0;
 #if TARGET_LP_UART
     if (port == UART_PORT_LP) {
-        return lpMspRead(buf, maxLen, timeoutMs);
+        return lpUartRead(buf, maxLen, timeoutMs);
     }
 #else
     if (port == UART_PORT_LP) return 0;
@@ -806,6 +867,20 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
     return halUartWrite((hal_uart_num_t)identifier, data, (size_t)len);
 }
 
+int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
+                           int len)
+{
+    (void)identifier;
+    (void)handle;
+    (void)data;
+    (void)len;
+
+    /* The STM32 HAL has no non-blocking whole-frame write primitive and there
+     * is no STM32 target selector, so HIL writes are dropped rather than
+     * blocking. */
+    return 0;
+}
+
 bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
                               uint32_t timeoutMs)
 {
@@ -874,6 +949,18 @@ int uartReadIBUSPort(int port, uint8_t *buf, int maxLen, int timeoutMs)
 {
     if (port > 1) return 0; /* LP UART path is not available on STM32. */
     return halUartRead((hal_uart_num_t)port, buf, (size_t)maxLen, timeoutMs);
+}
+
+uint32_t uartPortRxBytes(uint8_t port)
+{
+    (void)port;
+    return 0;
+}
+
+uint32_t uartPortRxDropped(uint8_t port)
+{
+    (void)port;
+    return 0;
 }
 
 #endif /* TARGET_* */

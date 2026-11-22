@@ -12,9 +12,9 @@
 
 #if defined(TARGET_LP_UART) && TARGET_LP_UART && \
     defined(TARGET_MSP_PORT) && (TARGET_MSP_PORT < 0)
-#define PORT_CFG_LP_MSP 1
+#define PORT_CFG_LP_DEFAULT_MSP 1
 #else
-#define PORT_CFG_LP_MSP 0
+#define PORT_CFG_LP_DEFAULT_MSP 0
 #endif
 
 #if defined(TARGET_MSP_PORT) && (TARGET_MSP_PORT == 0)
@@ -54,7 +54,7 @@
 #define PORT_CFG_PORT1_IS_SERIAL_RX 1
 #elif (defined(TARGET_IBUS_ESC_PORT) && (TARGET_IBUS_ESC_PORT == 1)) || \
       (defined(TARGET_IBUS_PORT) && (TARGET_IBUS_PORT == 1))
-#define PORT_CFG_PORT1_FUNCTION PORT_FUNCTION_IBUS_ESC
+#define PORT_CFG_PORT1_FUNCTION PORT_FUNCTION_IBUS_MASTER
 #define PORT_CFG_PORT1_IS_SERIAL_RX 0
 #elif defined(TARGET_PORT1_ENABLE) && TARGET_PORT1_ENABLE
 #define PORT_CFG_PORT1_FUNCTION PORT_FUNCTION_GNSS
@@ -86,7 +86,7 @@
 #define PORT_CFG_PORT2_IS_SERIAL_RX 1
 #elif (defined(TARGET_IBUS_ESC_PORT) && (TARGET_IBUS_ESC_PORT == 2)) || \
       (defined(TARGET_IBUS_PORT) && (TARGET_IBUS_PORT == 2))
-#define PORT_CFG_PORT2_FUNCTION PORT_FUNCTION_IBUS_ESC
+#define PORT_CFG_PORT2_FUNCTION PORT_FUNCTION_IBUS_MASTER
 #define PORT_CFG_PORT2_IS_SERIAL_RX 0
 #elif defined(TARGET_PORT2_ENABLE) && TARGET_PORT2_ENABLE
 #define PORT_CFG_PORT2_FUNCTION PORT_FUNCTION_GNSS
@@ -110,12 +110,12 @@
 #endif
 
 /*
- * Logical port 3 is the LP UART.  PORT_CFG_LP_MSP is only the factory default
- * binding (MSP function; passive airspeed may arrive on any runtime MSP port).
- * Runtime configuration may assign any supported function to the port after
- * boot.
+ * Logical port 3 is the LP UART.  PORT_CFG_LP_DEFAULT_MSP is only the factory
+ * default binding (MSP function; passive airspeed may arrive on any runtime MSP
+ * port).  Runtime configuration may assign any supported function to the port
+ * after boot.
  */
-#if PORT_CFG_LP_MSP
+#if PORT_CFG_LP_DEFAULT_MSP
 #define PORT_CFG_PORT3_FUNCTION PORT_FUNCTION_MSP
 #define PORT_CFG_PORT3_BAUD TARGET_LP_UART_BAUD
 #else

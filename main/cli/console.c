@@ -49,6 +49,7 @@
 #include "../protocol/msp/msp_sensor.h"
 #include "../protocol/msp/msp_serial.h"
 #include "uart/serial_port.h"
+#include "uart/uart_manager.h"
 
 /*
  * Some host targets compile this file without linking nav/waypoint.c, so the
@@ -5838,6 +5839,17 @@ static bool cmdRx(int argc, char **argv)
     snprintf(line, sizeof(line), "link_quality %u\r\n",
              (unsigned)state->linkQuality);
     writeStr(line);
+    if (state->uartPort < UART_PORT_COUNT) {
+        snprintf(line, sizeof(line), "uart_rx %lu\r\n",
+                 (unsigned long)uartPortRxBytes(state->uartPort));
+        writeStr(line);
+        snprintf(line, sizeof(line), "uart_dropped %lu\r\n",
+                 (unsigned long)uartPortRxDropped(state->uartPort));
+        writeStr(line);
+    } else {
+        writeStr("uart_rx -\r\n");
+        writeStr("uart_dropped -\r\n");
+    }
     snprintf(line, sizeof(line), "channels %u\r\n", (unsigned)count);
     writeStr(line);
 

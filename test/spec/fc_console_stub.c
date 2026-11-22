@@ -2,11 +2,12 @@
 
 #include "hal_console.h"
 #include "platform.h"
+#include "uart/uart_manager.h"
 
 #include <string.h>
 
-#define STUB_INPUT_MAX 4096
-#define STUB_CAPTURE_MAX 16384
+#define STUB_INPUT_MAX 131072
+#define STUB_CAPTURE_MAX 131072
 
 static uint8_t s_input[STUB_INPUT_MAX];
 static int s_inputLen;
@@ -200,4 +201,18 @@ int halConsoleTryWrite(const uint8_t *buf, int len)
     memcpy(&s_capture[s_captureLen], buf, (size_t)len);
     s_captureLen += len;
     return len;
+}
+
+/* The console target links no platform UART manager, so the LP RX accessors
+ * are satisfied here; no console fixture drives an LP RX ring. */
+uint32_t uartPortRxBytes(uint8_t port)
+{
+    (void)port;
+    return 0;
+}
+
+uint32_t uartPortRxDropped(uint8_t port)
+{
+    (void)port;
+    return 0;
 }

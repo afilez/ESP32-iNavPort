@@ -3260,6 +3260,8 @@ static void test_rx_reports_ibus_snapshot(void)
     expectedAppend("valid 1\r\n");
     expectedAppend("age_ms 100\r\n");
     expectedAppend("link_quality 77\r\n");
+    expectedAppend("uart_rx 0\r\n");
+    expectedAppend("uart_dropped 0\r\n");
     expectedAppend("channels 2\r\n");
     expectedAppend("ibus_bytes 64\r\n");
     expectedAppend("ibus_servo 1\r\n");
@@ -3287,6 +3289,8 @@ static void test_rx_reports_none_provider(void)
     expectedAppend("valid 0\r\n");
     expectedAppend("age_ms 100\r\n");
     expectedAppend("link_quality 0\r\n");
+    expectedAppend("uart_rx 0\r\n");
+    expectedAppend("uart_dropped 0\r\n");
     expectedAppend("channels 0\r\n");
     expectedAppend("ibus_bytes -\r\n");
     expectedAppend("ibus_servo -\r\n");

@@ -16,10 +16,10 @@ else()
     message(FATAL_ERROR "No TARGET selected: choose CONFIG_TARGET_FC_C6_GY87 or CONFIG_TARGET_FC_S3_GY87 in the TARGET_INSTANCE Kconfig choice")
 endif()
 
-# FC_C6_GY87 binds the LP UART, so it needs the LP MSP driver as soon as UART
+# FC_C6_GY87 binds the LP UART, so it needs the LP UART driver as soon as UART
 # is initialised.
 if(NOT (CONFIG_ULP_COPROC_ENABLED AND CONFIG_ULP_COPROC_TYPE_LP_CORE))
-    list(FILTER PLATFORM_SOURCES EXCLUDE REGEX "/lp_uart_msp\\.c$")
+    list(FILTER PLATFORM_SOURCES EXCLUDE REGEX "/hal_lp_uart\\.c$")
 endif()
 
 # The S3 target replaces the shared single-table scheduler with the dual-core
@@ -164,9 +164,9 @@ idf_component_register(
 )
 
 if(CONFIG_ULP_COPROC_ENABLED AND CONFIG_ULP_COPROC_TYPE_LP_CORE)
-    set(ulp_app_name lp_msp)
-    set(ulp_lp_core_sources "../esp32c6/lp_core/msp_rx.c")
-    set(ulp_exp_dep_srcs "../esp32c6/lp_uart_msp.c")
+    set(ulp_app_name lp_uart)
+    set(ulp_lp_core_sources "../esp32c6/lp_core/lp_uart.c")
+    set(ulp_exp_dep_srcs "../esp32c6/hal_lp_uart.c")
     ulp_embed_binary(${ulp_app_name} "${ulp_lp_core_sources}" "${ulp_exp_dep_srcs}")
 endif()
 
