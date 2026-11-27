@@ -20,7 +20,9 @@
 #include "fc/input_table.h"
 
 #include <stddef.h>
+#include <string.h>
 
+#include "config/param.h"
 #include "config/pg.h"
 #include "control/control.h"
 #include "fc/legacy_config.h"
@@ -59,6 +61,59 @@ static int16_t inputConstrain(int32_t value, int16_t low, int16_t high)
  * The float -> Q16 conversion happens here and only here; the profile keeps
  * the iNav float field so batteryProfile_t stays 44 bytes.
  */
+/* Decode the IEEE-754 profile field to Q16 with integer bit operations, so
+ * the object has no soft-float pulls even on the configuration-change path. */
+static int32_t inputFloatToQ16(float value)
+{
+    uint32_t bits;
+    uint32_t mantissa;
+    int32_t exponent;
+    int32_t shift;
+    int64_t q;
+
+    memcpy(&bits, &value, sizeof(bits));
+    exponent = (int32_t)((bits >> 23) & 0xFFU) - 127;
+    mantissa = (bits & 0x7FFFFFU) | 0x800000U;
+    if (exponent == -127) {
+        return 0;
+    }
+    /* value = mantissa * 2^(exponent-23), Q16 = *2^16. */
+    shift = 7 - exponent;
+    if (shift <= 0) {
+        q = (int64_t)mantissa << -shift;
+    } else if (shift >= 32) {
+        q = 0;
+    } else {
+        q = ((int64_t)mantissa + ((int64_t)1 << (shift - 1))) >> shift;
+    }
+    if ((bits >> 31) != 0U) {
+        q = -q;
+    }
+    return (int32_t)q;
+}
+
+static int32_t inputThrottleScaleQ16(uint8_t index)
+{
+    static uint32_t s_change;
+    static uint8_t s_profile;
+    static uint32_t s_scaleBits;
+    static int32_t s_scaleQ16;
+    static bool s_valid;
+    uint32_t change = paramChangeCount();
+    uint32_t bits;
+
+    memcpy(&bits, &batteryProfiles[index].motor.throttleScale, sizeof(bits));
+    if (!s_valid || change != s_change || index != s_profile ||
+        bits != s_scaleBits) {
+        s_change = change;
+        s_profile = index;
+        s_scaleBits = bits;
+        s_scaleQ16 = inputFloatToQ16(batteryProfiles[index].motor.throttleScale);
+        s_valid = true;
+    }
+    return s_scaleQ16;
+}
+
 static int16_t inputThrottleToDomain(q15_t axis)
 {
     uint8_t index = systemConfig.current_battery_profile_index;
@@ -70,8 +125,7 @@ static int16_t inputThrottleToDomain(q15_t axis)
     }
 
     throttle = ((int32_t)axis * INPUT_THROTTLE_UNIT + Q15_ONE / 2) >> 15;
-    scaleQ16 =
-        (int32_t)(batteryProfiles[index].motor.throttleScale * 65536.0f + 0.5f);
+    scaleQ16 = inputThrottleScaleQ16(index);
     throttle = (throttle * scaleQ16) >> 16;
 
     return (int16_t)(throttle - INPUT_SCALE_UNIT);

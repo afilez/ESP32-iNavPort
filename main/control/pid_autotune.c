@@ -79,14 +79,32 @@ static pidBank_t *autotuneBank(void)
     return pidProfileBankMutable(autotuneProfile(), type);
 }
 
-static int32_t paramOr(const char *name, int32_t fallback)
-{
-    int32_t value;
+typedef struct {
+    uint8_t minStick;
+    uint8_t rateAdjustment;
+    uint8_t maxRateDeflection;
+} autotuneCfg_t;
 
-    if (!paramGet(name, &value)) {
-        return fallback;
+static autotuneCfg_t s_autotuneCfg = {
+    50, AUTOTUNE_RATE_AUTO, 80
+};
+
+static uint32_t s_bindGeneration;
+static bool s_bound;
+
+static void autotuneBindCfg(void)
+{
+    uint32_t generation = paramTableGeneration();
+
+    if (s_bound && generation == s_bindGeneration) {
+        return;
     }
-    return value;
+    s_bindGeneration = generation;
+    s_bound = true;
+    (void)paramBind("fw_autotune_min_stick", &s_autotuneCfg.minStick);
+    (void)paramBind("fw_autotune_rate_adjustment", &s_autotuneCfg.rateAdjustment);
+    (void)paramBind("fw_autotune_max_rate_deflection",
+                    &s_autotuneCfg.maxRateDeflection);
 }
 
 static uint8_t roundWire(q16_t value)
@@ -157,7 +175,10 @@ static void autotuneCheckUpdateGains(void)
 
 static void autotuneStart(void)
 {
-    pidBank_t *bank = autotuneBank();
+    pidBank_t *bank;
+
+    autotuneBindCfg();
+    bank = autotuneBank();
     uint8_t rateIndex = controlRateProfileIndex();
     int axis;
 
@@ -292,6 +313,7 @@ void autotuneFixedWingUpdate(int axis, q16_t desiredRateDps,
     if (axis < 0 || axis > 2) {
         return;
     }
+    autotuneBindCfg();
     data = &s_current[axis];
     maxRateSetting = data->rate;
     maxDesiredRate = maxRateSetting;
@@ -308,7 +330,7 @@ void autotuneFixedWingUpdate(int axis, q16_t desiredRateDps,
     stickInput = maxDesiredRate > 0
                      ? (q16_t)(((int64_t)absDesired << 16) / maxDesiredRate)
                      : 0;
-    minStick = paramOr("fw_autotune_min_stick", 50);
+    minStick = s_autotuneCfg.minStick;
 
     nowMs = platformMillis();
     timeSince = s_haveSample ? (nowMs - s_previousSampleMs)
@@ -333,13 +355,11 @@ void autotuneFixedWingUpdate(int axis, q16_t desiredRateDps,
 
         if ((data->updateCount & 25U) == 0U &&
             data->updateCount >= AUTOTUNE_MIN_SAMPLES) {
-            int32_t adjustment = paramOr("fw_autotune_rate_adjustment",
-                                         AUTOTUNE_RATE_AUTO);
+            int32_t adjustment = s_autotuneCfg.rateAdjustment;
             bool angleMode = autotuneAngleMode();
 
             if (adjustment != AUTOTUNE_RATE_FIXED && !angleMode) {
-                int32_t deflection =
-                    paramOr("fw_autotune_max_rate_deflection", 80);
+                int32_t deflection = s_autotuneCfg.maxRateDeflection;
                 q16_t pidSumTarget = (q16_t)(
                     (int64_t)deflection * PID_MIXER_FULL_AUTHORITY * Q16_ONE /
                     100);

@@ -21,12 +21,27 @@ typedef struct {
 static stubParam_t s_params[STUB_PARAM_MAX];
 static int s_paramCount;
 static uint32_t s_paramChangeCount;
+static uint32_t s_paramGetCalls;
+
+uint32_t stubParamGetCount(void)
+{
+    return s_paramGetCalls;
+}
+
+void stubParamGetReset(void)
+{
+    s_paramGetCalls = 0;
+}
 
 void stubParamReset(void)
 {
     s_paramCount = 0;
     ++s_paramChangeCount;
+    paramBindStubReset();
 }
+
+extern void paramBindStubSet(const char *name, int32_t value);
+extern void paramBindStubReset(void);
 
 void stubParamSet(const char *name, int32_t value)
 {
@@ -36,6 +51,7 @@ void stubParamSet(const char *name, int32_t value)
     for (index = 0; index < s_paramCount; index++) {
         if (strcmp(s_params[index].name, name) == 0) {
             s_params[index].value = value;
+            paramBindStubSet(name, value);
             return;
         }
     }
@@ -44,6 +60,7 @@ void stubParamSet(const char *name, int32_t value)
         s_params[s_paramCount].value = value;
         s_paramCount++;
     }
+    paramBindStubSet(name, value);
 }
 
 uint32_t paramChangeCount(void)
@@ -55,6 +72,7 @@ bool paramGet(const char *name, int32_t *out)
 {
     int index;
 
+    ++s_paramGetCalls;
     if (name == NULL || out == NULL) {
         return false;
     }

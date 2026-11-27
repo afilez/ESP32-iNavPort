@@ -819,7 +819,7 @@ static bool magInitDev(void)
     return false;
 }
 
-static void imuService(void)
+static FC_HOT_CODE void imuService(void)
 {
     uint32_t nowUs = platformMicros();
     imuSample_t sample;
@@ -1006,7 +1006,7 @@ bool sensorBusInit(void)
     return s_initResult;
 }
 
-void sensorBusProcessImu(void)
+FC_HOT_CODE void sensorBusProcessImu(void)
 {
     if (!s_initialized) {
         return;

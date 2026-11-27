@@ -1,5 +1,7 @@
 #include "nav/wind_estimator.h"
 
+#include "platform.h"
+
 #include "fc/runtime_config.h"
 
 #include <stddef.h>
@@ -146,7 +148,7 @@ void windEstimatorReset(void)
     s_haveFixTimestamp = false;
 }
 
-void windEstimatorUpdate(uint32_t nowMs, const gnssFix_t *fix,
+FC_HOT_CODE void windEstimatorUpdate(uint32_t nowMs, const gnssFix_t *fix,
                          const attitudeSnapshot_t *attitude)
 {
     windEstimatorInputs_t in;

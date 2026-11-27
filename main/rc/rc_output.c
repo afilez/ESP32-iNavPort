@@ -12,7 +12,6 @@
  */
 #include "rc_output.h"
 
-#include <math.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -27,6 +26,8 @@
 #include "fc/legacy_config.h"
 #include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
+#include "math/fixed.h"
+#include "math/units.h"
 #include "hal_pwm.h"
 #include "protocol/sbus/sbus_output.h"
 #include "pwm/output_slot.h"
@@ -429,42 +430,49 @@ static void rcOutputSbusSetFailsafe(bool failsafe)
     }
 }
 
-static int32_t rcOutputParamOr(const char *name, int32_t fallback)
-{
-    int32_t value;
-
-    if (!paramGet(name, &value)) {
-        return fallback;
-    }
-    return value;
-}
-
 /*
  * iNav reads the PG structs directly in the control path; this tree's params
  * are string-keyed, and findIndex() is a linear scan (config/param.c:706-714).
  * Cache the hot values and refresh only when the parameter store changes, the
  * same gate controlRefreshCachedConfig() uses (control/control.c:357-366).
  */
-static uint32_t s_cfgChangeCount;
-static int32_t s_cfgServoLpfHz;
-static int32_t s_cfgMinCommand;
-static int32_t s_cfgFixedWingAutoArm;
-static int32_t s_cfgDisarmAlways;
-static int32_t s_cfgSwitchDisarmDelayMs;
+static uint16_t s_cfgServoLpfHz = 0;
+static uint16_t s_cfgMinCommand = 0;
+static uint8_t s_cfgFixedWingAutoArm = 0;
+static uint8_t s_cfgDisarmAlways = 1;
+static uint16_t s_cfgSwitchDisarmDelayMs = 250;
+static uint8_t s_cfgSmallAngleDeg = 25;
+static uint16_t s_cfgPrearmTimeoutMs = 10000;
+static int64_t s_cfgSmallAngleCosLimitQ16;
+static uint8_t s_cosLimitAngleDeg;
+static bool s_cosLimitValid;
 
-static void rcOutputRefreshConfig(void)
+static void rcOutputBindConfig(void)
 {
-    uint32_t change = paramChangeCount();
+    (void)paramBind("servo_lpf_hz", &s_cfgServoLpfHz);
+    (void)paramBind("min_command", &s_cfgMinCommand);
+    (void)paramBind("fixed_wing_auto_arm", &s_cfgFixedWingAutoArm);
+    (void)paramBind("disarm_always", &s_cfgDisarmAlways);
+    (void)paramBind("switch_disarm_delay", &s_cfgSwitchDisarmDelayMs);
+    (void)paramBind("small_angle", &s_cfgSmallAngleDeg);
+    (void)paramBind("prearm_timeout", &s_cfgPrearmTimeoutMs);
+}
 
-    if (change == s_cfgChangeCount) {
+/* Derived from the bound angle; not a parameter copy.  Recomputes only when
+ * small_angle changes, keeping cosf out of the 100 Hz state check. */
+static void rcOutputUpdateSmallAngleLimit(void)
+{
+    int32_t sinQ30;
+    int32_t cosQ30;
+
+    if (s_cosLimitValid && s_cosLimitAngleDeg == s_cfgSmallAngleDeg) {
         return;
     }
-    s_cfgChangeCount = change;
-    s_cfgServoLpfHz = rcOutputParamOr("servo_lpf_hz", 0);
-    s_cfgMinCommand = rcOutputParamOr("min_command", 0);
-    s_cfgFixedWingAutoArm = rcOutputParamOr("fixed_wing_auto_arm", 0);
-    s_cfgDisarmAlways = rcOutputParamOr("disarm_always", 1);
-    s_cfgSwitchDisarmDelayMs = rcOutputParamOr("switch_disarm_delay", 250);
+    radSinCosQ30(cdegToRad((int32_t)s_cfgSmallAngleDeg * 100), &sinQ30,
+                 &cosQ30);
+    s_cfgSmallAngleCosLimitQ16 = ((int64_t)cosQ30 * 65536) >> 30;
+    s_cosLimitAngleDeg = s_cfgSmallAngleDeg;
+    s_cosLimitValid = true;
 }
 
 static void rcOutputUpdateServoFilter(uint32_t dtUs)
@@ -587,7 +595,7 @@ bool rcOutputInit(void)
 #endif
 
     s_initialized = true;
-    rcOutputRefreshConfig();
+    rcOutputBindConfig();
     rcOutputWriteDisarmedOutputs();
     s_armPrevious = true;
     return true;
@@ -614,7 +622,7 @@ bool rcOutputReconfigurePwm(void)
     if (!s_initialized || s_armed) {
         return false;
     }
-    rcOutputRefreshConfig();
+    rcOutputBindConfig();
     if (!rcOutputApplyPool()) {
         return false;
     }
@@ -636,12 +644,10 @@ bool rcOutputReconfigurePwm(void)
  * The checks below are the subset this firmware can produce; their order in
  * the word follows iNav runtime_config.h:21-40.
  */
-static int rcOutputSmallAngleState(void)
+static FC_HOT_CODE int rcOutputSmallAngleState(void)
 {
     attitudeSnapshot_t attitude;
-    int32_t angleDeg = 25;
     int64_t cosQ30;
-    int64_t cosLimit;
 
     if (attitudeGetSnapshot == NULL || !attitudeGetSnapshot(&attitude)) {
         return -1;
@@ -651,13 +657,10 @@ static int rcOutputSmallAngleState(void)
         return 0;
     }
 
-    (void)paramGet("small_angle", &angleDeg);
     cosQ30 = (1LL << 30)
              - 2 * ((((int64_t)attitude.q.x * attitude.q.x) >> 30))
              - 2 * ((((int64_t)attitude.q.y * attitude.q.y) >> 30));
-    cosLimit = (int64_t)(cosf((float)angleDeg * 0.017453292519943295f) *
-                         65536.0f);
-    if (cosQ30 >= cosLimit) {
+    if (cosQ30 >= s_cfgSmallAngleCosLimitQ16) {
         ENABLE_STATE(SMALL_ANGLE);
         return 1;
     }
@@ -667,14 +670,14 @@ static int rcOutputSmallAngleState(void)
 
 static bool rcOutputPrearmBlocks(void)
 {
-    int32_t timeoutMs = 10000;
+    int32_t timeoutMs;
     uint32_t nowMs;
 
     if (!rcModesIsConditionPresent(BOXPREARM)) {
         return false;
     }
 
-    (void)paramGet("prearm_timeout", &timeoutMs);
+    timeoutMs = s_cfgPrearmTimeoutMs;
     nowMs = platformMillis();
     if (IS_RC_MODE_ACTIVE(BOXPREARM)) {
         if (s_prearmWasReset &&
@@ -861,7 +864,7 @@ uint32_t rcOutputArmingDisableFlags(void)
     return s_armingDisableFlags;
 }
 
-void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
+FC_HOT_CODE void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
                      outputMode_t mode, uint32_t dtUs)
 {
     uint16_t pulses[RC_OUTPUT_MAX_OUTPUTS];
@@ -873,7 +876,7 @@ void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
     if (!s_initialized) {
         return;
     }
-    rcOutputRefreshConfig();
+    rcOutputUpdateSmallAngleLimit();
 
     if (mode != OUTPUT_MODE_MANUAL && (ctl == NULL || !ctl->valid)) {
         mode = OUTPUT_MODE_MANUAL;
@@ -1036,7 +1039,7 @@ void rcOutputHilSetActive(bool active)
 #else
 
 bool rcOutputInit(void) { return true; }
-void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
+FC_HOT_CODE void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t *ctl,
                      outputMode_t mode, uint32_t dtUs)
 {
     (void)rc;

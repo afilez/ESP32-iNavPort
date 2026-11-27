@@ -30,6 +30,7 @@ static bool s_channelFallbackLogged[PARAM_MAX_ENTRIES];
 static int s_count;
 static bool s_initialized;
 static uint32_t s_changeCount;
+static uint32_t s_tableGeneration;
 
 /*
  * Enum value tables, in the iNav lookup-table shape: value N is named by
@@ -677,53 +678,83 @@ static int32_t clampForEntry(const paramDef_t *p, int32_t in)
     }
 }
 
-static void storeValue(int index, int32_t v)
+/* Runtime access goes through the bound pointer in s_table[].value.  An
+ * unbound parameter still points at s_storage[index] (see paramInit), so its
+ * behaviour is unchanged. */
+static void writeTyped(void *value, paramType_t type, int32_t v)
 {
-    switch (s_table[index].type) {
+    switch (type) {
     case PARAM_U8:
-        s_storage[index].u8 = (uint8_t)v;
+        *(uint8_t *)value = (uint8_t)v;
         break;
     case PARAM_U16:
-        s_storage[index].u16 = (uint16_t)v;
+        *(uint16_t *)value = (uint16_t)v;
         break;
     case PARAM_U32:
-        s_storage[index].u32 = (uint32_t)v;
+        *(uint32_t *)value = (uint32_t)v;
         break;
     case PARAM_BOOL:
-        s_storage[index].b = (v != 0);
+        *(bool *)value = (v != 0);
         break;
     case PARAM_I32:
     case PARAM_Q16:
     case PARAM_Q15:
     case PARAM_I16:
     default:
-        s_storage[index].i32 = v;
+        *(int32_t *)value = v;
         break;
     }
+}
+
+static int32_t readTyped(const void *value, paramType_t type)
+{
+    switch (type) {
+    case PARAM_U8:
+        return (int32_t)*(const uint8_t *)value;
+    case PARAM_U16:
+        return (int32_t)*(const uint16_t *)value;
+    case PARAM_U32:
+        return (int32_t)*(const uint32_t *)value;
+    case PARAM_BOOL:
+        return *(const bool *)value ? 1 : 0;
+    case PARAM_I32:
+    case PARAM_Q16:
+    case PARAM_Q15:
+    case PARAM_I16:
+    default:
+        return *(const int32_t *)value;
+    }
+}
+
+static void storeValue(int index, int32_t v)
+{
+    writeTyped(s_table[index].value, s_table[index].type, v);
 }
 
 static int32_t loadValue(int index)
 {
-    switch (s_table[index].type) {
-    case PARAM_U8:
-        return (int32_t)s_storage[index].u8;
-    case PARAM_U16:
-        return (int32_t)s_storage[index].u16;
-    case PARAM_U32:
-        return (int32_t)s_storage[index].u32;
-    case PARAM_BOOL:
-        return s_storage[index].b ? 1 : 0;
-    case PARAM_I32:
-    case PARAM_Q16:
-    case PARAM_Q15:
-    case PARAM_I16:
-    default:
-        return s_storage[index].i32;
-    }
+    return readTyped(s_table[index].value, s_table[index].type);
 }
+
+#if defined(TEST_MODE)
+static uint32_t s_findIndexCalls;
+
+uint32_t paramFindIndexCount(void)
+{
+    return s_findIndexCalls;
+}
+
+void paramFindIndexReset(void)
+{
+    s_findIndexCalls = 0;
+}
+#endif
 
 static int findIndex(const char *name)
 {
+#if defined(TEST_MODE)
+    s_findIndexCalls++;
+#endif
     for (int i = 0; i < s_count; ++i) {
         if (nameEquals(s_table[i].name, name)) {
             return i;
@@ -809,6 +840,7 @@ bool paramInit(void)
     s_initialized = false;
     /* Monotonic: cached snapshots survive a re-init and must refresh. */
     s_changeCount++;
+    s_tableGeneration++;
     for (int i = 0; i < PARAM_MAX_ENTRIES; ++i) {
         s_channelFallbackLogged[i] = false;
     }
@@ -893,6 +925,34 @@ static bool storeParam(const char *name, int32_t in, int32_t *applied)
     return true;
 }
 
+bool paramBind(const char *name, void *field)
+{
+    int index;
+
+    if (!s_initialized || name == NULL || field == NULL) {
+        return false;
+    }
+    index = findIndex(name);
+    if (index < 0) {
+        return false;
+    }
+    /* Idempotent re-bind of the same field is allowed (module init can run
+     * again after paramInit).  A different external field is a duplicate. */
+    if (s_table[index].value == field) {
+        return true;
+    }
+    if (s_table[index].value != (void *)&s_storage[index]) {
+        return false;
+    }
+    {
+        int32_t current = loadValue(index);
+
+        s_table[index].value = field;
+        writeTyped(field, s_table[index].type, current);
+    }
+    return true;
+}
+
 bool paramSet(const char *name, int32_t in, int32_t *applied)
 {
     return storeParam(name, in, applied);
@@ -909,7 +969,7 @@ bool paramSetU32Bits(const char *name, uint32_t value)
     if (index < 0 || s_table[index].type != PARAM_U32) {
         return false;
     }
-    s_storage[index].u32 = value;
+    *(uint32_t *)s_table[index].value = value;
     s_changeCount++;
     return true;
 }
@@ -1036,6 +1096,11 @@ uint16_t paramVersion(void)
 uint32_t paramChangeCount(void)
 {
     return s_changeCount;
+}
+
+uint32_t paramTableGeneration(void)
+{
+    return s_tableGeneration;
 }
 
 uint8_t paramChannelResolve(int32_t value, uint8_t fallback)

@@ -100,3 +100,5 @@ int crsfBuildFrame(uint8_t address, uint8_t type, const uint8_t *payload,
                    uint8_t payloadLength, uint8_t *out, size_t outSize);
 int crsfBuildAirspeedFrame(uint8_t address, float airspeedKmh,
                            uint8_t *out, size_t outSize);
+int crsfBuildAirspeedFrameX10(uint8_t address, uint16_t airspeedKmhX10,
+                              uint8_t *out, size_t outSize);

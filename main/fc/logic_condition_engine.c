@@ -21,6 +21,7 @@
 #include "fc/logic_conditions_internal.h"
 #include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
+#include "math/div64.h"
 #include "math/fixed.h"
 #include "math/units.h"
 #include "nav/alt_estimator.h"
@@ -36,7 +37,6 @@
 #include "rx/rx.h"
 #include "target_config.h"
 
-#include <math.h>
 
 /* iNav logic_condition.h:91-101 operand types. */
 #define OPERAND_VALUE       0
@@ -130,7 +130,6 @@ __attribute__((weak)) bool fcLaunchIsActive(void);
 __attribute__((weak)) bool failsafeIsActive(void);
 
 #define GVAR_LIMIT 1000
-#define LOGIC_DEGREES_TO_RADIANS 0.017453292519943295
 
 /* iNav logicConditionFlags_e (logic_condition.h:203-206). */
 #define LOGIC_CONDITION_FLAG_LATCH            (1u << 0)
@@ -536,6 +535,14 @@ static int32_t operandOrZero(const logicOperand_t *operand)
     return value;
 }
 
+static int32_t logicQ30ToInt(int64_t value)
+{
+    if (value >= 0) {
+        return (int32_t)(value >> 30);
+    }
+    return -(int32_t)((-value) >> 30);
+}
+
 static int32_t conditionCompute(const logicCondition_t *condition,
                                 logicConditionState_t *state, uint32_t nowMs)
 {
@@ -579,15 +586,32 @@ static int32_t conditionCompute(const logicCondition_t *condition,
     case 20:                                            /* GVAR_DEC */
         gvarWrite(a, gvarRead(a) - b);
         return gvarRead(a);
-    case 33:                                            /* SIN */
+    case 33: {                                          /* SIN */
+        int32_t sinQ30;
+        int32_t cosQ30;
+
         amplitude = (b == 0) ? 500 : b;
-        return (int32_t)(sin((double)a * LOGIC_DEGREES_TO_RADIANS) * amplitude);
-    case 34:                                            /* COS */
+        radSinCosQ30((rad_t)((int64_t)a * DEG_TO_RAD_Q16), &sinQ30, &cosQ30);
+        return logicQ30ToInt((int64_t)sinQ30 * amplitude);
+    }
+    case 34: {                                          /* COS */
+        int32_t sinQ30;
+        int32_t cosQ30;
+
         amplitude = (b == 0) ? 500 : b;
-        return (int32_t)(cos((double)a * LOGIC_DEGREES_TO_RADIANS) * amplitude);
-    case 35:                                            /* TAN */
+        radSinCosQ30((rad_t)((int64_t)a * DEG_TO_RAD_Q16), &sinQ30, &cosQ30);
+        return logicQ30ToInt((int64_t)cosQ30 * amplitude);
+    }
+    case 35: {                                          /* TAN */
+        int32_t sinQ30;
+        int32_t cosQ30;
+
         amplitude = (b == 0) ? 500 : b;
-        return (int32_t)(tan((double)a * LOGIC_DEGREES_TO_RADIANS) * amplitude);
+        radSinCosQ30((rad_t)((int64_t)a * DEG_TO_RAD_Q16), &sinQ30, &cosQ30);
+        return (int32_t)fcDivS64U32((int64_t)sinQ30 * amplitude,
+                                    cosQ30 < 0 ? (uint32_t)-cosQ30
+                                               : (uint32_t)cosQ30);
+    }
     case 36:                                            /* MAP_INPUT */
         if (b == 0) {
             return 0;
@@ -709,7 +733,7 @@ static int32_t conditionValue(uint8_t index, uint32_t nowMs)
     return newValue;
 }
 
-void logicConditionUpdateTask(uint32_t nowMs)
+FC_HOT_CODE void logicConditionUpdateTask(uint32_t nowMs)
 {
     bool cliActive = consoleIsActive != NULL && consoleIsActive();
 

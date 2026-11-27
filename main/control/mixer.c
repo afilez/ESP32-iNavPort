@@ -23,6 +23,8 @@
  */
 #include "control/mixer.h"
 
+#include "platform.h"
+
 #include <stddef.h>
 
 #include "config/pg.h"
@@ -30,6 +32,7 @@
 #include "fc/input_table.h"
 #include "fc/logic_conditions.h"
 #include "fc/runtime_config.h"
+#include "math/div64.h"
 #include "pwm/output_slot.h"
 
 /* The logger is optional in the reduced host targets; keep the link valid. */
@@ -240,11 +243,13 @@ static int32_t mixerLimitRate(uint8_t ruleIndex, int32_t target, uint8_t speed,
     } else if (dtUs == 0) {
         out = previous;
     } else {
-        int64_t maxDeltaUs =
-            (int64_t)speed * 10 * (int64_t)dtUs / 1000000;
+        /* speed*10*dtUs/1e6 == speed*dtUs/100000; the bounded product
+         * (255*200000) stays in int32 (audit section 3.3). */
+        int32_t maxDeltaUs =
+            ((int32_t)speed * (int32_t)dtUs) / 100000;
 
-        out = mixerConstrain(target, previous - (int32_t)maxDeltaUs,
-                             previous + (int32_t)maxDeltaUs);
+        out = mixerConstrain(target, previous - maxDeltaUs,
+                             previous + maxDeltaUs);
     }
 
     s_rateLimit[ruleIndex] = out;
@@ -268,7 +273,7 @@ uint8_t mixerGetServoOutputs(uint16_t *out, uint8_t maxSlots)
     return count;
 }
 
-void mixerApply(const rcChannels_t *rc, const controlSetpoint_t *ctl,
+FC_HOT_CODE void mixerApply(const rcChannels_t *rc, const controlSetpoint_t *ctl,
                 uint16_t outUs[], uint8_t count, uint32_t dtUs, bool armed)
 {
     int32_t servo[MAX_SUPPORTED_SERVOS] = { 0 };
@@ -303,16 +308,18 @@ void mixerApply(const rcChannels_t *rc, const controlSetpoint_t *ctl,
     outputs = count > MAX_SUPPORTED_SERVOS ? MAX_SUPPORTED_SERVOS : count;
     for (uint8_t i = 0; i < MAX_SUPPORTED_SERVOS; ++i) {
         const servoParam_t *param = &servoParams[i];
-        int64_t value = (int64_t)servo[i] * param->rate / 100;
+        int64_t value = fcDivS64U32((int64_t)servo[i] * param->rate, 100);
         int64_t scaled;
         int32_t pulse;
 
         if (value > 0) {
-            scaled = value * (param->max - param->middle) /
-                     MIXER_FULL_DEFLECTION_US;
+            scaled = fcDivS64U32(
+                value * (param->max - param->middle),
+                MIXER_FULL_DEFLECTION_US);
         } else {
-            scaled = value * (param->middle - param->min) /
-                     MIXER_FULL_DEFLECTION_US;
+            scaled = fcDivS64U32(
+                value * (param->middle - param->min),
+                MIXER_FULL_DEFLECTION_US);
         }
         pulse = mixerConstrain((int32_t)(param->middle + scaled), param->min,
                                param->max);
@@ -423,7 +430,7 @@ void mixerConfigParamsStore(void)
     }
 }
 
-void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMotors)
+FC_HOT_CODE void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMotors)
 {
     static bool s_corruptRangeLogged;
     int32_t throttleMinX;

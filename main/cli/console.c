@@ -1652,21 +1652,34 @@ static bool cmdTasks(int argc, char **argv)
     (void)argc;
     (void)argv;
 
-    writeStr("Task                 Rate  Runs      Overruns  Int(us)  CPU%(1s)\r\n");
+    writeStr("Task                 Rate  Runs      Overruns  Int(us)  CPU%(1s)  Blk%(1s)\r\n");
     for (uint32_t i = 0U; i < count; i++) {
         schedulerTaskInfo_t info;
+        uint32_t blockedPermille;
         int n;
 
         if (!schedulerGetTaskInfo(i, &info) || info.name == NULL) {
             continue;
         }
+        /* Phase 0 split: loadPermille is CPU time of the last window and
+         * blockedUs is the wall-time remainder, so the two shares together
+         * reproduce the old wall-clock busy share. */
+        blockedPermille = info.loadWindowUs != 0U
+                              ? (uint32_t)(((uint64_t)info.blockedUs * 1000U) /
+                                           info.loadWindowUs)
+                              : 0U;
+        if (blockedPermille > 1000U) {
+            blockedPermille = 1000U;
+        }
         n = snprintf(line, sizeof(line),
-                     "%-20s %4lu  %8lu  %8lu  %8lu  %lu.%lu%%\r\n",
+                     "%-20s %4lu  %8lu  %8lu  %8lu  %lu.%lu%%  %lu.%lu%%\r\n",
                      info.name, (unsigned long)info.hz,
                      (unsigned long)info.runs, (unsigned long)info.overruns,
                      (unsigned long)info.lastIntervalUs,
                      (unsigned long)(info.loadPermille / 10U),
-                     (unsigned long)(info.loadPermille % 10U));
+                     (unsigned long)(info.loadPermille % 10U),
+                     (unsigned long)(blockedPermille / 10U),
+                     (unsigned long)(blockedPermille % 10U));
         if (n > 0 && n < (int)sizeof(line)) {
             writeStr(line);
         }

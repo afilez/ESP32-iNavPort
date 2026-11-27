@@ -6,9 +6,9 @@
 
 #include "nav/gps_msp.h"
 
+#include "math/fixed.h"
 #include "nav/gnss_solution.h"
 
-#include <math.h>
 #include <string.h>
 
 #define MSP_GPS_PAYLOAD_LEN 52U
@@ -69,8 +69,9 @@ bool gpsMspProcessMessage(const uint8_t *payload, size_t len)
     fix.velNE_cms[0] = velN;
     fix.velNE_cms[1] = velE;
     fix.velD_cms = getI32(&payload[37]);
-    fix.speedCms = (int32_t)sqrtf((float)velN * (float)velN +
-                                  (float)velE * (float)velE);
+    /* |vel| is a cm/s ground vector; the squared sum fits int64 for any
+     * int32 components.  sqrtI64 replaces the soft-float sqrtf. */
+    fix.speedCms = sqrtI64((int64_t)velN * velN + (int64_t)velE * velE);
     fix.courseCdeg = getU16(&payload[41]);
     fix.ephCm = clampPrecision(getU16(&payload[9]) / 10U);
     fix.epvCm = clampPrecision(getU16(&payload[11]) / 10U);

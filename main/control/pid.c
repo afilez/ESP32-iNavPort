@@ -14,6 +14,8 @@
  */
 #include "pid.h"
 
+#include "platform.h"
+
 #include <stddef.h>
 
 #define PID_DT_MIN_US 1u
@@ -37,10 +39,21 @@ static q16_t pidLimit(const pidState_t *state)
     return state->limit > 0 ? state->limit : PID_MIXER_FULL_AUTHORITY_Q16;
 }
 
-/* dt in Q16.16 seconds, computed once per update. */
+/* dt in Q16.16 seconds. The dt only changes when the scheduler interval does,
+ * so the conversion is cached (audit section 3.4). 65536/1e6 = 1024/15625, so
+ * dtUs <= 100000 keeps dtUs*1024 inside int32 and off __divdi3. */
+static uint32_t s_dtUsCached;
+static q16_t s_dtQ16Cached;
+static bool s_dtCached;
+
 static q16_t pidDtQ16(uint32_t dtUs)
 {
-    return (q16_t)(((int64_t)dtUs * Q16_ONE) / PID_US_PER_S);
+    if (!s_dtCached || dtUs != s_dtUsCached) {
+        s_dtUsCached = dtUs;
+        s_dtQ16Cached = (q16_t)(((int32_t)dtUs * 1024) / 15625);
+        s_dtCached = true;
+    }
+    return s_dtQ16Cached;
 }
 
 void pidStateReset(pidState_t *state)
@@ -89,7 +102,7 @@ void pidStateSetItermFreezeActive(pidState_t *state, bool active)
     state->itermFreezeActive = active;
 }
 
-q16_t pidUpdate(pidState_t *state, const pidTerms_t *terms, q16_t error,
+FC_HOT_CODE q16_t pidUpdate(pidState_t *state, const pidTerms_t *terms, q16_t error,
                 q16_t rate, uint32_t dtUs)
 {
     int64_t pTerm;

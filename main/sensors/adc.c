@@ -14,6 +14,7 @@
 #include "hal_adc.h"
 
 #include <stddef.h>
+#include <string.h>
 
 #define ADC_AVERAGE_N_SAMPLES 20u
 
@@ -25,6 +26,18 @@ typedef struct {
 
 static adcRuntimeChannel_t s_channels[ADC_CHN_COUNT];
 static bool s_initialized;
+
+/*
+ * One conversion per request, accumulated in a per-channel ring.  The old
+ * path ran ADC_AVERAGE_N_SAMPLES (20) serial oneshot conversions inside every
+ * adcGetMillivolts() call; at the 50 Hz battery rate with voltage and current
+ * that was ~2000 conversions/s.  Spreading them across calls keeps the same
+ * averaging depth without that per-call cost (iNav averages a DMA-filled
+ * buffer in adcGetChannel()).
+ */
+static uint16_t s_rawRing[ADC_CHN_COUNT][ADC_AVERAGE_N_SAMPLES];
+static uint8_t s_rawHead[ADC_CHN_COUNT];
+static uint8_t s_rawCount[ADC_CHN_COUNT];
 
 extern bool paramGet(const char *name, int32_t *out) __attribute__((weak));
 
@@ -112,13 +125,32 @@ void adcDeinit(void)
         s_channels[i].unit = 0;
         s_channels[i].hardwareChannel = 0;
     }
+    memset(s_rawRing, 0, sizeof(s_rawRing));
+    memset(s_rawHead, 0, sizeof(s_rawHead));
+    memset(s_rawCount, 0, sizeof(s_rawCount));
     s_initialized = false;
+}
+
+static uint16_t sampleChannelRaw(uint8_t channel)
+{
+    uint16_t raw = halAdcReadRaw(s_channels[channel].unit,
+                                 s_channels[channel].hardwareChannel);
+    uint8_t head = s_rawHead[channel];
+    uint32_t sum = 0;
+
+    s_rawRing[channel][head] = raw;
+    s_rawHead[channel] = (uint8_t)((head + 1u) % ADC_AVERAGE_N_SAMPLES);
+    if (s_rawCount[channel] < ADC_AVERAGE_N_SAMPLES) {
+        s_rawCount[channel]++;
+    }
+    for (uint8_t i = 0; i < s_rawCount[channel]; ++i) {
+        sum += s_rawRing[channel][i];
+    }
+    return (uint16_t)(sum / s_rawCount[channel]);
 }
 
 uint16_t adcGetChannel(uint8_t channel)
 {
-    uint32_t sum = 0;
-
     if (!s_initialized || channel <= ADC_CHN_NONE ||
         channel >= ADC_CHN_COUNT || !s_channels[channel].enabled) {
         return 0;
@@ -126,17 +158,12 @@ uint16_t adcGetChannel(uint8_t channel)
     if (!channelOwnedByAdc(channel)) {
         return 0;
     }
-
-    for (uint8_t i = 0; i < ADC_AVERAGE_N_SAMPLES; ++i) {
-        sum += halAdcReadRaw(s_channels[channel].unit,
-                             s_channels[channel].hardwareChannel);
-    }
-    return (uint16_t)(sum / ADC_AVERAGE_N_SAMPLES);
+    return sampleChannelRaw(channel);
 }
 
 uint32_t adcGetMillivolts(uint8_t channel)
 {
-    uint64_t sum = 0;
+    uint16_t raw;
 
     if (!s_initialized || channel <= ADC_CHN_NONE ||
         channel >= ADC_CHN_COUNT || !s_channels[channel].enabled) {
@@ -145,10 +172,7 @@ uint32_t adcGetMillivolts(uint8_t channel)
     if (!channelOwnedByAdc(channel)) {
         return 0;
     }
-
-    for (uint8_t i = 0; i < ADC_AVERAGE_N_SAMPLES; ++i) {
-        sum += halAdcReadMillivolts(s_channels[channel].unit,
-                                    s_channels[channel].hardwareChannel);
-    }
-    return (uint32_t)(sum / ADC_AVERAGE_N_SAMPLES);
+    raw = sampleChannelRaw(channel);
+    return halAdcRawToMillivolts(s_channels[channel].unit,
+                                 s_channels[channel].hardwareChannel, raw);
 }

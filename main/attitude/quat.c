@@ -11,6 +11,8 @@
  */
 #include "quat.h"
 
+#include "math/div64.h"
+
 #include <limits.h>
 #include <stddef.h>
 
@@ -188,7 +190,7 @@ void quatIntegrate(const quat_t *q, const q15_t gyroDps[3], uint32_t dtUs,
     }
 
     scaleNum = (int64_t)GYRO_FS_DPS * (int64_t)DEG_TO_RAD_Q16 * (int64_t)dtUs;
-    m = (q16_t)((scaleNum + 1000000) / 2000000);
+    m = (q16_t)fcDivS64U32(scaleNum + 1000000, 2000000);
 
     px = q30MulQ15(q->x, gyroDps[0]);
     py = q30MulQ15(q->y, gyroDps[1]);

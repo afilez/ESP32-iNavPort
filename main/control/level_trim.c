@@ -8,6 +8,7 @@
 #include "fc/controlrate_profile.h"
 #include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
+#include "math/div64.h"
 #include "math/fixed.h"
 #include "math/rc_curves.h"
 #include "nav/alt_hold.h"
@@ -144,7 +145,7 @@ static void levelTrimPersist(void)
     } else {
         degrees -= Q16_ONE / 2;
     }
-    stored = (int32_t)(degrees / Q16_ONE);
+    stored = (int32_t)fcDivS64U32(degrees, Q16_ONE);
     if (stored > LEVEL_TRIM_MAX_ANGLE) {
         stored = LEVEL_TRIM_MAX_ANGLE;
     } else if (stored < -LEVEL_TRIM_MAX_ANGLE) {
@@ -179,9 +180,11 @@ static void levelTrimApply(uint32_t dtUs, bool freeze)
      * irrelevant while kD is zero.
      */
     if (!freeze && dtUs > 0U) {
-        int64_t kI = ((int64_t)s_gain * Q16_ONE) / LEVEL_TRIM_GAIN_DIVISOR;
-        int64_t delta = -((int64_t)measurement) * kI * (int64_t)dtUs /
-                        ((int64_t)Q16_ONE * 1000000);
+        int64_t kI = ((int32_t)s_gain * Q16_ONE) / LEVEL_TRIM_GAIN_DIVISOR;
+        int64_t delta = -fcDivS64U32(
+            fcDivS64U32((int64_t)measurement * kI * (int64_t)dtUs,
+                        Q16_ONE),
+            1000000);
 
         s_integQ16 = (q16_t)((int64_t)s_integQ16 + delta);
         if (s_integQ16 > LEVEL_TRIM_CONTROLLER_LIMIT_Q16) {
@@ -192,7 +195,7 @@ static void levelTrimApply(uint32_t dtUs, bool freeze)
     }
 
     s_liveQ16 = (q16_t)((int64_t)s_baseQ16 +
-                        (int64_t)output / LEVEL_TRIM_DIVIDER);
+                        fcDivS64U32(output, LEVEL_TRIM_DIVIDER));
 }
 
 void levelTrimUpdate(uint32_t dtUs)
@@ -234,5 +237,5 @@ int32_t levelTrimGetDecidegrees(void)
     } else {
         scaled -= Q16_ONE / 2;
     }
-    return (int32_t)(scaled / Q16_ONE);
+    return (int32_t)fcDivS64U32(scaled, Q16_ONE);
 }

@@ -8,6 +8,8 @@
  */
 #include "control/servo_filter.h"
 
+#include "platform.h"
+
 #include <limits.h>
 #include <stddef.h>
 
@@ -129,7 +131,7 @@ void servoFilterStateReset(servoFilterState_t *state, int32_t inputUs)
     state->initialized = true;
 }
 
-int32_t servoFilterApply(const servoFilterCoeffs_t *coeffs,
+FC_HOT_CODE int32_t servoFilterApply(const servoFilterCoeffs_t *coeffs,
                          servoFilterState_t *state, int32_t inputUs,
                          uint16_t minUs, uint16_t maxUs)
 {

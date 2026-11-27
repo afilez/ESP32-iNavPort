@@ -162,7 +162,7 @@ static void boardRotationLoad(void)
     s_boardRotIdentity = false;
 }
 
-static void boardRotationApply(q15_t v[3])
+static FC_HOT_CODE void boardRotationApply(q15_t v[3])
 {
     int64_t x = v[0];
     int64_t y = v[1];
@@ -380,7 +380,7 @@ static void publishInvalidSnapshot(void)
     storeSnapshot(&snap);
 }
 
-static void prepareSample(const imuSample_t *in, q15_t gyro[3],
+static FC_HOT_CODE void prepareSample(const imuSample_t *in, q15_t gyro[3],
                           q15_t accel[3])
 {
     q15_t gyroRaw[3] = { in->gx, in->gy, in->gz };
@@ -480,7 +480,7 @@ bool attitudeInit(void)
     return s_imuPresent;
 }
 
-void attitudeUpdate(void)
+FC_HOT_CODE void attitudeUpdate(void)
 {
     uint32_t startUs;
     uint32_t endUs;

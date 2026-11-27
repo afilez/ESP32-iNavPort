@@ -640,7 +640,7 @@ static void fcApplyCalibration(void)
  * moved to controlSlot() so the I2C wait is not multiplied by the sensor rate.
  * The barometer and magnetometer services live in sensorSlowSlot().
  */
-static void imuSlot(void *arg)
+static FC_HOT_CODE void imuSlot(void *arg)
 {
     (void)arg;
     sensorBusProcessImu();
@@ -817,7 +817,7 @@ static q16_t calculateCosTiltAngle_q16(void)
     return (q16_t)((cosQ30 * 65536) >> 30);
 }
 
-static void controlSlot(void *arg)
+static FC_HOT_CODE void controlSlot(void *arg)
 {
     const rcChannels_t *rc;
     attitudeSnapshot_t attitude;
@@ -1073,21 +1073,30 @@ static void telemetrySlot(void *arg)
         attitudePtr = &attitude;
     }
     escSensorUpdate(nowMs);
-    crsfTelemProcess(nowMs, attitudePtr, &fix,
-                     fcTelemetryLinkUp(nowMs), bridgeGetAirspeedKmh());
+    crsfTelemProcessX10(nowMs, attitudePtr, &fix,
+                        fcTelemetryLinkUp(nowMs), bridgeGetAirspeedKmhX10());
 }
 
 static uint32_t s_fwAltLastUs;
 static bool s_fwAltHaveLast;
 
-static int32_t fcParamOr(const char *name, int32_t fallback)
-{
-    int32_t value;
+typedef struct {
+    uint8_t landDetectSensitivity;
+    uint16_t autoDisarmDelayMs;
+    uint16_t cruiseThrottle;
+    uint16_t maxThrottleUs;
+} fcPeriodicCfg_t;
 
-    if (paramGet(name, &value)) {
-        return value;
-    }
-    return fallback;
+static fcPeriodicCfg_t s_periodicCfg = {5, 1000, 1400, 2000};
+
+static void fcBindPeriodicCfg(void)
+{
+    (void)paramBind("nav_land_detect_sensitivity",
+                    &s_periodicCfg.landDetectSensitivity);
+    (void)paramBind("nav_auto_disarm_delay",
+                    &s_periodicCfg.autoDisarmDelayMs);
+    (void)paramBind("nav_fw_cruise_thr", &s_periodicCfg.cruiseThrottle);
+    (void)paramBind("max_throttle", &s_periodicCfg.maxThrottleUs);
 }
 
 static int32_t fcAverageAbsGyroDps(void)
@@ -1133,9 +1142,8 @@ static bool fcUpdateLandingDetector(const attitudeSnapshot_t *att)
     in.gyroRateDps = fcAverageAbsGyroDps();
     in.rollDdeg = (att != NULL && att->valid) ? att->rollCentideg / 10 : 0;
     in.pitchDdeg = (att != NULL && att->valid) ? att->pitchCentideg / 10 : 0;
-    in.detectSensitivity =
-        (uint8_t)fcParamOr("nav_land_detect_sensitivity", 5);
-    in.autoDisarmDelayMs = (uint16_t)fcParamOr("nav_auto_disarm_delay", 1000);
+    in.detectSensitivity = (uint8_t)s_periodicCfg.landDetectSensitivity;
+    in.autoDisarmDelayMs = (uint16_t)s_periodicCfg.autoDisarmDelayMs;
     in.nowMs = platformMillis();
     return fwLandingDetectorUpdate(&s_landingDetector, &in);
 }
@@ -1157,7 +1165,7 @@ static bool fcGpsHeadingValid(const gnssFix_t *fix)
 static bool fcIsProbablyFlying(const gnssFix_t *fix, const position_t *pos,
                                uint16_t throttleUs)
 {
-    int32_t cruiseThrottle = fcParamOr("nav_fw_cruise_thr", 1400);
+    int32_t cruiseThrottle = s_periodicCfg.cruiseThrottle;
     bool velocity = pos != NULL && pos->valid && pos->groundSpeedCms > 250;
 
     return fcGpsHeadingValid(fix) && (int32_t)throttleUs > cruiseThrottle &&
@@ -1195,7 +1203,7 @@ static void fcBuildLaunchInput(const gnssFix_t *fix,
     in->pitchStickUs = rxGetChannelValue(1);
     in->actualAltCm = (pos != NULL && pos->valid) ? pos->altMm / 10 : 0;
     in->throttleIdleUs = getThrottleIdleValue();
-    in->maxThrottleUs = (uint16_t)fcParamOr("max_throttle", 2000);
+    in->maxThrottleUs = (uint16_t)s_periodicCfg.maxThrottleUs;
     in->isProbablyNotFlying =
         !fcIsProbablyFlying(fix, pos, in->throttleStickUs);
 }
@@ -1334,7 +1342,7 @@ static void fcBootRecordService(uint32_t nowMs)
  * registration runs first inside a tick and `control` always sees the setpoint
  * published by this slot.
  */
-static void navSlot(void *arg)
+static FC_HOT_CODE void navSlot(void *arg)
 {
     gnssFix_t fix;
     attitudeSnapshot_t attitude;
@@ -1767,6 +1775,7 @@ void fcMain(void)
     osdInit();
 #endif
     (void)storageLoad();
+    fcBindPeriodicCfg();
     /* iNav mixerConfigInit(): derive the platform states from the loaded
      * active mixer profile. */
     mixerUpdateStateFlags();

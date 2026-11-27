@@ -113,8 +113,8 @@ static pidLevelFilter_t s_pitchLevelFilter;
 
 /* fw_turn_assist_pitch_gain / fw_turn_assist_yaw_gain, cached like the level
  * gains so the 100 Hz loop does not hit the parameter table every tick. */
-static q16_t s_turnPitchGain;
-static q16_t s_turnYawGain;
+static q16_t s_turnPitchGain = Q16_ONE;
+static q16_t s_turnYawGain = Q16_ONE;
 
 /* fw_yaw_iterm_freeze_bank_angle, degrees; 0 disables the freeze. */
 static uint16_t s_fwYawItermFreezeBankAngle;
@@ -123,9 +123,21 @@ static uint16_t s_fwYawItermFreezeBankAngle;
  * currentBatteryProfile->nav.fw.cruise_throttle (us), cached for the
  * automatic pitch-down stage of flight/pid.c:604-612. */
 static uint16_t s_fwMinThrottleDownPitch;
-static uint16_t s_navFwCruiseThr;
+static uint16_t s_navFwCruiseThr = 1400;
 
 static uint32_t s_paramChangeCount;
+static bool s_cachedConfigValid;
+
+/* max_angle_inclination_{rll,pit} are read by the 100 Hz attitude loop; cache
+ * them so controlInclination() never scans the parameter table. */
+static uint16_t s_maxAngleInclination[2];
+static bool s_inclinationBound;
+static pidFixedWingRateConfig_t s_fwRateConfig = {
+    .itermLockTimeMaxMs = 500,
+    .itermLockRateLimit = 40,
+    .itermLockEngageThreshold = 10,
+    .itermLimitPercent = 33,
+};
 
 static uint8_t controlActivePidProfileIndex(void);
 
@@ -164,22 +176,6 @@ static q16_t controlLoadPositiveQ16(const char *name, q16_t fallback)
     q16_t value = controlLoadQ16(name, fallback);
 
     return value > 0 ? value : fallback;
-}
-
-static uint16_t controlLoadU16(const char *name, int32_t fallback,
-                               int32_t minimum, int32_t maximum)
-{
-    int32_t value;
-
-    if (!paramGet(name, &value)) {
-        value = fallback;
-    }
-    if (value < minimum) {
-        value = minimum;
-    } else if (value > maximum) {
-        value = maximum;
-    }
-    return (uint16_t)value;
 }
 
 /*
@@ -312,18 +308,6 @@ static q15_t controlCommandThrottleQ15(uint16_t throttleUs)
     return (q15_t)(value * Q15_ONE / 1000);
 }
 
-static void controlLoadFwRateConfig(pidFixedWingRateConfig_t *config)
-{
-    config->itermLockTimeMaxMs =
-        controlLoadU16("fw_iterm_lock_time_max_ms", 500, 100, 1000);
-    config->itermLockRateLimit =
-        (uint8_t)controlLoadU16("fw_iterm_lock_rate_threshold", 40, 10, 100);
-    config->itermLockEngageThreshold =
-        (uint8_t)controlLoadU16("fw_iterm_lock_engage_threshold", 10, 5, 25);
-    config->itermLimitPercent =
-        controlLoadU16("pid_iterm_limit_percent", 33, 0, 200);
-}
-
 static void controlConfigurePid(pidState_t *state, pidTerms_t *terms,
                                 q16_t p, q16_t i, q16_t d, q16_t ff)
 {
@@ -361,6 +345,42 @@ static void controlResetState(void)
 
 static void controlRefreshLimits(void);
 
+static void controlBindInclination(void)
+{
+    const pidProfile_t *profile =
+        &pidProfiles[controlActivePidProfileIndex()];
+
+    if (!paramBind("max_angle_inclination_rll", &s_maxAngleInclination[0])) {
+        s_maxAngleInclination[0] = (uint16_t)profile->max_angle_inclination[0];
+    }
+    if (!paramBind("max_angle_inclination_pit", &s_maxAngleInclination[1])) {
+        s_maxAngleInclination[1] = (uint16_t)profile->max_angle_inclination[1];
+    }
+    s_inclinationBound = true;
+}
+
+static void controlBindMiscParams(void)
+{
+    (void)paramBind("fw_turn_assist_pitch_gain", &s_turnPitchGain);
+    (void)paramBind("fw_turn_assist_yaw_gain", &s_turnYawGain);
+    (void)paramBind("fw_yaw_iterm_freeze_bank_angle",
+                    &s_fwYawItermFreezeBankAngle);
+    (void)paramBind("fw_min_throttle_down_pitch", &s_fwMinThrottleDownPitch);
+    (void)paramBind("nav_fw_cruise_thr", &s_navFwCruiseThr);
+}
+
+static void controlBindFwRateConfig(void)
+{
+    (void)paramBind("fw_iterm_lock_time_max_ms",
+                    &s_fwRateConfig.itermLockTimeMaxMs);
+    (void)paramBind("fw_iterm_lock_rate_threshold",
+                    &s_fwRateConfig.itermLockRateLimit);
+    (void)paramBind("fw_iterm_lock_engage_threshold",
+                    &s_fwRateConfig.itermLockEngageThreshold);
+    (void)paramBind("pid_iterm_limit_percent",
+                    &s_fwRateConfig.itermLimitPercent);
+}
+
 /*
  * Limits and the fw_* level settings live in the parameter table, so a CLI or
  * MSP write must reach a running loop without a reboot or a profile switch.
@@ -370,10 +390,11 @@ static void controlRefreshCachedConfig(void)
 {
     uint32_t change = paramChangeCount();
 
-    if (change == s_paramChangeCount) {
+    if (s_cachedConfigValid && change == s_paramChangeCount) {
         return;
     }
     s_paramChangeCount = change;
+    s_cachedConfigValid = true;
     controlRefreshLimits();
 }
 
@@ -431,16 +452,10 @@ pidControllerType_e controlPidControllerType(void)
  */
 static int32_t controlInclination(uint8_t axis)
 {
-    static const char *const names[2] = {
-        "max_angle_inclination_rll", "max_angle_inclination_pit"
-    };
-    const pidProfile_t *profile = &pidProfiles[controlActivePidProfileIndex()];
-    int32_t value;
-
-    if (paramGet(names[axis], &value)) {
-        return value;
+    if (!s_inclinationBound) {
+        controlBindInclination();
     }
-    return profile->max_angle_inclination[axis];
+    return s_maxAngleInclination[axis];
 }
 
 void controlGetLimits(q16_t *rollDeg, q16_t *pitchDeg, q16_t *yawRateDps)
@@ -480,7 +495,10 @@ bool controlInit(void)
     s_throttleUs = RC_CHANNEL_MIN_US;
     s_navSetpointValid = false;
     s_navSetpointAgeUs = 0U;
-    s_paramChangeCount = paramChangeCount();
+    controlBindInclination();
+    controlBindFwRateConfig();
+    controlBindMiscParams();
+    controlRefreshCachedConfig();
     levelTrimInit();
     controlResetState();
 
@@ -654,7 +672,7 @@ typedef struct {
     int16_t pitchCommand;
 } controlAngleCommand_t;
 
-static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
+static FC_HOT_CODE void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
                                    uint32_t dtUs,
                                    uint16_t throttleUs,
                                    const controlAngleCommand_t *command,
@@ -776,7 +794,7 @@ static void controlRunAttitudeLoop(const attitudeSnapshot_t *attitude,
         pidFixedWingGainsUpdate(&yawGains, &s_yawTerms,
                                 PID_MIXER_FULL_AUTHORITY_Q16, tpaFactor);
 
-        controlLoadFwRateConfig(&baseConfig);
+        baseConfig = s_fwRateConfig;
         rollConfig = baseConfig;
         pitchConfig = baseConfig;
         yawConfig = baseConfig;
@@ -1207,7 +1225,7 @@ static void controlRunMode(const rcChannels_t *rc,
     }
 }
 
-void controlProcess(const rcChannels_t *rc,
+FC_HOT_CODE void controlProcess(const rcChannels_t *rc,
                     const attitudeSnapshot_t *attitude,
                     uint32_t dtUs)
 {
@@ -1316,17 +1334,7 @@ static void controlRefreshLimits(void)
 
     controlLoadLevelConfig();
 
-    s_turnPitchGain = controlLoadQ16("fw_turn_assist_pitch_gain", Q16_ONE);
-    s_turnYawGain = controlLoadQ16("fw_turn_assist_yaw_gain", Q16_ONE);
-
-    s_fwYawItermFreezeBankAngle =
-        controlLoadU16("fw_yaw_iterm_freeze_bank_angle", 0, 0, 90);
-
-    /* settings.yaml:2919-2924 (0..450 ddeg) and :1120-1125 (1000..2000 us). */
-    s_fwMinThrottleDownPitch =
-        controlLoadU16("fw_min_throttle_down_pitch", 0, 0, 450);
-    s_navFwCruiseThr = controlLoadU16("nav_fw_cruise_thr", 1400, 1000, 2000);
-
+    /* The five fields below are parameter-bound in controlInit(). */
     /*
      * C3: the rate PID runs in iNav's +-500 mixer domain on every axis, so the
      * angle/rate limits above stay only as the angle and rate targets; they no
@@ -1408,5 +1416,7 @@ void setConfigProfile(uint8_t index)
      */
     setControlRateProfile(index);
     controlLoadPidProfile();
-    controlRefreshLimits();
+    /* pgActivateProfile() rewrites the limit parameters, so the inclination
+     * cache is stale even though this is a profile change, not a CLI write. */
+    controlRefreshCachedConfig();
 }

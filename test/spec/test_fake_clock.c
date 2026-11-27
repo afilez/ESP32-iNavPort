@@ -169,10 +169,27 @@ static void test_platform_hooks_read_the_fake_clock(void)
 
     TEST_ASSERT_EQUAL_UINT32(1234U, platformMillis());
     TEST_ASSERT_EQUAL_UINT32(1234000U, platformMicros());
+    TEST_ASSERT_EQUAL_UINT32(1234000U * platformCpuCyclesPerUs(),
+                             platformCpuCycles());
 
     fakeClockAdvanceUs(500U);
     TEST_ASSERT_EQUAL_UINT32(1234U, platformMillis());
     TEST_ASSERT_EQUAL_UINT32(1234500U, platformMicros());
+    TEST_ASSERT_EQUAL_UINT32(1234500U * platformCpuCyclesPerUs(),
+                             platformCpuCycles());
+}
+
+static void test_blocked_advance_moves_time_not_cycles(void)
+{
+    uint32_t cycles;
+
+    fakeClockReset(0U);
+    cycles = platformCpuCycles();
+
+    fakeClockAdvanceUsBlocked(1000U);
+
+    TEST_ASSERT_EQUAL_UINT32(1000U, platformMicros());
+    TEST_ASSERT_EQUAL_UINT32(cycles, platformCpuCycles());
 }
 
 int main(void)
@@ -191,5 +208,6 @@ int main(void)
     RUN_TEST(test_run_periodic_without_registration_moves_nothing);
     RUN_TEST(test_reset_stops_the_periodic_callback);
     RUN_TEST(test_platform_hooks_read_the_fake_clock);
+    RUN_TEST(test_blocked_advance_moves_time_not_cycles);
     return UNITY_END();
 }

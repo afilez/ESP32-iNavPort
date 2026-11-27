@@ -159,6 +159,8 @@ extern volatile uint32_t ibusSlaveServoCount;
 extern volatile uint32_t ibusSlaveRequestCount;
 extern volatile uint8_t ibusSlaveLastLen;
 
+uint32_t ibusSlaveRequestCountGet(void);
+
 typedef struct {
     uint16_t raw[IBUS_SLAVE_CHANNEL_COUNT];
     uint8_t count;

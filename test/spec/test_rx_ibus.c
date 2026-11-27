@@ -556,10 +556,21 @@ void test_partial_frame_within_gap_uses_existing_resync(void)
     TEST_ASSERT_EQUAL_UINT16(1180, rxGetChannelValue(0u));
 }
 
-/* Measurement refresh is owned by the RX service, not by IBUS_MASTER. */
+/*
+ * Measurement refresh is owned by the RX service, not by IBUS_MASTER, and it
+ * only runs when the service parsed a new request (an idle 1 kHz tick must not
+ * recompute the 16-address table).
+ */
 void test_ibus_telemetry_runs_from_rx_service_without_master(void)
 {
+    uint8_t req[4];
+
     s_ibusTelemetryCalls = 0;
+    (void)buildRequest((uint8_t)(IBUS_MEASUREMENT | 1u), req);
+    mockSerialPlatformQueueRx(TEST_PORT, req, (int)sizeof(req));
+    rxServiceIbus();
+    TEST_ASSERT_EQUAL_INT(1, s_ibusTelemetryCalls);
+
     rxServiceIbus();
     TEST_ASSERT_EQUAL_INT(1, s_ibusTelemetryCalls);
 }

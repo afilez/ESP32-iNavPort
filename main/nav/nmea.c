@@ -105,7 +105,9 @@ static bool parseDecimalScale(const char *s, uint16_t len, int32_t scale,
         return false;
     }
     while (i < len && isDigit(s[i])) {
-        if (whole > (INT64_MAX - 9) / 10) {
+        /* INT64_MAX / 10, precomputed so the digit guard is not a 64-bit
+         * division (the old constant still called __divdi3). */
+        if (whole > 922337203685477579LL) {
             return false;
         }
         whole = whole * 10 + (int64_t)(s[i] - '0');
@@ -141,10 +143,16 @@ static bool parseDecimalScale(const char *s, uint16_t len, int32_t scale,
     if (roundUp) {
         frac++;
     }
-    if (whole > (INT64_MAX - frac) / scale) {
-        return false;
+    {
+        uint64_t scaled;
+
+        if (__builtin_mul_overflow((uint64_t)whole, (uint64_t)scale,
+                                   &scaled) ||
+            scaled > (uint64_t)INT64_MAX - (uint64_t)frac) {
+            return false;
+        }
+        whole = (int64_t)(scaled + (uint64_t)frac);
     }
-    whole = whole * scale + frac;
     *out = negative ? -whole : whole;
     return true;
 }
@@ -219,8 +227,11 @@ static bool parseCoordinate(const char *s, uint16_t len, bool latitude,
     if (degrees > (latitude ? 90U : 180U)) {
         return false;
     }
+    /* minutes < 60 and frac < NMEA_COORD_SCALE, so this numerator is
+     * < 6.1e8 and the /60 is a 32-bit hardware divide (audit section 8.3). */
     e7 = (int64_t)degrees * NMEA_COORD_SCALE +
-         ((int64_t)minutes * NMEA_COORD_SCALE + frac + 30) / 60;
+         ((int32_t)minutes * (int32_t)NMEA_COORD_SCALE + (int32_t)frac +
+          30) / 60;
     if (e7 > (latitude ? 900000000LL : 1800000000LL)) {
         return false;
     }

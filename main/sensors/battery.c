@@ -34,6 +34,7 @@
 #include "config/param.h"
 #include "config/pg.h"
 #include "fc/hil.h"
+#include "math/div64.h"
 #include "platform.h"
 #include "units.h"
 #include "sensors/adc.h"
@@ -62,11 +63,22 @@
  */
 extern uint32_t adcGetMillivolts(uint8_t channel) __attribute__((weak));
 
-/* Projection values without a field in batteryMetersConfig_t. */
+/* Authoritative typed runtime fields, bound to the parameter table by
+ * batteryInit().  Battery/target defaults live here until paramBind copies the
+ * loaded value. */
+static int32_t s_currentMeterScale;
+static int32_t s_currentMeterOffset;
+static uint8_t s_currentMeterType;
+static uint8_t s_voltageSource;
 static uint16_t s_vbatScale;
 static uint8_t s_vbatMeterType;
 static uint8_t s_vbatAdcChannel;
 static uint8_t s_currentAdcChannel;
+static uint8_t s_batteryCells;
+static uint16_t s_vbatCellDetectVoltage = 425;
+static uint16_t s_vbatMaxCellVoltage = 420;
+static uint16_t s_vbatMinCellVoltage = 330;
+static uint16_t s_vbatWarningCellVoltage = 350;
 
 static uint16_t s_vbat;
 static batteryState_e s_batteryState = BATTERY_NOT_PRESENT;
@@ -94,29 +106,46 @@ static int64_t s_mAhDrawnRaw;
 static int32_t s_mAhDrawn;
 static int32_t s_mWhDrawn;
 
-static int32_t readParamOr(const char *name, int32_t fallback)
+static void batteryBindParams(void)
 {
-    int32_t value = fallback;
-
-    (void)paramGet(name, &value);
-    return value;
+    /* The first eight are the meter projection; the cell fields keep the 50 Hz
+     * detectBatteryPack() path free of string lookups. */
+    (void)paramBind("current_meter_scale", &s_currentMeterScale);
+    (void)paramBind("current_meter_offset", &s_currentMeterOffset);
+    (void)paramBind("current_meter_type", &s_currentMeterType);
+    (void)paramBind("bat_voltage_src", &s_voltageSource);
+    (void)paramBind("vbat_scale", &s_vbatScale);
+    (void)paramBind("vbat_meter_type", &s_vbatMeterType);
+    (void)paramBind("vbat_adc_channel", &s_vbatAdcChannel);
+    (void)paramBind("current_adc_channel", &s_currentAdcChannel);
+    (void)paramBind("bat_cells", &s_batteryCells);
+    (void)paramBind("vbat_cell_detect_voltage", &s_vbatCellDetectVoltage);
+    (void)paramBind("vbat_max_cell_voltage", &s_vbatMaxCellVoltage);
+    (void)paramBind("vbat_min_cell_voltage", &s_vbatMinCellVoltage);
+    (void)paramBind("vbat_warning_cell_voltage", &s_vbatWarningCellVoltage);
 }
 
-void batteryMetersSyncFromParams(void)
+/* PG block 45 serialization helpers called from pg.c.  The typed fields above
+ * are the runtime authority; the uint32/int16 view conversions live here. */
+void batteryMetersPublishView(void)
 {
-    batteryMetersConfig.current.scale =
-        (int16_t)readParamOr("current_meter_scale", 0);
-    batteryMetersConfig.current.offset =
-        (int16_t)readParamOr("current_meter_offset", 0);
-    batteryMetersConfig.current.type =
-        (uint32_t)readParamOr("current_meter_type", CURRENT_SENSOR_NONE);
-    batteryMetersConfig.voltageSource =
-        (uint32_t)readParamOr("bat_voltage_src", BAT_VOLTAGE_RAW);
-    s_vbatScale = (uint16_t)readParamOr("vbat_scale", 0);
-    s_vbatMeterType = (uint8_t)readParamOr("vbat_meter_type", VOLTAGE_SENSOR_NONE);
-    s_vbatAdcChannel = (uint8_t)readParamOr("vbat_adc_channel", ADC_CHN_NONE);
-    s_currentAdcChannel =
-        (uint8_t)readParamOr("current_adc_channel", ADC_CHN_NONE);
+    batteryMetersConfig.current.scale = (int16_t)s_currentMeterScale;
+    batteryMetersConfig.current.offset = (int16_t)s_currentMeterOffset;
+    batteryMetersConfig.current.type = (uint32_t)s_currentMeterType;
+    batteryMetersConfig.voltageSource = (uint32_t)s_voltageSource;
+}
+
+void batteryMetersAdoptView(void)
+{
+    s_currentMeterScale = batteryMetersConfig.current.scale;
+    s_currentMeterOffset = batteryMetersConfig.current.offset;
+    s_currentMeterType = (uint8_t)batteryMetersConfig.current.type;
+    s_voltageSource = (uint8_t)batteryMetersConfig.voltageSource;
+    /* Keep the parameter table in step; batteryInit() may bind later. */
+    (void)paramSetFromStorage("current_meter_scale", s_currentMeterScale);
+    (void)paramSetFromStorage("current_meter_offset", s_currentMeterOffset);
+    (void)paramSetFromStorage("current_meter_type", s_currentMeterType);
+    (void)paramSetFromStorage("bat_voltage_src", s_voltageSource);
 }
 
 static uint32_t readAdcMillivolts(uint8_t channel)
@@ -136,7 +165,9 @@ static uint16_t getVBatSample(void)
 {
     uint32_t pinMv = readAdcMillivolts(s_vbatAdcChannel);
 
-    return (uint16_t)(((uint64_t)pinMv * (uint32_t)s_vbatScale) / 1000ULL);
+    /* pinMv <= 65535 and vbatScale <= 65535, so the product fits uint32.
+     * A single 32-bit divu replaces __udivdi3 (audit section 8.3). */
+    return (uint16_t)(((uint32_t)pinMv * (uint32_t)s_vbatScale) / 1000U);
 }
 
 /*
@@ -146,8 +177,8 @@ static uint16_t getVBatSample(void)
  */
 static int16_t getAmperageSample(void)
 {
-    int32_t scale = batteryMetersConfig.current.scale;
-    int32_t offset = batteryMetersConfig.current.offset;
+    int32_t scale = s_currentMeterScale;
+    int32_t offset = s_currentMeterOffset;
     uint32_t pinMv = readAdcMillivolts(s_currentAdcChannel);
     int32_t microvolts;
     int32_t amperage;
@@ -166,22 +197,6 @@ static int16_t getAmperageSample(void)
     return (int16_t)amperage;
 }
 
-static uint8_t readCellsParam(void)
-{
-    int32_t value = 0;
-
-    (void)paramGet("bat_cells", &value);
-    return (uint8_t)value;
-}
-
-static uint16_t readCellVoltageParam(const char *name, uint16_t fallback)
-{
-    int32_t value = (int32_t)fallback;
-
-    (void)paramGet(name, &value);
-    return (uint16_t)value;
-}
-
 /*
  * PT1 low pass, iNav common/filter.c:47-50,93-104, evaluated in Q16.16.
  * rc = 1/(2*pi*fCut) seconds, alpha = dT/(rc+dT); the integer rounding is
@@ -198,8 +213,10 @@ static int32_t pt1FilterApply4(int64_t *state, int32_t *rc, int32_t input,
         *rc = (int32_t)(((int64_t)Q16_ONE * Q16_ONE) /
                         ((int64_t)RAD_2PI * fCut));
     }
-    dT = (int32_t)(((int64_t)dTUs * Q16_ONE) / 1000000);
-    alpha = (int32_t)(((int64_t)dT * Q16_ONE) / (int64_t)(*rc + dT));
+    /* 65536/1e6 = 1024/15625; dTUs is a 50 Hz delta and fits int32 here.
+     * The alpha denominator is rc+dT in Q16 ms, also int32. */
+    dT = ((int32_t)dTUs * 1024) / 15625;
+    alpha = ((int32_t)dT * Q16_ONE) / (*rc + dT);
     *state += ((sample - *state) * alpha) >> 16;
     return (int32_t)((*state + (Q16_ONE / 2)) >> 16);
 }
@@ -237,7 +254,7 @@ static void currentMeterUpdate(uint32_t timeDeltaUs)
     int32_t sample = 0;
 
     if (feature(FEATURE_CURRENT_METER)) {
-        switch (batteryMetersConfig.current.type) {
+        switch (s_currentMeterType) {
             case CURRENT_SENSOR_ADC:
             case CURRENT_SENSOR_HALL_ADC:
                 sample = getAmperageSample();
@@ -274,9 +291,13 @@ static void currentMeterUpdate(uint32_t timeDeltaUs)
         s_amperage = 0;
     }
 
+    /* The product was already evaluated in int32 before the old int64 cast;
+     * keep that bound and use a 32-bit divu by 1000. */
     s_mAhDrawnRaw +=
-        (int64_t)((int32_t)s_amperage * (int32_t)timeDeltaUs) / 1000;
-    s_mAhDrawn = (int32_t)(s_mAhDrawnRaw / (3600 * 100));
+        ((int32_t)s_amperage * (int32_t)timeDeltaUs) / 1000;
+    /* 3600*100 = 16*22500: two fast 4-limb stages instead of __divdi3. */
+    s_mAhDrawn = (int32_t)fcDivS64U32(
+        fcDivS64U32(s_mAhDrawnRaw, 16), 22500);
 }
 
 /*
@@ -360,13 +381,11 @@ static void checkBatteryCapacityState(void)
 static void detectBatteryPack(void)
 {
     const batteryProfile_t *profile = currentBatteryProfile();
-    uint16_t cellDetect =
-        readCellVoltageParam("vbat_cell_detect_voltage", 425);
-    uint16_t cellMax = readCellVoltageParam("vbat_max_cell_voltage", 420);
-    uint16_t cellMin = readCellVoltageParam("vbat_min_cell_voltage", 330);
-    uint16_t cellWarning =
-        readCellVoltageParam("vbat_warning_cell_voltage", 350);
-    uint8_t configuredCells = readCellsParam();
+    uint16_t cellDetect = s_vbatCellDetectVoltage;
+    uint16_t cellMax = s_vbatMaxCellVoltage;
+    uint16_t cellMin = s_vbatMinCellVoltage;
+    uint16_t cellWarning = s_vbatWarningCellVoltage;
+    uint8_t configuredCells = s_batteryCells;
 
     if (configuredCells > 0) {
         s_batteryCellCount = configuredCells;
@@ -401,7 +420,10 @@ void batteryInit(void)
     /* iNav battery.c:198-205 clears the state machine; the filter is a
      * function-static in iNav and starts at zero, which this module state has
      * to do explicitly. */
-    batteryMetersSyncFromParams();
+    /* Static initialisers hold the old pre-param fallbacks; paramBind copies
+     * the defaults/loaded values on the first call and leaves a bound field
+     * untouched on later calls. */
+    batteryBindParams();
     s_batteryState = BATTERY_NOT_PRESENT;
     s_vbat = 0;
     s_vbatFilterState = 0.0f;
@@ -422,7 +444,6 @@ void batteryInit(void)
 
 void batteryUpdate(uint32_t timeDeltaUs)
 {
-    batteryMetersSyncFromParams();
     currentMeterUpdate(timeDeltaUs);
 
     if (s_batteryState == BATTERY_NOT_PRESENT &&
@@ -542,19 +563,21 @@ bool batteryUsesCapacityThresholds(void)
     return s_batteryUseCapacityThresholds;
 }
 
+uint8_t batteryCurrentMeterType(void)
+{
+    return s_currentMeterType;
+}
+
 bool isBatteryVoltageConfigured(void)
 {
-    int32_t meterType = readParamOr("vbat_meter_type", VOLTAGE_SENSOR_NONE);
-
-    return feature(FEATURE_VBAT) && meterType != VOLTAGE_SENSOR_NONE;
+    return feature(FEATURE_VBAT) && s_vbatMeterType != VOLTAGE_SENSOR_NONE;
 }
 
 bool isAmperageConfigured(void)
 {
-    int32_t meterType = readParamOr("current_meter_type", CURRENT_SENSOR_NONE);
-
     /* iNav sensors/battery.c:521-524. */
-    return feature(FEATURE_CURRENT_METER) && meterType != CURRENT_SENSOR_NONE;
+    return feature(FEATURE_CURRENT_METER) &&
+           s_currentMeterType != CURRENT_SENSOR_NONE;
 }
 
 const batteryProfile_t *batteryProfileGet(uint8_t index)

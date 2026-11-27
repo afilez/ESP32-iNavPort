@@ -49,3 +49,6 @@ bool crsfTelemBindPort(uint8_t identifier);
  * airspeed slot is not gated on the MSP pitot validity. */
 void crsfTelemProcess(uint32_t nowMs, const attitudeSnapshot_t *att,
                       const gnssFix_t *fix, bool linkUp, float airspeedKmh);
+void crsfTelemProcessX10(uint32_t nowMs, const attitudeSnapshot_t *att,
+                         const gnssFix_t *fix, bool linkUp,
+                         uint16_t airspeedKmhX10);

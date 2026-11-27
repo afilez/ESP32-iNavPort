@@ -45,6 +45,7 @@ extern const rxInputConfig_t *rxInputConfigGet(void) __attribute__((weak));
  * binaries can omit the bridge.
  */
 extern void ibusTelemetryProcess(void) __attribute__((weak));
+extern uint32_t ibusSlaveRequestCountGet(void) __attribute__((weak));
 
 static int32_t readRxParam(const char *name, int32_t fallback)
 {
@@ -997,6 +998,8 @@ void rxProcess(void)
 void rxServiceIbus(void)
 {
     bool serviced = false;
+    uint32_t requestsBefore = ibusSlaveRequestCountGet != NULL
+                                  ? ibusSlaveRequestCountGet() : 0U;
 
     for (uint8_t instance = 0; instance < RX_INSTANCE_MAX; ++instance) {
         rxRuntimeConfig_t *runtime;
@@ -1012,7 +1015,13 @@ void rxServiceIbus(void)
         }
     }
     if (serviced && ibusTelemetryProcess != NULL) {
-        ibusTelemetryProcess();
+        /* The 1 kHz service outruns the ~7-8 ms request cadence.  Refreshing
+         * the 16-address measurement table on every idle tick recomputes the
+         * same values; only a newly parsed request can change them. */
+        if (ibusSlaveRequestCountGet == NULL ||
+            ibusSlaveRequestCountGet() != requestsBefore) {
+            ibusTelemetryProcess();
+        }
     }
 }
 
@@ -1045,3 +1054,4 @@ const rxRuntimeState_t *rxGetRuntimeState(void)
 {
     return &s_state;
 }
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                           

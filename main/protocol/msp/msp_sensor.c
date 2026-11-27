@@ -13,6 +13,9 @@
 #include <string.h>
 #include <math.h>
 
+#include "math/div64.h"
+#include "math/fixed.h"
+
 #define PITOT_CALIBRATION_WINDOW_MS   4000      /* iNav CALIBRATING_PITOT_TIME_MS */
 #define PITOT_CALIBRATION_STDDEV_PA   (101325.0f * 0.00001f)
 #define PITOT_STREAM_TIMEOUT_MS       500       /* iNav MSP_PITOT_TIMEOUT_MS */
@@ -31,9 +34,11 @@ __attribute__((weak)) void mspRangefinderReceiveNewData(uint8_t *bufferPtr);
 #define PITOT_LPF_MILLI_HZ            350.0f
 #define PITOT_LPF_RC                  (1.0f / (2.0f * 3.14159265358979323846f * \
                                        (PITOT_LPF_MILLI_HZ / 1000.0f)))
+/* RC = 1/(2*pi*0.35 s) expressed in Q16 milliseconds (audit section 5.3). */
+#define PITOT_LPF_RC_MS_Q16           29801081L
 
 typedef struct {
-    float diffPressurePa;
+    int32_t diffPressureMpa;
     int16_t temperatureCentiC;
     bool valid;
     uint32_t lastUpdateMs;
@@ -46,9 +51,12 @@ typedef struct {
     uint32_t calibrationSamples;
     float calibrationMean;
     float calibrationM2;
-    float pressureZero;
-    float lpfState;
+    int32_t pressureZeroMpa;
+    int32_t lpfStateMpa;
     uint32_t lpfLastMs;
+    uint32_t lpfDtMsCached;
+    q16_t lpfAlphaQ16;
+    bool lpfAlphaValid;
 } mspSensorData_t;
 
 static mspSensorData_t s_sensorData;
@@ -62,7 +70,7 @@ static mspSensorData_t s_sensorData;
 typedef struct {
     bool have;
     uint32_t timestampMs;
-    float diffPressurePa;
+    int32_t diffPressureMpa;
 } mspHilAirspeed_t;
 
 static mspHilAirspeed_t s_hilAirspeed;
@@ -114,7 +122,8 @@ static void updateZeroCalibration(float diffPressurePa, uint32_t nowMs) {
         s_sensorData.calibrationMean = 0.0f;
         s_sensorData.calibrationM2 = 0.0f;
     } else {
-        s_sensorData.pressureZero = s_sensorData.calibrationMean;
+        s_sensorData.pressureZeroMpa =
+            (int32_t)(s_sensorData.calibrationMean * 1000.0f);
         s_sensorData.calibrated = true;
         s_sensorData.calibrating = false;
         /*
@@ -124,8 +133,9 @@ static void updateZeroCalibration(float diffPressurePa, uint32_t nowMs) {
          * timestamp keeps the first post-calibration dt from spanning the
          * whole calibration window.
          */
-        s_sensorData.lpfState = 0.0f;
+        s_sensorData.lpfStateMpa = 0;
         s_sensorData.lpfLastMs = nowMs;
+        s_sensorData.lpfAlphaValid = false;
     }
 }
 
@@ -164,7 +174,10 @@ static void acceptAirspeed(const uint8_t *payload, uint16_t size)
 
     uint32_t nowMs = platformMillis();
 
-    s_sensorData.diffPressurePa = message.diffPressurePa;
+    /* Wire pressure is float Pa; the store is integer millipascal.  This
+     * conversion is on the frame-ingest path, not in the 100 Hz PT1. */
+    s_sensorData.diffPressureMpa =
+        (int32_t)(message.diffPressurePa * 1000.0f);
     s_sensorData.temperatureCentiC = message.temperature;
     s_sensorData.lastUpdateMs = nowMs;
     s_sensorData.valid = true;
@@ -287,7 +300,7 @@ void mspSensorProcess(void) {
     mspPacketReset();
 }
 
-float mspSensorGetDiffPressure(void) {
+int32_t mspSensorGetDiffPressureMpa(void) {
     /*
      * iNav pitotmeter.c:241-242,253-271,284-285: the simulator airspeed
      * overrides the estimate, the raw pressure is exposed while zero
@@ -295,12 +308,18 @@ float mspSensorGetDiffPressure(void) {
      * calibration completes.
      */
     if (hilAirspeedFresh()) {
-        return s_hilAirspeed.diffPressurePa;
+        return s_hilAirspeed.diffPressureMpa;
     }
     if (!s_sensorData.calibrated) {
-        return s_sensorData.diffPressurePa;
+        return s_sensorData.diffPressureMpa;
     }
-    return s_sensorData.lpfState;
+    return s_sensorData.lpfStateMpa;
+}
+
+float mspSensorGetDiffPressure(void) {
+    /* Cold float boundary for tests/OSD/CLI; the hot bridge uses the mPa
+     * accessor above. */
+    return (float)mspSensorGetDiffPressureMpa() * 0.001f;
 }
 
 void mspSensorUpdate(void) {
@@ -315,10 +334,26 @@ void mspSensorUpdate(void) {
     }
     s_sensorData.lpfLastMs = nowMs;
 
-    float dt = (float)elapsedMs / 1000.0f;
-    /* iNav common/filter.c:86-91 pt1FilterApply3. */
-    s_sensorData.lpfState = s_sensorData.lpfState +
-        dt / (PITOT_LPF_RC + dt) * (s_sensorData.diffPressurePa - s_sensorData.lpfState);
+    if (elapsedMs > 60000U) {
+        elapsedMs = 60000U;
+    }
+    if (!s_sensorData.lpfAlphaValid ||
+        elapsedMs != s_sensorData.lpfDtMsCached) {
+        int32_t dtQ16 = (int32_t)elapsedMs * (int32_t)Q16_ONE;
+
+        /* alpha = dt/(RC+dt) in Q16; denominator <= 60000*65536+29801081
+         * < 2^32 and the numerator is scaled by Q16_ONE. */
+        s_sensorData.lpfAlphaQ16 = (q16_t)fcDivS64U32(
+            (int64_t)dtQ16 * Q16_ONE,
+            (uint32_t)(dtQ16 + PITOT_LPF_RC_MS_Q16));
+        s_sensorData.lpfDtMsCached = elapsedMs;
+        s_sensorData.lpfAlphaValid = true;
+    }
+    /* iNav common/filter.c:86-91 pt1FilterApply3, integer Q16 form. */
+    s_sensorData.lpfStateMpa +=
+        (int32_t)(((int64_t)s_sensorData.lpfAlphaQ16 *
+                   (s_sensorData.diffPressureMpa -
+                    s_sensorData.lpfStateMpa)) >> 16);
 }
 
 int16_t mspSensorGetTemperature(void) {
@@ -342,11 +377,15 @@ bool mspSensorIsCalibrated(void) {
     return s_sensorData.calibrated;
 }
 
-float mspSensorGetPressureZero(void) {
+int32_t mspSensorGetPressureZeroMpa(void) {
     if (hilAirspeedFresh()) {
-        return 0.0f;
+        return 0;
     }
-    return s_sensorData.pressureZero;
+    return s_sensorData.pressureZeroMpa;
+}
+
+float mspSensorGetPressureZero(void) {
+    return (float)mspSensorGetPressureZeroMpa() * 0.001f;
 }
 
 uint32_t mspSensorGetAgeMs(void) {
@@ -385,7 +424,7 @@ const char *mspSensorGetStatusString(void) {
                    "pitot msp: %s age=%lums dp=%ldmPa temp=%dcC cal=%d "
                    "frames=%lu rejected=%lu crcErr=%lu",
                    state, (unsigned long)ageMs,
-                   (long)(s_sensorData.diffPressurePa * 1000.0f),
+                   (long)s_sensorData.diffPressureMpa,
                    (int)s_sensorData.temperatureCentiC,
                    s_sensorData.calibrated ? 1 : 0,
                    (unsigned long)s_sensorData.framesAccepted,
@@ -394,17 +433,29 @@ const char *mspSensorGetStatusString(void) {
     return s_status;
 }
 
-float mspSensorCalculateAirspeedCms(int32_t pressurePa, float scale) {
-    /* Convert pressure to airspeed using Bernoulli equation */
-    /* IAS = sqrt(2 * dp / rho) * scale * 100 (cm/s) */
-    /* rho = 1.225 kg/m^3 (standard sea level) */
-    float dp = pressurePa / 10000.0f;
-    float rho = 1.225f;
-    if (dp <= 0) {
-        return 0.0f;
+int32_t mspSensorAirspeedCmsFromDpMpa(int32_t dpMpa) {
+    int64_t scaled;
+    int32_t root;
+
+    if (dpMpa <= 0) {
+        return 0;
     }
-    float speed = sqrtf(2.0f * dp / rho) * scale * 100.0f;
-    return speed;
+    /* v_cms^2 = 2*(dpMpa/1000)/1.225*10000 = dpMpa*800/49.  Scale by 2^16
+     * before sqrtI64 for a 1/256 cm/s intermediate (audit section 5.3). */
+    scaled = fcDivS64U32((int64_t)dpMpa * 800 * 65536, 49);
+    root = sqrtI64(scaled);
+    return root / 256;
+}
+
+int32_t mspSensorCalculateAirspeedCms(int32_t pressurePa, uint16_t scaleQ16) {
+    /* Legacy helper: pressurePa/10000 is Pa, i.e. pressurePa/10 mPa. */
+    int32_t dpMpa = pressurePa / 10;
+
+    if (dpMpa <= 0) {
+        return 0;
+    }
+    return (int32_t)(((int64_t)mspSensorAirspeedCmsFromDpMpa(dpMpa) *
+                      scaleQ16) >> 16);
 }
 
 void mspSensorInjectAirspeedCms(uint16_t airspeedCms) {
@@ -418,10 +469,9 @@ void mspSensorInjectAirspeedCms(uint16_t airspeedCms) {
      * is an unused legacy quirk (main/protocol/msp/AGENTS.md) and is not the
      * stored unit.
      */
-    const float rho = 1.225f;
-    float speedMps = (float)airspeedCms / 100.0f;
-
-    s_hilAirspeed.diffPressurePa = speedMps * speedMps * rho / 2.0f;
+    /* dp_mPa = v_cms^2 * 1.225 / 20 = v_cms^2 * 49 / 800. */
+    s_hilAirspeed.diffPressureMpa = (int32_t)fcDivS64U32(
+        (int64_t)airspeedCms * airspeedCms * 49, 800);
     s_hilAirspeed.timestampMs = platformMillis();
     s_hilAirspeed.have = true;
 }

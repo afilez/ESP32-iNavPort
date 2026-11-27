@@ -37,3 +37,9 @@ uint16_t halAdcReadRaw(uint8_t unit, uint8_t channel);
  * calibration handle or an ESP-IDF error; a stale value is never returned.
  */
 uint32_t halAdcReadMillivolts(uint8_t unit, uint8_t channel);
+
+/* Convert an already-sampled raw 12-bit value to calibrated millivolts
+ * without starting another conversion.  Callers that average several raw
+ * samples should calibrate once here instead of paying the curve-fit cost per
+ * conversion. */
+uint32_t halAdcRawToMillivolts(uint8_t unit, uint8_t channel, uint16_t raw);

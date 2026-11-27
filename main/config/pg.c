@@ -831,7 +831,36 @@ bool controlRateProfilesStorageLoad(const uint8_t *in, size_t length)
     return false;
 }
 DEFINE_PG_BLOCK(batteryProfiles, batteryProfiles, BATTERY_PROFILES_BLOB_SIZE)
-DEFINE_PG_BLOCK(batteryMeters, batteryMetersConfig, BATTERY_METERS_BLOB_SIZE)
+
+/* battery.c owns the typed runtime fields; these weak hooks keep the PG-only
+ * unit targets linkable while the firmware refreshes/adopts the view. */
+extern void batteryMetersPublishView(void) __attribute__((weak));
+extern void batteryMetersAdoptView(void) __attribute__((weak));
+
+size_t batteryMetersStorageBlob(uint8_t *out, size_t capacity)
+{
+    if (out == NULL || capacity < BATTERY_METERS_BLOB_SIZE) {
+        return 0;
+    }
+    if (batteryMetersPublishView != NULL) {
+        batteryMetersPublishView();
+    }
+    memcpy(out, &batteryMetersConfig, BATTERY_METERS_BLOB_SIZE);
+    return BATTERY_METERS_BLOB_SIZE;
+}
+
+bool batteryMetersStorageLoad(const uint8_t *in, size_t length)
+{
+    if (in == NULL || length != BATTERY_METERS_BLOB_SIZE) {
+        batteryMetersReset();
+        return false;
+    }
+    memcpy(&batteryMetersConfig, in, BATTERY_METERS_BLOB_SIZE);
+    if (batteryMetersAdoptView != NULL) {
+        batteryMetersAdoptView();
+    }
+    return true;
+}
 DEFINE_PG_BLOCK(modeConditions, modeActivationConditions,
                 MODE_CONDITIONS_BLOB_SIZE)
 DEFINE_PG_BLOCK(servoParams, servoParams, SERVO_PARAMS_BLOB_SIZE)

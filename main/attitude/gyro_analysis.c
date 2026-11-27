@@ -10,6 +10,8 @@
  */
 #include "gyro_analysis.h"
 
+#include "platform.h"
+
 #include <stddef.h>
 
 #include "math/fft_q15.h"
@@ -402,7 +404,7 @@ void gyroAnalysisPush(uint8_t axis, q15_t rateDps)
     s_decim[axis] = (uint8_t)((s_decim[axis] + 1U) % GYRO_ANALYSIS_DECIMATION);
 }
 
-void gyroAnalysisStep(void)
+FC_HOT_CODE void gyroAnalysisStep(void)
 {
     if (!s_initialized) {
         s_errorCount++;

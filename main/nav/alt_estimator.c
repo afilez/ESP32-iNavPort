@@ -4,6 +4,7 @@
 #include <stddef.h>
 
 #include "nav/position.h"
+#include "math/div64.h"
 #include "platform.h"
 #include "sensors/barometer.h"
 
@@ -64,10 +65,24 @@ static int64_t altDivRoundS64(int64_t num, int64_t den)
     if (den <= 0) {
         return 0;
     }
+    /* All callers pass a denominator that fits uint32 (max Q16_ONE*1000 =
+     * 65,536,000); fcDivRoundS64U32 preserves the round-half-away semantics
+     * without __divdi3 (audit section 3.4). */
+    return fcDivRoundS64U32(num, (uint32_t)den);
+}
+
+/* denominator Q16_ONE*1000 = 2^16*1000: two fast 32-bit stages instead of the
+ * generic 64/32 path; sequential truncation equals the direct division. */
+static int64_t altDivRoundQ16x1000(int64_t num)
+{
+    const int64_t half = ((int64_t)Q16_ONE * 1000) / 2;
+
     if (num >= 0) {
-        return (num + (den / 2)) / den;
+        num += half;
+    } else {
+        num -= half;
     }
-    return -((-num + (den / 2)) / den);
+    return fcDivS64U32(fcDivS64U32(num, Q16_ONE), 1000);
 }
 
 static int32_t altAbsI32(int32_t value)
@@ -83,25 +98,22 @@ static bool altArmed(void)
 /* residual * w * dt, in the residual's unit; w is a Q16 1/s weight. */
 static int32_t altWeighPos(int32_t residual, q16_t w, uint32_t dtMs)
 {
-    return altSatI32(altDivRoundS64(
-        (int64_t)residual * (int64_t)w * (int64_t)dtMs,
-        (int64_t)Q16_ONE * 1000));
+    return altSatI32(altDivRoundQ16x1000(
+        (int64_t)residual * (int64_t)w * (int64_t)dtMs));
 }
 
 /* residual * w^2 * dt, in Q16 of the residual's unit per second. */
 static int32_t altWeighVel(int32_t residual, q16_t w, uint32_t dtMs)
 {
-    return altSatI32(altDivRoundS64(
-        (int64_t)residual * (int64_t)w * (int64_t)w * (int64_t)dtMs,
-        (int64_t)Q16_ONE * 1000));
+    return altSatI32(altDivRoundQ16x1000(
+        (int64_t)residual * (int64_t)w * (int64_t)w * (int64_t)dtMs));
 }
 
 /* Q16 velocity residual * w * dt, in Q16. */
 static int32_t altWeighVelQ16(q16_t residual, q16_t w, uint32_t dtMs)
 {
-    return altSatI32(altDivRoundS64(
-        (int64_t)residual * (int64_t)w * (int64_t)dtMs,
-        (int64_t)Q16_ONE * 1000));
+    return altSatI32(altDivRoundQ16x1000(
+        (int64_t)residual * (int64_t)w * (int64_t)dtMs));
 }
 
 static int32_t altMulWeight(int32_t residual, q16_t w)
@@ -219,7 +231,7 @@ void altEstimatorReset(void)
     s_estimate.valid = false;
 }
 
-void altEstimatorUpdate(uint32_t nowMs)
+FC_HOT_CODE void altEstimatorUpdate(uint32_t nowMs)
 {
     const position_t *pos = positionGet();
     uint32_t dtMs = 0U;
@@ -270,9 +282,8 @@ void altEstimatorUpdate(uint32_t nowMs)
      * below instead of integrating stale velocity.
      */
     if (s_epvCm < ALT_EST_MAX_EPV_CM) {
-        int32_t predicted = altSatI32(altDivRoundS64(
-            (int64_t)s_velQ16 * (int64_t)dtMs,
-            (int64_t)Q16_ONE * 1000));
+        int32_t predicted = altSatI32(
+            altDivRoundQ16x1000((int64_t)s_velQ16 * (int64_t)dtMs));
 
         s_posCm = altSatI32((int64_t)s_posCm + predicted);
     }

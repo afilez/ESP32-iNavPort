@@ -8,6 +8,7 @@
 
 #define STUB_INPUT_MAX 131072
 #define STUB_CAPTURE_MAX 131072
+#define STUB_CYCLES_PER_US 160U
 
 static uint8_t s_input[STUB_INPUT_MAX];
 static int s_inputLen;
@@ -91,15 +92,27 @@ uint32_t platformMillis(void)
 }
 
 static uint32_t s_micros;
+static uint32_t s_cycles;
 
 void fcConsoleStubAdvanceMicros(uint32_t us)
 {
     s_micros += us;
+    s_cycles += us * STUB_CYCLES_PER_US;
 }
 
 uint32_t platformMicros(void)
 {
     return s_micros;
+}
+
+uint32_t platformCpuCycles(void)
+{
+    return s_cycles;
+}
+
+uint32_t platformCpuCyclesPerUs(void)
+{
+    return STUB_CYCLES_PER_US;
 }
 
 bool platformPeriodicStart(uint32_t hz, platformPeriodicFn fn, void *arg)

@@ -49,6 +49,8 @@ typedef struct {
     uint16_t maxPulseUs;
     uint32_t periodUs[PWM_LEDC_TIMERS];
     uint8_t ledcBits[PWM_LEDC_TIMERS];
+    /* (counter range << 32) / periodUs, computed once per timer. */
+    uint64_t ledcDutyMul[PWM_LEDC_TIMERS];
     uint32_t mcpwmPeriodUs[PWM_MCPWM_OPERATORS];
     int8_t pins[HAL_PWM_MAX_CHANNELS];
     uint8_t ledcTimerOfChannel[PWM_LEDC_CHANNELS];
@@ -77,18 +79,31 @@ static uint8_t ledcTimerBits(uint16_t frequencyHz)
     return bits;
 }
 
-static uint32_t pulseToDuty(uint16_t pulseUs, uint32_t periodUs, uint8_t bits)
+static uint32_t pulseToDuty(uint16_t pulseUs, uint8_t timerIndex)
 {
     /* LEDC compares against a (1 << duty_resolution) counter, not 16 bits.
      * Feeding a 16-bit duty to a 14-bit timer made a 1500 us pulse look like
-     * 30% of the period instead of 7.5%. */
+     * 30% of the period instead of 7.5%.
+     *
+     * audit section 8.2: periodUs is fixed per timer, so the reciprocal
+     * multiplier is precomputed at init.  The hot path is multiply+shift plus
+     * one exactness correction; there is no 64-bit divide. */
+    const uint32_t bits = s_pwm.ledcBits[timerIndex];
+    const uint32_t periodUs = s_pwm.periodUs[timerIndex];
     const uint32_t maxDuty = (1UL << bits) - 1;
+    uint64_t exact;
     uint32_t duty;
 
     if (periodUs == 0 || bits == 0) {
         return 0;
     }
-    duty = (uint32_t)(((uint64_t)pulseUs * (maxDuty + 1)) / periodUs);
+    exact = (uint64_t)pulseUs * (maxDuty + 1);
+    duty = (uint32_t)(((uint64_t)pulseUs * s_pwm.ledcDutyMul[timerIndex]) >>
+                      32);
+    /* The reciprocal underestimates by <1 LSB; step up when still short. */
+    if ((uint64_t)(duty + 1) * periodUs <= exact) {
+        duty++;
+    }
     return duty > maxDuty ? maxDuty : duty;
 }
 
@@ -136,6 +151,8 @@ static bool initLedc(void)
                 return false;
             }
             s_pwm.ledcBits[timerIndex] = bits;
+            s_pwm.ledcDutyMul[timerIndex] =
+                (((uint64_t)1 << bits) << 32) / s_pwm.periodUs[timerIndex];
             configured[timerIndex] = true;
         }
 
@@ -440,8 +457,7 @@ void halPwmSetPulseUs(uint8_t channel, uint16_t pulseUs)
         }
         uint8_t timerIndex = s_pwm.ledcTimerOfChannel[channel];
 
-        uint32_t duty = pulseToDuty(pulseUs, s_pwm.periodUs[timerIndex],
-                                    s_pwm.ledcBits[timerIndex]);
+        uint32_t duty = pulseToDuty(pulseUs, timerIndex);
         if (s_pwm.ledcDutyValid[channel] &&
             s_pwm.ledcDuty[channel] == duty) {
             return;

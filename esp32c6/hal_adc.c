@@ -145,6 +145,24 @@ uint32_t halAdcReadMillivolts(uint8_t unit, uint8_t channel)
     return (uint32_t)millivolts;
 }
 
+uint32_t halAdcRawToMillivolts(uint8_t unit, uint8_t channel, uint16_t raw)
+{
+    int millivolts = 0;
+
+    if (!unitValid(unit) || channel >= HAL_ADC_MAX_CHANNELS ||
+        s_cali[unit][channel] == NULL) {
+        return 0;
+    }
+    if (adc_cali_raw_to_voltage(s_cali[unit][channel], (int)raw, &millivolts) !=
+        ESP_OK) {
+        return 0;
+    }
+    if (millivolts < 0) {
+        return 0;
+    }
+    return (uint32_t)millivolts;
+}
+
 #else
 
 /*
@@ -173,6 +191,14 @@ uint32_t halAdcReadMillivolts(uint8_t unit, uint8_t channel)
 {
     (void)unit;
     (void)channel;
+    return 0;
+}
+
+uint32_t halAdcRawToMillivolts(uint8_t unit, uint8_t channel, uint16_t raw)
+{
+    (void)unit;
+    (void)channel;
+    (void)raw;
     return 0;
 }
 

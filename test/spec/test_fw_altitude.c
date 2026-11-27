@@ -15,6 +15,11 @@
 pidProfile_t pidProfiles[MAX_PID_PROFILE_COUNT];
 systemConfig_t systemConfig;
 
+uint32_t paramChangeCount(void)
+{
+    return 0;
+}
+
 bool paramGet(const char *name, int32_t *out)
 {
     int32_t value;

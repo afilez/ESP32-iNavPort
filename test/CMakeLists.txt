@@ -7,6 +7,9 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 enable_testing()
 
 add_compile_definitions(USE_AUTOTUNE_FIXED_WING=1)
+# Hot-chain placement (hw/platform.h) needs a selected target on every host
+# target that compiles shared main/ sources; C6 is the host test default.
+add_compile_definitions(CONFIG_TARGET_FC_C6_GY87=1)
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
@@ -51,13 +54,16 @@ add_executable(sensor_converter_tests
     ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/crsf/crsf_protocol.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/crsf/crsf_protocol_compat.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_protocol.c
     ${CMAKE_SOURCE_DIR}/../main/bridge/msp_to_crsf.c
+    ${CMAKE_SOURCE_DIR}/../main/bridge/msp_to_crsf_compat.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 
-target_link_libraries(sensor_converter_tests -lm)
+target_link_libraries(sensor_converter_tests fixmath_host -lm)
 target_compile_definitions(sensor_converter_tests PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME sensor_converter_tests COMMAND sensor_converter_tests)
 
@@ -74,9 +80,10 @@ add_executable(msp_sensor_tests
     ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_link_libraries(msp_sensor_tests -lm)
+target_link_libraries(msp_sensor_tests fixmath_host -lm)
 target_compile_definitions(msp_sensor_tests PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME msp_sensor_tests COMMAND msp_sensor_tests)
 
@@ -88,10 +95,12 @@ add_executable(msp_serial_tests
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_serial.c
     ${CMAKE_SOURCE_DIR}/../main/bridge/msp_to_crsf.c
+    ${CMAKE_SOURCE_DIR}/../main/bridge/msp_to_crsf_compat.c
     ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_link_libraries(msp_serial_tests -lm)
+target_link_libraries(msp_serial_tests fixmath_host -lm)
 target_compile_definitions(msp_serial_tests PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME msp_serial_tests COMMAND msp_serial_tests)
 
@@ -1161,13 +1170,15 @@ add_executable(test_fc_bridge_airspeed
     spec/mocks/mock_serial_platform.c
     ${CMAKE_SOURCE_DIR}/../main/bridge/fc_bridge.c
     ${CMAKE_SOURCE_DIR}/../main/bridge/msp_to_crsf.c
+    ${CMAKE_SOURCE_DIR}/../main/bridge/msp_to_crsf_compat.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
     ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
     ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_link_libraries(test_fc_bridge_airspeed m)
+target_link_libraries(test_fc_bridge_airspeed fixmath_host m)
 target_compile_definitions(test_fc_bridge_airspeed PRIVATE
     CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_fc_bridge_airspeed COMMAND test_fc_bridge_airspeed)
@@ -1176,7 +1187,9 @@ add_executable(test_crsf_telem
     spec/test_crsf_telem.c
     spec/mocks/mock_serial_platform.c
     ${CMAKE_SOURCE_DIR}/../main/telemetry/crsf_telem.c
+    ${CMAKE_SOURCE_DIR}/../main/telemetry/crsf_telem_compat.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/crsf/crsf_protocol.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/crsf/crsf_protocol_compat.c
     ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
@@ -1228,6 +1241,45 @@ target_include_directories(test_control PRIVATE ${CMAKE_SOURCE_DIR}/spec/mocks/e
 target_compile_definitions(test_control PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE OUTPUT_SLOT_TEST_HOOKS)
 target_link_libraries(test_control fixmath_host m)
 add_test(NAME test_control COMMAND test_control)
+
+add_executable(test_param_cache_gate
+    spec/test_param_cache_gate.c
+    spec/mocks/fake_rx.c
+    spec/mocks/mock_pwm.c
+    spec/mocks/fake_clock.c
+    ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/control/servo_filter.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+    ${CMAKE_SOURCE_DIR}/../main/control/level_trim.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid_autotune.c
+    ${CMAKE_SOURCE_DIR}/../main/control/control.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
+    ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
+    ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/battery.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_include_directories(test_param_cache_gate PRIVATE ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
+target_compile_definitions(test_param_cache_gate PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE OUTPUT_SLOT_TEST_HOOKS)
+target_link_libraries(test_param_cache_gate fixmath_host m)
+add_test(NAME test_param_cache_gate COMMAND test_param_cache_gate)
 
 add_executable(test_input_table
     spec/test_input_table.c
@@ -1500,6 +1552,7 @@ add_executable(test_gps_msp
     spec/mocks/fake_clock.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gps_msp.c
     ${CMAKE_SOURCE_DIR}/../main/nav/gnss_solution.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
@@ -1507,7 +1560,7 @@ add_executable(test_gps_msp
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_gps_msp PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
-target_link_libraries(test_gps_msp m)
+target_link_libraries(test_gps_msp fixmath_host m)
 add_test(NAME test_gps_msp COMMAND test_gps_msp)
 
 add_executable(test_ubx_parse
@@ -1549,6 +1602,7 @@ add_test(NAME test_ubx_cfg COMMAND test_ubx_cfg)
 add_executable(test_nav
     spec/test_nav.c
     spec/mocks/fake_clock.c
+    spec/mocks/param_bind_stub.c
     spec/mocks/stub_fw_nav_deps.c
     ${CMAKE_SOURCE_DIR}/../main/nav/nav.c
     ${CMAKE_SOURCE_DIR}/../main/nav/safehome.c
@@ -1604,6 +1658,7 @@ add_test(NAME test_barometer COMMAND test_barometer)
 
 add_executable(test_fw_position
     spec/test_fw_position.c
+    spec/mocks/param_bind_stub.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_position.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
@@ -1615,6 +1670,7 @@ add_test(NAME test_fw_position COMMAND test_fw_position)
 
 add_executable(test_fw_throttle
     spec/test_fw_throttle.c
+    spec/mocks/param_bind_stub.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_throttle.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
@@ -1625,6 +1681,7 @@ add_test(NAME test_fw_throttle COMMAND test_fw_throttle)
 
 add_executable(test_fw_altitude
     spec/test_fw_altitude.c
+    spec/mocks/param_bind_stub.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_altitude.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
@@ -1668,6 +1725,7 @@ add_test(NAME test_fw_launch COMMAND test_fw_launch)
 
 add_executable(test_pid_autotune
     spec/test_pid_autotune.c
+    spec/mocks/param_bind_stub.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid_autotune.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c

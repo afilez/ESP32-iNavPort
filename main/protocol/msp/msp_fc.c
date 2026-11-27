@@ -87,7 +87,6 @@ extern bool batteryUsesCapacityThresholds(void) __attribute__((weak));
 extern batteryState_e getBatteryState(void) __attribute__((weak));
 extern uint8_t getBatteryCellCount(void) __attribute__((weak));
 extern uint32_t getBatteryRemainingCapacity(void) __attribute__((weak));
-extern void batteryMetersSyncFromParams(void) __attribute__((weak));
 
 #include "sensors/calibration.h"
 #include "sensors/sensor_bus.h"
@@ -2530,9 +2529,6 @@ static bool setBatteryVoltage(const uint8_t *payload, size_t offset)
     if (!setParameterValue("bat_voltage_src", payload[offset + 2])) {
         return false;
     }
-    if (batteryMetersSyncFromParams != NULL) {
-        batteryMetersSyncFromParams();
-    }
     return true;
 }
 
@@ -3607,9 +3603,6 @@ static int handleInavBatteryConfigSet(const mspPacket_t *request,
         !setParameterValue("current_meter_scale", readI16(&payload[14]))) {
         return -1;
     }
-    if (batteryMetersSyncFromParams != NULL) {
-        batteryMetersSyncFromParams();
-    }
     return setBatteryCapacity(payload, 16) ? 0 : -1;
 }
 
@@ -3661,9 +3654,6 @@ static int handleCurrentMeterConfigSet(const mspPacket_t *request,
         !setParameterValue("current_meter_offset", readI16(&payload[2])) ||
         !setParameterValue("current_meter_type", payload[4])) {
         return -1;
-    }
-    if (batteryMetersSyncFromParams != NULL) {
-        batteryMetersSyncFromParams();
     }
     batteryProfiles[currentBatteryProfileIndex()].capacity.value =
         (uint32_t)(int32_t)readI16(&payload[5]);

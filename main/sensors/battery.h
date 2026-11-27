@@ -7,9 +7,9 @@
  * new field in this reduced PG struct.
  *
  * current.type and voltageSource are iNav enums; the wire layout needs four
- * bytes for each, so they are stored as uint32_t here.  They are a runtime
- * projection of the parameter table, refreshed by
- * batteryMetersSyncFromParams().  The trailing byte of
+ * bytes for each, so they are stored as uint32_t here.  This struct is a
+ * serialization/PG view; the runtime authority is the typed fields in
+ * battery.c (bound with paramBind).  The trailing byte of
  * batteryMetersConfig_t is implicit struct padding, not a field.
  */
 #pragma once
@@ -94,14 +94,8 @@ typedef enum {
     BAT_VOLTAGE_SAG_COMP,
 } batVoltageSource_e;
 
-/*
- * Copy the parameter-table battery values into the runtime projection used by
- * existing consumers.  The parameter table is the writable authority; the PG
- * struct layout does not change.  vbat_scale and vbat_meter_type have no field
- * in batteryMetersConfig_t, so they are cached in this module and read only
- * through this sync.
- */
-void batteryMetersSyncFromParams(void);
+/* Cold consumer accessor for the typed current-meter type. */
+uint8_t batteryCurrentMeterType(void);
 
 /*
  * iNav 8.0 src/main/sensors/battery.h:66,78 predicates.  isBatteryVoltageConfigured()

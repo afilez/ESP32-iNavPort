@@ -125,6 +125,7 @@ idf_component_register(
         "../third_party/libfixmath/fix16.c"
         "../third_party/libfixmath/fix16_sqrt.c"
         "bridge/msp_to_crsf.c"
+        "bridge/msp_to_crsf_compat.c"
         "bridge/crsf_bridge.c"
         "telemetry/crsf_telem.c"
         "bridge/fc_bridge.c"

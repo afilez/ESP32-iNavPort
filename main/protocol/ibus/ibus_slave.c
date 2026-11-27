@@ -76,6 +76,11 @@ volatile uint32_t ibusSlaveServoCount;
 volatile uint32_t ibusSlaveRequestCount;
 volatile uint8_t ibusSlaveLastLen;
 
+uint32_t ibusSlaveRequestCountGet(void)
+{
+    return ibusSlaveRequestCount;
+}
+
 static ibusSlaveState_t s_defaultState;
 static ibusSlaveState_t *s_default = &s_defaultState;
 
@@ -295,23 +300,27 @@ bool ibusSlaveInitState(ibusSlaveState_t *state, uint8_t identifier)
 
 void ibusSlaveProcessState(ibusSlaveState_t *state)
 {
-    uint8_t byte;
+    uint8_t buf[IBUS_SLAVE_RX_BUF_LEN];
+    int len;
 
     if (state == NULL) {
         return;
     }
 
     /*
-     * Read one byte at a time and parse every byte.  No count of previously
-     * transmitted bytes is subtracted here: a hardware half-duplex UART does
-     * not necessarily loop TX into RX, and even a loopback must not make the
-     * parser drop real servo/request traffic.  At 115200 baud a 32-byte frame
-     * takes ~2.8 ms, so byte-at-a-time reads are not a throughput problem.
+     * Drain in blocks and feed the parser byte by byte.  A byte-at-a-time
+     * serialRead() turns the 115200 stream into ~4500 driver calls/s at
+     * 32-byte servo frames; one bounded read per frame keeps the same parse
+     * semantics without that per-byte driver overhead.  No TX-count discard
+     * here: echo presence is a board property and every received byte is
+     * parsed (main/protocol/ibus/AGENTS.md).
      */
-    while (serialRead(state->identifier, &byte, 1, 0) > 0) {
-        state->byteCount++;
-        ibusSlaveByteCount++;
-        parserByte(state, byte);
+    while ((len = serialRead(state->identifier, buf, (int)sizeof(buf), 0)) > 0) {
+        for (int i = 0; i < len; i++) {
+            state->byteCount++;
+            ibusSlaveByteCount++;
+            parserByte(state, buf[i]);
+        }
     }
 }
 

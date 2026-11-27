@@ -15,6 +15,7 @@
 #include <limits.h>
 #include <stddef.h>
 
+#include "div64.h"
 #include "fixed.h"
 #include "platform.h"
 
@@ -50,8 +51,9 @@ static int32_t altAbsI32(int32_t value)
 static q16_t altThrottleFromClimb(const altitudeHold_t *a)
 {
     int64_t throttle = (int64_t)a->baseThrottle +
-                       ((int64_t)a->climbCmd * ALT_HOLD_THROTTLE_GAIN_Q16) /
-                           Q16_ONE;
+                       fcDivS64U32(
+                           (int64_t)a->climbCmd * ALT_HOLD_THROTTLE_GAIN_Q16,
+                           Q16_ONE);
 
     if (throttle < 0) {
         return 0;
@@ -241,8 +243,9 @@ void altitudeUpdate(altitudeHold_t *a, const altEstimate_t *estimate,
     }
 
     climbQ16 = (int64_t)errorCm * ALT_HOLD_KP_Q16 +
-               (a->integralCmMs * ALT_HOLD_KI_Q16) / 1000 -
-               ((int64_t)a->verticalSpeed * ALT_HOLD_KD_Q16) / Q16_ONE;
+               fcDivS64U32(a->integralCmMs * ALT_HOLD_KI_Q16, 1000) -
+               fcDivS64U32((int64_t)a->verticalSpeed * ALT_HOLD_KD_Q16,
+                           Q16_ONE);
     if (climbQ16 > ALT_HOLD_CLIMB_LIMIT_Q16) {
         climbQ16 = ALT_HOLD_CLIMB_LIMIT_Q16;
     } else if (climbQ16 < -ALT_HOLD_CLIMB_LIMIT_Q16) {

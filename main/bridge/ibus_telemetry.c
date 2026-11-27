@@ -44,6 +44,7 @@
 #include "rx/rx.h"
 #include "sensors/barometer.h"
 #include "sensors/battery.h"
+extern uint8_t batteryCurrentMeterType(void) __attribute__((weak));
 #include "sensors/esc_sensor.h"
 #include "sensors/sensor_bus.h"
 
@@ -247,7 +248,9 @@ static void buildTable(uint8_t typeParam)
         changeType(15, IBUS_MEAS_TYPE1_FLIGHT_MODE, IBUS_MEAS_VALUE_MODE);
     }
     if (type == 6 || type == 7 || type == 8) {
-        if (batteryMetersConfig.current.type ==
+        if ((batteryCurrentMeterType != NULL
+                 ? batteryCurrentMeterType()
+                 : (uint8_t)batteryMetersConfig.current.type) ==
             IBUS_TELEMETRY_CURRENT_SENSOR_VIRTUAL) {
             changeType(3, IBUS_MEAS_TYPE1_FUEL, IBUS_MEAS_VALUE_FUEL);
         } else {

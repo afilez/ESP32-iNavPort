@@ -1,6 +1,7 @@
 #include "crsf_telem.h"
 
 #include "config/feature_map.h"
+#include "math/div64.h"
 #include "nav/position.h"
 #include "protocol/crsf/crsf_protocol.h"
 #include "uart/serial_port.h"
@@ -57,7 +58,8 @@ static int16_t crsfAngleRadians10000(int32_t centideg)
         wrapped += 3600;
     }
 
-    scaled = (int64_t)wrapped * CRSF_RAD10000_PER_DECIDEG / CRSF_RAD10000_SCALE;
+    scaled = fcDivS64U32((int64_t)wrapped * CRSF_RAD10000_PER_DECIDEG,
+                         (uint32_t)CRSF_RAD10000_SCALE);
     return (int16_t)scaled;
 }
 
@@ -68,7 +70,7 @@ static uint16_t crsfGroundSpeed(int32_t speedCms)
     if (speedCms <= 0) {
         return 0;
     }
-    scaled = ((int64_t)speedCms * 36 + 50) / 100;
+    scaled = fcDivS64U32((int64_t)speedCms * 36 + 50, 100);
     if (scaled > 0xFFFF) {
         scaled = 0xFFFF;
     }
@@ -87,7 +89,7 @@ static uint16_t crsfCourse(int32_t courseCdeg)
 
 static uint16_t crsfAltitude(int32_t estimatedZcm)
 {
-    int64_t metres = (int64_t)estimatedZcm / 100 + 1000;
+    int64_t metres = fcDivS64U32(estimatedZcm, 100) + 1000;
 
     if (metres < 0) {
         return 0;
@@ -208,8 +210,9 @@ bool crsfTelemBindPort(uint8_t identifier)
     return true;
 }
 
-void crsfTelemProcess(uint32_t nowMs, const attitudeSnapshot_t *att,
-                      const gnssFix_t *fix, bool linkUp, float airspeedKmh)
+void crsfTelemProcessX10(uint32_t nowMs, const attitudeSnapshot_t *att,
+                         const gnssFix_t *fix, bool linkUp,
+                         uint16_t airspeedKmhX10)
 {
     uint8_t frame[CRSF_FRAME_SIZE_MAX];
     uint32_t periodMs;
@@ -247,8 +250,9 @@ void crsfTelemProcess(uint32_t nowMs, const attitudeSnapshot_t *att,
         }
         break;
     default:
-        len = crsfBuildAirspeedFrame(CRSF_ADDRESS_FLIGHT_CONTROLLER,
-                                     airspeedKmh, frame, sizeof(frame));
+        len = crsfBuildAirspeedFrameX10(CRSF_ADDRESS_FLIGHT_CONTROLLER,
+                                        airspeedKmhX10, frame,
+                                        sizeof(frame));
         break;
     }
     s_scheduleIndex = (uint8_t)((s_scheduleIndex + 1U) % CRSF_SCHEDULE_COUNT);

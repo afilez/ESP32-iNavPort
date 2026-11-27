@@ -223,15 +223,13 @@ static bool s_rthAutolandAborted;
  * by paramChangeCount() instead of being read in the 100 Hz nav slot.
  */
 typedef struct {
-    int32_t minaltVspd;
-    int32_t maxaltVspd;
-    int32_t slowdownMinaltCm;
-    int32_t slowdownMaxaltCm;
+    uint16_t minaltVspd;
+    uint16_t maxaltVspd;
+    uint16_t slowdownMinaltCm;
+    uint16_t slowdownMaxaltCm;
 } navLandingRamp_t;
 
-static navLandingRamp_t s_landingRamp;
-static uint32_t s_landingRampChange;
-static bool s_landingRampValid;
+static navLandingRamp_t s_landingRamp = {50, 200, 500, 2000};
 static int32_t s_rthLandingDescentCms;
 
 /*
@@ -275,34 +273,110 @@ static int32_t navParamOr(const char *name, int32_t fallback)
     return fallback;
 }
 
-static int32_t navParamCm(const char *name, int32_t fallback)
+/*
+ * Navigation parameters read by the 100 Hz nav path.  Each field is bound to
+ * its parameter in navBindParams(); the static initialisers are the old
+ * fallback values used when the parameter table is unavailable (reduced test
+ * targets), so no string lookup remains in the periodic path.
+ */
+typedef struct {
+    uint16_t wpRadiusCm;
+    uint8_t fwWpTurnSmoothing;
+    uint16_t wpEnforceAltitudeCm;
+    uint16_t rthAbortThreshold;
+    uint16_t fwLoiterRadiusCm;
+    uint8_t fwWpTrackingAccuracy;
+    uint8_t fwWpTrackingMaxAngle;
+    uint16_t rthAltitudeCm;
+    uint8_t rthAltMode;
+    uint8_t rthClimbFirst;
+    uint8_t rthClimbFirstStageMode;
+    uint16_t rthClimbFirstStageAltitudeCm;
+    uint16_t rthHomeAltitudeCm;
+    uint16_t rthLinearDescentStartDistance;
+    uint8_t rthUseLinearDescent;
+    uint8_t rthAllowLanding;
+    uint8_t rthAltControlOverride;
+    uint16_t fwLaunchLandAbortDeadband;
+    int32_t failsafeFwRollAngle;
+    int32_t failsafeFwYawRate;
+    uint16_t emergencyLandingSpeed;
+    int32_t failsafeFwPitchAngle;
+    uint16_t wpMaxSafeDistance;
+    uint16_t maxAltitudeCm;
+    uint16_t minRthDistanceCm;
+    uint8_t positionTimeout;
+} navCfg_t;
+
+static navCfg_t s_navCfg = {
+    .wpRadiusCm = 100,
+    .fwWpTurnSmoothing = 0,
+    .wpEnforceAltitudeCm = 0,
+    .rthAbortThreshold = 50000,
+    .fwLoiterRadiusCm = 7500,
+    .fwWpTrackingAccuracy = 0,
+    .fwWpTrackingMaxAngle = 60,
+    .rthAltitudeCm = 1000,
+    .rthAltMode = NAV_RTH_AT_LEAST_ALT,
+    .rthClimbFirst = NAV_RTH_CLIMB_ON,
+    .rthClimbFirstStageMode = NAV_RTH_CLIMB_STAGE_AT_LEAST,
+    .rthClimbFirstStageAltitudeCm = 0,
+    .rthHomeAltitudeCm = 0,
+    .rthLinearDescentStartDistance = 0,
+    .rthUseLinearDescent = 0,
+    .rthAllowLanding = NAV_RTH_ALLOW_LANDING_ALWAYS,
+    .rthAltControlOverride = 0,
+    .fwLaunchLandAbortDeadband = 100,
+    .failsafeFwRollAngle = -200,
+    .failsafeFwYawRate = -45,
+    .emergencyLandingSpeed = 500,
+    .failsafeFwPitchAngle = 100,
+    .wpMaxSafeDistance = 100,
+    .maxAltitudeCm = 0,
+    .minRthDistanceCm = 500,
+    .positionTimeout = 5,
+};
+
+static void navBindParams(void)
 {
-    int32_t value = navParamOr(name, fallback);
-
-    if (value < 0) {
-        return 0;
-    }
-    if (value > NAV_RTH_MAX_PARAM_CM) {
-        return NAV_RTH_MAX_PARAM_CM;
-    }
-    return value;
-}
-
-static void navLandingRampRefresh(void)
-{
-    const uint32_t change = paramChangeCount();
-
-    if (s_landingRampValid && change == s_landingRampChange) {
-        return;
-    }
-    s_landingRampChange = change;
-    s_landingRampValid = true;
-    s_landingRamp.minaltVspd = navParamOr("nav_land_minalt_vspd", 50);
-    s_landingRamp.maxaltVspd = navParamOr("nav_land_maxalt_vspd", 200);
-    s_landingRamp.slowdownMinaltCm =
-        navParamOr("nav_land_slowdown_minalt", 500);
-    s_landingRamp.slowdownMaxaltCm =
-        navParamOr("nav_land_slowdown_maxalt", 2000);
+    (void)paramBind("nav_wp_radius", &s_navCfg.wpRadiusCm);
+    (void)paramBind("nav_fw_wp_turn_smoothing", &s_navCfg.fwWpTurnSmoothing);
+    (void)paramBind("nav_wp_enforce_altitude", &s_navCfg.wpEnforceAltitudeCm);
+    (void)paramBind("nav_rth_abort_threshold", &s_navCfg.rthAbortThreshold);
+    (void)paramBind("nav_fw_loiter_radius", &s_navCfg.fwLoiterRadiusCm);
+    (void)paramBind("nav_fw_wp_tracking_accuracy",
+                    &s_navCfg.fwWpTrackingAccuracy);
+    (void)paramBind("nav_fw_wp_tracking_max_angle",
+                    &s_navCfg.fwWpTrackingMaxAngle);
+    (void)paramBind("nav_rth_altitude", &s_navCfg.rthAltitudeCm);
+    (void)paramBind("nav_rth_alt_mode", &s_navCfg.rthAltMode);
+    (void)paramBind("nav_rth_climb_first", &s_navCfg.rthClimbFirst);
+    (void)paramBind("nav_rth_climb_first_stage_mode",
+                    &s_navCfg.rthClimbFirstStageMode);
+    (void)paramBind("nav_rth_climb_first_stage_altitude",
+                    &s_navCfg.rthClimbFirstStageAltitudeCm);
+    (void)paramBind("nav_rth_home_altitude", &s_navCfg.rthHomeAltitudeCm);
+    (void)paramBind("nav_rth_linear_descent_start_distance",
+                    &s_navCfg.rthLinearDescentStartDistance);
+    (void)paramBind("nav_rth_use_linear_descent", &s_navCfg.rthUseLinearDescent);
+    (void)paramBind("nav_rth_allow_landing", &s_navCfg.rthAllowLanding);
+    (void)paramBind("nav_rth_alt_control_override",
+                    &s_navCfg.rthAltControlOverride);
+    (void)paramBind("nav_fw_launch_land_abort_deadband",
+                    &s_navCfg.fwLaunchLandAbortDeadband);
+    (void)paramBind("failsafe_fw_roll_angle", &s_navCfg.failsafeFwRollAngle);
+    (void)paramBind("failsafe_fw_yaw_rate", &s_navCfg.failsafeFwYawRate);
+    (void)paramBind("nav_emerg_landing_speed", &s_navCfg.emergencyLandingSpeed);
+    (void)paramBind("failsafe_fw_pitch_angle", &s_navCfg.failsafeFwPitchAngle);
+    (void)paramBind("nav_wp_max_safe_distance", &s_navCfg.wpMaxSafeDistance);
+    (void)paramBind("nav_max_altitude", &s_navCfg.maxAltitudeCm);
+    (void)paramBind("nav_min_rth_distance", &s_navCfg.minRthDistanceCm);
+    (void)paramBind("nav_position_timeout", &s_navCfg.positionTimeout);
+    (void)paramBind("nav_land_minalt_vspd", &s_landingRamp.minaltVspd);
+    (void)paramBind("nav_land_maxalt_vspd", &s_landingRamp.maxaltVspd);
+    (void)paramBind("nav_land_slowdown_minalt", &s_landingRamp.slowdownMinaltCm);
+    (void)paramBind("nav_land_slowdown_maxalt", &s_landingRamp.slowdownMaxaltCm);
+    safehomeBindParams();
 }
 
 /*
@@ -316,7 +390,6 @@ int32_t navRthLandingDescentRateCmS(int32_t altitudeCm)
     int32_t span;
     int32_t rate;
 
-    navLandingRampRefresh();
     ramp = &s_landingRamp;
     if (altitudeCm <= ramp->slowdownMinaltCm) {
         return ramp->minaltVspd;
@@ -447,7 +520,7 @@ static bool navSticksDeflected(void)
 
 int32_t navWaypointRadiusCm(void)
 {
-    return navParamCm("nav_wp_radius", 100);
+    return s_navCfg.wpRadiusCm;
 }
 
 static bool navWaypointReached(const position_t *pos,
@@ -490,7 +563,7 @@ static bool navWpArrived(const position_t *pos, const waypoint_t *wp)
     if (s_mode == NAV_WP && s_wpTurnSmoothingActive) {
         /* navigation.c:3047-3056: ON-CUT reaches the waypoint when the turn
          * starts; otherwise the passed-by limit drops to 60 degrees. */
-        if (navParamOr("nav_fw_wp_turn_smoothing", 0) == 2) {
+        if (s_navCfg.fwWpTurnSmoothing == 2) {
             s_wpTurnSmoothingActive = false;
             return true;
         }
@@ -703,7 +776,7 @@ static void navCaptureWpSegment(const position_t *pos)
     s_wpSegmentValid = true;
     s_wpAltValid = true;
     s_wpLegCourseCdeg = navBearingBetweenWaypointsCdeg(&s_prevWp, wp);
-    if (navParamOr("nav_fw_wp_turn_smoothing", 0) != 0) {
+    if (s_navCfg.fwWpTurnSmoothing != 0) {
         int32_t wpNorthCm;
         int32_t wpEastCm;
         int32_t nextNorthCm;
@@ -725,7 +798,7 @@ static void navCaptureWpSegment(const position_t *pos)
 static bool navWpAltitudeReached(const position_t *pos,
                                  const waypoint_t *wp)
 {
-    const int32_t tolerance = navParamCm("nav_wp_enforce_altitude", 0);
+    const int32_t tolerance = s_navCfg.wpEnforceAltitudeCm;
 
     if (tolerance <= 0 || pos == NULL || !pos->valid || wp == NULL) {
         return false;
@@ -822,7 +895,7 @@ static void navRthSanityInit(const position_t *pos)
  * current distance to the closest distance seen so far. */
 static bool navRthSanityValidate(const position_t *pos, uint32_t nowMs)
 {
-    const int32_t thresholdCm = navParamOr("nav_rth_abort_threshold", 50000);
+    const int32_t thresholdCm = s_navCfg.rthAbortThreshold;
     int32_t distanceCm;
 
     if (thresholdCm == 0) {
@@ -1058,7 +1131,7 @@ static bool navNextWpLocalCm(int32_t *northCm, int32_t *eastCm)
 static void navWpTurnSmoothingStep(const position_t *pos)
 {
     const waypoint_t *active = waypointActive();
-    const int32_t mode = navParamOr("nav_fw_wp_turn_smoothing", 0);
+    const int32_t mode = s_navCfg.fwWpTurnSmoothing;
     int32_t angleCdeg;
     int32_t radiusCm;
     int32_t factorQ16;
@@ -1078,7 +1151,7 @@ static void navWpTurnSmoothingStep(const position_t *pos)
         angleCdeg >= NAV_FW_TURN_SMOOTH_MAX_CDEG) {
         return;
     }
-    radiusCm = navParamCm("nav_fw_loiter_radius", 7500);
+    radiusCm = s_navCfg.fwLoiterRadiusCm;
     if (mode == 1) {
         factorQ16 = (int32_t)(((int64_t)angleCdeg * Q16_ONE) / 6000);
     } else {
@@ -1112,7 +1185,7 @@ static int32_t navWpSmoothedHeading(const position_t *pos,
 {
     int32_t wpNorthCm;
     int32_t wpEastCm;
-    int32_t radiusCm = navParamCm("nav_fw_loiter_radius", 7500);
+    int32_t radiusCm = s_navCfg.fwLoiterRadiusCm;
     int32_t centerBearingCdeg;
     int32_t centerNorthCm;
     int32_t centerEastCm;
@@ -1148,7 +1221,7 @@ static int32_t navWaypointHeading(const position_t *pos,
 {
     int32_t wpDistanceCm = waypointDistanceCm(pos, active);
     int32_t bearing = waypointBearingCdeg(pos, active);
-    int32_t accuracy = navParamOr("nav_fw_wp_tracking_accuracy", 0);
+    int32_t accuracy = s_navCfg.fwWpTrackingAccuracy;
     int32_t courseBearing;
     int32_t crossTrackCm;
     int32_t angleLimit;
@@ -1160,7 +1233,7 @@ static int32_t navWaypointHeading(const position_t *pos,
     /* navigation_fixedwing.c:311-330: ON flies the loiter turn, ON-CUT keeps
      * the normal target and only changes the arrival test. */
     if (s_wpTurnSmoothingActive &&
-        navParamOr("nav_fw_wp_turn_smoothing", 0) == 1) {
+        s_navCfg.fwWpTurnSmoothing == 1) {
         return navWpSmoothedHeading(pos, active);
     }
     if (accuracy <= 0) {
@@ -1176,7 +1249,7 @@ static int32_t navWaypointHeading(const position_t *pos,
         return bearing;
     }
 
-    angleLimit = navParamOr("nav_fw_wp_tracking_max_angle", 60) * 100;
+    angleLimit = s_navCfg.fwWpTrackingMaxAngle * 100;
     maxApproachCms = (int32_t)(((int64_t)pos->groundSpeedCms *
                                 navSinCdeg(angleLimit)) / 32768);
     desiredCms = crossTrackCm / 3;
@@ -1224,7 +1297,7 @@ static int32_t navLoiterTargetBearingLocalDir(const position_t *pos,
                                                int8_t direction)
 {
     int32_t distanceCm = navDistanceToLocalCm(pos, centerNorthCm, centerEastCm);
-    int32_t radiusCm = navParamCm("nav_fw_loiter_radius", 7500);
+    int32_t radiusCm = s_navCfg.fwLoiterRadiusCm;
     int64_t captureCm;
     int32_t wpNorth = centerNorthCm;
     int32_t wpEast = centerEastCm;
@@ -1307,16 +1380,14 @@ static void navRthInitialize(const position_t *pos, const gnssFix_t *fix)
 {
     const int32_t homeAltCm = 0;
     int32_t currentAltCm = pos->altMm / 10;
-    int32_t rthAltCm = navParamCm("nav_rth_altitude", 1000);
-    int32_t mode = navParamOr("nav_rth_alt_mode", NAV_RTH_AT_LEAST_ALT);
-    int32_t climbFirst = navParamOr("nav_rth_climb_first", NAV_RTH_CLIMB_ON);
-    int32_t stageMode = navParamOr("nav_rth_climb_first_stage_mode",
-                                   NAV_RTH_CLIMB_STAGE_AT_LEAST);
-    int32_t stageAltCm = navParamCm("nav_rth_climb_first_stage_altitude", 0);
-    int32_t homeAltitudeCm = navParamCm("nav_rth_home_altitude", 0);
-    int32_t startDistanceM = navParamOr(
-        "nav_rth_linear_descent_start_distance", 0);
-    bool useLinear = navParamOr("nav_rth_use_linear_descent", 0) != 0;
+    int32_t rthAltCm = s_navCfg.rthAltitudeCm;
+    int32_t mode = s_navCfg.rthAltMode;
+    int32_t climbFirst = s_navCfg.rthClimbFirst;
+    int32_t stageMode = s_navCfg.rthClimbFirstStageMode;
+    int32_t stageAltCm = s_navCfg.rthClimbFirstStageAltitudeCm;
+    int32_t homeAltitudeCm = s_navCfg.rthHomeAltitudeCm;
+    int32_t startDistanceM = s_navCfg.rthLinearDescentStartDistance;
+    bool useLinear = s_navCfg.rthUseLinearDescent != 0;
 
     switch (mode) {
     case NAV_RTH_NO_ALT:
@@ -1424,7 +1495,7 @@ static int32_t navRthEnrouteAltitude(const position_t *pos)
      * profile is measured over the initial distance minus the loiter radius,
      * so the descent reaches the final altitude at the loiter circle.
      */
-    radiusCm = navParamCm("nav_fw_loiter_radius", 7500);
+    radiusCm = s_navCfg.fwLoiterRadiusCm;
     spanCm = s_rthInitialDistanceCm - radiusCm;
     if (spanCm < 100) {
         return navRthSafeAltitudeTarget(s_rthFinalAltCm);
@@ -1443,8 +1514,7 @@ static int32_t navRthEnrouteAltitude(const position_t *pos)
 /* iNav navigation.c:4925-4940 navigationRTHAllowsLanding(). */
 static bool navRthLandingAllowed(void)
 {
-    int32_t allow = navParamOr("nav_rth_allow_landing",
-                                NAV_RTH_ALLOW_LANDING_ALWAYS);
+    int32_t allow = s_navCfg.rthAllowLanding;
 
     if (allow == NAV_RTH_ALLOW_LANDING_NEVER) {
         return false;
@@ -1526,7 +1596,7 @@ static bool navRthStickOverride(uint8_t axis, const position_t *pos,
     uint16_t value;
     uint32_t heldMs;
 
-    if (navParamOr("nav_rth_alt_control_override", 0) == 0 ||
+    if (s_navCfg.rthAltControlOverride == 0 ||
         navGetForcedRthState() != RTH_IDLE) {
         if (axis < 2U) {
             s_rthOverrideHoldStartMs[axis] = 0U;
@@ -1668,8 +1738,7 @@ static int32_t navTargetHeading(const position_t *pos, int32_t cogCdeg,
 
     if (s_mode == NAV_RTH) {
         if (s_rthPhase == NAV_RTH_PHASE_CLIMB) {
-            int32_t climbFirst = navParamOr("nav_rth_climb_first",
-                                            NAV_RTH_CLIMB_ON);
+            int32_t climbFirst = s_navCfg.rthClimbFirst;
 
             if (climbFirst == NAV_RTH_CLIMB_ON_FW_SPIRAL &&
                 s_rthClimbCenterSet) {
@@ -1747,7 +1816,7 @@ static bool navTryStartAutoland(const position_t *pos,
 static bool navLandAbortStick(void)
 {
     const rcChannels_t *rc = rxGetChannels != NULL ? rxGetChannels() : NULL;
-    int32_t deadband = navParamOr("nav_fw_launch_land_abort_deadband", 100);
+    int32_t deadband = s_navCfg.fwLaunchLandAbortDeadband;
     int32_t roll;
     int32_t pitch;
 
@@ -1890,8 +1959,8 @@ static void navBuildEmergencyOutput(const position_t *pos, const gnssFix_t *fix,
         fwPositionUpdate(100000U, targetHeading, currentHeading, &rollDeg,
                          &yawRateDps);
     } else {
-        int32_t rollDdeg = navParamOr("failsafe_fw_roll_angle", -200);
-        int32_t yawDps = navParamOr("failsafe_fw_yaw_rate", -45);
+        int32_t rollDdeg = s_navCfg.failsafeFwRollAngle;
+        int32_t yawDps = s_navCfg.failsafeFwYawRate;
 
         rollDeg = (q16_t)((int64_t)rollDdeg * Q16_ONE / 10);
         yawRateDps = (q16_t)((int64_t)yawDps * Q16_ONE);
@@ -1900,7 +1969,7 @@ static void navBuildEmergencyOutput(const position_t *pos, const gnssFix_t *fix,
     out->rollDeg = rollDeg;
     out->pitchDeg = 0;
     if (pos != NULL && pos->valid && altBaroClimbValid()) {
-        int32_t descentCms = navParamOr("nav_emerg_landing_speed", 500);
+        int32_t descentCms = s_navCfg.emergencyLandingSpeed;
         int16_t pitchDdeg;
 
         fwAltitudeSetEmergencyActive(true);
@@ -1915,7 +1984,7 @@ static void navBuildEmergencyOutput(const position_t *pos, const gnssFix_t *fix,
          * positive-dive ("Negative values = climb"), which is already the
          * positive nose-down pitchDeg frame, so it is written directly.
          */
-        int32_t pitchDdeg = navParamOr("failsafe_fw_pitch_angle", 100);
+        int32_t pitchDdeg = s_navCfg.failsafeFwPitchAngle;
 
         fwAltitudeSetEmergencyActive(false);
         out->pitchDeg = (q16_t)((int64_t)pitchDdeg * Q16_ONE / 10);
@@ -2053,6 +2122,7 @@ static void navBuildFenceOutput(const position_t *pos, const gnssFix_t *fix,
 
 bool navInit(void)
 {
+    navBindParams();
     memset(&s_home, 0, sizeof(s_home));
     s_home.action = NAV_WP_ACTION_WAYPOINT;
     s_home.flag = NAV_WP_FLAG_HOME;
@@ -2066,7 +2136,6 @@ bool navInit(void)
     s_autolandActive = false;
     memset(&s_autolandOutput, 0, sizeof(s_autolandOutput));
     s_autolandIdleLatched = false;
-    s_landingRampValid = false;
     s_rthLandingDescentCms = 0;
     s_wpInitialAltCm = 0;
     s_wpInitialDistanceCm = 0;
@@ -2203,7 +2272,7 @@ static bool navFirstWaypointTooFar(void)
 {
     const position_t *pos;
     waypoint_t first;
-    int32_t safeDistanceM = navParamOr("nav_wp_max_safe_distance", 100);
+    int32_t safeDistanceM = s_navCfg.wpMaxSafeDistance;
 
     if (safeDistanceM <= 0 || waypointCount() == 0U) {
         return false;
@@ -2243,12 +2312,14 @@ uint32_t navArmingBlockerMask(void)
 static bool navMaxAltitudeExempt(void)
 {
     return s_rthActive ||
-           (s_mode == NAV_WP && navParamCm("nav_wp_enforce_altitude", 0) > 0);
+           (s_mode == NAV_WP && s_navCfg.wpEnforceAltitudeCm > 0);
 }
 
 int32_t navLimitClimbRateCms(int32_t climbCms, int32_t currentAltCm)
 {
-    int32_t maxAltCm = navParamCm("nav_max_altitude", 0);
+    int32_t maxAltCm;
+
+    maxAltCm = s_navCfg.maxAltitudeCm;
 
     if (maxAltCm <= 0 || navMaxAltitudeExempt()) {
         return climbCms;
@@ -2326,7 +2397,7 @@ bool navSetMode(navState_t mode)
     } else if (mode == NAV_RTH) {
         if (!wasRthActive) {
             const position_t *pos = positionGet();
-            int32_t minDistCm = navParamCm("nav_min_rth_distance", 500);
+            int32_t minDistCm = s_navCfg.minRthDistanceCm;
             bool tooClose = pos != NULL && pos->valid && minDistCm > 0 &&
                             waypointDistanceCm(pos, &s_home) < minDistCm;
 
@@ -2441,7 +2512,7 @@ bool navGetLandingDescentRateCmS(int32_t *descentCms)
  */
 static int32_t navLimitTargetAltitude(int32_t targetAltCm)
 {
-    int32_t maxAltCm = navParamCm("nav_max_altitude", 0);
+    int32_t maxAltCm = s_navCfg.maxAltitudeCm;
 
     if (maxAltCm <= 0 || navMaxAltitudeExempt() || targetAltCm <= maxAltCm) {
         return targetAltCm;
@@ -2486,7 +2557,7 @@ navRthPhase_t navRthGetPhase(void)
 
 static uint32_t navPositionTimeoutMs(void)
 {
-    int32_t seconds = navParamOr("nav_position_timeout", 5);
+    int32_t seconds = s_navCfg.positionTimeout;
 
     if (seconds <= 0) {
         return 0U;
@@ -2621,7 +2692,7 @@ static void navUpdateWpTarget(const position_t *pos, const waypoint_t *active,
                 }
             }
         } else if (navWpArrived(pos, active)) {
-            if (navParamCm("nav_wp_enforce_altitude", 0) > 0 &&
+            if (s_navCfg.wpEnforceAltitudeCm > 0 &&
                 !navWpAltitudeReached(pos, active)) {
                 s_wpAltHold = true;
                 s_wpDesiredAltCm = active->alt;
@@ -2680,7 +2751,7 @@ static void navExecuteJump(const waypoint_t *wp, uint16_t activeNumber)
     navInvalidateWpSegment();
 }
 
-void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
+FC_HOT_CODE void navUpdate(const gnssFix_t *fix, const attitudeSnapshot_t *att,
                controlSetpoint_t *out)
 {
     const position_t *pos;

@@ -12,6 +12,8 @@
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_cpu.h"
+#include "esp_private/esp_clk.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "../hw/platform.h"
@@ -108,6 +110,17 @@ void platformReboot(void) {
  * that the ~71 minute wrap is handled: (uint32_t)(now - start). */
 uint32_t platformMicros(void) {
     return (uint32_t)esp_timer_get_time();
+}
+
+/* Phase 0 CPU-vs-blocked measurement (docs/fc/performance-remediation-plan.md):
+ * the mcycle CSR is a free-running per-core CPU clock, independent of wall
+ * time, so a task blocked in a driver shows near-zero delta. */
+uint32_t platformCpuCycles(void) {
+    return (uint32_t)esp_cpu_get_cycle_count();
+}
+
+uint32_t platformCpuCyclesPerUs(void) {
+    return (uint32_t)(esp_clk_cpu_freq() / 1000000);
 }
 
 bool platformPeriodicStart(uint32_t hz, platformPeriodicFn fn, void *arg) {

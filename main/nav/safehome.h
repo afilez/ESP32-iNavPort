@@ -78,6 +78,9 @@ navSafeHome_t *safeHomeConfigMutable(uint8_t index);
  */
 void safehomeReset(void);
 
+/* Bind the safehome parameters to their typed fields (called after paramInit). */
+void safehomeBindParams(void);
+
 /*
  * Persist/restore the eight-entry store.  The blob is the 12-byte record x 8;
  * a wrong length resets the store and returns false.

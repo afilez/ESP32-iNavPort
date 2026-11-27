@@ -1,10 +1,13 @@
 #include "nav/fw_position.h"
 
+#include "platform.h"
+
 #include <stddef.h>
 
 #include "config/param.h"
 #include "config/pg.h"
 #include "control/pid.h"
+#include "math/div64.h"
 #include "math/fixed.h"
 #include "rx/rx.h"
 
@@ -30,14 +33,37 @@ static q16_t s_yawLastError;
 static q16_t s_yawDFilter;
 static bool s_yawHaveLast;
 
-static int32_t paramOr(const char *name, int32_t fallback)
-{
-    int32_t value;
+typedef struct {
+    uint8_t loiterDirection;
+    uint8_t bankAngle;
+    uint8_t controlSmoothness;
+    uint8_t useFwYawControl;
+    uint8_t yawDeadband;
+    uint16_t posHdgPidsumLimit;
+} fwPosCfg_t;
 
-    if (!paramGet(name, &value)) {
-        return fallback;
+static fwPosCfg_t s_fwPosCfg = {0, 35, 0, 0, 0, 350};
+
+static uint32_t s_bindGeneration;
+static bool s_bound;
+
+static void fwPosBindCfg(void)
+{
+    uint32_t generation = paramTableGeneration();
+
+    if (s_bound && generation == s_bindGeneration) {
+        return;
     }
-    return value;
+    s_bindGeneration = generation;
+    s_bound = true;
+    (void)paramBind("fw_loiter_direction", &s_fwPosCfg.loiterDirection);
+    (void)paramBind("nav_fw_bank_angle", &s_fwPosCfg.bankAngle);
+    (void)paramBind("nav_fw_control_smoothness",
+                    &s_fwPosCfg.controlSmoothness);
+    (void)paramBind("nav_use_fw_yaw_control", &s_fwPosCfg.useFwYawControl);
+    (void)paramBind("nav_fw_yaw_deadband", &s_fwPosCfg.yawDeadband);
+    (void)paramBind("nav_fw_pos_hdg_pidsum_limit",
+                    &s_fwPosCfg.posHdgPidsumLimit);
 }
 
 static q16_t satQ16(int64_t value)
@@ -75,18 +101,23 @@ static int32_t wrap18000(int32_t angle)
 
 static q16_t pt1Alpha(int32_t milliHz, uint32_t dtUs)
 {
-    int64_t dtQ16 = ((int64_t)dtUs * Q16_ONE) / 1000000;
+    /* 65536/1e6 = 1024/15625; dtUs <= 200000 keeps dtUs*1024 in int32. */
+    int32_t dtQ16 = ((int32_t)dtUs * 1024) / 15625;
     int64_t rcQ16;
 
     if (milliHz <= 0) {
         return (q16_t)Q16_ONE;
     }
-    rcQ16 = ((int64_t)1000 * Q16_ONE * Q16_ONE) /
-            ((int64_t)RAD_2PI * milliHz);
+    /* RAD_2PI * milliHz <= 411775*10100 < 2^32; rcQ16 <= ~1.02e8. */
+    rcQ16 = fcDivS64U32((int64_t)1000 * Q16_ONE * Q16_ONE,
+                        (uint32_t)((int64_t)RAD_2PI * milliHz));
     if (rcQ16 + dtQ16 <= 0) {
         return 0;
     }
-    return (q16_t)((dtQ16 * Q16_ONE) / (rcQ16 + dtQ16));
+    /* dtQ16*65536 <= 8.6e8 and rcQ16+dtQ16 fit int32, so this is a 32-bit
+     * divide rather than __divdi3. */
+    return (q16_t)((int32_t)(dtQ16 * Q16_ONE) /
+                   (int32_t)(rcQ16 + dtQ16));
 }
 
 static q16_t pt1Apply(q16_t state, q16_t input, q16_t alpha)
@@ -106,7 +137,9 @@ static pidProfile_t *positionProfile(void)
 
 int8_t fwPositionLoiterDirection(void)
 {
-    int32_t direction = paramOr("fw_loiter_direction", 0);
+    int32_t direction;
+
+    direction = s_fwPosCfg.loiterDirection;
 
     if (direction == FW_POS_LOITER_LEFT) {
         return -1;
@@ -130,6 +163,7 @@ int8_t fwPositionLoiterDirection(void)
 
 void fwPositionReset(void)
 {
+    fwPosBindCfg();
     s_integ = 0;
     s_lastError = 0;
     s_dFilter = 0;
@@ -145,7 +179,7 @@ void fwPositionReset(void)
     s_yawHaveLast = false;
 }
 
-void fwPositionUpdate(uint32_t dtUs, int32_t targetHeadingCdeg,
+FC_HOT_CODE void fwPositionUpdate(uint32_t dtUs, int32_t targetHeadingCdeg,
                       int32_t courseCdeg, q16_t *rollDeg,
                       q16_t *yawRateDps)
 {
@@ -193,24 +227,26 @@ void fwPositionUpdate(uint32_t dtUs, int32_t targetHeadingCdeg,
         s_monitorUs = 0;
     }
 
-    dtQ16 = ((int64_t)dtUs * Q16_ONE) / 1000000;
+    dtQ16 = ((int32_t)dtUs * 1024) / 15625;
     if (dtQ16 <= 0) {
         return;
     }
     error = satQ16((int64_t)errorCdeg * Q16_ONE);
 
     if (pWire > 0 && iWire > 0) {
-        int64_t ti = ((int64_t)pWire << 16) / iWire;
-        int64_t td = ((int64_t)dWire << 16) / pWire;
+        int32_t ti = ((int32_t)pWire << 16) / iWire;
+        int32_t td = ((int32_t)dWire << 16) / pWire;
 
         if (ti + td > 0) {
-            kT = (q16_t)(((int64_t)2 * Q16_ONE * Q16_ONE) / (ti + td));
+            kT = (q16_t)fcDivS64U32(
+                (int64_t)2 * Q16_ONE * Q16_ONE, (uint32_t)(ti + td));
         }
     }
 
     pTerm = q16Mul(error, kP);
     if (s_haveLast) {
-        q16_t rawD = (q16_t)(((int64_t)error - s_lastError) * Q16_ONE / dtQ16);
+        q16_t rawD = (q16_t)fcDivS64U32(
+            ((int64_t)error - s_lastError) * Q16_ONE, (uint32_t)dtQ16);
         q16_t alphaD = pt1Alpha(FW_POS_DTERM_MILLIHZ, dtUs);
 
         s_dFilter = pt1Apply(s_dFilter, rawD, alphaD);
@@ -218,8 +254,7 @@ void fwPositionUpdate(uint32_t dtUs, int32_t targetHeadingCdeg,
     }
 
     out = satQ16((int64_t)pTerm + s_integ + dTerm);
-    maxBank = (q16_t)((int64_t)paramOr("nav_fw_bank_angle", 35) * 100 *
-                      Q16_ONE);
+    maxBank = (q16_t)((int64_t)s_fwPosCfg.bankAngle * 100 * Q16_ONE);
     clamped = clampQ16(out, (q16_t)-maxBank, maxBank);
     back = satQ16((int64_t)clamped - out);
     if (back != 0 && ((back < 0) == (s_integ < 0))) {
@@ -240,7 +275,7 @@ void fwPositionUpdate(uint32_t dtUs, int32_t targetHeadingCdeg,
         s_integ = satQ16(newInteg);
     }
 
-    smoothness = paramOr("nav_fw_control_smoothness", 0);
+    smoothness = s_fwPosCfg.controlSmoothness;
     if (smoothness < 0) {
         smoothness = 0;
     } else if (smoothness > 9) {
@@ -256,7 +291,7 @@ void fwPositionUpdate(uint32_t dtUs, int32_t targetHeadingCdeg,
         s_rollFilter = clampQ16(s_rollFilter, (q16_t)-maxBank, maxBank);
     }
 
-    *rollDeg = (q16_t)((int64_t)s_rollFilter / 100);
+    *rollDeg = (q16_t)((int32_t)s_rollFilter / 100);
 
     /*
      * navigation_fixedwing.c:364-392 processHeadingYawController(), gated by
@@ -265,8 +300,8 @@ void fwPositionUpdate(uint32_t dtUs, int32_t targetHeadingCdeg,
      * its output is the yaw-rate command in deg/s.
      */
     *yawRateDps = 0;
-    if (paramOr("nav_use_fw_yaw_control", 0) != 0) {
-        int32_t deadband = paramOr("nav_fw_yaw_deadband", 0) * 100;
+    if (s_fwPosCfg.useFwYawControl != 0) {
+        int32_t deadband = s_fwPosCfg.yawDeadband * 100;
         int32_t yawErrorCdeg = errorCdeg;
         q16_t yawError;
         q16_t pWireH = pidGainToWire(bank->pid[PID_POS_HEADING].P);
@@ -276,9 +311,8 @@ void fwPositionUpdate(uint32_t dtUs, int32_t targetHeadingCdeg,
         q16_t kIH = (q16_t)((int32_t)iWireH * Q16_ONE / 10);
         q16_t kDH = (q16_t)((int32_t)dWireH * Q16_ONE / 100);
         q16_t kTH = 0;
-        q16_t yawLimit = (q16_t)((int64_t)paramOr(
-                                      "nav_fw_pos_hdg_pidsum_limit", 350) *
-                                  Q16_ONE);
+        q16_t yawLimit =
+            (q16_t)((int64_t)s_fwPosCfg.posHdgPidsumLimit * Q16_ONE);
         q16_t yawOut;
         q16_t yawD = 0;
         q16_t yawBack;
@@ -291,19 +325,21 @@ void fwPositionUpdate(uint32_t dtUs, int32_t targetHeadingCdeg,
             yawErrorCdeg = 0;
         }
         if (pWireH > 0 && iWireH > 0) {
-            int64_t ti = ((int64_t)pWireH << 16) / iWireH;
-            int64_t td = ((int64_t)dWireH << 16) / pWireH;
+            int32_t ti = ((int32_t)pWireH << 16) / iWireH;
+            int32_t td = ((int32_t)dWireH << 16) / pWireH;
 
             if (ti + td > 0) {
-                kTH = (q16_t)(((int64_t)2 * Q16_ONE * Q16_ONE) / (ti + td));
+                kTH = (q16_t)fcDivS64U32(
+                    (int64_t)2 * Q16_ONE * Q16_ONE, (uint32_t)(ti + td));
             }
         }
         /* The heading PID is kept in degrees so the 350 deg sum limit fits
          * Q16.16; the iNav centidegree ratios are preserved. */
-        yawError = satQ16((int64_t)yawErrorCdeg * Q16_ONE / 100);
+        yawError = satQ16((int32_t)(yawErrorCdeg * Q16_ONE) / 100);
         if (s_yawHaveLast) {
-            q16_t rawD = (q16_t)(((int64_t)yawError - s_yawLastError) *
-                                 Q16_ONE / dtQ16);
+            q16_t rawD = (q16_t)fcDivS64U32(
+                ((int64_t)yawError - s_yawLastError) * Q16_ONE,
+                (uint32_t)dtQ16);
             q16_t alphaD = pt1Alpha(2000L, dtUs);
 
             s_yawDFilter = pt1Apply(s_yawDFilter, rawD, alphaD);

@@ -72,6 +72,11 @@ void setControlRateProfile(uint8_t index)
     (void)index;
 }
 
+uint32_t paramChangeCount(void)
+{
+    return 0;
+}
+
 bool paramGet(const char *name, int32_t *out)
 {
     int32_t value;

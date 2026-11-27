@@ -7,19 +7,37 @@
 #define FEATURE_MASK_PARAM "feature_mask"
 #define FEATURE_LED_PARAM  "feature_led_strip"
 
+static uint32_t s_featureMask;
+static bool s_featureBound;
+static uint32_t s_featureGeneration;
+
+static void bindMask(void)
+{
+    uint32_t generation = paramTableGeneration();
+
+    if (s_featureBound && generation == s_featureGeneration) {
+        return;
+    }
+    s_featureGeneration = generation;
+    s_featureBound = paramBind(FEATURE_MASK_PARAM, &s_featureMask);
+}
+
 static bool readMask(uint32_t *out)
 {
-    int32_t value = 0;
-
-    if (!paramGet(FEATURE_MASK_PARAM, &value)) {
+    bindMask();
+    if (!s_featureBound) {
         return false;
     }
-    *out = (uint32_t)value;
+    *out = s_featureMask;
     return true;
 }
 
 static bool writeMask(uint32_t mask)
 {
+    bindMask();
+    if (!s_featureBound) {
+        return false;
+    }
     return paramSetU32Bits(FEATURE_MASK_PARAM, mask);
 }
 

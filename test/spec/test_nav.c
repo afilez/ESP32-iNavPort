@@ -35,6 +35,8 @@ failsafeConfig_t s_failsafeConfig;
 
 extern void stubParamSet(const char *name, int32_t value);
 extern void stubParamReset(void);
+extern uint32_t stubParamGetCount(void);
+extern void stubParamGetReset(void);
 
 static int s_missionLoadCalls;
 
@@ -194,6 +196,22 @@ void setUp(void)
 
 void tearDown(void)
 {
+}
+
+static void test_periodic_update_does_not_lookup_parameters(void)
+{
+    attitudeSnapshot_t att;
+    controlSetpoint_t out;
+
+    setPositionCm(0, 0, 0, 0);
+    makeAttitude(&att, 0, true);
+
+    /* First pass fills every lazily refreshed cache. */
+    navUpdate(&s_fix, &att, &out);
+    stubParamGetReset();
+    navUpdate(&s_fix, &att, &out);
+
+    TEST_ASSERT_EQUAL_UINT32(0U, stubParamGetCount());
 }
 
 static void test_manual_output_is_invalid(void)
@@ -1596,6 +1614,7 @@ static void test_arming_blocker_mask_yaw_bypass(void)
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_periodic_update_does_not_lookup_parameters);
     RUN_TEST(test_manual_output_is_invalid);
     RUN_TEST(test_empty_waypoints_reject_wp);
     RUN_TEST(test_heading_error_sign);

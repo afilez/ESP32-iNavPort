@@ -8,9 +8,12 @@
  */
 #include "fixed.h"
 
+#include "platform.h"
+
 #include <limits.h>
 
 #include "fix16.h"
+#include "div64.h"
 
 static q15_t satQ15(int64_t v)
 {
@@ -128,7 +131,7 @@ q16_t q16MulQ15(q16_t a, q15_t b)
     return satI32(((int64_t)a * b + 0x4000) >> 15);
 }
 
-q15_t q15FromRat(int32_t num, int32_t den)
+FC_HOT_CODE q15_t q15FromRat(int32_t num, int32_t den)
 {
     if (den == 0) {
         return 0;
@@ -136,7 +139,16 @@ q15_t q15FromRat(int32_t num, int32_t den)
     int negative = ((num < 0) != (den < 0));
     uint64_t un = (num < 0) ? (uint64_t)(-(int64_t)num) : (uint64_t)num;
     uint64_t ud = (den < 0) ? (uint64_t)(-(int64_t)den) : (uint64_t)den;
-    uint64_t q = ((un << 15) + (ud >> 1)) / ud;
+    uint64_t q;
+
+    /* Mahony and the magnetometer drivers pass Q15 magnitudes, so the
+     * denominator is <= 0x10000; fcDivU64U32 then uses four 32-bit divides
+     * instead of __udivdi3.  A larger denominator is not on the 250 Hz path. */
+    if (ud <= 0x10000U) {
+        q = fcDivU64U32((un << 15) + (ud >> 1), (uint32_t)ud);
+    } else {
+        q = ((un << 15) + (ud >> 1)) / ud;
+    }
     int64_t r = negative ? -(int64_t)q : (int64_t)q;
     return satQ15(r);
 }
@@ -219,7 +231,20 @@ rad_t radWrapPi(rad_t angle)
     return r;
 }
 
-void radSinCosQ30(rad_t angle, int32_t *s, int32_t *c)
+/* Q30 reciprocals of the polynomial denominators: 2^30/6, /120, /5040,
+ * /362880, /2, /24, /720, /40320. Each replaces an int64 divide that called
+ * __divdi3 (performance-audit section 3.3); the terms are non-negative, so
+ * the shift truncates like the original division. */
+#define RAD_SIN_X2_DIV_6_Q30      178956971LL
+#define RAD_SIN_X4_DIV_120_Q30     8947849LL
+#define RAD_SIN_X6_DIV_5040_Q30     213044LL
+#define RAD_SIN_X8_DIV_362880_Q30     2959LL
+#define RAD_COS_X2_DIV_2_Q30     536870912LL
+#define RAD_COS_X4_DIV_24_Q30     44739243LL
+#define RAD_COS_X6_DIV_720_Q30     1491308LL
+#define RAD_COS_X8_DIV_40320_Q30     26631LL
+
+FC_HOT_CODE void radSinCosQ30(rad_t angle, int32_t *s, int32_t *c)
 {
     int32_t a = radWrapPi(angle);
     int negateSin = 0;
@@ -244,8 +269,16 @@ void radSinCosQ30(rad_t angle, int32_t *s, int32_t *c)
     int64_t x4 = (x2 * x2) >> 30;
     int64_t x6 = (x4 * x2) >> 30;
     int64_t x8 = (x6 * x2) >> 30;
-    int64_t sinPoly = (int64_t)Q30_ONE - x2 / 6 + x4 / 120 - x6 / 5040 + x8 / 362880;
-    int64_t cosPoly = (int64_t)Q30_ONE - x2 / 2 + x4 / 24 - x6 / 720 + x8 / 40320;
+    int64_t sinPoly = (int64_t)Q30_ONE -
+                      (x2 * RAD_SIN_X2_DIV_6_Q30 >> 30) +
+                      (x4 * RAD_SIN_X4_DIV_120_Q30 >> 30) -
+                      (x6 * RAD_SIN_X6_DIV_5040_Q30 >> 30) +
+                      (x8 * RAD_SIN_X8_DIV_362880_Q30 >> 30);
+    int64_t cosPoly = (int64_t)Q30_ONE -
+                      (x2 * RAD_COS_X2_DIV_2_Q30 >> 30) +
+                      (x4 * RAD_COS_X4_DIV_24_Q30 >> 30) -
+                      (x6 * RAD_COS_X6_DIV_720_Q30 >> 30) +
+                      (x8 * RAD_COS_X8_DIV_40320_Q30 >> 30);
     int64_t sinX = (x * sinPoly + (1 << 29)) >> 30;
     int64_t cosX = cosPoly;
 
@@ -272,14 +305,14 @@ void radSinCos(rad_t angle, q15_t *s, q15_t *c)
     *c = satQ15(((int64_t)cv + (1 << 14)) >> 15);
 }
 
-static const int32_t ATAN_Q30[20] = {
+static const int32_t ATAN_Q30[20] FC_HOT_RODATA = {
     843314857, 497837829, 263043837, 133525159, 67021687,
     33543516, 16775851, 8388437, 4194283, 2097149,
     1048576, 524288, 262144, 131072, 65536,
     32768, 16384, 8192, 4096, 2048,
 };
 
-rad_t radAtan2(q15_t y, q15_t x)
+FC_HOT_CODE rad_t radAtan2(q15_t y, q15_t x)
 {
     if (x == 0 && y == 0) {
         return 0;
@@ -345,7 +378,7 @@ static q15_t q60ToQ15(int64_t v)
     return satQ15((v + ((int64_t)1 << 44)) >> 45);
 }
 
-void q30Normalize(q30_t *w, q30_t *x, q30_t *y, q30_t *z)
+FC_HOT_CODE void q30Normalize(q30_t *w, q30_t *x, q30_t *y, q30_t *z)
 {
     uint64_t sq = 0;
     uint64_t terms[4];
@@ -373,12 +406,20 @@ void q30Normalize(q30_t *w, q30_t *x, q30_t *y, q30_t *z)
         return;
     }
 
-    for (int i = 0; i < 4; i++) {
-        int64_t num = (int64_t)values[i] << 30;
-        int64_t half = (int64_t)(n >> 1);
-        int64_t q = (num >= 0) ? ((num + half) / (int64_t)n)
-                               : ((num - half) / (int64_t)n);
-        values[i] = satI32(q);
+    {
+        /* One hoisted reciprocal instead of four 64-bit divisions.  For a
+         * component |v| <= n, v * inv <= n * (2^62/n) = 2^62, so the 64-bit
+         * product cannot overflow; the Q32 shift keeps sub-LSB accuracy. */
+        uint64_t inv = (((uint64_t)1 << 62) + (n >> 1)) / n;
+
+        for (int i = 0; i < 4; i++) {
+            uint64_t mag = values[i] < 0
+                               ? (uint64_t)(-(int64_t)values[i])
+                               : (uint64_t)values[i];
+            uint64_t q = (mag * inv + ((uint64_t)1 << 31)) >> 32;
+
+            values[i] = satI32(values[i] < 0 ? -(int64_t)q : (int64_t)q);
+        }
     }
 
     *w = values[0];

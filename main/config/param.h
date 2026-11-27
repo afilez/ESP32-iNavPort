@@ -56,6 +56,16 @@ typedef struct {
 
 bool paramInit(void);
 bool paramGet(const char *name, int32_t *out);
+
+/*
+ * Point a parameter at a module-owned typed field.  The current stored value is
+ * copied into the field, then later paramSet/paramDefaults/paramSetFromStorage
+ * writes go directly to that field.  The field width must match the declared
+ * parameter type (U8/U16/U32/I32/BOOL/Q16); callers must not bind PARAM_Q15 or
+ * PARAM_I16 to an int16_t because the runtime slot is 32-bit.  Returns false
+ * for an unknown name, a NULL field, or an already-bound parameter.
+ */
+bool paramBind(const char *name, void *field);
 bool paramSet(const char *name, int32_t in, int32_t *applied);
 
 /*
@@ -96,6 +106,16 @@ uint16_t paramVersion(void);
 /* Monotonic count of value writes (paramSet/paramDefaults).  Owners that cache
  * parameter values compare it to detect a runtime configuration change. */
 uint32_t paramChangeCount(void);
+
+/* Bumped by paramInit(); binding owners re-bind when the table was rebuilt. */
+uint32_t paramTableGeneration(void);
+
+#if defined(TEST_MODE)
+/* Host-test instrumentation: number of linear findIndex() scans since the
+ * last reset, including scans made by paramGet/paramSet. */
+uint32_t paramFindIndexCount(void);
+void paramFindIndexReset(void);
+#endif
 
 /*
  * Resolve a configured 1-based RC channel.  `value` is returned when it lies

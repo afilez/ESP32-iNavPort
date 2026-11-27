@@ -5,7 +5,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#define FAKE_CLOCK_CYCLES_PER_US 160U
+
 static uint64_t s_nowUsTotal;
+static uint64_t s_cpuCycles;
 static platformPeriodicFn s_periodicFn;
 static void *s_periodicArg;
 static bool s_periodicRunning;
@@ -14,6 +17,7 @@ static uint32_t s_rebootCount;
 void fakeClockReset(uint32_t startMs)
 {
     s_nowUsTotal = (uint64_t)startMs * 1000ULL;
+    s_cpuCycles = (uint64_t)startMs * 1000ULL * FAKE_CLOCK_CYCLES_PER_US;
     s_periodicRunning = false;
     s_periodicFn = NULL;
     s_periodicArg = NULL;
@@ -28,9 +32,16 @@ uint32_t fakeClockRebootCount(void)
 void fakeClockAdvanceMs(uint32_t ms)
 {
     s_nowUsTotal += (uint64_t)ms * 1000ULL;
+    s_cpuCycles += (uint64_t)ms * 1000ULL * FAKE_CLOCK_CYCLES_PER_US;
 }
 
 void fakeClockAdvanceUs(uint32_t us)
+{
+    s_nowUsTotal += (uint64_t)us;
+    s_cpuCycles += (uint64_t)us * FAKE_CLOCK_CYCLES_PER_US;
+}
+
+void fakeClockAdvanceUsBlocked(uint32_t us)
 {
     s_nowUsTotal += (uint64_t)us;
 }
@@ -69,6 +80,16 @@ uint32_t platformMillis(void)
 uint32_t platformMicros(void)
 {
     return fakeClockNowUs();
+}
+
+uint32_t platformCpuCycles(void)
+{
+    return (uint32_t)s_cpuCycles;
+}
+
+uint32_t platformCpuCyclesPerUs(void)
+{
+    return FAKE_CLOCK_CYCLES_PER_US;
 }
 
 bool platformPeriodicStart(uint32_t hz, platformPeriodicFn fn, void *arg)

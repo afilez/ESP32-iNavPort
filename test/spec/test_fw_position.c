@@ -12,10 +12,18 @@
 
 #include <string.h>
 
+extern void paramBindStubSet(const char *name, int32_t value);
+
 pidProfile_t pidProfiles[MAX_PID_PROFILE_COUNT];
 systemConfig_t systemConfig;
 
 static int32_t s_loiterDirection;
+
+uint32_t paramChangeCount(void)
+{
+    /* Test double: s_loiterDirection is the only mutable parameter value. */
+    return (uint32_t)s_loiterDirection;
+}
 
 bool paramGet(const char *name, int32_t *out)
 {
@@ -84,6 +92,7 @@ static void test_roll_clamps_at_the_bank_angle(void)
 static void test_forced_turn_uses_the_loiter_direction(void)
 {
     s_loiterDirection = 1; /* LEFT */
+    paramBindStubSet("fw_loiter_direction", s_loiterDirection);
     fwPositionReset();
 
     TEST_ASSERT_INT_WITHIN(Q16_ONE, -35 * Q16_ONE, runTicks(17500, 0));

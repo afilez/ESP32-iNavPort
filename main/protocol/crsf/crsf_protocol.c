@@ -190,20 +190,12 @@ int crsfBuildFrame(uint8_t address, uint8_t type, const uint8_t *payload,
     return (int)total;
 }
 
-int crsfBuildAirspeedFrame(uint8_t address, float airspeedKmh,
-                           uint8_t *out, size_t outSize)
+int crsfBuildAirspeedFrameX10(uint8_t address, uint16_t airspeedKmhX10,
+                              uint8_t *out, size_t outSize)
 {
-    uint32_t scaled = 0;
-    if (airspeedKmh > 0.0f) {
-        scaled = (uint32_t)(airspeedKmh * 10.0f + 0.5f);
-        if (scaled > 0xFFFF) {
-            scaled = 0xFFFF;
-        }
-    }
-
     uint8_t payload[2] = {
-        (uint8_t)(scaled >> 8),
-        (uint8_t)(scaled & 0xFF),
+        (uint8_t)(airspeedKmhX10 >> 8),
+        (uint8_t)(airspeedKmhX10 & 0xFF),
     };
     return crsfBuildFrame(address, CRSF_FRAMETYPE_AIRSPEED, payload,
                           sizeof(payload), out, outSize);

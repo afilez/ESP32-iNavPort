@@ -41,8 +41,11 @@ bool mspSensorProcessPacket(const mspPacket_t *packet);
  */
 void mspSensorFeedByte(uint8_t byte);
 
-/* Get differential pressure from latest reading (Pa) */
+/* Get differential pressure from latest reading (Pa, cold boundary) */
 float mspSensorGetDiffPressure(void);
+
+/* Integer millipascal accessors for the 100 Hz bridge (audit section 5.3). */
+int32_t mspSensorGetDiffPressureMpa(void);
 
 /* Apply the iNav PT1 low-pass filter to the raw differential pressure.
  * Called once per control slot; safe when no new frame arrived.  No update
@@ -58,8 +61,9 @@ bool mspSensorIsValid(void);
 /* Check whether the pitot zero calibration has completed */
 bool mspSensorIsCalibrated(void);
 
-/* Get the calibrated zero offset (Pa) */
+/* Get the calibrated zero offset (Pa, cold boundary) */
 float mspSensorGetPressureZero(void);
+int32_t mspSensorGetPressureZeroMpa(void);
 
 /* Get age of latest sensor reading in milliseconds.
  * Before the first reading this is the age since mspSensorInit(); afterwards
@@ -78,8 +82,11 @@ uint32_t mspSensorGetChecksumErrorCount(void);
 /* One-line diagnostic state for a console 'pitot' command to print later */
 const char *mspSensorGetStatusString(void);
 
-/* Calculate airspeed from pressure using Bernoulli equation */
-float mspSensorCalculateAirspeedCms(int32_t pressurePa, float scale);
+/* Fixed-point Bernoulli helper: cm/s from differential pressure in mPa. */
+int32_t mspSensorAirspeedCmsFromDpMpa(int32_t dpMpa);
+
+/* Calculate airspeed from pressure using Bernoulli equation (scale Q16.16). */
+int32_t mspSensorCalculateAirspeedCms(int32_t pressurePa, uint16_t scaleQ16);
 
 /* True while the simulator airspeed is fresh and HIL owns the source.
  * Equivalent to iNav's simulated SENSOR_PITOT availability for the iBUS

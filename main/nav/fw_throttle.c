@@ -1,8 +1,11 @@
 #include "nav/fw_throttle.h"
 
+#include "platform.h"
+
 #include <stddef.h>
 
 #include "config/param.h"
+#include "math/div64.h"
 #include "math/fixed.h"
 #include "nav/position.h"
 #include "rx/rx.h"
@@ -21,30 +24,77 @@ static q16_t s_pitchFilter;
 static bool s_havePitch;
 static uint16_t s_throttleUs = 1000;
 
-static int32_t paramOr(const char *name, int32_t fallback)
-{
-    int32_t value;
+typedef struct {
+    uint8_t pitch2ThrSmoothing;
+    uint16_t pitch2ThrThreshold;
+    uint8_t pitch2Thr;
+    uint8_t minGroundSpeed;
+    uint16_t cruiseThr;
+    uint16_t minThr;
+    uint16_t maxThr;
+    uint16_t finalApproachPitch2ThrMod;
+    uint8_t allowManualThrIncrease;
+    uint16_t maxThrottle;
+} fwThrottleCfg_t;
 
-    if (!paramGet(name, &value)) {
-        return fallback;
+static fwThrottleCfg_t s_fwThrottleCfg = {
+    .pitch2ThrSmoothing = 6,
+    .pitch2ThrThreshold = 50,
+    .pitch2Thr = 10,
+    .minGroundSpeed = 7,
+    .cruiseThr = 1400,
+    .minThr = 1200,
+    .maxThr = 1700,
+    .finalApproachPitch2ThrMod = 100,
+    .allowManualThrIncrease = 0,
+    .maxThrottle = 1850,
+};
+
+static uint32_t s_bindGeneration;
+static bool s_bound;
+
+static void fwThrottleBindCfg(void)
+{
+    uint32_t generation = paramTableGeneration();
+
+    if (s_bound && generation == s_bindGeneration) {
+        return;
     }
-    return value;
+    s_bindGeneration = generation;
+    s_bound = true;
+    (void)paramBind("nav_fw_pitch2thr_smoothing",
+                    &s_fwThrottleCfg.pitch2ThrSmoothing);
+    (void)paramBind("nav_fw_pitch2thr_threshold",
+                    &s_fwThrottleCfg.pitch2ThrThreshold);
+    (void)paramBind("nav_fw_pitch2thr", &s_fwThrottleCfg.pitch2Thr);
+    (void)paramBind("nav_min_ground_speed", &s_fwThrottleCfg.minGroundSpeed);
+    (void)paramBind("nav_fw_cruise_thr", &s_fwThrottleCfg.cruiseThr);
+    (void)paramBind("nav_fw_min_thr", &s_fwThrottleCfg.minThr);
+    (void)paramBind("nav_fw_max_thr", &s_fwThrottleCfg.maxThr);
+    (void)paramBind("nav_fw_land_final_approach_pitch2throttle_mod",
+                    &s_fwThrottleCfg.finalApproachPitch2ThrMod);
+    (void)paramBind("nav_fw_allow_manual_thr_increase",
+                    &s_fwThrottleCfg.allowManualThrIncrease);
+    (void)paramBind("max_throttle", &s_fwThrottleCfg.maxThrottle);
 }
 
 static q16_t pt1Alpha(int32_t milliHz, uint32_t dtUs)
 {
-    int64_t dtQ16 = ((int64_t)dtUs * Q16_ONE) / 1000000;
+    /* 65536/1e6 = 1024/15625; dtUs <= 200000 keeps dtUs*1024 in int32. */
+    int32_t dtQ16 = ((int32_t)dtUs * 1024) / 15625;
     int64_t rcQ16;
 
     if (milliHz <= 0) {
         return (q16_t)Q16_ONE;
     }
-    rcQ16 = ((int64_t)1000 * Q16_ONE * Q16_ONE) /
-            ((int64_t)RAD_2PI * milliHz);
+    /* RAD_2PI * milliHz < 2^32 and rcQ16 <= ~8.7e5 here. */
+    rcQ16 = fcDivS64U32((int64_t)1000 * Q16_ONE * Q16_ONE,
+                        (uint32_t)((int64_t)RAD_2PI * milliHz));
     if (rcQ16 + dtQ16 <= 0) {
         return 0;
     }
-    return (q16_t)((dtQ16 * Q16_ONE) / (rcQ16 + dtQ16));
+    return (q16_t)((int32_t)(dtQ16 * Q16_ONE) /
+                   (int32_t)(rcQ16 + dtQ16));
 }
 
 static q16_t pt1Apply(q16_t state, q16_t input, q16_t alpha)
@@ -72,16 +122,16 @@ static int32_t pitchToThrottleCorrection(int16_t pitchDdeg,
                                          int32_t pitchToThrottleModPct,
                                          uint32_t nowUs)
 {
-    int32_t smoothness = clampI32(
-        paramOr("nav_fw_pitch2thr_smoothing", 6), 0, 9);
+    int32_t smoothness =
+        clampI32(s_fwThrottleCfg.pitch2ThrSmoothing, 0, 9);
     int32_t offset = 10 - smoothness;
     int32_t cube = offset * offset * offset;
     int32_t milliHz = 2 * cube + 10;
     q16_t filteredQ16;
     int32_t filtered;
     int32_t chosen;
-    int32_t threshold = paramOr("nav_fw_pitch2thr_threshold", 50);
-    int32_t pitchToThrottle = paramOr("nav_fw_pitch2thr", 10);
+    int32_t threshold = s_fwThrottleCfg.pitch2ThrThreshold;
+    int32_t pitchToThrottle = s_fwThrottleCfg.pitch2Thr;
 
     /* navigation_fixedwing.c:596-601: FINAL_APPROACH dive modifier. */
     pitchToThrottle = pitchToThrottle * pitchToThrottleModPct / 100;
@@ -101,7 +151,7 @@ static int32_t pitchToThrottleCorrection(int16_t pitchDdeg,
                                  pt1Alpha(milliHz, dtUs));
     }
     filteredQ16 = s_pitchFilter;
-    filtered = filteredQ16 / Q16_ONE;
+    filtered = fcQ16ToInt(filteredQ16);
     if (absI32((int32_t)pitchDdeg - filtered) > threshold) {
         chosen = pitchDdeg;
     } else {
@@ -116,7 +166,7 @@ static int32_t minSpeedAdjustment(uint32_t nowUs)
 {
     const position_t *pos = positionGet();
     uint32_t dtUs;
-    int32_t minCms = paramOr("nav_min_ground_speed", 7) * 100;
+    int32_t minCms = s_fwThrottleCfg.minGroundSpeed * 100;
     int32_t velXY;
     int64_t boost;
 
@@ -135,8 +185,10 @@ static int32_t minSpeedAdjustment(uint32_t nowUs)
     velXY = pos->groundSpeedCms;
 
     if (absI32(velXY - minCms) > FW_THROTTLE_SPEED_DEADBAND_CMS) {
-        boost = (int64_t)(minCms - velXY) * FW_THROTTLE_SPEED_BOOST_Q16 *
-                (int64_t)dtUs / 1000000;
+        boost = fcDivS64U32(
+            (int64_t)(minCms - velXY) * FW_THROTTLE_SPEED_BOOST_Q16 *
+                (int64_t)dtUs,
+            1000000);
         s_speedAdjustQ16 = (q16_t)((int64_t)s_speedAdjustQ16 + boost);
         if (s_speedAdjustQ16 < 0) {
             s_speedAdjustQ16 = 0;
@@ -145,11 +197,12 @@ static int32_t minSpeedAdjustment(uint32_t nowUs)
             s_speedAdjustQ16 = (q16_t)(FW_THROTTLE_ADJUST_MAX_US * Q16_ONE);
         }
     }
-    return s_speedAdjustQ16 / Q16_ONE;
+    return fcQ16ToInt(s_speedAdjustQ16);
 }
 
 void fwThrottleReset(void)
 {
+    fwThrottleBindCfg();
     s_speedAdjustQ16 = 0;
     s_prevPositionUs = 0;
     s_prevPitchUs = 0;
@@ -163,12 +216,14 @@ void fwThrottleForceIdle(void)
     s_throttleUs = 1000;
 }
 
-void fwApplyThrottle(int16_t pitchCorrectionDdeg, uint16_t navFlags,
+FC_HOT_CODE void fwApplyThrottle(int16_t pitchCorrectionDdeg, uint16_t navFlags,
                      fwAutolandState_t autolandState, uint32_t nowUs)
 {
-    int32_t cruise = paramOr("nav_fw_cruise_thr", 1400);
-    int32_t minThrottle = paramOr("nav_fw_min_thr", 1200);
-    int32_t maxThrottle = paramOr("nav_fw_max_thr", 1700);
+    int32_t cruise;
+
+    cruise = s_fwThrottleCfg.cruiseThr;
+    int32_t minThrottle = s_fwThrottleCfg.minThr;
+    int32_t maxThrottle = s_fwThrottleCfg.maxThr;
     int32_t minCorrection = minThrottle - cruise;
     int32_t maxCorrection = maxThrottle - cruise;
     int32_t pitchToThrottleMod = 100;
@@ -186,8 +241,8 @@ void fwApplyThrottle(int16_t pitchCorrectionDdeg, uint16_t navFlags,
     }
     if (autolandState == FW_AUTOLAND_STATE_FINAL_APPROACH &&
         pitchCorrectionDdeg < 0) {
-        pitchToThrottleMod = paramOr(
-            "nav_fw_land_final_approach_pitch2throttle_mod", 100);
+        pitchToThrottleMod =
+            s_fwThrottleCfg.finalApproachPitch2ThrMod;
     }
     correction = pitchToThrottleCorrection(pitchCorrectionDdeg,
                                            pitchToThrottleMod, nowUs);
@@ -206,7 +261,7 @@ void fwApplyThrottle(int16_t pitchCorrectionDdeg, uint16_t navFlags,
 
     corrected = clampI32(cruise + correction, minThrottle, maxThrottle);
 
-    if (paramOr("nav_fw_allow_manual_thr_increase", 0) != 0) {
+    if (s_fwThrottleCfg.allowManualThrIncrease != 0) {
         const rcChannels_t *rc = rxGetChannels != NULL ? rxGetChannels() : NULL;
 
         if (rc != NULL && rc->count > RC_CHANNEL_THROTTLE) {
@@ -217,7 +272,7 @@ void fwApplyThrottle(int16_t pitchCorrectionDdeg, uint16_t navFlags,
                     corrected += manual - cruise;
                 }
             } else {
-                corrected = paramOr("max_throttle", 1850);
+                corrected = s_fwThrottleCfg.maxThrottle;
             }
         }
     }

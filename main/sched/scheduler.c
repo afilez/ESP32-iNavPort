@@ -9,9 +9,12 @@
  * CPU load: iNav accumulates the waiting-task count into
  * averageSystemLoadPercent over a window (scheduler.c:40,120-128) and
  * fc_msp.c:452/:472 publishes it. This scheduler never queues work, so the
- * equivalent is measured busy time over elapsed time: every run adds its
- * measured duration to a per-task accumulator and to a total, and
- * SCHEDULER_LOAD_WINDOW_US closes the window.
+ * equivalent is measured CPU time over elapsed time. Phase 0
+ * (docs/fc/performance-remediation-plan.md) adds platformCpuCycles(): every
+ * run accumulates the raw cycle delta without dividing in the tick, and
+ * SCHEDULER_LOAD_WINDOW_US converts the sum to cpuUs once per window. Wall
+ * time still drives lastRunUs/overruns; blockedUs is the wall time a task
+ * spent outside the CPU.
  */
 #include "scheduler.h"
 
@@ -30,6 +33,9 @@ typedef struct {
     uint32_t lastIntervalUs;
     uint32_t lastRunUs;
     uint32_t loadBusyUs;
+    uint32_t loadCpuCycles;
+    uint32_t cpuUs;
+    uint32_t blockedUs;
     uint16_t loadPermille;
     uint32_t loadWindowUs;
     schedulerTaskFn fn;
@@ -41,7 +47,8 @@ static schedulerTask_t s_tasks[SCHEDULER_MAX_TASKS];
 static uint32_t s_taskCount;
 static volatile bool s_running;
 static uint32_t s_windowStartUs;
-static uint32_t s_totalBusyUs;
+static uint32_t s_totalCpuCycles;
+static uint32_t s_cyclesPerUs;
 static uint32_t s_systemLoadPercent;
 
 static bool deadlineReached(uint32_t nowUs, uint32_t deadlineUs)
@@ -49,7 +56,7 @@ static bool deadlineReached(uint32_t nowUs, uint32_t deadlineUs)
     return (int32_t)(nowUs - deadlineUs) >= 0;
 }
 
-static void schedulerTickCallback(void *arg)
+static FC_HOT_CODE void schedulerTickCallback(void *arg)
 {
     (void)arg;
     schedulerTick();
@@ -66,13 +73,15 @@ static uint32_t ratioPermille(uint32_t busyUs, uint32_t elapsedUs)
     return permille > 1000U ? 1000U : permille;
 }
 
-/* Close the load window when it is full. Called once per tick, but the
- * division and the per-task update run only at the window boundary. The
- * unsigned difference keeps the comparison valid across the uint32 wrap of
- * platformMicros(). */
+/* Close the load window when it is full. Called once per tick, but the cycle
+ * conversion, the division and the per-task update run only at the window
+ * boundary. The unsigned difference keeps the comparison valid across the
+ * uint32 wrap of platformMicros(). Wall busy time is split into CPU cycles
+ * (converted here, never in the tick) and the blocked remainder. */
 static void updateLoadWindow(uint32_t nowUs)
 {
     uint32_t elapsedUs = (uint32_t)(nowUs - s_windowStartUs);
+    uint32_t cyclesPerUs = s_cyclesPerUs != 0U ? s_cyclesPerUs : 1U;
 
     if (elapsedUs < SCHEDULER_LOAD_WINDOW_US) {
         return;
@@ -80,19 +89,22 @@ static void updateLoadWindow(uint32_t nowUs)
 
     for (uint32_t i = 0U; i < s_taskCount; i++) {
         schedulerTask_t *task = &s_tasks[i];
+        uint32_t wallUs = task->loadBusyUs;
 
-        task->loadPermille = (uint16_t)ratioPermille(task->loadBusyUs,
-                                                     elapsedUs);
+        task->cpuUs = task->loadCpuCycles / cyclesPerUs;
+        task->blockedUs = wallUs >= task->cpuUs ? wallUs - task->cpuUs : 0U;
+        task->loadPermille = (uint16_t)ratioPermille(task->cpuUs, elapsedUs);
         task->loadWindowUs = elapsedUs;
+        task->loadCpuCycles = 0U;
         task->loadBusyUs = 0U;
     }
 
-    s_systemLoadPercent =
-        (uint32_t)(((uint64_t)s_totalBusyUs * 100U) / elapsedUs);
+    s_systemLoadPercent = (uint32_t)(((uint64_t)(s_totalCpuCycles / cyclesPerUs) *
+                                      100U) / elapsedUs);
     if (s_systemLoadPercent > 100U) {
         s_systemLoadPercent = 100U;
     }
-    s_totalBusyUs = 0U;
+    s_totalCpuCycles = 0U;
     s_windowStartUs = nowUs;
 }
 
@@ -117,6 +129,9 @@ bool schedulerRegister(const char *name, uint32_t hz, schedulerPriority_t priori
     task->lastIntervalUs = 0U;
     task->lastRunUs = 0U;
     task->loadBusyUs = 0U;
+    task->loadCpuCycles = 0U;
+    task->cpuUs = 0U;
+    task->blockedUs = 0U;
     task->loadPermille = 0U;
     task->loadWindowUs = 0U;
     task->fn = fn;
@@ -149,12 +164,16 @@ bool schedulerStart(void)
         s_tasks[i].lastIntervalUs = 0U;
         s_tasks[i].lastRunUs = 0U;
         s_tasks[i].loadBusyUs = 0U;
+        s_tasks[i].loadCpuCycles = 0U;
+        s_tasks[i].cpuUs = 0U;
+        s_tasks[i].blockedUs = 0U;
         s_tasks[i].loadPermille = 0U;
         s_tasks[i].loadWindowUs = 0U;
         memset(&s_tasks[i].stats, 0, sizeof(s_tasks[i].stats));
     }
     s_windowStartUs = nowUs;
-    s_totalBusyUs = 0U;
+    s_totalCpuCycles = 0U;
+    s_cyclesPerUs = platformCpuCyclesPerUs();
     s_systemLoadPercent = 0U;
 
     s_running = true;
@@ -189,7 +208,7 @@ void schedulerRun(void)
  * overwrites selectedTask for every overdue RT task, so its loop ends up
  * keeping the last one; this tree chooses the earliest deadline instead, which
  * is deterministic and independent of registration order. */
-static schedulerTask_t *selectNextTask(uint32_t nowUs, uint32_t ranMask)
+static FC_HOT_CODE schedulerTask_t *selectNextTask(uint32_t nowUs, uint32_t ranMask)
 {
     schedulerTask_t *best = NULL;
     schedulerTask_t *bestRealTime = NULL;
@@ -228,7 +247,7 @@ static schedulerTask_t *selectNextTask(uint32_t nowUs, uint32_t ranMask)
     return bestRealTime != NULL ? bestRealTime : best;
 }
 
-void schedulerTick(void)
+FC_HOT_CODE void schedulerTick(void)
 {
     if (!s_running) {
         return;
@@ -240,8 +259,11 @@ void schedulerTick(void)
 
     for (uint32_t i = 0U; i < s_taskCount; i++) {
         uint32_t startUs = platformMicros();
+        uint32_t startCycles = platformCpuCycles();
         schedulerTask_t *task = selectNextTask(startUs, ranMask);
         uint32_t endUs;
+        uint32_t endCycles;
+        uint32_t deltaCycles;
 
         if (task == NULL) {
             break;
@@ -250,12 +272,15 @@ void schedulerTick(void)
 
         task->fn(task->arg);
         endUs = platformMicros();
+        endCycles = platformCpuCycles();
+        deltaCycles = (uint32_t)(endCycles - startCycles);
 
         task->lastIntervalUs = (uint32_t)(startUs - task->lastStartUs);
         task->lastStartUs = startUs;
         task->lastRunUs = (uint32_t)(endUs - startUs);
         task->loadBusyUs += task->lastRunUs;
-        s_totalBusyUs += task->lastRunUs;
+        task->loadCpuCycles += deltaCycles;
+        s_totalCpuCycles += deltaCycles;
         task->stats.runs++;
         if (task->lastRunUs > task->periodUs) {
             task->stats.overruns++;
@@ -297,6 +322,8 @@ bool schedulerGetTaskInfo(uint32_t index, schedulerTaskInfo_t *out)
     out->lastRunUs = s_tasks[index].lastRunUs;
     out->loadPermille = s_tasks[index].loadPermille;
     out->loadWindowUs = s_tasks[index].loadWindowUs;
+    out->cpuUs = s_tasks[index].cpuUs;
+    out->blockedUs = s_tasks[index].blockedUs;
     return true;
 }
 
@@ -312,7 +339,8 @@ void schedulerTestReset(void)
     memset(s_tasks, 0, sizeof(s_tasks));
     s_taskCount = 0U;
     s_windowStartUs = 0U;
-    s_totalBusyUs = 0U;
+    s_totalCpuCycles = 0U;
+    s_cyclesPerUs = 0U;
     s_systemLoadPercent = 0U;
 }
 #endif

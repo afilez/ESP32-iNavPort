@@ -76,6 +76,13 @@ Platform and deployment:
 
 Open work and history:
 
+- [performance-audit.md](performance-audit.md) — current performance debt
+  audit: IRAM/flash placement, 64-bit division, string-keyed parameter lookup,
+  soft-float, blocking I/O, scheduler load accounting.
+- [performance-remediation-plan.md](performance-remediation-plan.md) —
+  implementation plan derived from the audit: measurement harness, IRAM/DRAM
+  placement, parameter caching, fixed-point replacement, blocking-I/O removal,
+  with per-phase acceptance gates.
 - [i2c-scheduling-improvement-plan.md](i2c-scheduling-improvement-plan.md) —
   I2C scheduling/error handling, P0–P2 implemented, P3 not implemented.
 - [fix-list.md](fix-list.md) — historical defect log. It is a log, not current
@@ -125,6 +132,10 @@ first and keeps the first match, so `nav` publishes the setpoint that the same
 tick's `control` run consumes.
 
 ## 3. Bench facts (2026-11-18)
+
+> These are historical captures for the 2026-11-18 image. The current
+> performance-debt audit and the reported 80% image are in
+> [`performance-audit.md`](performance-audit.md); do not mix the two baselines.
 
 ### 3.1 O2 default — current image
 

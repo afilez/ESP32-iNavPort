@@ -27,6 +27,11 @@ void fakeClockReset(uint32_t startMs);
 void fakeClockAdvanceMs(uint32_t ms);
 void fakeClockAdvanceUs(uint32_t us);
 
+/* Advance wall time without advancing the CPU cycle counter, modelling a task
+ * blocked in a driver. Normal advances move both so CPU/blocked accounting
+ * stays deterministic. */
+void fakeClockAdvanceUsBlocked(uint32_t us);
+
 uint32_t fakeClockNowMs(void);
 uint32_t fakeClockNowUs(void);
 

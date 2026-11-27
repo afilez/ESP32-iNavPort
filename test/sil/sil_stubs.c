@@ -99,6 +99,16 @@ float bridgeGetAirspeedKmh(void)
     return 0.0f;
 }
 
+int32_t bridgeGetAirspeedCmsInt(void)
+{
+    return 0;
+}
+
+uint16_t bridgeGetAirspeedKmhX10(void)
+{
+    return 0;
+}
+
 float bridgeGetAirspeedCms(void)
 {
     return 0.0f;
@@ -117,6 +127,17 @@ void crsfTelemProcess(uint32_t nowMs, const attitudeSnapshot_t *att,
     (void)fix;
     (void)linkUp;
     (void)airspeedKmh;
+}
+
+void crsfTelemProcessX10(uint32_t nowMs, const attitudeSnapshot_t *att,
+                         const gnssFix_t *fix, bool linkUp,
+                         uint16_t airspeedKmhX10)
+{
+    (void)nowMs;
+    (void)att;
+    (void)fix;
+    (void)linkUp;
+    (void)airspeedKmhX10;
 }
 
 bool uartInit(void)

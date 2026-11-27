@@ -16,6 +16,7 @@
 
 #define SIL_MPU_ADDR 0x68
 #define SIL_BMP_ADDR 0x77
+#define SIL_CYCLES_PER_US 160U
 #define SIL_MPU_ACCEL_REG 0x3B
 #define SIL_BMP_CTRL_REG 0xF4
 #define SIL_BMP_DATA_REG 0xF6
@@ -125,6 +126,19 @@ uint32_t platformMicros(void)
 uint32_t platformMillis(void)
 {
     return s_nowUs / 1000U;
+}
+
+/* SIL tasks advance wall time only through platformDelayMs(), so deriving
+ * cycles from the same clock keeps CPU load equal to the previous wall-based
+ * measurement while still linking the Phase 0 platform API. */
+uint32_t platformCpuCycles(void)
+{
+    return s_nowUs * SIL_CYCLES_PER_US;
+}
+
+uint32_t platformCpuCyclesPerUs(void)
+{
+    return SIL_CYCLES_PER_US;
 }
 
 void platformInit(void)

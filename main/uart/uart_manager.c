@@ -603,13 +603,12 @@ void uartDeinit(void)
 int uartWriteIBUS(const uint8_t *data, int len)
 {
 #if TARGET_IBUS_PORT >= 0
-    int written = uart_write_bytes((uart_port_t)TARGET_IBUS_PORT, data, len);
-    if (written > 0) {
-        /* Wait until the frame is on the wire before the caller inspects RX:
-         * on a single-wire bus those bytes come back as a local echo. */
-        (void)uart_wait_tx_done((uart_port_t)TARGET_IBUS_PORT, pdMS_TO_TICKS(50));
-    }
-    return written;
+    /* Non-blocking write: enqueue and return.  Do not wait for TX done here.
+     * A TX-done wait stalls the caller for the whole frame time; the
+     * half-duplex turnaround/echo model belongs to the protocol and the
+     * external circuit (docs/fc/uart-half-duplex-design.md D3), not to the
+     * UART write path (main/uart/AGENTS.md: writes do not wait for TX done). */
+    return uart_write_bytes((uart_port_t)TARGET_IBUS_PORT, data, len);
 #else
     (void)data;
     (void)len;

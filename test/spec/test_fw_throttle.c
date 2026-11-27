@@ -13,6 +13,8 @@
 
 #include <string.h>
 
+extern void paramBindStubSet(const char *name, int32_t value);
+
 static position_t s_pos;
 static rcChannels_t s_rx;
 static uint32_t s_nowUs;
@@ -26,6 +28,12 @@ const position_t *positionGet(void)
 const rcChannels_t *rxGetChannels(void)
 {
     return &s_rx;
+}
+
+uint32_t paramChangeCount(void)
+{
+    /* Test double: s_p2tMod is the only mutable parameter value. */
+    return (uint32_t)s_p2tMod;
 }
 
 bool paramGet(const char *name, int32_t *out)
@@ -73,6 +81,8 @@ void setUp(void)
     s_rx.channel[2].data = 1500;
     s_nowUs = 1000000U;
     s_p2tMod = 100;
+
+    paramBindStubSet("nav_fw_land_final_approach_pitch2throttle_mod", s_p2tMod);
     fwThrottleReset();
 }
 
@@ -139,18 +149,26 @@ static void test_glide_and_flare_force_the_idle_pulse(void)
 static void test_final_approach_scales_the_dive_correction(void)
 {
     s_p2tMod = 100;
+
+    paramBindStubSet("nav_fw_land_final_approach_pitch2throttle_mod", s_p2tMod);
     fwThrottleReset();
     fwApplyThrottle(-40, FW_NAV_CTL_ALT,
                     FW_AUTOLAND_STATE_FINAL_APPROACH, s_nowUs);
     TEST_ASSERT_EQUAL_UINT16(1360, fwThrottleUs());
 
     s_p2tMod = 200;
+
+
+    paramBindStubSet("nav_fw_land_final_approach_pitch2throttle_mod", s_p2tMod);
     fwThrottleReset();
     fwApplyThrottle(-40, FW_NAV_CTL_ALT,
                     FW_AUTOLAND_STATE_FINAL_APPROACH, s_nowUs);
     TEST_ASSERT_EQUAL_UINT16(1320, fwThrottleUs());
 
     s_p2tMod = 400;
+
+
+    paramBindStubSet("nav_fw_land_final_approach_pitch2throttle_mod", s_p2tMod);
     fwThrottleReset();
     fwApplyThrottle(-40, FW_NAV_CTL_ALT,
                     FW_AUTOLAND_STATE_FINAL_APPROACH, s_nowUs);
@@ -158,6 +176,8 @@ static void test_final_approach_scales_the_dive_correction(void)
 
     /* The modifier is dive-only and FINAL_APPROACH-only. */
     s_p2tMod = 400;
+
+    paramBindStubSet("nav_fw_land_final_approach_pitch2throttle_mod", s_p2tMod);
     fwThrottleReset();
     fwApplyThrottle(40, FW_NAV_CTL_ALT,
                     FW_AUTOLAND_STATE_FINAL_APPROACH, s_nowUs);

@@ -14,7 +14,10 @@
 #include "platform.h"
 #include "sched/scheduler.h"
 
+#define TEST_CYCLES_PER_US 160U
+
 static uint32_t s_nowUs;
+static uint32_t s_nowCycles;
 static platformPeriodicFn s_periodicFn;
 static void *s_periodicArg;
 static uint32_t s_periodicHz;
@@ -27,6 +30,8 @@ static uint32_t s_count500;
 static uint32_t s_count100;
 static uint32_t s_count10;
 static uint32_t s_burnUs;
+static uint32_t s_taskWallUs;
+static uint32_t s_taskCpuUs;
 static char s_order[8];
 static uint32_t s_orderCount;
 
@@ -38,6 +43,16 @@ uint32_t platformMicros(void)
 uint32_t platformMillis(void)
 {
     return s_nowUs / 1000U;
+}
+
+uint32_t platformCpuCycles(void)
+{
+    return s_nowCycles;
+}
+
+uint32_t platformCpuCyclesPerUs(void)
+{
+    return TEST_CYCLES_PER_US;
 }
 
 void platformInit(void)
@@ -83,13 +98,25 @@ static void slowTask(void *arg)
 {
     countTask(arg);
     s_nowUs += 3000U;
+    s_nowCycles += 3000U * TEST_CYCLES_PER_US;
 }
 
-/* Consumes s_burnUs of the fake clock so load assertions use exact numbers. */
+/* Consumes s_burnUs of the fake clock as CPU time so load assertions use
+ * exact numbers. */
 static void burnTask(void *arg)
 {
     countTask(arg);
     s_nowUs += s_burnUs;
+    s_nowCycles += s_burnUs * TEST_CYCLES_PER_US;
+}
+
+/* Wall time advances by s_taskWallUs but the cycle counter only by the CPU
+ * part s_taskCpuUs, so the remainder is blocked time. */
+static void splitTask(void *arg)
+{
+    countTask(arg);
+    s_nowUs += s_taskWallUs;
+    s_nowCycles += s_taskCpuUs * TEST_CYCLES_PER_US;
 }
 
 static void recordOrderTask(void *arg)
@@ -103,7 +130,10 @@ static void recordOrderTask(void *arg)
 
 static void tickAt(uint32_t nowUs)
 {
+    uint32_t deltaUs = (uint32_t)(nowUs - s_nowUs);
+
     s_nowUs = nowUs;
+    s_nowCycles += deltaUs * TEST_CYCLES_PER_US;
     if (s_periodicFn != NULL) {
         s_periodicFn(s_periodicArg);
     }
@@ -132,6 +162,7 @@ void setUp(void)
 {
     schedulerTestReset();
     s_nowUs = 0U;
+    s_nowCycles = 0U;
     s_periodicFn = NULL;
     s_periodicArg = NULL;
     s_periodicHz = 0U;
@@ -143,6 +174,8 @@ void setUp(void)
     s_count100 = 0U;
     s_count10 = 0U;
     s_burnUs = 0U;
+    s_taskWallUs = 0U;
+    s_taskCpuUs = 0U;
     s_orderCount = 0U;
 }
 
@@ -394,6 +427,53 @@ static void test_load_window_averages_busy_time(void)
     assertLoad(400U, 1250000U, 40U);
 }
 
+static void test_cpu_and_blocked_split_last_window(void)
+{
+    schedulerTaskInfo_t info;
+
+    TEST_ASSERT_TRUE(schedulerRegister("split", 100U, SCHEDULER_PRIORITY_MEDIUM,
+                                       splitTask, &s_count100));
+    TEST_ASSERT_TRUE(schedulerStart());
+
+    /* One run inside the window: 250 ms wall, 100 ms CPU, 150 ms blocked. */
+    s_taskWallUs = 250000U;
+    s_taskCpuUs = 100000U;
+    tickAt(1000000U);
+
+    TEST_ASSERT_EQUAL_UINT32(1U, s_count100);
+    TEST_ASSERT_TRUE(schedulerGetTaskInfo(0U, &info));
+    TEST_ASSERT_EQUAL_UINT32(250000U, info.lastRunUs);
+    TEST_ASSERT_EQUAL_UINT32(100000U, info.cpuUs);
+    TEST_ASSERT_EQUAL_UINT32(150000U, info.blockedUs);
+    TEST_ASSERT_EQUAL_UINT32(info.lastRunUs, info.cpuUs + info.blockedUs);
+    TEST_ASSERT_TRUE(info.cpuUs <= info.lastRunUs);
+    TEST_ASSERT_EQUAL_UINT32(1250000U, info.loadWindowUs);
+    TEST_ASSERT_EQUAL_UINT16(80U, info.loadPermille);
+    TEST_ASSERT_EQUAL_UINT32(8U, schedulerGetSystemLoadPercent());
+}
+
+static void test_blocked_time_is_not_cpu_load(void)
+{
+    schedulerTaskInfo_t info;
+
+    TEST_ASSERT_TRUE(schedulerRegister("blocked", 100U, SCHEDULER_PRIORITY_MEDIUM,
+                                       splitTask, &s_count100));
+    TEST_ASSERT_TRUE(schedulerStart());
+
+    /* Wall time advances but no cycles: the whole run is blocked, not CPU. */
+    s_taskWallUs = 250000U;
+    s_taskCpuUs = 0U;
+    tickAt(1000000U);
+
+    TEST_ASSERT_EQUAL_UINT32(1U, s_count100);
+    TEST_ASSERT_TRUE(schedulerGetTaskInfo(0U, &info));
+    TEST_ASSERT_EQUAL_UINT32(250000U, info.lastRunUs);
+    TEST_ASSERT_EQUAL_UINT32(0U, info.cpuUs);
+    TEST_ASSERT_EQUAL_UINT32(250000U, info.blockedUs);
+    TEST_ASSERT_EQUAL_UINT16(0U, info.loadPermille);
+    TEST_ASSERT_EQUAL_UINT32(0U, schedulerGetSystemLoadPercent());
+}
+
 static void test_stop_flag_blocks_dispatch(void)
 {
     TEST_ASSERT_TRUE(schedulerRegister("sensor", 500U, SCHEDULER_PRIORITY_MEDIUM, countTask,
@@ -542,6 +622,8 @@ int main(void)
     RUN_TEST(test_info_tracks_run_time_and_overrun);
     RUN_TEST(test_load_stays_zero_before_first_window);
     RUN_TEST(test_load_window_averages_busy_time);
+    RUN_TEST(test_cpu_and_blocked_split_last_window);
+    RUN_TEST(test_blocked_time_is_not_cpu_load);
     RUN_TEST(test_stop_flag_blocks_dispatch);
     RUN_TEST(test_deadlines_wrap_at_uint32);
     RUN_TEST(test_realtime_runs_before_due_medium);

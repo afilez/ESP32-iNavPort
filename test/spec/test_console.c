@@ -2506,8 +2506,8 @@ static void test_tasks_shows_average_not_instantaneous(void)
 
     expectedReset();
     expectedAppend("tasks\r\n");
-    expectedAppend("Task                 Rate  Runs      Overruns  Int(us)  CPU%(1s)\r\n");
-    expectedAppend("slow                  100         1         1     10000  0.0%\r\n");
+    expectedAppend("Task                 Rate  Runs      Overruns  Int(us)  CPU%(1s)  Blk%(1s)\r\n");
+    expectedAppend("slow                  100         1         1     10000  0.0%  0.0%\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -2531,8 +2531,8 @@ static void test_tasks_reports_averaged_cpu(void)
 
     expectedReset();
     expectedAppend("tasks\r\n");
-    expectedAppend("Task                 Rate  Runs      Overruns  Int(us)  CPU%(1s)\r\n");
-    expectedAppend("burn                  100         1         0    990000  1.0%\r\n");
+    expectedAppend("Task                 Rate  Runs      Overruns  Int(us)  CPU%(1s)  Blk%(1s)\r\n");
+    expectedAppend("burn                  100         1         0    990000  1.0%  0.0%\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }

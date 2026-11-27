@@ -11,7 +11,10 @@
  */
 #include "control/rate_dynamics.h"
 
+#include "platform.h"
+
 #include "fc/controlrate_profile.h"
+#include "math/div64.h"
 
 #define RATE_DYNAMICS_Q32_ONE ((int64_t)1 << 32)
 #define RATE_DYNAMICS_PERCENT_SCALE 500
@@ -21,15 +24,14 @@ static int64_t s_lastRcCommandData[RATE_DYNAMICS_AXIS_COUNT];
 
 static int64_t rateDynamicsRatioQ32(int64_t numerator, int64_t denominator)
 {
-    int64_t scaled = numerator * RATE_DYNAMICS_Q32_ONE;
+    int64_t scaled;
 
     if (denominator <= 0) {
         return 0;
     }
-    if (scaled >= 0) {
-        return (scaled + denominator / 2) / denominator;
-    }
-    return (scaled - denominator / 2) / denominator;
+    /* K's denominator peaks at 125*100000*100 + 2e8 < 2^32. */
+    scaled = numerator * RATE_DYNAMICS_Q32_ONE;
+    return fcDivRoundS64U32(scaled, (uint32_t)denominator);
 }
 
 /* calculateK(percent/100, dtUs/1e6) as Q32.32. */
@@ -48,6 +50,32 @@ static int64_t rateDynamicsKQ32(uint32_t percent, uint32_t dtUs)
     return rateDynamicsRatioQ32(numerator, denominator);
 }
 
+/* The four K coefficients are constant for a profile/dt pair, so keep them
+ * across ticks (audit section 3.4). */
+typedef struct {
+    uint32_t dtUs;
+    uint32_t percent;
+    int64_t kQ32;
+    bool valid;
+} rateDynamicsKCache_t;
+
+static rateDynamicsKCache_t s_kCache[4];
+
+static int64_t rateDynamicsKCached(uint8_t slot, uint32_t percent,
+                                   uint32_t dtUs)
+{
+    rateDynamicsKCache_t *entry = &s_kCache[slot];
+
+    if (!entry->valid || entry->dtUs != dtUs ||
+        entry->percent != percent) {
+        entry->dtUs = dtUs;
+        entry->percent = percent;
+        entry->kQ32 = rateDynamicsKQ32(percent, dtUs);
+        entry->valid = true;
+    }
+    return entry->kQ32;
+}
+
 /*
  * (coef/500) * value * k, the official "inverse*...*calculateK()" /
  * "percent*...*calculateK()" product: the stick weight is the exact fraction
@@ -56,7 +84,8 @@ static int64_t rateDynamicsKQ32(uint32_t percent, uint32_t dtUs)
 static int64_t rateDynamicsWeightedQ32(int64_t valueQ32, int32_t coef,
                                        int64_t kQ32)
 {
-    int64_t scaled = (valueQ32 * (int64_t)coef) / RATE_DYNAMICS_PERCENT_SCALE;
+    int64_t scaled =
+        fcDivS64U32(valueQ32 * (int64_t)coef, RATE_DYNAMICS_PERCENT_SCALE);
     int64_t hi = kQ32 >> 16;
     int64_t lo = kQ32 & 0xFFFF;
 
@@ -95,7 +124,7 @@ q16_t rateDynamicsGetLastCommand(uint8_t axis)
     return rateDynamicsQ32ToQ16(s_lastRcCommandData[axis]);
 }
 
-q16_t rateDynamicsApply(int32_t rcCommand, uint8_t axis, uint32_t dtUs)
+FC_HOT_CODE q16_t rateDynamicsApply(int32_t rcCommand, uint8_t axis, uint32_t dtUs)
 {
     const controlRateConfig_t *profile = controlRateProfileActive();
     int64_t rcQ32;
@@ -130,10 +159,10 @@ q16_t rateDynamicsApply(int32_t rcCommand, uint8_t axis, uint32_t dtUs)
     deltaQ32 =
         rateDynamicsWeightedQ32(
             errorQ32, RATE_DYNAMICS_PERCENT_SCALE - absRc,
-            rateDynamicsKQ32(profile->rateDynamics.correctionCenter, dtUs)) +
+            rateDynamicsKCached(0, profile->rateDynamics.correctionCenter, dtUs)) +
         rateDynamicsWeightedQ32(
             errorQ32, absRc,
-            rateDynamicsKQ32(profile->rateDynamics.correctionEnd, dtUs));
+            rateDynamicsKCached(1, profile->rateDynamics.correctionEnd, dtUs));
     s_iterm[axis] += deltaQ32;
 
     rcOutQ32 = ptermQ32 + s_iterm[axis];
@@ -142,10 +171,10 @@ q16_t rateDynamicsApply(int32_t rcCommand, uint8_t axis, uint32_t dtUs)
         rateDynamicsWeightedQ32(
             s_lastRcCommandData[axis] - rcOutQ32,
             RATE_DYNAMICS_PERCENT_SCALE - absRc,
-            rateDynamicsKQ32(profile->rateDynamics.weightCenter, dtUs)) +
+            rateDynamicsKCached(2, profile->rateDynamics.weightCenter, dtUs)) +
         rateDynamicsWeightedQ32(
             s_lastRcCommandData[axis] - rcOutQ32, absRc,
-            rateDynamicsKQ32(profile->rateDynamics.weightEnd, dtUs));
+            rateDynamicsKCached(3, profile->rateDynamics.weightEnd, dtUs));
     rcOutQ32 += deltaQ32;
     s_lastRcCommandData[axis] = rcOutQ32;
 

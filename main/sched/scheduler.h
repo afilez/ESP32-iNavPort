@@ -50,9 +50,13 @@ typedef struct {
  * lastIntervalUs is the start-to-start gap of the two most recent runs and
  * lastRunUs is the execution time of the most recent run. Both are measured
  * with platformMicros(); interval is 0 before the first run.
- * loadPermille is the task's share of wall time in the last completed load
- * window (0..1000) and loadWindowUs is that window's measured length; both
- * are 0 before the first window closes. */
+ * cpuUs and blockedUs split the task's wall time in the last completed load
+ * window (Phase 0, docs/fc/performance-remediation-plan.md): cpuUs is the
+ * platform cycle delta converted to microseconds, blockedUs is the remainder
+ * of the task's wall busy time, and cpuUs + blockedUs is that wall time.
+ * loadPermille is the task's CPU share of the window (0..1000) and
+ * loadWindowUs is that window's measured length; both are 0 before the first
+ * window closes. */
 typedef struct {
     const char *name;
     uint32_t hz;
@@ -63,6 +67,8 @@ typedef struct {
     uint32_t lastRunUs;
     uint16_t loadPermille;
     uint32_t loadWindowUs;
+    uint32_t cpuUs;
+    uint32_t blockedUs;
 } schedulerTaskInfo_t;
 
 /* Register a periodic task before schedulerStart. hz is 1..SCHEDULER_MAX_HZ,

@@ -16,6 +16,9 @@
 
 static mspLegacyConfig_t s_config;
 
+static uint16_t s_minCommandParam = LEGACY_MIN_COMMAND_DEFAULT;
+static uint16_t s_maxThrottleParam = LEGACY_MAX_THROTTLE_DEFAULT;
+
 static uint16_t throttleParamOr(const char *name, uint16_t fallback)
 {
     int32_t value = 0;
@@ -29,13 +32,13 @@ static uint16_t throttleParamOr(const char *name, uint16_t fallback)
 void mspLegacyConfigInit(void)
 {
     memset(&s_config, 0, sizeof(s_config));
+    (void)paramBind("min_command", &s_minCommandParam);
+    (void)paramBind("max_throttle", &s_maxThrottleParam);
 
     s_config.midrc = 1500;
     s_config.minthrottle = 1000;
-    s_config.maxthrottle =
-        throttleParamOr("max_throttle", LEGACY_MAX_THROTTLE_DEFAULT);
-    s_config.mincommand =
-        throttleParamOr("min_command", LEGACY_MIN_COMMAND_DEFAULT);
+    s_config.maxthrottle = s_maxThrottleParam;
+    s_config.mincommand = s_minCommandParam;
     s_config.failsafeThrottle = 1000;
     s_config.gpsType = 0;
     s_config.gpsBaudrate = 0;
@@ -99,6 +102,7 @@ void mspLegacyConfigInit(void)
     s_config.advancedConfig[6] = 50;  /* servo PWM rate, Hz */
     s_config.advancedConfig[7] = 0;
     s_config.advancedConfig[8] = 0;
+
 }
 
 mspLegacyConfig_t *mspLegacyConfig(void)
@@ -346,24 +350,54 @@ bool mspLegacyConfigStorageLoad(const uint8_t *in, size_t length)
     return o == MSP_LEGACY_CONFIG_BLOB_SIZE;
 }
 
+/* Truncating float -> integer for the PG percentage field, integer-only so
+ * the legacy object stays free of soft-float pulls (audit section 5.3). */
+static int32_t throttleFloatToInt(float value)
+{
+    uint32_t bits;
+    uint32_t mantissa;
+    int32_t exponent;
+    int32_t shift;
+    int64_t q;
+
+    memcpy(&bits, &value, sizeof(bits));
+    exponent = (int32_t)((bits >> 23) & 0xFFU) - 127;
+    mantissa = (bits & 0x7FFFFFU) | 0x800000U;
+    if (exponent == -127) {
+        return 0;
+    }
+    shift = 23 - exponent;
+    if (shift <= 0) {
+        q = (int64_t)mantissa << -shift;
+    } else if (shift >= 32) {
+        q = 0;
+    } else {
+        q = (int64_t)mantissa >> shift;
+    }
+    return (bits >> 31) != 0U ? (int32_t)-q : (int32_t)q;
+}
+
 uint16_t getThrottleIdleValue(void)
 {
-    int32_t minCommand = throttleParamOr("min_command",
-                                         LEGACY_MIN_COMMAND_DEFAULT);
-    int32_t maxThrottle = throttleParamOr("max_throttle",
-                                          LEGACY_MAX_THROTTLE_DEFAULT);
-    int32_t idle;
     uint8_t index = systemConfig.current_battery_profile_index;
+    int32_t minCommand;
+    int32_t maxThrottle;
+    int32_t idle;
 
     if (index >= MAX_BATTERY_PROFILE_COUNT) {
         index = 0;
     }
+    minCommand = s_minCommandParam;
+    maxThrottle = s_maxThrottleParam;
     if (maxThrottle <= minCommand) {
         maxThrottle = minCommand + 1;
     }
+    /* range * idle / 100 in integers (audit section 5.3); the profile idle is
+     * a percentage, so truncation matches the old float cast. */
     idle = minCommand +
-           (int32_t)((float)(maxThrottle - minCommand) / 100.0f *
-                     batteryProfiles[index].motor.throttleIdle);
+           ((maxThrottle - minCommand) *
+            throttleFloatToInt(
+                batteryProfiles[index].motor.throttleIdle)) / 100;
     if (idle < 0) {
         return 0;
     }

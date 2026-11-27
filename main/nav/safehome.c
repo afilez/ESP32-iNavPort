@@ -32,18 +32,29 @@ navSafeHome_t *safeHomeConfigMutable(uint8_t index)
     return index < MAX_SAFE_HOMES ? &safeHomeConfig[index] : NULL;
 }
 
-static int32_t safehomeParam(const char *name, int32_t fallback)
-{
-    int32_t value;
 
-    if (name == NULL || !paramGet(name, &value)) {
-        return fallback;
-    }
-    return value;
+typedef struct {
+    uint8_t usageMode;
+    uint16_t minRthDistanceCm;
+    uint16_t maxDistanceCm;
+} safehomeCfg_t;
+
+static safehomeCfg_t s_safehomeCfg = {
+    SAFEHOME_USAGE_RTH,
+    SAFEHOME_MIN_RTH_DISTANCE_DEFAULT,
+    SAFEHOME_MAX_DISTANCE_DEFAULT,
+};
+
+void safehomeBindParams(void)
+{
+    (void)paramBind("safehome_usage_mode", &s_safehomeCfg.usageMode);
+    (void)paramBind("nav_min_rth_distance", &s_safehomeCfg.minRthDistanceCm);
+    (void)paramBind("safehome_max_distance", &s_safehomeCfg.maxDistanceCm);
 }
 
 void safehomeReset(void)
 {
+    safehomeBindParams();
     memset(safeHomeConfig, 0, sizeof(safeHomeConfig));
     memset(&s_safehomeState, 0, sizeof(s_safehomeState));
     s_safehomeState.index = -1;
@@ -99,10 +110,9 @@ static uint32_t safehomeDistanceCm(int32_t northCm, int32_t eastCm)
 bool safehomeFindNearest(void)
 {
     const position_t *pos = positionGet();
-    uint32_t nearest =
-        (uint32_t)safehomeParam("safehome_max_distance",
-                                SAFEHOME_MAX_DISTANCE_DEFAULT) +
-        1U;
+    uint32_t nearest;
+
+    nearest = (uint32_t)s_safehomeCfg.maxDistanceCm + 1U;
 
     s_safehomeState.index = -1;
     s_safehomeState.northCm = 0;
@@ -157,14 +167,15 @@ static uint32_t safehomeHomeDistanceCm(void)
 
 void safehomeCheckState(bool shouldBeEnabled, bool forcedRth)
 {
-    const int32_t mode = safehomeParam("safehome_usage_mode",
-                                       SAFEHOME_USAGE_RTH);
-    bool notApplicable =
+    int32_t mode;
+    bool notApplicable;
+
+    mode = s_safehomeCfg.usageMode;
+    notApplicable =
         mode == SAFEHOME_USAGE_OFF ||
         (!s_safehomeState.isApplied &&
          safehomeHomeDistanceCm() <
-             (uint32_t)safehomeParam("nav_min_rth_distance",
-                                     SAFEHOME_MIN_RTH_DISTANCE_DEFAULT));
+             (uint32_t)s_safehomeCfg.minRthDistanceCm);
 
     if (notApplicable) {
         shouldBeEnabled = false;

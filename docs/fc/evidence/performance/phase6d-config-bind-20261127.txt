@@ -1,0 +1,75 @@
+########## (settle)
+Entering CLI Mode, type 'exit' to return, or 'help'
+
+#
+########## status
+status
+INAV/FC_C6_GY87 8.0.0 2026-01-01 / 00:00:00 (test)
+GCC-test
+System Uptime: 5 seconds
+System load: 36%, cycle time: 4606, PID rate: n/a, RX rate: n/a, System rate: n/a
+Arming disabled flags: 0x00140800
+  WAITING FOR GPS FIX
+  CLI IS ACTIVE
+  NO RC LINK
+
+#
+########## tasks
+tasks
+Task                 Rate  Runs      Overruns  Int(us)  CPU%(1s)  Blk%(1s)
+imu                   250      1733         0      4000  10.6%  9.2%
+sensor-slow            50       343         0     20000  0.9%  0.9%
+nav                   100       694         0      9975  1.7%  0.0%
+control               100       694         1      9947  9.3%  0.0%
+serial                100       625         0     11261  0.3%  0.0%
+servo-trim             10        69         0    100000  0.0%  0.0%
+battery                50       342         0     20000  8.3%  0.0%
+telemetry             100       624         0     11266  0.2%  0.0%
+rx-ibus              1000      3746         2      1828  4.2%  0.0%
+housekeeping           10        70         0    100000  1.0%  0.1%
+sched_periodic       stack free: 5932 B  priority: 5
+control late ticks: 1
+
+#
+########## tasks
+tasks
+Task                 Rate  Runs      Overruns  Int(us)  CPU%(1s)  Blk%(1s)
+imu                   250      2136         0      4000  10.6%  9.2%
+sensor-slow            50       422         0     20046  1.1%  1.0%
+nav                   100       855         0      9303  1.7%  0.0%
+control               100       855         1      9332  9.2%  0.0%
+serial                100       772         0     10283  0.4%  0.0%
+servo-trim             10        85         0    102334  0.0%  0.0%
+battery                50       422         0     20000  8.3%  0.0%
+telemetry             100       770         0     10288  0.2%  0.0%
+rx-ibus              1000      4626         2      2133  4.4%  0.0%
+housekeeping           10        86         0    100000  0.9%  0.0%
+sched_periodic       stack free: 5932 B  priority: 5
+control late ticks: 1
+
+#
+########## tasks
+tasks
+Task                 Rate  Runs      Overruns  Int(us)  CPU%(1s)  Blk%(1s)
+imu                   250      2537         0      4000  10.7%  9.2%
+sensor-slow            50       501         0     20001  0.9%  0.9%
+nav                   100      1016         0     10633  1.6%  0.0%
+control               100      1016         1     10596  9.3%  0.0%
+serial                100       917         0     12120  0.3%  0.0%
+servo-trim             10       101         0    100000  0.0%  0.0%
+battery                50       501         0     20000  8.1%  0.0%
+telemetry             100       915         0     12131  0.2%  0.0%
+rx-ibus              1000      5496         2      3247  4.3%  0.0%
+housekeeping           10       102         0    100000  1.0%  0.1%
+sched_periodic       stack free: 5932 B  priority: 5
+control late ticks: 1
+
+#
+########## serial
+serial
+serial 0 0x1 115200 0 0 0
+serial 1 0x240 0 0 0 0
+serial 2 0x2 0 9600 0 0
+serial 3 0x40 115200 9600 0 0
+
+#
