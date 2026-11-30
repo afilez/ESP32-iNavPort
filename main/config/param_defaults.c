@@ -427,8 +427,11 @@ const paramDefault_t g_paramDefaults[] = {
 
     /* iNav settings.yaml looptime / tz_offset / tz_automatic_dst.  Appended at
      * the end so an older storage blob stays a strict prefix of the value
-     * array (storage.c storedParamCount()). */
-    { "looptime",            PARAM_DEF_U16, 500,   0,     9000,  "us" },
+     * array (storage.c storedParamCount()).  looptime is the control step in
+     * microseconds; the project default is 5000 us = 200 Hz (iNav's table
+     * default is 500 us = 2 kHz; the user can pick any step the scheduler
+     * accepts). */
+    { "looptime",            PARAM_DEF_U16, 5000,  0,     9000,  "us" },
     { "tz_offset",           PARAM_DEF_I32, 0,     -720,  840,   "min" },
     { "tz_automatic_dst",    PARAM_DEF_U8,  0,     0,     2,     "-" },
     /* Read by main/control/control.c but never present in the table, so the

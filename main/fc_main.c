@@ -117,7 +117,15 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
 /* Slow sensor services: the barometer start due is 100 ms and the magnetometer
  * slot is 20 ms, so 50 Hz still services every mag period with margin. */
 #define FC_SENSOR_SLOW_HZ  50U
-#define FC_CONTROL_HZ      100U
+/*
+ * Control rate is the `looptime` parameter (iNav PG_GYRO_CONFIG.looptime,
+ * microseconds per PID step); 5000 us = 200 Hz is the default.  The only
+ * bound is the scheduler's structural 1 kHz ceiling (SCHEDULER_MAX_HZ); a
+ * faster step is the user's choice and shows up in the `tasks` late-tick
+ * count, as it does in iNav.
+ */
+#define FC_CONTROL_DEFAULT_PERIOD_US 5000U
+#define FC_CONTROL_MIN_PERIOD_US     (1000000U / SCHEDULER_MAX_HZ)
 /*
  * iNav runs updateWaypointsAndNavigationMode() and the navigation FSM inside
  * taskMainPidLoop (fc_core.c:930-940), i.e. at the PID rate, not at the GNSS
@@ -133,10 +141,10 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
 /* iNav TASK_SERIAL: 100 Hz, LOW priority (fc_tasks.c:488-493). */
 #define FC_SERIAL_HZ       100U
 
-/* Fixed control-law period.  iNav initialises the servo filter with the
- * nominal looptime (flight/servos.c:122,229-234); the control law uses the
- * same period so tick jitter cannot change the gains or recompute filters. */
-#define FC_CONTROL_PERIOD_US (1000000U / FC_CONTROL_HZ)
+/* Control-law period, derived from `looptime` at boot by fcControlRateBind().
+ * iNav initialises the servo filter with the nominal looptime
+ * (flight/servos.c:122,229-234); the control law uses the same period so tick
+ * jitter cannot change the gains or recompute filters. */
 /* Boot-record NVS write period.  One write per minute keeps NVS wear low. */
 #define FC_BOOT_RECORD_INTERVAL_S 60U
 /* Servo autotrim keeps its own 500 ms update cadence
@@ -182,6 +190,8 @@ static uint32_t s_imuLastMs;
 static uint32_t s_controlLastUs;
 static bool s_controlHaveLastUs;
 static uint32_t s_controlLateTicks;
+static uint32_t s_controlPeriodUs = FC_CONTROL_DEFAULT_PERIOD_US;
+static uint32_t s_controlHz = 1000000U / FC_CONTROL_DEFAULT_PERIOD_US;
 static uint32_t s_batteryLastUs;
 static bool s_batteryHaveLastUs;
 static controlSetpoint_t s_navSetpoint;
@@ -879,10 +889,10 @@ static FC_HOT_CODE void controlSlot(void *arg)
         }
     }
     dtUs = s_controlHaveLastUs ? (nowUs - s_controlLastUs)
-                               : FC_CONTROL_PERIOD_US;
+                               : s_controlPeriodUs;
     s_controlLastUs = nowUs;
     s_controlHaveLastUs = true;
-    if (dtUs > (3U * FC_CONTROL_PERIOD_US) / 2U) {
+    if (dtUs > (3U * s_controlPeriodUs) / 2U) {
         s_controlLateTicks++;
     }
     /* Explicit HIL timeout in the existing 100 Hz slot: no busy wait.  A
@@ -919,7 +929,7 @@ static FC_HOT_CODE void controlSlot(void *arg)
     processRcAdjustments(rc, nowUs);
     consoleSetModeStatus(controlGetMode(), s_navOutputValid,
                          attitudePtr != NULL && attitudePtr->valid);
-    controlProcess(rc, attitudePtr, FC_CONTROL_PERIOD_US);
+    controlProcess(rc, attitudePtr, s_controlPeriodUs);
     /*
      * iNav rc_controls.c:188-345 evaluates the stick commands after the RC
      * frame and after the arm state is known; the save-config combination is
@@ -1097,6 +1107,31 @@ static void fcBindPeriodicCfg(void)
                     &s_periodicCfg.autoDisarmDelayMs);
     (void)paramBind("nav_fw_cruise_thr", &s_periodicCfg.cruiseThrottle);
     (void)paramBind("max_throttle", &s_periodicCfg.maxThrottleUs);
+}
+
+/*
+ * iNav derives the PID task period from gyroConfig()->looptime
+ * (fc_tasks.c:354 rescheduleTask(TASK_PID, getLooptime())).  The stored
+ * looptime is applied at boot only, matching fc_msp.c:1880-1884, which writes
+ * RAM without re-scheduling.  0 is iNav's "no limit"; here it means the
+ * scheduler's 1 kHz ceiling.  Only that structural maximum bounds the step.
+ */
+static void fcControlRateBind(void)
+{
+    int32_t looptime = (int32_t)FC_CONTROL_DEFAULT_PERIOD_US;
+
+    (void)paramGet("looptime", &looptime);
+    if (looptime <= 0) {
+        looptime = (int32_t)FC_CONTROL_MIN_PERIOD_US;
+    } else if (looptime < (int32_t)FC_CONTROL_MIN_PERIOD_US) {
+        looptime = (int32_t)FC_CONTROL_MIN_PERIOD_US;
+    } else if (looptime > 9000) {
+        looptime = 9000;
+    }
+    s_controlHz = 1000000U / (uint32_t)looptime;
+    s_controlPeriodUs = 1000000U / s_controlHz;
+    FC_LOG_INFO("control: looptime=%ld us -> %lu Hz\n", (long)looptime,
+                (unsigned long)s_controlHz);
 }
 
 static int32_t fcAverageAbsGyroDps(void)
@@ -1922,6 +1957,7 @@ void fcMain(void)
     }
     batteryInit();
 
+    fcControlRateBind();
     (void)schedulerRegister("imu", FC_IMU_HZ,
                             SCHEDULER_PRIORITY_REALTIME, imuSlot, NULL);
     (void)schedulerRegister("sensor-slow", FC_SENSOR_SLOW_HZ,
@@ -1934,7 +1970,7 @@ void fcMain(void)
      */
     (void)schedulerRegister("nav", FC_NAV_HZ,
                             SCHEDULER_PRIORITY_REALTIME, navSlot, NULL);
-    (void)schedulerRegister("control", FC_CONTROL_HZ,
+    (void)schedulerRegister("control", s_controlHz,
                             SCHEDULER_PRIORITY_REALTIME, controlSlot, NULL);
     (void)schedulerRegister("serial", FC_SERIAL_HZ, SCHEDULER_PRIORITY_LOW,
                             serialSlot, NULL);

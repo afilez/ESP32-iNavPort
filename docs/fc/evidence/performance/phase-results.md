@@ -19,3 +19,4 @@ after Phase 0 (the pre-Phase-0 77% is wall-clock, not comparable as CPU).
 | 6c | 04577614 | 684352 | 104814 | 42 | 10.5 | 11.4 / 9.2 | IBUS: request-driven telemetry refresh + block read; rx-ibus 10.8->5.8 |
 | 6d | 3ec23cd7 | 683008 | 104814 | 36 | 9.3 | 10.6 / 9.2 | config refactor: params bind to typed fields; deleted per-tick sync/caches; battery 9.4->8.3 (rest is ADC) |
 | 6e | 6dc501a9 | 683088 | 104814 | 30 | 9.3 | 10.4 / 9.3 | ADC: 1 conversion/tick + 20-deep raw ring + calibrate once; battery 8.1->1.4 |
+| 6f | f12a76fc | 683232 | 104814 | 39 | 15.4 | 13.4 / 9.2 | looptime now sets the control task period: default 5000 us = 200 Hz; only the scheduler 1 kHz structural ceiling bounds it (500 Hz showed 1212 late ticks; that is the user's choice) |

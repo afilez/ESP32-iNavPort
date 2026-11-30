@@ -1,0 +1,57 @@
+########## (settle)
+Entering CLI Mode, type 'exit' to return, or 'help'
+
+#
+########## get looptime
+get looptime
+looptime = 5000
+Allowed range: 0 - 9000
+
+
+#
+########## status
+status
+INAV/FC_C6_GY87 8.0.0 2026-01-01 / 00:00:00 (test)
+GCC-test
+System Uptime: 7 seconds
+System load: 39%, cycle time: 3388, PID rate: n/a, RX rate: n/a, System rate: n/a
+Arming disabled flags: 0x00140800
+  WAITING FOR GPS FIX
+  CLI IS ACTIVE
+  NO RC LINK
+
+#
+########## tasks
+tasks
+Task                 Rate  Runs      Overruns  Int(us)  CPU%(1s)  Blk%(1s)
+imu                   250      2134         0      3062  13.9%  9.1%
+sensor-slow            50       415         0     20016  1.0%  0.9%
+nav                   100       854         0     11513  1.6%  0.0%
+control               200      1706         1      5730  15.4%  0.0%
+serial                100       758         0     11009  0.4%  0.0%
+servo-trim             10        84         0    100709  0.0%  0.0%
+battery                50       412         0     20000  1.4%  0.0%
+telemetry             100       756         0     11016  0.2%  0.0%
+rx-ibus              1000      4714         2      1415  3.9%  0.0%
+housekeeping           10        84         0    100000  1.0%  0.0%
+sched_periodic       stack free: 5932 B  priority: 5
+control late ticks: 3
+
+#
+########## tasks
+tasks
+Task                 Rate  Runs      Overruns  Int(us)  CPU%(1s)  Blk%(1s)
+imu                   250      2535         0      4000  13.7%  9.1%
+sensor-slow            50       492         0     20783  1.3%  1.0%
+nav                   100      1015         0     10287  1.6%  0.0%
+control               200      2028         1      5059  15.3%  0.0%
+serial                100       901         0     10860  0.3%  0.0%
+servo-trim             10       100         0    100009  0.0%  0.0%
+battery                50       490         0     22467  1.4%  0.0%
+telemetry             100       899         0     10049  0.2%  0.0%
+rx-ibus              1000      5606         2      2071  3.9%  0.0%
+housekeeping           10       100         0    100156  1.0%  0.1%
+sched_periodic       stack free: 5932 B  priority: 5
+control late ticks: 3
+
+#

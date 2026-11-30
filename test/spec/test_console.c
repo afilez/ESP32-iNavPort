@@ -856,7 +856,7 @@ static void expectedAppendDumpDefaults(void)
     expectedAppendSetLine("servo_pwm_rate", 50);
     expectedAppendSetLine("min_command", 1000);
     expectedAppendSetLine("max_throttle", 1850);
-    expectedAppendSetLine("looptime", 500);
+    expectedAppendSetLine("looptime", 5000);
     expectedAppendSetLine("tz_offset", 0);
     expectedAppendSetLine("tz_automatic_dst", 0);
     expectedAppendSetLine("angle_kp", 262144);
@@ -4196,7 +4196,7 @@ static void test_get_all_parameters(void)
     expectedAppendGetRange("0", "2000");
     expectedAppendParamLine("max_throttle", 1850);
     expectedAppendGetRange("1000", "2000");
-    expectedAppendParamLine("looptime", 500);
+    expectedAppendParamLine("looptime", 5000);
     expectedAppendGetRange("0", "9000");
     expectedAppendParamLine("tz_offset", 0);
     expectedAppendGetRange("-720", "840");
@@ -5028,7 +5028,7 @@ static void test_set_without_argument_lists_settings(void)
     expectedAppendParamLine("servo_pwm_rate", 50);
     expectedAppendParamLine("min_command", 1000);
     expectedAppendParamLine("max_throttle", 1850);
-    expectedAppendParamLine("looptime", 500);
+    expectedAppendParamLine("looptime", 5000);
     expectedAppendParamLine("tz_offset", 0);
     expectedAppendParamLine("tz_automatic_dst", 0);
     expectedAppendParamLine("angle_kp", 262144);
@@ -5237,7 +5237,7 @@ static void test_set_star_lists_full_values(void)
     expectedAppend("servo_pwm_rate = 50 50 498\r\n");
     expectedAppend("min_command = 1000 0 2000\r\n");
     expectedAppend("max_throttle = 1850 1000 2000\r\n");
-    expectedAppend("looptime = 500 0 9000\r\n");
+    expectedAppend("looptime = 5000 0 9000\r\n");
     expectedAppend("tz_offset = 0 -720 840\r\n");
     expectedAppend("tz_automatic_dst = 0 0 2\r\n");
     expectedAppend("angle_kp = 4.000000 0.000000 32767.999985\r\n");
@@ -5854,7 +5854,7 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedAppendSetLine("servo_pwm_rate", 50);
     expectedAppendSetLine("min_command", 1000);
     expectedAppendSetLine("max_throttle", 1850);
-    expectedAppendSetLine("looptime", 500);
+    expectedAppendSetLine("looptime", 5000);
     expectedAppendSetLine("tz_offset", 0);
     expectedAppendSetLine("tz_automatic_dst", 0);
     expectedAppendSetLine("angle_kp", 262144);

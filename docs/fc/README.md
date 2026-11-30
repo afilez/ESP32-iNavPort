@@ -68,7 +68,7 @@ Platform and deployment:
 
 - [../hardware_design.md](../hardware_design.md) — board, pins, port roles.
 - [../esp32s3_supermini_platform.md](../esp32s3_supermini_platform.md) — S3
-  platform (flashed; boots at 240 MHz; `control` 100 Hz; residual `control
+  platform (flashed; boots at 240 MHz; `control` follows `looptime`, default 200 Hz; residual `control
   late ticks`; HIL/peripheral validation pending).
 - [partition-layout.md](partition-layout.md) — flash table, 4 MiB, no OTA.
 - [provisioning.md](provisioning.md) — post-erase bench provisioning.
@@ -110,14 +110,15 @@ cleanup.
 ## 2. Current task and rate table
 
 From [task-scheduling-remediation.md](task-scheduling-remediation.md) §2
-(applied 2026-11-18; `FC_C6_GY87`). The control rate remains 100 Hz.
+(applied 2026-11-18; `FC_C6_GY87`). The control rate follows the `looptime`
+parameter (default 5000 us = 200 Hz).
 
 | Task | Rate | Priority (iNav value) |
 |---|---:|---|
 | `imu` | 250 Hz | REALTIME (18) |
 | `sensor-slow` | 50 Hz | MEDIUM (3) |
 | `nav` | 100 Hz | REALTIME (18) |
-| `control` | 100 Hz | REALTIME (18) |
+| `control` | 200 Hz (`looptime`, default 5000 us) | REALTIME (18) |
 | `serial` | 100 Hz | LOW (1) |
 | `servo-trim` | 10 Hz | LOW (1) |
 | `battery` | 50 Hz | MEDIUM (3) |
