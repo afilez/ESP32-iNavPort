@@ -83,6 +83,74 @@
 #define SYM_WIND_HORIZONTAL 0x86u
 #define SYM_WIND_VERTICAL 0x87u
 #define SYM_KMH 0x90u
+
+/* INAV drivers/osd_symbols.h glyphs used by the battery, speed, altitude,
+ * heading, throttle, attitude and time elements. */
+#define SYM_VOLT 0x1Fu
+#define SYM_AMP  0x6Au
+#define SYM_MAH  0x99u
+#define SYM_AH   0xD3u
+#define SYM_ALT_M   0x76u
+#define SYM_ALT_KM  0x77u
+#define SYM_ALT_FT  0x78u
+#define SYM_ALT_KFT 0x79u
+#define SYM_AIR  0x8Cu
+#define SYM_MS   0x8Fu
+#define SYM_MPH  0x91u
+#define SYM_KT   0x92u
+#define SYM_THR  0x95u
+#define SYM_ON_H  0x9Au
+#define SYM_FLY_H 0x9Bu
+#define SYM_ON_M  0x9Eu
+#define SYM_FLY_M 0x9Fu
+#define SYM_ROLL_LEVEL 0xAEu
+#define SYM_PITCH_UP   0xB0u
+#define SYM_PITCH_DOWN 0xBBu
+#define SYM_HEADING 0x0Cu
+#define SYM_DEGREES 0x0Bu
+#define SYM_RSSI    0x01u
+#define SYM_CLOCK   0xA0u
+#define SYM_GROUND_COURSE 0xDCu
+#define SYM_AZIMUTH 0x05u
+#define SYM_IMU_TEMP 0xC1u
+#define SYM_BARO_TEMP 0xC0u
+#define SYM_TEMP_C  0x97u
+#define SYM_PROFILE 0xCFu
+#define SYM_WATT    0x71u
+#define SYM_KILOWATT 0x73u
+#define SYM_HOME    0x10u
+#define SYM_DIST_M  0x7Au
+#define SYM_DIST_KM 0x7Eu
+#define SYM_DIST_FT 0x7Fu
+#define SYM_DIST_MI 0x80u
+#define SYM_WH      0x6Du
+#define SYM_TOTAL   0x75u
+#define SYM_M       0x82u
+#define SYM_KM      0x83u
+#define SYM_MI      0x84u
+#define SYM_NM      0x85u
+#define SYM_FT      0x74u
+#define SYM_FTS     0x8Du
+#define SYM_GFORCE  0xBCu
+#define SYM_MAX     0xCEu
+#define SYM_ODOMETER 0x168u
+#define SYM_SCALE   0x0Du
+#define SYM_HOME_NEAR 0x0Au
+#define SYM_ARROW_UP   0x13Cu
+#define SYM_ARROW_DOWN 0x144u
+#define SYM_VARIO_UP_2A   0x155u
+#define SYM_VARIO_UP_1A   0x156u
+#define SYM_VARIO_DOWN_1A 0x157u
+#define SYM_VARIO_DOWN_2A 0x158u
+
+/* INAV io/osd.h osd_unit_e, in upstream order. */
+typedef enum {
+    OSD_UNIT_IMPERIAL = 0,
+    OSD_UNIT_METRIC,
+    OSD_UNIT_METRIC_MPH,
+    OSD_UNIT_UK,
+    OSD_UNIT_GA,
+} osdUnit_e;
 #define SYM_ZERO_HALF_TRAILING_DOT 0xA1u
 #define SYM_ZERO_HALF_LEADING_DOT 0xB1u
 
@@ -330,4 +398,14 @@ bool osdLayoutsStorageLoad(const uint8_t *in, size_t length);
 void osdSetLayout(uint8_t layout);
 uint8_t osdGetLayout(void);
 void osdRender(void);
+
+/*
+ * Flight statistics accumulator consumed by the OSD summary elements
+ * (FLYTIME, TRIP_DIST, ODOMETER, WH_DRAWN, GPS/3D_MAX_SPEED).  iNav keeps the
+ * same figures in navigation stats; this board has no persistent stats store,
+ * so they reset at boot.  Call osdStatsUpdate() at a fixed low rate with the
+ * elapsed microseconds; it reads the armed state, position and battery.
+ */
+void osdStatsUpdate(uint32_t dtUs);
+void osdStatsReset(void);
 uint16_t osdCharAt(uint8_t x, uint8_t y);

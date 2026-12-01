@@ -15,16 +15,22 @@
 #include <string.h>
 
 #include "config/feature_map.h"
+#include "config/pg.h"
+#include "control/level_trim.h"
 #include "control/pid.h"
+#include "fc/controlrate_profile.h"
 #include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
 #include "nav/alt_estimator.h"
 #include "nav/nav.h"
+#include "nav/position.h"
+#include "nav/waypoint.h"
 #include "nav/wind_estimator.h"
 #include "rc/failsafe.h"
 #include "platform.h"
 #include "protocol/msp/msp_sensor.h"
 #include "rx/rx.h"
+#include "sensors/battery.h"
 #include "sensors/sensor_bus.h"
 
 osdConfig_t osdConfig;
@@ -60,6 +66,139 @@ extern bool waypointListValid(void) __attribute__((weak));
 extern bool gnssGetFix(gnssFix_t *out) __attribute__((weak));
 extern uint8_t gnssSolutionHwStatus(void) __attribute__((weak));
 extern bool navigationPositionEstimateIsHealthy(void) __attribute__((weak));
+extern q16_t altEstimatorClimbCms(void) __attribute__((weak));
+extern bool altEstimatorClimbValid(void) __attribute__((weak));
+extern bool attitudeGetPreparedImu(imuSample_t *out) __attribute__((weak));
+
+#define OSD_ACCEL_LSB_PER_G 2048
+
+typedef struct {
+    uint32_t flightMs;
+    uint32_t tripCm;
+    int32_t maxGroundCms;
+    int32_t max3dCms;
+    int64_t energyUj;
+    int32_t lastNorthCm;
+    int32_t lastEastCm;
+    bool haveLast;
+} osdStats_t;
+
+static osdStats_t s_osdStats;
+
+static int32_t osdClimbCms(void)
+{
+    if (altEstimatorClimbCms != NULL && altEstimatorClimbValid != NULL &&
+        altEstimatorClimbValid()) {
+        return (int32_t)(altEstimatorClimbCms() >> 16);
+    }
+    return 0;
+}
+
+static int32_t osdGroundSpeedCms(void)
+{
+    gnssFix_t fix;
+
+    if (gnssGetFix != NULL && gnssGetFix(&fix)) {
+        return fix.speedCms;
+    }
+    return 0;
+}
+
+static int32_t osdHomeBearingCdeg(void)
+{
+    const position_t *pos = positionGet();
+
+    if (pos == NULL || !pos->valid) {
+        return -1;
+    }
+    return (int32_t)(atan2f((float)(-pos->eastCm), (float)(-pos->northCm)) *
+                     5729.57795f);
+}
+
+static int32_t osdDistanceToHomeCm(void)
+{
+    uint32_t distanceSqCm2 = 0;
+
+    if (navGetDistanceToHomeSq(&distanceSqCm2)) {
+        return (int32_t)sqrtf((float)distanceSqCm2);
+    }
+    return 0;
+}
+
+static int32_t osdWrap180Cdeg(int32_t cdeg)
+{
+    while (cdeg > 18000) {
+        cdeg -= 36000;
+    }
+    while (cdeg < -18000) {
+        cdeg += 36000;
+    }
+    return cdeg;
+}
+
+void osdStatsReset(void)
+{
+    memset(&s_osdStats, 0, sizeof(s_osdStats));
+}
+
+void osdStatsUpdate(uint32_t dtUs)
+{
+    const position_t *pos = positionGet();
+    bool armed = rcOutputIsArmed != NULL && rcOutputIsArmed();
+    int32_t groundCms = osdGroundSpeedCms();
+    int32_t climbCms = osdClimbCms();
+    int64_t p3 = (int64_t)groundCms * groundCms +
+                 (int64_t)climbCms * climbCms;
+    int32_t speed3d = groundCms;
+
+    if (p3 > (int64_t)groundCms * groundCms) {
+        speed3d = (int32_t)(sqrtf((float)p3) + 0.5f);
+    }
+    if (armed) {
+        s_osdStats.flightMs += dtUs / 1000u;
+        if (groundCms > s_osdStats.maxGroundCms) {
+            s_osdStats.maxGroundCms = groundCms;
+        }
+        if (speed3d > s_osdStats.max3dCms) {
+            s_osdStats.max3dCms = speed3d;
+        }
+    }
+    if (pos != NULL && pos->valid) {
+        if (s_osdStats.haveLast) {
+            int64_t dn = (int64_t)pos->northCm - s_osdStats.lastNorthCm;
+            int64_t de = (int64_t)pos->eastCm - s_osdStats.lastEastCm;
+
+            if (armed) {
+                s_osdStats.tripCm += (uint32_t)(sqrtf((float)(dn * dn + de * de)) + 0.5f);
+            }
+        }
+        s_osdStats.lastNorthCm = pos->northCm;
+        s_osdStats.lastEastCm = pos->eastCm;
+        s_osdStats.haveLast = true;
+    } else {
+        s_osdStats.haveLast = false;
+    }
+    s_osdStats.energyUj +=
+        (int64_t)getBatteryVoltage() * getAmperage() * (int64_t)dtUs / 10000;
+}
+
+static int32_t osdEnergyCentiWh(void)
+{
+    return (int32_t)(s_osdStats.energyUj / 36000);
+}
+
+static int32_t osdGforceCenti(void)
+{
+    imuSample_t imu;
+
+    if (attitudeGetPreparedImu != NULL && attitudeGetPreparedImu(&imu)) {
+        int64_t sum = (int64_t)imu.ax * imu.ax + (int64_t)imu.ay * imu.ay +
+                      (int64_t)imu.az * imu.az;
+
+        return (int32_t)(sqrtf((float)sum) * 100.0f / OSD_ACCEL_LSB_PER_G + 0.5f);
+    }
+    return 0;
+}
 
 static void gridClear(void)
 {
@@ -103,8 +242,12 @@ static void putText(uint8_t x, uint8_t y, const char *text)
  */
 static void drawArtificialHorizon(int32_t rollCdeg, int32_t pitchCdeg)
 {
-    const float roll = (float)rollCdeg * 0.017453292f / 100.0f;
+    float roll = (float)rollCdeg * 0.017453292f / 100.0f;
     const float pitch = (float)pitchCdeg * 0.017453292f / 100.0f;
+
+    if (osdConfig.ahi_reverse_roll) {
+        roll = -roll;
+    }
     const float pitchRadToChar =
         (float)(OSD_AHI_HEIGHT / 2 + 0.5) /
         (OSD_AHI_MAX_PITCH_DEG * 0.017453292f);
@@ -185,23 +328,29 @@ static void renderPidLine(uint8_t x, uint8_t y, const char *label,
                           uint8_t pidIndex)
 {
     pidBank_t bank;
-    char values[20];
+    char field[4];
 
     if (controlGetPidBank == NULL || !controlGetPidBank(&bank)) {
         return;
     }
     putText(x, y, label);
-    snprintf(values, sizeof(values), "%3u%3u%3u%3u",
-             (unsigned)pidGainToWire(bank.pid[pidIndex].P),
-             (unsigned)pidGainToWire(bank.pid[pidIndex].I),
-             (unsigned)pidGainToWire(bank.pid[pidIndex].D),
+    snprintf(field, sizeof(field), "%3u",
+             (unsigned)pidGainToWire(bank.pid[pidIndex].P));
+    putText((uint8_t)(x + 4u), y, field);
+    snprintf(field, sizeof(field), "%3u",
+             (unsigned)pidGainToWire(bank.pid[pidIndex].I));
+    putText((uint8_t)(x + 8u), y, field);
+    snprintf(field, sizeof(field), "%3u",
+             (unsigned)pidGainToWire(bank.pid[pidIndex].D));
+    putText((uint8_t)(x + 12u), y, field);
+    snprintf(field, sizeof(field), "%3u",
              (unsigned)pidGainToWire(bank.pid[pidIndex].FF));
-    putText((uint8_t)(x + 4u), y, values);
+    putText((uint8_t)(x + 16u), y, field);
 }
 
 extern const altEstimate_t *altEstimatorGet(void) __attribute__((weak));
 
-static int32_t baroAltitudeM(void)
+static int32_t baroAltitudeCm(void)
 {
     const altEstimate_t *estimate =
         altEstimatorGet != NULL ? altEstimatorGet() : NULL;
@@ -209,19 +358,81 @@ static int32_t baroAltitudeM(void)
     if (estimate == NULL || !estimate->valid) {
         return 0;
     }
-    return estimate->altitudeCm / 100;
+    return estimate->altitudeCm;
 }
 
-static int32_t airspeedKmh(void)
+static int32_t airspeedCms(void)
 {
     float pressure = mspSensorGetDiffPressure();
-    float speed;
 
     if (pressure <= 0.0f) {
         return 0;
     }
-    speed = sqrtf(2.0f * pressure / 1.225f) * 3.6f;
-    return (int32_t)(speed + 0.5f);
+    return (int32_t)(sqrtf(2.0f * pressure / 1.225f) * 100.0f + 0.5f);
+}
+
+static int32_t osdVelocityToUnit(int32_t velCms)
+{
+    switch (osdConfig.units) {
+    case OSD_UNIT_IMPERIAL:
+    case OSD_UNIT_METRIC_MPH:
+    case OSD_UNIT_UK:
+        return (int32_t)(((int64_t)velCms * 2237) / 100000);
+    case OSD_UNIT_GA:
+        return (int32_t)(((int64_t)velCms * 1944) / 100000);
+    case OSD_UNIT_METRIC:
+    default:
+        return (int32_t)(((int64_t)velCms * 36) / 1000);
+    }
+}
+
+static char osdVelocitySymbol(void)
+{
+    switch (osdConfig.units) {
+    case OSD_UNIT_IMPERIAL:
+    case OSD_UNIT_METRIC_MPH:
+    case OSD_UNIT_UK:
+        return (char)SYM_MPH;
+    case OSD_UNIT_GA:
+        return (char)SYM_KT;
+    case OSD_UNIT_METRIC:
+    default:
+        return (char)SYM_KMH;
+    }
+}
+
+static void osdFormatAltitudeSymbol(char *buff, int32_t altCm)
+{
+    int length;
+
+    if (osdConfig.units == OSD_UNIT_IMPERIAL ||
+        osdConfig.units == OSD_UNIT_UK ||
+        osdConfig.units == OSD_UNIT_GA) {
+        int32_t feet = (int32_t)(((int64_t)altCm * 100) / 3048);
+        int32_t magnitude = feet < 0 ? -feet : feet;
+
+        if (feet >= 1000 || feet <= -1000) {
+            length = snprintf(buff, 12, "%ld.%01ld", (long)(feet / 1000),
+                              (long)((magnitude % 1000) / 100));
+            buff[length] = (char)SYM_ALT_KFT;
+        } else {
+            length = snprintf(buff, 12, "%ld", (long)feet);
+            buff[length] = (char)SYM_ALT_FT;
+        }
+    } else {
+        int32_t meters = altCm / 100;
+        int32_t magnitude = meters < 0 ? -meters : meters;
+
+        if (meters >= 1000 || meters <= -1000) {
+            length = snprintf(buff, 12, "%ld.%01ld", (long)(meters / 1000),
+                              (long)((magnitude % 1000) / 100));
+            buff[length] = (char)SYM_ALT_KM;
+        } else {
+            length = snprintf(buff, 12, "%ld", (long)meters);
+            buff[length] = (char)SYM_ALT_M;
+        }
+    }
+    buff[length + 1] = '\0';
 }
 
 static uint8_t digitCount(int32_t value)
@@ -236,20 +447,20 @@ static uint8_t digitCount(int32_t value)
 }
 
 /*
- * iNav io/osd.c:368-391 metric branch of osdFormatVelocityStr(): a
- * three-character right-aligned field followed by SYM_KMH.
+ * iNav io/osd.c:394-423 osdFormatVelocityStr(): a three-character
+ * right-aligned field followed by the unit glyph for osdConfig.units.
  */
 static void osdFormatVelocityStr(char *buff, int32_t velCms)
 {
-    int32_t kmh = (int32_t)(((int64_t)velCms * 36) / 1000);
+    int32_t value = osdVelocityToUnit(velCms);
     int32_t magnitude;
 
-    if (kmh < -99) {
-        kmh = -99;
-    } else if (kmh > 999) {
-        kmh = 999;
+    if (value < -99) {
+        value = -99;
+    } else if (value > 999) {
+        value = 999;
     }
-    magnitude = kmh < 0 ? -kmh : kmh;
+    magnitude = value < 0 ? -value : value;
 
     buff[0] = ' ';
     buff[1] = ' ';
@@ -264,14 +475,14 @@ static void osdFormatVelocityStr(char *buff, int32_t velCms)
     } else {
         buff[2] = (char)('0' + magnitude);
     }
-    if (kmh < 0) {
+    if (value < 0) {
         if (magnitude >= 10) {
             buff[0] = '-';
         } else {
             buff[1] = '-';
         }
     }
-    buff[3] = (char)SYM_KMH;
+    buff[3] = osdVelocitySymbol();
     buff[4] = '\0';
 }
 
@@ -311,6 +522,48 @@ static void osdFormatCoordinate(char *buff, uint8_t sym, int32_t val)
         buff[total++] = '0';
     }
     buff[coordinateLength] = '\0';
+}
+
+static void osdFormatPlusCode(char *buff, int32_t latE7, int32_t lonE7)
+{
+    static const char alphabet[] = "23456789CFGHJMPQRVWX";
+    double lat = latE7 / 1e7 + 90.0;
+    double lon = lonE7 / 1e7 + 180.0;
+    double latRes = 20.0;
+    double lonRes = 20.0;
+    int i = 0;
+
+    if (lat >= 180.0) {
+        lat = 179.9999999;
+    }
+    if (lon >= 360.0) {
+        lon = 359.9999999;
+    }
+    for (int pair = 0; pair < 5; ++pair) {
+        int latDigit = (int)(lat / latRes);
+        int lonDigit = (int)(lon / lonRes);
+
+        if (latDigit < 0) {
+            latDigit = 0;
+        } else if (latDigit > 19) {
+            latDigit = 19;
+        }
+        if (lonDigit < 0) {
+            lonDigit = 0;
+        } else if (lonDigit > 19) {
+            lonDigit = 19;
+        }
+        buff[i++] = alphabet[latDigit];
+        buff[i++] = alphabet[lonDigit];
+        lat -= latDigit * latRes;
+        lon -= lonDigit * lonRes;
+        latRes /= 20.0;
+        lonRes /= 20.0;
+        if (i == 8) {
+            buff[i++] = '+';
+        }
+    }
+    buff[i] = '\0';
 }
 
 /*
@@ -420,11 +673,33 @@ static void osdFormatCentiNumber(char *buff, int32_t centivalue,
  * SYM_KMH: three characters, the last integer digit carries the trailing-dot
  * glyph, then the available decimals.
  */
-static void formatWindSpeed(uint8_t x, uint8_t y, int32_t centiValue)
+static void formatWindSpeed(uint8_t x, uint8_t y, int32_t valueCms)
 {
+    int32_t centiValue;
+    char suffix;
     char buff[6];
-    int32_t integerPart = centiValue / 100;
-    int32_t millis = (centiValue % 100) * 10;
+    int32_t integerPart;
+    int32_t millis;
+
+    switch (osdConfig.units) {
+    case OSD_UNIT_IMPERIAL:
+    case OSD_UNIT_METRIC_MPH:
+    case OSD_UNIT_UK:
+        centiValue = (int32_t)(((int64_t)valueCms * 2237) / 1000);
+        suffix = (char)SYM_MPH;
+        break;
+    case OSD_UNIT_GA:
+        centiValue = (int32_t)(((int64_t)valueCms * 1944) / 1000);
+        suffix = (char)SYM_KT;
+        break;
+    case OSD_UNIT_METRIC:
+    default:
+        centiValue = (int32_t)(((int64_t)valueCms * 36) / 10);
+        suffix = (char)SYM_KMH;
+        break;
+    }
+    integerPart = centiValue / 100;
+    millis = (centiValue % 100) * 10;
     uint8_t digits = digitCount(integerPart);
     int remaining = 3 - (int)digits;
     int decimals = remaining < 2 ? remaining : 2;
@@ -478,7 +753,7 @@ static void formatWindSpeed(uint8_t x, uint8_t y, int32_t centiValue)
         ptr += decimals;
     }
 
-    buff[ptr++] = (char)SYM_KMH;
+    buff[ptr++] = suffix;
     buff[ptr] = '\0';
     putText(x, y, buff);
 }
@@ -503,8 +778,7 @@ static void renderWindHorizontal(uint8_t x, uint8_t y, int32_t yawCdeg)
     putChar(x, y, SYM_WIND_HORIZONTAL);
     putChar((uint8_t)(x + 1u), y,
             (uint16_t)(SYM_DECORATION + (direction * 2 / 90)));
-    formatWindSpeed((uint8_t)(x + 2u), y,
-                    (int32_t)((int64_t)(speedQ16 / Q16_ONE) * 36 / 10));
+    formatWindSpeed((uint8_t)(x + 2u), y, (int32_t)(speedQ16 / Q16_ONE));
 }
 
 static void renderWindVertical(uint8_t x, uint8_t y)
@@ -523,8 +797,7 @@ static void renderWindVertical(uint8_t x, uint8_t y)
     putChar(x, y, SYM_WIND_VERTICAL);
     putChar((uint8_t)(x + 1u), y,
             down ? SYM_AH_DECORATION_DOWN : SYM_AH_DECORATION_UP);
-    formatWindSpeed((uint8_t)(x + 2u), y,
-                    (int32_t)((int64_t)(vertical / Q16_ONE) * 36 / 10));
+    formatWindSpeed((uint8_t)(x + 2u), y, (int32_t)(vertical / Q16_ONE));
 }
 
 /*
@@ -785,6 +1058,96 @@ static void osdFormatMessage(char *buff, size_t size, const char *message)
     buff[size] = '\0';
 }
 
+/* iNav io/osd.c:1586 osdDisplayAdjustableDecimalValue(): label then a
+ * centi-number at label+2. */
+static void putLabeledCenti(uint8_t x, uint8_t y, const char *label,
+                            int32_t centivalue, int maxDecimals, int length)
+{
+    char value[8];
+
+    osdFormatCentiNumber(value, centivalue, 0u, maxDecimals, 0, length, false);
+    putText(x, y, label);
+    putText((uint8_t)(x + strlen(label) + 1u), y, value);
+}
+
+/* iNav io/osd.c:1550 osdDisplayNavPIDValues(): P/I/D at +4/+8/+12. */
+static void renderNavPidLine(uint8_t x, uint8_t y, const char *label,
+                             uint8_t pidIndex)
+{
+    pidBank_t bank;
+    char field[4];
+
+    if (controlGetPidBank == NULL || !controlGetPidBank(&bank)) {
+        return;
+    }
+    putText(x, y, label);
+    snprintf(field, sizeof(field), "%3u",
+             (unsigned)pidGainToWire(bank.pid[pidIndex].P));
+    putText((uint8_t)(x + 4u), y, field);
+    snprintf(field, sizeof(field), "%3u",
+             (unsigned)pidGainToWire(bank.pid[pidIndex].I));
+    putText((uint8_t)(x + 8u), y, field);
+    snprintf(field, sizeof(field), "%3u",
+             (unsigned)pidGainToWire(bank.pid[pidIndex].D));
+    putText((uint8_t)(x + 12u), y, field);
+}
+
+/* iNav io/osd.c:262 osdFormatDistanceSymbol() with the unit system. */
+static void osdFormatDistanceSymbol(char *buff, int32_t distCm)
+{
+    int length;
+    int32_t magnitude;
+
+    if (osdConfig.units == OSD_UNIT_IMPERIAL || osdConfig.units == OSD_UNIT_UK) {
+        int32_t feet = (int32_t)(((int64_t)distCm * 100) / 3048);
+
+        magnitude = feet < 0 ? -feet : feet;
+        if (feet >= 5280 || feet <= -5280) {
+            length = snprintf(buff, 12, "%ld.%01ld", (long)(feet / 5280),
+                              (long)((magnitude % 5280) * 10 / 5280));
+            buff[length] = (char)SYM_DIST_MI;
+        } else {
+            length = snprintf(buff, 12, "%ld", (long)feet);
+            buff[length] = (char)SYM_DIST_FT;
+        }
+    } else {
+        int32_t meters = distCm / 100;
+
+        magnitude = meters < 0 ? -meters : meters;
+        if (meters >= 1000 || meters <= -1000) {
+            length = snprintf(buff, 12, "%ld.%01ld", (long)(meters / 1000),
+                              (long)((magnitude % 1000) / 100));
+            buff[length] = (char)SYM_DIST_KM;
+        } else {
+            length = snprintf(buff, 12, "%ld", (long)meters);
+            buff[length] = (char)SYM_DIST_M;
+        }
+    }
+    buff[length + 1] = '\0';
+}
+
+/* iNav io/osd.c osdDisplayTemperature(): symbol at x, integer C at x+1. */
+static void renderTemperature(uint8_t x, uint8_t y, uint16_t symbol,
+                              bool valid, int16_t tempCentiC)
+{
+    char value[6];
+
+    putChar(x, y, symbol);
+    if (valid) {
+        int temperature = tempCentiC / 100;
+
+        if (osdConfig.units == OSD_UNIT_IMPERIAL) {
+            temperature = temperature * 9 / 5 + 32;
+        }
+        snprintf(value, sizeof(value), "%3d", temperature);
+    } else {
+        strcpy(value, "---");
+    }
+    value[3] = (char)SYM_TEMP_C;
+    value[4] = '\0';
+    putText((uint8_t)(x + 1u), y, value);
+}
+
 static void renderItem(uint8_t item, int32_t rollCdeg, int32_t pitchCdeg,
                        int32_t yawCdeg, bool attValid)
 {
@@ -801,28 +1164,71 @@ static void renderItem(uint8_t item, int32_t rollCdeg, int32_t pitchCdeg,
 
     switch (item) {
     case OSD_ALTITUDE:
-        snprintf(buf, sizeof(buf), "%5ldm", (long)baroAltitudeM());
+        osdFormatAltitudeSymbol(buf, baroAltitudeCm());
         putText(x, y, buf);
         break;
-    case OSD_MAIN_BATT_VOLTAGE:
-        putText(x, y, "  0.0V");
-        break;
-    case OSD_RSSI_VALUE:
-        snprintf(buf, sizeof(buf), "RSSI %3u",
-                 (unsigned)rxGetRuntimeState()->linkQuality);
+    case OSD_MAIN_BATT_VOLTAGE: {
+        uint8_t decimals = osdConfig.main_voltage_decimals;
+        uint8_t digits;
+
+        if (decimals < 1u || decimals > 2u) {
+            decimals = 1u;
+        }
+        digits = (uint8_t)(2u + decimals);
+        osdFormatCentiNumber(buf, (int32_t)getBatteryVoltage(), 0u, decimals,
+                             0, digits, false);
+        buf[digits] = (char)SYM_VOLT;
+        buf[digits + 1u] = '\0';
         putText(x, y, buf);
         break;
-    case OSD_THROTTLE_POS:
-        snprintf(buf, sizeof(buf), "THR %3u%%",
-                 (unsigned)((rxGetChannelValue(RC_CHANNEL_THROTTLE) - 1000u) / 10u));
+    }
+    case OSD_RSSI_VALUE: {
+        uint16_t rssi = rxGetRuntimeState()->linkQuality;
+
+        if (rssi > 99u) {
+            rssi = 99u;
+        }
+        buf[0] = (char)SYM_RSSI;
+        snprintf(buf + 1, sizeof(buf) - 1, "%2u", (unsigned)rssi);
         putText(x, y, buf);
         break;
+    }
+    case OSD_THROTTLE_POS: {
+        int throttle = ((int)rxGetChannelValue(RC_CHANNEL_THROTTLE) - 1000) / 10;
+
+        if (throttle < 0) {
+            throttle = 0;
+        } else if (throttle > 100) {
+            throttle = 100;
+        }
+        buf[0] = (char)SYM_THR;
+        if (!osdArmed()) {
+            strcpy(buf + 1, "DARM");
+        } else if (throttle <= 0) {
+            strcpy(buf + 1, "STOP");
+        } else {
+            buf[1] = (char)SYM_BLANK;
+            snprintf(buf + 2, sizeof(buf) - 2, "%3d", throttle);
+        }
+        putText(x, y, buf);
+        break;
+    }
     case OSD_CURRENT_DRAW:
-        putText(x, y, "  0.00A");
+        osdFormatCentiNumber(buf, (int32_t)getAmperage(), 0u, 2, 0, 3, false);
+        buf[3] = (char)SYM_AMP;
+        buf[4] = '\0';
+        putText(x, y, buf);
         break;
-    case OSD_MAH_DRAWN:
-        putText(x, y, "    0mAh");
+    case OSD_MAH_DRAWN: {
+        int length = snprintf(buf, sizeof(buf), "%ld", (long)getMAhDrawn());
+
+        if (length >= 0 && length < (int)sizeof(buf) - 1) {
+            buf[length] = (char)SYM_MAH;
+            buf[length + 1] = '\0';
+        }
+        putText(x, y, buf);
         break;
+    }
     case OSD_ONTIME_FLYTIME: {
         uint32_t seconds = platformMillis() / 1000u;
 
@@ -835,25 +1241,43 @@ static void renderItem(uint8_t item, int32_t rollCdeg, int32_t pitchCdeg,
         putText(x, y, osdFlightModeString());
         break;
     case OSD_ATTITUDE_ROLL:
-        snprintf(buf, sizeof(buf), "ROLL %4.1f", (double)rollCdeg / 100.0);
+        buf[0] = (char)SYM_ROLL_LEVEL;
+        if (rollCdeg >= 10 || rollCdeg <= -10) {
+            buf[0] = (char)((uint8_t)SYM_ROLL_LEVEL + (rollCdeg < 0 ? -1 : 1));
+        }
+        osdFormatCentiNumber(buf + 1, rollCdeg < 0 ? -rollCdeg : rollCdeg,
+                             0u, 1, 0, 3, false);
         putText(x, y, buf);
         break;
     case OSD_ATTITUDE_PITCH:
-        snprintf(buf, sizeof(buf), "PITCH %4.1f", (double)pitchCdeg / 100.0);
+        if (pitchCdeg >= 10) {
+            buf[0] = (char)SYM_PITCH_DOWN;
+        } else if (pitchCdeg <= -10) {
+            buf[0] = (char)SYM_PITCH_UP;
+        } else {
+            buf[0] = 'P';
+        }
+        osdFormatCentiNumber(buf + 1, pitchCdeg < 0 ? -pitchCdeg : pitchCdeg,
+                             0u, 1, 0, 3, false);
         putText(x, y, buf);
         break;
     case OSD_HEADING: {
-        int32_t heading = (yawCdeg / 100) % 360;
-
-        if (heading < 0) {
-            heading += 360;
-        }
+        buf[0] = (char)SYM_HEADING;
         if (attValid) {
-            snprintf(buf, sizeof(buf), "HDG %3ld", (long)heading);
-            putText(x, y, buf);
+            int32_t heading = (yawCdeg / 100) % 360;
+
+            if (heading < 0) {
+                heading += 360;
+            }
+            snprintf(buf + 1, sizeof(buf) - 1u, "%3d", (int)heading);
         } else {
-            putText(x, y, "HDG ---");
+            buf[1] = '-';
+            buf[2] = '-';
+            buf[3] = '-';
         }
+        buf[4] = (char)SYM_DEGREES;
+        buf[5] = '\0';
+        putText(x, y, buf);
         break;
     }
     case OSD_HEADING_GRAPH:
@@ -864,7 +1288,12 @@ static void renderItem(uint8_t item, int32_t rollCdeg, int32_t pitchCdeg,
         }
         break;
     case OSD_AIR_SPEED:
-        snprintf(buf, sizeof(buf), "AS %3ldkm/h", (long)airspeedKmh());
+        buf[0] = (char)SYM_AIR;
+        if (mspSensorIsValid()) {
+            osdFormatVelocityStr(buf + 1, airspeedCms());
+        } else {
+            strcpy(buf + 1, "  X!");
+        }
         putText(x, y, buf);
         break;
     case OSD_GPS_SATS: {
@@ -976,6 +1405,644 @@ static void renderItem(uint8_t item, int32_t rollCdeg, int32_t pitchCdeg,
     case OSD_V_DIST_TO_FENCE:
         putText(x, y, "FD ---");
         break;
+    case OSD_ONTIME: {
+        uint32_t seconds = platformMillis() / 1000u;
+        uint32_t value = seconds;
+        char sym = (char)SYM_ON_M;
+
+        if (seconds > 99u * 60u + 59u) {
+            sym = (char)SYM_ON_H;
+            value = seconds / 60u;
+        }
+        snprintf(buf, sizeof(buf), "%c%02lu:%02lu", sym,
+                 (unsigned long)(value / 60u), (unsigned long)(value % 60u));
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_POWER: {
+        int32_t watts = (int32_t)((int32_t)getBatteryVoltage() *
+                                  (int32_t)getAmperage() / 10000);
+        int length;
+
+        if (watts >= 1000 || watts <= -1000) {
+            length = snprintf(buf, sizeof(buf), "%ld.%01ld", (long)(watts / 1000),
+                              (long)(((watts < 0 ? -watts : watts) % 1000) / 100));
+            buf[length] = (char)SYM_KILOWATT;
+        } else {
+            length = snprintf(buf, sizeof(buf), "%ld", (long)watts);
+            buf[length] = (char)SYM_WATT;
+        }
+        buf[length + 1] = '\0';
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_MAIN_BATT_CELL_VOLTAGE:
+        osdFormatCentiNumber(buf, (int32_t)getBatteryAverageCellVoltage(),
+                             0u, 2, 0, 3, false);
+        buf[3] = (char)SYM_VOLT;
+        buf[4] = '\0';
+        putText(x, y, buf);
+        break;
+    case OSD_BATTERY_REMAINING_CAPACITY:
+        snprintf(buf, sizeof(buf), "%5lu",
+                 (unsigned long)getBatteryRemainingCapacity());
+        buf[5] = (char)SYM_MAH;
+        buf[6] = '\0';
+        putText(x, y, buf);
+        break;
+    case OSD_BATTERY_REMAINING_PERCENT: {
+        const batteryProfile_t *profile = currentBatteryProfile();
+        int percent = 0;
+
+        if (profile != NULL && profile->capacity.value != 0u) {
+            percent = (int)(getBatteryRemainingCapacity() * 100u /
+                            profile->capacity.value);
+        }
+        snprintf(buf, sizeof(buf), "%3d%%", percent);
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_ACTIVE_PROFILE:
+        snprintf(buf, sizeof(buf), "%c%u", (char)SYM_PROFILE,
+                 (unsigned)(systemConfig.current_profile_index + 1u));
+        putText(x, y, buf);
+        break;
+    case OSD_RC_EXPO:
+        putLabeledCenti(x, y, "EXP",
+                        (int32_t)controlRateProfileActive()->stabilized.rcExpo8 * 100, 0, 3);
+        break;
+    case OSD_RC_YAW_EXPO:
+        putLabeledCenti(x, y, "YEX",
+                        (int32_t)controlRateProfileActive()->stabilized.rcYawExpo8 * 100, 0, 3);
+        break;
+    case OSD_THROTTLE_EXPO:
+        putLabeledCenti(x, y, "TEX",
+                        (int32_t)controlRateProfileActive()->throttle.rcExpo8 * 100, 0, 3);
+        break;
+    case OSD_PITCH_RATE:
+        putLabeledCenti(x, y, "SPR",
+                        (int32_t)controlRateProfileActive()->stabilized.rates[1] * 100, 0, 3);
+        break;
+    case OSD_ROLL_RATE:
+        putLabeledCenti(x, y, "SRR",
+                        (int32_t)controlRateProfileActive()->stabilized.rates[0] * 100, 0, 3);
+        break;
+    case OSD_YAW_RATE:
+        putLabeledCenti(x, y, "SYR",
+                        (int32_t)controlRateProfileActive()->stabilized.rates[2] * 100, 0, 3);
+        break;
+    case OSD_MANUAL_RC_EXPO:
+        putLabeledCenti(x, y, "MEX",
+                        (int32_t)controlRateProfileActive()->manual.rcExpo8 * 100, 0, 3);
+        break;
+    case OSD_MANUAL_RC_YAW_EXPO:
+        putLabeledCenti(x, y, "MYX",
+                        (int32_t)controlRateProfileActive()->manual.rcYawExpo8 * 100, 0, 3);
+        break;
+    case OSD_MANUAL_PITCH_RATE:
+        putLabeledCenti(x, y, "MPR",
+                        (int32_t)controlRateProfileActive()->manual.rates[1] * 100, 0, 3);
+        break;
+    case OSD_MANUAL_ROLL_RATE:
+        putLabeledCenti(x, y, "MRR",
+                        (int32_t)controlRateProfileActive()->manual.rates[0] * 100, 0, 3);
+        break;
+    case OSD_MANUAL_YAW_RATE:
+        putLabeledCenti(x, y, "MYR",
+                        (int32_t)controlRateProfileActive()->manual.rates[2] * 100, 0, 3);
+        break;
+    case OSD_LEVEL_PIDS:
+        renderNavPidLine(x, y, "LEV", PID_LEVEL);
+        break;
+    case OSD_POS_XY_PIDS:
+        renderNavPidLine(x, y, "PXY", PID_POS_XY);
+        break;
+    case OSD_POS_Z_PIDS:
+        renderNavPidLine(x, y, "PZ", PID_POS_Z);
+        break;
+    case OSD_VEL_XY_PIDS:
+        renderNavPidLine(x, y, "VXY", PID_VEL_XY);
+        break;
+    case OSD_VEL_Z_PIDS:
+        renderNavPidLine(x, y, "VZ", PID_VEL_Z);
+        break;
+    case OSD_HEADING_P: {
+        pidBank_t bank;
+
+        if (controlGetPidBank != NULL && controlGetPidBank(&bank)) {
+            putLabeledCenti(x, y, "HP",
+                            (int32_t)pidGainToWire(bank.pid[PID_HEADING].P) * 100, 0, 3);
+        }
+        break;
+    }
+    case OSD_FW_LEVEL_TRIM:
+        putLabeledCenti(x, y, "LEVEL", levelTrimGetDecidegrees() * 10, 1, 3);
+        break;
+    case OSD_HOME_DIST: {
+        uint32_t distanceSqCm2 = 0;
+        int32_t distanceCm = 0;
+
+        if (navGetDistanceToHomeSq(&distanceSqCm2)) {
+            distanceCm = (int32_t)sqrtf((float)distanceSqCm2);
+        }
+        buf[0] = (char)SYM_HOME;
+        osdFormatDistanceSymbol(buf + 1, distanceCm);
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_RTC_TIME: {
+        gnssFix_t fix;
+
+        buf[0] = (char)SYM_CLOCK;
+        if (gnssGetFix != NULL && gnssGetFix(&fix) && fix.validTime) {
+            snprintf(buf + 1, sizeof(buf) - 1, "%02u:%02u:%02u",
+                     (unsigned)fix.hour, (unsigned)fix.minute,
+                     (unsigned)fix.second);
+        } else {
+            strcpy(buf + 1, "--:--:--");
+        }
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_GROUND_COURSE: {
+        const position_t *pos = positionGet();
+
+        buf[0] = (char)SYM_GROUND_COURSE;
+        if (pos != NULL && pos->valid) {
+            int32_t course = pos->headingCdeg / 100;
+
+            if (course < 0) {
+                course += 360;
+            }
+            snprintf(buf + 1, sizeof(buf) - 1u, "%3d", (int)course);
+        } else {
+            buf[1] = '-';
+            buf[2] = '-';
+            buf[3] = '-';
+        }
+        buf[4] = (char)SYM_DEGREES;
+        buf[5] = '\0';
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_AZIMUTH: {
+        const position_t *pos = positionGet();
+
+        buf[0] = (char)SYM_AZIMUTH;
+        if (pos != NULL && pos->valid) {
+            float bearing = atan2f((float)(-pos->eastCm), (float)(-pos->northCm));
+            int32_t deg = (int32_t)(bearing * 57.29578f + 0.5f) % 360;
+
+            if (deg < 0) {
+                deg += 360;
+            }
+            deg = (deg >= 180) ? deg - 180 : deg + 180;
+            snprintf(buf + 1, sizeof(buf) - 1u, "%3d", (int)deg);
+        } else {
+            buf[1] = '-';
+            buf[2] = '-';
+            buf[3] = '-';
+        }
+        buf[4] = (char)SYM_DEGREES;
+        buf[5] = '\0';
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_IMU_TEMPERATURE: {
+        imuSample_t imu;
+        bool valid = sensorBusGetImu(&imu);
+
+        renderTemperature(x, y, SYM_IMU_TEMP, valid,
+                          valid ? imu.tempCentiC : 0);
+        break;
+    }
+    case OSD_BARO_TEMPERATURE: {
+        baroSample_t baro;
+        bool valid = sensorBusGetBaro(&baro);
+
+        renderTemperature(x, y, SYM_BARO_TEMP, valid,
+                          valid ? baro.temperatureCentiC : 0);
+        break;
+    }
+    case OSD_ALTITUDE_MSL: {
+        gnssFix_t fix;
+        int32_t altCm = 0;
+
+        if (gnssGetFix != NULL && gnssGetFix(&fix) && fix.valid) {
+            altCm = fix.altMm / 10;
+        }
+        osdFormatAltitudeSymbol(buf, altCm);
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_VARIO: {
+        int32_t climb = osdClimbCms();
+        uint16_t sym = SYM_BLANK;
+
+        if (climb > 150) {
+            sym = SYM_VARIO_UP_2A;
+        } else if (climb > 50) {
+            sym = SYM_VARIO_UP_1A;
+        } else if (climb < -150) {
+            sym = SYM_VARIO_DOWN_2A;
+        } else if (climb < -50) {
+            sym = SYM_VARIO_DOWN_1A;
+        }
+        putChar(x, y, sym);
+        break;
+    }
+    case OSD_VARIO_NUM: {
+        int32_t climb = osdClimbCms();
+        int32_t magnitude = climb < 0 ? -climb : climb;
+
+        snprintf(buf, sizeof(buf), "%s%ld.%01ld", climb < 0 ? "-" : " ",
+                 (long)(magnitude / 100), (long)((magnitude % 100) / 10));
+        buf[strlen(buf)] = (char)SYM_MS;
+        buf[strlen(buf) + 1] = '\0';
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_3D_SPEED:
+    case OSD_3D_MAX_SPEED: {
+        int32_t speed;
+        int32_t climb = osdClimbCms();
+        int32_t ground = osdGroundSpeedCms();
+
+        if (item == OSD_3D_MAX_SPEED) {
+            speed = s_osdStats.max3dCms;
+        } else {
+            speed = (int32_t)(sqrtf((float)ground * ground +
+                                    (float)climb * climb) + 0.5f);
+        }
+        osdFormatVelocityStr(buf, speed);
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_GPS_MAX_SPEED:
+        osdFormatVelocityStr(buf, s_osdStats.maxGroundCms);
+        putText(x, y, buf);
+        break;
+    case OSD_AIR_MAX_SPEED:
+        buf[0] = (char)SYM_MAX;
+        buf[1] = (char)SYM_AIR;
+        if (mspSensorIsValid()) {
+            osdFormatVelocityStr(buf + 2, airspeedCms());
+        } else {
+            strcpy(buf + 2, "---");
+        }
+        putText(x, y, buf);
+        break;
+    case OSD_GFORCE:
+        buf[0] = (char)SYM_GFORCE;
+        osdFormatCentiNumber(buf + 1, osdGforceCenti(), 0u, 2, 0, 3, false);
+        putText(x, y, buf);
+        break;
+    case OSD_GFORCE_X:
+    case OSD_GFORCE_Y:
+    case OSD_GFORCE_Z: {
+        imuSample_t imu;
+        int32_t centi = 0;
+
+        if (attitudeGetPreparedImu != NULL && attitudeGetPreparedImu(&imu)) {
+            int16_t axis = imu.az;
+
+            if (item == OSD_GFORCE_X) {
+                axis = imu.ax;
+            } else if (item == OSD_GFORCE_Y) {
+                axis = imu.ay;
+            }
+            centi = (int32_t)axis * 100 / OSD_ACCEL_LSB_PER_G;
+        }
+        buf[0] = (char)SYM_GFORCE;
+        if (centi < 0) {
+            buf[1] = '-';
+            osdFormatCentiNumber(buf + 2, -centi, 0u, 1, 0, 3, false);
+        } else {
+            buf[1] = ' ';
+            osdFormatCentiNumber(buf + 2, centi, 0u, 1, 0, 3, false);
+        }
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_FLYTIME: {
+        uint32_t seconds = s_osdStats.flightMs / 1000u;
+        uint32_t value = seconds;
+        char sym = (char)SYM_FLY_M;
+
+        if (seconds > 99u * 60u + 59u) {
+            sym = (char)SYM_FLY_H;
+            value = seconds / 60u;
+        }
+        snprintf(buf, sizeof(buf), "%c%02lu:%02lu", sym,
+                 (unsigned long)(value / 60u), (unsigned long)(value % 60u));
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_TRIP_DIST:
+        buf[0] = (char)SYM_TOTAL;
+        osdFormatDistanceSymbol(buf + 1, (int32_t)s_osdStats.tripCm);
+        putText(x, y, buf);
+        break;
+    case OSD_ODOMETER:
+        putChar(x, y, SYM_ODOMETER);
+        osdFormatDistanceSymbol(buf, (int32_t)s_osdStats.tripCm);
+        putText((uint8_t)(x + 1u), y, buf);
+        break;
+    case OSD_WH_DRAWN:
+        osdFormatCentiNumber(buf, osdEnergyCentiWh(), 0u, 2, 0, 3, false);
+        buf[strlen(buf)] = (char)SYM_WH;
+        buf[strlen(buf) + 1] = '\0';
+        putText(x, y, buf);
+        break;
+    case OSD_EFFICIENCY_MAH_PER_KM: {
+        int32_t gs = osdGroundSpeedCms();
+        int32_t ca = getAmperage();
+        int32_t centi = 0;
+
+        if (gs > 100 && ca > 0) {
+            centi = (int32_t)((int64_t)ca * 27778 / gs);
+        }
+        osdFormatCentiNumber(buf, centi, 0u, 2, 0, 3, false);
+        buf[strlen(buf)] = (char)SYM_MAH;
+        buf[strlen(buf) + 1] = '\0';
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_EFFICIENCY_WH_PER_KM: {
+        int32_t gs = osdGroundSpeedCms();
+        int32_t centi = 0;
+
+        if (gs > 100 && getAmperage() > 0) {
+            float powerW = (float)getBatteryVoltage() * getAmperage() / 10000.0f;
+            float whPerKm = powerW * 100.0f / (float)gs * 0.27778f;
+
+            centi = (int32_t)(whPerKm * 100.0f + 0.5f);
+        }
+        osdFormatCentiNumber(buf, centi, 0u, 2, 0, 3, false);
+        buf[strlen(buf)] = (char)SYM_WH;
+        buf[strlen(buf) + 1] = '\0';
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_HOME_DIR: {
+        int32_t bearing = osdHomeBearingCdeg();
+
+        if (bearing < 0) {
+            putChar(x, y, osdArmed() ? '-' : SYM_ARROW_UP);
+        } else if (osdDistanceToHomeCm() < 500) {
+            putChar(x, y, SYM_HOME_NEAR);
+        } else {
+            int32_t rel = osdWrap180Cdeg(bearing - yawCdeg);
+
+            if (rel < 0) {
+                rel += 36000;
+            }
+            putChar(x, y, (uint16_t)(SYM_ARROW_UP + ((rel + 2250) / 4500) % 8));
+        }
+        break;
+    }
+    case OSD_HOME_HEADING_ERROR: {
+        int32_t bearing = osdHomeBearingCdeg();
+
+        buf[0] = (char)SYM_HOME;
+        buf[1] = (char)SYM_HEADING;
+        if (bearing >= 0 && attValid) {
+            snprintf(buf + 2, sizeof(buf) - 2u, "%4d",
+                     (int)(osdWrap180Cdeg(bearing - yawCdeg) / 100));
+        } else {
+            strcpy(buf + 2, "----");
+        }
+        buf[6] = (char)SYM_DEGREES;
+        buf[7] = '\0';
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_GLIDESLOPE: {
+        int32_t distanceCm = osdDistanceToHomeCm();
+        int32_t altCm = baroAltitudeCm();
+
+        if (distanceCm > 0) {
+            int32_t deg = (int32_t)(atan2f((float)altCm, (float)distanceCm) *
+                                    57.29578f + 0.5f);
+
+            snprintf(buf, 4, "%3d", (int)deg);
+            buf[3] = (char)SYM_DEGREES;
+            buf[4] = '\0';
+        } else {
+            strcpy(buf, "---");
+        }
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_REMAINING_DISTANCE_BEFORE_RTH: {
+        int32_t distanceCm = osdDistanceToHomeCm();
+
+        buf[0] = (char)SYM_HOME;
+        osdFormatDistanceSymbol(buf + 1, distanceCm);
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_REMAINING_FLIGHT_TIME_BEFORE_RTH: {
+        uint32_t remaining = getBatteryRemainingCapacity();
+        int32_t ca = getAmperage();
+
+        if (!osdArmed() || ca <= 0 || remaining == 0u) {
+            strcpy(buf, "--:--");
+        } else {
+            uint32_t seconds = (uint32_t)((int64_t)remaining * 360 / ca);
+
+            if (seconds > 99u * 60u + 59u) {
+                seconds = 99u * 60u + 59u;
+            }
+            snprintf(buf, sizeof(buf), "%02lu:%02lu",
+                     (unsigned long)(seconds / 60u),
+                     (unsigned long)(seconds % 60u));
+        }
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_GLIDE_TIME_REMAINING: {
+        int32_t altCm = baroAltitudeCm();
+        int32_t climb = osdClimbCms();
+
+        if (altCm > 0 && climb < 0) {
+            uint32_t seconds = (uint32_t)(altCm / -climb);
+
+            if (seconds > 99u * 60u + 59u) {
+                seconds = 99u * 60u + 59u;
+            }
+            snprintf(buf, sizeof(buf), "%02lu:%02lu",
+                     (unsigned long)(seconds / 60u),
+                     (unsigned long)(seconds % 60u));
+        } else {
+            strcpy(buf, "--:--");
+        }
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_GLIDE_RANGE: {
+        int32_t altCm = baroAltitudeCm();
+        int32_t climb = osdClimbCms();
+        int32_t rangeCm = 0;
+
+        if (altCm > 0 && climb < 0) {
+            rangeCm = altCm / -climb * osdGroundSpeedCms();
+        }
+        osdFormatDistanceSymbol(buf, rangeCm);
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_CLIMB_EFFICIENCY: {
+        int32_t climb = osdClimbCms();
+        int32_t centi = 0;
+
+        if (climb > 100) {
+            centi = (int32_t)((int64_t)getAmperage() * 100 / climb);
+        }
+        osdFormatCentiNumber(buf, centi, 0u, 1, 0, 3, false);
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_CRSF_LQ: {
+        uint8_t lq = rxGetRuntimeState()->linkQuality;
+
+        snprintf(buf, sizeof(buf), "LQ%3u%%", (unsigned)lq);
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_CRSF_RSSI_DBM:
+    case OSD_CRSF_SNR_DB:
+    case OSD_CRSF_TX_POWER:
+        strcpy(buf, "---");
+        putText(x, y, buf);
+        break;
+    case OSD_RC_SOURCE:
+        putText(x, y, "STD");
+        break;
+    case OSD_VERSION:
+        putText(x, y, "INAV 8.0.0");
+        break;
+    case OSD_BOARD_ALIGN_ROLL:
+        putLabeledCenti(x, y, "ARL", boardAlignment.rollDeciDegrees * 10, 1, 3);
+        break;
+    case OSD_BOARD_ALIGN_PITCH:
+        putLabeledCenti(x, y, "ARP", boardAlignment.pitchDeciDegrees * 10, 1, 3);
+        break;
+    case OSD_TPA:
+        putLabeledCenti(x, y, "TPA",
+                        (int32_t)controlRateProfileActive()->throttle.dynPID, 0, 3);
+        break;
+    case OSD_TPA_TIME_CONSTANT:
+        putLabeledCenti(x, y, "TTC",
+                        (int32_t)controlRateProfileActive()->throttle.fixedWingTauMs,
+                        0, 4);
+        break;
+    case OSD_SAG_COMPENSATED_MAIN_BATT_VOLTAGE: {
+        uint8_t decimals = osdConfig.main_voltage_decimals;
+        uint8_t digits;
+
+        if (decimals < 1u || decimals > 2u) {
+            decimals = 1u;
+        }
+        digits = (uint8_t)(2u + decimals);
+        osdFormatCentiNumber(buf, (int32_t)getBatteryVoltage(), 0u, decimals,
+                             0, digits, false);
+        buf[digits] = (char)SYM_VOLT;
+        buf[digits + 1u] = '\0';
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_MAIN_BATT_SAG_COMPENSATED_CELL_VOLTAGE:
+        osdFormatCentiNumber(buf, (int32_t)getBatteryAverageCellVoltage(),
+                             0u, 2, 0, 3, false);
+        buf[3] = (char)SYM_VOLT;
+        buf[4] = '\0';
+        putText(x, y, buf);
+        break;
+    case OSD_POWER_SUPPLY_IMPEDANCE:
+        putText(x, y, "---");
+        break;
+    case OSD_SCALED_THROTTLE_POS: {
+        int throttle = ((int)rxGetChannelValue(RC_CHANNEL_THROTTLE) - 1000) / 10;
+
+        if (throttle < 0) {
+            throttle = 0;
+        } else if (throttle > 100) {
+            throttle = 100;
+        }
+        buf[0] = (char)SYM_THR;
+        snprintf(buf + 1, sizeof(buf) - 1u, "%3d", throttle);
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_NAV_FW_CRUISE_THR: {
+        const batteryProfile_t *profile = currentBatteryProfile();
+
+        putLabeledCenti(x, y, "CRZ",
+                        profile != NULL ? (int32_t)profile->nav.cruise_throttle : 0,
+                        0, 4);
+        break;
+    }
+    case OSD_NAV_FW_PITCH2THR: {
+        const batteryProfile_t *profile = currentBatteryProfile();
+
+        putLabeledCenti(x, y, "P2T",
+                        profile != NULL ? (int32_t)profile->nav.pitch_to_throttle : 0,
+                        0, 3);
+        break;
+    }
+    case OSD_MISSION: {
+        uint16_t index = waypointActiveIndex();
+
+        if (index > 0u) {
+            snprintf(buf, sizeof(buf), "WP%2u", (unsigned)index);
+        } else {
+            strcpy(buf, "WP--");
+        }
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_CROSS_TRACK_ERROR: {
+        const position_t *pos = positionGet();
+        uint16_t index = waypointActiveIndex();
+        waypoint_t from;
+        waypoint_t to;
+
+        if (pos != NULL && pos->valid && index >= 2u &&
+            waypointGet((uint16_t)(index - 1u), &from) &&
+            waypointGet(index, &to)) {
+            int32_t errorCm = waypointCrossTrackCm(pos, &from, &to);
+            int32_t magnitude = errorCm < 0 ? -errorCm : errorCm;
+
+            buf[0] = errorCm < 0 ? '-' : '+';
+            osdFormatDistanceSymbol(buf + 1, magnitude);
+        } else {
+            strcpy(buf, "---");
+        }
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_PLUS_CODE: {
+        gnssFix_t fix;
+
+        if (gnssGetFix != NULL && gnssGetFix(&fix) && fix.valid) {
+            osdFormatPlusCode(buf, fix.latE7, fix.lonE7);
+        } else {
+            strcpy(buf, "---");
+        }
+        putText(x, y, buf);
+        break;
+    }
+    case OSD_HORIZON_SIDEBARS:
+        for (uint8_t row = 0; row < OSD_ROWS; ++row) {
+            if (gridAt(0u, row) == SYM_BLANK) {
+                putChar(0u, row, '|');
+            }
+            if (gridAt((uint8_t)(OSD_COLS - 1u), row) == SYM_BLANK) {
+                putChar((uint8_t)(OSD_COLS - 1u), row, '|');
+            }
+        }
+        break;
     default:
         break;
     }
@@ -985,7 +2052,11 @@ void osdInit(void)
 {
     osdLayoutsReset();
     memset(&osdConfig, 0, sizeof(osdConfig));
+    /* iNav defaults: osd_units = METRIC, osd_main_voltage_decimals = 1. */
+    osdConfig.units = OSD_UNIT_METRIC;
+    osdConfig.main_voltage_decimals = 1;
     s_layout = 0;
+    osdStatsReset();
 
     gridClear();
 }

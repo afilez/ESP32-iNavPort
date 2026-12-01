@@ -74,6 +74,11 @@
 
 /* Host/SIL fixtures that only exercise fcMain() omit the ADC driver. */
 extern bool adcInit(void) __attribute__((weak));
+void osdStatsUpdate(uint32_t dtUs) __attribute__((weak));
+void osdStatsUpdate(uint32_t dtUs)
+{
+    (void)dtUs;
+}
 #include "sensors/barometer.h"
 #include "sensors/rangefinder.h"
 #include "sensors/calibration.h"
@@ -999,14 +1004,15 @@ static void batterySlot(void *arg)
     uint32_t dtUs;
 
     (void)arg;
-    if (!feature(FEATURE_VBAT)) {
-        return;
-    }
     nowUs = platformMicros();
     dtUs = s_batteryHaveLastUs ? (nowUs - s_batteryLastUs)
                                : (1000000U / FC_BATTERY_HZ);
     s_batteryLastUs = nowUs;
     s_batteryHaveLastUs = true;
+    osdStatsUpdate(dtUs);
+    if (!feature(FEATURE_VBAT)) {
+        return;
+    }
     batteryUpdate(dtUs);
 }
 
