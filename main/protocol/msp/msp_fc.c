@@ -1829,6 +1829,106 @@ static bool settingTypeIsMspUnavailable(const paramDef_t *def)
 }
 
 /*
+ * iNav exposes osd_horizon_offset and osd_crosshairs_style as osdConfig PG
+ * fields surfaced by the settings table (fc/settings.yaml).  This firmware has
+ * no OSD settings group, so the Configurator's OSD page drops them and its
+ * preview loses the horizon/crosshairs origin.  Serve the two names with the
+ * same index-addressed contract the rest of the settings use: INFO returns the
+ * index, MSPV2_SETTING(0x1003) reads by that index, MSP2_COMMON_SET_SETTING
+ * (0x1004) writes it.  The index space is firmware-local and unique, so the
+ * persisted parameter row count (and its storage blob) is untouched.
+ */
+static int32_t s_osdHorizonOffset;
+
+typedef struct {
+    const char *name;
+    uint16_t index;
+    paramType_t type;
+    int32_t min;
+    int32_t max;
+    int32_t *value;
+} mspVirtualSetting_t;
+
+#define MSP_VIRTUAL_SETTING_COUNT \
+    (sizeof(s_virtualSettings) / sizeof(s_virtualSettings[0]))
+
+static mspVirtualSetting_t s_virtualSettings[] = {
+    { "osd_horizon_offset", 0xF000u, PARAM_I16, -2, 2, &s_osdHorizonOffset },
+    { "osd_crosshairs_style", 0xF001u, PARAM_U8, 0, 7, NULL },
+};
+
+static int32_t virtualSettingValue(const mspVirtualSetting_t *def)
+{
+    osdConfig_t *cfg;
+
+    if (def->value != NULL) {
+        return *def->value;
+    }
+    cfg = osdConfigGet != NULL ? osdConfigGet() : NULL;
+    return cfg != NULL ? (int32_t)cfg->crosshairs_style : 0;
+}
+
+static void virtualSettingSet(mspVirtualSetting_t *def, int32_t value)
+{
+    osdConfig_t *cfg;
+
+    if (def->value != NULL) {
+        *def->value = value;
+        return;
+    }
+    cfg = osdConfigGet != NULL ? osdConfigGet() : NULL;
+    if (cfg != NULL) {
+        cfg->crosshairs_style = (uint8_t)value;
+    }
+}
+
+static mspVirtualSetting_t *virtualSettingRequest(const mspPacket_t *request,
+                                                  size_t *headerLength)
+{
+    const uint8_t *payload = request->payload;
+    size_t header;
+    mspVirtualSetting_t *found = NULL;
+
+    if (request->dataSize == 0) {
+        return NULL;
+    }
+    if (payload[0] == 0) {
+        uint16_t index;
+
+        if (request->dataSize < 3) {
+            return NULL;
+        }
+        header = 3;
+        index = readU16(&payload[1]);
+        for (size_t i = 0; i < MSP_VIRTUAL_SETTING_COUNT; ++i) {
+            if (s_virtualSettings[i].index == index) {
+                found = &s_virtualSettings[i];
+                break;
+            }
+        }
+    } else {
+        header = 0;
+        while (header < request->dataSize && payload[header] != '\0') {
+            header++;
+        }
+        if (header >= request->dataSize) {
+            return NULL;
+        }
+        header++;
+        for (size_t i = 0; i < MSP_VIRTUAL_SETTING_COUNT; ++i) {
+            if (strcmp(s_virtualSettings[i].name, (const char *)payload) == 0) {
+                found = &s_virtualSettings[i];
+                break;
+            }
+        }
+    }
+    if (found != NULL && headerLength != NULL) {
+        *headerLength = header;
+    }
+    return found;
+}
+
+/*
  * MSP2_COMMON_SETTING request framing
  * (inav-6.0/src/main/fc/fc_msp.c:3319-3330): either a NUL-terminated setting
  * name, or a zero byte followed by the absolute uint16 index. iNav resolves
@@ -1937,6 +2037,17 @@ static int handleSettingRead(const mspPacket_t *request, uint8_t *reply,
     const paramDef_t *def;
     int32_t value = 0;
     int size;
+    mspVirtualSetting_t *virt = virtualSettingRequest(request, NULL);
+
+    if (virt != NULL) {
+        int virtSize = paramWireSize(virt->type);
+
+        if (virtSize > replySize) {
+            return -1;
+        }
+        writeWireValue(reply, virtualSettingValue(virt), virtSize);
+        return virtSize;
+    }
 
     if (!settingRequest(request, &index, NULL)) {
         return -1;
@@ -1980,6 +2091,37 @@ static int handleSettingInfo(const mspPacket_t *request, uint8_t *reply,
     uint32_t minValue;
     uint32_t maxValue;
     uint8_t mode;
+    mspVirtualSetting_t *virt = virtualSettingRequest(request, NULL);
+
+    if (virt != NULL) {
+        int32_t virtValue = virtualSettingValue(virt);
+        size_t virtNameLength = strlen(virt->name) + 1u;
+
+        valueSize = paramWireSize(virt->type);
+        length = (int)virtNameLength + 2 + 1 + 1 + 1 + 4 + 4 + 2 + 2 +
+                 valueSize;
+        if (length > replySize) {
+            return -1;
+        }
+        memcpy(reply, virt->name, virtNameLength);
+        offset = virtNameLength;
+        putU16(&reply[offset], 0u);
+        offset += 2u;
+        reply[offset++] = paramSettingType(virt->type);
+        reply[offset++] = MSP_SETTING_SECTION_MASTER;
+        reply[offset++] = MSP_SETTING_MODE_DIRECT;
+        putU32(&reply[offset], (uint32_t)virt->min);
+        offset += 4u;
+        putU32(&reply[offset], (uint32_t)virt->max);
+        offset += 4u;
+        putU16(&reply[offset], virt->index);
+        offset += 2u;
+        reply[offset++] = 0u;
+        reply[offset++] = 0u;
+        writeWireValue(&reply[offset], virtValue, valueSize);
+        offset += (size_t)valueSize;
+        return (int)offset;
+    }
 
     if (!settingRequest(request, &index, NULL)) {
         /* iNav's mspSettingInfoCommand returns error for an unknown setting. */
@@ -2078,6 +2220,32 @@ static int handleSettingWrite(const mspPacket_t *request, uint8_t *reply,
 
     (void)reply;
     (void)replySize;
+    {
+        size_t virtHeader = 0;
+        mspVirtualSetting_t *virt =
+            virtualSettingRequest(request, &virtHeader);
+
+        if (virt != NULL) {
+            int virtSize = paramWireSize(virt->type);
+            int32_t virtValue;
+
+            if ((int)request->dataSize != (int)virtHeader + virtSize) {
+                return -1;
+            }
+            if (virtSize == 1) {
+                virtValue = (int32_t)request->payload[virtHeader];
+            } else if (virt->type == PARAM_I16) {
+                virtValue = (int32_t)(int16_t)readU16(&request->payload[virtHeader]);
+            } else {
+                virtValue = (int32_t)readU16(&request->payload[virtHeader]);
+            }
+            if (virtValue < virt->min || virtValue > virt->max) {
+                return -1;
+            }
+            virtualSettingSet(virt, virtValue);
+            return 0;
+        }
+    }
     if (!settingRequest(request, &index, &header)) {
         return -1;
     }
