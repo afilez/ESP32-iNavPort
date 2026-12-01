@@ -82,7 +82,10 @@ Open work and history:
 - [performance-remediation-plan.md](performance-remediation-plan.md) —
   implementation plan derived from the audit: measurement harness, IRAM/DRAM
   placement, parameter caching, fixed-point replacement, blocking-I/O removal,
-  with per-phase acceptance gates.
+  with per-phase acceptance gates. Phase 0–7 are applied; remaining items
+  (G-1 `check_fixed.sh`, scheduler `age` division, Phase 3 div64 revert, Phase 8
+  flags) are tracked in plan §8 and
+  [evidence/performance/gap-check-2026-12-01.md](evidence/performance/gap-check-2026-12-01.md).
 - [i2c-scheduling-improvement-plan.md](i2c-scheduling-improvement-plan.md) —
   I2C scheduling/error handling, P0–P2 implemented, P3 not implemented.
 - [fix-list.md](fix-list.md) — historical defect log. It is a log, not current

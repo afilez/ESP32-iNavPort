@@ -43,7 +43,7 @@ is a methodology error (the same class as asserting "no IMU" earlier).
 | IMU bus and maximum sample rate | driver capability (`sampleRateIntervalUs`); iNav derives `gyro.targetLooptime` from it (`sensors/gyro.c:324`) | MPU6050 on I2C @400 kHz: 14-byte burst ≈ 337 µs, practical 250–400 Hz |
 | Actuator update | PWM/DSHOT protocol capability | LEDC 50/400 Hz frames |
 | GNSS rate | UART baud and protocol | 9600 baud: 10 Hz parse |
-| Control loop period | `looptime`-style setting bounded by the IMU capability (iNav `PG_GYRO_CONFIG.looptime`, default 500 µs, max 9000, 0 = unlimited, `settings.yaml:231-235`) | runs at 100 Hz today |
+| Control loop period | `looptime`-style setting bounded by the IMU capability (iNav `PG_GYRO_CONFIG.looptime`, default 500 µs, max 9000, 0 = unlimited, `settings.yaml:231-235`) | follows `looptime` since 2026-12-01 (project default 5000 µs = 200 Hz); the scheduler 1 kHz ceiling is the only bound |
 
 An SPI IMU target is a different capability set: it can raise the loop period
 by an order of magnitude. The architecture must therefore take the control
@@ -63,7 +63,7 @@ a measurement of this board, not a design premise.
 | `imu` | 250 Hz | REALTIME (18) | `sensorBusProcessImu()`: IMU read every call. Then `imuPoll()` (calibration/dedup) and `attitudeUpdate()` (Mahony). |
 | `sensor-slow` | 50 Hz | MEDIUM (3) | `sensorBusProcessSlow()`: barometer start every 100 ms (10 Hz) and read polled; compass sample every 20 ms (50 Hz). |
 | `nav` | 100 Hz | REALTIME (18) | GNSS fix fetch, attitude snapshot, wind estimator, landing detector, `navUpdate`, navigation altitude target, launch slot/output, `s_navOutputValid`, base throttle, `altitudeUpdate`, fixed-wing altitude/pitch/throttle block, `controlSetNavSetpoint`. Registered before `control` (same rate/priority) so the tick runs it first. |
-| `control` | 100 Hz | REALTIME (18) | `rxProcess`, `fcBridgeProcess`, compass calibration, rangefinder service, `hilTick`, failsafe state machine, attitude snapshot, airmode/rc-modes/logic/mode switch/anti-windup/RC adjustments, `controlProcess` (setpoint → PID → mixer → `rcOutputProcess` → servo PWM), stick commands, motor mixer + motor PWM, SBUS output, status LED. |
+| `control` | 200 Hz (`looptime`, default 5000 µs) | REALTIME (18) | `rxProcess`, `fcBridgeProcess`, compass calibration, rangefinder service, `hilTick`, failsafe state machine, attitude snapshot, airmode/rc-modes/logic/mode switch/anti-windup/RC adjustments, `controlProcess` (setpoint → PID → mixer → `rcOutputProcess` → servo PWM), stick commands, motor mixer + motor PWM, SBUS output, status LED. |
 | `servo-trim` | 10 Hz | LOW (1) | `processServoAutotrim(100 ms)`: the function's own update interval is 500 ms (`servo_autotrim.c:68`), so 10 Hz is 5× its cadence. |
 | `serial` | 100 Hz | LOW (1) | `mspSerialProcess()` then `consoleProcess()`: MSP, CLI and console, after the iNav TASK_SERIAL split (`fc_tasks.c:488-493`). |
 | `battery` | 50 Hz | MEDIUM (3) | voltage/current |
@@ -76,8 +76,9 @@ The table holds 11 tasks. `nav` runs at 100 Hz as a REALTIME task registered
 before `control`; it previously ran from the 10 Hz `housekeeping` task. The
 `imu`/`sensor-slow` split is applied, MSP now runs in the `serial` task,
 servo autotrim moved to the 10 Hz `servo-trim` task, and the static priorities
-are iNav's values (`scheduler/scheduler.h:22-30`). The control rate remains
-100 Hz; raising it is not part of this work. Dispatch and
+are iNav's values (`scheduler/scheduler.h:22-30`). The control rate follows
+`looptime` since 2026-12-01 (project default 5000 µs = 200 Hz); the scheduler's
+1 kHz ceiling is the only bound. Dispatch and
 the dynamic-priority rule are in `docs/fc/components/h3-scheduler.md` §4.
 
 ## 3. Measured control-slot cost
@@ -242,11 +243,10 @@ behaviour.
 
 ## 6. Deferred options (not authorised)
 
-- Raise the control rate to 250–400 Hz. The current I2C target allows roughly
-  250–400 Hz; an SPI IMU target can go higher. The rate would follow the target
-  default and the `looptime` setting, as in iNav; there is no build/startup
-  rejection mechanism. Raising it is deferred and not authorised, and it is
-  unaffected by the delivered fixes.
+- The control rate now follows `looptime` (2026-12-01, default 5000 µs =
+  200 Hz); a faster step is the user's choice and the scheduler's 1 kHz ceiling
+  is the only bound, as in iNav (no build/startup rejection). Raising the
+  default beyond 200 Hz is not part of this work.
 - Further bucket splits (`rx`, `nav`, `output`) and making the control period a
   target parameter. The sensor split is applied (`imu` + `sensor-slow`).
 - Task priorities are applied (iNav values, §2); no priority work is deferred.

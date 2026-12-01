@@ -1,6 +1,6 @@
 # Plan Status (generated)
 
-Generated: 2026-11-18T10:08:25Z
+Generated: 2026-11-26T18:41:14Z
 Components: 45   Checkpoints: 43   Session rows: 45
 Gaps: 12
 

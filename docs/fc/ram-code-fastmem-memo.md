@@ -1,7 +1,9 @@
 # C6/S3 代码 RAM 布局与 fastmem 讨论备忘
 
-状态：**仅讨论，未实施**（未改 sdkconfig、未加 `IRAM_ATTR`、未做板上计时）
-日期：2026-11-11
+状态：**历史备忘，已被取代**。代码/数据驻留决策以
+[`performance-audit.md`](performance-audit.md) 为准；该审计已将 IRAM 热代码、
+DRAM 热常量/配置缓存列为 P0。本文保留为 2026-11-11 的讨论与容量证据。
+日期：2026-11-11（2026-11-27 标注取代关系）
 范围：ESP32-C6 与 ESP32-S3 可存放代码的 RAM、iNav 式 fastmem 的等价机制与可行性
 证据：本仓库 `build_fc` / `build_s3` 的 `idf.py size` 输出；ESP-IDF v5.5.6 源码
 
@@ -27,9 +29,11 @@ iNav 在 STM32 上对热点函数做 fastmem：链接时放 FLASH，启动/运�
    不建议为此关闭内存保护。
 4. **收益判断**：热点函数合计约 6.1 KB，小于 I-cache（C6 32 KB / S3 16 KB），
    250 Hz 采样与 100 Hz 控制下 fastmem 的吞吐收益有限，主要在抖动/确定性。
+   2026-11-27 修正：该判断只针对平均吞吐；当前要求以 IRAM 常驻消除 flash/cache
+   抖动与 NVS/flash 写期间的不确定性，见 `performance-audit.md`。
 5. **编译优化等级**：原 memo 按当时判断暂不列入；2026-11-18 用户决定改用
    `-O2`，两个 target 已切到 `CONFIG_COMPILER_OPTIMIZATION_PERF=y`（断言仍启用）。
-   下文的 `-Og` 数字保留为历史基线；fastmem 仍暂不列入方案。
+   下文的 `-Og` 数字保留为历史基线；IRAM 放置决策以 `performance-audit.md` 为准。
 
 ---
 
@@ -139,7 +143,8 @@ C6 的 441.5 KiB 与 `AGENTS.md` 的 SRAM 说明一致；S3 的 333.75 KiB 来�
 - 分路径看：sensor 任务主耗时是 GY-87 的 400 kHz I2C 等待，与 `-O` 级别无关；
   attitude/control 数学循环可能受优化等级影响，C6 台架已测到 control 从
   `-Og` 的 17.0–17.3% 降到 `-O2` 的 12.6–12.9%（100 Hz，系统 56%）。
-- 结论：已切 O2；S3 只完成构建，运行时/台架仍待验证。fastmem 仍暂不列入方案。
+- 结论：已切 O2；S3 只完成构建，运行时/台架仍待验证。IRAM 放置决策以
+  `performance-audit.md` 为准（2026-11-27 取代本文的“暂不列入”结论）。
 
 ---
 

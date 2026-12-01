@@ -1,6 +1,6 @@
 # 性能债整改 — 实施方案 (FC_C6_GY87)
 
-**状态：Phase 0–7 已实施并逐阶段台架测量；Phase 8 仅评估（未应用 QIO/LTO/断言等高风险开关）。** 完整报告见 `evidence/performance/remediation-report-2026-11-27.md`。
+**状态：Phase 0–7 已实施并逐阶段台架测量；Phase 6b–6f 为后续收尾（IBUS 非阻塞/块读、配置绑定、ADC 环形、`looptime`→控制频率）；Phase 8 仅评估、未应用构建开关。** 完整报告见 `evidence/performance/remediation-report-2026-11-27.md`（截至 Phase 7）；后续阶段见 `evidence/performance/phase-results.md`，2026-12-01 的差距复核见 `evidence/performance/gap-check-2026-12-01.md`。
 依据 [`performance-audit.md`](performance-audit.md)（2026-11-27，审计基线
 `c839d6a`）制订。Phase 0 的证据与结果见
 [`evidence/performance/phase0-cpu-blocked-2026-11-27.md`](evidence/performance/phase0-cpu-blocked-2026-11-27.md)
@@ -524,16 +524,16 @@ Phase 4 之后。
 
 ## 6. 需台架/实机确认的开放项
 
-| ID | 问题 | 影响 | 方法 |
-|---|---|---|---|
-| T-1 | 当前 80% 中 CPU/阻塞各占多少 | Phase 6 目标 | Phase 0 周期计数 + `tasks` |
-| T-2 | I2C 正式事务（IMU 14 B 等）实测耗时 | Phase 6 | `esp_timer` 插桩/逻辑分析仪 |
-| T-3 | IBUS 1 kHz 下 TX 是否真能 sustain | Phase 6 | 台架 overrun 计数 |
-| T-4 | 热链整体 IRAM 体积与 boot free heap | Phase 1 预算 | `nm` + `esp_get_free_heap_size()` |
-| T-5 | 关闭 Wi-Fi/802.15.4/lwIP 是否引入组件依赖 | Phase 5 | 构建 + 冒烟 |
-| T-6 | `.dram1` const 表初始化是否正确 | Phase 1 | `objdump -s` 比对 |
-| T-7 | C6FH4 封装 flash 是否支持 QIO | Phase 8 | datasheet/实测 boot |
-| T-8 | `esp_clk_cpu_freq` 在运行中是否恒定 | Phase 0 | 固定 160 MHz 并记录 |
+| ID | 问题 | 影响 | 方法 | 状态 |
+|---|---|---|---|---|
+| T-1 | 当前 80% 中 CPU/阻塞各占多少 | Phase 6 目标 | Phase 0 周期计数 + `tasks` | 已关闭（Phase 0） |
+| T-2 | I2C 正式事务（IMU 14 B 等）实测耗时 | Phase 6 | `esp_timer` 插桩/逻辑分析仪 | 已关闭（≈390 µs/tick，9.1% 阻塞） |
+| T-3 | IBUS 1 kHz 下 TX 是否真能 sustain | Phase 6 | 台架 overrun 计数 | 已关闭（6b/6c） |
+| T-4 | 热链整体 IRAM 体积与 boot free heap | Phase 1 预算 | `nm` + `esp_get_free_heap_size()` | 已关闭（Phase 1 记录） |
+| T-5 | 关闭 Wi-Fi/802.15.4/lwIP 是否引入组件依赖 | Phase 5 | 构建 + 冒烟 | 已关闭（lwIP 被 `esp_http_client` 强制；802.15.4 + Wi-Fi IRAM 已关） |
+| T-6 | `.dram1` const 表初始化是否正确 | Phase 1 | `objdump -s` 比对 | 已关闭 |
+| T-7 | C6FH4 封装 flash 是否支持 QIO | Phase 8 | datasheet/实测 boot | **仍开放**（未验证，QIO 未应用） |
+| T-8 | `esp_clk_cpu_freq` 在运行中是否恒定 | Phase 0 | 固定 160 MHz 并记录 | **仍开放**（DFS 未跑） |
 
 ---
 
@@ -557,28 +557,31 @@ Phase 4 之后。
 ## 8. 执行清单（可勾选）
 
 ```text
-[ ] P0-1  hw/platform.h 放置宏 + C6/S3/宿主实现
-[ ] P0-2  热链 FC_HOT_CODE 标注 + 冷分支外置
-[ ] P0-3  热 rodata 进 DRAM（ATAN_Q30 等）
-[ ] P0-4  scheduler CPU cycles / blocked 分离 + tasks 输出
-[ ] P0-5  基线证据落盘 evidence/performance/baseline.md
-[ ] P1-1  nav.c 配置缓存 + 零查找断言
-[ ] P1-2  fw_throttle/fw_altitude/fw_position 配置缓存
-[ ] P1-3  control/rc_output/legacy_config/fc_main/level_trim/pid_autotune 缓存
-[ ] P3-1  rate_dynamics/pid/mixer 常量除与 K 缓存
-[ ] P3-2  alt_estimator/fw_*/alt_hold/level_trim/quat/crsf_telem 常量除
-[ ] P3-3  radSinCosQ30 系数倒数乘（容差不放大）
-[ ] P4-1  msp_sensor Q16 PT1 + 定点开方
-[ ] P4-2  msp_to_crsf / gps_msp 定点开方 + 整数接口
-[ ] P4-3  rc_output 缓存 cos、logic 用 radSinCosQ30、input_table Q16
-[ ] P5-1  关闭 Wi-Fi/802.15.4/coex/lwIP 并验证
-[ ] P6-1  IBUS TX 非阻塞 / console / LP UART 环形 + drain 任务
-[ ] P6-2  NVS 写移出控制/导航槽
-[ ] P7-1  q30Normalize / q15FromRat 去 64 位除
-[ ] P7-2  hal_pwm 预计算 scale；barometer 整数化
-[ ] P7-3  battery/failsafe/nmea/calibration 去软浮点或移冷路径
-[ ] G-1    check_fixed.sh 修复 + ELF 级扩展
-[ ] P8-1   重测周期 + 逐项构建选项评估
+[x] P0-1  hw/platform.h 放置宏 + C6/S3/宿主实现
+[x] P0-2  热链 FC_HOT_CODE 标注 + 冷分支外置
+[x] P0-3  热 rodata 进 DRAM（ATAN_Q30 等）
+[x] P0-4  scheduler CPU cycles / blocked 分离 + tasks 输出
+[x] P0-5  基线证据落盘 evidence/performance/baseline.md
+[x] P1-1  nav.c 配置缓存 + 零查找断言
+[x] P1-2  fw_throttle/fw_altitude/fw_position 配置缓存
+[x] P1-3  control/rc_output/legacy_config/fc_main/level_trim/pid_autotune 缓存
+[~] P3-1  rate_dynamics/pid/mixer 常量除与 K 缓存（已实施，但通用 div64 助手实测更慢）
+[~] P3-2  alt_estimator/fw_*/alt_hold/level_trim/quat/crsf_telem 常量除（同上）
+[~] P3-3  radSinCosQ30 系数倒数乘（容差不放大；同上负结果）
+[ ] P3R   回退 Phase 3 的通用 div64 助手（实测比 libgcc 慢、+4.7 KB）
+[x] P4-1  msp_sensor Q16 PT1 + 定点开方
+[x] P4-2  msp_to_crsf / gps_msp 定点开方 + 整数接口
+[x] P4-3  rc_output 缓存 cos、logic 用 radSinCosQ30、input_table Q16
+[~] P5-1  关闭 802.15.4 + Wi-Fi IRAM 选项（Wi-Fi/coex 为 C6 隐藏默认，lwIP 被 esp_http_client 强制）
+[x] P6-1  IBUS TX 非阻塞 + 块读；LP UART 由 LP core drain；console MSP 非阻塞
+[x] P6-2  NVS commit 仅在 save/校准路径，不在控制/导航槽
+[x] P7-1  q30Normalize / q15FromRat 去 64 位除（q30Normalize hoist）
+[x] P7-2  hal_pwm 预计算 scale；barometer 整数化
+[~] P7-3  battery/failsafe/nmea 已处理；calibration 仍含 float/double（见 G-1）
+[ ] G-1    check_fixed.sh 修复 + ELF 级扩展（当前 exit 1）
+[~] P8-1   重测周期 + 逐项构建选项评估（已评估，构建开关均未应用）
+
+图例：[x] 完成；[~] 部分完成/实测负结果；[ ] 未做。
 ```
 
 ---
@@ -590,3 +593,6 @@ Phase 4 之后。
 | 2026-11-27 | 初版。基于 `performance-audit.md` 与 HEAD `c839d6a`、ELF `build_fc/sensor_converter.elf` 复核；新增 Phase 0 测量设施；按 P0/P1/P2 分阶段给出改动、验收、回滚与风险 |
 | 2026-11-27 | Phase 0 已实施、烧录并测量：新增 `platformCpuCycles()` 与调度 CPU/blocked 分离；台架旧 77% 墙钟负载拆为 67% CPU + ~10% 阻塞（几乎全在 `imu`）。证据见 `evidence/performance/`。Phase 1–8 未动 |
 | 2026-11-27 | Phase 1–7 逐阶段实施、烧录、测量并记录：system CPU 67%→46%，control 16.5%→9.7%，nav 8.4%→2.7%，imu 18.4%→11.5% CPU（阻塞 9.1% 为 I2C 总线）。Phase 3 为实测负结果（div64 助手慢于 libgcc），Phase 6 为无改动（阻塞为总线时间，IBUS 半双工等待必需），Phase 8 评估未应用。完整报告 `evidence/performance/remediation-report-2026-11-27.md` |
+| 2026-11-27 | Phase 6b–6e 收尾：IBUS 去阻塞 TX-done 等待与块读（rx-ibus 10.8→5.8→3.9%）；配置改 typed 绑定（battery 9.4→8.3%）；ADC 1 次转换/拍 + 20 深 raw ring（battery 8.1→1.4%）；system 46→30%。见 `evidence/performance/phase-results.md` |
+| 2026-12-01 | Phase 6f：`looptime`→control 任务周期，默认 5000 µs = 200 Hz；唯一界为调度器 1 kHz 结构上限（0 = 无限制）；200 Hz 下 system 39%、control 15.4% |
+| 2026-12-01 | 差距复核（`evidence/performance/gap-check-2026-12-01.md`）：G-1 `check_fixed.sh` 仍 exit 1；`selectNextTask` 的 `age` 仍每任务每 tick 做 32 位除法；Phase 3 的 div64 助手未回退；Phase 8 构建开关全部未应用；T-7/T-8 仍开放 |
