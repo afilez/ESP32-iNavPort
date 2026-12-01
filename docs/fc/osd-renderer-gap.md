@@ -4,6 +4,40 @@ Updated: 2026-11-19 (original record 2026-11-04)
 Reference: `/home/felix/Downloads/inav` (iNav 8.0.0)
 Target: `FC_C6_GY87`
 
+## 2026-12-01 update (supersedes the counts below)
+
+Every element with a live data source in this firmware now renders a computed
+value. `renderItem()` handles 103 of the 167 element slots; the other 64 have
+no backing in this build and stay blank exactly as iNav leaves them when the
+owning feature is disabled. Battery trio, unit selection, attitude, heading,
+GPS lat/lon/sats/speed/hdop, RTC_TIME (GPS time; this board has no RTC chip),
+IMU/baro temperature, flight time, energy (Wh), efficiency (mAh/km, Wh/km),
+trip distance, odometer, GPS/air/3-D max speed, G/FORCE axes, home
+direction/heading error, CRSF link quality, TPA, board alignment, sag-comp
+voltage, operator profile, mission index, cross-track, glideslope, plus code
+and the remaining RTH/glide estimates are computed from `gnssFix_t`,
+`position_t`, `waypoint_t`, the battery, attitude and control-rate data.
+
+Still blank, by category (no data source in this build):
+- external hardware: `ADSB_INFO/WARNING`, `RADAR`, `RANGEFINDER`,
+  `ESC_RPM/TEMPERATURE`, `TEMP_SENSOR_0..7`, `VTX_CHANNEL/POWER`,
+  `RX_BAND/MODE/POWER_DOWNLINK`, `LQ_DOWNLINK`, `BLACKBOX`,
+  `FORMATION_FLIGHT`.
+- configuration/subsystem absent: `GVAR_0..3`, `PLIMIT_*`,
+  `CUSTOM_ELEMENT_1..8`, `SWITCH_INDICATOR_0..3`, `MULTI_FUNCTION`,
+  `PAN_SERVO_CENTRED`, `PILOT_LOGO`, `PILOT_NAME`, `CRAFT_NAME`, `DEBUG`.
+- nav PID internals not exposed: `FW_ALT/FW_POS_PID_OUTPUTS`, `MC_*_OUTPUTS`,
+  `NAV_FW_ALT_CONTROL_RESPONSE`, `NAV_FW_CONTROL_SMOOTHNESS`,
+  `NAV_WP_MULTI_MISSION_INDEX`, `FW_MIN_THROTTLE_DOWN_PITCH_ANGLE`,
+  `COURSE_HOLD_*`.
+- map canvas: `MAP_NORTH/REFERENCE/SCALE/TAKEOFF` need iNav `osdDrawMap()`;
+  the position data exists but the map draw routine is not ported.
+
+Verification: `test/spec/test_osd.c` (50 tests) asserts the computed values,
+including the Open Location Code against the reference example
+(47.365590, 8.524997 -> 8FVC9G8F+6X). The sections below are the historical
+2026-11-19 record.
+
 ## Conclusion
 
 The OSD **element table** is a faithful copy of iNav 8.0.0: 160 enum entries,
