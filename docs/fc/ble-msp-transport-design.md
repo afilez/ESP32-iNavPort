@@ -1,17 +1,19 @@
 # BLE 串口桥 — 设计（VCP 型 serial port）
 
-Status: **Stage 1 implemented; board validation pending.** 阶段 1 已落地：
+Status: **Stage 1 implemented; C6 board-validated (Android + Windows).** 阶段 1 已落地：
 CraftName 持久化（storage v34）、BLE 3 分钟连接窗口、`SERIAL_PORT_BLE`、
-CC2541 + Nordic NUS GATT 均已在工作树实现；主机 `ctest` 107/107，
-`FC_C6_GY87` 与 `FC_S3_GY87` 均构建通过。尚未在板上验证广播/连接/GATT/MSP
-运行时行为。本文取代归档 memo
+CC2541 + Nordic NUS GATT 均已在工作树实现；`FC_C6_GY87` 与 `FC_S3_GY87` 均构建通过。
+`FC_C6_GY87` 已上板验证：Android SpeedyBee 与 Windows 11 26H2 / Intel AX210 均能
+建链并完成 GATT 订阅；S3 板级仍待验证。Windows 中心端要求非空 scan response，
+否则会发现 `ADV_IND` 但不发 `CONNECT_IND`；发射功率用 +9 dBm。台架记录见
+`docs/fc/evidence/rf/ble-msp-c6-2026-12-03.md`。本文取代归档 memo
 `docs/archive/fc/ble-msp-transport-memo.md` 的「讨论结论，未实施」。归档文件按
 [archive 规则](../archive/README.md)保持冻结，不再修改。
 
-Implementation note (2026-12-02): 当前证据仅限构建与主机测试——`ctest`
-107/107；`tools/target.sh build FC_C6_GY87` 与 `FC_S3_GY87` 均 exit 0；
-应用大小约 C6 1.17 MB、S3 937 KB。尚无板级运行记录，广播/连接/GATT/MSP
-事务未验证，按 §13 的台架计划另行取证。
+Implementation note (2026-12-03): 主机测试 105/107（2 个 `set` 列表期望待随
+CraftName 同步，与 BLE 无关）；`tools/target.sh build FC_C6_GY87` 与
+`FC_S3_GY87` 均 exit 0；应用大小约 C6 1.17 MB、S3 937 KB。C6 板级已验证
+建链/GATT/窗口，见上述台架记录；S3 未上板，LP UART 共存与吞吐未验证。
 
 Date: 2026-12-02.
 Scope: ESP32-C6 / ESP32-S3 上，用芯片内 NimBLE 把一个 **VCP 型 serial port**
@@ -400,7 +402,9 @@ BLE 广播本地名 = 持久化 CraftName；为空时回退到 TARGET 名
   不做飞行中策略 / 不做复杂安全 / MTU 不特殊处理；服务集合由「四服务」收敛为
   CC2541 + NUS，SpeedyBee 私有 service 不做，其 App 可走兼容通用桥）。
 - 硬件通路证据：`docs/fc/evidence/rf/c6-ble-wifi-bringup-2026-11-11.md`
-  （仅证明初始化/广播/扫描；连接/GATT/吞吐/共存未验证）。
+  （初始化/广播/扫描）。
+- 台架验证：`docs/fc/evidence/rf/ble-msp-c6-2026-12-03.md`
+  （C6 建链/GATT/窗口；Android + Windows；吞吐/共存未验证）。
 - 上位机：`/home/felix/Downloads/inav-configurator/js/connection/connectionBle.js`、
   `js/main.js:97`（8.0.1）。
 - CraftName：iNav `config.h:30,84`、`config.c:125`、`settings.yaml:4033-4038`、

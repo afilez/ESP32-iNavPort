@@ -18,7 +18,7 @@ ESP32-C6 飞控（FC）固件。端口与协议解耦，协议在运行时配置
 - C11, FreeRTOS (ESP32-C6 / ESP32-S3)
 - 构建: ESP-IDF CMake
 - 串口: 3 个 UART 资源（2 HP + 1 LP），协议运行时配置；当前实现含 MSP、CRSF、IBUS、SBUS
-- BLE: NimBLE VCP 型 serial port（`SERIAL_PORT_BLE`），CC2541+NUS，3 分钟连接窗口；阶段 1 已实现，板级未验证
+- BLE: NimBLE VCP 型 serial port（`SERIAL_PORT_BLE`），CC2541+NUS，3 分钟连接窗口；阶段 1 已实现，C6 已上板验证（Android + Windows），S3 未上板
 
 ## HARDWARE LIMITS
 Board on the bench: **ESP32-C6FH4** (QFN32), single HP RISC-V core + LP core, 160 MHz.
@@ -186,7 +186,7 @@ hw/hal_console.h → esp32c6/hal_console.c
 - 串口块与运行时绑定未验证；SBUS 反相依赖 C6 的 HP/LP 线路反相能力（能力是 datasheet 事实，行为未验证）
 - S3 `control` 100 Hz、`control late ticks`、CPU 负载/MSP 半值等旧结论不可信，待重验
 - 全新 checkout 的 S3 target 选择依赖已有 `sdkconfig.fc_s3_gy87`；该问题未修
-- BLE Stage 1 已实现并通过主机测试/双目标构建，但**未上板**；广播、连接、GATT（FFE0+NUS）、MSP/CLI 运行时与 LP UART 共存均未验证
+- BLE Stage 1 已实现并通过主机测试/双目标构建；C6 已上板验证广播/建链/GATT（Android SpeedyBee + Windows 11 26H2/AX210，见 `docs/fc/evidence/rf/ble-msp-c6-2026-12-03.md`）。Windows 中心端要求非空 scan response，否则发现设备但不发 `CONNECT_IND`；TX 功率用 +9 dBm（+20 dBm 偶发失败）。仍待验证：S3 板级、LP UART 共存、吞吐、HIL。Configurator 首页姿态数据卡住是既有 MSP/OSD 问题，非 BLE
 - `rcChannels_t.us[]` 已还原为 iNav `rcChannel_t{raw,data,expiresAt}`；`publishInitial()`/`s_pulseHistory` 已删除
 - `rcOutputCount()` 已改用 `mixerGetRequiredServoOutputs()`，不再把规则条数当输出数
 - 本实例 console 走 USB Serial/JTAG；STM32 平台源码保留但没有 target selector，不参与构建
