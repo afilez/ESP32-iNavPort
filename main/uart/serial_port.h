@@ -31,18 +31,22 @@ typedef struct {
 #define SERIAL_PORT_NONE (-1)
 
 /*
- * The USB Serial/JTAG console is a transport like any UART, but it is not a
- * persisted port-config row: rows 0..PORT_CONFIG_PORT_COUNT-1 stay the
- * physical UARTs.  USB gets its own usage-table slot at the end so console.c
- * uses serialRead/serialWrite/serialTryWrite exactly like a UART.
+ * The USB Serial/JTAG console and the BLE bridge are transports like any UART,
+ * but they are not persisted port-config rows: rows
+ * 0..PORT_CONFIG_PORT_COUNT-1 stay the physical UARTs.  USB and BLE get their
+ * own usage-table slots at the end (USB slot 4, BLE slot 5) so console.c and
+ * the MSP service use serialRead/serialWrite/serialTryWrite exactly like a
+ * UART.
  */
-#define SERIAL_PORT_USB   PORT_CONFIG_PORT_COUNT
-#define SERIAL_PORT_COUNT (PORT_CONFIG_PORT_COUNT + 1)
+#define SERIAL_PORT_USB   (PORT_CONFIG_PORT_COUNT)
+#define SERIAL_PORT_BLE   (PORT_CONFIG_PORT_COUNT + 1)
+#define SERIAL_PORT_COUNT (PORT_CONFIG_PORT_COUNT + 2)
 
 /*
  * Initialise the UART usage slots.  Idempotent.  An already-open USB console
- * slot is preserved because uartInit() calls this again after consoleInit()
- * has claimed it; USB is not part of the persisted UART configuration.
+ * or BLE slot is preserved because uartInit() calls this again after
+ * consoleInit()/mspSerialInit() have claimed them; neither is part of the
+ * persisted UART configuration.
  */
 void serialInit(void);
 

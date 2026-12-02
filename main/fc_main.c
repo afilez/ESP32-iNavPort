@@ -72,6 +72,11 @@
 #include "sensors/adc.h"
 #include "sensors/battery.h"
 
+#ifdef CONFIG_BT_ENABLED
+#include "config/pg.h"
+#include "hal_ble.h"
+#endif
+
 /* Host/SIL fixtures that only exercise fcMain() omit the ADC driver. */
 extern bool adcInit(void) __attribute__((weak));
 void osdStatsUpdate(uint32_t dtUs) __attribute__((weak));
@@ -1555,6 +1560,9 @@ static void housekeepingSlot(void *arg)
     featureConfigService(rcOutputIsArmed());
 
     nowMs = platformMillis();
+#ifdef CONFIG_BT_ENABLED
+    halBlePoll(nowMs);
+#endif
     ledEffectTick(nowMs);
     statusLedTick(nowMs);
 #if !defined(SIL_HOST)
@@ -1845,6 +1853,20 @@ void fcMain(void)
     }
     uartSetPortConfig(portCfgOk ? &portCfg : NULL);
     serialInit();
+#ifdef CONFIG_BT_ENABLED
+    {
+#if defined(TARGET_ESP32C6)
+        const char *bleFallbackName = "FC_C6_GY87";
+#else
+        const char *bleFallbackName = "FC_S3_GY87";
+#endif
+        const char *bleName = systemConfig.craftName[0] != '\0'
+                                  ? systemConfig.craftName
+                                  : bleFallbackName;
+
+        (void)halBleInit(bleName);
+    }
+#endif
     portConfigSetRuntimeApply(serialRuntimeApply);
     if (!rxApplyConfig(portCfgOk ? &portCfg : NULL)) {
         FC_LOG_ERROR("RC source selection unavailable; keeping TARGET default\n");

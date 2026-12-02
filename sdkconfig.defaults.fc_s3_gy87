@@ -12,3 +12,8 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
 # Pin-plan resolution uses several fixed-size local tables during boot.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+# BLE MSP transport (Stage 1): NimBLE peripheral, one connection.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1

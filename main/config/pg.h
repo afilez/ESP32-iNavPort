@@ -28,13 +28,17 @@
 
 #define MAX_PROFILE_COUNT 3
 
+/* iNav 8.0 fc/config.h:30; the array reserves the trailing NUL. */
+#define MAX_NAME_LENGTH 16
+
 typedef struct {
     uint8_t current_profile_index;
     uint8_t current_battery_profile_index;
     uint8_t current_mixer_profile_index;
+    char craftName[MAX_NAME_LENGTH + 1];
 } systemConfig_t;
 
-_Static_assert(sizeof(systemConfig_t) == 3,
+_Static_assert(sizeof(systemConfig_t) == 20,
                "systemConfig_t must match the PG block width table");
 
 extern systemConfig_t systemConfig;
@@ -152,10 +156,10 @@ extern gpsConfig_t gpsConfig;
 /*
  * Fixed blob sizes.  They are the sum of the array element widths, so they do
  * not depend on TARGET_*:
- * 3 + 400 + 1080 + 78 + 132 + 24 + 320 + 128 + 120 + 72
+ * 20 + 400 + 1080 + 78 + 132 + 24 + 320 + 128 + 120 + 72
  * + 192 + 6 + 8 + 16 + 10.
  */
-#define SYSTEM_CONFIG_BLOB_SIZE             3u
+#define SYSTEM_CONFIG_BLOB_SIZE             20u
 #define MIXER_PROFILES_BLOB_SIZE            400u
 #define PID_PROFILES_BLOB_SIZE              1080u
 /* v25 and older PG 14 wire width: three 56-byte pre-bank profiles. */
@@ -205,7 +209,7 @@ extern gpsConfig_t gpsConfig;
      WAYPOINT_MISSION_STORAGE_BLOB_SIZE + FW_APPROACH_STORAGE_BLOB_SIZE +     \
      SAFEHOME_BLOB_SIZE)
 
-_Static_assert(PG_BLOCK_BLOB_SIZE_TOTAL == 4576u,
+_Static_assert(PG_BLOCK_BLOB_SIZE_TOTAL == 4593u,
                "PG_BLOCK_BLOB_SIZE_TOTAL must match storage.c's frozen size");
 
 /* Wire encoding is memcpy of the padded instance; 0 means "no room". */

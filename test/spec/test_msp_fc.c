@@ -6888,9 +6888,21 @@ static void test_comp_gps_without_position_is_zero(void)
 
 static void test_name_payload(void)
 {
-    /* iNav 8.0 fc_msp.c:1512-1520 streams craftName byte by byte.  This
-     * firmware has no craft-name parameter, so the stream is empty. */
-    expectReply(MSP_FC_NAME, NULL, 0);
+    /* iNav 8.0 fc_msp.c:1512-1520 streams craftName bytes up to the NUL. */
+    const uint8_t expected[] = {'G', 'Y', 'R', 'O'};
+
+    memcpy(systemConfig.craftName, "GYRO", 5);
+    expectReply(MSP_FC_NAME, expected, (int)sizeof(expected));
+}
+
+static void test_set_name_then_get_round_trip(void)
+{
+    const uint8_t name[] = {'A', 'b', 'C', ' ', '1', '2'};
+    const uint8_t expected[] = {'A', 'b', 'C', ' ', '1', '2'};
+
+    TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_NAME, name, (int)sizeof(name)));
+    expectReply(MSP_FC_NAME, expected, (int)sizeof(expected));
+    TEST_ASSERT_EQUAL_CHAR('\0', systemConfig.craftName[sizeof(name)]);
 }
 
 static void test_set_name_accepts_valid_payload(void)
@@ -6899,11 +6911,12 @@ static void test_set_name_accepts_valid_payload(void)
 
     memset(name, 'A', sizeof(name));
 
-    /* iNav 7.1.0-RC1 fc_msp.c:3107-3114 accepts dataSize <= MAX_NAME_LENGTH
-     * (16, fc/config.h:30). The value is not persisted here; there is no
-     * craft-name parameter. */
+    /* iNav 8.0 fc_msp.c:3107-3115 accepts dataSize <= MAX_NAME_LENGTH
+     * (16, fc/config.h:30) and NUL-pads craftName. */
     TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_NAME, name, (int)sizeof(name)));
+    TEST_ASSERT_EQUAL_CHAR('\0', systemConfig.craftName[16]);
     TEST_ASSERT_TRUE(runAccepted(MSP_FC_SET_NAME, NULL, 0));
+    TEST_ASSERT_EQUAL_CHAR('\0', systemConfig.craftName[0]);
 }
 
 static void test_set_name_rejects_overlong_payload(void)
@@ -8617,6 +8630,7 @@ int main(void)
     RUN_TEST(test_board_info);
     RUN_TEST(test_build_info);
     RUN_TEST(test_name_payload);
+    RUN_TEST(test_set_name_then_get_round_trip);
     RUN_TEST(test_set_name_accepts_valid_payload);
     RUN_TEST(test_set_name_rejects_overlong_payload);
     RUN_TEST(test_dataflash_summary_payload);

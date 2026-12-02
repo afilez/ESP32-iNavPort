@@ -897,7 +897,7 @@ virtual 电流模型。
 
 当前存储策略（`main/config/storage.h:23-37`、`main/config/storage.c:705-760`）：
 
-- 只接受 `STORAGE_VERSION 33`；
+- 只接受 `STORAGE_VERSION 34`；
 - 当前版本 blob 内嵌参数行数必须等于 `paramCount()`；
 - 行数不匹配时：参数表、logic conditions、LED、serial、RX2、legacy MSP 配置回到
   编译默认值，独立 PG 区仍继续加载；
@@ -1019,7 +1019,7 @@ virtual 电流模型。
 | `current_meter_type` 默认值（已实现） | C6 `ADC`；S3 `NONE` | C6 有明确 ADC 引脚；S3 映射 UNKNOWN，不能默认 ADC | C6 台架确认 scale/offset；S3 等证据 |
 | 默认 scale 与外部器件（已实现初始值） | `vbat_scale=1076`（实测约 10.76:1）；`current_meter_scale=376`（37.6 mV/A）；`current_meter_offset=1`（整数 mV，0.5 mV 无法在 iNav int16 字段中精确表示） | 直接影响读数 | 台架校准后用实测值确认；不得引入分数 wire 字段 |
 | raw 还是校准后的 mV（已定） | 业务公式使用 `adc_cali` 校准后的引脚 mV；raw 仅供诊断 | 这是相对 iNav raw+3300 的 deviation，但 CLI/MSP 单位与 `vbat_scale` 语义不变 | 已实现；台架确认校准后读数与 DMM 一致 |
-| 存储重置的接受方式 | 保持 `STORAGE_VERSION 33`（行数不匹配重置）或提升到 34（整体拒绝） | 都是无迁移的一次性配置丢失 | 记录首启默认值快照并经用户确认 |
+| 存储重置的接受方式 | 已提升到 `STORAGE_VERSION 34`（CraftName 加入 `systemConfig`），整体拒绝旧 blob | 无迁移，旧配置一次性丢失；`dump` 重导入是恢复路径 | 记录首启默认值快照并经用户确认 |
 | `ADC_CHN_3..6` | 现在不定义 | 任何选择都报错/返回未分配 | 未来 target 定义时再打开 |
 
 以上决策未关闭前，实现不得自行选定并宣称完成。尤其注意：

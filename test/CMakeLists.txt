@@ -104,6 +104,24 @@ target_link_libraries(msp_serial_tests fixmath_host -lm)
 target_compile_definitions(msp_serial_tests PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME msp_serial_tests COMMAND msp_serial_tests)
 
+add_executable(test_msp_serial_ble
+    spec/test_msp_serial_ble.c
+    spec/mocks/mock_msp_serial_platform.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_serial.c
+    ${CMAKE_SOURCE_DIR}/../main/bridge/msp_to_crsf.c
+    ${CMAKE_SOURCE_DIR}/../main/bridge/msp_to_crsf_compat.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_link_libraries(test_msp_serial_ble fixmath_host -lm)
+target_compile_definitions(test_msp_serial_ble PRIVATE
+    CONFIG_TARGET_FC_C6_GY87=1 CONFIG_BT_ENABLED=1)
+add_test(NAME test_msp_serial_ble COMMAND test_msp_serial_ble)
+
 add_executable(sbus_parser_tests
     spec/test_sbus.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/sbus/sbus.c
@@ -596,9 +614,14 @@ set(CONSOLE_TEST_SOURCES
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 
+set(TEST_CONSOLE_SOURCES ${CONSOLE_TEST_SOURCES})
+list(REMOVE_ITEM TEST_CONSOLE_SOURCES
+    ${CMAKE_SOURCE_DIR}/../main/cli/console.c)
+list(APPEND TEST_CONSOLE_SOURCES spec/test_console_router.c)
+
 add_executable(test_console
     spec/test_console.c
-    ${CONSOLE_TEST_SOURCES}
+    ${TEST_CONSOLE_SOURCES}
 )
 target_link_libraries(test_console m)
 target_include_directories(test_console PRIVATE
@@ -724,6 +747,23 @@ add_executable(test_serial_port
 )
 target_compile_options(test_serial_port PRIVATE -Wall -Wextra -Werror)
 add_test(NAME test_serial_port COMMAND test_serial_port)
+
+add_executable(test_ble_window
+    spec/test_ble_window.c
+    ${CMAKE_SOURCE_DIR}/../main/ble/ble_window.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_options(test_ble_window PRIVATE -Wall -Wextra -Werror)
+add_test(NAME test_ble_window COMMAND test_ble_window)
+
+add_executable(test_serial_ble
+    spec/test_serial_ble.c
+    spec/mocks/mock_serial_platform.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_options(test_serial_ble PRIVATE -Wall -Wextra -Werror)
+add_test(NAME test_serial_ble COMMAND test_serial_ble)
 
 add_executable(test_lp_ring
     spec/test_lp_ring.c

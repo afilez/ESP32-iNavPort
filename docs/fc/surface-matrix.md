@@ -33,7 +33,7 @@ after `save` + reboot (see `msp-conformance.md` 19.3).
 | Board / mag alignment | ✓ params | ✓ `set` | ✓ `CALIBRATION_DATA`, `SET_ALIGNMENT` | 待验 (this round) |
 | MAG zero/gain | ✓ `magzero_*`/`maggain_*` I16 raw | ✓ `set`/`get` integers | ✓ 14 / 15 | raw zero/gain round-trip; `MSP_RAW_IMU` MAG is physical Q15 gauss |
 | GPS configuration (8) | ✓ PG 30 | ✓ `set` | ✓ 0x1003/0x1004 | 待验 (this round) |
-| Craft name | — not stored | ✗ | ✓ 10 (empty), 11 (validated ACK) | len 0 |
+| Craft name | ✓ PG 18 `systemConfig.craftName[17]` | ✓ `get name` / `set name=` | ✓ 10 / 11 | byte stream up to NUL; `MSP_SET_NAME` persists, CLI uppercases |
 | Debug slots | — no collector | ✗ | ✓ 0x2019 (32 B) | 32 zero bytes |
 
 ## Items deliberately absent (not defects)
@@ -48,6 +48,6 @@ after `save` + reboot (see `msp-conformance.md` 19.3).
 
 ## Persistence
 
-`STORAGE_VERSION 33`, PG 12 = 78 bytes.  Only the current format is accepted;
+`STORAGE_VERSION 34`, PG 12 = 78 bytes.  Only the current format is accepted;
 older blobs are rejected wholesale.  Configuration recovery is a Configurator
 re-import, not a storage migration.

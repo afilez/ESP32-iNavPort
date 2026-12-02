@@ -2,18 +2,18 @@
 
 #include <string.h>
 
-static bool s_open[PORT_CONFIG_PORT_COUNT];
-static uint32_t s_baud[PORT_CONFIG_PORT_COUNT];
-static bool s_rxInvert[PORT_CONFIG_PORT_COUNT];
-static serialCommMode_t s_commMode[PORT_CONFIG_PORT_COUNT];
-static uartFrameFormat_t s_frame[PORT_CONFIG_PORT_COUNT];
+static bool s_open[SERIAL_PORT_COUNT];
+static uint32_t s_baud[SERIAL_PORT_COUNT];
+static bool s_rxInvert[SERIAL_PORT_COUNT];
+static serialCommMode_t s_commMode[SERIAL_PORT_COUNT];
+static uartFrameFormat_t s_frame[SERIAL_PORT_COUNT];
 static bool s_failOpen;
-static uint32_t s_openCount[PORT_CONFIG_PORT_COUNT];
-static uint32_t s_closeCount[PORT_CONFIG_PORT_COUNT];
+static uint32_t s_openCount[SERIAL_PORT_COUNT];
+static uint32_t s_closeCount[SERIAL_PORT_COUNT];
 static uint32_t s_openTotal;
 static uint32_t s_closeTotal;
-static uint32_t s_setBaudCount[PORT_CONFIG_PORT_COUNT];
-static bool s_failSetBaud[PORT_CONFIG_PORT_COUNT];
+static uint32_t s_setBaudCount[SERIAL_PORT_COUNT];
+static bool s_failSetBaud[SERIAL_PORT_COUNT];
 
 #define MOCK_SERIAL_DATA_SIZE 1024
 
@@ -26,7 +26,7 @@ typedef struct {
     int txTail;
 } mockSerialData_t;
 
-static mockSerialData_t s_data[PORT_CONFIG_PORT_COUNT];
+static mockSerialData_t s_data[SERIAL_PORT_COUNT];
 
 static int queueCount(int head, int tail)
 {
@@ -55,7 +55,7 @@ void mockSerialPlatformQueueRx(uint8_t identifier, const uint8_t *data,
 {
     mockSerialData_t *port;
 
-    if (identifier >= PORT_CONFIG_PORT_COUNT || data == NULL || len <= 0) {
+    if (identifier >= SERIAL_PORT_COUNT || data == NULL || len <= 0) {
         return;
     }
     port = &s_data[identifier];
@@ -75,7 +75,7 @@ int mockSerialPlatformTakeTx(uint8_t identifier, uint8_t *buf, int maxLen)
     int available;
     int count;
 
-    if (identifier >= PORT_CONFIG_PORT_COUNT || buf == NULL || maxLen <= 0) {
+    if (identifier >= SERIAL_PORT_COUNT || buf == NULL || maxLen <= 0) {
         return 0;
     }
     port = &s_data[identifier];
@@ -90,7 +90,7 @@ int mockSerialPlatformTakeTx(uint8_t identifier, uint8_t *buf, int maxLen)
 
 int mockSerialPlatformTxPending(uint8_t identifier)
 {
-    if (identifier >= PORT_CONFIG_PORT_COUNT) {
+    if (identifier >= SERIAL_PORT_COUNT) {
         return 0;
     }
     return queueCount(s_data[identifier].txHead, s_data[identifier].txTail);
@@ -103,22 +103,22 @@ void mockSerialPlatformSetOpenFailure(bool fail)
 
 bool mockSerialPlatformIsOpen(uint8_t identifier)
 {
-    return identifier < PORT_CONFIG_PORT_COUNT && s_open[identifier];
+    return identifier < SERIAL_PORT_COUNT && s_open[identifier];
 }
 
 uint32_t mockSerialPlatformBaud(uint8_t identifier)
 {
-    return identifier < PORT_CONFIG_PORT_COUNT ? s_baud[identifier] : 0u;
+    return identifier < SERIAL_PORT_COUNT ? s_baud[identifier] : 0u;
 }
 
 bool mockSerialPlatformRxInvert(uint8_t identifier)
 {
-    return identifier < PORT_CONFIG_PORT_COUNT && s_rxInvert[identifier];
+    return identifier < SERIAL_PORT_COUNT && s_rxInvert[identifier];
 }
 
 serialCommMode_t mockSerialPlatformCommMode(uint8_t identifier)
 {
-    return identifier < PORT_CONFIG_PORT_COUNT ? s_commMode[identifier]
+    return identifier < SERIAL_PORT_COUNT ? s_commMode[identifier]
                                                : SERIAL_COMM_FULL_DUPLEX;
 }
 
@@ -126,17 +126,17 @@ uartFrameFormat_t mockSerialPlatformFrame(uint8_t identifier)
 {
     uartFrameFormat_t empty = { 0, 0, 0 };
 
-    return identifier < PORT_CONFIG_PORT_COUNT ? s_frame[identifier] : empty;
+    return identifier < SERIAL_PORT_COUNT ? s_frame[identifier] : empty;
 }
 
 uint32_t mockSerialPlatformOpenCount(uint8_t identifier)
 {
-    return identifier < PORT_CONFIG_PORT_COUNT ? s_openCount[identifier] : 0u;
+    return identifier < SERIAL_PORT_COUNT ? s_openCount[identifier] : 0u;
 }
 
 uint32_t mockSerialPlatformCloseCount(uint8_t identifier)
 {
-    return identifier < PORT_CONFIG_PORT_COUNT ? s_closeCount[identifier] : 0u;
+    return identifier < SERIAL_PORT_COUNT ? s_closeCount[identifier] : 0u;
 }
 
 uint32_t mockSerialPlatformOpenTotal(void)
@@ -154,7 +154,7 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
                         bool txInvert, serialCommMode_t commMode, int *handle)
 {
     (void)txInvert;
-    if (s_failOpen || identifier >= PORT_CONFIG_PORT_COUNT || handle == NULL ||
+    if (s_failOpen || identifier >= SERIAL_PORT_COUNT || handle == NULL ||
         frame == NULL) {
         return false;
     }
@@ -172,7 +172,7 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
 void serialPlatformClose(uint8_t identifier, int handle)
 {
     (void)handle;
-    if (identifier < PORT_CONFIG_PORT_COUNT) {
+    if (identifier < SERIAL_PORT_COUNT) {
         s_open[identifier] = false;
         ++s_closeCount[identifier];
         ++s_closeTotal;
@@ -182,20 +182,20 @@ void serialPlatformClose(uint8_t identifier, int handle)
 
 void mockSerialPlatformSetBaudFailure(uint8_t identifier, bool fail)
 {
-    if (identifier < PORT_CONFIG_PORT_COUNT) {
+    if (identifier < SERIAL_PORT_COUNT) {
         s_failSetBaud[identifier] = fail;
     }
 }
 
 uint32_t mockSerialPlatformSetBaudCount(uint8_t identifier)
 {
-    return identifier < PORT_CONFIG_PORT_COUNT ? s_setBaudCount[identifier] : 0u;
+    return identifier < SERIAL_PORT_COUNT ? s_setBaudCount[identifier] : 0u;
 }
 
 bool serialPlatformSetBaudRate(uint8_t identifier, int handle, uint32_t baud)
 {
     (void)handle;
-    if (identifier >= PORT_CONFIG_PORT_COUNT || !s_open[identifier] ||
+    if (identifier >= SERIAL_PORT_COUNT || !s_open[identifier] ||
         s_failSetBaud[identifier] || baud == 0u) {
         return false;
     }
@@ -213,7 +213,7 @@ int serialPlatformRead(uint8_t identifier, int handle, uint8_t *buf,
 
     (void)handle;
     (void)timeoutMs;
-    if (identifier >= PORT_CONFIG_PORT_COUNT || !s_open[identifier] ||
+    if (identifier >= SERIAL_PORT_COUNT || !s_open[identifier] ||
         buf == NULL || maxLen <= 0) {
         return 0;
     }
@@ -233,7 +233,7 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
     mockSerialData_t *port;
 
     (void)handle;
-    if (identifier >= PORT_CONFIG_PORT_COUNT || !s_open[identifier] ||
+    if (identifier >= SERIAL_PORT_COUNT || !s_open[identifier] ||
         data == NULL || len <= 0) {
         return 0;
     }
@@ -255,7 +255,7 @@ int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
     mockSerialData_t *port;
 
     (void)handle;
-    if (identifier >= PORT_CONFIG_PORT_COUNT || !s_open[identifier] ||
+    if (identifier >= SERIAL_PORT_COUNT || !s_open[identifier] ||
         data == NULL || len <= 0) {
         return 0;
     }
@@ -278,5 +278,5 @@ bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
     (void)timeoutMs;
 
     /* The mock has no wire delay: a successful write is already "done". */
-    return identifier < PORT_CONFIG_PORT_COUNT && s_open[identifier];
+    return identifier < SERIAL_PORT_COUNT && s_open[identifier];
 }

@@ -24,6 +24,8 @@
 #include "protocol/ibus/ibus_slave.h"
 #include "uart/serial_port.h"
 #include "hal_uart.h"
+#include "hal_ble.h"
+#include "platform.h"
 #include "mock_msp_serial_platform.h"
 #include "rx/rx.h"
 #include "calibration.h"
@@ -196,6 +198,57 @@ static void armingStubReset(void)
     s_stubArmingBlockerMask = 0u;
 }
 
+/* The console target links no NimBLE backend.  These stubs expose only the
+ * runtime control/status surface used by the BLE CLI command. */
+static hal_ble_status_t s_bleStatus;
+static bool s_bleSetAdvertisingResult = true;
+static bool s_bleLastAdvertisingEnable;
+static unsigned s_bleSetAdvertisingCalls;
+
+static void bleStubReset(void)
+{
+    memset(&s_bleStatus, 0, sizeof(s_bleStatus));
+    s_bleStatus.ready = true;
+    s_bleSetAdvertisingResult = true;
+    s_bleLastAdvertisingEnable = false;
+    s_bleSetAdvertisingCalls = 0u;
+}
+
+bool halBleGetStatus(hal_ble_status_t *out)
+{
+    if (out == NULL) {
+        return false;
+    }
+    *out = s_bleStatus;
+    return true;
+}
+
+bool halBleIsConnected(void)
+{
+    return s_bleStatus.connected;
+}
+
+bool halBleIsAdvertising(void)
+{
+    return s_bleStatus.advertising && s_bleStatus.adv_active;
+}
+
+bool halBleSetAdvertising(bool enable)
+{
+    ++s_bleSetAdvertisingCalls;
+    s_bleLastAdvertisingEnable = enable;
+    if (!s_bleSetAdvertisingResult) {
+        return false;
+    }
+    s_bleStatus.advertising = enable;
+    s_bleStatus.adv_active = enable;
+    if (enable) {
+        s_bleStatus.window_deadline_ms =
+            platformMillis() + HAL_BLE_CONNECT_WINDOW_MS;
+    }
+    return true;
+}
+
 static const char s_banner[] =
     "\r\nEntering CLI Mode, type 'exit' to return, or 'help'\r\n";
 static const char s_prompt[] = "\r\n# ";
@@ -226,6 +279,9 @@ static const struct {
     { "batch", " - start or end a batch of commands\r\n\tstart | end" },
     { "beeper", " - turn on/off beeper\r\n\tlist\r\n\t<+|->[name]" },
     { "bind_rx", " - initiate binding for RX SPI or SRXL2" },
+    { "ble",
+      " - control the BLE connect window\r\n\t"
+      "[status|enable|on|disable|off]" },
     { "boot", " - show the persistent boot/reset record" },
     { "bootlog", " - show boot events" },
     { "calib", " - run sensor calibration\r\n\t[accel|gyro|mag|abort|status]" },
@@ -378,6 +434,7 @@ void setUp(void)
     rxStubReset();
     gnssStubReset();
     armingStubReset();
+    bleStubReset();
     s_dispatchArgc = 0;
     s_dispatchArg0[0] = '\0';
     s_dispatchArg1[0] = '\0';
@@ -393,6 +450,7 @@ void setUp(void)
     osdLayoutsReset();
     resetFwAutolandApproach(-1);
     systemConfig.current_battery_profile_index = 0;
+    memset(systemConfig.craftName, 0, sizeof(systemConfig.craftName));
     logicConditionsInit();
     for (uint8_t i = 0; i < MSP_LEGACY_GVAR_COUNT; i++) {
         mspLegacyConfig()->globalVariables[i] = 0;
@@ -3091,6 +3149,7 @@ static void test_serial_command_lists_ports(void)
     expectedAppend("serial 1 0x40 0 0 0 0\r\n");
     expectedAppend("serial 2 0x2 0 9600 0 0\r\n");
     expectedAppend("serial 3 0x1 115200 0 0 0\r\n");
+    expectedAppend("BLE: MSP (closed)\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3119,6 +3178,148 @@ static void test_serial_command_accepts_wire_only_function(void)
     TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, cfg.ports[1].function);
     TEST_ASSERT_EQUAL_UINT32(0u, cfg.ports[1].baud);
+}
+
+static void test_ble_command_status(void)
+{
+    s_bleStatus.connected = false;
+    s_bleStatus.advertising = true;
+    s_bleStatus.adv_active = true;
+    s_bleStatus.generation = 7u;
+    s_bleStatus.window_deadline_ms = 181000u;
+    s_bleStatus.tx_drop_bytes = 12u;
+    s_bleStatus.rx_drop_bytes = 34u;
+    strcpy(systemConfig.craftName, "TESTCRAFT");
+    fcConsoleStubSetMillis(1000u);
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    feedText("ble status\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("ble status\r\n");
+    expectedAppend("BLE: ready=1 connected=0 advertising=1 adv_active=1 "
+                   "generation=7\r\n");
+    expectedAppend("window: deadline=181000ms remaining=180s\r\n");
+    expectedAppend("name: TESTCRAFT\r\n");
+    expectedAppend("drops: tx=12 rx=34\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("ble\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("ble\r\n");
+    expectedAppend("BLE: ready=1 connected=0 advertising=1 adv_active=1 "
+                   "generation=7\r\n");
+    expectedAppend("window: deadline=181000ms remaining=180s\r\n");
+    expectedAppend("name: TESTCRAFT\r\n");
+    expectedAppend("drops: tx=12 rx=34\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    systemConfig.craftName[0] = '\0';
+    fcConsoleStubClearCapture();
+    feedText("ble status\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("ble status\r\n");
+    expectedAppend("BLE: ready=1 connected=0 advertising=1 adv_active=1 "
+                   "generation=7\r\n");
+    expectedAppend("window: deadline=181000ms remaining=180s\r\n");
+    expectedAppend("name: TEST\r\n");
+    expectedAppend("drops: tx=12 rx=34\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_ble_command_enable_disable_aliases(void)
+{
+    enterCli();
+
+    fcConsoleStubClearCapture();
+    feedText("ble enable\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("ble enable\r\n");
+    expectedAppend("BLE: advertising enabled\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_UINT(1u, s_bleSetAdvertisingCalls);
+    TEST_ASSERT_TRUE(s_bleLastAdvertisingEnable);
+    TEST_ASSERT_TRUE(s_bleStatus.advertising);
+
+    fcConsoleStubClearCapture();
+    feedText("ble on\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("ble on\r\n");
+    expectedAppend("BLE: advertising enabled\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_UINT(2u, s_bleSetAdvertisingCalls);
+    TEST_ASSERT_TRUE(s_bleLastAdvertisingEnable);
+
+    fcConsoleStubClearCapture();
+    feedText("ble disable\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("ble disable\r\n");
+    expectedAppend("BLE: advertising disabled\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_UINT(3u, s_bleSetAdvertisingCalls);
+    TEST_ASSERT_FALSE(s_bleLastAdvertisingEnable);
+    TEST_ASSERT_FALSE(s_bleStatus.advertising);
+
+    fcConsoleStubClearCapture();
+    feedText("ble off\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("ble off\r\n");
+    expectedAppend("BLE: advertising disabled\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_UINT(4u, s_bleSetAdvertisingCalls);
+    TEST_ASSERT_FALSE(s_bleLastAdvertisingEnable);
+}
+
+static void test_ble_command_rejects_invalid_argument(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("ble bogus\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("ble bogus\r\n");
+    expectedAppend("Usage: ble [status|enable|on|disable|off]\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_UINT(0u, s_bleSetAdvertisingCalls);
+}
+
+static void test_ble_command_reports_refused_enable(void)
+{
+    s_bleSetAdvertisingResult = false;
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("ble enable\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("ble enable\r\n");
+    expectedAppend("### ERROR: BLE enable refused\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_UINT(1u, s_bleSetAdvertisingCalls);
+    TEST_ASSERT_TRUE(s_bleLastAdvertisingEnable);
 }
 
 static void test_resource_lists_pins(void)
@@ -4028,6 +4229,70 @@ static void test_get_single_parameter(void)
     /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
     expectedAppendParamLine("att_kp", 13107);
     expectedAppendGetRange("-32768.000000", "32767.999985");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_get_name_reports_craft_name(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("get name\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("get name\r\n");
+    expectedAppend("name = \r\nMax. length: 16\r\n\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_set_name_stores_and_get_reads_back(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("set name=abc\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("set name=abc\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_STRING("ABC", systemConfig.craftName);
+
+    fcConsoleStubClearCapture();
+    feedText("get name\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("get name\r\n");
+    expectedAppend("name = ABC\r\nMax. length: 16\r\n\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_set_name_leading_space_quoted_round_trip(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("set name=\" A B\"\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set name=\" A B\"\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_STRING(" A B", systemConfig.craftName);
+
+    fcConsoleStubClearCapture();
+    feedText("get name\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("get name\r\n");
+    expectedAppend("name = \" A B\"\r\nMax. length: 16\r\n\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -5799,6 +6064,7 @@ static void test_dump_master_skeleton(void)
     expectedReset();
     expectedAppend("dump\r\n");
     expectedAppendDumpHeader();
+    expectedAppend("set name = \r\n");
     expectedAppendDumpBlocks();
     expectedAppendDumpDefaults();
     expectedAppendDumpTail();
@@ -5821,6 +6087,7 @@ static void test_dump_showdefaults_marks_changed_values(void)
     expectedReset();
     expectedAppend("dump showdefaults\r\n");
     expectedAppendDumpHeader();
+    expectedAppend("set name = \r\n");
     expectedAppendDumpBlocks();
     /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
     expectedAppendSetLine("att_kp", 13107);
@@ -6043,6 +6310,7 @@ static void test_dump_scope_selectors_accepted(void)
         expectedAppend(command);
         if (full) {
             expectedAppendDumpHeader();
+            expectedAppend("set name = \r\n");
             expectedAppendDumpBlocks();
             expectedAppendDumpDefaults();
             expectedAppendDumpTail();
@@ -7720,6 +7988,10 @@ int main(void)
     RUN_TEST(test_pitot_reports_air_sensor_state);
     RUN_TEST(test_serial_command_lists_ports);
     RUN_TEST(test_serial_command_accepts_wire_only_function);
+    RUN_TEST(test_ble_command_status);
+    RUN_TEST(test_ble_command_enable_disable_aliases);
+    RUN_TEST(test_ble_command_rejects_invalid_argument);
+    RUN_TEST(test_ble_command_reports_refused_enable);
     RUN_TEST(test_resource_lists_pins);
     RUN_TEST(test_resource_lp_tx_is_claimed);
     RUN_TEST(test_resource_motor_domain);
@@ -7755,6 +8027,9 @@ int main(void)
     RUN_TEST(test_write_zero_length_writes_nothing);
     RUN_TEST(test_msp_parse_error_counts_and_stays_idle);
     RUN_TEST(test_get_single_parameter);
+    RUN_TEST(test_get_name_reports_craft_name);
+    RUN_TEST(test_set_name_stores_and_get_reads_back);
+    RUN_TEST(test_set_name_leading_space_quoted_round_trip);
     RUN_TEST(test_get_substring_match);
     RUN_TEST(test_get_enum_parameter_prints_allowed_values);
     RUN_TEST(test_acceptance_gpssats_is_registered);

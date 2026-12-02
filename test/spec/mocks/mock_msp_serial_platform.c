@@ -13,14 +13,14 @@ extern int halConsoleTryWrite(const uint8_t *buf, int len) __attribute__((weak))
 #define MOCK_MSP_QUEUE_SIZE 512
 #define MOCK_MSP_WRITE_SIZE 2048
 
-static bool s_open[PORT_CONFIG_PORT_COUNT];
-static uint8_t s_rx[PORT_CONFIG_PORT_COUNT][MOCK_MSP_QUEUE_SIZE];
-static int s_rxLen[PORT_CONFIG_PORT_COUNT];
-static int s_rxPos[PORT_CONFIG_PORT_COUNT];
-static uint8_t s_tx[PORT_CONFIG_PORT_COUNT][MOCK_MSP_WRITE_SIZE];
-static int s_txLen[PORT_CONFIG_PORT_COUNT];
-static uint32_t s_tryWriteCount[PORT_CONFIG_PORT_COUNT];
-static uint32_t s_writeCount[PORT_CONFIG_PORT_COUNT];
+static bool s_open[SERIAL_PORT_COUNT];
+static uint8_t s_rx[SERIAL_PORT_COUNT][MOCK_MSP_QUEUE_SIZE];
+static int s_rxLen[SERIAL_PORT_COUNT];
+static int s_rxPos[SERIAL_PORT_COUNT];
+static uint8_t s_tx[SERIAL_PORT_COUNT][MOCK_MSP_WRITE_SIZE];
+static int s_txLen[SERIAL_PORT_COUNT];
+static uint32_t s_tryWriteCount[SERIAL_PORT_COUNT];
+static uint32_t s_writeCount[SERIAL_PORT_COUNT];
 static bool s_failTryWrite;
 
 void mockMspSerialReset(void)
@@ -36,7 +36,7 @@ void mockMspSerialReset(void)
 
 void mockMspSerialFeed(uint8_t identifier, const uint8_t *data, int len)
 {
-    if (identifier >= PORT_CONFIG_PORT_COUNT || data == NULL || len <= 0) {
+    if (identifier >= SERIAL_PORT_COUNT || data == NULL || len <= 0) {
         return;
     }
     for (int i = 0; i < len; ++i) {
@@ -49,7 +49,7 @@ void mockMspSerialFeed(uint8_t identifier, const uint8_t *data, int len)
 
 const uint8_t *mockMspSerialWritten(uint8_t identifier, int *len)
 {
-    if (identifier >= PORT_CONFIG_PORT_COUNT) {
+    if (identifier >= SERIAL_PORT_COUNT) {
         if (len != NULL) {
             *len = 0;
         }
@@ -63,20 +63,20 @@ const uint8_t *mockMspSerialWritten(uint8_t identifier, int *len)
 
 void mockMspSerialClearWritten(uint8_t identifier)
 {
-    if (identifier < PORT_CONFIG_PORT_COUNT) {
+    if (identifier < SERIAL_PORT_COUNT) {
         s_txLen[identifier] = 0;
     }
 }
 
 uint32_t mockMspSerialTryWriteCount(uint8_t identifier)
 {
-    return identifier < PORT_CONFIG_PORT_COUNT ? s_tryWriteCount[identifier]
+    return identifier < SERIAL_PORT_COUNT ? s_tryWriteCount[identifier]
                                                : 0u;
 }
 
 uint32_t mockMspSerialWriteCount(uint8_t identifier)
 {
-    return identifier < PORT_CONFIG_PORT_COUNT ? s_writeCount[identifier] : 0u;
+    return identifier < SERIAL_PORT_COUNT ? s_writeCount[identifier] : 0u;
 }
 
 void mockMspSerialSetTryWriteFailure(bool fail)
@@ -86,7 +86,12 @@ void mockMspSerialSetTryWriteFailure(bool fail)
 
 bool mockMspSerialIsOpen(uint8_t identifier)
 {
-    return identifier < PORT_CONFIG_PORT_COUNT && s_open[identifier];
+    return identifier < SERIAL_PORT_COUNT && s_open[identifier];
+}
+
+uint32_t halBleConnectionGeneration(void)
+{
+    return 0u;
 }
 
 bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
@@ -105,7 +110,7 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
         *handle = (int)identifier;
         return true;
     }
-    if (identifier >= PORT_CONFIG_PORT_COUNT) {
+    if (identifier >= SERIAL_PORT_COUNT) {
         return false;
     }
     s_open[identifier] = true;
@@ -119,7 +124,7 @@ void serialPlatformClose(uint8_t identifier, int handle)
     if (identifier == SERIAL_PORT_USB) {
         return;
     }
-    if (identifier < PORT_CONFIG_PORT_COUNT) {
+    if (identifier < SERIAL_PORT_COUNT) {
         s_open[identifier] = false;
     }
 }
@@ -132,7 +137,7 @@ int serialPlatformRead(uint8_t identifier, int handle, uint8_t *buf,
     if (identifier == SERIAL_PORT_USB) {
         return halConsoleRead != NULL ? halConsoleRead(buf, maxLen) : 0;
     }
-    if (identifier >= PORT_CONFIG_PORT_COUNT || buf == NULL || maxLen <= 0 ||
+    if (identifier >= SERIAL_PORT_COUNT || buf == NULL || maxLen <= 0 ||
         !s_open[identifier]) {
         return 0;
     }
@@ -157,7 +162,7 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
     if (identifier == SERIAL_PORT_USB) {
         return halConsoleWrite != NULL ? halConsoleWrite(data, len) : 0;
     }
-    if (identifier >= PORT_CONFIG_PORT_COUNT) {
+    if (identifier >= SERIAL_PORT_COUNT) {
         return 0;
     }
     s_writeCount[identifier]++;
@@ -179,7 +184,7 @@ int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
     if (identifier == SERIAL_PORT_USB) {
         return halConsoleTryWrite != NULL ? halConsoleTryWrite(data, len) : 0;
     }
-    if (identifier >= PORT_CONFIG_PORT_COUNT) {
+    if (identifier >= SERIAL_PORT_COUNT) {
         return 0;
     }
     s_tryWriteCount[identifier]++;
@@ -201,7 +206,7 @@ bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
     if (identifier == SERIAL_PORT_USB) {
         return true;
     }
-    return identifier < PORT_CONFIG_PORT_COUNT && s_open[identifier];
+    return identifier < SERIAL_PORT_COUNT && s_open[identifier];
 }
 
 bool serialPlatformSetBaudRate(uint8_t identifier, int handle, uint32_t baud)
@@ -210,7 +215,7 @@ bool serialPlatformSetBaudRate(uint8_t identifier, int handle, uint32_t baud)
     if (identifier == SERIAL_PORT_USB) {
         return baud != 0u;
     }
-    if (identifier >= PORT_CONFIG_PORT_COUNT || !s_open[identifier] ||
+    if (identifier >= SERIAL_PORT_COUNT || !s_open[identifier] ||
         baud == 0u) {
         return false;
     }

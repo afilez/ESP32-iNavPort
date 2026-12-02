@@ -37,6 +37,7 @@ idf_component_register(
         "fc_main.c"
         "uart/uart_manager.c"
         "uart/serial_port.c"
+        "ble/ble_window.c"
         "math/fixed.c"
         "math/fft_q15.c"
         "math/attitude_math.c"
@@ -161,7 +162,7 @@ idf_component_register(
         "beep/feature_config.c"
         ${PLATFORM_SOURCES}
     INCLUDE_DIRS "." "math" "../hw" "${PLATFORM_INCLUDE_DIRS}"
-    REQUIRES driver ulp esp_adc esp_driver_ledc esp_driver_mcpwm esp_timer esp_driver_i2c esp_driver_usb_serial_jtag esp_driver_rmt nvs_flash
+    REQUIRES driver ulp esp_adc esp_driver_ledc esp_driver_mcpwm esp_timer esp_driver_i2c esp_driver_usb_serial_jtag esp_driver_rmt nvs_flash bt
 )
 
 if(CONFIG_ULP_COPROC_ENABLED AND CONFIG_ULP_COPROC_TYPE_LP_CORE)

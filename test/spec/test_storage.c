@@ -360,6 +360,37 @@ static void test_version_mismatch_rejected(void)
     assertDefaults();
 }
 
+static void test_craft_name_round_trip(void)
+{
+    memcpy(systemConfig.craftName, "MY PLANE", 9);
+
+    TEST_ASSERT_TRUE(storageSave());
+    systemConfigReset();
+
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_STRING("MY PLANE", systemConfig.craftName);
+}
+
+static void test_old_container_version_rejected(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length = 0;
+
+    memcpy(systemConfig.craftName, "OLD", 4);
+    TEST_ASSERT_TRUE(storageSave());
+    length = readStored(blob, sizeof(blob));
+
+    writeU16(blob + 4, 33u);
+    writeStored(blob, length);
+
+    memcpy(systemConfig.craftName, "LIVE", 5);
+    TEST_ASSERT_FALSE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(1, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT32(1, storageBlockResetCount());
+    TEST_ASSERT_EQUAL_STRING("", systemConfig.craftName);
+}
+
 static void test_magic_mismatch_rejected(void)
 {
     uint8_t blob[BLOB_MAX];
@@ -1135,6 +1166,8 @@ int main(void)
     RUN_TEST(test_oversized_blob_rejected);
     RUN_TEST(test_write_failure_reported);
     RUN_TEST(test_version_mismatch_rejected);
+    RUN_TEST(test_craft_name_round_trip);
+    RUN_TEST(test_old_container_version_rejected);
     RUN_TEST(test_magic_mismatch_rejected);
     RUN_TEST(test_read_failure_keeps_defaults_and_counts);
     RUN_TEST(test_erase_then_load_defaults_silently);

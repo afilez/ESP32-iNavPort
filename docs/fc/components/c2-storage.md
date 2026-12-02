@@ -69,12 +69,12 @@ offset  size  field
 Current payload: a 2-byte legacy length, the legacy segment (the embedded
 version-16 layout: parameter values in table order, logic-condition records,
 LED block, serial block, rx2 block and legacy MSP config), a 4-byte CRC of that
-segment, then the PG block region. The region is 19 blocks: 4576 payload bytes
-plus one 8-byte header per block, 4728 wire bytes in total.
+segment, then the PG block region. The region is 19 blocks: 4593 payload bytes
+plus one 8-byte header per block, 4745 wire bytes in total.
 
 Historical embedded layouts (not accepted container versions): the
 version-12/11/10/9 descriptions below document the old legacy payload shapes.
-Only version 33 is accepted now.
+Only version 34 is accepted now.
 
 Version 12 payload:
 
@@ -246,7 +246,7 @@ Historical v19–v32 layouts are documentation only: they are not load paths
 and no field is re-indexed or reinterpreted. The current policy is one exact
 format, one exact row count.
 
-The loader accepts version 33 only, and only when `layout.storedCount ==
+The loader accepts version 34 only, and only when `layout.storedCount ==
 paramCount()`; every other version or row count is discarded wholesale
 (defaults, one error and one block-reset count). A pre-change 372-row v32 blob
 is rejected the same way (`test_storage.test_pre_change_blob_invalid`). The

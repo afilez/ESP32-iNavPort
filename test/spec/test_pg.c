@@ -100,7 +100,7 @@ static void test_factory_defaults(void)
 
 static void test_blob_sizes(void)
 {
-    TEST_ASSERT_EQUAL_UINT32(3u, systemConfigStorageBlob(s_blob, sizeof(s_blob)));
+    TEST_ASSERT_EQUAL_UINT32(20u, systemConfigStorageBlob(s_blob, sizeof(s_blob)));
     TEST_ASSERT_EQUAL_UINT32(400u,
                              mixerProfilesStorageBlob(s_blob, sizeof(s_blob)));
     TEST_ASSERT_EQUAL_UINT32(1080u,
@@ -132,8 +132,8 @@ static void test_blob_sizes(void)
     TEST_ASSERT_EQUAL_UINT32(1336u,
                              osdLayoutsStorageBlob(s_blob, sizeof(s_blob)));
 
-    TEST_ASSERT_EQUAL_UINT32(4576u, PG_BLOCK_BLOB_SIZE_TOTAL);
-    TEST_ASSERT_EQUAL_UINT32(4728u,
+    TEST_ASSERT_EQUAL_UINT32(4593u, PG_BLOCK_BLOB_SIZE_TOTAL);
+    TEST_ASSERT_EQUAL_UINT32(4745u,
                              PG_BLOCK_BLOB_SIZE_TOTAL + 19u * 8u);
 }
 
@@ -278,12 +278,15 @@ static void test_v19_blocks_round_trip(void)
 static void test_blob_round_trips(void)
 {
     systemConfig.current_profile_index = 2;
+    memcpy(systemConfig.craftName, "GYRO", 5);
     TEST_ASSERT_EQUAL_UINT32(
-        3u, systemConfigStorageBlob(s_blob, sizeof(s_blob)));
+        20u, systemConfigStorageBlob(s_blob, sizeof(s_blob)));
     systemConfigReset();
     TEST_ASSERT_EQUAL_UINT8(0, systemConfig.current_profile_index);
-    TEST_ASSERT_TRUE(systemConfigStorageLoad(s_blob, 3u));
+    TEST_ASSERT_EQUAL_STRING("", systemConfig.craftName);
+    TEST_ASSERT_TRUE(systemConfigStorageLoad(s_blob, 20u));
     TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_profile_index);
+    TEST_ASSERT_EQUAL_STRING("GYRO", systemConfig.craftName);
 
     pidProfiles[0].bank_mc.pid[PID_PITCH].D = pidGainFromWire(100);
     pidProfilesGainsStoreToParam();
@@ -417,10 +420,10 @@ static void test_rc_controls_defaults_and_round_trip(void)
 static void test_load_rejects_wrong_length(void)
 {
     TEST_ASSERT_EQUAL_UINT32(
-        3u, systemConfigStorageBlob(s_blob, sizeof(s_blob)));
+        20u, systemConfigStorageBlob(s_blob, sizeof(s_blob)));
     systemConfig.current_profile_index = 1;
 
-    TEST_ASSERT_FALSE(systemConfigStorageLoad(s_blob, 2u));
+    TEST_ASSERT_FALSE(systemConfigStorageLoad(s_blob, 19u));
     TEST_ASSERT_EQUAL_UINT8(0, systemConfig.current_profile_index);
 
     TEST_ASSERT_EQUAL_UINT32(24u, batteryMetersStorageBlob(s_blob,

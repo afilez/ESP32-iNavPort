@@ -60,7 +60,7 @@ Basis: `tabs/setup.js` chain (`loadFeatures`, `queryFcStatus`,
 | Setup | 3 | MSP_FC_VERSION | 0/3 (:369) | 0/3 `08 00 00` | match | — |
 | Setup | 4 | MSP_BOARD_INFO | 0/9+name (:375) | 0/16 `GY87 0100 00 01 07 "FC_C6_GY87"` | match | iNav 8.0+/8.0 shape (`msp_protocol.h` board info with commCaps + targetName) |
 | Setup | 5 | MSP_BUILD_INFO | 0/27 (:409) | 0/27 | match | — |
-| Setup | 10 | MSP_NAME | 0/0 (:1512) | 0/1 `00` | length-differs | local always sends one NUL; iNav sends `craftName` bytes (empty default). Client `readString()` accepts both; harmless. local: msp_fc.c:607-613 |
+| Setup | 10 | MSP_NAME | 0/N (:1512) | 0/N `craftName` (0 bytes for the empty default) | match | byte stream up to the NUL, no terminator; local `handleNameRead` |
 | Setup | 70 | MSP_DATAFLASH_SUMMARY | 0/13 (:1163) | 0/13 zero | match | hardware: no flash fs; iNav `!USE_FLASHFS` branch |
 | Setup | 119 | MSP_BOXIDS | 0/N (:775) | 0/11 `000102030a0b0c1b1c1d26` | match | shape matches; N is the target box table (11 boxes) |
 | Setup | 160 | MSP_UID | 0/12 (:1006) | 0/12 zero | match | no MCU UID plumbed; documented zero |
@@ -345,7 +345,7 @@ Basis: `tabs/gps.js:252-266` polling chain.
 | D10 | `MSP_SET_RAW_RC` (200) missing | Receiver test | error frame (local 0 B, iNav 32 B request) | iNav 8.0.0 :1864; local: no row |
 | D11 | `MSP2_ADSB_VEHICLE_LIST` (0x2090) missing | GPS page, only with ADSB enabled | error frame (local 0 B, iNav 1+10·n) | iNav 8.0 :960; local: no row |
 | D12 | `MSP2_INAV_DEBUG` (0x2019) missing | Sensors debug graph, only when enabled | error frame (local 0 B, iNav 32 B) | iNav 8.0 :1000; local: no row |
-| D13 | `MSP_NAME` 1 B NUL vs 0 B | none (client tolerates) | measured 1 | iNav 8.0.0 :1512; local msp_fc.c:607-613 |
+| D13 | **Fixed.** `MSP_NAME` now streams `systemConfig.craftName` bytes up to the NUL, and `MSP_SET_NAME` persists them | none (Configurator round-trips the name) | empty default replies 0 B; set-then-read returns the stored bytes | iNav 8.0.0 :1512, :3107; local `handleNameRead` / `handleSetName` |
 | D14 | `MSP2_COMMON_PG_LIST` takes 1.74 s | settings UI (all tabs using `Settings`), and any 8.x tab enumeration; close to a reply timeout | measured 1.74 s, 168 B | local msp_fc.c:1749-1808 |
 | D15 | missing read-only ids unused by 8.0.1: `MSP_LOOP_TIME` (73), `MSP_VOLTAGE_METER_CONFIG` (56), `MSP_NAV_STATUS` (121), `MSP_WP_GETINFO` (20), `MSP_DEBUG` (254), `MSP_SERVO_MIX_RULES` (241), `MSP_MOTOR_PINS` (115, removed in 8.0) | none in the 15 pages | error frames | see page rows |
 | D16 | extra ids vs iNav 8.0: `MSP_ARMING_CONFIG` (61), `MSP_SET_ACC_TRIM` (239) | none — the 8.0.1 Configuration save chain still sends 239 | both ACK | iNav has the ids but no 8.0 cases |
@@ -400,7 +400,7 @@ Read-only sweep, 73 registered read commands, all answered:
 3   MSP_FC_VERSION         3   080000
 4   MSP_BOARD_INFO         16  47593837010000010746435f47593837
 5   MSP_BUILD_INFO         27  4f6374203232203230323631353a30303a30306c6f63616c303030
-10  MSP_NAME               1   00
+10  MSP_NAME               0   (empty craftName; pre-D13-fix sweep measured 1 NUL)
 36  MSP_FEATURE            4   00040110
 38  MSP_BOARD_ALIGNMENT    6   000000000000
 42  MSP_MIXER              1   03
@@ -495,7 +495,7 @@ Everything below was re-measured on
 | D8 | `MSP_SET_RESET_CURR_PID` 219, 0x2061 | `pidProfileResetActive()` + rate-dynamics setter | 219 ACK (unit test), 0x2061 measured above |
 | D9 | `MSP_SET_MOTOR` 214 | 16 B request -> `motor_disarmed[]` | unit test, ACK on bench |
 | D12 | `MSP2_INAV_DEBUG` 0x2019 | 32 B, slots zero (no debug collector) | len 32 |
-| D13 | `MSP_NAME` empty reply | 0 bytes, matching iNav's empty craftName loop | len 0 |
+| D13 | `MSP_NAME` craft-name stream | `systemConfig.craftName[17]`, persisted in PG 18; empty default | len 0 for the empty default, N bytes after `MSP_SET_NAME` |
 
 ### 19.2 Deviations kept (with reason)
 

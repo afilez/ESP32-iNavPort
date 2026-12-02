@@ -11,6 +11,10 @@
 
 #include <string.h>
 
+#ifdef CONFIG_BT_ENABLED
+#include "hal_ble.h"
+#endif
+
 /*
  * Host MSP-serial targets do not link the console router.  The firmware and
  * the console target provide the strong symbols; when they are absent a '#'
@@ -18,6 +22,7 @@
  */
 extern bool consoleEnterUart(int identifier) __attribute__((weak));
 extern bool consoleIsActive(void) __attribute__((weak));
+extern void consoleAbortCli(void) __attribute__((weak));
 extern bool rcOutputIsArmed(void) __attribute__((weak));
 
 #define MSP_CLI_ENTRY_QUIET_MS 100U
@@ -28,6 +33,11 @@ mspPort_t mspPorts[MAX_MSP_PORT_COUNT];
  * and reboots to leave CLI (msp_serial.c:445-462), so this identifier stays
  * locked until mspSerialInit() runs again. */
 static int s_cliIdentifier = MSP_PORT_IDENTIFIER_NONE;
+static uint32_t s_bleCliGeneration;
+
+#ifdef CONFIG_BT_ENABLED
+static uint32_t s_bleGeneration;
+#endif
 
 static bool mspPortHasUart(const mspPort_t *port)
 {
@@ -45,6 +55,48 @@ static mspPort_t *freePortSlot(void)
     return NULL;
 }
 
+#ifdef CONFIG_BT_ENABLED
+static bool mspPortHasBle(void)
+{
+    for (uint8_t i = 0; i < MAX_MSP_PORT_COUNT; i++) {
+        if (mspPorts[i].transport == MSP_TRANSPORT_UART &&
+            mspPorts[i].identifier == (int)SERIAL_PORT_BLE) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
+/*
+ * BLE is a usage-table slot outside the persisted port-config range, so the
+ * findByFunctionFrom() loop above never sees it.  Open it once and bind a
+ * parser context; the guard keeps a repeated mspSerialAllocatePorts() re-run
+ * from adding a second BLE context.
+ */
+static void mspSerialAttachBle(void)
+{
+#ifdef CONFIG_BT_ENABLED
+    serialPortUsage_t *live = NULL;
+    uartFrameFormat_t frame = { 0, 0, 0 };
+
+    if (mspPortHasBle()) {
+        return;
+    }
+    if (s_cliIdentifier == (int)SERIAL_PORT_BLE) {
+        return;
+    }
+    if (serialOpen(SERIAL_PORT_BLE, PORT_FUNCTION_MSP, 0u, frame, false, false,
+                   SERIAL_COMM_FULL_DUPLEX, &live) && live != NULL) {
+        mspPort_t *slot = freePortSlot();
+
+        if (slot != NULL) {
+            mspPortInit(slot, SERIAL_PORT_BLE, MSP_TRANSPORT_UART, NULL);
+        }
+    }
+#endif
+}
+
 void mspSerialInit(void)
 {
     s_cliIdentifier = MSP_PORT_IDENTIFIER_NONE;
@@ -53,6 +105,7 @@ void mspSerialInit(void)
                     MSP_TRANSPORT_NONE, NULL);
     }
     mspSerialAllocatePorts();
+    mspSerialAttachBle();
 }
 
 void mspSerialAllocatePorts(void)
@@ -89,6 +142,7 @@ void mspSerialAllocatePorts(void)
         }
         usage = serialFindNextByFunction(PORT_FUNCTION_MSP, usage->identifier);
     }
+    mspSerialAttachBle();
 }
 
 uint8_t mspSerialPortCount(void)
@@ -212,6 +266,11 @@ static void mspEnterCli(mspPort_t *port)
         return;
     }
     s_cliIdentifier = port->identifier;
+#ifdef CONFIG_BT_ENABLED
+    if (port->identifier == (int)SERIAL_PORT_BLE) {
+        s_bleCliGeneration = halBleConnectionGeneration();
+    }
+#endif
     mspPortInit(port, MSP_PORT_IDENTIFIER_NONE, MSP_TRANSPORT_NONE, NULL);
 }
 
@@ -234,6 +293,17 @@ void mspSerialProcessOnePort(mspPort_t *port)
     if (!mspPortHasUart(port)) {
         return;
     }
+
+#ifdef CONFIG_BT_ENABLED
+    if (port->identifier == (int)SERIAL_PORT_BLE) {
+        uint32_t generation = halBleConnectionGeneration();
+
+        if (generation != s_bleGeneration) {
+            s_bleGeneration = generation;
+            mspPortInit(port, (int)SERIAL_PORT_BLE, MSP_TRANSPORT_UART, NULL);
+        }
+    }
+#endif
 
     while (serialRead((uint8_t)port->identifier, &byte, 1, 0) == 1) {
         port->lastActivityMs = platformMillis();
@@ -261,6 +331,16 @@ void mspSerialProcessOnePort(mspPort_t *port)
 
 void mspSerialProcess(void)
 {
+#ifdef CONFIG_BT_ENABLED
+    if (s_cliIdentifier == (int)SERIAL_PORT_BLE &&
+        halBleConnectionGeneration() != s_bleCliGeneration) {
+        s_cliIdentifier = MSP_PORT_IDENTIFIER_NONE;
+        if (consoleAbortCli != NULL) {
+            consoleAbortCli();
+        }
+        mspSerialAllocatePorts();
+    }
+#endif
     for (uint8_t i = 0; i < MAX_MSP_PORT_COUNT; i++) {
         if (mspPortHasUart(&mspPorts[i])) {
             mspSerialProcessOnePort(&mspPorts[i]);

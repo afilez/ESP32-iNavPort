@@ -1743,14 +1743,19 @@ static int handleEepromWrite(const mspPacket_t *request, uint8_t *reply,
 static int handleSetName(const mspPacket_t *request, uint8_t *reply,
                          int replySize)
 {
+    int len;
+
     (void)reply;
     (void)replySize;
     if (request->dataSize > MSP_FC_MAX_NAME_LENGTH) {
         return -1;
     }
-    /* iNav 7.1.0-RC1 fc_msp.c:3107-3114 writes systemConfig()->craftName.
-     * This firmware has no craft-name parameter, so the request is validated
-     * and ACKed but the name is not persisted. */
+    /* iNav 8.0 fc_msp.c:3107-3115 stores the payload verbatim and NUL-pads the
+     * rest of systemConfig()->craftName. */
+    len = (int)request->dataSize;
+    memcpy(systemConfig.craftName, request->payload, (size_t)len);
+    memset(&systemConfig.craftName[len], 0,
+           (size_t)(MAX_NAME_LENGTH + 1) - (size_t)len);
     return 0;
 }
 
@@ -6157,10 +6162,18 @@ static int handleInavRateDynamicsSet(const mspPacket_t *request, uint8_t *reply,
 static int handleNameRead(const mspPacket_t *request, uint8_t *reply,
                           int replySize)
 {
+    int len = 0;
+
     (void)request;
-    (void)reply;
-    (void)replySize;
-    return 0;
+    /* iNav 8.0 fc_msp.c:1512-1518 streams craftName bytes up to the NUL. */
+    while (len < MAX_NAME_LENGTH && systemConfig.craftName[len] != '\0') {
+        ++len;
+    }
+    if (len > replySize) {
+        len = replySize;
+    }
+    memcpy(reply, systemConfig.craftName, (size_t)len);
+    return len;
 }
 
 static void writeGpsStatistics(uint8_t *reply)

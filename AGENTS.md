@@ -18,6 +18,7 @@ ESP32-C6 飞控（FC）固件。端口与协议解耦，协议在运行时配置
 - C11, FreeRTOS (ESP32-C6 / ESP32-S3)
 - 构建: ESP-IDF CMake
 - 串口: 3 个 UART 资源（2 HP + 1 LP），协议运行时配置；当前实现含 MSP、CRSF、IBUS、SBUS
+- BLE: NimBLE VCP 型 serial port（`SERIAL_PORT_BLE`），CC2541+NUS，3 分钟连接窗口；阶段 1 已实现，板级未验证
 
 ## HARDWARE LIMITS
 Board on the bench: **ESP32-C6FH4** (QFN32), single HP RISC-V core + LP core, 160 MHz.
@@ -73,6 +74,7 @@ sensor_converter/              # 项目根
 | 数据桥接 | `main/bridge/` | 按端口角色路由与转换，不绑定协议名 |
 | 通道抽象/输出 | `main/rc/` | 协议源 → `rcChannels_t`（`rcChannel_t{raw,data,expiresAt}`）→ PWM/ARM/failsafe |
 | UART管理 | `main/uart/uart_manager.*` | 平台条件编译 |
+| BLE 传输 | `hw/hal_ble.h`, `esp32c6/hal_ble.c`, `main/ble/` | NimBLE GATT + 3 分钟窗口；设计见 `docs/fc/ble-msp-transport-design.md` |
 | TARGET 绑定 | `main/target_config.h`, `main/targets/`, `main/Kconfig.projbuild` | 端口/协议/引脚/波特率 |
 | LP UART | `esp32c6/hal_lp_uart.*`, `esp32c6/lp_core/` | LP core 程序 + 共享环形缓冲 |
 | IBUS 上位机 | `tools/ibus_host/` | 主机扫描/轮询，协议见 `ibus_protocol.py` |
@@ -143,6 +145,7 @@ hw/hal_console.h → esp32c6/hal_console.c
 - `TARGET_LP_UART_TX` 表达能力：LP IO MUX TX 焊盘存在且可配置时为引脚号（C6 为 GPIO5），`-1` 仅表示板级无此焊盘或不可配置；是否默认请求由 `TARGET_LP_UART_TX_ENABLE`（0/1，默认 0）决定，本 TARGET 为 1
 - 绑定需通过能力校验（波特率/FIFO/DMA/半双工/引脚）
 - 控制台由 `fcMain()` 初始化，走 USB Serial/JTAG，并作为 `SERIAL_PORT_USB`（usage 表第 4 槽）接入 `serialRead/serialWrite`；它不是持久化 port-config 行，`consoleWrite` 只做 UART-CLI/USB 目标选择
+- BLE 是 `SERIAL_PORT_BLE`（usage 表第 5 槽，紧随 USB）：固定 `PORT_FUNCTION_MSP`、非持久化；阶段 1 只经 CLI 可见，不进 `MSP2_COMMON_SERIAL_CONFIG`；MSP/CLI/HIL 走与 UART 相同的 `serialPlatform*` 路径
 - 协议集合开放，已实现项只是当前实例
 - 串口配置的持久化形态是 iNav 7.1.0-RC1 `serialConfig_t`：每端口一个 functionMask + 4 个波特率索引（msp/gps/telemetry/peripheral，0=AUTO），由 `main/config/port_config.c` 拥有；`serial_port_N_*` 八个旧参数只是只读镜像，写入被 CLI 与 MSP 拒绝
 - `main/uart/serial_port.c` 是运行时 usage 表（identifier/function/handle）：`serialOpen`/`serialClose` 按需打开，`uart_manager` 提供平台 `serialPlatformOpen/Close`；RX 在 `rxInit()` 打开 FUNCTION_RX_SERIAL，CRSF 420000、SBUS 100000 8E2 + RX 反相、IBUS 115200
@@ -179,10 +182,11 @@ hw/hal_console.h → esp32c6/hal_console.c
 - LP core 程序镜像按 8192 字节预留区填充；实际 text+data+bss ≈2.7 KiB，小幅增加可直接容纳，超过 8192 需同步增大 `CONFIG_ULP_COPROC_RESERVE_MEM`
 - CRC 函数 (`mspCrc8DvbS2`, `crcsfFrameCRC`, `calculate_crc`) 在各模块重复 — 应提取到 `hw/` 工具
 - `ibus_api.h` 与 `ibus_protocol.h` 部分函数重复 — 考虑合并
-- storage 只接受 version 33（`STORAGE_VERSION 33`，`main/config/storage.h`）；其他版本、以及参数行数与 `paramCount()` 不匹配的 v33 blob 一律整体拒绝，参数表、PG 块与串口块全部回到编译默认值，没有迁移路径
+- storage 只接受 version 34（`STORAGE_VERSION 34`，`main/config/storage.h`）；CraftName 加入 `systemConfig_t` 使 v33 及更旧 blob 整体失效，参数表、PG 块与串口块回到编译默认值，没有迁移路径；旧配置用 CLI `dump` 重导入
 - 串口块与运行时绑定未验证；SBUS 反相依赖 C6 的 HP/LP 线路反相能力（能力是 datasheet 事实，行为未验证）
 - S3 `control` 100 Hz、`control late ticks`、CPU 负载/MSP 半值等旧结论不可信，待重验
 - 全新 checkout 的 S3 target 选择依赖已有 `sdkconfig.fc_s3_gy87`；该问题未修
+- BLE Stage 1 已实现并通过主机测试/双目标构建，但**未上板**；广播、连接、GATT（FFE0+NUS）、MSP/CLI 运行时与 LP UART 共存均未验证
 - `rcChannels_t.us[]` 已还原为 iNav `rcChannel_t{raw,data,expiresAt}`；`publishInitial()`/`s_pulseHistory` 已删除
 - `rcOutputCount()` 已改用 `mixerGetRequiredServoOutputs()`，不再把规则条数当输出数
 - 本实例 console 走 USB Serial/JTAG；STM32 平台源码保留但没有 target selector，不参与构建

@@ -40,6 +40,14 @@ UART and port model:
 - [uart-use-cases.md](uart-use-cases.md) — deployment profiles.
 - [pin-resource-architecture.md](pin-resource-architecture.md) — pin
   capability, request and allocation.
+- [ble-msp-transport-design.md](ble-msp-transport-design.md) — BLE as a
+  VCP-type serial port: 3-minute connectable window after boot, connection
+  never times out, any disconnect re-arms the window; Stage 1 binds MSP and is
+  CLI-exposed only, Stage 2 adds persisted/MSP2-exposed configurable function;
+  advertising name is the persisted CraftName (TARGET name when unset); CLI
+  keeps the existing single-instance, armed-block rule. Stage 1 is implemented
+  (host tests 107/107, both targets build); board/GATT runtime validation is
+  pending.
 
 iNav surface compliance:
 

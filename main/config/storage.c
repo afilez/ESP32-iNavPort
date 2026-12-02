@@ -137,8 +137,8 @@ __attribute__((weak)) void safehomeReset(void)
 _Static_assert(STORAGE_HEADER_SIZE + STORAGE_WORST_CASE_PAYLOAD_MAX <=
                    STORAGE_BLOB_MAX,
                "worst-case payload exceeds the blob ceiling");
-_Static_assert(STORAGE_PG_WIRE_BYTES == 4728u,
-               "19 PG blocks must occupy 4576 + 19*8 bytes");
+_Static_assert(STORAGE_PG_WIRE_BYTES == 4745u,
+               "19 PG blocks must occupy 4593 + 19*8 bytes");
 _Static_assert(WAYPOINT_MISSION_STORAGE_BLOB_SIZE == WAYPOINT_MISSION_BLOB_SIZE,
                "mission block width drifted from nav/mission.h");
 _Static_assert(FW_APPROACH_STORAGE_BLOB_SIZE ==

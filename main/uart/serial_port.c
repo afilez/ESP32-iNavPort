@@ -11,7 +11,7 @@ static bool s_initialized;
 void serialInit(void)
 {
     for (uint8_t i = 0; i < SERIAL_PORT_COUNT; ++i) {
-        if (i == SERIAL_PORT_USB &&
+        if ((i == SERIAL_PORT_USB || i == SERIAL_PORT_BLE) &&
             s_usage[i].function != PORT_FUNCTION_NONE) {
             continue;
         }

@@ -21,6 +21,12 @@ CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y
 # TARGET instance for the C6 build
 CONFIG_TARGET_FC_C6_GY87=y
 
+# BLE MSP transport (Stage 1): NimBLE peripheral, one connection.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
+
 # 4 MiB flash with the custom no-OTA partition table (docs/fc/partition-layout.md)
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_ESPTOOLPY_FLASHSIZE="4MB"

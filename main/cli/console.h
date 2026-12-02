@@ -27,6 +27,10 @@ int  consoleWrite(const uint8_t *buf, int len);
  * Input and output then use serialRead()/serialWrite() on that identifier. */
 bool consoleEnterUart(int identifier);
 
+/* Abort the active CLI session without rebooting (e.g. its transport link
+ * disappeared).  Clears routing so MSP can own the port again. */
+void consoleAbortCli(void);
+
 /* True while a CLI session is active or waiting for its quiet window.  Other
  * MSP ports keep processing commands during this time. */
 bool consoleIsActive(void);

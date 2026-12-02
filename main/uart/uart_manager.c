@@ -11,6 +11,10 @@
 #include "serial_port.h"
 #include "config/pin_plan.h"
 
+#ifdef CONFIG_BT_ENABLED
+#include "hal_ble.h"
+#endif
+
 /* The plan is optional for fixtures that only exercise a platform UART. */
 extern const pinPlan_t *pinPlanGet(void) __attribute__((weak));
 extern bool pinPlanRefresh(const serialConfig_t *config) __attribute__((weak));
@@ -268,6 +272,14 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
         *handle = num;
         return true;
     }
+    if (identifier == SERIAL_PORT_BLE) {
+#ifdef CONFIG_BT_ENABLED
+        *handle = num;
+        return true;
+#else
+        return false;
+#endif
+    }
 
     /*
      * HALF_DUPLEX configures both pads on a normal UART; the protocol owns
@@ -369,6 +381,9 @@ void serialPlatformClose(uint8_t identifier, int handle)
     if (identifier == SERIAL_PORT_USB) {
         return;
     }
+    if (identifier == SERIAL_PORT_BLE) {
+        return;
+    }
 
     switch (identifier) {
     case 0:
@@ -402,6 +417,13 @@ bool serialPlatformSetBaudRate(uint8_t identifier, int handle, uint32_t baud)
     (void)handle;
     if (identifier == SERIAL_PORT_USB) {
         return true;
+    }
+    if (identifier == SERIAL_PORT_BLE) {
+#ifdef CONFIG_BT_ENABLED
+        return true;
+#else
+        return false;
+#endif
     }
 #if defined(TARGET_ESP32C6)
     if (identifier == UART_PORT_LP) {
@@ -451,6 +473,13 @@ int serialPlatformRead(uint8_t identifier, int handle, uint8_t *buf,
     if (identifier == SERIAL_PORT_USB) {
         return halConsoleRead(buf, maxLen);
     }
+    if (identifier == SERIAL_PORT_BLE) {
+#ifdef CONFIG_BT_ENABLED
+        return halBleRead(buf, maxLen, timeoutMs);
+#else
+        return 0;
+#endif
+    }
 #if TARGET_LP_UART
     if (identifier == UART_PORT_LP) {
         return lpUartRead(buf, maxLen, timeoutMs);
@@ -478,6 +507,13 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
 
     if (identifier == SERIAL_PORT_USB) {
         return halConsoleWrite(data, len);
+    }
+    if (identifier == SERIAL_PORT_BLE) {
+#ifdef CONFIG_BT_ENABLED
+        return halBleWrite(data, len);
+#else
+        return 0;
+#endif
     }
 #if TARGET_LP_UART
     if (identifier == UART_PORT_LP) {
@@ -533,6 +569,13 @@ int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
     if (identifier == SERIAL_PORT_USB) {
         return halConsoleTryWrite(data, len);
     }
+    if (identifier == SERIAL_PORT_BLE) {
+#ifdef CONFIG_BT_ENABLED
+        return halBleTryWrite(data, len);
+#else
+        return 0;
+#endif
+    }
 #if TARGET_LP_UART
     if (identifier == UART_PORT_LP) {
         return lpUartTryWrite(data, len);
@@ -569,6 +612,13 @@ bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
 
     if (identifier == SERIAL_PORT_USB) {
         return true;
+    }
+    if (identifier == SERIAL_PORT_BLE) {
+#ifdef CONFIG_BT_ENABLED
+        return halBleWaitTxDone(timeoutMs);
+#else
+        return false;
+#endif
     }
 #if TARGET_LP_UART
     if (identifier == UART_PORT_LP) {
@@ -790,6 +840,14 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
     if (handle == NULL) {
         return false;
     }
+    if (identifier == SERIAL_PORT_BLE) {
+#ifdef CONFIG_BT_ENABLED
+        *handle = (int)identifier;
+        return true;
+#else
+        return false;
+#endif
+    }
     switch (identifier) {
     case 0:
         if (s_port0Init) { *handle = 0; return true; }
@@ -852,6 +910,9 @@ void serialPlatformClose(uint8_t identifier, int handle)
 {
     (void)handle;
 
+    if (identifier == SERIAL_PORT_BLE) {
+        return;
+    }
     if (identifier == 0 && s_port0Init) {
         halUartDeinit(HAL_UART_NUM_0);
         s_port0Init = false;
@@ -866,6 +927,15 @@ void serialPlatformClose(uint8_t identifier, int handle)
 
 bool serialPlatformSetBaudRate(uint8_t identifier, int handle, uint32_t baud)
 {
+    if (identifier == SERIAL_PORT_BLE) {
+#ifdef CONFIG_BT_ENABLED
+        (void)handle;
+        (void)baud;
+        return true;
+#else
+        return false;
+#endif
+    }
     (void)identifier;
     (void)handle;
     (void)baud;
@@ -876,6 +946,13 @@ int serialPlatformRead(uint8_t identifier, int handle, uint8_t *buf,
                        int maxLen, int timeoutMs)
 {
     (void)handle;
+    if (identifier == SERIAL_PORT_BLE) {
+#ifdef CONFIG_BT_ENABLED
+        return halBleRead(buf, maxLen, timeoutMs);
+#else
+        return 0;
+#endif
+    }
     if (identifier > 1) {
         return 0;
     }
@@ -887,6 +964,13 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
                         int len)
 {
     (void)handle;
+    if (identifier == SERIAL_PORT_BLE) {
+#ifdef CONFIG_BT_ENABLED
+        return halBleWrite(data, len);
+#else
+        return 0;
+#endif
+    }
     if (identifier > 1) {
         return 0;
     }
@@ -896,6 +980,14 @@ int serialPlatformWrite(uint8_t identifier, int handle, const uint8_t *data,
 int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
                            int len)
 {
+    if (identifier == SERIAL_PORT_BLE) {
+#ifdef CONFIG_BT_ENABLED
+        (void)handle;
+        return halBleTryWrite(data, len);
+#else
+        return 0;
+#endif
+    }
     (void)identifier;
     (void)handle;
     (void)data;
@@ -911,6 +1003,14 @@ bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
                               uint32_t timeoutMs)
 {
     (void)handle;
+
+    if (identifier == SERIAL_PORT_BLE) {
+#ifdef CONFIG_BT_ENABLED
+        return halBleWaitTxDone(timeoutMs);
+#else
+        return false;
+#endif
+    }
     (void)timeoutMs;
 
     /* halUartWrite() already blocks until the transmission-complete flag. */

@@ -24,6 +24,9 @@
 #include "config/storage.h"
 #include "hal_boot_record.h"
 #include "hal_console.h"
+#ifdef CONFIG_BT_ENABLED
+#include "hal_ble.h"
+#endif
 #include "hal_i2c.h"
 #include "led/led_config.h"
 #include "led/led_effect.h"
@@ -267,6 +270,9 @@ static bool cmdDiff(int argc, char **argv);
 static bool cmdDefaults(int argc, char **argv);
 static bool cmdSave(int argc, char **argv);
 static bool cmdSerial(int argc, char **argv);
+#ifdef CONFIG_BT_ENABLED
+static bool cmdBle(int argc, char **argv);
+#endif
 static bool cmdResource(int argc, char **argv);
 #ifndef CONSOLE_NO_SENSOR_TASKS
 static bool cmdRx(int argc, char **argv);
@@ -318,6 +324,11 @@ static const consoleCmdDef_t s_defaultCommands[] = {
     { "batch", cmdStub, " - start or end a batch of commands\r\n\tstart | end" },
     { "beeper", cmdStub, " - turn on/off beeper\r\n\tlist\r\n\t<+|->[name]" },
     { "bind_rx", cmdStub, " - initiate binding for RX SPI or SRXL2" },
+#ifdef CONFIG_BT_ENABLED
+    { "ble", cmdBle,
+      " - control the BLE connect window\r\n\t"
+      "[status|enable|on|disable|off]" },
+#endif
     { "boot", cmdBoot, " - show the persistent boot/reset record" },
     { "bootlog", cmdStub, " - show boot events" },
     { "calib", cmdCalib,
@@ -1069,7 +1080,7 @@ static bool cmdWp(int argc, char **argv)
     return true;
 }
 
-static void leaveCli(void)
+void consoleAbortCli(void)
 {
     s_cliGeneration++;
     s_mode = CONSOLE_MODE_IDLE;
@@ -1079,6 +1090,11 @@ static void leaveCli(void)
     s_line[0] = '\0';
     s_promptPending = false;
     s_promptRedraw = false;
+}
+
+static void leaveCli(void)
+{
+    consoleAbortCli();
     /* iNav reboots on `exit` and Ctrl-D as well (cli.c:3252-3269). */
     s_resetRequested = true;
 }
@@ -2223,10 +2239,30 @@ static void writePgSettingLine(pgSetting_t setting, bool full)
     }
 }
 
+static void writeCraftNameGet(void)
+{
+    writeStr("name = ");
+    if (systemConfig.craftName[0] == ' ') {
+        writeStr("\"");
+        writeStr(systemConfig.craftName);
+        writeStr("\"");
+    } else {
+        writeStr(systemConfig.craftName);
+    }
+    writeStr("\r\nMax. length: 16\r\n\r\n");
+}
+
 static bool printParamsContaining(const char *filter)
 {
     int count = paramCount();
     int matched = 0;
+
+    if (filter[0] == '\0' || strcmp(filter, "name") == 0) {
+        writeCraftNameGet();
+        if (filter[0] != '\0') {
+            return true;
+        }
+    }
 
     for (int i = 0; i < count; ++i) {
         const paramDef_t *p = paramAt(i);
@@ -2398,6 +2434,9 @@ static void writeCurrentSettings(bool full)
     int count = paramCount();
 
     writeStr("Current settings:\r\n");
+    writeStr("name = ");
+    writeStr(systemConfig.craftName);
+    writeStr("\r\n");
     for (int i = 0; i < count; ++i) {
         const paramDef_t *p = paramAt(i);
         int32_t value = 0;
@@ -4129,6 +4168,33 @@ static char *trimTrailingSpaces(char *text)
     return text;
 }
 
+static void upperAscii(char *text, size_t len)
+{
+    for (size_t i = 0; i < len; ++i) {
+        if (text[i] >= 'a' && text[i] <= 'z') {
+            text[i] = (char)(text[i] - 'a' + 'A');
+        }
+    }
+}
+
+static bool setCraftName(char *value)
+{
+    size_t len = strlen(value);
+
+    if (len >= 2 && value[0] == '"' && value[len - 1] == '"') {
+        ++value;
+        len -= 2;
+    }
+    if (len > MAX_NAME_LENGTH) {
+        len = MAX_NAME_LENGTH;
+    }
+    upperAscii(value, len);
+    memcpy(systemConfig.craftName, value, len);
+    memset(&systemConfig.craftName[len], 0,
+           (size_t)(MAX_NAME_LENGTH + 1) - len);
+    return true;
+}
+
 static bool cmdSet(int argc, char **argv)
 {
     char cmdline[128];
@@ -4175,6 +4241,10 @@ static bool cmdSet(int argc, char **argv)
     valueText = eq + 1;
     while (*valueText == ' ') {
         ++valueText;
+    }
+
+    if (strcmp(name, "name") == 0) {
+        return setCraftName(valueText);
     }
 
     {
@@ -4383,12 +4453,20 @@ static dumpStep_t dumpNextVersion(int *lines)
 
 static dumpStep_t dumpNextMaster(int *lines)
 {
+    char line[40];
+
     if (s_dumpBlockStarted) {
         return DUMP_STEP_DONE;
     }
     writeStr("\r\n# master\r\n");
-    s_dumpBlockStarted = true;
     *lines += 1;
+    if (!s_dumpIsDiff || systemConfig.craftName[0] != '\0') {
+        snprintf(line, sizeof(line), "set name = %s\r\n",
+                 systemConfig.craftName);
+        writeStr(line);
+        *lines += 1;
+    }
+    s_dumpBlockStarted = true;
     return DUMP_STEP_WROTE;
 }
 
@@ -5725,6 +5803,17 @@ static bool cmdSerial(int argc, char **argv)
                 writeStr("\r\n");
             }
         }
+#ifdef CONFIG_BT_ENABLED
+        writeStr("BLE: MSP (");
+        if (halBleIsConnected()) {
+            writeStr("connected");
+        } else if (halBleIsAdvertising()) {
+            writeStr("advertising");
+        } else {
+            writeStr("closed");
+        }
+        writeStr(")\r\n");
+#endif
         return true;
     }
 
@@ -5808,6 +5897,83 @@ static bool cmdSerial(int argc, char **argv)
 
     return true;
 }
+
+#ifdef CONFIG_BT_ENABLED
+static bool cmdBle(int argc, char **argv)
+{
+    hal_ble_status_t status;
+    const char *arg = (argc > 1) ? argv[1] : "status";
+    char line[192];
+
+    if (argc > 2) {
+        writeStr("Usage: ble [status|enable|on|disable|off]\r\n");
+        return false;
+    }
+    if (asciiEqualsIgnoreCase(arg, "enable") ||
+        asciiEqualsIgnoreCase(arg, "on")) {
+        if (!halBleSetAdvertising(true)) {
+            writeStr("### ERROR: BLE enable refused\r\n");
+            return false;
+        }
+        writeStr("BLE: advertising enabled\r\n");
+        return true;
+    }
+    if (asciiEqualsIgnoreCase(arg, "disable") ||
+        asciiEqualsIgnoreCase(arg, "off")) {
+        if (!halBleSetAdvertising(false)) {
+            writeStr("### ERROR: BLE disable refused\r\n");
+            return false;
+        }
+        writeStr("BLE: advertising disabled\r\n");
+        return true;
+    }
+    if (!asciiEqualsIgnoreCase(arg, "status")) {
+        writeStr("Usage: ble [status|enable|on|disable|off]\r\n");
+        return false;
+    }
+    if (!halBleGetStatus(&status)) {
+        writeStr("BLE: unavailable\r\n");
+        return true;
+    }
+
+    snprintf(line, sizeof(line),
+             "BLE: ready=%u connected=%u advertising=%u adv_active=%u "
+             "generation=%lu\r\n",
+             status.ready ? 1u : 0u, status.connected ? 1u : 0u,
+             status.advertising ? 1u : 0u, status.adv_active ? 1u : 0u,
+             (unsigned long)status.generation);
+    writeStr(line);
+    {
+        uint32_t remainingMs = 0;
+        uint32_t remainingSeconds = 0u;
+
+        if (status.advertising) {
+            remainingMs = status.window_deadline_ms - platformMillis();
+            if ((int32_t)remainingMs > 0) {
+                remainingSeconds = (remainingMs + 999u) / 1000u;
+            }
+        }
+        snprintf(line, sizeof(line),
+                 "window: deadline=%lums remaining=%lus\r\n",
+                 (unsigned long)status.window_deadline_ms,
+                 (unsigned long)remainingSeconds);
+        writeStr(line);
+    }
+    {
+        const char *name = systemConfig.craftName[0] != '\0'
+                               ? systemConfig.craftName
+                               : P2_TARGET_NAME;
+
+        snprintf(line, sizeof(line), "name: %s\r\n", name);
+        writeStr(line);
+    }
+    snprintf(line, sizeof(line), "drops: tx=%lu rx=%lu\r\n",
+             (unsigned long)status.tx_drop_bytes,
+             (unsigned long)status.rx_drop_bytes);
+    writeStr(line);
+    return true;
+}
+#endif
 
 #ifndef CONSOLE_NO_SENSOR_TASKS
 static const char *rxProviderText(rxProvider_e provider)

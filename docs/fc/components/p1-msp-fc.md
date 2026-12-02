@@ -17,8 +17,8 @@ Line references below are 8.0.0 references.
 | `MSP_FC_VERSION` | 3 | `src/main/fc/fc_msp.c:369` | Same layout; the version values are project-defined (8.0.0) |
 | `MSP_BOARD_INFO` | 4 | `src/main/fc/fc_msp.c:375` | 6 bytes only (board name + hardware revision); iNav appends the OSD flag, communication capabilities and the target name |
 | `MSP_BUILD_INFO` | 5 | `src/main/fc/fc_msp.c:409` | Same 26-byte layout (11-byte date, 8-byte time, 7-byte revision); the values are build-time constants |
-| `MSP_NAME` | 10 | `src/main/fc/fc_msp.c:1512`, `src/main/msp/msp_protocol.h:104` | One NUL byte: this firmware has no craft-name parameter, so the name is empty rather than invented |
-| `MSP_SET_NAME` | 11 | `src/main/fc/fc_msp.c:3107`, `src/main/msp/msp_protocol.h:105` | Validates `dataSize <= 16` and ACKs; the name is not persisted |
+| `MSP_NAME` | 10 | `src/main/fc/fc_msp.c:1512`, `src/main/msp/msp_protocol.h:104` | Streams `systemConfig.craftName` bytes up to the NUL (0 bytes for the empty default) |
+| `MSP_SET_NAME` | 11 | `src/main/fc/fc_msp.c:3107`, `src/main/msp/msp_protocol.h:105` | Validates `dataSize <= 16`, stores the payload verbatim and NUL-pads `craftName[17]` |
 | `MSP_DATAFLASH_SUMMARY` | 70 | `src/main/fc/fc_msp.c:1163`, `src/main/msp/msp_protocol.h:174` | 13 bytes; the board has no dataflash, so flags are 0 and all three sizes are zero |
 | `MSP_MODE_RANGES` | 34 | `src/main/fc/fc_msp.c:746` | All `MAX_MODE_ACTIVATION_CONDITION_COUNT` slots are emitted, 4 bytes each, as iNav does |
 | `MSP_SET_MODE_RANGE` | 35 | `inav/src/main/fc/fc_msp.c` | 5-byte request `{slot, permanent id, aux, start, end}`, matching iNav; current handler is `main/protocol/msp/msp_fc.c` |
@@ -120,8 +120,8 @@ Commands in V1 (payload bytes, no framing):
 | `MSP_FC_VERSION` | 3 | 3 | version major, minor, patch |
 | `MSP_BOARD_INFO` | 4 | 6 | 4-character board name, `uint16` hardware revision |
 | `MSP_BUILD_INFO` | 5 | 26 | 11-character date, 8-character time, 7-character revision |
-| `MSP_NAME` | 10 | 1 | single NUL byte (empty craft name) |
-| `MSP_SET_NAME` | 11 | 0 (ACK) | request: up to 16 name bytes, validated but not persisted |
+| `MSP_NAME` | 10 | N | `craftName` bytes up to the NUL (0 for the empty default) |
+| `MSP_SET_NAME` | 11 | 0 (ACK) | request: up to 16 name bytes, persisted in `systemConfig.craftName` |
 | `MSP_DATAFLASH_SUMMARY` | 70 | 13 | flags `uint8` 0, sectors/totalSize/usedSize `uint32` 0 |
 | `MSP_MODE_RANGES` | 34 | 4 per used slot | permanent id, aux index, start step, end step |
 | `MSP_SET_MODE_RANGE` | 35 | 0 (ACK) | request: slot u8 + permanent id, aux index, start step, end step (5 bytes) |
@@ -304,10 +304,10 @@ both are MSPv2-only replies.
   `serializeBoxNamesReply()`.
 - A missing IMU or attitude sample is not an error: the handler still replies,
   with zeros, as iNav does when a sensor is absent.
-- `MSP_NAME` replies one NUL byte because no craft-name parameter exists; the
-  Configurator's `readString()` then sees `""` and skips assigning the name.
-- `MSP_SET_NAME` accepts 0..16 payload bytes and returns an empty ACK; it does
-  not persist the value because there is no craft-name parameter.
+- `MSP_NAME` streams `systemConfig.craftName` up to its NUL; the empty default
+  yields a zero-length payload, which the Configurator treats as `""`.
+- `MSP_SET_NAME` accepts 0..16 payload bytes, copies them verbatim into
+  `systemConfig.craftName` and NUL-pads the rest; it returns an empty ACK.
 - `MSP_DATAFLASH_SUMMARY` mirrors iNav's `!USE_FLASHFS` branch: flags 0 and
   zero sectors, total size and used size.
 - `MSP2_PID` / `MSP2_SET_PID` are wired to the control service through the weak
@@ -616,10 +616,10 @@ both are MSPv2-only replies.
 - `MSP_BOXIDS`: permanent ids in `boxId_e` order; index N matches bit N of the
   status mask.
 - Id 117 (`MSP_PIDNAMES`) is not answered with the box names.
-- `MSP_NAME`: exactly one NUL byte.
+- `MSP_NAME`: `craftName` bytes up to the NUL; zero bytes for the empty default.
 - `MSP_DATAFLASH_SUMMARY`: exactly 13 zero bytes.
-- `MSP_SET_NAME`: 16-byte and empty payloads ACK; 17 bytes are rejected with
-  `*replyLen == 0` and no reply write.
+- `MSP_SET_NAME`: 16-byte and empty payloads ACK and persist; 17 bytes are
+  rejected with `*replyLen == 0` and no reply write.
 - Configurator connect chain: `MSP_API_VERSION`, `MSP_FC_VARIANT`,
   `MSP_FC_VERSION`, `MSP_NAME`, `MSP_BUILD_INFO`, `MSP_BOARD_INFO`, `MSP_UID`,
   `MSP_BOXIDS` and `MSP_DATAFLASH_SUMMARY` are each fed through
