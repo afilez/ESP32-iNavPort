@@ -34,8 +34,11 @@ supermini_slide  = 26.04;
 supermini_s3_slide = 23.50;
 
 // Expansion board
+// board_pins: 18 = 2x9 (original), 16 = 2x8.  Each pin removed shortens the
+// board by half a 2.54 pitch along the slide.  Override with -D board_pins=16.
+board_pins = is_undef(board_pins) ? 18 : board_pins;
 expansion_slot_w = 36.80;   // board width 37.30 minus 0.50 (printed loose)
-expansion_slide  = 25.30;   // along the slide
+expansion_slide  = 25.30 - (18 - board_pins) * 1.27;   // along the slide
 
 // Sensor modules, one of two
 gy87_slot_w = 21.10;   // 21.30 minus 0.20: 2026-11-11 print feedback, still loose
@@ -117,7 +120,7 @@ y_gy87_stop = y_gy87_ent - gy87_slide;          // 21.46
 /* ---------------- invariants ---------------- */
 
 assert(abs(base_w - 42.20) < 1e-9, "base_w drifted");
-assert(abs(base_l - 41.06) < 1e-9, "base_l drifted");
+assert(board_pins != 18 || abs(base_l - 41.06) < 1e-9, "base_l drifted");
 assert(abs(base_w - (slot_gap(expansion_slot_w) + 2 * wall_t_expansion)) < 1e-9,
        "base_w must stay flush with the expansion wall outer faces");
 assert(groove_depth > 0 && groove_depth < pcb_t, "groove depth out of range");
