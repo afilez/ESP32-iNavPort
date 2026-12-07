@@ -1,11 +1,12 @@
 # BLE 串口桥 — 设计（VCP 型 serial port）
 
-Status: **Stage 1 implemented; C6 board-validated (Android + Windows).** 阶段 1 已落地：
+Status: **Stage 1 implemented; C6 board-validated (Android + Windows + iPhone).** 阶段 1 已落地：
 CraftName 持久化（storage v34）、BLE 3 分钟连接窗口、`SERIAL_PORT_BLE`、
 CC2541 + Nordic NUS GATT 均已在工作树实现；`FC_C6_GY87` 与 `FC_S3_GY87` 均构建通过。
-`FC_C6_GY87` 已上板验证：Android SpeedyBee 与 Windows 11 26H2 / Intel AX210 均能
-建链并完成 GATT 订阅；S3 板级仍待验证。Windows 中心端要求非空 scan response，
-否则会发现 `ADV_IND` 但不发 `CONNECT_IND`；发射功率用 +9 dBm。台架记录见
+`FC_C6_GY87` 已上板验证：Android SpeedyBee、Windows 11 26H2 / Intel AX210 与
+iPhone SpeedyBee 均能建链并完成 GATT 订阅；S3 板级仍待验证。Windows 中心端要求
+非空 scan response，否则会发现 `ADV_IND` 但不发 `CONNECT_IND`；发射功率用
++9 dBm。台架记录见
 `docs/fc/evidence/rf/ble-msp-c6-2026-12-03.md`。本文取代归档 memo
 `docs/archive/fc/ble-msp-transport-memo.md` 的「讨论结论，未实施」。归档文件按
 [archive 规则](../archive/README.md)保持冻结，不再修改。
@@ -404,7 +405,7 @@ BLE 广播本地名 = 持久化 CraftName；为空时回退到 TARGET 名
 - 硬件通路证据：`docs/fc/evidence/rf/c6-ble-wifi-bringup-2026-11-11.md`
   （初始化/广播/扫描）。
 - 台架验证：`docs/fc/evidence/rf/ble-msp-c6-2026-12-03.md`
-  （C6 建链/GATT/窗口；Android + Windows；吞吐/共存未验证）。
+  （C6 建链/GATT/窗口；Android + Windows + iPhone；吞吐/共存未验证）。
 - 上位机：`/home/felix/Downloads/inav-configurator/js/connection/connectionBle.js`、
   `js/main.js:97`（8.0.1）。
 - CraftName：iNav `config.h:30,84`、`config.c:125`、`settings.yaml:4033-4038`、

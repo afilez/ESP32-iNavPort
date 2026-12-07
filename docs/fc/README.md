@@ -46,8 +46,9 @@ UART and port model:
   CLI-exposed only, Stage 2 adds persisted/MSP2-exposed configurable function;
   advertising name is the persisted CraftName (TARGET name when unset); CLI
   keeps the existing single-instance, armed-block rule. Stage 1 is implemented
-  and board-validated on `FC_C6_GY87` (Android and Windows 11 26H2/AX210
-  connect and subscribe); Windows requires a non-empty scan response. S3 board
+  and board-validated on `FC_C6_GY87` (Android, Windows 11 26H2/AX210 and
+  iPhone SpeedyBee connect and subscribe); Windows requires a non-empty scan
+  response. S3 board
   validation is pending. Evidence:
   [evidence/rf/ble-msp-c6-2026-12-03.md](evidence/rf/ble-msp-c6-2026-12-03.md).
 
