@@ -804,6 +804,13 @@ bool halBleInit(const char *advertisingName)
         return s_ready;
     }
 
+    /* Keep the BLE stack off the USB console during normal operation; only
+     * errors are emitted.  The per-event INFO logs otherwise flood the console
+     * while a central is connected. */
+    esp_log_level_set("hal_ble", ESP_LOG_ERROR);
+    esp_log_level_set("NimBLE", ESP_LOG_ERROR);
+    esp_log_level_set("BLE_INIT", ESP_LOG_ERROR);
+
     s_rxRing.storage = s_rxStorage;
     s_rxRing.capacity = HAL_BLE_RX_RING_SIZE;
     s_rxRing.mask = HAL_BLE_RX_RING_SIZE - 1u;
