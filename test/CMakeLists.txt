@@ -1866,6 +1866,7 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_master_service.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_master.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_slave.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_telemetry_port.c
     ${CMAKE_SOURCE_DIR}/../main/bridge/ibus_telemetry.c
     ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
     ${CMAKE_SOURCE_DIR}/spec/mocks/mock_serial_platform.c

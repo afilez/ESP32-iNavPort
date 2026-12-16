@@ -50,6 +50,7 @@ static const char *const s_portFunctionNames[] = {
     "GNSS",
     "ESC_SENSOR",
     "SBUS_OUTPUT",
+    "TELEMETRY_IBUS",
 };
 
 static const char *const s_portProviderNames[] = {

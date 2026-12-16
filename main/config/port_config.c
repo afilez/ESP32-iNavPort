@@ -78,6 +78,7 @@ static const char *const s_functionNames[PORT_FUNCTION_COUNT] = {
     "GNSS",
     "ESC_SENSOR",
     "SBUS_OUTPUT",
+    "TELEMETRY_IBUS",
 };
 
 static const char *const s_providerNames[PORT_PROVIDER_COUNT] = {
@@ -220,9 +221,14 @@ bool portFunctionFromMask(uint32_t mask, portFunction_t *out)
 
     /*
      * A wire-valid combination without a local primary is stored but has no
-     * consumer.  TELEMETRY_IBUS alone lands here: it is only an auxiliary
-     * capability of an IBUS RX port, which the SERIAL_RX case above handles.
+     * consumer.  Standalone TELEMETRY_IBUS is the iNav FUNCTION_TELEMETRY_IBUS
+     * port consumer; with RX_SERIAL or MSP the primary case above already won.
      */
+    if (primary == 0u &&
+        (mask & SERIAL_FUNCTION_TELEMETRY_IBUS) != 0u) {
+        *out = PORT_FUNCTION_TELEMETRY_IBUS;
+        return true;
+    }
     *out = PORT_FUNCTION_NONE;
     return true;
 }
@@ -242,6 +248,8 @@ uint32_t portFunctionMask(portFunction_t fn)
         return SERIAL_FUNCTION_SERVO_SERIAL;
     case PORT_FUNCTION_GNSS:
         return SERIAL_FUNCTION_GPS;
+    case PORT_FUNCTION_TELEMETRY_IBUS:
+        return SERIAL_FUNCTION_TELEMETRY_IBUS;
     case PORT_FUNCTION_NONE:
     default:
         return 0u;
@@ -296,6 +304,9 @@ portProvider_t portConfigMaskProvider(uint32_t functionMask,
     if ((functionMask & SERIAL_FUNCTION_UNUSED_1) != 0u) {
         return PORT_PROVIDER_IBUS;
     }
+    if ((functionMask & SERIAL_FUNCTION_TELEMETRY_IBUS) != 0u) {
+        return PORT_PROVIDER_IBUS;
+    }
     return PORT_PROVIDER_CRSF;
 }
 
@@ -337,13 +348,16 @@ bool portConfigCommMode(uint32_t functionMask, portProvider_t provider,
         return true;
     case PORT_FUNCTION_SERIAL_RX:
         if (provider == PORT_PROVIDER_IBUS) {
-            *out = SERIAL_COMM_HALF_DUPLEX;
+            *out = (functionMask & SERIAL_FUNCTION_TELEMETRY_IBUS) != 0u
+                       ? SERIAL_COMM_HALF_DUPLEX
+                       : SERIAL_COMM_SIMPLEX_RX;
         } else if (provider == PORT_PROVIDER_SBUS) {
             *out = SERIAL_COMM_SIMPLEX_RX;
         } else {
             *out = SERIAL_COMM_FULL_DUPLEX;
         }
         return true;
+    case PORT_FUNCTION_TELEMETRY_IBUS:
     case PORT_FUNCTION_IBUS_MASTER:
         *out = SERIAL_COMM_HALF_DUPLEX;
         return true;
@@ -394,6 +408,8 @@ static uint32_t functionFallbackBaud(portFunction_t fn)
         return SERIAL_PROVIDER_IBUS_BAUD;
     case PORT_FUNCTION_ESC_SENSOR:
         return 115200u;
+    case PORT_FUNCTION_TELEMETRY_IBUS:
+        return SERIAL_PROVIDER_IBUS_BAUD;
     case PORT_FUNCTION_SERIAL_RX:
     case PORT_FUNCTION_NONE:
     default:
@@ -481,6 +497,9 @@ static portProvider_t providerForFunction(portFunction_t fn,
     if (fn == PORT_FUNCTION_SBUS_OUTPUT) {
         return PORT_PROVIDER_SBUS;
     }
+    if (fn == PORT_FUNCTION_TELEMETRY_IBUS) {
+        return PORT_PROVIDER_IBUS;
+    }
     return PORT_PROVIDER_CRSF;
 }
 
@@ -505,6 +524,9 @@ static uint32_t effectiveBaud(uint8_t port, portFunction_t fn,
     }
     if (fn == PORT_FUNCTION_SBUS_OUTPUT) {
         return SERIAL_PROVIDER_SBUS_BAUD;
+    }
+    if (fn == PORT_FUNCTION_TELEMETRY_IBUS) {
+        return SERIAL_PROVIDER_IBUS_BAUD;
     }
     if (slot >= SERIAL_BAUD_SLOT_COUNT) {
         return 0u;

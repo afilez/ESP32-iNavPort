@@ -91,6 +91,7 @@ typedef struct {
     uint32_t     baud;
     bool         invertRx;
     bool         invertSupported;
+    bool         ibusTelemetry;
     uint8_t      failsafeChannel;
     uint16_t     failsafeMinUs;
     uint16_t     failsafeMaxUs;

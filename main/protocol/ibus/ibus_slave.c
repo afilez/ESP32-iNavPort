@@ -46,6 +46,8 @@
 /* iNav src/main/rx/ibus.c:56,79: a gap greater than 500 us restarts the
  * in-progress frame position.  iNav uses the strict '>', not '>='. */
 #define IBUS_SLAVE_FRAME_GAP_US    500u
+/* Safety bound for re-enabling RX if a TX-done poll never succeeds. */
+#define IBUS_SLAVE_TX_TIMEOUT_MS   20u
 
 /*
  * iNav 8.0 src/main/telemetry/ibus_shared.c:74-91 default type rows.  Address
@@ -106,9 +108,17 @@ static bool frameValid(const uint8_t *buf, uint8_t len)
 static void sendFrame(ibusSlaveState_t *state, const uint8_t *frame,
                       uint8_t len)
 {
-    /* Enqueue only: no RX state is armed, so a short or lost write cannot
-     * swallow incoming servo/request bytes.  Retry is the receiver's poll. */
-    (void)serialWrite(state->identifier, frame, (int)len);
+    int written;
+
+    serialRxPause(state->identifier);
+    written = serialWrite(state->identifier, frame, (int)len);
+    if (written > 0) {
+        state->rxPaused = true;
+        state->txPauseMs = platformMillis();
+    } else {
+        serialRxResume(state->identifier);
+        state->rxPaused = false;
+    }
 }
 
 static void storeServoFrame(ibusSlaveState_t *state, const uint8_t *buf)
@@ -187,6 +197,10 @@ static void handleRequest(ibusSlaveState_t *state, const uint8_t *req)
 {
     uint8_t command = req[1] & 0xF0;
     uint8_t addr = req[1] & 0x0F;
+
+    if (!state->telemetryEnabled) {
+        return;
+    }
     state->requestCount++;
     ibusSlaveRequestCount++;
 
@@ -218,20 +232,6 @@ static void consumeFrame(ibusSlaveState_t *state, uint8_t len)
 
 static void parserByte(ibusSlaveState_t *state, uint8_t byte)
 {
-    const uint32_t nowUs = platformMicros();
-
-    /*
-     * iNav rx/ibus.c:79 restarts the frame position after a >500 us gap.
-     * Subtracting unsigned 32-bit timestamps handles the micros() wrap.
-     * Only the partial byte buffer is dropped; decoded channels, servoCount,
-     * lastUpdateMs and the telemetry table stay untouched.
-     */
-    if (state->rxLen > 0 &&
-        (uint32_t)(nowUs - state->lastByteUs) > IBUS_SLAVE_FRAME_GAP_US) {
-        state->rxLen = 0;
-    }
-    state->lastByteUs = nowUs;
-
     if (state->rxLen >= IBUS_SLAVE_RX_BUF_LEN) {
         memmove(state->rxBuf, state->rxBuf + 1,
                 (size_t)(IBUS_SLAVE_RX_BUF_LEN - 1));
@@ -291,6 +291,7 @@ bool ibusSlaveInitState(ibusSlaveState_t *state, uint8_t identifier)
     }
     memset(state, 0, sizeof(*state));
     state->identifier = identifier;
+    state->telemetryEnabled = true;
     for (uint8_t addr = 0; addr < IBUS_SLAVE_ADDRESS_COUNT; addr++) {
         state->types[addr] = kDefaultTypes[addr];
         state->sizes[addr] = 2;
@@ -298,28 +299,69 @@ bool ibusSlaveInitState(ibusSlaveState_t *state, uint8_t identifier)
     return true;
 }
 
+void ibusSlaveSetTelemetryEnabled(ibusSlaveState_t *state, bool enabled)
+{
+    if (state != NULL) {
+        state->telemetryEnabled = enabled;
+    }
+}
+
 void ibusSlaveProcessState(ibusSlaveState_t *state)
 {
     uint8_t buf[IBUS_SLAVE_RX_BUF_LEN];
     int len;
+    bool readAny = false;
 
     if (state == NULL) {
         return;
     }
 
-    /*
-     * Drain in blocks and feed the parser byte by byte.  A byte-at-a-time
-     * serialRead() turns the 115200 stream into ~4500 driver calls/s at
-     * 32-byte servo frames; one bounded read per frame keeps the same parse
-     * semantics without that per-byte driver overhead.  No TX-count discard
-     * here: echo presence is a board property and every received byte is
-     * parsed (main/protocol/ibus/AGENTS.md).
-     */
+    if (state->rxPaused) {
+        /*
+         * TX is in flight and RX FIFO interrupts are masked.  Wait without
+         * blocking; once TX is idle (or the safety window expires), clear the
+         * echo accumulated in the driver ring and hardware RX FIFO, then
+         * re-enable RX interrupts.
+         */
+        if (serialWaitTxDone(state->identifier, 0) ||
+            (uint32_t)(platformMillis() - state->txPauseMs) >=
+                IBUS_SLAVE_TX_TIMEOUT_MS) {
+            serialRxResume(state->identifier);
+            state->rxPaused = false;
+            state->rxLen = 0;
+            state->idleReads = 0;
+            state->gapPending = false;
+        }
+        return;
+    }
+
     while ((len = serialRead(state->identifier, buf, (int)sizeof(buf), 0)) > 0) {
+        if (state->gapPending) {
+            state->rxLen = 0;
+            state->gapPending = false;
+        }
+        readAny = true;
+        state->idleReads = 0;
         for (int i = 0; i < len; i++) {
             state->byteCount++;
             ibusSlaveByteCount++;
             parserByte(state, buf[i]);
+        }
+    }
+
+    /*
+     * The polled service cannot observe the 500 us wire gap directly.  Two
+     * consecutive 1 kHz reads with no data mean at least one idle tick since
+     * the last byte (the iNav IBUS_FRAME_GAP threshold); clear the partial
+     * frame on the next read instead of comparing processing timestamps, which
+     * would discard frames that span two service ticks.
+     */
+    if (!readAny && state->rxLen > 0u) {
+        if (state->idleReads < UINT8_MAX) {
+            state->idleReads++;
+        }
+        if (state->idleReads >= 2u) {
+            state->gapPending = true;
         }
     }
 }

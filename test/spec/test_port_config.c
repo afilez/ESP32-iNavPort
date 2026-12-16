@@ -257,7 +257,13 @@ static void test_mask_map(void)
     TEST_ASSERT_TRUE(portFunctionFromName("ibus_master", &fn));
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_IBUS_MASTER, fn);
     TEST_ASSERT_TRUE(portFunctionFromMask(SERIAL_FUNCTION_TELEMETRY_IBUS, &fn));
-    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, fn);
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_TELEMETRY_IBUS, fn);
+    TEST_ASSERT_EQUAL_STRING("TELEMETRY_IBUS",
+                             portFunctionName(PORT_FUNCTION_TELEMETRY_IBUS));
+    TEST_ASSERT_TRUE(portFunctionFromName("telemetry_ibus", &fn));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_TELEMETRY_IBUS, fn);
+    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_TELEMETRY_IBUS,
+                             portFunctionMask(PORT_FUNCTION_TELEMETRY_IBUS));
     TEST_ASSERT_TRUE(portFunctionFromMask(SERIAL_FUNCTION_ESCSERIAL, &fn));
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_ESC_SENSOR, fn);
     TEST_ASSERT_TRUE(portFunctionFromMask(SERIAL_FUNCTION_SERVO_SERIAL, &fn));
@@ -559,7 +565,7 @@ static void test_escserial_selects_esc_sensor(void)
     assertParamValue("serial_port_2_baud", 115200);
 }
 
-static void test_telemetry_ibus_alone_has_no_consumer(void)
+static void test_telemetry_ibus_alone_selects_standalone_port(void)
 {
     portConfig_t cfg;
     char err[96] = "";
@@ -568,8 +574,11 @@ static void test_telemetry_ibus_alone_has_no_consumer(void)
     TEST_ASSERT_TRUE(portConfigApplyPort(port, SERIAL_FUNCTION_TELEMETRY_IBUS,
                                          NULL, err, sizeof(err)));
     TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
-    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, cfg.ports[port].function);
-    TEST_ASSERT_EQUAL_UINT32(0u, cfg.ports[port].baud);
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_TELEMETRY_IBUS,
+                          cfg.ports[port].function);
+    TEST_ASSERT_EQUAL_INT(PORT_PROVIDER_IBUS, cfg.ports[port].provider);
+    TEST_ASSERT_EQUAL_UINT32(115200u, cfg.ports[port].baud);
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_HALF_DUPLEX, cfg.ports[port].commMode);
 }
 
 static void test_unused_1_selects_ibus_master(void)
@@ -668,10 +677,24 @@ static void test_ibus_rx_is_half_duplex(void)
     char err[96] = "";
 
     TEST_ASSERT_TRUE(paramSet("serialrx_provider", PORT_PROVIDER_IBUS, NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(
+        1u, SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_TELEMETRY_IBUS, NULL,
+        err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_HALF_DUPLEX, cfg.ports[1].commMode);
+    TEST_ASSERT_EQUAL_UINT32(115200u, cfg.ports[1].baud);
+}
+
+static void test_ibus_rx_without_telemetry_is_simplex_rx(void)
+{
+    portConfig_t cfg;
+    char err[96] = "";
+
+    TEST_ASSERT_TRUE(paramSet("serialrx_provider", PORT_PROVIDER_IBUS, NULL));
     TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_RX_SERIAL, NULL,
                                          err, sizeof(err)));
     TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
-    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_HALF_DUPLEX, cfg.ports[1].commMode);
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_SIMPLEX_RX, cfg.ports[1].commMode);
     TEST_ASSERT_EQUAL_UINT32(115200u, cfg.ports[1].baud);
 }
 
@@ -681,8 +704,9 @@ static void test_lp_uart_half_duplex_is_accepted(void)
     char err[96] = "";
 
     TEST_ASSERT_TRUE(paramSet("serialrx_provider", PORT_PROVIDER_IBUS, NULL));
-    TEST_ASSERT_TRUE(portConfigApplyPort(3u, SERIAL_FUNCTION_RX_SERIAL, NULL,
-                                         err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigApplyPort(
+        3u, SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_TELEMETRY_IBUS, NULL,
+        err, sizeof(err)));
     TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, cfg.ports[3].function);
     TEST_ASSERT_EQUAL_INT(SERIAL_COMM_HALF_DUPLEX, cfg.ports[3].commMode);
@@ -1600,7 +1624,7 @@ int main(void)
     RUN_TEST(test_supported_shares_keep_their_consumer);
     RUN_TEST(test_msp_port_count_rule);
     RUN_TEST(test_escserial_selects_esc_sensor);
-    RUN_TEST(test_telemetry_ibus_alone_has_no_consumer);
+    RUN_TEST(test_telemetry_ibus_alone_selects_standalone_port);
     RUN_TEST(test_unused_1_selects_ibus_master);
     RUN_TEST(test_describe_uses_rates);
     RUN_TEST(test_storage_round_trip);
@@ -1638,6 +1662,7 @@ int main(void)
     RUN_TEST(test_rx_plus_sbus_output_is_full_duplex);
     RUN_TEST(test_rx_plus_sbus_comm_mode_is_provider_independent);
     RUN_TEST(test_ibus_rx_is_half_duplex);
+    RUN_TEST(test_ibus_rx_without_telemetry_is_simplex_rx);
     RUN_TEST(test_lp_uart_half_duplex_is_accepted);
     RUN_TEST(test_sbus_rx_is_simplex_rx);
     RUN_TEST(test_crsf_rx_is_full_duplex);

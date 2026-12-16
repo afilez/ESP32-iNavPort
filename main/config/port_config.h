@@ -171,9 +171,9 @@ static inline int serialRowFromIdentifier(uint8_t identifier)
 /*
  * Functions this firmware has a real consumer for.  The IBUS accessory master
  * is a port-owning primary on iNav's reserved bit 13 (project extension).
- * TELEMETRY_IBUS is only an auxiliary capability of an IBUS RX port: with
- * RX_SERIAL it decodes to SERIAL_RX, alone it has no consumer and decodes to
- * PORT_FUNCTION_NONE.
+ * TELEMETRY_IBUS is auxiliary with RX_SERIAL or MSP (the primary function
+ * wins); alone it is the standalone iBus telemetry port consumer, matching
+ * iNav FUNCTION_TELEMETRY_IBUS.
  */
 #define SERIAL_FUNCTION_LOCAL_PRIMARY_MASK                                    \
     (SERIAL_FUNCTION_MSP | SERIAL_FUNCTION_GPS |                              \
@@ -228,6 +228,8 @@ typedef enum {
     PORT_FUNCTION_ESC_SENSOR,
     /* Appended; maps to iNav SERIAL_FUNCTION_SERVO_SERIAL (bit 22). */
     PORT_FUNCTION_SBUS_OUTPUT,
+    /* Appended; maps to iNav SERIAL_FUNCTION_TELEMETRY_IBUS (bit 9). */
+    PORT_FUNCTION_TELEMETRY_IBUS,
     PORT_FUNCTION_COUNT
 } portFunction_t;
 

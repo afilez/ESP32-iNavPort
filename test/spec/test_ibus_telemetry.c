@@ -260,6 +260,16 @@ bool serialWaitTxDone(uint8_t identifier, uint32_t timeoutMs)
     return true;
 }
 
+void serialRxPause(uint8_t identifier)
+{
+    (void)identifier;
+}
+
+void serialRxResume(uint8_t identifier)
+{
+    (void)identifier;
+}
+
 int serialRead(uint8_t identifier, uint8_t *buf, int maxLen, int timeoutMs)
 {
     (void)identifier;

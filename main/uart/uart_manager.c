@@ -638,6 +638,59 @@ bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
                              pdMS_TO_TICKS(timeoutMs)) == ESP_OK;
 }
 
+void serialPlatformRxPause(uint8_t identifier, int handle)
+{
+    (void)handle;
+
+    if (identifier == SERIAL_PORT_USB || identifier == SERIAL_PORT_BLE) {
+        return;
+    }
+#if TARGET_LP_UART
+    if (identifier == UART_PORT_LP) {
+        return;
+    }
+#endif
+    if (identifier > 2) {
+        return;
+    }
+    if (identifier == 1 && !s_port1Init) {
+        return;
+    }
+    if (identifier == 2 && !s_port2Init) {
+        return;
+    }
+    (void)uart_disable_rx_intr((uart_port_t)identifier);
+}
+
+void serialPlatformRxResume(uint8_t identifier, int handle)
+{
+    (void)handle;
+
+    if (identifier == SERIAL_PORT_USB || identifier == SERIAL_PORT_BLE) {
+        return;
+    }
+#if TARGET_LP_UART
+    if (identifier == UART_PORT_LP) {
+        uint8_t discard[32];
+
+        while (lpUartRead(discard, (int)sizeof(discard), 0) > 0) {
+        }
+        return;
+    }
+#endif
+    if (identifier > 2) {
+        return;
+    }
+    if (identifier == 1 && !s_port1Init) {
+        return;
+    }
+    if (identifier == 2 && !s_port2Init) {
+        return;
+    }
+    (void)uart_flush_input((uart_port_t)identifier);
+    (void)uart_enable_rx_intr((uart_port_t)identifier);
+}
+
 void uartDeinit(void)
 {
 #if TARGET_LP_UART
@@ -1023,6 +1076,18 @@ bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
     }
 #endif
     return false;
+}
+
+void serialPlatformRxPause(uint8_t identifier, int handle)
+{
+    (void)identifier;
+    (void)handle;
+}
+
+void serialPlatformRxResume(uint8_t identifier, int handle)
+{
+    (void)identifier;
+    (void)handle;
 }
 
 void uartDeinit(void)

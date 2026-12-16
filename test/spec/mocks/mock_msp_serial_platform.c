@@ -209,6 +209,18 @@ bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
     return identifier < SERIAL_PORT_COUNT && s_open[identifier];
 }
 
+void serialPlatformRxPause(uint8_t identifier, int handle)
+{
+    (void)identifier;
+    (void)handle;
+}
+
+void serialPlatformRxResume(uint8_t identifier, int handle)
+{
+    (void)identifier;
+    (void)handle;
+}
+
 bool serialPlatformSetBaudRate(uint8_t identifier, int handle, uint32_t baud)
 {
     (void)handle;

@@ -112,6 +112,14 @@ int serialTryWrite(uint8_t identifier, const uint8_t *data, int len);
  */
 bool serialWaitTxDone(uint8_t identifier, uint32_t timeoutMs);
 
+/*
+ * Half-duplex RX gating: mask the port's RX interrupts before transmitting
+ * and clear the driver/hardware RX FIFO before re-enabling them, so a local
+ * loopback echo is never parsed as peer traffic.
+ */
+void serialRxPause(uint8_t identifier);
+void serialRxResume(uint8_t identifier);
+
 /* Platform contract, implemented by uart_manager.c (or a host mock). */
 bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
                         const uartFrameFormat_t *frame, bool rxInvert,
@@ -128,3 +136,5 @@ int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
                            int len);
 bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
                               uint32_t timeoutMs);
+void serialPlatformRxPause(uint8_t identifier, int handle);
+void serialPlatformRxResume(uint8_t identifier, int handle);

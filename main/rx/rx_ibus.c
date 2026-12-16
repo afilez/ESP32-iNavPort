@@ -101,6 +101,7 @@ bool ibusRxInit(const rxConfig_t *cfg, rxRuntimeConfig_t *runtime)
     if (!ibusSlaveInitState(&data->slave, cfg->uartPort)) {
         return false;
     }
+    ibusSlaveSetTelemetryEnabled(&data->slave, cfg->ibusTelemetry);
 
     if (instance == 0u) {
         /* WS5 bridge compatibility: the contextless bridge parser is the

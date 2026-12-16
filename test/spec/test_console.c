@@ -4389,6 +4389,9 @@ static void test_get_all_parameters(void)
 
     expectedReset();
     expectedAppend("get\r\n");
+    expectedAppend("name = \r\n");
+    expectedAppend("Max. length: 16\r\n");
+    expectedAppend("\r\n");
     /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
     expectedAppendParamLine("att_kp", 13107);
     expectedAppendGetRange("-32768.000000", "32767.999985");
@@ -4400,11 +4403,11 @@ static void test_get_all_parameters(void)
     expectedAppendParamLine("att_yaw_ref", 0);
     expectedAppendGetRange("-18000", "18000");
     expectedAppendParamLine("serial_port_0_function", 2);
-    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_MASTER, GNSS, ESC_SENSOR, SBUS_OUTPUT");
+    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_MASTER, GNSS, ESC_SENSOR, SBUS_OUTPUT, TELEMETRY_IBUS");
     expectedAppendParamLine("serial_port_1_function", 4);
-    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_MASTER, GNSS, ESC_SENSOR, SBUS_OUTPUT");
+    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_MASTER, GNSS, ESC_SENSOR, SBUS_OUTPUT, TELEMETRY_IBUS");
     expectedAppendParamLine("serial_port_2_function", 1);
-    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_MASTER, GNSS, ESC_SENSOR, SBUS_OUTPUT");
+    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_MASTER, GNSS, ESC_SENSOR, SBUS_OUTPUT, TELEMETRY_IBUS");
     expectedAppendParamLine("serial_port_0_baud", 420000);
     expectedAppendGetRange("0", "10000000");
     expectedAppendParamLine("serial_port_1_baud", 9600);
@@ -4712,7 +4715,7 @@ static void test_get_all_parameters(void)
     expectedAppendParamLine("nav_auto_disarm_delay", 1000);
     expectedAppendGetRange("100", "10000");
     expectedAppendParamLine("serial_port_3_function", 1);
-    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_MASTER, GNSS, ESC_SENSOR, SBUS_OUTPUT");
+    expectedAppendGetValues("NONE, MSP, SERIAL_RX, IBUS_MASTER, GNSS, ESC_SENSOR, SBUS_OUTPUT, TELEMETRY_IBUS");
     expectedAppendParamLine("serial_port_3_baud", 115200);
     expectedAppendGetRange("0", "10000000");
     expectedAppendParamLine("nav_rth_altitude", 1000);
@@ -5256,6 +5259,7 @@ static void test_set_without_argument_lists_settings(void)
     expectedReset();
     expectedAppend("set\r\n");
     expectedAppend("Current settings:\r\n");
+    expectedAppend("name = \r\n");
     /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
     expectedAppendParamLine("att_kp", 13107);
     /* iNav 8.0 settings.yaml ahrs_dcm_ki 50 / imu.c 10000 */
@@ -5467,6 +5471,7 @@ static void test_set_star_lists_full_values(void)
     expectedReset();
     expectedAppend("set *\r\n");
     expectedAppend("Current settings:\r\n");
+    expectedAppend("name = \r\n");
     expectedAppend("att_kp = 0.199997 -32768.000000 32767.999985\r\n");
     expectedAppend("att_ki = 0.005005 -32768.000000 32767.999985\r\n");
     expectedAppend("att_accel_lpf = 0.222229 -1.000000 0.999969\r\n");

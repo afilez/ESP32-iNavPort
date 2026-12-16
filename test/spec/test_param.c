@@ -661,7 +661,7 @@ static void test_enum_metadata_present_and_dense(void)
 {
     static const char *const functionNames[] = {
         "NONE", "MSP", "SERIAL_RX", "IBUS_MASTER", "GNSS", "ESC_SENSOR",
-        "SBUS_OUTPUT",
+        "SBUS_OUTPUT", "TELEMETRY_IBUS",
     };
     static const char *const providerNames[] = {"CRSF", "IBUS", "SBUS"};
     static const char *const functionParams[] = {
@@ -676,7 +676,7 @@ static void test_enum_metadata_present_and_dense(void)
         const paramEnum_t *enums = paramEnumByName(functionParams[i]);
 
         TEST_ASSERT_NOT_NULL(enums);
-        TEST_ASSERT_EQUAL_UINT16(7, enums->count);
+        TEST_ASSERT_EQUAL_UINT16(8, enums->count);
         TEST_ASSERT_EQUAL_PTR(enums, paramAt(indexOf(functionParams[i]))->enumTable);
         for (uint16_t v = 0; v < enums->count; ++v) {
             TEST_ASSERT_EQUAL_STRING(functionNames[v],

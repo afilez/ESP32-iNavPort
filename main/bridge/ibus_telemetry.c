@@ -605,10 +605,11 @@ bool ibusTelemetryInit(void)
     return true;
 }
 
-void ibusTelemetryProcess(void)
+void ibusTelemetryProcessState(ibusSlaveState_t *state)
 {
-    ibusSlaveState_t *state = ibusSlaveDefaultState();
-
+    if (state == NULL) {
+        return;
+    }
     if (paramChangeCount() != s_paramStamp) {
         loadTable();
     }
@@ -617,4 +618,9 @@ void ibusTelemetryProcess(void)
         ibusSlaveSetMeasurementState(
             state, addr, measurementValue(s_table[addr].value, s_typeParam));
     }
+}
+
+void ibusTelemetryProcess(void)
+{
+    ibusTelemetryProcessState(ibusSlaveDefaultState());
 }

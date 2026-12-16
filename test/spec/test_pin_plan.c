@@ -185,6 +185,8 @@ static void test_serial_rx_ibus_requests_both_pads(void)
 
     TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
     cfg.serialRxProvider = PORT_PROVIDER_IBUS;
+    cfg.portConfigs[serialPortToRow(0u)].functionMask =
+        SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_TELEMETRY_IBUS;
     TEST_ASSERT_TRUE(pinPlanBuild(&cfg, requests, PIN_PLAN_MAX_REQUESTS,
                                   &count, err, sizeof(err)));
 
@@ -399,7 +401,7 @@ static void test_lp_half_duplex_requests_both_pads(void)
     TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
     cfg.serialRxProvider = PORT_PROVIDER_IBUS;
     cfg.portConfigs[serialPortToRow(3u)].functionMask =
-        SERIAL_FUNCTION_RX_SERIAL;
+        SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_TELEMETRY_IBUS;
     TEST_ASSERT_TRUE(pinPlanBuild(&cfg, requests, PIN_PLAN_MAX_REQUESTS,
                                   &count, err, sizeof(err)));
     rx = findRequest(requests, count, PIN_OWNER_UART_RX, 3u);

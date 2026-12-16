@@ -280,3 +280,15 @@ bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
     /* The mock has no wire delay: a successful write is already "done". */
     return identifier < SERIAL_PORT_COUNT && s_open[identifier];
 }
+
+void serialPlatformRxPause(uint8_t identifier, int handle)
+{
+    (void)identifier;
+    (void)handle;
+}
+
+void serialPlatformRxResume(uint8_t identifier, int handle)
+{
+    (void)identifier;
+    (void)handle;
+}

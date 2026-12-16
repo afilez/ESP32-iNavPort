@@ -59,6 +59,7 @@
 #include "osd/osd.h"
 #include "protocol/ibus/ibus_esc.h"
 #include "protocol/ibus/ibus_master_service.h"
+#include "protocol/ibus/ibus_telemetry_port.h"
 #include "protocol/msp/msp_serial.h"
 #include "protocol/msp/msp_sensor.h"
 #include "protocol/sbus/sbus_output.h"
@@ -1070,6 +1071,7 @@ static void rxIbusSlot(void *arg)
     if (rxServiceIbus != NULL) {
         rxServiceIbus();
     }
+    ibusTelemetryPortService();
 }
 
 static void ibusMasterSlot(void *arg)
@@ -1745,7 +1747,8 @@ static void serialRuntimeApply(const serialConfig_t *config)
      * remap; iNav likewise requires a reboot after a serial change.  Moving
      * away from IBUS is always allowed.
      */
-    if (serialRxProviderActive(&view, PORT_PROVIDER_IBUS) &&
+    if ((serialRxProviderActive(&view, PORT_PROVIDER_IBUS) ||
+         portFunctionActive(&view, PORT_FUNCTION_TELEMETRY_IBUS)) &&
         !s_rxIbusSlotRegistered) {
         FC_LOG_ERROR("Serial runtime apply: IBUS RX requires a reboot\n");
         return;
@@ -1789,6 +1792,7 @@ static void serialRuntimeApply(const serialConfig_t *config)
     if (!sbusOutputInit() && sbusOutputActive(&view)) {
         FC_LOG_ERROR("Serial runtime apply: SBUS output unavailable\n");
     }
+    (void)ibusTelemetryPortInit();
 }
 #endif
 
@@ -1906,6 +1910,7 @@ void fcMain(void)
     if (!ibusTelemetryInit()) {
         FC_LOG_ERROR("IBUS telemetry init failed\n");
     }
+    (void)ibusTelemetryPortInit();
 #if !defined(SIL_HOST)
     mspSerialInit();
     if (portFunctionActive(&portCfg, PORT_FUNCTION_SERIAL_RX) && !rxInit()) {
@@ -2015,7 +2020,8 @@ void fcMain(void)
      * out at the 250 Hz IMU/attitude rate.  RX and the accessory master are
      * separate components on separate ports and separate tasks.
      */
-    if (serialRxProviderActive(&portCfg, PORT_PROVIDER_IBUS)) {
+    if (serialRxProviderActive(&portCfg, PORT_PROVIDER_IBUS) ||
+        portFunctionActive(&portCfg, PORT_FUNCTION_TELEMETRY_IBUS)) {
         s_rxIbusSlotRegistered =
             schedulerRegister("rx-ibus", FC_IBUS_SERVICE_HZ,
                               SCHEDULER_PRIORITY_HIGH, rxIbusSlot, NULL);

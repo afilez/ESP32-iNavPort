@@ -13,5 +13,8 @@
 
 #include <stdbool.h>
 
+#include "protocol/ibus/ibus_slave.h"
+
 bool ibusTelemetryInit(void);
 void ibusTelemetryProcess(void);
+void ibusTelemetryProcessState(ibusSlaveState_t *state);

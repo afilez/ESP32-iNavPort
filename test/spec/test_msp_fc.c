@@ -2628,15 +2628,14 @@ static void test_serial_config_maps_escserial_and_ibus_master(void)
     TEST_ASSERT_TRUE(paramGet("serial_port_1_function", &value));
     TEST_ASSERT_EQUAL_INT32(PORT_FUNCTION_IBUS_MASTER, value);
 
-    /* TELEMETRY_IBUS alone is a stored auxiliary bit with no consumer; the
-     * function mirror returns to NONE and the mask stays on the wire. */
+    /* TELEMETRY_IBUS alone is the standalone iBus telemetry consumer. */
     buildSerialConfigEntry(entry, 1, SERIAL_FUNCTION_TELEMETRY_IBUS, 0, 0, 0,
                            0);
     TEST_ASSERT_TRUE(handleSerialRequest(MSP2_COMMON_SET_SERIAL_CONFIG, entry,
                                          9, reply, (int)sizeof(reply),
                                          &replyLen));
     TEST_ASSERT_TRUE(paramGet("serial_port_1_function", &value));
-    TEST_ASSERT_EQUAL_INT32(PORT_FUNCTION_NONE, value);
+    TEST_ASSERT_EQUAL_INT32(PORT_FUNCTION_TELEMETRY_IBUS, value);
 }
 
 static void test_serial_config_round_trips_wire_only_mask(void)

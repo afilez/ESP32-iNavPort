@@ -271,6 +271,8 @@ static void fillInstanceConfig(rxConfig_t *out, const portConfig_t *cfg,
     out->invertSupported = cfg->ports[port].invertSupported;
     out->invertRx = out->provider == RX_PROVIDER_SBUS;
     out->baud = providerBaud(out->provider);
+    out->ibusTelemetry =
+        (cfg->ports[port].functionMask & SERIAL_FUNCTION_TELEMETRY_IBUS) != 0u;
     if (backup) {
         out->failsafeChannel = rxFailsafeChannel("failsafe_channel_rx2");
         out->failsafeMinUs = rxFailsafeBound("failsafe_min_rx2");
@@ -827,10 +829,12 @@ void rxConfigSetMaxUs(uint16_t maxUs)
     }
 }
 
-static serialCommMode_t commModeForProvider(rxProvider_e provider)
+static serialCommMode_t commModeForProvider(rxProvider_e provider,
+                                            bool ibusTelemetry)
 {
     if (provider == RX_PROVIDER_IBUS) {
-        return SERIAL_COMM_HALF_DUPLEX;
+        return ibusTelemetry ? SERIAL_COMM_HALF_DUPLEX
+                             : SERIAL_COMM_SIMPLEX_RX;
     }
     if (provider == RX_PROVIDER_SBUS) {
         return SERIAL_COMM_SIMPLEX_RX;
@@ -852,7 +856,8 @@ static bool openInstance(uint8_t instance)
     rxRuntimeConfig_t *runtime = runtimeAt(instance);
     const rxConfig_t *cfg = &s_config[instance];
     uartFrameFormat_t frame;
-    serialCommMode_t commMode = commModeForProvider(cfg->provider);
+    serialCommMode_t commMode =
+        commModeForProvider(cfg->provider, cfg->ibusTelemetry);
     bool txInvert = false;
 
     if (portHasSbusOutput(cfg->uartPort)) {
