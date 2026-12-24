@@ -527,3 +527,35 @@ version 19 container still loads: the version gate accepts 19, PG 12 accepts the
 rate value survives and the six new bytes take their factory defaults
 (`test_pg.c:test_control_rate_profiles_v19_width_migrates`,
 `test_storage_v17.c:test_v19_container_still_loads`).
+
+## 20. 2026-12-25 motor configuration settings (current update)
+
+Recorded: 2026-12-25. The earlier 2026-11-02 capture above remains historical;
+this section records the current four Outputs settings and their evidence.
+
+The generic settings API (`MSP2_COMMON_SETTING_INFO` 0x1007,
+`MSP2_COMMON_SETTING` 0x1003, `MSP2_COMMON_SET_SETTING` 0x1004) now exposes:
+
+| Setting | Index | Wire type | Section | Mode | Range | pgId | Profile / count |
+|---|---|---|---|---|---|---|---|
+| `throttle_idle` | 0xF002 | 5 (float) | 24 (`3 << 3`) | 0 (DIRECT) | 0..30 | 11 | active battery profile / 3 |
+| `throttle_scale` | 0xF003 | 5 (float) | 24 (`3 << 3`) | 0 (DIRECT) | 0..1 | 11 | active battery profile / 3 |
+| `motorstop_on_low` | 0xF004 | 0 (U8) | 32 (`4 << 3`) | 0x40 (LOOKUP) | 0..1 | 20 | active mixer profile / 2 |
+| `motor_poles` | C1 index 1132 | 0 (U8) | 0 (MASTER) | 0 (DIRECT) | 4..255 | 2037 | 0 / 0 |
+
+Defaults are `throttle_idle = 8.0f` (`00 00 00 41`), `throttle_scale = 1.0f`
+(`00 00 80 3f`), `motorstop_on_low = 0` (lookup `OFF\0ON\0`), and `motor_poles =
+14`. Host evidence: `test_msp_fc` (`test_virtual_settings_info_layout_and_section`,
+`test_virtual_float_round_trip_and_bounds`,
+`test_virtual_settings_profile_isolation`,
+`test_virtual_settings_write_requires_explicit_save`,
+`test_motor_poles_c1_msp_round_trip`) and `test_console` CLI parity tests all
+pass in the 108/108 host ctest run. C6 bench readback after flashing the
+2026-12-25 image verified the INFO/read bytes and a CLI/MSP save/reboot
+round-trip, including `motorstop_on_low` agreement with `MSP2_INAV_MIXER`
+(0x2010 byte 2); details and commands are in `fix-list.md` under
+"Motor configuration exposure and ESC RPM alignment (2026-12-25)".
+
+Still **BENCH-PENDING**: iNav Configurator 8.0.1 Outputs-page GUI display,
+toggle/save and restart verification (headless environment: `DISPLAY` and
+`WAYLAND_DISPLAY` unset). This section does not claim a GUI pass.

@@ -35,6 +35,7 @@ after `save` + reboot (see `msp-conformance.md` 19.3).
 | GPS configuration (8) | ✓ PG 30 | ✓ `set` | ✓ 0x1003/0x1004 | 待验 (this round) |
 | Craft name | ✓ PG 18 `systemConfig.craftName[17]` | ✓ `get name` / `set name=` | ✓ 10 / 11 | byte stream up to NUL; `MSP_SET_NAME` persists, CLI uppercases |
 | Debug slots | — no collector | ✗ | ✓ 0x2019 (32 B) | 32 zero bytes |
+| Motor/ESC configuration (4) | ✓ C1 `motor_poles` (index 1132, 385-row table, storage v36) + PG 11/20 profile fields | ✓ `set`/`get`/`dump`/`diff` (`throttle_idle`, `throttle_scale`, `motor_poles`, `motorstop_on_low`) | ✓ 0x1007 / 0x1003 / 0x1004; `0x2010`/`0x2011` byte 2 | host `test_msp_fc` / `test_console` / `test_esc_sensor_poles` / `test_ibus_telemetry` passed (108/108 host ctest); C6 CLI/MSP round-trip and save/reboot verified; Configurator GUI BENCH-PENDING (headless); see `fix-list.md` 2026-12-25 record |
 
 ## Items deliberately absent (not defects)
 
@@ -48,6 +49,8 @@ after `save` + reboot (see `msp-conformance.md` 19.3).
 
 ## Persistence
 
-`STORAGE_VERSION 35`, PG 12 = 78 bytes.  Only the current format is accepted;
-older blobs are rejected wholesale.  Configuration recovery is a Configurator
-re-import, not a storage migration.
+`STORAGE_VERSION 36` (`PARAM_TABLE_VERSION 16`), PG 12 = 78 bytes; the current
+parameter table has 385 rows including `motor_poles`.  Only the current format
+is accepted; older blobs (including version 35 and the 384-row table) are
+rejected wholesale.  Configuration recovery is Configurator re-import /
+`docs/fc/provisioning.md` re-provisioning, not a storage migration.

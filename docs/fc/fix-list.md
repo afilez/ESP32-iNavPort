@@ -1570,3 +1570,159 @@ initially exposed an OSD `formatWindSpeed` range warning; a defensive
 `if (ptr > 0)` guard was added and host tests pass 103/103. The image is
 flashed but **not HIL- or flight-verified** (no HIL RTH run). Record:
 `docs/fc/evidence/port/2026-11-18-o2.md`.
+
+## Motor configuration exposure and ESC RPM alignment (2026-12-25)
+
+Status: host-tested and dual-TARGET built; C6 CLI/MSP bench round-trip verified;
+iNav Configurator 8.0.1 Outputs GUI verification is **BENCH-PENDING** (headless
+session: `DISPLAY` and `WAYLAND_DISPLAY` unset, so the GUI cannot be driven).
+
+Implementation summary (Tasks 1–5; no firmware code changed in Task 6):
+
+- C1 `motor_poles`: appended at the table tail as `PARAM_DEF_U8`, default 14,
+  range 4..255, index 1132, PG tail group 2037 `motor_params`; single owner
+  `main/fc/legacy_config.c` (`legacyMotorPoles()`), weak fallback 14 in
+  `main/sensors/esc_sensor.c`. `PARAM_TABLE_VERSION` 15 -> 16 and
+  `STORAGE_VERSION` 35 -> 36; current table 385 rows. Older blobs are rejected
+  wholesale, with no migration path; re-provision per `docs/fc/provisioning.md`.
+- `throttle_idle` default 8.0f; `throttle_scale` default 1.0f;
+  `motorstop_on_low` default 0. Virtual MSP settings: `0xF002`/`0xF003` float
+  wire type 5, section 24, pgId 11, battery profile current/3, ranges 0..30 and
+  0..1; `0xF004` U8 type 0, section 32, mode 0x40, lookup `OFF\0ON\0`, pgId 20,
+  mixer profile current/2. `motor_poles` goes through C1 (pgId 2037).
+- Mixer: `input_table.c` retains raw ±500 throttle domain; `mmixApply()` maps
+  idle..max and applies `throttle_scale` around idle, with the low-stick
+  `motorstop_on_low` gate for non-reversible manual paths (NAV/AIRMODE/failsafe/
+  disarmed/reversible exceptions). ESC_SENSOR converts mechanical RPM with
+  configured `motor_poles / 2` and half-to-even rounding; IBUS sends
+  `esc->rpm / 100` on address 3/sensor 4 via `USE_SPD_RPM` (see the
+  2026-12-25 IBUS RPM follow-up correction below).
+- Docs updated: `components/c1-param-table.md`, `components/c2-storage.md`,
+  `components/p1-msp-fc.md`, `components/o2-mixer.md`, `msp-conformance.md`
+  §20, `surface-matrix.md`.
+
+Verification commands and exact results (host, run from repository root):
+
+```text
+cmake -S test -B test/build && cmake --build test/build -j        exit 0
+(cd test/build && ctest --output-on-failure)                       exit 0: 108/108 passed (0 failed)
+python3 tools/param_inav_index_check.py                            exit 0: 296 rows, unique, 685 names from 2 settings reference(s), round-trip clean
+python3 tools/param_inav_index_check.py --self-test                exit 0: self-test: OK (mutations detected, 8 project-only and 1 official-only names resolve through the union)
+git diff --check                                                   exit 0
+bash tools/check_fixed.sh                                          exit 1 (pre-existing baseline, unchanged)
+bash tools/check_plan.sh                                           exit 1 (pre-existing baseline O4 doc gaps)
+bash tools/verify.sh                                               exit 1: PASS host ctest; FAIL check_fixed; stopped before IDF steps
+```
+
+`check_fixed.sh` exit 1 is the existing baseline: `FAIL: float/double in
+main/sensors` (unchanged barometer/calibration float code), and `FAIL: pi or
+2*pi defined outside units.h` at `main/protocol/msp/msp_sensor.c:35` and
+`main/nav/fw_position.c:116` (comment). No Task 1–5 file introduced a new
+match; unrelated baseline files were not modified.
+
+`check_plan.sh` exit 1 is also pre-existing: `GAP O4 SECTION missing section
+1..9`, `GAP O4 DEPENDENCY missing Depends on`, `GAP O4 RANGES missing §3.1`,
+`GAP O4 FAILURE-TEST no failing-input case in §7`, with
+`SUMMARY components=45 checkpoints=43 sessions=45 gaps=12` (and 34 advisory
+provenance warnings). The script generated `docs/archive/fc/PLAN-STATUS.md`,
+and `verify.sh`'s progress summary regenerated the timestamp line of
+`docs/archive/fc/PROGRESS.md`; both tracked generated files were left as
+produced.
+
+Target builds (IDF sourced from `~/esp/esp-idf/export.sh`):
+
+```text
+tools/target.sh build FC_C6_GY87    exit 0: sensor_converter.bin 0x123820 bytes (1194016 B), app partition 0x3e0000, 71% free
+tools/target.sh build FC_S3_GY87    exit 0: sensor_converter.bin 0xe7770 bytes (948080 B), app partition 0x3e0000, 77% free
+```
+
+`bash tools/verify.sh` stops at `check_fixed`; the remaining independent IDF
+steps were run separately and passed:
+`idf.py -B build_fc -D SDKCONFIG=sdkconfig.fc_c6_gy87 build` exit 0 and
+`idf.py build` (default C6) exit 0, in addition to the two `tools/target.sh`
+builds above.
+
+C6 board acceptance (`/dev/ttyACM0`, ESP32-C6FH4, 4 MB flash; identity read by
+`esptool.py flash_id`, `usb-Espressif_USB_JTAG_serial_debug_unit_7C:0C:5F:CE:DA:50-if00`):
+
+- Flashed with `idf.py -B build-targets/FC_C6_GY87 -p /dev/ttyACM0 flash` ->
+  exit 0, wrote 1194016 bytes at 0x20000, hash verified; boot log
+  `FW: INAV/FC_C6_GY87 8.0.0 built Dec 25 2026`. No full erase was performed
+  and motors were not armed.
+- After flash, board reported compiled defaults, consistent with the v35 blob
+  rejection covered by `test_storage` (the old NVS blob itself was not read):
+  CLI `get motor_poles` = 14, `throttle_idle` = 8, `throttle_scale` = 1,
+  `motorstop_on_low` = 0; MSP `0x1003` reads `0E`, `00 00 00 41`, `00 00 80 3f`,
+  `00`; `0x1007` INFO bytes matched the documented layouts; `0x2010` returned
+  `00 00 00 01 00 ff ff 0c 10`.
+- CLI round-trip: `set motor_poles = 6`, `set throttle_idle = 8.5`, `set
+  throttle_scale = 0.5`, `set motorstop_on_low = ON`, then `save` (reboot).
+  After reboot CLI readback gave 6, 8.5, 0.5, 1; MSP `0x1003` reads
+  `06`, `00 00 08 41`, `00 00 00 3f`, `01`; `0x1007` INFO for
+  `motorstop_on_low` ended in value `01`; `0x2010` byte 2 was `01`.
+- MSP shared-field check: `MSP2_COMMON_SET_SETTING (0x1004)` wrote
+  `motorstop_on_low = 0`; same-session `0x2010` byte 2 became `00`; `0x00FA`
+  saved; after reboot CLI/MSP readback showed 0 for `motorstop_on_low` while the
+  other values remained persisted.
+- Restored compiled defaults via MSP `0x1004` writes for `motor_poles = 14`,
+  `throttle_idle = 8.0f` (`00 00 00 41`), `throttle_scale = 1.0f`
+  (`00 00 80 3f`), each followed by `0x00FA`; final CLI/MSP readback matched
+  defaults and `0x2010` returned `00 00 00 01 00 ff ff 0c 10`. Board left with
+  defaults saved.
+- **BENCH-PENDING (headless/no DISPLAY): Configurator 8.0.1 Outputs page GUI
+  display/toggle/save/restart verification.** Host tests cover the wire
+  contracts; no GUI session is claimed.
+
+Known baseline outside Task 6: `tools/sil_run.sh` was not rerun in Task 6; the
+pre-existing `test/sil/sil_self_test.c:202` failure (expected 3, was 2)
+recorded in Task 5 remains unrelated. Full host ctest still reports 108/108.
+
+### 2026-12-25 correction: IBUS RPM address mapping (`USE_SPD_RPM`)
+
+The Task 2 note above ("IBUS keeps `esc->rpm / 100`") described only
+`rpmValue()` and missed the table mapping: `buildTable()` mapped no IBUS
+address to `IBUS_MEAS_VALUE_RPM`, so address 3 (sensor 4) never sent RPM. The
+old `test_ibus_telemetry` probe called only the static `rpmValue()` helper and
+accepted a throttle-percent fallback for stale ESC data.
+
+Follow-up fix:
+- Enabled iNav `USE_SPD_RPM` in `main/targets/FC_C6_GY87.h` and
+  `main/targets/FC_S3_GY87.h` (iNav `telemetry/ibus.c:191-193`,
+  `targets/FYH750`, `targets/MATEKH743`).
+- `main/bridge/ibus_telemetry.c::buildTable()` now applies
+  `changeType(3, IBUS_MEAS_TYPE_RPM, IBUS_MEAS_VALUE_RPM)` after copying
+  `kBaseTable` and before the type 3/4/5/6/7/8 branches, so type 0 maps
+  address 3 (sensor 4) to fresh ESC `rpm / 100`. Absent or stale ESC data
+  (`escSensorGetData() == NULL` or `dataAge > ESC_DATA_MAX_AGE`) returns `0`;
+  the throttle-percent fallback and unused `rx/rx.h` include were removed.
+- `test_ibus_telemetry` now compiles `main/bridge/ibus_telemetry.c` directly
+  with `USE_SPD_RPM` instead of `test/spec/ibus_telemetry_test_probe.c`
+  (deleted), exercising `ibusTelemetryInit()`/`ibusTelemetryProcess()`/
+  `ibusSlaveDefaultState()` end to end: type-0 row 3 type/size, ESC RPM
+  vectors (200→2, 257→2, 3333→33, 12→0, 150→1, 99→0, 100→1), age limit
+  (`ESC_DATA_MAX_AGE` → `rpm/100`, `+1` → 0), `s_escPtr == NULL` → 0, and
+  type 3/5/7 branch overrides of address 3. Status-word tests now run under
+  type 3, restoring type 0 for type-0 GNSS field assertions.
+
+Exact follow-up verification (host, run from repository root):
+```text
+cmake -S test -B test/build && cmake --build test/build -j                 exit 0
+(cd test/build && ctest -R '^test_ibus_telemetry$' --output-on-failure)     exit 0: 1/1 passed
+(cd test/build && ctest --output-on-failure)                               exit 0: 108/108 passed (0 failed)
+bash tools/check_fixed.sh                                                  exit 1 (pre-existing baseline, unchanged)
+tools/target.sh build FC_C6_GY87                                           exit 0: sensor_converter.bin 0x1237e0 bytes, 71% free
+tools/target.sh build FC_S3_GY87                                           exit 0: sensor_converter.bin 0xe7730 bytes, 77% free
+git diff --check                                                           exit 0
+```
+
+`check_fixed.sh` still fails only on the pre-existing baseline:
+`FAIL: float/double in main/sensors` and `FAIL: pi or 2*pi defined outside
+units.h` matches at `main/protocol/msp/msp_sensor.c:35` and
+`main/nav/fw_position.c:116`.
+
+TDD red before the fix (test target compiling `ibus_telemetry.c` with
+`USE_SPD_RPM`): build exit 0; `ctest -R '^test_ibus_telemetry$'` exit 8 with
+3/31 failures (`test_type0_representative_values`: Expected 0 Was 12801;
+`test_esc_rpm_reports_mechanical_rpm_div_100`: Expected 2 Was 12801;
+`test_missing_sources_write_zero`: Expected 0 Was 1). After the fix the same
+command passed 1/1. No board flash was performed in this follow-up.
