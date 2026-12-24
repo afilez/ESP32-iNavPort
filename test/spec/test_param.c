@@ -51,6 +51,7 @@ static void test_count_matches_defaults(void)
 {
     TEST_ASSERT_GREATER_THAN_INT(0, g_paramDefaultCount);
     TEST_ASSERT_EQUAL_INT(g_paramDefaultCount, paramCount());
+    TEST_ASSERT_EQUAL_INT(385, paramCount());
     TEST_ASSERT_NOT_NULL(paramAt(0));
     TEST_ASSERT_NULL(paramAt(paramCount()));
     TEST_ASSERT_NULL(paramAt(-1));
@@ -198,7 +199,7 @@ static void test_version_nonzero_and_stable(void)
 
     TEST_ASSERT_TRUE(v1 != 0);
     TEST_ASSERT_EQUAL_UINT16(v1, v2);
-    TEST_ASSERT_EQUAL_UINT16(15, v1);
+    TEST_ASSERT_EQUAL_UINT16(16, v1);
 }
 
 static void test_q15_clamps(void)
@@ -1115,6 +1116,33 @@ static void test_motor_control_parameters(void)
     TEST_ASSERT_NULL(reason);
 }
 
+static void test_motor_poles_clamps(void)
+{
+    const paramDef_t *p = lookupParam("motor_poles");
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    TEST_ASSERT_NOT_NULL(p);
+    TEST_ASSERT_EQUAL_INT(PARAM_U8, p->type);
+    TEST_ASSERT_EQUAL_INT32(14, p->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(4, p->min);
+    TEST_ASSERT_EQUAL_INT32(255, p->max);
+
+    TEST_ASSERT_TRUE(paramSet("motor_poles", 3, &applied));
+    TEST_ASSERT_EQUAL_INT32(4, applied);
+    TEST_ASSERT_TRUE(paramGet("motor_poles", &value));
+    TEST_ASSERT_EQUAL_INT32(4, value);
+
+    TEST_ASSERT_TRUE(paramSet("motor_poles", 256, &applied));
+    TEST_ASSERT_EQUAL_INT32(255, applied);
+    TEST_ASSERT_TRUE(paramGet("motor_poles", &value));
+    TEST_ASSERT_EQUAL_INT32(255, value);
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_TRUE(paramGet("motor_poles", &value));
+    TEST_ASSERT_EQUAL_INT32(14, value);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1157,5 +1185,6 @@ int main(void)
     RUN_TEST(test_advanced_tuning_select_enum_tables);
     RUN_TEST(test_advanced_tuning_bool_enum_tables);
     RUN_TEST(test_motor_control_parameters);
+    RUN_TEST(test_motor_poles_clamps);
     return UNITY_END();
 }

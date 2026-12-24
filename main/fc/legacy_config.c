@@ -13,11 +13,13 @@
  */
 #define LEGACY_MIN_COMMAND_DEFAULT  1000
 #define LEGACY_MAX_THROTTLE_DEFAULT 1850
+#define LEGACY_MOTOR_POLES_DEFAULT  14u
 
 static mspLegacyConfig_t s_config;
 
 static uint16_t s_minCommandParam = LEGACY_MIN_COMMAND_DEFAULT;
 static uint16_t s_maxThrottleParam = LEGACY_MAX_THROTTLE_DEFAULT;
+static uint8_t s_motorPolesParam = LEGACY_MOTOR_POLES_DEFAULT;
 static uint32_t s_throttleBindGeneration;
 static bool s_throttleBound;
 
@@ -30,7 +32,8 @@ static void bindThrottleParams(void)
     }
     s_throttleBindGeneration = generation;
     s_throttleBound = paramBind("min_command", &s_minCommandParam) &&
-                      paramBind("max_throttle", &s_maxThrottleParam);
+                      paramBind("max_throttle", &s_maxThrottleParam) &&
+                      paramBind("motor_poles", &s_motorPolesParam);
 }
 
 uint16_t legacyMinCommandUs(void)
@@ -43,6 +46,15 @@ uint16_t legacyMaxThrottleUs(void)
 {
     bindThrottleParams();
     return s_maxThrottleParam;
+}
+
+uint8_t legacyMotorPoles(void)
+{
+    bindThrottleParams();
+    if (!s_throttleBound || s_motorPolesParam < 4u) {
+        return LEGACY_MOTOR_POLES_DEFAULT;
+    }
+    return s_motorPolesParam;
 }
 
 static uint16_t throttleParamOr(const char *name, uint16_t fallback)
@@ -375,31 +387,46 @@ bool mspLegacyConfigStorageLoad(const uint8_t *in, size_t length)
     return o == MSP_LEGACY_CONFIG_BLOB_SIZE;
 }
 
-/* Truncating float -> integer for the PG percentage field, integer-only so
- * the legacy object stays free of soft-float pulls (audit section 5.3). */
-static int32_t throttleFloatToInt(float value)
+/* IEEE-754 binary32 raw bits -> signed Q16.16, nearest rounding, integer-only
+ * so the legacy object stays free of soft-float pulls. */
+int32_t floatBitsToQ16(uint32_t bits)
 {
-    uint32_t bits;
+    uint32_t exponentBits = (bits >> 23) & 0xFFU;
     uint32_t mantissa;
     int32_t exponent;
     int32_t shift;
     int64_t q;
 
-    memcpy(&bits, &value, sizeof(bits));
-    exponent = (int32_t)((bits >> 23) & 0xFFU) - 127;
-    mantissa = (bits & 0x7FFFFFU) | 0x800000U;
-    if (exponent == -127) {
+    if (exponentBits == 0U) {
         return 0;
     }
-    shift = 23 - exponent;
+    if (exponentBits == 0xFFU) {
+        return (bits >> 31) != 0U ? INT32_MIN : INT32_MAX;
+    }
+    mantissa = (bits & 0x7FFFFFU) | 0x800000U;
+    exponent = (int32_t)exponentBits - 127;
+    /* value = mantissa * 2^(exponent-23), Q16 = *2^16. */
+    shift = 7 - exponent;
     if (shift <= 0) {
+        if (-shift >= 39) {
+            return (bits >> 31) != 0U ? INT32_MIN : INT32_MAX;
+        }
         q = (int64_t)mantissa << -shift;
     } else if (shift >= 32) {
         q = 0;
     } else {
-        q = (int64_t)mantissa >> shift;
+        q = ((int64_t)mantissa + ((int64_t)1 << (shift - 1))) >> shift;
     }
-    return (bits >> 31) != 0U ? (int32_t)-q : (int32_t)q;
+    if ((bits >> 31) != 0U) {
+        q = -q;
+    }
+    if (q > INT32_MAX) {
+        return INT32_MAX;
+    }
+    if (q < INT32_MIN) {
+        return INT32_MIN;
+    }
+    return (int32_t)q;
 }
 
 uint16_t getThrottleIdleValue(void)
@@ -407,26 +434,34 @@ uint16_t getThrottleIdleValue(void)
     uint8_t index = systemConfig.current_battery_profile_index;
     int32_t minCommand;
     int32_t maxThrottle;
-    int32_t idle;
+    int32_t idleQ16;
+    int64_t idle;
+    uint32_t bits;
 
+    bindThrottleParams();
     if (index >= MAX_BATTERY_PROFILE_COUNT) {
         index = 0;
     }
-    minCommand = s_minCommandParam;
-    maxThrottle = s_maxThrottleParam;
+    minCommand = (int32_t)s_minCommandParam;
+    maxThrottle = (int32_t)s_maxThrottleParam;
     if (maxThrottle <= minCommand) {
-        maxThrottle = minCommand + 1;
+        minCommand = (int32_t)LEGACY_MIN_COMMAND_FALLBACK_US;
+        maxThrottle = (int32_t)LEGACY_MAX_THROTTLE_FALLBACK_US;
     }
-    /* range * idle / 100 in integers (audit section 5.3); the profile idle is
-     * a percentage, so truncation matches the old float cast. */
-    idle = minCommand +
-           ((maxThrottle - minCommand) *
-            throttleFloatToInt(
-                batteryProfiles[index].motor.throttleIdle)) / 100;
+    memcpy(&bits, &batteryProfiles[index].motor.throttleIdle, sizeof(bits));
+    idleQ16 = floatBitsToQ16(bits);
+    if (idleQ16 < 0) {
+        idleQ16 = 0;
+    } else if (idleQ16 > 30 * 65536) {
+        idleQ16 = 30 * 65536;
+    }
+    idle = (int64_t)minCommand +
+           ((int64_t)(maxThrottle - minCommand) * (int64_t)idleQ16) /
+               (100LL * 65536LL);
     if (idle < 0) {
         return 0;
     }
-    if (idle > (int32_t)UINT16_MAX) {
+    if (idle > (int64_t)UINT16_MAX) {
         return UINT16_MAX;
     }
     return (uint16_t)idle;

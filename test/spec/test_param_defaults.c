@@ -50,6 +50,7 @@ static bool isRateProfileDefault(const char *name)
 
 static void test_count_and_names(void)
 {
+    TEST_ASSERT_EQUAL_INT(385, g_paramDefaultCount);
     TEST_ASSERT_GREATER_THAN_INT(0, g_paramDefaultCount);
 
     for (int i = 0; i < g_paramDefaultCount; i++) {
@@ -258,6 +259,12 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);
+            TEST_ASSERT_EQUAL_STRING("-", p->unit);
+        } else if (strcmp(p->name, "motor_poles") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(14, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(4, p->min);
+            TEST_ASSERT_EQUAL_INT32(255, p->max);
             TEST_ASSERT_EQUAL_STRING("-", p->unit);
         } else if (strcmp(p->name, "min_check") == 0 ||
                    strcmp(p->name, "max_check") == 0) {
@@ -1021,6 +1028,18 @@ static void test_ibus_telemetry_type_default(void)
     TEST_ASSERT_EQUAL_INT32(255, p->max);
 }
 
+static void test_motor_poles_default(void)
+{
+    const paramDefault_t *p = findDefault("motor_poles");
+
+    TEST_ASSERT_NOT_NULL(p);
+    TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+    TEST_ASSERT_EQUAL_INT32(14, p->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(4, p->min);
+    TEST_ASSERT_EQUAL_INT32(255, p->max);
+    TEST_ASSERT_EQUAL_STRING("-", p->unit);
+}
+
 static void test_rx2_defaults(void)
 {
     const paramDefault_t *receiver = NULL;
@@ -1119,5 +1138,6 @@ int main(void)
     RUN_TEST(test_safehome_usage_mode_default_is_rth);
     RUN_TEST(test_gyro_notch_default_table);
     RUN_TEST(test_ibus_telemetry_type_default);
+    RUN_TEST(test_motor_poles_default);
     return UNITY_END();
 }

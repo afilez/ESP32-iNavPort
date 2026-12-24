@@ -130,19 +130,32 @@ typedef struct {
 
 #define MSP_LEGACY_CONFIG_BLOB_SIZE 336u
 
+/* Shared invalid min_command/max_throttle fallback used by idle and mixer. */
+#define LEGACY_MIN_COMMAND_FALLBACK_US  1000u
+#define LEGACY_MAX_THROTTLE_FALLBACK_US 1850u
+
 void mspLegacyConfigInit(void);
 mspLegacyConfig_t *mspLegacyConfig(void);
 const mspLegacyConfig_t *mspLegacyConfigConst(void);
 
 uint16_t legacyMinCommandUs(void);
 uint16_t legacyMaxThrottleUs(void);
+/* iNav 8.0 PG_MOTOR_CONFIG motorPoleCount bound to the C1 motor_poles row. */
+uint8_t legacyMotorPoles(void);
 
 size_t mspLegacyConfigStorageBlob(uint8_t *out, size_t capacity);
 bool mspLegacyConfigStorageLoad(const uint8_t *in, size_t length);
 
 /*
+ * IEEE-754 binary32 raw bits -> signed Q16.16, rounded to nearest; integer-only
+ * so callers stay free of soft-float pulls.  Non-finite inputs saturate.
+ */
+int32_t floatBitsToQ16(uint32_t bits);
+
+/*
  * iNav flight/mixer.c:110-117 getThrottleIdleValue(): min_command plus the
- * active battery profile's throttleIdle percentage of the
- * min_command..max_throttle span, truncated to microseconds.
+ * active battery profile's throttleIdle percentage (0..30) of the
+ * min_command..max_throttle span, computed in Q16 and truncated to
+ * microseconds.  Invalid ranges use the shared 1000..1850 fallback.
  */
 uint16_t getThrottleIdleValue(void);

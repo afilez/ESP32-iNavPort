@@ -229,10 +229,11 @@ static void test_ibus_telemetry_type_persists(void)
 
 static void test_round_trip_every_param(void)
 {
-    int32_t expected[384];
+    int32_t expected[385];
 
     TEST_ASSERT_TRUE(paramCount() > 0);
-    TEST_ASSERT_TRUE(paramCount() <= 384);
+    TEST_ASSERT_EQUAL_INT(385, paramCount());
+    TEST_ASSERT_TRUE(paramCount() <= 385);
 
     for (int i = 0; i < paramCount(); ++i) {
         const paramDef_t *p = paramAt(i);
@@ -389,6 +390,47 @@ static void test_old_container_version_rejected(void)
     TEST_ASSERT_EQUAL_UINT32(1, storageErrorCount());
     TEST_ASSERT_EQUAL_UINT32(1, storageBlockResetCount());
     TEST_ASSERT_EQUAL_STRING("", systemConfig.craftName);
+}
+
+static void test_previous_version_35_blob_rejected(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length;
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(paramSet("att_kp", 12345, &applied));
+    TEST_ASSERT_TRUE(storageSave());
+    length = readStored(blob, sizeof(blob));
+
+    writeU16(blob + 4, 35u);
+    writeStored(blob, length);
+
+    TEST_ASSERT_FALSE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(1, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT32(1, storageBlockResetCount());
+    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
+    TEST_ASSERT_EQUAL_INT32(13107, value);
+    assertDefaults();
+}
+
+static void test_motor_poles_persists(void)
+{
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(paramSet("motor_poles", 6, &applied));
+    TEST_ASSERT_EQUAL_INT32(6, applied);
+    TEST_ASSERT_TRUE(storageSave());
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_TRUE(paramGet("motor_poles", &value));
+    TEST_ASSERT_EQUAL_INT32(14, value);
+
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_TRUE(paramGet("motor_poles", &value));
+    TEST_ASSERT_EQUAL_INT32(6, value);
 }
 
 static void test_magic_mismatch_rejected(void)
@@ -776,6 +818,56 @@ static void test_pre_change_blob_invalid(void)
     TEST_ASSERT_TRUE(paramGet("att_kp", &value));
     /* iNav 8.0 settings.yaml ahrs_dcm_kp 2000 / imu.c 10000 */
     TEST_ASSERT_EQUAL_INT32(13107, value);
+}
+
+/*
+ * The previous 384-row parameter payload at the current container version
+ * resets the legacy parameter unit while the independent PG blocks still
+ * load.
+ */
+static void test_previous_row_count_384_resets_legacy_unit(void)
+{
+    static const size_t previousRows = 384u;
+    uint8_t blob[BLOB_MAX];
+    size_t length;
+    size_t oldParamBytes;
+    size_t newParamBytes;
+    const size_t legacyOffset = BLOB_HEADER_SIZE + 2u;
+    uint16_t oldLegacyLength;
+    uint16_t newLegacyLength;
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(paramSet("motor_poles", 6, &applied));
+    TEST_ASSERT_EQUAL_INT32(6, applied);
+    systemConfig.current_profile_index = 2;
+    TEST_ASSERT_TRUE(storageSave());
+    length = readStored(blob, sizeof(blob));
+
+    oldLegacyLength = readU16(blob + BLOB_HEADER_SIZE);
+    oldParamBytes = (size_t)paramCount() * 4u;
+    newParamBytes = previousRows * 4u;
+    TEST_ASSERT_TRUE(oldParamBytes > newParamBytes);
+    TEST_ASSERT_EQUAL_size_t(4u, oldParamBytes - newParamBytes);
+
+    memmove(blob + legacyOffset + newParamBytes,
+            blob + legacyOffset + oldParamBytes,
+            length - (legacyOffset + oldParamBytes));
+    length -= oldParamBytes - newParamBytes;
+    newLegacyLength = (uint16_t)(oldLegacyLength - (oldParamBytes - newParamBytes));
+    writeU16(blob + BLOB_HEADER_SIZE, newLegacyLength);
+    writeU32(blob + legacyOffset + newLegacyLength,
+             crc32(blob + legacyOffset, newLegacyLength));
+    writeU16(blob + 6, (uint16_t)(length - BLOB_HEADER_SIZE));
+    writeU32(blob + 8, crc32(blob + BLOB_HEADER_SIZE, 2u + newLegacyLength));
+    writeStored(blob, length);
+
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT32(1, storageBlockResetCount());
+    TEST_ASSERT_TRUE(paramGet("motor_poles", &value));
+    TEST_ASSERT_EQUAL_INT32(14, value);
+    TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_profile_index);
 }
 
 /*
@@ -1180,6 +1272,8 @@ int main(void)
     RUN_TEST(test_version_mismatch_rejected);
     RUN_TEST(test_craft_name_round_trip);
     RUN_TEST(test_old_container_version_rejected);
+    RUN_TEST(test_previous_version_35_blob_rejected);
+    RUN_TEST(test_motor_poles_persists);
     RUN_TEST(test_magic_mismatch_rejected);
     RUN_TEST(test_read_failure_keeps_defaults_and_counts);
     RUN_TEST(test_erase_then_load_defaults_silently);
@@ -1196,6 +1290,7 @@ int main(void)
     RUN_TEST(test_current_blob_loads_identically);
     RUN_TEST(test_current_safehome_round_trip);
     RUN_TEST(test_pre_change_blob_invalid);
+    RUN_TEST(test_previous_row_count_384_resets_legacy_unit);
     RUN_TEST(test_corrupt_rc_controls_block_resets_only_that_block);
     RUN_TEST(test_corrupt_osd_block_resets_only_that_block);
     RUN_TEST(test_osd_layout_factory_defaults);

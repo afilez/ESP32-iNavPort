@@ -75,7 +75,7 @@ static void test_factory_defaults(void)
     TEST_ASSERT_EQUAL_UINT8(50, controlRateProfiles[1].throttle.rcMid8);
 
     TEST_ASSERT_EQUAL_FLOAT(1.0f, batteryProfiles[0].motor.throttleScale);
-    TEST_ASSERT_EQUAL_FLOAT(15.0f, batteryProfiles[0].motor.throttleIdle);
+    TEST_ASSERT_EQUAL_FLOAT(8.0f, batteryProfiles[0].motor.throttleIdle);
     TEST_ASSERT_EQUAL_UINT16(1000, batteryProfiles[0].failsafe_throttle);
 
     TEST_ASSERT_EQUAL_UINT8(BOXARM,
@@ -533,11 +533,47 @@ static void test_pg_compass_raw_mag_run(void)
     TEST_ASSERT_EQUAL_UINT16(12, pgRegistrySize(compass));
 }
 
+static void test_motor_poles_owner_and_registry(void)
+{
+    const pgRegistryEntry_t *motorParams = pgRegistryFind(2037);
+    uint16_t start = 0;
+    uint16_t end = 0;
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    TEST_ASSERT_NOT_NULL(motorParams);
+    TEST_ASSERT_EQUAL_STRING("motor_params", motorParams->name);
+    TEST_ASSERT_EQUAL_PTR(motorParams, pgRegistryFindByParam("motor_poles"));
+    TEST_ASSERT_TRUE(pgRegistryParamRange(motorParams, &start, &end));
+    TEST_ASSERT_EQUAL_UINT16(start, end);
+    TEST_ASSERT_EQUAL_UINT16(1, pgRegistrySize(motorParams));
+
+    TEST_ASSERT_TRUE(paramGet("motor_poles", &value));
+    TEST_ASSERT_EQUAL_INT32(14, value);
+    TEST_ASSERT_EQUAL_UINT8(14, legacyMotorPoles());
+
+    TEST_ASSERT_TRUE(paramSet("motor_poles", 6, &applied));
+    TEST_ASSERT_EQUAL_INT32(6, applied);
+    TEST_ASSERT_EQUAL_UINT8(6, legacyMotorPoles());
+
+    TEST_ASSERT_TRUE(paramSet("motor_poles", 3, &applied));
+    TEST_ASSERT_EQUAL_INT32(4, applied);
+    TEST_ASSERT_EQUAL_UINT8(4, legacyMotorPoles());
+
+    TEST_ASSERT_TRUE(paramSet("motor_poles", 256, &applied));
+    TEST_ASSERT_EQUAL_INT32(255, applied);
+    TEST_ASSERT_EQUAL_UINT8(255, legacyMotorPoles());
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_EQUAL_UINT8(14, legacyMotorPoles());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_factory_defaults);
     RUN_TEST(test_pg_compass_raw_mag_run);
+    RUN_TEST(test_motor_poles_owner_and_registry);
     RUN_TEST(test_blob_sizes);
     RUN_TEST(test_gps_config_defaults);
     RUN_TEST(test_gps_config_live_binding_and_reset);
