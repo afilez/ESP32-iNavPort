@@ -482,8 +482,15 @@ static void test_type0_representative_values(void)
     TEST_ASSERT_EQUAL_UINT32(0u, measurement(0));
     TEST_ASSERT_EQUAL_UINT32(1200u, measurement(1));
     TEST_ASSERT_EQUAL_UINT32(650u, measurement(2)); /* 25.0 C + 400 */
+    /* iNav USE_SPD_RPM makes address 3 the RPM row; no ESC data -> 0. */
+    TEST_ASSERT_EQUAL_UINT32(0u, measurement(3));
+
+    /* iNav type 3 explicitly maps address 3 to S85/STATUS. */
+    setTelemetryType(3);
     TEST_ASSERT_EQUAL_UINT32(1u + 12u * 1000u + 3u * 100u + 500u,
                              measurement(3));
+    setTelemetryType(0);
+
     TEST_ASSERT_EQUAL_UINT32(3000u, measurement(4));
     TEST_ASSERT_EQUAL_UINT32(123u, measurement(5));
     TEST_ASSERT_EQUAL_UINT32(1234u, measurement(6)); /* baro.BaroAlt cm */
@@ -522,6 +529,48 @@ static void test_type5_values_and_4byte_payloads(void)
     TEST_ASSERT_EQUAL_INT32(-123456789, (int32_t)measurement(13));
     TEST_ASSERT_EQUAL_INT32(483456789, (int32_t)measurement(14));
     TEST_ASSERT_EQUAL_UINT32(360u, measurement(15));
+}
+
+static void test_esc_rpm_reports_mechanical_rpm_div_100(void)
+{
+    static const struct {
+        uint32_t rpm;
+        uint16_t expected;
+    } vectors[] = {
+        { 200u, 2u },   /* 14 poles, erpm 14 */
+        { 257u, 2u },   /* 14 poles, erpm 18 */
+        { 3333u, 33u }, /* 6 poles, erpm 100 */
+        { 12u, 0u },    /* 32 poles, erpm 2 */
+        { 150u, 1u },   /* 4 poles, erpm 3 */
+        { 99u, 0u },
+        { 100u, 1u },
+    };
+
+    setTelemetryType(0);
+
+    /* iNav USE_SPD_RPM maps address 3 (sensor 4) to IBUS_MEAS_VALUE_RPM
+     * before the type branches without changing the 2-byte RPM row type. */
+    assertRow(3, IBUS_MEAS_TYPE_RPM, 2);
+
+    s_escPtr = &s_escData;
+    s_escData.dataAge = 0u;
+    for (size_t i = 0; i < sizeof(vectors) / sizeof(vectors[0]); i++) {
+        s_escData.rpm = vectors[i].rpm;
+        TEST_ASSERT_EQUAL_UINT32(vectors[i].expected, measurement(3));
+    }
+
+    /* iNav accepts a sample at the age limit; stale data sends 0. */
+    s_escData.rpm = 150u;
+    s_escData.dataAge = ESC_DATA_MAX_AGE;
+    TEST_ASSERT_EQUAL_UINT32(1u, measurement(3));
+
+    s_escData.dataAge = (uint8_t)(ESC_DATA_MAX_AGE + 1u);
+    TEST_ASSERT_EQUAL_UINT32(0u, measurement(3));
+
+    /* No ESC source returns 0 rather than a throttle percent. */
+    s_escPtr = NULL;
+    s_rcThrottle = 2000u;
+    TEST_ASSERT_EQUAL_UINT32(0u, measurement(3));
 }
 
 static void test_type7_values_and_4byte_payloads(void)
@@ -564,15 +613,19 @@ static void test_missing_sources_write_zero(void)
 
     TEST_ASSERT_EQUAL_UINT32(0u, measurement(1));
     TEST_ASSERT_EQUAL_UINT32(0u, measurement(2));
-    TEST_ASSERT_EQUAL_UINT32(1u, measurement(3)); /* mode-only word */
+    TEST_ASSERT_EQUAL_UINT32(0u, measurement(3)); /* RPM row, no ESC data */
     TEST_ASSERT_EQUAL_UINT32(0u, measurement(4));
     TEST_ASSERT_EQUAL_UINT32(0u, measurement(5));
     TEST_ASSERT_EQUAL_UINT32(0u, measurement(6));
     TEST_ASSERT_EQUAL_UINT32(0u, measurement(15));
+
+    setTelemetryType(3);
+    TEST_ASSERT_EQUAL_UINT32(1u, measurement(3)); /* mode-only status word */
 }
 
 static void test_status_packs_mode_sats_fix_home_hdop(void)
 {
+    setTelemetryType(3);
     TEST_ASSERT_EQUAL_UINT32(1u + 12u * 1000u + 3u * 100u + 500u,
                              measurement(3));
 }
@@ -580,6 +633,7 @@ static void test_status_packs_mode_sats_fix_home_hdop(void)
 static void test_angle_mode_status_uses_mode_one(void)
 {
     s_boxMask = 1u << BOXANGLE;
+    setTelemetryType(3);
     TEST_ASSERT_EQUAL_UINT32(3u + 12u * 1000u + 3u * 100u + 500u,
                              measurement(3));
 }
@@ -587,6 +641,7 @@ static void test_angle_mode_status_uses_mode_one(void)
 static void test_rth_box_status_uses_mode_one(void)
 {
     s_boxMask = 1u << BOXNAVRTH;
+    setTelemetryType(3);
     TEST_ASSERT_EQUAL_UINT32(7u + 12u * 1000u + 3u * 100u + 500u,
                              measurement(3));
 }
@@ -596,6 +651,7 @@ static void test_failsafe_status_uses_iNav_zero_slot(void)
 {
     flightModeFlags = FAILSAFE_MODE;
     s_boxMask = 1u << BOXANGLE;
+    setTelemetryType(3);
     TEST_ASSERT_EQUAL_UINT32(0u + 12u * 1000u + 3u * 100u + 500u,
                              measurement(3));
 }
@@ -605,6 +661,7 @@ static void test_no_fix_reports_fix_one_and_no_home_flag(void)
     s_fix.valid = false;
     s_fix.fixType = 0;
     s_haveOrigin = false;
+    setTelemetryType(3);
     TEST_ASSERT_EQUAL_UINT32(1u + 12u * 1000u + 1u * 100u,
                              measurement(3));
 }
@@ -614,7 +671,10 @@ static void test_no_communication_zeroes_fix_and_gnss_fields(void)
 {
     s_communication = false;
 
+    setTelemetryType(3);
     TEST_ASSERT_EQUAL_UINT32(1u, measurement(3));
+
+    setTelemetryType(0);
     TEST_ASSERT_EQUAL_UINT32(0u, measurement(9));
     TEST_ASSERT_EQUAL_UINT32(0u, measurement(10));
     TEST_ASSERT_EQUAL_UINT32(0u, measurement(11));
@@ -632,7 +692,10 @@ static void test_communication_without_fix_reports_fix_one_and_sends_fields(void
     s_fix.valid = false;
     s_fix.fixType = 0;
 
+    setTelemetryType(3);
     TEST_ASSERT_EQUAL_UINT32(1u + 12u * 1000u + 1u * 100u, measurement(3));
+
+    setTelemetryType(0);
     TEST_ASSERT_EQUAL_UINT32(123u, measurement(9));
     TEST_ASSERT_EQUAL_UINT32(123u, measurement(10));
     TEST_ASSERT_EQUAL_UINT32(5678u, measurement(11));
@@ -645,6 +708,7 @@ static void test_communication_without_fix_reports_fix_one_and_sends_fields(void
 static void test_communication_with_2d_fix_reports_fix_two(void)
 {
     s_fix.fixType = 1;
+    setTelemetryType(3);
     TEST_ASSERT_EQUAL_UINT32(1u + 12u * 1000u + 2u * 100u + 500u,
                              measurement(3));
 }
@@ -652,6 +716,7 @@ static void test_communication_with_2d_fix_reports_fix_two(void)
 static void test_communication_with_3d_fix_reports_fix_three(void)
 {
     s_fix.fixType = 2;
+    setTelemetryType(3);
     TEST_ASSERT_EQUAL_UINT32(1u + 12u * 1000u + 3u * 100u + 500u,
                              measurement(3));
 }
@@ -762,6 +827,7 @@ int main(void)
     RUN_TEST(test_type0_representative_values);
     RUN_TEST(test_type3_status_and_attitude_rows);
     RUN_TEST(test_type5_values_and_4byte_payloads);
+    RUN_TEST(test_esc_rpm_reports_mechanical_rpm_div_100);
     RUN_TEST(test_type7_values_and_4byte_payloads);
     RUN_TEST(test_speed_bit_selects_the_speed_rows);
     RUN_TEST(test_type6_pitot_available_uses_vspeed);

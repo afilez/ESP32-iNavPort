@@ -41,7 +41,6 @@
 #include "protocol/ibus/ibus_slave.h"
 #include "rc/failsafe.h"
 #include "rc/rc_output.h"
-#include "rx/rx.h"
 #include "sensors/barometer.h"
 #include "sensors/battery.h"
 extern uint8_t batteryCurrentMeterType(void) __attribute__((weak));
@@ -184,6 +183,11 @@ static void buildTable(uint8_t typeParam)
     const uint8_t type = (uint8_t)(typeParam & 0x7Fu);
 
     memcpy(s_table, kBaseTable, sizeof(s_table));
+
+#ifdef USE_SPD_RPM
+    /* iNav telemetry/ibus.c:191-193: default address 3 to ESC RPM/100. */
+    changeType(3, IBUS_MEAS_TYPE_RPM, IBUS_MEAS_VALUE_RPM);
+#endif
 
     if (type == 3) {
         changeType(3, IBUS_MEAS_TYPE_S85, IBUS_MEAS_VALUE_STATUS);
@@ -427,24 +431,15 @@ static uint16_t temperatureValue(void)
     return (uint16_t)(decideg + IBUS_TEMPERATURE_OFFSET);
 }
 
-/* iNav ibus_shared.c:162-193: ESC rpm/100, else throttle percent. */
+/* iNav ibus_shared.c:162-193 (USE_ESC_SENSOR): fresh ESC rpm/100, else 0. */
 static uint16_t rpmValue(void)
 {
     escSensorData_t *esc = escSensorGetData();
 
-    if (esc != NULL && esc->dataAge <= ESC_DATA_MAX_AGE) {
-        return (uint16_t)(esc->rpm / 100u);
+    if (esc == NULL || esc->dataAge > ESC_DATA_MAX_AGE) {
+        return 0;
     }
-    {
-        int32_t throttle = rxGetChannelValue(RC_CHANNEL_THROTTLE);
-
-        if (throttle < 1000) {
-            throttle = 1000;
-        } else if (throttle > 2000) {
-            throttle = 2000;
-        }
-        return (uint16_t)((throttle - 1000) * 100 / 1000);
-    }
+    return (uint16_t)(esc->rpm / 100u);
 }
 
 /* iNav ibus_shared.c:218-221 IBUS_MEAS_VALUE_MODE (Mode2 table). */

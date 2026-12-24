@@ -41,6 +41,10 @@
 
 #define TARGET_NAME             "FC_S3_GY87"
 
+/* iNav USE_SPD_RPM (telemetry/ibus.c:191-193, targets/FYH750, MATEKH743):
+ * address 3 (sensor 4) sends ESC mechanical RPM / 100. */
+#define USE_SPD_RPM
+
 /* No target-specific MAG rotation: these are iNav's zero defaults, not a
  * measured install angle.  align_mag is the 90-degree enum; the three angles
  * are centi-degrees. */
