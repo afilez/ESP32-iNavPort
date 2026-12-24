@@ -18,6 +18,8 @@ References in this document are to `/home/felix/Downloads/inav/src/main/`
 | `MAX_SERVO_RULES` | `src/main/flight/servos.h:138` | `reshape`: 32 = 2 x 16; iNav is 36 = 2 x 18. The 16 ceiling is `CUSTOM` and no `D<n>`/`AGENTS.md` line records it — `UNRESOLVED` (§9) |
 | `mixerProfile_t` | `src/main/flight/mixer_profile.h:23-27` | `reshape`: servo rules plus `mixer_config` only; iNav also carries `MotorMixers[]` here, the motor table lives in the project's `motorProfile` |
 | `mixerConfig_t` | `src/main/flight/mixer_profile.h:13-23` | `reshape`: only `platformType`, `hasFlaps`, `motorstopOnLow`, `motorDirectionInverted`, `appliedMixerPreset`, `switchTransitionTimer` |
+| `motorstop_on_low` | `src/main/fc/settings.yaml:1402-1406`, `src/main/flight/mixer.c:142-144,242-268` | `same`: stored in `mixerProfiles[active].mixer_config.motorstopOnLow`; exposed as `0xF004` and shared with `MSP2_INAV_MIXER` byte 2 |
+| `throttle_idle`, `throttle_scale` | `src/main/fc/settings.yaml:1260-1271`, `src/main/flight/mixer.c:110-117,595-605` | `same` formula in battery profile `motor.throttleIdle`/`.throttleScale`; exposed through virtual settings `0xF002`/`0xF003` and CLI |
 | `mixerApply` | `src/main/flight/servos.c:273-471` (`servoMixer()`) | `rename`; `reshape` signature: `(rc, ctl, outUs, count, dtUs)`; the rule loop and output scaling are `:401-455` |
 | factory rule table | `src/main/flight/servos.c:76-87` (`Reset_servoMixers`) | `same`: every slot zero, `conditionId` -1; no default mixer is shipped |
 
@@ -216,8 +218,78 @@ band retains the previous direction.  Forward output maps
 Stabilization gains are halved (`mixerScale = 0.5`).  `SET_REVERSIBLE_MOTORS_FORWARD`
 forces the first pass after arming to forward, and disarmed/stopped motors use
 `3d_neutral`.  The four C1 parameters are appended at the parameter-table tail
-and mirrored by MSP_3D/MSP_SET_3D (0x007C/0x00D9); `paramVersion()` is 15 and
-`STORAGE_VERSION` is 35.
+and mirrored by MSP_3D/MSP_SET_3D (0x007C/0x00D9); `paramVersion()` is 16 and
+`STORAGE_VERSION` is 36.
+
+### 4.5 `throttle_idle`, `throttle_scale` and `motorstop_on_low` runtime (2026-12-25)
+
+Defaults: `batteryProfiles[i].motor.throttleIdle = 8.0f`,
+`motor.throttleScale = 1.0f`, `mixerProfiles[i].mixer_config.motorstopOnLow = 0`;
+`min_command = 1000 us` and `max_throttle = 1850 us`. The earlier 15% idle
+default and the input-domain `throttle_scale` scaling are removed.
+
+- **Idle value (`getThrottleIdleValue()`, `main/fc/legacy_config.c`).** Reads
+  the active battery profile `throttleIdle` IEEE-754 bits, converts them to
+  signed Q16.16 with the integer `floatBitsToQ16()` helper, clamps the percent
+  value to `0..30`, and computes
+  `minCommand + ((maxThrottle - minCommand) * idleQ16) / (100 * 65536)` in
+  int64, truncating toward zero and saturating to `uint16`. If
+  `maxThrottle <= minCommand` it uses the same `1000..1850` fallback as
+  `mmixApply()`; the default result is `1068 us` (iNav
+  `flight/mixer.c:110-117`). The old integer `range * idle / 100` truncation
+  is gone; 8.5% now retains Q16 precision.
+- **Input table.** `main/fc/input_table.c` publishes the raw ±500 throttle
+  slot `INPUT_STABILIZED_THROTTLE`:
+  `((axis * 1000 + Q15_ONE / 2) >> 15) - 500`. It contains no `throttleScale`
+  multiplication and no per-profile state; `throttle_scale` is applied only
+  inside `mmixApply()` in microseconds.
+- **Non-reversible manual mapping (`mmixApply()`).** With
+  `t = constrain(input[INPUT_STABILIZED_THROTTLE], -500, 500)`,
+  `idle = getThrottleIdleValue()`, and `scaleQ16 = clamp(floatBitsToQ16(
+  throttleScale), 0, 65536)`:
+  `base = idle + ((t + 500) * (maxThrottle - idle)) / 1000`,
+  `scaled = idle + ((base - idle) * scaleQ16) / 65536` (both int64,
+  truncating toward zero). The mapping window is `throttleMinX = idle` and
+  `throttleMaxX = maxThrottle`; RPY mixing, normalization and clipping are
+  unchanged (`rc_curves.c:39-53`, `flight/mixer.c:595-605`). Exact default
+  anchors: `scale=1.0` -> `-500:1068`, `0:1459`, `+500:1850`;
+  `scale=0.5` -> `1068`, `1263`, `1459`; `scale=0.0` -> `1068`, `1068`,
+  `1068`. `scale=1.0` is bit-exact with the unscaled base.
+- **Low-throttle gate (`motorstop_on_low`).** Before the throttle mapping, for
+  non-reversible mixes only, the gate holds when
+  `!failsafeActive && !reversible && (controlGetMode == NULL ||
+  controlGetMode() != OUTPUT_MODE_NAV) && rcModesThrottleStickIsLow() &&
+  (STATE(FIXED_WING_LEGACY) || !STATE(AIRMODE_ACTIVE))`
+  (`flight/mixer.c:142-144,242-268`). When true, all `count` motor outputs
+  become `minCommand` if the active mixer profile's `motorstopOnLow != 0`,
+  otherwise `getThrottleIdleValue()` (`1068 us` default); the function returns
+  before RPY mixing. AIRMODE active skips the gate unless
+  `FIXED_WING_LEGACY` is also set. `OUTPUT_MODE_NAV` skips the gate so
+  navigation/launch/autoland explicit throttle setpoints are preserved (the
+  reduced host fixture without `control.c` treats `controlGetMode` as
+  non-NAV). Failsafe skips the gate and the non-reversible failsafe branch
+  clamps `motor` to `[minCommand, maxThrottle]` (`flight/mixer.c:636-640`).
+  Disarmed override remains `mixerApplyDisarmedOverride()` (non-reversible
+  `min_command`, reversible `3d_neutral`); a zero-throttle rule
+  (`motorProfile.mixer[i].throttle <= 0`) outputs `minCommand` in the
+  non-reversible branch.
+- **Reversible/3D branch.** `throttle_scale`, `throttle_idle` and the
+  low-throttle `motorstop_on_low` gate are not applied; the existing deadband,
+  neutral, direction and `reversibleMotorsConfig` scaling remain
+  (`flight/mixer.c:225-267,562-594`).
+- **Hot-path cache and ownership.** `mixerRefreshConfig()` keys on
+  `paramChangeCount()`, `paramTableGeneration()`, active battery/mixer profile
+  indexes, `min_command`/`max_throttle` values and the raw `throttleIdle`/
+  `throttleScale` bit patterns; `motorstopOnLow` is read directly from the
+  active mixer profile each `mmixApply()`. Direct PG, MSP `0x1004`/`0x2011` or
+  CLI writes are visible on the next mixer pass without `paramGet()` string
+  scans (`paramFindIndexCount() == 0`). `nav_overrides_motor_stop` remains a
+  registered C1 parameter with no runtime consumer; implementing its iNav nav
+  override matrix is out of scope for this task.
+
+References: `flight/mixer.c:110-117`, `:142-144`, `:225-267`, `:242-268`,
+`:562-594`, `:595-605`, `:636-640`; `fc/rc_curves.c:39-53`;
+`fc/settings.yaml:1260-1271`, `:1402-1406`.
 
 ## 5. Error handling
 
@@ -243,6 +315,18 @@ References: `src/main/flight/servos.c:409-413`, `:458-471`.
 
 - `test_mixer`: every `inputSource_e` slot x target, both rate signs, the
   per-rule speed limiter, and the `min`/`max` clamp at both ends.
+- `test_mixer` throttle semantics: `test_mmix_low_throttle_uses_idle_when_motorstop_off`
+  (1068 us), `test_mmix_low_throttle_uses_min_command_when_motorstop_on`
+  (1000 us), `test_mmix_airmode_and_fixed_wing_low_throttle_gate`,
+  `test_mmix_throttle_scale_anchors_around_idle` (1068/1459/1850, 1068/1263/1459,
+  all 1068), `test_mmix_reversible_ignores_throttle_scale_and_motorstop`,
+  `test_mmix_idle_cache_tracks_profile_and_bit_changes` (zero
+  `paramFindIndexCount()`), `test_mmix_zero_throttle_rule_stays_min_command`,
+  and `test_mmix_failsafe_clamps_both_directions_to_min_command`.
+- `test_control`: `test_nav_mode_low_stick_preserves_explicit_throttle` and
+  `test_nav_launch_and_autoland_explicit_throttle_not_gated` cover the NAV
+  low-stick exemption; `test_param_cache_gate` covers cached idle reads;
+  `test_battery` covers the raw ±500 input domain ignoring `throttle_scale`.
 - Empty table: every output equals `servoParams[i].middle` and the rule count
   is 0 (`src/main/flight/servos.c:208-224`).
 - Provoke: a first rule with `rate == 0` terminates the table, so a later rule
