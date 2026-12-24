@@ -15,10 +15,13 @@
 #include "config/feature_map.h"
 #include "config/param.h"
 #include "config/pg.h"
+#include "fc/legacy_config.h"
 #include "fc/runtime_config.h"
 #include "fc/input_table.h"
+#include "fake_rx.h"
 #include "mixer.h"
 #include "pwm/output_slot.h"
+#include "sensors/battery.h"
 
 _Static_assert(MAX_SERVO_RULES == 2 * MAX_SUPPORTED_SERVOS,
                "MAX_SERVO_RULES must stay two rules per output");
@@ -502,11 +505,11 @@ static void test_mmix_throttle_endpoints(void)
     setMotorMix(0, 1000, 0, 0, 0);
     setStabilizedInputs(-500, 0, 0, 0);
     mmixApply(false, out, 1);
-    TEST_ASSERT_EQUAL_UINT16(1000, out[0]);
+    TEST_ASSERT_EQUAL_UINT16(1068, out[0]);
 
     setStabilizedInputs(0, 0, 0, 0);
     mmixApply(false, out, 1);
-    TEST_ASSERT_EQUAL_UINT16(1425, out[0]);
+    TEST_ASSERT_EQUAL_UINT16(1459, out[0]);
 
     setStabilizedInputs(500, 0, 0, 0);
     mmixApply(false, out, 1);
@@ -523,7 +526,7 @@ static void test_mmix_narrowed_window(void)
     setStabilizedInputs(0, 0, 500, 0);
     mmixApply(false, out, 2);
     TEST_ASSERT_EQUAL_UINT16(1850, out[0]);
-    TEST_ASSERT_EQUAL_UINT16(1000, out[1]);
+    TEST_ASSERT_EQUAL_UINT16(1068, out[1]);
 }
 
 static void test_mmix_widened_window_uses_new_throttle_min(void)
@@ -536,10 +539,10 @@ static void test_mmix_widened_window_uses_new_throttle_min(void)
     setStabilizedInputs(500, 0, 500, 0);
     mmixApply(false, out, 2);
     TEST_ASSERT_EQUAL_UINT16(1850, out[0]);
-    TEST_ASSERT_EQUAL_UINT16(1565, out[1]);
+    TEST_ASSERT_EQUAL_UINT16(1588, out[1]);
 }
 
-static void test_mmix_zero_throttle_uses_min_command(void)
+static void test_mmix_zero_throttle_rule_stays_min_command(void)
 {
     uint16_t out[1];
     int32_t applied = 0;
@@ -561,7 +564,7 @@ static void test_mmix_corrupt_range_falls_back(void)
 
     setStabilizedInputs(-500, 0, 0, 0);
     mmixApply(false, out, 1);
-    TEST_ASSERT_EQUAL_UINT16(1000, out[0]);
+    TEST_ASSERT_EQUAL_UINT16(1068, out[0]);
 
     setStabilizedInputs(500, 0, 0, 0);
     mmixApply(false, out, 1);
@@ -826,6 +829,238 @@ static void test_disarmed_neutral_pass_uses_middle_and_min_command(void)
 }
 
 
+static void test_float_bits_to_q16_vectors(void)
+{
+    TEST_ASSERT_EQUAL_INT32(0, floatBitsToQ16(0x00000000u));
+    TEST_ASSERT_EQUAL_INT32(0, floatBitsToQ16(0x80000000u));
+    TEST_ASSERT_EQUAL_INT32(65536, floatBitsToQ16(0x3F800000u));
+    TEST_ASSERT_EQUAL_INT32(32768, floatBitsToQ16(0x3F000000u));
+    TEST_ASSERT_EQUAL_INT32(524288, floatBitsToQ16(0x41000000u));
+    TEST_ASSERT_EQUAL_INT32(557056, floatBitsToQ16(0x41080000u));
+    TEST_ASSERT_EQUAL_INT32(-32768, floatBitsToQ16(0xBF000000u));
+    TEST_ASSERT_EQUAL_INT32(INT32_MAX, floatBitsToQ16(0x7FC00000u));
+    TEST_ASSERT_EQUAL_INT32(INT32_MAX, floatBitsToQ16(0x7F800000u));
+    TEST_ASSERT_EQUAL_INT32(INT32_MIN, floatBitsToQ16(0xFF800000u));
+}
+
+static void resetThrottleRuntime(void)
+{
+    featureClear(FEATURE_REVERSIBLE_MOTORS);
+    systemConfig.current_battery_profile_index = 0;
+    systemConfig.current_mixer_profile_index = 0;
+    batteryProfiles[0].motor.throttleIdle = 8.0f;
+    batteryProfiles[0].motor.throttleScale = 1.0f;
+    mixerProfiles[0].mixer_config.motorstopOnLow = 0;
+    mixerProfiles[1].mixer_config.motorstopOnLow = 0;
+    fakeRxReset();
+}
+
+static void test_mmix_low_throttle_uses_idle_when_motorstop_off(void)
+{
+    uint16_t out[2];
+    uint32_t savedState = stateFlags;
+
+    resetThrottleRuntime();
+    stateFlags = 0;
+    fakeRxSetChannel(RC_CHANNEL_THROTTLE, 900);
+    setMotorMix(0, 1000, 0, 0, 0);
+    setMotorMix(1, 1000, 0, 0, 0);
+    setStabilizedInputs(500, 0, 0, 0);
+
+    mmixApply(false, out, 2);
+    TEST_ASSERT_EQUAL_UINT16(1068, out[0]);
+    TEST_ASSERT_EQUAL_UINT16(1068, out[1]);
+    stateFlags = savedState;
+    fakeRxReset();
+}
+
+static void test_mmix_low_throttle_uses_min_command_when_motorstop_on(void)
+{
+    uint16_t out[1];
+    uint32_t savedState = stateFlags;
+
+    resetThrottleRuntime();
+    stateFlags = 0;
+    fakeRxSetChannel(RC_CHANNEL_THROTTLE, 900);
+    mixerProfiles[0].mixer_config.motorstopOnLow = 1;
+    setMotorMix(0, 1000, 0, 0, 0);
+    setStabilizedInputs(500, 0, 0, 0);
+
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1000, out[0]);
+
+    mixerProfiles[0].mixer_config.motorstopOnLow = 0;
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1068, out[0]);
+    stateFlags = savedState;
+    fakeRxReset();
+}
+
+static void test_mmix_airmode_and_fixed_wing_low_throttle_gate(void)
+{
+    uint16_t out[1];
+    uint32_t savedState = stateFlags;
+
+    resetThrottleRuntime();
+    setMotorMix(0, 1000, 0, 0, 0);
+    setStabilizedInputs(500, 0, 0, 0);
+    fakeRxSetChannel(RC_CHANNEL_THROTTLE, 900);
+
+    stateFlags = 0;
+    ENABLE_STATE(AIRMODE_ACTIVE);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1850, out[0]);
+
+    ENABLE_STATE(FIXED_WING_LEGACY);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1068, out[0]);
+
+    stateFlags = 0;
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1068, out[0]);
+
+    mmixApply(true, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1850, out[0]);
+
+    fakeRxReset();
+    stateFlags = 0;
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1850, out[0]);
+
+    stateFlags = savedState;
+}
+
+static void test_mmix_throttle_scale_anchors_around_idle(void)
+{
+    uint16_t out[1];
+    uint32_t savedState = stateFlags;
+
+    resetThrottleRuntime();
+    stateFlags = 0;
+    setMotorMix(0, 1000, 0, 0, 0);
+
+    batteryProfiles[0].motor.throttleScale = 1.0f;
+    setStabilizedInputs(-500, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1068, out[0]);
+    setStabilizedInputs(0, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1459, out[0]);
+    setStabilizedInputs(500, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1850, out[0]);
+
+    batteryProfiles[0].motor.throttleScale = 0.5f;
+    setStabilizedInputs(-500, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1068, out[0]);
+    setStabilizedInputs(0, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1263, out[0]);
+    setStabilizedInputs(500, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1459, out[0]);
+
+    batteryProfiles[0].motor.throttleScale = 0.0f;
+    setStabilizedInputs(-500, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1068, out[0]);
+    setStabilizedInputs(0, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1068, out[0]);
+    setStabilizedInputs(500, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1068, out[0]);
+
+    stateFlags = savedState;
+}
+
+static void test_mmix_reversible_ignores_throttle_scale_and_motorstop(void)
+{
+    uint16_t out[1];
+    uint32_t savedState = stateFlags;
+
+    resetThrottleRuntime();
+    stateFlags = 0;
+    fakeRxSetChannel(RC_CHANNEL_THROTTLE, 900);
+    setMotorMix(0, 1000, 0, 0, 0);
+    setReversibleConfig(1450, 1550, 1500, 50);
+    mixerProfiles[0].mixer_config.motorstopOnLow = 1;
+    batteryProfiles[0].motor.throttleScale = 0.0f;
+    batteryProfiles[0].motor.throttleIdle = 30.0f;
+
+    setStabilizedInputs(500, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(2000, out[0]);
+
+    setStabilizedInputs(0, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1550, out[0]);
+
+    resetThrottleRuntime();
+    stateFlags = savedState;
+}
+
+static void test_mmix_idle_cache_tracks_profile_and_bit_changes(void)
+{
+    uint16_t out[1];
+    uint32_t savedState = stateFlags;
+
+    resetThrottleRuntime();
+    stateFlags = 0;
+    mspLegacyConfigInit();
+    setMotorMix(0, 1000, 0, 0, 0);
+    setStabilizedInputs(-500, 0, 0, 0);
+
+    batteryProfiles[0].motor.throttleIdle = 8.0f;
+    batteryProfiles[0].motor.throttleScale = 1.0f;
+    paramFindIndexReset();
+
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1068, out[0]);
+
+    batteryProfiles[0].motor.throttleIdle = 20.0f;
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1170, out[0]);
+
+    batteryProfiles[1].motor.throttleIdle = 12.0f;
+    batteryProfiles[1].motor.throttleScale = 1.0f;
+    systemConfig.current_battery_profile_index = 1;
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1102, out[0]);
+
+    setStabilizedInputs(0, 0, 0, 0);
+    batteryProfiles[1].motor.throttleScale = 0.5f;
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1289, out[0]);
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+
+    resetThrottleRuntime();
+    stateFlags = savedState;
+}
+
+static void test_mmix_failsafe_clamps_both_directions_to_min_command(void)
+{
+    uint16_t out[1];
+    uint32_t savedState = stateFlags;
+
+    resetThrottleRuntime();
+    stateFlags = 0;
+    setMotorMix(0, 1000, 0, 2000, 0);
+
+    setStabilizedInputs(0, 0, -500, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1068, out[0]);
+    mmixApply(true, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1000, out[0]);
+
+    setStabilizedInputs(0, 0, 500, 0);
+    mmixApply(true, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1850, out[0]);
+
+    stateFlags = savedState;
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -846,9 +1081,10 @@ int main(void)
     RUN_TEST(test_msp_rate_mapping);
     RUN_TEST(test_motor_mixer_accessors);
     RUN_TEST(test_mmix_throttle_endpoints);
+    RUN_TEST(test_float_bits_to_q16_vectors);
     RUN_TEST(test_mmix_narrowed_window);
     RUN_TEST(test_mmix_widened_window_uses_new_throttle_min);
-    RUN_TEST(test_mmix_zero_throttle_uses_min_command);
+    RUN_TEST(test_mmix_zero_throttle_rule_stays_min_command);
     RUN_TEST(test_mmix_corrupt_range_falls_back);
     RUN_TEST(test_min_command_equal_max_throttle_rejected);
     RUN_TEST(test_failsafe_keeps_motor_slot_at_min_command);
@@ -861,5 +1097,12 @@ int main(void)
     RUN_TEST(test_reversible_disarmed_neutral_and_direction_retention);
     RUN_TEST(test_reversible_mixer_scale_is_halved);
     RUN_TEST(test_disarmed_neutral_pass_uses_middle_and_min_command);
+    RUN_TEST(test_mmix_low_throttle_uses_idle_when_motorstop_off);
+    RUN_TEST(test_mmix_low_throttle_uses_min_command_when_motorstop_on);
+    RUN_TEST(test_mmix_airmode_and_fixed_wing_low_throttle_gate);
+    RUN_TEST(test_mmix_throttle_scale_anchors_around_idle);
+    RUN_TEST(test_mmix_reversible_ignores_throttle_scale_and_motorstop);
+    RUN_TEST(test_mmix_idle_cache_tracks_profile_and_bit_changes);
+    RUN_TEST(test_mmix_failsafe_clamps_both_directions_to_min_command);
     return UNITY_END();
 }

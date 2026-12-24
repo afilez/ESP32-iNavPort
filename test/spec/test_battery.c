@@ -104,7 +104,7 @@ void tearDown(void)
 static void test_battery_profile_defaults(void)
 {
     TEST_ASSERT_EQUAL_FLOAT(1.0f, batteryProfiles[0].motor.throttleScale);
-    TEST_ASSERT_EQUAL_FLOAT(15.0f, batteryProfiles[0].motor.throttleIdle);
+    TEST_ASSERT_EQUAL_FLOAT(8.0f, batteryProfiles[0].motor.throttleIdle);
     TEST_ASSERT_EQUAL_UINT16(1000, batteryProfiles[0].failsafe_throttle);
 }
 
@@ -120,36 +120,33 @@ static void test_profile_access(void)
     TEST_ASSERT_EQUAL_PTR(&batteryProfiles[0], currentBatteryProfile());
 }
 
-static void test_default_throttle_scale_keeps_full_range(void)
+/* iNav input_table publishes the throttle slot in the raw -500..+500
+ * command domain; the battery profile throttleScale is applied around idle in
+ * the mixer microsecond domain, not here. */
+static void test_input_throttle_domain_matches_raw_q15_anchors(void)
 {
     systemConfig.current_battery_profile_index = 0;
 
     TEST_ASSERT_EQUAL_INT16(500, throttleInput(AXIS_FULL));
     TEST_ASSERT_EQUAL_INT16(0, throttleInput(AXIS_HALF));
+    TEST_ASSERT_EQUAL_INT16(-500, throttleInput(0));
 }
 
-static void test_throttle_scale_anchors(void)
+static void test_input_throttle_domain_ignores_throttle_scale_and_profile(void)
 {
-    systemConfig.current_battery_profile_index = 0;
-
-    batteryProfiles[0].motor.throttleScale = 0.5f;
-    TEST_ASSERT_EQUAL_INT16(0, throttleInput(AXIS_FULL));
-    TEST_ASSERT_EQUAL_INT16(-250, throttleInput(AXIS_HALF));
-
-    batteryProfiles[0].motor.throttleScale = 1.0f;
-    TEST_ASSERT_EQUAL_INT16(0, throttleInput(AXIS_HALF));
-}
-
-static void test_throttle_scale_follows_active_profile(void)
-{
-    batteryProfiles[0].motor.throttleScale = 1.0f;
-    batteryProfiles[1].motor.throttleScale = 0.5f;
+    batteryProfiles[0].motor.throttleScale = 0.0f;
+    batteryProfiles[1].motor.throttleScale = 0.25f;
 
     systemConfig.current_battery_profile_index = 0;
     TEST_ASSERT_EQUAL_INT16(500, throttleInput(AXIS_FULL));
+
+    batteryProfiles[0].motor.throttleScale = 2.0f;
+    TEST_ASSERT_EQUAL_INT16(500, throttleInput(AXIS_FULL));
+    TEST_ASSERT_EQUAL_INT16(0, throttleInput(AXIS_HALF));
 
     systemConfig.current_battery_profile_index = 1;
-    TEST_ASSERT_EQUAL_INT16(0, throttleInput(AXIS_FULL));
+    TEST_ASSERT_EQUAL_INT16(500, throttleInput(AXIS_FULL));
+    TEST_ASSERT_EQUAL_INT16(0, throttleInput(AXIS_HALF));
 }
 
 static void test_select_battery_profile_validates_and_persists(void)
@@ -613,9 +610,8 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_battery_profile_defaults);
     RUN_TEST(test_profile_access);
-    RUN_TEST(test_default_throttle_scale_keeps_full_range);
-    RUN_TEST(test_throttle_scale_anchors);
-    RUN_TEST(test_throttle_scale_follows_active_profile);
+    RUN_TEST(test_input_throttle_domain_matches_raw_q15_anchors);
+    RUN_TEST(test_input_throttle_domain_ignores_throttle_scale_and_profile);
     RUN_TEST(test_select_battery_profile_validates_and_persists);
     RUN_TEST(test_no_configured_source);
     RUN_TEST(test_pt1_filter_matches_inav_formula);

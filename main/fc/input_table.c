@@ -20,14 +20,10 @@
 #include "fc/input_table.h"
 
 #include <stddef.h>
-#include <string.h>
 
-#include "config/param.h"
-#include "config/pg.h"
 #include "control/control.h"
 #include "fc/legacy_config.h"
 #include "math/fixed.h"
-#include "sensors/battery.h"
 
 #define INPUT_RC_HALF_US  500
 #define INPUT_MAX_VALUE   500
@@ -49,84 +45,14 @@ static int16_t inputConstrain(int32_t value, int16_t low, int16_t high)
 
 /*
  * The throttle slot is published in the mixer input domain: -500..+500.
- * mmixApply() maps it onto min_command..max_throttle in microseconds, so this
- * function must not assume a fixed TARGET_THROTTLE_ZERO_US baseline.
- *
- * Deviation from iNav: the battery profile's motor.throttleScale is applied
- * here, around zero in the input domain, whereas iNav applies it around
- * throttleRangeMin in the microsecond domain (flight/mixer.c:600-610).  The
- * two agree at throttleScale = 1.0.  The 15 % throttle_idle semantic is not
- * implemented (no idle parameter); see the F2 deviation record.
- *
- * The float -> Q16 conversion happens here and only here; the profile keeps
- * the iNav float field so batteryProfile_t stays 44 bytes.
+ * mmixApply() maps it onto idle..max_throttle in microseconds and applies the
+ * active battery profile's throttleScale there, around idle (iNav 8.0
+ * flight/mixer.c:600-610); the input table keeps the raw stick domain.
  */
-/* Decode the IEEE-754 profile field to Q16 with integer bit operations, so
- * the object has no soft-float pulls even on the configuration-change path. */
-static int32_t inputFloatToQ16(float value)
-{
-    uint32_t bits;
-    uint32_t mantissa;
-    int32_t exponent;
-    int32_t shift;
-    int64_t q;
-
-    memcpy(&bits, &value, sizeof(bits));
-    exponent = (int32_t)((bits >> 23) & 0xFFU) - 127;
-    mantissa = (bits & 0x7FFFFFU) | 0x800000U;
-    if (exponent == -127) {
-        return 0;
-    }
-    /* value = mantissa * 2^(exponent-23), Q16 = *2^16. */
-    shift = 7 - exponent;
-    if (shift <= 0) {
-        q = (int64_t)mantissa << -shift;
-    } else if (shift >= 32) {
-        q = 0;
-    } else {
-        q = ((int64_t)mantissa + ((int64_t)1 << (shift - 1))) >> shift;
-    }
-    if ((bits >> 31) != 0U) {
-        q = -q;
-    }
-    return (int32_t)q;
-}
-
-static int32_t inputThrottleScaleQ16(uint8_t index)
-{
-    static uint32_t s_change;
-    static uint8_t s_profile;
-    static uint32_t s_scaleBits;
-    static int32_t s_scaleQ16;
-    static bool s_valid;
-    uint32_t change = paramChangeCount();
-    uint32_t bits;
-
-    memcpy(&bits, &batteryProfiles[index].motor.throttleScale, sizeof(bits));
-    if (!s_valid || change != s_change || index != s_profile ||
-        bits != s_scaleBits) {
-        s_change = change;
-        s_profile = index;
-        s_scaleBits = bits;
-        s_scaleQ16 = inputFloatToQ16(batteryProfiles[index].motor.throttleScale);
-        s_valid = true;
-    }
-    return s_scaleQ16;
-}
-
 static int16_t inputThrottleToDomain(q15_t axis)
 {
-    uint8_t index = systemConfig.current_battery_profile_index;
-    int32_t throttle;
-    int32_t scaleQ16;
-
-    if (index >= MAX_BATTERY_PROFILE_COUNT) {
-        index = 0;
-    }
-
-    throttle = ((int32_t)axis * INPUT_THROTTLE_UNIT + Q15_ONE / 2) >> 15;
-    scaleQ16 = inputThrottleScaleQ16(index);
-    throttle = (throttle * scaleQ16) >> 16;
+    int32_t throttle =
+        ((int32_t)axis * INPUT_THROTTLE_UNIT + Q15_ONE / 2) >> 15;
 
     return (int16_t)(throttle - INPUT_SCALE_UNIT);
 }

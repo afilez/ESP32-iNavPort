@@ -26,6 +26,7 @@
 #include "platform.h"
 
 #include <stddef.h>
+#include <string.h>
 
 #include "config/feature_map.h"
 #include "config/param.h"
@@ -34,14 +35,18 @@
 #include "fc/input_table.h"
 #include "fc/legacy_config.h"
 #include "fc/logic_conditions.h"
+#include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
 #include "math/div64.h"
 #include "pwm/output_slot.h"
+#include "sensors/battery.h"
 
 /* The logger is optional in the reduced host targets; keep the link valid. */
 extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
 /* Reduced host targets that do not link feature_map.c keep the feature off. */
 extern bool feature(uint32_t mask) __attribute__((weak));
+/* Reduced host targets that do not link control.c behave as non-NAV. */
+extern outputMode_t controlGetMode(void) __attribute__((weak));
 
 #define MMIX_Q16_ONE     Q16_ONE
 #define MMIX_DIRECTION_FORWARD  0u
@@ -367,26 +372,72 @@ FC_HOT_CODE void mixerApply(const rcChannels_t *rc, const controlSetpoint_t *ctl
 }
 
 /* Cached like rc_output.c: iNav reads the PG struct, not a string-keyed
- * linear scan, on every mixer pass. */
+ * linear scan, on every mixer pass.  The key includes the active battery and
+ * mixer profile indexes and the raw throttleIdle/throttleScale bit patterns,
+ * because MSP/CLI profile writes do not bump paramChangeCount(). */
 static uint32_t s_mixCfgChange;
+static uint32_t s_mixCfgGeneration;
 static bool s_mixCfgValid;
 static int32_t s_mixMinCommand;
 static int32_t s_mixMaxThrottle;
 static bool s_mixReversible;
+static uint8_t s_mixCfgBatteryProfile;
+static uint8_t s_mixCfgMixerProfile;
+static uint32_t s_mixCfgThrottleIdleBits;
+static uint32_t s_mixCfgThrottleScaleBits;
+static int32_t s_mixThrottleScaleQ16;
 static uint8_t s_reversibleDirection = MMIX_DIRECTION_FORWARD;
 
 static void mixerRefreshConfig(void)
 {
     uint32_t change = paramChangeCount();
+    uint32_t generation = paramTableGeneration();
+    uint8_t batteryProfile = systemConfig.current_battery_profile_index;
+    uint8_t mixerProfile = systemConfig.current_mixer_profile_index;
+    uint32_t idleBits;
+    uint32_t scaleBits;
+    int32_t minCommand;
+    int32_t maxThrottle;
+    int32_t scaleQ16;
 
-    if (s_mixCfgValid && change == s_mixCfgChange) {
+    if (batteryProfile >= MAX_BATTERY_PROFILE_COUNT) {
+        batteryProfile = 0;
+    }
+    if (mixerProfile >= MAX_MIXER_PROFILE_COUNT) {
+        mixerProfile = 0;
+    }
+    memcpy(&idleBits, &batteryProfiles[batteryProfile].motor.throttleIdle,
+           sizeof(idleBits));
+    memcpy(&scaleBits, &batteryProfiles[batteryProfile].motor.throttleScale,
+           sizeof(scaleBits));
+    minCommand = (int32_t)legacyMinCommandUs();
+    maxThrottle = (int32_t)legacyMaxThrottleUs();
+    if (s_mixCfgValid && change == s_mixCfgChange &&
+        generation == s_mixCfgGeneration &&
+        minCommand == s_mixMinCommand && maxThrottle == s_mixMaxThrottle &&
+        batteryProfile == s_mixCfgBatteryProfile &&
+        mixerProfile == s_mixCfgMixerProfile &&
+        idleBits == s_mixCfgThrottleIdleBits &&
+        scaleBits == s_mixCfgThrottleScaleBits) {
         return;
     }
     s_mixCfgChange = change;
-    s_mixCfgValid = true;
-    s_mixMinCommand = (int32_t)legacyMinCommandUs();
-    s_mixMaxThrottle = (int32_t)legacyMaxThrottleUs();
+    s_mixCfgGeneration = generation;
+    s_mixCfgBatteryProfile = batteryProfile;
+    s_mixCfgMixerProfile = mixerProfile;
+    s_mixCfgThrottleIdleBits = idleBits;
+    s_mixCfgThrottleScaleBits = scaleBits;
+    s_mixMinCommand = minCommand;
+    s_mixMaxThrottle = maxThrottle;
     s_mixReversible = feature != NULL && feature(FEATURE_REVERSIBLE_MOTORS);
+    scaleQ16 = floatBitsToQ16(scaleBits);
+    if (scaleQ16 < 0) {
+        scaleQ16 = 0;
+    } else if (scaleQ16 > 65536) {
+        scaleQ16 = 65536;
+    }
+    s_mixThrottleScaleQ16 = scaleQ16;
+    s_mixCfgValid = true;
 }
 
 static uint16_t mmixMotorZeroUs(void)
@@ -502,6 +553,8 @@ FC_HOT_CODE void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMo
     const int32_t yawMultiplier = motorYawMultiplier();
     bool reversible;
     int32_t minCommand;
+    int32_t maxThrottle = 0;
+    uint8_t mixerProfile;
 
     if (motorUs == NULL) {
         return;
@@ -516,6 +569,45 @@ FC_HOT_CODE void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMo
     if (minCommand >= (int32_t)MIXER_MAX_US) {
         minCommand = 1000;
     }
+    count = maxMotors > MAX_SUPPORTED_MOTORS ? MAX_SUPPORTED_MOTORS
+                                             : maxMotors;
+
+    if (!reversible) {
+        if (!mmixReadRange(&minCommand, &maxThrottle)) {
+            if (!s_corruptRangeLogged && fcLogPrintf != NULL) {
+                s_corruptRangeLogged = true;
+                fcLogPrintf("mixer: invalid min_command/max_throttle, "
+                            "using 1000..1850 us\n");
+            }
+            minCommand = (int32_t)LEGACY_MIN_COMMAND_FALLBACK_US;
+            maxThrottle = (int32_t)LEGACY_MAX_THROTTLE_FALLBACK_US;
+        }
+        mixerProfile = systemConfig.current_mixer_profile_index;
+        if (mixerProfile >= MAX_MIXER_PROFILE_COUNT) {
+            mixerProfile = 0;
+        }
+        /*
+         * iNav flight/mixer.c:511-518: while armed with the throttle stick
+         * low, a fixed-wing or non-AIRMODE pilot gets motorValueWhenStopped:
+         * mincommand when motorstop_on_low is on, throttle idle otherwise.
+         * NAV owns its explicit throttle command, so skip the gate there.
+         */
+        if (!failsafeActive &&
+            (controlGetMode == NULL || controlGetMode() != OUTPUT_MODE_NAV) &&
+            rcModesThrottleStickIsLow() &&
+            (STATE(FIXED_WING_LEGACY) || !STATE(AIRMODE_ACTIVE))) {
+            uint16_t stopUs =
+                mixerProfiles[mixerProfile].mixer_config.motorstopOnLow != 0
+                    ? (uint16_t)minCommand
+                    : getThrottleIdleValue();
+
+            for (uint8_t i = 0; i < count; ++i) {
+                motorUs[i] = stopUs;
+            }
+            return;
+        }
+    }
+
     if (reversible) {
         int32_t deadband = (int32_t)rcControlsConfig.mid_throttle_deadband;
         int32_t dirLow;
@@ -553,33 +645,36 @@ FC_HOT_CODE void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMo
         }
         throttleCommand = mixerConstrain(rcThrottle, throttleMinX, throttleMaxX);
     } else {
-        if (!mmixReadRange(&throttleMinX, &throttleMaxX)) {
-            if (!s_corruptRangeLogged && fcLogPrintf != NULL) {
-                s_corruptRangeLogged = true;
-                fcLogPrintf("mixer: invalid min_command/max_throttle, "
-                            "using 1000..1850 us\n");
-            }
-            throttleMinX = 1000;
-            throttleMaxX = 1850;
-        }
-        throttleRange = throttleMaxX - throttleMinX;
+        int32_t idleValue = (int32_t)getThrottleIdleValue();
+        int32_t base;
+        int64_t scaledDelta;
 
         /*
-         * input[INPUT_STABILIZED_THROTTLE] is -500..+500
-         * (input_table.c inputThrottleToDomain).  iNav mixes in microseconds,
-         * so map the stick onto min_command..max_throttle here.
+         * iNav rc_curves.c:39-53 default linear throttle curve: idle .. max.
+         * The stick is -500..+500 in INPUT_STABILIZED_THROTTLE; integer
+         * division truncates toward zero, matching the float cast.
          */
+        throttleMinX = idleValue;
+        throttleMaxX = maxThrottle;
+        throttleRange = throttleMaxX - throttleMinX;
         t = input[INPUT_STABILIZED_THROTTLE];
-        throttleCommand = throttleMinX + ((t + 500) * throttleRange) / 1000;
+        if (t < -500) {
+            t = -500;
+        } else if (t > 500) {
+            t = 500;
+        }
+        base = idleValue +
+               (int32_t)(((int64_t)(t + 500) *
+                          (int64_t)(maxThrottle - idleValue)) / 1000LL);
+        scaledDelta = ((int64_t)(base - idleValue) *
+                       (int64_t)s_mixThrottleScaleQ16) / 65536LL;
+        throttleCommand = idleValue + (int32_t)scaledDelta;
     }
     throttleRange = throttleMaxX - throttleMinX;
 
     roll = input[INPUT_STABILIZED_ROLL];
     pitch = input[INPUT_STABILIZED_PITCH];
     yaw = input[INPUT_STABILIZED_YAW];
-
-    count = maxMotors > MAX_SUPPORTED_MOTORS ? MAX_SUPPORTED_MOTORS
-                                             : maxMotors;
 
     for (uint8_t i = 0; i < count; ++i) {
         const motorMixer_t *m = &motorProfile.mixer[i];
@@ -652,11 +747,15 @@ FC_HOT_CODE void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMo
                 motor = mixerConstrain(motor, throttleMinX, throttleMaxX);
             }
         } else {
-            motor = mixerConstrain(motor, throttleMinX, throttleMaxX);
+            if (failsafeActive) {
+                motor = mixerConstrain(motor, minCommand, maxThrottle);
+            } else {
+                motor = mixerConstrain(motor, throttleMinX, throttleMaxX);
+            }
         }
         if (motorProfile.mixer[i].throttle <= 0) {
             motor = reversible ? (int32_t)reversibleMotorsConfig.neutral
-                               : throttleMinX;
+                               : minCommand;
         }
         if (reversible) {
             int32_t output;
