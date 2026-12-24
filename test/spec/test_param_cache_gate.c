@@ -63,11 +63,21 @@ static void test_control_limits_use_the_cache(void)
 static void test_legacy_throttle_idle_uses_the_cache(void)
 {
     mspLegacyConfigInit();
+    systemConfig.current_battery_profile_index = 0;
+    batteryProfiles[0].motor.throttleIdle = 8.0f;
+    batteryProfiles[1].motor.throttleIdle = 12.0f;
     paramFindIndexReset();
     for (int i = 0; i < 10; i++) {
-        (void)getThrottleIdleValue();
+        TEST_ASSERT_EQUAL_UINT16(1068, getThrottleIdleValue());
     }
+    /* Direct PG bit changes must refresh without a parameter scan. */
+    batteryProfiles[0].motor.throttleIdle = 8.5f;
+    TEST_ASSERT_EQUAL_UINT16(1072, getThrottleIdleValue());
+    systemConfig.current_battery_profile_index = 1;
+    TEST_ASSERT_EQUAL_UINT16(1102, getThrottleIdleValue());
     TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+    systemConfig.current_battery_profile_index = 0;
+    batteryProfiles[0].motor.throttleIdle = 8.0f;
 }
 
 static void test_battery_update_uses_the_cache(void)

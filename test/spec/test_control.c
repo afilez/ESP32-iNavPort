@@ -2221,6 +2221,60 @@ static void test_angle_throttle_not_applied_in_rate_mode(void)
     TEST_ASSERT_UINT16_WITHIN(1, FC_FAILSAFE_US, pulseUs(FC_PITCH_INDEX));
 }
 
+static void navThrottleToMotorMmix(q15_t throttle, uint16_t *out)
+{
+    rcChannels_t channels;
+    attitudeSnapshot_t attitude;
+    controlSetpoint_t nav = makeNavSetpoint(0, 0, 0, throttle);
+    motorMixer_t motor = { 65536, 0, 0, 0 };
+
+    makeChannels(&channels, 2000, 1600);
+    makeLevelAttitude(&attitude);
+    armManual(&channels);
+    fakeRxSetChannel(RC_CHANNEL_THROTTLE, 900);
+    TEST_ASSERT_TRUE(motorMixerSet(0, &motor));
+
+    controlSetMode(OUTPUT_MODE_NAV);
+    controlSetNavSetpoint(&nav);
+    processControl(&channels, &attitude, CONTROL_DT_US);
+    TEST_ASSERT_EQUAL_INT(OUTPUT_MODE_NAV, controlGetMode());
+    DISABLE_STATE(FIXED_WING_LEGACY);
+    DISABLE_STATE(AIRMODE_ACTIVE);
+    TEST_ASSERT_TRUE(rcModesThrottleStickIsLow());
+    mmixApply(false, out, 1);
+}
+
+/* NAV/launch/autoland own the throttle command: a low raw stick must not let
+ * the manual motorstop low gate replace the explicit setpoint. */
+static void test_nav_mode_low_stick_preserves_explicit_throttle(void)
+{
+    uint16_t motorUs[1];
+    uint16_t gatedUs[1];
+
+    navThrottleToMotorMmix((q15_t)16384, motorUs);
+    TEST_ASSERT_EQUAL_UINT16(1459, motorUs[0]);
+
+    /* The same input and low stick in MANUAL do take the idle gate. */
+    controlSetMode(OUTPUT_MODE_MANUAL);
+    mmixApply(false, gatedUs, 1);
+    TEST_ASSERT_EQUAL_UINT16(1068, gatedUs[0]);
+    controlSetMode(OUTPUT_MODE_NAV);
+}
+
+static void test_nav_launch_and_autoland_explicit_throttle_not_gated(void)
+{
+    uint16_t launchUs[1];
+    uint16_t autolandUs[1];
+
+    /* 0.75 Q15 throttle -> t=+250 -> idle 1068 + (750*782)/1000 = 1654. */
+    navThrottleToMotorMmix((q15_t)24576, launchUs);
+    TEST_ASSERT_EQUAL_UINT16(1654, launchUs[0]);
+
+    /* 0.25 Q15 throttle -> t=-250 -> idle 1068 + (250*782)/1000 = 1263. */
+    navThrottleToMotorMmix((q15_t)8192, autolandUs);
+    TEST_ASSERT_EQUAL_UINT16(1263, autolandUs[0]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -2290,5 +2344,7 @@ int main(void)
     RUN_TEST(test_angle_throttle_zero_parameter_disables_the_stage);
     RUN_TEST(test_angle_throttle_requires_the_angle_box);
     RUN_TEST(test_angle_throttle_not_applied_in_rate_mode);
+    RUN_TEST(test_nav_mode_low_stick_preserves_explicit_throttle);
+    RUN_TEST(test_nav_launch_and_autoland_explicit_throttle_not_gated);
     return UNITY_END();
 }
