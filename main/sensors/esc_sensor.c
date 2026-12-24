@@ -18,10 +18,13 @@
 #define ESC_BOOTTIME_MS        5000
 #define ESC_REQUEST_TIMEOUT_MS 50
 #define ESC_TELEMETRY_FRAME    10
-/* iNav mixer.c defaults motorPoleCount to SETTING_MOTOR_POLES_DEFAULT (14);
- * this target has no motor_poles parameter, so the same default is fixed. */
-#define ESC_MOTOR_POLES        14u
-#define ESC_POLE_PAIRS         (ESC_MOTOR_POLES / 2u)
+/* iNav mixer.c defaults motorPoleCount to SETTING_MOTOR_POLES_DEFAULT (14).
+ * The owner getter is weak so reduced links without the configuration module
+ * keep the same default. */
+#define ESC_DEFAULT_MOTOR_POLES 14u
+#define ESC_MIN_MOTOR_POLES     4u
+
+extern uint8_t legacyMotorPoles(void) __attribute__((weak));
 
 typedef enum {
     ESC_SENSOR_WAIT_STARTUP = 0,
@@ -57,19 +60,47 @@ static uint8_t crc8Update(uint8_t crc, const uint8_t *data, uint32_t length)
     return crc;
 }
 
-static uint32_t divideRounded(int32_t numerator, int32_t divisor)
+static uint8_t normalizeMotorPoles(uint8_t motorPoles)
 {
-    if (numerator >= 0) {
-        return (uint32_t)((numerator + divisor / 2) / divisor);
+    return motorPoles >= ESC_MIN_MOTOR_POLES ? motorPoles
+                                             : ESC_DEFAULT_MOTOR_POLES;
+}
+
+static uint8_t effectiveMotorPoles(void)
+{
+    if (legacyMotorPoles != NULL) {
+        return normalizeMotorPoles(legacyMotorPoles());
     }
-    return (uint32_t)((numerator - divisor / 2) / divisor);
+    return ESC_DEFAULT_MOTOR_POLES;
+}
+
+/* iNav esc_sensor.c computeRpm() rounds erpm * ERPM_PER_LSB / (poles / 2)
+ * with lrintf semantics: nearest integer, ties to even.  Compute that exact
+ * result with integer arithmetic; negative results wrap as uint32_t. */
+uint32_t escSensorComputeRpmForPoles(int16_t erpm, uint8_t motorPoles)
+{
+    const uint8_t poles = normalizeMotorPoles(motorPoles);
+    const uint64_t divisor = (uint64_t)(poles / 2u);
+    const int64_t numerator = (int64_t)erpm * (int64_t)ERPM_PER_LSB;
+    const bool negative = numerator < 0;
+    const uint64_t magnitude = negative ? (uint64_t)(-numerator)
+                                        : (uint64_t)numerator;
+    uint64_t quotient = magnitude / divisor;
+    const uint64_t remainder = magnitude % divisor;
+    const uint64_t twiceRemainder = remainder * 2u;
+    int64_t signedQuotient;
+
+    if (twiceRemainder > divisor ||
+        (twiceRemainder == divisor && (quotient & 1u) != 0u)) {
+        quotient += 1u;
+    }
+    signedQuotient = negative ? -(int64_t)quotient : (int64_t)quotient;
+    return (uint32_t)signedQuotient;
 }
 
 uint32_t computeRpm(int16_t erpm)
 {
-    int32_t scaled = (int32_t)erpm * (int32_t)ERPM_PER_LSB;
-
-    return divideRounded(scaled, (int32_t)ESC_POLE_PAIRS);
+    return escSensorComputeRpmForPoles(erpm, effectiveMotorPoles());
 }
 
 static void increaseDataAge(void)

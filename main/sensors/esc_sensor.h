@@ -39,3 +39,6 @@ escSensorData_t *escSensorGetData(void);
 /* Single-sensor board: index 0 is the live sample. */
 escSensorData_t *getEscTelemetry(uint8_t esc);
 uint32_t computeRpm(int16_t erpm);
+/* Deterministic helper for tests; runtime computeRpm() reads the configured
+ * pole count.  Values below 4 fall back to the 14-pole default. */
+uint32_t escSensorComputeRpmForPoles(int16_t erpm, uint8_t motorPoles);
