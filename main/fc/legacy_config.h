@@ -134,6 +134,9 @@ void mspLegacyConfigInit(void);
 mspLegacyConfig_t *mspLegacyConfig(void);
 const mspLegacyConfig_t *mspLegacyConfigConst(void);
 
+uint16_t legacyMinCommandUs(void);
+uint16_t legacyMaxThrottleUs(void);
+
 size_t mspLegacyConfigStorageBlob(uint8_t *out, size_t capacity);
 bool mspLegacyConfigStorageLoad(const uint8_t *in, size_t length);
 

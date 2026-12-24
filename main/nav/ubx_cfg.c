@@ -12,6 +12,7 @@
 #include "nav/ubx_cfg.h"
 
 #include "config/param.h"
+#include "config/pg.h"
 #include "nav/gnss_uart.h"
 #include "nav/ubx_parse.h"
 #include "platform.h"
@@ -326,15 +327,14 @@ uint16_t ubxCfgBuildGnss(uint8_t *out, bool galileo, bool beidou,
                          bool glonass, uint8_t supportedMask)
 {
     uint16_t pos = 0U;
-    bool sbas = false;
+    bool sbas;
     uint8_t blocks = 1U;
-    int32_t mode = (int32_t)UBX_SBAS_NONE;
 
     if (out == NULL) {
         return 0U;
     }
-    (void)paramGet("gps_sbas_mode", &mode);
-    sbas = mode != (int32_t)UBX_SBAS_NONE;
+    gpsConfigEnsureBound();
+    sbas = gpsConfig.sbasMode != (uint8_t)UBX_SBAS_NONE;
 
     out[pos++] = UBX_GNSS_MSG_VER;
     out[pos++] = UBX_GNSS_TRK_CH_HW_UNSET;
@@ -412,11 +412,10 @@ static uint16_t buildCfgMsg(uint8_t *out, uint8_t cls, uint8_t id,
 
 static uint16_t dynModelValue(void)
 {
-    int32_t model = 3;
+    uint8_t model = gpsConfig.dynModel;
 
-    (void)paramGet("gps_dyn_model", &model);
-    if (model < 0 || model > 6) {
-        model = 3;
+    if (model > 6U) {
+        model = 3U;
     }
     return s_dynModelMap[model];
 }
@@ -474,26 +473,14 @@ static uint16_t buildRate(uint8_t *out, uint16_t navHz)
 
 static uint16_t buildSbas(uint8_t *out)
 {
-    int32_t mode = (int32_t)UBX_SBAS_NONE;
-
-    (void)paramGet("gps_sbas_mode", &mode);
-    return ubxCfgBuildSbas(out, (uint8_t)mode);
-}
-
-static bool paramBool(const char *name)
-{
-    int32_t value = 0;
-
-    (void)paramGet(name, &value);
-    return value != 0;
+    return ubxCfgBuildSbas(out, gpsConfig.sbasMode);
 }
 
 /* iNav configureGNSS10(): 12 keys, SBAS from gps_sbas_mode, no capability gating. */
 uint16_t ubxCfgBuildGnss10(uint8_t *out, bool galileo, bool beidou,
                            bool glonass)
 {
-    bool sbas = false;
-    int32_t mode = (int32_t)UBX_SBAS_NONE;
+    bool sbas;
     const uint32_t keys[12] = {
         KEY_SBAS_ENA, KEY_SBAS_L1, KEY_GAL_ENA, KEY_GAL_E1,
         KEY_BDS_ENA, KEY_BDS_B1, KEY_BDS_B1C, KEY_QZSS_ENA,
@@ -503,8 +490,8 @@ uint16_t ubxCfgBuildGnss10(uint8_t *out, bool galileo, bool beidou,
     if (out == NULL) {
         return 0U;
     }
-    (void)paramGet("gps_sbas_mode", &mode);
-    sbas = mode != (int32_t)UBX_SBAS_NONE;
+    gpsConfigEnsureBound();
+    sbas = gpsConfig.sbasMode != (uint8_t)UBX_SBAS_NONE;
 
     values[0] = sbas ? 1U : 0U;
     values[1] = sbas ? 1U : 0U;
@@ -523,9 +510,9 @@ uint16_t ubxCfgBuildGnss10(uint8_t *out, bool galileo, bool beidou,
 
 static uint16_t buildGnss(uint8_t *out)
 {
-    bool galileo = paramBool("gps_ublox_use_galileo");
-    bool beidou = paramBool("gps_ublox_use_beidou");
-    bool glonass = paramBool("gps_ublox_use_glonass");
+    bool galileo = gpsConfig.ubloxGalileo != 0U;
+    bool beidou = gpsConfig.ubloxBeidou != 0U;
+    bool glonass = gpsConfig.ubloxGlonass != 0U;
 
     if (s_valset && s_hwVersion >= UBX_HW_VERSION_M10) {
         return ubxCfgBuildGnss10(out, galileo, beidou, glonass);
@@ -536,7 +523,7 @@ static uint16_t buildGnss(uint8_t *out)
 
 static uint16_t buildStepPayload(ubxStep_t step)
 {
-    int32_t navHz = 10;
+    gpsConfigEnsureBound();
 
     switch (step) {
     case UBX_STEP_DYN:
@@ -607,13 +594,15 @@ static uint16_t buildStepPayload(ubxStep_t step)
         return buildCfgMsg(s_stepPayload, UBX_CLASS_NAV, id, rate);
     }
     case UBX_STEP_RATE:
-    case UBX_STEP_RATE_FALLBACK:
-        (void)paramGet("gps_ublox_nav_hz", &navHz);
+    case UBX_STEP_RATE_FALLBACK: {
+        uint16_t navHz = gpsConfig.ubloxNavHz;
+
         if (step == UBX_STEP_RATE_FALLBACK ||
             s_hwVersion < UBX_HW_VERSION_M7) {
-            navHz = 5;
+            navHz = 5U;
         }
-        return buildRate(s_stepPayload, (uint16_t)navHz);
+        return buildRate(s_stepPayload, navHz);
+    }
     case UBX_STEP_SBAS:
         return buildSbas(s_stepPayload);
     case UBX_STEP_GNSS:
@@ -809,9 +798,8 @@ static void handleAck(void)
 
 bool gnssUbxInitFromParams(void)
 {
-    int32_t autoConfig = 1;
-
-    if (paramGet("gps_auto_config", &autoConfig) && autoConfig == 0) {
+    gpsConfigEnsureBound();
+    if (gpsConfig.autoConfig == 0U) {
         gnssUbxAbort();
         return false;
     }
@@ -824,6 +812,7 @@ bool gnssUbxStart(void)
     uint8_t id;
     bool nak;
 
+    gpsConfigEnsureBound();
     ubxParseReset();
     while (ubxParseTakeAck(&cls, &id, &nak)) {
     }
@@ -1003,6 +992,7 @@ bool gnssUbxIsConfigured(void)
 
 void gnssUbxAbort(void)
 {
+    gpsConfigEnsureBound();
     s_configured = false;
     s_needSend = false;
     s_awaitingAck = false;

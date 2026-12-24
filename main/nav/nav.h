@@ -224,6 +224,10 @@ int32_t navLimitClimbRateCms(int32_t climbCms, int32_t currentAltCm);
 /* iNav nav_wp_radius in centimetres (default 100). */
 int32_t navWaypointRadiusCm(void);
 
+/* Live bound values owned by nav.c for fw_autoland. */
+uint16_t navWpEnforceAltitudeCm(void);
+uint16_t navFwLoiterRadiusCm(void);
+
 /*
  * P10 fixed-wing autoland outputs.  The landing stages reuse the 8.1 altitude
  * controller (target altitude), the 8.2 throttle composition (land clamp) and

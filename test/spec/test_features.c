@@ -136,6 +136,20 @@ static void test_status_led_returns_on(void)
     assertApplied(false, 255, true);
 }
 
+static void test_repeated_init_reads_live_bound_parameters(void)
+{
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("beeper_pin", 5, &applied));
+    TEST_ASSERT_TRUE(paramSet("feature_beeper", 1, &applied));
+    TEST_ASSERT_TRUE(featureConfigInit());
+    assertApplied(true, 5, true);
+
+    TEST_ASSERT_TRUE(paramSet("feature_status_led", 0, &applied));
+    TEST_ASSERT_TRUE(featureConfigInit());
+    assertApplied(true, 5, false);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -147,5 +161,6 @@ int main(void)
     RUN_TEST(test_armed_service_restores_parameters);
     RUN_TEST(test_disarmed_beeper_takes_ownership);
     RUN_TEST(test_status_led_returns_on);
+    RUN_TEST(test_repeated_init_reads_live_bound_parameters);
     return UNITY_END();
 }

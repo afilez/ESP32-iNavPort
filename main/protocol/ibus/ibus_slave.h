@@ -168,6 +168,9 @@ typedef struct {
     uint32_t lastUpdateMs;
 } ibusSlaveChannels_t;
 
+struct ibusSlaveState_s;
+typedef void (*ibusSlaveMeasurementRefreshFn)(struct ibusSlaveState_s *state);
+
 typedef struct ibusSlaveState_s {
     uint8_t identifier;
     bool telemetryEnabled;
@@ -181,14 +184,17 @@ typedef struct ibusSlaveState_s {
 
     uint8_t rxBuf[IBUS_SLAVE_RX_BUF_LEN];
     uint8_t rxLen;
-    /* Half-duplex TX gate: RX interrupt paused and RX FIFO/ring cleared on
-     * resume so a local loopback echo is never parsed. */
-    bool rxPaused;
-    uint32_t txPauseMs;
-    /* Polled frame-gap tracking: two consecutive service reads with no data
-     * mark the wire gap; the partial frame is cleared before the next byte. */
-    bool gapPending;
-    uint8_t idleReads;
+    /* Microsecond timestamp of the last received byte; frames separated by
+     * more than IBUS_FRAME_GAP are restarted (rx/ibus.c:56,79). */
+    uint32_t lastByteUs;
+
+    /*
+     * Optional owner callback invoked when a measurement request is about to
+     * be answered, before the response frame is built.  Lets the owner refresh
+     * measurements[]/types/sizes so the response carries the fresh value.
+     * NULL in RX-only or host contexts.
+     */
+    ibusSlaveMeasurementRefreshFn onMeasurementRefresh;
 
     uint32_t byteCount;
     uint32_t servoCount;
@@ -200,6 +206,8 @@ typedef struct ibusSlaveState_s {
 bool ibusSlaveInitState(ibusSlaveState_t *state, uint8_t identifier);
 void ibusSlaveProcessState(ibusSlaveState_t *state);
 void ibusSlaveSetTelemetryEnabled(ibusSlaveState_t *state, bool enabled);
+void ibusSlaveSetMeasurementRefreshState(
+    ibusSlaveState_t *state, ibusSlaveMeasurementRefreshFn refreshFn);
 const ibusSlaveChannels_t *ibusSlaveGetChannelsState(
     const ibusSlaveState_t *state);
 

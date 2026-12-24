@@ -917,6 +917,7 @@ add_executable(test_mixer
     spec/test_mixer.c
     spec/mocks/fake_rx.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
     ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     spec/mocks/stub_control_limits.c
@@ -1111,6 +1112,7 @@ add_executable(test_rc_output
     ${CMAKE_SOURCE_DIR}/../main/math/rc_curves.c
     ${CMAKE_SOURCE_DIR}/../main/control/pid.c
     ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
     ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
     ${CMAKE_SOURCE_DIR}/../main/config/pg.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c

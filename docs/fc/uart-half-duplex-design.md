@@ -198,7 +198,7 @@ statement is:
 - It is optional. If the board does not provide the direction path, use normal
   full-duplex UART plus software half-duplex.
 
-### LP UART (logical port 3)
+### LP UART (virtual port 2)
 
 - The LP UART is a cut-down controller and does not provide RS485/IrDA modes;
   ESP-IDF accepts only normal UART mode on it.

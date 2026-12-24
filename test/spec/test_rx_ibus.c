@@ -364,7 +364,6 @@ void test_telemetry_response_then_servo_frame_parses_without_echo(void)
 
     mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
     rxProcess();
-    rxProcess();
 
     TEST_ASSERT_EQUAL_UINT32(servoBefore + 1u, ibusSlaveServoCount);
     TEST_ASSERT_TRUE(rxGetRuntimeState()->valid);
@@ -467,7 +466,6 @@ void test_servo_count_advances_across_repeated_telemetry_responses(void)
         (void)buildFrame(raw, frame);
         mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
         rxProcess();
-        rxProcess();
 
         TEST_ASSERT_EQUAL_UINT32(servoBefore + (uint32_t)cycle + 1u,
                                  ibusSlaveServoCount);
@@ -493,14 +491,13 @@ void test_stalled_partial_frame_is_discarded_after_frame_gap(void)
     raw[0] = 1150u;
     (void)buildFrame(raw, frame);
 
+    fakeClockSetUs(1000u);
     servoBefore = ibusSlaveServoCount;
     mockSerialPlatformQueueRx(TEST_PORT, frame, 10);
     rxProcess();
     TEST_ASSERT_EQUAL_UINT8(10, ibusSlaveDefaultState()->rxLen);
 
-    rxProcess();
-    rxProcess();
-    TEST_ASSERT_TRUE(ibusSlaveDefaultState()->gapPending);
+    fakeClockSetUs(1501u);
     mockSerialPlatformQueueRx(TEST_PORT, frame, IBUS_FRAME_LEN);
     rxProcess();
 
@@ -521,12 +518,43 @@ void test_frame_gap_clears_partial_buffer(void)
     }
     (void)buildFrame(raw, frame);
 
+    fakeClockSetUs(1000u);
     mockSerialPlatformQueueRx(TEST_PORT, frame, 10);
     rxProcess();
     TEST_ASSERT_EQUAL_UINT8(10, ibusSlaveDefaultState()->rxLen);
 
+    fakeClockSetUs(1501u);
+    mockSerialPlatformQueueRx(TEST_PORT, &next, 1);
     rxProcess();
+    TEST_ASSERT_EQUAL_UINT8(1, ibusSlaveDefaultState()->rxLen);
+}
+
+/*
+ * Strict '>' boundary: exactly 500 us keeps the partial buffer, 501 us clears
+ * it before appending the new byte.
+ */
+void test_frame_gap_is_strictly_greater_than_500us(void)
+{
+    uint16_t raw[16];
+    uint8_t frame[IBUS_FRAME_LEN];
+    uint8_t next = 0x20u;
+
+    for (int i = 0; i < 16; i++) {
+        raw[i] = 1500u;
+    }
+    (void)buildFrame(raw, frame);
+
+    fakeClockSetUs(1000u);
+    mockSerialPlatformQueueRx(TEST_PORT, frame, 10);
     rxProcess();
+    TEST_ASSERT_EQUAL_UINT8(10, ibusSlaveDefaultState()->rxLen);
+
+    fakeClockSetUs(1500u);
+    mockSerialPlatformQueueRx(TEST_PORT, &next, 1);
+    rxProcess();
+    TEST_ASSERT_EQUAL_UINT8(11, ibusSlaveDefaultState()->rxLen);
+
+    fakeClockSetUs(2001u);
     mockSerialPlatformQueueRx(TEST_PORT, &next, 1);
     rxProcess();
     TEST_ASSERT_EQUAL_UINT8(1, ibusSlaveDefaultState()->rxLen);
@@ -564,9 +592,8 @@ void test_partial_frame_within_gap_uses_existing_resync(void)
 }
 
 /*
- * A 4-byte request that spans two 1 kHz service ticks must still parse: the
- * polled gap model only clears after two consecutive empty reads, not after a
- * single service interval.
+ * A 4-byte request that spans two service ticks inside the 500 us gap must
+ * still parse; the gap only clears the partial buffer when it is exceeded.
  */
 void test_request_split_across_service_ticks_is_parsed(void)
 {
@@ -575,13 +602,59 @@ void test_request_split_across_service_ticks_is_parsed(void)
     int len;
 
     (void)buildRequest((uint8_t)(IBUS_DISCOVER_SENSOR | 1u), req);
+    fakeClockSetUs(1000u);
     mockSerialPlatformQueueRx(TEST_PORT, req, 2);
     rxProcess();
+    fakeClockSetUs(1200u);
     mockSerialPlatformQueueRx(TEST_PORT, req + 2, 2);
     rxProcess();
     len = mockSerialPlatformTakeTx(TEST_PORT, tx, sizeof(tx));
     TEST_ASSERT_EQUAL_INT(IBUS_SLAVE_REQUEST_LEN, len);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(req, tx, IBUS_SLAVE_REQUEST_LEN);
+}
+
+static int s_refreshCalls;
+
+static void refreshMeasurements(ibusSlaveState_t *state)
+{
+    s_refreshCalls++;
+    ibusSlaveSetMeasurementState(state, 1u, 0x1234u);
+}
+
+/*
+ * The owner refresh callback runs when a measurement request is about to be
+ * answered, before the response frame is built, so the response carries the
+ * refreshed value.  Discovery and type requests do not trigger a refresh.
+ */
+void test_measurement_refresh_callback_precedes_response(void)
+{
+    ibusSlaveState_t *state = ibusSlaveDefaultState();
+    uint8_t req[4];
+    uint8_t tx[IBUS_SLAVE_RESPONSE4_LEN];
+    int len;
+
+    ibusSlaveSetMeasurementState(state, 1u, 0x0001u);
+    ibusSlaveSetMeasurementRefreshState(state, refreshMeasurements);
+    s_refreshCalls = 0;
+
+    (void)buildRequest((uint8_t)(IBUS_SENSOR_TYPE | 1u), req);
+    mockSerialPlatformQueueRx(TEST_PORT, req, (int)sizeof(req));
+    rxProcess();
+    len = mockSerialPlatformTakeTx(TEST_PORT, tx, sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(IBUS_SLAVE_RESPONSE_LEN, len);
+    TEST_ASSERT_EQUAL_INT(0, s_refreshCalls);
+
+    (void)buildRequest((uint8_t)(IBUS_MEASUREMENT | 1u), req);
+    mockSerialPlatformQueueRx(TEST_PORT, req, (int)sizeof(req));
+    rxProcess();
+    len = mockSerialPlatformTakeTx(TEST_PORT, tx, sizeof(tx));
+
+    TEST_ASSERT_EQUAL_INT(1, s_refreshCalls);
+    TEST_ASSERT_EQUAL_INT(IBUS_SLAVE_RESPONSE_LEN, len);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)(IBUS_MEASUREMENT | 1u), tx[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x34u, tx[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x12u, tx[3]);
+    assertFrameChecksum(tx, len);
 }
 
 /*
@@ -769,8 +842,10 @@ int main(void)
     RUN_TEST(test_servo_count_advances_across_repeated_telemetry_responses);
     RUN_TEST(test_stalled_partial_frame_is_discarded_after_frame_gap);
     RUN_TEST(test_frame_gap_clears_partial_buffer);
+    RUN_TEST(test_frame_gap_is_strictly_greater_than_500us);
     RUN_TEST(test_partial_frame_within_gap_uses_existing_resync);
     RUN_TEST(test_request_split_across_service_ticks_is_parsed);
+    RUN_TEST(test_measurement_refresh_callback_precedes_response);
     RUN_TEST(test_ibus_telemetry_runs_from_rx_service_without_master);
     RUN_TEST(test_no_new_frame_times_out_in_generic_rx_layer);
     RUN_TEST(test_type_address_two_is_temperature);

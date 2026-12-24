@@ -544,6 +544,13 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT32(0, p->defaultValue);
             TEST_ASSERT_EQUAL_INT32(0, p->min);
             TEST_ASSERT_EQUAL_INT32(255, p->max);
+        } else if (strcmp(p->name, "3d_deadband_low") == 0 ||
+                   strcmp(p->name, "3d_deadband_high") == 0 ||
+                   strcmp(p->name, "3d_neutral") == 0 ||
+                   strcmp(p->name, "3d_deadband_throttle") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U16, p->type);
+            TEST_ASSERT_TRUE(p->defaultValue >= p->min);
+            TEST_ASSERT_TRUE(p->defaultValue <= p->max);
         } else if (isAdvancedTuningCompat(p->name)) {
             TEST_ASSERT_TRUE(p->defaultValue >= p->min);
             TEST_ASSERT_TRUE(p->defaultValue <= p->max);

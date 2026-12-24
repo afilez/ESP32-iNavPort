@@ -118,7 +118,7 @@ Hardware/HIL evidence is separate:
   values captured.
 - WP-03: Configurator Mission Controller opens; upload/download/save/reload;
   HIL waypoint mission.
-- WP-04: `#` CLI works on UART2 and LP while USB VCP remains functional.
+- WP-04: `#` CLI works on the third virtual UART and LP while USB VCP remains functional.
 - WP-05: receiver request/response timestamps; lost addresses identified.
 - WP-06a: six faces complete; `MSP_CALIBRATION_DATA` masks; reboot persistence.
 - WP-06b: mag parameters survive `MSP_EEPROM_WRITE` + reboot.

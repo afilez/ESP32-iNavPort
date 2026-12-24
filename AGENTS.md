@@ -120,7 +120,7 @@ Protocol Layer (msp/crsf/ibus)
 uart_manager.c / console.c / msp_serial.c
          ↓ serialRead / serialWrite / serialTryWrite
 main/uart/serial_port.c usage table
-   ├─ 0..3 → UART / LP UART
+   ├─ 0..2 → UART / 第三个 UART（C6 LP UART）
    └─ SERIAL_PORT_USB (4) → USB Serial/JTAG
          ↓ serialPlatform*
 hw/hal_uart.h → esp32c6|esp32s3|stm32f401/hal_uart.c
@@ -137,10 +137,10 @@ hw/hal_console.h → esp32c6/hal_console.c
 平台宏，但没有 target selector。
 
 ## PORT MODEL
-- 端口是资源（0..3），只有角色（传感器输入/接收机输出）与能力画像
+- 端口是虚拟资源（0..2），只有角色（传感器输入/接收机输出）与能力画像；USB VCP 是标识 20
 - 协议是独立驱动模块；TARGET 只提供引脚、能力与默认绑定，协议绑定在运行时配置
-- `FC_C6_GY87`：UART0 = 接收机 CRSF（420000，GPIO16/17），UART1 = GNSS（9600，GPIO6/7），ADC 电压/电流 = GPIO0/1（ADC1_CH0/CH1），LP UART = 逻辑端口 3（资源；出厂默认绑定 MSP 空速，双工 RX/TX GPIO4/5，`TARGET_LP_UART_TX_ENABLE=1`；运行时任意绑定），I2C GPIO2/3（400 kHz），PWM 候选 9 路（GPIO20/19/18/14/9/0/1/6/7；ADC/UART1 活跃时基准 5 路）
-- `FC_S3_GY87`：UART0 = 接收机 CRSF（420000，TX GPIO43 / RX GPIO44），UART1 = GNSS（9600，TX GPIO1 / RX GPIO2），I2C SCL GPIO3 / SDA GPIO4（400 kHz），UART2 = MSP 空速（115200，TX GPIO5 / RX GPIO6），7 路 PWM（GPIO9/10/11/12/13/8/7），WS2812 GPIO48，无独立状态 LED，无 LP UART
+- `FC_C6_GY87`：UART0 = 接收机 CRSF（420000，GPIO16/17），UART1 = GNSS（9600，GPIO6/7），ADC 电压/电流 = GPIO0/1（ADC1_CH0/CH1），LP UART = 虚拟端口 2（资源；出厂默认绑定 MSP 空速，双工 RX/TX GPIO4/5，`TARGET_LP_UART_TX_ENABLE=1`；运行时任意绑定），I2C GPIO2/3（400 kHz），PWM 候选 9 路（GPIO20/19/18/14/9/0/1/6/7；ADC/UART1 活跃时基准 5 路）。
+- `FC_S3_GY87`：UART0 = 接收机 CRSF（420000，TX GPIO43 / RX GPIO44），UART1 = GNSS（9600，TX GPIO1 / RX GPIO2），I2C SCL GPIO3 / SDA GPIO4（400 kHz），第三个 HP UART（虚拟端口 2）= MSP 空速（115200，TX GPIO5 / RX GPIO6），7 路 PWM（GPIO9/10/11/12/13/8/7），WS2812 GPIO48，无独立状态 LED，无 LP UART
 - S3 右侧排针除电源外为 GPIO13..8，其中 GPIO8..13 与左侧第 9 针 GPIO7 组成 7 路 PWM；背面预留焊盘不参与当前绑定
 - `TARGET_LP_UART_TX` 表达能力：LP IO MUX TX 焊盘存在且可配置时为引脚号（C6 为 GPIO5），`-1` 仅表示板级无此焊盘或不可配置；是否默认请求由 `TARGET_LP_UART_TX_ENABLE`（0/1，默认 0）决定，本 TARGET 为 1
 - 绑定需通过能力校验（波特率/FIFO/DMA/半双工/引脚）
@@ -149,7 +149,7 @@ hw/hal_console.h → esp32c6/hal_console.c
 - 协议集合开放，已实现项只是当前实例
 - 串口配置的持久化形态是 iNav 7.1.0-RC1 `serialConfig_t`：每端口一个 functionMask + 4 个波特率索引（msp/gps/telemetry/peripheral，0=AUTO），由 `main/config/port_config.c` 拥有；`serial_port_N_*` 八个旧参数只是只读镜像，写入被 CLI 与 MSP 拒绝
 - `main/uart/serial_port.c` 是运行时 usage 表（identifier/function/handle）：`serialOpen`/`serialClose` 按需打开，`uart_manager` 提供平台 `serialPlatformOpen/Close`；RX 在 `rxInit()` 打开 FUNCTION_RX_SERIAL，CRSF 420000、SBUS 100000 8E2 + RX 反相、IBUS 115200
-- `serial` CLI 只改 RAM；`save` 才落盘。LP 端口 3 是普通运行时端口，出厂默认 MSP/115200
+- `serial` CLI 只改 RAM；`save` 才落盘。CLI/Configurator 使用虚拟标识：`20`=USB VCP，`0/1/2`=三个 UART；C6 的 LP UART 是虚拟端口 2，普通运行时端口，出厂默认 MSP/115200
 - 详见 `docs/hardware_design.md`
 
 ## CRITICAL RULES
@@ -182,7 +182,7 @@ hw/hal_console.h → esp32c6/hal_console.c
 - LP core 程序镜像按 8192 字节预留区填充；实际 text+data+bss ≈2.7 KiB，小幅增加可直接容纳，超过 8192 需同步增大 `CONFIG_ULP_COPROC_RESERVE_MEM`
 - CRC 函数 (`mspCrc8DvbS2`, `crcsfFrameCRC`, `calculate_crc`) 在各模块重复 — 应提取到 `hw/` 工具
 - `ibus_api.h` 与 `ibus_protocol.h` 部分函数重复 — 考虑合并
-- storage 只接受 version 34（`STORAGE_VERSION 34`，`main/config/storage.h`）；CraftName 加入 `systemConfig_t` 使 v33 及更旧 blob 整体失效，参数表、PG 块与串口块回到编译默认值，没有迁移路径；旧配置用 CLI `dump` 重导入
+- storage 只接受 version 35（`STORAGE_VERSION 35`，`main/config/storage.h`）；新增 3D 参数使 v34 及更旧 blob 整体失效，参数表、PG 块与串口块回到编译默认值，没有迁移路径；旧配置用 CLI `dump` 重导入
 - 串口块与运行时绑定未验证；SBUS 反相依赖 C6 的 HP/LP 线路反相能力（能力是 datasheet 事实，行为未验证）
 - S3 `control` 100 Hz、`control late ticks`、CPU 负载/MSP 半值等旧结论不可信，待重验
 - 全新 checkout 的 S3 target 选择依赖已有 `sdkconfig.fc_s3_gy87`；该问题未修

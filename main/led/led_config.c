@@ -18,6 +18,14 @@ extern bool ledStripWrite(void) __attribute__((weak));
 extern bool ledStripSetPixel(uint16_t index, uint8_t r, uint8_t g, uint8_t b)
     __attribute__((weak));
 extern bool rcOutputIsArmed(void) __attribute__((weak));
+/*
+ * Reduced host targets (test_led_strip) do not link param.c and provide their
+ * own parameter stubs.  The firmware links param.c and resolves paramBind.
+ */
+#pragma weak paramBind
+
+#define LED_CONFIG_FEATURE_PARAM       "feature_led_strip"
+#define LED_CONFIG_VISUAL_BEEPER_PARAM "ledstrip_visual_beeper"
 
 static const ledHsv_t s_defaultColors[LED_CONFIG_COLOR_COUNT] = {
     {0, 0, 0},     {0, 255, 255}, {0, 0, 255},   {30, 0, 255},
@@ -48,16 +56,26 @@ static ledHsv_t s_colors[LED_CONFIG_COLOR_COUNT];
 static uint8_t s_modeColors[LED_CONFIG_MODE_COUNT][LED_CONFIG_DIRECTION_COUNT];
 static uint8_t s_specialColors[LED_CONFIG_SPECIAL_COLOR_COUNT];
 static int8_t s_stripPin = LED_CONFIG_DEFAULT_STRIP_GPIO;
+/* Live typed mirrors of the two LED scalar parameters. */
+static uint8_t s_featureLedStrip = 1u;
+static uint8_t s_visualBeeper;
 
-static int32_t paramValue(const char *name, int32_t fallback)
+static void ledConfigBindParams(void)
 {
-    int32_t value = fallback;
-
-    return paramGet(name, &value) ? value : fallback;
+    if (paramBind == NULL) {
+        return;
+    }
+    (void)paramBind(LED_CONFIG_FEATURE_PARAM, &s_featureLedStrip);
+    (void)paramBind(LED_CONFIG_VISUAL_BEEPER_PARAM, &s_visualBeeper);
 }
 
 void ledConfigInit(void)
 {
+    /*
+     * The LED arrays reset to their defaults, but the bound scalar fields are
+     * owned by the parameter table and keep their live values.
+     */
+    ledConfigBindParams();
     memset(s_configs, 0, sizeof(s_configs));
     memcpy(s_colors, s_defaultColors, sizeof(s_colors));
     memcpy(s_modeColors, s_defaultModeColors, sizeof(s_modeColors));
@@ -88,7 +106,7 @@ uint16_t ledConfigStripLength(void)
 
 bool ledConfigFeatureEnabled(void)
 {
-    return paramValue("feature_led_strip", 1) != 0;
+    return s_featureLedStrip != 0u;
 }
 
 static bool stripIsArmed(void)
@@ -102,6 +120,7 @@ bool ledConfigApplyStrip(void)
     uint16_t length = ledConfigStripLength();
     bool ok;
 
+    ledConfigBindParams();
     (void)paramSet("ledstrip_length", (int32_t)length, NULL);
     if (!s_logged) {
         s_logged = true;
@@ -129,20 +148,27 @@ bool ledConfigApplyStrip(void)
 
 bool ledConfigSetFeatureEnabled(bool enabled)
 {
-    if (!paramSet("feature_led_strip", enabled ? 1 : 0, NULL)) {
+    if (!paramSet(LED_CONFIG_FEATURE_PARAM, enabled ? 1 : 0, NULL)) {
         return false;
     }
+    /* Keep the live mirror in step even when paramSet is a test stub. */
+    s_featureLedStrip = enabled ? 1u : 0u;
     return enabled ? ledConfigApplyStrip() : true;
 }
 
 bool ledConfigVisualBeeper(void)
 {
-    return paramValue("ledstrip_visual_beeper", 0) != 0;
+    return s_visualBeeper != 0u;
 }
 
 bool ledConfigSetVisualBeeper(bool enabled)
 {
-    return paramSet("ledstrip_visual_beeper", enabled ? 1 : 0, NULL);
+    if (!paramSet(LED_CONFIG_VISUAL_BEEPER_PARAM, enabled ? 1 : 0, NULL)) {
+        return false;
+    }
+    /* Keep the live mirror in step even when paramSet is a test stub. */
+    s_visualBeeper = enabled ? 1u : 0u;
+    return true;
 }
 
 void ledConfigHsvToRgb(const ledHsv_t *hsv, uint8_t *r, uint8_t *g, uint8_t *b)
@@ -408,6 +434,9 @@ size_t ledConfigStorageBlob(uint8_t *out, size_t capacity)
     if (out == NULL || capacity < LED_CONFIG_BLOB_SIZE) {
         return 0;
     }
+    /* Saving may happen before the first ledConfigInit(); bind once so the
+     * parameter table remains the authoritative source for the block byte. */
+    ledConfigBindParams();
     for (uint16_t i = 0; i < LED_CONFIG_MAX_STRIP_LENGTH; i++) {
         ledConfigEncodeEx(&s_configs[i], &out[offset]);
         offset += LED_CONFIG_EX_SIZE;

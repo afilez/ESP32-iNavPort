@@ -201,8 +201,7 @@ GPIO9. The onboard LED is one pixel on that net.
   from GPIO8 and it does not make a one-LED strip invalid.
 - A strip of one LED is a valid configuration and is the default.
 
-GPIO8 does not conflict with the PWM pins (0/1/2/3/5), I2C (19/20), UART0
-(16/17), UART1 (6/7) or LP UART (4). It is a strapping pin, so the LED must
+GPIO8 does not conflict with the PWM candidates (20/19/18/14/9/0/1/6/7), I2C (2/3), UART0 (16/17), UART1 (6/7) or LP UART (4/5). It is a strapping pin, so the LED must
 not be driven during reset; the RMT channel is created after boot.
 
 GPIO15 drives the discrete status LED and conflicts with none of those nets

@@ -97,10 +97,10 @@ const paramDefault_t g_paramDefaults[] = {
      */
     { "serial_port_0_function", PARAM_DEF_U8, PORT_CFG_PORT0_FUNCTION, 0, 255, "-" },
     { "serial_port_1_function", PARAM_DEF_U8, PORT_CFG_PORT1_FUNCTION, 0, 255, "-" },
-    { "serial_port_2_function", PARAM_DEF_U8, PORT_CFG_PORT3_FUNCTION, 0, 255, "-" },
+    { "serial_port_2_function", PARAM_DEF_U8, PORT_CFG_PORT2_FUNCTION, 0, 255, "-" },
     { "serial_port_0_baud", PARAM_DEF_I32, PORT_CFG_PORT0_BAUD, 0, 10000000, "bps" },
     { "serial_port_1_baud", PARAM_DEF_I32, PORT_CFG_PORT1_BAUD, 0, 10000000, "bps" },
-    { "serial_port_2_baud", PARAM_DEF_I32, PORT_CFG_PORT3_BAUD, 0, 10000000, "bps" },
+    { "serial_port_2_baud", PARAM_DEF_I32, PORT_CFG_PORT2_BAUD, 0, 10000000, "bps" },
     { "serialrx_provider", PARAM_DEF_U8, PORT_CFG_SERIALRX_PROVIDER, 0, 255, "-" },
     { "serialrx_uart", PARAM_DEF_U8, PORT_CFG_SERIALRX_UART, 0, 255, "-" },
 #ifndef PARAM_DEFAULTS_NO_MIXER
@@ -597,12 +597,12 @@ const paramDefault_t g_paramDefaults[] = {
     { "nav_emerg_landing_speed",       PARAM_DEF_U16, 500, 100, 2000, "cm/s" },
     { "nav_auto_disarm_delay",         PARAM_DEF_U16, 1000, 100, 10000, "ms" },
     /*
-     * Deprecated alias of the LP UART mirror pair (serial_port_2_*).  It is
-     * kept at the table tail so every pre-existing parameter keeps its storage
-     * index and pre-VCP blobs can still load the LP values from here.
+     * Deprecated alias of the third virtual UART mirror pair
+     * (serial_port_2_*).  It is kept at the table tail so every pre-existing
+     * parameter keeps its storage index and older blobs still load.
      */
-    { "serial_port_3_function", PARAM_DEF_U8, PORT_CFG_PORT3_FUNCTION, 0, 255, "-" },
-    { "serial_port_3_baud", PARAM_DEF_I32, PORT_CFG_PORT3_BAUD, 0, 10000000, "bps" },
+    { "serial_port_3_function", PARAM_DEF_U8, PORT_CFG_PORT2_FUNCTION, 0, 255, "-" },
+    { "serial_port_3_baud", PARAM_DEF_I32, PORT_CFG_PORT2_BAUD, 0, 10000000, "bps" },
     { "nav_rth_altitude",              PARAM_DEF_U16, 1000, 0, 65000, "cm" },
     /*
      * iNav 8.0 PG_NAV_CONFIG general RTH block (settings.yaml:2825-2915).
@@ -771,6 +771,20 @@ const paramDefault_t g_paramDefaults[] = {
      * ibus_telemetry_type: default 0, range 0..255.  Bit 7 is the "speed"
      * flag; bits 0..6 select the iBUS address-table branch. */
     { "ibus_telemetry_type",               PARAM_DEF_U8,  0,   0, 255, "-" },
+    /*
+     * iNav 8.0 PG_REVERSIBLE_MOTORS_CONFIG (settings.yaml:1429-1449) and
+     * PG_RC_CONTROLS_CONFIG.3d_deadband_throttle (settings.yaml:1937-1942).
+     * Appended at the table tail so every earlier storage index is unchanged;
+     * the storage container version is bumped for the new row count.
+     */
+    { "3d_deadband_low",                   PARAM_DEF_U16, PARAM_3D_DEADBAND_LOW_DEFAULT_US,
+      1000, 2000, "us" },
+    { "3d_deadband_high",                  PARAM_DEF_U16, PARAM_3D_DEADBAND_HIGH_DEFAULT_US,
+      1000, 2000, "us" },
+    { "3d_neutral",                        PARAM_DEF_U16, PARAM_3D_NEUTRAL_DEFAULT_US,
+      1000, 2000, "us" },
+    { "3d_deadband_throttle",              PARAM_DEF_U16, PARAM_3D_DEADBAND_THROTTLE_DEFAULT_US,
+      0, 200, "us" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

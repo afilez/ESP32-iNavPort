@@ -80,6 +80,8 @@
 
 /* Host/SIL fixtures that only exercise fcMain() omit the ADC driver. */
 extern bool adcInit(void) __attribute__((weak));
+extern uint16_t legacyMaxThrottleUs(void) __attribute__((weak));
+extern uint16_t fwThrottleCruiseThrUs(void) __attribute__((weak));
 void osdStatsUpdate(uint32_t dtUs) __attribute__((weak));
 void osdStatsUpdate(uint32_t dtUs)
 {
@@ -469,10 +471,8 @@ static void fcGnssUbxRestart(void)
 
 static gpsProvider_e fcGpsProvider(void)
 {
-    int32_t value = (int32_t)GPS_PROVIDER_UBLOX;
-
-    (void)paramGet("gps_provider", &value);
-    return (gpsProvider_e)value;
+    gpsConfigEnsureBound();
+    return (gpsProvider_e)gpsConfig.provider;
 }
 
 /*
@@ -1118,8 +1118,12 @@ static void fcBindPeriodicCfg(void)
                     &s_periodicCfg.landDetectSensitivity);
     (void)paramBind("nav_auto_disarm_delay",
                     &s_periodicCfg.autoDisarmDelayMs);
-    (void)paramBind("nav_fw_cruise_thr", &s_periodicCfg.cruiseThrottle);
-    (void)paramBind("max_throttle", &s_periodicCfg.maxThrottleUs);
+    if (fwThrottleCruiseThrUs == NULL) {
+        (void)paramBind("nav_fw_cruise_thr", &s_periodicCfg.cruiseThrottle);
+    }
+    if (legacyMaxThrottleUs == NULL) {
+        (void)paramBind("max_throttle", &s_periodicCfg.maxThrottleUs);
+    }
 }
 
 /*
@@ -1213,7 +1217,9 @@ static bool fcGpsHeadingValid(const gnssFix_t *fix)
 static bool fcIsProbablyFlying(const gnssFix_t *fix, const position_t *pos,
                                uint16_t throttleUs)
 {
-    int32_t cruiseThrottle = s_periodicCfg.cruiseThrottle;
+    int32_t cruiseThrottle = fwThrottleCruiseThrUs != NULL
+                                 ? (int32_t)fwThrottleCruiseThrUs()
+                                 : (int32_t)s_periodicCfg.cruiseThrottle;
     bool velocity = pos != NULL && pos->valid && pos->groundSpeedCms > 250;
 
     return fcGpsHeadingValid(fix) && (int32_t)throttleUs > cruiseThrottle &&
@@ -1251,7 +1257,9 @@ static void fcBuildLaunchInput(const gnssFix_t *fix,
     in->pitchStickUs = rxGetChannelValue(1);
     in->actualAltCm = (pos != NULL && pos->valid) ? pos->altMm / 10 : 0;
     in->throttleIdleUs = getThrottleIdleValue();
-    in->maxThrottleUs = (uint16_t)s_periodicCfg.maxThrottleUs;
+    in->maxThrottleUs = legacyMaxThrottleUs != NULL
+                            ? legacyMaxThrottleUs()
+                            : (uint16_t)s_periodicCfg.maxThrottleUs;
     in->isProbablyNotFlying =
         !fcIsProbablyFlying(fix, pos, in->throttleStickUs);
 }
@@ -1931,10 +1939,9 @@ void fcMain(void)
     (void)gnssInit();
     {
         gpsProvider_e provider = fcGpsProvider();
-        int32_t autoConfig = 0;
 
         if (provider == GPS_PROVIDER_UBLOX &&
-            paramGet("gps_auto_config", &autoConfig) && autoConfig == 1) {
+            gpsConfig.autoConfig == 1U) {
             (void)gnssUbxInitFromParams();
             gnssSolutionSetRestart(gnssUartUbxRestart);
         } else if (provider == GPS_PROVIDER_NMEA) {
@@ -2018,18 +2025,28 @@ void fcMain(void)
      * whole scheduler run at 1 kHz (schedulerStart uses the highest rate).
      * Register each only for its own port usage, otherwise the scheduler tops
      * out at the 250 Hz IMU/attitude rate.  RX and the accessory master are
-     * separate components on separate ports and separate tasks.
+     * separate components on separate ports and separate tasks.  A standalone
+     * telemetry port registers the same 1 kHz service as `ibus-telemetry`
+     * when no IBUS serial RX provider is active; when an IBUS RX provider is
+     * active the slot is `rx-ibus` and also runs the standalone telemetry port
+     * service.
      */
-    if (serialRxProviderActive(&portCfg, PORT_PROVIDER_IBUS) ||
-        portFunctionActive(&portCfg, PORT_FUNCTION_TELEMETRY_IBUS)) {
+    if (serialRxProviderActive(&portCfg, PORT_PROVIDER_IBUS)) {
         s_rxIbusSlotRegistered =
             schedulerRegister("rx-ibus", FC_IBUS_SERVICE_HZ,
                               SCHEDULER_PRIORITY_HIGH, rxIbusSlot, NULL);
         if (!s_rxIbusSlotRegistered) {
             FC_LOG_ERROR("IBUS RX service registration failed\n");
         }
+    } else if (portFunctionActive(&portCfg, PORT_FUNCTION_TELEMETRY_IBUS)) {
+        s_rxIbusSlotRegistered =
+            schedulerRegister("ibus-telemetry", FC_IBUS_SERVICE_HZ,
+                              SCHEDULER_PRIORITY_HIGH, rxIbusSlot, NULL);
+        if (!s_rxIbusSlotRegistered) {
+            FC_LOG_ERROR("IBUS telemetry service registration failed\n");
+        }
     } else {
-        FC_LOG_INFO("IBUS RX: no IBUS RX port, task not registered\n");
+        FC_LOG_INFO("IBUS: no IBUS RX or telemetry port, task not registered\n");
     }
     if (portFunctionActive(&portCfg, PORT_FUNCTION_IBUS_MASTER)) {
         s_ibusMasterSlotRegistered =

@@ -85,10 +85,8 @@ BAUD_RATES = [
 ]
 BAUD_SET = set(BAUD_RATES)
 
-# main/config/port_config.h: four logical ports, 0..2 runtime, 3 fixed by
-# the target.
-PORT_COUNT = 4
-RUNTIME_PORT_COUNT = 3
+# main/config/port_config.h: three virtual UART ports, identifiers 0..2.
+PORT_COUNT = 3
 BAUD_SLOT_COUNT = 4
 
 # main/fc/rc_modes.h / rc_modes.c
@@ -1388,34 +1386,6 @@ class InavImporter:
                 f"(0..{PORT_COUNT - 1})",
             )
             return
-        if port >= RUNTIME_PORT_COUNT:
-            mask_value = self._parse_mask(parts[2])
-            bauds = self._ints(parts[3:]) or []
-            if mask_value == FUNCTION_MSP:
-                self._skip(
-                    "serial",
-                    line_no,
-                    line,
-                    "port 3 is the TARGET-fixed LP MSP port; the line matches its "
-                    "fixed function and is already implied",
-                )
-                return
-            if mask_value == 0 and all(rate == 0 for rate in bauds):
-                self._skip(
-                    "serial",
-                    line_no,
-                    line,
-                    "inert port 3 line; the LP port is fixed by the TARGET",
-                )
-                return
-            self._reject(
-                "core",
-                line_no,
-                line,
-                "port 3 is the TARGET-fixed LP UART and cannot be written by 'serial'",
-            )
-            return
-
         mask_text = parts[2]
         current = self.cfg.serial.get(port)
         mask = current.mask if current else 0

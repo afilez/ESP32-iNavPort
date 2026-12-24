@@ -204,6 +204,21 @@ MSP `0x2021` and CLI `smix` are the only writers. Regression coverage:
 `test/spec/test_msp_fc.c:2685` (wire 0 names logic condition 0, `0xFF` is the
 always sentinel); `ctest` 72/72.
 
+### 4.4 Reversible motors (3D)
+
+`mmixApply()` ports iNav 8.0 `mixTable()` plus the analog `writeMotors()`
+branch when `FEATURE_REVERSIBLE_MOTORS` is set (`src/main/flight/mixer.c:225-267,
+562-594, 422-445`).  The direction deadband is 1500 +/- `3d_deadband_throttle`;
+`rc >= high` selects forward and `rc <= low` selects reverse while the centre
+band retains the previous direction.  Forward output maps
+`throttleDeadbandHigh..2000` onto `3d_deadband_high..2000`; reverse maps
+`min_command..throttleDeadbandLow` onto `min_command..3d_deadband_low`.
+Stabilization gains are halved (`mixerScale = 0.5`).  `SET_REVERSIBLE_MOTORS_FORWARD`
+forces the first pass after arming to forward, and disarmed/stopped motors use
+`3d_neutral`.  The four C1 parameters are appended at the parameter-table tail
+and mirrored by MSP_3D/MSP_SET_3D (0x007C/0x00D9); `paramVersion()` is 15 and
+`STORAGE_VERSION` is 35.
+
 ## 5. Error handling
 
 - `count` larger than the output parameter array: the surplus slots are not

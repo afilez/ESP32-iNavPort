@@ -74,11 +74,11 @@ extern rxInputConfig_t rxInputConfig;
 
 /*
  * iNav PG_RC_CONTROLS_CONFIG (25), fc/rc_controls.h:104-113.  The four
- * deadbands and mid_throttle_deadband are persisted here without a C1
- * parameter.  airmodeHandlingType and airmodeThrottleThreshold are projections
- * of the airmode_type and airmode_throttle_threshold parameters; the
- * parameters stay the single owner, and the storage helpers copy them in and
- * out.
+ * deadbands stay in the block; mid_throttle_deadband is live-bound to the
+ * 3d_deadband_throttle C1 parameter, which is the persisted owner.
+ * airmodeHandlingType and airmodeThrottleThreshold are projections of the
+ * airmode_type and airmode_throttle_threshold parameters; the parameters stay
+ * the single owner, and the storage helpers copy them in and out.
  */
 typedef struct {
     uint8_t  deadband;
@@ -94,6 +94,23 @@ _Static_assert(sizeof(rcControlsConfig_t) == 10u,
                "rcControlsConfig_t must match the PG block width table");
 
 extern rcControlsConfig_t rcControlsConfig;
+
+/*
+ * iNav PG_REVERSIBLE_MOTORS_CONFIG (flight/mixer.h:74-80).  The three C1
+ * parameters 3d_deadband_low, 3d_deadband_high and 3d_neutral are live-bound
+ * to these fields and persisted through the parameter table; this runtime
+ * view adds no PG storage block or STORAGE_VERSION change.
+ */
+typedef struct {
+    uint16_t deadband_low;
+    uint16_t deadband_high;
+    uint16_t neutral;
+} reversibleMotorsConfig_t;
+
+_Static_assert(sizeof(reversibleMotorsConfig_t) == 6u,
+               "reversibleMotorsConfig_t must match the iNav PG width");
+
+extern reversibleMotorsConfig_t reversibleMotorsConfig;
 
 /*
  * Storage v19 blocks.  board_alignment (id 2), compass_config (id 40) and
@@ -285,6 +302,14 @@ size_t gpsConfigStorageBlob(uint8_t *out, size_t capacity);
 bool gpsConfigStorageLoad(const uint8_t *in, size_t length);
 void gpsConfigReset(void);
 void gpsConfigResetToDefaults(void);
+/*
+ * Bind the live gpsConfig fields to their C1 parameter rows.  Idempotent per
+ * param table generation; GNSS consumers call this at init/reset and before
+ * periodic reads.  Defined in nav/gnss_solution.c so host targets that do not
+ * link pg.c still resolve it; pgResetAll() binds the same fields through
+ * gpsConfigReset().
+ */
+void gpsConfigEnsureBound(void);
 
 size_t rcControlsConfigStorageBlob(uint8_t *out, size_t capacity);
 bool rcControlsConfigStorageLoad(const uint8_t *in, size_t length);

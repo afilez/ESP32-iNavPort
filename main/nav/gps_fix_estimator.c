@@ -13,6 +13,7 @@
 #include "attitude/quat.h"
 #include "bridge/msp_to_crsf.h"
 #include "config/param.h"
+#include "config/pg.h"
 #include "control/control.h"
 #include "fc/runtime_config.h"
 #include "fixed.h"
@@ -27,10 +28,17 @@
 #include <limits.h>
 #include <stddef.h>
 
-#define GPS_MIN_SATS_DEFAULT 6
 #define SYNTH_HDOP 99U
 #define SYNTH_SATELLITES 99U
 #define SYNTH_EPE 100U
+
+typedef struct {
+    uint8_t allow_gps_fix_estimation;
+} positionEstimationConfig_t;
+
+static positionEstimationConfig_t s_positionEstimationConfig;
+static uint32_t s_configBindGeneration;
+static bool s_configBound;
 
 static int32_t s_refLatE7;
 static int32_t s_refLonE7;
@@ -38,6 +46,20 @@ static int32_t s_northCm;
 static int32_t s_eastCm;
 static bool s_haveLocalBaseline;
 static uint32_t s_lastUpdateMs;
+
+static void bindLiveConfig(void)
+{
+    uint32_t generation = paramTableGeneration();
+
+    if (s_configBound && generation == s_configBindGeneration) {
+        return;
+    }
+    s_configBindGeneration = generation;
+    s_configBound = true;
+    gpsConfigEnsureBound();
+    (void)paramBind("inav_allow_gps_fix_estimation",
+                    &s_positionEstimationConfig.allow_gps_fix_estimation);
+}
 
 static int32_t saturateInt32(int64_t value)
 {
@@ -120,14 +142,6 @@ static int32_t groundCourseCdeg(int32_t northCms, int32_t eastCms,
     return normalizeHeading(radToCdeg(angle));
 }
 
-static int32_t measuredMinSats(void)
-{
-    int32_t minSats = GPS_MIN_SATS_DEFAULT;
-
-    (void)paramGet("gps_min_sats", &minSats);
-    return minSats;
-}
-
 static bool sensorHasFix(const gnssFix_t *fix, int32_t minSats)
 {
     return fix->fixType == 2U && fix->satellites >= (uint8_t)minSats;
@@ -161,9 +175,8 @@ static bool attitudeForward(q15_t forward[3])
 
 bool canEstimateGPSFix(void)
 {
-    int32_t allow = 0;
-
-    if (!paramGet("inav_allow_gps_fix_estimation", &allow) || allow == 0) {
+    bindLiveConfig();
+    if (s_positionEstimationConfig.allow_gps_fix_estimation == 0U) {
         return false;
     }
     return STATE(AIRPLANE) && sensorBusBaroDetected() && baroIsHealthy() &&
@@ -172,6 +185,7 @@ bool canEstimateGPSFix(void)
 
 void gpsFixEstimatorReset(void)
 {
+    bindLiveConfig();
     s_refLatE7 = 0;
     s_refLonE7 = 0;
     s_northCm = 0;
@@ -197,7 +211,8 @@ bool updateEstimatedGPSFix(gnssFix_t *fix, uint32_t nowMs)
         return false;
     }
 
-    minSats = measuredMinSats();
+    bindLiveConfig();
+    minSats = (int32_t)gpsConfig.gpsMinSats;
     if (sensorHasFix(fix, minSats) || !canEstimateGPSFix()) {
         s_refLatE7 = fix->latE7;
         s_refLonE7 = fix->lonE7;

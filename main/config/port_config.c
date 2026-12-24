@@ -46,9 +46,9 @@ static const uint32_t s_baudRates[] = {
 #define SERIAL_PROVIDER_IBUS_BAUD 115200u
 
 /*
- * Read-only legacy mirrors keep their pre-VCP physical meaning: _0 is HP
- * UART0, _1 is HP UART1 and _2 is the LP UART.  serial_port_3_* stays as a
- * deprecated alias of the LP pair so older parameter blocks still load.
+ * Read-only legacy mirrors follow the virtual runtime ports: _0, _1 and _2
+ * cover runtime ports 0, 1 and 2.  serial_port_3_* remains a deprecated alias
+ * of the third port.
  */
 typedef struct {
     uint8_t     port;
@@ -59,7 +59,7 @@ typedef struct {
 static const legacyMirror_t s_legacyMirrors[] = {
     { 0u, "serial_port_0_function", "serial_port_0_baud" },
     { 1u, "serial_port_1_function", "serial_port_1_baud" },
-    { 3u, "serial_port_2_function", "serial_port_2_baud" },
+    { 2u, "serial_port_2_function", "serial_port_2_baud" },
 };
 
 #define LEGACY_MIRROR_COUNT                                                   \
@@ -450,13 +450,11 @@ void portConfigInit(void)
         PORT_CFG_PORT0_FUNCTION,
         PORT_CFG_PORT1_FUNCTION,
         PORT_CFG_PORT2_FUNCTION,
-        PORT_CFG_PORT3_FUNCTION,
     };
     static const uint32_t defaultBauds[PORT_CONFIG_PORT_COUNT] = {
         PORT_CFG_PORT0_BAUD,
         PORT_CFG_PORT1_BAUD,
         PORT_CFG_PORT2_BAUD,
-        PORT_CFG_PORT3_BAUD,
     };
 
     memset(&serialConfig, 0, sizeof(serialConfig));
@@ -738,7 +736,7 @@ static void syncLegacyMirrors(void)
         baud = (int32_t)effectiveBaud(mirror->port, fn, provider);
         (void)paramSet(mirror->function, (int32_t)fn, NULL);
         (void)paramSet(mirror->baud, baud, NULL);
-        if (mirror->port == 3u) {
+        if (mirror->port == 2u) {
             (void)paramSet(s_lpAliasFunctionParam, (int32_t)fn, NULL);
             (void)paramSet(s_lpAliasBaudParam, baud, NULL);
         }
@@ -845,10 +843,10 @@ void portConfigLoadFromLegacyParams(void)
         if (row < 0) {
             continue;
         }
-        if (mirror->port == 3u) {
-            fn = (portFunction_t)readParam(s_lpAliasFunctionParam,
-                                           PORT_CFG_PORT3_FUNCTION);
-            baud = readParam(s_lpAliasBaudParam, PORT_CFG_PORT3_BAUD);
+        if (mirror->port == 2u) {
+            fn = (portFunction_t)readParam(mirror->function,
+                                           PORT_CFG_PORT2_FUNCTION);
+            baud = readParam(mirror->baud, PORT_CFG_PORT2_BAUD);
         } else {
             fn = (portFunction_t)readParam(mirror->function,
                                            PORT_FUNCTION_NONE);
@@ -875,19 +873,16 @@ void portConfigDefaults(portConfig_t *out)
         PORT_CFG_PORT0_FUNCTION,
         PORT_CFG_PORT1_FUNCTION,
         PORT_CFG_PORT2_FUNCTION,
-        PORT_CFG_PORT3_FUNCTION,
     };
     static const portProvider_t providers[PORT_CONFIG_PORT_COUNT] = {
         PORT_CFG_PORT0_PROVIDER,
         PORT_CFG_PORT1_PROVIDER,
         PORT_CFG_PORT2_PROVIDER,
-        PORT_CFG_PORT3_PROVIDER,
     };
     static const uint32_t bauds[PORT_CONFIG_PORT_COUNT] = {
         PORT_CFG_PORT0_BAUD,
         PORT_CFG_PORT1_BAUD,
         PORT_CFG_PORT2_BAUD,
-        PORT_CFG_PORT3_BAUD,
     };
 
     if (out == NULL) {
@@ -990,7 +985,8 @@ bool portConfigDescribe(const portConfig_t *cfg, uint8_t row, char *out,
     ensureInitialized();
     const serialPortConfig_t *config = &serialConfig.portConfigs[row];
 
-    n = snprintf(out, outLen, "%u 0x%lx %lu %lu %lu %lu", (unsigned)row,
+    n = snprintf(out, outLen, "%u 0x%lx %lu %lu %lu %lu",
+                 (unsigned)serialRowIdentifier(row),
                  (unsigned long)config->functionMask,
                  (unsigned long)serialBaudRate(
                      config->baudIndex[SERIAL_BAUD_SLOT_MSP]),
@@ -1009,10 +1005,15 @@ size_t portConfigStorageSize(void)
 }
 
 /*
- * The 32-byte persisted block keeps its historical physical slot order:
- * slot 0 = HP UART0, slot 1 = HP UART1, slot 2 = reserved (absent HP UART2),
- * slot 3 = LP UART.  The USB VCP row is not persisted because it is fixed.
+ * The 32-byte persisted block keeps its historical slot order: slot 0 = first
+ * runtime UART, slot 1 = second runtime UART, slot 2 = reserved, slot 3 =
+ * third runtime UART.  The USB VCP row is not persisted because it is fixed.
  */
+static uint8_t storageSlotForPort(uint8_t port)
+{
+    return port == 2u ? 3u : port;
+}
+
 size_t portConfigStorageBlob(uint8_t *out, size_t capacity)
 {
     size_t needed = portConfigStorageSize();
@@ -1021,12 +1022,12 @@ size_t portConfigStorageBlob(uint8_t *out, size_t capacity)
         return 0;
     }
     ensureInitialized();
+    memset(out, 0, needed);
     for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
-        uint8_t *p = &out[(size_t)port * 8u];
+        uint8_t *p = &out[(size_t)storageSlotForPort(port) * 8u];
         int row = serialPortToRow(port);
         const serialPortConfig_t *config;
 
-        memset(p, 0, 8u);
         if (row < 0) {
             continue;
         }
@@ -1054,7 +1055,7 @@ bool portConfigStorageLoad(const uint8_t *in, size_t length)
     candidate.serialRxProvider = configuredProvider();
     setVcpRowDefault(&candidate.portConfigs[SERIAL_ROW_USB_VCP]);
     for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
-        const uint8_t *p = &in[(size_t)port * 8u];
+        const uint8_t *p = &in[(size_t)storageSlotForPort(port) * 8u];
         int row = serialPortToRow(port);
 
         if (row < 0) {
@@ -1156,13 +1157,13 @@ bool portProviderFromName(const char *text, portProvider_t *out)
 }
 
 /*
- * Target pin-resource ownership.  The 4-UART target is the only map whose PWM
- * pool depends on runtime binding; every other target keeps the build-time
+ * Target pin-resource ownership.  The multi-UART target is the only map whose
+ * PWM pool depends on runtime binding; every other target keeps the build-time
  * target output slot list (main/pwm/output_slot.c) through
  * pinResourcePwmPins().
  *
  * Entry order is the reclaim priority after the baseline PWM pins: WS2812,
- * I2C, UART1, UART2, UART0.  The pin-resource table can describe more
+ * I2C, UART1, third UART, UART0.  The pin-resource table can describe more
  * reclaimable pins than the C6 PWM peripheral can drive, so the caller's
  * maxPins is the hard ceiling and the lowest-priority pins stay unassigned.
  */

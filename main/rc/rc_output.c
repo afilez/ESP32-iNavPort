@@ -437,7 +437,6 @@ static void rcOutputSbusSetFailsafe(bool failsafe)
  * same gate controlRefreshCachedConfig() uses (control/control.c:357-366).
  */
 static uint16_t s_cfgServoLpfHz = 0;
-static uint16_t s_cfgMinCommand = 0;
 static uint8_t s_cfgFixedWingAutoArm = 0;
 static uint8_t s_cfgDisarmAlways = 1;
 static uint16_t s_cfgSwitchDisarmDelayMs = 250;
@@ -450,7 +449,6 @@ static bool s_cosLimitValid;
 static void rcOutputBindConfig(void)
 {
     (void)paramBind("servo_lpf_hz", &s_cfgServoLpfHz);
-    (void)paramBind("min_command", &s_cfgMinCommand);
     (void)paramBind("fixed_wing_auto_arm", &s_cfgFixedWingAutoArm);
     (void)paramBind("disarm_always", &s_cfgDisarmAlways);
     (void)paramBind("switch_disarm_delay", &s_cfgSwitchDisarmDelayMs);
@@ -506,7 +504,7 @@ static void rcOutputUpdateServoFilter(uint32_t dtUs)
 
 static uint16_t rcOutputMotorZeroUs(void)
 {
-    return (uint16_t)s_cfgMinCommand;
+    return mixerMotorZeroUs();
 }
 
 /*
@@ -942,6 +940,9 @@ FC_HOT_CODE void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t
             if ((!blocked || emergency) && !s_armed) {
                 s_armed = true;
                 s_wasEverArmed = true;
+                /* iNav fc/fc_core.c:573: the first mixer pass after arming
+                 * starts forward even if the throttle is in the deadband. */
+                ENABLE_STATE(SET_REVERSIBLE_MOTORS_FORWARD);
             }
         } else if (!s_armed) {
             s_armSwitchMs = nowMs;
@@ -952,6 +953,7 @@ FC_HOT_CODE void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t
                 (disarmAlways || throttleLow)) {
                 s_armed = false;
                 s_prearmWasReset = false;
+                DISABLE_STATE(SET_REVERSIBLE_MOTORS_FORWARD);
             }
         } else {
             s_armSwitchMs = nowMs;
@@ -1019,6 +1021,7 @@ void rcOutputForceDisarm(void)
 {
     s_armed = false;
     s_prearmWasReset = false;
+    DISABLE_STATE(SET_REVERSIBLE_MOTORS_FORWARD);
     /* Keep a held ARM switch from re-arming on the next tick; a low->high
      * edge is still required. */
     s_armPrevious = true;
@@ -1034,6 +1037,7 @@ void rcOutputHilSetActive(bool active)
      * resumed session needs a fresh low-to-high ARM edge. */
     s_armed = false;
     s_armPrevious = true;
+    DISABLE_STATE(SET_REVERSIBLE_MOTORS_FORWARD);
 }
 
 #else

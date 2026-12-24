@@ -23,6 +23,5 @@ aux operator OR
 serial 0 64 115200 57600 0 115200
 serial 1 1 115200 57600 0 115200
 serial 2 0 0 0 0 0
-serial 3 0x1 115200 0 0 0
 logic 0 1 -1 0 0 0 0 0 0
 save

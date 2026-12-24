@@ -85,6 +85,8 @@ This component exposes macros only.
 #define TARGET_PWM_CHANNEL_MAP  { 1, 2, 3, 4, 6, 7, 8, 9, 10 }
 ```
 
+C6 uses GPIO0/1 for ADC and GPIO6/7 for UART1 because GPIO7 is not ADC-capable. GPIO0/1/6/7 remain default PWM candidates and yield to active ADC/UART1 requests.
+
 The pulse range (`TARGET_PWM_MIN_US` / `TARGET_PWM_MAX_US`), the arm threshold
 and the ESC zero (`TARGET_ARM_CHANNEL`, `TARGET_ARM_THRESHOLD_US`,
 `TARGET_THROTTLE_CHANNEL`, `TARGET_ESC_BIDIRECTIONAL`, `TARGET_THROTTLE_ZERO_US`)
@@ -201,50 +203,45 @@ grep showing the explicit mapping.
 from the existing binding macros. It adds no target values and does not change
 any macro in this document.
 
-Logical port mapping:
+Virtual port mapping (CLI / MSP / Configurator identifiers):
 
-| Port | Resource | Runtime assignable |
-|---|---|---|
-| 0 | HP UART0 | yes (serialConfig row 1) |
-| 1 | HP UART1 | yes (serialConfig row 2) |
-| 2 | HP UART2 | no on C6; absent from the runtime table |
-| 3 | LP UART | yes (serialConfig row 3); factory default MSP 115200 |
+| Virtual port | Identifier | Resource | Runtime assignable |
+|---|---:|---|---|
+| 0 | 0 | target first UART (UART0 on C6) | yes (serialConfig row 1) |
+| 1 | 1 | target second UART (UART1 on C6) | yes (serialConfig row 2) |
+| 2 | 2 | target third UART (LP UART on C6; third HP UART on S3) | yes (serialConfig row 3); C6 factory default MSP 115200 |
 
-`PORT_CONFIG_PORT_COUNT` is 4 and `PORT_CONFIG_RUNTIME_PORT_COUNT` is 4. Every
-port participates in the duplicate-function check, including port 3; there is
-no target-fixed port. The old `serial_port_N_*` parameters are read-only
-mirrors of the live table (port 3 is also reachable through the deprecated
-`serial_port_3_*` alias), and every write path rejects them.
+USB VCP is identifier 20 and is not one of the three runtime UART ports.
+`PORT_CONFIG_PORT_COUNT` is 3 and `PORT_CONFIG_RUNTIME_PORT_COUNT` is 3. Every
+virtual port participates in the duplicate-function check; there is no
+target-fixed port. The old `serial_port_N_*` parameters are read-only mirrors
+of the live table (`serial_port_2_*` mirrors virtual port 2; deprecated
+`serial_port_3_*` is an alias of it), and every write path rejects them.
 
 ESP32-C6 exposes two HP UART controllers plus the LP UART
-(`SOC_UART_HP_NUM == 2`). `FC_C6_GY87` keeps logical port 2 disabled
-(`TARGET_PORT2_ENABLE` 0, unassigned pins). A four-UART board attempt
-enabled it at TX GPIO2 / RX GPIO3 and asserted in `lp_uart_ll_set_source_clk`
-because numeric port 2 aliases the LP UART controller used by the port-3 MSP
-path. It must not be described as a third HP UART.
+(`SOC_UART_HP_NUM == 2`). Virtual port 2 maps to the LP UART on C6 and to the
+target's third HP UART on S3; there is no fourth runtime port.
 
-| Target | port0 | port1 | port2 | port3 | provider | serialrx_uart |
-|---|---|---|---|---|---|---|
-| `FC_C6_GY87` | SERIAL_RX/CRSF 420000 | GNSS 9600 | NONE 0 | MSP 115200 | CRSF | 0 |
+| Target | virtual port 0 | virtual port 1 | virtual port 2 | provider | serialrx_uart |
+|---|---|---|---|---|---|
+| `FC_C6_GY87` | SERIAL_RX/CRSF 420000 | GNSS 9600 | MSP 115200 | CRSF | 0 |
 
 Derivation rules:
 
-- otherwise port 0 function from `TARGET_MSP_PORT`, `TARGET_IBUS_SLAVE_PORT`,
-  `TARGET_CRSF_ESC_PORT`, `TARGET_CRSF_PORT` or a non-master
-  `TARGET_IBUS_PORT`;
-- port 1 function as before, otherwise GNSS when `TARGET_PORT1_ENABLE` is set;
-- port 2 is disabled on every current C6 target; the slot remains in the
-  model for hardware with a third HP UART, and defaults to NONE here;
-- port 3 factory default is MSP when `TARGET_LP_UART` is enabled and
-  `TARGET_MSP_PORT` is negative; otherwise NONE. After boot any supported
-  function may be assigned to port 3 like any other runtime port;
+- virtual port 0 function from `TARGET_MSP_PORT`, `TARGET_IBUS_SLAVE_PORT`,
+  `TARGET_CRSF_ESC_PORT`, `TARGET_CRSF_PORT` or a non-master `TARGET_IBUS_PORT`;
+- virtual port 1 function as before, otherwise GNSS when `TARGET_PORT1_ENABLE`
+  is set;
+- virtual port 2 function is MSP when `TARGET_MSP_PORT == 2` or the C6 LP UART
+  default applies (`TARGET_LP_UART` enabled and `TARGET_MSP_PORT` negative);
+  otherwise the target port-2 default or NONE;
 - receiver provider from `TARGET_RC_SOURCE_IBUS` / `TARGET_RC_SOURCE_CRSF`,
   falling back to the port 0 provider for the IBUS-slave-only target;
-- `serialrx_uart` is the first port whose function is SERIAL_RX.
+- `serialrx_uart` is the first virtual port whose function is SERIAL_RX.
 
-`FC_C6_GY87` carries SERIAL_RX on port 0 and GNSS on port 1, and the LP port 3
-defaults to MSP. NONE may repeat; every other duplicate function is rejected on
-every port, port 3 included.
+`FC_C6_GY87` carries SERIAL_RX on virtual port 0, GNSS on virtual port 1, and
+MSP on virtual port 2 (LP UART). NONE may repeat; every other duplicate
+function is rejected on every virtual port.
 
 Every port advertises line-inversion capability on ESP32-C6. The resolved view
 carries per-port `rxInvert`/`txInvert` plus the frame format: SBUS selects
@@ -260,8 +257,7 @@ The persisted shape is the iNav 8.0.0 `serialConfig_t`
 indices (msp, gps, telemetry, peripheral). `main/config/port_config.c` owns the
 live table, validates the whole table atomically and writes the legacy
 `serial_port_N_function` / `serial_port_N_baud` parameters as read-only mirrors.
-Port 3 is an ordinary runtime row like 0..2, with MSP/115200 as its factory
-default. Baud rates come only from iNav `baudRates[]`
+Virtual port 2 (the C6 LP UART) is an ordinary runtime row with MSP/115200 as its factory default. Baud rates come only from iNav `baudRates[]`
 (`src/main/io/serial.c:104-105`); CRSF/SBUS use the provider-fixed rates
 420000/100000, IBUS 115200. `serial` CLI edits RAM only; `save` persists.
 Storage v31 appends the serial block after the LED block
@@ -282,6 +278,8 @@ public type.
 `serialConfig`/beeper state. The ownership table, the reclaim priority and the
 candidate counts below are the design record of the table model from the
 5-output layout; they are not the current binding (current pins are in §3.2).
+
+The table and counts below record the current pin-resource-table model.
 
 | Pin | Owner | Reclaimable as PWM |
 |---|---|---|

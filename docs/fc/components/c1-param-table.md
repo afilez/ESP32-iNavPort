@@ -4,9 +4,9 @@ Status: implemented; HIL verified
 Layer: L1
 Milestone: V2
 Depends on: B2
-Current table version: **14** (2026-11-11, `imu_axis_*` removal). The
-`paramVersion()` / storage-version numbers in the historical sections below
-describe earlier layouts; the current storage version is **32**.
+Current table version: **15** (2026-12-16, 3D reversible-motor parameters
+appended). The `paramVersion()` / storage-version numbers in the historical
+sections below describe earlier layouts; the current storage version is **35**.
 
 ## 1. Purpose
 
@@ -167,12 +167,12 @@ enum parameters keep an 8-bit range.
 | `receiver_type` | U8 | 0 | 3 | target `PORT_CFG_DEFAULT_RX_TYPE` (`SERIAL` when a port is `SERIAL_RX`) |
 
 Function values: NONE=0, MSP=1, SERIAL_RX=2, IBUS_MASTER=3, GNSS=4,
-ESC_SENSOR=5, SBUS_OUTPUT=6. Provider values: CRSF=0, IBUS=1, SBUS=2.
-`IBUS_MASTER` is the local name for the IBUS accessory master; it persists
-iNav `SERIAL_FUNCTION_UNUSED_1` (`io/serial.h:47`, wire bit 13, the former
-UAV_INTERCONNECT) because the Configurator has no id 13. `TELEMETRY_IBUS`
-(`1 << 9`) is only an auxiliary capability of an IBUS receiver port: with
-`RX_SERIAL` it decodes to `SERIAL_RX`, alone it has no consumer. `ESC_SENSOR`
+ESC_SENSOR=5, SBUS_OUTPUT=6, TELEMETRY_IBUS=7. Provider values: CRSF=0,
+IBUS=1, SBUS=2. `IBUS_MASTER` is the local name for the IBUS accessory master;
+it persists iNav `SERIAL_FUNCTION_UNUSED_1` (`io/serial.h:47`, wire bit 13, the
+former UAV_INTERCONNECT) because the Configurator has no id 13. `TELEMETRY_IBUS`
+(`1 << 9`) is auxiliary with `RX_SERIAL` or `MSP`; alone it is the standalone
+iBus telemetry port consumer. `ESC_SENSOR`
 is iNav `FUNCTION_ESCSERIAL`, the receive-only BLHeli/KISS ESC telemetry link.
 None of these is a receiver type and none selects a receiver backend.
 Receiver selection
@@ -205,7 +205,7 @@ instead of silently dropping the table.
 
 | Parameter | Values (index = stored value) |
 |---|---|
-| `serial_port_0_function`, `serial_port_1_function`, `serial_port_2_function` | `NONE`, `MSP`, `SERIAL_RX`, `IBUS_MASTER`, `GNSS`, `ESC_SENSOR`, `SBUS_OUTPUT` |
+| `serial_port_0_function`, `serial_port_1_function`, `serial_port_2_function` | `NONE`, `MSP`, `SERIAL_RX`, `IBUS_MASTER`, `GNSS`, `ESC_SENSOR`, `SBUS_OUTPUT`, `TELEMETRY_IBUS` |
 | `serialrx_provider` | `CRSF`, `IBUS`, `SBUS` |
 | `receiver_type` | `NONE`, `SERIAL`, `MSP`, `SIM (SITL)` |
 
@@ -668,5 +668,5 @@ parameters and `MSP2_COMMON_PG_LIST` is 132 bytes.
   `nav_rth_trackback_mode`, `safehome_usage_mode`, `nav_overrides_motor_stop`,
   `nav_fw_wp_turn_smoothing`, `nav_wp_mission_restart`; seven bools use
   the OFF/ON table.
-- The table holds 377 rows (`paramCount()`), which is the row count the storage
-  loader requires for a version-32 blob.
+- The table holds 384 rows (`paramCount()`), which is the row count the storage
+  loader requires for a version-35 blob.

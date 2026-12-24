@@ -631,6 +631,40 @@ static void test_rotation_limit_parameter_owns_the_gate(void)
     TEST_ASSERT_EQUAL_INT16(1505, servoParams[0].middle);
 }
 
+static void test_rotation_limit_paramset_updates_without_reinit(void)
+{
+    servoMixer_t rules[1];
+
+    rules[0] = rule(0, INPUT_STABILIZED_ROLL, 100);
+    install(rules, 1);
+    setFwAutotrimFeature(true);
+    setContinuousIterm(10 * Q16_ONE, 0);
+    s_imu.gx = 3280;
+    s_armed = true;
+    TEST_ASSERT_TRUE(paramSet("servo_autotrim_rotation_limit", 15, NULL));
+    servoAutotrimInit();
+
+    paramFindIndexReset();
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT16(1505, servoParams[0].middle);
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+
+    TEST_ASSERT_TRUE(paramSet("servo_autotrim_rotation_limit", 5, NULL));
+    servoParams[0].middle = 1500;
+    nextContinuousWindow();
+    paramFindIndexReset();
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT16(1500, servoParams[0].middle);
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+
+    TEST_ASSERT_TRUE(paramSet("servo_autotrim_rotation_limit", 60, NULL));
+    nextContinuousWindow();
+    paramFindIndexReset();
+    continuousTick();
+    TEST_ASSERT_EQUAL_INT16(1505, servoParams[0].middle);
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+}
+
 /*
  * Idle gate: neither FEATURE_FW_AUTOTRIM nor BOXSERVOAUTOTRIM active must not
  * enter either variant, even while armed; activating the box afterwards still
@@ -703,5 +737,6 @@ int main(void)
     RUN_TEST(test_feature_clear_uses_the_discrete_variant);
     RUN_TEST(test_idle_without_feature_or_box_does_nothing);
     RUN_TEST(test_rotation_limit_parameter_owns_the_gate);
+    RUN_TEST(test_rotation_limit_paramset_updates_without_reinit);
     return UNITY_END();
 }

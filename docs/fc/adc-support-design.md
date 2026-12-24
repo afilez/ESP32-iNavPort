@@ -9,8 +9,9 @@ pending.** 本文定义方案、边界与验收条件；实现已落在 ESP32 AD
 `pin_plan` 按 **UART=3 > ADC=4 > motor=5 > servo=6** 解析运行时请求。
 
 C6 默认映射：L3/GPIO0=`ADC_CHN_1`、L4/GPIO1=`ADC_CHN_2`；UART1 为
-L9/GPIO6(TX)、L10/GPIO7(RX)。GPIO6/GPIO7 仍保留在默认 PWM 请求表中：UART1
-活动时它们让位（槽为 `-1`），UART1 关闭后恢复 PWM。
+L9/GPIO6(TX)、L10/GPIO7(RX)。GPIO7 不具备 ADC 能力，因此 ADC 使用 GPIO0/1，
+UART1 使用 GPIO6/7。GPIO0/GPIO1 与 GPIO6/GPIO7 仍保留在默认 PWM 请求表中：
+ADC 或 UART1 活动时对应让位（槽为 `-1`），关闭后恢复 PWM。
 
 Authority: iNav 8.0.0，源码树 `/home/felix/Downloads/inav`。本文所有“iNav 行为”
 均以该树的路径与行号为准；不以其它 clone、旧目录（如 `inav-6.0`）或记忆替代。
@@ -40,7 +41,7 @@ Non-scope:
 
 Implementation status (2026-11-22):
 
-- C6 target: UART1 moved to GPIO6/7; ADC logical 1/2 on GPIO0/1 (ADC1_CH0/CH1);
+- C6 target: UART1 on GPIO6/7; ADC logical 1/2 on GPIO0/1 (ADC1_CH0/CH1);
   output candidate slots are `20,19,18,14,9,0,1,6,7` with a 9-entry channel map.
 - `vbat_adc_channel` default 1, `current_adc_channel` default 2; either can be
   set to 0 independently.  Disabled ADC channels do not create claims and their
@@ -279,6 +280,8 @@ iNav 的 target 宏把逻辑 ADC 槽位静态映射到 MCU 引脚，这是**物�
 或 UART。
 
 ### 3.1 ESP32-C6（`FC_C6_GY87`）
+
+C6 的 ADC 位于 GPIO0/1、UART1 位于 GPIO6/7：GPIO7 不是 ADC 通道，因此 GPIO0/1 是当前可用的两路 ADC 输入。
 
 C6 数字侧布局按“能力 + 默认请求”描述，不是永久功能绑定：
 

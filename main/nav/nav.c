@@ -13,6 +13,7 @@
 #include "fc/runtime_config.h"
 #include "nav/alt_hold.h"
 #include "nav/fw_altitude.h"
+#include "nav/fw_launch.h"
 #include "nav/fw_position.h"
 #include "nav/wind_estimator.h"
 #include "rc/failsafe.h"
@@ -93,6 +94,9 @@ extern bool loadNonVolatileWaypointList(bool clearIfLoaded)
  * roll/pitch/yaw axis.
  */
 #define NAV_STICK_DEADBAND_US 10
+#define NAV_LAUNCH_LAND_ABORT_DEADBAND_DEFAULT 100
+
+extern const fwLaunchConfig_t *fwLaunchConfig(void) __attribute__((weak));
 
 /*
  * iNav 8.0 navigation.h:136-145, 147-149, 164-167, 190-193.  The names and
@@ -297,14 +301,11 @@ typedef struct {
     uint8_t rthUseLinearDescent;
     uint8_t rthAllowLanding;
     uint8_t rthAltControlOverride;
-    uint16_t fwLaunchLandAbortDeadband;
     int32_t failsafeFwRollAngle;
     int32_t failsafeFwYawRate;
-    uint16_t emergencyLandingSpeed;
     int32_t failsafeFwPitchAngle;
     uint16_t wpMaxSafeDistance;
     uint16_t maxAltitudeCm;
-    uint16_t minRthDistanceCm;
     uint8_t positionTimeout;
 } navCfg_t;
 
@@ -326,14 +327,11 @@ static navCfg_t s_navCfg = {
     .rthUseLinearDescent = 0,
     .rthAllowLanding = NAV_RTH_ALLOW_LANDING_ALWAYS,
     .rthAltControlOverride = 0,
-    .fwLaunchLandAbortDeadband = 100,
     .failsafeFwRollAngle = -200,
     .failsafeFwYawRate = -45,
-    .emergencyLandingSpeed = 500,
     .failsafeFwPitchAngle = 100,
     .wpMaxSafeDistance = 100,
     .maxAltitudeCm = 0,
-    .minRthDistanceCm = 500,
     .positionTimeout = 5,
 };
 
@@ -362,15 +360,11 @@ static void navBindParams(void)
     (void)paramBind("nav_rth_allow_landing", &s_navCfg.rthAllowLanding);
     (void)paramBind("nav_rth_alt_control_override",
                     &s_navCfg.rthAltControlOverride);
-    (void)paramBind("nav_fw_launch_land_abort_deadband",
-                    &s_navCfg.fwLaunchLandAbortDeadband);
     (void)paramBind("failsafe_fw_roll_angle", &s_navCfg.failsafeFwRollAngle);
     (void)paramBind("failsafe_fw_yaw_rate", &s_navCfg.failsafeFwYawRate);
-    (void)paramBind("nav_emerg_landing_speed", &s_navCfg.emergencyLandingSpeed);
     (void)paramBind("failsafe_fw_pitch_angle", &s_navCfg.failsafeFwPitchAngle);
     (void)paramBind("nav_wp_max_safe_distance", &s_navCfg.wpMaxSafeDistance);
     (void)paramBind("nav_max_altitude", &s_navCfg.maxAltitudeCm);
-    (void)paramBind("nav_min_rth_distance", &s_navCfg.minRthDistanceCm);
     (void)paramBind("nav_position_timeout", &s_navCfg.positionTimeout);
     (void)paramBind("nav_land_minalt_vspd", &s_landingRamp.minaltVspd);
     (void)paramBind("nav_land_maxalt_vspd", &s_landingRamp.maxaltVspd);
@@ -521,6 +515,16 @@ static bool navSticksDeflected(void)
 int32_t navWaypointRadiusCm(void)
 {
     return s_navCfg.wpRadiusCm;
+}
+
+uint16_t navWpEnforceAltitudeCm(void)
+{
+    return s_navCfg.wpEnforceAltitudeCm;
+}
+
+uint16_t navFwLoiterRadiusCm(void)
+{
+    return s_navCfg.fwLoiterRadiusCm;
 }
 
 static bool navWaypointReached(const position_t *pos,
@@ -1816,7 +1820,11 @@ static bool navTryStartAutoland(const position_t *pos,
 static bool navLandAbortStick(void)
 {
     const rcChannels_t *rc = rxGetChannels != NULL ? rxGetChannels() : NULL;
-    int32_t deadband = s_navCfg.fwLaunchLandAbortDeadband;
+    const fwLaunchConfig_t *launchCfg =
+        fwLaunchConfig != NULL ? fwLaunchConfig() : NULL;
+    int32_t deadband = launchCfg != NULL
+                           ? (int32_t)launchCfg->launch_land_abort_deadband
+                           : NAV_LAUNCH_LAND_ABORT_DEADBAND_DEFAULT;
     int32_t roll;
     int32_t pitch;
 
@@ -1969,7 +1977,7 @@ static void navBuildEmergencyOutput(const position_t *pos, const gnssFix_t *fix,
     out->rollDeg = rollDeg;
     out->pitchDeg = 0;
     if (pos != NULL && pos->valid && altBaroClimbValid()) {
-        int32_t descentCms = s_navCfg.emergencyLandingSpeed;
+        int32_t descentCms = (int32_t)fwAltitudeEmergencyLandingSpeedCms();
         int16_t pitchDdeg;
 
         fwAltitudeSetEmergencyActive(true);
@@ -2397,7 +2405,7 @@ bool navSetMode(navState_t mode)
     } else if (mode == NAV_RTH) {
         if (!wasRthActive) {
             const position_t *pos = positionGet();
-            int32_t minDistCm = s_navCfg.minRthDistanceCm;
+            int32_t minDistCm = (int32_t)safehomeMinRthDistanceCm();
             bool tooClose = pos != NULL && pos->valid && minDistCm > 0 &&
                             waypointDistanceCm(pos, &s_home) < minDistCm;
 

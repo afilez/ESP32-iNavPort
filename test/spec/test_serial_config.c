@@ -91,7 +91,7 @@ void test_lp_row_is_runtime_configurable(void)
     uint8_t slots[SERIAL_BAUD_SLOT_COUNT] = { 0u, 4u, 0u, 0u };
 
     TEST_ASSERT_TRUE(portConfigApplyPort(1u, 0u, NULL, err, sizeof(err)));
-    TEST_ASSERT_TRUE(portConfigApplyPort(3u, SERIAL_FUNCTION_GPS, slots, err,
+    TEST_ASSERT_TRUE(portConfigApplyPort(2u, SERIAL_FUNCTION_GPS, slots, err,
                                          sizeof(err)));
     TEST_ASSERT_TRUE(portConfigGetSerialConfig(&snapshot));
     TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_GPS,
@@ -110,7 +110,7 @@ void test_storage_blob_round_trip(void)
     char err[96] = "";
     uint8_t slots[SERIAL_BAUD_SLOT_COUNT] = { 0u, 4u, 0u, 8u };
 
-    TEST_ASSERT_TRUE(portConfigApplyPort(3u, SERIAL_FUNCTION_MSP, slots, err,
+    TEST_ASSERT_TRUE(portConfigApplyPort(2u, SERIAL_FUNCTION_MSP, slots, err,
                                          sizeof(err)));
     TEST_ASSERT_TRUE(portConfigGetSerialConfig(&written));
     TEST_ASSERT_EQUAL_size_t(sizeof(blob),
@@ -165,7 +165,7 @@ void test_mirrors_follow_commit(void)
     char err[96] = "";
     portFunction_t fn = PORT_FUNCTION_NONE;
 
-    TEST_ASSERT_TRUE(portConfigApplyPort(3u, SERIAL_FUNCTION_MSP, NULL, err,
+    TEST_ASSERT_TRUE(portConfigApplyPort(2u, SERIAL_FUNCTION_MSP, NULL, err,
                                          sizeof(err)));
     TEST_ASSERT_TRUE(paramGet("serial_port_2_function", &value));
     TEST_ASSERT_EQUAL_INT32(PORT_FUNCTION_MSP, value);

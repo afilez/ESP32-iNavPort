@@ -28,19 +28,25 @@ the implementation.
 |---|---|---|---|---|---|
 | ESP32-C6 | 0 | `UART0` | GPIO16 TX / GPIO17 RX | full duplex | receiver link |
 | ESP32-C6 | 1 | `UART1` | GPIO6 TX / GPIO7 RX | full duplex | ESC, GNSS or second receiver |
-| ESP32-C6 | 3 | `LP UART` | GPIO5 TX / GPIO4 RX | full duplex | factory default: MSP airspeed input; runtime-selectable |
+| ESP32-C6 | 2 | `LP UART` | GPIO5 TX / GPIO4 RX | full duplex | factory default: MSP airspeed input; runtime-selectable |
 | STM32F401/F411 | 0 | `USART1` (`HAL_UART_NUM_0`) | PA9 TX / PA10 RX (AF7) | full duplex | MSP or receiver |
 | STM32F401/F411 | 1 | `USART2` (`HAL_UART_NUM_1`) | PA2 TX / PA3 RX (AF7) | full duplex | receiver or telemetry |
 
 The ESP32-C6 has exactly two high-performance UARTs plus the LP UART. The
-implementation numbers logical ports 0..3; 0/1 are the C6 HP UARTs, 2 is the
-S3 UART2 row, and 3 is the LP UART. The LP UART has fixed LP IO MUX pads
-RX=GPIO4 and TX=GPIO5. On `FC_C6_GY87` `TARGET_LP_UART_TX` is `5` and
-`TARGET_LP_UART_TX_ENABLE` is `1`, so GPIO5 is claimed as the UART TX pad and
-the LP path is full duplex. `TARGET_LP_UART_TX = -1` would mean the board has
-no TX pad or cannot configure one, not that GPIO5 is PWM4. The deployment
-tables below label it `LP UART`; port 3 is an ordinary runtime port in
-`serialConfig_t`, and its factory default is MSP.
+runtime model has three virtual UART ports, addressed by the same identifiers
+the Configurator and MSP use:
+- virtual port 0 / identifier 0 -> target first UART (UART0 on C6)
+- virtual port 1 / identifier 1 -> target second UART (UART1 on C6)
+- virtual port 2 / identifier 2 -> target third UART (LP UART on C6; the
+  third HP UART on ESP32-S3)
+USB VCP is the non-port identifier 20 and is not one of the three UARTs. The
+LP UART has fixed LP IO MUX pads RX=GPIO4 and TX=GPIO5. On `FC_C6_GY87`
+`TARGET_LP_UART_TX` is `5` and `TARGET_LP_UART_TX_ENABLE` is `1`, so GPIO5 is
+claimed as the UART TX pad and the LP path is full duplex. `TARGET_LP_UART_TX
+= -1` would mean the board has no TX pad or cannot configure one, not that
+GPIO5 is PWM4. The deployment tables below label virtual port 2 `LP UART`; it
+is an ordinary runtime port in `serialConfig_t`, and its factory default is
+MSP.
 
 STM32F401/F411 has only these two business UARTs; both are full duplex on AF7 pins.
 
@@ -60,9 +66,7 @@ accept the console sharing it.
 ## 2. Role vocabulary and parameters
 
 The live binding is the iNav-shaped `serialConfig` table: one function mask per
-port, owned by `main/config/port_config.c`. The six `serial_port_N_*`
-parameters are read-only legacy mirrors; writes are rejected. Port 3 is an
-ordinary runtime port whose factory default is MSP.
+port, owned by `main/config/port_config.c`. The legacy `serial_port_N_*` parameters are read-only mirrors; writes are rejected. Virtual port 2 (the C6 LP UART) is an ordinary runtime port whose factory default is MSP.
 
 | Value | Function | Direction | Typical rate | Carries |
 |---|---|---|---|---|
@@ -82,12 +86,12 @@ the runtime view from `serialConfig`:
 |---|---|---|---|
 | `serial_port_0_function` | U8 | 0..6 | mirror of the UART0 function |
 | `serial_port_1_function` | U8 | 0..6 | mirror of the UART1 function |
-| `serial_port_2_function` | U8 | 0..6 | mirror of the LP UART (port 3) function |
+| `serial_port_2_function` | U8 | 0..6 | mirror of virtual port 2 (LP UART on C6) function |
 | `serial_port_0_baud` | I32 | 0, or 1200..5000000 | 0 = auto (target rate) |
 | `serial_port_1_baud` | I32 | 0, or 1200..5000000 | 0 = auto (target rate) |
 | `serial_port_2_baud` | I32 | 0, or 1200..5000000 | 0 = auto (target rate) |
 | `serialrx_provider` | U8 | 0 = CRSF, 1 = IBUS, 2 = SBUS | primary receiver protocol |
-| `serialrx_uart` | U8 | 0..3, or 4 when no port carries `SERIAL_RX` | legacy hint; RX instances bind by ascending `PORT_FUNCTION_SERIAL_RX` identifier |
+| `serialrx_uart` | U8 | 0..2, or 3 when no port carries `SERIAL_RX` | legacy hint; RX instances bind by ascending `PORT_FUNCTION_SERIAL_RX` identifier |
 
 `serialrx_provider` selects the primary provider. The optional second receiver
 uses `receiver2_type` and `serialrx_provider_rx2`. The RX layer defaults
@@ -145,13 +149,10 @@ took over when the other disconnected; HIL and oscilloscope validation are still
 pending. Telemetry, if used, is in-band on the selected receiver link.
 
 The validator accepts a duplicate `SERIAL_RX`: `duplicateIsAllowed()` in
-`port_config.c` allows a repeated `PORT_FUNCTION_SERIAL_RX` on any ports, so
-this profile is not rejected by the duplicate rule. The remaining limitation is
-the port/row table: UART2 has no serial row (`serialPortToRow(2)` returns `-1`),
-so it cannot be bound, while the LP UART row exists in the table (it is absent
-on S3, which has no LP UART). A target with two usable rows — `FC_C6_GY87` has
-UART0/UART1/LP UART — can therefore carry the primary and the back-up receiver.
-That is a port-table check, not a missing receiver driver.
+`port_config.c` allows a repeated `PORT_FUNCTION_SERIAL_RX` on any of the three
+virtual ports, so this profile is not rejected by the duplicate rule.
+`FC_C6_GY87` has all three virtual ports available (UART0, UART1, LP UART), so
+it can carry the primary and the back-up receiver plus the airspeed sensor.
 
 ### Profile C — single receiver, GNSS, airspeed
 
@@ -173,7 +174,7 @@ in-band, but this profile does not provision a telemetry feed.
 | `serial_port_0_baud` | 420000 / 115200 / 100000 | 420000 | 420000 / 115200 / 100000 |
 | `serial_port_1_function` | 3 (`IBUS_MASTER`) or 0 (`NONE`) | 2 (`SERIAL_RX`) | 4 (`GNSS`) |
 | `serial_port_1_baud` | 115200 or 0 | 420000 | 9600 |
-| LP UART (port 3, runtime) | MSP | MSP | MSP |
+| virtual port 2 (LP UART, runtime) | MSP | MSP | MSP |
 | `serialrx_provider` | 0 / 1 / 2 | 0 (CRSF) | 0 / 1 / 2 |
 | `serialrx_uart` | 0 | 0 (legacy hint) | 0 |
 

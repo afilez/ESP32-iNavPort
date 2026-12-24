@@ -98,6 +98,21 @@ static servoAutotrimState_e s_continuousState;
 static uint32_t s_continuousLastUpdateMs;
 static q16_t s_rotationRateFilter;
 static q16_t s_targetRateFilter;
+static uint8_t s_rotationLimitDps = SERVO_AUTOTRIM_ROTATION_LIMIT_DEFAULT;
+static uint32_t s_bindGeneration;
+static bool s_paramsBound;
+
+static void autotrimBindParams(void)
+{
+    uint32_t generation = paramTableGeneration();
+
+    if (s_paramsBound && generation == s_bindGeneration) {
+        return;
+    }
+    s_bindGeneration = generation;
+    s_paramsBound = paramBind(SERVO_AUTOTRIM_ROTATION_LIMIT_PARAM,
+                              &s_rotationLimitDps);
+}
 
 static bool autotrimRuleTarget(uint8_t ruleIndex, uint8_t axis,
                                uint8_t *target)
@@ -186,6 +201,7 @@ static void autotrimApplyAverages(uint8_t ruleCount)
 
 void servoAutotrimInit(void)
 {
+    autotrimBindParams();
     s_trimState = AUTOTRIM_IDLE;
     s_trimElapsedMs = 0;
     for (uint8_t i = 0; i < MAX_SUPPORTED_SERVOS; ++i) {
@@ -319,9 +335,11 @@ static q16_t autotrimTotalRateTargetDps(const controlAutotrimState_t *state)
 
 static q16_t autotrimRotationLimitDps(void)
 {
-    int32_t limit = SERVO_AUTOTRIM_ROTATION_LIMIT_DEFAULT;
+    int32_t limit;
 
-    if (!paramGet(SERVO_AUTOTRIM_ROTATION_LIMIT_PARAM, &limit) || limit <= 0) {
+    autotrimBindParams();
+    limit = (int32_t)s_rotationLimitDps;
+    if (limit <= 0) {
         limit = SERVO_AUTOTRIM_ROTATION_LIMIT_DEFAULT;
     }
     return (q16_t)limit * Q16_ONE;

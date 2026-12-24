@@ -20,39 +20,8 @@
 #define FW_LAUNCH_WIGGLE_RESET_MS 500U
 
 static fwLaunchConfig_t s_config;
-static bool s_configLoaded;
-
-static uint16_t readU16(const char *name, uint16_t fallback)
-{
-    int32_t value;
-
-    if (!paramGet(name, &value)) {
-        return fallback;
-    }
-    if (value < 0) {
-        return 0;
-    }
-    if (value > UINT16_MAX) {
-        return UINT16_MAX;
-    }
-    return (uint16_t)value;
-}
-
-static uint8_t readU8(const char *name, uint8_t fallback)
-{
-    int32_t value;
-
-    if (!paramGet(name, &value)) {
-        return fallback;
-    }
-    if (value < 0) {
-        return 0;
-    }
-    if (value > UINT8_MAX) {
-        return UINT8_MAX;
-    }
-    return (uint8_t)value;
-}
+static uint32_t s_bindGeneration;
+static bool s_bound;
 
 const fwLaunchConfig_t *fwLaunchConfigDefault(void)
 {
@@ -79,58 +48,60 @@ const fwLaunchConfig_t *fwLaunchConfigDefault(void)
     return &defaults;
 }
 
+static void fwLaunchBindFields(void)
+{
+    (void)paramBind("nav_fw_launch_thr", &s_config.launch_throttle);
+    (void)paramBind("nav_fw_launch_idle_thr", &s_config.launch_idle_throttle);
+    (void)paramBind("nav_fw_launch_velocity",
+                    &s_config.launch_velocity_thresh);
+    (void)paramBind("nav_fw_launch_accel", &s_config.launch_accel_thresh);
+    (void)paramBind("nav_fw_launch_max_angle", &s_config.launch_max_angle);
+    (void)paramBind("nav_fw_launch_detect_time",
+                    &s_config.launch_time_thresh);
+    (void)paramBind("nav_fw_launch_idle_motor_delay",
+                    &s_config.launch_idle_motor_timer);
+    (void)paramBind("nav_fw_launch_wiggle_to_wake_idle",
+                    &s_config.launch_wiggle_wake_idle);
+    (void)paramBind("nav_fw_launch_motor_delay",
+                    &s_config.launch_motor_timer);
+    (void)paramBind("nav_fw_launch_spinup_time",
+                    &s_config.launch_motor_spinup_time);
+    (void)paramBind("nav_fw_launch_end_time", &s_config.launch_end_time);
+    (void)paramBind("nav_fw_launch_min_time", &s_config.launch_min_time);
+    (void)paramBind("nav_fw_launch_timeout", &s_config.launch_timeout);
+    (void)paramBind("nav_fw_launch_max_altitude",
+                    &s_config.launch_max_altitude);
+    (void)paramBind("nav_fw_launch_climb_angle",
+                    &s_config.launch_climb_angle);
+    (void)paramBind("nav_fw_launch_manual_throttle",
+                    &s_config.launch_manual_throttle);
+    (void)paramBind("nav_fw_launch_land_abort_deadband",
+                    &s_config.launch_land_abort_deadband);
+}
+
+static void fwLaunchBindCfg(bool force)
+{
+    uint32_t generation = paramTableGeneration();
+
+    if (!force && s_bound && generation == s_bindGeneration) {
+        return;
+    }
+    if (!s_bound || generation != s_bindGeneration) {
+        s_config = *fwLaunchConfigDefault();
+    }
+    s_bindGeneration = generation;
+    s_bound = true;
+    fwLaunchBindFields();
+}
+
 void fwLaunchConfigReload(void)
 {
-    const fwLaunchConfig_t *def = fwLaunchConfigDefault();
-
-    s_config = *def;
-    s_configLoaded = true;
-
-    s_config.launch_throttle =
-        readU16("nav_fw_launch_thr", def->launch_throttle);
-    s_config.launch_idle_throttle =
-        readU16("nav_fw_launch_idle_thr", def->launch_idle_throttle);
-    s_config.launch_velocity_thresh =
-        readU16("nav_fw_launch_velocity", def->launch_velocity_thresh);
-    s_config.launch_accel_thresh =
-        readU16("nav_fw_launch_accel", def->launch_accel_thresh);
-    s_config.launch_max_angle =
-        readU8("nav_fw_launch_max_angle", def->launch_max_angle);
-    s_config.launch_time_thresh =
-        readU16("nav_fw_launch_detect_time", def->launch_time_thresh);
-    s_config.launch_idle_motor_timer =
-        readU16("nav_fw_launch_idle_motor_delay",
-                def->launch_idle_motor_timer);
-    s_config.launch_wiggle_wake_idle =
-        readU8("nav_fw_launch_wiggle_to_wake_idle",
-               def->launch_wiggle_wake_idle);
-    s_config.launch_motor_timer =
-        readU16("nav_fw_launch_motor_delay", def->launch_motor_timer);
-    s_config.launch_motor_spinup_time =
-        readU16("nav_fw_launch_spinup_time", def->launch_motor_spinup_time);
-    s_config.launch_end_time =
-        readU16("nav_fw_launch_end_time", def->launch_end_time);
-    s_config.launch_min_time =
-        readU16("nav_fw_launch_min_time", def->launch_min_time);
-    s_config.launch_timeout =
-        readU16("nav_fw_launch_timeout", def->launch_timeout);
-    s_config.launch_max_altitude =
-        readU16("nav_fw_launch_max_altitude", def->launch_max_altitude);
-    s_config.launch_climb_angle =
-        readU8("nav_fw_launch_climb_angle", def->launch_climb_angle);
-    s_config.launch_manual_throttle =
-        readU8("nav_fw_launch_manual_throttle",
-               def->launch_manual_throttle);
-    s_config.launch_land_abort_deadband =
-        readU16("nav_fw_launch_land_abort_deadband",
-                def->launch_land_abort_deadband);
+    fwLaunchBindCfg(true);
 }
 
 const fwLaunchConfig_t *fwLaunchConfig(void)
 {
-    if (!s_configLoaded) {
-        fwLaunchConfigReload();
-    }
+    fwLaunchBindCfg(false);
     return &s_config;
 }
 
@@ -693,7 +664,6 @@ void fwLaunchReset(fwLaunch_t *launch, uint32_t nowMs)
     if (launch == NULL) {
         return;
     }
-    fwLaunchConfigReload();
     config = fwLaunchConfig();
 
     launch->pitchAngle = 0;
@@ -737,7 +707,6 @@ void fwLaunchUpdate(fwLaunch_t *launch, const fwLaunchInput_t *in,
         return;
     }
 
-    fwLaunchConfigReload();
     config = fwLaunchConfig();
 
     if ((unsigned)launch->state >= FW_LAUNCH_STATE_COUNT) {

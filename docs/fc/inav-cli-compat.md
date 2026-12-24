@@ -138,11 +138,10 @@ separate two-receiver hot-standby path:
 `TARGET_MAX_RC_COUNT` is the only build switch. The RX layer defaults it to 1
 and to 2 in host tests; a target with two RX ports must define it to 2.
 
-Known gap: duplicate `SERIAL_RX` is accepted — `duplicateIsAllowed()` in
-`port_config.c` allows a repeated `PORT_FUNCTION_SERIAL_RX` on any ports. The
-remaining limitation is the port/row table: UART2 has no serial row
-(`serialPortToRow(2)` returns `-1`), so it cannot be bound, and the LP UART row
-is absent on S3. r73 does not claim a CLI path onto UART2.
+`duplicateIsAllowed()` in `port_config.c` allows a repeated
+`PORT_FUNCTION_SERIAL_RX` on distinct virtual ports. The three virtual runtime
+ports (0, 1, 2) all have serial rows; port 2 maps to the target's third UART
+(LP UART on C6, third HP UART on S3).
 
 
 ### 3.3 r71 host tool: exact maps and skips
@@ -176,7 +175,7 @@ serial bits against `main/config/port_config.h` and the baud table against
 | `set fw_{p,i,d,ff}_{roll,pitch,yaw} = <0..255>` | `set pid_*` | Q16.16 = value * 65536 / 100; only the active profile (`profile <n>` sections, last selection wins) transfers; other profiles are reported |
 | `set mc_*`, programming `pid ...` | nothing | Reported: no multicopter/programming PID bank |
 | rate settings (`roll_rc_rate`, `rates_*`, expo, throttle curve) | nothing | Reported: this firmware has no rate/expo parameter |
-| `serial <port> <mask> <msp> <gps> <telem> <periph>` | same, decimal mask | Logical ports 0..3; UART2 (port 2) has no serial row, so it cannot be bound; mask bits 0/1/6/9/13/18 (MSP, GPS, RX_SERIAL, TELEMETRY_IBUS, IBUS_MASTER on iNav UNUSED_1, ESCSERIAL); bit 9 is auxiliary and only meaningful with RX_SERIAL; bit 13 is CLI-only because the Configurator has no id 13; one primary per mask and per table; baud must be in the iNav table; port 3 is the LP UART, a runtime port whose factory-default binding is MSP, so a matching line is skipped and any other write rejects; inert lines on ports >= 4 are skipped, non-zero ones reject |
+| `serial <port> <mask> <msp> <gps> <telem> <periph>` | same, decimal mask | Virtual serial identifiers: `0`/`1`/`2` for the three runtime UARTs (the Configurator's three UART rows) and `20` for the read-only USB VCP; mask bits 0/1/6/9/13/18 (MSP, GPS, RX_SERIAL, TELEMETRY_IBUS, IBUS_MASTER on iNav UNUSED_1, ESCSERIAL); bit 9 is auxiliary with RX_SERIAL or standalone TELEMETRY_IBUS; bit 13 is CLI-only because the Configurator has no id 13; one primary per mask and per table; baud must be in the iNav table; port 2 is the third UART (LP UART on C6), a runtime port whose factory-default binding is MSP |
 | `set serialrx_provider = <name>` | `set serialrx_provider = <local index>` | Local enum order is CRSF, IBUS, SBUS; iNav table order is not reused numerically. Numeric project input is a local enum index |
 | `set serialrx_inverted = ON\|OFF` | nothing | Provider-fixed: SBUS is always inverted locally, CRSF/IBUS have no inversion setting; mismatches are reported |
 | `set receiver_type = ...` | nothing | Reported: local RX selection is FUNCTION_RX_SERIAL plus the provider |

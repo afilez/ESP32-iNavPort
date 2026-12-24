@@ -39,9 +39,11 @@ the rule table empty"), so there is no servo output until provisioned.
 
 ## 1. Serial ports (idempotent assert)
 
-Row model (`main/config/port_config.h:41-45`): row `0` = USB VCP
-(read-only, fixed MSP @115200; writes are rejected — `console.c:4370-4372`
-and `port_config.c:608`), row `1` = UART0, row `2` = UART1, row `3` = LP UART.
+Virtual port model (`main/config/port_config.h`): identifier `20` = USB VCP
+(read-only, fixed MSP @115200; writes are rejected), identifiers `0`, `1`, `2`
+= the three virtual UARTs (runtime ports 0, 1, 2). On `FC_C6_GY87` those map
+to UART0, UART1 and the LP UART respectively. The CLI and Configurator use the
+same virtual identifiers.
 
 Factory defaults after erase already bind the bench links
 (`main/config/port_config_defaults.h` + `main/targets/FC_C6_GY87.h`); the
@@ -52,21 +54,20 @@ Baud arguments fill the slots msp, gps, telemetry, peripheral in order
 (`console.c:4412-4427`, slots at `port_config.h:199-202`).
 
 ```
-serial 1 64
-serial 2 2 0 9600
-serial 3 1 115200
+serial 0 64
+serial 1 2 0 9600
+serial 2 1 115200
 ```
 
-| Row | Binding | Baud note |
+| Virtual ID | Binding | Baud note |
 |---|---|---|
-| 1 (UART0) | receiver, RX_SERIAL | CRSF 420000 comes from `serialrx_provider` (`effectiveBaud()` → `providerBaud()`, `port_config.c:489-502`); 420000 is **not** in the CLI baud table and must not be passed to `serial` (`console.c:4419-4425` rejects it) |
-| 2 (UART1) | GNSS | gps-slot 9600 = `TARGET_PORT1_BAUD` (`FC_C6_GY87.h:35`) |
-| 3 (LP UART) | MSP airspeed | msp-slot 115200 = `TARGET_LP_UART_BAUD` (`FC_C6_GY87.h:57`) |
+| 0 (UART0) | receiver, RX_SERIAL | CRSF 420000 comes from `serialrx_provider` (`effectiveBaud()` → `providerBaud()`); 420000 is **not** in the CLI baud table and must not be passed to `serial` |
+| 1 (UART1) | GNSS | gps-slot 9600 = `TARGET_PORT1_BAUD` (`FC_C6_GY87.h`) |
+| 2 (LP UART) | MSP airspeed | msp-slot 115200 = `TARGET_LP_UART_BAUD` (`FC_C6_GY87.h`) |
 
-Readback: bare `serial` prints one `serial <row> 0x<mask> <msp> <gps> <telem>
-<periph>` line per row (`console.c:4342-4355`, format in
-`portConfigDescribe()`, `port_config.c`). Expect masks `0x1` (row 0), `0x40`,
-`0x2`, `0x1`.
+Readback: bare `serial` prints one `serial <virtual-id> 0x<mask> <msp> <gps>
+<telem> <periph>` line per row (`portConfigDescribe()`). Expect `serial 20`
+(USB VCP, mask `0x1`), then virtual IDs `0` (`0x40`), `1` (`0x2`), `2` (`0x1`).
 
 ## 2. Mixer rules for the bench surfaces
 

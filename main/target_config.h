@@ -4,8 +4,8 @@
  * A TARGET name encodes the platform and the protocol-to-link assignment.
  * Bindings are fixed at build time; runtime code only reads these macros.
  *
- * Port numbers are logical: 0 = HP UART0, 1 = HP UART1, 2 = HP UART2,
- * 3 = LP UART.  -1 means the protocol is not bound on this target.
+ * Port numbers are virtual: 0 = first UART, 1 = second UART, 2 = target
+ * third UART (LP UART on C6, third HP UART on S3).  -1 means unbound.
  *
  * Per-board bindings live in main/targets/<TARGET>.h; macros shared verbatim
  * by the ESP32-C6 boards live in main/targets/esp32c6_common.h.
@@ -34,10 +34,9 @@
 #endif
 
 /*
- * Third HP UART (logical port 2) defaults.  No target enables it: ESP32-C6
- * has two HP UART controllers (SOC_UART_HP_NUM == 2), and the third serial
- * controller is the LP UART (logical port 3).
- * The pins are unassigned; a target that enables the port must also set them.
+ * Third HP UART defaults for targets that expose a third HP controller.
+ * C6 leaves this disabled and maps virtual port 2 to the LP UART instead.
+ * The pins are unassigned unless the target sets them.
  */
 #ifndef TARGET_PORT2_ENABLE
 #define TARGET_PORT2_ENABLE     0

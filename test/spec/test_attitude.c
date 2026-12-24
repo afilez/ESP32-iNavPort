@@ -902,6 +902,58 @@ static void test_heading_invalid_when_compass_absent(void)
     TEST_ASSERT_FALSE(attitudeHeadingValid());
 }
 
+static void test_heading_valid_tracks_live_calibration_without_param_scans(void)
+{
+    int32_t applied = 0;
+
+    addQmcMag(0, 6000, 0);
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+    step(DT_US);
+
+    TEST_ASSERT_TRUE(sensorBusHealth()->magPresent);
+    TEST_ASSERT_FALSE(attitudeHeadingValid());
+
+    paramFindIndexReset();
+    TEST_ASSERT_FALSE(attitudeHeadingValid());
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+
+    TEST_ASSERT_TRUE(paramSet("magzero_x", 100, &applied));
+    TEST_ASSERT_EQUAL_INT32(100, applied);
+    paramFindIndexReset();
+    TEST_ASSERT_TRUE(attitudeHeadingValid());
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+
+    TEST_ASSERT_TRUE(paramSet("magzero_x", 0, &applied));
+    TEST_ASSERT_TRUE(paramSet("maggain_x", 2048, &applied));
+    paramFindIndexReset();
+    TEST_ASSERT_TRUE(attitudeHeadingValid());
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+
+    TEST_ASSERT_TRUE(paramSet("maggain_x", 1024, &applied));
+    paramFindIndexReset();
+    TEST_ASSERT_FALSE(attitudeHeadingValid());
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+}
+
+static void test_hardware_healthy_tracks_live_fields_without_param_scans(void)
+{
+    setBurst(0, 0, ACCEL_LEVEL_RAW, 0, 0, 0);
+    startBus();
+
+    TEST_ASSERT_FALSE(sensorBusHardwareHealthy());
+    TEST_ASSERT_TRUE(paramSet("baro_hardware", SENSOR_HARDWARE_NONE, NULL));
+    TEST_ASSERT_TRUE(paramSet("mag_hardware", SENSOR_HARDWARE_NONE, NULL));
+    paramFindIndexReset();
+    TEST_ASSERT_TRUE(sensorBusHardwareHealthy());
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+
+    TEST_ASSERT_TRUE(paramSet("baro_hardware", SENSOR_HARDWARE_AUTODETECT, NULL));
+    paramFindIndexReset();
+    TEST_ASSERT_FALSE(sensorBusHardwareHealthy());
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+}
+
 static void test_inav_pitch_helpers_are_identity(void)
 {
     /* attitudeSnapshot_t.pitchCentideg is already iNav nose-down
@@ -946,6 +998,8 @@ int main(void)
     RUN_TEST(test_heading_invalid_with_neutral_compass_calibration);
     RUN_TEST(test_heading_valid_with_stored_compass_calibration);
     RUN_TEST(test_heading_invalid_when_compass_absent);
+    RUN_TEST(test_heading_valid_tracks_live_calibration_without_param_scans);
+    RUN_TEST(test_hardware_healthy_tracks_live_fields_without_param_scans);
     RUN_TEST(test_inav_pitch_helpers_are_identity);
     return UNITY_END();
 }

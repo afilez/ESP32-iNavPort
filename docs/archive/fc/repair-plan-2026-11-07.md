@@ -20,8 +20,8 @@ Corrections to earlier assumptions:
 - ESP32-C6 PWM has **no pin-to-timer mapping**. The GPIO is output routing; the
   LEDC channel selects one of four timers and the MCPWM channel selects an
   operator/timer. Timer groups are derived from channel and base frequency.
-- C6 has **two HP UARTs + one LP UART**, not three HP UARTs. UART2 is not a
-  physical C6 resource; logical port 2 stays unavailable.
+- C6 has **two HP UARTs + one LP UART**, not three HP UARTs; the third
+  virtual UART port is the LP UART.
 - The LP UART TX pad exists (GPIO5), but the **software TX path is not
   implemented** and `TARGET_LP_UART_TX_ENABLE` is 0. A configured pad is not a
   working transmitter.
@@ -362,7 +362,7 @@ FC IDF build. No commit/push/checkout.
 
 ## 9. Non-goals and forbidden inventions
 
-- Do not add a third HP UART or claim UART2 exists on C6.
+- Do not add a third HP UART on C6.
 - Do not claim LP full duplex on hardware until the LP TX ring and GPIO5 are
   bench-verified; the host/IDF path is implemented, not hardware-proven.
 - Do not add an OSD message queue; iNav 8.0 has none.

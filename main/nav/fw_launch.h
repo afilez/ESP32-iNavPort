@@ -119,13 +119,13 @@ typedef struct {
     uint8_t wiggleCount;
 } fwLaunch_t;
 
-/* The live mirror, loaded from the global nav_fw_launch_* parameters. */
+/* The live config, bound to the 17 nav_fw_launch_* parameters on demand. */
 const fwLaunchConfig_t *fwLaunchConfig(void);
 
 /* The iNav settings.yaml defaults, used when a parameter lookup fails. */
 const fwLaunchConfig_t *fwLaunchConfigDefault(void);
 
-/* Reload the mirror from the 17 parameters.  Safe to call every tick. */
+/* Refresh the 17 parameter bindings once (initialisation/configuration). */
 void fwLaunchConfigReload(void);
 
 /*

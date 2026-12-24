@@ -658,12 +658,11 @@ bool attitudeGetPreparedImu(imuSample_t *out)
 bool attitudeHeadingValid(void)
 {
     const sensorHealth_t *health = sensorBusHealth();
-    magCalib_t calib;
 
     if (!health->magPresent) {
         return false;
     }
-    return magCalibLoadParams(&calib) && calib.valid;
+    return magCalibValid();
 }
 
 uint32_t attitudeMissedDeadlines(void)

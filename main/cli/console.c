@@ -5821,9 +5821,18 @@ static bool cmdSerial(int argc, char **argv)
         return cmdSerialBad("Parse error");
     }
 
-    long long rowValue = -1;
-    if (!parseNumeric(argv[1], &rowValue) ||
-        rowValue < 0 || rowValue >= SERIAL_CONFIG_ROW_COUNT) {
+    long long idValue = -1;
+    int rowValue;
+
+    if (!parseNumeric(argv[1], &idValue) ||
+        idValue < 0 || idValue > (long long)SERIAL_IDENTIFIER_USB_VCP) {
+        writeStr("### ERROR: Invalid port ID ");
+        writeStr(argv[1]);
+        writeStr("\r\n");
+        return false;
+    }
+    rowValue = serialRowFromIdentifier((uint8_t)idValue);
+    if (rowValue < 0) {
         writeStr("### ERROR: Invalid port ID ");
         writeStr(argv[1]);
         writeStr("\r\n");

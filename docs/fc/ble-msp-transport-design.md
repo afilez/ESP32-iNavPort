@@ -137,10 +137,10 @@ VCP 同构的 serial port**，通过现有 `serial_port` usage 表与 `serialPla
 
 ```
 serial_port usage 表
-  ├─ 0..3  UART / LP UART
+  ├─ 0..2  virtual UART / third UART (C6 LP UART)
   ├─ USB   (SERIAL_PORT_USB, 固定 MSP, 非持久化)
   └─ BLE   (SERIAL_PORT_BLE, 阶段1 固定 MSP, 非持久化)
-              ↓ serialPlatformOpen/Read/Write/TryWrite/WaitTxDone
+              ↓ serialPlatformOpen/Read/Write/TryWrite
           esp32c6|esp32s3 的 BLE 环形缓冲 + NimBLE
 ```
 
@@ -204,7 +204,6 @@ serial_port usage 表
   建议留 2 帧余量。
 - 队列满或无订阅者：整帧丢弃并计数（类比 `consoleMspDropCount()`，
   `main/cli/console.c:6292-6306`），绝不阻塞控制槽。
-- `serialPlatformWaitTxDone` 等待 TX 环清空；MSP 不需要，仅为通用串口语义保留。
 
 **约束：**
 

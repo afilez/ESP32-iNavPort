@@ -1028,6 +1028,12 @@ static void assertGpsParamsDefault(void)
         TEST_ASSERT_TRUE(paramGet(expected[i].name, &value));
         TEST_ASSERT_EQUAL_INT32(expected[i].value, value);
     }
+    TEST_ASSERT_EQUAL_UINT8(0, gpsConfig.provider);
+    TEST_ASSERT_EQUAL_UINT8(6, gpsConfig.sbasMode);
+    TEST_ASSERT_EQUAL_UINT8(3, gpsConfig.dynModel);
+    TEST_ASSERT_EQUAL_UINT8(6, gpsConfig.gpsMinSats);
+    TEST_ASSERT_EQUAL_UINT8(10, gpsConfig.ubloxNavHz);
+    TEST_ASSERT_EQUAL_UINT8(5, gpsConfig.autoBaudMax);
 }
 
 static void setNonDefaultGpsParams(void)
@@ -1153,6 +1159,12 @@ static void test_gps_block_version_two_preserves_params(void)
     TEST_ASSERT_EQUAL_INT32(7, value);
     TEST_ASSERT_TRUE(paramGet("gps_ublox_nav_hz", &value));
     TEST_ASSERT_EQUAL_INT32(25, value);
+    TEST_ASSERT_EQUAL_UINT8(3, gpsConfig.provider);
+    TEST_ASSERT_EQUAL_UINT8(2, gpsConfig.sbasMode);
+    TEST_ASSERT_EQUAL_UINT8(5, gpsConfig.dynModel);
+    TEST_ASSERT_EQUAL_UINT8(8, gpsConfig.gpsMinSats);
+    TEST_ASSERT_EQUAL_UINT8(7, gpsConfig.autoBaudMax);
+    TEST_ASSERT_EQUAL_UINT8(25, gpsConfig.ubloxNavHz);
 }
 
 int main(void)

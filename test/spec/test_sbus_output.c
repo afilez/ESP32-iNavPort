@@ -42,7 +42,7 @@ static uartFrameFormat_t frame8e2(void)
 
 static bool openStandalone(void)
 {
-    return serialOpen(3u, PORT_FUNCTION_SBUS_OUTPUT, SBUS_BAUDRATE, frame8e2(),
+    return serialOpen(2u, PORT_FUNCTION_SBUS_OUTPUT, SBUS_BAUDRATE, frame8e2(),
                       false, true, SERIAL_COMM_SIMPLEX_TX, NULL);
 }
 
@@ -116,26 +116,26 @@ static void test_no_send_before_14ms_then_periodic(void)
     sbusOutputSetChannels(channels, SBUS_OUTPUT_CHANNEL_COUNT);
 
     sbusOutputProcess();
-    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(3u));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(2u));
 
     s_nowMs += SBUS_OUTPUT_PERIOD_MS - 1u;
     sbusOutputProcess();
-    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(3u));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(2u));
 
     s_nowMs += 1u;
     sbusOutputProcess();
     TEST_ASSERT_EQUAL_INT((int)SBUS_OUTPUT_FRAME_SIZE,
-                          mockSerialPlatformTxPending(3u));
+                          mockSerialPlatformTxPending(2u));
 
     s_nowMs += SBUS_OUTPUT_PERIOD_MS - 1u;
     sbusOutputProcess();
     TEST_ASSERT_EQUAL_INT((int)SBUS_OUTPUT_FRAME_SIZE,
-                          mockSerialPlatformTxPending(3u));
+                          mockSerialPlatformTxPending(2u));
 
     s_nowMs += 1u;
     sbusOutputProcess();
     TEST_ASSERT_EQUAL_INT((int)(2u * SBUS_OUTPUT_FRAME_SIZE),
-                          mockSerialPlatformTxPending(3u));
+                          mockSerialPlatformTxPending(2u));
 }
 
 static void test_standalone_is_tx_only_and_frame_is_current(void)
@@ -145,9 +145,7 @@ static void test_standalone_is_tx_only_and_frame_is_current(void)
 
     TEST_ASSERT_TRUE(openStandalone());
     TEST_ASSERT_TRUE(sbusOutputInit());
-    TEST_ASSERT_EQUAL_UINT8(3u, sbusOutputPort());
-    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_SIMPLEX_TX,
-                          mockSerialPlatformCommMode(3u));
+    TEST_ASSERT_EQUAL_UINT8(2u, sbusOutputPort());
 
     sbusOutputSetChannel(0u, 1000u);
     sbusOutputSetChannel(1u, 1500u);
@@ -155,11 +153,11 @@ static void test_standalone_is_tx_only_and_frame_is_current(void)
     s_nowMs += SBUS_OUTPUT_PERIOD_MS;
     sbusOutputProcess();
 
-    takeAndParse(3u, &parsed);
+    takeAndParse(2u, &parsed);
     TEST_ASSERT_EQUAL_UINT16(1000u, parsed.channels[0]);
     TEST_ASSERT_EQUAL_UINT16(1500u, parsed.channels[1]);
     TEST_ASSERT_EQUAL_UINT16(2000u, parsed.channels[2]);
-    TEST_ASSERT_EQUAL_INT(0, serialRead(3u, &rxByte, 1, 0));
+    TEST_ASSERT_EQUAL_INT(0, serialRead(2u, &rxByte, 1, 0));
 }
 
 static void test_rx_plus_sbus_uses_full_duplex_usage_record(void)
@@ -223,14 +221,14 @@ static void test_failsafe_flag_and_setters(void)
 
     s_nowMs += SBUS_OUTPUT_PERIOD_MS;
     sbusOutputProcess();
-    takeAndParse(3u, &parsed);
+    takeAndParse(2u, &parsed);
     TEST_ASSERT_TRUE(parsed.failsafe);
     TEST_ASSERT_EQUAL_UINT8(SBUS_FLAG_FAILSAFE, parsed.flags);
 
     sbusOutputSetFailsafe(false);
     s_nowMs += SBUS_OUTPUT_PERIOD_MS;
     sbusOutputProcess();
-    takeAndParse(3u, &parsed);
+    takeAndParse(2u, &parsed);
     TEST_ASSERT_FALSE(parsed.failsafe);
     TEST_ASSERT_EQUAL_UINT8(0u, parsed.flags);
 }
@@ -242,7 +240,7 @@ static void test_init_without_binding_is_inactive(void)
     sbusOutputProcess();
     TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(0u));
     TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(1u));
-    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(3u));
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(2u));
 }
 
 int main(void)

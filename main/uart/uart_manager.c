@@ -200,13 +200,9 @@ bool uartInit(void)
     }
 
     for (uint8_t port = 0; port < UART_PORT_COUNT; ++port) {
-#if !TARGET_PORT2_ENABLE
+#if !(defined(TARGET_LP_UART) && TARGET_LP_UART) && \
+    !(defined(TARGET_PORT2_ENABLE) && TARGET_PORT2_ENABLE)
         if (port == 2U) {
-            continue;
-        }
-#endif
-#if !TARGET_LP_UART
-        if (port == UART_PORT_LP) {
             continue;
         }
 #endif
@@ -323,25 +319,6 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
         s_port1Init = ok;
         break;
 #endif
-#if TARGET_PORT2_ENABLE
-    case 2:
-        if (s_port2Init) { *handle = 2; return true; }
-        pinTx = planUartPin(2u, true, TARGET_PORT2_TX);
-        pinRx = planUartPin(2u, false, TARGET_PORT2_RX);
-        if (commMode == SERIAL_COMM_SIMPLEX_TX) {
-            pinRx = -1;
-        } else if (commMode == SERIAL_COMM_SIMPLEX_RX) {
-            pinTx = -1;
-        }
-        ok = initUartPort(2, baud != 0u ? baud : TARGET_PORT2_BAUD,
-                          pinTx < 0 ? UART_PIN_NO_CHANGE : pinTx,
-                          pinRx < 0 ? UART_PIN_NO_CHANGE : pinRx,
-                          TARGET_PORT2_RX_BUF, TARGET_PORT2_TX_BUF,
-                          portIsIbus(identifier), *frame, rxInvert,
-                          txInvert);
-        s_port2Init = ok;
-        break;
-#endif
 #if TARGET_LP_UART
     case UART_PORT_LP: {
         int fallbackTx = -1;
@@ -362,6 +339,24 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
                            portIsIbus(identifier));
         break;
     }
+#elif TARGET_PORT2_ENABLE
+    case 2:
+        if (s_port2Init) { *handle = 2; return true; }
+        pinTx = planUartPin(2u, true, TARGET_PORT2_TX);
+        pinRx = planUartPin(2u, false, TARGET_PORT2_RX);
+        if (commMode == SERIAL_COMM_SIMPLEX_TX) {
+            pinRx = -1;
+        } else if (commMode == SERIAL_COMM_SIMPLEX_RX) {
+            pinTx = -1;
+        }
+        ok = initUartPort(2, baud != 0u ? baud : TARGET_PORT2_BAUD,
+                          pinTx < 0 ? UART_PIN_NO_CHANGE : pinTx,
+                          pinRx < 0 ? UART_PIN_NO_CHANGE : pinRx,
+                          TARGET_PORT2_RX_BUF, TARGET_PORT2_TX_BUF,
+                          portIsIbus(identifier), *frame, rxInvert,
+                          txInvert);
+        s_port2Init = ok;
+        break;
 #endif
     default:
         return false;
@@ -394,17 +389,16 @@ void serialPlatformClose(uint8_t identifier, int handle)
         if (s_port1Init) { uart_driver_delete(UART_NUM_1); s_port1Init = false; }
         break;
 #endif
-#if TARGET_PORT2_ENABLE
+#if TARGET_LP_UART
+    case UART_PORT_LP:
+        lpUartDeinit();
+        break;
+#elif TARGET_PORT2_ENABLE
     case 2:
         if (s_port2Init) {
             uart_driver_delete((uart_port_t)2);
             s_port2Init = false;
         }
-        break;
-#endif
-#if TARGET_LP_UART
-    case UART_PORT_LP:
-        lpUartDeinit();
         break;
 #endif
     default:
@@ -485,7 +479,7 @@ int serialPlatformRead(uint8_t identifier, int handle, uint8_t *buf,
         return lpUartRead(buf, maxLen, timeoutMs);
     }
 #endif
-    if (identifier > 2) {
+    if (identifier >= UART_PORT_COUNT) {
         return 0;
     }
     if (identifier == 1 && !s_port1Init) {
@@ -603,92 +597,6 @@ int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
         return 0;
     }
     return len;
-}
-
-bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
-                              uint32_t timeoutMs)
-{
-    (void)handle;
-
-    if (identifier == SERIAL_PORT_USB) {
-        return true;
-    }
-    if (identifier == SERIAL_PORT_BLE) {
-#ifdef CONFIG_BT_ENABLED
-        return halBleWaitTxDone(timeoutMs);
-#else
-        return false;
-#endif
-    }
-#if TARGET_LP_UART
-    if (identifier == UART_PORT_LP) {
-        return lpUartWaitTxDone(timeoutMs);
-    }
-#endif
-    if (identifier > 2) {
-        return false;
-    }
-    if (identifier == 1 && !s_port1Init) {
-        return false;
-    }
-    if (identifier == 2 && !s_port2Init) {
-        return false;
-    }
-    return uart_wait_tx_done((uart_port_t)identifier,
-                             pdMS_TO_TICKS(timeoutMs)) == ESP_OK;
-}
-
-void serialPlatformRxPause(uint8_t identifier, int handle)
-{
-    (void)handle;
-
-    if (identifier == SERIAL_PORT_USB || identifier == SERIAL_PORT_BLE) {
-        return;
-    }
-#if TARGET_LP_UART
-    if (identifier == UART_PORT_LP) {
-        return;
-    }
-#endif
-    if (identifier > 2) {
-        return;
-    }
-    if (identifier == 1 && !s_port1Init) {
-        return;
-    }
-    if (identifier == 2 && !s_port2Init) {
-        return;
-    }
-    (void)uart_disable_rx_intr((uart_port_t)identifier);
-}
-
-void serialPlatformRxResume(uint8_t identifier, int handle)
-{
-    (void)handle;
-
-    if (identifier == SERIAL_PORT_USB || identifier == SERIAL_PORT_BLE) {
-        return;
-    }
-#if TARGET_LP_UART
-    if (identifier == UART_PORT_LP) {
-        uint8_t discard[32];
-
-        while (lpUartRead(discard, (int)sizeof(discard), 0) > 0) {
-        }
-        return;
-    }
-#endif
-    if (identifier > 2) {
-        return;
-    }
-    if (identifier == 1 && !s_port1Init) {
-        return;
-    }
-    if (identifier == 2 && !s_port2Init) {
-        return;
-    }
-    (void)uart_flush_input((uart_port_t)identifier);
-    (void)uart_enable_rx_intr((uart_port_t)identifier);
 }
 
 void uartDeinit(void)
@@ -832,13 +740,9 @@ bool uartInit(void)
     }
 
     for (uint8_t port = 0; port < UART_PORT_COUNT; ++port) {
-#if !TARGET_PORT2_ENABLE
+#if !(defined(TARGET_LP_UART) && TARGET_LP_UART) && \
+    !(defined(TARGET_PORT2_ENABLE) && TARGET_PORT2_ENABLE)
         if (port == 2U) {
-            continue;
-        }
-#endif
-#if !TARGET_LP_UART
-        if (port == UART_PORT_LP) {
             continue;
         }
 #endif
@@ -1050,44 +954,6 @@ int serialPlatformTryWrite(uint8_t identifier, int handle, const uint8_t *data,
      * is no STM32 target selector, so HIL writes are dropped rather than
      * blocking. */
     return 0;
-}
-
-bool serialPlatformWaitTxDone(uint8_t identifier, int handle,
-                              uint32_t timeoutMs)
-{
-    (void)handle;
-
-    if (identifier == SERIAL_PORT_BLE) {
-#ifdef CONFIG_BT_ENABLED
-        return halBleWaitTxDone(timeoutMs);
-#else
-        return false;
-#endif
-    }
-    (void)timeoutMs;
-
-    /* halUartWrite() already blocks until the transmission-complete flag. */
-    if (identifier == 0) {
-        return s_port0Init;
-    }
-#if TARGET_PORT1_ENABLE
-    if (identifier == 1) {
-        return s_port1Init;
-    }
-#endif
-    return false;
-}
-
-void serialPlatformRxPause(uint8_t identifier, int handle)
-{
-    (void)identifier;
-    (void)handle;
-}
-
-void serialPlatformRxResume(uint8_t identifier, int handle)
-{
-    (void)identifier;
-    (void)handle;
 }
 
 void uartDeinit(void)

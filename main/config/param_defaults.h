@@ -36,5 +36,15 @@ typedef struct {
 #define PARAM_RX_MIN_USEC_DEFAULT_US   885
 #define PARAM_RX_MAX_USEC_DEFAULT_US   2115
 
+/*
+ * iNav 8.0 PG_REVERSIBLE_MOTORS_CONFIG and PG_RC_CONTROLS_CONFIG defaults
+ * (fc/settings.yaml:1429-1449, :1937-1942).  C1 owns the live values; the
+ * mixer and RC arming predicate consume them.
+ */
+#define PARAM_3D_DEADBAND_LOW_DEFAULT_US   1406
+#define PARAM_3D_DEADBAND_HIGH_DEFAULT_US  1514
+#define PARAM_3D_NEUTRAL_DEFAULT_US        1460
+#define PARAM_3D_DEADBAND_THROTTLE_DEFAULT_US 50
+
 extern const paramDefault_t g_paramDefaults[];
 extern const int g_paramDefaultCount;

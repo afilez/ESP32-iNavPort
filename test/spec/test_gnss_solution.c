@@ -124,6 +124,36 @@ static void test_validity_requires_3d_fix_and_min_sats(void)
     TEST_ASSERT_FALSE(out.validEPE);
 }
 
+static void test_live_min_sats_setting_applies_without_param_lookup(void)
+{
+    gnssFix_t fix = seedFix(7U);
+    gnssFix_t out;
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("gps_min_sats", 8, &applied));
+    TEST_ASSERT_EQUAL_INT32(8, applied);
+    paramFindIndexReset();
+    publishFix(&fix);
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+    TEST_ASSERT_TRUE(gnssGetFix(&out));
+    TEST_ASSERT_FALSE(out.valid);
+
+    TEST_ASSERT_TRUE(paramSet("gps_min_sats", 7, &applied));
+    TEST_ASSERT_EQUAL_INT32(7, applied);
+    paramFindIndexReset();
+    publishFix(&fix);
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+    TEST_ASSERT_TRUE(gnssGetFix(&out));
+    TEST_ASSERT_TRUE(out.valid);
+
+    fakeClockReset(3000U);
+    paramFindIndexReset();
+    gnssSolutionTick();
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+    TEST_ASSERT_TRUE(paramGet("gps_min_sats", &applied));
+    TEST_ASSERT_EQUAL_INT32(7, applied);
+}
+
 /* Acceptance: iNav gps.c:528-536 clears SENSOR_GPS until GPS_BOOT_DELAY
  * (3000 ms).  The solution must not report communication before then, and the
  * boot baseline stays the fixed platformMillis() epoch, not reset time. */
@@ -396,5 +426,6 @@ int main(void)
     RUN_TEST(test_hil_entry_without_sample_preserves_real);
     RUN_TEST(test_hil_no_fix_does_not_expose_real_position);
     RUN_TEST(test_hil_reset_invalidates_and_real_source_resumes);
+    RUN_TEST(test_live_min_sats_setting_applies_without_param_lookup);
     return UNITY_END();
 }

@@ -52,6 +52,11 @@ void safehomeBindParams(void)
     (void)paramBind("safehome_max_distance", &s_safehomeCfg.maxDistanceCm);
 }
 
+uint16_t safehomeMinRthDistanceCm(void)
+{
+    return s_safehomeCfg.minRthDistanceCm;
+}
+
 void safehomeReset(void)
 {
     safehomeBindParams();

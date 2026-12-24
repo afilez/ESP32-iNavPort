@@ -91,6 +91,9 @@
 #elif defined(TARGET_PORT2_ENABLE) && TARGET_PORT2_ENABLE
 #define PORT_CFG_PORT2_FUNCTION PORT_FUNCTION_GNSS
 #define PORT_CFG_PORT2_IS_SERIAL_RX 0
+#elif defined(TARGET_LP_UART) && TARGET_LP_UART && PORT_CFG_LP_DEFAULT_MSP
+#define PORT_CFG_PORT2_FUNCTION PORT_FUNCTION_MSP
+#define PORT_CFG_PORT2_IS_SERIAL_RX 0
 #else
 #define PORT_CFG_PORT2_FUNCTION PORT_FUNCTION_NONE
 #define PORT_CFG_PORT2_IS_SERIAL_RX 0
@@ -110,21 +113,10 @@
 #endif
 
 /*
- * Logical port 3 is the LP UART.  PORT_CFG_LP_DEFAULT_MSP is only the factory
- * default binding (MSP function; passive airspeed may arrive on any runtime MSP
- * port).  Runtime configuration may assign any supported function to the port
- * after boot.
+ * Runtime port 2 is the target's third UART (LP UART on C6, third HP UART on
+ * S3).  PORT_CFG_LP_DEFAULT_MSP only controls the C6 LP factory default;
+ * passive airspeed may arrive on any runtime MSP port.
  */
-#if PORT_CFG_LP_DEFAULT_MSP
-#define PORT_CFG_PORT3_FUNCTION PORT_FUNCTION_MSP
-#define PORT_CFG_PORT3_BAUD TARGET_LP_UART_BAUD
-#else
-#define PORT_CFG_PORT3_FUNCTION PORT_FUNCTION_NONE
-#define PORT_CFG_PORT3_BAUD 0
-#endif
-
-#define PORT_CFG_PORT3_PROVIDER PORT_PROVIDER_CRSF
-#define PORT_CFG_PORT3_PROVIDER_IS_IBUS 0
 
 /*
  * HP and LP UARTs both expose RX/TX line inversion on ESP32-C6; the HP UARTs
@@ -175,7 +167,9 @@
 #define PORT_CFG_PORT1_BAUD 0
 #endif
 
-#if defined(TARGET_PORT2_ENABLE) && TARGET_PORT2_ENABLE
+#if defined(TARGET_LP_UART) && TARGET_LP_UART && PORT_CFG_LP_DEFAULT_MSP
+#define PORT_CFG_PORT2_BAUD TARGET_LP_UART_BAUD
+#elif defined(TARGET_PORT2_ENABLE) && TARGET_PORT2_ENABLE
 #define PORT_CFG_PORT2_BAUD TARGET_PORT2_BAUD
 #else
 #define PORT_CFG_PORT2_BAUD 0

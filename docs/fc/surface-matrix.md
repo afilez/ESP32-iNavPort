@@ -48,6 +48,6 @@ after `save` + reboot (see `msp-conformance.md` 19.3).
 
 ## Persistence
 
-`STORAGE_VERSION 34`, PG 12 = 78 bytes.  Only the current format is accepted;
+`STORAGE_VERSION 35`, PG 12 = 78 bytes.  Only the current format is accepted;
 older blobs are rejected wholesale.  Configuration recovery is a Configurator
 re-import, not a storage migration.

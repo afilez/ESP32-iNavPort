@@ -50,6 +50,8 @@ typedef enum {
     AIRMODE_ACTIVE          = (1 << 15),
     AIRPLANE                = (1 << 17),
     MULTIROTOR              = (1 << 18),
+    /* iNav 8.0 fc/runtime_config.h:143; one-shot arming forward request. */
+    SET_REVERSIBLE_MOTORS_FORWARD = (1 << 23),
     ANTI_WINDUP_DEACTIVATED = (1 << 25),
     LANDING_DETECTED        = (1 << 26),
 } stateFlags_t;

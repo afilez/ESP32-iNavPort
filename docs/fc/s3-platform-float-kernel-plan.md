@@ -225,25 +225,27 @@ bringup 的 `app_main` 最小路径：`platformInit` → console → `storageIni
 面向 PCB 器件面，USB 口在上方，数字侧在左方，针序自上而下。C6 为 10P、
 S3 为 9P。两平台都只有 3 个 UART，全部按双工占用 6P；协议不写进布局，任何
 端口都可以在运行时绑成接收机、遥测或传感器链。针位分组按
-**UART0 → UART1 → I2C → UART2/LP UART → 高索引 PWM** 排列，便于记忆。
+**UART0 → UART1 → I2C → 第三个 UART（LP UART / 第三个 HP UART）→ 高索引 PWM** 排列，便于记忆。
+
+C6 实际绑定：GPIO7 不具备 ADC 能力，因此第 3/4 针（GPIO0/1）用于 ADC1_CH0/CH1，第 9/10 针（GPIO6/7）用于 UART1 TX/RX；GPIO0/1/6/7 同时保留为默认 PWM 候选。S3 保持 UART1=GPIO1/2、GPIO7=高索引 PWM。
 
 I2C 固定占第 5、6P，不再落在第 7、8P：C6 的 LP UART 只能走 GPIO4/GPIO5
 （LP IO MUX pad），而 GPIO4/5 正是第 7、8 针，若把 I2C 放在那里，LP UART
-就没有合法引脚。交换后 I2C 走 GPIO2/3（普通 GPIO 矩阵脚），LP/UART2 落在
+就没有合法引脚。交换后 I2C 走 GPIO2/3（普通 GPIO 矩阵脚），第三个 UART 落在
 GPIO4/5，两者都能成立。
 
 | 针位 | C6 (10P) | S3 (9P) |
 |---|---|---|
 | 1 | UART0 TX | UART0 TX |
 | 2 | UART0 RX | UART0 RX |
-| 3 | UART1 TX | UART1 TX |
-| 4 | UART1 RX | UART1 RX |
+| 3 | ADC1_CH0 | UART1 TX |
+| 4 | ADC1_CH1 | UART1 RX |
 | 5 | I2C SCL | I2C SCL |
 | 6 | I2C SDA | I2C SDA |
-| 7 | LP UART TX | UART2 TX |
-| 8 | LP UART RX | UART2 RX |
-| 9 | 高索引 PWM | 高索引 PWM |
-| 10 | 未分配 | —（9P 结束） |
+| 7 | LP UART RX | 第三个 HP UART TX |
+| 8 | LP UART TX | 第三个 HP UART RX |
+| 9 | UART1 TX | 高索引 PWM |
+| 10 | UART1 RX | —（9P 结束） |
 
 板上 GPIO 是固定的，因此针位到 GPIO 的映射也固定（C6 左列 GPIO0..7，
 S3 左列 GPIO1..7）：
@@ -260,6 +262,8 @@ S3 左列 GPIO1..7）：
 | 8 | 5 | 6 |
 | 9 | 6 | 7 |
 | 10 | 7 | — |
+
+C6 的 GPIO0/1 为 ADC1 输入（同时保留默认 PWM 候选）；GPIO7 不具备 ADC 能力，因此 UART1 使用 GPIO6/7（同时保留默认 PWM 候选，活动时让位）。S3 保持 UART1=GPIO1/2、GPIO7=高索引 PWM。
 
 S3 的 `TX`/`RX` 丝印脚就是 UART0 的 IOMUX 默认焊盘：ESP32-S3 上 U0TXD =
 GPIO43、U0RXD = GPIO44
@@ -285,32 +289,32 @@ strapping 与 PSRAM 相关信号，未核对前不得分配。
 
 能力差异必须写进绑定校验，不能因为“用途等同”就当成同一能力：
 
-| 项 | C6 LP UART | S3 UART2 |
+| 项 | C6 LP UART | S3 第三个 HP UART |
 |---|---|---|
-| 类别 | LP 外设，`LP_UART_NUM_0` | HP 外设，`UART_NUM_2` |
+| 类别 | LP 外设，`LP_UART_NUM_0` | HP 外设，第三 HP UART |
 | 平台协处理器 | LP core + LP UART | 有 ULP-RISC-V，**无 LP UART** |
 | FIFO | 16 B | 128 B |
 | 引脚 | 限定 LP IO MUX pad（C6 为 GPIO4/5） | 任意 GPIO 矩阵 |
-| 项目逻辑端口 | 3 | 2 |
+| 项目虚拟端口 | 2 | 2 |
 | 高速协议 | 需实测；不应默认绑 420000 CRSF | 可绑 420000 CRSF |
 
 事实依据：`SOC_UART_HP_NUM` 在 C6 为 2、在 S3 为 3（已用两平台工具链预处理
 与 `#error` 探针实机核对）；C6 的 `UART_NUM_2` 枚举不参与编译，LP UART 的
-编号是 `LP_UART_NUM_0`（值为 2）。项目把 LP 作为逻辑端口 3。
+编号是 `LP_UART_NUM_0`（值为 2）。项目把 C6 LP UART 作为虚拟端口 2。
 
 资源规则：
 
 - 第 5、6 针固定 I2C，不随任一 UART 的单/双工状态变化。
-- 第 9 针固定为**高编号 PWM 索引**（输出层最后几路），不得占用低编号主输出。
+- C6 的第 9、10 针（GPIO6/GPIO7）为 UART1 TX/RX 并保留默认 PWM 候选；S3 第 9 针固定为**高编号 PWM 索引**（输出层最后几路），不得占用低编号主输出。
 - C6 的第 7、8 针（GPIO4/5）改为 LP UART 双工后，原先占用 GPIO5 的 PWM
   必须重排到其他引脚；不得同时把 GPIO5 配成 LP UART RX 和 PWM。
 - `TARGET_LP_UART`：C6 保持 1；S3 为 0（无 LP UART 外设）。
-- C6 的 `TARGET_PORT2_ENABLE` 保持 0（HP UART2 不存在）；第三个 UART 由
-  LP 驱动路径管理。S3 的 `TARGET_PORT2_ENABLE=1`，绑定 UART2。
+- C6 的 `TARGET_PORT2_ENABLE` 保持 0（C6 没有第三个 HP UART）；虚拟端口 2 由
+  LP 驱动路径管理。S3 的 `TARGET_PORT2_ENABLE=1`，虚拟端口 2 绑定第三个 HP UART。
 - 运行时绑定的能力校验必须拒绝“把高速协议绑到 C6 LP UART”的组合，除非
   台架实测通过。
 
-`TARGET_MSP_PORT`：C6 仍为 -1（MSP 走 LP 端口 3）；S3 取 2（UART2）。
+`TARGET_MSP_PORT`：C6 仍为 -1（MSP 走虚拟端口 2 / LP UART）；S3 取 2（虚拟端口 2 / 第三个 HP UART）。
 这一差异只影响 `target_config.h` 的两个分支，`uart_manager` 与协议层不变。
 
 C6 的 GPIO 映射沿用 `docs/hardware_design.md` 与
@@ -319,35 +323,37 @@ C6 的 GPIO 映射沿用 `docs/hardware_design.md` 与
 
 ### 3.3.3 PWM 引脚预算
 
-右列 10P 去掉三根电源（5V/GND/3.3V），再去掉固定的状态 LED（GPIO15）与
-WS2812（GPIO8），固定可作 PWM 的是 **GPIO20 / 19 / 18 / 14 / 9，共 5 个槽**，
-按低索引主输出使用。左列第 9、10 针（GPIO6 / GPIO7）作**高索引槽**，共
-2 个。
+右列 10P 去掉三根电源（5V/GND/3.3V）后，固定可作 PWM 的是
+**GPIO20 / 19 / 18 / 14 / 9，共 5 个槽**，按低索引主输出使用。左侧 GPIO0/1
+同时是 ADC1 输入与默认 PWM 候选，GPIO6/7 同时是 UART1 与默认 PWM 候选；
+ADC 或 UART1 活动时对应的 PWM 槽让位。GPIO15（状态 LED）与 GPIO8（WS2812）
+不在当前 PWM 候选集中。
 
 **槽池是容量，不是输出数。** 实际驱动的输出数 = 电机混控规则数（`mmix`）+
 舵机混控规则数（`smix`），再截断到槽池；混控只用其中一部分时，剩余槽不输出
 （保持安全电平）。`rcOutputCount()` 返回的是这个混控结果，不是槽数。
 
-| 条件 | 槽池容量 | 增减 |
+| 条件 | 可用 PWM 槽 | 说明 |
 |---|---|---|
-| 默认：LED + 灯带 + LP 双工 | **7** | 右 5 + 左 2 |
-| 禁用状态 LED 与灯带 | **9** | + GPIO15 + GPIO8 |
-| 再叠加 MSP 单工（默认不请求 LP TX 焊盘，焊盘留在 PWM 池） | **10** | + LP TX 焊盘 |
+| 默认（ADC 与 UART1 均活动） | **5** | 右 5 槽 GPIO20/19/18/14/9；GPIO0/1/6/7 让位 |
+| ADC 关闭，UART1 活动 | **7** | + GPIO0/1 |
+| UART1 关闭，ADC 活动 | **7** | + GPIO6/7 |
+| ADC 与 UART1 均关闭 | **9** | 全部 9 个默认候选槽 |
 
 约束（互斥关系，绑定校验必须拒绝同时占用）：
 
-- GPIO15 作 PWM 时不再驱动状态 LED；GPIO8 作 PWM 时不再驱动 WS2812。
 - LP TX 焊盘作 PWM 要求 LP UART 默认不请求 TX（`TARGET_LP_UART_TX_ENABLE = 0`）；
   `TARGET_LP_UART_TX` 只表达能力，`-1` 仅表示板级无此焊盘或不可配置，不表示该引脚归 PWM。
-- 左侧 GPIO6/7 只作高索引 PWM，不得占用低编号主输出；低索引固定来自右列。
-- 7 个槽是默认上限，9/10 个属于“关闭指示”与“单工”取舍后的扩展，不是默认配置；
-  真正的输出路数始终由混控决定，槽池只回答“最多能接几路”。
+- GPIO0/1 作 ADC 输入时不再作为 PWM 输出；关闭 ADC 后恢复为 PWM 候选。
+- GPIO6/7 作 UART1 时不再作为 PWM 输出；关闭 UART1 后恢复为 PWM 候选。
+- 9 个槽是当前候选上限；真正的输出路数始终由混控决定，槽池只回答“最多能接几路”。
 
-代码侧影响：默认 7 路需要把 `TARGET_OUTPUT_SLOT_COUNT` 从 5 扩到 7，
-槽表为 `GPIO20/19/18/14/9`（低索引，含电机）+ `GPIO6/7`（高索引）；扩到
-9/10 时再按上表追加 `GPIO15/8/4`，并同时取消对应的 LED/灯带绑定。
+代码侧影响：当前 `TARGET_OUTPUT_SLOT_COUNT` 为 9，槽表为
+`GPIO20/19/18/14/9/0/1/6/7`（`TARGET_PWM_CHANNEL_MAP` 为
+`{1,2,3,4,6,7,8,9,10}`）；ADC 与 UART1 的运行时请求按 `pin_plan` 优先级
+让对应槽为 `-1`，关闭后恢复。
 
-C6 第 10P 与另一面 PWM 未分配，暂不定义。
+另一面 PWM 暂不定义。
 
 ### 3.4 sdkconfig
 
@@ -587,7 +593,7 @@ P0.1 是硬门槛：平台层未跑通前不引入任何 float 文件，也不�
 方案阶段不预设 GPIO 与未分配引脚：
 
 1. S3 的 GPIO 编号：按 3.3.2 布局在 `target_config.h` 落表时确认。
-2. C6 第 10P、另一面 PWM：未分配，需要时再定义。
+2. 另一面 PWM：未分配，需要时再定义。
 3. 控制任务 pin 核；优化级别已于 2026-11-18 切到 `-O2`，P2/P3 只决定是否进一步调整。
 4. C6 acceptance gate：以 `docs/fc/acceptance.yaml` 为准。
 

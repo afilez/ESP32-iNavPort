@@ -243,6 +243,32 @@ static void test_prerequisite_gates(void)
     TEST_ASSERT_TRUE(canEstimateGPSFix());
 }
 
+static void test_live_settings_apply_without_param_lookup(void)
+{
+    gnssFix_t measured;
+    gnssFix_t estimate;
+    int32_t applied = 0;
+
+    enableAllPrerequisites();
+    measured = primeEstimator(480001000, 110000000);
+    TEST_ASSERT_TRUE(paramSet("gps_min_sats", 9, &applied));
+    TEST_ASSERT_EQUAL_INT32(9, applied);
+    fakeClockAdvanceMs(1000U);
+    estimate = noFixFrom(&measured);
+
+    paramFindIndexReset();
+    TEST_ASSERT_TRUE(canEstimateGPSFix());
+    TEST_ASSERT_TRUE(updateEstimatedGPSFix(&estimate, fakeClockNowMs()));
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+    TEST_ASSERT_EQUAL_UINT8(99U, estimate.satellites);
+
+    TEST_ASSERT_TRUE(paramSet("inav_allow_gps_fix_estimation", 0, &applied));
+    TEST_ASSERT_EQUAL_INT32(0, applied);
+    paramFindIndexReset();
+    TEST_ASSERT_FALSE(canEstimateGPSFix());
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+}
+
 static void test_measured_fix_passes_through(void)
 {
     gnssFix_t measured;
@@ -429,6 +455,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_prerequisite_gates);
+    RUN_TEST(test_live_settings_apply_without_param_lookup);
     RUN_TEST(test_measured_fix_passes_through);
     RUN_TEST(test_timeout_estimate_sentinel_fields);
     RUN_TEST(test_airspeed_uses_reference_when_bridge_is_invalid);

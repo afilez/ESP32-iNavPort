@@ -136,6 +136,8 @@ controlRateConfig_t controlRateProfiles[MAX_CONTROL_RATE_PROFILE_COUNT];
 adjustmentRange_t adjustmentRanges[MAX_ADJUSTMENT_RANGE_COUNT];
 /* MSP_RX_MAP writes rxInputConfig.channelMap directly (pg.c is not linked). */
 rxInputConfig_t rxInputConfig;
+rcControlsConfig_t rcControlsConfig;
+reversibleMotorsConfig_t reversibleMotorsConfig;
 
 /*
  * Factory values for the rate-profile double, mirroring config/pg.c
@@ -662,6 +664,17 @@ uint8_t mspFcSnapshotMotors(uint16_t *pulseUs)
  */
 void pgResetAll(void)
 {
+    (void)paramBind("3d_deadband_low", &reversibleMotorsConfig.deadband_low);
+    (void)paramBind("3d_deadband_high", &reversibleMotorsConfig.deadband_high);
+    (void)paramBind("3d_neutral", &reversibleMotorsConfig.neutral);
+    (void)paramBind("3d_deadband_throttle",
+                    &rcControlsConfig.mid_throttle_deadband);
+    rcControlsConfig.deadband = 2;
+    rcControlsConfig.yaw_deadband = 2;
+    rcControlsConfig.pos_hold_deadband = 10;
+    rcControlsConfig.alt_hold_deadband = 50;
+    rcControlsConfig.airmodeHandlingType = AIRMODE_STICK_CENTER;
+    rcControlsConfig.airmodeThrottleThreshold = 1150u;
 }
 
 bool storageSaveForce(void)

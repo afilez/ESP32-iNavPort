@@ -85,7 +85,7 @@ channel 4.
 | Parameter | Type | Min | Max | Resolution | Clamp / out-of-range behaviour |
 |---|---|---|---|---|---|
 | `rxConfig_t.provider` | `rxProvider_e` | `RX_PROVIDER_CRSF` (1) | `RX_PROVIDER_SBUS` (3) | 1 enum value | `RX_PROVIDER_NONE` and any value outside the enum are rejected by `rxApplyConfig()`; the compiled TARGET binding is installed and the call returns false |
-| `rxConfig_t.uartPort` | `uint8_t` physical UART id | 0 | 3 | 1 port | ids 0..3 are accepted at config time (2 is the absent HP UART2, 3 is the LP UART); only `>= PORT_CONFIG_PORT_COUNT` is rejected. Whether the port can open and carry the provider stream is decided by the runtime open result |
+| `rxConfig_t.uartPort` | `uint8_t` virtual UART port | 0 | 2 | 1 port | virtual ids 0..2 are accepted (0/1 = first/second UART, 2 = target third UART: LP UART on C6); only `>= PORT_CONFIG_PORT_COUNT` is rejected. Whether the port can open and carry the provider stream is decided by the runtime open result |
 | `rxConfig_t.invertRx` | `bool` | false | true | 1 | `true` with `RX_PROVIDER_SBUS` is rejected when the resolved port reports `invertSupported == false`; `true` with CRSF or IBUS is accepted and ignored |
 | `channelCount` | `uint8_t` channels | 0 | 16 | 1 channel | every provider publishes 16 after a successful init; with no driver selected the count stays 0. IBUS is clamped to 16 (`count == 0` from the slave defaults to 16, a larger count is clamped). An index `>= channelCount` reads as 0 |
 | channel value | `uint16_t` us | 1000 | 2000 | 1 us | values below 1000 read as 1000, values above 2000 read as 2000; `rc_output` therefore never sees a pulse outside 1000..2000 us |
@@ -110,9 +110,9 @@ IBUS request at runtime, and the same holds for CRSF and SBUS.
 | Input | Result |
 |---|---|
 | `NULL` view | compiled TARGET binding is installed; returns true |
-| CRSF, IBUS or SBUS on any valid physical UART id 0..3 | provider selected; returns true. Acceptance is provider-independent; runtime open decides availability |
+| CRSF, IBUS or SBUS on any valid virtual UART id 0..2 | provider selected; returns true. Acceptance is provider-independent; runtime open decides availability |
 | unknown provider enum | rejected, previous view kept, returns false |
-| UART id `>= PORT_CONFIG_PORT_COUNT` | rejected, previous view kept, returns false |
+| virtual UART id `>= PORT_CONFIG_PORT_COUNT` (0..2 valid) | rejected, previous view kept, returns false |
 | SBUS with `invertRx == true` | rejected, previous view kept, returns false |
 | `receiver2Type != 0` and a second `FUNCTION_RX_SERIAL` port | back-up instance added; returns true |
 | `receiver2Type != 0` but only one RX port | single-RX behaviour; returns true |
@@ -283,11 +283,11 @@ Failing-input cases that must be rejected or must leave the previous snapshot:
 - unknown provider enum (`PORT_PROVIDER_COUNT`) rejected by `rxApplyConfig()`,
   return false, compiled binding restored.
 - `uartPort >= PORT_CONFIG_PORT_COUNT` rejected by `rxApplyConfig()`, return
-  false. A valid LP UART id (3) is accepted; only the runtime open result
-  decides whether it can carry the stream.
-- physical UART1 (port 0) idle and physical UART2 (port 1) set to
+  false. Virtual port 2 (LP UART on C6) is accepted; only the runtime open
+  result decides whether it can carry the stream.
+- virtual port 0 (UART0) idle and virtual port 1 (UART1) set to
   `PORT_FUNCTION_SERIAL_RX`: `rxApplyConfig()` succeeds and `rxInit()` opens
-  port 1, not port 0.
+  virtual port 1, not virtual port 0.
 - SBUS with `invertRx == true` rejected by `rxApplyConfig()`, return false.
 - SBUS bad header: a byte that is not `0x0F` at frame start is discarded and
   does not start a frame; the decoder resynchronises on the next `0x0F`.
@@ -317,7 +317,7 @@ indirectly by the leading-noise test.
 - `test_rx`, `test_rx_sbus` and `test_rx_ibus` pass on the host.
 - `rxApplyConfig()` rejection of an unknown provider, of an out-of-range
   `uartPort` and of an SBUS inversion request is visible in the host tests and
-  in the `fcLogPrintf()` line. LP UART port 3 is accepted and opens in the
+  in the `fcLogPrintf()` line. Virtual port 2 (LP UART on C6) is accepted and opens in the
   host mock at the provider baud, which proves configuration acceptance is
   independent of runtime throughput capability.
 - A CRSF 0x16 frame with 172/1811/991 raw values yields 1000/2000/1500 us;
@@ -340,7 +340,7 @@ indirectly by the leading-noise test.
 |---|---|---|
 | 1 | Add an invert capability to `hal_uart_config_t` so SBUS no longer needs an external inverter | not in V0 |
 | 2 | IBUS has no protocol link-quality metric; synthesize one from frame timing if needed | V1 |
-| 3 | Can the LP UART (port 3) sustain a given SBUS/CRSF stream once accepted as a runtime serial receiver | runtime open/throughput decides, no config ban |
+| 3 | Can the LP UART (virtual port 2) sustain a given SBUS/CRSF stream once accepted as a runtime serial receiver | runtime open/throughput decides, no config ban |
 | 4 | Should `auxChannelIndex > 11` be an error rather than a silent 0 read | silent 0 |
 | 5 | Should a receiver-invalid snapshot also zero `linkQuality`, or keep the last value | keep last value |
 
@@ -371,11 +371,8 @@ stub. `receiver_type` gates the primary serial instance exactly as iNav's
 second instance as before. This keeps the parameter, storage and port-config
 owners untouched.
 
-Remaining integration limitation (port/row table, not the duplicate rule):
 `duplicateIsAllowed()` in `port_config.c` allows repeated
-`PORT_FUNCTION_SERIAL_RX`, so two `SERIAL_RX` ports pass validation. What still
-limits a second receiver is the port/row table: UART2 has no serial row
-(`serialPortToRow(2)` returns `-1`), so it cannot be bound at all, and the LP
-UART row exists in the table but S3 has no LP UART peripheral. The two-instance
-path is therefore usable on `FC_C6_GY87` (UART0/UART1/LP UART rows) but not on a
-target that would have to reach UART2. r73 does not claim the S3 UART2 path.
+`PORT_FUNCTION_SERIAL_RX`, so two `SERIAL_RX` requests on distinct virtual
+ports pass validation. All three virtual runtime ports have serialConfig rows:
+0/1 are the two HP UARTs, and 2 is the target third UART (LP UART on C6, third
+HP UART on S3).

@@ -173,6 +173,8 @@ controlRateConfig_t controlRateProfiles[MAX_CONTROL_RATE_PROFILE_COUNT];
 adjustmentRange_t adjustmentRanges[MAX_ADJUSTMENT_RANGE_COUNT];
 /* MSP_RX_MAP writes rxInputConfig.channelMap directly (pg.c is not linked). */
 rxInputConfig_t rxInputConfig;
+rcControlsConfig_t rcControlsConfig;
+reversibleMotorsConfig_t reversibleMotorsConfig;
 
 /*
  * Factory values for the rate-profile double, mirroring config/pg.c
@@ -699,6 +701,17 @@ uint8_t mspFcSnapshotMotors(uint16_t *pulseUs)
  */
 void pgResetAll(void)
 {
+    (void)paramBind("3d_deadband_low", &reversibleMotorsConfig.deadband_low);
+    (void)paramBind("3d_deadband_high", &reversibleMotorsConfig.deadband_high);
+    (void)paramBind("3d_neutral", &reversibleMotorsConfig.neutral);
+    (void)paramBind("3d_deadband_throttle",
+                    &rcControlsConfig.mid_throttle_deadband);
+    rcControlsConfig.deadband = 2;
+    rcControlsConfig.yaw_deadband = 2;
+    rcControlsConfig.pos_hold_deadband = 10;
+    rcControlsConfig.alt_hold_deadband = 50;
+    rcControlsConfig.airmodeHandlingType = AIRMODE_STICK_CENTER;
+    rcControlsConfig.airmodeThrottleThreshold = 1150u;
 }
 
 bool storageSaveForce(void)
@@ -852,6 +865,7 @@ void setUp(void)
     waypointInit();
     waypointMissionReset();
     TEST_ASSERT_TRUE(paramInit());
+    pgResetAll();
     featureClear(FEATURE_GPS);
     memset(&systemConfig, 0, sizeof(systemConfig));
     memset(batteryProfiles, 0, sizeof(batteryProfiles));
@@ -4690,7 +4704,7 @@ static void test_pg_list_all_groups(void)
      * mount rows were removed, and the local tail groups own the appended
      * PIFF/TPA, level, bank, declination, GPS, servo-filter and rx-threshold
      * settings. */
-    TEST_ASSERT_EQUAL_INT(52 * 6, replyLen);
+    TEST_ASSERT_EQUAL_INT(53 * 6, replyLen);
 }
 
 static void test_pg_list_single_group(void)
@@ -4783,7 +4797,7 @@ static void test_pg_registry_enumerates_groups(void)
     int mixerIndex = -1;
 
     /* 59 registered groups; 52 advertise a parameter range. */
-    TEST_ASSERT_EQUAL_INT(59, pgRegistryCount());
+    TEST_ASSERT_EQUAL_INT(60, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -4865,6 +4879,7 @@ static void test_pg_registry_ids_and_versions(void)
         {2032, "gps_tail"},
         {2033, "arming_config"},
         {2034, "rx_bounds_tail"},{2035, "arming_calibration_tail"},
+        {2036, "reversible_motors"},
     };
 
     TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),
@@ -7278,6 +7293,53 @@ static void test_misc_round_trip_through_parameters(void)
                             (uint16_t)(reply[6] | ((uint16_t)reply[7] << 8)));
 }
 
+static void test_3d_config_round_trip(void)
+{
+    const uint8_t payload[6] = {
+        0xAA, 0x05, /* 1450 deadband_low */
+        0x0E, 0x06, /* 1550 deadband_high */
+        0xDC, 0x05, /* 1500 neutral */
+    };
+    uint8_t reply[16];
+    int replyLen = -1;
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(runCommand(217, payload, 6, reply,
+                                (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_TRUE(paramGet("3d_deadband_low", &value));
+    TEST_ASSERT_EQUAL_INT32(1450, value);
+    TEST_ASSERT_TRUE(paramGet("3d_deadband_high", &value));
+    TEST_ASSERT_EQUAL_INT32(1550, value);
+    TEST_ASSERT_TRUE(paramGet("3d_neutral", &value));
+    TEST_ASSERT_EQUAL_INT32(1500, value);
+    TEST_ASSERT_EQUAL_UINT16(1450, mspLegacyConfigConst()->deadbandLow);
+    TEST_ASSERT_EQUAL_UINT16(1550, mspLegacyConfigConst()->deadbandHigh);
+    TEST_ASSERT_EQUAL_UINT16(1500, mspLegacyConfigConst()->neutral);
+    expectReply(124, payload, 6);
+
+    TEST_ASSERT_FALSE(runCommand(217, payload, 5, reply,
+                                 (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_TRUE(paramGet("3d_deadband_low", &value));
+    TEST_ASSERT_EQUAL_INT32(1450, value);
+}
+
+static void test_rc_deadband_publishes_3d_deadband_throttle(void)
+{
+    const uint8_t payload[5] = { 2, 2, 50, 0x32, 0x00 };
+    uint8_t reply[16];
+    int replyLen = -1;
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(runCommand(218, payload, 5, reply,
+                                (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_TRUE(paramGet("3d_deadband_throttle", &value));
+    TEST_ASSERT_EQUAL_INT32(50, value);
+    TEST_ASSERT_EQUAL_UINT16(50, mspLegacyConfigConst()->midThrottleDeadband);
+    expectReply(125, payload, 5);
+}
+
 static void test_misc_set_rejects_inverted_throttle_pair(void)
 {
     uint8_t payload[22];
@@ -8904,6 +8966,8 @@ int main(void)
     RUN_TEST(test_comp_gps_payload);
     RUN_TEST(test_comp_gps_without_position_is_zero);
     RUN_TEST(test_misc_round_trip_through_parameters);
+    RUN_TEST(test_3d_config_round_trip);
+    RUN_TEST(test_rc_deadband_publishes_3d_deadband_throttle);
     RUN_TEST(test_misc_set_rejects_inverted_throttle_pair);
     RUN_TEST(test_simulator_enables_hil);
     RUN_TEST(test_simulator_injects_physics);

@@ -231,7 +231,7 @@ static void test_builder_lp_tx_request_is_plan_driven(void)
     TEST_ASSERT_TRUE(pinPlanBuild(&cfg, requests, PIN_PLAN_MAX_REQUESTS,
                                   &count, err, sizeof(err)));
 
-    lpRx = findRequest(requests, count, PIN_OWNER_UART_RX, 3u);
+    lpRx = findRequest(requests, count, PIN_OWNER_UART_RX, 2u);
     TEST_ASSERT_NOT_NULL(lpRx);
     TEST_ASSERT_TRUE(lpRx->required);
 #if defined(TARGET_LP_UART_RX)
@@ -239,14 +239,14 @@ static void test_builder_lp_tx_request_is_plan_driven(void)
 #endif
 
     TEST_ASSERT_TRUE(TARGET_LP_UART_TX_ENABLE == 1);
-    lpTx = findRequest(requests, count, PIN_OWNER_UART_TX, 3u);
+    lpTx = findRequest(requests, count, PIN_OWNER_UART_TX, 2u);
     TEST_ASSERT_NOT_NULL(lpTx);
     TEST_ASSERT_TRUE(lpTx->required);
     TEST_ASSERT_EQUAL_INT8(TARGET_LP_UART_TX, lpTx->pin);
 
     TEST_ASSERT_TRUE(pinPlanResolve(requests, count, &plan, err, sizeof(err)));
-    TEST_ASSERT_TRUE(plan.uartTxEnabled[3]);
-    TEST_ASSERT_EQUAL_INT8(TARGET_LP_UART_TX, plan.uartTx[3]);
+    TEST_ASSERT_TRUE(plan.uartTxEnabled[2]);
+    TEST_ASSERT_EQUAL_INT8(TARGET_LP_UART_TX, plan.uartTx[2]);
     TEST_ASSERT_EQUAL_INT(PIN_OWNER_UART_TX, plan.owner[TARGET_LP_UART_TX]);
     for (uint8_t slot = 0; slot < plan.pwmSlotCount; ++slot) {
         TEST_ASSERT_NOT_EQUAL(TARGET_LP_UART_TX, plan.pwmSlotPins[slot]);
@@ -316,17 +316,17 @@ static void test_sbus_output_requests_tx_only(void)
     char err[160] = "";
 
     TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
-    cfg.portConfigs[serialPortToRow(3u)].functionMask =
+    cfg.portConfigs[serialPortToRow(2u)].functionMask =
         SERIAL_FUNCTION_SERVO_SERIAL;
     TEST_ASSERT_TRUE(pinPlanBuild(&cfg, requests, PIN_PLAN_MAX_REQUESTS,
                                   &count, err, sizeof(err)));
-    TEST_ASSERT_NULL(findRequest(requests, count, PIN_OWNER_UART_RX, 3u));
-    tx = findRequest(requests, count, PIN_OWNER_UART_TX, 3u);
+    TEST_ASSERT_NULL(findRequest(requests, count, PIN_OWNER_UART_RX, 2u));
+    tx = findRequest(requests, count, PIN_OWNER_UART_TX, 2u);
     TEST_ASSERT_NOT_NULL(tx);
     TEST_ASSERT_TRUE(tx->required);
     TEST_ASSERT_TRUE(pinPlanResolve(requests, count, &plan, err, sizeof(err)));
-    TEST_ASSERT_TRUE(plan.uartTxEnabled[3]);
-    TEST_ASSERT_FALSE(plan.uartRxEnabled[3]);
+    TEST_ASSERT_TRUE(plan.uartTxEnabled[2]);
+    TEST_ASSERT_FALSE(plan.uartRxEnabled[2]);
 }
 
 static void test_rx_plus_sbus_output_requests_both_pads(void)
@@ -400,19 +400,19 @@ static void test_lp_half_duplex_requests_both_pads(void)
 
     TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
     cfg.serialRxProvider = PORT_PROVIDER_IBUS;
-    cfg.portConfigs[serialPortToRow(3u)].functionMask =
+    cfg.portConfigs[serialPortToRow(2u)].functionMask =
         SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_TELEMETRY_IBUS;
     TEST_ASSERT_TRUE(pinPlanBuild(&cfg, requests, PIN_PLAN_MAX_REQUESTS,
                                   &count, err, sizeof(err)));
-    rx = findRequest(requests, count, PIN_OWNER_UART_RX, 3u);
-    tx = findRequest(requests, count, PIN_OWNER_UART_TX, 3u);
+    rx = findRequest(requests, count, PIN_OWNER_UART_RX, 2u);
+    tx = findRequest(requests, count, PIN_OWNER_UART_TX, 2u);
     TEST_ASSERT_NOT_NULL(rx);
     TEST_ASSERT_NOT_NULL(tx);
     TEST_ASSERT_TRUE(rx->required);
     TEST_ASSERT_TRUE(tx->required);
     TEST_ASSERT_TRUE(pinPlanResolve(requests, count, &plan, err, sizeof(err)));
-    TEST_ASSERT_TRUE(plan.uartRxEnabled[3]);
-    TEST_ASSERT_TRUE(plan.uartTxEnabled[3]);
+    TEST_ASSERT_TRUE(plan.uartRxEnabled[2]);
+    TEST_ASSERT_TRUE(plan.uartTxEnabled[2]);
 }
 
 static uint8_t acceptedPwmSlots(const pinPlan_t *plan)

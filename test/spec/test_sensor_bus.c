@@ -89,8 +89,45 @@ static uint32_t s_paramChangeCount;
 static bool s_paramPresent = true;
 static int s_hardwareLogCount;
 
+#define MOCK_PARAM_BINDS 32
+typedef struct {
+    const char *name;
+    void *field;
+    uint8_t width;
+} mockParamBind_t;
+
+static mockParamBind_t s_paramBinds[MOCK_PARAM_BINDS];
+static size_t s_paramBindCount;
+static uint32_t s_paramGetCalls;
+
+static void mockParamBindReset(void)
+{
+    s_paramBindCount = 0U;
+}
+
+static void mockParamBindWrite(void *field, uint8_t width, int32_t value)
+{
+    if (width == 1U) {
+        *(uint8_t *)field = (uint8_t)value;
+    } else {
+        *(int32_t *)field = value;
+    }
+}
+
+static uint8_t mockParamBindWidth(const char *name)
+{
+    if (strcmp(name, "acc_hardware") == 0 ||
+        strcmp(name, "baro_hardware") == 0 ||
+        strcmp(name, "mag_hardware") == 0 ||
+        strcmp(name, "align_mag") == 0) {
+        return 1U;
+    }
+    return 4U;
+}
+
 bool paramGet(const char *name, int32_t *out)
 {
+    s_paramGetCalls++;
     if (!s_paramPresent) {
         return false;
     }
@@ -197,9 +234,52 @@ bool paramGet(const char *name, int32_t *out)
     return false;
 }
 
-static bool setMockParam(int32_t *target, int32_t in, int32_t *applied)
+bool paramBind(const char *name, void *field)
+{
+    int32_t value = 0;
+
+    if (name == NULL || field == NULL) {
+        return false;
+    }
+    for (size_t i = 0U; i < s_paramBindCount; ++i) {
+        if (strcmp(s_paramBinds[i].name, name) == 0) {
+            s_paramBinds[i].field = field;
+            if (paramGet(name, &value)) {
+                mockParamBindWrite(field, s_paramBinds[i].width, value);
+            }
+            return true;
+        }
+    }
+    if (s_paramBindCount >= MOCK_PARAM_BINDS) {
+        return false;
+    }
+    s_paramBinds[s_paramBindCount].name = name;
+    s_paramBinds[s_paramBindCount].field = field;
+    s_paramBinds[s_paramBindCount].width = mockParamBindWidth(name);
+    ++s_paramBindCount;
+    if (paramGet(name, &value)) {
+        mockParamBindWrite(field, s_paramBinds[s_paramBindCount - 1U].width,
+                           value);
+    }
+    return true;
+}
+
+static void mockParamBindUpdate(const char *name, int32_t value)
+{
+    for (size_t i = 0U; i < s_paramBindCount; ++i) {
+        if (strcmp(s_paramBinds[i].name, name) == 0) {
+            mockParamBindWrite(s_paramBinds[i].field, s_paramBinds[i].width,
+                               value);
+            return;
+        }
+    }
+}
+
+static bool setMockParam(const char *name, int32_t *target, int32_t in,
+                         int32_t *applied)
 {
     *target = in;
+    mockParamBindUpdate(name, in);
     if (applied != NULL) {
         *applied = in;
     }
@@ -209,36 +289,45 @@ static bool setMockParam(int32_t *target, int32_t in, int32_t *applied)
 
 bool paramSet(const char *name, int32_t in, int32_t *applied)
 {
+    if (strcmp(name, "acc_hardware") == 0) {
+        return setMockParam(name, &s_paramAccHardware, in, applied);
+    }
+    if (strcmp(name, "baro_hardware") == 0) {
+        return setMockParam(name, &s_paramBaroHardware, in, applied);
+    }
+    if (strcmp(name, "mag_hardware") == 0) {
+        return setMockParam(name, &s_paramMagHardware, in, applied);
+    }
     if (strcmp(name, "magzero_x") == 0 ||
         strcmp(name, "magzero_y") == 0 ||
         strcmp(name, "magzero_z") == 0) {
-        return setMockParam(&s_paramMagZero[name[8] - 'x'], in, applied);
+        return setMockParam(name, &s_paramMagZero[name[8] - 'x'], in, applied);
     }
     if (strcmp(name, "maggain_x") == 0 ||
         strcmp(name, "maggain_y") == 0 ||
         strcmp(name, "maggain_z") == 0) {
-        return setMockParam(&s_paramMagGain[name[8] - 'x'], in, applied);
+        return setMockParam(name, &s_paramMagGain[name[8] - 'x'], in, applied);
     }
     if (strcmp(name, "align_mag") == 0) {
-        return setMockParam(&s_paramAlignMag, in, applied);
+        return setMockParam(name, &s_paramAlignMag, in, applied);
     }
     if (strcmp(name, "align_mag_roll") == 0) {
-        return setMockParam(&s_paramAlignMagRoll, in, applied);
+        return setMockParam(name, &s_paramAlignMagRoll, in, applied);
     }
     if (strcmp(name, "align_mag_pitch") == 0) {
-        return setMockParam(&s_paramAlignMagPitch, in, applied);
+        return setMockParam(name, &s_paramAlignMagPitch, in, applied);
     }
     if (strcmp(name, "align_mag_yaw") == 0) {
-        return setMockParam(&s_paramAlignMagYaw, in, applied);
+        return setMockParam(name, &s_paramAlignMagYaw, in, applied);
     }
     if (strcmp(name, "align_board_roll") == 0) {
-        return setMockParam(&s_paramAlignBoardRoll, in, applied);
+        return setMockParam(name, &s_paramAlignBoardRoll, in, applied);
     }
     if (strcmp(name, "align_board_pitch") == 0) {
-        return setMockParam(&s_paramAlignBoardPitch, in, applied);
+        return setMockParam(name, &s_paramAlignBoardPitch, in, applied);
     }
     if (strcmp(name, "align_board_yaw") == 0) {
-        return setMockParam(&s_paramAlignBoardYaw, in, applied);
+        return setMockParam(name, &s_paramAlignBoardYaw, in, applied);
     }
     (void)name;
     if (applied != NULL) {
@@ -374,6 +463,8 @@ static void mockReset(void)
 void setUp(void)
 {
     mockReset();
+    mockParamBindReset();
+    s_paramGetCalls = 0U;
     sensorBusTestReset();
     fakeClockReset(1000U);
     s_paramAccHardware = 1;
@@ -1843,6 +1934,56 @@ static void test_t5_physical_and_normalized_formulas_and_mount(void)
     TEST_ASSERT_EQUAL_INT32(-5000, normAfter.y);
 }
 
+static void test_hardware_healthy_follows_bound_fields_without_param_get(void)
+{
+    s_paramAccHardware = SENSOR_HARDWARE_NONE;
+    s_paramBaroHardware = SENSOR_HARDWARE_NONE;
+    s_paramMagHardware = SENSOR_HARDWARE_NONE;
+    TEST_ASSERT_FALSE(sensorBusInit());
+    TEST_ASSERT_TRUE(sensorBusHardwareHealthy());
+
+    TEST_ASSERT_TRUE(paramSet("acc_hardware", SENSOR_HARDWARE_AUTODETECT, NULL));
+    s_paramGetCalls = 0U;
+    TEST_ASSERT_FALSE(sensorBusHardwareHealthy());
+    TEST_ASSERT_EQUAL_UINT32(0U, s_paramGetCalls);
+
+    TEST_ASSERT_TRUE(paramSet("acc_hardware", SENSOR_HARDWARE_NONE, NULL));
+    TEST_ASSERT_TRUE(paramSet("baro_hardware", SENSOR_HARDWARE_AUTODETECT, NULL));
+    s_paramGetCalls = 0U;
+    TEST_ASSERT_FALSE(sensorBusHardwareHealthy());
+    TEST_ASSERT_EQUAL_UINT32(0U, s_paramGetCalls);
+
+    TEST_ASSERT_TRUE(paramSet("baro_hardware", SENSOR_HARDWARE_NONE, NULL));
+    TEST_ASSERT_TRUE(paramSet("mag_hardware", SENSOR_HARDWARE_AUTODETECT, NULL));
+    s_paramGetCalls = 0U;
+    TEST_ASSERT_FALSE(sensorBusHardwareHealthy());
+    TEST_ASSERT_EQUAL_UINT32(0U, s_paramGetCalls);
+
+    TEST_ASSERT_TRUE(paramSet("mag_hardware", SENSOR_HARDWARE_NONE, NULL));
+    s_paramGetCalls = 0U;
+    TEST_ASSERT_TRUE(sensorBusHardwareHealthy());
+    TEST_ASSERT_EQUAL_UINT32(0U, s_paramGetCalls);
+}
+
+static void test_mag_pipeline_refresh_reads_bound_fields_without_param_get(void)
+{
+    addMpu();
+    addQmc();
+    setQmcRaw(6000, 0, 0);
+    TEST_ASSERT_TRUE(sensorBusInit());
+    sensorBusProcess500Hz();
+
+    TEST_ASSERT_TRUE(paramSet("align_mag", 2, NULL));
+    s_paramGetCalls = 0U;
+    sensorBusProcess500Hz();
+    TEST_ASSERT_EQUAL_UINT32(0U, s_paramGetCalls);
+
+    TEST_ASSERT_TRUE(paramSet("align_board_yaw", 90, NULL));
+    s_paramGetCalls = 0U;
+    sensorBusProcess500Hz();
+    TEST_ASSERT_EQUAL_UINT32(0U, s_paramGetCalls);
+}
+
 static void test_t10_hil_normalized_bypasses_mount(void)
 {
     magNormalizedSample_t in = { 0, 100, 0, 0 };
@@ -1921,6 +2062,8 @@ int main(void)
     RUN_TEST(test_i2c_speed_maps_index_to_hal);
     RUN_TEST(test_t2_raw_counts_not_clipped_and_physical_q15);
     RUN_TEST(test_t5_physical_and_normalized_formulas_and_mount);
+    RUN_TEST(test_hardware_healthy_follows_bound_fields_without_param_get);
+    RUN_TEST(test_mag_pipeline_refresh_reads_bound_fields_without_param_get);
     RUN_TEST(test_t10_hil_normalized_bypasses_mount);
     return UNITY_END();
 }

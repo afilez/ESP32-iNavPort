@@ -471,6 +471,30 @@ void test_ubx_autobaud_disabled_sends_nothing(void)
     TEST_ASSERT_EQUAL_UINT32(57600U, mockSerialPlatformBaud(GNSS_TEST_PORT));
 }
 
+void test_ubx_autobaud_bound_change_is_live(void)
+{
+    uint8_t chunk[128];
+    int32_t applied = -1;
+
+    TEST_ASSERT_TRUE(paramSet("gps_auto_baud", 1, &applied));
+    TEST_ASSERT_TRUE(paramSet("gps_auto_baud_max_supported", 7, &applied));
+    reopenAt(57600U);
+    gnssUartUbxRestart();
+    fakeClockSetMs(1100U);
+    TEST_ASSERT_FALSE(gnssUartUbxAutobaudTick());
+    TEST_ASSERT_EQUAL_UINT32(115200U, mockSerialPlatformBaud(GNSS_TEST_PORT));
+    TEST_ASSERT_GREATER_THAN(0, mockSerialPlatformTakeTx(GNSS_TEST_PORT, chunk,
+                                                        (int)sizeof(chunk)));
+
+    TEST_ASSERT_TRUE(paramSet("gps_auto_baud_max_supported", 0, &applied));
+    fakeClockSetMs(1200U);
+    TEST_ASSERT_FALSE(gnssUartUbxAutobaudTick());
+    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTakeTx(GNSS_TEST_PORT, chunk,
+                                                      (int)sizeof(chunk)));
+    TEST_ASSERT_TRUE(gnssUartUbxAutobaudTick());
+    TEST_ASSERT_EQUAL_UINT32(57600U, mockSerialPlatformBaud(GNSS_TEST_PORT));
+}
+
 void test_uart_is_ready_reflects_usage(void)
 {
     TEST_ASSERT_TRUE(gnssUartIsReady());
@@ -538,6 +562,7 @@ int main(void)
     RUN_TEST(test_ubx_autobaud_bounded_by_max_4);
     RUN_TEST(test_ubx_autobaud_max_7_scans_all);
     RUN_TEST(test_ubx_autobaud_disabled_sends_nothing);
+    RUN_TEST(test_ubx_autobaud_bound_change_is_live);
     RUN_TEST(test_uart_is_ready_reflects_usage);
     RUN_TEST(test_passthrough_blocks_pump_and_normal_read_but_raw_reads_rx);
     RUN_TEST(test_passthrough_raw_read_pops_existing_ring_first);

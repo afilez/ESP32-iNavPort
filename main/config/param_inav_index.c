@@ -313,6 +313,12 @@ static const paramInavIndex_t s_inavIndex[] = {
     /* iNav 8.0 PG_ADC_CHANNEL_CONFIG members (settings.yaml:421-447). */
     {1126u, "vbat_adc_channel"},
     {1127u, "current_adc_channel"},
+    /* iNav 8.0 PG_REVERSIBLE_MOTORS_CONFIG and 3d_deadband_throttle; next
+     * free keys for the appended rows. */
+    {1128u, "3d_deadband_low"},
+    {1129u, "3d_deadband_high"},
+    {1130u, "3d_neutral"},
+    {1131u, "3d_deadband_throttle"},
 };
 
 const char *paramNameFromInavIndex(uint16_t index)

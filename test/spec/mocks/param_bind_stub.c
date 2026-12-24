@@ -14,6 +14,7 @@ typedef struct {
 
 static paramBindStub_t s_binds[64];
 static size_t s_bindCount;
+static uint32_t s_tableGeneration;
 
 static uint8_t bindWidth(const char *name)
 {
@@ -31,6 +32,8 @@ static uint8_t bindWidth(const char *name)
         "nav_fw_bank_angle", "nav_use_fw_yaw_control",
         "nav_fw_yaw_deadband", "fw_autotune_min_stick",
         "fw_autotune_rate_adjustment", "fw_autotune_max_rate_deflection",
+        "nav_fw_launch_max_angle", "nav_fw_launch_wiggle_to_wake_idle",
+        "nav_fw_launch_climb_angle", "nav_fw_launch_manual_throttle",
     };
     static const char *const u16Names[] = {
         "nav_wp_radius", "nav_wp_enforce_altitude", "nav_rth_abort_threshold",
@@ -47,6 +50,14 @@ static uint8_t bindWidth(const char *name)
         "nav_fw_land_final_approach_pitch2throttle_mod",
         "max_throttle", "nav_fw_auto_climb_rate",
         "nav_fw_pos_hdg_pidsum_limit",
+        "nav_fw_launch_thr", "nav_fw_launch_idle_thr",
+        "nav_fw_launch_velocity", "nav_fw_launch_accel",
+        "nav_fw_launch_detect_time", "nav_fw_launch_idle_motor_delay",
+        "nav_fw_launch_motor_delay", "nav_fw_launch_spinup_time",
+        "nav_fw_launch_end_time", "nav_fw_launch_min_time",
+        "nav_fw_launch_timeout", "nav_fw_launch_max_altitude",
+        "nav_fw_land_glide_alt", "nav_fw_land_flare_alt",
+        "nav_fw_land_max_tailwind",
     };
 
     for (size_t i = 0; i < sizeof(u8Names) / sizeof(u8Names[0]); i++) {
@@ -99,6 +110,29 @@ static const struct {
     {"nav_land_slowdown_maxalt", 2000},
     {"safehome_usage_mode", 1},
     {"safehome_max_distance", 20000},
+    {"nav_fw_land_approach_length", 35000},
+    {"nav_fw_land_final_approach_pitch2throttle_mod", 100},
+    {"nav_fw_land_glide_alt", 200},
+    {"nav_fw_land_flare_alt", 150},
+    {"nav_fw_land_flare_pitch", 8},
+    {"nav_fw_land_max_tailwind", 140},
+    {"nav_fw_land_glide_pitch", 0},
+    {"nav_fw_launch_thr", 1700},
+    {"nav_fw_launch_idle_thr", 1000},
+    {"nav_fw_launch_velocity", 300},
+    {"nav_fw_launch_accel", 1863},
+    {"nav_fw_launch_max_angle", 45},
+    {"nav_fw_launch_detect_time", 40},
+    {"nav_fw_launch_idle_motor_delay", 0},
+    {"nav_fw_launch_wiggle_to_wake_idle", 0},
+    {"nav_fw_launch_motor_delay", 500},
+    {"nav_fw_launch_spinup_time", 100},
+    {"nav_fw_launch_end_time", 3000},
+    {"nav_fw_launch_min_time", 0},
+    {"nav_fw_launch_timeout", 5000},
+    {"nav_fw_launch_max_altitude", 0},
+    {"nav_fw_launch_climb_angle", 18},
+    {"nav_fw_launch_manual_throttle", 0},
 };
 
 static bool defaultFor(const char *name, int32_t *out)
@@ -166,9 +200,10 @@ void paramBindStubSet(const char *name, int32_t value)
 void paramBindStubReset(void)
 {
     s_bindCount = 0;
+    ++s_tableGeneration;
 }
 
 uint32_t paramTableGeneration(void)
 {
-    return 0;
+    return s_tableGeneration;
 }

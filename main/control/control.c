@@ -55,6 +55,7 @@
 
 /* HIL is linked in the firmware but not in every narrow host test binary. */
 extern bool hilIsActive(void) __attribute__((weak));
+extern uint16_t fwThrottleCruiseThrUs(void) __attribute__((weak));
 
 /*
  * Rate dynamics (control P4).  test/CMakeLists.txt lists sources explicitly and
@@ -366,7 +367,11 @@ static void controlBindMiscParams(void)
     (void)paramBind("fw_yaw_iterm_freeze_bank_angle",
                     &s_fwYawItermFreezeBankAngle);
     (void)paramBind("fw_min_throttle_down_pitch", &s_fwMinThrottleDownPitch);
-    (void)paramBind("nav_fw_cruise_thr", &s_navFwCruiseThr);
+    if (fwThrottleCruiseThrUs != NULL) {
+        s_navFwCruiseThr = fwThrottleCruiseThrUs();
+    } else {
+        (void)paramBind("nav_fw_cruise_thr", &s_navFwCruiseThr);
+    }
 }
 
 static void controlBindFwRateConfig(void)
@@ -1134,8 +1139,11 @@ static void controlBuildStabSetpoint(const failsafeRcCommand_t *cmd,
      * angleTarget (setpoint.h: pitchDeg is iNav nose-down +).
      */
     if (STATE(AIRPLANE) && IS_RC_MODE_ACTIVE(BOXANGLE)) {
+        int16_t cruiseThr = fwThrottleCruiseThrUs != NULL
+                                ? (int16_t)fwThrottleCruiseThrUs()
+                                : (int16_t)s_navFwCruiseThr;
         int16_t pitchDown = pidLevelThrottlePitchDown(
-            (int16_t)cmd->throttleUs, (int16_t)s_navFwCruiseThr,
+            (int16_t)cmd->throttleUs, cruiseThr,
             (int16_t)s_fwMinThrottleDownPitch);
 
         command.desiredPitch = (q16_t)(

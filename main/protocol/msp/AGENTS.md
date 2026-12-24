@@ -32,7 +32,7 @@ MSP (MultiWii Serial Protocol) 解析器，支持 v1、v2 native、v2 over v1。
 
 ## MSP AIRSPEED (port-agnostic)
 - `MSP2_SENSOR_AIRSPEED` 是端口无关的被动 MSPv2 流：任何运行时 `PORT_FUNCTION_MSP` 端口上的传感器消息都经 `mspSerialProcessCommand()` -> `mspSensorProcessPacket()` 接收，没有固定的 LP/RX-only 绑定；`fcBridgeProcess()` 每个控制周期刷新桥接缓存。
-- **HARDWARE VERIFIED (2026-11-08)**: `TEST_EVIDENCE` — live `MSP2_COMMON_SERIAL_CONFIG` readback: UART2 (row id=1) mask `0x00000001` MSP, LP UART (row id=2) mask `0x00000001` MSP. `USER_FACT` — iNav Configurator connects through the LP UART, the MSP airspeed sensor is wired RX-only on the other MSP port, and both work normally (normal operation only; no airspeed/pressure value claimed). This proves passive injection is port-agnostic and does not require TX: the firmware does not require the airspeed port to be RX-only or a particular fixed MSP port.
+- **HARDWARE VERIFIED (2026-11-08)**: `TEST_EVIDENCE` — live `MSP2_COMMON_SERIAL_CONFIG` readback: virtual port 1 (identifier 1) mask `0x00000001` MSP, virtual port 2 / LP UART (identifier 2) mask `0x00000001` MSP. `USER_FACT` — iNav Configurator connects through the LP UART, the MSP airspeed sensor is wired RX-only on the other MSP port, and both work normally (normal operation only; no airspeed/pressure value claimed). This proves passive injection is port-agnostic and does not require TX: the firmware does not require the airspeed port to be RX-only or a particular fixed MSP port.
 
 ## STRUCTURE
 ```

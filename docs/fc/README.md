@@ -138,10 +138,19 @@ parameter (default 5000 us = 200 Hz).
 | `battery` | 50 Hz | MEDIUM (3) |
 | `telemetry` | 100 Hz | IDLE (0) |
 | `rx-ibus` | 1 kHz (only with an IBUS serial RX port) | HIGH (5) |
+| `ibus-telemetry` | 1 kHz (only with `PORT_FUNCTION_TELEMETRY_IBUS` and no IBUS serial RX port) | HIGH (5) |
 | `ibus-master` | 1 kHz (only with `PORT_FUNCTION_IBUS_MASTER`) | MEDIUM (3) |
 | `housekeeping` | 10 Hz | HIGH (5) |
 
-The table registers 11 tasks. `nav` is registered before `control` at the same
+`rx-ibus` and `ibus-telemetry` are mutually exclusive at boot: they run the
+same 1 kHz service (`rxIbusSlot`) under the role name that matches the active
+port usage, and `rx-ibus` also services a standalone telemetry port when an
+IBUS RX provider is active.
+
+The table registers 11 tasks (`rx-ibus` or `ibus-telemetry`, never both).
+When a standalone `PORT_FUNCTION_TELEMETRY_IBUS` port is active with no IBUS
+serial RX provider, the task is named `ibus-telemetry`. `nav` is registered
+before `control` at the same
 rate and priority; the dispatcher runs the earliest overdue REALTIME deadline
 first and keeps the first match, so `nav` publishes the setpoint that the same
 tick's `control` run consumes.

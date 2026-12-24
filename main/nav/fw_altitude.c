@@ -58,6 +58,18 @@ static void fwAltBindCfg(void)
                     &s_fwAltCfg.controlSmoothness);
 }
 
+uint16_t fwAltitudeEmergencyLandingSpeedCms(void)
+{
+    fwAltBindCfg();
+    return s_fwAltCfg.emergencyLandingSpeed;
+}
+
+uint8_t fwAltitudeControlSmoothness(void)
+{
+    fwAltBindCfg();
+    return s_fwAltCfg.controlSmoothness;
+}
+
 static q16_t satQ16(int64_t value)
 {
     if (value > INT32_MAX) {
@@ -148,6 +160,8 @@ FC_HOT_CODE int16_t fwAltitudeUpdate(uint32_t dtUs, int32_t currentAltCm,
                          q16_t currentClimbCms)
 {
     pidBank_t *bank = &altitudeProfile()->bank_fw;
+
+    fwAltBindCfg();
     uint8_t pWire = pidGainToWire(bank->pid[PID_POS_Z].P);
     uint8_t iWire = pidGainToWire(bank->pid[PID_POS_Z].I);
     uint8_t dWire = pidGainToWire(bank->pid[PID_POS_Z].D);

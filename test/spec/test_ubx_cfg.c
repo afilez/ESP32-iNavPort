@@ -156,6 +156,28 @@ void test_auto_config_disabled_emits_nothing(void)
                                                       FRAME_CAP));
 }
 
+void test_dyn_model_param_change_is_live(void)
+{
+    uint8_t frame[FRAME_CAP];
+    int n;
+    int32_t applied = -1;
+
+    TEST_ASSERT_TRUE(paramSet("gps_dyn_model", 5, &applied));
+    TEST_ASSERT_EQUAL_INT32(5, applied);
+    TEST_ASSERT_TRUE(gnssUbxStart());
+    n = nextFrame(frame);
+    expectFrame(frame, n, 0x0AU, 0x04U, 0U);
+
+    feedMonVer("00190000", "PROTVER=27.11");
+    n = nextFrame(frame);
+    expectFrame(frame, n, 0x0AU, 0x28U, 0U);
+
+    feedMonGnss(0x0EU, 4U);
+    n = nextFrame(frame);
+    expectFrame(frame, n, 0x06U, 0x8AU, 14U);
+    TEST_ASSERT_EQUAL_UINT8(5U, frame[14]);
+}
+
 void test_valset_sequence_has_five_groups(void)
 {
     uint8_t frame[FRAME_CAP];
@@ -616,6 +638,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_auto_config_disabled_emits_nothing);
+    RUN_TEST(test_dyn_model_param_change_is_live);
     RUN_TEST(test_valset_sequence_has_five_groups);
     RUN_TEST(test_m8_sequence_uses_six_nmea_and_eight_ubx_frames);
     RUN_TEST(test_old_sequence_omits_m9_and_gnss_steps);

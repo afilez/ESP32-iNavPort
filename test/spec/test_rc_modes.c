@@ -20,12 +20,13 @@
 static rcChannels_t s_rx;
 
 /*
- * Production doubles for the three modules test_rc_modes does not link:
- * rcControlsConfig (config/pg.c), the ARM authority (rc/rc_output.c) and the
- * receiver throttle floor (rx/rx.c).  rc_modes.c declares each one weak, so
- * these strong definitions win in this executable.
+ * Production doubles for the modules test_rc_modes does not link:
+ * rcControlsConfig and reversibleMotorsConfig (config/pg.c), the ARM authority
+ * (rc/rc_output.c) and the receiver throttle floor (rx/rx.c).  rc_modes.c
+ * declares each one weak, so these strong definitions win in this executable.
  */
 rcControlsConfig_t rcControlsConfig;
+reversibleMotorsConfig_t reversibleMotorsConfig;
 
 static bool s_armed;
 static uint16_t s_mincheck = 885u;
@@ -959,6 +960,32 @@ static void test_throttle_stick_low_reads_receiver_mincheck(void)
     TEST_ASSERT_FALSE(rcModesThrottleStickIsLow());
 }
 
+static void test_reversible_throttle_low_uses_deadband(void)
+{
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("3d_deadband_low", 1450, &applied));
+    TEST_ASSERT_TRUE(paramSet("3d_deadband_high", 1550, &applied));
+    TEST_ASSERT_EQUAL_UINT16(1450, reversibleMotorsConfig.deadband_low);
+    TEST_ASSERT_EQUAL_UINT16(1550, reversibleMotorsConfig.deadband_high);
+    featureSet(FEATURE_REVERSIBLE_MOTORS);
+
+    s_rx.channel[RC_CHANNEL_THROTTLE].data = 1500;
+    TEST_ASSERT_TRUE(rcModesThrottleStickIsLow());
+    s_rx.channel[RC_CHANNEL_THROTTLE].data = 1451;
+    TEST_ASSERT_TRUE(rcModesThrottleStickIsLow());
+    s_rx.channel[RC_CHANNEL_THROTTLE].data = 1549;
+    TEST_ASSERT_TRUE(rcModesThrottleStickIsLow());
+    s_rx.channel[RC_CHANNEL_THROTTLE].data = 1450;
+    TEST_ASSERT_FALSE(rcModesThrottleStickIsLow());
+    s_rx.channel[RC_CHANNEL_THROTTLE].data = 1550;
+    TEST_ASSERT_FALSE(rcModesThrottleStickIsLow());
+    s_rx.channel[RC_CHANNEL_THROTTLE].data = 1000;
+    TEST_ASSERT_FALSE(rcModesThrottleStickIsLow());
+    s_rx.channel[RC_CHANNEL_THROTTLE].data = 2000;
+    TEST_ASSERT_FALSE(rcModesThrottleStickIsLow());
+}
+
 static void test_airmode_multirotor_threshold_state_machine(void)
 {
     clearAllConditions();
@@ -1267,6 +1294,7 @@ int main(void)
     RUN_TEST(test_airmode_airplane_ignores_handling_and_threshold);
     RUN_TEST(test_airmode_reads_the_previous_box_mask);
     RUN_TEST(test_throttle_stick_low_reads_receiver_mincheck);
+    RUN_TEST(test_reversible_throttle_low_uses_deadband);
     RUN_TEST(test_airmode_multirotor_threshold_state_machine);
     RUN_TEST(test_airmode_multirotor_stick_center_uses_switch);
     RUN_TEST(test_airmode_multirotor_unknown_handling_disables);

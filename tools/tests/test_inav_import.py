@@ -427,9 +427,8 @@ class TestProjectInputs(unittest.TestCase):
         result = parse(read_data("project_esp32c6.txt"))
         self.assertTrue(result.ok, [d.reason for d in result.rejected])
         self.assertEqual(result.config.params["pid_roll_p"], 3277)
-        self.assertEqual(result.config.serial[3].mask if 3 in result.config.serial else None, None)
-        reasons = [d.reason for d in result.skipped if d.category == "serial"]
-        self.assertTrue(any("fixed LP MSP" in reason for reason in reasons))
+        self.assertEqual(result.config.serial[2].mask, 0)
+        self.assertNotIn(3, result.config.serial)
         self.assertIn("aux operator OR", result.script)
         self.assertIn("logic 0 1 -1 0 0 0 0 0 0", result.script)
 

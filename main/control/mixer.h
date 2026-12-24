@@ -255,9 +255,12 @@ uint8_t mixerGetServoOutputs(uint16_t *out, uint8_t maxSlots);
  * Multirotor motor mixer (iNav 7.1.0-RC1 flight/mixer.c:600-655, integer port).
  * Reads input[INPUT_STABILIZED_THROTTLE/ROLL/PITCH/YAW] and
  * motorProfile.mixer[]; writes one microsecond command per motor index.
- * failsafeActive is supplied by the caller (controlSlot).  The function has
- * no per-call state: repeated calls with the same inputs give the same
- * outputs.
+ * failsafeActive is supplied by the caller (controlSlot).  With
+ * FEATURE_REVERSIBLE_MOTORS enabled the iNav 8.0 3D state machine selects
+ * forward/backward from the throttle command deadband around 1500 us and
+ * scales the output to the 3d_deadband/deadband_high/neutral endpoints; the
+ * direction state is retained inside the deadband.  Otherwise the function
+ * is stateless for a given input.
  */
 void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMotors);
 
@@ -273,6 +276,13 @@ void mixerApplyDisarmedOverride(bool armed, uint16_t *motorUs,
 
 /* min_command parameter in microseconds, i.e. official motorConfig()->mincommand. */
 uint16_t mixerMinCommandUs(void);
+
+/*
+ * Motor stop/disarmed pulse: iNav motorZeroCommand.  When
+ * FEATURE_REVERSIBLE_MOTORS is enabled this is 3d_neutral; otherwise it is
+ * min_command.
+ */
+uint16_t mixerMotorZeroUs(void);
 
 /*
  * Cached motor commands written by the same control pass that drives the

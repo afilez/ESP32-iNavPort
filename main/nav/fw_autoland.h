@@ -114,18 +114,17 @@ typedef struct {
 
 /*
  * navigation/navigation.h:102-111.  iNav declares flarePitch as uint8_t even
- * though settings.yaml gives it -15..45; this project's global parameter is
- * I32, so the mirror uses int8_t to keep the signed range usable.  This is
- * the only field-type deviation and it is recorded in the learnings.
+ * though settings.yaml gives it -15..45; this project's global parameters are
+ * I32, so the mirror uses int32_t to match paramBind() field widths.
  */
 typedef struct {
     uint32_t approachLength;
     uint16_t finalApproachPitchToThrottleMod;
     uint16_t glideAltitude;
     uint16_t flareAltitude;
-    int8_t flarePitch;
+    int32_t flarePitch;
     uint16_t maxTailwind;
-    int8_t glidePitch;
+    int32_t glidePitch;
 } navFwAutolandConfig_t;
 
 /*
@@ -159,10 +158,10 @@ typedef struct {
 /* iNav's PG reset template (navigation.c:102-109). */
 const navFwAutolandConfig_t *fwAutolandConfigDefault(void);
 
-/* The live mirror, loaded from the global nav_fw_land_* parameters. */
+/* The live config, bound to the global nav_fw_land_* parameters on demand. */
 const navFwAutolandConfig_t *fwAutolandConfig(void);
 
-/* Reload the mirror from the global parameters (call when autoland starts). */
+/* Refresh the parameter bindings (call when autoland starts). */
 void fwAutolandConfigReload(void);
 
 /* The approach array; NULL for an out-of-range index. */

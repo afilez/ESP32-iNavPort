@@ -24,6 +24,8 @@ static rcChannels_t s_rx;
 static controlRateConfig_t s_rate;
 static int32_t s_trimDegrees;
 static int32_t s_gain;
+static int32_t *s_boundTrim;
+static uint8_t *s_boundGain;
 static uint32_t s_paramChanges;
 static int s_saveCount;
 static q16_t s_climbCms;
@@ -64,6 +66,21 @@ bool storageSaveForce(void)
     return true;
 }
 
+bool paramBind(const char *name, void *field)
+{
+    if (strcmp(name, "fw_level_pitch_trim") == 0) {
+        s_boundTrim = (int32_t *)field;
+        *s_boundTrim = s_trimDegrees;
+        return true;
+    }
+    if (strcmp(name, "fw_level_pitch_gain") == 0) {
+        s_boundGain = (uint8_t *)field;
+        *s_boundGain = (uint8_t)s_gain;
+        return true;
+    }
+    return false;
+}
+
 bool paramGet(const char *name, int32_t *out)
 {
     int32_t value;
@@ -83,15 +100,29 @@ bool paramGet(const char *name, int32_t *out)
 
 bool paramSet(const char *name, int32_t in, int32_t *applied)
 {
-    if (strcmp(name, "fw_level_pitch_trim") != 0) {
+    if (strcmp(name, "fw_level_pitch_trim") == 0) {
+        if (in > LEVEL_TRIM_MAX_ANGLE) {
+            in = LEVEL_TRIM_MAX_ANGLE;
+        } else if (in < -LEVEL_TRIM_MAX_ANGLE) {
+            in = -LEVEL_TRIM_MAX_ANGLE;
+        }
+        s_trimDegrees = in;
+        if (s_boundTrim != NULL) {
+            *s_boundTrim = in;
+        }
+    } else if (strcmp(name, "fw_level_pitch_gain") == 0) {
+        if (in < 0) {
+            in = 0;
+        } else if (in > 20) {
+            in = 20;
+        }
+        s_gain = in;
+        if (s_boundGain != NULL) {
+            *s_boundGain = (uint8_t)in;
+        }
+    } else {
         return false;
     }
-    if (in > LEVEL_TRIM_MAX_ANGLE) {
-        in = LEVEL_TRIM_MAX_ANGLE;
-    } else if (in < -LEVEL_TRIM_MAX_ANGLE) {
-        in = -LEVEL_TRIM_MAX_ANGLE;
-    }
-    s_trimDegrees = in;
     s_paramChanges++;
     if (applied != NULL) {
         *applied = in;
@@ -119,6 +150,8 @@ void setUp(void)
     s_mode = OUTPUT_MODE_STAB;
     s_trimDegrees = 0;
     s_gain = 20;
+    s_boundTrim = NULL;
+    s_boundGain = NULL;
     s_paramChanges = 1;
     s_saveCount = 0;
     s_climbCms = 0;
@@ -246,6 +279,41 @@ static void test_non_airplane_never_trims(void)
     TEST_ASSERT_EQUAL_INT32(0, levelTrimGetDecidegrees());
 }
 
+static void test_runtime_paramset_updates_trim_without_restart(void)
+{
+    TEST_ASSERT_TRUE(paramSet("fw_level_pitch_trim", 4, NULL));
+    levelTrimUpdate(10000U);
+    TEST_ASSERT_EQUAL_INT32(40, levelTrimGetDecidegrees());
+
+    TEST_ASSERT_TRUE(paramSet("fw_level_pitch_trim", -3, NULL));
+    levelTrimUpdate(10000U);
+    TEST_ASSERT_EQUAL_INT32(-30, levelTrimGetDecidegrees());
+}
+
+static void test_runtime_paramset_updates_gain(void)
+{
+    s_armed = true;
+    s_climbCms = 300 * Q16_ONE;
+    TEST_ASSERT_TRUE(paramSet("fw_level_pitch_gain", 0, NULL));
+    runTicks(1000U);
+    TEST_ASSERT_EQUAL_INT32(0, levelTrimGetDecidegrees());
+
+    TEST_ASSERT_TRUE(paramSet("fw_level_pitch_gain", 20, NULL));
+    runTicks(1000U);
+    TEST_ASSERT_TRUE(levelTrimGetDecidegrees() < 0);
+}
+
+static void test_disarm_without_trim_change_does_not_save(void)
+{
+    s_armed = true;
+    runTicks(10U);
+
+    s_armed = false;
+    levelTrimUpdate(10000U);
+
+    TEST_ASSERT_EQUAL_INT(0, s_saveCount);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -256,5 +324,8 @@ int main(void)
     RUN_TEST(test_disarm_persists_and_reload_returns_the_trim);
     RUN_TEST(test_disarm_rounds_to_the_parameter_resolution);
     RUN_TEST(test_non_airplane_never_trims);
+    RUN_TEST(test_runtime_paramset_updates_trim_without_restart);
+    RUN_TEST(test_runtime_paramset_updates_gain);
+    RUN_TEST(test_disarm_without_trim_change_does_not_save);
     return UNITY_END();
 }

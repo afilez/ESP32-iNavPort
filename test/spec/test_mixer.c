@@ -12,8 +12,10 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "config/feature_map.h"
 #include "config/param.h"
 #include "config/pg.h"
+#include "fc/runtime_config.h"
 #include "fc/input_table.h"
 #include "mixer.h"
 #include "pwm/output_slot.h"
@@ -654,6 +656,144 @@ static void test_min_command_reader_is_the_disarmed_throttle_pulse(void)
     TEST_ASSERT_EQUAL_UINT16(1000, mixerMinCommandUs());
 }
 
+static void setReversibleConfig(int32_t low, int32_t high, int32_t neutral,
+                                int32_t deadband)
+{
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("min_command", 1000, &applied));
+    TEST_ASSERT_TRUE(paramSet("max_throttle", 2000, &applied));
+    TEST_ASSERT_TRUE(paramSet("3d_deadband_low", low, &applied));
+    TEST_ASSERT_TRUE(paramSet("3d_deadband_high", high, &applied));
+    TEST_ASSERT_TRUE(paramSet("3d_neutral", neutral, &applied));
+    TEST_ASSERT_TRUE(paramSet("3d_deadband_throttle", deadband, &applied));
+    TEST_ASSERT_EQUAL_UINT16((uint16_t)low,
+                             reversibleMotorsConfig.deadband_low);
+    TEST_ASSERT_EQUAL_UINT16((uint16_t)high,
+                             reversibleMotorsConfig.deadband_high);
+    TEST_ASSERT_EQUAL_UINT16((uint16_t)neutral,
+                             reversibleMotorsConfig.neutral);
+    TEST_ASSERT_EQUAL_UINT16((uint16_t)deadband,
+                             rcControlsConfig.mid_throttle_deadband);
+    featureSet(FEATURE_REVERSIBLE_MOTORS);
+    mixerResetDisarmedMotors();
+}
+
+static void test_reversible_motor_direction_and_deadband_hold(void)
+{
+    uint16_t out[1];
+
+    setMotorMix(0, 1000, 0, 0, 0);
+    setReversibleConfig(1450, 1550, 1500, 50);
+
+    setStabilizedInputs(500, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(2000, out[0]);
+
+    setStabilizedInputs(50, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1550, out[0]);
+
+    /* Inside the centre deadband the direction is retained (forward). */
+    setStabilizedInputs(0, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1550, out[0]);
+
+    setStabilizedInputs(-50, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1450, out[0]);
+
+    setStabilizedInputs(-500, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1000, out[0]);
+
+    /* Backward direction also holds across the deadband. */
+    setStabilizedInputs(0, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1450, out[0]);
+
+    setStabilizedInputs(50, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1550, out[0]);
+}
+
+static void test_reversible_output_scaling_uses_deadband_endpoints(void)
+{
+    uint16_t out[1];
+
+    setMotorMix(0, 1000, 0, 0, 0);
+    /* iNav defaults: thresholds 1450/1550 but output endpoints 1406/1514. */
+    setReversibleConfig(1406, 1514, 1460, 50);
+
+    setStabilizedInputs(50, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1514, out[0]);
+
+    setStabilizedInputs(500, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(2000, out[0]);
+
+    setStabilizedInputs(-50, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1406, out[0]);
+
+    setStabilizedInputs(-500, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1000, out[0]);
+}
+
+static void test_reversible_arming_forces_forward_once(void)
+{
+    uint16_t out[1];
+
+    setMotorMix(0, 1000, 0, 0, 0);
+    setReversibleConfig(1450, 1550, 1500, 50);
+
+    /* Even with full reverse command the arming one-shot starts forward. */
+    setStabilizedInputs(-500, 0, 0, 0);
+    ENABLE_STATE(SET_REVERSIBLE_MOTORS_FORWARD);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1550, out[0]);
+    TEST_ASSERT_FALSE(STATE(SET_REVERSIBLE_MOTORS_FORWARD));
+
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1000, out[0]);
+}
+
+static void test_reversible_disarmed_neutral_and_direction_retention(void)
+{
+    uint16_t out[1];
+
+    setMotorMix(0, 1000, 0, 0, 0);
+    setReversibleConfig(1450, 1550, 1500, 50);
+    TEST_ASSERT_EQUAL_UINT16(1500, mixerMotorZeroUs());
+
+    mixerApplyDisarmedOverride(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1500, out[0]);
+    TEST_ASSERT_EQUAL_INT32(1500, *motorDisarmedMutable(0));
+
+    setStabilizedInputs(-500, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1000, out[0]);
+
+    /* Armed refresh must not reset the reverse direction state. */
+    mixerApplyDisarmedOverride(true, out, 1);
+    setStabilizedInputs(0, 0, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1450, out[0]);
+}
+
+static void test_reversible_mixer_scale_is_halved(void)
+{
+    uint16_t out[1];
+
+    setMotorMix(0, 1000, 1000, 0, 0);
+    setReversibleConfig(1450, 1550, 1500, 50);
+    setStabilizedInputs(50, 200, 0, 0);
+    mmixApply(false, out, 1);
+    TEST_ASSERT_EQUAL_UINT16(1700, out[0]);
+}
+
 static void test_disarmed_neutral_pass_uses_middle_and_min_command(void)
 {
     servoMixer_t rules[2];
@@ -715,6 +855,11 @@ int main(void)
     RUN_TEST(test_motor_disarmed_override_and_cache);
     RUN_TEST(test_disarmed_motor_slot_zero_then_override);
     RUN_TEST(test_min_command_reader_is_the_disarmed_throttle_pulse);
+    RUN_TEST(test_reversible_motor_direction_and_deadband_hold);
+    RUN_TEST(test_reversible_output_scaling_uses_deadband_endpoints);
+    RUN_TEST(test_reversible_arming_forces_forward_once);
+    RUN_TEST(test_reversible_disarmed_neutral_and_direction_retention);
+    RUN_TEST(test_reversible_mixer_scale_is_halved);
     RUN_TEST(test_disarmed_neutral_pass_uses_middle_and_min_command);
     return UNITY_END();
 }

@@ -273,11 +273,11 @@ void test_lp_uart_port_is_accepted_as_serial_rx(void)
 {
     portConfig_t cfg;
 
-    makePortConfig(&cfg, PORT_PROVIDER_CRSF, 3u, false);
+    makePortConfig(&cfg, PORT_PROVIDER_CRSF, 2u, false);
     TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
     TEST_ASSERT_TRUE(rxInit());
-    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(3u));
-    TEST_ASSERT_EQUAL_UINT32(420000u, mockSerialPlatformBaud(3u));
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(2u));
+    TEST_ASSERT_EQUAL_UINT32(420000u, mockSerialPlatformBaud(2u));
 }
 
 void test_uart2_rx_opens_port_1_when_port_0_is_idle(void)

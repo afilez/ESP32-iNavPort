@@ -198,7 +198,7 @@ static void test_version_nonzero_and_stable(void)
 
     TEST_ASSERT_TRUE(v1 != 0);
     TEST_ASSERT_EQUAL_UINT16(v1, v2);
-    TEST_ASSERT_EQUAL_UINT16(14, v1);
+    TEST_ASSERT_EQUAL_UINT16(15, v1);
 }
 
 static void test_q15_clamps(void)
@@ -873,9 +873,9 @@ static void test_advanced_tuning_bool_enum_tables(void)
 
 static void test_capacity_has_headroom(void)
 {
-    TEST_ASSERT_EQUAL_INT(384, paramCapacity());
+    TEST_ASSERT_EQUAL_INT(400, paramCapacity());
     TEST_ASSERT_TRUE(paramCount() < paramCapacity());
-    TEST_ASSERT_TRUE(paramCount() <= 384);
+    TEST_ASSERT_TRUE(paramCount() <= 400);
 }
 
 static void test_rx2_parameters_appended(void)

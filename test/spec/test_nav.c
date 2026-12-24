@@ -1099,11 +1099,25 @@ static void test_rth_landing_hands_over_to_fw_autoland(void)
     TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STAGE_CLIMB_TO_LOITER,
                           navAutolandGetStage());
 
+    stubParamGetReset();
     navUpdate(&s_fix, &att, &out);
+    TEST_ASSERT_EQUAL_UINT32(0U, stubParamGetCount());
     TEST_ASSERT_EQUAL_INT(FW_AUTOLAND_STAGE_CLIMB_TO_LOITER,
                           navAutolandGetStage());
     TEST_ASSERT_TRUE(navRthGetAltitudeTarget(&target));
     TEST_ASSERT_EQUAL_INT32(5000, target);
+}
+
+static void test_nav_owner_getters_follow_param_set(void)
+{
+    TEST_ASSERT_EQUAL_UINT16(0U, navWpEnforceAltitudeCm());
+    TEST_ASSERT_EQUAL_UINT16(7500U, navFwLoiterRadiusCm());
+
+    stubParamSet("nav_wp_enforce_altitude", 120);
+    stubParamSet("nav_fw_loiter_radius", 640);
+
+    TEST_ASSERT_EQUAL_UINT16(120U, navWpEnforceAltitudeCm());
+    TEST_ASSERT_EQUAL_UINT16(640U, navFwLoiterRadiusCm());
 }
 
 /* navigation.c:1812-1813 and 1883-1905: LANDING succeeds on the landing
@@ -1655,6 +1669,7 @@ int main(void)
     RUN_TEST(test_rth_arrival_survives_the_per_tick_mode_call);
     RUN_TEST(test_forced_rth_inside_min_distance_lands_once);
     RUN_TEST(test_rth_landing_hands_over_to_fw_autoland);
+    RUN_TEST(test_nav_owner_getters_follow_param_set);
     RUN_TEST(test_rth_landing_finished_latches_idle);
     RUN_TEST(test_rth_sanity_check_samples_at_10hz);
     RUN_TEST(test_rth_sanity_check_bypassed_with_estimated_fix);

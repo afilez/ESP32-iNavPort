@@ -354,6 +354,9 @@ static const pgRegistryEntry_t s_groups[] = {
     {2035, PG_REGISTRY_VERSION_LAYOUT, "arming_calibration_tail",
      "init_gyro_cal,baro_cal_tolerance,small_angle,prearm_timeout,"
      "nav_use_fw_yaw_control,ibus_telemetry_type"},
+    /* iNav PG_REVERSIBLE_MOTORS_CONFIG and 3d_deadband_throttle tail run. */
+    {2036, PG_REGISTRY_VERSION_LAYOUT, "reversible_motors",
+     "3d_deadband_low,3d_deadband_high,3d_neutral,3d_deadband_throttle"},
 };
 
 static int groupCount(void)

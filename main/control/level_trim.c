@@ -42,8 +42,16 @@ static q16_t s_baseQ16;
 static q16_t s_liveQ16;
 static q16_t s_integQ16;
 static uint8_t s_gain;
+static int32_t s_trimParameter;
+static uint8_t s_gainParameter;
 static bool s_previousArmed;
 static uint32_t s_lastParamChange;
+
+static void levelTrimBindParams(void)
+{
+    (void)paramBind(LEVEL_TRIM_PARAM, &s_trimParameter);
+    (void)paramBind(LEVEL_TRIM_GAIN_PARAM, &s_gainParameter);
+}
 
 static bool levelTrimSticksDeflected(void)
 {
@@ -75,25 +83,21 @@ static bool levelTrimSticksDeflected(void)
 
 static void levelTrimLoadBase(void)
 {
-    int32_t degrees = 0;
-    int32_t gain = 0;
+    int32_t degrees = s_trimParameter;
+    int32_t gain = (int32_t)s_gainParameter;
 
-    if (paramGet(LEVEL_TRIM_PARAM, &degrees)) {
-        if (degrees > LEVEL_TRIM_MAX_ANGLE) {
-            degrees = LEVEL_TRIM_MAX_ANGLE;
-        } else if (degrees < -LEVEL_TRIM_MAX_ANGLE) {
-            degrees = -LEVEL_TRIM_MAX_ANGLE;
-        }
-        s_baseQ16 = (q16_t)(degrees * Q16_ONE);
+    if (degrees > LEVEL_TRIM_MAX_ANGLE) {
+        degrees = LEVEL_TRIM_MAX_ANGLE;
+    } else if (degrees < -LEVEL_TRIM_MAX_ANGLE) {
+        degrees = -LEVEL_TRIM_MAX_ANGLE;
     }
-    if (paramGet(LEVEL_TRIM_GAIN_PARAM, &gain)) {
-        if (gain < 0) {
-            gain = 0;
-        } else if (gain > LEVEL_TRIM_GAIN_MAX) {
-            gain = LEVEL_TRIM_GAIN_MAX;
-        }
-        s_gain = (uint8_t)gain;
+    s_baseQ16 = (q16_t)(degrees * Q16_ONE);
+    if (gain < 0) {
+        gain = 0;
+    } else if (gain > LEVEL_TRIM_GAIN_MAX) {
+        gain = LEVEL_TRIM_GAIN_MAX;
     }
+    s_gain = (uint8_t)gain;
     if (!rcOutputIsArmed()) {
         s_liveQ16 = s_baseQ16;
     }
@@ -102,6 +106,7 @@ static void levelTrimLoadBase(void)
 
 void levelTrimInit(void)
 {
+    levelTrimBindParams();
     s_baseQ16 = 0;
     s_liveQ16 = 0;
     s_integQ16 = 0;
@@ -132,7 +137,7 @@ static void levelTrimPersist(void)
 {
     int64_t degrees = s_liveQ16;
     int32_t stored;
-    int32_t current = 0;
+    int32_t current = s_trimParameter;
     bool changed;
 
     if (degrees > (int64_t)LEVEL_TRIM_MAX_ANGLE * Q16_ONE) {
@@ -153,9 +158,11 @@ static void levelTrimPersist(void)
     }
 
     /* Only touch flash when the rounded value actually moved. */
-    changed = !paramGet(LEVEL_TRIM_PARAM, &current) || current != stored;
+    changed = current != stored;
     if (changed) {
-        (void)paramSet(LEVEL_TRIM_PARAM, stored, NULL);
+        if (paramSet(LEVEL_TRIM_PARAM, stored, NULL)) {
+            s_trimParameter = stored;
+        }
         if (storageSaveForce != NULL) {
             (void)storageSaveForce();
         }

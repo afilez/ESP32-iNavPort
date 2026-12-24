@@ -27,9 +27,12 @@
 
 #include <stddef.h>
 
-#include "config/pg.h"
+#include "config/feature_map.h"
 #include "config/param.h"
+#include "config/param_defaults.h"
+#include "config/pg.h"
 #include "fc/input_table.h"
+#include "fc/legacy_config.h"
 #include "fc/logic_conditions.h"
 #include "fc/runtime_config.h"
 #include "math/div64.h"
@@ -37,9 +40,13 @@
 
 /* The logger is optional in the reduced host targets; keep the link valid. */
 extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
+/* Reduced host targets that do not link feature_map.c keep the feature off. */
+extern bool feature(uint32_t mask) __attribute__((weak));
 
-#define MMIX_MIXER_SCALE 1 /* iNav mixerScale: no reversible-motor feature */
 #define MMIX_Q16_ONE     Q16_ONE
+#define MMIX_DIRECTION_FORWARD  0u
+#define MMIX_DIRECTION_BACKWARD 1u
+#define MMIX_THROTTLE_CENTER_US 1500
 
 static uint8_t s_usableOutputs;
 
@@ -362,47 +369,52 @@ FC_HOT_CODE void mixerApply(const rcChannels_t *rc, const controlSetpoint_t *ctl
 /* Cached like rc_output.c: iNav reads the PG struct, not a string-keyed
  * linear scan, on every mixer pass. */
 static uint32_t s_mixCfgChange;
+static bool s_mixCfgValid;
 static int32_t s_mixMinCommand;
 static int32_t s_mixMaxThrottle;
+static bool s_mixReversible;
+static uint8_t s_reversibleDirection = MMIX_DIRECTION_FORWARD;
 
 static void mixerRefreshConfig(void)
 {
     uint32_t change = paramChangeCount();
 
-    if (change == s_mixCfgChange) {
+    if (s_mixCfgValid && change == s_mixCfgChange) {
         return;
     }
     s_mixCfgChange = change;
-    s_mixMinCommand = 0;
-    s_mixMaxThrottle = 0;
-    (void)paramGet("min_command", &s_mixMinCommand);
-    (void)paramGet("max_throttle", &s_mixMaxThrottle);
+    s_mixCfgValid = true;
+    s_mixMinCommand = (int32_t)legacyMinCommandUs();
+    s_mixMaxThrottle = (int32_t)legacyMaxThrottleUs();
+    s_mixReversible = feature != NULL && feature(FEATURE_REVERSIBLE_MOTORS);
 }
 
 static uint16_t mmixMotorZeroUs(void)
 {
     mixerRefreshConfig();
-    return (uint16_t)s_mixMinCommand;
+    return s_mixReversible ? reversibleMotorsConfig.neutral
+                           : (uint16_t)s_mixMinCommand;
 }
 
-uint16_t mixerMinCommandUs(void)
+uint16_t mixerMotorZeroUs(void)
 {
     return mmixMotorZeroUs();
 }
 
+uint16_t mixerMinCommandUs(void)
+{
+    mixerRefreshConfig();
+    return (uint16_t)s_mixMinCommand;
+}
+
 static bool mmixReadRange(int32_t *minUs, int32_t *maxUs)
 {
-    int32_t low;
-    int32_t high;
-
     mixerRefreshConfig();
-    low = s_mixMinCommand;
-    high = s_mixMaxThrottle;
-    if (high <= low) {
+    if (s_mixMaxThrottle <= s_mixMinCommand) {
         return false;
     }
-    *minUs = low;
-    *maxUs = high;
+    *minUs = s_mixMinCommand;
+    *maxUs = s_mixMaxThrottle;
     return true;
 }
 
@@ -430,6 +442,42 @@ void mixerConfigParamsStore(void)
     }
 }
 
+static int32_t mmixScaleRange(int32_t value, int32_t srcMin, int32_t srcMax,
+                              int32_t dstMin, int32_t dstMax)
+{
+    int64_t numerator;
+    int64_t denominator;
+    int32_t scaled;
+
+    if (srcMax == srcMin) {
+        return dstMin;
+    }
+    numerator = ((int64_t)dstMax - (int64_t)dstMin) *
+                ((int64_t)value - (int64_t)srcMin);
+    denominator = (int64_t)srcMax - (int64_t)srcMin;
+    scaled = (int32_t)(numerator / denominator);
+    return scaled + dstMin;
+}
+
+/* iNav flight/mixer.c:270-297 handleOutputScaling(), integer microseconds. */
+static int32_t mmixOutputScaling(int32_t input, int32_t stopThreshold,
+                                 int32_t onStopValue, int32_t inputScaleMin,
+                                 int32_t inputScaleMax, int32_t outputScaleMin,
+                                 int32_t outputScaleMax, bool moveForward)
+{
+    int32_t value;
+
+    if (moveForward && input < stopThreshold) {
+        return onStopValue;
+    }
+    if (!moveForward && input > stopThreshold) {
+        return onStopValue;
+    }
+    value = mmixScaleRange(input, inputScaleMin, inputScaleMax,
+                           outputScaleMin, outputScaleMax);
+    return mixerConstrain(value, outputScaleMin, outputScaleMax);
+}
+
 FC_HOT_CODE void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMotors)
 {
     static bool s_corruptRangeLogged;
@@ -452,29 +500,79 @@ FC_HOT_CODE void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMo
     int32_t yaw;
     uint8_t count;
     const int32_t yawMultiplier = motorYawMultiplier();
+    bool reversible;
+    int32_t minCommand;
 
     if (motorUs == NULL) {
         return;
     }
 
-    if (!mmixReadRange(&throttleMinX, &throttleMaxX)) {
-        if (!s_corruptRangeLogged && fcLogPrintf != NULL) {
-            s_corruptRangeLogged = true;
-            fcLogPrintf("mixer: invalid min_command/max_throttle, "
-                        "using 1000..1850 us\n");
+    mixerRefreshConfig();
+    reversible = s_mixReversible;
+    minCommand = s_mixMinCommand;
+    if (minCommand < 0) {
+        minCommand = 0;
+    }
+    if (minCommand >= (int32_t)MIXER_MAX_US) {
+        minCommand = 1000;
+    }
+    if (reversible) {
+        int32_t deadband = (int32_t)rcControlsConfig.mid_throttle_deadband;
+        int32_t dirLow;
+        int32_t dirHigh;
+        int32_t rcThrottle;
+        int32_t maxOut = (int32_t)MIXER_MAX_US;
+
+        if (deadband < 0) {
+            deadband = 0;
+        } else if (deadband > 200) {
+            deadband = 200;
         }
-        throttleMinX = 1000;
-        throttleMaxX = 1850;
+        dirLow = MMIX_THROTTLE_CENTER_US - deadband;
+        dirHigh = MMIX_THROTTLE_CENTER_US + deadband;
+        rcThrottle = MMIX_THROTTLE_CENTER_US + (int32_t)input[INPUT_STABILIZED_THROTTLE];
+
+        if (rcThrottle >= dirHigh || STATE(SET_REVERSIBLE_MOTORS_FORWARD)) {
+            s_reversibleDirection = MMIX_DIRECTION_FORWARD;
+            throttleMinX = dirHigh;
+            throttleMaxX = maxOut;
+            DISABLE_STATE(SET_REVERSIBLE_MOTORS_FORWARD);
+        } else if (rcThrottle <= dirLow) {
+            s_reversibleDirection = MMIX_DIRECTION_BACKWARD;
+            throttleMinX = minCommand;
+            throttleMaxX = dirLow;
+        } else if (s_reversibleDirection == MMIX_DIRECTION_FORWARD) {
+            throttleMinX = dirHigh;
+            throttleMaxX = maxOut;
+        } else {
+            throttleMinX = minCommand;
+            throttleMaxX = dirLow;
+        }
+        if (throttleMaxX <= throttleMinX) {
+            throttleMaxX = throttleMinX + 1;
+        }
+        throttleCommand = mixerConstrain(rcThrottle, throttleMinX, throttleMaxX);
+    } else {
+        if (!mmixReadRange(&throttleMinX, &throttleMaxX)) {
+            if (!s_corruptRangeLogged && fcLogPrintf != NULL) {
+                s_corruptRangeLogged = true;
+                fcLogPrintf("mixer: invalid min_command/max_throttle, "
+                            "using 1000..1850 us\n");
+            }
+            throttleMinX = 1000;
+            throttleMaxX = 1850;
+        }
+        throttleRange = throttleMaxX - throttleMinX;
+
+        /*
+         * input[INPUT_STABILIZED_THROTTLE] is -500..+500
+         * (input_table.c inputThrottleToDomain).  iNav mixes in microseconds,
+         * so map the stick onto min_command..max_throttle here.
+         */
+        t = input[INPUT_STABILIZED_THROTTLE];
+        throttleCommand = throttleMinX + ((t + 500) * throttleRange) / 1000;
     }
     throttleRange = throttleMaxX - throttleMinX;
-
-    /*
-     * input[INPUT_STABILIZED_THROTTLE] is -500..+500
-     * (input_table.c inputThrottleToDomain).  iNav mixes in microseconds,
-     * so map the stick onto min_command..max_throttle here.
-     */
-    t = input[INPUT_STABILIZED_THROTTLE];
-    throttleCommand = throttleMinX + ((t + 500) * throttleRange) / 1000;
 
     roll = input[INPUT_STABILIZED_ROLL];
     pitch = input[INPUT_STABILIZED_PITCH];
@@ -483,25 +581,23 @@ FC_HOT_CODE void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMo
     count = maxMotors > MAX_SUPPORTED_MOTORS ? MAX_SUPPORTED_MOTORS
                                              : maxMotors;
 
-    /*
-     * iNav mixer.c:531-546 keeps the mix in microseconds with mixerScale = 1
-     * and folds motorYawMultiplier into the minus sign (no reversible-motor
-     * feature in this tree).
-     */
     for (uint8_t i = 0; i < count; ++i) {
         const motorMixer_t *m = &motorProfile.mixer[i];
-        int32_t value = (int32_t)(((int64_t)pitch * m->pitch +
-                                   (int64_t)roll * m->roll -
-                                   (int64_t)yaw * m->yaw * yawMultiplier) /
-                                  MMIX_Q16_ONE) *
-                        MMIX_MIXER_SCALE;
+        int64_t value = ((int64_t)pitch * m->pitch +
+                         (int64_t)roll * m->roll -
+                         (int64_t)yaw * m->yaw * yawMultiplier) /
+                        MMIX_Q16_ONE;
 
-        rpyMix[i] = value;
-        if (value > rpyMixMax) {
-            rpyMixMax = value;
+        if (reversible) {
+            /* iNav mixerScale = 0.5 in 3D mode (mixer.c:225-228). */
+            value /= 2;
         }
-        if (value < rpyMixMin) {
-            rpyMixMin = value;
+        rpyMix[i] = (int32_t)value;
+        if (rpyMix[i] > rpyMixMax) {
+            rpyMixMax = rpyMix[i];
+        }
+        if (rpyMix[i] < rpyMixMin) {
+            rpyMixMin = rpyMix[i];
         }
     }
 
@@ -512,8 +608,10 @@ FC_HOT_CODE void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMo
      * Q16.16 ratio: 65536 == 1.0.  A 100-based integer percentage would
      * truncate 1.009 to 1.00 and skip normalisation (iNav compares floats).
      */
-    mixRangeQ16 = (int32_t)(((int64_t)rpyMixRange * MMIX_Q16_ONE) /
-                            throttleRange);
+    mixRangeQ16 = throttleRange > 0
+                      ? (int32_t)(((int64_t)rpyMixRange * MMIX_Q16_ONE) /
+                                  throttleRange)
+                      : 0;
     halfRange = throttleRange / 2;
     halfClip = ((throttleRange * 33) / 100) / 2;
 
@@ -530,7 +628,7 @@ FC_HOT_CODE void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMo
         int32_t narrowed = throttleMinX + rpyMixRange / 2;
         int32_t clipped = throttleMinX + halfRange - halfClip;
         int32_t fromMax = throttleMaxX - rpyMixRange / 2;
-        int32_t fromMin = 0;
+        int32_t fromMin;
 
         throttleMin = narrowed < clipped ? narrowed : clipped;
         fromMin = throttleMin + halfRange + halfClip;
@@ -546,20 +644,38 @@ FC_HOT_CODE void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMo
                         mixerConstrain(throttleScaled, throttleMin,
                                        throttleMax);
 
-        /*
-         * iNav mixer.c:632-636.  The two bounds coincide in this tree
-         * because throttleRangeMin == min_command (no throttle_idle); the
-         * branch is kept so a future idle parameter only changes one side.
-         */
-        if (failsafeActive) {
-            motor = mixerConstrain(motor, throttleMinX, throttleMaxX);
+        if (reversible) {
+            if (failsafeActive) {
+                motor = mixerConstrain(motor, minCommand,
+                                       (int32_t)MIXER_MAX_US);
+            } else {
+                motor = mixerConstrain(motor, throttleMinX, throttleMaxX);
+            }
         } else {
             motor = mixerConstrain(motor, throttleMinX, throttleMaxX);
         }
         if (motorProfile.mixer[i].throttle <= 0) {
-            motor = throttleMinX;
+            motor = reversible ? (int32_t)reversibleMotorsConfig.neutral
+                               : throttleMinX;
         }
-        motorUs[i] = (uint16_t)mixerConstrain(motor, 0, 65535);
+        if (reversible) {
+            int32_t output;
+
+            if (s_reversibleDirection == MMIX_DIRECTION_FORWARD) {
+                output = mmixOutputScaling(
+                    motor, throttleMinX, motor, throttleMinX, throttleMaxX,
+                    (int32_t)reversibleMotorsConfig.deadband_high,
+                    (int32_t)MIXER_MAX_US, true);
+            } else {
+                output = mmixOutputScaling(
+                    motor, throttleMaxX, motor, throttleMinX, throttleMaxX,
+                    minCommand,
+                    (int32_t)reversibleMotorsConfig.deadband_low, false);
+            }
+            motorUs[i] = (uint16_t)mixerConstrain(output, 0, 65535);
+        } else {
+            motorUs[i] = (uint16_t)mixerConstrain(motor, 0, 65535);
+        }
     }
 }
 
@@ -585,7 +701,7 @@ int32_t *motorDisarmedMutable(uint8_t index)
     return &s_motorDisarmed[index];
 }
 
-void mixerResetDisarmedMotors(void)
+static void mixerResetDisarmedValues(void)
 {
     int32_t zero = (int32_t)mmixMotorZeroUs();
 
@@ -595,6 +711,12 @@ void mixerResetDisarmedMotors(void)
     s_motorDisarmedReady = true;
 }
 
+void mixerResetDisarmedMotors(void)
+{
+    mixerResetDisarmedValues();
+    s_reversibleDirection = MMIX_DIRECTION_FORWARD;
+}
+
 void mixerApplyDisarmedOverride(bool armed, uint16_t *motorUs,
                                 uint8_t maxMotors)
 {
@@ -602,10 +724,12 @@ void mixerApplyDisarmedOverride(bool armed, uint16_t *motorUs,
 
     motorDisarmedEnsure();
     if (armed) {
-        /* Arming clears the disarmed table back to min_command. */
-        mixerResetDisarmedMotors();
+        /* Arming refreshes the disarmed table but keeps the 3D direction
+         * state; SET_REVERSIBLE_MOTORS_FORWARD selects forward once. */
+        mixerResetDisarmedValues();
         return;
     }
+    s_reversibleDirection = MMIX_DIRECTION_FORWARD;
     if (motorUs == NULL) {
         return;
     }

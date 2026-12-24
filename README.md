@@ -26,6 +26,10 @@ one factory app partition of `0x3E0000` (3.875 MiB) at `0x20000`. There is no
 | I2C | GY-87 IMU / baro / compass | SCL GPIO2, SDA GPIO3 | 400 kHz |
 | PWM candidates 0..8 | Actuator output | GPIO20, 19, 18, 14, 9, 0, 1, 6, 7 | 50 Hz; 0/1/6/7 only when ADC/UART1 functions are inactive |
 
+GPIO7 is not ADC-capable, so the two ADC channels use GPIO0/1 and UART1 uses
+GPIO6/7. GPIO0/1/6/7 remain default PWM candidates while their ADC/UART1
+functions are inactive.
+
 Reserved board pins: GPIO8 (WS2812 DIN), GPIO15 (status LED), GPIO13 (USB D+).
 GPIO5 is claimed by the LP UART TX pad (`TARGET_LP_UART_TX_ENABLE=1`), so the
 LP path is dual-duplex. Console output and flashing use the
@@ -38,7 +42,7 @@ ESP32-C6 USB-Serial/JTAG port, so UART0 stays free for the receiver.
 | UART0 | Receiver CRSF | TX GPIO43, RX GPIO44 | full duplex, 420000 |
 | UART1 | GNSS | TX GPIO1, RX GPIO2 | full duplex, 9600 |
 | I2C | GY-87 IMU / baro / compass | SCL GPIO3, SDA GPIO4 | 400 kHz |
-| UART2 | MSP airspeed sensor | TX GPIO5, RX GPIO6 | full duplex, 115200 |
+| third HP UART | MSP airspeed sensor | TX GPIO5, RX GPIO6 | full duplex, 115200 |
 | PWM 0..6 | Actuator output | GPIO9, 10, 11, 12, 13, 8, 7 | 50 Hz, range configurable |
 | WS2812 | Onboard strip | GPIO48 | data |
 

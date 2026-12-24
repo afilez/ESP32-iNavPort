@@ -9,11 +9,18 @@ extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
 extern bool rcOutputReconfigurePwm(void) __attribute__((weak));
 
 #define FEATURE_PIN_UNBOUND 255
+#define FEATURE_BEEPER_PARAM     "feature_beeper"
+#define FEATURE_BEEPER_PIN_PARAM "beeper_pin"
+#define FEATURE_STATUS_LED_PARAM "feature_status_led"
 
 static bool s_beeperEnabled;
 static int16_t s_beeperPin = FEATURE_PIN_UNBOUND;
 static bool s_statusLedEnabled = true;
 static bool s_initialized;
+/* Live typed mirrors of the three requested parameters. */
+static uint8_t s_requestedBeeper;
+static uint8_t s_requestedBeeperPin = FEATURE_PIN_UNBOUND;
+static uint8_t s_requestedStatusLed = 1u;
 
 static void logError(const char *text)
 {
@@ -22,29 +29,11 @@ static void logError(const char *text)
     }
 }
 
-static bool readBool(const char *name, bool fallback, bool *out)
+static void bindParams(void)
 {
-    int32_t value = 0;
-
-    if (out == NULL) {
-        return false;
-    }
-    if (!paramGet(name, &value)) {
-        *out = fallback;
-        return false;
-    }
-    *out = value != 0;
-    return true;
-}
-
-static int16_t readBeeperPin(void)
-{
-    int32_t value = FEATURE_PIN_UNBOUND;
-
-    if (!paramGet("beeper_pin", &value) || value < 0 || value > 255) {
-        return FEATURE_PIN_UNBOUND;
-    }
-    return (int16_t)value;
+    (void)paramBind(FEATURE_BEEPER_PARAM, &s_requestedBeeper);
+    (void)paramBind(FEATURE_BEEPER_PIN_PARAM, &s_requestedBeeperPin);
+    (void)paramBind(FEATURE_STATUS_LED_PARAM, &s_requestedStatusLed);
 }
 
 static bool fail(char *err, size_t errLen, const char *text)
@@ -57,9 +46,9 @@ static bool fail(char *err, size_t errLen, const char *text)
 
 static void readRequested(bool *beeper, int16_t *pin, bool *statusLed)
 {
-    (void)readBool("feature_beeper", false, beeper);
-    *pin = readBeeperPin();
-    (void)readBool("feature_status_led", true, statusLed);
+    *beeper = s_requestedBeeper != 0u;
+    *pin = (int16_t)s_requestedBeeperPin;
+    *statusLed = s_requestedStatusLed != 0u;
 }
 
 bool featureConfigInit(void)
@@ -68,6 +57,7 @@ bool featureConfigInit(void)
     bool statusLed = true;
     int16_t pin = FEATURE_PIN_UNBOUND;
 
+    bindParams();
     readRequested(&beeper, &pin, &statusLed);
     s_initialized = true;
     s_statusLedEnabled = statusLed;
@@ -150,15 +140,16 @@ void featureConfigService(bool armed)
 
     readRequested(&beeper, &pin, &statusLed);
     if (beeper != s_beeperEnabled) {
-        (void)paramSet("feature_beeper", s_beeperEnabled ? 1 : 0, NULL);
+        (void)paramSet(FEATURE_BEEPER_PARAM, s_beeperEnabled ? 1 : 0, NULL);
         rejected = true;
     }
     if (pin != s_beeperPin) {
-        (void)paramSet("beeper_pin", s_beeperPin, NULL);
+        (void)paramSet(FEATURE_BEEPER_PIN_PARAM, s_beeperPin, NULL);
         rejected = true;
     }
     if (statusLed != s_statusLedEnabled) {
-        (void)paramSet("feature_status_led", s_statusLedEnabled ? 1 : 0, NULL);
+        (void)paramSet(FEATURE_STATUS_LED_PARAM, s_statusLedEnabled ? 1 : 0,
+                       NULL);
         rejected = true;
     }
     if (rejected) {

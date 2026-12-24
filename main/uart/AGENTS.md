@@ -26,7 +26,7 @@ uart/
 
 ## IBUS2 端口 API
 - `uartWriteIBUSPort(port, data, len)` / `uartReadIBUSPort(port, buf, maxLen,
-  timeoutMs)` 接受端口 0/1，并在 C6 上额外接受 LP UART（逻辑端口 3）；
+  timeoutMs)` 接受虚拟端口 0/1/2（C6 的虚拟端口 2 为 LP UART）；
   不存在的端口返回 0。
 - 写操作非阻塞：ESP32 实现只调用 `uart_write_bytes()`，不等待 TX done，
   因此从站能在同一主循环拍内应答。
@@ -42,14 +42,14 @@ uart/
 |---------|-------|---------|
 | ESP32-C6 | ESP-IDF driver/uart.h | `uart_param_config()`, `uart_driver_install()` |
 | STM32 | `hal_uart.h` | `halUartWrite()`, `halUartRead()` |
-| 端口号 | `0..3`，与协议解耦 | 0/1 = HP UART；2 = 平台相关（C6 无此口，S3 为 HP UART2 且无 serial row）；3 = C6 LP UART |
+| 端口号 | `0..2`，与协议解耦 | 0/1 = HP UART；2 = 第三个 UART（C6 为 LP UART，S3 为第三个 HP UART） |
 
 ## CRITICAL RULES
 - **半双工**: 半双工是协议/通讯方式，不是单线物理或芯片原生模式；配置必须接受并传递，普通全双工 UART 可用软件回显/转向实现。见 `docs/fc/uart-half-duplex-design.md`
 - **入口点**: `uartInit()` 按 TARGET 绑定初始化端口；未绑定的协议访问器返回 0
 - **写操作**: `uartWrite*()` 返回写入字节数
 - **读操作**: `uartRead*()` 返回读取字节数或 0 (错误/超时)
-- **端口模型**: 逻辑端口 0..3 均为业务口（0/1 = HP UART；2 = 平台相关：C6 无此口，S3 为 HP UART2 且无 serial row；3 = C6 LP UART）；TARGET 只给默认绑定，协议绑定属运行期配置
-- **当前实现状态**: `FC_C6_GY87` 使用 UART0、UART1 + LP UART（逻辑端口 3，出厂默认 MSP RX 115200，运行时可绑定任意受支持功能）；STM32 平台源码保留但没有 target selector
+- **端口模型**: 虚拟端口 0..2 均为业务口（0/1 = HP UART；2 = 第三个 UART：C6 为 LP UART，S3 为第三个 HP UART）；TARGET 只给默认绑定，协议绑定属运行期配置
+- **当前实现状态**: `FC_C6_GY87` 使用 UART0、UART1 + LP UART（虚拟端口 2，出厂默认 MSP RX 115200，运行时可绑定任意受支持功能）；STM32 平台源码保留但没有 target selector
 - **控制台**: 由 `fcMain()` 无条件初始化，走 USB Serial/JTAG，不占业务端口；与优化等级（当前 `-O2`）无关
 - **平台切换**: 通过 `#ifdef TARGET_ESP32C6` / `#elif defined(TARGET_STM32F401)` 条件编译

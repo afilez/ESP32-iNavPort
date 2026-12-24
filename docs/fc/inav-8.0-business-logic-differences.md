@@ -303,7 +303,7 @@ parity claim.
 | H1 I2C | Platform HAL | ESP-IDF I2C; live scan verified | `N/A` | `components/h1-hal-i2c.md` |
 | H2 console | CLI/MSP transport | USB Serial/JTAG; CLI/MSP router | `DEVIATION` | `components/h2-hal-console.md` |
 | H3 scheduler | iNav task priorities | Cooperative 1 kHz base, 250/100/50/10 Hz tasks; control 100 Hz not 1 kHz | `DEVIATION` | `components/h3-scheduler.md` |
-| H4 UART/GNSS transport | Runtime serial functions | 4 logical ports, runtime binding | `DEVIATION` | `components/h4-uart-gnss.md` |
+| H4 UART/GNSS transport | Runtime serial functions | 3 virtual ports, runtime binding | `DEVIATION` | `components/h4-uart-gnss.md` |
 | H5 PWM | Motor/servo output | 7 PWM outputs, 50 Hz default; no DShot | `DEVIATION` | `components/h5-hal-pwm.md` |
 | H6 WS2812/status LED | Optional LED | Project extension | `CUSTOM` | `components/h6-ws2812-status-led.md` |
 | H7 HIL | HITL/SITL | Ported HIL subset; explicit-disconnect session lifetime | `LOCAL-CODE` | `components/h7-inav-hitl.md` |

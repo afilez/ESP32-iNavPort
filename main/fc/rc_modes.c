@@ -181,6 +181,11 @@ bool rcModesInit(void)
         }
     }
 
+    (void)paramBind("3d_deadband_low", &reversibleMotorsConfig.deadband_low);
+    (void)paramBind("3d_deadband_high",
+                    &reversibleMotorsConfig.deadband_high);
+    (void)paramBind("3d_neutral", &reversibleMotorsConfig.neutral);
+
     /* Only the twelve append-only parameters are a load source.  Slots
      * 12..39 come from the PG block loaded by the caller. */
     for (uint8_t i = 0; i < RC_MODES_PARAM_CONDITION_COUNT; i++) {
@@ -585,14 +590,21 @@ void processAirmode(void)
  */
 bool rcModesThrottleStickIsLow(void)
 {
-    uint16_t mincheck;
+    uint16_t value;
 
     if (rxGetChannelValue == NULL) {
         return false;
     }
-    mincheck = rxConfigMincheck != NULL ? rxConfigMincheck()
-                                        : AIRMODE_RX_MIN_DEFAULT_US;
-    return rxGetChannelValue(AIRMODE_THROTTLE_CHANNEL) < mincheck;
+    value = rxGetChannelValue(AIRMODE_THROTTLE_CHANNEL);
+    if (featureIsSet(FEATURE_REVERSIBLE_MOTORS)) {
+        /* iNav 8.0 fc/rc_controls.c:121-131: the arm/auto-disarm throttle
+         * check in 3D mode is the centre deadband, strictly inside the
+         * reversible low/high endpoints. */
+        return value > reversibleMotorsConfig.deadband_low &&
+               value < reversibleMotorsConfig.deadband_high;
+    }
+    return value < (rxConfigMincheck != NULL ? rxConfigMincheck()
+                                             : AIRMODE_RX_MIN_DEFAULT_US);
 }
 
 static bool antiWindupThrottleIsLow(void)

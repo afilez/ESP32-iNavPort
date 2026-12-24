@@ -14,6 +14,11 @@ __attribute__((weak)) hardwareSensorStatus_e getHwRangefinderStatus(void);
 
 #include "config/param.h"
 
+extern uint16_t navWpEnforceAltitudeCm(void) __attribute__((weak));
+extern uint16_t navFwLoiterRadiusCm(void) __attribute__((weak));
+extern uint16_t fwThrottleFinalApproachPitch2ThrottleMod(void)
+    __attribute__((weak));
+
 #define CDEG_FULL 36000L
 #define CDEG_HALF 18000L
 #define MM_PER_CM 10L
@@ -63,7 +68,8 @@ static fwAutolandPoint_t s_landPos;
 static fwAutolandPoint_t s_waypoint[FW_AUTOLAND_WP_COUNT];
 static int32_t s_landAltAgl;
 static int32_t s_approachAltAgl;
-static int32_t s_loiterRadiusCm;
+static uint32_t s_bindGeneration;
+static bool s_bound;
 static uint32_t s_loiterStartMs;
 static bool s_loiterStarted;
 static uint8_t s_approachIndex;
@@ -363,7 +369,9 @@ static void buildApproachGeometry(int32_t approachHeading)
                (int32_t)s_config.approachLength);
     s_waypoint[FW_AUTOLAND_WP_FINAL_APPROACH].altCm = finalApproachAlt;
 
-    turnDistance = s_loiterRadiusCm * 4;
+    turnDistance = (navFwLoiterRadiusCm != NULL
+                        ? (int32_t)navFwLoiterRadiusCm()
+                        : FW_LOITER_RADIUS_DEFAULT) * 4;
     if ((int32_t)(s_config.approachLength / 2U) > turnDistance) {
         turnDistance = (int32_t)(s_config.approachLength / 2U);
     }
@@ -373,23 +381,46 @@ static void buildApproachGeometry(int32_t approachHeading)
     s_waypoint[FW_AUTOLAND_WP_TURN].altCm = s_approachAltAgl;
 }
 
-static int32_t paramOr(const char *name, int32_t fallback)
-{
-    int32_t value;
-
-    if (name == NULL || !paramGet(name, &value)) {
-        return fallback;
-    }
-    return value;
-}
-
 const navFwAutolandConfig_t *fwAutolandConfigDefault(void)
 {
     return &s_configDefault;
 }
 
+static void fwAutolandBindCfg(bool force)
+{
+    uint32_t generation = paramTableGeneration();
+
+    if (!force && s_bound && generation == s_bindGeneration) {
+        return;
+    }
+    if (!s_bound || generation != s_bindGeneration) {
+        s_config = s_configDefault;
+    }
+    s_bindGeneration = generation;
+    s_bound = true;
+    (void)paramBind("nav_fw_land_approach_length",
+                    &s_config.approachLength);
+    (void)paramBind("nav_fw_land_glide_alt", &s_config.glideAltitude);
+    (void)paramBind("nav_fw_land_flare_alt", &s_config.flareAltitude);
+    (void)paramBind("nav_fw_land_flare_pitch", &s_config.flarePitch);
+    (void)paramBind("nav_fw_land_max_tailwind", &s_config.maxTailwind);
+    (void)paramBind("nav_fw_land_glide_pitch", &s_config.glidePitch);
+    if (fwThrottleFinalApproachPitch2ThrottleMod != NULL) {
+        s_config.finalApproachPitchToThrottleMod =
+            fwThrottleFinalApproachPitch2ThrottleMod();
+    } else {
+        (void)paramBind("nav_fw_land_final_approach_pitch2throttle_mod",
+                        &s_config.finalApproachPitchToThrottleMod);
+    }
+}
+
 const navFwAutolandConfig_t *fwAutolandConfig(void)
 {
+    fwAutolandBindCfg(false);
+    if (fwThrottleFinalApproachPitch2ThrottleMod != NULL) {
+        s_config.finalApproachPitchToThrottleMod =
+            fwThrottleFinalApproachPitch2ThrottleMod();
+    }
     return &s_config;
 }
 
@@ -410,23 +441,7 @@ static int32_t getLandAltitude(const position_t *pos)
 
 void fwAutolandConfigReload(void)
 {
-    s_config.approachLength = (uint32_t)paramOr(
-        "nav_fw_land_approach_length", FW_LAND_APPROACH_LENGTH_DEFAULT);
-    s_config.finalApproachPitchToThrottleMod = (uint16_t)paramOr(
-        "nav_fw_land_final_approach_pitch2throttle_mod",
-        FW_LAND_FINAL_APPROACH_P2T_DEFAULT);
-    s_config.glideAltitude = (uint16_t)paramOr(
-        "nav_fw_land_glide_alt", FW_LAND_GLIDE_ALT_DEFAULT);
-    s_config.flareAltitude = (uint16_t)paramOr(
-        "nav_fw_land_flare_alt", FW_LAND_FLARE_ALT_DEFAULT);
-    s_config.flarePitch = (int8_t)paramOr(
-        "nav_fw_land_flare_pitch", FW_LAND_FLARE_PITCH_DEFAULT);
-    s_config.maxTailwind = (uint16_t)paramOr(
-        "nav_fw_land_max_tailwind", FW_LAND_MAX_TAILWIND_DEFAULT);
-    s_config.glidePitch = (int8_t)paramOr(
-        "nav_fw_land_glide_pitch", FW_LAND_GLIDE_PITCH_DEFAULT);
-    s_loiterRadiusCm =
-        paramOr("nav_fw_loiter_radius", FW_LOITER_RADIUS_DEFAULT);
+    fwAutolandBindCfg(true);
 }
 
 const navFwAutolandApproach_t *fwAutolandApproach(uint8_t index)
@@ -655,7 +670,9 @@ fwAutolandStage_t fwAutolandUpdate(const position_t *pos, bool windValid,
              * navigation.c:2357-2360: waypoint_enforce_altitude replaces the
              * 150 cm tolerance when it is configured.
              */
-            int32_t enforceCm = paramOr("nav_wp_enforce_altitude", 0);
+            int32_t enforceCm = navWpEnforceAltitudeCm != NULL
+                                    ? (int32_t)navWpEnforceAltitudeCm()
+                                    : 0;
             int32_t tolerance = enforceCm > 0 ? enforceCm
                                               : FW_LAND_LOITER_ALT_TOLERANCE;
 

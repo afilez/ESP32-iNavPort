@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "config/param.h"
+#include "config/param_defaults.h"
 #include "control/control.h"
 #include "control/mixer.h"
 #include "control/pid.h"
@@ -43,6 +44,11 @@ compassConfig_t compassConfig;
 gpsConfig_t gpsConfig;
 rangefinderConfig_t rangefinderConfig;
 rcControlsConfig_t rcControlsConfig;
+reversibleMotorsConfig_t reversibleMotorsConfig = {
+    .deadband_low = PARAM_3D_DEADBAND_LOW_DEFAULT_US,
+    .deadband_high = PARAM_3D_DEADBAND_HIGH_DEFAULT_US,
+    .neutral = PARAM_3D_NEUTRAL_DEFAULT_US,
+};
 
 _Static_assert(SYSTEM_CONFIG_BLOB_SIZE == sizeof(systemConfig),
                "SYSTEM_CONFIG_BLOB_SIZE must follow systemConfig_t");
@@ -630,14 +636,33 @@ static const gpsConfig_t s_gpsConfigDefaults = {
     .autoBaudMax = 5,   /* 230400 */
 };
 
+static void gpsConfigBindFields(void)
+{
+    (void)paramBind("gps_provider", &gpsConfig.provider);
+    (void)paramBind("gps_sbas_mode", &gpsConfig.sbasMode);
+    (void)paramBind("gps_auto_config", &gpsConfig.autoConfig);
+    (void)paramBind("gps_auto_baud", &gpsConfig.autoBaud);
+    (void)paramBind("gps_dyn_model", &gpsConfig.dynModel);
+    (void)paramBind("gps_ublox_use_galileo", &gpsConfig.ubloxGalileo);
+    (void)paramBind("gps_ublox_use_beidou", &gpsConfig.ubloxBeidou);
+    (void)paramBind("gps_ublox_use_glonass", &gpsConfig.ubloxGlonass);
+    (void)paramBind("gps_min_sats", &gpsConfig.gpsMinSats);
+    (void)paramBind("gps_ublox_nav_hz", &gpsConfig.ubloxNavHz);
+    (void)paramBind("gps_auto_baud_max_supported", &gpsConfig.autoBaudMax);
+}
+
 void gpsConfigReset(void)
 {
-    gpsConfig = s_gpsConfigDefaults;
+    if (paramCount() > 0) {
+        gpsConfigBindFields();
+    } else {
+        gpsConfig = s_gpsConfigDefaults;
+    }
+    memset(gpsConfig.reserved, 0, sizeof(gpsConfig.reserved));
 }
 
 void gpsConfigResetToDefaults(void)
 {
-    gpsConfigReset();
     (void)paramSetFromStorage("gps_provider", s_gpsConfigDefaults.provider);
     (void)paramSetFromStorage("gps_sbas_mode", s_gpsConfigDefaults.sbasMode);
     (void)paramSetFromStorage("gps_auto_config", s_gpsConfigDefaults.autoConfig);
@@ -653,54 +678,50 @@ void gpsConfigResetToDefaults(void)
     (void)paramSetFromStorage("gps_ublox_nav_hz", s_gpsConfigDefaults.ubloxNavHz);
     (void)paramSetFromStorage("gps_auto_baud_max_supported",
                               s_gpsConfigDefaults.autoBaudMax);
+    gpsConfigReset();
 }
 
 size_t gpsConfigStorageBlob(uint8_t *out, size_t capacity)
 {
+    gpsConfig_t blob;
+
     if (out == NULL || capacity < GPS_CONFIG_BLOB_SIZE) {
         return 0;
     }
-    memset(&gpsConfig, 0, sizeof(gpsConfig));   /* reserved bytes stay zero */
-    gpsConfig.provider = (uint8_t)paramOrDefault("gps_provider", 0);
-    gpsConfig.sbasMode = (uint8_t)paramOrDefault("gps_sbas_mode", 6);
-    gpsConfig.autoConfig = (uint8_t)paramOrDefault("gps_auto_config", 1);
-    gpsConfig.autoBaud = (uint8_t)paramOrDefault("gps_auto_baud", 1);
-    gpsConfig.dynModel = (uint8_t)paramOrDefault("gps_dyn_model", 3);
-    gpsConfig.ubloxGalileo =
-        (uint8_t)paramOrDefault("gps_ublox_use_galileo", 0);
-    gpsConfig.ubloxBeidou =
-        (uint8_t)paramOrDefault("gps_ublox_use_beidou", 0);
-    gpsConfig.ubloxGlonass =
-        (uint8_t)paramOrDefault("gps_ublox_use_glonass", 0);
-    gpsConfig.gpsMinSats = (uint8_t)paramOrDefault("gps_min_sats", 6);
-    gpsConfig.ubloxNavHz = (uint8_t)paramOrDefault("gps_ublox_nav_hz", 10);
-    gpsConfig.autoBaudMax =
-        (uint8_t)paramOrDefault("gps_auto_baud_max_supported", 5);
-    memcpy(out, &gpsConfig, GPS_CONFIG_BLOB_SIZE);
+    if (paramCount() > 0) {
+        gpsConfigBindFields();
+    }
+    blob = gpsConfig;
+    memset(blob.reserved, 0, sizeof(blob.reserved));
+    memcpy(out, &blob, GPS_CONFIG_BLOB_SIZE);
     return GPS_CONFIG_BLOB_SIZE;
 }
 
 bool gpsConfigStorageLoad(const uint8_t *in, size_t length)
 {
+    gpsConfig_t loaded;
+
     if (in == NULL || length != GPS_CONFIG_BLOB_SIZE) {
         gpsConfigReset();
         return false;
     }
-    memcpy(&gpsConfig, in, GPS_CONFIG_BLOB_SIZE);
-    (void)paramSetFromStorage("gps_provider", gpsConfig.provider);
-    (void)paramSetFromStorage("gps_sbas_mode", gpsConfig.sbasMode);
-    (void)paramSetFromStorage("gps_auto_config", gpsConfig.autoConfig);
-    (void)paramSetFromStorage("gps_auto_baud", gpsConfig.autoBaud);
-    (void)paramSetFromStorage("gps_dyn_model", gpsConfig.dynModel);
-    (void)paramSetFromStorage("gps_ublox_use_galileo",
-                              gpsConfig.ubloxGalileo);
-    (void)paramSetFromStorage("gps_ublox_use_beidou", gpsConfig.ubloxBeidou);
-    (void)paramSetFromStorage("gps_ublox_use_glonass",
-                              gpsConfig.ubloxGlonass);
-    (void)paramSetFromStorage("gps_min_sats", gpsConfig.gpsMinSats);
-    (void)paramSetFromStorage("gps_ublox_nav_hz", gpsConfig.ubloxNavHz);
+    memcpy(&loaded, in, sizeof(loaded));
+    if (paramCount() > 0) {
+        gpsConfigBindFields();
+    }
+    gpsConfig = loaded;
+    (void)paramSetFromStorage("gps_provider", loaded.provider);
+    (void)paramSetFromStorage("gps_sbas_mode", loaded.sbasMode);
+    (void)paramSetFromStorage("gps_auto_config", loaded.autoConfig);
+    (void)paramSetFromStorage("gps_auto_baud", loaded.autoBaud);
+    (void)paramSetFromStorage("gps_dyn_model", loaded.dynModel);
+    (void)paramSetFromStorage("gps_ublox_use_galileo", loaded.ubloxGalileo);
+    (void)paramSetFromStorage("gps_ublox_use_beidou", loaded.ubloxBeidou);
+    (void)paramSetFromStorage("gps_ublox_use_glonass", loaded.ubloxGlonass);
+    (void)paramSetFromStorage("gps_min_sats", loaded.gpsMinSats);
+    (void)paramSetFromStorage("gps_ublox_nav_hz", loaded.ubloxNavHz);
     (void)paramSetFromStorage("gps_auto_baud_max_supported",
-                              gpsConfig.autoBaudMax);
+                              loaded.autoBaudMax);
     return true;
 }
 
@@ -712,12 +733,16 @@ bool gpsConfigStorageLoad(const uint8_t *in, size_t length)
  */
 void rcControlsConfigReset(void)
 {
+    int32_t midThrottle =
+        paramOrDefault("3d_deadband_throttle",
+                       PARAM_3D_DEADBAND_THROTTLE_DEFAULT_US);
+
     memset(&rcControlsConfig, 0, sizeof(rcControlsConfig));
     rcControlsConfig.deadband = 2;
     rcControlsConfig.yaw_deadband = 2;
     rcControlsConfig.pos_hold_deadband = 10;
     rcControlsConfig.alt_hold_deadband = 50;
-    rcControlsConfig.mid_throttle_deadband = 50;
+    rcControlsConfig.mid_throttle_deadband = (uint16_t)midThrottle;
     rcControlsConfig.airmodeHandlingType =
         (uint8_t)paramOrDefault("airmode_type", 0);
     rcControlsConfig.airmodeThrottleThreshold =
@@ -729,6 +754,9 @@ size_t rcControlsConfigStorageBlob(uint8_t *out, size_t capacity)
     if (out == NULL || capacity < RC_CONTROLS_CONFIG_BLOB_SIZE) {
         return 0;
     }
+    rcControlsConfig.mid_throttle_deadband =
+        (uint16_t)paramOrDefault("3d_deadband_throttle",
+                                 PARAM_3D_DEADBAND_THROTTLE_DEFAULT_US);
     rcControlsConfig.airmodeHandlingType =
         (uint8_t)paramOrDefault("airmode_type", 0);
     rcControlsConfig.airmodeThrottleThreshold =
@@ -744,6 +772,8 @@ bool rcControlsConfigStorageLoad(const uint8_t *in, size_t length)
         return false;
     }
     memcpy(&rcControlsConfig, in, RC_CONTROLS_CONFIG_BLOB_SIZE);
+    (void)paramSetFromStorage("3d_deadband_throttle",
+                              rcControlsConfig.mid_throttle_deadband);
     (void)paramSetFromStorage("airmode_type",
                               rcControlsConfig.airmodeHandlingType);
     (void)paramSetFromStorage("airmode_throttle_threshold",
@@ -870,6 +900,11 @@ DEFINE_PG_BLOCK(rxInputConfig, rxInputConfig, RX_INPUT_CONFIG_BLOB_SIZE)
 
 void pgResetAll(void)
 {
+    (void)paramBind("3d_deadband_low", &reversibleMotorsConfig.deadband_low);
+    (void)paramBind("3d_deadband_high", &reversibleMotorsConfig.deadband_high);
+    (void)paramBind("3d_neutral", &reversibleMotorsConfig.neutral);
+    (void)paramBind("3d_deadband_throttle",
+                    &rcControlsConfig.mid_throttle_deadband);
     systemConfigReset();
     /* Servo travel first: the mixer migration seeds servoParams[].middle. */
     servoParamsReset();

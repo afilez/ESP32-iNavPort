@@ -15,51 +15,105 @@
 
 #include <string.h>
 
-static fwLaunchConfig_t s_params;
+typedef struct {
+    const char *name;
+    int32_t value;
+    int32_t defaultValue;
+    void *field;
+    uint8_t width;
+} testParam_t;
+
+static testParam_t s_params[] = {
+    {"nav_fw_launch_thr", 1700, 1700, NULL, 2},
+    {"nav_fw_launch_idle_thr", 1000, 1000, NULL, 2},
+    {"nav_fw_launch_velocity", 300, 300, NULL, 2},
+    {"nav_fw_launch_accel", 1863, 1863, NULL, 2},
+    {"nav_fw_launch_max_angle", 45, 45, NULL, 1},
+    {"nav_fw_launch_detect_time", 40, 40, NULL, 2},
+    {"nav_fw_launch_idle_motor_delay", 0, 0, NULL, 2},
+    {"nav_fw_launch_wiggle_to_wake_idle", 0, 0, NULL, 1},
+    {"nav_fw_launch_motor_delay", 500, 500, NULL, 2},
+    {"nav_fw_launch_spinup_time", 100, 100, NULL, 2},
+    {"nav_fw_launch_end_time", 3000, 3000, NULL, 2},
+    {"nav_fw_launch_min_time", 0, 0, NULL, 2},
+    {"nav_fw_launch_timeout", 5000, 5000, NULL, 2},
+    {"nav_fw_launch_max_altitude", 0, 0, NULL, 2},
+    {"nav_fw_launch_climb_angle", 18, 18, NULL, 1},
+    {"nav_fw_launch_manual_throttle", 0, 0, NULL, 1},
+    {"nav_fw_launch_land_abort_deadband", 100, 100, NULL, 2},
+};
+
+static uint32_t s_tableGeneration;
+static uint32_t s_paramGetCalls;
+static uint32_t s_bindCalls;
+
+static testParam_t *findParam(const char *name)
+{
+    size_t i;
+
+    if (name == NULL) {
+        return NULL;
+    }
+    for (i = 0U; i < sizeof(s_params) / sizeof(s_params[0]); i++) {
+        if (strcmp(name, s_params[i].name) == 0) {
+            return &s_params[i];
+        }
+    }
+    return NULL;
+}
+
+static void writeField(void *field, uint8_t width, int32_t value)
+{
+    if (width == 1U) {
+        *(uint8_t *)field = (uint8_t)value;
+    } else if (width == 2U) {
+        *(uint16_t *)field = (uint16_t)value;
+    } else {
+        *(int32_t *)field = value;
+    }
+}
+
+bool paramBind(const char *name, void *field)
+{
+    testParam_t *p = findParam(name);
+
+    ++s_bindCalls;
+    if (p == NULL || field == NULL) {
+        return false;
+    }
+    p->field = field;
+    writeField(field, p->width, p->value);
+    return true;
+}
 
 bool paramGet(const char *name, int32_t *out)
 {
-    if (name == NULL || out == NULL) {
+    testParam_t *p = findParam(name);
+
+    ++s_paramGetCalls;
+    if (p == NULL || out == NULL) {
         return false;
     }
-    if (strcmp(name, "nav_fw_launch_thr") == 0) {
-        *out = s_params.launch_throttle;
-    } else if (strcmp(name, "nav_fw_launch_idle_thr") == 0) {
-        *out = s_params.launch_idle_throttle;
-    } else if (strcmp(name, "nav_fw_launch_velocity") == 0) {
-        *out = s_params.launch_velocity_thresh;
-    } else if (strcmp(name, "nav_fw_launch_accel") == 0) {
-        *out = s_params.launch_accel_thresh;
-    } else if (strcmp(name, "nav_fw_launch_max_angle") == 0) {
-        *out = s_params.launch_max_angle;
-    } else if (strcmp(name, "nav_fw_launch_detect_time") == 0) {
-        *out = s_params.launch_time_thresh;
-    } else if (strcmp(name, "nav_fw_launch_idle_motor_delay") == 0) {
-        *out = s_params.launch_idle_motor_timer;
-    } else if (strcmp(name, "nav_fw_launch_wiggle_to_wake_idle") == 0) {
-        *out = s_params.launch_wiggle_wake_idle;
-    } else if (strcmp(name, "nav_fw_launch_motor_delay") == 0) {
-        *out = s_params.launch_motor_timer;
-    } else if (strcmp(name, "nav_fw_launch_spinup_time") == 0) {
-        *out = s_params.launch_motor_spinup_time;
-    } else if (strcmp(name, "nav_fw_launch_end_time") == 0) {
-        *out = s_params.launch_end_time;
-    } else if (strcmp(name, "nav_fw_launch_min_time") == 0) {
-        *out = s_params.launch_min_time;
-    } else if (strcmp(name, "nav_fw_launch_timeout") == 0) {
-        *out = s_params.launch_timeout;
-    } else if (strcmp(name, "nav_fw_launch_max_altitude") == 0) {
-        *out = s_params.launch_max_altitude;
-    } else if (strcmp(name, "nav_fw_launch_climb_angle") == 0) {
-        *out = s_params.launch_climb_angle;
-    } else if (strcmp(name, "nav_fw_launch_manual_throttle") == 0) {
-        *out = s_params.launch_manual_throttle;
-    } else if (strcmp(name, "nav_fw_launch_land_abort_deadband") == 0) {
-        *out = s_params.launch_land_abort_deadband;
-    } else {
-        return false;
-    }
+    *out = p->value;
     return true;
+}
+
+uint32_t paramTableGeneration(void)
+{
+    return s_tableGeneration;
+}
+
+static void setParam(const char *name, int32_t value)
+{
+    testParam_t *p = findParam(name);
+
+    if (p == NULL) {
+        return;
+    }
+    p->value = value;
+    if (p->field != NULL) {
+        writeField(p->field, p->width, value);
+    }
 }
 
 static fwLaunchInput_t makeInput(void)
@@ -86,7 +140,15 @@ static void step(fwLaunch_t *launch, const fwLaunchInput_t *in, uint32_t nowMs)
 
 void setUp(void)
 {
-    s_params = *fwLaunchConfigDefault();
+    size_t i;
+
+    for (i = 0U; i < sizeof(s_params) / sizeof(s_params[0]); i++) {
+        s_params[i].field = NULL;
+        s_params[i].value = s_params[i].defaultValue;
+    }
+    ++s_tableGeneration;
+    s_paramGetCalls = 0U;
+    s_bindCalls = 0U;
 }
 
 void tearDown(void)
@@ -177,8 +239,8 @@ static void test_idle_delay_and_motor_idle_ramp(void)
     fwLaunchState_t trace[6];
     int count = 0;
 
-    s_params.launch_idle_throttle = 1100;
-    s_params.launch_idle_motor_timer = 500;
+    setParam("nav_fw_launch_idle_thr", 1100);
+    setParam("nav_fw_launch_idle_motor_delay", 500);
     in.throttleStickLow = false;
 
     fwLaunchReset(&launch, 0);
@@ -227,9 +289,9 @@ static void test_idle_wiggle_wake_idle(void)
     fwLaunch_t launch;
     fwLaunchInput_t in = makeInput();
 
-    s_params.launch_idle_throttle = 1100;
-    s_params.launch_wiggle_wake_idle = 2;
-    s_params.launch_idle_motor_timer = 0;
+    setParam("nav_fw_launch_idle_thr", 1100);
+    setParam("nav_fw_launch_wiggle_to_wake_idle", 2);
+    setParam("nav_fw_launch_idle_motor_delay", 0);
     in.throttleStickLow = false;
 
     fwLaunchReset(&launch, 0);
@@ -266,7 +328,7 @@ static void test_manual_throttle_starts_in_progress_and_sticks_abort(void)
     fwLaunch_t launch;
     fwLaunchInput_t in = makeInput();
 
-    s_params.launch_manual_throttle = 1;
+    setParam("nav_fw_launch_manual_throttle", 1);
     in.throttleStickLow = false;
     in.throttleStickUs = 1450;
 
@@ -293,8 +355,8 @@ static void test_max_altitude_and_finish_end_time(void)
     fwLaunch_t launch;
     fwLaunchInput_t in = makeInput();
 
-    s_params.launch_manual_throttle = 1;
-    s_params.launch_max_altitude = 1000;
+    setParam("nav_fw_launch_manual_throttle", 1);
+    setParam("nav_fw_launch_max_altitude", 1000);
     in.throttleStickLow = false;
     in.actualAltCm = 999;
 
@@ -359,6 +421,31 @@ static void test_detection_thresholds(void)
     TEST_ASSERT_EQUAL(FW_LAUNCH_STATE_DETECTED, fwLaunchStatus(&launch));
 }
 
+static void test_param_set_reaches_bound_config_without_tick_lookups(void)
+{
+    fwLaunch_t launch;
+    fwLaunchInput_t in = makeInput();
+
+    setParam("nav_fw_launch_manual_throttle", 1);
+    setParam("nav_fw_launch_land_abort_deadband", 140);
+    in.throttleStickLow = false;
+    fwLaunchReset(&launch, 0);
+    TEST_ASSERT_EQUAL_UINT8(1, fwLaunchConfig()->launch_manual_throttle);
+    TEST_ASSERT_EQUAL_UINT16(140,
+                             fwLaunchConfig()->launch_land_abort_deadband);
+
+    setParam("nav_fw_launch_land_abort_deadband", 60);
+    TEST_ASSERT_EQUAL_UINT16(60,
+                             fwLaunchConfig()->launch_land_abort_deadband);
+
+    s_paramGetCalls = 0U;
+    s_bindCalls = 0U;
+    fwLaunchUpdate(&launch, &in, 100);
+    fwLaunchUpdate(&launch, &in, 200);
+    TEST_ASSERT_EQUAL_UINT32(0U, s_paramGetCalls);
+    TEST_ASSERT_EQUAL_UINT32(0U, s_bindCalls);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -368,5 +455,6 @@ int main(void)
     RUN_TEST(test_manual_throttle_starts_in_progress_and_sticks_abort);
     RUN_TEST(test_max_altitude_and_finish_end_time);
     RUN_TEST(test_detection_thresholds);
+    RUN_TEST(test_param_set_reaches_bound_config_without_tick_lookups);
     return UNITY_END();
 }

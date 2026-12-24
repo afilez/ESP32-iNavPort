@@ -114,7 +114,7 @@ New untracked files at the time of writing:
 | UART0 | CRSF receiver | TX GPIO43, RX GPIO44 | 420000 |
 | UART1 | GNSS | TX GPIO1, RX GPIO2 | 9600 |
 | I2C | GY-87 IMU / baro / compass | SCL GPIO3, SDA GPIO4 | 400 kHz |
-| UART2 | MSP airspeed | TX GPIO5, RX GPIO6 | 115200 |
+| third HP UART | MSP airspeed | TX GPIO5, RX GPIO6 | 115200 |
 | PWM 0..6 | Actuator output | GPIO9, 10, 11, 12, 13, 8, 7 | 50 Hz |
 | WS2812 | Onboard strip | GPIO48 | — |
 
@@ -122,7 +122,7 @@ No discrete status LED. No LP UART on S3.
 
 The pin table was corrected on 2026-11-19 to match
 `docs/fc/s3-platform-float-kernel-plan.md` §3.3.2. The digital-side 9P mapping
-is UART0 43/44, UART1 1/2, I2C 3/4, UART2 5/6, high-index PWM 7; the right-side
+is UART0 43/44, UART1 1/2, I2C 3/4, third HP UART on 5/6, high-index PWM 7; the right-side
 header GPIO8..13 provides the other six PWM slots. The back-side solder pads
 remain reserved and are not part of this binding.
 

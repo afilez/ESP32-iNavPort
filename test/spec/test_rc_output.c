@@ -17,6 +17,7 @@
 #include "control/mixer.h"
 #include "fc/controlrate_profile.h"
 #include "fc/rc_modes.h"
+#include "fc/runtime_config.h"
 #include "hal_pwm.h"
 #include "mock_pwm.h"
 #include "mock_serial_platform.h"
@@ -1331,7 +1332,7 @@ static void bindSbusOutput(void)
 {
     serialInit();
     mockSerialPlatformReset();
-    TEST_ASSERT_TRUE(serialOpen(3u, PORT_FUNCTION_SBUS_OUTPUT,
+    TEST_ASSERT_TRUE(serialOpen(2u, PORT_FUNCTION_SBUS_OUTPUT,
                                 SBUS_BAUDRATE, sbusFrame8e2(), false, true,
                                 SERIAL_COMM_SIMPLEX_TX, NULL));
     TEST_ASSERT_TRUE(sbusOutputInit());
@@ -1342,7 +1343,7 @@ static void takeSbusFrame(sbusFrame_t *parsed)
     uint8_t frame[SBUS_OUTPUT_FRAME_SIZE];
 
     TEST_ASSERT_EQUAL_INT((int)sizeof(frame),
-                          mockSerialPlatformTakeTx(3u, frame,
+                          mockSerialPlatformTakeTx(2u, frame,
                                                    (int)sizeof(frame)));
     TEST_ASSERT_TRUE(sbusParseFrame(frame, parsed));
 }
@@ -1650,6 +1651,34 @@ void test_force_disarm_clears_arm_and_held_switch_rearms(void)
     TEST_ASSERT_TRUE(rcOutputIsArmed());
 }
 
+static void test_reversible_disarmed_motor_neutral_and_arm_band(void)
+{
+    rcChannels_t channels;
+    rcChannels_t savedRx = s_rx;
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("3d_deadband_low", 1450, &applied));
+    TEST_ASSERT_TRUE(paramSet("3d_deadband_high", 1550, &applied));
+    TEST_ASSERT_TRUE(paramSet("3d_neutral", 1500, &applied));
+    TEST_ASSERT_TRUE(featureApplyMask(FEATURE_LOCAL_DEFAULT |
+                                      FEATURE_REVERSIBLE_MOTORS));
+    TEST_ASSERT_TRUE(rcOutputReconfigurePwm());
+    assertPulse(FC_MOTOR_INDEX, 1500);
+
+    /* CH3 held in the 3D centre deadband is throttle-low for arming. */
+    makeChannels(&channels, 1000, 1500);
+    s_rx = channels;
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    channels.channel[4].data = 2000;
+    s_rx = channels;
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_TRUE(STATE(SET_REVERSIBLE_MOTORS_FORWARD));
+
+    s_rx = savedRx;
+}
+
 static void test_servo_lpf_zero_cutoff_is_passthrough(void)
 {
     rcChannels_t channels;
@@ -1735,6 +1764,7 @@ int main(void)
     RUN_TEST(test_autolanding_failsafe_nav_setpoint_reaches_mixer);
     RUN_TEST(test_autolanding_failsafe_without_setpoint_writes_failsafe_pulses);
     RUN_TEST(test_dropit_failsafe_writes_neutral_pulses_not_rth);
+    RUN_TEST(test_reversible_disarmed_motor_neutral_and_arm_band);
     RUN_TEST(test_none_failsafe_holds_last_pulses_and_arm_state);
     RUN_TEST(test_stab_output_is_clamped_to_pulse_range);
     RUN_TEST(test_manual_and_stab_equivalent_inputs_have_no_servo_jump);

@@ -154,6 +154,31 @@ static void test_mag_params_round_trip_through_storage(void)
     TEST_ASSERT_FALSE(paramGet("mag_axis_sign", &value));
 }
 
+static void test_live_bound_fields_see_param_set_immediately(void)
+{
+    magCalib_t calib;
+
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_FALSE(magCalibValid());
+
+    TEST_ASSERT_TRUE(paramSet("magzero_x", 42, NULL));
+    TEST_ASSERT_TRUE(magCalibLoadParams(&calib));
+    TEST_ASSERT_TRUE(calib.valid);
+    TEST_ASSERT_EQUAL_INT16(42, calib.zero[0]);
+    TEST_ASSERT_TRUE(magCalibValid());
+
+    TEST_ASSERT_TRUE(paramSet("magzero_x", 0, NULL));
+    TEST_ASSERT_FALSE(magCalibValid());
+    TEST_ASSERT_TRUE(paramSet("maggain_y", 2048, NULL));
+    TEST_ASSERT_TRUE(magCalibLoadParams(&calib));
+    TEST_ASSERT_TRUE(calib.valid);
+    TEST_ASSERT_EQUAL_INT16(2048, calib.gain[1]);
+    TEST_ASSERT_TRUE(magCalibValid());
+
+    TEST_ASSERT_TRUE(paramSet("maggain_y", MAG_CAL_GAIN_UNITY, NULL));
+    TEST_ASSERT_FALSE(magCalibValid());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -163,5 +188,6 @@ int main(void)
     RUN_TEST(test_gain_table_clamps_to_one_through_max);
     RUN_TEST(test_zero_gain_read_guard_falls_back_to_unity);
     RUN_TEST(test_mag_params_round_trip_through_storage);
+    RUN_TEST(test_live_bound_fields_see_param_set_immediately);
     return UNITY_END();
 }

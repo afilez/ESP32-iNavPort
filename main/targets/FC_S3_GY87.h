@@ -11,21 +11,21 @@
  * TX/RX pads are UART0. The console runs on USB Serial/JTAG, so UART0 is free
  * for the CRSF receiver. The digital-side 9-pin mapping follows
  * docs/fc/s3-platform-float-kernel-plan.md section 3.3.2: UART1 takes
- * GPIO1/2, I2C takes GPIO3/4, UART2 takes GPIO5/6, and GPIO7 is the
+ * GPIO1/2, I2C takes GPIO3/4, the third HP UART takes GPIO5/6, and GPIO7 is the
  * high-index PWM. The remaining six PWM slots come from the right header
  * GPIO8..GPIO13.
  *
  *   UART0 CRSF receiver   TX GPIO43  RX GPIO44  420000
  *   UART1 GNSS            TX GPIO1   RX GPIO2   9600
  *   I2C                   SCL GPIO3  SDA GPIO4   400 kHz
- *   UART2 MSP airspeed    TX GPIO5   RX GPIO6   115200
+ *   third HP UART MSP airspeed TX GPIO5 RX GPIO6 115200
  *   PWM0..6 (motor/servo) GPIO9, GPIO10, GPIO11, GPIO12, GPIO13, GPIO8, GPIO7
  *   WS2812 strip          GPIO48 (onboard, not on a header)
  *   Status LED            none (the board has no discrete status LED)
  *
  * The digital-side 9-pin layout is the one in
  * docs/fc/s3-platform-float-kernel-plan.md section 3.3.2: UART0, UART1, I2C,
- * UART2, then the high-index PWM on pin 9. The remaining six PWM slots come
+ * third HP UART, then the high-index PWM on pin 9. The remaining six PWM slots come
  * from the right-side header GPIO8..GPIO13; GPIO7 is the high-index slot.
  *
  * Back-side solder pads are reserved and are not part of this binding:

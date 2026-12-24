@@ -162,7 +162,7 @@ of these must hold:
 
 This is a board-level constraint, not a firmware one. The adopted S3
 configuration follows `docs/fc/s3-platform-float-kernel-plan.md` §3.3.2:
-UART0 = GPIO43/44, UART1 = GPIO1/2, I2C = GPIO3/4, UART2 = GPIO5/6, and the
+UART0 = GPIO43/44, the second HP UART = GPIO1/2, I2C = GPIO3/4, the third HP UART = GPIO5/6, and the
 left-column pin 9 = GPIO7 is the high-index PWM. The right-side header
 GPIO8..GPIO13 supplies the other six PWM slots, giving **7 PWM slots**:
 

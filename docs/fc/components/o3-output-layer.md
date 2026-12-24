@@ -233,6 +233,8 @@ servo slots are separate facts.
   servo output requires the provisioning checklist
   (`docs/fc/provisioning.md`).
 - The disarmed policy is a fixed table: motor slots get
-  `TARGET_THROTTLE_ZERO_US` then `mixerApplyDisarmedOverride()`, servo slots
+  `mixerMotorZeroUs()` (`3d_neutral` with `FEATURE_REVERSIBLE_MOTORS`,
+  otherwise `min_command`) then `mixerApplyDisarmedOverride()`, servo slots
   keep the normal `mixerApply()` output with the throttle axis forced to 0,
-  and throttle-mixed servos use `mincommand`.
+  and throttle-mixed servos use `mincommand`.  Arming sets
+  `SET_REVERSIBLE_MOTORS_FORWARD` so the first 3D pass starts forward.

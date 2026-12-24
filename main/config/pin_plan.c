@@ -529,20 +529,21 @@ bool pinPlanBuild(const serialConfig_t *cfg, pinPlanRequest_t *requests,
 #endif
             break;
         case 2:
-#if defined(TARGET_PORT2_TX)
-            txPin = TARGET_PORT2_TX;
-#endif
-#if defined(TARGET_PORT2_RX)
-            rxPin = TARGET_PORT2_RX;
-#endif
-            break;
-        case 3:
+#if defined(TARGET_LP_UART) && TARGET_LP_UART
 #if defined(TARGET_LP_UART_RX)
             rxPin = TARGET_LP_UART_RX;
 #endif
 #if defined(TARGET_LP_UART_TX_ENABLE) && TARGET_LP_UART_TX_ENABLE
 #if defined(TARGET_LP_UART_TX)
             txPin = TARGET_LP_UART_TX;
+#endif
+#endif
+#else
+#if defined(TARGET_PORT2_TX)
+            txPin = TARGET_PORT2_TX;
+#endif
+#if defined(TARGET_PORT2_RX)
+            rxPin = TARGET_PORT2_RX;
 #endif
 #endif
             break;

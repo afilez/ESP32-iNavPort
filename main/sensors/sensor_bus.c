@@ -58,9 +58,6 @@ static bool s_initResult;
 static uint8_t s_accHardware;
 static uint8_t s_baroHardware;
 static uint8_t s_magHardware;
-static bool s_imuDisabled;
-static bool s_baroDisabled;
-static bool s_magDisabled;
 
 static imuSample_t s_imu;
 static baroSample_t s_baro;
@@ -91,6 +88,13 @@ static bool s_haveMagNormalized;
  */
 static magCalib_t s_magCalib;
 static int32_t s_magAlignSteps;
+static uint8_t s_magAlignParam;
+static int32_t s_magAlignRoll;
+static int32_t s_magAlignPitch;
+static int32_t s_magAlignYaw;
+static int32_t s_alignBoardRoll;
+static int32_t s_alignBoardPitch;
+static int32_t s_alignBoardYaw;
 static bool s_magExternalMount;
 static q15_t s_magExternalRot[9];
 static bool s_magExternalRotIdentity = true;
@@ -391,13 +395,30 @@ static void magApplyAlignStepsI32(int32_t align, int32_t v[3])
     }
 }
 
+static void hardwareParamsBind(void)
+{
+    s_accHardware = SENSOR_HARDWARE_AUTODETECT;
+    s_baroHardware = SENSOR_HARDWARE_AUTODETECT;
+    s_magHardware = SENSOR_HARDWARE_AUTODETECT;
+    (void)paramBind("acc_hardware", &s_accHardware);
+    (void)paramBind("baro_hardware", &s_baroHardware);
+    (void)paramBind("mag_hardware", &s_magHardware);
+}
+
+static void magPipelineBind(void)
+{
+    (void)paramBind("align_mag", &s_magAlignParam);
+    (void)paramBind("align_mag_roll", &s_magAlignRoll);
+    (void)paramBind("align_mag_pitch", &s_magAlignPitch);
+    (void)paramBind("align_mag_yaw", &s_magAlignYaw);
+    (void)paramBind("align_board_roll", &s_alignBoardRoll);
+    (void)paramBind("align_board_pitch", &s_alignBoardPitch);
+    (void)paramBind("align_board_yaw", &s_alignBoardYaw);
+}
+
 static void magPipelineLoad(void)
 {
     magCalib_t calib;
-    int32_t align = 0;
-    int32_t roll = 0;
-    int32_t pitch = 0;
-    int32_t yaw = 0;
 
     memset(&calib, 0, sizeof(calib));
     for (int axis = 0; axis < 3; ++axis) {
@@ -409,32 +430,18 @@ static void magPipelineLoad(void)
     (void)magCalibLoadParams(&calib);
     s_magCalib = calib;
 
-    (void)paramGet("align_mag", &align);
-    s_magAlignSteps = align;
-
-    if (!paramGet("align_mag_roll", &roll) ||
-        !paramGet("align_mag_pitch", &pitch) ||
-        !paramGet("align_mag_yaw", &yaw)) {
-        roll = 0;
-        pitch = 0;
-        yaw = 0;
-    }
-    s_magExternalMount = roll != 0 || pitch != 0 || yaw != 0;
+    s_magAlignSteps = s_magAlignParam;
+    s_magExternalMount = s_magAlignRoll != 0 || s_magAlignPitch != 0 ||
+                         s_magAlignYaw != 0;
     if (s_magExternalMount) {
         magRotationBuild(s_magExternalRot, &s_magExternalRotIdentity,
-                         roll, pitch, yaw);
+                         s_magAlignRoll, s_magAlignPitch, s_magAlignYaw);
     } else {
         s_magExternalRotIdentity = true;
     }
 
-    if (!paramGet("align_board_roll", &roll) ||
-        !paramGet("align_board_pitch", &pitch) ||
-        !paramGet("align_board_yaw", &yaw)) {
-        roll = 0;
-        pitch = 0;
-        yaw = 0;
-    }
-    magRotationBuild(s_magBoardRot, &s_magBoardRotIdentity, roll, pitch, yaw);
+    magRotationBuild(s_magBoardRot, &s_magBoardRotIdentity, s_alignBoardRoll,
+                     s_alignBoardPitch, s_alignBoardYaw);
 }
 
 /*
@@ -449,6 +456,7 @@ bool sensorBusSetMagAlign(int32_t align)
     if (!paramSet("align_mag", align, &applied)) {
         return false;
     }
+    s_magAlignParam = (uint8_t)applied;
     s_magAlignSteps = applied;
     return true;
 }
@@ -827,7 +835,7 @@ static FC_HOT_CODE void imuService(void)
     /* iNav probes the IMU once at boot.  A failed read must not re-run the
      * address scan or the detector chain; the next scheduled read may recover
      * the same part, and a replacement part requires a reboot. */
-    if (!s_health.imuPresent || s_imuDisabled) {
+    if (!s_health.imuPresent || s_accHardware == SENSOR_HARDWARE_NONE) {
         return;
     }
 
@@ -849,7 +857,7 @@ static void baroService(void)
     baroSample_t sample;
     uint32_t errorsBefore;
 
-    if (!s_health.baroPresent || s_baroDisabled) {
+    if (!s_health.baroPresent || s_baroHardware == SENSOR_HARDWARE_NONE) {
         return;
     }
 
@@ -884,7 +892,7 @@ static void magService(void)
     uint32_t paramChange;
     magRawSample_t raw;
 
-    if (!s_health.magPresent || s_magDisabled) {
+    if (!s_health.magPresent || s_magHardware == SENSOR_HARDWARE_NONE) {
         return;
     }
 
@@ -942,14 +950,11 @@ bool sensorBusInit(void)
     s_haveMagNormalized = false;
     imuSoakReset();
 
+    (void)magCalibInit();
+    magPipelineBind();
+    hardwareParamsBind();
     magPipelineLoad();
     s_magConfigChange = paramChangeCount();
-    s_accHardware = hardwareParam("acc_hardware", SENSOR_HARDWARE_AUTODETECT);
-    s_baroHardware = hardwareParam("baro_hardware", SENSOR_HARDWARE_AUTODETECT);
-    s_magHardware = hardwareParam("mag_hardware", SENSOR_HARDWARE_AUTODETECT);
-    s_imuDisabled = s_accHardware == SENSOR_HARDWARE_NONE;
-    s_baroDisabled = s_baroHardware == SENSOR_HARDWARE_NONE;
-    s_magDisabled = s_magHardware == SENSOR_HARDWARE_NONE;
 
     /*
      * IMU detection is a boot-time step, not a runtime service.  The part can
@@ -1138,25 +1143,18 @@ const sensorHealth_t *sensorBusHealth(void)
     return &s_health;
 }
 
-static bool configured(const char *name)
-{
-    int32_t value = 0;
-
-    return paramGet(name, &value) && value != SENSOR_HARDWARE_NONE;
-}
-
 bool sensorBusHardwareHealthy(void)
 {
     if (hilIsActive()) {
         return true;
     }
-    if (configured("acc_hardware") && !s_health.imuPresent) {
+    if (s_accHardware != SENSOR_HARDWARE_NONE && !s_health.imuPresent) {
         return false;
     }
-    if (configured("baro_hardware") && !s_health.baroPresent) {
+    if (s_baroHardware != SENSOR_HARDWARE_NONE && !s_health.baroPresent) {
         return false;
     }
-    if (configured("mag_hardware") && !s_health.magPresent) {
+    if (s_magHardware != SENSOR_HARDWARE_NONE && !s_health.magPresent) {
         return false;
     }
     return true;
@@ -1258,9 +1256,13 @@ void sensorBusTestReset(void)
     s_accHardware = SENSOR_HARDWARE_AUTODETECT;
     s_baroHardware = SENSOR_HARDWARE_AUTODETECT;
     s_magHardware = SENSOR_HARDWARE_AUTODETECT;
-    s_imuDisabled = false;
-    s_baroDisabled = false;
-    s_magDisabled = false;
+    s_magAlignParam = 0U;
+    s_magAlignRoll = 0;
+    s_magAlignPitch = 0;
+    s_magAlignYaw = 0;
+    s_alignBoardRoll = 0;
+    s_alignBoardPitch = 0;
+    s_alignBoardYaw = 0;
     imuSoakReset();
 }
 #endif

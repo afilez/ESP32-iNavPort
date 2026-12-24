@@ -29,11 +29,11 @@
 #define UART_BUF_GNSS_SIZE 256
 
 /*
- * Logical UARTs: 0 = UART0, 1 = UART1, 2 = UART2, 3 = LP UART.
- * ESP32-C6 provides two HP UARTs, so port 2 stays disabled there.
+ * Virtual UART ports: 0 = first UART, 1 = second UART, 2 = target third UART
+ * (LP UART on C6, third HP UART on S3).
  */
 #define UART_PORT_COUNT PORT_CONFIG_PORT_COUNT
-#define UART_PORT_LP    3u
+#define UART_PORT_LP    2u
 #define UART_PORT_NONE  0xFFu
 
 typedef struct {

@@ -14,70 +14,107 @@
 #include <string.h>
 
 static uint32_t s_nowMs;
-static int32_t s_loiterRadiusCm;
-static int32_t s_approachLengthCm;
-static int32_t s_finalP2t;
-static int32_t s_glideAltCm;
-static int32_t s_flareAltCm;
-static int32_t s_flarePitchDeg;
-static int32_t s_maxTailwindCms;
-static int32_t s_glidePitchDeg;
+static int32_t s_ownerFinalP2t;
+
+typedef struct {
+    const char *name;
+    int32_t value;
+    int32_t defaultValue;
+    void *field;
+    uint8_t width;
+} testParam_t;
+
+static testParam_t s_params[] = {
+    {"nav_fw_land_approach_length", 35000, 35000, NULL, 4},
+    {"nav_fw_land_glide_alt", 200, 200, NULL, 2},
+    {"nav_fw_land_flare_alt", 150, 150, NULL, 2},
+    {"nav_fw_land_flare_pitch", 8, 8, NULL, 4},
+    {"nav_fw_land_max_tailwind", 140, 140, NULL, 2},
+    {"nav_fw_land_glide_pitch", 0, 0, NULL, 4},
+};
+
+static uint32_t s_tableGeneration;
+static uint32_t s_paramGetCalls;
+static uint32_t s_bindCalls;
 
 uint32_t platformMillis(void)
 {
     return s_nowMs;
 }
 
-bool paramGet(const char *name, int32_t *out)
+static testParam_t *findParam(const char *name)
 {
-    if (name == NULL || out == NULL) {
-        return false;
+    size_t i;
+
+    if (name == NULL) {
+        return NULL;
     }
-    if (strcmp(name, "nav_fw_land_approach_length") == 0) {
-        *out = s_approachLengthCm;
-        return true;
+    for (i = 0U; i < sizeof(s_params) / sizeof(s_params[0]); i++) {
+        if (strcmp(name, s_params[i].name) == 0) {
+            return &s_params[i];
+        }
     }
-    if (strcmp(name, "nav_fw_land_final_approach_pitch2throttle_mod") == 0) {
-        *out = s_finalP2t;
-        return true;
-    }
-    if (strcmp(name, "nav_fw_land_glide_alt") == 0) {
-        *out = s_glideAltCm;
-        return true;
-    }
-    if (strcmp(name, "nav_fw_land_flare_alt") == 0) {
-        *out = s_flareAltCm;
-        return true;
-    }
-    if (strcmp(name, "nav_fw_land_flare_pitch") == 0) {
-        *out = s_flarePitchDeg;
-        return true;
-    }
-    if (strcmp(name, "nav_fw_land_max_tailwind") == 0) {
-        *out = s_maxTailwindCms;
-        return true;
-    }
-    if (strcmp(name, "nav_fw_land_glide_pitch") == 0) {
-        *out = s_glidePitchDeg;
-        return true;
-    }
-    if (strcmp(name, "nav_fw_loiter_radius") == 0) {
-        *out = s_loiterRadiusCm;
-        return true;
-    }
-    return false;
+    return NULL;
 }
 
-static void setDefaultParams(void)
+static void writeField(void *field, uint8_t width, int32_t value)
 {
-    s_loiterRadiusCm = 7500;
-    s_approachLengthCm = 35000;
-    s_finalP2t = 100;
-    s_glideAltCm = 200;
-    s_flareAltCm = 150;
-    s_flarePitchDeg = 8;
-    s_maxTailwindCms = 140;
-    s_glidePitchDeg = 0;
+    if (width == 1U) {
+        *(uint8_t *)field = (uint8_t)value;
+    } else if (width == 2U) {
+        *(uint16_t *)field = (uint16_t)value;
+    } else {
+        *(int32_t *)field = value;
+    }
+}
+
+bool paramBind(const char *name, void *field)
+{
+    testParam_t *p = findParam(name);
+
+    ++s_bindCalls;
+    if (p == NULL || field == NULL) {
+        return false;
+    }
+    p->field = field;
+    writeField(field, p->width, p->value);
+    return true;
+}
+
+bool paramGet(const char *name, int32_t *out)
+{
+    testParam_t *p = findParam(name);
+
+    ++s_paramGetCalls;
+    if (p == NULL || out == NULL) {
+        return false;
+    }
+    *out = p->value;
+    return true;
+}
+
+uint32_t paramTableGeneration(void)
+{
+    return s_tableGeneration;
+}
+
+static void setParam(const char *name, int32_t value)
+{
+    testParam_t *p = findParam(name);
+
+    if (p == NULL) {
+        return;
+    }
+    p->value = value;
+    if (p->field != NULL) {
+        writeField(p->field, p->width, value);
+    }
+}
+
+/* The full firmware binds this parameter in fw_throttle.c. */
+uint16_t fwThrottleFinalApproachPitch2ThrottleMod(void)
+{
+    return (uint16_t)s_ownerFinalP2t;
 }
 
 static void makePosition(position_t *pos, int32_t northCm, int32_t eastCm,
@@ -106,8 +143,17 @@ static void setApproach(uint8_t index)
 
 void setUp(void)
 {
+    size_t i;
+
     s_nowMs = 0U;
-    setDefaultParams();
+    s_ownerFinalP2t = 100;
+    for (i = 0U; i < sizeof(s_params) / sizeof(s_params[0]); i++) {
+        s_params[i].field = NULL;
+        s_params[i].value = s_params[i].defaultValue;
+    }
+    ++s_tableGeneration;
+    s_paramGetCalls = 0U;
+    s_bindCalls = 0U;
     fwAutolandReset();
     resetFwAutolandApproach(-1);
 }
@@ -170,13 +216,13 @@ static void test_config_reload_maps_the_global_parameters(void)
 {
     const navFwAutolandConfig_t *config;
 
-    s_approachLengthCm = 42000;
-    s_finalP2t = 150;
-    s_glideAltCm = 300;
-    s_flareAltCm = 250;
-    s_flarePitchDeg = -3;
-    s_maxTailwindCms = 200;
-    s_glidePitchDeg = -5;
+    setParam("nav_fw_land_approach_length", 42000);
+    s_ownerFinalP2t = 150;
+    setParam("nav_fw_land_glide_alt", 300);
+    setParam("nav_fw_land_flare_alt", 250);
+    setParam("nav_fw_land_flare_pitch", -3);
+    setParam("nav_fw_land_max_tailwind", 200);
+    setParam("nav_fw_land_glide_pitch", -5);
     fwAutolandConfigReload();
     config = fwAutolandConfig();
 
@@ -187,6 +233,28 @@ static void test_config_reload_maps_the_global_parameters(void)
     TEST_ASSERT_EQUAL_INT8(-3, config->flarePitch);
     TEST_ASSERT_EQUAL_UINT16(200U, config->maxTailwind);
     TEST_ASSERT_EQUAL_INT8(-5, config->glidePitch);
+}
+
+static void test_param_set_updates_config_and_update_has_no_param_get(void)
+{
+    position_t pos;
+    fwAutolandOutput_t output;
+
+    setParam("nav_fw_land_glide_alt", 250);
+    setApproach(FW_AUTOLAND_MISSION_APPROACH_BASE);
+    makePosition(&pos, 0, 0, 5000);
+    fwAutolandStart(0, 0, 0, FW_AUTOLAND_MISSION_APPROACH_BASE, 0, 5000, 0U);
+    TEST_ASSERT_EQUAL_UINT16(250U, fwAutolandConfig()->glideAltitude);
+
+    setParam("nav_fw_land_glide_alt", 320);
+    TEST_ASSERT_EQUAL_UINT16(320U, fwAutolandConfig()->glideAltitude);
+
+    s_paramGetCalls = 0U;
+    s_bindCalls = 0U;
+    (void)fwAutolandUpdate(&pos, false, 0, 0, 0U, false, 15U, &output);
+    (void)fwAutolandUpdate(&pos, false, 0, 0, 100U, false, 15U, &output);
+    TEST_ASSERT_EQUAL_UINT32(0U, s_paramGetCalls);
+    TEST_ASSERT_EQUAL_UINT32(0U, s_bindCalls);
 }
 
 static void test_fsm_reaches_stages_in_inav_order(void)
@@ -346,6 +414,7 @@ int main(void)
     RUN_TEST(test_config_defaults_match_inav);
     RUN_TEST(test_approach_array_defaults_to_zero_and_resets);
     RUN_TEST(test_config_reload_maps_the_global_parameters);
+    RUN_TEST(test_param_set_updates_config_and_update_has_no_param_get);
     RUN_TEST(test_fsm_reaches_stages_in_inav_order);
     RUN_TEST(test_loiter_timer_starts_at_the_climb_stage);
     RUN_TEST(test_waypoint_write_preserves_the_approach_config);

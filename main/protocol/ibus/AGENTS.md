@@ -92,11 +92,15 @@ ibus/
 - 字节间隔超过 500 µs 时丢弃未完成的解析缓冲（iNav
   `src/main/rx/ibus.c:56,79` `IBUS_FRAME_GAP`，严格 `>`）；只清 `rxLen`，
   不清通道、`servoCount`、`lastUpdateMs` 或遥测测量值。
-- 测量表刷新由 `rx-ibus` 1 kHz 服务（`main/rx/rx.c` `rxServiceIbus()`）拥有，
-  只要 iBUS RX 实例打开就运行，与 `PORT_FUNCTION_IBUS_MASTER` 解耦。
-  iNav 在启用 iBUS 遥测时把 `TASK_TELEMETRY` 重排到 500 µs；本机
-  `SCHEDULER_MAX_HZ` 为 1000，因此 1 kHz 只是当前最接近的可支持速率，
-  不是等价。改速率需带计时的硬件证据。
+- 测量表刷新由 iBUS 1 kHz 服务拥有：有 iBUS RX 实例时为 `rx-ibus`
+  （`main/rx/rx.c` `rxServiceIbus()`），独立遥测端口
+  （`PORT_FUNCTION_TELEMETRY_IBUS` 且无 iBUS RX provider）时为
+  `ibus-telemetry`（`main/protocol/ibus/ibus_telemetry_port.c`
+  `ibusTelemetryPortService()`），与 `PORT_FUNCTION_IBUS_MASTER` 解耦。
+  测量请求应答前先执行所属服务的刷新回调，再构造应答帧；发现/类型请求
+  不触发整表刷新。iNav 在启用 iBUS 遥测时把 `TASK_TELEMETRY` 重排到
+  500 µs；本机 `SCHEDULER_MAX_HZ` 为 1000，因此 1 kHz 只是当前最接近的
+  可支持速率，不是等价。改速率需带计时的硬件证据。
 
 ## MASTER (IBUS_MASTER)
 - IBUS 主站可绑定到任意业务 UART，115200，全双工；`FC_C6_GY87` 默认不绑定 IBUS 主站。

@@ -11,6 +11,7 @@
 #include "rx/rx.h"
 
 extern const rcChannels_t *rxGetChannels(void) __attribute__((weak));
+extern uint16_t legacyMaxThrottleUs(void) __attribute__((weak));
 
 #define FW_THROTTLE_MAX_UPDATE_US 200000L
 #define FW_THROTTLE_SPEED_DEADBAND_CMS 50
@@ -75,7 +76,11 @@ static void fwThrottleBindCfg(void)
                     &s_fwThrottleCfg.finalApproachPitch2ThrMod);
     (void)paramBind("nav_fw_allow_manual_thr_increase",
                     &s_fwThrottleCfg.allowManualThrIncrease);
-    (void)paramBind("max_throttle", &s_fwThrottleCfg.maxThrottle);
+    if (legacyMaxThrottleUs != NULL) {
+        s_fwThrottleCfg.maxThrottle = legacyMaxThrottleUs();
+    } else {
+        (void)paramBind("max_throttle", &s_fwThrottleCfg.maxThrottle);
+    }
 }
 
 static q16_t pt1Alpha(int32_t milliHz, uint32_t dtUs)
@@ -221,6 +226,7 @@ FC_HOT_CODE void fwApplyThrottle(int16_t pitchCorrectionDdeg, uint16_t navFlags,
 {
     int32_t cruise;
 
+    fwThrottleBindCfg();
     cruise = s_fwThrottleCfg.cruiseThr;
     int32_t minThrottle = s_fwThrottleCfg.minThr;
     int32_t maxThrottle = s_fwThrottleCfg.maxThr;
@@ -272,7 +278,9 @@ FC_HOT_CODE void fwApplyThrottle(int16_t pitchCorrectionDdeg, uint16_t navFlags,
                     corrected += manual - cruise;
                 }
             } else {
-                corrected = s_fwThrottleCfg.maxThrottle;
+                corrected = legacyMaxThrottleUs != NULL
+                                ? (int32_t)legacyMaxThrottleUs()
+                                : (int32_t)s_fwThrottleCfg.maxThrottle;
             }
         }
     }
@@ -283,4 +291,16 @@ FC_HOT_CODE void fwApplyThrottle(int16_t pitchCorrectionDdeg, uint16_t navFlags,
 uint16_t fwThrottleUs(void)
 {
     return s_throttleUs;
+}
+
+uint16_t fwThrottleCruiseThrUs(void)
+{
+    fwThrottleBindCfg();
+    return s_fwThrottleCfg.cruiseThr;
+}
+
+uint16_t fwThrottleFinalApproachPitch2ThrottleMod(void)
+{
+    fwThrottleBindCfg();
+    return s_fwThrottleCfg.finalApproachPitch2ThrMod;
 }

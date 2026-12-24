@@ -10,6 +10,7 @@
 #include "config/pg.h"
 #include "control/control.h"
 #include "fc/legacy_config.h"
+#include "fc/rc_modes.h"
 #include "rc/rc_channels.h"
 #include "rc/rc_output.h"
 #include "sensors/battery.h"
@@ -98,6 +99,27 @@ static void test_rc_output_process_uses_the_cache(void)
     TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
 }
 
+static void test_rc_output_reversible_motors_use_the_cache(void)
+{
+    rcChannels_t rc;
+
+    memset(&rc, 0, sizeof(rc));
+    rc.count = RC_CHANNEL_COUNT;
+    rc.valid = true;
+    for (uint8_t i = 0; i < RC_CHANNEL_COUNT; i++) {
+        rc.channel[i].data = 1500U;
+    }
+
+    featureSet(FEATURE_REVERSIBLE_MOTORS);
+    TEST_ASSERT_TRUE(feature(FEATURE_REVERSIBLE_MOTORS));
+    TEST_ASSERT_TRUE(rcOutputInit());
+    TEST_ASSERT_TRUE(rcModesInit());
+    paramFindIndexReset();
+    rcOutputProcess(&rc, NULL, OUTPUT_MODE_MANUAL, 10000U);
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+    featureClear(FEATURE_REVERSIBLE_MOTORS);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -105,5 +127,6 @@ int main(void)
     RUN_TEST(test_legacy_throttle_idle_uses_the_cache);
     RUN_TEST(test_battery_update_uses_the_cache);
     RUN_TEST(test_rc_output_process_uses_the_cache);
+    RUN_TEST(test_rc_output_reversible_motors_use_the_cache);
     return UNITY_END();
 }

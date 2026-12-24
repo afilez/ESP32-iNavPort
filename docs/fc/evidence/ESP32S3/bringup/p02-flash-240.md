@@ -107,7 +107,7 @@ A43: SERIAL1 UART TX    A44: SERIAL1 UART RX
 ```
 
 This matches `docs/fc/s3-platform-float-kernel-plan.md` §3.3.2: UART0 on
-GPIO43/44, UART1 on GPIO1/2, I2C on GPIO3/4, UART2 on GPIO5/6, and PWM on
+GPIO43/44, UART1 on GPIO1/2, I2C on GPIO3/4, third HP UART on GPIO5/6, and PWM on
 GPIO9/10/11/12/13/8/7. The right-side header supplies GPIO8..13; the back-side
 solder pads remain reserved.
 

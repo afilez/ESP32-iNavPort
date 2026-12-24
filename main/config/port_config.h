@@ -3,13 +3,14 @@
  *
  * The serialConfig_t row order follows iNav with USE_VCP:
  *   row 0 = USB VCP (identifier 20, fixed/non-physical, default MSP)
- *   row 1 = HP UART0 (identifier SERIAL_PORT_USART1 = 0)
- *   row 2 = HP UART1 (identifier SERIAL_PORT_USART2 = 1)
- *   row 3 = LP UART  (identifier SERIAL_PORT_USART3 = 2)
+ *   row 1 = virtual port 0 (identifier 0) -> runtime port 0 (target UART0)
+ *   row 2 = virtual port 1 (identifier 1) -> runtime port 1 (target UART1)
+ *   row 3 = virtual port 2 (identifier 2) -> runtime port 2 (target third UART:
+ *           LP UART on C6, third HP UART on S3)
  *
- * portConfig_t and every UART consumer keep the physical resource ids:
- *   0 = HP UART0, 1 = HP UART1, 2 = absent HP UART2, 3 = LP UART.
- * Use serialRowToPort()/serialPortToRow() instead of assuming row == port.
+ * The three runtime ports are addressed by virtual identifiers 0, 1, 2, the
+ * same numbers the Configurator and MSP use.  Use serialRowToPort() /
+ * serialPortToRow() instead of assuming a row number is a runtime port.
  *
  * The persisted form is the iNav 7.1.0-RC1 serialConfig_t
  * (inav-6.0/src/main/io/serial.h:123-135): one function bitmask plus four
@@ -19,13 +20,9 @@
  *
  * The legacy C1 parameters serial_port_N_function / serial_port_N_baud stay
  * in the parameter table as read-only mirrors so `get`, `dump` and the
- * Configurator settings list report the live values.  _0 is HP UART0, _1 is
- * HP UART1 and _2 is the LP UART; serial_port_3_* remains a deprecated LP
- * alias.  They are rejected on every write path.
- *
- * Port 3 is the LP UART.  It is a normal runtime port like 0..2; the TARGET
- * factory default still binds it to the MSP function.  Passive airspeed may
- * arrive on any runtime MSP port.
+ * Configurator settings list report the live values.  _0, _1 and _2 mirror
+ * runtime ports 0, 1 and 2; serial_port_3_* remains a deprecated alias of the
+ * third port.  They are rejected on every write path.
  */
 #pragma once
 
@@ -33,11 +30,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Physical UART resource id space (0..3; id 2 is the absent HP UART2). */
-#define PORT_CONFIG_PORT_COUNT          4
-#define PORT_CONFIG_RUNTIME_PORT_COUNT  4
+/* Runtime virtual UART ports (0..2); the third UART is target-defined. */
+#define PORT_CONFIG_PORT_COUNT          3
+#define PORT_CONFIG_RUNTIME_PORT_COUNT  3
 
-/* serialConfig_t rows, iNav USE_VCP order: VCP then USART1/USART2/USART3. */
+/* serialConfig_t rows: VCP plus the three virtual UART identifiers. */
 #define SERIAL_CONFIG_ROW_COUNT         4
 #define SERIAL_ROW_USB_VCP              0u
 #define SERIAL_ROW_UART0                1u
@@ -51,9 +48,8 @@
 #define SERIAL_IDENTIFIER_USB_VCP       20u
 
 /*
- * Row <-> physical UART mapping.  Row 0 is the non-physical USB VCP.  The LP
- * UART stays physical resource 3 even though the Configurator sees it as
- * identifier SERIAL_PORT_USART3 (2), matching iNav's compact USART numbering.
+ * SerialConfig row <-> runtime port mapping.  Row 0 is the non-physical USB
+ * VCP (virtual identifier 20).  Rows 1..3 map to runtime ports 0..2.
  */
 static inline bool serialRowIsVcp(uint8_t row)
 {
@@ -68,7 +64,7 @@ static inline int serialRowToPort(uint8_t row)
     case SERIAL_ROW_UART1:
         return 1;
     case SERIAL_ROW_LP_UART:
-        return 3;
+        return 2;
     default:
         return -1;
     }
@@ -81,7 +77,7 @@ static inline int serialPortToRow(uint8_t port)
         return (int)SERIAL_ROW_UART0;
     case 1:
         return (int)SERIAL_ROW_UART1;
-    case 3:
+    case 2:
         return (int)SERIAL_ROW_LP_UART;
     default:
         return -1;

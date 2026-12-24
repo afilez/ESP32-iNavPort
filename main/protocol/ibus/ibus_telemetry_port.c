@@ -18,6 +18,11 @@ static ibusSlaveState_t s_state;
 static bool s_bound;
 static uint32_t s_paramStamp;
 
+static void ibusTelemetryPortRefresh(ibusSlaveState_t *state)
+{
+    ibusTelemetryProcessState(state);
+}
+
 bool ibusTelemetryPortInit(void)
 {
     serialPortUsage_t *usage =
@@ -31,6 +36,7 @@ bool ibusTelemetryPortInit(void)
         s_bound = false;
         return false;
     }
+    ibusSlaveSetMeasurementRefreshState(&s_state, ibusTelemetryPortRefresh);
     s_bound = true;
     ibusTelemetryProcessState(&s_state);
     s_paramStamp = paramChangeCount();
@@ -39,8 +45,6 @@ bool ibusTelemetryPortInit(void)
 
 void ibusTelemetryPortService(void)
 {
-    uint32_t requestsBefore;
-
     if (!s_bound) {
         return;
     }
@@ -48,9 +52,5 @@ void ibusTelemetryPortService(void)
         ibusTelemetryProcessState(&s_state);
         s_paramStamp = paramChangeCount();
     }
-    requestsBefore = s_state.requestCount;
     ibusSlaveProcessState(&s_state);
-    if (s_state.requestCount != requestsBefore) {
-        ibusTelemetryProcessState(&s_state);
-    }
 }

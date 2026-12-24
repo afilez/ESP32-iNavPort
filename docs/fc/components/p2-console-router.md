@@ -981,9 +981,11 @@ commands carry their own strings.
 
 ## `serial` runtime rows (r72)
 
-Listing: `serial <port> <mask> <mspBaud> <gpsBaud> <telemetryBaud>
-<peripheralBaud>` with rates, including the LP port 3. Set:
-`serial <port> <mask> [<msp> <gps> <telemetry> <peripheral>]`, plus iNav-style
+Listing: `serial <virtual-id> <mask> <mspBaud> <gpsBaud> <telemetryBaud>
+<peripheralBaud>` with rates, using the virtual identifiers `20` (USB VCP) and
+`0`, `1`, `2` for the three runtime UARTs (including the C6 LP UART on
+identifier 2). Set:
+`serial <virtual-id> <mask> [<msp> <gps> <telemetry> <peripheral>]`, plus iNav-style
 `+<bit>` / `-<bit>` on the mask. The mask is numeric only: decimal, `0x`-prefixed
 hex (the `strtoul` base is 0) or the `+bit` / `-bit` form. Function names are
 not accepted. The whole table is validated before commit, so an invalid row
@@ -995,12 +997,12 @@ RAM until `save`. `set serial_port_*` is rejected as read-only and must use
 `serial`.
 
 The r71 host importer (`tools/inav_import.py`) emits exactly this row:
-`serial <port> <mask> <msp> <gps> <telemetry> <peripheral>` with decimal mask
-and table baud rates. It emits no inversion field because this CLI has none;
-inversion is fixed by the RX provider. Port 3 is an ordinary runtime row:
-a line for it is applied like any other port. Baud rates come only from the
-table in `main/config/port_config.c`. See `docs/fc/inav-cli-compat.md`
-section 3.3 for the full map.
+`serial <virtual-id> <mask> <msp> <gps> <telemetry> <peripheral>` with decimal
+mask and table baud rates. It emits no inversion field because this CLI has
+none; inversion is fixed by the RX provider. Virtual port 2 is an ordinary
+runtime row: a line for it is applied like any other port. Baud rates come only
+from the table in `main/config/port_config.c`. See
+`docs/fc/inav-cli-compat.md` section 3.3 for the full map.
 
 `consoleProcess()` runs in the 100 Hz `serial` task (`serialSlot()` in
 `main/fc_main.c`), which also owns `mspSerialProcess()`; the control slot does

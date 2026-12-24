@@ -10,11 +10,40 @@
 
 #include "config/feature_map.h"
 #include "config/param.h"
+#include "config/pg.h"
 #include "fc/runtime_config.h"
 #include "platform.h"
 
 #include <stddef.h>
 #include <string.h>
+
+/* Host targets that do not link pg.c resolve the live GPS config here. */
+__attribute__((weak)) gpsConfig_t gpsConfig;
+
+static bool s_gpsConfigBound;
+static uint32_t s_gpsConfigBindGeneration;
+
+void gpsConfigEnsureBound(void)
+{
+    uint32_t generation = paramTableGeneration();
+
+    if (s_gpsConfigBound && generation == s_gpsConfigBindGeneration) {
+        return;
+    }
+    s_gpsConfigBindGeneration = generation;
+    s_gpsConfigBound = true;
+    (void)paramBind("gps_provider", &gpsConfig.provider);
+    (void)paramBind("gps_sbas_mode", &gpsConfig.sbasMode);
+    (void)paramBind("gps_auto_config", &gpsConfig.autoConfig);
+    (void)paramBind("gps_auto_baud", &gpsConfig.autoBaud);
+    (void)paramBind("gps_dyn_model", &gpsConfig.dynModel);
+    (void)paramBind("gps_ublox_use_galileo", &gpsConfig.ubloxGalileo);
+    (void)paramBind("gps_ublox_use_beidou", &gpsConfig.ubloxBeidou);
+    (void)paramBind("gps_ublox_use_glonass", &gpsConfig.ubloxGlonass);
+    (void)paramBind("gps_min_sats", &gpsConfig.gpsMinSats);
+    (void)paramBind("gps_ublox_nav_hz", &gpsConfig.ubloxNavHz);
+    (void)paramBind("gps_auto_baud_max_supported", &gpsConfig.autoBaudMax);
+}
 
 /* Targets that do not link feature_map.c resolve this to NULL. */
 __attribute__((weak)) bool feature(uint32_t mask);
@@ -34,7 +63,6 @@ __attribute__((weak)) bool hilIsActive(void);
 __attribute__((weak)) uint16_t hilGetSimulatorFlags(void);
 
 #define GNSS_INIT_DELAY_MS 500U
-#define GNSS_MIN_SATS_DEFAULT 6
 
 #define GNSS_EPE_UNKNOWN 9999U
 #define GNSS_HDOP_UNKNOWN 9999U
@@ -82,12 +110,9 @@ static void resetSolution(gnssFix_t *fix)
     fix->validTime = false;
 }
 
-static int32_t minSatelliteCount(void)
+static uint8_t minSatelliteCount(void)
 {
-    int32_t minSats = GNSS_MIN_SATS_DEFAULT;
-
-    (void)paramGet("gps_min_sats", &minSats);
-    return minSats;
+    return gpsConfig.gpsMinSats;
 }
 
 /* iNav gps.c:368-391: the estimate sentinel wins over the measured fix bit. */
@@ -114,6 +139,7 @@ static bool applyEstimator(gnssFix_t *fix, uint32_t nowMs)
 
 void gnssSolutionReset(void)
 {
+    gpsConfigEnsureBound();
     resetSolution(&s_driver);
     resetSolution(&s_published);
     DISABLE_STATE(GPS_FIX);
@@ -156,11 +182,12 @@ static void publishSource(const gnssFix_t *source, uint32_t nowMs,
 {
     int32_t minSats;
 
+    gpsConfigEnsureBound();
     if (nowMs < GNSS_BOOT_DELAY_MS) {
         return;
     }
 
-    minSats = minSatelliteCount();
+    minSats = (int32_t)minSatelliteCount();
 
     s_published = *source;
     s_published.valid = s_published.fixType == 2U &&
@@ -285,6 +312,7 @@ void gnssSolutionTick(void)
     uint32_t nowMs = platformMillis();
     int32_t minSats;
 
+    gpsConfigEnsureBound();
     if (nowMs < GNSS_BOOT_DELAY_MS) {
         s_communication = false;
         s_published.fixType = 0U;
@@ -314,7 +342,7 @@ void gnssSolutionTick(void)
                 s_published.fixType == 2U) {
                 s_published.timestampMs = nowMs;
             }
-            publishFixState(&s_published, minSatelliteCount());
+            publishFixState(&s_published, (int32_t)minSatelliteCount());
             return;
         }
         s_state = GNSS_STATE_RUNNING;
@@ -357,7 +385,7 @@ void gnssSolutionTick(void)
         break;
     }
 
-    minSats = minSatelliteCount();
+    minSats = (int32_t)minSatelliteCount();
     if (!s_communication) {
         /* iNav gps.c:430-444 resets, then gps.c:596-598 estimates on every
          * update without SENSOR_GPS.  A stopped estimate must leave no fix. */

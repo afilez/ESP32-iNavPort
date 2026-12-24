@@ -199,6 +199,47 @@ static void test_gps_config_defaults(void)
     assertGpsDefaults();
 }
 
+static void test_gps_config_live_binding_and_reset(void)
+{
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(paramSet("gps_provider", 3, &applied));
+    TEST_ASSERT_TRUE(paramSet("gps_sbas_mode", 2, &applied));
+    TEST_ASSERT_EQUAL_UINT8(3, gpsConfig.provider);
+    TEST_ASSERT_EQUAL_UINT8(2, gpsConfig.sbasMode);
+
+    gpsConfigReset();
+    TEST_ASSERT_EQUAL_UINT8(3, gpsConfig.provider);
+    TEST_ASSERT_EQUAL_UINT8(2, gpsConfig.sbasMode);
+    TEST_ASSERT_TRUE(paramGet("gps_provider", &value));
+    TEST_ASSERT_EQUAL_INT32(3, value);
+    TEST_ASSERT_TRUE(paramGet("gps_sbas_mode", &value));
+    TEST_ASSERT_EQUAL_INT32(2, value);
+
+    gpsConfigResetToDefaults();
+    assertGpsDefaults();
+    TEST_ASSERT_TRUE(paramGet("gps_provider", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+}
+
+static void test_gps_config_blob_preserves_live_fields_and_reserved(void)
+{
+    int32_t applied = 0;
+
+    memset(s_blob, 0xAA, sizeof(s_blob));
+    TEST_ASSERT_TRUE(paramSet("gps_provider", 3, &applied));
+    TEST_ASSERT_TRUE(paramSet("gps_min_sats", 9, &applied));
+    TEST_ASSERT_EQUAL_UINT32(16u, gpsConfigStorageBlob(s_blob, sizeof(s_blob)));
+    TEST_ASSERT_EQUAL_UINT8(3u, s_blob[0]);
+    TEST_ASSERT_EQUAL_UINT8(9u, s_blob[8]);
+    for (uint8_t i = 11; i < 16; i++) {
+        TEST_ASSERT_EQUAL_UINT8(0u, s_blob[i]);
+    }
+    TEST_ASSERT_EQUAL_UINT8(3u, gpsConfig.provider);
+    TEST_ASSERT_EQUAL_UINT8(9u, gpsConfig.gpsMinSats);
+}
+
 static void test_v19_blocks_round_trip(void)
 {
     int32_t applied = 0;
@@ -415,6 +456,13 @@ static void test_rc_controls_defaults_and_round_trip(void)
     TEST_ASSERT_EQUAL_UINT8(2u, rcControlsConfig.deadband);
     TEST_ASSERT_EQUAL_UINT8(2u, rcControlsConfig.airmodeHandlingType);
     TEST_ASSERT_EQUAL_UINT16(1300u, rcControlsConfig.airmodeThrottleThreshold);
+
+    TEST_ASSERT_TRUE(paramSet("3d_deadband_throttle", 75, &applied));
+    TEST_ASSERT_EQUAL_UINT16(75u, rcControlsConfig.mid_throttle_deadband);
+    rcControlsConfigReset();
+    TEST_ASSERT_EQUAL_UINT16(75u, rcControlsConfig.mid_throttle_deadband);
+    TEST_ASSERT_TRUE(paramGet("3d_deadband_throttle", &value));
+    TEST_ASSERT_EQUAL_INT32(75, value);
 }
 
 static void test_load_rejects_wrong_length(void)
@@ -492,6 +540,8 @@ int main(void)
     RUN_TEST(test_pg_compass_raw_mag_run);
     RUN_TEST(test_blob_sizes);
     RUN_TEST(test_gps_config_defaults);
+    RUN_TEST(test_gps_config_live_binding_and_reset);
+    RUN_TEST(test_gps_config_blob_preserves_live_fields_and_reserved);
     RUN_TEST(test_v19_blocks_round_trip);
     RUN_TEST(test_blob_round_trips);
     RUN_TEST(test_rc_controls_defaults_and_round_trip);

@@ -18,6 +18,32 @@ static mspLegacyConfig_t s_config;
 
 static uint16_t s_minCommandParam = LEGACY_MIN_COMMAND_DEFAULT;
 static uint16_t s_maxThrottleParam = LEGACY_MAX_THROTTLE_DEFAULT;
+static uint32_t s_throttleBindGeneration;
+static bool s_throttleBound;
+
+static void bindThrottleParams(void)
+{
+    uint32_t generation = paramTableGeneration();
+
+    if (s_throttleBound && generation == s_throttleBindGeneration) {
+        return;
+    }
+    s_throttleBindGeneration = generation;
+    s_throttleBound = paramBind("min_command", &s_minCommandParam) &&
+                      paramBind("max_throttle", &s_maxThrottleParam);
+}
+
+uint16_t legacyMinCommandUs(void)
+{
+    bindThrottleParams();
+    return s_minCommandParam;
+}
+
+uint16_t legacyMaxThrottleUs(void)
+{
+    bindThrottleParams();
+    return s_maxThrottleParam;
+}
 
 static uint16_t throttleParamOr(const char *name, uint16_t fallback)
 {
@@ -32,8 +58,7 @@ static uint16_t throttleParamOr(const char *name, uint16_t fallback)
 void mspLegacyConfigInit(void)
 {
     memset(&s_config, 0, sizeof(s_config));
-    (void)paramBind("min_command", &s_minCommandParam);
-    (void)paramBind("max_throttle", &s_maxThrottleParam);
+    bindThrottleParams();
 
     s_config.midrc = 1500;
     s_config.minthrottle = 1000;
@@ -52,14 +77,14 @@ void mspLegacyConfigInit(void)
     s_config.vbatMaxCellVoltage = 42;
     s_config.vbatWarningCellVoltage = 35;
 
-    s_config.deadbandLow = 1400;
-    s_config.deadbandHigh = 1600;
-    s_config.neutral = 1500;
+    s_config.deadbandLow = 1406;
+    s_config.deadbandHigh = 1514;
+    s_config.neutral = 1460;
 
     s_config.rcDeadband = 0;
     s_config.yawDeadband = 0;
     s_config.altHoldDeadband = 0;
-    s_config.midThrottleDeadband = 0;
+    s_config.midThrottleDeadband = 50;
 
     s_config.pidSumLimit = 0;
     s_config.axisAccelerationLimitRollPitch = 0;

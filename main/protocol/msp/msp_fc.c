@@ -5738,49 +5738,75 @@ static int handleMiscSet(const mspPacket_t *request, uint8_t *reply,
 
 static void write3d(uint8_t *reply)
 {
-    const mspLegacyConfig_t *c = mspLegacyConfigConst();
-    putU16(&reply[0], c->deadbandLow);
-    putU16(&reply[2], c->deadbandHigh);
-    putU16(&reply[4], c->neutral);
+    putU16(&reply[0], reversibleMotorsConfig.deadband_low);
+    putU16(&reply[2], reversibleMotorsConfig.deadband_high);
+    putU16(&reply[4], reversibleMotorsConfig.neutral);
 }
 
 static int handle3dSet(const mspPacket_t *request, uint8_t *reply,
                        int replySize)
 {
     mspLegacyConfig_t *c = mspLegacyConfig();
+    int32_t low;
+    int32_t high;
+    int32_t neutral;
+    int32_t appliedLow;
+    int32_t appliedHigh;
+    int32_t appliedNeutral;
+
     (void)reply;
     (void)replySize;
     if (request->dataSize != MSP_FC_3D_SIZE) {
         return -1;
     }
-    c->deadbandLow = readU16(&request->payload[0]);
-    c->deadbandHigh = readU16(&request->payload[2]);
-    c->neutral = readU16(&request->payload[4]);
+    low = (int32_t)readU16(&request->payload[0]);
+    high = (int32_t)readU16(&request->payload[2]);
+    neutral = (int32_t)readU16(&request->payload[4]);
+    appliedLow = low;
+    appliedHigh = high;
+    appliedNeutral = neutral;
+    if (!paramSet("3d_deadband_low", low, &appliedLow) ||
+        !paramSet("3d_deadband_high", high, &appliedHigh) ||
+        !paramSet("3d_neutral", neutral, &appliedNeutral)) {
+        return -1;
+    }
+    c->deadbandLow = (uint16_t)appliedLow;
+    c->deadbandHigh = (uint16_t)appliedHigh;
+    c->neutral = (uint16_t)appliedNeutral;
     return 0;
 }
 
 static void writeRcDeadband(uint8_t *reply)
 {
     const mspLegacyConfig_t *c = mspLegacyConfigConst();
+
     reply[0] = c->rcDeadband;
     reply[1] = c->yawDeadband;
     reply[2] = c->altHoldDeadband;
-    putU16(&reply[3], c->midThrottleDeadband);
+    putU16(&reply[3], rcControlsConfig.mid_throttle_deadband);
 }
 
 static int handleRcDeadbandSet(const mspPacket_t *request, uint8_t *reply,
                                int replySize)
 {
     mspLegacyConfig_t *c = mspLegacyConfig();
+    int32_t midThrottle;
+    int32_t appliedMid;
+
     (void)reply;
     (void)replySize;
     if (request->dataSize != MSP_FC_RC_DEADBAND_SIZE) {
         return -1;
     }
+    midThrottle = (int32_t)readU16(&request->payload[3]);
+    appliedMid = midThrottle;
+    if (!paramSet("3d_deadband_throttle", midThrottle, &appliedMid)) {
+        return -1;
+    }
     c->rcDeadband = request->payload[0];
     c->yawDeadband = request->payload[1];
     c->altHoldDeadband = request->payload[2];
-    c->midThrottleDeadband = readU16(&request->payload[3]);
+    c->midThrottleDeadband = (uint16_t)appliedMid;
     return 0;
 }
 

@@ -74,7 +74,7 @@ plus one 8-byte header per block, 4745 wire bytes in total.
 
 Historical embedded layouts (not accepted container versions): the
 version-12/11/10/9 descriptions below document the old legacy payload shapes.
-Only version 34 is accepted now.
+Only version 35 is accepted now.
 
 Version 12 payload:
 
@@ -114,7 +114,7 @@ The CRC covers the parameter values and the logic block.
 
 - NVS namespace `fc`, key `params`.
 - Load validates magic, length, version and CRC before applying.
-- **Current policy (2026-11-20)**: only `STORAGE_VERSION` 33 is accepted.
+- **Current policy**: only `STORAGE_VERSION` 35 is accepted.
   A different container version, bad magic, bad CRC, or an impossible payload
   length goes through `rejectLoad()`: the parameter table, every PG block and
   the receiver input block return to compiled defaults.
@@ -191,9 +191,9 @@ Test output and a power-cycle capture showing the saved value.
 
 ## 10. Capacity and re-import policy
 
-`STORAGE_MAX_PARAMS` is 384, matching the C1 table capacity
-(`PARAM_MAX_ENTRIES` 384; the current table holds 377 entries). The container
-version is 33; the embedded parameter segment keeps the version-16 internal
+`STORAGE_MAX_PARAMS` is 400, matching the C1 table capacity
+(`PARAM_MAX_ENTRIES` 400; the current table holds 384 entries). The container
+version is 35; the embedded parameter segment keeps the version-16 internal
 layout. None of the older 9/10/11/12 payload shapes is accepted.
 
 There is no prefix load and no partial table update. A blob must carry exactly
@@ -230,7 +230,7 @@ legacy-load tests.
 
 ## 12. Version 21 through 33 containers
 
-`STORAGE_VERSION` is 33 and it is the **only** accepted version; the notes
+`STORAGE_VERSION` is 35 and it is the **only** accepted version; the notes
 below are historical and describe formats that now take `rejectLoad()`
 (defaults, no value carried over). Version 33 is the current container; its PG
 region holds the 19 blocks listed in `storage.c`. Version 31 replaced the
@@ -246,7 +246,7 @@ Historical v19–v32 layouts are documentation only: they are not load paths
 and no field is re-indexed or reinterpreted. The current policy is one exact
 format, one exact row count.
 
-The loader accepts version 34 only, and only when `layout.storedCount ==
+The loader accepts version 35 only, and only when `layout.storedCount ==
 paramCount()`; every other version or row count is discarded wholesale
 (defaults, one error and one block-reset count). A pre-change 372-row v32 blob
 is rejected the same way (`test_storage.test_pre_change_blob_invalid`). The

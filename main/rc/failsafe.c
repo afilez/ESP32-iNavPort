@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "config/feature_map.h"
 #include "config/param.h"
 #include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
@@ -22,6 +23,7 @@
 extern bool rcOutputIsArmed(void);
 extern void rcOutputForceDisarm(void);
 extern uint16_t rcOutputThrottleIdleUs(void);
+extern bool feature(uint32_t mask);
 
 /*
  * Reduced host targets link this service without the parameter store, the
@@ -37,6 +39,7 @@ extern uint16_t rcOutputThrottleIdleUs(void);
 #pragma weak rcOutputIsArmed
 #pragma weak rcOutputForceDisarm
 #pragma weak rcOutputThrottleIdleUs
+#pragma weak feature
 #pragma weak navGetMode
 #pragma weak navGetDistanceToHomeSq
 #pragma weak navManualEmergLandingActive
@@ -375,7 +378,11 @@ void failsafeUpdateRcCommandValues(const failsafeRcCommand_t *cmd)
 
 static uint16_t failsafeNeutralThrottleUs(void)
 {
-    /* iNav getThrottleIdleValue(); 1000 is the motor-stop fallback. */
+    /* iNav flight/failsafe.c:281: 3D failsafe commands neutral 1500 us;
+     * otherwise getThrottleIdleValue(), with 1000 as the stop fallback. */
+    if (feature != NULL && feature(FEATURE_REVERSIBLE_MOTORS)) {
+        return (uint16_t)RC_CHANNEL_CENTER_US;
+    }
     if (rcOutputThrottleIdleUs != NULL) {
         return rcOutputThrottleIdleUs();
     }

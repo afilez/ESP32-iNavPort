@@ -8,6 +8,7 @@
  */
 #include "unity.h"
 
+#include "config/feature_map.h"
 #include "config/param.h"
 #include "failsafe.h"
 #include "fake_clock.h"
@@ -42,6 +43,7 @@ static uint32_t s_paramChanges;
 
 static bool s_armed;
 static bool s_throttleLow;
+static bool s_reversible;
 static uint32_t s_boxMask;
 static uint16_t s_channels[RC_CHANNEL_COUNT];
 
@@ -100,6 +102,11 @@ bool paramGet(const char *name, int32_t *out)
 uint32_t paramChangeCount(void)
 {
     return s_paramChanges;
+}
+
+bool feature(uint32_t mask)
+{
+    return s_reversible && mask == FEATURE_REVERSIBLE_MOTORS;
 }
 
 bool IS_RC_MODE_ACTIVE(boxId_e boxId)
@@ -752,6 +759,20 @@ void test_disarmed_throttle_uses_the_idle_source(void)
     TEST_ASSERT_EQUAL_UINT16(1100u, cmd.throttleUs);
 }
 
+void test_reversible_neutral_throttle_is_1500(void)
+{
+    failsafeRcCommand_t cmd = { 123, -45, 7, 1600u };
+
+    activateProcedure(FAILSAFE_PROCEDURE_DROP_IT);
+    s_reversible = true;
+    failsafeApplyControlInput(&cmd);
+    TEST_ASSERT_EQUAL_INT16(0, cmd.roll);
+    TEST_ASSERT_EQUAL_INT16(0, cmd.pitch);
+    TEST_ASSERT_EQUAL_INT16(0, cmd.yaw);
+    TEST_ASSERT_EQUAL_UINT16(1500u, cmd.throttleUs);
+    s_reversible = false;
+}
+
 void test_last_good_command_only_updates_while_inactive(void)
 {
     failsafeRcCommand_t first = { 10, 20, 30, 1400u };
@@ -907,6 +928,7 @@ int main(void)
     RUN_TEST(test_control_policy_per_procedure);
     RUN_TEST(test_command_domain_is_not_rewritten);
     RUN_TEST(test_disarmed_throttle_uses_the_idle_source);
+    RUN_TEST(test_reversible_neutral_throttle_is_1500);
     RUN_TEST(test_last_good_command_only_updates_while_inactive);
     RUN_TEST(test_stick_motion_zero_disables_and_sum_is_used);
     RUN_TEST(test_gps_fix_failsafe_minimum_delay_and_no_duplicate);

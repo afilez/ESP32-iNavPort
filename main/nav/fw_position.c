@@ -12,6 +12,7 @@
 #include "rx/rx.h"
 
 extern const rcChannels_t *rxGetChannels(void) __attribute__((weak));
+extern uint8_t fwAltitudeControlSmoothness(void) __attribute__((weak));
 
 #define FW_POS_DTERM_MILLIHZ      10000L /* NAV_DTERM_CUT_HZ 10 */
 #define FW_POS_ROLL_BASE_MILLIHZ  10000L /* NAV_FW_BASE_ROLL_CUTOFF_FREQUENCY_HZ 10 */
@@ -58,8 +59,12 @@ static void fwPosBindCfg(void)
     s_bound = true;
     (void)paramBind("fw_loiter_direction", &s_fwPosCfg.loiterDirection);
     (void)paramBind("nav_fw_bank_angle", &s_fwPosCfg.bankAngle);
-    (void)paramBind("nav_fw_control_smoothness",
-                    &s_fwPosCfg.controlSmoothness);
+    if (fwAltitudeControlSmoothness != NULL) {
+        s_fwPosCfg.controlSmoothness = fwAltitudeControlSmoothness();
+    } else {
+        (void)paramBind("nav_fw_control_smoothness",
+                        &s_fwPosCfg.controlSmoothness);
+    }
     (void)paramBind("nav_use_fw_yaw_control", &s_fwPosCfg.useFwYawControl);
     (void)paramBind("nav_fw_yaw_deadband", &s_fwPosCfg.yawDeadband);
     (void)paramBind("nav_fw_pos_hdg_pidsum_limit",
@@ -275,7 +280,9 @@ FC_HOT_CODE void fwPositionUpdate(uint32_t dtUs, int32_t targetHeadingCdeg,
         s_integ = satQ16(newInteg);
     }
 
-    smoothness = s_fwPosCfg.controlSmoothness;
+    smoothness = fwAltitudeControlSmoothness != NULL
+                     ? (int32_t)fwAltitudeControlSmoothness()
+                     : (int32_t)s_fwPosCfg.controlSmoothness;
     if (smoothness < 0) {
         smoothness = 0;
     } else if (smoothness > 9) {

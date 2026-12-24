@@ -27,10 +27,32 @@ bool mockWs2812FramePixel(uint16_t index, uint8_t grb[3]);
 bool mockWs2812LastFrameReset(void);
 
 
-bool paramGet(const char *name, int32_t *out)
+static uint8_t s_paramFeatureLedStrip = 1u;
+static uint8_t s_paramVisualBeeper;
+static uint8_t *s_boundFeatureLedStrip;
+static uint8_t *s_boundVisualBeeper;
+static int s_paramGetCalls;
+
+bool paramBind(const char *name, void *field)
 {
     if (strcmp(name, "feature_led_strip") == 0) {
-        *out = 1;
+        s_boundFeatureLedStrip = (uint8_t *)field;
+        *s_boundFeatureLedStrip = s_paramFeatureLedStrip;
+        return true;
+    }
+    if (strcmp(name, "ledstrip_visual_beeper") == 0) {
+        s_boundVisualBeeper = (uint8_t *)field;
+        *s_boundVisualBeeper = s_paramVisualBeeper;
+        return true;
+    }
+    return false;
+}
+
+bool paramGet(const char *name, int32_t *out)
+{
+    s_paramGetCalls++;
+    if (strcmp(name, "feature_led_strip") == 0) {
+        *out = s_paramFeatureLedStrip;
         return true;
     }
     if (strcmp(name, "ledstrip_length") == 0) {
@@ -38,7 +60,7 @@ bool paramGet(const char *name, int32_t *out)
         return true;
     }
     if (strcmp(name, "ledstrip_visual_beeper") == 0) {
-        *out = 0;
+        *out = s_paramVisualBeeper;
         return true;
     }
     return false;
@@ -46,7 +68,17 @@ bool paramGet(const char *name, int32_t *out)
 
 bool paramSet(const char *name, int32_t in, int32_t *applied)
 {
-    (void)name;
+    if (strcmp(name, "feature_led_strip") == 0) {
+        s_paramFeatureLedStrip = in != 0 ? 1u : 0u;
+        if (s_boundFeatureLedStrip != NULL) {
+            *s_boundFeatureLedStrip = s_paramFeatureLedStrip;
+        }
+    } else if (strcmp(name, "ledstrip_visual_beeper") == 0) {
+        s_paramVisualBeeper = in != 0 ? 1u : 0u;
+        if (s_boundVisualBeeper != NULL) {
+            *s_boundVisualBeeper = s_paramVisualBeeper;
+        }
+    }
     if (applied != NULL) {
         *applied = in;
     }
@@ -77,6 +109,11 @@ void setUp(void)
     s_gnssHaveFix = false;
     memset(&s_gnssFix, 0, sizeof(s_gnssFix));
     s_gnssHasCommunication = false;
+    s_paramFeatureLedStrip = 1u;
+    s_paramVisualBeeper = 0u;
+    s_boundFeatureLedStrip = NULL;
+    s_boundVisualBeeper = NULL;
+    s_paramGetCalls = 0;
 }
 
 void tearDown(void)
@@ -396,6 +433,53 @@ static void test_effect_gps_layer_locked(void)
     assertPixel(0, 0, 0, 255);
 }
 
+static void test_paramset_reaches_led_effect_without_param_lookups(void)
+{
+    ledHsv_t white = {0, 0, 255};
+
+    mockWs2812Reset();
+    ledConfigInit();
+    for (uint16_t i = 0; i < 4; i++) {
+        ledConfig_t config;
+
+        memset(&config, 0, sizeof(config));
+        config.color = 0;
+        TEST_ASSERT_TRUE(ledConfigSet(i, &config));
+    }
+    TEST_ASSERT_TRUE(ledConfigSetColor(0, &white));
+    TEST_ASSERT_TRUE(ledStripInit(8, 4));
+
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 0, NULL));
+    TEST_ASSERT_FALSE(ledConfigFeatureEnabled());
+    ledEffectInit();
+    s_paramGetCalls = 0;
+    ledEffectTick(0);
+    TEST_ASSERT_EQUAL_INT(0, mockWs2812FrameCalls());
+    TEST_ASSERT_EQUAL_INT(0, s_paramGetCalls);
+
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
+    TEST_ASSERT_TRUE(ledConfigFeatureEnabled());
+    ledEffectInit();
+    s_paramGetCalls = 0;
+    ledEffectTick(0);
+    TEST_ASSERT_EQUAL_INT(1, mockWs2812FrameCalls());
+    TEST_ASSERT_EQUAL_INT(0, s_paramGetCalls);
+
+    TEST_ASSERT_TRUE(paramSet("ledstrip_visual_beeper", 1, NULL));
+    TEST_ASSERT_TRUE(ledConfigVisualBeeper());
+    TEST_ASSERT_TRUE(paramSet("ledstrip_visual_beeper", 0, NULL));
+    TEST_ASSERT_FALSE(ledConfigVisualBeeper());
+
+    TEST_ASSERT_TRUE(ledConfigSetFeatureEnabled(false));
+    TEST_ASSERT_FALSE(ledConfigFeatureEnabled());
+    TEST_ASSERT_TRUE(ledConfigSetFeatureEnabled(true));
+    TEST_ASSERT_TRUE(ledConfigFeatureEnabled());
+    TEST_ASSERT_TRUE(ledConfigSetVisualBeeper(true));
+    TEST_ASSERT_TRUE(ledConfigVisualBeeper());
+    TEST_ASSERT_TRUE(ledConfigSetVisualBeeper(false));
+    TEST_ASSERT_FALSE(ledConfigVisualBeeper());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -416,5 +500,6 @@ int main(void)
     RUN_TEST(test_effect_gps_layer_no_satellites);
     RUN_TEST(test_effect_gps_layer_no_lock);
     RUN_TEST(test_effect_gps_layer_locked);
+    RUN_TEST(test_paramset_reaches_led_effect_without_param_lookups);
     return UNITY_END();
 }

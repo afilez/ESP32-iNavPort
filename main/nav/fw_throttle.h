@@ -32,3 +32,8 @@ void fwThrottleForceIdle(void);
 
 /* Corrected throttle pulse in microseconds (1000..2000). */
 uint16_t fwThrottleUs(void);
+
+uint16_t fwThrottleCruiseThrUs(void);
+
+/* Live nav_fw_land_final_approach_pitch2throttle_mod owner value. */
+uint16_t fwThrottleFinalApproachPitch2ThrottleMod(void);

@@ -9,7 +9,7 @@
 
 #include "nav/gnss_uart.h"
 
-#include "config/param.h"
+#include "config/pg.h"
 #include "fc_log.h"
 #include "hal_task.h"
 #include "nav/nmea.h"
@@ -75,6 +75,7 @@ bool gnssUartInit(bool uartReady)
     s_ubxScanIndex = 0U;
     s_ubxScanNextMs = 0U;
     s_passthroughActive = false;
+    gpsConfigEnsureBound();
 
     if (!uartReady) {
         return false;
@@ -370,16 +371,12 @@ static void sendPubx(uint32_t targetBaud)
 
 static bool ubxBaudAllowed(uint8_t index)
 {
-    int32_t maxIndex = 5;
+    uint8_t maxIndex = gpsConfig.autoBaudMax;
 
-    (void)paramGet("gps_auto_baud_max_supported", &maxIndex);
-    if (maxIndex < 0) {
-        maxIndex = 0;
+    if (maxIndex > 7U) {
+        maxIndex = 7U;
     }
-    if (maxIndex > 7) {
-        maxIndex = 7;
-    }
-    return index <= (uint8_t)maxIndex;
+    return index <= maxIndex;
 }
 
 /*
@@ -392,14 +389,12 @@ static bool ubxBaudAllowed(uint8_t index)
  */
 void gnssUartUbxRestart(void)
 {
-    int32_t autoBaud = 1;
-
-    (void)paramGet("gps_auto_baud", &autoBaud);
+    gpsConfigEnsureBound();
     s_ubxScanDone = false;
     s_ubxScanIndex = 0U;
     s_ubxScanNextMs = platformMillis();
     s_ubxTargetBaud = portTargetBaud();
-    if (autoBaud == 0) {
+    if (gpsConfig.autoBaud == 0U) {
         s_ubxScanActive = false;
         (void)serialSetBaudRate(s_portIdentifier, s_ubxTargetBaud);
         s_ubxScanDone = true;
@@ -416,6 +411,7 @@ bool gnssUartUbxAutobaudTick(void)
 {
     uint32_t now;
 
+    gpsConfigEnsureBound();
     if (s_ubxScanDone) {
         s_ubxScanDone = false;
         return true;
@@ -456,15 +452,14 @@ bool gnssUartUbxAutobaudTick(void)
  */
 void gnssUartNmeaRestart(void)
 {
-    int32_t autoBaud = 1;
     uint32_t baud;
 
     if (!s_ready) {
         return;
     }
 
-    (void)paramGet("gps_auto_baud", &autoBaud);
-    if (autoBaud == 0) {
+    gpsConfigEnsureBound();
+    if (gpsConfig.autoBaud == 0U) {
         serialPortUsage_t *usage = serialFindUsage(s_portIdentifier);
 
         if (usage != NULL) {

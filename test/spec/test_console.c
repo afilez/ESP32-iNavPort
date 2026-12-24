@@ -1123,6 +1123,14 @@ static void expectedAppendArmingCalibrationGet(void)
     expectedAppendGetRange("0", "1");
     expectedAppendParamLine("ibus_telemetry_type", 0);
     expectedAppendGetRange("0", "255");
+    expectedAppendParamLine("3d_deadband_low", 1406);
+    expectedAppendGetRange("1000", "2000");
+    expectedAppendParamLine("3d_deadband_high", 1514);
+    expectedAppendGetRange("1000", "2000");
+    expectedAppendParamLine("3d_neutral", 1460);
+    expectedAppendGetRange("1000", "2000");
+    expectedAppendParamLine("3d_deadband_throttle", 50);
+    expectedAppendGetRange("0", "200");
 }
 
 static void expectedAppendArmingCalibrationLines(void)
@@ -1133,6 +1141,10 @@ static void expectedAppendArmingCalibrationLines(void)
     expectedAppendParamLine("prearm_timeout", 10000);
     expectedAppendParamLine("nav_use_fw_yaw_control", 0);
     expectedAppendParamLine("ibus_telemetry_type", 0);
+    expectedAppendParamLine("3d_deadband_low", 1406);
+    expectedAppendParamLine("3d_deadband_high", 1514);
+    expectedAppendParamLine("3d_neutral", 1460);
+    expectedAppendParamLine("3d_deadband_throttle", 50);
 }
 
 static void expectedAppendArmingCalibrationSet(void)
@@ -1143,6 +1155,10 @@ static void expectedAppendArmingCalibrationSet(void)
     expectedAppendSetLine("prearm_timeout", 10000);
     expectedAppendSetLine("nav_use_fw_yaw_control", 0);
     expectedAppendSetLine("ibus_telemetry_type", 0);
+    expectedAppendSetLine("3d_deadband_low", 1406);
+    expectedAppendSetLine("3d_deadband_high", 1514);
+    expectedAppendSetLine("3d_neutral", 1460);
+    expectedAppendSetLine("3d_deadband_throttle", 50);
 }
 
 static void expectedAppendArmingCalibrationStar(void)
@@ -1153,6 +1169,10 @@ static void expectedAppendArmingCalibrationStar(void)
     expectedAppend("prearm_timeout = 10000 0 10000\r\n");
     expectedAppend("nav_use_fw_yaw_control = 0 0 1\r\n");
     expectedAppend("ibus_telemetry_type = 0 0 255\r\n");
+    expectedAppend("3d_deadband_low = 1406 1000 2000\r\n");
+    expectedAppend("3d_deadband_high = 1514 1000 2000\r\n");
+    expectedAppend("3d_neutral = 1460 1000 2000\r\n");
+    expectedAppend("3d_deadband_throttle = 50 0 200\r\n");
 }
 
 static const char *expectedPlatformTypeName(uint8_t value)
@@ -3145,10 +3165,10 @@ static void test_serial_command_lists_ports(void)
 
     expectedReset();
     expectedAppend("serial\r\n");
-    expectedAppend("serial 0 0x1 115200 0 0 0\r\n");
-    expectedAppend("serial 1 0x40 0 0 0 0\r\n");
-    expectedAppend("serial 2 0x2 0 9600 0 0\r\n");
-    expectedAppend("serial 3 0x1 115200 0 0 0\r\n");
+    expectedAppend("serial 20 0x1 115200 0 0 0\r\n");
+    expectedAppend("serial 0 0x40 0 0 0 0\r\n");
+    expectedAppend("serial 1 0x2 0 9600 0 0\r\n");
+    expectedAppend("serial 2 0x1 115200 0 0 0\r\n");
     expectedAppend("BLE: MSP (closed)\r\n");
     expectedAppend(s_prompt);
     assertExpected();
@@ -3163,11 +3183,11 @@ static void test_serial_command_accepts_wire_only_function(void)
     enterCli();
     fcConsoleStubClearCapture();
 
-    feedText("serial 2 0x10 0 0 0 0\r\n");
+    feedText("serial 1 0x10 0 0 0 0\r\n");
     processAll();
 
     expectedReset();
-    expectedAppend("serial 2 0x10 0 0 0 0\r\n");
+    expectedAppend("serial 1 0x10 0 0 0 0\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 
@@ -5917,7 +5937,7 @@ static void test_dump_round_trip_restores_blocks(void)
     feedText("smix 1 2 7 120 3 5\r\n");
     feedText("servo 1 1200 1800 1400 90\r\n");
     feedText("aux 1 12 2 1000 1200\r\n");
-    feedText("serial 2 0x1 115200 0 0 0\r\n");
+    feedText("serial 1 0x1 115200 0 0 0\r\n");
     feedText("logic 2 1 0 7 5 3 0 42 1\r\n");
     feedText("gvar 3 -250\r\n");
     feedText("adjrange 4 1300 1700 2 18 3\r\n");

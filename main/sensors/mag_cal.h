@@ -40,3 +40,8 @@ bool magCalibIsNeutral(const magCalib_t *c);
 
 bool magCalibLoadParams(magCalib_t *c);
 bool magCalibStoreParams(const magCalib_t *c);
+
+/* Live non-neutral check from the bound zero/gain fields.  No parameter
+ * lookup or table scan is performed; returns false before magCalibInit()
+ * bound the table. */
+bool magCalibValid(void);

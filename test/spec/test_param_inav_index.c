@@ -16,8 +16,9 @@
 /* 275 iNav rows plus nav_fw_pos_z_ff (1112), the arming block
  * fixed_wing_auto_arm/disarm_always/switch_disarm_delay (1113-1115),
  * rangefinder_median_filter (1116), min_check/max_check (1117-1118),
- * rx_max_usec (1119) and ibus_telemetry_type (1125). */
-#define EXPECTED_ROW_COUNT 291u
+ * rx_max_usec (1119), ibus_telemetry_type (1125) and the four 3D rows
+ * (1128-1131). */
+#define EXPECTED_ROW_COUNT 295u
 
 void setUp(void)
 {
@@ -60,6 +61,21 @@ static void test_row_count_is_pinned(void)
                                         "ibus_telemetry_type"));
     TEST_ASSERT_EQUAL_STRING("ibus_telemetry_type",
                              paramNameFromInavIndex(1125u));
+    TEST_ASSERT_EQUAL_UINT16(1128u,
+                             (uint16_t)paramInavIndexForName("3d_deadband_low"));
+    TEST_ASSERT_EQUAL_STRING("3d_deadband_low",
+                             paramNameFromInavIndex(1128u));
+    TEST_ASSERT_EQUAL_UINT16(1129u,
+                             (uint16_t)paramInavIndexForName("3d_deadband_high"));
+    TEST_ASSERT_EQUAL_STRING("3d_deadband_high",
+                             paramNameFromInavIndex(1129u));
+    TEST_ASSERT_EQUAL_UINT16(1130u,
+                             (uint16_t)paramInavIndexForName("3d_neutral"));
+    TEST_ASSERT_EQUAL_STRING("3d_neutral", paramNameFromInavIndex(1130u));
+    TEST_ASSERT_EQUAL_UINT16(1131u, (uint16_t)paramInavIndexForName(
+                                        "3d_deadband_throttle"));
+    TEST_ASSERT_EQUAL_STRING("3d_deadband_throttle",
+                             paramNameFromInavIndex(1131u));
 }
 
 static void test_every_row_round_trips(void)
