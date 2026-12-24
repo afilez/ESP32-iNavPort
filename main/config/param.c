@@ -8,7 +8,7 @@
 #include <stddef.h>
 
 #define PARAM_MAX_ENTRIES 400
-#define PARAM_TABLE_VERSION 15u
+#define PARAM_TABLE_VERSION 16u
 
 /*
  * The table itself is the authority on stored bounds; the logger is optional so

@@ -357,6 +357,13 @@ static const pgRegistryEntry_t s_groups[] = {
     /* iNav PG_REVERSIBLE_MOTORS_CONFIG and 3d_deadband_throttle tail run. */
     {2036, PG_REGISTRY_VERSION_LAYOUT, "reversible_motors",
      "3d_deadband_low,3d_deadband_high,3d_neutral,3d_deadband_throttle"},
+    /*
+     * iNav owns motor_poles in PG_MOTOR_CONFIG (6), but the append-only
+     * parameter table places it at the tail after other groups.  A local tail
+     * group keeps the contiguous-span invariant without merging it into the
+     * mid-table motor_control group or advertising a split PG 6.
+     */
+    {2037, PG_REGISTRY_VERSION_LAYOUT, "motor_params", "motor_poles"},
 };
 
 static int groupCount(void)

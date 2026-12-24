@@ -319,6 +319,9 @@ static const paramInavIndex_t s_inavIndex[] = {
     {1129u, "3d_deadband_high"},
     {1130u, "3d_neutral"},
     {1131u, "3d_deadband_throttle"},
+    /* iNav 8.0 PG_MOTOR_CONFIG motorPoleCount (fc/settings.yaml:1000); next
+     * free key for the appended row. */
+    {1132u, "motor_poles"},
 };
 
 const char *paramNameFromInavIndex(uint16_t index)

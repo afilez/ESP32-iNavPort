@@ -20,7 +20,7 @@
 #include "led/led_config.h"
 
 /*
- * Version policy: only STORAGE_VERSION (35) is accepted.  Every other container
+ * Version policy: only STORAGE_VERSION (36) is accepted.  Every other container
  * version, and every structurally invalid current-version blob, is rejected
  * wholesale through rejectLoad(): the parameter table, every PG block and the
  * receiver input block return to their compiled defaults and no stored value is
@@ -34,7 +34,7 @@
  * internal layout of the current blob; it is not an accepted container
  * version.  The legacy version words below are kept because test fixtures
  * still spell them to build "must be rejected" blobs. */
-#define STORAGE_VERSION              35u
+#define STORAGE_VERSION              36u
 #define STORAGE_VERSION_V32          32u
 #define STORAGE_VERSION_V31          31u
 #define STORAGE_VERSION_V30          30u

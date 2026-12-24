@@ -785,6 +785,13 @@ const paramDefault_t g_paramDefaults[] = {
       1000, 2000, "us" },
     { "3d_deadband_throttle",              PARAM_DEF_U16, PARAM_3D_DEADBAND_THROTTLE_DEFAULT_US,
       0, 200, "us" },
+    /*
+     * iNav 8.0 PG_MOTOR_CONFIG motorPoleCount (fc/settings.yaml:979-1004,
+     * flight/mixer.h:88).  Append-only at the table tail so every earlier
+     * storage index is unchanged; the storage container version is bumped for
+     * the new row count.
+     */
+    { "motor_poles",                       PARAM_DEF_U8,  14,  4, 255, "-" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

@@ -446,7 +446,7 @@ void batteryProfilesReset(void)
         /* settings.yaml:1033,1038,1052 -- never memset 0: scale 0 would pin
          * the stabilized throttle input at its minimum. */
         batteryProfiles[i].motor.throttleScale = 1.0f;
-        batteryProfiles[i].motor.throttleIdle = 15.0f;
+        batteryProfiles[i].motor.throttleIdle = 8.0f;
         batteryProfiles[i].failsafe_throttle = 1000;
     }
 }
