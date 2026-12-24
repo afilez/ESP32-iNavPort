@@ -54,9 +54,9 @@ Line references below are 8.0.0 references.
 | `MSP_SET_FAILSAFE_CONFIG` | 76 | `src/main/fc/fc_msp.c:2939`, `src/main/msp/msp_protocol.h:182` | 20-byte request; every enum and range is validated before the first write |
 | `MSP2_INAV_MISC` | 0x2003 | `src/main/fc/fc_msp.c:820`, `src/main/msp/msp_protocol_v2_inav.h:24` | 41 bytes; the battery range at 16..40 comes from the battery parameters, the measured voltage/current stay zero |
 | `MSP2_INAV_SET_MISC` | 0x2004 | `src/main/fc/fc_msp.c:2060`, `src/main/msp/msp_protocol_v2_inav.h:25` | Validates rssi channel, voltage source, capacity unit and PWM range before writing; the battery range is persisted through the C1 table |
-| `MSP2_INAV_BATTERY_CONFIG` | 0x2005 | `src/main/fc/fc_msp.c:883`, `src/main/msp/msp_protocol_v2_inav.h:26` | 29 bytes from the single battery profile and the meter parameters |
+| `MSP2_INAV_BATTERY_CONFIG` | 0x2005 | `src/main/fc/fc_msp.c:883`, `src/main/msp/msp_protocol_v2_inav.h:26` | 29 bytes from the active battery profile and the meter parameters |
 | `MSP2_INAV_SET_BATTERY_CONFIG` | 0x2006 | `src/main/fc/fc_msp.c:2133`, `src/main/msp/msp_protocol_v2_inav.h:27` | 29-byte request; validates length, voltage source 0/1 and capacity unit 0/1 before touching any parameter |
-| `MSP2_INAV_SELECT_BATTERY_PROFILE` | 0x2018 | `src/main/fc/fc_msp.c:3233`, `src/main/msp/msp_protocol_v2_inav.h:49` | One-byte index 0..2 ACKed; every index selects the one profile and nothing is stored |
+| `MSP2_INAV_SELECT_BATTERY_PROFILE` | 0x2018 | `src/main/fc/fc_msp.c:3233`, `src/main/msp/msp_protocol_v2_inav.h:49` | One-byte index 0..2 sets `systemConfig.current_battery_profile_index` and persists through the save hook; out-of-range or longer payloads are rejected |
 | `MSP_BATTERY_CONFIG` / `MSP_SET_BATTERY_CONFIG` | 32 / 33 | no iNav 8.0.0 handler | Not registered; iNav 8.0.0 has no handler, so an unregistered request gets the transport error frame instead of an empty ACK |
 | `MSP_FEATURE` | 36 | `src/main/fc/fc_msp.c:1012`, `src/main/fc/config.h:50-68` | One `uint32` mask; bit 16 `FEATURE_LED_STRIP` follows the `feature_led_strip` parameter (project extension, default ON) |
 | `MSP_LED_COLORS` | 46 | `src/main/fc/fc_msp.c:1109`, `src/main/io/ledstrip.h:25` | 16 × `{h u16, s u8, v u8}` = 64 bytes from `led_config.c`; defaults are iNav's 14-colour palette plus two black entries |
@@ -71,10 +71,10 @@ Line references below are 8.0.0 references.
 | `MSP2_COMMON_SET_SERIAL_CONFIG` | 0x100A | `src/main/fc/fc_msp.c:2977`, `src/main/msp/msp_protocol_v2_common.h:30` | 9 bytes per entry; requires one supported function bit per port and validates the whole request before writing |
 | `MSP2_PID` | 0x2030 | `src/main/fc/fc_msp.c:728`, `src/main/msp/msp_protocol_v2_inav.h:74` | Same 44-byte `PID_ITEM_COUNT × {P,I,D,FF}` u8 layout; the source is the live bank through `mspFcSnapshotPidBank` |
 | `MSP2_SET_PID` | 0x2031 | `src/main/fc/fc_msp.c:1888`, `src/main/msp/msp_protocol_v2_inav.h:75` | Same request layout and `dataSize` check; the sink is `mspFcStorePidBank`, which applies the live axes and persists only the `pid_<axis>_<term>` parameters |
-| `MSP2_INAV_SERVO_MIXER` | 0x2020 | `src/main/fc/fc_msp.c:532`, `src/main/flight/servos.h:107-115` | Nine 6-byte rules in output order; rate is scaled to 100 units per 500 us and direction is carried by its sign; there is no second mixer profile |
+| `MSP2_INAV_SERVO_MIXER` | 0x2020 | `src/main/fc/fc_msp.c:532`, `src/main/flight/servos.h:107-115` | 384 bytes: two mixer profiles × 32 rules × 6-byte {targetChannel u8, inputSource u8, rate i16 LE, speed u8, conditionId i8}; active profile first |
 | `MSP2_INAV_SET_SERVO_MIXER` | 0x2021 | `src/main/fc/fc_msp.c:2243` | Requests are 6-byte rules without iNav's leading rule index; `targetChannel` selects the rule; offset and neutral are preserved and reverse comes from the rate sign |
-| `MSP2_INAV_MIXER` | 0x2010 | `src/main/fc/fc_msp.c:1534` | 9 bytes; byte 8 is `MAX_SUPPORTED_SERVOS` (16) and reports the logical servo ceiling, not the seven wired outputs and not the mixer rule slots |
-| `MSP2_INAV_SET_MIXER` | 0x2011 | `src/main/fc/fc_msp.c:3127` | Stores the six writable fields of the 9-byte descriptor (platform and preset are not validated) and ignores the two trailing counts |
+| `MSP2_INAV_MIXER` | 0x2010 | `src/main/fc/fc_msp.c:1534` | 9 bytes; byte 2 is the stored `mixerProfiles[active].mixer_config.motorstopOnLow` (shared with the `motorstop_on_low` setting and `0x2011`), byte 7 is `MAX_SUPPORTED_MOTORS` (12), byte 8 is `MAX_SUPPORTED_SERVOS` (16) |
+| `MSP2_INAV_SET_MIXER` | 0x2011 | `src/main/fc/fc_msp.c:3127` | Stores the writable fields of the 9-byte descriptor including byte 2 `motorstopOnLow` and ignores the two trailing counts |
 | `MSP2_COMMON_MOTOR_MIXER` | 0x1005 | `src/main/fc/fc_msp.c:599` | Empty payload: a fixed wing has no motor rules |
 | `MSP2_COMMON_SET_MOTOR_MIXER` | 0x1006 | `src/main/fc/fc_msp.c:2291` | Accepts only an empty payload; any rule bytes are rejected |
 | `MSP2_INAV_TIMER_OUTPUT_MODE` | 0x200E | `src/main/fc/fc_msp.c:4118`, `src/main/msp/msp_protocol_v2_inav.h:35` | Empty request ACKs with no pairs: iNav's loop over zero hardware timers emits nothing, which is the standard zero-timer result; a one-byte timer index is rejected |
@@ -274,6 +274,72 @@ payload) and `MSP2_INAV_LED_STRIP_CONFIG_EX` (640-byte payload) fit with the
 header and checksum. The MSPv1 length byte cannot represent either size, so
 both are MSPv2-only replies.
 
+### 3.5 Common setting API: profile-backed virtual settings and `motor_poles` (2026-12-25)
+
+`MSP2_COMMON_SETTING_INFO` (0x1007), `MSP2_COMMON_SETTING` (0x1003) and
+`MSP2_COMMON_SET_SETTING` (0x1004) accept either a NUL-terminated setting name
+or `00 <index u16 LE>`; the four iNav Outputs settings are exposed as follows
+(`main/protocol/msp/msp_fc.c` virtual table; `motor_poles` through C1):
+
+| Setting | Index | Wire type | Section | Mode | Min..Max | pgId | Profile / count |
+|---|---|---|---|---|---|---|---|
+| `throttle_idle` | 0xF002 | 5 (VAR_FLOAT) | 24 (`3 << 3`, `BATTERY_CONFIG_VALUE`) | 0 (`DIRECT`) | 0..30 | 11 | active battery profile / 3 (`MAX_BATTERY_PROFILE_COUNT`) |
+| `throttle_scale` | 0xF003 | 5 (VAR_FLOAT) | 24 (`3 << 3`) | 0 (`DIRECT`) | 0..1 | 11 | active battery profile / 3 |
+| `motorstop_on_low` | 0xF004 | 0 (VAR_UINT8) | 32 (`4 << 3`, `MIXER_CONFIG_VALUE`) | 0x40 (`MODE_LOOKUP`) | 0..1 | 20 | active mixer profile / 2 (`MAX_MIXER_PROFILE_COUNT`) |
+| `motor_poles` | C1 index 1132 | 0 (VAR_UINT8) | 0 (`MASTER_VALUE`) | 0 (`DIRECT`) | 4..255 | 2037 (`motor_params`) | 0 / 0 |
+
+- The `INFO` reply layout is iNav's: name NUL, `pgId` u16 LE, type u8, section
+  u8, mode u8, min u32 LE, max u32 LE, index u16 LE, profile byte, count byte,
+  then for a lookup setting each NUL-terminated name (`OFF\0ON\0` for
+  `motorstop_on_low`), then the raw value. `MSP2_COMMON_SETTING` reads the same
+  name/index forms and emits only the raw value: 4 bytes little-endian
+  IEEE-754 bits for float settings, 1 byte for `motorstop_on_low` and
+  `motor_poles`.
+- Default raw values and wire vectors: `throttle_idle` 8.0f = `00 00 00 41`;
+  `throttle_scale` 1.0f = `00 00 80 3F`; `0.5f` = `00 00 00 3F`; `0.0f` =
+  `00 00 00 00`; `8.5f` = `00 00 08 41`; `30.0f` = `00 00 F0 41`;
+  `motorstop_on_low` default 0; `motor_poles` default 14 = `0E`. The INFO
+  `throttle_idle` layout is exactly `... 0B 00 05 18 00 00000000 1E000000 02F0
+  00 03 00000041`; `throttle_scale` is `... 0B 00 05 18 00 00000000 01000000
+  03F0 00 03 0000803F`; `motorstop_on_low` is `... 1400 00 20 40 00000000
+  01000000 04F0 00 02 4F464600 4F4E00 00`; `motor_poles` is `... F507 00 00 00
+  04000000 FF000000 6C04 00 00 0E`.
+- Float writes require exactly 4 payload bytes and validate integer bit
+  patterns without FPU operations: `-0.0` (`00 00 00 80`) normalizes to
+  `+0.0`, NaN/Inf and negative non-zero values are rejected, and values above
+  the setting maximum (`30.0f` / `1.0f`) are rejected; `motorstop_on_low` and
+  `motor_poles` require 1 byte and reject out-of-range values (lookup accepts
+  only 0/1; `motor_poles` rejects 3 and 256). A rejected request returns `-1`
+  (transport error frame) and changes nothing. Successful settings writes are
+  RAM-only and return 0; `MSP_EEPROM_WRITE` (250) is the explicit save.
+- Ownership is single-source: `throttle_idle` and `throttle_scale` read/write
+  `batteryProfiles[active].motor.throttleIdle` / `.throttleScale` directly;
+  `motorstop_on_low` reads/writes
+  `mixerProfiles[active].mixer_config.motorstopOnLow`, the same byte reported
+  by `MSP2_INAV_MIXER` (0x2010 byte 2) and written by
+  `MSP2_INAV_SET_MIXER` (0x2011 byte 2). Out-of-range active profile indices
+  normalize to 0. `motor_poles` is the C1 parameter owned by
+  `main/fc/legacy_config.c` (index 1132, tail group 2037, default 14,
+  range 4..255); `MSP2_COMMON_SET_SETTING` rejects out-of-range values, while
+  the C1 `paramSet()` path clamps (3 -> 4, 256 -> 255).
+- CLI parity: `get`/`set`/`dump`/`diff` support `throttle_idle` and
+  `throttle_scale` (4-decimal grid, active battery profile), `motor_poles`
+  automatically through C1, and the existing `motorstop_on_low` CLI path; see
+  `main/cli/console.c` and `test_console` tests
+  `test_get_and_set_throttle_profile_settings`,
+  `test_set_throttle_settings_rejects_bad_values`,
+  `test_dump_battery_profile_round_trip`,
+  `test_get_and_set_motor_poles_and_motorstop`.
+- iNav references: `fc/settings.yaml:1000-1005` (`motor_poles`),
+  `:1260-1271` (`throttle_scale`/`throttle_idle`), `:1402-1406`
+  (`motorstop_on_low`); wire metadata `fc_msp.c:3603-3645` and
+  `fc/settings.h:16-45`. Evidence: `test_msp_fc`
+  `test_virtual_settings_info_layout_and_section`,
+  `test_virtual_float_round_trip_and_bounds`,
+  `test_virtual_settings_profile_isolation`,
+  `test_virtual_settings_write_requires_explicit_save`,
+  `test_motor_poles_c1_msp_round_trip`.
+
 ## 4. Behaviour
 
 - Handlers read snapshots, never block.
@@ -408,7 +474,7 @@ both are MSPv2-only replies.
 - `MSP_SELECT_SETTING` accepts a 0- or 1-byte payload. Profile 0 is the only
   profile; any other index or a longer payload is rejected. A valid request
   returns an empty ACK.
-- `MSP2_INAV_BATTERY_CONFIG` reads one battery profile and the meter
+- `MSP2_INAV_BATTERY_CONFIG` reads the active battery profile and the meter
   calibration parameters. The 29 bytes are, in order, `vbat_scale` u16,
   `bat_voltage_src` u8, `bat_cells` u8, `vbat_cell_detect_voltage`,
   `vbat_min_cell_voltage`, `vbat_max_cell_voltage`,
@@ -427,11 +493,13 @@ both are MSPv2-only replies.
   calibration) and `MSP2_INAV_SET_MISC` updates that range through `paramSet`
   after the existing rssi/PWM validation. Fields outside the battery range stay
   unsaved and report zero, as before.
-- Single-profile deviation: `MSP2_INAV_SELECT_BATTERY_PROFILE` accepts a
-  one-byte index 0..2 and ACKs it, but this firmware stores exactly one battery
-  profile, so every index selects that profile and the index is not persisted.
-  The Configurator's profile switcher therefore succeeds without implying
-  profile 2 exists; `MSP2_INAV_STATUS` keeps reporting battery profile 0.
+- Battery-profile selection: `MSP2_INAV_SELECT_BATTERY_PROFILE` accepts a
+  one-byte index 0..2, stores it in `systemConfig.current_battery_profile_index`
+  and persists the systemConfig PG through the save hook; an out-of-range index
+  or a different length is rejected. `MAX_BATTERY_PROFILE_COUNT` is 3, and the
+  battery/misc commands and the `throttle_idle`/`throttle_scale` settings read
+  and write the active profile (an out-of-range stored index normalizes to 0).
+  The CLI `battery_profile` command uses the same 1-based 1..3 selector.
 - `MSP_CURRENT_METER_CONFIG` reports the meter parameters and the 16-bit
   projection of `battery_capacity` (clamped by the writer).
   `MSP_SET_CURRENT_METER_CONFIG` writes scale/offset/type and maps the 16-bit
@@ -483,10 +551,11 @@ both are MSPv2-only replies.
   zero amps. The battery parameters are configuration only.
 - `MSP2_INAV_STATUS` byte 8 is `0x00`: the Configurator reads the low nibble
   as a 0-based control-profile index and the high nibble as a 0-based
-  battery-profile index, then displays `index + 1`. This firmware has one
-  control and one battery profile, so both indices are 0 and the page loads
-  "profile 1" instead of the non-existent "profile 2". The trailing
-  mixer-profile byte is unchanged.
+  battery-profile index, then displays `index + 1`. The status byte is
+  hard-coded to 0, so the page loads "profile 1"; the active battery/mixer
+  indexes used by the configuration commands and virtual settings are carried
+  by `systemConfig.current_battery_profile_index` / `current_mixer_profile_index`.
+  The trailing mixer-profile byte is unchanged.
 - `MSP2_INAV_SERVO_MIXER` emits two mixer profiles of 32 six-byte rule slots
   each (active profile first), independent of the target's wired output count,
   so a configured rule is never silently dropped. `targetChannel` is the
@@ -546,11 +615,12 @@ both are MSPv2-only replies.
   This is not a condition record and does not read the PG.
 - `MSP2_INAV_LOGIC_CONDITIONS` (0x2022) is deprecated upstream and is not
   registered, so it gets the transport error frame.
-- Remaining mixer-page deviation: this firmware has one mixer profile and no
-  hardware timer model. The 0x200E/0x210D ACKs are the standard zero-count
-  enumerations, not placeholders; 0x203B/0x2023/0x2026 operate on real
-  persisted PG 1016 storage. None of these commands allocates or reads a
-  sensor.
+- Remaining mixer-page deviation: this firmware has two mixer profiles
+  (`MAX_MIXER_PROFILE_COUNT` = 2, selectable through 0x2080 and CLI
+  `mixer_profile`) and no hardware timer model. The 0x200E/0x210D ACKs are the
+  standard zero-count enumerations, not placeholders; 0x203B/0x2023/0x2026
+  operate on real persisted PG 1016 storage. None of these commands allocates
+  or reads a sensor.
 - LED page commands read the compile-time empty configuration: `MSP_FEATURE`
   keeps bit 16 clear and 46/48/127 return all-zero payloads of the iNav
   lengths (64/512/135). The setters validate length, index and mode-colour
@@ -588,6 +658,26 @@ both are MSPv2-only replies.
 
 ## 7. Tests
 
+- `MSP2_COMMON_SETTING_INFO` virtual settings (`test_msp_fc`): byte-exact
+  INFO for OSD virtual entries plus `throttle_idle` (0xF002), `throttle_scale`
+  (0xF003), `motorstop_on_low` (0xF004, lookup `OFF\0ON\0`) and C1
+  `motor_poles` (index 1132, pgId 2037, default 14, range 4..255); name and
+  `00 <index u16>` request forms produce identical descriptor bytes, and short
+  reply buffers are rejected.
+- Virtual float/lookup round-trip: name/index reads of default 8.0f `00 00 00
+  41` and 1.0f `00 00 80 3F`; accepting 0/0.5/8.5/30 and 0/0.5/1.0; rejecting
+  lengths 0..3/5, NaN, ±Inf, negative non-zero, >30/>1, lookup 2/255 and
+  `motor_poles` 3/256/wrong length without changing the stored value. Profile
+  isolation across battery profiles 0/1/2 and mixer profiles 0/1, out-of-range
+  index fallback, and sharing of byte 2 with `MSP2_INAV_MIXER`/`SET_MIXER`.
+- `test_virtual_settings_write_requires_explicit_save`: successful writes are
+  RAM-only; only `MSP_EEPROM_WRITE` (250) invokes the save hook.
+- CLI parity (`test_console`): `test_get_and_set_throttle_profile_settings`,
+  `test_set_throttle_settings_rejects_bad_values`,
+  `test_dump_battery_profile_round_trip`,
+  `test_get_and_set_motor_poles_and_motorstop` cover `get/set/dump/diff`,
+  profile switching, out-of-range rejection and C1 `motor_poles`/shared
+  `motorstop_on_low`.
 - `test_msp_fc`: byte-exact reply frames for each command.
 - `MSP_CALIBRATION_DATA`: 27 default bytes (`3F` then zero accel zero, gains
   `00 10` per axis, raw mag zero 0 and mag gain `00 04` per axis, opflow 0);
