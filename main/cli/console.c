@@ -1998,9 +1998,9 @@ static bool paramEqualsDefault(const paramDef_t *p)
 }
 
 /*
- * The five mixer-profile settings below are PG-owned fields, not C1
- * parameters.  iNav exposes them through settings.yaml; this CLI resolves them
- * explicitly so dump/get/set keep the same spelling.
+ * The mixer-profile and battery-profile settings below are PG-owned fields,
+ * not C1 parameters.  iNav exposes them through settings.yaml; this CLI
+ * resolves them explicitly so dump/get/set keep the same spelling.
  */
 typedef enum {
     PG_SETTING_NONE = 0,
@@ -2008,8 +2008,15 @@ typedef enum {
     PG_SETTING_HAS_FLAPS,
     PG_SETTING_MOTORSTOP_ON_LOW,
     PG_SETTING_MODEL_PREVIEW_TYPE,
-    PG_SETTING_MIXER_SWITCH_TRANS_TIMER
+    PG_SETTING_MIXER_SWITCH_TRANS_TIMER,
+    PG_SETTING_THROTTLE_IDLE,
+    PG_SETTING_THROTTLE_SCALE
 } pgSetting_t;
+
+#define CLI_THROTTLE_IDLE_MAX_BITS    0x41F00000u /* 30.0f */
+#define CLI_THROTTLE_SCALE_MAX_BITS   0x3F800000u /* 1.0f */
+#define CLI_THROTTLE_IDLE_DEFAULT_BITS 0x41000000u /* 8.0f */
+#define CLI_THROTTLE_SCALE_DEFAULT_BITS 0x3F800000u /* 1.0f */
 
 static const char *const s_platformTypeNames[] = {
     "MULTIROTOR", "AIRPLANE", "HELICOPTER", "TRICOPTER",
@@ -2029,6 +2036,43 @@ static mixerConfig_t *activeMixerConfigMutable(void)
 static const mixerConfig_t *activeMixerConfigConst(void)
 {
     return activeMixerConfigMutable();
+}
+
+static batteryProfile_t *activeBatteryProfileMutable(void)
+{
+    uint8_t index = systemConfig.current_battery_profile_index;
+
+    if (index >= MAX_BATTERY_PROFILE_COUNT) {
+        index = 0;
+    }
+    return &batteryProfiles[index];
+}
+
+static const batteryProfile_t *activeBatteryProfileConst(void)
+{
+    return activeBatteryProfileMutable();
+}
+
+static uint32_t batteryProfileFloatBits(const batteryProfile_t *profile,
+                                        bool idle)
+{
+    uint32_t bits;
+    const void *source = idle
+        ? (const void *)&profile->motor.throttleIdle
+        : (const void *)&profile->motor.throttleScale;
+
+    memcpy(&bits, source, sizeof(bits));
+    return bits;
+}
+
+static void batteryProfileSetFloatBits(batteryProfile_t *profile, bool idle,
+                                       uint32_t bits)
+{
+    void *target = idle
+        ? (void *)&profile->motor.throttleIdle
+        : (void *)&profile->motor.throttleScale;
+
+    memcpy(target, &bits, sizeof(bits));
 }
 
 static const char *platformTypeName(uint8_t value)
@@ -2056,6 +2100,12 @@ static pgSetting_t pgSettingByName(const char *name)
     if (strcmp(name, "mixer_switch_trans_timer") == 0) {
         return PG_SETTING_MIXER_SWITCH_TRANS_TIMER;
     }
+    if (strcmp(name, "throttle_idle") == 0) {
+        return PG_SETTING_THROTTLE_IDLE;
+    }
+    if (strcmp(name, "throttle_scale") == 0) {
+        return PG_SETTING_THROTTLE_SCALE;
+    }
     return PG_SETTING_NONE;
 }
 
@@ -2072,6 +2122,10 @@ static const char *pgSettingName(pgSetting_t setting)
         return "model_preview_type";
     case PG_SETTING_MIXER_SWITCH_TRANS_TIMER:
         return "mixer_switch_trans_timer";
+    case PG_SETTING_THROTTLE_IDLE:
+        return "throttle_idle";
+    case PG_SETTING_THROTTLE_SCALE:
+        return "throttle_scale";
     default:
         return "";
     }
@@ -2080,6 +2134,7 @@ static const char *pgSettingName(pgSetting_t setting)
 static int32_t pgSettingGetValue(pgSetting_t setting)
 {
     const mixerConfig_t *config = activeMixerConfigConst();
+    const batteryProfile_t *battery = activeBatteryProfileConst();
 
     switch (setting) {
     case PG_SETTING_PLATFORM_TYPE:
@@ -2092,6 +2147,10 @@ static int32_t pgSettingGetValue(pgSetting_t setting)
         return (int32_t)(int16_t)config->appliedMixerPreset;
     case PG_SETTING_MIXER_SWITCH_TRANS_TIMER:
         return (int32_t)config->switchTransitionTimer;
+    case PG_SETTING_THROTTLE_IDLE:
+        return (int32_t)batteryProfileFloatBits(battery, true);
+    case PG_SETTING_THROTTLE_SCALE:
+        return (int32_t)batteryProfileFloatBits(battery, false);
     default:
         return 0;
     }
@@ -2110,11 +2169,233 @@ static bool parseOnOff(const char *text, long long *out)
     return false;
 }
 
+/*
+ * Float-profile CLI precision contract:
+ * parseDecimalFloatBits() accepts a no-exponent non-negative decimal with at
+ * most four fractional digits (an optional leading '-' is parsed to signed
+ * bits and rejected by the range check).  It rejects NaN/Inf, empty strings,
+ * invalid characters, exponents and >4 fractional digits, and converts the
+ * 10^-4-scaled integer to IEEE-754 binary32 with integer-only
+ * round-to-nearest-even math (no %f/strtof/float/double).
+ * formatFloatBits() prints an integer without a decimal point, otherwise up
+ * to four fractional digits with trailing zeros trimmed; finer MSP values are
+ * displayed rounded to the 10^-4 grid.  CLI set/dump/replay is therefore
+ * exact on 10^-4 grid values and normalizes finer values when rewritten.
+ */
+static bool parseDecimalFloatBits(const char *text, uint32_t *outBits)
+{
+    const char *p;
+    uint64_t intPart = 0u;
+    uint32_t fracPart = 0u;
+    int fracDigits = 0;
+    bool negative = false;
+    bool sawDigit = false;
+    uint64_t scaled;
+    int highestBit = 0;
+    int exponent;
+    int shift;
+    uint64_t numerator;
+    uint64_t denominator;
+    uint64_t quotient;
+    uint64_t remainder;
+    uint32_t bits;
+
+    if (text == NULL || outBits == NULL) {
+        return false;
+    }
+    p = text;
+    if (*p == '-') {
+        negative = true;
+        ++p;
+    }
+    while (*p >= '0' && *p <= '9') {
+        uint32_t digit = (uint32_t)(*p - '0');
+
+        if (intPart > (UINT64_MAX - (uint64_t)digit) / 10u) {
+            return false;
+        }
+        intPart = intPart * 10u + digit;
+        sawDigit = true;
+        ++p;
+    }
+    if (*p == '.') {
+        ++p;
+        while (*p >= '0' && *p <= '9') {
+            if (fracDigits >= 4) {
+                return false;
+            }
+            fracPart = fracPart * 10u + (uint32_t)(*p - '0');
+            ++fracDigits;
+            sawDigit = true;
+            ++p;
+        }
+    }
+    if (!sawDigit || *p != '\0') {
+        return false;
+    }
+    while (fracDigits < 4) {
+        fracPart *= 10u;
+        ++fracDigits;
+    }
+    if (intPart > (UINT64_MAX - (uint64_t)fracPart) / 10000u) {
+        return false;
+    }
+    scaled = intPart * 10000u + (uint64_t)fracPart;
+    if (scaled == 0u) {
+        *outBits = negative ? 0x80000000u : 0u;
+        return true;
+    }
+
+    {
+        uint64_t probe = scaled;
+
+        while (probe > 1u) {
+            probe >>= 1;
+            ++highestBit;
+        }
+    }
+    exponent = highestBit - 13;
+    if (exponent >= 51) {
+        return false;
+    }
+    if (exponent >= 0) {
+        if (scaled < (10000ULL << exponent)) {
+            --exponent;
+        }
+    } else if ((scaled << (-exponent)) < 10000ULL) {
+        --exponent;
+    }
+    if (exponent > 127 || exponent < -126) {
+        return false;
+    }
+
+    shift = 23 - exponent;
+    if (shift >= 0) {
+        if (shift >= 64 || scaled > (UINT64_MAX >> shift)) {
+            return false;
+        }
+        numerator = scaled << shift;
+        denominator = 10000u;
+    } else {
+        int rightShift = -shift;
+
+        if (rightShift >= 64 || 10000u > (UINT64_MAX >> rightShift)) {
+            return false;
+        }
+        numerator = scaled;
+        denominator = 10000ULL << rightShift;
+    }
+    quotient = numerator / denominator;
+    remainder = numerator % denominator;
+    if (remainder > denominator - remainder ||
+        (remainder == denominator - remainder && (quotient & 1u) != 0u)) {
+        ++quotient;
+    }
+    if (quotient >= (1ULL << 24)) {
+        quotient >>= 1;
+        ++exponent;
+        if (exponent > 127) {
+            return false;
+        }
+    }
+    if (quotient < (1ULL << 23)) {
+        return false;
+    }
+    bits = ((uint32_t)(exponent + 127) << 23) |
+           (uint32_t)(quotient - (1ULL << 23));
+    if (negative) {
+        bits |= 0x80000000u;
+    }
+    *outBits = bits;
+    return true;
+}
+
+static bool formatFloatBits(uint32_t bits, char *out, size_t outSize)
+{
+    uint32_t exponent = (bits >> 23) & 0xFFu;
+    uint32_t mantissa = bits & 0x7FFFFFu;
+    bool negative = (bits & 0x80000000u) != 0u;
+    uint64_t scaled = 0u;
+    uint64_t whole;
+    uint64_t fraction;
+    char fractionText[8];
+    size_t length;
+    int written;
+
+    if (out == NULL || outSize == 0u || exponent == 0xFFu) {
+        return false;
+    }
+    if (exponent != 0u) {
+        uint64_t significand = (1ULL << 23) | mantissa;
+        uint64_t numerator = significand * 10000u;
+        int shift = 150 - (int)exponent;
+
+        if (shift <= 0) {
+            int leftShift = -shift;
+
+            if (leftShift >= 64 ||
+                numerator > (UINT64_MAX >> leftShift)) {
+                return false;
+            }
+            scaled = numerator << leftShift;
+        } else if (shift < 64) {
+            uint64_t quotient = numerator >> shift;
+            uint64_t remainder = numerator - (quotient << shift);
+            uint64_t half = 1ULL << (shift - 1);
+
+            if (remainder > half ||
+                (remainder == half && (quotient & 1u) != 0u)) {
+                ++quotient;
+            }
+            scaled = quotient;
+        }
+    }
+    whole = scaled / 10000u;
+    fraction = scaled % 10000u;
+    if (fraction == 0u) {
+        written = snprintf(out, outSize, "%s%llu",
+                           negative && scaled != 0u ? "-" : "",
+                           (unsigned long long)whole);
+        return written > 0 && (size_t)written < outSize;
+    }
+    (void)snprintf(fractionText, sizeof(fractionText), "%04llu",
+                   (unsigned long long)fraction);
+    length = strlen(fractionText);
+    while (length > 0u && fractionText[length - 1u] == '0') {
+        fractionText[--length] = '\0';
+    }
+    written = snprintf(out, outSize, "%s%llu.%s",
+                       negative && scaled != 0u ? "-" : "",
+                       (unsigned long long)whole, fractionText);
+    return written > 0 && (size_t)written < outSize;
+}
+
+static bool floatBitsInRange(uint32_t bits, uint32_t maxBits)
+{
+    if ((bits & 0x80000000u) != 0u) {
+        return false;
+    }
+    if ((bits & 0x7F800000u) == 0x7F800000u) {
+        return false;
+    }
+    return bits <= maxBits;
+}
+
 static bool pgSettingParseValue(pgSetting_t setting, const char *text,
                                 long long *out)
 {
     long long value;
 
+    if (setting == PG_SETTING_THROTTLE_IDLE ||
+        setting == PG_SETTING_THROTTLE_SCALE) {
+        uint32_t bits;
+
+        if (!parseDecimalFloatBits(text, &bits)) {
+            return false;
+        }
+        *out = (long long)bits;
+        return true;
+    }
     if (setting == PG_SETTING_PLATFORM_TYPE) {
         for (size_t i = 0;
              i < sizeof(s_platformTypeNames) / sizeof(s_platformTypeNames[0]);
@@ -2141,6 +2422,7 @@ static bool pgSettingParseValue(pgSetting_t setting, const char *text,
 static bool pgSettingSetValue(pgSetting_t setting, long long value)
 {
     mixerConfig_t *config = activeMixerConfigMutable();
+    batteryProfile_t *battery = activeBatteryProfileMutable();
 
     switch (setting) {
     case PG_SETTING_PLATFORM_TYPE:
@@ -2174,6 +2456,32 @@ static bool pgSettingSetValue(pgSetting_t setting, long long value)
         }
         config->switchTransitionTimer = (uint16_t)value;
         return true;
+    case PG_SETTING_THROTTLE_IDLE: {
+        uint32_t bits;
+
+        if (value < 0 || value > 0xFFFFFFFFLL) {
+            return false;
+        }
+        bits = (uint32_t)value;
+        if (!floatBitsInRange(bits, CLI_THROTTLE_IDLE_MAX_BITS)) {
+            return false;
+        }
+        batteryProfileSetFloatBits(battery, true, bits);
+        return true;
+    }
+    case PG_SETTING_THROTTLE_SCALE: {
+        uint32_t bits;
+
+        if (value < 0 || value > 0xFFFFFFFFLL) {
+            return false;
+        }
+        bits = (uint32_t)value;
+        if (!floatBitsInRange(bits, CLI_THROTTLE_SCALE_MAX_BITS)) {
+            return false;
+        }
+        batteryProfileSetFloatBits(battery, false, bits);
+        return true;
+    }
     default:
         return false;
     }
@@ -2191,6 +2499,16 @@ static void writePgSettingValue(pgSetting_t setting)
             writeStr(name);
             return;
         }
+    }
+    if (setting == PG_SETTING_THROTTLE_IDLE ||
+        setting == PG_SETTING_THROTTLE_SCALE) {
+        if (formatFloatBits((uint32_t)pgSettingGetValue(setting), text,
+                            sizeof(text))) {
+            writeStr(text);
+        } else {
+            writeStr("0");
+        }
+        return;
     }
     (void)snprintf(text, sizeof(text), "%d", (int)pgSettingGetValue(setting));
     writeStr(text);
@@ -2220,6 +2538,12 @@ static void writePgSettingRange(pgSetting_t setting)
         break;
     case PG_SETTING_MIXER_SWITCH_TRANS_TIMER:
         writeStr("0 - 200\r\n");
+        break;
+    case PG_SETTING_THROTTLE_IDLE:
+        writeStr("0 - 30\r\n");
+        break;
+    case PG_SETTING_THROTTLE_SCALE:
+        writeStr("0 - 1\r\n");
         break;
     default:
         writeStr("0 - 0\r\n");
@@ -2294,7 +2618,9 @@ static bool printParamsContaining(const char *filter)
             PG_SETTING_HAS_FLAPS,
             PG_SETTING_MOTORSTOP_ON_LOW,
             PG_SETTING_MODEL_PREVIEW_TYPE,
-            PG_SETTING_MIXER_SWITCH_TRANS_TIMER
+            PG_SETTING_MIXER_SWITCH_TRANS_TIMER,
+            PG_SETTING_THROTTLE_IDLE,
+            PG_SETTING_THROTTLE_SCALE
         };
 
         for (size_t i = 0; i < sizeof(specials) / sizeof(specials[0]); ++i) {
@@ -4859,27 +5185,66 @@ static dumpStep_t dumpNextOsdLayout(int *lines)
 
 static dumpStep_t dumpNextBatteryProfile(int *lines)
 {
-    char line[32];
+    const batteryProfile_t *profile = activeBatteryProfileConst();
+    uint32_t idleBits = batteryProfileFloatBits(profile, true);
+    uint32_t scaleBits = batteryProfileFloatBits(profile, false);
+    bool idleDefault = idleBits == CLI_THROTTLE_IDLE_DEFAULT_BITS;
+    bool scaleDefault = scaleBits == CLI_THROTTLE_SCALE_DEFAULT_BITS;
+    uint8_t index = systemConfig.current_battery_profile_index;
+    char line[64];
+    char valueText[32];
 
+    if (index >= MAX_BATTERY_PROFILE_COUNT) {
+        index = 0;
+    }
     if (!s_dumpBlockStarted) {
-        if (s_dumpIsDiff &&
-            systemConfig.current_battery_profile_index == 0) {
+        if (s_dumpIsDiff && index == 0 && idleDefault && scaleDefault) {
             return DUMP_STEP_DONE;
+        }
+        if (*lines + 1 > 4) {
+            return DUMP_STEP_PAUSED;
         }
         writeStr("\r\n# battery_profile\r\n");
         s_dumpBlockStarted = true;
         *lines += 1;
         return DUMP_STEP_WROTE;
     }
-    if (s_dumpIndex >= 1) {
-        return DUMP_STEP_DONE;
+
+    while (s_dumpIndex < 3) {
+        if (s_dumpIndex == 1 && s_dumpIsDiff && idleDefault) {
+            ++s_dumpIndex;
+            continue;
+        }
+        if (s_dumpIndex == 2 && s_dumpIsDiff && scaleDefault) {
+            ++s_dumpIndex;
+            continue;
+        }
+        if (*lines + 1 > 4) {
+            return DUMP_STEP_PAUSED;
+        }
+        if (s_dumpIndex == 0) {
+            snprintf(line, sizeof(line), "battery_profile %u\r\n",
+                     (unsigned)(index + 1u));
+            writeStr(line);
+        } else {
+            const char *name = s_dumpIndex == 1 ? "throttle_idle"
+                                                : "throttle_scale";
+            uint32_t bits = s_dumpIndex == 1 ? idleBits : scaleBits;
+
+            snprintf(line, sizeof(line), "set %s = ", name);
+            writeStr(line);
+            if (formatFloatBits(bits, valueText, sizeof(valueText))) {
+                writeStr(valueText);
+            } else {
+                writeStr("0");
+            }
+            writeStr("\r\n");
+        }
+        ++s_dumpIndex;
+        *lines += 1;
+        return DUMP_STEP_WROTE;
     }
-    snprintf(line, sizeof(line), "battery_profile %u\r\n",
-             (unsigned)(systemConfig.current_battery_profile_index + 1u));
-    writeStr(line);
-    ++s_dumpIndex;
-    *lines += 1;
-    return DUMP_STEP_WROTE;
+    return DUMP_STEP_DONE;
 }
 
 static dumpStep_t dumpNextSerial(int *lines)

@@ -41,6 +41,7 @@
 #include "pwm/output_slot.h"
 #include "port_config.h"
 #include "sched/scheduler.h"
+#include "sensors/battery.h"
 #include "sensors/sensor_bus.h"
 #include "storage.h"
 
@@ -1131,6 +1132,8 @@ static void expectedAppendArmingCalibrationGet(void)
     expectedAppendGetRange("1000", "2000");
     expectedAppendParamLine("3d_deadband_throttle", 50);
     expectedAppendGetRange("0", "200");
+    expectedAppendParamLine("motor_poles", 14);
+    expectedAppendGetRange("4", "255");
 }
 
 static void expectedAppendArmingCalibrationLines(void)
@@ -1145,6 +1148,7 @@ static void expectedAppendArmingCalibrationLines(void)
     expectedAppendParamLine("3d_deadband_high", 1514);
     expectedAppendParamLine("3d_neutral", 1460);
     expectedAppendParamLine("3d_deadband_throttle", 50);
+    expectedAppendParamLine("motor_poles", 14);
 }
 
 static void expectedAppendArmingCalibrationSet(void)
@@ -1159,6 +1163,7 @@ static void expectedAppendArmingCalibrationSet(void)
     expectedAppendSetLine("3d_deadband_high", 1514);
     expectedAppendSetLine("3d_neutral", 1460);
     expectedAppendSetLine("3d_deadband_throttle", 50);
+    expectedAppendSetLine("motor_poles", 14);
 }
 
 static void expectedAppendArmingCalibrationStar(void)
@@ -1173,6 +1178,7 @@ static void expectedAppendArmingCalibrationStar(void)
     expectedAppend("3d_deadband_high = 1514 1000 2000\r\n");
     expectedAppend("3d_neutral = 1460 1000 2000\r\n");
     expectedAppend("3d_deadband_throttle = 50 0 200\r\n");
+    expectedAppend("motor_poles = 14 4 255\r\n");
 }
 
 static const char *expectedPlatformTypeName(uint8_t value)
@@ -1377,14 +1383,102 @@ static void expectedAppendDumpOsdLayoutBlock(void)
     }
 }
 
+static uint32_t expectedFloatScaled10000(uint32_t bits)
+{
+    uint32_t exponent = (bits >> 23) & 0xFFu;
+    uint32_t mantissa = bits & 0x7FFFFFu;
+    uint64_t significand;
+    uint64_t numerator;
+    int shift;
+    uint64_t quotient;
+    uint64_t remainder;
+    uint64_t half;
+
+    if (exponent == 0) {
+        return 0;
+    }
+    significand = (1ULL << 23) | mantissa;
+    numerator = significand * 10000u;
+    shift = 150 - (int)exponent;
+    if (shift <= 0) {
+        return (uint32_t)(numerator << (-shift));
+    }
+    quotient = numerator >> shift;
+    remainder = numerator - (quotient << shift);
+    half = 1ULL << (shift - 1);
+    if (remainder > half || (remainder == half && (quotient & 1u) != 0)) {
+        ++quotient;
+    }
+    return (uint32_t)quotient;
+}
+
+static uint32_t batteryProfileFloatBits(uint8_t index, bool idle)
+{
+    uint32_t bits;
+    const void *source = idle
+        ? (const void *)&batteryProfiles[index].motor.throttleIdle
+        : (const void *)&batteryProfiles[index].motor.throttleScale;
+
+    memcpy(&bits, source, sizeof(bits));
+    return bits;
+}
+
+static void setBatteryProfileFloatBits(uint8_t index, bool idle, uint32_t bits)
+{
+    void *destination = idle
+        ? (void *)&batteryProfiles[index].motor.throttleIdle
+        : (void *)&batteryProfiles[index].motor.throttleScale;
+
+    memcpy(destination, &bits, sizeof(bits));
+}
+
+static void expectedAppendBatteryFloatSetLine(const char *name,
+                                              uint32_t bits)
+{
+    uint32_t scaled = expectedFloatScaled10000(bits);
+    uint32_t whole = scaled / 10000u;
+    uint32_t fraction = scaled % 10000u;
+    char fractionText[8];
+    char line[64];
+    size_t len;
+
+    if (fraction == 0) {
+        snprintf(line, sizeof(line), "set %s = %u\r\n", name,
+                 (unsigned)whole);
+        expectedAppend(line);
+        return;
+    }
+    snprintf(fractionText, sizeof(fractionText), "%04u",
+             (unsigned)fraction);
+    len = strlen(fractionText);
+    while (len > 0 && fractionText[len - 1] == '0') {
+        fractionText[--len] = '\0';
+    }
+    snprintf(line, sizeof(line), "set %s = %u.%s\r\n", name,
+             (unsigned)whole, fractionText);
+    expectedAppend(line);
+}
+
 static void expectedAppendDumpBatteryProfileBlock(void)
 {
+    uint8_t index = systemConfig.current_battery_profile_index;
+    uint32_t idleBits;
+    uint32_t scaleBits;
     char line[32];
 
+    if (index >= MAX_BATTERY_PROFILE_COUNT) {
+        index = 0;
+    }
     expectedAppend("\r\n# battery_profile\r\n");
     snprintf(line, sizeof(line), "battery_profile %u\r\n",
-             (unsigned)(systemConfig.current_battery_profile_index + 1u));
+             (unsigned)(index + 1u));
     expectedAppend(line);
+    memcpy(&idleBits, &batteryProfiles[index].motor.throttleIdle,
+           sizeof(idleBits));
+    memcpy(&scaleBits, &batteryProfiles[index].motor.throttleScale,
+           sizeof(scaleBits));
+    expectedAppendBatteryFloatSetLine("throttle_idle", idleBits);
+    expectedAppendBatteryFloatSetLine("throttle_scale", scaleBits);
 }
 
 static void expectedAppendDumpBlocks(void)
@@ -7720,28 +7814,475 @@ static void test_dump_mixer_config_round_trip(void)
 
 static void test_dump_battery_profile_round_trip(void)
 {
-    static const char *const prefixes[] = { "battery_profile " };
+    static const char *const prefixes[] = {
+        "battery_profile ", "set throttle_idle", "set throttle_scale"
+    };
+    uint32_t idleBits;
+    uint32_t scaleBits;
     int len;
 
     enterCli();
     fcConsoleStubClearCapture();
     feedText("battery_profile 3\r\n");
+    feedText("set throttle_idle = 8.5\r\n");
+    feedText("set throttle_scale = 0.5\r\n");
     processAll();
 
     TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_battery_profile_index);
+    memcpy(&idleBits, &batteryProfiles[2].motor.throttleIdle,
+           sizeof(idleBits));
+    memcpy(&scaleBits, &batteryProfiles[2].motor.throttleScale,
+           sizeof(scaleBits));
+    TEST_ASSERT_EQUAL_HEX32(0x41080000u, idleBits);
+    TEST_ASSERT_EQUAL_HEX32(0x3F000000u, scaleBits);
 
     len = captureFullDump();
     TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "\r\n# battery_profile\r\n"));
     TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "battery_profile 3\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture,
+                                "battery_profile 3\r\n"
+                                "set throttle_idle = 8.5\r\n"
+                                "set throttle_scale = 0.5\r\n"));
 
+    batteryProfilesReset();
     systemConfig.current_battery_profile_index = 0;
     fcConsoleStubClearCapture();
     replayCapturedLines(s_dumpCapture, len, prefixes,
                         sizeof(prefixes) / sizeof(prefixes[0]));
 
     TEST_ASSERT_EQUAL_UINT8(2, systemConfig.current_battery_profile_index);
+    memcpy(&idleBits, &batteryProfiles[2].motor.throttleIdle,
+           sizeof(idleBits));
+    memcpy(&scaleBits, &batteryProfiles[2].motor.throttleScale,
+           sizeof(scaleBits));
+    TEST_ASSERT_EQUAL_HEX32(0x41080000u, idleBits);
+    TEST_ASSERT_EQUAL_HEX32(0x3F000000u, scaleBits);
     TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
                             "### ERROR"));
+
+    systemConfig.current_battery_profile_index = 0;
+    fcConsoleStubClearCapture();
+    feedText("diff battery_profile\r\n");
+    processUntilDumpComplete();
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "set throttle_idle"));
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "set throttle_scale"));
+
+    fcConsoleStubClearCapture();
+    feedText("set throttle_idle = 8.5\r\n");
+    processAll();
+    fcConsoleStubClearCapture();
+    feedText("diff battery_profile\r\n");
+    processUntilDumpComplete();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "battery_profile 1\r\n"
+                                "set throttle_idle = 8.5\r\n"));
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "set throttle_scale"));
+
+    fcConsoleStubClearCapture();
+    feedText("set throttle_scale = 0.5\r\n");
+    processAll();
+    fcConsoleStubClearCapture();
+    feedText("diff battery_profile\r\n");
+    processUntilDumpComplete();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "battery_profile 1\r\n"
+                                "set throttle_idle = 8.5\r\n"
+                                "set throttle_scale = 0.5\r\n"));
+}
+
+static void test_get_and_set_throttle_profile_settings(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("get throttle_idle\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("get throttle_idle\r\n");
+    expectedAppend("throttle_idle = 8\r\n");
+    expectedAppendGetRange("0", "30");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("get throttle_scale\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("get throttle_scale\r\n");
+    expectedAppend("throttle_scale = 1\r\n");
+    expectedAppendGetRange("0", "1");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("set throttle_idle = 8.5\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set throttle_idle = 8.5\r\n");
+    expectedAppend("throttle_idle set to 8.5\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_HEX32(0x41080000u, batteryProfileFloatBits(0, true));
+
+    fcConsoleStubClearCapture();
+    feedText("set throttle_scale = 0.5\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set throttle_scale = 0.5\r\n");
+    expectedAppend("throttle_scale set to 0.5\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_HEX32(0x3F000000u, batteryProfileFloatBits(0, false));
+
+    fcConsoleStubClearCapture();
+    feedText("battery_profile 2\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("battery_profile 2\r\n");
+    expectedAppend("battery_profile 2\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_UINT8(1, systemConfig.current_battery_profile_index);
+
+    fcConsoleStubClearCapture();
+    feedText("get throttle_idle\r\nget throttle_scale\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("get throttle_idle\r\n");
+    expectedAppend("throttle_idle = 8\r\n");
+    expectedAppendGetRange("0", "30");
+    expectedAppend("get throttle_scale\r\n");
+    expectedAppend("throttle_scale = 1\r\n");
+    expectedAppendGetRange("0", "1");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("set throttle_idle = 12.75\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set throttle_idle = 12.75\r\n");
+    expectedAppend("throttle_idle set to 12.75\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_HEX32(0x414C0000u, batteryProfileFloatBits(1, true));
+
+    fcConsoleStubClearCapture();
+    feedText("set throttle_scale = 0.25\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set throttle_scale = 0.25\r\n");
+    expectedAppend("throttle_scale set to 0.25\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_HEX32(0x3E800000u, batteryProfileFloatBits(1, false));
+
+    fcConsoleStubClearCapture();
+    feedText("battery_profile 1\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("battery_profile 1\r\n");
+    expectedAppend("battery_profile 1\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_UINT8(0, systemConfig.current_battery_profile_index);
+
+    fcConsoleStubClearCapture();
+    feedText("get throttle_idle\r\nget throttle_scale\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("get throttle_idle\r\n");
+    expectedAppend("throttle_idle = 8.5\r\n");
+    expectedAppendGetRange("0", "30");
+    expectedAppend("get throttle_scale\r\n");
+    expectedAppend("throttle_scale = 0.5\r\n");
+    expectedAppendGetRange("0", "1");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    TEST_ASSERT_EQUAL_HEX32(0x41080000u, batteryProfileFloatBits(0, true));
+    TEST_ASSERT_EQUAL_HEX32(0x3F000000u, batteryProfileFloatBits(0, false));
+    TEST_ASSERT_EQUAL_HEX32(0x414C0000u, batteryProfileFloatBits(1, true));
+    TEST_ASSERT_EQUAL_HEX32(0x3E800000u, batteryProfileFloatBits(1, false));
+
+    setBatteryProfileFloatBits(0, false, 0x3E800000u);
+    fcConsoleStubClearCapture();
+    feedText("get throttle_scale\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("get throttle_scale\r\n");
+    expectedAppend("throttle_scale = 0.25\r\n");
+    expectedAppendGetRange("0", "1");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_set_throttle_settings_rejects_bad_values(void)
+{
+    static const struct {
+        const char *command;
+        const char *range;
+    } invalid[] = {
+        { "set throttle_idle = NaN\r\n", "0 - 30" },
+        { "set throttle_idle = Inf\r\n", "0 - 30" },
+        { "set throttle_idle = -1\r\n", "0 - 30" },
+        { "set throttle_idle = 30.1\r\n", "0 - 30" },
+        { "set throttle_idle = 8.12345\r\n", "0 - 30" },
+        { "set throttle_idle = abc\r\n", "0 - 30" },
+        { "set throttle_idle = \r\n", "0 - 30" },
+        { "set throttle_idle = 1e2\r\n", "0 - 30" },
+        { "set throttle_scale = 1.1\r\n", "0 - 1" },
+        { "set throttle_scale = -0.1\r\n", "0 - 1" },
+        { "set throttle_scale = 0.12345\r\n", "0 - 1" },
+        { "set throttle_scale = NaN\r\n", "0 - 1" },
+    };
+    uint32_t idleBefore;
+    uint32_t scaleBefore;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("set throttle_idle = 8.1234\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set throttle_idle = 8.1234\r\n");
+    expectedAppend("throttle_idle set to 8.1234\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_HEX32(0x4101F972u, batteryProfileFloatBits(0, true));
+
+    fcConsoleStubClearCapture();
+    feedText("get throttle_idle\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("get throttle_idle\r\n");
+    expectedAppend("throttle_idle = 8.1234\r\n");
+    expectedAppendGetRange("0", "30");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("set throttle_idle = 0.0001\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set throttle_idle = 0.0001\r\n");
+    expectedAppend("throttle_idle set to 0.0001\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_HEX32(0x38D1B717u, batteryProfileFloatBits(0, true));
+
+    fcConsoleStubClearCapture();
+    feedText("get throttle_idle\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("get throttle_idle\r\n");
+    expectedAppend("throttle_idle = 0.0001\r\n");
+    expectedAppendGetRange("0", "30");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("set throttle_scale = 0.5\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set throttle_scale = 0.5\r\n");
+    expectedAppend("throttle_scale set to 0.5\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_HEX32(0x3F000000u, batteryProfileFloatBits(0, false));
+
+    fcConsoleStubClearCapture();
+    feedText("set throttle_scale = 1.0\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set throttle_scale = 1.0\r\n");
+    expectedAppend("throttle_scale set to 1\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_HEX32(0x3F800000u, batteryProfileFloatBits(0, false));
+
+    fcConsoleStubClearCapture();
+    feedText("get throttle_scale\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("get throttle_scale\r\n");
+    expectedAppend("throttle_scale = 1\r\n");
+    expectedAppendGetRange("0", "1");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("set throttle_idle = 0.0010\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set throttle_idle = 0.0010\r\n");
+    expectedAppend("throttle_idle set to 0.001\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_HEX32(0x3A83126Fu, batteryProfileFloatBits(0, true));
+
+    idleBefore = batteryProfileFloatBits(0, true);
+    scaleBefore = batteryProfileFloatBits(0, false);
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        fcConsoleStubClearCapture();
+        feedText(invalid[i].command);
+        processAll();
+        expectedReset();
+        expectedAppend(invalid[i].command);
+        expectedAppend("### ERROR: Invalid value. ");
+        expectedAppend("Allowed range: ");
+        expectedAppend(invalid[i].range);
+        expectedAppend("\r\n\r\n");
+        expectedAppend(s_prompt);
+        assertExpected();
+        TEST_ASSERT_EQUAL_HEX32(idleBefore, batteryProfileFloatBits(0, true));
+        TEST_ASSERT_EQUAL_HEX32(scaleBefore, batteryProfileFloatBits(0, false));
+    }
+
+    setBatteryProfileFloatBits(0, true, 0x4101F9A7u);
+    fcConsoleStubClearCapture();
+    feedText("get throttle_idle\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("get throttle_idle\r\n");
+    expectedAppend("throttle_idle = 8.1235\r\n");
+    expectedAppendGetRange("0", "30");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_get_and_set_motor_poles_and_motorstop(void)
+{
+    mspPacket_t request;
+    uint8_t reply[16];
+    uint8_t mixerReply[9];
+    uint8_t payload[9] = {0, 0, 1, 1, 0, 24, 0, 0, MAX_SUPPORTED_SERVOS};
+    int replyLen = -1;
+    int dumpLen;
+    int32_t paramValue = 0;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("get motor_poles\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("get motor_poles\r\n");
+    expectedAppend("motor_poles = 14\r\n");
+    expectedAppendGetRange("4", "255");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("set motor_poles = 6\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set motor_poles = 6\r\n");
+    expectedAppend("motor_poles set to 6");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_TRUE(paramGet("motor_poles", &paramValue));
+    TEST_ASSERT_EQUAL_INT32(6, paramValue);
+
+    fcConsoleStubClearCapture();
+    feedText("get motor_poles\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("get motor_poles\r\n");
+    expectedAppend("motor_poles = 6\r\n");
+    expectedAppendGetRange("4", "255");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("set motor_poles = 300\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set motor_poles = 300\r\n");
+    expectedAppend("### ERROR: Invalid value. ");
+    expectedAppend("Allowed range: 4 - 255\r\n\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    dumpLen = captureFullDump();
+    TEST_ASSERT_GREATER_THAN(0, dumpLen);
+    TEST_ASSERT_NOT_NULL(strstr(s_dumpCapture, "set motor_poles = 6\r\n"));
+
+    fcConsoleStubClearCapture();
+    feedText("get motorstop_on_low\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("get motorstop_on_low\r\n");
+    expectedAppend("motorstop_on_low = 0\r\n");
+    expectedAppendGetRange("0", "1");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("set motorstop_on_low = ON\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set motorstop_on_low = ON\r\n");
+    expectedAppend("motorstop_on_low set to 1\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_UINT8(1,
+        mixerProfiles[systemConfig.current_mixer_profile_index]
+            .mixer_config.motorstopOnLow);
+    mspFcWriteInavMixer(mixerReply);
+    TEST_ASSERT_EQUAL_UINT8(1, mixerReply[2]);
+
+    fcConsoleStubClearCapture();
+    feedText("set motorstop_on_low = OFF\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set motorstop_on_low = OFF\r\n");
+    expectedAppend("motorstop_on_low set to 0\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_UINT8(0,
+        mixerProfiles[systemConfig.current_mixer_profile_index]
+            .mixer_config.motorstopOnLow);
+    mspFcWriteInavMixer(mixerReply);
+    TEST_ASSERT_EQUAL_UINT8(0, mixerReply[2]);
+
+    memset(&request, 0, sizeof(request));
+    request.cmd = MSP2_INAV_SET_MIXER;
+    request.dataSize = (uint16_t)sizeof(payload);
+    memcpy(request.payload, payload, sizeof(payload));
+    TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
+                                 &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_EQUAL_UINT8(1,
+        mixerProfiles[systemConfig.current_mixer_profile_index]
+            .mixer_config.motorstopOnLow);
+
+    fcConsoleStubClearCapture();
+    feedText("get motorstop_on_low\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("get motorstop_on_low\r\n");
+    expectedAppend("motorstop_on_low = 1\r\n");
+    expectedAppendGetRange("0", "1");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("set motorstop_on_low = OFF\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set motorstop_on_low = OFF\r\n");
+    expectedAppend("motorstop_on_low set to 0\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_EQUAL_UINT8(0,
+        mixerProfiles[systemConfig.current_mixer_profile_index]
+            .mixer_config.motorstopOnLow);
+    mspFcWriteInavMixer(mixerReply);
+    TEST_ASSERT_EQUAL_UINT8(0, mixerReply[2]);
 }
 
 static void test_dump_waypoint_round_trip(void)
@@ -7986,6 +8527,9 @@ int main(void)
     RUN_TEST(test_dump_mmix_round_trip);
     RUN_TEST(test_dump_mixer_config_round_trip);
     RUN_TEST(test_dump_battery_profile_round_trip);
+    RUN_TEST(test_get_and_set_throttle_profile_settings);
+    RUN_TEST(test_set_throttle_settings_rejects_bad_values);
+    RUN_TEST(test_get_and_set_motor_poles_and_motorstop);
     RUN_TEST(test_dump_waypoint_round_trip);
     RUN_TEST(test_dump_fw_approach_round_trip);
     RUN_TEST(test_dump_osd_layout_round_trip);
