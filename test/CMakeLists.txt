@@ -787,6 +787,19 @@ target_compile_definitions(test_esc_sensor PRIVATE TEST_MODE CONFIG_TARGET_FC_C6
 target_link_libraries(test_esc_sensor m)
 add_test(NAME test_esc_sensor COMMAND test_esc_sensor)
 
+add_executable(test_esc_sensor_poles
+    spec/test_esc_sensor_poles.c
+    spec/mocks/fake_clock.c
+    spec/mocks/mock_serial_platform.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/esc_sensor.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_options(test_esc_sensor_poles PRIVATE -Wall -Wextra -Werror)
+target_compile_definitions(test_esc_sensor_poles PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)
+target_link_libraries(test_esc_sensor_poles m)
+add_test(NAME test_esc_sensor_poles COMMAND test_esc_sensor_poles)
+
 add_executable(test_param
     spec/test_param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
@@ -935,7 +948,7 @@ add_executable(test_mixer
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_mixer PRIVATE CONFIG_TARGET_FC_C6_GY87=1 OUTPUT_SLOT_TEST_HOOKS)
+target_compile_definitions(test_mixer PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1 OUTPUT_SLOT_TEST_HOOKS)
 target_link_libraries(test_mixer fixmath_host m)
 add_test(NAME test_mixer COMMAND test_mixer)
 
@@ -2083,7 +2096,7 @@ add_executable(test_ibus_telemetry
     ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_slave.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
-target_compile_definitions(test_ibus_telemetry PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)
+target_compile_definitions(test_ibus_telemetry PRIVATE TEST_MODE USE_SPD_RPM CONFIG_TARGET_FC_C6_GY87=1)
 target_compile_options(test_ibus_telemetry PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(test_ibus_telemetry m)
 add_test(NAME test_ibus_telemetry COMMAND test_ibus_telemetry)
