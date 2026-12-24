@@ -4694,17 +4694,695 @@ static void test_setting_write_rejects_out_of_range_lookup(void)
     TEST_ASSERT_EQUAL_INT32(0, value);
 }
 
+/* Helpers for the virtual setting wire tests below. */
+
+static uint32_t testFloatBits(const float *value)
+{
+    uint32_t bits;
+
+    memcpy(&bits, value, sizeof(bits));
+    return bits;
+}
+
+static int settingReadByName(const char *name, uint8_t *reply, int replySize)
+{
+    return runRequest(MSP2_COMMON_SETTING, (const uint8_t *)name,
+                      (uint16_t)(strlen(name) + 1u), reply, replySize);
+}
+
+static int settingReadByIndex(uint16_t index, uint8_t *reply, int replySize)
+{
+    uint8_t payload[3] = {0u, (uint8_t)(index & 0xFFu),
+                          (uint8_t)((index >> 8) & 0xFFu)};
+
+    return runRequest(MSP2_COMMON_SETTING, payload,
+                      (uint16_t)sizeof(payload), reply, replySize);
+}
+
+static int settingInfoByIndex(uint16_t index, uint8_t *reply, int replySize)
+{
+    uint8_t payload[3] = {0u, (uint8_t)(index & 0xFFu),
+                          (uint8_t)((index >> 8) & 0xFFu)};
+
+    return runRequest(MSP2_COMMON_SETTING_INFO, payload,
+                      (uint16_t)sizeof(payload), reply, replySize);
+}
+
+static int settingWriteByName(const char *name, const uint8_t *value,
+                              int valueLen, uint8_t *reply, int replySize)
+{
+    uint8_t payload[64];
+    size_t nameLen = strlen(name) + 1u;
+
+    if (valueLen < 0 || nameLen + (size_t)valueLen > sizeof(payload)) {
+        return -1;
+    }
+    memcpy(payload, name, nameLen);
+    if (valueLen > 0) {
+        memcpy(&payload[nameLen], value, (size_t)valueLen);
+    }
+    return runRequest(MSP2_COMMON_SET_SETTING, payload,
+                      (uint16_t)(nameLen + (size_t)valueLen), reply,
+                      replySize);
+}
+
+static int settingWriteByIndex(uint16_t index, const uint8_t *value,
+                               int valueLen, uint8_t *reply, int replySize)
+{
+    uint8_t payload[16];
+
+    if (valueLen < 0 || 3 + valueLen > (int)sizeof(payload)) {
+        return -1;
+    }
+    payload[0] = 0u;
+    payload[1] = (uint8_t)(index & 0xFFu);
+    payload[2] = (uint8_t)((index >> 8) & 0xFFu);
+    if (valueLen > 0) {
+        memcpy(&payload[3], value, (size_t)valueLen);
+    }
+    return runRequest(MSP2_COMMON_SET_SETTING, payload,
+                      (uint16_t)(3 + valueLen), reply, replySize);
+}
+
+static void expectFloatSettingByName(const char *name,
+                                     const uint8_t expected[4])
+{
+    expectReplyWithPayload(MSP2_COMMON_SETTING, (const uint8_t *)name,
+                           (uint16_t)(strlen(name) + 1u), expected, 4);
+}
+
+/*
+ * MSP2_COMMON_SETTING_INFO profile bytes are emitted after the 2-byte index:
+ * the name is NUL-terminated at its own offset, so each test passes the
+ * profile offset computed for that name.
+ */
+static void expectSettingInfoProfile(const char *name, uint8_t profileIndex,
+                                     uint8_t profileCount, int profileOffset)
+{
+    uint8_t reply[64];
+    int length = runRequest(MSP2_COMMON_SETTING_INFO,
+                            (const uint8_t *)name,
+                            (uint16_t)(strlen(name) + 1u), reply,
+                            sizeof(reply));
+
+    TEST_ASSERT_TRUE(length > profileOffset + 1);
+    TEST_ASSERT_EQUAL_HEX8(profileIndex, reply[profileOffset]);
+    TEST_ASSERT_EQUAL_HEX8(profileCount, reply[profileOffset + 1]);
+}
+
+static void test_virtual_settings_info_layout_and_section(void)
+{
+    uint8_t reply[64];
+    const uint8_t horizonWrite[] = {0xFE, 0xFF}; /* -2 */
+    const uint8_t horizonName[] = "osd_horizon_offset";
+    const uint8_t horizonInfo[] = {
+        'o', 's', 'd', '_', 'h', 'o', 'r', 'i', 'z', 'o', 'n', '_', 'o',
+        'f', 'f', 's', 'e', 't', 0x00,
+        0x00, 0x00,             /* pgId 0 */
+        0x03,                   /* VAR_INT16 */
+        0x00,                   /* MASTER_VALUE */
+        0x00,                   /* MODE_DIRECT */
+        0xFE, 0xFF, 0xFF, 0xFF, /* min -2 */
+        0x02, 0x00, 0x00, 0x00, /* max 2 */
+        0x00, 0xF0,             /* index 0xF000 */
+        0x00, 0x00,             /* profile 0, count 0 */
+        0xFE, 0xFF              /* value -2 */
+    };
+    const uint8_t crosshairsWrite[] = {0x03};
+    const uint8_t crosshairsName[] = "osd_crosshairs_style";
+    const uint8_t crosshairsInfo[] = {
+        'o', 's', 'd', '_', 'c', 'r', 'o', 's', 's', 'h', 'a', 'i', 'r',
+        's', '_', 's', 't', 'y', 'l', 'e', 0x00,
+        0x00, 0x00,             /* pgId 0 */
+        0x00,                   /* VAR_UINT8 */
+        0x00,                   /* MASTER_VALUE */
+        0x00,                   /* MODE_DIRECT */
+        0x00, 0x00, 0x00, 0x00, /* min 0 */
+        0x07, 0x00, 0x00, 0x00, /* max 7 */
+        0x01, 0xF0,             /* index 0xF001 */
+        0x00, 0x00,             /* profile 0, count 0 */
+        0x00                    /* value 0 */
+    };
+    const uint8_t idleName[] = "throttle_idle";
+    const uint8_t idleInfo[] = {
+        't', 'h', 'r', 'o', 't', 't', 'l', 'e', '_', 'i', 'd', 'l', 'e',
+        0x00,
+        0x0B, 0x00,             /* pgId 11 (PG_BATTERY_CONFIG) */
+        0x05,                   /* VAR_FLOAT */
+        0x18,                   /* BATTERY_CONFIG_VALUE = 3 << 3 */
+        0x00,                   /* MODE_DIRECT */
+        0x00, 0x00, 0x00, 0x00, /* min 0 */
+        0x1E, 0x00, 0x00, 0x00, /* max 30 */
+        0x02, 0xF0,             /* index 0xF002 */
+        0x00, 0x03,             /* battery profile 0 / 3 */
+        0x00, 0x00, 0x00, 0x41  /* 8.0f */
+    };
+    const uint8_t scaleName[] = "throttle_scale";
+    const uint8_t scaleInfo[] = {
+        't', 'h', 'r', 'o', 't', 't', 'l', 'e', '_', 's', 'c', 'a', 'l',
+        'e', 0x00,
+        0x0B, 0x00,             /* pgId 11 */
+        0x05,                   /* VAR_FLOAT */
+        0x18,                   /* BATTERY_CONFIG_VALUE */
+        0x00,                   /* MODE_DIRECT */
+        0x00, 0x00, 0x00, 0x00, /* min 0 */
+        0x01, 0x00, 0x00, 0x00, /* max 1 */
+        0x03, 0xF0,             /* index 0xF003 */
+        0x00, 0x03,             /* battery profile 0 / 3 */
+        0x00, 0x00, 0x80, 0x3F  /* 1.0f */
+    };
+    const uint8_t stopName[] = "motorstop_on_low";
+    const uint8_t stopInfo[] = {
+        'm', 'o', 't', 'o', 'r', 's', 't', 'o', 'p', '_', 'o', 'n', '_',
+        'l', 'o', 'w', 0x00,
+        0x14, 0x00,             /* pgId 20 (PG_MIXER_CONFIG) */
+        0x00,                   /* VAR_UINT8 */
+        0x20,                   /* MIXER_CONFIG_VALUE = 4 << 3 */
+        0x40,                   /* MODE_LOOKUP */
+        0x00, 0x00, 0x00, 0x00, /* min 0 */
+        0x01, 0x00, 0x00, 0x00, /* max 1 */
+        0x04, 0xF0,             /* index 0xF004 */
+        0x00, 0x02,             /* mixer profile 0 / 2 */
+        'O', 'F', 'F', 0x00,
+        'O', 'N', 0x00,
+        0x00                    /* value OFF */
+    };
+    const uint8_t polesName[] = "motor_poles";
+    const uint8_t polesInfo[] = {
+        'm', 'o', 't', 'o', 'r', '_', 'p', 'o', 'l', 'e', 's', 0x00,
+        0xF5, 0x07,             /* pgId 2037 */
+        0x00,                   /* VAR_UINT8 */
+        0x00,                   /* MASTER_VALUE */
+        0x00,                   /* MODE_DIRECT */
+        0x04, 0x00, 0x00, 0x00, /* min 4 */
+        0xFF, 0x00, 0x00, 0x00, /* max 255 */
+        0x6C, 0x04,             /* iNav index 1132 */
+        0x00, 0x00,             /* profile 0, count 0 */
+        0x0E                    /* value 14 */
+    };
+
+    batteryProfiles[0].motor.throttleIdle = 8.0f;
+    batteryProfiles[0].motor.throttleScale = 1.0f;
+    systemConfig.current_battery_profile_index = 0;
+    mixerProfiles[0].mixer_config.motorstopOnLow = 0;
+    systemConfig.current_mixer_profile_index = 0;
+
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("osd_horizon_offset",
+                                                horizonWrite, 2, reply,
+                                                sizeof(reply)));
+    expectReplyWithPayload(MSP2_COMMON_SETTING_INFO, horizonName,
+                           (uint16_t)sizeof(horizonName), horizonInfo,
+                           (int)sizeof(horizonInfo));
+
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("osd_crosshairs_style",
+                                                crosshairsWrite, 1, reply,
+                                                sizeof(reply)));
+    expectReplyWithPayload(MSP2_COMMON_SETTING_INFO, crosshairsName,
+                           (uint16_t)sizeof(crosshairsName), crosshairsInfo,
+                           (int)sizeof(crosshairsInfo));
+
+    expectReplyWithPayload(MSP2_COMMON_SETTING_INFO, idleName,
+                           (uint16_t)sizeof(idleName), idleInfo,
+                           (int)sizeof(idleInfo));
+    expectReplyWithPayload(MSP2_COMMON_SETTING_INFO, scaleName,
+                           (uint16_t)sizeof(scaleName), scaleInfo,
+                           (int)sizeof(scaleInfo));
+    expectReplyWithPayload(MSP2_COMMON_SETTING_INFO, stopName,
+                           (uint16_t)sizeof(stopName), stopInfo,
+                           (int)sizeof(stopInfo));
+    expectReplyWithPayload(MSP2_COMMON_SETTING_INFO, polesName,
+                           (uint16_t)sizeof(polesName), polesInfo,
+                           (int)sizeof(polesInfo));
+
+    /* Lookup names are NUL-terminated before the value. */
+    TEST_ASSERT_EQUAL_INT((int)sizeof(stopInfo),
+                          runRequest(MSP2_COMMON_SETTING_INFO, stopName,
+                                     (uint16_t)sizeof(stopName), reply,
+                                     sizeof(reply)));
+    TEST_ASSERT_EQUAL_STRING("OFF", (const char *)&reply[34]);
+    TEST_ASSERT_EQUAL_STRING("ON", (const char *)&reply[38]);
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[41]);
+
+    /* Short reply buffers must be rejected by the exact length check. */
+    TEST_ASSERT_EQUAL_INT(-1,
+                          runRequest(MSP2_COMMON_SETTING_INFO, stopName,
+                                     (uint16_t)sizeof(stopName), reply,
+                                     (int)sizeof(stopInfo) - 1));
+    TEST_ASSERT_EQUAL_INT(-1,
+                          runRequest(MSP2_COMMON_SETTING_INFO, idleName,
+                                     (uint16_t)sizeof(idleName), reply,
+                                     (int)sizeof(idleInfo) - 1));
+
+    /* The index request form produces the same descriptor bytes. */
+    TEST_ASSERT_EQUAL_INT((int)sizeof(idleInfo),
+                          settingInfoByIndex(0xF002u, reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(idleInfo, reply, sizeof(idleInfo));
+    TEST_ASSERT_EQUAL_INT((int)sizeof(scaleInfo),
+                          settingInfoByIndex(0xF003u, reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(scaleInfo, reply, sizeof(scaleInfo));
+    TEST_ASSERT_EQUAL_INT((int)sizeof(stopInfo),
+                          settingInfoByIndex(0xF004u, reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(stopInfo, reply, sizeof(stopInfo));
+    TEST_ASSERT_EQUAL_INT((int)sizeof(polesInfo),
+                          settingInfoByIndex(1132u, reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(polesInfo, reply, sizeof(polesInfo));
+}
+
+static void test_virtual_float_round_trip_and_bounds(void)
+{
+    uint8_t reply[64];
+    const uint8_t badFloat[8] = {0x00, 0x00, 0x00, 0x41, 0x00, 0x00, 0x00, 0x00};
+    const uint8_t idleDefault[] = {0x00, 0x00, 0x00, 0x41}; /* 8.0f */
+    const uint8_t scaleDefault[] = {0x00, 0x00, 0x80, 0x3F}; /* 1.0f */
+    const uint8_t zero[] = {0x00, 0x00, 0x00, 0x00};
+    const uint8_t half[] = {0x00, 0x00, 0x00, 0x3F}; /* 0.5f */
+    const uint8_t idle85[] = {0x00, 0x00, 0x08, 0x41}; /* 8.5f */
+    const uint8_t idle30[] = {0x00, 0x00, 0xF0, 0x41}; /* 30.0f */
+    const uint8_t negativeZero[] = {0x00, 0x00, 0x00, 0x80};
+    const uint8_t nanFloat[] = {0x00, 0x00, 0xC0, 0x7F};
+    const uint8_t posInf[] = {0x00, 0x00, 0x80, 0x7F};
+    const uint8_t negInf[] = {0x00, 0x00, 0x80, 0xFF};
+    const uint8_t negative[] = {0x00, 0x00, 0x80, 0xBF}; /* -1.0f */
+    const uint8_t idleOverMax[] = {0x01, 0x00, 0xF0, 0x41}; /* > 30.0f */
+    const uint8_t idle31[] = {0x00, 0x00, 0xF8, 0x41}; /* 31.0f */
+    const uint8_t scaleOverMax[] = {0x01, 0x00, 0x80, 0x3F}; /* > 1.0f */
+    const uint8_t scale15[] = {0x00, 0x00, 0xC0, 0x3F}; /* 1.5f */
+    const uint8_t stopOff[] = {0x00};
+    const uint8_t stopOn[] = {0x01};
+    const uint8_t stopTwo[] = {0x02};
+    const uint8_t stopMax[] = {0xFF};
+
+    batteryProfiles[0].motor.throttleIdle = 8.0f;
+    batteryProfiles[0].motor.throttleScale = 1.0f;
+    systemConfig.current_battery_profile_index = 0;
+    mixerProfiles[0].mixer_config.motorstopOnLow = 0;
+    systemConfig.current_mixer_profile_index = 0;
+
+    /* Defaults read by name and by index. */
+    expectFloatSettingByName("throttle_idle", idleDefault);
+    expectFloatSettingByName("throttle_scale", scaleDefault);
+    TEST_ASSERT_EQUAL_INT(4, settingReadByIndex(0xF002u, reply,
+                                                sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(idleDefault, reply, 4);
+    TEST_ASSERT_EQUAL_INT(4, settingReadByIndex(0xF003u, reply,
+                                                sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(scaleDefault, reply, 4);
+    expectReplyWithPayload(MSP2_COMMON_SETTING,
+                           (const uint8_t *)"motorstop_on_low",
+                           sizeof("motorstop_on_low"), stopOff, 1);
+
+    /* Accepted float values, by name and by index. */
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("throttle_idle", zero, 4,
+                                                reply, sizeof(reply)));
+    expectFloatSettingByName("throttle_idle", zero);
+    TEST_ASSERT_EQUAL_HEX32(0x00000000u,
+                            testFloatBits(&batteryProfiles[0].motor.throttleIdle));
+
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("throttle_idle", half, 4,
+                                                reply, sizeof(reply)));
+    expectFloatSettingByName("throttle_idle", half);
+    TEST_ASSERT_EQUAL_HEX32(0x3F000000u,
+                            testFloatBits(&batteryProfiles[0].motor.throttleIdle));
+
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("throttle_idle", idle85, 4,
+                                                reply, sizeof(reply)));
+    expectFloatSettingByName("throttle_idle", idle85);
+    TEST_ASSERT_EQUAL_HEX32(0x41080000u,
+                            testFloatBits(&batteryProfiles[0].motor.throttleIdle));
+
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("throttle_idle", idle30, 4,
+                                                reply, sizeof(reply)));
+    expectFloatSettingByName("throttle_idle", idle30);
+    TEST_ASSERT_EQUAL_HEX32(0x41F00000u,
+                            testFloatBits(&batteryProfiles[0].motor.throttleIdle));
+
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("throttle_idle", negativeZero,
+                                                4, reply, sizeof(reply)));
+    expectFloatSettingByName("throttle_idle", zero);
+    TEST_ASSERT_EQUAL_HEX32(0x00000000u,
+                            testFloatBits(&batteryProfiles[0].motor.throttleIdle));
+
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByIndex(0xF002u, half, 4, reply,
+                                                 sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX32(0x3F000000u,
+                            testFloatBits(&batteryProfiles[0].motor.throttleIdle));
+
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("throttle_scale", zero, 4,
+                                                reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("throttle_scale", half, 4,
+                                                reply, sizeof(reply)));
+    expectFloatSettingByName("throttle_scale", half);
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("throttle_scale", scaleDefault,
+                                                4, reply, sizeof(reply)));
+    expectFloatSettingByName("throttle_scale", scaleDefault);
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByIndex(0xF003u, half, 4, reply,
+                                                 sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX32(0x3F000000u,
+                            testFloatBits(&batteryProfiles[0].motor.throttleScale));
+
+    /* Lookup setting round-trip via name and index. */
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("motorstop_on_low", stopOn, 1,
+                                                reply, sizeof(reply)));
+    expectReplyWithPayload(MSP2_COMMON_SETTING,
+                           (const uint8_t *)"motorstop_on_low",
+                           sizeof("motorstop_on_low"), stopOn, 1);
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByIndex(0xF004u, stopOff, 1, reply,
+                                                 sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(0, mixerProfiles[0].mixer_config.motorstopOnLow);
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByIndex(0xF004u, stopOn, 1, reply,
+                                                 sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(1, mixerProfiles[0].mixer_config.motorstopOnLow);
+
+    /* Idle write rejections leave the stored value unchanged. */
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("throttle_idle", idle85, 4,
+                                                reply, sizeof(reply)));
+    for (int length = 0; length <= 5; length++) {
+        if (length == 4) {
+            continue;
+        }
+        TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("throttle_idle",
+                                                     badFloat, length,
+                                                     reply, sizeof(reply)));
+        TEST_ASSERT_EQUAL_INT(-1, settingWriteByIndex(0xF002u, badFloat,
+                                                      length, reply,
+                                                      sizeof(reply)));
+    }
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("throttle_idle", nanFloat, 4,
+                                                 reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("throttle_idle", posInf, 4,
+                                                 reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("throttle_idle", negInf, 4,
+                                                 reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("throttle_idle", negative, 4,
+                                                 reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("throttle_idle",
+                                                 idleOverMax, 4, reply,
+                                                 sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("throttle_idle", idle31, 4,
+                                                 reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByIndex(0xF002u, nanFloat, 4, reply,
+                                                  sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByIndex(0xF002u, idleOverMax, 4,
+                                                  reply, sizeof(reply)));
+    expectFloatSettingByName("throttle_idle", idle85);
+    TEST_ASSERT_EQUAL_HEX32(0x41080000u,
+                            testFloatBits(&batteryProfiles[0].motor.throttleIdle));
+
+    /* Scale write rejections leave the stored value unchanged. */
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("throttle_scale", half, 4,
+                                                reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("throttle_scale", nanFloat, 4,
+                                                 reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("throttle_scale", posInf, 4,
+                                                 reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("throttle_scale", negInf, 4,
+                                                 reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("throttle_scale", negative, 4,
+                                                 reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("throttle_scale",
+                                                 scaleOverMax, 4, reply,
+                                                 sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("throttle_scale", scale15, 4,
+                                                 reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByIndex(0xF003u, scaleOverMax, 4,
+                                                  reply, sizeof(reply)));
+    expectFloatSettingByName("throttle_scale", half);
+    TEST_ASSERT_EQUAL_HEX32(0x3F000000u,
+                            testFloatBits(&batteryProfiles[0].motor.throttleScale));
+
+    /* Lookup write accepts only 0/1 and wrong lengths are rejected. */
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("motorstop_on_low", stopTwo, 1,
+                                                 reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("motorstop_on_low", stopMax, 1,
+                                                 reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("motorstop_on_low", badFloat,
+                                                 0, reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("motorstop_on_low", badFloat,
+                                                 2, reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByIndex(0xF004u, stopTwo, 1, reply,
+                                                  sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(1, mixerProfiles[0].mixer_config.motorstopOnLow);
+    expectReplyWithPayload(MSP2_COMMON_SETTING,
+                           (const uint8_t *)"motorstop_on_low",
+                           sizeof("motorstop_on_low"), stopOn, 1);
+}
+
+static void test_virtual_settings_profile_isolation(void)
+{
+    uint8_t reply[64];
+    const uint8_t idle8[] = {0x00, 0x00, 0x00, 0x41}; /* 8.0f */
+    const uint8_t idle12[] = {0x00, 0x00, 0x40, 0x41}; /* 12.0f */
+    const uint8_t idle20[] = {0x00, 0x00, 0xA0, 0x41}; /* 20.0f */
+    const uint8_t idle85[] = {0x00, 0x00, 0x08, 0x41}; /* 8.5f */
+    const uint8_t scale1[] = {0x00, 0x00, 0x80, 0x3F}; /* 1.0f */
+    const uint8_t half[] = {0x00, 0x00, 0x00, 0x3F}; /* 0.5f */
+    const uint8_t quarter[] = {0x00, 0x00, 0x80, 0x3E}; /* 0.25f */
+    const uint8_t stopOff[] = {0x00};
+    const uint8_t stopOn[] = {0x01};
+    uint8_t mixerRequest[9] = {0, 0, 0, 1, 0, 24, 0, 0, MAX_SUPPORTED_SERVOS};
+    uint8_t mixerReply[16];
+
+    batteryProfiles[0].motor.throttleIdle = 8.0f;
+    batteryProfiles[0].motor.throttleScale = 1.0f;
+    batteryProfiles[1].motor.throttleIdle = 12.0f;
+    batteryProfiles[1].motor.throttleScale = 0.5f;
+    batteryProfiles[2].motor.throttleIdle = 20.0f;
+    batteryProfiles[2].motor.throttleScale = 0.25f;
+    systemConfig.current_battery_profile_index = 0;
+    mixerProfiles[0].mixer_config.motorstopOnLow = 0;
+    mixerProfiles[1].mixer_config.motorstopOnLow = 1;
+    systemConfig.current_mixer_profile_index = 0;
+
+    expectSettingInfoProfile("throttle_idle", 0, MAX_BATTERY_PROFILE_COUNT, 29);
+    expectSettingInfoProfile("throttle_scale", 0, MAX_BATTERY_PROFILE_COUNT,
+                             30);
+    expectFloatSettingByName("throttle_idle", idle8);
+    expectFloatSettingByName("throttle_scale", scale1);
+
+    systemConfig.current_battery_profile_index = 1;
+    expectSettingInfoProfile("throttle_idle", 1, MAX_BATTERY_PROFILE_COUNT, 29);
+    expectSettingInfoProfile("throttle_scale", 1, MAX_BATTERY_PROFILE_COUNT,
+                             30);
+    expectFloatSettingByName("throttle_idle", idle12);
+    expectFloatSettingByName("throttle_scale", half);
+
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("throttle_idle", idle85, 4,
+                                                reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("throttle_scale", half, 4,
+                                                reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX32(0x41080000u,
+                            testFloatBits(&batteryProfiles[1].motor.throttleIdle));
+    TEST_ASSERT_EQUAL_HEX32(0x3F000000u,
+                            testFloatBits(&batteryProfiles[1].motor.throttleScale));
+    TEST_ASSERT_EQUAL_HEX32(0x41000000u,
+                            testFloatBits(&batteryProfiles[0].motor.throttleIdle));
+    TEST_ASSERT_EQUAL_HEX32(0x3F800000u,
+                            testFloatBits(&batteryProfiles[0].motor.throttleScale));
+    TEST_ASSERT_EQUAL_HEX32(0x41A00000u,
+                            testFloatBits(&batteryProfiles[2].motor.throttleIdle));
+    TEST_ASSERT_EQUAL_HEX32(0x3E800000u,
+                            testFloatBits(&batteryProfiles[2].motor.throttleScale));
+
+    systemConfig.current_battery_profile_index = 2;
+    expectSettingInfoProfile("throttle_idle", 2, MAX_BATTERY_PROFILE_COUNT, 29);
+    expectFloatSettingByName("throttle_idle", idle20);
+    expectFloatSettingByName("throttle_scale", quarter);
+
+    /* Out-of-range battery profile falls back to profile 0 for field access. */
+    systemConfig.current_battery_profile_index = MAX_BATTERY_PROFILE_COUNT;
+    expectSettingInfoProfile("throttle_idle", 0, MAX_BATTERY_PROFILE_COUNT, 29);
+    expectFloatSettingByName("throttle_idle", idle8);
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("throttle_idle", half, 4,
+                                                reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX32(0x3F000000u,
+                            testFloatBits(&batteryProfiles[0].motor.throttleIdle));
+    TEST_ASSERT_EQUAL_HEX32(0x41080000u,
+                            testFloatBits(&batteryProfiles[1].motor.throttleIdle));
+    TEST_ASSERT_EQUAL_HEX32(0x41A00000u,
+                            testFloatBits(&batteryProfiles[2].motor.throttleIdle));
+
+    /* Mixer profile isolation and shared field with 0x2010/0x2011. */
+    systemConfig.current_mixer_profile_index = 0;
+    expectSettingInfoProfile("motorstop_on_low", 0, MAX_MIXER_PROFILE_COUNT,
+                             32);
+    expectReplyWithPayload(MSP2_COMMON_SETTING,
+                           (const uint8_t *)"motorstop_on_low",
+                           sizeof("motorstop_on_low"), stopOff, 1);
+
+    systemConfig.current_mixer_profile_index = 1;
+    expectSettingInfoProfile("motorstop_on_low", 1, MAX_MIXER_PROFILE_COUNT,
+                             32);
+    expectReplyWithPayload(MSP2_COMMON_SETTING,
+                           (const uint8_t *)"motorstop_on_low",
+                           sizeof("motorstop_on_low"), stopOn, 1);
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("motorstop_on_low", stopOff, 1,
+                                                reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(0, mixerProfiles[1].mixer_config.motorstopOnLow);
+    TEST_ASSERT_EQUAL_UINT8(0, mixerProfiles[0].mixer_config.motorstopOnLow);
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByIndex(0xF004u, stopOn, 1, reply,
+                                                 sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(1, mixerProfiles[1].mixer_config.motorstopOnLow);
+
+    TEST_ASSERT_EQUAL_INT(9, runRequest(MSP2_INAV_MIXER, NULL, 0, mixerReply,
+                                        sizeof(mixerReply)));
+    TEST_ASSERT_EQUAL_HEX8(1, mixerReply[2]);
+
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_MIXER, mixerRequest,
+                                        sizeof(mixerRequest), reply,
+                                        sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(0, mixerProfiles[1].mixer_config.motorstopOnLow);
+    expectReplyWithPayload(MSP2_COMMON_SETTING,
+                           (const uint8_t *)"motorstop_on_low",
+                           sizeof("motorstop_on_low"), stopOff, 1);
+
+    systemConfig.current_mixer_profile_index = 0;
+    mixerRequest[2] = 1;
+    TEST_ASSERT_EQUAL_INT(0, runRequest(MSP2_INAV_SET_MIXER, mixerRequest,
+                                        sizeof(mixerRequest), reply,
+                                        sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(1, mixerProfiles[0].mixer_config.motorstopOnLow);
+    TEST_ASSERT_EQUAL_UINT8(0, mixerProfiles[1].mixer_config.motorstopOnLow);
+    expectReplyWithPayload(MSP2_COMMON_SETTING,
+                           (const uint8_t *)"motorstop_on_low",
+                           sizeof("motorstop_on_low"), stopOn, 1);
+
+    systemConfig.current_mixer_profile_index = MAX_MIXER_PROFILE_COUNT;
+    expectSettingInfoProfile("motorstop_on_low", 0, MAX_MIXER_PROFILE_COUNT,
+                             32);
+    expectReplyWithPayload(MSP2_COMMON_SETTING,
+                           (const uint8_t *)"motorstop_on_low",
+                           sizeof("motorstop_on_low"), stopOn, 1);
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("motorstop_on_low", stopOff, 1,
+                                                reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(0, mixerProfiles[0].mixer_config.motorstopOnLow);
+    TEST_ASSERT_EQUAL_UINT8(0, mixerProfiles[1].mixer_config.motorstopOnLow);
+}
+
+static void test_virtual_settings_write_requires_explicit_save(void)
+{
+    uint8_t reply[16];
+    const uint8_t half[] = {0x00, 0x00, 0x00, 0x3F}; /* 0.5f */
+    const uint8_t one[] = {0x01};
+    const uint8_t poles16[] = {16};
+    int32_t paramValue = 0;
+
+    batteryProfiles[0].motor.throttleIdle = 8.0f;
+    batteryProfiles[0].motor.throttleScale = 1.0f;
+    mixerProfiles[0].mixer_config.motorstopOnLow = 0;
+    systemConfig.current_battery_profile_index = 0;
+    systemConfig.current_mixer_profile_index = 0;
+
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("throttle_idle", half, 4,
+                                                reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("throttle_scale", half, 4,
+                                                reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("motorstop_on_low", one, 1,
+                                                reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("motor_poles", poles16, 1,
+                                                reply, sizeof(reply)));
+
+    TEST_ASSERT_EQUAL_INT(0, s_saveCallCount);
+    TEST_ASSERT_EQUAL_HEX32(0x3F000000u,
+                            testFloatBits(&batteryProfiles[0].motor.throttleIdle));
+    TEST_ASSERT_EQUAL_HEX32(0x3F000000u,
+                            testFloatBits(&batteryProfiles[0].motor.throttleScale));
+    TEST_ASSERT_EQUAL_UINT8(1, mixerProfiles[0].mixer_config.motorstopOnLow);
+    TEST_ASSERT_TRUE(paramGet("motor_poles", &paramValue));
+    TEST_ASSERT_EQUAL_INT32(16, paramValue);
+
+    /* Only MSP_EEPROM_WRITE (250) commits through the storage hook. */
+    TEST_ASSERT_EQUAL_INT(0, runRequest(250u, NULL, 0, reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(1, s_saveCallCount);
+
+    expectFloatSettingByName("throttle_idle", half);
+    expectFloatSettingByName("throttle_scale", half);
+    expectReplyWithPayload(MSP2_COMMON_SETTING,
+                           (const uint8_t *)"motorstop_on_low",
+                           sizeof("motorstop_on_low"), one, 1);
+    TEST_ASSERT_TRUE(paramGet("motor_poles", &paramValue));
+    TEST_ASSERT_EQUAL_INT32(16, paramValue);
+}
+
+static void test_motor_poles_c1_msp_round_trip(void)
+{
+    uint8_t reply[64];
+    const uint8_t infoName[] = "motor_poles";
+    const uint8_t polesInfo[] = {
+        'm', 'o', 't', 'o', 'r', '_', 'p', 'o', 'l', 'e', 's', 0x00,
+        0xF5, 0x07,             /* pgId 2037 */
+        0x00,                   /* VAR_UINT8 */
+        0x00,                   /* MASTER_VALUE */
+        0x00,                   /* MODE_DIRECT */
+        0x04, 0x00, 0x00, 0x00, /* min 4 */
+        0xFF, 0x00, 0x00, 0x00, /* max 255 */
+        0x6C, 0x04,             /* iNav index 1132 */
+        0x00, 0x00,             /* profile 0, count 0 */
+        0x0E                    /* value 14 */
+    };
+    const uint8_t valueDefault[] = {14};
+    const uint8_t value4[] = {4};
+    const uint8_t value16[] = {16};
+    const uint8_t value255[] = {0xFF};
+    const uint8_t value3[] = {3};
+    const uint8_t value256[] = {0x00, 0x01};
+
+    expectReplyWithPayload(MSP2_COMMON_SETTING_INFO, infoName,
+                           (uint16_t)sizeof(infoName), polesInfo,
+                           (int)sizeof(polesInfo));
+    TEST_ASSERT_EQUAL_INT((int)sizeof(polesInfo),
+                          settingInfoByIndex(1132u, reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(polesInfo, reply, sizeof(polesInfo));
+
+    expectReplyWithPayload(MSP2_COMMON_SETTING, infoName,
+                           (uint16_t)sizeof(infoName), valueDefault,
+                           (int)sizeof(valueDefault));
+    TEST_ASSERT_EQUAL_INT(1, settingReadByIndex(1132u, reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8(0x0E, reply[0]);
+
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("motor_poles", value16, 1,
+                                                reply, sizeof(reply)));
+    expectReplyWithPayload(MSP2_COMMON_SETTING, infoName,
+                           (uint16_t)sizeof(infoName), value16,
+                           (int)sizeof(value16));
+    TEST_ASSERT_EQUAL_INT(1, settingReadByIndex(1132u, reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8(16, reply[0]);
+
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByIndex(1132u, value255, 1, reply,
+                                                 sizeof(reply)));
+    expectReplyWithPayload(MSP2_COMMON_SETTING, infoName,
+                           (uint16_t)sizeof(infoName), value255,
+                           (int)sizeof(value255));
+
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByIndex(1132u, value4, 1, reply,
+                                                 sizeof(reply)));
+    expectReplyWithPayload(MSP2_COMMON_SETTING, infoName,
+                           (uint16_t)sizeof(infoName), value4,
+                           (int)sizeof(value4));
+
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("motor_poles", value3, 1,
+                                                 reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("motor_poles", value256, 2,
+                                                 reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByIndex(1132u, value3, 1, reply,
+                                                  sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByIndex(1132u, value256, 2, reply,
+                                                  sizeof(reply)));
+    expectReplyWithPayload(MSP2_COMMON_SETTING, infoName,
+                           (uint16_t)sizeof(infoName), value4,
+                           (int)sizeof(value4));
+}
+
 static void test_pg_list_all_groups(void)
 {
     uint8_t reply[512];
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 52 broadcastable groups: board_alignment is block-only after the IMU
+    /* 54 broadcastable groups: board_alignment is block-only after the IMU
      * mount rows were removed, and the local tail groups own the appended
-     * PIFF/TPA, level, bank, declination, GPS, servo-filter and rx-threshold
-     * settings. */
-    TEST_ASSERT_EQUAL_INT(53 * 6, replyLen);
+     * PIFF/TPA, level, bank, declination, GPS, servo-filter, rx-threshold and
+     * motor_poles settings. */
+    TEST_ASSERT_EQUAL_INT(54 * 6, replyLen);
 }
 
 static void test_pg_list_single_group(void)
@@ -4796,8 +5474,8 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 59 registered groups; 52 advertise a parameter range. */
-    TEST_ASSERT_EQUAL_INT(60, pgRegistryCount());
+    /* 61 registered groups; 54 advertise a parameter range. */
+    TEST_ASSERT_EQUAL_INT(61, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -4880,6 +5558,7 @@ static void test_pg_registry_ids_and_versions(void)
         {2033, "arming_config"},
         {2034, "rx_bounds_tail"},{2035, "arming_calibration_tail"},
         {2036, "reversible_motors"},
+        {2037, "motor_params"},
     };
 
     TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),
@@ -8865,6 +9544,11 @@ int main(void)
     RUN_TEST(test_nav_fw_launch_surface_resolves_by_name);
     RUN_TEST(test_setting_airmode_and_rx_min_resolve_and_round_trip);
     RUN_TEST(test_setting_write_rejects_out_of_range_lookup);
+    RUN_TEST(test_virtual_settings_info_layout_and_section);
+    RUN_TEST(test_virtual_float_round_trip_and_bounds);
+    RUN_TEST(test_virtual_settings_profile_isolation);
+    RUN_TEST(test_virtual_settings_write_requires_explicit_save);
+    RUN_TEST(test_motor_poles_c1_msp_round_trip);
     RUN_TEST(test_serial_config_payload);
     RUN_TEST(test_serial_config_write_round_trip);
     RUN_TEST(test_serial_config_write_uart2_msp_115200_with_unset_slots);

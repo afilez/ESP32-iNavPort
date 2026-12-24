@@ -451,7 +451,12 @@ _Static_assert(MAX_SAFE_HOMES == MSP_FC_MAX_SAFE_HOMES,
 #define MSP_SETTING_TYPE_U16    2
 #define MSP_SETTING_TYPE_I16    3
 #define MSP_SETTING_TYPE_U32    4
+#define MSP_SETTING_TYPE_FLOAT  5 /* iNav VAR_FLOAT (8.0 fc/settings.h:22) */
 #define MSP_SETTING_SECTION_MASTER 0
+/* Section field values are iNav's SETTING_SECTION_OFFSET bits (8.0
+ * fc/settings.h:27-35). */
+#define MSP_SETTING_SECTION_BATTERY_CONFIG 24 /* 3 << 3 */
+#define MSP_SETTING_SECTION_MIXER_CONFIG   32 /* 4 << 3 */
 #define MSP_SETTING_MODE_DIRECT    0
 #define MSP_SETTING_MODE_LOOKUP    0x40 /* iNav SETTING_MODE_OFFSET is 6 */
 
@@ -1842,49 +1847,223 @@ static bool settingTypeIsMspUnavailable(const paramDef_t *def)
  * index, MSPV2_SETTING(0x1003) reads by that index, MSP2_COMMON_SET_SETTING
  * (0x1004) writes it.  The index space is firmware-local and unique, so the
  * persisted parameter row count (and its storage blob) is untouched.
+ *
+ * throttle_idle, throttle_scale and motorstop_on_low use the same virtual
+ * contract because they live in the active battery/mixer profile PG blocks
+ * rather than the C1 parameter table (iNav 8.0 fc/settings.yaml:1260-1273,
+ * 1402-1408).  Their wire type is independent of paramType_t: float values
+ * report VAR_FLOAT (5) and travel as four little-endian IEEE-754 bits.
  */
 static int32_t s_osdHorizonOffset;
+
+typedef uint32_t (*mspVirtualGetFn)(void);
+typedef void (*mspVirtualSetFn)(uint32_t value);
 
 typedef struct {
     const char *name;
     uint16_t index;
-    paramType_t type;
+    uint8_t type;
+    uint8_t section;
+    uint8_t mode;
+    uint16_t pgId;
     int32_t min;
     int32_t max;
-    int32_t *value;
+    const char *const *lookupNames;
+    uint16_t lookupCount;
+    uint8_t (*profileIndex)(void);
+    uint8_t profileCount;
+    mspVirtualGetFn get;
+    mspVirtualSetFn set;
 } mspVirtualSetting_t;
+
+static uint8_t currentBatteryProfileIndex(void);
+static uint8_t currentMixerProfileIndex(void);
+
+static uint8_t currentMixerProfileIndex(void)
+{
+    uint8_t index = systemConfig.current_mixer_profile_index;
+
+    return index < MAX_MIXER_PROFILE_COUNT ? index : 0u;
+}
+
+static uint32_t virtualOsdHorizonOffsetGet(void)
+{
+    return (uint32_t)s_osdHorizonOffset;
+}
+
+static void virtualOsdHorizonOffsetSet(uint32_t value)
+{
+    s_osdHorizonOffset = (int32_t)(int16_t)value;
+}
+
+static uint32_t virtualOsdCrosshairsStyleGet(void)
+{
+    osdConfig_t *cfg = osdConfigGet != NULL ? osdConfigGet() : NULL;
+
+    return cfg != NULL ? (uint32_t)cfg->crosshairs_style : 0u;
+}
+
+static void virtualOsdCrosshairsStyleSet(uint32_t value)
+{
+    osdConfig_t *cfg = osdConfigGet != NULL ? osdConfigGet() : NULL;
+
+    if (cfg != NULL) {
+        cfg->crosshairs_style = (uint8_t)value;
+    }
+}
+
+static uint32_t virtualThrottleIdleGet(void)
+{
+    uint32_t bits;
+
+    memcpy(&bits,
+           &batteryProfiles[currentBatteryProfileIndex()].motor.throttleIdle,
+           sizeof(bits));
+    return bits;
+}
+
+static void virtualThrottleIdleSet(uint32_t bits)
+{
+    memcpy(&batteryProfiles[currentBatteryProfileIndex()].motor.throttleIdle,
+           &bits, sizeof(bits));
+}
+
+static uint32_t virtualThrottleScaleGet(void)
+{
+    uint32_t bits;
+
+    memcpy(&bits,
+           &batteryProfiles[currentBatteryProfileIndex()].motor.throttleScale,
+           sizeof(bits));
+    return bits;
+}
+
+static void virtualThrottleScaleSet(uint32_t bits)
+{
+    memcpy(&batteryProfiles[currentBatteryProfileIndex()].motor.throttleScale,
+           &bits, sizeof(bits));
+}
+
+static uint32_t virtualMotorstopOnLowGet(void)
+{
+    return mixerProfiles[currentMixerProfileIndex()]
+        .mixer_config.motorstopOnLow;
+}
+
+static void virtualMotorstopOnLowSet(uint32_t value)
+{
+    mixerProfiles[currentMixerProfileIndex()].mixer_config.motorstopOnLow =
+        (uint8_t)value;
+}
+
+static const char *const s_motorstopLookupNames[] = { "OFF", "ON" };
 
 #define MSP_VIRTUAL_SETTING_COUNT \
     (sizeof(s_virtualSettings) / sizeof(s_virtualSettings[0]))
 
 static mspVirtualSetting_t s_virtualSettings[] = {
-    { "osd_horizon_offset", 0xF000u, PARAM_I16, -2, 2, &s_osdHorizonOffset },
-    { "osd_crosshairs_style", 0xF001u, PARAM_U8, 0, 7, NULL },
+    { "osd_horizon_offset", 0xF000u, MSP_SETTING_TYPE_I16,
+      MSP_SETTING_SECTION_MASTER, MSP_SETTING_MODE_DIRECT, 0u, -2, 2, NULL, 0,
+      NULL, 0u, virtualOsdHorizonOffsetGet, virtualOsdHorizonOffsetSet },
+    { "osd_crosshairs_style", 0xF001u, MSP_SETTING_TYPE_U8,
+      MSP_SETTING_SECTION_MASTER, MSP_SETTING_MODE_DIRECT, 0u, 0, 7, NULL, 0,
+      NULL, 0u, virtualOsdCrosshairsStyleGet, virtualOsdCrosshairsStyleSet },
+    { "throttle_idle", 0xF002u, MSP_SETTING_TYPE_FLOAT,
+      MSP_SETTING_SECTION_BATTERY_CONFIG, MSP_SETTING_MODE_DIRECT, 11u, 0, 30,
+      NULL, 0, currentBatteryProfileIndex, MAX_BATTERY_PROFILE_COUNT,
+      virtualThrottleIdleGet, virtualThrottleIdleSet },
+    { "throttle_scale", 0xF003u, MSP_SETTING_TYPE_FLOAT,
+      MSP_SETTING_SECTION_BATTERY_CONFIG, MSP_SETTING_MODE_DIRECT, 11u, 0, 1,
+      NULL, 0, currentBatteryProfileIndex, MAX_BATTERY_PROFILE_COUNT,
+      virtualThrottleScaleGet, virtualThrottleScaleSet },
+    { "motorstop_on_low", 0xF004u, MSP_SETTING_TYPE_U8,
+      MSP_SETTING_SECTION_MIXER_CONFIG, MSP_SETTING_MODE_LOOKUP, 20u, 0, 1,
+      s_motorstopLookupNames, 2, currentMixerProfileIndex,
+      MAX_MIXER_PROFILE_COUNT, virtualMotorstopOnLowGet,
+      virtualMotorstopOnLowSet },
 };
 
-static int32_t virtualSettingValue(const mspVirtualSetting_t *def)
+static int mspVirtualWireSize(uint8_t type)
 {
-    osdConfig_t *cfg;
-
-    if (def->value != NULL) {
-        return *def->value;
+    switch (type) {
+    case MSP_SETTING_TYPE_U8:
+        return 1;
+    case MSP_SETTING_TYPE_U16:
+    case MSP_SETTING_TYPE_I16:
+        return 2;
+    case MSP_SETTING_TYPE_U32:
+    case MSP_SETTING_TYPE_FLOAT:
+    default:
+        return 4;
     }
-    cfg = osdConfigGet != NULL ? osdConfigGet() : NULL;
-    return cfg != NULL ? (int32_t)cfg->crosshairs_style : 0;
 }
 
-static void virtualSettingSet(mspVirtualSetting_t *def, int32_t value)
+static uint32_t virtualSettingValue(const mspVirtualSetting_t *def)
 {
-    osdConfig_t *cfg;
+    return def->get != NULL ? def->get() : 0u;
+}
 
-    if (def->value != NULL) {
-        *def->value = value;
-        return;
+static void virtualSettingSet(mspVirtualSetting_t *def, uint32_t value)
+{
+    if (def->set != NULL) {
+        def->set(value);
     }
-    cfg = osdConfigGet != NULL ? osdConfigGet() : NULL;
-    if (cfg != NULL) {
-        cfg->crosshairs_style = (uint8_t)value;
+}
+
+/*
+ * IEEE-754 binary32 bits for an exact non-negative integer.  The virtual float
+ * settings have whole-number min/max in 0..30, so comparing a positive finite
+ * bit pattern against the max bit pattern is an exact range check without
+ * touching the FPU (iNav 8.0 fc_msp.c:3603-3645 reports these bounds as u32).
+ */
+static uint32_t nonNegativeIntToFloatBits(uint32_t value)
+{
+    uint32_t exponent = 0u;
+    uint32_t mantissa;
+
+    if (value == 0u) {
+        return 0u;
     }
+    while (exponent < 23u && (value >> (exponent + 1u)) != 0u) {
+        exponent++;
+    }
+    mantissa = value << (23u - exponent);
+    return ((exponent + 127u) << 23) | (mantissa & 0x7FFFFFu);
+}
+
+static bool virtualFloatInRange(uint32_t bits, int32_t min, int32_t max,
+                                uint32_t *normalized)
+{
+    uint32_t maxBits;
+
+    if (max < min || max < 0) {
+        return false;
+    }
+    if (bits == 0x80000000u) { /* -0 normalizes to +0 */
+        bits = 0u;
+    }
+    if (bits == 0u) {
+        if (min > 0) {
+            return false;
+        }
+        *normalized = 0u;
+        return true;
+    }
+    if (((bits >> 23) & 0xFFu) == 0xFFu) {
+        return false; /* NaN or infinity */
+    }
+    if ((bits & 0x80000000u) != 0u) {
+        return false; /* negative non-zero */
+    }
+    if (min > 0 && bits < nonNegativeIntToFloatBits((uint32_t)min)) {
+        return false;
+    }
+    maxBits = nonNegativeIntToFloatBits((uint32_t)max);
+    if (bits > maxBits) {
+        return false;
+    }
+    *normalized = bits;
+    return true;
 }
 
 static mspVirtualSetting_t *virtualSettingRequest(const mspPacket_t *request,
@@ -2020,7 +2199,7 @@ static uint8_t paramSettingType(paramType_t type)
     }
 }
 
-static void writeWireValue(uint8_t *dst, int32_t value, int size)
+static void writeWireValue(uint8_t *dst, uint32_t value, int size)
 {
     switch (size) {
     case 1:
@@ -2030,7 +2209,7 @@ static void writeWireValue(uint8_t *dst, int32_t value, int size)
         putU16(dst, (uint16_t)value);
         break;
     default:
-        putU32(dst, (uint32_t)value);
+        putU32(dst, value);
         break;
     }
 }
@@ -2045,7 +2224,7 @@ static int handleSettingRead(const mspPacket_t *request, uint8_t *reply,
     mspVirtualSetting_t *virt = virtualSettingRequest(request, NULL);
 
     if (virt != NULL) {
-        int virtSize = paramWireSize(virt->type);
+        int virtSize = mspVirtualWireSize(virt->type);
 
         if (virtSize > replySize) {
             return -1;
@@ -2065,7 +2244,7 @@ static int handleSettingRead(const mspPacket_t *request, uint8_t *reply,
     if (size > replySize || !paramGet(def->name, &value)) {
         return -1;
     }
-    writeWireValue(reply, value, size);
+    writeWireValue(reply, (uint32_t)value, size);
     return size;
 }
 
@@ -2099,30 +2278,55 @@ static int handleSettingInfo(const mspPacket_t *request, uint8_t *reply,
     mspVirtualSetting_t *virt = virtualSettingRequest(request, NULL);
 
     if (virt != NULL) {
-        int32_t virtValue = virtualSettingValue(virt);
+        uint32_t virtValue = virtualSettingValue(virt);
         size_t virtNameLength = strlen(virt->name) + 1u;
+        size_t lookupLength = 0u;
 
-        valueSize = paramWireSize(virt->type);
-        length = (int)virtNameLength + 2 + 1 + 1 + 1 + 4 + 4 + 2 + 2 +
-                 valueSize;
+        valueSize = mspVirtualWireSize(virt->type);
+        if (virt->mode == MSP_SETTING_MODE_LOOKUP) {
+            for (uint16_t i = 0; i < virt->lookupCount; ++i) {
+                const char *valueName =
+                    virt->lookupNames != NULL ? virt->lookupNames[i] : NULL;
+
+                lookupLength += (valueName != NULL)
+                                    ? strlen(valueName) + 1u
+                                    : 1u;
+            }
+        }
+        length = (int)(virtNameLength + lookupLength) + 2 + 1 + 1 + 1 + 4 +
+                 4 + 2 + 2 + valueSize;
         if (length > replySize) {
             return -1;
         }
         memcpy(reply, virt->name, virtNameLength);
         offset = virtNameLength;
-        putU16(&reply[offset], 0u);
+        putU16(&reply[offset], virt->pgId);
         offset += 2u;
-        reply[offset++] = paramSettingType(virt->type);
-        reply[offset++] = MSP_SETTING_SECTION_MASTER;
-        reply[offset++] = MSP_SETTING_MODE_DIRECT;
+        reply[offset++] = virt->type;
+        reply[offset++] = virt->section;
+        reply[offset++] = virt->mode;
         putU32(&reply[offset], (uint32_t)virt->min);
         offset += 4u;
         putU32(&reply[offset], (uint32_t)virt->max);
         offset += 4u;
         putU16(&reply[offset], virt->index);
         offset += 2u;
-        reply[offset++] = 0u;
-        reply[offset++] = 0u;
+        reply[offset++] = virt->profileIndex != NULL ? virt->profileIndex() : 0u;
+        reply[offset++] = virt->profileCount;
+        if (virt->mode == MSP_SETTING_MODE_LOOKUP) {
+            for (uint16_t i = 0; i < virt->lookupCount; ++i) {
+                const char *valueName =
+                    virt->lookupNames != NULL ? virt->lookupNames[i] : NULL;
+                size_t valueNameLength;
+
+                if (valueName == NULL) {
+                    valueName = "";
+                }
+                valueNameLength = strlen(valueName) + 1u;
+                memcpy(&reply[offset], valueName, valueNameLength);
+                offset += valueNameLength;
+            }
+        }
         writeWireValue(&reply[offset], virtValue, valueSize);
         offset += (size_t)valueSize;
         return (int)offset;
@@ -2201,7 +2405,7 @@ static int handleSettingInfo(const mspPacket_t *request, uint8_t *reply,
         }
     }
     (void)paramGet(def->name, &value);
-    writeWireValue(&reply[offset], value, valueSize);
+    writeWireValue(&reply[offset], (uint32_t)value, valueSize);
     offset += (size_t)valueSize;
     return (int)offset;
 }
@@ -2231,23 +2435,57 @@ static int handleSettingWrite(const mspPacket_t *request, uint8_t *reply,
             virtualSettingRequest(request, &virtHeader);
 
         if (virt != NULL) {
-            int virtSize = paramWireSize(virt->type);
-            int32_t virtValue;
+            int virtSize = mspVirtualWireSize(virt->type);
+            uint32_t rawValue;
+            int64_t rangeValue;
 
             if ((int)request->dataSize != (int)virtHeader + virtSize) {
                 return -1;
             }
-            if (virtSize == 1) {
-                virtValue = (int32_t)request->payload[virtHeader];
-            } else if (virt->type == PARAM_I16) {
-                virtValue = (int32_t)(int16_t)readU16(&request->payload[virtHeader]);
-            } else {
-                virtValue = (int32_t)readU16(&request->payload[virtHeader]);
+            switch (virt->type) {
+            case MSP_SETTING_TYPE_U8:
+                rawValue = (uint32_t)request->payload[virtHeader];
+                rangeValue = (int64_t)rawValue;
+                break;
+            case MSP_SETTING_TYPE_U16:
+                rawValue = (uint32_t)readU16(&request->payload[virtHeader]);
+                rangeValue = (int64_t)rawValue;
+                break;
+            case MSP_SETTING_TYPE_I16: {
+                int16_t signedValue =
+                    (int16_t)readU16(&request->payload[virtHeader]);
+
+                rawValue = (uint32_t)(int32_t)signedValue;
+                rangeValue = (int64_t)signedValue;
+                break;
             }
-            if (virtValue < virt->min || virtValue > virt->max) {
+            case MSP_SETTING_TYPE_U32:
+                rawValue = readU32(&request->payload[virtHeader]);
+                rangeValue = (int64_t)rawValue;
+                break;
+            case MSP_SETTING_TYPE_FLOAT:
+                rawValue = readU32(&request->payload[virtHeader]);
+                rangeValue = 0;
+                break;
+            default:
                 return -1;
             }
-            virtualSettingSet(virt, virtValue);
+            if (virt->type == MSP_SETTING_TYPE_FLOAT) {
+                uint32_t normalized;
+
+                if (!virtualFloatInRange(rawValue, virt->min, virt->max,
+                                         &normalized)) {
+                    return -1;
+                }
+                rawValue = normalized;
+            } else if (rangeValue < virt->min || rangeValue > virt->max) {
+                return -1;
+            }
+            if (virt->mode == MSP_SETTING_MODE_LOOKUP &&
+                (virt->lookupCount == 0 || rawValue >= virt->lookupCount)) {
+                return -1;
+            }
+            virtualSettingSet(virt, rawValue);
             return 0;
         }
     }
