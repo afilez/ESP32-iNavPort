@@ -739,6 +739,15 @@ target_compile_definitions(test_pin_plan PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_pin_plan m)
 add_test(NAME test_pin_plan COMMAND test_pin_plan)
 
+add_executable(test_output_candidate
+    spec/test_output_candidate.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_include_directories(test_output_candidate PRIVATE ${CMAKE_SOURCE_DIR}/../hw)
+target_compile_options(test_output_candidate PRIVATE -Wall -Wextra -Werror)
+add_test(NAME test_output_candidate COMMAND test_output_candidate)
+
 add_executable(test_serial_port
     spec/test_serial_port.c
     spec/mocks/mock_serial_platform.c

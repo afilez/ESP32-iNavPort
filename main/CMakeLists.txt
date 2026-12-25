@@ -148,6 +148,7 @@ idf_component_register(
         "protocol/sbus/sbus_output.c"
         "bridge/ibus_telemetry.c"
         "pwm/output_slot.c"
+        "pwm/output_candidate.c"
         "pwm/pwm_output.c"
         "rc/rc_output.c"
         "rc/failsafe.c"
