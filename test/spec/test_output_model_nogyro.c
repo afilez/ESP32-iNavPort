@@ -200,6 +200,15 @@ static void test_candidate_membership_and_static_exclusion(void)
     TEST_ASSERT_TRUE(outputModelCandidatePinInTable(20));
     TEST_ASSERT_TRUE(outputModelCandidatePinInTable(8));
     TEST_ASSERT_TRUE(outputModelCandidatePinInTable(2));
+    TEST_ASSERT_TRUE(outputModelCandidatePinInTable(3));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(2));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(3));
+    TEST_ASSERT_FALSE(outputModelCandidatePinClaimedBy(2,
+                                                       OUTPUT_CANDIDATE_CLAIM_I2C));
+    TEST_ASSERT_FALSE(outputModelCandidatePinClaimedBy(3,
+                                                       OUTPUT_CANDIDATE_CLAIM_I2C));
     TEST_ASSERT_FALSE(outputModelCandidatePinInTable(TARGET_STATUS_LED_GPIO));
     TEST_ASSERT_FALSE(outputModelCandidatePinInTable(16));
     TEST_ASSERT_FALSE(outputModelCandidatePinInTable(17));
@@ -221,6 +230,71 @@ static void test_candidate_membership_and_static_exclusion(void)
         TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
     TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_LED_STRIP,
                             outputModelCandidatePinClaim(TARGET_LED_STRIP_GPIO));
+}
+
+static void test_runtime_declaration_toggle_matrix(void)
+{
+    static const int8_t allPins[] = {
+        20, 19, 18, 14, 9, 0, 1, 8, 5, 4, 6, 7, 2, 3,
+    };
+    char err[96] = "";
+
+    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelPlan()->activeCount);
+    for (uint8_t i = 0; i < TARGET_OUTPUT_CANDIDATE_COUNT; ++i) {
+        TEST_ASSERT_TRUE(outputModelCandidatePinFree(allPins[i]));
+    }
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(TARGET_STATUS_LED_GPIO));
+
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_GPS, NULL, err,
+                                         sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigApplyPort(2u, SERIAL_FUNCTION_MSP, NULL, err,
+                                         sizeof(err)));
+    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(0));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(1));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_LED_STRIP,
+                            outputModelCandidatePinClaim(8));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_UART_TX,
+                            outputModelCandidatePinClaim(5));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_UART_RX,
+                            outputModelCandidatePinClaim(4));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_UART_TX,
+                            outputModelCandidatePinClaim(6));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_UART_RX,
+                            outputModelCandidatePinClaim(7));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(2));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(3));
+    TEST_ASSERT_FALSE(outputModelCandidatePinClaimedBy(2,
+                                                       OUTPUT_CANDIDATE_CLAIM_I2C));
+    TEST_ASSERT_FALSE(outputModelCandidatePinClaimedBy(3,
+                                                       OUTPUT_CANDIDATE_CLAIM_I2C));
+
+    TEST_ASSERT_TRUE(paramSet("feature_status_led", 1, NULL));
+    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(2));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(TARGET_STATUS_LED_GPIO));
+    TEST_ASSERT_FALSE(outputModelCandidatePinClaimedBy(
+        TARGET_STATUS_LED_GPIO, OUTPUT_CANDIDATE_CLAIM_STATUS_LED));
+
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 0, NULL));
+    portConfigInit();
+    TEST_ASSERT_TRUE(outputModelRefresh());
+    for (uint8_t i = 0; i < TARGET_OUTPUT_CANDIDATE_COUNT; ++i) {
+        TEST_ASSERT_TRUE(outputModelCandidatePinFree(allPins[i]));
+        TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                                outputModelCandidatePinClaim(allPins[i]));
+    }
 }
 
 static void test_twelve_channel_cap_and_optional_servo_not_pwm_error(void)
@@ -357,6 +431,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_plan_n5_working_example_end_to_end);
     RUN_TEST(test_candidate_membership_and_static_exclusion);
+    RUN_TEST(test_runtime_declaration_toggle_matrix);
     RUN_TEST(test_twelve_channel_cap_and_optional_servo_not_pwm_error);
     RUN_TEST(test_target_channel_mapping_pwm_pins_frequencies_and_reconfigure);
     RUN_TEST(test_motor_missing_flag_blocks_pwm_availability);

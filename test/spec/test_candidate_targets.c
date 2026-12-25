@@ -64,6 +64,11 @@ static const uint16_t s_expectedCandidateCaps[] = {
 #if defined(TARGET_STATUS_LED_GPIO)
 #error "FC_S3_GY87 has no discrete status LED"
 #endif
+#if defined(ADC_CHANNEL_1_PIN) || defined(ADC_CHANNEL_1_UNIT) || \
+    defined(ADC_CHANNEL_1_ADC_CHANNEL) || defined(ADC_CHANNEL_2_PIN) || \
+    defined(ADC_CHANNEL_2_UNIT) || defined(ADC_CHANNEL_2_ADC_CHANNEL)
+#error "FC_S3_GY87 has no ADC pin mapping"
+#endif
 #define EXPECTED_TARGET_NAME "FC_S3_GY87"
 #define EXPECTED_CANDIDATE_COUNT 7u
 #define EXPECTED_INITIAL_ACTIVE_WITH_DEFAULTS 7u
@@ -379,6 +384,76 @@ static void test_gy87_default_claim_matrix(void)
     }
 }
 
+static void test_gy87_runtime_claim_toggle_matrix(void)
+{
+    char err[96] = "";
+
+    freeAllRuntimeClaims();
+    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelPlan()->activeCount);
+    for (uint8_t i = 0; i < EXPECTED_CANDIDATE_COUNT; ++i) {
+        TEST_ASSERT_TRUE(outputModelCandidatePinFree(
+            s_expectedCandidatePins[i]));
+        TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                                outputModelCandidatePinClaim(
+                                    s_expectedCandidatePins[i]));
+    }
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(TARGET_STATUS_LED_GPIO));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(2));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(3));
+
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_GPS, NULL, err,
+                                         sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigApplyPort(2u, SERIAL_FUNCTION_MSP, NULL, err,
+                                         sizeof(err)));
+    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelPlan()->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(0));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(1));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_LED_STRIP,
+                            outputModelCandidatePinClaim(8));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_UART_TX,
+                            outputModelCandidatePinClaim(5));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_UART_RX,
+                            outputModelCandidatePinClaim(4));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_UART_TX,
+                            outputModelCandidatePinClaim(6));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_UART_RX,
+                            outputModelCandidatePinClaim(7));
+    for (uint8_t i = 0; i < 5u; ++i) {
+        TEST_ASSERT_TRUE(outputModelCandidatePinFree(
+            s_expectedCandidatePins[i]));
+    }
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(TARGET_STATUS_LED_GPIO));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(2));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(3));
+
+    TEST_ASSERT_TRUE(paramSet("feature_status_led", 0, NULL));
+    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(0));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(TARGET_STATUS_LED_GPIO));
+    TEST_ASSERT_FALSE(outputModelCandidatePinClaimedBy(
+        TARGET_STATUS_LED_GPIO, OUTPUT_CANDIDATE_CLAIM_STATUS_LED));
+    TEST_ASSERT_TRUE(paramSet("feature_status_led", 1, NULL));
+    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(TARGET_STATUS_LED_GPIO));
+
+    freeAllRuntimeClaims();
+    TEST_ASSERT_TRUE(outputModelRefresh());
+    for (uint8_t i = 0; i < EXPECTED_CANDIDATE_COUNT; ++i) {
+        TEST_ASSERT_TRUE(outputModelCandidatePinFree(
+            s_expectedCandidatePins[i]));
+    }
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(2));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(3));
+}
+
 static void test_gy87_twelve_active_capacity_and_frequency(void)
 {
     const outputCandidatePlan_t *plan;
@@ -511,6 +586,71 @@ static void test_gy87_status_led_static_exclusion_and_feature_guard(void)
     TEST_ASSERT_FALSE(outputModelCandidatePinInTable(TARGET_STATUS_LED_GPIO));
 }
 #else
+static void test_s3_runtime_declaration_toggle_matrix(void)
+{
+    char err[96] = "";
+
+    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelPlan()->activeCount);
+    for (uint8_t i = 0; i < EXPECTED_CANDIDATE_COUNT; ++i) {
+        TEST_ASSERT_TRUE(outputModelCandidatePinFree(
+            s_expectedCandidatePins[i]));
+        TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                                outputModelCandidatePinClaim(
+                                    s_expectedCandidatePins[i]));
+    }
+
+    /* S3 has no ADC pin mapping: enabling a channel fails without a claim. */
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
+    TEST_ASSERT_FALSE(outputModelRefresh());
+    TEST_ASSERT_NOT_NULL(strstr(outputModelPlan()->error, "no pin"));
+    for (uint8_t i = 0; i < EXPECTED_CANDIDATE_COUNT; ++i) {
+        TEST_ASSERT_TRUE(outputModelCandidatePinFree(
+            s_expectedCandidatePins[i]));
+    }
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
+    TEST_ASSERT_FALSE(outputModelRefresh());
+    TEST_ASSERT_NOT_NULL(strstr(outputModelPlan()->error, "no pin"));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(outputModelRefresh());
+
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("feature_status_led", 1, NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(0u, SERIAL_FUNCTION_RX_SERIAL, NULL,
+                                         err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_GPS, NULL, err,
+                                         sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigApplyPort(2u, SERIAL_FUNCTION_MSP, NULL, err,
+                                         sizeof(err)));
+    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelPlan()->activeCount);
+    for (uint8_t i = 0; i < EXPECTED_CANDIDATE_COUNT; ++i) {
+        TEST_ASSERT_TRUE(outputModelCandidatePinFree(
+            s_expectedCandidatePins[i]));
+        TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                                outputModelCandidatePinClaim(
+                                    s_expectedCandidatePins[i]));
+    }
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(3));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(4));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(48));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(5));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(6));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(1));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(2));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(43));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(44));
+
+    freeAllRuntimeClaims();
+    TEST_ASSERT_TRUE(paramSet("feature_status_led", 0, NULL));
+    TEST_ASSERT_TRUE(outputModelRefresh());
+    for (uint8_t i = 0; i < EXPECTED_CANDIDATE_COUNT; ++i) {
+        TEST_ASSERT_TRUE(outputModelCandidatePinFree(
+            s_expectedCandidatePins[i]));
+    }
+}
+
 static void test_s3_seven_candidate_capacity_and_frequency(void)
 {
     int32_t value = -1;
@@ -618,11 +758,13 @@ int main(void)
     RUN_TEST(test_frequency_group_rejection);
 #if defined(CONFIG_TARGET_FC_C6_GY87)
     RUN_TEST(test_gy87_default_claim_matrix);
+    RUN_TEST(test_gy87_runtime_claim_toggle_matrix);
     RUN_TEST(test_gy87_twelve_active_capacity_and_frequency);
     RUN_TEST(test_gy87_exhausted_pool_reports_missing_motor);
     RUN_TEST(test_gy87_led_strip_claim_and_release);
     RUN_TEST(test_gy87_status_led_static_exclusion_and_feature_guard);
 #else
+    RUN_TEST(test_s3_runtime_declaration_toggle_matrix);
     RUN_TEST(test_s3_seven_candidate_capacity_and_frequency);
     RUN_TEST(test_s3_led_strip_non_candidate_no_candidate_rollback);
     RUN_TEST(test_s3_no_status_led_feature_is_safe);

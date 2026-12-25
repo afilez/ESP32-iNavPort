@@ -62,6 +62,13 @@ static void test_count_and_names(void)
     }
 }
 
+static void test_no_soft_pwm_parameters(void)
+{
+    for (int i = 0; i < g_paramDefaultCount; ++i) {
+        TEST_ASSERT_NULL(strstr(g_paramDefaults[i].name, "soft"));
+    }
+}
+
 static void test_defaults_within_range(void)
 {
     for (int i = 0; i < g_paramDefaultCount; i++) {
@@ -1118,6 +1125,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_count_and_names);
+    RUN_TEST(test_no_soft_pwm_parameters);
     RUN_TEST(test_defaults_within_range);
     RUN_TEST(test_rx2_defaults);
     RUN_TEST(test_feature_defaults);

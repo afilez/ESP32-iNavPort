@@ -1157,7 +1157,10 @@ static void test_pg_block_versions_written(void)
     TEST_ASSERT_TRUE(storageSave());
     length = readStored(blob, sizeof(blob));
 
+    TEST_ASSERT_EQUAL_UINT32(36u, STORAGE_VERSION);
     TEST_ASSERT_EQUAL_UINT32(19u, STORAGE_PG_BLOCK_COUNT);
+    TEST_ASSERT_EQUAL_UINT32(4593u, PG_BLOCK_BLOB_SIZE_TOTAL);
+    TEST_ASSERT_EQUAL_INT(385, paramCount());
     offset = BLOB_HEADER_SIZE + 2u + (size_t)readU16(blob + BLOB_HEADER_SIZE) +
              4u;
     while (offset + STORAGE_PG_HEADER_SIZE <= length) {

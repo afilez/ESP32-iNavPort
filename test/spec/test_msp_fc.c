@@ -2826,6 +2826,21 @@ static void test_command_table_names(void)
     TEST_ASSERT_NULL(mspFcCommandName(999));
 }
 
+static void test_no_candidate_or_soft_pwm_msp_commands(void)
+{
+    uint16_t count = mspFcCommandCount();
+
+    TEST_ASSERT_TRUE(count > 0);
+    for (uint16_t i = 0; i < count; ++i) {
+        const char *name = mspFcCommandName(mspFcCommandIdAt(i));
+
+        TEST_ASSERT_NOT_NULL(name);
+        TEST_ASSERT_NULL(strstr(name, "CANDIDATE"));
+        TEST_ASSERT_NULL(strstr(name, "UNASSIGNED"));
+        TEST_ASSERT_NULL(strstr(name, "SOFT"));
+    }
+}
+
 static void test_feature_config_mask(void)
 {
     /* FEATURE_LOCAL_DEFAULT: OSD(29), PWM_OUTPUT_ENABLE(28), LED_STRIP(16),
@@ -9543,6 +9558,7 @@ int main(void)
     RUN_TEST(test_set_reboot_acks_and_requests_reboot);
     RUN_TEST(test_eeprom_write_does_not_request_reboot);
     RUN_TEST(test_command_table_names);
+    RUN_TEST(test_no_candidate_or_soft_pwm_msp_commands);
     RUN_TEST(test_feature_config_mask);
     RUN_TEST(test_set_feature_clear_then_set);
     RUN_TEST(test_led_feature_bit_follows_parameter);

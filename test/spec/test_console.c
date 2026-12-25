@@ -1741,6 +1741,37 @@ static void test_help_lists_all_commands_in_order(void)
     expectedAppendHelp();
     expectedAppend(s_prompt);
     assertExpected();
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "softpwm"));
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "soft_pwm"));
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "candidates"));
+}
+
+static void test_soft_pwm_command_absent(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("softpwm\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("softpwm\r\n");
+    expectedAppend("### ERROR: Unknown command, try 'help'");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("soft_pwm\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("soft_pwm\r\n");
+    expectedAppend("### ERROR: Unknown command, try 'help'");
+    expectedAppend(s_prompt);
+    assertExpected();
 }
 
 static void test_version_command(void)
@@ -3529,6 +3560,89 @@ static bool installResourceMixer(uint8_t motorCount, uint8_t servoCount)
     }
     loadCustomServoMixer();
     return outputModelRefresh();
+}
+
+typedef struct {
+    outputCandidatePlan_t plan;
+    uint8_t claims[TARGET_OUTPUT_CANDIDATE_COUNT];
+    int32_t params[4];
+    serialConfig_t serial;
+    uint32_t featureMaskValue;
+    int storageWrites;
+    size_t storageLength;
+} consoleResourceState_t;
+
+static void snapshotConsoleResourceState(consoleResourceState_t *state)
+{
+    static const char *const paramNames[] = {
+        "feature_led_strip", "feature_status_led", "servo_pwm_rate",
+        "feature_mask",
+    };
+    const outputCandidateTable_t *table = outputModelCandidateTable();
+
+    memset(state, 0, sizeof(*state));
+    state->plan = *outputModelPlan();
+    for (uint8_t i = 0; i < TARGET_OUTPUT_CANDIDATE_COUNT; ++i) {
+        int8_t pin = table != NULL && table->descriptors != NULL
+                         ? table->descriptors[i].pin
+                         : -1;
+
+        state->claims[i] = outputModelCandidatePinClaim(pin);
+    }
+    for (size_t i = 0; i < sizeof(paramNames) / sizeof(paramNames[0]); ++i) {
+        TEST_ASSERT_TRUE_MESSAGE(paramGet(paramNames[i], &state->params[i]),
+                                 paramNames[i]);
+    }
+    state->serial = serialConfig;
+    state->featureMaskValue = featureMask();
+    state->storageWrites = fakeStorageWriteCount();
+    state->storageLength = fakeStorageLength();
+}
+
+static void assertConsoleResourceStateUnchanged(
+    const consoleResourceState_t *before)
+{
+    consoleResourceState_t after;
+
+    snapshotConsoleResourceState(&after);
+    TEST_ASSERT_EQUAL_MEMORY(&before->plan, &after.plan, sizeof(before->plan));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(before->claims, after.claims,
+                                 TARGET_OUTPUT_CANDIDATE_COUNT);
+    TEST_ASSERT_EQUAL_INT32_ARRAY(before->params, after.params,
+                                  (int)(sizeof(before->params) /
+                                        sizeof(before->params[0])));
+    TEST_ASSERT_EQUAL_MEMORY(&before->serial, &after.serial,
+                             sizeof(before->serial));
+    TEST_ASSERT_EQUAL_HEX32(before->featureMaskValue, after.featureMaskValue);
+    TEST_ASSERT_EQUAL_INT(before->storageWrites, after.storageWrites);
+    TEST_ASSERT_EQUAL_size_t(before->storageLength, after.storageLength);
+}
+
+static void test_resource_commands_do_not_mutate_state(void)
+{
+    static const char *const commands[] = {
+        "resource\r\n",
+        "resource output\r\n",
+        "resource 20\r\n",
+        "resource candidates\r\n",
+    };
+    consoleResourceState_t before;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    TEST_ASSERT_TRUE(installResourceMixer(1u, 1u));
+    snapshotConsoleResourceState(&before);
+
+    for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i) {
+        fcConsoleStubClearCapture();
+        feedText(commands[i]);
+        processAll();
+        assertConsoleResourceStateUnchanged(&before);
+    }
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "S01:"));
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "UNASSIGNED"));
 }
 
 static void test_resource_motor_domain(void)
@@ -8541,6 +8655,7 @@ int main(void)
     RUN_TEST(test_tab_completion_unique);
     RUN_TEST(test_tab_completion_no_match);
     RUN_TEST(test_help_lists_all_commands_in_order);
+    RUN_TEST(test_soft_pwm_command_absent);
     RUN_TEST(test_version_command);
     RUN_TEST(test_boot_command_unavailable);
     RUN_TEST(test_status_command);
@@ -8622,6 +8737,7 @@ int main(void)
     RUN_TEST(test_ble_command_reports_refused_enable);
     RUN_TEST(test_resource_lists_pins);
     RUN_TEST(test_resource_lp_tx_is_claimed);
+    RUN_TEST(test_resource_commands_do_not_mutate_state);
     RUN_TEST(test_resource_motor_domain);
     RUN_TEST(test_resource_output_candidate_active_map);
     RUN_TEST(test_resource_single_pin);
