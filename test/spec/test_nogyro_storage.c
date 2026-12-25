@@ -10,8 +10,8 @@
  *     does not rebuild legacy fixtures.
  * C3: the loaded v36 configuration deterministically derives the candidate
  *     S claims and active plan from the existing fields without a silent
- *     reset or parameter write: LED strip S6 (GPIO8), vbat S12 (GPIO0),
- *     current S13 (GPIO1), UART1 S8/S9 (GPIO6/7), port2 S10/S11 (GPIO4/5).
+ *     reset or parameter write: LED strip S8 (GPIO8), vbat S6 (GPIO0),
+ *     current S7 (GPIO1), UART1 S11/S12 (GPIO6/7), port2 S9/S10 (GPIO5/4).
  * C4: the saved blob keeps the fixed v36 payload layout, fixed 32-byte
  *     serial slots and 19 PG blocks with no candidate allocation bytes;
  *     deriving a plan does not change or persist anything.  The storage
@@ -361,7 +361,7 @@ static void test_c1_v36_blob_loads_under_nogyro(void)
 static void test_c3_old_v36_config_derives_candidate_plan_without_reset(void)
 {
     static const int8_t candidatePins[TARGET_OUTPUT_CANDIDATE_COUNT] = {
-        20, 19, 18, 14, 9, 8, 15, 6, 7, 4, 5, 0, 1, 2, 3,
+        20, 19, 18, 14, 9, 0, 1, 8, 5, 4, 6, 7, 2, 3,
     };
     uint8_t blob[BLOB_MAX];
     size_t length;
@@ -395,9 +395,9 @@ static void test_c3_old_v36_config_derives_candidate_plan_without_reset(void)
     TEST_ASSERT_EQUAL_UINT8(1u, plan->motorRequested);
     TEST_ASSERT_EQUAL_UINT8(1u, plan->motorAssigned);
     TEST_ASSERT_EQUAL_UINT8(8u, plan->servoRequested);
-    TEST_ASSERT_EQUAL_UINT8(7u, plan->servoAssigned);
-    TEST_ASSERT_EQUAL_UINT8(1u, plan->unassignedServoCount);
-    TEST_ASSERT_EQUAL_UINT8(8u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(6u, plan->servoAssigned);
+    TEST_ASSERT_EQUAL_UINT8(2u, plan->unassignedServoCount);
+    TEST_ASSERT_EQUAL_UINT8(7u, plan->activeCount);
 
     /* Candidate claims derived from the persisted fields. */
     TEST_ASSERT_TRUE(outputModelCandidatePinClaimedBy(
@@ -414,9 +414,13 @@ static void test_c3_old_v36_config_derives_candidate_plan_without_reset(void)
         4, OUTPUT_CANDIDATE_CLAIM_UART_RX));
     TEST_ASSERT_TRUE(outputModelCandidatePinClaimedBy(
         5, OUTPUT_CANDIDATE_CLAIM_UART_TX));
-    TEST_ASSERT_TRUE(outputModelCandidatePinClaim(15) ==
-                     OUTPUT_CANDIDATE_CLAIM_FREE);
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(15));
+    TEST_ASSERT_FALSE(outputModelCandidatePinFree(15));
     TEST_ASSERT_TRUE(outputModelCandidatePinClaim(20) ==
+                     OUTPUT_CANDIDATE_CLAIM_FREE);
+    TEST_ASSERT_TRUE(outputModelCandidatePinClaim(2) ==
+                     OUTPUT_CANDIDATE_CLAIM_FREE);
+    TEST_ASSERT_TRUE(outputModelCandidatePinClaim(3) ==
                      OUTPUT_CANDIDATE_CLAIM_FREE);
 
     /* Claimed pins are excluded from the active plan. */
@@ -427,6 +431,8 @@ static void test_c3_old_v36_config_derives_candidate_plan_without_reset(void)
     TEST_ASSERT_FALSE(outputModelCandidatePinActive(7));
     TEST_ASSERT_FALSE(outputModelCandidatePinActive(4));
     TEST_ASSERT_FALSE(outputModelCandidatePinActive(5));
+    TEST_ASSERT_TRUE(outputModelCandidatePinActive(2));
+    TEST_ASSERT_TRUE(outputModelCandidatePinActive(3));
 
     {
         static const struct {
@@ -442,16 +448,15 @@ static void test_c3_old_v36_config_derives_candidate_plan_without_reset(void)
             {2u, 18, OUTPUT_CANDIDATE_DOMAIN_SERVO, 1u, 50u},
             {3u, 14, OUTPUT_CANDIDATE_DOMAIN_SERVO, 2u, 50u},
             {4u, 9, OUTPUT_CANDIDATE_DOMAIN_SERVO, 3u, 50u},
-            {6u, 15, OUTPUT_CANDIDATE_DOMAIN_SERVO, 4u, 50u},
-            {13u, 2, OUTPUT_CANDIDATE_DOMAIN_SERVO, 5u, 50u},
-            {14u, 3, OUTPUT_CANDIDATE_DOMAIN_SERVO, 6u, 50u},
+            {12u, 2, OUTPUT_CANDIDATE_DOMAIN_SERVO, 4u, 50u},
+            {13u, 3, OUTPUT_CANDIDATE_DOMAIN_SERVO, 5u, 50u},
         };
         static const int8_t expectedServoSourceS[
             OUTPUT_CANDIDATE_MAX_SERVO_TARGETS] = {
-            1, 2, 3, 4, 6, 13, 14, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+            1, 2, 3, 4, 12, 13, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
         };
 
-        TEST_ASSERT_EQUAL_size_t(8u,
+        TEST_ASSERT_EQUAL_size_t(7u,
                                  sizeof(expected) / sizeof(expected[0]));
         for (uint8_t i = 0; i < plan->activeCount; ++i) {
             const outputCandidateOutput_t *output = &plan->outputs[i];

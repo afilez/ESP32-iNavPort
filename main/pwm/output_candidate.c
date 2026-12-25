@@ -10,8 +10,6 @@
 
 _Static_assert(OUTPUT_CANDIDATE_MAX_ACTIVE == 12u,
                "candidate active cap must match the ESP32-C6 PWM HAL");
-_Static_assert(OUTPUT_CANDIDATE_BASELINE_CANDIDATES <= OUTPUT_CANDIDATE_CAPACITY,
-               "baseline candidate count must fit the candidate capacity");
 
 static void writeError(char *error, size_t errorLen, const char *text)
 {

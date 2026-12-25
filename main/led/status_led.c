@@ -9,17 +9,12 @@
 
 #if defined(TARGET_OUTPUT_MODEL_CANDIDATE_S) && TARGET_OUTPUT_MODEL_CANDIDATE_S
 #include "config/param.h"
-#include "pwm/output_candidate.h"
 
 #ifndef TARGET_FEATURE_STATUS_LED_DEFAULT
 #define TARGET_FEATURE_STATUS_LED_DEFAULT 1
 #endif
 
-extern bool outputModelRefresh(void) __attribute__((weak));
-extern bool outputModelCandidatePinClaimedBy(int8_t pin, uint8_t claim)
-    __attribute__((weak));
 extern bool rcOutputIsArmed(void) __attribute__((weak));
-extern bool rcOutputReconfigurePwm(void) __attribute__((weak));
 extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
 #endif
 
@@ -135,13 +130,6 @@ bool statusLedApplyCandidateFeature(void)
                 return false;
             }
             statusLedDeinit();
-            if (outputModelRefresh == NULL || !outputModelRefresh()) {
-                candidateLog("status LED release: candidate plan invalid");
-                return false;
-            }
-            if (rcOutputReconfigurePwm != NULL) {
-                (void)rcOutputReconfigurePwm();
-            }
         }
         statusLedSetEnabled(false);
         return true;
@@ -153,24 +141,17 @@ bool statusLedApplyCandidateFeature(void)
     if (candidateArmed()) {
         return false;
     }
-    if (outputModelRefresh == NULL || !outputModelRefresh() ||
-        outputModelCandidatePinClaimedBy == NULL ||
-        !outputModelCandidatePinClaimedBy(
-            TARGET_STATUS_LED_GPIO,
-            OUTPUT_CANDIDATE_CLAIM_STATUS_LED)) {
-        candidateLog("status LED init refused: GPIO15 unavailable");
-        statusLedSetEnabled(false);
-        return false;
-    }
-    if (rcOutputReconfigurePwm != NULL) {
-        (void)rcOutputReconfigurePwm();
-    }
+#if defined(TARGET_STATUS_LED_GPIO)
     if (!statusLedInit(TARGET_STATUS_LED_GPIO)) {
         statusLedDeinit();
         candidateLog("status LED init failed");
         return false;
     }
     return true;
+#else
+    statusLedSetEnabled(false);
+    return true;
+#endif
 }
 
 bool statusLedSetFeatureEnabled(bool enabled)
@@ -197,9 +178,6 @@ bool statusLedSetFeatureEnabled(bool enabled)
         return true;
     }
     (void)paramSet("feature_status_led", current ? 1 : 0, NULL);
-    if (outputModelRefresh != NULL) {
-        (void)outputModelRefresh();
-    }
     if (current) {
         int32_t ledEnable = 0;
 

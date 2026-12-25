@@ -1,9 +1,10 @@
 /*
  * FC_C6_NOGYRO read-only CLI resource report test.
  *
- * Reuses the legacy console fixture to assert that candidate-model resource
- * output and pin ownership report only the active plan/claims, expose every
- * active output field plus unassigned servo count, and change no state.
+ * Reuses the legacy console fixture to assert that candidate-model `resource`
+ * output only reports static TARGET functions, runtime-declared functions and
+ * active plan outputs, without exposing candidate tables or UNASSIGNED counts,
+ * and changes no state.
  */
 #include "unity.h"
 
@@ -27,28 +28,6 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
-
-static const int8_t s_defaultPins[TARGET_OUTPUT_CANDIDATE_COUNT] = {
-    20, 19, 18, 14, 9, 8, 15, 6, 7, 4, 5, 0, 1, 2, 3,
-};
-
-static const char *const s_n5CandidateLines[TARGET_OUTPUT_CANDIDATE_COUNT] = {
-    "S01: GPIO20 ASSIGNED MOTOR CH0 333Hz\r\n",
-    "S02: GPIO19 ASSIGNED SERVO CH1 50Hz\r\n",
-    "S03: GPIO18 ASSIGNED SERVO CH2 50Hz\r\n",
-    "S04: GPIO14 ASSIGNED SERVO CH3 50Hz\r\n",
-    "S05: GPIO9 ASSIGNED SERVO CH4 50Hz\r\n",
-    "S06: GPIO8 CLAIMED LED_STRIP\r\n",
-    "S07: GPIO15 ASSIGNED SERVO CH5 50Hz\r\n",
-    "S08: GPIO6 CLAIMED UART_TX\r\n",
-    "S09: GPIO7 CLAIMED UART_RX\r\n",
-    "S10: GPIO4 ASSIGNED SERVO CH6 50Hz\r\n",
-    "S11: GPIO5 ASSIGNED SERVO CH7 50Hz\r\n",
-    "S12: GPIO0 CLAIMED ADC\r\n",
-    "S13: GPIO1 ASSIGNED SERVO CH8 50Hz\r\n",
-    "S14: GPIO2 ASSIGNED SERVO CH9 50Hz\r\n",
-    "S15: GPIO3 ASSIGNED SERVO CH10 50Hz\r\n",
-};
 
 typedef struct {
     outputCandidatePlan_t plan;
@@ -158,7 +137,7 @@ static void setN5Scenario(void)
     loadCustomServoMixer();
 }
 
-static void test_default_candidate_candidates_report(void)
+static void test_default_resource_static_and_runtime_only(void)
 {
     reportState_t before;
     char line[64];
@@ -173,24 +152,21 @@ static void test_default_candidate_candidates_report(void)
     processAll();
     expectedReset();
     expectedAppend("resource candidates\r\n");
-    for (uint8_t i = 0; i < TARGET_OUTPUT_CANDIDATE_COUNT; ++i) {
-        (void)snprintf(line, sizeof(line), "S%02u: GPIO%d FREE\r\n",
-                       (unsigned)(i + 1u), (int)s_defaultPins[i]);
-        expectedAppend(line);
-    }
+    expectedAppend("### ERROR: resource expects a pin number\r\n");
     expectedAppend(s_prompt);
     assertExpected();
-    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "I2C"));
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "S01:"));
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "FREE\r\n"));
 
     runResourcePinCommand(17, "A17: SERIAL1 UART RX\r\n");
     runResourcePinCommand(16, "A16: FREE \r\n");
     runResourcePinCommand(2, "A02: FREE \r\n");
     runResourcePinCommand(3, "A03: FREE \r\n");
+    runResourcePinCommand(15, "A15: STATUS LED \r\n");
     runResourcePinCommand(8, "A08: FREE \r\n");
     runResourcePinCommand(0, "A00: FREE \r\n");
 
-    runResourceCommand("resource output\r\n",
-                       "OUT:\r\nUNASSIGNED: servo=0\r\n");
+    runResourceCommand("resource output\r\n", "OUT:\r\n");
 
     fcConsoleStubClearCapture();
     feedText("resource\r\n");
@@ -201,6 +177,8 @@ static void test_default_candidate_candidates_report(void)
     for (int pin = 0; pin < 31; ++pin) {
         if (pin == 17) {
             expectedAppend("A17: SERIAL1 UART RX\r\n");
+        } else if (pin == 15) {
+            expectedAppend("A15: STATUS LED \r\n");
         } else {
             (void)snprintf(line, sizeof(line), "A%02d: FREE \r\n", pin);
             expectedAppend(line);
@@ -209,6 +187,7 @@ static void test_default_candidate_candidates_report(void)
     expectedAppend(s_prompt);
     assertExpected();
     TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "I2C"));
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "S01:"));
 
     assertReportStateUnchanged(&before);
 }
@@ -217,7 +196,7 @@ static void test_n5_report_matches_candidate_plan(void)
 {
     const outputCandidatePlan_t *plan;
     static const uint8_t expectedSourceS[] = {
-        0, 1, 2, 3, 4, 6, 9, 10, 12, 13, 14,
+        0, 1, 2, 3, 4, 6, 8, 9, 12, 13,
     };
     reportState_t before;
     char line[160];
@@ -226,12 +205,12 @@ static void test_n5_report_matches_candidate_plan(void)
     TEST_ASSERT_TRUE(outputModelRefresh());
     plan = outputModelPlan();
     TEST_ASSERT_NOT_NULL(plan);
-    TEST_ASSERT_EQUAL_UINT8(11u, plan->activeCount);
-    TEST_ASSERT_EQUAL_UINT8(1u, plan->unassignedServoCount);
+    TEST_ASSERT_EQUAL_UINT8(10u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(2u, plan->unassignedServoCount);
     TEST_ASSERT_TRUE(plan->frequencyValid);
     TEST_ASSERT_FALSE(plan->motorMissing);
     TEST_ASSERT_EQUAL_STRING("", plan->error);
-    for (uint8_t i = 0; i < 11u; ++i) {
+    for (uint8_t i = 0; i < 10u; ++i) {
         TEST_ASSERT_EQUAL_UINT8(expectedSourceS[i], plan->outputs[i].sourceS);
         TEST_ASSERT_EQUAL_UINT8(i, plan->outputs[i].hardwareChannel);
     }
@@ -244,34 +223,30 @@ static void test_n5_report_matches_candidate_plan(void)
         "resource output\r\n",
         "OUT: S1=GPIO20 MOTOR CH0 333Hz; S2=GPIO19 SERVO CH1 50Hz; "
         "S3=GPIO18 SERVO CH2 50Hz; S4=GPIO14 SERVO CH3 50Hz; "
-        "S5=GPIO9 SERVO CH4 50Hz; S7=GPIO15 SERVO CH5 50Hz; "
-        "S10=GPIO4 SERVO CH6 50Hz; S11=GPIO5 SERVO CH7 50Hz; "
-        "S13=GPIO1 SERVO CH8 50Hz; S14=GPIO2 SERVO CH9 50Hz; "
-        "S15=GPIO3 SERVO CH10 50Hz\r\n"
-        "UNASSIGNED: servo=1\r\n");
+        "S5=GPIO9 SERVO CH4 50Hz; S7=GPIO1 SERVO CH5 50Hz; "
+        "S9=GPIO5 SERVO CH6 50Hz; S10=GPIO4 SERVO CH7 50Hz; "
+        "S13=GPIO2 SERVO CH8 50Hz; S14=GPIO3 SERVO CH9 50Hz\r\n");
 
     fcConsoleStubClearCapture();
     feedText("resource candidates\r\n");
     processAll();
     expectedReset();
     expectedAppend("resource candidates\r\n");
-    for (uint8_t i = 0; i < TARGET_OUTPUT_CANDIDATE_COUNT; ++i) {
-        expectedAppend(s_n5CandidateLines[i]);
-    }
+    expectedAppend("### ERROR: resource expects a pin number\r\n");
     expectedAppend(s_prompt);
     assertExpected();
-    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "I2C"));
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "S01:"));
 
     runResourcePinCommand(0, "A00: ADC1 IN\r\n");
-    runResourcePinCommand(1, "A01: SERVO13 OUT\r\n");
-    runResourcePinCommand(2, "A02: SERVO14 OUT\r\n");
-    runResourcePinCommand(3, "A03: SERVO15 OUT\r\n");
+    runResourcePinCommand(1, "A01: SERVO7 OUT\r\n");
+    runResourcePinCommand(2, "A02: SERVO13 OUT\r\n");
+    runResourcePinCommand(3, "A03: SERVO14 OUT\r\n");
     runResourcePinCommand(4, "A04: SERVO10 OUT\r\n");
-    runResourcePinCommand(5, "A05: SERVO11 OUT\r\n");
+    runResourcePinCommand(5, "A05: SERVO9 OUT\r\n");
     runResourcePinCommand(6, "A06: SERIAL2 UART TX\r\n");
     runResourcePinCommand(7, "A07: SERIAL2 UART RX\r\n");
     runResourcePinCommand(8, "A08: LED STRIP \r\n");
-    runResourcePinCommand(15, "A15: SERVO7 OUT\r\n");
+    runResourcePinCommand(15, "A15: STATUS LED \r\n");
     runResourcePinCommand(17, "A17: SERIAL1 UART RX\r\n");
     runResourcePinCommand(20, "A20: MOTOR1 OUT\r\n");
 
@@ -286,17 +261,17 @@ static void test_n5_report_matches_candidate_plan(void)
 
         switch (pin) {
         case 0: lineText = "A00: ADC1 IN\r\n"; break;
-        case 1: lineText = "A01: SERVO13 OUT\r\n"; break;
-        case 2: lineText = "A02: SERVO14 OUT\r\n"; break;
-        case 3: lineText = "A03: SERVO15 OUT\r\n"; break;
+        case 1: lineText = "A01: SERVO7 OUT\r\n"; break;
+        case 2: lineText = "A02: SERVO13 OUT\r\n"; break;
+        case 3: lineText = "A03: SERVO14 OUT\r\n"; break;
         case 4: lineText = "A04: SERVO10 OUT\r\n"; break;
-        case 5: lineText = "A05: SERVO11 OUT\r\n"; break;
+        case 5: lineText = "A05: SERVO9 OUT\r\n"; break;
         case 6: lineText = "A06: SERIAL2 UART TX\r\n"; break;
         case 7: lineText = "A07: SERIAL2 UART RX\r\n"; break;
         case 8: lineText = "A08: LED STRIP \r\n"; break;
         case 9: lineText = "A09: SERVO5 OUT\r\n"; break;
         case 14: lineText = "A14: SERVO4 OUT\r\n"; break;
-        case 15: lineText = "A15: SERVO7 OUT\r\n"; break;
+        case 15: lineText = "A15: STATUS LED \r\n"; break;
         case 17: lineText = "A17: SERIAL1 UART RX\r\n"; break;
         case 18: lineText = "A18: SERVO3 OUT\r\n"; break;
         case 19: lineText = "A19: SERVO2 OUT\r\n"; break;
@@ -311,6 +286,8 @@ static void test_n5_report_matches_candidate_plan(void)
     expectedAppend(s_prompt);
     assertExpected();
     TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "I2C"));
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "UNASSIGNED"));
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "S01:"));
 
     assertReportStateUnchanged(&before);
 }
@@ -340,7 +317,7 @@ static void test_candidate_invalid_arguments_unchanged(void)
 int main(void)
 {
     UNITY_BEGIN();
-    RUN_TEST(test_default_candidate_candidates_report);
+    RUN_TEST(test_default_resource_static_and_runtime_only);
     RUN_TEST(test_n5_report_matches_candidate_plan);
     RUN_TEST(test_candidate_invalid_arguments_unchanged);
     return UNITY_END();

@@ -87,19 +87,19 @@ static void test_no_active_outputs_mapping_is_empty(void)
 static void test_n5_active_plan_mapping_matches_plan(void)
 {
     static const uint8_t expectedSourceS[] = {
-        0, 1, 2, 3, 4, 6, 9, 10, 12, 13, 14,
+        0, 1, 2, 3, 4, 6, 8, 9, 12, 13,
     };
     const outputCandidatePlan_t *plan;
-    uint8_t expectedA[11];
-    uint8_t expectedExt[22];
-    uint8_t expectedExt2[66];
+    uint8_t expectedA[10];
+    uint8_t expectedExt[20];
+    uint8_t expectedExt2[60];
 
     configureN5Scene();
     TEST_ASSERT_TRUE(outputModelRefresh());
     plan = outputModelPlan();
     TEST_ASSERT_NOT_NULL(plan);
-    TEST_ASSERT_EQUAL_UINT8(11u, plan->activeCount);
-    TEST_ASSERT_EQUAL_UINT8(1u, plan->unassignedServoCount);
+    TEST_ASSERT_EQUAL_UINT8(10u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(2u, plan->unassignedServoCount);
     TEST_ASSERT_TRUE(plan->frequencyValid);
     TEST_ASSERT_FALSE(plan->motorMissing);
     TEST_ASSERT_EQUAL_STRING("", plan->error);
@@ -107,7 +107,7 @@ static void test_n5_active_plan_mapping_matches_plan(void)
     memset(expectedA, 0, sizeof(expectedA));
     memset(expectedExt, 0, sizeof(expectedExt));
     memset(expectedExt2, 0, sizeof(expectedExt2));
-    for (uint8_t i = 0; i < 11u; ++i) {
+    for (uint8_t i = 0; i < 10u; ++i) {
         uint8_t flags = i == 0 ? EXPECTED_USE_MOTOR : EXPECTED_USE_SERVO;
 
         TEST_ASSERT_EQUAL_UINT8(expectedSourceS[i], plan->outputs[i].sourceS);

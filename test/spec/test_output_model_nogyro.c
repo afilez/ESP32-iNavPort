@@ -134,13 +134,13 @@ static void assertPlanSourceOrder(const outputCandidatePlan_t *plan,
 static void test_plan_n5_working_example_end_to_end(void)
 {
     static const uint8_t expectedSourceS[] = {
-        0, 1, 2, 3, 4, 6, 9, 10, 12, 13, 14,
+        0, 1, 2, 3, 4, 6, 8, 9, 12, 13,
     };
     static const int8_t expectedServoPins[] = {
-        19, 18, 14, 9, 15, 4, 5, 1, 2, 3,
+        19, 18, 14, 9, 1, 5, 4, 2, 3,
     };
     static const uint8_t expectedServoSourceS[] = {
-        1, 2, 3, 4, 6, 9, 10, 12, 13, 14,
+        1, 2, 3, 4, 6, 8, 9, 12, 13,
     };
     const outputCandidatePlan_t *plan;
     char err[96] = "";
@@ -161,18 +161,18 @@ static void test_plan_n5_working_example_end_to_end(void)
     TEST_ASSERT_TRUE(plan->frequencyValid);
     TEST_ASSERT_FALSE(plan->motorMissing);
     TEST_ASSERT_EQUAL_STRING("", plan->error);
-    TEST_ASSERT_EQUAL_UINT8(11u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(10u, plan->activeCount);
     TEST_ASSERT_EQUAL_UINT8(1u, plan->motorRequested);
     TEST_ASSERT_EQUAL_UINT8(1u, plan->motorAssigned);
     TEST_ASSERT_EQUAL_UINT8(11u, plan->servoRequested);
-    TEST_ASSERT_EQUAL_UINT8(10u, plan->servoAssigned);
-    TEST_ASSERT_EQUAL_UINT8(1u, plan->unassignedServoCount);
-    assertPlanSourceOrder(plan, expectedSourceS, 11u);
+    TEST_ASSERT_EQUAL_UINT8(9u, plan->servoAssigned);
+    TEST_ASSERT_EQUAL_UINT8(2u, plan->unassignedServoCount);
+    assertPlanSourceOrder(plan, expectedSourceS, 10u);
     TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_DOMAIN_MOTOR,
                             plan->outputs[0].domain);
     TEST_ASSERT_EQUAL_UINT32(333u, plan->outputs[0].frequencyHz);
     TEST_ASSERT_EQUAL_INT8(20, plan->outputs[0].pin);
-    for (uint8_t i = 0; i < 10u; ++i) {
+    for (uint8_t i = 0; i < 9u; ++i) {
         const outputCandidateOutput_t *output = &plan->outputs[i + 1u];
 
         TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_DOMAIN_SERVO,
@@ -184,13 +184,43 @@ static void test_plan_n5_working_example_end_to_end(void)
                                plan->servoSourceS[i]);
     }
     TEST_ASSERT_EQUAL_INT8(OUTPUT_CANDIDATE_SOURCE_NONE,
+                           plan->servoSourceS[9]);
+    TEST_ASSERT_EQUAL_INT8(OUTPUT_CANDIDATE_SOURCE_NONE,
                            plan->servoSourceS[10]);
-    TEST_ASSERT_EQUAL_UINT8(11u, outputModelActiveCount());
+    TEST_ASSERT_EQUAL_UINT8(10u, outputModelActiveCount());
     TEST_ASSERT_EQUAL_INT8(20, outputModelActivePin(0));
-    TEST_ASSERT_EQUAL_INT8(3, outputModelActivePin(10));
+    TEST_ASSERT_EQUAL_INT8(3, outputModelActivePin(9));
     TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_DOMAIN_SERVO,
-                            outputModelActiveDomain(10));
+                            outputModelActiveDomain(9));
     TEST_ASSERT_FALSE(rcOutputReconfigurePwm());
+}
+
+static void test_candidate_membership_and_static_exclusion(void)
+{
+    TEST_ASSERT_TRUE(outputModelCandidatePinInTable(20));
+    TEST_ASSERT_TRUE(outputModelCandidatePinInTable(8));
+    TEST_ASSERT_TRUE(outputModelCandidatePinInTable(2));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(TARGET_STATUS_LED_GPIO));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(16));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(17));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(-1));
+
+    TEST_ASSERT_TRUE(paramSet("feature_status_led", 1, NULL));
+    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(TARGET_STATUS_LED_GPIO));
+    TEST_ASSERT_FALSE(outputModelCandidatePinClaimedBy(
+        TARGET_STATUS_LED_GPIO, OUTPUT_CANDIDATE_CLAIM_STATUS_LED));
+    TEST_ASSERT_FALSE(outputModelCandidatePinFree(TARGET_STATUS_LED_GPIO));
+    TEST_ASSERT_FALSE(outputModelCandidatePinActive(TARGET_STATUS_LED_GPIO));
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelPlan()->activeCount);
+
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
+    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelCandidatePinInTable(TARGET_LED_STRIP_GPIO));
+    TEST_ASSERT_TRUE(outputModelCandidatePinClaimedBy(
+        TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_LED_STRIP,
+                            outputModelCandidatePinClaim(TARGET_LED_STRIP_GPIO));
 }
 
 static void test_twelve_channel_cap_and_optional_servo_not_pwm_error(void)
@@ -326,6 +356,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_plan_n5_working_example_end_to_end);
+    RUN_TEST(test_candidate_membership_and_static_exclusion);
     RUN_TEST(test_twelve_channel_cap_and_optional_servo_not_pwm_error);
     RUN_TEST(test_target_channel_mapping_pwm_pins_frequencies_and_reconfigure);
     RUN_TEST(test_motor_missing_flag_blocks_pwm_availability);

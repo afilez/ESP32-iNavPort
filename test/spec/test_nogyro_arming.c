@@ -2,8 +2,8 @@
  * FC_C6_NOGYRO no-sensor/no-I2C runtime gating and arming-safety test.
  *
  * Covers N7/N8 candidate PWM arming errors, N9 sensor gates skipped even with
- * panicking sensor doubles, N10 non-sensor blockers preserved, and N11 S14/S15
- * remaining available candidates without I2C.
+ * panicking sensor doubles, N10 non-sensor blockers preserved, and N11 tail
+ * plain-PWM candidates remaining available without I2C.
  */
 #include "unity.h"
 
@@ -658,10 +658,10 @@ static void test_n10_arm_switch_decision_matches_mask(void)
                       ARMING_DISABLED_ARM_SWITCH);
 }
 
-static void test_n11_s14_s15_remain_available_candidates(void)
+static void test_n11_tail_plain_pwm_remain_available_candidates(void)
 {
     static const uint8_t expectedSourceS[] = {
-        0, 1, 2, 3, 4, 6, 9, 10, 12, 13, 14,
+        0, 1, 2, 3, 4, 6, 8, 9, 12, 13,
     };
     const outputCandidatePlan_t *plan;
     char err[96] = "";
@@ -684,15 +684,16 @@ static void test_n11_s14_s15_remain_available_candidates(void)
     TEST_ASSERT_NOT_NULL(plan);
     TEST_ASSERT_TRUE(plan->frequencyValid);
     TEST_ASSERT_FALSE(plan->motorMissing);
-    TEST_ASSERT_EQUAL_UINT8(11u, plan->activeCount);
-    for (uint8_t i = 0; i < 11u; ++i) {
+    TEST_ASSERT_EQUAL_UINT8(10u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(1u, plan->unassignedServoCount);
+    for (uint8_t i = 0; i < 10u; ++i) {
         TEST_ASSERT_EQUAL_UINT8(expectedSourceS[i], plan->outputs[i].sourceS);
     }
-    /* S14 (GPIO2) and S15 (GPIO3) are assigned as PWM, not claimed by I2C. */
+    /* S13 (GPIO2) and S14 (GPIO3) are plain PWM, not claimed by I2C. */
+    TEST_ASSERT_EQUAL_UINT8(12u, plan->outputs[8].sourceS);
+    TEST_ASSERT_EQUAL_INT8(2, plan->outputs[8].pin);
     TEST_ASSERT_EQUAL_UINT8(13u, plan->outputs[9].sourceS);
-    TEST_ASSERT_EQUAL_INT8(2, plan->outputs[9].pin);
-    TEST_ASSERT_EQUAL_UINT8(14u, plan->outputs[10].sourceS);
-    TEST_ASSERT_EQUAL_INT8(3, plan->outputs[10].pin);
+    TEST_ASSERT_EQUAL_INT8(3, plan->outputs[9].pin);
 }
 
 int main(void)
@@ -715,6 +716,6 @@ int main(void)
     RUN_TEST(test_n10_landing_detected_blocker_preserved);
     RUN_TEST(test_n10_rollpitch_not_centered_blocker_preserved);
     RUN_TEST(test_n10_arm_switch_decision_matches_mask);
-    RUN_TEST(test_n11_s14_s15_remain_available_candidates);
+    RUN_TEST(test_n11_tail_plain_pwm_remain_available_candidates);
     return UNITY_END();
 }

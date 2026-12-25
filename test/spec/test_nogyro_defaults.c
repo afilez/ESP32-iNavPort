@@ -53,7 +53,8 @@ static void test_target_capabilities_and_name(void)
     TEST_ASSERT_EQUAL_INT(0, TARGET_SENSOR_SUPPORT);
     TEST_ASSERT_EQUAL_INT(0, TARGET_I2C_SUPPORT);
     TEST_ASSERT_EQUAL_INT(12, TARGET_PWM_CHANNELS);
-    TEST_ASSERT_EQUAL_INT(15, TARGET_OUTPUT_CANDIDATE_COUNT);
+    TEST_ASSERT_EQUAL_INT(14, TARGET_OUTPUT_CANDIDATE_COUNT);
+    TEST_ASSERT_TRUE(TARGET_OUTPUT_CANDIDATE_COUNT <= OUTPUT_CANDIDATE_CAPACITY);
     TEST_ASSERT_EQUAL_INT(333, TARGET_MOTOR_PWM_HZ);
     TEST_ASSERT_EQUAL_INT(16, TARGET_PORT0_TX);
     TEST_ASSERT_EQUAL_INT(17, TARGET_PORT0_RX);
@@ -69,24 +70,48 @@ static void test_target_capabilities_and_name(void)
     TEST_ASSERT_EQUAL_INT(1, ADC_CHANNEL_2_PIN);
 }
 
-static void test_candidate_table_s1_to_s15(void)
+static void test_candidate_table_s1_to_s14(void)
 {
     static const int8_t expectedPins[] = {
-        20, 19, 18, 14, 9, 8, 15, 6, 7, 4, 5, 0, 1, 2, 3,
+        20, 19, 18, 14, 9, 0, 1, 8, 5, 4, 6, 7, 2, 3,
+    };
+    static const uint16_t expectedCaps[] = {
+        OUTPUT_CANDIDATE_CAP_PWM,
+        OUTPUT_CANDIDATE_CAP_PWM,
+        OUTPUT_CANDIDATE_CAP_PWM,
+        OUTPUT_CANDIDATE_CAP_PWM,
+        OUTPUT_CANDIDATE_CAP_PWM,
+        OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC,
+        OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC,
+        OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_LED_STRIP,
+        OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX,
+        OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX,
+        OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX,
+        OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX,
+        OUTPUT_CANDIDATE_CAP_PWM,
+        OUTPUT_CANDIDATE_CAP_PWM,
     };
 
-    TEST_ASSERT_EQUAL_size_t(15u, sizeof(s_candidates) / sizeof(s_candidates[0]));
+    TEST_ASSERT_EQUAL_size_t(14u, sizeof(s_candidates) / sizeof(s_candidates[0]));
     for (uint8_t i = 0; i < TARGET_OUTPUT_CANDIDATE_COUNT; ++i) {
         TEST_ASSERT_EQUAL_INT8(expectedPins[i], s_candidates[i].pin);
+        TEST_ASSERT_EQUAL_HEX16(expectedCaps[i], s_candidates[i].capabilities);
+        TEST_ASSERT_NOT_EQUAL_INT8(15, s_candidates[i].pin);
         TEST_ASSERT_NOT_EQUAL_INT8(16, s_candidates[i].pin);
         TEST_ASSERT_NOT_EQUAL_INT8(17, s_candidates[i].pin);
-        TEST_ASSERT_TRUE((s_candidates[i].capabilities &
-                          OUTPUT_CANDIDATE_CAP_PWM) != 0u);
+        TEST_ASSERT_EQUAL_HEX16(0u, s_candidates[i].capabilities &
+                                       (OUTPUT_CANDIDATE_CAP_STATUS_LED |
+                                        OUTPUT_CANDIDATE_CAP_I2C));
     }
-    TEST_ASSERT_EQUAL_INT8(8, s_candidates[5].pin);
-    TEST_ASSERT_EQUAL_INT8(15, s_candidates[6].pin);
-    TEST_ASSERT_EQUAL_INT8(2, s_candidates[13].pin);
-    TEST_ASSERT_EQUAL_INT8(3, s_candidates[14].pin);
+    TEST_ASSERT_EQUAL_INT8(0, s_candidates[5].pin);
+    TEST_ASSERT_EQUAL_INT8(1, s_candidates[6].pin);
+    TEST_ASSERT_EQUAL_INT8(8, s_candidates[7].pin);
+    TEST_ASSERT_EQUAL_INT8(5, s_candidates[8].pin);
+    TEST_ASSERT_EQUAL_INT8(4, s_candidates[9].pin);
+    TEST_ASSERT_EQUAL_INT8(6, s_candidates[10].pin);
+    TEST_ASSERT_EQUAL_INT8(7, s_candidates[11].pin);
+    TEST_ASSERT_EQUAL_INT8(2, s_candidates[12].pin);
+    TEST_ASSERT_EQUAL_INT8(3, s_candidates[13].pin);
 }
 
 static void test_port_default_matrix(void)
@@ -159,7 +184,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_target_capabilities_and_name);
-    RUN_TEST(test_candidate_table_s1_to_s15);
+    RUN_TEST(test_candidate_table_s1_to_s14);
     RUN_TEST(test_port_default_matrix);
     RUN_TEST(test_parameter_defaults);
     return UNITY_END();

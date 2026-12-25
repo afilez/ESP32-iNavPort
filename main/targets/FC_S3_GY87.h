@@ -104,6 +104,21 @@
 #define TARGET_PWM_CHANNEL_MAP  { 1, 2, 3, 4, 6, 7, 8 }
 
 /*
+ * Candidate S output table for the shared candidate adapter.  The candidate
+ * model remains legacy on this target until explicitly enabled.
+ */
+#define TARGET_OUTPUT_CANDIDATE_COUNT 7
+#define TARGET_OUTPUT_CANDIDATES { \
+    {  9, OUTPUT_CANDIDATE_CAP_PWM }, \
+    { 10, OUTPUT_CANDIDATE_CAP_PWM }, \
+    { 11, OUTPUT_CANDIDATE_CAP_PWM }, \
+    { 12, OUTPUT_CANDIDATE_CAP_PWM }, \
+    { 13, OUTPUT_CANDIDATE_CAP_PWM }, \
+    {  8, OUTPUT_CANDIDATE_CAP_PWM }, \
+    {  7, OUTPUT_CANDIDATE_CAP_PWM }, \
+}
+
+/*
  * ADC capability is UNKNOWN on this board: no schematic or target evidence
  * maps a GPIO to an ADC input, so no ADC_CHANNEL_n_PIN is defined and the
  * parameter defaults stay NONE.  Do not invent a pin here.

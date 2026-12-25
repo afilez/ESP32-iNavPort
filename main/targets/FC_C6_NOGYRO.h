@@ -3,17 +3,16 @@
  *
  * ESP32-C6 20-pin SuperMini layout with no physical sensors and no I2C.
  * Runtime protocol binding is unchanged; only the output model is the fixed
- * S1..S15 candidate pool.  GPIO16/17 are UART0 and are deliberately not in the
- * baseline candidate pool.  The shared C6 macros are inlined here so
- * esp32c6_common.h and the legacy targets stay unchanged.
+ * S1..S14 candidate pool.  GPIO15 (status LED) is statically excluded and
+ * GPIO16/17 are UART0 and deliberately not in the baseline candidate pool.
+ * The shared C6 macros are inlined here so esp32c6_common.h and the legacy
+ * targets stay unchanged.
  *
  *   UART0 (SBUS RX default)  TX GPIO16 / RX GPIO17   simplex RX uses RX only
  *   UART1                    TX GPIO6  / RX GPIO7
  *   LP UART                  RX GPIO4  / TX GPIO5
  *   ADC logical 1/2          GPIO0 / GPIO1          vbat/current default NONE
- *   WS2812 strip S6          GPIO8                  feature default OFF
- *   Status LED S7            GPIO15                 feature default OFF
- *   PWM candidates S1..S15   20,19,18,14,9,8,15,6,7,4,5,0,1,2,3
+ *   PWM candidates S1..S14   20,19,18,14,9,0,1,8,5,4,6,7,2,3
  */
 
 #pragma once
@@ -68,28 +67,28 @@
 #define TARGET_PWM_MAX_US        2000
 
 /*
- * Candidate S output model.  The candidate pool is 15 pins while the active
+ * Candidate S output model.  The candidate pool is 14 pins while the active
  * hardware PWM channel capacity is 12; the two limits are intentionally
- * separate.  The table is consumed only by the candidate output adapter.
+ * separate.  GPIO15 is statically excluded; GPIO2/3 are plain PWM candidates
+ * because this target has no I2C support.
  */
 #define TARGET_OUTPUT_MODEL_CANDIDATE_S 1
-#define TARGET_OUTPUT_CANDIDATE_COUNT   15
+#define TARGET_OUTPUT_CANDIDATE_COUNT   14
 #define TARGET_OUTPUT_CANDIDATES        { \
     { 20, OUTPUT_CANDIDATE_CAP_PWM }, \
     { 19, OUTPUT_CANDIDATE_CAP_PWM }, \
     { 18, OUTPUT_CANDIDATE_CAP_PWM }, \
     { 14, OUTPUT_CANDIDATE_CAP_PWM }, \
     {  9, OUTPUT_CANDIDATE_CAP_PWM }, \
-    {  8, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_LED_STRIP }, \
-    { 15, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_STATUS_LED }, \
-    {  6, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX }, \
-    {  7, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX }, \
-    {  4, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX }, \
-    {  5, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX }, \
     {  0, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC }, \
     {  1, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC }, \
-    {  2, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_I2C }, \
-    {  3, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_I2C }, \
+    {  8, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_LED_STRIP }, \
+    {  5, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX }, \
+    {  4, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX }, \
+    {  6, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX }, \
+    {  7, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX }, \
+    {  2, OUTPUT_CANDIDATE_CAP_PWM }, \
+    {  3, OUTPUT_CANDIDATE_CAP_PWM }, \
 }
 #define TARGET_PWM_CHANNELS      12
 #define TARGET_MOTOR_PWM_HZ      333

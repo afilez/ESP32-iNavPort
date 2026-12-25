@@ -26,6 +26,7 @@ int8_t outputModelActivePin(uint8_t hardwareChannel);
 uint8_t outputModelActiveDomain(uint8_t hardwareChannel);
 uint8_t outputModelCandidatePinClaim(int8_t pin);
 bool outputModelCandidatePinClaimedBy(int8_t pin, uint8_t claim);
+bool outputModelCandidatePinInTable(int8_t pin);
 bool outputModelCandidatePinFree(int8_t pin);
 bool outputModelCandidatePinActive(int8_t pin);
 #if defined(OUTPUT_MODEL_TEST_HOOKS)

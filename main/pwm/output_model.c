@@ -14,9 +14,6 @@
 #ifndef TARGET_FEATURE_LED_STRIP_DEFAULT
 #define TARGET_FEATURE_LED_STRIP_DEFAULT 1
 #endif
-#ifndef TARGET_FEATURE_STATUS_LED_DEFAULT
-#define TARGET_FEATURE_STATUS_LED_DEFAULT 1
-#endif
 #ifndef TARGET_VBAT_ADC_CHANNEL_DEFAULT
 #define TARGET_VBAT_ADC_CHANNEL_DEFAULT 0
 #endif
@@ -29,7 +26,6 @@
 #define OUTPUT_MODEL_SERVO_FALLBACK_HZ 50u
 
 extern bool paramGet(const char *name, int32_t *out) __attribute__((weak));
-extern bool halI2cIsReady(void) __attribute__((weak));
 
 static const outputCandidateDescriptor_t s_candidates[] = TARGET_OUTPUT_CANDIDATES;
 _Static_assert(sizeof(s_candidates) / sizeof(s_candidates[0]) ==
@@ -205,17 +201,13 @@ static void addFeatureClaims(outputCandidateInput_t *input)
 {
 #if defined(TARGET_LED_STRIP_GPIO)
     if (paramBoolOr("feature_led_strip",
-                    TARGET_FEATURE_LED_STRIP_DEFAULT != 0)) {
-        claimPin(input, TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP);
+                    TARGET_FEATURE_LED_STRIP_DEFAULT != 0) &&
+        outputModelCandidatePinInTable((int8_t)TARGET_LED_STRIP_GPIO)) {
+        claimPin(input, TARGET_LED_STRIP_GPIO,
+                 OUTPUT_CANDIDATE_CLAIM_LED_STRIP);
     }
 #endif
-#if defined(TARGET_STATUS_LED_GPIO)
-    if (paramBoolOr("feature_status_led",
-                    TARGET_FEATURE_STATUS_LED_DEFAULT != 0)) {
-        claimPin(input, TARGET_STATUS_LED_GPIO,
-                 OUTPUT_CANDIDATE_CLAIM_STATUS_LED);
-    }
-#endif
+    (void)input;
 }
 
 static bool addAdcClaims(outputCandidateInput_t *input, char *error,
@@ -239,18 +231,6 @@ static bool addAdcClaims(outputCandidateInput_t *input, char *error,
            addAdcClaim(input, "current_adc_channel",
                        TARGET_CURRENT_ADC_CHANNEL_DEFAULT, -1, -1, false,
                        error, errorLen);
-#endif
-}
-
-static void addI2cClaims(outputCandidateInput_t *input)
-{
-#if TARGET_I2C_SUPPORT && defined(TARGET_I2C_SDA) && defined(TARGET_I2C_SCL)
-    if (halI2cIsReady != NULL && halI2cIsReady()) {
-        claimPin(input, TARGET_I2C_SDA, OUTPUT_CANDIDATE_CLAIM_I2C);
-        claimPin(input, TARGET_I2C_SCL, OUTPUT_CANDIDATE_CLAIM_I2C);
-    }
-#else
-    (void)input;
 #endif
 }
 
@@ -302,7 +282,6 @@ static bool buildInput(outputCandidateInput_t *input, char *error,
     if (!addAdcClaims(input, error, errorLen)) {
         return false;
     }
-    addI2cClaims(input);
     return addServoRuleTargets(input, error, errorLen);
 }
 
@@ -365,8 +344,8 @@ const char *outputModelLastError(void)
 
 uint8_t outputModelActiveCount(void)
 {
-    if (s_plan.activeCount > TARGET_PWM_CHANNELS) {
-        return TARGET_PWM_CHANNELS;
+    if (s_plan.activeCount > OUTPUT_CANDIDATE_MAX_ACTIVE) {
+        return OUTPUT_CANDIDATE_MAX_ACTIVE;
     }
     return s_plan.activeCount;
 }
@@ -400,6 +379,11 @@ uint8_t outputModelCandidatePinClaim(int8_t pin)
         return OUTPUT_MODEL_PIN_UNKNOWN;
     }
     return s_claims[idx];
+}
+
+bool outputModelCandidatePinInTable(int8_t pin)
+{
+    return candidateIndexForPin(pin) >= 0;
 }
 
 bool outputModelCandidatePinClaimedBy(int8_t pin, uint8_t claim)

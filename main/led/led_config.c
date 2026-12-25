@@ -32,6 +32,8 @@ extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
 extern bool outputModelRefresh(void) __attribute__((weak));
 extern bool outputModelCandidatePinClaimedBy(int8_t pin, uint8_t claim)
     __attribute__((weak));
+extern bool outputModelCandidatePinInTable(int8_t pin)
+    __attribute__((weak));
 #endif
 /*
  * Reduced host targets (test_led_strip) do not link param.c and provide their
@@ -142,10 +144,19 @@ static void candidateStripLog(const char *text)
     }
 }
 
+static bool candidateStripGated(void)
+{
+    return outputModelCandidatePinInTable != NULL &&
+           outputModelCandidatePinInTable(s_stripPin);
+}
+
 static void candidateStripRollbackFeature(void)
 {
     (void)paramSet(LED_CONFIG_FEATURE_PARAM, 0, NULL);
     s_featureLedStrip = 0u;
+    if (!candidateStripGated()) {
+        return;
+    }
     if (outputModelRefresh != NULL) {
         (void)outputModelRefresh();
     }
@@ -159,6 +170,7 @@ static bool candidateLedStripApply(uint16_t length)
     bool enabled = ledConfigFeatureEnabled();
     bool armed = stripIsArmed();
     bool ready = candidateStripReady();
+    bool gated = candidateStripGated();
 
     if (!enabled) {
         if (ready) {
@@ -169,12 +181,14 @@ static bool candidateLedStripApply(uint16_t length)
                 ledStripDeinit();
             }
         }
-        if (outputModelRefresh == NULL || !outputModelRefresh()) {
-            candidateStripLog("led strip release: candidate plan invalid");
-            return false;
-        }
-        if (!armed && rcOutputReconfigurePwm != NULL) {
-            (void)rcOutputReconfigurePwm();
+        if (gated) {
+            if (outputModelRefresh == NULL || !outputModelRefresh()) {
+                candidateStripLog("led strip release: candidate plan invalid");
+                return false;
+            }
+            if (!armed && rcOutputReconfigurePwm != NULL) {
+                (void)rcOutputReconfigurePwm();
+            }
         }
         return true;
     }
@@ -185,16 +199,24 @@ static bool candidateLedStripApply(uint16_t length)
     if (armed) {
         return false;
     }
-    if (outputModelRefresh == NULL || !outputModelRefresh() || s_stripPin < 0 ||
-        outputModelCandidatePinClaimedBy == NULL ||
-        !outputModelCandidatePinClaimedBy(
-            s_stripPin, OUTPUT_CANDIDATE_CLAIM_LED_STRIP)) {
-        candidateStripLog("led strip init refused: GPIO8 unavailable");
+    if (s_stripPin < 0) {
+        candidateStripLog("led strip init failed");
         candidateStripRollbackFeature();
         return false;
     }
-    if (rcOutputReconfigurePwm != NULL) {
-        (void)rcOutputReconfigurePwm();
+    if (gated) {
+        if (outputModelRefresh == NULL || !outputModelRefresh() ||
+            outputModelCandidatePinClaimedBy == NULL ||
+            !outputModelCandidatePinClaimedBy(
+                s_stripPin, OUTPUT_CANDIDATE_CLAIM_LED_STRIP)) {
+            candidateStripLog(
+                "led strip init refused: candidate pin unavailable");
+            candidateStripRollbackFeature();
+            return false;
+        }
+        if (rcOutputReconfigurePwm != NULL) {
+            (void)rcOutputReconfigurePwm();
+        }
     }
     if (ledStripInit == NULL || ledStripLength == NULL ||
         !ledStripInit((uint8_t)s_stripPin, length)) {
@@ -277,11 +299,13 @@ bool ledConfigSetFeatureEnabled(bool enabled)
     if (!enabled && current) {
         (void)paramSet(LED_CONFIG_FEATURE_PARAM, 1, NULL);
         s_featureLedStrip = 1u;
-        if (outputModelRefresh != NULL) {
-            (void)outputModelRefresh();
-        }
-        if (!stripIsArmed() && rcOutputReconfigurePwm != NULL) {
-            (void)rcOutputReconfigurePwm();
+        if (candidateStripGated()) {
+            if (outputModelRefresh != NULL) {
+                (void)outputModelRefresh();
+            }
+            if (!stripIsArmed() && rcOutputReconfigurePwm != NULL) {
+                (void)rcOutputReconfigurePwm();
+            }
         }
         (void)candidateLedStripApply(ledConfigStripLength());
     }

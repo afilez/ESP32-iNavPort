@@ -108,3 +108,23 @@
 /* GPIO8 drives the WS2812 DIN net (strip); GPIO15 is the discrete status LED. */
 #define TARGET_LED_STRIP_GPIO   8
 #define TARGET_STATUS_LED_GPIO  15
+
+/*
+ * Candidate S output table for the shared candidate adapter.  The candidate
+ * model remains legacy on this target until explicitly enabled.
+ */
+#define TARGET_OUTPUT_CANDIDATE_COUNT 12
+#define TARGET_OUTPUT_CANDIDATES { \
+    { 20, OUTPUT_CANDIDATE_CAP_PWM }, \
+    { 19, OUTPUT_CANDIDATE_CAP_PWM }, \
+    { 18, OUTPUT_CANDIDATE_CAP_PWM }, \
+    { 14, OUTPUT_CANDIDATE_CAP_PWM }, \
+    {  9, OUTPUT_CANDIDATE_CAP_PWM }, \
+    {  0, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC }, \
+    {  1, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC }, \
+    {  8, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_LED_STRIP }, \
+    {  5, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX }, \
+    {  4, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX }, \
+    {  6, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX }, \
+    {  7, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX }, \
+}

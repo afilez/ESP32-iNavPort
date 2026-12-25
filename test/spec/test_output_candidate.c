@@ -2,7 +2,7 @@
  * Pure candidate S output resolver/allocator host tests.
  *
  * These tests exercise only main/pwm/output_candidate.c: no ESP-IDF, no HAL
- * calls and no TARGET macros.  The S1..S15 fixture mirrors the FC_C6_NOGYRO
+ * calls and no TARGET macros.  The S1..S14 fixture mirrors the FC_C6_NOGYRO
  * candidate table (GPIO20..GPIO3, no GPIO16/17) and injected runtime claims
  * model the declarations that the output-model adapter will derive later.
  */
@@ -12,7 +12,7 @@
 
 #include <string.h>
 
-#define TEST_CANDIDATE_COUNT 15u
+#define TEST_CANDIDATE_COUNT 14u
 
 void setUp(void)
 {
@@ -28,16 +28,15 @@ static const outputCandidateDescriptor_t s_fixtureCandidates[] = {
     { 18, OUTPUT_CANDIDATE_CAP_PWM },
     { 14, OUTPUT_CANDIDATE_CAP_PWM },
     { 9,  OUTPUT_CANDIDATE_CAP_PWM },
-    { 8,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_LED_STRIP },
-    { 15, OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_STATUS_LED },
-    { 6,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX },
-    { 7,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX },
-    { 4,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX },
-    { 5,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX },
     { 0,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC },
     { 1,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC },
-    { 2,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_I2C },
-    { 3,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_I2C },
+    { 8,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_LED_STRIP },
+    { 5,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX },
+    { 4,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX },
+    { 6,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX },
+    { 7,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX },
+    { 2,  OUTPUT_CANDIDATE_CAP_PWM },
+    { 3,  OUTPUT_CANDIDATE_CAP_PWM },
 };
 
 static const outputCandidateTable_t s_fixtureTable = {
@@ -87,14 +86,13 @@ static void fillOutputs(outputCandidateOutput_t *outputs, uint8_t count,
     }
 }
 
-static void test_candidate_table_fixture_s1_to_s15(void)
+static void test_candidate_table_fixture_s1_to_s14(void)
 {
     static const int8_t expectedPins[TEST_CANDIDATE_COUNT] = {
-        20, 19, 18, 14, 9, 8, 15, 6, 7, 4, 5, 0, 1, 2, 3,
+        20, 19, 18, 14, 9, 0, 1, 8, 5, 4, 6, 7, 2, 3,
     };
 
     TEST_ASSERT_EQUAL_UINT8(16u, OUTPUT_CANDIDATE_CAPACITY);
-    TEST_ASSERT_EQUAL_UINT8(15u, OUTPUT_CANDIDATE_BASELINE_CANDIDATES);
     TEST_ASSERT_EQUAL_UINT8(HAL_PWM_MAX_CHANNELS,
                             OUTPUT_CANDIDATE_MAX_ACTIVE);
     TEST_ASSERT_EQUAL_UINT8(12u, OUTPUT_CANDIDATE_MAX_ACTIVE);
@@ -107,32 +105,34 @@ static void test_candidate_table_fixture_s1_to_s15(void)
 
         TEST_ASSERT_NOT_NULL(descriptor);
         TEST_ASSERT_EQUAL_INT8(expectedPins[i], descriptor->pin);
+        TEST_ASSERT_NOT_EQUAL_INT8(15, descriptor->pin);
         TEST_ASSERT_NOT_EQUAL_INT8(16, descriptor->pin);
         TEST_ASSERT_NOT_EQUAL_INT8(17, descriptor->pin);
         TEST_ASSERT_TRUE((descriptor->capabilities &
                           OUTPUT_CANDIDATE_CAP_PWM) != 0u);
+        TEST_ASSERT_EQUAL_HEX16(0u, descriptor->capabilities &
+                                       (OUTPUT_CANDIDATE_CAP_STATUS_LED |
+                                        OUTPUT_CANDIDATE_CAP_I2C));
     }
 
     TEST_ASSERT_TRUE((s_fixtureCandidates[5].capabilities &
-                      OUTPUT_CANDIDATE_CAP_LED_STRIP) != 0u);
+                      OUTPUT_CANDIDATE_CAP_ADC) != 0u);
     TEST_ASSERT_TRUE((s_fixtureCandidates[6].capabilities &
-                      OUTPUT_CANDIDATE_CAP_STATUS_LED) != 0u);
+                      OUTPUT_CANDIDATE_CAP_ADC) != 0u);
     TEST_ASSERT_TRUE((s_fixtureCandidates[7].capabilities &
-                      OUTPUT_CANDIDATE_CAP_UART_TX) != 0u);
+                      OUTPUT_CANDIDATE_CAP_LED_STRIP) != 0u);
     TEST_ASSERT_TRUE((s_fixtureCandidates[8].capabilities &
-                      OUTPUT_CANDIDATE_CAP_UART_RX) != 0u);
+                      OUTPUT_CANDIDATE_CAP_UART_TX) != 0u);
     TEST_ASSERT_TRUE((s_fixtureCandidates[9].capabilities &
                       OUTPUT_CANDIDATE_CAP_UART_RX) != 0u);
     TEST_ASSERT_TRUE((s_fixtureCandidates[10].capabilities &
                       OUTPUT_CANDIDATE_CAP_UART_TX) != 0u);
     TEST_ASSERT_TRUE((s_fixtureCandidates[11].capabilities &
-                      OUTPUT_CANDIDATE_CAP_ADC) != 0u);
-    TEST_ASSERT_TRUE((s_fixtureCandidates[12].capabilities &
-                      OUTPUT_CANDIDATE_CAP_ADC) != 0u);
-    TEST_ASSERT_TRUE((s_fixtureCandidates[13].capabilities &
-                      OUTPUT_CANDIDATE_CAP_I2C) != 0u);
-    TEST_ASSERT_TRUE((s_fixtureCandidates[14].capabilities &
-                      OUTPUT_CANDIDATE_CAP_I2C) != 0u);
+                      OUTPUT_CANDIDATE_CAP_UART_RX) != 0u);
+    TEST_ASSERT_EQUAL_HEX16(OUTPUT_CANDIDATE_CAP_PWM,
+                            s_fixtureCandidates[12].capabilities);
+    TEST_ASSERT_EQUAL_HEX16(OUTPUT_CANDIDATE_CAP_PWM,
+                            s_fixtureCandidates[13].capabilities);
 
     TEST_ASSERT_NULL(outputCandidateTableAt(&s_fixtureTable,
                                            TEST_CANDIDATE_COUNT));
@@ -150,10 +150,10 @@ static void test_candidate_table_capacity_sixteen_and_overflow(void)
 
     memset(candidates, 0, sizeof(candidates));
     memcpy(candidates, s_fixtureCandidates, sizeof(s_fixtureCandidates));
-    candidates[15].pin = 16;
+    candidates[14].pin = 16;
+    candidates[14].capabilities = OUTPUT_CANDIDATE_CAP_PWM;
+    candidates[15].pin = 17;
     candidates[15].capabilities = OUTPUT_CANDIDATE_CAP_PWM;
-    candidates[16].pin = 17;
-    candidates[16].capabilities = OUTPUT_CANDIDATE_CAP_PWM;
 
     TEST_ASSERT_EQUAL_UINT8(16u, outputCandidateTableCount(&table16));
     TEST_ASSERT_NOT_NULL(outputCandidateTableAt(&table16, 15u));
@@ -166,7 +166,7 @@ static void test_candidate_table_capacity_sixteen_and_overflow(void)
     TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
     TEST_ASSERT_EQUAL_UINT8(1u, plan.motorAssigned);
     TEST_ASSERT_EQUAL_UINT8(15u, plan.outputs[0].sourceS);
-    TEST_ASSERT_EQUAL_INT8(16, plan.outputs[0].pin);
+    TEST_ASSERT_EQUAL_INT8(17, plan.outputs[0].pin);
 
     input = makeInput();
     input.table = &table17;
@@ -180,21 +180,23 @@ static void test_uart_duplex_claims_both_directions(void)
 {
     outputCandidateInput_t input = makeInput();
     outputCandidatePlan_t plan;
-    static const uint8_t expected[] = { 0, 1, 2, 3, 4, 5, 6, 11 };
+    static const uint8_t expected[] = {
+        0, 1, 2, 3, 4, 5, 6, 7, 12, 13,
+    };
 
-    input.claims[7] = OUTPUT_CANDIDATE_CLAIM_UART_TX;  /* S8 UART1 TX */
-    input.claims[8] = OUTPUT_CANDIDATE_CLAIM_UART_RX;  /* S9 UART1 RX */
+    input.claims[8] = OUTPUT_CANDIDATE_CLAIM_UART_TX;  /* S9 LP UART TX */
     input.claims[9] = OUTPUT_CANDIDATE_CLAIM_UART_RX;  /* S10 LP UART RX */
-    input.claims[10] = OUTPUT_CANDIDATE_CLAIM_UART_TX; /* S11 LP UART TX */
-    setSequentialServoRules(&input, 0u, 8u);
+    input.claims[10] = OUTPUT_CANDIDATE_CLAIM_UART_TX; /* S11 UART1 TX */
+    input.claims[11] = OUTPUT_CANDIDATE_CLAIM_UART_RX; /* S12 UART1 RX */
+    setSequentialServoRules(&input, 0u, 10u);
 
     TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
-    assertSourceSequence(&plan, expected, 8u);
+    assertSourceSequence(&plan, expected, 10u);
     for (uint8_t i = 0; i < plan.activeCount; ++i) {
-        TEST_ASSERT_NOT_EQUAL_UINT8(7u, plan.outputs[i].sourceS);
         TEST_ASSERT_NOT_EQUAL_UINT8(8u, plan.outputs[i].sourceS);
         TEST_ASSERT_NOT_EQUAL_UINT8(9u, plan.outputs[i].sourceS);
         TEST_ASSERT_NOT_EQUAL_UINT8(10u, plan.outputs[i].sourceS);
+        TEST_ASSERT_NOT_EQUAL_UINT8(11u, plan.outputs[i].sourceS);
     }
 }
 
@@ -202,93 +204,96 @@ static void test_uart_half_duplex_claims_both_directions(void)
 {
     outputCandidateInput_t input = makeInput();
     outputCandidatePlan_t plan;
-    static const uint8_t expected[] = { 0, 1, 2, 3, 4, 5, 6, 9 };
+    static const uint8_t expected[] = {
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+    };
 
-    input.claims[7] = OUTPUT_CANDIDATE_CLAIM_UART_TX; /* S8 UART1 TX */
-    input.claims[8] = OUTPUT_CANDIDATE_CLAIM_UART_RX; /* S9 UART1 RX */
-    setSequentialServoRules(&input, 0u, 8u);
+    input.claims[10] = OUTPUT_CANDIDATE_CLAIM_UART_TX; /* S11 UART1 TX */
+    input.claims[11] = OUTPUT_CANDIDATE_CLAIM_UART_RX; /* S12 UART1 RX */
+    setSequentialServoRules(&input, 0u, 10u);
 
     TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
-    assertSourceSequence(&plan, expected, 8u);
+    assertSourceSequence(&plan, expected, 10u);
 }
 
 static void test_uart_simplex_rx_claims_only_rx(void)
 {
     outputCandidateInput_t input = makeInput();
     outputCandidatePlan_t plan;
-    static const uint8_t expected[] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+    static const uint8_t expected[] = {
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 10,
+    };
 
-    input.claims[8] = OUTPUT_CANDIDATE_CLAIM_UART_RX; /* S9 UART1 RX */
-    input.claims[9] = OUTPUT_CANDIDATE_CLAIM_UART_RX; /* S10 LP UART RX */
-    setSequentialServoRules(&input, 0u, 8u);
+    input.claims[9] = OUTPUT_CANDIDATE_CLAIM_UART_RX;  /* S10 LP UART RX */
+    input.claims[11] = OUTPUT_CANDIDATE_CLAIM_UART_RX; /* S12 UART1 RX */
+    setSequentialServoRules(&input, 0u, 10u);
 
     TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
-    assertSourceSequence(&plan, expected, 8u);
-    TEST_ASSERT_EQUAL_INT8(7, plan.servoSourceS[7]);
+    assertSourceSequence(&plan, expected, 10u);
+    TEST_ASSERT_EQUAL_INT8(8, plan.servoSourceS[8]);
+    TEST_ASSERT_EQUAL_INT8(10, plan.servoSourceS[9]);
 }
 
 static void test_uart_simplex_tx_claims_only_tx(void)
 {
     outputCandidateInput_t input = makeInput();
     outputCandidatePlan_t plan;
-    static const uint8_t expected[] = { 0, 1, 2, 3, 4, 5, 6, 8 };
+    static const uint8_t expected[] = {
+        0, 1, 2, 3, 4, 5, 6, 7, 9,
+    };
 
-    input.claims[7] = OUTPUT_CANDIDATE_CLAIM_UART_TX;  /* S8 UART1 TX */
-    input.claims[10] = OUTPUT_CANDIDATE_CLAIM_UART_TX; /* S11 LP UART TX */
-    setSequentialServoRules(&input, 0u, 8u);
+    input.claims[8] = OUTPUT_CANDIDATE_CLAIM_UART_TX;  /* S9 LP UART TX */
+    input.claims[10] = OUTPUT_CANDIDATE_CLAIM_UART_TX; /* S11 UART1 TX */
+    setSequentialServoRules(&input, 0u, 9u);
 
     TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
-    assertSourceSequence(&plan, expected, 8u);
-    TEST_ASSERT_EQUAL_INT8(8, plan.servoSourceS[7]);
+    assertSourceSequence(&plan, expected, 9u);
+    TEST_ASSERT_EQUAL_INT8(9, plan.servoSourceS[8]);
 }
 
 static void test_unconfigured_port_releases_candidates(void)
 {
     outputCandidateInput_t input = makeInput();
     outputCandidatePlan_t plan;
-    static const uint8_t expected[] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+    static const uint8_t withClaimsExpected[] = {
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12,
+    };
+    static const uint8_t releasedExpected[] = {
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+    };
 
-    input.claims[7] = OUTPUT_CANDIDATE_CLAIM_UART_TX;
-    input.claims[8] = OUTPUT_CANDIDATE_CLAIM_UART_RX;
-    setSequentialServoRules(&input, 0u, 8u);
+    input.claims[10] = OUTPUT_CANDIDATE_CLAIM_UART_TX;
+    input.claims[11] = OUTPUT_CANDIDATE_CLAIM_UART_RX;
+    setSequentialServoRules(&input, 0u, 11u);
     TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
-    TEST_ASSERT_EQUAL_UINT8(9u, plan.outputs[7].sourceS);
+    assertSourceSequence(&plan, withClaimsExpected, 11u);
 
-    input.claims[7] = OUTPUT_CANDIDATE_CLAIM_FREE;
-    input.claims[8] = OUTPUT_CANDIDATE_CLAIM_FREE;
+    input.claims[10] = OUTPUT_CANDIDATE_CLAIM_FREE;
+    input.claims[11] = OUTPUT_CANDIDATE_CLAIM_FREE;
     TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
-    assertSourceSequence(&plan, expected, 8u);
+    assertSourceSequence(&plan, releasedExpected, 11u);
 }
 
-static void test_led_claims_control_s6_and_s7(void)
+static void test_led_claim_controls_s8(void)
 {
     outputCandidateInput_t input = makeInput();
     outputCandidatePlan_t plan;
-    static const uint8_t bothExpected[] = { 0, 1, 2, 3, 4, 7, 8, 9 };
-    static const uint8_t stripOnlyExpected[] = { 0, 1, 2, 3, 4, 6 };
-    static const uint8_t statusOnlyExpected[] = { 0, 1, 2, 3, 4, 5, 7, 8 };
+    static const uint8_t claimedExpected[] = {
+        0, 1, 2, 3, 4, 5, 6, 8, 9,
+    };
+    static const uint8_t releasedExpected[] = {
+        0, 1, 2, 3, 4, 5, 6, 7,
+    };
 
-    input.claims[5] = OUTPUT_CANDIDATE_CLAIM_LED_STRIP; /* S6 GPIO8 */
-    input.claims[6] = OUTPUT_CANDIDATE_CLAIM_STATUS_LED; /* S7 GPIO15 */
+    input.claims[7] = OUTPUT_CANDIDATE_CLAIM_LED_STRIP; /* S8 GPIO8 */
+    setSequentialServoRules(&input, 0u, 9u);
+    TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
+    assertSourceSequence(&plan, claimedExpected, 9u);
+
+    input.claims[7] = OUTPUT_CANDIDATE_CLAIM_FREE;
     setSequentialServoRules(&input, 0u, 8u);
     TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
-    assertSourceSequence(&plan, bothExpected, 8u);
-
-    input = makeInput();
-    input.claims[5] = OUTPUT_CANDIDATE_CLAIM_LED_STRIP;
-    setSequentialServoRules(&input, 0u, 6u);
-    TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
-    assertSourceSequence(&plan, stripOnlyExpected, 6u);
-
-    input.claims[5] = OUTPUT_CANDIDATE_CLAIM_FREE;
-    TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
-    assertSourceSequence(&plan, (const uint8_t[]){ 0, 1, 2, 3, 4, 5 }, 6u);
-
-    input = makeInput();
-    input.claims[6] = OUTPUT_CANDIDATE_CLAIM_STATUS_LED;
-    setSequentialServoRules(&input, 0u, 8u);
-    TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
-    assertSourceSequence(&plan, statusOnlyExpected, 8u);
+    assertSourceSequence(&plan, releasedExpected, 8u);
 }
 
 static void test_adc_claims_only_enabled_channels(void)
@@ -296,53 +301,54 @@ static void test_adc_claims_only_enabled_channels(void)
     outputCandidateInput_t input = makeInput();
     outputCandidatePlan_t plan;
     static const uint8_t vbatOnlyExpected[] = {
-        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12,
+        0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12,
     };
     static const uint8_t bothExpected[] = {
-        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13,
+        0, 1, 2, 3, 4, 7, 8, 9, 10, 11, 12, 13,
     };
 
-    input.claims[11] = OUTPUT_CANDIDATE_CLAIM_ADC; /* S12 VBAT */
+    input.claims[5] = OUTPUT_CANDIDATE_CLAIM_ADC; /* S6 VBAT GPIO0 */
     setSequentialServoRules(&input, 0u, 12u);
     TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
     assertSourceSequence(&plan, vbatOnlyExpected, 12u);
 
-    input.claims[12] = OUTPUT_CANDIDATE_CLAIM_ADC; /* S13 CURRENT */
+    input.claims[6] = OUTPUT_CANDIDATE_CLAIM_ADC; /* S7 CURRENT GPIO1 */
     TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
     assertSourceSequence(&plan, bothExpected, 12u);
 
-    input.claims[11] = OUTPUT_CANDIDATE_CLAIM_FREE;
-    input.claims[12] = OUTPUT_CANDIDATE_CLAIM_FREE;
+    input.claims[5] = OUTPUT_CANDIDATE_CLAIM_FREE;
+    input.claims[6] = OUTPUT_CANDIDATE_CLAIM_FREE;
     TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
     TEST_ASSERT_EQUAL_UINT8(11u, plan.outputs[11].sourceS);
 }
 
-static void test_non_i2c_claims_keep_s14_and_s15_free(void)
+static void test_plain_pwm_tail_remains_free_without_i2c_claims(void)
 {
     outputCandidateInput_t input = makeInput();
     outputCandidatePlan_t plan;
-    static const uint8_t expected[] = { 0, 1, 2, 3, 4, 13, 14 };
+    static const uint8_t expected[] = {
+        0, 1, 2, 3, 4, 12, 13,
+    };
 
-    input.claims[5] = OUTPUT_CANDIDATE_CLAIM_LED_STRIP;  /* S6 */
-    input.claims[6] = OUTPUT_CANDIDATE_CLAIM_STATUS_LED; /* S7 */
-    input.claims[7] = OUTPUT_CANDIDATE_CLAIM_UART_TX;    /* S8 */
-    input.claims[8] = OUTPUT_CANDIDATE_CLAIM_UART_RX;    /* S9 */
+    input.claims[5] = OUTPUT_CANDIDATE_CLAIM_ADC;        /* S6 */
+    input.claims[6] = OUTPUT_CANDIDATE_CLAIM_ADC;        /* S7 */
+    input.claims[7] = OUTPUT_CANDIDATE_CLAIM_LED_STRIP;  /* S8 */
+    input.claims[8] = OUTPUT_CANDIDATE_CLAIM_UART_TX;    /* S9 */
     input.claims[9] = OUTPUT_CANDIDATE_CLAIM_UART_RX;    /* S10 */
     input.claims[10] = OUTPUT_CANDIDATE_CLAIM_UART_TX;   /* S11 */
-    input.claims[11] = OUTPUT_CANDIDATE_CLAIM_ADC;       /* S12 */
-    input.claims[12] = OUTPUT_CANDIDATE_CLAIM_ADC;       /* S13 */
+    input.claims[11] = OUTPUT_CANDIDATE_CLAIM_UART_RX;   /* S12 */
     setSequentialServoRules(&input, 0u, 7u);
 
     TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
     assertSourceSequence(&plan, expected, 7u);
-    TEST_ASSERT_EQUAL_UINT8(13u, plan.outputs[5].sourceS);
-    TEST_ASSERT_EQUAL_UINT8(14u, plan.outputs[6].sourceS);
+    TEST_ASSERT_EQUAL_UINT8(12u, plan.outputs[5].sourceS);
+    TEST_ASSERT_EQUAL_UINT8(13u, plan.outputs[6].sourceS);
     TEST_ASSERT_EQUAL_INT8(2, plan.outputs[5].pin);
     TEST_ASSERT_EQUAL_INT8(3, plan.outputs[6].pin);
-    TEST_ASSERT_TRUE((s_fixtureCandidates[13].capabilities &
-                      OUTPUT_CANDIDATE_CAP_I2C) != 0u);
-    TEST_ASSERT_TRUE((s_fixtureCandidates[14].capabilities &
-                      OUTPUT_CANDIDATE_CAP_I2C) != 0u);
+    TEST_ASSERT_EQUAL_HEX16(OUTPUT_CANDIDATE_CAP_PWM,
+                            s_fixtureCandidates[12].capabilities);
+    TEST_ASSERT_EQUAL_HEX16(OUTPUT_CANDIDATE_CAP_PWM,
+                            s_fixtureCandidates[13].capabilities);
 }
 
 static void test_n5_working_example(void)
@@ -350,16 +356,16 @@ static void test_n5_working_example(void)
     outputCandidateInput_t input = makeInput();
     outputCandidatePlan_t plan;
     static const uint8_t expectedServoSourceS[] = {
-        1, 2, 3, 4, 6, 9, 10, 12, 13, 14,
+        1, 2, 3, 4, 6, 8, 9, 12, 13,
     };
     static const int8_t expectedServoPins[] = {
-        19, 18, 14, 9, 15, 4, 5, 1, 2, 3,
+        19, 18, 14, 9, 1, 5, 4, 2, 3,
     };
 
-    input.claims[5] = OUTPUT_CANDIDATE_CLAIM_LED_STRIP; /* S6 */
-    input.claims[7] = OUTPUT_CANDIDATE_CLAIM_UART_TX;   /* S8 */
-    input.claims[8] = OUTPUT_CANDIDATE_CLAIM_UART_RX;   /* S9 */
-    input.claims[11] = OUTPUT_CANDIDATE_CLAIM_ADC;      /* S12 VBAT */
+    input.claims[5] = OUTPUT_CANDIDATE_CLAIM_ADC;        /* S6 GPIO0 */
+    input.claims[7] = OUTPUT_CANDIDATE_CLAIM_LED_STRIP;  /* S8 GPIO8 */
+    input.claims[10] = OUTPUT_CANDIDATE_CLAIM_UART_TX;   /* S11 GPIO6 */
+    input.claims[11] = OUTPUT_CANDIDATE_CLAIM_UART_RX;   /* S12 GPIO7 */
     input.motorRequested = 1u;
     setSequentialServoRules(&input, 0u, 11u);
 
@@ -367,12 +373,12 @@ static void test_n5_working_example(void)
     TEST_ASSERT_TRUE(plan.frequencyValid);
     TEST_ASSERT_FALSE(plan.motorMissing);
     TEST_ASSERT_EQUAL_STRING("", plan.error);
-    TEST_ASSERT_EQUAL_UINT8(11u, plan.activeCount);
+    TEST_ASSERT_EQUAL_UINT8(10u, plan.activeCount);
     TEST_ASSERT_EQUAL_UINT8(1u, plan.motorRequested);
     TEST_ASSERT_EQUAL_UINT8(1u, plan.motorAssigned);
     TEST_ASSERT_EQUAL_UINT8(11u, plan.servoRequested);
-    TEST_ASSERT_EQUAL_UINT8(10u, plan.servoAssigned);
-    TEST_ASSERT_EQUAL_UINT8(1u, plan.unassignedServoCount);
+    TEST_ASSERT_EQUAL_UINT8(9u, plan.servoAssigned);
+    TEST_ASSERT_EQUAL_UINT8(2u, plan.unassignedServoCount);
 
     TEST_ASSERT_EQUAL_UINT8(0u, plan.outputs[0].sourceS);
     TEST_ASSERT_EQUAL_INT8(20, plan.outputs[0].pin);
@@ -383,7 +389,7 @@ static void test_n5_working_example(void)
     TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_NO_TARGET_CHANNEL,
                             plan.outputs[0].targetChannel);
 
-    for (uint8_t i = 0; i < 10u; ++i) {
+    for (uint8_t i = 0; i < 9u; ++i) {
         const outputCandidateOutput_t *output = &plan.outputs[i + 1u];
 
         TEST_ASSERT_EQUAL_UINT8(expectedServoSourceS[i], output->sourceS);
@@ -396,6 +402,8 @@ static void test_n5_working_example(void)
         TEST_ASSERT_EQUAL_INT8((int8_t)expectedServoSourceS[i],
                                plan.servoSourceS[i]);
     }
+    TEST_ASSERT_EQUAL_INT8(OUTPUT_CANDIDATE_SOURCE_NONE,
+                           plan.servoSourceS[9]);
     TEST_ASSERT_EQUAL_INT8(OUTPUT_CANDIDATE_SOURCE_NONE,
                            plan.servoSourceS[10]);
 }
@@ -470,7 +478,7 @@ static void test_motor_missing_reports_error_without_reuse(void)
     }
 
     input = makeInput();
-    for (uint8_t i = 0; i < 14u; ++i) {
+    for (uint8_t i = 0; i < TEST_CANDIDATE_COUNT - 1u; ++i) {
         input.claims[i] = OUTPUT_CANDIDATE_CLAIM_ADC;
     }
     input.motorRequested = 2u;
@@ -479,7 +487,7 @@ static void test_motor_missing_reports_error_without_reuse(void)
     TEST_ASSERT_EQUAL_UINT8(2u, plan.motorRequested);
     TEST_ASSERT_EQUAL_UINT8(1u, plan.motorAssigned);
     TEST_ASSERT_EQUAL_UINT8(1u, plan.activeCount);
-    TEST_ASSERT_EQUAL_UINT8(14u, plan.outputs[0].sourceS);
+    TEST_ASSERT_EQUAL_UINT8(13u, plan.outputs[0].sourceS);
     TEST_ASSERT_EQUAL_INT8(3, plan.outputs[0].pin);
 }
 
@@ -674,16 +682,16 @@ static void test_frequency_rejects_active_count_over_twelve(void)
 int main(void)
 {
     UNITY_BEGIN();
-    RUN_TEST(test_candidate_table_fixture_s1_to_s15);
+    RUN_TEST(test_candidate_table_fixture_s1_to_s14);
     RUN_TEST(test_candidate_table_capacity_sixteen_and_overflow);
     RUN_TEST(test_uart_duplex_claims_both_directions);
     RUN_TEST(test_uart_half_duplex_claims_both_directions);
     RUN_TEST(test_uart_simplex_rx_claims_only_rx);
     RUN_TEST(test_uart_simplex_tx_claims_only_tx);
     RUN_TEST(test_unconfigured_port_releases_candidates);
-    RUN_TEST(test_led_claims_control_s6_and_s7);
+    RUN_TEST(test_led_claim_controls_s8);
     RUN_TEST(test_adc_claims_only_enabled_channels);
-    RUN_TEST(test_non_i2c_claims_keep_s14_and_s15_free);
+    RUN_TEST(test_plain_pwm_tail_remains_free_without_i2c_claims);
     RUN_TEST(test_n5_working_example);
     RUN_TEST(test_twelve_channel_cap_and_unassigned_servos);
     RUN_TEST(test_motor_missing_reports_error_without_reuse);
