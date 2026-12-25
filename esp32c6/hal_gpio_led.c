@@ -53,3 +53,13 @@ void halGpioLedWrite(bool on)
     }
     (void)gpio_set_level((gpio_num_t)s_pin, on ? 1 : 0);
 }
+
+void halGpioLedDeinit(void)
+{
+    if (s_pin >= 0) {
+        (void)gpio_set_level((gpio_num_t)s_pin, 0);
+        (void)gpio_reset_pin((gpio_num_t)s_pin);
+    }
+    s_pin = -1;
+    s_ready = false;
+}

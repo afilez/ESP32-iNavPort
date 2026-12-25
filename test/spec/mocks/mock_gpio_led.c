@@ -6,6 +6,7 @@ static bool s_initResult;
 static bool s_writesAccepted;
 static int s_initCalls;
 static int s_initPin;
+static int s_deinitCalls;
 static int s_writeCalls;
 static bool s_level;
 
@@ -15,6 +16,7 @@ void mockGpioLedReset(void)
     s_writesAccepted = true;
     s_initCalls = 0;
     s_initPin = MOCK_GPIO_LED_PIN_NONE;
+    s_deinitCalls = 0;
     s_writeCalls = 0;
     s_level = false;
 }
@@ -37,6 +39,11 @@ int mockGpioLedInitCalls(void)
 int mockGpioLedInitPin(void)
 {
     return s_initPin;
+}
+
+int mockGpioLedDeinitCalls(void)
+{
+    return s_deinitCalls;
 }
 
 int mockGpioLedWriteCalls(void)
@@ -62,4 +69,9 @@ void halGpioLedWrite(bool on)
     if (s_writesAccepted) {
         s_level = on;
     }
+}
+
+void halGpioLedDeinit(void)
+{
+    s_deinitCalls++;
 }

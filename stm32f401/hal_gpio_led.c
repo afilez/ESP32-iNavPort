@@ -19,3 +19,7 @@ void halGpioLedWrite(bool on)
 {
     (void)on;
 }
+
+void halGpioLedDeinit(void)
+{
+}

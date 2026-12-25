@@ -12,6 +12,10 @@
 #define FEATURE_MASK_PARAM "feature_mask"
 #define FEATURE_LED_PARAM  "feature_led_strip"
 
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+extern bool ledConfigSetFeatureEnabled(bool enabled) __attribute__((weak));
+#endif
+
 static uint32_t s_featureMask;
 static bool s_featureBound;
 static uint32_t s_featureGeneration;
@@ -104,6 +108,33 @@ uint32_t featureMask(void)
 
 bool featureApplyMask(uint32_t mask)
 {
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    int32_t led = 0;
+    bool haveLed = paramGet(FEATURE_LED_PARAM, &led);
+    bool desired = (mask & FEATURE_LED_STRIP) != 0;
+    bool current = led != 0;
+
+    if (haveLed && desired != current) {
+        bool ok = ledConfigSetFeatureEnabled != NULL
+                      ? ledConfigSetFeatureEnabled(desired)
+                      : paramSet(FEATURE_LED_PARAM, desired ? 1 : 0, NULL);
+
+        if (!ok) {
+            return false;
+        }
+    }
+    if (!writeMask(mask)) {
+        if (haveLed && desired != current) {
+            bool ok = ledConfigSetFeatureEnabled != NULL
+                          ? ledConfigSetFeatureEnabled(current)
+                          : paramSet(FEATURE_LED_PARAM, current ? 1 : 0, NULL);
+
+            (void)ok;
+        }
+        return false;
+    }
+    return true;
+#else
     bool ok = writeMask(mask);
     int32_t led = 0;
 
@@ -112,4 +143,5 @@ bool featureApplyMask(uint32_t mask)
                       NULL) && ok;
     }
     return ok;
+#endif
 }

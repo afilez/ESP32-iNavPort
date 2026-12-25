@@ -15,5 +15,6 @@ void mockGpioLedSetWritesAccepted(bool accepted);
 
 int mockGpioLedInitCalls(void);
 int mockGpioLedInitPin(void);
+int mockGpioLedDeinitCalls(void);
 int mockGpioLedWriteCalls(void);
 bool mockGpioLedLevel(void);

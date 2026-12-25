@@ -2,6 +2,27 @@
 
 #include "hal_gpio_led.h"
 
+#if defined(ESP_PLATFORM) || defined(CONFIG_TARGET_FC_C6_GY87) ||          \
+    defined(CONFIG_TARGET_FC_S3_GY87) || defined(CONFIG_TARGET_FC_C6_NOGYRO)
+#include "target_config.h"
+#endif
+
+#if defined(TARGET_OUTPUT_MODEL_CANDIDATE_S) && TARGET_OUTPUT_MODEL_CANDIDATE_S
+#include "config/param.h"
+#include "pwm/output_candidate.h"
+
+#ifndef TARGET_FEATURE_STATUS_LED_DEFAULT
+#define TARGET_FEATURE_STATUS_LED_DEFAULT 1
+#endif
+
+extern bool outputModelRefresh(void) __attribute__((weak));
+extern bool outputModelCandidatePinClaimedBy(int8_t pin, uint8_t claim)
+    __attribute__((weak));
+extern bool rcOutputIsArmed(void) __attribute__((weak));
+extern bool rcOutputReconfigurePwm(void) __attribute__((weak));
+extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
+#endif
+
 #define STATUS_LED_BOOT_MS          200u
 #define STATUS_LED_BLINK_HALF_MS    100u
 #define STATUS_LED_SLOW_HALF_MS     500u
@@ -73,6 +94,125 @@ bool statusLedInit(int8_t pin)
     s_initialized = true;
     return true;
 }
+
+void statusLedDeinit(void)
+{
+    halGpioLedDeinit();
+    s_initialized = false;
+    s_levelValid = false;
+    s_patternValid = false;
+    s_pin = -1;
+}
+
+#if defined(TARGET_OUTPUT_MODEL_CANDIDATE_S) && TARGET_OUTPUT_MODEL_CANDIDATE_S
+static bool candidateFeatureRequested(void)
+{
+    int32_t value = 0;
+
+    if (paramGet("feature_status_led", &value)) {
+        return value != 0;
+    }
+    return TARGET_FEATURE_STATUS_LED_DEFAULT != 0;
+}
+
+static bool candidateArmed(void)
+{
+    return rcOutputIsArmed != NULL && rcOutputIsArmed();
+}
+
+static void candidateLog(const char *text)
+{
+    if (fcLogPrintf != NULL) {
+        fcLogPrintf("%s\n", text);
+    }
+}
+
+bool statusLedApplyCandidateFeature(void)
+{
+    if (!candidateFeatureRequested()) {
+        if (s_initialized || s_pin >= 0) {
+            if (candidateArmed()) {
+                return false;
+            }
+            statusLedDeinit();
+            if (outputModelRefresh == NULL || !outputModelRefresh()) {
+                candidateLog("status LED release: candidate plan invalid");
+                return false;
+            }
+            if (rcOutputReconfigurePwm != NULL) {
+                (void)rcOutputReconfigurePwm();
+            }
+        }
+        statusLedSetEnabled(false);
+        return true;
+    }
+
+    if (s_initialized) {
+        return true;
+    }
+    if (candidateArmed()) {
+        return false;
+    }
+    if (outputModelRefresh == NULL || !outputModelRefresh() ||
+        outputModelCandidatePinClaimedBy == NULL ||
+        !outputModelCandidatePinClaimedBy(
+            TARGET_STATUS_LED_GPIO,
+            OUTPUT_CANDIDATE_CLAIM_STATUS_LED)) {
+        candidateLog("status LED init refused: GPIO15 unavailable");
+        statusLedSetEnabled(false);
+        return false;
+    }
+    if (rcOutputReconfigurePwm != NULL) {
+        (void)rcOutputReconfigurePwm();
+    }
+    if (!statusLedInit(TARGET_STATUS_LED_GPIO)) {
+        statusLedDeinit();
+        candidateLog("status LED init failed");
+        return false;
+    }
+    return true;
+}
+
+bool statusLedSetFeatureEnabled(bool enabled)
+{
+    bool current = candidateFeatureRequested();
+
+    if (current == enabled) {
+        return statusLedApplyCandidateFeature();
+    }
+    if (candidateArmed()) {
+        return false;
+    }
+    if (!paramSet("feature_status_led", enabled ? 1 : 0, NULL)) {
+        return false;
+    }
+    if (enabled) {
+        int32_t ledEnable = 0;
+
+        if (paramGet("led_enable", &ledEnable)) {
+            statusLedSetEnabled(ledEnable != 0);
+        }
+    }
+    if (statusLedApplyCandidateFeature()) {
+        return true;
+    }
+    (void)paramSet("feature_status_led", current ? 1 : 0, NULL);
+    if (outputModelRefresh != NULL) {
+        (void)outputModelRefresh();
+    }
+    if (current) {
+        int32_t ledEnable = 0;
+
+        if (paramGet("led_enable", &ledEnable)) {
+            statusLedSetEnabled(ledEnable != 0);
+        }
+        (void)statusLedApplyCandidateFeature();
+    } else {
+        statusLedSetEnabled(false);
+    }
+    return false;
+}
+#endif
 
 void statusLedSetState(statusLedState_t state)
 {

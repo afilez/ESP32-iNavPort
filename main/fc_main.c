@@ -281,6 +281,12 @@ static void fcStatusLedInit(void)
         }
         statusLedSetBrightness((uint8_t)value);
     }
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    if (!statusLedApplyCandidateFeature()) {
+        FC_LOG_ERROR("Status LED init failed\n");
+        return;
+    }
+#else
 #if defined(TARGET_STATUS_LED_GPIO)
     if (!statusLedInit(TARGET_STATUS_LED_GPIO)) {
 #else
@@ -289,6 +295,7 @@ static void fcStatusLedInit(void)
         FC_LOG_ERROR("Status LED init failed\n");
         return;
     }
+#endif
     statusLedSetState(STATUS_LED_BOOT);
     statusLedTick(platformMillis());
 }

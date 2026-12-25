@@ -17,3 +17,7 @@ bool halGpioLedInit(int8_t pin);
 
 /* Drive the configured output. No-op when init has not succeeded. */
 void halGpioLedWrite(bool on);
+
+/* Release the configured output and reset the pin so PWM can claim it.
+ * Safe to call repeatedly and when init never succeeded. */
+void halGpioLedDeinit(void);

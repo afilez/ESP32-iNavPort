@@ -43,7 +43,11 @@ static const outputCandidateTable_t s_candidateTable = {
     TARGET_OUTPUT_CANDIDATE_COUNT,
 };
 
+#define OUTPUT_MODEL_PIN_UNKNOWN 0xFFu
+
 static outputCandidatePlan_t s_plan;
+static uint8_t s_claims[OUTPUT_CANDIDATE_CAPACITY];
+static uint8_t s_claimConflicts[OUTPUT_CANDIDATE_CAPACITY];
 
 static bool fail(char *error, size_t errorLen, const char *text)
 {
@@ -81,9 +85,18 @@ static int8_t candidateIndexForPin(int pin)
 static void claimPin(outputCandidateInput_t *input, int pin, uint8_t claim)
 {
     int8_t index = candidateIndexForPin(pin);
+    uint8_t idx;
 
-    if (index >= 0 && (uint8_t)index < OUTPUT_CANDIDATE_CAPACITY) {
-        input->claims[(uint8_t)index] = claim;
+    if (index < 0 || (uint8_t)index >= TARGET_OUTPUT_CANDIDATE_COUNT ||
+        (uint8_t)index >= OUTPUT_CANDIDATE_CAPACITY) {
+        return;
+    }
+    idx = (uint8_t)index;
+    if (input->claims[idx] == OUTPUT_CANDIDATE_CLAIM_FREE) {
+        input->claims[idx] = claim;
+        s_claims[idx] = claim;
+    } else if (input->claims[idx] != claim) {
+        s_claimConflicts[idx] = 1u;
     }
 }
 
@@ -317,6 +330,8 @@ bool outputModelResolve(outputCandidatePlan_t *out)
     if (out == NULL) {
         return false;
     }
+    memset(s_claims, 0, sizeof(s_claims));
+    memset(s_claimConflicts, 0, sizeof(s_claimConflicts));
     if (!buildInput(&input, error, sizeof(error))) {
         clearPlan(out, error);
         return false;
@@ -370,6 +385,63 @@ uint8_t outputModelActiveDomain(uint8_t hardwareChannel)
         return OUTPUT_DOMAIN_SERVO;
     }
     return s_plan.outputs[hardwareChannel].domain;
+}
+
+uint8_t outputModelCandidatePinClaim(int8_t pin)
+{
+    int8_t index = candidateIndexForPin(pin);
+    uint8_t idx;
+
+    if (index < 0 || (uint8_t)index >= TARGET_OUTPUT_CANDIDATE_COUNT) {
+        return OUTPUT_MODEL_PIN_UNKNOWN;
+    }
+    idx = (uint8_t)index;
+    if (s_claimConflicts[idx] != 0u) {
+        return OUTPUT_MODEL_PIN_UNKNOWN;
+    }
+    return s_claims[idx];
+}
+
+bool outputModelCandidatePinClaimedBy(int8_t pin, uint8_t claim)
+{
+    int8_t index = candidateIndexForPin(pin);
+    uint16_t capability = 0u;
+    uint8_t idx;
+
+    if (index < 0 || (uint8_t)index >= TARGET_OUTPUT_CANDIDATE_COUNT) {
+        return false;
+    }
+    idx = (uint8_t)index;
+    if (claim == OUTPUT_CANDIDATE_CLAIM_LED_STRIP) {
+        capability = OUTPUT_CANDIDATE_CAP_LED_STRIP;
+    } else if (claim == OUTPUT_CANDIDATE_CLAIM_STATUS_LED) {
+        capability = OUTPUT_CANDIDATE_CAP_STATUS_LED;
+    }
+    if (capability != 0u &&
+        (s_candidates[idx].capabilities & capability) == 0u) {
+        return false;
+    }
+    return outputModelCandidatePinClaim(pin) == claim;
+}
+
+bool outputModelCandidatePinFree(int8_t pin)
+{
+    return outputModelCandidatePinClaim(pin) == OUTPUT_CANDIDATE_CLAIM_FREE;
+}
+
+bool outputModelCandidatePinActive(int8_t pin)
+{
+    uint8_t count = s_plan.activeCount;
+
+    if (count > OUTPUT_CANDIDATE_MAX_ACTIVE) {
+        count = OUTPUT_CANDIDATE_MAX_ACTIVE;
+    }
+    for (uint8_t i = 0u; i < count; ++i) {
+        if (s_plan.outputs[i].pin == pin) {
+            return true;
+        }
+    }
+    return false;
 }
 
 #else

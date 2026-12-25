@@ -39,6 +39,14 @@ typedef enum {
  * written here; the first statusLedTick() drives it. */
 bool statusLedInit(int8_t pin);
 
+/* Release the GPIO backend and clear the initialised/write state so ticks are
+ * a no-op until the next successful init. Safe to call repeatedly. */
+void statusLedDeinit(void);
+
+/* Candidate output-model feature gate for the status LED resource. */
+bool statusLedApplyCandidateFeature(void);
+bool statusLedSetFeatureEnabled(bool enabled);
+
 /* Select the pattern. Out-of-range values are ignored. */
 void statusLedSetState(statusLedState_t state);
 

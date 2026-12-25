@@ -7,6 +7,7 @@
 
 #include "console.h"
 
+#include "target_config.h"
 #include "config/feature_map.h"
 #include "config/param.h"
 #include "config/pg.h"
@@ -76,6 +77,9 @@ extern void failsafeOnRxResume(void) __attribute__((weak));
 extern uint32_t autotuneUpdateCount(uint8_t axis) __attribute__((weak));
 /* Host console targets do not link fc_main.c. */
 extern uint32_t fcControlLateTicks(void) __attribute__((weak));
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+extern bool statusLedSetFeatureEnabled(bool enabled) __attribute__((weak));
+#endif
 
 /* Host console targets may compile this file without nav/safehome.c. */
 extern void safehomeReset(void) __attribute__((weak));
@@ -2699,6 +2703,12 @@ static bool featureNameSet(const featureNameDef_t *feature, bool enabled)
     uint32_t mask;
 
     if (feature->param != NULL) {
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+        if (strcmp(feature->param, "feature_status_led") == 0 &&
+            statusLedSetFeatureEnabled != NULL) {
+            return statusLedSetFeatureEnabled(enabled);
+        }
+#endif
         return paramSet(feature->param, enabled ? 1 : 0, NULL);
     }
     mask = featureMask();

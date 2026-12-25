@@ -22,7 +22,17 @@ extern bool ledStripReady(void) __attribute__((weak));
 extern bool ledStripWrite(void) __attribute__((weak));
 extern bool ledStripSetPixel(uint16_t index, uint8_t r, uint8_t g, uint8_t b)
     __attribute__((weak));
+extern void ledStripDeinit(void) __attribute__((weak));
 extern bool rcOutputIsArmed(void) __attribute__((weak));
+extern bool rcOutputReconfigurePwm(void) __attribute__((weak));
+extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
+
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+#include "pwm/output_candidate.h"
+extern bool outputModelRefresh(void) __attribute__((weak));
+extern bool outputModelCandidatePinClaimedBy(int8_t pin, uint8_t claim)
+    __attribute__((weak));
+#endif
 /*
  * Reduced host targets (test_led_strip) do not link param.c and provide their
  * own parameter stubs.  The firmware links param.c and resolves paramBind.
@@ -119,10 +129,104 @@ static bool stripIsArmed(void)
     return rcOutputIsArmed != NULL && rcOutputIsArmed();
 }
 
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+static bool candidateStripReady(void)
+{
+    return ledStripReady != NULL && ledStripReady();
+}
+
+static void candidateStripLog(const char *text)
+{
+    if (fcLogPrintf != NULL) {
+        fcLogPrintf("%s\n", text);
+    }
+}
+
+static void candidateStripRollbackFeature(void)
+{
+    (void)paramSet(LED_CONFIG_FEATURE_PARAM, 0, NULL);
+    s_featureLedStrip = 0u;
+    if (outputModelRefresh != NULL) {
+        (void)outputModelRefresh();
+    }
+    if (!stripIsArmed() && rcOutputReconfigurePwm != NULL) {
+        (void)rcOutputReconfigurePwm();
+    }
+}
+
+static bool candidateLedStripApply(uint16_t length)
+{
+    bool enabled = ledConfigFeatureEnabled();
+    bool armed = stripIsArmed();
+    bool ready = candidateStripReady();
+
+    if (!enabled) {
+        if (ready) {
+            if (armed) {
+                return false;
+            }
+            if (ledStripDeinit != NULL) {
+                ledStripDeinit();
+            }
+        }
+        if (outputModelRefresh == NULL || !outputModelRefresh()) {
+            candidateStripLog("led strip release: candidate plan invalid");
+            return false;
+        }
+        if (!armed && rcOutputReconfigurePwm != NULL) {
+            (void)rcOutputReconfigurePwm();
+        }
+        return true;
+    }
+
+    if (ready && ledStripLength != NULL && ledStripLength() == length) {
+        return true;
+    }
+    if (armed) {
+        return false;
+    }
+    if (outputModelRefresh == NULL || !outputModelRefresh() || s_stripPin < 0 ||
+        outputModelCandidatePinClaimedBy == NULL ||
+        !outputModelCandidatePinClaimedBy(
+            s_stripPin, OUTPUT_CANDIDATE_CLAIM_LED_STRIP)) {
+        candidateStripLog("led strip init refused: GPIO8 unavailable");
+        candidateStripRollbackFeature();
+        return false;
+    }
+    if (rcOutputReconfigurePwm != NULL) {
+        (void)rcOutputReconfigurePwm();
+    }
+    if (ledStripInit == NULL || ledStripLength == NULL ||
+        !ledStripInit((uint8_t)s_stripPin, length)) {
+        candidateStripLog("led strip init failed");
+        candidateStripRollbackFeature();
+        return false;
+    }
+    return true;
+}
+#endif
+
 bool ledConfigApplyStrip(void)
 {
     static bool s_logged;
     uint16_t length = ledConfigStripLength();
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    bool ok;
+
+    ledConfigBindParams();
+    (void)paramSet("ledstrip_length", (int32_t)length, NULL);
+    if (!s_logged) {
+        s_logged = true;
+        printf("led: apply len=%u feat=%d pin=%d armed=%d ready=%d initfn=%d lenfn=%d\n",
+               (unsigned)length, (int)ledConfigFeatureEnabled(),
+               (int)s_stripPin, (int)stripIsArmed(),
+               (int)candidateStripReady(), (int)(ledStripInit != NULL),
+               (int)(ledStripLength != NULL));
+    }
+    ok = candidateLedStripApply(length);
+    printf("led: strip apply -> %d\n", ok ? 1 : 0);
+    return ok;
+#else
     bool ok;
 
     ledConfigBindParams();
@@ -149,16 +253,47 @@ bool ledConfigApplyStrip(void)
     ok = ledStripInit((uint8_t)s_stripPin, length);
     printf("led: strip init -> %d\n", ok ? 1 : 0);
     return ok;
+#endif
 }
 
 bool ledConfigSetFeatureEnabled(bool enabled)
 {
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    bool current = s_featureLedStrip != 0u;
+
+    if (current == enabled) {
+        return ledConfigApplyStrip();
+    }
+    if (stripIsArmed()) {
+        return false;
+    }
+    if (!paramSet(LED_CONFIG_FEATURE_PARAM, enabled ? 1 : 0, NULL)) {
+        return false;
+    }
+    s_featureLedStrip = enabled ? 1u : 0u;
+    if (ledConfigApplyStrip()) {
+        return true;
+    }
+    if (!enabled && current) {
+        (void)paramSet(LED_CONFIG_FEATURE_PARAM, 1, NULL);
+        s_featureLedStrip = 1u;
+        if (outputModelRefresh != NULL) {
+            (void)outputModelRefresh();
+        }
+        if (!stripIsArmed() && rcOutputReconfigurePwm != NULL) {
+            (void)rcOutputReconfigurePwm();
+        }
+        (void)candidateLedStripApply(ledConfigStripLength());
+    }
+    return false;
+#else
     if (!paramSet(LED_CONFIG_FEATURE_PARAM, enabled ? 1 : 0, NULL)) {
         return false;
     }
     /* Keep the live mirror in step even when paramSet is a test stub. */
     s_featureLedStrip = enabled ? 1u : 0u;
     return enabled ? ledConfigApplyStrip() : true;
+#endif
 }
 
 bool ledConfigVisualBeeper(void)
