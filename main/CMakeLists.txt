@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 # Use CMAKE_SOURCE_DIR to locate platform-specific sources at project root level
-if(CONFIG_TARGET_FC_C6_GY87)
+if(CONFIG_TARGET_FC_C6_GY87 OR CONFIG_TARGET_FC_C6_NOGYRO)
     file(GLOB_RECURSE PLATFORM_SOURCES "${CMAKE_SOURCE_DIR}/esp32c6/*.c")
     list(FILTER PLATFORM_SOURCES EXCLUDE REGEX "/lp_core/")
     set(PLATFORM_INCLUDE_DIRS "${CMAKE_SOURCE_DIR}/esp32c6")
@@ -13,7 +13,7 @@ elseif(NOT DEFINED CONFIG_IDF_TARGET)
     # Component-requirements pass: sdkconfig is not loaded yet, so no TARGET
     # can be resolved and no sources are compiled in this pass.
 else()
-    message(FATAL_ERROR "No TARGET selected: choose CONFIG_TARGET_FC_C6_GY87 or CONFIG_TARGET_FC_S3_GY87 in the TARGET_INSTANCE Kconfig choice")
+    message(FATAL_ERROR "No TARGET selected: choose CONFIG_TARGET_FC_C6_GY87, CONFIG_TARGET_FC_S3_GY87 or CONFIG_TARGET_FC_C6_NOGYRO in the TARGET_INSTANCE Kconfig choice")
 endif()
 
 # FC_C6_GY87 binds the LP UART, so it needs the LP UART driver as soon as UART
@@ -149,6 +149,7 @@ idf_component_register(
         "bridge/ibus_telemetry.c"
         "pwm/output_slot.c"
         "pwm/output_candidate.c"
+        "pwm/output_model.c"
         "pwm/pwm_output.c"
         "rc/rc_output.c"
         "rc/failsafe.c"
@@ -174,7 +175,7 @@ if(CONFIG_ULP_COPROC_ENABLED AND CONFIG_ULP_COPROC_TYPE_LP_CORE)
     ulp_embed_binary(${ulp_app_name} "${ulp_lp_core_sources}" "${ulp_exp_dep_srcs}")
 endif()
 
-if(CONFIG_TARGET_FC_C6_GY87 OR CONFIG_TARGET_FC_S3_GY87)
+if(CONFIG_TARGET_FC_C6_GY87 OR CONFIG_TARGET_FC_S3_GY87 OR CONFIG_TARGET_FC_C6_NOGYRO)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE USE_AUTOTUNE_FIXED_WING=1)
 endif()
 

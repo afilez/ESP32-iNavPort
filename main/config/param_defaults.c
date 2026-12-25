@@ -51,6 +51,33 @@
 #ifndef TARGET_CURRENT_METER_TYPE_DEFAULT
 #define TARGET_CURRENT_METER_TYPE_DEFAULT 0
 #endif
+#ifndef TARGET_ACC_HARDWARE_DEFAULT
+#define TARGET_ACC_HARDWARE_DEFAULT 1
+#endif
+#ifndef TARGET_BARO_HARDWARE_DEFAULT
+#define TARGET_BARO_HARDWARE_DEFAULT 1
+#endif
+#ifndef TARGET_MAG_HARDWARE_DEFAULT
+#define TARGET_MAG_HARDWARE_DEFAULT 1
+#endif
+#ifndef TARGET_PITOT_HARDWARE_DEFAULT
+#define TARGET_PITOT_HARDWARE_DEFAULT 6
+#endif
+#ifndef TARGET_RANGEFINDER_HARDWARE_DEFAULT
+#define TARGET_RANGEFINDER_HARDWARE_DEFAULT 0
+#endif
+#ifndef TARGET_OPFLOW_HARDWARE_DEFAULT
+#define TARGET_OPFLOW_HARDWARE_DEFAULT 0
+#endif
+#ifndef TARGET_FEATURE_LED_STRIP_DEFAULT
+#define TARGET_FEATURE_LED_STRIP_DEFAULT 1
+#endif
+#ifndef TARGET_FEATURE_STATUS_LED_DEFAULT
+#define TARGET_FEATURE_STATUS_LED_DEFAULT 1
+#endif
+#ifndef TARGET_FEATURE_MASK_DEFAULT
+#define TARGET_FEATURE_MASK_DEFAULT FEATURE_LOCAL_DEFAULT
+#endif
 
 #define MODE_CONDITION(n, boxValue, auxValue, startValue, endValue) \
     { "mode_activation_" #n "_box",   PARAM_DEF_U8, (boxValue),   0, 255, "-" }, \
@@ -215,12 +242,12 @@ const paramDefault_t g_paramDefaults[] = {
      * previous table stays a prefix of the stored blob and paramVersion()
      * stays 9.
      */
-    { "acc_hardware",         PARAM_DEF_U8, 1, 0, 255, "-" },
-    { "baro_hardware",        PARAM_DEF_U8, 1, 0, 255, "-" },
-    { "mag_hardware",         PARAM_DEF_U8, 1, 0, 255, "-" },
-    { "pitot_hardware",       PARAM_DEF_U8, 6, 0, 255, "-" },
-    { "rangefinder_hardware", PARAM_DEF_U8, 0, 0, 255, "-" },
-    { "opflow_hardware",      PARAM_DEF_U8, 0, 0, 255, "-" },
+    { "acc_hardware",         PARAM_DEF_U8, TARGET_ACC_HARDWARE_DEFAULT, 0, 255, "-" },
+    { "baro_hardware",        PARAM_DEF_U8, TARGET_BARO_HARDWARE_DEFAULT, 0, 255, "-" },
+    { "mag_hardware",         PARAM_DEF_U8, TARGET_MAG_HARDWARE_DEFAULT, 0, 255, "-" },
+    { "pitot_hardware",       PARAM_DEF_U8, TARGET_PITOT_HARDWARE_DEFAULT, 0, 255, "-" },
+    { "rangefinder_hardware", PARAM_DEF_U8, TARGET_RANGEFINDER_HARDWARE_DEFAULT, 0, 255, "-" },
+    { "opflow_hardware",      PARAM_DEF_U8, TARGET_OPFLOW_HARDWARE_DEFAULT, 0, 255, "-" },
     { "i2c_speed",            PARAM_DEF_U8, 0, 0, 3,   "-" },
     /*
      * Receiver-page configuration (r60).  rssi_channel mirrors iNav's
@@ -278,7 +305,7 @@ const paramDefault_t g_paramDefaults[] = {
      * its original position; the other two scalars remain guarded.
      */
 #endif
-    { "feature_led_strip",      PARAM_DEF_U8,  1,   0,   1,   "-" },
+    { "feature_led_strip",      PARAM_DEF_U8,  TARGET_FEATURE_LED_STRIP_DEFAULT,   0,   1,   "-" },
 #ifndef PARAM_DEFAULTS_NO_MIXER
     { "ledstrip_length",        PARAM_DEF_U8,  1,   1,   128, "-" },
     { "ledstrip_visual_beeper", PARAM_DEF_U8,  0,   0,   1,   "-" },
@@ -332,7 +359,7 @@ const paramDefault_t g_paramDefaults[] = {
      */
 #endif
     { "feature_beeper",     PARAM_DEF_U8, 0,   0, 1,   "-" },
-    { "feature_status_led", PARAM_DEF_U8, 1,   0, 1,   "-" },
+    { "feature_status_led", PARAM_DEF_U8, TARGET_FEATURE_STATUS_LED_DEFAULT,   0, 1,   "-" },
 #ifndef PARAM_DEFAULTS_NO_MIXER
     { "beeper_pin",         PARAM_DEF_U8, 255, 0, 255, "-" },
     /*
@@ -439,7 +466,7 @@ const paramDefault_t g_paramDefaults[] = {
      * same-named setting; the level gain lives in mc_p_level/fw_p_level. */
     { "angle_kp",            PARAM_DEF_Q16, 262144, 0,   INT32_MAX, "-" },
     /* iNav PG_FEATURE_CONFIG enabledFeatures, one runtime bitfield. */
-    { "feature_mask",        PARAM_DEF_U32, FEATURE_LOCAL_DEFAULT, 0,
+    { "feature_mask",        PARAM_DEF_U32, TARGET_FEATURE_MASK_DEFAULT, 0,
       INT32_MAX, "-" },
     /*
      * iNav 8.0 PG_RC_CONTROLS_CONFIG and PG_RX_CONFIG (settings.yaml:1943-1953,

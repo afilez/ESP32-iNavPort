@@ -27,6 +27,8 @@
 #define UART_BUF_IBUS_SIZE 64
 /* GNSS: NMEA sentences are up to 82 bytes; UBX frames can be longer. */
 #define UART_BUF_GNSS_SIZE 256
+/* SBUS frame is 25 bytes; keep a generous RX buffer for the receiver port. */
+#define UART_BUF_SBUS_SIZE 256
 
 /*
  * Virtual UART ports: 0 = first UART, 1 = second UART, 2 = target third UART

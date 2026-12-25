@@ -11,6 +11,13 @@
 #include "pwm/output_slot.h"
 #include "target_config.h"
 
+#ifndef TARGET_FEATURE_LED_STRIP_DEFAULT
+#define TARGET_FEATURE_LED_STRIP_DEFAULT 1
+#endif
+#ifndef TARGET_FEATURE_STATUS_LED_DEFAULT
+#define TARGET_FEATURE_STATUS_LED_DEFAULT 1
+#endif
+
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -621,7 +628,8 @@ bool pinPlanBuild(const serialConfig_t *cfg, pinPlanRequest_t *requests,
     }
 
 #if defined(TARGET_STATUS_LED_GPIO)
-    if (paramFeature("feature_status_led", true) &&
+    if (paramFeature("feature_status_led",
+                     TARGET_FEATURE_STATUS_LED_DEFAULT != 0) &&
         !addRequest(requests, maxRequests, outCount, TARGET_STATUS_LED_GPIO,
                     PIN_OWNER_STATUS_LED, 0u, PIN_PRIORITY_STATUS_LED, false,
                     true, err, errLen)) {
@@ -630,7 +638,8 @@ bool pinPlanBuild(const serialConfig_t *cfg, pinPlanRequest_t *requests,
 #endif
 
 #if defined(TARGET_LED_STRIP_GPIO)
-    if (paramFeature("feature_led_strip", true) &&
+    if (paramFeature("feature_led_strip",
+                     TARGET_FEATURE_LED_STRIP_DEFAULT != 0) &&
         !addRequest(requests, maxRequests, outCount, TARGET_LED_STRIP_GPIO,
                     PIN_OWNER_LED_STRIP, 0u, PIN_PRIORITY_LED_STRIP, false,
                     false, err, errLen)) {

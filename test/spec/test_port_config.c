@@ -44,12 +44,28 @@ typedef struct {
     uint8_t serialRxUart;
 } expectedConfig_t;
 
+#if defined(CONFIG_TARGET_FC_C6_NOGYRO) && CONFIG_TARGET_FC_C6_NOGYRO
+#if defined(CONFIG_TARGET_FC_C6_GY87)
+#error "NOGYRO test must not inherit FC_C6_GY87"
+#endif
+#endif
+#if defined(CONFIG_TARGET_FC_C6_NOGYRO) && defined(CONFIG_TARGET_FC_C6_GY87)
+#error "test_port_config must select exactly one TARGET"
+#endif
+
 #if defined(CONFIG_TARGET_FC_C6_GY87) && CONFIG_TARGET_FC_C6_GY87
 static const expectedConfig_t s_expected = {
     { { PORT_FUNCTION_SERIAL_RX, PORT_PROVIDER_CRSF, SERIAL_FUNCTION_RX_SERIAL, 420000 },
       { PORT_FUNCTION_GNSS, PORT_PROVIDER_CRSF, SERIAL_FUNCTION_GPS, 9600 },
       { PORT_FUNCTION_MSP, PORT_PROVIDER_CRSF, SERIAL_FUNCTION_MSP, 115200 } },
     PORT_PROVIDER_CRSF, 0
+};
+#elif defined(CONFIG_TARGET_FC_C6_NOGYRO) && CONFIG_TARGET_FC_C6_NOGYRO
+static const expectedConfig_t s_expected = {
+    { { PORT_FUNCTION_SERIAL_RX, PORT_PROVIDER_SBUS, SERIAL_FUNCTION_RX_SERIAL, 100000 },
+      { PORT_FUNCTION_NONE, PORT_PROVIDER_CRSF, 0, 0 },
+      { PORT_FUNCTION_NONE, PORT_PROVIDER_CRSF, 0, 0 } },
+    PORT_PROVIDER_SBUS, 0
 };
 #else
 #error "test_port_config needs one CONFIG_TARGET_* definition"
@@ -206,6 +222,12 @@ static void test_defaults(void)
     TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
     TEST_ASSERT_EQUAL_STRING("", err);
     assertDefaultsMatchExpected(&cfg);
+#if defined(CONFIG_TARGET_FC_C6_NOGYRO) && CONFIG_TARGET_FC_C6_NOGYRO
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_SIMPLEX_RX, cfg.ports[0].commMode);
+    TEST_ASSERT_TRUE(cfg.ports[0].rxInvert);
+    TEST_ASSERT_FALSE(cfg.ports[0].txInvert);
+    TEST_ASSERT_TRUE(cfg.serialRxInvert);
+#endif
 }
 
 static void test_parameter_defaults(void)
@@ -498,7 +520,11 @@ static void test_wire_only_function_has_no_consumer(void)
     TEST_ASSERT_TRUE(serialApplyConfig(&cfg));
     TEST_ASSERT_FALSE(mockMspSerialIsOpen(1u));
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, serialFindUsage(1u)->function);
+#if defined(CONFIG_TARGET_FC_C6_NOGYRO) && CONFIG_TARGET_FC_C6_NOGYRO
+    TEST_ASSERT_FALSE(mockMspSerialIsOpen(2u));
+#else
     TEST_ASSERT_TRUE(mockMspSerialIsOpen(2u));
+#endif
 }
 
 static void test_supported_shares_keep_their_consumer(void)
@@ -732,7 +758,11 @@ static void test_crsf_rx_is_full_duplex(void)
     char err[96] = "";
 
     TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+#if defined(CONFIG_TARGET_FC_C6_NOGYRO) && CONFIG_TARGET_FC_C6_NOGYRO
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_SIMPLEX_RX, cfg.ports[0].commMode);
+#else
     TEST_ASSERT_EQUAL_INT(SERIAL_COMM_FULL_DUPLEX, cfg.ports[0].commMode);
+#endif
     TEST_ASSERT_EQUAL_INT(SERIAL_COMM_FULL_DUPLEX, cfg.ports[1].commMode);
     TEST_ASSERT_EQUAL_INT(SERIAL_COMM_FULL_DUPLEX, cfg.ports[2].commMode);
 }
@@ -760,7 +790,11 @@ static void test_describe_uses_rates(void)
     TEST_ASSERT_EQUAL_STRING(expected, line);
 
     TEST_ASSERT_TRUE(portConfigDescribe(&cfg, 3, line, sizeof(line)));
+#if defined(CONFIG_TARGET_FC_C6_NOGYRO) && CONFIG_TARGET_FC_C6_NOGYRO
+    TEST_ASSERT_EQUAL_STRING("2 0x0 0 0 0 0", line);
+#else
     TEST_ASSERT_EQUAL_STRING("2 0x1 115200 0 0 0", line);
+#endif
 }
 
 static void test_storage_round_trip(void)
@@ -840,7 +874,11 @@ static void test_storage_v12_blob_is_discarded(void)
         resolved.portConfigs[serialPortToRow(1u)].functionMask, &fn));
     TEST_ASSERT_TRUE(portFunctionFromMask(
         resolved.portConfigs[SERIAL_ROW_LP_UART].functionMask, &lpFn));
+#if defined(CONFIG_TARGET_FC_C6_NOGYRO) && CONFIG_TARGET_FC_C6_NOGYRO
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, lpFn);
+#else
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, lpFn);
+#endif
     {
         int32_t defaultFunction = 0;
 
@@ -1002,8 +1040,10 @@ static void test_cli_serial_rejects_invalid_input(void)
         const char *error;
     } cases[] = {
         { "serial 9 0x40\r\n", "### ERROR: Invalid port ID 9\r\n" },
+#if !defined(CONFIG_TARGET_FC_C6_NOGYRO) || !CONFIG_TARGET_FC_C6_NOGYRO
         { "serial 2 0x2\r\n",
           "### ERROR: Duplicate GNSS on ports 1 and 2\r\n" },
+#endif
         { "serial 20 0x1 115200 0 0 0\r\n",
           "### ERROR: USB VCP row is read-only\r\n" },
         { "serial 1 BOGUS\r\n", "### ERROR: Invalid/unknown mask\r\n" },
@@ -1168,8 +1208,13 @@ static void test_serial_config_write_round_trip(void)
     TEST_ASSERT_EQUAL_HEX8(SERIAL_IDENTIFIER_USART2, reply[18]);
     TEST_ASSERT_EQUAL_HEX8(0x01, reply[19]);
     TEST_ASSERT_EQUAL_HEX8(SERIAL_IDENTIFIER_USART3, reply[27]);
+#if defined(CONFIG_TARGET_FC_C6_NOGYRO) && CONFIG_TARGET_FC_C6_NOGYRO
+    TEST_ASSERT_EQUAL_HEX8(0x00, reply[28]);
+    TEST_ASSERT_EQUAL_HEX8(0, reply[32]);
+#else
     TEST_ASSERT_EQUAL_HEX8(0x01, reply[28]);
     TEST_ASSERT_EQUAL_HEX8(8, reply[32]);
+#endif
 }
 
 static void test_serial_config_write_rolls_back_incoherent_table(void)
@@ -1237,8 +1282,12 @@ static void test_bridge_roles_from_resolution(void)
     TEST_ASSERT_TRUE(fcBridgeFindRolePort(&cfg, FC_BRIDGE_ROLE_TELEMETRY,
                                           &port));
     TEST_ASSERT_EQUAL_UINT8(s_expected.serialRxUart, port);
+#if defined(CONFIG_TARGET_FC_C6_NOGYRO) && CONFIG_TARGET_FC_C6_NOGYRO
+    TEST_ASSERT_FALSE(fcBridgeFindRolePort(&cfg, FC_BRIDGE_ROLE_SENSOR, &port));
+#else
     TEST_ASSERT_TRUE(fcBridgeFindRolePort(&cfg, FC_BRIDGE_ROLE_SENSOR, &port));
     TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_MSP, cfg.ports[port].function);
+#endif
 }
 
 static void test_uart_runtime_view(void)
@@ -1567,6 +1616,10 @@ static void test_duplicate_gnss_and_esc_are_still_rejected(void)
 {
     char err[96] = "";
 
+#if defined(CONFIG_TARGET_FC_C6_NOGYRO) && CONFIG_TARGET_FC_C6_NOGYRO
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_GPS, NULL, err,
+                                         sizeof(err)));
+#endif
     TEST_ASSERT_FALSE(portConfigApplyPort(2u, SERIAL_FUNCTION_GPS, NULL, err,
                                           sizeof(err)));
     TEST_ASSERT_NOT_NULL(strstr(err, "Duplicate"));

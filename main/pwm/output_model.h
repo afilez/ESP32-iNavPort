@@ -1,0 +1,32 @@
+/*
+ * Compile-time output-model seam.
+ *
+ * Legacy targets expose their fixed outputSlot table through the adapter;
+ * FC_C6_NOGYRO resolves the candidate S model from the live serial, feature,
+ * ADC and mixer configuration into a cached active plan.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "target_config.h"
+#include "pwm/output_slot.h"
+
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+#include "pwm/output_candidate.h"
+
+const outputCandidateTable_t *outputModelCandidateTable(void);
+bool outputModelResolve(outputCandidatePlan_t *out);
+bool outputModelRefresh(void);
+const outputCandidatePlan_t *outputModelPlan(void);
+const char *outputModelLastError(void);
+uint8_t outputModelActiveCount(void);
+int8_t outputModelActivePin(uint8_t hardwareChannel);
+uint8_t outputModelActiveDomain(uint8_t hardwareChannel);
+#else
+bool outputModelRefresh(void);
+uint8_t outputModelActiveCount(void);
+int8_t outputModelActivePin(uint8_t hardwareChannel);
+uint8_t outputModelActiveDomain(uint8_t hardwareChannel);
+#endif

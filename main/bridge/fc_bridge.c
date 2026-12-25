@@ -8,7 +8,8 @@
 #include "target_config.h"
 #endif
 
-#if !defined(TEST_MODE) && defined(CONFIG_TARGET_FC_C6_GY87)
+#if !defined(TEST_MODE) && \
+    (defined(CONFIG_TARGET_FC_C6_GY87) || defined(CONFIG_TARGET_FC_C6_NOGYRO))
 
 #include "bridge/crsf_bridge.h"
 #include "bridge/msp_to_crsf.h"
@@ -120,7 +121,8 @@ void fcBridgeProcess(void)
     bool haveBest = false;
     uint8_t bestPort = 0u;
 
-#if !defined(TEST_MODE) && defined(CONFIG_TARGET_FC_C6_GY87)
+#if !defined(TEST_MODE) && \
+    (defined(CONFIG_TARGET_FC_C6_GY87) || defined(CONFIG_TARGET_FC_C6_NOGYRO))
     /*
      * The airspeed stream is passive and port-agnostic: mspSerialProcess()
      * already consumed it from whichever runtime PORT_FUNCTION_MSP port
@@ -168,7 +170,8 @@ const rcChannels_t *fcBridgeGetChannels(void)
 
 bool fcBridgeInit(void)
 {
-#if !defined(TEST_MODE) && defined(CONFIG_TARGET_FC_C6_GY87)
+#if !defined(TEST_MODE) && \
+    (defined(CONFIG_TARGET_FC_C6_GY87) || defined(CONFIG_TARGET_FC_C6_NOGYRO))
     bool ok = true;
     fcBridgeEndpoint_t endpoints[2] = { 0 };
     uint8_t count = 0u;

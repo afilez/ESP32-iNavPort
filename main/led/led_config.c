@@ -1,9 +1,14 @@
 #include "led_config.h"
 
 #include "config/param.h"
+#include "target_config.h"
 
 #include <stdio.h>
 #include <string.h>
+
+#ifndef TARGET_FEATURE_LED_STRIP_DEFAULT
+#define TARGET_FEATURE_LED_STRIP_DEFAULT 1
+#endif
 
 /*
  * Driver hooks are weak so host tests that only exercise the configuration
@@ -57,7 +62,7 @@ static uint8_t s_modeColors[LED_CONFIG_MODE_COUNT][LED_CONFIG_DIRECTION_COUNT];
 static uint8_t s_specialColors[LED_CONFIG_SPECIAL_COLOR_COUNT];
 static int8_t s_stripPin = LED_CONFIG_DEFAULT_STRIP_GPIO;
 /* Live typed mirrors of the two LED scalar parameters. */
-static uint8_t s_featureLedStrip = 1u;
+static uint8_t s_featureLedStrip = TARGET_FEATURE_LED_STRIP_DEFAULT;
 static uint8_t s_visualBeeper;
 
 static void ledConfigBindParams(void)

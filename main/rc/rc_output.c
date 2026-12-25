@@ -30,6 +30,7 @@
 #include "math/units.h"
 #include "hal_pwm.h"
 #include "protocol/sbus/sbus_output.h"
+#include "pwm/output_model.h"
 #include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
 #include "sensors/sensor_bus.h"
@@ -57,6 +58,7 @@ extern uint32_t schedulerGetSystemLoadPercent(void) __attribute__((weak));
 extern int consoleMode(void) __attribute__((weak));
 extern const sensorHealth_t *sensorBusHealth(void) __attribute__((weak));
 extern bool sensorBusHardwareHealthy(void) __attribute__((weak));
+extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
 
 #define RC_OUTPUT_MIN_VALID_US  800u
 #define RC_OUTPUT_MAX_VALID_US  2200u
@@ -179,8 +181,10 @@ uint16_t rcOutputThrottleIdleUs(void)
 
 _Static_assert(PIN_RESOURCE_MAX_OUTPUTS == HAL_PWM_MAX_CHANNELS,
                "pin-resource capacity must match the PWM HAL");
+#if !TARGET_OUTPUT_MODEL_CANDIDATE_S
 _Static_assert(TARGET_PWM_CHANNEL_MAP_COUNT <= RC_OUTPUT_MAX_OUTPUTS,
                "channel map exceeds the output array");
+#endif
 
 /* Host fixtures that link rc_output without config/port_config.c still get the
  * build-time pin list instead of a link failure. */
@@ -194,6 +198,7 @@ extern const pinPlan_t *pinPlanGet(void) __attribute__((weak));
 extern void mixerSetUsableOutputs(uint8_t channels) __attribute__((weak));
 extern uint8_t mixerGetRequiredServoOutputs(void) __attribute__((weak));
 
+#if !TARGET_OUTPUT_MODEL_CANDIDATE_S
 static uint8_t rcOutputBuildPins(int8_t *pins, uint8_t maxPins)
 {
     uint8_t count = outputSlotCount();
@@ -206,8 +211,9 @@ static uint8_t rcOutputBuildPins(int8_t *pins, uint8_t maxPins)
     }
     return count;
 }
+#endif
 
-#if !RC_OUTPUT_MIXER
+#if !RC_OUTPUT_MIXER && !TARGET_OUTPUT_MODEL_CANDIDATE_S
 /*
  * Output slot -> app-visible channel.  The receiver input map and rxrange are
  * already applied once when rx.c publishes the channels, so this table must
@@ -222,9 +228,18 @@ static uint8_t s_outputCount;
 /* Physical slots that carry servo pulses, in slot order.  A TARGET may put a
  * motor slot before, between or after the servo slots, so the mixer output k
  * belongs to s_servoSlots[k], not to slot k. */
+#if !TARGET_OUTPUT_MODEL_CANDIDATE_S
 static uint8_t s_servoSlots[RC_OUTPUT_MAX_OUTPUTS];
+#endif
 static uint8_t s_servoSlotCount;
 static bool s_poolOwned;
+
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+static uint8_t s_candidateServoHardware[OUTPUT_CANDIDATE_MAX_SERVO_TARGETS];
+static uint8_t s_candidateMotorHardware[MAX_SUPPORTED_MOTORS];
+static uint8_t s_candidateMotorCount;
+static uint8_t s_candidateActiveCount;
+#endif
 
 /* iNav filterServos(): one shared biquad coefficient set, per-servo state. */
 static servoFilterCoeffs_t s_servoFilterCoeffs;
@@ -259,6 +274,7 @@ static uint16_t rcOutputClampUs(uint16_t pulseUs)
     return pulseUs;
 }
 
+#if !TARGET_OUTPUT_MODEL_CANDIDATE_S
 static bool rcOutputMatchesBuildPool(const int8_t *pins, uint8_t count)
 {
     int8_t buildPins[HAL_PWM_MAX_CHANNELS];
@@ -327,9 +343,69 @@ static void rcOutputBuildServoMap(void)
     }
     s_servoSlotCount = count;
 }
+#endif
+
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+static void rcOutputBuildCandidateMap(void)
+{
+    const outputCandidatePlan_t *plan = outputModelPlan();
+    uint8_t motors = 0;
+    uint8_t servos = 0;
+
+    memset(s_candidateServoHardware, 0xFF, sizeof(s_candidateServoHardware));
+    memset(s_candidateMotorHardware, 0xFF, sizeof(s_candidateMotorHardware));
+    s_candidateActiveCount = 0;
+    if (plan != NULL) {
+        for (uint8_t i = 0; i < plan->activeCount; ++i) {
+            const outputCandidateOutput_t *output = &plan->outputs[i];
+
+            if (output->domain == OUTPUT_CANDIDATE_DOMAIN_MOTOR) {
+                if (motors < MAX_SUPPORTED_MOTORS) {
+                    s_candidateMotorHardware[motors] = output->hardwareChannel;
+                }
+                if (motors < UINT8_MAX) {
+                    ++motors;
+                }
+            } else if (output->targetChannel <
+                       OUTPUT_CANDIDATE_MAX_SERVO_TARGETS) {
+                s_candidateServoHardware[output->targetChannel] =
+                    output->hardwareChannel;
+                if (servos < UINT8_MAX) {
+                    ++servos;
+                }
+            }
+        }
+        s_candidateActiveCount = plan->activeCount;
+    }
+    s_candidateMotorCount =
+        motors > MAX_SUPPORTED_MOTORS ? MAX_SUPPORTED_MOTORS : motors;
+    s_servoSlotCount = servos;
+}
+#endif
 
 static bool rcOutputApplyPool(void)
 {
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    const outputCandidatePlan_t *plan;
+    bool resolved;
+
+    resolved = outputModelRefresh();
+    plan = outputModelPlan();
+    if (plan == NULL || !plan->frequencyValid) {
+        return false;
+    }
+    if (!resolved && fcLogPrintf != NULL) {
+        fcLogPrintf("rc_output: candidate output model: %s\n",
+                    outputModelLastError());
+    }
+    if (!pwmOutputInit()) {
+        return false;
+    }
+    rcOutputBuildCandidateMap();
+    s_outputCount = s_candidateActiveCount;
+    s_poolOwned = false;
+    return true;
+#else
     pinResourceUsage_t usage;
     int8_t pins[HAL_PWM_MAX_CHANNELS];
     uint8_t count = 0;
@@ -399,6 +475,7 @@ static bool rcOutputApplyPool(void)
     s_poolOwned = !rcOutputMatchesBuildPool(pins, count);
     rcOutputBuildServoMap();
     return true;
+#endif
 }
 
 static void rcOutputWriteChannel(uint8_t channel, uint16_t pulseUs)
@@ -514,6 +591,49 @@ static uint16_t rcOutputMotorZeroUs(void)
  */
 static void rcOutputWriteDisarmedPulses(void)
 {
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    const outputCandidatePlan_t *plan = outputModelPlan();
+#if RC_OUTPUT_MIXER
+    uint16_t servoUs[MAX_SUPPORTED_SERVOS];
+
+    for (uint8_t i = 0; i < s_candidateMotorCount; ++i) {
+        rcOutputWriteChannel(s_candidateMotorHardware[i],
+                             rcOutputMotorZeroUs());
+    }
+    mixerApply(NULL, NULL, servoUs, MAX_SUPPORTED_SERVOS, 0, false);
+    if (plan != NULL) {
+        for (uint8_t i = 0; i < plan->activeCount; ++i) {
+            const outputCandidateOutput_t *output = &plan->outputs[i];
+            uint8_t target = output->targetChannel;
+
+            if (output->domain != OUTPUT_CANDIDATE_DOMAIN_SERVO ||
+                target >= OUTPUT_CANDIDATE_MAX_SERVO_TARGETS ||
+                s_candidateServoHardware[target] == 0xFFu) {
+                continue;
+            }
+            uint16_t pulseUs = rcOutputClampUs(servoUs[target]);
+
+            rcOutputWriteChannel(s_candidateServoHardware[target], pulseUs);
+            rcOutputSbusSetChannel(target, pulseUs);
+        }
+    }
+#else
+    for (uint8_t i = 0; i < s_candidateMotorCount; ++i) {
+        rcOutputWriteChannel(s_candidateMotorHardware[i],
+                             rcOutputMotorZeroUs());
+    }
+    for (uint8_t target = 0; target < OUTPUT_CANDIDATE_MAX_SERVO_TARGETS;
+         ++target) {
+        uint16_t pulseUs = rcOutputClampUs(RC_CHANNEL_CENTER_US);
+
+        if (s_candidateServoHardware[target] == 0xFFu) {
+            continue;
+        }
+        rcOutputWriteChannel(s_candidateServoHardware[target], pulseUs);
+        rcOutputSbusSetChannel(target, pulseUs);
+    }
+#endif
+#else
 #if RC_OUTPUT_MIXER
     uint16_t servoUs[MAX_SUPPORTED_SERVOS];
     uint8_t servoCount = s_servoSlotCount > MAX_SUPPORTED_SERVOS
@@ -544,6 +664,7 @@ static void rcOutputWriteDisarmedPulses(void)
     for (uint8_t k = 0; k < s_servoSlotCount; ++k) {
         rcOutputSbusSetChannel(k, rcOutputClampUs(RC_CHANNEL_CENTER_US));
     }
+#endif
 #endif
 }
 
@@ -601,7 +722,9 @@ bool rcOutputInit(void)
 
 uint8_t rcOutputCount(void)
 {
-#if RC_OUTPUT_MIXER
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    return s_outputCount;
+#elif RC_OUTPUT_MIXER
     uint8_t servoWanted = mixerGetRequiredServoOutputs != NULL
                               ? mixerGetRequiredServoOutputs()
                               : mixerLoadTable();
@@ -729,6 +852,14 @@ static bool rcOutputEmergencyArmingCanOverride(void)
 
 static bool rcOutputPwmOutputsAvailable(void)
 {
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    const outputCandidatePlan_t *plan = outputModelPlan();
+
+    if (plan == NULL) {
+        return false;
+    }
+    return plan->frequencyValid && !plan->motorMissing;
+#else
     uint8_t motorNeed;
     uint8_t servoNeed;
     uint8_t motorHave = 0;
@@ -752,6 +883,7 @@ static bool rcOutputPwmOutputsAvailable(void)
         }
     }
     return motorHave >= motorNeed && servoHave >= servoNeed;
+#endif
 }
 
 static uint32_t rcOutputComputeArmingDisableFlags(const rcChannels_t *rc,
@@ -981,7 +1113,11 @@ FC_HOT_CODE void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t
             mixCtl = &manual;
         }
 
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+        mixerApply(rc, mixCtl, pulses, MAX_SUPPORTED_SERVOS, dtUs, s_armed);
+#else
         mixerApply(rc, mixCtl, pulses, s_outputCount, dtUs, s_armed);
+#endif
     }
 #else
     for (uint8_t i = 0; i < s_outputCount; i++) {
@@ -995,6 +1131,37 @@ FC_HOT_CODE void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t
         uint16_t maxUs;
 
         pwmOutputGetRange(&minUs, &maxUs);
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+        const outputCandidatePlan_t *plan = outputModelPlan();
+        uint8_t filterIndex = 0;
+
+        if (plan != NULL) {
+            for (uint8_t i = 0; i < plan->activeCount; ++i) {
+                const outputCandidateOutput_t *output = &plan->outputs[i];
+                uint8_t target = output->targetChannel;
+                uint8_t hardwareChannel;
+
+                if (output->domain != OUTPUT_CANDIDATE_DOMAIN_SERVO ||
+                    target >= OUTPUT_CANDIDATE_MAX_SERVO_TARGETS ||
+                    target >= MAX_SUPPORTED_SERVOS ||
+                    filterIndex >= RC_OUTPUT_MAX_OUTPUTS) {
+                    continue;
+                }
+                hardwareChannel = s_candidateServoHardware[target];
+                if (hardwareChannel == 0xFFu) {
+                    continue;
+                }
+                int32_t filteredUs = servoFilterApply(
+                    &s_servoFilterCoeffs, &s_servoFilterState[filterIndex],
+                    (int32_t)pulses[target], minUs, maxUs);
+                uint16_t pulseUs = rcOutputClampUs((uint16_t)filteredUs);
+
+                rcOutputWriteChannel(hardwareChannel, pulseUs);
+                rcOutputSbusSetChannel(target, pulseUs);
+                ++filterIndex;
+            }
+        }
+#else
         for (uint8_t k = 0; k < s_servoSlotCount; k++) {
             int32_t filteredUs =
                 servoFilterApply(&s_servoFilterCoeffs, &s_servoFilterState[k],
@@ -1004,6 +1171,7 @@ FC_HOT_CODE void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t
             rcOutputWriteChannel(s_servoSlots[k], pulseUs);
             rcOutputSbusSetChannel(k, pulseUs);
         }
+#endif
     }
 }
 

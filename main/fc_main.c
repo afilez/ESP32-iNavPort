@@ -63,6 +63,7 @@
 #include "protocol/msp/msp_serial.h"
 #include "protocol/msp/msp_sensor.h"
 #include "protocol/sbus/sbus_output.h"
+#include "pwm/output_model.h"
 #include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
 #include "rc/failsafe.h"
@@ -788,6 +789,38 @@ static void fcApplyModeSwitch(bool navValid)
 static void controlMotorOutputs(bool failsafeActive)
 {
     static bool s_motorSlotCountLogged;
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    uint8_t motorChannels[MAX_SUPPORTED_MOTORS];
+    uint16_t motorUs[MAX_SUPPORTED_MOTORS];
+    uint8_t motorCount = 0;
+    const outputCandidatePlan_t *plan = outputModelPlan();
+
+    if (plan != NULL) {
+        for (uint8_t i = 0;
+             i < plan->activeCount && motorCount < MAX_SUPPORTED_MOTORS; ++i) {
+            if (plan->outputs[i].domain == OUTPUT_CANDIDATE_DOMAIN_MOTOR) {
+                motorChannels[motorCount++] = plan->outputs[i].hardwareChannel;
+            }
+        }
+    }
+    if (motorCount < MAX_SUPPORTED_MOTORS && !s_motorSlotCountLogged) {
+        s_motorSlotCountLogged = true;
+        fcLogPrintf("mixer: %u motor output(s), %u entry(ies) not written\n",
+                    (unsigned)motorCount,
+                    (unsigned)(MAX_SUPPORTED_MOTORS - motorCount));
+    }
+    if (motorCount == 0) {
+        mixerSetMotorOutputs(NULL, 0);
+        return;
+    }
+
+    mmixApply(failsafeActive, motorUs, MAX_SUPPORTED_MOTORS);
+    mixerApplyDisarmedOverride(rcOutputIsArmed(), motorUs, motorCount);
+    for (uint8_t i = 0; i < motorCount; ++i) {
+        pwmOutputSetChannelUs(motorChannels[i], motorUs[i]);
+    }
+    mixerSetMotorOutputs(motorUs, motorCount);
+#else
     uint8_t motorSlots[MAX_SUPPORTED_MOTORS];
     uint16_t motorUs[MAX_SUPPORTED_MOTORS];
     uint8_t motorCount = 0;
@@ -816,6 +849,7 @@ static void controlMotorOutputs(bool failsafeActive)
         pwmOutputSetSlotUs(motorSlots[i], motorUs[i]);
     }
     mixerSetMotorOutputs(motorUs, motorCount);
+#endif
 }
 
 /*
@@ -1806,12 +1840,15 @@ static void serialRuntimeApply(const serialConfig_t *config)
 
 void fcMain(void)
 {
+#if defined(TARGET_I2C_PORT) && defined(TARGET_I2C_SDA) && \
+    defined(TARGET_I2C_SCL) && defined(TARGET_I2C_HZ)
     hal_i2c_config_t i2c = {
         .port = TARGET_I2C_PORT,
         .sda = TARGET_I2C_SDA,
         .scl = TARGET_I2C_SCL,
         .hz = TARGET_I2C_HZ,
     };
+#endif
     portConfig_t portCfg;
 #if !defined(SIL_HOST)
     char portErr[96] = "";
@@ -1867,11 +1904,7 @@ void fcMain(void)
     serialInit();
 #ifdef CONFIG_BT_ENABLED
     {
-#if defined(TARGET_ESP32C6)
-        const char *bleFallbackName = "FC_C6_GY87";
-#else
-        const char *bleFallbackName = "FC_S3_GY87";
-#endif
+        const char *bleFallbackName = TARGET_NAME;
         const char *bleName = systemConfig.craftName[0] != '\0'
                                   ? systemConfig.craftName
                                   : bleFallbackName;
@@ -1975,7 +2008,12 @@ void fcMain(void)
 #if !defined(SIL_HOST)
     (void)mspSensorInit();
 #endif
+#if defined(TARGET_I2C_PORT) && defined(TARGET_I2C_SDA) && \
+    defined(TARGET_I2C_SCL) && defined(TARGET_I2C_HZ)
     i2cReady = halI2cInit(&i2c);
+#else
+    i2cReady = false;
+#endif
     if (i2cReady) {
         /* iNav initialises the sensors once, after the parts have finished
          * their power-on reset.  Without this settle time an MPU6050 that is

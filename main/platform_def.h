@@ -36,6 +36,16 @@
 #ifndef TARGET_FC_APP
 #define TARGET_FC_APP
 #endif
+#elif defined(CONFIG_TARGET_FC_C6_NOGYRO)
+#ifndef TARGET_ESP32C6
+#define TARGET_ESP32C6
+#endif
+#ifndef TARGET_FC_C6_NOGYRO
+#define TARGET_FC_C6_NOGYRO
+#endif
+#ifndef TARGET_FC_APP
+#define TARGET_FC_APP
+#endif
 #endif /* CONFIG_TARGET_* */
 
 /* One build selects exactly one ESP32 platform. */
@@ -49,5 +59,5 @@
  */
 #if !defined(TARGET_ESP32C6) && !defined(TARGET_ESP32S3) && \
     !defined(TARGET_STM32F401)
-#error "No TARGET selected (define CONFIG_TARGET_FC_C6_GY87 or CONFIG_TARGET_FC_S3_GY87)"
+#error "No TARGET selected (define CONFIG_TARGET_FC_C6_GY87, CONFIG_TARGET_FC_S3_GY87 or CONFIG_TARGET_FC_C6_NOGYRO)"
 #endif

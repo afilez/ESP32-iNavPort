@@ -62,6 +62,9 @@ sdkconfig_defaults_for() {
         FC_S3_GY87)
             printf '%s\n' "$ROOT/sdkconfig.defaults;$ROOT/sdkconfig.defaults.fc_s3_gy87"
             ;;
+        FC_C6_NOGYRO)
+            printf '%s\n' "$ROOT/sdkconfig.defaults;$ROOT/sdkconfig.defaults.fc_c6_nogyro"
+            ;;
         *)
             die "no sdkconfig defaults for TARGET: $target"
             ;;

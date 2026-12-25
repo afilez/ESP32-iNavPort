@@ -3,6 +3,11 @@
 #include <stddef.h>
 
 #include "config/param.h"
+#include "target_config.h"
+
+#ifndef TARGET_FEATURE_MASK_DEFAULT
+#define TARGET_FEATURE_MASK_DEFAULT FEATURE_LOCAL_DEFAULT
+#endif
 
 #define FEATURE_MASK_PARAM "feature_mask"
 #define FEATURE_LED_PARAM  "feature_led_strip"
@@ -51,9 +56,9 @@ bool featureInit(void)
     }
     /* A blob written before the mask existed keeps only the LED flag. */
     if (paramGet(FEATURE_LED_PARAM, &led) && led != 0) {
-        return writeMask(FEATURE_LOCAL_DEFAULT);
+        return writeMask(TARGET_FEATURE_MASK_DEFAULT);
     }
-    return writeMask(FEATURE_LOCAL_DEFAULT);
+    return writeMask(TARGET_FEATURE_MASK_DEFAULT);
 }
 
 bool feature(uint32_t mask)

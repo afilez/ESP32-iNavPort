@@ -7,9 +7,6 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 enable_testing()
 
 add_compile_definitions(USE_AUTOTUNE_FIXED_WING=1)
-# Hot-chain placement (hw/platform.h) needs a selected target on every host
-# target that compiles shared main/ sources; C6 is the host test default.
-add_compile_definitions(CONFIG_TARGET_FC_C6_GY87=1)
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
@@ -654,6 +651,7 @@ add_test(NAME test_mag_gain_cli COMMAND test_mag_gain_cli)
 
 set(PORT_CONFIG_TARGETS
     FC_C6_GY87
+    FC_C6_NOGYRO
 )
 
 foreach(port_target ${PORT_CONFIG_TARGETS})
@@ -747,6 +745,92 @@ add_executable(test_output_candidate
 target_include_directories(test_output_candidate PRIVATE ${CMAKE_SOURCE_DIR}/../hw)
 target_compile_options(test_output_candidate PRIVATE -Wall -Wextra -Werror)
 add_test(NAME test_output_candidate COMMAND test_output_candidate)
+
+add_executable(test_nogyro_defaults
+    spec/test_nogyro_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
+    ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_nogyro_defaults PRIVATE CONFIG_TARGET_FC_C6_NOGYRO=1)
+target_compile_options(test_nogyro_defaults PRIVATE -Wall -Wextra -Werror)
+add_test(NAME test_nogyro_defaults COMMAND test_nogyro_defaults)
+
+add_executable(test_nogyro_bridge
+    spec/test_nogyro_bridge.c
+    spec/mocks/mock_serial_platform.c
+    ${CMAKE_SOURCE_DIR}/../main/bridge/fc_bridge.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_nogyro_bridge PRIVATE CONFIG_TARGET_FC_C6_NOGYRO=1)
+target_compile_options(test_nogyro_bridge PRIVATE -Wall -Wextra -Werror)
+add_test(NAME test_nogyro_bridge COMMAND test_nogyro_bridge)
+
+add_executable(test_output_model_nogyro
+    spec/test_output_model_nogyro.c
+    spec/mocks/mock_pwm.c
+    ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/control/servo_filter.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+    ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
+    ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
+    ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_include_directories(test_output_model_nogyro PRIVATE
+    ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
+target_compile_definitions(test_output_model_nogyro PRIVATE CONFIG_TARGET_FC_C6_NOGYRO=1)
+target_compile_options(test_output_model_nogyro PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(test_output_model_nogyro fixmath_host m)
+add_test(NAME test_output_model_nogyro COMMAND test_output_model_nogyro)
+
+add_executable(test_output_model_legacy_FC_C6_GY87
+    spec/test_output_model_legacy.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_output_model_legacy_FC_C6_GY87 PRIVATE
+    CONFIG_TARGET_FC_C6_GY87=1)
+target_compile_options(test_output_model_legacy_FC_C6_GY87 PRIVATE
+    -Wall -Wextra -Werror)
+add_test(NAME test_output_model_legacy_FC_C6_GY87
+         COMMAND test_output_model_legacy_FC_C6_GY87)
+
+add_executable(test_output_model_legacy_FC_S3_GY87
+    spec/test_output_model_legacy.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_output_model_legacy_FC_S3_GY87 PRIVATE
+    CONFIG_TARGET_FC_S3_GY87=1)
+target_compile_options(test_output_model_legacy_FC_S3_GY87 PRIVATE
+    -Wall -Wextra -Werror)
+add_test(NAME test_output_model_legacy_FC_S3_GY87
+         COMMAND test_output_model_legacy_FC_S3_GY87)
 
 add_executable(test_serial_port
     spec/test_serial_port.c
@@ -1978,6 +2062,7 @@ target_link_libraries(sil_core PUBLIC fixmath_host m)
 
 add_executable(sil_runner ${SIL_DIR}/sil_runner.c)
 target_include_directories(sil_runner PRIVATE ${SIL_DIR})
+target_compile_definitions(sil_runner PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(sil_runner PRIVATE -Wl,--whole-archive sil_core -Wl,--no-whole-archive)
 
 add_executable(sil_self_test
@@ -2109,3 +2194,35 @@ target_compile_definitions(test_ibus_telemetry PRIVATE TEST_MODE USE_SPD_RPM CON
 target_compile_options(test_ibus_telemetry PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(test_ibus_telemetry m)
 add_test(NAME test_ibus_telemetry COMMAND test_ibus_telemetry)
+
+set(LEGACY_C6_HOST_TARGETS
+    msp_protocol_v2_tests
+    sbus_parser_tests
+    test_units
+    test_fixed_primitives
+    test_fixed_transcendental
+    test_fixed_composition
+    test_attitude_math
+    test_fft_q15
+    test_gyro_analysis
+    test_fc_log
+    test_output_candidate
+    test_serial_port
+    test_ble_window
+    test_serial_ble
+    test_lp_ring
+    test_param_inav_index
+    test_status_led
+    test_quat
+    test_mahony
+    test_pid
+    test_servo_filter
+    test_ibus_master_service
+    test_fc_bridge
+    test_crsf_telem
+    test_sil_plant
+    sil_self_test
+)
+foreach(legacy_target IN LISTS LEGACY_C6_HOST_TARGETS)
+    target_compile_definitions(${legacy_target} PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
+endforeach()

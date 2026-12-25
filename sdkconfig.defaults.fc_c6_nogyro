@@ -1,0 +1,16 @@
+# ESP32-C6 FC_C6_NOGYRO overlay, applied after sdkconfig.defaults.
+# Usage: -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.fc_c6_nogyro"
+# CONFIG_TARGET_FC_C6_GY87 is not set
+CONFIG_TARGET_FC_C6_NOGYRO=y
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# Pin-plan resolution uses several fixed-size local tables during boot.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+# BLE MSP transport (Stage 1): NimBLE peripheral, one connection.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1

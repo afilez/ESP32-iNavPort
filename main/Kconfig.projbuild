@@ -18,6 +18,9 @@ menu "Sensor Converter"
         config TARGET_FC_S3_GY87
             bool "FC S3: GY87 SuperMini (CRSF receiver + GNSS + GY-87 IMU)"
 
+        config TARGET_FC_C6_NOGYRO
+            bool "FC C6: NOGYRO 20P (candidate S outputs, no sensors/I2C)"
+
     endchoice
 
 endmenu

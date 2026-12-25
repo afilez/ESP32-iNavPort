@@ -17,6 +17,7 @@
 #include "sdkconfig.h"
 #endif
 
+#include "config/feature_map.h"
 #include "pwm/output_slot.h"
 #include "uart/uart_config.h"
 
@@ -27,10 +28,28 @@
 #elif defined(CONFIG_TARGET_FC_S3_GY87)
 #include "targets/FC_S3_GY87.h"
 
+#elif defined(CONFIG_TARGET_FC_C6_NOGYRO)
+#include "targets/FC_C6_NOGYRO.h"
+
 #else
 
-#error "No TARGET selected (define CONFIG_TARGET_FC_C6_GY87 or CONFIG_TARGET_FC_S3_GY87)"
+#error "No TARGET selected (define CONFIG_TARGET_FC_C6_GY87, CONFIG_TARGET_FC_S3_GY87 or CONFIG_TARGET_FC_C6_NOGYRO)"
 
+#endif
+
+/*
+ * Legacy fallbacks for the newer output-model and capability macros.  The
+ * legacy targets leave these undefined and keep their original behaviour;
+ * FC_C6_NOGYRO defines them in its target header.
+ */
+#ifndef TARGET_OUTPUT_MODEL_CANDIDATE_S
+#define TARGET_OUTPUT_MODEL_CANDIDATE_S 0
+#endif
+#ifndef TARGET_SENSOR_SUPPORT
+#define TARGET_SENSOR_SUPPORT 1
+#endif
+#ifndef TARGET_I2C_SUPPORT
+#define TARGET_I2C_SUPPORT 1
 #endif
 
 /*

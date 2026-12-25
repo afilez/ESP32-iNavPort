@@ -93,4 +93,12 @@ step "IDF build (default)"
 run_logged "$LOG_DIR/idf-default.log" idf.py build
 pass
 
+step "IDF build (FC_C6_NOGYRO)"
+run_logged "$LOG_DIR/idf-fc-nogyro.log" \
+    idf.py -B build-targets/FC_C6_NOGYRO \
+    -D SDKCONFIG=sdkconfig.fc_c6_nogyro \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.fc_c6_nogyro" \
+    build
+pass
+
 CURRENT=""

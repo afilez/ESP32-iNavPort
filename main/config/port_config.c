@@ -12,6 +12,13 @@
 #include "port_config_defaults.h"
 #include "pwm/output_slot.h"
 
+#ifndef TARGET_FEATURE_LED_STRIP_DEFAULT
+#define TARGET_FEATURE_LED_STRIP_DEFAULT 1
+#endif
+#ifndef TARGET_FEATURE_STATUS_LED_DEFAULT
+#define TARGET_FEATURE_STATUS_LED_DEFAULT 1
+#endif
+
 /*
  * Weak hooks: the I2C readiness probe only exists on platforms with an I2C
  * driver, and the PWM pool owner is absent from host fixtures that link this
@@ -1299,8 +1306,10 @@ void pinResourceCaptureUsage(pinResourceUsage_t *usage)
                 serialConfig.portConfigs[row].functionMask;
         }
     }
-    usage->ledStripEnabled = paramBoolOr("feature_led_strip", true);
-    usage->statusLedEnabled = paramBoolOr("feature_status_led", true);
+    usage->ledStripEnabled = paramBoolOr("feature_led_strip",
+                                         TARGET_FEATURE_LED_STRIP_DEFAULT != 0);
+    usage->statusLedEnabled = paramBoolOr("feature_status_led",
+                                          TARGET_FEATURE_STATUS_LED_DEFAULT != 0);
     usage->beeperEnabled = paramBoolOr("feature_beeper", false);
     if (!paramGet("beeper_pin", &beeperPin)) {
         beeperPin = 255;
