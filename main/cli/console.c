@@ -40,6 +40,7 @@
 #include "nav/waypoint.h"
 #include "platform.h"
 #include "pwm/output_slot.h"
+#include "pwm/output_model.h"
 #include "pwm/pwm_output.h"
 #include "sched/scheduler.h"
 #include "sensors/battery.h"
@@ -5947,12 +5948,275 @@ static void resourceAddUartClaim(resourceClaim_t *claim, uint8_t port, bool tx)
     resourceAddClaim(claim, "SERIAL", (int)port + 1, tx ? "UART TX" : "UART RX");
 }
 
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+/*
+ * Candidate resource reports are read-only and use the cached output-model
+ * plan/claims; they never resolve, reconfigure or write GPIO/storage state.
+ * Fixed UART pins outside the candidate pool (GPIO16/17) are checked against
+ * the live serialConfig because the candidate claim table covers only S1..S15.
+ */
+static const char *resourceCandidateClaimName(uint8_t claim)
+{
+    switch (claim) {
+    case OUTPUT_CANDIDATE_CLAIM_UART_TX:
+        return "UART_TX";
+    case OUTPUT_CANDIDATE_CLAIM_UART_RX:
+        return "UART_RX";
+    case OUTPUT_CANDIDATE_CLAIM_LED_STRIP:
+        return "LED_STRIP";
+    case OUTPUT_CANDIDATE_CLAIM_STATUS_LED:
+        return "STATUS_LED";
+    case OUTPUT_CANDIDATE_CLAIM_ADC:
+        return "ADC";
+    case OUTPUT_CANDIDATE_CLAIM_I2C:
+        return "I2C";
+    case OUTPUT_CANDIDATE_CLAIM_FREE:
+        return "FREE";
+    default:
+        return "CONFLICT";
+    }
+}
+
+static int resourceCandidatePortPin(uint8_t port, bool tx)
+{
+    int rxPin = -1;
+    int txPin = -1;
+
+    switch (port) {
+    case 0u:
+#if defined(TARGET_PORT0_RX)
+        rxPin = TARGET_PORT0_RX;
+#endif
+#if defined(TARGET_PORT0_TX)
+        txPin = TARGET_PORT0_TX;
+#endif
+        break;
+    case 1u:
+#if defined(TARGET_PORT1_RX)
+        rxPin = TARGET_PORT1_RX;
+#endif
+#if defined(TARGET_PORT1_TX)
+        txPin = TARGET_PORT1_TX;
+#endif
+        break;
+    case 2u:
+#if defined(TARGET_LP_UART) && TARGET_LP_UART
+#if defined(TARGET_LP_UART_RX)
+        rxPin = TARGET_LP_UART_RX;
+#endif
+#if defined(TARGET_LP_UART_TX) && defined(TARGET_LP_UART_TX_ENABLE) && \
+    TARGET_LP_UART_TX_ENABLE
+        txPin = TARGET_LP_UART_TX;
+#endif
+#elif defined(TARGET_PORT2_ENABLE) && TARGET_PORT2_ENABLE
+#if defined(TARGET_PORT2_RX)
+        rxPin = TARGET_PORT2_RX;
+#endif
+#if defined(TARGET_PORT2_TX)
+        txPin = TARGET_PORT2_TX;
+#endif
+#endif
+        break;
+    default:
+        break;
+    }
+    return tx ? txPin : rxPin;
+}
+
+static bool resourceCandidateSerialClaim(int pin, uint8_t *portOut, bool *txOut)
+{
+    for (uint8_t port = 0u; port < PORT_CONFIG_PORT_COUNT; ++port) {
+        int row = serialPortToRow(port);
+        uint32_t mask;
+        portFunction_t fn;
+        portProvider_t provider;
+        serialCommMode_t mode;
+        int rxPin;
+        int txPin;
+
+        if (row < 0) {
+            continue;
+        }
+        mask = serialConfig.portConfigs[row].functionMask;
+        if (!portFunctionFromMask(mask, &fn) || fn == PORT_FUNCTION_NONE) {
+            continue;
+        }
+        provider = portConfigMaskProvider(mask, serialConfig.serialRxProvider);
+        if (!portConfigCommMode(mask, provider, &mode, NULL, 0)) {
+            continue;
+        }
+        rxPin = resourceCandidatePortPin(port, false);
+        txPin = resourceCandidatePortPin(port, true);
+        if (mode != SERIAL_COMM_SIMPLEX_TX && rxPin >= 0 && rxPin == pin) {
+            *portOut = port;
+            *txOut = false;
+            return true;
+        }
+        if (mode != SERIAL_COMM_SIMPLEX_RX && txPin >= 0 && txPin == pin) {
+            *portOut = port;
+            *txOut = true;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool resourceCandidatePinInTable(int pin)
+{
+    const outputCandidateTable_t *table = outputModelCandidateTable();
+
+    if (table == NULL || table->descriptors == NULL) {
+        return false;
+    }
+    for (uint8_t i = 0u; i < table->count; ++i) {
+        if (table->descriptors[i].pin == pin) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void resourceClaimCandidatePin(int pin, resourceClaim_t *claim)
+{
+    const outputCandidatePlan_t *plan = outputModelPlan();
+    uint8_t claimCode = outputModelCandidatePinClaim((int8_t)pin);
+    uint8_t port;
+    bool tx;
+
+    if (plan != NULL) {
+        for (uint8_t i = 0u; i < plan->activeCount &&
+                             i < OUTPUT_CANDIDATE_MAX_ACTIVE; ++i) {
+            const outputCandidateOutput_t *output = &plan->outputs[i];
+
+            if (output->pin == pin) {
+                resourceAddClaim(
+                    claim,
+                    output->domain == OUTPUT_CANDIDATE_DOMAIN_MOTOR ? "MOTOR"
+                                                                     : "SERVO",
+                    (int)output->sourceS + 1, "OUT");
+                return;
+            }
+        }
+    }
+
+    switch (claimCode) {
+    case OUTPUT_CANDIDATE_CLAIM_UART_TX:
+    case OUTPUT_CANDIDATE_CLAIM_UART_RX:
+        if (resourceCandidateSerialClaim(pin, &port, &tx) &&
+            ((claimCode == OUTPUT_CANDIDATE_CLAIM_UART_TX) == tx)) {
+            resourceAddUartClaim(claim, port, tx);
+        }
+        return;
+    case OUTPUT_CANDIDATE_CLAIM_LED_STRIP:
+        resourceAddClaim(claim, "LED STRIP", 0, "");
+        return;
+    case OUTPUT_CANDIDATE_CLAIM_STATUS_LED:
+        resourceAddClaim(claim, "STATUS LED", 0, "");
+        return;
+    case OUTPUT_CANDIDATE_CLAIM_ADC:
+        for (uint8_t ch = ADC_CHN_1; ch < ADC_CHN_COUNT; ++ch) {
+            if (adcChannelPin(ch) == pin) {
+                resourceAddClaim(claim, "ADC", (int)ch, "IN");
+                return;
+            }
+        }
+        resourceAddClaim(claim, "ADC", 0, "");
+        return;
+    case OUTPUT_CANDIDATE_CLAIM_I2C:
+#ifdef TARGET_I2C_SDA
+        if (pin == TARGET_I2C_SDA) {
+            resourceAddClaim(claim, "I2C", 1, "SDA");
+            return;
+        }
+#endif
+#ifdef TARGET_I2C_SCL
+        if (pin == TARGET_I2C_SCL) {
+            resourceAddClaim(claim, "I2C", 1, "SCL");
+            return;
+        }
+#endif
+        resourceAddClaim(claim, "I2C", 1, "");
+        return;
+    default:
+        break;
+    }
+
+    if (resourceCandidateSerialClaim(pin, &port, &tx)) {
+        resourceAddUartClaim(claim, port, tx);
+        return;
+    }
+    if (claimCode == 0xFFu && resourceCandidatePinInTable(pin)) {
+        resourceAddClaim(claim, "CONFLICT", 0, "");
+    }
+}
+
+static void resourceWriteCandidates(void)
+{
+    const outputCandidateTable_t *table = outputModelCandidateTable();
+    const outputCandidatePlan_t *plan = outputModelPlan();
+    char line[RESOURCE_LINE_MAX];
+
+    if (table == NULL || table->descriptors == NULL) {
+        return;
+    }
+    for (uint8_t index = 0u; index < table->count; ++index) {
+        int8_t pin = table->descriptors[index].pin;
+        bool assigned = false;
+
+        if (plan != NULL) {
+            for (uint8_t i = 0u; i < plan->activeCount &&
+                                 i < OUTPUT_CANDIDATE_MAX_ACTIVE; ++i) {
+                const outputCandidateOutput_t *output = &plan->outputs[i];
+
+                if (output->sourceS != index) {
+                    continue;
+                }
+                (void)snprintf(
+                    line, sizeof(line), "S%02u: GPIO%d ASSIGNED %s CH%u %luHz\r\n",
+                    (unsigned)(index + 1u), (int)pin,
+                    output->domain == OUTPUT_CANDIDATE_DOMAIN_MOTOR ? "MOTOR"
+                                                                    : "SERVO",
+                    (unsigned)output->hardwareChannel,
+                    (unsigned long)output->frequencyHz);
+                writeStr(line);
+                assigned = true;
+                break;
+            }
+        }
+        if (assigned) {
+            continue;
+        }
+        {
+            uint8_t claim = outputModelCandidatePinClaim(pin);
+
+            if (claim == OUTPUT_CANDIDATE_CLAIM_FREE) {
+                (void)snprintf(line, sizeof(line), "S%02u: GPIO%d FREE\r\n",
+                               (unsigned)(index + 1u), (int)pin);
+            } else if (claim == 0xFFu) {
+                (void)snprintf(
+                    line, sizeof(line), "S%02u: GPIO%d CLAIMED CONFLICT\r\n",
+                    (unsigned)(index + 1u), (int)pin);
+            } else {
+                (void)snprintf(line, sizeof(line),
+                               "S%02u: GPIO%d CLAIMED %s\r\n",
+                               (unsigned)(index + 1u), (int)pin,
+                               resourceCandidateClaimName(claim));
+            }
+            writeStr(line);
+        }
+    }
+}
+#endif
+
 static void resourceClaimPin(int pin, resourceClaim_t *claim)
 {
+    memset(claim, 0, sizeof(*claim));
+
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    resourceClaimCandidatePin(pin, claim);
+#else
     const pinPlan_t *plan = pinPlanGet != NULL ? pinPlanGet() : NULL;
     bool usePlan = plan != NULL && plan->valid && pinPlanPwmSlotPin != NULL;
-
-    memset(claim, 0, sizeof(*claim));
 
     if (usePlan) {
         for (uint8_t i = 0; i < outputSlotCount(); ++i) {
@@ -6059,6 +6323,7 @@ static void resourceClaimPin(int pin, resourceClaim_t *claim)
         }
 #endif
     }
+#endif
 
     {
         int32_t beeperEnabled = 0;
@@ -6109,6 +6374,37 @@ static void resourceWritePin(int pin)
  */
 static void resourceWriteOutputMap(void)
 {
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    const outputCandidatePlan_t *plan = outputModelPlan();
+    char token[RESOURCE_LINE_MAX];
+    uint8_t count = 0u;
+
+    writeStr("OUT:");
+    if (plan != NULL) {
+        count = plan->activeCount;
+        if (count > OUTPUT_CANDIDATE_MAX_ACTIVE) {
+            count = OUTPUT_CANDIDATE_MAX_ACTIVE;
+        }
+        for (uint8_t i = 0u; i < count; ++i) {
+            const outputCandidateOutput_t *output = &plan->outputs[i];
+
+            (void)snprintf(
+                token, sizeof(token), "%sS%u=GPIO%d %s CH%u %luHz",
+                i == 0u ? " " : "; ", (unsigned)(output->sourceS + 1u),
+                (int)output->pin,
+                output->domain == OUTPUT_CANDIDATE_DOMAIN_MOTOR ? "MOTOR"
+                                                               : "SERVO",
+                (unsigned)output->hardwareChannel,
+                (unsigned long)output->frequencyHz);
+            writeStr(token);
+        }
+    }
+    writeStr("\r\nUNASSIGNED: servo=");
+    (void)snprintf(token, sizeof(token), "%u",
+                   (unsigned)(plan != NULL ? plan->unassignedServoCount : 0u));
+    writeStr(token);
+    writeStr("\r\n");
+#else
     char token[16];
 
     writeStr("OUT:");
@@ -6121,10 +6417,17 @@ static void resourceWriteOutputMap(void)
         writeStr(domain);
     }
     writeStr("\r\n");
+#endif
 }
 
 static bool cmdResource(int argc, char **argv)
 {
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    if (argc == 2 && asciiEqualsIgnoreCase(argv[1], "candidates")) {
+        resourceWriteCandidates();
+        return true;
+    }
+#endif
     if (argc == 2 && asciiEqualsIgnoreCase(argv[1], "output")) {
         resourceWriteOutputMap();
         return true;

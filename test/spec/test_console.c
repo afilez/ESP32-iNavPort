@@ -3514,6 +3514,23 @@ static void test_resource_motor_domain(void)
                             "A20: SERVO1 OUT\r\n"));
 }
 
+static void test_resource_output_legacy_map(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    outputSlotTestSetDomain(0, OUTPUT_DOMAIN_MOTOR);
+    feedText("resource output\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("resource output\r\n");
+    expectedAppend("OUT: 20=MOTOR 19=SERVO 18=SERVO 14=SERVO 9=SERVO "
+                   "0=SERVO 1=SERVO 6=SERVO 7=SERVO\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
 static void test_resource_single_pin(void)
 {
     enterCli();
@@ -8564,6 +8581,7 @@ int main(void)
     RUN_TEST(test_resource_lists_pins);
     RUN_TEST(test_resource_lp_tx_is_claimed);
     RUN_TEST(test_resource_motor_domain);
+    RUN_TEST(test_resource_output_legacy_map);
     RUN_TEST(test_resource_single_pin);
     RUN_TEST(test_resource_invalid_argument);
     RUN_TEST(test_rx_reports_ibus_snapshot);

@@ -1,0 +1,347 @@
+/*
+ * FC_C6_NOGYRO read-only CLI resource report test.
+ *
+ * Reuses the legacy console fixture to assert that candidate-model resource
+ * output and pin ownership report only the active plan/claims, expose every
+ * active output field plus unassigned servo count, and change no state.
+ */
+#include "unity.h"
+
+#if defined(CONFIG_TARGET_FC_C6_GY87)
+#error "NOGYRO resource test must not inherit FC_C6_GY87"
+#endif
+#if defined(CONFIG_TARGET_FC_S3_GY87)
+#error "NOGYRO resource test must not inherit FC_S3_GY87"
+#endif
+#if !defined(CONFIG_TARGET_FC_C6_NOGYRO) || !CONFIG_TARGET_FC_C6_NOGYRO
+#error "NOGYRO resource test requires CONFIG_TARGET_FC_C6_NOGYRO=1"
+#endif
+
+#define main legacy_test_console_main
+#include "test_console.c"
+#undef main
+
+#include "pwm/output_candidate.h"
+#include "pwm/output_model.h"
+
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+
+static const int8_t s_defaultPins[TARGET_OUTPUT_CANDIDATE_COUNT] = {
+    20, 19, 18, 14, 9, 8, 15, 6, 7, 4, 5, 0, 1, 2, 3,
+};
+
+static const char *const s_n5CandidateLines[TARGET_OUTPUT_CANDIDATE_COUNT] = {
+    "S01: GPIO20 ASSIGNED MOTOR CH0 333Hz\r\n",
+    "S02: GPIO19 ASSIGNED SERVO CH1 50Hz\r\n",
+    "S03: GPIO18 ASSIGNED SERVO CH2 50Hz\r\n",
+    "S04: GPIO14 ASSIGNED SERVO CH3 50Hz\r\n",
+    "S05: GPIO9 ASSIGNED SERVO CH4 50Hz\r\n",
+    "S06: GPIO8 CLAIMED LED_STRIP\r\n",
+    "S07: GPIO15 ASSIGNED SERVO CH5 50Hz\r\n",
+    "S08: GPIO6 CLAIMED UART_TX\r\n",
+    "S09: GPIO7 CLAIMED UART_RX\r\n",
+    "S10: GPIO4 ASSIGNED SERVO CH6 50Hz\r\n",
+    "S11: GPIO5 ASSIGNED SERVO CH7 50Hz\r\n",
+    "S12: GPIO0 CLAIMED ADC\r\n",
+    "S13: GPIO1 ASSIGNED SERVO CH8 50Hz\r\n",
+    "S14: GPIO2 ASSIGNED SERVO CH9 50Hz\r\n",
+    "S15: GPIO3 ASSIGNED SERVO CH10 50Hz\r\n",
+};
+
+typedef struct {
+    outputCandidatePlan_t plan;
+    uint8_t claims[TARGET_OUTPUT_CANDIDATE_COUNT];
+    int32_t params[6];
+    serialConfig_t serial;
+    uint32_t featureMaskValue;
+    int storageWrites;
+    size_t storageLength;
+} reportState_t;
+
+static void snapshotReportState(reportState_t *state)
+{
+    static const char *const paramNames[] = {
+        "feature_led_strip", "feature_status_led", "vbat_adc_channel",
+        "current_adc_channel", "servo_pwm_rate", "feature_mask",
+    };
+    const outputCandidateTable_t *table = outputModelCandidateTable();
+
+    memset(state, 0, sizeof(*state));
+    state->plan = *outputModelPlan();
+    for (uint8_t i = 0; i < TARGET_OUTPUT_CANDIDATE_COUNT; ++i) {
+        int8_t pin = table != NULL && table->descriptors != NULL
+                         ? table->descriptors[i].pin
+                         : -1;
+
+        state->claims[i] = outputModelCandidatePinClaim(pin);
+    }
+    for (size_t i = 0; i < sizeof(paramNames) / sizeof(paramNames[0]); ++i) {
+        TEST_ASSERT_TRUE(paramGet(paramNames[i], &state->params[i]));
+    }
+    state->serial = serialConfig;
+    state->featureMaskValue = featureMask();
+    state->storageWrites = fakeStorageWriteCount();
+    state->storageLength = fakeStorageLength();
+}
+
+static void assertReportStateUnchanged(const reportState_t *before)
+{
+    reportState_t after;
+
+    snapshotReportState(&after);
+    TEST_ASSERT_EQUAL_MEMORY(&before->plan, &after.plan, sizeof(before->plan));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(before->claims, after.claims,
+                                 TARGET_OUTPUT_CANDIDATE_COUNT);
+    TEST_ASSERT_EQUAL_INT32_ARRAY(before->params, after.params,
+                                  (int)(sizeof(before->params) /
+                                        sizeof(before->params[0])));
+    TEST_ASSERT_EQUAL_MEMORY(&before->serial, &after.serial,
+                             sizeof(before->serial));
+    TEST_ASSERT_EQUAL_HEX32(before->featureMaskValue, after.featureMaskValue);
+    TEST_ASSERT_EQUAL_INT(before->storageWrites, after.storageWrites);
+    TEST_ASSERT_EQUAL_size_t(before->storageLength, after.storageLength);
+}
+
+static void runResourceCommand(const char *command, const char *expectedBody)
+{
+    fcConsoleStubClearCapture();
+    feedText(command);
+    processAll();
+
+    expectedReset();
+    expectedAppend(command);
+    if (expectedBody != NULL) {
+        expectedAppend(expectedBody);
+    }
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void runResourcePinCommand(int pin, const char *expectedLine)
+{
+    char command[32];
+    char body[96];
+
+    (void)snprintf(command, sizeof(command), "resource %d\r\n", pin);
+    (void)snprintf(body, sizeof(body), "%s", expectedLine);
+    runResourceCommand(command, body);
+}
+
+static void setN5Scenario(void)
+{
+    char err[96] = "";
+    motorMixer_t motor = {65536, 0, 0, 0};
+    const servoMixer_t terminator = {0, INPUT_RC_ROLL, 0, 0, -1};
+
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("feature_status_led", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
+    portConfigInit();
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_GPS, NULL, err,
+                                         sizeof(err)));
+
+    motorProfileReset();
+    TEST_ASSERT_TRUE(motorMixerSet(0, &motor));
+    for (uint8_t i = 0; i < MAX_SERVO_RULES; ++i) {
+        servoMixer_t rule = terminator;
+
+        if (i < 11u) {
+            rule.targetChannel = (uint8_t)i;
+            rule.inputSource = INPUT_RC_ROLL;
+            rule.rate = 100;
+        }
+        TEST_ASSERT_TRUE(servoMixerSet(i, &rule));
+    }
+    loadCustomServoMixer();
+}
+
+static void test_default_candidate_candidates_report(void)
+{
+    reportState_t before;
+    char line[64];
+
+    TEST_ASSERT_TRUE(outputModelRefresh());
+    enterCli();
+    fcConsoleStubClearCapture();
+    snapshotReportState(&before);
+
+    fcConsoleStubClearCapture();
+    feedText("resource candidates\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("resource candidates\r\n");
+    for (uint8_t i = 0; i < TARGET_OUTPUT_CANDIDATE_COUNT; ++i) {
+        (void)snprintf(line, sizeof(line), "S%02u: GPIO%d FREE\r\n",
+                       (unsigned)(i + 1u), (int)s_defaultPins[i]);
+        expectedAppend(line);
+    }
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "I2C"));
+
+    runResourcePinCommand(17, "A17: SERIAL1 UART RX\r\n");
+    runResourcePinCommand(16, "A16: FREE \r\n");
+    runResourcePinCommand(2, "A02: FREE \r\n");
+    runResourcePinCommand(3, "A03: FREE \r\n");
+    runResourcePinCommand(8, "A08: FREE \r\n");
+    runResourcePinCommand(0, "A00: FREE \r\n");
+
+    runResourceCommand("resource output\r\n",
+                       "OUT:\r\nUNASSIGNED: servo=0\r\n");
+
+    fcConsoleStubClearCapture();
+    feedText("resource\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("resource\r\n");
+    expectedAppend("IO:\r\n----------------------\r\n");
+    for (int pin = 0; pin < 31; ++pin) {
+        if (pin == 17) {
+            expectedAppend("A17: SERIAL1 UART RX\r\n");
+        } else {
+            (void)snprintf(line, sizeof(line), "A%02d: FREE \r\n", pin);
+            expectedAppend(line);
+        }
+    }
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "I2C"));
+
+    assertReportStateUnchanged(&before);
+}
+
+static void test_n5_report_matches_candidate_plan(void)
+{
+    const outputCandidatePlan_t *plan;
+    static const uint8_t expectedSourceS[] = {
+        0, 1, 2, 3, 4, 6, 9, 10, 12, 13, 14,
+    };
+    reportState_t before;
+    char line[160];
+
+    setN5Scenario();
+    TEST_ASSERT_TRUE(outputModelRefresh());
+    plan = outputModelPlan();
+    TEST_ASSERT_NOT_NULL(plan);
+    TEST_ASSERT_EQUAL_UINT8(11u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(1u, plan->unassignedServoCount);
+    TEST_ASSERT_TRUE(plan->frequencyValid);
+    TEST_ASSERT_FALSE(plan->motorMissing);
+    TEST_ASSERT_EQUAL_STRING("", plan->error);
+    for (uint8_t i = 0; i < 11u; ++i) {
+        TEST_ASSERT_EQUAL_UINT8(expectedSourceS[i], plan->outputs[i].sourceS);
+        TEST_ASSERT_EQUAL_UINT8(i, plan->outputs[i].hardwareChannel);
+    }
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    snapshotReportState(&before);
+
+    runResourceCommand(
+        "resource output\r\n",
+        "OUT: S1=GPIO20 MOTOR CH0 333Hz; S2=GPIO19 SERVO CH1 50Hz; "
+        "S3=GPIO18 SERVO CH2 50Hz; S4=GPIO14 SERVO CH3 50Hz; "
+        "S5=GPIO9 SERVO CH4 50Hz; S7=GPIO15 SERVO CH5 50Hz; "
+        "S10=GPIO4 SERVO CH6 50Hz; S11=GPIO5 SERVO CH7 50Hz; "
+        "S13=GPIO1 SERVO CH8 50Hz; S14=GPIO2 SERVO CH9 50Hz; "
+        "S15=GPIO3 SERVO CH10 50Hz\r\n"
+        "UNASSIGNED: servo=1\r\n");
+
+    fcConsoleStubClearCapture();
+    feedText("resource candidates\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("resource candidates\r\n");
+    for (uint8_t i = 0; i < TARGET_OUTPUT_CANDIDATE_COUNT; ++i) {
+        expectedAppend(s_n5CandidateLines[i]);
+    }
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "I2C"));
+
+    runResourcePinCommand(0, "A00: ADC1 IN\r\n");
+    runResourcePinCommand(1, "A01: SERVO13 OUT\r\n");
+    runResourcePinCommand(2, "A02: SERVO14 OUT\r\n");
+    runResourcePinCommand(3, "A03: SERVO15 OUT\r\n");
+    runResourcePinCommand(4, "A04: SERVO10 OUT\r\n");
+    runResourcePinCommand(5, "A05: SERVO11 OUT\r\n");
+    runResourcePinCommand(6, "A06: SERIAL2 UART TX\r\n");
+    runResourcePinCommand(7, "A07: SERIAL2 UART RX\r\n");
+    runResourcePinCommand(8, "A08: LED STRIP \r\n");
+    runResourcePinCommand(15, "A15: SERVO7 OUT\r\n");
+    runResourcePinCommand(17, "A17: SERIAL1 UART RX\r\n");
+    runResourcePinCommand(20, "A20: MOTOR1 OUT\r\n");
+
+    fcConsoleStubClearCapture();
+    feedText("resource\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("resource\r\n");
+    expectedAppend("IO:\r\n----------------------\r\n");
+    for (int pin = 0; pin < 31; ++pin) {
+        const char *lineText = NULL;
+
+        switch (pin) {
+        case 0: lineText = "A00: ADC1 IN\r\n"; break;
+        case 1: lineText = "A01: SERVO13 OUT\r\n"; break;
+        case 2: lineText = "A02: SERVO14 OUT\r\n"; break;
+        case 3: lineText = "A03: SERVO15 OUT\r\n"; break;
+        case 4: lineText = "A04: SERVO10 OUT\r\n"; break;
+        case 5: lineText = "A05: SERVO11 OUT\r\n"; break;
+        case 6: lineText = "A06: SERIAL2 UART TX\r\n"; break;
+        case 7: lineText = "A07: SERIAL2 UART RX\r\n"; break;
+        case 8: lineText = "A08: LED STRIP \r\n"; break;
+        case 9: lineText = "A09: SERVO5 OUT\r\n"; break;
+        case 14: lineText = "A14: SERVO4 OUT\r\n"; break;
+        case 15: lineText = "A15: SERVO7 OUT\r\n"; break;
+        case 17: lineText = "A17: SERIAL1 UART RX\r\n"; break;
+        case 18: lineText = "A18: SERVO3 OUT\r\n"; break;
+        case 19: lineText = "A19: SERVO2 OUT\r\n"; break;
+        case 20: lineText = "A20: MOTOR1 OUT\r\n"; break;
+        default:
+            (void)snprintf(line, sizeof(line), "A%02d: FREE \r\n", pin);
+            lineText = line;
+            break;
+        }
+        expectedAppend(lineText);
+    }
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "I2C"));
+
+    assertReportStateUnchanged(&before);
+}
+
+static void test_candidate_invalid_arguments_unchanged(void)
+{
+    enterCli();
+    fcConsoleStubClearCapture();
+    feedText("resource nope\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("resource nope\r\n");
+    expectedAppend("### ERROR: resource expects a pin number\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("resource 31\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("resource 31\r\n");
+    expectedAppend("### ERROR: resource expects a pin number\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_default_candidate_candidates_report);
+    RUN_TEST(test_n5_report_matches_candidate_plan);
+    RUN_TEST(test_candidate_invalid_arguments_unchanged);
+    return UNITY_END();
+}

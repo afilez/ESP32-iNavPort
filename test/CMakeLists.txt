@@ -675,6 +675,8 @@ foreach(port_target ${PORT_CONFIG_TARGETS})
         ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
         ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
         ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
+        ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
+        ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
     ${CMAKE_SOURCE_DIR}/../main/config/storage.c
     ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
     ${CMAKE_SOURCE_DIR}/../main/nav/fw_autoland.c
@@ -881,6 +883,70 @@ target_compile_definitions(test_nogyro_led PRIVATE CONFIG_TARGET_FC_C6_NOGYRO=1)
 target_compile_options(test_nogyro_led PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(test_nogyro_led fixmath_host m)
 add_test(NAME test_nogyro_led COMMAND test_nogyro_led)
+
+add_executable(test_nogyro_resource
+    spec/test_nogyro_resource.c
+    ${CONSOLE_TEST_SOURCES}
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
+)
+target_link_libraries(test_nogyro_resource m)
+target_include_directories(test_nogyro_resource PRIVATE
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
+target_compile_definitions(test_nogyro_resource PRIVATE
+    "P2_TARGET_NAME=\"TEST\""
+    FAKE_STORAGE_EXTERNAL_MILLIS
+    CONFIG_TARGET_FC_C6_NOGYRO=1
+    TEST_MODE
+    OUTPUT_SLOT_TEST_HOOKS
+)
+add_test(NAME test_nogyro_resource COMMAND test_nogyro_resource)
+
+add_executable(test_msp_fc_nogyro
+    spec/test_msp_fc_nogyro.c
+    spec/mocks/fake_rx.c
+    spec/fc_log_stub.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/safehome.c
+    ${CMAKE_SOURCE_DIR}/../main/fc_log.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
+    ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
+    ${CMAKE_SOURCE_DIR}/../main/led/led_strip.c
+    spec/mocks/mock_ws2812.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/calibration.c
+    ${CMAKE_SOURCE_DIR}/../main/sensors/mag_cal.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_fc.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/hil.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_sensor.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/waypoint.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/fw_autoland.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_include_directories(test_msp_fc_nogyro PRIVATE
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
+target_link_libraries(test_msp_fc_nogyro m)
+target_compile_definitions(test_msp_fc_nogyro PRIVATE
+    CONFIG_TARGET_FC_C6_NOGYRO=1 OUTPUT_SLOT_TEST_HOOKS)
+add_test(NAME test_msp_fc_nogyro COMMAND test_msp_fc_nogyro)
 
 add_executable(test_output_model_legacy_FC_C6_GY87
     spec/test_output_model_legacy.c

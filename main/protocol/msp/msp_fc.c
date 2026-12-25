@@ -74,6 +74,7 @@ __attribute__((weak)) int uartWriteGNSS(const uint8_t *data, int len);
 #include "nav/waypoint.h"
 #include "platform.h"
 #include "pwm/output_slot.h"
+#include "pwm/output_model.h"
 #include "rc/rc_output.h"
 #include "rx/rx.h"
 #include "sensors/battery.h"
@@ -358,6 +359,65 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_OUTPUT_MAPPING_COUNT TARGET_PWM_CHANNELS
 #else
 #define MSP_FC_OUTPUT_MAPPING_COUNT 0
+#endif
+
+/*
+ * Model-aware output-mapping view.  Legacy targets keep the fixed
+ * TARGET_PWM_CHANNELS slot-index table; candidate targets report the cached
+ * active plan only (read-only, never resolving or mutating it).
+ */
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+static uint8_t outputMappingCount(void)
+{
+    const outputCandidatePlan_t *plan = outputModelPlan();
+    uint8_t count;
+
+    if (plan == NULL) {
+        return 0u;
+    }
+    count = plan->activeCount;
+    if (count > (uint8_t)MSP_FC_OUTPUT_MAPPING_COUNT) {
+        count = (uint8_t)MSP_FC_OUTPUT_MAPPING_COUNT;
+    }
+    return count;
+}
+
+static uint8_t outputMappingTimer(uint8_t index)
+{
+    const outputCandidatePlan_t *plan = outputModelPlan();
+
+    if (plan == NULL || index >= plan->activeCount ||
+        index >= OUTPUT_CANDIDATE_MAX_ACTIVE) {
+        return index;
+    }
+    return plan->outputs[index].hardwareChannel;
+}
+
+static bool outputMappingIsMotor(uint8_t index)
+{
+    const outputCandidatePlan_t *plan = outputModelPlan();
+
+    if (plan == NULL || index >= plan->activeCount ||
+        index >= OUTPUT_CANDIDATE_MAX_ACTIVE) {
+        return false;
+    }
+    return plan->outputs[index].domain == OUTPUT_CANDIDATE_DOMAIN_MOTOR;
+}
+#else
+static uint8_t outputMappingCount(void)
+{
+    return (uint8_t)MSP_FC_OUTPUT_MAPPING_COUNT;
+}
+
+static uint8_t outputMappingTimer(uint8_t index)
+{
+    return index;
+}
+
+static bool outputMappingIsMotor(uint8_t index)
+{
+    return outputSlotDomain(index) == OUTPUT_DOMAIN_MOTOR;
+}
 #endif
 
 
@@ -3283,17 +3343,18 @@ static void writeRateProfile(uint8_t *reply)
  */
 static void writeOutputMapping(uint8_t *reply)
 {
-    for (uint8_t i = 0; i < MSP_FC_OUTPUT_MAPPING_COUNT; i++) {
-        reply[i] = outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR
-                       ? MSP_FC_TIM_USE_MOTOR
-                       : MSP_FC_TIM_USE_SERVO;
+    uint8_t count = outputMappingCount();
+
+    for (uint8_t i = 0; i < count; i++) {
+        reply[i] = outputMappingIsMotor(i) ? MSP_FC_TIM_USE_MOTOR
+                                           : MSP_FC_TIM_USE_SERVO;
     }
 }
 
 static int sizeOutputMapping(const mspPacket_t *request)
 {
     (void)request;
-    return (int)MSP_FC_OUTPUT_MAPPING_COUNT;
+    return (int)outputMappingCount();
 }
 
 /*
@@ -3462,19 +3523,20 @@ static int handleTimerOutputMode(const mspPacket_t *request, uint8_t *reply,
 static int sizeOutputMappingExt2(const mspPacket_t *request)
 {
     (void)request;
-    return (int)MSP_FC_OUTPUT_MAPPING_COUNT *
+    return (int)outputMappingCount() *
            MSP_FC_OUTPUT_MAPPING_EXT2_ENTRY_SIZE;
 }
 
 static void writeOutputMappingExt2(uint8_t *reply)
 {
-    for (uint8_t i = 0; i < MSP_FC_OUTPUT_MAPPING_COUNT; i++) {
+    uint8_t count = outputMappingCount();
+
+    for (uint8_t i = 0; i < count; i++) {
         uint8_t *entry = &reply[(size_t)i * MSP_FC_OUTPUT_MAPPING_EXT2_ENTRY_SIZE];
 
-        entry[0] = i;
-        putU32(&entry[1], outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR
-                              ? MSP_FC_TIM_USE_MOTOR
-                              : MSP_FC_TIM_USE_SERVO);
+        entry[0] = outputMappingTimer(i);
+        putU32(&entry[1], outputMappingIsMotor(i) ? MSP_FC_TIM_USE_MOTOR
+                                                  : MSP_FC_TIM_USE_SERVO);
         entry[5] = 0;
     }
 }
@@ -5323,17 +5385,19 @@ static int handleSetTimerOutputMode(const mspPacket_t *request, uint8_t *reply,
 static int sizeOutputMappingExt(const mspPacket_t *request)
 {
     (void)request;
-    return (int)MSP_FC_OUTPUT_MAPPING_COUNT * 2;
+    return (int)outputMappingCount() * 2;
 }
 
 static void writeOutputMappingExt(uint8_t *reply)
 {
-    for (uint8_t i = 0; i < MSP_FC_OUTPUT_MAPPING_COUNT; i++) {
+    uint8_t count = outputMappingCount();
+
+    for (uint8_t i = 0; i < count; i++) {
         uint8_t *entry = &reply[(size_t)i * 2];
 
-        entry[0] = i;
-        entry[1] = (uint8_t)(outputSlotDomain(i) == OUTPUT_DOMAIN_MOTOR
-                                 ? MSP_FC_TIM_USE_MOTOR : MSP_FC_TIM_USE_SERVO);
+        entry[0] = outputMappingTimer(i);
+        entry[1] = (uint8_t)(outputMappingIsMotor(i) ? MSP_FC_TIM_USE_MOTOR
+                                                     : MSP_FC_TIM_USE_SERVO);
     }
 }
 
