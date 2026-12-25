@@ -442,6 +442,9 @@ static void test_target_output_slots_are_nine_candidates(void)
 #if defined(TARGET_OUTPUT_SLOT_COUNT)
     static const int8_t expectedPins[9] = {20, 19, 18, 14, 9, 0, 1, 6, 7};
 
+    TEST_ASSERT_EQUAL_INT(1, TARGET_OUTPUT_MODEL_CANDIDATE_S);
+    TEST_ASSERT_EQUAL_UINT8(12, TARGET_OUTPUT_CANDIDATE_COUNT);
+    TEST_ASSERT_EQUAL_UINT8(9, TARGET_PWM_CHANNELS);
     TEST_ASSERT_EQUAL_UINT8(9, outputSlotCount());
     TEST_ASSERT_EQUAL_UINT8(9, TARGET_OUTPUT_SLOT_COUNT);
     TEST_ASSERT_EQUAL_UINT8(OUTPUT_DOMAIN_MOTOR, outputSlotDomain(0));

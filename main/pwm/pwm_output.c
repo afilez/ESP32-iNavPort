@@ -77,12 +77,17 @@ void pwmOutputGetRange(uint16_t *minUs, uint16_t *maxUs)
 }
 
 #if defined(TARGET_PWM_CHANNELS)
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+#define PWM_OUTPUT_CAPACITY OUTPUT_CANDIDATE_MAX_ACTIVE
+#else
+#define PWM_OUTPUT_CAPACITY TARGET_PWM_CHANNELS
+#endif
 
-static uint16_t s_pulseUs[TARGET_PWM_CHANNELS];
+static uint16_t s_pulseUs[PWM_OUTPUT_CAPACITY];
 static bool s_initialized;
 static bool s_rangeFallbackLogged;
-static bool s_protocolRefused[TARGET_PWM_CHANNELS];
-static bool s_protocolLogged[TARGET_PWM_CHANNELS];
+static bool s_protocolRefused[PWM_OUTPUT_CAPACITY];
+static bool s_protocolLogged[PWM_OUTPUT_CAPACITY];
 
 #if !TARGET_OUTPUT_MODEL_CANDIDATE_S
 static uint16_t resolveDomainRate(const char *name, uint16_t fallbackHz)
@@ -163,7 +168,7 @@ static uint8_t activePwmCount(void)
 #if TARGET_OUTPUT_MODEL_CANDIDATE_S
     uint8_t count = outputModelActiveCount();
 
-    return count > TARGET_PWM_CHANNELS ? TARGET_PWM_CHANNELS : count;
+    return count > PWM_OUTPUT_CAPACITY ? PWM_OUTPUT_CAPACITY : count;
 #else
     return outputSlotCount();
 #endif
@@ -237,7 +242,7 @@ static bool startHal(void)
 {
 #if TARGET_OUTPUT_MODEL_CANDIDATE_S
     const outputCandidatePlan_t *plan;
-    hal_pwm_output_t outputs[TARGET_PWM_CHANNELS];
+    hal_pwm_output_t outputs[PWM_OUTPUT_CAPACITY];
     hal_pwm_config_t config;
     uint8_t count;
 
@@ -255,15 +260,15 @@ static bool startHal(void)
         return false;
     }
     count = plan->activeCount;
-    if (count > TARGET_PWM_CHANNELS) {
+    if (count > PWM_OUTPUT_CAPACITY) {
         if (fcLogPrintf != NULL) {
             fcLogPrintf("pwm: candidate active count %u exceeds %u\n",
-                        (unsigned)count, (unsigned)TARGET_PWM_CHANNELS);
+                        (unsigned)count, (unsigned)PWM_OUTPUT_CAPACITY);
         }
         s_initialized = false;
         return false;
     }
-    for (uint8_t i = 0; i < TARGET_PWM_CHANNELS; i++) {
+    for (uint8_t i = 0; i < PWM_OUTPUT_CAPACITY; i++) {
         s_protocolRefused[i] = false;
     }
     if (count == 0u) {
@@ -300,14 +305,14 @@ static bool startHal(void)
     s_initialized = true;
     return true;
 #else
-    hal_pwm_output_t outputs[TARGET_PWM_CHANNELS];
+    hal_pwm_output_t outputs[PWM_OUTPUT_CAPACITY];
     hal_pwm_config_t config;
     uint8_t count = outputSlotCount();
 
-    if (count > TARGET_PWM_CHANNELS) {
-        count = TARGET_PWM_CHANNELS;
+    if (count > PWM_OUTPUT_CAPACITY) {
+        count = PWM_OUTPUT_CAPACITY;
     }
-    for (uint8_t i = 0; i < TARGET_PWM_CHANNELS; i++) {
+    for (uint8_t i = 0; i < PWM_OUTPUT_CAPACITY; i++) {
         s_protocolRefused[i] = false;
     }
     for (uint8_t i = 0; i < count; i++) {
@@ -400,11 +405,11 @@ void pwmOutputSetAllUs(uint16_t pulseUs)
 
 void pwmOutputSetChannelUs(uint8_t channel, uint16_t pulseUs)
 {
-    if (channel < TARGET_PWM_CHANNELS && s_protocolRefused[channel]) {
+    if (channel < PWM_OUTPUT_CAPACITY && s_protocolRefused[channel]) {
         return;
     }
     pulseUs = clampToRange(pulseUs);
-    if (channel < TARGET_PWM_CHANNELS) {
+    if (channel < PWM_OUTPUT_CAPACITY) {
         s_pulseUs[channel] = pulseUs;
     }
     if (hilIsActive != NULL && hilIsActive()) {

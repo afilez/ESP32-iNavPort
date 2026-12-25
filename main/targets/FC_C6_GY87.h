@@ -110,9 +110,13 @@
 #define TARGET_STATUS_LED_GPIO  15
 
 /*
- * Candidate S output table for the shared candidate adapter.  The candidate
- * model remains legacy on this target until explicitly enabled.
+ * Candidate S output model.  Candidate count (12) is independent from the
+ * active hardware PWM cap (12) and the frozen legacy TARGET_OUTPUT_SLOTS.
+ * GPIO15 status LED and I2C GPIO2/3 are statically excluded; UART0 GPIO16/17
+ * stay absent until PWM output capability is confirmed.
  */
+#define TARGET_OUTPUT_MODEL_CANDIDATE_S 1
+#define TARGET_MOTOR_PWM_HZ 400
 #define TARGET_OUTPUT_CANDIDATE_COUNT 12
 #define TARGET_OUTPUT_CANDIDATES { \
     { 20, OUTPUT_CANDIDATE_CAP_PWM }, \

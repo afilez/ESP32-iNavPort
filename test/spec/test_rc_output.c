@@ -13,6 +13,7 @@
 #include "config/param.h"
 #include "config/pg.h"
 #include "config/pin_plan.h"
+#include "config/port_config.h"
 #include "control/control.h"
 #include "control/mixer.h"
 #include "fc/controlrate_profile.h"
@@ -24,6 +25,7 @@
 #include "nav/nav.h"
 #include "protocol/sbus/sbus.h"
 #include "protocol/sbus/sbus_output.h"
+#include "pwm/output_candidate.h"
 #include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
 #include "protocol/msp/msp_fc.h"
@@ -42,6 +44,7 @@
 
 #define FC_PWM_CHANNELS 9
 #define FC_ACTIVE_OUTPUTS 5
+static const int8_t s_candidatePins[] = {20, 19, 18, 14, 9, 8, 5, 4};
 /* FC_C6_GY87: slot 0 is the motor; servo slots 1..6 are roll, pitch, throttle,
  * yaw, spare, spare.  The mixer names the throttle servo by its logical index
  * (2), which is physical slot 3. */
@@ -1055,6 +1058,46 @@ void test_nine_channel_target_binds_all_outputs(void)
     TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(2));
 }
 
+void test_candidate_twelve_active_outputs_not_truncated(void)
+{
+    static const int8_t expectedPins[12] = {
+        20, 19, 18, 14, 9, 0, 1, 8, 5, 4, 6, 7,
+    };
+    servoMixer_t extra;
+    uint16_t pulses[16];
+    char err[96] = "";
+
+    TEST_ASSERT_EQUAL_UINT8(12u, OUTPUT_CANDIDATE_MAX_ACTIVE);
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 0, NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, 0u, NULL, err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigApplyPort(2u, 0u, NULL, err, sizeof(err)));
+    memset(&extra, 0, sizeof(extra));
+    extra.inputSource = INPUT_STABILIZED_ROLL;
+    extra.rate = 100;
+    extra.conditionId = -1;
+    for (uint8_t target = 4u; target <= 10u; ++target) {
+        extra.targetChannel = target;
+        TEST_ASSERT_TRUE(servoMixerSet(target, &extra));
+    }
+    loadCustomServoMixer();
+
+    TEST_ASSERT_TRUE(rcOutputInit());
+    TEST_ASSERT_EQUAL_UINT8(12u, rcOutputCount());
+    for (uint8_t channel = 0; channel < 6u; ++channel) {
+        TEST_ASSERT_TRUE(mockPwmConfiguredLedc(channel));
+        TEST_ASSERT_EQUAL_INT(expectedPins[channel],
+                              mockPwmLedcPin(channel));
+    }
+    for (uint8_t index = 0; index < 6u; ++index) {
+        TEST_ASSERT_TRUE(mockPwmConfiguredMcpwm(index));
+        TEST_ASSERT_EQUAL_INT(expectedPins[index + 6u],
+                              mockPwmMcpwmPin(index));
+    }
+    TEST_ASSERT_EQUAL_UINT8(12u, pwmOutputGetPulses(pulses, 16u));
+}
+
 void test_target_output_slots_pin_the_servo_gpio_order(void)
 {
     /* Servo ordinal k (motor slots filtered out) -> fixed C6 GPIO. */
@@ -1296,28 +1339,42 @@ static void test_pwm_output_refuses_non_standard_motor_protocol(void)
     outputSlotTestSetDomain(0, OUTPUT_DOMAIN_SERVO);
 }
 
-static void test_plan_hole_keeps_later_slots(void)
+static void test_claimed_candidates_skip_and_later_slots_remain_active(void)
 {
-#if defined(PIN_PLAN_TEST_HOOKS)
-    pinPlanTestSetSlotPin(FC_PITCH_INDEX, -1);
+    servoMixer_t extra;
+    char err[96] = "";
 
-    TEST_ASSERT_EQUAL_INT8(-1, pinPlanPwmSlotPin(FC_PITCH_INDEX));
+    /* Claims S6/S7 (GPIO0/1 via both ADCs); LED strip and port 2 are free. */
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 0, NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(2u, 0u, NULL, err, sizeof(err)));
+    memset(&extra, 0, sizeof(extra));
+    extra.inputSource = INPUT_STABILIZED_YAW;
+    extra.rate = 100;
+    extra.conditionId = -1;
+    for (uint8_t target = 4u; target <= 6u; ++target) {
+        extra.targetChannel = target;
+        TEST_ASSERT_TRUE(servoMixerSet(target, &extra));
+    }
+    loadCustomServoMixer();
     TEST_ASSERT_TRUE(rcOutputInit());
+    TEST_ASSERT_EQUAL_UINT8(8u, rcOutputCount());
 
-    TEST_ASSERT_TRUE(mockPwmConfiguredLedc(FC_ROLL_INDEX));
-    TEST_ASSERT_EQUAL_INT(19, mockPwmLedcPin(FC_ROLL_INDEX));
-    TEST_ASSERT_FALSE(mockPwmConfiguredLedc(FC_PITCH_INDEX));
-    TEST_ASSERT_TRUE(mockPwmConfiguredLedc(FC_THROTTLE_INDEX));
-    TEST_ASSERT_EQUAL_INT(14, mockPwmLedcPin(FC_THROTTLE_INDEX));
+    for (uint8_t channel = 0; channel < 6u; ++channel) {
+        TEST_ASSERT_TRUE(mockPwmConfiguredLedc(channel));
+        TEST_ASSERT_EQUAL_INT(s_candidatePins[channel],
+                              mockPwmLedcPin(channel));
+    }
+    TEST_ASSERT_TRUE(mockPwmConfiguredMcpwm(0));
+    TEST_ASSERT_EQUAL_INT(s_candidatePins[6], mockPwmMcpwmPin(0));
+    TEST_ASSERT_TRUE(mockPwmConfiguredMcpwm(1));
+    TEST_ASSERT_EQUAL_INT(s_candidatePins[7], mockPwmMcpwmPin(1));
 
-    pwmOutputSetSlotUs(FC_PITCH_INDEX, 1500);
-    TEST_ASSERT_EQUAL_UINT32(0, mockPwmLedcDuty(FC_PITCH_INDEX));
-    pwmOutputSetSlotUs(FC_THROTTLE_INDEX, 1500);
-    TEST_ASSERT_EQUAL_UINT32(DUTY_AT_50HZ(1500),
-                             mockPwmLedcDuty(FC_THROTTLE_INDEX));
-#else
-    TEST_IGNORE_MESSAGE("pin plan test hooks are disabled");
-#endif
+    pwmOutputSetSlotUs(6u, 1500);
+    TEST_ASSERT_EQUAL_UINT16(1500, mockPwmMcpwmCompare(0));
+    pwmOutputSetSlotUs(7u, 1500);
+    TEST_ASSERT_EQUAL_UINT16(1500, mockPwmMcpwmCompare(1));
 }
 
 static uartFrameFormat_t sbusFrame8e2(void)
@@ -1769,6 +1826,7 @@ int main(void)
     RUN_TEST(test_stab_output_is_clamped_to_pulse_range);
     RUN_TEST(test_manual_and_stab_equivalent_inputs_have_no_servo_jump);
     RUN_TEST(test_nine_channel_target_binds_all_outputs);
+    RUN_TEST(test_candidate_twelve_active_outputs_not_truncated);
     RUN_TEST(test_target_output_slots_pin_the_servo_gpio_order);
     RUN_TEST(test_output_count_and_no_remap_while_armed);
     RUN_TEST(test_disarmed_failsafe_within_extended_range_is_safe);
@@ -1780,7 +1838,7 @@ int main(void)
     RUN_TEST(test_pwm_output_init_applies_servo_rate_parameter);
     RUN_TEST(test_pwm_output_init_applies_motor_rate_parameter);
     RUN_TEST(test_pwm_output_refuses_non_standard_motor_protocol);
-    RUN_TEST(test_plan_hole_keeps_later_slots);
+    RUN_TEST(test_claimed_candidates_skip_and_later_slots_remain_active);
     RUN_TEST(test_sbus_output_follows_servo_values_and_failsafe);
     RUN_TEST(test_navigation_block_prevents_arm_and_releases_while_held);
     RUN_TEST(test_arming_flags_navigation_bit_is_independent);

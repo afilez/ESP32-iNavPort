@@ -1,13 +1,16 @@
 /*
- * Legacy output-model adapter test: candidate model stays disabled and the
- * outputSlot table result is unchanged.
+ * Candidate output-model enablement test for GY87 targets.
+ *
+ * The candidate model is enabled and exposes each target's static candidate
+ * table while the legacy outputSlot macros/data stay frozen for compatibility.
  */
 #include "unity.h"
 
 #if defined(CONFIG_TARGET_FC_C6_NOGYRO)
-#error "legacy output-model test must not inherit FC_C6_NOGYRO"
+#error "GY87 output-model test must not inherit FC_C6_NOGYRO"
 #endif
 
+#include "pwm/output_candidate.h"
 #include "pwm/output_model.h"
 #include "pwm/output_slot.h"
 #include "target_config.h"
@@ -16,14 +19,42 @@
 
 #if defined(CONFIG_TARGET_FC_C6_GY87) && CONFIG_TARGET_FC_C6_GY87
 #define EXPECTED_TARGET_NAME "FC_C6_GY87"
-#define EXPECTED_OUTPUT_COUNT 9u
-static const int8_t s_expectedPins[] = {20, 19, 18, 14, 9, 0, 1, 6, 7};
+#define EXPECTED_LEGACY_COUNT 9u
+static const int8_t s_expectedLegacyPins[] = {20, 19, 18, 14, 9, 0, 1, 6, 7};
+static const uint8_t s_expectedLegacyMap[] = {1, 2, 3, 4, 6, 7, 8, 9, 10};
+#define EXPECTED_CANDIDATE_COUNT 12u
+static const int8_t s_expectedCandidatePins[] = {
+    20, 19, 18, 14, 9, 0, 1, 8, 5, 4, 6, 7,
+};
+static const uint16_t s_expectedCandidateCaps[] = {
+    OUTPUT_CANDIDATE_CAP_PWM,
+    OUTPUT_CANDIDATE_CAP_PWM,
+    OUTPUT_CANDIDATE_CAP_PWM,
+    OUTPUT_CANDIDATE_CAP_PWM,
+    OUTPUT_CANDIDATE_CAP_PWM,
+    OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC,
+    OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC,
+    OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_LED_STRIP,
+    OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX,
+    OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX,
+    OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX,
+    OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX,
+};
 #elif defined(CONFIG_TARGET_FC_S3_GY87) && CONFIG_TARGET_FC_S3_GY87
 #define EXPECTED_TARGET_NAME "FC_S3_GY87"
-#define EXPECTED_OUTPUT_COUNT 7u
-static const int8_t s_expectedPins[] = {9, 10, 11, 12, 13, 8, 7};
+#define EXPECTED_LEGACY_COUNT 7u
+static const int8_t s_expectedLegacyPins[] = {9, 10, 11, 12, 13, 8, 7};
+static const uint8_t s_expectedLegacyMap[] = {1, 2, 3, 4, 6, 7, 8};
+#define EXPECTED_CANDIDATE_COUNT 7u
+static const int8_t s_expectedCandidatePins[] = {9, 10, 11, 12, 13, 8, 7};
+static const uint16_t s_expectedCandidateCaps[] = {
+    OUTPUT_CANDIDATE_CAP_PWM, OUTPUT_CANDIDATE_CAP_PWM,
+    OUTPUT_CANDIDATE_CAP_PWM, OUTPUT_CANDIDATE_CAP_PWM,
+    OUTPUT_CANDIDATE_CAP_PWM, OUTPUT_CANDIDATE_CAP_PWM,
+    OUTPUT_CANDIDATE_CAP_PWM,
+};
 #else
-#error "legacy output-model test needs one legacy TARGET"
+#error "candidate output-model test needs one GY87 TARGET"
 #endif
 
 void setUp(void)
@@ -34,26 +65,60 @@ void tearDown(void)
 {
 }
 
-static void test_legacy_adapter_matches_output_slot_table(void)
+static void test_candidate_model_enabled_and_legacy_data_frozen(void)
 {
-    TEST_ASSERT_EQUAL_INT(0, TARGET_OUTPUT_MODEL_CANDIDATE_S);
+    const uint8_t map[] = TARGET_PWM_CHANNEL_MAP;
+
+    TEST_ASSERT_EQUAL_INT(1, TARGET_OUTPUT_MODEL_CANDIDATE_S);
+    TEST_ASSERT_EQUAL_INT(400, TARGET_MOTOR_PWM_HZ);
     TEST_ASSERT_EQUAL_STRING(EXPECTED_TARGET_NAME, TARGET_NAME);
-    TEST_ASSERT_TRUE(outputModelRefresh());
-    TEST_ASSERT_EQUAL_UINT8(EXPECTED_OUTPUT_COUNT, outputSlotCount());
-    TEST_ASSERT_EQUAL_UINT8(EXPECTED_OUTPUT_COUNT, outputModelActiveCount());
-    for (uint8_t slot = 0; slot < EXPECTED_OUTPUT_COUNT; ++slot) {
-        TEST_ASSERT_EQUAL_INT8(s_expectedPins[slot], outputSlotPin(slot));
-        TEST_ASSERT_EQUAL_INT8(outputSlotPin(slot), outputModelActivePin(slot));
-        TEST_ASSERT_EQUAL_UINT8(outputSlotDomain(slot),
-                                outputModelActiveDomain(slot));
+    TEST_ASSERT_EQUAL_UINT8(EXPECTED_LEGACY_COUNT, TARGET_OUTPUT_SLOT_COUNT);
+    TEST_ASSERT_EQUAL_UINT8(EXPECTED_LEGACY_COUNT, TARGET_PWM_CHANNELS);
+    TEST_ASSERT_EQUAL_UINT8(EXPECTED_LEGACY_COUNT, outputSlotCount());
+    for (uint8_t slot = 0; slot < EXPECTED_LEGACY_COUNT; ++slot) {
+        TEST_ASSERT_EQUAL_INT8(s_expectedLegacyPins[slot], outputSlotPin(slot));
+        TEST_ASSERT_EQUAL_UINT8(s_expectedLegacyMap[slot], map[slot]);
     }
     TEST_ASSERT_EQUAL_UINT8(OUTPUT_DOMAIN_MOTOR, outputSlotDomain(0));
-    TEST_ASSERT_EQUAL_INT8(-1, outputModelActivePin(EXPECTED_OUTPUT_COUNT));
+    TEST_ASSERT_EQUAL_UINT8(TARGET_OUTPUT_CANDIDATE_COUNT,
+                            EXPECTED_CANDIDATE_COUNT);
+    TEST_ASSERT_EQUAL_UINT8(TARGET_OUTPUT_CANDIDATE_COUNT,
+                            outputCandidateTableCount(outputModelCandidateTable()));
+    TEST_ASSERT_TRUE(TARGET_OUTPUT_CANDIDATE_COUNT <= OUTPUT_CANDIDATE_CAPACITY);
+}
+
+static void test_candidate_table_exact_order_caps_and_membership(void)
+{
+    const outputCandidateTable_t *table = outputModelCandidateTable();
+
+    TEST_ASSERT_NOT_NULL(table);
+    TEST_ASSERT_NOT_NULL(table->descriptors);
+    TEST_ASSERT_EQUAL_UINT8(EXPECTED_CANDIDATE_COUNT, table->count);
+    for (uint8_t i = 0; i < EXPECTED_CANDIDATE_COUNT; ++i) {
+        TEST_ASSERT_EQUAL_INT8(s_expectedCandidatePins[i],
+                               table->descriptors[i].pin);
+        TEST_ASSERT_EQUAL_HEX16(s_expectedCandidateCaps[i],
+                                table->descriptors[i].capabilities);
+        TEST_ASSERT_TRUE(outputModelCandidatePinInTable(
+            s_expectedCandidatePins[i]));
+        TEST_ASSERT_NOT_EQUAL_INT8(15, table->descriptors[i].pin);
+        TEST_ASSERT_NOT_EQUAL_INT8(16, table->descriptors[i].pin);
+        TEST_ASSERT_NOT_EQUAL_INT8(17, table->descriptors[i].pin);
+    }
+    TEST_ASSERT_TRUE(outputModelCandidatePinInTable(
+        s_expectedCandidatePins[0]));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(2));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(3));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(16));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(17));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(48));
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(-1));
 }
 
 int main(void)
 {
     UNITY_BEGIN();
-    RUN_TEST(test_legacy_adapter_matches_output_slot_table);
+    RUN_TEST(test_candidate_model_enabled_and_legacy_data_frozen);
+    RUN_TEST(test_candidate_table_exact_order_caps_and_membership);
     return UNITY_END();
 }

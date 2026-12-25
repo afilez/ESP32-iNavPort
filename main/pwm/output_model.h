@@ -2,8 +2,8 @@
  * Compile-time output-model seam.
  *
  * Legacy targets expose their fixed outputSlot table through the adapter;
- * FC_C6_NOGYRO resolves the candidate S model from the live serial, feature,
- * ADC and mixer configuration into a cached active plan.
+ * candidate targets resolve the candidate S model from the live serial,
+ * feature, ADC and mixer configuration into a cached active plan.
  */
 #pragma once
 

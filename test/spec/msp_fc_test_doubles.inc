@@ -206,6 +206,17 @@ bool servoMixerGet(uint8_t index, servoMixer_t *out)
     return true;
 }
 
+uint8_t motorMixerRuleCount(void)
+{
+    uint8_t count = 0;
+
+    while (count < MAX_SUPPORTED_MOTORS &&
+           motorProfile.mixer[count].throttle != 0) {
+        ++count;
+    }
+    return count;
+}
+
 bool servoMixerSet(uint8_t index, const servoMixer_t *rule)
 {
     if (index >= MAX_SERVO_RULES || rule == NULL) {

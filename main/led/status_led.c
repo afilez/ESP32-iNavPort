@@ -115,12 +115,14 @@ static bool candidateArmed(void)
     return rcOutputIsArmed != NULL && rcOutputIsArmed();
 }
 
+#if defined(TARGET_STATUS_LED_GPIO)
 static void candidateLog(const char *text)
 {
     if (fcLogPrintf != NULL) {
         fcLogPrintf("%s\n", text);
     }
 }
+#endif
 
 bool statusLedApplyCandidateFeature(void)
 {

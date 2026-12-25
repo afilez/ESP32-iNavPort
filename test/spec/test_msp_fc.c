@@ -9,6 +9,7 @@
 #include "config/pg.h"
 #include "config/pg_registry.h"
 #include "config/port_config.h"
+#include "pwm/output_model.h"
 #include "control/mixer.h"
 #include "control/setpoint.h"
 #include "fc/controlrate_profile.h"
@@ -241,6 +242,17 @@ bool servoMixerGet(uint8_t index, servoMixer_t *out)
     *out = mixerProfiles[systemConfig.current_mixer_profile_index]
                 .ServoMixers[index];
     return true;
+}
+
+uint8_t motorMixerRuleCount(void)
+{
+    uint8_t count = 0;
+
+    while (count < MAX_SUPPORTED_MOTORS &&
+           motorProfile.mixer[count].throttle != 0) {
+        ++count;
+    }
+    return count;
 }
 
 bool servoMixerSet(uint8_t index, const servoMixer_t *rule)
@@ -866,6 +878,8 @@ void setUp(void)
     waypointMissionReset();
     TEST_ASSERT_TRUE(paramInit());
     pgResetAll();
+    portConfigInit();
+    (void)outputModelRefresh();
     featureClear(FEATURE_GPS);
     memset(&systemConfig, 0, sizeof(systemConfig));
     memset(batteryProfiles, 0, sizeof(batteryProfiles));
@@ -6883,14 +6897,80 @@ static void test_set_rc_tuning_projects_and_ignores_rc_rate8(void)
     expectReply(111, expected, (int)sizeof(expected));
 }
 
+static void configureOutputMappingPlan(uint8_t motorCount, uint8_t servoCount)
+{
+    const motorMixer_t motor = { 65536, 0, 0, 0 };
+    const servoMixer_t terminator = { 0, INPUT_RC_ROLL, 0, 0, -1 };
+
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 0, NULL));
+    portConfigInit();
+    serialConfig.portConfigs[serialPortToRow(1u)].functionMask = 0u;
+    serialConfig.portConfigs[serialPortToRow(2u)].functionMask = 0u;
+    memset(&motorProfile, 0, sizeof(motorProfile));
+    for (uint8_t i = 0; i < MAX_SERVO_RULES; ++i) {
+        TEST_ASSERT_TRUE(servoMixerSet(i, &terminator));
+    }
+    for (uint8_t i = 0; i < motorCount; ++i) {
+        motorProfile.mixer[i] = motor;
+    }
+    for (uint8_t i = 0; i < servoCount; ++i) {
+        servoMixer_t rule = { i, INPUT_RC_ROLL, 100, 0, -1 };
+
+        TEST_ASSERT_TRUE(servoMixerSet(i, &rule));
+    }
+    TEST_ASSERT_TRUE(outputModelRefresh());
+}
+
 static void test_output_mapping_payload(void)
 {
-    uint8_t expected[TARGET_PWM_CHANNELS];
+    uint8_t expected[12];
+    const outputCandidatePlan_t *plan;
 
-    /* Slot 0 is the TARGET's motor slot; the rest are servo slots. */
+    /* Candidate model reports only the cached active plan, not fixed slots. */
+    expectReply(0x200A, NULL, 0);
+
+    configureOutputMappingPlan(1u, 2u);
+    plan = outputModelPlan();
+    TEST_ASSERT_NOT_NULL(plan);
+    TEST_ASSERT_EQUAL_UINT8(3u, plan->activeCount);
     memset(expected, 0x08, sizeof(expected));
     expected[0] = 0x04;
-    expectReply(0x200A, expected, (int)sizeof(expected));
+    expectReply(0x200A, expected, 3);
+}
+
+static void test_output_mapping_twelve_active_and_cap(void)
+{
+    static const uint8_t expectedA[12] = {
+        0x04, 0x08, 0x08, 0x08, 0x08, 0x08,
+        0x08, 0x08, 0x08, 0x08, 0x08, 0x08,
+    };
+    uint8_t expectedExt[24];
+    uint8_t expectedExt2[72];
+    const outputCandidatePlan_t *plan;
+
+    configureOutputMappingPlan(1u, 14u);
+    plan = outputModelPlan();
+    TEST_ASSERT_NOT_NULL(plan);
+    TEST_ASSERT_EQUAL_UINT8(12u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(1u, plan->motorAssigned);
+    TEST_ASSERT_EQUAL_UINT8(11u, plan->servoAssigned);
+    TEST_ASSERT_EQUAL_UINT8(3u, plan->unassignedServoCount);
+    TEST_ASSERT_EQUAL_UINT32(400u, plan->outputs[0].frequencyHz);
+
+    memset(expectedExt, 0, sizeof(expectedExt));
+    memset(expectedExt2, 0, sizeof(expectedExt2));
+    for (uint8_t i = 0; i < 12u; ++i) {
+        expectedExt[i * 2u] = i;
+        expectedExt[i * 2u + 1u] = expectedA[i];
+        expectedExt2[i * 6u] = i;
+        expectedExt2[i * 6u + 1u] = expectedA[i];
+    }
+
+    expectReply(0x200A, expectedA, (int)sizeof(expectedA));
+    expectReply(0x200D, expectedExt, (int)sizeof(expectedExt));
+    expectReply(0x210D, expectedExt2, (int)sizeof(expectedExt2));
 }
 
 /*
@@ -6942,11 +7022,11 @@ static void test_mixer_page_output_mapping_ext2_records(void)
 
     /* Six bytes per output: timer id, usage flags (u32), pin label.  Every
      * local output is a servo-class channel and carries no pin label. */
+    configureOutputMappingPlan(1u, 2u);
     memset(reply, 0xAA, sizeof(reply));
     TEST_ASSERT_TRUE(runCommand(0x210D, NULL, 0, reply, (int)sizeof(reply),
                                 &replyLen));
-    TEST_ASSERT_TRUE(replyLen > 0);
-    TEST_ASSERT_EQUAL_INT(0, replyLen % 6);
+    TEST_ASSERT_EQUAL_INT(3 * 6, replyLen);
     for (int i = 0; i < replyLen / 6; i++) {
         const uint8_t *entry = &reply[(size_t)i * 6];
 
@@ -6965,6 +7045,7 @@ static void test_mixer_page_output_mapping_ext2_records(void)
      * produces the same output table. */
     TEST_ASSERT_TRUE(runCommand(0x210D, oneByte, 1, reply,
                                 (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(3 * 6, replyLen);
 }
 
 static void test_inav_servo_config_records(void)
@@ -9620,6 +9701,7 @@ int main(void)
     RUN_TEST(test_rc_tuning_projects_rate_profile);
     RUN_TEST(test_set_rc_tuning_projects_and_ignores_rc_rate8);
     RUN_TEST(test_output_mapping_payload);
+    RUN_TEST(test_output_mapping_twelve_active_and_cap);
     RUN_TEST(test_mixer_page_command_names);
     RUN_TEST(test_mixer_page_timer_output_mode_is_empty_ack);
     RUN_TEST(test_mixer_page_output_mapping_ext2_records);

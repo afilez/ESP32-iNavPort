@@ -8,11 +8,17 @@
 #include "unity.h"
 
 #include "config/param.h"
+#include "config/pg.h"
+#include "config/port_config.h"
+#include "control/mixer.h"
 #include "led_config.h"
 #include "led_effect.h"
 #include "led_strip.h"
 #include "mock_ws2812.h"
 #include "nav/nmea.h"
+#include "pwm/output_candidate.h"
+#include "pwm/output_model.h"
+#include "pwm/output_slot.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -26,63 +32,13 @@ uint16_t mockWs2812FrameCount(void);
 bool mockWs2812FramePixel(uint16_t index, uint8_t grb[3]);
 bool mockWs2812LastFrameReset(void);
 
-
-static uint8_t s_paramFeatureLedStrip = 1u;
-static uint8_t s_paramVisualBeeper;
-static uint8_t *s_boundFeatureLedStrip;
-static uint8_t *s_boundVisualBeeper;
 static int s_paramGetCalls;
 
-bool paramBind(const char *name, void *field)
+bool __real_paramGet(const char *name, int32_t *out);
+bool __wrap_paramGet(const char *name, int32_t *out)
 {
-    if (strcmp(name, "feature_led_strip") == 0) {
-        s_boundFeatureLedStrip = (uint8_t *)field;
-        *s_boundFeatureLedStrip = s_paramFeatureLedStrip;
-        return true;
-    }
-    if (strcmp(name, "ledstrip_visual_beeper") == 0) {
-        s_boundVisualBeeper = (uint8_t *)field;
-        *s_boundVisualBeeper = s_paramVisualBeeper;
-        return true;
-    }
-    return false;
-}
-
-bool paramGet(const char *name, int32_t *out)
-{
-    s_paramGetCalls++;
-    if (strcmp(name, "feature_led_strip") == 0) {
-        *out = s_paramFeatureLedStrip;
-        return true;
-    }
-    if (strcmp(name, "ledstrip_length") == 0) {
-        *out = 4;
-        return true;
-    }
-    if (strcmp(name, "ledstrip_visual_beeper") == 0) {
-        *out = s_paramVisualBeeper;
-        return true;
-    }
-    return false;
-}
-
-bool paramSet(const char *name, int32_t in, int32_t *applied)
-{
-    if (strcmp(name, "feature_led_strip") == 0) {
-        s_paramFeatureLedStrip = in != 0 ? 1u : 0u;
-        if (s_boundFeatureLedStrip != NULL) {
-            *s_boundFeatureLedStrip = s_paramFeatureLedStrip;
-        }
-    } else if (strcmp(name, "ledstrip_visual_beeper") == 0) {
-        s_paramVisualBeeper = in != 0 ? 1u : 0u;
-        if (s_boundVisualBeeper != NULL) {
-            *s_boundVisualBeeper = s_paramVisualBeeper;
-        }
-    }
-    if (applied != NULL) {
-        *applied = in;
-    }
-    return true;
+    ++s_paramGetCalls;
+    return __real_paramGet(name, out);
 }
 
 static bool s_gnssHaveFix;
@@ -109,10 +65,8 @@ void setUp(void)
     s_gnssHaveFix = false;
     memset(&s_gnssFix, 0, sizeof(s_gnssFix));
     s_gnssHasCommunication = false;
-    s_paramFeatureLedStrip = 1u;
-    s_paramVisualBeeper = 0u;
-    s_boundFeatureLedStrip = NULL;
-    s_boundVisualBeeper = NULL;
+    TEST_ASSERT_TRUE(paramInit());
+    pgResetAll();
     s_paramGetCalls = 0;
 }
 
@@ -480,6 +434,47 @@ static void test_paramset_reaches_led_effect_without_param_lookups(void)
     TEST_ASSERT_FALSE(ledConfigVisualBeeper());
 }
 
+static void test_candidate_model_claims_gy87_strip_pin(void)
+{
+    motorMixer_t motor = {65536, 0, 0, 0};
+    servoMixer_t rule = {0, INPUT_RC_ROLL, 100, 0, -1};
+    ledConfig_t config;
+
+    TEST_ASSERT_FALSE(outputModelCandidatePinInTable(TARGET_STATUS_LED_GPIO));
+    TEST_ASSERT_TRUE(outputModelCandidatePinInTable(TARGET_LED_STRIP_GPIO));
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
+    portConfigInit();
+    serialConfig.portConfigs[serialPortToRow(1u)].functionMask = 0u;
+    serialConfig.portConfigs[serialPortToRow(2u)].functionMask = 0u;
+    motorProfileReset();
+    mixerProfilesReset();
+    TEST_ASSERT_TRUE(motorMixerSet(0, &motor));
+    TEST_ASSERT_TRUE(servoMixerSet(0, &rule));
+    ledConfigInit();
+    ledConfigSetStripPin(TARGET_LED_STRIP_GPIO);
+    memset(&config, 0, sizeof(config));
+    config.function = 1;
+    for (uint16_t i = 0; i < 4u; ++i) {
+        TEST_ASSERT_TRUE(ledConfigSet(i, &config));
+    }
+    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelPlan()->activeCount);
+    TEST_ASSERT_TRUE(outputModelCandidatePinFree(TARGET_LED_STRIP_GPIO));
+
+    TEST_ASSERT_TRUE(ledConfigSetFeatureEnabled(true));
+    TEST_ASSERT_TRUE(outputModelCandidatePinClaimedBy(
+        TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
+    TEST_ASSERT_TRUE(ledStripReady());
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelPlan()->activeCount);
+
+    TEST_ASSERT_TRUE(ledConfigSetFeatureEnabled(false));
+    TEST_ASSERT_EQUAL_INT(1, mockWs2812DeinitCalls());
+    TEST_ASSERT_FALSE(ledStripReady());
+    TEST_ASSERT_TRUE(outputModelCandidatePinFree(TARGET_LED_STRIP_GPIO));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -501,5 +496,6 @@ int main(void)
     RUN_TEST(test_effect_gps_layer_no_lock);
     RUN_TEST(test_effect_gps_layer_locked);
     RUN_TEST(test_paramset_reaches_led_effect_without_param_lookups);
+    RUN_TEST(test_candidate_model_claims_gy87_strip_pin);
     return UNITY_END();
 }

@@ -31,6 +31,7 @@
 #include "calibration.h"
 #include "mixer.h"
 #include "mock_i2c.h"
+#include "mock_ws2812.h"
 #include "nav/mission.h"
 #include "nav/nav.h"
 #include "nav/safehome.h"
@@ -38,6 +39,7 @@
 #include "nav/ubx_parse.h"
 #include "nav/waypoint.h"
 #include "param.h"
+#include "pwm/output_model.h"
 #include "pwm/output_slot.h"
 #include "port_config.h"
 #include "sched/scheduler.h"
@@ -426,6 +428,7 @@ void setUp(void)
     waypointInit();
     waypointMissionReset();
     mockI2cReset();
+    mockWs2812Reset();
     mockMspSerialReset();
     serialInit();
     mspSerialInit();
@@ -448,6 +451,7 @@ void setUp(void)
     ledConfigInit();
     motorProfileReset();
     mixerProfilesReset();
+    (void)outputModelRefresh();
     osdLayoutsReset();
     resetFwAutolandApproach(-1);
     systemConfig.current_battery_profile_index = 0;
@@ -3448,27 +3452,27 @@ static void test_resource_lists_pins(void)
     expectedAppend("resource\r\n");
     expectedAppend("IO:\r\n");
     expectedAppend("----------------------\r\n");
-    expectedAppend("A00: SERVO6 OUT\r\n");
-    expectedAppend("A01: SERVO7 OUT\r\n");
+    expectedAppend("A00: ADC1 IN\r\n");
+    expectedAppend("A01: ADC2 IN\r\n");
     expectedAppend("A02: I2C1 SCL\r\n");
     expectedAppend("A03: I2C1 SDA\r\n");
     expectedAppend("A04: SERIAL3 UART RX\r\n");
     expectedAppend("A05: SERIAL3 UART TX\r\n");
-    expectedAppend("A06: SERVO8 OUT !CONFLICT\r\n");
-    expectedAppend("A07: SERVO9 OUT !CONFLICT\r\n");
+    expectedAppend("A06: SERIAL2 UART TX\r\n");
+    expectedAppend("A07: SERIAL2 UART RX\r\n");
     expectedAppend("A08: LED STRIP \r\n");
-    expectedAppend("A09: SERVO5 OUT\r\n");
+    expectedAppend("A09: FREE \r\n");
     expectedAppend("A10: FREE \r\n");
     expectedAppend("A11: FREE \r\n");
     expectedAppend("A12: FREE \r\n");
     expectedAppend("A13: FREE \r\n");
-    expectedAppend("A14: SERVO4 OUT\r\n");
+    expectedAppend("A14: FREE \r\n");
     expectedAppend("A15: STATUS LED \r\n");
     expectedAppend("A16: SERIAL1 UART TX\r\n");
     expectedAppend("A17: SERIAL1 UART RX\r\n");
-    expectedAppend("A18: SERVO3 OUT\r\n");
-    expectedAppend("A19: SERVO2 OUT\r\n");
-    expectedAppend("A20: MOTOR1 OUT\r\n");
+    expectedAppend("A18: FREE \r\n");
+    expectedAppend("A19: FREE \r\n");
+    expectedAppend("A20: FREE \r\n");
     expectedAppend("A21: FREE \r\n");
     expectedAppend("A22: FREE \r\n");
     expectedAppend("A23: FREE \r\n");
@@ -3481,6 +3485,12 @@ static void test_resource_lists_pins(void)
     expectedAppend("A30: FREE \r\n");
     expectedAppend(s_prompt);
     assertExpected();
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "S01:"));
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "UNASSIGNED"));
+    TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                            "candidates"));
 }
 
 static void test_resource_lp_tx_is_claimed(void)
@@ -3498,15 +3508,37 @@ static void test_resource_lp_tx_is_claimed(void)
     assertExpected();
 }
 
+static bool installResourceMixer(uint8_t motorCount, uint8_t servoCount)
+{
+    motorMixer_t motor = {65536, 0, 0, 0};
+
+    motorProfileReset();
+    for (uint8_t i = 0; i < motorCount; ++i) {
+        if (!motorMixerSet(i, &motor)) {
+            return false;
+        }
+    }
+    for (uint8_t i = 0; i < servoCount; ++i) {
+        servoMixer_t rule = {
+            i, INPUT_RC_ROLL, 100, 0, -1
+        };
+
+        if (!servoMixerSet(i, &rule)) {
+            return false;
+        }
+    }
+    loadCustomServoMixer();
+    return outputModelRefresh();
+}
+
 static void test_resource_motor_domain(void)
 {
     enterCli();
     fcConsoleStubClearCapture();
 
-    outputSlotTestSetDomain(0, OUTPUT_DOMAIN_MOTOR);
+    TEST_ASSERT_TRUE(installResourceMixer(1u, 0u));
     feedText("resource 20\r\n");
     processAll();
-    outputSlotTestSetDomain(0, OUTPUT_DOMAIN_SERVO);
 
     TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
                                 "A20: MOTOR1 OUT\r\n"));
@@ -3514,19 +3546,19 @@ static void test_resource_motor_domain(void)
                             "A20: SERVO1 OUT\r\n"));
 }
 
-static void test_resource_output_legacy_map(void)
+static void test_resource_output_candidate_active_map(void)
 {
     enterCli();
     fcConsoleStubClearCapture();
 
-    outputSlotTestSetDomain(0, OUTPUT_DOMAIN_MOTOR);
+    TEST_ASSERT_TRUE(installResourceMixer(1u, 1u));
     feedText("resource output\r\n");
     processAll();
 
     expectedReset();
     expectedAppend("resource output\r\n");
-    expectedAppend("OUT: 20=MOTOR 19=SERVO 18=SERVO 14=SERVO 9=SERVO "
-                   "0=SERVO 1=SERVO 6=SERVO 7=SERVO\r\n");
+    expectedAppend("OUT: S1=GPIO20 MOTOR CH0 400Hz; "
+                   "S2=GPIO19 SERVO CH1 50Hz\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -3566,6 +3598,16 @@ static void test_resource_invalid_argument(void)
 
     expectedReset();
     expectedAppend("resource 31\r\n");
+    expectedAppend("### ERROR: resource expects a pin number\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("resource candidates\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("resource candidates\r\n");
     expectedAppend("### ERROR: resource expects a pin number\r\n");
     expectedAppend(s_prompt);
     assertExpected();
@@ -8581,7 +8623,7 @@ int main(void)
     RUN_TEST(test_resource_lists_pins);
     RUN_TEST(test_resource_lp_tx_is_claimed);
     RUN_TEST(test_resource_motor_domain);
-    RUN_TEST(test_resource_output_legacy_map);
+    RUN_TEST(test_resource_output_candidate_active_map);
     RUN_TEST(test_resource_single_pin);
     RUN_TEST(test_resource_invalid_argument);
     RUN_TEST(test_rx_reports_ibus_snapshot);

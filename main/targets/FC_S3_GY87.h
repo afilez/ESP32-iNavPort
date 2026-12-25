@@ -104,9 +104,12 @@
 #define TARGET_PWM_CHANNEL_MAP  { 1, 2, 3, 4, 6, 7, 8 }
 
 /*
- * Candidate S output table for the shared candidate adapter.  The candidate
- * model remains legacy on this target until explicitly enabled.
+ * Candidate S output model.  I2C GPIO3/4 are statically excluded and there is
+ * no status LED.  LED strip GPIO48, port2 GPIO5/6, UART1 GPIO1/2 and UART0
+ * GPIO43/44 stay absent until PWM output capability is confirmed.
  */
+#define TARGET_OUTPUT_MODEL_CANDIDATE_S 1
+#define TARGET_MOTOR_PWM_HZ 400
 #define TARGET_OUTPUT_CANDIDATE_COUNT 7
 #define TARGET_OUTPUT_CANDIDATES { \
     {  9, OUTPUT_CANDIDATE_CAP_PWM }, \

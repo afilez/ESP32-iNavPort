@@ -172,8 +172,13 @@ uint16_t rcOutputThrottleIdleUs(void)
 
 #define RC_OUTPUT_AXIS_CHANNELS 4
 #define RC_OUTPUT_LARGER(a, b) ((a) > (b) ? (a) : (b))
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+#define RC_OUTPUT_PWM_CHANNELS OUTPUT_CANDIDATE_MAX_ACTIVE
+#else
+#define RC_OUTPUT_PWM_CHANNELS TARGET_PWM_CHANNELS
+#endif
 #define RC_OUTPUT_MAX_OUTPUTS                                                 \
-    RC_OUTPUT_LARGER(RC_OUTPUT_LARGER(TARGET_PWM_CHANNELS,                    \
+    RC_OUTPUT_LARGER(RC_OUTPUT_LARGER(RC_OUTPUT_PWM_CHANNELS,                 \
                                       HAL_PWM_MAX_CHANNELS),                  \
                      MAX_SUPPORTED_SERVOS)
 
@@ -483,7 +488,7 @@ static void rcOutputWriteChannel(uint8_t channel, uint16_t pulseUs)
     if (channel >= s_outputCount) {
         return;
     }
-    if (channel < TARGET_PWM_CHANNELS) {
+    if (channel < RC_OUTPUT_PWM_CHANNELS) {
         pwmOutputSetChannelUs(channel, pulseUs);
     }
 #if RC_OUTPUT_DYNAMIC_POOL

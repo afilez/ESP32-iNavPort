@@ -33,17 +33,6 @@
 #define EXPECTED_USE_MOTOR 0x04u
 #define EXPECTED_USE_SERVO 0x08u
 
-uint8_t motorMixerRuleCount(void)
-{
-    uint8_t count = 0;
-
-    while (count < MAX_SUPPORTED_MOTORS &&
-           motorProfile.mixer[count].throttle != 0) {
-        ++count;
-    }
-    return count;
-}
-
 static void configureN5Scene(void)
 {
     char err[96] = "";

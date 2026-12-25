@@ -96,6 +96,10 @@ static void installFixtureMixer(void)
             entry.targetChannel = i;
             entry.inputSource = fixtureInput[i];
             entry.rate = 100;
+        } else if (i == 4u) {
+            entry.targetChannel = 4u;
+            entry.inputSource = INPUT_GVAR_0;
+            entry.rate = 100;
         }
         TEST_ASSERT_TRUE(servoMixerSet(i, &entry));
     }

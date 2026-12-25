@@ -356,7 +356,11 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_CALIB_AXIS_ALL 0x3F
 
 #if defined(TARGET_PWM_CHANNELS)
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+#define MSP_FC_OUTPUT_MAPPING_COUNT OUTPUT_CANDIDATE_MAX_ACTIVE
+#else
 #define MSP_FC_OUTPUT_MAPPING_COUNT TARGET_PWM_CHANNELS
+#endif
 #else
 #define MSP_FC_OUTPUT_MAPPING_COUNT 0
 #endif

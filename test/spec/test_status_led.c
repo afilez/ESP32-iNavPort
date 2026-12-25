@@ -8,8 +8,10 @@
 
 #include "unity.h"
 
+#include "config/param.h"
 #include "mock_gpio_led.h"
 #include "status_led.h"
+#include "target_config.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -19,6 +21,7 @@
 void setUp(void)
 {
     mockGpioLedReset();
+    TEST_ASSERT_TRUE(paramInit());
 }
 
 void tearDown(void)
@@ -323,6 +326,31 @@ void test_pattern_restarts_on_state_change(void)
     TEST_ASSERT_FALSE(mockGpioLedLevel());
 }
 
+void test_candidate_feature_enable_disable_unarmed(void)
+{
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S && defined(TARGET_STATUS_LED_GPIO)
+    int deinitCalls;
+
+    statusLedDeinit();
+    deinitCalls = mockGpioLedDeinitCalls();
+    statusLedSetEnabled(true);
+    statusLedSetBrightness(255);
+
+    TEST_ASSERT_TRUE(statusLedApplyCandidateFeature());
+    TEST_ASSERT_EQUAL_INT(1, mockGpioLedInitCalls());
+    TEST_ASSERT_EQUAL_INT(TARGET_STATUS_LED_GPIO, mockGpioLedInitPin());
+
+    TEST_ASSERT_TRUE(statusLedSetFeatureEnabled(false));
+    TEST_ASSERT_EQUAL_INT(deinitCalls + 1, mockGpioLedDeinitCalls());
+
+    TEST_ASSERT_TRUE(statusLedSetFeatureEnabled(true));
+    TEST_ASSERT_EQUAL_INT(2, mockGpioLedInitCalls());
+    TEST_ASSERT_EQUAL_INT(TARGET_STATUS_LED_GPIO, mockGpioLedInitPin());
+#else
+    TEST_IGNORE_MESSAGE("target has no candidate status LED");
+#endif
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -344,5 +372,6 @@ int main(void)
     RUN_TEST(test_pattern_no_fix_two_pulses);
     RUN_TEST(test_pattern_error_three_pulses);
     RUN_TEST(test_pattern_restarts_on_state_change);
+    RUN_TEST(test_candidate_feature_enable_disable_unarmed);
     return UNITY_END();
 }
