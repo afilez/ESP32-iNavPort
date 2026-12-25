@@ -334,6 +334,15 @@ const outputCandidatePlan_t *outputModelPlan(void)
     return &s_plan;
 }
 
+#if defined(OUTPUT_MODEL_TEST_HOOKS)
+void outputModelTestSetPlan(const outputCandidatePlan_t *plan)
+{
+    if (plan != NULL) {
+        s_plan = *plan;
+    }
+}
+#endif
+
 const char *outputModelLastError(void)
 {
     return s_plan.error;

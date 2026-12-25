@@ -1840,7 +1840,8 @@ static void serialRuntimeApply(const serialConfig_t *config)
 
 void fcMain(void)
 {
-#if defined(TARGET_I2C_PORT) && defined(TARGET_I2C_SDA) && \
+#if TARGET_SENSOR_SUPPORT
+#if TARGET_I2C_SUPPORT && defined(TARGET_I2C_PORT) && defined(TARGET_I2C_SDA) && \
     defined(TARGET_I2C_SCL) && defined(TARGET_I2C_HZ)
     hal_i2c_config_t i2c = {
         .port = TARGET_I2C_PORT,
@@ -1849,12 +1850,15 @@ void fcMain(void)
         .hz = TARGET_I2C_HZ,
     };
 #endif
+#endif
     portConfig_t portCfg;
 #if !defined(SIL_HOST)
     char portErr[96] = "";
     bool portCfgOk;
 #endif
+#if TARGET_SENSOR_SUPPORT
     bool i2cReady;
+#endif
 
     halConsoleInit();
 #if !defined(SIL_HOST)
@@ -1925,9 +1929,11 @@ void fcMain(void)
         portFunctionActive(&portCfg, PORT_FUNCTION_IBUS_MASTER));
 
     (void)calibInit();
+#if TARGET_SENSOR_SUPPORT
     if (!calibGyroCalibrationComplete()) {
         (void)calibStartBootGyro();
     }
+#endif
     consoleInit();
 #if !defined(SIL_HOST)
     fcPrintBanner();
@@ -2008,7 +2014,8 @@ void fcMain(void)
 #if !defined(SIL_HOST)
     (void)mspSensorInit();
 #endif
-#if defined(TARGET_I2C_PORT) && defined(TARGET_I2C_SDA) && \
+#if TARGET_SENSOR_SUPPORT
+#if TARGET_I2C_SUPPORT && defined(TARGET_I2C_PORT) && defined(TARGET_I2C_SDA) && \
     defined(TARGET_I2C_SCL) && defined(TARGET_I2C_HZ)
     i2cReady = halI2cInit(&i2c);
 #else
@@ -2029,6 +2036,7 @@ void fcMain(void)
     (void)attitudeInit();
     fcApplyCalibration();
     (void)rangefinderInit();
+#endif
     s_rangefinderNextMs = platformMillis() + FC_RANGEFINDER_TASK_PERIOD_MS;
     if (adcInit != NULL && !adcInit()) {
         FC_LOG_ERROR("ADC init failed; affected channels read 0\n");

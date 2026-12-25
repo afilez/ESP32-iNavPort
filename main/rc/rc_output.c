@@ -517,11 +517,15 @@ static uint16_t s_cfgServoLpfHz = 0;
 static uint8_t s_cfgFixedWingAutoArm = 0;
 static uint8_t s_cfgDisarmAlways = 1;
 static uint16_t s_cfgSwitchDisarmDelayMs = 250;
+#if TARGET_SENSOR_SUPPORT
 static uint8_t s_cfgSmallAngleDeg = 25;
+#endif
 static uint16_t s_cfgPrearmTimeoutMs = 10000;
+#if TARGET_SENSOR_SUPPORT
 static int64_t s_cfgSmallAngleCosLimitQ16;
 static uint8_t s_cosLimitAngleDeg;
 static bool s_cosLimitValid;
+#endif
 
 static void rcOutputBindConfig(void)
 {
@@ -529,12 +533,15 @@ static void rcOutputBindConfig(void)
     (void)paramBind("fixed_wing_auto_arm", &s_cfgFixedWingAutoArm);
     (void)paramBind("disarm_always", &s_cfgDisarmAlways);
     (void)paramBind("switch_disarm_delay", &s_cfgSwitchDisarmDelayMs);
+#if TARGET_SENSOR_SUPPORT
     (void)paramBind("small_angle", &s_cfgSmallAngleDeg);
+#endif
     (void)paramBind("prearm_timeout", &s_cfgPrearmTimeoutMs);
 }
 
 /* Derived from the bound angle; not a parameter copy.  Recomputes only when
  * small_angle changes, keeping cosf out of the 100 Hz state check. */
+#if TARGET_SENSOR_SUPPORT
 static void rcOutputUpdateSmallAngleLimit(void)
 {
     int32_t sinQ30;
@@ -549,6 +556,7 @@ static void rcOutputUpdateSmallAngleLimit(void)
     s_cosLimitAngleDeg = s_cfgSmallAngleDeg;
     s_cosLimitValid = true;
 }
+#endif
 
 static void rcOutputUpdateServoFilter(uint32_t dtUs)
 {
@@ -765,6 +773,7 @@ bool rcOutputReconfigurePwm(void)
  * The checks below are the subset this firmware can produce; their order in
  * the word follows iNav runtime_config.h:21-40.
  */
+#if TARGET_SENSOR_SUPPORT
 static FC_HOT_CODE int rcOutputSmallAngleState(void)
 {
     attitudeSnapshot_t attitude;
@@ -788,6 +797,7 @@ static FC_HOT_CODE int rcOutputSmallAngleState(void)
     DISABLE_STATE(SMALL_ANGLE);
     return 0;
 }
+#endif
 
 static bool rcOutputPrearmBlocks(void)
 {
@@ -891,8 +901,10 @@ static uint32_t rcOutputComputeArmingDisableFlags(const rcChannels_t *rc,
                                                   bool armActive)
 {
     uint32_t flags = 0;
+#if TARGET_SENSOR_SUPPORT
     const sensorHealth_t *health =
         sensorBusHealth != NULL ? sensorBusHealth() : NULL;
+#endif
 
     if (IS_RC_MODE_ACTIVE(BOXFAILSAFE)) {
         flags |= ARMING_DISABLED_BOXFAILSAFE;
@@ -907,6 +919,7 @@ static uint32_t rcOutputComputeArmingDisableFlags(const rcChannels_t *rc,
         flags |= ARMING_DISABLED_THROTTLE;
     }
 
+#if TARGET_SENSOR_SUPPORT
     if (health != NULL && calibGyroCalibrationComplete != NULL &&
         !calibGyroCalibrationComplete()) {
         flags |= ARMING_DISABLED_SENSORS_CALIBRATING;
@@ -939,15 +952,18 @@ static uint32_t rcOutputComputeArmingDisableFlags(const rcChannels_t *rc,
     if (rcOutputSmallAngleState() == 0) {
         flags |= ARMING_DISABLED_NOT_LEVEL;
     }
+#endif
 
     if (schedulerGetSystemLoadPercent != NULL &&
         schedulerGetSystemLoadPercent() >= 100U) {
         flags |= ARMING_DISABLED_SYSTEM_OVERLOADED;
     }
+#if TARGET_SENSOR_SUPPORT
     if (health != NULL && sensorBusHardwareHealthy != NULL &&
         !sensorBusHardwareHealthy()) {
         flags |= ARMING_DISABLED_HARDWARE_FAILURE;
     }
+#endif
     if (consoleMode != NULL && consoleMode() == 2) {
         flags |= ARMING_DISABLED_CLI;
     }
@@ -1006,7 +1022,9 @@ FC_HOT_CODE void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t
     if (!s_initialized) {
         return;
     }
+#if TARGET_SENSOR_SUPPORT
     rcOutputUpdateSmallAngleLimit();
+#endif
 
     if (mode != OUTPUT_MODE_MANUAL && (ctl == NULL || !ctl->valid)) {
         mode = OUTPUT_MODE_MANUAL;

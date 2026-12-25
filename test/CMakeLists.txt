@@ -806,6 +806,42 @@ target_compile_options(test_output_model_nogyro PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(test_output_model_nogyro fixmath_host m)
 add_test(NAME test_output_model_nogyro COMMAND test_output_model_nogyro)
 
+add_executable(test_nogyro_arming
+    spec/test_nogyro_arming.c
+    spec/mocks/mock_pwm.c
+    ${CMAKE_SOURCE_DIR}/../esp32c6/hal_pwm.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/control/servo_filter.c
+    ${CMAKE_SOURCE_DIR}/../main/rc/failsafe.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+    ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
+    ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
+    ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_include_directories(test_nogyro_arming PRIVATE
+    ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
+target_compile_definitions(test_nogyro_arming PRIVATE
+    CONFIG_TARGET_FC_C6_NOGYRO=1 OUTPUT_MODEL_TEST_HOOKS)
+target_compile_options(test_nogyro_arming PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(test_nogyro_arming fixmath_host m)
+add_test(NAME test_nogyro_arming COMMAND test_nogyro_arming)
+
 add_executable(test_output_model_legacy_FC_C6_GY87
     spec/test_output_model_legacy.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c

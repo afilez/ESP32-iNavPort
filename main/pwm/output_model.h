@@ -24,6 +24,9 @@ const char *outputModelLastError(void);
 uint8_t outputModelActiveCount(void);
 int8_t outputModelActivePin(uint8_t hardwareChannel);
 uint8_t outputModelActiveDomain(uint8_t hardwareChannel);
+#if defined(OUTPUT_MODEL_TEST_HOOKS)
+void outputModelTestSetPlan(const outputCandidatePlan_t *plan);
+#endif
 #else
 bool outputModelRefresh(void);
 uint8_t outputModelActiveCount(void);
