@@ -16,6 +16,7 @@
 #include "lp_uart.h"
 
 #include "driver/gpio.h"
+#include "driver/rtc_io.h"
 #include "esp_private/gpio.h"
 
 #include "hal/uart_ll.h"
@@ -109,8 +110,22 @@ bool lpUartInitPins(int txPin, int rxPin, uint32_t baud,
             return false;
         }
     }
-    if (openDrain && rxPin >= 0) {
-        (void)gpio_set_pull_mode((gpio_num_t)rxPin, GPIO_FLOATING);
+    if (rxPin >= 0) {
+        /* C6 LP IO pull-up lives in LP_IO.gpio[].fun_wpu; gpio_set_pull_mode()
+         * alone only touches the HP IO_MUX and does not bias the LP UART RX
+         * pad.  Open-drain keeps its external pull-up contract. */
+        (void)gpio_set_pull_mode((gpio_num_t)rxPin,
+                                 openDrain ? GPIO_FLOATING
+                                           : GPIO_PULLUP_ONLY);
+        if (rtc_gpio_is_valid_gpio((gpio_num_t)rxPin)) {
+            if (openDrain) {
+                (void)rtc_gpio_pullup_dis((gpio_num_t)rxPin);
+                (void)rtc_gpio_pulldown_dis((gpio_num_t)rxPin);
+            } else {
+                (void)rtc_gpio_pulldown_dis((gpio_num_t)rxPin);
+                (void)rtc_gpio_pullup_en((gpio_num_t)rxPin);
+            }
+        }
     }
 
     extern const uint8_t lp_uart_bin_start[] asm("_binary_lp_uart_bin_start");
