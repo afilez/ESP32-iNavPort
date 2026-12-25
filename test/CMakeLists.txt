@@ -948,6 +948,40 @@ target_compile_definitions(test_msp_fc_nogyro PRIVATE
     CONFIG_TARGET_FC_C6_NOGYRO=1 OUTPUT_SLOT_TEST_HOOKS)
 add_test(NAME test_msp_fc_nogyro COMMAND test_msp_fc_nogyro)
 
+add_executable(test_nogyro_storage
+    spec/test_nogyro_storage.c
+    spec/mocks/fake_storage.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16.c
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
+    ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
+    ${CMAKE_SOURCE_DIR}/../main/control/pid.c
+    ${CMAKE_SOURCE_DIR}/../main/control/mixer.c
+    ${CMAKE_SOURCE_DIR}/../main/config/storage.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg.c
+    ${CMAKE_SOURCE_DIR}/../main/config/pg_registry.c
+    ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
+    ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
+    ${CMAKE_SOURCE_DIR}/../main/led/led_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/logic_conditions.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/runtime_config.c
+    ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
+    ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
+    ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_nogyro_storage PRIVATE CONFIG_TARGET_FC_C6_NOGYRO=1)
+target_compile_options(test_nogyro_storage PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(test_nogyro_storage fixmath_host m)
+add_test(NAME test_nogyro_storage COMMAND test_nogyro_storage)
+
 add_executable(test_output_model_legacy_FC_C6_GY87
     spec/test_output_model_legacy.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
