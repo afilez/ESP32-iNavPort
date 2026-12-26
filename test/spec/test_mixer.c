@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "config/feature_map.h"
+#include "config/output_config_guard.h"
 #include "config/param.h"
 #include "config/pg.h"
 #include "fc/legacy_config.h"
@@ -32,8 +33,18 @@ _Static_assert(MAX_SERVO_RULES == 32, "MAX_SERVO_RULES must stay 32");
 #define Q16_US(v)   ((q16_t)((v) * 65536L))
 #define MILLI_TO_Q16(v) ((int32_t)(((int64_t)(v) * 65536L) / 1000L))
 
+static bool s_testArmed;
+
+bool rcOutputIsArmed(void)
+{
+    return s_testArmed;
+}
+
 void setUp(void)
 {
+    outputConfigTestSetBootFrozen(false);
+    paramSetRuntimeGuard(NULL);
+    s_testArmed = false;
     /* These fixtures exercise the mixer/output algorithm; pin the slot table to
      * all-servo so the cases do not depend on a TARGET's motor/servo split. */
     for (uint8_t i = 0; i < outputSlotCount(); i++) {
@@ -42,6 +53,7 @@ void setUp(void)
 
     TEST_ASSERT_TRUE(paramInit());
     pgResetAll();
+    mixerBootSnapshotCapture();
     loadCustomServoMixer();
     mixerSetUsableOutputs(0);
     mixerResetDisarmedMotors();
@@ -83,6 +95,7 @@ static void install(const servoMixer_t *rules, uint8_t count)
         TEST_ASSERT_TRUE(servoMixerSet(i, entry));
     }
     loadCustomServoMixer();
+    mixerBootSnapshotCapture();
 }
 
 static q15_t stick(uint16_t us, uint16_t centre, uint16_t half)
@@ -315,9 +328,11 @@ static void test_effective_rule_count_stops_at_zero_rate(void)
     rules[2] = rule(2, INPUT_STABILIZED_THROTTLE, 0, 0, -1);
     install(rules, 3);
     TEST_ASSERT_EQUAL_UINT8(2, mixerLoadTable());
+    TEST_ASSERT_EQUAL_UINT8(2, servoMixerConfigRuleCount());
 
     TEST_ASSERT_TRUE(servoMixerSet(3, &rules[1]));
     TEST_ASSERT_EQUAL_UINT8(2, mixerLoadTable());
+    TEST_ASSERT_EQUAL_UINT8(2, servoMixerConfigRuleCount());
 }
 
 static void test_throttle_index(void)
@@ -358,8 +373,16 @@ static void test_rule_get_set_pg_backed(void)
     TEST_ASSERT_EQUAL_UINT8(3, readback.speed);
     TEST_ASSERT_EQUAL_INT8(-1, readback.conditionId);
 
+    /* Config-view write: the active snapshot keeps the boot rules until
+     * reboot/snapshot capture. */
+    TEST_ASSERT_FALSE(servoMixerTargetHasInput(4, INPUT_RC_CH5));
+    TEST_ASSERT_TRUE(mixerActiveServoRuleGet(4, &readback));
+    TEST_ASSERT_EQUAL_INT16(0, readback.rate);
+    TEST_ASSERT_EQUAL_UINT8(5, servoMixerConfigRuleCount());
+    mixerBootSnapshotCapture();
     TEST_ASSERT_TRUE(servoMixerTargetHasInput(4, INPUT_RC_CH5));
     TEST_ASSERT_FALSE(servoMixerTargetHasInput(4, INPUT_RC_CH6));
+    TEST_ASSERT_EQUAL_UINT8(5, mixerLoadTable());
 
     entry.targetChannel = MAX_SUPPORTED_SERVOS;
     TEST_ASSERT_FALSE(servoMixerSet(1, &entry));
@@ -465,6 +488,7 @@ static void setMotorMix(uint8_t index, int32_t throttleMilli,
     entry.pitch = MILLI_TO_Q16(pitchMilli);
     entry.yaw = MILLI_TO_Q16(yawMilli);
     TEST_ASSERT_TRUE(motorMixerSet(index, &entry));
+    mixerBootSnapshotCapture();
 }
 
 static void setStabilizedInputs(int16_t throttle, int16_t roll, int16_t pitch,
@@ -890,6 +914,7 @@ static void test_mmix_low_throttle_uses_min_command_when_motorstop_on(void)
     TEST_ASSERT_EQUAL_UINT16(1000, out[0]);
 
     mixerProfiles[0].mixer_config.motorstopOnLow = 0;
+    mixerBootSnapshotCapture();
     mmixApply(false, out, 1);
     TEST_ASSERT_EQUAL_UINT16(1068, out[0]);
     stateFlags = savedState;
@@ -1061,6 +1086,95 @@ static void test_mmix_failsafe_clamps_both_directions_to_min_command(void)
     stateFlags = savedState;
 }
 
+static void test_mixer_active_snapshot_freeze_config_view_and_reboot(void)
+{
+    servoMixer_t rules[2] = {
+        rule(0, INPUT_STABILIZED_ROLL, 100, 0, -1),
+        rule(1, INPUT_STABILIZED_PITCH, 100, 0, -1),
+    };
+    servoMixer_t extra = rule(5, INPUT_RC_CH5, 100, 0, -1);
+    servoMixer_t readback;
+    motorMixer_t motor = { MILLI_TO_Q16(1000), 0, 0, 0 };
+    int32_t applied = 0;
+
+    install(rules, 2);
+    TEST_ASSERT_EQUAL_UINT8(2, mixerLoadTable());
+    TEST_ASSERT_EQUAL_UINT8(2, servoMixerConfigRuleCount());
+    TEST_ASSERT_EQUAL_UINT8(0, motorMixerRuleCount());
+
+    outputConfigMarkBootFrozen();
+    TEST_ASSERT_TRUE(servoMixerSet(2, &extra));
+    TEST_ASSERT_TRUE(motorMixerSet(0, &motor));
+    TEST_ASSERT_TRUE(paramSet("motor_direction_inverted", 1, &applied));
+    mixerConfigParamsStore();
+    mixerProfiles[0].mixer_config.platformType = PLATFORM_MULTIROTOR;
+
+    /* Config view updated; active snapshot unchanged. */
+    TEST_ASSERT_TRUE(servoMixerGet(2, &readback));
+    TEST_ASSERT_EQUAL_UINT8(5, readback.targetChannel);
+    TEST_ASSERT_EQUAL_UINT8(3, servoMixerConfigRuleCount());
+    TEST_ASSERT_EQUAL_UINT8(1, motorMixerConfigRuleCount());
+    TEST_ASSERT_TRUE(motorMixerGet(0, &motor));
+    TEST_ASSERT_EQUAL_INT32(MILLI_TO_Q16(1000), motor.throttle);
+    TEST_ASSERT_EQUAL_INT8(1,
+                           mixerProfiles[0].mixer_config.motorDirectionInverted);
+    TEST_ASSERT_EQUAL_UINT8(2, mixerLoadTable());
+    TEST_ASSERT_FALSE(servoMixerTargetHasInput(5, INPUT_RC_CH5));
+    TEST_ASSERT_EQUAL_UINT8(0, motorMixerRuleCount());
+    TEST_ASSERT_FALSE(mixerActiveMotorDirectionInverted());
+    TEST_ASSERT_EQUAL_UINT8(PLATFORM_AIRPLANE, mixerActivePlatformType());
+    loadCustomServoMixer();
+    TEST_ASSERT_EQUAL_UINT8(2, mixerLoadTable());
+
+    /* Reboot/snapshot init applies the config view. */
+    mixerBootSnapshotCapture();
+    TEST_ASSERT_EQUAL_UINT8(3, mixerLoadTable());
+    TEST_ASSERT_TRUE(servoMixerTargetHasInput(5, INPUT_RC_CH5));
+    TEST_ASSERT_EQUAL_UINT8(1, motorMixerRuleCount());
+    TEST_ASSERT_TRUE(mixerActiveMotorDirectionInverted());
+    TEST_ASSERT_EQUAL_UINT8(PLATFORM_MULTIROTOR, mixerActivePlatformType());
+    outputConfigTestSetBootFrozen(false);
+}
+
+static void test_mixer_armed_guard_rejects_before_mutation(void)
+{
+    servoMixer_t rules[1] = {
+        rule(0, INPUT_STABILIZED_ROLL, 100, 0, -1),
+    };
+    servoMixer_t extra = rule(2, INPUT_RC_CH5, 100, 0, -1);
+    servoMixer_t readback;
+    motorMixer_t motor = { MILLI_TO_Q16(1000), 0, 0, 0 };
+    int32_t applied = 0;
+
+    install(rules, 1);
+    outputConfigMarkBootFrozen();
+    s_testArmed = true;
+
+    TEST_ASSERT_FALSE(servoMixerSet(1, &extra));
+    TEST_ASSERT_FALSE(motorMixerSet(0, &motor));
+    TEST_ASSERT_TRUE(servoMixerGet(1, &readback));
+    TEST_ASSERT_EQUAL_UINT8(0, readback.targetChannel);
+    TEST_ASSERT_EQUAL_INT16(0, readback.rate);
+    TEST_ASSERT_TRUE(paramSet("motor_direction_inverted", 1, &applied));
+    mixerConfigParamsStore();
+    TEST_ASSERT_EQUAL_INT8(0,
+                           mixerProfiles[0].mixer_config.motorDirectionInverted);
+    TEST_ASSERT_EQUAL_UINT8(1, servoMixerConfigRuleCount());
+    TEST_ASSERT_EQUAL_UINT8(0, motorMixerConfigRuleCount());
+    TEST_ASSERT_EQUAL_UINT8(1, mixerLoadTable());
+    TEST_ASSERT_EQUAL_UINT8(0, motorMixerRuleCount());
+
+    s_testArmed = false;
+    TEST_ASSERT_TRUE(servoMixerSet(1, &extra));
+    TEST_ASSERT_TRUE(motorMixerSet(0, &motor));
+    TEST_ASSERT_EQUAL_UINT8(1, mixerLoadTable());
+    TEST_ASSERT_EQUAL_UINT8(0, motorMixerRuleCount());
+    mixerBootSnapshotCapture();
+    TEST_ASSERT_EQUAL_UINT8(2, mixerLoadTable());
+    TEST_ASSERT_EQUAL_UINT8(1, motorMixerRuleCount());
+    outputConfigTestSetBootFrozen(false);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1104,5 +1218,7 @@ int main(void)
     RUN_TEST(test_mmix_reversible_ignores_throttle_scale_and_motorstop);
     RUN_TEST(test_mmix_idle_cache_tracks_profile_and_bit_changes);
     RUN_TEST(test_mmix_failsafe_clamps_both_directions_to_min_command);
+    RUN_TEST(test_mixer_active_snapshot_freeze_config_view_and_reboot);
+    RUN_TEST(test_mixer_armed_guard_rejects_before_mutation);
     return UNITY_END();
 }

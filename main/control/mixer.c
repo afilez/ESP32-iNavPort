@@ -29,6 +29,7 @@
 #include <string.h>
 
 #include "config/feature_map.h"
+#include "config/output_config_guard.h"
 #include "config/param.h"
 #include "config/param_defaults.h"
 #include "config/pg.h"
@@ -74,34 +75,88 @@ uint8_t mixerUsableOutputs(uint8_t declaredChannels)
     return channels > MAX_SUPPORTED_SERVOS ? MAX_SUPPORTED_SERVOS : channels;
 }
 
-static const servoMixer_t *mixerActiveRules(void)
+typedef struct {
+    uint8_t profileIndex;
+    mixerConfig_t mixerConfig;
+    servoMixer_t servoRules[MAX_SERVO_RULES];
+    motorMixer_t motorRules[MAX_SUPPORTED_MOTORS];
+} mixerBootSnapshot_t;
+
+static mixerBootSnapshot_t s_bootMixer;
+static bool s_bootMixerCaptured;
+
+static uint8_t mixerConfigProfileIndex(void)
 {
     uint8_t profile = systemConfig.current_mixer_profile_index;
 
     if (profile >= MAX_MIXER_PROFILE_COUNT) {
         profile = 0;
     }
-    return mixerProfiles[profile].ServoMixers;
+    return profile;
+}
+
+static const servoMixer_t *mixerConfigRules(void)
+{
+    return mixerProfiles[mixerConfigProfileIndex()].ServoMixers;
+}
+
+static const servoMixer_t *mixerActiveRules(void)
+{
+    return s_bootMixerCaptured ? s_bootMixer.servoRules : mixerConfigRules();
+}
+
+static const motorMixer_t *motorConfigRules(void)
+{
+    return motorProfile.mixer;
+}
+
+static const motorMixer_t *motorActiveRules(void)
+{
+    return s_bootMixerCaptured ? s_bootMixer.motorRules : motorConfigRules();
+}
+
+static const mixerConfig_t *mixerConfigActive(void)
+{
+    return s_bootMixerCaptured
+               ? &s_bootMixer.mixerConfig
+               : &mixerProfiles[mixerConfigProfileIndex()].mixer_config;
+}
+
+void mixerBootSnapshotCapture(void)
+{
+    uint8_t profile = mixerConfigProfileIndex();
+
+    s_bootMixer.profileIndex = profile;
+    s_bootMixer.mixerConfig = mixerProfiles[profile].mixer_config;
+    memcpy(s_bootMixer.servoRules, mixerProfiles[profile].ServoMixers,
+           sizeof(s_bootMixer.servoRules));
+    memcpy(s_bootMixer.motorRules, motorProfile.mixer,
+           sizeof(s_bootMixer.motorRules));
+    s_bootMixerCaptured = true;
+}
+
+bool mixerActiveMotorDirectionInverted(void)
+{
+    return mixerConfigActive()->motorDirectionInverted != 0;
+}
+
+uint8_t mixerActivePlatformType(void)
+{
+    return mixerConfigActive()->platformType;
 }
 
 void mixerUpdateStateFlags(void)
 {
-    uint8_t profile = systemConfig.current_mixer_profile_index;
-
-    if (profile >= MAX_MIXER_PROFILE_COUNT) {
-        profile = 0;
-    }
+    const mixerConfig_t *config = mixerConfigActive();
 
     DISABLE_STATE(FIXED_WING_LEGACY);
     DISABLE_STATE(AIRPLANE);
     DISABLE_STATE(MULTIROTOR);
 
-    if (mixerProfiles[profile].mixer_config.platformType ==
-        PLATFORM_AIRPLANE) {
+    if (config->platformType == PLATFORM_AIRPLANE) {
         ENABLE_STATE(FIXED_WING_LEGACY);
         ENABLE_STATE(AIRPLANE);
-    } else if (mixerProfiles[profile].mixer_config.platformType ==
-               PLATFORM_MULTIROTOR) {
+    } else if (config->platformType == PLATFORM_MULTIROTOR) {
         ENABLE_STATE(MULTIROTOR);
     }
 }
@@ -119,10 +174,32 @@ uint8_t mixerLoadTable(void)
 
 uint8_t motorMixerRuleCount(void)
 {
+    const motorMixer_t *rules = motorActiveRules();
     uint8_t count = 0;
 
-    while (count < MAX_SUPPORTED_MOTORS &&
-           motorProfile.mixer[count].throttle != 0) {
+    while (count < MAX_SUPPORTED_MOTORS && rules[count].throttle != 0) {
+        ++count;
+    }
+    return count;
+}
+
+uint8_t servoMixerConfigRuleCount(void)
+{
+    const servoMixer_t *rules = mixerConfigRules();
+    uint8_t count = 0;
+
+    while (count < MAX_SERVO_RULES && rules[count].rate != 0) {
+        ++count;
+    }
+    return count;
+}
+
+uint8_t motorMixerConfigRuleCount(void)
+{
+    const motorMixer_t *rules = motorConfigRules();
+    uint8_t count = 0;
+
+    while (count < MAX_SUPPORTED_MOTORS && rules[count].throttle != 0) {
         ++count;
     }
     return count;
@@ -161,16 +238,30 @@ bool servoMixerGet(uint8_t ruleIndex, servoMixer_t *out)
     if (ruleIndex >= MAX_SERVO_RULES || out == NULL) {
         return false;
     }
+    *out = mixerConfigRules()[ruleIndex];
+    return true;
+}
+
+bool mixerActiveServoRuleGet(uint8_t ruleIndex, servoMixer_t *out)
+{
+    if (ruleIndex >= MAX_SERVO_RULES || out == NULL) {
+        return false;
+    }
     *out = mixerActiveRules()[ruleIndex];
     return true;
 }
 
 bool servoMixerSet(uint8_t ruleIndex, const servoMixer_t *in)
 {
+    const char *reason = NULL;
+
     if (ruleIndex >= MAX_SERVO_RULES || in == NULL) {
         return false;
     }
     if (in->targetChannel >= MAX_SUPPORTED_SERVOS) {
+        return false;
+    }
+    if (!outputConfigRuntimeAllowed(true, outputConfigIsArmed(), &reason)) {
         return false;
     }
     /*
@@ -179,12 +270,7 @@ bool servoMixerSet(uint8_t ruleIndex, const servoMixer_t *in)
      * not be validated against the slot table's domain.
      */
 
-    uint8_t profile = systemConfig.current_mixer_profile_index;
-
-    if (profile >= MAX_MIXER_PROFILE_COUNT) {
-        profile = 0;
-    }
-    mixerProfiles[profile].ServoMixers[ruleIndex] = *in;
+    mixerProfiles[mixerConfigProfileIndex()].ServoMixers[ruleIndex] = *in;
     return true;
 }
 
@@ -199,7 +285,12 @@ bool motorMixerGet(uint8_t index, motorMixer_t *out)
 
 bool motorMixerSet(uint8_t index, const motorMixer_t *in)
 {
+    const char *reason = NULL;
+
     if (index >= MAX_SUPPORTED_MOTORS || in == NULL) {
+        return false;
+    }
+    if (!outputConfigRuntimeAllowed(true, outputConfigIsArmed(), &reason)) {
         return false;
     }
     motorProfile.mixer[index] = *in;
@@ -393,7 +484,9 @@ static void mixerRefreshConfig(void)
     uint32_t change = paramChangeCount();
     uint32_t generation = paramTableGeneration();
     uint8_t batteryProfile = systemConfig.current_battery_profile_index;
-    uint8_t mixerProfile = systemConfig.current_mixer_profile_index;
+    uint8_t mixerProfile = s_bootMixerCaptured
+                               ? s_bootMixer.profileIndex
+                               : systemConfig.current_mixer_profile_index;
     uint32_t idleBits;
     uint32_t scaleBits;
     int32_t minCommand;
@@ -471,21 +564,17 @@ static bool mmixReadRange(int32_t *minUs, int32_t *maxUs)
 
 static int32_t motorYawMultiplier(void)
 {
-    uint8_t profile = systemConfig.current_mixer_profile_index;
-
-    if (profile >= MAX_MIXER_PROFILE_COUNT) {
-        profile = 0;
-    }
-    return mixerProfiles[profile].mixer_config.motorDirectionInverted ? -1 : 1;
+    return mixerConfigActive()->motorDirectionInverted ? -1 : 1;
 }
 
 void mixerConfigParamsStore(void)
 {
-    uint8_t profile = systemConfig.current_mixer_profile_index;
+    uint8_t profile = mixerConfigProfileIndex();
     int32_t value = 0;
+    const char *reason = NULL;
 
-    if (profile >= MAX_MIXER_PROFILE_COUNT) {
-        profile = 0;
+    if (!outputConfigRuntimeAllowed(true, outputConfigIsArmed(), &reason)) {
+        return;
     }
     if (paramGet("motor_direction_inverted", &value)) {
         mixerProfiles[profile].mixer_config.motorDirectionInverted =
@@ -554,7 +643,6 @@ FC_HOT_CODE void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMo
     bool reversible;
     int32_t minCommand;
     int32_t maxThrottle = 0;
-    uint8_t mixerProfile;
 
     if (motorUs == NULL) {
         return;
@@ -582,10 +670,6 @@ FC_HOT_CODE void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMo
             minCommand = (int32_t)LEGACY_MIN_COMMAND_FALLBACK_US;
             maxThrottle = (int32_t)LEGACY_MAX_THROTTLE_FALLBACK_US;
         }
-        mixerProfile = systemConfig.current_mixer_profile_index;
-        if (mixerProfile >= MAX_MIXER_PROFILE_COUNT) {
-            mixerProfile = 0;
-        }
         /*
          * iNav flight/mixer.c:511-518: while armed with the throttle stick
          * low, a fixed-wing or non-AIRMODE pilot gets motorValueWhenStopped:
@@ -597,7 +681,7 @@ FC_HOT_CODE void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMo
             rcModesThrottleStickIsLow() &&
             (STATE(FIXED_WING_LEGACY) || !STATE(AIRMODE_ACTIVE))) {
             uint16_t stopUs =
-                mixerProfiles[mixerProfile].mixer_config.motorstopOnLow != 0
+                mixerConfigActive()->motorstopOnLow != 0
                     ? (uint16_t)minCommand
                     : getThrottleIdleValue();
 
@@ -677,7 +761,7 @@ FC_HOT_CODE void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMo
     yaw = input[INPUT_STABILIZED_YAW];
 
     for (uint8_t i = 0; i < count; ++i) {
-        const motorMixer_t *m = &motorProfile.mixer[i];
+        const motorMixer_t *m = &motorActiveRules()[i];
         int64_t value = ((int64_t)pitch * m->pitch +
                          (int64_t)roll * m->roll -
                          (int64_t)yaw * m->yaw * yawMultiplier) /
@@ -733,7 +817,7 @@ FC_HOT_CODE void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMo
     for (uint8_t i = 0; i < count; ++i) {
         int32_t throttleScaled =
             (int32_t)(((int64_t)throttleCommand *
-                       motorProfile.mixer[i].throttle) /
+                       motorActiveRules()[i].throttle) /
                       MMIX_Q16_ONE);
         int32_t motor = rpyMix[i] +
                         mixerConstrain(throttleScaled, throttleMin,
@@ -753,7 +837,7 @@ FC_HOT_CODE void mmixApply(bool failsafeActive, uint16_t *motorUs, uint8_t maxMo
                 motor = mixerConstrain(motor, throttleMinX, throttleMaxX);
             }
         }
-        if (motorProfile.mixer[i].throttle <= 0) {
+        if (motorActiveRules()[i].throttle <= 0) {
             motor = reversible ? (int32_t)reversibleMotorsConfig.neutral
                                : minCommand;
         }

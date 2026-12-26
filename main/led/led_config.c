@@ -1,5 +1,6 @@
 #include "led_config.h"
 
+#include "config/output_config_guard.h"
 #include "config/param.h"
 #include "target_config.h"
 
@@ -24,12 +25,10 @@ extern bool ledStripSetPixel(uint16_t index, uint8_t r, uint8_t g, uint8_t b)
     __attribute__((weak));
 extern void ledStripDeinit(void) __attribute__((weak));
 extern bool rcOutputIsArmed(void) __attribute__((weak));
-extern bool rcOutputReconfigurePwm(void) __attribute__((weak));
 extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
 
 #if TARGET_OUTPUT_MODEL_CANDIDATE_S
 #include "pwm/output_candidate.h"
-extern bool outputModelRefresh(void) __attribute__((weak));
 extern bool outputModelCandidatePinClaimedBy(int8_t pin, uint8_t claim)
     __attribute__((weak));
 extern bool outputModelCandidatePinInTable(int8_t pin)
@@ -76,6 +75,13 @@ static int8_t s_stripPin = LED_CONFIG_DEFAULT_STRIP_GPIO;
 /* Live typed mirrors of the two LED scalar parameters. */
 static uint8_t s_featureLedStrip = TARGET_FEATURE_LED_STRIP_DEFAULT;
 static uint8_t s_visualBeeper;
+static bool s_bootLedStripEnabled;
+static int8_t s_bootLedStripPin = LED_CONFIG_DEFAULT_STRIP_GPIO;
+static bool s_bootLedSnapshotCaptured;
+
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+static bool ledConfigMappingAffected(bool enabled, int8_t pin);
+#endif
 
 static void ledConfigBindParams(void)
 {
@@ -93,6 +99,9 @@ void ledConfigInit(void)
      * owned by the parameter table and keep their live values.
      */
     ledConfigBindParams();
+    s_bootLedSnapshotCaptured = false;
+    s_bootLedStripEnabled = s_featureLedStrip != 0u;
+    s_bootLedStripPin = s_stripPin;
     memset(s_configs, 0, sizeof(s_configs));
     memcpy(s_colors, s_defaultColors, sizeof(s_colors));
     memcpy(s_modeColors, s_defaultModeColors, sizeof(s_modeColors));
@@ -101,7 +110,27 @@ void ledConfigInit(void)
 
 void ledConfigSetStripPin(int8_t pin)
 {
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    bool enabled = s_featureLedStrip != 0u;
+    bool affects;
+    const char *reason = NULL;
+
+    if (!s_bootLedSnapshotCaptured) {
+        s_stripPin = pin;
+        return;
+    }
+    affects = ledConfigMappingAffected(enabled, pin);
+    if (!outputConfigRuntimeAllowed(affects, outputConfigIsArmed(), &reason)) {
+        return;
+    }
     s_stripPin = pin;
+    if (affects && outputConfigIsBootFrozen()) {
+        return;
+    }
+    s_bootLedStripPin = pin;
+#else
+    s_stripPin = pin;
+#endif
 }
 
 uint16_t ledConfigStripLength(void)
@@ -123,7 +152,25 @@ uint16_t ledConfigStripLength(void)
 
 bool ledConfigFeatureEnabled(void)
 {
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    return s_bootLedSnapshotCaptured ? s_bootLedStripEnabled
+                                     : (s_featureLedStrip != 0u);
+#else
     return s_featureLedStrip != 0u;
+#endif
+}
+
+int8_t ledConfigActiveStripPin(void)
+{
+    return s_bootLedSnapshotCaptured ? s_bootLedStripPin : s_stripPin;
+}
+
+void ledConfigBootSnapshotCapture(void)
+{
+    ledConfigBindParams();
+    s_bootLedStripEnabled = s_featureLedStrip != 0u;
+    s_bootLedStripPin = s_stripPin;
+    s_bootLedSnapshotCaptured = true;
 }
 
 static bool stripIsArmed(void)
@@ -132,48 +179,36 @@ static bool stripIsArmed(void)
 }
 
 #if TARGET_OUTPUT_MODEL_CANDIDATE_S
-static bool candidateStripReady(void)
-{
-    return ledStripReady != NULL && ledStripReady();
-}
-
-static void candidateStripLog(const char *text)
-{
-    if (fcLogPrintf != NULL) {
-        fcLogPrintf("%s\n", text);
-    }
-}
-
-static bool candidateStripGated(void)
+static bool ledPinIsCandidate(int8_t pin)
 {
     return outputModelCandidatePinInTable != NULL &&
-           outputModelCandidatePinInTable(s_stripPin);
+           outputModelCandidatePinInTable(pin);
 }
 
-static void candidateStripRollbackFeature(void)
+static bool ledConfigMappingAffected(bool enabled, int8_t pin)
 {
-    (void)paramSet(LED_CONFIG_FEATURE_PARAM, 0, NULL);
-    s_featureLedStrip = 0u;
-    if (!candidateStripGated()) {
-        return;
+    bool oldEnabled = s_bootLedSnapshotCaptured ? s_bootLedStripEnabled
+                                                : (s_featureLedStrip != 0u);
+    int8_t oldPin = s_bootLedSnapshotCaptured ? s_bootLedStripPin : s_stripPin;
+    bool oldClaim = oldEnabled && ledPinIsCandidate(oldPin);
+    bool newClaim = enabled && ledPinIsCandidate(pin);
+
+    if (oldClaim != newClaim) {
+        return true;
     }
-    if (outputModelRefresh != NULL) {
-        (void)outputModelRefresh();
+    if (pin != oldPin && (ledPinIsCandidate(oldPin) || ledPinIsCandidate(pin))) {
+        return true;
     }
-    if (!stripIsArmed() && rcOutputReconfigurePwm != NULL) {
-        (void)rcOutputReconfigurePwm();
-    }
+    return false;
 }
 
 static bool candidateLedStripApply(uint16_t length)
 {
     bool enabled = ledConfigFeatureEnabled();
     bool armed = stripIsArmed();
-    bool ready = candidateStripReady();
-    bool gated = candidateStripGated();
 
     if (!enabled) {
-        if (ready) {
+        if (ledStripReady != NULL && ledStripReady()) {
             if (armed) {
                 return false;
             }
@@ -181,47 +216,17 @@ static bool candidateLedStripApply(uint16_t length)
                 ledStripDeinit();
             }
         }
-        if (gated) {
-            if (outputModelRefresh == NULL || !outputModelRefresh()) {
-                candidateStripLog("led strip release: candidate plan invalid");
-                return false;
-            }
-            if (!armed && rcOutputReconfigurePwm != NULL) {
-                (void)rcOutputReconfigurePwm();
-            }
-        }
         return true;
     }
-
-    if (ready && ledStripLength != NULL && ledStripLength() == length) {
+    if (ledStripReady != NULL && ledStripReady() &&
+        ledStripLength != NULL && ledStripLength() == length) {
         return true;
     }
     if (armed) {
         return false;
     }
-    if (s_stripPin < 0) {
-        candidateStripLog("led strip init failed");
-        candidateStripRollbackFeature();
-        return false;
-    }
-    if (gated) {
-        if (outputModelRefresh == NULL || !outputModelRefresh() ||
-            outputModelCandidatePinClaimedBy == NULL ||
-            !outputModelCandidatePinClaimedBy(
-                s_stripPin, OUTPUT_CANDIDATE_CLAIM_LED_STRIP)) {
-            candidateStripLog(
-                "led strip init refused: candidate pin unavailable");
-            candidateStripRollbackFeature();
-            return false;
-        }
-        if (rcOutputReconfigurePwm != NULL) {
-            (void)rcOutputReconfigurePwm();
-        }
-    }
-    if (ledStripInit == NULL || ledStripLength == NULL ||
+    if (s_stripPin < 0 || ledStripInit == NULL || ledStripLength == NULL ||
         !ledStripInit((uint8_t)s_stripPin, length)) {
-        candidateStripLog("led strip init failed");
-        candidateStripRollbackFeature();
         return false;
     }
     return true;
@@ -234,6 +239,9 @@ bool ledConfigApplyStrip(void)
     uint16_t length = ledConfigStripLength();
 #if TARGET_OUTPUT_MODEL_CANDIDATE_S
     bool ok;
+    bool enabled;
+    bool affects;
+    const char *reason = NULL;
 
     ledConfigBindParams();
     (void)paramSet("ledstrip_length", (int32_t)length, NULL);
@@ -242,11 +250,29 @@ bool ledConfigApplyStrip(void)
         printf("led: apply len=%u feat=%d pin=%d armed=%d ready=%d initfn=%d lenfn=%d\n",
                (unsigned)length, (int)ledConfigFeatureEnabled(),
                (int)s_stripPin, (int)stripIsArmed(),
-               (int)candidateStripReady(), (int)(ledStripInit != NULL),
-               (int)(ledStripLength != NULL));
+               (int)(ledStripReady != NULL && ledStripReady()),
+               (int)(ledStripInit != NULL), (int)(ledStripLength != NULL));
+    }
+    enabled = s_featureLedStrip != 0u;
+    affects = ledConfigMappingAffected(enabled, s_stripPin);
+    if (!outputConfigRuntimeAllowed(affects, outputConfigIsArmed(), &reason)) {
+        return false;
+    }
+    if (outputConfigIsBootFrozen() && affects) {
+        return true;
+    }
+    if (s_bootLedSnapshotCaptured) {
+        s_bootLedStripEnabled = enabled;
+        s_bootLedStripPin = s_stripPin;
     }
     ok = candidateLedStripApply(length);
-    printf("led: strip apply -> %d\n", ok ? 1 : 0);
+    if (!ok && enabled) {
+        (void)paramSet(LED_CONFIG_FEATURE_PARAM, 0, NULL);
+        s_featureLedStrip = 0u;
+        if (s_bootLedSnapshotCaptured) {
+            s_bootLedStripEnabled = false;
+        }
+    }
     return ok;
 #else
     bool ok;
@@ -282,32 +308,42 @@ bool ledConfigSetFeatureEnabled(bool enabled)
 {
 #if TARGET_OUTPUT_MODEL_CANDIDATE_S
     bool current = s_featureLedStrip != 0u;
+    bool affects = s_bootLedSnapshotCaptured
+                       ? ledConfigMappingAffected(enabled, s_stripPin)
+                       : false;
+    const char *reason = NULL;
 
+    if (!outputConfigRuntimeAllowed(affects, outputConfigIsArmed(), &reason)) {
+        return false;
+    }
     if (current == enabled) {
         return ledConfigApplyStrip();
     }
     if (stripIsArmed()) {
         return false;
     }
+    if (outputConfigIsBootFrozen() && affects) {
+        if (!paramSet(LED_CONFIG_FEATURE_PARAM, enabled ? 1 : 0, NULL)) {
+            return false;
+        }
+        s_featureLedStrip = enabled ? 1u : 0u;
+        return true;
+    }
     if (!paramSet(LED_CONFIG_FEATURE_PARAM, enabled ? 1 : 0, NULL)) {
         return false;
     }
     s_featureLedStrip = enabled ? 1u : 0u;
+    if (s_bootLedSnapshotCaptured) {
+        s_bootLedStripEnabled = enabled;
+        s_bootLedStripPin = s_stripPin;
+    }
     if (ledConfigApplyStrip()) {
         return true;
     }
-    if (!enabled && current) {
-        (void)paramSet(LED_CONFIG_FEATURE_PARAM, 1, NULL);
-        s_featureLedStrip = 1u;
-        if (candidateStripGated()) {
-            if (outputModelRefresh != NULL) {
-                (void)outputModelRefresh();
-            }
-            if (!stripIsArmed() && rcOutputReconfigurePwm != NULL) {
-                (void)rcOutputReconfigurePwm();
-            }
-        }
-        (void)candidateLedStripApply(ledConfigStripLength());
+    (void)paramSet(LED_CONFIG_FEATURE_PARAM, current ? 1 : 0, NULL);
+    s_featureLedStrip = current ? 1u : 0u;
+    if (s_bootLedSnapshotCaptured) {
+        s_bootLedStripEnabled = current;
     }
     return false;
 #else

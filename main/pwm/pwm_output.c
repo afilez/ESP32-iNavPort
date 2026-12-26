@@ -5,6 +5,9 @@
 #include "config/pin_plan.h"
 #include "hal_pwm.h"
 #include "pwm/output_model.h"
+
+extern const outputBootSnapshot_t *outputModelBootSnapshot(void)
+    __attribute__((weak));
 #include "pwm/output_slot.h"
 #include "target_config.h"
 
@@ -106,17 +109,17 @@ uint8_t pwmOutputResolveProtocol(uint8_t slot)
 {
 #if TARGET_OUTPUT_MODEL_CANDIDATE_S
     const outputCandidatePlan_t *plan = outputModelPlan();
-    int32_t value = 0;
+    const outputBootSnapshot_t *snapshot =
+        outputModelBootSnapshot != NULL ? outputModelBootSnapshot() : NULL;
 
     if (plan == NULL || slot >= plan->activeCount ||
         plan->outputs[slot].domain != OUTPUT_CANDIDATE_DOMAIN_MOTOR) {
         return 0;
     }
-    if (paramGet == NULL || !paramGet("motor_pwm_protocol", &value) ||
-        value <= 0 || value > (int32_t)UINT8_MAX) {
+    if (snapshot == NULL) {
         return 0;
     }
-    return (uint8_t)value;
+    return snapshot->bootMotorPwmProtocol;
 #else
     uint8_t protocol = outputSlotProtocol(slot);
     int32_t value = 0;
@@ -357,6 +360,8 @@ bool pwmOutputSetRange(uint16_t minUs, uint16_t maxUs)
     s_rangeMinUs = minUs;
     s_rangeMaxUs = maxUs;
 
+    (void)previousMinUs;
+    (void)previousMaxUs;
     if (s_initialized) {
         uint8_t count = activePwmCount();
 
@@ -365,11 +370,6 @@ bool pwmOutputSetRange(uint16_t minUs, uint16_t maxUs)
         }
         if (hilIsActive != NULL && hilIsActive()) {
             return true;
-        }
-        if (!startHal()) {
-            s_rangeMinUs = previousMinUs;
-            s_rangeMaxUs = previousMaxUs;
-            return false;
         }
         for (uint8_t ch = 0; ch < count; ch++) {
             halPwmSetPulseUs(ch, s_pulseUs[ch]);

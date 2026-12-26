@@ -35,6 +35,7 @@
 #endif
 
 #include "config/feature_map.h"
+#include "config/output_config_guard.h"
 #include "config/param.h"
 #include "config/param_defaults.h"
 #include "config/pg.h"
@@ -398,6 +399,17 @@ static void test_c3_old_v36_config_derives_candidate_plan_without_reset(void)
     TEST_ASSERT_EQUAL_UINT8(6u, plan->servoAssigned);
     TEST_ASSERT_EQUAL_UINT8(2u, plan->unassignedServoCount);
     TEST_ASSERT_EQUAL_UINT8(7u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootServoMin);
+    TEST_ASSERT_EQUAL_UINT8(7u, outputModelBootSnapshot()->bootServoMax);
+    TEST_ASSERT_EQUAL_UINT8(8u, outputModelBootSnapshot()->bootServoSpan);
+    TEST_ASSERT_EQUAL_UINT8(1u, outputModelBootSnapshot()->bootMotorCount);
+    TEST_ASSERT_EQUAL_UINT32(50u, outputModelBootSnapshot()->bootServoPwmRateHz);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootMotorPwmProtocol);
+    TEST_ASSERT_EQUAL_UINT8(1u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_TRUE(outputModelBootSnapshot()->bootLedStripEnabled);
+    TEST_ASSERT_EQUAL_INT8(TARGET_LED_STRIP_GPIO,
+                           outputModelBootSnapshot()->bootLedStripPin);
 
     /* Candidate claims derived from the persisted fields. */
     TEST_ASSERT_TRUE(outputModelCandidatePinClaimedBy(
@@ -631,6 +643,23 @@ static void test_c5_storage_version_and_table_invariants(void)
     assertV36BlobLayout(blob, length);
 }
 
+static void test_storage_load_bypasses_runtime_guard(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length;
+
+    seedLegacyV36Config();
+    length = saveAndReadBlob(blob, sizeof(blob));
+    powerCycleDefaults();
+    outputConfigMarkBootFrozen();
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0u, storageErrorCount());
+    assertStoredConfigRetained();
+    TEST_ASSERT_EQUAL_UINT32(36u, STORAGE_VERSION);
+    TEST_ASSERT_TRUE(length > 0u);
+    outputConfigTestSetBootFrozen(false);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -638,5 +667,6 @@ int main(void)
     RUN_TEST(test_c3_old_v36_config_derives_candidate_plan_without_reset);
     RUN_TEST(test_c4_saved_blob_uses_fixed_v36_schema);
     RUN_TEST(test_c5_storage_version_and_table_invariants);
+    RUN_TEST(test_storage_load_bypasses_runtime_guard);
     return UNITY_END();
 }

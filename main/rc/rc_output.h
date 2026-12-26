@@ -75,8 +75,7 @@ void rcOutputHilSetActive(bool active);
 uint8_t rcOutputCount(void);
 
 /*
- * Recompute the pool after a committed serial/feature change.  Refused (false,
- * no HAL touch) while not initialised or while armed, so a live remap cannot
- * happen with outputs active.  Resets every output to the safe pulse.
+ * Legacy runtime remap entry.  Output mapping is frozen after boot, so this is
+ * a side-effect-free stub that always returns false and never touches the HAL.
  */
 bool rcOutputReconfigurePwm(void);

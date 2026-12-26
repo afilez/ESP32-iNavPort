@@ -193,8 +193,22 @@ uint8_t motorMixerRuleCount(void);
 /* Reset the per-rule speed limiter state (iNav loadCustomServoMixer). */
 void loadCustomServoMixer(void);
 
-/* One rule of the active profile; false when ruleIndex >= MAX_SERVO_RULES. */
+/* Config-view rule getter (mixerProfiles[current]); false when out of range. */
 bool servoMixerGet(uint8_t ruleIndex, servoMixer_t *out);
+
+/* Active boot-snapshot rule getter; runtime logic uses this view. */
+bool mixerActiveServoRuleGet(uint8_t ruleIndex, servoMixer_t *out);
+
+/* Effective rule counts of the config view (for CLI listing/dump). */
+uint8_t servoMixerConfigRuleCount(void);
+uint8_t motorMixerConfigRuleCount(void);
+
+/* Active boot-snapshot platform type (mixer_config.platformType). */
+uint8_t mixerActivePlatformType(void);
+bool mixerActiveMotorDirectionInverted(void);
+
+/* Boot/test hook: copy the config view into the active mixer snapshot. */
+void mixerBootSnapshotCapture(void);
 
 /*
  * Write one rule of the active profile.  Rejects ruleIndex >= MAX_SERVO_RULES

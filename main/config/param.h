@@ -69,6 +69,15 @@ bool paramBind(const char *name, void *field);
 bool paramSet(const char *name, int32_t in, int32_t *applied);
 
 /*
+ * Optional runtime write guard.  Runs after parameter validation and before
+ * storing a value in paramSet()/paramSetChecked(); storage restores and the
+ * U32 bitfield path bypass it.  Armed mapping-affecting writes are rejected.
+ */
+typedef bool (*paramRuntimeGuard_t)(const char *name, int32_t in,
+                                    const char **reason);
+void paramSetRuntimeGuard(paramRuntimeGuard_t guard);
+
+/*
  * Store a uint32 bitfield verbatim.  The signed CLI/MSP path clamps a U32
  * value to its declared [min,max] range, which cannot represent bit 31; a
  * bitfield parameter such as feature_mask needs the full 32-bit pattern.

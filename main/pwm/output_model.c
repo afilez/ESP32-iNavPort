@@ -1,15 +1,16 @@
 #include "pwm/output_model.h"
 
 #if TARGET_OUTPUT_MODEL_CANDIDATE_S
-
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
+#include "config/output_config_guard.h"
 #include "config/param.h"
 #include "config/port_config.h"
 #include "control/mixer.h"
 #include "pwm/output_candidate.h"
+#include "sensors/adc.h"
 
 #ifndef TARGET_FEATURE_LED_STRIP_DEFAULT
 #define TARGET_FEATURE_LED_STRIP_DEFAULT 1
@@ -26,6 +27,19 @@
 #define OUTPUT_MODEL_SERVO_FALLBACK_HZ 50u
 
 extern bool paramGet(const char *name, int32_t *out) __attribute__((weak));
+extern void mixerBootSnapshotCapture(void) __attribute__((weak));
+extern void portConfigBootSnapshotCapture(const portConfig_t *resolved)
+    __attribute__((weak));
+extern void ledConfigBootSnapshotCapture(void) __attribute__((weak));
+extern void adcBootSnapshotCapture(void) __attribute__((weak));
+extern bool ledConfigFeatureEnabled(void) __attribute__((weak));
+extern int8_t ledConfigActiveStripPin(void) __attribute__((weak));
+extern bool mixerActiveMotorDirectionInverted(void) __attribute__((weak));
+extern const serialConfig_t *serialConfigActive(void) __attribute__((weak));
+extern uint8_t adcActiveVbatChannel(void) __attribute__((weak));
+extern uint8_t adcActiveCurrentChannel(void) __attribute__((weak));
+extern bool mixerActiveServoRuleGet(uint8_t ruleIndex, servoMixer_t *out)
+    __attribute__((weak));
 
 static const outputCandidateDescriptor_t s_candidates[] = TARGET_OUTPUT_CANDIDATES;
 _Static_assert(sizeof(s_candidates) / sizeof(s_candidates[0]) ==
@@ -41,9 +55,7 @@ static const outputCandidateTable_t s_candidateTable = {
 
 #define OUTPUT_MODEL_PIN_UNKNOWN 0xFFu
 
-static outputCandidatePlan_t s_plan;
-static uint8_t s_claims[OUTPUT_CANDIDATE_CAPACITY];
-static uint8_t s_claimConflicts[OUTPUT_CANDIDATE_CAPACITY];
+static outputBootSnapshot_t s_bootSnapshot;
 
 static bool fail(char *error, size_t errorLen, const char *text)
 {
@@ -90,29 +102,28 @@ static void claimPin(outputCandidateInput_t *input, int pin, uint8_t claim)
     idx = (uint8_t)index;
     if (input->claims[idx] == OUTPUT_CANDIDATE_CLAIM_FREE) {
         input->claims[idx] = claim;
-        s_claims[idx] = claim;
+        s_bootSnapshot.bootClaims[idx] = claim;
     } else if (input->claims[idx] != claim) {
-        s_claimConflicts[idx] = 1u;
+        s_bootSnapshot.bootClaimConflicts[idx] = 1u;
     }
 }
 
-static bool addAdcClaim(outputCandidateInput_t *input, const char *name,
-                        int32_t fallbackChannel, int pin1, int pin2,
-                        bool hasPins, char *error, size_t errorLen)
+static bool addAdcClaim(outputCandidateInput_t *input, uint8_t channel,
+                        int pin1, int pin2, bool hasPins, char *error,
+                        size_t errorLen)
 {
-    int32_t channel = paramIntOr(name, fallbackChannel);
     int pin;
 
-    if (channel <= 0) {
+    if (channel <= 0u) {
         return true;
     }
-    if (channel > 2) {
+    if (channel > 2u) {
         return fail(error, errorLen, "ADC channel out of range");
     }
     if (!hasPins) {
         return fail(error, errorLen, "ADC channel has no pin");
     }
-    pin = channel == 1 ? pin1 : pin2;
+    pin = channel == 1u ? pin1 : pin2;
     claimPin(input, pin, OUTPUT_CANDIDATE_CLAIM_ADC);
     return true;
 }
@@ -192,17 +203,17 @@ static void addSerialClaims(outputCandidateInput_t *input)
         default:
             break;
         }
-        addPortClaims(input, serialConfig.portConfigs[row].functionMask,
-                      serialConfig.serialRxProvider, rxPin, txPin);
+        addPortClaims(input,
+                      s_bootSnapshot.bootSerialConfig.portConfigs[row].functionMask,
+                      s_bootSnapshot.bootSerialConfig.serialRxProvider, rxPin, txPin);
     }
 }
 
 static void addFeatureClaims(outputCandidateInput_t *input)
 {
 #if defined(TARGET_LED_STRIP_GPIO)
-    if (paramBoolOr("feature_led_strip",
-                    TARGET_FEATURE_LED_STRIP_DEFAULT != 0) &&
-        outputModelCandidatePinInTable((int8_t)TARGET_LED_STRIP_GPIO)) {
+    if (s_bootSnapshot.bootLedStripEnabled &&
+        outputModelCandidatePinInTable(TARGET_LED_STRIP_GPIO)) {
         claimPin(input, TARGET_LED_STRIP_GPIO,
                  OUTPUT_CANDIDATE_CLAIM_LED_STRIP);
     }
@@ -214,24 +225,28 @@ static bool addAdcClaims(outputCandidateInput_t *input, char *error,
                          size_t errorLen)
 {
 #if defined(ADC_CHANNEL_1_PIN) && defined(ADC_CHANNEL_2_PIN)
-    if (!addAdcClaim(input, "vbat_adc_channel",
-                     TARGET_VBAT_ADC_CHANNEL_DEFAULT,
+    if (!addAdcClaim(input, s_bootSnapshot.bootAdcVbatChannel,
                      ADC_CHANNEL_1_PIN, ADC_CHANNEL_2_PIN, true, error,
                      errorLen)) {
         return false;
     }
-    return addAdcClaim(input, "current_adc_channel",
-                       TARGET_CURRENT_ADC_CHANNEL_DEFAULT,
+    return addAdcClaim(input, s_bootSnapshot.bootAdcCurrentChannel,
                        ADC_CHANNEL_1_PIN, ADC_CHANNEL_2_PIN, true, error,
                        errorLen);
 #else
-    return addAdcClaim(input, "vbat_adc_channel",
-                       TARGET_VBAT_ADC_CHANNEL_DEFAULT, -1, -1, false, error,
-                       errorLen) &&
-           addAdcClaim(input, "current_adc_channel",
-                       TARGET_CURRENT_ADC_CHANNEL_DEFAULT, -1, -1, false,
-                       error, errorLen);
+    return addAdcClaim(input, s_bootSnapshot.bootAdcVbatChannel,
+                       -1, -1, false, error, errorLen) &&
+           addAdcClaim(input, s_bootSnapshot.bootAdcCurrentChannel,
+                       -1, -1, false, error, errorLen);
 #endif
+}
+
+static bool activeServoRule(uint8_t index, servoMixer_t *rule)
+{
+    if (mixerActiveServoRuleGet != NULL) {
+        return mixerActiveServoRuleGet(index, rule);
+    }
+    return servoMixerGet(index, rule);
 }
 
 static bool addServoRuleTargets(outputCandidateInput_t *input, char *error,
@@ -246,7 +261,7 @@ static bool addServoRuleTargets(outputCandidateInput_t *input, char *error,
     for (uint8_t i = 0u; i < ruleCount; ++i) {
         servoMixer_t rule;
 
-        if (!servoMixerGet(i, &rule)) {
+        if (!activeServoRule(i, &rule)) {
             break;
         }
         if (rule.targetChannel >= OUTPUT_CANDIDATE_MAX_SERVO_TARGETS) {
@@ -260,18 +275,11 @@ static bool addServoRuleTargets(outputCandidateInput_t *input, char *error,
 static bool buildInput(outputCandidateInput_t *input, char *error,
                        size_t errorLen)
 {
-    int32_t servoHz;
-
     memset(input, 0, sizeof(*input));
     input->table = &s_candidateTable;
     input->motorRequested = motorMixerRuleCount();
     input->motorFrequencyHz = TARGET_MOTOR_PWM_HZ;
-    servoHz = paramIntOr("servo_pwm_rate",
-                         (int32_t)OUTPUT_MODEL_SERVO_FALLBACK_HZ);
-    if (servoHz <= 0) {
-        servoHz = (int32_t)OUTPUT_MODEL_SERVO_FALLBACK_HZ;
-    }
-    input->servoFrequencyHz = (uint32_t)servoHz;
+    input->servoFrequencyHz = s_bootSnapshot.bootServoPwmRateHz;
 
     addSerialClaims(input);
     addFeatureClaims(input);
@@ -292,6 +300,126 @@ static void clearPlan(outputCandidatePlan_t *plan, const char *error)
     }
 }
 
+static uint8_t adcByteChannel(int32_t value)
+{
+    if (value <= 0) {
+        return 0u;
+    }
+    if (value > 255) {
+        return 255u;
+    }
+    return (uint8_t)value;
+}
+
+static void captureBootSnapshot(void)
+{
+    int32_t servoHz;
+    int32_t protocol;
+    uint8_t ruleCount;
+    uint8_t minTarget = 0xFFu;
+    uint8_t maxTarget = 0u;
+
+    if (mixerBootSnapshotCapture != NULL) {
+        mixerBootSnapshotCapture();
+    }
+    if (portConfigBootSnapshotCapture != NULL) {
+        portConfigBootSnapshotCapture(NULL);
+    }
+    if (ledConfigBootSnapshotCapture != NULL) {
+        ledConfigBootSnapshotCapture();
+    }
+    if (adcBootSnapshotCapture != NULL) {
+        adcBootSnapshotCapture();
+    }
+
+    if (serialConfigActive != NULL) {
+        s_bootSnapshot.bootSerialConfig = *serialConfigActive();
+    } else {
+        s_bootSnapshot.bootSerialConfig = serialConfig;
+    }
+
+#if defined(TARGET_LED_STRIP_GPIO)
+    s_bootSnapshot.bootLedStripPin = (int8_t)TARGET_LED_STRIP_GPIO;
+#else
+    s_bootSnapshot.bootLedStripPin = -1;
+#endif
+    if (ledConfigFeatureEnabled != NULL) {
+        s_bootSnapshot.bootLedStripEnabled = ledConfigFeatureEnabled();
+    } else {
+        s_bootSnapshot.bootLedStripEnabled =
+            paramBoolOr("feature_led_strip",
+                        TARGET_FEATURE_LED_STRIP_DEFAULT != 0);
+    }
+    if (ledConfigActiveStripPin != NULL) {
+        s_bootSnapshot.bootLedStripPin = ledConfigActiveStripPin();
+    }
+
+    if (adcActiveVbatChannel != NULL) {
+        s_bootSnapshot.bootAdcVbatChannel = adcActiveVbatChannel();
+    } else {
+        s_bootSnapshot.bootAdcVbatChannel =
+            adcByteChannel(paramIntOr("vbat_adc_channel",
+                                      TARGET_VBAT_ADC_CHANNEL_DEFAULT));
+    }
+    if (adcActiveCurrentChannel != NULL) {
+        s_bootSnapshot.bootAdcCurrentChannel = adcActiveCurrentChannel();
+    } else {
+        s_bootSnapshot.bootAdcCurrentChannel =
+            adcByteChannel(paramIntOr("current_adc_channel",
+                                      TARGET_CURRENT_ADC_CHANNEL_DEFAULT));
+    }
+
+    servoHz = paramIntOr("servo_pwm_rate",
+                         (int32_t)OUTPUT_MODEL_SERVO_FALLBACK_HZ);
+    if (servoHz <= 0) {
+        servoHz = (int32_t)OUTPUT_MODEL_SERVO_FALLBACK_HZ;
+    }
+    s_bootSnapshot.bootServoPwmRateHz = (uint32_t)servoHz;
+
+    protocol = paramIntOr("motor_pwm_protocol", 0);
+    s_bootSnapshot.bootMotorPwmProtocol =
+        (protocol > 0 && protocol <= (int32_t)UINT8_MAX)
+            ? (uint8_t)protocol
+            : 0u;
+
+    if (mixerActiveMotorDirectionInverted != NULL) {
+        s_bootSnapshot.bootMotorDirectionInverted =
+            mixerActiveMotorDirectionInverted();
+    } else {
+        s_bootSnapshot.bootMotorDirectionInverted =
+            paramBoolOr("motor_direction_inverted", false);
+    }
+
+    ruleCount = mixerLoadTable();
+    if (ruleCount > OUTPUT_CANDIDATE_MAX_SERVO_RULES) {
+        ruleCount = OUTPUT_CANDIDATE_MAX_SERVO_RULES;
+    }
+    for (uint8_t i = 0u; i < ruleCount; ++i) {
+        servoMixer_t rule;
+
+        if (!activeServoRule(i, &rule) || rule.rate == 0) {
+            break;
+        }
+        if (rule.targetChannel < minTarget) {
+            minTarget = rule.targetChannel;
+        }
+        if (rule.targetChannel > maxTarget) {
+            maxTarget = rule.targetChannel;
+        }
+    }
+    if (ruleCount == 0u || minTarget == 0xFFu) {
+        s_bootSnapshot.bootServoMin = 0u;
+        s_bootSnapshot.bootServoMax = 0u;
+        s_bootSnapshot.bootServoSpan = 0u;
+    } else {
+        s_bootSnapshot.bootServoMin = minTarget;
+        s_bootSnapshot.bootServoMax = maxTarget;
+        s_bootSnapshot.bootServoSpan =
+            (uint8_t)(1u + (uint8_t)(maxTarget - minTarget));
+    }
+    s_bootSnapshot.bootMotorCount = motorMixerRuleCount();
+}
+
 const outputCandidateTable_t *outputModelCandidateTable(void)
 {
     return &s_candidateTable;
@@ -305,11 +433,13 @@ bool outputModelResolve(outputCandidatePlan_t *out)
     if (out == NULL) {
         return false;
     }
-    memset(s_claims, 0, sizeof(s_claims));
-    memset(s_claimConflicts, 0, sizeof(s_claimConflicts));
+    memset(s_bootSnapshot.bootClaims, 0, sizeof(s_bootSnapshot.bootClaims));
+    memset(s_bootSnapshot.bootClaimConflicts, 0,
+           sizeof(s_bootSnapshot.bootClaimConflicts));
     if (!buildInput(&input, error, sizeof(error))) {
-        memset(s_claims, 0, sizeof(s_claims));
-        memset(s_claimConflicts, 0, sizeof(s_claimConflicts));
+        memset(s_bootSnapshot.bootClaims, 0, sizeof(s_bootSnapshot.bootClaims));
+        memset(s_bootSnapshot.bootClaimConflicts, 0,
+               sizeof(s_bootSnapshot.bootClaimConflicts));
         clearPlan(out, error);
         return false;
     }
@@ -318,60 +448,112 @@ bool outputModelResolve(outputCandidatePlan_t *out)
 
 bool outputModelBootResolve(void)
 {
-    return outputModelResolve(&s_plan);
+    captureBootSnapshot();
+    return outputModelResolve(&s_bootSnapshot.bootPlan);
 }
 
-/*
- * Legacy runtime LED refresh shim retained only until the LED config path is
- * frozen to the boot snapshot; production boot uses outputModelBootResolve().
- */
-bool outputModelRefresh(void);
-bool outputModelRefresh(void)
+const outputBootSnapshot_t *outputModelBootSnapshot(void)
 {
-    return outputModelBootResolve();
+    return &s_bootSnapshot;
+}
+
+static int8_t adcClaimCandidatePin(uint8_t channel)
+{
+    int8_t pin;
+
+    if (channel == 0u || channel > 2u) {
+        return -1;
+    }
+    pin = adcChannelPin(channel);
+    if (pin < 0 || candidateIndexForPin(pin) < 0) {
+        return -1;
+    }
+    return pin;
+}
+
+bool outputParamRuntimeGuard(const char *name, int32_t in,
+                             const char **reason)
+{
+    bool affects = false;
+
+    if (name == NULL) {
+        return outputConfigRuntimeAllowed(false, outputConfigIsArmed(), reason);
+    }
+    if (strcmp(name, "feature_led_strip") == 0) {
+#if defined(TARGET_LED_STRIP_GPIO)
+        bool oldClaim = s_bootSnapshot.bootLedStripEnabled &&
+                        outputModelCandidatePinInTable(TARGET_LED_STRIP_GPIO);
+        bool newClaim = in != 0 &&
+                        outputModelCandidatePinInTable(TARGET_LED_STRIP_GPIO);
+#else
+        bool oldClaim = false;
+        bool newClaim = false;
+#endif
+        affects = oldClaim != newClaim;
+    } else if (strcmp(name, "vbat_adc_channel") == 0) {
+        affects = adcClaimCandidatePin(s_bootSnapshot.bootAdcVbatChannel) !=
+                  adcClaimCandidatePin(adcByteChannel(in));
+    } else if (strcmp(name, "current_adc_channel") == 0) {
+        affects = adcClaimCandidatePin(s_bootSnapshot.bootAdcCurrentChannel) !=
+                  adcClaimCandidatePin(adcByteChannel(in));
+    } else if (strcmp(name, "motor_pwm_protocol") == 0) {
+        uint8_t protocol =
+            (in > 0 && in <= (int32_t)UINT8_MAX) ? (uint8_t)in : 0u;
+
+        affects = s_bootSnapshot.bootMotorCount != 0u &&
+                  protocol != s_bootSnapshot.bootMotorPwmProtocol;
+    } else if (strcmp(name, "servo_pwm_rate") == 0) {
+        uint32_t hz = in > 0 ? (uint32_t)in
+                             : OUTPUT_MODEL_SERVO_FALLBACK_HZ;
+
+        affects = hz != s_bootSnapshot.bootServoPwmRateHz;
+    } else if (strcmp(name, "motor_direction_inverted") == 0) {
+        affects = (in != 0) != s_bootSnapshot.bootMotorDirectionInverted;
+    }
+    return outputConfigRuntimeAllowed(affects, outputConfigIsArmed(), reason);
 }
 
 const outputCandidatePlan_t *outputModelPlan(void)
 {
-    return &s_plan;
+    return &s_bootSnapshot.bootPlan;
 }
 
 #if defined(OUTPUT_MODEL_TEST_HOOKS)
 void outputModelTestSetPlan(const outputCandidatePlan_t *plan)
 {
     if (plan != NULL) {
-        s_plan = *plan;
+        s_bootSnapshot.bootPlan = *plan;
     }
 }
 #endif
 
 const char *outputModelLastError(void)
 {
-    return s_plan.error;
+    return s_bootSnapshot.bootPlan.error;
 }
 
 uint8_t outputModelActiveCount(void)
 {
-    if (s_plan.activeCount > OUTPUT_CANDIDATE_MAX_ACTIVE) {
+    if (s_bootSnapshot.bootPlan.activeCount > OUTPUT_CANDIDATE_MAX_ACTIVE) {
         return OUTPUT_CANDIDATE_MAX_ACTIVE;
     }
-    return s_plan.activeCount;
+    return s_bootSnapshot.bootPlan.activeCount;
 }
 
 int8_t outputModelActivePin(uint8_t hardwareChannel)
 {
-    if (hardwareChannel >= s_plan.activeCount) {
+    if (hardwareChannel >= s_bootSnapshot.bootPlan.activeCount) {
         return -1;
     }
-    return s_plan.outputs[hardwareChannel].pin;
+    return s_bootSnapshot.bootPlan.outputs[hardwareChannel].pin;
 }
 
 uint8_t outputModelActiveDomain(uint8_t hardwareChannel)
 {
-    if (hardwareChannel >= s_plan.activeCount) {
+    if (hardwareChannel >= s_bootSnapshot.bootPlan.activeCount) {
         return OUTPUT_DOMAIN_SERVO;
     }
-    return s_plan.outputs[hardwareChannel].domain;
+    return s_bootSnapshot.bootPlan.outputs[hardwareChannel].domain;
 }
 
 uint8_t outputModelCandidatePinClaim(int8_t pin)
@@ -383,10 +565,10 @@ uint8_t outputModelCandidatePinClaim(int8_t pin)
         return OUTPUT_MODEL_PIN_UNKNOWN;
     }
     idx = (uint8_t)index;
-    if (s_claimConflicts[idx] != 0u) {
+    if (s_bootSnapshot.bootClaimConflicts[idx] != 0u) {
         return OUTPUT_MODEL_PIN_UNKNOWN;
     }
-    return s_claims[idx];
+    return s_bootSnapshot.bootClaims[idx];
 }
 
 bool outputModelCandidatePinInTable(int8_t pin)
@@ -423,18 +605,19 @@ bool outputModelCandidatePinFree(int8_t pin)
 
 bool outputModelCandidatePinActive(int8_t pin)
 {
-    uint8_t count = s_plan.activeCount;
+    uint8_t count = s_bootSnapshot.bootPlan.activeCount;
 
     if (count > OUTPUT_CANDIDATE_MAX_ACTIVE) {
         count = OUTPUT_CANDIDATE_MAX_ACTIVE;
     }
     for (uint8_t i = 0u; i < count; ++i) {
-        if (s_plan.outputs[i].pin == pin) {
+        if (s_bootSnapshot.bootPlan.outputs[i].pin == pin) {
             return true;
         }
     }
     return false;
 }
+
 
 #else
 

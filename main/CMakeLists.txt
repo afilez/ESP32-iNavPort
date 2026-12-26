@@ -66,6 +66,7 @@ idf_component_register(
         "fc/rc_modes.c"
         "fc/runtime_config.c"
         "config/feature_map.c"
+        "config/output_config_guard.c"
         "config/param.c"
         "config/param_defaults.c"
         "config/param_inav_index.c"

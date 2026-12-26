@@ -185,10 +185,42 @@ static void test_active_plan_report_and_state(void)
     assertS3ReportStateUnchanged(&before);
 }
 
+static void test_pending_mixer_config_not_shown_until_reboot(void)
+{
+    const servoMixer_t rule = { 5, INPUT_RC_ROLL, 100, 0, -1 };
+
+    TEST_ASSERT_TRUE(installResourceMixer(1u, 5u));
+    outputConfigMarkBootFrozen();
+    TEST_ASSERT_TRUE(servoMixerSet(5u, &rule));
+    TEST_ASSERT_EQUAL_UINT8(6u, servoMixerConfigRuleCount());
+    TEST_ASSERT_EQUAL_UINT8(5u, mixerLoadTable());
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    runResourceCommand(
+        "resource output\r\n",
+        "OUT: S1=GPIO9 MOTOR CH0 400Hz; S2=GPIO10 SERVO CH1 50Hz; "
+        "S3=GPIO11 SERVO CH2 50Hz; S4=GPIO12 SERVO CH3 50Hz; "
+        "S5=GPIO13 SERVO CH4 50Hz; S6=GPIO8 SERVO CH5 50Hz\r\n");
+
+    outputConfigTestSetBootFrozen(false);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(6u, mixerLoadTable());
+    fcConsoleStubClearCapture();
+    runResourceCommand(
+        "resource output\r\n",
+        "OUT: S1=GPIO9 MOTOR CH0 400Hz; S2=GPIO10 SERVO CH1 50Hz; "
+        "S3=GPIO11 SERVO CH2 50Hz; S4=GPIO12 SERVO CH3 50Hz; "
+        "S5=GPIO13 SERVO CH4 50Hz; S6=GPIO8 SERVO CH5 50Hz; "
+        "S7=GPIO7 SERVO CH6 50Hz\r\n");
+    outputConfigTestSetBootFrozen(false);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_default_resource_static_runtime_and_state);
     RUN_TEST(test_active_plan_report_and_state);
+    RUN_TEST(test_pending_mixer_config_not_shown_until_reboot);
     return UNITY_END();
 }

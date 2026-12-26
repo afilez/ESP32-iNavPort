@@ -5,6 +5,7 @@
 #include "fc_console_stub.h"
 #include "config/feature_map.h"
 #include "config/pg.h"
+#include "config/output_config_guard.h"
 #include "config/param.h"
 #include "control/control.h"
 #include "fc/controlrate_profile.h"
@@ -199,6 +200,13 @@ static void armingStubReset(void)
 {
     s_stubArmingFlags = 0u;
     s_stubArmingBlockerMask = 0u;
+}
+
+static bool s_testArmed;
+
+bool rcOutputIsArmed(void)
+{
+    return s_testArmed;
 }
 
 /* The console target links no NimBLE backend.  These stubs expose only the
@@ -438,6 +446,9 @@ void setUp(void)
     rxStubReset();
     gnssStubReset();
     armingStubReset();
+    s_testArmed = false;
+    outputConfigTestSetBootFrozen(false);
+    paramSetRuntimeGuard(NULL);
     bleStubReset();
     s_dispatchArgc = 0;
     s_dispatchArg0[0] = '\0';
@@ -449,6 +460,7 @@ void setUp(void)
     TEST_ASSERT_TRUE(storageInit());
     TEST_ASSERT_TRUE(storageLoad());
     ledConfigInit();
+    ledConfigSetStripPin(TARGET_LED_STRIP_GPIO);
     motorProfileReset();
     mixerProfilesReset();
     (void)outputModelBootResolve();
@@ -3329,6 +3341,76 @@ static void test_serial_command_accepts_wire_only_function(void)
     TEST_ASSERT_EQUAL_UINT32(0u, cfg.ports[1].baud);
 }
 
+static void test_serial_command_frozen_guard_and_readback(void)
+{
+    serialConfig_t serial;
+    portConfig_t resolved;
+    char err[96] = "";
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    outputConfigMarkBootFrozen();
+    s_testArmed = true;
+
+    feedText("serial 1 0x0 0 0 0 0\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("serial 1 0x0 0 0 0 0\r\n");
+    expectedAppend("### ERROR: Output mapping changes require disarmed "
+                   "configuration and reboot\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&serial));
+    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_GPS,
+                             serial.portConfigs[serialPortToRow(1u)]
+                                 .functionMask);
+    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_GPS,
+                             serialConfigActive()->portConfigs[
+                                 serialPortToRow(1u)].functionMask);
+
+    /* Mapping-neutral baud change is accepted while armed and updates the
+     * active serial snapshot via the existing runtime apply path. */
+    fcConsoleStubClearCapture();
+    feedText("serial 1 0x2 0 115200 0 0\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("serial 1 0x2 0 115200 0 0\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&serial));
+    TEST_ASSERT_EQUAL_UINT8(8u,
+        serial.portConfigs[serialPortToRow(1u)].baudIndex[1]);
+    TEST_ASSERT_EQUAL_UINT8(8u,
+        serialConfigActive()->portConfigs[serialPortToRow(1u)]
+            .baudIndex[1]);
+
+    /* Disarmed mapping-affecting write is config-view only; CLI readback shows
+     * the new config while the active snapshot still holds boot pins. */
+    s_testArmed = false;
+    fcConsoleStubClearCapture();
+    feedText("serial 1 0x0 0 0 0 0\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("serial 1 0x0 0 0 0 0\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&serial));
+    TEST_ASSERT_EQUAL_UINT32(0u,
+        serial.portConfigs[serialPortToRow(1u)].functionMask);
+    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_GPS,
+        serialConfigActive()->portConfigs[serialPortToRow(1u)].functionMask);
+    TEST_ASSERT_TRUE(portConfigResolve(&resolved, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_NONE, resolved.ports[1].function);
+
+    fcConsoleStubClearCapture();
+    feedText("serial\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "serial 1 0x0 0 0 0 0\r\n"));
+    outputConfigTestSetBootFrozen(false);
+}
+
 static void test_ble_command_status(void)
 {
     s_bleStatus.connected = false;
@@ -5994,7 +6076,8 @@ static void test_smix_writes_and_lists_effective_rules(void)
     TEST_ASSERT_EQUAL_INT16(50, rule.rate);
     TEST_ASSERT_EQUAL_UINT8(0, rule.speed);
     TEST_ASSERT_EQUAL_INT8(-1, rule.conditionId);
-    TEST_ASSERT_EQUAL_UINT8(2, mixerLoadTable());
+    TEST_ASSERT_EQUAL_UINT8(2, servoMixerConfigRuleCount());
+    TEST_ASSERT_EQUAL_UINT8(0, mixerLoadTable());
 }
 
 static void test_smix_rejects_invalid_rules(void)
@@ -8633,6 +8716,130 @@ static void test_dump_defaults_replay_has_no_errors(void)
     TEST_ASSERT_EQUAL_UINT16(1, waypointCount());
 }
 
+static void test_cli_frozen_guards_and_config_view(void)
+{
+    servoMixer_t rule = { 0, INPUT_RC_ROLL, 100, 0, -1 };
+    motorMixer_t motor;
+    int32_t value = 0;
+
+    enterCli();
+    outputConfigMarkBootFrozen();
+    paramSetRuntimeGuard(outputParamRuntimeGuard);
+    s_testArmed = true;
+
+    fcConsoleStubClearCapture();
+    feedText("set servo_pwm_rate = 330\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+        "Output mapping changes require disarmed configuration and reboot"));
+    TEST_ASSERT_TRUE(paramGet("servo_pwm_rate", &value));
+    TEST_ASSERT_EQUAL_INT32(50, value);
+
+    fcConsoleStubClearCapture();
+    feedText("mixer_profile 2\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+        "Output mapping changes require disarmed configuration and reboot"));
+    TEST_ASSERT_EQUAL_UINT8(0, systemConfig.current_mixer_profile_index);
+
+    fcConsoleStubClearCapture();
+    feedText("smix 0 1 4 50 0 -1\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT8(0, servoMixerConfigRuleCount());
+    TEST_ASSERT_EQUAL_UINT8(0, mixerLoadTable());
+
+    fcConsoleStubClearCapture();
+    feedText("mmix 0 1500 0 0 0\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT8(0, motorMixerConfigRuleCount());
+    TEST_ASSERT_EQUAL_UINT8(0, motorMixerRuleCount());
+
+    fcConsoleStubClearCapture();
+    feedText("set motorstop_on_low = 1\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT8(0, mixerProfiles[0].mixer_config.motorstopOnLow);
+
+    /* Mapping-neutral motor rate is allowed while armed. */
+    fcConsoleStubClearCapture();
+    feedText("set motor_pwm_rate = 400\r\n");
+    processAll();
+    TEST_ASSERT_TRUE(paramGet("motor_pwm_rate", &value));
+    TEST_ASSERT_EQUAL_INT32(400, value);
+
+    s_testArmed = false;
+
+    fcConsoleStubClearCapture();
+    feedText("mmix 0 1500 0 0 0\r\n");
+    processAll();
+    TEST_ASSERT_TRUE(motorMixerGet(0, &motor));
+    TEST_ASSERT_EQUAL_INT32(98304, motor.throttle);
+    TEST_ASSERT_EQUAL_UINT8(1, motorMixerConfigRuleCount());
+    TEST_ASSERT_EQUAL_UINT8(0, motorMixerRuleCount());
+
+    fcConsoleStubClearCapture();
+    feedText("smix 0 1 4 50 0 -1\r\n");
+    processAll();
+    TEST_ASSERT_TRUE(servoMixerGet(0, &rule));
+    TEST_ASSERT_EQUAL_UINT8(1, rule.targetChannel);
+    TEST_ASSERT_EQUAL_UINT8(1, servoMixerConfigRuleCount());
+    TEST_ASSERT_EQUAL_UINT8(0, mixerLoadTable());
+
+    fcConsoleStubClearCapture();
+    feedText("smix\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "smix 0 1 4 50 0 -1\r\n"));
+
+    fcConsoleStubClearCapture();
+    feedText("mixer_profile 2\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT8(1, systemConfig.current_mixer_profile_index);
+    TEST_ASSERT_EQUAL_UINT8(0, mixerLoadTable());
+
+    fcConsoleStubClearCapture();
+    feedText("mixer_profile 1\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT8(0, systemConfig.current_mixer_profile_index);
+    TEST_ASSERT_EQUAL_UINT8(0, mixerLoadTable());
+
+    fcConsoleStubClearCapture();
+    feedText("set feature_led_strip = 0\r\n");
+    processAll();
+    TEST_ASSERT_TRUE(paramGet("feature_led_strip", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_TRUE(outputModelBootSnapshot()->bootLedStripEnabled);
+
+    fcConsoleStubClearCapture();
+    feedText("set servo_pwm_rate = 330\r\n");
+    processAll();
+    TEST_ASSERT_TRUE(paramGet("servo_pwm_rate", &value));
+    TEST_ASSERT_EQUAL_INT32(330, value);
+    TEST_ASSERT_EQUAL_UINT32(50u, outputModelBootSnapshot()->bootServoPwmRateHz);
+
+    fcConsoleStubClearCapture();
+    feedText("set motor_pwm_protocol = 2\r\n");
+    processAll();
+    TEST_ASSERT_TRUE(paramGet("motor_pwm_protocol", &value));
+    TEST_ASSERT_EQUAL_INT32(2, value);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootMotorPwmProtocol);
+
+    fcConsoleStubClearCapture();
+    feedText("set motorstop_on_low = 1\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT8(1,
+                            mixerProfiles[0].mixer_config.motorstopOnLow);
+
+    /* Reboot materializes the accepted config view. */
+    outputConfigTestSetBootFrozen(false);
+    paramSetRuntimeGuard(NULL);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT32(330u, outputModelBootSnapshot()->bootServoPwmRateHz);
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootMotorPwmProtocol);
+    TEST_ASSERT_FALSE(outputModelBootSnapshot()->bootLedStripEnabled);
+    TEST_ASSERT_EQUAL_UINT8(1u, motorMixerRuleCount());
+    TEST_ASSERT_EQUAL_UINT8(1u, mixerLoadTable());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -8731,6 +8938,8 @@ int main(void)
     RUN_TEST(test_pitot_reports_air_sensor_state);
     RUN_TEST(test_serial_command_lists_ports);
     RUN_TEST(test_serial_command_accepts_wire_only_function);
+    RUN_TEST(test_serial_command_frozen_guard_and_readback);
+    RUN_TEST(test_cli_frozen_guards_and_config_view);
     RUN_TEST(test_ble_command_status);
     RUN_TEST(test_ble_command_enable_disable_aliases);
     RUN_TEST(test_ble_command_rejects_invalid_argument);

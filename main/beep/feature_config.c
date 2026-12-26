@@ -6,7 +6,6 @@
 #include <stdio.h>
 
 extern void fcLogPrintf(const char *fmt, ...) __attribute__((weak));
-extern bool rcOutputReconfigurePwm(void) __attribute__((weak));
 
 #define FEATURE_PIN_UNBOUND 255
 #define FEATURE_BEEPER_PARAM     "feature_beeper"
@@ -79,10 +78,7 @@ bool featureConfigPrepareSave(bool armed, char *err, size_t errLen)
     bool beeper = false;
     bool statusLed = true;
     bool changed;
-    bool oldBeeper;
-    bool oldStatusLed;
     int16_t pin = FEATURE_PIN_UNBOUND;
-    int16_t oldPin;
 
     if (!s_initialized) {
         (void)featureConfigInit();
@@ -110,20 +106,9 @@ bool featureConfigPrepareSave(bool armed, char *err, size_t errLen)
         }
     }
 
-    oldBeeper = s_beeperEnabled;
-    oldPin = s_beeperPin;
-    oldStatusLed = s_statusLedEnabled;
-
     s_beeperEnabled = beeper;
     s_beeperPin = pin;
     s_statusLedEnabled = statusLed;
-
-    if (rcOutputReconfigurePwm != NULL && !rcOutputReconfigurePwm()) {
-        s_beeperEnabled = oldBeeper;
-        s_beeperPin = oldPin;
-        s_statusLedEnabled = oldStatusLed;
-        return fail(err, errLen, "PWM pool recompute was refused");
-    }
     return true;
 }
 

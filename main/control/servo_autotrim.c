@@ -119,7 +119,7 @@ static bool autotrimRuleTarget(uint8_t ruleIndex, uint8_t axis,
 {
     servoMixer_t rule;
 
-    if (!servoMixerGet(ruleIndex, &rule)) {
+    if (!mixerActiveServoRuleGet(ruleIndex, &rule)) {
         return false;
     }
     if (rule.inputSource != axis || rule.targetChannel >= MAX_SUPPORTED_SERVOS) {
@@ -424,7 +424,7 @@ static void autotrimContinuousStep(uint8_t ruleCount, uint8_t axis,
         int32_t middle;
         int32_t step;
 
-        if (!servoMixerGet(i, &rule)) {
+        if (!mixerActiveServoRuleGet(i, &rule)) {
             continue;
         }
         if (!servoConditionAllows(rule.conditionId)) {

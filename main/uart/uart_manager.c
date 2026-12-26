@@ -40,14 +40,12 @@ static int planUartPin(uint8_t port, bool tx, int fallback)
 
 static void ensurePinPlan(void)
 {
-    serialConfig_t cfg;
+    const serialConfig_t *cfg = serialConfigActive();
 
-    if (pinPlanRefresh == NULL || pinPlanGet == NULL) {
+    if (pinPlanRefresh == NULL || pinPlanGet == NULL || cfg == NULL) {
         return;
     }
-    if (portConfigGetSerialConfig(&cfg)) {
-        (void)pinPlanRefresh(&cfg);
-    }
+    (void)pinPlanRefresh(cfg);
 }
 
 void uartSetPortConfig(const portConfig_t *cfg)
@@ -87,23 +85,23 @@ void uartSetPortConfig(const portConfig_t *cfg)
  */
 static bool portIsIbus(uint8_t identifier)
 {
-    serialConfig_t cfg;
+    const serialConfig_t *cfg = serialConfigActive();
     portFunction_t fn;
     uint32_t mask;
     int row;
 
-    if (!portConfigGetSerialConfig(&cfg)) {
+    if (cfg == NULL) {
         return false;
     }
     row = serialPortToRow(identifier);
     if (row < 0) {
         return false;
     }
-    mask = cfg.portConfigs[row].functionMask;
+    mask = cfg->portConfigs[row].functionMask;
     if (!portFunctionFromMask(mask, &fn)) {
         return false;
     }
-    return portConfigMaskProvider(mask, cfg.serialRxProvider) ==
+    return portConfigMaskProvider(mask, cfg->serialRxProvider) ==
            PORT_PROVIDER_IBUS;
 }
 

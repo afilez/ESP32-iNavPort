@@ -8,6 +8,7 @@
 
 #include "unity.h"
 
+#include "config/output_config_guard.h"
 #include "config/param.h"
 #include "mock_gpio_led.h"
 #include "status_led.h"
@@ -335,6 +336,7 @@ void test_candidate_feature_enable_disable_unarmed(void)
     deinitCalls = mockGpioLedDeinitCalls();
     statusLedSetEnabled(true);
     statusLedSetBrightness(255);
+    outputConfigMarkBootFrozen();
 
     TEST_ASSERT_TRUE(statusLedApplyCandidateFeature());
     TEST_ASSERT_EQUAL_INT(1, mockGpioLedInitCalls());
@@ -346,6 +348,7 @@ void test_candidate_feature_enable_disable_unarmed(void)
     TEST_ASSERT_TRUE(statusLedSetFeatureEnabled(true));
     TEST_ASSERT_EQUAL_INT(2, mockGpioLedInitCalls());
     TEST_ASSERT_EQUAL_INT(TARGET_STATUS_LED_GPIO, mockGpioLedInitPin());
+    outputConfigTestSetBootFrozen(false);
 #else
     TEST_IGNORE_MESSAGE("target has no candidate status LED");
 #endif

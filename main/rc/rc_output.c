@@ -400,9 +400,6 @@ static bool rcOutputApplyPool(void)
         fcLogPrintf("rc_output: candidate output model: %s\n",
                     outputModelLastError());
     }
-    if (!pwmOutputInit()) {
-        return false;
-    }
     rcOutputBuildCandidateMap();
     s_outputCount = s_candidateActiveCount;
     s_poolOwned = false;
@@ -415,9 +412,6 @@ static bool rcOutputApplyPool(void)
     if (rcOutputPlanActive(NULL)) {
         count = rcOutputPlanSlotCount();
         if (count == 0) {
-            return false;
-        }
-        if (!pwmOutputInit()) {
             return false;
         }
         s_outputCount = count;
@@ -438,40 +432,12 @@ static bool rcOutputApplyPool(void)
     }
 
     if (rcOutputMatchesBuildPool(pins, count)) {
-        if (s_poolOwned) {
-            pwmOutputDeinit();
-            if (!pwmOutputInit()) {
-                return false;
-            }
-        }
+        /* Boot-time single HAL init happens in rcOutputInit(). */
     }
-#if RC_OUTPUT_DYNAMIC_POOL
-    else {
-        uint16_t minUs = 0;
-        uint16_t maxUs = 0;
-        hal_pwm_output_t outputs[HAL_PWM_MAX_CHANNELS];
-        hal_pwm_config_t config;
-
-        for (uint8_t i = 0; i < count; i++) {
-            outputs[i].pin = pins[i];
-            outputs[i].frequencyHz = pwmOutputResolveFrequency(i);
-        }
-
-        pwmOutputGetRange(&minUs, &maxUs);
-        config.channels = count;
-        config.minPulseUs = minUs;
-        config.maxPulseUs = maxUs;
-        config.outputs = outputs;
-        if (!halPwmInit(&config)) {
-            return false;
-        }
-    }
-#else
     else {
         /* A build without reclaimable pins can only use its declared list. */
         return false;
     }
-#endif
 
     s_outputCount = count;
     s_poolOwned = !rcOutputMatchesBuildPool(pins, count);
@@ -750,23 +716,9 @@ uint8_t rcOutputCount(void)
 
 bool rcOutputReconfigurePwm(void)
 {
-    if (!s_initialized || s_armed) {
-        return false;
-    }
-    rcOutputBindConfig();
-    if (!rcOutputApplyPool()) {
-        return false;
-    }
-    if (mixerSetUsableOutputs != NULL) {
-        mixerSetUsableOutputs(s_servoSlotCount);
-    }
-    s_servoFilterConfigured = false;
-    s_servoFilterCutoff = 0;
-    for (uint8_t k = 0; k < RC_OUTPUT_MAX_OUTPUTS; k++) {
-        s_servoFilterState[k].initialized = false;
-    }
-    rcOutputWriteDisarmedPulses();
-    return true;
+    /* Runtime remapping/reinitialisation was removed: the boot plan is frozen
+     * and mapping changes take effect only after a reboot. */
+    return false;
 }
 
 /*

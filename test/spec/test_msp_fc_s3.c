@@ -99,5 +99,6 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_no_active_outputs_mapping_is_empty);
     RUN_TEST(test_s3_active_plan_mapping_matches_plan);
+    RUN_TEST(test_msp_mixer_guard_snapshot_common);
     return UNITY_END();
 }

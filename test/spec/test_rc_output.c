@@ -10,6 +10,7 @@
 #include "unity.h"
 
 #include "config/feature_map.h"
+#include "config/output_config_guard.h"
 #include "config/param.h"
 #include "config/pg.h"
 #include "config/pin_plan.h"
@@ -684,7 +685,10 @@ void test_disarmed_policy_uses_min_command_for_the_throttle_servo(void)
     int32_t applied;
 
     TEST_ASSERT_TRUE(paramSet("min_command", 1050, &applied));
-    TEST_ASSERT_TRUE(rcOutputReconfigurePwm());
+    TEST_ASSERT_FALSE(rcOutputReconfigurePwm());
+    /* Boot/reboot hook: an accepted configuration is applied by a reboot. */
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_TRUE(rcOutputInit());
 
     makeChannels(&channels, 1000, 1600);
     channels.channel[0].data = 2000;
@@ -1141,7 +1145,7 @@ void test_output_count_and_no_remap_while_armed(void)
     TEST_ASSERT_EQUAL_UINT8((uint8_t)(motorMixerRuleCount() + mixerLoadTable()),
                             rcOutputCount());
     TEST_ASSERT_TRUE(rcOutputCount() <= FC_PWM_CHANNELS);
-    TEST_ASSERT_TRUE(rcOutputReconfigurePwm());
+    TEST_ASSERT_FALSE(rcOutputReconfigurePwm());
     TEST_ASSERT_EQUAL_UINT8((uint8_t)(motorMixerRuleCount() + mixerLoadTable()),
                             rcOutputCount());
 
@@ -1160,7 +1164,7 @@ void test_output_count_and_no_remap_while_armed(void)
     s_nowMs += 251u;
     processManual(&channels);
     TEST_ASSERT_FALSE(rcOutputIsArmed());
-    TEST_ASSERT_TRUE(rcOutputReconfigurePwm());
+    TEST_ASSERT_FALSE(rcOutputReconfigurePwm());
     TEST_ASSERT_EQUAL_UINT8((uint8_t)(motorMixerRuleCount() + mixerLoadTable()),
                             rcOutputCount());
 }
@@ -1330,6 +1334,7 @@ static void test_pwm_output_refuses_non_standard_motor_protocol(void)
     TEST_ASSERT_TRUE(paramSet("motor_pwm_rate", 400, &applied));
     TEST_ASSERT_TRUE(paramSet("motor_pwm_protocol", 6, &applied));
     outputSlotTestSetDomain(0, OUTPUT_DOMAIN_MOTOR);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_EQUAL_UINT8(6, pwmOutputResolveProtocol(0));
     TEST_ASSERT_TRUE(rcOutputInit());
 
@@ -1724,7 +1729,10 @@ static void test_reversible_disarmed_motor_neutral_and_arm_band(void)
     TEST_ASSERT_TRUE(paramSet("3d_neutral", 1500, &applied));
     TEST_ASSERT_TRUE(featureApplyMask(FEATURE_LOCAL_DEFAULT |
                                       FEATURE_REVERSIBLE_MOTORS));
-    TEST_ASSERT_TRUE(rcOutputReconfigurePwm());
+    TEST_ASSERT_FALSE(rcOutputReconfigurePwm());
+    /* Boot/reboot hook: the reversible disarmed neutral is applied at boot. */
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_TRUE(rcOutputInit());
     assertPulse(FC_MOTOR_INDEX, 1500);
 
     /* CH3 held in the 3D centre deadband is throttle-low for arming. */
@@ -1801,6 +1809,35 @@ static void test_servo_lpf_leaves_motor_slot_alone(void)
     TEST_ASSERT_LESS_THAN_UINT16(2000, pulseUsOf(FC_ROLL_INDEX));
 }
 
+void test_reconfigure_is_side_effect_free_and_frozen_plan(void)
+{
+    outputCandidatePlan_t before;
+    int writesBefore;
+    int32_t applied = 0;
+
+    TEST_ASSERT_FALSE(rcOutputReconfigurePwm());
+    before = *outputModelPlan();
+    writesBefore = mockPwmPulseWrites();
+    TEST_ASSERT_FALSE(rcOutputReconfigurePwm());
+    TEST_ASSERT_EQUAL_MEMORY(&before, outputModelPlan(), sizeof(before));
+    TEST_ASSERT_EQUAL_INT(writesBefore, mockPwmPulseWrites());
+
+    /* Runtime config changes do not remap or reinitialize the boot plan. */
+    outputConfigMarkBootFrozen();
+    TEST_ASSERT_TRUE(paramSet("servo_pwm_rate", 330, &applied));
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, &applied));
+    TEST_ASSERT_FALSE(rcOutputReconfigurePwm());
+    TEST_ASSERT_EQUAL_MEMORY(&before, outputModelPlan(), sizeof(before));
+    TEST_ASSERT_EQUAL_INT(writesBefore, mockPwmPulseWrites());
+
+    /* Reboot rebuilds the active snapshot from the config view. */
+    outputConfigTestSetBootFrozen(false);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT32(330u, outputModelBootSnapshot()->bootServoPwmRateHz);
+    TEST_ASSERT_TRUE(outputModelBootSnapshot()->bootLedStripEnabled);
+    outputConfigTestSetBootFrozen(false);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1827,6 +1864,7 @@ int main(void)
     RUN_TEST(test_autolanding_failsafe_without_setpoint_writes_failsafe_pulses);
     RUN_TEST(test_dropit_failsafe_writes_neutral_pulses_not_rth);
     RUN_TEST(test_reversible_disarmed_motor_neutral_and_arm_band);
+    RUN_TEST(test_reconfigure_is_side_effect_free_and_frozen_plan);
     RUN_TEST(test_none_failsafe_holds_last_pulses_and_arm_state);
     RUN_TEST(test_stab_output_is_clamped_to_pulse_range);
     RUN_TEST(test_manual_and_stab_equivalent_inputs_have_no_servo_jump);

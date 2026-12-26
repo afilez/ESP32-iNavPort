@@ -6,6 +6,7 @@
 #include "config/feature_map.h"
 #include "config/param.h"
 #include "config/param_inav_index.h"
+#include "config/output_config_guard.h"
 #include "config/pg.h"
 #include "config/pg_registry.h"
 #include "config/port_config.h"
@@ -202,8 +203,45 @@ static void resetControlRateProfiles(void)
     }
 }
 
+static servoMixer_t s_activeServoRules[MAX_SERVO_RULES];
+static motorMixer_t s_activeMotorRules[MAX_SUPPORTED_MOTORS];
+static bool s_activeMixerValid;
+static int s_loadCustomServoMixerCalls;
+static int s_mixerUpdateStateFlagsCalls;
+
+void mixerBootSnapshotCapture(void)
+{
+    uint8_t profile = systemConfig.current_mixer_profile_index;
+
+    if (profile >= MAX_MIXER_PROFILE_COUNT) {
+        profile = 0;
+    }
+    memcpy(s_activeServoRules, mixerProfiles[profile].ServoMixers,
+           sizeof(s_activeServoRules));
+    memcpy(s_activeMotorRules, motorProfile.mixer,
+           sizeof(s_activeMotorRules));
+    s_activeMixerValid = true;
+}
+
+bool mixerActiveServoRuleGet(uint8_t index, servoMixer_t *out)
+{
+    if (index >= MAX_SERVO_RULES || out == NULL) {
+        return false;
+    }
+    if (s_activeMixerValid) {
+        *out = s_activeServoRules[index];
+    } else {
+        *out = mixerProfiles[systemConfig.current_mixer_profile_index]
+                    .ServoMixers[index];
+    }
+    return true;
+}
+
 static void resetMixerDoubles(void)
 {
+    s_activeMixerValid = false;
+    s_loadCustomServoMixerCalls = 0;
+    s_mixerUpdateStateFlagsCalls = 0;
     memset(&systemConfig, 0, sizeof(systemConfig));
     memset(&motorProfile, 0, sizeof(motorProfile));
     memset(mixerProfiles, 0, sizeof(mixerProfiles));
@@ -224,10 +262,18 @@ static void resetMixerDoubles(void)
 
 uint8_t mixerLoadTable(void)
 {
-    const servoMixer_t *rules =
-        mixerProfiles[systemConfig.current_mixer_profile_index].ServoMixers;
+    const servoMixer_t *rules;
+    uint8_t profile = systemConfig.current_mixer_profile_index;
     uint8_t count = 0;
 
+    if (s_activeMixerValid) {
+        rules = s_activeServoRules;
+    } else {
+        if (profile >= MAX_MIXER_PROFILE_COUNT) {
+            profile = 0;
+        }
+        rules = mixerProfiles[profile].ServoMixers;
+    }
     while (count < MAX_SERVO_RULES && rules[count].rate != 0) {
         ++count;
     }
@@ -246,10 +292,11 @@ bool servoMixerGet(uint8_t index, servoMixer_t *out)
 
 uint8_t motorMixerRuleCount(void)
 {
+    const motorMixer_t *rules =
+        s_activeMixerValid ? s_activeMotorRules : motorProfile.mixer;
     uint8_t count = 0;
 
-    while (count < MAX_SUPPORTED_MOTORS &&
-           motorProfile.mixer[count].throttle != 0) {
+    while (count < MAX_SUPPORTED_MOTORS && rules[count].throttle != 0) {
         ++count;
     }
     return count;
@@ -263,18 +310,35 @@ bool servoMixerSet(uint8_t index, const servoMixer_t *rule)
     if (rule->targetChannel >= MAX_SUPPORTED_SERVOS) {
         return false;
     }
+    if (!outputConfigRuntimeAllowed(true, outputConfigIsArmed(), NULL)) {
+        return false;
+    }
     mixerProfiles[systemConfig.current_mixer_profile_index]
         .ServoMixers[index] = *rule;
     return true;
 }
 
+bool motorMixerSet(uint8_t index, const motorMixer_t *in)
+{
+    if (index >= MAX_SUPPORTED_MOTORS || in == NULL) {
+        return false;
+    }
+    if (!outputConfigRuntimeAllowed(true, outputConfigIsArmed(), NULL)) {
+        return false;
+    }
+    motorProfile.mixer[index] = *in;
+    return true;
+}
+
 void loadCustomServoMixer(void)
 {
+    ++s_loadCustomServoMixerCalls;
 }
 
 /* The mixer itself is stubbed above; the MSP handlers only need the symbol. */
 void mixerUpdateStateFlags(void)
 {
+    ++s_mixerUpdateStateFlagsCalls;
 }
 
 bool servoMixerTargetHasInput(uint8_t target, uint8_t inputSource)
@@ -858,6 +922,8 @@ void setUp(void)
     s_testOutputMode = OUTPUT_MODE_MANUAL;
     s_testArmed = false;
     s_testFailsafeActive = false;
+    outputConfigTestSetBootFrozen(false);
+    paramSetRuntimeGuard(NULL);
     memset(&s_testOsdLayouts, 0, sizeof(s_testOsdLayouts));
     s_testOsdLayoutsPresent = false;
     s_testOsdSetLayoutCalls = 0;
@@ -3752,11 +3818,15 @@ static void test_select_mixer_profile_switches_apply_path(void)
     /* The persistence hook is the firmware's storageSave() entry point. */
     TEST_ASSERT_EQUAL_INT(1, s_saveCallCount);
 
-    TEST_ASSERT_EQUAL_UINT8(1, mixerLoadTable());
+    /* Config view shows the selected profile; the active snapshot stays old
+     * until a reboot/snapshot capture. */
+    TEST_ASSERT_EQUAL_UINT8(0, mixerLoadTable());
     TEST_ASSERT_TRUE(servoMixerGet(0, &rule));
     TEST_ASSERT_EQUAL_UINT8(6, rule.targetChannel);
     TEST_ASSERT_EQUAL_UINT8(INPUT_STABILIZED_PITCH, rule.inputSource);
     TEST_ASSERT_EQUAL_INT16(-250, rule.rate);
+    TEST_ASSERT_EQUAL_INT(0, s_loadCustomServoMixerCalls);
+    TEST_ASSERT_EQUAL_INT(0, s_mixerUpdateStateFlagsCalls);
 
     /* The 0x2020 dump confirms the select at the wire level: the chosen
      * profile is the first segment, the other profile the second. */
@@ -3771,17 +3841,22 @@ static void test_select_mixer_profile_switches_apply_path(void)
     TEST_ASSERT_EQUAL_HEX8(INPUT_STABILIZED_ROLL,
                            reply[SERVO_MIX_PROFILE_SIZE + 1]);
 
+    mixerBootSnapshotCapture();
+    TEST_ASSERT_EQUAL_UINT8(1, mixerLoadTable());
+
     /* Switching back leaves profile 1 intact: the tables are independent. */
     TEST_ASSERT_EQUAL_INT(0,
                           runRequest(MSP2_INAV_SELECT_MIXER_PROFILE,
                                      selectProfile0, sizeof(selectProfile0),
                                      reply, sizeof(reply)));
-    TEST_ASSERT_EQUAL_UINT8(0, mixerLoadTable());
+    TEST_ASSERT_EQUAL_UINT8(1, mixerLoadTable());
     TEST_ASSERT_TRUE(servoMixerGet(0, &rule));
     TEST_ASSERT_EQUAL_UINT8(0, rule.targetChannel);
     TEST_ASSERT_EQUAL_INT16(0, rule.rate);
     TEST_ASSERT_EQUAL_UINT8(6, mixerProfiles[1].ServoMixers[0].targetChannel);
     TEST_ASSERT_EQUAL_INT16(-250, mixerProfiles[1].ServoMixers[0].rate);
+    mixerBootSnapshotCapture();
+    TEST_ASSERT_EQUAL_UINT8(0, mixerLoadTable());
 }
 
 static void test_select_mixer_profile_rejects_bad_request(void)
@@ -9455,6 +9530,320 @@ static void test_mag_calibration_disarmed_acks_without_length_gate(void)
         TEST_ASSERT_EQUAL_INT16(MAG_CAL_GAIN_UNITY,
                                 calibGetResult()->magGain[axis]);
     }
+}
+
+static void test_msp_mixer_guard_snapshot_common(void)
+{
+    const uint8_t rule0[7] = { 0, 1, INPUT_RC_ROLL, 0x64, 0, 1, 0xFF };
+    servoMixer_t base = { 4, INPUT_RC_ROLL, 100, 0, -1 };
+    servoMixer_t read;
+    uint8_t reply[64];
+
+    TEST_ASSERT_TRUE(servoMixerSet(0, &base));
+    mixerBootSnapshotCapture();
+    TEST_ASSERT_EQUAL_UINT8(1, mixerLoadTable());
+    outputConfigMarkBootFrozen();
+    s_testArmed = true;
+
+    TEST_ASSERT_EQUAL_INT(-1,
+        runRequest(MSP2_INAV_SET_SERVO_MIXER, rule0, sizeof(rule0),
+                   reply, sizeof(reply)));
+    TEST_ASSERT_TRUE(servoMixerGet(0, &read));
+    TEST_ASSERT_EQUAL_UINT8(4, read.targetChannel);
+    TEST_ASSERT_EQUAL_UINT8(1, mixerLoadTable());
+
+    s_testArmed = false;
+    TEST_ASSERT_EQUAL_INT(0,
+        runRequest(MSP2_INAV_SET_SERVO_MIXER, rule0, sizeof(rule0),
+                   reply, sizeof(reply)));
+    TEST_ASSERT_TRUE(servoMixerGet(0, &read));
+    TEST_ASSERT_EQUAL_UINT8(1, read.targetChannel);
+    TEST_ASSERT_EQUAL_UINT8(1, mixerLoadTable());
+    TEST_ASSERT_TRUE(mixerActiveServoRuleGet(0, &read));
+    TEST_ASSERT_EQUAL_UINT8(4, read.targetChannel);
+
+    mixerBootSnapshotCapture();
+    TEST_ASSERT_TRUE(mixerActiveServoRuleGet(0, &read));
+    TEST_ASSERT_EQUAL_UINT8(1, read.targetChannel);
+    outputConfigTestSetBootFrozen(false);
+}
+
+static void test_param_runtime_guard_dual_view_and_storage_bypass(void)
+{
+    static const struct {
+        const char *name;
+        int32_t armedValue;
+        int32_t disarmedValue;
+    } mappingParams[] = {
+        { "feature_led_strip", 1, 1 },
+        { "vbat_adc_channel", 1, 1 },
+        { "current_adc_channel", 2, 2 },
+        { "motor_pwm_protocol", 2, 2 },
+        { "servo_pwm_rate", 330, 330 },
+        { "motor_direction_inverted", 1, 1 },
+    };
+    motorMixer_t motor = { 65536, 0, 0, 0 };
+    const char *reason = NULL;
+    int32_t applied = 0;
+    int32_t value = 0;
+    bool ok;
+
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("motor_pwm_protocol", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("servo_pwm_rate", 50, NULL));
+    TEST_ASSERT_TRUE(paramSet("motor_direction_inverted", 0, NULL));
+    motorProfile.mixer[0] = motor;
+    mixerBootSnapshotCapture();
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(1u, outputModelBootSnapshot()->bootMotorCount);
+    TEST_ASSERT_FALSE(outputModelBootSnapshot()->bootLedStripEnabled);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootMotorPwmProtocol);
+    TEST_ASSERT_EQUAL_UINT32(50u, outputModelBootSnapshot()->bootServoPwmRateHz);
+    TEST_ASSERT_FALSE(outputModelBootSnapshot()->bootMotorDirectionInverted);
+
+    outputConfigMarkBootFrozen();
+    paramSetRuntimeGuard(outputParamRuntimeGuard);
+    s_testArmed = true;
+
+    for (size_t i = 0;
+         i < sizeof(mappingParams) / sizeof(mappingParams[0]); ++i) {
+        reason = NULL;
+        applied = 0;
+        ok = paramSetChecked(mappingParams[i].name,
+                             mappingParams[i].armedValue, &applied, &reason);
+        TEST_ASSERT_FALSE(ok);
+        TEST_ASSERT_NOT_NULL(reason);
+        TEST_ASSERT_EQUAL_STRING(
+            "Output mapping changes require disarmed configuration and reboot",
+            reason);
+        TEST_ASSERT_TRUE(paramGet(mappingParams[i].name, &value));
+        TEST_ASSERT_EQUAL_INT32(0, value);
+    }
+    TEST_ASSERT_FALSE(outputModelBootSnapshot()->bootLedStripEnabled);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootMotorPwmProtocol);
+    TEST_ASSERT_EQUAL_UINT32(50u, outputModelBootSnapshot()->bootServoPwmRateHz);
+    TEST_ASSERT_FALSE(outputModelBootSnapshot()->bootMotorDirectionInverted);
+
+    /* Mapping-neutral values are accepted even while armed. */
+    TEST_ASSERT_TRUE(paramSetChecked("motor_pwm_rate", 400, &applied, &reason));
+    TEST_ASSERT_TRUE(paramSetChecked("feature_led_strip", 0, &applied,
+                                     &reason));
+    TEST_ASSERT_TRUE(paramSetChecked("servo_pwm_rate", 50, &applied, &reason));
+    TEST_ASSERT_TRUE(paramSetChecked("motor_pwm_protocol", 0, &applied,
+                                     &reason));
+    TEST_ASSERT_TRUE(paramSetChecked("vbat_adc_channel", 0, &applied, &reason));
+
+    /* Storage restore bypasses the runtime guard even while armed/frozen. */
+    for (size_t i = 0;
+         i < sizeof(mappingParams) / sizeof(mappingParams[0]); ++i) {
+        TEST_ASSERT_TRUE(paramSetFromStorage(mappingParams[i].name,
+                                             mappingParams[i].armedValue));
+        TEST_ASSERT_TRUE(paramGet(mappingParams[i].name, &value));
+        TEST_ASSERT_EQUAL_INT32(mappingParams[i].armedValue, value);
+        TEST_ASSERT_TRUE(paramSetFromStorage(mappingParams[i].name, 0));
+    }
+    TEST_ASSERT_FALSE(outputModelBootSnapshot()->bootLedStripEnabled);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT32(50u, outputModelBootSnapshot()->bootServoPwmRateHz);
+
+    s_testArmed = false;
+    for (size_t i = 0;
+         i < sizeof(mappingParams) / sizeof(mappingParams[0]); ++i) {
+        TEST_ASSERT_TRUE(paramSet(mappingParams[i].name,
+                                  mappingParams[i].disarmedValue, &applied));
+        TEST_ASSERT_TRUE(paramGet(mappingParams[i].name, &value));
+        TEST_ASSERT_EQUAL_INT32(mappingParams[i].disarmedValue, value);
+    }
+    TEST_ASSERT_FALSE(outputModelBootSnapshot()->bootLedStripEnabled);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootMotorPwmProtocol);
+    TEST_ASSERT_EQUAL_UINT32(50u, outputModelBootSnapshot()->bootServoPwmRateHz);
+    TEST_ASSERT_FALSE(outputModelBootSnapshot()->bootMotorDirectionInverted);
+
+    /* Reboot materializes the config view into the active snapshot. */
+    outputConfigTestSetBootFrozen(false);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_TRUE(outputModelBootSnapshot()->bootLedStripEnabled);
+    TEST_ASSERT_EQUAL_UINT8(1u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootMotorPwmProtocol);
+    TEST_ASSERT_EQUAL_UINT32(330u, outputModelBootSnapshot()->bootServoPwmRateHz);
+    TEST_ASSERT_TRUE(outputModelBootSnapshot()->bootMotorDirectionInverted);
+    paramSetRuntimeGuard(NULL);
+    outputConfigTestSetBootFrozen(false);
+}
+
+static void test_msp_mixer_guards_dual_view_and_adv_config_atomic(void)
+{
+    const uint8_t servoSetFrame[7] = { 0, 5, INPUT_RC_CH5, 0x64, 0, 10, 0xFF };
+    const uint8_t servoSetRule[9] = {
+        1, 6, INPUT_RC_CH5, 0x64, 0, 20, 0, 0, 0
+    };
+    const uint8_t selectProfile1[1] = { 1 };
+    const uint8_t mixerConfig[9] = {
+        1, 0, 1, PLATFORM_MULTIROTOR, 1, 23, 0, 0, MAX_SUPPORTED_SERVOS
+    };
+    uint8_t motorRule[9] = { 0 };
+    const uint8_t stopOff[1] = { 0 };
+    const uint8_t stopOn[1] = { 1 };
+    const uint8_t advancedMapping[9] = { 1, 1, 1, 2, 0x10, 0x27, 0x4A, 0x01, 0 };
+    const uint8_t advancedNeutral[9] = { 1, 1, 1, 0, 0x90, 0x01, 0x32, 0, 0 };
+    servoMixer_t baseServo = { 0, INPUT_STABILIZED_ROLL, 100, 0, -1 };
+    motorMixer_t baseMotor = { 65536, 0, 0, 0 };
+    servoMixer_t readback;
+    uint8_t reply[64];
+    int32_t value = 0;
+    int saveBefore;
+    int loadCalls;
+    int stateFlagCalls;
+
+    putWireU16(&motorRule[1], 3500);
+    putWireU16(&motorRule[3], 2500);
+    putWireU16(&motorRule[5], 3000);
+    putWireU16(&motorRule[7], 2000);
+
+    TEST_ASSERT_TRUE(servoMixerSet(0, &baseServo));
+    TEST_ASSERT_TRUE(motorMixerSet(0, &baseMotor));
+    mixerProfiles[0].mixer_config.motorDirectionInverted = 0;
+    mixerProfiles[0].mixer_config.motorstopOnLow = 0;
+    mixerProfiles[0].mixer_config.platformType = PLATFORM_AIRPLANE;
+    mixerBootSnapshotCapture();
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    saveBefore = s_saveCallCount;
+    loadCalls = s_loadCustomServoMixerCalls;
+    stateFlagCalls = s_mixerUpdateStateFlagsCalls;
+
+    outputConfigMarkBootFrozen();
+    s_testArmed = true;
+
+    TEST_ASSERT_EQUAL_INT(-1,
+        runRequest(MSP2_INAV_SET_SERVO_MIXER, servoSetFrame,
+                   sizeof(servoSetFrame), reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1,
+        runRequest(0xF2, servoSetRule, sizeof(servoSetRule), reply,
+                   sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1,
+        runRequest(MSP2_COMMON_SET_MOTOR_MIXER, motorRule, sizeof(motorRule),
+                   reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1,
+        runRequest(MSP2_INAV_SELECT_MIXER_PROFILE, selectProfile1,
+                   sizeof(selectProfile1), reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1,
+        runRequest(MSP2_INAV_SET_MIXER, mixerConfig, sizeof(mixerConfig),
+                   reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1,
+        settingWriteByName("motorstop_on_low", stopOn, 1, reply,
+                           sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1,
+        runRequest(MSP_FC_ADVANCED_CONFIG, advancedMapping,
+                   sizeof(advancedMapping), reply, sizeof(reply)));
+
+    TEST_ASSERT_TRUE(servoMixerGet(0, &readback));
+    TEST_ASSERT_EQUAL_UINT8(0, readback.targetChannel);
+    TEST_ASSERT_TRUE(servoMixerGet(1, &readback));
+    TEST_ASSERT_EQUAL_UINT8(0, readback.targetChannel);
+    TEST_ASSERT_EQUAL_INT32(65536, motorProfile.mixer[0].throttle);
+    TEST_ASSERT_EQUAL_UINT8(0, systemConfig.current_mixer_profile_index);
+    TEST_ASSERT_EQUAL_INT8(0,
+                           mixerProfiles[0].mixer_config.motorDirectionInverted);
+    TEST_ASSERT_EQUAL_UINT8(0,
+                            mixerProfiles[0].mixer_config.motorstopOnLow);
+    TEST_ASSERT_EQUAL_UINT8(PLATFORM_AIRPLANE,
+                            mixerProfiles[0].mixer_config.platformType);
+    TEST_ASSERT_EQUAL_INT(saveBefore, s_saveCallCount);
+    TEST_ASSERT_EQUAL_INT(loadCalls, s_loadCustomServoMixerCalls);
+    TEST_ASSERT_EQUAL_INT(stateFlagCalls, s_mixerUpdateStateFlagsCalls);
+    TEST_ASSERT_TRUE(paramGet("motor_pwm_protocol", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_TRUE(paramGet("motor_pwm_rate", &value));
+    TEST_ASSERT_EQUAL_INT32(16000, value);
+    TEST_ASSERT_TRUE(paramGet("servo_pwm_rate", &value));
+    TEST_ASSERT_EQUAL_INT32(50, value);
+
+    /* Mapping-neutral motor rate change is still accepted while armed. */
+    TEST_ASSERT_EQUAL_INT(0,
+        runRequest(MSP_FC_ADVANCED_CONFIG, advancedNeutral,
+                   sizeof(advancedNeutral), reply, sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("motor_pwm_rate", &value));
+    TEST_ASSERT_EQUAL_INT32(400, value);
+    TEST_ASSERT_TRUE(paramGet("motor_pwm_protocol", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_TRUE(paramGet("servo_pwm_rate", &value));
+    TEST_ASSERT_EQUAL_INT32(50, value);
+
+    s_testArmed = false;
+
+    /* Disarmed writes update the config view only; active stays boot. */
+    TEST_ASSERT_EQUAL_INT(0,
+        runRequest(MSP2_INAV_SET_SERVO_MIXER, servoSetFrame,
+                   sizeof(servoSetFrame), reply, sizeof(reply)));
+    TEST_ASSERT_TRUE(servoMixerGet(0, &readback));
+    TEST_ASSERT_EQUAL_UINT8(5, readback.targetChannel);
+    TEST_ASSERT_EQUAL_UINT8(1, mixerLoadTable());
+    TEST_ASSERT_TRUE(mixerActiveServoRuleGet(0, &readback));
+    TEST_ASSERT_EQUAL_UINT8(0, readback.targetChannel);
+
+    TEST_ASSERT_EQUAL_INT(0,
+        runRequest(0xF2, servoSetRule, sizeof(servoSetRule), reply,
+                   sizeof(reply)));
+    TEST_ASSERT_TRUE(servoMixerGet(1, &readback));
+    TEST_ASSERT_EQUAL_UINT8(6, readback.targetChannel);
+    TEST_ASSERT_EQUAL_UINT8(1, mixerLoadTable());
+
+    TEST_ASSERT_EQUAL_INT(0,
+        runRequest(MSP2_COMMON_SET_MOTOR_MIXER, motorRule, sizeof(motorRule),
+                   reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT32(98304, motorProfile.mixer[0].throttle);
+    TEST_ASSERT_EQUAL_UINT8(1, motorMixerRuleCount());
+    TEST_ASSERT_EQUAL_INT32(65536, s_activeMotorRules[0].throttle);
+
+    TEST_ASSERT_EQUAL_INT(0,
+        runRequest(MSP2_INAV_SELECT_MIXER_PROFILE, selectProfile1,
+                   sizeof(selectProfile1), reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(1, systemConfig.current_mixer_profile_index);
+    TEST_ASSERT_EQUAL_INT(saveBefore + 1, s_saveCallCount);
+    TEST_ASSERT_EQUAL_UINT8(1, mixerLoadTable());
+
+    TEST_ASSERT_EQUAL_INT(0,
+        runRequest(MSP2_INAV_SET_MIXER, mixerConfig, sizeof(mixerConfig),
+                   reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT8(1,
+                           mixerProfiles[1].mixer_config.motorDirectionInverted);
+    TEST_ASSERT_EQUAL_UINT8(1,
+                            mixerProfiles[1].mixer_config.motorstopOnLow);
+    TEST_ASSERT_EQUAL_UINT8(PLATFORM_MULTIROTOR,
+                            mixerProfiles[1].mixer_config.platformType);
+    TEST_ASSERT_TRUE(paramGet("motor_direction_inverted", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+
+    TEST_ASSERT_EQUAL_INT(0,
+        settingWriteByName("motorstop_on_low", stopOff, 1, reply,
+                           sizeof(reply)));
+    TEST_ASSERT_EQUAL_UINT8(0,
+                            mixerProfiles[1].mixer_config.motorstopOnLow);
+    TEST_ASSERT_EQUAL_INT(loadCalls, s_loadCustomServoMixerCalls);
+    TEST_ASSERT_EQUAL_INT(stateFlagCalls, s_mixerUpdateStateFlagsCalls);
+
+    TEST_ASSERT_EQUAL_INT(0,
+        runRequest(MSP_FC_ADVANCED_CONFIG, advancedMapping,
+                   sizeof(advancedMapping), reply, sizeof(reply)));
+    TEST_ASSERT_TRUE(paramGet("motor_pwm_protocol", &value));
+    TEST_ASSERT_EQUAL_INT32(2, value);
+    TEST_ASSERT_TRUE(paramGet("servo_pwm_rate", &value));
+    TEST_ASSERT_EQUAL_INT32(330, value);
+    TEST_ASSERT_EQUAL_UINT8(0, outputModelBootSnapshot()->bootMotorPwmProtocol);
+    TEST_ASSERT_EQUAL_UINT32(50u, outputModelBootSnapshot()->bootServoPwmRateHz);
+
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(2, outputModelBootSnapshot()->bootMotorPwmProtocol);
+    TEST_ASSERT_EQUAL_UINT32(330u, outputModelBootSnapshot()->bootServoPwmRateHz);
+    TEST_ASSERT_EQUAL_UINT8(0, mixerLoadTable());
+    outputConfigTestSetBootFrozen(false);
 }
 
 int main(void)

@@ -11,6 +11,7 @@
 #include "config/feature_map.h"
 #include "config/param.h"
 #include "config/pg.h"
+#include "config/output_config_guard.h"
 #include "config/port_config.h"
 #include "control/control.h"
 #include "control/pid_autotune.h"
@@ -2428,6 +2429,18 @@ static bool pgSettingSetValue(pgSetting_t setting, long long value)
 {
     mixerConfig_t *config = activeMixerConfigMutable();
     batteryProfile_t *battery = activeBatteryProfileMutable();
+    const char *reason = NULL;
+
+    if (setting == PG_SETTING_PLATFORM_TYPE ||
+        setting == PG_SETTING_HAS_FLAPS ||
+        setting == PG_SETTING_MOTORSTOP_ON_LOW ||
+        setting == PG_SETTING_MODEL_PREVIEW_TYPE ||
+        setting == PG_SETTING_MIXER_SWITCH_TRANS_TIMER) {
+        if (!outputConfigRuntimeAllowed(true, outputConfigIsArmed(),
+                                        &reason)) {
+            return false;
+        }
+    }
 
     switch (setting) {
     case PG_SETTING_PLATFORM_TYPE:
@@ -2435,7 +2448,6 @@ static bool pgSettingSetValue(pgSetting_t setting, long long value)
             return false;
         }
         config->platformType = (uint8_t)value;
-        mixerUpdateStateFlags();
         return true;
     case PG_SETTING_HAS_FLAPS:
         if (value < 0 || value > 1) {
@@ -3371,6 +3383,17 @@ static bool cmdMotorMix(int argc, char **argv)
     }
 
     if (argc == 2 && asciiEqualsIgnoreCase(argv[1], "reset")) {
+        const char *reason = NULL;
+
+        if (!outputConfigRuntimeAllowed(true, outputConfigIsArmed(),
+                                        &reason)) {
+            writeStr("### ERROR: ");
+            if (reason != NULL) {
+                writeStr(reason);
+            }
+            writeStr("\r\n");
+            return false;
+        }
         for (uint8_t i = 0; i < MAX_SUPPORTED_MOTORS; i++) {
             motorMixer_t entry;
 
@@ -3501,7 +3524,7 @@ static bool cmdSmix(int argc, char **argv)
     char line[96];
 
     if (argc == 1) {
-        uint8_t count = mixerLoadTable();
+        uint8_t count = servoMixerConfigRuleCount();
 
         for (uint8_t i = 0; i < count; i++) {
             servoMixer_t rule;
@@ -3523,12 +3546,21 @@ static bool cmdSmix(int argc, char **argv)
 
     if (argc == 2 && asciiEqualsIgnoreCase(argv[1], "reset")) {
         servoMixer_t zeroed;
+        const char *reason = NULL;
 
+        if (!outputConfigRuntimeAllowed(true, outputConfigIsArmed(),
+                                        &reason)) {
+            writeStr("### ERROR: ");
+            if (reason != NULL) {
+                writeStr(reason);
+            }
+            writeStr("\r\n");
+            return false;
+        }
         memset(&zeroed, 0, sizeof(zeroed));
         for (uint8_t i = 0; i < MAX_SERVO_RULES; i++) {
             (void)servoMixerSet(i, &zeroed);
         }
-        loadCustomServoMixer();
         return true;
     }
 
@@ -3559,7 +3591,6 @@ static bool cmdSmix(int argc, char **argv)
             rule.rate = (int16_t)rateValue;
             rule.speed = (uint8_t)speedValue;
             if (servoMixerSet((uint8_t)ruleValue, &rule)) {
-                loadCustomServoMixer();
                 return true;
             }
         }
@@ -4378,11 +4409,20 @@ static bool cmdMixerProfile(int argc, char **argv)
     }
     if (argc == 2) {
         long long index;
+        const char *reason = NULL;
 
         if (parseNumeric(argv[1], &index) && index >= 1 &&
             index <= MAX_MIXER_PROFILE_COUNT) {
+            if (!outputConfigRuntimeAllowed(true, outputConfigIsArmed(),
+                                            &reason)) {
+                writeStr("### ERROR: ");
+                if (reason != NULL) {
+                    writeStr(reason);
+                }
+                writeStr("\r\n");
+                return false;
+            }
             systemConfig.current_mixer_profile_index = (uint8_t)(index - 1);
-            loadCustomServoMixer();
             if (!storageSaveForce()) {
                 return false;
             }
@@ -4670,9 +4710,6 @@ static bool cmdSet(int argc, char **argv)
         }
         return false;
     }
-    if (strncmp(p->name, "mix_", 4) == 0) {
-        loadCustomServoMixer();
-    }
     if (strcmp(p->name, "motor_direction_inverted") == 0) {
         mixerConfigParamsStore();
     }
@@ -4947,7 +4984,7 @@ static dumpStep_t dumpNextMmix(int *lines)
     uint8_t count;
 
     if (!s_dumpBlockStarted) {
-        if (s_dumpIsDiff && motorMixerRuleCount() == 0) {
+        if (s_dumpIsDiff && motorMixerConfigRuleCount() == 0) {
             return DUMP_STEP_DONE;
         }
         writeStr("\r\n# Mixer: motor mixer\r\n");
@@ -4965,7 +5002,7 @@ static dumpStep_t dumpNextMmix(int *lines)
         return DUMP_STEP_WROTE;
     }
 
-    count = motorMixerRuleCount();
+    count = motorMixerConfigRuleCount();
     while (s_dumpIndex - 1u < count) {
         uint8_t index = (uint8_t)(s_dumpIndex - 1u);
         motorMixer_t entry;
@@ -5472,7 +5509,7 @@ static dumpStep_t dumpNextSmix(int *lines)
     int n;
 
     if (!s_dumpBlockStarted) {
-        if (s_dumpIsDiff && mixerLoadTable() == 0) {
+        if (s_dumpIsDiff && servoMixerConfigRuleCount() == 0) {
             return DUMP_STEP_DONE;
         }
         writeStr("\r\n# smix\r\n");
@@ -5480,7 +5517,7 @@ static dumpStep_t dumpNextSmix(int *lines)
         *lines += 1;
         return DUMP_STEP_WROTE;
     }
-    if (s_dumpIndex >= mixerLoadTable() ||
+    if (s_dumpIndex >= servoMixerConfigRuleCount() ||
         !servoMixerGet((uint8_t)s_dumpIndex, &rule)) {
         return DUMP_STEP_DONE;
     }
@@ -5964,21 +6001,6 @@ static void resourceAddUartClaim(resourceClaim_t *claim, uint8_t port, bool tx)
 #define TARGET_FEATURE_LED_STRIP_DEFAULT 1
 #endif
 
-static bool resourceParamBool(const char *name, int32_t fallback)
-{
-    int32_t value = fallback;
-
-    return paramGet(name, &value) && value != 0;
-}
-
-static int32_t resourceParamInt(const char *name, int32_t fallback)
-{
-    int32_t value = fallback;
-
-    (void)paramGet(name, &value);
-    return value;
-}
-
 static int resourcePortPin(uint8_t port, bool tx)
 {
     int rxPin = -1;
@@ -6027,6 +6049,8 @@ static int resourcePortPin(uint8_t port, bool tx)
 
 static bool resourceSerialClaim(int pin, uint8_t *portOut, bool *txOut)
 {
+    const serialConfig_t *active = serialConfigActive();
+
     for (uint8_t port = 0u; port < PORT_CONFIG_PORT_COUNT; ++port) {
         int row = serialPortToRow(port);
         uint32_t mask;
@@ -6036,14 +6060,14 @@ static bool resourceSerialClaim(int pin, uint8_t *portOut, bool *txOut)
         int rxPin;
         int txPin;
 
-        if (row < 0) {
+        if (active == NULL || row < 0) {
             continue;
         }
-        mask = serialConfig.portConfigs[row].functionMask;
+        mask = active->portConfigs[row].functionMask;
         if (!portFunctionFromMask(mask, &fn) || fn == PORT_FUNCTION_NONE) {
             continue;
         }
-        provider = portConfigMaskProvider(mask, serialConfig.serialRxProvider);
+        provider = portConfigMaskProvider(mask, active->serialRxProvider);
         if (!portConfigCommMode(mask, provider, &mode, NULL, 0)) {
             continue;
         }
@@ -6065,10 +6089,11 @@ static bool resourceSerialClaim(int pin, uint8_t *portOut, bool *txOut)
 
 static bool resourceAdcChannelForPin(int pin, uint8_t *channelOut)
 {
-    int32_t vbat = resourceParamInt("vbat_adc_channel",
-                                    TARGET_VBAT_ADC_CHANNEL_DEFAULT);
-    int32_t current = resourceParamInt("current_adc_channel",
-                                       TARGET_CURRENT_ADC_CHANNEL_DEFAULT);
+    const outputBootSnapshot_t *snapshot = outputModelBootSnapshot();
+    int32_t vbat = snapshot != NULL ? snapshot->bootAdcVbatChannel
+                                    : TARGET_VBAT_ADC_CHANNEL_DEFAULT;
+    int32_t current = snapshot != NULL ? snapshot->bootAdcCurrentChannel
+                                       : TARGET_CURRENT_ADC_CHANNEL_DEFAULT;
 
     for (uint8_t ch = ADC_CHN_1; ch < ADC_CHN_COUNT; ++ch) {
         int32_t configured = ch == ADC_CHN_1 ? vbat : current;
@@ -6114,9 +6139,8 @@ static void resourceClaimModelPin(int pin, resourceClaim_t *claim)
         return;
     }
 #if defined(TARGET_LED_STRIP_GPIO)
-    if (pin == TARGET_LED_STRIP_GPIO &&
-        resourceParamBool("feature_led_strip",
-                          TARGET_FEATURE_LED_STRIP_DEFAULT)) {
+    if (ledConfigFeatureEnabled() &&
+        pin == (int)ledConfigActiveStripPin()) {
         resourceAddClaim(claim, "LED STRIP", 0, "");
         return;
     }

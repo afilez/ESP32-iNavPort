@@ -7,6 +7,7 @@
 
 #include "unity.h"
 
+#include "config/output_config_guard.h"
 #include "config/param.h"
 #include "config/pg.h"
 #include "config/port_config.h"
@@ -61,6 +62,9 @@ bool gnssSolutionHasCommunication(void)
 
 void setUp(void)
 {
+    outputConfigTestSetBootFrozen(false);
+    paramSetRuntimeGuard(NULL);
+    ledStripDeinit();
     mockWs2812Reset();
     s_gnssHaveFix = false;
     memset(&s_gnssFix, 0, sizeof(s_gnssFix));
@@ -439,6 +443,7 @@ static void test_candidate_model_claims_gy87_strip_pin(void)
     motorMixer_t motor = {65536, 0, 0, 0};
     servoMixer_t rule = {0, INPUT_RC_ROLL, 100, 0, -1};
     ledConfig_t config;
+    int32_t value = 0;
 
     TEST_ASSERT_FALSE(outputModelCandidatePinInTable(TARGET_STATUS_LED_GPIO));
     TEST_ASSERT_TRUE(outputModelCandidatePinInTable(TARGET_LED_STRIP_GPIO));
@@ -462,17 +467,47 @@ static void test_candidate_model_claims_gy87_strip_pin(void)
     TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_EQUAL_UINT8(2u, outputModelPlan()->activeCount);
     TEST_ASSERT_TRUE(outputModelCandidatePinFree(TARGET_LED_STRIP_GPIO));
+    TEST_ASSERT_FALSE(ledConfigFeatureEnabled());
 
+    outputConfigMarkBootFrozen();
     TEST_ASSERT_TRUE(ledConfigSetFeatureEnabled(true));
-    TEST_ASSERT_TRUE(outputModelCandidatePinClaimedBy(
-        TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
-    TEST_ASSERT_TRUE(ledStripReady());
-    TEST_ASSERT_EQUAL_UINT8(2u, outputModelPlan()->activeCount);
-
-    TEST_ASSERT_TRUE(ledConfigSetFeatureEnabled(false));
-    TEST_ASSERT_EQUAL_INT(1, mockWs2812DeinitCalls());
+    TEST_ASSERT_TRUE(paramGet("feature_led_strip", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+    TEST_ASSERT_FALSE(ledConfigFeatureEnabled());
+    TEST_ASSERT_EQUAL_INT(0, mockWs2812InitCalls());
     TEST_ASSERT_FALSE(ledStripReady());
     TEST_ASSERT_TRUE(outputModelCandidatePinFree(TARGET_LED_STRIP_GPIO));
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelPlan()->activeCount);
+
+    outputConfigTestSetBootFrozen(false);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_TRUE(outputModelCandidatePinClaimedBy(
+        TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
+    TEST_ASSERT_TRUE(ledConfigFeatureEnabled());
+    TEST_ASSERT_TRUE(ledConfigApplyStrip());
+    TEST_ASSERT_TRUE(ledStripReady());
+    TEST_ASSERT_EQUAL_INT(1, mockWs2812InitCalls());
+
+    outputConfigMarkBootFrozen();
+    TEST_ASSERT_TRUE(ledConfigSetFeatureEnabled(false));
+    TEST_ASSERT_TRUE(paramGet("feature_led_strip", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_TRUE(ledConfigFeatureEnabled());
+    TEST_ASSERT_TRUE(ledStripReady());
+    TEST_ASSERT_EQUAL_INT(0, mockWs2812DeinitCalls());
+    TEST_ASSERT_TRUE(outputModelCandidatePinClaimedBy(
+        TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
+
+    outputConfigTestSetBootFrozen(false);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_FALSE(outputModelCandidatePinClaimedBy(
+        TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
+    TEST_ASSERT_TRUE(outputModelCandidatePinFree(TARGET_LED_STRIP_GPIO));
+    TEST_ASSERT_FALSE(ledConfigFeatureEnabled());
+    TEST_ASSERT_TRUE(ledConfigApplyStrip());
+    TEST_ASSERT_EQUAL_INT(1, mockWs2812DeinitCalls());
+    TEST_ASSERT_FALSE(ledStripReady());
+    outputConfigTestSetBootFrozen(false);
 }
 
 int main(void)

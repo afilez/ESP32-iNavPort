@@ -26,6 +26,9 @@ typedef struct {
 
 static adcRuntimeChannel_t s_channels[ADC_CHN_COUNT];
 static bool s_initialized;
+static uint8_t s_bootVbatChannel = ADC_CHN_NONE;
+static uint8_t s_bootCurrentChannel = ADC_CHN_NONE;
+static bool s_bootAdcCaptured;
 
 /*
  * One conversion per request, accumulated in a per-channel ring.  The old
@@ -52,6 +55,25 @@ static uint8_t selectedChannel(const char *name)
         return ADC_CHN_NONE;
     }
     return (uint8_t)value;
+}
+
+void adcBootSnapshotCapture(void)
+{
+    s_bootVbatChannel = selectedChannel("vbat_adc_channel");
+    s_bootCurrentChannel = selectedChannel("current_adc_channel");
+    s_bootAdcCaptured = true;
+}
+
+uint8_t adcActiveVbatChannel(void)
+{
+    return s_bootAdcCaptured ? s_bootVbatChannel
+                             : selectedChannel("vbat_adc_channel");
+}
+
+uint8_t adcActiveCurrentChannel(void)
+{
+    return s_bootAdcCaptured ? s_bootCurrentChannel
+                             : selectedChannel("current_adc_channel");
 }
 
 static bool channelOwnedByAdc(uint8_t channel)
@@ -105,8 +127,8 @@ bool adcInit(void)
     adcDeinit();
     s_initialized = true;
 
-    vbatChannel = selectedChannel("vbat_adc_channel");
-    currentChannel = selectedChannel("current_adc_channel");
+    vbatChannel = adcActiveVbatChannel();
+    currentChannel = adcActiveCurrentChannel();
 
     if (!initChannel(vbatChannel)) {
         ok = false;

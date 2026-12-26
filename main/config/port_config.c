@@ -8,9 +8,12 @@
  */
 #include "port_config.h"
 
+#include "config/output_config_guard.h"
 #include "param.h"
 #include "port_config_defaults.h"
+#include "pwm/output_candidate.h"
 #include "pwm/output_slot.h"
+#include "target_config.h"
 
 #ifndef TARGET_FEATURE_LED_STRIP_DEFAULT
 #define TARGET_FEATURE_LED_STRIP_DEFAULT 1
@@ -25,18 +28,23 @@
  * module without the output layer.  Both degrade to "not bound".
  */
 extern bool halI2cIsReady(void) __attribute__((weak));
-extern bool rcOutputReconfigurePwm(void) __attribute__((weak));
 /* Stage D allocator.  Host fixtures that link this module without pin_plan.c
  * keep their old behaviour through the absent weak symbol. */
 extern bool pinPlanRefresh(const serialConfig_t *config)
     __attribute__((weak));
 extern const char *pinPlanLastError(void) __attribute__((weak));
+extern bool ledConfigFeatureEnabled(void) __attribute__((weak));
 
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
 serialConfig_t serialConfig;
+
+static serialConfig_t s_bootSerialConfig;
+static portConfig_t s_bootPortCfg;
+static bool s_bootSerialCaptured;
+static bool s_bootPortCaptured;
 
 /* iNav 7.1.0-RC1 baudRates[] (inav-6.0/src/main/io/serial.c:104-105). */
 static const uint32_t s_baudRates[] = {
@@ -101,6 +109,169 @@ void portConfigSetRuntimeApply(void (*apply)(const serialConfig_t *config))
 {
     s_runtimeApply = apply;
 }
+
+const serialConfig_t *serialConfigActive(void)
+{
+    return s_bootSerialCaptured ? &s_bootSerialConfig : &serialConfig;
+}
+
+const portConfig_t *portConfigActive(void)
+{
+    return s_bootPortCaptured ? &s_bootPortCfg : NULL;
+}
+
+void portConfigBootSnapshotCapture(const portConfig_t *resolved)
+{
+    s_bootSerialConfig = serialConfig;
+    s_bootSerialCaptured = true;
+    if (resolved != NULL) {
+        s_bootPortCfg = *resolved;
+        s_bootPortCaptured = true;
+    } else {
+        portConfig_t view;
+
+        if (portConfigResolve(&view, NULL, 0)) {
+            s_bootPortCfg = view;
+            s_bootPortCaptured = true;
+        }
+    }
+}
+
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+static const outputCandidateDescriptor_t
+    s_serialClaimCandidates[] = TARGET_OUTPUT_CANDIDATES;
+
+typedef struct {
+    uint8_t tx[OUTPUT_CANDIDATE_CAPACITY];
+    uint8_t rx[OUTPUT_CANDIDATE_CAPACITY];
+} serialClaimMask_t;
+
+static int8_t serialCandidateIndexForPin(int pin)
+{
+    for (uint8_t i = 0; i < TARGET_OUTPUT_CANDIDATE_COUNT; ++i) {
+        if (s_serialClaimCandidates[i].pin == pin) {
+            return (int8_t)i;
+        }
+    }
+    return (int8_t)-1;
+}
+
+static void serialClaimMark(serialClaimMask_t *mask, int pin, bool tx)
+{
+    int8_t index;
+
+    if (pin < 0) {
+        return;
+    }
+    index = serialCandidateIndexForPin(pin);
+    if (index < 0 || (uint8_t)index >= OUTPUT_CANDIDATE_CAPACITY) {
+        return;
+    }
+    if (tx) {
+        mask->tx[(uint8_t)index] = 1u;
+    } else {
+        mask->rx[(uint8_t)index] = 1u;
+    }
+}
+
+static void serialPortPins(uint8_t port, int *rxPin, int *txPin)
+{
+    *rxPin = -1;
+    *txPin = -1;
+    switch (port) {
+    case 0u:
+#if defined(TARGET_PORT0_RX)
+        *rxPin = TARGET_PORT0_RX;
+#endif
+#if defined(TARGET_PORT0_TX)
+        *txPin = TARGET_PORT0_TX;
+#endif
+        break;
+    case 1u:
+#if defined(TARGET_PORT1_RX)
+        *rxPin = TARGET_PORT1_RX;
+#endif
+#if defined(TARGET_PORT1_TX)
+        *txPin = TARGET_PORT1_TX;
+#endif
+        break;
+    case 2u:
+#if defined(TARGET_LP_UART) && TARGET_LP_UART
+#if defined(TARGET_LP_UART_RX)
+        *rxPin = TARGET_LP_UART_RX;
+#endif
+#if defined(TARGET_LP_UART_TX) && defined(TARGET_LP_UART_TX_ENABLE) && \
+    TARGET_LP_UART_TX_ENABLE
+        *txPin = TARGET_LP_UART_TX;
+#endif
+#elif defined(TARGET_PORT2_ENABLE) && TARGET_PORT2_ENABLE
+#if defined(TARGET_PORT2_RX)
+        *rxPin = TARGET_PORT2_RX;
+#endif
+#if defined(TARGET_PORT2_TX)
+        *txPin = TARGET_PORT2_TX;
+#endif
+#endif
+        break;
+    default:
+        break;
+    }
+}
+
+static void buildSerialClaimMask(const serialConfig_t *cfg,
+                                 serialClaimMask_t *mask)
+{
+    memset(mask, 0, sizeof(*mask));
+    for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
+        int row = serialPortToRow(port);
+        uint32_t functionMask;
+        portFunction_t fn;
+        portProvider_t provider;
+        serialCommMode_t mode;
+        int rxPin;
+        int txPin;
+
+        if (row < 0) {
+            continue;
+        }
+        functionMask = cfg->portConfigs[row].functionMask;
+        if (!portFunctionFromMask(functionMask, &fn) ||
+            fn == PORT_FUNCTION_NONE) {
+            continue;
+        }
+        provider = portConfigMaskProvider(functionMask, cfg->serialRxProvider);
+        if (!portConfigCommMode(functionMask, provider, &mode, NULL, 0)) {
+            continue;
+        }
+        serialPortPins(port, &rxPin, &txPin);
+        if (mode != SERIAL_COMM_SIMPLEX_TX) {
+            serialClaimMark(mask, rxPin, false);
+        }
+        if (mode != SERIAL_COMM_SIMPLEX_RX) {
+            serialClaimMark(mask, txPin, true);
+        }
+    }
+}
+
+bool serialConfigAffectsOutputMapping(const serialConfig_t *candidate)
+{
+    serialClaimMask_t candidateMask;
+    serialClaimMask_t activeMask;
+
+    if (candidate == NULL) {
+        return true;
+    }
+    buildSerialClaimMask(candidate, &candidateMask);
+    buildSerialClaimMask(serialConfigActive(), &activeMask);
+    return memcmp(&candidateMask, &activeMask, sizeof(candidateMask)) != 0;
+}
+#else
+bool serialConfigAffectsOutputMapping(const serialConfig_t *candidate)
+{
+    (void)candidate;
+    return false;
+}
+#endif
 
 static bool refreshPinPlan(const serialConfig_t *config, char *err,
                            size_t errLen)
@@ -383,7 +554,7 @@ bool portConfigPortHasSbusOutput(uint8_t port)
     int row = serialPortToRow(port);
 
     return row >= 0 &&
-           (serialConfig.portConfigs[row].functionMask &
+           (serialConfigActive()->portConfigs[row].functionMask &
             SERIAL_FUNCTION_SERVO_SERIAL) != 0u;
 }
 
@@ -453,6 +624,8 @@ static bool vcpRowIsFixed(const serialPortConfig_t *row)
 
 void portConfigInit(void)
 {
+    s_bootSerialCaptured = false;
+    s_bootPortCaptured = false;
     static const portFunction_t defaults[PORT_CONFIG_PORT_COUNT] = {
         PORT_CFG_PORT0_FUNCTION,
         PORT_CFG_PORT1_FUNCTION,
@@ -753,28 +926,46 @@ static void syncLegacyMirrors(void)
 static bool commit(const serialConfig_t *candidate, char *err, size_t errLen)
 {
     serialConfig_t next;
+    bool affectsMapping;
+    bool liveApply;
+    const char *reason = NULL;
 
     if (!validateSerialConfig(candidate, err, errLen)) {
         return false;
     }
     next = *candidate;
     next.serialRxProvider = configuredProvider();
+    affectsMapping = serialConfigAffectsOutputMapping(&next);
+    if (!outputConfigRuntimeAllowed(affectsMapping, outputConfigIsArmed(),
+                                    &reason)) {
+        return fail(err, errLen, "%s",
+                    reason != NULL ? reason
+                                   : "Output mapping change rejected");
+    }
     if (!refreshPinPlan(&next, err, errLen)) {
         return false;
     }
     serialConfig = next;
     s_initialized = true;
     syncLegacyMirrors();
-    /* Runtime rebind: the integration callback closes/reopens only the ports
-     * whose function or baud changed.  Boot-time storage load bypasses this;
-     * the caller opens the ports after loading. */
-    if (s_runtimeApply != NULL) {
-        s_runtimeApply(&serialConfig);
-    }
-    /* A committed serial configuration may hand pins back to PWM (or take
-     * them away).  The output layer refuses the remap while armed. */
-    if (rcOutputReconfigurePwm != NULL) {
-        (void)rcOutputReconfigurePwm();
+    liveApply = !affectsMapping || !outputConfigIsBootFrozen();
+    if (liveApply) {
+        if (s_bootSerialCaptured) {
+            s_bootSerialConfig = serialConfig;
+        }
+        if (s_bootPortCaptured) {
+            portConfig_t view;
+
+            if (portConfigResolve(&view, NULL, 0)) {
+                s_bootPortCfg = view;
+            }
+        }
+        /* Runtime rebind: the integration callback closes/reopens only the
+         * ports whose function or baud changed.  Boot-time storage load
+         * bypasses this; the caller opens the ports after loading. */
+        if (s_runtimeApply != NULL) {
+            s_runtimeApply(&serialConfig);
+        }
     }
     return true;
 }
@@ -1292,6 +1483,7 @@ static bool paramBoolOr(const char *name, bool fallback)
 
 void pinResourceCaptureUsage(pinResourceUsage_t *usage)
 {
+    const serialConfig_t *serial = serialConfigActive();
     int32_t beeperPin = 255;
 
     if (usage == NULL) {
@@ -1301,13 +1493,18 @@ void pinResourceCaptureUsage(pinResourceUsage_t *usage)
     for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
         int row = serialPortToRow(port);
 
-        if (row >= 0) {
+        if (row >= 0 && serial != NULL) {
             usage->uartFunctionMask[port] =
-                serialConfig.portConfigs[row].functionMask;
+                serial->portConfigs[row].functionMask;
         }
     }
-    usage->ledStripEnabled = paramBoolOr("feature_led_strip",
-                                         TARGET_FEATURE_LED_STRIP_DEFAULT != 0);
+    if (ledConfigFeatureEnabled != NULL) {
+        usage->ledStripEnabled = ledConfigFeatureEnabled();
+    } else {
+        usage->ledStripEnabled =
+            paramBoolOr("feature_led_strip",
+                        TARGET_FEATURE_LED_STRIP_DEFAULT != 0);
+    }
     usage->statusLedEnabled = paramBoolOr("feature_status_led",
                                           TARGET_FEATURE_STATUS_LED_DEFAULT != 0);
     usage->beeperEnabled = paramBoolOr("feature_beeper", false);

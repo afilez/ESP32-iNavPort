@@ -82,6 +82,8 @@ void ledConfigInit(void);
  */
 uint16_t ledConfigStripLength(void);
 bool ledConfigFeatureEnabled(void);
+int8_t ledConfigActiveStripPin(void);
+void ledConfigBootSnapshotCapture(void);
 bool ledConfigSetFeatureEnabled(bool enabled);
 bool ledConfigVisualBeeper(void);
 bool ledConfigSetVisualBeeper(bool enabled);

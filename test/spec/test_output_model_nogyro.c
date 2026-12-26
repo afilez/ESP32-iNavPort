@@ -385,7 +385,7 @@ static void test_target_channel_mapping_pwm_pins_frequencies_and_reconfigure(voi
     TEST_ASSERT_EQUAL_UINT8(2u, pwmOutputGetPulses(pulses, 16u));
     TEST_ASSERT_EQUAL_UINT16(mixerMotorZeroUs(), pulses[0]);
     TEST_ASSERT_EQUAL_UINT16(1600u, pulses[1]);
-    TEST_ASSERT_TRUE(rcOutputReconfigurePwm());
+    TEST_ASSERT_FALSE(rcOutputReconfigurePwm());
 
     channels = s_rx;
     channels.channel[4].data = 1000u;
@@ -460,6 +460,61 @@ static void test_boot_plan_is_frozen_until_reboot_resolve(void)
     TEST_ASSERT_EQUAL_UINT8(3u, outputModelPlan()->activeCount);
 }
 
+static void test_boot_snapshot_fields_and_repeat_determinism(void)
+{
+    outputCandidatePlan_t firstPlan;
+    outputBootSnapshot_t firstSnapshot;
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("servo_pwm_rate", 50, NULL));
+    TEST_ASSERT_TRUE(paramSet("motor_pwm_protocol", 0, NULL));
+    setMotorRules(1u);
+    setServoRulesSequential(2u, 3u);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    firstPlan = *outputModelPlan();
+    firstSnapshot = *outputModelBootSnapshot();
+    TEST_ASSERT_EQUAL_UINT8(2u, firstSnapshot.bootServoMin);
+    TEST_ASSERT_EQUAL_UINT8(4u, firstSnapshot.bootServoMax);
+    TEST_ASSERT_EQUAL_UINT8(3u, firstSnapshot.bootServoSpan);
+    TEST_ASSERT_EQUAL_UINT8(1u, firstSnapshot.bootMotorCount);
+    TEST_ASSERT_EQUAL_UINT32(50u, firstSnapshot.bootServoPwmRateHz);
+    TEST_ASSERT_EQUAL_UINT8(0u, firstSnapshot.bootMotorPwmProtocol);
+    TEST_ASSERT_EQUAL_UINT8(0u, firstSnapshot.bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(0u, firstSnapshot.bootAdcCurrentChannel);
+    TEST_ASSERT_TRUE(firstSnapshot.bootLedStripEnabled);
+    TEST_ASSERT_EQUAL_INT8(TARGET_LED_STRIP_GPIO, firstSnapshot.bootLedStripPin);
+    TEST_ASSERT_EQUAL_MEMORY(&serialConfig, &firstSnapshot.bootSerialConfig,
+                             sizeof(serialConfig));
+
+    /* Repeating boot resolution with the same config is deterministic. */
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_MEMORY(&firstPlan, outputModelPlan(),
+                             sizeof(firstPlan));
+    TEST_ASSERT_EQUAL_MEMORY(&firstSnapshot, outputModelBootSnapshot(),
+                             sizeof(firstSnapshot));
+
+    /* Config-view writes do not alter the frozen snapshots until reboot. */
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("servo_pwm_rate", 100, NULL));
+    TEST_ASSERT_TRUE(paramSet("motor_pwm_protocol", 2, NULL));
+    TEST_ASSERT_TRUE(paramGet("feature_led_strip", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_EQUAL_MEMORY(&firstPlan, outputModelPlan(),
+                             sizeof(firstPlan));
+    TEST_ASSERT_EQUAL_MEMORY(&firstSnapshot, outputModelBootSnapshot(),
+                             sizeof(firstSnapshot));
+
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_FALSE(outputModelBootSnapshot()->bootLedStripEnabled);
+    TEST_ASSERT_EQUAL_UINT32(100u, outputModelBootSnapshot()->bootServoPwmRateHz);
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootMotorPwmProtocol);
+    TEST_ASSERT_FALSE(outputModelCandidatePinClaimedBy(
+        TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -470,5 +525,6 @@ int main(void)
     RUN_TEST(test_target_channel_mapping_pwm_pins_frequencies_and_reconfigure);
     RUN_TEST(test_motor_missing_flag_blocks_pwm_availability);
     RUN_TEST(test_boot_plan_is_frozen_until_reboot_resolve);
+    RUN_TEST(test_boot_snapshot_fields_and_repeat_determinism);
     return UNITY_END();
 }

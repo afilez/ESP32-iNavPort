@@ -19,6 +19,7 @@
 #include "bridge/ibus_telemetry.h"
 #include "bridge/msp_to_crsf.h"
 #include "cli/console.h"
+#include "config/output_config_guard.h"
 #include "config/param.h"
 #include "config/feature_map.h"
 #include "config/port_config.h"
@@ -1931,6 +1932,7 @@ void fcMain(void)
 #else
     portConfigDefaults(&portCfg);
 #endif
+    portConfigBootSnapshotCapture(&portCfg);
 
     ibusMasterServiceConfigure(
         portFunctionActive(&portCfg, PORT_FUNCTION_IBUS_MASTER));
@@ -2009,15 +2011,15 @@ void fcMain(void)
     failsafeInit();
     failsafeReset();
 #if TARGET_OUTPUT_MODEL_CANDIDATE_S
-    /* Boot output-model capture: must run once before rcOutputInit(). */
+    /* Boot snapshot capture + frozen output plan: must run once before
+     * rcOutputInit(). */
     (void)outputModelBootResolve();
 #endif
     if (!rcOutputInit()) {
-        FC_LOG_ERROR("PWM init failed\n");
-        for (;;) {
-            platformDelayMs(1000U);
-        }
+        FC_LOG_ERROR("PWM init failed; continuing without output writes\n");
     }
+    outputConfigMarkBootFrozen();
+    paramSetRuntimeGuard(outputParamRuntimeGuard);
     if (!controlInit()) {
         FC_LOG_ERROR("Control init failed\n");
     }

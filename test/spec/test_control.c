@@ -2239,6 +2239,7 @@ static void navThrottleToMotorMmix(q15_t throttle, uint16_t *out)
     armManual(&channels);
     fakeRxSetChannel(RC_CHANNEL_THROTTLE, 900);
     TEST_ASSERT_TRUE(motorMixerSet(0, &motor));
+    mixerBootSnapshotCapture();
 
     controlSetMode(OUTPUT_MODE_NAV);
     controlSetNavSetpoint(&nav);

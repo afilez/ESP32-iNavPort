@@ -86,6 +86,12 @@ static inline uint8_t adcChannelHardwareChannel(uint8_t channel)
  */
 bool adcInit(void);
 
+/* Boot/test hook: capture the selected config-view ADC channels into the
+ * immutable active snapshot used by adcInit() and runtime consumers. */
+void adcBootSnapshotCapture(void);
+uint8_t adcActiveVbatChannel(void);
+uint8_t adcActiveCurrentChannel(void);
+
 /* Release the ADC unit and forget the configured channels. */
 void adcDeinit(void);
 

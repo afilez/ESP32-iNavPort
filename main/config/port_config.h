@@ -261,8 +261,9 @@ typedef struct {
     portProvider_t     serialRxProvider;
 } serialConfig_t;
 
-/* Live table, mirroring iNav's PG serialConfig. */
+/* Live config-view table, mirroring iNav's PG serialConfig. */
 extern serialConfig_t serialConfig;
+
 
 typedef struct {
     portFunction_t   function;
@@ -281,6 +282,18 @@ typedef struct {
     uint8_t          serialRxUart;
     bool             serialRxInvert;
 } portConfig_t;
+
+/* Active boot snapshot accessors (fallback to config view before capture). */
+const serialConfig_t *serialConfigActive(void);
+const portConfig_t *portConfigActive(void);
+
+/* Boot/test hook: copy serialConfig and the resolved port view into the
+ * immutable active snapshot.  NULL resolved resolves the current config view. */
+void portConfigBootSnapshotCapture(const portConfig_t *resolved);
+
+/* True when candidate changes the UART TX/RX candidate claim mask relative to
+ * the active boot serial snapshot. */
+bool serialConfigAffectsOutputMapping(const serialConfig_t *candidate);
 
 /* Load TARGET defaults into serialConfig.  Idempotent per boot. */
 void portConfigInit(void);

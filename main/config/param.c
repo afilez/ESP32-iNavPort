@@ -31,6 +31,7 @@ static int s_count;
 static bool s_initialized;
 static uint32_t s_changeCount;
 static uint32_t s_tableGeneration;
+static paramRuntimeGuard_t s_runtimeGuard;
 
 /*
  * Enum value tables, in the iNav lookup-table shape: value N is named by
@@ -905,7 +906,9 @@ bool paramGet(const char *name, int32_t *out)
     return true;
 }
 
-static bool storeParam(const char *name, int32_t in, int32_t *applied)
+static bool storeParamInternal(const char *name, int32_t in,
+                               int32_t *applied, bool runGuard,
+                               const char **reason)
 {
     if (!s_initialized || name == NULL) {
         return false;
@@ -917,6 +920,10 @@ static bool storeParam(const char *name, int32_t in, int32_t *applied)
     }
 
     int32_t v = clampForEntry(&s_table[index], in);
+    if (runGuard && s_runtimeGuard != NULL &&
+        !s_runtimeGuard(name, v, reason)) {
+        return false;
+    }
     storeValue(index, v);
     s_changeCount++;
 
@@ -924,6 +931,11 @@ static bool storeParam(const char *name, int32_t in, int32_t *applied)
         *applied = v;
     }
     return true;
+}
+
+static bool storeParam(const char *name, int32_t in, int32_t *applied)
+{
+    return storeParamInternal(name, in, applied, false, NULL);
 }
 
 bool paramBind(const char *name, void *field)
@@ -954,9 +966,14 @@ bool paramBind(const char *name, void *field)
     return true;
 }
 
+void paramSetRuntimeGuard(paramRuntimeGuard_t guard)
+{
+    s_runtimeGuard = guard;
+}
+
 bool paramSet(const char *name, int32_t in, int32_t *applied)
 {
-    return storeParam(name, in, applied);
+    return storeParamInternal(name, in, applied, true, NULL);
 }
 
 bool paramSetU32Bits(const char *name, uint32_t value)
@@ -991,7 +1008,7 @@ bool paramSetChecked(const char *name, int32_t in, int32_t *applied,
             return false;
         }
     }
-    return paramSet(name, in, applied);
+    return storeParamInternal(name, in, applied, true, reason);
 }
 
 bool paramSetFromStorage(const char *name, int32_t value)

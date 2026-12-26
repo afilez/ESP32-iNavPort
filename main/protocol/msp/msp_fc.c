@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "config/feature_map.h"
+#include "config/output_config_guard.h"
 #include "config/param.h"
 #include "config/param_defaults.h"
 #include "config/param_inav_index.h"
@@ -1504,7 +1505,6 @@ static int handleInavServoMixerSet(const mspPacket_t *request, uint8_t *reply,
     if (!servoMixerSet(ruleIndex, &rule)) {
         return -1;
     }
-    loadCustomServoMixer();
     return 0;
 }
 
@@ -1520,10 +1520,14 @@ static int handleSelectMixerProfile(const mspPacket_t *request, uint8_t *reply,
                                     int replySize)
 {
     uint8_t index;
+    const char *reason = NULL;
 
     (void)reply;
     (void)replySize;
     if (request->dataSize != 1) {
+        return -1;
+    }
+    if (!outputConfigRuntimeAllowed(true, outputConfigIsArmed(), &reason)) {
         return -1;
     }
     index = request->payload[0];
@@ -1531,9 +1535,6 @@ static int handleSelectMixerProfile(const mspPacket_t *request, uint8_t *reply,
         index = 0;
     }
     systemConfig.current_mixer_profile_index = index;
-    mixerUpdateStateFlags();
-    rcModesRebuildActiveBoxes();
-    loadCustomServoMixer();
     return mspFcSaveConfig() ? 0 : -1;
 }
 
@@ -1549,9 +1550,14 @@ static int handleInavMixerConfigSet(const mspPacket_t *request, uint8_t *reply,
     uint8_t index = systemConfig.current_mixer_profile_index;
     mixerConfig_t *config;
 
+    const char *reason = NULL;
+
     (void)reply;
     (void)replySize;
     if (request->dataSize != MSP_FC_INAV_MIXER_SIZE) {
+        return -1;
+    }
+    if (!outputConfigRuntimeAllowed(true, outputConfigIsArmed(), &reason)) {
         return -1;
     }
     if (index >= MAX_MIXER_PROFILE_COUNT) {
@@ -1569,8 +1575,6 @@ static int handleInavMixerConfigSet(const mspPacket_t *request, uint8_t *reply,
     config->platformType = payload[3];
     config->hasFlaps = payload[4];
     config->appliedMixerPreset = readU16(&payload[5]);
-    mixerUpdateStateFlags();
-    rcModesRebuildActiveBoxes();
     (void)paramSet("motor_direction_inverted",
                    config->motorDirectionInverted ? 1 : 0, NULL);
     return 0;
@@ -1601,8 +1605,7 @@ static int handleCommonMotorMixerSet(const mspPacket_t *request, uint8_t *reply,
     mixer.roll = motorMixerFromWire(readU16(&request->payload[3]));
     mixer.pitch = motorMixerFromWire(readU16(&request->payload[5]));
     mixer.yaw = motorMixerFromWire(readU16(&request->payload[7]));
-    motorProfile.mixer[index] = mixer;
-    return 0;
+    return motorMixerSet(index, &mixer) ? 0 : -1;
 }
 
 static void writeBoxNames(uint8_t *reply)
@@ -1921,7 +1924,7 @@ static bool settingTypeIsMspUnavailable(const paramDef_t *def)
 static int32_t s_osdHorizonOffset;
 
 typedef uint32_t (*mspVirtualGetFn)(void);
-typedef void (*mspVirtualSetFn)(uint32_t value);
+typedef bool (*mspVirtualSetFn)(uint32_t value);
 
 typedef struct {
     const char *name;
@@ -1955,9 +1958,10 @@ static uint32_t virtualOsdHorizonOffsetGet(void)
     return (uint32_t)s_osdHorizonOffset;
 }
 
-static void virtualOsdHorizonOffsetSet(uint32_t value)
+static bool virtualOsdHorizonOffsetSet(uint32_t value)
 {
     s_osdHorizonOffset = (int32_t)(int16_t)value;
+    return true;
 }
 
 static uint32_t virtualOsdCrosshairsStyleGet(void)
@@ -1967,13 +1971,14 @@ static uint32_t virtualOsdCrosshairsStyleGet(void)
     return cfg != NULL ? (uint32_t)cfg->crosshairs_style : 0u;
 }
 
-static void virtualOsdCrosshairsStyleSet(uint32_t value)
+static bool virtualOsdCrosshairsStyleSet(uint32_t value)
 {
     osdConfig_t *cfg = osdConfigGet != NULL ? osdConfigGet() : NULL;
 
     if (cfg != NULL) {
         cfg->crosshairs_style = (uint8_t)value;
     }
+    return true;
 }
 
 static uint32_t virtualThrottleIdleGet(void)
@@ -1986,10 +1991,11 @@ static uint32_t virtualThrottleIdleGet(void)
     return bits;
 }
 
-static void virtualThrottleIdleSet(uint32_t bits)
+static bool virtualThrottleIdleSet(uint32_t bits)
 {
     memcpy(&batteryProfiles[currentBatteryProfileIndex()].motor.throttleIdle,
            &bits, sizeof(bits));
+    return true;
 }
 
 static uint32_t virtualThrottleScaleGet(void)
@@ -2002,10 +2008,11 @@ static uint32_t virtualThrottleScaleGet(void)
     return bits;
 }
 
-static void virtualThrottleScaleSet(uint32_t bits)
+static bool virtualThrottleScaleSet(uint32_t bits)
 {
     memcpy(&batteryProfiles[currentBatteryProfileIndex()].motor.throttleScale,
            &bits, sizeof(bits));
+    return true;
 }
 
 static uint32_t virtualMotorstopOnLowGet(void)
@@ -2014,10 +2021,16 @@ static uint32_t virtualMotorstopOnLowGet(void)
         .mixer_config.motorstopOnLow;
 }
 
-static void virtualMotorstopOnLowSet(uint32_t value)
+static bool virtualMotorstopOnLowSet(uint32_t value)
 {
+    const char *reason = NULL;
+
+    if (!outputConfigRuntimeAllowed(true, outputConfigIsArmed(), &reason)) {
+        return false;
+    }
     mixerProfiles[currentMixerProfileIndex()].mixer_config.motorstopOnLow =
         (uint8_t)value;
+    return true;
 }
 
 static const char *const s_motorstopLookupNames[] = { "OFF", "ON" };
@@ -2067,11 +2080,12 @@ static uint32_t virtualSettingValue(const mspVirtualSetting_t *def)
     return def->get != NULL ? def->get() : 0u;
 }
 
-static void virtualSettingSet(mspVirtualSetting_t *def, uint32_t value)
+static bool virtualSettingSet(mspVirtualSetting_t *def, uint32_t value)
 {
     if (def->set != NULL) {
-        def->set(value);
+        return def->set(value);
     }
+    return false;
 }
 
 /*
@@ -2549,7 +2563,9 @@ static int handleSettingWrite(const mspPacket_t *request, uint8_t *reply,
                 (virt->lookupCount == 0 || rawValue >= virt->lookupCount)) {
                 return -1;
             }
-            virtualSettingSet(virt, rawValue);
+            if (!virtualSettingSet(virt, rawValue)) {
+                return -1;
+            }
             return 0;
         }
     }
@@ -3213,14 +3229,26 @@ static void writeAdvancedConfig(uint8_t *reply)
 static int handleAdvancedConfigSet(const mspPacket_t *request, uint8_t *reply,
                                    int replySize)
 {
+    const uint8_t protocol = request->payload[3];
+    const uint16_t motorRate = readU16(&request->payload[4]);
+    const uint16_t servoRate = readU16(&request->payload[6]);
+    const char *reason = NULL;
+
     (void)reply;
     (void)replySize;
     if (request->dataSize != MSP_FC_ADVANCED_CONFIG_SIZE) {
         return -1;
     }
-    if (!setParameterValue("motor_pwm_protocol", request->payload[3]) ||
-        !setParameterValue("motor_pwm_rate", readU16(&request->payload[4])) ||
-        !setParameterValue("servo_pwm_rate", readU16(&request->payload[6]))) {
+    /* Atomic preflight: any armed mapping-affecting field rejects the whole
+     * packet before the first parameter write. */
+    if (!outputParamRuntimeGuard("motor_pwm_protocol", protocol, &reason) ||
+        !outputParamRuntimeGuard("motor_pwm_rate", motorRate, &reason) ||
+        !outputParamRuntimeGuard("servo_pwm_rate", servoRate, &reason)) {
+        return -1;
+    }
+    if (!setParameterValue("motor_pwm_protocol", protocol) ||
+        !setParameterValue("motor_pwm_rate", motorRate) ||
+        !setParameterValue("servo_pwm_rate", servoRate)) {
         return -1;
     }
     return 0;
@@ -4873,7 +4901,6 @@ static int handleSetServoMixRule(const mspPacket_t *request, uint8_t *reply,
     if (!servoMixerSet(index, &rule)) {
         return -1;
     }
-    loadCustomServoMixer();
     return 0;
 }
 

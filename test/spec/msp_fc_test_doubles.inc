@@ -1,3 +1,4 @@
+#include "config/output_config_guard.h"
 #include "nav/safehome.h"
 #include "nav/waypoint.h"
 #include "osd/osd.h"
@@ -217,12 +218,27 @@ uint8_t motorMixerRuleCount(void)
     return count;
 }
 
+bool motorMixerSet(uint8_t index, const motorMixer_t *in)
+{
+    if (index >= MAX_SUPPORTED_MOTORS || in == NULL) {
+        return false;
+    }
+    if (!outputConfigRuntimeAllowed(true, outputConfigIsArmed(), NULL)) {
+        return false;
+    }
+    motorProfile.mixer[index] = *in;
+    return true;
+}
+
 bool servoMixerSet(uint8_t index, const servoMixer_t *rule)
 {
     if (index >= MAX_SERVO_RULES || rule == NULL) {
         return false;
     }
     if (rule->targetChannel >= MAX_SUPPORTED_SERVOS) {
+        return false;
+    }
+    if (!outputConfigRuntimeAllowed(true, outputConfigIsArmed(), NULL)) {
         return false;
     }
     mixerProfiles[systemConfig.current_mixer_profile_index]

@@ -6,7 +6,7 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 
 enable_testing()
 
-add_compile_definitions(USE_AUTOTUNE_FIXED_WING=1)
+add_compile_definitions(USE_AUTOTUNE_FIXED_WING=1 OUTPUT_MODEL_TEST_HOOKS=1)
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
@@ -374,7 +374,9 @@ add_executable(test_mag_cal
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/spec/mocks/stub_control_limits.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_link_libraries(test_mag_cal fixmath_host m)
 target_compile_definitions(test_mag_cal PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_mag_cal COMMAND test_mag_cal)
@@ -415,7 +417,9 @@ add_executable(test_calibration
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_include_directories(test_calibration PRIVATE
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
 target_link_libraries(test_calibration fixmath_host m)
@@ -473,7 +477,9 @@ add_executable(test_runtime_state
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_compile_definitions(test_runtime_state PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_runtime_state fixmath_host m)
 add_test(NAME test_runtime_state COMMAND test_runtime_state)
@@ -516,7 +522,9 @@ add_executable(test_msp_fc
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_include_directories(test_msp_fc PRIVATE
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
 target_link_libraries(test_msp_fc m)
@@ -566,7 +574,9 @@ add_executable(test_rangefinder
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_include_directories(test_rangefinder PRIVATE
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
 target_link_libraries(test_rangefinder m)
@@ -627,7 +637,9 @@ set(CONSOLE_TEST_SOURCES
     spec/fc_log_stub.c
     ${CMAKE_SOURCE_DIR}/../main/fc_log.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+    ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
 )
+
 
 set(TEST_CONSOLE_SOURCES ${CONSOLE_TEST_SOURCES})
 list(REMOVE_ITEM TEST_CONSOLE_SOURCES
@@ -718,7 +730,9 @@ foreach(port_target ${PORT_CONFIG_TARGETS})
         ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
         spec/mocks/mock_msp_serial_platform.c
         ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
     )
+
     target_link_libraries(test_port_config_${port_target} m)
     target_include_directories(test_port_config_${port_target} PRIVATE
         ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
@@ -739,7 +753,9 @@ add_executable(test_serial_config
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_compile_definitions(test_serial_config PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_serial_config COMMAND test_serial_config)
 
@@ -752,7 +768,9 @@ add_executable(test_pin_plan
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_compile_definitions(test_pin_plan PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_pin_plan m)
 add_test(NAME test_pin_plan COMMAND test_pin_plan)
@@ -775,7 +793,9 @@ add_executable(test_nogyro_defaults
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_compile_definitions(test_nogyro_defaults PRIVATE CONFIG_TARGET_FC_C6_NOGYRO=1)
 target_compile_options(test_nogyro_defaults PRIVATE -Wall -Wextra -Werror)
 add_test(NAME test_nogyro_defaults COMMAND test_nogyro_defaults)
@@ -818,7 +838,9 @@ add_executable(test_output_model_nogyro
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_include_directories(test_output_model_nogyro PRIVATE
     ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
 target_compile_definitions(test_output_model_nogyro PRIVATE CONFIG_TARGET_FC_C6_NOGYRO=1)
@@ -853,11 +875,13 @@ add_executable(test_nogyro_arming
     ${CMAKE_SOURCE_DIR}/../main/fc/legacy_config.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_include_directories(test_nogyro_arming PRIVATE
     ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
 target_compile_definitions(test_nogyro_arming PRIVATE
-    CONFIG_TARGET_FC_C6_NOGYRO=1 OUTPUT_MODEL_TEST_HOOKS)
+    CONFIG_TARGET_FC_C6_NOGYRO=1)
 target_compile_options(test_nogyro_arming PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(test_nogyro_arming fixmath_host m)
 add_test(NAME test_nogyro_arming COMMAND test_nogyro_arming)
@@ -894,7 +918,9 @@ add_executable(test_nogyro_led
     ${CMAKE_SOURCE_DIR}/../main/led/status_led.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_include_directories(test_nogyro_led PRIVATE
     ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
 target_compile_definitions(test_nogyro_led PRIVATE CONFIG_TARGET_FC_C6_NOGYRO=1)
@@ -972,7 +998,9 @@ add_executable(test_msp_fc_nogyro
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_include_directories(test_msp_fc_nogyro PRIVATE
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
 target_link_libraries(test_msp_fc_nogyro m)
@@ -1018,7 +1046,9 @@ add_executable(test_msp_fc_s3
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath/fix16_sqrt.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/msp/msp_protocol.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_include_directories(test_msp_fc_s3 PRIVATE
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
 target_link_libraries(test_msp_fc_s3 m)
@@ -1054,7 +1084,9 @@ add_executable(test_nogyro_storage
     ${CMAKE_SOURCE_DIR}/../main/nav/mission.c
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_compile_definitions(test_nogyro_storage PRIVATE CONFIG_TARGET_FC_C6_NOGYRO=1)
 target_compile_options(test_nogyro_storage PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(test_nogyro_storage fixmath_host m)
@@ -1083,7 +1115,9 @@ add_executable(test_output_model_legacy_FC_C6_GY87
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/spec/mocks/stub_control_limits.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_compile_definitions(test_output_model_legacy_FC_C6_GY87 PRIVATE
     CONFIG_TARGET_FC_C6_GY87=1)
 target_compile_options(test_output_model_legacy_FC_C6_GY87 PRIVATE
@@ -1115,7 +1149,9 @@ add_executable(test_output_model_legacy_FC_S3_GY87
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/spec/mocks/stub_control_limits.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_compile_definitions(test_output_model_legacy_FC_S3_GY87 PRIVATE
     CONFIG_TARGET_FC_S3_GY87=1)
 target_compile_options(test_output_model_legacy_FC_S3_GY87 PRIVATE
@@ -1161,7 +1197,9 @@ foreach(candidate_target ${CANDIDATE_TARGETS})
         ${CMAKE_SOURCE_DIR}/../main/led/status_led.c
         ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
         ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
     )
+
     target_include_directories(test_candidate_targets_${candidate_target} PRIVATE
         ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
     target_compile_definitions(test_candidate_targets_${candidate_target} PRIVATE
@@ -1277,7 +1315,9 @@ add_executable(test_features
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
     ${CMAKE_SOURCE_DIR}/../main/beep/feature_config.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_compile_definitions(test_features PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_features COMMAND test_features)
 
@@ -1289,6 +1329,7 @@ add_executable(test_status_led
     ${CMAKE_SOURCE_DIR}/../main/config/param.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
     ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
+    ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
 )
 add_test(NAME test_status_led COMMAND test_status_led)
 
@@ -1319,7 +1360,9 @@ add_executable(test_led_strip
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_compile_options(test_led_strip PRIVATE -Wall -Wextra -Werror)
 target_compile_definitions(test_led_strip PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 target_link_libraries(test_led_strip fixmath_host m -Wl,--wrap=paramGet)
@@ -1406,7 +1449,9 @@ add_executable(test_mixer
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_compile_definitions(test_mixer PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1 OUTPUT_SLOT_TEST_HOOKS)
 target_link_libraries(test_mixer fixmath_host m)
 add_test(NAME test_mixer COMMAND test_mixer)
@@ -1453,7 +1498,9 @@ add_executable(test_servo_autotrim
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_compile_definitions(test_servo_autotrim PRIVATE
     CONFIG_TARGET_FC_C6_GY87=1
     TEST_MODE
@@ -1492,7 +1539,9 @@ add_executable(test_storage
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/spec/mocks/stub_control_limits.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_compile_definitions(test_storage PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_storage COMMAND test_storage)
 
@@ -1532,7 +1581,9 @@ add_executable(test_logic_conditions
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_compile_definitions(test_logic_conditions PRIVATE
     CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
 target_include_directories(test_logic_conditions PRIVATE
@@ -1570,7 +1621,9 @@ set(LINK_GUARD_SOURCES
     ${CMAKE_SOURCE_DIR}/../main/osd/osd_layouts.c
     ${CMAKE_SOURCE_DIR}/../main/math/fixed.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+    ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
 )
+
 add_executable(link_guard_probe EXCLUDE_FROM_ALL
     spec/test_link_guard.c
     ${LINK_GUARD_SOURCES})
@@ -1621,7 +1674,9 @@ add_executable(test_rc_output
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_include_directories(test_rc_output PRIVATE ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
 target_compile_definitions(test_rc_output PRIVATE CONFIG_TARGET_FC_C6_GY87=1 OUTPUT_SLOT_TEST_HOOKS PIN_PLAN_TEST_HOOKS)
 target_link_libraries(test_rc_output fixmath_host m)
@@ -1674,7 +1729,9 @@ add_executable(test_hil_arming
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_include_directories(test_hil_arming PRIVATE
     ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
 target_compile_definitions(test_hil_arming PRIVATE
@@ -1773,7 +1830,9 @@ add_executable(test_control
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_include_directories(test_control PRIVATE ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
 target_compile_definitions(test_control PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE OUTPUT_SLOT_TEST_HOOKS)
 target_link_libraries(test_control fixmath_host m)
@@ -1815,7 +1874,9 @@ add_executable(test_param_cache_gate
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_include_directories(test_param_cache_gate PRIVATE ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
 target_compile_definitions(test_param_cache_gate PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE OUTPUT_SLOT_TEST_HOOKS)
 target_link_libraries(test_param_cache_gate fixmath_host m)
@@ -1854,7 +1915,9 @@ add_executable(test_input_table
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
     ${CMAKE_SOURCE_DIR}/../main/config/port_config.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_include_directories(test_input_table PRIVATE ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub)
 target_compile_definitions(test_input_table PRIVATE CONFIG_TARGET_FC_C6_GY87=1 TEST_MODE)
 target_link_libraries(test_input_table fixmath_host m)
@@ -1897,7 +1960,9 @@ add_executable(test_battery
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_include_directories(test_battery PRIVATE
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
 target_link_libraries(test_battery fixmath_host m)
@@ -1950,7 +2015,9 @@ add_executable(test_adjustments
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_include_directories(test_adjustments PRIVATE
     ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub
     ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
@@ -2447,7 +2514,9 @@ add_library(sil_core STATIC
     ${CMAKE_SOURCE_DIR}/spec/mocks/mock_i2c.c
     ${CMAKE_SOURCE_DIR}/spec/mocks/fake_storage.c
     ${CMAKE_SOURCE_DIR}/spec/mocks/mock_hal_task.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_include_directories(sil_core PRIVATE
     ${SIL_DIR}
     ${CMAKE_SOURCE_DIR}/spec/mocks/esp_idf_stub
@@ -2568,7 +2637,9 @@ add_executable(test_storage_v17
     ${CMAKE_SOURCE_DIR}/../main/fc/input_table.c
     ${CMAKE_SOURCE_DIR}/../main/fc/controlrate_profile.c
     ${CMAKE_SOURCE_DIR}/spec/mocks/stub_control_limits.c
-)
+        ${CMAKE_SOURCE_DIR}/../main/config/output_config_guard.c
+    )
+
 target_compile_definitions(test_storage_v17 PRIVATE CONFIG_TARGET_FC_C6_GY87=1)
 add_test(NAME test_storage_v17 COMMAND test_storage_v17)
 

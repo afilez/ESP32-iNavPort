@@ -13,6 +13,7 @@
 
 #include "attitude/attitude.h"
 #include "config/feature_map.h"
+#include "config/output_config_guard.h"
 #include "config/param.h"
 #include "config/pg.h"
 #include "config/port_config.h"
@@ -218,6 +219,8 @@ static bool armOutputs(void)
 
 void setUp(void)
 {
+    outputConfigTestSetBootFrozen(false);
+    paramSetRuntimeGuard(NULL);
     statusLedDeinit();
     ledStripDeinit();
     pwmOutputDeinit();
@@ -557,6 +560,8 @@ static void test_gy87_exhausted_pool_reports_missing_motor(void)
 
 static void test_gy87_led_strip_claim_and_release(void)
 {
+    int32_t value = -1;
+
     TEST_ASSERT_TRUE(paramSet("feature_led_strip", 0, NULL));
     freeAllRuntimeClaims();
     ledConfigInit();
@@ -572,18 +577,46 @@ static void test_gy87_led_strip_claim_and_release(void)
     TEST_ASSERT_TRUE(mockPwmConfiguredMcpwm(1));
     TEST_ASSERT_EQUAL_INT(TARGET_LED_STRIP_GPIO, mockPwmMcpwmPin(1));
 
+    outputConfigMarkBootFrozen();
     TEST_ASSERT_TRUE(ledConfigSetFeatureEnabled(true));
+    TEST_ASSERT_TRUE(paramGet("feature_led_strip", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+    TEST_ASSERT_FALSE(ledConfigFeatureEnabled());
+    TEST_ASSERT_FALSE(outputModelCandidatePinClaimedBy(
+        TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
+    TEST_ASSERT_TRUE(outputModelCandidatePinActive(TARGET_LED_STRIP_GPIO));
+    TEST_ASSERT_EQUAL_INT(0, mockWs2812InitCalls());
+    TEST_ASSERT_EQUAL_INT(TARGET_LED_STRIP_GPIO, mockPwmMcpwmPin(1));
+
+    outputConfigTestSetBootFrozen(false);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_TRUE(outputModelCandidatePinClaimedBy(
         TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
     TEST_ASSERT_FALSE(outputModelCandidatePinActive(TARGET_LED_STRIP_GPIO));
+    TEST_ASSERT_TRUE(rcOutputInit());
+    TEST_ASSERT_TRUE(ledConfigApplyStrip());
     TEST_ASSERT_EQUAL_INT(1, mockWs2812InitCalls());
     TEST_ASSERT_EQUAL_INT(TARGET_LED_STRIP_GPIO, mockWs2812InitGpio());
     TEST_ASSERT_EQUAL_INT(5, mockPwmMcpwmPin(1));
 
+    outputConfigMarkBootFrozen();
     TEST_ASSERT_TRUE(ledConfigSetFeatureEnabled(false));
-    TEST_ASSERT_EQUAL_INT(1, mockWs2812DeinitCalls());
+    TEST_ASSERT_TRUE(paramGet("feature_led_strip", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_TRUE(ledConfigFeatureEnabled());
+    TEST_ASSERT_TRUE(outputModelCandidatePinClaimedBy(
+        TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
+    TEST_ASSERT_EQUAL_INT(1, mockWs2812InitCalls());
+    TEST_ASSERT_EQUAL_INT(0, mockWs2812DeinitCalls());
+    TEST_ASSERT_EQUAL_INT(5, mockPwmMcpwmPin(1));
+
+    outputConfigTestSetBootFrozen(false);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_TRUE(outputModelCandidatePinFree(TARGET_LED_STRIP_GPIO));
     TEST_ASSERT_TRUE(outputModelCandidatePinActive(TARGET_LED_STRIP_GPIO));
+    TEST_ASSERT_TRUE(rcOutputInit());
+    TEST_ASSERT_TRUE(ledConfigApplyStrip());
+    TEST_ASSERT_EQUAL_INT(1, mockWs2812DeinitCalls());
     TEST_ASSERT_EQUAL_INT(TARGET_LED_STRIP_GPIO, mockPwmMcpwmPin(1));
 }
 
@@ -613,6 +646,105 @@ static void test_gy87_status_led_static_exclusion_and_feature_guard(void)
     TEST_ASSERT_FALSE(statusLedSetFeatureEnabled(true));
     TEST_ASSERT_EQUAL_INT(1, mockGpioLedInitCalls());
     TEST_ASSERT_FALSE(outputModelCandidatePinInTable(TARGET_STATUS_LED_GPIO));
+}
+static void test_gy87_param_guard_frozen_dual_view_and_storage_bypass(void)
+{
+    static const struct {
+        const char *name;
+        int32_t baseline;
+        int32_t value;
+    } mappingParams[] = {
+        { "feature_led_strip", 0, 1 },
+        { "vbat_adc_channel", 0, 1 },
+        { "current_adc_channel", 0, 2 },
+        { "motor_pwm_protocol", 0, 2 },
+        { "servo_pwm_rate", 50, 330 },
+        { "motor_direction_inverted", 0, 1 },
+    };
+    outputBootSnapshot_t baseline;
+    const char *reason = NULL;
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("motor_pwm_protocol", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("servo_pwm_rate", 50, NULL));
+    TEST_ASSERT_TRUE(paramSet("motor_direction_inverted", 0, NULL));
+    freeAllRuntimeClaims();
+    ledConfigInit();
+    ledConfigSetStripPin(TARGET_LED_STRIP_GPIO);
+    setMotorRules(1u);
+    setServoRulesSequential(0u, 1u);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    baseline = *outputModelBootSnapshot();
+
+    outputConfigMarkBootFrozen();
+    paramSetRuntimeGuard(outputParamRuntimeGuard);
+    TEST_ASSERT_TRUE(rcOutputInit());
+    TEST_ASSERT_TRUE(armOutputs());
+
+    for (size_t i = 0;
+         i < sizeof(mappingParams) / sizeof(mappingParams[0]); ++i) {
+        reason = NULL;
+        TEST_ASSERT_FALSE(paramSetChecked(mappingParams[i].name,
+                                          mappingParams[i].value,
+                                          &applied, &reason));
+        TEST_ASSERT_EQUAL_STRING(
+            "Output mapping changes require disarmed configuration and reboot",
+            reason);
+        TEST_ASSERT_TRUE(paramGet(mappingParams[i].name, &value));
+        TEST_ASSERT_EQUAL_INT32(mappingParams[i].baseline, value);
+    }
+    TEST_ASSERT_EQUAL_MEMORY(&baseline, outputModelBootSnapshot(),
+                             sizeof(baseline));
+    TEST_ASSERT_EQUAL_MEMORY(&baseline.bootPlan, outputModelPlan(),
+                             sizeof(baseline.bootPlan));
+
+    /* Storage restore bypasses the runtime guard even while armed. */
+    for (size_t i = 0;
+         i < sizeof(mappingParams) / sizeof(mappingParams[0]); ++i) {
+        TEST_ASSERT_TRUE(paramSetFromStorage(mappingParams[i].name,
+                                             mappingParams[i].value));
+        TEST_ASSERT_TRUE(paramGet(mappingParams[i].name, &value));
+        TEST_ASSERT_EQUAL_INT32(mappingParams[i].value, value);
+        TEST_ASSERT_TRUE(paramSetFromStorage(mappingParams[i].name,
+                                             mappingParams[i].baseline));
+    }
+    TEST_ASSERT_EQUAL_MEMORY(&baseline, outputModelBootSnapshot(),
+                             sizeof(baseline));
+
+    rcOutputForceDisarm();
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    for (size_t i = 0;
+         i < sizeof(mappingParams) / sizeof(mappingParams[0]); ++i) {
+        TEST_ASSERT_TRUE(paramSet(mappingParams[i].name,
+                                  mappingParams[i].value, &applied));
+        TEST_ASSERT_TRUE(paramGet(mappingParams[i].name, &value));
+        TEST_ASSERT_EQUAL_INT32(mappingParams[i].value, value);
+    }
+    mixerConfigParamsStore();
+    TEST_ASSERT_EQUAL_INT8(1,
+                           mixerProfiles[0].mixer_config.motorDirectionInverted);
+    TEST_ASSERT_EQUAL_MEMORY(&baseline, outputModelBootSnapshot(),
+                             sizeof(baseline));
+    TEST_ASSERT_EQUAL_MEMORY(&baseline.bootPlan, outputModelPlan(),
+                             sizeof(baseline.bootPlan));
+
+    /* Reboot rebuilds the active snapshot from the config view. */
+    outputConfigTestSetBootFrozen(false);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_TRUE(outputModelBootSnapshot()->bootLedStripEnabled);
+    TEST_ASSERT_EQUAL_UINT8(1u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootMotorPwmProtocol);
+    TEST_ASSERT_EQUAL_UINT32(330u, outputModelBootSnapshot()->bootServoPwmRateHz);
+    TEST_ASSERT_TRUE(outputModelBootSnapshot()->bootMotorDirectionInverted);
+    TEST_ASSERT_TRUE(outputModelCandidatePinClaimedBy(
+        TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
+    paramSetRuntimeGuard(NULL);
+    outputConfigTestSetBootFrozen(false);
 }
 #else
 static void test_s3_runtime_declaration_toggle_matrix(void)
@@ -751,6 +883,7 @@ static void test_s3_led_strip_non_candidate_no_candidate_rollback(void)
     setMotorRules(1u);
     setServoRulesSequential(0u, 6u);
     TEST_ASSERT_TRUE(outputModelBootResolve());
+    outputConfigMarkBootFrozen();
     before = *outputModelPlan();
     TEST_ASSERT_EQUAL_UINT8(7u, before.activeCount);
     TEST_ASSERT_FALSE(outputModelCandidatePinClaimedBy(
@@ -771,6 +904,7 @@ static void test_s3_led_strip_non_candidate_no_candidate_rollback(void)
     TEST_ASSERT_TRUE(paramGet("feature_led_strip", &value));
     TEST_ASSERT_EQUAL_INT32(0, value);
     TEST_ASSERT_EQUAL_MEMORY(&before, outputModelPlan(), sizeof(before));
+    outputConfigTestSetBootFrozen(false);
 }
 
 static void test_s3_no_status_led_feature_is_safe(void)
@@ -793,6 +927,7 @@ int main(void)
     RUN_TEST(test_gy87_exhausted_pool_reports_missing_motor);
     RUN_TEST(test_gy87_led_strip_claim_and_release);
     RUN_TEST(test_gy87_status_led_static_exclusion_and_feature_guard);
+    RUN_TEST(test_gy87_param_guard_frozen_dual_view_and_storage_bypass);
 #else
     RUN_TEST(test_s3_runtime_declaration_toggle_matrix);
     RUN_TEST(test_s3_seven_candidate_capacity_and_frequency);

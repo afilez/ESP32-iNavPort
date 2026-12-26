@@ -314,11 +314,49 @@ static void test_candidate_invalid_arguments_unchanged(void)
     assertExpected();
 }
 
+static void test_pending_config_not_shown_until_reboot(void)
+{
+    char err[96] = "";
+    serialConfig_t serial;
+
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    outputConfigMarkBootFrozen();
+    paramSetRuntimeGuard(outputParamRuntimeGuard);
+
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_GPS, NULL, err,
+                                         sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&serial));
+    TEST_ASSERT_EQUAL_UINT32(SERIAL_FUNCTION_GPS,
+                             serial.portConfigs[serialPortToRow(1u)]
+                                 .functionMask);
+    TEST_ASSERT_EQUAL_UINT32(0u,
+        serialConfigActive()->portConfigs[serialPortToRow(1u)].functionMask);
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    runResourcePinCommand(8, "A08: FREE \r\n");
+    runResourcePinCommand(0, "A00: FREE \r\n");
+    runResourcePinCommand(6, "A06: FREE \r\n");
+    runResourceCommand("resource output\r\n", "OUT:\r\n");
+
+    outputConfigTestSetBootFrozen(false);
+    paramSetRuntimeGuard(NULL);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    fcConsoleStubClearCapture();
+    runResourcePinCommand(8, "A08: LED STRIP \r\n");
+    runResourcePinCommand(0, "A00: ADC1 IN\r\n");
+    runResourcePinCommand(6, "A06: SERIAL2 UART TX\r\n");
+    runResourcePinCommand(7, "A07: SERIAL2 UART RX\r\n");
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_default_resource_static_and_runtime_only);
     RUN_TEST(test_n5_report_matches_candidate_plan);
     RUN_TEST(test_candidate_invalid_arguments_unchanged);
+    RUN_TEST(test_pending_config_not_shown_until_reboot);
     return UNITY_END();
 }

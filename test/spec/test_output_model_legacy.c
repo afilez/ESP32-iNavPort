@@ -10,6 +10,9 @@
 #error "GY87 output-model test must not inherit FC_C6_NOGYRO"
 #endif
 
+#include "config/param.h"
+#include "config/pg.h"
+#include "config/port_config.h"
 #include "pwm/output_candidate.h"
 #include "pwm/output_model.h"
 #include "pwm/output_slot.h"
@@ -142,10 +145,35 @@ static void test_candidate_table_exact_order_caps_and_membership(void)
     TEST_ASSERT_FALSE(outputModelCandidatePinInTable(-1));
 }
 
+static void test_boot_snapshot_deterministic_on_both_targets(void)
+{
+    outputCandidatePlan_t firstPlan;
+    outputBootSnapshot_t firstSnapshot;
+
+    TEST_ASSERT_TRUE(paramInit());
+    pgResetAll();
+    portConfigInit();
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    firstPlan = *outputModelPlan();
+    firstSnapshot = *outputModelBootSnapshot();
+    TEST_ASSERT_EQUAL_UINT32(50u, firstSnapshot.bootServoPwmRateHz);
+    TEST_ASSERT_EQUAL_UINT8(0u, firstSnapshot.bootMotorPwmProtocol);
+    TEST_ASSERT_EQUAL_UINT8(0u, firstSnapshot.bootMotorCount);
+    TEST_ASSERT_EQUAL_UINT8(0u, firstSnapshot.bootServoSpan);
+    TEST_ASSERT_EQUAL_MEMORY(&serialConfig, &firstSnapshot.bootSerialConfig,
+                             sizeof(serialConfig));
+
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_MEMORY(&firstPlan, outputModelPlan(), sizeof(firstPlan));
+    TEST_ASSERT_EQUAL_MEMORY(&firstSnapshot, outputModelBootSnapshot(),
+                             sizeof(firstSnapshot));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_candidate_model_enabled_and_legacy_data_frozen);
     RUN_TEST(test_candidate_table_exact_order_caps_and_membership);
+    RUN_TEST(test_boot_snapshot_deterministic_on_both_targets);
     return UNITY_END();
 }
