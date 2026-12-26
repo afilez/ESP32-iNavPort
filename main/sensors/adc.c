@@ -9,9 +9,11 @@
  */
 #include "sensors/adc.h"
 
+#include "config/feature_map.h"
 #include "config/param.h"
 #include "config/pin_plan.h"
 #include "hal_adc.h"
+#include "sensors/battery.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -57,23 +59,41 @@ static uint8_t selectedChannel(const char *name)
     return (uint8_t)value;
 }
 
+static uint8_t effectiveChannel(const char *channelParam, bool vbat)
+{
+    int32_t featureMask = 0;
+    int32_t meterType = 0;
+
+    if (paramGet == NULL ||
+        !paramGet("feature_mask", &featureMask) ||
+        !paramGet(vbat ? "vbat_meter_type" : "current_meter_type",
+                  &meterType)) {
+        return ADC_CHN_NONE;
+    }
+    if (vbat ? !adcVbatMeterUsesAdc((uint32_t)featureMask, meterType)
+             : !adcCurrentMeterUsesAdc((uint32_t)featureMask, meterType)) {
+        return ADC_CHN_NONE;
+    }
+    return selectedChannel(channelParam);
+}
+
 void adcBootSnapshotCapture(void)
 {
-    s_bootVbatChannel = selectedChannel("vbat_adc_channel");
-    s_bootCurrentChannel = selectedChannel("current_adc_channel");
+    s_bootVbatChannel = effectiveChannel("vbat_adc_channel", true);
+    s_bootCurrentChannel = effectiveChannel("current_adc_channel", false);
     s_bootAdcCaptured = true;
 }
 
 uint8_t adcActiveVbatChannel(void)
 {
     return s_bootAdcCaptured ? s_bootVbatChannel
-                             : selectedChannel("vbat_adc_channel");
+                             : effectiveChannel("vbat_adc_channel", true);
 }
 
 uint8_t adcActiveCurrentChannel(void)
 {
     return s_bootAdcCaptured ? s_bootCurrentChannel
-                             : selectedChannel("current_adc_channel");
+                             : effectiveChannel("current_adc_channel", false);
 }
 
 static bool channelOwnedByAdc(uint8_t channel)

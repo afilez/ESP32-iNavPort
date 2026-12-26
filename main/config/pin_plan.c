@@ -7,8 +7,10 @@
  */
 #include "pin_plan.h"
 
+#include "config/feature_map.h"
 #include "param.h"
 #include "pwm/output_slot.h"
+#include "sensors/battery.h"
 #include "target_config.h"
 
 #ifndef TARGET_FEATURE_LED_STRIP_DEFAULT
@@ -416,34 +418,50 @@ static bool addUartRequests(pinPlanRequest_t *requests, size_t maxRequests,
 static bool addAdcRequests(pinPlanRequest_t *requests, size_t maxRequests,
                            size_t *count, char *err, size_t errLen)
 {
-    static const char *const channelParams[] = {
-        "vbat_adc_channel",
-        "current_adc_channel",
+    static const struct {
+        const char *channelParam;
+        const char *meterParam;
+        bool vbat;
+    } rows[] = {
+        { "vbat_adc_channel", "vbat_meter_type", true },
+        { "current_adc_channel", "current_meter_type", false },
     };
+    int32_t featureMask = 0;
 
-    if (paramGet == NULL) {
+    if (paramGet == NULL || !paramGet("feature_mask", &featureMask)) {
         return true;
     }
 
-    for (size_t i = 0; i < sizeof(channelParams) / sizeof(channelParams[0]);
-         ++i) {
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
         int32_t value = ADC_CHN_NONE;
+        int32_t meterType = 0;
         int pin;
+        bool active;
 
-        if (!paramGet(channelParams[i], &value) ||
+        if (!paramGet(rows[i].meterParam, &meterType)) {
+            continue;
+        }
+        active = rows[i].vbat
+                     ? adcVbatMeterUsesAdc((uint32_t)featureMask, meterType)
+                     : adcCurrentMeterUsesAdc((uint32_t)featureMask,
+                                              meterType);
+        if (!active) {
+            continue;
+        }
+        if (!paramGet(rows[i].channelParam, &value) ||
             value <= ADC_CHN_NONE) {
             continue;
         }
         if (value > ADC_CHN_MAX) {
             return fail(err, errLen,
                         "Invalid ADC channel %ld for %s", (long)value,
-                        channelParams[i]);
+                        rows[i].channelParam);
         }
         pin = adcChannelPin((uint8_t)value);
         if (pin < 0) {
             return fail(err, errLen,
                         "ADC channel %ld for %s has no pin on this board",
-                        (long)value, channelParams[i]);
+                        (long)value, rows[i].channelParam);
         }
         if (!addRequest(requests, maxRequests, count, pin, PIN_OWNER_ADC,
                         (uint8_t)value, PIN_PRIORITY_ADC, false, false, err,

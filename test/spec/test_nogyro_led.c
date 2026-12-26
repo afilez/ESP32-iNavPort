@@ -148,6 +148,11 @@ static void configureTightClaims(void)
     char err[96] = "";
 
     TEST_ASSERT_TRUE(paramSet("feature_status_led", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(paramSetU32Bits(
+        "feature_mask", (uint32_t)(featureMask() | FEATURE_VBAT |
+                                   FEATURE_CURRENT_METER)));
     TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
     TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
     portConfigInit();

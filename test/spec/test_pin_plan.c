@@ -7,10 +7,12 @@
  */
 #include "unity.h"
 
+#include "config/feature_map.h"
 #include "param.h"
 #include "pin_plan.h"
 #include "port_config.h"
 #include "pwm/output_slot.h"
+#include "sensors/battery.h"
 #include "target_config.h"
 
 #include <string.h>
@@ -437,6 +439,38 @@ static int8_t slotForPin(const pinPlan_t *plan, int pin)
     return -1;
 }
 
+static void setFeatureMaskBits(uint32_t bits)
+{
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(paramGet("feature_mask", &value));
+    TEST_ASSERT_TRUE(paramSetU32Bits("feature_mask",
+                                     (uint32_t)value | bits));
+}
+
+static void clearFeatureMaskBits(uint32_t bits)
+{
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(paramGet("feature_mask", &value));
+    TEST_ASSERT_TRUE(paramSetU32Bits("feature_mask",
+                                     (uint32_t)value & ~bits));
+}
+
+static void configureActualBoardSerial(serialConfig_t *cfg)
+{
+    char err[160] = "";
+
+    TEST_ASSERT_TRUE(paramSet("serialrx_provider", PORT_PROVIDER_SBUS, NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(0u, SERIAL_FUNCTION_TELEMETRY_IBUS,
+                                         NULL, err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_RX_SERIAL, NULL,
+                                         err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigApplyPort(2u, SERIAL_FUNCTION_ESCSERIAL, NULL,
+                                         err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(cfg));
+}
+
 static void test_target_output_slots_are_nine_candidates(void)
 {
 #if defined(TARGET_OUTPUT_SLOT_COUNT)
@@ -661,6 +695,134 @@ static void test_middle_slot_hole_preserves_later_slots(void)
     TEST_ASSERT_EQUAL_STRING("", err);
 }
 
+static void test_adc_requests_follow_meter_and_feature_gating(void)
+{
+#if defined(ADC_CHANNEL_1_PIN) && defined(ADC_CHANNEL_2_PIN)
+    serialConfig_t cfg;
+    const pinPlan_t *plan;
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
+
+    TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+    plan = pinPlanGet();
+    TEST_ASSERT_EQUAL_INT8(ADC_CHANNEL_1_PIN, pinPlanAdcPin(ADC_CHN_1));
+    TEST_ASSERT_EQUAL_INT8(ADC_CHANNEL_2_PIN, pinPlanAdcPin(ADC_CHN_2));
+    TEST_ASSERT_EQUAL_UINT8(5u, acceptedPwmSlots(plan));
+
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_ESC, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", CURRENT_SENSOR_ESC, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", ADC_CHN_1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", ADC_CHN_2, NULL));
+    TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+    plan = pinPlanGet();
+    TEST_ASSERT_TRUE(plan->valid);
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanAdcPin(ADC_CHN_1));
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanAdcPin(ADC_CHN_2));
+    TEST_ASSERT_NOT_EQUAL_INT(PIN_OWNER_ADC, plan->owner[ADC_CHANNEL_1_PIN]);
+    TEST_ASSERT_NOT_EQUAL_INT(PIN_OWNER_ADC, plan->owner[ADC_CHANNEL_2_PIN]);
+    TEST_ASSERT_EQUAL_UINT8(7u, acceptedPwmSlots(plan));
+    TEST_ASSERT_EQUAL_INT(ADC_CHANNEL_1_PIN,
+                          pinPlanPwmSlotPin((uint8_t)slotForPin(
+                              plan, ADC_CHANNEL_1_PIN)));
+    TEST_ASSERT_EQUAL_INT(ADC_CHANNEL_2_PIN,
+                          pinPlanPwmSlotPin((uint8_t)slotForPin(
+                              plan, ADC_CHANNEL_2_PIN)));
+
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_ADC, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", CURRENT_SENSOR_ADC, NULL));
+    clearFeatureMaskBits(FEATURE_VBAT | FEATURE_CURRENT_METER);
+    TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+    plan = pinPlanGet();
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanAdcPin(ADC_CHN_1));
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanAdcPin(ADC_CHN_2));
+    TEST_ASSERT_EQUAL_UINT8(7u, acceptedPwmSlots(plan));
+
+    setFeatureMaskBits(FEATURE_VBAT);
+    TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+    plan = pinPlanGet();
+    TEST_ASSERT_EQUAL_INT8(ADC_CHANNEL_1_PIN, pinPlanAdcPin(ADC_CHN_1));
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanAdcPin(ADC_CHN_2));
+    TEST_ASSERT_EQUAL_UINT8(6u, acceptedPwmSlots(plan));
+
+    setFeatureMaskBits(FEATURE_CURRENT_METER);
+    TEST_ASSERT_TRUE(paramSet("current_meter_type",
+                              CURRENT_SENSOR_HALL_ADC, NULL));
+    TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+    plan = pinPlanGet();
+    TEST_ASSERT_EQUAL_INT8(ADC_CHANNEL_1_PIN, pinPlanAdcPin(ADC_CHN_1));
+    TEST_ASSERT_EQUAL_INT8(ADC_CHANNEL_2_PIN, pinPlanAdcPin(ADC_CHN_2));
+    TEST_ASSERT_EQUAL_UINT8(5u, acceptedPwmSlots(plan));
+
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", CURRENT_SENSOR_ESC, NULL));
+    TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+    plan = pinPlanGet();
+    TEST_ASSERT_EQUAL_INT8(ADC_CHANNEL_1_PIN, pinPlanAdcPin(ADC_CHN_1));
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanAdcPin(ADC_CHN_2));
+    TEST_ASSERT_EQUAL_UINT8(6u, acceptedPwmSlots(plan));
+
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", CURRENT_SENSOR_NONE, NULL));
+    TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+    plan = pinPlanGet();
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanAdcPin(ADC_CHN_2));
+    TEST_ASSERT_EQUAL_UINT8(6u, acceptedPwmSlots(plan));
+
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_NONE, NULL));
+    TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+    plan = pinPlanGet();
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanAdcPin(ADC_CHN_1));
+    TEST_ASSERT_EQUAL_UINT8(7u, acceptedPwmSlots(plan));
+
+    setFeatureMaskBits(FEATURE_VBAT | FEATURE_CURRENT_METER);
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_ESC, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", CURRENT_SENSOR_ADC, NULL));
+    TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+    plan = pinPlanGet();
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanAdcPin(ADC_CHN_1));
+    TEST_ASSERT_EQUAL_INT8(ADC_CHANNEL_2_PIN, pinPlanAdcPin(ADC_CHN_2));
+    TEST_ASSERT_EQUAL_UINT8(6u, acceptedPwmSlots(plan));
+#else
+    TEST_IGNORE_MESSAGE("target has no ADC channel mapping");
+#endif
+}
+
+static void test_actual_board_config_plan_frees_gpio0_1_for_esc_meters(void)
+{
+#if defined(ADC_CHANNEL_1_PIN) && defined(ADC_CHANNEL_2_PIN) && \
+    defined(TARGET_PORT1_RX)
+    serialConfig_t cfg;
+    const pinPlan_t *plan;
+
+    s_requiredMotor = 1;
+    s_requiredServo = 7;
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_ESC, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", CURRENT_SENSOR_ESC, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", ADC_CHN_1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", ADC_CHN_2, NULL));
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
+    configureActualBoardSerial(&cfg);
+
+    TEST_ASSERT_TRUE(pinPlanRefresh(&cfg));
+    plan = pinPlanGet();
+    TEST_ASSERT_TRUE(plan->valid);
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanAdcPin(ADC_CHN_1));
+    TEST_ASSERT_EQUAL_INT8(-1, pinPlanAdcPin(ADC_CHN_2));
+    TEST_ASSERT_NOT_EQUAL_INT(PIN_OWNER_ADC, plan->owner[ADC_CHANNEL_1_PIN]);
+    TEST_ASSERT_NOT_EQUAL_INT(PIN_OWNER_ADC, plan->owner[ADC_CHANNEL_2_PIN]);
+    TEST_ASSERT_EQUAL_UINT8(8u, acceptedPwmSlots(plan));
+    TEST_ASSERT_EQUAL_INT(ADC_CHANNEL_1_PIN,
+                          pinPlanPwmSlotPin((uint8_t)slotForPin(
+                              plan, ADC_CHANNEL_1_PIN)));
+    TEST_ASSERT_EQUAL_INT(ADC_CHANNEL_2_PIN,
+                          pinPlanPwmSlotPin((uint8_t)slotForPin(
+                              plan, ADC_CHANNEL_2_PIN)));
+    TEST_ASSERT_EQUAL_INT(-1,
+                          pinPlanPwmSlotPin((uint8_t)slotForPin(plan, 7)));
+    TEST_ASSERT_EQUAL_INT(PIN_OWNER_UART_RX, plan->owner[7]);
+#else
+    TEST_IGNORE_MESSAGE("target has no ADC/port mapping");
+#endif
+}
+
 static void test_refresh_keeps_previous_plan_on_failure(void)
 {
     serialConfig_t good;
@@ -712,6 +874,8 @@ int main(void)
     RUN_TEST(test_port_config_commit_rejects_plan_failure);
     RUN_TEST(test_same_owner_and_index_is_idempotent);
     RUN_TEST(test_middle_slot_hole_preserves_later_slots);
+    RUN_TEST(test_adc_requests_follow_meter_and_feature_gating);
+    RUN_TEST(test_actual_board_config_plan_frees_gpio0_1_for_esc_meters);
     RUN_TEST(test_refresh_keeps_previous_plan_on_failure);
     return UNITY_END();
 }

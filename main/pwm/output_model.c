@@ -5,12 +5,14 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "config/feature_map.h"
 #include "config/output_config_guard.h"
 #include "config/param.h"
 #include "config/port_config.h"
 #include "control/mixer.h"
 #include "pwm/output_candidate.h"
 #include "sensors/adc.h"
+#include "sensors/battery.h"
 
 #ifndef TARGET_FEATURE_LED_STRIP_DEFAULT
 #define TARGET_FEATURE_LED_STRIP_DEFAULT 1
@@ -20,6 +22,15 @@
 #endif
 #ifndef TARGET_CURRENT_ADC_CHANNEL_DEFAULT
 #define TARGET_CURRENT_ADC_CHANNEL_DEFAULT 0
+#endif
+#ifndef TARGET_VBAT_METER_TYPE_DEFAULT
+#define TARGET_VBAT_METER_TYPE_DEFAULT 0
+#endif
+#ifndef TARGET_CURRENT_METER_TYPE_DEFAULT
+#define TARGET_CURRENT_METER_TYPE_DEFAULT 0
+#endif
+#ifndef TARGET_FEATURE_MASK_DEFAULT
+#define TARGET_FEATURE_MASK_DEFAULT FEATURE_LOCAL_DEFAULT
 #endif
 #if !defined(TARGET_MOTOR_PWM_HZ)
 #error "TARGET_MOTOR_PWM_HZ must be defined by the TARGET header"
@@ -312,6 +323,21 @@ static uint8_t adcByteChannel(int32_t value)
     return (uint8_t)value;
 }
 
+static uint32_t configFeatureMask(void)
+{
+    return (uint32_t)paramIntOr("feature_mask",
+                                (int32_t)TARGET_FEATURE_MASK_DEFAULT);
+}
+
+static uint8_t effectiveAdcChannel(int32_t configured, int32_t meterType,
+                                   uint32_t featureMask, bool vbat)
+{
+    bool active = vbat ? adcVbatMeterUsesAdc(featureMask, meterType)
+                       : adcCurrentMeterUsesAdc(featureMask, meterType);
+
+    return active ? adcByteChannel(configured) : 0u;
+}
+
 static void captureBootSnapshot(void)
 {
     int32_t servoHz;
@@ -358,16 +384,20 @@ static void captureBootSnapshot(void)
     if (adcActiveVbatChannel != NULL) {
         s_bootSnapshot.bootAdcVbatChannel = adcActiveVbatChannel();
     } else {
-        s_bootSnapshot.bootAdcVbatChannel =
-            adcByteChannel(paramIntOr("vbat_adc_channel",
-                                      TARGET_VBAT_ADC_CHANNEL_DEFAULT));
+        s_bootSnapshot.bootAdcVbatChannel = effectiveAdcChannel(
+            paramIntOr("vbat_adc_channel", TARGET_VBAT_ADC_CHANNEL_DEFAULT),
+            paramIntOr("vbat_meter_type", TARGET_VBAT_METER_TYPE_DEFAULT),
+            configFeatureMask(), true);
     }
     if (adcActiveCurrentChannel != NULL) {
         s_bootSnapshot.bootAdcCurrentChannel = adcActiveCurrentChannel();
     } else {
-        s_bootSnapshot.bootAdcCurrentChannel =
-            adcByteChannel(paramIntOr("current_adc_channel",
-                                      TARGET_CURRENT_ADC_CHANNEL_DEFAULT));
+        s_bootSnapshot.bootAdcCurrentChannel = effectiveAdcChannel(
+            paramIntOr("current_adc_channel",
+                       TARGET_CURRENT_ADC_CHANNEL_DEFAULT),
+            paramIntOr("current_meter_type",
+                       TARGET_CURRENT_METER_TYPE_DEFAULT),
+            configFeatureMask(), false);
     }
 
     servoHz = paramIntOr("servo_pwm_rate",
@@ -501,11 +531,42 @@ bool outputParamRuntimeGuard(const char *name, int32_t in,
 #endif
         affects = oldClaim != newClaim;
     } else if (strcmp(name, "vbat_adc_channel") == 0) {
+        uint32_t featureMask = configFeatureMask();
+        int32_t meterType =
+            paramIntOr("vbat_meter_type", TARGET_VBAT_METER_TYPE_DEFAULT);
+        uint8_t newChannel =
+            effectiveAdcChannel(in, meterType, featureMask, true);
+
         affects = adcClaimCandidatePin(s_bootSnapshot.bootAdcVbatChannel) !=
-                  adcClaimCandidatePin(adcByteChannel(in));
+                  adcClaimCandidatePin(newChannel);
     } else if (strcmp(name, "current_adc_channel") == 0) {
+        uint32_t featureMask = configFeatureMask();
+        int32_t meterType =
+            paramIntOr("current_meter_type", TARGET_CURRENT_METER_TYPE_DEFAULT);
+        uint8_t newChannel =
+            effectiveAdcChannel(in, meterType, featureMask, false);
+
         affects = adcClaimCandidatePin(s_bootSnapshot.bootAdcCurrentChannel) !=
-                  adcClaimCandidatePin(adcByteChannel(in));
+                  adcClaimCandidatePin(newChannel);
+    } else if (strcmp(name, "vbat_meter_type") == 0) {
+        uint32_t featureMask = configFeatureMask();
+        int32_t channel =
+            paramIntOr("vbat_adc_channel", TARGET_VBAT_ADC_CHANNEL_DEFAULT);
+        uint8_t newChannel =
+            effectiveAdcChannel(channel, in, featureMask, true);
+
+        affects = adcClaimCandidatePin(s_bootSnapshot.bootAdcVbatChannel) !=
+                  adcClaimCandidatePin(newChannel);
+    } else if (strcmp(name, "current_meter_type") == 0) {
+        uint32_t featureMask = configFeatureMask();
+        int32_t channel =
+            paramIntOr("current_adc_channel",
+                       TARGET_CURRENT_ADC_CHANNEL_DEFAULT);
+        uint8_t newChannel =
+            effectiveAdcChannel(channel, in, featureMask, false);
+
+        affects = adcClaimCandidatePin(s_bootSnapshot.bootAdcCurrentChannel) !=
+                  adcClaimCandidatePin(newChannel);
     } else if (strcmp(name, "motor_pwm_protocol") == 0) {
         uint8_t protocol =
             (in > 0 && in <= (int32_t)UINT8_MAX) ? (uint8_t)in : 0u;

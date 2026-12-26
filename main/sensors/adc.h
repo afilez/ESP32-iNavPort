@@ -11,6 +11,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "config/feature_map.h"
+#include "sensors/battery.h"
 #include "target_config.h"
 
 typedef enum {
@@ -21,6 +23,22 @@ typedef enum {
 } adcChannel_e;
 
 #define ADC_CHN_MAX ADC_CHN_2
+
+static inline bool adcVbatMeterUsesAdc(uint32_t featureMask, int32_t meterType)
+{
+    return (featureMask & FEATURE_VBAT) != 0u &&
+           meterType == (int32_t)VOLTAGE_SENSOR_ADC;
+}
+
+static inline bool adcCurrentMeterUsesAdc(uint32_t featureMask,
+                                          int32_t meterType)
+{
+    if ((featureMask & FEATURE_CURRENT_METER) == 0u) {
+        return false;
+    }
+    return meterType == (int32_t)CURRENT_SENSOR_ADC ||
+           meterType == (int32_t)CURRENT_SENSOR_HALL_ADC;
+}
 
 /*
  * Physical pin for a logical channel, or -1 when the board does not define
@@ -78,7 +96,9 @@ static inline uint8_t adcChannelHardwareChannel(uint8_t channel)
 }
 
 /*
- * Configure the channels selected by vbat_adc_channel/current_adc_channel.
+ * Configure the effective ADC channels selected by the battery meters and
+ * features; iNav 8.0 fc_init.c:1035-1050 gates VBAT on FEATURE_VBAT and
+ * current on FEATURE_CURRENT_METER with an ADC-capable meter type.
  * Only channels whose pin is owned by PIN_OWNER_ADC in the current pin plan
  * are initialised; a higher-priority UART block leaves the channel unavailable
  * (reads return 0) instead of failing the whole firmware.  Returns false if a

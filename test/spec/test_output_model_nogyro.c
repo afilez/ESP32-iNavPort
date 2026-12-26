@@ -93,6 +93,15 @@ void tearDown(void)
 {
 }
 
+static void enableAdcMeterOptions(void)
+{
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(paramSetU32Bits(
+        "feature_mask", (uint32_t)(featureMask() | FEATURE_VBAT |
+                                   FEATURE_CURRENT_METER)));
+}
+
 static void setMotorRules(uint8_t count)
 {
     motorMixer_t motor = { 65536, 0, 0, 0 };
@@ -147,6 +156,7 @@ static void test_plan_n5_working_example_end_to_end(void)
 
     TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
     TEST_ASSERT_TRUE(paramSet("feature_status_led", 0, NULL));
+    enableAdcMeterOptions();
     TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
     TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
     portConfigInit();
@@ -193,6 +203,49 @@ static void test_plan_n5_working_example_end_to_end(void)
     TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_DOMAIN_SERVO,
                             outputModelActiveDomain(9));
     TEST_ASSERT_FALSE(rcOutputReconfigurePwm());
+}
+
+static void test_esc_meters_do_not_claim_adc_pins(void)
+{
+    enableAdcMeterOptions();
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", 2, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 4, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(0));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(1));
+
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(1u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(0));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(1));
+
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 5, NULL));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(0));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(1));
+
+    TEST_ASSERT_TRUE(paramSetU32Bits(
+        "feature_mask", (uint32_t)(featureMask() & ~FEATURE_CURRENT_METER)));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(1));
 }
 
 static void test_candidate_membership_and_static_exclusion(void)
@@ -257,6 +310,7 @@ static void test_runtime_declaration_toggle_matrix(void)
     }
     TEST_ASSERT_FALSE(outputModelCandidatePinInTable(TARGET_STATUS_LED_GPIO));
 
+    enableAdcMeterOptions();
     TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
     TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
     TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
@@ -413,6 +467,7 @@ static void test_motor_missing_flag_blocks_pwm_availability(void)
 
     TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
     TEST_ASSERT_TRUE(paramSet("feature_status_led", 1, NULL));
+    enableAdcMeterOptions();
     TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
     TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
     portConfigInit();
@@ -530,6 +585,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_plan_n5_working_example_end_to_end);
+    RUN_TEST(test_esc_meters_do_not_claim_adc_pins);
     RUN_TEST(test_candidate_membership_and_static_exclusion);
     RUN_TEST(test_runtime_declaration_toggle_matrix);
     RUN_TEST(test_twelve_channel_cap_shortage_sets_pwm_error);

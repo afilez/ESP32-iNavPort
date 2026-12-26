@@ -7455,6 +7455,11 @@ static void test_output_mapping_golden_occupied_zero_tail(void)
 
     mappingBaseFixture();
 #if !defined(CONFIG_TARGET_FC_S3_GY87)
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(paramSetU32Bits(
+        "feature_mask", (uint32_t)(featureMask() | FEATURE_VBAT |
+                                   FEATURE_CURRENT_METER)));
     TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
     TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
 #endif
@@ -9991,6 +9996,11 @@ static void test_param_runtime_guard_dual_view_and_storage_bypass(void)
     bool ok;
 
     TEST_ASSERT_TRUE(paramSet("feature_led_strip", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(paramSetU32Bits(
+        "feature_mask", (uint32_t)(featureMask() | FEATURE_VBAT |
+                                   FEATURE_CURRENT_METER)));
     TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 0, NULL));
     TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
     TEST_ASSERT_TRUE(paramSet("motor_pwm_protocol", 0, NULL));

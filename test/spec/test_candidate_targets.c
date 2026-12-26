@@ -37,6 +37,7 @@
 #include "rc/rc_output.h"
 #include "rx/rx.h"
 #include "sensors/adc.h"
+#include "sensors/battery.h"
 #include "target_config.h"
 
 #include <stdint.h>
@@ -116,15 +117,52 @@ static uint32_t s_nowMs;
 static rcChannels_t s_rx;
 static int s_logCount;
 
+static int s_halAdcInitCalls;
+static int s_halAdcDeinitCalls;
+static uint8_t s_halAdcLastUnit;
+static uint8_t s_halAdcLastChannel;
+static bool s_fakePinPlanValid;
+static pinPlan_t s_fakePinPlan;
+
+static void resetAdcCallCounts(void)
+{
+    s_halAdcInitCalls = 0;
+    s_halAdcDeinitCalls = 0;
+    s_halAdcLastUnit = 0u;
+    s_halAdcLastChannel = 0u;
+}
+
+static void resetAdcMocks(void)
+{
+    resetAdcCallCounts();
+    s_fakePinPlanValid = false;
+    memset(&s_fakePinPlan, 0, sizeof(s_fakePinPlan));
+}
+
+#if defined(CONFIG_TARGET_FC_C6_GY87) && CONFIG_TARGET_FC_C6_GY87
+static void setFakeAdcPinPlan(void)
+{
+    memset(&s_fakePinPlan, 0, sizeof(s_fakePinPlan));
+    s_fakePinPlan.valid = true;
+    s_fakePinPlan.owner[0] = PIN_OWNER_ADC;
+    s_fakePinPlan.owner[1] = PIN_OWNER_ADC;
+    s_fakePinPlan.adcPins[ADC_CHN_1] = 0;
+    s_fakePinPlan.adcPins[ADC_CHN_2] = 1;
+    s_fakePinPlanValid = true;
+}
+#endif
+
 bool halAdcInit(uint8_t unit, uint8_t channel)
 {
-    (void)unit;
-    (void)channel;
+    ++s_halAdcInitCalls;
+    s_halAdcLastUnit = unit;
+    s_halAdcLastChannel = channel;
     return true;
 }
 
 void halAdcDeinit(void)
 {
+    ++s_halAdcDeinitCalls;
 }
 
 uint16_t halAdcReadRaw(uint8_t unit, uint8_t channel)
@@ -151,13 +189,15 @@ uint32_t halAdcRawToMillivolts(uint8_t unit, uint8_t channel, uint16_t raw)
 
 const pinPlan_t *pinPlanGet(void)
 {
-    return NULL;
+    return s_fakePinPlanValid ? &s_fakePinPlan : NULL;
 }
 
 int8_t pinPlanAdcPin(uint8_t channel)
 {
-    (void)channel;
-    return -1;
+    if (!s_fakePinPlanValid || channel >= ADC_CHN_COUNT) {
+        return -1;
+    }
+    return s_fakePinPlan.adcPins[channel];
 }
 
 const rcChannels_t *rxGetChannels(void)
@@ -268,6 +308,7 @@ void setUp(void)
 {
     outputConfigTestSetBootFrozen(false);
     paramSetRuntimeGuard(NULL);
+    resetAdcMocks();
     statusLedDeinit();
     ledStripDeinit();
     pwmOutputDeinit();
@@ -842,6 +883,289 @@ static void test_gy87_adc_active_snapshot_freeze_and_reboot(void)
     TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
                             outputModelCandidatePinClaim(1));
 }
+
+static void configureActualBoardPorts(void)
+{
+    char err[96] = "";
+
+    TEST_ASSERT_TRUE(paramSet("serialrx_provider", PORT_PROVIDER_SBUS, NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(0u, SERIAL_FUNCTION_TELEMETRY_IBUS,
+                                         NULL, err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_RX_SERIAL, NULL,
+                                         err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigApplyPort(2u, SERIAL_FUNCTION_ESCSERIAL, NULL,
+                                         err, sizeof(err)));
+}
+
+static void test_gy87_esc_meters_free_adc_pins_and_actual_config_resolves(void)
+{
+    static const int8_t expectedPins[8] = {20, 19, 18, 14, 9, 0, 1, 5};
+    static const uint8_t expectedSourceS[8] = {0, 1, 2, 3, 4, 5, 6, 8};
+    const outputCandidatePlan_t *plan;
+
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_ESC, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", CURRENT_SENSOR_ESC,
+                              NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
+    configureActualBoardPorts();
+
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    plan = outputModelPlan();
+    TEST_ASSERT_EQUAL_UINT8(0u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_EQUAL_UINT8(0u, adcActiveVbatChannel());
+    TEST_ASSERT_EQUAL_UINT8(0u, adcActiveCurrentChannel());
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(0));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(1));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_LED_STRIP,
+                            outputModelCandidatePinClaim(8));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_UART_RX,
+                            outputModelCandidatePinClaim(7));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_UART_RX,
+                            outputModelCandidatePinClaim(4));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(5));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(6));
+
+    resetAdcMocks();
+    TEST_ASSERT_TRUE(adcInit());
+    TEST_ASSERT_EQUAL_INT(0, s_halAdcInitCalls);
+
+    setMotorRules(1u);
+    setServoRulesSequential(0u, 7u);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    plan = outputModelPlan();
+    TEST_ASSERT_EQUAL_UINT8(8u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(1u, plan->motorAssigned);
+    TEST_ASSERT_EQUAL_UINT8(7u, plan->servoRequested);
+    TEST_ASSERT_EQUAL_UINT8(7u, plan->servoAssigned);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan->unassignedServoCount);
+    TEST_ASSERT_FALSE(plan->motorMissing);
+    TEST_ASSERT_TRUE(plan->frequencyValid);
+    for (uint8_t i = 0u; i < 8u; ++i) {
+        TEST_ASSERT_EQUAL_INT8(expectedPins[i], plan->outputs[i].pin);
+        TEST_ASSERT_EQUAL_UINT8(expectedSourceS[i], plan->outputs[i].sourceS);
+        TEST_ASSERT_EQUAL_UINT8(i, plan->outputs[i].hardwareChannel);
+    }
+
+    mockPwmReset();
+    TEST_ASSERT_TRUE(rcOutputInit());
+    TEST_ASSERT_EQUAL_UINT8(8u, rcOutputCount());
+    for (uint8_t channel = 0u; channel < 6u; ++channel) {
+        TEST_ASSERT_TRUE(mockPwmConfiguredLedc(channel));
+        TEST_ASSERT_EQUAL_INT(expectedPins[channel],
+                              mockPwmLedcPin(channel));
+    }
+    TEST_ASSERT_TRUE(mockPwmConfiguredMcpwm(0));
+    TEST_ASSERT_EQUAL_INT(1, mockPwmMcpwmPin(0));
+    TEST_ASSERT_TRUE(mockPwmConfiguredMcpwm(1));
+    TEST_ASSERT_EQUAL_INT(5, mockPwmMcpwmPin(1));
+
+    TEST_ASSERT_TRUE(armOutputs());
+    TEST_ASSERT_EQUAL_HEX32(0u,
+                            rcOutputArmingDisableFlags() &
+                                ARMING_DISABLED_PWM_OUTPUT_ERROR);
+}
+
+static void test_gy87_adc_meter_feature_gating_matrix(void)
+{
+    setFakeAdcPinPlan();
+    freeAllRuntimeClaims();
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_ADC, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", CURRENT_SENSOR_ADC, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
+
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(1u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_EQUAL_UINT8(1u, adcActiveVbatChannel());
+    TEST_ASSERT_EQUAL_UINT8(2u, adcActiveCurrentChannel());
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(0));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(1));
+    resetAdcCallCounts();
+    TEST_ASSERT_TRUE(adcInit());
+    TEST_ASSERT_EQUAL_INT(2, s_halAdcInitCalls);
+    TEST_ASSERT_EQUAL_UINT8(1u, s_halAdcLastChannel);
+
+    TEST_ASSERT_TRUE(paramSetU32Bits(
+        "feature_mask", (uint32_t)(featureMask() & ~FEATURE_VBAT)));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(0));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(1));
+    resetAdcCallCounts();
+    TEST_ASSERT_TRUE(adcInit());
+    TEST_ASSERT_EQUAL_INT(1, s_halAdcInitCalls);
+
+    TEST_ASSERT_TRUE(paramSetU32Bits(
+        "feature_mask", (uint32_t)(featureMask() & ~FEATURE_CURRENT_METER)));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(0));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(1));
+    resetAdcCallCounts();
+    TEST_ASSERT_TRUE(adcInit());
+    TEST_ASSERT_EQUAL_INT(0, s_halAdcInitCalls);
+
+    TEST_ASSERT_TRUE(paramSetU32Bits(
+        "feature_mask", (uint32_t)(featureMask() | FEATURE_VBAT |
+                                   FEATURE_CURRENT_METER)));
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_ESC, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", CURRENT_SENSOR_ADC, NULL));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(0));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(1));
+
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_NONE, NULL));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_ADC, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", CURRENT_SENSOR_NONE, NULL));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", CURRENT_SENSOR_ESC, NULL));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", CURRENT_SENSOR_HALL_ADC,
+                              NULL));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(1u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_EQUAL_UINT8(2u, adcActiveCurrentChannel());
+}
+
+static void test_gy87_meter_type_param_guard_transitions(void)
+{
+    const char *reason = NULL;
+    const char *expectedReason =
+        "Output mapping changes require disarmed configuration and reboot";
+    outputCandidatePlan_t planBefore;
+    outputBootSnapshot_t snapshotBefore;
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    freeAllRuntimeClaims();
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_ADC, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", CURRENT_SENSOR_ADC, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
+    setMotorRules(1u);
+    setServoRulesSequential(0u, 1u);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    snapshotBefore = *outputModelBootSnapshot();
+    planBefore = *outputModelPlan();
+    outputConfigMarkBootFrozen();
+    paramSetRuntimeGuard(outputParamRuntimeGuard);
+    TEST_ASSERT_TRUE(rcOutputInit());
+    TEST_ASSERT_TRUE(armOutputs());
+
+    TEST_ASSERT_FALSE(paramSetChecked("vbat_meter_type", VOLTAGE_SENSOR_ESC,
+                                      &applied, &reason));
+    TEST_ASSERT_EQUAL_STRING(expectedReason, reason);
+    TEST_ASSERT_TRUE(paramGet("vbat_meter_type", &value));
+    TEST_ASSERT_EQUAL_INT32(VOLTAGE_SENSOR_ADC, value);
+
+    TEST_ASSERT_FALSE(paramSetChecked("vbat_meter_type", VOLTAGE_SENSOR_NONE,
+                                      &applied, &reason));
+    TEST_ASSERT_EQUAL_STRING(expectedReason, reason);
+
+    TEST_ASSERT_FALSE(paramSetChecked("current_meter_type", CURRENT_SENSOR_ESC,
+                                      &applied, &reason));
+    TEST_ASSERT_EQUAL_STRING(expectedReason, reason);
+    TEST_ASSERT_FALSE(paramSetChecked("current_meter_type", CURRENT_SENSOR_NONE,
+                                      &applied, &reason));
+    TEST_ASSERT_EQUAL_STRING(expectedReason, reason);
+    TEST_ASSERT_FALSE(paramSetChecked("current_meter_type",
+                                      CURRENT_SENSOR_VIRTUAL, &applied,
+                                      &reason));
+    TEST_ASSERT_EQUAL_STRING(expectedReason, reason);
+
+    TEST_ASSERT_TRUE(paramSetChecked("current_meter_type",
+                                     CURRENT_SENSOR_HALL_ADC, &applied,
+                                     &reason));
+    TEST_ASSERT_EQUAL_INT32(CURRENT_SENSOR_HALL_ADC, applied);
+    TEST_ASSERT_TRUE(paramSetChecked("current_meter_type", CURRENT_SENSOR_ADC,
+                                     &applied, &reason));
+    TEST_ASSERT_EQUAL_MEMORY(&snapshotBefore, outputModelBootSnapshot(),
+                             sizeof(snapshotBefore));
+    TEST_ASSERT_EQUAL_MEMORY(&planBefore, outputModelPlan(),
+                             sizeof(planBefore));
+
+    rcOutputForceDisarm();
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_ESC, &applied));
+    TEST_ASSERT_EQUAL_INT32(VOLTAGE_SENSOR_ESC, applied);
+    TEST_ASSERT_TRUE(paramGet("vbat_meter_type", &value));
+    TEST_ASSERT_EQUAL_INT32(VOLTAGE_SENSOR_ESC, value);
+    TEST_ASSERT_EQUAL_MEMORY(&snapshotBefore, outputModelBootSnapshot(),
+                             sizeof(snapshotBefore));
+    TEST_ASSERT_EQUAL_MEMORY(&planBefore, outputModelPlan(),
+                             sizeof(planBefore));
+    TEST_ASSERT_EQUAL_UINT8(1u, adcActiveVbatChannel());
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(0));
+
+    outputConfigTestSetBootFrozen(false);
+    paramSetRuntimeGuard(NULL);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(0));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(1));
+
+    outputConfigTestSetBootFrozen(false);
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_ESC, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", CURRENT_SENSOR_ESC, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    outputConfigMarkBootFrozen();
+    paramSetRuntimeGuard(outputParamRuntimeGuard);
+    TEST_ASSERT_TRUE(rcOutputInit());
+    TEST_ASSERT_TRUE(armOutputs());
+
+    TEST_ASSERT_TRUE(paramSetChecked("vbat_adc_channel", 2, &applied, &reason));
+    TEST_ASSERT_EQUAL_INT32(2, applied);
+    TEST_ASSERT_TRUE(paramSetChecked("current_adc_channel", 1, &applied,
+                                     &reason));
+    TEST_ASSERT_EQUAL_INT32(1, applied);
+    TEST_ASSERT_TRUE(paramSetChecked("vbat_meter_type", VOLTAGE_SENSOR_NONE,
+                                     &applied, &reason));
+    TEST_ASSERT_EQUAL_INT32(VOLTAGE_SENSOR_NONE, applied);
+    TEST_ASSERT_FALSE(paramSetChecked("vbat_meter_type", VOLTAGE_SENSOR_ADC,
+                                      &applied, &reason));
+    TEST_ASSERT_EQUAL_STRING(expectedReason, reason);
+    TEST_ASSERT_FALSE(paramSetChecked("current_meter_type",
+                                      CURRENT_SENSOR_HALL_ADC, &applied,
+                                      &reason));
+    TEST_ASSERT_EQUAL_STRING(expectedReason, reason);
+
+    paramSetRuntimeGuard(NULL);
+    outputConfigTestSetBootFrozen(false);
+}
 #else
 static void test_s3_runtime_declaration_toggle_matrix(void)
 {
@@ -857,7 +1181,7 @@ static void test_s3_runtime_declaration_toggle_matrix(void)
                                     s_expectedCandidatePins[i]));
     }
 
-    /* S3 has no ADC pin mapping: enabling a channel fails without a claim. */
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_ADC, NULL));
     TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
     TEST_ASSERT_FALSE(outputModelBootResolve());
     TEST_ASSERT_NOT_NULL(strstr(outputModelPlan()->error, "no pin"));
@@ -866,11 +1190,22 @@ static void test_s3_runtime_declaration_toggle_matrix(void)
             s_expectedCandidatePins[i]));
     }
     TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", CURRENT_SENSOR_ADC, NULL));
     TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
     TEST_ASSERT_FALSE(outputModelBootResolve());
     TEST_ASSERT_NOT_NULL(strstr(outputModelPlan()->error, "no pin"));
     TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
     TEST_ASSERT_TRUE(outputModelBootResolve());
+
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_NONE, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", CURRENT_SENSOR_ESC, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
 
     TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
     TEST_ASSERT_TRUE(paramSet("feature_status_led", 1, NULL));
@@ -1033,6 +1368,9 @@ int main(void)
     RUN_TEST(test_gy87_status_led_static_exclusion_and_feature_guard);
     RUN_TEST(test_gy87_param_guard_frozen_dual_view_and_storage_bypass);
     RUN_TEST(test_gy87_adc_active_snapshot_freeze_and_reboot);
+    RUN_TEST(test_gy87_esc_meters_free_adc_pins_and_actual_config_resolves);
+    RUN_TEST(test_gy87_adc_meter_feature_gating_matrix);
+    RUN_TEST(test_gy87_meter_type_param_guard_transitions);
 #else
     RUN_TEST(test_s3_runtime_declaration_toggle_matrix);
     RUN_TEST(test_s3_seven_candidate_capacity_and_frequency);

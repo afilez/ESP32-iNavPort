@@ -664,6 +664,9 @@ static void writeArmingDisabledReasons(uint32_t flags)
     if ((flags & ARMING_DISABLED_HARDWARE_FAILURE) != 0u) {
         writeStr("  HARDWARE FAILURE\r\n");
     }
+    if ((flags & ARMING_DISABLED_PWM_OUTPUT_ERROR) != 0u) {
+        writeStr("  PWM INIT ERROR\r\n");
+    }
     if ((flags & ARMING_DISABLED_ROLLPITCH_NOT_CENTERED) != 0u) {
         writeStr("  ROLLPITCH NOT CENTERED\r\n");
     }
@@ -6124,7 +6127,7 @@ static void resourceClaimModelPin(int pin, resourceClaim_t *claim)
                     claim,
                     output->domain == OUTPUT_CANDIDATE_DOMAIN_MOTOR ? "MOTOR"
                                                                      : "SERVO",
-                    (int)output->sourceS + 1, "OUT");
+                    (int)output->hardwareChannel + 1, "OUT");
                 return;
             }
         }

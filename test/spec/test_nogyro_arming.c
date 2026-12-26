@@ -473,6 +473,11 @@ static void test_n8_missing_motor_sets_pwm_error(void)
 
     TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
     TEST_ASSERT_TRUE(paramSet("feature_status_led", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(paramSetU32Bits(
+        "feature_mask", (uint32_t)(featureMask() | FEATURE_VBAT |
+                                   FEATURE_CURRENT_METER)));
     TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
     TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
     portConfigInit();
@@ -809,6 +814,9 @@ static void test_n11_tail_plain_pwm_remain_available_candidates(void)
 
     TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
     TEST_ASSERT_TRUE(paramSet("feature_status_led", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(paramSetU32Bits(
+        "feature_mask", (uint32_t)(featureMask() | FEATURE_VBAT)));
     TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
     TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
     portConfigInit();

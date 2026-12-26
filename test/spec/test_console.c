@@ -1982,6 +1982,7 @@ static void test_status_prints_each_producible_reason(void)
           "DISABLE NAVIGATION FIRST" },
         { MSP_FC_ARMING_DISABLED_NAVIGATION_UNSAFE,
           NAV_ARMING_BLOCKER_FIRST_WAYPOINT_TOO_FAR, "FIRST WP TOO FAR" },
+        { ARMING_DISABLED_PWM_OUTPUT_ERROR, 0u, "PWM INIT ERROR" },
     };
 
     enterCli();
@@ -3755,6 +3756,62 @@ static void test_resource_output_candidate_active_map(void)
     expectedAppend("resource output\r\n");
     expectedAppend("OUT: S1=GPIO20 MOTOR CH0 400Hz; "
                    "S2=GPIO19 SERVO CH1 50Hz\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
+static void test_resource_uses_allocation_index_for_gapped_outputs(void)
+{
+    char err[96] = "";
+
+    enterCli();
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, 0u, NULL, err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigApplyPort(2u, 0u, NULL, err, sizeof(err)));
+    fcConsoleStubClearCapture();
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
+    TEST_ASSERT_TRUE(installResourceMixer(1u, 7u));
+    TEST_ASSERT_EQUAL_UINT8(8u, outputModelPlan()->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(8u, outputModelPlan()->outputs[5].sourceS);
+    TEST_ASSERT_EQUAL_UINT8(5u, outputModelPlan()->outputs[5].hardwareChannel);
+    TEST_ASSERT_EQUAL_INT8(5, outputModelPlan()->outputs[5].pin);
+    TEST_ASSERT_EQUAL_UINT8(9u, outputModelPlan()->outputs[6].sourceS);
+    TEST_ASSERT_EQUAL_UINT8(6u, outputModelPlan()->outputs[6].hardwareChannel);
+    TEST_ASSERT_EQUAL_INT8(4, outputModelPlan()->outputs[6].pin);
+    TEST_ASSERT_EQUAL_UINT8(10u, outputModelPlan()->outputs[7].sourceS);
+    TEST_ASSERT_EQUAL_UINT8(7u, outputModelPlan()->outputs[7].hardwareChannel);
+    TEST_ASSERT_EQUAL_INT8(6, outputModelPlan()->outputs[7].pin);
+
+    fcConsoleStubClearCapture();
+    feedText("resource 5\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("resource 5\r\n");
+    expectedAppend("A05: SERVO6 OUT\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("resource 4\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("resource 4\r\n");
+    expectedAppend("A04: SERVO7 OUT\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("resource output\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("resource output\r\n");
+    expectedAppend("OUT: S1=GPIO20 MOTOR CH0 400Hz; "
+                   "S2=GPIO19 SERVO CH1 50Hz; "
+                   "S3=GPIO18 SERVO CH2 50Hz; "
+                   "S4=GPIO14 SERVO CH3 50Hz; "
+                   "S5=GPIO9 SERVO CH4 50Hz; "
+                   "S9=GPIO5 SERVO CH5 50Hz; "
+                   "S10=GPIO4 SERVO CH6 50Hz; "
+                   "S11=GPIO6 SERVO CH7 50Hz\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -9006,6 +9063,7 @@ int main(void)
     RUN_TEST(test_resource_commands_do_not_mutate_state);
     RUN_TEST(test_resource_motor_domain);
     RUN_TEST(test_resource_output_candidate_active_map);
+    RUN_TEST(test_resource_uses_allocation_index_for_gapped_outputs);
     RUN_TEST(test_resource_single_pin);
     RUN_TEST(test_resource_invalid_argument);
     RUN_TEST(test_rx_reports_ibus_snapshot);

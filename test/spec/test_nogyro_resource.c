@@ -108,6 +108,15 @@ static void runResourcePinCommand(int pin, const char *expectedLine)
     runResourceCommand(command, body);
 }
 
+static void enableAdcMeterOptions(void)
+{
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(paramSetU32Bits(
+        "feature_mask", (uint32_t)(featureMask() | FEATURE_VBAT |
+                                   FEATURE_CURRENT_METER)));
+}
+
 static void setN5Scenario(void)
 {
     char err[96] = "";
@@ -116,6 +125,7 @@ static void setN5Scenario(void)
 
     TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
     TEST_ASSERT_TRUE(paramSet("feature_status_led", 0, NULL));
+    enableAdcMeterOptions();
     TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
     TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
     portConfigInit();
@@ -238,11 +248,11 @@ static void test_n5_report_matches_candidate_plan(void)
     TEST_ASSERT_NULL(strstr((const char *)fcConsoleStubCapture(), "S01:"));
 
     runResourcePinCommand(0, "A00: ADC1 IN\r\n");
-    runResourcePinCommand(1, "A01: SERVO7 OUT\r\n");
-    runResourcePinCommand(2, "A02: SERVO13 OUT\r\n");
-    runResourcePinCommand(3, "A03: SERVO14 OUT\r\n");
-    runResourcePinCommand(4, "A04: SERVO10 OUT\r\n");
-    runResourcePinCommand(5, "A05: SERVO9 OUT\r\n");
+    runResourcePinCommand(1, "A01: SERVO6 OUT\r\n");
+    runResourcePinCommand(2, "A02: SERVO9 OUT\r\n");
+    runResourcePinCommand(3, "A03: SERVO10 OUT\r\n");
+    runResourcePinCommand(4, "A04: SERVO8 OUT\r\n");
+    runResourcePinCommand(5, "A05: SERVO7 OUT\r\n");
     runResourcePinCommand(6, "A06: SERIAL2 UART TX\r\n");
     runResourcePinCommand(7, "A07: SERIAL2 UART RX\r\n");
     runResourcePinCommand(8, "A08: LED STRIP \r\n");
@@ -261,11 +271,11 @@ static void test_n5_report_matches_candidate_plan(void)
 
         switch (pin) {
         case 0: lineText = "A00: ADC1 IN\r\n"; break;
-        case 1: lineText = "A01: SERVO7 OUT\r\n"; break;
-        case 2: lineText = "A02: SERVO13 OUT\r\n"; break;
-        case 3: lineText = "A03: SERVO14 OUT\r\n"; break;
-        case 4: lineText = "A04: SERVO10 OUT\r\n"; break;
-        case 5: lineText = "A05: SERVO9 OUT\r\n"; break;
+        case 1: lineText = "A01: SERVO6 OUT\r\n"; break;
+        case 2: lineText = "A02: SERVO9 OUT\r\n"; break;
+        case 3: lineText = "A03: SERVO10 OUT\r\n"; break;
+        case 4: lineText = "A04: SERVO8 OUT\r\n"; break;
+        case 5: lineText = "A05: SERVO7 OUT\r\n"; break;
         case 6: lineText = "A06: SERIAL2 UART TX\r\n"; break;
         case 7: lineText = "A07: SERIAL2 UART RX\r\n"; break;
         case 8: lineText = "A08: LED STRIP \r\n"; break;
@@ -324,6 +334,9 @@ static void test_pending_config_not_shown_until_reboot(void)
     paramSetRuntimeGuard(outputParamRuntimeGuard);
 
     TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(paramSetU32Bits(
+        "feature_mask", (uint32_t)(featureMask() | FEATURE_VBAT)));
     TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
     TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_GPS, NULL, err,
                                          sizeof(err)));
@@ -351,6 +364,95 @@ static void test_pending_config_not_shown_until_reboot(void)
     runResourcePinCommand(7, "A07: SERIAL2 UART RX\r\n");
 }
 
+static void test_esc_meters_free_gpio0_1_in_resource(void)
+{
+    enterCli();
+    enableAdcMeterOptions();
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(1u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    runResourcePinCommand(0, "A00: ADC1 IN\r\n");
+    runResourcePinCommand(1, "A01: ADC2 IN\r\n");
+
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", 2, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 4, NULL));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    runResourcePinCommand(0, "A00: FREE \r\n");
+    runResourcePinCommand(1, "A01: FREE \r\n");
+    runResourceCommand("resource output\r\n", "OUT:\r\n");
+
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", 0, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 5, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    runResourcePinCommand(0, "A00: FREE \r\n");
+    runResourcePinCommand(1, "A01: ADC2 IN\r\n");
+}
+
+static void test_actual_like_esc_config_resource_uses_allocation_index(void)
+{
+    char err[96] = "";
+    motorMixer_t motor = {65536, 0, 0, 0};
+    const servoMixer_t terminator = {0, INPUT_RC_ROLL, 0, 0, -1};
+    const outputCandidatePlan_t *plan;
+
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
+    enableAdcMeterOptions();
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", 2, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_meter_type", 4, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
+    TEST_ASSERT_TRUE(paramSet("serialrx_provider", PORT_PROVIDER_SBUS, NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(0u, SERIAL_FUNCTION_TELEMETRY_IBUS,
+                                         NULL, err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_RX_SERIAL, NULL,
+                                         err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigApplyPort(2u, SERIAL_FUNCTION_ESCSERIAL, NULL,
+                                         err, sizeof(err)));
+
+    motorProfileReset();
+    TEST_ASSERT_TRUE(motorMixerSet(0, &motor));
+    for (uint8_t i = 0; i < MAX_SERVO_RULES; ++i) {
+        servoMixer_t rule = terminator;
+
+        if (i < 7u) {
+            rule.targetChannel = (uint8_t)i;
+            rule.inputSource = INPUT_RC_ROLL;
+            rule.rate = 100;
+        }
+        TEST_ASSERT_TRUE(servoMixerSet(i, &rule));
+    }
+    loadCustomServoMixer();
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    plan = outputModelPlan();
+    TEST_ASSERT_EQUAL_UINT8(8u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+
+    enterCli();
+    runResourceCommand(
+        "resource output\r\n",
+        "OUT: S1=GPIO20 MOTOR CH0 333Hz; S2=GPIO19 SERVO CH1 50Hz; "
+        "S3=GPIO18 SERVO CH2 50Hz; S4=GPIO14 SERVO CH3 50Hz; "
+        "S5=GPIO9 SERVO CH4 50Hz; S6=GPIO0 SERVO CH5 50Hz; "
+        "S7=GPIO1 SERVO CH6 50Hz; S9=GPIO5 SERVO CH7 50Hz\r\n");
+    runResourcePinCommand(20, "A20: MOTOR1 OUT\r\n");
+    runResourcePinCommand(19, "A19: SERVO2 OUT\r\n");
+    runResourcePinCommand(18, "A18: SERVO3 OUT\r\n");
+    runResourcePinCommand(14, "A14: SERVO4 OUT\r\n");
+    runResourcePinCommand(9, "A09: SERVO5 OUT\r\n");
+    runResourcePinCommand(0, "A00: SERVO6 OUT\r\n");
+    runResourcePinCommand(1, "A01: SERVO7 OUT\r\n");
+    runResourcePinCommand(5, "A05: SERVO8 OUT\r\n");
+    runResourcePinCommand(8, "A08: LED STRIP \r\n");
+    runResourcePinCommand(7, "A07: SERIAL2 UART RX\r\n");
+    runResourcePinCommand(4, "A04: SERIAL3 UART RX\r\n");
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -358,5 +460,7 @@ int main(void)
     RUN_TEST(test_n5_report_matches_candidate_plan);
     RUN_TEST(test_candidate_invalid_arguments_unchanged);
     RUN_TEST(test_pending_config_not_shown_until_reboot);
+    RUN_TEST(test_esc_meters_free_gpio0_1_in_resource);
+    RUN_TEST(test_actual_like_esc_config_resource_uses_allocation_index);
     return UNITY_END();
 }

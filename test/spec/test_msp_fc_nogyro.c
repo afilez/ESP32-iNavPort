@@ -36,6 +36,9 @@ static void test_output_mapping_golden_s13_s14_fallback(void)
 
     mappingBaseFixture();
     TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_meter_type", 1, NULL));
+    TEST_ASSERT_TRUE(paramSetU32Bits(
+        "feature_mask", (uint32_t)(featureMask() | FEATURE_VBAT)));
     TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
     mappingSetPort(1u, PORT_FUNCTION_GNSS);
     mappingSetMotors(1u);

@@ -960,6 +960,22 @@ target_compile_definitions(test_s3_resource PRIVATE
 )
 add_test(NAME test_s3_resource COMMAND test_s3_resource)
 
+add_executable(test_gy87_resource
+    spec/test_gy87_resource.c
+    ${CONSOLE_TEST_SOURCES}
+)
+target_link_libraries(test_gy87_resource m)
+target_include_directories(test_gy87_resource PRIVATE
+    ${CMAKE_SOURCE_DIR}/../third_party/libfixmath)
+target_compile_definitions(test_gy87_resource PRIVATE
+    "P2_TARGET_NAME=\"TEST\""
+    FAKE_STORAGE_EXTERNAL_MILLIS
+    CONFIG_TARGET_FC_C6_GY87=1
+    TEST_MODE
+    OUTPUT_SLOT_TEST_HOOKS
+)
+add_test(NAME test_gy87_resource COMMAND test_gy87_resource)
+
 add_executable(test_msp_fc_nogyro
     spec/test_msp_fc_nogyro.c
     spec/mocks/fake_rx.c
