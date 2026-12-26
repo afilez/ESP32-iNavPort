@@ -238,8 +238,11 @@ static bool addServoRuleTargets(outputCandidateInput_t *input, char *error,
                                 size_t errorLen)
 {
     uint8_t ruleCount = mixerLoadTable();
-    uint16_t targetMask = 0u;
 
+    if (ruleCount > OUTPUT_CANDIDATE_MAX_SERVO_RULES) {
+        return fail(error, errorLen, "servo rule count exceeds capacity");
+    }
+    input->servoRuleCount = 0u;
     for (uint8_t i = 0u; i < ruleCount; ++i) {
         servoMixer_t rule;
 
@@ -249,14 +252,7 @@ static bool addServoRuleTargets(outputCandidateInput_t *input, char *error,
         if (rule.targetChannel >= OUTPUT_CANDIDATE_MAX_SERVO_TARGETS) {
             return fail(error, errorLen, "servo targetChannel out of range");
         }
-        targetMask = (uint16_t)(targetMask | (1u << rule.targetChannel));
-    }
-    input->servoRuleCount = 0u;
-    for (uint8_t target = 0u; target < OUTPUT_CANDIDATE_MAX_SERVO_TARGETS;
-         ++target) {
-        if ((targetMask & (uint16_t)(1u << target)) != 0u) {
-            input->servoRuleTargets[input->servoRuleCount++] = target;
-        }
+        input->servoRuleTargets[input->servoRuleCount++] = rule.targetChannel;
     }
     return true;
 }
@@ -312,15 +308,27 @@ bool outputModelResolve(outputCandidatePlan_t *out)
     memset(s_claims, 0, sizeof(s_claims));
     memset(s_claimConflicts, 0, sizeof(s_claimConflicts));
     if (!buildInput(&input, error, sizeof(error))) {
+        memset(s_claims, 0, sizeof(s_claims));
+        memset(s_claimConflicts, 0, sizeof(s_claimConflicts));
         clearPlan(out, error);
         return false;
     }
     return outputCandidateResolve(&input, out);
 }
 
-bool outputModelRefresh(void)
+bool outputModelBootResolve(void)
 {
     return outputModelResolve(&s_plan);
+}
+
+/*
+ * Legacy runtime LED refresh shim retained only until the LED config path is
+ * frozen to the boot snapshot; production boot uses outputModelBootResolve().
+ */
+bool outputModelRefresh(void);
+bool outputModelRefresh(void)
+{
+    return outputModelBootResolve();
 }
 
 const outputCandidatePlan_t *outputModelPlan(void)
@@ -430,7 +438,7 @@ bool outputModelCandidatePinActive(int8_t pin)
 
 #else
 
-bool outputModelRefresh(void)
+bool outputModelBootResolve(void)
 {
     return true;
 }

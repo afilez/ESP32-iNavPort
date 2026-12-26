@@ -879,7 +879,7 @@ void setUp(void)
     TEST_ASSERT_TRUE(paramInit());
     pgResetAll();
     portConfigInit();
-    (void)outputModelRefresh();
+    (void)outputModelBootResolve();
     featureClear(FEATURE_GPS);
     memset(&systemConfig, 0, sizeof(systemConfig));
     memset(batteryProfiles, 0, sizeof(batteryProfiles));
@@ -6935,7 +6935,7 @@ static void configureOutputMappingPlan(uint8_t motorCount, uint8_t servoCount)
 
         TEST_ASSERT_TRUE(servoMixerSet(i, &rule));
     }
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    (void)outputModelBootResolve();
 }
 
 static void test_output_mapping_payload(void)

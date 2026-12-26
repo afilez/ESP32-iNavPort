@@ -9,6 +9,7 @@
  *
  * Contract: docs/fc/components/o5-control-service.md section 7.
  */
+#include "pwm/output_model.h"
 #include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
 #include "unity.h"
@@ -323,6 +324,7 @@ void setUp(void)
     memset(&s_imuSample, 0, sizeof(s_imuSample));
     s_imuSample.timestampMs = fakeClockNowMs();
     s_imuSampleValid = true;
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_TRUE(rcOutputInit());
     TEST_ASSERT_TRUE(controlInit());
     controlSetMode(OUTPUT_MODE_MANUAL);

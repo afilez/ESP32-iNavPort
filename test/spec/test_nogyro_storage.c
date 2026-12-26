@@ -386,10 +386,10 @@ static void test_c3_old_v36_config_derives_candidate_plan_without_reset(void)
     assertStoredConfigRetained();
 
     writesBefore = fakeStorageWriteCount();
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_FALSE(outputModelBootResolve());
     plan = outputModelPlan();
     TEST_ASSERT_NOT_NULL(plan);
-    TEST_ASSERT_EQUAL_STRING("", plan->error);
+    TEST_ASSERT_NOT_NULL(strstr(plan->error, "servo"));
     TEST_ASSERT_TRUE(plan->frequencyValid);
     TEST_ASSERT_FALSE(plan->motorMissing);
     TEST_ASSERT_EQUAL_UINT8(1u, plan->motorRequested);
@@ -480,7 +480,7 @@ static void test_c3_old_v36_config_derives_candidate_plan_without_reset(void)
     for (uint8_t i = 0; i < TARGET_OUTPUT_CANDIDATE_COUNT; ++i) {
         claimsSnapshot[i] = outputModelCandidatePinClaim(candidatePins[i]);
     }
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_FALSE(outputModelBootResolve());
     plan = outputModelPlan();
     TEST_ASSERT_EQUAL_UINT8(planSnapshot.activeCount, plan->activeCount);
     TEST_ASSERT_EQUAL_UINT8(planSnapshot.motorRequested, plan->motorRequested);
@@ -568,7 +568,7 @@ static void test_c4_saved_blob_uses_fixed_v36_schema(void)
      * (same length, same fixed slots, 19 PG blocks, no candidate fields).
      */
     writesBefore = fakeStorageWriteCount();
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_FALSE(outputModelBootResolve());
     TEST_ASSERT_EQUAL_INT(writesBefore, fakeStorageWriteCount());
 
     TEST_ASSERT_TRUE(storageSaveForce());

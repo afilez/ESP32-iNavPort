@@ -11,6 +11,7 @@
 #include "control/control.h"
 #include "fc/legacy_config.h"
 #include "fc/rc_modes.h"
+#include "pwm/output_model.h"
 #include "rc/rc_channels.h"
 #include "rc/rc_output.h"
 #include "sensors/battery.h"
@@ -23,6 +24,7 @@ void setUp(void)
     TEST_ASSERT_TRUE(paramInit());
     pgResetAll();
     TEST_ASSERT_TRUE(featureInit());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
 }
 
 void tearDown(void)

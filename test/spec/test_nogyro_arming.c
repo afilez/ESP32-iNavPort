@@ -348,6 +348,7 @@ void setUp(void)
     failsafeOnValidDataReceived();
     s_logCount = 0;
     installBasicOutputs();
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_TRUE(rcOutputInit());
 }
 
@@ -390,13 +391,14 @@ static void test_n7_unassigned_optional_servo_does_not_set_pwm_error(void)
 
     setMotorRules(1u);
     setServoRulesSequential(0u, 14u);
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_FALSE(outputModelBootResolve());
     plan = outputModelPlan();
     TEST_ASSERT_NOT_NULL(plan);
     TEST_ASSERT_FALSE(plan->motorMissing);
     TEST_ASSERT_TRUE(plan->frequencyValid);
     TEST_ASSERT_EQUAL_UINT8(12u, plan->activeCount);
     TEST_ASSERT_EQUAL_UINT8(3u, plan->unassignedServoCount);
+    TEST_ASSERT_NOT_NULL(strstr(plan->error, "servo"));
     TEST_ASSERT_TRUE(rcOutputInit());
 
     makeChannels(&channels, 2000u, 1000u);
@@ -426,7 +428,7 @@ static void test_n8_missing_motor_sets_pwm_error(void)
     setMotorRules(8u);
     setServoRulesSequential(0u, 0u);
 
-    TEST_ASSERT_FALSE(outputModelRefresh());
+    TEST_ASSERT_FALSE(outputModelBootResolve());
     plan = outputModelPlan();
     TEST_ASSERT_NOT_NULL(plan);
     TEST_ASSERT_TRUE(plan->motorMissing);
@@ -679,13 +681,14 @@ static void test_n11_tail_plain_pwm_remain_available_candidates(void)
     setMotorRules(1u);
     setServoRulesSequential(0u, 10u);
 
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_FALSE(outputModelBootResolve());
     plan = outputModelPlan();
     TEST_ASSERT_NOT_NULL(plan);
     TEST_ASSERT_TRUE(plan->frequencyValid);
     TEST_ASSERT_FALSE(plan->motorMissing);
     TEST_ASSERT_EQUAL_UINT8(10u, plan->activeCount);
     TEST_ASSERT_EQUAL_UINT8(1u, plan->unassignedServoCount);
+    TEST_ASSERT_NOT_NULL(strstr(plan->error, "servo"));
     for (uint8_t i = 0; i < 10u; ++i) {
         TEST_ASSERT_EQUAL_UINT8(expectedSourceS[i], plan->outputs[i].sourceS);
     }

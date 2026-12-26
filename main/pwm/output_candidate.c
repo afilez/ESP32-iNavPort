@@ -106,25 +106,20 @@ bool outputCandidateValidateFrequency(const outputCandidateOutput_t *outputs,
     return true;
 }
 
-static int8_t nextFreeSourceS(const outputCandidateInput_t *input,
-                              uint8_t *cursor)
+static void initializePlan(outputCandidatePlan_t *plan)
 {
-    while (*cursor < input->table->count) {
-        uint8_t sourceS = *cursor;
-
-        (*cursor)++;
-        if (input->claims[sourceS] == OUTPUT_CANDIDATE_CLAIM_FREE) {
-            return (int8_t)sourceS;
-        }
+    memset(plan, 0, sizeof(*plan));
+    for (uint8_t i = 0u; i < OUTPUT_CANDIDATE_MAX_SERVO_TARGETS; ++i) {
+        plan->servoSourceS[i] = OUTPUT_CANDIDATE_SOURCE_NONE;
     }
-    return OUTPUT_CANDIDATE_SOURCE_NONE;
 }
 
 static void appendActiveOutput(const outputCandidateInput_t *input,
                                outputCandidatePlan_t *plan,
                                uint8_t *activeIndex,
                                uint8_t sourceS, uint8_t domain,
-                               uint8_t targetChannel, uint32_t frequencyHz)
+                               uint8_t targetChannel, bool hasRule,
+                               uint32_t frequencyHz)
 {
     outputCandidateOutput_t *output = &plan->outputs[*activeIndex];
 
@@ -133,36 +128,46 @@ static void appendActiveOutput(const outputCandidateInput_t *input,
     output->hardwareChannel = *activeIndex;
     output->domain = domain;
     output->targetChannel = targetChannel;
+    output->hasRule = hasRule;
     output->frequencyHz = frequencyHz;
     (*activeIndex)++;
     plan->activeCount = *activeIndex;
 }
 
-static uint8_t countUniqueBits(uint16_t mask)
+static void writeShortageError(outputCandidatePlan_t *plan)
 {
-    uint8_t count = 0u;
+    const char *suffix = "";
 
-    while (mask != 0u) {
-        count = (uint8_t)(count + (mask & 1u));
-        mask = (uint16_t)(mask >> 1);
+    if (plan->activeCount >= OUTPUT_CANDIDATE_MAX_ACTIVE) {
+        suffix = " (active cap)";
     }
-    return count;
+    if (plan->motorMissing && plan->unassignedServoCount > 0u) {
+        (void)snprintf(plan->error, sizeof(plan->error),
+                       "required motor and servo outputs missing%s", suffix);
+    } else if (plan->motorMissing) {
+        (void)snprintf(plan->error, sizeof(plan->error),
+                       "required motor output missing%s", suffix);
+    } else {
+        (void)snprintf(plan->error, sizeof(plan->error),
+                       "required servo output missing%s", suffix);
+    }
 }
 
 bool outputCandidateResolve(const outputCandidateInput_t *input,
                             outputCandidatePlan_t *plan)
 {
-    uint8_t cursor = 0u;
     uint8_t activeIndex = 0u;
+    uint8_t servoOrdinal = 0u;
+    uint8_t minTarget = 0u;
+    uint8_t maxTarget = 0u;
+    uint8_t span = 0u;
     uint16_t servoMask = 0u;
+    bool servoPhase;
 
     if (plan == NULL) {
         return false;
     }
-    memset(plan, 0, sizeof(*plan));
-    for (uint8_t i = 0u; i < OUTPUT_CANDIDATE_MAX_SERVO_TARGETS; ++i) {
-        plan->servoSourceS[i] = OUTPUT_CANDIDATE_SOURCE_NONE;
-    }
+    initializePlan(plan);
     if (input == NULL || input->table == NULL) {
         writeError(plan->error, sizeof(plan->error), "invalid input");
         return false;
@@ -178,57 +183,80 @@ bool outputCandidateResolve(const outputCandidateInput_t *input,
                    "servo rule count exceeds capacity");
         return false;
     }
-
-    plan->motorRequested = input->motorRequested;
     for (uint8_t i = 0u; i < input->servoRuleCount; ++i) {
-        uint8_t target = input->servoRuleTargets[i];
-
-        if (target >= OUTPUT_CANDIDATE_MAX_SERVO_TARGETS) {
+        if (input->servoRuleTargets[i] >=
+            OUTPUT_CANDIDATE_MAX_SERVO_TARGETS) {
             writeError(plan->error, sizeof(plan->error),
                        "servo targetChannel out of range");
             return false;
         }
-        servoMask = (uint16_t)(servoMask | (uint16_t)(1u << target));
     }
-    plan->servoRequested = countUniqueBits(servoMask);
 
-    for (uint8_t motor = 0u;
-         motor < input->motorRequested &&
-         activeIndex < OUTPUT_CANDIDATE_MAX_ACTIVE;
-         ++motor) {
-        int8_t sourceS = nextFreeSourceS(input, &cursor);
+    plan->motorRequested = input->motorRequested;
+    if (input->servoRuleCount > 0u) {
+        minTarget = OUTPUT_CANDIDATE_MAX_SERVO_TARGETS;
+        for (uint8_t i = 0u; i < input->servoRuleCount; ++i) {
+            uint8_t target = input->servoRuleTargets[i];
 
-        if (sourceS == OUTPUT_CANDIDATE_SOURCE_NONE) {
-            break;
+            servoMask = (uint16_t)(servoMask | (uint16_t)(1u << target));
+            if (target < minTarget) {
+                minTarget = target;
+            }
+            if (target > maxTarget) {
+                maxTarget = target;
+            }
         }
-        appendActiveOutput(input, plan, &activeIndex, (uint8_t)sourceS,
-                           OUTPUT_CANDIDATE_DOMAIN_MOTOR,
-                           OUTPUT_CANDIDATE_NO_TARGET_CHANNEL,
-                           input->motorFrequencyHz);
-        plan->motorAssigned++;
+        span = (uint8_t)(1u + (uint8_t)(maxTarget - minTarget));
+    }
+    plan->servoRequested = span;
+    servoPhase = input->motorRequested == 0u;
+
+    for (uint8_t sourceS = 0u;
+         sourceS < input->table->count &&
+         activeIndex < OUTPUT_CANDIDATE_MAX_ACTIVE;
+         ++sourceS) {
+        const outputCandidateDescriptor_t *descriptor =
+            &input->table->descriptors[sourceS];
+
+        if (input->claims[sourceS] != OUTPUT_CANDIDATE_CLAIM_FREE) {
+            continue;
+        }
+        if (!servoPhase) {
+            if ((descriptor->allowedUsage & OUTPUT_CANDIDATE_USE_MOTOR) ==
+                0u) {
+                continue;
+            }
+            appendActiveOutput(input, plan, &activeIndex, sourceS,
+                               OUTPUT_CANDIDATE_DOMAIN_MOTOR,
+                               OUTPUT_CANDIDATE_NO_TARGET_CHANNEL, false,
+                               input->motorFrequencyHz);
+            plan->motorAssigned++;
+            if (plan->motorAssigned >= input->motorRequested) {
+                servoPhase = true;
+            }
+        } else {
+            uint8_t target;
+            bool hasRule;
+
+            if (servoOrdinal >= span) {
+                break;
+            }
+            if ((descriptor->allowedUsage & OUTPUT_CANDIDATE_USE_SERVO) ==
+                0u) {
+                continue;
+            }
+            target = (uint8_t)(minTarget + servoOrdinal);
+            hasRule =
+                (servoMask & (uint16_t)(1u << target)) != 0u;
+            appendActiveOutput(input, plan, &activeIndex, sourceS,
+                               OUTPUT_CANDIDATE_DOMAIN_SERVO, target,
+                               hasRule, input->servoFrequencyHz);
+            plan->servoSourceS[target] = (int8_t)sourceS;
+            plan->servoAssigned++;
+            servoOrdinal++;
+        }
     }
     plan->motorMissing = plan->motorAssigned < plan->motorRequested;
-
-    for (uint8_t target = 0u; target < OUTPUT_CANDIDATE_MAX_SERVO_TARGETS;
-         ++target) {
-        int8_t sourceS;
-
-        if ((servoMask & (uint16_t)(1u << target)) == 0u) {
-            continue;
-        }
-        if (activeIndex >= OUTPUT_CANDIDATE_MAX_ACTIVE) {
-            continue;
-        }
-        sourceS = nextFreeSourceS(input, &cursor);
-        if (sourceS == OUTPUT_CANDIDATE_SOURCE_NONE) {
-            continue;
-        }
-        appendActiveOutput(input, plan, &activeIndex, (uint8_t)sourceS,
-                           OUTPUT_CANDIDATE_DOMAIN_SERVO, target,
-                           input->servoFrequencyHz);
-        plan->servoSourceS[target] = sourceS;
-        plan->servoAssigned++;
-    }
     plan->unassignedServoCount =
         (uint8_t)(plan->servoRequested - plan->servoAssigned);
 
@@ -237,9 +265,8 @@ bool outputCandidateResolve(const outputCandidateInput_t *input,
     if (!plan->frequencyValid) {
         return false;
     }
-    if (plan->motorMissing) {
-        writeError(plan->error, sizeof(plan->error),
-                   "required motor output missing");
+    if (plan->motorMissing || plan->unassignedServoCount > 0u) {
+        writeShortageError(plan);
         return false;
     }
     return true;

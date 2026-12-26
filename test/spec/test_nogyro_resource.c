@@ -142,7 +142,7 @@ static void test_default_resource_static_and_runtime_only(void)
     reportState_t before;
     char line[64];
 
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     enterCli();
     fcConsoleStubClearCapture();
     snapshotReportState(&before);
@@ -202,14 +202,14 @@ static void test_n5_report_matches_candidate_plan(void)
     char line[160];
 
     setN5Scenario();
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_FALSE(outputModelBootResolve());
     plan = outputModelPlan();
     TEST_ASSERT_NOT_NULL(plan);
     TEST_ASSERT_EQUAL_UINT8(10u, plan->activeCount);
     TEST_ASSERT_EQUAL_UINT8(2u, plan->unassignedServoCount);
     TEST_ASSERT_TRUE(plan->frequencyValid);
     TEST_ASSERT_FALSE(plan->motorMissing);
-    TEST_ASSERT_EQUAL_STRING("", plan->error);
+    TEST_ASSERT_NOT_NULL(strstr(plan->error, "servo"));
     for (uint8_t i = 0; i < 10u; ++i) {
         TEST_ASSERT_EQUAL_UINT8(expectedSourceS[i], plan->outputs[i].sourceS);
         TEST_ASSERT_EQUAL_UINT8(i, plan->outputs[i].hardwareChannel);

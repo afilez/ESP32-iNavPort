@@ -36,7 +36,7 @@
 static void test_no_active_outputs_mapping_is_empty(void)
 {
     portConfigInit();
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_EQUAL_UINT8(0u, outputModelPlan()->activeCount);
     TEST_ASSERT_EQUAL_UINT8(0u, outputModelPlan()->unassignedServoCount);
 

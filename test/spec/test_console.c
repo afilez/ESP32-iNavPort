@@ -451,7 +451,7 @@ void setUp(void)
     ledConfigInit();
     motorProfileReset();
     mixerProfilesReset();
-    (void)outputModelRefresh();
+    (void)outputModelBootResolve();
     osdLayoutsReset();
     resetFwAutolandApproach(-1);
     systemConfig.current_battery_profile_index = 0;
@@ -3559,7 +3559,7 @@ static bool installResourceMixer(uint8_t motorCount, uint8_t servoCount)
         }
     }
     loadCustomServoMixer();
-    return outputModelRefresh();
+    return outputModelBootResolve();
 }
 
 typedef struct {

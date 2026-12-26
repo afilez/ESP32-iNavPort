@@ -391,15 +391,12 @@ static void rcOutputBuildCandidateMap(void)
 static bool rcOutputApplyPool(void)
 {
 #if TARGET_OUTPUT_MODEL_CANDIDATE_S
-    const outputCandidatePlan_t *plan;
-    bool resolved;
+    const outputCandidatePlan_t *plan = outputModelPlan();
 
-    resolved = outputModelRefresh();
-    plan = outputModelPlan();
     if (plan == NULL || !plan->frequencyValid) {
         return false;
     }
-    if (!resolved && fcLogPrintf != NULL) {
+    if (plan->error[0] != '\0' && fcLogPrintf != NULL) {
         fcLogPrintf("rc_output: candidate output model: %s\n",
                     outputModelLastError());
     }

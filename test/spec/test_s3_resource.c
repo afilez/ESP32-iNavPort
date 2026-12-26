@@ -112,7 +112,7 @@ static void test_default_resource_static_runtime_and_state(void)
 {
     s3ReportState_t before;
 
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     enterCli();
     fcConsoleStubClearCapture();
     snapshotS3ReportState(&before);

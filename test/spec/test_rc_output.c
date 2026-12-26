@@ -26,6 +26,7 @@
 #include "protocol/sbus/sbus.h"
 #include "protocol/sbus/sbus_output.h"
 #include "pwm/output_candidate.h"
+#include "pwm/output_model.h"
 #include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
 #include "protocol/msp/msp_fc.h"
@@ -360,6 +361,7 @@ void setUp(void)
         TEST_ASSERT_TRUE(paramSet("servo_lpf_hz", 0, &applied));
     }
     TEST_ASSERT_TRUE(pwmOutputSetRange(TARGET_PWM_MIN_US, TARGET_PWM_MAX_US));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_TRUE(rcOutputInit());
 }
 
@@ -1083,6 +1085,7 @@ void test_candidate_twelve_active_outputs_not_truncated(void)
     }
     loadCustomServoMixer();
 
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_TRUE(rcOutputInit());
     TEST_ASSERT_EQUAL_UINT8(12u, rcOutputCount());
     for (uint8_t channel = 0; channel < 6u; ++channel) {
@@ -1289,6 +1292,7 @@ static void test_pwm_output_init_applies_servo_rate_parameter(void)
     int timer;
 
     TEST_ASSERT_TRUE(paramSet("servo_pwm_rate", 330, &applied));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_TRUE(rcOutputInit());
 
     timer = mockPwmLedcTimerIndex(FC_ROLL_INDEX);
@@ -1358,6 +1362,7 @@ static void test_claimed_candidates_skip_and_later_slots_remain_active(void)
         TEST_ASSERT_TRUE(servoMixerSet(target, &extra));
     }
     loadCustomServoMixer();
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_TRUE(rcOutputInit());
     TEST_ASSERT_EQUAL_UINT8(8u, rcOutputCount());
 

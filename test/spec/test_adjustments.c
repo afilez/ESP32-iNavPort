@@ -9,6 +9,7 @@
  * that reaches the PWM mock, so a stored value that never reaches the live PID
  * cache would fail.
  */
+#include "pwm/output_model.h"
 #include "pwm/output_slot.h"
 #include "unity.h"
 
@@ -188,6 +189,7 @@ void setUp(void)
 
     halPwmDeinit();
     mockPwmReset();
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_TRUE(rcOutputInit());
     TEST_ASSERT_TRUE(controlInit());
     controlSetMode(OUTPUT_MODE_MANUAL);

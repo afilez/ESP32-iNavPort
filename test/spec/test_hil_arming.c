@@ -22,6 +22,7 @@
 #include "fc/runtime_config.h"
 #include "mock_pwm.h"
 #include "nav/nav.h"
+#include "pwm/output_model.h"
 #include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
 #include "rc/failsafe.h"
@@ -170,6 +171,7 @@ void setUp(void)
     }
     rcModesResetConditions();
     TEST_ASSERT_TRUE(pwmOutputSetRange(TARGET_PWM_MIN_US, TARGET_PWM_MAX_US));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_TRUE(rcOutputInit());
 
     /*

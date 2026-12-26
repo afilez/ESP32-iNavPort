@@ -64,7 +64,7 @@ static void configureN5Scene(void)
 static void test_no_active_outputs_mapping_is_empty(void)
 {
     portConfigInit();
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_EQUAL_UINT8(0u, outputModelPlan()->activeCount);
     TEST_ASSERT_EQUAL_UINT8(0u, outputModelPlan()->unassignedServoCount);
 
@@ -84,14 +84,14 @@ static void test_n5_active_plan_mapping_matches_plan(void)
     uint8_t expectedExt2[60];
 
     configureN5Scene();
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_FALSE(outputModelBootResolve());
     plan = outputModelPlan();
     TEST_ASSERT_NOT_NULL(plan);
     TEST_ASSERT_EQUAL_UINT8(10u, plan->activeCount);
     TEST_ASSERT_EQUAL_UINT8(2u, plan->unassignedServoCount);
     TEST_ASSERT_TRUE(plan->frequencyValid);
     TEST_ASSERT_FALSE(plan->motorMissing);
-    TEST_ASSERT_EQUAL_STRING("", plan->error);
+    TEST_ASSERT_NOT_NULL(strstr(plan->error, "servo"));
 
     memset(expectedA, 0, sizeof(expectedA));
     memset(expectedExt, 0, sizeof(expectedExt));

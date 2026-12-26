@@ -47,9 +47,17 @@ typedef enum {
     OUTPUT_CANDIDATE_DOMAIN_MOTOR = 1,
 } outputCandidateDomain_e;
 
+typedef enum {
+    OUTPUT_CANDIDATE_USE_MOTOR = 1u << 0,
+    OUTPUT_CANDIDATE_USE_SERVO = 1u << 1,
+    OUTPUT_CANDIDATE_USE_LED   = 1u << 2,
+} outputCandidateUsage_e;
+
 typedef struct {
     int8_t   pin;
     uint16_t capabilities; /* outputCandidateCapability_e bits */
+    uint8_t  virtualTimer; /* 0-based == sourceS; S-n <-> VTimer-n */
+    uint16_t allowedUsage; /* outputCandidateUsage_e bits */
 } outputCandidateDescriptor_t;
 
 typedef struct {
@@ -73,6 +81,7 @@ typedef struct {
     uint8_t  hardwareChannel; /* 0..OUTPUT_CANDIDATE_MAX_ACTIVE-1 */
     uint8_t  domain;          /* outputCandidateDomain_e */
     uint8_t  targetChannel;   /* servo rule target; 0xFF for motor */
+    bool     hasRule;         /* servo rule-backed; false for gap slots */
     uint32_t frequencyHz;
 } outputCandidateOutput_t;
 
@@ -81,8 +90,8 @@ typedef struct {
     uint8_t activeCount;
     uint8_t motorRequested;
     uint8_t motorAssigned;
-    uint8_t servoRequested;       /* unique targetChannel count */
-    uint8_t servoAssigned;
+    uint8_t servoRequested;       /* span = 1 + max - min */
+    uint8_t servoAssigned;        /* includes gap slots */
     uint8_t unassignedServoCount;
     bool    motorMissing;
     bool    frequencyValid;
@@ -104,9 +113,11 @@ bool outputCandidateValidateFrequency(const outputCandidateOutput_t *outputs,
                                      char *error, size_t errorLen);
 
 /*
- * Resolve the candidate plan.  Returns true only when the allocation and
- * frequency grouping succeed and every requested motor output is assigned.
- * The plan is always populated with the partial result and error text.
+ * Resolve the candidate plan.  Returns true only when every requested motor
+ * and servo slot (including gaps) is assigned and frequency grouping succeeds.
+ * Invalid input produces a zero plan; shortage or frequency failure keeps the
+ * partial plan and reports an error.  The resolver performs one TARGET-order
+ * scan with no backtracking or runtime refresh.
  */
 bool outputCandidateResolve(const outputCandidateInput_t *input,
                             outputCandidatePlan_t *plan);

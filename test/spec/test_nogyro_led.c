@@ -211,7 +211,7 @@ static void test_defaults_static_exclude_status_and_leave_strip_free(void)
     TEST_ASSERT_EQUAL_INT(0, mockGpioLedInitCalls());
     TEST_ASSERT_EQUAL_INT(0, mockGpioLedDeinitCalls());
 
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_NOT_NULL(outputModelPlan());
     TEST_ASSERT_EQUAL_UINT8(0u, outputModelPlan()->activeCount);
     TEST_ASSERT_TRUE(outputModelCandidatePinInTable(TARGET_LED_STRIP_GPIO));
@@ -233,7 +233,7 @@ static void test_strip_enable_disable_unarmed_claims_and_reconfigures(void)
     setMotorRules(1u);
     setServoRules(0u, 7u);
     setLedLength(4u);
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_TRUE(rcOutputInit());
     TEST_ASSERT_TRUE(mockPwmConfiguredMcpwm(1));
     TEST_ASSERT_EQUAL_INT(TARGET_LED_STRIP_GPIO, mockPwmMcpwmPin(1));
@@ -276,7 +276,7 @@ static void test_strip_enable_invalid_plan_has_no_partial_claim(void)
     setMotorRules(8u);
     setServoRules(0u, 0u);
     /* Without the strip claim, eight motors still fit. */
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_FALSE(outputModelPlan()->motorMissing);
     TEST_ASSERT_TRUE(outputModelCandidatePinFree(TARGET_LED_STRIP_GPIO));
 
@@ -299,7 +299,7 @@ static void test_strip_non_candidate_pin_skips_candidate_gate(void)
 
     ledConfigSetStripPin(TARGET_STATUS_LED_GPIO);
     TEST_ASSERT_TRUE(paramSet("feature_status_led", 1, NULL));
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_FALSE(outputModelCandidatePinInTable(TARGET_STATUS_LED_GPIO));
     TEST_ASSERT_FALSE(outputModelCandidatePinClaimedBy(
         TARGET_STATUS_LED_GPIO, OUTPUT_CANDIDATE_CLAIM_STATUS_LED));
@@ -329,7 +329,7 @@ static void test_status_feature_enable_disable_unarmed_no_candidate_reentry(void
 
     setMotorRules(1u);
     setServoRules(0u, 7u);
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_EQUAL_UINT8(8u, outputModelPlan()->activeCount);
     TEST_ASSERT_TRUE(rcOutputInit());
     TEST_ASSERT_FALSE(outputModelCandidatePinInTable(TARGET_STATUS_LED_GPIO));
@@ -370,7 +370,7 @@ static void test_status_enable_refused_while_armed(void)
 
     setMotorRules(1u);
     setServoRules(0u, 6u);
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_EQUAL_UINT8(7u, outputModelPlan()->activeCount);
     TEST_ASSERT_TRUE(rcOutputInit());
     TEST_ASSERT_TRUE(armOutputs());
@@ -392,7 +392,7 @@ static void test_status_disable_refused_while_armed(void)
 
     setMotorRules(1u);
     setServoRules(0u, 6u);
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_TRUE(rcOutputInit());
     TEST_ASSERT_TRUE(statusLedSetFeatureEnabled(true));
     TEST_ASSERT_TRUE(armOutputs());
@@ -417,7 +417,7 @@ static void test_strip_enable_refused_while_armed(void)
     setMotorRules(1u);
     setServoRules(0u, 7u);
     setLedLength(4u);
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_TRUE(rcOutputInit());
     TEST_ASSERT_TRUE(armOutputs());
     pinBefore = mockPwmMcpwmPin(1);
@@ -438,7 +438,7 @@ static void test_strip_disable_refused_while_armed(void)
     setMotorRules(1u);
     setServoRules(0u, 7u);
     setLedLength(4u);
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_TRUE(rcOutputInit());
     TEST_ASSERT_TRUE(ledConfigSetFeatureEnabled(true));
     TEST_ASSERT_TRUE(armOutputs());
@@ -463,7 +463,7 @@ static void test_feature_apply_mask_drives_candidate_strip_flow(void)
     setMotorRules(1u);
     setServoRules(0u, 7u);
     setLedLength(4u);
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_TRUE(rcOutputInit());
     mask = featureMask();
     TEST_ASSERT_EQUAL_HEX32(0u, mask & FEATURE_LED_STRIP);
@@ -495,7 +495,7 @@ static void test_feature_apply_mask_armed_leaves_mask_unchanged(void)
     setMotorRules(1u);
     setServoRules(0u, 7u);
     setLedLength(4u);
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_TRUE(rcOutputInit());
     TEST_ASSERT_TRUE(armOutputs());
     baseline = featureMask();

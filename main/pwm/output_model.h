@@ -18,7 +18,7 @@
 
 const outputCandidateTable_t *outputModelCandidateTable(void);
 bool outputModelResolve(outputCandidatePlan_t *out);
-bool outputModelRefresh(void);
+bool outputModelBootResolve(void);
 const outputCandidatePlan_t *outputModelPlan(void);
 const char *outputModelLastError(void);
 uint8_t outputModelActiveCount(void);
@@ -33,7 +33,7 @@ bool outputModelCandidatePinActive(int8_t pin);
 void outputModelTestSetPlan(const outputCandidatePlan_t *plan);
 #endif
 #else
-bool outputModelRefresh(void);
+bool outputModelBootResolve(void);
 uint8_t outputModelActiveCount(void);
 int8_t outputModelActivePin(uint8_t hardwareChannel);
 uint8_t outputModelActiveDomain(uint8_t hardwareChannel);

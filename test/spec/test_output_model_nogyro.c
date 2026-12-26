@@ -155,12 +155,12 @@ static void test_plan_n5_working_example_end_to_end(void)
     setMotorRules(1u);
     setServoRulesSequential(0u, 11u);
 
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_FALSE(outputModelBootResolve());
     plan = outputModelPlan();
     TEST_ASSERT_NOT_NULL(plan);
     TEST_ASSERT_TRUE(plan->frequencyValid);
     TEST_ASSERT_FALSE(plan->motorMissing);
-    TEST_ASSERT_EQUAL_STRING("", plan->error);
+    TEST_ASSERT_NOT_NULL(strstr(plan->error, "servo"));
     TEST_ASSERT_EQUAL_UINT8(10u, plan->activeCount);
     TEST_ASSERT_EQUAL_UINT8(1u, plan->motorRequested);
     TEST_ASSERT_EQUAL_UINT8(1u, plan->motorAssigned);
@@ -197,6 +197,17 @@ static void test_plan_n5_working_example_end_to_end(void)
 
 static void test_candidate_membership_and_static_exclusion(void)
 {
+    const outputCandidateTable_t *table = outputModelCandidateTable();
+
+    TEST_ASSERT_NOT_NULL(table);
+    for (uint8_t i = 0; i < TARGET_OUTPUT_CANDIDATE_COUNT; ++i) {
+        TEST_ASSERT_EQUAL_UINT8(i, table->descriptors[i].virtualTimer);
+        TEST_ASSERT_EQUAL_HEX16(
+            (uint16_t)(OUTPUT_CANDIDATE_USE_MOTOR |
+                       OUTPUT_CANDIDATE_USE_SERVO |
+                       (i == 7u ? OUTPUT_CANDIDATE_USE_LED : 0u)),
+            table->descriptors[i].allowedUsage);
+    }
     TEST_ASSERT_TRUE(outputModelCandidatePinInTable(20));
     TEST_ASSERT_TRUE(outputModelCandidatePinInTable(8));
     TEST_ASSERT_TRUE(outputModelCandidatePinInTable(2));
@@ -215,7 +226,7 @@ static void test_candidate_membership_and_static_exclusion(void)
     TEST_ASSERT_FALSE(outputModelCandidatePinInTable(-1));
 
     TEST_ASSERT_TRUE(paramSet("feature_status_led", 1, NULL));
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_FALSE(outputModelCandidatePinInTable(TARGET_STATUS_LED_GPIO));
     TEST_ASSERT_FALSE(outputModelCandidatePinClaimedBy(
         TARGET_STATUS_LED_GPIO, OUTPUT_CANDIDATE_CLAIM_STATUS_LED));
@@ -224,7 +235,7 @@ static void test_candidate_membership_and_static_exclusion(void)
     TEST_ASSERT_EQUAL_UINT8(0u, outputModelPlan()->activeCount);
 
     TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_TRUE(outputModelCandidatePinInTable(TARGET_LED_STRIP_GPIO));
     TEST_ASSERT_TRUE(outputModelCandidatePinClaimedBy(
         TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
@@ -239,7 +250,7 @@ static void test_runtime_declaration_toggle_matrix(void)
     };
     char err[96] = "";
 
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_EQUAL_UINT8(0u, outputModelPlan()->activeCount);
     for (uint8_t i = 0; i < TARGET_OUTPUT_CANDIDATE_COUNT; ++i) {
         TEST_ASSERT_TRUE(outputModelCandidatePinFree(allPins[i]));
@@ -253,7 +264,7 @@ static void test_runtime_declaration_toggle_matrix(void)
                                          sizeof(err)));
     TEST_ASSERT_TRUE(portConfigApplyPort(2u, SERIAL_FUNCTION_MSP, NULL, err,
                                          sizeof(err)));
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
                             outputModelCandidatePinClaim(0));
     TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
@@ -278,7 +289,7 @@ static void test_runtime_declaration_toggle_matrix(void)
                                                        OUTPUT_CANDIDATE_CLAIM_I2C));
 
     TEST_ASSERT_TRUE(paramSet("feature_status_led", 1, NULL));
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
                             outputModelCandidatePinClaim(2));
     TEST_ASSERT_FALSE(outputModelCandidatePinInTable(TARGET_STATUS_LED_GPIO));
@@ -289,7 +300,7 @@ static void test_runtime_declaration_toggle_matrix(void)
     TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
     TEST_ASSERT_TRUE(paramSet("feature_led_strip", 0, NULL));
     portConfigInit();
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     for (uint8_t i = 0; i < TARGET_OUTPUT_CANDIDATE_COUNT; ++i) {
         TEST_ASSERT_TRUE(outputModelCandidatePinFree(allPins[i]));
         TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
@@ -308,7 +319,7 @@ static void test_twelve_channel_cap_and_optional_servo_not_pwm_error(void)
     setMotorRules(1u);
     setServoRulesSequential(0u, 14u);
 
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_FALSE(outputModelBootResolve());
     plan = outputModelPlan();
     TEST_ASSERT_EQUAL_UINT8(12u, plan->activeCount);
     TEST_ASSERT_EQUAL_UINT8(1u, plan->motorAssigned);
@@ -317,6 +328,7 @@ static void test_twelve_channel_cap_and_optional_servo_not_pwm_error(void)
     TEST_ASSERT_EQUAL_UINT8(3u, plan->unassignedServoCount);
     TEST_ASSERT_FALSE(plan->motorMissing);
     TEST_ASSERT_TRUE(plan->frequencyValid);
+    TEST_ASSERT_NOT_NULL(strstr(plan->error, "servo"));
     assertPlanSourceOrder(plan, expectedSourceS, 12u);
     TEST_ASSERT_EQUAL_INT8(OUTPUT_CANDIDATE_SOURCE_NONE,
                            plan->servoSourceS[11]);
@@ -346,7 +358,7 @@ static void test_target_channel_mapping_pwm_pins_frequencies_and_reconfigure(voi
     setMotorRules(1u);
     setServoRule(0u, 2u);
     servoParams[2].middle = 1600;
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     plan = outputModelPlan();
     TEST_ASSERT_EQUAL_UINT8(2u, plan->activeCount);
     TEST_ASSERT_EQUAL_UINT8(0u, plan->outputs[0].sourceS);
@@ -361,6 +373,7 @@ static void test_target_channel_mapping_pwm_pins_frequencies_and_reconfigure(voi
 
     TEST_ASSERT_EQUAL_INT(333, pwmOutputResolveFrequency(0));
     TEST_ASSERT_EQUAL_INT(50, pwmOutputResolveFrequency(1));
+    TEST_ASSERT_TRUE(plan->outputs[1].hasRule);
     TEST_ASSERT_TRUE(rcOutputInit());
     TEST_ASSERT_EQUAL_UINT8(2u, rcOutputCount());
     TEST_ASSERT_TRUE(mockPwmConfiguredLedc(0));
@@ -404,7 +417,7 @@ static void test_motor_missing_flag_blocks_pwm_availability(void)
                                          err, sizeof(err)));
     setMotorRules(8u);
 
-    TEST_ASSERT_FALSE(outputModelRefresh());
+    TEST_ASSERT_FALSE(outputModelBootResolve());
     plan = outputModelPlan();
     TEST_ASSERT_TRUE(plan->motorMissing);
     TEST_ASSERT_EQUAL_UINT8(8u, plan->motorRequested);
@@ -426,6 +439,27 @@ static void test_motor_missing_flag_blocks_pwm_availability(void)
                       ARMING_DISABLED_PWM_OUTPUT_ERROR) != 0u);
 }
 
+static void test_boot_plan_is_frozen_until_reboot_resolve(void)
+{
+    const outputCandidatePlan_t *plan;
+    outputCandidatePlan_t before;
+
+    setMotorRules(1u);
+    setServoRulesSequential(0u, 1u);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    plan = outputModelPlan();
+    TEST_ASSERT_EQUAL_UINT8(2u, plan->activeCount);
+    before = *plan;
+
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
+    setMotorRules(2u);
+    TEST_ASSERT_EQUAL_MEMORY(&before, outputModelPlan(), sizeof(before));
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelPlan()->activeCount);
+
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(3u, outputModelPlan()->activeCount);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -435,5 +469,6 @@ int main(void)
     RUN_TEST(test_twelve_channel_cap_and_optional_servo_not_pwm_error);
     RUN_TEST(test_target_channel_mapping_pwm_pins_frequencies_and_reconfigure);
     RUN_TEST(test_motor_missing_flag_blocks_pwm_availability);
+    RUN_TEST(test_boot_plan_is_frozen_until_reboot_resolve);
     return UNITY_END();
 }

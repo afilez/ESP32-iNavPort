@@ -2008,6 +2008,10 @@ void fcMain(void)
     }
     failsafeInit();
     failsafeReset();
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    /* Boot output-model capture: must run once before rcOutputInit(). */
+    (void)outputModelBootResolve();
+#endif
     if (!rcOutputInit()) {
         FC_LOG_ERROR("PWM init failed\n");
         for (;;) {

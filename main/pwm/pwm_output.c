@@ -246,7 +246,6 @@ static bool startHal(void)
     hal_pwm_config_t config;
     uint8_t count;
 
-    (void)outputModelRefresh();
     plan = outputModelPlan();
     if (plan == NULL || !plan->frequencyValid) {
         if (fcLogPrintf != NULL) {

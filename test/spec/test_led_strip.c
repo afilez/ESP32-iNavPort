@@ -459,7 +459,7 @@ static void test_candidate_model_claims_gy87_strip_pin(void)
     for (uint16_t i = 0; i < 4u; ++i) {
         TEST_ASSERT_TRUE(ledConfigSet(i, &config));
     }
-    TEST_ASSERT_TRUE(outputModelRefresh());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
     TEST_ASSERT_EQUAL_UINT8(2u, outputModelPlan()->activeCount);
     TEST_ASSERT_TRUE(outputModelCandidatePinFree(TARGET_LED_STRIP_GPIO));
 

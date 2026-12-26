@@ -3,8 +3,8 @@
  *
  * These tests exercise only main/pwm/output_candidate.c: no ESP-IDF, no HAL
  * calls and no TARGET macros.  The S1..S14 fixture mirrors the FC_C6_NOGYRO
- * candidate table (GPIO20..GPIO3, no GPIO16/17) and injected runtime claims
- * model the declarations that the output-model adapter will derive later.
+ * candidate table (GPIO20..GPIO3, no GPIO16/17) with fixed VTimer identity,
+ * allowed usage bits and injected boot claims.
  */
 #include "unity.h"
 
@@ -23,20 +23,35 @@ void tearDown(void)
 }
 
 static const outputCandidateDescriptor_t s_fixtureCandidates[] = {
-    { 20, OUTPUT_CANDIDATE_CAP_PWM },
-    { 19, OUTPUT_CANDIDATE_CAP_PWM },
-    { 18, OUTPUT_CANDIDATE_CAP_PWM },
-    { 14, OUTPUT_CANDIDATE_CAP_PWM },
-    { 9,  OUTPUT_CANDIDATE_CAP_PWM },
-    { 0,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC },
-    { 1,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC },
-    { 8,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_LED_STRIP },
-    { 5,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX },
-    { 4,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX },
-    { 6,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX },
-    { 7,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX },
-    { 2,  OUTPUT_CANDIDATE_CAP_PWM },
-    { 3,  OUTPUT_CANDIDATE_CAP_PWM },
+    { 20, OUTPUT_CANDIDATE_CAP_PWM, 0,
+      OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
+    { 19, OUTPUT_CANDIDATE_CAP_PWM, 1,
+      OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
+    { 18, OUTPUT_CANDIDATE_CAP_PWM, 2,
+      OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
+    { 14, OUTPUT_CANDIDATE_CAP_PWM, 3,
+      OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
+    { 9,  OUTPUT_CANDIDATE_CAP_PWM, 4,
+      OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
+    { 0,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC, 5,
+      OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
+    { 1,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC, 6,
+      OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
+    { 8,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_LED_STRIP, 7,
+      OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO |
+          OUTPUT_CANDIDATE_USE_LED },
+    { 5,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX, 8,
+      OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
+    { 4,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX, 9,
+      OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
+    { 6,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX, 10,
+      OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
+    { 7,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX, 11,
+      OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
+    { 2,  OUTPUT_CANDIDATE_CAP_PWM, 12,
+      OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
+    { 3,  OUTPUT_CANDIDATE_CAP_PWM, 13,
+      OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
 };
 
 static const outputCandidateTable_t s_fixtureTable = {
@@ -74,6 +89,31 @@ static void assertSourceSequence(const outputCandidatePlan_t *plan,
     }
 }
 
+static void assertZeroPlan(const outputCandidatePlan_t *plan)
+{
+    TEST_ASSERT_EQUAL_UINT8(0u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan->motorRequested);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan->motorAssigned);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan->servoRequested);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan->servoAssigned);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan->unassignedServoCount);
+    TEST_ASSERT_FALSE(plan->motorMissing);
+    TEST_ASSERT_FALSE(plan->frequencyValid);
+    for (uint8_t i = 0; i < OUTPUT_CANDIDATE_MAX_ACTIVE; ++i) {
+        TEST_ASSERT_EQUAL_INT8(0, plan->outputs[i].pin);
+        TEST_ASSERT_EQUAL_UINT8(0u, plan->outputs[i].sourceS);
+        TEST_ASSERT_EQUAL_UINT8(0u, plan->outputs[i].hardwareChannel);
+        TEST_ASSERT_EQUAL_UINT8(0u, plan->outputs[i].domain);
+        TEST_ASSERT_EQUAL_UINT8(0u, plan->outputs[i].targetChannel);
+        TEST_ASSERT_EQUAL_UINT32(0u, plan->outputs[i].frequencyHz);
+        TEST_ASSERT_FALSE(plan->outputs[i].hasRule);
+    }
+    for (uint8_t i = 0; i < OUTPUT_CANDIDATE_MAX_SERVO_TARGETS; ++i) {
+        TEST_ASSERT_EQUAL_INT8(OUTPUT_CANDIDATE_SOURCE_NONE,
+                               plan->servoSourceS[i]);
+    }
+}
+
 static void fillOutputs(outputCandidateOutput_t *outputs, uint8_t count,
                         const uint32_t *frequencies)
 {
@@ -105,6 +145,12 @@ static void test_candidate_table_fixture_s1_to_s14(void)
 
         TEST_ASSERT_NOT_NULL(descriptor);
         TEST_ASSERT_EQUAL_INT8(expectedPins[i], descriptor->pin);
+        TEST_ASSERT_EQUAL_UINT8(i, descriptor->virtualTimer);
+        TEST_ASSERT_EQUAL_HEX16(
+            (uint16_t)(OUTPUT_CANDIDATE_USE_MOTOR |
+                       OUTPUT_CANDIDATE_USE_SERVO |
+                       (i == 7u ? OUTPUT_CANDIDATE_USE_LED : 0u)),
+            descriptor->allowedUsage);
         TEST_ASSERT_NOT_EQUAL_INT8(15, descriptor->pin);
         TEST_ASSERT_NOT_EQUAL_INT8(16, descriptor->pin);
         TEST_ASSERT_NOT_EQUAL_INT8(17, descriptor->pin);
@@ -152,8 +198,14 @@ static void test_candidate_table_capacity_sixteen_and_overflow(void)
     memcpy(candidates, s_fixtureCandidates, sizeof(s_fixtureCandidates));
     candidates[14].pin = 16;
     candidates[14].capabilities = OUTPUT_CANDIDATE_CAP_PWM;
+    candidates[14].virtualTimer = 14u;
+    candidates[14].allowedUsage = OUTPUT_CANDIDATE_USE_MOTOR |
+                                  OUTPUT_CANDIDATE_USE_SERVO;
     candidates[15].pin = 17;
     candidates[15].capabilities = OUTPUT_CANDIDATE_CAP_PWM;
+    candidates[15].virtualTimer = 15u;
+    candidates[15].allowedUsage = OUTPUT_CANDIDATE_USE_MOTOR |
+                                  OUTPUT_CANDIDATE_USE_SERVO;
 
     TEST_ASSERT_EQUAL_UINT8(16u, outputCandidateTableCount(&table16));
     TEST_ASSERT_NOT_NULL(outputCandidateTableAt(&table16, 15u));
@@ -167,6 +219,7 @@ static void test_candidate_table_capacity_sixteen_and_overflow(void)
     TEST_ASSERT_EQUAL_UINT8(1u, plan.motorAssigned);
     TEST_ASSERT_EQUAL_UINT8(15u, plan.outputs[0].sourceS);
     TEST_ASSERT_EQUAL_INT8(17, plan.outputs[0].pin);
+    TEST_ASSERT_EQUAL_UINT8(15u, plan.outputs[0].sourceS);
 
     input = makeInput();
     input.table = &table17;
@@ -174,6 +227,36 @@ static void test_candidate_table_capacity_sixteen_and_overflow(void)
     TEST_ASSERT_NULL(outputCandidateTableAt(&table17, 0u));
     TEST_ASSERT_FALSE(outputCandidateResolve(&input, &plan));
     TEST_ASSERT_NOT_NULL(strstr(plan.error, "capacity"));
+}
+
+static void test_invalid_inputs_produce_zero_plan_and_exact_errors(void)
+{
+    outputCandidateInput_t input = makeInput();
+    outputCandidatePlan_t plan;
+
+    TEST_ASSERT_FALSE(outputCandidateResolve(NULL, &plan));
+    assertZeroPlan(&plan);
+    TEST_ASSERT_EQUAL_STRING("invalid input", plan.error);
+
+    input.table = NULL;
+    TEST_ASSERT_FALSE(outputCandidateResolve(&input, &plan));
+    assertZeroPlan(&plan);
+    TEST_ASSERT_EQUAL_STRING("invalid input", plan.error);
+
+    input = makeInput();
+    input.servoRuleCount = (uint8_t)(OUTPUT_CANDIDATE_MAX_SERVO_RULES + 1u);
+    TEST_ASSERT_FALSE(outputCandidateResolve(&input, &plan));
+    assertZeroPlan(&plan);
+    TEST_ASSERT_EQUAL_STRING("servo rule count exceeds capacity", plan.error);
+
+    input = makeInput();
+    input.motorRequested = 1u;
+    input.servoRuleCount = 2u;
+    input.servoRuleTargets[0] = 1u;
+    input.servoRuleTargets[1] = OUTPUT_CANDIDATE_MAX_SERVO_TARGETS;
+    TEST_ASSERT_FALSE(outputCandidateResolve(&input, &plan));
+    assertZeroPlan(&plan);
+    TEST_ASSERT_EQUAL_STRING("servo targetChannel out of range", plan.error);
 }
 
 static void test_uart_duplex_claims_both_directions(void)
@@ -197,6 +280,7 @@ static void test_uart_duplex_claims_both_directions(void)
         TEST_ASSERT_NOT_EQUAL_UINT8(9u, plan.outputs[i].sourceS);
         TEST_ASSERT_NOT_EQUAL_UINT8(10u, plan.outputs[i].sourceS);
         TEST_ASSERT_NOT_EQUAL_UINT8(11u, plan.outputs[i].sourceS);
+        TEST_ASSERT_TRUE(plan.outputs[i].hasRule);
     }
 }
 
@@ -345,6 +429,8 @@ static void test_plain_pwm_tail_remains_free_without_i2c_claims(void)
     TEST_ASSERT_EQUAL_UINT8(13u, plan.outputs[6].sourceS);
     TEST_ASSERT_EQUAL_INT8(2, plan.outputs[5].pin);
     TEST_ASSERT_EQUAL_INT8(3, plan.outputs[6].pin);
+    TEST_ASSERT_EQUAL_UINT8(12u, plan.outputs[5].sourceS);
+    TEST_ASSERT_EQUAL_UINT8(13u, plan.outputs[6].sourceS);
     TEST_ASSERT_EQUAL_HEX16(OUTPUT_CANDIDATE_CAP_PWM,
                             s_fixtureCandidates[12].capabilities);
     TEST_ASSERT_EQUAL_HEX16(OUTPUT_CANDIDATE_CAP_PWM,
@@ -369,10 +455,10 @@ static void test_n5_working_example(void)
     input.motorRequested = 1u;
     setSequentialServoRules(&input, 0u, 11u);
 
-    TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
+    TEST_ASSERT_FALSE(outputCandidateResolve(&input, &plan));
     TEST_ASSERT_TRUE(plan.frequencyValid);
     TEST_ASSERT_FALSE(plan.motorMissing);
-    TEST_ASSERT_EQUAL_STRING("", plan.error);
+    TEST_ASSERT_NOT_NULL(strstr(plan.error, "servo"));
     TEST_ASSERT_EQUAL_UINT8(10u, plan.activeCount);
     TEST_ASSERT_EQUAL_UINT8(1u, plan.motorRequested);
     TEST_ASSERT_EQUAL_UINT8(1u, plan.motorAssigned);
@@ -399,6 +485,7 @@ static void test_n5_working_example(void)
                                 output->domain);
         TEST_ASSERT_EQUAL_UINT32(50u, output->frequencyHz);
         TEST_ASSERT_EQUAL_UINT8(i, output->targetChannel);
+        TEST_ASSERT_TRUE(output->hasRule);
         TEST_ASSERT_EQUAL_INT8((int8_t)expectedServoSourceS[i],
                                plan.servoSourceS[i]);
     }
@@ -425,18 +512,21 @@ static void test_twelve_channel_cap_and_unassigned_servos(void)
     TEST_ASSERT_EQUAL_UINT8(0u, plan.unassignedServoCount);
     TEST_ASSERT_FALSE(plan.motorMissing);
     TEST_ASSERT_EQUAL_STRING("", plan.error);
+    for (uint8_t i = 1u; i < 12u; ++i) {
+        TEST_ASSERT_TRUE(plan.outputs[i].hasRule);
+    }
 
     input = makeInput();
     input.motorRequested = 1u;
     setSequentialServoRules(&input, 0u, 14u);
-    TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
+    TEST_ASSERT_FALSE(outputCandidateResolve(&input, &plan));
     assertSourceSequence(&plan, expected, 12u);
     TEST_ASSERT_EQUAL_UINT8(14u, plan.servoRequested);
     TEST_ASSERT_EQUAL_UINT8(11u, plan.servoAssigned);
     TEST_ASSERT_EQUAL_UINT8(3u, plan.unassignedServoCount);
     TEST_ASSERT_FALSE(plan.motorMissing);
     TEST_ASSERT_TRUE(plan.frequencyValid);
-    TEST_ASSERT_EQUAL_STRING("", plan.error);
+    TEST_ASSERT_NOT_NULL(strstr(plan.error, "servo"));
     TEST_ASSERT_EQUAL_INT8(1, plan.servoSourceS[0]);
     TEST_ASSERT_EQUAL_INT8(11, plan.servoSourceS[10]);
     TEST_ASSERT_EQUAL_INT8(OUTPUT_CANDIDATE_SOURCE_NONE,
@@ -445,6 +535,13 @@ static void test_twelve_channel_cap_and_unassigned_servos(void)
                            plan.servoSourceS[12]);
     TEST_ASSERT_EQUAL_INT8(OUTPUT_CANDIDATE_SOURCE_NONE,
                            plan.servoSourceS[13]);
+    for (uint8_t i = 0; i < 12u; ++i) {
+        TEST_ASSERT_EQUAL_UINT8(i, plan.outputs[i].sourceS);
+        TEST_ASSERT_EQUAL_UINT8(i, plan.outputs[i].hardwareChannel);
+    }
+    for (uint8_t i = 1u; i < 12u; ++i) {
+        TEST_ASSERT_TRUE(plan.outputs[i].hasRule);
+    }
 }
 
 static void test_motor_missing_reports_error_without_reuse(void)
@@ -491,34 +588,84 @@ static void test_motor_missing_reports_error_without_reuse(void)
     TEST_ASSERT_EQUAL_INT8(3, plan.outputs[0].pin);
 }
 
-static void test_servo_target_channels_deduped_and_sorted(void)
+static void test_servo_span_gaps_and_shortage_no_dedupe(void)
 {
     outputCandidateInput_t input = makeInput();
     outputCandidatePlan_t plan;
     static const uint8_t rules[] = { 5, 0, 3, 5, 0, 15, 3 };
-    static const uint8_t expectedTargets[] = { 0, 3, 5, 15 };
 
     input.servoRuleCount = (uint8_t)sizeof(rules);
     memcpy(input.servoRuleTargets, rules, sizeof(rules));
-    TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
-    TEST_ASSERT_EQUAL_UINT8(4u, plan.servoRequested);
-    TEST_ASSERT_EQUAL_UINT8(4u, plan.servoAssigned);
-    TEST_ASSERT_EQUAL_UINT8(0u, plan.unassignedServoCount);
-    TEST_ASSERT_EQUAL_UINT8(4u, plan.activeCount);
-    TEST_ASSERT_EQUAL_UINT8(0u, plan.outputs[0].sourceS);
-    TEST_ASSERT_EQUAL_INT8(20, plan.outputs[0].pin);
-    for (uint8_t i = 0; i < plan.activeCount; ++i) {
-        TEST_ASSERT_EQUAL_UINT8(expectedTargets[i],
-                                plan.outputs[i].targetChannel);
-        TEST_ASSERT_EQUAL_UINT8(i, plan.outputs[i].sourceS);
-        TEST_ASSERT_EQUAL_INT8((int8_t)i, plan.servoSourceS[expectedTargets[i]]);
+    TEST_ASSERT_FALSE(outputCandidateResolve(&input, &plan));
+    TEST_ASSERT_EQUAL_UINT8(16u, plan.servoRequested);
+    TEST_ASSERT_EQUAL_UINT8(12u, plan.servoAssigned);
+    TEST_ASSERT_EQUAL_UINT8(4u, plan.unassignedServoCount);
+    TEST_ASSERT_EQUAL_UINT8(12u, plan.activeCount);
+    TEST_ASSERT_NOT_NULL(strstr(plan.error, "servo"));
+    for (uint8_t i = 0; i < 12u; ++i) {
+        const outputCandidateOutput_t *output = &plan.outputs[i];
+
+        TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_DOMAIN_SERVO,
+                                output->domain);
+        TEST_ASSERT_EQUAL_UINT8(i, output->sourceS);
+        TEST_ASSERT_EQUAL_UINT8(i, output->hardwareChannel);
+        TEST_ASSERT_EQUAL_UINT8(i, output->targetChannel);
+        TEST_ASSERT_EQUAL_INT8((int8_t)i, plan.servoSourceS[i]);
+        TEST_ASSERT_EQUAL_UINT8(i == 0u || i == 3u || i == 5u ? 1u : 0u,
+                                output->hasRule ? 1u : 0u);
     }
     TEST_ASSERT_EQUAL_INT8(OUTPUT_CANDIDATE_SOURCE_NONE,
-                           plan.servoSourceS[1]);
+                           plan.servoSourceS[12]);
     TEST_ASSERT_EQUAL_INT8(OUTPUT_CANDIDATE_SOURCE_NONE,
-                           plan.servoSourceS[4]);
+                           plan.servoSourceS[13]);
     TEST_ASSERT_EQUAL_INT8(OUTPUT_CANDIDATE_SOURCE_NONE,
                            plan.servoSourceS[14]);
+    TEST_ASSERT_EQUAL_INT8(OUTPUT_CANDIDATE_SOURCE_NONE,
+                           plan.servoSourceS[15]);
+}
+
+static void test_servo_min_offset_and_multi_rule_same_target(void)
+{
+    outputCandidateInput_t input = makeInput();
+    outputCandidatePlan_t plan;
+    static const uint8_t duplicateRules[] = { 2, 2 };
+    static const uint8_t spanRules[] = { 2, 4, 2 };
+
+    input.servoRuleCount = (uint8_t)sizeof(duplicateRules);
+    memcpy(input.servoRuleTargets, duplicateRules, sizeof(duplicateRules));
+    TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
+    TEST_ASSERT_EQUAL_UINT8(0u, plan.motorRequested);
+    TEST_ASSERT_EQUAL_UINT8(1u, plan.servoRequested);
+    TEST_ASSERT_EQUAL_UINT8(1u, plan.servoAssigned);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan.unassignedServoCount);
+    TEST_ASSERT_EQUAL_UINT8(1u, plan.activeCount);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan.outputs[0].sourceS);
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_DOMAIN_SERVO,
+                            plan.outputs[0].domain);
+    TEST_ASSERT_EQUAL_UINT8(2u, plan.outputs[0].targetChannel);
+    TEST_ASSERT_TRUE(plan.outputs[0].hasRule);
+    TEST_ASSERT_EQUAL_INT8(0, plan.servoSourceS[2]);
+    TEST_ASSERT_EQUAL_INT8(OUTPUT_CANDIDATE_SOURCE_NONE,
+                           plan.servoSourceS[0]);
+    TEST_ASSERT_EQUAL_INT8(OUTPUT_CANDIDATE_SOURCE_NONE,
+                           plan.servoSourceS[1]);
+
+    input = makeInput();
+    input.servoRuleCount = (uint8_t)sizeof(spanRules);
+    memcpy(input.servoRuleTargets, spanRules, sizeof(spanRules));
+    TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
+    TEST_ASSERT_EQUAL_UINT8(3u, plan.servoRequested);
+    TEST_ASSERT_EQUAL_UINT8(3u, plan.servoAssigned);
+    TEST_ASSERT_EQUAL_UINT8(3u, plan.activeCount);
+    TEST_ASSERT_EQUAL_UINT8(2u, plan.outputs[0].targetChannel);
+    TEST_ASSERT_EQUAL_UINT8(3u, plan.outputs[1].targetChannel);
+    TEST_ASSERT_EQUAL_UINT8(4u, plan.outputs[2].targetChannel);
+    TEST_ASSERT_TRUE(plan.outputs[0].hasRule);
+    TEST_ASSERT_FALSE(plan.outputs[1].hasRule);
+    TEST_ASSERT_TRUE(plan.outputs[2].hasRule);
+    TEST_ASSERT_EQUAL_INT8(0, plan.servoSourceS[2]);
+    TEST_ASSERT_EQUAL_INT8(1, plan.servoSourceS[3]);
+    TEST_ASSERT_EQUAL_INT8(2, plan.servoSourceS[4]);
 }
 
 static void test_zero_and_multiple_motors_ordering(void)
@@ -532,12 +679,18 @@ static void test_zero_and_multiple_motors_ordering(void)
     TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
     TEST_ASSERT_EQUAL_UINT8(0u, plan.motorRequested);
     TEST_ASSERT_EQUAL_UINT8(0u, plan.motorAssigned);
-    TEST_ASSERT_EQUAL_UINT8(2u, plan.servoRequested);
-    TEST_ASSERT_EQUAL_UINT8(2u, plan.activeCount);
+    TEST_ASSERT_EQUAL_UINT8(3u, plan.servoRequested);
+    TEST_ASSERT_EQUAL_UINT8(3u, plan.servoAssigned);
+    TEST_ASSERT_EQUAL_UINT8(3u, plan.activeCount);
     TEST_ASSERT_EQUAL_UINT8(2u, plan.outputs[0].targetChannel);
     TEST_ASSERT_EQUAL_UINT8(0u, plan.outputs[0].sourceS);
-    TEST_ASSERT_EQUAL_UINT8(4u, plan.outputs[1].targetChannel);
+    TEST_ASSERT_TRUE(plan.outputs[0].hasRule);
+    TEST_ASSERT_EQUAL_UINT8(3u, plan.outputs[1].targetChannel);
     TEST_ASSERT_EQUAL_UINT8(1u, plan.outputs[1].sourceS);
+    TEST_ASSERT_FALSE(plan.outputs[1].hasRule);
+    TEST_ASSERT_EQUAL_UINT8(4u, plan.outputs[2].targetChannel);
+    TEST_ASSERT_EQUAL_UINT8(2u, plan.outputs[2].sourceS);
+    TEST_ASSERT_TRUE(plan.outputs[2].hasRule);
 
     input = makeInput();
     input.motorRequested = 2u;
@@ -556,6 +709,42 @@ static void test_zero_and_multiple_motors_ordering(void)
     TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_DOMAIN_SERVO,
                             plan.outputs[2].domain);
     TEST_ASSERT_EQUAL_UINT8(0u, plan.outputs[2].targetChannel);
+    TEST_ASSERT_TRUE(plan.outputs[2].hasRule);
+}
+
+static void test_allowed_usage_and_single_scan_no_backtrack(void)
+{
+    static const outputCandidateDescriptor_t descriptors[] = {
+        { 10, OUTPUT_CANDIDATE_CAP_PWM, 0, OUTPUT_CANDIDATE_USE_LED },
+        { 11, OUTPUT_CANDIDATE_CAP_PWM, 1, OUTPUT_CANDIDATE_USE_SERVO },
+        { 12, OUTPUT_CANDIDATE_CAP_PWM, 2,
+          OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
+        { 13, OUTPUT_CANDIDATE_CAP_PWM, 3,
+          OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
+    };
+    static const outputCandidateTable_t table = {
+        descriptors,
+        (uint8_t)(sizeof(descriptors) / sizeof(descriptors[0])),
+    };
+    outputCandidateInput_t input = makeInput();
+    outputCandidatePlan_t plan;
+
+    input.table = &table;
+    input.motorRequested = 1u;
+    setSequentialServoRules(&input, 0u, 1u);
+    TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
+    TEST_ASSERT_EQUAL_UINT8(1u, plan.motorAssigned);
+    TEST_ASSERT_EQUAL_UINT8(1u, plan.servoAssigned);
+    TEST_ASSERT_EQUAL_UINT8(2u, plan.activeCount);
+    TEST_ASSERT_EQUAL_UINT8(2u, plan.outputs[0].sourceS);
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_DOMAIN_MOTOR,
+                            plan.outputs[0].domain);
+    TEST_ASSERT_EQUAL_UINT8(3u, plan.outputs[1].sourceS);
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_DOMAIN_SERVO,
+                            plan.outputs[1].domain);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan.outputs[1].targetChannel);
+    TEST_ASSERT_TRUE(plan.outputs[1].hasRule);
+    TEST_ASSERT_EQUAL_INT8(3, plan.servoSourceS[0]);
 }
 
 static void test_frequency_grouping_333hz_and_50hz_valid(void)
@@ -660,6 +849,7 @@ static void test_frequency_rejects_zero_and_illegal_frequency(void)
         TEST_ASSERT_FALSE(outputCandidateResolve(&input, &plan));
         TEST_ASSERT_FALSE(plan.frequencyValid);
         TEST_ASSERT_NOT_NULL(strstr(plan.error, "frequency is zero"));
+        TEST_ASSERT_EQUAL_UINT8(1u, plan.activeCount);
     }
 }
 
@@ -679,11 +869,29 @@ static void test_frequency_rejects_active_count_over_twelve(void)
     TEST_ASSERT_NOT_NULL(strstr(error, "exceeds hardware limit"));
 }
 
+static void test_repeated_solve_is_deterministic(void)
+{
+    outputCandidateInput_t input = makeInput();
+    outputCandidatePlan_t first;
+    outputCandidatePlan_t second;
+    static const uint8_t rules[] = { 4, 2 };
+
+    input.claims[0] = OUTPUT_CANDIDATE_CLAIM_ADC;
+    input.motorRequested = 1u;
+    input.servoRuleCount = (uint8_t)sizeof(rules);
+    memcpy(input.servoRuleTargets, rules, sizeof(rules));
+
+    TEST_ASSERT_TRUE(outputCandidateResolve(&input, &first));
+    TEST_ASSERT_TRUE(outputCandidateResolve(&input, &second));
+    TEST_ASSERT_EQUAL_MEMORY(&first, &second, sizeof(first));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_candidate_table_fixture_s1_to_s14);
     RUN_TEST(test_candidate_table_capacity_sixteen_and_overflow);
+    RUN_TEST(test_invalid_inputs_produce_zero_plan_and_exact_errors);
     RUN_TEST(test_uart_duplex_claims_both_directions);
     RUN_TEST(test_uart_half_duplex_claims_both_directions);
     RUN_TEST(test_uart_simplex_rx_claims_only_rx);
@@ -695,12 +903,15 @@ int main(void)
     RUN_TEST(test_n5_working_example);
     RUN_TEST(test_twelve_channel_cap_and_unassigned_servos);
     RUN_TEST(test_motor_missing_reports_error_without_reuse);
-    RUN_TEST(test_servo_target_channels_deduped_and_sorted);
+    RUN_TEST(test_servo_span_gaps_and_shortage_no_dedupe);
+    RUN_TEST(test_servo_min_offset_and_multi_rule_same_target);
     RUN_TEST(test_zero_and_multiple_motors_ordering);
+    RUN_TEST(test_allowed_usage_and_single_scan_no_backtrack);
     RUN_TEST(test_frequency_grouping_333hz_and_50hz_valid);
     RUN_TEST(test_frequency_rejects_too_many_ledc_groups);
     RUN_TEST(test_frequency_rejects_shared_operator_mismatch);
     RUN_TEST(test_frequency_rejects_zero_and_illegal_frequency);
     RUN_TEST(test_frequency_rejects_active_count_over_twelve);
+    RUN_TEST(test_repeated_solve_is_deterministic);
     return UNITY_END();
 }
