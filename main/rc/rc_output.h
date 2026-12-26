@@ -71,6 +71,9 @@ void rcOutputForceDisarm(void);
  * a simulator session can never arm or keep outputs live.  Called by hil.c. */
 void rcOutputHilSetActive(bool active);
 
+/* True only when the boot PWM init completed and output writes are enabled. */
+bool rcOutputOutputsReady(void);
+
 /* PWM pool size installed at init from the target pin-resource table. */
 uint8_t rcOutputCount(void);
 

@@ -1,8 +1,8 @@
 /*
- * FC_C6_NOGYRO model-aware MSP output mapping (0x200A/0x200D/0x210D) test.
+ * FC_C6_NOGYRO model-aware MSP output mapping tests (0x200A/0x200D/0x210D).
  *
- * Reuses the legacy MSP fixture doubles and asserts the candidate plan drives
- * entry count/timer id/domain flags without exposing unallocated candidates.
+ * Reuses the shared MSP fixture doubles in test_msp_fc.c and runs the common
+ * 14-entry golden contract plus the NOGYRO S13/S14 fallback case.
  */
 #include "unity.h"
 
@@ -20,116 +20,60 @@
 #include "test_msp_fc.c"
 #undef main
 
-#include "config/feature_map.h"
-#include "config/param.h"
-#include "config/port_config.h"
-#include "control/mixer.h"
-#include "pwm/output_candidate.h"
-#include "pwm/output_model.h"
-
-#include <stdint.h>
-#include <string.h>
-
-#define EXPECTED_USE_MOTOR 0x04u
-#define EXPECTED_USE_SERVO 0x08u
-
-static void configureN5Scene(void)
+static void test_output_mapping_golden_s13_s14_fallback(void)
 {
-    char err[96] = "";
-    const motorMixer_t motor = {65536, 0, 0, 0};
-    const servoMixer_t terminator = {0, INPUT_RC_ROLL, 0, 0, -1};
-
-    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
-    TEST_ASSERT_TRUE(paramSet("feature_status_led", 0, NULL));
-    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
-    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
-    portConfigInit();
-    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_GPS, NULL, err,
-                                         sizeof(err)));
-
-    memset(&motorProfile, 0, sizeof(motorProfile));
-    motorProfile.mixer[0] = motor;
-    for (uint8_t i = 0; i < MAX_SERVO_RULES; ++i) {
-        servoMixer_t rule = terminator;
-
-        if (i < 11u) {
-            rule.targetChannel = (uint8_t)i;
-            rule.inputSource = INPUT_RC_ROLL;
-            rule.rate = 100;
-        }
-        TEST_ASSERT_TRUE(servoMixerSet(i, &rule));
-    }
-}
-
-static void test_no_active_outputs_mapping_is_empty(void)
-{
-    portConfigInit();
-    TEST_ASSERT_TRUE(outputModelBootResolve());
-    TEST_ASSERT_EQUAL_UINT8(0u, outputModelPlan()->activeCount);
-    TEST_ASSERT_EQUAL_UINT8(0u, outputModelPlan()->unassignedServoCount);
-
-    expectReply(0x200A, NULL, 0);
-    expectReply(0x200D, NULL, 0);
-    expectReply(0x210D, NULL, 0);
-}
-
-static void test_n5_active_plan_mapping_matches_plan(void)
-{
+    static const mappingEntry_t expected[] = {
+        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {2, MAP_SERVO, 0},
+        {3, MAP_SERVO, 0}, {4, MAP_SERVO, 0}, {6, MAP_SERVO, 0},
+        {8, MAP_SERVO, 0}, {9, MAP_SERVO, 0}, {12, MAP_SERVO, 0},
+        {13, MAP_SERVO, 0}, {7, MAP_LED, 1}, {5, MAP_ZERO, 0},
+        {10, MAP_ZERO, 0}, {11, MAP_ZERO, 0},
+    };
+    const outputCandidatePlan_t *plan;
     static const uint8_t expectedSourceS[] = {
         0, 1, 2, 3, 4, 6, 8, 9, 12, 13,
     };
-    const outputCandidatePlan_t *plan;
-    uint8_t expectedA[10];
-    uint8_t expectedExt[20];
-    uint8_t expectedExt2[60];
 
-    configureN5Scene();
+    mappingBaseFixture();
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
+    mappingSetPort(1u, PORT_FUNCTION_GNSS);
+    mappingSetMotors(1u);
+    mappingSetServoSequential(0u, 11u);
+
     TEST_ASSERT_FALSE(outputModelBootResolve());
     plan = outputModelPlan();
     TEST_ASSERT_NOT_NULL(plan);
     TEST_ASSERT_EQUAL_UINT8(10u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(1u, plan->motorAssigned);
+    TEST_ASSERT_EQUAL_UINT8(11u, plan->servoRequested);
+    TEST_ASSERT_EQUAL_UINT8(9u, plan->servoAssigned);
     TEST_ASSERT_EQUAL_UINT8(2u, plan->unassignedServoCount);
-    TEST_ASSERT_TRUE(plan->frequencyValid);
     TEST_ASSERT_FALSE(plan->motorMissing);
-    TEST_ASSERT_NOT_NULL(strstr(plan->error, "servo"));
-
-    memset(expectedA, 0, sizeof(expectedA));
-    memset(expectedExt, 0, sizeof(expectedExt));
-    memset(expectedExt2, 0, sizeof(expectedExt2));
+    TEST_ASSERT_TRUE(plan->frequencyValid);
     for (uint8_t i = 0; i < 10u; ++i) {
-        uint8_t flags = i == 0 ? EXPECTED_USE_MOTOR : EXPECTED_USE_SERVO;
-
         TEST_ASSERT_EQUAL_UINT8(expectedSourceS[i], plan->outputs[i].sourceS);
-        TEST_ASSERT_EQUAL_UINT8(i, plan->outputs[i].hardwareChannel);
-        TEST_ASSERT_EQUAL_UINT8(i == 0 ? OUTPUT_CANDIDATE_DOMAIN_MOTOR
-                                       : OUTPUT_CANDIDATE_DOMAIN_SERVO,
-                                plan->outputs[i].domain);
-        if (i == 0) {
-            TEST_ASSERT_EQUAL_UINT32(333u, plan->outputs[i].frequencyHz);
-        } else {
-            TEST_ASSERT_EQUAL_UINT32(50u, plan->outputs[i].frequencyHz);
-        }
-        expectedA[i] = flags;
-        expectedExt[i * 2u] = i;
-        expectedExt[i * 2u + 1u] = flags;
-        expectedExt2[i * 6u] = i;
-        expectedExt2[i * 6u + 1u] = flags;
-        expectedExt2[i * 6u + 2u] = 0;
-        expectedExt2[i * 6u + 3u] = 0;
-        expectedExt2[i * 6u + 4u] = 0;
-        expectedExt2[i * 6u + 5u] = 0;
     }
+    TEST_ASSERT_EQUAL_UINT8(12u, plan->outputs[8].sourceS);
+    TEST_ASSERT_EQUAL_INT8(2, plan->outputs[8].pin);
+    TEST_ASSERT_EQUAL_UINT8(13u, plan->outputs[9].sourceS);
+    TEST_ASSERT_EQUAL_INT8(3, plan->outputs[9].pin);
 
-    expectReply(0x200A, expectedA, (int)sizeof(expectedA));
-    expectReply(0x200D, expectedExt, (int)sizeof(expectedExt));
-    expectReply(0x210D, expectedExt2, (int)sizeof(expectedExt2));
+    expectOutputMappingEntries(expected,
+                               (uint8_t)TARGET_OUTPUT_CANDIDATE_COUNT);
 }
 
 int main(void)
 {
     UNITY_BEGIN();
-    RUN_TEST(test_no_active_outputs_mapping_is_empty);
-    RUN_TEST(test_n5_active_plan_mapping_matches_plan);
+    RUN_TEST(test_output_mapping_golden_default_claims_zero_demand);
+    RUN_TEST(test_output_mapping_golden_no_claims_zero_demand);
+    RUN_TEST(test_output_mapping_golden_motor_servo_only);
+    RUN_TEST(test_output_mapping_golden_duplicate_gap_and_min_offset);
+    RUN_TEST(test_output_mapping_golden_shortage_missing_no_entry);
+    RUN_TEST(test_output_mapping_golden_led_enabled_disabled);
+    RUN_TEST(test_output_mapping_golden_occupied_zero_tail);
+    RUN_TEST(test_output_mapping_golden_s13_s14_fallback);
     RUN_TEST(test_msp_mixer_guard_snapshot_common);
     return UNITY_END();
 }

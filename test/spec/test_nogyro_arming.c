@@ -19,6 +19,7 @@
 
 #include "attitude/attitude.h"
 #include "config/feature_map.h"
+#include "config/output_config_guard.h"
 #include "config/param.h"
 #include "config/pg.h"
 #include "config/pin_plan.h"
@@ -384,7 +385,16 @@ static void test_n9_no_sensor_gates_with_null_health(void)
     runNoSensorCase(true);
 }
 
-static void test_n7_unassigned_optional_servo_does_not_set_pwm_error(void)
+static void assertInitFailedWithoutReadyOutputs(void)
+{
+    mockPwmReset();
+    TEST_ASSERT_FALSE(rcOutputInit());
+    TEST_ASSERT_EQUAL_UINT8(0u, rcOutputCount());
+    TEST_ASSERT_FALSE(mockPwmConfiguredLedc(0));
+    TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(0));
+}
+
+static void test_n7_required_servo_shortage_sets_pwm_error(void)
 {
     const outputCandidatePlan_t *plan;
     rcChannels_t channels;
@@ -397,17 +407,62 @@ static void test_n7_unassigned_optional_servo_does_not_set_pwm_error(void)
     TEST_ASSERT_FALSE(plan->motorMissing);
     TEST_ASSERT_TRUE(plan->frequencyValid);
     TEST_ASSERT_EQUAL_UINT8(12u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(14u, plan->servoRequested);
+    TEST_ASSERT_EQUAL_UINT8(11u, plan->servoAssigned);
     TEST_ASSERT_EQUAL_UINT8(3u, plan->unassignedServoCount);
     TEST_ASSERT_NOT_NULL(strstr(plan->error, "servo"));
-    TEST_ASSERT_TRUE(rcOutputInit());
 
+    assertInitFailedWithoutReadyOutputs();
+    TEST_ASSERT_EQUAL_UINT8(12u, outputModelPlan()->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(3u, outputModelPlan()->unassignedServoCount);
+
+    {
+        int writesBefore = mockPwmPulseWrites();
+
+        makeChannels(&channels, 2000u, 1000u);
+        applyChannels(&channels);
+        TEST_ASSERT_FALSE(rcOutputIsArmed());
+        assertBlockedWith(ARMING_DISABLED_PWM_OUTPUT_ERROR |
+                          ARMING_DISABLED_ARM_SWITCH);
+        TEST_ASSERT_EQUAL_INT(writesBefore, mockPwmPulseWrites());
+        TEST_ASSERT_FALSE(mockPwmConfiguredLedc(0));
+    }
+}
+
+static void test_n7_gap_servo_shortage_sets_pwm_error(void)
+{
+    const outputCandidatePlan_t *plan;
+    const servoMixer_t terminator = {0, INPUT_RC_ROLL, 0, 0, -1};
+    servoMixer_t rule0 = {0, INPUT_RC_ROLL, 100, 0, -1};
+    servoMixer_t rule1 = {13, INPUT_RC_ROLL, 100, 0, -1};
+    rcChannels_t channels;
+
+    setMotorRules(1u);
+    for (uint8_t i = 0; i < MAX_SERVO_RULES; ++i) {
+        TEST_ASSERT_TRUE(servoMixerSet(i, &terminator));
+    }
+    TEST_ASSERT_TRUE(servoMixerSet(0, &rule0));
+    TEST_ASSERT_TRUE(servoMixerSet(1, &rule1));
+    TEST_ASSERT_FALSE(outputModelBootResolve());
+    plan = outputModelPlan();
+    TEST_ASSERT_NOT_NULL(plan);
+    TEST_ASSERT_FALSE(plan->motorMissing);
+    TEST_ASSERT_TRUE(plan->frequencyValid);
+    TEST_ASSERT_EQUAL_UINT8(12u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(14u, plan->servoRequested);
+    TEST_ASSERT_EQUAL_UINT8(11u, plan->servoAssigned);
+    TEST_ASSERT_EQUAL_UINT8(3u, plan->unassignedServoCount);
+    TEST_ASSERT_TRUE(plan->outputs[1].hasRule);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan->outputs[1].targetChannel);
+    TEST_ASSERT_FALSE(plan->outputs[2].hasRule);
+    TEST_ASSERT_EQUAL_UINT8(1u, plan->outputs[2].targetChannel);
+    TEST_ASSERT_NOT_NULL(strstr(plan->error, "servo"));
+
+    assertInitFailedWithoutReadyOutputs();
     makeChannels(&channels, 2000u, 1000u);
     applyChannels(&channels);
-    TEST_ASSERT_EQUAL_HEX32(0u, rcOutputArmingDisableFlags() &
-                                    ARMING_DISABLED_PWM_OUTPUT_ERROR);
-    TEST_ASSERT_TRUE(rcOutputIsArmed());
-    TEST_ASSERT_EQUAL_HEX32(0u, rcOutputArmingDisableFlags());
-    assertMaskAgreesWithDecision();
+    assertBlockedWith(ARMING_DISABLED_PWM_OUTPUT_ERROR |
+                      ARMING_DISABLED_ARM_SWITCH);
 }
 
 static void test_n8_missing_motor_sets_pwm_error(void)
@@ -433,12 +488,17 @@ static void test_n8_missing_motor_sets_pwm_error(void)
     TEST_ASSERT_NOT_NULL(plan);
     TEST_ASSERT_TRUE(plan->motorMissing);
     TEST_ASSERT_TRUE(plan->frequencyValid);
-    TEST_ASSERT_TRUE(rcOutputInit());
 
-    makeChannels(&channels, 2000u, 1000u);
-    applyChannels(&channels);
-    assertBlockedWith(ARMING_DISABLED_PWM_OUTPUT_ERROR |
-                      ARMING_DISABLED_ARM_SWITCH);
+    assertInitFailedWithoutReadyOutputs();
+    {
+        int writesBefore = mockPwmPulseWrites();
+
+        makeChannels(&channels, 2000u, 1000u);
+        applyChannels(&channels);
+        assertBlockedWith(ARMING_DISABLED_PWM_OUTPUT_ERROR |
+                          ARMING_DISABLED_ARM_SWITCH);
+        TEST_ASSERT_EQUAL_INT(writesBefore, mockPwmPulseWrites());
+    }
 }
 
 static void test_n8_invalid_frequency_sets_pwm_error(void)
@@ -447,7 +507,6 @@ static void test_n8_invalid_frequency_sets_pwm_error(void)
     outputCandidatePlan_t badPlan;
     rcChannels_t channels;
 
-    TEST_ASSERT_TRUE(rcOutputInit());
     memset(&input, 0, sizeof(input));
     input.table = outputModelCandidateTable();
     input.motorRequested = 1u;
@@ -460,10 +519,87 @@ static void test_n8_invalid_frequency_sets_pwm_error(void)
     TEST_ASSERT_NOT_NULL(strstr(badPlan.error, "frequency"));
     outputModelTestSetPlan(&badPlan);
 
+    assertInitFailedWithoutReadyOutputs();
+    TEST_ASSERT_FALSE(outputModelPlan()->frequencyValid);
     makeChannels(&channels, 2000u, 1000u);
     applyChannels(&channels);
     assertBlockedWith(ARMING_DISABLED_PWM_OUTPUT_ERROR |
                       ARMING_DISABLED_ARM_SWITCH);
+}
+
+static void test_boot_pwm_hal_failure_blocks_arming_and_recovers(void)
+{
+    rcChannels_t channels;
+
+    mockPwmReset();
+    mockPwmFailLedcTimer();
+    TEST_ASSERT_FALSE(rcOutputInit());
+    TEST_ASSERT_EQUAL_UINT8(0u, rcOutputCount());
+    TEST_ASSERT_FALSE(mockPwmConfiguredLedc(0));
+    TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(0));
+
+    {
+        int writesBefore = mockPwmPulseWrites();
+
+        makeChannels(&channels, 2000u, 1000u);
+        applyChannels(&channels);
+        assertBlockedWith(ARMING_DISABLED_PWM_OUTPUT_ERROR |
+                          ARMING_DISABLED_ARM_SWITCH);
+        TEST_ASSERT_EQUAL_INT(writesBefore, mockPwmPulseWrites());
+    }
+
+    /* Simulated reboot with a working HAL clears the PWM gate. */
+    mockPwmReset();
+    outputConfigTestSetBootFrozen(false);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_TRUE(rcOutputInit());
+    TEST_ASSERT_TRUE(mockPwmConfiguredLedc(0));
+    makeChannels(&channels, 2000u, 1000u);
+    applyChannels(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_HEX32(0u, rcOutputArmingDisableFlags() &
+                                    ARMING_DISABLED_PWM_OUTPUT_ERROR);
+}
+
+static void test_active_count_over_cap_sets_pwm_error(void)
+{
+    outputCandidatePlan_t over;
+    rcChannels_t channels;
+
+    memset(&over, 0, sizeof(over));
+    over.frequencyValid = true;
+    over.activeCount = (uint8_t)(OUTPUT_CANDIDATE_MAX_ACTIVE + 1u);
+    outputModelTestSetPlan(&over);
+
+    assertInitFailedWithoutReadyOutputs();
+    makeChannels(&channels, 2000u, 1000u);
+    applyChannels(&channels);
+    assertBlockedWith(ARMING_DISABLED_PWM_OUTPUT_ERROR |
+                      ARMING_DISABLED_ARM_SWITCH);
+}
+
+static void test_pure_led_claim_does_not_set_pwm_error(void)
+{
+    rcChannels_t channels;
+
+    /* NOGYRO S8 (GPIO8) is the LED candidate; with one motor and one servo
+     * required the remaining free slots still satisfy the mixer. */
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_TRUE(outputModelPlan()->frequencyValid);
+    TEST_ASSERT_FALSE(outputModelPlan()->motorMissing);
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelPlan()->unassignedServoCount);
+    TEST_ASSERT_TRUE(outputModelCandidatePinClaimedBy(
+        TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
+
+    mockPwmReset();
+    TEST_ASSERT_TRUE(rcOutputInit());
+    makeChannels(&channels, 2000u, 1000u);
+    applyChannels(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_HEX32(0u, rcOutputArmingDisableFlags() &
+                                    ARMING_DISABLED_PWM_OUTPUT_ERROR);
+    TEST_ASSERT_TRUE(mockPwmConfiguredLedc(0));
 }
 
 static void test_n10_rc_link_blocker_preserved(void)
@@ -697,6 +833,10 @@ static void test_n11_tail_plain_pwm_remain_available_candidates(void)
     TEST_ASSERT_EQUAL_INT8(2, plan->outputs[8].pin);
     TEST_ASSERT_EQUAL_UINT8(13u, plan->outputs[9].sourceS);
     TEST_ASSERT_EQUAL_INT8(3, plan->outputs[9].pin);
+
+    TEST_ASSERT_FALSE(rcOutputInit());
+    TEST_ASSERT_EQUAL_UINT8(0u, rcOutputCount());
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
 }
 
 int main(void)
@@ -704,9 +844,13 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_n9_no_sensor_gates_with_non_null_health);
     RUN_TEST(test_n9_no_sensor_gates_with_null_health);
-    RUN_TEST(test_n7_unassigned_optional_servo_does_not_set_pwm_error);
+    RUN_TEST(test_n7_required_servo_shortage_sets_pwm_error);
+    RUN_TEST(test_n7_gap_servo_shortage_sets_pwm_error);
     RUN_TEST(test_n8_missing_motor_sets_pwm_error);
     RUN_TEST(test_n8_invalid_frequency_sets_pwm_error);
+    RUN_TEST(test_boot_pwm_hal_failure_blocks_arming_and_recovers);
+    RUN_TEST(test_active_count_over_cap_sets_pwm_error);
+    RUN_TEST(test_pure_led_claim_does_not_set_pwm_error);
     RUN_TEST(test_n10_rc_link_blocker_preserved);
     RUN_TEST(test_n10_failsafe_system_blocker_preserved);
     RUN_TEST(test_n10_throttle_blocker_preserved);

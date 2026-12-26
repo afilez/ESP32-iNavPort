@@ -797,6 +797,11 @@ static void fcApplyModeSwitch(bool navValid)
 static void controlMotorOutputs(bool failsafeActive)
 {
     static bool s_motorSlotCountLogged;
+
+    if (!rcOutputOutputsReady()) {
+        mixerSetMotorOutputs(NULL, 0);
+        return;
+    }
 #if TARGET_OUTPUT_MODEL_CANDIDATE_S
     uint8_t motorChannels[MAX_SUPPORTED_MOTORS];
     uint16_t motorUs[MAX_SUPPORTED_MOTORS];
@@ -995,7 +1000,9 @@ static FC_HOT_CODE void controlSlot(void *arg)
      * this slot only writes the motor outputs from the fresh mixer state.
      */
     controlMotorOutputs(failsafeIsActive());
-    sbusOutputProcess();
+    if (rcOutputOutputsReady()) {
+        sbusOutputProcess();
+    }
     fcStatusLedService(calibGetState(), failsafeIsActive());
 #if defined(SIL_HOST)
     silHostTelemetry(nowMs, rc, attitudePtr, &s_navSetpoint, s_navOutputValid,

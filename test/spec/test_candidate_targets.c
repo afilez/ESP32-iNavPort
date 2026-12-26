@@ -527,18 +527,15 @@ static void test_gy87_twelve_active_capacity_and_frequency(void)
     }
     TEST_ASSERT_EQUAL_INT(400, pwmOutputResolveFrequency(0));
     TEST_ASSERT_EQUAL_INT(50, pwmOutputResolveFrequency(11));
-    TEST_ASSERT_TRUE(rcOutputInit());
-    TEST_ASSERT_EQUAL_UINT8(12u, rcOutputCount());
+    mockPwmReset();
+    TEST_ASSERT_FALSE(rcOutputInit());
+    TEST_ASSERT_EQUAL_UINT8(0u, rcOutputCount());
     for (uint8_t i = 0; i < 6u; ++i) {
-        TEST_ASSERT_TRUE(mockPwmConfiguredLedc(i));
-        TEST_ASSERT_EQUAL_INT(s_expectedCandidatePins[i],
-                              mockPwmLedcPin(i));
-        TEST_ASSERT_TRUE(mockPwmConfiguredMcpwm(i));
-        TEST_ASSERT_EQUAL_INT(s_expectedCandidatePins[i + 6u],
-                              mockPwmMcpwmPin(i));
+        TEST_ASSERT_FALSE(mockPwmConfiguredLedc(i));
+        TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(i));
     }
-    TEST_ASSERT_EQUAL_UINT32(400u, mockPwmLedcFrequency(0));
-    TEST_ASSERT_EQUAL_UINT32(50u, mockPwmLedcFrequency(1));
+    TEST_ASSERT_EQUAL_INT(0, mockPwmPulseWrites());
+    TEST_ASSERT_EQUAL_UINT8(12u, outputModelActiveCount());
 }
 
 static void test_gy87_exhausted_pool_reports_missing_motor(void)
@@ -556,6 +553,13 @@ static void test_gy87_exhausted_pool_reports_missing_motor(void)
     TEST_ASSERT_EQUAL_UINT8(11u, plan->motorAssigned);
     TEST_ASSERT_EQUAL_UINT8(11u, plan->activeCount);
     TEST_ASSERT_NOT_NULL(strstr(plan->error, "motor"));
+    mockPwmReset();
+    TEST_ASSERT_FALSE(rcOutputInit());
+    TEST_ASSERT_EQUAL_UINT8(0u, rcOutputCount());
+    TEST_ASSERT_FALSE(mockPwmConfiguredLedc(0));
+    TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(0));
+    TEST_ASSERT_EQUAL_INT(0, mockPwmPulseWrites());
+    TEST_ASSERT_EQUAL_UINT8(11u, outputModelActiveCount());
 }
 
 static void test_gy87_led_strip_claim_and_release(void)
@@ -858,16 +862,15 @@ static void test_s3_seven_candidate_capacity_and_frequency(void)
     }
     TEST_ASSERT_EQUAL_INT(400, pwmOutputResolveFrequency(0));
     TEST_ASSERT_EQUAL_INT(50, pwmOutputResolveFrequency(6));
-    TEST_ASSERT_TRUE(rcOutputInit());
-    TEST_ASSERT_EQUAL_UINT8(7u, rcOutputCount());
+    mockPwmReset();
+    TEST_ASSERT_FALSE(rcOutputInit());
+    TEST_ASSERT_EQUAL_UINT8(0u, rcOutputCount());
     for (uint8_t i = 0; i < 6u; ++i) {
-        TEST_ASSERT_TRUE(mockPwmConfiguredLedc(i));
-        TEST_ASSERT_EQUAL_INT(s_expectedCandidatePins[i],
-                              mockPwmLedcPin(i));
+        TEST_ASSERT_FALSE(mockPwmConfiguredLedc(i));
     }
-    TEST_ASSERT_TRUE(mockPwmConfiguredMcpwm(0));
-    TEST_ASSERT_EQUAL_INT(s_expectedCandidatePins[6], mockPwmMcpwmPin(0));
-    TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(1));
+    TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(0));
+    TEST_ASSERT_EQUAL_INT(0, mockPwmPulseWrites());
+    TEST_ASSERT_EQUAL_UINT8(7u, outputModelActiveCount());
 }
 
 static void test_s3_led_strip_non_candidate_no_candidate_rollback(void)

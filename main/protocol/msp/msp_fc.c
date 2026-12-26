@@ -356,9 +356,14 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
  * trim as one group, so the group is either in effect (all six bits) or not. */
 #define MSP_FC_CALIB_AXIS_ALL 0x3F
 
+#define MSP_FC_TIM_USE_MOTOR 0x04
+#define MSP_FC_TIM_USE_SERVO 0x08
+#define MSP_FC_TIM_USE_OUTPUT_AUTO 0x0C
+#define MSP_FC_TIM_USE_LED 0x01000000
+
 #if defined(TARGET_PWM_CHANNELS)
 #if TARGET_OUTPUT_MODEL_CANDIDATE_S
-#define MSP_FC_OUTPUT_MAPPING_COUNT OUTPUT_CANDIDATE_MAX_ACTIVE
+#define MSP_FC_OUTPUT_MAPPING_COUNT TARGET_OUTPUT_CANDIDATE_COUNT
 #else
 #define MSP_FC_OUTPUT_MAPPING_COUNT TARGET_PWM_CHANNELS
 #endif
@@ -366,47 +371,170 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_OUTPUT_MAPPING_COUNT 0
 #endif
 
+#define MSP_FC_OUTPUT_MAPPING_MAX_ENTRIES 16u
+_Static_assert(MSP_FC_OUTPUT_MAPPING_COUNT <= MSP_FC_OUTPUT_MAPPING_MAX_ENTRIES,
+               "output mapping entry count exceeds local capacity");
+#if defined(TARGET_PWM_CHANNELS) && TARGET_OUTPUT_MODEL_CANDIDATE_S
+_Static_assert(MSP_PORT_OUTBUF_SIZE >
+                   (int)(MSP_FC_OUTPUT_MAPPING_COUNT *
+                         MSP_FC_OUTPUT_MAPPING_EXT2_ENTRY_SIZE),
+               "output mapping EXT2 payload must fit the MSP output buffer");
+#endif
+
+typedef struct {
+    uint8_t  timerId;    /* 0-based fixed candidate sourceS (S1 = 0) */
+    uint32_t usageFlags; /* iNav TIM_USE_* bits */
+    uint8_t  pinLabel;   /* PIN_LABEL_LED (1) on the LED strip candidate pin */
+} outputMappingEntry_t;
+
 /*
- * Model-aware output-mapping view.  Legacy targets keep the fixed
- * TARGET_PWM_CHANNELS slot-index table; candidate targets report the cached
- * active plan only (read-only, never resolving or mutating it).
+ * Model-aware output-mapping view.  Candidate targets expose exactly
+ * TARGET_OUTPUT_CANDIDATE_COUNT entries: selected active outputs in plan
+ * order, then remaining available auto-usable candidates (0x0C), the active
+ * LED strip claim (0x01000000), and finally every other occupied/unusable
+ * candidate (0x00) so Configurator 8.0.1 counts the flagged groups first.
+ * Legacy targets keep the fixed TARGET_PWM_CHANNELS slot-index table.
  */
 #if TARGET_OUTPUT_MODEL_CANDIDATE_S
 static uint8_t outputMappingCount(void)
 {
-    const outputCandidatePlan_t *plan = outputModelPlan();
+    return (uint8_t)MSP_FC_OUTPUT_MAPPING_COUNT;
+}
+
+static uint8_t outputMappingPinLabel(int8_t pin)
+{
+#if defined(TARGET_LED_STRIP_GPIO)
+    return pin == TARGET_LED_STRIP_GPIO ? 1u : 0u;
+#else
+    (void)pin;
+    return 0u;
+#endif
+}
+
+static bool outputMappingSourceIsActive(const outputCandidatePlan_t *plan,
+                                        uint8_t sourceS)
+{
     uint8_t count;
 
     if (plan == NULL) {
-        return 0u;
-    }
-    count = plan->activeCount;
-    if (count > (uint8_t)MSP_FC_OUTPUT_MAPPING_COUNT) {
-        count = (uint8_t)MSP_FC_OUTPUT_MAPPING_COUNT;
-    }
-    return count;
-}
-
-static uint8_t outputMappingTimer(uint8_t index)
-{
-    const outputCandidatePlan_t *plan = outputModelPlan();
-
-    if (plan == NULL || index >= plan->activeCount ||
-        index >= OUTPUT_CANDIDATE_MAX_ACTIVE) {
-        return index;
-    }
-    return plan->outputs[index].hardwareChannel;
-}
-
-static bool outputMappingIsMotor(uint8_t index)
-{
-    const outputCandidatePlan_t *plan = outputModelPlan();
-
-    if (plan == NULL || index >= plan->activeCount ||
-        index >= OUTPUT_CANDIDATE_MAX_ACTIVE) {
         return false;
     }
-    return plan->outputs[index].domain == OUTPUT_CANDIDATE_DOMAIN_MOTOR;
+    count = plan->activeCount;
+    if (count > OUTPUT_CANDIDATE_MAX_ACTIVE) {
+        count = OUTPUT_CANDIDATE_MAX_ACTIVE;
+    }
+    for (uint8_t i = 0; i < count; ++i) {
+        if (plan->outputs[i].sourceS == sourceS) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static uint8_t outputMappingBuild(outputMappingEntry_t *entries)
+{
+    const outputCandidateTable_t *table = outputModelCandidateTable();
+    const outputCandidatePlan_t *plan = outputModelPlan();
+    uint8_t total = 0;
+    uint8_t count = 0;
+
+    if (entries == NULL) {
+        return 0;
+    }
+    if (table != NULL && table->descriptors != NULL) {
+        total = table->count;
+        if (total > TARGET_OUTPUT_CANDIDATE_COUNT) {
+            total = (uint8_t)TARGET_OUTPUT_CANDIDATE_COUNT;
+        }
+    }
+
+    /* 1. Active outputs in selection order (ascending sourceS). */
+    if (plan != NULL) {
+        uint8_t active = plan->activeCount;
+
+        if (active > OUTPUT_CANDIDATE_MAX_ACTIVE) {
+            active = (uint8_t)OUTPUT_CANDIDATE_MAX_ACTIVE;
+        }
+        for (uint8_t i = 0; i < active && count < total; ++i) {
+            const outputCandidateOutput_t *output = &plan->outputs[i];
+
+            entries[count].timerId = output->sourceS;
+            entries[count].usageFlags =
+                output->domain == OUTPUT_CANDIDATE_DOMAIN_MOTOR
+                    ? MSP_FC_TIM_USE_MOTOR
+                    : MSP_FC_TIM_USE_SERVO;
+            entries[count].pinLabel = outputMappingPinLabel(output->pin);
+            ++count;
+        }
+    }
+
+    /* 2. Remaining available, unassigned, auto-usable candidates. */
+    for (uint8_t sourceS = 0; sourceS < total && count < total; ++sourceS) {
+        const outputCandidateDescriptor_t *descriptor =
+            &table->descriptors[sourceS];
+        uint8_t claim;
+
+        if (outputMappingSourceIsActive(plan, sourceS)) {
+            continue;
+        }
+        claim = outputModelCandidatePinClaim(descriptor->pin);
+        if (claim != OUTPUT_CANDIDATE_CLAIM_FREE ||
+            (descriptor->allowedUsage &
+             (OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO)) ==
+                0u) {
+            continue;
+        }
+        entries[count].timerId = sourceS;
+        entries[count].usageFlags = MSP_FC_TIM_USE_OUTPUT_AUTO;
+        entries[count].pinLabel = outputMappingPinLabel(descriptor->pin);
+        ++count;
+    }
+
+    /* 3. Active LED strip claimed candidate (at most one). */
+    for (uint8_t sourceS = 0; sourceS < total && count < total; ++sourceS) {
+        const outputCandidateDescriptor_t *descriptor =
+            &table->descriptors[sourceS];
+
+        if (outputMappingSourceIsActive(plan, sourceS)) {
+            continue;
+        }
+        if (outputModelCandidatePinClaim(descriptor->pin) !=
+            OUTPUT_CANDIDATE_CLAIM_LED_STRIP) {
+            continue;
+        }
+        entries[count].timerId = sourceS;
+        entries[count].usageFlags = MSP_FC_TIM_USE_LED;
+        entries[count].pinLabel = outputMappingPinLabel(descriptor->pin);
+        ++count;
+    }
+
+    /* 4. Other occupied or unusable candidates, appended last. */
+    for (uint8_t sourceS = 0; sourceS < total && count < total; ++sourceS) {
+        const outputCandidateDescriptor_t *descriptor =
+            &table->descriptors[sourceS];
+        uint8_t claim;
+        bool available;
+
+        if (outputMappingSourceIsActive(plan, sourceS)) {
+            continue;
+        }
+        claim = outputModelCandidatePinClaim(descriptor->pin);
+        if (claim == OUTPUT_CANDIDATE_CLAIM_LED_STRIP) {
+            continue;
+        }
+        available = claim == OUTPUT_CANDIDATE_CLAIM_FREE &&
+                    (descriptor->allowedUsage &
+                     (OUTPUT_CANDIDATE_USE_MOTOR |
+                      OUTPUT_CANDIDATE_USE_SERVO)) != 0u;
+        if (available) {
+            continue;
+        }
+        entries[count].timerId = sourceS;
+        entries[count].usageFlags = 0u;
+        entries[count].pinLabel = outputMappingPinLabel(descriptor->pin);
+        ++count;
+    }
+    return count;
 }
 #else
 static uint8_t outputMappingCount(void)
@@ -423,7 +551,31 @@ static bool outputMappingIsMotor(uint8_t index)
 {
     return outputSlotDomain(index) == OUTPUT_DOMAIN_MOTOR;
 }
+
+static uint8_t outputMappingBuild(outputMappingEntry_t *entries)
+{
+    uint8_t count = outputMappingCount();
+
+    if (entries == NULL) {
+        return 0;
+    }
+    for (uint8_t i = 0; i < count; ++i) {
+        entries[i].timerId = outputMappingTimer(i);
+        entries[i].usageFlags = outputMappingIsMotor(i) ? MSP_FC_TIM_USE_MOTOR
+                                                       : MSP_FC_TIM_USE_SERVO;
+        entries[i].pinLabel = 0u;
+    }
+    return count;
+}
 #endif
+
+static uint8_t outputMappingFill(outputMappingEntry_t *entries)
+{
+    memset(entries, 0,
+           sizeof(entries[0]) * (size_t)MSP_FC_OUTPUT_MAPPING_MAX_ENTRIES);
+    (void)outputMappingBuild(entries);
+    return outputMappingCount();
+}
 
 
 
@@ -460,8 +612,6 @@ static bool outputMappingIsMotor(uint8_t index)
  * output is a PWM slot the mixer may drive either way, which is exactly what
  * TIM_USE_OUTPUT_AUTO means on an iNav target, so the mapping reports 0x0C
  * rather than pinning the slot to SERVO. */
-#define MSP_FC_TIM_USE_MOTOR 0x04
-#define MSP_FC_TIM_USE_SERVO 0x08
 
 /* iNav MAX_SAFE_HOMES (inav-6.0/src/main/navigation/navigation.h:47). */
 #define MSP_FC_MAX_SAFE_HOMES 8
@@ -3368,18 +3518,18 @@ static void writeRateProfile(uint8_t *reply)
 }
 
 /*
- * MSP2_INAV_OUTPUT_MAPPING (0x200A): one usage-flags byte per output, with PPM
- * and PWM inputs skipped (inav-6.0/src/main/fc/fc_msp.c:1540-1544). Every
- * local output is a servo-class PWM channel driven by the mixer, so
- * TIM_USE_SERVO is reported for each.
+ * MSP2_INAV_OUTPUT_MAPPING (0x200A): one usage-flags low byte per output
+ * entry; N = TARGET_OUTPUT_CANDIDATE_COUNT.  Flags follow the Configurator
+ * contract: 0x04 motor, 0x08 servo, 0x0C available auto slot, 0x00 LED/occupied
+ * in the low byte (the full LED flag is carried by EXT2).
  */
 static void writeOutputMapping(uint8_t *reply)
 {
-    uint8_t count = outputMappingCount();
+    outputMappingEntry_t entries[MSP_FC_OUTPUT_MAPPING_MAX_ENTRIES];
+    uint8_t count = outputMappingFill(entries);
 
     for (uint8_t i = 0; i < count; i++) {
-        reply[i] = outputMappingIsMotor(i) ? MSP_FC_TIM_USE_MOTOR
-                                           : MSP_FC_TIM_USE_SERVO;
+        reply[i] = (uint8_t)(entries[i].usageFlags & 0xFFu);
     }
 }
 
@@ -3534,8 +3684,9 @@ static int handleSetFwApproach(const mspPacket_t *request, uint8_t *reply,
  * iterating zero hardware timers: iNav writes one {timer index u8, output mode
  * u8} pair per timer and stops, so an empty request is an empty ACK and every
  * timer index is out of range. PWM outputs here are driven through the platform
- * HAL and expose no timer model, so the count is zero. Requests longer than one
- * byte are rejected as iNav does.
+ * HAL and expose no timer model, so the count is zero. This command is
+ * explicitly out of the output-mapping contract: timer override clicks never
+ * remap outputs. Requests longer than one byte are rejected as iNav does.
  */
 static int handleTimerOutputMode(const mspPacket_t *request, uint8_t *reply,
                                  int replySize)
@@ -3547,10 +3698,9 @@ static int handleTimerOutputMode(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP2_INAV_OUTPUT_MAPPING_EXT2 (0x210D), iNav 8.0 fc_msp.c:1608-1635.
- * One six-byte record per output that is not a PPM/PWM input: timer id (u8),
- * usage flags (u32), pin label (u8).  Every local output is a servo-class PWM
- * channel driven by the mixer and no pin is the WS2811 strip, so the label is
- * PIN_LABEL_NONE (0) and the timer id is the output slot index.
+ * Exactly TARGET_OUTPUT_CANDIDATE_COUNT six-byte records:
+ * { timerId = fixed sourceS u8, usage flags u32 LE, pinLabel u8 }.
+ * The pin label marks the TARGET_LED_STRIP_GPIO candidate pin.
  */
 static int sizeOutputMappingExt2(const mspPacket_t *request)
 {
@@ -3561,15 +3711,16 @@ static int sizeOutputMappingExt2(const mspPacket_t *request)
 
 static void writeOutputMappingExt2(uint8_t *reply)
 {
-    uint8_t count = outputMappingCount();
+    outputMappingEntry_t entries[MSP_FC_OUTPUT_MAPPING_MAX_ENTRIES];
+    uint8_t count = outputMappingFill(entries);
 
     for (uint8_t i = 0; i < count; i++) {
-        uint8_t *entry = &reply[(size_t)i * MSP_FC_OUTPUT_MAPPING_EXT2_ENTRY_SIZE];
+        uint8_t *entry =
+            &reply[(size_t)i * MSP_FC_OUTPUT_MAPPING_EXT2_ENTRY_SIZE];
 
-        entry[0] = outputMappingTimer(i);
-        putU32(&entry[1], outputMappingIsMotor(i) ? MSP_FC_TIM_USE_MOTOR
-                                                  : MSP_FC_TIM_USE_SERVO);
-        entry[5] = 0;
+        entry[0] = entries[i].timerId;
+        putU32(&entry[1], entries[i].usageFlags);
+        entry[5] = entries[i].pinLabel;
     }
 }
 
@@ -5421,14 +5572,14 @@ static int sizeOutputMappingExt(const mspPacket_t *request)
 
 static void writeOutputMappingExt(uint8_t *reply)
 {
-    uint8_t count = outputMappingCount();
+    outputMappingEntry_t entries[MSP_FC_OUTPUT_MAPPING_MAX_ENTRIES];
+    uint8_t count = outputMappingFill(entries);
 
     for (uint8_t i = 0; i < count; i++) {
         uint8_t *entry = &reply[(size_t)i * 2];
 
-        entry[0] = outputMappingTimer(i);
-        entry[1] = (uint8_t)(outputMappingIsMotor(i) ? MSP_FC_TIM_USE_MOTOR
-                                                     : MSP_FC_TIM_USE_SERVO);
+        entry[0] = entries[i].timerId;
+        entry[1] = (uint8_t)(entries[i].usageFlags & 0xFFu);
     }
 }
 

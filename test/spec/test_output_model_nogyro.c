@@ -308,7 +308,7 @@ static void test_runtime_declaration_toggle_matrix(void)
     }
 }
 
-static void test_twelve_channel_cap_and_optional_servo_not_pwm_error(void)
+static void test_twelve_channel_cap_shortage_sets_pwm_error(void)
 {
     static const uint8_t expectedSourceS[] = {
         0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
@@ -335,18 +335,23 @@ static void test_twelve_channel_cap_and_optional_servo_not_pwm_error(void)
     TEST_ASSERT_EQUAL_INT8(OUTPUT_CANDIDATE_SOURCE_NONE,
                            plan->servoSourceS[13]);
 
-    TEST_ASSERT_TRUE(rcOutputInit());
-    TEST_ASSERT_EQUAL_UINT8(12u, rcOutputCount());
+    mockPwmReset();
+    TEST_ASSERT_FALSE(rcOutputInit());
+    TEST_ASSERT_EQUAL_UINT8(0u, rcOutputCount());
+    TEST_ASSERT_FALSE(mockPwmConfiguredLedc(0));
+    TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(0));
+    TEST_ASSERT_EQUAL_INT(0, mockPwmPulseWrites());
     channels = s_rx;
-    channels.channel[4].data = 1000u;
+    channels.channel[4].data = 2000u;
     channels.channel[3].data = 1000u;
     channels.valid = true;
     channels.lastUpdateMs = s_nowMs;
     s_rx = channels;
     rcOutputProcess(&s_rx, NULL, OUTPUT_MODE_MANUAL, 10000u);
-    TEST_ASSERT_EQUAL_UINT32(0u,
-                             rcOutputArmingDisableFlags() &
-                                 ARMING_DISABLED_PWM_OUTPUT_ERROR);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_TRUE((rcOutputArmingDisableFlags() &
+                      ARMING_DISABLED_PWM_OUTPUT_ERROR) != 0u);
+    TEST_ASSERT_EQUAL_INT(0, mockPwmPulseWrites());
 }
 
 static void test_target_channel_mapping_pwm_pins_frequencies_and_reconfigure(void)
@@ -426,17 +431,23 @@ static void test_motor_missing_flag_blocks_pwm_availability(void)
     TEST_ASSERT_TRUE(plan->frequencyValid);
     TEST_ASSERT_NOT_NULL(strstr(plan->error, "motor"));
 
-    TEST_ASSERT_TRUE(rcOutputInit());
-    TEST_ASSERT_EQUAL_UINT8(7u, rcOutputCount());
+    mockPwmReset();
+    TEST_ASSERT_FALSE(rcOutputInit());
+    TEST_ASSERT_EQUAL_UINT8(0u, rcOutputCount());
+    TEST_ASSERT_FALSE(mockPwmConfiguredLedc(0));
+    TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(0));
+    TEST_ASSERT_EQUAL_INT(0, mockPwmPulseWrites());
     channels = s_rx;
-    channels.channel[4].data = 1000u;
+    channels.channel[4].data = 2000u;
     channels.channel[3].data = 1000u;
     channels.valid = true;
     channels.lastUpdateMs = s_nowMs;
     s_rx = channels;
     rcOutputProcess(&s_rx, NULL, OUTPUT_MODE_MANUAL, 10000u);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
     TEST_ASSERT_TRUE((rcOutputArmingDisableFlags() &
                       ARMING_DISABLED_PWM_OUTPUT_ERROR) != 0u);
+    TEST_ASSERT_EQUAL_INT(0, mockPwmPulseWrites());
 }
 
 static void test_boot_plan_is_frozen_until_reboot_resolve(void)
@@ -521,7 +532,7 @@ int main(void)
     RUN_TEST(test_plan_n5_working_example_end_to_end);
     RUN_TEST(test_candidate_membership_and_static_exclusion);
     RUN_TEST(test_runtime_declaration_toggle_matrix);
-    RUN_TEST(test_twelve_channel_cap_and_optional_servo_not_pwm_error);
+    RUN_TEST(test_twelve_channel_cap_shortage_sets_pwm_error);
     RUN_TEST(test_target_channel_mapping_pwm_pins_frequencies_and_reconfigure);
     RUN_TEST(test_motor_missing_flag_blocks_pwm_availability);
     RUN_TEST(test_boot_plan_is_frozen_until_reboot_resolve);

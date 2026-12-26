@@ -22,6 +22,15 @@ static uint16_t s_channelsUs[SBUS_OUTPUT_CHANNEL_COUNT];
 static uint8_t s_flags;
 static uint32_t s_lastTxMs;
 
+/* The output layer owns PWM/SBUS readiness; host fixtures without it keep the
+ * legacy standalone behavior. */
+extern bool rcOutputOutputsReady(void) __attribute__((weak));
+
+static bool sbusOutputsEnabled(void)
+{
+    return rcOutputOutputsReady == NULL || rcOutputOutputsReady();
+}
+
 uint16_t sbusOutputUsToRaw(uint16_t pulseUs)
 {
     int32_t raw = (((int32_t)pulseUs - 880) * 8 + 4) / 5;
@@ -103,6 +112,9 @@ bool sbusOutputInit(void)
 
 void sbusOutputSetChannel(uint8_t channel, uint16_t pulseUs)
 {
+    if (!sbusOutputsEnabled()) {
+        return;
+    }
     if (channel < SBUS_OUTPUT_CHANNEL_COUNT) {
         s_channelsUs[channel] = pulseUs;
     }
@@ -110,7 +122,7 @@ void sbusOutputSetChannel(uint8_t channel, uint16_t pulseUs)
 
 void sbusOutputSetChannels(const uint16_t *channelsUs, uint8_t count)
 {
-    if (channelsUs == NULL) {
+    if (!sbusOutputsEnabled() || channelsUs == NULL) {
         return;
     }
     if (count > SBUS_OUTPUT_CHANNEL_COUNT) {
@@ -121,11 +133,17 @@ void sbusOutputSetChannels(const uint16_t *channelsUs, uint8_t count)
 
 void sbusOutputSetFlags(uint8_t flags)
 {
+    if (!sbusOutputsEnabled()) {
+        return;
+    }
     s_flags = flags;
 }
 
 void sbusOutputSetFailsafe(bool failsafe)
 {
+    if (!sbusOutputsEnabled()) {
+        return;
+    }
     if (failsafe) {
         s_flags |= SBUS_FLAG_FAILSAFE;
     } else {
@@ -139,7 +157,7 @@ void sbusOutputProcess(void)
     uint32_t nowMs;
     uint32_t elapsedMs;
 
-    if (!s_active) {
+    if (!s_active || !sbusOutputsEnabled()) {
         return;
     }
     nowMs = platformMillis();

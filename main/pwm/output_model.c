@@ -56,6 +56,7 @@ static const outputCandidateTable_t s_candidateTable = {
 #define OUTPUT_MODEL_PIN_UNKNOWN 0xFFu
 
 static outputBootSnapshot_t s_bootSnapshot;
+static bool s_bootResolvedOk;
 
 static bool fail(char *error, size_t errorLen, const char *text)
 {
@@ -448,8 +449,17 @@ bool outputModelResolve(outputCandidatePlan_t *out)
 
 bool outputModelBootResolve(void)
 {
+    bool ok;
+
     captureBootSnapshot();
-    return outputModelResolve(&s_bootSnapshot.bootPlan);
+    ok = outputModelResolve(&s_bootSnapshot.bootPlan);
+    s_bootResolvedOk = ok;
+    return ok;
+}
+
+bool outputModelBootResolvedOk(void)
+{
+    return s_bootResolvedOk;
 }
 
 const outputBootSnapshot_t *outputModelBootSnapshot(void)
@@ -523,6 +533,7 @@ void outputModelTestSetPlan(const outputCandidatePlan_t *plan)
 {
     if (plan != NULL) {
         s_bootSnapshot.bootPlan = *plan;
+        s_bootResolvedOk = plan->error[0] == '\0';
     }
 }
 #endif

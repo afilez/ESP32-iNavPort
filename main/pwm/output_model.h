@@ -41,6 +41,7 @@ typedef struct {
 const outputCandidateTable_t *outputModelCandidateTable(void);
 bool outputModelResolve(outputCandidatePlan_t *out);
 bool outputModelBootResolve(void);
+bool outputModelBootResolvedOk(void);
 const outputBootSnapshot_t *outputModelBootSnapshot(void);
 const outputCandidatePlan_t *outputModelPlan(void);
 bool outputParamRuntimeGuard(const char *name, int32_t in,

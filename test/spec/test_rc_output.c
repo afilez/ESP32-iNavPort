@@ -280,6 +280,8 @@ void setUp(void)
         outputSlotTestSetDomain(i, s_slotDomains[i]);
     }
 
+    outputConfigTestSetBootFrozen(false);
+    paramSetRuntimeGuard(NULL);
     pwmOutputDeinit();
     mockPwmReset();
     (void)paramInit();
@@ -1838,6 +1840,177 @@ void test_reconfigure_is_side_effect_free_and_frozen_plan(void)
     outputConfigTestSetBootFrozen(false);
 }
 
+
+static void resetServoRuleRange(uint8_t first, uint8_t last)
+{
+    const servoMixer_t terminator = {0, INPUT_STABILIZED_ROLL, 0, 0, -1};
+
+    for (uint8_t i = first; i <= last; ++i) {
+        TEST_ASSERT_TRUE(servoMixerSet(i, &terminator));
+    }
+}
+
+static void installServoRulesRange(uint8_t first, uint8_t last)
+{
+    for (uint8_t i = first; i <= last; ++i) {
+        servoMixer_t rule = { i, INPUT_STABILIZED_ROLL, 100, 0, -1 };
+
+        TEST_ASSERT_TRUE(servoMixerSet(i, &rule));
+    }
+}
+
+void test_boot_shortage_failure_gates_outputs_and_recovers_on_reboot(void)
+{
+    outputCandidatePlan_t beforePlan;
+    const outputCandidatePlan_t *plan;
+    rcChannels_t channels;
+    int32_t applied = 0;
+
+    outputConfigTestSetBootFrozen(false);
+    paramSetRuntimeGuard(NULL);
+    {
+        char err[96] = "";
+
+        TEST_ASSERT_TRUE(paramSet("feature_led_strip", 0, NULL));
+        TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 0, NULL));
+        TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
+        TEST_ASSERT_TRUE(portConfigApplyPort(0u, 0u, NULL, err, sizeof(err)));
+        TEST_ASSERT_TRUE(portConfigApplyPort(1u, 0u, NULL, err, sizeof(err)));
+        TEST_ASSERT_TRUE(portConfigApplyPort(2u, 0u, NULL, err, sizeof(err)));
+    }
+    installServoRulesRange(4u, 12u);
+    TEST_ASSERT_FALSE(outputModelBootResolve());
+    plan = outputModelPlan();
+    TEST_ASSERT_NOT_NULL(plan);
+    TEST_ASSERT_EQUAL_UINT8(12u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(13u, plan->servoRequested);
+    TEST_ASSERT_EQUAL_UINT8(11u, plan->servoAssigned);
+    TEST_ASSERT_EQUAL_UINT8(2u, plan->unassignedServoCount);
+    TEST_ASSERT_NOT_NULL(strstr(plan->error, "servo"));
+    beforePlan = *plan;
+
+    mockPwmReset();
+    TEST_ASSERT_FALSE(rcOutputInit());
+    TEST_ASSERT_EQUAL_UINT8(0u, rcOutputCount());
+    assertNoPwmConfigured();
+    TEST_ASSERT_EQUAL_INT(0, mockPwmPulseWrites());
+
+    makeChannels(&channels, 2000u, 1000u);
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_HEX32(
+        ARMING_DISABLED_PWM_OUTPUT_ERROR | ARMING_DISABLED_ARM_SWITCH,
+        rcOutputArmingDisableFlags());
+    TEST_ASSERT_EQUAL_INT(0, mockPwmPulseWrites());
+    assertNoPwmConfigured();
+    TEST_ASSERT_EQUAL_MEMORY(&beforePlan, outputModelPlan(),
+                             sizeof(beforePlan));
+
+    /* Frozen boot: disarmed config edits are accepted only in config view. */
+    outputConfigMarkBootFrozen();
+    paramSetRuntimeGuard(outputParamRuntimeGuard);
+    TEST_ASSERT_TRUE(paramSet("servo_pwm_rate", 330, &applied));
+    TEST_ASSERT_EQUAL_INT32(330, applied);
+    TEST_ASSERT_EQUAL_UINT32(50u,
+                             outputModelBootSnapshot()->bootServoPwmRateHz);
+    TEST_ASSERT_EQUAL_MEMORY(&beforePlan, outputModelPlan(),
+                             sizeof(beforePlan));
+    TEST_ASSERT_EQUAL_INT(0, mockPwmPulseWrites());
+    assertNoPwmConfigured();
+
+    /* Fix the config view while disarmed, then simulate a reboot. */
+    resetServoRuleRange(4u, 12u);
+    outputConfigTestSetBootFrozen(false);
+    mockPwmReset();
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(5u, outputModelPlan()->activeCount);
+    TEST_ASSERT_EQUAL_UINT32(330u,
+                             outputModelBootSnapshot()->bootServoPwmRateHz);
+    TEST_ASSERT_TRUE(rcOutputInit());
+    TEST_ASSERT_TRUE(mockPwmConfiguredLedc(0));
+    TEST_ASSERT_EQUAL_UINT8(5u, rcOutputCount());
+
+    makeChannels(&channels, 2000u, 1000u);
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_HEX32(0u, rcOutputArmingDisableFlags() &
+                                    ARMING_DISABLED_PWM_OUTPUT_ERROR);
+
+    paramSetRuntimeGuard(NULL);
+    outputConfigTestSetBootFrozen(false);
+}
+
+void test_boot_invalid_frequency_failure_gates_outputs_and_recovers(void)
+{
+    outputCandidateInput_t input;
+    outputCandidatePlan_t badPlan;
+    rcChannels_t channels;
+
+    memset(&input, 0, sizeof(input));
+    input.table = outputModelCandidateTable();
+    input.motorRequested = 1u;
+    input.motorFrequencyHz = 333u;
+    input.servoFrequencyHz = 1000001u;
+    input.servoRuleCount = 1u;
+    input.servoRuleTargets[0] = 0u;
+    TEST_ASSERT_FALSE(outputCandidateResolve(&input, &badPlan));
+    TEST_ASSERT_FALSE(badPlan.frequencyValid);
+    outputModelTestSetPlan(&badPlan);
+
+    mockPwmReset();
+    TEST_ASSERT_FALSE(rcOutputInit());
+    TEST_ASSERT_EQUAL_UINT8(0u, rcOutputCount());
+    assertNoPwmConfigured();
+    makeChannels(&channels, 2000u, 1000u);
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_HEX32(
+        ARMING_DISABLED_PWM_OUTPUT_ERROR | ARMING_DISABLED_ARM_SWITCH,
+        rcOutputArmingDisableFlags());
+    TEST_ASSERT_EQUAL_INT(0, mockPwmPulseWrites());
+    TEST_ASSERT_FALSE(outputModelPlan()->frequencyValid);
+    TEST_ASSERT_NOT_NULL(strstr(outputModelPlan()->error, "frequency"));
+
+    mockPwmReset();
+    outputConfigTestSetBootFrozen(false);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_TRUE(rcOutputInit());
+    TEST_ASSERT_TRUE(mockPwmConfiguredLedc(0));
+    makeChannels(&channels, 2000u, 1000u);
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_HEX32(0u, rcOutputArmingDisableFlags() &
+                                    ARMING_DISABLED_PWM_OUTPUT_ERROR);
+}
+
+void test_boot_hal_failure_blocks_outputs_and_recovers(void)
+{
+    rcChannels_t channels;
+
+    mockPwmReset();
+    mockPwmFailLedcTimer();
+    TEST_ASSERT_FALSE(rcOutputInit());
+    TEST_ASSERT_EQUAL_UINT8(0u, rcOutputCount());
+    assertNoPwmConfigured();
+    makeChannels(&channels, 2000u, 1000u);
+    processManual(&channels);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_HEX32(
+        ARMING_DISABLED_PWM_OUTPUT_ERROR | ARMING_DISABLED_ARM_SWITCH,
+        rcOutputArmingDisableFlags());
+    TEST_ASSERT_EQUAL_INT(0, mockPwmPulseWrites());
+
+    mockPwmReset();
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_TRUE(rcOutputInit());
+    TEST_ASSERT_TRUE(mockPwmConfiguredLedc(0));
+    makeChannels(&channels, 2000u, 1000u);
+    processManual(&channels);
+    TEST_ASSERT_TRUE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_HEX32(0u, rcOutputArmingDisableFlags() &
+                                    ARMING_DISABLED_PWM_OUTPUT_ERROR);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1897,5 +2070,8 @@ int main(void)
     RUN_TEST(test_servo_lpf_zero_cutoff_is_passthrough);
     RUN_TEST(test_servo_lpf_20hz_smooths_and_converges);
     RUN_TEST(test_servo_lpf_leaves_motor_slot_alone);
+    RUN_TEST(test_boot_shortage_failure_gates_outputs_and_recovers_on_reboot);
+    RUN_TEST(test_boot_invalid_frequency_failure_gates_outputs_and_recovers);
+    RUN_TEST(test_boot_hal_failure_blocks_outputs_and_recovers);
     return UNITY_END();
 }

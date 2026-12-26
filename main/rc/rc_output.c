@@ -253,6 +253,7 @@ static bool s_servoFilterConfigured;
 static uint16_t s_servoFilterCutoff;
 
 static bool s_initialized;
+static bool s_outputReady;
 static bool s_armed;
 static uint32_t s_armSwitchMs;
 static bool s_armPrevious;
@@ -386,6 +387,15 @@ static void rcOutputBuildCandidateMap(void)
         motors > MAX_SUPPORTED_MOTORS ? MAX_SUPPORTED_MOTORS : motors;
     s_servoSlotCount = servos;
 }
+
+static void rcOutputResetCandidateMap(void)
+{
+    memset(s_candidateServoHardware, 0xFF, sizeof(s_candidateServoHardware));
+    memset(s_candidateMotorHardware, 0xFF, sizeof(s_candidateMotorHardware));
+    s_candidateMotorCount = 0;
+    s_candidateActiveCount = 0;
+    s_servoSlotCount = 0;
+}
 #endif
 
 static bool rcOutputApplyPool(void)
@@ -448,7 +458,7 @@ static bool rcOutputApplyPool(void)
 
 static void rcOutputWriteChannel(uint8_t channel, uint16_t pulseUs)
 {
-    if (channel >= s_outputCount) {
+    if (!s_outputReady || channel >= s_outputCount) {
         return;
     }
     if (channel < RC_OUTPUT_PWM_CHANNELS) {
@@ -463,6 +473,9 @@ static void rcOutputWriteChannel(uint8_t channel, uint16_t pulseUs)
 
 static void rcOutputSbusSetChannel(uint8_t channel, uint16_t pulseUs)
 {
+    if (!s_outputReady) {
+        return;
+    }
     if (sbusOutputSetChannel != NULL) {
         sbusOutputSetChannel(channel, pulseUs);
     }
@@ -470,6 +483,9 @@ static void rcOutputSbusSetChannel(uint8_t channel, uint16_t pulseUs)
 
 static void rcOutputSbusSetFailsafe(bool failsafe)
 {
+    if (!s_outputReady) {
+        return;
+    }
     if (sbusOutputSetFailsafe != NULL) {
         sbusOutputSetFailsafe(failsafe);
     }
@@ -656,6 +672,7 @@ static void rcOutputWriteDisarmedOutputs(void)
 bool rcOutputInit(void)
 {
     s_initialized = false;
+    s_outputReady = false;
     s_armed = false;
     s_wasEverArmed = false;
     s_prearmWasReset = false;
@@ -673,11 +690,53 @@ bool rcOutputInit(void)
         s_servoFilterState[k].initialized = false;
     }
 
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    {
+        const outputCandidatePlan_t *plan = outputModelPlan();
+        const char *reason = NULL;
+
+        if (plan == NULL || !outputModelBootResolvedOk() ||
+            !plan->frequencyValid || plan->motorMissing ||
+            plan->unassignedServoCount > 0u ||
+            plan->activeCount > OUTPUT_CANDIDATE_MAX_ACTIVE) {
+            if (plan != NULL && plan->error[0] != '\0') {
+                reason = plan->error;
+            } else {
+                reason = outputModelLastError();
+            }
+            if (reason == NULL || reason[0] == '\0') {
+                reason = "invalid boot output plan";
+            }
+            if (fcLogPrintf != NULL) {
+                fcLogPrintf("rc_output: output init failed: %s\n", reason);
+            }
+            rcOutputResetCandidateMap();
+            s_outputCount = 0u;
+            s_initialized = true;
+            s_outputReady = false;
+            return false;
+        }
+    }
+#endif
+
     if (!pwmOutputInit()) {
+        pwmOutputDeinit();
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+        rcOutputResetCandidateMap();
+#endif
+        s_outputCount = 0u;
+        s_initialized = true;
+        s_outputReady = false;
         return false;
     }
     if (!rcOutputApplyPool()) {
         pwmOutputDeinit();
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+        rcOutputResetCandidateMap();
+#endif
+        s_outputCount = 0u;
+        s_initialized = true;
+        s_outputReady = false;
         return false;
     }
 
@@ -690,6 +749,7 @@ bool rcOutputInit(void)
 #endif
 
     s_initialized = true;
+    s_outputReady = true;
     rcOutputBindConfig();
     rcOutputWriteDisarmedOutputs();
     s_armPrevious = true;
@@ -712,6 +772,11 @@ uint8_t rcOutputCount(void)
 #else
     return s_outputCount;
 #endif
+}
+
+bool rcOutputOutputsReady(void)
+{
+    return s_outputReady;
 }
 
 bool rcOutputReconfigurePwm(void)
@@ -816,13 +881,20 @@ static bool rcOutputEmergencyArmingCanOverride(void)
 
 static bool rcOutputPwmOutputsAvailable(void)
 {
-#if TARGET_OUTPUT_MODEL_CANDIDATE_S
-    const outputCandidatePlan_t *plan = outputModelPlan();
-
-    if (plan == NULL) {
+    if (!s_outputReady) {
         return false;
     }
-    return plan->frequencyValid && !plan->motorMissing;
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    {
+        const outputCandidatePlan_t *plan = outputModelPlan();
+
+        if (plan == NULL || !outputModelBootResolvedOk()) {
+            return false;
+        }
+        return plan->frequencyValid && !plan->motorMissing &&
+               plan->unassignedServoCount == 0u &&
+               plan->activeCount <= OUTPUT_CANDIDATE_MAX_ACTIVE;
+    }
 #else
     uint8_t motorNeed;
     uint8_t servoNeed;
@@ -1004,8 +1076,18 @@ FC_HOT_CODE void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t
     throttleLow = rcModesThrottleStickIsLow();
     armActive = IS_RC_MODE_ACTIVE(BOXARM);
     s_armingDisableFlags =
-        s_armed ? 0u
-                : rcOutputComputeArmingDisableFlags(rc, throttleLow, armActive);
+        (s_armed && s_outputReady)
+            ? 0u
+            : rcOutputComputeArmingDisableFlags(rc, throttleLow, armActive);
+
+    if (!s_outputReady) {
+        /* Failed boot output init is non-fatal, but the output layer can
+         * never arm or write pulses while it is not ready. */
+        s_armed = false;
+        s_armPrevious = armActive;
+        DISABLE_STATE(SET_REVERSIBLE_MOTORS_FORWARD);
+        return;
+    }
 
     /*
      * No link-age gate and no safe-pulse policy: the RX core publishes the
@@ -1197,5 +1279,6 @@ uint32_t rcOutputArmingDisableFlags(void) { return 0u; }
 void rcOutputForceDisarm(void) {}
 void rcOutputHilSetActive(bool active) { (void)active; }
 uint8_t rcOutputCount(void) { return 0; }
+bool rcOutputOutputsReady(void) { return false; }
 bool rcOutputReconfigurePwm(void) { return false; }
 #endif
