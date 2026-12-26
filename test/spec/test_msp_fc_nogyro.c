@@ -75,5 +75,7 @@ int main(void)
     RUN_TEST(test_output_mapping_golden_occupied_zero_tail);
     RUN_TEST(test_output_mapping_golden_s13_s14_fallback);
     RUN_TEST(test_msp_mixer_guard_snapshot_common);
+    RUN_TEST(test_param_runtime_guard_dual_view_and_storage_bypass);
+    RUN_TEST(test_msp_mixer_guards_dual_view_and_adv_config_atomic);
     return UNITY_END();
 }

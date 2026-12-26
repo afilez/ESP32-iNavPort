@@ -1174,6 +1174,7 @@ foreach(candidate_target ${CANDIDATE_TARGETS})
         ${CMAKE_SOURCE_DIR}/../main/pwm/output_model.c
         ${CMAKE_SOURCE_DIR}/../main/pwm/output_candidate.c
         ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c
+        ${CMAKE_SOURCE_DIR}/../main/sensors/adc.c
         ${CMAKE_SOURCE_DIR}/../main/pwm/output_slot.c
         ${CMAKE_SOURCE_DIR}/../main/rc/rc_output.c
         ${CMAKE_SOURCE_DIR}/../main/fc/rc_modes.c

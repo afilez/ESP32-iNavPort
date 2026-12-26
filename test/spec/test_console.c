@@ -8721,6 +8721,11 @@ static void test_cli_frozen_guards_and_config_view(void)
     servoMixer_t rule = { 0, INPUT_RC_ROLL, 100, 0, -1 };
     motorMixer_t motor;
     int32_t value = 0;
+    uint8_t platformBefore = mixerProfiles[0].mixer_config.platformType;
+    uint8_t flapsBefore = mixerProfiles[0].mixer_config.hasFlaps;
+    uint16_t previewBefore = mixerProfiles[0].mixer_config.appliedMixerPreset;
+    uint16_t transBefore = mixerProfiles[0].mixer_config.switchTransitionTimer;
+    uint8_t activePlatformBefore = mixerActivePlatformType();
 
     enterCli();
     outputConfigMarkBootFrozen();
@@ -8758,6 +8763,35 @@ static void test_cli_frozen_guards_and_config_view(void)
     feedText("set motorstop_on_low = 1\r\n");
     processAll();
     TEST_ASSERT_EQUAL_UINT8(0, mixerProfiles[0].mixer_config.motorstopOnLow);
+
+    fcConsoleStubClearCapture();
+    feedText("set platform_type = MULTIROTOR\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "### ERROR"));
+    TEST_ASSERT_EQUAL_UINT8(platformBefore,
+                            mixerProfiles[0].mixer_config.platformType);
+    fcConsoleStubClearCapture();
+    feedText("set has_flaps = ON\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "### ERROR"));
+    TEST_ASSERT_EQUAL_UINT8(flapsBefore,
+                            mixerProfiles[0].mixer_config.hasFlaps);
+    fcConsoleStubClearCapture();
+    feedText("set model_preview_type = 42\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "### ERROR"));
+    TEST_ASSERT_EQUAL_UINT16(previewBefore,
+                             mixerProfiles[0].mixer_config.appliedMixerPreset);
+    fcConsoleStubClearCapture();
+    feedText("set mixer_switch_trans_timer = 77\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "### ERROR"));
+    TEST_ASSERT_EQUAL_UINT16(transBefore,
+                             mixerProfiles[0].mixer_config.switchTransitionTimer);
 
     /* Mapping-neutral motor rate is allowed while armed. */
     fcConsoleStubClearCapture();
@@ -8829,6 +8863,28 @@ static void test_cli_frozen_guards_and_config_view(void)
     TEST_ASSERT_EQUAL_UINT8(1,
                             mixerProfiles[0].mixer_config.motorstopOnLow);
 
+    fcConsoleStubClearCapture();
+    feedText("set platform_type = MULTIROTOR\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT8(PLATFORM_MULTIROTOR,
+                            mixerProfiles[0].mixer_config.platformType);
+    TEST_ASSERT_EQUAL_UINT8(activePlatformBefore, mixerActivePlatformType());
+    fcConsoleStubClearCapture();
+    feedText("set has_flaps = ON\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT8(1, mixerProfiles[0].mixer_config.hasFlaps);
+    fcConsoleStubClearCapture();
+    feedText("set model_preview_type = 42\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT16(42,
+                             mixerProfiles[0].mixer_config.appliedMixerPreset);
+    fcConsoleStubClearCapture();
+    feedText("set mixer_switch_trans_timer = 77\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT16(77,
+                             mixerProfiles[0].mixer_config.switchTransitionTimer);
+    TEST_ASSERT_EQUAL_UINT8(activePlatformBefore, mixerActivePlatformType());
+
     /* Reboot materializes the accepted config view. */
     outputConfigTestSetBootFrozen(false);
     paramSetRuntimeGuard(NULL);
@@ -8838,6 +8894,7 @@ static void test_cli_frozen_guards_and_config_view(void)
     TEST_ASSERT_FALSE(outputModelBootSnapshot()->bootLedStripEnabled);
     TEST_ASSERT_EQUAL_UINT8(1u, motorMixerRuleCount());
     TEST_ASSERT_EQUAL_UINT8(1u, mixerLoadTable());
+    TEST_ASSERT_EQUAL_UINT8(PLATFORM_MULTIROTOR, mixerActivePlatformType());
 }
 
 int main(void)

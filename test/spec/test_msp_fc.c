@@ -9959,19 +9959,30 @@ static void test_msp_mixer_guard_snapshot_common(void)
     outputConfigTestSetBootFrozen(false);
 }
 
+#define MSP_FC_SET_ADVANCED_CONFIG 91
+#if defined(CONFIG_TARGET_FC_S3_GY87)
+#define TARGET_LED_CLAIM_ARMED_REJECT 0
+#define TARGET_ADC_CLAIM_ARMED_REJECT 0
+#else
+#define TARGET_LED_CLAIM_ARMED_REJECT 1
+#define TARGET_ADC_CLAIM_ARMED_REJECT 1
+#endif
+
 static void test_param_runtime_guard_dual_view_and_storage_bypass(void)
 {
     static const struct {
         const char *name;
+        int32_t baseline;
         int32_t armedValue;
         int32_t disarmedValue;
+        bool rejectsWhileArmed;
     } mappingParams[] = {
-        { "feature_led_strip", 1, 1 },
-        { "vbat_adc_channel", 1, 1 },
-        { "current_adc_channel", 2, 2 },
-        { "motor_pwm_protocol", 2, 2 },
-        { "servo_pwm_rate", 330, 330 },
-        { "motor_direction_inverted", 1, 1 },
+        { "feature_led_strip", 0, 1, 1, TARGET_LED_CLAIM_ARMED_REJECT },
+        { "vbat_adc_channel", 0, 1, 1, TARGET_ADC_CLAIM_ARMED_REJECT },
+        { "current_adc_channel", 0, 2, 2, TARGET_ADC_CLAIM_ARMED_REJECT },
+        { "motor_pwm_protocol", 0, 2, 2, true },
+        { "servo_pwm_rate", 50, 330, 330, true },
+        { "motor_direction_inverted", 0, 1, 1, true },
     };
     motorMixer_t motor = { 65536, 0, 0, 0 };
     const char *reason = NULL;
@@ -10006,13 +10017,20 @@ static void test_param_runtime_guard_dual_view_and_storage_bypass(void)
         applied = 0;
         ok = paramSetChecked(mappingParams[i].name,
                              mappingParams[i].armedValue, &applied, &reason);
-        TEST_ASSERT_FALSE(ok);
-        TEST_ASSERT_NOT_NULL(reason);
-        TEST_ASSERT_EQUAL_STRING(
-            "Output mapping changes require disarmed configuration and reboot",
-            reason);
-        TEST_ASSERT_TRUE(paramGet(mappingParams[i].name, &value));
-        TEST_ASSERT_EQUAL_INT32(0, value);
+        if (mappingParams[i].rejectsWhileArmed) {
+            TEST_ASSERT_FALSE(ok);
+            TEST_ASSERT_NOT_NULL(reason);
+            TEST_ASSERT_EQUAL_STRING(
+                "Output mapping changes require disarmed configuration and "
+                "reboot",
+                reason);
+            TEST_ASSERT_TRUE(paramGet(mappingParams[i].name, &value));
+            TEST_ASSERT_EQUAL_INT32(mappingParams[i].baseline, value);
+        } else {
+            TEST_ASSERT_TRUE(ok);
+            TEST_ASSERT_TRUE(paramGet(mappingParams[i].name, &value));
+            TEST_ASSERT_EQUAL_INT32(mappingParams[i].armedValue, value);
+        }
     }
     TEST_ASSERT_FALSE(outputModelBootSnapshot()->bootLedStripEnabled);
     TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcVbatChannel);
@@ -10058,7 +10076,12 @@ static void test_param_runtime_guard_dual_view_and_storage_bypass(void)
 
     /* Reboot materializes the config view into the active snapshot. */
     outputConfigTestSetBootFrozen(false);
+#if defined(CONFIG_TARGET_FC_S3_GY87)
+    TEST_ASSERT_FALSE(outputModelBootResolve());
+    TEST_ASSERT_NOT_NULL(strstr(outputModelPlan()->error, "no pin"));
+#else
     TEST_ASSERT_TRUE(outputModelBootResolve());
+#endif
     TEST_ASSERT_TRUE(outputModelBootSnapshot()->bootLedStripEnabled);
     TEST_ASSERT_EQUAL_UINT8(1u, outputModelBootSnapshot()->bootAdcVbatChannel);
     TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootAdcCurrentChannel);
@@ -10131,7 +10154,7 @@ static void test_msp_mixer_guards_dual_view_and_adv_config_atomic(void)
         settingWriteByName("motorstop_on_low", stopOn, 1, reply,
                            sizeof(reply)));
     TEST_ASSERT_EQUAL_INT(-1,
-        runRequest(MSP_FC_ADVANCED_CONFIG, advancedMapping,
+        runRequest(MSP_FC_SET_ADVANCED_CONFIG, advancedMapping,
                    sizeof(advancedMapping), reply, sizeof(reply)));
 
     TEST_ASSERT_TRUE(servoMixerGet(0, &readback));
@@ -10158,7 +10181,7 @@ static void test_msp_mixer_guards_dual_view_and_adv_config_atomic(void)
 
     /* Mapping-neutral motor rate change is still accepted while armed. */
     TEST_ASSERT_EQUAL_INT(0,
-        runRequest(MSP_FC_ADVANCED_CONFIG, advancedNeutral,
+        runRequest(MSP_FC_SET_ADVANCED_CONFIG, advancedNeutral,
                    sizeof(advancedNeutral), reply, sizeof(reply)));
     TEST_ASSERT_TRUE(paramGet("motor_pwm_rate", &value));
     TEST_ASSERT_EQUAL_INT32(400, value);
@@ -10221,7 +10244,7 @@ static void test_msp_mixer_guards_dual_view_and_adv_config_atomic(void)
     TEST_ASSERT_EQUAL_INT(stateFlagCalls, s_mixerUpdateStateFlagsCalls);
 
     TEST_ASSERT_EQUAL_INT(0,
-        runRequest(MSP_FC_ADVANCED_CONFIG, advancedMapping,
+        runRequest(MSP_FC_SET_ADVANCED_CONFIG, advancedMapping,
                    sizeof(advancedMapping), reply, sizeof(reply)));
     TEST_ASSERT_TRUE(paramGet("motor_pwm_protocol", &value));
     TEST_ASSERT_EQUAL_INT32(2, value);
@@ -10556,5 +10579,8 @@ int main(void)
     RUN_TEST(test_simulator_version1_disconnect_exits_hil);
     RUN_TEST(test_set_raw_rc_injects_channels);
     RUN_TEST(test_osd_set_layout_item_selects_layout);
+    RUN_TEST(test_msp_mixer_guard_snapshot_common);
+    RUN_TEST(test_param_runtime_guard_dual_view_and_storage_bypass);
+    RUN_TEST(test_msp_mixer_guards_dual_view_and_adv_config_atomic);
     return UNITY_END();
 }

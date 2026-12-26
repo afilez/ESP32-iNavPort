@@ -16,10 +16,12 @@
 #include "config/output_config_guard.h"
 #include "config/param.h"
 #include "config/pg.h"
+#include "config/pin_plan.h"
 #include "config/port_config.h"
 #include "control/mixer.h"
 #include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
+#include "hal_adc.h"
 #include "hal_pwm.h"
 #include "led/led_config.h"
 #include "led/led_strip.h"
@@ -34,6 +36,7 @@
 #include "rc/rc_channels.h"
 #include "rc/rc_output.h"
 #include "rx/rx.h"
+#include "sensors/adc.h"
 #include "target_config.h"
 
 #include <stdint.h>
@@ -113,6 +116,50 @@ static uint32_t s_nowMs;
 static rcChannels_t s_rx;
 static int s_logCount;
 
+bool halAdcInit(uint8_t unit, uint8_t channel)
+{
+    (void)unit;
+    (void)channel;
+    return true;
+}
+
+void halAdcDeinit(void)
+{
+}
+
+uint16_t halAdcReadRaw(uint8_t unit, uint8_t channel)
+{
+    (void)unit;
+    (void)channel;
+    return 0u;
+}
+
+uint32_t halAdcReadMillivolts(uint8_t unit, uint8_t channel)
+{
+    (void)unit;
+    (void)channel;
+    return 0u;
+}
+
+uint32_t halAdcRawToMillivolts(uint8_t unit, uint8_t channel, uint16_t raw)
+{
+    (void)unit;
+    (void)channel;
+    (void)raw;
+    return 0u;
+}
+
+const pinPlan_t *pinPlanGet(void)
+{
+    return NULL;
+}
+
+int8_t pinPlanAdcPin(uint8_t channel)
+{
+    (void)channel;
+    return -1;
+}
+
 const rcChannels_t *rxGetChannels(void)
 {
     return &s_rx;
@@ -191,7 +238,6 @@ static void setLedLength(uint16_t length)
     }
 }
 
-#if defined(CONFIG_TARGET_FC_C6_GY87)
 static void makeChannels(rcChannels_t *channels, uint16_t armUs,
                          uint16_t throttleUs)
 {
@@ -206,6 +252,7 @@ static void makeChannels(rcChannels_t *channels, uint16_t armUs,
     channels->lastUpdateMs = s_nowMs;
 }
 
+#if defined(CONFIG_TARGET_FC_C6_GY87)
 static bool armOutputs(void)
 {
     rcChannels_t channels;
@@ -750,6 +797,51 @@ static void test_gy87_param_guard_frozen_dual_view_and_storage_bypass(void)
     paramSetRuntimeGuard(NULL);
     outputConfigTestSetBootFrozen(false);
 }
+
+static void test_gy87_adc_active_snapshot_freeze_and_reboot(void)
+{
+    int32_t value = 0;
+
+    freeAllRuntimeClaims();
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 1, NULL));
+    TEST_ASSERT_TRUE(paramSet("current_adc_channel", 2, NULL));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(1u, adcActiveVbatChannel());
+    TEST_ASSERT_EQUAL_UINT8(2u, adcActiveCurrentChannel());
+    TEST_ASSERT_EQUAL_UINT8(1u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(0));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(1));
+
+    outputConfigMarkBootFrozen();
+    paramSetRuntimeGuard(outputParamRuntimeGuard);
+
+    TEST_ASSERT_TRUE(paramSet("vbat_adc_channel", 0, NULL));
+    TEST_ASSERT_TRUE(paramGet("vbat_adc_channel", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_EQUAL_UINT8(1u, adcActiveVbatChannel());
+    TEST_ASSERT_EQUAL_UINT8(2u, adcActiveCurrentChannel());
+    TEST_ASSERT_EQUAL_UINT8(1u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(0));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(1));
+
+    outputConfigTestSetBootFrozen(false);
+    paramSetRuntimeGuard(NULL);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_EQUAL_UINT8(0u, adcActiveVbatChannel());
+    TEST_ASSERT_EQUAL_UINT8(2u, adcActiveCurrentChannel());
+    TEST_ASSERT_EQUAL_UINT8(0u, outputModelBootSnapshot()->bootAdcVbatChannel);
+    TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootAdcCurrentChannel);
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_FREE,
+                            outputModelCandidatePinClaim(0));
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_CLAIM_ADC,
+                            outputModelCandidatePinClaim(1));
+}
 #else
 static void test_s3_runtime_declaration_toggle_matrix(void)
 {
@@ -820,6 +912,7 @@ static void test_s3_seven_candidate_capacity_and_frequency(void)
 {
     int32_t value = -1;
     const outputCandidatePlan_t *plan;
+    rcChannels_t channels;
 
     TEST_ASSERT_TRUE(paramGet("vbat_adc_channel", &value));
     TEST_ASSERT_EQUAL_INT32(0, value);
@@ -871,6 +964,14 @@ static void test_s3_seven_candidate_capacity_and_frequency(void)
     TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(0));
     TEST_ASSERT_EQUAL_INT(0, mockPwmPulseWrites());
     TEST_ASSERT_EQUAL_UINT8(7u, outputModelActiveCount());
+    makeChannels(&channels, 2000u, 1000u);
+    s_rx = channels;
+    rcOutputProcess(&s_rx, NULL, OUTPUT_MODE_MANUAL, 10000u);
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_HEX32(
+        ARMING_DISABLED_PWM_OUTPUT_ERROR | ARMING_DISABLED_ARM_SWITCH,
+        rcOutputArmingDisableFlags());
+    TEST_ASSERT_EQUAL_INT(0, mockPwmPulseWrites());
 }
 
 static void test_s3_led_strip_non_candidate_no_candidate_rollback(void)
@@ -931,6 +1032,7 @@ int main(void)
     RUN_TEST(test_gy87_led_strip_claim_and_release);
     RUN_TEST(test_gy87_status_led_static_exclusion_and_feature_guard);
     RUN_TEST(test_gy87_param_guard_frozen_dual_view_and_storage_bypass);
+    RUN_TEST(test_gy87_adc_active_snapshot_freeze_and_reboot);
 #else
     RUN_TEST(test_s3_runtime_declaration_toggle_matrix);
     RUN_TEST(test_s3_seven_candidate_capacity_and_frequency);
