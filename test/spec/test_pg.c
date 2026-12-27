@@ -132,9 +132,9 @@ static void test_blob_sizes(void)
     TEST_ASSERT_EQUAL_UINT32(1336u,
                              osdLayoutsStorageBlob(s_blob, sizeof(s_blob)));
 
-    TEST_ASSERT_EQUAL_UINT32(4593u, PG_BLOCK_BLOB_SIZE_TOTAL);
-    TEST_ASSERT_EQUAL_UINT32(4745u,
-                             PG_BLOCK_BLOB_SIZE_TOTAL + 19u * 8u);
+    TEST_ASSERT_EQUAL_UINT32(4600u, PG_BLOCK_BLOB_SIZE_TOTAL);
+    TEST_ASSERT_EQUAL_UINT32(4760u,
+                             PG_BLOCK_BLOB_SIZE_TOTAL + 20u * 8u);
 }
 
 static int32_t gpsParamDefault(const char *name)
@@ -568,6 +568,59 @@ static void test_motor_poles_owner_and_registry(void)
     TEST_ASSERT_EQUAL_UINT8(14, legacyMotorPoles());
 }
 
+static void test_timer_overrides_defaults_and_round_trip(void)
+{
+    uint8_t blob[TIMER_OVERRIDES_BLOB_SIZE];
+
+    TEST_ASSERT_EQUAL_UINT32(7u, TIMER_OVERRIDES_BLOB_SIZE);
+    TEST_ASSERT_TRUE(timerOutputModeIsValid(TIMER_OUTPUT_MODE_AUTO));
+    TEST_ASSERT_TRUE(timerOutputModeIsValid(TIMER_OUTPUT_MODE_LED));
+    TEST_ASSERT_FALSE(timerOutputModeIsValid(-1));
+    TEST_ASSERT_FALSE(timerOutputModeIsValid((int32_t)TIMER_OUTPUT_MODE_COUNT));
+    TEST_ASSERT_EQUAL_STRING("MOTORS",
+                             timerOutputModeName(TIMER_OUTPUT_MODE_MOTORS));
+
+    pgResetAll();
+    for (uint8_t i = 0u; i < TIMER_OUTPUT_OVERRIDE_COUNT; ++i) {
+        TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_AUTO,
+                                timerOutputModeConfigGet(i));
+    }
+    TEST_ASSERT_EQUAL_UINT32(7u, timerOverridesStorageBlob(blob, sizeof(blob)));
+    TEST_ASSERT_EQUAL_UINT8(0u, blob[0]);
+    TEST_ASSERT_EQUAL_UINT8(0u, timerOverridesStorageBlob(blob, 6u));
+
+    TEST_ASSERT_TRUE(timerOutputModeConfigSet(1u, TIMER_OUTPUT_MODE_MOTORS));
+    TEST_ASSERT_TRUE(timerOutputModeConfigSet(3u, TIMER_OUTPUT_MODE_LED));
+    TEST_ASSERT_FALSE(timerOutputModeConfigSet(
+        TIMER_OUTPUT_OVERRIDE_COUNT, TIMER_OUTPUT_MODE_SERVOS));
+    TEST_ASSERT_FALSE(timerOutputModeConfigSet(1u, TIMER_OUTPUT_MODE_COUNT));
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_MOTORS,
+                            timerOutputModeConfigGet(1u));
+
+    TEST_ASSERT_EQUAL_UINT32(7u, timerOverridesStorageBlob(blob, sizeof(blob)));
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_MOTORS, blob[1]);
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_LED, blob[3]);
+
+    timerOverridesReset();
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_AUTO,
+                            timerOutputModeConfigGet(1u));
+    TEST_ASSERT_FALSE(timerOverridesStorageLoad(blob, 6u));
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_AUTO,
+                            timerOutputModeConfigGet(1u));
+    TEST_ASSERT_TRUE(timerOverridesStorageLoad(blob, sizeof(blob)));
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_MOTORS,
+                            timerOutputModeConfigGet(1u));
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_LED,
+                            timerOutputModeConfigGet(3u));
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_AUTO,
+                            timerOutputModeConfigGet(0u));
+
+    blob[2] = (uint8_t)TIMER_OUTPUT_MODE_COUNT;
+    TEST_ASSERT_FALSE(timerOverridesStorageLoad(blob, sizeof(blob)));
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_AUTO,
+                            timerOutputModeConfigGet(1u));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -584,5 +637,6 @@ int main(void)
     RUN_TEST(test_load_rejects_wrong_length);
     RUN_TEST(test_profile_activation);
     RUN_TEST(test_bad_block_resets_only_itself);
+    RUN_TEST(test_timer_overrides_defaults_and_round_trip);
     return UNITY_END();
 }

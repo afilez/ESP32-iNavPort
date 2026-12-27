@@ -1,26 +1,27 @@
 /*
- * FC_C6_NOGYRO v37 storage compatibility test (Task 7 C1, C3, C4, C5).
+ * FC_C6_NOGYRO v38 storage compatibility test (Task 7 C1, C3, C4, C5).
  *
- * C1: a v37 blob built from legacy-style LED/ADC/UART/mixer values loads
+ * C1: a v38 blob built from legacy-style LED/ADC/UART/mixer values loads
  *     under the NOGYRO default set with no storage error and retains every
- *     stored parameter and PG field; STORAGE_VERSION must stay 37.
+ *     stored parameter and PG field; STORAGE_VERSION must stay 38.
  * C2: legacy target compatibility is covered by the existing legacy
  *     test_storage/test_storage_v17/test_param_defaults/test_msp_fc/
  *     test_console targets plus the Task 7 golden diff; this NOGYRO binary
  *     does not rebuild legacy fixtures.
- * C3: the loaded v37 configuration deterministically derives the candidate
+ * C3: the loaded v38 configuration deterministically derives the candidate
  *     S claims and active plan from the existing fields without a silent
  *     reset or parameter write: LED strip S8 (GPIO8), vbat S6 (GPIO0),
- *     current S7 (GPIO1), UART1 S11/S12 (GPIO6/7), port2 S9/S10 (GPIO5/4).
- * C4: the saved blob keeps the fixed v37 payload layout, fixed 32-byte
- *     serial slots and 19 PG blocks with no candidate allocation bytes;
+ *     current S7 (GPIO1), UART1 S11/S12 (GPIO6/7), LP UART port2 S9/S10
+ *     (GPIO4/5, RX then TX).
+ * C4: the saved blob keeps the fixed v38 payload layout, fixed 32-byte
+ *     serial slots and 20 PG blocks with no candidate allocation bytes;
  *     deriving a plan does not change or persist anything.  The storage
  *     format is target-independent in main/config/storage.c and the legacy
  *     test_storage target loads the same schema; no cross-binary load is
  *     executed in this test (documented honestly in the Task 7 evidence).
- * C5: STORAGE_VERSION stays 37, the parameter count/order hash equals the
- *     current table (386 rows), the PG registry now has 62 groups and
- *     the persisted PG block set is still the fixed 19-block list.
+ * C5: STORAGE_VERSION stays 38, the parameter count/order hash equals the
+ *     current table (386 rows), the PG registry now has 63 groups and
+ *     the persisted PG block set is the fixed 20-block list.
  */
 #include "unity.h"
 
@@ -134,13 +135,14 @@ static const expectedPgBlock_t s_expectedPgBlocks[] = {
     {57u, 1u, OSD_LAYOUTS_BLOB_SIZE},
     {58u, 1u, WAYPOINT_MISSION_STORAGE_BLOB_SIZE},
     {59u, 1u, FW_APPROACH_STORAGE_BLOB_SIZE},
+    {60u, 1u, TIMER_OVERRIDES_BLOB_SIZE},
     {63u, 1u, SAFEHOME_BLOB_SIZE},
 };
 
 /*
- * Validate the fixed v37 container shape: header, legacy segment CRCs,
+ * Validate the fixed v38 container shape: header, legacy segment CRCs,
  * embedded v16 payload length (386 parameter rows + fixed blocks), and the
- * fixed 19-block PG region with no trailing bytes.
+ * fixed 20-block PG region with no trailing bytes.
  */
 static void assertV36BlobLayout(const uint8_t *blob, size_t length)
 {
@@ -157,7 +159,7 @@ static void assertV36BlobLayout(const uint8_t *blob, size_t length)
 
     TEST_ASSERT_EQUAL_MEMORY("FCGY", blob, 4u);
     TEST_ASSERT_EQUAL_UINT16(STORAGE_VERSION, readU16(blob + 4u));
-    TEST_ASSERT_EQUAL_UINT16(37u, readU16(blob + 4u));
+    TEST_ASSERT_EQUAL_UINT16(38u, readU16(blob + 4u));
 
     payloadLength = readU16(blob + 6u);
     TEST_ASSERT_EQUAL_size_t(length, (size_t)BLOB_HEADER_SIZE + payloadLength);
@@ -335,7 +337,7 @@ static void test_c1_v36_blob_loads_under_nogyro(void)
     int32_t value = 0;
     serialConfig_t serial;
 
-    TEST_ASSERT_EQUAL_UINT32(37u, STORAGE_VERSION);
+    TEST_ASSERT_EQUAL_UINT32(38u, STORAGE_VERSION);
     TEST_ASSERT_EQUAL_INT(1, TARGET_OUTPUT_MODEL_CANDIDATE_S);
 
     seedLegacyV36Config();
@@ -360,14 +362,14 @@ static void test_c1_v36_blob_loads_under_nogyro(void)
     assertStoredConfigRetained();
 
     TEST_ASSERT_EQUAL_INT(386, paramCount());
-    TEST_ASSERT_EQUAL_INT(62, pgRegistryCount());
-    TEST_ASSERT_EQUAL_UINT32(37u, STORAGE_VERSION);
+    TEST_ASSERT_EQUAL_INT(63, pgRegistryCount());
+    TEST_ASSERT_EQUAL_UINT32(38u, STORAGE_VERSION);
 }
 
 static void test_c3_old_v36_config_derives_candidate_plan_without_reset(void)
 {
     static const int8_t candidatePins[TARGET_OUTPUT_CANDIDATE_COUNT] = {
-        20, 19, 18, 14, 9, 0, 1, 8, 5, 4, 6, 7, 2, 3,
+        20, 19, 18, 14, 9, 0, 1, 8, 4, 5, 6, 7, 2, 3,
     };
     uint8_t blob[BLOB_MAX];
     size_t length;
@@ -581,8 +583,8 @@ static void test_c4_saved_blob_uses_fixed_v36_schema(void)
 
     /*
      * Plan derivation is runtime-only: it performs no storage write, and
-     * re-serialising the loaded state reproduces the exact same v36 bytes
-     * (same length, same fixed slots, 19 PG blocks, no candidate fields).
+     * re-serialising the loaded state reproduces the exact same v38 bytes
+     * (same length, same fixed slots, 20 PG blocks, no candidate fields).
      */
     writesBefore = fakeStorageWriteCount();
     TEST_ASSERT_FALSE(outputModelBootResolve());
@@ -602,14 +604,14 @@ static void test_c5_storage_version_and_table_invariants(void)
     uint8_t blob[BLOB_MAX];
     size_t length;
 
-    TEST_ASSERT_EQUAL_UINT32(37u, STORAGE_VERSION);
-    TEST_ASSERT_EQUAL_UINT32(19u, STORAGE_PG_BLOCK_COUNT);
+    TEST_ASSERT_EQUAL_UINT32(38u, STORAGE_VERSION);
+    TEST_ASSERT_EQUAL_UINT32(20u, STORAGE_PG_BLOCK_COUNT);
     TEST_ASSERT_EQUAL_UINT32(400u, STORAGE_MAX_PARAMS);
-    TEST_ASSERT_EQUAL_UINT32(4593u, PG_BLOCK_BLOB_SIZE_TOTAL);
+    TEST_ASSERT_EQUAL_UINT32(4600u, PG_BLOCK_BLOB_SIZE_TOTAL);
 
     TEST_ASSERT_EQUAL_INT(386, g_paramDefaultCount);
     TEST_ASSERT_EQUAL_INT(386, paramCount());
-    TEST_ASSERT_EQUAL_INT(62, pgRegistryCount());
+    TEST_ASSERT_EQUAL_INT(63, pgRegistryCount());
 
     for (int i = 0; i < paramCount(); ++i) {
         const paramDef_t *def = paramAt(i);
@@ -644,7 +646,7 @@ static void test_c5_storage_version_and_table_invariants(void)
 
     TEST_ASSERT_TRUE(storageSave());
     length = readStored(blob, sizeof(blob));
-    /* Also pins the exact 19-block wire list and total length. */
+    /* Also pins the exact 20-block wire list and total length. */
     assertV36BlobLayout(blob, length);
 }
 
@@ -660,9 +662,35 @@ static void test_storage_load_bypasses_runtime_guard(void)
     TEST_ASSERT_TRUE(storageLoad());
     TEST_ASSERT_EQUAL_UINT32(0u, storageErrorCount());
     assertStoredConfigRetained();
-    TEST_ASSERT_EQUAL_UINT32(37u, STORAGE_VERSION);
+    TEST_ASSERT_EQUAL_UINT32(38u, STORAGE_VERSION);
     TEST_ASSERT_TRUE(length > 0u);
     outputConfigTestSetBootFrozen(false);
+}
+
+static void test_timer_overrides_persist_through_storage(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length;
+
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_AUTO,
+                            timerOutputModeConfigGet(1u));
+    TEST_ASSERT_TRUE(timerOutputModeConfigSet(1u, TIMER_OUTPUT_MODE_MOTORS));
+    TEST_ASSERT_TRUE(timerOutputModeConfigSet(3u, TIMER_OUTPUT_MODE_LED));
+
+    length = saveAndReadBlob(blob, sizeof(blob));
+    assertV36BlobLayout(blob, length);
+
+    powerCycleDefaults();
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_AUTO,
+                            timerOutputModeConfigGet(1u));
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0u, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_MOTORS,
+                            timerOutputModeConfigGet(1u));
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_LED,
+                            timerOutputModeConfigGet(3u));
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_AUTO,
+                            timerOutputModeConfigGet(0u));
 }
 
 int main(void)
@@ -673,5 +701,6 @@ int main(void)
     RUN_TEST(test_c4_saved_blob_uses_fixed_v36_schema);
     RUN_TEST(test_c5_storage_version_and_table_invariants);
     RUN_TEST(test_storage_load_bypasses_runtime_guard);
+    RUN_TEST(test_timer_overrides_persist_through_storage);
     return UNITY_END();
 }

@@ -194,6 +194,7 @@ static const pgRegistryEntry_t s_groups[] = {
     /* Official PG id PG_SAFE_HOME_CONFIG 1026 (parameter_group_ids.h:116);
      * the block-only group has no C1 parameters and therefore no prefix. */
     {1026, PG_REGISTRY_VERSION_LAYOUT, "safehome",         NULL},
+    {1032, PG_REGISTRY_VERSION_LAYOUT, "timer_overrides",  NULL},
     {2001, PG_REGISTRY_VERSION_LAYOUT, "attitude",        "att_"},
     {2002, PG_REGISTRY_VERSION_LAYOUT, "pwm",             "pwm_"},
     {2003, PG_REGISTRY_VERSION_LAYOUT, "sensor_hardware",

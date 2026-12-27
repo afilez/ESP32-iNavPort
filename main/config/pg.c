@@ -49,6 +49,53 @@ reversibleMotorsConfig_t reversibleMotorsConfig = {
     .deadband_high = PARAM_3D_DEADBAND_HIGH_DEFAULT_US,
     .neutral = PARAM_3D_NEUTRAL_DEFAULT_US,
 };
+uint8_t timerOutputModes[TIMER_OUTPUT_OVERRIDE_COUNT];
+
+void timerOverridesReset(void)
+{
+    memset(timerOutputModes, 0, sizeof(timerOutputModes));
+}
+
+size_t timerOverridesStorageBlob(uint8_t *out, size_t capacity)
+{
+    if (out == NULL || capacity < TIMER_OVERRIDES_BLOB_SIZE) {
+        return 0;
+    }
+    memcpy(out, timerOutputModes, TIMER_OVERRIDES_BLOB_SIZE);
+    return TIMER_OVERRIDES_BLOB_SIZE;
+}
+
+bool timerOverridesStorageLoad(const uint8_t *in, size_t length)
+{
+    if (in == NULL || length != TIMER_OVERRIDES_BLOB_SIZE) {
+        timerOverridesReset();
+        return false;
+    }
+    for (uint8_t i = 0u; i < TIMER_OUTPUT_OVERRIDE_COUNT; ++i) {
+        if (!timerOutputModeIsValid(in[i])) {
+            timerOverridesReset();
+            return false;
+        }
+    }
+    memcpy(timerOutputModes, in, TIMER_OVERRIDES_BLOB_SIZE);
+    return true;
+}
+
+uint8_t timerOutputModeConfigGet(uint8_t timer)
+{
+    return timer < TIMER_OUTPUT_OVERRIDE_COUNT ? timerOutputModes[timer]
+                                               : TIMER_OUTPUT_MODE_AUTO;
+}
+
+bool timerOutputModeConfigSet(uint8_t timer, uint8_t mode)
+{
+    if (timer >= TIMER_OUTPUT_OVERRIDE_COUNT ||
+        !timerOutputModeIsValid((int32_t)mode)) {
+        return false;
+    }
+    timerOutputModes[timer] = mode;
+    return true;
+}
 
 _Static_assert(SYSTEM_CONFIG_BLOB_SIZE == sizeof(systemConfig),
                "SYSTEM_CONFIG_BLOB_SIZE must follow systemConfig_t");
@@ -923,6 +970,7 @@ void pgResetAll(void)
     rangefinderConfigReset();
     rcControlsConfigReset();
     osdLayoutsReset();
+    timerOverridesReset();
 }
 
 void pgActivateProfile(uint8_t index)

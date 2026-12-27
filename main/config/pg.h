@@ -24,6 +24,7 @@
 #include "control/motor_mixer.h"
 #include "nav/safehome.h"
 #include "osd/osd.h"
+#include "pwm/timer_override.h"
 #include "sensors/rangefinder.h"
 
 #define MAX_PROFILE_COUNT 3
@@ -192,6 +193,9 @@ extern gpsConfig_t gpsConfig;
 #define COMPASS_CONFIG_BLOB_SIZE              8u
 #define GPS_CONFIG_BLOB_SIZE                 16u
 #define RC_CONTROLS_CONFIG_BLOB_SIZE         10u
+#define TIMER_OVERRIDES_BLOB_SIZE            TIMER_OUTPUT_OVERRIDE_COUNT
+
+extern uint8_t timerOutputModes[TIMER_OUTPUT_OVERRIDE_COUNT];
 
 /*
  * iNav PG_OSD_LAYOUTS_CONFIG is 1025, which cannot fit the 1-byte wire id, so
@@ -210,7 +214,7 @@ extern gpsConfig_t gpsConfig;
 #define FW_APPROACH_STORAGE_BLOB_SIZE       255u
 
 /*
- * Sum of the 19 PG block payload widths.  Every term is a named macro so a
+ * Sum of the 20 PG block payload widths.  Every term is a named macro so a
  * width change in an owning header surfaces here as a compile error instead of
  * silently overrunning the container.
  */
@@ -224,12 +228,19 @@ extern gpsConfig_t gpsConfig;
      COMPASS_CONFIG_BLOB_SIZE + GPS_CONFIG_BLOB_SIZE +                        \
      RC_CONTROLS_CONFIG_BLOB_SIZE + OSD_LAYOUTS_BLOB_SIZE +                   \
      WAYPOINT_MISSION_STORAGE_BLOB_SIZE + FW_APPROACH_STORAGE_BLOB_SIZE +     \
-     SAFEHOME_BLOB_SIZE)
+     SAFEHOME_BLOB_SIZE + TIMER_OVERRIDES_BLOB_SIZE)
 
-_Static_assert(PG_BLOCK_BLOB_SIZE_TOTAL == 4593u,
+_Static_assert(PG_BLOCK_BLOB_SIZE_TOTAL == 4600u,
                "PG_BLOCK_BLOB_SIZE_TOTAL must match storage.c's frozen size");
 
 /* Wire encoding is memcpy of the padded instance; 0 means "no room". */
+size_t timerOverridesStorageBlob(uint8_t *out, size_t capacity);
+bool timerOverridesStorageLoad(const uint8_t *in, size_t length);
+void timerOverridesReset(void);
+
+uint8_t timerOutputModeConfigGet(uint8_t timer);
+bool timerOutputModeConfigSet(uint8_t timer, uint8_t mode);
+
 size_t systemConfigStorageBlob(uint8_t *out, size_t capacity);
 bool systemConfigStorageLoad(const uint8_t *in, size_t length);
 void systemConfigReset(void);

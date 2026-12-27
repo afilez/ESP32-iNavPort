@@ -137,8 +137,8 @@ __attribute__((weak)) void safehomeReset(void)
 _Static_assert(STORAGE_HEADER_SIZE + STORAGE_WORST_CASE_PAYLOAD_MAX <=
                    STORAGE_BLOB_MAX,
                "worst-case payload exceeds the blob ceiling");
-_Static_assert(STORAGE_PG_WIRE_BYTES == 4745u,
-               "19 PG blocks must occupy 4593 + 19*8 bytes");
+_Static_assert(STORAGE_PG_WIRE_BYTES == 4760u,
+               "20 PG blocks must occupy 4600 + 20*8 bytes");
 _Static_assert(WAYPOINT_MISSION_STORAGE_BLOB_SIZE == WAYPOINT_MISSION_BLOB_SIZE,
                "mission block width drifted from nav/mission.h");
 _Static_assert(FW_APPROACH_STORAGE_BLOB_SIZE ==
@@ -264,6 +264,10 @@ static const storagePgBlock_t s_pgBlocks[STORAGE_PG_BLOCK_COUNT] = {
      * id; 59 is unassigned in iNav 8.0 parameter_group_ids.h. */
     {59, 1, FW_AUTOLAND_APPROACH_BLOB_SIZE, fwAutolandApproachStorageBlob,
      fwAutolandApproachStorageLoad, fwAutolandApproachReset},
+    /* iNav PG_TIMER_OVERRIDE_CONFIG (1032) does not fit the 1-byte wire id;
+     * 60 is unassigned in iNav 8.0 parameter_group_ids.h. */
+    {60, 1, TIMER_OVERRIDES_BLOB_SIZE, timerOverridesStorageBlob,
+     timerOverridesStorageLoad, timerOverridesReset},
     /* iNav PG_NAV_SAFEHOMES (1026) does not fit the 1-byte wire id; 63 is
      * unassigned in iNav 8.0 parameter_group_ids.h. */
     {63, 1, SAFEHOME_BLOB_SIZE, safehomeStorageBlob, safehomeStorageLoad,

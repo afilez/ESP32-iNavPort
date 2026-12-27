@@ -20,7 +20,7 @@
 #include "led/led_config.h"
 
 /*
- * Version policy: only STORAGE_VERSION (37) is accepted.  Every other container
+ * Version policy: only STORAGE_VERSION (38) is accepted.  Every other container
  * version, and every structurally invalid current-version blob, is rejected
  * wholesale through rejectLoad(): the parameter table, every PG block and the
  * receiver input block return to their compiled defaults and no stored value is
@@ -34,7 +34,7 @@
  * internal layout of the current blob; it is not an accepted container
  * version.  The legacy version words below are kept because test fixtures
  * still spell them to build "must be rejected" blobs. */
-#define STORAGE_VERSION              37u
+#define STORAGE_VERSION              38u
 #define STORAGE_VERSION_V32          32u
 #define STORAGE_VERSION_V31          31u
 #define STORAGE_VERSION_V30          30u
@@ -103,13 +103,13 @@ bool storageErase(void);
  * The container wraps the v16 payload as a legacy segment and appends the PG
  * blocks: a 2-byte legacyLen, the legacy bytes, a 4-byte CRC of that segment,
  * then one {id u8, ver u8, len u16, crc32 u32} + data per block.  The current
- * block set is 19 blocks (4593 payload bytes) and grows only by registering
+ * block set is 20 blocks (4600 payload bytes) and grows only by registering
  * another block in storage.c; there is no compatibility path for a smaller
  * set.
  */
 #define STORAGE_MAX_PARAMS 400u
 /* One 8-byte header per PG block; the count also sizes s_pgBlocks[]. */
-#define STORAGE_PG_BLOCK_COUNT 19u
+#define STORAGE_PG_BLOCK_COUNT 20u
 #define STORAGE_PG_HEADER_SIZE 8u
 /*
  * Largest payload the current container can produce (the parameter table caps
