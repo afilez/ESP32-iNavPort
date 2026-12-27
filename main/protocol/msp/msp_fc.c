@@ -371,12 +371,15 @@ extern bool portConfigResolve(portConfig_t *out, char *err, size_t errLen)
 #define MSP_FC_OUTPUT_MAPPING_COUNT 0
 #endif
 
-#define MSP_FC_OUTPUT_MAPPING_MAX_ENTRIES 16u
+#define MSP_FC_OUTPUT_MAPPING_MAX_ENTRIES 32u
 _Static_assert(MSP_FC_OUTPUT_MAPPING_COUNT <= MSP_FC_OUTPUT_MAPPING_MAX_ENTRIES,
                "output mapping entry count exceeds local capacity");
+_Static_assert(MSP_FC_OUTPUT_MAPPING_COUNT * 2u <=
+                   MSP_FC_OUTPUT_MAPPING_MAX_ENTRIES,
+               "padded EXT2 mapping entries exceed local capacity");
 #if defined(TARGET_PWM_CHANNELS) && TARGET_OUTPUT_MODEL_CANDIDATE_S
 _Static_assert(MSP_PORT_OUTBUF_SIZE >
-                   (int)(MSP_FC_OUTPUT_MAPPING_COUNT *
+                   (int)(MSP_FC_OUTPUT_MAPPING_MAX_ENTRIES *
                          MSP_FC_OUTPUT_MAPPING_EXT2_ENTRY_SIZE),
                "output mapping EXT2 payload must fit the MSP output buffer");
 #endif
@@ -388,12 +391,12 @@ typedef struct {
 } outputMappingEntry_t;
 
 /*
- * Model-aware output-mapping view.  Candidate targets expose exactly
- * TARGET_OUTPUT_CANDIDATE_COUNT entries: selected active outputs in plan
- * order, then remaining available auto-usable candidates (0x0C), the active
- * LED strip claim (0x01000000), and finally every other occupied/unusable
- * candidate (0x00) so Configurator 8.0.1 counts the flagged groups first.
- * Legacy targets keep the fixed TARGET_PWM_CHANNELS slot-index table.
+ * Model-aware output-mapping view.  Candidate targets expose one entry per
+ * physical sourceS slot in fixed TARGET order, including holes for occupied
+ * or unusable slots (usageFlags 0x00).  EXT2 adds trailing compatibility
+ * records for Configurator 8.0.1, whose getOutputCount() only counts flagged
+ * entries; see outputMappingBuildExt2().  Legacy targets keep the fixed
+ * TARGET_PWM_CHANNELS slot-index table.
  */
 #if TARGET_OUTPUT_MODEL_CANDIDATE_S
 static uint8_t outputMappingCount(void)
@@ -403,21 +406,18 @@ static uint8_t outputMappingCount(void)
 
 static uint8_t outputMappingPinLabel(int8_t pin)
 {
-#if defined(TARGET_LED_STRIP_GPIO)
-    return pin == TARGET_LED_STRIP_GPIO ? 1u : 0u;
-#else
-    (void)pin;
-    return 0u;
-#endif
+    int8_t ledPin = outputModelActiveLedPin();
+
+    return ledPin >= 0 && pin == ledPin ? 1u : 0u;
 }
 
-static bool outputMappingSourceIsActive(const outputCandidatePlan_t *plan,
-                                        uint8_t sourceS)
+static const outputCandidateOutput_t *outputMappingActiveOutput(
+    const outputCandidatePlan_t *plan, uint8_t sourceS)
 {
     uint8_t count;
 
     if (plan == NULL) {
-        return false;
+        return NULL;
     }
     count = plan->activeCount;
     if (count > OUTPUT_CANDIDATE_MAX_ACTIVE) {
@@ -425,19 +425,10 @@ static bool outputMappingSourceIsActive(const outputCandidatePlan_t *plan,
     }
     for (uint8_t i = 0; i < count; ++i) {
         if (plan->outputs[i].sourceS == sourceS) {
-            return true;
+            return &plan->outputs[i];
         }
     }
-    return false;
-}
-
-static uint8_t outputMappingTimerId(const outputCandidateTable_t *table,
-                                    uint8_t total, uint8_t sourceS)
-{
-    if (table != NULL && table->descriptors != NULL && sourceS < total) {
-        return table->descriptors[sourceS].virtualTimer;
-    }
-    return 0u;
+    return NULL;
 }
 
 static uint8_t outputMappingBuild(outputMappingEntry_t *entries)
@@ -445,7 +436,6 @@ static uint8_t outputMappingBuild(outputMappingEntry_t *entries)
     const outputCandidateTable_t *table = outputModelCandidateTable();
     const outputCandidatePlan_t *plan = outputModelPlan();
     uint8_t total = 0;
-    uint8_t count = 0;
 
     if (entries == NULL) {
         return 0;
@@ -457,94 +447,47 @@ static uint8_t outputMappingBuild(outputMappingEntry_t *entries)
         }
     }
 
-    /* 1. Active outputs in selection order (ascending sourceS). */
-    if (plan != NULL) {
-        uint8_t active = plan->activeCount;
+    for (uint8_t sourceS = 0; sourceS < total; ++sourceS) {
+        const outputCandidateDescriptor_t *descriptor =
+            &table->descriptors[sourceS];
+        const outputCandidateOutput_t *active =
+            outputMappingActiveOutput(plan, sourceS);
+        uint8_t claim;
+        uint16_t allowed;
 
-        if (active > OUTPUT_CANDIDATE_MAX_ACTIVE) {
-            active = (uint8_t)OUTPUT_CANDIDATE_MAX_ACTIVE;
-        }
-        for (uint8_t i = 0; i < active && count < total; ++i) {
-            const outputCandidateOutput_t *output = &plan->outputs[i];
-
-            entries[count].timerId =
-                outputMappingTimerId(table, total, output->sourceS);
-            entries[count].usageFlags =
-                output->domain == OUTPUT_CANDIDATE_DOMAIN_MOTOR
+        entries[sourceS].timerId = descriptor->virtualTimer;
+        entries[sourceS].pinLabel = outputMappingPinLabel(descriptor->pin);
+        if (active != NULL) {
+            entries[sourceS].usageFlags =
+                active->domain == OUTPUT_CANDIDATE_DOMAIN_MOTOR
                     ? MSP_FC_TIM_USE_MOTOR
                     : MSP_FC_TIM_USE_SERVO;
-            entries[count].pinLabel = outputMappingPinLabel(output->pin);
-            ++count;
-        }
-    }
-
-    /* 2. Remaining available, unassigned, auto-usable candidates. */
-    for (uint8_t sourceS = 0; sourceS < total && count < total; ++sourceS) {
-        const outputCandidateDescriptor_t *descriptor =
-            &table->descriptors[sourceS];
-        uint8_t claim;
-
-        if (outputMappingSourceIsActive(plan, sourceS)) {
             continue;
         }
+
         claim = outputModelCandidatePinClaim(descriptor->pin);
-        if (claim != OUTPUT_CANDIDATE_CLAIM_FREE ||
-            (descriptor->allowedUsage &
-             (OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO)) ==
-                0u) {
-            continue;
+        allowed = outputModelCandidateAllowedUsage(sourceS);
+        if (claim == OUTPUT_CANDIDATE_CLAIM_LED_STRIP ||
+            (outputModelCandidateLedMode(sourceS) &&
+             entries[sourceS].pinLabel != 0u)) {
+            entries[sourceS].usageFlags = MSP_FC_TIM_USE_LED;
+        } else if (claim == OUTPUT_CANDIDATE_CLAIM_FREE &&
+                   (allowed & (OUTPUT_CANDIDATE_USE_MOTOR |
+                               OUTPUT_CANDIDATE_USE_SERVO)) != 0u) {
+            uint32_t flags = 0u;
+
+            if ((allowed & OUTPUT_CANDIDATE_USE_MOTOR) != 0u) {
+                flags |= MSP_FC_TIM_USE_MOTOR;
+            }
+            if ((allowed & OUTPUT_CANDIDATE_USE_SERVO) != 0u) {
+                flags |= MSP_FC_TIM_USE_SERVO;
+            }
+            entries[sourceS].usageFlags = flags;
+        } else {
+            entries[sourceS].usageFlags = 0u;
         }
-        entries[count].timerId = descriptor->virtualTimer;
-        entries[count].usageFlags = MSP_FC_TIM_USE_OUTPUT_AUTO;
-        entries[count].pinLabel = outputMappingPinLabel(descriptor->pin);
-        ++count;
     }
-
-    /* 3. Active LED strip claimed candidate (at most one). */
-    for (uint8_t sourceS = 0; sourceS < total && count < total; ++sourceS) {
-        const outputCandidateDescriptor_t *descriptor =
-            &table->descriptors[sourceS];
-
-        if (outputMappingSourceIsActive(plan, sourceS)) {
-            continue;
-        }
-        if (outputModelCandidatePinClaim(descriptor->pin) !=
-            OUTPUT_CANDIDATE_CLAIM_LED_STRIP) {
-            continue;
-        }
-        entries[count].timerId = descriptor->virtualTimer;
-        entries[count].usageFlags = MSP_FC_TIM_USE_LED;
-        entries[count].pinLabel = outputMappingPinLabel(descriptor->pin);
-        ++count;
-    }
-
-    /* 4. Other occupied or unusable candidates, appended last. */
-    for (uint8_t sourceS = 0; sourceS < total && count < total; ++sourceS) {
-        const outputCandidateDescriptor_t *descriptor =
-            &table->descriptors[sourceS];
-        uint8_t claim;
-        bool available;
-
-        if (outputMappingSourceIsActive(plan, sourceS)) {
-            continue;
-        }
-        claim = outputModelCandidatePinClaim(descriptor->pin);
-        if (claim == OUTPUT_CANDIDATE_CLAIM_LED_STRIP) {
-            continue;
-        }
-        available = claim == OUTPUT_CANDIDATE_CLAIM_FREE &&
-                    (descriptor->allowedUsage &
-                     (OUTPUT_CANDIDATE_USE_MOTOR |
-                      OUTPUT_CANDIDATE_USE_SERVO)) != 0u;
-        if (available) {
-            continue;
-        }
-        entries[count].timerId = descriptor->virtualTimer;
-        entries[count].usageFlags = 0u;
-        entries[count].pinLabel = outputMappingPinLabel(descriptor->pin);
-        ++count;
-    }
-    return count;
+    return total;
 }
 #else
 static uint8_t outputMappingCount(void)
@@ -585,6 +528,34 @@ static uint8_t outputMappingFill(outputMappingEntry_t *entries)
            sizeof(entries[0]) * (size_t)MSP_FC_OUTPUT_MAPPING_MAX_ENTRIES);
     (void)outputMappingBuild(entries);
     return outputMappingCount();
+}
+
+/*
+ * Configurator 8.0.1 renders columns S1..getOutputCount() from data[i-1] and
+ * skips only zero-flag entries in getTimerMap().  One trailing padding record
+ * per zero-flag physical slot keeps getOutputCount() equal to the physical
+ * slot count while the first N records stay the fixed sourceS list.
+ */
+static uint8_t outputMappingBuildExt2(outputMappingEntry_t *entries)
+{
+    uint8_t physical = outputMappingFill(entries);
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    uint8_t padding = 0u;
+
+    for (uint8_t i = 0u; i < physical; ++i) {
+        if (entries[i].usageFlags == 0u) {
+            ++padding;
+        }
+    }
+    for (uint8_t i = 0u; i < padding; ++i) {
+        entries[physical + i].timerId = 0xFFu;
+        entries[physical + i].usageFlags = MSP_FC_TIM_USE_MOTOR;
+        entries[physical + i].pinLabel = 0u;
+    }
+    return (uint8_t)(physical + padding);
+#else
+    return physical;
+#endif
 }
 
 
@@ -3688,44 +3659,16 @@ static int handleSetFwApproach(const mspPacket_t *request, uint8_t *reply,
     return 0;
 }
 
-#if TARGET_OUTPUT_MODEL_CANDIDATE_S
-static uint8_t outputMappingVirtualTimerCount(void)
-{
-    const outputCandidateTable_t *table = outputModelCandidateTable();
-    uint8_t count = 0u;
-    uint8_t timerCount = 0u;
-
-    if (table == NULL || table->descriptors == NULL) {
-        return 0u;
-    }
-    count = table->count;
-    if (count > TARGET_OUTPUT_CANDIDATE_COUNT) {
-        count = (uint8_t)TARGET_OUTPUT_CANDIDATE_COUNT;
-    }
-    for (uint8_t i = 0u; i < count; ++i) {
-        if (table->descriptors[i].virtualTimer >= timerCount) {
-            timerCount = (uint8_t)(table->descriptors[i].virtualTimer + 1u);
-        }
-    }
-    return timerCount;
-}
-#endif
-
 /*
- * MSP2_INAV_TIMER_OUTPUT_MODE (0x200E)
- * (inav-6.0/src/main/fc/fc_msp.c:3935-3953). Candidate targets report the
- * grouped virtual timers derived from the candidate descriptor table: an
- * empty request returns {timerId u8, AUTO=0 u8} for every virtual timer
- * 0..count-1, and a one-byte request returns the pair for that index if in
- * range. Requests longer than one byte are rejected. Timer overrides are not
- * supported (see MSP2_INAV_SET_TIMER_OUTPUT_MODE). Legacy builds have no
- * candidate table and keep the zero-timer empty-ACK behavior.
+ * MSP2_INAV_TIMER_OUTPUT_MODE (0x200E), iNav 8.0 fc_msp.c:4118-4137:
+ * empty request returns one {timerId, outputMode} pair per virtual timer;
+ * a one-byte request returns one pair when the index is in range.
  */
 static int handleTimerOutputMode(const mspPacket_t *request, uint8_t *reply,
                                  int replySize)
 {
 #if TARGET_OUTPUT_MODEL_CANDIDATE_S
-    uint8_t timerCount = outputMappingVirtualTimerCount();
+    uint8_t timerCount = outputModelVirtualTimerCount();
 
     if (request->dataSize > 1u) {
         return -1;
@@ -3736,7 +3679,7 @@ static int handleTimerOutputMode(const mspPacket_t *request, uint8_t *reply,
         }
         for (uint8_t i = 0u; i < timerCount; ++i) {
             reply[i * 2u] = i;
-            reply[i * 2u + 1u] = 0u;
+            reply[i * 2u + 1u] = timerOutputModeConfigGet(i);
         }
         return (int)(timerCount * 2u);
     } else {
@@ -3746,7 +3689,7 @@ static int handleTimerOutputMode(const mspPacket_t *request, uint8_t *reply,
             return -1;
         }
         reply[0] = index;
-        reply[1] = 0u;
+        reply[1] = timerOutputModeConfigGet(index);
         return 2;
     }
 #else
@@ -3758,21 +3701,23 @@ static int handleTimerOutputMode(const mspPacket_t *request, uint8_t *reply,
 
 /*
  * MSP2_INAV_OUTPUT_MAPPING_EXT2 (0x210D), iNav 8.0 fc_msp.c:1608-1635.
- * Exactly TARGET_OUTPUT_CANDIDATE_COUNT six-byte records:
+ * TARGET_OUTPUT_CANDIDATE_COUNT six-byte physical-slot records in sourceS
+ * order, followed by Configurator 8.0.1 compatibility padding records:
  * { timerId = grouped virtual timer u8, usage flags u32 LE, pinLabel u8 }.
- * The pin label marks the TARGET_LED_STRIP_GPIO candidate pin.
  */
 static int sizeOutputMappingExt2(const mspPacket_t *request)
 {
+    outputMappingEntry_t entries[MSP_FC_OUTPUT_MAPPING_MAX_ENTRIES];
+    uint8_t count = outputMappingBuildExt2(entries);
+
     (void)request;
-    return (int)outputMappingCount() *
-           MSP_FC_OUTPUT_MAPPING_EXT2_ENTRY_SIZE;
+    return (int)count * MSP_FC_OUTPUT_MAPPING_EXT2_ENTRY_SIZE;
 }
 
 static void writeOutputMappingExt2(uint8_t *reply)
 {
     outputMappingEntry_t entries[MSP_FC_OUTPUT_MAPPING_MAX_ENTRIES];
-    uint8_t count = outputMappingFill(entries);
+    uint8_t count = outputMappingBuildExt2(entries);
 
     for (uint8_t i = 0; i < count; i++) {
         uint8_t *entry =
@@ -5611,17 +5556,35 @@ static void writeAdsbVehicleList(uint8_t *reply)
 }
 
 /*
- * MSP2_INAV_SET_TIMER_OUTPUT_MODE (0x200F), iNav fc_msp.c:4130-4147.
- * Timer output mode overrides are not implemented; every request is rejected
- * with -1 and no state or storage is modified.
+ * MSP2_INAV_SET_TIMER_OUTPUT_MODE (0x200F), iNav 8.0 fc_msp.c:4138-4147:
+ * two payload bytes {timerId, outputMode} update the persisted config view;
+ * disarmed mapping guard applies and the boot output plan changes on reboot.
  */
 static int handleSetTimerOutputMode(const mspPacket_t *request, uint8_t *reply,
                                     int replySize)
 {
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    uint8_t timer;
+    uint8_t mode;
+
+    (void)reply;
+    (void)replySize;
+    if (request->dataSize != 2u) {
+        return -1;
+    }
+    timer = request->payload[0];
+    mode = request->payload[1];
+    if (timer >= outputModelVirtualTimerCount() ||
+        !timerOutputModeIsValid((int32_t)mode)) {
+        return -1;
+    }
+    return outputTimerModeSetConfig(timer, mode) ? 0 : -1;
+#else
     (void)request;
     (void)reply;
     (void)replySize;
     return -1;
+#endif
 }
 
 /* iNav fc_msp.c:1596-1607: timer id then the low byte of the usage flags. */

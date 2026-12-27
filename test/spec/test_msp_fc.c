@@ -5578,8 +5578,8 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 62 registered groups; 55 advertise a parameter range. */
-    TEST_ASSERT_EQUAL_INT(62, pgRegistryCount());
+    /* 63 registered groups; 55 advertise a parameter range. */
+    TEST_ASSERT_EQUAL_INT(63, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -5639,6 +5639,7 @@ static void test_pg_registry_ids_and_versions(void)
         {1016, "logic_conditions"},
         {1019, "general_settings"},
         {1026, "safehome"},
+        {1032, "timer_overrides"},
         {2001, "attitude"},  {2002, "pwm"},  {2003, "sensor_hardware"},
         {2004, "status_led"}, {2011, "rx_display"}, {2012, "gyro_analysis"},
         {2013, "rx2"},        {2014, "receiver_primary"},
@@ -7088,16 +7089,12 @@ static void expectOutputMappingEntries(const mappingEntry_t *entries,
 {
     uint8_t expectedA[16];
     uint8_t expectedExt[32];
-    uint8_t expectedExt2[96];
-    uint8_t expectedFlagged = 0;
-    uint8_t actualFlagged = 0;
-    uint8_t expectedFirst = 0;
-    uint8_t actualFirst = 0;
-    bool expectedFound = false;
-    bool actualFound = false;
+    uint8_t expectedExt2[192];
+    uint8_t padding = 0;
     mspPacket_t request;
-    uint8_t reply[96];
+    uint8_t reply[256];
     int replyLen = -1;
+    size_t ext2Len;
 
     TEST_ASSERT_EQUAL_UINT8(TARGET_OUTPUT_CANDIDATE_COUNT, count);
     TEST_ASSERT_TRUE(count <= 16u);
@@ -7107,9 +7104,9 @@ static void expectOutputMappingEntries(const mappingEntry_t *entries,
     memset(expectedA, 0xAA, sizeof(expectedA));
     memset(expectedExt, 0xAA, sizeof(expectedExt));
     memset(expectedExt2, 0xAA, sizeof(expectedExt2));
+    TEST_ASSERT_TRUE((entries[0].usageFlags & 0x0100000Cu) != 0u);
     for (uint8_t i = 0; i < count; ++i) {
         uint32_t flags = entries[i].usageFlags;
-        bool flagged = (flags & 0x0100000Cu) != 0u;
 
         TEST_ASSERT_TRUE(entries[i].timerId <= 6u);
         TEST_ASSERT_TRUE(entries[i].timerId < EXPECTED_VIRTUAL_TIMER_COUNT);
@@ -7122,47 +7119,67 @@ static void expectOutputMappingEntries(const mappingEntry_t *entries,
         expectedExt2[i * 6u + 3u] = (uint8_t)((flags >> 16) & 0xFFu);
         expectedExt2[i * 6u + 4u] = (uint8_t)((flags >> 24) & 0xFFu);
         expectedExt2[i * 6u + 5u] = entries[i].pinLabel;
-        if (flagged) {
-            ++expectedFlagged;
-            if (!expectedFound) {
-                expectedFirst = i;
-                expectedFound = true;
-            }
+        if (flags == 0u) {
+            ++padding;
         }
     }
+    for (uint8_t i = 0; i < padding; ++i) {
+        size_t off = (size_t)(count + i) * 6u;
+
+        expectedExt2[off] = 0xFFu;
+        expectedExt2[off + 1u] = 0x04u;
+        expectedExt2[off + 2u] = 0u;
+        expectedExt2[off + 3u] = 0u;
+        expectedExt2[off + 4u] = 0u;
+        expectedExt2[off + 5u] = 0u;
+    }
+    ext2Len = (size_t)(count + padding) * 6u;
 
     expectReply(0x200A, expectedA, (int)count);
     expectReply(0x200D, expectedExt, (int)(count * 2u));
-    expectReply(0x210D, expectedExt2, (int)(count * 6u));
+    expectReply(0x210D, expectedExt2, (int)ext2Len);
 
     /* Simulate Configurator getOutputCount/getFirstOutputOffset on the
-     * firmware's actual EXT2 reply. */
+     * padded EXT2 reply. */
     memset(&request, 0, sizeof(request));
     memset(reply, 0xAA, sizeof(reply));
     request.cmd = 0x210D;
     TEST_ASSERT_TRUE(mspFcHandle(&request, reply, (int)sizeof(reply),
                                  &replyLen));
-    TEST_ASSERT_EQUAL_INT((int)(count * 6u), replyLen);
-    for (uint8_t i = 0; i < count; ++i) {
-        const uint8_t *entry = &reply[(size_t)i * 6u];
-        uint32_t flags = (uint32_t)entry[1] |
-                         ((uint32_t)entry[2] << 8) |
-                         ((uint32_t)entry[3] << 16) |
-                         ((uint32_t)entry[4] << 24);
+    TEST_ASSERT_EQUAL_INT((int)ext2Len, replyLen);
+    {
+        uint8_t actualFlagged = 0;
+        uint8_t actualFirst = 0;
+        bool actualFound = false;
+        uint8_t actualEntries = (uint8_t)(replyLen / 6);
 
-        TEST_ASSERT_TRUE(entry[0] <= 6u);
-        TEST_ASSERT_TRUE(entry[0] < EXPECTED_VIRTUAL_TIMER_COUNT);
-        if ((flags & 0x0100000Cu) != 0u) {
-            ++actualFlagged;
-            if (!actualFound) {
-                actualFirst = i;
-                actualFound = true;
+        TEST_ASSERT_EQUAL_UINT8((uint8_t)(count + padding), actualEntries);
+        for (uint8_t i = 0; i < actualEntries; ++i) {
+            const uint8_t *entry = &reply[(size_t)i * 6u];
+            uint32_t flags = (uint32_t)entry[1] |
+                             ((uint32_t)entry[2] << 8) |
+                             ((uint32_t)entry[3] << 16) |
+                             ((uint32_t)entry[4] << 24);
+
+            if (i < count) {
+                TEST_ASSERT_TRUE(entry[0] < EXPECTED_VIRTUAL_TIMER_COUNT);
+            } else {
+                TEST_ASSERT_EQUAL_UINT8(0xFFu, entry[0]);
+                TEST_ASSERT_EQUAL_HEX32(0x04u, flags);
+                TEST_ASSERT_EQUAL_UINT8(0u, entry[5]);
+            }
+            if ((flags & 0x0100000Cu) != 0u) {
+                ++actualFlagged;
+                if (!actualFound) {
+                    actualFirst = i;
+                    actualFound = true;
+                }
             }
         }
+        TEST_ASSERT_EQUAL_UINT8(count, actualFlagged);
+        TEST_ASSERT_TRUE(actualFound);
+        TEST_ASSERT_EQUAL_UINT8(0u, actualFirst);
     }
-    TEST_ASSERT_EQUAL_UINT8(expectedFlagged, actualFlagged);
-    TEST_ASSERT_EQUAL_UINT8(expectedFound ? expectedFirst : 0u,
-                            actualFound ? actualFirst : 0u);
 }
 
 static void test_output_mapping_golden_default_claims_zero_demand(void)
@@ -7170,17 +7187,17 @@ static void test_output_mapping_golden_default_claims_zero_demand(void)
 #if defined(CONFIG_TARGET_FC_C6_GY87)
     static const mappingEntry_t expected[] = {
         {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
-        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {3, MAP_LED, 1},
-        {2, MAP_ZERO, 0}, {2, MAP_ZERO, 0}, {3, MAP_ZERO, 0},
-        {4, MAP_ZERO, 0}, {4, MAP_ZERO, 0}, {5, MAP_ZERO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_ZERO, 0},
+        {2, MAP_ZERO, 0}, {3, MAP_LED, 1}, {4, MAP_ZERO, 0},
+        {4, MAP_ZERO, 0}, {5, MAP_ZERO, 0}, {5, MAP_ZERO, 0},
     };
 #elif defined(CONFIG_TARGET_FC_C6_NOGYRO)
     static const mappingEntry_t expected[] = {
         {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
         {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
-        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {5, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {4, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
+        {6, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
     };
 #else
     static const mappingEntry_t expected[] = {
@@ -7202,16 +7219,16 @@ static void test_output_mapping_golden_no_claims_zero_demand(void)
     static const mappingEntry_t expected[] = {
         {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
         {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
-        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {4, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
     };
 #elif defined(CONFIG_TARGET_FC_C6_NOGYRO)
     static const mappingEntry_t expected[] = {
         {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
         {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
-        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {5, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {4, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
+        {6, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
     };
 #else
     static const mappingEntry_t expected[] = {
@@ -7233,16 +7250,16 @@ static void test_output_mapping_golden_motor_servo_only(void)
     static const mappingEntry_t expected[] = {
         {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0},
         {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
-        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {4, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
     };
 #elif defined(CONFIG_TARGET_FC_C6_NOGYRO)
     static const mappingEntry_t expected[] = {
         {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0},
         {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
-        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {5, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {4, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
+        {6, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
     };
 #else
     static const mappingEntry_t expected[] = {
@@ -7268,29 +7285,29 @@ static void test_output_mapping_golden_duplicate_gap_and_min_offset(void)
     static const mappingEntry_t gapExpected[] = {
         {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0},
         {1, MAP_SERVO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
-        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {4, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
     };
     static const mappingEntry_t minExpected[] = {
         {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_AUTO, 0},
         {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
-        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {4, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
     };
 #elif defined(CONFIG_TARGET_FC_C6_NOGYRO)
     static const mappingEntry_t gapExpected[] = {
         {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0},
         {1, MAP_SERVO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
-        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {5, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {4, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
+        {6, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
     };
     static const mappingEntry_t minExpected[] = {
         {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_AUTO, 0},
         {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
-        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {5, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {4, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
+        {6, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
     };
 #else
     static const mappingEntry_t gapExpected[] = {
@@ -7336,16 +7353,16 @@ static void test_output_mapping_golden_shortage_missing_no_entry(void)
     static const mappingEntry_t expected[] = {
         {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0},
         {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0}, {2, MAP_SERVO, 0},
-        {2, MAP_SERVO, 0}, {3, MAP_SERVO, 1}, {3, MAP_SERVO, 0},
-        {4, MAP_SERVO, 0}, {4, MAP_SERVO, 0}, {5, MAP_SERVO, 0},
+        {2, MAP_SERVO, 0}, {3, MAP_SERVO, 1}, {4, MAP_SERVO, 0},
+        {4, MAP_SERVO, 0}, {5, MAP_SERVO, 0}, {5, MAP_SERVO, 0},
     };
 #elif defined(CONFIG_TARGET_FC_C6_NOGYRO)
     static const mappingEntry_t expected[] = {
         {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0},
         {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0}, {2, MAP_SERVO, 0},
-        {2, MAP_SERVO, 0}, {3, MAP_SERVO, 1}, {3, MAP_SERVO, 0},
-        {4, MAP_SERVO, 0}, {4, MAP_SERVO, 0}, {5, MAP_SERVO, 0},
-        {5, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
+        {2, MAP_SERVO, 0}, {3, MAP_SERVO, 1}, {4, MAP_SERVO, 0},
+        {4, MAP_SERVO, 0}, {5, MAP_SERVO, 0}, {5, MAP_SERVO, 0},
+        {6, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
     };
 #else
     static const mappingEntry_t expected[] = {
@@ -7388,29 +7405,29 @@ static void test_output_mapping_golden_led_enabled_disabled(void)
     static const mappingEntry_t disabledExpected[] = {
         {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
         {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
-        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {4, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
     };
     static const mappingEntry_t enabledExpected[] = {
         {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
         {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0},
-        {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0}, {3, MAP_LED, 1},
+        {2, MAP_AUTO, 0}, {3, MAP_LED, 1}, {4, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
     };
 #elif defined(CONFIG_TARGET_FC_C6_NOGYRO)
     static const mappingEntry_t disabledExpected[] = {
         {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
         {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
-        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {5, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {4, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
+        {6, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
     };
     static const mappingEntry_t enabledExpected[] = {
         {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
         {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_LED, 1}, {4, MAP_AUTO, 0},
         {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0}, {3, MAP_LED, 1},
+        {6, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
     };
 #else
     static const mappingEntry_t disabledExpected[] = {
@@ -7446,17 +7463,17 @@ static void test_output_mapping_golden_occupied_zero_tail(void)
 #if defined(CONFIG_TARGET_FC_C6_GY87)
     static const mappingEntry_t expected[] = {
         {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
-        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {3, MAP_AUTO, 1},
-        {2, MAP_ZERO, 0}, {2, MAP_ZERO, 0}, {3, MAP_ZERO, 0},
-        {4, MAP_ZERO, 0}, {4, MAP_ZERO, 0}, {5, MAP_ZERO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_ZERO, 0},
+        {2, MAP_ZERO, 0}, {3, MAP_AUTO, 1}, {4, MAP_ZERO, 0},
+        {4, MAP_ZERO, 0}, {5, MAP_ZERO, 0}, {5, MAP_ZERO, 0},
     };
 #elif defined(CONFIG_TARGET_FC_C6_NOGYRO)
     static const mappingEntry_t expected[] = {
         {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
-        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {3, MAP_AUTO, 1},
-        {5, MAP_AUTO, 0}, {6, MAP_AUTO, 0}, {2, MAP_ZERO, 0},
-        {2, MAP_ZERO, 0}, {3, MAP_ZERO, 0}, {4, MAP_ZERO, 0},
-        {4, MAP_ZERO, 0}, {5, MAP_ZERO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_ZERO, 0},
+        {2, MAP_ZERO, 0}, {3, MAP_AUTO, 1}, {4, MAP_ZERO, 0},
+        {4, MAP_ZERO, 0}, {5, MAP_ZERO, 0}, {5, MAP_ZERO, 0},
+        {6, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
     };
 #else
     static const mappingEntry_t expected[] = {
@@ -7548,6 +7565,68 @@ static void test_mixer_page_timer_output_mode_virtual_timers(void)
     TEST_ASSERT_FALSE(runCommand(0x200E, tooLong, 2, reply,
                                  (int)sizeof(reply), &replyLen));
     TEST_ASSERT_EQUAL_INT(0, replyLen);
+}
+
+static void test_mixer_page_timer_output_mode_set_round_trip(void)
+{
+    const uint8_t wrongLength[1] = {1};
+    const uint8_t invalidTimer[2] = {
+        (uint8_t)EXPECTED_VIRTUAL_TIMER_COUNT, TIMER_OUTPUT_MODE_MOTORS,
+    };
+    const uint8_t invalidMode[2] = {
+        1, (uint8_t)TIMER_OUTPUT_MODE_COUNT,
+    };
+    const uint8_t setMotors[2] = {1, TIMER_OUTPUT_MODE_MOTORS};
+    const uint8_t setServos[2] = {1, TIMER_OUTPUT_MODE_SERVOS};
+    const uint8_t timerIndex[1] = {1};
+    uint8_t reply[2u * EXPECTED_VIRTUAL_TIMER_COUNT];
+    int replyLen = -1;
+
+    TEST_ASSERT_FALSE(runCommand(0x200F, wrongLength, 1, reply,
+                                 (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_FALSE(runCommand(0x200F, invalidTimer, 2, reply,
+                                 (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_FALSE(runCommand(0x200F, invalidMode, 2, reply,
+                                 (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_AUTO,
+                            timerOutputModeConfigGet(1u));
+
+    TEST_ASSERT_TRUE(runCommand(0x200F, setMotors, 2, reply,
+                                (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(0, replyLen);
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_MOTORS,
+                            timerOutputModeConfigGet(1u));
+
+    memset(reply, 0xAA, sizeof(reply));
+    TEST_ASSERT_TRUE(runCommand(0x200E, timerIndex, 1, reply,
+                                (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT(2, replyLen);
+    TEST_ASSERT_EQUAL_UINT8(1u, reply[0]);
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_MOTORS, reply[1]);
+
+    memset(reply, 0xAA, sizeof(reply));
+    TEST_ASSERT_TRUE(runCommand(0x200E, NULL, 0, reply,
+                                (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_INT((int)(EXPECTED_VIRTUAL_TIMER_COUNT * 2u), replyLen);
+    for (uint8_t i = 0u; i < EXPECTED_VIRTUAL_TIMER_COUNT; ++i) {
+        TEST_ASSERT_EQUAL_UINT8(i, reply[i * 2u]);
+        TEST_ASSERT_EQUAL_UINT8(
+            i == 1u ? TIMER_OUTPUT_MODE_MOTORS : TIMER_OUTPUT_MODE_AUTO,
+            reply[i * 2u + 1u]);
+    }
+
+    outputConfigTestSetBootFrozen(true);
+    s_testArmed = true;
+    TEST_ASSERT_FALSE(runCommand(0x200F, setServos, 2, reply,
+                                 (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_MOTORS,
+                            timerOutputModeConfigGet(1u));
+    s_testArmed = false;
+    TEST_ASSERT_TRUE(runCommand(0x200F, setServos, 2, reply,
+                                (int)sizeof(reply), &replyLen));
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_SERVOS,
+                            timerOutputModeConfigGet(1u));
+    outputConfigTestSetBootFrozen(false);
 }
 
 static void test_mixer_page_output_mapping_ext2_records(void)
@@ -10575,6 +10654,7 @@ int main(void)
     RUN_TEST(test_output_mapping_golden_occupied_zero_tail);
     RUN_TEST(test_mixer_page_command_names);
     RUN_TEST(test_mixer_page_timer_output_mode_virtual_timers);
+    RUN_TEST(test_mixer_page_timer_output_mode_set_round_trip);
     RUN_TEST(test_mixer_page_output_mapping_ext2_records);
     RUN_TEST(test_inav_servo_config_records);
     RUN_TEST(test_inav_servo_config_set_round_trip);
