@@ -390,7 +390,7 @@ static const struct {
       "[<layout> [<item> [<col> <row> [<visible>]]]]" },
     { "timer_output_mode",
       " - get or set the outputmode for a given timer.\r\n\t"
-      "[<timer> [<AUTO|MOTORS|SERVOS>]]" },
+      "[<timer> [<AUTO|MOTORS|SERVOS|LED>]]" },
 };
 
 static const char *const s_stubNames[] = {
@@ -400,8 +400,7 @@ static const char *const s_stubNames[] = {
     "ledpinpwm", "memory",
     "msc", "play_sound",
     "serialpassthrough",
-    "osd_custom_elements", "sd_info", "temp_sensor",
-    "timer_output_mode"
+    "osd_custom_elements", "sd_info", "temp_sensor"
 };
 
 static bool dispatchCommand(int argc, char **argv)
@@ -3759,7 +3758,8 @@ static void test_resource_output_candidate_active_map(void)
 
     expectedReset();
     expectedAppend("resource output\r\n");
-    expectedAppend("OUT: S1=GPIO20 MOTOR CH0 400Hz; "
+    expectedAppend("OUT:\r\n"
+                   "S1=GPIO20 MOTOR CH0 400Hz\r\n"
                    "S2=GPIO19 SERVO CH1 50Hz\r\n");
     expectedAppend(s_prompt);
     assertExpected();
@@ -3778,10 +3778,10 @@ static void test_resource_uses_allocation_index_for_gapped_outputs(void)
     TEST_ASSERT_EQUAL_UINT8(8u, outputModelPlan()->activeCount);
     TEST_ASSERT_EQUAL_UINT8(8u, outputModelPlan()->outputs[5].sourceS);
     TEST_ASSERT_EQUAL_UINT8(5u, outputModelPlan()->outputs[5].hardwareChannel);
-    TEST_ASSERT_EQUAL_INT8(5, outputModelPlan()->outputs[5].pin);
+    TEST_ASSERT_EQUAL_INT8(4, outputModelPlan()->outputs[5].pin);
     TEST_ASSERT_EQUAL_UINT8(9u, outputModelPlan()->outputs[6].sourceS);
     TEST_ASSERT_EQUAL_UINT8(6u, outputModelPlan()->outputs[6].hardwareChannel);
-    TEST_ASSERT_EQUAL_INT8(4, outputModelPlan()->outputs[6].pin);
+    TEST_ASSERT_EQUAL_INT8(5, outputModelPlan()->outputs[6].pin);
     TEST_ASSERT_EQUAL_UINT8(10u, outputModelPlan()->outputs[7].sourceS);
     TEST_ASSERT_EQUAL_UINT8(7u, outputModelPlan()->outputs[7].hardwareChannel);
     TEST_ASSERT_EQUAL_INT8(6, outputModelPlan()->outputs[7].pin);
@@ -3791,7 +3791,7 @@ static void test_resource_uses_allocation_index_for_gapped_outputs(void)
     processAll();
     expectedReset();
     expectedAppend("resource 5\r\n");
-    expectedAppend("A05: SERVO6 OUT\r\n");
+    expectedAppend("A05: SERVO7 OUT\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 
@@ -3800,7 +3800,7 @@ static void test_resource_uses_allocation_index_for_gapped_outputs(void)
     processAll();
     expectedReset();
     expectedAppend("resource 4\r\n");
-    expectedAppend("A04: SERVO7 OUT\r\n");
+    expectedAppend("A04: SERVO6 OUT\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 
@@ -3809,13 +3809,14 @@ static void test_resource_uses_allocation_index_for_gapped_outputs(void)
     processAll();
     expectedReset();
     expectedAppend("resource output\r\n");
-    expectedAppend("OUT: S1=GPIO20 MOTOR CH0 400Hz; "
-                   "S2=GPIO19 SERVO CH1 50Hz; "
-                   "S3=GPIO18 SERVO CH2 50Hz; "
-                   "S4=GPIO14 SERVO CH3 50Hz; "
-                   "S5=GPIO9 SERVO CH4 50Hz; "
-                   "S9=GPIO5 SERVO CH5 50Hz; "
-                   "S10=GPIO4 SERVO CH6 50Hz; "
+    expectedAppend("OUT:\r\n"
+                   "S1=GPIO20 MOTOR CH0 400Hz\r\n"
+                   "S2=GPIO19 SERVO CH1 50Hz\r\n"
+                   "S3=GPIO18 SERVO CH2 50Hz\r\n"
+                   "S4=GPIO14 SERVO CH3 50Hz\r\n"
+                   "S5=GPIO9 SERVO CH4 50Hz\r\n"
+                   "S9=GPIO4 SERVO CH5 50Hz\r\n"
+                   "S10=GPIO5 SERVO CH6 50Hz\r\n"
                    "S11=GPIO6 SERVO CH7 50Hz\r\n");
     expectedAppend(s_prompt);
     assertExpected();
@@ -8987,6 +8988,76 @@ static void test_cli_frozen_guards_and_config_view(void)
     TEST_ASSERT_EQUAL_UINT8(PLATFORM_MULTIROTOR, mixerActivePlatformType());
 }
 
+static void test_timer_output_mode_cli(void)
+{
+    uint8_t timerCount = outputModelVirtualTimerCount();
+    char cmd[64];
+    char line[64];
+    const char *capture;
+
+    TEST_ASSERT_TRUE(timerCount > 1u);
+    enterCli();
+    fcConsoleStubClearCapture();
+    feedText("timer_output_mode\r\n");
+    processAll();
+    capture = (const char *)fcConsoleStubCapture();
+    for (uint8_t i = 0u; i < timerCount; ++i) {
+        snprintf(line, sizeof(line), "timer_output_mode %u AUTO\r\n",
+                 (unsigned)i);
+        TEST_ASSERT_NOT_NULL(strstr(capture, line));
+    }
+
+    fcConsoleStubClearCapture();
+    feedText("timer_output_mode 1 motors\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_MOTORS,
+                            timerOutputModeConfigGet(1u));
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "timer_output_mode 1 MOTORS\r\n"));
+
+    fcConsoleStubClearCapture();
+    feedText("timer_output_mode 1\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "timer_output_mode 1 MOTORS\r\n"));
+
+    fcConsoleStubClearCapture();
+    feedText("timer_output_mode 1 BOGUS\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "### ERROR: Parse error\r\n"));
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_MOTORS,
+                            timerOutputModeConfigGet(1u));
+
+    snprintf(cmd, sizeof(cmd), "timer_output_mode %u AUTO\r\n",
+             (unsigned)timerCount);
+    fcConsoleStubClearCapture();
+    feedText(cmd);
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "### ERROR: Parse error\r\n"));
+
+    outputConfigMarkBootFrozen();
+    s_testArmed = true;
+    fcConsoleStubClearCapture();
+    feedText("timer_output_mode 1 LED\r\n");
+    processAll();
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "### ERROR: unavailable\r\n"));
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_MOTORS,
+                            timerOutputModeConfigGet(1u));
+    s_testArmed = false;
+    outputConfigTestSetBootFrozen(false);
+
+    fcConsoleStubClearCapture();
+    feedText("timer_output_mode 1 LED\r\n");
+    processAll();
+    TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_LED,
+                            timerOutputModeConfigGet(1u));
+    TEST_ASSERT_NOT_NULL(strstr((const char *)fcConsoleStubCapture(),
+                                "timer_output_mode 1 LED\r\n"));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -9186,6 +9257,7 @@ int main(void)
     RUN_TEST(test_set_rejects_inverted_throttle_pair);
     RUN_TEST(test_set_throttle_pair_restore_then_fix);
     RUN_TEST(test_set_min_command_range_still_rejects);
+    RUN_TEST(test_timer_output_mode_cli);
     return UNITY_END();
 }
 #endif

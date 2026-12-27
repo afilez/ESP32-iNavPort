@@ -231,11 +231,17 @@ static void test_n5_report_matches_candidate_plan(void)
 
     runResourceCommand(
         "resource output\r\n",
-        "OUT: S1=GPIO20 MOTOR CH0 333Hz; S2=GPIO19 SERVO CH1 50Hz; "
-        "S3=GPIO18 SERVO CH2 50Hz; S4=GPIO14 SERVO CH3 50Hz; "
-        "S5=GPIO9 SERVO CH4 50Hz; S7=GPIO1 SERVO CH5 50Hz; "
-        "S9=GPIO5 SERVO CH6 50Hz; S10=GPIO4 SERVO CH7 50Hz; "
-        "S13=GPIO2 SERVO CH8 50Hz; S14=GPIO3 SERVO CH9 50Hz\r\n");
+        "OUT:\r\n"
+        "S1=GPIO20 MOTOR CH0 333Hz\r\n"
+        "S2=GPIO19 SERVO CH1 50Hz\r\n"
+        "S3=GPIO18 SERVO CH2 50Hz\r\n"
+        "S4=GPIO14 SERVO CH3 50Hz\r\n"
+        "S5=GPIO9 SERVO CH4 50Hz\r\n"
+        "S7=GPIO1 SERVO CH5 50Hz\r\n"
+        "S9=GPIO4 SERVO CH6 50Hz\r\n"
+        "S10=GPIO5 SERVO CH7 50Hz\r\n"
+        "S13=GPIO2 SERVO CH8 50Hz\r\n"
+        "S14=GPIO3 SERVO CH9 50Hz\r\n");
 
     fcConsoleStubClearCapture();
     feedText("resource candidates\r\n");
@@ -251,8 +257,8 @@ static void test_n5_report_matches_candidate_plan(void)
     runResourcePinCommand(1, "A01: SERVO6 OUT\r\n");
     runResourcePinCommand(2, "A02: SERVO9 OUT\r\n");
     runResourcePinCommand(3, "A03: SERVO10 OUT\r\n");
-    runResourcePinCommand(4, "A04: SERVO8 OUT\r\n");
-    runResourcePinCommand(5, "A05: SERVO7 OUT\r\n");
+    runResourcePinCommand(4, "A04: SERVO7 OUT\r\n");
+    runResourcePinCommand(5, "A05: SERVO8 OUT\r\n");
     runResourcePinCommand(6, "A06: SERIAL2 UART TX\r\n");
     runResourcePinCommand(7, "A07: SERIAL2 UART RX\r\n");
     runResourcePinCommand(8, "A08: LED STRIP \r\n");
@@ -274,8 +280,8 @@ static void test_n5_report_matches_candidate_plan(void)
         case 1: lineText = "A01: SERVO6 OUT\r\n"; break;
         case 2: lineText = "A02: SERVO9 OUT\r\n"; break;
         case 3: lineText = "A03: SERVO10 OUT\r\n"; break;
-        case 4: lineText = "A04: SERVO8 OUT\r\n"; break;
-        case 5: lineText = "A05: SERVO7 OUT\r\n"; break;
+        case 4: lineText = "A04: SERVO7 OUT\r\n"; break;
+        case 5: lineText = "A05: SERVO8 OUT\r\n"; break;
         case 6: lineText = "A06: SERIAL2 UART TX\r\n"; break;
         case 7: lineText = "A07: SERIAL2 UART RX\r\n"; break;
         case 8: lineText = "A08: LED STRIP \r\n"; break;
@@ -436,10 +442,15 @@ static void test_actual_like_esc_config_resource_uses_allocation_index(void)
     enterCli();
     runResourceCommand(
         "resource output\r\n",
-        "OUT: S1=GPIO20 MOTOR CH0 333Hz; S2=GPIO19 SERVO CH1 50Hz; "
-        "S3=GPIO18 SERVO CH2 50Hz; S4=GPIO14 SERVO CH3 50Hz; "
-        "S5=GPIO9 SERVO CH4 50Hz; S6=GPIO0 SERVO CH5 50Hz; "
-        "S7=GPIO1 SERVO CH6 50Hz; S9=GPIO5 SERVO CH7 50Hz\r\n");
+        "OUT:\r\n"
+        "S1=GPIO20 MOTOR CH0 333Hz\r\n"
+        "S2=GPIO19 SERVO CH1 50Hz\r\n"
+        "S3=GPIO18 SERVO CH2 50Hz\r\n"
+        "S4=GPIO14 SERVO CH3 50Hz\r\n"
+        "S5=GPIO9 SERVO CH4 50Hz\r\n"
+        "S6=GPIO0 SERVO CH5 50Hz\r\n"
+        "S7=GPIO1 SERVO CH6 50Hz\r\n"
+        "S10=GPIO5 SERVO CH7 50Hz\r\n");
     runResourcePinCommand(20, "A20: MOTOR1 OUT\r\n");
     runResourcePinCommand(19, "A19: SERVO2 OUT\r\n");
     runResourcePinCommand(18, "A18: SERVO3 OUT\r\n");

@@ -175,9 +175,13 @@ static void test_active_plan_report_and_state(void)
 
     runResourceCommand(
         "resource output\r\n",
-        "OUT: S1=GPIO9 MOTOR CH0 400Hz; S2=GPIO10 SERVO CH1 50Hz; "
-        "S3=GPIO11 SERVO CH2 50Hz; S4=GPIO12 SERVO CH3 50Hz; "
-        "S5=GPIO13 SERVO CH4 50Hz; S6=GPIO8 SERVO CH5 50Hz; "
+        "OUT:\r\n"
+        "S1=GPIO9 MOTOR CH0 400Hz\r\n"
+        "S2=GPIO10 SERVO CH1 50Hz\r\n"
+        "S3=GPIO11 SERVO CH2 50Hz\r\n"
+        "S4=GPIO12 SERVO CH3 50Hz\r\n"
+        "S5=GPIO13 SERVO CH4 50Hz\r\n"
+        "S6=GPIO8 SERVO CH5 50Hz\r\n"
         "S7=GPIO7 SERVO CH6 50Hz\r\n");
     runResourcePinCommand(9, "A09: MOTOR1 OUT\r\n");
     runResourcePinCommand(7, "A07: SERVO7 OUT\r\n");
@@ -199,9 +203,13 @@ static void test_pending_mixer_config_not_shown_until_reboot(void)
     fcConsoleStubClearCapture();
     runResourceCommand(
         "resource output\r\n",
-        "OUT: S1=GPIO9 MOTOR CH0 400Hz; S2=GPIO10 SERVO CH1 50Hz; "
-        "S3=GPIO11 SERVO CH2 50Hz; S4=GPIO12 SERVO CH3 50Hz; "
-        "S5=GPIO13 SERVO CH4 50Hz; S6=GPIO8 SERVO CH5 50Hz\r\n");
+        "OUT:\r\n"
+        "S1=GPIO9 MOTOR CH0 400Hz\r\n"
+        "S2=GPIO10 SERVO CH1 50Hz\r\n"
+        "S3=GPIO11 SERVO CH2 50Hz\r\n"
+        "S4=GPIO12 SERVO CH3 50Hz\r\n"
+        "S5=GPIO13 SERVO CH4 50Hz\r\n"
+        "S6=GPIO8 SERVO CH5 50Hz\r\n");
 
     outputConfigTestSetBootFrozen(false);
     TEST_ASSERT_TRUE(outputModelBootResolve());
@@ -209,9 +217,13 @@ static void test_pending_mixer_config_not_shown_until_reboot(void)
     fcConsoleStubClearCapture();
     runResourceCommand(
         "resource output\r\n",
-        "OUT: S1=GPIO9 MOTOR CH0 400Hz; S2=GPIO10 SERVO CH1 50Hz; "
-        "S3=GPIO11 SERVO CH2 50Hz; S4=GPIO12 SERVO CH3 50Hz; "
-        "S5=GPIO13 SERVO CH4 50Hz; S6=GPIO8 SERVO CH5 50Hz; "
+        "OUT:\r\n"
+        "S1=GPIO9 MOTOR CH0 400Hz\r\n"
+        "S2=GPIO10 SERVO CH1 50Hz\r\n"
+        "S3=GPIO11 SERVO CH2 50Hz\r\n"
+        "S4=GPIO12 SERVO CH3 50Hz\r\n"
+        "S5=GPIO13 SERVO CH4 50Hz\r\n"
+        "S6=GPIO8 SERVO CH5 50Hz\r\n"
         "S7=GPIO7 SERVO CH6 50Hz\r\n");
     outputConfigTestSetBootFrozen(false);
 }

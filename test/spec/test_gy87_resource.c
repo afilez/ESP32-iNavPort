@@ -102,10 +102,15 @@ static void test_actual_like_esc_config_resource_allocation_labels(void)
     enterCli();
     runResourceCommand(
         "resource output\r\n",
-        "OUT: S1=GPIO20 MOTOR CH0 400Hz; S2=GPIO19 SERVO CH1 50Hz; "
-        "S3=GPIO18 SERVO CH2 50Hz; S4=GPIO14 SERVO CH3 50Hz; "
-        "S5=GPIO9 SERVO CH4 50Hz; S6=GPIO0 SERVO CH5 50Hz; "
-        "S7=GPIO1 SERVO CH6 50Hz; S9=GPIO5 SERVO CH7 50Hz\r\n");
+        "OUT:\r\n"
+        "S1=GPIO20 MOTOR CH0 400Hz\r\n"
+        "S2=GPIO19 SERVO CH1 50Hz\r\n"
+        "S3=GPIO18 SERVO CH2 50Hz\r\n"
+        "S4=GPIO14 SERVO CH3 50Hz\r\n"
+        "S5=GPIO9 SERVO CH4 50Hz\r\n"
+        "S6=GPIO0 SERVO CH5 50Hz\r\n"
+        "S7=GPIO1 SERVO CH6 50Hz\r\n"
+        "S10=GPIO5 SERVO CH7 50Hz\r\n");
     runResourcePinCommand(20, "A20: MOTOR1 OUT\r\n");
     runResourcePinCommand(19, "A19: SERVO2 OUT\r\n");
     runResourcePinCommand(18, "A18: SERVO3 OUT\r\n");

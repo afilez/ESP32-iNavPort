@@ -297,6 +297,7 @@ static bool cmdRateProfile(int argc, char **argv);
 static bool cmdBatteryProfile(int argc, char **argv);
 static bool cmdMixerProfile(int argc, char **argv);
 static bool cmdSmix(int argc, char **argv);
+static bool cmdTimerOutputMode(int argc, char **argv);
 static bool cmdServo(int argc, char **argv);
 static bool cmdSafehome(int argc, char **argv);
 static bool cmdMap(int argc, char **argv);
@@ -450,9 +451,9 @@ static const consoleCmdDef_t s_defaultCommands[] = {
     { "osd_layout", cmdOsdLayout,
       " - get or set the layout of OSD items\r\n\t"
       "[<layout> [<item> [<col> <row> [<visible>]]]]" },
-    { "timer_output_mode", cmdStub,
+    { "timer_output_mode", cmdTimerOutputMode,
       " - get or set the outputmode for a given timer.\r\n\t"
-      "[<timer> [<AUTO|MOTORS|SERVOS>]]" },
+      "[<timer> [<AUTO|MOTORS|SERVOS|LED>]]" },
 };
 
 static void writeStr(const char *text)
@@ -3376,6 +3377,59 @@ static void printMotorMixTable(void)
             break;
         }
     }
+}
+
+static void printTimerOutputMode(uint8_t timer)
+{
+    char line[64];
+    int n;
+
+    n = snprintf(line, sizeof(line), "timer_output_mode %u %s\r\n",
+                 (unsigned)timer,
+                 timerOutputModeName(timerOutputModeConfigGet(timer)));
+    if (n > 0 && n < (int)sizeof(line)) {
+        writeStr(line);
+    }
+}
+
+static bool cmdTimerOutputMode(int argc, char **argv)
+{
+    uint8_t timerCount = outputModelVirtualTimerCount();
+    long long timer = -1;
+
+    if (argc > 3) {
+        writeStr("### ERROR: Parse error\r\n");
+        return false;
+    }
+    if (argc >= 2) {
+        if (!parseNumeric(argv[1], &timer) || timer < 0 ||
+            timer >= (long long)timerCount) {
+            writeStr("### ERROR: Parse error\r\n");
+            return false;
+        }
+    }
+    if (argc == 3) {
+        timerOutputMode_t mode;
+
+        if (!timerOutputModeFromName(argv[2], &mode)) {
+            writeStr("### ERROR: Parse error\r\n");
+            return false;
+        }
+        if (!outputTimerModeSetConfig((uint8_t)timer, (uint8_t)mode)) {
+            writeStr("### ERROR: unavailable\r\n");
+            return false;
+        }
+        printTimerOutputMode((uint8_t)timer);
+        return true;
+    }
+    if (argc == 2) {
+        printTimerOutputMode((uint8_t)timer);
+        return true;
+    }
+    for (uint8_t i = 0u; i < timerCount; ++i) {
+        printTimerOutputMode(i);
+    }
+    return true;
 }
 
 static bool cmdMotorMix(int argc, char **argv)
@@ -6340,7 +6394,7 @@ static void resourceWriteOutputMap(void)
     char token[RESOURCE_LINE_MAX];
     uint8_t count = 0u;
 
-    writeStr("OUT:");
+    writeStr("OUT:\r\n");
     if (plan != NULL) {
         count = plan->activeCount;
         if (count > OUTPUT_CANDIDATE_MAX_ACTIVE) {
@@ -6350,9 +6404,8 @@ static void resourceWriteOutputMap(void)
             const outputCandidateOutput_t *output = &plan->outputs[i];
 
             (void)snprintf(
-                token, sizeof(token), "%sS%u=GPIO%d %s CH%u %luHz",
-                i == 0u ? " " : "; ", (unsigned)(output->sourceS + 1u),
-                (int)output->pin,
+                token, sizeof(token), "S%u=GPIO%d %s CH%u %luHz\r\n",
+                (unsigned)(output->sourceS + 1u), (int)output->pin,
                 output->domain == OUTPUT_CANDIDATE_DOMAIN_MOTOR ? "MOTOR"
                                                                : "SERVO",
                 (unsigned)output->hardwareChannel,
@@ -6360,7 +6413,6 @@ static void resourceWriteOutputMap(void)
             writeStr(token);
         }
     }
-    writeStr("\r\n");
 #else
     char token[16];
 
