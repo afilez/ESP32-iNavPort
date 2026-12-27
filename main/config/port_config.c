@@ -507,11 +507,10 @@ bool portConfigCommMode(uint32_t functionMask, portProvider_t provider,
     sbusOutput = (functionMask & SERIAL_FUNCTION_SERVO_SERIAL) != 0u;
 
     if (rxSerial && sbusOutput) {
-        /*
-         * RX_SERIAL is a port function, not a receiver protocol.  Config
-         * acceptance is provider-independent; the SBUS module checks the live
-         * UART baud before activating the auxiliary TX path.
-         */
+        if (provider != PORT_PROVIDER_SBUS) {
+            return fail(err, errLen,
+                        "RX_SERIAL + SERVO_SERIAL requires SBUS provider");
+        }
         *out = SERIAL_COMM_FULL_DUPLEX;
         return true;
     }
@@ -749,7 +748,8 @@ static uint8_t functionBitCount(uint32_t mask)
  * telemetry/blackbox/log function or RX_SERIAL with LTM/IBUS telemetry.  A
  * function this firmware does not implement is not a reason to reject it.
  */
-bool portConfigMaskAllowed(uint32_t mask, char *err, size_t errLen, uint8_t port)
+static bool maskAllowedForProvider(uint32_t mask, portProvider_t provider,
+                                   char *err, size_t errLen, uint8_t port)
 {
     uint8_t bits;
 
@@ -771,11 +771,18 @@ bool portConfigMaskAllowed(uint32_t mask, char *err, size_t errLen, uint8_t port
             (mask & SERIAL_FUNCTION_RX_SERIAL) != 0u &&
             (mask & SERIAL_FUNCTION_TELEMETRY_SHAREABLE_MASK) != 0u;
         /* Project extension, not an iNav sharing rule: a full-duplex receiver
-         * port may also carry the SBUS servo output. */
+         * port may also carry the SBUS servo output, but only when both
+         * directions use the same 100000-baud SBUS provider. */
         bool sbusOutputShare =
             (mask & SERIAL_FUNCTION_RX_SERIAL) != 0u &&
             (mask & SERIAL_FUNCTION_SERVO_SERIAL) != 0u;
 
+        if (sbusOutputShare && provider != PORT_PROVIDER_SBUS) {
+            return fail(err, errLen,
+                        "Invalid mask 0x%lx on port %u: RX_SERIAL + "
+                        "SERVO_SERIAL requires SBUS provider",
+                        (unsigned long)mask, (unsigned)port);
+        }
         if (!mspShare && !rxShare && !sbusOutputShare) {
             return fail(err, errLen,
                         "Invalid mask 0x%lx on port %u: disallowed sharing",
@@ -783,6 +790,13 @@ bool portConfigMaskAllowed(uint32_t mask, char *err, size_t errLen, uint8_t port
         }
     }
     return true;
+}
+
+bool portConfigMaskAllowed(uint32_t mask, char *err, size_t errLen,
+                           uint8_t port)
+{
+    return maskAllowedForProvider(mask, configuredProvider(), err, errLen,
+                                  port);
 }
 
 static bool validateSerialConfig(const serialConfig_t *candidate, char *err,

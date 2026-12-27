@@ -358,18 +358,16 @@ static void test_rx_plus_sbus_output_requests_both_pads(void)
     TEST_ASSERT_TRUE(plan.uartTxEnabled[1]);
 }
 
-static void test_rx_plus_sbus_output_requests_both_for_any_provider(void)
+static void test_rx_plus_sbus_output_rejects_non_sbus_providers(void)
 {
     static const portProvider_t providers[] = {
         PORT_PROVIDER_CRSF,
         PORT_PROVIDER_IBUS,
-        PORT_PROVIDER_SBUS,
     };
 
     for (size_t i = 0; i < sizeof(providers) / sizeof(providers[0]); ++i) {
         serialConfig_t cfg;
         pinPlanRequest_t requests[PIN_PLAN_MAX_REQUESTS];
-        pinPlan_t plan;
         size_t count = 0;
         char err[160] = "";
 
@@ -377,16 +375,9 @@ static void test_rx_plus_sbus_output_requests_both_for_any_provider(void)
         cfg.serialRxProvider = providers[i];
         cfg.portConfigs[serialPortToRow(1u)].functionMask =
             SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_SERVO_SERIAL;
-        TEST_ASSERT_TRUE(pinPlanBuild(&cfg, requests, PIN_PLAN_MAX_REQUESTS,
-                                      &count, err, sizeof(err)));
-        TEST_ASSERT_NOT_NULL(
-            findRequest(requests, count, PIN_OWNER_UART_RX, 1u));
-        TEST_ASSERT_NOT_NULL(
-            findRequest(requests, count, PIN_OWNER_UART_TX, 1u));
-        TEST_ASSERT_TRUE(
-            pinPlanResolve(requests, count, &plan, err, sizeof(err)));
-        TEST_ASSERT_TRUE(plan.uartRxEnabled[1]);
-        TEST_ASSERT_TRUE(plan.uartTxEnabled[1]);
+        TEST_ASSERT_FALSE(pinPlanBuild(&cfg, requests, PIN_PLAN_MAX_REQUESTS,
+                                       &count, err, sizeof(err)));
+        TEST_ASSERT_NOT_NULL(strstr(err, "SBUS"));
     }
 }
 
@@ -860,7 +851,7 @@ int main(void)
     RUN_TEST(test_serial_rx_sbus_does_not_request_tx);
     RUN_TEST(test_sbus_output_requests_tx_only);
     RUN_TEST(test_rx_plus_sbus_output_requests_both_pads);
-    RUN_TEST(test_rx_plus_sbus_output_requests_both_for_any_provider);
+    RUN_TEST(test_rx_plus_sbus_output_rejects_non_sbus_providers);
     RUN_TEST(test_lp_half_duplex_requests_both_pads);
     RUN_TEST(test_builder_lp_tx_request_is_plan_driven);
     RUN_TEST(test_builder_emits_required_missing_rx_and_tx);

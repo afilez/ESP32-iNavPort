@@ -184,7 +184,9 @@ static inline int serialRowFromIdentifier(uint8_t identifier)
  * itself remains the iNav wire value (bit 22); the local function enum only
  * adds a consumer for it.  RX_SERIAL | SERVO_SERIAL is a project extension for
  * a full-duplex port that receives SBUS and transmits SBUS servo frames; it is
- * not an iNav sharing rule.  The raw mask is always persisted unchanged.
+ * accepted only when serialrx_provider is SBUS so both directions share
+ * 100000 8E2.  Other providers (CRSF 420000, IBUS 115200) are rejected.  The
+ * raw mask is always persisted unchanged.
  */
 #define SERIAL_FUNCTION_SBUS_OUTPUT SERIAL_FUNCTION_SERVO_SERIAL
 
@@ -321,9 +323,8 @@ portProvider_t portConfigMaskProvider(uint32_t functionMask,
 
 /*
  * Derive the communication mode from a wire mask and its resolved provider.
- * Returns false only for an invalid mask.  RX_SERIAL is a port function, so
- * RX_SERIAL | SERVO_SERIAL is accepted independently of the current receiver
- * provider; the SBUS module checks the live UART baud at activation time.
+ * Returns false for an invalid mask or for RX_SERIAL | SERVO_SERIAL unless the
+ * provider is SBUS (the only case where RX and SBUS servo TX share 100000).
  */
 bool portConfigCommMode(uint32_t functionMask, portProvider_t provider,
                         serialCommMode_t *out, char *err, size_t errLen);
@@ -332,7 +333,9 @@ bool portConfigCommMode(uint32_t functionMask, portProvider_t provider,
 bool portConfigPortHasSbusOutput(uint8_t port);
 
 /* iNav isSerialConfigValid() per-port mask rules: bits 0..27, at most two
- * functions, and only the MSP/telemetry/blackbox/log or RX/telemetry shares. */
+ * functions, and only the MSP/telemetry/blackbox/log or RX/telemetry shares.
+ * The project SBUS RX+output share additionally requires serialrx_provider
+ * SBUS. */
 bool portConfigMaskAllowed(uint32_t mask, char *err, size_t errLen,
                            uint8_t port);
 
