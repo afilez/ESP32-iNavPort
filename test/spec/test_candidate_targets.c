@@ -51,10 +51,10 @@
 #define EXPECTED_INITIAL_ACTIVE_WITH_DEFAULTS 5u
 #define EXPECTED_FULL_ACTIVE_COUNT 12u
 static const int8_t s_expectedCandidatePins[] = {
-    20, 19, 18, 14, 9, 0, 1, 8, 5, 4, 6, 7,
+    20, 19, 18, 14, 9, 0, 1, 8, 4, 5, 6, 7,
 };
 static const uint8_t s_expectedCandidateTimers[] = {
-    0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5,
+    0, 1, 1, 1, 1, 2, 2, 3, 4, 4, 5, 5,
 };
 static const uint16_t s_expectedCandidateCaps[] = {
     OUTPUT_CANDIDATE_CAP_PWM,
@@ -65,8 +65,8 @@ static const uint16_t s_expectedCandidateCaps[] = {
     OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC,
     OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC,
     OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_LED_STRIP,
-    OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX,
     OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX,
+    OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX,
     OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX,
     OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX,
 };
@@ -399,9 +399,9 @@ static void test_candidate_table_exact_caps_and_static_exclusions(void)
     TEST_ASSERT_EQUAL_UINT8(2u, table->descriptors[5].virtualTimer);
     TEST_ASSERT_EQUAL_UINT8(2u, table->descriptors[6].virtualTimer);
     TEST_ASSERT_EQUAL_UINT8(3u, table->descriptors[7].virtualTimer);
-    TEST_ASSERT_EQUAL_UINT8(3u, table->descriptors[8].virtualTimer);
+    TEST_ASSERT_EQUAL_UINT8(4u, table->descriptors[8].virtualTimer);
     TEST_ASSERT_EQUAL_UINT8(4u, table->descriptors[9].virtualTimer);
-    TEST_ASSERT_EQUAL_UINT8(4u, table->descriptors[10].virtualTimer);
+    TEST_ASSERT_EQUAL_UINT8(5u, table->descriptors[10].virtualTimer);
     TEST_ASSERT_EQUAL_UINT8(5u, table->descriptors[11].virtualTimer);
 #else
     TEST_ASSERT_EQUAL_UINT8(2u, table->descriptors[5].virtualTimer);
@@ -416,9 +416,9 @@ static void test_candidate_table_exact_caps_and_static_exclusions(void)
     TEST_ASSERT_TRUE((s_expectedCandidateCaps[7] &
                       OUTPUT_CANDIDATE_CAP_LED_STRIP) != 0u);
     TEST_ASSERT_TRUE((s_expectedCandidateCaps[8] &
-                      OUTPUT_CANDIDATE_CAP_UART_TX) != 0u);
-    TEST_ASSERT_TRUE((s_expectedCandidateCaps[9] &
                       OUTPUT_CANDIDATE_CAP_UART_RX) != 0u);
+    TEST_ASSERT_TRUE((s_expectedCandidateCaps[9] &
+                      OUTPUT_CANDIDATE_CAP_UART_TX) != 0u);
     TEST_ASSERT_TRUE((s_expectedCandidateCaps[10] &
                       OUTPUT_CANDIDATE_CAP_UART_TX) != 0u);
     TEST_ASSERT_TRUE((s_expectedCandidateCaps[11] &
@@ -718,7 +718,7 @@ static void test_gy87_led_strip_claim_and_release(void)
     TEST_ASSERT_TRUE(ledConfigApplyStrip());
     TEST_ASSERT_EQUAL_INT(1, mockWs2812InitCalls());
     TEST_ASSERT_EQUAL_INT(TARGET_LED_STRIP_GPIO, mockWs2812InitGpio());
-    TEST_ASSERT_EQUAL_INT(5, mockPwmMcpwmPin(1));
+    TEST_ASSERT_EQUAL_INT(4, mockPwmMcpwmPin(1));
 
     outputConfigMarkBootFrozen();
     TEST_ASSERT_TRUE(ledConfigSetFeatureEnabled(false));
@@ -729,7 +729,7 @@ static void test_gy87_led_strip_claim_and_release(void)
         TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
     TEST_ASSERT_EQUAL_INT(1, mockWs2812InitCalls());
     TEST_ASSERT_EQUAL_INT(0, mockWs2812DeinitCalls());
-    TEST_ASSERT_EQUAL_INT(5, mockPwmMcpwmPin(1));
+    TEST_ASSERT_EQUAL_INT(4, mockPwmMcpwmPin(1));
 
     outputConfigTestSetBootFrozen(false);
     TEST_ASSERT_TRUE(outputModelBootResolve());
@@ -933,7 +933,7 @@ static void configureActualBoardPorts(void)
 static void test_gy87_esc_meters_free_adc_pins_and_actual_config_resolves(void)
 {
     static const int8_t expectedPins[8] = {20, 19, 18, 14, 9, 0, 1, 5};
-    static const uint8_t expectedSourceS[8] = {0, 1, 2, 3, 4, 5, 6, 8};
+    static const uint8_t expectedSourceS[8] = {0, 1, 2, 3, 4, 5, 6, 9};
     const outputCandidatePlan_t *plan;
 
     TEST_ASSERT_TRUE(paramSet("vbat_meter_type", VOLTAGE_SENSOR_ESC, NULL));

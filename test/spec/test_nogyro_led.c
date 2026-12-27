@@ -283,7 +283,7 @@ static void test_strip_enable_disable_unarmed_claims_and_reconfigures(void)
     TEST_ASSERT_EQUAL_UINT16(4u, ledStripLength());
     TEST_ASSERT_TRUE(ledStripReady());
     TEST_ASSERT_TRUE(mockPwmConfiguredMcpwm(1));
-    TEST_ASSERT_EQUAL_INT(5, mockPwmMcpwmPin(1));
+    TEST_ASSERT_EQUAL_INT(4, mockPwmMcpwmPin(1));
 
     outputConfigMarkBootFrozen();
     TEST_ASSERT_TRUE(ledConfigSetFeatureEnabled(false));
@@ -295,7 +295,7 @@ static void test_strip_enable_disable_unarmed_claims_and_reconfigures(void)
     TEST_ASSERT_EQUAL_INT(0, mockWs2812DeinitCalls());
     TEST_ASSERT_TRUE(outputModelCandidatePinClaimedBy(
         TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
-    TEST_ASSERT_EQUAL_INT(5, mockPwmMcpwmPin(1));
+    TEST_ASSERT_EQUAL_INT(4, mockPwmMcpwmPin(1));
 
     TEST_ASSERT_TRUE(rebootOutputModel());
     TEST_ASSERT_FALSE(outputModelCandidatePinClaimedBy(
@@ -549,7 +549,7 @@ static void test_feature_apply_mask_drives_candidate_strip_flow(void)
     TEST_ASSERT_EQUAL_INT(1, mockWs2812InitCalls());
     TEST_ASSERT_TRUE(outputModelCandidatePinClaimedBy(
         TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
-    TEST_ASSERT_EQUAL_INT(5, mockPwmMcpwmPin(1));
+    TEST_ASSERT_EQUAL_INT(4, mockPwmMcpwmPin(1));
 
     outputConfigMarkBootFrozen();
     TEST_ASSERT_TRUE(featureApplyMask(mask));

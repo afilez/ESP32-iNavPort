@@ -42,15 +42,15 @@ static const outputCandidateDescriptor_t s_fixtureCandidates[] = {
     { 8,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_LED_STRIP, 3,
       OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO |
           OUTPUT_CANDIDATE_USE_LED },
-    { 5,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX, 3,
-      OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
     { 4,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX, 4,
       OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
-    { 6,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX, 4,
+    { 5,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX, 4,
+      OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
+    { 6,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX, 5,
       OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
     { 7,  OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX, 5,
       OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
-    { 2,  OUTPUT_CANDIDATE_CAP_PWM, 5,
+    { 2,  OUTPUT_CANDIDATE_CAP_PWM, 6,
       OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
     { 3,  OUTPUT_CANDIDATE_CAP_PWM, 6,
       OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO },
@@ -133,10 +133,10 @@ static void fillOutputs(outputCandidateOutput_t *outputs, uint8_t count,
 static void test_candidate_table_fixture_s1_to_s14(void)
 {
     static const int8_t expectedPins[TEST_CANDIDATE_COUNT] = {
-        20, 19, 18, 14, 9, 0, 1, 8, 5, 4, 6, 7, 2, 3,
+        20, 19, 18, 14, 9, 0, 1, 8, 4, 5, 6, 7, 2, 3,
     };
     static const uint8_t expectedTimers[TEST_CANDIDATE_COUNT] = {
-        0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6,
+        0, 1, 1, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6,
     };
 
     TEST_ASSERT_EQUAL_UINT8(16u, OUTPUT_CANDIDATE_CAPACITY);
@@ -176,9 +176,9 @@ static void test_candidate_table_fixture_s1_to_s14(void)
     TEST_ASSERT_TRUE((s_fixtureCandidates[7].capabilities &
                       OUTPUT_CANDIDATE_CAP_LED_STRIP) != 0u);
     TEST_ASSERT_TRUE((s_fixtureCandidates[8].capabilities &
-                      OUTPUT_CANDIDATE_CAP_UART_TX) != 0u);
-    TEST_ASSERT_TRUE((s_fixtureCandidates[9].capabilities &
                       OUTPUT_CANDIDATE_CAP_UART_RX) != 0u);
+    TEST_ASSERT_TRUE((s_fixtureCandidates[9].capabilities &
+                      OUTPUT_CANDIDATE_CAP_UART_TX) != 0u);
     TEST_ASSERT_TRUE((s_fixtureCandidates[10].capabilities &
                       OUTPUT_CANDIDATE_CAP_UART_TX) != 0u);
     TEST_ASSERT_TRUE((s_fixtureCandidates[11].capabilities &
@@ -191,7 +191,7 @@ static void test_candidate_table_fixture_s1_to_s14(void)
     TEST_ASSERT_EQUAL_UINT8(1u, s_fixtureCandidates[1].virtualTimer);
     TEST_ASSERT_EQUAL_UINT8(1u, s_fixtureCandidates[4].virtualTimer);
     TEST_ASSERT_EQUAL_UINT8(5u, s_fixtureCandidates[11].virtualTimer);
-    TEST_ASSERT_EQUAL_UINT8(5u, s_fixtureCandidates[12].virtualTimer);
+    TEST_ASSERT_EQUAL_UINT8(6u, s_fixtureCandidates[12].virtualTimer);
     TEST_ASSERT_EQUAL_UINT8(6u, s_fixtureCandidates[13].virtualTimer);
     TEST_ASSERT_NULL(outputCandidateTableAt(&s_fixtureTable,
                                            TEST_CANDIDATE_COUNT));
@@ -458,7 +458,7 @@ static void test_n5_working_example(void)
         1, 2, 3, 4, 6, 8, 9, 12, 13,
     };
     static const int8_t expectedServoPins[] = {
-        19, 18, 14, 9, 1, 5, 4, 2, 3,
+        19, 18, 14, 9, 1, 4, 5, 2, 3,
     };
 
     input.claims[5] = OUTPUT_CANDIDATE_CLAIM_ADC;        /* S6 GPIO0 */

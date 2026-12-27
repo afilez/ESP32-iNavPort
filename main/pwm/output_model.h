@@ -19,6 +19,7 @@
 
 #if TARGET_OUTPUT_MODEL_CANDIDATE_S
 #include "pwm/output_candidate.h"
+#include "pwm/timer_override.h"
 
 typedef struct {
     outputCandidatePlan_t bootPlan;
@@ -37,9 +38,16 @@ typedef struct {
     int8_t bootLedStripPin;
     serialConfig_t bootSerialConfig;
     bool bootMotorDirectionInverted;
+    uint8_t bootTimerModes[TIMER_OUTPUT_OVERRIDE_COUNT];
 } outputBootSnapshot_t;
 
 const outputCandidateTable_t *outputModelCandidateTable(void);
+uint8_t outputModelVirtualTimerCount(void);
+uint16_t outputModelCandidateAllowedUsage(uint8_t sourceS);
+bool outputModelCandidateLedMode(uint8_t sourceS);
+int8_t outputModelTimerLedPin(void);
+int8_t outputModelActiveLedPin(void);
+bool outputTimerModeSetConfig(uint8_t timer, uint8_t mode);
 bool outputModelResolve(outputCandidatePlan_t *out);
 bool outputModelBootResolve(void);
 bool outputModelBootResolvedOk(void);
@@ -64,4 +72,10 @@ bool outputModelBootResolve(void);
 uint8_t outputModelActiveCount(void);
 int8_t outputModelActivePin(uint8_t hardwareChannel);
 uint8_t outputModelActiveDomain(uint8_t hardwareChannel);
+uint8_t outputModelVirtualTimerCount(void);
+uint16_t outputModelCandidateAllowedUsage(uint8_t sourceS);
+bool outputModelCandidateLedMode(uint8_t sourceS);
+int8_t outputModelTimerLedPin(void);
+int8_t outputModelActiveLedPin(void);
+bool outputTimerModeSetConfig(uint8_t timer, uint8_t mode);
 #endif

@@ -47,7 +47,7 @@
 
 #define FC_PWM_CHANNELS 9
 #define FC_ACTIVE_OUTPUTS 5
-static const int8_t s_candidatePins[] = {20, 19, 18, 14, 9, 8, 5, 4};
+static const int8_t s_candidatePins[] = {20, 19, 18, 14, 9, 8, 4, 5};
 /* FC_C6_GY87: slot 0 is the motor; servo slots 1..6 are roll, pitch, throttle,
  * yaw, spare, spare.  The mixer names the throttle servo by its logical index
  * (2), which is physical slot 3. */
@@ -1070,7 +1070,7 @@ void test_nine_channel_target_binds_all_outputs(void)
 void test_candidate_twelve_active_outputs_not_truncated(void)
 {
     static const int8_t expectedPins[12] = {
-        20, 19, 18, 14, 9, 0, 1, 8, 5, 4, 6, 7,
+        20, 19, 18, 14, 9, 0, 1, 8, 4, 5, 6, 7,
     };
     servoMixer_t extra;
     uint16_t pulses[16];

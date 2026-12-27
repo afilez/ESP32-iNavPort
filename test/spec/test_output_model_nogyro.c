@@ -147,7 +147,7 @@ static void test_plan_n5_working_example_end_to_end(void)
         0, 1, 2, 3, 4, 6, 8, 9, 12, 13,
     };
     static const int8_t expectedServoPins[] = {
-        19, 18, 14, 9, 1, 5, 4, 2, 3,
+        19, 18, 14, 9, 1, 4, 5, 2, 3,
     };
     static const uint8_t expectedServoSourceS[] = {
         1, 2, 3, 4, 6, 8, 9, 12, 13,
@@ -252,7 +252,7 @@ static void test_esc_meters_do_not_claim_adc_pins(void)
 static void test_candidate_membership_and_static_exclusion(void)
 {
     static const uint8_t expectedTimers[] = {
-        0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6,
+        0, 1, 1, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6,
     };
     const outputCandidateTable_t *table = outputModelCandidateTable();
 
@@ -305,7 +305,7 @@ static void test_candidate_membership_and_static_exclusion(void)
 static void test_runtime_declaration_toggle_matrix(void)
 {
     static const int8_t allPins[] = {
-        20, 19, 18, 14, 9, 0, 1, 8, 5, 4, 6, 7, 2, 3,
+        20, 19, 18, 14, 9, 0, 1, 8, 4, 5, 6, 7, 2, 3,
     };
     char err[96] = "";
 
@@ -588,6 +588,89 @@ static void test_boot_snapshot_fields_and_repeat_determinism(void)
         TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
 }
 
+static void test_timer_output_mode_overrides_group_allocation_and_led(void)
+{
+    const outputCandidatePlan_t *plan;
+    const outputBootSnapshot_t *snapshot;
+
+    TEST_ASSERT_EQUAL_UINT8(7u, outputModelVirtualTimerCount());
+    for (uint8_t i = 0u; i < TIMER_OUTPUT_OVERRIDE_COUNT; ++i) {
+        TEST_ASSERT_EQUAL_UINT8(TIMER_OUTPUT_MODE_AUTO,
+                                timerOutputModeConfigGet(i));
+    }
+    TEST_ASSERT_EQUAL_INT8(TARGET_LED_STRIP_GPIO, outputModelTimerLedPin());
+    TEST_ASSERT_FALSE(outputTimerModeSetConfig(
+        TIMER_OUTPUT_OVERRIDE_COUNT, TIMER_OUTPUT_MODE_MOTORS));
+    TEST_ASSERT_FALSE(outputTimerModeSetConfig(
+        1u, (uint8_t)TIMER_OUTPUT_MODE_COUNT));
+
+    TEST_ASSERT_TRUE(outputTimerModeSetConfig(1u,
+                                              TIMER_OUTPUT_MODE_MOTORS));
+    mixerProfilesReset();
+    setMotorRules(1u);
+    setServoRulesSequential(0u, 1u);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    plan = outputModelPlan();
+    TEST_ASSERT_EQUAL_UINT8(2u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan->outputs[0].sourceS);
+    TEST_ASSERT_EQUAL_INT8(20, plan->outputs[0].pin);
+    TEST_ASSERT_EQUAL_UINT8(5u, plan->outputs[1].sourceS);
+    TEST_ASSERT_EQUAL_INT8(0, plan->outputs[1].pin);
+    TEST_ASSERT_EQUAL_HEX16(OUTPUT_CANDIDATE_USE_MOTOR,
+                            outputModelCandidateAllowedUsage(1u));
+    TEST_ASSERT_EQUAL_HEX16(
+        OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO,
+        outputModelCandidateAllowedUsage(5u));
+
+    TEST_ASSERT_TRUE(outputTimerModeSetConfig(1u,
+                                              TIMER_OUTPUT_MODE_SERVOS));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    plan = outputModelPlan();
+    TEST_ASSERT_EQUAL_UINT8(2u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan->outputs[0].sourceS);
+    TEST_ASSERT_EQUAL_UINT8(1u, plan->outputs[1].sourceS);
+    TEST_ASSERT_EQUAL_INT8(19, plan->outputs[1].pin);
+    TEST_ASSERT_EQUAL_HEX16(OUTPUT_CANDIDATE_USE_SERVO,
+                            outputModelCandidateAllowedUsage(1u));
+
+    TEST_ASSERT_TRUE(paramSet("feature_led_strip", 1, NULL));
+    TEST_ASSERT_TRUE(outputTimerModeSetConfig(1u, TIMER_OUTPUT_MODE_LED));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    snapshot = outputModelBootSnapshot();
+    TEST_ASSERT_EQUAL_INT8(19, outputModelActiveLedPin());
+    TEST_ASSERT_EQUAL_INT8(19, snapshot->bootLedStripPin);
+    TEST_ASSERT_TRUE(outputModelCandidatePinClaimedBy(
+        19, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
+    TEST_ASSERT_FALSE(outputModelCandidatePinClaimedBy(
+        18, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
+    for (uint8_t i = 1u; i <= 4u; ++i) {
+        TEST_ASSERT_EQUAL_HEX16(0u, outputModelCandidateAllowedUsage(i));
+    }
+    plan = outputModelPlan();
+    TEST_ASSERT_EQUAL_UINT8(2u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan->outputs[0].sourceS);
+    TEST_ASSERT_EQUAL_UINT8(5u, plan->outputs[1].sourceS);
+    TEST_ASSERT_EQUAL_INT8(0, plan->outputs[1].pin);
+
+    TEST_ASSERT_TRUE(outputTimerModeSetConfig(1u, TIMER_OUTPUT_MODE_AUTO));
+    TEST_ASSERT_TRUE(outputTimerModeSetConfig(3u, TIMER_OUTPUT_MODE_MOTORS));
+    mixerProfilesReset();
+    setMotorRules(8u);
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    snapshot = outputModelBootSnapshot();
+    TEST_ASSERT_EQUAL_INT8(-1, outputModelActiveLedPin());
+    TEST_ASSERT_EQUAL_INT8(-1, snapshot->bootLedStripPin);
+    TEST_ASSERT_FALSE(outputModelCandidatePinClaimedBy(
+        TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));
+    TEST_ASSERT_EQUAL_HEX16(OUTPUT_CANDIDATE_USE_MOTOR,
+                            outputModelCandidateAllowedUsage(7u));
+    plan = outputModelPlan();
+    TEST_ASSERT_EQUAL_UINT8(8u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(8u, plan->motorAssigned);
+    TEST_ASSERT_EQUAL_UINT8(7u, plan->outputs[7].sourceS);
+    TEST_ASSERT_EQUAL_INT8(8, plan->outputs[7].pin);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -600,5 +683,6 @@ int main(void)
     RUN_TEST(test_motor_missing_flag_blocks_pwm_availability);
     RUN_TEST(test_boot_plan_is_frozen_until_reboot_resolve);
     RUN_TEST(test_boot_snapshot_fields_and_repeat_determinism);
+    RUN_TEST(test_timer_output_mode_overrides_group_allocation_and_led);
     return UNITY_END();
 }

@@ -8,9 +8,11 @@
 #include "config/feature_map.h"
 #include "config/output_config_guard.h"
 #include "config/param.h"
+#include "config/pg.h"
 #include "config/port_config.h"
 #include "control/mixer.h"
 #include "pwm/output_candidate.h"
+#include "pwm/timer_override.h"
 #include "sensors/adc.h"
 #include "sensors/battery.h"
 #include "pwm/servo_protocol.h"
@@ -46,12 +48,34 @@ extern void ledConfigBootSnapshotCapture(void) __attribute__((weak));
 extern void adcBootSnapshotCapture(void) __attribute__((weak));
 extern bool ledConfigFeatureEnabled(void) __attribute__((weak));
 extern int8_t ledConfigActiveStripPin(void) __attribute__((weak));
+extern void ledConfigSetStripPin(int8_t pin) __attribute__((weak));
 extern bool mixerActiveMotorDirectionInverted(void) __attribute__((weak));
 extern const serialConfig_t *serialConfigActive(void) __attribute__((weak));
 extern uint8_t adcActiveVbatChannel(void) __attribute__((weak));
 extern uint8_t adcActiveCurrentChannel(void) __attribute__((weak));
 extern bool mixerActiveServoRuleGet(uint8_t ruleIndex, servoMixer_t *out)
     __attribute__((weak));
+
+/*
+ * Host fixtures that link output_model without pg.c still need the timer-mode
+ * config view; the firmware and full host targets use the strong pg.c copy.
+ */
+__attribute__((weak)) uint8_t timerOutputModes[TIMER_OUTPUT_OVERRIDE_COUNT];
+__attribute__((weak)) uint8_t timerOutputModeConfigGet(uint8_t timer)
+{
+    return timer < TIMER_OUTPUT_OVERRIDE_COUNT ? timerOutputModes[timer]
+                                               : TIMER_OUTPUT_MODE_AUTO;
+}
+__attribute__((weak)) bool timerOutputModeConfigSet(uint8_t timer,
+                                                     uint8_t mode)
+{
+    if (timer >= TIMER_OUTPUT_OVERRIDE_COUNT ||
+        !timerOutputModeIsValid((int32_t)mode)) {
+        return false;
+    }
+    timerOutputModes[timer] = mode;
+    return true;
+}
 
 static const outputCandidateDescriptor_t s_candidates[] = TARGET_OUTPUT_CANDIDATES;
 _Static_assert(sizeof(s_candidates) / sizeof(s_candidates[0]) ==
@@ -119,6 +143,115 @@ static void claimPin(outputCandidateInput_t *input, int pin, uint8_t claim)
     } else if (input->claims[idx] != claim) {
         s_bootSnapshot.bootClaimConflicts[idx] = 1u;
     }
+}
+
+static int8_t explicitTimerLedPin(const uint8_t *modes)
+{
+    for (uint8_t i = 0u; i < TARGET_OUTPUT_CANDIDATE_COUNT; ++i) {
+        uint8_t timer = s_candidates[i].virtualTimer;
+
+        if (timer < TIMER_OUTPUT_OVERRIDE_COUNT &&
+            modes[timer] == TIMER_OUTPUT_MODE_LED) {
+            return s_candidates[i].pin;
+        }
+    }
+    return -1;
+}
+
+static int8_t effectiveLedPin(const uint8_t *modes, int8_t configuredPin)
+{
+    int8_t explicitPin = explicitTimerLedPin(modes);
+    int8_t index;
+
+    if (explicitPin >= 0) {
+        return explicitPin;
+    }
+    if (configuredPin < 0) {
+        return -1;
+    }
+    index = candidateIndexForPin(configuredPin);
+    if (index < 0) {
+        return configuredPin;
+    }
+    {
+        const outputCandidateDescriptor_t *descriptor =
+            &s_candidates[(uint8_t)index];
+        uint8_t timer = descriptor->virtualTimer;
+
+        if ((descriptor->allowedUsage & OUTPUT_CANDIDATE_USE_LED) != 0u &&
+            (timer >= TIMER_OUTPUT_OVERRIDE_COUNT ||
+             modes[timer] == TIMER_OUTPUT_MODE_AUTO)) {
+            return descriptor->pin;
+        }
+    }
+    return -1;
+}
+
+uint8_t outputModelVirtualTimerCount(void)
+{
+    uint8_t timerCount = 0u;
+
+    for (uint8_t i = 0u; i < TARGET_OUTPUT_CANDIDATE_COUNT; ++i) {
+        uint8_t timer = s_candidates[i].virtualTimer;
+
+        if (timer >= timerCount) {
+            timerCount = (uint8_t)(timer + 1u);
+        }
+    }
+    return timerCount > TIMER_OUTPUT_OVERRIDE_COUNT
+               ? TIMER_OUTPUT_OVERRIDE_COUNT
+               : timerCount;
+}
+
+int8_t outputModelTimerLedPin(void)
+{
+    int8_t configuredPin = -1;
+
+#if defined(TARGET_LED_STRIP_GPIO)
+    configuredPin = (int8_t)TARGET_LED_STRIP_GPIO;
+#endif
+    return effectiveLedPin(timerOutputModes, configuredPin);
+}
+
+int8_t outputModelActiveLedPin(void)
+{
+    return effectiveLedPin(s_bootSnapshot.bootTimerModes,
+                           s_bootSnapshot.bootLedStripPin);
+}
+
+uint16_t outputModelCandidateAllowedUsage(uint8_t sourceS)
+{
+    outputCandidateInput_t input;
+
+    memset(&input, 0, sizeof(input));
+    input.table = &s_candidateTable;
+    memcpy(input.timerModes, s_bootSnapshot.bootTimerModes,
+           sizeof(input.timerModes));
+    return outputCandidateEffectiveUsage(&input, sourceS);
+}
+
+bool outputTimerModeSetConfig(uint8_t timer, uint8_t mode)
+{
+    if (timer >= outputModelVirtualTimerCount() ||
+        !timerOutputModeIsValid((int32_t)mode)) {
+        return false;
+    }
+    if (!outputConfigRuntimeAllowed(true, outputConfigIsArmed(), NULL)) {
+        return false;
+    }
+    return timerOutputModeConfigSet(timer, mode);
+}
+
+bool outputModelCandidateLedMode(uint8_t sourceS)
+{
+    uint8_t timer;
+
+    if (sourceS >= TARGET_OUTPUT_CANDIDATE_COUNT) {
+        return false;
+    }
+    timer = s_candidates[sourceS].virtualTimer;
+    return timer < TIMER_OUTPUT_OVERRIDE_COUNT &&
+           s_bootSnapshot.bootTimerModes[timer] == TIMER_OUTPUT_MODE_LED;
 }
 
 static bool addAdcClaim(outputCandidateInput_t *input, uint8_t channel,
@@ -224,13 +357,12 @@ static void addSerialClaims(outputCandidateInput_t *input)
 
 static void addFeatureClaims(outputCandidateInput_t *input)
 {
-#if defined(TARGET_LED_STRIP_GPIO)
-    if (s_bootSnapshot.bootLedStripEnabled &&
-        outputModelCandidatePinInTable(TARGET_LED_STRIP_GPIO)) {
-        claimPin(input, TARGET_LED_STRIP_GPIO,
-                 OUTPUT_CANDIDATE_CLAIM_LED_STRIP);
+    int8_t ledPin = outputModelActiveLedPin();
+
+    if (s_bootSnapshot.bootLedStripEnabled && ledPin >= 0 &&
+        outputModelCandidatePinInTable(ledPin)) {
+        claimPin(input, ledPin, OUTPUT_CANDIDATE_CLAIM_LED_STRIP);
     }
-#endif
     (void)input;
 }
 
@@ -294,6 +426,8 @@ static bool buildInput(outputCandidateInput_t *input, char *error,
     input->motorFrequencyHz = TARGET_MOTOR_PWM_HZ;
     input->servoFrequencyHz = s_bootSnapshot.bootServoPwmRateHz;
     input->servoProtocol = s_bootSnapshot.bootServoProtocol;
+    memcpy(input->timerModes, s_bootSnapshot.bootTimerModes,
+           sizeof(input->timerModes));
 
     addSerialClaims(input);
     addFeatureClaims(input);
@@ -348,12 +482,20 @@ static void captureBootSnapshot(void)
     uint8_t ruleCount;
     uint8_t minTarget = 0xFFu;
     uint8_t maxTarget = 0u;
+    int8_t explicitLedPin;
+
+    memcpy(s_bootSnapshot.bootTimerModes, timerOutputModes,
+           sizeof(s_bootSnapshot.bootTimerModes));
+    explicitLedPin = explicitTimerLedPin(s_bootSnapshot.bootTimerModes);
 
     if (mixerBootSnapshotCapture != NULL) {
         mixerBootSnapshotCapture();
     }
     if (portConfigBootSnapshotCapture != NULL) {
         portConfigBootSnapshotCapture(NULL);
+    }
+    if (explicitLedPin >= 0 && ledConfigSetStripPin != NULL) {
+        ledConfigSetStripPin(explicitLedPin);
     }
     if (ledConfigBootSnapshotCapture != NULL) {
         ledConfigBootSnapshotCapture();
@@ -383,6 +525,8 @@ static void captureBootSnapshot(void)
     if (ledConfigActiveStripPin != NULL) {
         s_bootSnapshot.bootLedStripPin = ledConfigActiveStripPin();
     }
+    s_bootSnapshot.bootLedStripPin = effectiveLedPin(
+        s_bootSnapshot.bootTimerModes, s_bootSnapshot.bootLedStripPin);
 
     if (adcActiveVbatChannel != NULL) {
         s_bootSnapshot.bootAdcVbatChannel = adcActiveVbatChannel();
@@ -527,15 +671,14 @@ bool outputParamRuntimeGuard(const char *name, int32_t in,
         return outputConfigRuntimeAllowed(false, outputConfigIsArmed(), reason);
     }
     if (strcmp(name, "feature_led_strip") == 0) {
-#if defined(TARGET_LED_STRIP_GPIO)
-        bool oldClaim = s_bootSnapshot.bootLedStripEnabled &&
-                        outputModelCandidatePinInTable(TARGET_LED_STRIP_GPIO);
-        bool newClaim = in != 0 &&
-                        outputModelCandidatePinInTable(TARGET_LED_STRIP_GPIO);
-#else
-        bool oldClaim = false;
-        bool newClaim = false;
-#endif
+        int8_t ledPin = outputModelActiveLedPin();
+        bool oldClaim;
+        bool newClaim;
+
+        oldClaim = ledPin >= 0 && s_bootSnapshot.bootLedStripEnabled &&
+                   outputModelCandidatePinInTable(ledPin);
+        newClaim = ledPin >= 0 && in != 0 &&
+                   outputModelCandidatePinInTable(ledPin);
         affects = oldClaim != newClaim;
     } else if (strcmp(name, "vbat_adc_channel") == 0) {
         uint32_t featureMask = configFeatureMask();
@@ -668,9 +811,7 @@ bool outputModelCandidatePinClaimedBy(int8_t pin, uint8_t claim)
         return false;
     }
     idx = (uint8_t)index;
-    if (claim == OUTPUT_CANDIDATE_CLAIM_LED_STRIP) {
-        capability = OUTPUT_CANDIDATE_CAP_LED_STRIP;
-    } else if (claim == OUTPUT_CANDIDATE_CLAIM_STATUS_LED) {
+    if (claim == OUTPUT_CANDIDATE_CLAIM_STATUS_LED) {
         capability = OUTPUT_CANDIDATE_CAP_STATUS_LED;
     }
     if (capability != 0u &&
@@ -721,6 +862,40 @@ int8_t outputModelActivePin(uint8_t hardwareChannel)
 uint8_t outputModelActiveDomain(uint8_t hardwareChannel)
 {
     return outputSlotDomain(hardwareChannel);
+}
+
+uint8_t outputModelVirtualTimerCount(void)
+{
+    return 0u;
+}
+
+uint16_t outputModelCandidateAllowedUsage(uint8_t sourceS)
+{
+    (void)sourceS;
+    return 0u;
+}
+
+bool outputModelCandidateLedMode(uint8_t sourceS)
+{
+    (void)sourceS;
+    return false;
+}
+
+int8_t outputModelTimerLedPin(void)
+{
+    return -1;
+}
+
+int8_t outputModelActiveLedPin(void)
+{
+    return -1;
+}
+
+bool outputTimerModeSetConfig(uint8_t timer, uint8_t mode)
+{
+    (void)timer;
+    (void)mode;
+    return false;
 }
 
 #endif

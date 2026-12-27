@@ -73,7 +73,7 @@ static void test_target_capabilities_and_name(void)
 static void test_candidate_table_s1_to_s14(void)
 {
     static const int8_t expectedPins[] = {
-        20, 19, 18, 14, 9, 0, 1, 8, 5, 4, 6, 7, 2, 3,
+        20, 19, 18, 14, 9, 0, 1, 8, 4, 5, 6, 7, 2, 3,
     };
     static const uint16_t expectedCaps[] = {
         OUTPUT_CANDIDATE_CAP_PWM,
@@ -84,15 +84,15 @@ static void test_candidate_table_s1_to_s14(void)
         OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC,
         OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC,
         OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_LED_STRIP,
-        OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX,
         OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX,
+        OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX,
         OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX,
         OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX,
         OUTPUT_CANDIDATE_CAP_PWM,
         OUTPUT_CANDIDATE_CAP_PWM,
     };
     static const uint8_t expectedTimers[] = {
-        0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6,
+        0, 1, 1, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6,
     };
     static const uint16_t expectedUsage[] = {
         OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO,
@@ -131,14 +131,18 @@ static void test_candidate_table_s1_to_s14(void)
     for (uint8_t i = 1; i <= 4; ++i) {
         TEST_ASSERT_EQUAL_UINT8(1u, s_candidates[i].virtualTimer);
     }
+    TEST_ASSERT_EQUAL_UINT8(3u, s_candidates[7].virtualTimer);
+    TEST_ASSERT_EQUAL_UINT8(4u, s_candidates[8].virtualTimer);
+    TEST_ASSERT_EQUAL_UINT8(4u, s_candidates[9].virtualTimer);
+    TEST_ASSERT_EQUAL_UINT8(5u, s_candidates[10].virtualTimer);
     TEST_ASSERT_EQUAL_UINT8(5u, s_candidates[11].virtualTimer);
-    TEST_ASSERT_EQUAL_UINT8(5u, s_candidates[12].virtualTimer);
+    TEST_ASSERT_EQUAL_UINT8(6u, s_candidates[12].virtualTimer);
     TEST_ASSERT_EQUAL_UINT8(6u, s_candidates[13].virtualTimer);
     TEST_ASSERT_EQUAL_INT8(0, s_candidates[5].pin);
     TEST_ASSERT_EQUAL_INT8(1, s_candidates[6].pin);
     TEST_ASSERT_EQUAL_INT8(8, s_candidates[7].pin);
-    TEST_ASSERT_EQUAL_INT8(5, s_candidates[8].pin);
-    TEST_ASSERT_EQUAL_INT8(4, s_candidates[9].pin);
+    TEST_ASSERT_EQUAL_INT8(4, s_candidates[8].pin);
+    TEST_ASSERT_EQUAL_INT8(5, s_candidates[9].pin);
     TEST_ASSERT_EQUAL_INT8(6, s_candidates[10].pin);
     TEST_ASSERT_EQUAL_INT8(7, s_candidates[11].pin);
     TEST_ASSERT_EQUAL_INT8(2, s_candidates[12].pin);

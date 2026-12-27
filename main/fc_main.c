@@ -1906,12 +1906,23 @@ void fcMain(void)
         FC_LOG_ERROR("Feature configuration is not applied\n");
     }
     fcStatusLedInit();
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    {
+        int8_t timerLedPin = outputModelTimerLedPin();
+
+        ledConfigSetStripPin(timerLedPin);
+        if (timerLedPin >= 0) {
+            (void)ledConfigApplyStrip();
+        }
+    }
+#else
 #if defined(TARGET_LED_STRIP_GPIO)
     ledConfigSetStripPin(TARGET_LED_STRIP_GPIO);
 #else
     ledConfigSetStripPin(8);
 #endif
     (void)ledConfigApplyStrip();
+#endif
     ledEffectInit();
 
 #if !defined(SIL_HOST)

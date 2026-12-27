@@ -41,6 +41,50 @@ const outputCandidateDescriptor_t *outputCandidateTableAt(
     return &table->descriptors[sourceS];
 }
 
+static uint16_t descriptorEffectiveUsage(
+    const outputCandidateInput_t *input,
+    const outputCandidateDescriptor_t *descriptor)
+{
+    uint16_t allowed;
+    uint8_t mode = TIMER_OUTPUT_MODE_AUTO;
+
+    if (descriptor == NULL) {
+        return 0u;
+    }
+    allowed = descriptor->allowedUsage;
+    if (input != NULL && descriptor->virtualTimer < OUTPUT_CANDIDATE_MAX_TIMERS) {
+        mode = input->timerModes[descriptor->virtualTimer];
+    }
+    switch (mode) {
+    case TIMER_OUTPUT_MODE_MOTORS:
+        allowed &= OUTPUT_CANDIDATE_USE_MOTOR;
+        break;
+    case TIMER_OUTPUT_MODE_SERVOS:
+        allowed &= OUTPUT_CANDIDATE_USE_SERVO;
+        break;
+    case TIMER_OUTPUT_MODE_LED:
+        allowed = 0u;
+        break;
+    case TIMER_OUTPUT_MODE_AUTO:
+    default:
+        break;
+    }
+    return allowed;
+}
+
+uint16_t outputCandidateEffectiveUsage(const outputCandidateInput_t *input,
+                                       uint8_t sourceS)
+{
+    if (input == NULL || input->table == NULL ||
+        input->table->descriptors == NULL ||
+        sourceS >= input->table->count ||
+        sourceS >= OUTPUT_CANDIDATE_CAPACITY) {
+        return 0u;
+    }
+    return descriptorEffectiveUsage(input,
+                                    &input->table->descriptors[sourceS]);
+}
+
 bool outputCandidateValidateFrequency(const outputCandidateOutput_t *outputs,
                                      uint8_t count,
                                      char *error, size_t errorLen)
@@ -233,8 +277,8 @@ bool outputCandidateResolve(const outputCandidateInput_t *input,
             continue;
         }
         if (!servoPhase) {
-            if ((descriptor->allowedUsage & OUTPUT_CANDIDATE_USE_MOTOR) ==
-                0u) {
+            if ((descriptorEffectiveUsage(input, descriptor) &
+                 OUTPUT_CANDIDATE_USE_MOTOR) == 0u) {
                 continue;
             }
             appendActiveOutput(input, plan, &activeIndex, sourceS,
@@ -257,8 +301,8 @@ bool outputCandidateResolve(const outputCandidateInput_t *input,
             if (servoOrdinal >= span) {
                 break;
             }
-            if ((descriptor->allowedUsage & OUTPUT_CANDIDATE_USE_SERVO) ==
-                0u) {
+            if ((descriptorEffectiveUsage(input, descriptor) &
+                 OUTPUT_CANDIDATE_USE_SERVO) == 0u) {
                 continue;
             }
             target = (uint8_t)(minTarget + servoOrdinal);

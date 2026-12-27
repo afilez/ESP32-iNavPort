@@ -28,7 +28,7 @@ static const int8_t s_expectedLegacyPins[] = {20, 19, 18, 14, 9, 0, 1, 6, 7};
 static const uint8_t s_expectedLegacyMap[] = {1, 2, 3, 4, 6, 7, 8, 9, 10};
 #define EXPECTED_CANDIDATE_COUNT 12u
 static const int8_t s_expectedCandidatePins[] = {
-    20, 19, 18, 14, 9, 0, 1, 8, 5, 4, 6, 7,
+    20, 19, 18, 14, 9, 0, 1, 8, 4, 5, 6, 7,
 };
 static const uint16_t s_expectedCandidateCaps[] = {
     OUTPUT_CANDIDATE_CAP_PWM,
@@ -39,13 +39,13 @@ static const uint16_t s_expectedCandidateCaps[] = {
     OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC,
     OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_ADC,
     OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_LED_STRIP,
-    OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX,
     OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX,
+    OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX,
     OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX,
     OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX,
 };
 static const uint8_t s_expectedCandidateTimers[] = {
-    0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5,
+    0, 1, 1, 1, 1, 2, 2, 3, 4, 4, 5, 5,
 };
 static const uint16_t s_expectedCandidateUsage[] = {
     OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO,

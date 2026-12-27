@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #include "hal_pwm.h"
+#include "pwm/timer_override.h"
 
 #define OUTPUT_CANDIDATE_CAPACITY              16u
 #define OUTPUT_CANDIDATE_MAX_ACTIVE            HAL_PWM_MAX_CHANNELS
@@ -21,6 +22,7 @@
 #define OUTPUT_CANDIDATE_ERROR_LEN             64u
 #define OUTPUT_CANDIDATE_NO_TARGET_CHANNEL     0xFFu
 #define OUTPUT_CANDIDATE_SOURCE_NONE           ((int8_t)-1)
+#define OUTPUT_CANDIDATE_MAX_TIMERS            TIMER_OUTPUT_OVERRIDE_COUNT
 
 typedef enum {
     OUTPUT_CANDIDATE_CAP_PWM        = 1u << 0,
@@ -74,6 +76,7 @@ typedef struct {
     uint32_t motorFrequencyHz;
     uint32_t servoFrequencyHz;
     uint8_t servoProtocol;   /* servoProtocol_t */
+    uint8_t timerModes[OUTPUT_CANDIDATE_MAX_TIMERS];
 } outputCandidateInput_t;
 
 typedef struct {
@@ -105,6 +108,9 @@ typedef struct {
 uint8_t outputCandidateTableCount(const outputCandidateTable_t *table);
 const outputCandidateDescriptor_t *outputCandidateTableAt(
     const outputCandidateTable_t *table, uint8_t sourceS);
+
+uint16_t outputCandidateEffectiveUsage(const outputCandidateInput_t *input,
+                                       uint8_t sourceS);
 
 /*
  * Mirror the ESP32-C6 HAL grouping rules: outputs[0..5] are LEDC slots with
