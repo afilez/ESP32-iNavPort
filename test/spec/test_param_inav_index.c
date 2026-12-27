@@ -17,8 +17,8 @@
  * fixed_wing_auto_arm/disarm_always/switch_disarm_delay (1113-1115),
  * rangefinder_median_filter (1116), min_check/max_check (1117-1118),
  * rx_max_usec (1119), ibus_telemetry_type (1125), the four 3D rows
- * (1128-1131) and motor_poles (1132). */
-#define EXPECTED_ROW_COUNT 296u
+ * (1128-1131), motor_poles (1132) and servo_protocol (1133). */
+#define EXPECTED_ROW_COUNT 297u
 
 void setUp(void)
 {
@@ -79,6 +79,9 @@ static void test_row_count_is_pinned(void)
     TEST_ASSERT_EQUAL_UINT16(1132u, (uint16_t)paramInavIndexForName(
                                         "motor_poles"));
     TEST_ASSERT_EQUAL_STRING("motor_poles", paramNameFromInavIndex(1132u));
+    TEST_ASSERT_EQUAL_UINT16(1133u, (uint16_t)paramInavIndexForName(
+                                        "servo_protocol"));
+    TEST_ASSERT_EQUAL_STRING("servo_protocol", paramNameFromInavIndex(1133u));
 }
 
 static void test_every_row_round_trips(void)

@@ -364,6 +364,13 @@ static const pgRegistryEntry_t s_groups[] = {
      * mid-table motor_control group or advertising a split PG 6.
      */
     {2037, PG_REGISTRY_VERSION_LAYOUT, "motor_params", "motor_poles"},
+    /*
+     * iNav owns servo_protocol in PG_SERVO_CONFIG (52), but the append-only
+     * C1 table places it after motor_poles.  The tail group keeps the
+     * parameter contiguous without splitting the PG 52 servo_lpf_hz run.
+     */
+    {2038, PG_REGISTRY_VERSION_LAYOUT, "servo_protocol_config",
+     "servo_protocol"},
 };
 
 static int groupCount(void)

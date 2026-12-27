@@ -5482,11 +5482,11 @@ static void test_pg_list_all_groups(void)
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 54 broadcastable groups: board_alignment is block-only after the IMU
+    /* 55 broadcastable groups: board_alignment is block-only after the IMU
      * mount rows were removed, and the local tail groups own the appended
-     * PIFF/TPA, level, bank, declination, GPS, servo-filter, rx-threshold and
-     * motor_poles settings. */
-    TEST_ASSERT_EQUAL_INT(54 * 6, replyLen);
+     * PIFF/TPA, level, bank, declination, GPS, servo-filter, rx-threshold,
+     * motor_poles and servo_protocol settings. */
+    TEST_ASSERT_EQUAL_INT(55 * 6, replyLen);
 }
 
 static void test_pg_list_single_group(void)
@@ -5578,8 +5578,8 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 61 registered groups; 54 advertise a parameter range. */
-    TEST_ASSERT_EQUAL_INT(61, pgRegistryCount());
+    /* 62 registered groups; 55 advertise a parameter range. */
+    TEST_ASSERT_EQUAL_INT(62, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -5663,6 +5663,7 @@ static void test_pg_registry_ids_and_versions(void)
         {2034, "rx_bounds_tail"},{2035, "arming_calibration_tail"},
         {2036, "reversible_motors"},
         {2037, "motor_params"},
+        {2038, "servo_protocol_config"},
     };
 
     TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),

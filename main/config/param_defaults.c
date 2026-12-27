@@ -3,6 +3,7 @@
 #include "config/feature_map.h"
 
 #include "port_config_defaults.h"
+#include "pwm/servo_protocol.h"
 
 #include <limits.h>
 
@@ -819,6 +820,14 @@ const paramDefault_t g_paramDefaults[] = {
      * the new row count.
      */
     { "motor_poles",                       PARAM_DEF_U8,  14,  4, 255, "-" },
+    /*
+     * iNav 8.0 servo_protocol (fc/settings.yaml:37-38,1455-1459;
+     * drivers/pwm_mapping.h:51-54): PWM=0, SBUS=1, SBUS_PWM=2.
+     * Appended at the table tail so every earlier storage index is unchanged;
+     * the storage container version is bumped for the new row count.
+     */
+    { "servo_protocol",                    PARAM_DEF_U8,  SERVO_PROTOCOL_PWM,
+      0, SERVO_PROTOCOL_SBUS_PWM, "-" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

@@ -165,7 +165,7 @@ static void test_parameter_defaults(void)
     const int32_t expectedMask =
         (int32_t)(FEATURE_OSD | FEATURE_PWM_OUTPUT_ENABLE | FEATURE_TELEMETRY);
 
-    TEST_ASSERT_EQUAL_INT(385, g_paramDefaultCount);
+    TEST_ASSERT_EQUAL_INT(386, g_paramDefaultCount);
     TEST_ASSERT_EQUAL_INT(g_paramDefaultCount, paramCount());
     assertParam("serial_port_0_function", PORT_FUNCTION_SERIAL_RX);
     assertParam("serial_port_1_function", PORT_FUNCTION_NONE);
@@ -185,6 +185,7 @@ static void test_parameter_defaults(void)
     assertParam("feature_led_strip", 0);
     assertParam("feature_status_led", 0);
     assertParam("feature_mask", expectedMask);
+    assertParam("servo_protocol", 0);
     assertParam("acc_hardware", 0);
     assertParam("baro_hardware", 0);
     assertParam("mag_hardware", 0);

@@ -8,7 +8,7 @@
 #include <stddef.h>
 
 #define PARAM_MAX_ENTRIES 400
-#define PARAM_TABLE_VERSION 16u
+#define PARAM_TABLE_VERSION 17u
 
 /*
  * The table itself is the authority on stored bounds; the logger is optional so
@@ -260,6 +260,17 @@ static const paramEnum_t s_motorPwmProtocolEnum = {
     s_motorPwmProtocolNames,
     (uint16_t)(sizeof(s_motorPwmProtocolNames)
                / sizeof(s_motorPwmProtocolNames[0])),
+};
+
+/* iNav 8.0 settings.yaml:37-38 table: PWM=0, SBUS=1, SBUS_PWM=2. */
+static const char *const s_servoProtocolNames[] = {
+    "PWM", "SBUS", "SBUS_PWM",
+};
+
+static const paramEnum_t s_servoProtocolEnum = {
+    s_servoProtocolNames,
+    (uint16_t)(sizeof(s_servoProtocolNames)
+               / sizeof(s_servoProtocolNames[0])),
 };
 
 /*
@@ -535,6 +546,7 @@ static const paramEnumBinding_t s_enumBindings[] = {
     {"feature_status_led", &s_offOnEnum},
 #endif
     {"motor_pwm_protocol", &s_motorPwmProtocolEnum},
+    {"servo_protocol", &s_servoProtocolEnum},
     {"airmode_type", &s_airmodeTypeEnum},
     {"pid_type", &s_pidTypeEnum},
     {"fw_autotune_rate_adjustment", &s_autotuneRateAdjustmentEnum},

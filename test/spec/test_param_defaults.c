@@ -50,7 +50,7 @@ static bool isRateProfileDefault(const char *name)
 
 static void test_count_and_names(void)
 {
-    TEST_ASSERT_EQUAL_INT(385, g_paramDefaultCount);
+    TEST_ASSERT_EQUAL_INT(386, g_paramDefaultCount);
     TEST_ASSERT_GREATER_THAN_INT(0, g_paramDefaultCount);
 
     for (int i = 0; i < g_paramDefaultCount; i++) {
@@ -272,6 +272,12 @@ static void test_v1_values(void)
             TEST_ASSERT_EQUAL_INT32(14, p->defaultValue);
             TEST_ASSERT_EQUAL_INT32(4, p->min);
             TEST_ASSERT_EQUAL_INT32(255, p->max);
+            TEST_ASSERT_EQUAL_STRING("-", p->unit);
+        } else if (strcmp(p->name, "servo_protocol") == 0) {
+            TEST_ASSERT_EQUAL_INT(PARAM_DEF_U8, p->type);
+            TEST_ASSERT_EQUAL_INT32(0, p->defaultValue);
+            TEST_ASSERT_EQUAL_INT32(0, p->min);
+            TEST_ASSERT_EQUAL_INT32(2, p->max);
             TEST_ASSERT_EQUAL_STRING("-", p->unit);
         } else if (strcmp(p->name, "min_check") == 0 ||
                    strcmp(p->name, "max_check") == 0) {

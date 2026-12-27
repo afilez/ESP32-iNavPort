@@ -322,6 +322,9 @@ static const paramInavIndex_t s_inavIndex[] = {
     /* iNav 8.0 PG_MOTOR_CONFIG motorPoleCount (fc/settings.yaml:1000); next
      * free key for the appended row. */
     {1132u, "motor_poles"},
+    /* iNav 8.0 PG_SERVO_CONFIG servo_protocol (fc/settings.yaml:1455-1459);
+     * next free key for the appended row. */
+    {1133u, "servo_protocol"},
 };
 
 const char *paramNameFromInavIndex(uint16_t index)
