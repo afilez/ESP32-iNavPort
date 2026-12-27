@@ -23,11 +23,11 @@
 static void test_output_mapping_golden_s13_s14_fallback(void)
 {
     static const mappingEntry_t expected[] = {
-        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {2, MAP_SERVO, 0},
-        {3, MAP_SERVO, 0}, {4, MAP_SERVO, 0}, {6, MAP_SERVO, 0},
-        {8, MAP_SERVO, 0}, {9, MAP_SERVO, 0}, {12, MAP_SERVO, 0},
-        {13, MAP_SERVO, 0}, {7, MAP_LED, 1}, {5, MAP_ZERO, 0},
-        {10, MAP_ZERO, 0}, {11, MAP_ZERO, 0},
+        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0},
+        {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0}, {2, MAP_SERVO, 0},
+        {3, MAP_SERVO, 0}, {4, MAP_SERVO, 0}, {5, MAP_SERVO, 0},
+        {6, MAP_SERVO, 0}, {3, MAP_LED, 1}, {2, MAP_ZERO, 0},
+        {4, MAP_ZERO, 0}, {5, MAP_ZERO, 0},
     };
     const outputCandidatePlan_t *plan;
     static const uint8_t expectedSourceS[] = {
@@ -77,6 +77,7 @@ int main(void)
     RUN_TEST(test_output_mapping_golden_led_enabled_disabled);
     RUN_TEST(test_output_mapping_golden_occupied_zero_tail);
     RUN_TEST(test_output_mapping_golden_s13_s14_fallback);
+    RUN_TEST(test_mixer_page_timer_output_mode_virtual_timers);
     RUN_TEST(test_msp_mixer_guard_snapshot_common);
     RUN_TEST(test_param_runtime_guard_dual_view_and_storage_bypass);
     RUN_TEST(test_msp_mixer_guards_dual_view_and_adv_config_atomic);

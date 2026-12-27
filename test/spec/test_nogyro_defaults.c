@@ -91,6 +91,9 @@ static void test_candidate_table_s1_to_s14(void)
         OUTPUT_CANDIDATE_CAP_PWM,
         OUTPUT_CANDIDATE_CAP_PWM,
     };
+    static const uint8_t expectedTimers[] = {
+        0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6,
+    };
     static const uint16_t expectedUsage[] = {
         OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO,
         OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO,
@@ -113,7 +116,8 @@ static void test_candidate_table_s1_to_s14(void)
     for (uint8_t i = 0; i < TARGET_OUTPUT_CANDIDATE_COUNT; ++i) {
         TEST_ASSERT_EQUAL_INT8(expectedPins[i], s_candidates[i].pin);
         TEST_ASSERT_EQUAL_HEX16(expectedCaps[i], s_candidates[i].capabilities);
-        TEST_ASSERT_EQUAL_UINT8(i, s_candidates[i].virtualTimer);
+        TEST_ASSERT_EQUAL_UINT8(expectedTimers[i], s_candidates[i].virtualTimer);
+        TEST_ASSERT_TRUE(s_candidates[i].virtualTimer <= 6u);
         TEST_ASSERT_EQUAL_HEX16(expectedUsage[i],
                                 s_candidates[i].allowedUsage);
         TEST_ASSERT_NOT_EQUAL_INT8(15, s_candidates[i].pin);
@@ -123,6 +127,13 @@ static void test_candidate_table_s1_to_s14(void)
                                        (OUTPUT_CANDIDATE_CAP_STATUS_LED |
                                         OUTPUT_CANDIDATE_CAP_I2C));
     }
+    TEST_ASSERT_EQUAL_UINT8(0u, s_candidates[0].virtualTimer);
+    for (uint8_t i = 1; i <= 4; ++i) {
+        TEST_ASSERT_EQUAL_UINT8(1u, s_candidates[i].virtualTimer);
+    }
+    TEST_ASSERT_EQUAL_UINT8(5u, s_candidates[11].virtualTimer);
+    TEST_ASSERT_EQUAL_UINT8(5u, s_candidates[12].virtualTimer);
+    TEST_ASSERT_EQUAL_UINT8(6u, s_candidates[13].virtualTimer);
     TEST_ASSERT_EQUAL_INT8(0, s_candidates[5].pin);
     TEST_ASSERT_EQUAL_INT8(1, s_candidates[6].pin);
     TEST_ASSERT_EQUAL_INT8(8, s_candidates[7].pin);

@@ -6994,6 +6994,14 @@ static void test_set_rc_tuning_projects_and_ignores_rc_rate8(void)
 #define MAP_LED 0x01000000u
 #define MAP_ZERO 0x00000000u
 
+#if defined(CONFIG_TARGET_FC_C6_NOGYRO)
+#define EXPECTED_VIRTUAL_TIMER_COUNT 7u
+#elif defined(CONFIG_TARGET_FC_S3_GY87)
+#define EXPECTED_VIRTUAL_TIMER_COUNT 3u
+#else
+#define EXPECTED_VIRTUAL_TIMER_COUNT 6u
+#endif
+
 typedef struct {
     uint8_t timerId;
     uint32_t usageFlags;
@@ -7103,6 +7111,8 @@ static void expectOutputMappingEntries(const mappingEntry_t *entries,
         uint32_t flags = entries[i].usageFlags;
         bool flagged = (flags & 0x0100000Cu) != 0u;
 
+        TEST_ASSERT_TRUE(entries[i].timerId <= 6u);
+        TEST_ASSERT_TRUE(entries[i].timerId < EXPECTED_VIRTUAL_TIMER_COUNT);
         expectedA[i] = (uint8_t)(flags & 0xFFu);
         expectedExt[i * 2u] = entries[i].timerId;
         expectedExt[i * 2u + 1u] = (uint8_t)(flags & 0xFFu);
@@ -7140,6 +7150,8 @@ static void expectOutputMappingEntries(const mappingEntry_t *entries,
                          ((uint32_t)entry[3] << 16) |
                          ((uint32_t)entry[4] << 24);
 
+        TEST_ASSERT_TRUE(entry[0] <= 6u);
+        TEST_ASSERT_TRUE(entry[0] < EXPECTED_VIRTUAL_TIMER_COUNT);
         if ((flags & 0x0100000Cu) != 0u) {
             ++actualFlagged;
             if (!actualFound) {
@@ -7157,24 +7169,24 @@ static void test_output_mapping_golden_default_claims_zero_demand(void)
 {
 #if defined(CONFIG_TARGET_FC_C6_GY87)
     static const mappingEntry_t expected[] = {
-        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {7, MAP_LED, 1},
-        {5, MAP_ZERO, 0}, {6, MAP_ZERO, 0}, {8, MAP_ZERO, 0},
-        {9, MAP_ZERO, 0}, {10, MAP_ZERO, 0}, {11, MAP_ZERO, 0},
+        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {3, MAP_LED, 1},
+        {2, MAP_ZERO, 0}, {2, MAP_ZERO, 0}, {3, MAP_ZERO, 0},
+        {4, MAP_ZERO, 0}, {4, MAP_ZERO, 0}, {5, MAP_ZERO, 0},
     };
 #elif defined(CONFIG_TARGET_FC_C6_NOGYRO)
     static const mappingEntry_t expected[] = {
-        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0}, {7, MAP_AUTO, 1}, {8, MAP_AUTO, 0},
-        {9, MAP_AUTO, 0}, {10, MAP_AUTO, 0}, {11, MAP_AUTO, 0},
-        {12, MAP_AUTO, 0}, {13, MAP_AUTO, 0},
+        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
+        {5, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
     };
 #else
     static const mappingEntry_t expected[] = {
-        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0},
+        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0},
     };
 #endif
 
@@ -7188,24 +7200,24 @@ static void test_output_mapping_golden_no_claims_zero_demand(void)
 {
 #if defined(CONFIG_TARGET_FC_C6_GY87)
     static const mappingEntry_t expected[] = {
-        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0}, {7, MAP_AUTO, 1}, {8, MAP_AUTO, 0},
-        {9, MAP_AUTO, 0}, {10, MAP_AUTO, 0}, {11, MAP_AUTO, 0},
+        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
     };
 #elif defined(CONFIG_TARGET_FC_C6_NOGYRO)
     static const mappingEntry_t expected[] = {
-        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0}, {7, MAP_AUTO, 1}, {8, MAP_AUTO, 0},
-        {9, MAP_AUTO, 0}, {10, MAP_AUTO, 0}, {11, MAP_AUTO, 0},
-        {12, MAP_AUTO, 0}, {13, MAP_AUTO, 0},
+        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
+        {5, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
     };
 #else
     static const mappingEntry_t expected[] = {
-        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0},
+        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0},
     };
 #endif
 
@@ -7219,24 +7231,24 @@ static void test_output_mapping_golden_motor_servo_only(void)
 {
 #if defined(CONFIG_TARGET_FC_C6_GY87)
     static const mappingEntry_t expected[] = {
-        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {2, MAP_SERVO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0}, {7, MAP_AUTO, 1}, {8, MAP_AUTO, 0},
-        {9, MAP_AUTO, 0}, {10, MAP_AUTO, 0}, {11, MAP_AUTO, 0},
+        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
     };
 #elif defined(CONFIG_TARGET_FC_C6_NOGYRO)
     static const mappingEntry_t expected[] = {
-        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {2, MAP_SERVO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0}, {7, MAP_AUTO, 1}, {8, MAP_AUTO, 0},
-        {9, MAP_AUTO, 0}, {10, MAP_AUTO, 0}, {11, MAP_AUTO, 0},
-        {12, MAP_AUTO, 0}, {13, MAP_AUTO, 0},
+        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
+        {5, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
     };
 #else
     static const mappingEntry_t expected[] = {
-        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {2, MAP_SERVO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0},
+        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0},
     };
 #endif
 
@@ -7254,42 +7266,42 @@ static void test_output_mapping_golden_duplicate_gap_and_min_offset(void)
     static const uint8_t minTargets[] = {2u, 2u};
 #if defined(CONFIG_TARGET_FC_C6_GY87)
     static const mappingEntry_t gapExpected[] = {
-        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {2, MAP_SERVO, 0},
-        {3, MAP_SERVO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0}, {7, MAP_AUTO, 1}, {8, MAP_AUTO, 0},
-        {9, MAP_AUTO, 0}, {10, MAP_AUTO, 0}, {11, MAP_AUTO, 0},
+        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0},
+        {1, MAP_SERVO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
     };
     static const mappingEntry_t minExpected[] = {
-        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {2, MAP_AUTO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0}, {7, MAP_AUTO, 1}, {8, MAP_AUTO, 0},
-        {9, MAP_AUTO, 0}, {10, MAP_AUTO, 0}, {11, MAP_AUTO, 0},
+        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_AUTO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
     };
 #elif defined(CONFIG_TARGET_FC_C6_NOGYRO)
     static const mappingEntry_t gapExpected[] = {
-        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {2, MAP_SERVO, 0},
-        {3, MAP_SERVO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0}, {7, MAP_AUTO, 1}, {8, MAP_AUTO, 0},
-        {9, MAP_AUTO, 0}, {10, MAP_AUTO, 0}, {11, MAP_AUTO, 0},
-        {12, MAP_AUTO, 0}, {13, MAP_AUTO, 0},
+        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0},
+        {1, MAP_SERVO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
+        {5, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
     };
     static const mappingEntry_t minExpected[] = {
-        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {2, MAP_AUTO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0}, {7, MAP_AUTO, 1}, {8, MAP_AUTO, 0},
-        {9, MAP_AUTO, 0}, {10, MAP_AUTO, 0}, {11, MAP_AUTO, 0},
-        {12, MAP_AUTO, 0}, {13, MAP_AUTO, 0},
+        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_AUTO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
+        {5, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
     };
 #else
     static const mappingEntry_t gapExpected[] = {
-        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {2, MAP_SERVO, 0},
-        {3, MAP_SERVO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0},
+        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0},
+        {1, MAP_SERVO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0},
     };
     static const mappingEntry_t minExpected[] = {
-        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {2, MAP_AUTO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0},
+        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_AUTO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0},
     };
 #endif
 
@@ -7322,24 +7334,24 @@ static void test_output_mapping_golden_shortage_missing_no_entry(void)
 {
 #if defined(CONFIG_TARGET_FC_C6_GY87)
     static const mappingEntry_t expected[] = {
-        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {2, MAP_SERVO, 0},
-        {3, MAP_SERVO, 0}, {4, MAP_SERVO, 0}, {5, MAP_SERVO, 0},
-        {6, MAP_SERVO, 0}, {7, MAP_SERVO, 1}, {8, MAP_SERVO, 0},
-        {9, MAP_SERVO, 0}, {10, MAP_SERVO, 0}, {11, MAP_SERVO, 0},
+        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0},
+        {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0}, {2, MAP_SERVO, 0},
+        {2, MAP_SERVO, 0}, {3, MAP_SERVO, 1}, {3, MAP_SERVO, 0},
+        {4, MAP_SERVO, 0}, {4, MAP_SERVO, 0}, {5, MAP_SERVO, 0},
     };
 #elif defined(CONFIG_TARGET_FC_C6_NOGYRO)
     static const mappingEntry_t expected[] = {
-        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {2, MAP_SERVO, 0},
-        {3, MAP_SERVO, 0}, {4, MAP_SERVO, 0}, {5, MAP_SERVO, 0},
-        {6, MAP_SERVO, 0}, {7, MAP_SERVO, 1}, {8, MAP_SERVO, 0},
-        {9, MAP_SERVO, 0}, {10, MAP_SERVO, 0}, {11, MAP_SERVO, 0},
-        {12, MAP_AUTO, 0}, {13, MAP_AUTO, 0},
+        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0},
+        {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0}, {2, MAP_SERVO, 0},
+        {2, MAP_SERVO, 0}, {3, MAP_SERVO, 1}, {3, MAP_SERVO, 0},
+        {4, MAP_SERVO, 0}, {4, MAP_SERVO, 0}, {5, MAP_SERVO, 0},
+        {5, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
     };
 #else
     static const mappingEntry_t expected[] = {
-        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {2, MAP_SERVO, 0},
-        {3, MAP_SERVO, 0}, {4, MAP_SERVO, 0}, {5, MAP_SERVO, 0},
-        {6, MAP_SERVO, 0},
+        {0, MAP_MOTOR, 0}, {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0},
+        {1, MAP_SERVO, 0}, {1, MAP_SERVO, 0}, {2, MAP_SERVO, 0},
+        {2, MAP_SERVO, 0},
     };
 #endif
 
@@ -7374,42 +7386,42 @@ static void test_output_mapping_golden_led_enabled_disabled(void)
 {
 #if defined(CONFIG_TARGET_FC_C6_GY87)
     static const mappingEntry_t disabledExpected[] = {
-        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0}, {7, MAP_AUTO, 1}, {8, MAP_AUTO, 0},
-        {9, MAP_AUTO, 0}, {10, MAP_AUTO, 0}, {11, MAP_AUTO, 0},
+        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
     };
     static const mappingEntry_t enabledExpected[] = {
-        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0}, {8, MAP_AUTO, 0}, {9, MAP_AUTO, 0},
-        {10, MAP_AUTO, 0}, {11, MAP_AUTO, 0}, {7, MAP_LED, 1},
+        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0}, {3, MAP_LED, 1},
     };
 #elif defined(CONFIG_TARGET_FC_C6_NOGYRO)
     static const mappingEntry_t disabledExpected[] = {
-        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0}, {7, MAP_AUTO, 1}, {8, MAP_AUTO, 0},
-        {9, MAP_AUTO, 0}, {10, MAP_AUTO, 0}, {11, MAP_AUTO, 0},
-        {12, MAP_AUTO, 0}, {13, MAP_AUTO, 0},
+        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 1}, {3, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
+        {5, MAP_AUTO, 0}, {6, MAP_AUTO, 0},
     };
     static const mappingEntry_t enabledExpected[] = {
-        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0}, {8, MAP_AUTO, 0}, {9, MAP_AUTO, 0},
-        {10, MAP_AUTO, 0}, {11, MAP_AUTO, 0}, {12, MAP_AUTO, 0},
-        {13, MAP_AUTO, 0}, {7, MAP_LED, 1},
+        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0}, {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0},
+        {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
+        {6, MAP_AUTO, 0}, {3, MAP_LED, 1},
     };
 #else
     static const mappingEntry_t disabledExpected[] = {
-        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0},
+        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0},
     };
     static const mappingEntry_t enabledExpected[] = {
-        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0},
+        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0},
     };
 #endif
 
@@ -7433,24 +7445,24 @@ static void test_output_mapping_golden_occupied_zero_tail(void)
 {
 #if defined(CONFIG_TARGET_FC_C6_GY87)
     static const mappingEntry_t expected[] = {
-        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {7, MAP_AUTO, 1},
-        {5, MAP_ZERO, 0}, {6, MAP_ZERO, 0}, {8, MAP_ZERO, 0},
-        {9, MAP_ZERO, 0}, {10, MAP_ZERO, 0}, {11, MAP_ZERO, 0},
+        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {3, MAP_AUTO, 1},
+        {2, MAP_ZERO, 0}, {2, MAP_ZERO, 0}, {3, MAP_ZERO, 0},
+        {4, MAP_ZERO, 0}, {4, MAP_ZERO, 0}, {5, MAP_ZERO, 0},
     };
 #elif defined(CONFIG_TARGET_FC_C6_NOGYRO)
     static const mappingEntry_t expected[] = {
-        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {7, MAP_AUTO, 1},
-        {12, MAP_AUTO, 0}, {13, MAP_AUTO, 0}, {5, MAP_ZERO, 0},
-        {6, MAP_ZERO, 0}, {8, MAP_ZERO, 0}, {9, MAP_ZERO, 0},
-        {10, MAP_ZERO, 0}, {11, MAP_ZERO, 0},
+        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {3, MAP_AUTO, 1},
+        {5, MAP_AUTO, 0}, {6, MAP_AUTO, 0}, {2, MAP_ZERO, 0},
+        {2, MAP_ZERO, 0}, {3, MAP_ZERO, 0}, {4, MAP_ZERO, 0},
+        {4, MAP_ZERO, 0}, {5, MAP_ZERO, 0},
     };
 #else
     static const mappingEntry_t expected[] = {
-        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
-        {3, MAP_AUTO, 0}, {4, MAP_AUTO, 0}, {5, MAP_AUTO, 0},
-        {6, MAP_AUTO, 0},
+        {0, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0},
+        {1, MAP_AUTO, 0}, {1, MAP_AUTO, 0}, {2, MAP_AUTO, 0},
+        {2, MAP_AUTO, 0},
     };
 #endif
 
@@ -7491,24 +7503,48 @@ static void test_mixer_page_command_names(void)
                              mspFcCommandName(0x2026));
 }
 
-static void test_mixer_page_timer_output_mode_is_empty_ack(void)
+static void test_mixer_page_timer_output_mode_virtual_timers(void)
 {
-    const uint8_t timerIndex[1] = {0};
     const uint8_t tooLong[2] = {0, 0};
-    uint8_t reply[8];
+    uint8_t reply[2u * EXPECTED_VIRTUAL_TIMER_COUNT];
+    uint8_t small[1];
     int replyLen = -1;
 
     memset(reply, 0xAA, sizeof(reply));
     TEST_ASSERT_TRUE(runCommand(0x200E, NULL, 0, reply, (int)sizeof(reply),
                                 &replyLen));
-    TEST_ASSERT_EQUAL_INT(0, replyLen);
-    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[0]);
+    TEST_ASSERT_EQUAL_INT((int)(EXPECTED_VIRTUAL_TIMER_COUNT * 2u), replyLen);
+    for (uint8_t i = 0; i < EXPECTED_VIRTUAL_TIMER_COUNT; ++i) {
+        TEST_ASSERT_EQUAL_UINT8(i, reply[i * 2u]);
+        TEST_ASSERT_EQUAL_UINT8(0u, reply[i * 2u + 1u]);
+    }
 
-    /* No hardware timer exists, so every timer index is out of range. */
-    TEST_ASSERT_FALSE(runCommand(0x200E, timerIndex, 1, reply,
-                                 (int)sizeof(reply), &replyLen));
+    memset(small, 0xAA, sizeof(small));
+    TEST_ASSERT_FALSE(runCommand(0x200E, NULL, 0, small, (int)sizeof(small),
+                                 &replyLen));
     TEST_ASSERT_EQUAL_INT(0, replyLen);
-    TEST_ASSERT_EQUAL_HEX8(0xAA, reply[0]);
+
+    for (uint8_t i = 0; i < EXPECTED_VIRTUAL_TIMER_COUNT; ++i) {
+        uint8_t timerIndex[1] = {i};
+
+        memset(reply, 0xAA, sizeof(reply));
+        TEST_ASSERT_TRUE(runCommand(0x200E, timerIndex, 1, reply,
+                                    (int)sizeof(reply), &replyLen));
+        TEST_ASSERT_EQUAL_INT(2, replyLen);
+        TEST_ASSERT_EQUAL_UINT8(i, reply[0]);
+        TEST_ASSERT_EQUAL_UINT8(0u, reply[1]);
+    }
+
+    {
+        const uint8_t outOfRange[1] = {
+            (uint8_t)EXPECTED_VIRTUAL_TIMER_COUNT,
+        };
+
+        TEST_ASSERT_FALSE(runCommand(0x200E, outOfRange, 1, reply,
+                                     (int)sizeof(reply), &replyLen));
+        TEST_ASSERT_EQUAL_INT(0, replyLen);
+    }
+
     TEST_ASSERT_FALSE(runCommand(0x200E, tooLong, 2, reply,
                                  (int)sizeof(reply), &replyLen));
     TEST_ASSERT_EQUAL_INT(0, replyLen);
@@ -10538,7 +10574,7 @@ int main(void)
     RUN_TEST(test_output_mapping_golden_led_enabled_disabled);
     RUN_TEST(test_output_mapping_golden_occupied_zero_tail);
     RUN_TEST(test_mixer_page_command_names);
-    RUN_TEST(test_mixer_page_timer_output_mode_is_empty_ack);
+    RUN_TEST(test_mixer_page_timer_output_mode_virtual_timers);
     RUN_TEST(test_mixer_page_output_mapping_ext2_records);
     RUN_TEST(test_inav_servo_config_records);
     RUN_TEST(test_inav_servo_config_set_round_trip);

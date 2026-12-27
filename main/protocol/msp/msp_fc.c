@@ -382,7 +382,7 @@ _Static_assert(MSP_PORT_OUTBUF_SIZE >
 #endif
 
 typedef struct {
-    uint8_t  timerId;    /* 0-based fixed candidate sourceS (S1 = 0) */
+    uint8_t  timerId;    /* grouped virtual timer ID from the candidate table */
     uint32_t usageFlags; /* iNav TIM_USE_* bits */
     uint8_t  pinLabel;   /* PIN_LABEL_LED (1) on the LED strip candidate pin */
 } outputMappingEntry_t;
@@ -431,6 +431,15 @@ static bool outputMappingSourceIsActive(const outputCandidatePlan_t *plan,
     return false;
 }
 
+static uint8_t outputMappingTimerId(const outputCandidateTable_t *table,
+                                    uint8_t total, uint8_t sourceS)
+{
+    if (table != NULL && table->descriptors != NULL && sourceS < total) {
+        return table->descriptors[sourceS].virtualTimer;
+    }
+    return 0u;
+}
+
 static uint8_t outputMappingBuild(outputMappingEntry_t *entries)
 {
     const outputCandidateTable_t *table = outputModelCandidateTable();
@@ -458,7 +467,8 @@ static uint8_t outputMappingBuild(outputMappingEntry_t *entries)
         for (uint8_t i = 0; i < active && count < total; ++i) {
             const outputCandidateOutput_t *output = &plan->outputs[i];
 
-            entries[count].timerId = output->sourceS;
+            entries[count].timerId =
+                outputMappingTimerId(table, total, output->sourceS);
             entries[count].usageFlags =
                 output->domain == OUTPUT_CANDIDATE_DOMAIN_MOTOR
                     ? MSP_FC_TIM_USE_MOTOR
@@ -484,7 +494,7 @@ static uint8_t outputMappingBuild(outputMappingEntry_t *entries)
                 0u) {
             continue;
         }
-        entries[count].timerId = sourceS;
+        entries[count].timerId = descriptor->virtualTimer;
         entries[count].usageFlags = MSP_FC_TIM_USE_OUTPUT_AUTO;
         entries[count].pinLabel = outputMappingPinLabel(descriptor->pin);
         ++count;
@@ -502,7 +512,7 @@ static uint8_t outputMappingBuild(outputMappingEntry_t *entries)
             OUTPUT_CANDIDATE_CLAIM_LED_STRIP) {
             continue;
         }
-        entries[count].timerId = sourceS;
+        entries[count].timerId = descriptor->virtualTimer;
         entries[count].usageFlags = MSP_FC_TIM_USE_LED;
         entries[count].pinLabel = outputMappingPinLabel(descriptor->pin);
         ++count;
@@ -529,7 +539,7 @@ static uint8_t outputMappingBuild(outputMappingEntry_t *entries)
         if (available) {
             continue;
         }
-        entries[count].timerId = sourceS;
+        entries[count].timerId = descriptor->virtualTimer;
         entries[count].usageFlags = 0u;
         entries[count].pinLabel = outputMappingPinLabel(descriptor->pin);
         ++count;
@@ -3678,28 +3688,78 @@ static int handleSetFwApproach(const mspPacket_t *request, uint8_t *reply,
     return 0;
 }
 
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+static uint8_t outputMappingVirtualTimerCount(void)
+{
+    const outputCandidateTable_t *table = outputModelCandidateTable();
+    uint8_t count = 0u;
+    uint8_t timerCount = 0u;
+
+    if (table == NULL || table->descriptors == NULL) {
+        return 0u;
+    }
+    count = table->count;
+    if (count > TARGET_OUTPUT_CANDIDATE_COUNT) {
+        count = (uint8_t)TARGET_OUTPUT_CANDIDATE_COUNT;
+    }
+    for (uint8_t i = 0u; i < count; ++i) {
+        if (table->descriptors[i].virtualTimer >= timerCount) {
+            timerCount = (uint8_t)(table->descriptors[i].virtualTimer + 1u);
+        }
+    }
+    return timerCount;
+}
+#endif
+
 /*
  * MSP2_INAV_TIMER_OUTPUT_MODE (0x200E)
- * (inav-6.0/src/main/fc/fc_msp.c:3935-3953). This is the standard result of
- * iterating zero hardware timers: iNav writes one {timer index u8, output mode
- * u8} pair per timer and stops, so an empty request is an empty ACK and every
- * timer index is out of range. PWM outputs here are driven through the platform
- * HAL and expose no timer model, so the count is zero. This command is
- * explicitly out of the output-mapping contract: timer override clicks never
- * remap outputs. Requests longer than one byte are rejected as iNav does.
+ * (inav-6.0/src/main/fc/fc_msp.c:3935-3953). Candidate targets report the
+ * grouped virtual timers derived from the candidate descriptor table: an
+ * empty request returns {timerId u8, AUTO=0 u8} for every virtual timer
+ * 0..count-1, and a one-byte request returns the pair for that index if in
+ * range. Requests longer than one byte are rejected. Timer overrides are not
+ * supported (see MSP2_INAV_SET_TIMER_OUTPUT_MODE). Legacy builds have no
+ * candidate table and keep the zero-timer empty-ACK behavior.
  */
 static int handleTimerOutputMode(const mspPacket_t *request, uint8_t *reply,
                                  int replySize)
 {
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    uint8_t timerCount = outputMappingVirtualTimerCount();
+
+    if (request->dataSize > 1u) {
+        return -1;
+    }
+    if (request->dataSize == 0u) {
+        if (replySize < (int)(timerCount * 2u)) {
+            return -1;
+        }
+        for (uint8_t i = 0u; i < timerCount; ++i) {
+            reply[i * 2u] = i;
+            reply[i * 2u + 1u] = 0u;
+        }
+        return (int)(timerCount * 2u);
+    } else {
+        uint8_t index = request->payload[0];
+
+        if (index >= timerCount || replySize < 2) {
+            return -1;
+        }
+        reply[0] = index;
+        reply[1] = 0u;
+        return 2;
+    }
+#else
     (void)reply;
     (void)replySize;
     return request->dataSize == 0 ? 0 : -1;
+#endif
 }
 
 /*
  * MSP2_INAV_OUTPUT_MAPPING_EXT2 (0x210D), iNav 8.0 fc_msp.c:1608-1635.
  * Exactly TARGET_OUTPUT_CANDIDATE_COUNT six-byte records:
- * { timerId = fixed sourceS u8, usage flags u32 LE, pinLabel u8 }.
+ * { timerId = grouped virtual timer u8, usage flags u32 LE, pinLabel u8 }.
  * The pin label marks the TARGET_LED_STRIP_GPIO candidate pin.
  */
 static int sizeOutputMappingExt2(const mspPacket_t *request)
@@ -5551,8 +5611,9 @@ static void writeAdsbVehicleList(uint8_t *reply)
 }
 
 /*
- * MSP2_INAV_SET_TIMER_OUTPUT_MODE (0x200F), iNav fc_msp.c:4130-4147: with no
- * timer model every index is out of range, so INAV returns an error.
+ * MSP2_INAV_SET_TIMER_OUTPUT_MODE (0x200F), iNav fc_msp.c:4130-4147.
+ * Timer output mode overrides are not implemented; every request is rejected
+ * with -1 and no state or storage is modified.
  */
 static int handleSetTimerOutputMode(const mspPacket_t *request, uint8_t *reply,
                                     int replySize)

@@ -44,6 +44,9 @@ static const uint16_t s_expectedCandidateCaps[] = {
     OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_TX,
     OUTPUT_CANDIDATE_CAP_PWM | OUTPUT_CANDIDATE_CAP_UART_RX,
 };
+static const uint8_t s_expectedCandidateTimers[] = {
+    0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5,
+};
 static const uint16_t s_expectedCandidateUsage[] = {
     OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO,
     OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO,
@@ -71,6 +74,9 @@ static const uint16_t s_expectedCandidateCaps[] = {
     OUTPUT_CANDIDATE_CAP_PWM, OUTPUT_CANDIDATE_CAP_PWM,
     OUTPUT_CANDIDATE_CAP_PWM, OUTPUT_CANDIDATE_CAP_PWM,
     OUTPUT_CANDIDATE_CAP_PWM,
+};
+static const uint8_t s_expectedCandidateTimers[] = {
+    0, 1, 1, 1, 1, 2, 2,
 };
 static const uint16_t s_expectedCandidateUsage[] = {
     OUTPUT_CANDIDATE_USE_MOTOR | OUTPUT_CANDIDATE_USE_SERVO,
@@ -127,7 +133,9 @@ static void test_candidate_table_exact_order_caps_and_membership(void)
                                table->descriptors[i].pin);
         TEST_ASSERT_EQUAL_HEX16(s_expectedCandidateCaps[i],
                                 table->descriptors[i].capabilities);
-        TEST_ASSERT_EQUAL_UINT8(i, table->descriptors[i].virtualTimer);
+        TEST_ASSERT_EQUAL_UINT8(s_expectedCandidateTimers[i],
+                                table->descriptors[i].virtualTimer);
+        TEST_ASSERT_TRUE(table->descriptors[i].virtualTimer <= 5u);
         TEST_ASSERT_EQUAL_HEX16(s_expectedCandidateUsage[i],
                                 table->descriptors[i].allowedUsage);
         TEST_ASSERT_TRUE(outputModelCandidatePinInTable(

@@ -47,10 +47,14 @@
 #if defined(CONFIG_TARGET_FC_C6_GY87) && CONFIG_TARGET_FC_C6_GY87
 #define EXPECTED_TARGET_NAME "FC_C6_GY87"
 #define EXPECTED_CANDIDATE_COUNT 12u
+#define EXPECTED_VIRTUAL_TIMER_COUNT 6u
 #define EXPECTED_INITIAL_ACTIVE_WITH_DEFAULTS 5u
 #define EXPECTED_FULL_ACTIVE_COUNT 12u
 static const int8_t s_expectedCandidatePins[] = {
     20, 19, 18, 14, 9, 0, 1, 8, 5, 4, 6, 7,
+};
+static const uint8_t s_expectedCandidateTimers[] = {
+    0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5,
 };
 static const uint16_t s_expectedCandidateCaps[] = {
     OUTPUT_CANDIDATE_CAP_PWM,
@@ -92,9 +96,13 @@ static const uint16_t s_expectedCandidateUsage[] = {
 #endif
 #define EXPECTED_TARGET_NAME "FC_S3_GY87"
 #define EXPECTED_CANDIDATE_COUNT 7u
+#define EXPECTED_VIRTUAL_TIMER_COUNT 3u
 #define EXPECTED_INITIAL_ACTIVE_WITH_DEFAULTS 7u
 #define EXPECTED_FULL_ACTIVE_COUNT 7u
 static const int8_t s_expectedCandidatePins[] = {9, 10, 11, 12, 13, 8, 7};
+static const uint8_t s_expectedCandidateTimers[] = {
+    0, 1, 1, 1, 1, 2, 2,
+};
 static const uint16_t s_expectedCandidateCaps[] = {
     OUTPUT_CANDIDATE_CAP_PWM, OUTPUT_CANDIDATE_CAP_PWM,
     OUTPUT_CANDIDATE_CAP_PWM, OUTPUT_CANDIDATE_CAP_PWM,
@@ -368,7 +376,10 @@ static void test_candidate_table_exact_caps_and_static_exclusions(void)
         TEST_ASSERT_EQUAL_INT8(s_expectedCandidatePins[i], pin);
         TEST_ASSERT_EQUAL_HEX16(s_expectedCandidateCaps[i],
                                 table->descriptors[i].capabilities);
-        TEST_ASSERT_EQUAL_UINT8(i, table->descriptors[i].virtualTimer);
+        TEST_ASSERT_EQUAL_UINT8(s_expectedCandidateTimers[i],
+                                table->descriptors[i].virtualTimer);
+        TEST_ASSERT_TRUE(table->descriptors[i].virtualTimer <
+                         EXPECTED_VIRTUAL_TIMER_COUNT);
         TEST_ASSERT_EQUAL_HEX16(s_expectedCandidateUsage[i],
                                 table->descriptors[i].allowedUsage);
         TEST_ASSERT_TRUE((table->descriptors[i].capabilities &
@@ -379,6 +390,23 @@ static void test_candidate_table_exact_caps_and_static_exclusions(void)
         }
         TEST_ASSERT_TRUE(pin >= 0 && pin <= 48);
     }
+
+    TEST_ASSERT_EQUAL_UINT8(0u, table->descriptors[0].virtualTimer);
+    for (uint8_t i = 1; i <= 4; ++i) {
+        TEST_ASSERT_EQUAL_UINT8(1u, table->descriptors[i].virtualTimer);
+    }
+#if defined(CONFIG_TARGET_FC_C6_GY87)
+    TEST_ASSERT_EQUAL_UINT8(2u, table->descriptors[5].virtualTimer);
+    TEST_ASSERT_EQUAL_UINT8(2u, table->descriptors[6].virtualTimer);
+    TEST_ASSERT_EQUAL_UINT8(3u, table->descriptors[7].virtualTimer);
+    TEST_ASSERT_EQUAL_UINT8(3u, table->descriptors[8].virtualTimer);
+    TEST_ASSERT_EQUAL_UINT8(4u, table->descriptors[9].virtualTimer);
+    TEST_ASSERT_EQUAL_UINT8(4u, table->descriptors[10].virtualTimer);
+    TEST_ASSERT_EQUAL_UINT8(5u, table->descriptors[11].virtualTimer);
+#else
+    TEST_ASSERT_EQUAL_UINT8(2u, table->descriptors[5].virtualTimer);
+    TEST_ASSERT_EQUAL_UINT8(2u, table->descriptors[6].virtualTimer);
+#endif
 
 #if defined(CONFIG_TARGET_FC_C6_GY87)
     TEST_ASSERT_TRUE((s_expectedCandidateCaps[5] &

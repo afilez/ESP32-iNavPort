@@ -251,11 +251,16 @@ static void test_esc_meters_do_not_claim_adc_pins(void)
 
 static void test_candidate_membership_and_static_exclusion(void)
 {
+    static const uint8_t expectedTimers[] = {
+        0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6,
+    };
     const outputCandidateTable_t *table = outputModelCandidateTable();
 
     TEST_ASSERT_NOT_NULL(table);
     for (uint8_t i = 0; i < TARGET_OUTPUT_CANDIDATE_COUNT; ++i) {
-        TEST_ASSERT_EQUAL_UINT8(i, table->descriptors[i].virtualTimer);
+        TEST_ASSERT_EQUAL_UINT8(expectedTimers[i],
+                                table->descriptors[i].virtualTimer);
+        TEST_ASSERT_TRUE(table->descriptors[i].virtualTimer <= 6u);
         TEST_ASSERT_EQUAL_HEX16(
             (uint16_t)(OUTPUT_CANDIDATE_USE_MOTOR |
                        OUTPUT_CANDIDATE_USE_SERVO |

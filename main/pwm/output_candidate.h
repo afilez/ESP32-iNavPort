@@ -56,7 +56,7 @@ typedef enum {
 typedef struct {
     int8_t   pin;
     uint16_t capabilities; /* outputCandidateCapability_e bits */
-    uint8_t  virtualTimer; /* 0-based == sourceS; S-n <-> VTimer-n */
+    uint8_t  virtualTimer; /* grouped 0-based virtual timer for MSP reporting */
     uint16_t allowedUsage; /* outputCandidateUsage_e bits */
 } outputCandidateDescriptor_t;
 
