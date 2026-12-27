@@ -70,11 +70,11 @@
 
 - id: servo_protocol
   kind: MIRROR
-  inav_entry: "settings.yaml servo_protocol; drivers/pwm_mapping.h:51-55"
-  our_entry: MISSING
-  wire: []
-  capability: pending
-  note: "输出协议选择；本树尚未实现"
+  inav_entry: "settings.yaml:37-38,1455-1459 servo_protocol; drivers/pwm_mapping.h:51-54"
+  our_entry: "param servo_protocol (param_defaults.c:829); CLI set/get; MSP2 common setting index 1133; PG tail group 2038"
+  wire: [param, msp:common-setting]
+  capability: none
+  note: "PWM/SBUS/SBUS_PWM; pure SBUS skips servo hardware timers and sends 16-channel SBUS over the servo serial port"
 
 - id: msp.0x2021
   kind: MIRROR

@@ -114,19 +114,19 @@ Invalid rejection causes:
 - "SBUS is not implemented yet";
 - "the config tool does not have a native field for it".
 
-### D8. Configuration acceptance is provider-independent
+### D8. Same-UART RX_SERIAL | SERVO_SERIAL requires SBUS provider
 
-`RX_SERIAL` is a port function, not a receiver protocol.  A configuration
-containing `RX_SERIAL | SERVO_SERIAL` is accepted and persisted regardless of
-the current `serialrx_provider`; the raw iNav function mask is unchanged.
-Provider-specific baud belongs to receiver opening, not to mask validation.
+`RX_SERIAL` is a port function, not a receiver protocol.  The project
+extension `RX_SERIAL | SERVO_SERIAL` is accepted and persisted only when the
+resolved `serialrx_provider` is `SBUS`; both RX and TX then use 100000 8E2 with
+inversion, so the single UART can receive SBUS and transmit SBUS servo frames
+simultaneously.  A CRSF 420000 or IBUS 115200 receiver cannot share the same
+UART with 100000-baud SBUS output: those combinations are rejected by mask and
+serial-config validation instead of being stored as a latent invalid view.
 
-The project extension becomes operational only at runtime activation: the SBUS
-servo-output module checks that the live RX usage is `FULL_DUPLEX`, has TX
-inversion, and runs at exactly 100000 baud.  A CRSF 420000 or IBUS 115200 port
-may keep the saved mask but must not transmit SBUS until the runtime provider
-and baud make both directions compatible.  Standalone `SBUS_OUTPUT` is opened
-at its own 100000-baud rate and does not depend on `serialrx_provider`.
+Standalone `SBUS_OUTPUT` remains valid at its own 100000-baud rate and is
+independent of `serialrx_provider`.  The active runtime still checks the live
+usage record (FULL_DUPLEX, TX inversion, 100000 baud) before transmitting.
 
 ## 2. Vocabulary and layer boundaries
 
@@ -290,9 +290,9 @@ The following are explicitly rejected:
    change protocol semantics.
 4. **SBUS extension**: SBUS RX plus SBUS servo output on one UART is
    full-duplex simultaneous and is not supported by iNav.  It is a project
-   extension (D8): the mask is accepted independently of the provider, and
-   only runtime activation checks the live 100000-baud compatibility.  It is
-   not half-duplex.
+   extension (D8): the mask is accepted only when `serialrx_provider` is
+   `SBUS` (100000 8E2 both directions); CRSF/IBUS combinations are rejected
+   at configuration validation.  It is not half-duplex.
 5. **Pin-plan behavior**: half-duplex must allocate both TX and RX; identify
    how a freed direction is returned when a simplex function is selected.
 6. **Tests**: echo/no-echo, turnaround, config acceptance, LP/HP capability
@@ -350,21 +350,27 @@ Implemented in the working tree:
   - IBUS RX and IBUS_MASTER: HALF_DUPLEX;
   - CRSF RX, MSP, GNSS: FULL_DUPLEX;
   - SBUS_OUTPUT alone: SIMPLEX_TX;
-  - RX_SERIAL + SBUS_OUTPUT: FULL_DUPLEX, 100000 both ways, otherwise
-    rejected with an explicit error.
+  - RX_SERIAL + SBUS_OUTPUT: FULL_DUPLEX only with provider SBUS
+    (100000 8E2 both ways); CRSF/IBUS combinations rejected with an explicit
+    error.
 - `PORT_FUNCTION_SBUS_OUTPUT` maps iNav `SERIAL_FUNCTION_SERVO_SERIAL`
   (bit 22). The raw iNav mask remains the persisted form.
-- `RX_SERIAL | SERVO_SERIAL` is accepted as a documented project extension;
-  it is not an iNav sharing rule. This is the full-duplex SBUS RX + SBUS servo
-  TX case, not half-duplex.
+- `RX_SERIAL | SERVO_SERIAL` is accepted as a documented project extension
+  only when `serialrx_provider` is `SBUS`; it is not an iNav sharing rule.
+  This is the full-duplex SBUS RX + SBUS servo TX case, not half-duplex.
 - `main/protocol/sbus/sbus_output.[ch]` builds 25-byte V1 frames (16 x
-  11-bit LSB-first channels, flags, end byte) and sends them at 14 ms through
-  `serialWrite()`. It supports standalone TX-only and the RX+SBUS extension.
+  11-bit LSB-first channels, flags, end byte) and uses the non-blocking
+  `serialTryWrite()` when the TX buffer accepts the whole frame.  Standalone
+  `SBUS_OUTPUT` records are validated as 100000 baud, 8E2, inverted TX,
+  simplex TX.  The RX+SBUS extension remains supported.
+- `servo_protocol` (PWM/SBUS/SBUS_PWM) selects the output mode.  Pure SBUS
+  allocates no servo PWM slots and sends the 16-channel servo span directly;
+  SBUS_PWM drives both PWM and SBUS; PWM does not update or send SBUS.
 - `rc_output` updates SBUS channels from the servo list (not motor slots) and
   sets the failsafe flag/channel values; `fc_main` initializes and processes
-  the module.
-- Host suite: 84 tests pass, including SBUS frame/encoding/period tests and
-  the phase-A config/pin-plan tests. `tools/verify.sh` passes and the
+  the module only when the selected mode uses SBUS.
+- Host suite: 125 tests pass, including SBUS frame/encoding/clamp/backpressure
+  tests and protocol mode tests. `tools/verify.sh` passes and the
   FC_C6_GY87 IDF build passes.
 
 Remaining gaps:
