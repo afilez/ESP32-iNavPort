@@ -15,6 +15,7 @@
 #include <string.h>
 
 static uint32_t s_nowMs;
+#define TEST_SERIAL_QUEUE_SIZE 1024u
 
 uint32_t platformMillis(void)
 {
@@ -83,8 +84,8 @@ static void test_us_to_raw_inverse_and_clamp(void)
     TEST_ASSERT_EQUAL_UINT16(192u, sbusOutputUsToRaw(1000u));
     TEST_ASSERT_EQUAL_UINT16(992u, sbusOutputUsToRaw(1500u));
     TEST_ASSERT_EQUAL_UINT16(1792u, sbusOutputUsToRaw(2000u));
-    TEST_ASSERT_EQUAL_UINT16(0u, sbusOutputUsToRaw(0u));
-    TEST_ASSERT_EQUAL_UINT16(2047u, sbusOutputUsToRaw(3000u));
+    TEST_ASSERT_EQUAL_UINT16(SBUS_RAW_MIN, sbusOutputUsToRaw(0u));
+    TEST_ASSERT_EQUAL_UINT16(SBUS_RAW_MAX, sbusOutputUsToRaw(3000u));
 }
 
 static void test_sixteen_channel_packing_round_trips(void)
@@ -104,9 +105,12 @@ static void test_sixteen_channel_packing_round_trips(void)
     }
 }
 
-static void test_no_send_before_14ms_then_periodic(void)
+static void test_send_when_buffer_accepts_and_skip_when_full(void)
 {
     uint16_t channels[SBUS_OUTPUT_CHANNEL_COUNT];
+    uint8_t fill[TEST_SERIAL_QUEUE_SIZE];
+    uint8_t drain[TEST_SERIAL_QUEUE_SIZE];
+    sbusFrame_t parsed;
 
     for (uint8_t i = 0; i < SBUS_OUTPUT_CHANNEL_COUNT; ++i) {
         channels[i] = 1500u;
@@ -116,26 +120,32 @@ static void test_no_send_before_14ms_then_periodic(void)
     sbusOutputSetChannels(channels, SBUS_OUTPUT_CHANNEL_COUNT);
 
     sbusOutputProcess();
-    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(2u));
-
-    s_nowMs += SBUS_OUTPUT_PERIOD_MS - 1u;
-    sbusOutputProcess();
-    TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(2u));
-
-    s_nowMs += 1u;
-    sbusOutputProcess();
     TEST_ASSERT_EQUAL_INT((int)SBUS_OUTPUT_FRAME_SIZE,
                           mockSerialPlatformTxPending(2u));
-
-    s_nowMs += SBUS_OUTPUT_PERIOD_MS - 1u;
-    sbusOutputProcess();
-    TEST_ASSERT_EQUAL_INT((int)SBUS_OUTPUT_FRAME_SIZE,
-                          mockSerialPlatformTxPending(2u));
-
-    s_nowMs += 1u;
     sbusOutputProcess();
     TEST_ASSERT_EQUAL_INT((int)(2u * SBUS_OUTPUT_FRAME_SIZE),
                           mockSerialPlatformTxPending(2u));
+
+    mockSerialPlatformReset();
+    serialInit();
+    TEST_ASSERT_TRUE(openStandalone());
+    TEST_ASSERT_TRUE(sbusOutputInit());
+    sbusOutputSetChannels(channels, SBUS_OUTPUT_CHANNEL_COUNT);
+    memset(fill, 0x5A, sizeof(fill));
+    TEST_ASSERT_EQUAL_INT((int)(sizeof(fill) - 1u),
+                          serialWrite(2u, fill, (int)(sizeof(fill) - 1u)));
+    sbusOutputProcess();
+    TEST_ASSERT_EQUAL_INT((int)(sizeof(fill) - 1u),
+                          mockSerialPlatformTxPending(2u));
+
+    TEST_ASSERT_EQUAL_INT((int)(sizeof(fill) - 1u),
+                          mockSerialPlatformTakeTx(2u, drain,
+                                                   (int)sizeof(drain)));
+    sbusOutputProcess();
+    TEST_ASSERT_EQUAL_INT((int)SBUS_OUTPUT_FRAME_SIZE,
+                          mockSerialPlatformTxPending(2u));
+    takeAndParse(2u, &parsed);
+    TEST_ASSERT_EQUAL_UINT16(1500u, parsed.channels[0]);
 }
 
 static void test_standalone_is_tx_only_and_frame_is_current(void)
@@ -150,7 +160,6 @@ static void test_standalone_is_tx_only_and_frame_is_current(void)
     sbusOutputSetChannel(0u, 1000u);
     sbusOutputSetChannel(1u, 1500u);
     sbusOutputSetChannel(2u, 2000u);
-    s_nowMs += SBUS_OUTPUT_PERIOD_MS;
     sbusOutputProcess();
 
     takeAndParse(2u, &parsed);
@@ -173,7 +182,6 @@ static void test_rx_plus_sbus_uses_full_duplex_usage_record(void)
     TEST_ASSERT_EQUAL_UINT8(1u, sbusOutputPort());
 
     sbusOutputSetChannel(0u, 1850u);
-    s_nowMs += SBUS_OUTPUT_PERIOD_MS;
     sbusOutputProcess();
     takeAndParse(1u, &parsed);
     TEST_ASSERT_EQUAL_UINT16(1850u, parsed.channels[0]);
@@ -200,7 +208,6 @@ static void test_rx_plus_sbus_inactive_when_live_baud_mismatches(void)
         TEST_ASSERT_FALSE(sbusOutputIsActive());
 
         sbusOutputSetChannel(0u, 1000u);
-        s_nowMs += SBUS_OUTPUT_PERIOD_MS;
         sbusOutputProcess();
         TEST_ASSERT_EQUAL_INT(0, mockSerialPlatformTxPending(1u));
     }
@@ -219,18 +226,42 @@ static void test_failsafe_flag_and_setters(void)
     sbusOutputSetChannels(channels, SBUS_OUTPUT_CHANNEL_COUNT);
     sbusOutputSetFailsafe(true);
 
-    s_nowMs += SBUS_OUTPUT_PERIOD_MS;
     sbusOutputProcess();
     takeAndParse(2u, &parsed);
     TEST_ASSERT_TRUE(parsed.failsafe);
     TEST_ASSERT_EQUAL_UINT8(SBUS_FLAG_FAILSAFE, parsed.flags);
 
     sbusOutputSetFailsafe(false);
-    s_nowMs += SBUS_OUTPUT_PERIOD_MS;
     sbusOutputProcess();
     takeAndParse(2u, &parsed);
     TEST_ASSERT_FALSE(parsed.failsafe);
     TEST_ASSERT_EQUAL_UINT8(0u, parsed.flags);
+}
+
+static void test_digital_flags_from_channels_16_and_17(void)
+{
+    uint16_t channels[SBUS_OUTPUT_CHANNEL_COUNT];
+    sbusFrame_t parsed;
+
+    for (uint8_t i = 0; i < SBUS_OUTPUT_CHANNEL_COUNT; ++i) {
+        channels[i] = 1500u;
+    }
+    TEST_ASSERT_TRUE(openStandalone());
+    TEST_ASSERT_TRUE(sbusOutputInit());
+    sbusOutputSetChannels(channels, SBUS_OUTPUT_CHANNEL_COUNT);
+    sbusOutputSetChannel(SBUS_OUTPUT_DG1_CHANNEL, 1600u);
+    sbusOutputSetChannel(SBUS_OUTPUT_DG2_CHANNEL, 1400u);
+    sbusOutputProcess();
+    takeAndParse(2u, &parsed);
+    TEST_ASSERT_TRUE(parsed.flags & SBUS_FLAG_CHANNEL_17);
+    TEST_ASSERT_FALSE(parsed.flags & SBUS_FLAG_CHANNEL_18);
+
+    sbusOutputSetChannel(SBUS_OUTPUT_DG1_CHANNEL, 1400u);
+    sbusOutputSetChannel(SBUS_OUTPUT_DG2_CHANNEL, 1600u);
+    sbusOutputProcess();
+    takeAndParse(2u, &parsed);
+    TEST_ASSERT_FALSE(parsed.flags & SBUS_FLAG_CHANNEL_17);
+    TEST_ASSERT_TRUE(parsed.flags & SBUS_FLAG_CHANNEL_18);
 }
 
 static void test_init_without_binding_is_inactive(void)
@@ -249,11 +280,12 @@ int main(void)
     RUN_TEST(test_frame_header_flags_and_end);
     RUN_TEST(test_us_to_raw_inverse_and_clamp);
     RUN_TEST(test_sixteen_channel_packing_round_trips);
-    RUN_TEST(test_no_send_before_14ms_then_periodic);
+    RUN_TEST(test_send_when_buffer_accepts_and_skip_when_full);
     RUN_TEST(test_standalone_is_tx_only_and_frame_is_current);
     RUN_TEST(test_rx_plus_sbus_uses_full_duplex_usage_record);
     RUN_TEST(test_rx_plus_sbus_inactive_when_live_baud_mismatches);
     RUN_TEST(test_failsafe_flag_and_setters);
+    RUN_TEST(test_digital_flags_from_channels_16_and_17);
     RUN_TEST(test_init_without_binding_is_inactive);
     return UNITY_END();
 }

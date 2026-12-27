@@ -67,6 +67,7 @@
 #include "pwm/output_model.h"
 #include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
+#include "pwm/servo_protocol.h"
 #include "rc/failsafe.h"
 #include "rc/rc_output.h"
 #include "rc/stick_commands.h"
@@ -207,6 +208,7 @@ static bool s_controlHaveLastUs;
 static uint32_t s_controlLateTicks;
 static uint32_t s_controlPeriodUs = FC_CONTROL_DEFAULT_PERIOD_US;
 static uint32_t s_controlHz = 1000000U / FC_CONTROL_DEFAULT_PERIOD_US;
+static bool servoProtocolNeedsSbus(void);
 static uint32_t s_batteryLastUs;
 static bool s_batteryHaveLastUs;
 static controlSetpoint_t s_navSetpoint;
@@ -1000,7 +1002,7 @@ static FC_HOT_CODE void controlSlot(void *arg)
      * this slot only writes the motor outputs from the fresh mixer state.
      */
     controlMotorOutputs(failsafeIsActive());
-    if (rcOutputOutputsReady()) {
+    if (rcOutputOutputsReady() && servoProtocolNeedsSbus()) {
         sbusOutputProcess();
     }
     fcStatusLedService(calibGetState(), failsafeIsActive());
@@ -1173,6 +1175,7 @@ static void fcBindPeriodicCfg(void)
     if (legacyMaxThrottleUs == NULL) {
         (void)paramBind("max_throttle", &s_periodicCfg.maxThrottleUs);
     }
+    rcOutputBindServoProtocol();
 }
 
 /*
@@ -1741,18 +1744,17 @@ static bool portFunctionActive(const portConfig_t *cfg, portFunction_t fn)
     return false;
 }
 
-static bool sbusOutputActive(const portConfig_t *cfg)
+static bool servoProtocolNeedsSbus(void)
 {
-    if (cfg == NULL) {
-        return false;
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    const outputCandidatePlan_t *plan = outputModelPlan();
+
+    if (plan != NULL) {
+        return servoProtocolUsesSbus(plan->servoProtocol) &&
+               plan->servoRequested > 0u;
     }
-    for (uint8_t port = 0; port < PORT_CONFIG_PORT_COUNT; ++port) {
-        if ((cfg->ports[port].functionMask &
-             SERIAL_FUNCTION_SERVO_SERIAL) != 0u) {
-            return true;
-        }
-    }
-    return false;
+#endif
+    return rcOutputUsesSbus();
 }
 
 static bool serialRxProviderActive(const portConfig_t *cfg,
@@ -1846,7 +1848,7 @@ static void serialRuntimeApply(const serialConfig_t *config)
         !crsfTelemInit(NULL)) {
         FC_LOG_INFO("Serial runtime apply: CRSF telemetry unavailable\n");
     }
-    if (!sbusOutputInit() && sbusOutputActive(&view)) {
+    if (servoProtocolNeedsSbus() && !sbusOutputInit()) {
         FC_LOG_ERROR("Serial runtime apply: SBUS output unavailable\n");
     }
     (void)ibusTelemetryPortInit();
@@ -1983,9 +1985,6 @@ void fcMain(void)
         !crsfTelemInit(NULL)) {
         FC_LOG_ERROR("CRSF telemetry init failed\n");
     }
-    if (sbusOutputActive(&portCfg) && !sbusOutputInit()) {
-        FC_LOG_ERROR("SBUS output unavailable\n");
-    }
 #endif
     if (portFunctionActive(&portCfg, PORT_FUNCTION_GNSS) &&
         !gnssUartInit(s_uartReady)) {
@@ -2022,6 +2021,9 @@ void fcMain(void)
      * rcOutputInit(). */
     (void)outputModelBootResolve();
 #endif
+    if (servoProtocolNeedsSbus() && !sbusOutputInit()) {
+        FC_LOG_ERROR("SBUS output unavailable\n");
+    }
     if (!rcOutputInit()) {
         FC_LOG_ERROR("PWM init failed; continuing without output writes\n");
     }

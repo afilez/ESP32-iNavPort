@@ -33,6 +33,7 @@
 #include "pwm/output_model.h"
 #include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
+#include "pwm/servo_protocol.h"
 #include "sensors/sensor_bus.h"
 #include "target_config.h"
 
@@ -262,6 +263,7 @@ static uint32_t s_armingDisableFlags;
 static bool s_prearmWasReset;
 static uint32_t s_prearmActivationMs;
 static uint32_t s_emergencyArmingTimeoutMs;
+static uint8_t s_cfgServoProtocol = (uint8_t)SERVO_PROTOCOL_PWM;
 static int8_t s_emergencyArmingCounter;
 static bool s_emergencyArmingToggle;
 
@@ -386,6 +388,10 @@ static void rcOutputBuildCandidateMap(void)
     s_candidateMotorCount =
         motors > MAX_SUPPORTED_MOTORS ? MAX_SUPPORTED_MOTORS : motors;
     s_servoSlotCount = servos;
+    if (plan != NULL &&
+        plan->servoProtocol == (uint8_t)SERVO_PROTOCOL_SBUS) {
+        s_servoSlotCount = plan->servoRequested;
+    }
 }
 
 static void rcOutputResetCandidateMap(void)
@@ -471,9 +477,26 @@ static void rcOutputWriteChannel(uint8_t channel, uint16_t pulseUs)
 #endif
 }
 
+static uint8_t rcOutputServoProtocol(void)
+{
+#if TARGET_OUTPUT_MODEL_CANDIDATE_S
+    const outputCandidatePlan_t *plan = outputModelPlan();
+
+    if (plan != NULL) {
+        return plan->servoProtocol;
+    }
+#endif
+    return servoProtocolFromValue((int32_t)s_cfgServoProtocol);
+}
+
+bool rcOutputUsesSbus(void)
+{
+    return servoProtocolUsesSbus(rcOutputServoProtocol());
+}
+
 static void rcOutputSbusSetChannel(uint8_t channel, uint16_t pulseUs)
 {
-    if (!s_outputReady) {
+    if (!s_outputReady || !rcOutputUsesSbus()) {
         return;
     }
     if (sbusOutputSetChannel != NULL) {
@@ -483,7 +506,7 @@ static void rcOutputSbusSetChannel(uint8_t channel, uint16_t pulseUs)
 
 static void rcOutputSbusSetFailsafe(bool failsafe)
 {
-    if (!s_outputReady) {
+    if (!s_outputReady || !rcOutputUsesSbus()) {
         return;
     }
     if (sbusOutputSetFailsafe != NULL) {
@@ -511,12 +534,18 @@ static uint8_t s_cosLimitAngleDeg;
 static bool s_cosLimitValid;
 #endif
 
+void rcOutputBindServoProtocol(void)
+{
+    (void)paramBind("servo_protocol", &s_cfgServoProtocol);
+}
+
 static void rcOutputBindConfig(void)
 {
     (void)paramBind("servo_lpf_hz", &s_cfgServoLpfHz);
     (void)paramBind("fixed_wing_auto_arm", &s_cfgFixedWingAutoArm);
     (void)paramBind("disarm_always", &s_cfgDisarmAlways);
     (void)paramBind("switch_disarm_delay", &s_cfgSwitchDisarmDelayMs);
+    rcOutputBindServoProtocol();
 #if TARGET_SENSOR_SUPPORT
     (void)paramBind("small_angle", &s_cfgSmallAngleDeg);
 #endif
@@ -594,19 +623,35 @@ static void rcOutputWriteDisarmedPulses(void)
     }
     mixerApply(NULL, NULL, servoUs, MAX_SUPPORTED_SERVOS, 0, false);
     if (plan != NULL) {
-        for (uint8_t i = 0; i < plan->activeCount; ++i) {
-            const outputCandidateOutput_t *output = &plan->outputs[i];
-            uint8_t target = output->targetChannel;
+        if (plan->servoProtocol == (uint8_t)SERVO_PROTOCOL_SBUS) {
+            for (uint8_t k = 0; k < plan->servoRequested; ++k) {
+                uint8_t target = (uint8_t)(plan->servoMinTarget + k);
 
-            if (output->domain != OUTPUT_CANDIDATE_DOMAIN_SERVO ||
-                target >= OUTPUT_CANDIDATE_MAX_SERVO_TARGETS ||
-                s_candidateServoHardware[target] == 0xFFu) {
-                continue;
+                if (target >= MAX_SUPPORTED_SERVOS) {
+                    break;
+                }
+                rcOutputSbusSetChannel(k, rcOutputClampUs(servoUs[target]));
             }
-            uint16_t pulseUs = rcOutputClampUs(servoUs[target]);
+        } else {
+            for (uint8_t i = 0; i < plan->activeCount; ++i) {
+                const outputCandidateOutput_t *output = &plan->outputs[i];
+                uint8_t target = output->targetChannel;
 
-            rcOutputWriteChannel(s_candidateServoHardware[target], pulseUs);
-            rcOutputSbusSetChannel(target, pulseUs);
+                if (output->domain != OUTPUT_CANDIDATE_DOMAIN_SERVO ||
+                    target >= OUTPUT_CANDIDATE_MAX_SERVO_TARGETS ||
+                    s_candidateServoHardware[target] == 0xFFu) {
+                    continue;
+                }
+                uint16_t pulseUs = rcOutputClampUs(servoUs[target]);
+
+                rcOutputWriteChannel(s_candidateServoHardware[target],
+                                     pulseUs);
+                if (plan->servoProtocol ==
+                    (uint8_t)SERVO_PROTOCOL_SBUS_PWM) {
+                    rcOutputSbusSetChannel(
+                        (uint8_t)(target - plan->servoMinTarget), pulseUs);
+                }
+            }
         }
     }
 #else
@@ -614,15 +659,29 @@ static void rcOutputWriteDisarmedPulses(void)
         rcOutputWriteChannel(s_candidateMotorHardware[i],
                              rcOutputMotorZeroUs());
     }
-    for (uint8_t target = 0; target < OUTPUT_CANDIDATE_MAX_SERVO_TARGETS;
-         ++target) {
-        uint16_t pulseUs = rcOutputClampUs(RC_CHANNEL_CENTER_US);
+    if (plan != NULL) {
+        if (plan->servoProtocol == (uint8_t)SERVO_PROTOCOL_SBUS) {
+            for (uint8_t k = 0; k < plan->servoRequested; ++k) {
+                rcOutputSbusSetChannel(
+                    k, rcOutputClampUs(RC_CHANNEL_CENTER_US));
+            }
+        } else {
+            for (uint8_t target = 0;
+                 target < OUTPUT_CANDIDATE_MAX_SERVO_TARGETS; ++target) {
+                uint16_t pulseUs = rcOutputClampUs(RC_CHANNEL_CENTER_US);
 
-        if (s_candidateServoHardware[target] == 0xFFu) {
-            continue;
+                if (s_candidateServoHardware[target] == 0xFFu) {
+                    continue;
+                }
+                rcOutputWriteChannel(s_candidateServoHardware[target],
+                                     pulseUs);
+                if (plan->servoProtocol ==
+                    (uint8_t)SERVO_PROTOCOL_SBUS_PWM) {
+                    rcOutputSbusSetChannel(
+                        (uint8_t)(target - plan->servoMinTarget), pulseUs);
+                }
+            }
         }
-        rcOutputWriteChannel(s_candidateServoHardware[target], pulseUs);
-        rcOutputSbusSetChannel(target, pulseUs);
     }
 #endif
 #else
@@ -1190,29 +1249,51 @@ FC_HOT_CODE void rcOutputProcess(const rcChannels_t *rc, const controlSetpoint_t
         uint8_t filterIndex = 0;
 
         if (plan != NULL) {
-            for (uint8_t i = 0; i < plan->activeCount; ++i) {
-                const outputCandidateOutput_t *output = &plan->outputs[i];
-                uint8_t target = output->targetChannel;
-                uint8_t hardwareChannel;
+            if (plan->servoProtocol == (uint8_t)SERVO_PROTOCOL_SBUS) {
+                for (uint8_t k = 0; k < plan->servoRequested; ++k) {
+                    uint8_t target = (uint8_t)(plan->servoMinTarget + k);
+                    int32_t filteredUs;
 
-                if (output->domain != OUTPUT_CANDIDATE_DOMAIN_SERVO ||
-                    target >= OUTPUT_CANDIDATE_MAX_SERVO_TARGETS ||
-                    target >= MAX_SUPPORTED_SERVOS ||
-                    filterIndex >= RC_OUTPUT_MAX_OUTPUTS) {
-                    continue;
+                    if (target >= MAX_SUPPORTED_SERVOS ||
+                        k >= RC_OUTPUT_MAX_OUTPUTS) {
+                        break;
+                    }
+                    filteredUs = servoFilterApply(
+                        &s_servoFilterCoeffs, &s_servoFilterState[k],
+                        (int32_t)pulses[target], minUs, maxUs);
+                    rcOutputSbusSetChannel(
+                        k, rcOutputClampUs((uint16_t)filteredUs));
                 }
-                hardwareChannel = s_candidateServoHardware[target];
-                if (hardwareChannel == 0xFFu) {
-                    continue;
-                }
-                int32_t filteredUs = servoFilterApply(
-                    &s_servoFilterCoeffs, &s_servoFilterState[filterIndex],
-                    (int32_t)pulses[target], minUs, maxUs);
-                uint16_t pulseUs = rcOutputClampUs((uint16_t)filteredUs);
+            } else {
+                for (uint8_t i = 0; i < plan->activeCount; ++i) {
+                    const outputCandidateOutput_t *output = &plan->outputs[i];
+                    uint8_t target = output->targetChannel;
+                    uint8_t hardwareChannel;
+                    int32_t filteredUs;
+                    uint16_t pulseUs;
 
-                rcOutputWriteChannel(hardwareChannel, pulseUs);
-                rcOutputSbusSetChannel(target, pulseUs);
-                ++filterIndex;
+                    if (output->domain != OUTPUT_CANDIDATE_DOMAIN_SERVO ||
+                        target >= OUTPUT_CANDIDATE_MAX_SERVO_TARGETS ||
+                        target >= MAX_SUPPORTED_SERVOS ||
+                        filterIndex >= RC_OUTPUT_MAX_OUTPUTS) {
+                        continue;
+                    }
+                    hardwareChannel = s_candidateServoHardware[target];
+                    if (hardwareChannel == 0xFFu) {
+                        continue;
+                    }
+                    filteredUs = servoFilterApply(
+                        &s_servoFilterCoeffs, &s_servoFilterState[filterIndex],
+                        (int32_t)pulses[target], minUs, maxUs);
+                    pulseUs = rcOutputClampUs((uint16_t)filteredUs);
+
+                    rcOutputWriteChannel(hardwareChannel, pulseUs);
+                    if (plan->servoProtocol ==
+                        (uint8_t)SERVO_PROTOCOL_SBUS_PWM) {
+                        rcOutputSbusSetChannel(filterIndex, pulseUs);
+                    }
+                    ++filterIndex;
+                }
             }
         }
 #else

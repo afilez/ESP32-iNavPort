@@ -30,6 +30,7 @@ typedef struct {
     uint8_t bootMotorCount;
     uint32_t bootServoPwmRateHz;
     uint8_t bootMotorPwmProtocol;
+    uint8_t bootServoProtocol;
     uint8_t bootAdcVbatChannel;
     uint8_t bootAdcCurrentChannel;
     bool bootLedStripEnabled;

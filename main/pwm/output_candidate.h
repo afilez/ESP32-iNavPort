@@ -73,6 +73,7 @@ typedef struct {
     uint8_t servoRuleCount;
     uint32_t motorFrequencyHz;
     uint32_t servoFrequencyHz;
+    uint8_t servoProtocol;   /* servoProtocol_t */
 } outputCandidateInput_t;
 
 typedef struct {
@@ -91,11 +92,13 @@ typedef struct {
     uint8_t motorRequested;
     uint8_t motorAssigned;
     uint8_t servoRequested;       /* span = 1 + max - min */
-    uint8_t servoAssigned;        /* includes gap slots */
+    uint8_t servoAssigned;        /* logical slots satisfied (SBUS or PWM) */
     uint8_t unassignedServoCount;
     bool    motorMissing;
     bool    frequencyValid;
     int8_t  servoSourceS[OUTPUT_CANDIDATE_MAX_SERVO_TARGETS];
+    uint8_t servoProtocol;   /* servoProtocol_t */
+    uint8_t servoMinTarget;  /* first target in the servo span */
     char    error[OUTPUT_CANDIDATE_ERROR_LEN];
 } outputCandidatePlan_t;
 

@@ -13,6 +13,7 @@
 #include "pwm/output_candidate.h"
 #include "sensors/adc.h"
 #include "sensors/battery.h"
+#include "pwm/servo_protocol.h"
 
 #ifndef TARGET_FEATURE_LED_STRIP_DEFAULT
 #define TARGET_FEATURE_LED_STRIP_DEFAULT 1
@@ -292,6 +293,7 @@ static bool buildInput(outputCandidateInput_t *input, char *error,
     input->motorRequested = motorMixerRuleCount();
     input->motorFrequencyHz = TARGET_MOTOR_PWM_HZ;
     input->servoFrequencyHz = s_bootSnapshot.bootServoPwmRateHz;
+    input->servoProtocol = s_bootSnapshot.bootServoProtocol;
 
     addSerialClaims(input);
     addFeatureClaims(input);
@@ -342,6 +344,7 @@ static void captureBootSnapshot(void)
 {
     int32_t servoHz;
     int32_t protocol;
+    int32_t servoProtocol;
     uint8_t ruleCount;
     uint8_t minTarget = 0xFFu;
     uint8_t maxTarget = 0u;
@@ -412,6 +415,10 @@ static void captureBootSnapshot(void)
         (protocol > 0 && protocol <= (int32_t)UINT8_MAX)
             ? (uint8_t)protocol
             : 0u;
+
+    servoProtocol = paramIntOr("servo_protocol", SERVO_PROTOCOL_PWM);
+    s_bootSnapshot.bootServoProtocol =
+        servoProtocolFromValue(servoProtocol);
 
     if (mixerActiveMotorDirectionInverted != NULL) {
         s_bootSnapshot.bootMotorDirectionInverted =
@@ -578,6 +585,9 @@ bool outputParamRuntimeGuard(const char *name, int32_t in,
                              : OUTPUT_MODEL_SERVO_FALLBACK_HZ;
 
         affects = hz != s_bootSnapshot.bootServoPwmRateHz;
+    } else if (strcmp(name, "servo_protocol") == 0) {
+        affects = servoProtocolFromValue(in) !=
+                  s_bootSnapshot.bootServoProtocol;
     } else if (strcmp(name, "motor_direction_inverted") == 0) {
         affects = (in != 0) != s_bootSnapshot.bootMotorDirectionInverted;
     }

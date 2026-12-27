@@ -30,6 +30,7 @@
 #include "pwm/output_model.h"
 #include "pwm/output_slot.h"
 #include "pwm/pwm_output.h"
+#include "pwm/servo_protocol.h"
 #include "protocol/msp/msp_fc.h"
 #include "rc_output.h"
 #include "rc_channels.h"
@@ -1397,14 +1398,22 @@ static uartFrameFormat_t sbusFrame8e2(void)
     return frame;
 }
 
-static void bindSbusOutput(void)
+static void bindSbusOutput(uint8_t protocol)
 {
+    int32_t applied = 0;
+
+    TEST_ASSERT_TRUE(paramSet("servo_protocol", protocol, &applied));
+    TEST_ASSERT_EQUAL_INT32(protocol, applied);
+    pwmOutputDeinit();
+    mockPwmReset();
     serialInit();
     mockSerialPlatformReset();
     TEST_ASSERT_TRUE(serialOpen(2u, PORT_FUNCTION_SBUS_OUTPUT,
                                 SBUS_BAUDRATE, sbusFrame8e2(), false, true,
                                 SERIAL_COMM_SIMPLEX_TX, NULL));
     TEST_ASSERT_TRUE(sbusOutputInit());
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_TRUE(rcOutputInit());
 }
 
 static void takeSbusFrame(sbusFrame_t *parsed)
@@ -1426,14 +1435,13 @@ static void test_sbus_output_follows_servo_values_and_failsafe(void)
     controlRateProfiles[0].manual.rcExpo8 = 0;
     controlRateProfiles[0].manual.rcYawExpo8 = 0;
 
-    bindSbusOutput();
+    bindSbusOutput(SERVO_PROTOCOL_SBUS_PWM);
     makeChannels(&channels, 1000, 1600);
     channels.channel[0].data = 1800;
     channels.channel[1].data = 1200;
     channels.channel[2].data = 1600;
     armOutput(&channels, 1600);
 
-    s_nowMs += SBUS_OUTPUT_PERIOD_MS;
     sbusOutputProcess();
     takeSbusFrame(&parsed);
     TEST_ASSERT_FALSE(parsed.failsafe);
@@ -1447,7 +1455,6 @@ static void test_sbus_output_follows_servo_values_and_failsafe(void)
 
     channels.valid = false;
     processManual(&channels);
-    s_nowMs += SBUS_OUTPUT_PERIOD_MS;
     sbusOutputProcess();
     takeSbusFrame(&parsed);
     /* The RX core decides the link now; the output layer keeps the retained
@@ -1461,11 +1468,109 @@ static void test_sbus_output_follows_servo_values_and_failsafe(void)
     makeChannels(&channels, 1000, 1600);
     channels.channel[0].data = 1800;
     processManual(&channels);
-    s_nowMs += SBUS_OUTPUT_PERIOD_MS;
     sbusOutputProcess();
     takeSbusFrame(&parsed);
     TEST_ASSERT_FALSE(parsed.failsafe);
     TEST_ASSERT_EQUAL_UINT16(1800u, parsed.channels[0]);
+}
+
+static void test_pwm_protocol_does_not_update_sbus(void)
+{
+    rcChannels_t channels;
+    sbusFrame_t parsed;
+
+    serialInit();
+    mockSerialPlatformReset();
+    TEST_ASSERT_TRUE(serialOpen(2u, PORT_FUNCTION_SBUS_OUTPUT,
+                                SBUS_BAUDRATE, sbusFrame8e2(), false, true,
+                                SERIAL_COMM_SIMPLEX_TX, NULL));
+    TEST_ASSERT_TRUE(sbusOutputInit());
+    makeChannels(&channels, 1000, 1600);
+    channels.channel[0].data = 1800;
+    channels.channel[1].data = 1200;
+    processManual(&channels);
+    sbusOutputProcess();
+    takeSbusFrame(&parsed);
+    TEST_ASSERT_EQUAL_UINT16(1500u, parsed.channels[0]);
+    TEST_ASSERT_EQUAL_UINT16(1500u, parsed.channels[1]);
+}
+
+static void test_pure_sbus_has_no_hardware_output_requirement(void)
+{
+    rcChannels_t channels;
+    sbusFrame_t parsed;
+    const outputCandidatePlan_t *plan;
+
+    motorProfileReset();
+    controlRateProfiles[0].manual.rcExpo8 = 0;
+    controlRateProfiles[0].manual.rcYawExpo8 = 0;
+    bindSbusOutput(SERVO_PROTOCOL_SBUS);
+    plan = outputModelPlan();
+    TEST_ASSERT_NOT_NULL(plan);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan->activeCount);
+    TEST_ASSERT_EQUAL_UINT8(4u, plan->servoRequested);
+    TEST_ASSERT_EQUAL_UINT8(4u, plan->servoAssigned);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan->unassignedServoCount);
+    TEST_ASSERT_FALSE(mockPwmConfiguredLedc(0));
+    TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(0));
+
+    makeChannels(&channels, 1000, 1600);
+    channels.channel[0].data = 1800;
+    armOutput(&channels, 1600);
+    sbusOutputProcess();
+    takeSbusFrame(&parsed);
+    TEST_ASSERT_EQUAL_UINT16(1800u, parsed.channels[0]);
+}
+
+static void test_pure_sbus_sixteen_channels_without_servo_pwm(void)
+{
+    rcChannels_t channels;
+    sbusFrame_t parsed;
+    const outputCandidatePlan_t *plan;
+
+    controlRateProfiles[0].manual.rcExpo8 = 0;
+    controlRateProfiles[0].manual.rcYawExpo8 = 0;
+    for (uint8_t target = 4u; target < MAX_SUPPORTED_SERVOS; ++target) {
+        servoMixer_t rule = {
+            target, INPUT_STABILIZED_ROLL, 100, 0, -1
+        };
+
+        TEST_ASSERT_TRUE(servoMixerSet(target, &rule));
+    }
+    loadCustomServoMixer();
+
+    bindSbusOutput(SERVO_PROTOCOL_SBUS);
+    plan = outputModelPlan();
+    TEST_ASSERT_NOT_NULL(plan);
+    TEST_ASSERT_EQUAL_UINT8(SERVO_PROTOCOL_SBUS, plan->servoProtocol);
+    TEST_ASSERT_EQUAL_UINT8(16u, plan->servoRequested);
+    TEST_ASSERT_EQUAL_UINT8(16u, plan->servoAssigned);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan->unassignedServoCount);
+    TEST_ASSERT_EQUAL_UINT8(1u, plan->activeCount);
+    TEST_ASSERT_TRUE(mockPwmConfiguredLedc(0));
+    for (uint8_t channel = 1; channel < 6u; ++channel) {
+        TEST_ASSERT_FALSE(mockPwmConfiguredLedc(channel));
+    }
+    for (uint8_t index = 0; index < 3u; ++index) {
+        TEST_ASSERT_FALSE(mockPwmConfiguredMcpwm(index));
+    }
+
+    makeChannels(&channels, 1000, 1600);
+    channels.channel[0].data = 1800;
+    channels.channel[1].data = 1200;
+    channels.channel[2].data = 1600;
+    armOutput(&channels, 1600);
+    sbusOutputProcess();
+    takeSbusFrame(&parsed);
+
+    TEST_ASSERT_FALSE(parsed.failsafe);
+    TEST_ASSERT_EQUAL_UINT16(1800u, parsed.channels[0]);
+    TEST_ASSERT_EQUAL_UINT16(1200u, parsed.channels[1]);
+    TEST_ASSERT_EQUAL_UINT16(1600u, parsed.channels[2]);
+    TEST_ASSERT_EQUAL_UINT16(1400u, parsed.channels[3]);
+    for (uint8_t channel = 4u; channel < 16u; ++channel) {
+        TEST_ASSERT_EQUAL_UINT16(1800u, parsed.channels[channel]);
+    }
 }
 
 void test_navigation_block_prevents_arm_and_releases_while_held(void)
@@ -2056,6 +2161,9 @@ int main(void)
     RUN_TEST(test_pwm_output_refuses_non_standard_motor_protocol);
     RUN_TEST(test_claimed_candidates_skip_and_later_slots_remain_active);
     RUN_TEST(test_sbus_output_follows_servo_values_and_failsafe);
+    RUN_TEST(test_pwm_protocol_does_not_update_sbus);
+    RUN_TEST(test_pure_sbus_has_no_hardware_output_requirement);
+    RUN_TEST(test_pure_sbus_sixteen_channels_without_servo_pwm);
     RUN_TEST(test_navigation_block_prevents_arm_and_releases_while_held);
     RUN_TEST(test_arming_flags_navigation_bit_is_independent);
     RUN_TEST(test_arming_flags_throttle_bit_is_inav_bit_19);

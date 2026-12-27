@@ -15,6 +15,7 @@
 #include "config/port_config.h"
 #include "pwm/output_candidate.h"
 #include "pwm/output_model.h"
+#include "pwm/servo_protocol.h"
 #include "pwm/output_slot.h"
 #include "target_config.h"
 
@@ -157,6 +158,7 @@ static void test_boot_snapshot_deterministic_on_both_targets(void)
     firstPlan = *outputModelPlan();
     firstSnapshot = *outputModelBootSnapshot();
     TEST_ASSERT_EQUAL_UINT32(50u, firstSnapshot.bootServoPwmRateHz);
+    TEST_ASSERT_EQUAL_UINT8(0u, firstSnapshot.bootServoProtocol);
     TEST_ASSERT_EQUAL_UINT8(0u, firstSnapshot.bootMotorPwmProtocol);
     TEST_ASSERT_EQUAL_UINT8(0u, firstSnapshot.bootMotorCount);
     TEST_ASSERT_EQUAL_UINT8(0u, firstSnapshot.bootServoSpan);

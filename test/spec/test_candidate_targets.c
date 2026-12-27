@@ -31,6 +31,7 @@
 #include "mock_ws2812.h"
 #include "pwm/output_candidate.h"
 #include "pwm/output_model.h"
+#include "pwm/servo_protocol.h"
 #include "pwm/pwm_output.h"
 #include "rc/failsafe.h"
 #include "rc/rc_channels.h"
@@ -751,6 +752,7 @@ static void test_gy87_param_guard_frozen_dual_view_and_storage_bypass(void)
         { "current_adc_channel", 0, 2 },
         { "motor_pwm_protocol", 0, 2 },
         { "servo_pwm_rate", 50, 330 },
+        { "servo_protocol", 0, 1 },
         { "motor_direction_inverted", 0, 1 },
     };
     outputBootSnapshot_t baseline;
@@ -763,6 +765,7 @@ static void test_gy87_param_guard_frozen_dual_view_and_storage_bypass(void)
     TEST_ASSERT_TRUE(paramSet("current_adc_channel", 0, NULL));
     TEST_ASSERT_TRUE(paramSet("motor_pwm_protocol", 0, NULL));
     TEST_ASSERT_TRUE(paramSet("servo_pwm_rate", 50, NULL));
+    TEST_ASSERT_TRUE(paramSet("servo_protocol", 0, NULL));
     TEST_ASSERT_TRUE(paramSet("motor_direction_inverted", 0, NULL));
     freeAllRuntimeClaims();
     ledConfigInit();
@@ -832,6 +835,8 @@ static void test_gy87_param_guard_frozen_dual_view_and_storage_bypass(void)
     TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootAdcCurrentChannel);
     TEST_ASSERT_EQUAL_UINT8(2u, outputModelBootSnapshot()->bootMotorPwmProtocol);
     TEST_ASSERT_EQUAL_UINT32(330u, outputModelBootSnapshot()->bootServoPwmRateHz);
+    TEST_ASSERT_EQUAL_UINT8(SERVO_PROTOCOL_SBUS,
+                            outputModelBootSnapshot()->bootServoProtocol);
     TEST_ASSERT_TRUE(outputModelBootSnapshot()->bootMotorDirectionInverted);
     TEST_ASSERT_TRUE(outputModelCandidatePinClaimedBy(
         TARGET_LED_STRIP_GPIO, OUTPUT_CANDIDATE_CLAIM_LED_STRIP));

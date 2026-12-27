@@ -12,6 +12,7 @@
 #include "fc/legacy_config.h"
 #include "fc/rc_modes.h"
 #include "pwm/output_model.h"
+#include "pwm/servo_protocol.h"
 #include "rc/rc_channels.h"
 #include "rc/rc_output.h"
 #include "sensors/battery.h"
@@ -111,6 +112,25 @@ static void test_rc_output_process_uses_the_cache(void)
     TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
 }
 
+static void test_rc_output_sbus_protocol_uses_the_cache(void)
+{
+    rcChannels_t rc;
+
+    memset(&rc, 0, sizeof(rc));
+    rc.count = RC_CHANNEL_COUNT;
+    rc.valid = true;
+    for (uint8_t i = 0; i < RC_CHANNEL_COUNT; i++) {
+        rc.channel[i].data = i == RC_CHANNEL_THROTTLE ? 1000U : 1500U;
+    }
+
+    TEST_ASSERT_TRUE(paramSet("servo_protocol", SERVO_PROTOCOL_SBUS, NULL));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_TRUE(rcOutputInit());
+    paramFindIndexReset();
+    rcOutputProcess(&rc, NULL, OUTPUT_MODE_MANUAL, 10000U);
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+}
+
 static void test_rc_output_reversible_motors_use_the_cache(void)
 {
     rcChannels_t rc;
@@ -139,6 +159,7 @@ int main(void)
     RUN_TEST(test_legacy_throttle_idle_uses_the_cache);
     RUN_TEST(test_battery_update_uses_the_cache);
     RUN_TEST(test_rc_output_process_uses_the_cache);
+    RUN_TEST(test_rc_output_sbus_protocol_uses_the_cache);
     RUN_TEST(test_rc_output_reversible_motors_use_the_cache);
     return UNITY_END();
 }

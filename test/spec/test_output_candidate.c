@@ -3,12 +3,14 @@
  *
  * These tests exercise only main/pwm/output_candidate.c: no ESP-IDF, no HAL
  * calls and no TARGET macros.  The S1..S14 fixture mirrors the FC_C6_NOGYRO
- * candidate table (GPIO20..GPIO3, no GPIO16/17) with fixed VTimer identity,
- * allowed usage bits and injected boot claims.
+ * candidate table (GPIO20..GPIO3, no GPIO16/17), including the grouped
+ * virtual timer compatibility mapping, allowed usage bits and injected boot
+ * claims.
  */
 #include "unity.h"
 
 #include "pwm/output_candidate.h"
+#include "pwm/servo_protocol.h"
 
 #include <string.h>
 
@@ -97,6 +99,8 @@ static void assertZeroPlan(const outputCandidatePlan_t *plan)
     TEST_ASSERT_EQUAL_UINT8(0u, plan->servoRequested);
     TEST_ASSERT_EQUAL_UINT8(0u, plan->servoAssigned);
     TEST_ASSERT_EQUAL_UINT8(0u, plan->unassignedServoCount);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan->servoProtocol);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan->servoMinTarget);
     TEST_ASSERT_FALSE(plan->motorMissing);
     TEST_ASSERT_FALSE(plan->frequencyValid);
     for (uint8_t i = 0; i < OUTPUT_CANDIDATE_MAX_ACTIVE; ++i) {
@@ -886,6 +890,83 @@ static void test_repeated_solve_is_deterministic(void)
     TEST_ASSERT_EQUAL_MEMORY(&first, &second, sizeof(first));
 }
 
+static void test_pure_sbus_requires_no_servo_timer_slots(void)
+{
+    outputCandidateInput_t input = makeInput();
+    outputCandidatePlan_t plan;
+
+    input.motorRequested = 1u;
+    setSequentialServoRules(&input, 0u, 16u);
+    for (uint8_t i = 1u; i < TEST_CANDIDATE_COUNT; ++i) {
+        input.claims[i] = OUTPUT_CANDIDATE_CLAIM_ADC;
+    }
+    input.servoProtocol = SERVO_PROTOCOL_SBUS;
+
+    TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
+    TEST_ASSERT_EQUAL_UINT8(1u, plan.activeCount);
+    TEST_ASSERT_EQUAL_UINT8(1u, plan.motorAssigned);
+    TEST_ASSERT_EQUAL_UINT8(16u, plan.servoRequested);
+    TEST_ASSERT_EQUAL_UINT8(16u, plan.servoAssigned);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan.unassignedServoCount);
+    TEST_ASSERT_EQUAL_UINT8(SERVO_PROTOCOL_SBUS, plan.servoProtocol);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan.servoMinTarget);
+    TEST_ASSERT_FALSE(plan.motorMissing);
+    TEST_ASSERT_TRUE(plan.frequencyValid);
+    TEST_ASSERT_EQUAL_STRING("", plan.error);
+    TEST_ASSERT_EQUAL_UINT8(OUTPUT_CANDIDATE_DOMAIN_MOTOR,
+                            plan.outputs[0].domain);
+    for (uint8_t i = 0u; i < OUTPUT_CANDIDATE_MAX_SERVO_TARGETS; ++i) {
+        TEST_ASSERT_EQUAL_INT8(OUTPUT_CANDIDATE_SOURCE_NONE,
+                               plan.servoSourceS[i]);
+    }
+}
+
+static void test_pure_sbus_without_mixer_demand_is_valid(void)
+{
+    outputCandidateInput_t input = makeInput();
+    outputCandidatePlan_t plan;
+
+    input.servoProtocol = SERVO_PROTOCOL_SBUS;
+    TEST_ASSERT_TRUE(outputCandidateResolve(&input, &plan));
+    TEST_ASSERT_EQUAL_UINT8(0u, plan.activeCount);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan.servoRequested);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan.servoAssigned);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan.unassignedServoCount);
+    TEST_ASSERT_EQUAL_UINT8(SERVO_PROTOCOL_SBUS, plan.servoProtocol);
+    TEST_ASSERT_TRUE(plan.frequencyValid);
+    TEST_ASSERT_EQUAL_STRING("", plan.error);
+}
+
+static void test_sbus_pwm_still_needs_servo_pwm_slots(void)
+{
+    outputCandidateInput_t input = makeInput();
+    outputCandidatePlan_t plan;
+
+    input.motorRequested = 1u;
+    setSequentialServoRules(&input, 0u, 16u);
+    input.servoProtocol = SERVO_PROTOCOL_SBUS_PWM;
+
+    TEST_ASSERT_FALSE(outputCandidateResolve(&input, &plan));
+    TEST_ASSERT_EQUAL_UINT8(12u, plan.activeCount);
+    TEST_ASSERT_EQUAL_UINT8(16u, plan.servoRequested);
+    TEST_ASSERT_EQUAL_UINT8(11u, plan.servoAssigned);
+    TEST_ASSERT_EQUAL_UINT8(5u, plan.unassignedServoCount);
+    TEST_ASSERT_EQUAL_UINT8(SERVO_PROTOCOL_SBUS_PWM, plan.servoProtocol);
+    TEST_ASSERT_EQUAL_UINT8(0u, plan.servoMinTarget);
+    TEST_ASSERT_NOT_NULL(strstr(plan.error, "servo"));
+}
+
+static void test_invalid_servo_protocol_is_rejected(void)
+{
+    outputCandidateInput_t input = makeInput();
+    outputCandidatePlan_t plan;
+
+    input.servoProtocol = 3u;
+    TEST_ASSERT_FALSE(outputCandidateResolve(&input, &plan));
+    assertZeroPlan(&plan);
+    TEST_ASSERT_EQUAL_STRING("servo protocol out of range", plan.error);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -913,5 +994,9 @@ int main(void)
     RUN_TEST(test_frequency_rejects_zero_and_illegal_frequency);
     RUN_TEST(test_frequency_rejects_active_count_over_twelve);
     RUN_TEST(test_repeated_solve_is_deterministic);
+    RUN_TEST(test_pure_sbus_requires_no_servo_timer_slots);
+    RUN_TEST(test_pure_sbus_without_mixer_demand_is_valid);
+    RUN_TEST(test_sbus_pwm_still_needs_servo_pwm_slots);
+    RUN_TEST(test_invalid_servo_protocol_is_rejected);
     return UNITY_END();
 }

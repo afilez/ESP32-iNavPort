@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "pwm/servo_protocol.h"
+
 #define OUTPUT_CANDIDATE_LEDC_CHANNELS    6u
 #define OUTPUT_CANDIDATE_LEDC_TIMERS      4u
 #define OUTPUT_CANDIDATE_MCPWM_OPERATORS  3u
@@ -163,6 +165,7 @@ bool outputCandidateResolve(const outputCandidateInput_t *input,
     uint8_t span = 0u;
     uint16_t servoMask = 0u;
     bool servoPhase;
+    bool sbusOnly;
 
     if (plan == NULL) {
         return false;
@@ -170,6 +173,11 @@ bool outputCandidateResolve(const outputCandidateInput_t *input,
     initializePlan(plan);
     if (input == NULL || input->table == NULL) {
         writeError(plan->error, sizeof(plan->error), "invalid input");
+        return false;
+    }
+    if (!servoProtocolIsValid((int32_t)input->servoProtocol)) {
+        writeError(plan->error, sizeof(plan->error),
+                   "servo protocol out of range");
         return false;
     }
     if (input->table->descriptors == NULL ||
@@ -209,6 +217,9 @@ bool outputCandidateResolve(const outputCandidateInput_t *input,
         span = (uint8_t)(1u + (uint8_t)(maxTarget - minTarget));
     }
     plan->servoRequested = span;
+    plan->servoProtocol = input->servoProtocol;
+    plan->servoMinTarget = span != 0u ? minTarget : 0u;
+    sbusOnly = input->servoProtocol == (uint8_t)SERVO_PROTOCOL_SBUS;
     servoPhase = input->motorRequested == 0u;
 
     for (uint8_t sourceS = 0u;
@@ -233,7 +244,12 @@ bool outputCandidateResolve(const outputCandidateInput_t *input,
             plan->motorAssigned++;
             if (plan->motorAssigned >= input->motorRequested) {
                 servoPhase = true;
+                if (sbusOnly) {
+                    break;
+                }
             }
+        } else if (sbusOnly) {
+            break;
         } else {
             uint8_t target;
             bool hasRule;
@@ -257,8 +273,17 @@ bool outputCandidateResolve(const outputCandidateInput_t *input,
         }
     }
     plan->motorMissing = plan->motorAssigned < plan->motorRequested;
-    plan->unassignedServoCount =
-        (uint8_t)(plan->servoRequested - plan->servoAssigned);
+    if (sbusOnly) {
+        /*
+         * Pure SBUS has no hardware timer allocation: the complete servo span
+         * is satisfied by the serial SBUS transmitter, not by PWM candidates.
+         */
+        plan->servoAssigned = span;
+        plan->unassignedServoCount = 0u;
+    } else {
+        plan->unassignedServoCount =
+            (uint8_t)(plan->servoRequested - plan->servoAssigned);
+    }
 
     plan->frequencyValid = outputCandidateValidateFrequency(
         plan->outputs, plan->activeCount, plan->error, sizeof(plan->error));

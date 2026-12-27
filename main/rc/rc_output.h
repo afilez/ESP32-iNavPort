@@ -28,6 +28,12 @@
 
 bool rcOutputInit(void);
 
+/* Bind the cached servo_protocol value before boot-only SBUS setup. */
+void rcOutputBindServoProtocol(void);
+
+/* True when the active servo protocol drives the SBUS transmitter. */
+bool rcOutputUsesSbus(void);
+
 /*
  * dtUs is the measured loop period; it drives the servo mixer speed limiter.
  */
