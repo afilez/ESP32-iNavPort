@@ -890,7 +890,7 @@ emits no success output. Error `E` is exactly
 | `version` | none; args ignored | exact two lines in §5.2 | none | build macros | implemented now | P2a | `cli.c:4888`, `3922-3937` |
 | `wp` | none | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4891` |
 | `osd_layout` | `[<layout> [<item> [<col> <row> [<visible>]]]]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4895` |
-| `timer_output_mode` | `[<timer> [<AUTO\|MOTORS\|SERVOS>]]` | — | `E` | none in V1 | stub: iNav-style error | P2a | `cli.c:4900` |
+| `timer_output_mode` | `[<timer> [<AUTO\|MOTORS\|SERVOS\|LED>]]` | prints `timer_output_mode %u %s` lines from PG 1032 config view; 2 tokens set config view and echo | PG 1032 `timerOverrides` (storage block 60) via `outputModelVirtualTimerCount()` and `outputTimerModeSetConfig()` | `output_config_guard` on armed write; parse error for bad timer/mode | implemented; armed -> `### ERROR: unavailable`, invalid -> `### ERROR: Parse error`; boot snapshot changes only after reboot | P2a | `cli.c:4900`, `main/cli/console.c` |
 
 ### Absent in iNav 8.0.0 — do not register
 
@@ -977,7 +977,7 @@ commands carry their own strings.
 | `version` | `" - show version"` |
 | `wp` | `" - waypoint list"` |
 | `osd_layout` | `" - get or set the layout of OSD items\r\n\t[<layout> [<item> [<col> <row> [<visible>]]]]"` |
-| `timer_output_mode` | `" - get or set the outputmode for a given timer.\r\n\t[<timer> [<AUTO\|MOTORS\|SERVOS>]]"` |
+| `timer_output_mode` | `" - get or set the outputmode for a given timer.\r\n\t[<timer> [<AUTO\|MOTORS\|SERVOS\|LED>]]"` |
 
 ## `serial` runtime rows (r72)
 

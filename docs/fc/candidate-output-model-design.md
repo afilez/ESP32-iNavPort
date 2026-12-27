@@ -1,6 +1,6 @@
-# 候选输出模型与双视图契约（Rev 3）
+# 候选输出模型与双视图契约（Rev 4）
 
-Status: Rev 3 设计契约（2026-12-26；由 `.sisyphus/plans/candidate-output-inav-alignment.md` 批准；Task 2–5 已实现并完成 host ctest 与三 TARGET 构建验证，见 §9 与 `.sisyphus/evidence/candidate-output-inav-alignment/final/`）
+Status: Rev 4（2026-12-27；在 Rev 3 基础上纳入虚拟 timer 冲突类分组、iNav `timer_output_mode` 持久化/分配语义与逐行 `resource output`）。Rev 3 的 Task 2–5 实现与证据见 §9；Rev 4 增量以 host ctest 与三 TARGET 构建验证，板级/HIL 仍待验证，见 §10。
 Supersedes: `.sisyphus/plans/candidate-output-all-targets.md` 中关于“动态 claims 跳过候选”“可选 servo 未分配不阻止解锁”“运行时 `rcOutputReconfigurePwm()` 重映射”的语义；以及本文早期方案（Rev 1/2）中“位置式不跳过”“唯一 targetChannel 去重”“运行时刷新输出模型”的语义。
 
 基准与权威：
@@ -36,13 +36,14 @@ Supersedes: `.sisyphus/plans/candidate-output-all-targets.md` 中关于“动态
 1. **同一次上电内，不接受运行时重新映射分配或重新初始化输出。** 运行期间任何 feature/serial/LED/ADC/mixer/PWM-rate 等变更不得改变已有 S 槽→GPIO、逻辑输出→S 槽或 PWM 初始化；映射相关变化只能在重启后生效。armed 时映射相关写入直接拒绝。
 2. **配置变更 + 重启后允许映射变化。** 分配冲突或配置变化导致映射改变时，用户会在 Configurator 映射表核对物理 S-n 对应功能/GPIO，并据此调整接线。映射表必须与启动解析结果一致、可预测。
 3. **不引入“锁存”状态。** 同配置同 TARGET 每次上电得到完全相同映射；映射是静态 TARGET 表 + 启动配置快照的确定性纯函数。当前周期 active snapshot 不是持久化 latch，不存储映射字段。
-4. **S-n 是 TARGET 输出槽，不是逻辑混控索引。** `S1..SN` 对应 TARGET 候选表输出槽（本项目 `S-n ↔ VTimer-n` 一对一）；`Motor N`/`Servo N` 是混控逻辑输出功能标签。
+4. **S-n 是 TARGET 输出槽，不是逻辑混控索引。** `S1..SN` 对应 TARGET 候选表输出槽；`virtualTimer` 是按输出资源冲突类合并的虚拟 timer 组（多个 S 槽可共享一个组，见 §3.1）；`Motor N`/`Servo N` 是混控逻辑输出功能标签。
 5. **`servoMixer.targetChannel` 是逻辑 servo 目标索引**，不是混控条目索引；多条 rule 可共用同一目标并累加；servo span 内无 rule 的 gap 也占输出位置，不压缩；gap 无规则累加，脉宽按 iNav/现有实现的 servo middle（`middle + 0`；iNav `servos.c:452`、项目 `mixer.c:336`），不是 constrain-min/端点。
-6. **VTimer 用途模型**：每个 S 槽一个虚拟 timer，允许用途为 MOTOR/SERVO/LED；用途锁定只约束该 S 槽自身，不扩散到其它 S。ESP32 不复刻 STM32 同 timer CH/AF 限制；真实 LEDC/MCPWM 通道/频率分组仍由 HAL/frequency validator 校验。
-7. **iNav 用途分类**：`MOTOR|SERVO` 等价 `TIM_USE_OUTPUT_AUTO` 能力；LED 仅 LED 候选 pin；未来 SoftSerial/SoftSPI 等消费者如实现，占用其 S 槽并使其在占用期间不可作 motor/servo 输出。
-8. **解锁禁止**：`ARMING_DISABLED_PWM_OUTPUT_ERROR` 在 motor 或必需 servo（含 gap）无法分配/初始化时置位，含 `unassignedServoCount > 0`、频率/HAL init 失败；纯 LED/SoftSerial 独立失败不置位，除非导致 motor/servo 可用槽不足。
-9. **不复刻旧错误**：不按唯一 target 去重压缩；不把可选 servo 未分配当作可解锁；不在运行时 `nextFreeSourceS()`/重解析/重初始化；不删启动期 claims。
-10. **不新增存储面/协议面**：`STORAGE_VERSION=36`、参数表/PG block/字段顺序不变；不新增持久化映射/candidate 字段、MSP 字段/命令、CLI `resource candidates`。`resource` 仍只显示启动 active 已分配功能。
+6. **VTimer 用途模型**：每个虚拟 timer 组一个用途 override（`AUTO`/`MOTORS`/`SERVOS`/`LED`，iNav `outputMode_e`），默认 `AUTO`。`AUTO` 保留 TARGET 描述符的 `allowedUsage`；`MOTORS` 仅保留 motor 用途；`SERVOS` 仅保留 servo 用途；`LED` 排除组内 motor/servo 分配。组用途作用于组内全部 S 槽；ESP32 不复刻 STM32 同 timer CH/AF 限制，真实 LEDC/MCPWM 通道/频率分组仍由 HAL/frequency validator 校验。
+7. **Timer 用途持久化与生效时机**：PG 1032 持久化为 storage block 60（7 × u8）；CLI/MSP 写入在 armed 时拒绝，disarmed 时只修改 config view，保存并重启后由启动快照生效。可把某个 timer 组设为 `LED` 以将 WS2812 数据脚移到该组最低 S 索引的 GPIO（外接 LED）；被设为 `MOTORS`/`SERVOS` 的组不再保留原 LED 用途。若目标 LED 引脚所在 timer 组不再允许 LED 且无显式 LED 组，则等效 LED 引脚为 `-1`，不 claim、不初始化 LED。
+8. **iNav 用途分类**：`MOTOR|SERVO` 等价 `TIM_USE_OUTPUT_AUTO` 能力；LED 仅 LED 候选 pin 或显式 `LED` timer 组最低 S 槽；未来 SoftSerial/SoftSPI 等消费者如实现，占用其 S 槽并使其在占用期间不可作 motor/servo 输出。
+9. **解锁禁止**：`ARMING_DISABLED_PWM_OUTPUT_ERROR` 在 motor 或必需 servo（含 gap）无法分配/初始化时置位，含 `unassignedServoCount > 0`、频率/HAL init 失败；纯 LED/SoftSerial 独立失败不置位，除非导致 motor/servo 可用槽不足。
+10. **不复刻旧错误**：不按唯一 target 去重压缩；不把可选 servo 未分配当作可解锁；不在运行时 `nextFreeSourceS()`/重解析/重初始化；不删启动期 claims。
+11. **存储与协议面**：`STORAGE_VERSION=38`、参数表 386 行/顺序不变；PG registry 63 groups、20 PG blocks（含 PG 1032 `timer_overrides`，storage block 60）；不新增持久化 mapping/candidate 字段、CLI `resource candidates`。`resource` 仍只显示启动 active 已分配功能，`resource output` 为逐行格式。
 
 ### 1.3 iNav 基准事实（`REFERENCE_BEHAVIOR`）
 
@@ -240,24 +241,24 @@ typedef bool (*paramRuntimeGuard_t)(const char *name, int32_t in, const char **r
 `outputCandidateDescriptor_t` 新增：
 
 ```c
-uint8_t  virtualTimer;  // 0-based == sourceS，S-n ↔ VTimer-n 1:1
+uint8_t  virtualTimer;  // 0-based 冲突类组号；组内多个 S 槽共享用途 override
 uint16_t allowedUsage;  // OUTPUT_CANDIDATE_USE_MOTOR=1<<0, USE_SERVO=1<<1, USE_LED=1<<2
 ```
 
 - `OUTPUT_CANDIDATE_USE_MOTOR = 1u << 0`、`OUTPUT_CANDIDATE_USE_SERVO = 1u << 1`、`OUTPUT_CANDIDATE_USE_LED = 1u << 2`；
-- 候选顺序/数量沿用 TARGET 静态表，不新增/猜测引脚；`S-n ↔ VTimer-n` 固定 1:1，`virtualTimer == sourceS == table index`；
+- 候选顺序/数量沿用 TARGET 静态表，不新增/猜测引脚；`virtualTimer` 按用户确定的冲突类方案 1 分组（不是 STM32 硬件 timer 身份，也不是 1:1 sourceS）；
 - TARGET 表（`TARGET_FACT` + `PROPOSAL`）：
-  - `FC_C6_GY87`：12 条目，pin 顺序 `20,19,18,14,9,0,1,8,5,4,6,7`；全部 `MOTOR|SERVO`；index 7（S8 GPIO8）额外 `LED`；状态 LED GPIO15 与 I2C GPIO2/3 静态排除；UART0 GPIO16/17 不在表；
-  - `FC_C6_NOGYRO`：14 条目，pin 顺序 `20,19,18,14,9,0,1,8,5,4,6,7,2,3`；全部 `MOTOR|SERVO`；index 7（S8 GPIO8）额外 `LED`；GPIO15 静态排除；GPIO2/3 为普通 PWM（`MOTOR|SERVO`）；UART0 不在表；
-  - `FC_S3_GY87`：7 条目，pin 顺序 `9,10,11,12,13,8,7`；全部 `MOTOR|SERVO`；无 LED 候选（GPIO48 不在表）；I2C GPIO3/4 静态排除；无状态 LED；
-- ESP32 不复刻 STM32 timer/CH/AF 限制；真实 LEDC/MCPWM 频率分组校验在 §3.6。
+  - `FC_C6_GY87`：12 条目，pin 顺序 `20,19,18,14,9,0,1,8,4,5,6,7`；virtualTimer 序列 `0,1,1,1,1,2,2,3,4,4,5,5`；组 `T0={S1}`, `T1={S2..S5}`, `T2={S6,S7}`(ADC), `T3={S8}`(LED), `T4={S9,S10}`(LP UART RX/TX), `T5={S11,S12}`(UART1 TX/RX)；全部 `MOTOR|SERVO`，index 7（S8 GPIO8）额外 `LED`；状态 LED GPIO15 与 I2C GPIO2/3 静态排除；UART0 GPIO16/17 不在表；
+  - `FC_C6_NOGYRO`：14 条目，pin 顺序 `20,19,18,14,9,0,1,8,4,5,6,7,2,3`；virtualTimer 序列 `0,1,1,1,1,2,2,3,4,4,5,5,6,6`；组 `T0={S1}`, `T1={S2..S5}`, `T2={S6,S7}`(ADC), `T3={S8}`(LED), `T4={S9,S10}`(LP UART RX/TX), `T5={S11,S12}`(UART1 TX/RX), `T6={S13,S14}`；全部 `MOTOR|SERVO`，index 7 额外 `LED`；GPIO15 静态排除；GPIO2/3 为普通 PWM；UART0 不在表；
+  - `FC_S3_GY87`：7 条目，pin 顺序 `9,10,11,12,13,8,7`；virtualTimer 序列 `0,1,1,1,1,2,2`；组 `T0={S1}`, `T1={S2..S5}`, `T2={S6,S7}`；全部 `MOTOR|SERVO`；无 candidate LED（GPIO48 不在表）；I2C GPIO3/4 静态排除；无状态 LED；
+- 虚拟 timer 数量按 TARGET 由候选表最大组号+1 得出：NOGYRO 7、GY87 6、S3 3；ESP32 不复刻 STM32 timer/CH/AF 限制；真实 LEDC/MCPWM 频率分组校验在 §3.6。
 
 ### 3.2 从持久化 config view 计算启动 claims
 
 启动时根据持久化配置计算 `claims[OUTPUT_CANDIDATE_CAPACITY]`（保留在 resolver input 中）：
 
 - UART：按每个 active port 的 function/provider/mode 计算 TX/RX claims（现有 helpers：`portFunctionFromMask`、`portConfigMaskProvider`、`portConfigCommMode`；duplex 占 TX+RX，half-duplex 占 TX+RX，simplex RX 只 RX，simplex TX 只 TX；目标引脚必须在候选表内）；
-- LED strip：`feature_led_strip` 启用且 `TARGET_LED_STRIP_GPIO` 在候选表内时 claim 该 candidate pin；
+- LED strip：启动快照保存 `bootTimerModes[7]`（PG 1032 / storage block 60）。若存在 `LED` 用途的 timer 组，取该组最低 sourceS 的 pin 作为显式 LED 引脚；否则保留配置的 LED 引脚（默认 `TARGET_LED_STRIP_GPIO`；非候选外部引脚不被 timer override 覆盖），但若该 pin 是候选且其 timer 组不允许 LED（被 `MOTORS`/`SERVOS` 覆盖）则等效 LED 引脚为 `-1`。`feature_led_strip` 启用且等效 LED pin 在候选表内时才 claim 该 candidate pin；非候选 pin 不进入候选 claim；
 - ADC：`vbat_adc_channel`/`current_adc_channel` 每个非 0 通道在相应 pin 定义时 claim 该 candidate pin；ADC 通道 out of range 或无 pin 时保留启动 adapter 错误（现有 `"ADC channel out of range"`/`"ADC channel has no pin"`）；
 - 状态 LED/I2C 是静态排除，不产生额外 claims；
 - Claims 只在启动期从持久化 config view 计算一次；snapshot 不可变；无 runtime refresh；`nextFreeSourceS()` 的运行时路径删除；claims filter 只在启动解析。
@@ -335,71 +336,72 @@ Resolver `outputCandidateResolve(input, plan)` 是纯函数（不读 TARGET/stor
 
 - 将 `MSP_FC_OUTPUT_MAPPING_COUNT` 的 candidate 分支改为 `TARGET_OUTPUT_CANDIDATE_COUNT`（`FC_C6_GY87=12`、`FC_C6_NOGYRO=14`、`FC_S3_GY87=7`）；legacy 分支保留 `TARGET_PWM_CHANNELS`；
 - `outputMappingCount()` 移除 activeCount clamp，candidate target 始终返回 `TARGET_OUTPUT_CANDIDATE_COUNT`（N）；
-- `MSP_PORT_OUTBUF_SIZE = 1024`，验证 `1024 > 14 * 6 = 84`；`0x210D` 最大响应 84 bytes，`0x200D` 28 bytes，`0x200A` 14 bytes。
+- `MSP_PORT_OUTBUF_SIZE = 1024`，验证 `1024 > 28 * 6 = 168`；`0x210D` 最大响应 28 × 6 = 168 bytes（14 物理槽 + 最多 14 条兼容 padding），`0x200D` 28 bytes，`0x200A` 14 bytes。
 
 ### 4.2 Entry 字段、flags、pinLabel
 
-每个 payload 的 entry 数 `N = TARGET_OUTPUT_CANDIDATE_COUNT`。
+每个 payload 的前 `N = TARGET_OUTPUT_CANDIDATE_COUNT` 个 entry 与物理 S 槽 `sourceS=0..N-1` 一一对应，按 TARGET 顺序包含空洞。
 
-- `timerId = sourceS`（0-based fixed candidate index，即 S1=0）；不得泄漏 `hardwareChannel`/`activeCount`；
-- `pinLabel = (candidate.pin == TARGET_LED_STRIP_GPIO) ? 1 : 0`；`FC_C6_GY87`/`FC_C6_NOGYRO` 的 S8 GPIO8 -> 1；`FC_S3_GY87` 无 candidate GPIO48 -> 全 0；
+- `timerId = descriptor.virtualTimer`（0-based 虚拟 timer 组号；同组 S 槽共享 timerId）；不得泄漏 `hardwareChannel`/`activeCount`；
+- `pinLabel = (candidate.pin == 当前有效 LED 引脚) ? 1 : 0`；默认 `FC_C6_GY87`/`FC_C6_NOGYRO` 的 S8 GPIO8 -> 1，`FC_S3_GY87` 无 candidate GPIO48 -> 全 0；当用户把某 timer 组设为 `LED` 时，该组最低 sourceS 的 pin 成为 label 1，原目标 LED 引脚 label 变 0；当目标 LED timer 被 `MOTORS`/`SERVOS` 覆盖且无显式 LED 组时无 label 1；
 - Usage flag constants（iNav）：`MOTOR = 0x04`、`SERVO = 0x08`、`LED = 1 << 24 = 0x01000000`、`AUTO = 0x0C`；
-- 分类：
+- 分类（逐物理槽，不再重排）：
   1. active assigned motor：`0x00000004`；
   2. active assigned servo（rule-backed 或 gap）：`0x00000008`；
-  3. enabled LED strip claimed candidate（GY87/NOGYRO S8）：`0x01000000`（label 仍按 pin）；
-  4. remaining available unassigned candidate（claims FREE、allowedUsage 可作 motor/servo、未 selected active）：`0x0000000C`；
-  5. other occupied/unusable unassigned candidate（UART/ADC claim 或 allowedUsage 不含 motor/servo）：`0x00000000`；
-  6. required missing output 没有 S entry；由 plan/arming error 报告；
+  3. LED strip claimed candidate 或显式 `LED` timer 组首物理槽：`0x01000000`（label 仍按 pin）；
+  4. remaining available unassigned candidate（claims FREE、有效 allowedUsage 含 motor/servo）：按有效用途置位 `0x04`/`0x08`/`0x0C`；
+  5. other occupied/unusable candidate（UART/ADC claim、非首 LED 组槽、有效 allowedUsage 为 0）：`0x00000000`（保留物理槽空洞）；
+  6. required missing output 没有 active entry；由 plan/arming error 报告；
 - Gap slot 属于 active assigned servo（0x08），不是 unassigned/missing。
 
 ### 4.3 Entry 顺序
 
-N entries 顺序：
+前 N entries 严格按物理 `sourceS = 0..N-1` 升序，不按 active/available/LED/occupied 重排：
 
-1. active outputs 按 selection order（ascending sourceS；motor 后接 servos，来自单次扫描）；
-2. remaining available unassigned candidates 按 sourceS 升序（`0x0C`）；
-3. active LED strip claimed candidate（`0x01000000`）（当前 TARGET 最多一个）；
-4. all other occupied/unusable candidates 按 sourceS 升序（`0x00`）。
-
-Zero-flag group 4 放在 flagged groups 之后，使 Configurator 8.0.1 解析 N 条时先消耗 active+remaining available+LED；当存在任何 flagged entry 时 `getFirstOutputOffset() == 0`；无 zero-flag 穿插。
+1. 每个 `S(i+1)` 对应一个固定 entry，即使该槽为 occupied/unusable 空洞（`0x00`）或 LED timer 组占位；
+2. 因此 LED 条目留在物理 S8（GY87/NOGYRO）位置，冲突槽留在原物理位置；
+3. `0x210D` EXT2 在前 N 条物理记录后追加 `G` 条兼容 padding 记录（`G` = 前 N 条中 `usageFlags==0` 的空洞数）：`{timerId=0xFF, usageFlags=0x04, pinLabel=0}`。这是为了适配 Configurator 8.0.1 的 `getOutputCount()`（只看 flagged entry）与 `renderOutputTable()`（以 `data[i-1]` 当 S{i}）行为；padding 记录不计入物理槽，也不出现在可见列循环中；
+4. `0x200A`/`0x200D` 保持 N 条物理记录，不追加 padding；`0x210D` 长度 = `(N + G) * 6`。
 
 ### 4.4 零需求 / LED / occupied 情况
 
-- **Zero mixer demand**：仍输出完整 N entries；无 active outputs；available candidates 为 `0x0C`；若 LED strip enabled 且 candidate 存在，LED 条目 `0x01000000`；occupied candidates 为 `0x00`（排在最后）；不得返回空 0-byte payload；
-- **LED enabled**：claimed candidate entry 为 `0x01000000`，在 group 3；若 LED disabled 且该 candidate free/allowed，则为 remaining available `0x0C`（若 selected active 则 motor/servo flag）；若被其它 claim 占用则为 `0x00`；
-- **occupied**：UART/ADC claim 或 allowedUsage 不足的 candidate 为非 active 的 `0x00`，按 sourceS 升序放最后；
-- **shortage**：缺的 required output 无额外 S entry（N 仍固定）；plan error/arming 报告缺少；
-- **NOGYRO S13/S14**：若总 active <=12 可被选中为 active flag；否则仍在 N entries 中按可用/占用分类；
-- **S3**：无 LED candidate，全部 pinLabel=0；N=7。
+- **Zero mixer demand**：前 N entries 仍为完整物理槽；无 active outputs；可用 candidates 按有效用途 flag，LED claim 固定在实际 S 槽；occupied/holes 为 `0x00`；EXT2 追加等于空洞数量的兼容 padding，使 `getOutputCount() == N`；
+- **LED enabled / timer LED**：claimed 或显式 LED 首槽为 `0x01000000`，保留在该物理 S 槽位置；header `/LED` 与 Timer 组号此时与物理槽一致；
+- **occupied hole**：UART/ADC claim 或 allowedUsage 不足的 candidate 保持原物理位置 `0x00`，不压缩后续 S 槽；EXT2 用 padding 保持 Configurator `getOutputCount()`；
+- **shortage**：缺的 required output 无 active flag；N 个物理槽及 holes/padding 仍完整返回；plan error/arming 报告缺少；
+- **NOGYRO S13/S14**：若总 active <=12 可被选中为 active flag；否则保持各自物理槽分类；
+- **S3**：无 LED candidate，全部 pinLabel=0；N=7，无空洞时无 padding。
 
 ### 4.5 Payload layouts
 
-- `MSP2_INAV_OUTPUT_MAPPING (0x200A)`：N × u8 `flags & 0xFF`（LED-only 的 low byte = `0x00`；值可为 `0x04/0x08/0x0C/0x00`）；
-- `MSP2_INAV_OUTPUT_MAPPING_EXT (0x200D)`：N × `{ timerId=sourceS u8, flags low u8 }`；
-- `MSP2_INAV_OUTPUT_MAPPING_EXT2 (0x210D)`：N × `{ timerId=sourceS u8, usageFlags u32 LE (LED=0x01000000), pinLabel u8 }`（6 bytes/entry）；
-- 不新增 fields/commands/CLI 命令。
+- `MSP2_INAV_OUTPUT_MAPPING (0x200A)`：N × u8 `flags & 0xFF`（物理源 S 槽顺序，空洞为 `0x00`）；
+- `MSP2_INAV_OUTPUT_MAPPING_EXT (0x200D)`：N × `{ timerId=virtualTimer u8, flags low u8 }`（物理源 S 槽顺序）；
+- `MSP2_INAV_OUTPUT_MAPPING_EXT2 (0x210D)`：`(N + G)` × `{ timerId u8, usageFlags u32 LE (LED=0x01000000), pinLabel u8 }`；前 N 条为物理槽，后 G 条为 padding（`timerId=0xFF`, `usageFlags=0x04`, `pinLabel=0`）；
+- 不新增 0x200A/0x200D/0x210D 字段；timer override 使用已有 iNav 命令 0x200E/0x200F，见 §4.7。
 
 ### 4.6 Configurator 8.0.1 JS 契约后果
 
 依据 `/home/felix/Downloads/inav-configurator`：
 
 - `tabs/mixer.js:85-165`、`js/outputMapping.js:60-211`、`js/msp/MSPHelper.js:1431-1444`、`js/servoMixerRuleCollection.js:121-141`（`getUsedServoIndexes` 返回 min..max 全跨度，含 gap）；
-- `getOutputTable` 将 motor/servo rows 标注；`0x0C` rows 在 counts 消耗后显示为 `-`；
-- LED entry 仅在其 row 时 `servosToGo > 0` 才标 `Led`，否则 `-`；header 通过 pinLabel 显示 `/LED`；
-- `0x00` occupied rows 被解析但不计数/不渲染；无 zero-flag 穿插；visible S column 是 Configurator 的列序，`(Timer sourceS+1)` 是用于 GPIO 映射的固定物理 S identity；
-- goldens/tests 必须覆盖：三个 TARGET 完整 N bytes（default claims、no claims、motor/servo only、duplicate/gap/multiple targets、min offset、shortage missing no entry、LED enabled/disabled、zero mixer demand、NOGYRO S13/S14 fallback、S3 no LED、occupied 0x00 tail ordering、count/first-offset）；模拟 Configurator `getOutputCount`/`getFirstOutputOffset`/`getTimerMap`/`getOutputTable`，保存实际 rows/functions/dashes；不得声称 browser/hardware 已验证。
+- `getOutputCount()` 只统计含 motor/servo/LED bit 的 entry；`renderOutputTable()` 用 `data[i-1]` 作为 S{i} 的 timerId/specialLabels；`getOutputTable()` 从 `getFirstOutputOffset()` 开始按 `getTimerMap()` 顺序映射；
+- 前 N 物理槽按 sourceS 顺序 + G 条尾部 padding 后：`getOutputCount() == N`、`getFirstOutputOffset() == 0`；`getTimerMap()` 在物理槽顺序上跳过 `0x00` 空洞、LED 不消耗 servo 计数，从而 Motor/Servo/LED/`-` 行与物理 S 对齐；padding 位于前 N 之外，不被 header/function 循环读取；
+- `getUsedTimerIds()` 只遍历前 `outputCount()` 个物理槽，不纳入 padding；LED header 通过 `pinLabel` 显示 `/LED`；LED function 仍遵循 `servosToGo > 0` 才标 `Led`，否则 `-`；
+- goldens/tests 必须覆盖：三个 TARGET 前 N 物理槽（default claims、no claims、motor/servo only、duplicate/gap/multiple targets、min offset、shortage missing no entry、LED enabled/disabled、zero mixer demand、NOGYRO S13/S14 fallback、S3 no LED、occupied holes、UART/LP UART ESC_SENSOR 空洞场景）、EXT2 padding 长度/标记、Configurator `getOutputCount`/`getFirstOutputOffset`/`getTimerMap`/`getOutputTable` 模拟；不得声称 browser/hardware 已验证。
 
-### 4.7 `MSP2_INAV_TIMER_OUTPUT_MODE` (0x200E) no-op
+### 4.7 `MSP2_INAV_TIMER_OUTPUT_MODE` (0x200E) / `SET` (0x200F) 与 timer override
 
-- 当前行为：`dataSize == 0` -> empty ACK（返回 0）；任何非空 request -> 拒绝（`-1`）；`handleTimerOutputMode`（`msp_fc.c:3512-3518`）不应用任何 mapping；
-- 明确 out of contract；timer per-timer override clicks 不 remap；保留该 no-op 行为，不新增功能；测试保持 no-op 断言。
+- `0x200E`：`dataSize == 0` 返回每个虚拟 timer 的 `{timerId u8, outputMode u8}`（`0=AUTO`, `1=MOTORS`, `2=SERVOS`, `3=LED`）；`dataSize == 1` 返回该 timer 的单个 pair（越界拒绝）；`dataSize > 1` 拒绝；
+- `0x200F`：要求恰好 2 字节 `{timerId, outputMode}`；校验 timer `< outputModelVirtualTimerCount()`、mode 合法；armed 时经共享 guard 拒绝，disarmed 时只写 config view（PG 1032），不改变当前 active mapping，保存并重启后生效；
+- CLI `timer_output_mode [<timer> [<AUTO|MOTORS|SERVOS|LED>]]`（大小写不敏感）：无参/单参打印 config view；双参校验后写 config view 并回显；非法参数打印 `### ERROR: Parse error`，armed guard 失败打印 `### ERROR: unavailable`；
+- 启动时 `captureBootSnapshot()` 冻结 `bootTimerModes`；候选有效用途 `descriptorEffectiveUsage()` 按组用途过滤：`AUTO` 原样、`MOTORS` 仅 motor、`SERVOS` 仅 servo、`LED` 排除 motor/servo；resolver 与 MSP mapping 构建均使用有效用途；
+- `outputModelTimerLedPin()` / 启动快照按上述 LED 组规则选脚；`fcMain()` 仅在有有效 LED 引脚时设置并 apply LED strip；无有效 LED 引脚时不 claim、不初始化。
 
 ### 4.8 `resource` 与 CLI
 
 - `resource` 只显示启动 active 已分配功能；不暴露 candidate 列表/能力表；`resource candidates` 保持错误 `"### ERROR: resource expects a pin number"`；
 - active functions 与 mapping active roles 一致（motor/servo 输出、active serial/ADC/LED/status/I2C 静态功能、beeper 等现有分配）；pending config 未重启前不得显示在 active mapping/resource；
-- `resource output` 保留 active assigned-only 输出视图（例如 `OUT: S1=GPIO...`）；不新增候选行/UNASSIGNED 汇总。
+- `resource output` 保留 active assigned-only 输出视图，逐行格式：`OUT:\r\n` 后每条 active 输出一行 `S<n>=GPIO<pin> <MOTOR|SERVO> CH<ch> <freq>Hz\r\n`；不新增候选行/UNASSIGNED 汇总。
 
 ## 5. 启动 PWM 失败与解锁 flag 语义
 
@@ -485,7 +487,7 @@ Zero-flag group 4 放在 flagged groups 之后，使 Configurator 8.0.1 解析 N
 - 不得移除启动期 claims；不得让 UART/ADC/LED 占用 pin 分配给 motor/servo；
 - 不得引入 STM32 CH/AF 限制到 ESP32；不得改实测 LEDC/MCPWM 频率分组校验；
 - 不得让 `unassignedServoCount` 不阻止解锁；不得纯 LED/SoftSerial 独立失败误置 PWM 错误；
-- 不得新增 MSP 命令/字段、CLI `resource candidates`、候选 capability 列表、软 PWM/SoftSerial/SoftSPI；不得改 `STORAGE_VERSION`36/参数表/PG/schema；不得修复无关旧问题；
+- 不得新增未登记的 MSP 命令/字段、CLI `resource candidates`、候选 capability 列表、软 PWM/SoftSerial/SoftSPI；当前 storage 为 `STORAGE_VERSION=38`、参数表 386 行、PG registry 63 groups、20 PG blocks（含 block 60 `timer_overrides`），除已登记的 timer override 外不得改参数/PG/schema；不得修复无关旧问题；
 - 不得修改 TARGET 固定槽默认值/legacy macros（`TARGET_OUTPUT_SLOTS` 等）；不得删静态排除；
 - 不得在运行期调用 `mixerUpdateStateFlags()`、`rcModesRebuildActiveBoxes()`、`loadCustomServoMixer()`、`outputModelRefresh()`、`rcOutputReconfigurePwm()`（有副作用版本）、`pwmOutputInit()`/HAL reinit；不得把 `rcOutputApplyPool` 的重复 `pwmOutputInit` 留在启动路径。
 
@@ -503,20 +505,20 @@ Zero-flag group 4 放在 flagged groups 之后，使 Configurator 8.0.1 解析 N
 
 ### 7.3 存储与配置面不变量
 
-- `STORAGE_VERSION = 36`；参数表 385 rows/order、PG registry 61 groups、19 PG blocks、固定 32-byte serial block 与 schema 不变；不新增持久化映射/candidate 字段；不迁移旧 blob；
-- `TARGET_OUTPUT_SLOTS`/legacy 默认值、TARGET 静态排除不变；候选表顺序/数量按 §3.1；参数/PG/schema 变更需明确禁止。
+- `STORAGE_VERSION = 38`；参数表 386 rows/order、PG registry 63 groups、20 PG blocks（4593 -> 4600 字节 PG region 因新增 block 60 `timer_overrides` 7 字节）、固定 32-byte serial block 与 schema 不变；不新增持久化映射/candidate 字段；不迁移旧 blob；
+- `TARGET_OUTPUT_SLOTS`/legacy 默认值、TARGET 静态排除不变；候选表顺序/数量、virtual timer 冲突类分组按 §3.1；参数/PG/schema 变更需明确登记。
 
 ## 8. 验收测试映射（后续任务）
 
 - Task 2：启动 resolver/公式/span/gap/duplicate/min-offset/claims filter/NOGYRO S13/S14/>12 shortage/partial no-shift/exact zero-plan errors/frequency grouping/repeated solve determinism/VTimer identity/allowedUsage；测试旧 stale 断言按 `task1/old-assertion-audit.md` 更新。
 - Task 3：双视图 config vs active、mixer/serial/LED/ADC/rate/protocol snapshots、中央 param/owner/PG guards、boot storage bypass、armed reject/disarmed config-only/no active change、无 runtime refresh/reconfigure/pwm init、reboot determinism；覆盖 `test_output_model_nogyro.c`、`test_candidate_targets.c`、`test_output_model_legacy.c`、`test_rc_output.c`、`test_features.c`、`test_led_strip.c`、`test_status_led.c`、`test_nogyro_led.c`、`test_serial_config.c`、`test_console.c`、`test_mixer.c`、`test_nogyro_storage.c`、MSP mixer/serial sections。
-- Task 4：boot PWM failure non-fatal/states/readiness gating/`outputConfigMarkBootFrozen` always/reachability/reboot recovery、arming flag all conditions/pure LED no flag、exact MSP N entries/flags/order/timerId/pinLabel/layouts/zero-demand/LED/occupied/0x200E no-op、Configurator JS golden、resource active assigned-only；更新 `test_nogyro_arming.c`、`test_rc_output.c`、`test_msp_fc.c`、`test_msp_fc_nogyro.c`、`test_msp_fc_s3.c`、`test_nogyro_resource.c`、`test_s3_resource.c`。
+- Task 4：boot PWM failure non-fatal/states/readiness gating/`outputConfigMarkBootFrozen` always/reachability/reboot recovery、arming flag all conditions/pure LED no flag、exact MSP N entries/flags/order/timerId/pinLabel/layouts/zero-demand/LED/occupied、0x200E/0x200F timer mode read/write、Configurator JS golden、resource active assigned-only；更新 `test_nogyro_arming.c`、`test_rc_output.c`、`test_msp_fc.c`、`test_msp_fc_nogyro.c`、`test_msp_fc_s3.c`、`test_nogyro_resource.c`、`test_s3_resource.c`。
 - Task 5：跨 TARGET 回归、全量 host ctest、三 TARGET 构建（`tools/target.sh build FC_C6_GY87`、`FC_S3_GY87`、`FC_C6_NOGYRO`）、证据与文档同步；storage 36/参数/PG/schema 不变；DEFERRED/UNKNOWN 如实记录。
 - 基线记录见 `.sisyphus/evidence/candidate-output-inav-alignment/task1/ctest-baseline.txt`；旧断言审计见同目录 `old-assertion-audit.md`。
 
 ## 9. 实现状态与最终证据（2026-12-26）
 
-Status: Task 2–5 已实现；host 测试与三 TARGET 构建通过；板级/HIL/飞行验证仍 `DEFERRED`。
+Status: Task 2–5 已实现；host 测试与三 TARGET 构建通过；板级/HIL/飞行验证仍 `DEFERRED`。以下 Rev 3 数值（storage 36、385 行、61 groups、19 blocks、124 tests）为当时记录，当前 Rev 4 数值见 §10。
 
 - 实现提交（基线 `c51d470` 之后）：
   - `6ef3f05` `feat(pwm): implement boot-only iNav output slot mapping`（Task 2）
@@ -530,3 +532,17 @@ Status: Task 2–5 已实现；host 测试与三 TARGET 构建通过；板级/HI
   - 存储/配置不变量：`STORAGE_VERSION=36`、参数表 385 行/顺序、PG 61 groups/19 blocks、schema 与 legacy fixed macros 未变（`test_nogyro_storage.c`、`test_storage.c`、`test_param.c`、`test_pg.c`、`test_output_model_legacy.c`）。
 - Configurator JS golden：`final/configurator-js-golden.md` 与 Task 4 文件字节一致（生产代码在 Task 5 未变）；仅为 JS 逻辑模拟，不构成 browser/hardware 验证。
 - DEFERRED/UNKNOWN：见 §7.2 与 `final/deferred.md`；包括板级/HIL/飞行验证、UART0 与 S3 条件引脚、S3 ADC pin mapping、SoftSerial/SoftSPI、软 PWM、真实 Configurator/browser/硬件验证、`fc_main` runtime smoke/SIL。
+
+## 10. Rev 4 增量实现状态（2026-12-27）
+
+Status: Rev 4 增量已实现，host ctest 与三 TARGET IDF 构建通过；尚未提交、未烧录，板级/HIL 未验证。
+
+- 变更内容：虚拟 timer 按冲突类分组（NOGYRO 7 / GY87 6 / S3 3 组）；PG 1032 `timer_overrides` + storage block 60，storage v38 / 20 PG blocks / PG payload 4600；MSP 0x200E/0x200F 与 CLI `timer_output_mode`；启动快照 timer modes 与按组用途过滤分配；显式 `LED` timer 组选择外接 LED 引脚；无有效 LED 引脚时禁用 LED claim/init；`resource output` 改为逐行格式。
+- host 验证：`cmake --build test/build -j` exit 0；`ctest --test-dir test/build -j 8` **125/125 passed**。新增回归覆盖 timer override 存储/PG round-trip、MSP 0x200E/0x200F set/read/armed guard、CLI `timer_output_mode`、分组用途分配、LED 显式组/外接 pin、目标 LED timer 被 `MOTORS` 覆盖，以及三 TARGET mapping goldens。
+- EXT2 Rev 4 修正：`0x210D` 前 N 条固定物理 sourceS 槽（空洞保留 `0x00`，LED 留在实际 S8 等物理位置），尾部追加 G 条兼容 padding 使 Configurator 8.0.1 `getOutputCount()==N`、`getFirstOutputOffset()==0`；NOGYRO 增加 UART1/LP UART ESC_SENSOR 两个稀疏槽 Configurator 模拟回归（S8/LED、S12/S9 空洞、12 个 active 输出与 Motor/Servo 对齐）。
+- TARGET 构建（`tools/target.sh build <TARGET>`，均 exit 0）：
+  - `FC_C6_NOGYRO`：`sensor_converter.bin` `0x120260`（1,180,256 B），app partition free `0x2bfda0`（71%）。
+  - `FC_C6_GY87`：`sensor_converter.bin` `0x126b70`（1,207,152 B），app partition free `0x2b9490`（70%）。
+  - `FC_S3_GY87`：`sensor_converter.bin` `0xe9cf0`（957,680 B），app partition free `0x2f6310`（76%）。
+- 静态检查状态（未阻塞构建）：`tools/check_fixed.sh` 仍因既有未修改代码的 float/double 与 pi 规则项非零退出；`tools/check_plan.sh` 仍报告既有 O4 文档缺口与 provenance warnings；本轮未修改这些既有问题。
+- 未完成：板上烧录/验证（timer 模式、外接 LED、v38 配置失效提示）、最终提交（`main/pwm/timer_override.h` 为新文件，应与本轮改动一并纳入，不推送）。

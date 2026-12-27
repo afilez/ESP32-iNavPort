@@ -2,6 +2,7 @@
 
 Recorded: 2026-11-02
 Width rows for `MSP_ACTIVEBOXES` and `MSP2_INAV_STATUS` were rechecked against the current code on 2026-11-19; the capture below remains historical.
+Later recheck (2026-12-27): candidate output mapping (`0x210D`, `0x200A`, `0x200D`), timer output mode (`0x200E`/`0x200F`), and candidate-based `0x2010`/`0x2011` are implemented and host-tested; use `docs/fc/candidate-output-model-design.md` Rev 4 and `docs/fc/components/p1-msp-fc.md` for the current contract. Rows below preserve the 2026-11-02 capture.
 Board: ESP32-C6FH4, `/dev/ttyACM1`, `FW: INAV/FC_C6_GY87 8.0.0 built Nov  2 2026`
 Client basis: iNav Configurator **8.0.1** (`tabs/*.js`, `js/msp/MSPHelper.js`,
 tag `8.0.1`), plus the 6.1.0 bundle installed at `/opt/inav` where a check
@@ -501,7 +502,7 @@ Everything below was re-measured on
 
 | Id | Item | Why it stays different |
 |---|---|---|
-| D6 | `MSP2_INAV_SET_TIMER_OUTPUT_MODE` 0x200F | Output mapping is fixed by the TARGET; this firmware has no timer-override store, so a write has no state to change.  0x200E reports zero timers, which is the truthful count. |
+| D6 | `MSP2_INAV_SET_TIMER_OUTPUT_MODE` 0x200F | **Superseded 2026-12-27:** implemented with PG 1032 config view, virtual timer groups, armed guard and storage block 60; see `candidate-output-model-design.md` Rev 4 §4.7. |
 | D10 | `MSP_SET_RAW_RC` 200 | There is no MSP receiver provider; the receiver is a serial protocol (CRSF/iBUS).  Accepting channel frames would invent a receiver. |
 | D11 | `MSP2_ADSB_VEHICLE_LIST` 0x2090 | No ADSB receiver. |
 | D15 | unused read-only ids | Not referenced by the 8.0.1 pages this firmware targets. |

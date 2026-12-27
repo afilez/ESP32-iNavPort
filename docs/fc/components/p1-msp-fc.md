@@ -77,8 +77,9 @@ Line references below are 8.0.0 references.
 | `MSP2_INAV_SET_MIXER` | 0x2011 | `src/main/fc/fc_msp.c:3127` | Stores the writable fields of the 9-byte descriptor including byte 2 `motorstopOnLow` and ignores the two trailing counts |
 | `MSP2_COMMON_MOTOR_MIXER` | 0x1005 | `src/main/fc/fc_msp.c:599` | Empty payload: a fixed wing has no motor rules |
 | `MSP2_COMMON_SET_MOTOR_MIXER` | 0x1006 | `src/main/fc/fc_msp.c:2291` | Accepts only an empty payload; any rule bytes are rejected |
-| `MSP2_INAV_TIMER_OUTPUT_MODE` | 0x200E | `src/main/fc/fc_msp.c:4118`, `src/main/msp/msp_protocol_v2_inav.h:35` | Empty request ACKs with no pairs: iNav's loop over zero hardware timers emits nothing, which is the standard zero-timer result; a one-byte timer index is rejected |
-| `MSP2_INAV_OUTPUT_MAPPING_EXT2` | 0x210D | iNav 8.x addition; no legacy reference | Empty ACK: the standard zero-length result of iterating zero non-PWM timer entries; `MSP2_INAV_OUTPUT_MAPPING` (0x200A) already carries the complete per-target output mapping (5 or 9 entries) |
+| `MSP2_INAV_TIMER_OUTPUT_MODE` | 0x200E | `src/main/fc/fc_msp.c:4118`, `src/main/msp/msp_protocol_v2_inav.h:35` | Candidate targets return one `{timerId u8, outputMode u8}` per virtual timer (NOGYRO 7, GY87 6, S3 3) for an empty request; one-byte timer index returns that pair; longer or out-of-range requests are rejected. Output modes are iNav `AUTO/MOTORS/SERVOS/LED` from PG 1032 |
+| `MSP2_INAV_SET_TIMER_OUTPUT_MODE` | 0x200F | `src/main/fc/fc_msp.c:4138`, `src/main/msp/msp_protocol_v2_inav.h:36` | Exactly 2 bytes `{timerId, outputMode}`; validates timer/mode and the shared armed output-mapping guard, then updates the timer config view; persists through save + reboot |
+| `MSP2_INAV_OUTPUT_MAPPING_EXT2` | 0x210D | `src/main/fc/fc_msp.c:1608` (iNav 8.x EXT2) | Candidate targets return N fixed physical-slot records in sourceS order `{timerId=virtualTimer u8, usageFlags u32 LE, pinLabel u8}` (holes `0x00` included), followed by G Configurator 8.0.1 compatibility padding records `{0xFF, 0x04, 0}` where G is the hole count; legacy targets keep their existing output list |
 | `MSP2_INAV_LOGIC_CONDITIONS_SINGLE` | 0x203B | iNav master `fc_msp.c` `mspFcLogicConditionCommand`, `msp_protocol_v2_inav.h:89` | One-byte index 0..63 returns that PG record (14 bytes); index >= 64 is an error |
 | `MSP2_INAV_SET_LOGIC_CONDITIONS` | 0x2023 | iNav master `fc_msp.c` case `MSP2_INAV_SET_LOGIC_CONDITIONS`, `msp_protocol_v2_inav.h:65` | 15-byte request (index u8 + 14-byte record) writes the PG; invalid length or index is an error; `MSP_EEPROM_WRITE` persists |
 | `MSP2_INAV_LOGIC_CONDITIONS_STATUS` | 0x2026 | iNav master `fc_msp.c` case `MSP2_INAV_LOGIC_CONDITIONS_STATUS`, `msp_protocol_v2_inav.h:68` | 64 × u32 condition values (256 bytes) from `logicConditionGetValue(i)`; the cache is filled by the per-frame `logicConditionUpdateTask()` |
@@ -175,8 +176,9 @@ Commands in V1 (payload bytes, no framing):
 | `MSP2_INAV_SET_MIXER` | 0x2011 | 0 (ACK) | request: 9-byte mixer descriptor; the six writable fields are stored, the two trailing counts are ignored |
 | `MSP2_COMMON_MOTOR_MIXER` | 0x1005 | 0 | no motor rules on a fixed wing |
 | `MSP2_COMMON_SET_MOTOR_MIXER` | 0x1006 | 0 (ACK) | request must be empty |
-| `MSP2_INAV_TIMER_OUTPUT_MODE` | 0x200E | 0 (ACK) | request: empty; zero hardware timers -> no pairs; a one-byte timer index is rejected |
-| `MSP2_INAV_OUTPUT_MAPPING_EXT2` | 0x210D | 0 (ACK) | request: empty; zero non-PWM timer entries -> no extra labels |
+| `MSP2_INAV_TIMER_OUTPUT_MODE` | 0x200E | `2 × virtual timer count` (NOGYRO 14, GY87 12, S3 6) on empty request; 2 on one-byte index | one `{timerId u8, outputMode u8}` pair per virtual timer; out-of-range index or length > 1 rejected |
+| `MSP2_INAV_SET_TIMER_OUTPUT_MODE` | 0x200F | 0 (ACK) | request exactly `{timerId u8, outputMode u8}`; timer < virtual timer count and mode in `AUTO(0)/MOTORS(1)/SERVOS(2)/LED(3)`; armed mapping guard rejects |
+| `MSP2_INAV_OUTPUT_MAPPING_EXT2` | 0x210D | `6 × (TARGET_OUTPUT_CANDIDATE_COUNT + G)` (max 168 / 144 / 84 B for NOGYRO/GY87/S3); G = physical holes | request ignored; first N 6-byte records are physical sourceS slots (holes `0x00`), trailing G padding records are `timerId=0xFF, usageFlags=0x04, pinLabel=0` for Configurator 8.0.1 `getOutputCount()` compatibility |
 | `MSP2_INAV_LOGIC_CONDITIONS_SINGLE` | 0x203B | 14 | request: index u8 0..63; `{enabled u8, activatorId i8, operation u8, A.type u8, A.value u32 LE, B.type u8, B.value u32 LE, flags u8}` from PG 1016 |
 | `MSP2_INAV_SET_LOGIC_CONDITIONS` | 0x2023 | 0 (ACK) | request: index u8 + the 14-byte record above; validated as a whole before writing |
 | `MSP2_INAV_LOGIC_CONDITIONS_STATUS` | 0x2026 | 256 | 64 × u32 cached condition values; latched conditions keep reporting 1 and a CLI session forces every value to 0 (iNav `logic_condition.c:520,546-547`) |
@@ -579,18 +581,27 @@ or `00 <index u16 LE>`; the four iNav Outputs settings are exposed as follows
 - `MSP2_COMMON_MOTOR_MIXER` returns an empty payload: a fixed wing has no
   motor rules. `MSP2_COMMON_SET_MOTOR_MIXER` ACKs only an empty request and
   rejects any rule bytes.
-- `MSP2_INAV_TIMER_OUTPUT_MODE` (0x200E) answers an empty request with an
-  empty ACK. This is the standard result of iNav's enumeration when the
-  hardware timer count is zero: it emits one `{timer index, output mode}` pair
-  per timer (`fc_msp.c:3935-3953`) and therefore none. This firmware drives PWM
-  through the platform HAL and has no timer table. A one-byte timer index is
-  out of range and returns the transport error frame; longer requests are
-  rejected the same way.
-- `MSP2_INAV_OUTPUT_MAPPING_EXT2` (0x210D) accepts only an empty request and
-  returns an empty ACK. This is the standard zero-length result of iterating
-  zero non-PWM timer entries; `MSP2_INAV_OUTPUT_MAPPING` (0x200A) already lists
-  every servo-class output (5 on FC_C6_GY87, 9 on the 9-PWM targets), so there is
-  no extra pin label to report.
+- `MSP2_INAV_TIMER_OUTPUT_MODE` (0x200E) returns `{timerId, outputMode}` pairs
+  for the candidate model's virtual timer groups (`outputModelVirtualTimerCount()`):
+  NOGYRO 7, GY87 6, S3 3. An empty request returns all pairs; a one-byte
+  request returns one pair if in range; longer requests and out-of-range
+  indices return the transport error frame. Modes come from the PG 1032 config
+  view (`AUTO=0`, `MOTORS=1`, `SERVOS=2`, `LED=3`).
+- `MSP2_INAV_SET_TIMER_OUTPUT_MODE` (0x200F) accepts exactly `{timerId, mode}`;
+  invalid length/timer/mode or an armed mapping write is rejected without
+  changing state. A disarmed write updates only the config view; the boot
+  snapshot and active mapping remain frozen until reboot.
+- `MSP2_INAV_OUTPUT_MAPPING_EXT2` (0x210D) ignores the request payload and
+  returns `TARGET_OUTPUT_CANDIDATE_COUNT` fixed physical-slot records in
+  sourceS order: `{timerId = descriptor.virtualTimer u8, usageFlags u32 LE,
+  pinLabel u8}`. `usageFlags` reflect effective usage after timer-mode
+  overrides; holes (UART/ADC claims, disabled slots) stay at their physical
+  slot as `0x00`; `pinLabel` marks the active effective LED pin (0 for S3's
+  non-candidate GPIO48 unless an explicit LED timer group selects a candidate
+  pin). `G` trailing compatibility records `{0xFF, 0x04, 0}` are appended so
+  Configurator 8.0.1 `getOutputCount()` equals N and its raw-index header loop
+  keeps S1..SN aligned with physical sourceS slots. `0x200A`/`0x200D` keep the
+  N physical records only.
 - Logic-condition PG: `main/fc/logic_conditions.c` holds the static
   64-entry `logicCondition_t` array, registered as PG 1016
   `logic_conditions` (`parameter_group_ids.h:106`). Every record defaults to
@@ -617,10 +628,11 @@ or `00 <index u16 LE>`; the four iNav Outputs settings are exposed as follows
   registered, so it gets the transport error frame.
 - Remaining mixer-page deviation: this firmware has two mixer profiles
   (`MAX_MIXER_PROFILE_COUNT` = 2, selectable through 0x2080 and CLI
-  `mixer_profile`) and no hardware timer model. The 0x200E/0x210D ACKs are the
-  standard zero-count enumerations, not placeholders; 0x203B/0x2023/0x2026
-  operate on real persisted PG 1016 storage. None of these commands allocates
-  or reads a sensor.
+  `mixer_profile`) and models virtual timer groups from the candidate table
+  rather than STM32 hardware timers. 0x200E/0x200F/0x210D operate on real
+  per-target virtual timer groups, PG 1032 modes, and candidate mapping;
+  0x203B/0x2023/0x2026 operate on persisted PG 1016 storage. None of these
+  commands allocates or reads a sensor.
 - LED page commands read the compile-time empty configuration: `MSP_FEATURE`
   keeps bit 16 clear and 46/48/127 return all-zero payloads of the iNav
   lengths (64/512/135). The setters validate length, index and mode-colour
@@ -641,8 +653,9 @@ or `00 <index u16 LE>`; the four iNav Outputs settings are exposed as follows
 - Invalid `MSP_SET_CALIBRATION_DATA`: a frame shorter than 18 bytes or an
   accel zero/gain outside the representable range is rejected as a whole; the
   calibration result and the C1 parameters are unchanged and nothing is saved.
-- Out-of-range `MSP2_INAV_TIMER_OUTPUT_MODE` timer index,
-  `MSP2_INAV_LOGIC_CONDITIONS_SINGLE` condition index, and
+- Out-of-range `MSP2_INAV_TIMER_OUTPUT_MODE` timer index or payload longer
+  than one byte, invalid `MSP2_INAV_SET_TIMER_OUTPUT_MODE` length/timer/mode or
+  armed mapping write, `MSP2_INAV_LOGIC_CONDITIONS_SINGLE` condition index, and
   `MSP2_INAV_SET_LOGIC_CONDITIONS` index or request length return `false` with
   `*replyLen == 0`; no PG record is modified and the transport sends the error
   frame.
@@ -754,10 +767,17 @@ or `00 <index u16 LE>`; the four iNav Outputs settings are exposed as follows
   ignored as sent.
 - `MSP2_COMMON_MOTOR_MIXER` is zero bytes; `MSP2_COMMON_SET_MOTOR_MIXER`
   ACKs an empty payload and rejects one byte or nine bytes.
-- Mixer-page load path: `MSP2_INAV_TIMER_OUTPUT_MODE` (0x200E) and
-  `MSP2_INAV_OUTPUT_MAPPING_EXT2` (0x210D) answer empty requests with
-  `*replyLen == 0` and write nothing, while one-byte and two-byte payloads are
-  rejected.
+- Mixer-page load path: `MSP2_INAV_TIMER_OUTPUT_MODE` (0x200E) returns one
+  `{timerId, mode}` pair per virtual timer and one pair for an in-range
+  one-byte timer index; out-of-range index and payload > 1 are rejected.
+  `MSP2_INAV_SET_TIMER_OUTPUT_MODE` (0x200F) round-trips a disarmed write
+  through 0x200E, rejects invalid length/timer/mode and armed writes, and
+  leaves state unchanged on rejection. `MSP2_INAV_OUTPUT_MAPPING_EXT2`
+  (0x210D) returns the N physical sourceS records in fixed order (holes kept
+  in place) plus trailing Configurator compatibility padding records, with
+  timer IDs according to virtual timer groups; NOGYRO sparse-slot tests cover
+  UART1 and LP UART ESC_SENSOR scenarios. CLI `timer_output_mode` exposes the
+  same config view and armed/unavailable guard.
 - `MSP2_INAV_LOGIC_CONDITIONS_SINGLE` (0x203B): index 0 and index 63 return the
   default 14-byte record `00 FF 00 00 00 00 00 00 00 00 00 00 00 00`; index 64,
   an empty payload and a two-byte payload are rejected. `mspFcCommandName()`

@@ -6,7 +6,7 @@ Milestone: V2
 Depends on: B2
 Current table version: **17** (2026-12-26, `servo_protocol` appended). The
 `paramVersion()` / storage-version numbers in the historical sections below
-describe earlier layouts; the current storage version is **37**.
+describe earlier layouts; the current storage version is **38**.
 
 ## 1. Purpose
 
@@ -669,7 +669,7 @@ parameters and `MSP2_COMMON_PG_LIST` is 132 bytes.
   `nav_fw_wp_turn_smoothing`, `nav_wp_mission_restart`; seven bools use
   the OFF/ON table.
 - The table holds 386 rows (`paramCount()`), which is the row count the storage
-  loader requires for a version-37 blob (`PARAM_TABLE_VERSION` is 17).
+  loader requires for a version-38 blob (`PARAM_TABLE_VERSION` is 17).
 - `motor_poles` is appended at the table tail (row 385; iNav index 1132 in
   `main/config/param_inav_index.c`; PG group 2037 `motor_params` in
   `main/config/pg_registry.c`): `PARAM_DEF_U8`, default `14`, range `4..255`,
