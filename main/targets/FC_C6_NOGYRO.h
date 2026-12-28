@@ -12,7 +12,7 @@
  *   UART1                    TX GPIO6  / RX GPIO7
  *   LP UART                  RX GPIO4  / TX GPIO5
  *   ADC logical 1/2          GPIO0 / GPIO1          vbat/current default NONE
- *   PWM candidates S1..S14   20,19,18,14,9,0,1,8,5,4,6,7,2,3
+ *   PWM candidates S1..S14   20,19,18,14,9,0,1,8,4,5,6,7,2,3
  */
 
 #pragma once

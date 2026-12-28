@@ -72,7 +72,7 @@ binding.
 20-pin SuperMini layout with no physical sensors and no I2C. UART pins are the
 same fixed pads as `FC_C6_GY87` (UART0 TX/RX GPIO16/17, UART1 TX/RX GPIO6/7,
 LP UART RX/TX GPIO4/5, ADC logical inputs GPIO0/1). Candidate S outputs are
-S1..S14 on GPIO20, 19, 18, 14, 9, 0, 1, 8, 5, 4, 6, 7, 2, 3 with a 12-channel
+S1..S14 on GPIO20, 19, 18, 14, 9, 0, 1, 8, 4, 5, 6, 7, 2, 3 with a 12-channel
 active hardware PWM limit; GPIO15 (status LED) is statically excluded and
 GPIO16/17 are reserved for UART0. See `main/targets/FC_C6_NOGYRO.h` and
 `docs/fc/fc-c6-nogyro-design.md`.
