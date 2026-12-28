@@ -931,8 +931,12 @@ void setUp(void)
     memset(s_inputValues, 0, sizeof(s_inputValues));
     resetMixerDoubles();
     memset(&rxInputConfig, 0, sizeof(rxInputConfig));
-    for (uint8_t i = 0; i < RX_MAP_COUNT; ++i) {
-        rxInputConfig.channelMap[i] = (uint8_t)(i + 1u);
+    {
+        static const uint8_t defaultMap[RX_MAP_COUNT] = {
+            1u, 2u, 4u, 3u, 5u, 6u, 7u, 8u
+        };
+
+        memcpy(rxInputConfig.channelMap, defaultMap, sizeof(defaultMap));
     }
     resetControlRateProfiles();
     setControlRateProfile(0);
@@ -6693,9 +6697,9 @@ static void buildFailsafeFrame(uint8_t *frame)
     frame[19] = 2;
 }
 
-static void test_channel_map_default_is_identity_aert(void)
+static void test_channel_map_default_is_aetr(void)
 {
-    const uint8_t expected[] = {0, 1, 2, 3};
+    const uint8_t expected[] = {0, 1, 3, 2};
 
     expectReply(MSP_FC_RX_MAP, expected, (int)sizeof(expected));
 }
@@ -6752,22 +6756,28 @@ static void test_set_channel_map_aetr_round_trip(void)
 static void test_set_channel_map_rejects_out_of_range(void)
 {
     const uint8_t request[] = {0, 1, 2, 4};
+    static const uint8_t expectedMap[RX_MAP_COUNT] = {
+        1u, 2u, 4u, 3u, 5u, 6u, 7u, 8u
+    };
 
     TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_RX_MAP, request,
                                   (int)sizeof(request)));
     for (uint8_t i = 0; i < RX_MAP_COUNT; ++i) {
-        TEST_ASSERT_EQUAL_UINT8((uint8_t)(i + 1u), rxInputConfig.channelMap[i]);
+        TEST_ASSERT_EQUAL_UINT8(expectedMap[i], rxInputConfig.channelMap[i]);
     }
 }
 
 static void test_set_channel_map_rejects_wrong_length(void)
 {
     const uint8_t request[] = {0, 1, 2};
+    static const uint8_t expectedMap[RX_MAP_COUNT] = {
+        1u, 2u, 4u, 3u, 5u, 6u, 7u, 8u
+    };
 
     TEST_ASSERT_FALSE(runAccepted(MSP_FC_SET_RX_MAP, request,
                                   (int)sizeof(request)));
     for (uint8_t i = 0; i < RX_MAP_COUNT; ++i) {
-        TEST_ASSERT_EQUAL_UINT8((uint8_t)(i + 1u), rxInputConfig.channelMap[i]);
+        TEST_ASSERT_EQUAL_UINT8(expectedMap[i], rxInputConfig.channelMap[i]);
     }
 }
 
@@ -10725,7 +10735,7 @@ int main(void)
     RUN_TEST(test_set_sensor_config_persists);
     RUN_TEST(test_set_sensor_config_validates);
     RUN_TEST(test_set_sensor_config_rejects_unsupported_ids);
-    RUN_TEST(test_channel_map_default_is_identity_aert);
+    RUN_TEST(test_channel_map_default_is_aetr);
     RUN_TEST(test_set_channel_map_writes_channel_map);
     RUN_TEST(test_set_channel_map_is_direct_rcmap);
     RUN_TEST(test_set_channel_map_aetr_round_trip);

@@ -132,8 +132,12 @@ static void assertAllParamsDefault(void)
 
 static void assertRxInputDefault(void)
 {
+    static const uint8_t expectedMap[RX_MAP_COUNT] = {
+        1u, 2u, 4u, 3u, 5u, 6u, 7u, 8u
+    };
+
     for (uint8_t i = 0; i < RX_MAP_COUNT; i++) {
-        TEST_ASSERT_EQUAL_UINT8((uint8_t)(i + 1u),
+        TEST_ASSERT_EQUAL_UINT8(expectedMap[i],
                                 rxInputConfig.channelMap[i]);
     }
     for (uint8_t i = 0; i < RX_RANGE_CHANNEL_COUNT; i++) {

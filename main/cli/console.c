@@ -3824,8 +3824,13 @@ static const char s_mapVocab[] = "AERT1234";
 
 static bool mapStringIsDefault(void)
 {
+    /* Must match rxInputConfigReset(): iNav AETR default, aux identity. */
+    static const uint8_t s_defaultChannelMap[RX_MAP_COUNT] = {
+        1u, 2u, 4u, 3u, 5u, 6u, 7u, 8u
+    };
+
     for (uint8_t i = 0; i < RX_MAP_COUNT; i++) {
-        if (rxInputConfig.channelMap[i] != (uint8_t)(i + 1u)) {
+        if (rxInputConfig.channelMap[i] != s_defaultChannelMap[i]) {
             return false;
         }
     }

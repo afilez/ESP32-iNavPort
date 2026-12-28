@@ -1534,7 +1534,7 @@ static void expectedAppendDumpBlocks(void)
     expectedAppend("aux 0 0 0 1500 2100\r\n");
 
     expectedAppend("\r\n# map\r\n");
-    expectedAppend("map AERT1234\r\n");
+    expectedAppend("map AETR1234\r\n");
 
     expectedAppend("\r\n# rxrange\r\n");
     for (uint8_t i = 0; i < RX_RANGE_CHANNEL_COUNT; i++) {
@@ -4052,7 +4052,7 @@ static void test_map_usage_and_rejects(void)
     processAll();
     expectedReset();
     expectedAppend("map\r\n");
-    expectedAppend("map AERT1234\r\n");
+    expectedAppend("map AETR1234\r\n");
     expectedAppend(s_prompt);
     assertExpected();
 
@@ -4060,6 +4060,8 @@ static void test_map_usage_and_rejects(void)
     feedText("map AETR1234\r\n");
     processAll();
     TEST_ASSERT_EQUAL_UINT8(1, rxInputConfig.channelMap[0]);
+    TEST_ASSERT_EQUAL_UINT8(4, rxInputConfig.channelMap[2]);
+    TEST_ASSERT_EQUAL_UINT8(3, rxInputConfig.channelMap[3]);
 
     fcConsoleStubClearCapture();
     feedText("map AETR1134\r\n");

@@ -88,9 +88,15 @@ static void test_factory_defaults(void)
     TEST_ASSERT_EQUAL_UINT8(0, adjustmentRanges[0].adjustmentFunction);
     TEST_ASSERT_EQUAL_UINT8(0, systemConfig.current_profile_index);
 
-    for (uint8_t i = 0; i < RX_MAP_COUNT; i++) {
-        TEST_ASSERT_EQUAL_UINT8((uint8_t)(i + 1u),
-                                rxInputConfig.channelMap[i]);
+    {
+        static const uint8_t expectedMap[RX_MAP_COUNT] = {
+            1u, 2u, 4u, 3u, 5u, 6u, 7u, 8u
+        };
+
+        for (uint8_t i = 0; i < RX_MAP_COUNT; i++) {
+            TEST_ASSERT_EQUAL_UINT8(expectedMap[i],
+                                    rxInputConfig.channelMap[i]);
+        }
     }
     for (uint8_t i = 0; i < RX_RANGE_CHANNEL_COUNT; i++) {
         TEST_ASSERT_EQUAL_UINT16(1000, rxInputConfig.rxrangeMin[i]);
@@ -399,6 +405,8 @@ static void test_blob_round_trips(void)
         72u, rxInputConfigStorageBlob(s_blob, sizeof(s_blob)));
     rxInputConfigReset();
     TEST_ASSERT_EQUAL_UINT8(1, rxInputConfig.channelMap[0]);
+    TEST_ASSERT_EQUAL_UINT8(4, rxInputConfig.channelMap[2]);
+    TEST_ASSERT_EQUAL_UINT8(3, rxInputConfig.channelMap[3]);
     TEST_ASSERT_TRUE(rxInputConfigStorageLoad(s_blob, 72u));
     TEST_ASSERT_EQUAL_UINT8(4, rxInputConfig.channelMap[0]);
     TEST_ASSERT_EQUAL_UINT16(1100, rxInputConfig.rxrangeMin[3]);

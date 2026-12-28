@@ -50,8 +50,9 @@ extern systemConfig_t systemConfig;
  *
  * channelMap is indexed in the canonical AERT order and maps each app-visible
  * position to the 1-based raw receiver slot: channelMap[0] feeds roll,
- * [1] pitch, [2] yaw, [3] throttle, [4..7] aux 1..4.  The factory map is the
- * identity {1..8}.
+ * [1] pitch, [2] yaw, [3] throttle, [4..7] aux 1..4.  The factory map is
+ * iNav's AETR default: roll/pitch/yaw/throttle <- raw slots 1/2/4/3
+ * ({1,2,4,3,5,6,7,8}; iNav 8.0 rx/rx.c:128,173 rcmap = {0,1,3,2}).
  *
  * rxrangeMin/Max calibrate the raw pulse window of channel i onto the canonical
  * 1000..2000 us domain.  The factory values are the identity window.

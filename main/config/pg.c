@@ -547,11 +547,18 @@ void adjustmentRangesReset(void)
 
 void rxInputConfigReset(void)
 {
-    memset(&rxInputConfig, 0, sizeof(rxInputConfig));
+    /*
+     * iNav 8.0 rx/rx.c:128,173 defaults rxConfig.rcmap to {0,1,3,2}
+     * (AETR, 0-based).  The persisted map is 1-based in canonical AERT
+     * order, so the first four slots become {1,2,4,3}; aux stays identity.
+     */
+    static const uint8_t s_defaultChannelMap[RX_MAP_COUNT] = {
+        1u, 2u, 4u, 3u, 5u, 6u, 7u, 8u
+    };
 
-    for (uint8_t i = 0; i < RX_MAP_COUNT; i++) {
-        rxInputConfig.channelMap[i] = (uint8_t)(i + 1u);
-    }
+    memset(&rxInputConfig, 0, sizeof(rxInputConfig));
+    memcpy(rxInputConfig.channelMap, s_defaultChannelMap,
+           sizeof(rxInputConfig.channelMap));
     for (uint8_t i = 0; i < RX_RANGE_CHANNEL_COUNT; i++) {
         rxInputConfig.rxrangeMin[i] = 1000u;
         rxInputConfig.rxrangeMax[i] = 2000u;

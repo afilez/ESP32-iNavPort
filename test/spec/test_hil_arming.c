@@ -129,13 +129,14 @@ bool attitudeGetPreparedImu(imuSample_t *out)
 }
 
 /* iNav default mode ranges (fc/rc_modes.c s_defaultConditions): ARM on AUX1
- * steps 24..48. */
+ * steps 24..48.  Raw wire order follows the default AETR map: CH3 throttle,
+ * CH4 yaw. */
 static void hilFrame(uint16_t *frame, uint16_t throttleUs)
 {
     frame[0] = 1500;
     frame[1] = 1500;
-    frame[2] = 1500; /* yaw */
-    frame[3] = throttleUs;
+    frame[2] = throttleUs; /* raw CH3: throttle */
+    frame[3] = 1500; /* raw CH4: yaw */
     frame[4] = 2000; /* AUX1: ARM */
     frame[5] = 1000;
     frame[6] = 1000;
