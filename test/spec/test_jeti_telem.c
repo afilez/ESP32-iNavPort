@@ -1832,6 +1832,46 @@ static void test_feature_off_on_lazy_init_and_rejects_stale_request(void)
     TEST_ASSERT_EQUAL_UINT8_ARRAY(kFrameInavD1, tx, sizeof(kFrameInavD1));
 }
 
+static void test_feature_apply_mask_toggles_telemetry_with_lazy_init(void)
+{
+    uint8_t tx[TELEM_FRAME_MAX];
+    uint8_t rf[EXBUS_MAX_REQUEST_FRAME_SIZE];
+    uint32_t ts = 0u;
+    int len;
+
+    useRealDataSources();
+    s_vbatConfigured = true;
+    s_batteryVoltage = 1234u;
+    featureClear(FEATURE_TELEMETRY);
+    jetiTelemProcess();
+    TEST_ASSERT_FALSE(jetiTelemTestInitialized());
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_ZERO,
+                            jetiTelemTestTransceiveState());
+
+    captureRequest(0x55u, EXBUS_EX_REQUEST, false, 80000u);
+    TEST_ASSERT_TRUE(featureApplyMask(featureMask() | FEATURE_TELEMETRY));
+    s_nowUs = 80001u;
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_TRUE(jetiTelemTestInitialized());
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_RX, jetiTelemTestTransceiveState());
+    TEST_ASSERT_FALSE(jetiExbusTakeRequest(rf, &ts));
+
+    s_nowUs = 80100u;
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, 80100u);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_UINT8(sizeof(kFrameInavD1), (uint8_t)len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(kFrameInavD1, tx, sizeof(kFrameInavD1));
+
+    TEST_ASSERT_TRUE(featureApplyMask(featureMask() & ~FEATURE_TELEMETRY));
+    s_nowUs = 80200u;
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_FALSE(jetiTelemTestInitialized());
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_ZERO,
+                            jetiTelemTestTransceiveState());
+}
+
 static void test_feature_toggle_1_0_1_rejects_old_request(void)
 {
     uint8_t tx[TELEM_FRAME_MAX];
@@ -1898,6 +1938,7 @@ int main(void)
     RUN_TEST(test_echo_reply_bytes_do_not_corrupt_state);
     RUN_TEST(test_feature_off_clears_request_and_tx_state);
     RUN_TEST(test_feature_off_on_lazy_init_and_rejects_stale_request);
+    RUN_TEST(test_feature_apply_mask_toggles_telemetry_with_lazy_init);
     RUN_TEST(test_feature_toggle_1_0_1_rejects_old_request);
     return UNITY_END();
 }

@@ -98,6 +98,7 @@ void osdStatsUpdate(uint32_t dtUs)
 #include "sensors/sensor_bus.h"
 #include "target_config.h"
 #include "telemetry/crsf_telem.h"
+#include "telemetry/jeti_telem.h"
 #include "uart/serial_port.h"
 #include "uart/uart_manager.h"
 
@@ -154,6 +155,7 @@ void silHostTelemetry(uint32_t nowMs, const rcChannels_t *rc,
 #define FC_HOUSEKEEPING_HZ 10U
 #define FC_TELEMETRY_HZ    100U
 #define FC_IBUS_SERVICE_HZ 1000U
+#define FC_JETI_SERVICE_HZ 500U
 /* iNav TASK_SERIAL: 100 Hz, LOW priority (fc_tasks.c:488-493). */
 #define FC_SERIAL_HZ       100U
 
@@ -216,6 +218,8 @@ static bool s_navOutputValid;
 static altitudeHold_t s_altHold;
 static uint32_t s_rangefinderNextMs;
 static bool s_rxIbusSlotRegistered;
+static bool s_rxJetiSlotRegistered;
+static bool s_rxJetiProviderActive;
 static bool s_ibusMasterSlotRegistered;
 static fwLandingDetector_t s_landingDetector;
 static fwLaunch_t s_launch;
@@ -1125,6 +1129,16 @@ static void rxIbusSlot(void *arg)
     ibusTelemetryPortService();
 }
 
+static void rxJetiSlot(void *arg)
+{
+    (void)arg;
+    if (!s_rxJetiProviderActive) {
+        return;
+    }
+    rxServiceJeti();
+    jetiTelemProcess();
+}
+
 static void ibusMasterSlot(void *arg)
 {
     (void)arg;
@@ -1788,6 +1802,8 @@ static void serialRuntimeApply(const serialConfig_t *config)
 {
     portConfig_t view;
     char err[96] = "";
+    bool serialApplyOk;
+    bool rxReady = false;
 
     if (config == NULL) {
         return;
@@ -1817,10 +1833,16 @@ static void serialRuntimeApply(const serialConfig_t *config)
         FC_LOG_ERROR("Serial runtime apply: IBUS master requires a reboot\n");
         return;
     }
+    if (serialRxProviderActive(&view, PORT_PROVIDER_JETIEXBUS) &&
+        !s_rxJetiSlotRegistered) {
+        FC_LOG_ERROR("Serial runtime apply: JETIEXBUS RX requires a reboot\n");
+        return;
+    }
     uartSetPortConfig(&view);
     ibusMasterServiceConfigure(
         portFunctionActive(&view, PORT_FUNCTION_IBUS_MASTER));
-    if (!serialApplyConfig(&view)) {
+    serialApplyOk = serialApplyConfig(&view);
+    if (!serialApplyOk) {
         FC_LOG_ERROR("Serial runtime apply: a port failed to open\n");
     }
     if (!s_uartReady) {
@@ -1833,7 +1855,15 @@ static void serialRuntimeApply(const serialConfig_t *config)
             FC_LOG_ERROR("Serial runtime apply: RX config rejected\n");
         } else if (!rxInit()) {
             FC_LOG_ERROR("Serial runtime apply: receiver reopen failed\n");
+        } else {
+            rxReady = true;
         }
+    }
+    s_rxJetiProviderActive =
+        serialApplyOk && rxReady &&
+        serialRxProviderActive(&view, PORT_PROVIDER_JETIEXBUS);
+    if (s_rxJetiProviderActive && feature(FEATURE_TELEMETRY)) {
+        jetiTelemInit();
     }
     if (portFunctionActive(&view, PORT_FUNCTION_GNSS)) {
         (void)gnssUartInit(s_uartReady);
@@ -2075,6 +2105,12 @@ void fcMain(void)
         FC_LOG_ERROR("ADC init failed; affected channels read 0\n");
     }
     batteryInit();
+#if !defined(SIL_HOST)
+    if (serialRxProviderActive(&portCfg, PORT_PROVIDER_JETIEXBUS) &&
+        feature(FEATURE_TELEMETRY)) {
+        jetiTelemInit();
+    }
+#endif
 
     fcControlRateBind();
     (void)schedulerRegister("imu", FC_IMU_HZ,
@@ -2137,6 +2173,15 @@ void fcMain(void)
         }
     } else {
         FC_LOG_INFO("IBUS master: no IBUS master port, task not registered\n");
+    }
+    if (serialRxProviderActive(&portCfg, PORT_PROVIDER_JETIEXBUS)) {
+        s_rxJetiProviderActive = true;
+        s_rxJetiSlotRegistered =
+            schedulerRegister("rx-jeti", FC_JETI_SERVICE_HZ,
+                              SCHEDULER_PRIORITY_HIGH, rxJetiSlot, NULL);
+        if (!s_rxJetiSlotRegistered) {
+            FC_LOG_ERROR("JETI RX service registration failed\n");
+        }
     }
     (void)schedulerRegister("housekeeping", FC_HOUSEKEEPING_HZ,
                             SCHEDULER_PRIORITY_HIGH, housekeepingSlot, NULL);

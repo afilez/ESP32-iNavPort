@@ -130,6 +130,7 @@ idf_component_register(
         "bridge/msp_to_crsf_compat.c"
         "bridge/crsf_bridge.c"
         "telemetry/crsf_telem.c"
+        "telemetry/jeti_telem.c"
         "bridge/fc_bridge.c"
         "cli/console.c"
         "protocol/msp/msp_protocol.c"

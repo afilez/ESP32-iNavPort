@@ -15,7 +15,9 @@
 #include "control/setpoint.h"
 #include "hal_console.h"
 #include "rc/rc_channels.h"
+#include "rx/rx.h"
 #include "telemetry/crsf_telem.h"
+#include "telemetry/jeti_telem.h"
 #include "uart/uart_manager.h"
 
 static rcChannels_t s_rc;
@@ -165,6 +167,20 @@ int uartReadIBUSPort(int port, uint8_t *buf, int maxLen, int timeoutMs)
  * does not link rx/rx.c, so the pump has nothing to read here.
  */
 void rxProcess(void)
+{
+}
+
+/* SIL_HOST replaces main/rx/rx.c and the JETI telemetry service with these
+ * strong link-time doubles; fc_main still references the rx-jeti slot. */
+void rxServiceJeti(void)
+{
+}
+
+void jetiTelemInit(void)
+{
+}
+
+void jetiTelemProcess(void)
 {
 }
 

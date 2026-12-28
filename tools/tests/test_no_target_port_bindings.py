@@ -147,6 +147,42 @@ class TestFcRxWiring(unittest.TestCase):
         self.assertIn("uartProviderUsesSharedBus(", text)
 
 
+class TestFcJetiWiring(unittest.TestCase):
+    def test_fc_main_registers_the_rx_jeti_slot(self):
+        text = strip_comments(
+            (ROOT / "main" / "fc_main.c").read_text(encoding="utf-8")
+        )
+        self.assertIn('schedulerRegister("rx-jeti"', text)
+        self.assertIn("JETIEXBUS RX requires a reboot", text)
+        self.assertIn("rxServiceJeti();", text)
+        self.assertIn("jetiTelemProcess();", text)
+        self.assertIn("s_rxJetiSlotRegistered", text)
+        self.assertIn("JETI RX service registration failed", text)
+        task_guard = text.index('"rx-jeti"')
+        provider_guard = text.rindex(
+            "serialRxProviderActive(&portCfg, PORT_PROVIDER_JETIEXBUS)",
+            0,
+            task_guard,
+        )
+        self.assertLess(provider_guard, task_guard)
+
+    def test_fc_main_initialises_jeti_telemetry_after_battery_before_scheduler(
+        self,
+    ):
+        text = strip_comments(
+            (ROOT / "main" / "fc_main.c").read_text(encoding="utf-8")
+        )
+        self.assertEqual(2, text.count("jetiTelemInit();"))
+        fc_main = text.index("void fcMain(void)")
+        battery = text.index("batteryInit();", fc_main)
+        scheduler = text.index("schedulerRegister(", battery)
+        scheduler_start = text.index("schedulerStart()", fc_main)
+        jeti_init = text.index("jetiTelemInit();", fc_main)
+        self.assertLess(battery, jeti_init)
+        self.assertLess(jeti_init, scheduler)
+        self.assertLess(jeti_init, scheduler_start)
+
+
 class TestFcIbusWiring(unittest.TestCase):
     def test_fc_main_keeps_the_ibus_receiver_and_master_separate(self):
         text = strip_comments(

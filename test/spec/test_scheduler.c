@@ -557,6 +557,34 @@ static void test_rejects_priority_above_realtime(void)
     TEST_ASSERT_EQUAL_UINT32(0U, schedulerTaskCount());
 }
 
+static void test_registration_capacity_covers_fc_tasks(void)
+{
+    static const char *const fcTasks[] = {
+        "imu", "sensor-slow", "nav", "control", "serial", "servo-trim",
+        "battery", "telemetry", "rx-ibus", "ibus-master", "housekeeping",
+        "rx-jeti"
+    };
+    size_t i;
+
+    TEST_ASSERT_TRUE(SCHEDULER_MAX_TASKS >= 12U);
+    for (i = 0U; i < sizeof(fcTasks) / sizeof(fcTasks[0]); i++) {
+        TEST_ASSERT_TRUE(schedulerRegister(fcTasks[i], 500U,
+                                           SCHEDULER_PRIORITY_HIGH, countTask,
+                                           &s_count500));
+    }
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)(sizeof(fcTasks) / sizeof(fcTasks[0])),
+                             schedulerTaskCount());
+    while (schedulerTaskCount() < SCHEDULER_MAX_TASKS) {
+        TEST_ASSERT_TRUE(schedulerRegister("extra", 10U,
+                                           SCHEDULER_PRIORITY_LOW, countTask,
+                                           &s_count10));
+    }
+    TEST_ASSERT_FALSE(schedulerRegister("overflow", 10U,
+                                        SCHEDULER_PRIORITY_LOW, countTask,
+                                        &s_count10));
+    TEST_ASSERT_EQUAL_UINT32(SCHEDULER_MAX_TASKS, schedulerTaskCount());
+}
+
 static void test_info_indices_follow_registration_order(void)
 {
     schedulerTaskInfo_t info;
@@ -629,6 +657,7 @@ int main(void)
     RUN_TEST(test_realtime_runs_before_due_medium);
     RUN_TEST(test_higher_dynamic_priority_runs_first);
     RUN_TEST(test_rejects_priority_above_realtime);
+    RUN_TEST(test_registration_capacity_covers_fc_tasks);
     RUN_TEST(test_info_indices_follow_registration_order);
     RUN_TEST(test_overrun_task_runs_once_per_tick);
     return UNITY_END();

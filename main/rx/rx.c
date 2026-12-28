@@ -1009,7 +1009,10 @@ void rxProcess(void)
         }
         rxRuntimeConfig_t *runtime = runtimeAt(instance);
 
-        if (s_opened[instance] && runtime->rcProcessFrameFn != NULL) {
+        /* D28: the 500 Hz rx-jeti slot is the sole JETI parser driver. */
+        if (s_opened[instance] &&
+            runtime->provider != RX_PROVIDER_JETIEXBUS &&
+            runtime->rcProcessFrameFn != NULL) {
             (void)runtime->rcProcessFrameFn(runtime);
         }
     }
@@ -1095,4 +1098,3 @@ const rxRuntimeState_t *rxGetRuntimeState(void)
 {
     return &s_state;
 }
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                           

@@ -708,6 +708,30 @@ void test_rx_service_skips_non_jeti_instances(void)
     TEST_ASSERT_EQUAL_UINT32(4u, serialRxPending(TEST_PORT));
 }
 
+void test_rx_process_skips_jeti_parser_and_service_consumes_bytes(void)
+{
+    selectJeti(TEST_PORT);
+    fakeClockSetMs(1u);
+    fakeClockSetUs(5000u);
+    mockSerialPlatformQueueRx(TEST_PORT, FRAME_A, CHANNEL_FRAME_LEN);
+
+    rxProcess();
+    TEST_ASSERT_EQUAL_UINT32(CHANNEL_FRAME_LEN, serialRxPending(TEST_PORT));
+    TEST_ASSERT_FALSE(rxGetRuntimeState()->valid);
+
+    rxServiceJeti();
+    TEST_ASSERT_EQUAL_UINT32(0u, serialRxPending(TEST_PORT));
+    TEST_ASSERT_FALSE(rxGetRuntimeState()->valid);
+
+    fakeClockSetMs(2u);
+    fakeClockSetUs(6000u);
+    rxProcess();
+    TEST_ASSERT_TRUE(rxGetRuntimeState()->valid);
+    TEST_ASSERT_EQUAL_UINT8(JETIEXBUS_CHANNEL_COUNT, rxGetChannels()->count);
+    TEST_ASSERT_EQUAL_UINT16(RAW_A[0], rxGetChannelValue(0u));
+    TEST_ASSERT_EQUAL_UINT16(RAW_A[15], rxGetChannelValue(15u));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -727,5 +751,6 @@ int main(void)
     RUN_TEST(test_per_instance_contexts_do_not_cross_talk);
     RUN_TEST(test_serial_rx_init_dispatches_and_rejects_invalid_args);
     RUN_TEST(test_rx_service_skips_non_jeti_instances);
+    RUN_TEST(test_rx_process_skips_jeti_parser_and_service_consumes_bytes);
     return UNITY_END();
 }
