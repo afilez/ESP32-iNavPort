@@ -118,9 +118,10 @@ Mode dispatch:
   `docs/fc/failsafe-chain-design.md` §6.10) and the armed/disarmed slot policy
   is the table in §12 below. This layer never emits a private "failsafe pulse
   table"; a narrower active range clamps whatever the chain commands.
-- While disarmed, an output fed by `INPUT_STABILIZED_THROTTLE` or
-  `INPUT_RC_THROTTLE` is set to `mincommand`
-  (`src/main/flight/servos.c:458-471`).
+- While disarmed, an output fed by `INPUT_STABILIZED_THROTTLE` is set to
+  `mincommand` on every TARGET; `INPUT_RC_THROTTLE` keeps its normal mixed
+  value. This is a project deviation from iNav's `servos.c:464-475`, which
+  also overrides `INPUT_RC_THROTTLE` on gyro-enabled builds.
 - Servo LPF: `main/control/servo_filter.c` implements iNav `filterServos()`
   (`src/main/flight/servos.c:230-247`) with the biquad section from
   `src/main/common/filter.c:208-224` and `:266-283`, using
@@ -235,6 +236,7 @@ servo slots are separate facts.
 - The disarmed policy is a fixed table: motor slots get
   `mixerMotorZeroUs()` (`3d_neutral` with `FEATURE_REVERSIBLE_MOTORS`,
   otherwise `min_command`) then `mixerApplyDisarmedOverride()`, servo slots
-  keep the normal `mixerApply()` output with the throttle axis forced to 0,
-  and throttle-mixed servos use `mincommand`.  Arming sets
+  keep the normal `mixerApply()` output, and only
+  `INPUT_STABILIZED_THROTTLE`-fed servo targets use `mincommand`;
+  `INPUT_RC_THROTTLE` keeps its normal value on every TARGET.  Arming sets
   `SET_REVERSIBLE_MOTORS_FORWARD` so the first 3D pass starts forward.

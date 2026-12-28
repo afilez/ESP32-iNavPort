@@ -20,7 +20,7 @@ References in this document are to `tools/reference/inav/src/main/`
 | `mixerConfig_t` | `src/main/flight/mixer_profile.h:13-23` | `reshape`: only `platformType`, `hasFlaps`, `motorstopOnLow`, `motorDirectionInverted`, `appliedMixerPreset`, `switchTransitionTimer` |
 | `motorstop_on_low` | `src/main/fc/settings.yaml:1402-1406`, `src/main/flight/mixer.c:142-144,242-268` | `same`: stored in `mixerProfiles[active].mixer_config.motorstopOnLow`; exposed as `0xF004` and shared with `MSP2_INAV_MIXER` byte 2 |
 | `throttle_idle`, `throttle_scale` | `src/main/fc/settings.yaml:1260-1271`, `src/main/flight/mixer.c:110-117,595-605` | `same` formula in battery profile `motor.throttleIdle`/`.throttleScale`; exposed through virtual settings `0xF002`/`0xF003` and CLI |
-| `mixerApply` | `src/main/flight/servos.c:273-471` (`servoMixer()`) | `rename`; `reshape` signature: `(rc, ctl, outUs, count, dtUs)`; the rule loop and output scaling are `:401-455` |
+| `mixerApply` | `src/main/flight/servos.c:273-477` (`servoMixer()`) | `rename`; `reshape` signature: `(rc, ctl, outUs, count, dtUs, armed)`; the rule loop and output scaling are `:401-460`; deviation: the disarmed mincommand override applies only to `INPUT_STABILIZED_THROTTLE`, not `INPUT_RC_THROTTLE`, on every TARGET |
 | factory rule table | `src/main/flight/servos.c:76-87` (`Reset_servoMixers`) | `same`: every slot zero, `conditionId` -1; no default mixer is shipped |
 
 ## 1. Purpose
@@ -114,9 +114,11 @@ for every output j:
 - `conditionId` -1 is "always true"; any other id must be set, otherwise the
   rule's input is forced to 0 (`src/main/flight/servos.c:410-413`,
   `src/main/programming/logic_condition.c:1018-1024`).
-- While disarmed, every output fed by `INPUT_STABILIZED_THROTTLE` or
-  `INPUT_RC_THROTTLE` is replaced by `motorConfig()->mincommand`
-  (`src/main/flight/servos.c:458-471`).
+- **Deviation from iNav 8.0** (`src/main/flight/servos.c:464-475`): while
+  disarmed, only outputs fed by the closed-loop `INPUT_STABILIZED_THROTTLE`
+  are replaced by `motorConfig()->mincommand`. `INPUT_RC_THROTTLE` is direct
+  stick pass-through and keeps its normal mixed value; this applies to every
+  TARGET regardless of `TARGET_SENSOR_SUPPORT`/`DISABLE_GYRO`.
 - **No default mixer is shipped.** `Reset_servoMixers()` zeroes all rules
   (`targetChannel` 0, `inputSource` 0, `rate` 0, `speed` 0, `conditionId` -1,
   `src/main/flight/servos.c:76-87`), and the empty table makes every output
@@ -298,9 +300,10 @@ References: `flight/mixer.c:110-117`, `:142-144`, `:225-267`, `:242-268`,
 - `servoParams.min` / `max` outside 500..2500, or `min >= max`: rejected by the
   owner of the output range; the mixer never sees it.
 - A rule whose `conditionId` names a false logic condition contributes 0.
-- Unarmed throttle outputs are replaced by `mincommand` in the mixer itself
-  (`src/main/flight/servos.c:458-471`); the disarmed override for the remaining
-  slots is the output layer's policy (`o3-output-layer.md` §12).
+- Unarmed `INPUT_STABILIZED_THROTTLE` outputs are replaced by `mincommand` in
+  the mixer itself on every TARGET; `INPUT_RC_THROTTLE` keeps its normal value.
+  The disarmed override for the remaining slots is the output layer's policy
+  (`o3-output-layer.md` §12).
 
 References: `src/main/flight/servos.c:409-413`, `:458-471`.
 
