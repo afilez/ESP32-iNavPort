@@ -224,6 +224,29 @@ void test_storage_legacy_physical_slots_migrate(void)
                                 .baudIndex[SERIAL_BAUD_SLOT_MSP]);
 }
 
+void test_jetiexbus_provider_resolves_half_duplex_and_name(void)
+{
+    portConfig_t cfg;
+    portProvider_t parsed = PORT_PROVIDER_CRSF;
+    char err[96] = "";
+
+    TEST_ASSERT_EQUAL_INT(3, PORT_PROVIDER_JETIEXBUS);
+    TEST_ASSERT_EQUAL_STRING("JETIEXBUS",
+                             portProviderName(PORT_PROVIDER_JETIEXBUS));
+    TEST_ASSERT_TRUE(portProviderFromName("jetiexbus", &parsed));
+    TEST_ASSERT_EQUAL_INT(PORT_PROVIDER_JETIEXBUS, parsed);
+
+    TEST_ASSERT_TRUE(paramSet("serialrx_provider", PORT_PROVIDER_JETIEXBUS,
+                              NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_RX_SERIAL, NULL,
+                                         err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_PROVIDER_JETIEXBUS, cfg.ports[1].provider);
+    TEST_ASSERT_EQUAL_UINT32(125000u, cfg.ports[1].baud);
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_HALF_DUPLEX, cfg.ports[1].commMode);
+    TEST_ASSERT_FALSE(cfg.ports[1].rxInvert);
+}
+
 static void test_frozen_serial_armed_rejects_mapping_change(void)
 {
     serialConfig_t before;
@@ -321,6 +344,7 @@ int main(void)
     RUN_TEST(test_unused_1_mask_round_trips_through_storage);
     RUN_TEST(test_storage_legacy_physical_slots_migrate);
     RUN_TEST(test_mirrors_follow_commit);
+    RUN_TEST(test_jetiexbus_provider_resolves_half_duplex_and_name);
     RUN_TEST(test_frozen_serial_armed_rejects_mapping_change);
     RUN_TEST(test_frozen_serial_disarmed_mapping_change_config_only);
     RUN_TEST(test_frozen_serial_mapping_neutral_updates_active_and_applies);

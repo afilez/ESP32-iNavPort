@@ -64,6 +64,16 @@ static inline uartFrameFormat_t uartFrameFormatForProvider(
     return format;
 }
 
+/*
+ * iBUS and JETI EX Bus use the same shared single-wire bus model: a normal
+ * duplex UART with external diode combining, so TX must be open-drain.
+ */
+static inline bool uartProviderUsesSharedBus(portProvider_t provider)
+{
+    return provider == PORT_PROVIDER_IBUS ||
+           provider == PORT_PROVIDER_JETIEXBUS;
+}
+
 typedef struct {
     bool             enabled;
     portFunction_t   function;

@@ -235,6 +235,8 @@ typedef enum {
     PORT_PROVIDER_CRSF = 0,
     PORT_PROVIDER_IBUS,
     PORT_PROVIDER_SBUS,
+    /* Appended; keeps the stored values of the existing providers. */
+    PORT_PROVIDER_JETIEXBUS,
     PORT_PROVIDER_COUNT
 } portProvider_t;
 

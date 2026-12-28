@@ -3911,6 +3911,39 @@ static void test_rx_reports_ibus_snapshot(void)
     assertExpected();
 }
 
+static void test_rx_reports_jetiexbus_provider(void)
+{
+    rxStubSetState(RX_PROVIDER_JETIEXBUS, 0, 125000, true, 0, 100, 2);
+    rxStubSetChannel(0, 1500);
+    rxStubSetChannel(1, 1000);
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("rx\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("rx\r\n");
+    expectedAppend("provider JETIEXBUS\r\n");
+    expectedAppend("uart 0\r\n");
+    expectedAppend("baud 125000\r\n");
+    expectedAppend("valid 1\r\n");
+    expectedAppend("age_ms 100\r\n");
+    expectedAppend("link_quality 100\r\n");
+    expectedAppend("uart_rx 0\r\n");
+    expectedAppend("uart_dropped 0\r\n");
+    expectedAppend("channels 2\r\n");
+    expectedAppend("ibus_bytes -\r\n");
+    expectedAppend("ibus_servo -\r\n");
+    expectedAppend("ibus_requests -\r\n");
+    expectedAppend("ibus_last_len -\r\n");
+    expectedAppend("ch 0 1500\r\n");
+    expectedAppend("ch 1 1000\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+}
+
 static void test_rx_reports_none_provider(void)
 {
     enterCli();
@@ -4791,7 +4824,7 @@ static void test_get_enum_parameter_prints_allowed_values(void)
     expectedReset();
     expectedAppend("get serialrx_provider\r\n");
     expectedAppendParamLine("serialrx_provider", 0);
-    expectedAppendGetValues("CRSF, IBUS, SBUS");
+    expectedAppendGetValues("CRSF, IBUS, SBUS, JETIEXBUS");
     expectedAppend(s_prompt);
     assertExpected();
 }
@@ -4814,6 +4847,8 @@ static void test_enum_value_names_match_port_config(void)
         TEST_ASSERT_EQUAL_STRING(portProviderName((portProvider_t)i),
                                  paramEnumValueName(providers, i));
     }
+    TEST_ASSERT_EQUAL_STRING("JETIEXBUS",
+                             paramEnumValueName(providers, 3));
 }
 
 static void test_get_all_parameters(void)
@@ -4852,7 +4887,7 @@ static void test_get_all_parameters(void)
     expectedAppendParamLine("serial_port_2_baud", 115200);
     expectedAppendGetRange("0", "10000000");
     expectedAppendParamLine("serialrx_provider", 0);
-    expectedAppendGetValues("CRSF, IBUS, SBUS");
+    expectedAppendGetValues("CRSF, IBUS, SBUS, JETIEXBUS");
     expectedAppendParamLine("serialrx_uart", 0);
     expectedAppendGetRange("0", "255");
     expectedAppendParamLine("feature_led_strip", 1);
@@ -5418,6 +5453,26 @@ static void test_set_enum_name(void)
 
     TEST_ASSERT_TRUE(paramGet("serialrx_provider", &value));
     TEST_ASSERT_EQUAL_INT32(1, value);
+}
+
+static void test_set_serialrx_provider_jetiexbus_name(void)
+{
+    int32_t value = -1;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+
+    feedText("set serialrx_provider=JETIEXBUS\r\n");
+    processAll();
+
+    expectedReset();
+    expectedAppend("set serialrx_provider=JETIEXBUS\r\n");
+    expectedAppend("serialrx_provider set to JETIEXBUS");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    TEST_ASSERT_TRUE(paramGet("serialrx_provider", &value));
+    TEST_ASSERT_EQUAL_INT32(3, value);
 }
 
 static void test_dump_reports_airmode_enum_name(void)
@@ -9226,6 +9281,7 @@ int main(void)
     RUN_TEST(test_resource_single_pin);
     RUN_TEST(test_resource_invalid_argument);
     RUN_TEST(test_rx_reports_ibus_snapshot);
+    RUN_TEST(test_rx_reports_jetiexbus_provider);
     RUN_TEST(test_rx_reports_none_provider);
     RUN_TEST(test_map_print_parse_round_trip);
     RUN_TEST(test_map_arbitrary_aert_permutations);
@@ -9278,6 +9334,7 @@ int main(void)
     RUN_TEST(test_set_with_spaces_succeeds);
     RUN_TEST(test_set_no_equals_behaves_like_get);
     RUN_TEST(test_set_enum_name);
+    RUN_TEST(test_set_serialrx_provider_jetiexbus_name);
     RUN_TEST(test_set_servo_protocol_enum);
     RUN_TEST(test_set_report_cell_voltage);
     RUN_TEST(test_dump_reports_airmode_enum_name);

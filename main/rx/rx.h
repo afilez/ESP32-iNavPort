@@ -63,7 +63,8 @@ typedef enum {
     RX_PROVIDER_NONE = 0,
     RX_PROVIDER_CRSF,
     RX_PROVIDER_IBUS,
-    RX_PROVIDER_SBUS
+    RX_PROVIDER_SBUS,
+    RX_PROVIDER_JETIEXBUS
 } rxProvider_e;
 
 /* iNav 7.1.0-RC1 rxReceiverType_e (src/main/rx/rx.h:62-67).  Only SERIAL has a

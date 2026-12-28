@@ -147,6 +147,7 @@ set(RX_SOURCES
     ${CMAKE_SOURCE_DIR}/../main/rx/rx_crsf.c
     ${CMAKE_SOURCE_DIR}/../main/rx/rx_ibus.c
     ${CMAKE_SOURCE_DIR}/../main/rx/rx_sbus.c
+    ${CMAKE_SOURCE_DIR}/../main/rx/rx_jetiexbus.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/crsf/crsf_protocol.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_slave.c
     ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
@@ -1712,6 +1713,7 @@ add_executable(test_hil_arming
     ${CMAKE_SOURCE_DIR}/../main/rx/rx_crsf.c
     ${CMAKE_SOURCE_DIR}/../main/rx/rx_ibus.c
     ${CMAKE_SOURCE_DIR}/../main/rx/rx_sbus.c
+    ${CMAKE_SOURCE_DIR}/../main/rx/rx_jetiexbus.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/crsf/crsf_protocol.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/ibus/ibus_slave.c
     ${CMAKE_SOURCE_DIR}/../main/pwm/pwm_output.c

@@ -668,6 +668,7 @@ static void test_rx_plus_sbus_output_rejects_non_sbus_provider(void)
     static const portProvider_t providers[] = {
         PORT_PROVIDER_CRSF,
         PORT_PROVIDER_IBUS,
+        PORT_PROVIDER_JETIEXBUS,
     };
     uint32_t mask =
         SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_SERVO_SERIAL;
@@ -692,6 +693,7 @@ static void test_rx_plus_sbus_comm_mode_requires_sbus_provider(void)
     static const portProvider_t rejected[] = {
         PORT_PROVIDER_CRSF,
         PORT_PROVIDER_IBUS,
+        PORT_PROVIDER_JETIEXBUS,
     };
     uint32_t mask =
         SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_SERVO_SERIAL;
@@ -805,6 +807,86 @@ static void test_crsf_rx_is_full_duplex(void)
 #endif
     TEST_ASSERT_EQUAL_INT(SERIAL_COMM_FULL_DUPLEX, cfg.ports[1].commMode);
     TEST_ASSERT_EQUAL_INT(SERIAL_COMM_FULL_DUPLEX, cfg.ports[2].commMode);
+}
+
+static void test_provider_table_names_and_order(void)
+{
+    static const char *const names[] = {
+        "CRSF", "IBUS", "SBUS", "JETIEXBUS",
+    };
+
+    TEST_ASSERT_EQUAL_INT(0, PORT_PROVIDER_CRSF);
+    TEST_ASSERT_EQUAL_INT(1, PORT_PROVIDER_IBUS);
+    TEST_ASSERT_EQUAL_INT(2, PORT_PROVIDER_SBUS);
+    TEST_ASSERT_EQUAL_INT(3, PORT_PROVIDER_JETIEXBUS);
+    TEST_ASSERT_EQUAL_INT(4, PORT_PROVIDER_COUNT);
+
+    for (int i = 0; i < 4; ++i) {
+        portProvider_t parsed = PORT_PROVIDER_CRSF;
+
+        TEST_ASSERT_EQUAL_STRING(names[i], portProviderName((portProvider_t)i));
+        TEST_ASSERT_TRUE(portProviderFromName(names[i], &parsed));
+        TEST_ASSERT_EQUAL_INT(i, parsed);
+    }
+
+    {
+        portProvider_t parsed = PORT_PROVIDER_CRSF;
+
+        TEST_ASSERT_TRUE(portProviderFromName("jetiexbus", &parsed));
+        TEST_ASSERT_EQUAL_INT(PORT_PROVIDER_JETIEXBUS, parsed);
+        TEST_ASSERT_TRUE(portProviderFromName("3", &parsed));
+        TEST_ASSERT_EQUAL_INT(PORT_PROVIDER_JETIEXBUS, parsed);
+        TEST_ASSERT_FALSE(portProviderFromName("BOGUS", &parsed));
+        TEST_ASSERT_EQUAL_STRING("UNKNOWN",
+                                 portProviderName(PORT_PROVIDER_COUNT));
+    }
+}
+
+static void test_jetiexbus_rx_is_half_duplex_125000(void)
+{
+    portConfig_t cfg;
+    uartFrameFormat_t frame;
+    serialCommMode_t mode = SERIAL_COMM_SIMPLEX_RX;
+    char err[96] = "";
+
+    TEST_ASSERT_TRUE(paramSet("serialrx_provider", PORT_PROVIDER_JETIEXBUS,
+                              NULL));
+    TEST_ASSERT_TRUE(portConfigApplyPort(1u, SERIAL_FUNCTION_RX_SERIAL, NULL,
+                                         err, sizeof(err)));
+    TEST_ASSERT_TRUE(portConfigResolve(&cfg, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(PORT_FUNCTION_SERIAL_RX, cfg.ports[1].function);
+    TEST_ASSERT_EQUAL_INT(PORT_PROVIDER_JETIEXBUS, cfg.ports[1].provider);
+    TEST_ASSERT_EQUAL_UINT32(125000u, cfg.ports[1].baud);
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_HALF_DUPLEX, cfg.ports[1].commMode);
+    TEST_ASSERT_FALSE(cfg.ports[1].rxInvert);
+    TEST_ASSERT_FALSE(cfg.ports[1].txInvert);
+
+    TEST_ASSERT_EQUAL_INT(
+        PORT_PROVIDER_JETIEXBUS,
+        portConfigMaskProvider(SERIAL_FUNCTION_RX_SERIAL,
+                               PORT_PROVIDER_JETIEXBUS));
+    TEST_ASSERT_TRUE(portConfigCommMode(SERIAL_FUNCTION_RX_SERIAL,
+                                        PORT_PROVIDER_JETIEXBUS, &mode, err,
+                                        sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_HALF_DUPLEX, mode);
+    mode = SERIAL_COMM_SIMPLEX_RX;
+    TEST_ASSERT_TRUE(portConfigCommMode(
+        SERIAL_FUNCTION_RX_SERIAL | SERIAL_FUNCTION_TELEMETRY_IBUS,
+        PORT_PROVIDER_JETIEXBUS, &mode, err, sizeof(err)));
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_HALF_DUPLEX, mode);
+
+    frame = uartFrameFormatForProvider(PORT_PROVIDER_JETIEXBUS);
+    TEST_ASSERT_EQUAL_UINT8(HAL_UART_DATA_BITS_8, frame.dataBits);
+    TEST_ASSERT_EQUAL_UINT8(HAL_UART_PARITY_NONE, frame.parity);
+    TEST_ASSERT_EQUAL_UINT8(HAL_UART_STOP_BITS_1, frame.stopBits);
+}
+
+static void test_shared_bus_open_drain_predicate(void)
+{
+    TEST_ASSERT_TRUE(uartProviderUsesSharedBus(PORT_PROVIDER_IBUS));
+    TEST_ASSERT_TRUE(uartProviderUsesSharedBus(PORT_PROVIDER_JETIEXBUS));
+    TEST_ASSERT_FALSE(uartProviderUsesSharedBus(PORT_PROVIDER_CRSF));
+    TEST_ASSERT_FALSE(uartProviderUsesSharedBus(PORT_PROVIDER_SBUS));
 }
 
 static void test_describe_uses_rates(void)
@@ -1579,6 +1661,7 @@ static void test_serial_config_write_requires_sbus_provider_for_rx_sbus_share(vo
     static const portProvider_t rejected[] = {
         PORT_PROVIDER_CRSF,
         PORT_PROVIDER_IBUS,
+        PORT_PROVIDER_JETIEXBUS,
     };
     uint8_t entry[9];
     uint8_t reply[256];
@@ -1811,5 +1894,8 @@ int main(void)
     RUN_TEST(test_lp_uart_half_duplex_is_accepted);
     RUN_TEST(test_sbus_rx_is_simplex_rx);
     RUN_TEST(test_crsf_rx_is_full_duplex);
+    RUN_TEST(test_provider_table_names_and_order);
+    RUN_TEST(test_jetiexbus_rx_is_half_duplex_125000);
+    RUN_TEST(test_shared_bus_open_drain_predicate);
     return UNITY_END();
 }

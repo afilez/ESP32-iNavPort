@@ -199,6 +199,34 @@ static void test_serial_rx_ibus_requests_both_pads(void)
     TEST_ASSERT_TRUE(plan.uartTxEnabled[0]);
 }
 
+static void test_serial_rx_jetiexbus_requests_both_pads(void)
+{
+    serialConfig_t cfg;
+    pinPlanRequest_t requests[PIN_PLAN_MAX_REQUESTS];
+    pinPlan_t plan;
+    const pinPlanRequest_t *rx;
+    const pinPlanRequest_t *tx;
+    size_t count = 0;
+    char err[160] = "";
+
+    TEST_ASSERT_TRUE(portConfigGetSerialConfig(&cfg));
+    cfg.serialRxProvider = PORT_PROVIDER_JETIEXBUS;
+    cfg.portConfigs[serialPortToRow(0u)].functionMask =
+        SERIAL_FUNCTION_RX_SERIAL;
+    TEST_ASSERT_TRUE(pinPlanBuild(&cfg, requests, PIN_PLAN_MAX_REQUESTS,
+                                  &count, err, sizeof(err)));
+
+    rx = findRequest(requests, count, PIN_OWNER_UART_RX, 0u);
+    tx = findRequest(requests, count, PIN_OWNER_UART_TX, 0u);
+    TEST_ASSERT_NOT_NULL(rx);
+    TEST_ASSERT_NOT_NULL(tx);
+    TEST_ASSERT_TRUE(rx->required);
+    TEST_ASSERT_TRUE(tx->required);
+    TEST_ASSERT_TRUE(pinPlanResolve(requests, count, &plan, err, sizeof(err)));
+    TEST_ASSERT_TRUE(plan.uartRxEnabled[0]);
+    TEST_ASSERT_TRUE(plan.uartTxEnabled[0]);
+}
+
 static void test_serial_rx_sbus_does_not_request_tx(void)
 {
     serialConfig_t cfg;
@@ -363,6 +391,7 @@ static void test_rx_plus_sbus_output_rejects_non_sbus_providers(void)
     static const portProvider_t providers[] = {
         PORT_PROVIDER_CRSF,
         PORT_PROVIDER_IBUS,
+        PORT_PROVIDER_JETIEXBUS,
     };
 
     for (size_t i = 0; i < sizeof(providers) / sizeof(providers[0]); ++i) {
@@ -848,6 +877,7 @@ int main(void)
     RUN_TEST(test_missing_pad_optional_is_dropped);
     RUN_TEST(test_serial_rx_crsf_requests_both_pads);
     RUN_TEST(test_serial_rx_ibus_requests_both_pads);
+    RUN_TEST(test_serial_rx_jetiexbus_requests_both_pads);
     RUN_TEST(test_serial_rx_sbus_does_not_request_tx);
     RUN_TEST(test_sbus_output_requests_tx_only);
     RUN_TEST(test_rx_plus_sbus_output_requests_both_pads);

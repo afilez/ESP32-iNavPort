@@ -77,13 +77,13 @@ void uartSetPortConfig(const portConfig_t *cfg)
 #define TARGET_PORT1_TX_BUF 1024
 #endif
 /*
- * Physical-layer open-drain is required when the port carries the IBUS
- * protocol: IBUS is the shared single-wire bus in this project (RX + sensor
- * telemetry, or the ESC chain), so the TX pad must only pull low.  The
- * decision is per runtime port, not a compile-time board macro: the same
- * firmware must handle IBUS on UART0, UART1 or the LP UART.
+ * Physical-layer open-drain is required when the port carries a shared-bus
+ * protocol: iBUS and JETI EX Bus both use a shared single-wire bus in this
+ * project, so the TX pad must only pull low.  The decision is per runtime
+ * port, not a compile-time board macro: the same firmware must handle the
+ * shared bus on UART0, UART1 or the LP UART.
  */
-static bool portIsIbus(uint8_t identifier)
+static bool portUsesSharedBus(uint8_t identifier)
 {
     const serialConfig_t *cfg = serialConfigActive();
     portFunction_t fn;
@@ -101,8 +101,8 @@ static bool portIsIbus(uint8_t identifier)
     if (!portFunctionFromMask(mask, &fn)) {
         return false;
     }
-    return portConfigMaskProvider(mask, cfg->serialRxProvider) ==
-           PORT_PROVIDER_IBUS;
+    return uartProviderUsesSharedBus(
+        portConfigMaskProvider(mask, cfg->serialRxProvider));
 }
 
 static const char *TAG = "uart_manager";
@@ -315,7 +315,7 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
                           pinTx < 0 ? UART_PIN_NO_CHANGE : pinTx,
                           pinRx < 0 ? UART_PIN_NO_CHANGE : pinRx,
                           TARGET_PORT0_RX_BUF, TARGET_PORT0_TX_BUF,
-                          portIsIbus(identifier), *frame, rxInvert,
+                          portUsesSharedBus(identifier), *frame, rxInvert,
                           txInvert);
         s_port0Init = ok;
         break;
@@ -333,7 +333,7 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
                           pinTx < 0 ? UART_PIN_NO_CHANGE : pinTx,
                           pinRx < 0 ? UART_PIN_NO_CHANGE : pinRx,
                           TARGET_PORT1_RX_BUF, TARGET_PORT1_TX_BUF,
-                          portIsIbus(identifier), *frame, rxInvert,
+                          portUsesSharedBus(identifier), *frame, rxInvert,
                           txInvert);
         s_port1Init = ok;
         break;
@@ -355,7 +355,7 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
             pinTx = -1;
         }
         ok = lpUartInitPins(pinTx, pinRx, baud, frame, rxInvert, txInvert,
-                           portIsIbus(identifier));
+                           portUsesSharedBus(identifier));
         break;
     }
 #elif TARGET_PORT2_ENABLE
@@ -372,7 +372,7 @@ bool serialPlatformOpen(uint8_t identifier, uint32_t baud,
                           pinTx < 0 ? UART_PIN_NO_CHANGE : pinTx,
                           pinRx < 0 ? UART_PIN_NO_CHANGE : pinRx,
                           TARGET_PORT2_RX_BUF, TARGET_PORT2_TX_BUF,
-                          portIsIbus(identifier), *frame, rxInvert,
+                          portUsesSharedBus(identifier), *frame, rxInvert,
                           txInvert);
         s_port2Init = ok;
         break;

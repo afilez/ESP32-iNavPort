@@ -59,6 +59,7 @@ static const uint32_t s_baudRates[] = {
 #define SERIAL_PROVIDER_CRSF_BAUD 420000u
 #define SERIAL_PROVIDER_SBUS_BAUD 100000u
 #define SERIAL_PROVIDER_IBUS_BAUD 115200u
+#define SERIAL_PROVIDER_JETIEXBUS_BAUD 125000u
 
 /*
  * Read-only legacy mirrors follow the virtual runtime ports: _0, _1 and _2
@@ -100,6 +101,7 @@ static const char *const s_providerNames[PORT_PROVIDER_COUNT] = {
     "CRSF",
     "IBUS",
     "SBUS",
+    "JETIEXBUS",
 };
 
 static bool s_initialized;
@@ -464,6 +466,8 @@ static uint32_t providerBaud(portProvider_t provider)
         return SERIAL_PROVIDER_CRSF_BAUD;
     case PORT_PROVIDER_SBUS:
         return SERIAL_PROVIDER_SBUS_BAUD;
+    case PORT_PROVIDER_JETIEXBUS:
+        return SERIAL_PROVIDER_JETIEXBUS_BAUD;
     case PORT_PROVIDER_IBUS:
     default:
         return SERIAL_PROVIDER_IBUS_BAUD;
@@ -530,6 +534,8 @@ bool portConfigCommMode(uint32_t functionMask, portProvider_t provider,
                        : SERIAL_COMM_SIMPLEX_RX;
         } else if (provider == PORT_PROVIDER_SBUS) {
             *out = SERIAL_COMM_SIMPLEX_RX;
+        } else if (provider == PORT_PROVIDER_JETIEXBUS) {
+            *out = SERIAL_COMM_HALF_DUPLEX;
         } else {
             *out = SERIAL_COMM_FULL_DUPLEX;
         }

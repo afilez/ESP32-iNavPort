@@ -664,7 +664,9 @@ static void test_enum_metadata_present_and_dense(void)
         "NONE", "MSP", "SERIAL_RX", "IBUS_MASTER", "GNSS", "ESC_SENSOR",
         "SBUS_OUTPUT", "TELEMETRY_IBUS",
     };
-    static const char *const providerNames[] = {"CRSF", "IBUS", "SBUS"};
+    static const char *const providerNames[] = {
+        "CRSF", "IBUS", "SBUS", "JETIEXBUS",
+    };
     static const char *const functionParams[] = {
         "serial_port_0_function",
         "serial_port_1_function",
@@ -687,7 +689,7 @@ static void test_enum_metadata_present_and_dense(void)
 
     const paramEnum_t *provider = paramEnumByName("serialrx_provider");
     TEST_ASSERT_NOT_NULL(provider);
-    TEST_ASSERT_EQUAL_UINT16(3, provider->count);
+    TEST_ASSERT_EQUAL_UINT16(4, provider->count);
     for (uint16_t v = 0; v < provider->count; ++v) {
         TEST_ASSERT_EQUAL_STRING(providerNames[v],
                                  paramEnumValueName(provider, (int32_t)v));
@@ -709,7 +711,7 @@ static void test_enum_lookup_missing_or_out_of_range(void)
     TEST_ASSERT_NULL(paramEnumValueName(NULL, 0));
     TEST_ASSERT_NULL(paramEnumValueName(enums, -1));
     TEST_ASSERT_NULL(paramEnumValueName(enums, (int32_t)enums->count));
-    TEST_ASSERT_EQUAL_STRING("SBUS",
+    TEST_ASSERT_EQUAL_STRING("JETIEXBUS",
                              paramEnumValueName(enums, (int32_t)enums->count - 1));
 }
 
@@ -1116,6 +1118,21 @@ static void test_motor_control_parameters(void)
     TEST_ASSERT_NULL(reason);
 }
 
+static void test_serialrx_provider_accepts_jetiexbus(void)
+{
+    const paramEnum_t *enums = paramEnumByName("serialrx_provider");
+    int32_t applied = -1;
+    int32_t value = -1;
+
+    TEST_ASSERT_NOT_NULL(enums);
+    TEST_ASSERT_EQUAL_UINT16(4u, enums->count);
+    TEST_ASSERT_EQUAL_STRING("JETIEXBUS", paramEnumValueName(enums, 3));
+    TEST_ASSERT_TRUE(paramSet("serialrx_provider", 3, &applied));
+    TEST_ASSERT_EQUAL_INT32(3, applied);
+    TEST_ASSERT_TRUE(paramGet("serialrx_provider", &value));
+    TEST_ASSERT_EQUAL_INT32(3, value);
+}
+
 static void test_servo_protocol_parameter(void)
 {
     const paramDef_t *p = lookupParam("servo_protocol");
@@ -1242,6 +1259,7 @@ int main(void)
     RUN_TEST(test_advanced_tuning_select_enum_tables);
     RUN_TEST(test_advanced_tuning_bool_enum_tables);
     RUN_TEST(test_motor_control_parameters);
+    RUN_TEST(test_serialrx_provider_accepts_jetiexbus);
     RUN_TEST(test_servo_protocol_parameter);
     RUN_TEST(test_motor_poles_clamps);
     RUN_TEST(test_report_cell_voltage_parameter);

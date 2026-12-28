@@ -24,6 +24,7 @@
 #include "fc_log.h"
 #include "platform.h"
 #include "rc/failsafe.h"
+#include "rx/rx_jetiexbus.h"
 #include "uart/serial_port.h"
 #include "uart/uart_config.h"
 
@@ -168,6 +169,9 @@ static bool providerFromPort(portProvider_t provider, rxProvider_e *out)
     case PORT_PROVIDER_SBUS:
         *out = RX_PROVIDER_SBUS;
         return true;
+    case PORT_PROVIDER_JETIEXBUS:
+        *out = RX_PROVIDER_JETIEXBUS;
+        return true;
     default:
         return false;
     }
@@ -180,6 +184,8 @@ static portProvider_t portFromProvider(rxProvider_e provider)
         return PORT_PROVIDER_IBUS;
     case RX_PROVIDER_SBUS:
         return PORT_PROVIDER_SBUS;
+    case RX_PROVIDER_JETIEXBUS:
+        return PORT_PROVIDER_JETIEXBUS;
     case RX_PROVIDER_CRSF:
     default:
         return PORT_PROVIDER_CRSF;
@@ -193,6 +199,8 @@ static uint32_t providerBaud(rxProvider_e provider)
         return 420000u;
     case RX_PROVIDER_SBUS:
         return 100000u;
+    case RX_PROVIDER_JETIEXBUS:
+        return 125000u;
     case RX_PROVIDER_IBUS:
     default:
         return 115200u;
@@ -202,7 +210,8 @@ static uint32_t providerBaud(rxProvider_e provider)
 static bool validateConfig(const rxConfig_t *cfg, const char **reason)
 {
     if (cfg->provider != RX_PROVIDER_CRSF && cfg->provider != RX_PROVIDER_IBUS &&
-        cfg->provider != RX_PROVIDER_SBUS) {
+        cfg->provider != RX_PROVIDER_SBUS &&
+        cfg->provider != RX_PROVIDER_JETIEXBUS) {
         *reason = "unknown receiver provider";
         return false;
     }
@@ -321,10 +330,14 @@ static bool configFromPort(const portConfig_t *cfg, rxConfig_t *out,
             "serialrx_provider_rx2", PORT_PROVIDER_CRSF);
 
         fillInstanceConfig(&backup, cfg, ports[1], backupProvider, true);
-        if (validateConfig(&backup, reason)) {
+        if (backupProvider != PORT_PROVIDER_JETIEXBUS &&
+            validateConfig(&backup, reason)) {
             out[1] = backup;
             count = 2u;
         } else {
+            if (backupProvider == PORT_PROVIDER_JETIEXBUS) {
+                *reason = "JETIEXBUS is not supported as RX2";
+            }
             FC_LOG_ERROR("RX2 config rejected: %s; running single RX\n",
                          *reason);
             *reason = NULL;
@@ -388,6 +401,9 @@ bool serialRxInit(const rxConfig_t *cfg, rxRuntimeConfig_t *runtime)
         break;
     case RX_PROVIDER_SBUS:
         enabled = sbusRxInit(cfg, runtime);
+        break;
+    case RX_PROVIDER_JETIEXBUS:
+        enabled = jetiExbusRxInit(cfg, runtime);
         break;
     case RX_PROVIDER_NONE:
     default:
@@ -838,6 +854,9 @@ static serialCommMode_t commModeForProvider(rxProvider_e provider,
     }
     if (provider == RX_PROVIDER_SBUS) {
         return SERIAL_COMM_SIMPLEX_RX;
+    }
+    if (provider == RX_PROVIDER_JETIEXBUS) {
+        return SERIAL_COMM_HALF_DUPLEX;
     }
     return SERIAL_COMM_FULL_DUPLEX;
 }

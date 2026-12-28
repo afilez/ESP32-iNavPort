@@ -131,6 +131,21 @@ class TestFcRxWiring(unittest.TestCase):
         # HIL RC frame reaches the output layer without a SERIAL_RX endpoint.
         self.assertIn("rxProcess();", text)
 
+    def test_rx_dispatches_the_jetiexbus_provider(self):
+        text = strip_comments(
+            (ROOT / "main" / "rx" / "rx.c").read_text(encoding="utf-8")
+        )
+        self.assertIn("RX_PROVIDER_JETIEXBUS", text)
+        self.assertIn("jetiExbusRxInit(", text)
+
+    def test_uart_manager_uses_the_shared_bus_open_drain_predicate(self):
+        text = strip_comments(
+            (ROOT / "main" / "uart" / "uart_manager.c").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertIn("uartProviderUsesSharedBus(", text)
+
 
 class TestFcIbusWiring(unittest.TestCase):
     def test_fc_main_keeps_the_ibus_receiver_and_master_separate(self):

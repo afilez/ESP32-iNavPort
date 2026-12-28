@@ -159,6 +159,7 @@ idf_component_register(
         "rx/rx_crsf.c"
         "rx/rx_ibus.c"
         "rx/rx_sbus.c"
+        "rx/rx_jetiexbus.c"
         "led/status_led.c"
         "led/led_strip.c"
         "led/led_config.c"

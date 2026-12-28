@@ -22,6 +22,8 @@
 
 #define TEST_CHANNEL_COUNT 16
 
+extern char g_fcLogLast[256];
+
 static int32_t s_paramReceiverType = RX_TYPE_SERIAL;
 static int32_t s_paramReceiver2Type;
 static int32_t s_paramProviderRx2 = PORT_PROVIDER_CRSF;
@@ -207,6 +209,7 @@ void setUp(void)
     fakeUartReset();
     mockSerialPlatformReset();
     resetRxInputConfig();
+    g_fcLogLast[0] = '\0';
     serialInit();
     fakeClockSetMs(0);
     s_paramReceiverType = RX_TYPE_SERIAL;
@@ -236,6 +239,7 @@ void test_all_providers_are_accepted_on_both_business_ports(void)
         PORT_PROVIDER_CRSF,
         PORT_PROVIDER_IBUS,
         PORT_PROVIDER_SBUS,
+        PORT_PROVIDER_JETIEXBUS,
     };
 
     for (size_t i = 0; i < sizeof(providers) / sizeof(providers[0]); i++) {
@@ -1203,6 +1207,54 @@ void test_crsf_instances_do_not_share_parser_state(void)
     TEST_ASSERT_EQUAL_UINT8(1u, rxGetRuntimeState()->activeInstance);
 }
 
+void test_jetiexbus_opens_125000_half_duplex_without_inversion(void)
+{
+    portConfig_t cfg;
+    uartFrameFormat_t frame;
+
+    makePortConfig(&cfg, PORT_PROVIDER_JETIEXBUS, 0u, false);
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_FALSE(rxInit());
+    TEST_ASSERT_FALSE(mockSerialPlatformIsOpen(0u));
+    TEST_ASSERT_EQUAL_UINT32(125000u, mockSerialPlatformBaud(0u));
+    TEST_ASSERT_FALSE(mockSerialPlatformRxInvert(0u));
+    TEST_ASSERT_EQUAL_INT(SERIAL_COMM_HALF_DUPLEX,
+                          mockSerialPlatformCommMode(0u));
+    frame = mockSerialPlatformFrame(0u);
+    TEST_ASSERT_EQUAL_UINT8(HAL_UART_DATA_BITS_8, frame.dataBits);
+    TEST_ASSERT_EQUAL_UINT8(HAL_UART_PARITY_NONE, frame.parity);
+    TEST_ASSERT_EQUAL_UINT8(HAL_UART_STOP_BITS_1, frame.stopBits);
+}
+
+void test_jetiexbus_rx2_provider_is_rejected_and_keeps_single_rx(void)
+{
+    portConfig_t cfg;
+
+    makeDualPortConfig(&cfg, PORT_PROVIDER_CRSF, 0u, PORT_PROVIDER_JETIEXBUS,
+                       1u, 1u, 0u);
+    g_fcLogLast[0] = '\0';
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_NOT_NULL(strstr(g_fcLogLast, "RX2 config rejected"));
+    TEST_ASSERT_NOT_NULL(strstr(g_fcLogLast, "JETIEXBUS"));
+    TEST_ASSERT_TRUE(rxInit());
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(0u));
+    TEST_ASSERT_FALSE(mockSerialPlatformIsOpen(1u));
+}
+
+void test_jetiexbus_primary_accepts_a_different_backup_provider(void)
+{
+    portConfig_t cfg;
+
+    makeDualPortConfig(&cfg, PORT_PROVIDER_JETIEXBUS, 0u, PORT_PROVIDER_CRSF,
+                       1u, 1u, 0u);
+    TEST_ASSERT_TRUE(rxApplyConfig(&cfg));
+    TEST_ASSERT_TRUE(rxInit());
+    TEST_ASSERT_FALSE(mockSerialPlatformIsOpen(0u));
+    TEST_ASSERT_TRUE(mockSerialPlatformIsOpen(1u));
+    TEST_ASSERT_EQUAL_UINT32(420000u, mockSerialPlatformBaud(1u));
+    TEST_ASSERT_FALSE(mockSerialPlatformRxInvert(1u));
+}
+
 void test_crsf_primary_and_ibus_backup_use_their_own_rate(void)
 {
     portConfig_t cfg;
@@ -1283,6 +1335,9 @@ int main(void)
     RUN_TEST(test_primary_failsafe_channel_zero_is_evaluated);
     RUN_TEST(test_primary_failsafe_zero_window_is_inert);
     RUN_TEST(test_backup_rx2_failsafe_window_uses_own_channel_and_bounds);
+    RUN_TEST(test_jetiexbus_opens_125000_half_duplex_without_inversion);
+    RUN_TEST(test_jetiexbus_rx2_provider_is_rejected_and_keeps_single_rx);
+    RUN_TEST(test_jetiexbus_primary_accepts_a_different_backup_provider);
     RUN_TEST(test_crsf_primary_and_ibus_backup_use_their_own_rate);
     RUN_TEST(test_dropping_the_receiver_keeps_a_rebound_msp_port_open);
     return UNITY_END();

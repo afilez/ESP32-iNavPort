@@ -6675,6 +6675,8 @@ static const char *rxProviderText(rxProvider_e provider)
         return "IBUS";
     case RX_PROVIDER_SBUS:
         return "SBUS";
+    case RX_PROVIDER_JETIEXBUS:
+        return "JETIEXBUS";
     case RX_PROVIDER_NONE:
     default:
         return "NONE";

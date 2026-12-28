@@ -58,6 +58,7 @@ static const char *const s_portProviderNames[] = {
     "CRSF",
     "IBUS",
     "SBUS",
+    "JETIEXBUS",
 };
 
 static const paramEnum_t s_portFunctionEnum = {
