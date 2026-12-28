@@ -1151,6 +1151,8 @@ static void expectedAppendArmingCalibrationGet(void)
     expectedAppendGetRange("4", "255");
     expectedAppendParamLine("servo_protocol", 0);
     expectedAppendGetValues("PWM, SBUS, SBUS_PWM");
+    expectedAppendParamLine("report_cell_voltage", 0);
+    expectedAppendGetRange("0", "1");
 }
 
 static void expectedAppendArmingCalibrationLines(void)
@@ -1167,6 +1169,7 @@ static void expectedAppendArmingCalibrationLines(void)
     expectedAppendParamLine("3d_deadband_throttle", 50);
     expectedAppendParamLine("motor_poles", 14);
     expectedAppendParamLine("servo_protocol", 0);
+    expectedAppendParamLine("report_cell_voltage", 0);
 }
 
 static void expectedAppendArmingCalibrationSet(void)
@@ -1183,6 +1186,7 @@ static void expectedAppendArmingCalibrationSet(void)
     expectedAppendSetLine("3d_deadband_throttle", 50);
     expectedAppendSetLine("motor_poles", 14);
     expectedAppendSetLine("servo_protocol", 0);
+    expectedAppendSetLine("report_cell_voltage", 0);
 }
 
 static void expectedAppendArmingCalibrationStar(void)
@@ -1199,6 +1203,7 @@ static void expectedAppendArmingCalibrationStar(void)
     expectedAppend("3d_deadband_throttle = 50 0 200\r\n");
     expectedAppend("motor_poles = 14 4 255\r\n");
     expectedAppend("servo_protocol = PWM\r\n");
+    expectedAppend("report_cell_voltage = 0 0 1\r\n");
 }
 
 static const char *expectedPlatformTypeName(uint8_t value)
@@ -5345,6 +5350,56 @@ static void test_set_servo_protocol_enum(void)
     assertExpected();
 }
 
+static void test_set_report_cell_voltage(void)
+{
+    int32_t value = -1;
+
+    enterCli();
+    fcConsoleStubClearCapture();
+    feedText("get report_cell_voltage\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("get report_cell_voltage\r\n");
+    expectedAppendParamLine("report_cell_voltage", 0);
+    expectedAppendGetRange("0", "1");
+    expectedAppend(s_prompt);
+    assertExpected();
+
+    fcConsoleStubClearCapture();
+    feedText("set report_cell_voltage = 1\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set report_cell_voltage = 1\r\n");
+    expectedAppend("report_cell_voltage set to 1");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_TRUE(paramGet("report_cell_voltage", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+
+    fcConsoleStubClearCapture();
+    feedText("set report_cell_voltage = 2\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set report_cell_voltage = 2\r\n");
+    expectedAppend("### ERROR: Invalid value. ");
+    expectedAppend("Allowed range: 0 - 1\r\n\r\n");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_TRUE(paramGet("report_cell_voltage", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+
+    fcConsoleStubClearCapture();
+    feedText("set report_cell_voltage = 0\r\n");
+    processAll();
+    expectedReset();
+    expectedAppend("set report_cell_voltage = 0\r\n");
+    expectedAppend("report_cell_voltage set to 0");
+    expectedAppend(s_prompt);
+    assertExpected();
+    TEST_ASSERT_TRUE(paramGet("report_cell_voltage", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+}
+
 static void test_set_enum_name(void)
 {
     int32_t value = -1;
@@ -9224,6 +9279,7 @@ int main(void)
     RUN_TEST(test_set_no_equals_behaves_like_get);
     RUN_TEST(test_set_enum_name);
     RUN_TEST(test_set_servo_protocol_enum);
+    RUN_TEST(test_set_report_cell_voltage);
     RUN_TEST(test_dump_reports_airmode_enum_name);
     RUN_TEST(test_pid_type_cli_round_trip_and_dump);
     RUN_TEST(test_set_out_of_range);

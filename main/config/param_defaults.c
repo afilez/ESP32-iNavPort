@@ -828,6 +828,15 @@ const paramDefault_t g_paramDefaults[] = {
      */
     { "servo_protocol",                    PARAM_DEF_U8,  SERVO_PROTOCOL_PWM,
       0, SERVO_PROTOCOL_SBUS_PWM, "-" },
+    /*
+     * iNav 8.0 PG_TELEMETRY_CONFIG.report_cell_voltage
+     * (tools/reference/inav/src/main/fc/settings.yaml:3251-3254): bool,
+     * default OFF, range 0..1.  Appended at the table tail so every earlier
+     * storage index is unchanged; the storage container version is bumped for
+     * the new row count.
+     */
+    { "report_cell_voltage",               PARAM_DEF_U8,  0,
+      0, 1, "-" },
 };
 
 const int g_paramDefaultCount = (int)(sizeof(g_paramDefaults) / sizeof(g_paramDefaults[0]));

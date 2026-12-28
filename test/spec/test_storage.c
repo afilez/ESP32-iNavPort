@@ -229,11 +229,11 @@ static void test_ibus_telemetry_type_persists(void)
 
 static void test_round_trip_every_param(void)
 {
-    int32_t expected[386];
+    int32_t expected[387];
 
     TEST_ASSERT_TRUE(paramCount() > 0);
-    TEST_ASSERT_EQUAL_INT(386, paramCount());
-    TEST_ASSERT_TRUE(paramCount() <= 386);
+    TEST_ASSERT_EQUAL_INT(387, paramCount());
+    TEST_ASSERT_TRUE(paramCount() <= 387);
 
     for (int i = 0; i < paramCount(); ++i) {
         const paramDef_t *p = paramAt(i);
@@ -414,6 +414,31 @@ static void test_previous_version_35_blob_rejected(void)
     assertDefaults();
 }
 
+static void test_previous_version_38_blob_rejected(void)
+{
+    uint8_t blob[BLOB_MAX];
+    size_t length;
+    int32_t applied = 0;
+    int32_t value = 0;
+
+    TEST_ASSERT_TRUE(paramSet("att_kp", 12345, &applied));
+    TEST_ASSERT_TRUE(paramSet("report_cell_voltage", 1, &applied));
+    TEST_ASSERT_TRUE(storageSave());
+    length = readStored(blob, sizeof(blob));
+
+    writeU16(blob + 4, 38u);
+    writeStored(blob, length);
+
+    TEST_ASSERT_FALSE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(1, storageErrorCount());
+    TEST_ASSERT_EQUAL_UINT32(1, storageBlockResetCount());
+    TEST_ASSERT_TRUE(paramGet("att_kp", &value));
+    TEST_ASSERT_EQUAL_INT32(13107, value);
+    TEST_ASSERT_TRUE(paramGet("report_cell_voltage", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    assertDefaults();
+}
+
 static void test_motor_poles_persists(void)
 {
     int32_t applied = 0;
@@ -431,6 +456,34 @@ static void test_motor_poles_persists(void)
     TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
     TEST_ASSERT_TRUE(paramGet("motor_poles", &value));
     TEST_ASSERT_EQUAL_INT32(6, value);
+}
+
+static void test_report_cell_voltage_round_trip(void)
+{
+    int32_t applied = 0;
+    int32_t value = -1;
+
+    TEST_ASSERT_TRUE(paramGet("report_cell_voltage", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_TRUE(paramSet("report_cell_voltage", 1, &applied));
+    TEST_ASSERT_EQUAL_INT32(1, applied);
+    TEST_ASSERT_TRUE(storageSaveForce());
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_TRUE(paramGet("report_cell_voltage", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_TRUE(paramGet("report_cell_voltage", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+
+    TEST_ASSERT_TRUE(paramSet("report_cell_voltage", 0, &applied));
+    TEST_ASSERT_EQUAL_INT32(0, applied);
+    TEST_ASSERT_TRUE(storageSaveForce());
+    TEST_ASSERT_TRUE(paramSet("report_cell_voltage", 1, &applied));
+    TEST_ASSERT_TRUE(storageLoad());
+    TEST_ASSERT_EQUAL_UINT32(0, storageErrorCount());
+    TEST_ASSERT_TRUE(paramGet("report_cell_voltage", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
 }
 
 static void test_magic_mismatch_rejected(void)
@@ -821,13 +874,13 @@ static void test_pre_change_blob_invalid(void)
 }
 
 /*
- * The previous 385-row parameter payload at the current container version
+ * The previous 386-row parameter payload at the current container version
  * resets the legacy parameter unit while the independent PG blocks still
  * load.
  */
-static void test_previous_row_count_385_resets_legacy_unit(void)
+static void test_previous_row_count_386_resets_legacy_unit(void)
 {
-    static const size_t previousRows = 385u;
+    static const size_t previousRows = 386u;
     uint8_t blob[BLOB_MAX];
     size_t length;
     size_t oldParamBytes;
@@ -1157,10 +1210,10 @@ static void test_pg_block_versions_written(void)
     TEST_ASSERT_TRUE(storageSave());
     length = readStored(blob, sizeof(blob));
 
-    TEST_ASSERT_EQUAL_UINT32(38u, STORAGE_VERSION);
+    TEST_ASSERT_EQUAL_UINT32(39u, STORAGE_VERSION);
     TEST_ASSERT_EQUAL_UINT32(20u, STORAGE_PG_BLOCK_COUNT);
     TEST_ASSERT_EQUAL_UINT32(4600u, PG_BLOCK_BLOB_SIZE_TOTAL);
-    TEST_ASSERT_EQUAL_INT(386, paramCount());
+    TEST_ASSERT_EQUAL_INT(387, paramCount());
     offset = BLOB_HEADER_SIZE + 2u + (size_t)readU16(blob + BLOB_HEADER_SIZE) +
              4u;
     while (offset + STORAGE_PG_HEADER_SIZE <= length) {
@@ -1276,7 +1329,9 @@ int main(void)
     RUN_TEST(test_craft_name_round_trip);
     RUN_TEST(test_old_container_version_rejected);
     RUN_TEST(test_previous_version_35_blob_rejected);
+    RUN_TEST(test_previous_version_38_blob_rejected);
     RUN_TEST(test_motor_poles_persists);
+    RUN_TEST(test_report_cell_voltage_round_trip);
     RUN_TEST(test_magic_mismatch_rejected);
     RUN_TEST(test_read_failure_keeps_defaults_and_counts);
     RUN_TEST(test_erase_then_load_defaults_silently);
@@ -1293,7 +1348,7 @@ int main(void)
     RUN_TEST(test_current_blob_loads_identically);
     RUN_TEST(test_current_safehome_round_trip);
     RUN_TEST(test_pre_change_blob_invalid);
-    RUN_TEST(test_previous_row_count_385_resets_legacy_unit);
+    RUN_TEST(test_previous_row_count_386_resets_legacy_unit);
     RUN_TEST(test_corrupt_rc_controls_block_resets_only_that_block);
     RUN_TEST(test_corrupt_osd_block_resets_only_that_block);
     RUN_TEST(test_osd_layout_factory_defaults);

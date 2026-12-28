@@ -51,7 +51,7 @@ static void test_count_matches_defaults(void)
 {
     TEST_ASSERT_GREATER_THAN_INT(0, g_paramDefaultCount);
     TEST_ASSERT_EQUAL_INT(g_paramDefaultCount, paramCount());
-    TEST_ASSERT_EQUAL_INT(386, paramCount());
+    TEST_ASSERT_EQUAL_INT(387, paramCount());
     TEST_ASSERT_NOT_NULL(paramAt(0));
     TEST_ASSERT_NULL(paramAt(paramCount()));
     TEST_ASSERT_NULL(paramAt(-1));
@@ -199,7 +199,7 @@ static void test_version_nonzero_and_stable(void)
 
     TEST_ASSERT_TRUE(v1 != 0);
     TEST_ASSERT_EQUAL_UINT16(v1, v2);
-    TEST_ASSERT_EQUAL_UINT16(17, v1);
+    TEST_ASSERT_EQUAL_UINT16(18, v1);
 }
 
 static void test_q15_clamps(void)
@@ -1172,6 +1172,34 @@ static void test_motor_poles_clamps(void)
     TEST_ASSERT_EQUAL_INT32(14, value);
 }
 
+static void test_report_cell_voltage_parameter(void)
+{
+    const paramDef_t *p = lookupParam("report_cell_voltage");
+    int32_t applied = -1;
+    int32_t value = -1;
+
+    TEST_ASSERT_NOT_NULL(p);
+    TEST_ASSERT_EQUAL_INT(PARAM_U8, p->type);
+    TEST_ASSERT_EQUAL_INT32(0, p->defaultValue);
+    TEST_ASSERT_EQUAL_INT32(0, p->min);
+    TEST_ASSERT_EQUAL_INT32(1, p->max);
+    TEST_ASSERT_EQUAL_STRING("-", p->unit);
+
+    TEST_ASSERT_TRUE(paramGet("report_cell_voltage", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+    TEST_ASSERT_TRUE(paramSet("report_cell_voltage", 1, &applied));
+    TEST_ASSERT_EQUAL_INT32(1, applied);
+    TEST_ASSERT_TRUE(paramGet("report_cell_voltage", &value));
+    TEST_ASSERT_EQUAL_INT32(1, value);
+    TEST_ASSERT_TRUE(paramSet("report_cell_voltage", 0, &applied));
+    TEST_ASSERT_EQUAL_INT32(0, applied);
+    TEST_ASSERT_TRUE(paramSet("report_cell_voltage", 2, &applied));
+    TEST_ASSERT_EQUAL_INT32(1, applied);
+    TEST_ASSERT_TRUE(paramDefaults());
+    TEST_ASSERT_TRUE(paramGet("report_cell_voltage", &value));
+    TEST_ASSERT_EQUAL_INT32(0, value);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1216,5 +1244,6 @@ int main(void)
     RUN_TEST(test_motor_control_parameters);
     RUN_TEST(test_servo_protocol_parameter);
     RUN_TEST(test_motor_poles_clamps);
+    RUN_TEST(test_report_cell_voltage_parameter);
     return UNITY_END();
 }

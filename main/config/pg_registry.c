@@ -372,6 +372,14 @@ static const pgRegistryEntry_t s_groups[] = {
      */
     {2038, PG_REGISTRY_VERSION_LAYOUT, "servo_protocol_config",
      "servo_protocol"},
+    /*
+     * iNav owns report_cell_voltage in PG_TELEMETRY_CONFIG (31,
+     * parameter_group_ids.h:50), but the append-only C1 table places it after
+     * servo_protocol.  The tail group keeps the parameter contiguous without
+     * registering a partial PG 31 or splitting an existing group.
+     */
+    {2039, PG_REGISTRY_VERSION_LAYOUT, "telemetry_report_cell_voltage",
+     "report_cell_voltage"},
 };
 
 static int groupCount(void)

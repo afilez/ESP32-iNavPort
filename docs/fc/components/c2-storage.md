@@ -45,7 +45,7 @@ debounce.
 
 | Parameter | Type | Min | Max | Resolution | Overflow behaviour |
 |---|---|---|---|---|---|
-| Blob `version` | `uint16` | 0 | 65535 | 1 | 38 is current and the only accepted container version; any other version is rejected wholesale (defaults, no value carried over); no truncation |
+| Blob `version` | `uint16` | 0 | 65535 | 1 | 39 is current and the only accepted container version; any other version is rejected wholesale (defaults, no value carried over); no truncation |
 | Blob `payload length` | `uint16` bytes | 0 | TBD | 1 byte | TBD: bounded by the < 4 KB blob buffer, but the exact payload cap is not stated (§9); a longer length is rejected as corrupt |
 | Blob `crc32` | `uint32` | 0 | 4294967295 | 1 | a mismatch with the payload rejects the blob and defaults apply |
 | `storageCrc` return | `uint32` | 0 | 4294967295 | 1 | no arithmetic beyond the CRC, so the full `uint32` range is returned |
@@ -66,19 +66,19 @@ offset  size  field
 12      N     payload
 ```
 
-Current payload: a 2-byte legacy length (`3570` with the 386-row table), the
-legacy segment (the embedded version-16 layout: 386 × 4 = 1544 parameter
+Current payload: a 2-byte legacy length (`3574` with the 387-row table), the
+legacy segment (the embedded version-16 layout: 387 × 4 = 1548 parameter
 bytes in table order, 64 × 14 = 896 logic-condition bytes, the 750-byte LED
 block, 32 serial bytes, 12 rx2 bytes and the 336-byte legacy MSP config;
-total `STORAGE_V16_BLOB_LENGTH(386) == 3570`), a 4-byte CRC of that segment,
+total `STORAGE_V16_BLOB_LENGTH(387) == 3574`), a 4-byte CRC of that segment,
 then the PG block region. The PG region is 20 blocks: 4600 payload bytes plus
 one 8-byte header per block, 4760 wire bytes in total. The payload length
-field is therefore 2 + 3570 + 4 + 4760 = `8336` bytes, and the complete blob
-is 12 header + 8336 = `8348` bytes (`STORAGE_PAYLOAD_MAX` remains 12276).
+field is therefore 2 + 3574 + 4 + 4760 = `8340` bytes, and the complete blob
+is 12 header + 8340 = `8352` bytes (`STORAGE_PAYLOAD_MAX` remains 12276).
 
 Historical embedded layouts (not accepted container versions): the
 version-12/11/10/9 descriptions below document the old legacy payload shapes.
-Only version 38 is accepted now.
+Only version 39 is accepted now.
 
 Version 12 payload:
 
@@ -118,20 +118,20 @@ The CRC covers the parameter values and the logic block.
 
 - NVS namespace `fc`, key `params`.
 - Load validates magic, length, version and CRC before applying.
-- **Current policy**: only `STORAGE_VERSION` 38 is accepted.
+- **Current policy**: only `STORAGE_VERSION` 39 is accepted.
   A different container version, bad magic, bad CRC, or an impossible payload
   length goes through `rejectLoad()`: the parameter table, every PG block and
   the receiver input block return to compiled defaults.
 - A current container whose embedded parameter row count differs (for example
-  an older 385-row payload) resets that legacy unit (parameters,
+  an older 386-row payload) resets that legacy unit (parameters,
   logic, LED, serial, rx2, legacy MSP) and then loads the independent PG block
   region.  This mirrors iNav `pgLoad()`: a PG record whose version does not
   match is reset; matching records still load.
 - A PG block with a wrong version, width or CRC resets only that block.  A
   `load()` failure now also resets that block before returning.
 - There is no migration path, no prefix load, no field re-indexing and no
-  partial apply.  Because the container version changed 37 -> 38, every older
-  version-37 blob is rejected wholesale (defaults, no value carried over);
+  partial apply.  Because the container version changed 38 -> 39, every older
+  version-38 blob is rejected wholesale (defaults, no value carried over);
   re-import the configuration with iNav Configurator / re-provision the bench
   (`docs/fc/provisioning.md`) and save again.
 - Save is explicit or on clean disarm; repeated `storageSave()` calls within
@@ -154,7 +154,7 @@ The CRC covers the parameter values and the logic block.
 
 | Item | Value |
 |---|---|
-| RAM | one blob buffer 12 KiB (`STORAGE_BLOB_MAX` 12288 B); current 386-row blob is 8348 bytes |
+| RAM | one blob buffer 12 KiB (`STORAGE_BLOB_MAX` 12288 B); current 387-row blob is 8352 bytes |
 | Save time | < 50 ms |
 | NVS wear | one write per save, debounced |
 
@@ -200,11 +200,11 @@ Test output and a power-cycle capture showing the saved value.
 ## 10. Capacity and re-import policy
 
 `STORAGE_MAX_PARAMS` is 400, matching the C1 table capacity
-(`PARAM_MAX_ENTRIES` 400; the current table holds 386 entries, including the
-tail `servo_protocol` row). The container version is 38; the embedded parameter
+(`PARAM_MAX_ENTRIES` 400; the current table holds 387 entries, including the
+tail `report_cell_voltage` row). The container version is 39; the embedded parameter
 segment keeps the version-16 internal layout. None of the older 9/10/11/12
-payload shapes, nor version 37 containers, is accepted. The 386-row version-38
-blob is 8348 bytes (12-byte header + 8336-byte payload) with a 20-block
+payload shapes, nor version 38 containers, is accepted. The 387-row version-39
+blob is 8352 bytes (12-byte header + 8340-byte payload) with a 20-block
 4600-byte PG region (4760 wire bytes).
 
 There is no prefix load and no partial table update. A blob must carry exactly
@@ -239,11 +239,11 @@ mode colour, special colour and beeper survive save/load),
 `test_storage.test_truncated_led_block_rejected` and the existing v10/v9
 legacy-load tests.
 
-## 12. Version 21 through 38 containers
+## 12. Version 21 through 39 containers
 
-`STORAGE_VERSION` is 38 and it is the **only** accepted version; the notes
+`STORAGE_VERSION` is 39 and it is the **only** accepted version; the notes
 below are historical and describe formats that now take `rejectLoad()`
-(defaults, no value carried over). The current container is version 38; its PG
+(defaults, no value carried over). The current container is version 39; its PG
 region holds the 20 blocks listed in `storage.c` (4600 payload bytes plus 20 ×
 8-byte headers = 4760 wire bytes). Version 31 replaced the
 invented q15 MAG rows with the
@@ -256,17 +256,18 @@ compiled default.
 
 Historical v19–v35 layouts are documentation only: they are not load paths
 and no field is re-indexed or reinterpreted. The current policy is one exact
-format, one exact row count (386).
+format, one exact row count (387).
 
-The loader accepts version 38 only, and only when `layout.storedCount ==
-paramCount()` (386); every other version or row count is discarded wholesale
+The loader accepts version 39 only, and only when `layout.storedCount ==
+paramCount()` (387); every other version or row count is discarded wholesale
 (defaults, one error and one block-reset count). A pre-change 372-row v32 blob
 and the previous 385-row v36 blob are rejected the same way
 (`test_storage.test_pre_change_blob_invalid`,
-`test_storage.test_previous_version_35_blob_rejected`). A version-38 blob whose
-embedded payload still carries 385 rows resets the legacy parameter/logic/LED/
-serial/rx2/legacy-MSP unit while the independent PG blocks still load
-(`test_storage.test_previous_row_count_385_resets_legacy_unit`). The
+`test_storage.test_previous_version_35_blob_rejected`). A version-38 blob is
+rejected wholesale (`test_storage.test_previous_version_38_blob_rejected`). A
+version-39 blob whose embedded payload still carries 386 rows resets the legacy
+parameter/logic/LED/serial/rx2/legacy-MSP unit while the independent PG blocks
+still load (`test_storage.test_previous_row_count_386_resets_legacy_unit`). The
 container ceiling is 12288 bytes and the PG block set is 20 blocks, with
 `PG_BLOCK_BLOB_SIZE_TOTAL` 4600 and the PG wire total 4760 (4600 payload bytes
 plus 20 eight-byte headers). Block `60` is `timer_overrides` (7 × 1 B, version
@@ -278,7 +279,9 @@ rejection tests can spell the old version words.
 Tests: `test_storage.test_version_mismatch_rejected`,
 `test_storage.test_pre_change_blob_invalid`,
 `test_storage.test_previous_version_35_blob_rejected`,
-`test_storage.test_previous_row_count_385_resets_legacy_unit`,
+`test_storage.test_previous_version_38_blob_rejected`,
+`test_storage.test_previous_row_count_386_resets_legacy_unit`,
+`test_storage.test_report_cell_voltage_round_trip`,
 `test_storage.test_motor_poles_persists`,
 `test_storage.test_current_blob_loads_identically`,
 `test_storage.test_current_safehome_round_trip`,

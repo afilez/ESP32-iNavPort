@@ -5476,17 +5476,81 @@ static void test_motor_poles_c1_msp_round_trip(void)
                            (int)sizeof(value4));
 }
 
+static void test_report_cell_voltage_c1_msp_round_trip(void)
+{
+    uint8_t reply[80];
+    const uint8_t infoName[] = "report_cell_voltage";
+    const uint8_t voltageInfo[] = {
+        'r', 'e', 'p', 'o', 'r', 't', '_', 'c', 'e', 'l', 'l', '_', 'v',
+        'o', 'l', 't', 'a', 'g', 'e', 0x00,
+        0xF7, 0x07,             /* pgId 2039 */
+        0x00,                   /* VAR_UINT8 */
+        0x00,                   /* MASTER_VALUE */
+        0x00,                   /* MODE_DIRECT */
+        0x00, 0x00, 0x00, 0x00, /* min 0 */
+        0x01, 0x00, 0x00, 0x00, /* max 1 */
+        0x6E, 0x04,             /* iNav index 1134 */
+        0x00, 0x00,             /* profile 0, count 0 */
+        0x00                    /* value 0 */
+    };
+    const uint8_t value0[] = {0};
+    const uint8_t value1[] = {1};
+    const uint8_t value2[] = {2};
+    const pgRegistryEntry_t *group = pgRegistryFind(2039);
+    uint16_t start = 0;
+    uint16_t end = 0;
+
+    TEST_ASSERT_NOT_NULL(group);
+    TEST_ASSERT_EQUAL_STRING("telemetry_report_cell_voltage", group->name);
+    TEST_ASSERT_EQUAL_PTR(group,
+                          pgRegistryFindByParam("report_cell_voltage"));
+    TEST_ASSERT_TRUE(pgRegistryParamRange(group, &start, &end));
+    TEST_ASSERT_EQUAL_INT(findParamIndexByName("report_cell_voltage"), start);
+    TEST_ASSERT_EQUAL_INT(start, end);
+
+    expectReplyWithPayload(MSP2_COMMON_SETTING_INFO, infoName,
+                           (uint16_t)sizeof(infoName), voltageInfo,
+                           (int)sizeof(voltageInfo));
+    TEST_ASSERT_EQUAL_INT((int)sizeof(voltageInfo),
+                          settingInfoByIndex(1134u, reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(voltageInfo, reply, sizeof(voltageInfo));
+
+    expectReplyWithPayload(MSP2_COMMON_SETTING, infoName,
+                           (uint16_t)sizeof(infoName), value0,
+                           (int)sizeof(value0));
+    TEST_ASSERT_EQUAL_INT(1, settingReadByIndex(1134u, reply,
+                                                sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8(0, reply[0]);
+
+    TEST_ASSERT_EQUAL_INT(0, settingWriteByName("report_cell_voltage", value1,
+                                                1, reply, sizeof(reply)));
+    expectReplyWithPayload(MSP2_COMMON_SETTING, infoName,
+                           (uint16_t)sizeof(infoName), value1,
+                           (int)sizeof(value1));
+    TEST_ASSERT_EQUAL_INT(1, settingReadByIndex(1134u, reply,
+                                                sizeof(reply)));
+    TEST_ASSERT_EQUAL_HEX8(1, reply[0]);
+
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByName("report_cell_voltage", value2,
+                                                 1, reply, sizeof(reply)));
+    TEST_ASSERT_EQUAL_INT(-1, settingWriteByIndex(1134u, value2, 1, reply,
+                                                  sizeof(reply)));
+    expectReplyWithPayload(MSP2_COMMON_SETTING, infoName,
+                           (uint16_t)sizeof(infoName), value1,
+                           (int)sizeof(value1));
+}
+
 static void test_pg_list_all_groups(void)
 {
     uint8_t reply[512];
     int replyLen;
 
     replyLen = runRequest(MSP2_COMMON_PG_LIST, NULL, 0, reply, sizeof(reply));
-    /* 55 broadcastable groups: board_alignment is block-only after the IMU
+    /* 56 broadcastable groups: board_alignment is block-only after the IMU
      * mount rows were removed, and the local tail groups own the appended
      * PIFF/TPA, level, bank, declination, GPS, servo-filter, rx-threshold,
-     * motor_poles and servo_protocol settings. */
-    TEST_ASSERT_EQUAL_INT(55 * 6, replyLen);
+     * motor_poles, servo_protocol and report_cell_voltage settings. */
+    TEST_ASSERT_EQUAL_INT(56 * 6, replyLen);
 }
 
 static void test_pg_list_single_group(void)
@@ -5578,8 +5642,8 @@ static void test_pg_registry_enumerates_groups(void)
     uint16_t lastId = 0;
     int mixerIndex = -1;
 
-    /* 63 registered groups; 55 advertise a parameter range. */
-    TEST_ASSERT_EQUAL_INT(63, pgRegistryCount());
+    /* 64 registered groups; 56 advertise a parameter range. */
+    TEST_ASSERT_EQUAL_INT(64, pgRegistryCount());
     for (int i = 0; i < pgRegistryCount(); i++) {
         const pgRegistryEntry_t *entry = pgRegistryAt(i);
 
@@ -5665,6 +5729,7 @@ static void test_pg_registry_ids_and_versions(void)
         {2036, "reversible_motors"},
         {2037, "motor_params"},
         {2038, "servo_protocol_config"},
+        {2039, "telemetry_report_cell_voltage"},
     };
 
     TEST_ASSERT_EQUAL_INT((int)(sizeof(expected) / sizeof(expected[0])),
@@ -10575,6 +10640,7 @@ int main(void)
     RUN_TEST(test_virtual_settings_profile_isolation);
     RUN_TEST(test_virtual_settings_write_requires_explicit_save);
     RUN_TEST(test_motor_poles_c1_msp_round_trip);
+    RUN_TEST(test_report_cell_voltage_c1_msp_round_trip);
     RUN_TEST(test_serial_config_payload);
     RUN_TEST(test_serial_config_write_round_trip);
     RUN_TEST(test_serial_config_write_uart2_msp_115200_with_unset_slots);

@@ -4,9 +4,9 @@ Status: implemented; HIL verified
 Layer: L1
 Milestone: V2
 Depends on: B2
-Current table version: **17** (2026-12-26, `servo_protocol` appended). The
+Current table version: **18** (2026-12-28, `report_cell_voltage` appended). The
 `paramVersion()` / storage-version numbers in the historical sections below
-describe earlier layouts; the current storage version is **38**.
+describe earlier layouts; the current storage version is **39**.
 
 ## 1. Purpose
 
@@ -668,8 +668,8 @@ parameters and `MSP2_COMMON_PG_LIST` is 132 bytes.
   `nav_rth_trackback_mode`, `safehome_usage_mode`, `nav_overrides_motor_stop`,
   `nav_fw_wp_turn_smoothing`, `nav_wp_mission_restart`; seven bools use
   the OFF/ON table.
-- The table holds 386 rows (`paramCount()`), which is the row count the storage
-  loader requires for a version-38 blob (`PARAM_TABLE_VERSION` is 17).
+- The table holds 387 rows (`paramCount()`), which is the row count the storage
+  loader requires for a version-39 blob (`PARAM_TABLE_VERSION` is 18).
 - `motor_poles` is appended at the table tail (row 385; iNav index 1132 in
   `main/config/param_inav_index.c`; PG group 2037 `motor_params` in
   `main/config/pg_registry.c`): `PARAM_DEF_U8`, default `14`, range `4..255`,
@@ -686,3 +686,12 @@ parameters and `MSP2_COMMON_PG_LIST` is 132 bytes.
   unit `-`. iNav reference: `fc/settings.yaml:37-38,1455-1459` and
   `drivers/pwm_mapping.h:51-54`. `paramSet()` clamps to `0..2`; CLI and MSP
   enum lookup use the canonical iNav names.
+- `report_cell_voltage` is appended at the table tail after `servo_protocol`
+  (row 387; iNav index 1134 in `main/config/param_inav_index.c`; PG group 2039
+  `telemetry_report_cell_voltage` in `main/config/pg_registry.c`):
+  `PARAM_DEF_U8`, default `0` (OFF), range `0..1`, unit `-`. It mirrors iNav
+  `PG_TELEMETRY_CONFIG.report_cell_voltage`
+  (`tools/reference/inav/src/main/fc/settings.yaml:3251-3254`,
+  `tools/reference/inav/src/main/telemetry/telemetry.h:56`, default OFF); the
+  Ex Telemetry responder reads it through `paramGet()` on each value message.
+  The storage container version is 39; no migration is provided.

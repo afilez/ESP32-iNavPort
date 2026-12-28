@@ -325,6 +325,10 @@ static const paramInavIndex_t s_inavIndex[] = {
     /* iNav 8.0 PG_SERVO_CONFIG servo_protocol (fc/settings.yaml:1455-1459);
      * next free key for the appended row. */
     {1133u, "servo_protocol"},
+    /* iNav 8.0 PG_TELEMETRY_CONFIG report_cell_voltage
+     * (tools/reference/inav/src/main/fc/settings.yaml:3251-3254); next free
+     * key for the appended row. */
+    {1134u, "report_cell_voltage"},
 };
 
 const char *paramNameFromInavIndex(uint16_t index)
