@@ -256,7 +256,7 @@ script prints the reminder instead of pretending to perform them.
 | `set` / `get` | :378 / :309 | implemented (§3–§4) |
 | `feature` | :301 `cmdFeature` | implemented (§3) |
 | `calib` | :284 `cmdCalib` | implemented (§4) |
-| `map` | :322 `cmdMap` | implemented; factory `channelMap` is the identity permutation printed as `AERT1234` (`mapStringIsDefault()`, `console.c:2533-2541`; `RX_MAP_COUNT` 8, `main/config/pg.h:54`) — assert only if the transmitter disagrees |
+| `map` | :322 `cmdMap` | implemented; factory `channelMap` is iNav's AETR map printed as `AETR1234` (aux slots 5..8 identity; `mapStringIsDefault()`, `console.c:3825-3838`; `RX_MAP_COUNT` 8, `main/config/pg.h:62`) — assert only if the transmitter disagrees |
 | `status` / `mode` / `rx` | :384 / :328 / :343 | implemented (§6; `rx`/`sensors` hidden in `CONSOLE_NO_SENSOR_TASKS` debug-cut builds) |
 | `dump` / `diff` | :296 / :293 | implemented (§6) |
 | `save` | :348 `cmdSave` | implemented (save + reboot) |

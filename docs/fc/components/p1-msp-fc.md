@@ -48,7 +48,7 @@ Line references below are 8.0.0 references.
 | `MSP_SET_RX_CONFIG` | 45 | `src/main/fc/fc_msp.c:2914` | 24 bytes; writes `serialrx_provider` and `receiver_type` together. The pulse/stick fields are validated but have no local parameter store |
 | `MSP_RSSI_CONFIG` | 50 | `src/main/fc/fc_msp.c:1086`, `src/main/msp/msp_protocol.h:151` | One byte `rssi_channel` from the parameter; 0 disables channel RSSI |
 | `MSP_SET_RSSI_CONFIG` | 51 | `src/main/fc/fc_msp.c:2958`, `src/main/msp/msp_protocol.h:152` | One-byte request 0..18 (`MAX_SUPPORTED_RC_CHANNEL_COUNT`, `rx/rx.h:88`); persisted through `paramSet` |
-| `MSP_RX_MAP` | 64 | `src/main/fc/fc_msp.c:1090`, `src/main/msp/msp_protocol.h:169` | Four bytes, `rx_map_0..3`; the identity AERT default is `00 01 02 03` |
+| `MSP_RX_MAP` | 64 | `src/main/fc/fc_msp.c:1090`, `src/main/msp/msp_protocol.h:169` | Four bytes from `rxInputConfig.channelMap`; the iNav AETR default is `00 01 03 02` |
 | `MSP_SET_RX_MAP` | 65 | `src/main/fc/fc_msp.c:2968`, `src/main/msp/msp_protocol.h:170` | Exactly four bytes, each 0..3; validated as a whole before writing |
 | `MSP_FAILSAFE_CONFIG` | 75 | `src/main/fc/fc_msp.c:1070`, `src/main/msp/msp_protocol.h:181` | 20-byte iNav layout mapped to the `failsafe_*` parameters plus `failsafe_throttle` |
 | `MSP_SET_FAILSAFE_CONFIG` | 76 | `src/main/fc/fc_msp.c:2939`, `src/main/msp/msp_protocol.h:182` | 20-byte request; every enum and range is validated before the first write |
@@ -155,7 +155,7 @@ Commands in V1 (payload bytes, no framing):
 | `MSP_SET_CURRENT_METER_CONFIG` | 41 | 0 (ACK) | request: scale i16, offset i16, type u8, capacity i16 |
 | `MSP_RSSI_CONFIG` | 50 | 1 | `rssi_channel` u8; 0 = disabled |
 | `MSP_SET_RSSI_CONFIG` | 51 | 0 (ACK) | request: one byte 0..18 |
-| `MSP_RX_MAP` | 64 | 4 | `rx_map_0..3`, each 0..3; identity AERT by default |
+| `MSP_RX_MAP` | 64 | 4 | `rxInputConfig.channelMap[0..3] - 1`, each 0..3; AETR by default |
 | `MSP_SET_RX_MAP` | 65 | 0 (ACK) | request: exactly 4 bytes, each 0..3 |
 | `MSP_FAILSAFE_CONFIG` | 75 | 20 | see §4 for the field order |
 | `MSP_SET_FAILSAFE_CONFIG` | 76 | 0 (ACK) | request: the same 20-byte layout, validated as a whole |
@@ -526,10 +526,11 @@ or `00 <index u16 LE>`; the four iNav Outputs settings are exposed as follows
   in 0..18; 0 disables channel RSSI. The parameter bounds encode the same
   window, and a rejected frame changes nothing.
 - `MSP_RX_MAP` (64) is `MAX_MAPPABLE_RX_INPUTS` = 4 bytes (`rx/rx.h:97`), read
-  from `rx_map_0..3`. Byte N is the input mapped to output channel N and the
-  compiled AERT default is `00 01 02 03`. `MSP_SET_RX_MAP` (65) requires
-  exactly four bytes, each 0..3, and validates all four before the first
-  `paramSet`; a rejected frame changes nothing.
+  from `rxInputConfig.channelMap[0..3]` with the 1-based bias removed. Byte N
+  is the input mapped to output channel N and the default is iNav's AETR map
+  `00 01 03 02` (`rx/rx.c:128,173`). `MSP_SET_RX_MAP` (65) requires
+  exactly four bytes, each 0..3, and validates all four before writing;
+  a rejected frame changes nothing.
 - `MSP_FAILSAFE_CONFIG` (75) is the 20-byte iNav layout (`fc_msp.c:1031-1045`):
   delay u8, off delay u8, throttle u16, was-kill-switch u8 (always 0),
   throttle low delay u16, procedure u8, recovery delay u8, fw roll angle i16,
@@ -813,9 +814,9 @@ or `00 <index u16 LE>`; the four iNav Outputs settings are exposed as follows
 - `MSP_RSSI_CONFIG` 50/51: the default reply is one zero byte; channel 18 is
   accepted and reads back; 19, a two-byte frame and an empty frame are rejected
   with the stored value unchanged.
-- `MSP_RX_MAP` 64/65: the default reply is `00 01 02 03`; the reverse mapping
+- `MSP_RX_MAP` 64/65: the default reply is `00 01 03 02`; the reverse mapping
   `03 02 01 00` round-trips; a byte above 3 and three-/five-byte frames are
-  rejected with all four parameters unchanged.
+  rejected with the stored map unchanged.
 - `MSP_FAILSAFE_CONFIG` 75: the default reply is the 20 bytes shown in §4.
 - `MSP_SET_FAILSAFE_CONFIG` 76: a full 20-byte frame round-trips byte-exact
   through 75 and updates all twelve parameters; 19/21-byte frames, an empty

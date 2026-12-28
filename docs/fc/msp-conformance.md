@@ -173,7 +173,7 @@ Basis: `tabs/receiver.js:30-38`.
 |---|---|---|---|---|---|---|
 | Receiver | 0x2003 | MSP2_INAV_MISC | 0/41 (:820) | 0/41 | match | — |
 | Receiver | 105 | MSP_RC | 0/ch·2 (:621) | 0/32 | match | direct: canonical and wire are both A,E,R,T |
-| Receiver | 64 | MSP_RX_MAP | 0/4 (:1090) | 0/4 `00 01 02 03` | match | direct: internal `channelMap` is iNav AERT rcmap (1-based bias only) |
+| Receiver | 64 | MSP_RX_MAP | 0/4 (:1090) | 0/4 `00 01 03 02` | match | direct: internal `channelMap` is iNav AERT rcmap (1-based bias only) |
 | Receiver | 44 | MSP_RX_CONFIG | 0/24 (:1048) | 0/24 | match | provider 6 = CRSF |
 | Receiver | 125 | MSP_RC_DEADBAND | 0/5 (:1238) | 0/5 | match | — |
 | Receiver | 0x2007 | MSP2_INAV_RATE_PROFILE | 0/15 (:706) | 0/15 | match | — |
@@ -188,8 +188,9 @@ canonical AERT order (`rcChannels_t.us[2]` is yaw, `us[3]` is throttle; iNav
 `rx/rx.c:72` `rcChannelLetters[] = "AERT"`), which is also the Configurator
 order (`tabs/receiver.js` bar labels; `js/fc.js:getRcMapLetters()`).
 `msp_fc.c` performs no order conversion; `MSP_RX_MAP` only removes the 1-based
-bias of the persisted `channelMap`. The `00 01 02 03` capture above is the
-identity map, matching the factory CLI `map AERT1234`.
+bias of the persisted `channelMap`. The `00 01 03 02` capture above is iNav's
+factory AETR map (`rx/rx.c:128,173`), matching the factory CLI `map AETR1234`
+(aux slots 5..8 stay identity).
 
 
 ## 7. Modes

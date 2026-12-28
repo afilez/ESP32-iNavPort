@@ -482,7 +482,8 @@ configuration. One contiguous block is appended after `i2c_speed`:
 `rx/rx.h:88`, 0 = disabled, maximum `MAX_SUPPORTED_RC_CHANNEL_COUNT` = 18).
 `rx_map_N` is `RX_CONFIG.rcmap`; `MAX_MAPPABLE_RX_INPUTS` is 4 (`rx/rx.h:97`),
 byte N selects the input mapped to output channel N, each value is 0..3, and
-`{0,1,2,3}` is the identity map in the canonical AERT order. `failsafe_throttle` is the battery-profile value with
+`{0,1,3,2}` is iNav's AETR default (`rx/rx.c:128,173`; the live owner is now
+`rxInputConfig.channelMap`, see §17). `failsafe_throttle` is the battery-profile value with
 `PWM_RANGE_MIN..PWM_RANGE_MAX` (`settings.yaml:1050-1057`); it is stored here
 because the existing failsafe parameters cover the rest of the 20-byte
 `MSP_FAILSAFE_CONFIG` frame (`fc_msp.c:1031-1045`). See `p1-msp-fc.md` for the
