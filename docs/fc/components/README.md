@@ -110,6 +110,7 @@ The main session never implements a component (see §5).
 | R1 | `rx-abstraction.md` | L2 | V0 | `main/rx/*` | 1 |
 | R2 | `rc-modes.md` | L2 | V4 | `main/fc/rc_modes.c/.h` | 1 |
 | R3 | `rx-sbus.md` | L1 | V0 | `main/protocol/sbus/sbus.c/.h` | 1 |
+| R4 | `r4-rx-jetiexbus.md` | L2 | V5 | `main/rx/rx_jetiexbus.c/.h`, `main/protocol/jeti/jeti_exbus_protocol.c/.h` | 1 |
 | H5 | `h5-hal-pwm.md` | L1 | V0 | `hw/hal_pwm.h`, `esp32c6/hal_pwm.c` (existing) | 1 |
 | H6 | `h6-ws2812-status-led.md` | L1 | V0 | `hw/hal_ws2812.h`, `esp32c6/hal_ws2812.c`, `main/led/status_led.c/.h` | 1 |
 | S1 | `s1-mpu6050.md` | L2 | V0 | `main/sensors/mpu6050.c/.h` | 1 |
@@ -125,6 +126,7 @@ The main session never implements a component (see §5).
 | P2 | `p2-console-router.md` | L2 | V0 | `main/cli/console.c/.h` | 1 |
 | P3 | `p3-bridge-base.md` | L2 | V0 | `main/bridge/*` (existing) | 1 |
 | P4 | `p4-crsf-attitude.md` | L4 | V5 | `main/bridge/crsf_bridge.c` (extended) | 1 |
+| P5 | `p5-jeti-ex-telemetry.md` | L4 | V5 | `main/telemetry/jeti_telem.c/.h` | 1 |
 | C1 | `c1-param-table.md` | L1 | V2 | `main/config/param.c/.h` | 1 |
 | C2 | `c2-storage.md` | L2 | V2 | `main/config/storage.c/.h` | 1 |
 | C3 | `c3-calibration.md` | L3 | V3 | `main/sensors/calibration.c/.h` | 1 |
@@ -150,7 +152,7 @@ The main session never implements a component (see §5).
 sources for `bench/i2c_probe`; they are excluded from the magnetometer
 metadata check (`tools/check_mag_metadata.py`).
 
-Total: 45 components, 51 development sessions (45 + F1 +2, O3 +1, N5 +1,
+Total: 47 components, 53 development sessions (47 + F1 +2, O3 +1, N5 +1,
 N2 +1, M5 +1), plus 1 integration session. No component is left to an implicit
 main-session implementation.
 F1 is a foundation: it is the only fixed-point implementation, and no other
