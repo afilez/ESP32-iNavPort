@@ -247,11 +247,11 @@ int8_t rcOutputThrottleIndex(void);
  * ordinary output.  dtUs drives the per-rule speed limiter (0 keeps the
  * previous limited value).
  *
- * iNav flight/servos.c:462-475: while disarmed, every output fed by
- * INPUT_RC_THROTTLE or INPUT_STABILIZED_THROTTLE is forced to
- * mixerMinCommandUs() in both the cache read by mixerGetServoOutputs() and the
- * first count pulses.  Every other servo keeps its scaled servoParams[].middle
- * value, so mixerApply(NULL, NULL, out, count, 0, false) is a neutral pass.
+ * Project deviation from iNav flight/servos.c:464-475: while disarmed, only
+ * outputs fed by INPUT_STABILIZED_THROTTLE are forced to mixerMinCommandUs()
+ * in both the cache read by mixerGetServoOutputs() and the first count pulses.
+ * INPUT_RC_THROTTLE and every other servo keep their normal mixed value, so
+ * mixerApply(NULL, NULL, out, count, 0, false) is a neutral pass.
  */
 void mixerApply(const rcChannels_t *rc, const controlSetpoint_t *ctl,
                 uint16_t outUs[], uint8_t count, uint32_t dtUs, bool armed);

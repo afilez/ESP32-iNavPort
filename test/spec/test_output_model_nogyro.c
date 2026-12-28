@@ -465,6 +465,32 @@ static void test_target_channel_mapping_pwm_pins_frequencies_and_reconfigure(voi
     TEST_ASSERT_FALSE(rcOutputReconfigurePwm());
 }
 
+static void test_disarmed_rc_throttle_mixes_and_stabilized_uses_mincommand(void)
+{
+    servoMixer_t rcRule = { 0u, INPUT_RC_THROTTLE, 100, 0, -1 };
+    servoMixer_t stabRule = { 1u, INPUT_STABILIZED_THROTTLE, 100, 0, -1 };
+    uint16_t pulses[16];
+    rcChannels_t channels;
+
+    TEST_ASSERT_TRUE(servoMixerSet(0, &rcRule));
+    TEST_ASSERT_TRUE(servoMixerSet(1, &stabRule));
+    TEST_ASSERT_TRUE(outputModelBootResolve());
+    TEST_ASSERT_TRUE(rcOutputInit());
+
+    channels = s_rx;
+    channels.channel[4].data = 1000u;
+    channels.channel[3].data = 2000u;
+    channels.valid = true;
+    channels.lastUpdateMs = s_nowMs;
+    s_rx = channels;
+    rcOutputProcess(&s_rx, NULL, OUTPUT_MODE_MANUAL, 10000u);
+
+    TEST_ASSERT_FALSE(rcOutputIsArmed());
+    TEST_ASSERT_EQUAL_UINT8(2u, pwmOutputGetPulses(pulses, 16u));
+    TEST_ASSERT_EQUAL_UINT16(2000u, pulses[0]);
+    TEST_ASSERT_EQUAL_UINT16(mixerMinCommandUs(), pulses[1]);
+}
+
 static void test_motor_missing_flag_blocks_pwm_availability(void)
 {
     const outputCandidatePlan_t *plan;
@@ -680,6 +706,7 @@ int main(void)
     RUN_TEST(test_runtime_declaration_toggle_matrix);
     RUN_TEST(test_twelve_channel_cap_shortage_sets_pwm_error);
     RUN_TEST(test_target_channel_mapping_pwm_pins_frequencies_and_reconfigure);
+    RUN_TEST(test_disarmed_rc_throttle_mixes_and_stabilized_uses_mincommand);
     RUN_TEST(test_motor_missing_flag_blocks_pwm_availability);
     RUN_TEST(test_boot_plan_is_frozen_until_reboot_resolve);
     RUN_TEST(test_boot_snapshot_fields_and_repeat_determinism);

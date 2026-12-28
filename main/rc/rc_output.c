@@ -606,9 +606,10 @@ static uint16_t rcOutputMotorZeroUs(void)
 }
 
 /*
- * Real disarmed pulses, matching iNav servos.c:440-475: the motor gets
- * motorConfig()->mincommand while every servo is a neutral mixerApply() pass
- * (servoParams[].middle, and mincommand for the throttle-mixed targets).
+ * Real disarmed pulses, matching iNav servos.c:440-475 with the project's
+ * mixer deviation: the motor gets motorConfig()->mincommand while every servo
+ * is a neutral mixerApply() pass (servoParams[].middle; stabilized-throttle
+ * targets become mincommand on every TARGET, RC throttle keeps its value).
  */
 static void rcOutputWriteDisarmedPulses(void)
 {

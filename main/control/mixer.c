@@ -433,12 +433,10 @@ FC_HOT_CODE void mixerApply(const rcChannels_t *rc, const controlSetpoint_t *ctl
     }
 
     /*
-     * iNav 8.0 flight/servos.c:462-475 applies the low throttle position inside
-     * servoMixer(): while disarmed, every output fed by INPUT_RC_THROTTLE or
-     * INPUT_STABILIZED_THROTTLE becomes motorConfig()->mincommand.  This runs
-     * after the normal scaling so it also lands in the cache read by
-     * mixerGetServoOutputs(), and the neutral pass mixerApply(NULL, NULL, ...)
-     * still yields servoParams[].middle for every ordinary servo.
+     * Project deviation from iNav 8.0 flight/servos.c:464-475: while
+     * disarmed, only outputs fed by the closed-loop INPUT_STABILIZED_THROTTLE
+     * are forced to mincommand.  INPUT_RC_THROTTLE is a direct stick
+     * pass-through and keeps its normal mixed value on every TARGET.
      */
     if (!armed) {
         uint16_t minCommand = mixerMinCommandUs();
@@ -449,8 +447,7 @@ FC_HOT_CODE void mixerApply(const rcChannels_t *rc, const controlSetpoint_t *ctl
             if (target >= MAX_SUPPORTED_SERVOS) {
                 continue;
             }
-            if (rules[i].inputSource != INPUT_RC_THROTTLE &&
-                rules[i].inputSource != INPUT_STABILIZED_THROTTLE) {
+            if (rules[i].inputSource != INPUT_STABILIZED_THROTTLE) {
                 continue;
             }
             s_servoOutputs[target] = minCommand;

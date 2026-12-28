@@ -823,33 +823,62 @@ static void test_reversible_mixer_scale_is_halved(void)
 
 static void test_disarmed_neutral_pass_uses_middle_and_min_command(void)
 {
-    servoMixer_t rules[2];
+    servoMixer_t rules[3];
     uint16_t out[MAX_SUPPORTED_SERVOS];
     uint16_t cached[MAX_SUPPORTED_SERVOS];
     int32_t applied = 0;
 
     setServoParam(0, 1000, 2000, 1500, 100);
     setServoParam(1, 1000, 2000, 1500, 100);
+    setServoParam(2, 1000, 2000, 1500, 100);
     rules[0] = rule(0, INPUT_STABILIZED_ROLL, 100, 0, -1);
     rules[1] = rule(1, INPUT_RC_THROTTLE, 100, 0, -1);
-    install(rules, 2);
+    rules[2] = rule(2, INPUT_STABILIZED_THROTTLE, 100, 0, -1);
+    install(rules, 3);
 
     TEST_ASSERT_TRUE(paramSet("min_command", 1080, &applied));
 
     mixerApply(NULL, NULL, out, MAX_SUPPORTED_SERVOS, 0, false);
 
-    /* inputTableBuild(NULL, NULL) zeroes every input: the ordinary servo sits
-     * at its middle while the throttle-mixed target becomes mincommand. */
     TEST_ASSERT_EQUAL_UINT16(1500, out[0]);
-    TEST_ASSERT_EQUAL_UINT16(1080, out[1]);
-    TEST_ASSERT_EQUAL_UINT16(1500, out[2]);
+    TEST_ASSERT_EQUAL_UINT16(1500, out[1]);
+    TEST_ASSERT_EQUAL_UINT16(1080, out[2]);
+    TEST_ASSERT_EQUAL_UINT16(1500, out[3]);
 
     TEST_ASSERT_EQUAL_UINT8(
         MAX_SUPPORTED_SERVOS,
         mixerGetServoOutputs(cached, MAX_SUPPORTED_SERVOS));
     TEST_ASSERT_EQUAL_UINT16(1500, cached[0]);
-    TEST_ASSERT_EQUAL_UINT16(1080, cached[1]);
-    TEST_ASSERT_EQUAL_UINT16(1500, cached[2]);
+    TEST_ASSERT_EQUAL_UINT16(1500, cached[1]);
+    TEST_ASSERT_EQUAL_UINT16(1080, cached[2]);
+    TEST_ASSERT_EQUAL_UINT16(1500, cached[3]);
+}
+
+static void test_disarmed_rc_throttle_uses_rc_value(void)
+{
+    servoMixer_t rules[2];
+    uint16_t out[3];
+    rcChannels_t rc;
+    controlSetpoint_t ctl;
+    int32_t applied = 0;
+
+    setServoParam(0, 1000, 2000, 1500, 100);
+    setServoParam(1, 1000, 2000, 1500, 100);
+    rules[0] = rule(0, INPUT_RC_THROTTLE, 100, 0, -1);
+    rules[1] = rule(1, INPUT_STABILIZED_THROTTLE, 100, 0, -1);
+    install(rules, 2);
+    TEST_ASSERT_TRUE(paramSet("min_command", 1080, &applied));
+
+    buildFrame(1500, 1500, 2000, 1500, &rc, &ctl);
+    mixerApply(&rc, &ctl, out, 3, 10000u, false);
+    TEST_ASSERT_EQUAL_UINT16(2000, out[0]);
+    TEST_ASSERT_EQUAL_UINT16(1080, out[1]);
+    TEST_ASSERT_EQUAL_UINT16(1500, out[2]);
+
+    buildFrame(1500, 1500, 1000, 1500, &rc, &ctl);
+    mixerApply(&rc, &ctl, out, 3, 10000u, false);
+    TEST_ASSERT_EQUAL_UINT16(1000, out[0]);
+    TEST_ASSERT_EQUAL_UINT16(1080, out[1]);
 }
 
 
@@ -1211,6 +1240,7 @@ int main(void)
     RUN_TEST(test_reversible_disarmed_neutral_and_direction_retention);
     RUN_TEST(test_reversible_mixer_scale_is_halved);
     RUN_TEST(test_disarmed_neutral_pass_uses_middle_and_min_command);
+    RUN_TEST(test_disarmed_rc_throttle_uses_rc_value);
     RUN_TEST(test_mmix_low_throttle_uses_idle_when_motorstop_off);
     RUN_TEST(test_mmix_low_throttle_uses_min_command_when_motorstop_on);
     RUN_TEST(test_mmix_airmode_and_fixed_wing_low_throttle_gate);
