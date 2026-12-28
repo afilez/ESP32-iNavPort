@@ -9,15 +9,20 @@
 #include "msp_protocol.h"
 #include "fc/hil.h"
 #include "platform.h"
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
-#include <math.h>
 
 #include "math/div64.h"
 #include "math/fixed.h"
 
 #define PITOT_CALIBRATION_WINDOW_MS   4000      /* iNav CALIBRATING_PITOT_TIME_MS */
-#define PITOT_CALIBRATION_STDDEV_PA   (101325.0f * 0.00001f)
+/*
+ * iNav's calibrated pitot standard-deviation limit is
+ * 101325 * 0.00001 Pa = 1.01325 Pa = 4053/4 mPa.  Calibration compares
+ * squared variance scaled by 16 so the limit stays integral.
+ */
+#define PITOT_CALIBRATION_STDDEV_QUARTER_MPA 4053LL
 #define PITOT_STREAM_TIMEOUT_MS       500       /* iNav MSP_PITOT_TIMEOUT_MS */
 
 /* Navigation sources are weak: targets that do not link the GNSS pipeline
@@ -31,9 +36,6 @@ __attribute__((weak)) void mspRangefinderReceiveNewData(uint8_t *bufferPtr);
  * pitotmeter.c:213 initialises the PT1 with pitot_lpf_milli_hz / 1000.0f Hz.
  * filter.c:45-48 turns the cutoff into RC = 1 / (2 * pi * f_cut).
  */
-#define PITOT_LPF_MILLI_HZ            350.0f
-#define PITOT_LPF_RC                  (1.0f / (2.0f * 3.14159265358979323846f * \
-                                       (PITOT_LPF_MILLI_HZ / 1000.0f)))
 /* RC = 1/(2*pi*0.35 s) expressed in Q16 milliseconds (audit section 5.3). */
 #define PITOT_LPF_RC_MS_Q16           29801081L
 
@@ -49,8 +51,8 @@ typedef struct {
     bool calibrating;
     uint32_t calibrationStartMs;
     uint32_t calibrationSamples;
-    float calibrationMean;
-    float calibrationM2;
+    int64_t calibrationSumMpa;
+    uint64_t calibrationSumSqMpa;
     int32_t pressureZeroMpa;
     int32_t lpfStateMpa;
     uint32_t lpfLastMs;
@@ -86,7 +88,97 @@ static struct {
     uint16_t size;
 } s_lpParser;
 
-static void updateZeroCalibration(float diffPressurePa, uint32_t nowMs) {
+/*
+ * IEEE-754 binary32 differential pressure (Pa) -> integer millipascal with C
+ * truncation toward zero and no FP instructions.  A normal significand * 1000
+ * is below 2^34, so the conversion shifts one uint64_t; zero/subnormals
+ * truncate to 0, and exponent 0xFF saturates to INT32_MAX/INT32_MIN by sign.
+ */
+static int32_t pressurePaBitsToMpa(uint32_t bits)
+{
+    uint32_t exponent = (bits >> 23) & 0xFFu;
+    uint32_t mantissa = bits & 0x7FFFFFu;
+    bool negative = (bits >> 31) != 0u;
+    uint64_t magnitude;
+    int32_t shift;
+
+    if (exponent == 0u) {
+        return 0;
+    }
+    if (exponent == 0xFFu) {
+        return negative ? INT32_MIN : INT32_MAX;
+    }
+
+    magnitude = (uint64_t)((1u << 23) | mantissa) * 1000u;
+    shift = 150 - (int32_t)exponent;
+    if (shift <= 0) {
+        int32_t left = -shift;
+        uint64_t limit = negative ? 2147483648ULL : (uint64_t)INT32_MAX;
+
+        if (left >= 64 || magnitude > (limit >> left)) {
+            return negative ? INT32_MIN : INT32_MAX;
+        }
+        magnitude <<= left;
+    } else if (shift >= 64) {
+        magnitude = 0u;
+    } else {
+        magnitude >>= shift;
+    }
+
+    if (negative) {
+        if (magnitude >= 2147483648ULL) {
+            return INT32_MIN;
+        }
+        return (int32_t)(0u - (uint32_t)magnitude);
+    }
+    if (magnitude > (uint64_t)INT32_MAX) {
+        return INT32_MAX;
+    }
+    return (int32_t)magnitude;
+}
+
+static bool calibrationVarianceWithinLimit(uint32_t samples,
+                                           int64_t sumMpa,
+                                           uint64_t sumSqMpa)
+{
+    uint64_t n = samples;
+    uint64_t nSumSq;
+    uint64_t sumMagnitude;
+    uint64_t sumSquared;
+    uint64_t numerator;
+    uint64_t denominator;
+    const uint64_t thresholdSquared =
+        (uint64_t)PITOT_CALIBRATION_STDDEV_QUARTER_MPA *
+        (uint64_t)PITOT_CALIBRATION_STDDEV_QUARTER_MPA;
+
+    if (samples <= 1u) {
+        return true;
+    }
+    if (sumSqMpa > UINT64_MAX / n) {
+        return false;
+    }
+    nSumSq = n * sumSqMpa;
+    sumMagnitude = sumMpa < 0
+                       ? (uint64_t)(-(sumMpa + 1)) + 1u
+                       : (uint64_t)sumMpa;
+    if (sumMagnitude > 0xFFFFFFFFULL) {
+        return false;
+    }
+    sumSquared = sumMagnitude * sumMagnitude;
+    numerator = nSumSq > sumSquared ? nSumSq - sumSquared : 0u;
+    if (numerator > UINT64_MAX / 16u) {
+        return false;
+    }
+    numerator *= 16u;
+    denominator = n * (n - 1u);
+    if (denominator > UINT64_MAX / thresholdSquared) {
+        return false;
+    }
+    denominator *= thresholdSquared;
+    return numerator <= denominator;
+}
+
+static void updateZeroCalibration(int32_t diffPressureMpa, uint32_t nowMs) {
     if (s_sensorData.calibrated) {
         return;
     }
@@ -95,8 +187,8 @@ static void updateZeroCalibration(float diffPressurePa, uint32_t nowMs) {
         s_sensorData.calibrating = true;
         s_sensorData.calibrationStartMs = 0U;
         s_sensorData.calibrationSamples = 0;
-        s_sensorData.calibrationMean = 0.0f;
-        s_sensorData.calibrationM2 = 0.0f;
+        s_sensorData.calibrationSumMpa = 0;
+        s_sensorData.calibrationSumSqMpa = 0u;
     }
     if (s_sensorData.calibrationSamples == 0U &&
         s_sensorData.calibrationStartMs == 0U) {
@@ -104,26 +196,34 @@ static void updateZeroCalibration(float diffPressurePa, uint32_t nowMs) {
     }
 
     s_sensorData.calibrationSamples++;
-    float delta = diffPressurePa - s_sensorData.calibrationMean;
-    s_sensorData.calibrationMean += delta / (float)s_sensorData.calibrationSamples;
-    s_sensorData.calibrationM2 += delta * (diffPressurePa - s_sensorData.calibrationMean);
+    s_sensorData.calibrationSumMpa += diffPressureMpa;
+    {
+        int64_t sample = diffPressureMpa;
+        uint64_t sampleSq = (uint64_t)(sample * sample);
+
+        if (s_sensorData.calibrationSumSqMpa > UINT64_MAX - sampleSq) {
+            s_sensorData.calibrationSumSqMpa = UINT64_MAX;
+        } else {
+            s_sensorData.calibrationSumSqMpa += sampleSq;
+        }
+    }
 
     if ((uint32_t)(nowMs - s_sensorData.calibrationStartMs) <= PITOT_CALIBRATION_WINDOW_MS) {
         return;
     }
 
-    float variance = s_sensorData.calibrationSamples > 1
-        ? s_sensorData.calibrationM2 / (float)(s_sensorData.calibrationSamples - 1)
-        : 0.0f;
-
-    if (sqrtf(variance) > PITOT_CALIBRATION_STDDEV_PA) {
+    if (!calibrationVarianceWithinLimit(s_sensorData.calibrationSamples,
+                                        s_sensorData.calibrationSumMpa,
+                                        s_sensorData.calibrationSumSqMpa)) {
         s_sensorData.calibrationStartMs = nowMs;
         s_sensorData.calibrationSamples = 0;
-        s_sensorData.calibrationMean = 0.0f;
-        s_sensorData.calibrationM2 = 0.0f;
+        s_sensorData.calibrationSumMpa = 0;
+        s_sensorData.calibrationSumSqMpa = 0u;
     } else {
+        /* Mean mPa with C truncation, using the bounded 64/32 helper. */
         s_sensorData.pressureZeroMpa =
-            (int32_t)(s_sensorData.calibrationMean * 1000.0f);
+            (int32_t)fcDivS64U32(s_sensorData.calibrationSumMpa,
+                                 s_sensorData.calibrationSamples);
         s_sensorData.calibrated = true;
         s_sensorData.calibrating = false;
         /*
@@ -173,17 +273,17 @@ static void acceptAirspeed(const uint8_t *payload, uint16_t size)
     memcpy(&message, payload, sizeof(message));
 
     uint32_t nowMs = platformMillis();
+    uint32_t pressureBits;
 
-    /* Wire pressure is float Pa; the store is integer millipascal.  This
-     * conversion is on the frame-ingest path, not in the 100 Hz PT1. */
-    s_sensorData.diffPressureMpa =
-        (int32_t)(message.diffPressurePa * 1000.0f);
+    /* Decode the 4 wire bytes as IEEE-754 bits; no FP arithmetic on ingest. */
+    memcpy(&pressureBits, &message.diffPressurePa, sizeof(pressureBits));
+    s_sensorData.diffPressureMpa = pressurePaBitsToMpa(pressureBits);
     s_sensorData.temperatureCentiC = message.temperature;
     s_sensorData.lastUpdateMs = nowMs;
     s_sensorData.valid = true;
     s_sensorData.framesAccepted++;
 
-    updateZeroCalibration(message.diffPressurePa, nowMs);
+    updateZeroCalibration(s_sensorData.diffPressureMpa, nowMs);
 }
 
 void mspSensorFeedByte(uint8_t byte)
@@ -385,6 +485,7 @@ int32_t mspSensorGetPressureZeroMpa(void) {
 }
 
 float mspSensorGetPressureZero(void) {
+    /* Cold float boundary for tests/OSD/CLI; hot consumers use mPa. */
     return (float)mspSensorGetPressureZeroMpa() * 0.001f;
 }
 
@@ -434,22 +535,39 @@ const char *mspSensorGetStatusString(void) {
 }
 
 int32_t mspSensorAirspeedCmsFromDpMpa(int32_t dpMpa) {
+    int32_t quotient;
+    int32_t remainder;
+    int32_t q2;
+    int32_t frac;
+    int64_t whole;
     int64_t scaled;
     int32_t root;
 
     if (dpMpa <= 0) {
         return 0;
     }
-    /* v_cms^2 = 2*(dpMpa/1000)/1.225*10000 = dpMpa*800/49.  Scale by 2^16
-     * before sqrtI64 for a 1/256 cm/s intermediate (audit section 5.3). */
-    scaled = fcDivS64U32((int64_t)dpMpa * 800 * 65536, 49);
+    /*
+     * v_cms^2 = 2*(dpMpa/1000)/1.225*10000 = dpMpa*800/49.  Split the
+     * 32-bit division into exact reciprocal /49 steps so the 64-bit
+     * numerator never needs fcDivS64U32(..., 49):
+     *   dpMpa = q*49 + r
+     *   dpMpa*800 = q*800*49 + q2*49 + frac
+     * then scale the fractional part by 2^16 and take sqrtI64 >> 8.
+     */
+    quotient = fcDivS32By49(dpMpa);
+    remainder = dpMpa - quotient * 49;
+    q2 = fcDivS32By49(remainder * 800);
+    frac = remainder * 800 - q2 * 49;
+    whole = (int64_t)quotient * 800 + q2;
+    scaled = (whole << 16) +
+             (int64_t)fcDivS32By49(frac * 65536);
     root = sqrtI64(scaled);
-    return root / 256;
+    return root >> 8;
 }
 
 int32_t mspSensorCalculateAirspeedCms(int32_t pressurePa, uint16_t scaleQ16) {
     /* Legacy helper: pressurePa/10000 is Pa, i.e. pressurePa/10 mPa. */
-    int32_t dpMpa = pressurePa / 10;
+    int32_t dpMpa = fcDivS32By10(pressurePa);
 
     if (dpMpa <= 0) {
         return 0;
@@ -464,10 +582,10 @@ void mspSensorInjectAirspeedCms(uint16_t airspeedCms) {
      * Bernoulli pressure the sensor produces, then pitotmeter.c:284-285
      * overrides the estimate with the simulator value.
      *
-     * diffPressurePa is real Pa: every consumer derives the airspeed with
-     * sqrtf(2 * dp / rho).  The / 10000 inside mspSensorCalculateAirspeedCms()
-     * is an unused legacy quirk (main/protocol/msp/AGENTS.md) and is not the
-     * stored unit.
+     * The stored pressure is integer mPa; consumers derive airspeed through
+     * mspSensorAirspeedCmsFromDpMpa() (fixed-point sqrt(2 * dp / rho)).
+     * The / 10000 inside mspSensorCalculateAirspeedCms() is an unused legacy
+     * quirk (main/protocol/msp/AGENTS.md) and is not the stored unit.
      */
     /* dp_mPa = v_cms^2 * 1.225 / 20 = v_cms^2 * 49 / 800. */
     s_hilAirspeed.diffPressureMpa = (int32_t)fcDivS64U32(

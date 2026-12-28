@@ -1306,7 +1306,7 @@ static void test_data_source_gforce_rpm_and_guards(void)
     TEST_ASSERT_EQUAL_INT32(0, getSensorValue(23u));
 }
 
-static void test_report_cell_voltage_value_message_dynamic(void)
+static void test_report_cell_voltage_value_message_bound(void)
 {
     uint8_t frame[TELEM_FRAME_MAX];
     int len;
@@ -1318,8 +1318,10 @@ static void test_report_cell_voltage_value_message_dynamic(void)
     s_cellVoltage = 411u;
     jetiTelemInit();
 
+    paramFindIndexReset();
     len = buildValueFrame(0x42u, 1u, frame);
     TEST_ASSERT_TRUE(len > 0);
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
     TEST_ASSERT_EQUAL_HEX8(0x14u, frame[EXBUS_HEADER_DATA + 7u]);
     TEST_ASSERT_EQUAL_HEX8(0xd2u, frame[dataOffset]);
     TEST_ASSERT_EQUAL_HEX8(0x04u, frame[dataOffset + 1u]);
@@ -1327,16 +1329,30 @@ static void test_report_cell_voltage_value_message_dynamic(void)
                            (uint8_t)(frame[dataOffset + 2u] & 0x60u));
 
     TEST_ASSERT_TRUE(paramSet("report_cell_voltage", 1, NULL));
+    paramFindIndexReset();
     len = buildValueFrame(0x42u, 1u, frame);
     TEST_ASSERT_TRUE(len > 0);
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
     TEST_ASSERT_EQUAL_HEX8(0x9bu, frame[dataOffset]);
     TEST_ASSERT_EQUAL_HEX8(0x01u, frame[dataOffset + 1u]);
     TEST_ASSERT_EQUAL_HEX8(DECIMAL_MASK(2),
                            (uint8_t)(frame[dataOffset + 2u] & 0x60u));
 
-    TEST_ASSERT_TRUE(paramSet("report_cell_voltage", 0, NULL));
+    /* Re-init rebuilds the telemetry context but must keep the bound
+     * parameter value; the next value message still uses the cell voltage. */
+    jetiTelemInit();
+    paramFindIndexReset();
     len = buildValueFrame(0x42u, 1u, frame);
     TEST_ASSERT_TRUE(len > 0);
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
+    TEST_ASSERT_EQUAL_HEX8(0x9bu, frame[dataOffset]);
+    TEST_ASSERT_EQUAL_HEX8(0x01u, frame[dataOffset + 1u]);
+
+    TEST_ASSERT_TRUE(paramSet("report_cell_voltage", 0, NULL));
+    paramFindIndexReset();
+    len = buildValueFrame(0x42u, 1u, frame);
+    TEST_ASSERT_TRUE(len > 0);
+    TEST_ASSERT_EQUAL_UINT32(0U, paramFindIndexCount());
     TEST_ASSERT_EQUAL_HEX8(0xd2u, frame[dataOffset]);
     TEST_ASSERT_EQUAL_HEX8(0x04u, frame[dataOffset + 1u]);
 }
@@ -1926,7 +1942,7 @@ int main(void)
     RUN_TEST(test_data_source_battery_attitude_and_altitude_values);
     RUN_TEST(test_data_source_gps_and_home_values);
     RUN_TEST(test_data_source_gforce_rpm_and_guards);
-    RUN_TEST(test_report_cell_voltage_value_message_dynamic);
+    RUN_TEST(test_report_cell_voltage_value_message_bound);
     RUN_TEST(test_request_timeout_3000_accepted_3001_rejected);
     RUN_TEST(test_request_invalid_data_id_and_bad_crc_rejected);
     RUN_TEST(test_request_rx_pending_retains_request_until_drained);

@@ -153,6 +153,7 @@ hw/hal_console.h → esp32c6/hal_console.c
 - 详见 `docs/hardware_design.md`
 
 ## CRITICAL RULES
+- **配置读取硬规则**: `paramGet()` 等需要从 FLASH 加载并进行字符串分析/表扫描的配置读取，只允许在上电初始化和外部配置导入时使用；其余实时、周期、事件和请求响应路径必须读取已绑定或缓存的内存结构体。保存配置时要么保存后重启重新加载，要么在写入 FLASH 成功后立即同步更新内存结构体；禁止在实时系统中反复使用此类低效率配置读取代码
 - **平台相关代码必须放在 `hw/`, `esp32c6/`, `esp32s3/`, `stm32f401/`**; `main/` 下不可有直接 `#include "driver/uart.h"` 等平台依赖
 - **协议代码不可直接调用平台 UART**; 经 `uart_manager.*` 转发
 - **HAL 接口 `hw/hal_uart.h` 是平台无关的**; 所有协议层必须使用此接口

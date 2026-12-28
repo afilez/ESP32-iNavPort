@@ -11,6 +11,8 @@
 
 #include <stdint.h>
 
+#include "math/div64.h"
+
 static bool s_sensorValid;
 static int32_t s_airspeedCms;
 static uint16_t s_airspeedKmhX10;
@@ -63,8 +65,9 @@ static void updateAirspeedData(void) {
     }
 
     cms = mspSensorAirspeedCmsFromDpMpa(dpMpa);
-    /* km/h = cm/s * 0.036, so 0.1 km/h = cm/s * 9/25, rounded half up. */
-    kmhX10 = (18 * cms + 25) / 50;
+    /* km/h = cm/s * 0.036, so 0.1 km/h = cm/s * 9/25, rounded half up.
+     * cms is non-negative and 18*cms+25 fits int32; exact reciprocal /50. */
+    kmhX10 = fcDivS32By50(18 * cms + 25);
     if (kmhX10 > 0xFFFF) {
         kmhX10 = 0xFFFF;
     }

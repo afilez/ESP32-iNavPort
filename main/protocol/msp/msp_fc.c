@@ -15,7 +15,6 @@
 #include "uart/uart_config.h"
 
 #include <limits.h>
-#include <math.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -40,6 +39,8 @@
 #include "fc/rc_modes.h"
 #include "fc/runtime_config.h"
 #include "led/led_config.h"
+#include "math/div64.h"
+#include "math/fixed.h"
 #include "msp_sensor.h"
 #include "osd/osd.h"
 #include "nav/fw_autoland.h"
@@ -1344,13 +1345,8 @@ static void writeAnalog(uint8_t *reply)
 static int16_t mspMagFromQ15(int16_t value)
 {
     const int32_t numerator = (int32_t)value * 1090;
-    int32_t scaled;
-
-    if (numerator >= 0) {
-        scaled = (numerator + 16384) / 32768;
-    } else {
-        scaled = -((-numerator + 16384) / 32768);
-    }
+    /* 1090/32768 scaled by 2^15; round half away from zero via shift. */
+    int32_t scaled = fcDivRoundS32Pow2(numerator, 15);
     if (scaled > INT16_MAX) {
         return INT16_MAX;
     }
@@ -1369,17 +1365,11 @@ static int16_t mspMagFromQ15(int16_t value)
  *   iNav transmits the internal accADCf / gyroADCf with no extra sign
  *   conversion; the snapshot already carries the calibrated, board-rotated
  *   body vector, so no axis is negated. Round half away from zero, matching
- *   mspMagFromQ15.
+ *   mspMagFromQ15; shift 2 is /4 and shift 4 is /16.
  */
-static int32_t mspRawImuScale(int16_t counts, int32_t divisor)
+static int32_t mspRawImuScale(int16_t counts, uint8_t shift)
 {
-    int32_t value = (int32_t)counts;
-    int32_t half = divisor / 2;
-
-    if (value >= 0) {
-        return (value + half) / divisor;
-    }
-    return -((-value + half) / divisor);
+    return fcDivRoundS32Pow2((int32_t)counts, shift);
 }
 
 static void writeRawImu(uint8_t *reply)
@@ -1389,12 +1379,12 @@ static void writeRawImu(uint8_t *reply)
 
     memset(&sample, 0, sizeof(sample));
     if (mspFcSnapshotImu(&sample)) {
-        putI16(&reply[0], mspRawImuScale(sample.ax, 4));
-        putI16(&reply[2], mspRawImuScale(sample.ay, 4));
-        putI16(&reply[4], mspRawImuScale(sample.az, 4));
-        putI16(&reply[6], mspRawImuScale(sample.gx, 16));
-        putI16(&reply[8], mspRawImuScale(sample.gy, 16));
-        putI16(&reply[10], mspRawImuScale(sample.gz, 16));
+        putI16(&reply[0], mspRawImuScale(sample.ax, 2));
+        putI16(&reply[2], mspRawImuScale(sample.ay, 2));
+        putI16(&reply[4], mspRawImuScale(sample.az, 2));
+        putI16(&reply[6], mspRawImuScale(sample.gx, 4));
+        putI16(&reply[8], mspRawImuScale(sample.gy, 4));
+        putI16(&reply[10], mspRawImuScale(sample.gz, 4));
     } else {
         memset(reply, 0, 12);
     }
@@ -1426,13 +1416,19 @@ static void writeAttitude(uint8_t *reply)
         yaw = s_lastYawCdeg;
     }
 
-    putI16(&reply[0], roll / 10);
-    putI16(&reply[2], pitch / 10);
-    yaw %= 36000;
+    /* Exact constant-reciprocal divisions preserve C truncation. */
+    putI16(&reply[0], fcDivS32By10(roll));
+    putI16(&reply[2], fcDivS32By10(pitch));
+    {
+        /* C `%` semantics via exact /36000 quotient subtraction. */
+        int32_t yawTurns = fcDivS32By36000(yaw);
+
+        yaw -= yawTurns * 36000;
+    }
     if (yaw < 0) {
         yaw += 36000;
     }
-    putI16(&reply[4], yaw / 100);
+    putI16(&reply[4], fcDivS32By100(yaw));
 }
 
 static void writeUid(uint8_t *reply)
@@ -2929,29 +2925,28 @@ static int32_t paramValue(const char *name, int32_t fallback)
 /*
  * iNav getAirspeedEstimate() is Bernoulli-derived cm/s
  * (inav-6.0/src/main/sensors/pitotmeter.c:269) built from the calibrated
- * differential pressure. mspSensorCalculateAirspeedCms() is NOT used: its
- * int32 pressure is divided by 10000 while the sensor stores float Pa (see
- * main/protocol/msp/AGENTS.md KNOWN ISSUES). This rebuilds the same estimate
- * main/bridge/msp_to_crsf.c:55-69 publishes.
+ * differential pressure.  The sensor store is integer mPa, so this uses the
+ * same fixed-point helper as main/bridge/msp_to_crsf.c:53-65.
  */
 static int32_t airspeedCms(void)
 {
-    const float rho = 1.225f;
-    float dp;
-    float speed;
+    int64_t dpMpa;
 
     if (!mspSensorIsValid() || !mspSensorIsCalibrated()) {
         return 0;
     }
-    dp = fabsf(mspSensorGetDiffPressure() - mspSensorGetPressureZero());
-    if (dp <= 0.0f) {
+    dpMpa = (int64_t)mspSensorGetDiffPressureMpa() -
+            (int64_t)mspSensorGetPressureZeroMpa();
+    if (dpMpa < 0) {
+        dpMpa = -dpMpa;
+    }
+    if (dpMpa <= 0) {
         return 0;
     }
-    speed = sqrtf(2.0f * dp / rho) * 100.0f;
-    if (speed >= (float)INT32_MAX) {
-        return INT32_MAX;
+    if (dpMpa > INT32_MAX) {
+        dpMpa = INT32_MAX;
     }
-    return (int32_t)speed;
+    return mspSensorAirspeedCmsFromDpMpa((int32_t)dpMpa);
 }
 
 /*
@@ -2996,7 +2991,8 @@ static void writeInavAnalog(uint8_t *reply)
     if (vbatCentiVolt > (int32_t)UINT16_MAX) {
         vbatCentiVolt = (int32_t)UINT16_MAX;
     }
-    power = ((int32_t)analog.ampsCentiAmp * vbatCentiVolt) / 100;
+    /* Exact constant-reciprocal division preserves C truncation. */
+    power = fcDivS32By100((int32_t)analog.ampsCentiAmp * vbatCentiVolt);
 
     reply[0] = flags;
     putU16(&reply[1], (uint16_t)vbatCentiVolt);
@@ -3822,7 +3818,8 @@ static void writeAltitude(uint8_t *reply)
 
     if (estimate != NULL) {
         zCm = estimate->altitudeCm;
-        velocityCmS = (int16_t)(estimate->climbCms / Q16_ONE);
+        /* Q16.16 -> integer with C truncation. */
+        velocityCmS = (int16_t)fcQ16ToInt(estimate->climbCms);
     }
     if (baroGetLatestAltitude != NULL) {
         baroCm = baroGetLatestAltitude();
@@ -3851,9 +3848,10 @@ static void writeRawGps(uint8_t *reply)
     reply[1] = fix.satellites;
     putU32(&reply[2], (uint32_t)fix.latE7);
     putU32(&reply[6], (uint32_t)fix.lonE7);
-    putU16(&reply[10], (uint16_t)(fix.altMm / 1000));
+    /* Constant-reciprocal divisions preserve signed truncation/uint16 cast. */
+    putU16(&reply[10], (uint16_t)fcDivS32By1000(fix.altMm));
     putU16(&reply[12], (uint16_t)fix.speedCms);
-    putU16(&reply[14], (uint16_t)(fix.courseCdeg / 10));
+    putU16(&reply[14], (uint16_t)fcDivS32By10(fix.courseCdeg));
     putU16(&reply[16], fix.hdop);
 }
 
@@ -3939,6 +3937,35 @@ static int handleGpsUbloxCommand(const mspPacket_t *request, uint8_t *reply,
  * (navigation/navigation.c:2873). There is no per-frame GPS heartbeat flag in
  * nmea.c, so the heartbeat byte reports 0.
  */
+/* q15 ratio with round-half-away-from-zero, matching nav fixed-point code. */
+static q15_t compGpsRatioToQ15(int64_t value, int64_t scale)
+{
+    int64_t scaled;
+
+    if (scale <= 0) {
+        return 0;
+    }
+    scaled = fcDivRoundS64U32(value * Q15_ONE, (uint32_t)scale);
+    if (scaled > INT16_MAX) {
+        return INT16_MAX;
+    }
+    if (scaled < INT16_MIN) {
+        return INT16_MIN;
+    }
+    return (q15_t)scaled;
+}
+
+static int32_t compGpsDistanceCm(int64_t northCm, int64_t eastCm)
+{
+    int64_t northSq = northCm * northCm;
+    int64_t eastSq = eastCm * eastCm;
+
+    if (northSq > INT64_MAX - eastSq) {
+        return INT32_MAX;
+    }
+    return sqrtI64(northSq + eastSq);
+}
+
 static void writeCompGps(uint8_t *reply)
 {
     uint16_t distanceM = 0;
@@ -3948,21 +3975,37 @@ static void writeCompGps(uint8_t *reply)
         const position_t *position = positionGet();
 
         if (position != NULL && position->valid && position->originSet) {
-            double northCm = (double)position->northCm;
-            double eastCm = (double)position->eastCm;
-            double distanceCm = sqrt(northCm * northCm + eastCm * eastCm);
-            double bearing = atan2(eastCm, northCm) * 57.29577951308232;
+            int64_t north = (int64_t)position->northCm;
+            int64_t east = (int64_t)position->eastCm;
+            int64_t scale = north < 0 ? -north : north;
+            int32_t distanceCm;
+            int32_t bearingCdeg;
+            q15_t x;
+            q15_t y;
 
-            if (bearing < 0.0) {
-                bearing += 360.0;
+            if ((east < 0 ? -east : east) > scale) {
+                scale = east < 0 ? -east : east;
             }
-            if (distanceCm / 100.0 >= (double)UINT16_MAX) {
+            x = compGpsRatioToQ15(north, scale);
+            y = compGpsRatioToQ15(east, scale);
+            bearingCdeg = radToCdeg(radAtan2(y, x));
+            if (bearingCdeg < 0) {
+                bearingCdeg += 36000;
+            }
+            {
+                /* C `%` semantics via exact /36000 quotient subtraction. */
+                int32_t bearingTurns = fcDivS32By36000(bearingCdeg);
+
+                bearingCdeg -= bearingTurns * 36000;
+            }
+            bearingDeg = (uint16_t)fcDivS32By100(bearingCdeg);
+
+            distanceCm = compGpsDistanceCm(north, east);
+            distanceCm = fcDivS32By100(distanceCm);
+            if (distanceCm >= (int32_t)UINT16_MAX) {
                 distanceM = UINT16_MAX;
             } else {
-                distanceM = (uint16_t)(distanceCm / 100.0);
-            }
-            if (bearing < 360.0) {
-                bearingDeg = (uint16_t)bearing;
+                distanceM = (uint16_t)distanceCm;
             }
         }
     }
@@ -4436,8 +4479,13 @@ static uint32_t readLeU32(const uint8_t *src)
  */
 static int16_t hitlAccToLsb(uint16_t value)
 {
+#if ACCEL_FS_G == 16L
+    /* Fixed target scaling: 1000 * ACCEL_FS_G == 16000. */
+    int32_t scaled = fcDivS32By16000((int32_t)(int16_t)value * 32768L);
+#else
     int32_t scaled =
         ((int32_t)(int16_t)value * 32768L) / (1000L * ACCEL_FS_G);
+#endif
 
     if (scaled > INT16_MAX) {
         scaled = INT16_MAX;
@@ -4454,8 +4502,13 @@ static int16_t hitlAccToLsb(uint16_t value)
  */
 static int16_t hitlGyroToLsb(uint16_t value)
 {
+#if GYRO_FS_DPS == 2000L
+    /* Fixed target scaling: 16 * GYRO_FS_DPS == 32000. */
+    int32_t scaled = fcDivS32By32000((int32_t)(int16_t)value * 32768L);
+#else
     int32_t scaled =
         ((int32_t)(int16_t)value * 32768L) / (16L * GYRO_FS_DPS);
+#endif
 
     if (scaled > INT16_MAX) {
         scaled = INT16_MAX;
@@ -4773,9 +4826,13 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
                 /* The wire triple is iNav's ~1090 LSB/G domain.  HIL carries
                  * normalized body-frame MAG, so divide by 20 (integer
                  * truncation toward zero); no calibration or mount is applied. */
-                mag.x = (int16_t)readLeU16(&p[offset + 16]) / 20;
-                mag.y = (int16_t)readLeU16(&p[offset + 18]) / 20;
-                mag.z = (int16_t)readLeU16(&p[offset + 20]) / 20;
+                /* Signed /20: exact constant-reciprocal, C truncation. */
+                mag.x = (int16_t)fcDivS32By20(
+                    (int32_t)(int16_t)readLeU16(&p[offset + 16]));
+                mag.y = (int16_t)fcDivS32By20(
+                    (int32_t)(int16_t)readLeU16(&p[offset + 18]));
+                mag.z = (int16_t)fcDivS32By20(
+                    (int32_t)(int16_t)readLeU16(&p[offset + 20]));
                 mag.timestampMs = 0;
                 hilInjectMag(&mag);
             }
@@ -4810,9 +4867,9 @@ static int handleSimulator(const mspPacket_t *request, uint8_t *reply,
 
     (void)mspFcSnapshotAttitude(&rollCdeg, &pitchCdeg, &yawCdeg, &attValid);
     if (attValid) {
-        roll = (int16_t)(rollCdeg / 10);
-        pitch = (int16_t)(pitchCdeg / 10);
-        yaw = (int16_t)(yawCdeg / 10);
+        roll = (int16_t)fcDivS32By10(rollCdeg);
+        pitch = (int16_t)fcDivS32By10(pitchCdeg);
+        yaw = (int16_t)fcDivS32By10(yawCdeg);
     }
     /* bit7 must report an airplane: INAV-X-Plane-HITL disconnects with
      * "unsupported aircraft type" when it is clear (main.cpp:77-84). */
@@ -5082,10 +5139,10 @@ static void writeVoltageMeterConfig(uint8_t *reply)
     (void)paramGet("vbat_min_cell_voltage", &cellMin);
     (void)paramGet("vbat_max_cell_voltage", &cellMax);
     (void)paramGet("vbat_warning_cell_voltage", &cellWarn);
-    reply[0] = (uint8_t)(scale / 10);
-    reply[1] = (uint8_t)(cellMin / 10);
-    reply[2] = (uint8_t)(cellMax / 10);
-    reply[3] = (uint8_t)(cellWarn / 10);
+    reply[0] = (uint8_t)fcDivS32By10(scale);
+    reply[1] = (uint8_t)fcDivS32By10(cellMin);
+    reply[2] = (uint8_t)fcDivS32By10(cellMax);
+    reply[3] = (uint8_t)fcDivS32By10(cellWarn);
 }
 
 /*
@@ -5645,7 +5702,7 @@ static int handleWaypoint(const mspPacket_t *request, uint8_t *reply,
             positionGetOriginAlt(&altMm)) {
             wp.lat = latE7;
             wp.lon = lonE7;
-            wp.alt = altMm / 10;
+            wp.alt = fcDivS32By10(altMm);
         }
     } else if (wpNo <= NAV_MAX_WAYPOINTS && waypointGet != NULL) {
         (void)waypointGet(wpNo, &wp);
@@ -5689,7 +5746,8 @@ static int handleSetRawRc(const mspPacket_t *request, uint8_t *reply,
                           int replySize)
 {
     uint16_t frame[HIL_RC_CHANNELS];
-    uint8_t count = (uint8_t)(request->dataSize / 2);
+    /* uint16 byte length / 2 is an exact right shift. */
+    uint8_t count = (uint8_t)(request->dataSize >> 1);
 
     (void)reply;
     (void)replySize;
@@ -5745,14 +5803,18 @@ static int handleSensorConfigSet(const mspPacket_t *request, uint8_t *reply,
  */
 static q15_t accelScaleFromWire(uint16_t wire)
 {
-    return (q15_t)(((int32_t)wire * CALIB_ACCEL_SCALE_UNITY + 2048) / 4096);
+    /* Round half away from zero via shift 12 (divisor 4096). */
+    return (q15_t)fcDivRoundS32Pow2((int32_t)wire * CALIB_ACCEL_SCALE_UNITY,
+                                    12);
 }
 
+_Static_assert(CALIB_ACCEL_SCALE_UNITY == 32767,
+               "accelScaleToWire expects the 32767 q15 unity");
 static uint16_t accelScaleToWire(q15_t scale)
 {
-    return (uint16_t)(((int32_t)scale * MSP_FC_ACCEL_GAIN_UNITY +
-                       CALIB_ACCEL_SCALE_UNITY / 2) /
-                      CALIB_ACCEL_SCALE_UNITY);
+    return (uint16_t)fcDivS32By32767(
+        (int32_t)scale * MSP_FC_ACCEL_GAIN_UNITY +
+        CALIB_ACCEL_SCALE_UNITY / 2);
 }
 
 static void writeCalibrationData(uint8_t *reply)
@@ -6748,7 +6810,7 @@ static void writeGpsSvinfo(uint8_t *reply)
     memset(reply, 0, MSP_FC_GPSSVINFO_SIZE);
     reply[0] = 1U;
     if (gnssGetFix != NULL && gnssGetFix(&fix)) {
-        hdop = (uint8_t)(fix.hdop / 100U);
+        hdop = (uint8_t)fcDivS32By100((int32_t)fix.hdop);
     }
     reply[3] = hdop;
     reply[4] = hdop;

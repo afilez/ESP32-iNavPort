@@ -107,13 +107,13 @@ static int32_t wrap18000(int32_t angle)
 static q16_t pt1Alpha(int32_t milliHz, uint32_t dtUs)
 {
     /* 65536/1e6 = 1024/15625; dtUs <= 200000 keeps dtUs*1024 in int32. */
-    int32_t dtQ16 = ((int32_t)dtUs * 1024) / 15625;
+    int32_t dtQ16 = fcDivS32By15625((int32_t)dtUs * 1024);
     int64_t rcQ16;
 
     if (milliHz <= 0) {
         return (q16_t)Q16_ONE;
     }
-    /* RAD_2PI * milliHz <= 411775*10100 < 2^32; rcQ16 <= ~1.02e8. */
+    /* RAD_2PI * milliHz <= ~4.16e9 < 2^32; rcQ16 <= ~1.02e8. */
     rcQ16 = fcDivS64U32((int64_t)1000 * Q16_ONE * Q16_ONE,
                         (uint32_t)((int64_t)RAD_2PI * milliHz));
     if (rcQ16 + dtQ16 <= 0) {
@@ -192,9 +192,10 @@ FC_HOT_CODE void fwPositionUpdate(uint32_t dtUs, int32_t targetHeadingCdeg,
     uint8_t pWire = pidGainToWire(bank->pid[PID_POS_XY].P);
     uint8_t iWire = pidGainToWire(bank->pid[PID_POS_XY].I);
     uint8_t dWire = pidGainToWire(bank->pid[PID_POS_XY].D);
-    q16_t kP = (q16_t)((int32_t)pWire * Q16_ONE / 100);
-    q16_t kI = (q16_t)((int32_t)iWire * Q16_ONE / 100);
-    q16_t kD = (q16_t)((int32_t)dWire * Q16_ONE / 100);
+    /* Wire gains * Q16_ONE fit int32; exact constant-reciprocal division. */
+    q16_t kP = (q16_t)fcDivS32By100((int32_t)pWire * Q16_ONE);
+    q16_t kI = (q16_t)fcDivS32By100((int32_t)iWire * Q16_ONE);
+    q16_t kD = (q16_t)fcDivS32By100((int32_t)dWire * Q16_ONE);
     q16_t kT = 0;
     q16_t maxBank;
     int32_t errorCdeg;
@@ -232,7 +233,7 @@ FC_HOT_CODE void fwPositionUpdate(uint32_t dtUs, int32_t targetHeadingCdeg,
         s_monitorUs = 0;
     }
 
-    dtQ16 = ((int32_t)dtUs * 1024) / 15625;
+    dtQ16 = fcDivS32By15625((int32_t)dtUs * 1024);
     if (dtQ16 <= 0) {
         return;
     }
@@ -298,7 +299,7 @@ FC_HOT_CODE void fwPositionUpdate(uint32_t dtUs, int32_t targetHeadingCdeg,
         s_rollFilter = clampQ16(s_rollFilter, (q16_t)-maxBank, maxBank);
     }
 
-    *rollDeg = (q16_t)((int32_t)s_rollFilter / 100);
+    *rollDeg = (q16_t)fcDivS32By100((int32_t)s_rollFilter);
 
     /*
      * navigation_fixedwing.c:364-392 processHeadingYawController(), gated by
@@ -314,9 +315,9 @@ FC_HOT_CODE void fwPositionUpdate(uint32_t dtUs, int32_t targetHeadingCdeg,
         q16_t pWireH = pidGainToWire(bank->pid[PID_POS_HEADING].P);
         q16_t iWireH = pidGainToWire(bank->pid[PID_POS_HEADING].I);
         q16_t dWireH = pidGainToWire(bank->pid[PID_POS_HEADING].D);
-        q16_t kPH = (q16_t)((int32_t)pWireH * Q16_ONE / 10);
-        q16_t kIH = (q16_t)((int32_t)iWireH * Q16_ONE / 10);
-        q16_t kDH = (q16_t)((int32_t)dWireH * Q16_ONE / 100);
+        q16_t kPH = (q16_t)fcDivS32By10((int32_t)pWireH * Q16_ONE);
+        q16_t kIH = (q16_t)fcDivS32By10((int32_t)iWireH * Q16_ONE);
+        q16_t kDH = (q16_t)fcDivS32By100((int32_t)dWireH * Q16_ONE);
         q16_t kTH = 0;
         q16_t yawLimit =
             (q16_t)((int64_t)s_fwPosCfg.posHdgPidsumLimit * Q16_ONE);
@@ -342,7 +343,8 @@ FC_HOT_CODE void fwPositionUpdate(uint32_t dtUs, int32_t targetHeadingCdeg,
         }
         /* The heading PID is kept in degrees so the 350 deg sum limit fits
          * Q16.16; the iNav centidegree ratios are preserved. */
-        yawError = satQ16((int32_t)(yawErrorCdeg * Q16_ONE) / 100);
+        yawError =
+            satQ16(fcDivS32By100((int32_t)(yawErrorCdeg * Q16_ONE)));
         if (s_yawHaveLast) {
             q16_t rawD = (q16_t)fcDivS64U32(
                 ((int64_t)yawError - s_yawLastError) * Q16_ONE,

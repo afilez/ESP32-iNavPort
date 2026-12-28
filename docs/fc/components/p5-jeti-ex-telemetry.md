@@ -3,7 +3,7 @@
 Status: implemented; host tests and target builds verified, bench items unverified (bench evidence missing; see `docs/fc/evidence/jeti/2026-12-28-jeti-exbus-implementation.md`)
 Layer: L4
 Milestone: V5
-Depends on: R4 (JETIEXBUS request mailbox and active port id), H4 (`serialRxPending`, `serialTxIdle`, `serialTryWrite`), C1 (`report_cell_voltage` parameter and `paramGet`), S4 (sensor health / baro / IMU / mag), M4 (attitude snapshot), N3 (GNSS solution and position), N4 (waypoint home distance/bearing), O2 (`mixerGetRequiredMotorOutputs`), plus the battery, ESC and runtime-state getters listed in §4
+Depends on: R4 (JETIEXBUS request mailbox and active port id), H4 (`serialRxPending`, `serialTxIdle`, `serialTryWrite`), C1 (`report_cell_voltage` parameter and `paramBind`), S4 (sensor health / baro / IMU / mag), M4 (attitude snapshot), N3 (GNSS solution and position), N4 (waypoint home distance/bearing), O2 (`mixerGetRequiredMotorOutputs`), plus the battery, ESC and runtime-state getters listed in §4
 Target design: `docs/fc/jeti-exbus-telemetry-design.md` §1.2, §3, §4.2, §5.2-§5.4, §10.1
 Implementation: `main/telemetry/jeti_telem.c/.h`
 
@@ -43,7 +43,7 @@ below; `CUSTOM` rows cite the D23-D30 decision in
 | `createExTelemetryTextMessage` | `inav/src/main/telemetry/jetiexbus.c:289-303` | same name; same message layout, CRC8 via shared `calcCRC8` |
 | `createExTelemetryValueMessage` | `inav/src/main/telemetry/jetiexbus.c:443-486` | same name and byte layout; 15-item grouping and `EXTEL_MAX_PAYLOAD` truncation preserved |
 | `createExBusMessage` | `inav/src/main/telemetry/jetiexbus.c:488-499` | same name; `SUBLEN`, `MSG_LEN` and CRC16 little-endian exactly as iNav |
-| `report_cell_voltage` | `inav/src/main/fc/settings.yaml:3251-3254` | same iNav parameter name; D27 MIRROR (default OFF, 0..1), read dynamically via `paramGet()` per value message |
+| `report_cell_voltage` | `inav/src/main/fc/settings.yaml:3251-3254` | same iNav parameter name; D27 MIRROR (default OFF, 0..1), bound to a context RAM field via `paramBind()` in `jetiTelemInit()` and read from that field per value message (no runtime `paramGet()`) |
 | `rxServiceJeti` | `inav/src/main/rx/jetiexbus.c:155-235` | `CUSTOM`; D25/D28, R4-owned 500 Hz service called before `jetiTelemProcess()`; P5 does not drive the parser |
 | `serialRxPending` | `inav/src/main/drivers/serial.h:112` (`serialRxBytesWaiting`) | `CUSTOM`; D29/design §5.4, H4 query returning currently readable bytes (0 for closed/unknown) |
 | `serialTxIdle` | `inav/src/main/drivers/serial.h:119` (`isSerialTransmitBufferEmpty`) | `CUSTOM`; D29, H4 query; HP uses non-blocking `uart_wait_tx_done(..., 0)`, LP uses ring-empty, differing from iNav software TX-ring-empty (registered safety deviation) |
@@ -102,7 +102,7 @@ Owned:
   recovery check before encoding, no value write / no `jetiExSensors[0]`
   indexing when false, request `RECEIVED` to `ZERO`, stay in RX; GPS-only
   recovery after description must work.
-- D27 `report_cell_voltage` dynamic read per value message; D30 feature toggle
+- D27 `report_cell_voltage` RAM-bound in `jetiTelemInit()` (`paramBind()`; value path reads only the context field); D30 feature toggle
   gate/clear/lazy init; D28 single init API and boot/runtime apply ordering;
   D29 transactional write and `serialTxIdle` completion semantics.
 - Data mapping for every value item per §4; no-source items write 0; Trip
@@ -174,7 +174,8 @@ static instance `s_telem` in `jeti_telem.c`. It holds the Ex Bus/Ex telemetry
 frame buffer, `exBusTransceiveState` (`ZERO`/`RX_READY`/`RX`/`IS_TX_COMPLETED`/
 `TX`), `exSensorEnabled` bitmask, `firstActiveSensor`, `hasActiveValueSensor`,
 `requestLoop`, `sensorDescriptionCounter`, `allSensorsActive`, `item`,
-`initialized`, and the `report_cell_voltage`-independent cached enable data.
+`initialized`, `reportCellVoltage` (the RAM field bound to C1
+`report_cell_voltage` by `jetiTelemInit()`), and the cached enable data.
 `jetiTelemInit()` is the only function that resets and rebuilds this context;
 there is no second reset API (D28) and no dynamic allocation.
 
@@ -200,7 +201,7 @@ there is no second reset API (D28) and no dynamic allocation.
 | Request answer window | `timeDiff` | 0 | 3000 | us | `timeDiff = now - requestTime`; `> 3000` drops (reset request, increment debug lost counter); exactly 3000 is still accepted; code comment targets answer within 4 ms |
 | Service cadence | `rx-jeti` slot | 500 | 500 (1 kHz only after bench evidence) | Hz | 2000 us period; `jetiTelemProcess()` runs after `rxServiceJeti()` on every slot while JETI is active |
 | `serialTryWrite` result | int | 0 | frame length (`MSG_LEN`, max 34) | bytes | only `== MSG_LEN` commits; 0 keeps state/request for retry; partial frames never leave the encoder |
-| `report_cell_voltage` | bool/U8 | 0 | 1 | — | default 0 (OFF); registered range 0..1; read via `paramGet()` on every value message, never cached |
+| `report_cell_voltage` | bool/U8 | 0 | 1 | — | default 0 (OFF); registered range 0..1; bound via `paramBind()` to `jetiTelemContext_t.reportCellVoltage` in `jetiTelemInit()`; value messages read only that RAM field (no `paramGet()`/string scan) |
 | Trip Distance (index 23) | output value | 0 | 0 | 0.1 m (wire) | D26: output 0 because no total-travel source exists |
 | Voltage | output value | 0 | 2097151 (int22) | 0.01 V | `report_cell_voltage ? getBatteryAverageCellVoltage() : getBatteryVoltage()`; no source 0 |
 | Current | output value | 0 | 2097151 (int22) | 0.01 A | `getAmperage()`; no source 0 |
@@ -282,6 +283,9 @@ Sensor table (exact iNav table; unit/type/decimals copied from
     equal to `JETI_EX_SENSOR_COUNT`) for `item` and never treats
     `firstActiveSensor` as a valid value index; description requests still
     send 255 times using the description items.
+  - Bind `report_cell_voltage` to `ctx->reportCellVoltage` with `paramBind()`
+    after the context clear (D27); a failed bind leaves 0 (OFF). The value
+    message path reads only this RAM field, never `paramGet()`.
   - Set `sensorDescriptionCounter = 0xFF`, `requestLoop = 0xFF`,
     `allSensorsActive = true` (as iNav), `item` initialized per the first
     value/sentinel rule, transceive state RX, `initialized = true`.
@@ -365,8 +369,10 @@ Sensor table (exact iNav table; unit/type/decimals copied from
     `feature(FEATURE_TELEMETRY)`, active JETI provider and the 500 Hz slot gate
     the process (recorded deviation in design/plan; do not invent a fake flag).
 - **Data sources (`getSensorValue`):** exactly the §3.1 sensor mapping:
-  Voltage uses `report_cell_voltage` read dynamically via `paramGet()` at each
-  value message (CLI change effective on the next value message, D27);
+  Voltage uses `report_cell_voltage` bound to
+  `jetiTelemContext_t.reportCellVoltage` by `jetiTelemInit()` (value messages
+  read only that RAM field, no `paramGet()`; CLI/MSP/storage writes update the
+  bound field and take effect on the next value message, D27);
   Altitude/GPS Altitude `positionGet()->altMm / 10`; Vario
   `altEstimatorGet()->climbCms / Q16_ONE`; Roll/Pitch/Heading
   `attitudeSnapshot.*Centideg / 10`; GPS Sats/Long/Lat/Speed/Heading/Altitude
@@ -414,8 +420,9 @@ Sensor table (exact iNav table; unit/type/decimals copied from
   guards return 0; stale ESC age returns 0; no origin/home returns 0 for
   distance/bearing; G-force uses integer truncation toward zero.
 - Invalid parameter: `report_cell_voltage` out-of-range writes are rejected by
-  C1 (0..1); a missing read falls back to OFF behavior (0). No second
-  `report_cell_voltage` cache exists to go stale.
+  C1 (0..1); a failed `paramBind()` leaves the field at 0 (OFF). The single
+  bound context field is the runtime authority; there is no separate cache to
+  go stale.
 - Buffer/encoder limits: value payload truncates before `EXTEL_MAX_PAYLOAD`;
   description labels/units and 15-item grouping preserve reference bounds; no
   dynamic allocation, no weak symbols, no `TARGET_*` port macros, no platform
@@ -472,8 +479,9 @@ final target builds:
   enable mask/counters; on -> off -> on does not reply to old request/timestamp;
   feature off during TX completion clears pending state without write.
 - D27: `report_cell_voltage` OFF/ON selects `getBatteryVoltage()` vs
-  `getBatteryAverageCellVoltage()`; `paramSet` after init changes the next value
-  message (no cached value); invalid/out-of-range is owned by C1 tests.
+  `getBatteryAverageCellVoltage()`; the parameter is RAM-bound in
+  `jetiTelemInit()`, so `paramSet` after init changes the next value message
+  with no `paramGet()`/string scan; invalid/out-of-range is owned by C1 tests.
 - Data mapping: battery/ESC/sensor-health enable conditions (voltage only,
   current only, both for power/capacity; baro; IMU; mag; GPS 9 items; ESC +
   motor count); all 22 data source units/signs/zero defaults; home

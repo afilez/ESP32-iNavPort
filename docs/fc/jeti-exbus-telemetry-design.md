@@ -223,6 +223,9 @@ Reference: `/home/felix/Downloads/inav`（iNav 8.0.0，下称 iNav）——
   - `pg_registry.c` 为尾部新行增加新的本地 tail group（沿用现有 append-only 分组和 longest-token 规则，不能拆分中间已有 PG 组；
     参考现有 `2035 arming_calibration_tail` / `2038 servo_protocol_config` 模式）；
   - `storage.h`: `STORAGE_VERSION 38 → 39`（`storage.h:23-37` 的版本策略：只接受当前版本，旧 blob 整体拒绝，无 migration path）；
+  - 读取/绑定：`jetiTelemInit()` 通过 `paramBind("report_cell_voltage", &ctx->reportCellVoltage)` 绑定到单实例
+    `jetiTelemContext_t` 的 RAM 字段；运行时值消息只读该字段，热路径禁止 `paramGet()`/字符串扫描；`paramSet`/
+    存储恢复等写入经绑定字段自然同步，CLI/配置导入后的下一值消息立即生效；绑定失败保持默认 0（OFF）；
   - 更新参数/CLI/MSP/storage 相关测试与文档（见 §6）。
 - 注意：这一步会让现有 v38 配置整体失效（既有政策）；已由 D27 冻结采纳（§10）。
 
@@ -481,8 +484,10 @@ parser 对包括 echo 在内的所有字节照常处理（不按 TX 字节数丢
   `createExTelemetryValueMessage`、不写任何串口字节、不索引 `jetiExSensors[0]`，请求状态从 `RECEIVED` 直接复归 `ZERO`
   且保持 RX 状态（不进入 TX），`item` 保持无值哨兵（`firstActiveSensor` 不作为有效值项索引使用）；测试断言无 UART 写、
   状态清空、无越界/崩溃且下一请求行为一致；仅 GPS 在描述结束后 fix 到达必须能重新使能并发送值消息。
-- **D27 `report_cell_voltage` 与持久化**：追加 `report_cell_voltage` MIRROR（默认 OFF，范围 0..1），每个值消息通过
-  `paramGet()` 动态读取、不缓存，启动后 CLI 修改在下一值消息生效；`STORAGE_VERSION 38 → 39`；新本地 PG 组冻结为
+- **D27 `report_cell_voltage` 与持久化**：追加 `report_cell_voltage` MIRROR（默认 OFF，范围 0..1），
+  在 `jetiTelemInit()` 中通过 `paramBind()` 绑定到单实例 `jetiTelemContext_t` 的 RAM 字段 `reportCellVoltage`；
+  运行时值消息只读该字段，热路径禁止 `paramGet()`/字符串扫描；`paramSet`/存储恢复/CLI/MSP 写入经绑定字段自然同步，
+  下一值消息立即生效；绑定失败保持默认 0（OFF）；`STORAGE_VERSION 38 → 39`；新本地 PG 组冻结为
   `{id=2039, name="telemetry_report_cell_voltage", prefix="report_cell_voltage"}`（append-only 尾组，不拆已有组）；
   `serialrx_inverted` 本次不支持（非反相 EX Bus）。
 - **D28 调度、单一服务路径与初始化 API**：`rx-jeti` 500 Hz HIGH（实测超窗可评估 1 kHz，记录 CPU/时序）；

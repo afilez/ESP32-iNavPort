@@ -20,6 +20,7 @@
 #include "config/param.h"
 #include "control/mixer.h"
 #include "fc/runtime_config.h"
+#include "math/div64.h"
 #include "math/fixed.h"
 #include "nav/alt_estimator.h"
 #include "nav/gnss_solution.h"
@@ -146,6 +147,7 @@ typedef struct {
     uint8_t item;
     bool initialized;
     uint16_t framesLost;
+    uint8_t reportCellVoltage;
     jetiTelemHooks_t hooks;
 } jetiTelemContext_t;
 
@@ -171,7 +173,8 @@ static int32_t positionAltitudeCm(void)
     if (position == NULL || !position->valid) {
         return 0;
     }
-    return position->altMm / 10;
+    /* Exact constant-reciprocal division preserves C truncation. */
+    return fcDivS32By10(position->altMm);
 }
 
 static bool homeAvailable(const position_t **positionOut,
@@ -197,10 +200,10 @@ static int32_t defaultSensorValue(uint8_t sensor)
 {
     switch (sensor) {
     case EX_VOLTAGE: {
-        int32_t reportCellVoltage = 0;
-
-        if (paramGet("report_cell_voltage", &reportCellVoltage) &&
-            reportCellVoltage != 0) {
+        /* D27: report_cell_voltage is bound to this RAM field in
+         * jetiTelemInit(); the value-message hot path never scans the
+         * string-keyed parameter table. */
+        if (s_telem.reportCellVoltage != 0u) {
             return (int32_t)getBatteryAverageCellVoltage();
         }
         return (int32_t)getBatteryVoltage();
@@ -213,8 +216,9 @@ static int32_t defaultSensorValue(uint8_t sensor)
     case EX_CAPACITY:
         return getMAhDrawn();
     case EX_POWER:
-        return ((int32_t)getBatteryVoltage() * (int32_t)getAmperage()) /
-               10000;
+        /* Exact constant-reciprocal division preserves C truncation. */
+        return fcDivS32By10000((int32_t)getBatteryVoltage() *
+                               (int32_t)getAmperage());
     case EX_ROLL_ANGLE:
     case EX_PITCH_ANGLE:
     case EX_HEADING: {
@@ -224,17 +228,18 @@ static int32_t defaultSensorValue(uint8_t sensor)
             return 0;
         }
         if (sensor == EX_ROLL_ANGLE) {
-            return attitude.rollCentideg / 10;
+            return fcDivS32By10(attitude.rollCentideg);
         }
         if (sensor == EX_PITCH_ANGLE) {
-            return attitude.pitchCentideg / 10;
+            return fcDivS32By10(attitude.pitchCentideg);
         }
-        return attitude.yawCentideg / 10;
+        return fcDivS32By10(attitude.yawCentideg);
     }
     case EX_VARIO: {
         const altEstimate_t *estimate = altEstimatorGet();
 
-        return estimate != NULL ? estimate->climbCms / Q16_ONE : 0;
+        /* Q16.16 -> integer with C truncation (math/div64.h). */
+        return estimate != NULL ? fcQ16ToInt(estimate->climbCms) : 0;
     }
     case EX_GPS_SATS: {
         gnssFix_t fix;
@@ -269,7 +274,7 @@ static int32_t defaultSensorValue(uint8_t sensor)
             return 0;
         }
         distanceCm = waypointDistanceCm(position, home);
-        return distanceCm > 0 ? distanceCm / 100 : 0;
+        return distanceCm > 0 ? fcDivS32By100(distanceCm) : 0;
     }
     case EX_GPS_DIRECTION_TO_HOME: {
         const position_t *position;
@@ -280,12 +285,12 @@ static int32_t defaultSensorValue(uint8_t sensor)
             return 0;
         }
         bearingCdeg = waypointBearingCdeg(position, home);
-        return bearingCdeg > 0 ? bearingCdeg / 100 : 0;
+        return bearingCdeg > 0 ? fcDivS32By100(bearingCdeg) : 0;
     }
     case EX_GPS_HEADING: {
         gnssFix_t fix;
 
-        return gnssFixForValue(&fix) ? fix.courseCdeg / 10 : 0;
+        return gnssFixForValue(&fix) ? fcDivS32By10(fix.courseCdeg) : 0;
     }
     case EX_GFORCE_X:
     case EX_GFORCE_Y:
@@ -303,7 +308,8 @@ static int32_t defaultSensorValue(uint8_t sensor)
         } else {
             axis = imu.az;
         }
-        return ((int32_t)axis * 1000) / 2048;
+        /* 2048 LSB/g scaling: axis*1000 fits int32 and /2048 is exact. */
+        return fcDivS32By2048((int32_t)axis * 1000);
     }
     case EX_RPM: {
         escSensorData_t *esc = escSensorGetData();
@@ -461,10 +467,12 @@ void jetiTelemInit(void)
 {
     jetiTelemContext_t *ctx = &s_telem;
     jetiTelemHooks_t hooks = ctx->hooks;
+    uint8_t reportCellVoltage = ctx->reportCellVoltage;
     uint8_t *frame = ctx->exBusTelemetryFrame;
     uint8_t *exFrame;
 
     memset(ctx, 0, sizeof(*ctx));
+    ctx->reportCellVoltage = reportCellVoltage;
     ctx->hooks = hooks;
     if (!ctx->hooks.enableMask) {
         ctx->hooks.enableMask = defaultEnableMask;
@@ -477,6 +485,14 @@ void jetiTelemInit(void)
     }
     if (!ctx->hooks.sensorValue) {
         ctx->hooks.sensorValue = defaultSensorValue;
+    }
+    /* D27: bind report_cell_voltage to the context RAM field once at init.
+     * paramBind() copies the stored value on the first bind and is idempotent
+     * for the same field afterwards, so the pre-reset field value is retained
+     * across memset.  CLI/MSP/storage writes then update this field directly;
+     * the value-message path only reads it.  A failed bind leaves 0 (OFF). */
+    if (!paramBind("report_cell_voltage", &ctx->reportCellVoltage)) {
+        ctx->reportCellVoltage = 0u;
     }
 
     frame[EXBUS_HEADER_SYNC] = 0x3bu;
@@ -610,12 +626,16 @@ void createExTelemetryTextMessage(uint8_t *exMessage, uint8_t messageID,
 
 uint32_t calcGpsDDMMmmm(int32_t value, bool isLong)
 {
-    uint32_t absValue = (uint32_t)(value < 0 ? -value : value);
-    uint16_t deg16 = (uint16_t)(absValue / (uint32_t)GPS_DEGREES_DIVIDER);
-    uint16_t min16 = (uint16_t)((absValue -
-                                 (uint32_t)deg16 * (uint32_t)GPS_DEGREES_DIVIDER) *
-                                    6u /
-                                1000u);
+    uint32_t absValue =
+        (uint32_t)(value < 0 ? -(int64_t)value : (int64_t)value);
+    /* E7 degrees / 10^7: exact reciprocal for all int32 magnitudes. */
+    uint16_t deg16 =
+        (uint16_t)fcDivS32By10000000((int32_t)absValue);
+    uint32_t remainder =
+        absValue - (uint32_t)deg16 * (uint32_t)GPS_DEGREES_DIVIDER;
+    /* Minute fractions: remainder*6 <= 59999994 fits int32; exact /1000. */
+    uint16_t min16 =
+        (uint16_t)fcDivS32By1000((int32_t)(remainder * 6u));
     union {
         int32_t vInt;
         uint16_t vWord[2];

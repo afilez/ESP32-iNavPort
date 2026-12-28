@@ -7,6 +7,7 @@
 #include <stddef.h>
 
 #include "config/param.h"
+#include "math/div64.h"
 #include "platform.h"
 
 extern bool paramGet(const char *name, int32_t *value)
@@ -18,7 +19,9 @@ typedef enum {
     BARO_CALIBRATION_DONE
 } baroCalibrationState_t;
 
-static float s_pressurePa;
+/* High-frequency pressure/altitude state is integer; only the low-frequency
+ * calibration statistics below retain float/powf support. */
+static int32_t s_pressurePa;
 static bool s_healthy;
 static uint32_t s_sampleTimeMs;
 
@@ -31,7 +34,7 @@ static float s_calibrationM2;
 static float s_calibrationStdDevLimitPa;
 
 /* iNav baroGroundPressure / baroGroundAltitude, sensors/barometer.c:67-69. */
-static float s_groundPressurePa = BARO_STANDARD_PRESSURE_PA;
+static int32_t s_groundPressurePa = 101325; /* BARO_STANDARD_PRESSURE_PA */
 static int32_t s_groundAltitudeCm;
 static int32_t s_altitudeCm;
 
@@ -89,9 +92,9 @@ static const int32_t s_baroAltTableCm[BARO_ALT_TABLE_COUNT] = {
     -69842,
 };
 
-static int32_t pressureToAltitudeCm(float pressurePa)
+static int32_t pressureToAltitudeCm(int32_t pressurePa)
 {
-    int32_t p = (int32_t)pressurePa;
+    int32_t p = pressurePa;
 
     if (p <= BARO_ALT_TABLE_MIN_PA) {
         return s_baroAltTableCm[0];
@@ -102,13 +105,15 @@ static int32_t pressureToAltitudeCm(float pressurePa)
     }
     {
         int32_t offset = p - BARO_ALT_TABLE_MIN_PA;
-        int32_t index = offset / BARO_ALT_TABLE_STEP_PA;
+        /* offset >= 0 and < 320*250; exact constant-reciprocal /250. */
+        int32_t index = fcDivS32By250(offset);
         int32_t rem = offset - index * BARO_ALT_TABLE_STEP_PA;
         int32_t delta =
             s_baroAltTableCm[index + 1] - s_baroAltTableCm[index];
 
+        /* delta*rem fits int32; truncation matches the previous /250. */
         return s_baroAltTableCm[index] +
-               (delta * rem) / BARO_ALT_TABLE_STEP_PA;
+               fcDivS32By250(delta * rem);
     }
 }
 
@@ -118,7 +123,7 @@ void baroUpdate(const baroSample_t *sample)
         return;
     }
 
-    s_pressurePa = (float)sample->pressurePa;
+    s_pressurePa = sample->pressurePa;
     s_sampleTimeMs = sample->timestampMs;
     s_healthy = true;
 }
@@ -164,12 +169,18 @@ int32_t baroCalculateAltitude(void)
         if (s_calibrationSamples == 0U && s_calibrationStartMs == 0U) {
             s_calibrationStartMs = nowMs;
         }
-        s_calibrationPressureSum += s_pressurePa;
         {
-            float delta = s_pressurePa - s_calibrationMean;
+            float pressurePa = (float)s_pressurePa;
 
-            s_calibrationMean += delta / (float)(s_calibrationSamples + 1U);
-            s_calibrationM2 += delta * (s_pressurePa - s_calibrationMean);
+            s_calibrationPressureSum += pressurePa;
+            {
+                float delta = pressurePa - s_calibrationMean;
+
+                s_calibrationMean +=
+                    delta / (float)(s_calibrationSamples + 1U);
+                s_calibrationM2 +=
+                    delta * (pressurePa - s_calibrationMean);
+            }
         }
         s_calibrationSamples++;
 
@@ -187,8 +198,10 @@ int32_t baroCalculateAltitude(void)
                 s_calibrationMean = 0.0f;
                 s_calibrationM2 = 0.0f;
             } else {
-                s_groundPressurePa = s_calibrationPressureSum /
-                                     (float)s_calibrationSamples;
+                /* Low-frequency calibration completion: truncate the mean
+                 * to integer Pa for the integer altitude path. */
+                s_groundPressurePa = (int32_t)(
+                    s_calibrationPressureSum / (float)s_calibrationSamples);
                 s_groundAltitudeCm = pressureToAltitudeCm(s_groundPressurePa);
                 s_calibrationState = BARO_CALIBRATION_DONE;
                 s_altitudeCm = 0;

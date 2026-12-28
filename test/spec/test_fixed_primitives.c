@@ -1,6 +1,7 @@
 #include "unity.h"
 #include "fixed.h"
 #include "fixed_ref.h"
+#include "div64.h"
 
 #include <limits.h>
 #include <math.h>
@@ -202,6 +203,82 @@ static void test_clamp_and_abs(void)
     TEST_ASSERT_EQUAL_INT32(7, q30Abs(-7));
 }
 
+static void test_s32_const_division(void)
+{
+    static const struct {
+        int32_t (*fn)(int32_t);
+        int32_t divisor;
+    } cases[] = {
+        { fcDivS32By10, 10 },
+        { fcDivS32By50, 50 },
+        { fcDivS32By100, 100 },
+        { fcDivS32By250, 250 },
+        { fcDivS32By800, 800 },
+        { fcDivS32By1000, 1000 },
+        { fcDivS32By10000, 10000 },
+        { fcDivS32By10000000, 10000000 },
+        { fcDivS32By49, 49 },
+        { fcDivS32By15625, 15625 },
+        { fcDivS32By2048, 2048 },
+        { fcDivS32By32768, 32768 },
+        { fcDivS32By20, 20 },
+        { fcDivS32By36000, 36000 },
+        { fcDivS32By16000, 16000 },
+        { fcDivS32By32000, 32000 },
+        { fcDivS32By32767, 32767 },
+    };
+
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        int32_t d = cases[c].divisor;
+        int32_t edge[] = {
+            INT32_MIN, INT32_MIN + 1, -d - 1, -d, -d + 1, -1, 0, 1,
+            d - 1, d, d + 1, INT32_MAX - 1, INT32_MAX,
+        };
+
+        for (size_t i = 0; i < sizeof(edge) / sizeof(edge[0]); i++) {
+            int32_t x = edge[i];
+            int32_t want = (int32_t)((int64_t)x / (int64_t)d);
+            TEST_ASSERT_EQUAL_INT32(want, cases[c].fn(x));
+        }
+        for (int i = 0; i < 200000; i++) {
+            int32_t x = rndI32();
+            int32_t want = (int32_t)((int64_t)x / (int64_t)d);
+            TEST_ASSERT_EQUAL_INT32(want, cases[c].fn(x));
+        }
+    }
+}
+
+static void test_s32_round_pow2_division(void)
+{
+    static const uint8_t shifts[] = { 2, 4, 15 };
+    int32_t edge[] = { INT32_MIN, -32768, -100, -16, -15, -1, 0, 1,
+                       15, 16, 100, 32767, INT32_MAX };
+
+    for (size_t s = 0; s < sizeof(shifts) / sizeof(shifts[0]); s++) {
+        uint8_t shift = shifts[s];
+        uint32_t half = (uint32_t)1u << (shift - 1u);
+
+        for (size_t i = 0; i < sizeof(edge) / sizeof(edge[0]); i++) {
+            int32_t x = edge[i];
+            uint32_t mag = x < 0 ? (uint32_t)(-(int64_t)x) : (uint32_t)x;
+            int32_t want = (int32_t)((mag + half) >> shift);
+            if (x < 0) {
+                want = (int32_t)(0u - (uint32_t)want);
+            }
+            TEST_ASSERT_EQUAL_INT32(want, fcDivRoundS32Pow2(x, shift));
+        }
+        for (int i = 0; i < 200000; i++) {
+            int32_t x = rndI32();
+            uint32_t mag = x < 0 ? (uint32_t)(-(int64_t)x) : (uint32_t)x;
+            int32_t want = (int32_t)((mag + half) >> shift);
+            if (x < 0) {
+                want = (int32_t)(0u - (uint32_t)want);
+            }
+            TEST_ASSERT_EQUAL_INT32(want, fcDivRoundS32Pow2(x, shift));
+        }
+    }
+}
+
 void setUp(void)
 {
 }
@@ -222,5 +299,7 @@ int main(void)
     RUN_TEST(test_mixed_format);
     RUN_TEST(test_q15_from_rat);
     RUN_TEST(test_clamp_and_abs);
+    RUN_TEST(test_s32_const_division);
+    RUN_TEST(test_s32_round_pow2_division);
     return UNITY_END();
 }
