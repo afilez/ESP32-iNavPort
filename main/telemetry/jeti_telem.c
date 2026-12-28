@@ -15,7 +15,24 @@
 
 #include "telemetry/jeti_telem.h"
 
+#include "attitude/attitude.h"
+#include "config/feature_map.h"
+#include "config/param.h"
+#include "control/mixer.h"
+#include "fc/runtime_config.h"
+#include "math/fixed.h"
+#include "nav/alt_estimator.h"
+#include "nav/gnss_solution.h"
+#include "nav/nmea.h"
+#include "nav/position.h"
+#include "nav/waypoint.h"
+#include "platform.h"
 #include "protocol/jeti/jeti_exbus_protocol.h"
+#include "rx/rx_jetiexbus.h"
+#include "sensors/battery.h"
+#include "sensors/esc_sensor.h"
+#include "sensors/sensor_bus.h"
+#include "uart/serial_port.h"
 
 #include <string.h>
 
@@ -142,28 +159,214 @@ static uint8_t createValueMessageForContext(jetiTelemContext_t *ctx,
                                             uint8_t *exMessage, uint8_t item);
 static uint8_t buildTelemetryReply(jetiTelemContext_t *ctx, uint8_t packetID);
 
-static int32_t defaultSensorValue(uint8_t sensor)
+static bool gnssFixForValue(gnssFix_t *fix)
 {
-    if (sensor > 0u && sensor < JETI_EX_SENSOR_COUNT &&
-        jetiExSensors[sensor].exDataType != EX_TYPE_DES) {
+    return gnssGetFix(fix) && fix->valid;
+}
+
+static int32_t positionAltitudeCm(void)
+{
+    const position_t *position = positionGet();
+
+    if (position == NULL || !position->valid) {
         return 0;
     }
-    return -1;
+    return position->altMm / 10;
+}
+
+static bool homeAvailable(const position_t **positionOut,
+                          const waypoint_t **homeOut)
+{
+    const position_t *position = positionGet();
+    const waypoint_t *home = waypointHome();
+    int32_t latE7;
+    int32_t lonE7;
+
+    if (position == NULL || !position->valid || home == NULL) {
+        return false;
+    }
+    if (!positionGetOrigin(&latE7, &lonE7)) {
+        return false;
+    }
+    *positionOut = position;
+    *homeOut = home;
+    return true;
+}
+
+static int32_t defaultSensorValue(uint8_t sensor)
+{
+    switch (sensor) {
+    case EX_VOLTAGE: {
+        int32_t reportCellVoltage = 0;
+
+        if (paramGet("report_cell_voltage", &reportCellVoltage) &&
+            reportCellVoltage != 0) {
+            return (int32_t)getBatteryAverageCellVoltage();
+        }
+        return (int32_t)getBatteryVoltage();
+    }
+    case EX_CURRENT:
+        return (int32_t)getAmperage();
+    case EX_ALTITUDE:
+    case EX_GPS_ALTITUDE:
+        return positionAltitudeCm();
+    case EX_CAPACITY:
+        return getMAhDrawn();
+    case EX_POWER:
+        return ((int32_t)getBatteryVoltage() * (int32_t)getAmperage()) /
+               10000;
+    case EX_ROLL_ANGLE:
+    case EX_PITCH_ANGLE:
+    case EX_HEADING: {
+        attitudeSnapshot_t attitude;
+
+        if (!attitudeGetSnapshot(&attitude) || !attitude.valid) {
+            return 0;
+        }
+        if (sensor == EX_ROLL_ANGLE) {
+            return attitude.rollCentideg / 10;
+        }
+        if (sensor == EX_PITCH_ANGLE) {
+            return attitude.pitchCentideg / 10;
+        }
+        return attitude.yawCentideg / 10;
+    }
+    case EX_VARIO: {
+        const altEstimate_t *estimate = altEstimatorGet();
+
+        return estimate != NULL ? estimate->climbCms / Q16_ONE : 0;
+    }
+    case EX_GPS_SATS: {
+        gnssFix_t fix;
+
+        return gnssFixForValue(&fix) ? (int32_t)fix.satellites : 0;
+    }
+    case EX_GPS_LONG: {
+        gnssFix_t fix;
+
+        return gnssFixForValue(&fix)
+                   ? (int32_t)calcGpsDDMMmmm(fix.lonE7, true)
+                   : 0;
+    }
+    case EX_GPS_LAT: {
+        gnssFix_t fix;
+
+        return gnssFixForValue(&fix)
+                   ? (int32_t)calcGpsDDMMmmm(fix.latE7, false)
+                   : 0;
+    }
+    case EX_GPS_SPEED: {
+        gnssFix_t fix;
+
+        return gnssFixForValue(&fix) ? fix.speedCms : 0;
+    }
+    case EX_GPS_DISTANCE_TO_HOME: {
+        const position_t *position;
+        const waypoint_t *home;
+        int32_t distanceCm;
+
+        if (!homeAvailable(&position, &home)) {
+            return 0;
+        }
+        distanceCm = waypointDistanceCm(position, home);
+        return distanceCm > 0 ? distanceCm / 100 : 0;
+    }
+    case EX_GPS_DIRECTION_TO_HOME: {
+        const position_t *position;
+        const waypoint_t *home;
+        int32_t bearingCdeg;
+
+        if (!homeAvailable(&position, &home)) {
+            return 0;
+        }
+        bearingCdeg = waypointBearingCdeg(position, home);
+        return bearingCdeg > 0 ? bearingCdeg / 100 : 0;
+    }
+    case EX_GPS_HEADING: {
+        gnssFix_t fix;
+
+        return gnssFixForValue(&fix) ? fix.courseCdeg / 10 : 0;
+    }
+    case EX_GFORCE_X:
+    case EX_GFORCE_Y:
+    case EX_GFORCE_Z: {
+        imuSample_t imu;
+        int16_t axis;
+
+        if (!attitudeGetPreparedImu(&imu)) {
+            return 0;
+        }
+        if (sensor == EX_GFORCE_X) {
+            axis = imu.ax;
+        } else if (sensor == EX_GFORCE_Y) {
+            axis = imu.ay;
+        } else {
+            axis = imu.az;
+        }
+        return ((int32_t)axis * 1000) / 2048;
+    }
+    case EX_RPM: {
+        escSensorData_t *esc = escSensorGetData();
+
+        if (esc == NULL || esc->dataAge > ESC_DATA_MAX_AGE) {
+            return 0;
+        }
+        return (int32_t)esc->rpm;
+    }
+    case EX_TRIP_DISTANCE:
+        /* D26: no total-travel source in this tree. */
+        return 0;
+    default:
+        return -1;
+    }
 }
 
 static uint32_t defaultEnableMask(void)
 {
-    return 0u;
+    uint32_t mask = 0u;
+    const bool batteryVoltage = isBatteryVoltageConfigured();
+    const bool amperage = isAmperageConfigured();
+    const sensorHealth_t *health = sensorBusHealth();
+
+    if (batteryVoltage) {
+        mask |= (uint32_t)1u << EX_VOLTAGE;
+    }
+    if (amperage) {
+        mask |= (uint32_t)1u << EX_CURRENT;
+    }
+    if (batteryVoltage && amperage) {
+        mask |= (uint32_t)1u << EX_POWER;
+        mask |= (uint32_t)1u << EX_CAPACITY;
+    }
+    if (sensorBusBaroDetected()) {
+        mask |= (uint32_t)1u << EX_ALTITUDE;
+        mask |= (uint32_t)1u << EX_VARIO;
+    }
+    if (health != NULL && health->imuPresent) {
+        mask |= (uint32_t)1u << EX_ROLL_ANGLE;
+        mask |= (uint32_t)1u << EX_PITCH_ANGLE;
+        mask |= (uint32_t)1u << EX_GFORCE_X;
+        mask |= (uint32_t)1u << EX_GFORCE_Y;
+        mask |= (uint32_t)1u << EX_GFORCE_Z;
+    }
+    if (health != NULL && health->magPresent) {
+        mask |= (uint32_t)1u << EX_HEADING;
+    }
+    if (serialFindFirstByFunction(PORT_FUNCTION_ESC_SENSOR) != NULL &&
+        mixerGetRequiredMotorOutputs() > 0u) {
+        mask |= (uint32_t)1u << EX_RPM;
+    }
+    return mask;
 }
 
 static bool defaultGpsFeatureEnabled(void)
 {
-    return false;
+    return feature(FEATURE_GPS);
 }
 
 static bool defaultGpsAvailable(void)
 {
-    return false;
+    return gnssSolutionHasCommunication() || STATE(GPS_ESTIMATED_FIX);
 }
 
 static bool sensorBitSet(const jetiTelemContext_t *ctx, uint8_t sensor)
@@ -173,8 +376,10 @@ static bool sensorBitSet(const jetiTelemContext_t *ctx, uint8_t sensor)
 
 static bool isValueSensor(uint8_t sensor)
 {
-    return sensor < JETI_EX_SENSOR_COUNT &&
-           jetiExSensors[sensor].exDataType != EX_TYPE_DES;
+    if (sensor == 0u || sensor == 16u || sensor >= JETI_EX_SENSOR_COUNT) {
+        return false;
+    }
+    return jetiExSensors[sensor].exDataType != EX_TYPE_DES;
 }
 
 static void recomputeActiveValueState(jetiTelemContext_t *ctx)
@@ -297,9 +502,83 @@ void jetiTelemInit(void)
     ctx->initialized = true;
 }
 
+static void clearTelemetryRuntime(jetiTelemContext_t *ctx)
+{
+    jetiExbusResetRequest();
+    ctx->exBusTransceiveState = EXBUS_TRANS_ZERO;
+    ctx->initialized = false;
+}
+
 void jetiTelemProcess(void)
 {
-    /* Request mailbox and TX runtime integration belong to P5 D28-D30. */
+    jetiTelemContext_t *ctx = &s_telem;
+    uint8_t requestFrame[EXBUS_MAX_REQUEST_FRAME_SIZE];
+    uint32_t requestTimeUs = 0u;
+    int portId;
+
+    if (!feature(FEATURE_TELEMETRY)) {
+        clearTelemetryRuntime(ctx);
+        return;
+    }
+
+    portId = jetiExbusPortId();
+    if (portId < 0) {
+        return;
+    }
+
+    if (!ctx->initialized) {
+        /* A request captured before/while telemetry was disabled is stale;
+         * rebuild the enable table/description state before serving. */
+        jetiExbusResetRequest();
+        jetiTelemInit();
+    }
+
+    if (jetiExbusTakeRequest(requestFrame, &requestTimeUs)) {
+        uint32_t timeDiff = platformMicros() - requestTimeUs;
+
+        if (timeDiff > 3000u) {
+            ctx->framesLost++;
+            jetiExbusResetRequest();
+            return;
+        }
+        if (requestFrame[EXBUS_HEADER_DATA_ID] != EXBUS_EX_REQUEST ||
+            jetiExBusCalcCRC16(requestFrame,
+                               requestFrame[EXBUS_HEADER_MSG_LEN]) != 0u) {
+            jetiExbusResetRequest();
+            return;
+        }
+        if (serialRxPending((uint8_t)portId) == 0u) {
+            jetiTelemContext_t draft = *ctx;
+            uint8_t replyLen;
+            int written;
+
+            draft.exBusTransceiveState = EXBUS_TRANS_TX;
+            replyLen = buildTelemetryReply(&draft,
+                                           requestFrame[EXBUS_HEADER_PACKET_ID]);
+            if (replyLen == 0u) {
+                /* D26: no active value sensor. Stay in RX, send nothing,
+                 * do not call the value encoder, clear the request. */
+                ctx->exBusTransceiveState = EXBUS_TRANS_RX;
+                ctx->item = JETI_EX_SENSOR_COUNT;
+                jetiExbusResetRequest();
+                return;
+            }
+            written = serialTryWrite((uint8_t)portId,
+                                     draft.exBusTelemetryFrame,
+                                     (int)replyLen);
+            if (written == (int)replyLen) {
+                *ctx = draft;
+                jetiExbusMarkProcessed();
+            }
+            return;
+        }
+    }
+
+    if (ctx->exBusTransceiveState == EXBUS_TRANS_IS_TX_COMPLETED &&
+        serialTxIdle((uint8_t)portId)) {
+        ctx->exBusTransceiveState = EXBUS_TRANS_RX;
+        jetiExbusResetRequest();
+    }
 }
 
 int32_t getSensorValue(uint8_t sensor)

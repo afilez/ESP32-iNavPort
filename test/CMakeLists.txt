@@ -205,8 +205,15 @@ add_test(NAME test_rx_jeti COMMAND test_rx_jeti)
 
 add_executable(test_jeti_telem
     spec/test_jeti_telem.c
+    spec/mocks/mock_serial_platform.c
     ${CMAKE_SOURCE_DIR}/../main/telemetry/jeti_telem.c
     ${CMAKE_SOURCE_DIR}/../main/protocol/jeti/jeti_exbus_protocol.c
+    ${CMAKE_SOURCE_DIR}/../main/rx/rx_jetiexbus.c
+    ${CMAKE_SOURCE_DIR}/../main/uart/serial_port.c
+    ${CMAKE_SOURCE_DIR}/../main/config/feature_map.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_defaults.c
+    ${CMAKE_SOURCE_DIR}/../main/config/param_inav_index.c
     ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
 )
 target_compile_definitions(test_jeti_telem PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)

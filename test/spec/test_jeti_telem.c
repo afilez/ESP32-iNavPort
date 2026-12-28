@@ -11,8 +11,26 @@
 
 #include "unity.h"
 
+#include "attitude/attitude.h"
+#include "config/feature_map.h"
+#include "config/param.h"
+#include "config/port_config.h"
+#include "fc/runtime_config.h"
+#include "mock_serial_platform.h"
+#include "nav/alt_estimator.h"
+#include "nav/gnss_solution.h"
+#include "nav/nmea.h"
+#include "nav/position.h"
+#include "nav/waypoint.h"
+#include "platform.h"
 #include "protocol/jeti/jeti_exbus_protocol.h"
+#include "rx/rx.h"
+#include "rx/rx_jetiexbus.h"
+#include "sensors/battery.h"
+#include "sensors/esc_sensor.h"
+#include "sensors/sensor_bus.h"
 #include "telemetry/jeti_telem.h"
+#include "uart/serial_port.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -154,6 +172,302 @@ static int32_t testValueProvider(uint8_t sensor)
     return -1;
 }
 
+#define TEST_PORT 0u
+
+static uint32_t s_nowUs;
+static rxConfig_t s_rxConfig;
+static rxRuntimeConfig_t s_runtime;
+
+static bool s_vbatConfigured;
+static bool s_amperageConfigured;
+static uint16_t s_batteryVoltage;
+static uint16_t s_cellVoltage;
+static int16_t s_amperage;
+static int32_t s_mahDrawn;
+static bool s_baroDetected;
+static sensorHealth_t s_health;
+static bool s_haveAttitude;
+static attitudeSnapshot_t s_attitude;
+static bool s_haveImu;
+static imuSample_t s_imu;
+static bool s_haveFix;
+static gnssFix_t s_fix;
+static bool s_gpsComm;
+static bool s_havePosition;
+static position_t s_position;
+static bool s_haveOrigin;
+static bool s_homePresent;
+static waypoint_t s_home;
+static int32_t s_homeDistanceCm;
+static int32_t s_homeBearingCdeg;
+static bool s_haveEstimate;
+static altEstimate_t s_estimate;
+static bool s_haveEsc;
+static escSensorData_t s_esc;
+static uint8_t s_motorOutputs;
+
+/* Data-source doubles (strong symbols; production binds these APIs directly). */
+uint32_t stateFlags;
+
+uint32_t platformMicros(void)
+{
+    return s_nowUs;
+}
+
+bool ledConfigSetFeatureEnabled(bool enabled)
+{
+    (void)enabled;
+    return true;
+}
+
+bool isBatteryVoltageConfigured(void)
+{
+    return s_vbatConfigured;
+}
+
+bool isAmperageConfigured(void)
+{
+    return s_amperageConfigured;
+}
+
+uint16_t getBatteryVoltage(void)
+{
+    return s_batteryVoltage;
+}
+
+uint16_t getBatteryAverageCellVoltage(void)
+{
+    return s_cellVoltage;
+}
+
+int16_t getAmperage(void)
+{
+    return s_amperage;
+}
+
+int32_t getMAhDrawn(void)
+{
+    return s_mahDrawn;
+}
+
+bool sensorBusBaroDetected(void)
+{
+    return s_baroDetected;
+}
+
+const sensorHealth_t *sensorBusHealth(void)
+{
+    return &s_health;
+}
+
+bool attitudeGetSnapshot(attitudeSnapshot_t *out)
+{
+    if (!s_haveAttitude || out == NULL) {
+        return false;
+    }
+    *out = s_attitude;
+    return true;
+}
+
+bool attitudeGetPreparedImu(imuSample_t *out)
+{
+    if (!s_haveImu || out == NULL) {
+        return false;
+    }
+    *out = s_imu;
+    return true;
+}
+
+bool gnssGetFix(gnssFix_t *out)
+{
+    if (!s_haveFix || out == NULL) {
+        return false;
+    }
+    *out = s_fix;
+    return true;
+}
+
+bool gnssSolutionHasCommunication(void)
+{
+    return s_gpsComm;
+}
+
+const position_t *positionGet(void)
+{
+    return s_havePosition ? &s_position : NULL;
+}
+
+bool positionGetOrigin(int32_t *latE7, int32_t *lonE7)
+{
+    if (latE7 != NULL) {
+        *latE7 = 0;
+    }
+    if (lonE7 != NULL) {
+        *lonE7 = 0;
+    }
+    return s_haveOrigin;
+}
+
+const altEstimate_t *altEstimatorGet(void)
+{
+    return s_haveEstimate ? &s_estimate : NULL;
+}
+
+const waypoint_t *waypointHome(void)
+{
+    return s_homePresent ? &s_home : NULL;
+}
+
+int32_t waypointDistanceCm(const position_t *from, const waypoint_t *to)
+{
+    (void)from;
+    (void)to;
+    return s_homeDistanceCm;
+}
+
+int32_t waypointBearingCdeg(const position_t *from, const waypoint_t *to)
+{
+    (void)from;
+    (void)to;
+    return s_homeBearingCdeg;
+}
+
+escSensorData_t *escSensorGetData(void)
+{
+    return s_haveEsc ? &s_esc : NULL;
+}
+
+uint8_t mixerGetRequiredMotorOutputs(void)
+{
+    return s_motorOutputs;
+}
+
+static void resetDataSources(void)
+{
+    s_vbatConfigured = false;
+    s_amperageConfigured = false;
+    s_batteryVoltage = 0u;
+    s_cellVoltage = 0u;
+    s_amperage = 0;
+    s_mahDrawn = 0;
+    s_baroDetected = false;
+    memset(&s_health, 0, sizeof(s_health));
+    s_haveAttitude = false;
+    memset(&s_attitude, 0, sizeof(s_attitude));
+    s_haveImu = false;
+    memset(&s_imu, 0, sizeof(s_imu));
+    s_haveFix = false;
+    memset(&s_fix, 0, sizeof(s_fix));
+    s_gpsComm = false;
+    s_havePosition = false;
+    memset(&s_position, 0, sizeof(s_position));
+    s_haveOrigin = false;
+    s_homePresent = false;
+    memset(&s_home, 0, sizeof(s_home));
+    s_homeDistanceCm = 0;
+    s_homeBearingCdeg = 0;
+    s_haveEstimate = false;
+    memset(&s_estimate, 0, sizeof(s_estimate));
+    s_haveEsc = false;
+    memset(&s_esc, 0, sizeof(s_esc));
+    s_motorOutputs = 0u;
+}
+
+static void useRealDataSources(void)
+{
+    jetiTelemTestSetHooks(NULL, NULL, NULL, NULL);
+}
+
+static void serviceJeti(void)
+{
+    TEST_ASSERT_NOT_NULL(s_runtime.rcProcessFrameFn);
+    TEST_ASSERT_TRUE(s_runtime.rcProcessFrameFn(&s_runtime));
+}
+
+static void buildRequest(uint8_t packetId, uint8_t dataId, bool corruptCrc,
+                         uint8_t out[8])
+{
+    uint16_t crc;
+
+    memset(out, 0, 8u);
+    out[EXBUS_HEADER_SYNC] = EXBUS_START_REQUEST_FRAME;
+    out[EXBUS_HEADER_REQ] = 0x01u;
+    out[EXBUS_HEADER_MSG_LEN] = 0x08u;
+    out[EXBUS_HEADER_PACKET_ID] = packetId;
+    out[EXBUS_HEADER_DATA_ID] = dataId;
+    out[EXBUS_HEADER_SUBLEN] = 0x00u;
+    crc = jetiExBusCalcCRC16(out, 6u);
+    out[6] = (uint8_t)(crc & 0xffu);
+    out[7] = (uint8_t)(crc >> 8);
+    if (corruptCrc) {
+        out[7] ^= 0x01u;
+    }
+}
+
+static void captureRequest(uint8_t packetId, uint8_t dataId, bool corruptCrc,
+                           uint32_t atUs)
+{
+    uint8_t frame[8];
+
+    buildRequest(packetId, dataId, corruptCrc, frame);
+    s_nowUs = atUs;
+    mockSerialPlatformQueueRx(TEST_PORT, frame, 8);
+    serviceJeti();
+}
+
+static int processAndTakeTx(uint8_t *out, int maxLen)
+{
+    jetiTelemProcess();
+    return mockSerialPlatformTakeTx(TEST_PORT, out, maxLen);
+}
+
+static void completeTxAt(uint32_t atUs)
+{
+    s_nowUs = atUs;
+    jetiTelemProcess();
+}
+
+static void runDescriptionLoop(uint8_t packetId, uint32_t *nowUs)
+{
+    uint8_t tx[TELEM_FRAME_MAX];
+
+    for (uint16_t i = 0u; i < 255u; i++) {
+        int len;
+
+        *nowUs += 10u;
+        captureRequest(packetId, EXBUS_EX_REQUEST, false, *nowUs);
+        len = processAndTakeTx(tx, (int)sizeof(tx));
+        TEST_ASSERT_TRUE(len > 0);
+        TEST_ASSERT_EQUAL_UINT8(packetId, tx[EXBUS_HEADER_PACKET_ID]);
+        TEST_ASSERT_EQUAL_HEX16(0u,
+                                jetiExBusCalcCRC16(tx, (uint8_t)len));
+        completeTxAt(*nowUs);
+    }
+    TEST_ASSERT_EQUAL_UINT8(0u, jetiTelemTestRequestLoop());
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_RX,
+                            jetiTelemTestTransceiveState());
+}
+
+static void initExTemplate(uint8_t frame[TELEM_FRAME_MAX]);
+
+static int buildValueFrame(uint8_t packetId, uint8_t item,
+                           uint8_t frame[TELEM_FRAME_MAX])
+{
+    initExTemplate(frame);
+    (void)createExTelemetryValueMessage(&frame[EXBUS_HEADER_DATA], item);
+    createExBusMessage(frame, &frame[EXBUS_HEADER_DATA], packetId);
+    return frame[EXBUS_HEADER_MSG_LEN];
+}
+
+static void setupVoltageTelemetry(void)
+{
+    useRealDataSources();
+    s_vbatConfigured = true;
+    s_batteryVoltage = 1234u;
+    TEST_ASSERT_TRUE(paramSet("report_cell_voltage", 0, NULL));
+    jetiTelemInit();
+}
+
 static void initExTemplate(uint8_t frame[TELEM_FRAME_MAX])
 {
     uint8_t *ex = &frame[EXBUS_HEADER_DATA];
@@ -198,6 +512,29 @@ static void assertFrameValidCrc(const uint8_t *frame, uint8_t len)
 
 void setUp(void)
 {
+    uartFrameFormat_t frame = { HAL_UART_DATA_BITS_8, HAL_UART_PARITY_NONE,
+                                HAL_UART_STOP_BITS_1 };
+
+    mockSerialPlatformReset();
+    serialInit();
+    s_nowUs = 0u;
+    resetDataSources();
+    stateFlags = 0u;
+    TEST_ASSERT_TRUE(paramInit());
+    TEST_ASSERT_TRUE(featureInit());
+    featureSet(FEATURE_TELEMETRY);
+    featureClear(FEATURE_GPS);
+    memset(&s_rxConfig, 0, sizeof(s_rxConfig));
+    s_rxConfig.provider = RX_PROVIDER_JETIEXBUS;
+    s_rxConfig.uartPort = TEST_PORT;
+    s_rxConfig.baud = JETIEXBUS_BAUDRATE;
+    memset(&s_runtime, 0, sizeof(s_runtime));
+    s_runtime.instanceIndex = 0u;
+    TEST_ASSERT_TRUE(serialOpen(TEST_PORT, PORT_FUNCTION_SERIAL_RX,
+                                JETIEXBUS_BAUDRATE, frame, false, false,
+                                SERIAL_COMM_HALF_DUPLEX, NULL));
+    TEST_ASSERT_TRUE(jetiExbusRxInit(&s_rxConfig, &s_runtime));
+
     s_enableMask = 0u;
     s_gpsFeature = false;
     s_gpsAvailable = false;
@@ -205,6 +542,7 @@ void setUp(void)
     memset(s_providerValues, 0, sizeof(s_providerValues));
     jetiTelemTestSetHooks(testEnableMask, testGpsFeature, testGpsAvailable,
                           testValueProvider);
+    jetiTelemInit();
 }
 
 void tearDown(void)
@@ -683,6 +1021,851 @@ void test_get_sensor_value_defaults_and_injected_provider(void)
     TEST_ASSERT_EQUAL_UINT8(23u, s_providerLastRequested);
 }
 
+
+static void test_init_enable_battery_baro_imu_mag_conditions(void)
+{
+    useRealDataSources();
+
+    s_vbatConfigured = true;
+    jetiTelemInit();
+    TEST_ASSERT_EQUAL_HEX32((1u << 1), jetiTelemTestEnabledMask());
+    TEST_ASSERT_EQUAL_UINT8(1u, jetiTelemTestFirstActiveSensor());
+    TEST_ASSERT_TRUE(jetiTelemTestHasActiveValueSensor());
+
+    s_vbatConfigured = false;
+    s_amperageConfigured = true;
+    jetiTelemInit();
+    TEST_ASSERT_EQUAL_HEX32((1u << 2), jetiTelemTestEnabledMask());
+
+    s_vbatConfigured = true;
+    s_amperageConfigured = true;
+    jetiTelemInit();
+    TEST_ASSERT_EQUAL_HEX32((1u << 1) | (1u << 2) | (1u << 4) | (1u << 5),
+                            jetiTelemTestEnabledMask());
+
+    s_vbatConfigured = false;
+    s_amperageConfigured = false;
+    s_baroDetected = true;
+    jetiTelemInit();
+    TEST_ASSERT_EQUAL_HEX32((1u << 3) | (1u << 9),
+                            jetiTelemTestEnabledMask());
+    TEST_ASSERT_EQUAL_UINT8(3u, jetiTelemTestFirstActiveSensor());
+
+    s_baroDetected = false;
+    s_health.imuPresent = true;
+    jetiTelemInit();
+    TEST_ASSERT_EQUAL_HEX32((1u << 6) | (1u << 7) | (1u << 19) |
+                                (1u << 20) | (1u << 21),
+                            jetiTelemTestEnabledMask());
+    TEST_ASSERT_EQUAL_UINT8(6u, jetiTelemTestFirstActiveSensor());
+
+    s_health.imuPresent = false;
+    s_health.magPresent = true;
+    jetiTelemInit();
+    TEST_ASSERT_EQUAL_HEX32((1u << 8), jetiTelemTestEnabledMask());
+
+    s_health.magPresent = false;
+    jetiTelemInit();
+    TEST_ASSERT_EQUAL_HEX32(0u, jetiTelemTestEnabledMask());
+    TEST_ASSERT_EQUAL_UINT8(JETI_EX_SENSOR_COUNT,
+                            jetiTelemTestFirstActiveSensor());
+    TEST_ASSERT_FALSE(jetiTelemTestHasActiveValueSensor());
+    TEST_ASSERT_EQUAL_UINT8(JETI_EX_SENSOR_COUNT, jetiTelemTestItem());
+}
+
+static void test_init_enable_gps_and_esc_rpm_conditions(void)
+{
+    uartFrameFormat_t frame = { HAL_UART_DATA_BITS_8, HAL_UART_PARITY_NONE,
+                                HAL_UART_STOP_BITS_1 };
+
+    useRealDataSources();
+    featureSet(FEATURE_GPS);
+    jetiTelemInit();
+    TEST_ASSERT_EQUAL_HEX32(GPS_SENSOR_MASK, jetiTelemTestEnabledMask());
+    TEST_ASSERT_EQUAL_UINT8(10u, jetiTelemTestFirstActiveSensor());
+    TEST_ASSERT_TRUE(jetiTelemTestHasActiveValueSensor());
+    TEST_ASSERT_EQUAL_UINT8(10u, jetiTelemTestItem());
+
+    featureClear(FEATURE_GPS);
+    jetiTelemInit();
+    TEST_ASSERT_EQUAL_HEX32(0u, jetiTelemTestEnabledMask());
+
+    /* No ESC-sensor usage: RPM stays disabled even with motors. */
+    s_motorOutputs = 1u;
+    jetiTelemInit();
+    TEST_ASSERT_EQUAL_HEX32(0u, jetiTelemTestEnabledMask());
+
+    TEST_ASSERT_TRUE(serialOpen(1u, PORT_FUNCTION_ESC_SENSOR, 115200u,
+                                frame, false, false,
+                                SERIAL_COMM_FULL_DUPLEX, NULL));
+    s_motorOutputs = 0u;
+    jetiTelemInit();
+    TEST_ASSERT_EQUAL_HEX32(0u, jetiTelemTestEnabledMask());
+
+    s_motorOutputs = 1u;
+    jetiTelemInit();
+    TEST_ASSERT_EQUAL_HEX32((1u << 22), jetiTelemTestEnabledMask());
+    TEST_ASSERT_EQUAL_UINT8(22u, jetiTelemTestFirstActiveSensor());
+
+    serialClose(1u);
+    jetiTelemInit();
+    TEST_ASSERT_EQUAL_HEX32(0u, jetiTelemTestEnabledMask());
+}
+
+static void test_init_after_battery_configured_enables_battery_bits(void)
+{
+    /* Mirrors fc_main's batteryInit()-then-jetiTelemInit ordering: if the
+     * battery source becomes configured before init, the bits are present. */
+    useRealDataSources();
+    jetiTelemInit();
+    TEST_ASSERT_EQUAL_HEX32(0u, jetiTelemTestEnabledMask());
+
+    s_vbatConfigured = true;
+    s_amperageConfigured = true;
+    jetiTelemInit();
+    TEST_ASSERT_EQUAL_HEX32((1u << 1) | (1u << 2) | (1u << 4) | (1u << 5),
+                            jetiTelemTestEnabledMask());
+}
+
+static void test_data_source_battery_attitude_and_altitude_values(void)
+{
+    useRealDataSources();
+    s_vbatConfigured = true;
+    s_batteryVoltage = 1234u;
+    s_cellVoltage = 411u;
+    s_amperage = -567;
+    s_mahDrawn = 4321;
+    s_havePosition = true;
+    s_position.valid = true;
+    s_position.altMm = -1234;
+    s_haveEstimate = true;
+    s_estimate.climbCms = -150 * Q16_ONE;
+    s_haveAttitude = true;
+    s_attitude.valid = true;
+    s_attitude.rollCentideg = 1234;
+    s_attitude.pitchCentideg = -567;
+    s_attitude.yawCentideg = 35999;
+    jetiTelemInit();
+
+    {
+        int32_t reportCell = -1;
+
+        TEST_ASSERT_TRUE(paramGet("report_cell_voltage", &reportCell));
+        TEST_ASSERT_EQUAL_INT32(0, reportCell);
+    }
+    TEST_ASSERT_EQUAL_INT32(1234, getSensorValue(1u));
+    TEST_ASSERT_TRUE(paramSet("report_cell_voltage", 1, NULL));
+    TEST_ASSERT_EQUAL_INT32(411, getSensorValue(1u));
+    TEST_ASSERT_TRUE(paramSet("report_cell_voltage", 0, NULL));
+    TEST_ASSERT_EQUAL_INT32(1234, getSensorValue(1u));
+
+    TEST_ASSERT_EQUAL_INT32(-567, getSensorValue(2u));
+    TEST_ASSERT_EQUAL_INT32(-123, getSensorValue(3u));
+    TEST_ASSERT_EQUAL_INT32(4321, getSensorValue(4u));
+    TEST_ASSERT_EQUAL_INT32(-69, getSensorValue(5u));
+    TEST_ASSERT_EQUAL_INT32(123, getSensorValue(6u));
+    TEST_ASSERT_EQUAL_INT32(-56, getSensorValue(7u));
+    TEST_ASSERT_EQUAL_INT32(3599, getSensorValue(8u));
+    TEST_ASSERT_EQUAL_INT32(-150, getSensorValue(9u));
+    TEST_ASSERT_EQUAL_INT32(-123, getSensorValue(18u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(23u));
+
+    s_position.altMm = 1000;
+    TEST_ASSERT_EQUAL_INT32(100, getSensorValue(3u));
+    s_position.altMm = -1234;
+    s_attitude.rollCentideg = 1235;
+    s_attitude.pitchCentideg = 567;
+    s_attitude.yawCentideg = 0;
+    TEST_ASSERT_EQUAL_INT32(123, getSensorValue(6u));
+    TEST_ASSERT_EQUAL_INT32(56, getSensorValue(7u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(8u));
+
+    s_attitude.valid = false;
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(6u));
+    s_attitude.valid = true;
+    s_haveAttitude = false;
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(6u));
+
+    s_haveEstimate = false;
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(9u));
+    s_position.valid = false;
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(3u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(18u));
+    s_position.valid = true;
+    s_havePosition = false;
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(3u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(18u));
+
+    TEST_ASSERT_EQUAL_INT32(-1, getSensorValue(0u));
+    TEST_ASSERT_EQUAL_INT32(-1, getSensorValue(16u));
+    TEST_ASSERT_EQUAL_INT32(-1, getSensorValue(JETI_EX_SENSOR_COUNT));
+}
+
+static void test_data_source_gps_and_home_values(void)
+{
+    useRealDataSources();
+    s_haveFix = true;
+    s_fix.valid = true;
+    s_fix.latE7 = 471234567;
+    s_fix.lonE7 = -123456789;
+    s_fix.speedCms = 1234;
+    s_fix.courseCdeg = 27050;
+    s_fix.satellites = 11u;
+    s_havePosition = true;
+    s_position.valid = true;
+    s_position.altMm = 51230;
+    s_haveOrigin = true;
+    s_homePresent = true;
+    s_homeDistanceCm = 12345;
+    s_homeBearingCdeg = 27050;
+    jetiTelemInit();
+
+    TEST_ASSERT_EQUAL_UINT8(11u, s_fix.satellites);
+    TEST_ASSERT_EQUAL_INT32(11, getSensorValue(10u));
+    TEST_ASSERT_EQUAL_INT32((int32_t)calcGpsDDMMmmm(-123456789, true),
+                            getSensorValue(11u));
+    TEST_ASSERT_EQUAL_INT32((int32_t)calcGpsDDMMmmm(471234567, false),
+                            getSensorValue(12u));
+    TEST_ASSERT_EQUAL_INT32(1234, getSensorValue(13u));
+    TEST_ASSERT_EQUAL_INT32(123, getSensorValue(14u));
+    TEST_ASSERT_EQUAL_INT32(270, getSensorValue(15u));
+    TEST_ASSERT_EQUAL_INT32(2705, getSensorValue(17u));
+    TEST_ASSERT_EQUAL_INT32(5123, getSensorValue(18u));
+
+    s_fix.valid = false;
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(10u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(11u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(12u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(13u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(17u));
+    s_haveFix = false;
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(10u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(13u));
+
+    s_homeDistanceCm = 0;
+    s_homeBearingCdeg = 0;
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(14u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(15u));
+
+    s_homeDistanceCm = 12345;
+    s_homeBearingCdeg = 27050;
+    s_position.valid = false;
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(14u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(15u));
+    s_position.valid = true;
+    s_haveOrigin = false;
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(14u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(15u));
+    s_haveOrigin = true;
+    s_havePosition = false;
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(14u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(15u));
+    s_havePosition = true;
+    s_homePresent = false;
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(14u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(15u));
+}
+
+static void test_data_source_gforce_rpm_and_guards(void)
+{
+    useRealDataSources();
+    s_haveImu = true;
+    s_imu.ax = 2048;
+    s_imu.ay = -2048;
+    s_imu.az = 1024;
+    s_haveEsc = true;
+    s_esc.dataAge = ESC_DATA_MAX_AGE;
+    s_esc.rpm = 12345u;
+    jetiTelemInit();
+
+    TEST_ASSERT_EQUAL_INT32(1000, getSensorValue(19u));
+    TEST_ASSERT_EQUAL_INT32(-1000, getSensorValue(20u));
+    TEST_ASSERT_EQUAL_INT32(500, getSensorValue(21u));
+    TEST_ASSERT_EQUAL_INT32(12345, getSensorValue(22u));
+
+    s_imu.ax = 2047;
+    s_imu.ay = -2047;
+    s_imu.az = 1;
+    TEST_ASSERT_EQUAL_INT32(999, getSensorValue(19u));
+    TEST_ASSERT_EQUAL_INT32(-999, getSensorValue(20u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(21u));
+    s_imu.ax = -1;
+    s_imu.ay = -1;
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(19u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(20u));
+
+    s_haveImu = false;
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(19u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(20u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(21u));
+
+    s_esc.dataAge = (uint8_t)(ESC_DATA_MAX_AGE + 1u);
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(22u));
+    s_haveEsc = false;
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(22u));
+    TEST_ASSERT_EQUAL_INT32(0, getSensorValue(23u));
+}
+
+static void test_report_cell_voltage_value_message_dynamic(void)
+{
+    uint8_t frame[TELEM_FRAME_MAX];
+    int len;
+    const uint8_t dataOffset = (uint8_t)(EXBUS_HEADER_DATA + 8u);
+
+    useRealDataSources();
+    s_vbatConfigured = true;
+    s_batteryVoltage = 1234u;
+    s_cellVoltage = 411u;
+    jetiTelemInit();
+
+    len = buildValueFrame(0x42u, 1u, frame);
+    TEST_ASSERT_TRUE(len > 0);
+    TEST_ASSERT_EQUAL_HEX8(0x14u, frame[EXBUS_HEADER_DATA + 7u]);
+    TEST_ASSERT_EQUAL_HEX8(0xd2u, frame[dataOffset]);
+    TEST_ASSERT_EQUAL_HEX8(0x04u, frame[dataOffset + 1u]);
+    TEST_ASSERT_EQUAL_HEX8(DECIMAL_MASK(2),
+                           (uint8_t)(frame[dataOffset + 2u] & 0x60u));
+
+    TEST_ASSERT_TRUE(paramSet("report_cell_voltage", 1, NULL));
+    len = buildValueFrame(0x42u, 1u, frame);
+    TEST_ASSERT_TRUE(len > 0);
+    TEST_ASSERT_EQUAL_HEX8(0x9bu, frame[dataOffset]);
+    TEST_ASSERT_EQUAL_HEX8(0x01u, frame[dataOffset + 1u]);
+    TEST_ASSERT_EQUAL_HEX8(DECIMAL_MASK(2),
+                           (uint8_t)(frame[dataOffset + 2u] & 0x60u));
+
+    TEST_ASSERT_TRUE(paramSet("report_cell_voltage", 0, NULL));
+    len = buildValueFrame(0x42u, 1u, frame);
+    TEST_ASSERT_TRUE(len > 0);
+    TEST_ASSERT_EQUAL_HEX8(0xd2u, frame[dataOffset]);
+    TEST_ASSERT_EQUAL_HEX8(0x04u, frame[dataOffset + 1u]);
+}
+
+static void test_request_timeout_3000_accepted_3001_rejected(void)
+{
+    uint8_t tx[TELEM_FRAME_MAX];
+    uint8_t rf[EXBUS_MAX_REQUEST_FRAME_SIZE];
+    uint32_t ts = 0u;
+    int len;
+
+    setupVoltageTelemetry();
+
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, 1000u);
+    s_nowUs = 4000u;
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_TRUE(len > 0);
+    TEST_ASSERT_EQUAL_UINT8(sizeof(kFrameInavD1), (uint8_t)len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(kFrameInavD1, tx, sizeof(kFrameInavD1));
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_IS_TX_COMPLETED,
+                            jetiTelemTestTransceiveState());
+    completeTxAt(4001u);
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_RX,
+                            jetiTelemTestTransceiveState());
+    TEST_ASSERT_EQUAL_UINT8(0xfeu, jetiTelemTestRequestLoop());
+    TEST_ASSERT_EQUAL_UINT8(0x00u, jetiTelemTestDescriptionCounter());
+
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, 10000u);
+    s_nowUs = 13001u;
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_FALSE(jetiExbusTakeRequest(rf, &ts));
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_RX,
+                            jetiTelemTestTransceiveState());
+    TEST_ASSERT_EQUAL_UINT8(0xfeu, jetiTelemTestRequestLoop());
+    TEST_ASSERT_EQUAL_UINT8(0x00u, jetiTelemTestDescriptionCounter());
+}
+
+static void test_request_invalid_data_id_and_bad_crc_rejected(void)
+{
+    uint8_t tx[TELEM_FRAME_MAX];
+    uint8_t rf[EXBUS_MAX_REQUEST_FRAME_SIZE];
+    uint32_t ts = 0u;
+    int len;
+
+    setupVoltageTelemetry();
+
+    captureRequest(0x42u, 0x39u, false, 2000u);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_FALSE(jetiExbusTakeRequest(rf, &ts));
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_RX,
+                            jetiTelemTestTransceiveState());
+    TEST_ASSERT_EQUAL_UINT8(0xffu, jetiTelemTestRequestLoop());
+    TEST_ASSERT_EQUAL_UINT8(0xffu, jetiTelemTestDescriptionCounter());
+
+    captureRequest(0x42u, EXBUS_EX_REQUEST, true, 2100u);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_FALSE(jetiExbusTakeRequest(rf, &ts));
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_RX,
+                            jetiTelemTestTransceiveState());
+    TEST_ASSERT_EQUAL_UINT8(0xffu, jetiTelemTestRequestLoop());
+
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, 2200u);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_UINT8(sizeof(kFrameInavD1), (uint8_t)len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(kFrameInavD1, tx, sizeof(kFrameInavD1));
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_IS_TX_COMPLETED,
+                            jetiTelemTestTransceiveState());
+}
+
+static void test_request_rx_pending_retains_request_until_drained(void)
+{
+    uint8_t tx[TELEM_FRAME_MAX];
+    uint8_t rf[EXBUS_MAX_REQUEST_FRAME_SIZE];
+    uint8_t noise = 0x00u;
+    uint32_t ts = 0u;
+    int len;
+
+    setupVoltageTelemetry();
+
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, 3000u);
+    mockSerialPlatformQueueRx(TEST_PORT, &noise, 1);
+    TEST_ASSERT_EQUAL_UINT32(1u, serialRxPending(TEST_PORT));
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_TRUE(jetiExbusTakeRequest(rf, &ts));
+    TEST_ASSERT_EQUAL_UINT32(3000u, ts);
+    TEST_ASSERT_EQUAL_UINT8(0xffu, jetiTelemTestRequestLoop());
+    TEST_ASSERT_EQUAL_UINT8(0xffu, jetiTelemTestDescriptionCounter());
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_RX,
+                            jetiTelemTestTransceiveState());
+
+    s_nowUs = 3000u;
+    serviceJeti();
+    TEST_ASSERT_EQUAL_UINT32(0u, serialRxPending(TEST_PORT));
+    s_nowUs = 3001u;
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_UINT8(sizeof(kFrameInavD1), (uint8_t)len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(kFrameInavD1, tx, sizeof(kFrameInavD1));
+    TEST_ASSERT_EQUAL_UINT8(0xfeu, jetiTelemTestRequestLoop());
+    TEST_ASSERT_EQUAL_UINT8(0x00u, jetiTelemTestDescriptionCounter());
+}
+
+static void test_tx_idle_false_holds_completion_until_idle(void)
+{
+    uint8_t tx[TELEM_FRAME_MAX];
+    uint8_t rf[EXBUS_MAX_REQUEST_FRAME_SIZE];
+    uint32_t ts = 0u;
+    int len;
+
+    setupVoltageTelemetry();
+
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, 4000u);
+    mockSerialPlatformSetTxIdle(TEST_PORT, false);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_UINT8(sizeof(kFrameInavD1), (uint8_t)len);
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_IS_TX_COMPLETED,
+                            jetiTelemTestTransceiveState());
+
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_IS_TX_COMPLETED,
+                            jetiTelemTestTransceiveState());
+    TEST_ASSERT_FALSE(serialTxIdle(TEST_PORT));
+
+    mockSerialPlatformSetTxIdle(TEST_PORT, true);
+    s_nowUs = 4100u;
+    jetiTelemProcess();
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_RX,
+                            jetiTelemTestTransceiveState());
+    TEST_ASSERT_FALSE(jetiExbusTakeRequest(rf, &ts));
+}
+
+static void test_description_trywrite_zero_preserves_and_retries(void)
+{
+    uint8_t tx[TELEM_FRAME_MAX];
+    uint8_t rf[EXBUS_MAX_REQUEST_FRAME_SIZE];
+    uint32_t ts = 0u;
+    int len;
+
+    setupVoltageTelemetry();
+
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, 5000u);
+    mockSerialPlatformSetTryWriteFailure(TEST_PORT, true);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_EQUAL_UINT32(0u, (uint32_t)mockSerialPlatformTxPending(TEST_PORT));
+    TEST_ASSERT_TRUE(jetiExbusTakeRequest(rf, &ts));
+    TEST_ASSERT_EQUAL_UINT32(5000u, ts);
+    TEST_ASSERT_EQUAL_UINT8(0xffu, jetiTelemTestRequestLoop());
+    TEST_ASSERT_EQUAL_UINT8(0xffu, jetiTelemTestDescriptionCounter());
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_RX,
+                            jetiTelemTestTransceiveState());
+
+    mockSerialPlatformSetTryWriteFailure(TEST_PORT, false);
+    s_nowUs = 6000u;
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_UINT8(sizeof(kFrameInavD1), (uint8_t)len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(kFrameInavD1, tx, sizeof(kFrameInavD1));
+    TEST_ASSERT_EQUAL_UINT8(0xfeu, jetiTelemTestRequestLoop());
+    TEST_ASSERT_EQUAL_UINT8(0x00u, jetiTelemTestDescriptionCounter());
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_IS_TX_COMPLETED,
+                            jetiTelemTestTransceiveState());
+    completeTxAt(6001u);
+
+    captureRequest(0x43u, EXBUS_EX_REQUEST, false, 7000u);
+    mockSerialPlatformSetTryWriteFailure(TEST_PORT, true);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_TRUE(jetiExbusTakeRequest(rf, &ts));
+    TEST_ASSERT_EQUAL_UINT8(0xfeu, jetiTelemTestRequestLoop());
+    TEST_ASSERT_EQUAL_UINT8(0x00u, jetiTelemTestDescriptionCounter());
+
+    s_nowUs = 10001u;
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_FALSE(jetiExbusTakeRequest(rf, &ts));
+    TEST_ASSERT_EQUAL_UINT8(0xfeu, jetiTelemTestRequestLoop());
+    TEST_ASSERT_EQUAL_UINT8(0x00u, jetiTelemTestDescriptionCounter());
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_RX,
+                            jetiTelemTestTransceiveState());
+}
+
+static void test_value_trywrite_zero_preserves_and_retries(void)
+{
+    uint8_t tx[TELEM_FRAME_MAX];
+    uint8_t expected[TELEM_FRAME_MAX];
+    uint8_t rf[EXBUS_MAX_REQUEST_FRAME_SIZE];
+    uint32_t ts = 0u;
+    uint32_t t = 10000u;
+    uint8_t nextItem;
+    int len;
+
+    useRealDataSources();
+    s_vbatConfigured = true;
+    s_amperageConfigured = true;
+    s_batteryVoltage = 1000u;
+    s_amperage = 1000;
+    s_mahDrawn = 500;
+    s_baroDetected = true;
+    s_havePosition = true;
+    s_position.valid = true;
+    s_position.altMm = 1000;
+    jetiTelemInit();
+
+    runDescriptionLoop(0x42u, &t);
+    TEST_ASSERT_EQUAL_UINT8(1u, jetiTelemTestItem());
+    TEST_ASSERT_TRUE(jetiTelemTestAllSensorsActive());
+
+    initExTemplate(expected);
+    nextItem = createExTelemetryValueMessage(&expected[EXBUS_HEADER_DATA], 1u);
+    createExBusMessage(expected, &expected[EXBUS_HEADER_DATA], 0x55u);
+    TEST_ASSERT_EQUAL_UINT8(5u, nextItem);
+
+    t += 10u;
+    captureRequest(0x55u, EXBUS_EX_REQUEST, false, t);
+    mockSerialPlatformSetTryWriteFailure(TEST_PORT, true);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_EQUAL_UINT8(1u, jetiTelemTestItem());
+    TEST_ASSERT_EQUAL_UINT8(0x00u, jetiTelemTestRequestLoop());
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_RX,
+                            jetiTelemTestTransceiveState());
+    TEST_ASSERT_TRUE(jetiExbusTakeRequest(rf, &ts));
+
+    mockSerialPlatformSetTryWriteFailure(TEST_PORT, false);
+    t += 100u;
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_UINT8(expected[EXBUS_HEADER_MSG_LEN], (uint8_t)len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, tx, (size_t)len);
+    TEST_ASSERT_EQUAL_UINT8(nextItem, jetiTelemTestItem());
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_IS_TX_COMPLETED,
+                            jetiTelemTestTransceiveState());
+    completeTxAt(t + 1u);
+}
+
+static void test_d26_no_enabled_value_sensor_is_safe(void)
+{
+    uint8_t tx[TELEM_FRAME_MAX];
+    uint8_t rf[EXBUS_MAX_REQUEST_FRAME_SIZE];
+    uint8_t beforeFrame[TELEM_FRAME_MAX];
+    uint32_t ts = 0u;
+    uint32_t t = 20000u;
+    int len;
+
+    useRealDataSources();
+    jetiTelemInit();
+    TEST_ASSERT_EQUAL_HEX32(0u, jetiTelemTestEnabledMask());
+    TEST_ASSERT_EQUAL_UINT8(JETI_EX_SENSOR_COUNT,
+                            jetiTelemTestFirstActiveSensor());
+    TEST_ASSERT_FALSE(jetiTelemTestHasActiveValueSensor());
+    TEST_ASSERT_EQUAL_UINT8(JETI_EX_SENSOR_COUNT, jetiTelemTestItem());
+
+    runDescriptionLoop(0x42u, &t);
+    TEST_ASSERT_EQUAL_HEX32(0u, jetiTelemTestEnabledMask());
+    TEST_ASSERT_EQUAL_UINT8(JETI_EX_SENSOR_COUNT,
+                            jetiTelemTestFirstActiveSensor());
+    TEST_ASSERT_FALSE(jetiTelemTestHasActiveValueSensor());
+    TEST_ASSERT_EQUAL_UINT8(JETI_EX_SENSOR_COUNT, jetiTelemTestItem());
+    TEST_ASSERT_TRUE(jetiTelemTestAllSensorsActive());
+
+    jetiTelemTestSetHooks(NULL, NULL, NULL, testValueProvider);
+    s_providerLastRequested = 0xffu;
+    memcpy(beforeFrame, jetiTelemTestFrame(), sizeof(beforeFrame));
+
+    t += 10u;
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, t);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_EQUAL_UINT8(0xffu, s_providerLastRequested);
+    TEST_ASSERT_EQUAL_UINT8(JETI_EX_SENSOR_COUNT, jetiTelemTestItem());
+    TEST_ASSERT_FALSE(jetiTelemTestHasActiveValueSensor());
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_RX,
+                            jetiTelemTestTransceiveState());
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(beforeFrame, jetiTelemTestFrame(),
+                                  sizeof(beforeFrame));
+    TEST_ASSERT_FALSE(jetiExbusTakeRequest(rf, &ts));
+
+    t += 10u;
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, t);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_EQUAL_UINT8(0xffu, s_providerLastRequested);
+    TEST_ASSERT_EQUAL_UINT8(JETI_EX_SENSOR_COUNT, jetiTelemTestItem());
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_RX,
+                            jetiTelemTestTransceiveState());
+    TEST_ASSERT_FALSE(jetiExbusTakeRequest(rf, &ts));
+}
+
+static void test_d26_gps_only_recovery_after_description(void)
+{
+    uint8_t tx[TELEM_FRAME_MAX];
+    uint8_t rf[EXBUS_MAX_REQUEST_FRAME_SIZE];
+    uint32_t ts = 0u;
+    uint32_t t = 30000u;
+    int len;
+
+    useRealDataSources();
+    featureSet(FEATURE_GPS);
+    jetiTelemInit();
+    TEST_ASSERT_EQUAL_HEX32(GPS_SENSOR_MASK, jetiTelemTestEnabledMask());
+    TEST_ASSERT_EQUAL_UINT8(10u, jetiTelemTestFirstActiveSensor());
+    TEST_ASSERT_TRUE(jetiTelemTestHasActiveValueSensor());
+    TEST_ASSERT_EQUAL_UINT8(10u, jetiTelemTestItem());
+    TEST_ASSERT_TRUE(jetiTelemTestAllSensorsActive());
+
+    runDescriptionLoop(0x42u, &t);
+    TEST_ASSERT_EQUAL_HEX32(0u, jetiTelemTestEnabledMask());
+    TEST_ASSERT_EQUAL_UINT8(JETI_EX_SENSOR_COUNT,
+                            jetiTelemTestFirstActiveSensor());
+    TEST_ASSERT_FALSE(jetiTelemTestHasActiveValueSensor());
+    TEST_ASSERT_EQUAL_UINT8(JETI_EX_SENSOR_COUNT, jetiTelemTestItem());
+    TEST_ASSERT_FALSE(jetiTelemTestAllSensorsActive());
+
+    s_gpsComm = false;
+    stateFlags = 0u;
+    t += 10u;
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, t);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_EQUAL_UINT8(JETI_EX_SENSOR_COUNT, jetiTelemTestItem());
+    TEST_ASSERT_FALSE(jetiTelemTestHasActiveValueSensor());
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_RX,
+                            jetiTelemTestTransceiveState());
+    TEST_ASSERT_FALSE(jetiExbusTakeRequest(rf, &ts));
+
+    t += 10u;
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, t);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_EQUAL_UINT8(JETI_EX_SENSOR_COUNT, jetiTelemTestItem());
+    TEST_ASSERT_FALSE(jetiTelemTestHasActiveValueSensor());
+    TEST_ASSERT_FALSE(jetiExbusTakeRequest(rf, &ts));
+
+    s_gpsComm = true;
+    s_haveFix = true;
+    s_fix.valid = true;
+    s_fix.latE7 = 471234567;
+    s_fix.lonE7 = -123456789;
+    s_fix.speedCms = 500;
+    s_fix.courseCdeg = 9000;
+    s_fix.satellites = 9u;
+    t += 10u;
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, t);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_TRUE(len > 0);
+    TEST_ASSERT_EQUAL_HEX32(GPS_SENSOR_MASK, jetiTelemTestEnabledMask());
+    TEST_ASSERT_TRUE(jetiTelemTestHasActiveValueSensor());
+    TEST_ASSERT_TRUE(jetiTelemTestAllSensorsActive());
+    TEST_ASSERT_EQUAL_UINT8(10u, jetiTelemTestFirstActiveSensor());
+    TEST_ASSERT_EQUAL_HEX8(0x40u,
+                           (uint8_t)(tx[EXBUS_HEADER_DATA + 1u] & 0xc0u));
+    TEST_ASSERT_EQUAL_HEX8(0xa4u, tx[EXBUS_HEADER_DATA + 7u]);
+    TEST_ASSERT_EQUAL_HEX16(0u,
+                            jetiExBusCalcCRC16(tx, (uint8_t)len));
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_IS_TX_COMPLETED,
+                            jetiTelemTestTransceiveState());
+
+    /* Rebuild and verify the GPS_ESTIMATED_FIX branch too. */
+    jetiTelemInit();
+    TEST_ASSERT_EQUAL_HEX32(GPS_SENSOR_MASK, jetiTelemTestEnabledMask());
+    runDescriptionLoop(0x42u, &t);
+    TEST_ASSERT_EQUAL_HEX32(0u, jetiTelemTestEnabledMask());
+    TEST_ASSERT_FALSE(jetiTelemTestAllSensorsActive());
+    s_gpsComm = false;
+    stateFlags = GPS_ESTIMATED_FIX;
+    t += 10u;
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, t);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_TRUE(len > 0);
+    TEST_ASSERT_EQUAL_HEX32(GPS_SENSOR_MASK, jetiTelemTestEnabledMask());
+    TEST_ASSERT_TRUE(jetiTelemTestAllSensorsActive());
+    TEST_ASSERT_TRUE(jetiTelemTestHasActiveValueSensor());
+}
+
+static void test_echo_reply_bytes_do_not_corrupt_state(void)
+{
+    uint8_t tx[TELEM_FRAME_MAX];
+    uint32_t ts = 0u;
+    uint8_t rf[EXBUS_MAX_REQUEST_FRAME_SIZE];
+    int len;
+
+    setupVoltageTelemetry();
+
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, 40000u);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_UINT8(sizeof(kFrameInavD1), (uint8_t)len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(kFrameInavD1, tx, sizeof(kFrameInavD1));
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_IS_TX_COMPLETED,
+                            jetiTelemTestTransceiveState());
+    TEST_ASSERT_EQUAL_UINT8(0xfeu, jetiTelemTestRequestLoop());
+    TEST_ASSERT_EQUAL_UINT8(0x00u, jetiTelemTestDescriptionCounter());
+
+    mockSerialPlatformQueueRx(TEST_PORT, tx, len);
+    s_nowUs = 40000u;
+    serviceJeti();
+    TEST_ASSERT_EQUAL_UINT32(0u, serialRxPending(TEST_PORT));
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_IS_TX_COMPLETED,
+                            jetiTelemTestTransceiveState());
+    TEST_ASSERT_EQUAL_UINT8(0xfeu, jetiTelemTestRequestLoop());
+    TEST_ASSERT_EQUAL_UINT8(0x00u, jetiTelemTestDescriptionCounter());
+
+    completeTxAt(40001u);
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_RX,
+                            jetiTelemTestTransceiveState());
+    TEST_ASSERT_FALSE(jetiExbusTakeRequest(rf, &ts));
+
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, 40100u);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_UINT8(sizeof(kFrameVoltage), (uint8_t)len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(kFrameVoltage, tx, sizeof(kFrameVoltage));
+    TEST_ASSERT_EQUAL_UINT8(0xfdu, jetiTelemTestRequestLoop());
+    TEST_ASSERT_EQUAL_UINT8(0x01u, jetiTelemTestDescriptionCounter());
+}
+
+static void test_feature_off_clears_request_and_tx_state(void)
+{
+    uint8_t tx[TELEM_FRAME_MAX];
+    uint8_t rf[EXBUS_MAX_REQUEST_FRAME_SIZE];
+    uint32_t ts = 0u;
+    int len;
+
+    setupVoltageTelemetry();
+
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, 50000u);
+    mockSerialPlatformSetTxIdle(TEST_PORT, false);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_TRUE(len > 0);
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_IS_TX_COMPLETED,
+                            jetiTelemTestTransceiveState());
+
+    featureClear(FEATURE_TELEMETRY);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_FALSE(jetiTelemTestInitialized());
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_ZERO,
+                            jetiTelemTestTransceiveState());
+    TEST_ASSERT_FALSE(jetiExbusTakeRequest(rf, &ts));
+
+    /* No lazy init and no write while feature stays off. */
+    s_nowUs = 50100u;
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, 50100u);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_FALSE(jetiTelemTestInitialized());
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_ZERO,
+                            jetiTelemTestTransceiveState());
+    TEST_ASSERT_FALSE(jetiExbusTakeRequest(rf, &ts));
+}
+
+static void test_feature_off_on_lazy_init_and_rejects_stale_request(void)
+{
+    uint8_t tx[TELEM_FRAME_MAX];
+    uint8_t rf[EXBUS_MAX_REQUEST_FRAME_SIZE];
+    uint32_t ts = 0u;
+    int len;
+
+    useRealDataSources();
+    featureClear(FEATURE_TELEMETRY);
+    jetiTelemProcess();
+    TEST_ASSERT_FALSE(jetiTelemTestInitialized());
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_ZERO,
+                            jetiTelemTestTransceiveState());
+
+    s_vbatConfigured = true;
+    s_batteryVoltage = 1234u;
+    jetiTelemProcess();
+    TEST_ASSERT_FALSE(jetiTelemTestInitialized());
+
+    s_nowUs = 60000u;
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, 60000u);
+    TEST_ASSERT_TRUE(jetiExbusTakeRequest(rf, &ts));
+    TEST_ASSERT_EQUAL_UINT32(60000u, ts);
+
+    featureSet(FEATURE_TELEMETRY);
+    s_nowUs = 60001u;
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_TRUE(jetiTelemTestInitialized());
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_RX,
+                            jetiTelemTestTransceiveState());
+    TEST_ASSERT_EQUAL_UINT8(0xffu, jetiTelemTestRequestLoop());
+    TEST_ASSERT_EQUAL_UINT8(0xffu, jetiTelemTestDescriptionCounter());
+    TEST_ASSERT_EQUAL_HEX32((1u << 1), jetiTelemTestEnabledMask());
+    TEST_ASSERT_FALSE(jetiExbusTakeRequest(rf, &ts));
+
+    s_nowUs = 60100u;
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, 60100u);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_UINT8(sizeof(kFrameInavD1), (uint8_t)len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(kFrameInavD1, tx, sizeof(kFrameInavD1));
+}
+
+static void test_feature_toggle_1_0_1_rejects_old_request(void)
+{
+    uint8_t tx[TELEM_FRAME_MAX];
+    uint8_t rf[EXBUS_MAX_REQUEST_FRAME_SIZE];
+    uint32_t ts = 0u;
+    int len;
+
+    setupVoltageTelemetry();
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, 70000u);
+    TEST_ASSERT_TRUE(jetiExbusTakeRequest(rf, &ts));
+
+    featureClear(FEATURE_TELEMETRY);
+    s_nowUs = 70001u;
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_FALSE(jetiTelemTestInitialized());
+    TEST_ASSERT_FALSE(jetiExbusTakeRequest(rf, &ts));
+
+    featureSet(FEATURE_TELEMETRY);
+    s_nowUs = 70002u;
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_INT(0, len);
+    TEST_ASSERT_TRUE(jetiTelemTestInitialized());
+    TEST_ASSERT_EQUAL_UINT8(TEST_TRANS_RX,
+                            jetiTelemTestTransceiveState());
+    TEST_ASSERT_FALSE(jetiExbusTakeRequest(rf, &ts));
+
+    s_nowUs = 70100u;
+    captureRequest(0x42u, EXBUS_EX_REQUEST, false, 70100u);
+    len = processAndTakeTx(tx, (int)sizeof(tx));
+    TEST_ASSERT_EQUAL_UINT8(sizeof(kFrameInavD1), (uint8_t)len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(kFrameInavD1, tx, sizeof(kFrameInavD1));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -697,5 +1880,24 @@ int main(void)
     RUN_TEST(test_gps_only_description_disable_sentinel_and_recovery);
     RUN_TEST(test_exbus_wrapper_packet_echo_and_crc16);
     RUN_TEST(test_get_sensor_value_defaults_and_injected_provider);
+    RUN_TEST(test_init_enable_battery_baro_imu_mag_conditions);
+    RUN_TEST(test_init_enable_gps_and_esc_rpm_conditions);
+    RUN_TEST(test_init_after_battery_configured_enables_battery_bits);
+    RUN_TEST(test_data_source_battery_attitude_and_altitude_values);
+    RUN_TEST(test_data_source_gps_and_home_values);
+    RUN_TEST(test_data_source_gforce_rpm_and_guards);
+    RUN_TEST(test_report_cell_voltage_value_message_dynamic);
+    RUN_TEST(test_request_timeout_3000_accepted_3001_rejected);
+    RUN_TEST(test_request_invalid_data_id_and_bad_crc_rejected);
+    RUN_TEST(test_request_rx_pending_retains_request_until_drained);
+    RUN_TEST(test_tx_idle_false_holds_completion_until_idle);
+    RUN_TEST(test_description_trywrite_zero_preserves_and_retries);
+    RUN_TEST(test_value_trywrite_zero_preserves_and_retries);
+    RUN_TEST(test_d26_no_enabled_value_sensor_is_safe);
+    RUN_TEST(test_d26_gps_only_recovery_after_description);
+    RUN_TEST(test_echo_reply_bytes_do_not_corrupt_state);
+    RUN_TEST(test_feature_off_clears_request_and_tx_state);
+    RUN_TEST(test_feature_off_on_lazy_init_and_rejects_stale_request);
+    RUN_TEST(test_feature_toggle_1_0_1_rejects_old_request);
     return UNITY_END();
 }
