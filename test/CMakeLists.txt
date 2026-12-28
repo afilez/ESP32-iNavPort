@@ -203,6 +203,17 @@ target_compile_definitions(test_rx_jeti PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY
 target_link_libraries(test_rx_jeti -lm)
 add_test(NAME test_rx_jeti COMMAND test_rx_jeti)
 
+add_executable(test_jeti_telem
+    spec/test_jeti_telem.c
+    ${CMAKE_SOURCE_DIR}/../main/telemetry/jeti_telem.c
+    ${CMAKE_SOURCE_DIR}/../main/protocol/jeti/jeti_exbus_protocol.c
+    ${CMAKE_SOURCE_DIR}/vendor/unity/src/unity.c
+)
+target_compile_definitions(test_jeti_telem PRIVATE TEST_MODE CONFIG_TARGET_FC_C6_GY87=1)
+target_compile_options(test_jeti_telem PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(test_jeti_telem -lm)
+add_test(NAME test_jeti_telem COMMAND test_jeti_telem)
+
 include_directories(
     ${CMAKE_SOURCE_DIR}/../main/math
     ${CMAKE_SOURCE_DIR}/../main/attitude
