@@ -1,6 +1,6 @@
 # P5 — Jeti Ex Telemetry Responder
 
-Status: contract frozen; implementation pending (implementation plan Phase 3-4)
+Status: implemented; host tests and target builds verified, bench items unverified (bench evidence missing; see `docs/fc/evidence/jeti/2026-12-28-jeti-exbus-implementation.md`)
 Layer: L4
 Milestone: V5
 Depends on: R4 (JETIEXBUS request mailbox and active port id), H4 (`serialRxPending`, `serialTxIdle`, `serialTryWrite`), C1 (`report_cell_voltage` parameter and `paramGet`), S4 (sensor health / baro / IMU / mag), M4 (attitude snapshot), N3 (GNSS solution and position), N4 (waypoint home distance/bearing), O2 (`mixerGetRequiredMotorOutputs`), plus the battery, ESC and runtime-state getters listed in §4
@@ -490,15 +490,19 @@ final target builds:
 
 ## 8. Acceptance evidence
 
-- Planned host/test evidence: `test_jeti_telem` (all encoder, mapping, D26,
+- Implemented (2026-12-28): `test_jeti_telem` (encoder, data mapping, D26,
   D27, D29, D30 and boundary cases), `test_rx_jeti` integration, `test_console`,
-  parameter/storage tests, `python3 tools/tests/test_no_target_port_bindings.py`,
-  C6/S3/SIL link builds.
-- Bench evidence (Task 10, recorded under `docs/fc/evidence/jeti/`): 125000
-  8N1 half-duplex reply waveform, external diode OR single-wire waveform,
-  request-to-response latency at 500 Hz, real receiver/EX Bus request
-  simulator, channel decode and failsafe. Until recorded, these are `missing` /
-  not verified; no "verified" wording is used.
+  parameter/storage tests, `python3 tools/tests/test_no_target_port_bindings.py`
+  pass; full host ctest 127/127; `sil_core` and `FC_C6_GY87`,
+  `FC_S3_GY87`, `FC_C6_NOGYRO` builds pass.
+- Evidence record:
+  `docs/fc/evidence/jeti/2026-12-28-jeti-exbus-implementation.md` (actual
+  command outputs and residual baseline failure recorded there).
+- Bench evidence (missing / not verified; no "verified" wording is used):
+  125000 8N1 half-duplex reply waveform, external diode OR single-wire
+  waveform, request-to-response latency at 500 Hz, real receiver/EX Bus request
+  simulator, channel decode and failsafe. Missing constraints are listed in
+  the evidence record.
 - Evidence format follows `docs/fc/evidence/README.md`.
 
 ## 9. Open questions
@@ -506,7 +510,7 @@ final target builds:
 | # | Question | Default |
 |---|---|---|
 | 1 | Does 500 Hz processing answer inside the 3 ms window on both targets? | 500 Hz; escalate to 1 kHz only with recorded CPU/timing and a deviation record (D28) |
-| 2 | Does LP UART 125000 with D29 ring-empty TxIdle and D25 polling gaps support Jeti reliably? | Contract allows it; hardware remains unverified until Task 10 bench evidence |
+| 2 | Does LP UART 125000 with D29 ring-empty TxIdle and D25 polling gaps support Jeti reliably? | Contract allows it; hardware remains unverified (Task 10 bench evidence missing) |
 | 3 | Does the external diode circuit echo TX bytes to RX, and does the parser/telemetry handle them without state loss? | Firmware assumes no echo behavior and feeds all RX bytes; echo injection test must pass; bench confirms |
 | 4 | Real Trip Distance source (total travel) in the future | 0 until a separate task ports iNav `navigation.c` total-travel with its own tests (D26) |
 | 5 | `cliMode` suppression of telemetry | Project has no equivalent signal; omitted and recorded; only feature/provider/slot gate (design D23-D30) |
@@ -515,4 +519,4 @@ final target builds:
 
 | Seg | Produces | Reads (beyond §3) | Acceptance | Est. lines |
 |---|---|---|---|---|
-| P5 | `main/telemetry/jeti_telem.c/.h`, `test/spec/test_jeti_telem.c` | `rx/rx_jetiexbus.h`, `protocol/jeti/jeti_exbus_protocol.h`, `uart/serial_port.h`, `config/param.h`, `sensors/battery.h`, `sensors/sensor_bus.h`, `sensors/esc_sensor.h`, `attitude/attitude.h`, `nav/gnss_solution.h`, `nav/position.h`, `nav/alt_estimator.h`, `nav/waypoint.h`, `control/mixer.h`, `fc/runtime_config.h`, `config/feature_map.h` | `test_jeti_telem`, `test_rx_jeti`, `test_crsf_telem`, `test_ibus_telemetry`, host/target builds | frozen; implementation pending |
+| P5 | `main/telemetry/jeti_telem.c/.h`, `test/spec/test_jeti_telem.c` | `rx/rx_jetiexbus.h`, `protocol/jeti/jeti_exbus_protocol.h`, `uart/serial_port.h`, `config/param.h`, `sensors/battery.h`, `sensors/sensor_bus.h`, `sensors/esc_sensor.h`, `attitude/attitude.h`, `nav/gnss_solution.h`, `nav/position.h`, `nav/alt_estimator.h`, `nav/waypoint.h`, `control/mixer.h`, `fc/runtime_config.h`, `config/feature_map.h` | `test_jeti_telem`, `test_rx_jeti`, `test_crsf_telem`, `test_ibus_telemetry`, host/target builds | frozen; implemented (host/build); bench missing |

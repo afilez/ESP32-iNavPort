@@ -1,6 +1,6 @@
 # R4 — JETIEXBUS Receiver Provider
 
-Status: contract frozen; implementation pending (implementation plan Phase 2-3)
+Status: implemented; host tests and target builds verified, bench items unverified (bench evidence missing; see `docs/fc/evidence/jeti/2026-12-28-jeti-exbus-implementation.md`)
 Layer: L2
 Milestone: V5
 Depends on: H4 (`serial_port`/UART manager and the RX-pending/TX-idle queries), R1 (RX provider dispatch, per-instance runtime and channel publication), C1 (port/provider configuration and parameter names)
@@ -349,14 +349,20 @@ Host test binary `test_rx_jeti` (plus integration coverage in `test_rx`,
 
 ## 8. Acceptance evidence
 
-- Planned host gate: `test_rx_jeti`, `test_rx`, `test_port_config`,
+- Implemented (2026-12-28): host tests `test_rx_jeti`, `test_rx`,
+  `test_port_config_FC_C6_GY87`/`test_port_config_FC_C6_NOGYRO`,
   `test_pin_plan`, `test_serial_config`, `test_msp_fc` and
-  `python3 tools/tests/test_no_target_port_bindings.py`; build gates
-  `tools/target.sh build FC_C6_GY87` and `FC_S3_GY87`.
-- Bench evidence (Task 10): 125000 8N1 half-duplex waveform with the external
-  diode OR circuit, open-drain TX + shared single-wire waveform, 500 Hz
-  request-to-response timing and channel decode/failsafe. Until recorded,
-  these are explicitly `missing` / not verified; no "verified" claim is made.
+  `python3 tools/tests/test_no_target_port_bindings.py` pass; full host ctest
+  127/127; `FC_C6_GY87`, `FC_S3_GY87`, `FC_C6_NOGYRO` builds and `sil_core`
+  pass.
+- Evidence record:
+  `docs/fc/evidence/jeti/2026-12-28-jeti-exbus-implementation.md` (actual
+  command outputs and residual baseline failure recorded there).
+- Bench evidence (missing / not verified; no "verified" claim is made): 125000
+  8N1 half-duplex waveform, open-drain TX + external diode OR shared
+  single-wire waveform, 500 Hz request-to-response timing, real receiver/EX Bus
+  simulator request, channel decode and failsafe. Missing constraints are
+  listed in the evidence record.
 - Evidence records live under `docs/fc/evidence/jeti/` using the evidence
   template; see `docs/fc/evidence/README.md`.
 
@@ -373,4 +379,4 @@ Host test binary `test_rx_jeti` (plus integration coverage in `test_rx`,
 
 | Seg | Produces | Reads (beyond §3) | Acceptance | Est. lines |
 |---|---|---|---|---|
-| R4 | `main/protocol/jeti/jeti_exbus_protocol.c/.h`, `main/rx/rx_jetiexbus.c/.h`, `test/spec/test_rx_jeti.c` | `rx/rx.h`, `uart/serial_port.h`, `rx/rx_ibus.c` per-instance pattern, `mocks/mock_serial_platform.h` | `test_rx_jeti`, `test_rx`, `test_port_config`, `test_pin_plan`, guard | frozen; implementation pending |
+| R4 | `main/protocol/jeti/jeti_exbus_protocol.c/.h`, `main/rx/rx_jetiexbus.c/.h`, `test/spec/test_rx_jeti.c` | `rx/rx.h`, `uart/serial_port.h`, `rx/rx_ibus.c` per-instance pattern, `mocks/mock_serial_platform.h` | `test_rx_jeti`, `test_rx`, `test_port_config`, `test_pin_plan`, guard | frozen; implemented (host/build); bench missing |

@@ -27,8 +27,8 @@ any port at runtime.
 |---|---|---|
 | Airspeed sensor | MSP | Fixed for this sensor; current firmware uses 115200 8N1 |
 | Sensor / ESC chain | IBUS, CRSF, ESC_SENSOR | IBUS EXTV voltage and CRSF telemetry exist; ESC_SENSOR is the iNav BLHeli/KISS 10-byte receive-only link |
-| Sensor chain (vendor buses) | FlySky IBUS sensor chain (voltage sensor and optical tachometer on the same chain), JETI EXBUS voltage sensor | Additional vendor protocols may be added as drivers |
-| Receiver output | CRSF, IBUS | The CRSF telemetry list has no airspeed; other readings can substitute. SBUS2 and JETI EXBUS are candidates for future support |
+| Sensor chain (vendor buses) | FlySky IBUS sensor chain (voltage sensor and optical tachometer on the same chain) | Additional vendor protocols may be added as drivers |
+| Receiver output | CRSF, IBUS, JETIEXBUS | JETI EXBUS is supported as `FUNCTION_RX_SERIAL` provider `JETIEXBUS` plus the paired Ex Telemetry responder at 125000 8N1 half-duplex; non-inverted only, ordinary duplex UART with an external diode combining/isolation circuit on the single-wire bus, and no independent telemetry function bit. The CRSF telemetry list has no airspeed; other readings can substitute. SBUS2 is a candidate for future support |
 
 This table records current knowledge. It does not restrict future protocol support.
 

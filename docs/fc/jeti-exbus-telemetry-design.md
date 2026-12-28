@@ -1,6 +1,6 @@
 # Jeti EX Bus Telemetry 移植方案
 
-Status: 实现方案已冻结（implementation-plan frozen，2026-12-28；实现待执行）
+Status: 已实现（host 测试与 C6/S3/NOGYRO 构建通过；台架/硬件项未验证，见 `docs/fc/evidence/jeti/2026-12-28-jeti-exbus-implementation.md`）
 Date: 2026-12-28
 Scope: 本仓库 FC 固件；包含使 Jeti Ex Telemetry 可工作的 JETIEXBUS 接收机链路。
 Reference: `/home/felix/Downloads/inav`（iNav 8.0.0，下称 iNav）——
@@ -11,7 +11,7 @@ Reference: `/home/felix/Downloads/inav`（iNav 8.0.0，下称 iNav）——
 
 ## 0. 结论与范围
 
-- 当前仓库没有任何 Jeti 实现（源码中无 `jeti`/`exbus` 符号；只有文档与 iNav 设置参考表中的 `JETIEXBUS` 枚举）。
+- 本方案已落地：仓库内实现了成对的 `JETIEXBUS` RX provider 与 Ex Telemetry 应答器（实现文件/测试映射与偏差见 §11）。
 - **Jeti 数传在 iNav 中不是独立 telemetry 串口功能位**。iNav 的 `serialPortFunction_e`
   (`src/main/io/serial.h:33-56`) 没有 `FUNCTION_TELEMETRY_JETIEXBUS`；Jeti 数传与
   `JETIEXBUS` 接收机共用同一个 125000 8N1 半双工链路：
@@ -329,6 +329,8 @@ parser 对包括 echo 在内的所有字节照常处理（不按 TX 字节数丢
 
 ## 6. 实施切片与验收
 
+实现覆盖 Phase 0-5；Phase 6 的文档与主机/构建证据已记录，台架项仍为未验证（见 §11）。
+
 ### Phase 0 — 行为契约冻结
 - 产出：本文档（含 §1 行为表、§3 数据源表、§2 约束表、§10 已冻结决策）；更新/保留 iNav 行号引用；
   组件契约 `docs/fc/components/r4-rx-jetiexbus.md` 与 `docs/fc/components/p5-jeti-ex-telemetry.md`。
@@ -431,12 +433,13 @@ parser 对包括 echo 在内的所有字节照常处理（不按 TX 字节数丢
 
 ## 9. 与既有文档的冲突处理
 
-- `docs/fc/uart-port-decoupling.md:297-298` 当前写“JetiExBus 等未实现，不计划”；实现后必须改为“由 `RX_SERIAL` provider 实现，
-  无线协议功能位；单实例；无独立 telemetry function bit”，并链接本方案/组件契约；在实现完成前不要提前删旧陈述。
-- `docs/fc/inav-cli-compat.md:180` 的 `serialrx_inverted` 行与 `serialrx_provider` 本地枚举行需补充 JETIEXBUS（本地值 3；
-  iNav 值 5 经 MSP 映射；`serialrx_inverted` 仍不支持）。
-- `docs/hardware_design.md:30-31` 当前把 JETI EXBUS 列为候选；实现后更新为已支持 receiver/telemetry，并注明仅非反相。
-- `docs/fc/gnss-requirements-inventory.md:104,149` 的 Jeti N/A 行按实际实现/验证状态更新。
+- `docs/fc/uart-port-decoupling.md` 原写“JetiExBus 等未实现，不计划”；已更新为“由 `FUNCTION_RX_SERIAL` provider 实现，
+  单实例；无独立 telemetry function bit”，并链接本方案/组件契约。
+- `docs/fc/inav-cli-compat.md` 已补充 `serialrx_provider`（本地 JETIEXBUS=3，iNav 值 5 经 MSP 映射）及
+  `serialrx_inverted` 偏差（仍不支持；JETIEXBUS 非反相）。
+- `docs/hardware_design.md` 已将 JETI EXBUS 更新为已支持 receiver/telemetry，并注明仅非反相、普通双工 UART +
+  外部二极管合路、无独立 telemetry function bit。
+- `docs/fc/gnss-requirements-inventory.md` 已将 Jeti 行按实际实现/验证状态更新（host 验证；台架未验证；Trip Distance=0 为偏差）。
 
 ## 10. 决策（已冻结）
 
@@ -497,3 +500,53 @@ parser 对包括 echo 在内的所有字节照常处理（不按 TX 字节数丢
   懒调用 `jetiTelemInit()` 重建 enable 表/描述计数后再处理请求；1→0→1 不回复旧请求。`rx-jeti` 槽在 provider active
   时始终调用 `jetiTelemProcess()`，由函数内部按 feature 门控；boot 的 `jetiTelemInit()` 仍仅在 `batteryInit()` 之后
   且 feature 开启时调用。
+
+## 11. 实现与验证记录（2026-12-28）
+
+Status: 已实现（host 测试 / 目标构建通过）；台架与硬件项未验证，不声称已验证。
+
+### 11.1 实现文件与测试映射
+
+| 文件 / 测试 | 内容 |
+|---|---|
+| `main/protocol/jeti/jeti_exbus_protocol.c/.h` | EX Bus 常量、`jetiExBusCalcCRC16`、共享 `calcCRC8` |
+| `main/rx/rx_jetiexbus.c/.h` | `RX_PROVIDER_JETIEXBUS`、per-instance 解析上下文、通道解码、请求 mailbox、`rxServiceJeti()` |
+| `main/telemetry/jeti_telem.c/.h` | 24 项传感器表、Ex Telemetry 编码、请求/应答状态机、数据源映射 |
+| `main/uart/serial_port.c/.h`、`main/uart/uart_manager.c`、`esp32c6/hal_lp_uart.c` | `serialRxPending`/`serialTxIdle` 查询与共享总线开漏条件扩展（IBUS + JETIEXBUS） |
+| `main/config/port_config.c/.h`、`param.c`、`param_defaults.c`、`param_inav_index.c`、`pg_registry.c`、`storage.h` | JETIEXBUS provider（本地 3）、125000/HALF_DUPLEX、`report_cell_voltage`（key 1134、PG 2039）、`STORAGE_VERSION 39` |
+| `main/protocol/msp/msp_fc.c`、`tools/inav_import.py` | MSP iNav 值 5 映射与导入器 provider 名 |
+| `main/rx/rx.c/.h`、`main/fc_main.c`、`main/CMakeLists.txt` | `rxServiceJeti()` 单一服务路径、`rx-jeti` 500 Hz HIGH 槽、boot/runtime apply 门控与初始化顺序、强引用链接 |
+| `test/spec/test_rx_jeti.c`、`test/spec/test_jeti_telem.c` | R4/P5 主机测试；另有 `test_rx`、`test_port_config_*`、`test_pin_plan`、`test_serial_config`、`test_msp_fc*`、`test_console`、`test_param*`、`test_storage`、`test_serial_port`、`test_scheduler` 与 `test_no_target_port_bindings.py` 集成/守卫 |
+| `test/CMakeLists.txt`、`test/sil/sil_stubs.c` | 新测试目标与 `sil_core` 链接桩 |
+
+### 11.2 偏差与用户/结构可见变更
+
+- **D25（轮询 gap）**：轮询式 UART 不能取得逐字节 ISR 时间戳；`rxServiceJeti()` 只在“上一服务调用读到 0 字节且距
+  `lastByteReadUs` 严格 >1000 us”时把本批首批字节标记为 `gapBefore=true`。两次服务之间且无空闲 tick 的短间隔不可观测；
+  已用 500 Hz 分块主机测试覆盖，台架波形/时序仍未验证。
+- **D29（TxIdle/写事务）**：HP `serialTxIdle` 使用非阻塞 `uart_wait_tx_done(..., 0)`（硬件 TX 完成语义，异于 iNav
+  软件 TX 环空）；LP 使用 `lpUartTxIdle()`（仅 TX 环空，不保证线末位），USB/BLE/STM32 不适用路径返回 true。
+  Ex Telemetry 使用 `serialTryWrite()` 非阻塞整帧写，仅完整长度返回才提交编码器与请求状态，返回 0 保留旧状态重试。
+- **D30（`FEATURE_TELEMETRY` 运行时切换）**：`jetiTelemProcess()` 每次检查 feature；关闭时清除请求/收发状态并标记未初始化；
+  重新开启且 JETI provider active 时懒调用 `jetiTelemInit()` 重建使能表/描述计数，1→0→1 不回复旧请求。
+- 其余已冻结决策见 §10.1：D23（成对移植、单实例）、D24（普通双工 UART + 外部二极管合路，开漏 TX，不按 TX 长度丢 RX）、
+  D26（Trip Distance 输出 0；无使能值传感器时不发值消息、不索引 `jetiExSensors[0]`）、D27（`report_cell_voltage`
+  MIRROR、storage v39、反相 EX Bus 不支持）、D28（`rxServiceJeti()` 单一服务路径、`rx-jeti` 500 Hz HIGH、运行时启用需重启、
+  唯一 `jetiTelemInit()`）。
+- 用户/结构可见变更：无新增串口 function bit、无 target 引脚表改动；绑定仍为 `FUNCTION_RX_SERIAL` +
+  `serialrx_provider=JETIEXBUS`（本地枚举 3，MSP/iNav 5）；新增 `report_cell_voltage` 参数；
+  `STORAGE_VERSION 38 -> 39`（旧 blob 整体失效，无迁移）；新增仅 boot 时 JETIEXBUS 激活才注册的 500 Hz `rx-jeti` 任务。
+
+### 11.3 已执行验证与台架缺口
+
+- Host：`cmake -S test -B test/build && cmake --build test/build -j` 通过；`ctest` 127/127 通过（含 `test_rx_jeti`、
+  `test_jeti_telem`）；`tools/target.sh test` 127/127 通过；`cmake --build test/build --target sil_core` 通过；
+  `python3 tools/tests/test_no_target_port_bindings.py` 13 项通过；`bash tools/check_plan.sh` gaps=0；
+  `bash tools/check_deviations.sh` OK。
+- 目标构建：`FC_C6_GY87`、`FC_S3_GY87`、`FC_C6_NOGYRO` 均通过。`FC_S3_GY87` 仅证明构建；其运行时/台架仍未验证。
+- 已知基线：`bash tools/check_fixed.sh` 因既有非 Jeti 文件失败（`main/sensors/barometer.c`、`main/sensors/calibration.c`
+  的 float/double；`main/protocol/msp/msp_sensor.c:35`、`main/nav/fw_position.c:116` 的 pi 匹配）；本次未修改这些文件或检查脚本，
+  故 `tools/verify.sh` 在 `check_fixed` 处停止。实际输出记录于
+  `docs/fc/evidence/jeti/2026-12-28-jeti-exbus-implementation.md`。
+- **台架未验证（missing / not verified）**：125000 8N1 半双工波形、开漏 TX + 外部二极管合路单线波形、500 Hz 请求→应答时延
+  （3 ms/4 ms 窗口）、真实接收机/EX Bus 模拟器、真实通道解码与 failsafe。完整缺口与约束见证据文件。

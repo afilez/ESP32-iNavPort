@@ -7,10 +7,11 @@ behavioural claims of its own; each entry below is the authority for its subject
 ## 0. Authority
 
 - [AGENTS.md](../../AGENTS.md) — project rules, hardware limits, port model,
-  build targets, conventions.
-- iNav 8.0.0 source at `/home/felix/Downloads/inav` — the behavioural reference
-  for every ported symbol, parameter, message and test criterion. Cite it by
-  path and line; never cite a clone or a memory of it.
+  build targets, conventions, AI reading order, toolchain/reference symlinks.
+- iNav 8.0.0 source at `tools/reference/inav` (local symlink to
+  `/home/felix/Downloads/inav`, see `AGENTS.md` §REFERENCE SOURCES) — the
+  behavioural reference for every ported symbol, parameter, message and test
+  criterion. Cite it by path and line; never cite a clone or a memory of it.
 - Evidence records under [`evidence/`](evidence/README.md) — measurements and
   bench captures. A claim without a record here is not closed.
 
@@ -40,6 +41,13 @@ UART and port model:
 - [uart-use-cases.md](uart-use-cases.md) — deployment profiles.
 - [pin-resource-architecture.md](pin-resource-architecture.md) — pin
   capability, request and allocation.
+- [jeti-exbus-telemetry-design.md](jeti-exbus-telemetry-design.md) — Jeti EX Bus
+  telemetry port scheme (JETIEXBUS RX link + Ex Telemetry responder) implemented
+  on the shared 125000 8N1 half-duplex link; host tests and C6/S3/NOGYRO builds
+  pass, bench items unverified. Component contracts:
+  [components/r4-rx-jetiexbus.md](components/r4-rx-jetiexbus.md),
+  [components/p5-jeti-ex-telemetry.md](components/p5-jeti-ex-telemetry.md);
+  evidence: [evidence/jeti/2026-12-28-jeti-exbus-implementation.md](evidence/jeti/2026-12-28-jeti-exbus-implementation.md).
 - [ble-msp-transport-design.md](ble-msp-transport-design.md) — BLE as a
   VCP-type serial port: 3-minute connectable window after boot, connection
   never times out, any disconnect re-arms the window; Stage 1 binds MSP and is
@@ -79,8 +87,9 @@ Platform and deployment:
 
 - [../hardware_design.md](../hardware_design.md) — board, pins, port roles.
 - [../esp32s3_supermini_platform.md](../esp32s3_supermini_platform.md) — S3
-  platform (flashed; boots at 240 MHz; `control` follows `looptime`, default 200 Hz; residual `control
-  late ticks`; HIL/peripheral validation pending).
+  platform (wired and building; old runtime claims — build size, flash,
+  240 MHz, 100 Hz, load — are unverified per `AGENTS.md`, re-verify before
+  treating as facts).
 - [partition-layout.md](partition-layout.md) — flash table, 4 MiB, no OTA.
 - [provisioning.md](provisioning.md) — post-erase bench provisioning.
 - [adc-support-design.md](adc-support-design.md) — iNav ADC voltage/current sampling, channel mapping, CLI/MSP calibration.
@@ -110,7 +119,11 @@ Other current notes and analyses: [altitude-z-estimator-gap.md](altitude-z-estim
 [failsafe-chain-design.md](failsafe-chain-design.md),
 [gps-provider-8.0-alignment-plan.md](gps-provider-8.0-alignment-plan.md),
 [s3-platform-float-kernel-plan.md](s3-platform-float-kernel-plan.md),
-[ram-code-fastmem-memo.md](ram-code-fastmem-memo.md).
+[ram-code-fastmem-memo.md](ram-code-fastmem-memo.md),
+[candidate-output-model-design.md](candidate-output-model-design.md),
+[fc-c6-nogyro-design.md](fc-c6-nogyro-design.md) (`FC_C6_NOGYRO` design),
+[motor-config-esc-rpm-design.md](motor-config-esc-rpm-design.md),
+[blackbox-internal-flash-draft.md](blackbox-internal-flash-draft.md) (draft, not implemented).
 
 Superseded issue logs, transport memos, early feasibility studies and platform
 evaluations are archived under [`../archive/`](../archive/README.md); they are

@@ -294,8 +294,14 @@ Parallelization rules:
 - Capability-profile field set: align with `docs/archive/fc/sensor-transport.md`
   `sensorTransportCaps_t` where the concepts overlap; do not create a second
   capability type without a mapping.
-- The non-migrated iNav RX protocols (GHST/JetiExBus/MAVLink/MSP/Spektrum/
-  SRXL2) are not implemented in this project; no work is planned for them.
+- The non-migrated iNav RX protocols (GHST/MAVLink/MSP/Spektrum/SRXL2) are not
+  implemented in this project; no work is planned for them. JetiExBus is
+  implemented via the `FUNCTION_RX_SERIAL` provider `JETIEXBUS` (single
+  instance; no independent telemetry function bit; paired Ex Telemetry
+  responder on the same 125000 8N1 half-duplex link), with ordinary duplex
+  UART + external diode combining and non-inverted signalling only. See
+  `jeti-exbus-telemetry-design.md`,
+  `components/r4-rx-jetiexbus.md` and `components/p5-jeti-ex-telemetry.md`.
 
 ## 7. Implementation status (WS6, 2026-11-07)
 

@@ -101,7 +101,8 @@ gps_ublox_use_glonass, gps_min_sats, gps_ublox_nav_hz`
 |---|---|---|---|
 | `telemetry/crsf.c:208-219,471-476` | 有 GPS feature 就发 GPS 帧；高度取估计位置 Z | `telemetry/crsf_telem.c` | 偏差：无 fix 不发帧；高度取 GPS alt |
 | `telemetry/ibus_shared.c:141-149,234-242` | fix 0/2D/3D 映射、home、HDOP | `bridge/ibus_telemetry.c` | 已实现（host）：SENSOR_GPS 通信门控、fix 0/2D/3D、home 500、HDOP*10；无通信时 status 仅 mode |
-| `telemetry/ltm.c`、`hott.c`、`mavlink.c`、`smartport.c`、`srxl.c`、`ghst.c`、`jetiexbus.c`、`sbus2.c`、`sim.c` | 各自 GPS 字段 | 本仓库未实现这些遥测 | N/A |
+| `telemetry/jetiexbus.c:366-396` | 9 个 GPS 项：Sats、Long/Lat（`calcGpsDDMMmmm`）、Speed、H-Distance/H-Direction、Heading、Altitude，以及 Trip Distance | `main/telemetry/jeti_telem.c`：GPS Sats/Lon/Lat/Speed/Heading/Altitude 由 `gnssGetFix`、H-Distance/H-Direction 由 home/position 保护、Trip Distance 按 D26 输出 0；`FEATURE_GPS` 使能与动态开关原样保留 | 已实现（host 验证）；无台架证据（bench missing），Trip Distance=0 为登记偏差 |
+| `telemetry/ltm.c`、`hott.c`、`mavlink.c`、`smartport.c`、`srxl.c`、`ghst.c`、`sbus2.c`、`sim.c` | 各自 GPS 字段 | 本仓库未实现这些遥测 | N/A |
 
 ### 3.4 OSD/LED/Dashboard
 
@@ -146,7 +147,7 @@ gps_ublox_use_glonass, gps_min_sats, gps_ublox_nav_hz`
 
 ## 5. N/A 与待办边界
 
-N/A 仅限本仓库未实现的功能：blackbox、ADSB、MAVLink/LTM/Hott/SmartPort/SRXL/GHST/Jeti/SBUS2/Sim 遥测、Dashboard、RTH trackback、虚拟空速、GPS-IMU 融合、SITL 仿真。N/A 不等于已核对；只是本仓库没有对应消费者。
+N/A 仅限本仓库未实现的功能：blackbox、ADSB、MAVLink/LTM/Hott/SmartPort/SRXL/GHST/SBUS2/Sim 遥测、Dashboard、RTH trackback、虚拟空速、GPS-IMU 融合、SITL 仿真。Jeti EX Telemetry 已实现（host 验证；台架未验证，见 `jeti-exbus-telemetry-design.md`）。N/A 不等于已核对；只是本仓库没有对应消费者。
 
 未完成取证的行：导航 RTH/降落、failsafe、OSD/LED/解锁提示的具体验收，以及 UBX 配置/解析的逐字段复核。它们已列在表中，不能用“计划没写”排除。
 
